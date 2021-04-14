@@ -5,22 +5,32 @@
 #include <rz_asm.h>
 #include "asm_private.h"
 
-static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
+/**
+ * \brief Assembles one instruction with nasm.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 	char *ipath, *opath;
 	if (a->syntax != RZ_ASM_SYNTAX_INTEL) {
-		RZ_LOG_ERROR("assembler: x86.nasm: the assembler does not support non-intel syntax\n");
-		return -1;
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "x86.nasm: the assembler does not support non-intel syntax");
 	}
 
 	int ifd = rz_file_mkstemp("rz_nasm", &ipath);
 	if (ifd == -1) {
-		return -1;
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "x86.nasm: cannot create a temporary file");
 	}
 
 	int ofd = rz_file_mkstemp("rz_nasm", &opath);
 	if (ofd == -1) {
+		close(ifd);
+		unlink(ipath);
 		free(ipath);
-		return -1;
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "x86.nasm: cannot create a temporary file");
 	}
 
 	char *asm_buf = rz_str_newf("[BITS %i]\nORG 0x%" PFMT64x "\n%s\n", a->bits, a->pc, buf);
@@ -31,12 +41,18 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 
 	close(ifd);
 
+	RzAsmAssembleStatus status = RZ_ASM_ASSEMBLE_OK;
 	if (!rz_sys_cmdf("nasm %s -o %s", ipath, opath)) {
-		ut8 buf[512]; // TODO: remove limits
-		op->size = read(ofd, buf, sizeof(buf));
-		rz_asm_op_set_buf(op, buf, op->size);
+		ut8 obuf[512]; // TODO: remove limits
+		ssize_t size = read(ofd, obuf, sizeof(obuf));
+		if (size > 0) {
+			rz_strbuf_setbin(&op->buf, obuf, size);
+			op->size = (int)size;
+		} else {
+			status = RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
+		}
 	} else {
-		RZ_LOG_ERROR("assembler: x86.nasm: failed to run command 'nasm %s -o %s'\n", ipath, opath);
+		status = rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_EXTERNAL_FAILURE, "x86.nasm: failed to run command 'nasm %s -o %s'", ipath, opath);
 	}
 
 	close(ofd);
@@ -45,7 +61,7 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 	free(ipath);
 	free(opath);
 
-	return op->size;
+	return status;
 }
 
 RzAsmPlugin rz_asm_plugin_x86_nasm = {

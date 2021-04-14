@@ -150,8 +150,9 @@ arch_isa_sources = [
   'isa/arm/arm_il32.c',
   'isa/arm/arm_il64.c',
   'isa/arm/arm_it.c',
-  'isa/arm/armass.c',
-  'isa/arm/armass64.c',
+  'isa/arm/a32_assembler.c',
+  'isa/arm/a64_assembler.c',
+  'isa/arm/arm_assembler.c',
   'isa/avr/assembler.c',
   'isa/avr/avr_esil.c',
   'isa/avr/avr_il.c',
@@ -356,6 +357,7 @@ arch_isa_sources = [
   'isa/vax/vax_dis.c',
   'isa/wasm/wasm.c',
   'isa/x86/common.c',
+  'isa/x86/x86_assembler.c',
   'isa/x86/x86_il.c',
   # 'isa/xap/dis.c',
 ]
@@ -472,7 +474,6 @@ if get_option('use_gpl')
 endif
 
 arch_common_sources = [
-  'acode.c',
   'analysis.c',
   'aop.c',
   'arch.c',
@@ -559,7 +560,6 @@ rz_arch = library('rz_arch', rz_arch_sources,
     capstone_dep,
     zydis_dep,
     mth,
-    dependency('rzspp'),
   ],
   install: true,
   implicit_include_directories: false,
