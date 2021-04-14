@@ -1,4 +1,4 @@
-.Dd January 22, 2024
+.Dd December 12, 2026
 .Dt RZ_ASM 1
 .Os
 .Sh NAME
@@ -6,7 +6,7 @@
 .Nd rizin assembler and disassembler tool
 .Sh SYNOPSIS
 .Nm rz-asm
-.Op Fl ABCdDeIEhjLpqrvxw
+.Op Fl ABCdDeIEhjLqrvxw
 .Op Fl a Ar arch
 .Op Fl b Ar bits
 .Op Fl m Ar plugin
@@ -70,8 +70,6 @@ List supported CPUs for the chosen plugin
 Set start address for code (default 0)
 .It Fl O Ar file
 Output file name (rz-asm -Bf a.asm -O a)
-.It Fl p
-Run SPP over input for assembly
 .It Fl q
 Quiet mode
 .It Fl s Ar syntax
@@ -83,62 +81,191 @@ Use hex dwords instead of hex pairs when assembling
 .It Fl w
 Describe opcode
 .El
-.Sh Directives
+.Sh SOURCE SYNTAX
+The source can have multiple lines, which are assembled as a whole: labels
+can be used before they are defined.
+A single line can contain more statements separated by
+.Ql \&; ,
+while in a multi-line source
+.Ql \&;
+starts a comment.
+Every architecture also accepts
+.Ql //
+and
+.Ql #
+comments and
+.Ql /* ... */
+blocks; ARM also accepts
+.Ql @
+and SuperH
+.Ql \&! .
+.Pp
+A label is a name followed by
+.Ql \&: .
+Expressions can use numbers, character constants (e.g.
+.Ql 'a' ,
+.Ql '\en' ) ,
+labels, constants,
+.Ql \&.
+(the current address) and the C operators.
+An operand written as
+.Ql = Ns Ar expr
+(e.g.
+.Ql ldr r0, =0x12345678 )
+places the value in a literal pool after the code and loads it from there.
+The directives follow the syntax of GNU as.
+.Sh DIRECTIVES
+.Ss Data
 .Bl -tag -width Ic
-.It Ic .intel_syntax
-Use Intel syntax rather than AT&T
-.It Ic .att_syntax
-Use AT&T syntax rather than Intel
-.It Ic .align Ar number
-Set the code or data alignment
-.It Ic .arch Ar name
-Set the code architecture
-.It Ic .arm
-Set the ARM mode (as opposed to Thumb) for ARM architecture
-.It Ic .ascii Ar string
-Define the ASCII string
-.It Ic .asciz Ar string
-Define the zero-ending ASCII string
-.It Ic .bits Ar number
-Define the code bitness
-.It Ic .big_endian
-Set the BE (big endian) byte order
-.It Ic .cpu Ar name
-Set the CPU for the chosen architecture
-.It Ic .data
-Mark the start of the data section
-.It Ic .endian Ar 1|0
-Set the endianness (the byte order) - 1 is BE, 0 is LE
-.It Ic .equ Ar name Ar value
-Define the constant
-.It Ic .fill Ar repeat,size,value
-Fill the data with the repeating value pattern
+.It Ic .ascii Ar string Ns Op , Ar ...
+Emit the strings, without terminator
+.It Ic .asciz Ar string Ns Op , Ar ... , Ic .string
+Emit the zero-terminated strings
+.It Ic .byte Ar expr Ns Op , Ar ... , Ic .db , Ic .int8
+Emit 8-bit integers
+.It Ic .short Ar expr Ns Op , Ar ... , Ic .int16
+Emit 16-bit integers
+.It Ic .long Ar expr Ns Op , Ar ... , Ic .int32
+Emit 32-bit integers
+.It Ic .int64 Ar expr Ns Op , Ar ... , Ic .quad
+Emit 64-bit integers
 .It Ic .hex Ar data
-Define the data in hexadecimal format
-.It Ic .incbin Ar filename
-Include binary file
-.It Ic .int16 Ar number
-Define 16-bit integer
-.It Ic .int32 Ar number
-Define 32-bit integer
-.It Ic .int64 Ar number
-Define 64-bit integer
+Emit the bytes written in hexadecimal
+.It Ic .fill Ar repeat Ns Op , Ar size Ns Op , Ar value
+Emit
+.Ar repeat
+times the
+.Ar size
+bytes of
+.Ar value
+.It Ic .align Ar n Ns Op , Ar fill
+Pad until the address is aligned to
+.Ar n
+bytes (x86, arc, hppa, m68k, or1k, s390, sparc, xtensa) or to 2^n bytes
+(the other architectures)
+.It Ic .section Ar name
+Place the following statements in the section
+.Ar name ;
+the sections are emitted one after the other, starting with
+.Ic .text
+.El
+.Ss Symbols
+.Bl -tag -width Ic
+.It Ic .set Ar name , Ar expr , Ic .equ , Ar name Ic = Ar expr
+Define a constant
+.It Ic .global Ar name , Ic .globl , Ic .glob
+Accepted for compatibility (the output has no symbol table)
+.It Ic .size Ar name , Ar expr
+Accepted for compatibility
+.El
+.Ss Target
+.Bl -tag -width Ic
+.It Ic .arch Ar name
+Select the architecture
+.It Ic .bits Ar number
+Select the bits
+.It Ic .cpu Ar name
+Select the CPU of the architecture
+.It Ic .endian Ar big|little|expr
+Select the byte order (a non-zero expression is big endian)
+.It Ic .big_endian
+Select big endian
+.It Ic .little_endian , Ic .lil_endian
+Select little endian
 .It Ic .kernel Ar name
-Set the kernel for syscalls
-.It Ic .little_endian
-Set the LE (little endian) byte order
-.It Ic .org Ar value
-Set the value of the PC (Program Counter) register
+Accepted for compatibility
 .It Ic .os Ar name
-Set the operating system for syscalls
-.It Ic .short Ar number
-Define 16-bit integer
-.It Ic .string Ar string
-Define the ASCII string
-.It Ic .text
-Mark the start of the text section
+Accepted for compatibility
+.El
+.Ss Source files
+.Bl -tag -width Ic
+.It Ic .include Qq Ar file
+Assemble
+.Ar file
+in place of the directive; a relative path is searched in the directory of the
+including file and then in the current directory
+.El
+.Ss Conditional assembly
+.Bl -tag -width Ic
+.It Ic .if Ar expr
+Assemble the following statements if
+.Ar expr
+is not zero; the expression can use only the constants defined before
+.It Ic .ifeq , .ifne , .ifgt , .ifge , .iflt , .ifle Ar expr
+Compare
+.Ar expr
+with zero
+.It Ic .ifdef , .ifndef , .ifnotdef Ar name
+Check whether
+.Ar name
+was defined before
+.It Ic .ifb , .ifnb Op Ar text
+Check whether the argument is blank
+.It Ic .ifc , .ifnc Ar a , Ar b
+Compare two strings
+.It Ic .ifeqs , .ifnes Qo Ar a Qc , Qo Ar b Qc
+Compare two quoted strings
+.It Ic .elseif Ar expr , Ic .else , Ic .endif
+Continue or end a conditional block
+.It Ic .error Oo Qo Ar message Qc Oc , Ic .err
+Stop with an error
+.It Ic .warning Op Qq Ar message
+Print a warning
+.El
+.Ss Macros and repetitions
+.Bl -tag -width Ic
+.It Ic .macro Ar name Op Ar param Ns Oo = Ns Ar default Oc Ns Oo :req|:vararg Oc ...
+Define a macro, until
+.Ic .endm ;
+in its body
+.Ql \e Ns Ar param
+is the argument,
+.Ql \e@
+the number of expanded macros and
+.Ql \e()
+is empty.
+The macro is used as
+.Ar name Ar arg , Ar ...
+or
+.Ar name Ar param Ns = Ns Ar arg
+.It Ic .exitm
+Stop the expansion of the macro
+.It Ic .purgem Ar name
+Delete a macro
+.It Ic .rept Ar count
+Repeat the statements until
+.Ic .endr
+.Ar count
+times (at most 65535);
+.Ql \e+
+is the iteration number
+.It Ic .irp Ar name , Ar value , Ar ...
+Repeat the statements until
+.Ic .endr
+for each value, with
+.Ql \e Ns Ar name
+replaced by it
+.It Ic .irpc Ar name , Ar characters
+Repeat the statements until
+.Ic .endr
+for each character, with
+.Ql \e Ns Ar name
+replaced by it
+.El
+.Ss Architecture specific
+.Bl -tag -width Ic
+.It Ic .arm
+Select ARM mode (ARM only)
 .It Ic .thumb
-Set the Thumb mode (as opposed to ARM) for ARM architecture
+Select Thumb mode (ARM only)
+.It Ic .thumb_func
+Accepted for compatibility (ARM only)
+.It Ic .syntax Ar unified|divided
+Accepted for compatibility (ARM only)
+.It Ic .intel_syntax Op Ar prefix|noprefix
+Select Intel syntax (x86 only)
+.It Ic .att_syntax Op Ar prefix|noprefix
+Select AT&T syntax (x86 only)
 .El
 .Sh ENVIRONMENT
 RZ_ARCH:      e asm.arch - architecture to assemble or
@@ -150,9 +277,9 @@ RZ_ASM_BITS:  cpu register size (8, 16, 32, 64) (same as rz-asm -b)
 .Pp
 RZ_BITS:      e asm.bits - cpu register size (8, 16, 32, 64) (same as rz-asm -b)
 .Pp
-RZ_DEBUG:     if defined, show error messages and crash signal\n"
+RZ_DEBUG:     if defined, show error messages and crash signal
 .Pp
-RZ_NOPLUGINS: do not load shared plugins (speedup loading)\n"
+RZ_NOPLUGINS: do not load shared plugins (speedup loading)
 .Sh EXAMPLES
 Assemble opcode:
 .Nm rz-asm Fl a Cm x86 Fl b Cm 32 Ar 'mov eax, 33'

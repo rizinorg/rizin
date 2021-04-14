@@ -3220,15 +3220,15 @@ RZ_IPI RzCmdStatus rz_cmd_debug_inject_opcode_handler(RzCore *core, int argc, co
 }
 
 RZ_IPI RzCmdStatus rz_cmd_debug_inject_assembly_handler(RzCore *core, int argc, const char **argv) {
-	RzAsmCode *acode;
+	RzAssemblerOutput *acode;
 	rz_asm_set_pc(core->rasm, core->offset);
-	acode = rz_asm_massemble(core->rasm, argv[1]);
+	acode = rz_asm_assemble_source(core->rasm, argv[1]);
 	if (acode) {
 		rz_reg_arena_push(core->dbg->reg);
-		rz_debug_execute(core->dbg, acode->bytes, acode->len, 0);
+		rz_debug_execute(core->dbg, acode->bytes, acode->size, 0);
 		rz_reg_arena_pop(core->dbg->reg);
 	}
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 	return RZ_CMD_STATUS_OK;
 }
 

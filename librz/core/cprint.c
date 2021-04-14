@@ -46,17 +46,16 @@ RZ_API RZ_OWN char *rz_core_hex_of_assembly(RzCore *core, const char *assembly) 
 		return NULL;
 	}
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_massemble(core->rasm, assembly);
+	RzAssemblerOutput *acode = rz_asm_assemble_source(core->rasm, assembly);
 	if (!acode) {
-		RZ_LOG_ERROR("Fail to assemble by rz_asm_massemble()\n");
+		RZ_LOG_ERROR("Fail to assemble by rz_asm_assemble_source()\n");
 		rz_strbuf_free(buf);
 		return NULL;
 	}
-	for (int i = 0; i < acode->len; i++) {
-		ut8 b = acode->bytes[i]; // core->print->big_endian? (bytes - 1 - i): i ];
-		rz_strbuf_appendf(buf, "%02x", b);
+	for (size_t i = 0; i < acode->size; i++) {
+		rz_strbuf_appendf(buf, "%02x", acode->bytes[i]);
 	}
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 	return rz_strbuf_drain(buf);
 }
 
@@ -73,31 +72,31 @@ RZ_API RZ_OWN char *rz_core_esil_of_assembly(RzCore *core, const char *assembly)
 		return NULL;
 	}
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_massemble(core->rasm, assembly);
+	RzAssemblerOutput *acode = rz_asm_assemble_source(core->rasm, assembly);
 	if (!acode) {
-		RZ_LOG_ERROR("Fail to assemble by rz_asm_massemble()\n");
+		RZ_LOG_ERROR("Fail to assemble by rz_asm_assemble_source()\n");
 		rz_strbuf_free(buf);
 		return NULL;
 	}
-	int printed = 0, bufsz = acode->len;
+	size_t printed = 0, bufsz = acode->size;
 	RzAnalysisOp aop = { 0 };
 	while (printed < bufsz) {
 		aop.size = 0;
 		rz_analysis_op_init(&aop);
 		if (rz_analysis_op(core->analysis, &aop, core->offset,
-			    (const ut8 *)acode->bytes + printed, bufsz - printed, RZ_ANALYSIS_OP_MASK_ESIL) <= 0 ||
+			    acode->bytes + printed, (int)RZ_MIN(bufsz - printed, (size_t)INT_MAX), RZ_ANALYSIS_OP_MASK_ESIL) <= 0 ||
 			aop.size < 1) {
 			RZ_LOG_ERROR("Cannot decode instruction\n");
 			rz_analysis_op_fini(&aop);
 			rz_strbuf_free(buf);
-			rz_asm_code_free(acode);
+			rz_assembler_output_free(acode);
 			return NULL;
 		}
 		rz_strbuf_appendf(buf, "%s\n", RZ_STRBUF_SAFEGET(&aop.esil));
 		printed += aop.size;
 		rz_analysis_op_fini(&aop);
 	}
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 	return rz_strbuf_drain(buf);
 }
 
@@ -115,14 +114,14 @@ RZ_API RZ_OWN char *rz_core_assembly_of_hex(RzCore *core, ut8 *hex, int len) {
 		return NULL;
 	}
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_mdisassemble(core->rasm, hex, len);
-	if (!acode) {
+	char *assembly = len >= 0 ? rz_asm_mdisassemble(core->rasm, hex, len) : NULL;
+	if (!assembly) {
 		RZ_LOG_ERROR("Invalid hexstr\n");
 		rz_strbuf_free(buf);
 		return NULL;
 	}
-	rz_strbuf_append(buf, acode->assembly);
-	rz_asm_code_free(acode);
+	rz_strbuf_append(buf, assembly);
+	free(assembly);
 	return rz_strbuf_drain(buf);
 }
 

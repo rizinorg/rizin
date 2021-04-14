@@ -1858,15 +1858,15 @@ RZ_IPI RzCmdStatus rz_cmd_search_str_chunk_handler(RzCore *core, int argc, const
 RZ_IPI RzCmdStatus rz_cmd_search_assemble_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	rz_return_val_if_fail(core && core->rasm, RZ_CMD_STATUS_ERROR);
 
-	RzAsmCode *acode;
-	if (!(acode = rz_asm_massemble(core->rasm, argv[1]))) {
+	RzAssemblerOutput *acode;
+	if (!(acode = rz_asm_assemble_source(core->rasm, argv[1]))) {
 		RZ_LOG_ERROR("Failed to assemble '%s'\n", argv[1]);
 		RZ_LOG_ERROR("Consider using \"/ad\" instead.\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	size_t len = acode->len;
+	size_t len = acode->size;
 	ut8 *bytes = rz_mem_dup(acode->bytes, len);
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 
 	RzSearchBytesPattern *pattern = rz_search_bytes_pattern_new(bytes, NULL, len, "asm_text", false);
 	return byte_pattern_search(core, pattern, state);

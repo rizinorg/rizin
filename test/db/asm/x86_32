@@ -986,7 +986,7 @@ a "add ax, 0x4" 6683c004
 a "add ax, 0x96" 66059600
 a "add cx, 0x4" 6683c104
 a "add al, byte [eax]" 0200
-aB "add byte [bx + si], al" 670001
+a "add byte [bx + si], al" 670000
 a "add byte [eax], 0x00" 800000
 a "add byte [eax], al" 0000
 a "add dword [eax], 1" 830001
@@ -1004,21 +1004,19 @@ a "add [eax], eax" 0100
 a "add esi,-334" 81c6b2feffff
 a "add byte [0x45342], al" 000542530400
 a "add byte [0x45a42], 0x24" 8005425a040024
-a "add byte [eax + eax], bl" 001c
-aB "addpd xmm0, xmmword [eax]" 660f5800
-aB "addps xmm0, xmmword [eax]" 0f5800
-aB "addsd xmm0, qword [eax]" F20F5800
-aB "addss xmm0, dword [eax]" F30F5800
-aB "addsubpd xmm0, xmmword [eax]" 660fd000
-aB "addsubps xmm0, xmmword [eax]" f20fd000
-a "adx" d4
-aB "aesdeclast xmm0, xmm0" 660f38dfc0
-aB "aesdec xmm0, xmm0" 660f38dec0
-aB "aesenclast xmm0, xmm0" 660f38ddc0
-aB "aesenc xmm0, xmm0" 660f38dcc0
-aB "aesimc xmm0, xmm0" 660f38dbc0
-aB "aeskeygenassist xmm0, xmm0, 0x0" 660f3adfc000
-a "amx" d5
+a "add byte [eax + eax], bl" 001c00
+a "addpd xmm0, xmmword [eax]" 660f5800
+a "addps xmm0, xmmword [eax]" 0f5800
+a "addsd xmm0, qword [eax]" F20F5800
+a "addss xmm0, dword [eax]" F30F5800
+a "addsubpd xmm0, xmmword [eax]" 660fd000
+a "addsubps xmm0, xmmword [eax]" f20fd000
+a "aesdeclast xmm0, xmm0" 660f38dfc0
+a "aesdec xmm0, xmm0" 660f38dec0
+a "aesenclast xmm0, xmm0" 660f38ddc0
+a "aesenc xmm0, xmm0" 660f38dcc0
+a "aesimc xmm0, xmm0" 660f38dbc0
+a "aeskeygenassist xmm0, xmm0, 0x0" 660f3adfc000
 a "and al, 0x00" 2400
 a "and ax, 0x6" 6683e006
 a "and ax, 0x97" 66259700
@@ -1028,16 +1026,16 @@ a "and al, byte [eax]" 2200
 a "and byte [eax], al" 2000
 a "and dword [eax], eax" 2100
 a "and eax, dword [eax]" 2300
-aB "andnpd xmm0, xmmword [eax]" 660f55
-aB "andnps xmm0, xmmword [eax]" 0f5500
-aB "andpd xmm0, xmmword [eax]" 660f54
-aB "andps xmm0, xmmword [eax]" 0f5400
-aB "arpl word [eax], ax" 6300
-aB "blendpd xmm0, xmm0, 0x00" 660f3a0dc000
-aB "blendps xmm0, xmm0, 0x00" 660f3a0cc000
-aB "blendvpd xmm0, xmm0" 660f3815c0
-aB "blendvps xmm0, xmm0" 660f3814c0
-aB "bound eax, qword [eax]" 6200
+a "andnpd xmm0, xmmword [eax]" 660f5500
+a "andnps xmm0, xmmword [eax]" 0f5500
+a "andpd xmm0, xmmword [eax]" 660f5400
+a "andps xmm0, xmmword [eax]" 0f5400
+a "arpl word [eax], ax" 6300
+a "blendpd xmm0, xmm0, 0x00" 660f3a0dc000
+a "blendps xmm0, xmm0, 0x00" 660f3a0cc000
+a "blendvpd xmm0, xmm0" 660f3815c0
+a "blendvps xmm0, xmm0" 660f3814c0
+a "bound eax, qword [eax]" 6200
 a "bsf eax, dword [eax]" 0fbc00
 a "bsr eax, dword [eax]" 0fbd00
 a "bswap eax" 0fc8
@@ -1048,13 +1046,13 @@ a "bswap edi" 0fcf
 a "bswap edx" 0fca
 a "bswap esi" 0fce
 a "bswap esp" 0fcc
-aB "btc dword [eax], eax" 0fbb00
-aB "bt dword [eax], eax" 0fa300
-aB "bt ecx, esp" 0fa3e1
-aB "bt edx, 59" 0fbae23b
-aB "bt ebp, -20" 0fbae5e0
-aB "btr dword [eax], eax" 0fb300
-aB "bts dword [eax], eax" 0fab00
+a "btc dword [eax], eax" 0fbb00
+a "bt dword [eax], eax" 0fa300
+a "bt ecx, esp" 0fa3e1
+a "bt edx, 59" 0fbae23b
+a "bt ebp, -20" 0fbae5ec
+a "btr dword [eax], eax" 0fb300
+a "bts dword [eax], eax" 0fab00
 a "call 0x8049100" e8fb900408 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (bv 32 0x5))) (set esp (var final)) (jmp (bv 32 0x8049100)))
 a "call 4" e8ffffffff 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (bv 32 0x5))) (set esp (var final)) (jmp (bv 32 0x4)))
 a "call 5" e800000000 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (bv 32 0x5))) (set esp (var final)) (jmp (bv 32 0x5)))
@@ -1063,7 +1061,6 @@ a "call ebx" ffd3 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var 
 a "bnd call ebx" f2ffd3
 a "cbw" 6698
 a "cdq" 99
-a "cdqe" 98
 a "clc" f8
 a "cld" fc
 a "clflush byte [eax]" 0fae38
@@ -1103,14 +1100,14 @@ a "cmovns eax, dword eax" 0f49c0
 a "cmovo eax, dword eax" 0f40c0
 a "cmovp eax, dword eax" 0f4ac0
 a "cmovs eax, dword eax" 0f48c0
-a "cmovnbe eax, [eax*2]" 0f470400
+a "cmovnbe eax, [eax*2]" 0f47044500000000
 a "cmovnb eax, [ecx+4]" 0f434104
 a "cmovb eax, [edx*4+edx]" 0f420492
-a "cmovbe eax, [ecx*8]" 0f4604cd
-a "cmovz eax, [ebx*2+44]" 0f44441b2c
+a "cmovbe eax, [ecx*8]" 0f4604cd00000000
+a "cmovz eax, [ebx*2+44]" 0f44045d2c000000
 a "cmovnle ecx, [eax*4+656]" 0f4f0c8590020000
 a "cmovnl edx, [ebp]" 0f4d5500
-a "cmovl eax, [ebp*2+88]" 0f4c442d58
+a "cmovl eax, [ebp*2+88]" 0f4c046d58000000
 a "cmp al, 0x00" 3c00
 a "cmp al, byte [eax]" 3a00
 a "cmp byte [eax], al" 3800
@@ -1120,71 +1117,71 @@ a "cmp eax, dword [eax]" 3b00
 a "cmp eax, ebx" 39d8
 a "cmp ebx, eax" 39c3
 a "cmp edx, esi" 39f2
-aB "cmppd xmm0, xmmword [eax], 0x00" 660fc20000
-aB "cmpps xmm0, xmmword [eax], 0x00" 0fc20000
-aB "cmpss xmm0, dword [eax], 0x00" f30fc20000
-aB "cmppd xmm0, xmmword [eax], 0x02" 660fc20002
-aB "cmpps xmm0, xmmword [eax], 0x02" 0fc20002
-aB "cmpsd xmm0, qword [eax], 0x02" f20fc20002
-aB "cmpss xmm0, dword [eax], 0x02" f30fc20002
-aB "cmppd xmm0, xmmword [eax], 0x01" 660fc20001
-aB "cmpps xmm0, xmmword [eax], 0x01" 0fc20001
-aB "cmpsd xmm0, qword [eax], 0x01" f20fc20001
-aB "cmpss xmm0, dword [eax], 0x01" f30fc20001
-aB "cmppd xmm0, xmmword [eax], 0x04" 660fc20004
-aB "cmpps xmm0, xmmword [eax], 0x04" 0fc20004
-aB "cmpsd xmm0, qword [eax], 0x04" f20fc20004
-aB "cmpss xmm0, dword [eax], 0x04" f30fc20004
-aB "cmppd xmm0, xmmword [eax], 0x06" 660fc20006
-aB "cmpps xmm0, xmmword [eax], 0x06" 0fc20006
-aB "cmpsd xmm0, qword [eax], 0x06" f20fc20006
-aB "cmpss xmm0, dword [eax], 0x06" f30fc20006
-aB "cmppd xmm0, xmmword [eax], 0x05" 660fc20005
-aB "cmpps xmm0, xmmword [eax], 0x05" 0fc20005
-aB "cmpsd xmm0, qword [eax], 0x05" f20fc20005
-aB "cmpss xmm0, dword [eax], 0x05" f30fc20005
-aB "cmppd xmm0, xmmword [eax], 0x07" 660fc20007
-aB "cmpps xmm0, xmmword [eax], 0x07" 0fc20007
-aB "cmpsd xmm0, qword [eax], 0x07" f20fc20007
-aB "cmpss xmm0, dword [eax], 0x07" f30fc20007
+a "cmppd xmm0, xmmword [eax], 0x00" 660fc20000
+a "cmpps xmm0, xmmword [eax], 0x00" 0fc20000
+a "cmpss xmm0, dword [eax], 0x00" f30fc20000
+a "cmppd xmm0, xmmword [eax], 0x02" 660fc20002
+a "cmpps xmm0, xmmword [eax], 0x02" 0fc20002
+a "cmpsd xmm0, qword [eax], 0x02" f20fc20002
+a "cmpss xmm0, dword [eax], 0x02" f30fc20002
+a "cmppd xmm0, xmmword [eax], 0x01" 660fc20001
+a "cmpps xmm0, xmmword [eax], 0x01" 0fc20001
+a "cmpsd xmm0, qword [eax], 0x01" f20fc20001
+a "cmpss xmm0, dword [eax], 0x01" f30fc20001
+a "cmppd xmm0, xmmword [eax], 0x04" 660fc20004
+a "cmpps xmm0, xmmword [eax], 0x04" 0fc20004
+a "cmpsd xmm0, qword [eax], 0x04" f20fc20004
+a "cmpss xmm0, dword [eax], 0x04" f30fc20004
+a "cmppd xmm0, xmmword [eax], 0x06" 660fc20006
+a "cmpps xmm0, xmmword [eax], 0x06" 0fc20006
+a "cmpsd xmm0, qword [eax], 0x06" f20fc20006
+a "cmpss xmm0, dword [eax], 0x06" f30fc20006
+a "cmppd xmm0, xmmword [eax], 0x05" 660fc20005
+a "cmpps xmm0, xmmword [eax], 0x05" 0fc20005
+a "cmpsd xmm0, qword [eax], 0x05" f20fc20005
+a "cmpss xmm0, dword [eax], 0x05" f30fc20005
+a "cmppd xmm0, xmmword [eax], 0x07" 660fc20007
+a "cmpps xmm0, xmmword [eax], 0x07" 0fc20007
+a "cmpsd xmm0, qword [eax], 0x07" f20fc20007
+a "cmpss xmm0, dword [eax], 0x07" f30fc20007
 ad "cmpsb" a6 0x0 (seq (set _src1 (loadw 0 8 (var esi))) (set _src2 (loadw 0 8 (+ (var edi) (<< (cast 32 false (var es)) (bv 8 0x4) false)))) (set _temp (- (var _src1) (var _src2))) (set _result (var _temp)) (set _x (var _src1)) (set _y (var _src2)) (set cf (|| (|| (&& (! (msb (var _x))) (msb (var _y))) (&& (msb (var _y)) (msb (var _result)))) (&& (msb (var _result)) (! (msb (var _x)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (! (msb (var _y)))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (msb (var _y))))) (set af (|| (|| (&& (! (msb (cast 4 false (var _x)))) (msb (cast 4 false (var _y)))) (&& (msb (cast 4 false (var _y))) (msb (cast 4 false (var _result))))) (&& (msb (cast 4 false (var _result))) (! (msb (cast 4 false (var _x))))))) (set _result (var _temp)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (branch (var df) (seq (set esi (+ (var esi) (bv 32 0x1))) (set edi (+ (var edi) (bv 32 0x1)))) (seq (set esi (- (var esi) (bv 32 0x1))) (set edi (- (var edi) (bv 32 0x1))))))
 ad "cmpsd" a7 0x0 (seq (set _src1 (loadw 0 32 (var esi))) (set _src2 (loadw 0 32 (+ (var edi) (<< (cast 32 false (var es)) (bv 8 0x4) false)))) (set _temp (- (var _src1) (var _src2))) (set _result (var _temp)) (set _x (var _src1)) (set _y (var _src2)) (set cf (|| (|| (&& (! (msb (var _x))) (msb (var _y))) (&& (msb (var _y)) (msb (var _result)))) (&& (msb (var _result)) (! (msb (var _x)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (! (msb (var _y)))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (msb (var _y))))) (set af (|| (|| (&& (! (msb (cast 4 false (var _x)))) (msb (cast 4 false (var _y)))) (&& (msb (cast 4 false (var _y))) (msb (cast 4 false (var _result))))) (&& (msb (cast 4 false (var _result))) (! (msb (cast 4 false (var _x))))))) (set _result (var _temp)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (branch (var df) (seq (set esi (+ (var esi) (bv 32 0x4))) (set edi (+ (var edi) (bv 32 0x4)))) (seq (set esi (- (var esi) (bv 32 0x4))) (set edi (- (var edi) (bv 32 0x4))))))
 aB "cmpsd xmm0, qword [eax]" f20fc20000
-aB "cmppd xmm0, xmmword [eax], 0x03" 660fc20003
-aB "cmpps xmm0, xmmword [eax], 0x03" 0fc20003
-aB "cmpsd xmm0, qword [eax], 0x03" f20fc20003
-aB "cmpss xmm0, dword [eax], 0x03" f30fc20003
+a "cmppd xmm0, xmmword [eax], 0x03" 660fc20003
+a "cmpps xmm0, xmmword [eax], 0x03" 0fc20003
+a "cmpsd xmm0, qword [eax], 0x03" f20fc20003
+a "cmpss xmm0, dword [eax], 0x03" f30fc20003
 aB "cmpxchg16b [eax]" 67480f0c70
 aB "cmpxchg8b dword [eax]" 0fc7c0
-aB "cmpxchg byte [eax], al" 0fb000
-aB "cmpxchg dword [eax], eax" 0fb100
+a "cmpxchg byte [eax], al" 0fb000
+a "cmpxchg dword [eax], eax" 0fb100
 aB "comisd xmm0, xmmword [eax]" 660f2f00
 aB "comiss xmm0, xmmword [eax]" 0f2f00
 a "cpuid" 0fa2
-aB "crc32 eax, byte [eax]" f20f38f0
-aB "crc32 eax, dword [eax]" f20f38f1
-aB "cvtdq2pd xmm0, qword [eax]" f30fe600
-aB "cvtdq2ps xmm0, xmmword [eax]" 0f5b00
-aB "cvtpd2dq xmm0, xmmword [eax]" f20fe600
-aB "cvtpd2pi mm0, xmmword [eax]" 660f2d00
-aB "cvtpd2ps xmm0, xmmword [eax]" 660f5a00
-aB "cvtpi2pd xmm0, qword [eax]" 660f2a00
-aB "cvtpi2ps xmm0, qword [eax]" 0f2a00
-aB "cvtps2dq xmm0, xmmword [eax]" 660f5b00
-aB "cvtps2pd xmm0, qword [eax]" 0f5a00
-aB "cvtps2pi mm0, qword [eax]" 0f2d00
-aB "cvtsd2si eax, qword [eax]" f20f2d00
-aB "cvtsd2ss xmm0, qword [eax]" f20f5a00
-aB "cvtsi2sd xmm0, dword [eax]" f20f2a00
-aB "cvtsi2ss xmm0, dword [eax]" f30f2a00
-aB "cvtss2sd xmm0, dword [eax]" f30f5a00
-aB "cvtss2si eax, dword [eax]" f30f2d00
-aB "cvttpd2dq xmm0, xmmword [eax]" 660fe600
-aB "cvttpd2pi mm0, xmmword [eax]" 660f2c00
-aB "cvttps2dq xmm0, xmmword [eax]" f30f5b00
-aB "cvttps2pi mm0, qword [eax]" 0f2c00
-aB "cvttsd2si eax, qword [eax]" f20f2c00
-aB "cvttss2si eax, dword [eax]" f30f2c00
+a "crc32 eax, byte [eax]" f20f38f000
+a "crc32 eax, dword [eax]" f20f38f100
+a "cvtdq2pd xmm0, qword [eax]" f30fe600
+a "cvtdq2ps xmm0, xmmword [eax]" 0f5b00
+a "cvtpd2dq xmm0, xmmword [eax]" f20fe600
+a "cvtpd2pi mm0, xmmword [eax]" 660f2d00
+a "cvtpd2ps xmm0, xmmword [eax]" 660f5a00
+a "cvtpi2pd xmm0, qword [eax]" 660f2a00
+a "cvtpi2ps xmm0, qword [eax]" 0f2a00
+a "cvtps2dq xmm0, xmmword [eax]" 660f5b00
+a "cvtps2pd xmm0, qword [eax]" 0f5a00
+a "cvtps2pi mm0, qword [eax]" 0f2d00
+a "cvtsd2si eax, qword [eax]" f20f2d00
+a "cvtsd2ss xmm0, qword [eax]" f20f5a00
+a "cvtsi2sd xmm0, dword [eax]" f20f2a00
+a "cvtsi2ss xmm0, dword [eax]" f30f2a00
+a "cvtss2sd xmm0, dword [eax]" f30f5a00
+a "cvtss2si eax, dword [eax]" f30f2d00
+a "cvttpd2dq xmm0, xmmword [eax]" 660fe600
+a "cvttpd2pi mm0, xmmword [eax]" 660f2c00
+a "cvttps2dq xmm0, xmmword [eax]" f30f5b00
+a "cvttps2pi mm0, qword [eax]" 0f2c00
+a "cvttsd2si eax, qword [eax]" f20f2c00
+a "cvttss2si eax, dword [eax]" f30f2c00
 a "cwd" 6699
 a "cwde" 98
 a "daa" 27
@@ -1200,26 +1197,26 @@ a "dec edx" 4a
 a "dec esi" 4e
 a "dec esp" 4c
 a "div byte [eax]" f630
-aB "divpd xmm0, xmmword [eax]" 660f5e00
-aB "divps xmm0, xmmword [eax]" 0f5e00
-aB "divsd xmm0, qword [eax]" f20f5e00
-aB "divss xmm0, dword [eax]" f30f5e00
-aB "dppd xmm0, xmm0, 0x00" 660f3a41c000
-aB "dpps xmm0, xmm0, 0x00" 660f3a40c000
+a "divpd xmm0, xmmword [eax]" 660f5e00
+a "divps xmm0, xmmword [eax]" 0f5e00
+a "divsd xmm0, qword [eax]" f20f5e00
+a "divss xmm0, dword [eax]" f30f5e00
+a "dppd xmm0, xmm0, 0x00" 660f3a41c000
+a "dpps xmm0, xmm0, 0x00" 660f3a40c000
 a "emms" 0f77
-aB "extractps eax, xmm0, 0x00" 660f3a17c000
-aB "extrq xmm0, 0x0, 0x0" 660f78c00000
-aB "extrq xmm0, xmm0" 660f7900
+a "extractps eax, xmm0, 0x00" 660f3a17c000
+a "extrq xmm0, 0x0, 0x0" 660f78c00000
+a "extrq xmm0, xmm0" 660f79c0
 a "femms" 0f0e
 a "fsincos" d9fb
 a "fxrstor [eax]" 0fae08
 a "fxsave [eax]" 0fae00
 a "getsec" 0f37
-aB "haddpd xmm0, xmmword [eax]" 660f7c00
-aB "haddps xmm0, xmmword [eax]" f20f7c00
+a "haddpd xmm0, xmmword [eax]" 660f7c00
+a "haddps xmm0, xmmword [eax]" f20f7c00
 a "hlt" f4
-aB "hsubpd xmm0, xmmword [eax]" 660f7d00
-aB "hsubps xmm0, xmmword [eax]" f20f7d00
+a "hsubpd xmm0, xmmword [eax]" 660f7d00
+a "hsubps xmm0, xmmword [eax]" f20f7d00
 a "idiv byte [eax]" f638
 a "imul eax" f7e8 0x0 (seq (set _tmp_xp (* (cast 64 (msb (var eax)) (var eax)) (cast 64 (msb (var eax)) (var eax)))) (set eax (cast 32 false (var _tmp_xp))) (set edx (cast 32 false (>> (var _tmp_xp) (bv 8 0x20) false))) (branch (== (cast 64 (msb (cast 32 false (var _tmp_xp))) (cast 32 false (var _tmp_xp))) (var _tmp_xp)) (seq (set cf false) (set of false)) (seq (set cf true) (set of true))))
 a "imul edx" f7ea 0x0 (seq (set _tmp_xp (* (cast 64 (msb (var eax)) (var eax)) (cast 64 (msb (var edx)) (var edx)))) (set eax (cast 32 false (var _tmp_xp))) (set edx (cast 32 false (>> (var _tmp_xp) (bv 8 0x20) false))) (branch (== (cast 64 (msb (cast 32 false (var _tmp_xp))) (cast 32 false (var _tmp_xp))) (var _tmp_xp)) (seq (set cf false) (set of false)) (seq (set cf true) (set of true))))
@@ -1250,7 +1247,7 @@ a "in eax, 0x8c" e58c 0x0 (goto port)
 a "in eax, dx" ed 0x0 (goto port)
 a "insb" 6c
 a "insd" 6d
-aB "insertps xmm0, xmm0, 0x00" 660f3a21c000
+a "insertps xmm0, xmm0, 0x00" 660f3a21c000
 a "int 0x21" cd21 0x0 (goto int)
 a "int 1" cd01 0x0 (goto int)
 a "int1" f1
@@ -1258,8 +1255,8 @@ a "int3" cc
 a "int 3" cd03 0x0 (goto int)
 a "into" ce
 a "invd" 0f08
-aB "invlpga" 0f01df
-aB "invlpg byte [eax]" 0f0138
+a "invlpga" 0f01df
+a "invlpg byte [eax]" 0f0138
 a "iret" 66cf
 a "iretd" cf
 a "jnbe 0x8049300" 0f87fa920408 0x0 (branch (&& (! (var cf)) (! (var zf))) (jmp (bv 32 0x8049300)) nop)
@@ -1304,7 +1301,7 @@ a "jmp [ebx+43]" ff632b 0x0 (jmp (cast 32 false (loadw 0 32 (+ (var ebx) (bv 32 
 a "jmp [ecx+200]" ffa1c8000000 0x0 (jmp (cast 32 false (loadw 0 32 (+ (var ecx) (bv 32 0xc8)))))
 a "jmp [edx-10]" ff62f6 0x0 (jmp (cast 32 false (loadw 0 32 (+ (var edx) (bv 32 0xfffffff6)))))
 a "jmp [eax-140]" ffa074ffffff 0x0 (jmp (cast 32 false (loadw 0 32 (+ (var eax) (bv 32 0xffffff74)))))
-a "bnd jmp 0x82" f2e97d000000
+a "bnd jmp 0x82" f2eb7f
 a "jnz 0x6" 7504 0x0 (branch (! (var zf)) (jmp (bv 32 0x6)) nop)
 a "jno 0x2" 7100 0x0 (branch (! (var of)) (jmp (bv 32 0x2)) nop)
 a "jno 0x6" 7104 0x0 (branch (! (var of)) (jmp (bv 32 0x6)) nop)
@@ -1360,13 +1357,13 @@ a "jpe short 22" 7a14 0x0 (branch (var pf) (jmp (bv 32 0x16)) nop)
 a "jnp short 64" 7b3e 0x0 (branch (! (var pf)) (jmp (bv 32 0x40)) nop)
 a "jpo short 88" 7b56 0x0 (branch (! (var pf)) (jmp (bv 32 0x58)) nop)
 a "lahf" 9f
-aB "lar eax, word [eax]" 0f02
-aB "lcall 0x00, 0x00" 9a
-aB "lcall [0x0]" ff1c2500000000
-aB "lcall [eax]" ff18
-aB "lddqu xmm0, xmmword [eax]" f20ff000
-aB "ldmxcsr [eax]" 0fae10
-aB "lds eax, fword [eax]" c500
+a "lar eax, word [eax]" 0f0200
+a "lcall 0x00, 0x00" 9a000000000000
+a "lcall [0x0]" ff1d00000000
+a "lcall [eax]" ff18
+a "lddqu xmm0, xmmword [eax]" f20ff000
+a "ldmxcsr [eax]" 0fae10
+a "lds eax, fword [eax]" c500
 a "lea eax, [4]" 8d0504000000 0x0 (set eax (cast 32 false (bv 32 0x4)))
 a "lea eax, [eax+4]" 8d4004 0x0 (set eax (cast 32 false (+ (var eax) (bv 32 0x4))))
 a "lea eax, [eax]" 8d00 0x0 (set eax (cast 32 false (var eax)))
@@ -1381,42 +1378,42 @@ a "lea ebx, [eax+4]" 8d5804 0x0 (set ebx (cast 32 false (+ (var eax) (bv 32 0x4)
 a "lea ebx, [ebp+324]" 8d9d44010000 0x0 (set ebx (cast 32 false (+ (+ (var ebp) (bv 32 0x144)) (<< (cast 32 false (var ss)) (bv 8 0x4) false))))
 a "lea ebx, [ebp]" 8d5d00 0x0 (set ebx (cast 32 false (+ (var ebp) (<< (cast 32 false (var ss)) (bv 8 0x4) false))))
 a "lea edx, [0x4422221d]" 8d151d222244 0x0 (set edx (cast 32 false (bv 32 0x4422221d)))
-a "lea edx, 0x2c4b" 8d154b2c0000 0x0 (set edx (cast 32 false (bv 32 0x2c4b)))
+a "lea edx, [0x2c4b]" 8d154b2c0000 0x0 (set edx (cast 32 false (bv 32 0x2c4b)))
 a "les eax, [eax]" c400 0x0 (set eax (+ (var eax) (<< (cast 32 false (var es)) (bv 8 0x4) false)))
 a "les eax, [eax+12]" c4400c 0x0 (set eax (+ (+ (var eax) (bv 32 0xc)) (<< (cast 32 false (var es)) (bv 8 0x4) false)))
 a "les eax, [eax-233]" c48017ffffff 0x0 (set eax (+ (+ (var eax) (bv 32 0xffffff17)) (<< (cast 32 false (var es)) (bv 8 0x4) false)))
 a "lfence" 0faee8
-aB "lfs eax, dword [eax]" 0fb400
+a "lfs eax, dword [eax]" 0fb400
 a "lgdt [eax]" 0f0110
-aB "lgs eax, dword [eax]" 0fb500
+a "lgs eax, dword [eax]" 0fb500
 a "lidt [eax]" 0f0118
 a "lldt ax" 0f00d0
 a "lldt word [eax]" 0f0010
 a "lmsw ax" 0f01f0
 a "lmsw word [eax]" 0f0130
-aB "lock and word [fs:bx + si], si" 646766f02130
+a "lock and word [fs:bx + si], si" 646766f02130
 aB "lock cmpxchg8b" f00fc7c0
-aB "lock mov dword [eax], eax" f08900
-aB "lock mov eax, eax" f089c0
+a "lock mov dword [eax], eax" f08900
+a "lock mov eax, eax" f089c0
 a "lodsb" ac
 a "lodsd" ad
-aB "loop 3" 66e200
+a "loop 3" e201
 aB "lsl eax, dword [eax]" 0f03
-aB "lss eax, dword [eax]" 0fb200
-aB "ltr ax" 0f00d8
-aB "ltr word [eax]" 0f0018
-aB "lzcnt eax, dword [eax]" f30fbd00
-aB "maskmovdqu xmm0, xmm0" 660ff7
-aB "maskmovq mm0, mm0" 0ff7
-aB "maxpd xmm0, xmmword [eax]" 660f5f00
-aB "maxps xmm0, xmmword [eax]" 0f5f00
-aB "maxsd xmm0, qword [eax]" f20f5f00
-aB "maxss xmm0, dword [eax]" f30f5f00
+a "lss eax, dword [eax]" 0fb200
+a "ltr ax" 0f00d8
+a "ltr word [eax]" 0f0018
+a "lzcnt eax, dword [eax]" f30fbd00
+a "maskmovdqu xmm0, xmm0" 660ff7c0
+a "maskmovq mm0, mm0" 0ff7c0
+a "maxpd xmm0, xmmword [eax]" 660f5f00
+a "maxps xmm0, xmmword [eax]" 0f5f00
+a "maxsd xmm0, qword [eax]" f20f5f00
+a "maxss xmm0, dword [eax]" f30f5f00
 a "mfence" 0faef0
-aB "minpd xmm0, xmmword [eax]" 660f5d00
-aB "minps xmm0, xmmword [eax]" 0f5d00
-aB "minsd xmm0, qword [eax]" f20f5d00
-aB "minss xmm0, dword [eax]" f30f5d00
+a "minpd xmm0, xmmword [eax]" 660f5d00
+a "minps xmm0, xmmword [eax]" 0f5d00
+a "minsd xmm0, qword [eax]" f20f5d00
+a "minss xmm0, dword [eax]" f30f5d00
 a "monitor" 0f01c8
 a "mov [33], ebp" 892d21000000 0x0 (storew 0 (bv 32 0x21) (var ebp))
 a "mov [33], ebx" 891d21000000 0x0 (storew 0 (bv 32 0x21) (var ebx))
@@ -1430,33 +1427,33 @@ a "mov al, 0x00" b000 0x0 (set eax (| (& (var eax) (~ (bv 32 0xff))) (cast 32 fa
 a "mov al, byte [0x0]" a000000000 0x0 (set eax (| (& (var eax) (~ (bv 32 0xff))) (cast 32 false (loadw 0 8 (bv 32 0x0)))))
 a "mov al, byte [eax]" 8a00 0x0 (set eax (| (& (var eax) (~ (bv 32 0xff))) (cast 32 false (loadw 0 8 (var eax)))))
 a "mov al, [eax]" 8a00 0x0 (set eax (| (& (var eax) (~ (bv 32 0xff))) (cast 32 false (loadw 0 8 (var eax)))))
-aB "movapd xmm0, xmmword [eax]" 660f2800
-aB "movapd xmmword [eax], xmm0" 660f2900
-aB "movaps xmm0, xmmword [eax]" 0f2800
-aB "movaps xmmword [eax], xmm0" 0f2900
-aB "movbe dword [eax], eax" 0f38f100
-aB "movbe eax, dword [eax]" 0f38f000
+a "movapd xmm0, xmmword [eax]" 660f2800
+a "movapd xmmword [eax], xmm0" 660f2900
+a "movaps xmm0, xmmword [eax]" 0f2800
+a "movaps xmmword [eax], xmm0" 0f2900
+a "movbe dword [eax], eax" 0f38f100
+a "movbe eax, dword [eax]" 0f38f000
 a "mov bh, 0x00" b700 0x0 (set ebx (| (& (var ebx) (~ (bv 32 0xff00))) (<< (cast 32 false (bv 8 0x0)) (bv 8 0x8) false)))
 a "mov bl, 0x00" b300 0x0 (set ebx (| (& (var ebx) (~ (bv 32 0xff))) (cast 32 false (bv 8 0x0))))
-a "mov byte [0x0], al" 880500000000 0x0 (storew 0 (bv 32 0x0) (cast 8 false (var eax)))
+a "mov byte [0x0], al" a200000000 0x0 (storew 0 (bv 32 0x0) (cast 8 false (var eax)))
 a "mov ch, 0x00" b500 0x0 (set ecx (| (& (var ecx) (~ (bv 32 0xff00))) (<< (cast 32 false (bv 8 0x0)) (bv 8 0x8) false)))
 a "mov cl, 0x00" b100 0x0 (set ecx (| (& (var ecx) (~ (bv 32 0xff))) (cast 32 false (bv 8 0x0))))
 a "mov cr0, eax" 0f22c0 0x0 (set cr0 (var eax))
-aB "movddup xmm0, qword [eax]" f20f1200
-aB "movd dword [eax], mm0" 0f7e00
-aB "movd dword [eax], xmm0" 660f7e00
+a "movddup xmm0, qword [eax]" f20f1200
+a "movd dword [eax], mm0" 0f7e00
+a "movd dword [eax], xmm0" 660f7e00
 a "mov dh, 0x00" b600 0x0 (set edx (| (& (var edx) (~ (bv 32 0xff00))) (<< (cast 32 false (bv 8 0x0)) (bv 8 0x8) false)))
 a "mov dl, 0x00" b200 0x0 (set edx (| (& (var edx) (~ (bv 32 0xff))) (cast 32 false (bv 8 0x0))))
-aB "movd mm0, dword [eax]" 0f6e00
-aB "movdq2q mm0, xmm0" f20fd6
-aB "movdqa xmm0, xmmword [eax]" 660f6f00
-aB "movdqa xmmword [eax], xmm0" 660f7f00
-aB "movdqu xmm0, xmmword [eax]" f30f6f00
-aB "movdqu xmmword [eax], xmm0" f30f7f00
+a "movd mm0, dword [eax]" 0f6e00
+a "movdq2q mm0, xmm0" f20fd6c0
+a "movdqa xmm0, xmmword [eax]" 660f6f00
+a "movdqa xmmword [eax], xmm0" 660f7f00
+a "movdqu xmm0, xmmword [eax]" f30f6f00
+a "movdqu xmmword [eax], xmm0" f30f7f00
 a "mov dr0, eax" 0f23c0 0x0 (set dr0 (var eax))
-a "mov dword [0x0], eax" 890500000000 0x0 (storew 0 (bv 32 0x0) (var eax))
-aB "mov dword cs:[eax], eax" 2e8900
-aB "mov dword ds:[eax], eax" 3e8900
+a "mov dword [0x0], eax" a300000000 0x0 (storew 0 (bv 32 0x0) (var eax))
+a "mov dword cs:[eax], eax" 2e8900
+a "mov dword ds:[eax], eax" 3e8900
 a "mov dword [eax], 0x00" c70000000000 0x0 (storew 0 (var eax) (bv 32 0x0))
 a "mov dword [eax], 0x6f77206f" c7006f20776f 0x0 (storew 0 (var eax) (bv 32 0x6f77206f))
 a "mov dword [eax+16], 0x6f77206f" c740106f20776f 0x0 (storew 0 (+ (var eax) (bv 32 0x10)) (bv 32 0x6f77206f))
@@ -1473,16 +1470,16 @@ a "mov dword [ebp+16], 0x6f77206f" c745106f20776f 0x0 (storew 0 (+ (+ (var ebp) 
 a "mov dword [ebp-312], 3" c785c8feffff03000000 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0xfffffec8)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (bv 32 0x3))
 a "mov dword [ebp+4], 1" c7450401000000 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (bv 32 0x1))
 a "mov dword [ebp+450], 0x6f77206f" c785c20100006f20776f 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x1c2)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (bv 32 0x6f77206f))
-aB "mov dword es:[eax], eax" 268900
+a "mov dword es:[eax], eax" 268900
 a "mov dword [esi+4], 33" c7460421000000 0x0 (storew 0 (+ (var esi) (bv 32 0x4)) (bv 32 0x21))
 a "mov dword [esp-312], 321" c78424c8feffff41010000 0x0 (storew 0 (+ (+ (var esp) (bv 32 0xfffffec8)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (bv 32 0x141))
 a "mov dword [esp], 3" c7042403000000 0x0 (storew 0 (+ (var esp) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (bv 32 0x3))
 a "mov dword [esp+4], 1" c744240401000000 0x0 (storew 0 (+ (+ (var esp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (bv 32 0x1))
-aB "mov dword fs:[eax], eax" 648900
-aB "mov dword gs:[eax], eax" 658900
-aB "mov dword ss:[eax], eax" 368900
-aB "mov eax, dword fs:[1]" 648b042501000000
-aB "movd xmm0, dword [eax]" 660f6e00
+a "mov dword fs:[eax], eax" 648900
+a "mov dword gs:[eax], eax" 658900
+a "mov dword ss:[eax], eax" 368900
+a "mov eax, dword fs:[1]" 64a101000000
+a "movd xmm0, dword [eax]" 660f6e00
 a "mov eax, 0x00" b800000000 0x0 (set eax (bv 32 0x0))
 a "mov [eax], 0x00" c70000000000 0x0 (storew 0 (var eax) (bv 32 0x0))
 a "mov eax, 0x8049000" b800900408 0x0 (set eax (bv 32 0x8049000))
@@ -1501,10 +1498,10 @@ a "mov ecx, dword [1]" 8b0d01000000 0x0 (set ecx (loadw 0 32 (bv 32 0x1)))
 a "mov eax, dword [eax]" 8b00 0x0 (set eax (loadw 0 32 (var eax)))
 a "mov eax, dword [ebp]" 8b4500 0x0 (set eax (loadw 0 32 (+ (var ebp) (<< (cast 32 false (var ss)) (bv 8 0x4) false))))
 a "mov eax, dword [esp]" 8b0424 0x0 (set eax (loadw 0 32 (+ (var esp) (<< (cast 32 false (var ss)) (bv 8 0x4) false))))
-aB "mov eax, dword fs:[ebp]" 648b4500
+a "mov eax, dword fs:[ebp]" 648b4500
 a "mov eax, [eax+1337]" 8b8039050000 0x0 (set eax (loadw 0 32 (+ (var eax) (bv 32 0x539))))
-a "mov ecx, [eip+1337]" 8b0d39050000 0x0 (set ecx (loadw 0 32 (bv 32 0x539)))
-a "mov ecx, [eip+13]" 8b0d0d000000 0x0 (set ecx (loadw 0 32 (bv 32 0xd)))
+a "mov ecx, [1337]" 8b0d39050000 0x0 (set ecx (loadw 0 32 (bv 32 0x539)))
+a "mov ecx, [13]" 8b0d0d000000 0x0 (set ecx (loadw 0 32 (bv 32 0xd)))
 a "mov eax, [eax-1337]" 8b80c7faffff 0x0 (set eax (loadw 0 32 (+ (var eax) (bv 32 0xfffffac7))))
 a "mov eax,[eax*4+32]" 8b048520000000 0x0 (set eax (loadw 0 32 (+ (* (var eax) (bv 32 0x4)) (bv 32 0x20))))
 a "mov eax,[eax*4-32]" 8b0485e0ffffff 0x0 (set eax (loadw 0 32 (+ (* (var eax) (bv 32 0x4)) (bv 32 0xffffffe0))))
@@ -1517,7 +1514,7 @@ a "mov byte [eax], al" 8800 0x0 (storew 0 (var eax) (cast 8 false (var eax)))
 a "mov eax, eax" 89c0 0x0 (set eax (var eax))
 a "mov eax, [eax]" 8b00 0x0 (set eax (loadw 0 32 (var eax)))
 a "mov [eax+eax], eax" 890400 0x0 (storew 0 (+ (var eax) (* (var eax) (bv 32 0x1))) (var eax))
-aB "mov eax,[eax+ebx*4+32]" 8b449820
+a "mov eax,[eax+ebx*4+32]" 8b449820
 a "mov [eax+eax], ebx" 891c00 0x0 (storew 0 (+ (var eax) (* (var eax) (bv 32 0x1))) (var ebx))
 a "mov [eax+eax], ecx" 890c00 0x0 (storew 0 (+ (var eax) (* (var eax) (bv 32 0x1))) (var ecx))
 a "mov eax, [ebp]" 8b4500 0x0 (set eax (loadw 0 32 (+ (var ebp) (<< (cast 32 false (var ss)) (bv 8 0x4) false))))
@@ -1532,9 +1529,9 @@ a "mov eax, [esp+4]" 8b442404 0x0 (set eax (loadw 0 32 (+ (+ (var esp) (bv 32 0x
 a "mov eax, esp" 89e0 0x0 (set eax (var esp))
 a "mov eax, [esp]" 8b0424 0x0 (set eax (loadw 0 32 (+ (var esp) (<< (cast 32 false (var ss)) (bv 8 0x4) false))))
 a "mov ebp, 0x00" bd00000000 0x0 (set ebp (bv 32 0x0))
-a "mov [ebp+4], eax" 898504000000 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var eax))
-a "mov [ebp+4], ebx" 899d04000000 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var ebx))
-a "mov [ebp+4], ecx" 898d04000000 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var ecx))
+a "mov [ebp+4], eax" 894504 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var eax))
+a "mov [ebp+4], ebx" 895d04 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var ebx))
+a "mov [ebp+4], ecx" 894d04 0x0 (storew 0 (+ (+ (var ebp) (bv 32 0x4)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var ecx))
 a "mov ebx, 0x00" bb00000000 0x0 (set ebx (bv 32 0x0))
 a "mov [ebx+2], ebx" 895b02 0x0 (storew 0 (+ (var ebx) (bv 32 0x2)) (var ebx))
 a "mov [ebx-2], ecx" 894bfe 0x0 (storew 0 (+ (var ebx) (bv 32 0xfffffffe)) (var ecx))
@@ -1559,196 +1556,196 @@ a "mov [esp+2], ebx" 895c2402 0x0 (storew 0 (+ (+ (var esp) (bv 32 0x2)) (<< (ca
 a "mov [esp-2], ebx" 895c24fe 0x0 (storew 0 (+ (+ (var esp) (bv 32 0xfffffffe)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var ebx))
 a "mov [esp-233], ebx" 899c2417ffffff 0x0 (storew 0 (+ (+ (var esp) (bv 32 0xffffff17)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var ebx))
 a "mov [esp+454], ebx" 899c24c6010000 0x0 (storew 0 (+ (+ (var esp) (bv 32 0x1c6)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)) (var ebx))
-aB "mov es, word [eax]" 8e00
-aB "movhlps xmm0, xmm0" 0f12
-aB "movhpd qword [eax], xmm0" 660f1700
-aB "movhpd xmm0, qword [eax]" 660f1600
-aB "movhps qword [eax], xmm0" 0f17
-aB "movhps xmm0, qword [eax]" 0f16
-aB "movlhps xmm0, xmm0" 0f16
-aB "movlpd qword [eax], xmm0" 660f1300
-aB "movlpd xmm0, qword [eax]" 660f1200
-aB "movlps qword [eax], xmm0" 0f13
-aB "movlps xmm0, qword [eax]" 0f12
-aB "movmskpd eax, xmm0" 660f50c0
-aB "movmskps eax, xmm0" 0f50c0
-aB "movntdqa xmm0, xmmword [eax]" 660f382a00
-aB "movntdq xmmword [eax], xmm0" 660fe700
-aB "movnti dword [eax], eax" 0fc300
-aB "movntpd xmmword [eax], xmm0" 660f2b00
-aB "movntps xmmword [eax], xmm0" 0f2b00
-aB "movntq qword [eax], mm0" 0fe700
-aB "movq2dq xmm0, mm0" f30fd6
-aB "movq mm0, qword [eax]" 0f6f00
-aB "movq qword [eax], mm0" 0f7f00
-aB "movq qword [eax], xmm0" 660fd600
-aB "movq xmm0, qword [eax]" f30f7e00
+a "mov es, word [eax]" 8e00
+a "movhlps xmm0, xmm0" 0f12c0
+a "movhpd qword [eax], xmm0" 660f1700
+a "movhpd xmm0, qword [eax]" 660f1600
+a "movhps qword [eax], xmm0" 0f1700
+a "movhps xmm0, qword [eax]" 0f1600
+a "movlhps xmm0, xmm0" 0f16c0
+a "movlpd qword [eax], xmm0" 660f1300
+a "movlpd xmm0, qword [eax]" 660f1200
+a "movlps qword [eax], xmm0" 0f1300
+a "movlps xmm0, qword [eax]" 0f1200
+a "movmskpd eax, xmm0" 660f50c0
+a "movmskps eax, xmm0" 0f50c0
+a "movntdqa xmm0, xmmword [eax]" 660f382a00
+a "movntdq xmmword [eax], xmm0" 660fe700
+a "movnti dword [eax], eax" 0fc300
+a "movntpd xmmword [eax], xmm0" 660f2b00
+a "movntps xmmword [eax], xmm0" 0f2b00
+a "movntq qword [eax], mm0" 0fe700
+a "movq2dq xmm0, mm0" f30fd6c0
+a "movq mm0, qword [eax]" 0f6f00
+a "movq qword [eax], mm0" 0f7f00
+a "movq qword [eax], xmm0" 660fd600
+a "movq xmm0, qword [eax]" f30f7e00
 a "movsb" a4 0x0 (seq (storew 0 (+ (var edi) (<< (cast 32 false (var es)) (bv 8 0x4) false)) (loadw 0 8 (var esi))) (branch (var df) (seq (set esi (- (var esi) (bv 32 0x1))) (set edi (- (var edi) (bv 32 0x1)))) (seq (set esi (+ (var esi) (bv 32 0x1))) (set edi (+ (var edi) (bv 32 0x1))))))
 a "movsd" a5 0x0 (seq (storew 0 (+ (var edi) (<< (cast 32 false (var es)) (bv 8 0x4) false)) (loadw 0 32 (var esi))) (branch (var df) (seq (set esi (- (var esi) (bv 32 0x4))) (set edi (- (var edi) (bv 32 0x4)))) (seq (set esi (+ (var esi) (bv 32 0x4))) (set edi (+ (var edi) (bv 32 0x4))))))
 aB "movsd dword es:[edi], dword ptr fs:[esi]" 64a5
-aB "movsd qword [eax], xmm0" f20f1100
-aB "movsd xmm0, qword [eax]" f20f1000
-aB "movshdup xmm0, xmmword [eax]" f30f1600
-aB "movsldup xmm0, xmmword [eax]" f30f1200
-aB "movss dword [eax], xmm0" f30f1100
-aB "movss xmm0, dword [eax]" f30f1000
+a "movsd qword [eax], xmm0" f20f1100
+a "movsd xmm0, qword [eax]" f20f1000
+a "movshdup xmm0, xmmword [eax]" f30f1600
+a "movsldup xmm0, xmmword [eax]" f30f1200
+a "movss dword [eax], xmm0" f30f1100
+a "movss xmm0, dword [eax]" f30f1000
 a "movsx eax, byte [eax]" 0fbe00
 a "movsx eax, word [eax]" 0fbf00
-aB "movupd xmm0, xmmword [eax]" 660f1000
-aB "movupd xmmword [eax], xmm0" 660f1100
-aB "movups xmm0, xmmword [eax]" 0f10
-aB "movups xmmword [eax], xmm0" 0f11
+a "movupd xmm0, xmmword [eax]" 660f1000
+a "movupd xmmword [eax], xmm0" 660f1100
+a "movups xmm0, xmmword [eax]" 0f1000
+a "movups xmmword [eax], xmm0" 0f1100
 a "mov word [eax], es" 8c00 0x0 (storew 0 (var eax) (var es))
 a "movzx eax, byte [eax]" 0fb600
 a "movzx ecx, byte [esp]" 0fb60c24
 a "movzx eax, word [eax]" 0fb700
 a "movzx edx, word [esp]" 0fb71424
-aB "mpsadbw xmm0, xmm0, 0x00" 660f3a42c000
+a "mpsadbw xmm0, xmm0, 0x00" 660f3a42c000
 ad "mul byte [eax]" f620 0x0 (seq (set _mul (* (cast 16 false (cast 8 false (var eax))) (cast 16 false (loadw 0 8 (var eax))))) (set eax (| (& (var eax) (~ (bv 32 0xffff))) (cast 32 false (var _mul)))) (branch (is_zero (>> (var _mul) (bv 8 0x8) false)) (seq (set of false) (set cf false)) (seq (set of true) (set cf true))))
 ad "mul word [eax]" 66f720 0x0 (seq (set _mul (* (cast 32 false (cast 16 false (var eax))) (cast 32 false (loadw 0 16 (var eax))))) (set edx (| (& (var edx) (~ (bv 32 0xffff))) (cast 32 false (cast 16 false (>> (var _mul) (bv 8 0x10) false))))) (set eax (| (& (var eax) (~ (bv 32 0xffff))) (cast 32 false (cast 16 false (var _mul))))) (branch (is_zero (>> (var _mul) (bv 8 0x10) false)) (seq (set of false) (set cf false)) (seq (set of true) (set cf true))))
 ad "mul dword [eax]" f720 0x0 (seq (set _mul (* (cast 64 false (var eax)) (cast 64 false (loadw 0 32 (var eax))))) (set edx (cast 32 false (>> (var _mul) (bv 8 0x20) false))) (set eax (cast 32 false (var _mul))) (branch (is_zero (>> (var _mul) (bv 8 0x20) false)) (seq (set of false) (set cf false)) (seq (set of true) (set cf true))))
-aB "mulpd xmm0, xmmword [eax]" 660f5900
-aB "mulpd xmm7, xmm7" 660f59ff
-aB "mulps xmm0, xmmword [eax]" 0f5900
-aB "mulps xmm7, xmm7" 0f59ff
-aB "mulsd xmm0, qword [eax]" f20f5900
+a "mulpd xmm0, xmmword [eax]" 660f5900
+a "mulpd xmm7, xmm7" 660f59ff
+a "mulps xmm0, xmmword [eax]" 0f5900
+a "mulps xmm7, xmm7" 0f59ff
+a "mulsd xmm0, qword [eax]" f20f5900
 aB "mulsd xmm7, xmm7" 66f3f20f59ff
 aB "mulsd xmm7, xmm7" f2660f59ff
-aB "mulss xmm0, dword [eax]" f30f5900
-aB "mulss xmm7, xmm7" 66f2f0f59ff0
+a "mulss xmm0, dword [eax]" f30f5900
+a "mulss xmm7, xmm7" f30f59ff
 a "mwait" 0f01c9
-aB "neg byte [eax]" f618
-aB "not byte [eax]" f610
-aB "not al" f6d0
+a "neg byte [eax]" f618
+a "not byte [eax]" f610
+a "not al" f6d0
 a "or al, 0x00" 0c00 0x0 (seq (set _or (| (cast 8 false (var eax)) (bv 8 0x0))) (set eax (| (& (var eax) (~ (bv 32 0xff))) (cast 32 false (var _or)))) (set of false) (set cf false) (set _result (var _or)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
 a "or byte [eax], al" 0800 0x0 (seq (set _or (| (loadw 0 8 (var eax)) (cast 8 false (var eax)))) (storew 0 (var eax) (var _or)) (set of false) (set cf false) (set _result (var _or)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
 a "or dword [eax], eax" 0900 0x0 (seq (set _or (| (loadw 0 32 (var eax)) (var eax))) (storew 0 (var eax) (var _or)) (set of false) (set cf false) (set _result (var _or)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
 a "or eax, dword [eax]" 0b00 0x0 (seq (set _or (| (var eax) (loadw 0 32 (var eax)))) (set eax (var _or)) (set of false) (set cf false) (set _result (var _or)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
-aB "orpd xmm0, xmmword [eax]" 660f5600
-aB "orps xmm0, xmmword [eax]" 0f5600
+a "orpd xmm0, xmmword [eax]" 660f5600
+a "orps xmm0, xmmword [eax]" 0f5600
 a "out 0, al" e600 0x0 (goto port)
 a "out 0, eax" e700 0x0 (goto port)
 a "out 0x84, eax" e784 0x0 (goto port)
 a "outsb" 6e
 a "outsd" 6f
-aB "pabsb xmm0, xmm0" 660f381cc0
-aB "pabsd xmm0, xmm0" 660f381ec0
-aB "pabsw xmm0, xmm0" 660f381dc0
-aB "packssdw mm0, qword [eax]" 0f6b00
-aB "packssdw xmm0, xmmword [eax]" 660f6b00
-aB "packsswb mm0, qword [eax]" 0f6300
-aB "packsswb xmm0, xmmword [eax]" 660f6300
-aB "packusdw xmm0, xmm0" 660f382bc0
-aB "packuswb mm0, qword [eax]" 0f6700
-aB "packuswb xmm0, xmmword [eax]" 660f6700
-aB "paddb mm0, qword [eax]" 0ffc00
-aB "paddb xmm0, xmmword [eax]" 660ffc00
-aB "paddd mm0, qword [eax]" 0ffe00
-aB "paddd xmm0, xmmword [eax]" 660ffe00
-aB "paddq xmm0, xmmword [eax]" 660fd400
-aB "paddsb mm0, qword [eax]" 0fec00
-aB "paddsb xmm0, xmmword [eax]" 660fec00
-aB "paddsw mm0, qword [eax]" 0fed00
-aB "paddsw xmm0, xmmword [eax]" 660fed00
-aB "paddusb mm0, qword [eax]" 0fdc00
-aB "paddusb xmm0, xmmword [eax]" 660fdc00
-aB "paddusw mm0, qword [eax]" 0fdd00
-aB "paddusw xmm0, xmmword [eax]" 660fdd00
-aB "paddw mm0, qword [eax]" 0ffd00
-aB "paddw xmm0, xmmword [eax]" 660ffd00
-aB "palignr mm0, mm0, 0x00" 0f3a0fc000
-aB "palignr xmm0, xmm0, 0x00" 660f3a0fc000
-aB "pand mm0, qword [eax]" 0fdb00
-aB "pandn mm0, qword [eax]" 0fdf00
-aB "pandn xmm0, xmmword [eax]" 660fdf00
-aB "pand xmm0, xmmword [eax]" 660fdb00
-aB "pause" f390
-aB "pavgb mm0, qword [eax]" 0fe000
-aB "pavgb mm0, qword [eax]" 0fe0
-aB "pavgb xmm0, xmmword [eax]" 660fe000
-aB "pavgw mm0, qword [eax]" 0fe300
-aB "pavgw xmm0, xmmword [eax]" 660fe300
-aB "pblendvb xmm0, xmm0" 660f3810c0
-aB "pblendw xmm0, xmm0, 0x00" 660f3a0ec000
-aB "pclmulqdq xmm0, xmm0, 0x00" 660f3a44c000
-aB "pcmpeqb mm0, qword [eax]" 0f7400
-aB "pcmpeqb xmm0, xmmword [eax]" 660f7400
-aB "pcmpeqd mm0, qword [eax]" 0f7600
-aB "pcmpeqd xmm0, xmmword [eax]" 660f7600
-aB "pcmpeqq xmm0, xmm0" 660f3829c0
-aB "pcmpeqw mm0, qword [eax]" 0f7500
-aB "pcmpeqw xmm0, xmmword [eax]" 660f7500
-aB "pcmpestri xmm0, xmm0, 0x00" 660f3a61c000
-aB "pcmpestrm xmm0, xmm0, 0x00" 660f3a60c000
-aB "pcmpgtb mm0, qword [eax]" 0f6400
-aB "pcmpgtb xmm0, xmmword [eax]" 660f6400
-aB "pcmpgtd mm0, qword [eax]" 0f6600
-aB "pcmpgtd xmm0, xmmword [eax]" 660f6600
-aB "pcmpgtq xmm0, xmm0" 660f3837c0
-aB "pcmpgtw mm0, qword [eax]" 0f6500
-aB "pcmpgtw xmm0, xmmword [eax]" 660f6500
-aB "pcmpistri xmm0, xmm0, 0x00" 660f3a63c000
-aB "pcmpistrm xmm0, xmm0, 0x00" 660f3a62c000
-aB "pextrb eax, xmm0, 0x00" 660f3a14c000
-aB "pextrd eax, xmm0, 0x00" 660f3a16c000
+a "pabsb xmm0, xmm0" 660f381cc0
+a "pabsd xmm0, xmm0" 660f381ec0
+a "pabsw xmm0, xmm0" 660f381dc0
+a "packssdw mm0, qword [eax]" 0f6b00
+a "packssdw xmm0, xmmword [eax]" 660f6b00
+a "packsswb mm0, qword [eax]" 0f6300
+a "packsswb xmm0, xmmword [eax]" 660f6300
+a "packusdw xmm0, xmm0" 660f382bc0
+a "packuswb mm0, qword [eax]" 0f6700
+a "packuswb xmm0, xmmword [eax]" 660f6700
+a "paddb mm0, qword [eax]" 0ffc00
+a "paddb xmm0, xmmword [eax]" 660ffc00
+a "paddd mm0, qword [eax]" 0ffe00
+a "paddd xmm0, xmmword [eax]" 660ffe00
+a "paddq xmm0, xmmword [eax]" 660fd400
+a "paddsb mm0, qword [eax]" 0fec00
+a "paddsb xmm0, xmmword [eax]" 660fec00
+a "paddsw mm0, qword [eax]" 0fed00
+a "paddsw xmm0, xmmword [eax]" 660fed00
+a "paddusb mm0, qword [eax]" 0fdc00
+a "paddusb xmm0, xmmword [eax]" 660fdc00
+a "paddusw mm0, qword [eax]" 0fdd00
+a "paddusw xmm0, xmmword [eax]" 660fdd00
+a "paddw mm0, qword [eax]" 0ffd00
+a "paddw xmm0, xmmword [eax]" 660ffd00
+a "palignr mm0, mm0, 0x00" 0f3a0fc000
+a "palignr xmm0, xmm0, 0x00" 660f3a0fc000
+a "pand mm0, qword [eax]" 0fdb00
+a "pandn mm0, qword [eax]" 0fdf00
+a "pandn xmm0, xmmword [eax]" 660fdf00
+a "pand xmm0, xmmword [eax]" 660fdb00
+a "pause" f390
+a "pavgb mm0, qword [eax]" 0fe000
+a "pavgb mm0, qword [eax]" 0fe000
+a "pavgb xmm0, xmmword [eax]" 660fe000
+a "pavgw mm0, qword [eax]" 0fe300
+a "pavgw xmm0, xmmword [eax]" 660fe300
+a "pblendvb xmm0, xmm0" 660f3810c0
+a "pblendw xmm0, xmm0, 0x00" 660f3a0ec000
+a "pclmulqdq xmm0, xmm0, 0x00" 660f3a44c000
+a "pcmpeqb mm0, qword [eax]" 0f7400
+a "pcmpeqb xmm0, xmmword [eax]" 660f7400
+a "pcmpeqd mm0, qword [eax]" 0f7600
+a "pcmpeqd xmm0, xmmword [eax]" 660f7600
+a "pcmpeqq xmm0, xmm0" 660f3829c0
+a "pcmpeqw mm0, qword [eax]" 0f7500
+a "pcmpeqw xmm0, xmmword [eax]" 660f7500
+a "pcmpestri xmm0, xmm0, 0x00" 660f3a61c000
+a "pcmpestrm xmm0, xmm0, 0x00" 660f3a60c000
+a "pcmpgtb mm0, qword [eax]" 0f6400
+a "pcmpgtb xmm0, xmmword [eax]" 660f6400
+a "pcmpgtd mm0, qword [eax]" 0f6600
+a "pcmpgtd xmm0, xmmword [eax]" 660f6600
+a "pcmpgtq xmm0, xmm0" 660f3837c0
+a "pcmpgtw mm0, qword [eax]" 0f6500
+a "pcmpgtw xmm0, xmmword [eax]" 660f6500
+a "pcmpistri xmm0, xmm0, 0x00" 660f3a63c000
+a "pcmpistrm xmm0, xmm0, 0x00" 660f3a62c000
+a "pextrb eax, xmm0, 0x00" 660f3a14c000
+a "pextrd eax, xmm0, 0x00" 660f3a16c000
 aB "pextrq dword [eax], xmm0, 0x00" 660f3a16
-aB "pextrw eax, mm0, 0x00" 0fc5c000
-aB "pextrw eax, xmm0, 0x00" 660fc5c000
-aB "phaddd xmm0, xmmword [eax]" 660f380200
-aB "phaddsw xmm0, xmmword [eax]" 660f380300
-aB "phaddw xmm0, xmmword [eax]" 660f380100
-aB "phminposuw xmm0, xmm0" 660f3841c0
-aB "phsubd xmm0, xmmword [eax]" 660f380600
-aB "phsubsw xmm0, xmmword [eax]" 660f380700
-aB "phsubw xmm0, xmmword [eax]" 660f380500
-aB "pinsrb xmm0, eax, 0x00" 660f3a20c000
-aB "pinsrd xmm0, dword [eax], 0x00" 660f3a22
+a "pextrw eax, mm0, 0x00" 0fc5c000
+a "pextrw eax, xmm0, 0x00" 660fc5c000
+a "phaddd xmm0, xmmword [eax]" 660f380200
+a "phaddsw xmm0, xmmword [eax]" 660f380300
+a "phaddw xmm0, xmmword [eax]" 660f380100
+a "phminposuw xmm0, xmm0" 660f3841c0
+a "phsubd xmm0, xmmword [eax]" 660f380600
+a "phsubsw xmm0, xmmword [eax]" 660f380700
+a "phsubw xmm0, xmmword [eax]" 660f380500
+a "pinsrb xmm0, eax, 0x00" 660f3a20c000
+a "pinsrd xmm0, dword [eax], 0x00" 660f3a220000
 aB "pinsrq xmm0, dword [eax], 0x00" 660f3a22
-aB "pinsrw mm0, word [eax], 0x0" 0fc40000
-aB "pinsrw xmm0, word [eax], 0x0" 660fc40000
-aB "pmaddubsw xmm0, xmmword [eax]" 660f380400
-aB "pmaddwd mm0, qword [eax]" 0ff500
-aB "pmaddwd xmm0, xmmword [eax]" 660ff500
-aB "pmaxsb xmm0, xmm0" 660f383cc0
-aB "pmaxsd xmm0, xmm0" 660f383dc0
-aB "pmaxsw mm0, qword [eax]" 0fee00
-aB "pmaxsw xmm0, xmmword [eax]" 660fee00
-aB "pmaxub mm0, qword [eax]" 0fde00
-aB "pmaxub xmm0, xmmword [eax]" 660fde00
-aB "pmaxud xmm0, xmm0" 660f383fc0
-aB "pmaxuw xmm0, xmm0" 660f383ec0
-aB "pminsb xmm0, xmm0" 660f3838c0
-aB "pminsd xmm0, xmm0" 660f3839c0
-aB "pminsw mm0, qword [eax]" 0fea00
-aB "pminsw xmm0, xmmword [eax]" 660fea00
-aB "pminub mm0, qword [eax]" 0fda00
-aB "pminub xmm0, xmmword [eax]" 660fda00
-aB "pminud xmm0, xmm0" 660f383bc0
-aB "pminuw xmm0, xmm0" 660f383ac0
-aB "pmovmskb eax, mm0" 0fd7
-aB "pmovsxbd xmm0, xmm0" 660f3821c0
-aB "pmovsxbq xmm0, xmm0" 660f3822c0
-aB "pmovsxbw xmm0, xmm0" 660f3820c0
-aB "pmovsxdq xmm0, xmm0" 660f3825c0
-aB "pmovsxwd xmm0, xmm0" 660f3823c0
-aB "pmovsxwq xmm0, xmm0" 660f3824c0
-aB "pmovzxbd xmm0, xmm0" 660f3831c0
-aB "pmovzxbq xmm0, xmm0" 660f3832c0
-aB "pmovzxbw xmm0, xmm0" 660f3830c0
-aB "pmovzxdq xmm0, xmm0" 660f3835c0
-aB "pmovzxwd xmm0, xmm0" 660f3833c0
-aB "pmovzxwq xmm0, xmm0" 660f3834c0
-aB "pmuldq xmm0, xmm0" 660f3828c0
-aB "pmulhrsw xmm0, xmm0" 660f380bc0
-aB "pmulhuw mm0, qword [eax]" 0fe400
-aB "pmulhuw xmm0, xmmword [eax]" 660fe400
-aB "pmulhw mm0, qword [eax]" 0fe500
-aB "pmulhw xmm0, xmmword [eax]" 660fe500
-aB "pmulld xmm0, xmm0" 660f3840c0
-aB "pmullw mm0, qword [eax]" 0fd500
-aB "pmullw xmm0, xmmword [eax]" 660fd500
-aB "pmuludq mm0, qword [eax]" 0ff400
-aB "pmuludq xmm0, xmmword [eax]" 660ff400
+a "pinsrw mm0, word [eax], 0x0" 0fc40000
+a "pinsrw xmm0, word [eax], 0x0" 660fc40000
+a "pmaddubsw xmm0, xmmword [eax]" 660f380400
+a "pmaddwd mm0, qword [eax]" 0ff500
+a "pmaddwd xmm0, xmmword [eax]" 660ff500
+a "pmaxsb xmm0, xmm0" 660f383cc0
+a "pmaxsd xmm0, xmm0" 660f383dc0
+a "pmaxsw mm0, qword [eax]" 0fee00
+a "pmaxsw xmm0, xmmword [eax]" 660fee00
+a "pmaxub mm0, qword [eax]" 0fde00
+a "pmaxub xmm0, xmmword [eax]" 660fde00
+a "pmaxud xmm0, xmm0" 660f383fc0
+a "pmaxuw xmm0, xmm0" 660f383ec0
+a "pminsb xmm0, xmm0" 660f3838c0
+a "pminsd xmm0, xmm0" 660f3839c0
+a "pminsw mm0, qword [eax]" 0fea00
+a "pminsw xmm0, xmmword [eax]" 660fea00
+a "pminub mm0, qword [eax]" 0fda00
+a "pminub xmm0, xmmword [eax]" 660fda00
+a "pminud xmm0, xmm0" 660f383bc0
+a "pminuw xmm0, xmm0" 660f383ac0
+a "pmovmskb eax, mm0" 0fd7c0
+a "pmovsxbd xmm0, xmm0" 660f3821c0
+a "pmovsxbq xmm0, xmm0" 660f3822c0
+a "pmovsxbw xmm0, xmm0" 660f3820c0
+a "pmovsxdq xmm0, xmm0" 660f3825c0
+a "pmovsxwd xmm0, xmm0" 660f3823c0
+a "pmovsxwq xmm0, xmm0" 660f3824c0
+a "pmovzxbd xmm0, xmm0" 660f3831c0
+a "pmovzxbq xmm0, xmm0" 660f3832c0
+a "pmovzxbw xmm0, xmm0" 660f3830c0
+a "pmovzxdq xmm0, xmm0" 660f3835c0
+a "pmovzxwd xmm0, xmm0" 660f3833c0
+a "pmovzxwq xmm0, xmm0" 660f3834c0
+a "pmuldq xmm0, xmm0" 660f3828c0
+a "pmulhrsw xmm0, xmm0" 660f380bc0
+a "pmulhuw mm0, qword [eax]" 0fe400
+a "pmulhuw xmm0, xmmword [eax]" 660fe400
+a "pmulhw mm0, qword [eax]" 0fe500
+a "pmulhw xmm0, xmmword [eax]" 660fe500
+a "pmulld xmm0, xmm0" 660f3840c0
+a "pmullw mm0, qword [eax]" 0fd500
+a "pmullw xmm0, xmmword [eax]" 660fd500
+a "pmuludq mm0, qword [eax]" 0ff400
+a "pmuludq xmm0, xmmword [eax]" 660ff400
 a "popad" 61
 aB "popcnt eax, qword [eax]" f30fb8
 a "pop ds" 1f 0x0 (seq (set ds (loadw 0 16 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x2))))
@@ -1773,89 +1770,89 @@ a "popfd" 9d 0x0 (seq (set _flags (loadw 0 32 (+ (cast 32 false (var esp)) (<< (
 a "pop fs" 0fa1 0x0 (seq (set fs (loadw 0 16 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x2))))
 a "pop gs" 0fa9 0x0 (seq (set gs (loadw 0 16 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x2))))
 a "pop ss" 17 0x0 (seq (set ss (loadw 0 16 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x2))))
-aB "por mm0, qword [eax]" 0feb00
-aB "por xmm0, xmmword [eax]" 660feb00
-aB "prefetch byte [eax]" 0f0d00
-aB "prefetchnta byte [eax]" 0f1800
-aB "prefetcht0 byte [eax]" 0f1808
-aB "prefetcht1 byte [eax]" 0f1810
-aB "prefetcht2 byte [eax]" 0f1818
-aB "psadbw mm0, qword [eax]" 0ff600
-aB "psadbw xmm0, xmmword [eax]" 660ff600
-aB "pshufb mm0, qword [eax]" 0f380000
-aB "pshufb xmm0, xmmword [eax]" 660f380000
-aB "pshufd xmm0, xmmword [eax], 0x00" 660f700000
-aB "pshufhw xmm0, xmmword [eax], 0x00" f30f700000
-aB "pshuflw xmm0, xmmword [eax], 0x00" f20f700000
-aB "pshufw mm0, qword [eax], 0x00" 0f700000
-aB "psignb xmm0, xmm0" 660f3808c0
-aB "psignd xmm0, xmm0" 660f380ac0
-aB "psignw xmm0, xmm0" 660f3809c0
-aB "pslld mm0, 0x00" 0f72f000
-aB "pslld mm0, qword [eax]" 0ff200
-aB "pslldq xmm0, 0x00" 660f73f800
-aB "pslld xmm0, 0x00" 660f72f000
-aB "pslld xmm0, xmmword [eax]" 660ff200
-aB "psllq mm0, 0x00" 0f73f000
-aB "psllq mm0, qword [eax]" 0ff300
-aB "psllq xmm0, 0x00" 660f73f000
-aB "psllq xmm0, xmmword [eax]" 660ff300
-aB "psllw mm0, 0x00" 0f71f000
-aB "psllw mm0, qword [eax]" 0ff100
-aB "psllw xmm0, 0x00" 660f71f000
-aB "psllw xmm0, xmmword [eax]" 660ff100
-aB "psrad mm0, 0x00" 0f72e000
-aB "psrad mm0, qword [eax]" 0fe200
-aB "psrad xmm0, 0x00" 660f72e000
-aB "psrad xmm0, xmmword [eax]" 660fe200
-aB "psraw mm0, 0x00" 0f71e000
-aB "psraw mm0, qword [eax]" 0fe100
-aB "psraw xmm0, 0x00" 660f71e000
-aB "psraw xmm0, xmmword [eax]" 660fe100
-aB "psrld mm0, 0x00" 0f72d000
-aB "psrld mm0, qword [eax]" 0fd200
-aB "psrldq xmm0, 0x00" 660f73d800
-aB "psrld xmm0, 0x00" 660f72d000
-aB "psrld xmm0, xmmword [eax]" 660fd200
-aB "psrlq mm0, 0x00" 0f73d000
-aB "psrlq mm0, qword [eax]" 0fd300
-aB "psrlq xmm0, 0x00" 660f73d000
-aB "psrlq xmm0, xmmword [eax]" 660fd300
-aB "psrlw mm0, 0x00" 0f71d000
-aB "psrlw mm0, qword [eax]" 0fd100
-aB "psrlw xmm0, 0x00" 660f71d000
-aB "psrlw xmm0, xmmword [eax]" 660fd100
-aB "psubb mm0, qword [eax]" 0ff800
-aB "psubb xmm0, xmmword [eax]" 660ff800
-aB "psubd mm0, qword [eax]" 0ffa00
-aB "psubd xmm0, xmmword [eax]" 660ffa00
-aB "psubq mm0, qword [eax]" 0ffb00
-aB "psubq xmm0, xmmword [eax]" 660ffb00
+a "por mm0, qword [eax]" 0feb00
+a "por xmm0, xmmword [eax]" 660feb00
+a "prefetch byte [eax]" 0f0d00
+a "prefetchnta byte [eax]" 0f1800
+a "prefetcht0 byte [eax]" 0f1808
+a "prefetcht1 byte [eax]" 0f1810
+a "prefetcht2 byte [eax]" 0f1818
+a "psadbw mm0, qword [eax]" 0ff600
+a "psadbw xmm0, xmmword [eax]" 660ff600
+a "pshufb mm0, qword [eax]" 0f380000
+a "pshufb xmm0, xmmword [eax]" 660f380000
+a "pshufd xmm0, xmmword [eax], 0x00" 660f700000
+a "pshufhw xmm0, xmmword [eax], 0x00" f30f700000
+a "pshuflw xmm0, xmmword [eax], 0x00" f20f700000
+a "pshufw mm0, qword [eax], 0x00" 0f700000
+a "psignb xmm0, xmm0" 660f3808c0
+a "psignd xmm0, xmm0" 660f380ac0
+a "psignw xmm0, xmm0" 660f3809c0
+a "pslld mm0, 0x00" 0f72f000
+a "pslld mm0, qword [eax]" 0ff200
+a "pslldq xmm0, 0x00" 660f73f800
+a "pslld xmm0, 0x00" 660f72f000
+a "pslld xmm0, xmmword [eax]" 660ff200
+a "psllq mm0, 0x00" 0f73f000
+a "psllq mm0, qword [eax]" 0ff300
+a "psllq xmm0, 0x00" 660f73f000
+a "psllq xmm0, xmmword [eax]" 660ff300
+a "psllw mm0, 0x00" 0f71f000
+a "psllw mm0, qword [eax]" 0ff100
+a "psllw xmm0, 0x00" 660f71f000
+a "psllw xmm0, xmmword [eax]" 660ff100
+a "psrad mm0, 0x00" 0f72e000
+a "psrad mm0, qword [eax]" 0fe200
+a "psrad xmm0, 0x00" 660f72e000
+a "psrad xmm0, xmmword [eax]" 660fe200
+a "psraw mm0, 0x00" 0f71e000
+a "psraw mm0, qword [eax]" 0fe100
+a "psraw xmm0, 0x00" 660f71e000
+a "psraw xmm0, xmmword [eax]" 660fe100
+a "psrld mm0, 0x00" 0f72d000
+a "psrld mm0, qword [eax]" 0fd200
+a "psrldq xmm0, 0x00" 660f73d800
+a "psrld xmm0, 0x00" 660f72d000
+a "psrld xmm0, xmmword [eax]" 660fd200
+a "psrlq mm0, 0x00" 0f73d000
+a "psrlq mm0, qword [eax]" 0fd300
+a "psrlq xmm0, 0x00" 660f73d000
+a "psrlq xmm0, xmmword [eax]" 660fd300
+a "psrlw mm0, 0x00" 0f71d000
+a "psrlw mm0, qword [eax]" 0fd100
+a "psrlw xmm0, 0x00" 660f71d000
+a "psrlw xmm0, xmmword [eax]" 660fd100
+a "psubb mm0, qword [eax]" 0ff800
+a "psubb xmm0, xmmword [eax]" 660ff800
+a "psubd mm0, qword [eax]" 0ffa00
+a "psubd xmm0, xmmword [eax]" 660ffa00
+a "psubq mm0, qword [eax]" 0ffb00
+a "psubq xmm0, xmmword [eax]" 660ffb00
 aB "psubsb mm0, xmmword [eax]" 0fe800
-aB "psubsb xmm0, xmmword [eax]" 660fe800
+a "psubsb xmm0, xmmword [eax]" 660fe800
 aB "psubsw mm0, xmmword [eax]" 0fe900
-aB "psubsw xmm0, xmmword [eax]" 660fe900
-aB "psubusb mm0, qword [eax]" 0fd800
-aB "psubusb xmm0, xmmword [eax]" 660fd800
-aB "psubusw mm0, qword [eax]" 0fd900
-aB "psubusw xmm0, xmmword [eax]" 660fd900
-aB "psubw mm0, qword [eax]" 0ff900
-aB "psubw xmm0, xmmword [eax]" 660ff900
-aB "ptest xmm0, xmm0" 660f3817c0
-aB "punpckhbw mm0, qword [eax]" 0f6800
-aB "punpckhbw xmm0, xmmword [eax]" 660f6800
-aB "punpckhdq mm0, qword [eax]" 0f6a00
-aB "punpckhdq xmm0, xmmword [eax]" 660f6a00
-aB "punpckhqdq xmm0, xmmword [eax]" 660f6d00
-aB "punpckhwd mm0, qword [eax]" 0f6900
-aB "punpckhwd xmm0, xmmword [eax]" 660f6900
+a "psubsw xmm0, xmmword [eax]" 660fe900
+a "psubusb mm0, qword [eax]" 0fd800
+a "psubusb xmm0, xmmword [eax]" 660fd800
+a "psubusw mm0, qword [eax]" 0fd900
+a "psubusw xmm0, xmmword [eax]" 660fd900
+a "psubw mm0, qword [eax]" 0ff900
+a "psubw xmm0, xmmword [eax]" 660ff900
+a "ptest xmm0, xmm0" 660f3817c0
+a "punpckhbw mm0, qword [eax]" 0f6800
+a "punpckhbw xmm0, xmmword [eax]" 660f6800
+a "punpckhdq mm0, qword [eax]" 0f6a00
+a "punpckhdq xmm0, xmmword [eax]" 660f6a00
+a "punpckhqdq xmm0, xmmword [eax]" 660f6d00
+a "punpckhwd mm0, qword [eax]" 0f6900
+a "punpckhwd xmm0, xmmword [eax]" 660f6900
 aB "punpcklbw mm0, qword [eax]" 0f6000
-aB "punpcklbw xmm0, xmmword [eax]" 660f6000
+a "punpcklbw xmm0, xmmword [eax]" 660f6000
 aB "punpckldq mm0, qword [eax]" 0f6200
-aB "punpckldq xmm0, xmmword [eax]" 660f6200
-aB "punpcklqdq xmm0, xmmword [eax]" 660f6c00
+a "punpckldq xmm0, xmmword [eax]" 660f6200
+a "punpcklqdq xmm0, xmmword [eax]" 660f6c00
 aB "punpcklwd mm0, qword [eax]" 0f6100
-aB "punpcklwd xmm0, xmmword [eax]" 660f6100
+a "punpcklwd xmm0, xmmword [eax]" 660f6100
 a "push 0" 6a00 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (bv 8 0x0))) (set esp (var final)))
 a "push cs" 0e 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (var cs))) (set esp (var final)))
 a "push ds" 1e 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (var ds))) (set esp (var final)))
@@ -1885,10 +1882,10 @@ a "pushfd" 9c 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var fina
 a "push fs" 0fa0 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (var fs))) (set esp (var final)))
 a "push gs" 0fa8 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (var gs))) (set esp (var final)))
 a "push ss" 16 0x0 (seq (set final (- (var esp) (bv 32 0x4))) (storew 0 (var final) (cast 32 false (var ss))) (set esp (var final)))
-aB "pxor mm0, qword [eax]" 0fef00
-aB "pxor xmm0, xmmword [eax]" 660fef00
-aB "rcpps xmm0, xmmword [eax]" 0f5300
-aB "rcpss xmm0, dword [eax]" f30f5300
+a "pxor mm0, qword [eax]" 0fef00
+a "pxor xmm0, xmmword [eax]" 660fef00
+a "rcpps xmm0, xmmword [eax]" 0f5300
+a "rcpss xmm0, dword [eax]" f30f5300
 a "rdmsr" 0f32
 a "rdpmc" 0f33
 a "rdtsc" 0f31
@@ -1898,8 +1895,8 @@ a "repz movsb" f3a4
 a "ret" c3 0x0 (seq (set tgt (loadw 0 32 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x4))) (jmp (var tgt)))
 ad "ret 0xff" c2ff00 0x0 (seq (set tgt (loadw 0 32 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x4))) (set esp (+ (var esp) (bv 32 0xff))) (jmp (var tgt)))
 a "bnd ret" f2c3
-a "ret far 0" c3
-a "ret far" c3 0x0 (seq (set tgt (loadw 0 32 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x4))) (jmp (var tgt)))
+a "ret far 0" ca0000
+a "ret far" cb 0x0 (seq (set tgt (loadw 0 32 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x4))) (jmp (var tgt)))
 a "retw" 66c3 0x0 (seq (set tgt (loadw 0 32 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x4))) (jmp (var tgt)))
 ad "rcl byte [eax], cl" d210 0x0 (seq (set _pre_dest (loadw 0 8 (var eax))) (set _shift (mod (cast 5 false (cast 8 false (var ecx))) (bv 5 0x9))) (set _rotated (let _cf_dest (append (ite (var cf) (bv 1 0x1) (bv 1 0x0)) (var _pre_dest)) (| (<< (var _cf_dest) (var _shift) false) (>> (var _cf_dest) (- (bv 5 0x9) (var _shift)) false)))) (set _dest (cast 8 false (var _rotated))) (set cf (msb (var _rotated))) (set of (^^ (var cf) (msb (var _dest)))) (storew 0 (var eax) (var _dest)))
 # capstone v5 removes the `, 1` and makes it implicit.
@@ -1923,13 +1920,13 @@ ad "ror byte [eax], cl" d208 0x0 (seq (set _pre_dest (loadw 0 8 (var eax))) (set
 ad "ror dword [eax], 0x00" c10800 0x0 (seq (set _pre_dest (loadw 0 32 (var eax))) (set _shift (mod (cast 5 false (bv 8 0x0)) (bv 5 0x0))) (set _rotated (| (>> (var _pre_dest) (var _shift) false) (<< (var _pre_dest) (- (bv 5 0x0) (var _shift)) false))) (set _dest (cast 32 false (var _rotated))) (set of (^^ (var cf) (msb (var _pre_dest)))) (set cf (ite (is_zero (var _shift)) (var cf) (msb (var _rotated)))) (storew 0 (var eax) (var _dest)))
 ad "ror dword [eax], 0x01" d108 0x0 (seq (set _pre_dest (loadw 0 32 (var eax))) (set _shift (mod (cast 5 false (bv 8 0x1)) (bv 5 0x0))) (set _rotated (| (>> (var _pre_dest) (var _shift) false) (<< (var _pre_dest) (- (bv 5 0x0) (var _shift)) false))) (set _dest (cast 32 false (var _rotated))) (set of (^^ (var cf) (msb (var _pre_dest)))) (set cf (ite (is_zero (var _shift)) (var cf) (msb (var _rotated)))) (storew 0 (var eax) (var _dest)))
 ad "ror dword [eax], cl" d308 0x0 (seq (set _pre_dest (loadw 0 32 (var eax))) (set _shift (mod (cast 5 false (cast 8 false (var ecx))) (bv 5 0x0))) (set _rotated (| (>> (var _pre_dest) (var _shift) false) (<< (var _pre_dest) (- (bv 5 0x0) (var _shift)) false))) (set _dest (cast 32 false (var _rotated))) (set of (^^ (var cf) (msb (var _pre_dest)))) (set cf (ite (is_zero (var _shift)) (var cf) (msb (var _rotated)))) (storew 0 (var eax) (var _dest)))
-aB "roundpd xmm0, xmm0, 0x00" 660f3a09c000
-aB "roundps xmm0, xmm0, 0x00" 660f3a08c000
-aB "roundsd xmm0, xmm0, 0x00" 660f3a0bc000
-aB "roundss xmm0, xmm0, 0x00" 660f3a0ac000
+a "roundpd xmm0, xmm0, 0x00" 660f3a09c000
+a "roundps xmm0, xmm0, 0x00" 660f3a08c000
+a "roundsd xmm0, xmm0, 0x00" 660f3a0bc000
+a "roundss xmm0, xmm0, 0x00" 660f3a0ac000
 a "rsm" 0faa
-aB "rsqrtps xmm0, xmmword [eax]" 0f5200
-aB "rsqrtss xmm0, dword [eax]" f30f5200
+a "rsqrtps xmm0, xmmword [eax]" 0f5200
+a "rsqrtss xmm0, dword [eax]" f30f5200
 a "salc" d6
 a "setnbe byte [eax]" 0f9700
 a "setnb byte [eax]" 0f9300
@@ -1949,25 +1946,25 @@ a "setp byte [eax]" 0f9a00
 a "sets byte [eax]" 0f9800
 a "sfence" 0faef8
 a "sgdt [eax]" 0f0100
-aB "shld dword [eax], eax, 0x00" 0fa40000
-aB "shld dword [eax], eax, cl" 0fa500
+a "shld dword [eax], eax, 0x00" 0fa40000
+a "shld dword [eax], eax, cl" 0fa500
 ad "sar edx, 0x05" c1fa05 0x0 (seq (set _pre_dest (var edx)) (set _shift (& (bv 8 0x5) (bv 8 0x1f))) (set _shifted (>> (append (var _pre_dest) (ite (var cf) (bv 1 0x1) (bv 1 0x0))) (var _shift) (msb (var _pre_dest)))) (set _dest (cast 32 false (>> (var _shifted) (bv 8 0x1) false))) (set cf (lsb (var _shifted))) (set of false) (branch (is_zero (var _shift)) nop (seq (set _result (var _dest)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))) (set edx (var _dest)))
 ad "shl edx, 0x05" c1e205 0x0 (seq (set _pre_dest (var edx)) (set _shift (& (bv 8 0x5) (bv 8 0x1f))) (set _shifted (<< (cast 33 false (var _pre_dest)) (var _shift) false)) (set _dest (cast 32 false (var _shifted))) (set cf (msb (var _shifted))) (set of (^^ (var cf) (msb (var _dest)))) (branch (is_zero (var _shift)) nop (seq (set _result (var _dest)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))) (set edx (var _dest)))
 ad "shr edx, 0x05" c1ea05 0x0 (seq (set _pre_dest (var edx)) (set _shift (& (bv 8 0x5) (bv 8 0x1f))) (set _shifted (>> (append (var _pre_dest) (ite (var cf) (bv 1 0x1) (bv 1 0x0))) (var _shift) false)) (set _dest (cast 32 false (>> (var _shifted) (bv 8 0x1) false))) (set cf (lsb (var _shifted))) (set of (msb (var _pre_dest))) (branch (is_zero (var _shift)) nop (seq (set _result (var _dest)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))) (set edx (var _dest)))
-aB "shrd dword [eax], eax, 0x00" 0fac0000
-aB "shrd dword [eax], eax, cl" 0fad00
-aB "shufpd xmm0, xmmword [eax], 0x00" 660fc60000
-aB "shufps xmm0, xmmword [eax], 0x00" 0fc60000
+a "shrd dword [eax], eax, 0x00" 0fac0000
+a "shrd dword [eax], eax, cl" 0fad00
+a "shufpd xmm0, xmmword [eax], 0x00" 660fc60000
+a "shufps xmm0, xmmword [eax], 0x00" 0fc60000
 a "sidt [eax]" 0f0108
-aB "skinit" 0f01de
+a "skinit" 0f01de
 a "sldt word [eax]" 0f0000
-aB "smsw ax" 660f01e0
+a "smsw ax" 660f01e0
 a "smsw eax" 0f01e0
 a "smsw word [eax]" 0f0120
-aB "sqrtpd xmm0, xmmword [eax]" 660f5100
-aB "sqrtps xmm0, xmmword [eax]" 0f5100
-aB "sqrtsd xmm0, qword [eax]" f20f5100
-aB "sqrtss xmm0, dword [eax]" f30f5100
+a "sqrtpd xmm0, xmmword [eax]" 660f5100
+a "sqrtps xmm0, xmmword [eax]" 0f5100
+a "sqrtsd xmm0, qword [eax]" f20f5100
+a "sqrtss xmm0, dword [eax]" f30f5100
 a "stgi" 0f01dc
 a "stmxcsr dword [eax]" 0fae18
 a "str word [eax]" 0f0008
@@ -1998,92 +1995,91 @@ a "sub [ebx], eax" 2903 0x0 (seq (set op1 (loadw 0 32 (var ebx))) (set op2 (var 
 a "sub ebx, eax" 29c3 0x0 (seq (set op1 (var ebx)) (set op2 (var eax)) (set sub (- (var op1) (var op2))) (set ebx (var sub)) (set _result (var sub)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set _result (var sub)) (set _x (var op1)) (set _y (var op2)) (set cf (|| (|| (&& (! (msb (var _x))) (msb (var _y))) (&& (msb (var _y)) (msb (var _result)))) (&& (msb (var _result)) (! (msb (var _x)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (! (msb (var _y)))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (msb (var _y))))) (set af (|| (|| (&& (! (msb (cast 4 false (var _x)))) (msb (cast 4 false (var _y)))) (&& (msb (cast 4 false (var _y))) (msb (cast 4 false (var _result))))) (&& (msb (cast 4 false (var _result))) (! (msb (cast 4 false (var _x))))))))
 a "sub ecx, 666" 81e99a020000 0x0 (seq (set op1 (var ecx)) (set op2 (bv 32 0x29a)) (set sub (- (var op1) (var op2))) (set ecx (var sub)) (set _result (var sub)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set _result (var sub)) (set _x (var op1)) (set _y (var op2)) (set cf (|| (|| (&& (! (msb (var _x))) (msb (var _y))) (&& (msb (var _y)) (msb (var _result)))) (&& (msb (var _result)) (! (msb (var _x)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (! (msb (var _y)))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (msb (var _y))))) (set af (|| (|| (&& (! (msb (cast 4 false (var _x)))) (msb (cast 4 false (var _y)))) (&& (msb (cast 4 false (var _y))) (msb (cast 4 false (var _result))))) (&& (msb (cast 4 false (var _result))) (! (msb (cast 4 false (var _x))))))))
 a "sub esi,-334" 81eeb2feffff 0x0 (seq (set op1 (var esi)) (set op2 (bv 32 0xfffffeb2)) (set sub (- (var op1) (var op2))) (set esi (var sub)) (set _result (var sub)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set _result (var sub)) (set _x (var op1)) (set _y (var op2)) (set cf (|| (|| (&& (! (msb (var _x))) (msb (var _y))) (&& (msb (var _y)) (msb (var _result)))) (&& (msb (var _result)) (! (msb (var _x)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (! (msb (var _y)))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (msb (var _y))))) (set af (|| (|| (&& (! (msb (cast 4 false (var _x)))) (msb (cast 4 false (var _y)))) (&& (msb (cast 4 false (var _y))) (msb (cast 4 false (var _result))))) (&& (msb (cast 4 false (var _result))) (! (msb (cast 4 false (var _x))))))))
-aB "subpd xmm0, xmmword [eax]" 660f5c00
-aB "subps xmm0, xmmword [eax]" 0f5c00
-aB "subsd xmm0, qword [eax]" f20f5c00
-aB "subss xmm0, dword [eax]" f30f5c00
-a "swapgs" 0f1ff8
+a "subpd xmm0, xmmword [eax]" 660f5c00
+a "subps xmm0, xmmword [eax]" 0f5c00
+a "subsd xmm0, qword [eax]" f20f5c00
+a "subss xmm0, dword [eax]" f30f5c00
 a "syscall" 0f05
 a "sysenter" 0f34
 a "sysexit" 0f35
 a "sysret" 0f07
-a "test al, 0x00" f6c000 0x0 (seq (set _result (& (cast 8 false (var eax)) (bv 8 0x0))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
+a "test al, 0x00" a800 0x0 (seq (set _result (& (cast 8 false (var eax)) (bv 8 0x0))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
 a "test byte [eax], 0x00" f60000 0x0 (seq (set _result (& (loadw 0 8 (var eax)) (bv 8 0x0))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
 a "test byte [eax], al" 8400 0x0 (seq (set _result (& (loadw 0 8 (var eax)) (cast 8 false (var eax)))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
 a "test dword [eax], 0x00" f70000000000 0x0 (seq (set _result (& (loadw 0 32 (var eax)) (bv 32 0x0))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
 a "test dword [eax], eax" 8500 0x0 (seq (set _result (& (loadw 0 32 (var eax)) (var eax))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
-a "test eax, 0x00" f7c000000000 0x0 (seq (set _result (& (var eax) (bv 32 0x0))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
+a "test eax, 0x00" a900000000 0x0 (seq (set _result (& (var eax) (bv 32 0x0))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
 a "test eax, ebx" 85d8 0x0 (seq (set _result (& (var eax) (var ebx))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
 a "test edx, esi" 85f2 0x0 (seq (set _result (& (var edx) (var esi))) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set cf false) (set of false))
-aB "ucomisd xmm0, qword [eax]" 660f2e00
-aB "ucomiss xmm0, dword [eax]" 0f2e00
+a "ucomisd xmm0, qword [eax]" 660f2e00
+a "ucomiss xmm0, dword [eax]" 0f2e00
 a "ud2" 0f0b
-aB "unpckhpd xmm0, xmmword [eax]" 660f1500
-aB "unpckhps xmm0, xmmword [eax]" 0f15
-aB "unpcklpd xmm0, xmmword [eax]" 660f1400
-aB "unpcklps xmm0, xmmword [eax]" 0f14
-aB "vaddpd ymm0, ymm0, ymm0" c5fd58c0
-aB "vaesdeclast xmm0, xmm0, xmm0" c4e279dfc0
-aB "vaesdec xmm0, xmm0, xmm0" c4e279dec0
-aB "vaesenclast xmm0, xmm0, xmm0" c4e279ddc0
-aB "vaesenc xmm0, xmm0, xmm0" c4e279dcc0
-aB "vaesimc xmm0, xmm0" c4e279dbc0
-aB "vaeskeygenassist xmm0, xmm0, 0x00" c4e379dfc000
-aB "vaeskeygenassist xmm0, xmm0, 0x0" c4e379dfc000
-aB "vbroadcastf128 ymm0, xmmword [0x0]" c4e27d1a0500000000
-aB "vbroadcastsd ymm0, qword [0x0]" c4e27d190500000000
-aB "vbroadcastss ymm0, dword [eax]" c4e27d1800
+a "unpckhpd xmm0, xmmword [eax]" 660f1500
+a "unpckhps xmm0, xmmword [eax]" 0f1500
+a "unpcklpd xmm0, xmmword [eax]" 660f1400
+a "unpcklps xmm0, xmmword [eax]" 0f1400
+a "vaddpd ymm0, ymm0, ymm0" c5fd58c0
+a "vaesdeclast xmm0, xmm0, xmm0" c4e279dfc0
+a "vaesdec xmm0, xmm0, xmm0" c4e279dec0
+a "vaesenclast xmm0, xmm0, xmm0" c4e279ddc0
+a "vaesenc xmm0, xmm0, xmm0" c4e279dcc0
+a "vaesimc xmm0, xmm0" c4e279dbc0
+a "vaeskeygenassist xmm0, xmm0, 0x00" c4e379dfc000
+a "vaeskeygenassist xmm0, xmm0, 0x0" c4e379dfc000
+a "vbroadcastf128 ymm0, xmmword [0x0]" c4e27d1a0500000000
+a "vbroadcastsd ymm0, qword [0x0]" c4e27d190500000000
+a "vbroadcastss ymm0, dword [eax]" c4e27d1800
 aB "vcvtph2ps xmm0, xmm0, 0x00" 8fe878a0c000
-aB "vcvtps2ph xmm0, xmm0, 0x00" 8fe878a1c000
+a "vcvtps2ph xmm0, xmm0, 0x00" c4e3791dc000
 a "verr ax" 0f00e0
-aB "verr [eax]" 0f0020
+a "verr [eax]" 0f0020
 a "verw ax" 0f00e8
 a "verw word [eax]" 0f0028
-aB "vextractf128 xmm0, ymm0, 0x00" c4e37d19c000
-aB "vextractf128 xmm0, ymm0, 0x0" c4e37d19c000
-aB "vfmadd132pd xmm0, xmm0, xmm0" c4e2f998c0
-aB "vfmadd213pd xmm0, xmm0, xmm0" c4e2f9a8c0
-aB "vfmadd231pd xmm0, xmm0, xmm0" c4e2f9b8c0
-aB "vfmaddpd xmm0, xmm0, xmm0, xmm0" c4e37969c000
-aB "vfmaddpd ymm0, ymm0, ymm0, ymm0" c4e37d69c000
-aB "vfmaddps xmm0, xmm0, xmm0, xmm0" c4e37968c000
-aB "vfmaddps ymm0, ymm0, ymm0, ymm0" c4e37d68c000
-aB "vfmaddsd xmm0, xmm0, xmm0, xmm0" c4e3796bc000
-aB "vfmaddss xmm0, xmm0, xmm0, xmm0" c4e3796ac000
-aB "vfmaddsubpd xmm0, xmm0, xmm0, xmm0" c4e3795dc000
-aB "vfmaddsubpd ymm0, ymm0, ymm0, ymm0" c4e37d5dc000
-aB "vfmaddsubps xmm0, xmm0, xmm0, xmm0" c4e3795cc000
-aB "vfmaddsubps ymm0, ymm0, ymm0, ymm0" c4e37d5cc000
-aB "vfmsubaddpd xmm0, xmm0, xmm0, xmm0" c4e3795fc000
-aB "vfmsubaddpd ymm0, ymm0, ymm0, ymm0" c4e37d5fc000
-aB "vfmsubaddps xmm0, xmm0, xmm0, xmm0" c4e3795ec000
-aB "vfmsubaddps ymm0, ymm0, ymm0, ymm0" c4e37d5ec000
-aB "vfmsubpd xmm0, xmm0, xmm0, xmm0" c4e3796dc000
-aB "vfmsubpd ymm0, ymm0, ymm0, ymm0" c4e37d6dc000
-aB "vfmsubps xmm0, xmm0, xmm0, xmm0" c4e3796cc000
-aB "vfmsubps ymm0, ymm0, ymm0, ymm0" c4e37d6cc000
-aB "vfmsubsd xmm0, xmm0, xmm0, xmm0" c4e3796fc000
-aB "vfmsubss xmm0, xmm0, xmm0, xmm0" c4e3796ec000
-aB "vfnmaddpd xmm0, xmm0, xmm0, xmm0" c4e37979c000
-aB "vfnmaddpd ymm0, ymm0, ymm0, ymm0" c4e37d79c000
-aB "vfnmaddps xmm0, xmm0, xmm0, xmm0" c4e37978c000
-aB "vfnmaddps ymm0, ymm0, ymm0, ymm0" c4e37d78c000
-aB "vfnmaddsd xmm0, xmm0, xmm0, xmm0" c4e3797bc000
-aB "vfnmaddss xmm0, xmm0, xmm0, xmm0" c4e3797ac000
-aB "vfnmsubpd xmm0, xmm0, xmm0, xmm0" c4e3797dc000
-aB "vfnmsubpd ymm0, ymm0, ymm0, ymm0" c4e37d7dc000
-aB "vfnmsubps xmm0, xmm0, xmm0, xmm0" c4e3797cc000
-aB "vfnmsubps ymm0, ymm0, ymm0, ymm0" c4e37d7cc000
-aB "vfnmsubsd xmm0, xmm0, xmm0, xmm0" c4e3797fc000
-aB "vfnmsubss xmm0, xmm0, xmm0, xmm0" c4e3797ec000
-aB "vfrczpd xmm0, xmm0" 8fe97881c0
-aB "vfrczps xmm0, xmm0" 8fe97880c0
-aB "vfrczsd xmm0, xmm0" 8fe97883c0
-aB "vfrczss xmm0, xmm0" 8fe97882c0
-aB "vinsertf128 ymm0, ymm0, xmm0, 0x00" c4e37d18c000
-aB "vinsertf128 ymm0, ymm0, xmm0, 0x00" c4e37d18c000
-aB "vmaskmovpd ymm0, ymm0, ymmword [0x0]" c4e27d2d0500000000
-aB "vmaskmovps ymm0, ymm0, ymmword [0x0]" c4e27d2c0500000000
+a "vextractf128 xmm0, ymm0, 0x00" c4e37d19c000
+a "vextractf128 xmm0, ymm0, 0x0" c4e37d19c000
+a "vfmadd132pd xmm0, xmm0, xmm0" c4e2f998c0
+a "vfmadd213pd xmm0, xmm0, xmm0" c4e2f9a8c0
+a "vfmadd231pd xmm0, xmm0, xmm0" c4e2f9b8c0
+a "vfmaddpd xmm0, xmm0, xmm0, xmm0" c4e37969c000
+a "vfmaddpd ymm0, ymm0, ymm0, ymm0" c4e37d69c000
+a "vfmaddps xmm0, xmm0, xmm0, xmm0" c4e37968c000
+a "vfmaddps ymm0, ymm0, ymm0, ymm0" c4e37d68c000
+a "vfmaddsd xmm0, xmm0, xmm0, xmm0" c4e3796bc000
+a "vfmaddss xmm0, xmm0, xmm0, xmm0" c4e3796ac000
+a "vfmaddsubpd xmm0, xmm0, xmm0, xmm0" c4e3795dc000
+a "vfmaddsubpd ymm0, ymm0, ymm0, ymm0" c4e37d5dc000
+a "vfmaddsubps xmm0, xmm0, xmm0, xmm0" c4e3795cc000
+a "vfmaddsubps ymm0, ymm0, ymm0, ymm0" c4e37d5cc000
+a "vfmsubaddpd xmm0, xmm0, xmm0, xmm0" c4e3795fc000
+a "vfmsubaddpd ymm0, ymm0, ymm0, ymm0" c4e37d5fc000
+a "vfmsubaddps xmm0, xmm0, xmm0, xmm0" c4e3795ec000
+a "vfmsubaddps ymm0, ymm0, ymm0, ymm0" c4e37d5ec000
+a "vfmsubpd xmm0, xmm0, xmm0, xmm0" c4e3796dc000
+a "vfmsubpd ymm0, ymm0, ymm0, ymm0" c4e37d6dc000
+a "vfmsubps xmm0, xmm0, xmm0, xmm0" c4e3796cc000
+a "vfmsubps ymm0, ymm0, ymm0, ymm0" c4e37d6cc000
+a "vfmsubsd xmm0, xmm0, xmm0, xmm0" c4e3796fc000
+a "vfmsubss xmm0, xmm0, xmm0, xmm0" c4e3796ec000
+a "vfnmaddpd xmm0, xmm0, xmm0, xmm0" c4e37979c000
+a "vfnmaddpd ymm0, ymm0, ymm0, ymm0" c4e37d79c000
+a "vfnmaddps xmm0, xmm0, xmm0, xmm0" c4e37978c000
+a "vfnmaddps ymm0, ymm0, ymm0, ymm0" c4e37d78c000
+a "vfnmaddsd xmm0, xmm0, xmm0, xmm0" c4e3797bc000
+a "vfnmaddss xmm0, xmm0, xmm0, xmm0" c4e3797ac000
+a "vfnmsubpd xmm0, xmm0, xmm0, xmm0" c4e3797dc000
+a "vfnmsubpd ymm0, ymm0, ymm0, ymm0" c4e37d7dc000
+a "vfnmsubps xmm0, xmm0, xmm0, xmm0" c4e3797cc000
+a "vfnmsubps ymm0, ymm0, ymm0, ymm0" c4e37d7cc000
+a "vfnmsubsd xmm0, xmm0, xmm0, xmm0" c4e3797fc000
+a "vfnmsubss xmm0, xmm0, xmm0, xmm0" c4e3797ec000
+a "vfrczpd xmm0, xmm0" 8fe97881c0
+a "vfrczps xmm0, xmm0" 8fe97880c0
+a "vfrczsd xmm0, xmm0" 8fe97883c0
+a "vfrczss xmm0, xmm0" 8fe97882c0
+a "vinsertf128 ymm0, ymm0, xmm0, 0x00" c4e37d18c000
+a "vinsertf128 ymm0, ymm0, xmm0, 0x00" c4e37d18c000
+a "vmaskmovpd ymm0, ymm0, ymmword [0x0]" c4e27d2d0500000000
+a "vmaskmovps ymm0, ymm0, ymmword [0x0]" c4e27d2c0500000000
 a "vmcall" 0f01c1
 a "vmclear qword [eax]" 660fc730
 a "vmlaunch" 0f01c2
@@ -2096,69 +2092,69 @@ a "vmrun" 0f01d8
 a "vmsave" 0f01db
 a "vmxoff" 0f01c4
 a "vmxon qword [eax]" f30fc730
-aB "vpcmov xmm0, xmm0, xmm0, xmm0" 8fe878a2c000
-aB "vpcomb xmm0, xmm0, xmm0, 0x00" 8fe878ccc000
-aB "vpcomd xmm0, xmm0, xmm0, 0x00" 8fe878cec000
-aB "vpcomq xmm0, xmm0, xmm0, 0x00" 8fe878cfc000
-aB "vpcomub xmm0, xmm0, xmm0, 0x00" 8fe878ecc000
-aB "vpcomud xmm0, xmm0, xmm0, 0x00" 8fe878eec000
-aB "vpcomuq xmm0, xmm0, xmm0, 0x00" 8fe878efc000
-aB "vpcomuw xmm0, xmm0, xmm0, 0x00" 8fe878edc000
-aB "vpcomw xmm0, xmm0, xmm0, 0x00" 8fe878cdc000
-aB "vperm2f128 ymm0, ymm0, ymm0, 0x00" c4e37d06c000
-aB "vperm2f128 ymm0, ymm0, ymm0, 0x00" c4e37d06c000
-aB "vpermilpd ymm0, ymm0, ymmword [0x0]" c4e27d0d0500000000
-aB "vpermilps ymm0, ymm0, ymmword [0x0]" c4e27d0c0500000000
-aB "vphaddbd xmm0, xmm0" 8fe978c2c0
-aB "vphaddbq xmm0, xmm0" 8fe978c3c0
-aB "vphaddbw xmm0, xmm0" 8fe978c1c0
-aB "vphadddq xmm0, xmm0" 8fe978cbc0
-aB "vphaddubd xmm0, xmm0" 8fe978d2c0
-aB "vphaddubq xmm0, xmm0" 8fe978d3c0
-aB "vphaddubw xmm0, xmm0" 8fe978d1c0
-aB "vphaddudq xmm0, xmm0" 8fe978dbc0
-aB "vphadduwd xmm0, xmm0" 8fe978d6c0
-aB "VPHADDUWQ XMM0, XMM0" 8fe978d7c0
-aB "vphaddwd xmm0, xmm0" 8fe978c6c0
-aB "vphaddwq xmm0, xmm0" 8fe978c7c0
-aB "vphsubbw xmm0, xmm0" 8fe978e1c0
-aB "vphsubdq xmm0, xmm0" 8fe978e3c0
-aB "vphsubwd xmm0, xmm0" 8fe978e2c0
+a "vpcmov xmm0, xmm0, xmm0, xmm0" 8fe878a2c000
+a "vpcomb xmm0, xmm0, xmm0, 0x00" 8fe878ccc000
+a "vpcomd xmm0, xmm0, xmm0, 0x00" 8fe878cec000
+a "vpcomq xmm0, xmm0, xmm0, 0x00" 8fe878cfc000
+a "vpcomub xmm0, xmm0, xmm0, 0x00" 8fe878ecc000
+a "vpcomud xmm0, xmm0, xmm0, 0x00" 8fe878eec000
+a "vpcomuq xmm0, xmm0, xmm0, 0x00" 8fe878efc000
+a "vpcomuw xmm0, xmm0, xmm0, 0x00" 8fe878edc000
+a "vpcomw xmm0, xmm0, xmm0, 0x00" 8fe878cdc000
+a "vperm2f128 ymm0, ymm0, ymm0, 0x00" c4e37d06c000
+a "vperm2f128 ymm0, ymm0, ymm0, 0x00" c4e37d06c000
+a "vpermilpd ymm0, ymm0, ymmword [0x0]" c4e27d0d0500000000
+a "vpermilps ymm0, ymm0, ymmword [0x0]" c4e27d0c0500000000
+a "vphaddbd xmm0, xmm0" 8fe978c2c0
+a "vphaddbq xmm0, xmm0" 8fe978c3c0
+a "vphaddbw xmm0, xmm0" 8fe978c1c0
+a "vphadddq xmm0, xmm0" 8fe978cbc0
+a "vphaddubd xmm0, xmm0" 8fe978d2c0
+a "vphaddubq xmm0, xmm0" 8fe978d3c0
+a "vphaddubw xmm0, xmm0" 8fe978d1c0
+a "vphaddudq xmm0, xmm0" 8fe978dbc0
+a "vphadduwd xmm0, xmm0" 8fe978d6c0
+a "VPHADDUWQ XMM0, XMM0" 8fe978d7c0
+a "vphaddwd xmm0, xmm0" 8fe978c6c0
+a "vphaddwq xmm0, xmm0" 8fe978c7c0
+a "vphsubbw xmm0, xmm0" 8fe978e1c0
+a "vphsubdq xmm0, xmm0" 8fe978e3c0
+a "vphsubwd xmm0, xmm0" 8fe978e2c0
 aB "vpmacsddxmm0, xmm0, xmm0, xmm0" 8fe8789ec000
-aB "vpmacsdqh xmm0, xmm0, xmm0, xmm0" 8fe8789fc000
-aB "vpmacsdql xmm0, xmm0, xmm0, xmm0" 8fe87897c000
-aB "vpmacssdd xmm0, xmm0, xmm0, xmm0" 8fe8788ec000
-aB "vpmacssdqh xmm0, xmm0, xmm0, xmm0" 8fe8788fc000
-aB "vpmacssdql xmm0, xmm0, xmm0, xmm0" 8fe87887c000
-aB "vpmacsswd xmm0, xmm0, xmm0, xmm0" 8fe87886c000
-aB "vpmacssww xmm0, xmm0, xmm0, xmm0" 8fe87885c000
-aB "vpmacswd xmm0, xmm0, xmm0, xmm0" 8fe87896c000
-aB "vpmacsww xmm0, xmm0, xmm0, xmm0" 8fe87895c000
-aB "vpmadcsswd xmm0, xmm0, xmm0, xmm0" 8fe878a6c000
-aB "VPMADCSSWD XMM0, XMM0, XMM0, XMM0" 8fe878a6c000
-aB "vpmadcswd xmm0, xmm0, xmm0, xmm0" 8fe878b6c000
-aB "vpperm xmm0, xmm0, xmm0, xmm0" 8fe878a3c000
-aB "vprotb xmm0, xmm0, xmm0" 8fe97890c0
-aB "vprotd xmm0, xmm0, xmm0" 8fe97892c0
-aB "vprotq xmm0, xmm0, xmm0" 8fe97893c0
-aB "vprotw xmm0, xmm0, xmm0" 8fe97891c0
-aB "vpshab xmm0, xmm0, xmm0" 8fe97898c0
-aB "vpshad xmm0, xmm0, xmm0" 8fe9789ac0
-aB "vpshaq xmm0, xmm0, xmm0" 8fe9789bc0
-aB "vpshaw xmm0, xmm0, xmm0" 8fe97899c0
-aB "vpshlb xmm0, xmm0, xmm0" 8fe97894c0
-aB "vpshld xmm0, xmm0, xmm0" 8fe97896c0
-aB "vpshlq xmm0, xmm0, xmm0" 8fe97897c0
-aB "vpshlw xmm0, xmm0, xmm0" 8fe97895c0
-aB "vtestpd ymm0, ymm0" c4e27d0fc0
-aB "vtestps ymm0, ymm0" c4e27d0ec0
+a "vpmacsdqh xmm0, xmm0, xmm0, xmm0" 8fe8789fc000
+a "vpmacsdql xmm0, xmm0, xmm0, xmm0" 8fe87897c000
+a "vpmacssdd xmm0, xmm0, xmm0, xmm0" 8fe8788ec000
+a "vpmacssdqh xmm0, xmm0, xmm0, xmm0" 8fe8788fc000
+a "vpmacssdql xmm0, xmm0, xmm0, xmm0" 8fe87887c000
+a "vpmacsswd xmm0, xmm0, xmm0, xmm0" 8fe87886c000
+a "vpmacssww xmm0, xmm0, xmm0, xmm0" 8fe87885c000
+a "vpmacswd xmm0, xmm0, xmm0, xmm0" 8fe87896c000
+a "vpmacsww xmm0, xmm0, xmm0, xmm0" 8fe87895c000
+a "vpmadcsswd xmm0, xmm0, xmm0, xmm0" 8fe878a6c000
+a "VPMADCSSWD XMM0, XMM0, XMM0, XMM0" 8fe878a6c000
+a "vpmadcswd xmm0, xmm0, xmm0, xmm0" 8fe878b6c000
+a "vpperm xmm0, xmm0, xmm0, xmm0" 8fe878a3c000
+a "vprotb xmm0, xmm0, xmm0" 8fe97890c0
+a "vprotd xmm0, xmm0, xmm0" 8fe97892c0
+a "vprotq xmm0, xmm0, xmm0" 8fe97893c0
+a "vprotw xmm0, xmm0, xmm0" 8fe97891c0
+a "vpshab xmm0, xmm0, xmm0" 8fe97898c0
+a "vpshad xmm0, xmm0, xmm0" 8fe9789ac0
+a "vpshaq xmm0, xmm0, xmm0" 8fe9789bc0
+a "vpshaw xmm0, xmm0, xmm0" 8fe97899c0
+a "vpshlb xmm0, xmm0, xmm0" 8fe97894c0
+a "vpshld xmm0, xmm0, xmm0" 8fe97896c0
+a "vpshlq xmm0, xmm0, xmm0" 8fe97897c0
+a "vpshlw xmm0, xmm0, xmm0" 8fe97895c0
+a "vtestpd ymm0, ymm0" c4e27d0fc0
+a "vtestps ymm0, ymm0" c4e27d0ec0
 a "vzeroall" c5fc77
 a "vzeroupper" c5f877
 a "wbinvd" 0f09
 a "wrmsr" 0f30
-aB "xadd byte [eax], al" 0fc000
-aB "xadd dword [eax], eax" 0fc100
-aB "xchg byte [eax], al" 8600
+a "xadd byte [eax], al" 0fc000
+a "xadd dword [eax], eax" 0fc100
+a "xchg byte [eax], al" 8600
 a "xchg dword [eax], eax" 8700 0x0 (seq (set _temp (loadw 0 32 (var eax))) (storew 0 (var eax) (var eax)) (set eax (var _temp)))
 ad "xchg al, dl" 86d0 0x0 (seq (set _temp (cast 8 false (var eax))) (set eax (| (& (var eax) (~ (bv 32 0xff))) (cast 32 false (cast 8 false (var edx))))) (set edx (| (& (var edx) (~ (bv 32 0xff))) (cast 32 false (var _temp)))))
 ad "xchg dl, al" 86c2 0x0 (seq (set _temp (cast 8 false (var edx))) (set edx (| (& (var edx) (~ (bv 32 0xff))) (cast 32 false (cast 8 false (var eax))))) (set eax (| (& (var eax) (~ (bv 32 0xff))) (cast 32 false (var _temp)))))
@@ -2199,10 +2195,10 @@ a "xor eax, ebx" 31d8 0x0 (seq (set _xor (^ (var eax) (var ebx))) (set eax (var 
 a "xor ebx, eax" 31c3 0x0 (seq (set _xor (^ (var ebx) (var eax))) (set ebx (var _xor)) (set of false) (set cf false) (set _result (var _xor)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
 a "xor esi, ebp" 31ee 0x0 (seq (set _xor (^ (var esi) (var ebp))) (set esi (var _xor)) (set of false) (set cf false) (set _result (var _xor)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
 a "xor esp,esp" 31e4 0x0 (seq (set _xor (^ (var esp) (var esp))) (set esp (var _xor)) (set of false) (set cf false) (set _result (var _xor)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
-aB "xorpd xmm0, xmmword [eax]" 660f5700
-aB "xorps xmm0, xmmword [eax]" 0f5700
-aB "xrstor [eax]" 0fae28
-aB "xsave [eax]" 0fae20
+a "xorpd xmm0, xmmword [eax]" 660f5700
+a "xorps xmm0, xmmword [eax]" 0f5700
+a "xrstor [eax]" 0fae28
+a "xsave [eax]" 0fae20
 a "xsetbv" 0f01d1
 a "int 0x80" cd80 0x0 (goto int)
 a "mov eax, 33" b821000000 0x0 (set eax (bv 32 0x21))

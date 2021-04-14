@@ -924,6 +924,8 @@ static int movw_pcdisp_reg(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) {
 	op->src[0] = rz_analysis_value_new();
 	op->src[0]->base = (code & 0xFF) * 2 + op->addr + 4;
 	op->src[0]->memref = 1;
+	op->ptr = op->src[0]->base;
+	op->refptr = 2;
 	rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",[2],r%d,=,r%d,0x8000,&,?{,0xFFFF0000,r%d,|=,}", op->src[0]->base, GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
 	return op->size;
 }
@@ -957,9 +959,11 @@ static int first_nibble_is_c(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 	} else if (IS_MOVA_PCREL_R0(code)) {
 		// 11000111i8p4.... mova @(<disp>,PC),R0
 		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
-		op->src[0] = analysis_pcrel_disp_mov(analysis, op, code & 0xFF, LONG_SIZE); // this is wrong !
+		op->src[0] = analysis_pcrel_disp_mov(analysis, op, code & 0xFF, LONG_SIZE);
 		op->dst = analysis_fill_ai_rg(analysis, 0); // Always R0
-		rz_strbuf_setf(&op->esil, "0x%x,pc,+,r0,=", (code & 0xFF) * 4);
+		// mova computes the address (pc + 4) & ~3 + disp * 4 without reading it
+		op->ptr = op->src[0]->base + op->src[0]->delta;
+		rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",r0,=", (ut64)op->ptr);
 	} else if (IS_BINLOGIC_IMM_R0(code)) { // 110010__i8 (binop) #imm, R0
 		op->src[0] = analysis_fill_im(analysis, code & 0xFF);
 		op->src[1] = analysis_fill_ai_rg(analysis, 0); // Always R0
@@ -1038,10 +1042,11 @@ static int first_nibble_is_c(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 static int movl_pcdisp_reg(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) {
 	op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 	op->src[0] = analysis_pcrel_disp_mov(analysis, op, code & 0xFF, LONG_SIZE);
-	// TODO: check it
 	op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-	// rz_strbuf_setf (&op->esil, "0x%x,[4],r%d,=", (code & 0xFF) * 4 + (op->addr & 0xfffffff3) + 4, GET_TARGET_REG (code));
-	rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",[4],r%d,=", (code & 0xFF) * 4 + ((op->addr >> 2) << 2) + 4, GET_TARGET_REG(code));
+	// the loaded address is (pc + 4) & ~3 + disp * 4
+	op->ptr = op->src[0]->base + op->src[0]->delta;
+	op->refptr = LONG_SIZE;
+	rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",[4],r%d,=", (ut64)op->ptr, GET_TARGET_REG(code));
 	return op->size;
 }
 
@@ -1212,5 +1217,4 @@ RzAnalysisPlugin rz_analysis_plugin_sh = {
 	.get_reg_profile = &sh_get_reg_profile,
 	.esil = true,
 	.il_config = rz_sh_il_config
-
 };

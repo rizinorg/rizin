@@ -368,7 +368,7 @@ RZ_API void rz_egg_printf(RzEgg *egg, const char *fmt, ...) {
 }
 
 RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
-	RzAsmCode *asmcode = NULL;
+	RzAssemblerOutput *asmcode = NULL;
 	char *code = NULL;
 	char *asm_name = NULL;
 
@@ -395,19 +395,18 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 		rz_asm_set_big_endian(egg->rasm, egg->endian);
 		rz_asm_set_syntax(egg->rasm, RZ_ASM_SYNTAX_INTEL);
 		code = rz_buf_to_string(egg->buf);
-		asmcode = rz_asm_massemble(egg->rasm, code);
+		asmcode = rz_asm_assemble_source(egg->rasm, code);
 		if (asmcode) {
-			if (asmcode->len > 0) {
-				rz_buf_append_bytes(egg->bin, asmcode->bytes, asmcode->len);
+			if (asmcode->size > 0) {
+				rz_buf_append_bytes(egg->bin, asmcode->bytes, asmcode->size);
 			}
-			// LEAK rz_asm_code_free (asmcode);
 		} else {
 			RZ_LOG_ERROR("egg: fail assembling\n");
 		}
 	}
 	bool ret = code ? asmcode != NULL : true;
 	free(code);
-	rz_asm_code_free(asmcode);
+	rz_assembler_output_free(asmcode);
 	return ret;
 }
 

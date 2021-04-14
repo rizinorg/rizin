@@ -8,7 +8,16 @@
 
 #define ASSEMBLER "RZ_X86_AS"
 
-static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
+/**
+ * \brief Assembles one instruction with GNU as.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 #if __i386__ || __x86_64__
 	const char *as = "as";
 #else
@@ -28,7 +37,7 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 	char header[4096];
 	snprintf(header, sizeof(header), "%s.code%i\n", // .org 0x%"PFMT64x"\n"
 		syntaxstr, a->bits);
-	return binutils_assemble(a, op, buf, as, ASSEMBLER, header, "");
+	return binutils_assemble(a, op, buf, as, ASSEMBLER, header, "", error);
 }
 
 RzAsmPlugin rz_asm_plugin_x86_as = {
