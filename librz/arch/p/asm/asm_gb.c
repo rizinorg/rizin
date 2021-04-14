@@ -13,8 +13,22 @@ static int disassemble(const RzAsm *a, RzAsmOp *rz_op, const ut8 *buf, int len) 
 	return rz_op->size = RZ_MAX(0, dlen);
 }
 
-static int assemble(const RzAsm *a, RzAsmOp *rz_op, const char *buf) {
-	return gbAsm(a, rz_op, buf);
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
+	int len = gbAsm(a, op, buf);
+	if (len < 1) {
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
+	}
+	op->size = len;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 RzAsmPlugin rz_asm_plugin_gb = {

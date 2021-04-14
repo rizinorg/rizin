@@ -2,14 +2,17 @@ NAME=asm/callflag
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
-f+ eax @ 33
-pa call eax
-f+ test @ eax
+f+ rax @ 33
+pa call rax
+f+ test @ rax
 pa call test
 EOF
 EXPECT=<<EOF
 ffd0
-e8fbffffff
+EOF
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'call test': invalid instruction
+ERROR: Fail to assemble by rz_asm_assemble_source()
 EOF
 RUN
 
@@ -17,7 +20,7 @@ NAME=asm.assembler
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
-pa call eax
+pa call rax
 e asm.assembler=java
 pa bipush 33
 EOF

@@ -63,7 +63,7 @@ static void emit_frame(RzEgg *egg, int sz) {
 	if (sz > 0) {
 		rz_egg_printf(egg,
 			// "  mov "RZ_BP", "RZ_SP"\n"
-			"  add fp, sp, $4\n" // size of arguments
+			"  add fp, sp, 4\n" // size of arguments
 			"  sub sp, %d\n",
 			sz); // size of stackframe 8, 16, ..
 	}
@@ -207,7 +207,7 @@ static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
 	rz_egg_printf(egg,
-		"  pop " RZ_AX "\n"
+		"  pop {" RZ_AX "}\n"
 		"  cmp " RZ_AX ", 0\n"
 		"  bne %s\n",
 		labelback);
@@ -262,7 +262,7 @@ static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, 
 		arg++; /* for <=, >=, ... */
 	}
 	p = rz_egg_lang_mkvar(egg, str, arg, 0);
-	rz_egg_printf(egg, "  pop " RZ_AX "\n"); /* TODO: add support for more than one arg get arg0 */
+	rz_egg_printf(egg, "  pop {" RZ_AX "}\n"); /* TODO: add support for more than one arg get arg0 */
 	rz_egg_printf(egg, "  cmp %s, " RZ_AX "\n", p);
 	// if (context>0)
 	rz_egg_printf(egg, "  %s %s\n", op, dst);
@@ -297,7 +297,14 @@ static void emit_mathop(RzEgg *egg, int ch, int vs, int type, const char *eq, co
 		p = RZ_AX;
 	}
 
-	if (type == '*') {
+	if (strchr(p, ',')) {
+		// the destination is a variable in memory (i.e. `sp, 8`)
+		if (!strcmp(op, "mov")) {
+			rz_egg_printf(egg, "  str %s, [%s]\n", eq, p);
+		} else {
+			rz_egg_printf(egg, "  ldr " RZ_TMP ", [%s]\n  %s " RZ_TMP ", " RZ_TMP ", %s\n  str " RZ_TMP ", [%s]\n", p, op, eq, p);
+		}
+	} else if (type == '*') {
 		rz_egg_printf(egg, "  %s %s, [%s]\n", op, p, eq);
 	} else {
 		rz_egg_printf(egg, "  %s %s, %s\n", op, p, eq);

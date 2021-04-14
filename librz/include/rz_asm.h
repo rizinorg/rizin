@@ -75,23 +75,39 @@ typedef struct rz_asm_op_t {
 	RzAsmTokenString *asm_toks; ///< Tokenized asm string.
 } RzAsmOp;
 
-typedef struct rz_asm_code_t {
-	int len;
-	ut8 *bytes;
-	char *assembly;
-	RzList /*<RzAsmEqu *>*/ *equs; // TODO: must be a hash
-	ut64 code_offset;
-	ut64 data_offset;
-	int code_align;
-} RzAsmCode;
-
-// TODO: Must use Hashtable instead of this hack
-typedef struct {
-	char *key;
-	char *value;
-} RzAsmEqu;
+/**
+ * \brief Output of rz_asm_assemble_source().
+ */
+typedef struct rz_assembler_output_t {
+	ut8 *bytes; ///< encoded bytes (never NULL, even when size is 0)
+	size_t size; ///< number of encoded bytes
+	char *assembly; ///< copy of the assembled source
+} RzAssemblerOutput;
 
 typedef struct rz_asm_t RzAsm;
+
+/**
+ * \brief Result of RzAsmPlugin.assemble().
+ */
+typedef enum {
+	RZ_ASM_ASSEMBLE_OK = 0, ///< the instruction was encoded: RzAsmOp.buf holds RzAsmOp.size bytes
+	RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION, ///< the instruction cannot be encoded (unknown mnemonic, invalid syntax or no better reason known)
+	RZ_ASM_ASSEMBLE_INVALID_OPERANDS, ///< the mnemonic is known but the operands are not valid for it
+	RZ_ASM_ASSEMBLE_OUT_OF_RANGE, ///< an immediate, displacement or target cannot be encoded
+	RZ_ASM_ASSEMBLE_UNSUPPORTED, ///< the plugin does not support the instruction or the current configuration (bits, cpu, syntax)
+	RZ_ASM_ASSEMBLE_EXTERNAL_FAILURE, ///< an external program used by the plugin (as, nasm) is missing or failed
+	RZ_ASM_ASSEMBLE_INTERNAL_ERROR, ///< allocation failure or other internal error
+} RzAsmAssembleStatus;
+
+/**
+ * \brief Encodes one instruction.
+ *
+ * On RZ_ASM_ASSEMBLE_OK, op->buf holds the encoded bytes and op->size their number.
+ * On failure, when \p error is not NULL, *error can be set to a message
+ * describing the failure (owned by the caller; it can be left NULL).
+ * See rz_asm_assemble_error().
+ */
+typedef RzAsmAssembleStatus (*RzAsmAssembleCallback)(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error);
 
 typedef struct rz_asm_plugin_t {
 	const char *name;
@@ -106,7 +122,7 @@ typedef struct rz_asm_plugin_t {
 	bool (*init)(void **user);
 	bool (*fini)(void *user);
 	int (*disassemble)(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len);
-	int (*assemble)(const RzAsm *a, RzAsmOp *op, const char *buf);
+	RzAsmAssembleCallback assemble;
 	char *(*mnemonics)(const RzAsm *a, int id, bool json);
 	RZ_OWN RzConfig *(*get_config)(void *plugin_data);
 	const char *features;
@@ -140,7 +156,7 @@ RZ_API bool rz_asm_plugin_del(RzAsm *a, RZ_NONNULL RzAsmPlugin *foo);
 RZ_API bool rz_asm_plugin_iterator(RZ_NONNULL const RzAsm *a, RZ_OUT RZ_NONNULL RzIterator *iter);
 RZ_API const RzAsmPlugin *rz_asm_plugin_current(RZ_NONNULL const RzAsm *a);
 RZ_API const RzAsmPlugin *rz_asm_plugin_find(RZ_NONNULL const RzAsm *a, RZ_NONNULL const char *name);
-RZ_API bool rz_asm_setup(RzAsm *a, const char *arch, int bits, int big_endian);
+RZ_API bool rz_asm_setup(RZ_NONNULL RzAsm *a, RZ_NONNULL const char *arch, int bits, bool big_endian);
 RZ_API bool rz_asm_is_valid(const RzAsm *a, const char *name);
 RZ_API bool rz_asm_use(RzAsm *a, RZ_NULLABLE const char *name);
 RZ_API bool rz_asm_use_assembler(RzAsm *a, const char *name);
@@ -189,29 +205,21 @@ RZ_API int rz_asm_syntax_from_string(const char *name);
 RZ_API void rz_asm_set_pc(RZ_NONNULL RzAsm *a, ut64 pc);
 RZ_API ut64 rz_asm_get_pc(RZ_NONNULL const RzAsm *a);
 RZ_API int rz_asm_disassemble(RzAsm *a, RzAsmOp *op, const ut8 *buf, int len);
-RZ_API int rz_asm_assemble(const RzAsm *a, RzAsmOp *op, const char *buf);
+RZ_API int rz_asm_assemble_instruction(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf);
+RZ_API RZ_NONNULL const char *rz_asm_assemble_status_str(RzAsmAssembleStatus status);
+RZ_API RzAsmAssembleStatus rz_asm_assemble_error(RZ_NULLABLE RZ_OUT char **error, RzAsmAssembleStatus status, RZ_NONNULL const char *fmt, ...) RZ_PRINTF_CHECK(3, 4);
 RZ_API bool rz_asm_software_breakpoint(RZ_NONNULL const RzAsm *a, ut64 addr, const RZ_NONNULL RzAsmOp *original, RZ_NONNULL RzAsmOp *breakpoint);
-RZ_API RzAsmCode *rz_asm_mdisassemble(RzAsm *a, const ut8 *buf, int len);
-RZ_API RzAsmCode *rz_asm_mdisassemble_hexstr(RzAsm *a, RzParse *p, const char *hexstr);
-RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *buf);
-RZ_API RzAsmCode *rz_asm_rasm_assemble(RzAsm *a, const char *buf, bool use_spp);
-RZ_API char *rz_asm_to_string(RzAsm *a, ut64 addr, const ut8 *b, int l);
-/* to ease the use of the native bindings (not used in r2) */
-RZ_API ut8 *rz_asm_from_string(RzAsm *a, ut64 addr, const char *b, int *l);
+RZ_API RZ_OWN char *rz_asm_mdisassemble(RZ_NONNULL RzAsm *a, RZ_NONNULL const ut8 *buf, size_t len);
+RZ_API RZ_OWN char *rz_asm_mdisassemble_hexstr(RZ_NONNULL RzAsm *a, RZ_NULLABLE RzParse *p, RZ_NONNULL const char *hexstr);
+RZ_API RZ_OWN RzAssemblerOutput *rz_asm_assemble_source(RZ_NONNULL RzAsm *a, RZ_NONNULL const char *assembly);
+RZ_API void rz_assembler_output_free(RZ_NULLABLE RZ_OWN RzAssemblerOutput *output);
+RZ_API RZ_OWN char *rz_asm_to_string(RZ_NONNULL RzAsm *a, ut64 addr, RZ_NONNULL const ut8 *b, size_t l);
 RZ_API int rz_asm_sub_names_input(RzAsm *a, const char *f);
 RZ_API int rz_asm_sub_names_output(RzAsm *a, const char *f);
 RZ_API char *rz_asm_describe(const RzAsm *a, const char *str);
 RZ_API void rz_asm_describe_iterate(RZ_NONNULL const RzAsm *a, RZ_NONNULL SdbForeachCallback cb, RZ_NULLABLE void *user);
 RZ_API RZ_BORROW HtSP /*<RzAsmPlugin *>*/ *rz_asm_get_plugins(RZ_BORROW RZ_NONNULL const RzAsm *a);
 RZ_API void rz_asm_list_directives(void);
-
-/* code.c */
-RZ_API RzAsmCode *rz_asm_code_new(void);
-RZ_API void *rz_asm_code_free(RzAsmCode *acode);
-RZ_API void rz_asm_equ_item_free(RzAsmEqu *equ);
-RZ_API bool rz_asm_code_set_equ(RzAsmCode *code, const char *key, const char *value);
-RZ_API char *rz_asm_code_equ_replace(RzAsmCode *code, char *str);
-RZ_API char *rz_asm_code_get_hex(RzAsmCode *acode);
 
 /* op.c */
 RZ_API RZ_OWN RzAsmOp *rz_asm_op_new(void);
