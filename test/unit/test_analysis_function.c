@@ -848,7 +848,7 @@ static bool run_delta_jmptbl_case(st32 e0, st32 e1, st32 e2, bool expect_switch)
 	if (expect_switch) {
 		mu_assert_notnull(dispatch->switch_op,
 			"valid 3-entry delta table creates switch_op");
-		mu_assert_eq(rz_list_length(dispatch->switch_op->cases), 3,
+		mu_assert_eq(rz_pvector_len(dispatch->switch_op->cases), 3,
 			"expected 3 switch cases");
 	} else {
 		mu_assert_null(dispatch->switch_op, "corrupt entry must reject delta table");

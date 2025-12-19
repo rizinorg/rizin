@@ -1072,104 +1072,76 @@ err_analysis_op:
 }
 
 typedef struct {
-	RzCore *core;
+	RzAnalysisBlock *bb;
+	size_t next_case;
+} EsilPathEntry;
+
+typedef struct {
 	ut64 start_addr;
 	ut64 end_addr;
-	RzAnalysisFunction *fcn;
-	RzAnalysisBlock *cur_bb;
-	RzList /*<RzAnalysisBlock *>*/ *bbl, *path;
-	RzList /*<RzAnalysisCaseOp *>*/ *switch_path;
+	RzPVector /*<RzAnalysisBlock *>*/ *remaining;
+	RzVector /*<EsilPathEntry>*/ path;
+	EsilPathEntry current;
 } IterCtx;
 
-static int find_bb(ut64 *addr, RzAnalysisBlock *bb, void *user) {
-	return *addr != bb->addr;
-}
-
-static RzList /*<void *>*/ *pvector_to_list(RzPVector /*<void *>*/ *pvec) {
-	RzList *list = rz_list_new();
-	if (!list) {
+/** \brief Visit each block at most once, even if several cases share a target. */
+static RzAnalysisBlock *take_block(IterCtx *ctx, ut64 addr) {
+	if (addr < ctx->start_addr || addr >= ctx->end_addr) {
 		return NULL;
 	}
 	void **it;
-	rz_pvector_foreach (pvec, it) {
-		rz_list_append(list, *it);
+	size_t i;
+	rz_pvector_enumerate (ctx->remaining, it, i) {
+		const RzAnalysisBlock *bb = *it;
+		if (bb->addr == addr) {
+			return rz_pvector_remove_at_unsorted(ctx->remaining, i);
+		}
 	}
-	return list;
+	return NULL;
 }
 
-static inline bool get_next_i(IterCtx *ctx, size_t *next_i) {
+static RzAnalysisBlock *next_block(IterCtx *ctx) {
+	const RzAnalysisBlock *bb = ctx->current.bb;
+	ut64 jump = bb->jump;
+	if (bb->switch_op) {
+		// Resume at the next case when backtracking to this dispatch.
+		const RzAnalysisCaseOp *cop = rz_pvector_at(bb->switch_op->cases, ctx->current.next_case++);
+		jump = cop ? cop->jump : UT64_MAX;
+	}
+	RzAnalysisBlock *target = take_block(ctx, jump);
+	return target ? target : take_block(ctx, bb->fail);
+}
+
+static bool get_next_i(IterCtx *ctx, RzReg *reg, size_t *next_i) {
 	(*next_i)++;
-	RzCore *core = ctx->core;
-	RzReg *rreg = rz_analysis_get_reg(core->analysis);
-	ut64 cur_addr = *next_i + ctx->start_addr;
-	if (ctx->fcn) {
-		if (!ctx->cur_bb) {
-			ctx->path = rz_list_new();
-			ctx->switch_path = rz_list_new();
-			ctx->bbl = pvector_to_list(ctx->fcn->bbs);
-			ctx->cur_bb = rz_analysis_get_block_at(core->analysis, ctx->fcn->addr);
-			rz_list_push(ctx->path, ctx->cur_bb);
-		}
-		RzAnalysisBlock *bb = ctx->cur_bb;
-		if (cur_addr >= bb->addr + bb->size) {
-			rz_reg_arena_push(rreg);
-			RzListIter *bbit = NULL;
-			if (bb->switch_op) {
-				RzAnalysisCaseOp *cop = rz_list_first_val(bb->switch_op->cases);
-				bbit = rz_list_find(ctx->bbl, &cop->jump, (RzListComparator)find_bb, NULL);
-				if (bbit) {
-					rz_list_push(ctx->switch_path, bb->switch_op->cases->head);
-				}
-			} else {
-				bbit = rz_list_find(ctx->bbl, &bb->jump, (RzListComparator)find_bb, NULL);
-				if (!bbit && bb->fail != UT64_MAX) {
-					bbit = rz_list_find(ctx->bbl, &bb->fail, (RzListComparator)find_bb, NULL);
-				}
-			}
-			if (!bbit) {
-				RzListIter *cop_it = rz_list_last_val(ctx->switch_path);
-				RzAnalysisBlock *prev_bb = NULL;
-				do {
-					rz_reg_arena_pop(rreg);
-					prev_bb = rz_list_pop(ctx->path);
-					if (prev_bb->fail != UT64_MAX) {
-						bbit = rz_list_find(ctx->bbl, &prev_bb->fail, (RzListComparator)find_bb, NULL);
-						if (bbit) {
-							rz_reg_arena_push(rreg);
-							rz_list_push(ctx->path, prev_bb);
-						}
-					}
-					if (!bbit && cop_it) {
-						RzAnalysisCaseOp *cop = rz_list_val(cop_it);
-						if (cop->jump == prev_bb->addr && rz_list_has_next(cop_it)) {
-							cop = rz_list_iter_get_next_data(cop_it);
-							rz_list_pop(ctx->switch_path);
-							rz_list_push(ctx->switch_path, rz_list_next(cop_it));
-							cop_it = rz_list_next(cop_it);
-							bbit = rz_list_find(ctx->bbl, &cop->jump, (RzListComparator)find_bb, NULL);
-						}
-					}
-					if (cop_it && !rz_list_has_next(cop_it)) {
-						rz_list_pop(ctx->switch_path);
-						cop_it = rz_list_last_val(ctx->switch_path);
-					}
-				} while (!bbit && !rz_list_empty(ctx->path));
-			}
-			if (!bbit) {
-				rz_list_free(ctx->path);
-				rz_list_free(ctx->switch_path);
-				rz_list_free(ctx->bbl);
+	ut64 addr = ctx->start_addr + *next_i;
+	if (!ctx->remaining) {
+		return addr < ctx->end_addr;
+	}
+	// The requested range may begin below the function entry.
+	const RzAnalysisBlock *bb = ctx->current.bb;
+	if (addr < ctx->end_addr && (addr < bb->addr || addr - bb->addr < bb->size)) {
+		return true;
+	}
+
+	// Sibling paths must start with the register state of their common parent.
+	for (;;) {
+		RzAnalysisBlock *next = next_block(ctx);
+		if (next) {
+			if (!rz_vector_push(&ctx->path, &ctx->current)) {
 				return false;
 			}
-			ctx->cur_bb = rz_list_val(bbit);
-			rz_list_push(ctx->path, ctx->cur_bb);
-			rz_list_delete(ctx->bbl, bbit);
-			*next_i = ctx->cur_bb->addr - ctx->start_addr;
+			rz_reg_arena_push(reg);
+			ctx->current = (EsilPathEntry){ .bb = next };
+			*next_i = next->addr - ctx->start_addr;
+			return true;
 		}
-	} else if (cur_addr >= ctx->end_addr) {
-		return false;
+		if (rz_vector_empty(&ctx->path)) {
+			return false;
+		}
+		rz_vector_pop(&ctx->path, &ctx->current);
+		rz_reg_arena_pop(reg);
 	}
-	return true;
 }
 
 /**
@@ -1270,8 +1242,20 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 
 	RZ_NULLABLE const char *sn = rz_reg_get_name(rreg, RZ_REG_NAME_SN);
 
-	IterCtx ictx = { core, start, end, fcn, NULL };
+	IterCtx ictx = { .start_addr = start, .end_addr = end };
+	rz_vector_init(&ictx.path, sizeof(EsilPathEntry), NULL, NULL);
 	size_t i = 0;
+	if (fcn) {
+		// Only the worklist shrinks. The function still owns its blocks.
+		ictx.remaining = rz_pvector_clone(fcn->bbs);
+		if (!ictx.remaining) {
+			goto cleanup;
+		}
+		ictx.current.bb = take_block(&ictx, fcn->addr);
+		if (!ictx.current.bb) {
+			goto cleanup;
+		}
+	}
 	do {
 		if (estate->analysis_stop || rz_interrupt_is_breaked(core->intr)) {
 			break;
@@ -1534,8 +1518,16 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 		if (i > iend) {
 			break;
 		}
-	} while (get_next_i(&ictx, &i));
+	} while (get_next_i(&ictx, rreg, &i));
 #undef CHECKREF
+cleanup:
+	// An interrupt can stop the walk before it returns to the entry block.
+	while (!rz_vector_empty(&ictx.path)) {
+		rz_vector_pop(&ictx.path, NULL);
+		rz_reg_arena_pop(rreg);
+	}
+	rz_vector_fini(&ictx.path);
+	rz_pvector_free(ictx.remaining);
 	free(buf);
 	esil->cb.hook_mem_read = NULL;
 	esil->cb.hook_mem_write = NULL;

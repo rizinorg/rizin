@@ -586,9 +586,9 @@ static bool test_dalvik_switch_offsets() {
 		mu_assert_eq(op.switch_op->min_val, (ut64)cases[i].first_key, "first key");
 		mu_assert_eq(op.switch_op->max_val, (ut64)cases[i].last_key, "last key");
 		mu_assert_eq(op.switch_op->def_val, op.fail, "default address");
-		mu_assert_eq(rz_list_length(op.switch_op->cases), 2, "case count");
-		RzAnalysisCaseOp *first = rz_list_get_n(op.switch_op->cases, 0);
-		RzAnalysisCaseOp *last = rz_list_get_n(op.switch_op->cases, 1);
+		mu_assert_eq(rz_pvector_len(op.switch_op->cases), 2, "case count");
+		RzAnalysisCaseOp *first = rz_pvector_at(op.switch_op->cases, 0);
+		RzAnalysisCaseOp *last = rz_pvector_at(op.switch_op->cases, 1);
 		mu_assert_eq(first->value, (ut64)cases[i].first_key, "first case value");
 		mu_assert_eq(last->value, (ut64)cases[i].last_key, "last case value");
 		mu_assert_eq(first->jump, cases[i].first_target, "first signed target");
@@ -651,7 +651,7 @@ static bool test_dalvik_switch_payload_bounds() {
 			     RZ_ANALYSIS_OP_MASK_BASIC),
 		6, "switch size");
 	mu_assert_notnull(op.switch_op, "payload spanning adjacent maps");
-	mu_assert_eq(rz_list_length(op.switch_op->cases), 1, "split payload case count");
+	mu_assert_eq(rz_pvector_len(op.switch_op->cases), 1, "split payload case count");
 	rz_analysis_op_fini(&op);
 	// The same payload with its size in a gap: padding must not become a size.
 	mu_assert_notnull(rz_io_open_at(core->io, "malloc://2", RZ_PERM_RWX,
@@ -675,7 +675,7 @@ static bool test_dalvik_switch_payload_bounds() {
 			     RZ_ANALYSIS_OP_MASK_BASIC),
 		6, "cached switch size");
 	mu_assert_notnull(op.switch_op, "cached payload");
-	RzAnalysisCaseOp *caseop = rz_list_get_n(op.switch_op->cases, 0);
+	RzAnalysisCaseOp *caseop = rz_pvector_at(op.switch_op->cases, 0);
 	mu_assert_eq(caseop->jump, 0xffa, "cached case target");
 	rz_analysis_op_fini(&op);
 	// Keep supporting clients that only supply an analysis read callback.
@@ -684,7 +684,7 @@ static bool test_dalvik_switch_payload_bounds() {
 			     RZ_ANALYSIS_OP_MASK_BASIC),
 		6, "callback switch size");
 	mu_assert_notnull(op.switch_op, "callback payload");
-	caseop = rz_list_get_n(op.switch_op->cases, 0);
+	caseop = rz_pvector_at(op.switch_op->cases, 0);
 	mu_assert_eq(caseop->jump, 0xffa, "callback case target");
 	rz_analysis_op_fini(&op);
 	rz_core_free(core);
@@ -721,7 +721,7 @@ static bool test_dalvik_switch_blocks() {
 		mu_assert_eq(block->size, 6, "switch ends the block");
 		mu_assert_eq(block->fail, base + 0x16, "default successor");
 		mu_assert_notnull(block->switch_op, "retained switch metadata");
-		mu_assert_eq(rz_list_length(block->switch_op->cases), 3, "shared cases retained");
+		mu_assert_eq(rz_pvector_len(block->switch_op->cases), 3, "shared cases retained");
 		const ut64 targets[] = { base + 2, base + 6, base + 0x16 };
 		for (size_t i = 0; i < RZ_ARRAY_SIZE(targets); i++) {
 			block = rz_analysis_get_block_at(core->analysis, targets[i]);

@@ -1631,9 +1631,9 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			break;
 		case RZ_ANALYSIS_OP_TYPE_SWITCH:
 			if (op.switch_op) {
-				RzListIter *iter;
-				RzAnalysisCaseOp *caseop;
-				rz_list_foreach (op.switch_op->cases, iter, caseop) {
+				void **iter;
+				rz_pvector_foreach (op.switch_op->cases, iter) {
+					const RzAnalysisCaseOp *caseop = *iter;
 					rz_analysis_xrefs_set(analysis, op.addr, caseop->jump, RZ_ANALYSIS_XREF_TYPE_CODE);
 					rz_analysis_task_item_new(analysis, tasks, fcn, NULL, caseop->jump, sp);
 				}
@@ -2465,7 +2465,7 @@ RZ_API ut32 rz_analysis_function_complexity(RzAnalysisFunction *fcn) {
 			}
 		}
 		if (bb->switch_op && bb->switch_op->cases) {
-			E += rz_list_length(bb->switch_op->cases);
+			E += rz_pvector_len(bb->switch_op->cases);
 		}
 	}
 

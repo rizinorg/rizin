@@ -402,9 +402,9 @@ RZ_API bool rz_analysis_block_successor_addrs_foreach(RzAnalysisBlock *block, Rz
 	CB_ADDR(block->jump);
 	CB_ADDR(block->fail);
 	if (block->switch_op && block->switch_op->cases) {
-		RzListIter *iter;
-		RzAnalysisCaseOp *caseop;
-		rz_list_foreach (block->switch_op->cases, iter, caseop) {
+		void **iter;
+		rz_pvector_foreach (block->switch_op->cases, iter) {
+			const RzAnalysisCaseOp *caseop = *iter;
 			CB_ADDR(caseop->jump);
 		}
 	}
@@ -493,75 +493,62 @@ beach:
 
 typedef struct {
 	RzAnalysisBlock *bb;
-	RzListIter /*<RzAnalysisCaseOp *>*/ *switch_it;
+	size_t next_case;
 } RecurseDepthFirstCtx;
 
+static RzAnalysisBlock *unvisited_block(RzAnalysis *analysis, HtUP *visited, ut64 addr) {
+	if (addr == UT64_MAX || ht_up_find_kv(visited, addr, NULL)) {
+		return NULL;
+	}
+	return rz_analysis_get_block_at(analysis, addr);
+}
+
+/**
+ * \brief Visit reachable blocks in depth-first order, once per address.
+ * \p on_exit runs after all known successors of a block have been visited.
+ * \return False if \p cb stops the walk or the traversal state cannot be allocated.
+ */
 RZ_API bool rz_analysis_block_recurse_depth_first(RzAnalysisBlock *block, RzAnalysisBlockCb cb, RZ_NULLABLE RzAnalysisBlockCb on_exit, void *user) {
-	rz_return_val_if_fail(block && cb, true);
-	RzVector path;
-	bool breaked = false;
+	rz_return_val_if_fail(block && cb, false);
 	HtUP *visited = ht_up_new(NULL, NULL);
-	rz_vector_init(&path, sizeof(RecurseDepthFirstCtx), NULL, NULL);
 	if (!visited) {
-		goto beach;
+		return false;
 	}
+	RzVector path;
+	rz_vector_init(&path, sizeof(RecurseDepthFirstCtx), NULL, NULL);
 	RzAnalysis *analysis = block->analysis;
-	RzAnalysisBlock *cur_bb = block;
-	RecurseDepthFirstCtx ctx = { cur_bb, NULL };
-	rz_vector_push(&path, &ctx);
-	ht_up_insert(visited, cur_bb->addr, NULL);
-	breaked = !cb(cur_bb, user);
-	if (breaked) {
-		goto beach;
-	}
+	RzAnalysisBlock *next = block;
+	bool complete = false;
 	do {
-		RecurseDepthFirstCtx *cur_ctx = rz_vector_index_ptr(&path, path.len - 1);
-		cur_bb = cur_ctx->bb;
-		if (cur_bb->jump != UT64_MAX && !ht_up_find_kv(visited, cur_bb->jump, NULL)) {
-			cur_bb = rz_analysis_get_block_at(analysis, cur_bb->jump);
-		} else if (cur_bb->fail != UT64_MAX && !ht_up_find_kv(visited, cur_bb->fail, NULL)) {
-			cur_bb = rz_analysis_get_block_at(analysis, cur_bb->fail);
-		} else {
-			if (cur_bb->switch_op && !cur_ctx->switch_it) {
-				cur_ctx->switch_it = rz_list_head(cur_bb->switch_op->cases);
-			} else if (cur_ctx->switch_it) {
-				cur_ctx->switch_it = rz_list_next(cur_ctx->switch_it);
-			}
-			if (cur_ctx->switch_it) {
-				RzAnalysisCaseOp *cop = rz_list_val(cur_ctx->switch_it);
-				while (ht_up_find_kv(visited, cop->jump, NULL)) {
-					cur_ctx->switch_it = rz_list_next(cur_ctx->switch_it);
-					if (!cur_ctx->switch_it) {
-						cop = NULL;
-						break;
-					}
-					cop = rz_list_val(cur_ctx->switch_it);
-				}
-				cur_bb = cop ? rz_analysis_get_block_at(analysis, cop->jump) : NULL;
-			} else {
-				cur_bb = NULL;
+		if (next) {
+			RecurseDepthFirstCtx entry = { .bb = next };
+			if (!rz_vector_push(&path, &entry) || !ht_up_insert(visited, next->addr, NULL) ||
+				!cb(next, user)) {
+				goto cleanup;
 			}
 		}
-		if (cur_bb) {
-			RecurseDepthFirstCtx ctx = { cur_bb, NULL };
-			rz_vector_push(&path, &ctx);
-			ht_up_insert(visited, cur_bb->addr, NULL);
-			bool breaked = !cb(cur_bb, user);
-			if (breaked) {
-				break;
-			}
-		} else {
+		RecurseDepthFirstCtx *ctx = rz_vector_tail(&path);
+		next = unvisited_block(analysis, visited, ctx->bb->jump);
+		if (!next) {
+			next = unvisited_block(analysis, visited, ctx->bb->fail);
+		}
+		const RzAnalysisSwitchOp *sw = ctx->bb->switch_op;
+		while (!next && sw && ctx->next_case < rz_pvector_len(sw->cases)) {
+			const RzAnalysisCaseOp *cop = rz_pvector_at(sw->cases, ctx->next_case++);
+			next = unvisited_block(analysis, visited, cop->jump);
+		}
+		if (!next) {
 			if (on_exit) {
-				on_exit(cur_ctx->bb, user);
+				on_exit(ctx->bb, user);
 			}
 			rz_vector_pop(&path, NULL);
 		}
 	} while (!rz_vector_empty(&path));
-
-beach:
+	complete = true;
+cleanup:
 	ht_up_free(visited);
-	rz_vector_clear(&path);
-	return !breaked;
+	rz_vector_fini(&path);
+	return complete;
 }
 
 static bool recurse_list_cb(RzAnalysisBlock *block, void *user) {

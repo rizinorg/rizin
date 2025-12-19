@@ -67,10 +67,9 @@ RZ_API void rz_serialize_analysis_switch_op_save(RZ_NONNULL PJ *j, RZ_NONNULL Rz
 	pj_kn(j, "def", op->def_val);
 	pj_k(j, "cases");
 	pj_a(j);
-	RzListIter *it;
-	RzAnalysisCaseOp *cop;
-	rz_list_foreach (op->cases, it, cop) {
-		rz_serialize_analysis_case_op_save(j, cop);
+	void **it;
+	rz_pvector_foreach (op->cases, it) {
+		rz_serialize_analysis_case_op_save(j, *it);
 	}
 	pj_end(j);
 	pj_end(j);
