@@ -421,10 +421,10 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 		bb2 = (RzAnalysisBlock *)*iter;
 		inputs += (bb2->jump == bb->addr) + (bb2->fail == bb->addr);
 	}
-	if (bb->switch_op) {
-		RzList *unique_cases = rz_list_uniq(bb->switch_op->cases, casecmp, NULL);
-		outputs += rz_list_length(unique_cases);
-		rz_list_free(unique_cases);
+	RzPVector *unique_cases = NULL;
+	if (bb->switch_op && (mode == RZ_OUTPUT_MODE_STANDARD || mode == RZ_OUTPUT_MODE_JSON || mode == RZ_OUTPUT_MODE_LONG)) {
+		unique_cases = rz_pvector_uniq(bb->switch_op->cases, casecmp, NULL);
+		outputs += rz_pvector_len(unique_cases);
 	}
 	ut64 opaddr = __opaddr(bb, addr);
 
@@ -441,14 +441,9 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 		if (bb->fail != UT64_MAX) {
 			rz_cons_printf(core->cons, " f 0x%08" PFMT64x, bb->fail);
 		}
-		if (bb->switch_op) {
-			RzAnalysisCaseOp *cop;
-			RzListIter *iter;
-			RzList *unique_cases = rz_list_uniq(bb->switch_op->cases, casecmp, NULL);
-			rz_list_foreach (unique_cases, iter, cop) {
-				rz_cons_printf(core->cons, " s 0x%08" PFMT64x, cop->addr);
-			}
-			rz_list_free(unique_cases);
+		rz_pvector_foreach (unique_cases, iter) {
+			const RzAnalysisCaseOp *cop = *iter;
+			rz_cons_printf(core->cons, " s 0x%08" PFMT64x, cop->addr);
 		}
 		rz_cons_newline(core->cons);
 		break;
@@ -467,18 +462,14 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 			pj_kn(pj, "min_val", bb->switch_op->min_val);
 			pj_kn(pj, "def_val", bb->switch_op->def_val);
 			pj_kn(pj, "max_val", bb->switch_op->max_val);
-			pj_k(pj, "cases");
-			pj_a(pj);
-			{
-				RzListIter *case_op_iter;
-				RzAnalysisCaseOp *case_op;
-				rz_list_foreach (bb->switch_op->cases, case_op_iter, case_op) {
-					pj_o(pj);
-					pj_kn(pj, "addr", case_op->addr);
-					pj_kn(pj, "jump", case_op->jump);
-					pj_kn(pj, "value", case_op->value);
-					pj_end(pj);
-				}
+			pj_ka(pj, "cases");
+			rz_pvector_foreach (bb->switch_op->cases, iter) {
+				const RzAnalysisCaseOp *case_op = *iter;
+				pj_o(pj);
+				pj_kn(pj, "addr", case_op->addr);
+				pj_kn(pj, "jump", case_op->jump);
+				pj_kn(pj, "value", case_op->value);
+				pj_end(pj);
 			}
 			pj_end(pj);
 			pj_end(pj);
@@ -515,6 +506,7 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 		rz_warn_if_reached();
 		break;
 	}
+	rz_pvector_free(unique_cases);
 }
 
 static int bb_cmp(const void *a, const void *b, void *user) {

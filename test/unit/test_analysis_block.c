@@ -658,6 +658,14 @@ bool addr_list_cb(ut64 addr, void *user) {
 	return true;
 }
 
+static bool record_block(RzAnalysisBlock *bb, void *user) {
+	return rz_pvector_push(user, bb) != NULL;
+}
+
+static bool stop_at_block(RzAnalysisBlock *bb, void *user) {
+	return bb != user;
+}
+
 bool test_rz_analysis_block_successors() {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	assert_block_invariants(analysis);
@@ -728,6 +736,24 @@ bool test_rz_analysis_block_successors() {
 	mu_assert("recursive successor", rz_list_contains(result, blocks[7]));
 
 	rz_list_free(result);
+
+	// Missing and shared targets must not hide a later case in either switch.
+	rz_analysis_block_add_switch_case(blocks[3], 0x100, 1, 0x90);
+	rz_analysis_block_add_switch_case(blocks[3], 0x100, 2, blocks[8]->addr);
+	rz_analysis_block_add_switch_case(blocks[3], 0x100, 3, blocks[8]->addr);
+	rz_analysis_block_add_switch_case(blocks[3], 0x100, 4, blocks[9]->addr);
+	blocks[9]->jump = blocks[2]->addr;
+	RzPVector order;
+	rz_pvector_init(&order, NULL);
+	mu_assert_true(rz_analysis_block_recurse_depth_first(blocks[0], record_block, NULL, &order), "complete walk");
+	const size_t expected[] = { 0, 1, 2, 3, 8, 9, 4, 5, 6, 7 };
+	mu_assert_eq(rz_pvector_len(&order), RZ_ARRAY_SIZE(expected), "visit each block once");
+	for (size_t j = 0; j < RZ_ARRAY_SIZE(expected); j++) {
+		mu_assert_ptreq(rz_pvector_at(&order, j), blocks[expected[j]], "depth-first switch order");
+	}
+	rz_pvector_fini(&order);
+	mu_assert_false(rz_analysis_block_recurse_depth_first(blocks[0], stop_at_block, NULL, blocks[3]),
+		"propagate a stop inside a switch");
 
 	size_t i;
 	for (i = 0; i < sizeof(blocks) / sizeof(RzAnalysisBlock *); i++) {

@@ -1206,6 +1206,54 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+static bool test_esil_switch_paths(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_exec_plugin);
+	// Each leaf loads a different address so its xref records the visit.
+	RzCoreFile *file = rz_core_file_open(core,
+		"hex://9090488d0507000000488d1d08000000"
+		"74617267657431007461726765743200",
+		RZ_PERM_RWX, 0);
+	mu_assert_notnull(file, "open switch code");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load switch code");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "dispatch", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	const ut64 starts[] = { 0, 1, 2, 9, 16 };
+	RzAnalysisBlock *blocks[RZ_ARRAY_SIZE(starts) - 1];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(blocks); i++) {
+		blocks[i] = rz_analysis_create_block(core->analysis, starts[i], starts[i + 1] - starts[i]);
+		mu_assert_notnull(blocks[i], "create block");
+		rz_analysis_function_add_block(fcn, blocks[i]);
+		rz_analysis_block_unref(blocks[i]);
+	}
+	rz_analysis_block_add_switch_case(blocks[0], 0, 1, 1);
+	rz_analysis_block_add_switch_case(blocks[0], 0, 2, 9);
+	rz_analysis_block_add_switch_case(blocks[0], 0, 3, 1);
+	rz_analysis_block_add_switch_case(blocks[1], 1, 1, 2);
+	blocks[2]->jump = 0;
+	blocks[3]->switch_op = rz_analysis_switch_op_new(9, 0, 0, 0);
+	mu_assert_notnull(blocks[3]->switch_op, "empty switch");
+
+	for (size_t pass = 0; pass < 2; pass++) {
+		mu_assert_true(rz_analysis_xrefs_init(core->analysis), "reset xrefs");
+		rz_core_analysis_esil(core, 0, 16, fcn);
+		mu_assert_eq(rz_pvector_len(fcn->bbs), RZ_ARRAY_SIZE(blocks), "preserve function blocks");
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(blocks); i++) {
+			mu_assert_ptreq(rz_pvector_at(fcn->bbs, i), blocks[i], "preserve block order");
+		}
+		for (size_t i = 2; i < RZ_ARRAY_SIZE(blocks); i++) {
+			RzList *refs = rz_analysis_xrefs_get_from(core->analysis, starts[i]);
+			mu_assert_false(rz_list_empty(refs), "reach both switch leaves");
+			rz_list_free(refs);
+		}
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
 bool test_core_bin_info_print_null_object(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "rz_core_new");
@@ -1239,6 +1287,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_esil_switch_paths);
 	mu_run_test(test_core_bin_info_print_null_object);
 	return tests_passed != tests_run;
 }
