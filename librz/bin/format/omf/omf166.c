@@ -1209,6 +1209,19 @@ RzPVector /*<RzBinSection *>*/ *omf166_maps(RZ_NONNULL const void *target_obj) {
 		return NULL;
 	}
 
+	RzBinMap *ram_sfr = RZ_NEW0(RzBinMap);
+	if (!ram_sfr) {
+		rz_pvector_free(ret);
+		return NULL;
+	}
+	ram_sfr->paddr = 0;
+	ram_sfr->vaddr = 0xF000;
+	ram_sfr->psize = 0;
+	ram_sfr->vsize = 0xFFF;
+	ram_sfr->perm = RZ_PERM_RW;
+	ram_sfr->name = rz_str_dup("ram_sfr");
+	rz_pvector_push(ret, ram_sfr);
+
 	RzBinMap *map = NULL;
 	void **it;
 	rz_pvector_foreach (obj->pe_vec, it) {
