@@ -11,6 +11,15 @@
 
 RZ_LIB_VERSION(rz_debug);
 
+#if __linux__ && DEBUGGER
+// Defined by the native Linux debugger plugin, which is compiled into this same
+// library (librz_debug) under the same conditions as this file. Declared here so
+// that rz_debug_continue() can switch to a forked child without resorting to a
+// fragile runtime dlsym() lookup (the symbol has hidden visibility and cannot be
+// resolved that way).
+extern bool linux_attach_new_process(RzDebug *dbg, int pid);
+#endif
+
 // Size of the lookahead buffers used in rz_debug functions
 #define DBG_BUF_SIZE 512
 
@@ -398,8 +407,10 @@ RZ_API RZ_OWN RzDebug *rz_debug_new(RZ_BORROW RZ_NONNULL RzBreakpointContext *bp
 	dbg->num = rz_num_new(rz_debug_num_callback, rz_debug_str_callback, dbg);
 	dbg->cur = NULL;
 	dbg->plugin_data = NULL;
-	dbg->threads = NULL;
+	// dbg->threads = NULL;
 	dbg->hitinfo = 1;
+	dbg->processes = rz_list_new();
+	dbg->cur_proc = NULL;
 	/* TODO: needs a redesign? */
 	dbg->maps = rz_debug_map_list_new();
 	dbg->maps_user = rz_debug_map_list_new();
