@@ -1858,34 +1858,41 @@ RZ_API void rz_debug_bp_rebase(RzDebug *dbg, ut64 old_base, ut64 new_base) {
 }
 
 /**
- * \brief Switches to the first thread in the given debug context.
+ * \brief Switches to the first thread of the current process.
  * \param debug The debug context.
  */
 RZ_API void rz_debug_switch_to_first_thread(RZ_NONNULL RzDebug *debug) {
 	rz_return_if_fail(debug);
-	RzList *threads = rz_debug_pids(debug, debug->pid);
+	if (!debug->cur || !debug->cur->threads) {
+		return;
+	}
+	RzList *threads = debug->cur->threads(debug, debug->pid);
 	if (rz_list_length(threads) > 0) {
-		RzDebugPid *th = rz_list_first_val(threads);
-		rz_debug_select(debug, debug->pid, th->pid);
+		RzDebugThread *th = rz_list_first_val(threads);
+		rz_debug_select(debug, debug->pid, th->tid);
 	}
 	rz_list_free(threads);
 }
 
-static int thread_find(int *tid, RzDebugPid *t, void *user) {
-	return (t && (t->pid == *tid)) ? 0 : 1;
+static int thread_find(const int *tid, const RzDebugThread *t, void *user) {
+	return (t && (t->tid == *tid)) ? 0 : 1;
 }
 
-RZ_API RzDebugPid *rz_debug_get_thread(RzList /*<RzList *>*/ *th_list, int tid) {
+/**
+ * \brief Finds a thread by its ID in a thread list.
+ * \param th_list List of threads to search, may be NULL.
+ * \param tid Thread ID.
+ * \return The thread, or NULL if it is not in the list.
+ */
+RZ_API RZ_BORROW RzDebugThread *rz_debug_get_thread(RZ_NULLABLE RzList /*<RzDebugThread *>*/ *th_list, int tid) {
 	if (!th_list) {
 		return NULL;
 	}
-
-	RzListIter *it = rz_list_find(th_list, (const void *)(size_t)&tid,
-		(RzListComparator)&thread_find, NULL);
+	RzListIter *it = rz_list_find(th_list, &tid, (RzListComparator)thread_find, NULL);
 	if (!it) {
 		return NULL;
 	}
-	return (RzDebugPid *)rz_list_val(it);
+	return (RzDebugThread *)rz_list_val(it);
 }
 
 #if !DEBUGGER
