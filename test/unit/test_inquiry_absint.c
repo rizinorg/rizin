@@ -4,6 +4,7 @@
 #include "../../librz/inquiry/absint/absint_priv.h"
 
 #include "minunit.h"
+#include "rz_inquiry/rz_cfg.h"
 
 typedef struct test_absint_t {
 	RzAnalysis *analysis;
@@ -420,7 +421,7 @@ bool test_absint_block_resolve_bounds_split(bool single_op_existing_block, bool 
 }
 
 bool test_absint_cfg_single_block(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
 		"c0035fd6"  // 0x04  ret
@@ -434,7 +435,8 @@ bool test_absint_cfg_single_block(void) {
 	mu_assert_eq(res->entry, 0x10000, "result entry");
 	ASSERT_BLOCK(0, 0x10000, 0x10008, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -442,12 +444,11 @@ bool test_absint_cfg_single_block(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x10008, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_direct_jmp(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
 		"03000014"  // 0x04  b     0x10      ---
@@ -466,7 +467,8 @@ bool test_absint_cfg_direct_jmp(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x10008, false, 0x10010);
 	ASSERT_BLOCK(1, 0x10010, 0x10018, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -475,12 +477,11 @@ bool test_absint_cfg_direct_jmp(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 1), 0x10010, 0x10018, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_branch(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
 		"69000054"  // 0x04  b.ls  0x10      ---
@@ -500,7 +501,8 @@ bool test_absint_cfg_branch(void) {
 	ASSERT_BLOCK(1, 0x10008, 0x10010, false, UT64_MAX);
 	ASSERT_BLOCK(2, 0x10010, 0x10018, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -510,12 +512,11 @@ bool test_absint_cfg_branch(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 2), 0x10010, 0x10018, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_branch_join(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"1f8c04f1"  // 0x00  cmp   x0, 0x123
 		"69000054"  // 0x04  b.ls  0x10      ---
@@ -539,7 +540,8 @@ bool test_absint_cfg_branch_join(void) {
 	ASSERT_BLOCK(2, 0x10010, 0x10014, true, UT64_MAX);
 	ASSERT_BLOCK(3, 0x10014, 0x10018, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -550,12 +552,11 @@ bool test_absint_cfg_branch_join(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 3), 0x10014, 0x10018, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_multi_entry_fallthrough_jmp(bool swap) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	// This is about a sequence of instructions that ends with some control flow instruction,
 	// but has two entrypoints into it, where one entrypoint falls through into the other.
 	// The swapping of the branches is there because potential bugs in the interpreter may
@@ -590,7 +591,8 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp(bool swap) {
 	ASSERT_BLOCK(2, 0x1000c, 0x10014, true, UT64_MAX);
 	ASSERT_BLOCK(3, 0x10014, 0x1001c, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -601,12 +603,11 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp(bool swap) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 3), 0x10014, 0x1001c, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_multi_entry_fallthrough_jmp_before() {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"400880d2"  // 0x00  mov   x0, 0x42   <--
 		"1f8c04f1"  // 0x04  cmp   x0, 0x123     |
@@ -624,7 +625,8 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_before() {
 	ASSERT_BLOCK(1, 0x10008, 0x1000c, true, 0x10000);
 	ASSERT_BLOCK(2, 0x1000c, 0x10010, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10008);
 	mu_assert_notnull(fcn, "analysis function");
@@ -634,12 +636,11 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_before() {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 2), 0x1000c, 0x10010, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_self() {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600080d2"  // 0x00  mov   x0, 3
 		"000400d1"  // 0x04  sub   x0, x0, 1 <--
@@ -657,7 +658,8 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_self() {
 	ASSERT_BLOCK(1, 0x10004, 0x1000c, true, 0X10004);
 	ASSERT_BLOCK(2, 0x1000c, 0x10010, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -667,12 +669,11 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_self() {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 2), 0x1000c, 0x10010, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_other() {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600080d2"  // 0x00  mov   x0, 3
 		"000400d1"  // 0x04  sub   x0, x0, 1 <--------
@@ -693,7 +694,8 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_other() {
 	ASSERT_BLOCK(2, 0x10010, 0x10014, true, 0x10004);
 	ASSERT_BLOCK(3, 0x10014, 0x10018, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -704,12 +706,11 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_other() {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 3), 0x10014, 0x10018, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_call_link_register(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
 		"ff430094"  // 0x04  bl    0x11000
@@ -725,7 +726,8 @@ bool test_absint_cfg_call_link_register(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x10008, true, UT64_MAX);
 	ASSERT_BLOCK(1, 0x10008, 0x1000c, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -733,12 +735,11 @@ bool test_absint_cfg_call_link_register(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x1000c, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_call_multi_insn(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 32, 0x10000, "hex://" // clang-format off
 		// this pattern is common on ARMv4 to perform an indirect call
 		"110aa0e3"  // 0x00  mov   r0, 0xff000
@@ -756,7 +757,8 @@ bool test_absint_cfg_call_multi_insn(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x1000c, true, UT64_MAX);
 	ASSERT_BLOCK(1, 0x1000c, 0x10010, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -764,12 +766,11 @@ bool test_absint_cfg_call_multi_insn(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x10010, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_call_ret_in_memory(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("x86", 64, 0x10000, "hex://" // clang-format off
 		"89c1"            // 0x00  mov   ecx, eax
 		"ff14cde0000008"  // 0x02  call  qword [rcx*8+0x80000e0]
@@ -785,7 +786,8 @@ bool test_absint_cfg_call_ret_in_memory(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x10009, true, UT64_MAX);
 	ASSERT_BLOCK(1, 0x10009, 0x1000a, false, UT64_MAX);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -793,12 +795,11 @@ bool test_absint_cfg_call_ret_in_memory(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x1000a, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_cfg_merge_multiple_consecutive(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	// multiple consecutive interp blocks should be merged, but only until the next in-edge
 	// or until there is another non-fallthrough out-edge.
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
@@ -836,7 +837,8 @@ bool test_absint_cfg_merge_multiple_consecutive(void) {
 	b->bounds_resolved = true;
 	b->uninterpreted = false;
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
@@ -848,7 +850,6 @@ bool test_absint_cfg_merge_multiple_consecutive(void) {
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 4), 0x10020, 0x10024, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
@@ -859,7 +860,7 @@ static int xref_cmp(const void *a, const void *b, void *user) {
 }
 
 bool test_absint_xrefs(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
 		"a9000054"  // 0x04  b.ls  0x18      ------
@@ -890,7 +891,8 @@ bool test_absint_xrefs(void) {
 	ASSERT_XREF(2, 0x10010, 0x20010, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
 	ASSERT_XREF(3, 0x10014, 0x11000, RZ_ANALYSIS_XREF_TYPE_CALL);
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzList *l = rz_analysis_xrefs_get_from(interp->analysis, 0x1000c);
 	mu_assert_eq(rz_list_length(l), 1, "analysis xref");
@@ -901,7 +903,6 @@ bool test_absint_xrefs(void) {
 	rz_list_free(l);
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
@@ -1041,7 +1042,7 @@ bool test_absint_repeat_known(void) {
 #include <rz_il/rz_il_opbuilder_end.h>
 
 bool test_absint_comments(void) {
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
+	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
 		"a9000054"  // 0x04  b.ls  0x18      ------
@@ -1078,20 +1079,20 @@ bool test_absint_comments(void) {
 	mu_assert_streq(ht_up_find(res->comments, 0x10010, NULL), "x1 = 0x20000, x0 = 0x43", "comment");
 	mu_assert_streq(ht_up_find(res->comments, 0x1001c, NULL), "x0 = 0x42; ->", "comment");
 
-	rz_absint_result_apply_to_analysis(res, interp->analysis, conflicts, NULL);
+	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_apply_icfg_to_analysis(interp->analysis, icfg, NULL);
 	rz_absint_result_free(interp->inst, res);
 
 	const char *acmt = rz_meta_get_string(interp->analysis, RZ_META_TYPE_COMMENT, 0x10008);
 	mu_assert_streq(acmt, "x0 = 0x43; <-", "analysis comment");
 
 	interp_free(interp);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
 bool test_absint_driver(size_t n_threads) {
+	RzICFG *icfg = rz_icfg_new();
 	RzCons *cons = rz_cons_new(); // TODOe: we need this?
-	RzAbsIntCFGConflicts *conflicts = rz_absint_cfg_conflict_new();
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	rz_analysis_use(analysis, "arm");
 	rz_analysis_set_bits(analysis, 64);
@@ -1122,7 +1123,7 @@ bool test_absint_driver(size_t n_threads) {
 		.trace_opts = RZ_ABSINT_TRACE_NONE,
 		.n_threads = n_threads
 	};
-	rz_absint_driver_run(&config);
+	rz_absint_driver_run(&config, icfg);
 	rz_set_u_free(entry_points);
 
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, 0x10000);
@@ -1137,7 +1138,6 @@ bool test_absint_driver(size_t n_threads) {
 	rz_analysis_free(analysis);
 	rz_io_free(io);
 	rz_cons_free(cons);
-	rz_absint_cfg_conflict_free(conflicts);
 	mu_end;
 }
 
