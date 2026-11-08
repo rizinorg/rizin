@@ -54,6 +54,12 @@ runs:
       if: contains(inputs.os, 'macos') != true
       shell: bash
       run: free -h
+    - name: Cache and pre-download subprojects
+      if: inputs.build_system == 'meson'
+      uses: ./.github/actions/cache-subprojects
+      with:
+        skip-wraps: ${{ inputs.name == 'capstone-v6' && 'doxygen-awesome-css.wrap' || 'capstone-v6.wrap,doxygen-awesome-css.wrap' }}
+        cache-suffix: ${{ inputs.name == 'capstone-v6' && 'cs6' || 'default' }}
     - name: Install python and other dependencies
       if: (inputs.run_tests == 'true' || inputs.build_system == 'meson') && contains(inputs.os, 'macos') != true
       shell: bash
