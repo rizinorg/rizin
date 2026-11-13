@@ -929,7 +929,7 @@ RZ_IPI int rz_search_hit_cmp(RZ_NULLABLE RzSearchHit *a, RZ_NULLABLE RzSearchHit
  *
  * \return     On success returns a valid pointer, otherwise NULL
  */
-RZ_IPI RZ_OWN RzSearchHit *rz_search_hit_new(RZ_NULLABLE const char *hit_desc, ut64 address, size_t size, RZ_NULLABLE RZ_OWN RzSearchHitDetail *hit_detail) {
+RZ_API RZ_OWN RzSearchHit *rz_search_hit_new(RZ_NULLABLE const char *hit_desc, ut64 address, size_t size, RZ_NULLABLE RZ_OWN RzSearchHitDetail *hit_detail) {
 	RzSearchHit *hit = RZ_NEW0(RzSearchHit);
 	if (!hit) {
 		rz_search_hit_detail_free(hit_detail);
@@ -947,7 +947,7 @@ RZ_IPI RZ_OWN RzSearchHit *rz_search_hit_new(RZ_NULLABLE const char *hit_desc, u
  *
  * \param      hit  The RzSearchHit pointer to free
  */
-RZ_IPI void rz_search_hit_free(RZ_NULLABLE RzSearchHit *hit) {
+RZ_API void rz_search_hit_free(RZ_NULLABLE RzSearchHit *hit) {
 	if (!hit) {
 		return;
 	}
@@ -1063,7 +1063,7 @@ RZ_API void rz_search_hit_detail_as_json(RZ_NONNULL const RzSearchHit *hit, RZ_N
 	}
 }
 
-RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_string_new(const char *string) {
+RZ_API RZ_OWN RzSearchHitDetail *rz_search_hit_detail_string_new(const char *string) {
 	if (RZ_STR_ISEMPTY(string)) {
 		return NULL;
 	}

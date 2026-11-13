@@ -50,36 +50,6 @@
 #define RZ_SEARCH_CANCEL_CHECK_INTERVAL_USEC 100 * 1000
 
 /**
- * \brief The callback to free the private user data in the RzSearchCollection.
- *
- * \param user The private user data to free.
- */
-typedef void (*RzSearchFreeCallback)(void *user);
-
-/**
- * \brief The callback to check if the search collection is considered empty.
- *
- * \param user The private user data.
- */
-typedef bool (*RzSearchIsEmptyCallback)(void *user);
-
-/**
- * \brief A callback checking a chunk of bytes if it matches the search criteria.
- *
- * \param fopt The find() search options.
- * \param user The private user data.
- * \param address The address associated with the given bytes.
- * \param buffer The bytes buffer.
- * \param hits The queue to push new hits onto.
- * \param n_hits The variable to store the number of new hits.
- *
- * \return True, if a match was found.
- * \return False otherwise.
- */
-typedef bool (*RzSearchFindBytesCallback)(RzSearchFindOpt *fopt, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue *hits, RZ_OUT size_t *n_hits);
-
-/**
  * \brief A callback to search a graph for a pattern.
  *
  * \param user The private user data.
@@ -145,7 +115,6 @@ struct rz_search_hit_detail_t {
 	size_t length;
 };
 
-RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_string_new(const char *string);
 RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_unsigned_new(const ut64 u64);
 RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_signed_new(const st64 s64);
 RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_double_new(const double f64);
@@ -164,14 +133,11 @@ RZ_IPI void rz_search_hit_detail_free(RZ_NULLABLE RzSearchHitDetail *detail);
 		continue; \
 	}
 
-RZ_IPI RZ_OWN RzSearchHit *rz_search_hit_new(RZ_NULLABLE const char *hit_desc, ut64 address, size_t size, RZ_NULLABLE RZ_OWN RzSearchHitDetail *hit_detail);
-RZ_IPI void rz_search_hit_free(RZ_NULLABLE RzSearchHit *hit);
 RZ_IPI int rz_search_hit_cmp(RZ_NULLABLE RzSearchHit *a, RZ_NULLABLE RzSearchHit *b, void *user);
 
 RZ_IPI RZ_OWN RzSearchInterval *rz_search_interval_new(RzInterval interval, size_t n_hits);
 RZ_IPI void rz_search_interval_free(RZ_NULLABLE RzSearchInterval *interval);
 
-RZ_IPI RZ_OWN RzSearchCollection *rz_search_collection_new_bytes_space(RZ_NONNULL RzSearchFindBytesCallback find, RZ_NONNULL RzSearchIsEmptyCallback is_empty, RZ_NULLABLE RzSearchFreeCallback free_user, RZ_OWN RZ_NULLABLE void *user);
 RZ_IPI RZ_OWN RzSearchCollection *rz_search_collection_new_graph_space(RZ_NONNULL RzSearchFindGraphCallback find, RZ_NONNULL RzSearchIsEmptyCallback is_empty, RZ_NULLABLE RzSearchFreeCallback free_user, RZ_OWN RZ_NULLABLE void *user);
 RZ_IPI bool rz_search_collection_has_find_callback(RZ_NONNULL RzSearchCollection *col, RZ_NONNULL void *expected);
 RZ_IPI bool rz_search_collection_is_empty(RZ_NONNULL RzSearchCollection *col);
