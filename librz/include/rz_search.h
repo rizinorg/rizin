@@ -172,6 +172,39 @@ typedef struct rz_search_hit_t {
 RZ_API RZ_OWN char *rz_search_hit_flag_name(RZ_NONNULL const RzSearchHit *hit, size_t hit_id, RZ_NULLABLE const char *prefix);
 RZ_API RZ_OWN char *rz_search_hit_detail_as_string(RZ_NONNULL const RzSearchHit *hit);
 RZ_API void rz_search_hit_detail_as_json(RZ_NONNULL const RzSearchHit *hit, RZ_NONNULL PJ *json);
+/**
+ * \brief The callback to free the private user data in the RzSearchCollection.
+ *
+ * \param user The private user data to free.
+ */
+typedef void (*RzSearchFreeCallback)(void *user);
+
+/**
+ * \brief The callback to check if the search collection is considered empty.
+ *
+ * \param user The private user data.
+ */
+typedef bool (*RzSearchIsEmptyCallback)(void *user);
+
+/**
+ * \brief A callback checking a chunk of bytes if it matches the search criteria.
+ *
+ * \param fopt The find() search options.
+ * \param user The private user data.
+ * \param address The address associated with the given bytes.
+ * \param buffer The bytes buffer.
+ * \param hits The queue to push new hits onto.
+ * \param n_hits The variable to store the number of new hits.
+ *
+ * \return True, if a match was found.
+ * \return False otherwise.
+ */
+typedef bool (*RzSearchFindBytesCallback)(RzSearchFindOpt *fopt, void *user, ut64 address, const RzBuffer *buffer,
+	RZ_OUT RzThreadQueue *hits, RZ_OUT size_t *n_hits);
+RZ_API RZ_OWN RzSearchHit *rz_search_hit_new(RZ_NULLABLE const char *hit_desc, ut64 address, size_t size, RZ_NULLABLE RZ_OWN RzSearchHitDetail *hit_detail);
+RZ_API void rz_search_hit_free(RZ_NULLABLE RzSearchHit *hit);
+RZ_API RZ_OWN RzSearchHitDetail *rz_search_hit_detail_string_new(const char *string);
+RZ_API RZ_OWN RzSearchCollection *rz_search_collection_new_bytes_space(RZ_NONNULL RzSearchFindBytesCallback find, RZ_NONNULL RzSearchIsEmptyCallback is_empty, RZ_NULLABLE RzSearchFreeCallback free_user, RZ_OWN RZ_NULLABLE void *user);
 
 typedef struct rz_search_bytes_pattern_t RzSearchBytesPattern;
 
