@@ -103,7 +103,14 @@
 #define OMF166_TYPDEF   0xB2
 #define OMF166_GRPDEF   0xB1 // Group Definition Record
 #define OMF166_PUBDEF   0xB3 // Public Names Definition Record 16 bits
-#define OMF166_GLBDEF   0xE6
+
+/**
+ * GLBDEF record provides information about global symbols.
+ * The representation of the fields are exactly the same as shown in the LOCSYM record.
+ * The purpose of this record is to specify the name, offset and type of one or more global variables.
+ */
+#define OMF166_GLBDEF 0xE6
+
 #define OMF166_EXTDEF   0x8C // External Names Definition Record
 #define OMF166_LOCSYM   0xB5
 #define OMF166_BLKDEF   0xB7
@@ -121,13 +128,22 @@
 #define OMF166_UNKNOWN4 0x64
 #define OMF166_UNKNOWN5 0x65
 
-#define OMF51_PEDATA     0x94
+#define OMF51_84         0x84 //
+#define OMF51_88         0x88 //
+#define OMF51_8E         0x8E //
+#define OMF51_92         0x92 //
+#define OMF51_98         0x98 //
+#define OMF51_9A         0x9A //
+#define OMF51_PEDATA     0x94 //
+#define OMF51_C0         0xC0 //
+#define OMF51_C4         0xC4 //
+#define OMF51_C8         0xC8 //
 #define OMF51_ENTRYPOINT 0xCA // Base address (entry point)
+#define OMF51_D0         0xD0 //
 
 typedef struct {
 	ut8 type;
 	ut16 size;
-	void *content;
 	ut8 checksum;
 } OMF_record;
 

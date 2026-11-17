@@ -8,40 +8,26 @@ is;
 echo;
 s 0x800000; pd 100;
 s 0x870000; pd 51;
-iI~arch,bits;
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 
 nth      paddr      vaddr bind    type size lib name                           
 -------------------------------------------------------------------------------
-  0 0x00000000 0x00000000 UNKNOWN UNK     0     t2_ind
-  0 0x00000001 0x00000001 UNKNOWN UNK     0     stsys
-  0 0x00800000 0x00800000 UNKNOWN UNK     0     ?C_STARTUP
   0 0x00800000 0x00800000 UNKNOWN UNK     0     __?CO?START_MX?3_AP0004_000000
   0 0x0080000c 0x0080000c UNKNOWN UNK     0     t2_ini_load
-  0 0x0080000c 0x0080000c UNKNOWN UNK     0     t2_ini_load
-  0 0x00800025 0x00800025 UNKNOWN UNK     0     int_on
   0 0x00800025 0x00800025 UNKNOWN UNK     0     int_on
   0 0x00800030 0x00800030 UNKNOWN UNK     0     main
-  0 0x00800030 0x00800030 UNKNOWN UNK     0     main
-  0 0x00800071 0x00800071 UNKNOWN UNK     0     int_off
   0 0x00800071 0x00800071 UNKNOWN UNK     0     int_off
   0 0x0080007b 0x0080007b UNKNOWN UNK     0     __?CO?START_MX?4_AP0005_00007B
   0 0x00800082 0x00800082 UNKNOWN UNK     0     timer2
-  0 0x00800082 0x00800082 UNKNOWN UNK     0     timer2
-  0 0x008000ae 0x008000ae UNKNOWN UNK     0     t2_isr_load
   0 0x008000ae 0x008000ae UNKNOWN UNK     0     t2_isr_load
   0 0x00800800 0x00800800 UNKNOWN UNK     0     __?C_C51STARTUP_AP0002_000000
-  0 0x00800837 0x00800837 UNKNOWN UNK     0     ?C_START
-  0 0x00870000 0x00870000 UNKNOWN UNK     0     main_app
   0 0x00870000 0x00870000 UNKNOWN UNK     0     main_app
   0 0x00870035 0x00870035 UNKNOWN UNK     0     t2_ini_app
-  0 0x00870035 0x00870035 UNKNOWN UNK     0     t2_ini_app
-  0 0x0087004e 0x0087004e UNKNOWN UNK     0     t2_isr_app
   0 0x0087004e 0x0087004e UNKNOWN UNK     0     t2_isr_app
 
             ;-- section.CO_START_MX_3:
-            ;-- ?C_STARTUP:
             ;-- __?CO?START_MX?3_AP0004_000000:
             0x00800000      hex length=3 delta=0
 0x00800000  0200 7b                                  ..{
@@ -227,6 +213,9 @@ nth      paddr      vaddr bind    type size lib name
             0x0087005c      mov   r7, a
             0x0087005d      mov   r7, a
 arch     8051
+baddr    0x00800000
+bintype  OMF51
 bits     8
+class    OMF (Object Module Format)
 EOF
 RUN

@@ -294,7 +294,7 @@ typedef struct {
 } OMF_components;
 
 typedef struct {
-	ut8 index;
+	ut16 index;
 	ut8 descr_type;
 	bool is_data; ///< used to build functions
 	union {
@@ -442,7 +442,6 @@ RzPVector /*<RzBinSection *>*/ *omf166_maps(RZ_NONNULL const void *target_obj);
 RzPVector /*<RzBinSection *>*/ *omf166_sections(RZ_NONNULL const void *target_obj);
 RzPVector /*<RzBinSection *>*/ *omf166_symbols(RZ_NONNULL const void *target_obj);
 
-RZ_API const char *name_of_ti(const rz_bin_omf166_obj *obj, ut16 ti_index);
 rz_bin_omf166_obj *rz_bin_format_omf166_load(const ut8 *buf, ut64 size);
 void rz_bin_format_omf166_fini(rz_bin_omf166_obj *obj);
 void rz_bin_free_all_omf166_obj(RZ_NONNULL void *target_obj);
