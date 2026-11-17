@@ -152,62 +152,60 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 			rz_vector_push(&bt->struct_data.members, &member);
 		}
 		rz_type_db_save_base_type(omf_obj->typedb, bt);
-	}
-
-		if (type->descr_type == FUNCTION_DESCRIPTOR) {
-			RzBaseType *bt = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
-			bt->name = rz_str_dup("some");
-			RzType *newtype = RZ_NEW0(RzType);
-			if (!newtype) {
-				rz_type_base_type_free(bt);
-				return false;
-			}
-			newtype->kind = RZ_TYPE_KIND_CALLABLE;
-
-			RzCallable *cal = RZ_NEW0(RzCallable);
-			if (!cal) {
-				rz_type_base_type_free(bt);
-				free(newtype);
-				return false;
-			}
-
-			cal->name = rz_str_dup("function");
-			newtype->callable = cal;
-			cal->ret = TYPE_TI(omf_obj, type->descriptor.function.rtype_ti);
-			cal->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
-			if (!cal->args) {
-				rz_type_base_type_free(bt);
-				free(newtype);
-				free(cal->name);
-				free(cal);
-				return false;
-			}
-
-			const OMF_components *components = get_component_by_ti(omf_obj, type->descriptor.function.parmlist_ti);
-			if (!components) {
-				return false;
-			}
-			for (ut16 i = 0; i < components->count; i++) {
-				const OMF_component *component = components->comp + i;
-				RzCallableArg *cargs = RZ_NEW0(RzCallableArg);
-				if (!cargs) {
-					rz_type_base_type_free(bt);
-					free(newtype);
-					free(cal->args);
-					free(cal->name);
-					free(cal);
-					return false;
-				}
-
-				cargs->name = rz_str_dup(component->name);
-				cargs->type = TYPE_TI(omf_obj, component->ti);
-				rz_pvector_push(cal->args, cargs);
-			}
-			bt->type = newtype;
-			rz_type_db_save_base_type(omf_obj->typedb, bt);
-			type->rz_type = (void *)cal;
+	} break;
+	case FUNCTION_DESCRIPTOR: {
+		RzBaseType *bt = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
+		bt->name = rz_str_dup("some");
+		RzType *newtype = RZ_NEW0(RzType);
+		if (!newtype) {
+			rz_type_base_type_free(bt);
+			return false;
 		}
-		break;
+		newtype->kind = RZ_TYPE_KIND_CALLABLE;
+
+		RzCallable *cal = RZ_NEW0(RzCallable);
+		if (!cal) {
+			rz_type_base_type_free(bt);
+			free(newtype);
+			return false;
+		}
+
+		cal->name = rz_str_dup("function");
+		newtype->callable = cal;
+		cal->ret = TYPE_TI(omf_obj, type->descriptor.function.rtype_ti);
+		cal->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
+		if (!cal->args) {
+			rz_type_base_type_free(bt);
+			free(newtype);
+			rz_type_callable_free(cal);
+			return false;
+		}
+
+		const OMF_components *components = get_component_by_ti(omf_obj, type->descriptor.function.parmlist_ti);
+		if (!components) {
+			rz_type_base_type_free(bt);
+			free(newtype);
+			rz_type_callable_free(cal);
+			return false;
+		}
+		for (ut16 i = 0; i < components->count; i++) {
+			const OMF_component *component = components->comp + i;
+			RzCallableArg *cargs = RZ_NEW0(RzCallableArg);
+			if (!cargs) {
+				rz_type_base_type_free(bt);
+				free(newtype);
+				rz_type_callable_free(cal);
+				return false;
+			}
+
+			cargs->name = rz_str_dup(component->name);
+			cargs->type = TYPE_TI(omf_obj, component->ti);
+			rz_pvector_push(cal->args, cargs);
+		}
+		bt->type = newtype;
+		rz_type_db_save_base_type(omf_obj->typedb, bt);
+		type->rz_type = (void *)cal;
+	} break;
 	default:;
 	}
 	return true;
@@ -216,7 +214,7 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 static bool rz_c166_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 	SET_SP(analysis, SP_RESET_VALUE);
 
-	rz_bin_omf_base_obj *base_obj = (rz_bin_omf_base_obj *)binfile->o->bin_obj;
+	const rz_bin_omf_base_obj *base_obj = (rz_bin_omf_base_obj *)binfile->o->bin_obj;
 	rz_bin_omf166_obj *omf_obj = (rz_bin_omf166_obj *)base_obj->target_obj;
 #ifdef RZ_BUILD_DEBUG
 	const char *mm_string = c166_get_memory_model(omf_obj->modinfo);
@@ -253,10 +251,13 @@ static bool rz_c166_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 	void **bvit;
 	rz_pvector_foreach (omf_obj->blocks_vec, bvit) {
 		OMF_blocks *block = (OMF_blocks *)*bvit;
+		// OMF scope blocks may be nested, but only the procedure's BLKDEF
+		// defines the function range. Nested BLKDEFs describe symbol lifetimes,
+		// not separate analysis basic blocks.
 		if (!block->PInfoProcedure) {
 			continue;
 		}
-		const ut32 addr = block->FrameNumber << 16 | block->BlockOffset16;
+		const ut64 addr = block->FrameNumber << 16 | block->BlockOffset16;
 
 		RzAnalysisFunction *fcn_blk = rz_analysis_get_function_at(analysis, addr);
 		if (!fcn_blk) {
@@ -266,7 +267,7 @@ static bool rz_c166_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 				addr,
 				RZ_ANALYSIS_FCN_TYPE_FCN);
 			if (!fcn_blk) {
-				RZ_LOG_WARN("Can`t create function %s on 0x%08x\n", block->name, addr);
+				RZ_LOG_WARN("Can`t create function %s on 0x%08" PFMT64x "\n", block->name, addr);
 				continue;
 			}
 			RzAnalysisBlock *bb = rz_analysis_create_block(analysis, addr, block->BlockLength16);
@@ -292,10 +293,13 @@ static bool rz_c51_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 	void **bvit;
 	rz_pvector_foreach (omf_obj->blocks_vec, bvit) {
 		OMF_blocks *block = (OMF_blocks *)*bvit;
+		// OMF scope blocks may be nested, but only the procedure's BLKDEF
+		// defines the function range. Nested BLKDEFs describe symbol lifetimes,
+		// not separate analysis basic blocks.
 		if (!block->PInfoProcedure) {
 			continue;
 		}
-		const ut32 addr = block->FrameNumber << 16 | block->BlockOffset16;
+		const ut64 addr = block->FrameNumber << 16 | block->BlockOffset16;
 
 		RzAnalysisFunction *fcn_blk = rz_analysis_get_function_at(analysis, addr);
 		if (!fcn_blk) {
@@ -305,7 +309,7 @@ static bool rz_c51_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 				addr,
 				RZ_ANALYSIS_FCN_TYPE_FCN);
 			if (!fcn_blk) {
-				RZ_LOG_WARN("Can`t create function %s on 0x%08x\n", block->name, addr);
+				RZ_LOG_WARN("Can`t create function %s on 0x%08" PFMT64x "\n", block->name, addr);
 				continue;
 			}
 			RzAnalysisBlock *bb = rz_analysis_create_block(analysis, addr, block->BlockLength16);
@@ -326,7 +330,7 @@ static bool rz_x86_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 		if (!c_lname) {
 			rz_warn_if_reached();
 		}
-		if (RZ_STR_EQ(c_lname->name, "DWARF")) {
+		if (c_lname && RZ_STR_EQ(c_lname->name, "DWARF")) {
 			rz_meta_set(analysis, RZ_META_TYPE_DATA, section->vaddr, section->seg_length, "DATA");
 		}
 	}
@@ -357,6 +361,16 @@ static bool rz_core_bin_apply_omf_lines(const RzBinFile *binfile, const RzPVecto
 	return true;
 }
 
+/**
+ * Apply OMF debug information to the current analysis.
+ *
+ * Imports source line information, function ranges, type information, and
+ * format-specific data metadata from OMF166, OMF51, or OMF96 objects.
+ *
+ * \param core The current core.
+ * \param binfile The OMF binary file to process.
+ * \return True when the file's debug information was applied successfully.
+ */
 RZ_API bool rz_core_bin_apply_omf_debug(const RzCore *core, const RzBinFile *binfile) {
 	if (!core || !binfile) {
 		return false;
@@ -397,14 +411,14 @@ RZ_API bool rz_core_bin_apply_omf_debug(const RzCore *core, const RzBinFile *bin
 		rz_bin_omf166_obj *omf_obj = (rz_bin_omf166_obj *)base_obj->target_obj;
 		base_obj->bits = base_obj->get_bits(base_obj->target_obj);
 		omf_obj->bits = base_obj->get_bits(base_obj->target_obj);
-		RzPVector *ls = omf_obj->linnums_vec;
+		const RzPVector *ls = omf_obj->linnums_vec;
 		rz_core_bin_apply_omf_lines(binfile, ls);
 		return rz_c166_process(core->analysis, binfile);
 	}
 
 	if (RZ_STR_EQ(info->rclass, "OMF51")) {
 		const rz_bin_omf51_obj *omf_obj = (const rz_bin_omf51_obj *)base_obj->target_obj;
-		RzPVector *ls = omf_obj->linnums_vec;
+		const RzPVector *ls = omf_obj->linnums_vec;
 		rz_core_bin_apply_omf_lines(binfile, ls);
 		return rz_c51_process(core->analysis, binfile);
 	}
@@ -412,7 +426,7 @@ RZ_API bool rz_core_bin_apply_omf_debug(const RzCore *core, const RzBinFile *bin
 	if (RZ_STR_EQ(info->rclass, "OMF96")) {
 		rz_bin_omf96_obj *omf_obj = (rz_bin_omf96_obj *)base_obj->target_obj;
 		omf_obj->bits = base_obj->bits;
-		RzPVector *ls = omf_obj->linnums_vec;
+		const RzPVector *ls = omf_obj->linnums_vec;
 		rz_core_bin_apply_omf_lines(binfile, ls);
 
 		bool autoseg = omf_obj->bits == 16 && RZ_STR_EQ(arch, "x86");

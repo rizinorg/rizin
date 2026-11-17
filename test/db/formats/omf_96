@@ -1,7 +1,7 @@
 NAME=16 bits omf
 FILE=bins/omf/hello_world
 CMDS=<<EOF
-iI~bits
+iI~arch,bits,baddr,bintype,class;
 echo ---
 iH
 echo ---
@@ -19,7 +19,11 @@ e asm.bytes=true
 pdq 1~mov[1]
 EOF
 EXPECT=<<EOF
+arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     16
+class    OMF (Object Module Format)
 ---
 omf:
   bits: 16
@@ -71,7 +75,7 @@ RUN
 NAME=32 bits omf
 FILE=bins/omf/hello_world32
 CMDS=<<EOF
-iI~bits
+iI~arch,bits,baddr,bintype,class;
 iH
 ie:quiet
 is
@@ -81,7 +85,11 @@ e asm.bytes=true
 pdq 1~mov[1]
 EOF
 EXPECT=<<EOF
+arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     32
+class    OMF (Object Module Format)
 omf:
   bits: 32
   num_names: 7
@@ -159,9 +167,9 @@ ERROR:.+
 EOF
 EXPECT_ERR=<<EOF
 ERROR: Invalid segment index for symbol _start
-ERROR: Invalid segment index for symbol (null)
 ERROR: Invalid segment index for symbol _start
-ERROR: Invalid segment index for symbol (null)
+ERROR: Invalid segment index for symbol _start
+ERROR: Invalid segment index for symbol _start
 EOF
 RUN
 
@@ -186,7 +194,7 @@ NAME=omf 16 bit emulateme stdlib no debug
 FILE=bins/omf/emulateme_stdlib_omf_16_no_debug.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -271,7 +279,10 @@ omf:
       extrn: true
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     16
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -279,7 +290,7 @@ NAME=omf 16 bit emulateme stdlib debug enabled
 FILE=bins/omf/emulateme_stdlib_omf_16_debug.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -420,7 +431,10 @@ omf:
       extrn: true
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     16
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -428,7 +442,7 @@ NAME=omf 32 bit emulateme stdlib no debug
 FILE=bins/omf/emulateme_stdlib_omf_32_no_debug_gcc.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -510,7 +524,10 @@ omf:
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     32
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -518,7 +535,7 @@ NAME=omf 32 bit emulateme stdlib no debug
 FILE=bins/omf/emulateme_stdlib_omf_32_no_debug_ow.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -622,7 +639,10 @@ omf:
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     32
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -630,7 +650,7 @@ NAME=omf 32 bit emulateme stdlib debug enabled
 FILE=bins/omf/emulateme_stdlib_omf_32_debug.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -789,7 +809,10 @@ omf:
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     32
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -797,7 +820,7 @@ NAME=omf 16 bit emulateme no stdlib no debug
 FILE=bins/omf/emulateme_nostd_omf_16_no_debug.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -880,7 +903,10 @@ omf:
       type: "OMF_LPUBDEF - Local Public Names Definition Record 16 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     16
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -888,7 +914,7 @@ NAME=omf 16 bit emulateme no stdlib debug enabled
 FILE=bins/omf/emulateme_nostd_omf_16_debug.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -1027,7 +1053,10 @@ omf:
       type: "OMF_LPUBDEF - Local Public Names Definition Record 16 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     16
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -1035,7 +1064,7 @@ NAME=omf 32 bit emulateme no stdlib no debug
 FILE=bins/omf/emulateme_nostd_omf_32_no_debug_gcc.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -1097,7 +1126,10 @@ omf:
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     32
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -1105,7 +1137,7 @@ NAME=omf 32 bit emulateme no stdlib no debug
 FILE=bins/omf/emulateme_nostd_omf_32_no_debug_ow.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -1196,7 +1228,10 @@ omf:
       type: "OMF_LPUBDEF32 - Local Public Names Definition Record 32 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     32
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -1204,7 +1239,7 @@ NAME=omf 32 bit emulateme no stdlib debug enabled
 FILE=bins/omf/emulateme_nostd_omf_32_debug.obj
 CMDS=<<EOF
 iH
-iI~arch,bits
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 omf:
@@ -1350,6 +1385,9 @@ omf:
       type: "OMF_LPUBDEF32 - Local Public Names Definition Record 32 bits"
 
 arch     x86
+baddr    0x00000000
+bintype  OMF96
 bits     32
+class    OMF (Object Module Format)
 EOF
 RUN

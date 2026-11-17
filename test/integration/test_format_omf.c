@@ -32,9 +32,31 @@ bool test_omf_get_idx(void) {
 	mu_end;
 }
 
+/** Verify segment ordering and offsets whose difference cannot fit in int. */
+bool test_omf_sort(void) {
+	OMF_pes low = { .seg_idx = 1, .paddr = 0 };
+	OMF_pes high = { .seg_idx = 1, .paddr = UT32_MAX };
+	OMF_pes other = { .seg_idx = 2, .paddr = 0 };
+	RzPVector *blocks = rz_pvector_new(NULL);
+	mu_assert_notnull(blocks, "blocks vector");
+	mu_assert("low before high", omf_cmp_pes(&low, &high, NULL) < 0);
+	mu_assert("high after low", omf_cmp_pes(&high, &low, NULL) > 0);
+	mu_assert_eq(omf_cmp_pes(&low, &low, NULL), 0, "equal blocks");
+	rz_pvector_push(blocks, &other);
+	rz_pvector_push(blocks, &high);
+	rz_pvector_push(blocks, &low);
+	rz_pvector_sort(blocks, omf_cmp_pes, NULL);
+	mu_assert("first offset", rz_pvector_at(blocks, 0) == &low);
+	mu_assert("last offset in segment", rz_pvector_at(blocks, 1) == &high);
+	mu_assert("next segment", rz_pvector_at(blocks, 2) == &other);
+	rz_pvector_free(blocks);
+	mu_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 	mu_run_test(test_omf_get_idx);
+	mu_run_test(test_omf_sort);
 	return tests_passed != tests_run;
 }
 

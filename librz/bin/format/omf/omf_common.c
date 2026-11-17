@@ -4,7 +4,7 @@
 #include "omf/omf_common.h"
 #include "omf_specs.h"
 
-RZ_API ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
+RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
 	if (buf_size < 2) {
 		return 0;
 	}
@@ -93,7 +93,7 @@ bool rz_bin_checksum_omf_ok(RZ_NONNULL const ut8 *buf, const ut64 buf_size) {
 	return !checksum ? true : false;
 }
 
-int omf_cmp_pes(const void *a, const void *b) {
+RZ_IPI int omf_cmp_pes(const void *a, const void *b, RZ_UNUSED void *user) {
 	const OMF_pes *s_a = a;
 	const OMF_pes *s_b = b;
 	if (s_a->seg_idx > s_b->seg_idx) {
@@ -102,10 +102,10 @@ int omf_cmp_pes(const void *a, const void *b) {
 	if (s_a->seg_idx < s_b->seg_idx) {
 		return -1;
 	}
-	return s_a->paddr - s_b->paddr;
+	return (s_a->paddr > s_b->paddr) - (s_a->paddr < s_b->paddr);
 }
 
-static OMF_record *rz_bin_format_omf_load_record_omf(RZ_NONNULL rz_bin_omf_base_obj *base_obj, const ut8 *buf, ut64 global_ct, ut64 buf_size) {
+static OMF_record *rz_bin_format_omf_load_record_omf(RZ_NONNULL rz_bin_omf_base_obj *base_obj, const ut8 *buf, size_t global_ct, size_t buf_size) {
 	if (!base_obj->is_valid_omf_type) {
 		return NULL;
 	}
@@ -150,12 +150,12 @@ static OMF_record *rz_bin_format_omf_load_record_omf(RZ_NONNULL rz_bin_omf_base_
 	return new;
 }
 
-bool rz_bin_format_omf_load_all_records(RZ_NONNULL rz_bin_omf_base_obj *base_obj, RZ_NONNULL const ut8 *buf, const ut64 size) {
+bool rz_bin_format_omf_load_all_records(RZ_NONNULL rz_bin_omf_base_obj *base_obj, RZ_NONNULL const ut8 *buf, const size_t size) {
 	if (!base_obj) {
 		return false;
 	}
 
-	ut64 ct = 0;
+	size_t ct = 0;
 	OMF_record *new_rec = NULL;
 
 	if (base_obj->init_internal_storage) {
@@ -212,6 +212,7 @@ RZ_IPI OMF_FILE_TARGET_TYPE check_omf_type(RZ_NONNULL RzBuffer *b) {
 		return ret_type;
 	}
 
+	/* The historical OMF96 path handles TIS x86 THEADR/LHEADR records. */
 	if (ch == 0x80 || ch == 0x82) {
 		ut8 str_size;
 		(void)rz_buf_read_at(b, 3, &str_size, 1);
@@ -230,6 +231,7 @@ RZ_IPI OMF_FILE_TARGET_TYPE check_omf_type(RZ_NONNULL RzBuffer *b) {
 		}
 		ret_type = OMF_FILE_TARGET_96;
 	}
+	/* Keil extended headers identify C166 or 8051 through the translator name. */
 	if (ch == 0x70 || ch == 0x72) {
 		if (length < rec_size + 3) {
 			return OMF_FILE_TARGET_NOT_OMF;
@@ -246,18 +248,9 @@ RZ_IPI OMF_FILE_TARGET_TYPE check_omf_type(RZ_NONNULL RzBuffer *b) {
 		}
 	}
 
-	ut64 size;
-	const ut8 *buf = rz_buf_data(b, &size);
-	if (!buf) {
-		// hackaround until we make this plugin not use RBuf.data
-		ut8 tmp_buf[1024] = RZ_EMPTY;
-		rz_buf_read_at(b, 0, tmp_buf, sizeof(tmp_buf));
-		if (!rz_bin_checksum_omf_ok(tmp_buf, sizeof(tmp_buf))) {
-			return OMF_FILE_TARGET_NOT_OMF;
-		}
-		return ret_type;
-	}
-	if (!rz_bin_checksum_omf_ok(buf, length)) {
+	ut8 tmp_buf[1024] = RZ_EMPTY;
+	rz_buf_read_at(b, 0, tmp_buf, sizeof(tmp_buf));
+	if (!rz_bin_checksum_omf_ok(tmp_buf, sizeof(tmp_buf))) {
 		return OMF_FILE_TARGET_NOT_OMF;
 	}
 	return ret_type;
@@ -274,6 +267,20 @@ RZ_IPI bool omf_check_buffer(RzBuffer *b) {
 void omf_linnums_free(void *it) {
 	OMF_linnums *p = it;
 	RZ_FREE(p);
+}
+
+int find_symbol_by_vaddr(const void *vaddr, const void *sym, void *user) {
+	(void)user;
+	const OMF_symbol *p = sym;
+	const ut64 offset = p->seg_idx << 16 | p->offset;
+	const ut32 addr = *(const ut32 *)vaddr;
+	if (addr > offset) {
+		return 1;
+	}
+	if (addr < offset) {
+		return -1;
+	}
+	return 0; ///< addr == offset
 }
 
 int omf_line_sample_cmp(const void *a, const void *b, void *user) {
@@ -305,4 +312,49 @@ int omf_line_sample_cmp(const void *a, const void *b, void *user) {
 		return 1;
 	}
 	return strcmp(sa->filename, sb->filename);
+}
+
+bool load_omf_lnames(RzPVector /*<OMF_lnames *>*/ *lnames_vec, const OMF_record *record, const ut8 *buf, const size_t buf_size) {
+	if (!lnames_vec) {
+		return false;
+	}
+
+	if (!(record && buf) || record->size <= 3) {
+		return false;
+	}
+
+	ut32 tmp_size = 0;
+	while (tmp_size < record->size - 1) {
+		const int next = buf[3 + tmp_size] + 1;
+		if (next < 1)
+			break;
+		tmp_size += next;
+	}
+	tmp_size = 0;
+	while (tmp_size < record->size - 1) {
+		// sometimes there is a name with a null size so we just skip it
+		const ut8 cb = buf[3 + tmp_size];
+		if (record->size + 3 < tmp_size + cb) {
+			RZ_LOG_ERROR("Invalid Lnames record (bad size)\n");
+			return false;
+		}
+		OMF_lnames *lname = RZ_NEW0(OMF_lnames);
+		if (!lname) {
+			return false;
+		}
+		if ((tmp_size + 4 + cb) > buf_size) {
+			RZ_LOG_ERROR("Invalid Lnames record (bad size)\n");
+			RZ_FREE(lname);
+			return false;
+		}
+		rz_mem_copy(lname->name, MAX_NAME_LEN,
+			buf + 3 + tmp_size + 1, cb);
+
+		lname->index = (ut16)rz_pvector_len(lnames_vec);
+		RZ_LOG_DEBUG("[%02d] lname->name: `%s`, (%d)\n", lname->index, lname->name, cb);
+
+		rz_pvector_push(lnames_vec, lname);
+		tmp_size += cb + 1;
+	}
+	return true;
 }

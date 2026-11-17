@@ -22,6 +22,9 @@ static bool load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, 
 	}
 
 	rz_bin_omf_base_obj *base_obj = (rz_bin_omf_base_obj *)RZ_NEW0(rz_bin_omf_base_obj);
+	if (!base_obj) {
+		return false;
+	}
 
 	const OMF_FILE_TARGET_TYPE omf_type = check_omf_type(b);
 	switch (omf_type) {
@@ -46,7 +49,7 @@ static bool load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, 
 		base_obj->info = omf166_info;
 		base_obj->baddr = omf166_baddr;
 		break;
-	case OMF_FILE_TARGET_51: {
+	case OMF_FILE_TARGET_51:
 		base_obj->target_obj = (rz_bin_omf51_obj *)RZ_NEW0(rz_bin_omf51_obj);
 		if (!base_obj->target_obj) {
 			RZ_FREE(base_obj);
@@ -67,7 +70,6 @@ static bool load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, 
 		base_obj->info = omf51_info;
 		base_obj->baddr = omf51_baddr;
 		break;
-	}
 	case OMF_FILE_TARGET_96:
 		base_obj->target_obj = (rz_bin_omf96_obj *)RZ_NEW0(rz_bin_omf96_obj);
 		if (!base_obj->target_obj) {
@@ -91,10 +93,12 @@ static bool load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, 
 		break;
 	default:
 		rz_warn_if_reached();
+		RZ_FREE(base_obj);
 		return false;
 	}
 
 	if (!base_obj->target_obj) {
+		RZ_FREE(base_obj);
 		return false;
 	}
 
@@ -103,7 +107,8 @@ static bool load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, 
 		if (base_obj->free_all_omf_obj) {
 			base_obj->free_all_omf_obj(base_obj->target_obj);
 		}
-		return NULL;
+		RZ_FREE(base_obj);
+		return false;
 	}
 
 	obj->bin_obj = base_obj;

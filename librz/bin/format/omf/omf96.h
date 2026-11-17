@@ -53,7 +53,6 @@ typedef struct {
 	bool seg_b;
 	bool seg_p;
 	ut32 seg_length;
-	// ut64 seg_length;
 	ut16 seg_name_idx;
 	ut16 class_name_idx;
 	ut16 overlay_name_idx;

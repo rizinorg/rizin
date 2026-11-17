@@ -207,8 +207,7 @@ typedef struct {
 	bool is_data;
 	ut32 base; ///< specifies the local address base for the following symbolic formation using the base address format.
 	ut8 n; ///< n max 255, so name array len is 255
-	char *name;
-	char name2[MAX_NAME_LEN]; ///< represents the symbol name
+	char name[MAX_NAME_LEN]; ///< represents the symbol name
 	ut64 size;
 	ut16 seg_idx;
 	ut32 offset; ///< is a 16 Bit offset of the symbol with respect to the referent value pecified by ’LocBase’.
@@ -293,12 +292,14 @@ RZ_IPI OMF_FILE_TARGET_TYPE check_omf_type(RZ_NONNULL RzBuffer *b);
 ut8 rz_bin_omf_get_bits(RZ_NONNULL const void *target_obj);
 
 int omf_line_sample_cmp(const void *a, const void *b, void *user);
-bool rz_bin_format_omf_load_all_records(RZ_NONNULL rz_bin_omf_base_obj *base_obj, RZ_NONNULL const ut8 *buf, const ut64 size);
+bool rz_bin_format_omf_load_all_records(RZ_NONNULL rz_bin_omf_base_obj *base_obj, RZ_NONNULL const ut8 *buf, const size_t size);
 RZ_IPI bool omf_check_buffer(RzBuffer *b);
-RZ_API ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset);
+RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset);
 RZ_API ut8 c166_memory_model_type(ut8 modinfo);
 RZ_API char *c166_get_memory_model(ut8 modinfo);
 void omf_linnums_free(void *it);
-int omf_cmp_pes(const void *a, const void *b);
+RZ_IPI int omf_cmp_pes(const void *a, const void *b, void *user);
 
+int find_symbol_by_vaddr(const void *paddr, const void *sym, void *user);
+bool load_omf_lnames(RzPVector /*<OMF_lnames *>*/ *lnames_vec, const OMF_record *record, const ut8 *buf, const size_t buf_size);
 #endif // OMF_COMMON_H

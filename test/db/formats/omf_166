@@ -3,10 +3,98 @@ FILE=bins/omf/omf166/measure
 CMDS=<<EOF
 e bin.baddr
 echo
+is
+echo
 iH
+echo
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 0x00c00000
+
+nth      paddr      vaddr bind    type size lib name                      
+--------------------------------------------------------------------------
+  0 0x0000001c 0x00c0001c GLOBAL  FUNC   12     _getkey
+  0 0x00000074 0x00c00074 LOCAL   FUNC    2     NMI_trap
+  0 0x00000076 0x00c00076 LOCAL   FUNC    2     STKOF_trap
+  0 0x00000078 0x00c00078 LOCAL   FUNC    2     STKUF_trap
+  0 0x0000007a 0x00c0007a LOCAL   FUNC    2     Class_B_trap
+  0 0x00000084 0x00c00084 GLOBAL  FUNC  350     a166_FAR.?C_STARTUP
+  0 0x000000f2 0x00c000f2 LOCAL   FUNC    0     a166_NEAR.Clr_Memory
+  0 0x00000100 0x00c00100 LOCAL   FUNC    0     a166_NEAR.RepeatClear
+  0 0x00000116 0x00c00116 LOCAL   FUNC    0     a166_NEAR.ClearBit
+  0 0x00000132 0x00c00132 LOCAL   FUNC    0     a166_NEAR.ClearFar
+  0 0x00000136 0x00c00136 LOCAL   FUNC    0     a166_NEAR.RepClearFar
+  0 0x00000148 0x00c00148 LOCAL   FUNC    0     a166_NEAR.ClearNear
+  0 0x00000152 0x00c00152 LOCAL   FUNC    0     a166_NEAR.EndClear
+  0 0x00000152 0x00c00152 LOCAL   FUNC    0     a166_NEAR.Init_Vars
+  0 0x0000015a 0x00c0015a LOCAL   FUNC    0     a166_NEAR.RepeatInit
+  0 0x0000017e 0x00c0017e LOCAL   FUNC    0     a166_NEAR.LenLoad
+  0 0x00000196 0x00c00196 LOCAL   FUNC    0     a166_NEAR.CopyInitVal
+  0 0x000001b2 0x00c001b2 LOCAL   FUNC    0     a166_NEAR.NoDPP3Adj
+  0 0x000001c0 0x00c001c0 LOCAL   FUNC    0     a166_NEAR.InitBit
+  0 0x000001d8 0x00c001d8 LOCAL   FUNC    0     a166_NEAR.SetBit
+  0 0x000001da 0x00c001da LOCAL   FUNC    0     a166_NEAR.StoreBit
+  0 0x000001de 0x00c001de LOCAL   FUNC    0     a166_NEAR.EndInit
+  0 0x000001e2 0x00c001e2 GLOBAL  FUNC  232     a166_FAR.?C_FPSUB
+  0 0x000001e6 0x00c001e6 GLOBAL  FUNC    0     a166_FAR.?C_FPADD
+  0 0x00000224 0x00c00224 GLOBAL  FUNC    0     a166_FAR.?C_FPXSUB
+  0 0x000002ca 0x00c002ca GLOBAL  FUNC  148     a166_FAR.?C_FPMUL
+  0 0x0000035e 0x00c0035e GLOBAL  FUNC  200     a166_FAR.?C_FPDIV
+  0 0x00000426 0x00c00426 GLOBAL  FUNC   92     a166_FAR.?C_CASTF
+  0 0x00000482 0x00c00482 GLOBAL  FUNC   70     a166_FAR.?C_FCAST
+  0 0x000004c8 0x00c004c8 GLOBAL  FUNC  130     a166_FAR.?C_FPCMP
+  0 0x0000054a 0x00c0054a GLOBAL  FUNC   38     a166_FAR.printf
+  0 0x00000570 0x00c00570 UNKNOWN UNK    28     a166_NEAR.SaveCh
+  0 0x0000058c 0x00c0058c GLOBAL  FUNC   38     a166_NEAR.?C_FPGETOPN
+  0 0x000005b2 0x00c005b2 GLOBAL  FUNC    8     a166_NEAR.?C_FPNANRSL
+  0 0x000005ba 0x00c005ba GLOBAL  FUNC   12     a166_NEAR.?C_FPINFRSL
+  0 0x000005c6 0x00c005c6 GLOBAL  FUNC   34     a166_NEAR.?C_FPOPRSL
+  0 0x000005d2 0x00c005d2 GLOBAL  FUNC    0     a166_NEAR.?C_FPRSLNR
+  0 0x000005dc 0x00c005dc GLOBAL  FUNC    0     a166_NEAR.?C_FPNOERR
+  0 0x000005e8 0x00c005e8 UNKNOWN UNK     2     a166_FAR.EXIT
+  0 0x000005ea 0x00c005ea GLOBAL  FUNC    0     a166_NEAR.?C_FPUNFRS
+  0 0x000005ea 0x00c005ea GLOBAL  FUNC    6     a166_NEAR.?C_FPZERRSL
+  0 0x000005f0 0x00c005f0 UNKNOWN UNK   258     a166_FAR.?XXX
+  0 0x000005fa 0x00c005fa GLOBAL  FUNC    0     a166_FAR.?C_FPATOF
+  0 0x000006f2 0x00c006f2 UNKNOWN UNK  1118     a166_NEAR.print_formatter
+  0 0x0000072c 0x00c0072c GLOBAL  FUNC    0     a166_NEAR.?C?PRNFMT
+  0 0x00000b50 0x00c00b50 GLOBAL  FUNC  288     a166_NEAR.?C_FPCONVERT
+  0 0x00000c70 0x00c00c70 GLOBAL  FUNC   60     a166_NEAR.?C_FPROUND
+  0 0x00000cac 0x00c00cac GLOBAL  FUNC   68     a166_NEAR.?C_FTNPWR
+  0 0x00000cf0 0x00c00cf0 GLOBAL  FUNC   16     a166_FAR.?C_FPNEG
+  0 0x00000d00 0x00c00d00 GLOBAL  FUNC   46     a166_FAR.?C_HCASTS
+  0 0x00000d2e 0x00c00d2e GLOBAL  FUNC   14     a166_FAR.?C_WCPYNH
+  0 0x00000d3c 0x00c00d3c GLOBAL  FUNC   14     a166_FAR.?C_WCPYHN
+  0 0x00000d4a 0x00c00d4a GLOBAL  FUNC   20     a166_FAR.?C_WCPYHH
+  0 0x00000d5e 0x00c00d5e UNKNOWN UNK    12     a166_NEAR.getptr
+  0 0x00000d6a 0x00c00d6a UNKNOWN UNK    18     a166_NEAR.getcarg
+  0 0x00000d7c 0x00c00d7c UNKNOWN UNK    38     a166_NEAR.UNGETCX
+  0 0x00000da2 0x00c00da2 UNKNOWN UNK    66     a166_NEAR.GETARG
+  0 0x00000de4 0x00c00de4 UNKNOWN UNK    24     a166_NEAR.SKIPSPACE
+  0 0x00000dfc 0x00c00dfc GLOBAL  FUNC   20     a166_FAR.sscanf
+  0 0x00000e10 0x00c00e10 GLOBAL  FUNC   72     a166_FAR.scanf
+  0 0x00000e58 0x00c00e58 UNKNOWN UNK   984     a166_NEAR.scanfhelp
+  0 0x00001230 0x00c01230 LOCAL   FUNC   80     save_measurements
+  0 0x00001280 0x00c01280 LOCAL   FUNC  304     timer0
+  0 0x000013b0 0x00c013b0 LOCAL   FUNC  154     read_index
+  0 0x0000144a 0x00c0144a LOCAL   FUNC   36     clear_records
+  0 0x0000146e 0x00c0146e GLOBAL  FUNC  540     main
+  0 0x0000168a 0x00c0168a GLOBAL  FUNC  124     measure_display
+  0 0x00001706 0x00c01706 GLOBAL  FUNC  186     set_time
+  0 0x000017c0 0x00c017c0 GLOBAL  FUNC  282     set_interval
+  0 0x000018da 0x00c018da GLOBAL  FUNC  146     getline
+  0 0x0000196c 0x00c0196c GLOBAL  FUNC   82     putchar
+  0 0x000019be 0x00c019be GLOBAL  FUNC    0     getchar
+  0 0x000019ec 0x00c019ec GLOBAL  FUNC    0     isspace
+  0 0x00001a06 0x00c01a06 GLOBAL  FUNC    0     toupper
+  0 0x00001a1e 0x00c01a1e GLOBAL  FUNC    0     ungetchar
+  0 0x00c00000 0x00c00000 GLOBAL  FUNC    4     isr.RESET
+  0 0x00c00008 0x00c00008 GLOBAL  FUNC    4     isr.NMI_trap
+  0 0x00c00010 0x00c00010 GLOBAL  FUNC    4     isr.STKOF_trap
+  0 0x00c00018 0x00c00018 GLOBAL  FUNC    4     isr.STKUF_trap
+  0 0x00c00028 0x00c00028 GLOBAL  FUNC    4     isr.Class_B_trap
+  0 0x00c00080 0x00c00080 GLOBAL  FUNC    4     isr.T0INT
 
 cpu: "c166-generic"
 bits: 16
@@ -22,64 +110,16 @@ omf166:
     MemoryModel: "HLarge: 'huge' data, 'far' funcs"
   num_sections: 27
   sections:
-    - name: "?PR?MCOMMAND_FCODE"
-      name_idx: 0xc0
-      vaddr: 0xc0168a
-      size: 592
-      type: "CODE"
-    - name: "?HC?MCOMMAND_HCONST"
-      name_idx: 0xc0
-      vaddr: 0xc01e4c
-      size: 111
-      isHuge: true
-      type: "DATA"
-    - name: "?PR?MEASURE_FCODE"
-      name_idx: 0xc0
-      vaddr: 0xc01230
-      size: 1114
-      type: "CODE"
-    - name: "?HC?MEASURE_HCONST"
-      name_idx: 0xc0
-      vaddr: 0xc01a26
-      size: 1062
-      isHuge: true
-      type: "DATA"
-    - name: "?ND0?MEASURE_NDATA0"
-      name_idx: 0x1
-      vaddr: 0x10240
-      size: 27
-      type: "DATA"
-    - name: "?HD0?MEASURE_HDATA0"
-      name_idx: 0x1
-      vaddr: 0x1025c
-      size: 8208
-      isHuge: true
+    - name: "?C_SYSSTACK_IDATA"
+      name_idx: 0x0
+      vaddr: 0xf600
+      size: 512
       type: "DATA"
     - name: "?BI0?MEASURE_BIT0"
       name_idx: 0x0
       vaddr: 0xfd00
       size: 3
       type: "BIT"
-    - name: "?PR?GETLINE_FCODE"
-      name_idx: 0xc0
-      vaddr: 0xc018da
-      size: 146
-      type: "CODE"
-    - name: "?PR?PUTCHAR_FCODE"
-      name_idx: 0xc0
-      vaddr: 0xc0196c
-      size: 82
-      type: "CODE"
-    - name: "?PR?GETKEY_FCODE"
-      name_idx: 0xc0
-      vaddr: 0xc0001c
-      size: 12
-      type: "CODE"
-    - name: "?PR?TRAPS_FCODE"
-      name_idx: 0xc0
-      vaddr: 0xc00074
-      size: 8
-      type: "CODE"
     - name: "?C_USERSTACK_NDATA"
       name_idx: 0x1
       vaddr: 0x10000
@@ -95,11 +135,49 @@ omf166:
       vaddr: 0x10220
       size: 32
       type: "DATA"
-    - name: "?C_SYSSTACK_IDATA"
-      name_idx: 0x0
-      vaddr: 0xf600
-      size: 512
+    - name: "?ND0?MEASURE_NDATA0"
+      name_idx: 0x1
+      vaddr: 0x10240
+      size: 27
       type: "DATA"
+    - name: "?ND0?GETCHAR_NDATA0"
+      name_idx: 0x1
+      vaddr: 0x1025b
+      size: 1
+      type: "DATA"
+    - name: "?HD0?MEASURE_HDATA0"
+      name_idx: 0x1
+      vaddr: 0x1025c
+      size: 8208
+      isHuge: true
+      type: "DATA"
+    - name: "?C_INITSEC_UNKNOWN"
+      name_idx: 0xc0
+      vaddr: 0xc00004
+      size: 2
+      isXSec: true
+      isXhuge: true
+      type: "DATA"
+    - name: "?PR?GETKEY_FCODE"
+      name_idx: 0xc0
+      vaddr: 0xc0001c
+      size: 12
+      type: "CODE"
+    - name: "?C_CLRMEMSEC_UNKNOWN"
+      name_idx: 0xc0
+      vaddr: 0xc0002c
+      size: 24
+      type: "CONST"
+    - name: "?C_LIB_NCONST_NCONST"
+      name_idx: 0xc0
+      vaddr: 0xc00044
+      size: 48
+      type: "DATA"
+    - name: "?PR?TRAPS_FCODE"
+      name_idx: 0xc0
+      vaddr: 0xc00074
+      size: 8
+      type: "CODE"
     - name: "?C_STARTUP_CODE_ICODE"
       name_idx: 0xc0
       vaddr: 0xc00084
@@ -115,17 +193,31 @@ omf166:
       vaddr: 0xc00d5e
       size: 1234
       type: "CODE"
-    - name: "?HC??PRNFMT_HCONST"
+    - name: "?PR?MEASURE_FCODE"
       name_idx: 0xc0
-      vaddr: 0xc01ebc
-      size: 90
-      isHuge: true
-      type: "DATA"
-    - name: "?C_LIB_NCONST_NCONST"
+      vaddr: 0xc01230
+      size: 1114
+      type: "CODE"
+    - name: "?PR?MCOMMAND_FCODE"
       name_idx: 0xc0
-      vaddr: 0xc00044
-      size: 48
-      type: "DATA"
+      vaddr: 0xc0168a
+      size: 592
+      type: "CODE"
+    - name: "?PR?GETLINE_FCODE"
+      name_idx: 0xc0
+      vaddr: 0xc018da
+      size: 146
+      type: "CODE"
+    - name: "?PR?PUTCHAR_FCODE"
+      name_idx: 0xc0
+      vaddr: 0xc0196c
+      size: 82
+      type: "CODE"
+    - name: "?PR?GETCHAR_FCODE"
+      name_idx: 0xc0
+      vaddr: 0xc019be
+      size: 46
+      type: "CODE"
     - name: "?PR?ISSPACE_FCODE"
       name_idx: 0xc0
       vaddr: 0xc019ec
@@ -136,34 +228,36 @@ omf166:
       vaddr: 0xc01a06
       size: 24
       type: "CODE"
-    - name: "?PR?GETCHAR_FCODE"
-      name_idx: 0xc0
-      vaddr: 0xc019be
-      size: 46
-      type: "CODE"
-    - name: "?ND0?GETCHAR_NDATA0"
-      name_idx: 0x1
-      vaddr: 0x1025b
-      size: 1
-      type: "DATA"
     - name: "?PR?UNGET_FCODE"
       name_idx: 0xc0
       vaddr: 0xc01a1e
       size: 8
       type: "CODE"
-    - name: "?C_INITSEC_UNKNOWN"
+    - name: "?HC?MEASURE_HCONST"
       name_idx: 0xc0
-      vaddr: 0xc00004
-      size: 2
-      isXSec: true
-      isXhuge: true
+      vaddr: 0xc01a26
+      size: 1062
+      isHuge: true
       type: "DATA"
-    - name: "?C_CLRMEMSEC_UNKNOWN"
+    - name: "?HC?MCOMMAND_HCONST"
       name_idx: 0xc0
-      vaddr: 0xc0002c
-      size: 24
-      type: "CONST"
+      vaddr: 0xc01e4c
+      size: 111
+      isHuge: true
+      type: "DATA"
+    - name: "?HC??PRNFMT_HCONST"
+      name_idx: 0xc0
+      vaddr: 0xc01ebc
+      size: 90
+      isHuge: true
+      type: "DATA"
 
+
+arch     c166
+baddr    0x00c00000
+bintype  OMF166
+bits     16
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -172,10 +266,37 @@ FILE=bins/omf/omf166/emulateme
 CMDS=<<EOF
 e bin.baddr
 echo
+is
+echo
 iH
+echo
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 0
+
+nth      paddr      vaddr bind   type size lib name                  
+---------------------------------------------------------------------
+  0 0x00000016 0x00000016 GLOBAL FUNC  288     a166_FAR.?C_STARTUP
+  0 0x00000046 0x00000046 LOCAL  FUNC    0     a166_NEAR.Clr_Memory
+  0 0x00000054 0x00000054 LOCAL  FUNC    0     a166_NEAR.RepeatClear
+  0 0x0000006a 0x0000006a LOCAL  FUNC    0     a166_NEAR.ClearBit
+  0 0x00000086 0x00000086 LOCAL  FUNC    0     a166_NEAR.ClearFar
+  0 0x0000008a 0x0000008a LOCAL  FUNC    0     a166_NEAR.RepClearFar
+  0 0x0000009c 0x0000009c LOCAL  FUNC    0     a166_NEAR.ClearNear
+  0 0x000000a6 0x000000a6 LOCAL  FUNC    0     a166_NEAR.EndClear
+  0 0x000000a6 0x000000a6 LOCAL  FUNC    0     a166_NEAR.Init_Vars
+  0 0x000000ae 0x000000ae LOCAL  FUNC    0     a166_NEAR.RepeatInit
+  0 0x000000d2 0x000000d2 LOCAL  FUNC    0     a166_NEAR.LenLoad
+  0 0x000000ea 0x000000ea LOCAL  FUNC    0     a166_NEAR.CopyInitVal
+  0 0x00000106 0x00000106 LOCAL  FUNC    0     a166_NEAR.NoDPP3Adj
+  0 0x00000114 0x00000114 LOCAL  FUNC    0     a166_NEAR.InitBit
+  0 0x0000012c 0x0000012c LOCAL  FUNC    0     a166_NEAR.SetBit
+  0 0x0000012e 0x0000012e LOCAL  FUNC    0     a166_NEAR.StoreBit
+  0 0x00000132 0x00000132 LOCAL  FUNC    0     a166_NEAR.EndInit
+  0 0x00000136 0x00000136 GLOBAL FUNC   90     decrypt
+  0 0x00000190 0x00000190 GLOBAL FUNC   30     main
+  0 0x00000000 0x00000000 GLOBAL FUNC    4     isr.RESET
 
 cpu: "c166-generic"
 bits: 16
@@ -191,10 +312,10 @@ omf166:
     MemoryModel: "Large: 'far' functions and data"
   num_sections: 8
   sections:
-    - name: "?C_USERSTACK_NDATA"
+    - name: "?FC?EMULATEME_FCONST"
       name_idx: 0x0
-      vaddr: 0xe000
-      size: 512
+      vaddr: 0x4
+      size: 17
       type: "DATA"
     - name: "?C_STARTUP_CODE_ICODE"
       name_idx: 0x0
@@ -211,10 +332,10 @@ omf166:
       vaddr: 0x4000
       size: 1
       type: "DATA"
-    - name: "?FC?EMULATEME_FCONST"
+    - name: "?C_USERSTACK_NDATA"
       name_idx: 0x0
-      vaddr: 0x4
-      size: 17
+      vaddr: 0xe000
+      size: 512
       type: "DATA"
     - name: "?FD0?EMULATEME_FDATA0"
       name_idx: 0x0
@@ -234,6 +355,12 @@ omf166:
       size: 8
       type: "CONST"
 
+
+arch     c166
+baddr    0x00000000
+bintype  OMF166
+bits     16
+class    OMF (Object Module Format)
 EOF
 RUN
 
@@ -249,7 +376,8 @@ REGEXP_FILTER_ERR=<<EOF
 WARNING:.+
 EOF
 EXPECT_ERR=<<EOF
-WARNING: File may be corrupted (Overflow detected).
+WARNING: File may be corrupted (Overflow detected). [ n: 32, bufsize: 22 ]
+WARNING: File may be corrupted (Overflow detected). [ n: 255, bufsize: 11 ]
 EOF
 RUN
 
@@ -262,10 +390,11 @@ EXPECT=<<EOF
 0
 EOF
 REGEXP_FILTER_ERR=<<EOF
-[WARNING,ERROR]:.+
+[WARNING,ERROR,G]:.+
 EOF
 EXPECT_ERR=<<EOF
-R: Invalid sym record (overflow)
+G: File may be corrupted (Overflow detected). [ n: 32, bufsize: 22 ]
+G: File may be corrupted (Overflow detected). [ n: 255, bufsize: 11 ]
 EOF
 RUN
 
@@ -274,6 +403,8 @@ FILE=bins/omf/omf166/no_modinfo.bin
 CMDS=<<EOF
 e asm.arch=c166
 iH
+echo
+iI~arch,bits,baddr,bintype,class;
 EOF
 EXPECT=<<EOF
 cpu: "c166-generic"
@@ -291,5 +422,56 @@ omf166:
   num_sections: 0
   sections: []
 
+
+arch     c166
+baddr    0x00000000
+bintype  OMF166
+bits     16
+class    OMF (Object Module Format)
+EOF
+RUN
+
+NAME=invalide OMF166_DEBSYM frame method (only 2 or 0)
+FILE=hex://701100FF7E433136362022544553544845582299B9070000000002ECFD55B60D000301046D61696E00007080811F
+CMDS=<<EOF
+e asm.bytes=true;
+iH;
+pd 5;
+iI~arch,bits,baddr,bintype,class
+EOF
+EXPECT=<<EOF
+cpu: "c166-generic"
+bits: 16
+isr_count: 0
+omf166:
+  base_addr: 0x0
+  modinfo:
+    DoubleUsed: false
+    FloatUsed: false
+    MOD167: false
+    CaseSensitive: false
+    Segmented: false
+    MemoryModel: "XLarge: 'xhuge' data, 'far' funcs"
+  num_sections: 0
+  sections: []
+
+            ;-- main:
+            ;-- entry0:
+            0x00000000      ecfd           push  r13
+            0x00000002      ffff           bset  r15.15
+            0x00000004      ffff           bset  r15.15
+            0x00000006      ffff           bset  r15.15
+            0x00000008      ffff           bset  r15.15
+arch     c166
+baddr    0x00000000
+bintype  OMF166
+bits     16
+class    OMF (Object Module Format)
+EOF
+REGEXP_FILTER_ERR=<<EOF
+ERROR:.+
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid frame method: 0x3
 EOF
 RUN

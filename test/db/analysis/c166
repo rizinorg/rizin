@@ -278,40 +278,40 @@ EXPECT=<<EOF
 
      paddr   size      vaddr  vsize align perm name                 type flags 
 -------------------------------------------------------------------------------
-0x00000000  0x250 0x00c0168a  0x250   0x0 -r-x PR_MCOMMAND_FCODE         
-0x00000000   0x6f 0x00c01e4c   0x6f   0x0 -r-- HC_MCOMMAND_HCONST        
-0x00000000  0x45a 0x00c01230  0x45a   0x0 -r-x PR_MEASURE_FCODE          
-0x00000000  0x426 0x00c01a26  0x426   0x0 -r-- HC_MEASURE_HCONST         
-0x00000000   0x1b 0x00010240   0x1b   0x0 -rw- ND0_MEASURE_NDATA0        
-0x00000000 0x2010 0x0001025c 0x2010   0x0 -rw- HD0_MEASURE_HDATA0        
+0x00000000  0x200 0x0000f600  0x200   0x0 -rw- C_SYSSTACK_IDATA          
 0x00000000    0x3 0x0000fd00    0x3   0x0 -rw- BI0_MEASURE_BIT0          
-0x00000000   0x92 0x00c018da   0x92   0x0 -r-x PR_GETLINE_FCODE          
-0x00000000   0x52 0x00c0196c   0x52   0x0 -r-x PR_PUTCHAR_FCODE          
-0x00000000    0xc 0x00c0001c    0xc   0x0 -r-x PR_GETKEY_FCODE           
-0x00000000    0x8 0x00c00074    0x8   0x0 -r-x PR_TRAPS_FCODE            
 0x00000000  0x200 0x00010000  0x200   0x0 -rw- C_USERSTACK_NDATA         
 0x00000000   0x20 0x00010200   0x20   0x0 -rw- C_USERSTACK1_NDATA        
 0x00000000   0x20 0x00010220   0x20   0x0 -rw- C_USERSTACK2_NDATA        
-0x00000000  0x200 0x0000f600  0x200   0x0 -rw- C_SYSSTACK_IDATA          
+0x00000000   0x1b 0x00010240   0x1b   0x0 -rw- ND0_MEASURE_NDATA0        
+0x00000000    0x1 0x0001025b    0x1   0x0 -rw- ND0_GETCHAR_NDATA0        
+0x00000000 0x2010 0x0001025c 0x2010   0x0 -rw- HD0_MEASURE_HDATA0        
+0x00000000    0x2 0x00c00004    0x2   0x0 -r-- C_INITSEC_UNKNOWN         
+0x00000000    0xc 0x00c0001c    0xc   0x0 -r-x PR_GETKEY_FCODE           
+0x00000000   0x18 0x00c0002c   0x18   0x0 -r-- C_CLRMEMSEC_UNKNOWN       
+0x00000000   0x30 0x00c00044   0x30   0x0 -r-- C_LIB_NCONST_NCONST       
+0x00000000    0x8 0x00c00074    0x8   0x0 -r-x PR_TRAPS_FCODE            
 0x00000000  0x15e 0x00c00084  0x15e   0x0 -r-x C_STARTUP_CODE_ICODE      
 0x00000000  0xb7c 0x00c001e2  0xb7c   0x0 -r-x C_LIB_CODE_FCODE          
 0x00000000  0x4d2 0x00c00d5e  0x4d2   0x0 -r-x PR_SCANF_FCODE            
-0x00000000   0x5a 0x00c01ebc   0x5a   0x0 -r-- HC__PRNFMT_HCONST         
-0x00000000   0x30 0x00c00044   0x30   0x0 -r-- C_LIB_NCONST_NCONST       
+0x00000000  0x45a 0x00c01230  0x45a   0x0 -r-x PR_MEASURE_FCODE          
+0x00000000  0x250 0x00c0168a  0x250   0x0 -r-x PR_MCOMMAND_FCODE         
+0x00000000   0x92 0x00c018da   0x92   0x0 -r-x PR_GETLINE_FCODE          
+0x00000000   0x52 0x00c0196c   0x52   0x0 -r-x PR_PUTCHAR_FCODE          
+0x00000000   0x2e 0x00c019be   0x2e   0x0 -r-x PR_GETCHAR_FCODE          
 0x00000000   0x1a 0x00c019ec   0x1a   0x0 -r-x PR_ISSPACE_FCODE          
 0x00000000   0x18 0x00c01a06   0x18   0x0 -r-x PR_TOUPPER_FCODE          
-0x00000000   0x2e 0x00c019be   0x2e   0x0 -r-x PR_GETCHAR_FCODE          
-0x00000000    0x1 0x0001025b    0x1   0x0 -rw- ND0_GETCHAR_NDATA0        
 0x00000000    0x8 0x00c01a1e    0x8   0x0 -r-x PR_UNGET_FCODE            
-0x00000000    0x2 0x00c00004    0x2   0x0 -r-- C_INITSEC_UNKNOWN         
-0x00000000   0x18 0x00c0002c   0x18   0x0 -r-- C_CLRMEMSEC_UNKNOWN       
+0x00000000  0x426 0x00c01a26  0x426   0x0 -r-- HC_MEASURE_HCONST         
+0x00000000   0x6f 0x00c01e4c   0x6f   0x0 -r-- HC_MCOMMAND_HCONST        
+0x00000000   0x5a 0x00c01ebc   0x5a   0x0 -r-- HC__PRNFMT_HCONST         
 
             ;-- isr.RESET:
 / entry0();
 \       ,=< 0x00c00000      fac08400       jmps  ?C_RESET              ; sym.a166_FAR._C_STARTUP
 \       |                                                              ; 0xc00084
         |   ;-- section.C_INITSEC_UNKNOWN:
-        |   0x00c00004      .word 0x0000                               ; [25] -r-- section size 2 named C_INITSEC_UNKNOWN
+        |   0x00c00004      .word 0x0000                               ; [08] -r-- section size 2 named C_INITSEC_UNKNOWN
         |   0x00c00006      ffff           bset  r15.15
 / sym.isr.NMI_trap();
 \      ,==< 0x00c00008      fac07400       jmps  NMI_trap              ; 0xc00074 ; "\r\xff\r\xff\r\xff\r\xff\xff\xff\xff\xff\xfa\xc0\x80\U00000012\xa5Z\xa5\xa5р\xe6\xea"
@@ -340,17 +340,17 @@ EXPECT=<<EOF
     |||||   0x00c0002c hex length=24 delta=0
 0x00c0002c  1a80 0400 40c2 0fa0 0400 5cc2 0300 0000  ....@.....\.....
 0x00c0003c  0080 0400 5bc2 0000                      ....[...
- ; [26] -r-- section size 24 named C_CLRMEMSEC_UNKNOWN
+ ; [10] -r-- section size 24 named C_CLRMEMSEC_UNKNOWN
     |||||   ;-- section.C_LIB_NCONST_NCONST:
     |||||   0x00c00044 hex length=48 delta=0
 0x00c00044  0000 803f 0000 2041 0000 c842 0000 7a44  ...?.. A...B..zD
 0x00c00054  0040 1c46 0050 c347 0024 7449 8096 184b  .@.F.P.G.$tI...K
 0x00c00064  20bc be4c ca1b 0e5a 1cc2 5367 aec5 9d74   ..L...Z..Sg...t
- ; [19] -r-- section size 48 named C_LIB_NCONST_NCONST
+ ; [11] -r-- section size 48 named C_LIB_NCONST_NCONST
    @|||||   ; CODE XREF from sym.isr.NMI_trap @ 0xc00008
    @|||||   ;-- section.PR_TRAPS_FCODE:
 / NMI_trap();
-\  @===`--> 0x00c00074      0dff           jmpr  cc_UC, NMI_trap       ; Traps.c:24 ; [10] -r-x section size 8 named PR_TRAPS_FCODE
+\  @===`--> 0x00c00074      0dff           jmpr  cc_UC, NMI_trap       ; Traps.c:24 ; [12] -r-x section size 8 named PR_TRAPS_FCODE
     |||@|   ; CODE XREF from sym.isr.STKOF_trap @ 0xc00010
 / STKOF_trap();
 \   ||`@=-> 0x00c00076      0dff           jmpr  cc_UC, STKOF_trap     ; Traps.c:33
@@ -369,38 +369,48 @@ EXPECT=<<EOF
        ||   ;-- section.C_STARTUP_CODE_ICODE:
        ||   ;-- a166_FAR.?C_STARTUP:
 / ?C_RESET();
-|      |`-> 0x00c00084      a55aa5a5       diswdt                      ; START_V2.A66:1453 ; [15] -r-x section size 350 named C_STARTUP_CODE_ICODE
+|      |`-> 0x00c00084      a55aa5a5       diswdt                      ; START_V2.A66:1453 ; [13] -r-x section size 350 named C_STARTUP_CODE_ICODE
 |      |    0x00c00088      d180           extr  #1                    ; START_V2.A66:1492
-|      |    0x00c0008a      e6ea0000       mov   SYSCON3, #0x0000      ; START_V2.A66:1493
-|      |    0x00c0008e      e6f08400       mov   r0, #0x0084           ; START_V2.A66:1500
+|      |    0x00c0008a      e6ea0000       mov   SYSCON3, #0x0000      ; START_V2.A66:1493 ; P8
+|      |                                                               ; 0xffd4
+|      |    0x00c0008e      e6f08400       mov   r0, #0x0084           ; START_V2.A66:1500 ; DPP0
+|      |                                                               ; 0xfe00
 |      |    0x00c00092      f6f000ee       mov   DPP3:0x2e00, r0       ; START_V2.A66:1501
 |      |    0x00c00096      e000           mov   r0, #0x00             ; START_V2.A66:1506
 |      |    0x00c00098      f6f002ee       mov   DPP3:0x2e02, r0       ; START_V2.A66:1507
-|      |    0x00c0009c      e6f06450       mov   r0, #0x5064           ; START_V2.A66:1514
+|      |    0x00c0009c      e6f06450       mov   r0, #0x5064           ; START_V2.A66:1514 ; DPP0
+|      |                                                               ; 0xfe00
 |      |    0x00c000a0      f6f010ee       mov   DPP3:0x2e10, r0       ; START_V2.A66:1515
-|      |    0x00c000a4      e6f02100       mov   r0, #0x0021           ; START_V2.A66:1518
+|      |    0x00c000a4      e6f02100       mov   r0, #0x0021           ; START_V2.A66:1518 ; DPP0
+|      |                                                               ; 0xfe00
 |      |    0x00c000a8      f6f012ee       mov   DPP3:0x2e12, r0       ; START_V2.A66:1519
 |      |    0x00c000ac      d180           extr  #1                    ; START_V2.A66:1651
-|      |    0x00c000ae      e6e88978       mov   PLLCON, #0x7889       ; START_V2.A66:1652
-|      |    0x00c000b2      e6d50000       mov   FOCON, #0x0000        ; START_V2.A66:1657
-|      |    0x00c000b6      e60b00f8       mov   STKUN, #0xf800        ; START_V2.A66:1660
-|      |    0x00c000ba      e60a0cf6       mov   STKOV, #0xf60c        ; START_V2.A66:1661
-|      |    0x00c000be      e60900f8       mov   SP, #0xf800           ; START_V2.A66:1662
-|      |    0x00c000c2      e6860000       mov   BUSCON0, #0x0000      ; START_V2.A66:1663
-|      |    0x00c000c6      e6000400       mov   DPP0, #0x0004         ; START_V2.A66:1672
-|      |    0x00c000ca      e6010500       mov   DPP1, #0x0005         ; START_V2.A66:1674
-|      |    0x00c000ce      e6020003       mov   DPP2, #0x0300         ; START_V2.A66:1675
-|      |    0x00c000d2      e60820fc       mov   CP, #0xfc20           ; START_V2.A66:1679
+|      |    0x00c000ae      e6e88978       mov   PLLCON, #0x7889       ; START_V2.A66:1652 ; P7
+|      |                                                               ; 0xffd0
+|      |    0x00c000b2      e6d50000       mov   FOCON, #0x0000        ; START_V2.A66:1657 ; 0xffaa
+|      |    0x00c000b6      e60b00f8       mov   STKUN, #0xf800        ; START_V2.A66:1660 ; 0xfe16
+|      |    0x00c000ba      e60a0cf6       mov   STKOV, #0xf60c        ; START_V2.A66:1661 ; 0xfe14
+|      |    0x00c000be      e60900f8       mov   SP, #0xf800           ; START_V2.A66:1662 ; 0xfe12
+|      |    0x00c000c2      e6860000       mov   BUSCON0, #0x0000      ; START_V2.A66:1663 ; 0xff0c
+|      |    0x00c000c6      e6000400       mov   DPP0, #0x0004         ; START_V2.A66:1672 ; 0xfe00
+|      |    0x00c000ca      e6010500       mov   DPP1, #0x0005         ; START_V2.A66:1674 ; 0xfe02
+|      |    0x00c000ce      e6020003       mov   DPP2, #0x0300         ; START_V2.A66:1675 ; 0xfe04
+|      |    0x00c000d2      e60820fc       mov   CP, #0xfc20           ; START_V2.A66:1679 ; 0xfe10
 |      |    0x00c000d6      b54ab5b5       einit                       ; START_V2.A66:1686
-|      |    0x00c000da      1a880203       bfldh PSW, #0x03, #0x02     ; START_V2.A66:1690
-|      |    0x00c000de      e6f02002       mov   r0, #0x0220           ; START_V2.A66:1691
-|      |    0x00c000e2      1a880303       bfldh PSW, #0x03, #0x03     ; START_V2.A66:1695
-|      |    0x00c000e6      e6f04002       mov   r0, #0x0240           ; START_V2.A66:1696
-|      |    0x00c000ea      1a880003       bfldh PSW, #0x03, #0x00     ; START_V2.A66:1700
-\      |    0x00c000ee      e6f00002       mov   r0, #0x0200           ; START_V2.A66:1703
+|      |    0x00c000da      1a880203       bfldh PSW, #0x03, #0x02     ; START_V2.A66:1690 ; 0xff10
+|      |    0x00c000de      e6f02002       mov   r0, #0x0220           ; START_V2.A66:1691 ; DPP0
+|      |                                                               ; 0xfe00
+|      |    0x00c000e2      1a880303       bfldh PSW, #0x03, #0x03     ; START_V2.A66:1695 ; 0xff10
+|      |    0x00c000e6      e6f04002       mov   r0, #0x0240           ; START_V2.A66:1696 ; DPP0
+|      |                                                               ; 0xfe00
+|      |    0x00c000ea      1a880003       bfldh PSW, #0x03, #0x00     ; START_V2.A66:1700 ; 0xff10
+\      |    0x00c000ee      e6f00002       mov   r0, #0x0200           ; START_V2.A66:1703 ; DPP0
+\      |                                                               ; 0xfe00
 / sym.a166_NEAR.Clr_Memory();
-|      |    0x00c000f2      e6f9c000       mov   r9, #0x00c0           ; START_V2.A66:1755
-|      |    0x00c000f6      e6f82c00       mov   r8, #0x002c           ; START_V2.A66:1756
+|      |    0x00c000f2      e6f9c000       mov   r9, #0x00c0           ; START_V2.A66:1755 ; SP
+|      |                                                               ; 0xfe12
+|      |    0x00c000f6      e6f82c00       mov   r8, #0x002c           ; START_V2.A66:1756 ; CP
+|      |                                                               ; 0xfe10
 |      |    0x00c000fa      f018           mov   r1, r8                ; START_V2.A66:1757
 |      |    0x00c000fc      7019           or    r1, r9                ; START_V2.A66:1758
 \      |,=< 0x00c000fe      2d29           jmpr  cc_Z/EQ, sym.a166_NEAR.EndClear ; START_V2.A66:1759
@@ -450,11 +460,13 @@ EXPECT=<<EOF
 \  |  `===< 0x00c00150      0dd7           jmpr  cc_UC, sym.a166_NEAR.RepeatClear ; START_V2.A66:1812
    |   ||   ;-- a166_NEAR.Init_Vars:
 / sym.a166_NEAR.EndClear();
-|  `----`-> 0x00c00152      e6f9c000       mov   r9, #0x00c0           ; START_V2.A66:1873
-\      |    0x00c00156      e6f80400       mov   r8, #0x0004           ; START_V2.A66:1874
+|  `----`-> 0x00c00152      e6f9c000       mov   r9, #0x00c0           ; START_V2.A66:1873 ; SP
+|      |                                                               ; 0xfe12
+\      |    0x00c00156      e6f80400       mov   r8, #0x0004           ; START_V2.A66:1874 ; CP
+\      |                                                               ; 0xfe10
        |    ; DATA XREF from sym.a166_NEAR.NoDPP3Adj @ 0xc001b6
 / sym.a166_NEAR.RepeatInit();
-|    ..-.-> 0x00c0015a      e6030300       mov   DPP3, #0x0003         ; START_V2.A66:1880
+|    ..-.-> 0x00c0015a      e6030300       mov   DPP3, #0x0003         ; START_V2.A66:1880 ; 0xfe06
 |    ::|:   0x00c0015e      dc09           exts  r9, #1                ; START_V2.A66:1881
 |    ::|:   0x00c00160      a828           mov   r2, [r8]              ; START_V2.A66:1882
 |   ,=====< 0x00c00162      2d3d           jmpr  cc_Z/EQ, sym.a166_NEAR.EndInit ; START_V2.A66:1883
@@ -525,7 +537,7 @@ EXPECT=<<EOF
        ||   ;-- section.C_LIB_CODE_FCODE:
        ||   ;-- a166_FAR.?C_FPSUB:
 / ?C_FPSUB();
-\      ||   0x00c001e2      3af7f7ff       bmovn r7.15, r7.15          ; [16] -r-x section size 2940 named C_LIB_CODE_FCODE
+\      ||   0x00c001e2      3af7f7ff       bmovn r7.15, r7.15          ; [14] -r-x section size 2940 named C_LIB_CODE_FCODE
        ||   ; CALL XREF from sym.a166_FAR._C_FPATOF @ 0xc00660
 / sym.a166_FAR._C_FPADD();
 |      ||   0x00c001e6      ca008c05       calla+ cc_UC, ?C_FPGETOPN   ; 0x58c ; 1420
@@ -790,7 +802,7 @@ EXPECT=<<EOF
             ; CALL XREF from main @ 0xc014c4
             ;-- section.PR_GETLINE_FCODE:
 / getline();
-|           0x00c018da      ecfd           push  r13                   ; Getline.c:20 ; [07] -r-x section size 146 named PR_GETLINE_FCODE
+|           0x00c018da      ecfd           push  r13                   ; Getline.c:20 ; [18] -r-x section size 146 named PR_GETLINE_FCODE
 |           0x00c018dc      ecfe           push  r14
 |           0x00c018de      ecff           push  r15
 |           0x00c018e0      f0e9           mov   r14, r9
@@ -831,13 +843,18 @@ EXPECT=<<EOF
 |      ||   0x00c013ce      46f4e703       cmp   r4, #0x03e7
 |     ,===< 0x00c013d2      9d0f           jmpr  cc_NC/UGE, data.00c013f2
 |    ,====< 0x00c013d4      9a000d20       jnb   section.BI0_MEASURE_BIT0, data.00c013f2 ; 0xc013f2
-|    ||||   0x00c013d8      e6fa821a       mov   r10, #0x1a82          ; Measure.c:137
-|    ||||   0x00c013dc      e6fbc000       mov   r11, #0x00c0
-|    ||||   0x00c013e0      e6f8261a       mov   r8, #0x1a26
-|    ||||   0x00c013e4      e6f9c000       mov   r9, #0x00c0
+|    ||||   0x00c013d8      e6fa821a       mov   r10, #0x1a82          ; Measure.c:137 ; STKOV
+|    ||||                                                              ; 0xfe14
+|    ||||   0x00c013dc      e6fbc000       mov   r11, #0x00c0          ; STKUN
+|    ||||                                                              ; 0xfe16
+|    ||||   0x00c013e0      e6f8261a       mov   r8, #0x1a26           ; CP
+|    ||||                                                              ; 0xfe10
+|    ||||   0x00c013e4      e6f9c000       mov   r9, #0x00c0           ; SP
+|    ||||                                                              ; 0xfe12
 |    ||||   0x00c013e8      dac04a05       calls printf                ; sym.a166_FAR.printf
 |    ||||                                                              ; 0xc0054a ; int printf(const char *format)
-|    ||||   0x00c013ec      e6f4ffff       mov   r4, #0xffff           ; Measure.c:138
+|    ||||   0x00c013ec      e6f4ffff       mov   r4, #0xffff           ; Measure.c:138 ; CSP
+|    ||||                                                              ; 0xfe08
 |   ,=====< 0x00c013f0      0d28           jmpr  cc_UC, 0xc01442
 |   |||||   ; DATA XREF from read_index @ 0xc013d4
 |   |||||   ;-- data.00c013f2:
@@ -847,8 +864,10 @@ EXPECT=<<EOF
 |   |       0x00c013fa      16f50100       addc  r5, #0x0001
 |   |       0x00c013fe      8850           mov   [-r0], r5
 |   |       0x00c01400      f0c4           mov   r12, r4
-|   |       0x00c01402      e6fa491e       mov   r10, #0x1e49
-|   |       0x00c01406      e6fbc000       mov   r11, #0x00c0
+|   |       0x00c01402      e6fa491e       mov   r10, #0x1e49          ; STKOV
+|   |                                                                  ; 0xfe14
+|   |       0x00c01406      e6fbc000       mov   r11, #0x00c0          ; STKUN
+|   |                                                                  ; 0xfe16
 |   |       0x00c0140a      f09f           mov   r9, r15
 |   |       0x00c0140c      f08e           mov   r8, r14
 |   |       0x00c0140e      dac0fc0d       calls sscanf                ; sym.a166_FAR.sscanf
@@ -861,7 +880,8 @@ EXPECT=<<EOF
 |   |  ,==< 0x00c0141c      2d03           jmpr  cc_Z/EQ, 0xc01424
 |   |  ||   0x00c0141e      46f5ffff       cmp   r5, #0xffff
 |   | ,===< 0x00c01422      3d03           jmpr  cc_NZ/NE, 0xc0142a
-|   | |``-> 0x00c01424      e6f4ff01       mov   r4, #0x01ff
+|   | |``-> 0x00c01424      e6f4ff01       mov   r4, #0x01ff           ; CSP
+|   | |                                                                ; 0xfe08
 |   | |     0x00c01428      b840           mov   [r0], r4
 |   | `---> 0x00c0142a      a850           mov   r5, [r0]              ; Measure.c:142
 |   |       0x00c0142c      f2f44a02       mov   r4, DPP0:0x024a
@@ -881,7 +901,7 @@ EXPECT=<<EOF
             ; CALL XREFS from main @ 0xc01586, 0xc01608
             ;-- section.PR_MCOMMAND_FCODE:
 / measure_display();
-|           0x00c0168a      ecfd           push  r13                   ; Mcommand.c:16 ; [00] -r-x section size 592 named PR_MCOMMAND_FCODE
+|           0x00c0168a      ecfd           push  r13                   ; Mcommand.c:16 ; [17] -r-x section size 592 named PR_MCOMMAND_FCODE
 |           0x00c0168c      d4400600       mov   r4, [r0+#0x0006]      ; Mcommand.c:24
 |           0x00c01690      8840           mov   [-r0], r4
 |           0x00c01692      d4400600       mov   r4, [r0+#0x0006]
@@ -892,8 +912,10 @@ EXPECT=<<EOF
 |           0x00c016a2      c08b           movbz r11, rl4
 |           0x00c016a4      f4800400       movb  rl4, [r0+#0x0004]
 |           0x00c016a8      c08a           movbz r10, rl4
-|           0x00c016aa      e6f8981e       mov   r8, #0x1e98
-|           0x00c016ae      e6f9c000       mov   r9, #0x00c0
+|           0x00c016aa      e6f8981e       mov   r8, #0x1e98           ; CP
+|                                                                      ; 0xfe10
+|           0x00c016ae      e6f9c000       mov   r9, #0x00c0           ; SP
+|                                                                      ; 0xfe12
 |           0x00c016b2      dac04a05       calls printf                ; sym.a166_FAR.printf
 |                                                                      ; 0xc0054a ; int printf(const char *format)
 |           0x00c016b6      0804           add   r0, #4
@@ -911,19 +933,23 @@ EXPECT=<<EOF
 |      :|   0x00c016ce      dac08204       calls ?C_FCAST              ; sym.a166_FAR._C_FCAST
 |      :|                                                              ; 0xc00482
 |      :|   0x00c016d2      e006           mov   r6, #0x00
-|      :|   0x00c016d4      e6f7a040       mov   r7, #0x40a0
+|      :|   0x00c016d4      e6f7a040       mov   r7, #0x40a0           ; MDL
+|      :|                                                              ; 0xfe0e
 |      :|   0x00c016d8      dac0ca02       calls ?C_FPMUL              ; sym.a166_FAR._C_FPMUL
 |      :|                                                              ; 0xc002ca
 |      :|   0x00c016dc      e006           mov   r6, #0x00
-|      :|   0x00c016de      e6f78044       mov   r7, #0x4480
+|      :|   0x00c016de      e6f78044       mov   r7, #0x4480           ; MDL
+|      :|                                                              ; 0xfe0e
 |      :|   0x00c016e2      dac05e03       calls ?C_FPDIV              ; sym.a166_FAR._C_FPDIV
 |      :|                                                              ; 0xc0035e
 |      :|   0x00c016e6      f0b4           mov   r11, r4
 |      :|   0x00c016e8      f0c5           mov   r12, r5
 |      :|   0x00c016ea      f04d           mov   r4, r13
 |      :|   0x00c016ec      c08a           movbz r10, rl4
-|      :|   0x00c016ee      e6f88b1e       mov   r8, #0x1e8b
-|      :|   0x00c016f2      e6f9c000       mov   r9, #0x00c0
+|      :|   0x00c016ee      e6f88b1e       mov   r8, #0x1e8b           ; CP
+|      :|                                                              ; 0xfe10
+|      :|   0x00c016f2      e6f9c000       mov   r9, #0x00c0           ; SP
+|      :|                                                              ; 0xfe12
 |      :|   0x00c016f6      dac04a05       calls printf                ; sym.a166_FAR.printf
 |      :|                                                              ; 0xc0054a ; int printf(const char *format)
 |      :|   0x00c016fa      08d1           add   r13, #1               ; Mcommand.c:28
@@ -979,7 +1005,7 @@ EXPECT=<<EOF
      ||||   0x00c00024      7eb7           bclr  S0RIC.7
      ||||   0x00c00026      db00           rets
     ,=====< 0x00c00028      fac07a00       jmps  0xc0007a
-    |||||   0x00c0002c      1a800400       bfldh P0L, #0x00, #0x04
+    |||||   0x00c0002c      1a800400       bfldh P0L, #0x00, #0x04     ; 0xff00
     |||||   0x00c00030      40c2           cmp   r12, r2
     |||||   0x00c00032      0fa0           bset  T2CON.0
     |||||   0x00c00034      04005cc2       add   DPP3:0x025c, DPP0
@@ -1021,7 +1047,7 @@ EXPECT=<<EOF
         ,=< 0x00c00000      jmps  ?C_RESET                             ; sym.a166_FAR._C_STARTUP
         |                                                              ; 0xc00084
         |   ;-- section.C_INITSEC_UNKNOWN:
-        |   0x00c00004      .word 0x0000                               ; [25] -r-- section size 2 named C_INITSEC_UNKNOWN
+        |   0x00c00004      .word 0x0000                               ; [08] -r-- section size 2 named C_INITSEC_UNKNOWN
         |   0x00c00006      bset  r15.15
         |   ;-- isr.NMI_trap:
        ,==< 0x00c00008      jmps  NMI_trap                             ; 0xc00074 ; "\r\xff\r\xff\r\xff\r\xff\xff\xff\xff\xff\xfa\xc0\x80\U00000012\xa5Z\xa5\xa5р\xe6\xea"
@@ -1047,16 +1073,16 @@ EXPECT=<<EOF
     |||||   0x00c0002c hex length=24 delta=0
 0x00c0002c  1a80 0400 40c2 0fa0 0400 5cc2 0300 0000  ....@.....\.....
 0x00c0003c  0080 0400 5bc2 0000                      ....[...
- ; [26] -r-- section size 24 named C_CLRMEMSEC_UNKNOWN
+ ; [10] -r-- section size 24 named C_CLRMEMSEC_UNKNOWN
     |||||   ;-- section.C_LIB_NCONST_NCONST:
     |||||   0x00c00044 hex length=48 delta=0
 0x00c00044  0000 803f 0000 2041 0000 c842 0000 7a44  ...?.. A...B..zD
 0x00c00054  0040 1c46 0050 c347 0024 7449 8096 184b  .@.F.P.G.$tI...K
 0x00c00064  20bc be4c ca1b 0e5a 1cc2 5367 aec5 9d74   ..L...Z..Sg...t
- ; [19] -r-- section size 48 named C_LIB_NCONST_NCONST
+ ; [11] -r-- section size 48 named C_LIB_NCONST_NCONST
    @|||||   ;-- section.PR_TRAPS_FCODE:
 / NMI_trap();
-\  @===`--> 0x00c00074      jmpr  cc_UC, NMI_trap                      ; Traps.c:24 ; [10] -r-x section size 8 named PR_TRAPS_FCODE
+\  @===`--> 0x00c00074      jmpr  cc_UC, NMI_trap                      ; Traps.c:24 ; [12] -r-x section size 8 named PR_TRAPS_FCODE
 / STKOF_trap();
 \   ||`@=-> 0x00c00076      jmpr  cc_UC, STKOF_trap                    ; Traps.c:33
 / STKUF_trap();
@@ -1071,7 +1097,7 @@ EXPECT=<<EOF
        ||   ;-- section.C_STARTUP_CODE_ICODE:
        ||   ;-- a166_FAR.?C_STARTUP:
 / ?C_RESET();
-|      |`-> 0x00c00084      diswdt                                     ; START_V2.A66:1453 ; [15] -r-x section size 350 named C_STARTUP_CODE_ICODE
+|      |`-> 0x00c00084      diswdt                                     ; START_V2.A66:1453 ; [13] -r-x section size 350 named C_STARTUP_CODE_ICODE
 EOF
 RUN
 
@@ -1104,7 +1130,7 @@ EXPECT=<<EOF
      ||||   0x00c00024      bclr  S0RIC.7
      ||||   0x00c00026      rets
     ,=====< 0x00c00028      jmps  0xc0007a
-    |||||   0x00c0002c      bfldh P0L, #0x00, #0x04
+    |||||   0x00c0002c      bfldh P0L, #0x00, #0x04                    ; 0xff00
     |||||   0x00c00030      cmp   r12, r2
     |||||   0x00c00032      bset  T2CON.0
     |||||   0x00c00034      add   DPP3:0x025c, DPP0
