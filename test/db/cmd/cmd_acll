@@ -499,7 +499,7 @@ BROKEN=1
 CMDS=<<EOF
 aaa
 acll
-acg main_Dog
+acg
 EOF
 EXPECT=<<EOF
 [Swift_Array]
@@ -596,5 +596,229 @@ nth        addr  vt_offset type    name
 -----------------------------------------
   1 0x100003e48 ---------- DEFAULT speak
 
+EOF
+RUN
+
+NAME=Filter class inheritance graph with acg
+FILE=malloc://0x10
+CMDS=<<EOF
+acg Missing
+ac A
+ac B
+ac C
+ac D
+ac E
+ac X
+acb B A
+acb C A
+acb D B
+acb E D
+acg
+echo "---"
+acg B
+echo "---"
+acg E
+echo "---"
+acg X
+acg nonexistent
+echo "--- multi-inherit + co-base exclusion ---"
+ac Mammal
+ac Cat
+ac Dog
+ac Shepherd
+ac Mixin
+ac Hybrid
+acb Cat Mammal
+acb Dog Mammal
+acb Shepherd Dog
+acb Hybrid Dog
+acb Hybrid Mixin
+acg Dog
+echo "--- sanitized + reverse-alpha ---"
+ac ns.Base
+ac ns.Child
+ac ns.Other
+acb ns.Child ns.Base
+acg ns.Child
+echo "---"
+ac AChild
+ac BChild
+ac ZBase
+acb AChild ZBase
+acb BChild ZBase
+acg AChild
+echo "--- self-loop + 3-node cycle ---"
+ac Self
+ac OtherSelf
+acb Self Self
+acb OtherSelf OtherSelf
+acg Self
+echo "---"
+ac Pre
+ac C1
+ac C2
+ac C3
+ac Post
+acb C1 Pre
+acb C2 C1
+acb C3 C2
+acb C1 C3
+acb Post C3
+acg C2
+EOF
+EXPECT=<<EOF
+        .-----------.   .----------.
+        |  A        |   |  X       |
+        `-----------'   `----------'
+              t f
+              | |
+    .---------' |
+    |           '---.
+    |               |
+.----------.    .----------.
+|  B       |    |  C       |
+`----------'    `----------'
+    v
+    |
+    |
+.----------.
+|  D       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  E       |
+`----------'
+---
+.----------.
+|  A       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  B       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  D       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  E       |
+`----------'
+---
+.----------.
+|  A       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  B       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  D       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  E       |
+`----------'
+---
+.----------.
+|  X       |
+`----------'
+--- multi-inherit + co-base exclusion ---
+        .----------.
+        |  Mammal  |
+        `----------'
+            v
+            |
+            |
+        .-----------.
+        |  Dog      |
+        `-----------'
+              t f
+              | |
+    .---------' |
+    |           '---.
+    |               |
+.----------.    .------------.
+|  Hybrid  |    |  Shepherd  |
+`----------'    `------------'
+--- sanitized + reverse-alpha ---
+ .-----------.
+ |  ns_Base  |
+ `-----------'
+     v
+     |
+    .'
+    |
+.------------.
+|  ns_Child  |
+`------------'
+---
+.----------.
+|  ZBase   |
+`----------'
+    v
+    |
+    |
+.----------.
+|  AChild  |
+`----------'
+--- self-loop + 3-node cycle ---
+.----.
+|    |
+|.----------.
+||  Self    |
+|`----------'
+|    v
+|    |
+`----'
+---
+ .----------.
+ |  Pre     |
+ `----------'
+     v
+     |
+     '-. .-----.
+       | |     |
+ .-----------. |
+ |  C1       | |
+ `-----------' |
+     v         |
+     |         |
+     |         |
+ .----------.  |
+ |  C2      |  |
+ `----------'  |
+     v         |
+     |         |
+     |         |
+ .-----------. |
+ |  C3       | |
+ `-----------' |
+         f t   |
+         | |   |
+         | `---'
+     .---'
+ .----------.
+ |  Post    |
+ `----------'
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Class does not exist.
+ERROR: Class does not exist.
 EOF
 RUN
