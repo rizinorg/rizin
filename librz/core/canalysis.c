@@ -12,6 +12,7 @@
 #include <rz_util/rz_graph_drawable.h>
 #include <rz_util/rz_path.h>
 
+#include "analysis_private.h"
 #include "core_private.h"
 #include "rz_util/rz_iterator.h"
 
@@ -1774,6 +1775,7 @@ static int core_analysis_followptr(RzCore *core, int type, ut64 at, ut64 ptr, ut
 
 static bool opiscall(RzCore *core, RzAnalysisOp *aop, ut64 addr, const ut8 *buf, int len, int arch) {
 	if (rz_analysis_op(core->analysis, aop, addr, buf, len, RZ_ANALYSIS_OP_MASK_BASIC) > 0) {
+		analysis_resolve_hppa_pc_link(core->analysis, aop);
 		switch (aop->type & RZ_ANALYSIS_OP_TYPE_MASK) {
 		case RZ_ANALYSIS_OP_TYPE_CALL:
 		case RZ_ANALYSIS_OP_TYPE_CCALL:
@@ -2165,6 +2167,7 @@ RZ_API int rz_core_analysis_search_xrefs(RZ_NONNULL RzCore *core, ut64 from, ut6
 				}
 			}
 
+			analysis_resolve_hppa_pc_link(core->analysis, &op);
 			switch (op.type) {
 			case RZ_ANALYSIS_OP_TYPE_JMP:
 				if (is_valid_xref(core, op.jump, RZ_ANALYSIS_XREF_TYPE_CODE, cfg_debug)) {
@@ -6186,6 +6189,7 @@ static void _analysis_calls(RzCore *core, ut64 addr, ut64 addr_end, bool imports
 			if (op.size < 1) {
 				op.size = minop;
 			}
+			analysis_resolve_hppa_pc_link(core->analysis, &op);
 			if (op.type == RZ_ANALYSIS_OP_TYPE_CALL) {
 				bool isValidCall = true;
 				if (imports_only) {

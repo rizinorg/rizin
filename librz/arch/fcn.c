@@ -882,6 +882,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 		is_hexagon = !strncmp(analysis->cur->arch, "hexagon", 7);
 	}
 	is_amd64 = is_x86 ? fcn->cc && !strcmp(fcn->cc, "amd64") : false;
+	bool is_hppa = analysis->cur->arch && !strcmp(analysis->cur->arch, "hppa");
 	bool can_jmpmid = analysis->opt.jmpmid && (is_dalvik || is_x86);
 
 	RzRegItem *variadic_reg = NULL;
@@ -1208,6 +1209,15 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 		if (op_is_known_reg_jump(&op, last_is_reg_mov_lea, last_reg_mov_lea_name)) {
 			op.type = RZ_ANALYSIS_OP_TYPE_JMP;
 			op.jump = last_reg_mov_lea_val;
+		}
+
+		analysis_resolve_hppa_pc_link(analysis, &op);
+		if (is_hppa && op.type == RZ_ANALYSIS_OP_TYPE_RJMP && analysis->bits == 32 &&
+			analysis->opt.jmptbl && op.size == sizeof(ut32)) {
+			op.switch_op = rz_analysis_hppa_switch(analysis, op.addr, rz_read_ble32(buf, analysis->big_endian));
+			if (op.switch_op) {
+				op.type = RZ_ANALYSIS_OP_TYPE_SWITCH;
+			}
 		}
 
 		switch (op.type & RZ_ANALYSIS_OP_TYPE_MASK) {
