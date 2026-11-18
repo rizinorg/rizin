@@ -488,6 +488,7 @@ arch_common_sources = [
   'hint.c',
   'il_trace.c',
   'jmptbl.c',
+  'isa/hppa/hppa_registers.c',
   'isa/hppa/hppa_switch.c',
   'labels.c',
   'meta.c',
