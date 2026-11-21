@@ -4568,9 +4568,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 			rz_core_analysis_resolve_golang_strings(core);
 		}
 		rz_core_task_yield(&core->tasks);
-		if (rz_interrupt_is_breaked(core->intr)) {
-			return false;
-		}
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (is_apple) {
@@ -4579,9 +4577,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_objc_stubs(core); // "aalos"
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
-		if (rz_interrupt_is_breaked(core->intr)) {
-			return false;
-		}
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	rz_core_task_yield(&core->tasks);
@@ -4595,9 +4591,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	rz_config_set_i(core->config, "analysis.calls", 1);
 	ut64 t = rz_num_math(core->num, "$S");
 	rz_core_seek(core, t, true);
-	if (rz_interrupt_is_breaked(core->intr)) {
-		return false;
-	}
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	notify = "Analyze function calls";
 	rz_core_notify_begin(core, "%s", notify);
@@ -4607,9 +4601,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	rz_core_seek(core, curseek, true);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
-	if (rz_interrupt_is_breaked(core->intr)) {
-		return false;
-	}
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	if (!rz_str_startswith(rz_config_get(core->config, "asm.arch"), "x86")) {
 		notify = "find and analyze function preludes";
@@ -4620,9 +4612,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		didAap = true;
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
-		if (rz_interrupt_is_breaked(core->intr)) {
-			return false;
-		}
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Analyze len bytes of instructions for references";
@@ -4632,9 +4622,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	code_ranges_end(core, "analysis.in", old_in);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
-	if (rz_interrupt_is_breaked(core->intr)) {
-		return false;
-	}
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	if (is_apple) {
 		notify = "Check for objc references";
@@ -4646,14 +4634,13 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 
 	rz_config_set_i(core->config, "analysis.calls", c);
 	rz_core_task_yield(&core->tasks);
-	if (rz_interrupt_is_breaked(core->intr)) {
-		return false;
-	}
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	if (!rz_asm_is_arch(core->rasm, "x86") &&
 		!rz_asm_is_arch(core->rasm, "hexagon")) {
 		rz_core_analysis_value_pointers(core, RZ_OUTPUT_MODE_STANDARD);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 		bool pcache = rz_config_get_b(core->config, "io.pcache");
 		rz_config_set_b(core->config, "io.pcache", false);
 		notify = "Emulate functions to find computed references";
@@ -4664,9 +4651,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
 		rz_config_set_b(core->config, "io.pcache", pcache);
-		if (rz_interrupt_is_breaked(core->intr)) {
-			return false;
-		}
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (rz_config_get_i(core->config, "analysis.autoname")) {
@@ -4676,6 +4661,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_autoname_all_fcns(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (aopts->vars) {
@@ -4684,6 +4670,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		core_analysis_analyze_local_var_and_arg(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (plugin_supports_esil) {
@@ -4692,6 +4679,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_types_propagation(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (rz_config_get_b(core->config, "analysis.apply.signature")) {
@@ -4700,6 +4688,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_sigdb_apply(core, &n_applied, NULL);
 		rz_core_notify_done(core, "Applied %d FLIRT signatures via sigdb", n_applied);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Propagate noreturn information";
@@ -4707,6 +4696,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	rz_core_analysis_propagate_noreturn(core, UT64_MAX);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	if (didAap) {
 		// functions which ran past noreturn calls before covered these
@@ -4717,6 +4707,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		code_ranges_end(core, "search.in", old_search_in);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Check for classes";
@@ -4724,6 +4715,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	rz_analysis_class_recover_all(core->analysis);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	// Apply DWARF function information
 	if (rz_analysis_get_debug_info(core->analysis)) {
@@ -4731,6 +4723,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_notify_begin(core, "%s", notify);
 		rz_analysis_dwarf_integrate_functions(core->analysis, core->flags);
 		rz_core_notify_done(core, "%s", notify);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Recover global variables from symbols";
@@ -4738,9 +4731,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	analysis_global_vars_from_symbols(core);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
-	if (rz_interrupt_is_breaked(core->intr)) {
-		return false;
-	}
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	if (rz_config_get_b(core->config, "analysis.resolve.pointers")) {
 		notify = "Resolve pointers to data sections";
@@ -4748,6 +4739,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_resolve_pointers_to_data(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Mark data-referenced bytes outside functions";
@@ -4755,9 +4747,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	analysis_mark_xrefs_as_data(core);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
-	if (rz_interrupt_is_breaked(core->intr)) {
-		return false;
-	}
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	if (experimental) {
 		if (!didAap) {
@@ -4766,6 +4756,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 			(void)rz_core_search_preludes(core, false); // "aap"
 			rz_core_notify_done(core, "%s", notify);
 			rz_core_task_yield(&core->tasks);
+			RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 		}
 		notify = "Enable constraint types analysis for variables";
 		rz_core_notify_begin(core, "%s", notify);
@@ -6703,7 +6694,12 @@ RZ_API void rz_core_perform_auto_analysis(RZ_NONNULL RzCore *core, RzCoreAnalysi
 	rz_core_notify_begin(core, "%s", notify);
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	ut64 timeout = rz_config_get_i(core->config, "analysis.timeout");
-	rz_interrupt_break_timeout(core->intr, timeout);
+	bool timeout_set = false;
+	if (timeout > 0 && core->intr && !core->intr->timeout) {
+		ut64 timeout_ms = rz_time_sec_to_msec(timeout);
+		rz_interrupt_break_timeout(core->intr, (int)RZ_MIN(timeout_ms, (ut64)ST32_MAX));
+		timeout_set = true;
+	}
 	rz_core_analysis_all(core);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
@@ -6726,6 +6722,9 @@ RZ_API void rz_core_perform_auto_analysis(RZ_NONNULL RzCore *core, RzCoreAnalysi
 	// Usefull when running commands with ";" or via rizin -c,-i
 	rz_core_analysis_everything(core, type == RZ_CORE_ANALYSIS_EXPERIMENTAL, debugger);
 finish:
+	if (timeout_set) {
+		rz_interrupt_break_timeout(core->intr, 0);
+	}
 	rz_core_seek(core, old_offset, true);
 	// XXX this shouldnt be called. flags muts be created wheen the function is registered
 	rz_core_analysis_flag_every_function(core);
