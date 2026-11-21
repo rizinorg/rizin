@@ -105,8 +105,37 @@ bool test_inherit_graph_creation() {
 	mu_end;
 }
 
+static bool test_analysis_class_rename_with_attrs(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "rz_analysis_new");
+	mu_assert_eq(rz_analysis_class_create(analysis, "Base"), RZ_ANALYSIS_CLASS_ERR_SUCCESS, "create Base");
+	mu_assert_eq(rz_analysis_class_create(analysis, "OldClass"), RZ_ANALYSIS_CLASS_ERR_SUCCESS, "create OldClass");
+	RzAnalysisBaseClass base_in = {
+		.id = "base0",
+		.offset = 0,
+		.class_name = "Base",
+	};
+	mu_assert_eq(rz_analysis_class_base_set(analysis, "OldClass", &base_in), RZ_ANALYSIS_CLASS_ERR_SUCCESS, "set base");
+
+	RzAnalysisClassErr err = rz_analysis_class_rename(analysis, "OldClass", "NewClass");
+	mu_assert_eq(err, RZ_ANALYSIS_CLASS_ERR_SUCCESS, "rename class with attrs");
+	mu_assert_false(rz_analysis_class_exists(analysis, "OldClass"), "old class removed");
+	mu_assert_true(rz_analysis_class_exists(analysis, "NewClass"), "new class exists");
+
+	RzVector *bases = rz_analysis_class_base_get_all(analysis, "NewClass");
+	mu_assert_notnull(bases, "bases vector");
+	mu_assert_eq(rz_vector_len(bases), 1, "one base preserved after rename");
+	RzAnalysisBaseClass *base = rz_vector_index_ptr(bases, 0);
+	mu_assert_streq(base->class_name, "Base", "base class name preserved");
+	rz_vector_free(bases);
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_inherit_graph_creation);
+	mu_run_test(test_analysis_class_rename_with_attrs);
 	return tests_passed != tests_run;
 }
 
