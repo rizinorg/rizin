@@ -565,22 +565,28 @@ RZ_API ut8 *rz_file_gzslurp(const char *str, int *outlen, int origonfail) {
 	return out;
 }
 
+#define HEXPAIRS_DEFAULT_CAP   16
+#define HEXPAIRS_GROWTH_FACTOR 2
+
 RZ_API ut8 *rz_file_slurp_hexpairs(const char *str, int *usz) {
 	rz_return_val_if_fail(str, NULL);
 	if (usz) {
 		*usz = 0;
 	}
 	ut8 *ret;
-	long sz;
-	int c, bytes = 0;
+	long sz = -1;
+	unsigned int c;
+	size_t bytes = 0;
 	FILE *fd = rz_sys_fopen(str, "rb");
 	if (!fd) {
 		return NULL;
 	}
-	(void)fseek(fd, 0, SEEK_END);
-	sz = ftell(fd);
-	(void)fseek(fd, 0, SEEK_SET);
-	ret = (ut8 *)malloc((sz >> 1) + 1);
+	if (fseek(fd, 0, SEEK_END) == 0) {
+		sz = ftell(fd);
+		(void)fseek(fd, 0, SEEK_SET);
+	}
+	size_t cap = sz > 0 ? ((size_t)sz >> 1) + 1 : HEXPAIRS_DEFAULT_CAP;
+	ret = (ut8 *)malloc(cap);
 	if (!ret) {
 		fclose(fd);
 		return NULL;
@@ -590,23 +596,43 @@ RZ_API ut8 *rz_file_slurp_hexpairs(const char *str, int *usz) {
 			continue;
 		}
 		if (fscanf(fd, "%02x", &c) == 1) {
-			ret[bytes++] = c;
+			if (bytes >= (size_t)INT_MAX) {
+				goto err;
+			}
+			if (bytes + 1 >= cap) {
+				if (cap > SIZE_MAX / HEXPAIRS_GROWTH_FACTOR) {
+					goto err;
+				}
+				size_t new_cap = cap * HEXPAIRS_GROWTH_FACTOR;
+				ut8 *tmp = realloc(ret, new_cap);
+				if (!tmp) {
+					goto err;
+				}
+				ret = tmp;
+				cap = new_cap;
+			}
+			ret[bytes++] = (ut8)c;
 			continue;
 		}
 		if (feof(fd)) {
 			break;
 		}
-		free(ret);
-		fclose(fd);
-		return NULL;
+		goto err;
 	}
 	ret[bytes] = '\0';
 	fclose(fd);
 	if (usz) {
-		*usz = bytes;
+		*usz = (int)bytes;
 	}
 	return ret;
+err:
+	free(ret);
+	fclose(fd);
+	return NULL;
 }
+
+#undef HEXPAIRS_DEFAULT_CAP
+#undef HEXPAIRS_GROWTH_FACTOR
 
 /**
  * \brief Reads \p sz bytes from the file \p str at \p off. Note, this function
@@ -735,29 +761,36 @@ RZ_API char *rz_file_slurp_line(const char *file, int line, int context) {
 
 RZ_API RZ_OWN char *rz_file_slurp_lines_from_bottom(const char *file, int line) {
 	rz_return_val_if_fail(file, NULL);
-	int i, lines = 0;
-	size_t sz;
-	char *ptr = NULL, *str = rz_file_slurp(file, &sz);
+	char *str = rz_file_slurp(file, NULL);
+	if (!str) {
+		return NULL;
+	}
 	// TODO: Implement context
-	if (str) {
-		for (i = 0; str[i]; i++) {
-			if (str[i] == '\n') {
-				lines++;
+	if (line <= 0) {
+		free(str);
+		return rz_str_dup("");
+	}
+	size_t i = strlen(str);
+	if (i == 0) {
+		return str;
+	}
+	if (str[i - 1] == '\n') {
+		i--;
+	}
+	while (i > 0) {
+		if (str[i - 1] == '\n') {
+			line--;
+			if (line == 0) {
+				break;
 			}
-		}
-		if (line > lines) {
-			return str; // number of lines requested in more than present, return all
 		}
 		i--;
-		for (; str[i] && line; i--) {
-			if (str[i] == '\n') {
-				line--;
-			}
-		}
-		ptr = str + i;
-		ptr = rz_str_dup(ptr);
-		free(str);
 	}
+	if (i == 0) {
+		return str;
+	}
+	char *ptr = rz_str_dup(str + i);
+	free(str);
 	return ptr;
 }
 
@@ -936,45 +969,59 @@ repeat:
 }
 
 /**
- * \brief Releases the mapping and the file descriptor held by \p m, but not \p m itself.
+ * \brief Unmap the memory region and close the backing file descriptor of \p m without freeing \p m itself.
  *
- * After this call \p m is a valid but empty mapping (no buffer, no length, no descriptor)
- * which can be either freed with rz_file_mmap_free() or mapped again.
+ * Note that \c m->filename is preserved (e.g. for rz_file_mmap_resize()) and must
+ * still be released with rz_file_mmap_free().
+ *
+ * \param m The mmap handle to finalize.
+ * \return \c true on success, \c false if unmapping fails.
  */
-static void file_munmap(RZ_NONNULL RZ_BORROW RzMmap *m) {
+RZ_API bool rz_file_mmap_fini(RZ_BORROW RZ_NONNULL RzMmap *m) {
+	rz_return_val_if_fail(m, false);
+	bool res = true;
 #if __WINDOWS__
 	if (m->buf) {
-		UnmapViewOfFile(m->buf);
+		if (!UnmapViewOfFile(m->buf)) {
+			res = false;
+		}
+		m->buf = NULL;
 	}
 	if (m->fm) {
 		CloseHandle(m->fm);
+		m->fm = NULL;
 	}
 	if (m->fd != -1) {
 		_close(m->fd);
+		m->fd = -1;
 	}
-	m->fm = NULL;
 #elif __UNIX__
 	if (m->buf && m->len != 0) {
-		munmap(m->buf, m->len);
+		if (munmap(m->buf, m->len) != 0) {
+			res = false;
+		}
+		m->buf = NULL;
 	}
 	if (m->fd != -1) {
 		close(m->fd);
+		m->fd = -1;
 	}
 #else
-	free(m->buf);
+	RZ_FREE(m->buf);
 	if (m->fd != -1) {
 		close(m->fd);
+		m->fd = -1;
 	}
 #endif
-	m->buf = NULL;
 	m->len = 0;
-	m->fd = -1;
+	return res;
 }
-
 #if __WINDOWS__
 static RzMmap *file_mmap(RzMmap *m) {
 	bool is_write = (m->perm & O_WRONLY) || (m->perm & O_RDWR);
 	HANDLE fh = (HANDLE)_get_osfhandle(m->fd);
+	m->buf = NULL;
+	m->fm = NULL;
 	m->len = (DWORD)GetFileSize(fh, (LPDWORD)((char *)&m->len + sizeof(DWORD)));
 	if (m->len == INVALID_FILE_SIZE) {
 		rz_sys_perror("GetFileSize");
@@ -999,36 +1046,51 @@ static RzMmap *file_mmap(RzMmap *m) {
 	}
 	return m;
 err:
-	file_munmap(m);
+	rz_file_mmap_fini(m);
 	return NULL;
 }
 #elif __UNIX__
 static RzMmap *file_mmap(RzMmap *m) {
-	m->len = lseek(m->fd, (off_t)0, SEEK_END);
+	off_t len = lseek(m->fd, (off_t)0, SEEK_END);
+	if (len < 0) {
+		rz_file_mmap_fini(m);
+		return NULL;
+	}
+	m->len = (ut64)len;
+	m->buf = NULL;
 	if (m->len > 0) {
 		bool is_write = (m->perm & O_WRONLY) || (m->perm & O_RDWR);
-		m->buf = mmap((void *)(size_t)m->base,
+		void *buf = mmap((void *)(size_t)m->base,
 			m->len,
 			is_write ? PROT_READ | PROT_WRITE : PROT_READ,
 			MAP_SHARED, m->fd, 0);
-		if (m->buf == MAP_FAILED) {
+		if (buf == MAP_FAILED) {
 			rz_sys_perror("mmap");
-			m->buf = NULL;
-			m->len = 0;
+			rz_file_mmap_fini(m);
 			return NULL;
 		}
+		m->buf = buf;
 	}
 	return m;
 }
 #else
 static RzMmap *file_mmap(RzMmap *m) {
-	m->len = lseek(m->fd, (off_t)0, SEEK_END);
-	m->buf = malloc(m->len);
-	if (!m->buf) {
+	off_t len = lseek(m->fd, (off_t)0, SEEK_END);
+	if (len < 0) {
+		rz_file_mmap_fini(m);
 		return NULL;
 	}
-	lseek(m->fd, (off_t)0, SEEK_SET);
-	rz_xread(m->fd, m->buf, m->len);
+	m->len = (ut64)len;
+	m->buf = NULL;
+	if (m->len > 0) {
+		m->buf = malloc(m->len);
+		if (!m->buf) {
+			rz_file_mmap_fini(m);
+			return NULL;
+		}
+		lseek(m->fd, (off_t)0, SEEK_SET);
+		rz_xread(m->fd, m->buf, m->len);
+	}
 	return m;
 }
 #endif
@@ -1061,11 +1123,11 @@ RZ_API RzMmap *rz_file_mmap(const char *file, int perm, int mode, ut64 base) {
 	return m;
 }
 
-RZ_API void rz_file_mmap_free(RzMmap *m) {
+RZ_API void rz_file_mmap_free(RZ_NULLABLE RzMmap *m) {
 	if (!m) {
 		return;
 	}
-	file_munmap(m);
+	rz_file_mmap_fini(m);
 	free(m->filename);
 	free(m);
 }
@@ -1089,14 +1151,14 @@ RZ_API bool rz_file_mmap_resize(RZ_NONNULL RzMmap *m, ut64 newsize) {
 	if (!rz_sys_truncate(m->filename, newsize)) {
 		return false;
 	}
-	file_munmap(m);
+	rz_file_mmap_fini(m);
 #else
 	if (newsize > (ut64)INT64_MAX) {
 		// the size does not fit in a file offset, keep the current mapping.
 		return false;
 	}
 	// a mapped file cannot be resized, so the mapping is released first.
-	file_munmap(m);
+	rz_file_mmap_fini(m);
 	if (!rz_sys_truncate(m->filename, newsize)) {
 		// map the file again with its old size, so the buffers stay valid.
 		m->fd = rz_sys_open(m->filename, m->perm, m->mode);
