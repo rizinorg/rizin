@@ -67,6 +67,22 @@ static inline void rz_interrupt_set_hook_signals(RZ_NULLABLE RzInterrupt *intr, 
 	}
 }
 
+/**
+ * \brief Check if \p inter was interrupted; if so, run \p fini_code and execute \p exit.
+ *
+ * Note: \p exit must be a `return` or `goto` statement (not `break`/`continue`),
+ * because the macro expands inside a `do { ... } while (0)` block.
+ */
+#define RZ_CHECK_INTERRUPT(inter, fini_code, exit) \
+	do { \
+		if (rz_interrupt_is_breaked(inter)) { \
+			{ \
+				fini_code; \
+			} \
+			exit; \
+		} \
+	} while (0)
+
 #ifdef __cplusplus
 }
 #endif
