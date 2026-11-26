@@ -1,0 +1,9 @@
+NAME=rz-gg compile and execute bins/other/rz-gg/hi.c (linux-x64)
+FILE==
+CMDS=<<EOF
+!sh -c 't=$(mktemp); rz-gg -k linux -a x86 -b 64 -F -o "$t" bins/other/rz-gg/hi.c 2>/dev/null && "$t"; rc=$?; rm -f "$t"; exit $rc'
+EOF
+EXPECT=<<EOF
+Hello!
+EOF
+RUN
