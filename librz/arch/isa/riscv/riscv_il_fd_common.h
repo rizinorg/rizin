@@ -17,14 +17,14 @@
 #define DECODE_FD_FD_MEM(analysis, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_MEM); \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
-	RzILOpBitVector *base = riscv_il_get_reg((analysis)->bits, (insn)->detail->riscv.operands[1].mem.base); \
-	RzILOpBitVector *offset = SN((analysis)->bits, (insn)->detail->riscv.operands[1].mem.disp)
+	RzILOpBitVector *base = riscv_il_get_reg(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.base); \
+	RzILOpBitVector *offset = SN(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.disp)
 
 #define DECODE_FD_FS_MEM(format, analysis, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_MEM); \
 	RzILOpBitVector *value = fd_get_reg_bv_transfer((format), (insn)->detail->riscv.operands[0].reg); \
-	RzILOpBitVector *base = riscv_il_get_reg((analysis)->bits, (insn)->detail->riscv.operands[1].mem.base); \
-	RzILOpBitVector *offset = SN((analysis)->bits, (insn)->detail->riscv.operands[1].mem.disp)
+	RzILOpBitVector *base = riscv_il_get_reg(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.base); \
+	RzILOpBitVector *offset = SN(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.disp)
 
 #define DECODE_FD_FD_FS_FS(format, insn) \
 	REQUIRE_3OPS(RISCV_OP_REG, RISCV_OP_REG, RISCV_OP_REG); \
@@ -78,7 +78,7 @@
 #define DECODE_FD_FD_RS(analysis, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_REG); \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
-	RzILOpBitVector *source = riscv_il_get_reg((analysis)->bits, (insn)->detail->riscv.operands[1].reg)
+	RzILOpBitVector *source = riscv_il_get_reg(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].reg)
 
 #define DECODE_FD_FD_FS_FORMAT(source_format, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_REG); \
