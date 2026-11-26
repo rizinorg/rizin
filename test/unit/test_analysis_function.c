@@ -1569,7 +1569,7 @@ bool test_indirect_reg_branch_resolution(void) {
 
 			// Standard switch jump table sets bb->switch_op != NULL, skipping intra-BB resolver
 			const ut8 jmptbl_code[] = {
-				0x83, 0xff, 0x01, // 0x1050: cmp edi, 1
+				0x83, 0xff, 0x02, // 0x1050: cmp edi, 2
 				0x77, 0x15, // 0x1053: ja 0x106a
 				0x48, 0x8d, 0x05, 0x14, 0x00, 0x00, 0x00, // 0x1055: lea rax, [rip + 0x14] -> 0x1070
 				0x48, 0x63, 0x14, 0xb8, // 0x105c: movsxd rdx, dword [rax + rdi*4]
@@ -1582,8 +1582,10 @@ bool test_indirect_reg_branch_resolution(void) {
 			memset(jt_img, 0x90, sizeof(jt_img));
 			memcpy(jt_img, jmptbl_code, sizeof(jmptbl_code));
 			rz_write_at_le32(jt_img, 0x10, 0x20); // 0x1070 + 0x10 = 0x1080
-			rz_write_at_le32(jt_img, 0x18, 0x24); // 0x1070 + 0x18 = 0x1088
+			rz_write_at_le32(jt_img, 0x14, 0x24); // 0x1070 + 0x14 = 0x1084
+			rz_write_at_le32(jt_img, 0x18, 0x28); // 0x1070 + 0x18 = 0x1088
 			jt_img[0x30] = 0xc3; // 0x1080
+			jt_img[0x34] = 0xc3; // 0x1084
 			jt_img[0x38] = 0xc3; // 0x1088
 			mu_assert_true(rz_io_write_at(core->io, 0x1050, jt_img, sizeof(jt_img)), "write jmptbl");
 			RzAnalysisFunction *fcn_jt = rz_analysis_create_function(

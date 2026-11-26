@@ -834,7 +834,7 @@ static bool intra_bb_valid_target(RzAnalysis *analysis, RzAnalysisFunction *fcn,
 		return false;
 	}
 	if (analysis->opt.jmpabove) {
-		if (!UT64_SUB_OVFCHK(jmp_addr, maxoff) && target < jmp_addr - maxoff) {
+		if (jmp_addr >= maxoff && target < jmp_addr - maxoff) {
 			return false;
 		}
 	} else if (target < fcn->addr) {
@@ -889,6 +889,7 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 
 	const char *sp_name = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
 	const char *bp_name = rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP);
+	const RzRegItem *sp_reg = sp_name ? rz_reg_get(analysis->reg, sp_name, RZ_REG_TYPE_GPR) : NULL;
 	IntraBbRegVal regs[INTRA_BB_MAX_REGS];
 	size_t nregs = 0;
 	ut8 ibuf[32];
@@ -954,7 +955,10 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 		bool ok = false;
 		bool handled = true;
 
-		if (sp_name && dreg->name && !strcmp(dreg->name, sp_name)) {
+		bool writes_sp = sp_reg && dreg->type == RZ_REG_TYPE_GPR &&
+			dreg->offset < sp_reg->offset + sp_reg->size &&
+			sp_reg->offset < dreg->offset + dreg->size;
+		if (writes_sp) {
 			handled = false;
 		} else if (!strcmp(mnem, "lea") && !has_s1) {
 			if (iop.ptr && iop.ptr != UT64_MAX) {
