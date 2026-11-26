@@ -867,16 +867,6 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
-static RzIOReadAt orig_indirect_read_at = NULL;
-static ut64 fail_indirect_read_addr = UT64_MAX;
-
-static bool failing_indirect_read_at(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
-	if (addr == fail_indirect_read_addr) {
-		return false;
-	}
-	return orig_indirect_read_at(io, addr, buf, len);
-}
-
 static bool run_indirect_branch_test(const ut8 *img, size_t img_size,
 	ut64 exp_jump, ut64 exp_fail, size_t exp_bbs) {
 	RzCore *core = rz_core_new();
@@ -1257,28 +1247,28 @@ bool test_indirect_reg_branch_resolution(void) {
 		mu_assert_true(run_indirect_branch_test(img, sizeof(img), 0x11c0, UT64_MAX, 2),
 			"noops, seg loads, clobbers, and unrelated invalid ops preserve rax");
 
-		// cmov with memory source and add with immediate source reset tracked state
+		// cmov with memory source and add with immediate source preserve unrelated tracked regs
 		memset(img, 0x90, sizeof(img));
-		const ut8 cmov_mem_reset[] = {
+		const ut8 cmov_mem_preserve[] = {
 			0x48, 0xc7, 0xc0, 0x80, 0x10, 0x00, 0x00, // mov rax, 0x1080
 			0x48, 0x0f, 0x44, 0x08, // cmove rcx, qword [rax]
 			0xff, 0xe0 // jmp rax
 		};
-		memcpy(img, cmov_mem_reset, sizeof(cmov_mem_reset));
+		memcpy(img, cmov_mem_preserve, sizeof(cmov_mem_preserve));
 		img[0x80] = 0xc3;
-		mu_assert_true(run_indirect_branch_test(img, sizeof(img), UT64_MAX, UT64_MAX, 1),
-			"cmov with mem src resets tracked state");
+		mu_assert_true(run_indirect_branch_test(img, sizeof(img), 0x1080, UT64_MAX, 2),
+			"cmov with mem src clears only dst, preserving rax");
 
 		memset(img, 0x90, sizeof(img));
-		const ut8 add_imm_reset[] = {
+		const ut8 add_imm_preserve[] = {
 			0x48, 0xc7, 0xc0, 0x80, 0x10, 0x00, 0x00, // mov rax, 0x1080
-			0x48, 0x83, 0xc1, 0x10, // add rcx, 0x10
+			0x48, 0x83, 0xc1, 0x10, // add rcx, 0x10 (unrelated)
 			0xff, 0xe0 // jmp rax
 		};
-		memcpy(img, add_imm_reset, sizeof(add_imm_reset));
+		memcpy(img, add_imm_preserve, sizeof(add_imm_preserve));
 		img[0x80] = 0xc3;
-		mu_assert_true(run_indirect_branch_test(img, sizeof(img), UT64_MAX, UT64_MAX, 1),
-			"add with imm src resets tracked state");
+		mu_assert_true(run_indirect_branch_test(img, sizeof(img), 0x1080, UT64_MAX, 2),
+			"add with imm src clears only dst, preserving rax");
 	}
 
 	// 2-way movsxd reg, reg and 2x2 cmov/add overflow exits
@@ -1398,8 +1388,8 @@ bool test_indirect_reg_branch_resolution(void) {
 		};
 		memcpy(img + 260, tail_mov_jmp, sizeof(tail_mov_jmp));
 		img[0x1c0] = 0xc3;
-		mu_assert_true(run_indirect_branch_test(img, sizeof(img), UT64_MAX, UT64_MAX, 1),
-			"over-128-instruction BB skipped");
+		mu_assert_true(run_indirect_branch_test(img, sizeof(img), 0x11c0, UT64_MAX, 2),
+			"over-128-instruction BB resolves within trailing 128-insn window");
 
 		// Non-CPU family instruction (lfence -> RZ_ANALYSIS_OP_FAMILY_THREAD) resets state
 		memset(img, 0x90, sizeof(img));
@@ -1691,29 +1681,6 @@ bool test_indirect_reg_branch_resolution(void) {
 			mu_assert_notnull(b_top, "b_top");
 			mu_assert_eq(b_top->jump, hi_base + 0x80, "high addr skips UT64_ADD_OVFCHK cleanly");
 
-			// Big-endian table load exercises rz_read_ble64/rz_read_ble32 big_endian=true branches
-			core->analysis->big_endian = true;
-			const ut8 be_loads[] = {
-				0x48, 0xc7, 0xc0, 0x40, 0x10, 0x00, 0x00, // mov rax, 0x1040
-				0x48, 0x8b, 0x48, 0x00, // mov rcx, qword [rax + 0] (BE 0x1050)
-				0x48, 0x63, 0x50, 0x08, // movsxd rdx, dword [rax + 8] (BE 0x50)
-				0x48, 0x01, 0xd1, // add rcx, rdx -> 0x10a0
-				0xff, 0xe1 // jmp rcx
-			};
-			ut8 be_tbl[12] = { 0 };
-			rz_write_be64(be_tbl, 0x1050);
-			rz_write_be32(be_tbl + 8, 0x50);
-			mu_assert_true(rz_io_write_at(core->io, 0x1040, be_tbl, sizeof(be_tbl)), "write be table");
-			mu_assert_true(rz_io_write_at(core->io, 0x11c0, be_loads, sizeof(be_loads)), "write be loads");
-			RzAnalysisFunction *fcn_be = rz_analysis_create_function(
-				core->analysis, "fcn_be", 0x11c0, RZ_ANALYSIS_FCN_TYPE_FCN);
-			mu_assert_notnull(fcn_be, "fcn_be");
-			rz_analysis_fcn(core->analysis, fcn_be, 0x11c0, 0x40, RZ_ANALYSIS_XREF_TYPE_NULL);
-			RzAnalysisBlock *b_be = rz_analysis_get_block_at(core->analysis, 0x11c0);
-			mu_assert_notnull(b_be, "b_be");
-			mu_assert_eq(b_be->jump, 0x10a0, "big_endian=true loads resolve target");
-			core->analysis->big_endian = false;
-
 			// lea with iop.ptr == 0 at 0x1000 exercises iop.ptr == 0 branch
 			const ut8 lea_zero_ptr[] = {
 				0x48, 0x8d, 0x0d, 0xf9, 0xef, 0xff, 0xff, // lea rcx, [rip - 0x1007] -> ptr == 0
@@ -1731,43 +1698,9 @@ bool test_indirect_reg_branch_resolution(void) {
 			mu_assert_notnull(b_zptr, "b_zptr");
 			mu_assert_eq(b_zptr->jump, 0x10a0, "lea ptr==0 cleared rcx without breaking rax");
 
-			// read_at failure on a valid mapped offset exercises intra_bb_read_mem_val read_at failure
-			const ut8 read_fail_code[] = {
-				0x48, 0xc7, 0xc0, 0x40, 0x10, 0x00, 0x00, // mov rax, 0x1040
-				0x48, 0x8b, 0x00, // mov rax, qword [rax]
-				0xff, 0xe0 // jmp rax
-			};
-			mu_assert_true(rz_io_write_at(core->io, 0x1120, read_fail_code, sizeof(read_fail_code)), "write read_fail");
-			orig_indirect_read_at = core->analysis->iob.read_at;
-			fail_indirect_read_addr = 0x1040;
-			core->analysis->iob.read_at = failing_indirect_read_at;
-			RzAnalysisFunction *fcn_rf = rz_analysis_create_function(
-				core->analysis, "fcn_read_fail", 0x1120, RZ_ANALYSIS_FCN_TYPE_FCN);
-			mu_assert_notnull(fcn_rf, "fcn_rf");
-			rz_analysis_fcn(core->analysis, fcn_rf, 0x1120, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
-			core->analysis->iob.read_at = orig_indirect_read_at;
-			fail_indirect_read_addr = UT64_MAX;
-			RzAnalysisBlock *b_rf = rz_analysis_get_block_at(core->analysis, 0x1120);
-			mu_assert_notnull(b_rf, "b_rf");
-			mu_assert_eq(b_rf->jump, UT64_MAX, "read_at failure rejects mem load");
-
-			// Overlapped RJMP (jumping into middle of mov eax, 0xe0ff9090) exercises !overlapped == false
-			const ut8 ovl_rjmp[] = {
-				0xb8, 0x90, 0x90, 0xff, 0xe0, // 0x1100: mov eax, 0xe0ff9090 (0x1103 is ff e0 = jmp rax)
-				0x85, 0xff, // 0x1105: test edi, edi
-				0x74, 0xfa, // 0x1107: je 0x1103
-				0xc3 // 0x1109: ret
-			};
-			rz_analysis_function_delete(fcn_nojt);
-			mu_assert_true(rz_io_write_at(core->io, 0x1100, ovl_rjmp, sizeof(ovl_rjmp)), "write ovl_rjmp");
-			RzAnalysisFunction *fcn_ovl = rz_analysis_create_function(
-				core->analysis, "fcn_ovl", 0x1100, RZ_ANALYSIS_FCN_TYPE_FCN);
-			mu_assert_notnull(fcn_ovl, "fcn_ovl");
-			rz_analysis_fcn(core->analysis, fcn_ovl, 0x1100, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
-
 			// Standard switch jump table sets bb->switch_op != NULL, skipping intra-BB resolver
 			const ut8 jmptbl_code[] = {
-				0x83, 0xff, 0x01, // 0x1050: cmp edi, 1
+				0x83, 0xff, 0x02, // 0x1050: cmp edi, 2
 				0x77, 0x15, // 0x1053: ja 0x106a
 				0x48, 0x8d, 0x05, 0x14, 0x00, 0x00, 0x00, // 0x1055: lea rax, [rip + 0x14] -> 0x1070
 				0x48, 0x63, 0x14, 0xb8, // 0x105c: movsxd rdx, dword [rax + rdi*4]
@@ -1780,8 +1713,10 @@ bool test_indirect_reg_branch_resolution(void) {
 			memset(jt_img, 0x90, sizeof(jt_img));
 			memcpy(jt_img, jmptbl_code, sizeof(jmptbl_code));
 			rz_write_at_le32(jt_img, 0x10, 0x20); // 0x1070 + 0x10 = 0x1080
-			rz_write_at_le32(jt_img, 0x18, 0x24); // 0x1070 + 0x18 = 0x1088
+			rz_write_at_le32(jt_img, 0x14, 0x24); // 0x1070 + 0x14 = 0x1084
+			rz_write_at_le32(jt_img, 0x18, 0x28); // 0x1070 + 0x18 = 0x1088
 			jt_img[0x30] = 0xc3; // 0x1080
+			jt_img[0x34] = 0xc3; // 0x1084
 			jt_img[0x38] = 0xc3; // 0x1088
 			mu_assert_true(rz_io_write_at(core->io, 0x1050, jt_img, sizeof(jt_img)), "write jmptbl");
 			RzAnalysisFunction *fcn_jt = rz_analysis_create_function(

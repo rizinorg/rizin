@@ -834,7 +834,7 @@ static bool intra_bb_valid_target(RzAnalysis *analysis, RzAnalysisFunction *fcn,
 		return false;
 	}
 	if (analysis->opt.jmpabove) {
-		if (!UT64_SUB_OVFCHK(jmp_addr, maxoff) && target < jmp_addr - maxoff) {
+		if (jmp_addr >= maxoff && target < jmp_addr - maxoff) {
 			return false;
 		}
 	} else if (target < fcn->addr) {
@@ -845,23 +845,41 @@ static bool intra_bb_valid_target(RzAnalysis *analysis, RzAnalysisFunction *fcn,
 		rz_analysis_noreturn_at(analysis, target)) {
 		return false;
 	}
+	if (analysis->flb.get_at) {
+		RzFlagItem *fi = analysis->flb.get_at(analysis->flb.f, target, false);
+		if (fi && fi->name && strstr(fi->name, "imp.")) {
+			return false;
+		}
+	}
 	return true;
 }
 
-static bool intra_bb_mnem_is_noop(const char *mnem) {
-	return RZ_STR_EQ(mnem, "nop") || RZ_STR_EQ(mnem, "endbr64") ||
-		RZ_STR_EQ(mnem, "cmp") || RZ_STR_EQ(mnem, "test");
+static bool intra_bb_op_is_noop(ut32 op_type) {
+	return op_type == RZ_ANALYSIS_OP_TYPE_NOP ||
+		op_type == RZ_ANALYSIS_OP_TYPE_CMP ||
+		op_type == RZ_ANALYSIS_OP_TYPE_ACMP;
 }
 
 static bool intra_bb_is_default_seg(const RzRegItem *seg) {
 	return !seg || !seg->name || RZ_STR_EQ(seg->name, "ds") || RZ_STR_EQ(seg->name, "ss");
 }
 
-static bool intra_bb_mnem_clobbers_only_dst(const char *mnem) {
-	return RZ_STR_EQ(mnem, "xor") || RZ_STR_EQ(mnem, "and") || RZ_STR_EQ(mnem, "or") ||
-		RZ_STR_EQ(mnem, "shl") || RZ_STR_EQ(mnem, "shr") || RZ_STR_EQ(mnem, "sar") ||
-		RZ_STR_EQ(mnem, "not") || RZ_STR_EQ(mnem, "neg") || RZ_STR_EQ(mnem, "movzx") ||
-		RZ_STR_EQ(mnem, "movsx") || rz_str_startswith(mnem, "set");
+static bool intra_bb_op_clobbers_only_dst(ut32 op_type) {
+	switch (op_type) {
+	case RZ_ANALYSIS_OP_TYPE_XOR:
+	case RZ_ANALYSIS_OP_TYPE_AND:
+	case RZ_ANALYSIS_OP_TYPE_OR:
+	case RZ_ANALYSIS_OP_TYPE_SHL:
+	case RZ_ANALYSIS_OP_TYPE_SHR:
+	case RZ_ANALYSIS_OP_TYPE_SAR:
+	case RZ_ANALYSIS_OP_TYPE_ROL:
+	case RZ_ANALYSIS_OP_TYPE_ROR:
+	case RZ_ANALYSIS_OP_TYPE_NOT:
+	case RZ_ANALYSIS_OP_TYPE_CAST:
+		return true;
+	default:
+		return false;
+	}
 }
 
 /**
@@ -869,15 +887,14 @@ static bool intra_bb_mnem_clobbers_only_dst(const char *mnem) {
  *
  * Performs a bounded, stack-only forward value propagation over the current basic block
  * when standard jump-table heuristics did not handle an x86-64 register-direct `RJMP`.
- * Tracks up to 2 concrete values per GPR across `lea`, `mov`, `movsxd`, `cmov*`,
- * `add`, and `sub`; unrecognized instructions conservatively reset tracked state.
+ * Tracks up to 2 concrete values per GPR across `LEA`, `MOV`, `CMOV`, `ADD`, and `SUB`
+ * operations; unrecognized instructions conservatively reset tracked state.
  */
 static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 	RzAnalysisFunction *fcn, RzAnalysisBlock *bb, const RzAnalysisOp *jmp_op,
 	RzVector /*<RzAnalysisTaskItem>*/ *tasks, RzStackAddr sp) {
 	if (!jmp_op->reg || jmp_op->ireg || jmp_op->ptr != UT64_MAX ||
-		bb->ninstr < 2 || bb->ninstr > INTRA_BB_MAX_INSTR ||
-		!analysis->reg || !analysis->iob.io ||
+		bb->ninstr < 2 || !analysis->reg || !analysis->iob.io ||
 		!analysis->iob.is_valid_offset || !analysis->iob.read_at) {
 		return false;
 	}
@@ -889,11 +906,13 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 
 	const char *sp_name = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
 	const char *bp_name = rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP);
+	const RzRegItem *sp_reg = sp_name ? rz_reg_get(analysis->reg, sp_name, RZ_REG_TYPE_GPR) : NULL;
 	IntraBbRegVal regs[INTRA_BB_MAX_REGS];
 	size_t nregs = 0;
 	ut8 ibuf[32];
 
-	for (int idx = 0; idx + 1 < bb->ninstr; idx++) {
+	int start_idx = bb->ninstr > INTRA_BB_MAX_INSTR ? (bb->ninstr - 1 - INTRA_BB_MAX_INSTR) : 0;
+	for (int idx = start_idx; idx + 1 < bb->ninstr; idx++) {
 		ut64 insn_addr = rz_analysis_block_get_op_addr(bb, idx);
 		if (insn_addr == UT64_MAX || insn_addr >= jmp_op->addr) {
 			break;
@@ -904,29 +923,23 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 		RzAnalysisOp iop = { 0 };
 		rz_analysis_op_init(&iop);
 		int ilen = rz_analysis_op(analysis, &iop, insn_addr, ibuf, sizeof(ibuf),
-			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL |
-				RZ_ANALYSIS_OP_MASK_DISASM);
-		if (ilen < 1 || !iop.mnemonic) {
+			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+		if (ilen < 1) {
 			rz_analysis_op_fini(&iop);
 			return false;
 		}
 
-		char mnem[16];
-		size_t mlen = strcspn(iop.mnemonic, " \t");
-		mlen = RZ_MIN(mlen, sizeof(mnem) - 1);
-		memcpy(mnem, iop.mnemonic, mlen);
-		mnem[mlen] = '\0';
-
+		ut32 op_type = iop.type & RZ_ANALYSIS_OP_TYPE_MASK;
 		if (iop.family != RZ_ANALYSIS_OP_FAMILY_CPU) {
 			nregs = 0;
 			rz_analysis_op_fini(&iop);
 			continue;
 		}
-		if (intra_bb_mnem_is_noop(mnem)) {
+		if (intra_bb_op_is_noop(op_type)) {
 			rz_analysis_op_fini(&iop);
 			continue;
 		}
-		if (RZ_STR_EQ(mnem, "mov") && iop.dst && iop.dst->type == RZ_ANALYSIS_VAL_MEM &&
+		if (op_type == RZ_ANALYSIS_OP_TYPE_MOV && iop.dst && iop.dst->type == RZ_ANALYSIS_VAL_MEM &&
 			iop.dst->reg && iop.dst->reg->name && !iop.dst->regdelta) {
 			bool is_sp = sp_name && RZ_STR_EQ(iop.dst->reg->name, sp_name);
 			bool is_untracked_bp = bp_name && RZ_STR_EQ(iop.dst->reg->name, bp_name);
@@ -954,17 +967,24 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 		bool ok = false;
 		bool handled = true;
 
-		if (sp_name && dreg->name && !strcmp(dreg->name, sp_name)) {
+		bool writes_sp = sp_reg && dreg->type == RZ_REG_TYPE_GPR &&
+			dreg->offset < sp_reg->offset + sp_reg->size &&
+			sp_reg->offset < dreg->offset + dreg->size;
+		bool writes_src = s0 && (s0->access & RZ_ANALYSIS_ACC_W);
+		if (writes_sp || writes_src) {
 			handled = false;
-		} else if (RZ_STR_EQ(mnem, "lea") && !has_s1) {
+		} else if (op_type == RZ_ANALYSIS_OP_TYPE_LEA && !has_s1) {
 			if (iop.ptr && iop.ptr != UT64_MAX) {
 				out_vals[0] = iop.ptr;
 				out_cnt = 1;
 				ok = true;
 			}
-		} else if ((RZ_STR_EQ(mnem, "mov") || RZ_STR_EQ(mnem, "movsxd")) && !has_s1 && s0) {
-			bool is_sxd = RZ_STR_EQ(mnem, "movsxd");
-			if (!is_sxd && s0->type == RZ_ANALYSIS_VAL_IMM) {
+		} else if (op_type == RZ_ANALYSIS_OP_TYPE_MOV && !has_s1 && s0) {
+			int width = iop.refptr ? (int)iop.refptr : (int)s0->memref;
+			bool is_sxd = iop.sign && dreg->size == 64 &&
+				((s0->type == RZ_ANALYSIS_VAL_REG && s0->reg && s0->reg->size == 32) ||
+					(s0->type == RZ_ANALYSIS_VAL_MEM && width == 4));
+			if (!iop.sign && s0->type == RZ_ANALYSIS_VAL_IMM) {
 				out_vals[0] = s0->imm;
 				out_cnt = 1;
 				ok = true;
@@ -972,7 +992,7 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 				IntraBbRegVal *src =
 					intra_bb_find(regs, nregs, intra_bb_reg_key(s0->reg));
 				if (src && src->count > 0 &&
-					(is_sxd || dreg->size == s0->reg->size)) {
+					(is_sxd || (!iop.sign && dreg->size == s0->reg->size))) {
 					ok = true;
 					for (ut8 k = 0; k < src->count; k++) {
 						ut64 v = src->vals[k];
@@ -988,8 +1008,8 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 			} else if (s0->type == RZ_ANALYSIS_VAL_MEM &&
 				intra_bb_is_default_seg(s0->seg) &&
 				!s0->regdelta && s0->mul <= 1 && !s0->base && s0->reg &&
-				(s0->reg->size == 64 || s0->reg->size == 32)) {
-				int width = iop.refptr ? (int)iop.refptr : (int)s0->memref;
+				(s0->reg->size == 64 || s0->reg->size == 32) &&
+				(is_sxd || (!iop.sign && width * 8 == dreg->size))) {
 				IntraBbRegVal *base =
 					intra_bb_find(regs, nregs, intra_bb_reg_key(s0->reg));
 				if (base && base->count > 0) {
@@ -1010,44 +1030,46 @@ static bool try_resolve_indirect_reg_jump(ReadAhead *ra, RzAnalysis *analysis,
 					}
 				}
 			}
-		} else if (rz_str_startswith(mnem, "cmov") && !has_s1 && s0 &&
-			s0->type == RZ_ANALYSIS_VAL_REG && s0->reg &&
-			dreg->size == s0->reg->size) {
-			IntraBbRegVal *dst_cur =
-				intra_bb_find(regs, nregs, intra_bb_reg_key(dreg));
-			IntraBbRegVal *src =
-				intra_bb_find(regs, nregs, intra_bb_reg_key(s0->reg));
-			if (dst_cur && dst_cur->count > 0 && src && src->count > 0) {
-				ok = true;
-				for (ut8 k = 0; k < dst_cur->count && ok; k++) {
-					ok = intra_bb_push_val(
-						out_vals, &out_cnt, dst_cur->vals[k]);
-				}
-				for (ut8 k = 0; k < src->count && ok; k++) {
-					ok = intra_bb_push_val(
-						out_vals, &out_cnt, src->vals[k]);
-				}
-			}
-		} else if ((RZ_STR_EQ(mnem, "add") || RZ_STR_EQ(mnem, "sub")) && !has_s1 &&
-			s0 && s0->type == RZ_ANALYSIS_VAL_REG && s0->reg &&
-			dreg->size == s0->reg->size) {
-			bool is_add = RZ_STR_EQ(mnem, "add");
-			IntraBbRegVal *dst_cur =
-				intra_bb_find(regs, nregs, intra_bb_reg_key(dreg));
-			IntraBbRegVal *src =
-				intra_bb_find(regs, nregs, intra_bb_reg_key(s0->reg));
-			if (dst_cur && dst_cur->count > 0 && src && src->count > 0) {
-				ok = true;
-				for (ut8 a = 0; a < dst_cur->count && ok; a++) {
-					for (ut8 b = 0; b < src->count && ok; b++) {
-						ut64 res = is_add
-							? dst_cur->vals[a] + src->vals[b]
-							: dst_cur->vals[a] - src->vals[b];
-						ok = intra_bb_push_val(out_vals, &out_cnt, res);
+		} else if (op_type == RZ_ANALYSIS_OP_TYPE_CMOV && !has_s1) {
+			if (s0 && s0->type == RZ_ANALYSIS_VAL_REG && s0->reg &&
+				dreg->size == s0->reg->size) {
+				IntraBbRegVal *dst_cur =
+					intra_bb_find(regs, nregs, intra_bb_reg_key(dreg));
+				IntraBbRegVal *src =
+					intra_bb_find(regs, nregs, intra_bb_reg_key(s0->reg));
+				if (dst_cur && dst_cur->count > 0 && src && src->count > 0) {
+					ok = true;
+					for (ut8 k = 0; k < dst_cur->count && ok; k++) {
+						ok = intra_bb_push_val(
+							out_vals, &out_cnt, dst_cur->vals[k]);
+					}
+					for (ut8 k = 0; k < src->count && ok; k++) {
+						ok = intra_bb_push_val(
+							out_vals, &out_cnt, src->vals[k]);
 					}
 				}
 			}
-		} else if (intra_bb_mnem_clobbers_only_dst(mnem)) {
+		} else if ((op_type == RZ_ANALYSIS_OP_TYPE_ADD || op_type == RZ_ANALYSIS_OP_TYPE_SUB) && !has_s1) {
+			bool is_add = (op_type == RZ_ANALYSIS_OP_TYPE_ADD);
+			if (s0 && s0->type == RZ_ANALYSIS_VAL_REG && s0->reg &&
+				dreg->size == s0->reg->size) {
+				IntraBbRegVal *dst_cur =
+					intra_bb_find(regs, nregs, intra_bb_reg_key(dreg));
+				IntraBbRegVal *src =
+					intra_bb_find(regs, nregs, intra_bb_reg_key(s0->reg));
+				if (dst_cur && dst_cur->count > 0 && src && src->count > 0) {
+					ok = true;
+					for (ut8 a = 0; a < dst_cur->count && ok; a++) {
+						for (ut8 b = 0; b < src->count && ok; b++) {
+							ut64 res = is_add
+								? dst_cur->vals[a] + src->vals[b]
+								: dst_cur->vals[a] - src->vals[b];
+							ok = intra_bb_push_val(out_vals, &out_cnt, res);
+						}
+					}
+				}
+			}
+		} else if (!has_s1 && intra_bb_op_clobbers_only_dst(op_type)) {
 			ok = false;
 		} else {
 			handled = false;
