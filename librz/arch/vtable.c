@@ -114,20 +114,6 @@ static bool vtable_addr_in_text_section(RVTableContext *context, ut64 curAddress
 	return value && strstr(value->name, "text") && (value->perm & 1) != 0;
 }
 
-static bool vtable_is_value_in_text_section(RVTableContext *context, ut64 curAddress, ut64 *value) {
-	// value at the current address
-	ut64 curAddressValue;
-	if (!context->read_addr(context->analysis, curAddress, &curAddressValue)) {
-		return false;
-	}
-	// if the value is in text section
-	bool ret = vtable_addr_in_text_section(context, curAddressValue);
-	if (value) {
-		*value = curAddressValue;
-	}
-	return ret;
-}
-
 static bool vtable_section_can_contain_vtables(RzBinSection *section) {
 	if (section->is_segment) {
 		return false;
@@ -151,14 +137,25 @@ static bool section_can_contain_rtti(RzBinSection *section) {
 		rz_str_endswith(section->name, "__const");
 }
 
-static bool vtable_is_addr_vtable_start_msvc(RVTableContext *context, ut64 curAddress) {
+static bool vtable_cache_addr_in_text(
+	RZ_NULLABLE const VTableSectionCache *cache, RVTableContext *context, ut64 addr);
+
+/**
+ * \brief Check whether \p curAddress starts an MSVC ABI vtable.
+ *
+ * Caller must ensure the word at \p curAddress lies in a text section.
+ *
+ * \param context VTable analysis context
+ * \param cache Initialized section interval cache
+ * \param curAddress Candidate vtable start address
+ * \return true if \p curAddress matches an MSVC vtable start
+ */
+static bool vtable_is_addr_vtable_start_msvc(
+	RVTableContext *context, const VTableSectionCache *cache, ut64 curAddress) {
 	RzAnalysisXRef *xref;
 	RzListIter *xrefIter;
 
 	if (!curAddress || curAddress == UT64_MAX) {
-		return false;
-	}
-	if (curAddress && !vtable_is_value_in_text_section(context, curAddress, NULL)) {
 		return false;
 	}
 	// total xref's to curAddress
@@ -169,7 +166,7 @@ static bool vtable_is_addr_vtable_start_msvc(RVTableContext *context, ut64 curAd
 	}
 	rz_list_foreach (xrefs, xrefIter, xref) {
 		// section in which currenct xref lies
-		if (vtable_addr_in_text_section(context, xref->from)) {
+		if (vtable_cache_addr_in_text(cache, context, xref->from)) {
 			ut8 buf[VTABLE_BUFF_SIZE];
 			context->analysis->iob.read_at(context->analysis->iob.io, xref->from, buf, sizeof(buf));
 
@@ -204,7 +201,7 @@ static void vtable_section_cache_init(
 	RzBinObject *obj,
 	const RzPVector /*<RzBinSection *>*/ *sections) {
 	rz_return_if_fail(cache);
-	memset(cache, 0, sizeof(*cache));
+	ZERO_FILL(*cache);
 	rz_vector_init(&cache->intervals, sizeof(VTableSectionInterval), NULL, NULL);
 	cache->min_text = UT64_MAX;
 	rz_return_if_fail(sections);
@@ -249,11 +246,7 @@ static void vtable_section_cache_init(
 			.is_text = is_text,
 			.is_rtti = is_rtti,
 		};
-		if (!rz_vector_push(&cache->intervals, &interval)) {
-			cache->overlaps = true;
-			cache->has_text = true;
-			return;
-		}
+		rz_vector_push(&cache->intervals, &interval);
 	}
 	size_t count = rz_vector_len(&cache->intervals);
 	if (count > 1) {
@@ -273,6 +266,11 @@ static void vtable_section_cache_fini(VTableSectionCache *cache) {
 	rz_vector_fini(&cache->intervals);
 }
 
+static int vtable_section_interval_addr_cmp(ut64 addr, const void *b) {
+	const VTableSectionInterval *iv = b;
+	return RZ_NUM_CMP(addr, iv->from);
+}
+
 /**
  * \brief Find the cached non-overlapping section interval containing \p addr.
  *
@@ -283,16 +281,8 @@ static void vtable_section_cache_fini(VTableSectionCache *cache) {
 static const VTableSectionInterval *vtable_section_cache_find(
 	const VTableSectionCache *cache, ut64 addr) {
 	rz_return_val_if_fail(cache, NULL);
-	size_t lo = 0, hi = rz_vector_len(&cache->intervals);
-	while (lo < hi) {
-		size_t mid = lo + (hi - lo) / 2;
-		const VTableSectionInterval *iv = rz_vector_index_ptr(&cache->intervals, mid);
-		if (iv->from <= addr) {
-			lo = mid + 1;
-		} else {
-			hi = mid;
-		}
-	}
+	size_t lo = 0;
+	rz_vector_upper_bound(&cache->intervals, addr, lo, vtable_section_interval_addr_cmp);
 	if (!lo) {
 		return NULL;
 	}
@@ -348,10 +338,10 @@ static bool vtable_is_addr_vtable_start_itanium_cached(
 	const ut8 *chunk,
 	ut64 chunk_base,
 	bool chunk_valid) {
-	if (!curAddress || curAddress == UT64_MAX) {
+	const ut8 ws = context->word_size;
+	if (curAddress < 2 * (ut64)ws || curAddress == UT64_MAX) {
 		return false;
 	}
-	const ut8 ws = context->word_size;
 	const bool be = context->analysis->big_endian;
 	ut64 rtti_val;
 	if (chunk_valid && (curAddress - chunk_base) >= ws) {
@@ -547,7 +537,7 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 						chunk_base, chunk_valid);
 				} else if (context->abi == RZ_ANALYSIS_CPP_ABI_MSVC) {
 					is_start = vtable_is_addr_vtable_start_msvc(
-						context, startAddress);
+						context, &sec_cache, startAddress);
 				} else {
 					rz_warn_if_reached();
 				}
