@@ -660,6 +660,9 @@ RZ_API void rz_bin_set_baddr(RzBin *bin, ut64 baddr) {
 		o->opts.baseaddr = baddr;
 		o->baddr_shift = baddr - file_baddr;
 	}
+	rz_vector_free(o->function_ranges);
+	o->function_ranges = NULL;
+	o->function_ranges_is_vaddr = false;
 }
 
 /**
