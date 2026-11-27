@@ -25,14 +25,14 @@ static bool init_pyc_cache(RzBinPycObj *pyc, RzBuffer *buf) {
 		rz_list_free(shared);
 		return false;
 	}
-	pyc->interned_table = rz_list_newf((RzListFree)free);
-	if (!pyc->interned_table) {
+	RzList *interned_table = rz_list_newf((RzListFree)free);
+	if (!interned_table) {
 		rz_list_free(shared);
 		rz_list_free(cobjs);
 		return false;
 	}
 	rz_list_append(shared, cobjs);
-	rz_list_append(shared, pyc->interned_table);
+	rz_list_append(shared, interned_table);
 	RzPVector *sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 	if (!sections) {
 		rz_list_free(shared);
@@ -51,6 +51,7 @@ static bool init_pyc_cache(RzBinPycObj *pyc, RzBuffer *buf) {
 		rz_pvector_free(symbols);
 		return false;
 	}
+	pyc->interned_table = interned_table;
 	pyc->shared = shared;
 	pyc->sections_cache = sections;
 	pyc->symbols_cache = symbols;
