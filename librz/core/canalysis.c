@@ -368,19 +368,25 @@ static RzAnalysisOp *block_exit_op(RzCore *core, RzAnalysisBlock *bb) {
 	return op;
 }
 
-RZ_IPI void rz_core_analysis_fcn_returns(RzCore *core, RzAnalysisFunction *fcn) {
+RZ_IPI void rz_core_analysis_fcn_returns(RzCore *core, RzAnalysisFunction *fcn, RzCmdStateOutput *state) {
 	RzAnalysisBlock *b;
 	void **iter;
+	rz_cmd_state_output_array_start(state);
 	rz_pvector_foreach (fcn->bbs, iter) {
 		b = (RzAnalysisBlock *)*iter;
 		if (b->jump == UT64_MAX) {
 			RzAnalysisOp *op = block_exit_op(core, b);
 			if (op) {
-				rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", op->addr);
+				if (state->mode == RZ_OUTPUT_MODE_JSON) {
+					pj_n(state->d.pj, op->addr);
+				} else {
+					rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", op->addr);
+				}
 				rz_analysis_op_free(op);
 			}
 		}
 	}
+	rz_cmd_state_output_array_end(state);
 }
 
 static int casecmp(const void *_a, const void *_b, void *user) {
