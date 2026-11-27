@@ -340,6 +340,7 @@ typedef struct rz_bin_object_t {
 	RzPVector /*<RzBinImport *>*/ *imports;
 	RzPVector /*<RzBinSymbol *>*/ *symbols;
 	RzPVector /*<RzBinTrycatch *>*/ *trycatch;
+	RzVector /*<RzInterval>*/ *function_ranges;
 	RzPVector /*<RzBinResource *>*/ *resources;
 	/**
 	 * \brief Acceleration structure for fast access of the symbol for a given import.
@@ -549,6 +550,7 @@ typedef struct rz_bin_plugin_t {
 	RzPVector /*<char *>*/ *(*libs)(RzBinFile *bf);
 	RzPVector /*<RzBinReloc *>*/ *(*relocs)(RzBinFile *bf);
 	RzPVector /*<RzBinTrycatch *>*/ *(*trycatch)(RzBinFile *bf);
+	RzVector /*<RzInterval>*/ *(*function_ranges)(RzBinFile *bf); ///< Function address ranges from binary metadata (addr = vaddr, size = byte length, 0 = unbounded)
 	RzPVector /*<RzBinClass *>*/ *(*classes)(RzBinFile *bf);
 	RzPVector /*<RzBinMem *>*/ *(*mem)(RzBinFile *bf);
 	RzPVector /*<RzBinReloc *>*/ *(*patch_relocs)(RzBinFile *bf);
@@ -1026,6 +1028,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 // use RzBinFile instead
 RZ_DEPRECATE RZ_API int rz_bin_is_static(RZ_NONNULL RzBin *bin);
 RZ_API RZ_BORROW RzPVector /*<RzBinTrycatch *>*/ *rz_bin_file_get_trycatch(RZ_NONNULL RzBinFile *bf);
+RZ_API RZ_BORROW RzVector /*<RzInterval>*/ *rz_bin_file_get_function_ranges(RZ_NONNULL RzBinFile *bf);
 
 RZ_API RZ_BORROW const RzPVector /*<RzBinAddr *>*/ *rz_bin_object_get_entries(RZ_NONNULL RzBinObject *obj);
 RZ_API const RzPVector /*<RzBinField *>*/ *rz_bin_object_get_fields(RZ_NONNULL RzBinObject *obj);
