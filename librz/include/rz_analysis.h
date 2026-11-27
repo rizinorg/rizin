@@ -342,7 +342,6 @@ typedef enum {
 	RZ_ANALYSIS_OP_TYPE_BCNT = 48, /* bit-counting operations like pop count */
 	RZ_ANALYSIS_OP_TYPE_REV = 49, /* byte-reversal and bit-reversal operations  */
 	RZ_ANALYSIS_OP_TYPE_REDUCE = 50, /* instructions that reduce a sequence, like string operations or vector sum */
-	RZ_ANALYSIS_OP_TYPE_LAST, ///< One past the last type without modifier bits
 // RZ_ANALYSIS_OP_TYPE_DEBUG = 43, // monitor/trace/breakpoint
 #if 0
 	RZ_ANALYSIS_OP_TYPE_PRIV = 40, /* privileged instruction */

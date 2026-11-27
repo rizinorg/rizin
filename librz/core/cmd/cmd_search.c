@@ -257,38 +257,9 @@ static void cmd_search_bin(RzCore *core, RzInterval itv) {
 	rz_interrupt_break_pop(core->intr);
 }
 
-/**
- * \brief Check if \p addr is in the delay slots of a preceding instruction
- * of a fixed-size instruction set, where no function can start.
- */
-static bool in_delay_slot(RzCore *core, ut64 addr) {
-	int size = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-	if (size < 1 || size > 8 || size != rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE)) {
-		return false;
-	}
-	ut8 buf[8];
-	for (int slot = 1; slot <= 8 && addr >= (ut64)size * slot; slot++) {
-		ut64 at = addr - (ut64)size * slot;
-		if (!rz_io_read_at_mapped(core->io, at, buf, size)) {
-			return false;
-		}
-		RzAnalysisOp op;
-		rz_analysis_op_init(&op);
-		bool hit = rz_analysis_op(core->analysis, &op, at, buf, size, RZ_ANALYSIS_OP_MASK_BASIC) == size && op.delay >= slot;
-		rz_analysis_op_fini(&op);
-		if (hit) {
-			return true;
-		}
-	}
-	return false;
-}
-
 static int __prelude_cb_hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 	RzCore *core = (RzCore *)user;
 	rz_return_val_if_fail(core->search, 0);
-	if (in_delay_slot(core, addr)) {
-		return 1;
-	}
 	int depth = rz_config_get_i(core->config, "analysis.depth");
 	// eprintf ("ap: Found function prelude %d at 0x%08"PFMT64x"\n", preludecnt, addr);
 	rz_core_analysis_fcn(core, addr, -1, RZ_ANALYSIS_XREF_TYPE_NULL, depth);
@@ -751,25 +722,10 @@ static void do_ref_search(RzCore *core, ut64 addr, ut64 from, ut64 to, struct se
 			char *buf_fcn = comment
 				? rz_str_newf("%s; %s", fcn ? fcn->name : "(nofunc)", comment)
 				: rz_str_newf("%s", fcn ? fcn->name : "(nofunc)");
+			free(print_comment);
 			if (from <= xref->from && to >= xref->from) {
-				if (param->outmode == RZ_OUTPUT_MODE_JSON) {
-					pj_o(param->pj);
-					pj_kn(param->pj, "from", xref->from);
-					pj_kn(param->pj, "to", xref->to);
-					pj_ks(param->pj, "type", rz_analysis_xrefs_type_tostring(xref->type));
-					if (fcn) {
-						pj_ks(param->pj, "fcn_name", fcn->name);
-						pj_kn(param->pj, "fcn_addr", fcn->addr);
-					}
-					pj_ks(param->pj, "disasm", str);
-					if (comment) {
-						pj_ks(param->pj, "comment", comment);
-					}
-					pj_end(param->pj);
-				} else {
-					rz_cons_printf(core->cons, "%s 0x%" PFMT64x " [%s] %s\n",
-						buf_fcn, xref->from, rz_analysis_xrefs_type_tostring(xref->type), str);
-				}
+				rz_cons_printf(core->cons, "%s 0x%" PFMT64x " [%s] %s\n",
+					buf_fcn, xref->from, rz_analysis_xrefs_type_tostring(xref->type), str);
 				if (*param->cmd_hit) {
 					ut64 here = core->offset;
 					rz_core_seek(core, xref->from, true);
@@ -777,7 +733,6 @@ static void do_ref_search(RzCore *core, ut64 addr, ut64 from, ut64 to, struct se
 					rz_core_seek(core, here, true);
 				}
 			}
-			free(print_comment);
 			free(buf_fcn);
 		}
 	}
@@ -1505,15 +1460,11 @@ reread:
 				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 'w');
 			}
 		} break;
-		case 'j': // "/rj"
 		case ' ': // "/r $$"
 		case 0: // "/r"
 		{
 			RzListIter *iter;
 			RzIOMap *map;
-			if (param.outmode == RZ_OUTPUT_MODE_JSON) {
-				pj_a(param.pj);
-			}
 			rz_list_foreach (param.boundaries, iter, map) {
 				ut64 from = map->itv.addr;
 				ut64 to = rz_itv_end(map->itv);
@@ -1528,9 +1479,6 @@ reread:
 				if (rz_interrupt_is_breaked(core->intr)) {
 					break;
 				}
-			}
-			if (param.outmode == RZ_OUTPUT_MODE_JSON) {
-				pj_end(param.pj);
 			}
 		} break;
 		}
@@ -1930,13 +1878,13 @@ RZ_IPI RzCmdStatus rz_cmd_search_assemble_d_handler(RzCore *core, int argc, cons
 }
 
 // "/ad/"
-RZ_IPI RzCmdStatus rz_cmd_search_assemble_d_slash_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	return pass_to_legacy_api(core, argc, argv, mode);
+RZ_IPI RzCmdStatus rz_cmd_search_assemble_d_slash_handler(RzCore *core, int argc, const char **argv) {
+	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
 }
 
 // "/ad/a"
-RZ_IPI RzCmdStatus rz_cmd_search_assemble_d_slasha_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	return pass_to_legacy_api(core, argc, argv, mode);
+RZ_IPI RzCmdStatus rz_cmd_search_assemble_d_slasha_handler(RzCore *core, int argc, const char **argv) {
+	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
 }
 
 // "/ae"
@@ -1950,30 +1898,8 @@ RZ_IPI RzCmdStatus rz_cmd_search_assemble_f_handler(RzCore *core, int argc, cons
 }
 
 // "/afl"
-/**
- * \brief Lists the names of the op families or of the op types without modifier bits,
- * as the legacy "/afl" and "/atl" did
- */
-static void search_list_op_names(RzCore *core, RzCmdStateOutput *state, bool family) {
-	int end = family ? (int)RZ_ANALYSIS_OP_FAMILY_LAST : (int)RZ_ANALYSIS_OP_TYPE_LAST;
-	rz_cmd_state_output_array_start(state);
-	for (int i = 0; i < end; i++) {
-		const char *str = family ? rz_analysis_op_family_to_string(i) : rz_analysis_optype_to_string(i);
-		if (RZ_STR_EQ(str, "undefined")) {
-			continue;
-		}
-		if (state->mode == RZ_OUTPUT_MODE_JSON) {
-			pj_s(state->d.pj, str);
-		} else {
-			rz_cons_println(core->cons, str);
-		}
-	}
-	rz_cmd_state_output_array_end(state);
-}
-
-RZ_IPI RzCmdStatus rz_cmd_search_assemble_fl_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	search_list_op_names(core, state, true);
-	return RZ_CMD_STATUS_OK;
+RZ_IPI RzCmdStatus rz_cmd_search_assemble_fl_handler(RzCore *core, int argc, const char **argv) {
+	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
 }
 
 // "/ai"
@@ -2002,9 +1928,8 @@ RZ_IPI RzCmdStatus rz_cmd_search_assemble_s_handler(RzCore *core, int argc, cons
 }
 
 // "/asl"
-RZ_IPI RzCmdStatus rz_cmd_search_assemble_sl_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	// the legacy "/asl" ran asl
-	return rz_analysis_syscall_print_handler(core, 1, argv, state);
+RZ_IPI RzCmdStatus rz_cmd_search_assemble_sl_handler(RzCore *core, int argc, const char **argv) {
+	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
 }
 
 // "/at"
@@ -2013,9 +1938,8 @@ RZ_IPI RzCmdStatus rz_cmd_search_assemble_t_handler(RzCore *core, int argc, cons
 }
 
 // "/atl"
-RZ_IPI RzCmdStatus rz_cmd_search_assemble_tl_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	search_list_op_names(core, state, false);
-	return RZ_CMD_STATUS_OK;
+RZ_IPI RzCmdStatus rz_cmd_search_assemble_tl_handler(RzCore *core, int argc, const char **argv) {
+	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
 }
 
 // "/cm"
@@ -2301,8 +2225,8 @@ RZ_IPI RzCmdStatus rz_cmd_search_blocks_handler(RzCore *core, int argc, const ch
 }
 
 // "/r"
-RZ_IPI RzCmdStatus rz_cmd_search_reference_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	return pass_to_legacy_api(core, argc, argv, mode);
+RZ_IPI RzCmdStatus rz_cmd_search_reference_handler(RzCore *core, int argc, const char **argv) {
+	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
 }
 
 // "/ra"

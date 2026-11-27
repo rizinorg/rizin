@@ -186,13 +186,7 @@ RZ_API bool rz_core_run_script(RzCore *core, RZ_NONNULL const char *file) {
 		free(httpIndex);
 		ret = true;
 	} else if (rz_str_endswith(file, ".c")) {
-		if (rz_lang_use(core->lang, "c")) {
-			char *argv[] = { (char *)file };
-			rz_lang_set_argv(core->lang, 1, argv);
-			rz_lang_run_file(core->lang, file);
-		} else {
-			RZ_LOG_ERROR("No interpreter with name 'c'\n");
-		}
+		rz_core_cmd_strf(core, "#!c %s", file);
 		ret = true;
 	} else if (rz_file_is_c(file)) {
 		const char *dir = rz_config_get(core->config, "dir.types");

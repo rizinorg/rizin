@@ -232,8 +232,7 @@ EXPECT=<<EOF
       "stdcall=cc",
       "watcom=cc",
       "classes",
-      "noreturn",
-      "addr.8048360.noreturn=true"
+      "noreturn"
     ]
   }
 }
