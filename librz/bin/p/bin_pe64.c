@@ -2,7 +2,21 @@
 // SPDX-FileCopyrightText: 2009-2019 pancake <pancake@nopcode.org>
 // SPDX-License-Identifier: LGPL-3.0-only
 #define RZ_BIN_PE64 1
+
+/* ARM64 PE32+ .pdata / .xdata exception record format */
+#define PE64_ARM64_PDATA_ENTRY_SIZE       (2 * sizeof(ut32)) /* BeginAddress + UnwindData */
+#define PE64_ARM64_PDATA_FLAG_MASK        0x3u
+#define PE64_ARM64_PDATA_FLAG_XDATA       0u
+#define PE64_ARM64_PDATA_FLAG_PACKED      1u
+#define PE64_ARM64_PDATA_PACKED_LEN_SHIFT 2
+#define PE64_ARM64_PDATA_PACKED_LEN_MASK  0x7ffu
+#define PE64_ARM64_INSN_SIZE              4u
+#define PE64_ARM64_XDATA_HEADER_SIZE      sizeof(ut32)
+#define PE64_ARM64_XDATA_LEN_MASK         0x3ffffu
+#define PE64_ARM64_XDATA_VERS_SHIFT       18
+#define PE64_ARM64_XDATA_VERS_MASK        0x3u
 #include "bin_pe.inc"
+#define PE64_RUNTIME_FUNCTION_INDIRECT 0x1u
 
 // equivalent of PE64_UNWIND_INFO but endian-free
 typedef struct windows_x64_unwind_info_t {
@@ -462,7 +476,9 @@ static inline ut64 rva_to_paddr(const struct rz_bin_pe_section_t *section, ut64 
 }
 
 static inline const struct rz_bin_pe_section_t *get_section(RzBinPEObj *bin, const struct rz_bin_pe_section_t *unwind_data_section, PE_DWord rva) {
-	if (!unwind_data_section || (rva < unwind_data_section->vaddr || rva > unwind_data_section->vaddr + unwind_data_section->vsize)) {
+	if (!unwind_data_section ||
+		UT64_ADD_OVFCHK(unwind_data_section->vaddr, unwind_data_section->vsize) ||
+		(rva < unwind_data_section->vaddr || rva >= unwind_data_section->vaddr + unwind_data_section->vsize)) {
 		const int section_idx = find_section(bin, rva);
 		if (section_idx == -1) {
 			return NULL;
@@ -495,6 +511,9 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 	ut64 offset;
 
 	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	if (!bin->nt_headers || bin->nt_headers->file_header.Machine != PE_IMAGE_FILE_MACHINE_AMD64) {
+		return NULL;
+	}
 	if (bin->optional_header->NumberOfRvaAndSizes < PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION) {
 		return NULL;
 	}
@@ -601,6 +620,9 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 		if (!rz_buf_read_ble32_at(bin->b, exceptionDataOff, &tbl.Count, bin->big_endian)) {
 			continue;
 		}
+		if (!unwind_data_section) {
+			continue;
+		}
 		const ut64 last_scope_addr = RZ_MIN(rz_buf_size(bin->b), unwind_data_section->paddr + unwind_data_section->size) - sizeof(PE64_SCOPE_RECORD);
 		PE64_SCOPE_RECORD scope;
 		ut64 scopeRecOff = exceptionDataOff + sizeof(tbl);
@@ -633,6 +655,223 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 	return tc_vec;
 }
 
+static RzVector /*<RzInterval>*/ *pe64_arm64_function_ranges(
+	RzBinPEObj *bin, ut64 paddr, ut64 end, ut64 buf_size, ut64 baseAddr,
+	RzVector /*<RzInterval>*/ *res) {
+	const struct rz_bin_pe_section_t *unwind_data_section = NULL;
+	const struct rz_bin_pe_section_t *code_section = NULL;
+
+	for (ut64 offset = paddr; offset + PE64_ARM64_PDATA_ENTRY_SIZE <= end; offset += PE64_ARM64_PDATA_ENTRY_SIZE) {
+		ut32 begin_rva = 0, unwind_data = 0;
+		ut64 pos = offset;
+		if (!rz_buf_read_ble32_offset(bin->b, &pos, &begin_rva, bin->big_endian) ||
+			!rz_buf_read_ble32_offset(bin->b, &pos, &unwind_data, bin->big_endian)) {
+			break;
+		}
+		if (!begin_rva) {
+			break;
+		}
+		ut32 flag = unwind_data & PE64_ARM64_PDATA_FLAG_MASK;
+		ut64 func_len = 0;
+		switch (flag) {
+		case PE64_ARM64_PDATA_FLAG_PACKED:
+			func_len = (ut64)((unwind_data >> PE64_ARM64_PDATA_PACKED_LEN_SHIFT) & PE64_ARM64_PDATA_PACKED_LEN_MASK) * PE64_ARM64_INSN_SIZE;
+			break;
+		case PE64_ARM64_PDATA_FLAG_XDATA: {
+			ut32 xdata_rva = unwind_data & ~PE64_ARM64_PDATA_FLAG_MASK;
+			if (!xdata_rva) {
+				rz_warn_if_reached();
+				continue;
+			}
+			unwind_data_section = get_section(bin, unwind_data_section, xdata_rva);
+			if (!unwind_data_section) {
+				rz_warn_if_reached();
+				continue;
+			}
+			ut64 xdata_paddr = rva_to_paddr(unwind_data_section, xdata_rva);
+			if (UT64_ADD_OVFCHK(unwind_data_section->paddr, unwind_data_section->size)) {
+				goto error;
+			}
+			ut64 xdata_sec_end = RZ_MIN(buf_size, unwind_data_section->paddr + unwind_data_section->size);
+			if (UT64_ADD_OVFCHK(xdata_paddr, PE64_ARM64_XDATA_HEADER_SIZE)) {
+				goto error;
+			}
+			if (xdata_paddr + PE64_ARM64_XDATA_HEADER_SIZE > xdata_sec_end) {
+				rz_warn_if_reached();
+				continue;
+			}
+			ut32 hdr = 0;
+			ut64 xdata_pos = xdata_paddr;
+			if (!rz_buf_read_ble32_offset(bin->b, &xdata_pos, &hdr, bin->big_endian)) {
+				rz_warn_if_reached();
+				continue;
+			}
+			ut32 xdata_vers = (hdr >> PE64_ARM64_XDATA_VERS_SHIFT) & PE64_ARM64_XDATA_VERS_MASK;
+			if (xdata_vers != 0) {
+				continue;
+			}
+			func_len = (ut64)(hdr & PE64_ARM64_XDATA_LEN_MASK) * PE64_ARM64_INSN_SIZE;
+			break;
+		}
+		default:
+			break;
+		}
+		if (!func_len) {
+			continue;
+		}
+		if (UT64_ADD_OVFCHK(begin_rva, func_len)) {
+			goto error;
+		}
+		ut64 end_rva = begin_rva + func_len;
+		code_section = get_section(bin, code_section, begin_rva);
+		if (!code_section || !(code_section->perm & PE_IMAGE_SCN_MEM_EXECUTE)) {
+			continue;
+		}
+		if (UT64_ADD_OVFCHK(code_section->vaddr, code_section->vsize)) {
+			goto error;
+		}
+		if (end_rva > (ut64)code_section->vaddr + code_section->vsize) {
+			continue;
+		}
+		if (UT64_ADD_OVFCHK(baseAddr, begin_rva) ||
+			UT64_ADD_OVFCHK(baseAddr, end_rva)) {
+			goto error;
+		}
+		RzInterval fr = { .addr = baseAddr + begin_rva, .size = func_len };
+		if (!rz_vector_push(res, &fr)) {
+			rz_vector_free(res);
+			return NULL;
+		}
+	}
+	return res;
+error:
+	rz_warn_if_reached();
+	rz_vector_free(res);
+	return NULL;
+}
+
+static RzVector /*<RzInterval>*/ *pe64_function_ranges(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RZ_OUT bool *is_vaddr) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj && is_vaddr, NULL);
+	*is_vaddr = true;
+	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	if (!bin->nt_headers || !bin->optional_header) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+	const ut16 machine = bin->nt_headers->file_header.Machine;
+	if (machine != PE_IMAGE_FILE_MACHINE_AMD64 && machine != PE_IMAGE_FILE_MACHINE_ARM64) {
+		RZ_LOG_WARN("pe64: unsupported machine 0x%x for .pdata function ranges\n", machine);
+		return NULL;
+	}
+	if (bin->optional_header->NumberOfRvaAndSizes <= PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION) {
+		return NULL;
+	}
+	PE_(image_data_directory) *expdir = &bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+	if (!expdir->VirtualAddress || !expdir->Size) {
+		return NULL;
+	}
+	if (!bin->sections || bin->num_sections < 1) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+
+	const struct rz_bin_pe_section_t *pdata = get_section(bin, NULL, expdir->VirtualAddress);
+	if (!pdata) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+	const ut64 paddr = rva_to_paddr(pdata, expdir->VirtualAddress);
+	const ut64 buf_size = rz_buf_size(bin->b);
+	if (paddr >= buf_size) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+
+	RzVector /*<RzInterval>*/ *res = rz_vector_new(sizeof(RzInterval), NULL, NULL);
+	if (!res) {
+		return NULL;
+	}
+
+	const ut64 baseAddr = bf->o->opts.baseaddr;
+	if (UT64_ADD_OVFCHK(paddr, expdir->Size) ||
+		UT64_ADD_OVFCHK(pdata->paddr, pdata->size)) {
+		goto error;
+	}
+	const ut64 dir_end = paddr + expdir->Size;
+	const ut64 sec_end = pdata->paddr + pdata->size;
+	const ut64 end = RZ_MIN(buf_size, RZ_MIN(dir_end, sec_end));
+
+	if (machine == PE_IMAGE_FILE_MACHINE_ARM64) {
+		return pe64_arm64_function_ranges(bin, paddr, end, buf_size, baseAddr, res);
+	}
+
+	const struct rz_bin_pe_section_t *code_section = NULL;
+	const struct rz_bin_pe_section_t *unwind_data_section = NULL;
+
+	for (ut64 offset = paddr; offset + sizeof(PE64_RUNTIME_FUNCTION) <= end; offset += sizeof(PE64_RUNTIME_FUNCTION)) {
+		PE64_RUNTIME_FUNCTION rfcn = { 0 };
+		if (!read_pe64_runtime_function(bin->b, offset, &rfcn, bin->big_endian)) {
+			break;
+		}
+		if (!rfcn.BeginAddress) {
+			break;
+		}
+		if (rfcn.EndAddress <= rfcn.BeginAddress) {
+			continue;
+		}
+		/* Validate that BeginAddress lies inside an executable section */
+		code_section = get_section(bin, code_section, rfcn.BeginAddress);
+		if (!code_section || !(code_section->perm & PE_IMAGE_SCN_MEM_EXECUTE)) {
+			continue;
+		}
+		if (UT64_ADD_OVFCHK(code_section->vaddr, code_section->vsize)) {
+			goto error;
+		}
+		if (rfcn.EndAddress > (ut64)code_section->vaddr + code_section->vsize) {
+			continue;
+		}
+		if (UT64_ADD_OVFCHK(baseAddr, rfcn.BeginAddress) ||
+			UT64_ADD_OVFCHK(baseAddr, rfcn.EndAddress)) {
+			goto error;
+		}
+		if (rfcn.UnwindData & PE64_RUNTIME_FUNCTION_INDIRECT) {
+			continue;
+		}
+		unwind_data_section = get_section(bin, unwind_data_section, rfcn.UnwindData);
+		if (unwind_data_section) {
+			ut64 unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
+			if (UT64_ADD_OVFCHK(unwind_data_section->paddr, unwind_data_section->size)) {
+				goto error;
+			}
+			ut64 unwind_sec_end = RZ_MIN(buf_size, unwind_data_section->paddr + unwind_data_section->size);
+			if (UT64_ADD_OVFCHK(unwind_data_paddr, sizeof(PE64_UNWIND_INFO))) {
+				goto error;
+			}
+			if (unwind_data_paddr + sizeof(PE64_UNWIND_INFO) <= unwind_sec_end) {
+				WinUnwindInfo info;
+				if (windows_unwind_info_read(&info, bin->b, unwind_data_paddr) &&
+					(info.Version == 1 || info.Version == 2) &&
+					(info.Flags & PE64_UNW_FLAG_CHAININFO)) {
+					continue;
+				}
+			}
+		}
+		RzInterval fr = {
+			.addr = baseAddr + rfcn.BeginAddress,
+			.size = (ut64)(rfcn.EndAddress - rfcn.BeginAddress),
+		};
+		if (!rz_vector_push(res, &fr)) {
+			rz_vector_free(res);
+			return NULL;
+		}
+	}
+	return res;
+error:
+	rz_warn_if_reached();
+	rz_vector_free(res);
+	return NULL;
+}
+
 RzBinPlugin rz_bin_plugin_pe64 = {
 	.name = "pe64",
 	.desc = "PE64 (PE32+) binary",
@@ -657,6 +896,7 @@ RzBinPlugin rz_bin_plugin_pe64 = {
 	.get_offset = &pe_get_offset,
 	.get_vaddr = &pe_get_vaddr,
 	.trycatch = &pe64_trycatch,
+	.function_ranges = &pe64_function_ranges,
 	.hashes = &pe_compute_hashes,
 	.resources = &pe_resources,
 	.strings = &pe_strings,

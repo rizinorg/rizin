@@ -2391,6 +2391,107 @@ static int compare_symbol_names(const char *s1, RzBinSymbol *sym, RZ_UNUSED void
 	return strcmp(s1, sym->name);
 }
 
+static ut64 resolve_function_range_addr(RzBinObject *o, const RzInterval *fr, bool range_is_vaddr, bool want_va) {
+	if (fr->addr == UT64_MAX) {
+		return UT64_MAX;
+	}
+	if (range_is_vaddr == want_va) {
+		return fr->addr;
+	}
+	if (want_va) {
+		ut64 vaddr = rz_bin_object_p2v(o, fr->addr);
+		return vaddr != UT64_MAX ? rz_bin_object_addr_with_base(o, vaddr) : UT64_MAX;
+	}
+	return rz_bin_object_v2p(o, fr->addr);
+}
+
+static void analysis_function_ranges(RzCore *core, RzBinFile *bf, int depth) {
+	RzBinObject *o = bf ? bf->o : NULL;
+	if (depth <= 0 || !o) {
+		return;
+	}
+	bool range_is_vaddr = false;
+	const RzVector *ranges = rz_bin_file_get_function_ranges(bf, &range_is_vaddr);
+	if (!ranges || rz_vector_empty(ranges)) {
+		return;
+	}
+
+	bool want_va = core->io->va && (!o->info || o->info->has_va);
+	bool prev_hasnext = rz_config_get_bool(core->config, "analysis.hasnext");
+	bool had_limits = rz_analysis_has_valid_limits(core->analysis);
+	ut64 prev_from = UT64_MAX, prev_to = UT64_MAX;
+	if (had_limits) {
+		rz_analysis_get_limits(core->analysis, &prev_from, &prev_to);
+	}
+	rz_config_set_bool(core->config, "analysis.hasnext", false);
+
+	/* Pass 1: analyze each binary-provided range within its bounds at depth 1
+	 * so per-range limits cannot leak into callees or overshoot into neighbors. */
+	const RzInterval *fr;
+	rz_vector_foreach (ranges, fr) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		ut64 addr = resolve_function_range_addr(o, fr, range_is_vaddr, want_va);
+		if (addr == UT64_MAX || (had_limits && (addr < prev_from || addr >= prev_to))) {
+			continue;
+		}
+		if (rz_analysis_get_function_at(core->analysis, addr)) {
+			continue;
+		}
+		ut64 end = UT64_MAX;
+		if (fr->size > 0 && !UT64_ADD_OVFCHK(addr, fr->size)) {
+			end = addr + fr->size;
+		}
+		if (had_limits) {
+			end = (end != UT64_MAX) ? RZ_MIN(end, prev_to) : prev_to;
+		}
+		if (end != UT64_MAX) {
+			rz_analysis_set_limits(core->analysis, addr, end);
+		}
+		rz_core_analysis_fcn(core, addr, -1, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+		if (end != UT64_MAX) {
+			if (had_limits) {
+				rz_analysis_set_limits(core->analysis, prev_from, prev_to);
+			} else {
+				rz_analysis_unset_limits(core->analysis);
+			}
+		}
+	}
+
+	/* Pass 2: after restoring limits, follow outgoing call/jump xrefs from
+	 * range-seeded functions into targets not covered by function_ranges. */
+	rz_vector_foreach (ranges, fr) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		ut64 addr = resolve_function_range_addr(o, fr, range_is_vaddr, want_va);
+		if (addr == UT64_MAX || rz_analysis_is_beyond_limits(core->analysis, addr)) {
+			continue;
+		}
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, addr);
+		if (!fcn) {
+			continue;
+		}
+		RzList /*<RzAnalysisXRef *>*/ *xrefs = rz_analysis_function_get_xrefs_from(fcn);
+		RzListIter *iter;
+		RzAnalysisXRef *xref;
+		rz_list_foreach (xrefs, iter, xref) {
+			if (xref->to == UT64_MAX || (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL && xref->type != RZ_ANALYSIS_XREF_TYPE_CODE)) {
+				continue;
+			}
+			if (rz_analysis_is_beyond_limits(core->analysis, xref->to)) {
+				continue;
+			}
+			if (!rz_analysis_get_fcn_in(core->analysis, xref->to, 0)) {
+				rz_core_analysis_fcn(core, xref->to, xref->from, xref->type, depth - 1);
+			}
+		}
+		rz_list_free(xrefs);
+	}
+	rz_config_set_bool(core->config, "analysis.hasnext", prev_hasnext);
+}
+
 RZ_API int rz_core_analysis_all(RzCore *core) {
 	RzPVector *vector;
 	RzListIter *iter;
@@ -2402,8 +2503,14 @@ RZ_API int rz_core_analysis_all(RzCore *core) {
 	RzAnalysisOptions *aopt = rz_analysis_get_options(core->analysis);
 	int depth = aopt->depth;
 	bool analysis_vars = rz_config_get_i(core->config, "analysis.vars");
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 
-	/* Analyze Functions */
+	RzBinFile *bf = rz_bin_cur(rz_core_get_bin(core));
+	RzBinObject *o = bf ? bf->o : NULL;
+	analysis_function_ranges(core, bf, depth);
+
+	/* Analyze functions */
+	rz_core_task_yield(&core->tasks);
 	/* Entries */
 	item = rz_flag_get(core->flags, "entry0");
 	if (item) {
@@ -2419,10 +2526,6 @@ RZ_API int rz_core_analysis_all(RzCore *core) {
 
 	rz_core_task_yield(&core->tasks);
 
-	rz_interrupt_break_push(core->intr, NULL, NULL);
-
-	RzBinFile *bf = core->bin->cur;
-	RzBinObject *o = bf ? bf->o : NULL;
 	/* Symbols (Imports are already analyzed by rz_bin on init) */
 	void **it;
 	if (o && (vector = o->symbols) != NULL) {
