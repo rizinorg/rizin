@@ -674,14 +674,29 @@ RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL R
 }
 
 RZ_API RzICFGHeuristics rz_icfg_heuristics_from_core(RzCore *core) {
-	// TODO Check properly the binary characteristics.
 	RzICFGHeuristics h = RZ_ICFG_HEURISTIC_NONE;
-	RzIOMap *map;
-	if ((map = rz_io_map_get(core->io, 0)) && !(map->perm & RZ_PERM_X)) {
-		h |= RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0;
+	RzSetS *heuristic_set = rz_config_get_set(core->config, "inquiry.heuristics");
+	if (!heuristic_set) {
+		return h;
 	}
-	if (!rz_pvector_empty(rz_bin_object_get_symbols(rz_bin_cur_object(core->bin)))) {
-		h |= RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE;
+	if (rz_set_s_contains(heuristic_set, "auto")) {
+		// Determine the heuristics based on the binary characteristics.
+		RzIOMap *map;
+		if ((map = rz_io_map_get(core->io, 0)) && !(map->perm & RZ_PERM_X)) {
+			h |= RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0;
+		}
+		if (!rz_pvector_empty(rz_bin_object_get_symbols(rz_bin_cur_object(core->bin)))) {
+			h |= RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE;
+		}
+	} else if (!rz_set_s_contains(heuristic_set, "none")) {
+		// Explicitly selected heuristics, "drop0x0" and "fcn_symb" can be combined.
+		if (rz_set_s_contains(heuristic_set, "drop0x0")) {
+			h |= RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0;
+		}
+		if (rz_set_s_contains(heuristic_set, "fcn_symb")) {
+			h |= RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE;
+		}
 	}
+	rz_set_s_free(heuristic_set);
 	return h;
 }

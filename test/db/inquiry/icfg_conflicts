@@ -344,6 +344,7 @@ NAME=Test dropping of block at 0x0
 FILE==
 ARGS=-a x86
 CMDS=<<EOF
+e inquiry.heuristics=drop0x0
 wx b801000000554889e5b802000000ebf0
 s 0x5
 aIf
