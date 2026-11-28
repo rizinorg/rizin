@@ -2833,6 +2833,35 @@ static bool var_validator_int_positive(void *user, const void *value) {
 	return (st64)val > 0;
 }
 
+static bool var_validator_inquiry_heuristic(void *user, const void *value) {
+	const RzSetS *set = (const RzSetS *)value;
+	if (!set) {
+		return false;
+	}
+	bool has_auto = false, has_none = false;
+	RzIterator it = (RzIterator){ 0 };
+	if (!rz_set_s_as_iter(set, &it)) {
+		return false;
+	}
+	const char **opt;
+	rz_iterator_foreach(&it, opt) {
+		if (RZ_STR_EQ(*opt, "auto")) {
+			has_auto = true;
+		} else if (RZ_STR_EQ(*opt, "none")) {
+			has_none = true;
+		} else if (!RZ_STR_EQ(*opt, "drop0x0") && !RZ_STR_EQ(*opt, "fcn_symb")) {
+			rz_iterator_fini(&it);
+			return false;
+		}
+	}
+	rz_iterator_fini(&it);
+	// "auto" and "none" can only be selected alone.
+	if (has_auto || has_none) {
+		return rz_set_s_size(set) == 1;
+	}
+	return true;
+}
+
 #include "config/cconfig_pdb.c"
 #include "config/cconfig_elf.c"
 #include "config/cconfig_esil.c"
@@ -3763,6 +3792,13 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	rz_config_add_set(cfg, "inquiry.trace", "Print information during analysis for debugging (options: ilblock, evalblock, bounds. Set log.level=2)", NULL);
 	rz_config_add_integer(cfg, "inquiry.threads", "Number of threads to use for abstract interpreter", 1);
 	rz_config_set_validator(cfg, "inquiry.threads", var_validator_int_positive, NULL);
+	rz_config_add_set(cfg, "inquiry.heuristics",
+		"Experimental: Heuristics used for the iCFG node classification (options: auto, none, drop0x0, fcn_symb).\n"
+		"\t- 'drop0x0' drops any block located at 0x0 from the iCFG.\n"
+		"\t- 'fcn_symb' marks blocks at function/method symbols always as function entry points.\n"
+		"\tAll heuristics (except 'auto' and 'none') can be combined (comma separated).",
+		"auto", NULL);
+	rz_config_set_validator(cfg, "inquiry.heuristics", var_validator_inquiry_heuristic, NULL);
 
 	return true;
 }
