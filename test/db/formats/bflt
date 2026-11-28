@@ -268,7 +268,7 @@ bflt:
             0x040af7c4     .string "Success" ; len=8                   ; RELOC TARGET 32 
 ------ nice disassembly showing the string and xrefs
             0x0408b780      ldr   r3, str.Success.40af7c4              ; [0x40af7c4:4]=0x63637553 ; "Success"
-d 0x408b884 streq pc, [sl], -str.Success.40af7c4
+d 0x408b884 streq pc, [sl], -0x7c4
 d 0x40af7c4 str.Success.40af7c4
 EOF
 RUN
