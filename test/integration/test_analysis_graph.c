@@ -207,6 +207,22 @@ bool test_analysis_graph_more() {
 	mu_end;
 }
 
+static RZ_NULLABLE RzGraphNodeInfo *find_icfg_node_by_addr(const RzGraph *g, ut64 addr) {
+	const RzPVector *node_vec = rz_graph_get_node_vec(g);
+	void **it;
+	rz_pvector_foreach (node_vec, it) {
+		RzGraphNode *node = *it;
+		if (!node) {
+			continue;
+		}
+		RzGraphNodeInfo *info = rz_graph_get_node_info_data(rz_graph_node_get_data_mut(node));
+		if (info && info->type == RZ_GRAPH_NODE_TYPE_ICFG && info->icfg.address == addr) {
+			return info;
+		}
+	}
+	return NULL;
+}
+
 bool test_analysis_graph_icfg() {
 	// Open the file
 	RzCore *core = rz_core_new();
@@ -224,31 +240,28 @@ bool test_analysis_graph_icfg() {
 	mu_assert_eq(rz_graph_get_n_nodes(g), 13, "data graph node count");
 	mu_assert_eq(rz_graph_get_n_edges(g), 6, "data graph edge count");
 
-	// Testing the node content is a little annoying. The nodes
-	// are indexed by their position in the list.
-	// Although in case of a CFG and iCFG it would be better to
-	// have them indexed by their address in the binary.
-	// But the current graph implementation (list and not hashmap based)
-	// doesn't support this.
-	// So, if this test breaks due to some changes in the analysis,
-	// make sure the order of the nodes did not change
-	// (because they might have been added in different order).
-	RzGraphNodeInfo *info = rz_graph_get_node_info_data(rz_graph_node_get_data_mut(rz_graph_get_node_at(g, 7)));
+	// Look up iCFG nodes by function address so the assertions remain independent
+	// of function discovery order across analysis passes.
+	RzGraphNodeInfo *info = find_icfg_node_by_addr(g, 0x1159);
+	mu_assert_notnull(info, "find iCFG node 0x1159");
 	mu_assert_eq(info->type, RZ_GRAPH_NODE_TYPE_ICFG, "info type");
 	mu_assert_eq(info->icfg.address, 0x1159, "info address");
 	mu_assert_false(info->icfg.is_malloc, "info address");
 
-	info = rz_graph_get_node_info_data(rz_graph_node_get_data_mut(rz_graph_get_node_at(g, 8)));
+	info = find_icfg_node_by_addr(g, 0x1040);
+	mu_assert_notnull(info, "find iCFG node 0x1040");
 	mu_assert_eq(info->type, RZ_GRAPH_NODE_TYPE_ICFG, "info type");
 	mu_assert_eq(info->icfg.address, 0x1040, "info address");
 	mu_assert_true(info->icfg.is_malloc, "info is_malloc");
 
-	info = rz_graph_get_node_info_data(rz_graph_node_get_data_mut(rz_graph_get_node_at(g, 9)));
+	info = find_icfg_node_by_addr(g, 0x1030);
+	mu_assert_notnull(info, "find iCFG node 0x1030");
 	mu_assert_eq(info->type, RZ_GRAPH_NODE_TYPE_ICFG, "info type");
 	mu_assert_eq(info->icfg.address, 0x1030, "info address");
 	mu_assert_true(info->icfg.is_malloc, "info is_malloc");
 
-	info = rz_graph_get_node_info_data(rz_graph_node_get_data_mut(rz_graph_get_node_at(g, 10)));
+	info = find_icfg_node_by_addr(g, 0x1050);
+	mu_assert_notnull(info, "find iCFG node 0x1050");
 	mu_assert_eq(info->type, RZ_GRAPH_NODE_TYPE_ICFG, "info type");
 	mu_assert_eq(info->icfg.address, 0x1050, "info address");
 	mu_assert_true(info->icfg.is_malloc, "info is_malloc");
