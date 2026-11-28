@@ -167,9 +167,18 @@ if get_option('enable_tests')
     unit_test_env.prepend('PATH', test_env_common_path)
   endif
 
-  foreach test : tests
+  # Unit tests of internal (RZ_IPI) functions, mapped to the objects of the
+  # library they test. RZ_IPI symbols are not exported from the shared
+  # libraries, so these tests link the objects of the mapped library
+  # directly (see `objects:` below).
+  tests_internal = {
+    'inquiry_ipi': rz_inquiry.extract_all_objects(recursive: true),
+  }
+
+  foreach test : tests + tests_internal.keys()
     exe = executable('test_@0@'.format(test), 'test_@0@.c'.format(test),
       include_directories: [platform_inc, '.'],
+      objects: tests_internal.get(test, []),
       dependencies: [
         rz_util_dep,
         rz_main_dep,
