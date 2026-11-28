@@ -194,11 +194,15 @@ static void run_rz_test_init_args(const RunRzTest *rrt, const char *rizin_cmd, R
 	run_rz_test_add_args_from_list(args, rrt->files);
 }
 
+// Built-in env vars set by run_rz_test_init_envs: ANSICON, COLUMNS, RZ_COLOR, RZ_UTF8, RZ_NOPLUGINS
+#define RUN_RZ_TEST_DEFAULT_ENV_COUNT 5
+#define RUN_RZ_TEST_DEFAULT_COLUMNS   "80"
+
 static void run_rz_test_init_envs(const RunRzTest *rrt, const char ***envvars_o, const char ***envvals_o, size_t *env_size_o) {
 	RzListIter *it = NULL;
 	char *env = NULL;
 	size_t env_size = 0;
-	const size_t reserve = 4 + rz_list_length(rrt->envs);
+	const size_t reserve = RUN_RZ_TEST_DEFAULT_ENV_COUNT + rz_list_length(rrt->envs);
 	const char **envvars = RZ_NEWS0(const char *, reserve);
 	const char **envvals = RZ_NEWS0(const char *, reserve);
 
@@ -212,6 +216,16 @@ static void run_rz_test_init_envs(const RunRzTest *rrt, const char ***envvars_o,
 #if __WINDOWS__
 	RUN_RZ_TEST_ENV_SET("ANSICON", "1");
 #endif
+	bool has_columns = false;
+	rz_list_foreach (rrt->envs, it, env) {
+		if (RZ_STR_EQ(env, "COLUMNS") || rz_str_startswith(env, "COLUMNS=")) {
+			has_columns = true;
+			break;
+		}
+	}
+	if (!has_columns) {
+		RUN_RZ_TEST_ENV_SET("COLUMNS", RUN_RZ_TEST_DEFAULT_COLUMNS);
+	}
 	RUN_RZ_TEST_ENV_SET("RZ_COLOR", rrt->color ? "1" : "0");
 	RUN_RZ_TEST_ENV_SET("RZ_UTF8", rrt->utf8 ? "1" : "0");
 	if (!rrt->load_plugins) {
