@@ -1282,10 +1282,10 @@ static void build_synthetic_pe64(ut8 *buf, ut16 machine) {
 	rz_write_le32(buf + 0x618, 0x1020);
 	rz_write_le32(buf + 0x61c, 0x1040);
 	rz_write_le32(buf + 0x620, 0x2010);
-	/* Entry 3: skipped (UnwindData & 1) */
+	/* Entry 3: skipped (UnwindData & 1, unresolved target slot) */
 	rz_write_le32(buf + 0x624, 0x1040);
 	rz_write_le32(buf + 0x628, 0x1060);
-	rz_write_le32(buf + 0x62c, 0x3001);
+	rz_write_le32(buf + 0x62c, 0x30f1);
 	/* Entry 4: skipped (BeginAddress in non-executable .rdata) */
 	rz_write_le32(buf + 0x630, 0x2040);
 	rz_write_le32(buf + 0x634, 0x2060);
@@ -1434,6 +1434,34 @@ bool test_bin_pe64_function_ranges(void) {
 	mu_assert_true(rz_analysis_function_max_addr(fcn0) <= 0x140001008ULL, "entry 0 intersected with analysis.to");
 	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x140001010ULL), "out-of-limit entry 1 skipped");
 	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x140001030ULL), "out-of-limit leaf skipped");
+	rz_core_free(core);
+
+	/* 6. Chained UNW_FLAG_CHAININFO coalescing and bit-0 indirected hot/cold split */
+	memset(buf, 0, sizeof(buf));
+	build_synthetic_pe64(buf, 0x8664);
+	/* Populate chained parent RUNTIME_FUNCTION after UNWIND_INFO at RVA 0x2010 (paddr 0x410 + 4) -> Entry 1 (0x1010..0x1020) */
+	rz_write_le32(buf + 0x414, 0x1010);
+	rz_write_le32(buf + 0x418, 0x1020);
+	rz_write_le32(buf + 0x41c, 0x2000);
+	/* Entry 3 (0x1040..0x1060): bit-0 indirection to Entry 0 at .pdata RVA 0x3000 -> non-contiguous hot/cold split */
+	rz_write_le32(buf + 0x62c, 0x3001);
+
+	core = rz_core_new();
+	f = rz_core_file_open(core, "malloc://2048", RZ_PERM_RW, 0);
+	mu_assert_notnull(f, "open malloc file for chained pe64 test");
+	mu_assert_true(rz_io_pwrite_at(core->io, 0, buf, sizeof(buf)), "write chained pe64");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load chained pe64");
+	bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "cur binfile chained");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "chained function ranges vector");
+	mu_assert_eq(rz_pvector_len(franges), 2, "two primary ranges after chaining");
+	fr0 = rz_pvector_at(franges, 0);
+	fr1 = rz_pvector_at(franges, 1);
+	mu_assert_eq(fr0->start, 0x140001000ULL, "hot/cold split range 0 start");
+	mu_assert_eq(fr0->end, UT64_MAX, "bit-0 non-contiguous chain opens range 0 end");
+	mu_assert_eq(fr1->start, 0x140001010ULL, "coalesced range 1 start");
+	mu_assert_eq(fr1->end, 0x140001040ULL, "contiguous UNW_FLAG_CHAININFO extends range 1 end");
 	rz_core_free(core);
 	mu_end;
 }
