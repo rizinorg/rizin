@@ -1240,12 +1240,16 @@ RZ_API RZ_OWN RzBitVector *rz_bv_sub(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBit
 
 /**
  * Result of x = (x * y) mod 2^length
+ * Both operands must have the same length.
  * \param x RzBitVector, Operand
  * \param y RzBitVector, Operand
  * \return True for success, false in case of failure.
  */
 RZ_API bool rz_bv_mul_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNULL RzBitVector *y) {
-	rz_return_val_if_fail(x && y, false);
+	// The lengths must be checked here: the inner additions only ever see x's
+	// length, so mismatched operands would otherwise silently "succeed" with
+	// a truncated product.
+	rz_return_val_if_fail(x && y && x->len == y->len, false);
 	RzBitVector dup;
 	rz_bv_init(&dup, x->len);
 	rz_bv_copy(&dup, x);

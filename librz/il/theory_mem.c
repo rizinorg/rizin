@@ -4,19 +4,19 @@
 
 #include <rz_il/rz_il_vm.h>
 #include <rz_il/rz_il_opcodes.h>
+#include "il_pure.h"
 
-void *rz_il_handler_load(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_load(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpArgsLoad *op_load = &op->op.load;
 
 	RzBitVector *addr = rz_il_evaluate_bitv(vm, op_load->key);
 	if (!addr) {
-		return NULL;
+		return false;
 	}
 	RzBitVector *ret = rz_il_vm_mem_load(vm, op_load->mem, addr);
 	rz_bv_free(addr);
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return ret;
+	return pure_result_bitv(out, ret);
 }
 
 bool rz_il_handler_store(RzILVM *vm, RzILOpEffect *op) {
@@ -38,18 +38,17 @@ bool rz_il_handler_store(RzILVM *vm, RzILOpEffect *op) {
 	return ret;
 }
 
-void *rz_il_handler_loadw(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_loadw(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpArgsLoadW *op_loadw = &op->op.loadw;
 
 	RzBitVector *addr = rz_il_evaluate_bitv(vm, op_loadw->key);
 	if (!addr) {
-		return NULL;
+		return false;
 	}
 	RzBitVector *ret = rz_il_vm_mem_loadw(vm, op_loadw->mem, addr, op_loadw->n_bits);
 	rz_bv_free(addr);
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return ret;
+	return pure_result_bitv(out, ret);
 }
 
 bool rz_il_handler_storew(RzILVM *vm, RzILOpEffect *op) {
