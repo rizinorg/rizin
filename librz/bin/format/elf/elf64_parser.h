@@ -31,6 +31,7 @@ RzPVector /*<RzBinField *>*/ *elf64_fields(RzBinFile *bf);
 ut64 elf64_size(RzBinFile *bf);
 RzPVector /*<char *>*/ *elf64_libs(RzBinFile *bf);
 RzPVector /*<RzBinReloc *>*/ *elf64_relocs(RzBinFile *bf);
+RzVector /*<RzInterval>*/ *elf64_function_ranges(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RZ_OUT bool *is_vaddr);
 int elf64_get_file_type(RzBinFile *bf);
 char *elf64_regstate(RzBinFile *bf);
 void elf64_destroy(RzBinFile *bf);
