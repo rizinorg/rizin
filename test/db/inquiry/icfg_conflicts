@@ -548,3 +548,37 @@ addr size jump fail
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=Merge block ending in self-loop jump with fallthrough predecessor.
+FILE==
+ARGS=-a arm -b 64 -E little
+CMDS=<<EOF
+wx 200440f91f8c04f1c9ffff54c0035fd6
+pd 4
+aIf @ 0
+pdf @ 0
+ablt
+afbt @ 0
+EOF
+EXPECT=<<EOF
+            0x00000000      ldr   x0, [x1, 8]
+            0x00000004      cmp   x0, 0x123
+            0x00000008      b.ls  0
+            0x0000000c      ret
+            ; CODE XREF from inq.0x0 @ 0x8
+/ inq.0x0();
+|           0x00000000      ldr   x0, [x1, 8]
+|           0x00000004      cmp   x0, 0x123
+|           0x00000008      b.ls  inq.0x0
+\           0x0000000c      ret
+addr size traced ninstr jump       fail       fcns        calls xrefs       
+----------------------------------------------------------------------------
+ 0x0   12      0      3 0x00000000 0x0000000c  0x00000000        0x00000008
+ 0xc    4      0      1                        0x00000000       
+addr size jump fail 
+--------------------
+ 0x0   12  0x0  0xc
+ 0xc    4   -1   -1
+EOF
+EXPECT_ERR=
+RUN
