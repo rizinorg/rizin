@@ -359,8 +359,7 @@ rz_riscv_lift_instr(RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnal
  * then the FP registers, then fcsr.
  */
 static const char *riscv_bound_regs[(RZ_ARRAY_SIZE(riscv_integer_reg_names) - 2) // minus "zero" and NULL
-	+ RZ_ARRAY_SIZE(riscv_freg_names)
-	+ 1 // fcsr
+	+ RZ_ARRAY_SIZE(riscv_freg_names) + 1 // fcsr
 	+ 1]; // NULL
 
 static const char **riscv_reg_bindings(void) {

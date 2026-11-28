@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mostafa Mahmoud <ubermenchun@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
 #ifndef RISCV_IL_FD_COMPRESSED_H
 #define RISCV_IL_FD_COMPRESSED_H
 

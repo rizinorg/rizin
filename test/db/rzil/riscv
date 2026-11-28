@@ -117,3 +117,663 @@ ABCDEFGH
 a0 = 0x0000000000000000
 EOF
 RUN
+
+NAME=riscv-tests F/D rv32ud-fadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-fclass
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fclass
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-fcmp
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fcmp
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-fcvt
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fcvt
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-fcvt_w
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fcvt_w
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-fdiv
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fdiv
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-fmadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fmadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-fmin
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-fmin
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-ldst
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-ldst
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32ud-recoding
+FILE=bins/elf/riscv/fd/riscv-tests/rv32ud-recoding
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fclass
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fclass
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fcmp
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fcmp
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fcvt
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fcvt
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fcvt_w
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fcvt_w
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fdiv
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fdiv
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fmadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fmadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-fmin
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-fmin
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-ldst
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-ldst
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-move
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-move
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv32uf-recoding
+FILE=bins/elf/riscv/fd/riscv-tests/rv32uf-recoding
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fclass
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fclass
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fcmp
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fcmp
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fcvt
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fcvt
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fcvt_w
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fcvt_w
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fdiv
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fdiv
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fmadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fmadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-fmin
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-fmin
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-ldst
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-ldst
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-move
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-move
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-recoding
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-recoding
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64ud-structural
+FILE=bins/elf/riscv/fd/riscv-tests/rv64ud-structural
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fclass
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fclass
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fcmp
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fcmp
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fcvt
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fcvt
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fcvt_w
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fcvt_w
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fdiv
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fdiv
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fmadd
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fmadd
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-fmin
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-fmin
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-ldst
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-ldst
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-move
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-move
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=riscv-tests F/D rv64uf-recoding
+FILE=bins/elf/riscv/fd/riscv-tests/rv64uf-recoding
+CMDS=<<EOF
+e io.cache=1
+e rzil.step.events.halt_on_exc=none
+s entry0
+aezi
+aezsu loc.rvtest_exit
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0000000000000000
+EOF
+RUN

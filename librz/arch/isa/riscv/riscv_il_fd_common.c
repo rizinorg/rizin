@@ -569,159 +569,159 @@ static RZ_INLINE RzILOpEffect *fd_lift_fmv_from_x(RzFloatFormat format,
 	return fd_set_reg_bv(format, frd, value);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_load(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_load(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_load(format, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_store(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_store(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_store(format, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_add(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_add(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_binary(format, FD_BINARY_ADD, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_sub(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_sub(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_binary(format, FD_BINARY_SUB, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_mul(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_mul(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_binary(format, FD_BINARY_MUL, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_div(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_div(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_binary(format, FD_BINARY_DIV, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_sqrt(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_sqrt(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_sqrt(format, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmadd(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmadd(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_mad(format, FD_MAD_ADD, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmsub(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmsub(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_mad(format, FD_MAD_SUB, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fnmadd(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fnmadd(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_mad(format, FD_MAD_NEGATED_ADD, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fnmsub(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fnmsub(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_mad(format, FD_MAD_NEGATED_SUB, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fsgnj(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fsgnj(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_sign_injection(format, FD_SIGN_COPY, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fsgnjn(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fsgnjn(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_sign_injection(format, FD_SIGN_NEGATE, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fsgnjx(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fsgnjx(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_sign_injection(format, FD_SIGN_XOR, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmin(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmin(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_minmax(format, false, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmax(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmax(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_minmax(format, true, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_feq(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_feq(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_compare(format, FD_COMPARE_EQ, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_flt(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_flt(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_compare(format, FD_COMPARE_LT, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fle(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fle(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_compare(format, FD_COMPARE_LE, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fclass(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fclass(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_class(format, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_w(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_w(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_int(format, false, 32, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_wu(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_wu(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_int(format, true, 32, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_l(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_l(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_int(format, false, 64, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_lu(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_lu(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_int(format, true, 64, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_w(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_w(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_from_int(format, FD_INT32_SIGNED, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_wu(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_wu(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_from_int(format, FD_INT32_UNSIGNED, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_l(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_l(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_from_int(format, FD_INT64_SIGNED, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_lu(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_from_lu(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_from_int(format, FD_INT64_UNSIGNED, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_format(RzFloatFormat destination_format,
-	RzFloatFormat source_format, RzAnalysis *analysis, RzAnalysisOp *op,
-	cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fcvt_format(RzFloatFormat destination_format,
+	RzFloatFormat source_format, RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op,
+	RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fcvt_format(destination_format, source_format, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmv_to_x(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmv_to_x(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fmv_to_x(format, analysis, insn, current_addr);
 }
 
-RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmv_from_x(RzFloatFormat format,
-	RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn, ut64 current_addr, size_t size) {
+RZ_OWN RZ_IPI RzILOpEffect *riscv_il_fd_lift_fmv_from_x(RzFloatFormat format,
+	RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) {
 	return fd_lift_fmv_from_x(format, analysis, insn, current_addr);
 }
 
