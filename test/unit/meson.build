@@ -172,7 +172,7 @@ if get_option('enable_tests')
   # libraries, so these tests link the objects of the mapped library
   # directly (see `objects:` below).
   tests_internal = {
-    'inquiry_ipi': rz_inquiry.extract_all_objects(recursive: true),
+    'inquiry_absint': rz_inquiry.extract_all_objects(recursive: true),
   }
 
   foreach test : tests + tests_internal.keys()
