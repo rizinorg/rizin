@@ -15,7 +15,7 @@ extern "C" {
 
 typedef union {
 	RzBitVector *bv;
-	RzILBool *b;
+	RzILBool b;
 	RzFloat *f;
 } RzValUnion;
 
@@ -24,11 +24,11 @@ typedef union {
  */
 typedef struct rz_il_val_t {
 	RzILTypePure type; ///< type of value
-	RzValUnion data; ///< data pointer
+	RzValUnion data; ///< data pointer (or the plain value for bools)
 } RzILVal;
 
 RZ_API RZ_OWN RzILVal *rz_il_value_new_bitv(RZ_OWN RZ_NONNULL RzBitVector *bv);
-RZ_API RZ_OWN RzILVal *rz_il_value_new_bool(RZ_OWN RZ_NONNULL RzILBool *b);
+RZ_API RZ_OWN RzILVal *rz_il_value_new_bool(RzILBool b);
 RZ_API RZ_OWN RzILVal *rz_il_value_new_float(RZ_OWN RZ_NONNULL RzFloat *f);
 RZ_API RZ_OWN RzILVal *rz_il_value_new_zero_of(RzILSortPure sort);
 RZ_API RZ_OWN RzILVal *rz_il_value_dup(RZ_NONNULL const RzILVal *val);

@@ -3,45 +3,49 @@
 
 #include <rz_il/rz_il_opcodes.h>
 #include <rz_il/rz_il_vm.h>
+#include "il_pure.h"
 
-void *rz_il_handler_msb(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_msb(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsMsb *op_msb = &op->op.msb;
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_msb->bv);
-	RzILBool *result = bv ? rz_il_bool_new(rz_bv_msb(bv)) : NULL;
+	if (!bv) {
+		return false;
+	}
+	bool result = rz_bv_msb(bv);
 	rz_bv_free(bv);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	return pure_result_bool(out, result);
 }
 
-void *rz_il_handler_lsb(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_lsb(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsLsb *op_lsb = &op->op.lsb;
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_lsb->bv);
-	RzILBool *result = bv ? rz_il_bool_new(rz_bv_lsb(bv)) : NULL;
+	if (!bv) {
+		return false;
+	}
+	bool result = rz_bv_lsb(bv);
 	rz_bv_free(bv);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	return pure_result_bool(out, result);
 }
 
-void *rz_il_handler_is_zero(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_is_zero(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsLsb *op_lsb = &op->op.lsb;
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_lsb->bv);
-	RzILBool *result = bv ? rz_il_bool_new(rz_bv_is_zero_vector(bv)) : NULL;
+	if (!bv) {
+		return false;
+	}
+	bool result = rz_bv_is_zero_vector(bv);
 	rz_bv_free(bv);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	return pure_result_bool(out, result);
 }
 
-void *rz_il_handler_neg(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_neg(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsNeg *neg = &op->op.neg;
 
@@ -51,12 +55,11 @@ void *rz_il_handler_neg(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 		rz_bv_free(bv_arg);
 	}
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return bv_result;
+	return pure_result_bitv(out, bv_result);
 }
 
-void *rz_il_handler_logical_not(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_logical_not(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsLogNot *op_not = &op->op.lognot;
 
@@ -66,57 +69,65 @@ void *rz_il_handler_logical_not(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *t
 		rz_bv_free(bv);
 	}
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_eq(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_eq(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsSle *op_sle = &op->op.sle;
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_sle->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_sle->y);
-	RzILBool *result = x && y ? rz_il_bool_new(rz_bv_eq(x, y)) : NULL;
+	if (!x || !y) {
+		rz_bv_free(x);
+		rz_bv_free(y);
+		return false;
+	}
+	bool result = rz_bv_eq(x, y);
 	rz_bv_free(x);
 	rz_bv_free(y);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	return pure_result_bool(out, result);
 }
 
-void *rz_il_handler_sle(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_sle(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsSle *op_sle = &op->op.sle;
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_sle->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_sle->y);
-	RzILBool *result = x && y ? rz_il_bool_new(rz_bv_sle(x, y)) : NULL;
+	if (!x || !y) {
+		rz_bv_free(x);
+		rz_bv_free(y);
+		return false;
+	}
+	bool result = rz_bv_sle(x, y);
 	rz_bv_free(x);
 	rz_bv_free(y);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	return pure_result_bool(out, result);
 }
 
-void *rz_il_handler_ule(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_ule(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsUle *op_ule = &op->op.ule;
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_ule->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_ule->y);
-	RzILBool *result = x && y ? rz_il_bool_new(rz_bv_ule(x, y)) : NULL;
+	if (!x || !y) {
+		rz_bv_free(x);
+		rz_bv_free(y);
+		return false;
+	}
+	bool result = rz_bv_ule(x, y);
 	rz_bv_free(x);
 	rz_bv_free(y);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	return pure_result_bool(out, result);
 }
 
-void *rz_il_handler_add(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_add(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsAdd *op_add = &op->op.add;
 
@@ -128,12 +139,11 @@ void *rz_il_handler_add(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 	}
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_append(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_append(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsAppend *op_append = &op->op.append;
 
@@ -153,12 +163,11 @@ void *rz_il_handler_append(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) 
 	rz_bv_free(low);
 	rz_bv_free(high);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_logical_and(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_logical_and(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsLogAnd *op_and = &op->op.logand;
 
@@ -170,12 +179,11 @@ void *rz_il_handler_logical_and(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *t
 	}
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_logical_or(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_logical_or(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsAdd *op_or = &op->op.logor;
 
@@ -187,12 +195,11 @@ void *rz_il_handler_logical_or(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *ty
 	}
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_logical_xor(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_logical_xor(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsAdd *op_xor = &op->op.logxor;
 
@@ -204,12 +211,11 @@ void *rz_il_handler_logical_xor(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *t
 	}
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_sub(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_sub(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsSub *op_sub = &op->op.sub;
 
@@ -222,30 +228,27 @@ void *rz_il_handler_sub(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 	}
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_mul(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_mul(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsMul *op_mul = &op->op.mul;
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_mul->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_mul->y);
-	// rz_bv_mul_inplace() does not check the lengths itself, unlike rz_bv_mul()
-	RzBitVector *result = x && y && x->len == y->len && rz_bv_mul_inplace(x, y) ? x : NULL;
+	RzBitVector *result = x && y && rz_bv_mul_inplace(x, y) ? x : NULL;
 	if (!result) {
 		rz_bv_free(x);
 	}
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_div(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_div(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsDiv *op_div = &op->op.div;
 
@@ -268,12 +271,11 @@ void *rz_il_handler_div(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 	rz_bv_free(x);
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_sdiv(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_sdiv(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsSdiv *op_sdiv = &op->op.sdiv;
 
@@ -283,12 +285,11 @@ void *rz_il_handler_sdiv(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 	rz_bv_free(x);
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_mod(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_mod(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsMod *op_mod = &op->op.mod;
 
@@ -300,12 +301,11 @@ void *rz_il_handler_mod(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 	}
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_smod(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_smod(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsSmod *op_smod = &op->op.smod;
 
@@ -315,95 +315,87 @@ void *rz_il_handler_smod(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 	rz_bv_free(x);
 	rz_bv_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_shiftl(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_shiftl(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsShiftLeft *op_shiftl = &op->op.shiftl;
 
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_shiftl->x);
 	RzBitVector *shift = rz_il_evaluate_bitv(vm, op_shiftl->y);
-	RzILBool *fill_bit = rz_il_evaluate_bool(vm, op_shiftl->fill_bit);
+	RzILBool fill_bit;
+	bool fill_ok = rz_il_evaluate_bool(vm, op_shiftl->fill_bit, &fill_bit);
 
 	RzBitVector *result = NULL;
-	if (bv && shift && fill_bit) {
-		rz_bv_lshift_fill(bv, rz_bv_to_ut32(shift), fill_bit->b);
+	if (bv && shift && fill_ok) {
+		rz_bv_lshift_fill(bv, rz_bv_to_ut32(shift), fill_bit);
 		result = bv;
 		bv = NULL;
 	}
 	rz_bv_free(shift);
 	rz_bv_free(bv);
-	rz_il_bool_free(fill_bit);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_shiftr(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_shiftr(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsShiftRight *op_shr = &op->op.shiftr;
 
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_shr->x);
 	RzBitVector *shift = rz_il_evaluate_bitv(vm, op_shr->y);
-	RzILBool *fill_bit = rz_il_evaluate_bool(vm, op_shr->fill_bit);
+	RzILBool fill_bit;
+	bool fill_ok = rz_il_evaluate_bool(vm, op_shr->fill_bit, &fill_bit);
 
 	RzBitVector *result = NULL;
-	if (bv && shift && fill_bit) {
-		rz_bv_rshift_fill(bv, rz_bv_to_ut32(shift), fill_bit->b);
+	if (bv && shift && fill_ok) {
+		rz_bv_rshift_fill(bv, rz_bv_to_ut32(shift), fill_bit);
 		result = bv;
 		bv = NULL;
 	}
 
 	rz_bv_free(shift);
 	rz_bv_free(bv);
-	rz_il_bool_free(fill_bit);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return result;
+	return pure_result_bitv(out, result);
 }
 
-void *rz_il_handler_bitv(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_bitv(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpArgsBV *op_bitv = &op->op.bitv;
 
 	RzBitVector *bv = rz_bv_dup(op_bitv->value);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return bv;
+	return pure_result_bitv(out, bv);
 }
 
-void *rz_il_handler_cast(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_cast(RzILVM *vm, RzILOpBitVector *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsCast *op_cast = &op->op.cast;
-	RzILBool *fill = rz_il_evaluate_bool(vm, op_cast->fill);
-	if (!fill) {
-		return NULL;
+	RzILBool fill;
+	if (!rz_il_evaluate_bool(vm, op_cast->fill, &fill)) {
+		return false;
 	}
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_cast->val);
 	if (!bv) {
-		rz_il_bool_free(fill);
-		return NULL;
+		return false;
 	}
 
 	RzBitVector *ret;
 	if (op_cast->length && op_cast->length <= 64 && bv->len <= 64) {
 		// small bitvectors: resizing in place is a plain mask/fill, it cannot fail
-		rz_bv_cast_inplace(bv, op_cast->length, fill->b);
+		rz_bv_cast_inplace(bv, op_cast->length, fill);
 		ret = bv;
 	} else {
 		ret = rz_bv_new(op_cast->length);
-		rz_bv_set_all(ret, fill->b);
+		rz_bv_set_all(ret, fill);
 		rz_bv_copy_nbits(ret, 0, bv, 0, RZ_MIN(bv->len, ret->len));
 		rz_bv_free(bv);
 	}
 
-	rz_il_bool_free(fill);
-
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return ret;
+	return pure_result_bitv(out, ret);
 }

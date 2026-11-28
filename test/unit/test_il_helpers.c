@@ -383,67 +383,57 @@ static bool test_il_bswap64() {
 
 static bool test_il_fneq() {
 	RzILVM *vm = rz_il_vm_new(0, 64, false, RZ_IL_EVENT_EXC_NONE);
-	RzILBool *vm_result = NULL;
+	RzILBool vm_result = false;
 	RzILOpBool *result = NULL;
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337 != NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337 != NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "NaN != 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "NaN != 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "NaN != NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "NaN != NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337 != 0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337 != 0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(0.1337001), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337001 != 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337001 != 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(-0.1337001), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337001 != -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337001 != -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 != -0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 != -0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 != 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 != 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 != -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 != -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fneq(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 != 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 != 0.1337");
 	rz_il_op_pure_free(result);
 
 	rz_il_vm_free(vm);
@@ -453,67 +443,57 @@ static bool test_il_fneq() {
 
 static bool test_il_feq() {
 	RzILVM *vm = rz_il_vm_new(0, 64, false, RZ_IL_EVENT_EXC_NONE);
-	RzILBool *vm_result = NULL;
+	RzILBool vm_result = false;
 	RzILOpBool *result = NULL;
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 == NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 == NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN == 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN == 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN == NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN == NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 == 0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 == 0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(0.1337001), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337001 == 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337001 == 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(-0.1337001), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337001 == -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337001 == -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 == -0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 == -0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 == 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 == 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 == -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 == -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_feq(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337 == 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337 == 0.1337");
 	rz_il_op_pure_free(result);
 
 	rz_il_vm_free(vm);
@@ -523,67 +503,57 @@ static bool test_il_feq() {
 
 static bool test_il_flt() {
 	RzILVM *vm = rz_il_vm_new(0, 64, false, RZ_IL_EVENT_EXC_NONE);
-	RzILBool *vm_result = NULL;
+	RzILBool vm_result = false;
 	RzILOpBool *result = NULL;
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 < NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 < NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN < 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN < 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN < NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN < NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337 < 0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337 < 0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(0.1337001), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337001 < 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337001 < 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(-0.1337001), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337001 < -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337001 < -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 < -0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 < -0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 < 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 < 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 < -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 < -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_flt(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 < 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 < 0.1337");
 	rz_il_op_pure_free(result);
 
 	rz_il_vm_free(vm);
@@ -593,67 +563,57 @@ static bool test_il_flt() {
 
 static bool test_il_fle() {
 	RzILVM *vm = rz_il_vm_new(0, 64, false, RZ_IL_EVENT_EXC_NONE);
-	RzILBool *vm_result = NULL;
+	RzILBool vm_result = false;
 	RzILOpBool *result = NULL;
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 <= NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 <= NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN <= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN <= 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN <= NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN <= NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337 <= 0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337 <= 0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(0.1337001), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337001 <= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337001 <= 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(-0.1337001), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337001 <= -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337001 <= -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 <= -0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 <= -0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 <= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 <= 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 <= -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 <= -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fle(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337 <= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337 <= 0.1337");
 	rz_il_op_pure_free(result);
 
 	rz_il_vm_free(vm);
@@ -663,67 +623,57 @@ static bool test_il_fle() {
 
 static bool test_il_fgt() {
 	RzILVM *vm = rz_il_vm_new(0, 64, false, RZ_IL_EVENT_EXC_NONE);
-	RzILBool *vm_result = NULL;
+	RzILBool vm_result = false;
 	RzILOpBool *result = NULL;
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 > NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 > NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN > 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN > 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN > NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN > NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 > 0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 > 0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(0.1337001), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337001 > 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337001 > 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(-0.1337001), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337001 > -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337001 > -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 > -0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 > -0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 > 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 > 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 > -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 > -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fgt(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 > 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 > 0.1337");
 	rz_il_op_pure_free(result);
 
 	rz_il_vm_free(vm);
@@ -733,67 +683,57 @@ static bool test_il_fgt() {
 
 static bool test_il_fge() {
 	RzILVM *vm = rz_il_vm_new(0, 64, false, RZ_IL_EVENT_EXC_NONE);
-	RzILBool *vm_result = NULL;
+	RzILBool vm_result = false;
 	RzILOpBool *result = NULL;
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 >= NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 >= NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN >= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN >= 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(F32_NAN), rz_il_op_new_float_from_f32(F32_NAN));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "NaN >= NaN");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "NaN >= NaN");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "0.1337 >= 0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "0.1337 >= 0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(0.1337001), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337001 >= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337001 >= 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(-0.1337001), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337001 >= -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337001 >= -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337001));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 >= -0.1337001");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 >= -0.1337001");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_false(vm_result->b, "-0.1337 >= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_false(vm_result, "-0.1337 >= 0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(-0.1337), rz_il_op_new_float_from_f32(-0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "-0.1337 >= -0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "-0.1337 >= -0.1337");
 	rz_il_op_pure_free(result);
 
 	result = rz_il_op_new_fge(rz_il_op_new_float_from_f32(0.1337), rz_il_op_new_float_from_f32(0.1337));
-	vm_result = rz_il_evaluate_bool(vm, result);
-	mu_assert_true(vm_result->b, "0.1337 >= 0.1337");
-	rz_il_bool_free(vm_result);
+	mu_assert_true(rz_il_evaluate_bool(vm, result, &vm_result), "bool eval");
+	mu_assert_true(vm_result, "0.1337 >= 0.1337");
 	rz_il_op_pure_free(result);
 
 	rz_il_vm_free(vm);

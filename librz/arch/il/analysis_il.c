@@ -565,7 +565,7 @@ RZ_API bool rz_analysis_il_vm_set_bool(RZ_NONNULL RzAnalysis *analysis, RZ_NULLA
 		return false;
 	}
 
-	RzILVal *val = rz_il_value_new_bool(rz_il_bool_new(value));
+	RzILVal *val = rz_il_value_new_bool(value);
 	return analysis_il_vm_set(analysis, var_name, val);
 }
 
