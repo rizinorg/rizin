@@ -507,9 +507,9 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp(bool swap) {
 bool test_absint_cfg_multi_entry_fallthrough_jmp_before() {
 	RzICFG *icfg = rz_icfg_new();
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
-		"400880d2"  // 0x00  mov   x0, 0x42   <--
-		"1f8c04f1"  // 0x04  cmp   x0, 0x123     |
-		"c9ffff54"  // 0x08  b.ls  0          ---
+		"200440f9"  // 0x00  ldr	 x0, [x1, #8] <--
+		"1f8c04f1"  // 0x04  cmp   x0, 0x123       |
+		"c9ffff54"  // 0x08  b.ls  0            ---
 		"c0035fd6"  // 0x0c  ret
 		// clang-format on
 	);
@@ -528,10 +528,9 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_before() {
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10008);
 	mu_assert_notnull(fcn, "analysis function");
-	mu_assert_eq(rz_pvector_len(fcn->bbs), 3, "analysis block count");
-	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x10008, 0x10008, UT64_MAX);
-	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 1), 0x10008, 0x1000c, 0x10000, 0x1000c);
-	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 2), 0x1000c, 0x10010, UT64_MAX, UT64_MAX);
+	mu_assert_eq(rz_pvector_len(fcn->bbs), 2, "analysis block count");
+	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x1000c, 0x10000, 0x1000c);
+	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 1), 0x1000c, 0x10010, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
 	mu_end;
