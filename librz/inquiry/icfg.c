@@ -67,6 +67,9 @@ RZ_IPI char *rz_icfg_node_str(const RzICFGNode *node) {
 }
 
 static bool icfg_proc_memberships_contains(const RzICFGNode *node, ut64 proc_membership) {
+	if (node->memberships_n == 0) {
+		return false;
+	}
 	if (node->memberships_n > 1) {
 		return rz_set_u_contains(node->proc_memberships.set, proc_membership);
 	}
