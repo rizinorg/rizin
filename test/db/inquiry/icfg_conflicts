@@ -486,3 +486,32 @@ EOF
 EXPECT_ERR=
 RUN
 
+# The result should be a single block.
+# Because legacy RzAnalysis doesn't treat calls as block ending instructions.
+NAME=Merge of an call and fallthrough blocks. (Indirect call)
+FILE==
+CMDS=<<EOF
+wx 89c1ff14cde0000008c3
+pd 3
+aIf @ 0
+pdf @ 0
+ablt
+afbt @ 0
+EOF
+EXPECT=<<EOF
+            0x00000000      mov   ecx, eax
+            0x00000002      call  qword [rcx*8+0x80000e0]
+            0x00000009      ret
+/ inq.0x0();
+|           0x00000000      mov   ecx, eax
+|           0x00000002      call  qword [rcx*8+0x80000e0]
+\           0x00000009      ret
+addr size traced ninstr jump fail fcns        calls xrefs 
+----------------------------------------------------------
+ 0x0   10      0      3            0x00000000       
+addr size jump fail 
+--------------------
+ 0x0   10   -1   -1
+EOF
+EXPECT_ERR=
+RUN
