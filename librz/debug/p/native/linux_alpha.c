@@ -336,4 +336,4 @@ RzDebugPlugin rz_debug_plugin_native = {
 	.breakpoint = rz_debug_native_bp,
 	.drx = rz_debug_native_drx,
 	.gcore = rz_debug_gcore,
-}
+};
