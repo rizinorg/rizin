@@ -574,27 +574,25 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 	const RzGraphNode *to_ft_node = NULL;
 	RzGraphEdge *e;
 	rz_iterator_foreach(&out_iter, e) {
+		n_total++;
 		RzICFGEdgeType type = (utptr)rz_graph_edge_get_data(e);
 		switch (type) {
 		case RZ_ICFG_EDGE_TYPE_CALL:
-			n_total++;
 			n_calls++;
 			break;
 		case RZ_ICFG_EDGE_TYPE_FALLTHROUGH:
-			n_total++;
 			n_falltrhu++;
 			to_ft_node = rz_graph_edge_get_to(e);
 			break;
 		default:
-			n_total++;
 			break;
 		}
 	}
 	rz_iterator_fini(&out_iter);
-	if (!to_ft_node || n_total != 2 || n_calls != 1 || n_falltrhu != 1) {
-		// This node doesn't have exactly one outgoing call and one outgoing
-		// fallthrough edge. The corresponding RzAnalysisBlocks cannot be merged
-		// together.
+	if (!to_ft_node || n_total - n_calls != 1 || n_falltrhu != 1) {
+		// This node doesn't have exactly one outgoing fallthrough edge.
+		// Call edges are ignored.
+		// The RzAnalysisBlocks cannot be merged together.
 		return;
 	}
 	// Check the fall_through node for any other incoming edge.
