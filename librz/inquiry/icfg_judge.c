@@ -299,22 +299,28 @@ static ICFGNodeVerdict rz_icfg_node_judge(
 
 	ut64 node_addr = node->addr;
 	ut64 node_addr_end = node->addr + node->size;
-	RzBinObject *obj = rz_bin_cur_object(bin);
 
 	NodeScore score = { 0 };
 
-	const RzBinSymbol *symb;
-	if ((symb = rz_bin_object_get_symbol_at(obj, node_addr, true)) && is_fcn_symb(symb->type)) {
-		if (icfg->heuristics & RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE) {
-			// Early return due to heuristic.
-			return CFG_CONFLICT_VERDICT_FCN_ENTRY;
+	RzBinObject *obj;
+	if ((obj = rz_bin_cur_object(bin))) {
+		const RzBinSymbol *symb;
+		if ((symb = rz_bin_object_get_symbol_at(obj, node_addr, true)) && is_fcn_symb(symb->type)) {
+			if (icfg->heuristics & RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE) {
+				// Early return due to heuristic.
+				return CFG_CONFLICT_VERDICT_FCN_ENTRY;
+			}
+			score_add(CFG_CONFLICT_OBSV_FCN_SYMBOL, &score);
+			if (symb->is_imported) {
+				score_add(CFG_CONFLICT_OBSV_IMPORT, &score);
+			}
+		} else if (rz_pvector_len(obj->symbols) != 0) {
+			score_add(CFG_CONFLICT_OBSV_NO_SYMB, &score);
 		}
-		score_add(CFG_CONFLICT_OBSV_FCN_SYMBOL, &score);
-		if (symb->is_imported) {
-			score_add(CFG_CONFLICT_OBSV_IMPORT, &score);
+		ut64 bin_entry = rz_bin_get_first_entrypoint(obj);
+		if (node_addr < bin_entry) {
+			score_add(CFG_CONFLICT_OBSV_BEFORE_BIN_ENTRY, &score);
 		}
-	} else if (rz_pvector_len(obj->symbols) != 0) {
-		score_add(CFG_CONFLICT_OBSV_NO_SYMB, &score);
 	}
 
 	// CHARACTERISTICS: Block
@@ -325,11 +331,6 @@ static ICFGNodeVerdict rz_icfg_node_judge(
 		goto verdict;
 	} else if (!(map->perm & RZ_PERM_X)) {
 		score_add(CFG_CONFLICT_OBSV_NOT_X_MAPPED, &score);
-	}
-
-	ut64 bin_entry = rz_bin_get_first_entrypoint(obj);
-	if (node_addr < bin_entry) {
-		score_add(CFG_CONFLICT_OBSV_BEFORE_BIN_ENTRY, &score);
 	}
 
 	// CHARACTERISTICS: Node incoming edges
