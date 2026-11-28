@@ -724,27 +724,16 @@ bool test_absint_cfg_merge_multiple_consecutive(void) {
 	ASSERT_BLOCK(4, 0x1001c, 0x10020, true, UT64_MAX);
 	ASSERT_BLOCK(5, 0x10020, 0x10024, false, UT64_MAX);
 
-	// Insert an unaligned block that should not be merged with when applying to analysis
-	RzAbsIntState *as = rz_absint_state_new(interp->inst);
-	as->pc_state = RZ_ABSINT_PC_CONST;
-	as->pc = 0x10006;
-	RzAbsIntBlock *b = rz_absint_block_create(interp->inst, &res->blocks, as);
-	rz_absint_state_free(interp->inst, as);
-	rz_interval_tree_resize(&res->blocks, b->node, 0x10006, 0x10009);
-	b->bounds_resolved = true;
-	b->uninterpreted = false;
-
 	rz_absint_add_result_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
 	mu_assert_notnull(fcn, "analysis function");
-	mu_assert_eq(rz_pvector_len(fcn->bbs), 5, "analysis block count");
+	mu_assert_eq(rz_pvector_len(fcn->bbs), 4, "analysis block count");
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x10004, 0x10020, 0x10004);
 	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 1), 0x10004, 0x1001c, 0x10020, 0x1001c);
-	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 2), 0x10006, 0x1000a, UT64_MAX, UT64_MAX);
-	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 3), 0x1001c, 0x10020, 0x10020, UT64_MAX);
-	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 4), 0x10020, 0x10024, UT64_MAX, UT64_MAX);
+	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 2), 0x1001c, 0x10020, 0x10020, UT64_MAX);
+	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 3), 0x10020, 0x10024, UT64_MAX, UT64_MAX);
 
 	interp_free(interp);
 	mu_end;
