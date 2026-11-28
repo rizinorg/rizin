@@ -1437,6 +1437,124 @@ bool test_bin_pe64_function_ranges(void) {
 	rz_core_free(core);
 	mu_end;
 }
+
+bool test_bin_function_ranges_print(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *f = rz_core_file_open(core, "malloc://64", RZ_PERM_RW, 0);
+	mu_assert_notnull(f, "open malloc file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load raw bin");
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "cur binfile");
+	mu_assert_notnull(bf->o, "cur bin object");
+
+	/* 1. bf->o == NULL returns false */
+	RzBinFile bf_no_obj = { 0 };
+	RzCmdStateOutput state;
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core), "init table");
+	mu_assert_false(rz_core_bin_function_ranges_print(core, &bf_no_obj, &state), "bf->o == NULL fails");
+	rz_cmd_state_output_fini(&state);
+
+	/* 2. Populate maps and edge-case function ranges */
+	if (!bf->o->maps) {
+		bf->o->maps = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
+		mu_assert_notnull(bf->o->maps, "alloc maps");
+	}
+	RzBinMap *m0 = RZ_NEW0(RzBinMap);
+	RzBinMap *m1 = RZ_NEW0(RzBinMap);
+	if (!m0 || !m1) {
+		rz_bin_map_free(m0);
+		rz_bin_map_free(m1);
+		rz_core_free(core);
+		mu_fail("alloc maps");
+		return false;
+	}
+	m0->vaddr = 0x1000;
+	m0->vsize = 0x200;
+	m0->paddr = 0x10;
+	m0->psize = 0x200;
+	m0->perm = RZ_PERM_RX;
+	rz_pvector_push(bf->o->maps, m0);
+
+	m1->vaddr = 0x2000;
+	m1->vsize = 0x200;
+	m1->paddr = UT64_MAX - 0x10;
+	m1->psize = 0x200;
+	m1->perm = RZ_PERM_RX;
+	rz_pvector_push(bf->o->maps, m1);
+
+	RzPVector *franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "function ranges vector");
+	rz_pvector_push(franges, NULL);
+	rz_pvector_push(franges, rz_bin_function_range_new(UT64_MAX, 0x1050));
+	rz_pvector_push(franges, rz_bin_function_range_new(0x1000, 0x1040));
+	rz_pvector_push(franges, rz_bin_function_range_new(0x1080, UT64_MAX));
+	rz_pvector_push(franges, rz_bin_function_range_new(0x10c0, 0x10c0));
+	rz_pvector_push(franges, rz_bin_function_range_new(0x2000, 0x2100));
+	rz_pvector_push(franges, rz_bin_function_range_new(0x9000, 0x9020));
+
+	/* 3. rz_core_bin_print() dispatch: mask=0, unsupported mode, table, quiet, JSON */
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core), "init mask=0");
+	mu_assert_true(rz_core_bin_print(core, bf, 0, NULL, &state, NULL), "mask=0 succeeds");
+	rz_cmd_state_output_fini(&state);
+
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, core), "init standard");
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"unsupported STANDARD mode ignored");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cons_reset(core->cons);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core), "init table dispatch");
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"table dispatch succeeds");
+	rz_cmd_state_output_fini(&state);
+	const char *buf = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(strstr(buf, "[Function_ranges]"), "table header emitted");
+	mu_assert_notnull(strstr(buf, "0x00001000"), "table contains valid range");
+	rz_cons_reset(core->cons);
+
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, core), "init quiet dispatch");
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"quiet dispatch succeeds");
+	rz_cmd_state_output_fini(&state);
+	buf = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(strstr(buf, "0x00001000 64\n"), "quiet contains valid range");
+	mu_assert_notnull(strstr(buf, "0x00001080 0\n"), "quiet emits 0 size for UT64_MAX end");
+	rz_cons_reset(core->cons);
+
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core), "init json dispatch");
+	pj_o(state.d.pj);
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"json dispatch succeeds");
+	pj_end(state.d.pj);
+	const char *exp_va_json =
+		"{\"function_ranges\":["
+		"{\"start\":4096,\"end\":4160,\"size\":64},"
+		"{\"start\":4224,\"size\":0},"
+		"{\"start\":4288,\"size\":0},"
+		"{\"start\":8192,\"end\":8448,\"size\":256},"
+		"{\"start\":36864,\"end\":36896,\"size\":32}]}";
+	mu_assert_streq(pj_string(state.d.pj), exp_va_json, "va json output matches");
+	rz_cmd_state_output_fini(&state);
+
+	/* 4. io.va=false: unmapped v2p skipped, paddr+size overflow omits end */
+	rz_config_set_b(core->config, "io.va", false);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core), "init pa json");
+	mu_assert_true(rz_core_bin_function_ranges_print(core, bf, &state), "pa json succeeds");
+	const char *exp_pa_json =
+		"["
+		"{\"start\":16,\"end\":80,\"size\":64},"
+		"{\"start\":144,\"size\":0},"
+		"{\"start\":208,\"size\":0},"
+		"{\"start\":18446744073709551599,\"size\":256}]";
+	mu_assert_streq(pj_string(state.d.pj), exp_pa_json, "pa json skips unmapped and handles overflow");
+	rz_cmd_state_output_fini(&state);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1455,6 +1573,7 @@ bool all_tests() {
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
 	mu_run_test(test_bin_function_ranges_api);
 	mu_run_test(test_bin_pe64_function_ranges);
+	mu_run_test(test_bin_function_ranges_print);
 	return tests_passed != tests_run;
 }
 
