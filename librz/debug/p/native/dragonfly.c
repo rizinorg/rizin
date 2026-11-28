@@ -43,17 +43,62 @@ static bool rz_debug_native_step(RzDebug *dbg) {
 	return true;
 }
 
+static RzDebugProcess *dragonfly_build_process(RzDebug *dbg, int pid) {
+	RzDebugProcess *proc = NULL;
+	RzList *list = rz_list_newf((RzListFree)rz_debug_process_free);
+	if (list && bsd_pid_list(dbg, pid, list)) {
+		RzDebugProcess *p;
+		RzListIter *it;
+		rz_list_foreach (list, it, p) {
+			if (p->pid == pid) {
+				proc = p;
+				break;
+			}
+		}
+		if (proc) {
+			rz_list_split(list, proc);
+		}
+	}
+	rz_list_free(list);
+	if (!proc) {
+		proc = rz_debug_process_new(NULL, pid, -1, RZ_DBG_PROC_STOP);
+		if (!proc) {
+			return NULL;
+		}
+	}
+	if (!rz_list_append(dbg->processes, proc)) {
+		rz_debug_process_free(proc);
+		return NULL;
+	}
+	RzDebugThread *th = rz_debug_thread_new(pid, pid, RZ_DBG_THREAD_STOP, 0);
+	if (th && !rz_debug_thread_add(dbg, proc, th)) {
+		rz_debug_thread_free(th);
+	}
+	return proc;
+}
+
 static int rz_debug_native_attach(RzDebug *dbg, int pid) {
-	int ret = ptrace(PTRACE_ATTACH, pid, 0, 0);
-	if (ret != -1) {
-		RZ_LOG_ERROR("Trying to attach to %d\n", pid);
+	if (ptrace(PT_ATTACH, pid, 0, 0) == -1) {
 		rz_sys_perror("ptrace (PT_ATTACH)");
+		return -1;
+	}
+	int status;
+	if (waitpid(pid, &status, 0) == -1) {
+		rz_sys_perror("waitpid");
+		return -1;
+	}
+	if (!rz_debug_process_find(dbg, pid)) {
+		dragonfly_build_process(dbg, pid);
 	}
 	return pid;
 }
 
 static int rz_debug_native_detach(RzDebug *dbg, int pid) {
-	return ptrace(PT_DETACH, pid, NULL, 0);
+	int ret = ptrace(PT_DETACH, pid, NULL, 0);
+	if (ret == 0) {
+		rz_debug_process_remove(dbg, pid);
+	}
+	return ret;
 }
 
 static int rz_debug_native_continue_syscall(RzDebug *dbg, int pid, int num) {
@@ -91,6 +136,9 @@ static RzDebugReasonType rz_debug_native_wait(RzDebug *dbg, int pid) {
 	if (ret == -1) {
 		rz_sys_perror("waitpid");
 		return RZ_DEBUG_REASON_ERROR;
+	}
+	if (WIFEXITED(status) || WIFSIGNALED(status)) {
+		rz_debug_process_remove(dbg, ret);
 	}
 
 	RZ_LOG_DEBUG("rz_debug_native_wait: status=%d (0x%x) (return=%d)\n", status, status, ret);
@@ -151,16 +199,16 @@ static RzDebugReasonType rz_debug_native_wait(RzDebug *dbg, int pid) {
 #undef MAXPID
 #define MAXPID 99999
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_native_pids(RzDebug *dbg, int pid) {
-	RzList *list = rz_list_new();
+static RzList /*<RzDebugProcess *>*/ *rz_debug_native_pids(RzDebug *dbg, int pid) {
+	RzList *list = rz_list_newf((RzListFree)rz_debug_process_free);
 	if (!list) {
 		return NULL;
 	}
 	return bsd_pid_list(dbg, pid, list);
 }
 
-RZ_API RZ_OWN RzList /*<RzDebugPid *>*/ *rz_debug_native_threads(RzDebug *dbg, int pid) {
-	RzList *list = rz_list_new();
+RZ_API RZ_OWN RzList /*<RzDebugThread *>*/ *rz_debug_native_threads(RzDebug *dbg, int pid) {
+	RzList *list = rz_list_newf((RzListFree)rz_debug_thread_free);
 	if (!list) {
 		RZ_LOG_ERROR("Cannot create list\n");
 		return NULL;
@@ -398,21 +446,16 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_native_modules_get(RzDebug *dbg) {
 }
 
 static bool rz_debug_native_kill(RzDebug *dbg, int pid, int tid, int sig) {
-	bool ret = false;
 	if (pid == 0) {
 		pid = dbg->pid;
 	}
-	if (sig == SIGKILL && dbg->threads) {
-		rz_list_free(dbg->threads);
-		dbg->threads = NULL;
+	if (rz_sys_kill(pid, sig) == -1) {
+		return false;
 	}
-	if ((rz_sys_kill(pid, sig) != -1)) {
-		ret = true;
+	if (sig == SIGKILL) {
+		rz_debug_process_remove(dbg, pid);
 	}
-	if (errno == 1) {
-		ret = -true; // EPERM
-	}
-	return ret;
+	return true;
 }
 
 #if __i386__ || __x86_64__
