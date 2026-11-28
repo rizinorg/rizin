@@ -515,3 +515,36 @@ addr size jump fail
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=Merge self looping block. Not following impossible (not existing) fall_through edge.
+FILE==
+ARGS=-a arm -b 64 -E little
+CMDS=<<EOF
+wx 400880d21f8c04f1c9ffff54c0035fd6
+pd 4
+aIf @ 0
+echo "## b.ls will always branch to 0x0."
+pdf @ 0
+ablt
+afbt @ 0
+EOF
+EXPECT=<<EOF
+            0x00000000      mov   x0, 0x42                             ; 'B'
+            0x00000004      cmp   x0, 0x123
+            0x00000008      b.ls  0
+            0x0000000c      ret
+## b.ls will always branch to 0x0.
+            ; CODE XREF from inq.0x0 @ 0x8
+/ inq.0x0();
+|           0x00000000      mov   x0, 0x42                             ; 'B'
+|           0x00000004      cmp   x0, 0x123
+\           0x00000008      b.ls  inq.0x0
+addr size traced ninstr jump       fail fcns        calls xrefs       
+----------------------------------------------------------------------
+ 0x0   12      0      3 0x00000000       0x00000000        0x00000008
+addr size jump fail 
+--------------------
+ 0x0   12  0x0   -1
+EOF
+EXPECT_ERR=
+RUN
