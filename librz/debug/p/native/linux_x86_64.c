@@ -120,7 +120,7 @@ static RzList /*<RzDebugProcess *>*/ *rz_debug_native_pids(RzDebug *dbg, int pid
 	return linux_pid_list(pid, list);
 }
 
-RZ_API RZ_OWN RzList /*<RzDebugProcess *>*/ *rz_debug_native_threads(RzDebug *dbg, int pid) {
+RZ_API RZ_OWN RzList /*<RzDebugThread *>*/ *rz_debug_native_threads(RzDebug *dbg, int pid) {
 	RzList *list = rz_list_newf((RzListFree)rz_debug_thread_free);
 	if (!list) {
 		RZ_LOG_ERROR("Cannot create list\n");
