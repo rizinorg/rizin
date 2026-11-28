@@ -436,6 +436,9 @@ static bool node_needs_judgement(RzICFG *icfg,
 	const ConflictNode *cf_node,
 	const RzICFGNode *cf_icfg_node) {
 	rz_return_val_if_fail(cf_node->reason != CONFLICT_REASON_INVALID, false);
+	if (cf_icfg_node->unmapped) {
+		return false;
+	}
 	if (cf_node->reason & CONFLICT_REASON_CALL_IN || cf_node->reason & CONFLICT_REASON_CROSSES_ENTRY) {
 		return true;
 	}

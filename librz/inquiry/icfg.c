@@ -186,13 +186,24 @@ RZ_API void rz_icfg_set_heuristics(RZ_BORROW RzICFG *icfg, RzICFGHeuristics heur
 	icfg->heuristics = heuristics;
 }
 
-static RZ_OWN RzICFGNode *icfg_node_new(ut64 addr, size_t size, RZ_NONNULL const RzVector *insn_offsets) {
-	rz_return_val_if_fail(insn_offsets, NULL);
+/**
+ * \brief Creates an ICFGNode.
+ *
+ * \param addr The address of the node.
+ * \param size The size of the node. 0 if the node is not mapped in memory.
+ * \param insn_offsets The instruction offsets in the node. Can be NULL if \p size = 0.
+ */
+static RZ_OWN RzICFGNode *icfg_node_new(ut64 addr, size_t size, RZ_NULLABLE const RzVector *insn_offsets) {
+	rz_return_val_if_fail((size == 0) ^ (insn_offsets != NULL), NULL);
 	RzICFGNode *node = RZ_NEW0(RzICFGNode);
 	if (!node) {
 		return NULL;
 	}
 	node->addr = addr;
+	if (size == 0) {
+		node->unmapped = true;
+		return node;
+	}
 	node->size = size;
 	rz_vector_clone_into(&node->insn_offsets, insn_offsets);
 	return node;
@@ -409,12 +420,13 @@ RZ_API bool rz_icfg_prepare_edge(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 from, u
  * Or SZT_MAX in case of error.
  *
  * \param icfg The iCFG to update.
+ *
+ * \return The number of errors.
  */
 RZ_API size_t rz_icfg_apply(RZ_NONNULL RZ_BORROW RzICFG *icfg) {
 	rz_return_val_if_fail(icfg, SZT_MAX);
 
-	size_t existed = 0; // TODO: Remove after debug
-	size_t missing_node = 0;
+	size_t errors = 0;
 	ICFGEdge *edge;
 	rz_vector_foreach (&icfg->prepared_edges, edge) {
 		if (icfg->heuristics & RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0 && (edge->to == 0 || edge->from == 0)) {
@@ -423,17 +435,32 @@ RZ_API size_t rz_icfg_apply(RZ_NONNULL RZ_BORROW RzICFG *icfg) {
 		RzGraphStatus status = rz_graph_add_edge_by_id(icfg->graph, edge->from, edge->to, RZ_GRAPH_INT_AS_DATA(edge->type));
 		switch (status) {
 		case RZ_GRAPH_STATUS_OK:
-			break;
 		case RZ_GRAPH_STATUS_EXISTED:
-			existed++;
 			break;
-		case RZ_GRAPH_STATUS_MISSING_NODE:
-			RZ_LOG_DEBUG("missing node in edge: 0x%" PFMT64x " -> 0x%" PFMT64x " t: %" PFMT32d "n",
-				edge->from, edge->to, edge->type);
-			missing_node++;
+		case RZ_GRAPH_STATUS_MISSING_NODE: {
+			// The to node was never interpreted and never added to the graph.
+			// This means the assembly of that node is not mapped in memory.
+			// And was never interpreted.
+			RzGraphNode *from_node = rz_graph_find_node(icfg->graph, edge->from);
+			if (!from_node) {
+				errors++;
+				rz_warn_if_reached();
+			}
+			RzICFGNode *unmapped_node = icfg_node_new(edge->to, 0, NULL);
+			RzGraphNode *to_node;
+			if (rz_graph_add_node(icfg->graph, unmapped_node, &to_node) != RZ_GRAPH_STATUS_OK) {
+				rz_warn_if_reached();
+				errors++;
+			}
+			if (rz_graph_add_edge(icfg->graph, from_node, to_node, RZ_GRAPH_INT_AS_DATA(edge->type)) != RZ_GRAPH_STATUS_OK) {
+				rz_warn_if_reached();
+				errors++;
+			}
 			break;
+		}
 		case RZ_GRAPH_STATUS_ERR:
 		default:
+			errors++;
 			RZ_LOG_ERROR("icfg: Failed to add apply edge (0x%" PFMT64x ", 0x%" PFMT64x ", %" PFMT32d ") to iCFG.\n",
 				edge->from,
 				edge->to,
@@ -442,8 +469,7 @@ RZ_API size_t rz_icfg_apply(RZ_NONNULL RZ_BORROW RzICFG *icfg) {
 		}
 	}
 	rz_vector_clear(&icfg->prepared_edges);
-	(void)existed;
-	return missing_node;
+	return errors;
 }
 
 RZ_API bool rz_icfg_get_cfg(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 entry_point, RZ_OUT RzCFG *cfg_out) {
@@ -480,13 +506,14 @@ typedef struct {
 	RzAnalysisFunction *fcn;
 } ConvertBundle;
 
-bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
+static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 	ConvertBundle *bundle = vis->visitor_data;
 	RzICFGEdgeType type = (utptr)rz_graph_edge_get_data(e);
 	const RzGraphNode *from = rz_graph_edge_get_from(e);
 	const RzGraphNode *to = rz_graph_edge_get_to(e);
 	ut64 from_addr = rz_graph_node_get_id(from);
-	ut64 to_addr = rz_graph_node_get_id(to);
+	const RzICFGNode *to_node = rz_graph_node_get_data(to);
+	ut64 to_addr = to_node->addr;
 
 	const RzICFGNode *from_icfg_node = rz_graph_node_get_data(from);
 	ut16 *last_insn_off = rz_vector_tail((RzVector *)&from_icfg_node->insn_offsets);
@@ -505,7 +532,7 @@ bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		return true;
 	}
 	case RZ_ICFG_EDGE_TYPE_JUMP:
-		if (!rz_analysis_xrefs_set(bundle->analysis, xref_from_addr, to_addr, RZ_ANALYSIS_XREF_TYPE_CODE)) {
+		if (!to_node->unmapped && !rz_analysis_xrefs_set(bundle->analysis, xref_from_addr, to_addr, RZ_ANALYSIS_XREF_TYPE_CODE)) {
 			bundle->n_errors++;
 			rz_warn_if_reached();
 		}
@@ -522,7 +549,7 @@ bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		return true;
 	case RZ_ICFG_EDGE_TYPE_CALL:
 		// Don't follow call edges, just add them as xrefs.
-		if (!rz_analysis_xrefs_set(bundle->analysis, xref_from_addr, to_addr, RZ_ANALYSIS_XREF_TYPE_CALL)) {
+		if (!to_node->unmapped && !rz_analysis_xrefs_set(bundle->analysis, xref_from_addr, to_addr, RZ_ANALYSIS_XREF_TYPE_CALL)) {
 			bundle->n_errors++;
 			rz_warn_if_reached();
 		}
@@ -534,7 +561,61 @@ bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 	return false;
 }
 
-void handle_node(RzGraphNode *n, RzGraphVisitor *vis) {
+static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
+	ConvertBundle *bundle = vis->visitor_data;
+	size_t n_falltrhu = 0;
+	size_t n_calls = 0;
+	size_t n_total = 0;
+	const RzICFGNode *calling_node = rz_graph_node_get_data(n);
+	RzIterator out_iter;
+	if (!rz_graph_out_edges(bundle->icfg->graph, n, &out_iter)) {
+		return;
+	}
+	const RzGraphNode *to_ft_node = NULL;
+	RzGraphEdge *e;
+	rz_iterator_foreach(&out_iter, e) {
+		RzICFGEdgeType type = (utptr)rz_graph_edge_get_data(e);
+		switch (type) {
+		case RZ_ICFG_EDGE_TYPE_CALL:
+			n_total++;
+			n_calls++;
+			break;
+		case RZ_ICFG_EDGE_TYPE_FALLTHROUGH:
+			n_total++;
+			n_falltrhu++;
+			to_ft_node = rz_graph_edge_get_to(e);
+			break;
+		default:
+			n_total++;
+			break;
+		}
+	}
+	rz_iterator_fini(&out_iter);
+	if (!to_ft_node || n_total != 2 || n_calls != 1 || n_falltrhu != 1) {
+		// This node doesn't have exactly one outgoing call and one outgoing
+		// fallthrough edge. The corresponding RzAnalysisBlocks cannot be merged
+		// together.
+		return;
+	}
+	// Check the fall_through node for any other incoming edge.
+	// If it has one it cannot be merged.
+	if (rz_graph_in_degree(bundle->icfg->graph, to_ft_node) != 1) {
+		return;
+	}
+	// Merge is possible.
+	// const RzICFGNode *calling_node = rz_graph_node_get_data(n);
+	const RzICFGNode *fallthru_node = rz_graph_node_get_data(to_ft_node);
+	RzAnalysisBlock *call_ab = rz_analysis_get_block_at(bundle->analysis, calling_node->addr);
+	RzAnalysisBlock *fallthru_ab = rz_analysis_get_block_at(bundle->analysis, fallthru_node->addr);
+	if (!rz_analysis_block_merge(call_ab, fallthru_ab)) {
+		rz_warn_if_reached();
+	}
+}
+
+/**
+ * \brief Creates a new block or adds an existing block to the function.
+ */
+static void create_add_block_to_fcn(RzGraphNode *n, RzGraphVisitor *vis) {
 	ConvertBundle *bundle = vis->visitor_data;
 	const RzICFGNode *cfg_node = rz_graph_node_get_data(n);
 	RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, cfg_node->addr);
@@ -582,7 +663,8 @@ RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL R
 		ConvertBundle bundle = { .analysis = analysis, .fcn = fcn, .n_errors = 0, .icfg = icfg };
 		RzGraphVisitor visitor = { 0 };
 		visitor.edge_selector = handle_edge;
-		visitor.discover_node = handle_node;
+		visitor.discover_node = create_add_block_to_fcn;
+		visitor.finish_node = merge_call_fallthru_blocks;
 		visitor.visitor_data = &bundle;
 		// Walk subgraph of procedure, skipping any call edge.
 		rz_graph_dfs_from_node(icfg->graph, fcn_entry, &visitor);
