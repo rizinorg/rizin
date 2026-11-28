@@ -630,15 +630,29 @@ RZ_API RZ_BORROW RzPVector /*<RzBinTrycatch *>*/ *rz_bin_file_get_trycatch(RZ_NO
 	return bf->o->trycatch;
 }
 
+static int cmp_function_range(const void *a, const void *b, void *user) {
+	(void)user;
+	const RzInterval *fa = a;
+	const RzInterval *fb = b;
+	if (fa->addr != fb->addr) {
+		return RZ_NUM_CMP(fa->addr, fb->addr);
+	}
+	if (fa->size == 0 || fb->size == 0) {
+		return RZ_NUM_CMP(fa->size, fb->size);
+	}
+	return RZ_NUM_CMP(fb->size, fa->size);
+}
+
 /**
  * \brief Get the function ranges information from the given binary file.
  *
  * If the function ranges have not been parsed yet, it will call the plugin's
- * function_ranges method to load them. If that fails then an empty vector will be returned.
+ * function_ranges method to load them and sort the result by ascending start address.
+ * If that fails then an empty vector will be returned.
  *
  * \param bf Binary file
  * \param is_vaddr Optional output flag set to true if intervals are virtual addresses, false if physical
- * \return The function range intervals or NULL in case of error.
+ * \return The function range intervals sorted by ascending start address, or NULL in case of error.
  */
 RZ_API RZ_BORROW const RzVector /*<RzInterval>*/ *rz_bin_file_get_function_ranges(
 	RZ_NONNULL RzBinFile *bf, RZ_NULLABLE RZ_OUT bool *is_vaddr) {
@@ -656,6 +670,8 @@ RZ_API RZ_BORROW const RzVector /*<RzInterval>*/ *rz_bin_file_get_function_range
 	if (!bf->o->function_ranges) {
 		bf->o->function_ranges = rz_vector_new(sizeof(RzInterval), NULL, NULL);
 		ranges_are_vaddr = false;
+	} else {
+		rz_vector_sort(bf->o->function_ranges, cmp_function_range, false, NULL);
 	}
 	bf->o->function_ranges_is_vaddr = ranges_are_vaddr;
 	if (is_vaddr) {
