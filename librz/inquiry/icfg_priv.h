@@ -38,6 +38,9 @@ struct rz_icfg_t {
 	 * \brief Nodes which have to be judged to be a shared block or an entry point.
 	 */
 	RzVector /*<ConflictNode>*/ node_conflicts;
+	/**
+	 * \brief The inter-procedural control flow graph.
+	 */
 	RzGraph /*<RzCFGNode *, RzCFGEdgeType>*/ *graph;
 	/**
 	 * \brief An interval tree with all nodes of the graph.
@@ -56,8 +59,9 @@ typedef struct {
 } ICFGEdge;
 
 struct rz_icfg_node_t {
+	bool unmapped; ///< Set if this node is not mapped in memory.
 	ut64 addr; ///< Address of the corresponding block.
-	size_t size; ///< Size the corresponding block covers in memorfromy (in bytes).
+	size_t size; ///< Size the corresponding block covers in memory (in bytes).
 	/**
 	 * Do not remove!
 	 * RzAnalysisBlock stores the number of instructions it covers.
