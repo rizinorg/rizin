@@ -4,6 +4,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_cons.h>
+#if __UNIX__
+#include <unistd.h>
+#endif
 #include "minunit.h"
 
 bool test_rz_cons() {
@@ -385,6 +388,76 @@ static bool test_cons_visual_write_carriage_return(void) {
 	mu_end;
 }
 
+#if __UNIX__
+static bool test_cons_unix_columns_env(void) {
+	int saved_stdin = -1;
+	int pfd[2] = { -1, -1 };
+	if (isatty(0)) {
+		if (pipe(pfd) != 0) {
+			mu_fail("pipe failed");
+		}
+		saved_stdin = dup(0);
+		if (saved_stdin < 0 || dup2(pfd[0], 0) < 0) {
+			if (saved_stdin >= 0) {
+				close(saved_stdin);
+			}
+			close(pfd[0]);
+			close(pfd[1]);
+			mu_fail("redirect stdin to pipe failed");
+		}
+		close(pfd[0]);
+		pfd[0] = -1;
+	}
+	char *saved = rz_sys_getenv("COLUMNS");
+	RzCons *cons = rz_cons_new();
+	if (!cons) {
+		if (saved_stdin >= 0) {
+			dup2(saved_stdin, 0);
+			close(saved_stdin);
+		}
+		if (pfd[1] >= 0) {
+			close(pfd[1]);
+		}
+		free(saved);
+		mu_fail("create console");
+	}
+
+	rz_sys_setenv("COLUMNS", NULL);
+	int w_unset = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "240");
+	int w_valid = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "invalid");
+	int w_invalid = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "0");
+	int w_zero = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "240");
+	cons->force_columns = 120;
+	int w_forced = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", saved);
+	free(saved);
+	rz_cons_free(cons);
+	if (saved_stdin >= 0) {
+		dup2(saved_stdin, 0);
+		close(saved_stdin);
+	}
+	if (pfd[1] >= 0) {
+		close(pfd[1]);
+	}
+
+	mu_assert_eq(w_unset, 80, "unset COLUMNS defaults to 80");
+	mu_assert_eq(w_valid, 240, "valid COLUMNS sets non-TTY width");
+	mu_assert_eq(w_invalid, 80, "invalid COLUMNS falls back to 80");
+	mu_assert_eq(w_zero, 80, "non-positive COLUMNS falls back to 80");
+	mu_assert_eq(w_forced, 120, "force_columns overrides COLUMNS");
+	mu_end;
+}
+#endif
+
 bool all_tests() {
 	mu_run_test(test_rz_cons);
 	mu_run_test(test_cons_justify);
@@ -395,6 +468,9 @@ bool all_tests() {
 	mu_run_test(test_cons_last_capture);
 	mu_run_test(test_cons_last_sizes);
 	mu_run_test(test_cons_visual_write_carriage_return);
+#if __UNIX__
+	mu_run_test(test_cons_unix_columns_env);
+#endif
 	return tests_passed != tests_run;
 }
 
