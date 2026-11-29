@@ -332,10 +332,43 @@ bool test_rz_flag_realname_collision_unset(void) {
 	mu_end;
 }
 
+bool test_rz_flag_get_at_by_spaces(void) {
+	RzFlag *flags = rz_flag_new();
+	mu_assert_notnull(flags, "rz_flag_new() failed");
+
+	// Missing offset with empty flag tree exercises !flags_at early return
+	mu_assert_null(rz_flag_get_at_by_spaces(flags, false, 0x1000, "sp1", NULL), "empty tree returns NULL");
+
+	rz_flag_space_set(flags, "sp1");
+	RzFlagItem *f1 = rz_flag_set(flags, "flag_sp1", 0x1000, 4);
+	mu_assert_notnull(f1, "set flag_sp1");
+	rz_flag_space_set(flags, "sp2");
+	RzFlagItem *f2 = rz_flag_set(flags, "flag_sp2", 0x2000, 4);
+	mu_assert_notnull(f2, "set flag_sp2");
+
+	// Exact offset match exercises flags_at->off == off early return
+	RzFlagItem *fi = rz_flag_get_at_by_spaces(flags, false, 0x1000, "sp1", NULL);
+	mu_assert_ptreq(fi, f1, "exact match in sp1");
+
+	// Non-matching space with closest=false returns NULL
+	mu_assert_null(rz_flag_get_at_by_spaces(flags, false, 0x2000, "sp1", NULL), "space mismatch exact returns NULL");
+
+	// Closest match across spaces finds nearest earlier flag in sp1
+	fi = rz_flag_get_at_by_spaces(flags, true, 0x2000, "sp1", NULL);
+	mu_assert_ptreq(fi, f1, "closest match falls back to earlier flag in sp1");
+
+	// Closest match before any flag returns NULL
+	mu_assert_null(rz_flag_get_at_by_spaces(flags, true, 0x500, "sp1", NULL), "no earlier flag returns NULL");
+
+	rz_flag_free(flags);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_rz_flag_get_set);
 	mu_run_test(test_rz_flag_by_spaces);
 	mu_run_test(test_rz_flag_get_at);
+	mu_run_test(test_rz_flag_get_at_by_spaces);
 	mu_run_test(test_rz_flag_set_next);
 	mu_run_test(test_rz_flag_get_preferred_item);
 	mu_run_test(test_rz_flag_get_preferred_item_fallback_non_aav);
