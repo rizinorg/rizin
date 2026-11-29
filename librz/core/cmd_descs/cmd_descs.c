@@ -4270,7 +4270,7 @@ static const RzCmdDescArg recover_all_rust_metadata_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp recover_all_rust_metadata_help = {
-	.summary = "Recover Rust strings, panic locations, and crates",
+	.summary = "Recover Rust strings, panic locations, crates, and user main",
 	.args = recover_all_rust_metadata_args,
 };
 

@@ -6238,6 +6238,16 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 	case RZ_OUTPUT_MODE_JSON: {
 		PJ *pj = state->d.pj;
 		pj_o(pj);
+		if (info->main_addr != UT64_MAX) {
+			pj_kn(pj, "main", info->main_addr);
+		} else {
+			pj_knull(pj, "main");
+		}
+		if (info->lang_start_addr != UT64_MAX) {
+			pj_kn(pj, "lang_start", info->lang_start_addr);
+		} else {
+			pj_knull(pj, "lang_start");
+		}
 		pj_kn(pj, "strings_recovered", info->strings_recovered);
 		pj_kn(pj, "data_strings_recovered", info->data_strings_recovered);
 		pj_kn(pj, "code_strings_recovered", info->code_strings_recovered);
@@ -6284,6 +6294,9 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 		rz_cons_printf(core->cons, "panic_locations: %" PFMTSZu " (source_files: %" PFMTSZu ", user_files: %" PFMTSZu ", crates: %" PFMTSZu ")\n",
 			rz_pvector_len(info->panic_locs), rz_pvector_len(info->source_files),
 			rz_pvector_len(info->user_files), rz_pvector_len(info->crates));
+		if (info->main_addr != UT64_MAX) {
+			rz_cons_printf(core->cons, "main: 0x%" PFMT64x " (sym.rust.main)\n", info->main_addr);
+		}
 		if (!rz_pvector_empty(info->user_files)) {
 			rz_cons_println(core->cons, "user_files:");
 			rz_pvector_foreach (info->user_files, it) {
