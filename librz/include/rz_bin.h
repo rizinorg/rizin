@@ -352,6 +352,8 @@ typedef struct rz_bin_object_t {
 	RzBinRelocStorage *relocs;
 	RzBinStrDb *strings;
 	RzPVector /*<RzBinClass *>*/ *classes;
+	bool classes_unsorted;
+	bool class_members_unsorted;
 	HtSP /*<char *, RzBinClass*>*/ *name_to_class_object;
 	HtSP /*<char *, RzBinSymbol*>*/ *glue_to_class_method;
 	HtSP /*<char *, RzBinClassField*>*/ *glue_to_class_field;
