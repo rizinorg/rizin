@@ -6640,6 +6640,7 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 					}
 					rz_cons_println(core->cons, opstr);
 				}
+				free(tmpopstr);
 				rz_analysis_op_fini(&analysis_op);
 				rz_asm_op_fini(&asmop);
 			} else {
@@ -6676,6 +6677,7 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 					rz_asm_op_fini(&asmop);
 				} else {
 					rz_cons_println(core->cons, asm_str);
+					rz_asm_op_fini(&asmop);
 				}
 			}
 		}
