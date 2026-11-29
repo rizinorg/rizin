@@ -201,3 +201,110 @@ EXPECT=<<EOF
  28 0x00001139 0x00001139 GLOBAL FUNC     15     AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 EOF
 RUN
+
+NAME=ELF32 OpenBSD retguard and ordinal import/reloc indexing
+FILE=bins/abi_bins/elf/platforms/macppc-openbsd-echo
+CMDS=<<EOF
+i~bits,lang,retguard
+ii~?
+ir~?
+iiq~:0..1
+ir~_Jv
+EOF
+EXPECT=<<EOF
+bits     32
+lang     c
+retguard true
+3
+586
+_Jv_RegisterClasses
+0x00039ca4 0x00019ca4 0x00050684 R_PPC_JMP_SLOT _Jv_RegisterClasses
+EOF
+RUN
+
+NAME=ELF64 OpenBSD retguard and ordinal import/reloc indexing
+FILE=bins/elf/openbsd-hello-x64
+CMDS=<<EOF
+i~bits,lang,retguard
+ii~?
+ir~?
+iiq~:0..2
+ir~exit:0..2
+EOF
+EXPECT=<<EOF
+bits     64
+lang     c
+retguard true
+7
+9
+_csu_finish
+exit
+0x00002c68 0x00000c68 0x00003cf0 R_X86_64_JUMP_SLOT exit
+0x00002c78 0x00000c78 0x00003d00 R_X86_64_JUMP_SLOT atexit
+EOF
+RUN
+
+NAME=ELF64 Rust lang detection and ordinal import/reloc indexing
+FILE=bins/elf/rust
+CMDS=<<EOF
+i~bits,lang
+ii~?
+ir~?
+iiq~:0..2
+ir~getenv,abort:0..2
+EOF
+EXPECT=<<EOF
+bits     64
+lang     rust
+68
+247
+getenv
+dl_iterate_phdr
+0x0022a018 0x0002a018 0x0022a3a0 R_X86_64_JUMP_SLOT getenv
+0x0022a038 0x0002a038 0x0022a3c0 R_X86_64_JUMP_SLOT abort
+EOF
+RUN
+
+NAME=ELF32 ET_REL imports without dynamic section
+FILE=bins/elf/pngrutil_o
+CMDS=<<EOF
+i~bits,type
+ii~?
+ir~?
+iiq~:0..2
+irq~:0..2
+EOF
+EXPECT=<<EOF
+type     REL (Relocatable file)
+bintype  elf
+bits     32
+47
+625
+png_error
+png_read_data
+0x08000041  png_get_uint_32
+0x08000056  .rodata
+EOF
+RUN
+
+NAME=ELF64 ET_REL imports without dynamic section
+FILE=bins/elf/analysis/filetime.c-clang-x64-O0.o
+CMDS=<<EOF
+i~bits,type
+ii~?
+ir~?
+iiq~:0..2
+irq~:0..2
+EOF
+EXPECT=<<EOF
+type     REL (Relocatable file)
+bintype  elf
+bits     64
+11
+34
+exit
+memcpy
+0x08000073  .rodata.str1.1
+0x0800007a  strcmp
+EOF
+RUN
