@@ -42,7 +42,7 @@ def parse_asan_leaks(
 
     # Split into individual leak lines and search.
     leak_re = re.compile(
-        r"^\s*#\d+\s+0x[0-9a-fA-F]+\s+in\s+\w+\s+([^\n(]+):(\d+)", re.MULTILINE
+        r"^\s*#\d+\s+0x[0-9a-fA-F]+\s+in\s+\S+\s+([^\n(]+):(\d+)", re.MULTILINE
     )
     for trace in leak_traces:
         for match in leak_re.finditer(trace):
