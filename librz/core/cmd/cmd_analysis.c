@@ -6240,6 +6240,7 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 		pj_o(pj);
 		pj_kn(pj, "strings_recovered", info->strings_recovered);
 		pj_kn(pj, "data_strings_recovered", info->data_strings_recovered);
+		pj_kn(pj, "code_strings_recovered", info->code_strings_recovered);
 		pj_kn(pj, "panic_locations", rz_pvector_len(info->panic_locs));
 		pj_ka(pj, "crates");
 		rz_pvector_foreach (info->crates, it) {
@@ -6278,8 +6279,8 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 		break;
 	}
 	case RZ_OUTPUT_MODE_STANDARD: {
-		rz_cons_printf(core->cons, "strings: %u (data: %u)\n",
-			info->strings_recovered, info->data_strings_recovered);
+		rz_cons_printf(core->cons, "strings: %u (data: %u, code: %u)\n",
+			info->strings_recovered, info->data_strings_recovered, info->code_strings_recovered);
 		rz_cons_printf(core->cons, "panic_locations: %" PFMTSZu " (source_files: %" PFMTSZu ", user_files: %" PFMTSZu ", crates: %" PFMTSZu ")\n",
 			rz_pvector_len(info->panic_locs), rz_pvector_len(info->source_files),
 			rz_pvector_len(info->user_files), rz_pvector_len(info->crates));
