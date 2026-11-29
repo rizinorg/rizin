@@ -3,9 +3,12 @@ name: rizin-debugging
 description: >-
   Debug programs with Rizin: start with rizin -d, set breakpoints (db),
   continue (dc), inspect registers (dr), and step (ds).
+license: LGPL-3.0-only
 ---
 
 # Rizin debugging
+
+Focused add-on for live debugging. For static analysis, disassembly helpers, and headless output bounding, see [`skills/rizin-analysis/SKILL.md`](../rizin-analysis/SKILL.md).
 
 ## Start a debug session
 
@@ -34,8 +37,10 @@ db @ entry0        # or db @ sym.main / db @ 0x...
 dc
 dr
 ds
-pdf                # context at current PC after breaking
+pd 20              # context at PC (pdf needs a defined function — run aa/af first if using pdf)
 ```
+
+`pdf` fails when no function is defined at PC. Prefer `pd 20` immediately after breaking, or run `aa` / `af @ $$` before `pdf`.
 
 ## Notes
 
