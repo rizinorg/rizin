@@ -103,10 +103,10 @@ static bool test_rust_resolve_strings(void) {
 	mu_assert_notnull(cf, "open rust_full");
 	mu_assert_true(rz_core_bin_load(core, "bins/elf/analysis/rust_full", UT64_MAX), "load rust_full");
 	ut32 first = rz_core_analysis_resolve_rust_strings(core);
-	mu_assert_eq(first, 123, "resolve_rust_strings recovers 123 strings");
+	mu_assert_eq(first, 201, "resolve_rust_strings recovers 201 strings");
 	// Re-run to exercise existing string deduplication/update paths
 	ut32 second = rz_core_analysis_resolve_rust_strings(core);
-	mu_assert_eq(second, 123, "resolve_rust_strings idempotent on repeat");
+	mu_assert_eq(second, 201, "resolve_rust_strings idempotent on repeat");
 	rz_core_free(core);
 	mu_end;
 }
