@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_debug.h>
+#include <libgdbr.h>
+#include <gdbclient/commands.h>
+#include <gdbclient/xml.h>
 #include "minunit.h"
 #if __linux__
 #include <sys/user.h>
@@ -781,6 +784,66 @@ static bool test_debug_reg_sync_flg(void) {
 	mu_end;
 }
 
+static bool test_rzgdb_profile_and_cleanup(void) {
+	libgdbr_t g;
+	mu_assert_eq(gdbr_init(&g, false), 0, "gdbr_init");
+	mu_assert_eq(gdbr_init(NULL, false), -1, "gdbr_init NULL");
+	mu_assert_eq(gdbr_disconnect(NULL), -1, "gdbr_disconnect NULL");
+	mu_assert_eq(gdbr_set_reg_profile(NULL, "gpr eax .32 0 0\n"), -1, "set_reg_profile NULL g");
+	mu_assert_eq(gdbr_set_reg_profile(&g, NULL), -1, "set_reg_profile NULL str");
+
+	mu_assert_true(gdbr_set_architecture(&g, RZ_SYS_ARCH_X86, 64), "set_architecture x86 64");
+	mu_assert_true(g.target.valid, "target.valid set on success");
+	mu_assert_notnull(g.target.regprofile, "target.regprofile set");
+	mu_assert_notnull(g.registers, "registers parsed");
+	mu_assert_true(gdbr_set_architecture(&g, RZ_SYS_ARCH_X86, 64), "set_architecture cached");
+
+	char *prev_profile = g.target.regprofile;
+	gdb_reg_t *prev_regs = g.registers;
+	mu_assert_eq(gdbr_set_reg_profile(&g, "gpr eax .0 0\n"), -1,
+		"invalid reg profile rejected");
+	mu_assert_ptreq(g.target.regprofile, prev_profile, "old regprofile preserved on failure");
+	mu_assert_ptreq(g.registers, prev_regs, "old registers preserved on failure");
+
+	mu_assert_eq(gdbr_set_reg_profile(&g, "gpr eax .32 0 0\n"), 0, "replace reg profile 1");
+	mu_assert_eq(gdbr_set_reg_profile(&g, "gpr rax .64 0 0\n"), 0, "replace reg profile 2");
+	// Teardown disconnect must not dereference a freed intr (rz_core_fini order)
+	// and must still release target state when isbreaked is set.
+	RzInterrupt *intr = rz_interrupt_new();
+	mu_assert_notnull(intr, "rz_interrupt_new");
+	gdbr_set_interrupt(&g, intr);
+	rz_interrupt_free(intr);
+	g.isbreaked = true;
+	mu_assert_eq(gdbr_disconnect(&g), 0, "gdbr_disconnect clears target state");
+	mu_assert_null(g.target.regprofile, "regprofile cleared by disconnect");
+	mu_assert_null(g.registers, "registers cleared by disconnect");
+	mu_assert_false(g.target.valid, "target.valid cleared by disconnect");
+	gdbr_set_interrupt(&g, NULL);
+	g.isbreaked = false;
+
+	// Repopulate and verify gdbr_cleanup frees target.regprofile and registers directly
+	mu_assert_false(gdbr_set_architecture(&g, RZ_SYS_ARCH_X86, 128), "unsupported bits fails");
+	mu_assert_eq(gdbr_set_reg_profile(&g, "gpr eax .32 0 0\n"), 0, "repopulate reg profile");
+	mu_assert_eq(gdbr_cleanup(&g), 0, "gdbr_cleanup frees buffers and reg profile");
+	mu_assert_null(g.target.regprofile, "regprofile cleared by cleanup");
+	mu_assert_null(g.registers, "registers cleared by cleanup");
+
+#if __UNIX__
+	// gdbr_disconnect with NULL gdbr_lock and already-closed fd returns -1 safely
+	int tmp_fds[2] = { -1, -1 };
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, tmp_fds) == 0) {
+		close(tmp_fds[0]);
+		close(tmp_fds[1]);
+		libgdbr_t g_nolock = { 0 };
+		g_nolock.sock = rz_socket_new_from_fd(tmp_fds[0]);
+		mu_assert_eq(gdbr_disconnect(&g_nolock), -1,
+			"gdbr_disconnect without lock on closed fd returns -1");
+		rz_socket_free(g_nolock.sock);
+	}
+#endif
+	mu_end;
+}
+
 int all_tests() {
 	RzCons *cons = rz_cons_new(); // there is some windows-specific code in debug that accesses the cons singleton
 	mu_run_test(test_rz_debug_use);
@@ -791,6 +854,7 @@ int all_tests() {
 	mu_run_test(test_debug_hw_watch);
 	mu_run_test(test_debug_reg_sync_flg);
 	rz_cons_free(cons);
+	mu_run_test(test_rzgdb_profile_and_cleanup);
 	return tests_passed != tests_run;
 }
 
