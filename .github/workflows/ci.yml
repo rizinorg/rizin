@@ -79,6 +79,7 @@ jobs:
             enabled: ${{ (github.event_name != 'pull_request' || contains(github.head_ref, 'clang')) && needs.changes.outputs.edited == 'true' }}
             timeout: 45
             allow_failure: false
+            ccache: true
           - name: linux-meson-gcc-tests
             os: ubuntu-24.04
             build_system: meson
@@ -89,6 +90,7 @@ jobs:
             timeout: 45
             cflags: -DRZ_ASSERT_STDOUT=1
             allow_failure: false
+            ccache: true
           - name: macos-meson-clang-tests
             os: macos-15
             build_system: meson
@@ -98,6 +100,7 @@ jobs:
             enabled: ${{ needs.changes.outputs.edited == 'true' }}
             timeout: 60
             allow_failure: false
+            ccache: true
           - name: linux-gcc-tests-asan
             os: ubuntu-24.04
             build_system: meson
@@ -110,6 +113,7 @@ jobs:
             enabled: ${{ needs.changes.outputs.edited == 'true' }}
             timeout: 150
             allow_failure: false
+            ccache: true
           - name: linux-gcc-tests-portable
             os: ubuntu-24.04
             build_system: meson
@@ -120,6 +124,7 @@ jobs:
             enabled: ${{ needs.changes.outputs.edited == 'true' }}
             timeout: 120
             allow_failure: false
+            ccache: true
           - name: linux-clang-tests-asan
             os: ubuntu-24.04
             build_system: meson
@@ -132,6 +137,7 @@ jobs:
             enabled: ${{ needs.changes.outputs.edited == 'true' }}
             timeout: 120
             allow_failure: false
+            ccache: true
           - name: linux-gcc-tests-codecov
             os: ubuntu-24.04
             build_system: meson
@@ -199,6 +205,23 @@ jobs:
       - name: Install python and other dependencies
         if: (matrix.run_tests || matrix.build_system == 'meson') && contains(matrix.os, 'macos') != true && matrix.enabled
         run: sudo apt-get --assume-yes install python3-wheel python3-setuptools libcapstone4 libcapstone-dev
+      - name: Install ccache on Linux
+        if: matrix.ccache && contains(matrix.os, 'macos') != true && matrix.enabled && github.event_name != 'schedule'
+        run: |
+          sudo apt-get update
+          sudo apt-get --assume-yes install --no-install-recommends ccache
+      - name: Install ccache on macOS
+        if: matrix.ccache && contains(matrix.os, 'macos') && matrix.enabled && github.event_name != 'schedule'
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+      - name: Restore ccache
+        id: restore-ccache
+        if: matrix.ccache && matrix.enabled && github.event_name != 'schedule'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-v1-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ matrix.name }}-
       - name: Install meson and ninja
         if: matrix.build_system == 'meson' && matrix.enabled
         run: pip3 install --user meson ninja PyYAML
@@ -242,11 +265,37 @@ jobs:
               export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
             fi
           fi
+          if [ "${{ matrix.ccache }}" = "true" ] && [ "${{ github.event_name }}" != "schedule" ] && command -v ccache >/dev/null 2>&1; then
+            export CCACHE_DIR="${{ runner.temp }}/ccache"
+            export CCACHE_BASEDIR="${GITHUB_WORKSPACE}"
+            export CCACHE_COMPILERCHECK="%compiler% -v"
+            export CCACHE_NOHASHDIR=1
+            export CCACHE_NOCOMPRESS=1
+            export CCACHE_MAXSIZE=2G
+            export CC="ccache ${CC}"
+            ccache -z
+          else
+            export CCACHE_DISABLE=1
+          fi
           meson setup --prefix=${HOME} ${{ matrix.meson_options }} build && ninja -C build
+          if [ "${CCACHE_DISABLE}" != "1" ] && command -v ccache >/dev/null 2>&1; then
+            if [ "${{ github.event_name }}" = "push" ]; then
+              ccache --evict-older-than 7d
+            fi
+            ccache -s
+          fi
         env:
           ASAN: ${{ matrix.asan }}
           CC: ${{ matrix.compiler }}
           CFLAGS: ${{ matrix.cflags }}
+      - name: Save ccache
+        if: matrix.ccache && matrix.enabled && github.event_name == 'push' && github.ref_type == 'branch' && steps.restore-ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        env:
+          ZSTD_CLEVEL: '9'
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-v1-${{ matrix.name }}-${{ github.sha }}
       - name: Install with meson
         if: matrix.build_system == 'meson' && matrix.enabled
         run: |
@@ -1124,3 +1173,33 @@ jobs:
       run: ninja -C build && sudo meson install -C build
     - name: Run unit tests
       run: meson test -C build --print-errorlogs
+
+  prune-ccache:
+    name: Prune superseded ccache entries
+    needs: [changes, build-and-test]
+    if: always() && !cancelled() && github.event_name == 'push' && github.ref_type == 'branch' && needs.changes.outputs.edited == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded ccache entries on this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ github.ref }}
+          CURRENT_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api -X GET --paginate "repos/${REPO}/actions/caches" \
+            -f ref="${TARGET_REF}" -F per_page=100 --jq '.actions_caches[]' |
+          jq -s -r --arg sha "${CURRENT_SHA}" '
+            [ .[] | select(.key | startswith("ccache-v1-")) ] as $all |
+            [ $all[] | select(.key | endswith("-" + $sha)) | (.key | sub("-[0-9a-f]{40}$"; "")) ] | unique as $fresh |
+            $all[] |
+            select((.key | endswith("-" + $sha)) | not) |
+            select((.key | sub("-[0-9a-f]{40}$"; "")) as $p | ($fresh | index($p)) != null) |
+            "\(.id)\t\(.key)"
+          ' | while IFS=$'\t' read -r id key; do
+            [ -n "${id}" ] || continue
+            echo "Deleting superseded cache ${id} (${key})"
+            gh api -X DELETE "repos/${REPO}/actions/caches/${id}" || true
+          done
