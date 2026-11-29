@@ -858,6 +858,8 @@ typedef struct rz_core_rust_panic_loc_t {
  * \brief Aggregated Rust metadata recovered by `aalr`.
  */
 typedef struct rz_core_rust_info_t {
+	ut64 main_addr; ///< Recovered user main address (UT64_MAX if not found)
+	ut64 lang_start_addr; ///< Recovered std::rt::lang_start address (UT64_MAX if not found)
 	ut32 strings_recovered; ///< Total Rust `&str` and `.rs` strings registered
 	ut32 data_strings_recovered; ///< Strings recovered from static `(ptr, len)` pairs
 	ut32 code_strings_recovered; ///< Strings recovered from x86-64/ARM64 code pairs

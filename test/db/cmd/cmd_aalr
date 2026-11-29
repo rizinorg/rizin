@@ -53,26 +53,33 @@ crates:
 EOF
 RUN
 
-NAME=aalr ARM64 Rust ELF64 code and data strings
+NAME=aalr ARM64 Rust ELF64 main and panic recovery
 FILE=bins/elf/rust_any_arm
 CMDS=<<EOF
 aalr
+fl~sym.rust.
+aalrj~"main":33252~?
 EOF
 EXPECT=<<EOF
 strings: 142 (data: 54, code: 88)
 panic_locations: 207 (source_files: 49, user_files: 0, crates: 4)
+main: 0x81e4 (sym.rust.main)
 crates:
   addr2line-0.25.1
   gimli-0.32.3
   miniz_oxide-0.8.9
   rustc-demangle-0.1.27
+0x000081e4 1 sym.rust.main
+0x000224c4 1 sym.rust.lang_start
+1
 EOF
 RUN
 
-NAME=aalr x86-64 PIE Rust ELF64 code and data strings
+NAME=aalr x86-64 PIE Rust ELF64 main via GOT lang_start_internal
 FILE=bins/elf/rust_any
 CMDS=<<EOF
 aalr
+fl~sym.rust.
 aalrj~{.panic_locations}
 aalrj~{.strings_recovered}
 aalrj~{.crates[0]}
@@ -80,22 +87,26 @@ EOF
 EXPECT=<<EOF
 strings: 164 (data: 53, code: 111)
 panic_locations: 211 (source_files: 48, user_files: 0, crates: 4)
+main: 0x13ad0 (sym.rust.main)
 crates:
   addr2line-0.25.1
   gimli-0.32.3
   miniz_oxide-0.8.9
   rustc-demangle-0.1.27
+0x00013ad0 1 sym.rust.main
+0x000388e0 1 sym.rust.lang_start
 211
 164
 addr2line-0.25.1
 EOF
 RUN
 
-NAME=aalr x86-64 Rust ELF64 analyzed functions code and data strings
+NAME=aalr x86-64 Rust ELF64 analyzed functions and main recovery
 FILE=bins/elf/analysis/rust_full
 CMDS=<<EOF
 aa
-aalr~strings:,panic_locations:
+aalr~strings:,panic_locations:,main:
+fl~sym.rust.
 CCl~rust panic~?
 aalrj~{.panic_locations}
 aalrj~{.user_files[0]}
@@ -103,6 +114,9 @@ EOF
 EXPECT=<<EOF
 strings: 192 (data: 123, code: 69)
 panic_locations: 123 (source_files: 34, user_files: 1, crates: 0)
+main: 0x41d0 (sym.rust.main)
+0x00004110 1 sym.rust.lang_start
+0x000041d0 1 sym.rust.main
 100
 123
 src/main.rs
@@ -154,20 +168,24 @@ panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
 EOF
 RUN
 
-NAME=aalr x86-64 MinGW Rust PE64 code and data strings
+NAME=aalr x86-64 MinGW Rust PE64 main recovery past __main
 FILE=bins/pe/rust_any.exe
 CMDS=<<EOF
 aalr
+fl~sym.rust.
 EOF
 EXPECT=<<EOF
 strings: 707 (data: 157, code: 550)
 panic_locations: 418 (source_files: 110, user_files: 0, crates: 5)
+main: 0x140001550 (sym.rust.main)
 crates:
   addr2line-0.25.1
   gimli-0.32.3
   memchr-2.7.6
   object-0.37.3
   rustc-demangle-0.1.27
+0x140001550 1 sym.rust.main
+0x1400366e0 1 sym.rust.lang_start
 EOF
 RUN
 
@@ -180,7 +198,7 @@ EOF
 EXPECT=<<EOF
 strings: 0 (data: 0, code: 0)
 panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
-{"strings_recovered":0,"data_strings_recovered":0,"code_strings_recovered":0,"panic_locations":0,"crates":[],"user_files":[],"source_files":[],"locations":[]}
+{"main":null,"lang_start":null,"strings_recovered":0,"data_strings_recovered":0,"code_strings_recovered":0,"panic_locations":0,"crates":[],"user_files":[],"source_files":[],"locations":[]}
 EOF
 RUN
 
