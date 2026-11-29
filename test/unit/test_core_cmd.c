@@ -615,6 +615,17 @@ static bool test_headless_hud_guard(void) {
 	mu_end;
 }
 
+static bool test_project_save_error_status(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "Ps /nonexistent_rz_dir_xyz/bad/project.rzdb"),
+		RZ_CMD_STATUS_ERROR, "Ps returns ERROR on failed save");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -632,6 +643,7 @@ int all_tests() {
 	mu_run_test(test_hist_push_load);
 	mu_run_test(test_type_and_signature_cmd_status);
 	mu_run_test(test_headless_hud_guard);
+	mu_run_test(test_project_save_error_status);
 	return tests_passed != tests_run;
 }
 
