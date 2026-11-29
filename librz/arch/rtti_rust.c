@@ -18,7 +18,17 @@
  * https://github.com/rust-lang/rust/blob/main/compiler/rustc_middle/src/ty/vtable.rs
  */
 
-#define RUST_VTABLE_HEADER_SLOTS 3
+#define RUST_VTABLE_DROP_SLOT                     0
+#define RUST_VTABLE_SIZE_SLOT                     1
+#define RUST_VTABLE_ALIGN_SLOT                    2
+#define RUST_VTABLE_HEADER_SLOTS                  3
+#define RUST_ANON_VTABLE_MAX_ALIGN                4096
+#define RUST_ANON_VTABLE_MAX_SIZE                 0x100000
+#define RUST_ANON_VTABLE_MAX_SLOTS                64
+#define RUST_ANON_VTABLE_MAX_VACANT_SLOTS         2
+#define RUST_ANON_VTABLE_MIN_METHODS_WITH_DROP    1
+#define RUST_ANON_VTABLE_MIN_METHODS_WITHOUT_DROP 2
+#define PE_RELOC_TYPE_ABSOLUTE                    0 // Matches PE_IMAGE_REL_BASED_ABSOLUTE in librz/bin/format/pe/pe_specs.h
 
 /**
  * \brief Trait method recovered from a vtable slot and its demangled Rust symbol.
@@ -40,8 +50,11 @@ static void trait_method_fini(void *e, void *user) {
 	RZ_FREE(method->trait_name);
 }
 
-static bool section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
+/**
+ * \brief Check if a section has a standard read-only vtable section name.
+ */
+static bool section_is_named_vtable_section(RzBinSection *section) {
+	if (section->is_segment || !section->name) {
 		return false;
 	}
 	return !strcmp(section->name, ".rodata") ||
@@ -51,18 +64,143 @@ static bool section_can_contain_vtables(RzBinSection *section) {
 		rz_str_endswith(section->name, "__const");
 }
 
+/**
+ * \brief Check if a non-executable readable section is eligible for fallback vtable scanning.
+ */
+static bool section_is_fallback_vtable_section(RzBinSection *section) {
+	static const char *const excluded[] = {
+		".rsrc",
+		".reloc",
+		".pdata",
+		".idata",
+		".tls",
+		".eh_frame",
+		".data",
+		".got",
+		".got.plt",
+		".dynamic",
+		".init_array",
+		".fini_array",
+	};
+	if (section->is_segment || !section->size || !section->vsize ||
+		!(section->perm & RZ_PERM_R) || (section->perm & RZ_PERM_X)) {
+		return false;
+	}
+	if (!section->name) {
+		return true;
+	}
+	if (rz_str_startswith(section->name, ".debug")) {
+		return false;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded); i++) {
+		if (RZ_STR_EQ(section->name, excluded[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * \brief Return true if any non-empty section matches a standard named vtable section.
+ */
+static bool has_named_vtable_sections(const RzPVector /*<RzBinSection *>*/ *sections) {
+	void **iter;
+	rz_pvector_foreach (sections, iter) {
+		RzBinSection *section = *iter;
+		if (section->size && section->vsize && section_is_named_vtable_section(section)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Check whether a section may hold Rust trait vtables.
+ */
+static bool section_can_contain_vtables(RzBinSection *section, bool allow_fallback) {
+	return section_is_named_vtable_section(section) ||
+		(allow_fallback && section_is_fallback_vtable_section(section));
+}
+
+/**
+ * \brief Return true if the binary object class is PE.
+ */
+static bool is_pe_object(const RzBinObject *obj) {
+	return obj->info && RZ_STR_EQ(obj->info->rclass, "pe");
+}
+
+/**
+ * \brief Comparator for binary-searching relocations by virtual address.
+ */
+static int reloc_vaddr_cmp(ut64 ref, RzBinReloc *reloc) {
+	return RZ_NUM_CMP(ref, reloc->vaddr);
+}
+
+/**
+ * \brief Return true if the binary object contains at least one non-padding relocation.
+ */
+static bool bin_has_relocs(const RzBinObject *obj) {
+	if (!obj->relocs || !obj->relocs->relocs_count) {
+		return false;
+	}
+	if (!is_pe_object(obj)) {
+		return true;
+	}
+	for (size_t i = 0; i < obj->relocs->relocs_count; i++) {
+		if (obj->relocs->relocs[i]->type != PE_RELOC_TYPE_ABSOLUTE) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Return true if a non-padding relocation targets \p addr.
+ */
+static bool addr_has_reloc(RzBin *bin, const RzBinObject *obj, ut64 addr) {
+	bool is_pe = is_pe_object(obj);
+	ut64 query;
+	if (is_pe) {
+		ut64 baddr = rz_bin_get_baddr(bin);
+		if (baddr == UT64_MAX || addr < baddr) {
+			return false;
+		}
+		query = addr - baddr;
+	} else {
+		query = addr - obj->baddr_shift;
+	}
+	RzBinRelocStorage *storage = obj->relocs;
+	if (!storage || !storage->relocs) {
+		return false;
+	}
+	size_t idx = 0;
+	rz_array_lower_bound(storage->relocs, storage->relocs_count, query, idx, reloc_vaddr_cmp);
+	for (; idx < storage->relocs_count && storage->relocs[idx]->vaddr == query; idx++) {
+		if (is_pe && storage->relocs[idx]->type == PE_RELOC_TYPE_ABSOLUTE) {
+			// Skip PE IMAGE_REL_BASED_ABSOLUTE padding entries.
+			continue;
+		}
+		return true;
+	}
+	return false;
+}
+
 static bool addr_in_text_section(RzAnalysis *analysis, ut64 addr) {
 	RzBinSection *section = analysis->binb.get_vsect_at(analysis->binb.bin, addr);
 	return section && (section->perm & RZ_PERM_X);
 }
 
-static bool vtable_header_is_valid(RVTableContext *context, ut64 addr) {
+/**
+ * \brief Read and validate a Rust vtable header (drop_in_place, size, align) at \p addr.
+ */
+static bool vtable_header_read(RVTableContext *context, ut64 addr,
+	ut64 *drop_out, ut64 *size_out, ut64 *align_out) {
 	ut64 drop = UT64_MAX;
 	ut64 size = UT64_MAX;
 	ut64 align = UT64_MAX;
-	if (!context->read_addr(context->analysis, addr, &drop) ||
-		!context->read_addr(context->analysis, addr + context->word_size, &size) ||
-		!context->read_addr(context->analysis, addr + (2 * context->word_size), &align)) {
+	if (!context->read_addr(context->analysis, addr + (RUST_VTABLE_DROP_SLOT * context->word_size), &drop) ||
+		!context->read_addr(context->analysis, addr + (RUST_VTABLE_SIZE_SLOT * context->word_size), &size) ||
+		!context->read_addr(context->analysis, addr + (RUST_VTABLE_ALIGN_SLOT * context->word_size), &align)) {
 		return false;
 	}
 	if (drop && !addr_in_text_section(context->analysis, drop)) {
@@ -71,7 +209,46 @@ static bool vtable_header_is_valid(RVTableContext *context, ut64 addr) {
 	if (rz_bits_count_ones_ut64(align) != 1) {
 		return false;
 	}
-	return !size || (!(size % align) && align <= size);
+	if (size && ((size % align) || align > size)) {
+		return false;
+	}
+	if (drop_out) {
+		*drop_out = drop;
+	}
+	if (size_out) {
+		*size_out = size;
+	}
+	if (align_out) {
+		*align_out = align;
+	}
+	return true;
+}
+
+static bool vtable_header_is_valid(RVTableContext *context, ut64 addr) {
+	return vtable_header_read(context, addr, NULL, NULL, NULL);
+}
+
+/**
+ * \brief Validate a Rust vtable header under conservative size/alignment bounds for anonymous recovery.
+ */
+static bool anon_vtable_header_is_valid(RVTableContext *context, ut64 addr,
+	ut64 *drop_out, ut64 *size_out) {
+	ut64 drop = 0;
+	ut64 size = 0;
+	ut64 align = 0;
+	if (!vtable_header_read(context, addr, &drop, &size, &align)) {
+		return false;
+	}
+	if (align > RUST_ANON_VTABLE_MAX_ALIGN || size > RUST_ANON_VTABLE_MAX_SIZE) {
+		return false;
+	}
+	if (drop_out) {
+		*drop_out = drop;
+	}
+	if (size_out) {
+		*size_out = size;
+	}
+	return true;
 }
 
 static char *demangled_name_at(RzAnalysis *analysis, ut64 addr) {
@@ -163,7 +340,36 @@ static bool parse_method_name(RzAnalysis *analysis, ut64 addr, RustTraitMethod *
 	return ok;
 }
 
-static RZ_OWN RzVector /*<RustTraitMethod>*/ *parse_rust_vtable(RVTableContext *context, RzAnalysisVTable *vtable, ut64 end) {
+/**
+ * \brief Check that \p needed bytes starting at \p addr fit within \p section virtual bounds.
+ */
+static bool section_has_room(RzBinObject *obj, RzBinSection *section, ut64 addr, ut64 needed) {
+	if (UT64_ADD_OVFCHK(addr, needed)) {
+		return false;
+	}
+	ut64 sec_vaddr = rz_bin_object_addr_with_base(obj, section->vaddr);
+	return addr >= sec_vaddr &&
+		addr - sec_vaddr <= section->vsize &&
+		section->vsize - (addr - sec_vaddr) >= needed;
+}
+
+/**
+ * \brief Return true if \p method_addr points to a valid aligned supertrait vtable header.
+ */
+static bool slot_is_supertrait_ptr(RVTableContext *context, RzBinObject *obj,
+	ut64 method_addr, ut64 header_size, bool allow_fallback, bool anon) {
+	RzBinSection *section = context->analysis->binb.get_vsect_at(context->analysis->binb.bin, method_addr);
+	if (!section || !section_can_contain_vtables(section, allow_fallback) ||
+		method_addr % context->word_size ||
+		!section_has_room(obj, section, method_addr, header_size)) {
+		return false;
+	}
+	return anon ? anon_vtable_header_is_valid(context, method_addr, NULL, NULL)
+		    : vtable_header_is_valid(context, method_addr);
+}
+
+static RZ_OWN RzVector /*<RustTraitMethod>*/ *parse_rust_vtable(RVTableContext *context,
+	RzBinObject *obj, RzAnalysisVTable *vtable, ut64 end, bool allow_fallback) {
 	if (!vtable_header_is_valid(context, vtable->addr)) {
 		return NULL;
 	}
@@ -194,11 +400,7 @@ static RZ_OWN RzVector /*<RustTraitMethod>*/ *parse_rust_vtable(RVTableContext *
 		}
 
 		if (!addr_in_text_section(context->analysis, method_addr)) {
-			RzBinSection *section = context->analysis->binb.get_vsect_at(context->analysis->binb.bin, method_addr);
-			if (!section || !section_can_contain_vtables(section) ||
-				method_addr % context->word_size ||
-				section->vsize - (method_addr - section->vaddr) < header_size ||
-				!vtable_header_is_valid(context, method_addr)) {
+			if (!slot_is_supertrait_ptr(context, obj, method_addr, header_size, allow_fallback, false)) {
 				break;
 			}
 			vtable->size = slot_addr - vtable->addr + context->word_size;
@@ -225,6 +427,111 @@ static RZ_OWN RzVector /*<RustTraitMethod>*/ *parse_rust_vtable(RVTableContext *
 	}
 
 	if (rz_vector_empty(methods)) {
+		rz_vector_free(methods);
+		return NULL;
+	}
+	return methods;
+}
+
+/**
+ * \brief Return true if \p addr begins an adjacent anonymous Rust vtable.
+ */
+static bool anon_vtable_starts_at(RVTableContext *context, RzBinObject *obj,
+	ut64 addr, ut64 end, bool allow_fallback) {
+	ut64 header_size = RUST_VTABLE_HEADER_SLOTS * context->word_size;
+	if (end - addr < header_size || !anon_vtable_header_is_valid(context, addr, NULL, NULL)) {
+		return false;
+	}
+	if (end - addr - header_size < context->word_size) {
+		return true;
+	}
+	ut64 first_slot = UT64_MAX;
+	if (!context->read_addr(context->analysis, addr + header_size, &first_slot)) {
+		return false;
+	}
+	return !first_slot || addr_in_text_section(context->analysis, first_slot) ||
+		slot_is_supertrait_ptr(context, obj, first_slot, header_size, allow_fallback, true);
+}
+
+/**
+ * \brief Parse an anonymous Rust trait vtable structurally when demangled symbols are unavailable.
+ */
+static RZ_OWN RzVector /*<RustTraitMethod>*/ *parse_rust_vtable_anon(RVTableContext *context,
+	RzBinObject *obj, RzAnalysisVTable *vtable, ut64 end, bool allow_fallback, bool has_relocs) {
+	ut64 drop = 0;
+	ut64 size = 0;
+	if (!anon_vtable_header_is_valid(context, vtable->addr, &drop, &size)) {
+		return NULL;
+	}
+
+	RzVector *methods = rz_vector_new(sizeof(RustTraitMethod), trait_method_fini, NULL);
+	if (!methods) {
+		return NULL;
+	}
+
+	ut64 header_size = RUST_VTABLE_HEADER_SLOTS * context->word_size;
+	ut64 slot_addr = vtable->addr + header_size;
+	size_t vacant_slots = 0;
+	vtable->size = header_size;
+	for (size_t slots = 0; end - slot_addr >= context->word_size &&
+		slots < RUST_ANON_VTABLE_MAX_SLOTS;
+		slot_addr += context->word_size, slots++) {
+		if (rz_interrupt_is_breaked(context->analysis->intr)) {
+			break;
+		}
+		if (anon_vtable_starts_at(context, obj, slot_addr, end, allow_fallback)) {
+			break;
+		}
+		ut64 method_addr = UT64_MAX;
+		if (!context->read_addr(context->analysis, slot_addr, &method_addr)) {
+			break;
+		}
+		if (!method_addr) {
+			vacant_slots++;
+			if (vacant_slots > RUST_ANON_VTABLE_MAX_VACANT_SLOTS) {
+				break;
+			}
+			continue;
+		}
+		vacant_slots = 0;
+		if (!addr_in_text_section(context->analysis, method_addr)) {
+			if (!slot_is_supertrait_ptr(context, obj, method_addr, header_size, allow_fallback, true)) {
+				break;
+			}
+			vtable->size = slot_addr - vtable->addr + context->word_size;
+			continue;
+		}
+		ut64 off = slot_addr - vtable->addr;
+		RustTraitMethod method = {
+			.addr = method_addr,
+			.vtable_offset = off,
+			.name = rz_str_newf("method_0x%" PFMT64x, off),
+			.real_name = rz_str_newf(
+				"<anon_0x%" PFMT64x " as trait_0x%" PFMT64x ">::method_0x%" PFMT64x,
+				vtable->addr, vtable->addr, off),
+			.impl_type = rz_str_newf("anon_0x%" PFMT64x, vtable->addr),
+			.trait_name = rz_str_newf("trait_0x%" PFMT64x, vtable->addr),
+		};
+		if (!method.name || !method.real_name || !method.impl_type || !method.trait_name ||
+			!rz_vector_push(methods, &method)) {
+			trait_method_fini(&method, NULL);
+			break;
+		}
+		vtable->size = off + context->word_size;
+	}
+
+	size_t min_methods = drop ? RUST_ANON_VTABLE_MIN_METHODS_WITH_DROP : RUST_ANON_VTABLE_MIN_METHODS_WITHOUT_DROP;
+	if (!drop && rz_vector_len(methods) == RUST_ANON_VTABLE_MIN_METHODS_WITH_DROP && size > 0 && has_relocs) {
+		RzBin *bin = context->analysis->binb.bin;
+		RustTraitMethod *m0 = rz_vector_index_ptr(methods, 0);
+		if (!addr_has_reloc(bin, obj, vtable->addr + (RUST_VTABLE_DROP_SLOT * context->word_size)) &&
+			!addr_has_reloc(bin, obj, vtable->addr + (RUST_VTABLE_SIZE_SLOT * context->word_size)) &&
+			!addr_has_reloc(bin, obj, vtable->addr + (RUST_VTABLE_ALIGN_SLOT * context->word_size)) &&
+			addr_has_reloc(bin, obj, vtable->addr + m0->vtable_offset)) {
+			min_methods = RUST_ANON_VTABLE_MIN_METHODS_WITH_DROP;
+		}
+	}
+	if (rz_vector_len(methods) < min_methods) {
 		rz_vector_free(methods);
 		return NULL;
 	}
@@ -298,15 +605,65 @@ static void apply_rust_vtable(RVTableContext *context, RzAnalysisVTable *vtable,
 }
 
 /**
- * Rust trait object pointers carry a data pointer and a vtable pointer.
- * starts each vtable with drop_in_place (maybe null), size, align.
- * Remaining entries can be methods, vacant slots, or pointers
- * to supertrait vtables used for trait upcasting.
+ * \brief Scan candidate sections for named or anonymous Rust trait vtables.
+ */
+static bool scan_rust_vtable_sections(RVTableContext *context, RzBinObject *obj,
+	const RzPVector /*<RzBinSection *>*/ *sections, bool allow_fallback,
+	bool has_relocs, bool anon) {
+	bool found = false;
+	ut64 header_size = RUST_VTABLE_HEADER_SLOTS * context->word_size;
+	void **iter;
+	rz_pvector_foreach (sections, iter) {
+		if (rz_interrupt_is_breaked(context->analysis->intr)) {
+			break;
+		}
+		RzBinSection *section = *iter;
+		if (!section_can_contain_vtables(section, allow_fallback)) {
+			continue;
+		}
+		ut64 sec_vaddr = rz_bin_object_addr_with_base(obj, section->vaddr);
+		ut64 scan_size = RZ_MIN(section->size, section->vsize);
+		if (scan_size < header_size || UT64_ADD_OVFCHK(sec_vaddr, scan_size)) {
+			continue;
+		}
+		ut64 addr = RZ_ROUND(sec_vaddr, context->word_size);
+		ut64 end = sec_vaddr + scan_size;
+		while (end - addr >= header_size) {
+			if (rz_interrupt_is_breaked(context->analysis->intr)) {
+				break;
+			}
+			RzAnalysisVTable vtable = { .addr = addr };
+			RzVector *methods = anon
+				? parse_rust_vtable_anon(context, obj, &vtable, end, allow_fallback, has_relocs)
+				: parse_rust_vtable(context, obj, &vtable, end, allow_fallback);
+			ut64 step = context->word_size;
+			if (methods) {
+				found = true;
+				if (anon) {
+					step = RZ_MAX(vtable.size, step);
+				}
+				apply_rust_vtable(context, &vtable, methods);
+				rz_vector_free(methods);
+			}
+			addr += step;
+		}
+	}
+	return found;
+}
+
+/**
+ * \brief Recover Rust trait object vtables and register them as analysis classes.
+ * \param analysis RzAnalysis instance to populate with recovered Rust trait classes and vtables.
  *
- * This scans data sections for headers and recovers methods
- * from demangled <Type as Trait>::method symbols.
- * Stores the results in classes as "impl Type as Trait"'s for
- * devirtualize_rust.c
+ * Rust trait object pointers carry a data pointer and a vtable pointer. rustc
+ * starts each vtable with drop_in_place (nullable), size, and align.
+ * Remaining entries can be methods, vacant slots, or pointers to supertrait
+ * vtables used for trait upcasting.
+ *
+ * Scans data sections for vtable headers and recovers methods from demangled
+ * `<Type as Trait>::method` symbols. When no named trait methods are recovered,
+ * falls back to structural scanning for anonymous trait vtables.
+ * Stores results in analysis classes as `impl Type as Trait` for devirtualize_rust.c.
  *
  * https://doc.rust-lang.org/reference/types/trait-object.html
  * https://github.com/rust-lang/rust/blob/main/compiler/rustc_middle/src/ty/vtable.rs
@@ -327,35 +684,11 @@ RZ_API void rz_analysis_rtti_rust(RZ_NONNULL RzAnalysis *analysis) {
 	}
 
 	rz_interrupt_break_push(analysis->intr, NULL, NULL);
-	void **iter;
-	RzBinSection *section;
-	rz_pvector_foreach (sections, iter) {
-		if (rz_interrupt_is_breaked(analysis->intr)) {
-			break;
-		}
-		section = *iter;
-		if (!section_can_contain_vtables(section)) {
-			continue;
-		}
-		if (section->vsize < RUST_VTABLE_HEADER_SLOTS * context.word_size ||
-			section->vsize > UT64_MAX - section->vaddr) {
-			continue;
-		}
-
-		ut64 addr = RZ_ROUND(section->vaddr, context.word_size);
-		ut64 end = section->vaddr + section->vsize;
-		while (end - addr >= RUST_VTABLE_HEADER_SLOTS * context.word_size) {
-			if (rz_interrupt_is_breaked(analysis->intr)) {
-				break;
-			}
-			RzAnalysisVTable vtable = { .addr = addr };
-			RzVector *methods = parse_rust_vtable(&context, &vtable, end);
-			if (methods) {
-				apply_rust_vtable(&context, &vtable, methods);
-				rz_vector_free(methods);
-			}
-			addr += context.word_size;
-		}
+	bool allow_fallback = !has_named_vtable_sections(sections);
+	bool found_named = scan_rust_vtable_sections(&context, obj, sections, allow_fallback, false, false);
+	if (!found_named && !rz_interrupt_is_breaked(analysis->intr)) {
+		bool has_relocs = bin_has_relocs(obj);
+		scan_rust_vtable_sections(&context, obj, sections, allow_fallback, has_relocs, true);
 	}
 	rz_interrupt_break_pop(analysis->intr);
 }
