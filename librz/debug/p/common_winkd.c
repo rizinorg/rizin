@@ -91,22 +91,30 @@ bool winkd_download_module_and_pdb(WindModule *module, const char *symserver, co
 		return false;
 	}
 	char *res = download_pdb(executable, symserver, symstore);
-	if (exepath) {
-		*exepath = executable;
-	} else {
-		free(executable);
-	}
 	RzJson *json = rz_json_parse(res);
 	if (!json) {
+		free(res);
+		free(executable);
 		return false;
 	}
 	const RzJson *pdb = rz_json_get(json, "pdb");
 	if (!pdb) {
+		rz_json_free(json);
+		free(res);
+		free(executable);
 		return false;
 	}
 	const RzJson *ppath = rz_json_get(pdb, "path");
 	if (!ppath) {
+		rz_json_free(json);
+		free(res);
+		free(executable);
 		return false;
+	}
+	if (exepath) {
+		*exepath = executable;
+	} else {
+		free(executable);
 	}
 	if (pdbpath) {
 		*pdbpath = rz_str_dup(ppath->str_value);
