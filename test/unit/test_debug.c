@@ -781,6 +781,38 @@ static bool test_debug_reg_sync_flg(void) {
 	mu_end;
 }
 
+static bool test_rz_debug_trace_reset(void) {
+	RzBreakpointContext bp_ctx = { 0 };
+	RzDebug *dbg = rz_debug_new(&bp_ctx);
+	mu_assert_notnull(dbg, "rz_debug_new() failed");
+	mu_assert_notnull(dbg->trace, "dbg->trace should be initialized");
+
+	RzDebugTracepoint *tp = RZ_NEW0(RzDebugTracepoint);
+	mu_assert_notnull(tp, "tracepoint alloc");
+	rz_list_append(dbg->trace->traces, tp);
+	mu_assert_eq(rz_list_length(dbg->trace->traces), 1, "one tracepoint before reset");
+
+	rz_debug_trace_reset(dbg);
+	mu_assert_notnull(dbg->trace->traces, "traces list preserved after reset");
+	mu_assert_notnull(dbg->trace->ht, "trace ht recreated after reset");
+	mu_assert_eq(rz_list_length(dbg->trace->traces), 0, "traces empty after first reset");
+
+	tp = RZ_NEW0(RzDebugTracepoint);
+	mu_assert_notnull(tp, "second tracepoint alloc");
+	rz_list_append(dbg->trace->traces, tp);
+	rz_debug_trace_reset(dbg);
+	mu_assert_eq(rz_list_length(dbg->trace->traces), 0, "traces empty after second reset");
+
+	RzDebugTrace *saved_trace = dbg->trace;
+	dbg->trace = NULL;
+	rz_debug_trace_reset(dbg);
+	dbg->trace = saved_trace;
+
+	rz_debug_trace_reset(NULL);
+	rz_debug_free(dbg);
+	mu_end;
+}
+
 int all_tests() {
 	RzCons *cons = rz_cons_new(); // there is some windows-specific code in debug that accesses the cons singleton
 	mu_run_test(test_rz_debug_use);
@@ -791,6 +823,7 @@ int all_tests() {
 	mu_run_test(test_debug_hw_watch);
 	mu_run_test(test_debug_reg_sync_flg);
 	rz_cons_free(cons);
+	mu_run_test(test_rz_debug_trace_reset);
 	return tests_passed != tests_run;
 }
 
