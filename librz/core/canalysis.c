@@ -5380,6 +5380,55 @@ RZ_API void rz_core_analysis_cc_init(RzCore *core) {
 }
 
 /**
+ * \brief Whether flags of \p space may name a function the type database knows
+ */
+static bool is_callee_flag_space(RZ_NULLABLE const RzSpace *space) {
+	return space && (!strcmp(space->name, RZ_FLAGS_FS_IMPORTS) || !strcmp(space->name, RZ_FLAGS_FS_SYMBOLS) || !strcmp(space->name, RZ_FLAGS_FS_RELOCS));
+}
+
+/**
+ * \brief Determine the calling convention of the function at \p addr
+ *
+ * This does not require a function to exist at \p addr. The following sources are tried in order:
+ * 1. The calling convention of the RzAnalysisFunction starting at \p addr.
+ * 2. The calling convention the type database knows for the function named by the import, symbol or reloc
+ *    flag at \p addr, in this order of preference. This covers functions without an RzAnalysisFunction,
+ *    e.g. imports. Only calling conventions that exist for the current arch are considered.
+ *
+ * The default calling convention is never returned as a guess, see rz_analysis_cc_default() for that.
+ *
+ * \return The name of the calling convention or NULL if it is unknown.
+ *         It is only valid until functions, types or calling conventions are edited.
+ */
+RZ_API RZ_BORROW RZ_NULLABLE const char *rz_core_analysis_cc_at(RZ_NONNULL RzCore *core, ut64 addr) {
+	rz_return_val_if_fail(core && core->analysis, NULL);
+	RzAnalysis *analysis = core->analysis;
+
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, addr);
+	if (fcn && fcn->cc) {
+		return fcn->cc;
+	}
+
+	// rz_flag_get_by_spaces() only prefers flags of these spaces, it may return one of any other.
+	RzFlagItem *flag = rz_flag_get_by_spaces(core->flags, addr, RZ_FLAGS_FS_IMPORTS, RZ_FLAGS_FS_SYMBOLS, RZ_FLAGS_FS_RELOCS, NULL);
+	if (!flag || !is_callee_flag_space(flag->space)) {
+		return NULL;
+	}
+	const char *name = RZ_STR_ISNOTEMPTY(flag->realname) ? flag->realname : flag->name;
+	if (RZ_STR_ISEMPTY(name)) {
+		return NULL;
+	}
+	// This also drops prefixes like sym.imp. or reloc.
+	char *fcn_name = rz_analysis_function_name_resolve(analysis, name);
+	if (!fcn_name) {
+		return NULL;
+	}
+	const char *cc = rz_type_func_cc(rz_analysis_get_type_db(analysis), fcn_name);
+	free(fcn_name);
+	return cc && rz_analysis_cc_exist(analysis, cc) ? cc : NULL;
+}
+
+/**
  * \brief Print Calling Convention info
  *
  * \param core The RzCore instance
@@ -6717,6 +6766,36 @@ static char *choose_function_name_cb(ut64 addr, void *user) {
 	return cinquiry_choose_function_name(user, addr);
 }
 
+static char *get_callee_cc_cb(ut64 addr, void *user) {
+	return rz_str_dup(rz_core_analysis_cc_at(user, addr));
+}
+
+static bool get_cc_preserved_cb(const char *cc, RzSetS *preserved, void *user) {
+	RzCore *core = user;
+	char *key = rz_str_newf("cc.%s.preserved", cc);
+	if (!key) {
+		return false;
+	}
+	const char *regs = sdb_const_get(rz_analysis_get_sdb_cc(core->analysis), key);
+	free(key);
+	if (!regs) {
+		return false;
+	}
+	RzList *names = rz_str_split_duplist(regs, ",", true);
+	if (!names) {
+		return false;
+	}
+	RzListIter *it;
+	const char *name;
+	rz_list_foreach (names, it, name) {
+		if (RZ_STR_ISNOTEMPTY(name)) {
+			rz_set_s_add(preserved, name);
+		}
+	}
+	rz_list_free(names);
+	return true;
+}
+
 static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	RzAbsIntDriverConfig config = {
 		.intr = core->intr,
@@ -6731,6 +6810,19 @@ static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	};
 	if (rz_config_get_bool(core->config, "inquiry.comment")) {
 		config.dimens |= RZ_ABSINT_RESULT_DIMEN_COMMENTS;
+	}
+	if (!strcmp(rz_config_get_string(core->config, "inquiry.clobber"), "cc")) {
+		config.clobber_policy = RZ_ABSINT_CLOBBER_BY_CC;
+		const char *fallback = rz_config_get_string(core->config, "inquiry.clobber.fallback");
+		if (!strcmp(fallback, "callercc")) {
+			config.clobber_fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_CALLER_CC;
+		} else if (!strcmp(fallback, "defaultcc")) {
+			config.clobber_fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_DEFAULT_CC;
+		}
+		config.default_cc = rz_analysis_cc_default(core->analysis);
+		config.get_callee_cc = get_callee_cc_cb;
+		config.get_cc_preserved = get_cc_preserved_cb;
+		config.call_info_priv_data = core;
 	}
 	bool success = rz_absint_driver_run(&config);
 	if (!success) {
