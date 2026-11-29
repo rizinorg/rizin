@@ -294,6 +294,35 @@ static EvalResult load_abstr_data(
 	const RzBitVector *addr,
 	size_t n_bits,
 	RZ_OUT RzAbsIntVal *out) {
+	if (mem_idx > 0) {
+		// Memories other than 0 are mostly unused and have unclear RO constraints.
+		val_domain(inst)->set_top(out);
+		return EVAL_RESULT_OK;
+	}
+	const RzAbsIntMemPolicy *policy = inst->config.mem_policy;
+	bool ro = true; // no policy: every load reads from the image
+	if (policy) {
+		const RzAbsIntROMem *ro_mem = &policy->ro_mem;
+		ut64 ld_addr = rz_bv_to_ut64(addr);
+		ut64 ld_size = (n_bits + 7) / 8;
+		switch (ro_mem->kind) {
+		case RZ_ABSINT_MEM_RO_ALL:
+			ro = rz_sorted_merged_range_set_disjoint(&ro_mem->all.exclude, ld_addr, ld_size);
+			break;
+		case RZ_ABSINT_MEM_RO_NONE:
+			ro = rz_sorted_merged_range_set_contains(&ro_mem->none.include, ld_addr, ld_size);
+			break;
+		case RZ_ABSINT_MEM_RO_SOME:
+			ro = rz_sorted_merged_range_set_disjoint(&ro_mem->some.exclude, ld_addr, ld_size) &&
+				rz_sorted_merged_range_set_contains(&ro_mem->some.include, ld_addr, ld_size);
+			break;
+		}
+	}
+	if (!ro) {
+		val_domain(inst)->set_top(out);
+		return EVAL_RESULT_OK;
+	}
+
 	RzAbsIntIOReadRequest io_req = { 0 };
 
 	RzBitVector out_bv;

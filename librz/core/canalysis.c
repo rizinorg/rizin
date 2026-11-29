@@ -6721,6 +6721,168 @@ static char *choose_function_name_cb(ut64 addr, void *user) {
 	return cinquiry_choose_function_name(user, addr);
 }
 
+static bool absint_parse_mem_range_end(RzCore *core, const char *expr, const char *var, ut64 *out) {
+	RzNumValue v;
+	rz_num_value_init(&v);
+	char *err = NULL;
+	bool ok = rz_num_math_value(core->num, expr, &v, &err);
+	if (ok) {
+		*out = rz_num_value_to_ut64(&v);
+	} else {
+		RZ_LOG_ERROR("core: %s: cannot evaluate '%s': %s\n", var, expr, err ? err : "unknown error");
+	}
+	free(err);
+	rz_num_value_fini(&v);
+	return ok;
+}
+
+/**
+ * \brief Parse the config variable \p var, a comma separated list of `<from>-><to>` inclusive ranges,
+ * into an unsorted, unmerged vector of half-open ranges.
+ */
+static RZ_OWN RzVector /*<RzInterval>*/ *absint_parse_mem_ranges(RzCore *core, const char *var) {
+	RzVector *ranges = rz_vector_new(sizeof(RzInterval), NULL, NULL);
+	if (!ranges) {
+		return NULL;
+	}
+	const char *str = rz_config_get_string(core->config, var);
+	if (RZ_STR_ISEMPTY(str)) {
+		return ranges;
+	}
+	RzList *elems = rz_str_split_duplist(str, ",", true);
+	if (!elems) {
+		goto err;
+	}
+	RzListIter *it;
+	char *elem;
+	rz_list_foreach (elems, it, elem) {
+		RzList *ends = rz_str_split_duplist(elem, "->", true);
+		if (!ends || rz_list_length(ends) != 2) {
+			RZ_LOG_ERROR("core: %s: '%s' is not a <from>-><to> range\n", var, elem);
+			rz_list_free(ends);
+			goto err_elems;
+		}
+		ut64 from, to;
+		bool ok = absint_parse_mem_range_end(core, rz_list_first_val(ends), var, &from) &&
+			absint_parse_mem_range_end(core, rz_list_last_val(ends), var, &to);
+		rz_list_free(ends);
+		if (!ok) {
+			goto err_elems;
+		}
+		if (to < from) {
+			RZ_LOG_ERROR("core: %s: '%s' ends before it starts\n", var, elem);
+			goto err_elems;
+		}
+		if (!from && to == UT64_MAX) {
+			RZ_LOG_ERROR("core: %s: '%s' covers the whole address space, which is not representable\n", var, elem);
+			goto err_elems;
+		}
+		// inclusive <to> -> exclusive end
+		RzInterval itv = { .addr = from, .size = to - from + 1 };
+		if (!rz_vector_push(ranges, &itv)) {
+			goto err_elems;
+		}
+	}
+	rz_list_free(elems);
+	return ranges;
+err_elems:
+	rz_list_free(elems);
+err:
+	rz_vector_free(ranges);
+	return NULL;
+}
+
+/**
+ * \brief Append the read-only (r--, r-x) segments and the full-RELRO segments of all loaded binaries to \p ranges.
+ *
+ * Segment perms are taken from RzCoreIOMapInfo.perm_orig, since RzIOMap.perm depends on how the file was opened.
+ * Partial RELRO is not added, since .got.plt stays lazily written.
+ */
+static bool absint_add_bin_ro_ranges(RzCore *core, RzVector /*<RzInterval>*/ *ranges) {
+	void **it;
+	rz_pvector_foreach (rz_io_maps(core->io), it) {
+		RzIOMap *map = *it;
+		RzCoreIOMapInfo *info = map->user;
+		if (!info || !(info->perm_orig & RZ_PERM_R) || (info->perm_orig & RZ_PERM_W) || !map->itv.size) {
+			continue;
+		}
+		if (!rz_vector_push(ranges, &map->itv)) {
+			return false;
+		}
+	}
+	RzListIter *bf_it;
+	RzBinFile *bf;
+	rz_list_foreach (core->bin->binfiles, bf_it, bf) {
+		RzBinObject *obj = bf->o;
+		if (!obj || !obj->kv) {
+			continue;
+		}
+		char *relro = sdb_get(obj->kv, "elf.relro");
+		bool full = RZ_STR_EQ(relro, "full");
+		free(relro);
+		if (!full) {
+			continue;
+		}
+		RzPVector *segments = rz_bin_object_get_segments(obj);
+		if (!segments) {
+			return false;
+		}
+		void **seg_it;
+		rz_pvector_foreach (segments, seg_it) {
+			RzBinSection *seg = *seg_it;
+			if (!seg->vsize || !RZ_STR_EQ(seg->name, "GNU_RELRO")) {
+				continue;
+			}
+			RzInterval itv = { .addr = rz_bin_object_get_vaddr(obj, seg->paddr, seg->vaddr), .size = seg->vsize };
+			if (!rz_vector_push(ranges, &itv)) {
+				rz_pvector_free(segments);
+				return false;
+			}
+		}
+		rz_pvector_free(segments);
+	}
+	return true;
+}
+
+static bool absint_init_mem_range_set(RzCore *core, const char *var, bool add_bin_ro, RzSortedMergedRangeSet *set) {
+	RzVector *ranges = absint_parse_mem_ranges(core, var);
+	if (!ranges) {
+		return false;
+	}
+	if (add_bin_ro && !absint_add_bin_ro_ranges(core, ranges)) {
+		rz_vector_free(ranges);
+		return false;
+	}
+	if (!rz_sorted_merged_range_set_init(set, ranges)) {
+		RZ_LOG_ERROR("core: %s: cannot build the range set\n", var);
+		return false;
+	}
+	return true;
+}
+
+static bool absint_mem_policy_init(RzCore *core, RzAbsIntMemPolicy *policy) {
+	RzAbsIntROMem *ro_mem = &policy->ro_mem;
+	const char *ro = rz_config_get_string(core->config, "inquiry.mem.ro");
+	bool ro_bin = rz_config_get_bool(core->config, "inquiry.mem.ro_bin");
+	if (RZ_STR_EQ(ro, "none")) {
+		ro_mem->kind = RZ_ABSINT_MEM_RO_NONE;
+		return absint_init_mem_range_set(core, "inquiry.mem.ro_include", ro_bin, &ro_mem->none.include);
+	}
+	if (RZ_STR_EQ(ro, "some")) {
+		ro_mem->kind = RZ_ABSINT_MEM_RO_SOME;
+		if (!absint_init_mem_range_set(core, "inquiry.mem.ro_include", ro_bin, &ro_mem->some.include)) {
+			return false;
+		}
+		if (!absint_init_mem_range_set(core, "inquiry.mem.ro_exclude", false, &ro_mem->some.exclude)) {
+			rz_sorted_merged_range_set_fini(&ro_mem->some.include);
+			return false;
+		}
+		return true;
+	}
+	ro_mem->kind = RZ_ABSINT_MEM_RO_ALL;
+	return absint_init_mem_range_set(core, "inquiry.mem.ro_exclude", false, &ro_mem->all.exclude);
+}
+
 static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	RzAbsIntDriverConfig config = {
 		.intr = core->intr,
@@ -6735,6 +6897,10 @@ static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	};
 	if (rz_config_get_bool(core->config, "inquiry.comment")) {
 		config.dimens |= RZ_ABSINT_RESULT_DIMEN_COMMENTS;
+	}
+	if (!absint_mem_policy_init(core, &config.mem_policy)) {
+		RZ_LOG_ERROR("Analysis failed.\n");
+		return false;
 	}
 	bool success = rz_absint_driver_run(&config);
 	if (!success) {
