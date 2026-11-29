@@ -781,6 +781,71 @@ static bool test_debug_reg_sync_flg(void) {
 	mu_end;
 }
 
+static bool dmp_mock_check(RzIO *io, const char *file, bool many) {
+	(void)io;
+	(void)many;
+	return rz_str_startswith(file, "dmpnoclose://");
+}
+
+static RzIOPlugin dmp_mock_noclose_plugin;
+
+static RzIODesc *dmp_mock_open(RzIO *io, const char *file, int rw, int mode) {
+	(void)mode;
+	RzIODesc *d = rz_io_desc_new(io, &dmp_mock_noclose_plugin, file, rw, NULL);
+	if (d && RZ_STR_EQ(file, "dmpnoclose://noplug")) {
+		d->plugin = NULL;
+	}
+	return d;
+}
+
+static RzIOPlugin dmp_mock_noclose_plugin = {
+	.name = "dmp_mock_noclose",
+	.desc = "Mock IO plugin without close callback",
+	.uris = "dmpnoclose://",
+	.license = "LGPL3",
+	.open = dmp_mock_open,
+	.check = dmp_mock_check,
+};
+
+static bool test_io_dmp_open_close(void) {
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new()");
+	mu_assert_true(rz_io_plugin_add(io, &dmp_mock_noclose_plugin), "add mock dmp backend plugin");
+
+	mu_assert_null(rz_io_open_nomap(io, "dmp:///nonexistent_rz_dmp_dir/missing.dmp", RZ_PERM_R, 0),
+		"dmp:// open fails cleanly when backend fails");
+
+	RzIODesc *desc = rz_io_open_nomap(io, "dmp://malloc://64", RZ_PERM_R, 0);
+	mu_assert_notnull(desc, "dmp://malloc://64 opens");
+	RzIOPlugin *dmp_plugin = desc->plugin;
+	mu_assert_notnull(dmp_plugin, "dmp plugin");
+	mu_assert_eq(dmp_plugin->close(NULL), 0, "dmp close(NULL) is a safe no-op");
+	RzIODesc empty_desc = { 0 };
+	mu_assert_eq(dmp_plugin->close(&empty_desc), 0, "dmp close(NULL data) is a safe no-op");
+	mu_assert_true(rz_io_desc_close(desc), "dmp:// close returns success and frees backend");
+
+	desc = rz_io_open_nomap(io, "dmp://dmpnoclose://close", RZ_PERM_R, 0);
+	mu_assert_notnull(desc, "dmp://dmpnoclose://close opens");
+	mu_assert_true(rz_io_desc_close(desc), "dmp:// close handles backend without close callback");
+
+	desc = rz_io_open_nomap(io, "dmp://dmpnoclose://noplug", RZ_PERM_R, 0);
+	mu_assert_notnull(desc, "dmp://dmpnoclose://noplug opens");
+	mu_assert_true(rz_io_desc_close(desc), "dmp:// close handles backend with NULL plugin");
+
+	// Leave exactly 1 fd in the pool so backend open succeeds and outer rz_io_desc_new() fails
+	RzIO *io_full = rz_io_new();
+	mu_assert_notnull(io_full, "rz_io_new for exhausted dmp pool");
+	ut32 saved_next_id = io_full->files->pool->next_id;
+	io_full->files->pool->next_id = io_full->files->pool->last_id - 1;
+	mu_assert_null(rz_io_open_nomap(io_full, "dmp://malloc://64", RZ_PERM_R, 0),
+		"dmp:// open cleans up backend when outer desc allocation fails");
+	io_full->files->pool->next_id = saved_next_id;
+	rz_io_free(io_full);
+
+	rz_io_free(io);
+	mu_end;
+}
+
 int all_tests() {
 	RzCons *cons = rz_cons_new(); // there is some windows-specific code in debug that accesses the cons singleton
 	mu_run_test(test_rz_debug_use);
@@ -790,6 +855,7 @@ int all_tests() {
 	mu_run_test(test_debug_hw_bp);
 	mu_run_test(test_debug_hw_watch);
 	mu_run_test(test_debug_reg_sync_flg);
+	mu_run_test(test_io_dmp_open_close);
 	rz_cons_free(cons);
 	return tests_passed != tests_run;
 }
