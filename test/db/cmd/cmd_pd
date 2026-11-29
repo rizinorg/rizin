@@ -2897,3 +2897,80 @@ EXPECT=<<EOF
 [{"offset":134513984,"disasm":"push ebp"},{"offset":134513985,"disasm":"mov ebp, esp"},{"offset":134513987,"disasm":"sub esp, 0x88"},{"offset":134513993,"disasm":"and esp, 0xfffffff0"},{"offset":134513996,"disasm":"mov eax, 0x00"},{"offset":134514001,"disasm":"add eax, 0x0f"},{"offset":134514004,"disasm":"add eax, 0x0f"},{"offset":134514007,"disasm":"shr eax, 0x04"},{"offset":134514010,"disasm":"shl eax, 0x04"},{"offset":134514013,"disasm":"sub esp, eax"},{"offset":134514015,"disasm":"mov dword [esp], str.IOLI_Crackme_Level_0x05"},{"offset":134514022,"disasm":"call sym.imp.printf"},{"offset":134514027,"disasm":"mov dword [esp], str.Password:"},{"offset":134514034,"disasm":"call sym.imp.printf"},{"offset":134514039,"disasm":"lea eax, dword [var_7ch]"},{"offset":134514042,"disasm":"mov dword [var_88h], eax"},{"offset":134514046,"disasm":"mov dword [esp], str.s"},{"offset":134514053,"disasm":"call sym.imp.scanf"},{"offset":134514058,"disasm":"lea eax, dword [var_7ch]"},{"offset":134514061,"disasm":"mov dword [esp], eax"},{"offset":134514064,"disasm":"call sym.check"}]
 EOF
 RUN
+
+NAME=pdC prints only the comments of the instructions
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+s main
+CC "push" @ main
+CC "mov" @ main+1
+CC "sub" @ main+3
+CC "inside sub" @ main+6
+CC "and" @ main+9
+pdC 4
+e asm.offset=false
+pdC 4
+EOF
+EXPECT=<<EOF
+0x08048540 push
+0x08048541 mov
+0x08048543 sub
+0x08048549 and
+0x08048540 push
+0x08048541 mov
+0x08048543 sub
+0x08048549 and
+EOF
+RUN
+
+NAME=pdC with a negative number of instructions
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+CC "push" @ main
+CC "mov" @ main+1
+CC "sub" @ main+3
+s main+3
+pdC -2
+EOF
+EXPECT=<<EOF
+0x08048540 push
+0x08048541 mov
+EOF
+RUN
+
+NAME=pdC on data
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 9090909090909090efbeadde0000000090
+Cd 8 @ 8
+CC "nop1" @ 1
+CC "data" @ 8
+CC "after data" @ 16
+pdC 10
+EOF
+EXPECT=<<EOF
+0x00000001 nop1
+0x00000008 data
+0x00000010 after data
+EOF
+RUN
+
+NAME=pdC from an unaligned address
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+wx 0000a0e10000a0e10000a0e1
+CC "zero" @ 0
+CC "odd" @ 1
+CC "four" @ 4
+s 1
+pdC 3
+EOF
+EXPECT=<<EOF
+0x00000001 odd
+0x00000004 four
+EOF
+RUN
