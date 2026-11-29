@@ -2958,16 +2958,13 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_basic_block_as_text_json_handler(RzCore *c
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_comments_in_n_instructions_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_cmd_comments_in_n_instructions_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	st64 parsed = argc > 1 ? (st64)rz_num_math(core->num, argv[1]) : core->blocksize;
 	if (parsed > ST16_MAX || parsed < ST16_MIN) {
 		RZ_LOG_ERROR("the number of instructions is too big (%d < n_instrs < %d).\n", ST16_MAX, ST16_MIN);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	int n_instrs = parsed;
-	if (rz_core_disasm_pdi(core, n_instrs, 0, 'C') < 0) {
-		return RZ_CMD_STATUS_ERROR;
-	}
+	rz_core_disasm_comments_print(core, (int)parsed, state);
 	return RZ_CMD_STATUS_OK;
 }
 

@@ -6445,7 +6445,7 @@ RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 	return count;
 }
 
-RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut32 nb_bytes, int fmt) {
+static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut32 nb_bytes, int fmt, RZ_NULLABLE RzCmdStateOutput *state) {
 	bool show_offset = rz_config_get_b(core->config, "asm.offset");
 	bool show_bytes = rz_config_get_b(core->config, "asm.bytes");
 	bool decode = rz_config_get_b(core->config, "asm.decode");
@@ -6510,9 +6510,12 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 		}
 		ut64 at = address + i;
 		if (fmt == 'C') {
-			const char *comment = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, at);
-			if (comment) {
-				rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", at, comment);
+			ut64 size;
+			RzAnalysisMetaItem *comment = rz_meta_get_at(core->analysis, at, RZ_META_TYPE_COMMENT, &size);
+			if (comment && state && state->mode == RZ_OUTPUT_MODE_JSON) {
+				rz_core_meta_print(core, comment, at, size, true, state);
+			} else if (comment) {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", at, comment->str);
 			}
 		}
 		if (flags) {
@@ -6701,6 +6704,24 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 		free(buf);
 	}
 	return err;
+}
+
+RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut32 nb_bytes, int fmt) {
+	return disasm_pdi(core, address, buf, nb_opcodes, nb_bytes, fmt, NULL);
+}
+
+/**
+ * \brief Print the comments of \p nb_opcodes instructions from the current offset
+ *
+ * \param nb_opcodes Number of instructions, negative to end at the current offset
+ */
+RZ_IPI void rz_core_disasm_comments_print(RZ_NONNULL RzCore *core, int nb_opcodes, RZ_NONNULL RzCmdStateOutput *state) {
+	rz_return_if_fail(core && state);
+	int nb_bytes = 0;
+	ut64 offset = rz_core_backward_offset(core, core->offset, &nb_opcodes, &nb_bytes);
+	rz_cmd_state_output_array_start(state);
+	disasm_pdi(core, offset, NULL, nb_opcodes, 0, 'C', state);
+	rz_cmd_state_output_array_end(state);
 }
 
 RZ_API int rz_core_disasm_pdi(RzCore *core, int nb_opcodes, int nb_bytes, int fmt) {
