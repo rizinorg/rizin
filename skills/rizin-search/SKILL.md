@@ -2,7 +2,8 @@
 name: rizin-search
 description: >-
   Search inside binaries with Rizin: strings (/z), hex (/x), values (/v),
-  assembly (/ad), magic (/cm), and ROP gadgets (/R). Companion: rz-find.
+  assemble (/a), disasm sequences (/ad), magic (/m), cryptographic material
+  (/cm), and ROP gadgets (/R). Companion: rz-find.
 license: LGPL-3.0-only
 ---
 
@@ -19,8 +20,10 @@ Focused search cheatsheet. For output bounding (`/zt:*/head/N:json`), session er
 | `/z "<str>"` | String search (optional encoding/flags; see `/z??`) |
 | `/x <hex>` | Raw hexadecimal pattern search |
 | `/v <value>` | Search for numeric values |
-| `/ad <asm>` | Assemble then search for the instruction bytes |
-| `/cm` | Search for magic signatures |
+| `/a "<asm>"` | Assemble the instruction and search its bytes |
+| `/ad "ins1;ins2"` | Match linear disassembly instruction sequences (e.g. `/ad "push; mov"`) |
+| `/m` | Magic signature / magic constants search (`/mb` for recognized binary headers) |
+| `/cm [type]` | Cryptographic material (`all`, `aes128`/`192`/`256`, `sm4be`/`le`, `rsa`, `ecc`, `safecurves`, `x509`) |
 | `/R` | List / filter return-terminated ROP gadgets |
 
 Examples:
@@ -28,6 +31,10 @@ Examples:
 ```
 /x 9090c3
 /z "HTTP"
+/a "nop"
+/ad "push; mov"
+/m
+/cm aes256
 /Rq "pop rdi"              # filter ret-terminated gadgets by instruction text
 /R "pop rdi; ret"          # same idea with an explicit multi-insn filter string
 ```
@@ -49,4 +56,4 @@ See `binrz/man/rz-find.1` for `-x` (hex), string modes, and recursive directory 
 
 - Run `aaa` first when you need hits correlated with functions/xrefs.
 - Large `/R` scans can be slow on big code sections; narrow the range when possible.
-- Help: `/?`, `/z??`, `/x??`, `/v??`, `/ad??`, `/cm??`, `/R??`.
+- Help: `/?`, `/z??`, `/x??`, `/v??`, `/a??`, `/ad??`, `/m??`, `/cm??`, `/R??`.
