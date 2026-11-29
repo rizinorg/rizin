@@ -2974,3 +2974,18 @@ EXPECT=<<EOF
 0x00000004 four
 EOF
 RUN
+
+NAME=pdCj
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+CC "push" @ main
+CC "mov" @ main+1
+s main
+pdCj 3
+pdCj 0
+EOF
+EXPECT=<<EOF
+[{"offset":134513984,"type":"CCu","name":"push"},{"offset":134513985,"type":"CCu","name":"mov"}]
+[]
+EOF
+RUN
