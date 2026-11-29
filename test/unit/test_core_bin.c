@@ -1206,6 +1206,90 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+bool test_bin_classes_lazy_sort(void) {
+	RzCore *core = rz_core_new();
+	rz_bin_plugin_add(core->bin, &mock_plugin);
+	RzCoreFile *f = rz_core_file_open(core, "hex://424213374242", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "load core file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "core bin load");
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "binfile");
+	RzBinObject *o = bf->o;
+
+	mu_assert_null(rz_bin_object_find_class(o, "Missing"), "missing class returns NULL");
+
+	mu_assert_notnull(rz_bin_object_add_class(o, "Zeta", NULL, 0x300), "add Zeta");
+	mu_assert_notnull(rz_bin_object_add_class(o, "Alpha", NULL, 0x100), "add Alpha");
+	mu_assert_notnull(rz_bin_object_add_class(o, "Mid", NULL, 0x200), "add Mid");
+	RzBinClass *empty = rz_bin_object_add_class(o, "Empty", NULL, 0x150);
+	mu_assert_notnull(empty, "add Empty");
+	rz_list_free(empty->methods);
+	empty->methods = NULL;
+	rz_list_free(empty->fields);
+	empty->fields = NULL;
+
+	mu_assert_notnull(rz_bin_object_add_method(o, "Alpha", "m2", 0x20, 0x120), "add m2");
+	mu_assert_notnull(rz_bin_object_add_method(o, "Alpha", "m1", 0x10, 0x110), "add m1");
+	mu_assert_notnull(rz_bin_object_add_field(o, "Alpha", "f2", 0x40, 0x140), "add f2");
+	mu_assert_notnull(rz_bin_object_add_field(o, "Alpha", "f1", 0x30, 0x130), "add f1");
+	mu_assert_notnull(rz_bin_object_add_method(o, "Mid", "mm2", 0x60, 0x220), "add Mid mm2");
+	mu_assert_notnull(rz_bin_object_add_method(o, "Mid", "mm1", 0x50, 0x210), "add Mid mm1");
+	mu_assert_notnull(rz_bin_object_add_field(o, "Mid", "mf2", 0x80, 0x240), "add Mid mf2");
+	mu_assert_notnull(rz_bin_object_add_field(o, "Mid", "mf1", 0x70, 0x230), "add Mid mf1");
+
+	mu_assert_ptreq(rz_bin_object_find_class(o, "Empty"), empty, "find class with NULL members");
+
+	RzBinClass *found = rz_bin_object_find_class(o, "Alpha");
+	mu_assert_notnull(found, "find Alpha");
+	mu_assert_eq(rz_list_length(found->methods), 2, "2 methods");
+	RzBinSymbol *m0 = rz_list_first_val(found->methods);
+	RzBinSymbol *m1 = rz_list_last_val(found->methods);
+	mu_assert_streq(m0->name, "m1", "first method sorted by vaddr");
+	mu_assert_streq(m1->name, "m2", "second method sorted by vaddr");
+	RzBinClassField *f0 = rz_list_first_val(found->fields);
+	RzBinClassField *f1 = rz_list_last_val(found->fields);
+	mu_assert_streq(f0->name, "f1", "first field sorted by vaddr");
+	mu_assert_streq(f1->name, "f2", "second field sorted by vaddr");
+
+	const RzPVector *classes = rz_bin_object_get_classes(o);
+	mu_assert_eq(rz_pvector_len(classes), 4, "4 classes");
+	RzBinClass *c0 = rz_pvector_at(classes, 0);
+	RzBinClass *c1 = rz_pvector_at(classes, 1);
+	RzBinClass *c2 = rz_pvector_at(classes, 2);
+	RzBinClass *c3 = rz_pvector_at(classes, 3);
+	mu_assert_streq(c0->name, "Alpha", "class 0 sorted");
+	mu_assert_streq(c1->name, "Empty", "class 1 sorted");
+	mu_assert_streq(c2->name, "Mid", "class 2 sorted");
+	mu_assert_streq(c3->name, "Zeta", "class 3 sorted");
+	mu_assert_eq(rz_list_length(c2->methods), 2, "Mid has 2 methods");
+	mu_assert_streq(((RzBinSymbol *)rz_list_first_val(c2->methods))->name, "mm1", "Mid first method sorted");
+	mu_assert_streq(((RzBinSymbol *)rz_list_last_val(c2->methods))->name, "mm2", "Mid second method sorted");
+	mu_assert_eq(rz_list_length(c2->fields), 2, "Mid has 2 fields");
+	mu_assert_streq(((RzBinClassField *)rz_list_first_val(c2->fields))->name, "mf1", "Mid first field sorted");
+	mu_assert_streq(((RzBinClassField *)rz_list_last_val(c2->fields))->name, "mf2", "Mid second field sorted");
+
+	// Second call when already sorted takes the clean fast path.
+	mu_assert_ptreq(rz_bin_object_get_classes(o), classes, "already sorted classes");
+
+	// Apply classes to core flags, and verify NULL bin object handling.
+	mu_assert_true(rz_core_bin_apply_classes(core, bf), "apply classes");
+	RzBinFile empty_bf = { 0 };
+	mu_assert_false(rz_core_bin_apply_classes(core, &empty_bf), "apply classes with NULL bin object");
+
+	// Demangle hook re-sorts classes if needed.
+	rz_bin_demangle_with_flags(core->bin, RZ_DEMANGLER_FLAG_ENABLE_ALL);
+
+	// NULL classes vector returns NULL cleanly.
+	RzPVector *saved_classes = o->classes;
+	o->classes = NULL;
+	mu_assert_null(rz_bin_object_get_classes(o), "NULL classes vector");
+	o->classes = saved_classes;
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1222,6 +1306,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_bin_classes_lazy_sort);
 	return tests_passed != tests_run;
 }
 
