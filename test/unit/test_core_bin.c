@@ -741,6 +741,288 @@ bool test_golang_oversized_bb_strings(void) {
 	mu_end;
 }
 
+static RzBinSection *make_mock_vsection(const char *name, ut64 vaddr, ut64 size, ut32 perm) {
+	RzBinSection *sec = RZ_NEW0(RzBinSection);
+	if (!sec) {
+		return NULL;
+	}
+	sec->name = name ? rz_str_dup(name) : NULL;
+	sec->vaddr = vaddr;
+	sec->size = size;
+	sec->vsize = size;
+	sec->perm = perm;
+	return sec;
+}
+
+static bool push_mock_reloc(RzPVector /*<RzBinReloc *>*/ *vec, ut64 vaddr, ut64 type) {
+	RzBinReloc *rel = RZ_NEW0(RzBinReloc);
+	if (!rel) {
+		return false;
+	}
+	rel->vaddr = vaddr;
+	rel->type = type;
+	if (!rz_pvector_push(vec, rel)) {
+		rz_bin_reloc_free(rel);
+		return false;
+	}
+	return true;
+}
+
+#define RUST_RTTI_BITS        64
+#define RUST_RTTI_WORD        8
+#define RUST_RTTI_BASE        0x10000
+#define RUST_RTTI_HIGH_BASE   0x20000
+#define RUST_RTTI_MAP_SZ      0x300
+#define RUST_RTTI_TEXT_SZ     0x100
+#define RUST_RTTI_DATA_VA     0x10100
+#define RUST_RTTI_DATA_SZ     0x40
+#define RUST_RTTI_CUSTOM_VA   0x10140
+#define RUST_RTTI_CUSTOM_SZ   0x130
+#define RUST_RTTI_EOF_VA      0x10270
+#define RUST_RTTI_EOF_SZ      0x38
+#define RUST_RTTI_EOF_TAIL_SZ 4
+#define RUST_RTTI_FN_A_DROP   0x10010
+#define RUST_RTTI_FN_A0       0x10020
+#define RUST_RTTI_FN_B_DROP   0x10030
+#define RUST_RTTI_FN_B0       0x10040
+#define RUST_RTTI_FN_C_DROP   0x10050
+#define RUST_RTTI_FN_D_DROP   0x10060
+#define RUST_RTTI_FN_D0       0x10070
+#define RUST_RTTI_FN_S0       0x10080
+#define RUST_RTTI_VT_A_SZ     0x20
+#define RUST_RTTI_VT_B_SZ     0x28
+#define RUST_RTTI_VT_B_M0_OFF 0x20
+#define RUST_RTTI_VT_S_VA     0x101e0
+#define RUST_RTTI_VT_S_M0_RVA 0x1f8
+#define RUST_RTTI_VT_S2_M0_VA 0x10268
+#define RUST_RTTI_VT_G_SZ     0x20
+#define RUST_RTTI_UNALIGNED   0x10144
+#define RUST_RTTI_SENTINEL    0xdeadbeef
+#define RUST_RTTI_OBJ_SZ      16
+#define RUST_RTTI_OBJ_ALIGN   8
+#define RUST_RTTI_OVERSIZE    0x200000
+#define RUST_RTTI_PE_ABS      0
+#define RUST_RTTI_PE_DIR64    10
+#define RUST_RTTI_BASE_COUNT  3
+
+static bool write_le64_words(RzIO *io, ut64 addr, const ut64 *words, size_t count) {
+	ut8 raw[RUST_RTTI_CUSTOM_SZ];
+	if (count * RUST_RTTI_WORD > sizeof(raw)) {
+		return false;
+	}
+	for (size_t i = 0; i < count; i++) {
+		rz_write_le64(raw + (i * RUST_RTTI_WORD), words[i]);
+	}
+	return rz_io_write_at(io, addr, raw, (int)(count * RUST_RTTI_WORD));
+}
+
+static bool test_rust_rtti_api_edges(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+
+	/* No bin loaded: rz_analysis_rtti_rust must be a clean no-op */
+	rz_analysis_rtti_rust(core->analysis);
+	RzPVector *classes = rz_analysis_class_get_all(core->analysis, false);
+	mu_assert_eq(classes ? rz_pvector_len(classes) : 0, 0, "no classes without bin");
+	rz_pvector_free(classes);
+
+	/* Loaded mock bin with no vtable sections */
+	rz_bin_plugin_add(core->bin, &mock_plugin);
+	RzCoreFile *f = rz_core_file_open(core, "malloc://0x300", RZ_PERM_RW, 0);
+	mu_assert_notnull(f, "open mock bin");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load mock bin");
+	rz_analysis_set_bits(core->analysis, RUST_RTTI_BITS);
+	rz_analysis_set_big_endian(core->analysis, false);
+
+	rz_analysis_rtti_rust(core->analysis);
+	classes = rz_analysis_class_get_all(core->analysis, false);
+	mu_assert_eq(classes ? rz_pvector_len(classes) : 0, 0, "no classes on mock bin");
+	rz_pvector_free(classes);
+
+	/* Map memory and attach fallback sections (empty .rodata must not suppress fallback) */
+	RzIOMap *map = rz_io_map_add(core->io, f->fd, RZ_PERM_RW, 0, RUST_RTTI_BASE, RUST_RTTI_MAP_SZ);
+	mu_assert_notnull(map, "map mock rtti memory");
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "cur bin object");
+	mu_assert_notnull(obj->sections, "bin sections");
+
+	rz_pvector_push(obj->sections, make_mock_vsection(".text", RUST_RTTI_BASE, RUST_RTTI_TEXT_SZ, RZ_PERM_RX));
+	rz_pvector_push(obj->sections, make_mock_vsection(".rodata", RUST_RTTI_DATA_VA, 0, RZ_PERM_R));
+	rz_pvector_push(obj->sections, make_mock_vsection(".data", RUST_RTTI_DATA_VA, RUST_RTTI_DATA_SZ, RZ_PERM_RW));
+	rz_pvector_push(obj->sections, make_mock_vsection(".debug_info", RUST_RTTI_DATA_VA, RUST_RTTI_DATA_SZ, RZ_PERM_R));
+	rz_pvector_push(obj->sections, make_mock_vsection(".custom", RUST_RTTI_CUSTOM_VA, RUST_RTTI_CUSTOM_SZ, RZ_PERM_R));
+	rz_pvector_push(obj->sections, make_mock_vsection(".custom_eof", RUST_RTTI_EOF_VA, RUST_RTTI_EOF_SZ + RUST_RTTI_EOF_TAIL_SZ, RZ_PERM_R));
+
+	const ut64 excluded_vt[] = { RUST_RTTI_FN_A_DROP, RUST_RTTI_OBJ_SZ, RUST_RTTI_OBJ_ALIGN, RUST_RTTI_FN_A0 };
+	mu_assert_true(write_le64_words(core->io, RUST_RTTI_DATA_VA, excluded_vt, RZ_ARRAY_SIZE(excluded_vt)), "write excluded vtable");
+
+	const ut64 custom_words[] = {
+		/* Vtable A at 0x10140 (size 0x20) */
+		RUST_RTTI_FN_A_DROP,
+		RUST_RTTI_OBJ_SZ,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_FN_A0,
+		/* Adjacent vtable B at 0x10160 starting with supertrait pointer (size 0x28) */
+		RUST_RTTI_FN_B_DROP,
+		RUST_RTTI_OBJ_SZ,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_VT_S_VA,
+		RUST_RTTI_FN_B0,
+		/* Adjacent drop-only marker vtable C at 0x10188 (must not append into B) */
+		RUST_RTTI_FN_C_DROP,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_OBJ_ALIGN,
+		/* Vacant-slot overflow candidate D at 0x101a0 (3 vacant slots > limit 2) */
+		RUST_RTTI_FN_D_DROP,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_OBJ_ALIGN,
+		0,
+		0,
+		0,
+		RUST_RTTI_FN_D0,
+		0,
+		/* Single-method drop == 0 vtable S at 0x101e0 (method slot at 0x101f8) */
+		0,
+		RUST_RTTI_OBJ_SZ,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_FN_S0,
+		RUST_RTTI_SENTINEL,
+		/* Oversized candidate E at 0x10208 */
+		RUST_RTTI_FN_A_DROP,
+		RUST_RTTI_OVERSIZE,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_FN_A0,
+		/* Unaligned supertrait pointer candidate F at 0x10228 */
+		RUST_RTTI_FN_A_DROP,
+		RUST_RTTI_OBJ_SZ,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_UNALIGNED,
+		RUST_RTTI_FN_A0,
+		/* Single-method drop == 0 vtable S2 at 0x10250 (method slot at 0x10268) */
+		0,
+		RUST_RTTI_OBJ_SZ,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_FN_S0,
+	};
+	mu_assert_true(write_le64_words(core->io, RUST_RTTI_CUSTOM_VA, custom_words, RZ_ARRAY_SIZE(custom_words)), "write custom vtables");
+
+	const ut64 eof_words[] = {
+		/* Vtable G at 0x10270 followed by drop-only header ending at section end */
+		RUST_RTTI_FN_A_DROP,
+		RUST_RTTI_OBJ_SZ,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_FN_A0,
+		RUST_RTTI_FN_C_DROP,
+		RUST_RTTI_OBJ_ALIGN,
+		RUST_RTTI_OBJ_ALIGN,
+	};
+	mu_assert_true(write_le64_words(core->io, RUST_RTTI_EOF_VA, eof_words, RZ_ARRAY_SIZE(eof_words)), "write eof vtable");
+	const ut8 eof_tail[RUST_RTTI_EOF_TAIL_SZ] = { 0xde, 0xad, 0xbe, 0xef };
+	mu_assert_true(rz_io_write_at(core->io, RUST_RTTI_EOF_VA + RUST_RTTI_EOF_SZ, eof_tail, sizeof(eof_tail)), "write unaligned eof tail");
+
+	/* PE with only IMAGE_REL_BASED_ABSOLUTE padding rejects single-method drop == 0 vtable S */
+	free(obj->info->rclass);
+	obj->info->rclass = rz_str_dup("pe");
+	obj->opts.baseaddr = RUST_RTTI_BASE;
+	obj->baddr_shift = 0;
+	RzPVector *relocs = rz_pvector_new((RzPVectorFree)rz_bin_reloc_free);
+	mu_assert_true(push_mock_reloc(relocs, RUST_RTTI_VT_S_M0_RVA, RUST_RTTI_PE_ABS), "push pe pad reloc");
+	rz_bin_reloc_storage_free(obj->relocs);
+	obj->relocs = rz_bin_reloc_storage_new(relocs);
+
+	rz_analysis_rtti_rust(core->analysis);
+	classes = rz_analysis_class_get_all(core->analysis, false);
+	mu_assert_eq(rz_pvector_len(classes), RUST_RTTI_BASE_COUNT, "only vtables A, B, and G recovered");
+	rz_pvector_free(classes);
+	mu_assert_false(rz_analysis_class_exists(core->analysis, "impl_anon_0x10100_as_trait_0x10100"), "excluded .data skipped");
+	mu_assert_false(rz_analysis_class_exists(core->analysis, "impl_anon_0x101e0_as_trait_0x101e0"), "pe padding-only reloc ignored");
+
+	RzVector *vts_a = rz_analysis_class_vtable_get_all(core->analysis, "impl_anon_0x10140_as_trait_0x10140");
+	mu_assert_notnull(vts_a, "vtable A present");
+	mu_assert_eq(rz_vector_len(vts_a), 1, "one vtable for A");
+	mu_assert_eq(((RzAnalysisVTable *)rz_vector_index_ptr(vts_a, 0))->size, RUST_RTTI_VT_A_SZ, "vtable A stops before B");
+	rz_vector_free(vts_a);
+
+	RzVector *vts_b = rz_analysis_class_vtable_get_all(core->analysis, "impl_anon_0x10160_as_trait_0x10160");
+	mu_assert_notnull(vts_b, "vtable B present");
+	mu_assert_eq(((RzAnalysisVTable *)rz_vector_index_ptr(vts_b, 0))->size, RUST_RTTI_VT_B_SZ, "vtable B keeps supertrait and stops before C");
+	rz_vector_free(vts_b);
+	RzVector *methods_b = rz_analysis_class_method_get_all(core->analysis, "impl_anon_0x10160_as_trait_0x10160");
+	mu_assert_notnull(methods_b, "methods B present");
+	mu_assert_eq(rz_vector_len(methods_b), 1, "vtable B does not swallow C drop");
+	mu_assert_eq(((RzAnalysisMethod *)rz_vector_index_ptr(methods_b, 0))->vtable_offset, RUST_RTTI_VT_B_M0_OFF, "vtable B method offset");
+	rz_vector_free(methods_b);
+
+	/* PE with ABSOLUTE padding + DIR64 at same RVA accepts S, unless addr < baddr */
+	relocs = rz_pvector_new((RzPVectorFree)rz_bin_reloc_free);
+	mu_assert_true(push_mock_reloc(relocs, RUST_RTTI_VT_S_M0_RVA, RUST_RTTI_PE_ABS), "push pe pad reloc");
+	mu_assert_true(push_mock_reloc(relocs, RUST_RTTI_VT_S_M0_RVA, RUST_RTTI_PE_DIR64), "push pe dir64 reloc");
+	rz_bin_reloc_storage_free(obj->relocs);
+	obj->relocs = rz_bin_reloc_storage_new(relocs);
+	obj->opts.baseaddr = RUST_RTTI_HIGH_BASE;
+	rz_analysis_rtti_rust(core->analysis);
+	mu_assert_false(rz_analysis_class_exists(core->analysis, "impl_anon_0x101e0_as_trait_0x101e0"), "pe addr below baddr rejected");
+
+	obj->opts.baseaddr = RUST_RTTI_BASE;
+	rz_analysis_rtti_rust(core->analysis);
+	mu_assert_true(rz_analysis_class_exists(core->analysis, "impl_anon_0x101e0_as_trait_0x101e0"), "pe dir64 reloc past padding accepted");
+
+	RzVector *vts_g = rz_analysis_class_vtable_get_all(core->analysis, "impl_anon_0x10270_as_trait_0x10270");
+	mu_assert_notnull(vts_g, "vtable G present");
+	mu_assert_eq(((RzAnalysisVTable *)rz_vector_index_ptr(vts_g, 0))->size, RUST_RTTI_VT_G_SZ, "vtable G stops before EOF drop-only header");
+	rz_vector_free(vts_g);
+
+	/* Non-PE rclass containing "pe" ("pef") uses unshifted vaddr and does not skip type 0 */
+	free(obj->info->rclass);
+	obj->info->rclass = rz_str_dup("pef");
+	relocs = rz_pvector_new((RzPVectorFree)rz_bin_reloc_free);
+	mu_assert_true(push_mock_reloc(relocs, RUST_RTTI_VT_S2_M0_VA, RUST_RTTI_PE_ABS), "push pef reloc");
+	rz_bin_reloc_storage_free(obj->relocs);
+	obj->relocs = rz_bin_reloc_storage_new(relocs);
+	rz_analysis_rtti_rust(core->analysis);
+	mu_assert_true(rz_analysis_class_exists(core->analysis, "impl_anon_0x10250_as_trait_0x10250"), "pef not treated as pe");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+#undef RUST_RTTI_BITS
+#undef RUST_RTTI_WORD
+#undef RUST_RTTI_BASE
+#undef RUST_RTTI_HIGH_BASE
+#undef RUST_RTTI_MAP_SZ
+#undef RUST_RTTI_TEXT_SZ
+#undef RUST_RTTI_DATA_VA
+#undef RUST_RTTI_DATA_SZ
+#undef RUST_RTTI_CUSTOM_VA
+#undef RUST_RTTI_CUSTOM_SZ
+#undef RUST_RTTI_EOF_VA
+#undef RUST_RTTI_EOF_SZ
+#undef RUST_RTTI_EOF_TAIL_SZ
+#undef RUST_RTTI_FN_A_DROP
+#undef RUST_RTTI_FN_A0
+#undef RUST_RTTI_FN_B_DROP
+#undef RUST_RTTI_FN_B0
+#undef RUST_RTTI_FN_C_DROP
+#undef RUST_RTTI_FN_D_DROP
+#undef RUST_RTTI_FN_D0
+#undef RUST_RTTI_FN_S0
+#undef RUST_RTTI_VT_A_SZ
+#undef RUST_RTTI_VT_B_SZ
+#undef RUST_RTTI_VT_B_M0_OFF
+#undef RUST_RTTI_VT_S_VA
+#undef RUST_RTTI_VT_S_M0_RVA
+#undef RUST_RTTI_VT_S2_M0_VA
+#undef RUST_RTTI_VT_G_SZ
+#undef RUST_RTTI_UNALIGNED
+#undef RUST_RTTI_SENTINEL
+#undef RUST_RTTI_OBJ_SZ
+#undef RUST_RTTI_OBJ_ALIGN
+#undef RUST_RTTI_OVERSIZE
+#undef RUST_RTTI_PE_ABS
+#undef RUST_RTTI_PE_DIR64
+#undef RUST_RTTI_BASE_COUNT
+
 bool test_dwarf_rnglists_startx(void) {
 	ut8 *addr_data = malloc(16);
 	mu_assert_notnull(addr_data, "alloc addr_data");
@@ -1217,6 +1499,7 @@ bool all_tests() {
 	mu_run_test(test_cfile_close_manual_cfile_map_multiple);
 	mu_run_test(test_bin_set_export_info);
 	mu_run_test(test_golang_oversized_bb_strings);
+	mu_run_test(test_rust_rtti_api_edges);
 	mu_run_test(test_dwarf_rnglists_startx);
 	mu_run_test(test_bin_apply_strings_duplicates_and_fallbacks);
 	mu_run_test(test_bin_apply_strings_prefix);
