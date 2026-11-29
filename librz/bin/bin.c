@@ -839,6 +839,7 @@ RZ_API RzBin *rz_bin_new(void) {
 		goto trashbin_constpool;
 	}
 	rz_bin_string_search_opt_init(&bin->str_search_cfg);
+	bin->lang_scan_limit = RZ_BIN_LANG_SCAN_LIMIT_DEFAULT;
 	bin->force = NULL;
 	bin->filter_rules = UT64_MAX;
 	bin->sdb = sdb_new0();
@@ -1403,6 +1404,36 @@ RZ_API bool rz_bin_section_is_data(RZ_NONNULL const RzBinSection *section) {
 		return true;
 	}
 	return is_data_permission(section->perm & RZ_PERM_RWX);
+}
+
+/**
+ * \brief      Checks whether the given section is a standard read-only data section
+ *
+ * Matches standard read-only data sections across ELF, PE, and Mach-O
+ * (`.rodata`, `.rdata`, `.data.rel.ro`, `.data.rel.ro.local`, and Mach-O
+ * `.__const` sections) with readable permissions.
+ *
+ * \param      section  The section to test
+ *
+ * \return     Returns true if \p section is a read-only data section, false otherwise
+ */
+RZ_API bool rz_bin_section_is_rodata(RZ_NONNULL const RzBinSection *section) {
+	rz_return_val_if_fail(section, false);
+	if (section->is_segment || !section->name || !(section->perm & RZ_PERM_R)) {
+		return false;
+	}
+	if (rz_str_endswith(section->name, ".__const")) {
+		return true;
+	}
+	if (section->perm & RZ_PERM_X) {
+		return false;
+	}
+	return RZ_STR_EQ(section->name, ".rodata") ||
+		rz_str_startswith(section->name, ".rodata.") ||
+		RZ_STR_EQ(section->name, ".rdata") ||
+		rz_str_startswith(section->name, ".rdata$") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro.local");
 }
 
 /**

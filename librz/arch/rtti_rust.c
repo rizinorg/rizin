@@ -40,17 +40,6 @@ static void trait_method_fini(void *e, void *user) {
 	RZ_FREE(method->trait_name);
 }
 
-static bool section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
-		return false;
-	}
-	return !strcmp(section->name, ".rodata") ||
-		!strcmp(section->name, ".rdata") ||
-		!strcmp(section->name, ".data.rel.ro") ||
-		!strcmp(section->name, ".data.rel.ro.local") ||
-		rz_str_endswith(section->name, "__const");
-}
-
 static bool addr_in_text_section(RzAnalysis *analysis, ut64 addr) {
 	RzBinSection *section = analysis->binb.get_vsect_at(analysis->binb.bin, addr);
 	return section && (section->perm & RZ_PERM_X);
@@ -195,7 +184,7 @@ static RZ_OWN RzVector /*<RustTraitMethod>*/ *parse_rust_vtable(RVTableContext *
 
 		if (!addr_in_text_section(context->analysis, method_addr)) {
 			RzBinSection *section = context->analysis->binb.get_vsect_at(context->analysis->binb.bin, method_addr);
-			if (!section || !section_can_contain_vtables(section) ||
+			if (!section || !rz_bin_section_is_rodata(section) ||
 				method_addr % context->word_size ||
 				section->vsize - (method_addr - section->vaddr) < header_size ||
 				!vtable_header_is_valid(context, method_addr)) {
@@ -334,7 +323,7 @@ RZ_API void rz_analysis_rtti_rust(RZ_NONNULL RzAnalysis *analysis) {
 			break;
 		}
 		section = *iter;
-		if (!section_can_contain_vtables(section)) {
+		if (!rz_bin_section_is_rodata(section)) {
 			continue;
 		}
 		if (section->vsize < RUST_VTABLE_HEADER_SLOTS * context.word_size ||
