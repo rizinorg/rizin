@@ -73,3 +73,18 @@ EXPECT=<<EOF
 0x00000040  8818000000000000  number 6280 0x1888
 EOF
 RUN
+
+NAME=adj
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 4000000078563412500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000048656c6c6f2c20776f726c64000000006000000000000000000000000000000004030201000000000000000000000000
+adj 3 2
+adj 3 1 @ 4
+EOF
+EXPECT=<<EOF
+[{"addr":0,"type":"pointer","size":4,"bytes":"40000000","value":64,"ref":{"addr":64,"type":"string","size":13,"bytes":"48656c6c6f2c20776f726c6400","string":"Hello, world"}},{"addr":4,"type":"number","size":4,"bytes":"78563412","value":305419896},{"addr":8,"type":"pointer","size":4,"bytes":"50000000","value":80,"ref":{"addr":80,"type":"pointer","size":4,"bytes":"60000000","value":96,"ref":{"addr":96,"type":"number","size":4,"bytes":"04030201","value":16909060}}}]
+[{"addr":4,"type":"number","size":4,"bytes":"78563412","value":305419896},{"addr":8,"type":"pointer","size":4,"bytes":"50000000","value":80,"ref":{"addr":80,"type":"pointer","size":4,"bytes":"60000000","value":96}},{"addr":12,"type":"null","size":4,"bytes":"00000000"}]
+EOF
+RUN
