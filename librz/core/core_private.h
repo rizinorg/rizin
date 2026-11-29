@@ -214,6 +214,7 @@ RZ_IPI void rz_core_tasks_print(RzCore *core, RzOutputMode mode);
 RZ_IPI void rz_core_meta_comment_add(RzCore *core, const char *comment, ut64 addr);
 
 /* cmd_flag.c */
+RZ_IPI RZ_OWN char *rz_core_flag_describe_str(RZ_NONNULL RzCore *core, ut64 addr, bool strict_offset);
 RZ_IPI void rz_core_flag_describe(RzCore *core, ut64 addr, bool strict_offset, RzCmdStateOutput *state);
 
 /* cmd_debug.c */

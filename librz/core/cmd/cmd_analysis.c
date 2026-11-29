@@ -2145,7 +2145,12 @@ RZ_IPI RzCmdStatus rz_analysis_function_xrefs_handler(RzCore *core, int argc, co
 				rz_core_print_disasm_instructions(core, 0, 1);
 				break;
 			case RZ_ANALYSIS_XREF_TYPE_STRING: {
-				char *s = rz_core_cmd_strf(core, "pxr 8 @ 0x%08" PFMT64x, xref->to);
+				int wordsize = rz_analysis_get_address_bits(core->analysis) / 8;
+				char *s = rz_core_print_hexdump_refs(core, xref->to, 8, wordsize);
+				if (!s) {
+					rz_cons_newline(core->cons);
+					break;
+				}
 				char *nl = strchr(s, '\n');
 				if (nl) {
 					*nl = 0;
@@ -3223,12 +3228,8 @@ RZ_IPI RzCmdStatus rz_analysis_xrefs_to_graph_cmd_handler(RzCore *core, int argc
 	ut64 addr = core->offset;
 	RzList *list = rz_analysis_xrefs_get_to(core->analysis, addr);
 	rz_list_foreach (list, iter, xref) {
-		char *str = rz_core_cmd_strf(core, "fd @ 0x%" PFMT64x, xref->from);
-		if (!str) {
-			str = rz_str_dup("?\n");
-		}
-		rz_str_trim_tail(str);
-		rz_cons_printf(core->cons, "agn 0x%" PFMT64x " \"%s\"\n", xref->from, str);
+		char *str = rz_core_flag_describe_str(core, xref->from, false);
+		rz_cons_printf(core->cons, "agn 0x%" PFMT64x " \"%s\"\n", xref->from, str ? str : "");
 		free(str);
 	}
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, 0);
