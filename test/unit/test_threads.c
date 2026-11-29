@@ -834,7 +834,7 @@ bool test_thread_ring_buf_reader_cond(void) {
 	size_t n_term = 0;
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
 		if (done_snap[i]) {
-			printf("rblock_n%zu terminated\n", i + 1);
+			printf("rblock_n%" PFMTSZu " terminated\n", i + 1);
 			rz_th_wait(ths[i]);
 			joined[i] = true;
 			mu_assert_eq(rz_th_get_retv(ths[i]), RZ_THREAD_RING_BUF_OK, "Wrong return value");
