@@ -6472,6 +6472,11 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 		show_bytes = false;
 		decode = 1;
 	}
+	if (fmt == 'C') {
+		// Each comment line has its own address
+		show_offset = false;
+		flags = false;
+	}
 
 	if (nb_opcodes < 1 && nb_bytes < 1) {
 		return 0;
@@ -6504,6 +6509,12 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 			break;
 		}
 		ut64 at = address + i;
+		if (fmt == 'C') {
+			const char *comment = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, at);
+			if (comment) {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", at, comment);
+			}
+		}
 		if (flags) {
 			if (fmt != 'e') { // pie
 				RzFlagItem *item = rz_flag_get_i(core->flags, at);
@@ -6532,6 +6543,9 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 			case RZ_META_TYPE_DATA:
 				// rz_cons_printf (".data: %s\n", meta->str);
 				i += meta_size;
+				if (fmt == 'C') {
+					continue;
+				}
 				{
 					int idx = i;
 					ut64 at = address + i;
@@ -6592,11 +6606,9 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 			}
 		}
 		if (fmt == 'C') {
-			const char *comment = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, core->offset + i);
-			if (comment) {
-				rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", core->offset + i, comment);
-			}
-			i += ret;
+			// Unaligned or empty ones report sizes below 1, which would revisit addresses
+			i += ret > 0 ? ret : RZ_MAX(asmop.size, 1);
+			rz_asm_op_fini(&asmop);
 			continue;
 		}
 		// rz_cons_printf ("0x%08"PFMT64x"  ", core->offset+i);
