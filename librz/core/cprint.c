@@ -610,17 +610,22 @@ RZ_IPI RZ_OWN char *rz_core_print_cons_disassembly(RzCore *core, ut64 addr, ut32
 	return ret;
 }
 
-/**
- * \brief Get string in disassembly line for \p mode
- * \param mode RzCorePrintDisasmStringsMode RZ_CORE_DISASM_STRINGS_MODE_{BYTES,INST,BLOCK,FUNCTION}
- * \param n_bytes Number of bytes to disassemble, only used for RZ_CORE_DISASM_STRINGS_MODE_BYTES
- * \param fcn RzAnalysisFunction pointer, only used for RZ_CORE_DISASM_STRINGS_MODE_FUNCTION
- */
+static void disasm_strings_json(PJ *pj, ut64 addr, const char *type, RZ_NULLABLE const char *text) {
+	pj_o(pj);
+	if (addr != UT64_MAX) {
+		pj_kn(pj, "addr", addr);
+	}
+	pj_ks(pj, "type", type);
+	if (text) {
+		pj_ks(pj, "text", text);
+	}
+	pj_end(pj);
+}
+
 // TODO: this is just a PoC, the disasm loop should be rewritten
 // TODO: this is based on string matching, it should be written upon RzAnalysisOp to know
 // when we have a call and such
-RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn) {
-	rz_return_val_if_fail(core, NULL);
+static RZ_OWN char *disasm_strings(RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn, RZ_NULLABLE PJ *pj) {
 	RzConfigHold *hc = rz_config_hold_new(core->config);
 	if (!hc) {
 		return NULL;
@@ -720,6 +725,7 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 		}
 		const char *qo = strchr(line, '\"');
 		const char *linecolor = NULL;
+		bool is_call = false;
 		char *string = NULL;
 		if (qo) {
 			const char *qoe = strrchr(qo + 1, '"');
@@ -776,7 +782,11 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 			str = strstr(line, ";-- ");
 			if (str) {
 				if (!rz_str_startswith(str + 4, "case")) {
-					rz_strbuf_appendf(sb, "%s\n", str);
+					if (pj) {
+						disasm_strings_json(pj, UT64_MAX, "flag", str);
+					} else {
+						rz_strbuf_appendf(sb, "%s\n", str);
+					}
 				}
 			}
 		}
@@ -836,6 +846,7 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 		if (str) {
 			string2 = mark_malloc ? str : rz_str_dup(str);
 			linecolor = RZ_CONS_COLOR(call);
+			is_call = true;
 		}
 		if (!string && string2) {
 			string = string2;
@@ -850,11 +861,17 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 				if (comment) {
 					if (switchcmp) {
 						if (strcmp(comment, switchcmp)) {
-							if (show_offset) {
-								rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " ", use_color ? pal->offset : "", addr);
+							if (pj) {
+								disasm_strings_json(pj, addr, "comment", comment);
+							} else {
+								if (show_offset) {
+									rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " ", use_color ? pal->offset : "", addr);
+								}
+								rz_strbuf_appendf(sb, "%s%s\n", use_color ? pal->comment : "", comment);
 							}
-							rz_strbuf_appendf(sb, "%s%s\n", use_color ? pal->comment : "", comment);
 						}
+					} else if (pj) {
+						disasm_strings_json(pj, addr, "comment", comment);
 					} else {
 						if (show_offset) {
 							rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " ", use_color ? pal->offset : "", addr);
@@ -877,7 +894,9 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 				rz_pvector_foreach (fcn->bbs, vit) {
 					bb = (RzAnalysisBlock *)*vit;
 					if (addr == bb->jump) {
-						if (show_offset) {
+						if (pj) {
+							disasm_strings_json(pj, addr, "label", NULL);
+						} else if (show_offset) {
 							rz_strbuf_appendf(sb, "%s0x%08" PFMT64x ":\n", use_color ? Color_YELLOW : "", addr);
 						}
 						label = true;
@@ -885,13 +904,27 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 					}
 				}
 				if (!label && strstr(line, "->")) {
-					rz_strbuf_appendf(sb, "%s0x%08" PFMT64x ":\n", use_color ? Color_YELLOW : "", addr);
+					if (pj) {
+						disasm_strings_json(pj, addr, "label", NULL);
+					} else {
+						rz_strbuf_appendf(sb, "%s0x%08" PFMT64x ":\n", use_color ? Color_YELLOW : "", addr);
+					}
 				}
 				if (strstr(line, "=<")) {
 					RzAnalysisBlock *bb;
 					rz_pvector_foreach (fcn->bbs, vit) {
 						bb = (RzAnalysisBlock *)*vit;
 						if (addr >= bb->addr && addr < bb->addr + bb->size) {
+							if (pj) {
+								pj_o(pj);
+								pj_kn(pj, "addr", addr);
+								pj_ks(pj, "type", bb->fail == UT64_MAX ? "jmp" : "cjmp");
+								if (bb->jump != UT64_MAX) {
+									pj_kn(pj, "jump", bb->jump);
+								}
+								pj_end(pj);
+								break;
+							}
 							const char *op;
 							if (use_color) {
 								op = (bb->fail == UT64_MAX) ? Color_GREEN "jmp" : Color_GREEN "cjmp";
@@ -936,7 +969,13 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 					}
 					//// TODO implememnt avoid duplicated strings
 					// eprintf ("---> %s\n", string);
-					if (use_color) {
+					if (pj) {
+						char *text = rz_str_newf("%s%s%s%s%s",
+							string2 ? string2 : "", string2 ? " " : "", string,
+							flag ? " " : "", flag ? flag->name : "");
+						disasm_strings_json(pj, addr, is_call ? "call" : "string", text);
+						free(text);
+					} else if (use_color) {
 						if (show_offset) {
 							rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " " Color_RESET, pal->offset, addr);
 						}
@@ -965,6 +1004,31 @@ restore_conf:
 	rz_config_hold_restore(hc);
 	rz_config_hold_free(hc);
 	return rz_strbuf_drain(sb);
+}
+
+/**
+ * \brief Get string in disassembly line for \p mode
+ * \param mode RzCorePrintDisasmStringsMode RZ_CORE_DISASM_STRINGS_MODE_{BYTES,INST,BLOCK,FUNCTION}
+ * \param n_bytes Number of bytes to disassemble, only used for RZ_CORE_DISASM_STRINGS_MODE_BYTES
+ * \param fcn RzAnalysisFunction pointer, only used for RZ_CORE_DISASM_STRINGS_MODE_FUNCTION
+ */
+RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn) {
+	rz_return_val_if_fail(core, NULL);
+	return disasm_strings(core, mode, n_bytes, fcn, NULL);
+}
+
+/**
+ * \brief Same as rz_core_print_disasm_strings(), as JSON objects in \p pj
+ *
+ * Each object has the "addr" of its line (except flags), its "type" (flag, comment,
+ * label, jmp, cjmp, call or string) and the "text" or "jump" target of the line.
+ */
+RZ_IPI bool rz_core_print_disasm_strings_json(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn, RZ_NONNULL PJ *pj) {
+	rz_return_val_if_fail(core && pj, false);
+	char *empty = disasm_strings(core, mode, n_bytes, fcn, pj);
+	bool ret = empty;
+	free(empty);
+	return ret;
 }
 
 RZ_IPI const char *rz_core_print_stack_command(RZ_NONNULL RzCore *core) {

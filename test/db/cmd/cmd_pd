@@ -2990,3 +2990,34 @@ EXPECT=<<EOF
 []
 EOF
 RUN
+
+NAME=pdsj, pdsfj, pdsbj and pdfsj
+FILE=malloc://0x40
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 5589e585c0740a6830000000e80f0000005dc3
+wx c3 @ 0x20
+w Hello @ 0x30
+f str.hello 6 @ 0x30
+f myflag @ 0x11
+af @ 0x20
+af @ 0
+CC "test it" @ 3
+pdsf
+pdsfj
+pdfsj
+pdsbj
+pdsj 0x13
+EOF
+EXPECT=<<EOF
+0x00000003 test it
+0x00000007 str.hello
+0x0000000c call fcn.00000020 fcn.00000020
+;-- myflag:
+[{"addr":3,"type":"comment","text":"test it"},{"addr":7,"type":"string","text":"str.hello"},{"addr":12,"type":"call","text":"call fcn.00000020 fcn.00000020"},{"type":"flag","text":";-- myflag:"}]
+[{"addr":3,"type":"comment","text":"test it"},{"addr":5,"type":"cjmp","jump":17},{"addr":7,"type":"string","text":"str.hello"},{"addr":12,"type":"call","text":"call fcn.00000020 fcn.00000020"},{"type":"flag","text":";-- myflag:"},{"addr":17,"type":"label"}]
+[{"addr":3,"type":"comment","text":"test it"}]
+[{"addr":3,"type":"comment","text":"test it"},{"addr":7,"type":"string","text":"str.hello"},{"addr":12,"type":"call","text":"call fcn.00000020 fcn.00000020"},{"type":"flag","text":";-- myflag:"}]
+EOF
+RUN
