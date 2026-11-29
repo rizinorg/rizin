@@ -423,7 +423,9 @@ static int gdbr_parse_processes_xml(libgdbr_t *g, char *xml_data, ut64 len, int 
 		int open_res = proc_filename ? gdbr_open_file(g, proc_filename, O_RDONLY, 0) : -1;
 		free(proc_filename);
 		if (open_res == 0) {
-			if (gdbr_read_file(g, (unsigned char *)status, sizeof(status)) != -1) {
+			int nread = gdbr_read_file(g, (unsigned char *)status, sizeof(status) - 1);
+			if (nread >= 0) {
+				status[nread] = '\0';
 				pid_info = _extract_pid_info(status, cmdline, ipid);
 			} else {
 				eprintf("Failed to read from data from procfs file of pid (%d)\n", ipid);
