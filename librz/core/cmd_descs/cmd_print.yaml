@@ -378,6 +378,10 @@ commands:
           - name: pdfs
             summary: Disassemble a function and outputs the summary of it.
             cname: cmd_disassembly_function_summary
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
             args: []
       - name: pdJ
         summary: Disassemble N instructions as json containing the printed text
@@ -452,6 +456,10 @@ commands:
           - name: pds
             summary: Summarize N bytes
             cname: cmd_disassemble_summarize_n_bytes
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
             args:
               - name: n_bytes
                 type: RZ_CMD_ARG_TYPE_RZNUM
@@ -459,10 +467,18 @@ commands:
           - name: pdsf
             summary: Summarize the current function
             cname: cmd_disassemble_summarize_function
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
             args: []
           - name: pdsb
             summary: Summarize current block
             cname: cmd_disassemble_summarize_block
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
             args: []
   - name: pf
     summary: Print formatted data
