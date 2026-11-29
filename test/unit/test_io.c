@@ -4,6 +4,10 @@
 
 #include <rz_io.h>
 #include "minunit.h"
+#if __linux__
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 bool test_rz_io_read_at_mapped(void) {
 	RzIO *io = rz_io_new();
@@ -860,6 +864,61 @@ bool test_rz_io_zip_write_resize(void) {
 	mu_end;
 }
 
+#if __linux__
+bool test_rz_io_self_and_procpid(void) {
+	void *maps[1100];
+	size_t page = (size_t)sysconf(_SC_PAGESIZE);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(maps); i++) {
+		int prot = (i & 1) ? PROT_READ : PROT_NONE;
+		maps[i] = mmap(NULL, page, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	}
+
+	RzIO *io = rz_io_new();
+	RzIODesc empty_desc = { 0 };
+	RzIODesc *desc = rz_io_open_nomap(io, "self://", RZ_PERM_R, 0);
+	if (desc) {
+		ut8 code_bytes[4] = { 0 };
+		io->off = 0;
+		mu_assert_eq(desc->plugin->read(io, desc, code_bytes, sizeof(code_bytes)), 0, "self:// read at unmapped address returns 0");
+		io->off = (ut64)(size_t)&test_rz_io_self_and_procpid;
+		mu_assert_eq(desc->plugin->read(io, desc, code_bytes, sizeof(code_bytes)), (int)sizeof(code_bytes), "self:// read at code address succeeds");
+		if (desc->plugin && desc->plugin->system) {
+			free(desc->plugin->system(io, desc, "maps"));
+		}
+		mu_assert_eq(desc->plugin->close(NULL), 0, "self:// close(NULL) is a safe no-op");
+		mu_assert_eq(desc->plugin->close(&empty_desc), 0, "self:// close(NULL data) is a safe no-op");
+		mu_assert_true(rz_io_desc_close(desc), "close self://");
+	}
+
+	char uri[64];
+	snprintf(uri, sizeof(uri), "procpid://%d", getpid());
+	desc = rz_io_open_nomap(io, uri, RZ_PERM_R, 0);
+	if (desc) {
+		mu_assert_eq(desc->plugin->close(NULL), 0, "procpid:// close(NULL) is a safe no-op");
+		mu_assert_eq(desc->plugin->close(&empty_desc), 0, "procpid:// close(NULL data) is a safe no-op");
+		mu_assert_true(rz_io_desc_close(desc), "close procpid://");
+	}
+	rz_io_free(io);
+
+	// Exhausted fd pool triggers rz_io_desc_new() failure cleanup in both self:// and procpid://
+	RzIO *io_full = rz_io_new();
+	mu_assert_notnull(io_full, "rz_io_new for exhausted self/procpid pool");
+	ut32 saved_next_id = io_full->files->pool->next_id;
+	io_full->files->pool->next_id = io_full->files->pool->last_id;
+	mu_assert_null(rz_io_open_nomap(io_full, "self://", RZ_PERM_R, 0), "self:// fails cleanly when fd pool is full");
+	mu_assert_null(rz_io_open_nomap(io_full, uri, RZ_PERM_R, 0), "procpid:// fails cleanly when fd pool is full");
+	io_full->files->pool->next_id = saved_next_id;
+	rz_io_free(io_full);
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(maps); i++) {
+		if (maps[i] != MAP_FAILED) {
+			munmap(maps[i], page);
+		}
+	}
+	mu_end;
+}
+#endif
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -881,6 +940,9 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
 	mu_run_test(test_rz_io_zip_write_resize);
+#if __linux__
+	mu_run_test(test_rz_io_self_and_procpid);
+#endif
 	return tests_passed != tests_run;
 }
 
