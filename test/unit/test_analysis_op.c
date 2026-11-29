@@ -778,6 +778,124 @@ static bool test_alpha_branch_values(void) {
 	mu_end;
 }
 
+static bool test_rz_analysis_esil_trace_no_snapshot(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL);
+	mu_assert_false(rz_core_esil_continue_back(core), "continue_back returns false before aei");
+	rz_core_cmd0(core, "aei");
+	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+	mu_assert_notnull(esil, "esil initialized");
+	RzAnalysisEsilTrace *no_stack_trace = rz_analysis_esil_trace_new_no_snapshot(esil);
+	mu_assert_notnull(no_stack_trace, "no-snapshot trace works before aeim stack init");
+	rz_analysis_esil_trace_free(no_stack_trace);
+	rz_core_cmd0(core, "aeim");
+	mu_assert_false(rz_core_esil_continue_back(core), "continue_back false without trace");
+	rz_analysis_esil_trace_restore(esil, 0);
+
+	RzAnalysisEsilTrace *trace = rz_analysis_esil_trace_new_no_snapshot(esil);
+	mu_assert_notnull(trace, "no-snapshot trace created");
+	mu_assert_notnull(trace->instructions, "instructions vector present");
+	mu_assert_null(trace->registers, "registers map skipped");
+	mu_assert_null(trace->memory, "memory map skipped");
+	mu_assert_null(trace->stack_data, "stack snapshot skipped");
+
+	esil->trace = trace;
+	rz_analysis_esil_trace_op(esil, 0x1000, "0x42,rax,=");
+	mu_assert_eq(rz_pvector_len(trace->instructions), 1, "instruction traced");
+	mu_assert_eq(trace->idx, 1, "idx advanced after first op");
+	mu_assert_eq(trace->end_idx, 1, "end_idx advanced after first op");
+	RzILTraceInstruction *ins = rz_analysis_esil_get_instruction_trace(trace, 0);
+	mu_assert_notnull(ins, "instruction trace entry");
+	mu_assert_true(rz_analysis_il_reg_trace_contains(ins, "rax", true), "rax write recorded");
+
+	// Memory writes and reads are still recorded in IL trace entries without a snapshot map.
+	rz_analysis_esil_trace_op(esil, 0x1004, "0x11223344,rsp,=[4]");
+	mu_assert_eq(rz_pvector_len(trace->instructions), 2, "memory write traced");
+	ins = rz_analysis_esil_get_instruction_trace(trace, 1);
+	mu_assert_notnull(ins, "memory write instruction trace entry");
+	mu_assert_true(ins->stats & RZ_IL_TRACE_INS_HAS_MEM_W, "memory write flag recorded");
+
+	// Restoring, stepping back, or continuing back on a no-snapshot trace must be a safe no-op
+	// without modifying trace->idx so subsequent trace_op() calls still execute.
+	rz_analysis_esil_trace_restore(esil, 0);
+	mu_assert_eq(trace->idx, 2, "restore leaves idx unchanged on no-snapshot trace");
+	mu_assert_eq(trace->end_idx, 2, "restore leaves end_idx unchanged on no-snapshot trace");
+	mu_assert_eq(rz_core_esil_step_back(core), 0, "step_back returns 0 on no-snapshot trace");
+	mu_assert_eq(trace->idx, 2, "step_back leaves idx unchanged on no-snapshot trace");
+	mu_assert_false(rz_core_esil_continue_back(core), "continue_back returns false on no-snapshot trace");
+	mu_assert_eq(trace->idx, 2, "continue_back leaves idx unchanged on no-snapshot trace");
+
+	rz_analysis_esil_trace_op(esil, 0x1008, "0x99,rbx,=");
+	mu_assert_eq(rz_pvector_len(trace->instructions), 3, "third op traced after restore no-op");
+	mu_assert_eq(trace->idx, 3, "idx advanced after third op");
+	mu_assert_eq(trace->end_idx, 3, "end_idx advanced after third op");
+	ins = rz_analysis_esil_get_instruction_trace(trace, 2);
+	mu_assert_notnull(ins, "third instruction trace entry");
+	mu_assert_true(rz_analysis_il_reg_trace_contains(ins, "rbx", true), "rbx write recorded");
+
+	rz_analysis_esil_trace_free(trace);
+	esil->trace = NULL;
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_rz_analysis_esil_trace_snapshot_and_continue_back(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL);
+	rz_core_cmd0(core, "aei; aeim");
+	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+	mu_assert_notnull(esil, "esil initialized");
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	ut64 sp = rz_reg_getv(reg, "rsp");
+
+	RzAnalysisEsilTrace *trace = rz_analysis_esil_trace_new(esil);
+	mu_assert_notnull(trace, "snapshot trace created");
+	mu_assert_notnull(trace->registers, "registers map present");
+	mu_assert_notnull(trace->memory, "memory map present");
+	mu_assert_notnull(trace->stack_data, "stack snapshot present");
+
+	esil->trace = trace;
+	rz_analysis_esil_trace_op(esil, 0x1000, "0x42,rax,=");
+	rz_analysis_esil_trace_op(esil, 0x1004, "0x11223344,rsp,=[4]");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 0x42, "rax updated by trace op");
+	ut32 mem_val = 0;
+	rz_io_nread_at(core->io, sp, (ut8 *)&mem_val, sizeof(mem_val));
+	mu_assert_eq(mem_val, 0x11223344, "stack memory updated by trace op");
+
+	mu_assert_true(rz_core_esil_continue_back(core), "continue_back succeeds on snapshot");
+	mu_assert_eq(trace->idx, 0, "continue_back restores idx to 0");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 0, "rax restored to initial value");
+	rz_io_nread_at(core->io, sp, (ut8 *)&mem_val, sizeof(mem_val));
+	mu_assert_eq(mem_val, 0, "stack memory restored to initial value");
+
+	// Forward restore replays recorded register and memory changes.
+	rz_analysis_esil_trace_restore(esil, 2);
+	mu_assert_eq(trace->idx, 2, "forward restore sets idx to 2");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 0x42, "rax restored to step 2");
+	rz_io_nread_at(core->io, sp, (ut8 *)&mem_val, sizeof(mem_val));
+	mu_assert_eq(mem_val, 0x11223344, "stack memory restored to step 2");
+
+	rz_analysis_esil_trace_free(trace);
+	esil->trace = NULL;
+
+	// Verify add_reg_change handles NULL RzRegItem when PC alias is absent.
+	const char *no_pc_profile = "=SP rsp\ngpr rax .64 0 0\ngpr rsp .64 8 0\n";
+	mu_assert_true(rz_reg_set_profile_string(reg, no_pc_profile), "set profile without PC");
+	trace = rz_analysis_esil_trace_new(esil);
+	mu_assert_notnull(trace, "snapshot trace without PC alias");
+	esil->trace = trace;
+	rz_analysis_esil_trace_op(esil, 0x1000, "0x7,rax,=");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 0x7, "rax written without PC alias");
+	rz_analysis_esil_trace_free(trace);
+	esil->trace = NULL;
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);
@@ -796,6 +914,8 @@ int all_tests() {
 	mu_run_test(test_avr_op_input_size);
 	mu_run_test(test_rz_core_print_disasm_resolve_aav_symbols);
 	mu_run_test(test_rz_core_il_print_rzil);
+	mu_run_test(test_rz_analysis_esil_trace_no_snapshot);
+	mu_run_test(test_rz_analysis_esil_trace_snapshot_and_continue_back);
 	return tests_passed != tests_run;
 }
 
