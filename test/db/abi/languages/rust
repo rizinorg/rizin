@@ -27,3 +27,27 @@ lea rcx, qword sym.__libc_csu_init
 lea rdi, qword main
 EOF
 RUN
+
+NAME=LANGUAGES : stripped Rust ELF64 detection
+FILE=bins/elf/rust_stripped
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     rust
+stripped true
+EOF
+RUN
+
+NAME=LANGUAGES : stripped Rust PE64 detection
+FILE=bins/pe/rust_stripped.exe
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     rust
+stripped true
+EOF
+RUN

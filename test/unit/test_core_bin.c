@@ -1206,6 +1206,154 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+static RzBinSection *make_mock_section(const char *name, ut64 paddr, ut64 size, ut32 perm, bool is_segment) {
+	RzBinSection *sec = RZ_NEW0(RzBinSection);
+	if (!sec) {
+		return NULL;
+	}
+	sec->name = name ? rz_str_dup(name) : NULL;
+	sec->paddr = paddr;
+	sec->size = size;
+	sec->vsize = size;
+	sec->perm = perm;
+	sec->is_segment = is_segment;
+	return sec;
+}
+
+#define MOCK_RUSTC_SEC_SIZE     16
+#define MOCK_LOADADDR           0x1000
+#define RUST_SCAN_CHUNK_SZ      (64 * 1024)
+#define RUST_BOUNDARY_BUF_EXTRA 128
+#define RUST_BOUNDARY_PRE_BYTES 6
+
+static bool test_rust_lang_detect_api_edges(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+
+	/* Loaded mock bin with non-ELF/PE/Mach-O format */
+	rz_bin_plugin_add(core->bin, &mock_plugin);
+	RzCoreFile *f = rz_core_file_open(core, "hex://424213374242", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open mock bin");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load mock bin");
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "cur binfile");
+	mu_assert_eq(rz_bin_language_detect(bf), RZ_BIN_LANGUAGE_UNKNOWN, "non-elf/pe/macho unknown lang");
+	rz_core_free(core);
+
+	/* Direct Rust section heuristic edge cases on RzBinFile fixtures */
+	RzBinInfo info = { 0 };
+	RzBinObject obj = { 0 };
+	RzBinFile stub_bf = { 0 };
+	obj.info = &info;
+	obj.imports = rz_pvector_new(NULL);
+	obj.libs = rz_pvector_new(NULL);
+	obj.symbols = rz_pvector_new(NULL);
+	obj.sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	stub_bf.o = &obj;
+
+	/* 1. .rustc / Mach-O __rustc metadata sections (even with libstdc++ linked; segments ignored) */
+	info.rclass = "elf";
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section(".rustc", 0, MOCK_RUSTC_SEC_SIZE, RZ_PERM_R, true));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_C, "segment named .rustc ignored without buf");
+	rz_pvector_clear(obj.sections);
+
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section(".rustc", 0, MOCK_RUSTC_SEC_SIZE, RZ_PERM_R, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_RUST, ".rustc section detects rust");
+	mu_assert_streq(info.lang, "rust", ".rustc sets lang=rust");
+	rz_pvector_clear(obj.sections);
+
+	info.rclass = "mach0";
+	info.lang = NULL;
+	rz_pvector_push(obj.libs, (void *)"libc++.1.dylib");
+	rz_pvector_push(obj.sections, make_mock_section("3.__LLVM.__rustc", 0, MOCK_RUSTC_SEC_SIZE, RZ_PERM_R, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_RUST, "Mach-O __rustc overrides libc++");
+	rz_pvector_clear(obj.libs);
+	rz_pvector_clear(obj.sections);
+
+	/* 2. Fallback exclusions (.debug*, .rsrc, exec, segments) and out-of-range .rodata fallback */
+	const char *fb_marker = "decoy ` : y k w /library/core/src/panicking.rs end";
+	stub_bf.buf = rz_buf_new_with_bytes((const ut8 *)fb_marker, strlen(fb_marker));
+	info.rclass = "elf";
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section(".debug_str", 0, strlen(fb_marker), RZ_PERM_R, false));
+	rz_pvector_push(obj.sections, make_mock_section(".rsrc", 0, strlen(fb_marker), RZ_PERM_R, false));
+	rz_pvector_push(obj.sections, make_mock_section(".text", 0, strlen(fb_marker), RZ_PERM_RX, false));
+	rz_pvector_push(obj.sections, make_mock_section("LOAD0", 0, strlen(fb_marker), RZ_PERM_R, true));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_C, "excluded fallback sections skipped");
+
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section(".rodata", strlen(fb_marker), MOCK_RUSTC_SEC_SIZE, RZ_PERM_R, false));
+	rz_pvector_push(obj.sections, make_mock_section(".custom_ro", 0, strlen(fb_marker), RZ_PERM_R, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_RUST, "fallback readable section detects rust");
+	rz_pvector_clear(obj.sections);
+
+	/* 3. Mach-O __TEXT fallback skips __text/__stubs but scans renamed __TEXT data */
+	info.rclass = "mach0";
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section("0.__TEXT.__text", 0, strlen(fb_marker), RZ_PERM_RX, false));
+	rz_pvector_push(obj.sections, make_mock_section("1.__TEXT.__stubs", 0, strlen(fb_marker), RZ_PERM_RX, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_C, "Mach-O code sections skipped in fallback");
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section("2.__TEXT.__custom", 0, strlen(fb_marker), RZ_PERM_RX, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_RUST, "Mach-O __TEXT renamed data scanned");
+	rz_pvector_clear(obj.sections);
+
+	/* 4. Non-zero loadaddr rebases section paddr into sliced binfile->buf */
+	info.rclass = "elf";
+	info.lang = NULL;
+	obj.opts.loadaddr = MOCK_LOADADDR;
+	rz_pvector_push(obj.sections, make_mock_section(".rodata", 0, strlen(fb_marker), RZ_PERM_R, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_C, "paddr below loadaddr skipped");
+	rz_pvector_clear(obj.sections);
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section(".rodata", MOCK_LOADADDR, strlen(fb_marker), RZ_PERM_R, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_RUST, "paddr - loadaddr reads sliced buf");
+	obj.opts.loadaddr = 0;
+	rz_buf_free(stub_bf.buf);
+	stub_bf.buf = NULL;
+	rz_pvector_clear(obj.sections);
+
+	/* 5. Marker spanning the 64 KiB chunk boundary in .rodata (with decoy anchor bytes) */
+	size_t big_sz = RUST_SCAN_CHUNK_SZ + RUST_BOUNDARY_BUF_EXTRA;
+	ut8 *big_buf = calloc(1, big_sz);
+	if (!big_buf) {
+		rz_pvector_free(obj.imports);
+		rz_pvector_free(obj.libs);
+		rz_pvector_free(obj.symbols);
+		rz_pvector_free(obj.sections);
+		mu_fail("alloc chunk-boundary buffer");
+		return false;
+	}
+	memset(big_buf, 'w', MOCK_RUSTC_SEC_SIZE);
+	const char *boundary_marker = "rust_begin_unwind";
+	memcpy(big_buf + RUST_SCAN_CHUNK_SZ - RUST_BOUNDARY_PRE_BYTES, boundary_marker, strlen(boundary_marker));
+	stub_bf.buf = rz_buf_new_with_pointers(big_buf, big_sz, true);
+	info.lang = NULL;
+	rz_pvector_push(obj.sections, make_mock_section(".rodata", 0, big_sz, RZ_PERM_R, false));
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_RUST, "marker spanning chunk boundary detects rust");
+
+	/* 6. C++ runtime library (!has_cpp_lib exclusion) prevents marker-only Rust false positive */
+	info.lang = NULL;
+	rz_pvector_push(obj.libs, (void *)"libstdc++.so.6");
+	mu_assert_eq(rz_bin_language_detect(&stub_bf), RZ_BIN_LANGUAGE_CXX, "libstdc++ excludes Rust section heuristic");
+	rz_pvector_clear(obj.libs);
+
+	rz_buf_free(stub_bf.buf);
+	rz_pvector_free(obj.imports);
+	rz_pvector_free(obj.libs);
+	rz_pvector_free(obj.symbols);
+	rz_pvector_free(obj.sections);
+	mu_end;
+}
+
+#undef MOCK_RUSTC_SEC_SIZE
+#undef MOCK_LOADADDR
+#undef RUST_SCAN_CHUNK_SZ
+#undef RUST_BOUNDARY_BUF_EXTRA
+#undef RUST_BOUNDARY_PRE_BYTES
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1222,6 +1370,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_rust_lang_detect_api_edges);
 	return tests_passed != tests_run;
 }
 
