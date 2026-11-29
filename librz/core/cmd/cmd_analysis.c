@@ -6455,7 +6455,7 @@ RZ_IPI RzCmdStatus rz_analysis_devirtualize_handler(RzCore *core, int argc, cons
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_data_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_analysis_data_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	int count = argc > 1 ? rz_num_math(core->num, argv[1]) : 2 + (core->blocksize / 4);
 	if (count < 1) {
 		RZ_LOG_ERROR("Count could not be negative or zero\n");
@@ -6467,7 +6467,7 @@ RZ_IPI RzCmdStatus rz_analysis_data_handler(RzCore *core, int argc, const char *
 		return RZ_CMD_STATUS_ERROR;
 	}
 	int wordsize = argc > 3 ? rz_num_math(core->num, argv[3]) : 0;
-	rz_core_analysis_data(core, core->offset, count, depth, wordsize);
+	rz_core_analysis_data_print(core, core->offset, count, depth, wordsize, state);
 	return RZ_CMD_STATUS_OK;
 }
 

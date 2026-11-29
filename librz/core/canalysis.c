@@ -2425,7 +2425,46 @@ typedef struct {
 	ut32 wordsize; ///< Word size for the analysis, 0 for the one of the arch bits
 	ut32 window; ///< Bytes available to the analysis of each data item
 	RzConsPrintablePalette *pal;
+	PJ *pj; ///< JSON output, if not NULL
 } AnalysisDataPrint;
+
+static const char *analysis_data_type_name(int type) {
+	switch (type) {
+	case RZ_ANALYSIS_DATA_INFO_TYPE_UNKNOWN: return "unknown";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_STRING: return "string";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_POINTER: return "pointer";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_NUMBER: return "number";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_INVALID: return "invalid";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_HEADER: return "header";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_SEQUENCE: return "sequence";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_PATTERN: return "pattern";
+	default: return "null";
+	}
+}
+
+static void analysis_data_json(PJ *pj, RzAnalysisData *d) {
+	pj_kn(pj, "addr", d->addr);
+	pj_ks(pj, "type", analysis_data_type_name(d->type));
+	pj_kn(pj, "size", d->len);
+	// Only strings keep more than the first 8 bytes
+	int n = d->type == RZ_ANALYSIS_DATA_INFO_TYPE_STRING ? d->len : RZ_MIN(d->len, 8);
+	char *hex = rz_hex_bin2strdup(d->buf, n);
+	pj_ks(pj, "bytes", rz_str_get(hex));
+	free(hex);
+	switch (d->type) {
+	case RZ_ANALYSIS_DATA_INFO_TYPE_STRING:
+		pj_ks(pj, "string", rz_str_get(d->str));
+		break;
+	case RZ_ANALYSIS_DATA_INFO_TYPE_NUMBER:
+		pj_kn(pj, "value", rz_mem_get_num(d->buf, d->len));
+		break;
+	case RZ_ANALYSIS_DATA_INFO_TYPE_POINTER:
+		pj_kn(pj, "value", d->ptr);
+		break;
+	default:
+		break;
+	}
+}
 
 static ut32 analysis_data_word(RzCore *core, ut64 addr, ut32 wordsize) {
 	rz_core_seek_arch_bits(core, addr);
@@ -2446,11 +2485,19 @@ static ut32 analysis_data_print_item(AnalysisDataPrint *p, ut64 addr, const ut8 
 	if (!d) {
 		return word;
 	}
-	char *str = rz_analysis_data_to_string(d, p->pal);
-	if (RZ_STR_ISNOTEMPTY(str)) {
-		rz_cons_printf(p->core->cons, "%s%s\n", nested ? "`- " : "", str);
+	if (p->pj) {
+		if (nested) {
+			pj_k(p->pj, "ref");
+		}
+		pj_o(p->pj);
+		analysis_data_json(p->pj, d);
+	} else {
+		char *str = rz_analysis_data_to_string(d, p->pal);
+		if (RZ_STR_ISNOTEMPTY(str)) {
+			rz_cons_printf(p->core->cons, "%s%s\n", nested ? "`- " : "", str);
+		}
+		free(str);
 	}
-	free(str);
 	ut32 len;
 	switch (d->type) {
 	case RZ_ANALYSIS_DATA_INFO_TYPE_POINTER:
@@ -2465,6 +2512,9 @@ static ut32 analysis_data_print_item(AnalysisDataPrint *p, ut64 addr, const ut8 
 	default:
 		len = (d->len > 3) ? d->len : word;
 		break;
+	}
+	if (p->pj) {
+		pj_end(p->pj);
 	}
 	rz_analysis_data_free(d);
 	return len;
@@ -2481,22 +2531,13 @@ static void analysis_data_print_at(AnalysisDataPrint *p, ut64 addr, ut32 depth) 
 	free(buf);
 }
 
-/**
- * \brief      Tries to detect the type of data at a given address and prints its contents.
- *
- * \param  core      The RzCore structure to use
- * \param  addr      The address to analyze
- * \param  count     The number of data items to analyze
- * \param  depth     The max depth for analyzing pointers
- * \param  wordsize  The word size (when 0, the word size will be set to arch bits/8)
- */
-RZ_API void rz_core_analysis_data(RZ_NONNULL RzCore *core, ut64 addr, ut32 count, ut32 depth, ut32 wordsize) {
-	rz_return_if_fail(core);
+static void analysis_data_print(RzCore *core, ut64 addr, ut32 count, ut32 depth, ut32 wordsize, RZ_NULLABLE PJ *pj) {
 	AnalysisDataPrint p = {
 		.core = core,
 		.wordsize = wordsize,
 		.window = core->blocksize,
-		.pal = rz_config_get_i(core->config, "scr.color") ? &core->cons->context->pal : NULL,
+		.pal = !pj && rz_config_get_i(core->config, "scr.color") ? &core->cons->context->pal : NULL,
+		.pj = pj,
 	};
 	ut8 *buf = malloc(p.window);
 	if (!buf) {
@@ -2516,6 +2557,32 @@ RZ_API void rz_core_analysis_data(RZ_NONNULL RzCore *core, ut64 addr, ut32 count
 		at += analysis_data_print_item(&p, at, buf + off, p.window - off, word, depth, false);
 	}
 	free(buf);
+}
+
+/**
+ * \brief      Tries to detect the type of data at a given address and prints its contents.
+ *
+ * \param  core      The RzCore structure to use
+ * \param  addr      The address to analyze
+ * \param  count     The number of data items to analyze
+ * \param  depth     The max depth for analyzing pointers
+ * \param  wordsize  The word size (when 0, the word size will be set to arch bits/8)
+ */
+RZ_API void rz_core_analysis_data(RZ_NONNULL RzCore *core, ut64 addr, ut32 count, ut32 depth, ut32 wordsize) {
+	rz_return_if_fail(core);
+	analysis_data_print(core, addr, count, depth, wordsize, NULL);
+}
+
+/**
+ * \brief Same as rz_core_analysis_data(), into \p state
+ *
+ * In JSON, each item is an object whose "ref" holds the item its pointer points to.
+ */
+RZ_IPI void rz_core_analysis_data_print(RZ_NONNULL RzCore *core, ut64 addr, ut32 count, ut32 depth, ut32 wordsize, RZ_NONNULL RzCmdStateOutput *state) {
+	rz_return_if_fail(core && state);
+	rz_cmd_state_output_array_start(state);
+	analysis_data_print(core, addr, count, depth, wordsize, state->mode == RZ_OUTPUT_MODE_JSON ? state->d.pj : NULL);
+	rz_cmd_state_output_array_end(state);
 }
 
 struct block_flags_stat_t {
