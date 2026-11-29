@@ -149,7 +149,7 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 		core->bin->cur->o->opts.baseaddr = mod.addr;
 		const char *server = dbg->corebind.config_get_string(dbg->corebind.core, "pdb.server");
 		const char *symstore = dbg->corebind.config_get_string(dbg->corebind.core, "pdb.symstore");
-		char *pdbpath, *exepath;
+		char *pdbpath = NULL, *exepath = NULL;
 		if (winkd_download_module_and_pdb(&mod, server, symstore, &exepath, &pdbpath)) {
 			// TODO: Convert to API call
 			dbg->corebind.cmdf(dbg->corebind.core, "idp \"%s\"", pdbpath);
@@ -164,6 +164,8 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 				}
 			}
 		} else {
+			free(exepath);
+			free(pdbpath);
 			RZ_LOG_WARN("Failed to download ntoskrnl.pdb, many things won't work.\n");
 		}
 	}
@@ -882,8 +884,10 @@ RzList /*<RzDebugFrame *>*/ *rz_debug_dmp_frames(RzDebug *dbg, ut64 at) {
 				break;
 			}
 			WindModule *module = rz_list_val(it);
-			char *exepath, *pdbpath;
+			char *exepath = NULL, *pdbpath = NULL;
 			if (!winkd_download_module_and_pdb(module, server, symstore, &exepath, &pdbpath)) {
+				free(exepath);
+				free(pdbpath);
 				break;
 			}
 			RzBinOptions opts = { 0 };
