@@ -103,7 +103,7 @@ commands:
             cname: recover_all_golang_functions_strings
             args: []
           - name: aalr
-            summary: Recover Rust strings, panic locations, and crates
+            summary: Recover Rust strings, panic locations, crates, and user main
             cname: recover_all_rust_metadata
             type: RZ_CMD_DESC_TYPE_ARGV_STATE
             modes:
