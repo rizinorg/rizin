@@ -53,7 +53,7 @@ bool gdbr_set_architecture(libgdbr_t *g, int arch, int bits) {
 	if (!g) {
 		return false;
 	}
-	if (g->target.valid && g->registers) {
+	if (g->target.valid && g->registers && g->target.arch == arch && g->target.bits == bits) {
 		return true;
 	}
 
