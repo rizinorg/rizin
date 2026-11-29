@@ -320,10 +320,6 @@ int gdbr_disconnect(libgdbr_t *g) {
 	reg_cache.init = false;
 	reg_cache.buflen = 0;
 	RZ_FREE(reg_cache.buf);
-	g->stop_reason.is_valid = false;
-	RZ_FREE(g->target.regprofile);
-	RZ_FREE(g->registers);
-	g->target.valid = false;
 	g->connected = 0;
 	if (g->gdbr_lock) {
 		rz_th_lock_leave(g->gdbr_lock);
