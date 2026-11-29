@@ -884,6 +884,7 @@ CMDS=<<EOF
 aaaa
 avD @ main
 pdf @ main
+afij @ sym.imp.NSLog~{[0].size}
 EOF
 EXPECT=<<EOF
             ; UNKNOWN XREF from segment.TEXT @ +0xd0
@@ -919,7 +920,7 @@ EXPECT=<<EOF
 |                                                                      ; reloc.__CFConstantStringClassReference
 |           0x100007738      str   x0, [var_50h]
 |           0x10000773c      mov   x0, x8
-|           0x100007740      bl    section.1.__TEXT.__stubs            ;  section.1.__TEXT.__stubs(void)
+|           0x100007740      bl    sym.imp.NSLog
 |           0x100007744      adrp  x8, reloc.NSLog                     ; 0x10000c000
 |           0x100007748      add   x8, x8, 0x220                       ; 0x10000c220 ; "`\xc2"
 |           0x10000774c      ldr   x0, [x8]                            ; 0x10000c220 ; "`\xc2"
@@ -1042,6 +1043,7 @@ EXPECT=<<EOF
 |           ;-- lr:
 |           ;-- pc:
 \           0x100007914      brk   1
+12
 EOF
 RUN
 
