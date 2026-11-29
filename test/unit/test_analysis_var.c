@@ -779,8 +779,8 @@ static bool test_x86_chkstk_stack_delta(void) {
 static bool test_extract_rarg_synthetic_reg_item(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
-	rz_config_set(core->config, "asm.arch", "x86");
-	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
 
 	RzAnalysisFunction *fcn = rz_analysis_create_function(
 		core->analysis, "fcn", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
@@ -815,50 +815,71 @@ static bool test_extract_rarg_synthetic_reg_item(void) {
 }
 
 static bool test_recover_vars_block_edge_cases(void) {
-	// Contiguous >= 32-byte block and partially mapped block with io.ff=false.
+	// Contiguous small (<32B), medium (40B), large (>4096B heap-buf), and partial-map blocks with io.ff=false.
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
-	rz_config_set(core->config, "asm.arch", "x86");
-	rz_config_set_i(core->config, "asm.bits", 64);
-	rz_config_set_b(core->config, "io.ff", false);
-	mu_assert_true(rz_core_file_open_load(core, "malloc://40", 0x1000, RZ_PERM_RWX, false),
-		"open partial map");
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+	rz_config_set_bool(core->config, "io.ff", false);
+	mu_assert_true(rz_core_file_open_load(core, "malloc://4300", 0x1000, RZ_PERM_RWX, false),
+		"open map");
 
-	ut8 code[40];
+	ut8 code[4300];
 	memset(code, 0x90, sizeof(code));
 	code[0] = 0x89; // mov eax, edi
 	code[1] = 0xf8;
+	code[14] = 0x89; // mov ecx, esi (inside <32B block trailing bytes)
+	code[15] = 0xf1;
 	mu_assert_true(rz_io_write_at(core->io, 0x1000, code, sizeof(code)), "write code");
 
 	RzAnalysisFunction *fcn = rz_analysis_create_function(
 		core->analysis, "fcn", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
 	mu_assert_notnull(fcn, "function");
 	fcn->cc = rz_str_constpool_get(&core->analysis->constpool, "amd64");
-	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0x1000, 40);
-	mu_assert_notnull(bb, "block");
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0x1000, 16);
+	mu_assert_notnull(bb, "small block");
 	rz_analysis_function_add_block(fcn, bb);
 	rz_analysis_block_unref(bb);
 
+	// Small (<32B) block uses buffered fast path including trailing bytes.
 	rz_core_recover_vars(core, fcn, false);
 	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"),
-		"buffered fast path recovers rdi");
+		"small block buffered fast path recovers rdi");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rsi"),
+		"small block buffered fast path recovers trailing rsi");
 
-	// Extend block past the 40-byte map into an unmapped tail with io.ff=false.
+	// Large (>4096B) block uses heap-allocated bb_buf fast path.
 	rz_analysis_function_delete_all_vars(fcn);
-	rz_analysis_block_set_size(bb, 64);
+	rz_analysis_block_set_size(bb, 4200);
+	rz_core_recover_vars(core, fcn, false);
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"),
+		"large (>4096B) heap-buffer fast path recovers rdi");
+
+	// Extend block past the 4300-byte map into an unmapped tail with io.ff=false.
+	rz_analysis_function_delete_all_vars(fcn);
+	rz_analysis_block_set_size(bb, 4400);
 	rz_core_recover_vars(core, fcn, false);
 	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"),
 		"partial map fallback recovers rdi");
 	rz_core_free(core);
 
-	// Block ending at UT64_MAX whose final instruction straddles UT64_MAX.
+	// Block ending at UT64_MAX whose final instruction straddles UT64_MAX must not wrap to 0x0.
 	RzCore *core_hi = rz_core_new();
 	mu_assert_notnull(core_hi, "core_hi");
-	rz_config_set(core_hi->config, "asm.arch", "x86");
-	rz_config_set_i(core_hi->config, "asm.bits", 64);
+	rz_config_set_string(core_hi->config, "asm.arch", "x86");
+	rz_config_set_integer(core_hi->config, "asm.bits", 64);
 	const ut64 hi_addr = UT64_MAX - 64;
 	mu_assert_true(rz_core_file_open_load(core_hi, "malloc://64", hi_addr, RZ_PERM_RWX, false),
 		"open hi map");
+	mu_assert_true(rz_core_file_open_load(core_hi, "malloc://32", 0x0, RZ_PERM_RWX, false),
+		"open low wrap-detection map at 0x0");
+
+	ut8 low_code[32];
+	memset(low_code, 0x90, sizeof(low_code));
+	low_code[7] = 0x89; // mov eax, esi at wrapped addr (UT64_MAX - 2) + 10 == 7
+	low_code[8] = 0xf0;
+	mu_assert_true(rz_io_write_at(core_hi->io, 0x0, low_code, sizeof(low_code)),
+		"write low_code");
 
 	ut8 hi_code[64];
 	memset(hi_code, 0x90, sizeof(hi_code));
@@ -881,6 +902,8 @@ static bool test_recover_vars_block_edge_cases(void) {
 	rz_core_recover_vars(core_hi, hi_fcn, false);
 	mu_assert_notnull(rz_analysis_function_get_reg_var_at(hi_fcn, "rdi"),
 		"UT64_MAX block recovers rdi without OOB");
+	mu_assert_null(rz_analysis_function_get_reg_var_at(hi_fcn, "rsi"),
+		"UT64_MAX straddling op must not wrap to 0x7 and recover rsi");
 	rz_core_free(core_hi);
 
 	mu_end;

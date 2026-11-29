@@ -1600,6 +1600,9 @@ static bool analysis_block_on_exit(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	return true;
 }
 
+#define ANALYSIS_OP_DECODE_WINDOW     32
+#define ANALYSIS_BLOCK_STACK_BUF_SIZE 4096
+
 static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	RzCore *core = ctx->core;
 	if (rz_interrupt_is_breaked(core->intr)) {
@@ -1619,12 +1622,40 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	RzAnalysisFunction *fcn = ctx->fcn;
 	RzStackAddr sp = bb->sp_entry;
 	RzAnalysisSpTrack sp_track = { 0 };
-	ut64 pos = bb->addr;
-	while (pos < bb->addr + bb->size) {
+	ut8 stack_buf[ANALYSIS_BLOCK_STACK_BUF_SIZE];
+	ut8 *bb_buf = NULL;
+	ut64 bb_buf_len = 0;
+	ut64 max_read = UT64_MAX - bb->addr;
+	ut64 want_len = (max_read >= ANALYSIS_OP_DECODE_WINDOW && bb->size <= max_read - ANALYSIS_OP_DECODE_WINDOW)
+		? bb->size + ANALYSIS_OP_DECODE_WINDOW
+		: max_read;
+	if (want_len > (ut64)INT_MAX) {
+		want_len = (ut64)INT_MAX;
+	}
+	if (want_len >= ANALYSIS_OP_DECODE_WINDOW) {
+		bb_buf = want_len <= sizeof(stack_buf) ? stack_buf : malloc(want_len);
+		if (bb_buf && rz_io_nread_at(core->io, bb->addr, bb_buf, (int)want_len) == (int)want_len) {
+			bb_buf_len = want_len;
+		}
+	}
+	ut64 off = 0;
+	while (off < bb->size) {
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
-		RzAnalysisOp *op = rz_core_analysis_op(core, pos, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT);
+		const RzAnalysisOpMask mask = RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT;
+		ut64 pos = bb->addr + off;
+		RzAnalysisOp stack_op = { 0 };
+		RzAnalysisOp *op = NULL;
+		if (pos != UT64_MAX && off < bb_buf_len && bb_buf_len - off >= ANALYSIS_OP_DECODE_WINDOW) {
+			if (rz_analysis_op(core->analysis, &stack_op, pos, bb_buf + off, ANALYSIS_OP_DECODE_WINDOW, mask) > 0) {
+				op = &stack_op;
+			} else {
+				rz_analysis_op_fini(&stack_op);
+			}
+		} else {
+			op = rz_core_analysis_op(core, pos, mask);
+		}
 		if (!op) {
 			break;
 		}
@@ -1637,7 +1668,11 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 		}
 		int opsize = op->size;
 		int optype = op->type;
-		rz_analysis_op_free(op);
+		if (op == &stack_op) {
+			rz_analysis_op_fini(&stack_op);
+		} else {
+			rz_analysis_op_free(op);
+		}
 		if (opsize < 1) {
 			break;
 		}
@@ -1648,7 +1683,13 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 				reg_set[i] = 2;
 			}
 		}
-		pos += opsize;
+		if ((ut64)opsize > bb->size - off) {
+			break;
+		}
+		off += opsize;
+	}
+	if (bb_buf != stack_buf) {
+		free(bb_buf);
 	}
 	return true;
 }
