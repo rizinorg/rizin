@@ -543,14 +543,16 @@ bool test_rz_bin_elf_eh_frame_function_ranges(void) {
 	rz_bin_free(bin);
 	rz_io_free(io);
 
-	/* 5. Real multi-arch ELF testbins exercising CIE v3, zRS, aligned, absptr, sdata8, udata4/8, and ARM */
+	/* 5. Real multi-arch ELF testbins exercising CIE v3, zRS, aligned, absptr, sdata8, udata4/8, and sectionless ELF32 */
 	const char *extra_bins[] = {
 		"bins/elf/riscv_bitmanip",
+		"bins/elf/riscv_bitmanip_32",
 		"bins/elf/ifunc_rel64",
 		"bins/elf/elf-solaris-sparc-ls",
 		"bins/elf/analysis/go_stripped",
 		"bins/elf/analysis/mips64r2-ld-2.28.so",
 		"bins/elf/ppc/emulateme-ppc64le",
+		"bins/elf/analysis/clark",
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(extra_bins); i++) {
 		bin = rz_bin_new();
@@ -562,6 +564,25 @@ bool test_rz_bin_elf_eh_frame_function_ranges(void) {
 		franges = rz_bin_file_get_function_ranges(bf);
 		mu_assert_notnull(franges, extra_bins[i]);
 		mu_assert_true(rz_pvector_len(franges) > 0, extra_bins[i]);
+		rz_bin_free(bin);
+		rz_io_free(io);
+	}
+
+	/* 5b. Relocatable object, core dump, and ELF without .eh_frame return NULL/empty cleanly */
+	const char *skip_bins[] = {
+		"bins/elf/x86_64_relocs.o",
+		"bins/elf/core/core-linux-x86",
+		"bins/elf/msp430.elf",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(skip_bins); i++) {
+		bin = rz_bin_new();
+		io = rz_io_new();
+		rz_io_bind(io, &bin->iob);
+		rz_bin_options_init(&opt, 0, UT64_MAX, 0, false);
+		bf = rz_bin_open(bin, skip_bins[i], &opt);
+		mu_assert_notnull(bf, skip_bins[i]);
+		franges = rz_bin_file_get_function_ranges(bf);
+		mu_assert_true(!franges || rz_pvector_empty(franges), skip_bins[i]);
 		rz_bin_free(bin);
 		rz_io_free(io);
 	}
@@ -695,6 +716,118 @@ bool test_rz_bin_elf_eh_frame_function_ranges(void) {
 	mu_assert_eq(v0->end, 0x400440, "CIE v4 textrel|udata2 end");
 	mu_assert_eq(v4->start, 0x400480, "datarel|sdata4 start");
 	mu_assert_eq(v4->end, 0x400490, "datarel|sdata4 end");
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	/* 7. Second in-memory pass on hello-linux-x86_64 covering indirect/aligned/malformed CIE/FDE edge cases */
+	fbuf = rz_file_slurp("bins/elf/analysis/hello-linux-x86_64", &fsz);
+	mu_assert_notnull(fbuf, "slurp hello-linux-x86_64 pass 2");
+	memset(eh, 0, sizeof(eh));
+	p = 0;
+	/* CIE 0 (off 0): v1 zR indirect|pcrel|sdata4 (0x9b), len=16 -> ends at 20 */
+	rz_write_le32(eh + p, 16);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0x9b;
+	p += 20;
+	/* FDE 0 (off 20): pc_begin field at vaddr 0x400608+28=0x400624 -> points to 0x4006c4 (eh+0xbc, delta +0xa0) */
+	rz_write_le32(eh + p, 12);
+	rz_write_le32(eh + p + 4, 24);
+	rz_write_le32(eh + p + 8, 0xa0);
+	rz_write_le32(eh + p + 12, 0x10);
+	p += 16;
+	/* FDE 1 (off 36): bad indirect vaddr (unmapped) */
+	rz_write_le32(eh + p, 12);
+	rz_write_le32(eh + p + 4, 40);
+	rz_write_le32(eh + p + 8, 0x10000000);
+	rz_write_le32(eh + p + 12, 0x10);
+	p += 16;
+	/* CIE 1 (off 52): v1 zR aligned|absptr (0x50), len=13 -> ends at 69 (unaligned!) */
+	rz_write_le32(eh + p, 13);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0x50;
+	p += 17;
+	/* FDE 2 (off 69): pos=77 (rem=5 -> pads +3 to 80), absptr 0x400440 + range 0x10 */
+	rz_write_le32(eh + p, 23);
+	rz_write_le32(eh + p + 4, 21); /* 73 - 52 */
+	rz_write_le64(eh + 80, 0x400440);
+	rz_write_le64(eh + 88, 0x10);
+	p += 27; /* off 96 */
+	/* CIE 2 (off 96): bad version=2 (len=8) */
+	rz_write_le32(eh + p, 8);
+	eh[p + 8] = 2;
+	p += 12; /* off 108 */
+	/* CIE 3 (off 108): v4 with invalid addr_size=2 (len=12) */
+	rz_write_le32(eh + p, 12);
+	eh[p + 8] = 4;
+	eh[p + 9] = 0;
+	eh[p + 10] = 2;
+	p += 16; /* off 124 */
+	/* CIE 4 (off 124): v1 zR enc=0xff (DW_EH_PE_omit) -> FDE rejected */
+	rz_write_le32(eh + p, 13);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0xff;
+	p += 17; /* off 141 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 21);
+	p += 12; /* off 153 */
+	/* CIE 5 (off 153): v1 zR unsupported app=0x40 -> FDE rejected */
+	rz_write_le32(eh + p, 13);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0x43;
+	p += 17; /* off 170 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 21);
+	p += 12; /* off 182 */
+	/* Skipped CIE (off 182, len=18 -> ends at 204 = 0xcc) holding indirect pointer 0x400420 at eh+0xbc (vaddr 0x4006c4) */
+	rz_write_le32(eh + p, 18);
+	eh[p + 8] = 99; /* bad version, skipped */
+	rz_write_le64(eh + 0xbc, 0x400420);
+	p += 22; /* off 204 = 0xcc */
+	/* Truncated DWARF64 header at off 0xcc (only 8 bytes remaining < 12) */
+	rz_write_le32(eh + p, UT32_MAX);
+	memcpy(fbuf + 0x608, eh, sizeof(eh));
+
+	bin = rz_bin_new();
+	io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	uri = rz_str_newf("malloc://%" PFMT64u, (ut64)fsz);
+	desc = rz_io_open_nomap(io, uri, RZ_PERM_RW, 0);
+	free(uri);
+	mu_assert_notnull(desc, "open malloc:// for pass 2 elf64");
+	mu_assert_true(rz_io_pwrite_at(io, 0, (const ut8 *)fbuf, fsz), "write pass 2 elf64");
+	free(fbuf);
+	rz_bin_options_init(&opt, desc->fd, UT64_MAX, 0, false);
+	bf = rz_bin_open_io(bin, &opt);
+	mu_assert_notnull(bf, "open pass 2 elf64");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "pass 2 function ranges");
+	mu_assert_eq(rz_pvector_len(franges), 2, "indirect + aligned FDEs recovered");
+	const RzBinFunctionRange *ind0 = rz_pvector_at(franges, 0);
+	const RzBinFunctionRange *aln1 = rz_pvector_at(franges, 1);
+	mu_assert_eq(ind0->start, 0x400420, "indirect FDE start");
+	mu_assert_eq(ind0->end, 0x400430, "indirect FDE end");
+	mu_assert_eq(aln1->start, 0x400440, "aligned FDE start");
+	mu_assert_eq(aln1->end, 0x400450, "aligned FDE end");
 	rz_bin_free(bin);
 	rz_io_free(io);
 	mu_end;
