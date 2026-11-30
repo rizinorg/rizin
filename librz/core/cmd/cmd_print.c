@@ -430,7 +430,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_unix_handler(RzCore *core, int argc, c
 	const ut8 *block = core->block;
 	ut32 len = core->blocksize;
 	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
-	int timezone = (int)rz_config_get_i(core->config, "time.zone");
+	int timezone = (int)rz_config_get_integer(core->config, "time.zone");
 	if (len < sizeof(ut32)) {
 		RZ_LOG_ERROR("The block size is less than 4.\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -476,7 +476,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_hfs_handler(RzCore *core, int argc, co
 	const ut8 *block = core->block;
 	ut32 len = core->blocksize;
 	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
-	int timezone = (int)rz_config_get_i(core->config, "time.zone");
+	int timezone = (int)rz_config_get_integer(core->config, "time.zone");
 	if (len < sizeof(ut32)) {
 		RZ_LOG_ERROR("The block size is less than 4.\n");
 		return RZ_CMD_STATUS_ERROR;

@@ -1645,8 +1645,8 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				}
 			}
 
-			prj = rz_config_get(r->config, "prj.file");
-			bool compress = rz_config_get_b(r->config, "prj.compress");
+			prj = rz_config_get_string(r->config, "prj.file");
+			bool compress = rz_config_get_bool(r->config, "prj.compress");
 			RzProjectErr prj_err = RZ_PROJECT_ERR_SUCCESS;
 			if (no_question_save) {
 				if (prj && *prj && y_save_project) {

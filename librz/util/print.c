@@ -96,7 +96,8 @@ RZ_API RzPrint *rz_print_free(RzPrint *p) {
 	RZ_FREE(p->strconv_mode);
 	if (p->zoom) {
 		free(p->zoom->buf);
-		free(p->zoom);
+		free(p->zoom->in);
+	free(p->zoom);
 		p->zoom = NULL;
 	}
 	RZ_FREE(p->row_offsets);
