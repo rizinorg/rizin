@@ -512,6 +512,21 @@ int rz_test_main(int argc, const char **argv) {
 		}
 	}
 
+	char *lsan_opts = rz_sys_getenv("LSAN_OPTIONS");
+	bool use_asm_pool = !bin_path && RZ_STR_ISEMPTY(lsan_opts) &&
+		!rz_sys_getenv_as_bool("RZ_TEST_ASM_SUBPROCESS", false);
+	free(lsan_opts);
+	if (use_asm_pool) {
+		void **qit;
+		rz_pvector_foreach (&state.queue, qit) {
+			RzTest *t = *qit;
+			if (t->type == RZ_TEST_TYPE_ASM) {
+				state.run_config.asm_pool = rz_test_asm_pool_new();
+				break;
+			}
+		}
+	}
+
 	rz_th_lock_enter(state.lock);
 
 	RzPVector workers;
@@ -599,6 +614,7 @@ coast:
 	rz_test_test_database_free(state.db);
 	ht_sp_free(state.path_left);
 beach:
+	rz_test_asm_pool_free(state.run_config.asm_pool);
 	free(bin_path);
 	free(output_file);
 	free(json_test_file);

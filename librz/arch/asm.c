@@ -400,6 +400,25 @@ RZ_API const RzAsmPlugin *rz_asm_plugin_find(RZ_NONNULL const RzAsm *a, RZ_NONNU
 	return NULL;
 }
 
+/**
+ * \brief Reinitialize the currently active asm plugin's per-stream state.
+ * \param a RzAsm instance whose active plugin state should be reset.
+ * \return true on success (or when the active plugin has no resettable state), false if init failed.
+ */
+RZ_API bool rz_asm_plugin_reset(RZ_NONNULL RzAsm *a) {
+	rz_return_val_if_fail(a, false);
+	if (!a->cur || !a->cur->fini) {
+		return true;
+	}
+	plugin_fini(a);
+	if (a->cur->init && !a->cur->init(&a->plugin_data)) {
+		RZ_LOG_ERROR("asm plugin '%s' failed to reinitialize.\n", a->cur->name);
+		a->cur = NULL;
+		return false;
+	}
+	return true;
+}
+
 RZ_API bool rz_asm_is_valid(const RzAsm *a, const char *name) {
 	if (RZ_STR_ISEMPTY(name)) {
 		return false;
@@ -506,7 +525,7 @@ RZ_API bool rz_asm_use(RzAsm *a, RZ_NULLABLE const char *name) {
 	if (!name) {
 		return false;
 	}
-	if (a->cur && !strcmp(a->cur->arch, name)) {
+	if (a->cur && RZ_STR_EQ(a->cur->name, name)) {
 		return true;
 	}
 	RzIterator iter = { 0 };
@@ -516,11 +535,13 @@ RZ_API bool rz_asm_use(RzAsm *a, RZ_NULLABLE const char *name) {
 	RzAsmPlugin **val;
 	rz_iterator_foreach(&iter, val) {
 		RzAsmPlugin *h = *val;
-		if (h->arch && h->name && !strcmp(h->name, name)) {
-			if (!a->cur || (a->cur && strcmp(a->cur->arch, h->arch))) {
-				plugin_fini(a);
+		if (h->arch && h->name && RZ_STR_EQ(h->name, name)) {
+			bool arch_changed = !a->cur || RZ_STR_NE(a->cur->arch, h->arch);
+			plugin_fini(a);
+			if (arch_changed) {
 				char *opcodes_dir = rz_path_system(a->sdb_opcodes_path, RZ_SDB_OPCODES);
 				if (!opcodes_dir) {
+					a->cur = NULL;
 					rz_iterator_fini(&iter);
 					return false;
 				}
@@ -537,6 +558,7 @@ RZ_API bool rz_asm_use(RzAsm *a, RZ_NULLABLE const char *name) {
 			rz_asm_set_cpu(a, NULL);
 			if (h->init && !h->init(&a->plugin_data)) {
 				RZ_LOG_ERROR("asm plugin '%s' failed to initialize.\n", h->name);
+				a->cur = NULL;
 				rz_iterator_fini(&iter);
 				return false;
 			}

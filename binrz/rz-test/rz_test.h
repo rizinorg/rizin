@@ -157,10 +157,13 @@ typedef struct rz_test_test_database_t {
 	RzStrConstPool strpool;
 } RzTestDatabase;
 
+typedef struct rz_test_asm_pool_t RzTestAsmPool;
+
 typedef struct rz_test_run_config_t {
 	const char *bin_path;
 	const char *json_test_file;
 	ut64 timeout_ms;
+	RzTestAsmPool *asm_pool;
 } RzTestRunConfig;
 
 typedef struct rz_test_asm_test_output_t {
@@ -226,6 +229,8 @@ RZ_API RZ_BORROW ut8 *rz_test_crlf2lf_buf(RZ_NULLABLE ut8 *buf, RZ_NULLABLE int 
 RZ_API RZ_OWN RzStrBuf *rz_test_regex_full_match_str(RZ_NONNULL const char *pattern, RZ_NONNULL const char *text);
 RZ_API RzSubprocessOutput *rz_test_run_json_test(RzTestRunConfig *config, RzJsonTest *test, RzTestCmdRunner runner, void *user);
 RZ_API bool rz_test_check_json_test(RzSubprocessOutput *out, RzJsonTest *test);
+RZ_API RZ_OWN RzTestAsmPool *rz_test_asm_pool_new(void);
+RZ_API void rz_test_asm_pool_free(RZ_NULLABLE RzTestAsmPool *pool);
 RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest *test);
 RZ_API bool rz_test_check_asm_test(RzAsmTestOutput *out, RzAsmTest *test);
 RZ_API void rz_test_asm_test_output_free(RzAsmTestOutput *out);
