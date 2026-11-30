@@ -1311,6 +1311,86 @@ bool test_bin_mdmp_duplicate_and_eof_modules(void) {
 	mu_end;
 }
 
+bool test_bin_pe_rsrc_zero_length_version_info(void) {
+	ut8 image[0x600] = { 0 };
+
+	// Minimal PE32 with .text (RVA 0x1000, raw 0x200) and .rsrc (RVA 0x2000, raw 0x400)
+	rz_write_at_le16(image, 0x5a4d, 0x00); // "MZ"
+	rz_write_at_le32(image, 0x40, 0x3c); // e_lfanew
+	rz_write_at_le32(image, 0x00004550, 0x40); // "PE\0\0"
+	rz_write_at_le16(image, 0x014c, 0x44); // IMAGE_FILE_MACHINE_I386
+	rz_write_at_le16(image, 2, 0x46); // NumberOfSections
+	rz_write_at_le16(image, 0x00e0, 0x54); // SizeOfOptionalHeader
+	rz_write_at_le16(image, 0x0102, 0x56); // Characteristics
+	rz_write_at_le16(image, 0x010b, 0x58); // PE32 magic
+	rz_write_at_le32(image, 0x200, 0x5c); // SizeOfCode
+	rz_write_at_le32(image, 0x200, 0x60); // SizeOfInitializedData
+	rz_write_at_le32(image, 0x1000, 0x68); // AddressOfEntryPoint
+	rz_write_at_le32(image, 0x1000, 0x6c); // BaseOfCode
+	rz_write_at_le32(image, 0x2000, 0x70); // BaseOfData
+	rz_write_at_le32(image, 0x00400000, 0x74); // ImageBase
+	rz_write_at_le32(image, 0x1000, 0x78); // SectionAlignment
+	rz_write_at_le32(image, 0x200, 0x7c); // FileAlignment
+	rz_write_at_le16(image, 4, 0x88); // MajorSubsystemVersion
+	rz_write_at_le32(image, 0x3000, 0x90); // SizeOfImage
+	rz_write_at_le32(image, 0x200, 0x94); // SizeOfHeaders
+	rz_write_at_le16(image, 3, 0x9c); // WINDOWS_CUI
+	rz_write_at_le32(image, 16, 0xb4); // NumberOfRvaAndSizes
+	rz_write_at_le32(image, 0x2000, 0xc8); // DataDirectory[RESOURCE].VirtualAddress
+	rz_write_at_le32(image, 0x100, 0xcc); // DataDirectory[RESOURCE].Size
+
+	// Section 0: .text
+	memcpy(image + 0x138, ".text", 5);
+	rz_write_at_le32(image, 0x100, 0x140);
+	rz_write_at_le32(image, 0x1000, 0x144);
+	rz_write_at_le32(image, 0x200, 0x148);
+	rz_write_at_le32(image, 0x200, 0x14c);
+	rz_write_at_le32(image, 0x60000020, 0x15c);
+	image[0x200] = 0xc3;
+
+	// Section 1: .rsrc
+	memcpy(image + 0x160, ".rsrc", 5);
+	rz_write_at_le32(image, 0x100, 0x168);
+	rz_write_at_le32(image, 0x2000, 0x16c);
+	rz_write_at_le32(image, 0x200, 0x170);
+	rz_write_at_le32(image, 0x400, 0x174);
+	rz_write_at_le32(image, 0x40000040, 0x184);
+
+	// Root resource directory (0x400): 1 ID entry -> VERSION (16) subdir at +0x18
+	rz_write_at_le16(image, 1, 0x40e);
+	rz_write_at_le32(image, 16, 0x410);
+	rz_write_at_le32(image, 0x80000018, 0x414);
+	// Subdirectory (0x418): 1 ID entry -> leaf data entry at +0x30
+	rz_write_at_le16(image, 1, 0x426);
+	rz_write_at_le32(image, 1033, 0x428);
+	rz_write_at_le32(image, 0x30, 0x42c);
+	// Resource data entry (0x430): RVA 0x2040 -> paddr 0x440, size 0x28
+	rz_write_at_le32(image, 0x2040, 0x430);
+	rz_write_at_le32(image, 0x28, 0x434);
+	// VS_VERSIONINFO (0x440): wLength=0, szKey=L"VS_VERSION_INFO"
+	static const ut8 vs_key[30] = {
+		'V', 0, 'S', 0, '_', 0, 'V', 0, 'E', 0, 'R', 0, 'S', 0, 'I', 0,
+		'O', 0, 'N', 0, '_', 0, 'I', 0, 'N', 0, 'F', 0, 'O', 0
+	};
+	memcpy(image + 0x446, vs_key, sizeof(vs_key));
+
+	RzIO *io = NULL;
+	RzBin *bin = NULL;
+	RzBuffer *buf = NULL;
+	RzBinFile *bf = open_synthetic_bin(&io, &bin, &buf, image, sizeof(image), NULL);
+	mu_assert_notnull(bf, "open synthetic PE32 with zero-length version info");
+	mu_assert_notnull(bf->o, "pe bin object");
+	mu_assert_streq(bf->o->plugin->name, "pe", "pe plugin selected");
+	Sdb *kv = bf->o->plugin->get_sdb(bf);
+	mu_assert_notnull(kv, "pe sdb");
+	mu_assert_notnull(sdb_ns(kv, "vs_version_info", 0), "vs_version_info namespace created");
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1328,6 +1408,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
 	mu_run_test(test_bin_mdmp_duplicate_and_eof_modules);
+	mu_run_test(test_bin_pe_rsrc_zero_length_version_info);
 	return tests_passed != tests_run;
 }
 
