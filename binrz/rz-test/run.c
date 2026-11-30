@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "rz_test.h"
+#include <rz_analysis.h>
+#include <rz_asm.h>
+#include <rz_il.h>
 #include <rz_util/rz_json.h>
 #include <rz_util/rz_str.h>
 #include <rz_util/rz_regex.h>
@@ -457,12 +460,355 @@ RZ_API bool rz_test_check_json_test(RzSubprocessOutput *out, RzJsonTest *test) {
 	return rz_json_validate_stream((const char *)out->out);
 }
 
+typedef struct rz_test_asm_worker_t {
+	RzAsm *a;
+	RzAnalysis *analysis;
+	RzAnalysisILVM *il_vm;
+	RzILValidateGlobalContext *il_ctx;
+	char *il_arch;
+	char *il_cpu;
+	int il_bits;
+	bool il_big_endian;
+} RzTestAsmWorker;
+
+struct rz_test_asm_pool_t {
+	RzThreadLock *lock;
+	RzThreadLock *arc_lock; // serializes non-thread-safe GNU ARC tables (issue #4055)
+	RzPVector /*<RzTestAsmWorker *>*/ free_workers;
+	RzPVector /*<RzTestAsmWorker *>*/ all_workers;
+};
+
+static void asm_worker_il_clear(RzTestAsmWorker *w) {
+	rz_il_validate_global_context_free(w->il_ctx);
+	w->il_ctx = NULL;
+	rz_analysis_il_vm_free(w->il_vm);
+	w->il_vm = NULL;
+	RZ_FREE(w->il_arch);
+	RZ_FREE(w->il_cpu);
+	w->il_bits = 0;
+	w->il_big_endian = false;
+}
+
+static void asm_worker_free(RzTestAsmWorker *w) {
+	if (!w) {
+		return;
+	}
+	asm_worker_il_clear(w);
+	rz_asm_free(w->a);
+	rz_analysis_free(w->analysis);
+	free(w);
+}
+
+static RzTestAsmWorker *asm_worker_new(void) {
+	RzTestAsmWorker *w = RZ_NEW0(RzTestAsmWorker);
+	if (!w) {
+		return NULL;
+	}
+	w->a = rz_asm_new();
+	w->analysis = rz_analysis_new(NULL);
+	if (!w->a || !w->analysis) {
+		asm_worker_free(w);
+		return NULL;
+	}
+	return w;
+}
+
+/**
+ * \brief Create a thread-safe pool of reusable RzAsm/RzAnalysis workers for in-process asm tests.
+ * \return Newly allocated pool, or NULL on allocation failure.
+ */
+RZ_API RZ_OWN RzTestAsmPool *rz_test_asm_pool_new(void) {
+	// Warm one-time static initialization in librz/util/{num/parser.c,log.c} before worker threads run.
+	(void)rz_num_math(NULL, "0");
+	(void)rz_log_get_level();
+
+	RzTestAsmPool *pool = RZ_NEW0(RzTestAsmPool);
+	if (!pool) {
+		return NULL;
+	}
+	pool->lock = rz_th_lock_new(false);
+	pool->arc_lock = rz_th_lock_new(false);
+	if (!pool->lock || !pool->arc_lock) {
+		rz_th_lock_free(pool->arc_lock);
+		rz_th_lock_free(pool->lock);
+		free(pool);
+		return NULL;
+	}
+	rz_pvector_init(&pool->free_workers, NULL);
+	rz_pvector_init(&pool->all_workers, (RzPVectorFree)asm_worker_free);
+	return pool;
+}
+
+/**
+ * \brief Free a pool created with rz_test_asm_pool_new() and all of its workers.
+ * \param pool Pool to free (may be NULL).
+ */
+RZ_API void rz_test_asm_pool_free(RZ_NULLABLE RzTestAsmPool *pool) {
+	if (!pool) {
+		return;
+	}
+	rz_pvector_fini(&pool->free_workers);
+	rz_pvector_fini(&pool->all_workers);
+	rz_th_lock_free(pool->arc_lock);
+	rz_th_lock_free(pool->lock);
+	free(pool);
+}
+
+static RzTestAsmWorker *asm_pool_acquire(RzTestAsmPool *pool) {
+	rz_th_lock_enter(pool->lock);
+	RzTestAsmWorker *w = rz_pvector_empty(&pool->free_workers)
+		? NULL
+		: rz_pvector_pop(&pool->free_workers);
+	rz_th_lock_leave(pool->lock);
+	if (w) {
+		return w;
+	}
+	w = asm_worker_new();
+	if (!w) {
+		return NULL;
+	}
+	rz_th_lock_enter(pool->lock);
+	rz_pvector_push(&pool->all_workers, w);
+	rz_th_lock_leave(pool->lock);
+	return w;
+}
+
+static void asm_pool_release(RzTestAsmPool *pool, RzTestAsmWorker *w) {
+	rz_th_lock_enter(pool->lock);
+	rz_pvector_push(&pool->free_workers, w);
+	rz_th_lock_leave(pool->lock);
+}
+
+static bool asm_plugin_needs_reset(const char *arch, const char *cpu) {
+	// tms320 c28x holds only an immutable decode index (c28x_index_new) and no
+	// per-stream state; resetting it on every test rebuilds the table repeatedly.
+	if (RZ_STR_EQ(arch, "tms320") && cpu && !rz_str_casecmp(cpu, "c28x")) {
+		return false;
+	}
+	return true;
+}
+
+static bool asm_worker_configure_asm(RzTestAsmWorker *w, const char *arch, const char *cpu, int bits, bool big_endian, bool *canbebig_out) {
+	const RzAsmPlugin *cur = rz_asm_plugin_current(w->a);
+	if (cur && RZ_STR_EQ(cur->name, arch)) {
+		if (asm_plugin_needs_reset(arch, cpu) && !rz_asm_plugin_reset(w->a)) {
+			return false;
+		}
+	} else if (!rz_asm_use(w->a, arch)) {
+		return false;
+	}
+	// Reset bits to the plugin default before applying the requested width,
+	// matching a fresh rz_asm_use() when bits is unsupported or unspecified.
+	int pbits = rz_asm_get_plugin_bits(w->a);
+	int def_bits = RZ_SYS_BITS << 3;
+	if (pbits & 32) {
+		def_bits = 32;
+	} else if (pbits & 64) {
+		def_bits = 64;
+	} else if (pbits & 16) {
+		def_bits = 16;
+	} else if (pbits & 8) {
+		def_bits = 8;
+	}
+	rz_asm_set_bits(w->a, def_bits);
+	rz_asm_set_cpu(w->a, cpu);
+	rz_asm_set_bits(w->a, bits);
+	*canbebig_out = rz_asm_set_big_endian(w->a, big_endian);
+	return true;
+}
+
+static bool asm_worker_ensure_il_vm(RzTestAsmWorker *w, const char *arch, const char *cpu, int bits, bool big_endian, RzStrBuf *err_sb) {
+	bool same_cfg = w->il_vm && w->il_ctx &&
+		RZ_STR_EQ(w->il_arch, arch) &&
+		RZ_STR_EQ(w->il_cpu, cpu) &&
+		w->il_bits == bits &&
+		w->il_big_endian == big_endian;
+	if (same_cfg) {
+		return true;
+	}
+	asm_worker_il_clear(w);
+	const RzAnalysisPlugin *acur = rz_analysis_plugin_current(w->analysis);
+	w->il_vm = (acur && acur->il_config) ? rz_analysis_il_vm_new(w->analysis, NULL) : NULL;
+	if (!w->il_vm) {
+		rz_strbuf_append(err_sb, "Failed to initialize IL VM for this architecture.\n");
+		return false;
+	}
+	w->il_ctx = rz_il_validate_global_context_new_from_vm(w->il_vm->vm);
+	if (!w->il_ctx) {
+		asm_worker_il_clear(w);
+		rz_strbuf_append(err_sb, "Failed to derive context from IL VM.\n");
+		return false;
+	}
+	w->il_arch = rz_str_dup(arch);
+	w->il_cpu = rz_str_dup(cpu);
+	w->il_bits = bits;
+	w->il_big_endian = big_endian;
+	return true;
+}
+
+static void asm_worker_run_il(RzTestAsmWorker *w, const char *arch, const char *cpu, int bits, bool big_endian, bool canbebig, RzAsmTest *test, RzAsmTestOutput *out) {
+	RzStrBuf il_sb;
+	RzStrBuf err_sb;
+	rz_strbuf_init(&il_sb);
+	rz_strbuf_init(&err_sb);
+
+	if (big_endian && !canbebig) {
+		rz_strbuf_append(&err_sb, "Warning: This architecture can't swap to big endian.\n");
+	}
+
+	bool plugin_ok = true;
+	const RzAnalysisPlugin *acur = rz_analysis_plugin_current(w->analysis);
+	if (acur && RZ_STR_EQ(acur->name, arch)) {
+		if (asm_plugin_needs_reset(arch, cpu) && !rz_analysis_plugin_reset(w->analysis)) {
+			plugin_ok = false;
+		}
+	} else if (!rz_analysis_use(w->analysis, arch)) {
+		plugin_ok = false;
+	}
+	if (!plugin_ok) {
+		rz_strbuf_append(&err_sb, "Invalid\n");
+		out->il = rz_strbuf_drain_nofree(&il_sb);
+		out->il_err = rz_strbuf_drain_nofree(&err_sb);
+		rz_str_trim(out->il_err);
+		out->il_ret = 1;
+		out->il_failed = true;
+		return;
+	}
+	rz_analysis_set_cpu(w->analysis, cpu);
+	rz_analysis_set_bits(w->analysis, bits);
+	rz_analysis_set_big_endian(w->analysis, canbebig);
+
+	bool ok = true;
+	size_t pos = 0;
+	ut64 addr = test->offset;
+	while (pos < test->bytes_size) {
+		RzAnalysisOp aop = { 0 };
+		rz_analysis_op_init(&aop);
+		if (rz_analysis_op(w->analysis, &aop, addr, test->bytes + pos, (int)(test->bytes_size - pos), RZ_ANALYSIS_OP_MASK_IL) <= 0) {
+			rz_strbuf_append(&err_sb, "Invalid\n");
+			rz_analysis_op_fini(&aop);
+			ok = false;
+			break;
+		}
+		if (aop.size < 1 || !aop.il_op) {
+			rz_strbuf_append(&err_sb, "Invalid instruction of lifting not implemented.\n");
+			rz_analysis_op_fini(&aop);
+			ok = false;
+			break;
+		}
+		if (!asm_worker_ensure_il_vm(w, arch, cpu, bits, canbebig, &err_sb)) {
+			rz_analysis_op_fini(&aop);
+			ok = false;
+			break;
+		}
+		rz_il_op_effect_stringify(aop.il_op, &il_sb, false);
+		rz_strbuf_append(&il_sb, "\n");
+		char *report = NULL;
+		if (!rz_il_validate_effect(aop.il_op, w->il_ctx, NULL, NULL, &report)) {
+			ok = false;
+			rz_strbuf_appendf(&err_sb, "IL Validation failed%c\n", report ? ':' : '.');
+		}
+		if (report) {
+			rz_strbuf_appendf(&err_sb, "%s\n", report);
+			free(report);
+		}
+		pos += (size_t)aop.size;
+		addr += (ut64)aop.size;
+		rz_analysis_op_fini(&aop);
+		if (!ok) {
+			break;
+		}
+	}
+
+	char *il = rz_strbuf_drain_nofree(&il_sb);
+	rz_str_trim(il);
+	rz_str_replace_char(il, '\n', ';');
+	char *il_err = rz_strbuf_drain_nofree(&err_sb);
+	rz_str_trim(il_err);
+	out->il = il;
+	out->il_err = il_err;
+	out->il_ret = (ok && pos > 0) ? 0 : 1;
+	out->il_failed = out->il_ret != 0;
+}
+
+static bool asm_run_in_process(RzTestAsmPool *pool, RzAsmTest *test, RzAsmTestOutput *out) {
+	const char *arch = test->arch ? test->arch : "x86";
+	int bits = test->bits ? test->bits : 32;
+	bool big_endian = (test->mode & RZ_ASM_TEST_MODE_BIG_ENDIAN) != 0;
+	bool is_arc = RZ_STR_EQ(arch, "arc");
+
+	RzTestAsmWorker *w = asm_pool_acquire(pool);
+	if (!w) {
+		return false;
+	}
+	if (is_arc) {
+		rz_th_lock_enter(pool->arc_lock);
+	}
+
+	bool handled = false;
+	bool canbebig = false;
+	if (!asm_worker_configure_asm(w, arch, test->cpu, bits, big_endian, &canbebig)) {
+		goto beach;
+	}
+	handled = true;
+
+	if (test->mode & RZ_ASM_TEST_MODE_ASSEMBLE) {
+		rz_asm_set_pc(w->a, test->offset);
+		RzAsmCode *acode = rz_asm_rasm_assemble(w->a, test->disasm, false);
+		out->as_ret = 1;
+		if (acode && acode->len > 0) {
+			out->bytes = malloc(acode->len);
+			if (out->bytes) {
+				memcpy(out->bytes, acode->bytes, acode->len);
+				out->bytes_size = (size_t)acode->len;
+				out->as_ret = 0;
+			}
+		}
+		rz_asm_code_free(acode);
+	}
+
+	if (test->mode & RZ_ASM_TEST_MODE_DISASSEMBLE) {
+		out->disas_ret = 1;
+		bool disas_ready = true;
+		if (test->mode & RZ_ASM_TEST_MODE_ASSEMBLE) {
+			disas_ready = asm_worker_configure_asm(w, arch, test->cpu, bits, big_endian, &canbebig);
+		}
+		if (disas_ready) {
+			rz_asm_set_pc(w->a, test->offset);
+			RzAsmCode *acode = rz_asm_mdisassemble(w->a, test->bytes, (int)test->bytes_size);
+			if (acode && acode->len > 0 && acode->assembly) {
+				out->disasm = rz_str_dup(acode->assembly);
+				if (out->disasm) {
+					rz_str_trim(out->disasm);
+					rz_str_replace_char(out->disasm, '\n', ';');
+					out->disas_ret = 0;
+				}
+			}
+			rz_asm_code_free(acode);
+		}
+	}
+
+	if (test->il) {
+		asm_worker_run_il(w, arch, test->cpu, bits, big_endian, canbebig, test, out);
+	}
+
+beach:
+	if (is_arc) {
+		rz_th_lock_leave(pool->arc_lock);
+	}
+	asm_pool_release(pool, w);
+	return handled;
+}
+
 RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest *test) {
 	RzAsmTestOutput *out = RZ_NEW0(RzAsmTestOutput);
 	if (!out) {
 		return NULL;
 	}
 	out->as_ret = out->disas_ret = out->il_ret = INT_MAX;
+	if (config->asm_pool && asm_run_in_process(config->asm_pool, test, out)) {
+		return out;
+	}
 	char *rz_asm_exe = rz_file_path("rz-asm");
 
 	RzPVector args;
