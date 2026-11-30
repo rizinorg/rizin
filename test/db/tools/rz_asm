@@ -692,3 +692,33 @@ EXPECT_ERR=<<EOF
 ERROR: Unknown asm plugin 'ic'
 EOF
 RUN
+
+NAME=rz-asm .equ multi-stage with space separator
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=.equ VAL 42; lbl:; mov eax, VAL; jmp lbl
+EXPECT=<<EOF
+b82a000000ebf9
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm .equ multi-stage with comma separator
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=.equ VAL, 42; lbl:; mov eax, VAL; jmp lbl
+EXPECT=<<EOF
+b82a000000ebf9
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm .equ multi-stage with equals separator
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=.equ VAL=42; lbl:; mov eax, VAL; jmp lbl
+EXPECT=<<EOF
+b82a000000ebf9
+EOF
+EXPECT_ERR=
+RUN

@@ -1370,8 +1370,10 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 						ptr2 = strchr(ptr + 5, ' ');
 					}
 					if (ptr2) {
+						char sep = *ptr2;
 						*ptr2 = '\0';
 						rz_asm_code_set_equ(acode, ptr + 5, ptr2 + 1);
+						*ptr2 = sep;
 					} else {
 						RZ_LOG_ERROR("Invalid syntax for '.equ': Use '.equ <word> <word>'\n");
 					}
