@@ -346,18 +346,19 @@ ARGS=-a x86
 CMDS=<<EOF
 e inquiry.heuristics=drop0x0
 wx b801000000554889e5b802000000ebf0
+e asm.bytes=true
 s 0x5
 aIf
 pd 5 @ 0
 ablt
 EOF
 EXPECT=<<EOF
-            0x00000000      mov   eax, 0x01
+            0x00000000      b801000000     mov   eax, 0x01
 / inq.0x5();
-|           0x00000005      push  rbp
-|           0x00000006      mov   rbp, rsp
-|           0x00000009      mov   eax, 0x02
-\           0x0000000e      jmp   0x0
+|           0x00000005      55             push  rbp
+|           0x00000006      4889e5         mov   rbp, rsp
+|           0x00000009      b802000000     mov   eax, 0x02
+\           0x0000000e      ebf0           jmp   0x0
 addr size traced ninstr jump fail fcns        calls xrefs 
 ----------------------------------------------------------
  0x5   11      0      4            0x00000005       
@@ -462,6 +463,7 @@ FILE==
 ARGS=-a arm -b 64 -E little
 CMDS=<<EOF
 wx 600880d2ff430094c0035fd6
+e asm.bytes=true
 pd 3
 aIf @ 0
 pdf @ 0
@@ -469,13 +471,13 @@ ablt
 afbt @ 0
 EOF
 EXPECT=<<EOF
-            0x00000000      mov   x0, 0x43                             ; 'C'
-            0x00000004      bl    0x11000
-            0x00000008      ret
+            0x00000000      600880d2       mov   x0, 0x43              ; 'C'
+            0x00000004      ff430094       bl    0x11000
+            0x00000008      c0035fd6       ret
 / inq.0x0();
-|           0x00000000      mov   x0, 0x43                             ; 'C'
-|           0x00000004      bl    0x11000
-\           0x00000008      ret
+|           0x00000000      600880d2       mov   x0, 0x43              ; 'C'
+|           0x00000004      ff430094       bl    0x11000
+\           0x00000008      c0035fd6       ret
 addr size traced ninstr jump fail fcns        calls       xrefs 
 ----------------------------------------------------------------
  0x0   12      0      3            0x00000000  0x00011000 
@@ -627,6 +629,240 @@ addr size jump fail
  0x4   24 0x20 0x1c
 0x1c    4 0x20   -1
 0x20    4   -1   -1
+EOF
+EXPECT_ERR=
+RUN
+
+# This test is a legitimate case of x86 code jumping into
+# the middle of an instruction. Here it skips a 'lock' prefix
+# under certain conditions.
+#
+# NOTE: The instructions after add have all the same offsets.
+NAME=Jumps in between instructions - insn same offset
+FILE==
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 7401f00116895424148b542414c3
+e asm.bytes=1
+echo "The jump can skip the 'lock' prefix (bytes: 0xf0) if zero."
+pd 5
+echo "If it skips it, it simply executes an add"
+pd 4 @ 0x3
+aIf @ 0
+pdf @ 0
+ablt
+echo "The detected function is expected to hold both blocks, lock and lock-free."
+afbt @ 0
+EOF
+EXPECT=<<EOF
+The jump can skip the 'lock' prefix (bytes: 0xf0) if zero.
+        ,=< 0x00000000      7401           jz    0x3
+        |   0x00000002      f00116         lock  add dword [rsi], edx
+            0x00000005      89542414       mov   dword [rsp+0x14], edx
+            0x00000009      8b542414       mov   edx, dword [rsp+0x14]
+            0x0000000d      c3             ret
+If it skips it, it simply executes an add
+            0x00000003      0116           add   dword [rsi], edx
+            0x00000005      89542414       mov   dword [rsp+0x14], edx
+            0x00000009      8b542414       mov   edx, dword [rsp+0x14]
+            0x0000000d      c3             ret
+/ inq.0x0();
+|       ,=< 0x00000000      7401           jz    0x3
+..
+|       |   ; CODE XREF from inq.0x0 @
+|       `-> 0x00000003      0116           add   dword [rsi], edx
+|           0x00000005      89542414       mov   dword [rsp+0x14], edx
+|           0x00000009      8b542414       mov   edx, dword [rsp+0x14]
+\           0x0000000d      c3             ret
+addr size traced ninstr jump       fail       fcns        calls xrefs       
+----------------------------------------------------------------------------
+ 0x0    2      0      1 0x00000003 0x00000002  0x00000000       
+ 0x2    1      0      0 0x00000003             0x00000000       
+ 0x3   11      0      4                        0x00000000        0x00000000
+The detected function is expected to hold both blocks, lock and lock-free.
+addr size jump fail 
+--------------------
+ 0x0    2  0x3  0x2
+ 0x2    1  0x3   -1
+ 0x3   11   -1   -1
+EOF
+EXPECT_ERR=<<EOF
+WARNING: (../librz/inquiry/icfg.c:275):solve_intersection: runtime check failed: (insn_off == last_off)
+EOF
+RUN
+
+# This test is a legitimate case of x86 code jumping back
+# into the middle of its own block. On jumping back it skips the 'lock' prefix.
+NAME=Jumps back in between block
+FILE==
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx f00116895424148b54241474f4c3
+e asm.bytes=1
+echo "The jump can skip the 'lock' prefix (bytes: 0xf0) if zero."
+pd 5
+echo "Here the result if it skips it"
+pd 4 @ 0x1
+aIf @ 0
+echo "Function"
+pdf @ 0
+ablt
+echo "The detected function is expected to hold both blocks, lock and lock-free."
+afbt @ 0
+EOF
+EXPECT=<<EOF
+The jump can skip the 'lock' prefix (bytes: 0xf0) if zero.
+            0x00000000      f00116         lock  add dword [rsi], edx
+        :   0x00000003      89542414       mov   dword [rsp+0x14], edx
+        :   0x00000007      8b542414       mov   edx, dword [rsp+0x14]
+        `=< 0x0000000b      74f4           jz    0x1
+            0x0000000d      c3             ret
+Here the result if it skips it
+        .-> 0x00000001      0116           add   dword [rsi], edx
+        :   0x00000003      89542414       mov   dword [rsp+0x14], edx
+        :   0x00000007      8b542414       mov   edx, dword [rsp+0x14]
+        `=< 0x0000000b      74f4           jz    0x1
+Function
+..
+|           ; CODE XREFS from inq.0x0 @ , 0xb
+|       .-> 0x00000001      0116           add   dword [rsi], edx
+|       :   0x00000003      89542414       mov   dword [rsp+0x14], edx
+|       :   0x00000007      8b542414       mov   edx, dword [rsp+0x14]
+|       `=< 0x0000000b      74f4           jz    0x1
+\           0x0000000d      c3             ret
+addr size traced ninstr jump       fail       fcns        calls xrefs                  
+---------------------------------------------------------------------------------------
+ 0x0    1      0      0 0x00000001 0x0000000d  0x00000000       
+ 0x1   12      0      4 0x00000001 0x0000000d  0x00000000        0x00000000 0x0000000b
+ 0xd    1      0      1                        0x00000000       
+The detected function is expected to hold both blocks, lock and lock-free.
+addr size jump fail 
+--------------------
+ 0x0    1  0x1  0xd
+ 0x1   12  0x1  0xd
+ 0xd    1   -1   -1
+EOF
+EXPECT_ERR=<<EOF
+WARNING: (../librz/inquiry/icfg.c:275):solve_intersection: runtime check failed: (insn_off == last_off)
+EOF
+RUN
+
+# NOTE: The blocks targetd by jmp both have only a single instruction,
+# but overlap in size. Still should not be merged.
+NAME=Jumps in between instructions - insn different offset
+FILE==
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 7403ff3425c3909090c3
+e asm.bytes=true
+echo "The jump executes different kind of code."
+pd 3
+echo "If it doesn't fall through, it executes a retn"
+pd 5 @ 0x5
+aIf @ 0
+echo "Function"
+pdf @ 0
+ablt
+echo "The detected function is expected to hold three blocks, push and retn."
+afbt @ 0
+EOF
+EXPECT=<<EOF
+The jump executes different kind of code.
+        ,=< 0x00000000      7403           jz    0x5
+        |   0x00000002      ff3425c39090.  push  qword [0xffffffff909090c3]
+            0x00000009      c3             ret
+If it doesn't fall through, it executes a retn
+            0x00000005      c3             ret
+            0x00000006      90             nop
+            0x00000007      90             nop
+            0x00000008      90             nop
+            0x00000009      c3             ret
+Function
+/ inq.0x0();
+|       ,=< 0x00000000      7403           jz    0x5
+..
+|       |   ; CODE XREF from inq.0x0 @
+\       `-> 0x00000005      c3             ret
+addr size traced ninstr jump       fail       fcns        calls xrefs       
+----------------------------------------------------------------------------
+ 0x0    2      0      1 0x00000005 0x00000002  0x00000000       
+ 0x2    3      0      0 0x00000005             0x00000000       
+ 0x5    1      0      1                        0x00000000        0x00000000
+The detected function is expected to hold three blocks, push and retn.
+addr size jump fail 
+--------------------
+ 0x0    2  0x5  0x2
+ 0x2    3  0x5   -1
+ 0x5    1   -1   -1
+EOF
+EXPECT_ERR=<<EOF
+WARNING: (../librz/inquiry/icfg.c:275):solve_intersection: runtime check failed: (insn_off == last_off)
+EOF
+RUN
+
+# NOTE: The first block ends in a jump within itself.
+# While it overlaps with itself, it can not be merged.
+NAME=Jumps back in between itself - insn different offset
+FILE==
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx b80003c1bbb90000000503c174f403c3c3
+e asm.bytes=true
+echo "The jump executes different kind of code."
+pd 6
+echo "If it doesn't fall through, it executes a retn"
+pd 5 @ 0x2
+aIf @ 0
+echo "Function"
+pdf @ 0
+ablt
+echo "The detected function is expected to hold three blocks."
+afbt @ 0
+EOF
+EXPECT=<<EOF
+The jump executes different kind of code.
+            0x00000000      b80003c1bb     mov   eax, 0xbbc10300
+        :   0x00000005      b900000005     mov   ecx, 0x5000000
+        :   0x0000000a      03c1           add   eax, ecx
+        `=< 0x0000000c      74f4           jz    0x2
+            0x0000000e      03c3           add   eax, ebx
+            0x00000010      c3             ret
+If it doesn't fall through, it executes a retn
+            0x00000002      03c1           add   eax, ecx
+            0x00000004      bbb9000000     mov   ebx, 0xb9
+            0x00000009      0503c174f4     add   eax, 0xf474c103
+            0x0000000e      03c3           add   eax, ebx
+            0x00000010      c3             ret
+Function
+/ inq.0x0();
+|           0x00000000      b80003c1bb     mov   eax, 0xbbc10300
+|       :   0x00000005      b900000005     mov   ecx, 0x5000000
+|       :   0x0000000a      03c1           add   eax, ecx
+|       `=< 0x0000000c      74f4           jz    0x2
+|           0x0000000e      03c3           add   eax, ebx
+\           0x00000010      c3             ret
+addr size traced ninstr jump fail fcns        calls xrefs 
+----------------------------------------------------------
+ 0x0   17      0      6            0x00000000       
+The detected function is expected to hold three blocks.
+addr size jump fail 
+--------------------
+ 0x0   17   -1   -1
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=These are multiple legal overlaps. The decode to an endless loop.
+FILE==
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e asm.bytes=1
+wx B8EBFD9090B9563412EBF6C000EBFA
+pd 4
+echo -----
+pd 1 @ 9
+echo -----
+pd 1 @ 1
 EOF
 EXPECT_ERR=
 RUN
