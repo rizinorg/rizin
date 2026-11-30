@@ -490,7 +490,7 @@ RZ_OWN RzVector /*<RzInterval>*/ *Elf_(rz_bin_elf_get_function_ranges)(RZ_NONNUL
 				ut64 pc_begin = 0;
 				ut64 pc_range = 0;
 				if (read_eh_ptr(&ctx, data, &pos, rec_end, fde_enc, addr_size, eh_vaddr + pos, ctx.datarel_vaddr, &pc_begin) &&
-					read_eh_raw(data, &pos, rec_end, fde_enc & 0x0f, addr_size, ctx.big_endian, &pc_range) &&
+					read_eh_raw(data, &pos, rec_end, fde_enc & 0x07, addr_size, ctx.big_endian, &pc_range) &&
 					pc_begin && pc_range) {
 					if (UT64_ADD_OVFCHK(pc_begin, pc_range)) {
 						rz_warn_if_reached();

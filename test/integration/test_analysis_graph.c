@@ -208,19 +208,24 @@ bool test_analysis_graph_more() {
 }
 
 static RZ_NULLABLE RzGraphNodeInfo *find_icfg_node_by_addr(const RzGraph *g, ut64 addr) {
-	const RzPVector *node_vec = rz_graph_get_node_vec(g);
-	void **it;
-	rz_pvector_foreach (node_vec, it) {
-		RzGraphNode *node = *it;
+	RzIterator iter = (RzIterator){ 0 };
+	if (!rz_graph_get_nodes(g, &iter)) {
+		return NULL;
+	}
+	RzGraphNodeInfo *found = NULL;
+	RzGraphNode *node;
+	rz_iterator_foreach(&iter, node) {
 		if (!node) {
 			continue;
 		}
 		RzGraphNodeInfo *info = rz_graph_get_node_info_data(rz_graph_node_get_data_mut(node));
 		if (info && info->type == RZ_GRAPH_NODE_TYPE_ICFG && info->icfg.address == addr) {
-			return info;
+			found = info;
+			break;
 		}
 	}
-	return NULL;
+	rz_iterator_fini(&iter);
+	return found;
 }
 
 bool test_analysis_graph_icfg() {
