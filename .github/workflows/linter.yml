@@ -103,14 +103,8 @@ jobs:
         run: git clone --depth 1 -b dev https://github.com/rizinorg/rz-bindgen
       - name: Install dependencies
         run: |
-          sudo pip install meson ninja
           sudo apt update
           sudo apt install libclang-18-dev
-      - name: Build rizin
-        working-directory: rizin
-        run: |
-          meson setup build
-          ninja -C build
       - name: Run rz-bindgen linter
         run: |
           python3 rz-bindgen/src/lint.py \
