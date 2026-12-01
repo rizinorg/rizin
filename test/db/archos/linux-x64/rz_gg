@@ -1,7 +1,7 @@
 NAME=rz-gg compile and execute bins/other/rz-gg/hi.c (linux-x64)
 FILE==
 CMDS=<<EOF
-!sh -c 't=$(mktemp); rz-gg -k linux -a x86 -b 64 -F -o "$t" bins/other/rz-gg/hi.c 2>/dev/null && "$t"; rc=$?; rm -f "$t"; exit $rc'
+!sh -c 'd=$(mktemp -d); cp bins/other/rz-gg/hi.c "$d/hi.c" && rz-gg -k linux -a x86 -b 64 -F -o "$d/hi" "$d/hi.c" 2>/dev/null && "$d/hi"; rc=$?; rm -rf "$d"; exit $rc'
 EOF
 EXPECT=<<EOF
 Hello!
