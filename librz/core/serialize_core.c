@@ -14,6 +14,7 @@
  *   /analysis => see analysis.c
  *   /file => see below
  *   /seek => see serialize_core_seek.c
+ *   /macros => see serialize_macros.c
  *   offset=<offset>
  *   blocksize=<blocksize>
  */
@@ -76,6 +77,7 @@ RZ_API void rz_serialize_core_save(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, 
 	rz_serialize_analysis_save(sdb_ns(db, "analysis", true), core->analysis);
 	rz_serialize_debug_save(sdb_ns(db, "debug", true), core->dbg);
 	rz_serialize_core_seek_save(sdb_ns(db, "seek", true), core);
+	rz_serialize_macros_save(sdb_ns(db, "macros", true), core->rcmd);
 
 	char buf[0x20];
 	if (snprintf(buf, sizeof(buf), "0x%" PFMT64x, core->offset) < 0) {
@@ -104,6 +106,7 @@ RZ_API bool rz_serialize_core_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, 
 	SUB("analysis", rz_serialize_analysis_load(subdb, core->analysis, res));
 	SUB("debug", rz_serialize_debug_load(subdb, core->dbg, res));
 	SUB("seek", rz_serialize_core_seek_load(subdb, core, res));
+	SUB("macros", rz_serialize_macros_load(subdb, core->rcmd, res));
 
 	const char *str = sdb_const_get(db, "offset");
 	if (!str || !*str) {
