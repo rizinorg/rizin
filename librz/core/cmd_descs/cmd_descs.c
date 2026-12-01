@@ -13766,12 +13766,16 @@ static const RzCmdDescDetailEntry egg_export_runnable_Options_detail_entries[] =
 	{ .text = "arch=<arch>", .arg_str = NULL, .comment = "Target architecture override (default asm.arch)" },
 	{ .text = "bits=<bits>", .arg_str = NULL, .comment = "Target bit width override (default asm.bits)" },
 	{ .text = "bigendian=<0|1>", .arg_str = NULL, .comment = "Endianness override (default cfg.bigendian)" },
+	{ .text = "entry=<addr>", .arg_str = NULL, .comment = "Virtual address inside the exported ranges where the symbol label is placed" },
+	{ .text = "preserve_offsets=<0|1>", .arg_str = NULL, .comment = "Sort chunks by address and zero-pad gaps to preserve relative PC/RIP offsets" },
+	{ .text = "writable=<0|1>", .arg_str = NULL, .comment = "Emit exported code in a writable+executable section for self-modifying code" },
+	{ .text = "abi=<abi>", .arg_str = NULL, .comment = "Calling convention annotation for C header (ms, win64, sysv, cdecl, stdcall, fastcall)" },
 	{ 0 },
 };
 
 static const RzCmdDescDetailEntry egg_export_runnable_Examples_detail_entries[] = {
 	{ .text = "gx", .arg_str = " /tmp/out 0x1000:0x40 \"uint64_t decrypt(uint64_t a)\" regs=rdi=0x10", .comment = "Export 0x40 bytes at 0x1000 as libdecrypt.a and runnable binary" },
-	{ .text = "gxj", .arg_str = " /tmp/out 0x718:48 \"int arm64_fn(void)\" compile=0", .comment = "Emit arm64 assembly, header, and harness without invoking host cc" },
+	{ .text = "gxj", .arg_str = " /tmp/out 0x718:48 \"int s390_fn(void)\" compile=0", .comment = "Emit s390x assembly, header, and harness without invoking host cc" },
 	{ 0 },
 };
 static const RzCmdDescDetail egg_export_runnable_details[] = {
