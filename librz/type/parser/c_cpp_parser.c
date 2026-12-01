@@ -507,5 +507,7 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_declaration_single(RzTypeParser *pars
 	c_parser_state_reset_keep_ht(parser->state);
 	ts_tree_delete(tree);
 	ts_parser_delete(tsparser);
-	return tpair ? tpair->type : NULL;
+	RzType *type = tpair ? tpair->type : NULL;
+	free(tpair);
+	return type;
 }

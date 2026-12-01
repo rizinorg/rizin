@@ -1937,7 +1937,9 @@ int parse_declaration_node(CParserState *state, TSNode node, const char *text, P
 	TSNode type_declarator = ts_node_child_by_field_name(node, "declarator", 10);
 	if (!ts_node_is_null(type_declarator)) {
 		char *identifier = NULL;
-		return parse_type_declarator_node(state, type_declarator, text, tpair, &identifier);
+		result = parse_type_declarator_node(state, type_declarator, text, tpair, &identifier);
+		free(identifier);
+		return result;
 	} else {
 		result = 0;
 	}
