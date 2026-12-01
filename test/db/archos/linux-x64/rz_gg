@@ -7,3 +7,14 @@ EXPECT=<<EOF
 Hello!
 EOF
 RUN
+
+NAME=rz-gg compile and execute bins/other/rz-gg/hi.c from read-only path with spaces
+FILE==
+CMDS=<<EOF
+!sh -c 'd=$(mktemp -d "/tmp/rz egg ro.XXXXXX"); cp bins/other/rz-gg/hi.c "$d/hi world.c"; chmod 555 "$d"; t=$(mktemp); rz-gg -k linux -a x86 -b 64 -F -o "$t" "$d/hi world.c" 2>/dev/null && "$t"; rc=$?; chmod 755 "$d"; rm -rf "$d" "$t"; exit $rc'
+EOF
+EXPECT=<<EOF
+Hello!
+EOF
+RUN
+
