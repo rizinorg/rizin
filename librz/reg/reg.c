@@ -9,7 +9,7 @@
 
 #if defined(__GCC_ATOMIC_LLONG_LOCK_FREE) && __GCC_ATOMIC_LLONG_LOCK_FREE == 2
 #elif defined(_MSC_VER) || (defined(__WINDOWS__) && __WINDOWS__)
-#include <windows.h>
+#include <rz_windows.h>
 #elif HAVE_PTHREAD
 #include <pthread.h>
 #endif
