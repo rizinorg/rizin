@@ -68,6 +68,7 @@ if get_option('enable_tests')
     'ebcdic',
     'endian',
     'encodings',
+    'egg_lang',
     'event',
     'file',
     'flags',
