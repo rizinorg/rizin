@@ -22,3 +22,19 @@ symbol: base_of_encoded_value (53 bytes)
 0x0
 EOF
 RUN
+
+NAME=gx - export and execute emulateme.x86 decrypt with preserved .data RIP-relative offsets
+FILE=bins/elf/emulateme.x86
+CMDS=<<EOF
+env RZ_GX_TMP=`!mktemp -d`
+gx `env RZ_GX_TMP` 0x1006f5:0xc6,0x1a10b0:0x20 "int decrypt(const char *key)" preserve_offsets=true writable=true ~symbol
+! sh -c '(echo "#include <stdio.h>"; echo "#include \"decrypt.h\""; echo "int main(void) { putchar(48 + decrypt(\"AAAAAAAAAAAAAAAA\")); putchar(10); return 0; }") > "$RZ_GX_TMP/call_bad.c" && ${CC:-cc} -I "$RZ_GX_TMP" "$RZ_GX_TMP/call_bad.c" "$RZ_GX_TMP/libdecrypt.a" -o "$RZ_GX_TMP/call_bad" && "$RZ_GX_TMP/call_bad"'
+! sh -c '(echo "#include <stdio.h>"; echo "#include \"decrypt.h\""; echo "int main(void) { putchar(48 + decrypt(\"AAAAAAAAAAAAAAAW\")); putchar(10); return 0; }") > "$RZ_GX_TMP/call_ok.c" && ${CC:-cc} -I "$RZ_GX_TMP" "$RZ_GX_TMP/call_ok.c" "$RZ_GX_TMP/libdecrypt.a" -o "$RZ_GX_TMP/call_ok" && "$RZ_GX_TMP/call_ok"'
+! sh -c 'rm -rf "$RZ_GX_TMP"'
+EOF
+EXPECT=<<EOF
+symbol: decrypt (230 bytes)
+0
+1
+EOF
+RUN
