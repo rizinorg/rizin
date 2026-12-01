@@ -67,6 +67,7 @@ if get_option('enable_tests')
     'diff',
     'ebcdic',
     'egg',
+    'egg_c_compile',
     'endian',
     'encodings',
     'event',
