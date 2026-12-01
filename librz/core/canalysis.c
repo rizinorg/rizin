@@ -4840,7 +4840,7 @@ RZ_API RZ_OWN char *rz_core_analysis_var_display(RZ_NONNULL RzCore *core, RZ_NON
 			int wordsize = rz_analysis_get_address_bits(core->analysis) / 8;
 			// Read register value
 			ut64 regval = rz_debug_reg_get(core->dbg, var->storage.reg);
-			r = rz_core_print_hexdump_refs(core, wordsize, wordsize, regval);
+			r = rz_core_print_hexdump_refs(core, regval, wordsize, wordsize);
 		} else {
 			/* The legacy `r (regname)` pf specifier was retired by the
 			 * pf-parser rewrite. The new DSL is purely byte-buffer-
@@ -4860,8 +4860,10 @@ RZ_API RZ_OWN char *rz_core_analysis_var_display(RZ_NONNULL RzCore *core, RZ_NON
 			r = rz_str_newf("  : %s : 0x%08" PFMT64x "\n",
 				var->storage.reg, regval);
 		}
-		rz_strbuf_append(sb, r);
-		free(r);
+		if (r) {
+			rz_strbuf_append(sb, r);
+			free(r);
+		}
 		break;
 	}
 	case RZ_ANALYSIS_VAR_STORAGE_STACK: {
@@ -4869,12 +4871,14 @@ RZ_API RZ_OWN char *rz_core_analysis_var_display(RZ_NONNULL RzCore *core, RZ_NON
 		char *r;
 		if (use_hexval) {
 			int wordsize = rz_analysis_get_address_bits(core->analysis) / 8;
-			r = rz_core_print_hexdump_refs(core, wordsize, wordsize, addr);
+			r = rz_core_print_hexdump_refs(core, addr, wordsize, wordsize);
 		} else {
 			r = rz_core_print_format(core, fmt, RZ_PRINT_MUSTSEE, addr);
 		}
-		rz_strbuf_append(sb, r);
-		free(r);
+		if (r) {
+			rz_strbuf_append(sb, r);
+			free(r);
+		}
 	} break;
 	default:
 		rz_strbuf_append(sb, "unimplemented");
