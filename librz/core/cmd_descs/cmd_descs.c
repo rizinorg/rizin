@@ -90,6 +90,7 @@ static const RzCmdDescDetail eval_getset_details[2];
 static const RzCmdDescDetail cmd_eval_color_list_help_details[2];
 static const RzCmdDescDetail mark_describe_details[2];
 static const RzCmdDescDetail egg_config_details[2];
+static const RzCmdDescDetail egg_export_runnable_details[3];
 static const RzCmdDescDetail history_list_or_exec_details[2];
 static const RzCmdDescDetail cmd_info_query_details[2];
 static const RzCmdDescDetail query_sdb_get_set_details[2];
@@ -648,6 +649,7 @@ static const RzCmdDescArg egg_syscall_args[3];
 static const RzCmdDescArg egg_type_args[2];
 static const RzCmdDescArg egg_padding_args[2];
 static const RzCmdDescArg egg_encoder_args[3];
+static const RzCmdDescArg egg_export_runnable_args[5];
 static const RzCmdDescArg history_list_or_exec_args[2];
 static const RzCmdDescArg cmd_info_class_apply_args[2];
 static const RzCmdDescArg cmd_info_class_as_source_args[2];
@@ -13752,6 +13754,60 @@ static const RzCmdDescHelp egg_show_config_help = {
 	.args = egg_show_config_args,
 };
 
+static const RzCmdDescDetailEntry egg_export_runnable_Options_detail_entries[] = {
+	{ .text = "regs=<r1=v1,r2=v2>", .arg_str = NULL, .comment = "Initial register values loaded before calling the exported instructions" },
+	{ .text = "regfile=<path>", .arg_str = NULL, .comment = "Default register-state file loaded at runtime (also accepted via argv[1])" },
+	{ .text = "cc=<path>", .arg_str = NULL, .comment = "Compiler executable override (default $CC or cc)" },
+	{ .text = "ar=<path>", .arg_str = NULL, .comment = "Archiver executable override (default $AR or ar)" },
+	{ .text = "cflags=<flags>", .arg_str = NULL, .comment = "Additional compiler flags (e.g. \"-O2 -static\")" },
+	{ .text = "compile=<0|1>", .arg_str = NULL, .comment = "Compile object, static archive, and runnable binary (default 1)" },
+	{ .text = "arch=<arch>", .arg_str = NULL, .comment = "Target architecture override (default asm.arch)" },
+	{ .text = "bits=<bits>", .arg_str = NULL, .comment = "Target bit width override (default asm.bits)" },
+	{ .text = "bigendian=<0|1>", .arg_str = NULL, .comment = "Endianness override (default cfg.bigendian)" },
+	{ 0 },
+};
+
+static const RzCmdDescDetailEntry egg_export_runnable_Examples_detail_entries[] = {
+	{ .text = "gx", .arg_str = " /tmp/out 0x1000:0x40 \"uint64_t decrypt(uint64_t a)\" regs=rdi=0x10", .comment = "Export 0x40 bytes at 0x1000 as libdecrypt.a and runnable binary" },
+	{ .text = "gxj", .arg_str = " /tmp/out 0x718:48 \"int arm64_fn(void)\" compile=0", .comment = "Emit arm64 assembly, header, and harness without invoking host cc" },
+	{ 0 },
+};
+static const RzCmdDescDetail egg_export_runnable_details[] = {
+	{ .name = "Options", .entries = egg_export_runnable_Options_detail_entries },
+	{ .name = "Examples", .entries = egg_export_runnable_Examples_detail_entries },
+	{ 0 },
+};
+static const RzCmdDescArg egg_export_runnable_args[] = {
+	{
+		.name = "out_dir",
+		.type = RZ_CMD_ARG_TYPE_FILE,
+
+	},
+	{
+		.name = "ranges",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+
+	},
+	{
+		.name = "signature",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+
+	},
+	{
+		.name = "options",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_ARRAY,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp egg_export_runnable_help = {
+	.summary = "Export instruction ranges as a static library and runnable binary",
+	.details = egg_export_runnable_details,
+	.args = egg_export_runnable_args,
+};
+
 static const RzCmdDescArg help_args[] = {
 	{ 0 },
 };
@@ -25167,6 +25223,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *egg_show_config_cd = rz_cmd_desc_argv_new(core->rcmd, g_cd, "gS", rz_egg_show_config_handler, &egg_show_config_help);
 	rz_warn_if_fail(egg_show_config_cd);
+
+	RzCmdDesc *egg_export_runnable_cd = rz_cmd_desc_argv_state_new(core->rcmd, g_cd, "gx", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_egg_export_runnable_handler, &egg_export_runnable_help);
+	rz_warn_if_fail(egg_export_runnable_cd);
 
 	RzCmdDesc *help_cd = rz_cmd_desc_argv_new(core->rcmd, root_cd, "help", rz_help_handler, &help_help);
 	rz_warn_if_fail(help_cd);
