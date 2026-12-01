@@ -69,6 +69,7 @@ if get_option('enable_tests')
     'endian',
     'encodings',
     'egg_lang',
+    'egg_arm64',
     'event',
     'file',
     'flags',

@@ -388,16 +388,15 @@ EOF
 RUN
 
 NAME=rz-gg -k linux -a arm -b 64 simple_cmp.r
-BROKEN=1 # RzEgg has no AArch64 backend: emits AArch32 (push {fp,lr})
 TOOL=rz-gg
 ARGS=-k linux -a arm -b 64 bins/other/rz-gg/simple_cmp.r
 EXPECT=<<EOF
-???
+ff4300d1fd0300f9fe8300f8ff0302d1fd030091092d8dd22944a1f2a90b00f9a9430091a98300f8090080d2e10309aa290080d2e10309aae90301aaa99300f8090080d2e10309aa490080d2e10309aae90301aaa9a300f8a99340f8ff4300d1e90300f9e90340f9eb4300917f010091aaa340f83f010aeb4a020054890080d2ff4300d1e90300f9a98340f8ff4300d1e90300f9290080d2ff4300d1e90300f9e00340f9e10b40f9e21340f9880080d2010000d4ebc300917f01009110000014090080d2ff4300d1e90300f9e00340f9280080d2010000d4eb4300917f010091ab0302917f010091fd0340f9fe8340f8eb4300917f010091c0035fd6f1ffff17
 EOF
 RUN
 
 NAME=rz-gg -k linux -a arm -b 64 bins/other/rz-gg/hi.c
-BROKEN=1 # no AArch64 egg backend; also compiler-dependent
+BROKEN=1 # output depends on host C compiler/version (requires AArch64 cross-compiler)
 TOOL=rz-gg
 ARGS=-a arm -b 64 bins/other/rz-gg/hi.c
 REGEXP_FILTER_OUT=e9.+
@@ -657,16 +656,15 @@ EOF
 RUN
 
 NAME=rz-gg -k darwin -a arm -b 64 simple_cmp.r
-BROKEN=1 # RzEgg has no AArch64 backend: emits AArch32 (push {fp,lr})
 TOOL=rz-gg
 ARGS=-k darwin -a arm -b 64 bins/other/rz-gg/simple_cmp.r
 EXPECT=<<EOF
-???
+ff4300d1fd0300f9fe8300f8ff0302d1fd030091092d8dd22944a1f2a90b00f9a9430091a98300f8090080d2e10309aa290080d2e10309aae90301aaa99300f8090080d2e10309aa490080d2e10309aae90301aaa9a300f8a99340f8ff4300d1e90300f9e90340f9eb4300917f010091aaa340f83f010aeb4a020054890080d2ff4300d1e90300f9a98340f8ff4300d1e90300f9290080d2ff4300d1e90300f9e00340f9e10b40f9e21340f9900080d2011000d4ebc300917f01009110000014090080d2ff4300d1e90300f9e00340f9300080d2011000d4eb4300917f010091ab0302917f010091fd0340f9fe8340f8eb4300917f010091c0035fd6f1ffff17
 EOF
 RUN
 
 NAME=rz-gg -k darwin -a arm -b 64 bins/other/rz-gg/hi.c
-BROKEN=1 # no AArch64 egg backend; also compiler-dependent
+BROKEN=1 # output depends on host C compiler/version (requires AArch64 cross-compiler)
 TOOL=rz-gg
 ARGS=-k darwin -a arm -b 64 bins/other/rz-gg/hi.c
 REGEXP_FILTER_OUT=e9.+
