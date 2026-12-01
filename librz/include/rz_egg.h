@@ -238,12 +238,17 @@ typedef struct rz_egg_export_reg_t {
 } RzEggExportReg;
 
 typedef struct rz_egg_export_config_t {
-	const char *arch; ///< Target architecture ("x86", "arm")
+	const char *arch; ///< Target architecture ("x86", "arm", "sysz"/"s390x", "hexagon")
 	int bits; ///< Architecture bit width (16, 32, or 64)
-	bool big_endian; ///< True for big-endian targets
+	bool big_endian; ///< True for big-endian targets (such as s390x)
 	const char *signature; ///< C function signature to export or bare symbol name
-	const RzEggExportChunk *chunks; ///< Ordered instruction chunks to concatenate
+	const RzEggExportChunk *chunks; ///< Ordered instruction chunks to export
 	size_t n_chunks; ///< Number of instruction chunks
+	bool has_entry; ///< When true, place the exported symbol at entry_addr instead of chunks[0].addr
+	ut64 entry_addr; ///< Virtual address of the exported symbol inside the exported chunks
+	bool preserve_offsets; ///< Sort chunks by address and zero-pad gaps to preserve relative offsets
+	bool writable; ///< Place exported code in a writable+executable section for self-modifying code
+	const char *abi; ///< Optional target calling convention ("ms"/"win64", "sysv", "cdecl", "stdcall", "fastcall")
 	const RzEggExportReg *regs; ///< Optional inline initial register assignments
 	size_t n_regs; ///< Number of inline register assignments
 	const char *reg_file; ///< Optional default register-state file path loaded by main()

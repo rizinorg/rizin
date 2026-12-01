@@ -481,6 +481,22 @@ RZ_IPI RzCmdStatus rz_egg_export_runnable_handler(RzCore *core, int argc, const 
 			cfg.bits = (int)rz_num_math(core->num, val);
 		} else if (klen == 9 && !strncmp(arg, "bigendian", 9)) {
 			cfg.big_endian = parse_bool_opt(val);
+		} else if (klen == 5 && !strncmp(arg, "entry", 5)) {
+			if (!rz_num_is_valid_input(core->num, val)) {
+				RZ_LOG_ERROR("core: invalid entry address '%s'\n", val);
+				free_export_chunks(&chunks);
+				rz_vector_fini(&regs);
+				rz_pvector_free(reg_names);
+				return RZ_CMD_STATUS_ERROR;
+			}
+			cfg.has_entry = true;
+			cfg.entry_addr = rz_num_math(core->num, val);
+		} else if (klen == 16 && !strncmp(arg, "preserve_offsets", 16)) {
+			cfg.preserve_offsets = parse_bool_opt(val);
+		} else if (klen == 8 && !strncmp(arg, "writable", 8)) {
+			cfg.writable = parse_bool_opt(val);
+		} else if (klen == 3 && !strncmp(arg, "abi", 3)) {
+			cfg.abi = val;
 		} else {
 			RZ_LOG_ERROR("core: unknown gx option '%.*s'\n", (int)klen, arg);
 			free_export_chunks(&chunks);
@@ -494,6 +510,7 @@ RZ_IPI RzCmdStatus rz_egg_export_runnable_handler(RzCore *core, int argc, const 
 	cfg.n_chunks = rz_vector_len(&chunks);
 	cfg.regs = (const RzEggExportReg *)regs.a;
 	cfg.n_regs = rz_vector_len(&regs);
+	ut64 entry_addr = cfg.has_entry ? cfg.entry_addr : cfg.chunks[0].addr;
 
 	RzEggExportResult *res = rz_egg_export_runnable(&cfg);
 	free_export_chunks(&chunks);
@@ -510,6 +527,7 @@ RZ_IPI RzCmdStatus rz_egg_export_runnable_handler(RzCore *core, int argc, const 
 		pj_ks(pj, "arch", res->arch ? res->arch : cfg.arch);
 		pj_ki(pj, "bits", res->bits ? res->bits : cfg.bits);
 		pj_kb(pj, "big_endian", cfg.big_endian);
+		pj_kn(pj, "entry", entry_addr);
 		pj_kn(pj, "bytes", (ut64)res->total_bytes);
 		pj_ks(pj, "asm", res->asm_path);
 		pj_ks(pj, "header", res->header_path);

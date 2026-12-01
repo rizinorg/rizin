@@ -12,6 +12,8 @@ typedef enum {
 	EGG_ARCH_ARM_32,
 	EGG_ARCH_ARM_THUMB,
 	EGG_ARCH_ARM_64,
+	EGG_ARCH_S390X,
+	EGG_ARCH_HEXAGON,
 } EggExportArch;
 
 typedef struct egg_export_arch_spec_t {
@@ -45,6 +47,18 @@ static const char *const arm_64_regs[] = {
 	"x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
 	"x16", "x17", "x19", "x20", "x21", "x22", "x23", "x24",
 	"x25", "x26", "x27", "x28"
+};
+
+static const char *const s390x_regs[] = {
+	"r0", "r1", "r2", "r3", "r4", "r5", "r6",
+	"r7", "r8", "r9", "r10", "r11", "r12", "r13"
+};
+
+static const char *const hexagon_regs[] = {
+	"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
+	"r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+	"r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23",
+	"r24", "r25", "r26", "r27"
 };
 
 static const EggExportArchSpec arch_specs[] = {
@@ -103,6 +117,28 @@ static const EggExportArchSpec arch_specs[] = {
 		.regs = arm_64_regs,
 		.n_regs = RZ_ARRAY_SIZE(arm_64_regs),
 	},
+	[EGG_ARCH_S390X] = {
+		.id = EGG_ARCH_S390X,
+		.name = "s390x",
+		.bits = 64,
+		.word_ctype = "uint64_t",
+		.printf_fmt = "PRIx64",
+		.word_size = 8,
+		.code_align = 4,
+		.regs = s390x_regs,
+		.n_regs = RZ_ARRAY_SIZE(s390x_regs),
+	},
+	[EGG_ARCH_HEXAGON] = {
+		.id = EGG_ARCH_HEXAGON,
+		.name = "hexagon",
+		.bits = 32,
+		.word_ctype = "uint32_t",
+		.printf_fmt = "PRIx32",
+		.word_size = 4,
+		.code_align = 4,
+		.regs = hexagon_regs,
+		.n_regs = RZ_ARRAY_SIZE(hexagon_regs),
+	},
 };
 
 static const EggExportArchSpec *egg_resolve_arch(const char *arch, int bits) {
@@ -132,6 +168,18 @@ static const EggExportArchSpec *egg_resolve_arch(const char *arch, int bits) {
 		}
 		if (bits == 32 || bits == 0) {
 			return &arch_specs[EGG_ARCH_ARM_32];
+		}
+		return NULL;
+	}
+	if (!rz_str_casecmp(arch, "sysz") || !rz_str_casecmp(arch, "s390x") || !rz_str_casecmp(arch, "s390")) {
+		if (bits == 64 || bits == 0) {
+			return &arch_specs[EGG_ARCH_S390X];
+		}
+		return NULL;
+	}
+	if (!rz_str_casecmp(arch, "hexagon")) {
+		if (bits == 32 || bits == 0) {
+			return &arch_specs[EGG_ARCH_HEXAGON];
 		}
 		return NULL;
 	}
@@ -219,6 +267,122 @@ static int egg_find_reg_index(const EggExportArchSpec *spec, const char *name) {
 		}
 	}
 	return -1;
+}
+
+typedef enum {
+	EGG_ABI_DEFAULT = 0,
+	EGG_ABI_MS,
+	EGG_ABI_SYSV,
+	EGG_ABI_STDCALL,
+	EGG_ABI_FASTCALL,
+	EGG_ABI_INVALID,
+} EggExportAbi;
+
+typedef struct egg_export_layout_t {
+	size_t *order;
+	size_t entry_pos;
+	size_t entry_off;
+} EggExportLayout;
+
+#define RZ_EGG_EXPORT_MAX_GAP_TOTAL (16ULL * 1024 * 1024)
+
+static EggExportAbi egg_resolve_abi(const EggExportArchSpec *spec, const char *abi) {
+	if (RZ_STR_ISEMPTY(abi) || !rz_str_casecmp(abi, "default")) {
+		return EGG_ABI_DEFAULT;
+	}
+	if (!rz_str_casecmp(abi, "ms") || !rz_str_casecmp(abi, "win64")) {
+		return spec->id == EGG_ARCH_X86_64 ? EGG_ABI_MS : EGG_ABI_INVALID;
+	}
+	if (!rz_str_casecmp(abi, "sysv")) {
+		return spec->id == EGG_ARCH_X86_64 ? EGG_ABI_SYSV : EGG_ABI_INVALID;
+	}
+	if (!rz_str_casecmp(abi, "cdecl")) {
+		return spec->id == EGG_ARCH_X86_32 ? EGG_ABI_DEFAULT : EGG_ABI_INVALID;
+	}
+	if (!rz_str_casecmp(abi, "stdcall")) {
+		return spec->id == EGG_ARCH_X86_32 ? EGG_ABI_STDCALL : EGG_ABI_INVALID;
+	}
+	if (!rz_str_casecmp(abi, "fastcall")) {
+		return spec->id == EGG_ARCH_X86_32 ? EGG_ABI_FASTCALL : EGG_ABI_INVALID;
+	}
+	return EGG_ABI_INVALID;
+}
+
+static bool egg_build_layout(const RzEggExportConfig *cfg, EggExportLayout *layout) {
+	layout->order = RZ_NEWS(size_t, cfg->n_chunks);
+	if (!layout->order) {
+		return false;
+	}
+	for (size_t i = 0; i < cfg->n_chunks; i++) {
+		layout->order[i] = i;
+	}
+	if (cfg->preserve_offsets) {
+		for (size_t i = 1; i < cfg->n_chunks; i++) {
+			size_t key = layout->order[i];
+			size_t j = i;
+			while (j > 0 && cfg->chunks[layout->order[j - 1]].addr > cfg->chunks[key].addr) {
+				layout->order[j] = layout->order[j - 1];
+				j--;
+			}
+			layout->order[j] = key;
+		}
+		ut64 total_gap = 0;
+		for (size_t i = 0; i < cfg->n_chunks; i++) {
+			const RzEggExportChunk *cur = &cfg->chunks[layout->order[i]];
+			if (cur->size > UT64_MAX - cur->addr) {
+				RZ_LOG_ERROR("egg: chunk at 0x%" PFMT64x " overflows address space\n", cur->addr);
+				RZ_FREE(layout->order);
+				return false;
+			}
+			if (i == 0) {
+				continue;
+			}
+			const RzEggExportChunk *prev = &cfg->chunks[layout->order[i - 1]];
+			ut64 prev_end = prev->addr + prev->size;
+			if (cur->addr < prev_end) {
+				RZ_LOG_ERROR("egg: overlapping chunks at 0x%" PFMT64x " and 0x%" PFMT64x "\n",
+					prev->addr, cur->addr);
+				RZ_FREE(layout->order);
+				return false;
+			}
+			ut64 gap = cur->addr - prev_end;
+			if (gap > RZ_EGG_EXPORT_MAX_GAP_TOTAL - total_gap) {
+				RZ_LOG_ERROR("egg: total preserved gap exceeds %" PFMT64u " bytes\n",
+					(ut64)RZ_EGG_EXPORT_MAX_GAP_TOTAL);
+				RZ_FREE(layout->order);
+				return false;
+			}
+			total_gap += gap;
+		}
+	}
+
+	if (cfg->has_entry) {
+		bool found = false;
+		for (size_t i = 0; i < cfg->n_chunks; i++) {
+			const RzEggExportChunk *ch = &cfg->chunks[layout->order[i]];
+			if (cfg->entry_addr >= ch->addr && (cfg->entry_addr - ch->addr) < ch->size) {
+				layout->entry_pos = i;
+				layout->entry_off = (size_t)(cfg->entry_addr - ch->addr);
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			RZ_LOG_ERROR("egg: entry address 0x%" PFMT64x " is outside exported chunks\n", cfg->entry_addr);
+			RZ_FREE(layout->order);
+			return false;
+		}
+	} else {
+		layout->entry_pos = 0;
+		layout->entry_off = 0;
+		for (size_t i = 0; i < cfg->n_chunks; i++) {
+			if (layout->order[i] == 0) {
+				layout->entry_pos = i;
+				break;
+			}
+		}
+	}
+	return true;
 }
 
 static bool write_strbuf_to_file(const char *path, RzStrBuf *sb) {
@@ -365,7 +529,73 @@ static void emit_trampoline_arm64(RzStrBuf *sb, const char *sym) {
 		(size_t)17 * 8, sym);
 }
 
-static bool egg_emit_asm(const RzEggExportConfig *cfg, const EggExportArchSpec *spec, const char *sym, const char *path) {
+static void emit_trampoline_s390x(RzStrBuf *sb, const char *sym) {
+	rz_strbuf_append(sb,
+		"  stmg %r6, %r15, 48(%r15)\n"
+		"  aghi %r15, -160\n"
+		"  lgr %r1, %r2\n");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(s390x_regs); i++) {
+		if (i == 1) {
+			continue;
+		}
+		rz_strbuf_appendf(sb, "  lg %%%s, %" PFMTSZu "(%%r1)\n", s390x_regs[i], i * 8);
+	}
+	rz_strbuf_appendf(sb,
+		"  lg %%r1, 8(%%r1)\n"
+		"  brasl %%r14, RZ_SYM(%s)\n"
+		"  lmg %%r6, %%r15, 208(%%r15)\n"
+		"  br %%r14\n",
+		sym);
+}
+
+static void emit_trampoline_hexagon(RzStrBuf *sb, const char *sym) {
+	rz_strbuf_append(sb,
+		"  allocframe(#48)\n"
+		"  memd(r29+#0) = r17:16\n"
+		"  memd(r29+#8) = r19:18\n"
+		"  memd(r29+#16) = r21:20\n"
+		"  memd(r29+#24) = r23:22\n"
+		"  memd(r29+#32) = r25:24\n"
+		"  memd(r29+#40) = r27:26\n"
+		"  r28 = r0\n");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(hexagon_regs); i++) {
+		rz_strbuf_appendf(sb, "  %s = memw(r28+#%" PFMTSZu ")\n", hexagon_regs[i], i * 4);
+	}
+	rz_strbuf_appendf(sb,
+		"  call RZ_SYM(%s)\n"
+		"  r17:16 = memd(r29+#0)\n"
+		"  r19:18 = memd(r29+#8)\n"
+		"  r21:20 = memd(r29+#16)\n"
+		"  r23:22 = memd(r29+#24)\n"
+		"  r25:24 = memd(r29+#32)\n"
+		"  r27:26 = memd(r29+#40)\n"
+		"  dealloc_return\n",
+		sym);
+}
+
+static void emit_raw_bytes(RzStrBuf *sb, const ut8 *bytes, size_t size) {
+	for (size_t off = 0; off < size; off += 16) {
+		size_t line_len = RZ_MIN((size_t)16, size - off);
+		rz_strbuf_append(sb, "  .byte ");
+		for (size_t j = 0; j < line_len; j++) {
+			rz_strbuf_appendf(sb, "%s0x%02x", j ? ", " : "", bytes[off + j]);
+		}
+		rz_strbuf_append(sb, "\n");
+	}
+}
+
+static void emit_sym_label(RzStrBuf *sb, const EggExportArchSpec *spec, const char *sym) {
+	rz_strbuf_appendf(sb,
+		".globl RZ_SYM(%s)\n"
+		"RZ_FUNC_TYPE(RZ_SYM(%s))\n",
+		sym, sym);
+	if (spec->id == EGG_ARCH_ARM_THUMB) {
+		rz_strbuf_append(sb, ".thumb_func\n");
+	}
+	rz_strbuf_appendf(sb, "RZ_SYM(%s):\n", sym);
+}
+
+static bool egg_emit_asm(const RzEggExportConfig *cfg, const EggExportArchSpec *spec, const EggExportLayout *layout, const char *sym, const char *path) {
 	RzStrBuf sb;
 	rz_strbuf_init(&sb);
 
@@ -380,9 +610,21 @@ static bool egg_emit_asm(const RzEggExportConfig *cfg, const EggExportArchSpec *
 		"#else\n"
 		"#define RZ_SYM(x) x\n"
 		"#define RZ_FUNC_TYPE(x) .type x, %%function\n"
-		"#endif\n\n"
-		".text\n",
+		"#endif\n\n",
 		spec->name, cfg->big_endian ? "big" : "little");
+
+	if (cfg->writable) {
+		rz_strbuf_append(&sb,
+			"#if defined(__APPLE__)\n"
+			".section __DATA,__rz_egg_rwx\n"
+			"#elif defined(_WIN32)\n"
+			".section .rz_egg_rwx,\"rwx\"\n"
+			"#else\n"
+			".section .rz_egg_rwx,\"awx\",%progbits\n"
+			"#endif\n");
+	} else {
+		rz_strbuf_append(&sb, ".text\n");
+	}
 
 	if (spec->id == EGG_ARCH_ARM_32) {
 		rz_strbuf_append(&sb, ".syntax unified\n.arm\n");
@@ -390,29 +632,55 @@ static bool egg_emit_asm(const RzEggExportConfig *cfg, const EggExportArchSpec *
 		rz_strbuf_append(&sb, ".syntax unified\n.thumb\n");
 	}
 
-	rz_strbuf_appendf(&sb,
-		".balign %d\n"
-		".globl RZ_SYM(%s)\n"
-		"RZ_FUNC_TYPE(RZ_SYM(%s))\n",
-		spec->code_align, sym, sym);
-	if (spec->id == EGG_ARCH_ARM_THUMB) {
-		rz_strbuf_append(&sb, ".thumb_func\n");
+	rz_strbuf_appendf(&sb, ".balign %d\n", spec->code_align);
+	if (cfg->writable) {
+		rz_strbuf_appendf(&sb,
+			".globl RZ_SYM(__rz_egg_rwx_start_%s)\n"
+			"RZ_SYM(__rz_egg_rwx_start_%s):\n",
+			sym, sym);
 	}
-	rz_strbuf_appendf(&sb, "RZ_SYM(%s):\n", sym);
 
-	for (size_t c = 0; c < cfg->n_chunks; c++) {
-		const RzEggExportChunk *ch = &cfg->chunks[c];
-		rz_strbuf_appendf(&sb, "  /* chunk %" PFMTSZu ": 0x%" PFMT64x " (%" PFMTSZu " bytes) */\n", c, ch->addr, ch->size);
-		for (size_t off = 0; off < ch->size; off += 16) {
-			size_t line_len = RZ_MIN((size_t)16, ch->size - off);
-			rz_strbuf_append(&sb, "  .byte ");
-			for (size_t j = 0; j < line_len; j++) {
-				rz_strbuf_appendf(&sb, "%s0x%02x", j ? ", " : "", ch->bytes[off + j]);
+	for (size_t i = 0; i < cfg->n_chunks; i++) {
+		size_t orig_idx = layout->order[i];
+		const RzEggExportChunk *ch = &cfg->chunks[orig_idx];
+		if (cfg->preserve_offsets && i > 0) {
+			const RzEggExportChunk *prev = &cfg->chunks[layout->order[i - 1]];
+			ut64 gap = ch->addr - (prev->addr + prev->size);
+			if (gap > 0) {
+				rz_strbuf_appendf(&sb, "  /* gap: 0x%" PFMT64x "..0x%" PFMT64x " (%" PFMT64u " bytes) */\n",
+					prev->addr + prev->size, ch->addr, gap);
+				rz_strbuf_appendf(&sb, "  .zero %" PFMT64u "\n", gap);
 			}
-			rz_strbuf_append(&sb, "\n");
+		}
+		if (i == layout->entry_pos) {
+			if (layout->entry_off > 0) {
+				rz_strbuf_appendf(&sb, "  /* chunk %" PFMTSZu ": 0x%" PFMT64x " (%" PFMTSZu " bytes before entry) */\n",
+					orig_idx, ch->addr, layout->entry_off);
+				emit_raw_bytes(&sb, ch->bytes, layout->entry_off);
+				emit_sym_label(&sb, spec, sym);
+				rz_strbuf_appendf(&sb, "  /* chunk %" PFMTSZu " entry: 0x%" PFMT64x " (%" PFMTSZu " bytes) */\n",
+					orig_idx, ch->addr + layout->entry_off, ch->size - layout->entry_off);
+				emit_raw_bytes(&sb, ch->bytes + layout->entry_off, ch->size - layout->entry_off);
+			} else {
+				emit_sym_label(&sb, spec, sym);
+				rz_strbuf_appendf(&sb, "  /* chunk %" PFMTSZu ": 0x%" PFMT64x " (%" PFMTSZu " bytes) */\n",
+					orig_idx, ch->addr, ch->size);
+				emit_raw_bytes(&sb, ch->bytes, ch->size);
+			}
+		} else {
+			rz_strbuf_appendf(&sb, "  /* chunk %" PFMTSZu ": 0x%" PFMT64x " (%" PFMTSZu " bytes) */\n",
+				orig_idx, ch->addr, ch->size);
+			emit_raw_bytes(&sb, ch->bytes, ch->size);
 		}
 	}
 
+	if (cfg->writable) {
+		rz_strbuf_appendf(&sb,
+			".globl RZ_SYM(__rz_egg_rwx_end_%s)\n"
+			"RZ_SYM(__rz_egg_rwx_end_%s):\n"
+			"\n.text\n",
+			sym, sym);
+	}
 	rz_strbuf_appendf(&sb,
 		"\n.balign %d\n"
 		".globl RZ_SYM(__rz_egg_trampoline_%s)\n"
@@ -437,6 +705,12 @@ static bool egg_emit_asm(const RzEggExportConfig *cfg, const EggExportArchSpec *
 	case EGG_ARCH_ARM_64:
 		emit_trampoline_arm64(&sb, sym);
 		break;
+	case EGG_ARCH_S390X:
+		emit_trampoline_s390x(&sb, sym);
+		break;
+	case EGG_ARCH_HEXAGON:
+		emit_trampoline_hexagon(&sb, sym);
+		break;
 	}
 
 	rz_strbuf_append(&sb,
@@ -449,7 +723,7 @@ static bool egg_emit_asm(const RzEggExportConfig *cfg, const EggExportArchSpec *
 	return ok;
 }
 
-static bool egg_emit_header(const EggExportArchSpec *spec, const char *sym, const char *decl, const char *path) {
+static bool egg_emit_header(const EggExportArchSpec *spec, EggExportAbi abi, const char *sym, const char *decl, const char *path) {
 	RzStrBuf sb;
 	rz_strbuf_init(&sb);
 
@@ -466,14 +740,66 @@ static bool egg_emit_header(const EggExportArchSpec *spec, const char *sym, cons
 		"#define RZ_EGG_EXPORT_NUM_REGS %" PFMTSZu "\n\n"
 		"typedef struct rz_egg_reg_state_t {\n"
 		"\t%s gpr[RZ_EGG_EXPORT_NUM_REGS];\n"
-		"} RzEggRegState;\n\n"
-		"extern %s;\n"
+		"} RzEggRegState;\n\n",
+		spec->name, sym, sym, spec->n_regs, spec->word_ctype);
+
+	switch (abi) {
+	case EGG_ABI_MS:
+		rz_strbuf_appendf(&sb,
+			"#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__) && !defined(_WIN64)\n"
+			"#define RZ_EGG_EXPORT_ABI __attribute__((ms_abi))\n"
+			"#else\n"
+			"#define RZ_EGG_EXPORT_ABI\n"
+			"#endif\n"
+			"extern %s RZ_EGG_EXPORT_ABI;\n"
+			"#undef RZ_EGG_EXPORT_ABI\n",
+			decl);
+		break;
+	case EGG_ABI_SYSV:
+		rz_strbuf_appendf(&sb,
+			"#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__) && defined(_WIN64)\n"
+			"#define RZ_EGG_EXPORT_ABI __attribute__((sysv_abi))\n"
+			"#else\n"
+			"#define RZ_EGG_EXPORT_ABI\n"
+			"#endif\n"
+			"extern %s RZ_EGG_EXPORT_ABI;\n"
+			"#undef RZ_EGG_EXPORT_ABI\n",
+			decl);
+		break;
+	case EGG_ABI_STDCALL:
+		rz_strbuf_appendf(&sb,
+			"#if (defined(__GNUC__) || defined(__clang__)) && defined(__i386__)\n"
+			"#define RZ_EGG_EXPORT_ABI __attribute__((stdcall))\n"
+			"#else\n"
+			"#define RZ_EGG_EXPORT_ABI\n"
+			"#endif\n"
+			"extern %s RZ_EGG_EXPORT_ABI;\n"
+			"#undef RZ_EGG_EXPORT_ABI\n",
+			decl);
+		break;
+	case EGG_ABI_FASTCALL:
+		rz_strbuf_appendf(&sb,
+			"#if (defined(__GNUC__) || defined(__clang__)) && defined(__i386__)\n"
+			"#define RZ_EGG_EXPORT_ABI __attribute__((fastcall))\n"
+			"#else\n"
+			"#define RZ_EGG_EXPORT_ABI\n"
+			"#endif\n"
+			"extern %s RZ_EGG_EXPORT_ABI;\n"
+			"#undef RZ_EGG_EXPORT_ABI\n",
+			decl);
+		break;
+	default:
+		rz_strbuf_appendf(&sb, "extern %s;\n", decl);
+		break;
+	}
+
+	rz_strbuf_appendf(&sb,
 		"extern %s __rz_egg_trampoline_%s(const RzEggRegState *state);\n\n"
 		"#ifdef __cplusplus\n"
 		"}\n"
 		"#endif\n\n"
 		"#endif\n",
-		spec->name, sym, sym, spec->n_regs, spec->word_ctype, decl, spec->word_ctype, sym);
+		spec->word_ctype, sym);
 
 	bool ok = write_strbuf_to_file(path, &sb);
 	rz_strbuf_fini(&sb);
@@ -503,9 +829,33 @@ static bool egg_emit_main(const RzEggExportConfig *cfg, const EggExportArchSpec 
 		"#include <stdio.h>\n"
 		"#include <stdlib.h>\n"
 		"#include <string.h>\n"
-		"#include \"%s.h\"\n\n"
-		"static const char *const reg_names[RZ_EGG_EXPORT_NUM_REGS] = {\n",
+		"#include \"%s.h\"\n\n",
 		spec->name, sym);
+	if (cfg->writable) {
+		rz_strbuf_appendf(&sb,
+			"#if defined(__APPLE__)\n"
+			"#include <mach/mach.h>\n"
+			"#include <unistd.h>\n"
+			"extern char __rz_egg_rwx_start_%s[];\n"
+			"extern char __rz_egg_rwx_end_%s[];\n"
+			"static int rz_egg_make_rwx(void) {\n"
+			"\tuintptr_t start = (uintptr_t)__rz_egg_rwx_start_%s;\n"
+			"\tuintptr_t end = (uintptr_t)__rz_egg_rwx_end_%s;\n"
+			"\tuintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);\n"
+			"\tuintptr_t base = start & ~(page - 1);\n"
+			"\tvm_size_t len = (vm_size_t)(((end - base) + page - 1) & ~(page - 1));\n"
+			"\tkern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)base, len, FALSE,\n"
+			"\t\tVM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);\n"
+			"\tif (kr != KERN_SUCCESS) {\n"
+			"\t\tkr = vm_protect(mach_task_self(), (vm_address_t)base, len, FALSE,\n"
+			"\t\t\tVM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE | VM_PROT_COPY);\n"
+			"\t}\n"
+			"\treturn kr == KERN_SUCCESS ? 0 : -1;\n"
+			"}\n"
+			"#endif\n\n",
+			sym, sym, sym, sym);
+	}
+	rz_strbuf_append(&sb, "static const char *const reg_names[RZ_EGG_EXPORT_NUM_REGS] = {\n");
 
 	for (size_t i = 0; i < spec->n_regs; i++) {
 		rz_strbuf_appendf(&sb, "\t\"%s\"%s\n", spec->regs[i], (i + 1 < spec->n_regs) ? "," : "");
@@ -605,7 +955,17 @@ static bool egg_emit_main(const RzEggExportConfig *cfg, const EggExportArchSpec 
 		"\t\tif (load_reg_file_text(default_reg_file, &state) != 0) {\n"
 		"\t\t\treturn 1;\n"
 		"\t\t}\n"
-		"\t}\n"
+		"\t}\n");
+	if (cfg->writable) {
+		rz_strbuf_append(&sb,
+			"#if defined(__APPLE__)\n"
+			"\tif (rz_egg_make_rwx() != 0) {\n"
+			"\t\tfprintf(stderr, \"vm_protect RWX failed\\n\");\n"
+			"\t\treturn 1;\n"
+			"\t}\n"
+			"#endif\n");
+	}
+	rz_strbuf_appendf(&sb,
 		"\t%s result = __rz_egg_trampoline_%s(&state);\n"
 		"\tprintf(\"0x%%\" %s \"\\n\", result);\n"
 		"\treturn 0;\n"
@@ -768,6 +1128,12 @@ RZ_API RZ_OWN RzEggExportResult *rz_egg_export_runnable(RZ_NONNULL const RzEggEx
 			rz_str_get(cfg->arch), cfg->bits);
 		return NULL;
 	}
+	EggExportAbi abi = egg_resolve_abi(spec, cfg->abi);
+	if (abi == EGG_ABI_INVALID) {
+		RZ_LOG_ERROR("egg: unsupported calling convention '%s' for architecture '%s'\n",
+			rz_str_get(cfg->abi), spec->name);
+		return NULL;
+	}
 
 	size_t total_bytes = 0;
 	for (size_t i = 0; i < cfg->n_chunks; i++) {
@@ -778,15 +1144,22 @@ RZ_API RZ_OWN RzEggExportResult *rz_egg_export_runnable(RZ_NONNULL const RzEggEx
 		total_bytes += cfg->chunks[i].size;
 	}
 
+	EggExportLayout layout = { 0 };
+	if (!egg_build_layout(cfg, &layout)) {
+		return NULL;
+	}
+
 	char *sym = NULL;
 	char *decl = NULL;
 	if (!egg_parse_signature(cfg->signature, spec, &sym, &decl)) {
 		RZ_LOG_ERROR("egg: invalid function signature '%s'\n", rz_str_get(cfg->signature));
+		free(layout.order);
 		return NULL;
 	}
 
 	ut64 *reg_vals = RZ_NEWS0(ut64, spec->n_regs);
 	if (!reg_vals) {
+		free(layout.order);
 		free(sym);
 		free(decl);
 		return NULL;
@@ -796,6 +1169,7 @@ RZ_API RZ_OWN RzEggExportResult *rz_egg_export_runnable(RZ_NONNULL const RzEggEx
 		if (idx < 0) {
 			RZ_LOG_ERROR("egg: unknown register '%s' for architecture '%s'\n",
 				rz_str_get(cfg->regs[i].name), spec->name);
+			free(layout.order);
 			free(reg_vals);
 			free(sym);
 			free(decl);
@@ -806,6 +1180,7 @@ RZ_API RZ_OWN RzEggExportResult *rz_egg_export_runnable(RZ_NONNULL const RzEggEx
 
 	if (!rz_sys_mkdirp(cfg->out_dir)) {
 		RZ_LOG_ERROR("egg: cannot create output directory '%s'\n", cfg->out_dir);
+		free(layout.order);
 		free(reg_vals);
 		free(sym);
 		free(decl);
@@ -814,6 +1189,7 @@ RZ_API RZ_OWN RzEggExportResult *rz_egg_export_runnable(RZ_NONNULL const RzEggEx
 
 	RzEggExportResult *res = RZ_NEW0(RzEggExportResult);
 	if (!res) {
+		free(layout.order);
 		free(reg_vals);
 		free(sym);
 		free(decl);
@@ -828,10 +1204,11 @@ RZ_API RZ_OWN RzEggExportResult *rz_egg_export_runnable(RZ_NONNULL const RzEggEx
 	res->main_path = rz_str_newf("%s" RZ_SYS_DIR "%s_main.c", cfg->out_dir, sym);
 
 	bool ok = res->asm_path && res->header_path && res->main_path &&
-		egg_emit_asm(cfg, spec, sym, res->asm_path) &&
-		egg_emit_header(spec, sym, decl, res->header_path) &&
+		egg_emit_asm(cfg, spec, &layout, sym, res->asm_path) &&
+		egg_emit_header(spec, abi, sym, decl, res->header_path) &&
 		egg_emit_main(cfg, spec, sym, reg_vals, res->main_path);
 
+	free(layout.order);
 	free(reg_vals);
 	free(decl);
 
