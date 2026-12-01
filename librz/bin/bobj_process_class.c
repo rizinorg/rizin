@@ -69,8 +69,12 @@ static void process_handle_class(RzBinObject *o, RzBinClass *klass) {
 		process_class_field(o, field);
 	}
 
-	rz_list_sort(klass->methods, (RzListComparator)bin_compare_method, NULL);
-	rz_list_sort(klass->fields, (RzListComparator)bin_compare_class_field, NULL);
+	if (klass->methods) {
+		rz_list_sort(klass->methods, (RzListComparator)bin_compare_method, NULL);
+	}
+	if (klass->fields) {
+		rz_list_sort(klass->fields, (RzListComparator)bin_compare_class_field, NULL);
+	}
 }
 
 RZ_IPI void rz_bin_set_and_process_classes(RzBinFile *bf, RzBinObject *o) {
