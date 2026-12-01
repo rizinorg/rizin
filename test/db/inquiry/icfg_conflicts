@@ -643,52 +643,50 @@ FILE==
 ARGS=-a x86 -b 64
 CMDS=<<EOF
 wx 7401f00116895424148b542414c3
+e asm.fcn.signature=false
 e asm.bytes=1
 echo "The jump can skip the 'lock' prefix (bytes: 0xf0) if zero."
-pd 5
 echo "If it skips it, it simply executes an add"
-pd 4 @ 0x3
+pd 5
 aIf @ 0
-pdf @ 0
-ablt
 echo "The detected function is expected to hold both blocks, lock and lock-free."
+agf
 afbt @ 0
 EOF
 EXPECT=<<EOF
 The jump can skip the 'lock' prefix (bytes: 0xf0) if zero.
+If it skips it, it simply executes an add
         ,=< 0x00000000      7401           jz    0x3
         |   0x00000002      f00116         lock  add dword [rsi], edx
             0x00000005      89542414       mov   dword [rsp+0x14], edx
             0x00000009      8b542414       mov   edx, dword [rsp+0x14]
             0x0000000d      c3             ret
-If it skips it, it simply executes an add
-            0x00000003      0116           add   dword [rsi], edx
-            0x00000005      89542414       mov   dword [rsp+0x14], edx
-            0x00000009      8b542414       mov   edx, dword [rsp+0x14]
-            0x0000000d      c3             ret
-/ inq.0x0();
-|       ,=< 0x00000000      7401           jz    0x3
-..
-|       |   ; CODE XREF from inq.0x0 @
-|       `-> 0x00000003      0116           add   dword [rsi], edx
-|           0x00000005      89542414       mov   dword [rsp+0x14], edx
-|           0x00000009      8b542414       mov   edx, dword [rsp+0x14]
-\           0x0000000d      c3             ret
-addr size traced ninstr jump       fail       fcns        calls xrefs       
-----------------------------------------------------------------------------
- 0x0    2      0      1 0x00000003 0x00000002  0x00000000       
- 0x2    1      0      0 0x00000003             0x00000000       
- 0x3   11      0      4                        0x00000000        0x00000000
 The detected function is expected to hold both blocks, lock and lock-free.
+                         .-----------.
+                         |  0x0      |
+                         | inq.0x0   |
+                         | jz 0x3    |
+                         `-----------'
+                               t f
+                               | |
+    .--------------------------' |
+    |                            '----.
+    |                                 |
+.----------------------------.    .---------------------------.
+|  0x3                       |    |  0x2                      |
+| ; CODE XREF from inq.0x0 @ |    | lock add dword [rsi], edx |
+| add dword [rsi], edx       |    | mov dword [rsp+0x14], edx |
+| mov dword [rsp+0x14], edx  |    | mov edx, dword [rsp+0x14] |
+| mov edx, dword [rsp+0x14]  |    | ret                       |
+| ret                        |    `---------------------------'
+`----------------------------'
 addr size jump fail 
 --------------------
  0x0    2  0x3  0x2
- 0x2    1  0x3   -1
+ 0x2   12   -1   -1
  0x3   11   -1   -1
 EOF
-EXPECT_ERR=<<EOF
-WARNING: (../librz/inquiry/icfg.c:275):solve_intersection: runtime check failed: (insn_off == last_off)
-EOF
+EXPECT_ERR=
 RUN
 
 # This test is a legitimate case of x86 code jumping back
@@ -698,17 +696,13 @@ FILE==
 ARGS=-a x86 -b 64
 CMDS=<<EOF
 wx f00116895424148b54241474f4c3
+e asm.fcn.signature=false
 e asm.bytes=1
 echo "The jump can skip the 'lock' prefix (bytes: 0xf0) if zero."
 pd 5
-echo "Here the result if it skips it"
-pd 4 @ 0x1
 aIf @ 0
-echo "Function"
-pdf @ 0
-ablt
 echo "The detected function is expected to hold both blocks, lock and lock-free."
-afbt @ 0
+agf
 EOF
 EXPECT=<<EOF
 The jump can skip the 'lock' prefix (bytes: 0xf0) if zero.
@@ -717,34 +711,41 @@ The jump can skip the 'lock' prefix (bytes: 0xf0) if zero.
         :   0x00000007      8b542414       mov   edx, dword [rsp+0x14]
         `=< 0x0000000b      74f4           jz    0x1
             0x0000000d      c3             ret
-Here the result if it skips it
-        .-> 0x00000001      0116           add   dword [rsi], edx
-        :   0x00000003      89542414       mov   dword [rsp+0x14], edx
-        :   0x00000007      8b542414       mov   edx, dword [rsp+0x14]
-        `=< 0x0000000b      74f4           jz    0x1
-Function
-..
-|           ; CODE XREFS from inq.0x0 @ , 0xb
-|       .-> 0x00000001      0116           add   dword [rsi], edx
-|       :   0x00000003      89542414       mov   dword [rsp+0x14], edx
-|       :   0x00000007      8b542414       mov   edx, dword [rsp+0x14]
-|       `=< 0x0000000b      74f4           jz    0x1
-\           0x0000000d      c3             ret
-addr size traced ninstr jump       fail       fcns        calls xrefs                  
----------------------------------------------------------------------------------------
- 0x0    1      0      0 0x00000001 0x0000000d  0x00000000       
- 0x1   12      0      4 0x00000001 0x0000000d  0x00000000        0x00000000 0x0000000b
- 0xd    1      0      1                        0x00000000       
 The detected function is expected to hold both blocks, lock and lock-free.
-addr size jump fail 
---------------------
- 0x0    1  0x1  0xd
- 0x1   12  0x1  0xd
- 0xd    1   -1   -1
+              .---------------------------.
+              |  0x0                      |
+              | inq.0x0                   |
+              | lock add dword [rsi], edx |
+              | mov dword [rsp+0x14], edx |
+              | mov edx, dword [rsp+0x14] |
+              | jz 0x1                    |
+              `---------------------------'
+                    t f
+                    | |
+       .------------' |
+       |              '----------------.
+.--------.                             |
+|      | |                             |
+|.--------------------------------.    |
+||  0x1                           |    |
+|| ; CODE XREF from inq.0x0 @ 0xb |    |
+|| add dword [rsi], edx           |    |
+|| mov dword [rsp+0x14], edx      |    |
+|| mov edx, dword [rsp+0x14]      |    |
+|| jz 0x1                         |    |
+|`--------------------------------'    |
+|        f t                           |
+|        | |                           |
+`----------'                           |
+         '------------------.          |
+                            | .--------'
+                            | |
+                      .-----------.
+                      |  0xd      |
+                      | ret       |
+                      `-----------'
 EOF
-EXPECT_ERR=<<EOF
-WARNING: (../librz/inquiry/icfg.c:275):solve_intersection: runtime check failed: (insn_off == last_off)
-EOF
+EXPECT_ERR=
 RUN
 
 # NOTE: The blocks targetd by jmp both have only a single instruction,
@@ -755,99 +756,122 @@ ARGS=-a x86 -b 64
 CMDS=<<EOF
 wx 7403ff3425c3909090c3
 e asm.bytes=true
+e asm.fcn.signature=false
 echo "The jump executes different kind of code."
 pd 3
-echo "If it doesn't fall through, it executes a retn"
+echo "If it doesn't fall through, it executes a nop slide and a ret"
 pd 5 @ 0x5
 aIf @ 0
 echo "Function"
-pdf @ 0
-ablt
 echo "The detected function is expected to hold three blocks, push and retn."
 afbt @ 0
+agf
 EOF
 EXPECT=<<EOF
 The jump executes different kind of code.
         ,=< 0x00000000      7403           jz    0x5
         |   0x00000002      ff3425c39090.  push  qword [0xffffffff909090c3]
             0x00000009      c3             ret
-If it doesn't fall through, it executes a retn
+If it doesn't fall through, it executes a nop slide and a ret
             0x00000005      c3             ret
             0x00000006      90             nop
             0x00000007      90             nop
             0x00000008      90             nop
             0x00000009      c3             ret
 Function
-/ inq.0x0();
-|       ,=< 0x00000000      7403           jz    0x5
-..
-|       |   ; CODE XREF from inq.0x0 @
-\       `-> 0x00000005      c3             ret
-addr size traced ninstr jump       fail       fcns        calls xrefs       
-----------------------------------------------------------------------------
- 0x0    2      0      1 0x00000005 0x00000002  0x00000000       
- 0x2    3      0      0 0x00000005             0x00000000       
- 0x5    1      0      1                        0x00000000        0x00000000
 The detected function is expected to hold three blocks, push and retn.
 addr size jump fail 
 --------------------
  0x0    2  0x5  0x2
- 0x2    3  0x5   -1
+ 0x2    8   -1   -1
  0x5    1   -1   -1
+                           .-----------.
+                           |  0x0      |
+                           | inq.0x0   |
+                           | jz 0x5    |
+                           `-----------'
+                                 t f
+                                 | |
+    .----------------------------' |
+    |                              '--.
+    |                                 |
+.----------------------------.    .---------------------------------.
+|  0x5                       |    |  0x2                            |
+| ; CODE XREF from inq.0x0 @ |    | push qword [0xffffffff909090c3] |
+| ret                        |    | ret                             |
+`----------------------------'    `---------------------------------'
 EOF
-EXPECT_ERR=<<EOF
-WARNING: (../librz/inquiry/icfg.c:275):solve_intersection: runtime check failed: (insn_off == last_off)
-EOF
+EXPECT_ERR=
 RUN
 
-# NOTE: The first block ends in a jump within itself.
-# While it overlaps with itself, it can not be merged.
-NAME=Jumps back in between itself - insn different offset
+# NOTE: The first block jumps back within itself.
+NAME=Jumps back in between itself - insn align
 FILE==
-ARGS=-a x86 -b 64
+ARGS=-a x86 -b 32
 CMDS=<<EOF
-wx b80003c1bbb90000000503c174f403c3c3
+wx BB0003C1BBA14433220585D874F401D8C3
 e asm.bytes=true
+e asm.fcn.signature=false
 echo "The jump executes different kind of code."
 pd 6
-echo "If it doesn't fall through, it executes a retn"
+echo "If it doesn't fall through, it executes a few adds and ret"
 pd 5 @ 0x2
 aIf @ 0
 echo "Function"
-pdf @ 0
-ablt
-echo "The detected function is expected to hold three blocks."
+agf
 afbt @ 0
 EOF
 EXPECT=<<EOF
 The jump executes different kind of code.
-            0x00000000      b80003c1bb     mov   eax, 0xbbc10300
-        :   0x00000005      b900000005     mov   ecx, 0x5000000
-        :   0x0000000a      03c1           add   eax, ecx
+            0x00000000      bb0003c1bb     mov   ebx, 0xbbc10300
+        :   0x00000005      a144332205     mov   eax, dword [0x5223344] ; [0x5223344:4]=-1
+        :   0x0000000a      85d8           test  eax, ebx
         `=< 0x0000000c      74f4           jz    0x2
-            0x0000000e      03c3           add   eax, ebx
+            0x0000000e      01d8           add   eax, ebx
             0x00000010      c3             ret
-If it doesn't fall through, it executes a retn
+If it doesn't fall through, it executes a few adds and ret
             0x00000002      03c1           add   eax, ecx
-            0x00000004      bbb9000000     mov   ebx, 0xb9
-            0x00000009      0503c174f4     add   eax, 0xf474c103
-            0x0000000e      03c3           add   eax, ebx
+            0x00000004      bba1443322     mov   ebx, 0x223344a1
+            0x00000009      0585d874f4     add   eax, 0xf474d885
+            0x0000000e      01d8           add   eax, ebx
             0x00000010      c3             ret
 Function
-/ inq.0x0();
-|           0x00000000      b80003c1bb     mov   eax, 0xbbc10300
-|       :   0x00000005      b900000005     mov   ecx, 0x5000000
-|       :   0x0000000a      03c1           add   eax, ecx
-|       `=< 0x0000000c      74f4           jz    0x2
-|           0x0000000e      03c3           add   eax, ebx
-\           0x00000010      c3             ret
-addr size traced ninstr jump fail fcns        calls xrefs 
-----------------------------------------------------------
- 0x0   17      0      6            0x00000000       
-The detected function is expected to hold three blocks.
+            .----------------------------.
+            |  0x0                       |
+            | inq.0x0                    |
+            | mov ebx, 0xbbc10300        |
+            | ; [0x5223344:4]=-1         |
+            | mov eax, dword [0x5223344] |
+            | test eax, ebx              |
+            | jz 0x2                     |
+            `----------------------------'
+                  t f
+                  | |
+    .-------------' |
+    |               '-----------------.
+    |                                 |
+.--------------------------------.    |
+|  0x2                           |    |
+| ; CODE XREF from inq.0x0 @ 0xc |    |
+| add eax, ecx                   |    |
+| mov ebx, 0x223344a1            |    |
+| add eax, 0xf474d885            |    |
+`--------------------------------'    |
+    v                                 |
+    |                                 |
+    '--------------------.            |
+                         | .----------'
+                         | |
+                   .--------------.
+                   |  0xe         |
+                   | add eax, ebx |
+                   | ret          |
+                   `--------------'
 addr size jump fail 
 --------------------
- 0x0   17   -1   -1
+ 0x0   14  0x2  0xe
+ 0x2   12  0xe   -1
+ 0xe    3   -1   -1
 EOF
 EXPECT_ERR=
 RUN
