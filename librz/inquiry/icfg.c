@@ -223,7 +223,140 @@ static bool itv_intersect_cb(RzIntervalNode *node, void *user) {
 	return true;
 }
 
+static bool solve_partially_aligned_blocks(RzICFG *icfg, RzIntervalNode *x_higher, RzICFGNode *icfg_node_x, RzIntervalNode *y_lower, RzICFGNode *icfg_node_y, ut64 aligned_insn) {
+	// Pop aligned instructions into new offset vector.
+	// Shrink x and y
+	// x and y have to be changed first, so we can recursively call icfg_add_node
+	// without running into an endless loop
+	//
+	// Determine new block size and addr
+	// Determine procedure membership.
+	// Create node and add to graph. // RECURSES
+	return true;
+}
+
+/**
+ * \brief There are cases where blocks overlap but their instructions do not align.
+ * Architectures which don't have any instruction alignment (e.g. x86) can
+ * jump into the "middle" of a previously executed instruction.
+ * This is commonly used for obfuscation or for skipping x86 prefixes.
+ * To see practical examples, please check out the inquiry regression tests.
+ *
+ * Here we test these overlap alignments by simply checking if the instruction
+ * offsets align between the blocks or not.
+ * If they do not align, we know we have such a misaligned overlap.
+ *
+ * Example 1:
+ *
+ *        X    Y
+ *      -----+---
+ * 0x10      | h
+ * 0x11 | i  | i
+ * 0x12 | j  | j
+ * 0x13 | j  | j
+ * 0x14 | k  | k
+ *
+ * The most common case. X and Y are perfectly aligned to each other.
+ * Block X is fully contained in block Y. Block Y is hences reduced to cover only
+ * instruction `h` and a fallthrough edge to block X is added.
+ * Our function returns UT64_MAX for this case.
+ *
+ * Example 2:
+ *
+ * The block X and Y share the instructions `j` and `k`, which cover [0x2, 0x4].
+ * But they differ for instruction `a` and `b`, because the decoding started
+ * at different offsets.
+ * X and Y are miss-aligned up until address 0x12.
+ * Our function will return `2`, because they align for the last two share instructions (`j` and `k`).
+ *
+ *        X    Y
+ *      -----+---
+ * 0x10      | b
+ * 0x11 | a  | b
+ * 0x12 | j  | j
+ * 0x13 | j  | j
+ * 0x14 | k  | k
+ *
+ * Example 3:
+ *
+ * The block X and Y are completely miss-aligned.
+ * Our function will return `0`, because no instruction is shared between them.
+ *
+ *        X    Y
+ *      -----+---
+ * 0x10      | h
+ * 0x11 | a  | h
+ * 0x12 | b  | h
+ * 0x13 | b  | i
+ * 0x14 | c  | i
+ *
+ * \return The number if instructions which align.
+ * UT64_MAX if block X and Y are perfectly aligned and block X is fully contained in block Y.
+ */
+static ut64 aligned_instructions(RzICFGNode *x_higher, RzICFGNode *y_lower) {
+	ut64 x_addr = x_higher->addr;
+	ut64 y_addr = y_lower->addr;
+	if (x_addr == y_addr) {
+		// Instructions have the same start address.
+		// They are the same block.
+		// Warn, because duplicate blocks should have been handled before.
+		rz_warn_if_reached();
+		return UT64_MAX;
+	}
+	// NOTE: The offset vectors don't contain the first instruction offset.
+	// Because those ones are always 0.
+	ssize_t x_offsets = rz_vector_len(&x_higher->insn_offsets);
+	ssize_t y_offsets = rz_vector_len(&y_lower->insn_offsets);
+	if (y_offsets == 0 || (y_offsets == 0 && x_offsets == 0)) {
+		// Either Y has only a single instruction, or both.
+		// And since the start addresses are different we know this way they don't align.
+		return 0;
+	}
+
+	ssize_t xi = -1;
+	ssize_t yi = -1;
+	ut16 *xo;
+	ut16 *yo;
+	ut64 x_insn_addr = x_addr;
+	ut64 y_insn_addr = y_addr;
+	ut64 aligned_insn = 0;
+	do {
+		if (y_insn_addr == x_insn_addr) {
+			aligned_insn++;
+			xi++;
+			yi++;
+		} else if (y_insn_addr > x_insn_addr) {
+			xi++;
+		} else {
+			yi++;
+		}
+
+		if (xi >= x_offsets || yi >= y_offsets) {
+			break;
+		}
+		if (xi >= 0) {
+			xo = rz_vector_index_ptr(&x_higher->insn_offsets, xi);
+			x_insn_addr = x_addr + *xo;
+		}
+		if (yi >= 0) {
+			yo = rz_vector_index_ptr(&y_lower->insn_offsets, yi);
+			y_insn_addr = y_addr + *yo;
+		}
+	} while (true);
+
+	// Sanity check
+	// If the blocks have any aligned instruction, the last offset from
+	// y and x must have been checked.
+	rz_warn_if_fail((x_insn_addr == y_insn_addr) || aligned_insn == 0);
+
+	return aligned_insn == x_offsets + 1 ? UT64_MAX : aligned_insn;
+}
+
 // Changes the size of an overlapping blocks.
+//
+//
+// \param x_higher The block with a higher starting address.
+// \param y_lower The block with a lower starting address.
 //
 // Case 0 - Block X and Block Y are duplicates -> warn and fail.
 // Duplicates must be handled before.
@@ -232,7 +365,8 @@ static bool itv_intersect_cb(RzIntervalNode *node, void *user) {
 // | X | Y
 // +- +-
 //
-// Case 1 - Block X has a lower start address than Block Y -> Shorten Block Y.
+// Case 1 - Block X has a lower start address than Block Y.
+//          And block X has higher end address than block Y -> Shorten Block Y.
 //     +-             +-
 //     |              | Y
 // +-  | Y  ===>  +-  +-
@@ -246,25 +380,55 @@ static bool itv_intersect_cb(RzIntervalNode *node, void *user) {
 // | X +-         | X
 // +-             +-
 //
+// Case 2 - Block Y covers the full memory region of block X, but non of their
+// instructions are aligned.
+// See overlap_alignment() for details.
+// => We keep both blocks.
+//
+//     +-
+//     |
+// +-  | Y
+// | X |
+// +-  |
+//     +-
+//
 // NOTE: If you change this part, remember that the start address of every
 // block must stay the same! Otherwise edges get invalidated.
-static bool solve_intersection(RzICFG *icfg, RzIntervalNode *x_smaller, RzIntervalNode *y_bigger) {
-	rz_return_val_if_fail(x_smaller->start > y_bigger->start, false);
-	if (x_smaller->start > y_bigger->end) {
+static bool solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher, RzIntervalNode *y_lower) {
+	rz_return_val_if_fail(x_higher->start > y_lower->start, false);
+	if (x_higher->start > y_lower->end) {
 		// Block was already solved in a previous iteration.
 		return true;
 	}
 
-	RzGraphNode *graph_node_y = y_bigger->data;
+	RzGraphNode *graph_node_y = y_lower->data;
 	RzICFGNode *icfg_node_y = rz_graph_node_get_data_mut(graph_node_y);
-	RzGraphNode *graph_node_x = x_smaller->data;
+	RzGraphNode *graph_node_x = x_higher->data;
 	RzICFGNode *icfg_node_x = rz_graph_node_get_data_mut(graph_node_x);
 
+	// TODO! Add a comment that the blocks are miss-aligned.
+	ut64 aligned_insn = aligned_instructions(icfg_node_x, icfg_node_y);
+	switch (aligned_insn) {
+	case UT64_MAX:
+		// All instructions are aligned, proceed with shrinking Y.
+		break;
+	case 0:
+		// No alignment at all. Keep both.
+		return true;
+	default:
+		// Partial alignment. Create block from the aligned instructions
+		// and add a fallthrough edge between it and the two blocks before it.
+		return solve_partially_aligned_blocks(icfg, x_higher, icfg_node_x, y_lower, icfg_node_y, aligned_insn);
+	}
+
+	rz_return_val_if_fail(x_higher->end >= y_lower->end, false);
+
+	// Shrink block Y.
 	// Resize in itv tree
-	rz_interval_tree_resize(&icfg->itv_tree, y_bigger, y_bigger->start, x_smaller->start - 1);
+	rz_interval_tree_resize(&icfg->itv_tree, y_lower, y_lower->start, x_higher->start - 1);
 
 	// resize icfg size
-	icfg_node_y->size = x_smaller->start - y_bigger->start;
+	icfg_node_y->size = x_higher->start - y_lower->start;
 
 	// update insn_offsets
 	ut16 last_off = icfg_node_y->size;
@@ -278,7 +442,7 @@ static bool solve_intersection(RzICFG *icfg, RzIntervalNode *x_smaller, RzInterv
 	icfg_proc_memberships_update(icfg_node_x, icfg_node_y);
 
 	// add fallthru edge
-	rz_icfg_prepare_edge(icfg, y_bigger->start, x_smaller->start, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+	rz_icfg_prepare_edge(icfg, y_lower->start, x_higher->start, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 	return true;
 }
 
