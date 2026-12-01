@@ -248,14 +248,11 @@ RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file) {
 	// We have to reset the RzEgg state first
 	rz_egg_reset(egg);
 	if (rz_str_endswith(file, ".c")) {
-		char *fileSanitized = rz_str_dup(file);
-		rz_str_sanitize(fileSanitized);
 		const char *arch = rz_sys_arch_str(egg->arch);
 		const char *os = rz_egg_os_as_string(egg->os);
-		char *textFile = rz_egg_compile_c_source(fileSanitized, arch, os, egg->bits, egg->sys_path);
+		char *textFile = rz_egg_compile_c_source(file, arch, os, egg->bits, egg->sys_path);
 		if (!textFile) {
-			RZ_LOG_ERROR("egg: failure while parsing '%s'\n", fileSanitized);
-			free(fileSanitized);
+			RZ_LOG_ERROR("egg: failure while parsing '%s'\n", file);
 			return false;
 		}
 		size_t l;
@@ -266,7 +263,6 @@ RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file) {
 			RZ_LOG_ERROR("egg: error loading '%s'\n", textFile);
 		}
 		rz_file_rm(textFile);
-		free(fileSanitized);
 		free(textFile);
 		free(buf);
 	} else {
