@@ -69,3 +69,50 @@ commands:
     cname: egg_show_config
     args: []
     summary: Show the current configuration
+  - name: gx
+    cname: egg_export_runnable
+    summary: Export instruction ranges as a static library and runnable binary
+    type: RZ_CMD_DESC_TYPE_ARGV_STATE
+    modes:
+      - RZ_OUTPUT_MODE_STANDARD
+      - RZ_OUTPUT_MODE_JSON
+    args:
+      - name: out_dir
+        type: RZ_CMD_ARG_TYPE_FILE
+      - name: ranges
+        type: RZ_CMD_ARG_TYPE_STRING
+      - name: signature
+        type: RZ_CMD_ARG_TYPE_STRING
+      - name: options
+        type: RZ_CMD_ARG_TYPE_STRING
+        flags: RZ_CMD_ARG_FLAG_ARRAY
+        optional: true
+    details:
+      - name: Options
+        entries:
+          - text: regs=<r1=v1,r2=v2>
+            comment: Initial register values loaded before calling the exported instructions
+          - text: regfile=<path>
+            comment: Default register-state file loaded at runtime (also accepted via argv[1])
+          - text: cc=<path>
+            comment: Compiler executable override (default $CC or cc)
+          - text: ar=<path>
+            comment: Archiver executable override (default $AR or ar)
+          - text: cflags=<flags>
+            comment: Additional compiler flags (e.g. "-O2 -static")
+          - text: compile=<0|1>
+            comment: Compile object, static archive, and runnable binary (default 1)
+          - text: arch=<arch>
+            comment: Target architecture override (default asm.arch)
+          - text: bits=<bits>
+            comment: Target bit width override (default asm.bits)
+          - text: bigendian=<0|1>
+            comment: Endianness override (default cfg.bigendian)
+      - name: Examples
+        entries:
+          - text: gx
+            arg_str: ' /tmp/out 0x1000:0x40 "uint64_t decrypt(uint64_t a)" regs=rdi=0x10'
+            comment: Export 0x40 bytes at 0x1000 as libdecrypt.a and runnable binary
+          - text: gxj
+            arg_str: ' /tmp/out 0x718:48 "int arm64_fn(void)" compile=0'
+            comment: Emit arm64 assembly, header, and harness without invoking host cc
