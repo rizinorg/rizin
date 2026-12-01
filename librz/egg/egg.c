@@ -573,6 +573,7 @@ RZ_API int rz_egg_shellcode(RZ_NONNULL RZ_BORROW RzEgg *egg, const char *name) {
 			ut64 tmpsz;
 			const ut8 *tmp = rz_buf_data(b, &tmpsz);
 			rz_egg_raw(egg, tmp, tmpsz);
+			rz_buf_free(b);
 			rz_iterator_fini(&iter);
 			return true;
 		}
