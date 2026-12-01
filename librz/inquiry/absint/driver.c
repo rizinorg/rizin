@@ -229,7 +229,7 @@ static void interp_thread_free(InterpThread *th) {
 	free(th);
 }
 
-static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx, RzAbsIntIOReadRequest *io_req) {
+static RzAbsIntIOReadResult handle_io_request(RzIO *io, const RzAnalysisILContext *il_ctx, RzAbsIntIOReadRequest *io_req) {
 	RZ_LOG_DEBUG("inquiry: Received IO read request: mem:%" PFMTSZd " 0x%" PFMT64x "\n",
 		io_req->mem_idx,
 		rz_bv_to_ut64(io_req->addr));
@@ -251,6 +251,10 @@ static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx,
 	}
 	// TODO: here only memory should be read that can be assumed to be constant!
 	// https://github.com/rizinorg/rizin/issues/6655
+	RzIOMap *map = rz_io_map_get(io, rz_bv_to_ut64(io_req->addr));
+	if (!map || !(map->perm & RZ_PERM_R)) {
+		return RZ_ABSINT_IO_READ_RESULT_TOP;
+	}
 	bool ok = rz_il_loadw_into(mem->base_buf, io_req->ld_data, io_req->addr, io_req->n_bits, io_req->big_endian);
 	RZ_LOG_DEBUG("inquiry: Sent IO read result. Success = %s.\n", rz_str_bool(ok));
 	return ok ? RZ_ABSINT_IO_READ_RESULT_OK : RZ_ABSINT_IO_READ_RESULT_TOP;
@@ -392,7 +396,7 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		}
 		switch (msg.type) {
 		case DRIVER_MESSAGE_IO_READ: {
-			RzAbsIntIOReadResult res = handle_io_request(msg.sender->inst->il_ctx, msg.payload.io_read.request);
+			RzAbsIntIOReadResult res = handle_io_request(config->io, msg.sender->inst->il_ctx, msg.payload.io_read.request);
 			InterpDriverAnswer res_msg = {
 				.type = INTERP_ANSWER_IO_READ,
 				.payload = {
