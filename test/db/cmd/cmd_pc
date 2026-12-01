@@ -179,6 +179,7 @@ RUN
 
 NAME=Export big-endian C/C++ word arrays using a byte length.
 FILE=hex://0102030405060708
+ARGS=-a arm -b 32
 CMDS=<<EOF
 b 2
 e cfg.bigendian=true
@@ -206,6 +207,7 @@ RUN
 
 NAME=Reject invalid C/C++ word array lengths and accept the configured limit.
 FILE=hex://0102030405060708
+ARGS=-a arm -b 32
 CMDS=<<EOF
 b 4
 bm 8
