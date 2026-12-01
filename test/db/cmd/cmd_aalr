@@ -1,0 +1,139 @@
+NAME=aalr ARM64 Rust ELF64 panic locations and data strings
+FILE=bins/elf/rust_any_arm
+CMDS=<<EOF
+aalr
+EOF
+EXPECT=<<EOF
+strings: 54 (data: 54)
+panic_locations: 207 (source_files: 49, user_files: 0, crates: 4)
+crates:
+  addr2line-0.25.1
+  gimli-0.32.3
+  miniz_oxide-0.8.9
+  rustc-demangle-0.1.27
+EOF
+RUN
+
+NAME=aalr x86-64 PIE Rust ELF64 panic locations and data strings
+FILE=bins/elf/rust_any
+CMDS=<<EOF
+aalr
+aalrj~{.panic_locations}
+aalrj~{.strings_recovered}
+aalrj~{.crates[0]}
+EOF
+EXPECT=<<EOF
+strings: 53 (data: 53)
+panic_locations: 211 (source_files: 48, user_files: 0, crates: 4)
+crates:
+  addr2line-0.25.1
+  gimli-0.32.3
+  miniz_oxide-0.8.9
+  rustc-demangle-0.1.27
+211
+53
+addr2line-0.25.1
+EOF
+RUN
+
+NAME=aalr x86-64 Rust ELF64 panic locations, xrefs, and user files
+FILE=bins/elf/analysis/rust_full
+CMDS=<<EOF
+aa
+aalr~strings:,panic_locations:
+CCl~rust panic~?
+aalrj~{.panic_locations}
+aalrj~{.user_files[0]}
+EOF
+EXPECT=<<EOF
+strings: 123 (data: 123)
+panic_locations: 123 (source_files: 34, user_files: 1, crates: 0)
+100
+123
+src/main.rs
+EOF
+RUN
+
+NAME=aalr bare Rust source filename recovery on dwarf_rust_bubble
+FILE=bins/elf/dwarf_rust_bubble
+CMDS=<<EOF
+aalr~strings:,panic_locations:,rust.rs
+EOF
+EXPECT=<<EOF
+strings: 89 (data: 89)
+panic_locations: 88 (source_files: 35, user_files: 4, crates: 0)
+  rust.rs
+EOF
+RUN
+
+NAME=aalr fallback sections, unrelocated ELF, and sectionless ELF edge cases
+FILE=bins/elf/riscv_mul_div_bitwise_32
+CMDS=<<EOF
+aalr
+EOF
+EXPECT=<<EOF
+strings: 0 (data: 0)
+panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
+EOF
+RUN
+
+NAME=aalr unrelocated big-endian ELF32 returns empty metadata
+FILE=bins/elf/emulateme.nostd.mips32r5
+CMDS=<<EOF
+aalr
+EOF
+EXPECT=<<EOF
+strings: 0 (data: 0)
+panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
+EOF
+RUN
+
+NAME=aalr sectionless ELF32 returns empty metadata
+FILE=bins/elf/analysis/clark
+CMDS=<<EOF
+aalr
+EOF
+EXPECT=<<EOF
+strings: 0 (data: 0)
+panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
+EOF
+RUN
+
+NAME=aalr x86-64 MinGW Rust PE64 panic locations and data strings
+FILE=bins/pe/rust_any.exe
+CMDS=<<EOF
+aalr
+EOF
+EXPECT=<<EOF
+strings: 157 (data: 157)
+panic_locations: 418 (source_files: 110, user_files: 0, crates: 5)
+crates:
+  addr2line-0.25.1
+  gimli-0.32.3
+  memchr-2.7.6
+  object-0.37.3
+  rustc-demangle-0.1.27
+EOF
+RUN
+
+NAME=aalr non-Rust ELF64 returns empty metadata
+FILE=bins/elf/struct_sample
+CMDS=<<EOF
+aalr
+aalrj
+EOF
+EXPECT=<<EOF
+strings: 0 (data: 0)
+panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
+{"strings_recovered":0,"data_strings_recovered":0,"panic_locations":0,"crates":[],"user_files":[],"source_files":[],"locations":[]}
+EOF
+RUN
+
+NAME=aalr without loaded binary reports error
+FILE=--
+CMDS=aalr
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: cannot recover rust metadata.
+EOF
+RUN
