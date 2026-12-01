@@ -1,0 +1,83 @@
+NAME=gx - export x86-64 function from emulateme.x86
+FILE=bins/elf/emulateme.x86
+CMDS=<<EOF
+gx gx_out_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)" regs=rdi=0x1,rsi=0x2 compile=0 ~symbol
+gxj gx_out_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)" compile=0 ~{.symbol}
+gxj gx_out_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)" compile=0 ~{.bytes}
+cat gx_out_x64/fde_cmp_code.S ~chunk
+cat gx_out_x64/fde_cmp.h ~extern int fde_cmp
+rm gx_out_x64/fde_cmp_code.S
+rm gx_out_x64/fde_cmp.h
+rm gx_out_x64/fde_cmp_main.c
+rm gx_out_x64
+EOF
+EXPECT=<<EOF
+symbol: fde_cmp (28 bytes)
+fde_cmp
+28
+  /* chunk 0: 0x170ef0 (28 bytes) */
+extern int fde_cmp(void *a, void *b, void *c);
+EOF
+RUN
+
+NAME=gx - export ARM32 Thumb function from emulateme.arm32
+FILE=bins/elf/emulateme.arm32
+CMDS=<<EOF
+gx gx_out_arm32 0x10468:16 "int decrypt_thumb(void *buf)" regs=r0=0x10 compile=0~symbol
+cat gx_out_arm32/decrypt_thumb_code.S~.thumb_func
+rm gx_out_arm32/decrypt_thumb_code.S
+rm gx_out_arm32/decrypt_thumb.h
+rm gx_out_arm32/decrypt_thumb_main.c
+rm gx_out_arm32
+EOF
+EXPECT=<<EOF
+symbol: decrypt_thumb (16 bytes)
+.thumb_func
+.thumb_func
+EOF
+RUN
+
+NAME=gx - export ARM64 function from emulateme.arm64
+FILE=bins/elf/emulateme.arm64
+CMDS=<<EOF
+gx gx_out_arm64 0x804:16 "int decrypt_arm64(void *buf)" regs=x0=0x10 compile=0~symbol
+cat gx_out_arm64/decrypt_arm64_code.S~stp x29
+rm gx_out_arm64/decrypt_arm64_code.S
+rm gx_out_arm64/decrypt_arm64.h
+rm gx_out_arm64/decrypt_arm64_main.c
+rm gx_out_arm64
+EOF
+EXPECT=<<EOF
+symbol: decrypt_arm64 (16 bytes)
+  stp x29, x30, [sp, #-96]!
+EOF
+RUN
+
+NAME=gx - option overrides and validation errors
+FILE=bins/elf/emulateme.arm64
+CMDS=<<EOF
+gx gx_out_err "" "uint64_t f(void)" compile=0
+gx gx_out_err "," "uint64_t f(void)" compile=0
+gx gx_out_err badrange "uint64_t f(void)" compile=0
+gx gx_out_err nosuchsym:16 "uint64_t f(void)" compile=0
+gx gx_out_err 0x804:nosuchsz "uint64_t f(void)" compile=0
+gx gx_out_err 0x804:4 "uint64_t f(void)" regs=x0=nosuchval compile=0
+gx gx_out_err 0x804:4 "uint64_t f(void)" bits=nosuchbits compile=0
+gx gx_out_err 0x804:0 "uint64_t f(void)" compile=0
+gx gx_out_err 0xdeadbeef0000:16 "uint64_t f(void)" compile=0
+gx gx_out_err 0x804:4 "uint64_t f(void)" badopt
+gx gx_out_err 0x804:4 "uint64_t f(void)" unknown=1
+gx gx_out_err 0x804:4 "uint64_t f(void)" regs=badreg compile=0
+gx gx_out_err 0x804:4 "uint64_t f(void)" "regs= =1" compile=0
+gx gx_out_err 0x804:4 "uint64_t f(void)" "regs==1" compile=0
+gx gx_out_err 0x804:4 "123bad" compile=false
+gx gx_out_ov 0x804:4 "uint32_t ov_fn(void)" arch=x86 bits=32 bigendian=false regfile=regs.txt cflags=-O1 cc=cc ar=ar compile=false ~symbol
+rm gx_out_ov/ov_fn_code.S
+rm gx_out_ov/ov_fn.h
+rm gx_out_ov/ov_fn_main.c
+rm gx_out_ov
+EOF
+EXPECT=<<EOF
+symbol: ov_fn (4 bytes)
+EOF
+RUN
