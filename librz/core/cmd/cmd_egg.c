@@ -16,21 +16,6 @@ static const char *RzEggConfigOptions[] = {
 	NULL
 };
 
-static void egg_option(RzCons *cons, RzEgg *egg, const char *key, const char *input) {
-	if (!*input) {
-		return;
-	}
-	if (input[1] != ' ') {
-		char *a = rz_egg_option_get(egg, key);
-		if (a) {
-			rz_cons_println(cons, a);
-			free(a);
-		}
-	} else {
-		rz_egg_option_set(egg, key, input + 2);
-	}
-}
-
 static void showBuffer(RzCons *cons, RzBuffer *b) {
 	int i;
 	if (b && rz_buf_size(b) > 0) {
@@ -47,19 +32,34 @@ static void showBuffer(RzCons *cons, RzBuffer *b) {
 }
 
 static bool egg_compile(RzCons *cons, RzEgg *egg) {
-	rz_egg_compile(egg);
+	if (!rz_egg_compile(egg)) {
+		RZ_LOG_ERROR("core: rz_egg_compile: fail\n");
+		return false;
+	}
 	if (!rz_egg_assemble(egg)) {
 		RZ_LOG_ERROR("core: rz_egg_assemble: invalid assembly\n");
 		return false;
 	}
 	char *p = rz_egg_option_get(egg, "egg.padding");
-	if (p && *p) {
-		rz_egg_padding(egg, p);
+	if (RZ_STR_ISNOTEMPTY(p)) {
+		bool ok = rz_egg_padding(egg, p);
+		free(p);
+		if (!ok) {
+			RZ_LOG_ERROR("core: rz_egg_padding: invalid padding\n");
+			return false;
+		}
+	} else {
 		free(p);
 	}
 	p = rz_egg_option_get(egg, "egg.encoder");
-	if (p && *p) {
-		rz_egg_encode(egg, p);
+	if (RZ_STR_ISNOTEMPTY(p)) {
+		bool ok = rz_egg_encode(egg, p);
+		free(p);
+		if (!ok) {
+			RZ_LOG_ERROR("core: rz_egg_encode: invalid encoder\n");
+			return false;
+		}
+	} else {
 		free(p);
 	}
 	RzBuffer *b;
@@ -151,11 +151,9 @@ RZ_IPI RzCmdStatus rz_egg_config_handler(RzCore *core, int argc, const char **ar
 		size_t i;
 		for (i = 0; RzEggConfigOptions[i]; i++) {
 			const char *p = RzEggConfigOptions[i];
-			if (rz_egg_option_get(egg, p)) {
-				rz_cons_printf(core->cons, "%s : %s\n", p, rz_egg_option_get(egg, p));
-			} else {
-				rz_cons_printf(core->cons, "%s : %s\n", p, "");
-			}
+			char *val = rz_egg_option_get(egg, p);
+			rz_cons_printf(core->cons, "%s : %s\n", p, rz_str_get(val));
+			free(val);
 		}
 		return RZ_CMD_STATUS_OK;
 	}
@@ -168,6 +166,7 @@ RZ_IPI RzCmdStatus rz_egg_config_handler(RzCore *core, int argc, const char **ar
 		}
 		size_t llen = rz_list_length(l);
 		if (!llen) {
+			rz_list_free(l);
 			return RZ_CMD_STATUS_ERROR;
 		}
 		char *key = rz_list_get_n(l, 0);
@@ -273,9 +272,10 @@ RZ_IPI RzCmdStatus rz_egg_reset_handler(RzCore *core, int argc, const char **arg
 	if (!egg) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	egg_option(core->cons, egg, "egg.padding", "");
-	egg_option(core->cons, egg, "egg.shellcode", "");
-	egg_option(core->cons, egg, "egg.encoder", "");
+	for (size_t i = 0; RzEggConfigOptions[i]; i++) {
+		rz_egg_option_set(egg, RzEggConfigOptions[i], "");
+	}
+	rz_egg_reset(egg);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -288,11 +288,9 @@ RZ_IPI RzCmdStatus rz_egg_show_config_handler(RzCore *core, int argc, const char
 	int i;
 	for (i = 0; RzEggConfigOptions[i]; i++) {
 		const char *p = RzEggConfigOptions[i];
-		if (rz_egg_option_get(egg, p)) {
-			rz_cons_printf(core->cons, "%s : %s\n", p, rz_egg_option_get(egg, p));
-		} else {
-			rz_cons_printf(core->cons, "%s : %s\n", p, "");
-		}
+		char *val = rz_egg_option_get(egg, p);
+		rz_cons_printf(core->cons, "%s : %s\n", p, rz_str_get(val));
+		free(val);
 	}
 	rz_cons_printf(core->cons, "\nTarget options\n");
 	rz_cons_printf(core->cons, "arch : %s\n", rz_core_get_cpu(core));
