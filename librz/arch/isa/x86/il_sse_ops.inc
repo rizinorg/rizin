@@ -231,4 +231,267 @@ IL_LIFTER(cvtss2sd) {
 	SSE_CVT_F2F(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_IEEE754_BIN_64);
 }
 
+/* Packed 128-bit integer SSE2 / SSSE3 instructions */
+
+/**
+ * \brief Check whether \p op is a bound XMM register (`xmm0`..`xmm7`).
+ */
+static bool x86_il_is_bound_xmm_reg(X86Op op) {
+	return op.type == X86_OP_REG &&
+		op.reg.value >= X86_REG_XMM0 && op.reg.value <= X86_REG_XMM7;
+}
+
+/**
+ * \brief Check whether \p op is a supported 128-bit XMM register or memory operand.
+ */
+static bool x86_il_is_xmm128_op(X86Op op) {
+	return x86_il_is_bound_xmm_reg(op) || (op.type == X86_OP_MEM && op.size == 16);
+}
+
+/**
+ * \brief Read a 128-bit XMM register or memory operand \p op as a bitvector.
+ */
+static RzILOpBitVector *x86_il_get_xmm128_op(X86Op op, int bits, ut64 pc) {
+	if (op.type == X86_OP_REG) {
+		return x86_il_get_reg_bits(op.reg.value, bits, pc);
+	}
+	return LOADW(128, x86_il_get_memaddr_bits(op.mem, bits, pc));
+}
+
+/**
+ * \brief Write a 128-bit bitvector \p val into XMM register or memory operand \p op.
+ */
+static RzILOpEffect *x86_il_set_xmm128_op(X86Op op, RZ_OWN RZ_NONNULL RzILOpBitVector *val, int bits, ut64 pc) {
+	if (op.type == X86_OP_REG) {
+		return x86_il_set_reg_bits(op.reg.value, val, bits);
+	}
+	return x86_il_set_mem_bits(op.mem, val, bits, pc);
+}
+
+/**
+ * \brief Extract lane \p idx of width \p lane_bits from 128-bit local variable \p name.
+ */
+static RzILOpBitVector *x86_il_extract_lane(const char *name, ut32 idx, ut32 lane_bits) {
+	if (idx == 0) {
+		return CAST(lane_bits, IL_FALSE, VARLP(name));
+	}
+	return CAST(lane_bits, IL_FALSE, SHIFTR0(VARLP(name), U8((ut8)(idx * lane_bits))));
+}
+
+/**
+ * MOVDQA, MOVDQU, MOVAPS, MOVUPS
+ * Move 128-bit packed data between XMM registers and 128-bit memory operands.
+ */
+IL_LIFTER(sse_mov128) {
+	if (analysis->bits < 32 ||
+		!x86_il_is_xmm128_op(ins->operands[0]) ||
+		!x86_il_is_xmm128_op(ins->operands[1])) {
+		return NULL;
+	}
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	return x86_il_set_xmm128_op(ins->operands[0], src, analysis->bits, pc);
+}
+
+/**
+ * \brief Validate a 128-bit XMM register-destination binary op (rejects 16-bit, MMX, and unbound XMM8+).
+ */
+static bool x86_il_check_xmm_binop(const X86ILIns *ins, const RzAnalysis *analysis) {
+	return analysis->bits >= 32 &&
+		x86_il_is_bound_xmm_reg(ins->operands[0]) &&
+		x86_il_is_xmm128_op(ins->operands[1]);
+}
+
+/**
+ * \brief Lift a 128-bit bitwise binary op (`PXOR`, `PAND`, `PANDN`, `POR`) on XMM operands.
+ */
+#define SSE_PACKED_BITWISE(op_expr) \
+	do { \
+		if (!x86_il_check_xmm_binop(ins, analysis)) { \
+			return NULL; \
+		} \
+		RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc); \
+		RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc); \
+		return x86_il_set_xmm128_op(ins->operands[0], (op_expr), analysis->bits, pc); \
+	} while (0)
+
+/**
+ * PXOR
+ * Bitwise logical XOR of 128-bit XMM operands.
+ */
+IL_LIFTER(pxor) {
+	SSE_PACKED_BITWISE(LOGXOR(dst, src));
+}
+
+/**
+ * PAND
+ * Bitwise logical AND of 128-bit XMM operands.
+ */
+IL_LIFTER(pand) {
+	SSE_PACKED_BITWISE(LOGAND(dst, src));
+}
+
+/**
+ * PANDN
+ * Bitwise logical AND NOT (`(~dst) & src`) of 128-bit XMM operands.
+ */
+IL_LIFTER(pandn) {
+	SSE_PACKED_BITWISE(LOGAND(LOGNOT(dst), src));
+}
+
+/**
+ * POR
+ * Bitwise logical OR of 128-bit XMM operands.
+ */
+IL_LIFTER(por) {
+	SSE_PACKED_BITWISE(LOGOR(dst, src));
+}
+
+/**
+ * \brief Lift lane-wise packed integer addition or subtraction across 128-bit XMM operands.
+ */
+static RzILOpEffect *x86_il_sse_packed_arith(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, bool is_sub) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 lanes = 128 / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, lane_bits);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, lane_bits);
+		RzILOpBitVector *res = is_sub ? SUB(ld, ls) : ADD(ld, ls);
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * PADDB
+ * Packed byte integer addition (16 x 8-bit lanes).
+ */
+IL_LIFTER(paddb) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 8, false);
+}
+
+/**
+ * PADDW
+ * Packed word integer addition (8 x 16-bit lanes).
+ */
+IL_LIFTER(paddw) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 16, false);
+}
+
+/**
+ * PADDD
+ * Packed doubleword integer addition (4 x 32-bit lanes).
+ */
+IL_LIFTER(paddd) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 32, false);
+}
+
+/**
+ * PADDQ
+ * Packed quadword integer addition (2 x 64-bit lanes).
+ */
+IL_LIFTER(paddq) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 64, false);
+}
+
+/**
+ * PSUBB
+ * Packed byte integer subtraction (16 x 8-bit lanes).
+ */
+IL_LIFTER(psubb) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 8, true);
+}
+
+/**
+ * PSUBW
+ * Packed word integer subtraction (8 x 16-bit lanes).
+ */
+IL_LIFTER(psubw) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 16, true);
+}
+
+/**
+ * PSUBD
+ * Packed doubleword integer subtraction (4 x 32-bit lanes).
+ */
+IL_LIFTER(psubd) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 32, true);
+}
+
+/**
+ * PSUBQ
+ * Packed quadword integer subtraction (2 x 64-bit lanes).
+ */
+IL_LIFTER(psubq) {
+	return x86_il_sse_packed_arith(ins, pc, analysis, 64, true);
+}
+
+/**
+ * PCMPEQB
+ * Compare packed bytes for equality (each lane becomes 0xff if equal, else 0x00).
+ */
+IL_LIFTER(pcmpeqb) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 16; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, 8);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, 8);
+		RzILOpBitVector *res = ITE(EQ(ld, ls), U8(0xff), U8(0x00));
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * PSHUFD
+ * Shuffle packed doublewords according to 8-bit immediate order selector.
+ */
+IL_LIFTER(pshufd) {
+	if (!x86_il_check_xmm_binop(ins, analysis) || ins->operands[2].type != X86_OP_IMM) {
+		return NULL;
+	}
+	ut8 order = (ut8)ins->operands[2].imm.value.u;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 4; i++) {
+		ut32 sel = (order >> (2 * i)) & 0x3;
+		RzILOpBitVector *lane = x86_il_extract_lane("_src", sel, 32);
+		acc = acc ? APPEND(lane, acc) : lane;
+	}
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_src", src, acc);
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * PSHUFB
+ * Packed shuffle bytes in place using control mask bytes in source operand.
+ */
+IL_LIFTER(pshufb) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 16; i++) {
+		RzILOpBitVector *ctrl = x86_il_extract_lane("_src", i, 8);
+		RzILOpBitVector *shift = SHIFTL0(LOGAND(VARLP("_c"), U8(0x0f)), U8(3));
+		RzILOpBitVector *picked = CAST(8, IL_FALSE, SHIFTR0(VARLP("_dst"), shift));
+		RzILOpBitVector *byte_val = LET("_c", ctrl, ITE(MSB(VARLP("_c")), U8(0x00), picked));
+		acc = acc ? APPEND(byte_val, acc) : byte_val;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
 #include <rz_il/rz_il_opbuilder_end.h>
