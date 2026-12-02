@@ -267,9 +267,9 @@ static int rz_debug_dmp_attach(RzDebug *dbg, int pid) {
 	return ctx->windctx.target.uniqueid;
 }
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_pids(RzDebug *dbg, int pid) {
+static RzList /*<RzDebugProcess *>*/ *rz_debug_dmp_pids(RzDebug *dbg, int pid) {
 	DmpCtx *ctx = dbg->plugin_data;
-	RzList *ret = rz_list_newf((RzListFree)rz_debug_pid_free);
+	RzList *ret = rz_list_newf((RzListFree)rz_debug_process_free);
 	if (!ret) {
 		return NULL;
 	}
@@ -288,7 +288,7 @@ static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_pids(RzDebug *dbg, int pid) {
 	RzListIter *it;
 	WindProc *p;
 	rz_list_foreach (pids, it, p) {
-		RzDebugPid *newpid = RZ_NEW0(RzDebugPid);
+		RzDebugProcess *newpid = RZ_NEW0(RzDebugProcess);
 		if (!newpid) {
 			rz_vector_fini(&procs);
 			rz_list_free(ret);
@@ -297,12 +297,12 @@ static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_pids(RzDebug *dbg, int pid) {
 		}
 		newpid->path = rz_str_dup(p->name);
 		newpid->pid = p->uniqueid;
-		newpid->status = 's';
+		newpid->state = RZ_DBG_PROC_STOP;
 		newpid->runnable = true;
 		ut64 *process;
 		rz_vector_foreach (&procs, process) {
 			if (*process == p->eprocess) {
-				newpid->status = 'r';
+				newpid->state = RZ_DBG_PROC_RUN;
 			}
 		}
 		rz_list_append(ret, newpid);
@@ -733,9 +733,19 @@ static char *rz_debug_dmp_reg_profile(RzDebug *dbg) {
 	return NULL;
 }
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_threads(RzDebug *dbg, int pid) {
+static RzDebugThreadState winkd_thread_state(char status) {
+	switch (status) {
+	case 'r':
+		return RZ_DBG_THREAD_RUN;
+	case 's':
+		return RZ_DBG_THREAD_STOP;
+	default:
+		return RZ_DBG_THREAD_UNKNOWN;
+	}
+}
+static RzList /*<RzDebugThread *>*/ *rz_debug_dmp_threads(RzDebug *dbg, int pid) {
 	DmpCtx *ctx = dbg->plugin_data;
-	RzList *ret = rz_list_newf(free);
+	RzList *ret = rz_list_newf((RzListFree)rz_debug_thread_free);
 	if (!ret) {
 		return NULL;
 	}
@@ -743,16 +753,16 @@ static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_threads(RzDebug *dbg, int pid) {
 	RzListIter *it;
 	WindThread *t;
 	rz_list_foreach (threads, it, t) {
-		RzDebugPid *newpid = RZ_NEW0(RzDebugPid);
-		if (!newpid) {
+		RzDebugThreadState state = t->status == 'r' ? RZ_DBG_THREAD_RUN : RZ_DBG_THREAD_STOP;
+		RzDebugThread *newthread = rz_debug_thread_new(t->uniqueid, pid, state, 0);
+		if (!newthread) {
 			rz_list_free(threads);
 			rz_list_free(ret);
 			return NULL;
 		}
-		newpid->pid = t->uniqueid;
-		newpid->status = t->status;
-		newpid->runnable = t->runnable;
-		rz_list_append(ret, newpid);
+		if (!rz_list_append(ret, newthread)) {
+			rz_debug_thread_free(newthread);
+		}
 	}
 	rz_list_free(threads);
 	return ret;
