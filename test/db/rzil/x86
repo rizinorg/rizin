@@ -1978,3 +1978,551 @@ rzil: (set rdx (cast 64 false (cast 32 false (let _src (var xmm0) (append (ite (
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86-64 SSE packed compares, ptest, blends, and pmin/pmax
+FILE=malloc://0x300
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 807f00ff1010fe010080ff7f55aa0180 @ 0x100
+wx 7f80ff001020ff010080fe7f55aa027f @ 0x110
+wx 807fff00810100fe80007f8000ff8000 @ 0x120
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0x120
+wx f3440f6f00f3440f6f0bf3410f6fc866410f75c9f3410f6fd0660f7613f3410f6fd866410f3829d9f3410f6fe066410f64e1f3410f6fe866410f65e9f3410f6ff066410f66f1f3410f6ff866410f3837f9f30f6f01f3450f6fd066450f3810d1f3440f6fd866410f3810c1f3450f6fe066450f3a0ee1a5f3450f6fe866450f3a0ee900f3450f6ff066450f3a0ef1ff
+aezs 27
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm10
+ar xmm0
+ar xmm12
+ar xmm13
+ar xmm14
+s 0
+aezi
+wx 0f000000000000000000000000000000 @ 0x100
+wx ff000000000000000000000000000000 @ 0x110
+wx f0000000000000000000000000000000 @ 0x120
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0x120
+ar of=1
+ar sf=1
+ar af=1
+ar pf=1
+wx 660fefc0660f3817c0f30f6f08f30f6f13660f3817d1f30f6f19660f3817cb660f3817ca
+aezs 2
+ar zf
+ar cf
+ar of
+ar sf
+ar af
+ar pf
+aezs 3
+ar zf
+ar cf
+aezs 2
+ar zf
+ar cf
+aezs 1
+ar zf
+ar cf
+ar xmm1
+s 0
+aezi
+wx 807f00ff1010fe010080ff7f55aa0180 @ 0x100
+wx 7f80ff001020ff010080fe7f55aa027f @ 0x110
+ar rax=0x100
+ar rbx=0x110
+wx f3440f6f30f3440f6f3bf3410f6fc666410fdac7f3410f6fce66410f3838cff3410f6fd666410f383ad7f3410f6fde66410feadff3410f6fe666410f383be7f3410f6fee66410f3839eff3410f6ff666410fdef7f3410f6ffe66410f383cfff3450f6fc666450f383ec7f3450f6fce66450feecff3450f6fd666450f383fd7f3450f6fde66440f383d1b
+aezs 26
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm8
+ar xmm9
+ar xmm10
+ar xmm11
+EOF
+EXPECT=<<EOF
+xmm1 = 0x0000ffff0000ffff0000000000000000
+xmm2 = 0x00000000000000000000000000000000
+xmm3 = 0x00000000000000000000000000000000
+xmm4 = 0x0000000000ff00000000000000ffff00
+xmm5 = 0x00000000ffff0000000000000000ffff
+xmm6 = 0x00000000ffffffff0000000000000000
+xmm7 = 0x00000000000000000000000000000000
+xmm10 = 0x8002aa557fff800001fe1010ffff7f7f
+xmm0 = 0x0002aa007f7f00000100011000ff7f7f
+xmm12 = 0x7f02aa557ffe800001fe2010ff00807f
+xmm13 = 0x8001aa557fff800001fe1010ff007f80
+xmm14 = 0x7f02aa557ffe800001ff201000ff807f
+zf = 0x1
+cf = 0x1
+of = 0x0
+sf = 0x0
+af = 0x0
+pf = 0x0
+zf = 0x0
+cf = 0x1
+zf = 0x1
+cf = 0x0
+zf = 0x0
+cf = 0x0
+xmm1 = 0x0000000000000000000000000000000f
+xmm0 = 0x7f01aa557ffe800001fe101000007f7f
+xmm1 = 0x8001aa557ffe800001fe1010ffff8080
+xmm2 = 0x7f02aa557ffe800001fe101000ff7f80
+xmm3 = 0x8001aa557ffe800001fe1010ff00807f
+xmm4 = 0x7f02aa557ffe800001fe101000ff807f
+xmm5 = 0x8001aa557ffe800001fe1010ff007f80
+xmm6 = 0x8002aa557fff800001ff2010ffff8080
+xmm7 = 0x7f02aa557fff800001ff201000007f7f
+xmm8 = 0x8001aa557fff800001ff2010ff00807f
+xmm9 = 0x7f02aa557fff800001ff201000ff7f80
+xmm10 = 0x8001aa557fff800001ff2010ff007f80
+xmm11 = 0x7f02aa557fff800001ff201000ff807f
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 SSE packed unpack, saturating pack, and shuffles
+FILE=malloc://0x300
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 0102030405060708090a0b0c0d0e0f10 @ 0x100
+wx a1a2a3a4a5a6a7a8b1b2b3b4b5b6b7b8 @ 0x110
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0xdeadbe5a
+wx f3440f6f30f3440f6f3bf3410f6fc666410f60c7f3410f6fce66410f61cff3410f6fd666410f62d7f3410f6fde66410f6cdff3410f6fe666410f68e7f3410f6fee66410f69eff3410f6ff666410f6af7f3410f6ffe660f6d3b66440f6ec166450f60c066450f61c066450f70c000f3450f6fcef2450f70cf1bf3450f6fd6f3450f70d71bf3450f6fde450fc6df93f3450f6fe666450fc6e701f3450f6fee66450fc6ef02
+aezs 32
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm8
+ar xmm9
+ar xmm10
+ar xmm11
+ar xmm12
+ar xmm13
+s 0
+aezi
+wx d4fe80fffbff00002a007f00ff002c01 @ 0x100
+wx 0080ffff80000001ff7f7fff0100c800 @ 0x110
+wx 6079feff0080ffffffffffff00000000 @ 0x120
+wx ff7f0000409c0000ffff0000a0860100 @ 0x130
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0x120
+ar rdx=0x130
+wx f3440f6f00f3440f6f0bf3440f6f11f3440f6f1af3410f6fc066410f63c1f3410f6fc866410f67c9f3410f6fd266410f6bd3f3410f6fda660f382b1a
+aezs 12
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+EOF
+EXPECT=<<EOF
+xmm0 = 0xa808a707a606a505a404a303a202a101
+xmm1 = 0xa8a70807a6a50605a4a30403a2a10201
+xmm2 = 0xa8a7a6a508070605a4a3a2a104030201
+xmm3 = 0xa8a7a6a5a4a3a2a10807060504030201
+xmm4 = 0xb810b70fb60eb50db40cb30bb20ab109
+xmm5 = 0xb8b7100fb6b50e0db4b30c0bb2b10a09
+xmm6 = 0xb8b7b6b5100f0e0db4b3b2b10c0b0a09
+xmm7 = 0xb8b7b6b5b4b3b2b1100f0e0d0c0b0a09
+xmm8 = 0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a
+xmm9 = 0xb8b7b6b5b4b3b2b1a2a1a4a3a6a5a8a7
+xmm10 = 0xb2b1b4b3b6b5b8b7a8a7a6a5a4a3a2a1
+xmm11 = 0xb4b3b2b1a8a7a6a504030201100f0e0d
+xmm12 = 0xa8a7a6a5a4a3a2a1100f0e0d0c0b0a09
+xmm13 = 0xb8b7b6b5b4b3b2b10807060504030201
+xmm0 = 0x7f01807f7f7fff807f7f7f2a00fb8080
+xmm1 = 0xc80100ffff800000ffff7f2a00000000
+xmm2 = 0x7fff7fff7fff7fff0000ffff80008000
+xmm3 = 0xffffffff9c407fff0000000000000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 SSE packed multiply and saturating arithmetic
+FILE=malloc://0x300
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 008000802c019cffff7fffff0000d204 @ 0x100
+wx 008000809001f4010200ffff0f27c9fd @ 0x110
+wx ffffffffefbeadde01000080bebafeca @ 0x120
+wx ffffffff111111110300000022222222 @ 0x130
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0x120
+ar rdx=0x130
+wx f3440f6f00f3440f6f0bf3440f6f11f3440f6f1af3410f6fc066410fd5c1f3410f6fc866410fe5c9f3410f6fd066410fe4d1f3410f6fda66410ff4dbf3410f6fe266410f3840e3f3410f6fe8660ff52b
+aezs 16
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+s 0
+aezi
+wx 7f8040c000ff10f0708105fa7f802001 @ 0x100
+wx 018040800102202010050a10800110ff @ 0x110
+wx ff7f0080204ee0b10000ffff6400f401 @ 0x120
+wx 0100ffff204ee0b101000200c800d4fe @ 0x130
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0x120
+ar rdx=0x130
+wx f3440f6f00f3440f6f0bf3440f6f11f3440f6f1af3410f6fc066410fecc1f3410f6fca66410fedcbf3410f6fd066410fdcd1f3410f6fda66410fdddbf3410f6fe066410fe8e1f3410f6fea66410fe9ebf3410f6ff066410fd8f1f3410f6ffa660fd93a
+aezs 20
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+EOF
+EXPECT=<<EOF
+xmm0 = 0x52e200000001fffe3cb0d4c000000000
+xmm1 = 0xfff5000000000000ffff000140004000
+xmm2 = 0x04c70000fffe000001f3000140004000
+xmm3 = 0x0000000180000003fffffffe00000001
+xmm4 = 0xd3de093c80000003e0168cdf00000001
+xmm5 = 0xfff552e20000ffff0001117080000000
+xmm0 = 0x003081ff0a0f867f10300101807f807f
+xmm1 = 0x00c8012c0001000180007fff80007fff
+xmm2 = 0xff3081ffff0f8680ff30ff01ff80ff80
+xmm3 = 0xffff012cffff0001ffff9c40ffff8000
+xmm4 = 0x0210807feafb8060d0f0fdff4000007e
+xmm5 = 0x0320ff9cfffdffff0000000080017ffe
+xmm6 = 0x00107f00ea007c60d000fd004000007e
+xmm7 = 0x00000000fffd00000000000000007ffe
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64/x86-32 SSE scalar and packed floating-point (ucomis/comis/sqrt/min/max/packed)
+FILE=malloc://0x300
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 0000803f0000004000000080000000000000c07f @ 0x100
+wx 000000000000f83f000000000000044000000000000000800000000000000000000000000000f87f @ 0x120
+ar rax=0x100
+ar rbx=0x120
+ar of=1
+ar af=1
+ar sf=1
+wx f30f1000f30f104804f30f105008f30f10580cf30f1060100f2ec10f2fc80f2ed30f2f4010f20f102bf20f107308f20f107b10f2440f104318f2440f104b20660f2eee660f2ff566410f2ef866440f2fcd
+aezs 6
+ar zf
+ar pf
+ar cf
+ar of
+ar af
+ar sf
+aezs 1
+ar zf
+ar pf
+ar cf
+aezs 1
+ar zf
+ar pf
+ar cf
+aezs 1
+ar zf
+ar pf
+ar cf
+aezs 6
+ar zf
+ar pf
+ar cf
+aezs 1
+ar zf
+ar pf
+ar cf
+aezs 1
+ar zf
+ar pf
+ar cf
+aezs 1
+ar zf
+ar pf
+ar cf
+s 0
+aezi
+wx 000010410000004000000080000000000100c07f @ 0x100
+wx 0000000000000240000000000000104000000000000000800000000000000000010000000000f87f @ 0x120
+wx 99887766554433221100ffeeddccbbaa @ 0x160
+wx 8877665544332211bebafecaefbeadde @ 0x170
+ar rax=0x100
+ar rbx=0x120
+ar rcx=0x160
+ar rdx=0x170
+wx f30f6f01f30f6f0af30f5100f20f510bf30f1010f30f5d5004f30f105804f30f5f18f30f106008f30f5d600cf30f10680cf30f5f6808f30f107010f30f5d7004f20f107b08f20f5f7b20f2440f1003f2440f5d4308f2440f104b08f2440f5f0b
+aezs 20
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm8
+ar xmm9
+s 0
+aezi
+wx 0000803f000080400000104100008041 @ 0x100
+wx 0000003f000000400000404000008040 @ 0x110
+wx 00000000000022400000000000003040 @ 0x120
+wx 00000000000008400000000000001040 @ 0x130
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0x120
+ar rdx=0x130
+wx f3440f6f10f3440f6f1bf3440f6f21f3440f6f2af3410f6fc2410f58c3f3410f6fca410f5ccbf3410f6fd2410f59d3f3410f6fda0f5e1b410f51e2f3410f6fec66410f58edf3410f6ff466410f5cf5f3410f6ffc66410f59fdf3450f6fc466440f5e0266450f51cc
+aezs 22
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm8
+ar xmm9
+e asm.bits=32
+e analysis.bits=32
+s 0
+aezi
+wx 0000803f000080400000104100008041 @ 0x100
+wx 0000003f000000400000404000008040 @ 0x110
+ar eax=0x100
+ar ebx=0x110
+wx f30f6f00f30f6f0b0f58c1660f76c9660f3840c1
+aezs 5
+ar xmm0
+ar xmm1
+EOF
+EXPECT=<<EOF
+zf = 0x0
+pf = 0x0
+cf = 0x1
+of = 0x0
+af = 0x0
+sf = 0x0
+zf = 0x0
+pf = 0x0
+cf = 0x0
+zf = 0x1
+pf = 0x0
+cf = 0x0
+zf = 0x1
+pf = 0x1
+cf = 0x1
+zf = 0x0
+pf = 0x0
+cf = 0x1
+zf = 0x0
+pf = 0x0
+cf = 0x0
+zf = 0x1
+pf = 0x0
+cf = 0x0
+zf = 0x1
+pf = 0x1
+cf = 0x1
+xmm0 = 0xaabbccddeeff00112233445540400000
+xmm1 = 0xdeadbeefcafebabe3ff8000000000000
+xmm2 = 0x00000000000000000000000040000000
+xmm3 = 0x00000000000000000000000041100000
+xmm4 = 0x00000000000000000000000000000000
+xmm5 = 0x00000000000000000000000080000000
+xmm6 = 0x00000000000000000000000040000000
+xmm7 = 0x00000000000000007ff8000000000001
+xmm8 = 0x00000000000000004002000000000000
+xmm9 = 0x00000000000000004010000000000000
+xmm0 = 0x41a000004140000040c000003fc00000
+xmm1 = 0x4140000040c00000400000003f000000
+xmm2 = 0x4280000041d80000410000003f000000
+xmm3 = 0x40800000404000004000000040000000
+xmm4 = 0x4080000040400000400000003f800000
+xmm5 = 0x40340000000000004028000000000000
+xmm6 = 0x40280000000000004018000000000000
+xmm7 = 0x4050000000000000403b000000000000
+xmm8 = 0x40100000000000004008000000000000
+xmm9 = 0x40100000000000004008000000000000
+xmm0 = 0xbe600000bec00000bf400000c0400000
+xmm1 = 0xffffffffffffffffffffffffffffffff
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 SSE cmp/unpack/mul/fp fallback on 16-bit and MMX
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+wx 0f75c10f64c10fdac10feec10f60c10f63c10fd5c10fe5c10fe4c10ff4c10ff5c10fecc10fd8c1
+ao 13~rzil
+e asm.bits=16
+e analysis.bits=16
+wx 660f75c1660f3817c1660f3810ca660f3a0ec1aa660fdac1660f60c1660f63c1f20f70c11b0fc6c193660fc6c101660fd5c1660fe5c1660ff4c1660ff5c1660fecc10f2ec1f30f51c1f30f5dc10f58c10f51c1f30fc2c100f20fc2c1000fc2c100660fc2c100660f14c1 @ 0x80
+ao 25 @ 0x80~rzil
+echo ok
+EOF
+EXPECT=<<EOF
+ok
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL SSE FP predicate compares (cmpss/cmpsd/cmpps/cmppd), string cmpsd, and unpck{l,h}p{s,d}
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+wx f20fc2c100f20fc2d101f20fc2d902f20fc2e103f20fc2e904f30fc2f105660fc2f9060fc2c107660f14c9660f15d20f14db0f15e4a7
+aezi
+ar xmm0h=0xdeadbeefcafebabe
+ar xmm0l=0x4000000000000000
+ar xmm1h=0x4000000000000000
+ar xmm1l=0x4000000000000000
+ar xmm2h=0x1111222233334444
+ar xmm2l=0x3ff0000000000000
+ar xmm3h=0xaaaa5555bbbb6666
+ar xmm3l=0x7ff8000000000000
+ar xmm4h=0x123456789abcdef0
+ar xmm4l=0x7ff8000000000000
+ar xmm5h=0x0102030405060708
+ar xmm5l=0x7ff8000000000000
+ar xmm6h=0x1122334455667788
+ar xmm6l=0x99aabbcc40400000
+ar xmm7h=0x4008000000000000
+ar xmm7l=0x3ff0000000000000
+ar rip=0
+aezs 7
+ar xmm0
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm0h=0x7fc000003f800000
+ar xmm0l=0x4000000040400000
+ar xmm1h=0x4000000040000000
+ar xmm1l=0x4000000040000000
+aezs 1
+ar xmm0
+ar xmm1h=0xaaaabbbbccccdddd
+ar xmm1l=0x1111222233334444
+ar xmm2h=0x5555666677778888
+ar xmm2l=0x9999000011112222
+ar xmm3h=0x4444444433333333
+ar xmm3l=0x2222222211111111
+ar xmm4h=0x8888888877777777
+ar xmm4l=0x6666666655555555
+aezs 4
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+wv4 0x12345678 @ 0x100
+wv4 0x12345678 @ 0x104
+ar rsi=0x100
+ar rdi=0x104
+ar df=0
+aezs 1
+ar zf
+ar rsi
+ar rdi
+EOF
+EXPECT=<<EOF
+xmm0 = 0xdeadbeefcafebabeffffffffffffffff
+xmm2 = 0x1111222233334444ffffffffffffffff
+xmm3 = 0xaaaa5555bbbb66660000000000000000
+xmm4 = 0x123456789abcdef0ffffffffffffffff
+xmm5 = 0x0102030405060708ffffffffffffffff
+xmm6 = 0x112233445566778899aabbccffffffff
+xmm7 = 0xffffffffffffffff0000000000000000
+xmm0 = 0x00000000ffffffffffffffffffffffff
+xmm1 = 0x11112222333344441111222233334444
+xmm2 = 0x55556666777788885555666677778888
+xmm3 = 0x22222222222222221111111111111111
+xmm4 = 0x88888888888888887777777777777777
+zf = 0x1
+rsi = 0x0000000000000104
+rdi = 0x0000000000000108
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL real binary lifting smoke test (a.out.asan punpck/shufps/pcmpeqd)
+FILE=bins/elf/analysis/a.out.asan
+CMDS=<<EOF
+ao @ 0x41dc1b~rzil
+ao @ 0x41dc2d~rzil
+ao @ 0x4255ce~rzil
+ao @ 0x4292d6~rzil
+EOF
+EXPECT=<<EOF
+rzil: (set xmm0 (let _dst (var xmm0) (let _src (var xmm3) (append (append (cast 32 false (>> (var _src) (bv 8 0x20) false)) (cast 32 false (>> (var _dst) (bv 8 0x20) false))) (append (cast 32 false (var _src)) (cast 32 false (var _dst)))))))
+rzil: (set xmm0 (let _dst (var xmm0) (let _src (var xmm1) (append (cast 64 false (var _src)) (cast 64 false (var _dst))))))
+rzil: (set xmm0 (let _dst (var xmm0) (let _src (var xmm2) (append (cast 32 false (>> (var _src) (bv 8 0x40) false)) (append (cast 32 false (var _src)) (append (cast 32 false (>> (var _dst) (bv 8 0x40) false)) (cast 32 false (var _dst))))))))
+rzil: (set xmm1 (let _dst (var xmm1) (let _src (var xmm1) (append (ite (== (cast 32 false (>> (var _dst) (bv 8 0x60) false)) (cast 32 false (>> (var _src) (bv 8 0x60) false))) (bv 32 0xffffffff) (bv 32 0x0)) (append (ite (== (cast 32 false (>> (var _dst) (bv 8 0x40) false)) (cast 32 false (>> (var _src) (bv 8 0x40) false))) (bv 32 0xffffffff) (bv 32 0x0)) (append (ite (== (cast 32 false (>> (var _dst) (bv 8 0x20) false)) (cast 32 false (>> (var _src) (bv 8 0x20) false))) (bv 32 0xffffffff) (bv 32 0x0)) (ite (== (cast 32 false (var _dst)) (cast 32 false (var _src))) (bv 32 0xffffffff) (bv 32 0x0))))))))
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL real binary lifting smoke test (class_dlang ucomiss)
+FILE=bins/elf/analysis/class_dlang
+CMDS=<<EOF
+ao @ 0x7d8f1~rzil
+EOF
+EXPECT=<<EOF
+rzil: (seq (set _a (float 0 (cast 32 false (var xmm6)) )) (set _b (float 0 (cast 32 false (var xmm3)) )) (set _unord (|| (is_nan (var _a)) (is_nan (var _b)))) (set zf (|| (var _unord) (! (|| (|| (is_nan (var _a)) (is_nan (var _b))) (|| (<. (var _a) (var _b)) (<. (var _b) (var _a))))))) (set pf (var _unord)) (set cf (|| (var _unord) (&& (! (|| (is_nan (var _a)) (is_nan (var _b)))) (<. (var _a) (var _b))))) (set of false) (set af false) (set sf false))
+EOF
+EXPECT_ERR=
+RUN
