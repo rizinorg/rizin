@@ -162,10 +162,10 @@ aezs
 ar xmm0
 EOF
 EXPECT=<<EOF
-rzil: (set xmm1 (| (<< (>> (var xmm1) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (fcast_sfloat ieee754-bin64 rne (var r12))))))
-rzil: (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (fcast_sfloat ieee754-bin64 rne (var r8))))))
-rzil: (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (/. rne (float 1 (cast 64 false (var xmm0)) ) (float 1 (loadw 0 64 (+ (var rsp) (bv 64 0x8))) ))))))
-rzil: (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (+. rne (float 1 (cast 64 false (var xmm0)) ) (float 1 (cast 64 false (var xmm0)) ))))))
+rzil: (set ymm1 (append (cast 128 false (>> (var ymm1) (bv 8 0x80) false)) (| (<< (>> (cast 128 false (var ymm1)) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (fcast_sfloat ieee754-bin64 rne (var r12)))))))
+rzil: (set ymm0 (append (cast 128 false (>> (var ymm0) (bv 8 0x80) false)) (| (<< (>> (cast 128 false (var ymm0)) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (fcast_sfloat ieee754-bin64 rne (var r8)))))))
+rzil: (set ymm0 (append (cast 128 false (>> (var ymm0) (bv 8 0x80) false)) (| (<< (>> (cast 128 false (var ymm0)) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (/. rne (float 1 (cast 64 false (cast 128 false (var ymm0))) ) (float 1 (loadw 0 64 (+ (var rsp) (bv 64 0x8))) )))))))
+rzil: (set ymm0 (append (cast 128 false (>> (var ymm0) (bv 8 0x80) false)) (| (<< (>> (cast 128 false (var ymm0)) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (+. rne (float 1 (cast 64 false (cast 128 false (var ymm0))) ) (float 1 (cast 64 false (cast 128 false (var ymm0))) )))))))
 xmm1 = 0x00000000000000004008000000000000
 xmm0 = 0x00000000000000004034000000000000
 xmm0 = 0x00000000000000000000000040c00000
@@ -1056,43 +1056,43 @@ e analysis.arch=x86
 e analysis.bits=64
 # cvtss2si eax, xmm0: +Inf, -Inf, QNaN, SNaN, +0.0, -0.0, max_in_range, min_overflow, INT32_MIN, neg_overflow
 wx f30f2dc0 @ 0
-s 0; aezi; aezv xmm0 0x7f800000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xff800000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x7fc00000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x7fa00000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x00000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x80000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x4effffff; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x4f000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xcf000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xcf000001; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x7f800000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xff800000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x7fc00000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x7fa00000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x00000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x80000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x4effffff; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x4f000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xcf000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xcf000001; aezs; aezv rax
 # cvtss2si rax, xmm0: max_in_range, +2^63, -Inf, QNaN
 wx f3480f2dc0 @ 0
-s 0; aezi; aezv xmm0 0x5effffff; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x5f000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xff800000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x7fc00000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x5effffff; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x5f000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xff800000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x7fc00000; aezs; aezv rax
 # cvttss2si rax, xmm0: -3.9f, +Inf
 wx f3480f2cc0 @ 0
-s 0; aezi; aezv xmm0 0xc079999a; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x7f800000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xc079999a; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x7f800000; aezs; aezv rax
 # cvtsd2si eax vs cvttsd2si eax on +2147483647.5, -2147483648.5, -2147483649.0
 wx f20f2dc0 @ 0
-s 0; aezi; aezv xmm0 0x41dfffffffe00000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xc1e0000000100000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xc1e0000000200000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x41dfffffffe00000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xc1e0000000100000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xc1e0000000200000; aezs; aezv rax
 wx f20f2cc0 @ 0
-s 0; aezi; aezv xmm0 0x41dfffffffe00000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xc1e0000000100000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xc1e0000000200000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x41dfffffffe00000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xc1e0000000100000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xc1e0000000200000; aezs; aezv rax
 # cvtsd2si rax, xmm0: +Inf, -Inf, QNaN, 2^63-1024, 2^63, -2^63
 wx f2480f2dc0 @ 0
-s 0; aezi; aezv xmm0 0x7ff0000000000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xfff0000000000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x7ff8000000000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x43dfffffffffffff; aezs; aezv rax
-s 0; aezi; aezv xmm0 0x43e0000000000000; aezs; aezv rax
-s 0; aezi; aezv xmm0 0xc3e0000000000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x7ff0000000000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xfff0000000000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x7ff8000000000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x43dfffffffffffff; aezs; aezv rax
+s 0; aezi; aezv ymm0 0x43e0000000000000; aezs; aezv rax
+s 0; aezi; aezv ymm0 0xc3e0000000000000; aezs; aezv rax
 # fld tbyte [rsi]; fist word [rax] (db2e df10)
 wx db2edf10 @ 0
 wx 000000000000feff0d40 @ 0x80
@@ -1164,61 +1164,61 @@ wx 00000000000000c0ff7f @ 0x80
 wx aaaaaaaaaaaaaaaaaaaa @ 0x40; s 0; aezi; aezv rax 0x40; aezv rsi 0x80; aezv cwd 0x037f; aezs 2; p8 10 @ 0x40
 EOF
 EXPECT=<<EOF
-xmm0 = 0x7f800000
+ymm0 = 0x7f800000
  rax: 0x0000000080000000
-xmm0 = 0xff800000
+ymm0 = 0xff800000
  rax: 0x0000000080000000
-xmm0 = 0x7fc00000
+ymm0 = 0x7fc00000
  rax: 0x0000000080000000
-xmm0 = 0x7fa00000
+ymm0 = 0x7fa00000
  rax: 0x0000000080000000
-xmm0 = 0x0
+ymm0 = 0x0
  rax: 0x0000000000000000
-xmm0 = 0x80000000
+ymm0 = 0x80000000
  rax: 0x0000000000000000
-xmm0 = 0x4effffff
+ymm0 = 0x4effffff
  rax: 0x000000007fffff80
-xmm0 = 0x4f000000
+ymm0 = 0x4f000000
  rax: 0x0000000080000000
-xmm0 = 0xcf000000
+ymm0 = 0xcf000000
  rax: 0x0000000080000000
-xmm0 = 0xcf000001
+ymm0 = 0xcf000001
  rax: 0x0000000080000000
-xmm0 = 0x5effffff
+ymm0 = 0x5effffff
  rax: 0x7fffff8000000000
-xmm0 = 0x5f000000
+ymm0 = 0x5f000000
  rax: 0x8000000000000000
-xmm0 = 0xff800000
+ymm0 = 0xff800000
  rax: 0x8000000000000000
-xmm0 = 0x7fc00000
+ymm0 = 0x7fc00000
  rax: 0x8000000000000000
-xmm0 = 0xc079999a
+ymm0 = 0xc079999a
  rax: 0xfffffffffffffffd
-xmm0 = 0x7f800000
+ymm0 = 0x7f800000
  rax: 0x8000000000000000
-xmm0 = 0x41dfffffffe00000
+ymm0 = 0x41dfffffffe00000
  rax: 0x0000000080000000
-xmm0 = 0xc1e0000000100000
+ymm0 = 0xc1e0000000100000
  rax: 0x0000000080000000
-xmm0 = 0xc1e0000000200000
+ymm0 = 0xc1e0000000200000
  rax: 0x0000000080000000
-xmm0 = 0x41dfffffffe00000
+ymm0 = 0x41dfffffffe00000
  rax: 0x000000007fffffff
-xmm0 = 0xc1e0000000100000
+ymm0 = 0xc1e0000000100000
  rax: 0x0000000080000000
-xmm0 = 0xc1e0000000200000
+ymm0 = 0xc1e0000000200000
  rax: 0x0000000080000000
-xmm0 = 0x7ff0000000000000
+ymm0 = 0x7ff0000000000000
  rax: 0x8000000000000000
-xmm0 = 0xfff0000000000000
+ymm0 = 0xfff0000000000000
  rax: 0x8000000000000000
-xmm0 = 0x7ff8000000000000
+ymm0 = 0x7ff8000000000000
  rax: 0x8000000000000000
-xmm0 = 0x43dfffffffffffff
+ymm0 = 0x43dfffffffffffff
  rax: 0x7ffffffffffffc00
-xmm0 = 0x43e0000000000000
+ymm0 = 0x43e0000000000000
  rax: 0x8000000000000000
-xmm0 = 0xc3e0000000000000
+ymm0 = 0xc3e0000000000000
  rax: 0x8000000000000000
 rax = 0x40
 rsi = 0x80
@@ -1596,6 +1596,491 @@ xmm14 = 0x0000000000000000402a000000000000
 xmm15 = 0x00000000000000004008000041500000
 r10 = 0x0000000000000027
 r11 = 0x000000000000000d
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 AVX/AVX2 256-bit moves, scalar vmovd/vmovq, and bitwise IL (64-bit)
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx ffffffffffffffff0102030405060708fefdfcfbfaf9f8f7807f00018000ff7f @ 0x200
+wx 01000000010000000102ff0405ff070801020304050607080101010180000180 @ 0x220
+ar rax=0x200
+ar rbx=0x220
+ar rdx=0x280
+ar r8=0xdeadbeef12345678
+ar r9=0xffffffffffffffff
+ar r10=0x0123456789abcdef
+wx c5fe6f00c5fd6f0bc57c28c0c57d28c9c57c1010c57d101bc4627d2a20c4c13defd1c5fe7f12c4c12ddbdbc5fd7f5a20c59ddfe1c5fc296240c5fdebe9c5fd296a60c5fc5733c5fc11b280000000c5fd57f9c5fd11baa0000000c57c54e9c57de7aac0000000c57d54f1c57c55f9c57d55f1c57c56e9c57d56e1c4c1796ec0c4c1797ec1c5f96e08c5f97e8ae0000000c4c1f96ed2c4c1f97ed3c5fa7e18c5f9d69ae8000000c5fa7ee3c4c1f97ee4 @ 0
+aezs 36
+echo vpxor
+p8 32 @ 0x280
+echo vpand
+p8 32 @ 0x2a0
+echo vpandn
+p8 32 @ 0x2c0
+echo vpor
+p8 32 @ 0x2e0
+echo vxorps
+p8 32 @ 0x300
+echo vxorpd
+p8 32 @ 0x320
+echo vmovntdq
+p8 32 @ 0x340
+ar ymm15
+ar ymm14
+ar ymm13
+ar ymm12
+ar ymm0
+ar r9
+p8 4 @ 0x360
+ar ymm2
+ar r11
+p8 8 @ 0x368
+ar r12
+EOF
+EXPECT=<<EOF
+vpxor
+fefffffffeffffff0000fc0000f90000ffffffffffffffff817e01000000feff
+vpand
+0100000001000000010203040506070800000000000000000001000180000100
+vpandn
+00000000000000000000fc0000f9000001020304050607080100010000000080
+vpor
+ffffffffffffffff0102ff0405ff0708ffffffffffffffff817f01018000ffff
+vxorps
+fefffffffeffffff0000fc0000f90000ffffffffffffffff817e01000000feff
+vxorpd
+fefffffffeffffff0000fc0000f90000ffffffffffffffff817e01000000feff
+vmovntdq
+0100000001000000010203040506070800000000000000000001000180000100
+ymm15 = 0x800000000001000108070605040302010000f90000fc00000000000000000000
+ymm14 = 0x800000000001000108070605040302010000f90000fc00000000000000000000
+ymm13 = 0xffff008001017f81ffffffffffffffff0807ff0504ff0201ffffffffffffffff
+ymm12 = 0xffff008001017f81ffffffffffffffff0807ff0504ff0201ffffffffffffffff
+ymm0 = 0x0000000000000000000000000000000000000000000000000000000012345678
+r9 = 0x0000000012345678
+ffffffff
+ymm2 = 0x0000000000000000000000000000000000000000000000000123456789abcdef
+r11 = 0x0123456789abcdef
+ffffffffffffffff
+r12 = 0xffffffffffffffff
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 AVX2 256-bit packed arithmetic, compares, vpmovmskb, and vptest IL
+FILE=malloc://0x500
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx ffffffffffffffff0102030405060708fefdfcfbfaf9f8f7807f00018000ff7f @ 0x200
+wx 01000000010000000102ff0405ff070801020304050607080101010180000180 @ 0x220
+ar rax=0x200
+ar rbx=0x220
+ar rdx=0x280
+ar af=1
+ar of=1
+ar pf=1
+ar sf=1
+wx c5fe6f00c5fe6f0bc5fdfcd1c5fe7f12c5edf8d9c5fe7f5a20c5fdfde1c5fe7f6240c5ddf9e9c5fdfef1c5fe7f7260c5cdfaf9c57dd4c1c57e7f8280000000c53dfbc9c57e7f8aa0000000c57d74d1c57e7f92c0000000c57d75d9c57e7f9ae0000000c57d76e1c57e7fa200010000c4627d29e9c57e7faa20010000c57d64d1c57e7f9240010000c57d65d9c57e7f9a60010000c57d66e1c57e7fa280010000c4627d37e9c57e7faaa0010000c4417dd7c2c4417dd7cac44179d7d2c4e27d17c0 @ 0
+wx c5e9efd2c4e27917c2c4e2791703c4e27d1703 @ 0x100
+aezs 36
+echo vpaddb
+p8 32 @ 0x280
+echo vpsubb_rt
+p8 32 @ 0x2a0
+echo vpaddw
+p8 32 @ 0x2c0
+echo vpaddd
+p8 32 @ 0x2e0
+echo vpaddq
+p8 32 @ 0x300
+echo vpsubq_rt
+p8 32 @ 0x320
+echo vpcmpeqb
+p8 32 @ 0x340
+echo vpcmpeqw
+p8 32 @ 0x360
+echo vpcmpeqd
+p8 32 @ 0x380
+echo vpcmpeqq
+p8 32 @ 0x3a0
+echo vpcmpgtb
+p8 32 @ 0x3c0
+echo vpcmpgtw
+p8 32 @ 0x3e0
+echo vpcmpgtd
+p8 32 @ 0x400
+echo vpcmpgtq
+p8 32 @ 0x420
+ar r8
+ar r9
+ar r10
+echo vptest_self
+ar zf
+ar cf
+ar af
+ar of
+ar pf
+ar sf
+ar rip=0x100
+aezs 2
+echo vptest_zero
+ar zf
+ar cf
+aezs 1
+echo vptest_xmm_mem
+ar zf
+ar cf
+aezs 1
+echo vptest_ymm_mem
+ar zf
+ar cf
+EOF
+EXPECT=<<EOF
+vpaddb
+00ffffff00ffffff020402080a050e10ffffffffffffffff81800102000000ff
+vpsubb_rt
+ffffffffffffffff0102030405060708fefdfcfbfaf9f8f7807f00018000ff7f
+vpaddw
+0000ffff0000ffff020402090a050e10ffffffffffffffff8180010200010000
+vpaddd
+0000000000000000020402090a050f10ffffffffffffffff8180010200010000
+vpaddq
+0000000001000000020402090a050f10ffffffffffffffff8180010200010000
+vpsubq_rt
+ffffffffffffffff0102030405060708fefdfcfbfaf9f8f7807f00018000ff7f
+vpcmpeqb
+0000000000000000ffff00ffff00ffff0000000000000000000000ffffff0000
+vpcmpeqw
+0000000000000000ffff00000000ffff000000000000000000000000ffff0000
+vpcmpeqd
+0000000000000000000000000000000000000000000000000000000000000000
+vpcmpeqq
+0000000000000000000000000000000000000000000000000000000000000000
+vpcmpgtb
+00000000000000000000ff0000ff0000000000000000000000ff0000000000ff
+vpcmpgtw
+000000000000000000000000ffff00000000000000000000ffff00000000ffff
+vpcmpgtd
+00000000000000000000000000000000000000000000000000000000ffffffff
+vpcmpgtq
+000000000000000000000000000000000000000000000000ffffffffffffffff
+r8 = 0x0000000082002400
+r9 = 0x0000000082002400
+r10 = 0x0000000000002400
+vptest_self
+zf = 0x0
+cf = 0x1
+af = 0x0
+of = 0x0
+pf = 0x0
+sf = 0x0
+vptest_zero
+zf = 0x1
+cf = 0x1
+vptest_xmm_mem
+zf = 0x0
+cf = 0x0
+vptest_ymm_mem
+zf = 0x0
+cf = 0x0
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 AVX2 256-bit in-lane shuffles, align, broadcasts, and packed shifts IL
+FILE=malloc://0x600
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f @ 0x200
+wx 0f0e0d0c0b0a0908070605040302018000010203040506078008090a0b0c0d0e @ 0x220
+wx 0180ff7f008001000280ff7f008001000380fe7f00c002000480fd7f00c00200 @ 0x240
+wx 04000000000000000000000000000000 @ 0x260
+wx 00000000010000000000000000000000 @ 0x270
+ar rax=0x200
+ar rbx=0x220
+ar rcx=0x240
+ar rsi=0x260
+ar rdi=0x270
+ar rdx=0x300
+wx c5fe6f00c5fe6f0bc5fd70d01bc5fe7f12c5f970101bc4e27d00d9c5fe7f5a20c4e37d0fe100c5fe7f6240c4e37d0fe904c5fe7f6a60c4e37d0ff114c5fe7fb280000000c4e37d0ff920c5fe7fbaa0000000c4627d78c0c57e7f82c0000000c4627d7908c57e7f8ae0000000c4627d58d0c57e7f9200010000c4627d5918c57e7f9a20010000c5fe6f01c57a6f26c57a6f2fc5ed71f004c5fe7f9240010000c4c17df1dcc5dd72f004c5fe7fa260010000c5fdf22ec5cd73f004c5fe7fb280010000c5c573f040c5fe7fbaa0010000c5bd71d004c57e7f82c0010000c5b572d004c57e7f8ae0010000c4417dd3d5c57e7f9200020000c5a571e004c57e7f9a20020000c4417de2f5c57e7fb240020000c58573f803c57e7fba60020000c5ed73d803c5fe7f9280020000c5e573d810c5fe7f9aa0020000 @ 0
+aezs 52
+echo vpshufd
+p8 32 @ 0x300
+echo vpshufb
+p8 32 @ 0x320
+echo vpalignr_0
+p8 32 @ 0x340
+echo vpalignr_4
+p8 32 @ 0x360
+echo vpalignr_20
+p8 32 @ 0x380
+echo vpalignr_32
+p8 32 @ 0x3a0
+echo vpbroadcastb
+p8 32 @ 0x3c0
+echo vpbroadcastw
+p8 32 @ 0x3e0
+echo vpbroadcastd
+p8 32 @ 0x400
+echo vpbroadcastq
+p8 32 @ 0x420
+echo vpsllw
+p8 32 @ 0x440
+echo vpslld
+p8 32 @ 0x460
+echo vpsllq
+p8 32 @ 0x480
+echo vpsllq_64
+p8 32 @ 0x4a0
+echo vpsrlw
+p8 32 @ 0x4c0
+echo vpsrld
+p8 32 @ 0x4e0
+echo vpsrlq_big
+p8 32 @ 0x500
+echo vpsraw
+p8 32 @ 0x520
+echo vpsrad_big
+p8 32 @ 0x540
+echo vpslldq
+p8 32 @ 0x560
+echo vpsrldq
+p8 32 @ 0x580
+echo vpsrldq_16
+p8 32 @ 0x5a0
+EOF
+EXPECT=<<EOF
+vpshufd
+1c1d1e1f18191a1b14151617101112132c2d2e2f28292a2b2425262720212223
+vpshufb
+1f1e1d1c1b1a1918171615141312110020212223242526270028292a2b2c2d2e
+vpalignr_0
+0f0e0d0c0b0a0908070605040302018000010203040506078008090a0b0c0d0e
+vpalignr_4
+0b0a0908070605040302018010111213040506078008090a0b0c0d0e20212223
+vpalignr_20
+1415161718191a1b1c1d1e1f000000002425262728292a2b2c2d2e2f00000000
+vpalignr_32
+0000000000000000000000000000000000000000000000000000000000000000
+vpbroadcastb
+1010101010101010101010101010101010101010101010101010101010101010
+vpbroadcastw
+1011101110111011101110111011101110111011101110111011101110111011
+vpbroadcastd
+1011121310111213101112131011121310111213101112131011121310111213
+vpbroadcastq
+1011121314151617101112131415161710111213141516171011121314151617
+vpsllw
+1000f0ff000010002000f0ff000010003000e0ff000020004000d0ff00002000
+vpslld
+1000f8ff000018002000f8ff000018003000e8ff00002c004000d8ff00002c00
+vpsllq
+1000f8ff070018002000f8ff070018003000e8ff07002c004000d8ff07002c00
+vpsllq_64
+0000000000000000000000000000000000000000000000000000000000000000
+vpsrlw
+0008ff07000800000008ff07000800000008ff07000c00000008ff07000c0000
+vpsrld
+00f8ff070018000000f8ff070018000000e8ff07002c000000d8ff07002c0000
+vpsrlq_big
+0000000000000000000000000000000000000000000000000000000000000000
+vpsraw
+00f8ff0700f8000000f8ff0700f8000000f8ff0700fc000000f8ff0700fc0000
+vpsrad_big
+0000000000000000000000000000000000000000000000000000000000000000
+vpslldq
+0000000180ff7f008001000280ff7f000000000380fe7f00c002000480fd7f00
+vpsrldq
+7f008001000280ff7f008001000000007f00c002000480fd7f00c00200000000
+vpsrldq_16
+0000000000000000000000000000000000000000000000000000000000000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 AVX VEX-128 upper zeroing, SSE/AVX interop, vzeroupper, and vzeroall
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f @ 0x200
+wx 0f0e0d0c0b0a0908070605040302018000010203040506078008090a0b0c0d0e @ 0x220
+ar rax=0x200
+ar rbx=0x220
+ar rdx=0x280
+wx c5fe6f00c5fe6f0bc57e6f38f30f7f02660fefc1c5fe7f4220c5f1efc9c5fe7f4a40c5f877c5fe7f4260c57e7fba80000000c5fc77c5fe7f82a0000000c57e7fbac0000000 @ 0
+aezs 14
+echo sse_reads_ymm0_lo
+p8 16 @ 0x280
+echo sse_pxor_preserves_hi
+p8 32 @ 0x2a0
+echo vex128_zeroes_hi
+p8 32 @ 0x2c0
+echo vzeroupper_ymm0
+p8 32 @ 0x2e0
+echo vzeroupper_ymm15
+p8 32 @ 0x300
+echo vzeroall_ymm0
+p8 32 @ 0x320
+echo vzeroall_ymm15
+p8 32 @ 0x340
+e asm.bits=32
+e analysis.bits=32
+s 0
+aezi
+ar eax=0x200
+ar ebx=0x220
+ar edx=0x360
+wx c5fe6f00c5fe6f0bc5fdefd1c5fdd7cac5f877c5fe7f12c5fc77c5fe7f5220 @ 0
+aezs 8
+echo mode32_mask
+ar ecx
+echo mode32_vzeroupper
+p8 32 @ 0x360
+echo mode32_vzeroall
+p8 32 @ 0x380
+EOF
+EXPECT=<<EOF
+sse_reads_ymm0_lo
+101112131415161718191a1b1c1d1e1f
+sse_pxor_preserves_hi
+1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f9f202122232425262728292a2b2c2d2e2f
+vex128_zeroes_hi
+0000000000000000000000000000000000000000000000000000000000000000
+vzeroupper_ymm0
+1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f9f00000000000000000000000000000000
+vzeroupper_ymm15
+101112131415161718191a1b1c1d1e1f00000000000000000000000000000000
+vzeroall_ymm0
+0000000000000000000000000000000000000000000000000000000000000000
+vzeroall_ymm15
+0000000000000000000000000000000000000000000000000000000000000000
+mode32_mask
+ecx = 0x01008000
+mode32_vzeroupper
+1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f9f00000000000000000000000000000000
+mode32_vzeroall
+0000000000000000000000000000000000000000000000000000000000000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 AVX2 32-byte string decrypt sequence (64-bit and 32-bit)
+FILE=malloc://0x300
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 133e3f31393b0a68020c1b34332033087b2e2a2328393f1e2e33186c6f682e34 @ 0x100
+wx 5a @ 0x120
+wx 0f0e0d0c0b0a090807060504030201000f0e0d0c0b0a09080706050403020100 @ 0x140
+ar rax=0x100
+ar rbx=0x120
+ar rcx=0x140
+ar rdx=0x180
+wx c5fe6f00c4e27d780bc5fdefc1c4e27d0001c5fe7f02c5f877 @ 0
+aezs 6
+ps @ 0x180
+e asm.bits=32
+e analysis.bits=32
+s 0
+aezi
+ar eax=0x100
+ar ebx=0x120
+ar ecx=0x140
+ar edx=0x1c0
+aezs 6
+ps @ 0x1c0
+EOF
+EXPECT=<<EOF
+RizinAVX2PackedInt256BitDecrypt!
+RizinAVX2PackedInt256BitDecrypt!
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL real-binary AVX2 execution on bins/elf/analysis/go_stripped2
+FILE=bins/elf/analysis/go_stripped2
+CMDS=<<EOF
+o malloc://0x200 0x800000
+wx 4142434445464748494a4b4c4d4e4f505152535455565758595a303132333435 @ 0x800000
+wx 6162636465666768696a6b6c6d6e6f707172737475767778797a36373839213f @ 0x800020
+wx 4142434445464748494a4b4c4d4e4f505152535455565758595a303132333435 @ 0x800040
+wx 6162636465666768696a6b6c6d6e6f707172737475767778797a36373839213f @ 0x800060
+aezi @ 0x00455569
+ar rsi=0x800000
+ar rdi=0x800040
+ar rbx=0x40
+aezs 8
+echo equal
+ar rdx
+wx 00 @ 0x80007f
+aezi @ 0x00455569
+ar rsi=0x800000
+ar rdi=0x800040
+ar rbx=0x40
+aezs 14
+echo mismatch
+ar rdx
+ar ymm0
+ar ymm4
+echo lift_vpxor_vmovntdq
+ao 1 @ 0x00455eba~rzil
+ao 1 @ 0x00455f22~rzil
+EOF
+EXPECT=<<EOF
+equal
+rdx = 0x00000000ffffffff
+mismatch
+rdx = 0x000000007fffffff
+ymm0 = 0x00000000000000000000000000000000504f4e4d4c4b4a494847464544434241
+ymm4 = 0x00000000000000000000000000000000ffffffffffffffffffffffffffffffff
+lift_vpxor_vmovntdq
+rzil: (set ymm0 (^ (var ymm0) (var ymm0)))
+rzil: (storew 0 (var rdi) (var ymm0))
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 AVX/AVX2 fallback on EVEX/ZMM and 16-bit mode
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# EVEX/512-bit ZMM, XMM16+, opmask, and GPR-source broadcast must not lift
+wx 62f17c4828c162a17c0828c162e17d086ec062e1fd086ec062f17548fec262f17529fec262f17d4870c11b62f2754800c262f375480fc20462f27d4878c162f27d287cc062f17d4871f10262f17d4873f902 @ 0
+ao 13~rzil
+e asm.bits=16
+e analysis.bits=16
+# VEX instructions must not lift in 16-bit mode
+wx c5fe6fc1c5f96ec0c5f5efc2c5f574c2c5fdd7c0c4e27d17c1c5fd70c11bc4e27d78c1c5fd71f102c5fd73f902c5f877c5fc77 @ 0x80
+ao 12 @ 0x80~rzil
+echo ok
+EOF
+EXPECT=<<EOF
+ok
 EOF
 EXPECT_ERR=
 RUN
