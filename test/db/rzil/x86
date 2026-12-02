@@ -1350,13 +1350,13 @@ EOF
 EXPECT_ERR=
 RUN
 
-NAME=x86-64 SSE2/SSSE3 packed integer and xmm8-xmm15 RzIL self-checking binary
+NAME=x86-64 SSE2/SSSE3/SSE4.1 moves, masks, and shifts RzIL self-checking binary
 FILE=bins/elf/x86_64_sse_rzil
 TIMEOUT=30
 CMDS=<<EOF
 e io.cache=true
 aezi
-aezsu loc.test_sse_moves_bitwise
+aezsu loc.test_sse_cmp_blend_minmax
 ar rdi
 EOF
 EXPECT=<<EOF
@@ -1407,4 +1407,3 @@ xmm15 = 0x41833333418266664181999a4180cccd
 EOF
 EXPECT_ERR=
 RUN
-
