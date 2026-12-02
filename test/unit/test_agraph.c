@@ -472,6 +472,51 @@ static bool test_function_switch_edges(void) {
 	mu_end;
 }
 
+bool test_graph_interrupt_abort() {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x1000", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc buffer");
+	rz_core_bin_load(core, NULL, 0);
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn.0", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	RzAnalysisBlock *bb0 = rz_analysis_create_block(core->analysis, 0x100, 8);
+	RzAnalysisBlock *bb1 = rz_analysis_create_block(core->analysis, 0x108, 8);
+	mu_assert_notnull(bb0, "create bb0");
+	mu_assert_notnull(bb1, "create bb1");
+	bb0->jump = 0x108;
+	rz_analysis_function_add_block(fcn, bb0);
+	rz_analysis_function_add_block(fcn, bb1);
+	rz_analysis_block_unref(bb0);
+	rz_analysis_block_unref(bb1);
+
+	/* Normal (non-interrupted) builds succeed. */
+	RzGraph *g_fn = rz_core_graph_function(core, 0x100);
+	mu_assert_notnull(g_fn, "non-interrupted single-function graph succeeds");
+	mu_assert_eq(rz_graph_count_nodes(g_fn), 2, "expected 2 basic block nodes");
+	rz_graph_free(g_fn);
+
+	RzGraph *g_all = rz_core_graph_function(core, UT64_MAX);
+	mu_assert_notnull(g_all, "non-interrupted all-functions graph succeeds");
+	rz_graph_free(g_all);
+
+	RzGraph *g_cg = rz_core_graph_callgraph(core, UT64_MAX);
+	mu_assert_notnull(g_cg, "non-interrupted callgraph succeeds");
+	rz_graph_free(g_cg);
+
+	/* Interrupted builds abort cleanly and return NULL without leaking. */
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_interrupt_set_breaked(core->intr, true);
+	mu_assert_null(rz_core_graph_function(core, 0x100), "interrupted single-function graph returns NULL");
+	mu_assert_null(rz_core_graph_function(core, UT64_MAX), "interrupted all-functions graph returns NULL");
+	mu_assert_null(rz_core_graph_callgraph(core, UT64_MAX), "interrupted callgraph returns NULL");
+	rz_interrupt_break_pop(core->intr);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_graph_to_agraph);
 	mu_run_test(test_layout_back_edge_simple);
@@ -479,6 +524,7 @@ int all_tests() {
 	mu_run_test(test_layout_topo_sort_diamond);
 	mu_run_test(test_layout_topo_sort_chain);
 	mu_run_test(test_function_switch_edges);
+	mu_run_test(test_graph_interrupt_abort);
 	return tests_passed != tests_run;
 }
 

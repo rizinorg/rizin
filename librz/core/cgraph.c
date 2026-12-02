@@ -229,6 +229,10 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_callgraph(R
 		RzAnalysisFunction *fcn;
 		RzList *fcns = rz_analysis_function_list(core->analysis);
 		rz_list_foreach (fcns, it, fcn) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				rz_graph_free(graph);
+				return NULL;
+			}
 			if (!is_between(from, fcn->addr, to)) {
 				continue;
 			}
@@ -292,6 +296,9 @@ static void core_graph_fn_bbs(RzCore *core, RzAnalysisFunction *fcn, RzGraph /*<
 	RzAnalysisBlock *bbi;
 	void **iter;
 	rz_pvector_foreach (fcn->bbs, iter) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		bbi = (RzAnalysisBlock *)*iter;
 		if (bbi->addr == UT64_MAX) {
 			continue;
@@ -382,6 +389,9 @@ static RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_function_bb
 		RzAnalysisFunction *fcn;
 		RzList *fcns = rz_analysis_function_list(core->analysis);
 		rz_list_foreach (fcns, it, fcn) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			if (!(is_between(from, fcn->addr, to) && fcn->type & (RZ_ANALYSIS_FCN_TYPE_SYM | RZ_ANALYSIS_FCN_TYPE_FCN | RZ_ANALYSIS_FCN_TYPE_LOC))) {
 				continue;
 			}
@@ -390,6 +400,10 @@ static RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_function_bb
 	} else {
 		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, -1);
 		core_graph_fn_bbs(core, fcn, graph, cache, body_fn);
+	}
+
+	if (rz_interrupt_is_breaked(core->intr)) {
+		goto fail;
 	}
 
 ret:
