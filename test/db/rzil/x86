@@ -1349,3 +1349,18 @@ cwd = 0x37f
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86-64 SSE2/SSSE3 packed integer RzIL self-checking binary
+FILE=bins/elf/x86_64_sse_rzil
+TIMEOUT=30
+CMDS=<<EOF
+e io.cache=true
+aezi
+aezsu loc.test_xmm8_15
+ar rdi
+EOF
+EXPECT=<<EOF
+rdi = 0x0000000000000000
+EOF
+EXPECT_ERR=
+RUN
