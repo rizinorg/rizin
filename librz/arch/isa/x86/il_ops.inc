@@ -244,13 +244,56 @@ IL_LIFTER(bsf) {
 
 /**
  * CBW
- * Convert byte to word
+ * Convert byte to word (sign-extend AL into AX)
  * 98 | Valid | Valid
  */
 IL_LIFTER(cbw) {
-	/* The UNSIGNED(16, ...) cast is useless in case of 32 bits,
-	but removing it will cause issues for 16-bit */
-	return x86_il_set_reg(X86_REG_AX, UNSIGNED(16, x86_il_get_reg(X86_REG_AL)));
+	return x86_il_set_reg(X86_REG_AX, SIGNED(16, x86_il_get_reg(X86_REG_AL)));
+}
+
+/**
+ * CWDE
+ * Convert word to doubleword (sign-extend AX into EAX)
+ * 98 | Valid | Valid
+ */
+IL_LIFTER(cwde) {
+	return x86_il_set_reg(X86_REG_EAX, SIGNED(32, x86_il_get_reg(X86_REG_AX)));
+}
+
+/**
+ * CDQE
+ * Convert doubleword to quadword (sign-extend EAX into RAX)
+ * REX.W + 98 | Valid | N.E.
+ */
+IL_LIFTER(cdqe) {
+	return x86_il_set_reg(X86_REG_RAX, SIGNED(64, x86_il_get_reg(X86_REG_EAX)));
+}
+
+/**
+ * CWD
+ * Convert word to doubleword (sign-extend AX into DX:AX)
+ * 99 | Valid | Valid
+ */
+IL_LIFTER(cwd) {
+	return x86_il_set_reg(X86_REG_DX, ITE(MSB(x86_il_get_reg(X86_REG_AX)), U16(0xffff), U16(0)));
+}
+
+/**
+ * CDQ
+ * Convert doubleword to quadword (sign-extend EAX into EDX:EAX)
+ * 99 | Valid | Valid
+ */
+IL_LIFTER(cdq) {
+	return x86_il_set_reg(X86_REG_EDX, ITE(MSB(x86_il_get_reg(X86_REG_EAX)), U32(0xffffffff), U32(0)));
+}
+
+/**
+ * CQO
+ * Convert quadword to octaword (sign-extend RAX into RDX:RAX)
+ * REX.W + 99 | Valid | N.E.
+ */
+IL_LIFTER(cqo) {
+	return x86_il_set_reg(X86_REG_RDX, ITE(MSB(x86_il_get_reg(X86_REG_RAX)), U64(0xffffffffffffffffULL), U64(0)));
 }
 
 /**
@@ -379,65 +422,84 @@ RzILOpEffect *x86_il_cmp_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analys
 	}
 }
 
-RzILOpPure *get_cmov_cond(X86InsMnem ins) {
+/**
+ * \brief Evaluate x86 condition code predicate for CMOVcc and SETcc mnemonics
+ */
+static RzILOpBool *x86_il_get_cc_cond(X86InsMnem ins) {
 	switch (ins) {
 	case X86_INS_CMOVNBE:
-		/* Same as CMOVNBE */
+	case X86_INS_SETNBE:
+		/* Same as CMOVNBE / SETNBE */
 		/* CF = 0 and ZF = 0 */
 		return AND(INV(VARG(EFLAGS(CF))), INV(VARG(EFLAGS(ZF))));
 	case X86_INS_CMOVNB:
-		/* Same as CMOVNB, CMOVNC */
+	case X86_INS_SETNB:
+		/* Same as CMOVNB, CMOVNC / SETNB, SETNC */
 		/* CF = 0 */
 		return INV(VARG(EFLAGS(CF)));
 	case X86_INS_CMOVB:
-		/* Same as CMOVC, CMOVNAE */
+	case X86_INS_SETB:
+		/* Same as CMOVC, CMOVNAE / SETC, SETNAE */
 		/* CF = 1 */
 		return VARG(EFLAGS(CF));
 	case X86_INS_CMOVBE:
-		/* Same as CMOVNA */
+	case X86_INS_SETBE:
+		/* Same as CMOVNA / SETNA */
 		/* CF = 1 or ZF = 1*/
 		return OR(VARG(EFLAGS(CF)), VARG(EFLAGS(ZF)));
 	case X86_INS_CMOVZ:
-		/* Same as CMOVZ */
+	case X86_INS_SETZ:
+		/* Same as CMOVZ / SETZ */
 		/* ZF = 1 */
 		return VARG(EFLAGS(ZF));
 	case X86_INS_CMOVNLE:
-		/* Same as CMOVNLE */
+	case X86_INS_SETNLE:
+		/* Same as CMOVNLE / SETNLE */
 		/* ZF = 0 and SF = OF */
 		return AND(INV(VARG(EFLAGS(ZF))), INV(XOR(VARG(EFLAGS(SF)), VARG(EFLAGS(OF)))));
 	case X86_INS_CMOVNL:
-		/* Same CMOVNL */
+	case X86_INS_SETNL:
+		/* Same CMOVNL / SETNL */
 		/* SF = OF */
 		return INV(XOR(VARG(EFLAGS(SF)), VARG(EFLAGS(OF))));
 	case X86_INS_CMOVL:
+	case X86_INS_SETL:
 		/* SF != OF */
 		return XOR(VARG(EFLAGS(SF)), VARG(EFLAGS(OF)));
 	case X86_INS_CMOVLE:
-		/* Same as CMOVNG */
+	case X86_INS_SETLE:
+		/* Same as CMOVNG / SETNG */
 		/* ZF = 1 or SF != OF */
 		return OR(VARG(EFLAGS(ZF)), XOR(VARG(EFLAGS(SF)), VARG(EFLAGS(OF))));
 	case X86_INS_CMOVNZ:
-		/* Same as CMOVNZ */
+	case X86_INS_SETNZ:
+		/* Same as CMOVNZ / SETNZ */
 		/* ZF = 0 */
 		return INV(VARG(EFLAGS(ZF)));
 	case X86_INS_CMOVNO:
+	case X86_INS_SETNO:
 		/* OF = 0 */
 		return INV(VARG(EFLAGS(OF)));
 	case X86_INS_CMOVNP:
-		/* Same as CMOVPO */
+	case X86_INS_SETNP:
+		/* Same as CMOVPO / SETPO */
 		/* PF = 0 */
 		return INV(VARG(EFLAGS(PF)));
 	case X86_INS_CMOVNS:
+	case X86_INS_SETNS:
 		/* SF = 0 */
 		return INV(VARG(EFLAGS(SF)));
 	case X86_INS_CMOVO:
+	case X86_INS_SETO:
 		/* OF = 1 */
 		return VARG(EFLAGS(OF));
 	case X86_INS_CMOVP:
-		/* Same as CMOVPE */
+	case X86_INS_SETP:
+		/* Same as CMOVPE / SETPE */
 		/* PF = 1 */
 		return VARG(EFLAGS(PF));
 	case X86_INS_CMOVS:
+	case X86_INS_SETS:
 		/* SF = 1 */
 		return VARG(EFLAGS(SF));
 	default:
@@ -454,9 +516,20 @@ RzILOpPure *get_cmov_cond(X86InsMnem ins) {
  * Encoding: RM
  */
 IL_LIFTER(cmov) {
-	RzILOpPure *cond = get_cmov_cond(ins->mnem);
+	RzILOpPure *cond = x86_il_get_cc_cond(ins->mnem);
 
 	return BRANCH(cond, x86_il_set_op(0, x86_il_get_op(1)), NOP());
+}
+
+/**
+ * SETcc
+ * (Set byte on condition family of instructions)
+ * Encoding: M
+ */
+IL_LIFTER(setcc) {
+	RzILOpBool *cond = x86_il_get_cc_cond(ins->mnem);
+
+	return x86_il_set_op(0, BOOL_TO_BV(cond, 8));
 }
 
 /**
@@ -2488,6 +2561,554 @@ IL_LIFTER(leave) {
 	RzILOpEffect *set_bp = x86_il_set_reg(bp_reg, pop.val);
 
 	return SEQ3(set_sp, pop.eff, set_bp);
+}
+
+/**
+ * \brief Byte-swap a 16-, 32-, or 64-bit bitvector expression
+ */
+static RzILOpPure *x86_il_bswap_bv(RZ_OWN RzILOpPure *val, ut8 size_bytes) {
+	switch (size_bytes) {
+	case 2:
+		return BSWAP16(val);
+	case 4:
+		return BSWAP32(val);
+	case 8:
+		return BSWAP64(val);
+	default:
+		rz_il_op_pure_free(val);
+		rz_warn_if_reached();
+		return NULL;
+	}
+}
+
+/**
+ * BSWAP
+ * Byte swap (32-bit and 64-bit registers; 16-bit is undefined per Intel SDM)
+ * Encoding: O
+ */
+IL_LIFTER(bswap) {
+	ut8 size = ins->operands[0].size;
+	if (size != 4 && size != 8) {
+		return NULL;
+	}
+	return SEQ2(
+		SETL("_val", x86_il_get_op(0)),
+		x86_il_set_op(0, x86_il_bswap_bv(VARL("_val"), size)));
+}
+
+/**
+ * BSR
+ * Bit scan reverse
+ * Encoding: RM
+ */
+IL_LIFTER(bsr) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_zf_clear = SETG(EFLAGS(ZF), IL_FALSE);
+	RzILOpEffect *init_idx = SETL("_idx", UN(op_bits, op_bits - 1));
+	RzILOpEffect *loop = REPEAT(
+		INV(LSB(SHIFTR0(VARL("_src"), VARL("_idx")))),
+		SETL("_idx", SUB(VARL("_idx"), UN(op_bits, 1))));
+	RzILOpEffect *non_zero = SEQ4(set_zf_clear, init_idx, loop, x86_il_set_op(0, VARL("_idx")));
+	return SEQ2(set_src, BRANCH(IS_ZERO(VARL("_src")), SETG(EFLAGS(ZF), IL_TRUE), non_zero));
+}
+
+/**
+ * \brief Compute updated bitvector for BTS, BTR, or BTC from locals `_val` and `_bit`
+ */
+static RzILOpPure *x86_il_bt_modify(X86InsMnem mnem, ut8 op_bits) {
+	RzILOpPure *mask = SHIFTL0(UN(op_bits, 1), VARL("_bit"));
+	switch (mnem) {
+	case X86_INS_BTS:
+		return LOGOR(VARL("_val"), mask);
+	case X86_INS_BTR:
+		return LOGAND(VARL("_val"), LOGNOT(mask));
+	case X86_INS_BTC:
+		return LOGXOR(VARL("_val"), mask);
+	default:
+		rz_il_op_pure_free(mask);
+		rz_warn_if_reached();
+		return NULL;
+	}
+}
+
+/**
+ * BT / BTS / BTR / BTC
+ * Bit test (and optionally set, reset, or complement)
+ * Encoding: MR, MI
+ */
+IL_LIFTER(bt) {
+	ut8 op_bytes = ins->operands[0].size;
+	ut8 op_bits = op_bytes * BITS_PER_BYTE;
+	ut8 shift_log2;
+	switch (op_bytes) {
+	case 2:
+		shift_log2 = 4;
+		break;
+	case 4:
+		shift_log2 = 5;
+		break;
+	case 8:
+		shift_log2 = 6;
+		break;
+	default:
+		rz_warn_if_reached();
+		return NULL;
+	}
+
+	bool is_mem = (ins->operands[0].type == X86_OP_MEM);
+	bool is_reg_idx = (ins->operands[1].type == X86_OP_REG);
+	bool is_modify = (ins->mnem != X86_INS_BT);
+
+	if (is_mem && is_reg_idx) {
+		RzILOpEffect *set_base = SETL("_base", x86_il_get_memaddr(ins->operands[0].mem));
+		RzILOpEffect *set_off = SETL("_off", x86_il_get_op(1));
+		RzILOpPure *word_off = SHIFTRA(VARL("_off"), U8(shift_log2));
+		RzILOpPure *byte_off = SHIFTL0(SIGNED(analysis->bits, word_off), U8(shift_log2 - 3));
+		RzILOpEffect *set_addr = SETL("_addr", ADD(VARL("_base"), byte_off));
+		RzILOpEffect *set_bit = SETL("_bit", LOGAND(UNSIGNED(8, VARL("_off")), U8(op_bits - 1)));
+		RzILOpEffect *set_val = SETL("_val", LOADW(op_bits, VARL("_addr")));
+		RzILOpEffect *set_cf = SETG(EFLAGS(CF), LSB(SHIFTR0(VARL("_val"), VARL("_bit"))));
+		if (!is_modify) {
+			return SEQ6(set_base, set_off, set_addr, set_bit, set_val, set_cf);
+		}
+		RzILOpEffect *store = STOREW(VARL("_addr"), x86_il_bt_modify(ins->mnem, op_bits));
+		return SEQ7(set_base, set_off, set_addr, set_bit, set_val, set_cf, store);
+	}
+
+	RzILOpPure *idx_raw = is_reg_idx ? UNSIGNED(8, x86_il_get_op(1)) : x86_il_get_op(1);
+	RzILOpEffect *set_bit = SETL("_bit", LOGAND(idx_raw, U8(op_bits - 1)));
+	RzILOpEffect *set_cf = SETG(EFLAGS(CF), LSB(SHIFTR0(VARL("_val"), VARL("_bit"))));
+
+	if (is_mem) {
+		RzILOpEffect *set_addr = SETL("_addr", x86_il_get_memaddr(ins->operands[0].mem));
+		RzILOpEffect *set_val = SETL("_val", LOADW(op_bits, VARL("_addr")));
+		if (!is_modify) {
+			return SEQ4(set_addr, set_bit, set_val, set_cf);
+		}
+		RzILOpEffect *store = STOREW(VARL("_addr"), x86_il_bt_modify(ins->mnem, op_bits));
+		return SEQ5(set_addr, set_bit, set_val, set_cf, store);
+	}
+
+	RzILOpEffect *set_val = SETL("_val", x86_il_get_op(0));
+	if (!is_modify) {
+		return SEQ3(set_val, set_bit, set_cf);
+	}
+	RzILOpEffect *write_reg = x86_il_set_op(0, x86_il_bt_modify(ins->mnem, op_bits));
+	return SEQ4(set_val, set_bit, set_cf, write_reg);
+}
+
+/**
+ * \brief Shared lifter for SHLD and SHRD double-precision shifts
+ */
+static RzILOpEffect *x86_il_shxd_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool is_left) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	ut8 cnt_mask = (op_bits == 64) ? 0x3f : 0x1f;
+	bool is_mem = (ins->operands[0].type == X86_OP_MEM);
+
+	RzILOpEffect *set_addr = is_mem ? SETL("_addr", x86_il_get_memaddr(ins->operands[0].mem)) : NULL;
+	RzILOpEffect *set_dst = SETL("_dst", is_mem ? LOADW(op_bits, VARL("_addr")) : x86_il_get_op(0));
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_cnt = SETL("_cnt", LOGAND(x86_il_get_op(2), U8(cnt_mask)));
+
+	RzILOpEffect *set_shifted;
+	RzILOpEffect *set_res;
+	RzILOpEffect *set_cf;
+	if (is_left) {
+		/* (0 : dst : src) << cnt -> MSB is CF, bits [2*N-1 : N] are result */
+		set_shifted = SETL("_shifted",
+			SHIFTL0(APPEND(UN(1, 0), APPEND(VARL("_dst"), VARL("_src"))), VARL("_cnt")));
+		set_res = SETL("_res", UNSIGNED(op_bits, SHIFTR0(VARL("_shifted"), U8(op_bits))));
+		set_cf = SETG(EFLAGS(CF), MSB(VARL("_shifted")));
+	} else {
+		/* (src : dst : 0) >> cnt -> LSB is CF, bits [N : 1] are result */
+		set_shifted = SETL("_shifted",
+			SHIFTR0(APPEND(APPEND(VARL("_src"), VARL("_dst")), UN(1, 0)), VARL("_cnt")));
+		set_res = SETL("_res", UNSIGNED(op_bits, SHIFTR0(VARL("_shifted"), U8(1))));
+		set_cf = SETG(EFLAGS(CF), LSB(VARL("_shifted")));
+	}
+
+	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(MSB(VARL("_res")), MSB(VARL("_dst"))));
+	RzILOpEffect *set_res_flags = x86_il_set_result_flags(VARL("_res"));
+	RzILOpEffect *write_dst = is_mem ? STOREW(VARL("_addr"), VARL("_res")) : x86_il_set_op(0, VARL("_res"));
+	RzILOpEffect *do_shift = SEQ6(set_shifted, set_res, write_dst, set_cf, set_of, set_res_flags);
+	/* In 64-bit mode, 32-bit register shld/shrd with effective count 0 still zero-extends dest while preserving flags */
+	RzILOpEffect *zero_eff = (!is_mem && op_bits == 32 && analysis->bits == 64)
+		? x86_il_set_op(0, VARL("_dst"))
+		: NOP();
+	RzILOpEffect *body = BRANCH(IS_ZERO(VARL("_cnt")), zero_eff, do_shift);
+
+	if (is_mem) {
+		return SEQ5(set_addr, set_dst, set_src, set_cnt, body);
+	}
+	return SEQ4(set_dst, set_src, set_cnt, body);
+}
+
+/**
+ * SHLD
+ * Double-precision shift left
+ * Encoding: MRI, MRC
+ */
+IL_LIFTER(shld) {
+	return x86_il_shxd_helper(ins, pc, analysis, true);
+}
+
+/**
+ * SHRD
+ * Double-precision shift right
+ * Encoding: MRI, MRC
+ */
+IL_LIFTER(shrd) {
+	return x86_il_shxd_helper(ins, pc, analysis, false);
+}
+
+/**
+ * POPCNT
+ * Return the count of number of bits set to 1
+ * Encoding: RM
+ */
+IL_LIFTER(popcnt) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpPure *cnt64 = LET("_x0", UNSIGNED(64, VARL("_src")),
+		LET("_x1", SUB(VARLP("_x0"), LOGAND(SHIFTR0(VARLP("_x0"), U8(1)), U64(0x5555555555555555ULL))),
+			LET("_x2", ADD(LOGAND(VARLP("_x1"), U64(0x3333333333333333ULL)), LOGAND(SHIFTR0(VARLP("_x1"), U8(2)), U64(0x3333333333333333ULL))),
+				LET("_x3", LOGAND(ADD(VARLP("_x2"), SHIFTR0(VARLP("_x2"), U8(4))), U64(0x0f0f0f0f0f0f0f0fULL)),
+					SHIFTR0(MUL(VARLP("_x3"), U64(0x0101010101010101ULL)), U8(56))))));
+	RzILOpPure *res = (op_bits == 64) ? cnt64 : UNSIGNED(op_bits, cnt64);
+	return SEQ8(
+		set_src,
+		x86_il_set_op(0, res),
+		SETG(EFLAGS(ZF), IS_ZERO(VARL("_src"))),
+		SETG(EFLAGS(CF), IL_FALSE),
+		SETG(EFLAGS(OF), IL_FALSE),
+		SETG(EFLAGS(SF), IL_FALSE),
+		SETG(EFLAGS(AF), IL_FALSE),
+		SETG(EFLAGS(PF), IL_FALSE));
+}
+
+/**
+ * \brief Shared lifter for TZCNT and LZCNT
+ */
+static RzILOpEffect *x86_il_zcnt_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool leading) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *init_cnt = SETL("_cnt", UN(op_bits, 0));
+	RzILOpBool *bit_set = leading
+		? MSB(SHIFTL0(VARL("_src"), VARL("_cnt")))
+		: LSB(SHIFTR0(VARL("_src"), VARL("_cnt")));
+	RzILOpEffect *loop = REPEAT(
+		AND(ULT(VARL("_cnt"), UN(op_bits, op_bits)), INV(bit_set)),
+		SETL("_cnt", ADD(VARL("_cnt"), UN(op_bits, 1))));
+	return SEQ6(
+		set_src,
+		init_cnt,
+		loop,
+		x86_il_set_op(0, VARL("_cnt")),
+		SETG(EFLAGS(CF), IS_ZERO(VARL("_src"))),
+		SETG(EFLAGS(ZF), IS_ZERO(VARL("_cnt"))));
+}
+
+/**
+ * TZCNT
+ * Count the number of trailing zero bits
+ * Encoding: RM
+ */
+IL_LIFTER(tzcnt) {
+	return x86_il_zcnt_helper(ins, pc, analysis, false);
+}
+
+/**
+ * LZCNT
+ * Count the number of leading zero bits
+ * Encoding: RM
+ */
+IL_LIFTER(lzcnt) {
+	return x86_il_zcnt_helper(ins, pc, analysis, true);
+}
+
+/**
+ * MOVBE
+ * Move data after swapping bytes
+ * Encoding: RM, MR
+ */
+IL_LIFTER(movbe) {
+	ut8 size = ins->operands[0].size;
+	if (size != 2 && size != 4 && size != 8) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+	return SEQ2(
+		SETL("_val", x86_il_get_op(1)),
+		x86_il_set_op(0, x86_il_bswap_bv(VARL("_val"), size)));
+}
+
+/**
+ * CRC32
+ * Accumulate CRC32C (Castagnoli) value
+ * Encoding: RM
+ */
+IL_LIFTER(crc32) {
+	ut8 dst_bits = ins->operands[0].size * BITS_PER_BYTE;
+	ut8 src_bits = ins->operands[1].size * BITS_PER_BYTE;
+	RzILOpPure *init_crc = (dst_bits == 32) ? x86_il_get_op(0) : UNSIGNED(32, x86_il_get_op(0));
+	RzILOpEffect *set_crc = SETL("_crc", init_crc);
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_i = SETL("_i", U8(0));
+	RzILOpEffect *step = SEQ3(
+		SETL("_crc", LOGXOR(SHIFTR0(VARL("_crc"), U8(1)), ITE(XOR(LSB(VARL("_crc")), LSB(VARL("_src"))), U32(0x82f63b78), U32(0)))),
+		SETL("_src", SHIFTR0(VARL("_src"), U8(1))),
+		SETL("_i", ADD(VARL("_i"), U8(1))));
+	RzILOpEffect *loop = REPEAT(ULT(VARL("_i"), U8(src_bits)), step);
+	RzILOpPure *res = (dst_bits == 64) ? UNSIGNED(64, VARL("_crc")) : VARL("_crc");
+	return SEQ5(set_crc, set_src, set_i, loop, x86_il_set_op(0, res));
+}
+
+/**
+ * ANDN
+ * Logical AND NOT: dst = (~src1) & src2 (BMI1)
+ * Encoding: RVM
+ */
+IL_LIFTER(andn) {
+	RzILOpEffect *set_res = SETL("_res", LOGAND(LOGNOT(x86_il_get_op(1)), x86_il_get_op(2)));
+	return SEQ6(
+		set_res,
+		x86_il_set_op(0, VARL("_res")),
+		SETG(EFLAGS(SF), MSB(VARL("_res"))),
+		SETG(EFLAGS(ZF), IS_ZERO(VARL("_res"))),
+		SETG(EFLAGS(CF), IL_FALSE),
+		SETG(EFLAGS(OF), IL_FALSE));
+}
+
+/**
+ * BEXTR
+ * Bit field extract (BMI1)
+ * Encoding: RMV
+ */
+IL_LIFTER(bextr) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_ctrl = SETL("_ctrl", x86_il_get_op(2));
+	RzILOpPure *start = UNSIGNED(8, VARL("_ctrl"));
+	RzILOpPure *len = UNSIGNED(8, SHIFTR0(VARL("_ctrl"), U8(8)));
+	RzILOpPure *mask = SUB(SHIFTL0(UN(op_bits, 1), len), UN(op_bits, 1));
+	RzILOpEffect *set_res = SETL("_res", LOGAND(SHIFTR0(VARL("_src"), start), mask));
+	return SEQ7(
+		set_src,
+		set_ctrl,
+		set_res,
+		x86_il_set_op(0, VARL("_res")),
+		SETG(EFLAGS(ZF), IS_ZERO(VARL("_res"))),
+		SETG(EFLAGS(CF), IL_FALSE),
+		SETG(EFLAGS(OF), IL_FALSE));
+}
+
+/**
+ * BLSI
+ * Extract lowest set isolated bit: dst = (-src) & src (BMI1)
+ * Encoding: VM
+ */
+IL_LIFTER(blsi) {
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_res = SETL("_res", LOGAND(NEG(VARL("_src")), VARL("_src")));
+	return SEQ7(
+		set_src,
+		set_res,
+		x86_il_set_op(0, VARL("_res")),
+		SETG(EFLAGS(ZF), IS_ZERO(VARL("_res"))),
+		SETG(EFLAGS(SF), MSB(VARL("_res"))),
+		SETG(EFLAGS(CF), NON_ZERO(VARL("_src"))),
+		SETG(EFLAGS(OF), IL_FALSE));
+}
+
+/**
+ * BLSMSK
+ * Get mask up to lowest set bit: dst = (src - 1) ^ src (BMI1)
+ * Encoding: VM
+ */
+IL_LIFTER(blsmsk) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_res = SETL("_res", LOGXOR(SUB(VARL("_src"), UN(op_bits, 1)), VARL("_src")));
+	return SEQ7(
+		set_src,
+		set_res,
+		x86_il_set_op(0, VARL("_res")),
+		SETG(EFLAGS(ZF), IL_FALSE),
+		SETG(EFLAGS(SF), MSB(VARL("_res"))),
+		SETG(EFLAGS(CF), IS_ZERO(VARL("_src"))),
+		SETG(EFLAGS(OF), IL_FALSE));
+}
+
+/**
+ * BLSR
+ * Reset lowest set bit: dst = (src - 1) & src (BMI1)
+ * Encoding: VM
+ */
+IL_LIFTER(blsr) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_res = SETL("_res", LOGAND(SUB(VARL("_src"), UN(op_bits, 1)), VARL("_src")));
+	return SEQ7(
+		set_src,
+		set_res,
+		x86_il_set_op(0, VARL("_res")),
+		SETG(EFLAGS(ZF), IS_ZERO(VARL("_res"))),
+		SETG(EFLAGS(SF), MSB(VARL("_res"))),
+		SETG(EFLAGS(CF), IS_ZERO(VARL("_src"))),
+		SETG(EFLAGS(OF), IL_FALSE));
+}
+
+/**
+ * BZHI
+ * Zero high bits starting with specified bit position (BMI2)
+ * Encoding: RMV
+ */
+IL_LIFTER(bzhi) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_idx = SETL("_idx", UNSIGNED(8, x86_il_get_op(2)));
+	RzILOpPure *mask = SUB(SHIFTL0(UN(op_bits, 1), VARL("_idx")), UN(op_bits, 1));
+	RzILOpEffect *set_res = SETL("_res", LOGAND(VARL("_src"), mask));
+	return SEQ8(
+		set_src,
+		set_idx,
+		set_res,
+		x86_il_set_op(0, VARL("_res")),
+		SETG(EFLAGS(CF), UGE(VARL("_idx"), U8(op_bits))),
+		SETG(EFLAGS(ZF), IS_ZERO(VARL("_res"))),
+		SETG(EFLAGS(SF), MSB(VARL("_res"))),
+		SETG(EFLAGS(OF), IL_FALSE));
+}
+
+/**
+ * MULX
+ * Unsigned multiply without affecting flags (BMI2)
+ * Encoding: RVM (op0 = hi, op1 = lo, op2 = src2, implicit src1 = EDX/RDX)
+ */
+IL_LIFTER(mulx) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	X86Reg src1_reg = (op_bits == 64) ? X86_REG_RDX : X86_REG_EDX;
+	RzILOpEffect *set_prod = SETL("_prod",
+		MUL(UNSIGNED(op_bits * 2, x86_il_get_reg(src1_reg)),
+			UNSIGNED(op_bits * 2, x86_il_get_op(2))));
+	/* Write low half first so high half wins when operands[0] == operands[1] (Intel SDM) */
+	RzILOpEffect *set_lo = x86_il_set_op(1, UNSIGNED(op_bits, VARL("_prod")));
+	RzILOpEffect *set_hi = x86_il_set_op(0, UNSIGNED(op_bits, SHIFTR0(VARL("_prod"), U8(op_bits))));
+	return SEQ3(set_prod, set_lo, set_hi);
+}
+
+/**
+ * RORX
+ * Rotate right logical without affecting flags (BMI2)
+ * Encoding: RMI
+ */
+IL_LIFTER(rorx) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	ut8 cnt_mask = op_bits - 1;
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_cnt = SETL("_cnt", LOGAND(x86_il_get_op(2), U8(cnt_mask)));
+	RzILOpPure *rot = LOGOR(
+		SHIFTR0(VARL("_src"), VARL("_cnt")),
+		SHIFTL0(VARL("_src"), SUB(U8(op_bits), VARL("_cnt"))));
+	return SEQ3(set_src, set_cnt, x86_il_set_op(0, rot));
+}
+
+/**
+ * SHLX / SHRX / SARX
+ * Shift without affecting flags (BMI2)
+ * Encoding: RMV
+ */
+IL_LIFTER(shxx) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	ut8 cnt_mask = op_bits - 1;
+	RzILOpPure *src = x86_il_get_op(1);
+	RzILOpPure *cnt = LOGAND(UNSIGNED(8, x86_il_get_op(2)), U8(cnt_mask));
+	RzILOpPure *res;
+	switch (ins->mnem) {
+	case X86_INS_SHLX:
+		res = SHIFTL0(src, cnt);
+		break;
+	case X86_INS_SHRX:
+		res = SHIFTR0(src, cnt);
+		break;
+	case X86_INS_SARX:
+		res = SHIFTRA(src, cnt);
+		break;
+	default:
+		rz_il_op_pure_free(src);
+		rz_il_op_pure_free(cnt);
+		rz_warn_if_reached();
+		return NULL;
+	}
+	return x86_il_set_op(0, res);
+}
+
+/**
+ * XADD
+ * Exchange and add
+ * Encoding: MR
+ */
+IL_LIFTER(xadd) {
+	ut8 op_bits = ins->operands[0].size * BITS_PER_BYTE;
+	bool is_mem = (ins->operands[0].type == X86_OP_MEM);
+	RzILOpEffect *set_addr = is_mem ? SETL("_addr", x86_il_get_memaddr(ins->operands[0].mem)) : NULL;
+	RzILOpEffect *set_dst = SETL("_dst", is_mem ? LOADW(op_bits, VARL("_addr")) : x86_il_get_op(0));
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_sum = SETL("_sum", ADD(VARL("_dst"), VARL("_src")));
+	/* Write SRC before DEST per Intel SDM so `xadd reg, reg` leaves sum in reg */
+	RzILOpEffect *write_src = x86_il_set_op(1, VARL("_dst"));
+	RzILOpEffect *write_dst = is_mem ? STOREW(VARL("_addr"), VARL("_sum")) : x86_il_set_op(0, VARL("_sum"));
+	RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_sum"));
+	RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_sum"), VARL("_dst"), VARL("_src"), true);
+	if (is_mem) {
+		return SEQ8(set_addr, set_dst, set_src, set_sum, write_src, write_dst, res_flags, arith_flags);
+	}
+	return SEQ7(set_dst, set_src, set_sum, write_src, write_dst, res_flags, arith_flags);
+}
+
+/**
+ * CMPXCHG
+ * Compare and exchange
+ * Encoding: MR
+ */
+IL_LIFTER(cmpxchg) {
+	ut8 op_bytes = ins->operands[0].size;
+	ut8 op_bits = op_bytes * BITS_PER_BYTE;
+	X86Reg acc_reg;
+	switch (op_bytes) {
+	case 1:
+		acc_reg = X86_REG_AL;
+		break;
+	case 2:
+		acc_reg = X86_REG_AX;
+		break;
+	case 4:
+		acc_reg = X86_REG_EAX;
+		break;
+	case 8:
+		acc_reg = X86_REG_RAX;
+		break;
+	default:
+		rz_warn_if_reached();
+		return NULL;
+	}
+
+	bool is_mem = (ins->operands[0].type == X86_OP_MEM);
+	RzILOpEffect *set_addr = is_mem ? SETL("_addr", x86_il_get_memaddr(ins->operands[0].mem)) : NULL;
+	RzILOpEffect *set_dst = SETL("_dst", is_mem ? LOADW(op_bits, VARL("_addr")) : x86_il_get_op(0));
+	RzILOpEffect *set_src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *set_acc = SETL("_acc", x86_il_get_reg(acc_reg));
+	RzILOpEffect *set_diff = SETL("_diff", SUB(VARL("_acc"), VARL("_dst")));
+	RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_diff"), VARL("_acc"), VARL("_dst"), false);
+	RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_diff"));
+	RzILOpEffect *on_eq = is_mem ? STOREW(VARL("_addr"), VARL("_src")) : x86_il_set_op(0, VARL("_src"));
+	RzILOpEffect *on_ne = x86_il_set_reg(acc_reg, VARL("_dst"));
+	RzILOpEffect *branch = BRANCH(IS_ZERO(VARL("_diff")), on_eq, on_ne);
+	if (is_mem) {
+		return SEQ8(set_addr, set_dst, set_src, set_acc, set_diff, arith_flags, res_flags, branch);
+	}
+	return SEQ7(set_dst, set_src, set_acc, set_diff, arith_flags, res_flags, branch);
 }
 
 #include <rz_il/rz_il_opbuilder_end.h>
