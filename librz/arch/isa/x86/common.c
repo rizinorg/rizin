@@ -617,6 +617,10 @@ RZ_IPI RzILOpPure *x86_il_get_reg_bits(X86Reg reg, int bits, uint64_t pc) {
 	} else if ((ind = get_extreg_ind(reg)) != -1 && bits == 64) {
 		struct extreg_lookup_helper_t entry = extreg_lookup_table[ind];
 		return entry.get_handler(entry.base_reg, bits);
+	} else if (reg >= X86_REG_XMM0 && reg <= X86_REG_XMM15) {
+		/* XMM registers alias the low 128 bits of the bound 256-bit YMM registers. */
+		X86Reg ymm = X86_REG_YMM0 + (reg - X86_REG_XMM0);
+		return UNSIGNED(128, VARG(x86_registers[ymm]));
 	}
 
 	return VARG(x86_registers[reg]);
@@ -642,6 +646,12 @@ RZ_IPI RzILOpEffect *x86_il_set_reg_bits(X86Reg reg, RZ_OWN RZ_NONNULL RzILOpPur
 	} else if ((ind = get_extreg_ind(reg)) != -1 && bits == 64) {
 		struct extreg_lookup_helper_t entry = extreg_lookup_table[ind];
 		return entry.set_handler(entry.base_reg, UNSIGNED(64, val), bits);
+	} else if (reg >= X86_REG_XMM0 && reg <= X86_REG_XMM15) {
+		/* Legacy SSE writes update bits [127:0] and preserve bits [255:128] of YMM. */
+		X86Reg ymm = X86_REG_YMM0 + (reg - X86_REG_XMM0);
+		const char *name = x86_registers[ymm];
+		RzILOpPure *hi = CAST(128, IL_FALSE, SHIFTR0(VARG(name), U8(128)));
+		return SETG(name, APPEND(hi, val));
 	}
 
 	return SETG(x86_registers[reg], val);
