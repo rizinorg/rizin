@@ -6,6 +6,7 @@
 #include "il_ops.inc"
 #include "il_fp_ops.inc"
 #include "il_sse_ops.inc"
+#include "il_aes_ops.inc"
 
 #define COMMON_REGS \
 	"cs", /* X86_REG_CS */ \
@@ -375,6 +376,15 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_PCMPEQB] = x86_il_pcmpeqb,
 	[X86_INS_PSHUFD] = x86_il_pshufd,
 	[X86_INS_PSHUFB] = x86_il_pshufb,
+
+	/* AES-NI and PCLMULQDQ 128-bit instructions */
+	[X86_INS_AESENC] = x86_il_aesenc,
+	[X86_INS_AESENCLAST] = x86_il_aesenclast,
+	[X86_INS_AESDEC] = x86_il_aesdec,
+	[X86_INS_AESDECLAST] = x86_il_aesdeclast,
+	[X86_INS_AESIMC] = x86_il_aesimc,
+	[X86_INS_AESKEYGENASSIST] = x86_il_aeskeygenassist,
+	[X86_INS_PCLMULQDQ] = x86_il_pclmulqdq,
 
 	/* unimplemented instructions */
 	[X86_INS_IRET] = x86_il_unimpl,

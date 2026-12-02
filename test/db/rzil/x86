@@ -1599,3 +1599,130 @@ r11 = 0x000000000000000d
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86-64 RzIL AES-NI FIPS 197 AES-128 key expansion, encrypt, aesimc, and decrypt
+FILE=malloc://0x1000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+# NIST FIPS 197 Appendix B / C.1 key and plaintext
+wx 2b7e151628aed2a6abf7158809cf4f3c @ 0x800
+wx 3243f6a8885a308d313198a2e0370734 @ 0x810
+# pshufb mask for left-shift by 4 bytes
+wx 80808080000102030405060708090a0b @ 0x820
+ar rax=0x800
+ar rbx=0x900
+ar rcx=0x810
+ar rdx=0x820
+ar rsi=0x830
+ar rdi=0x840
+# Key expansion (10 rounds via aeskeygenassist + pshufd + pshufb + pxor)
+wx f3440f6f32f30f6f08f30f7f8b00000000660f3adfd101660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b10000000660f3adfd102660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b20000000660f3adfd104660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b30000000660f3adfd108660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b40000000660f3adfd110660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b50000000660f3adfd120660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b60000000660f3adfd140660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b70000000660f3adfd180660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b80000000660f3adfd11b660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8b90000000660f3adfd136660f70d2ff660f6fd966410f3800de660fefcb66410f3800de660fefcb66410f3800de660fefcb660fefcaf30f7f8ba0000000 @ 0
+# 10-round encryption (pxor + 9x aesenc + aesenclast)
+wx f30f6f01660fef8300000000660f38dc8310000000660f38dc8320000000660f38dc8330000000660f38dc8340000000660f38dc8350000000660f38dc8360000000660f38dc8370000000660f38dc8380000000660f38dc8390000000660f38dd83a0000000f30f7f06 @ 0x24b
+# 10-round decryption (pxor + 9x (aesimc xmm8 + aesdec) + aesdeclast)
+wx 660fef83a000000066440f38db839000000066410f38dec066440f38db838000000066410f38dec066440f38db837000000066410f38dec066440f38db836000000066410f38dec066440f38db835000000066410f38dec066440f38db834000000066410f38dec066440f38db833000000066410f38dec066440f38db832000000066410f38dec066440f38db831000000066410f38dec0660f38df8300000000f30f7f07 @ 0x2b5
+aezs 147
+echo rk10
+p8 16 @ 0x9a0
+echo ct
+p8 16 @ 0x830
+echo pt
+p8 16 @ 0x840
+EOF
+EXPECT=<<EOF
+rk10
+d014f9a8c9ee2589e13f0cc8b6630ca6
+ct
+3925841d02dc09fbdc118597196a0b32
+pt
+3243f6a8885a308d313198a2e0370734
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL PCLMULQDQ all selector modes and GHASH multiplication
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+aezi
+wx 1300000000000000efcdab8967452301 @ 0x100
+wx 07000000000000001032547698badcfe @ 0x110
+wx 66e94bd4ef8a2c3b884cfa59ca342b2e @ 0x120
+ar rax=0x100
+ar rbx=0x110
+ar rcx=0x120
+# movdqu/movdqa setup + pclmulqdq imm8 = 0x00, 0x01, 0x10, 0x11 (mem), GHASH self-mul 0x10
+wx f30f6f00f30f6f0b660f6fd0660f6fd866440f6fc0660f3a44c100660f3a44d101660f3a44d91066440f3a440311f3440f6f0966450f3a44c910 @ 0
+aezs 11
+ar xmm0
+ar xmm2
+ar xmm3
+ar xmm8
+ar xmm9
+EOF
+EXPECT=<<EOF
+xmm0 = 0x00000000000000000000000000000079
+xmm2 = 0x000000000000000007e8da36bc53618d
+xmm3 = 0x000000000000000eeeae662fffbf7730
+xmm8 = 0x00e038d8688850b040a0789828c810f0
+xmm9 = 0x0620eb9d646973e576fcff6172c0d030
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-32 RzIL AES-NI and PCLMULQDQ execution and 16-bit fallback
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+e analysis.arch=x86
+e analysis.bits=32
+aezi
+wx 660f38dcc1660f38ddc1660f38dec1660f38dfc1660f38dbc1660f3adfc101660f3a44c100 @ 0
+ar xmm0l=0x313198a2e0370734
+ar xmm0h=0x3243f6a8885a308d
+ar xmm1l=0xabf7158809cf4f3c
+ar xmm1h=0x2b7e151628aed2a6
+aezs 7
+ar xmm0
+e asm.bits=16
+e analysis.bits=16
+ao 7 @ 0~rzil
+echo fallback_ok
+EOF
+EXPECT=<<EOF
+xmm0 = 0x7d977dc0623df5a399fe3f58882371f0
+fallback_ok
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL AES-NI execution on real Go ELF binary
+FILE=bins/elf/analysis/go_stripped2
+CMDS=<<EOF
+aezi @ 0x00454ecc
+ar xmm0l=0x313198a2e0370734
+ar xmm0h=0x3243f6a8885a308d
+aezs 1
+ar xmm0
+aezi @ 0x00454fad
+ar xmm8l=0x313198a2e0370734
+ar xmm8h=0x3243f6a8885a308d
+ar xmm0l=0xabf7158809cf4f3c
+ar xmm0h=0x2b7e151628aed2a6
+aezs 1
+ar xmm8
+EOF
+EXPECT=<<EOF
+xmm0 = 0xfe86336022389bacb8036521766b6953
+xmm8 = 0xe7bbd0de82cc798722c5e80b9f93215b
+EOF
+EXPECT_ERR=
+RUN
