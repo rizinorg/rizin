@@ -1329,6 +1329,8 @@ bool test_histogram_interactive_horizontal_empty(void) {
 	RzHistogramInteractive *hist = make_visual_hist(0, 80, 20, opts, cons);
 	mu_assert_notnull(hist, "hist new");
 	mu_assert_null(rz_histogram_interactive_horizontal(hist, data), "No value, no chart");
+	hist->size = -1;
+	mu_assert_null(rz_histogram_interactive_horizontal(hist, data), "Negative size, no chart");
 	free_visual_hist(hist);
 	rz_cons_free(cons);
 	mu_end;
