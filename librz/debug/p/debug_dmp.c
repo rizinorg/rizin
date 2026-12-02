@@ -233,31 +233,12 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 	return true;
 }
 
-static void dmp_register_target(RzDebug *dbg, DmpCtx *ctx) {
-	int pid = ctx->windctx.target.uniqueid;
-	if (rz_debug_process_find(dbg, pid)) {
-		return;
-	}
-	RzDebugProcess *proc = rz_debug_process_new(ctx->windctx.target.name, pid, -1, RZ_DBG_PROC_STOP);
-	if (!proc) {
-		return;
-	}
-	if (!rz_list_append(dbg->processes, proc)) {
-		rz_debug_process_free(proc);
-		return;
-	}
-	RzDebugThread *th = rz_debug_thread_new(ctx->windctx.target_thread.uniqueid, pid, RZ_DBG_THREAD_STOP, 0);
-	if (th && !rz_debug_thread_add(dbg, proc, th)) {
-		rz_debug_thread_free(th);
-	}
-}
-
 static int rz_debug_dmp_attach(RzDebug *dbg, int pid) {
 	DmpCtx *ctx = dbg->plugin_data;
 	if (ctx->type == DMP_DUMPTYPE_TRIAGE) {
 		dbg->pid = ctx->windctx.target.uniqueid;
 		dbg->tid = ctx->windctx.target_thread.uniqueid;
-		dmp_register_target(dbg, ctx);
+		winkd_register_target(dbg, &ctx->windctx);
 		return dbg->pid;
 	}
 	const ut64 current_thread_offset = ctx->windctx.is_64bit ? 8 : 4;
@@ -284,7 +265,7 @@ static int rz_debug_dmp_attach(RzDebug *dbg, int pid) {
 
 	dbg->pid = ctx->windctx.target.uniqueid;
 	dbg->tid = ctx->windctx.target_thread.uniqueid;
-	dmp_register_target(dbg, ctx);
+	winkd_register_target(dbg, &ctx->windctx);
 	return ctx->windctx.target.uniqueid;
 }
 
@@ -752,17 +733,6 @@ static char *rz_debug_dmp_reg_profile(RzDebug *dbg) {
 	}
 #include "native/reg/windows-x86.h"
 	return NULL;
-}
-
-static RzDebugThreadState winkd_thread_state(char status) {
-	switch (status) {
-	case 'r':
-		return RZ_DBG_THREAD_RUN;
-	case 's':
-		return RZ_DBG_THREAD_STOP;
-	default:
-		return RZ_DBG_THREAD_UNKNOWN;
-	}
 }
 
 static RzList /*<RzDebugThread *>*/ *rz_debug_dmp_threads(RzDebug *dbg, int pid) {
