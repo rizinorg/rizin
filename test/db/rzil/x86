@@ -1599,3 +1599,46 @@ r11 = 0x000000000000000d
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86-64 RzIL AES-NI and PCLMULQDQ self-checking binary and 16-bit fallback
+FILE=bins/elf/x86_64_aesni_rzil
+TIMEOUT=30
+CMDS=<<EOF
+e io.cache=true
+aezi
+aezsu loc.pass
+ar rdi
+e asm.bits=16
+e analysis.bits=16
+ao 4 @ loc.nonrex_aes_pclmul~rzil
+echo fallback_ok
+EOF
+EXPECT=<<EOF
+rdi = 0x0000000000000000
+fallback_ok
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL AES-NI execution on real Go ELF binary
+FILE=bins/elf/analysis/go_stripped2
+CMDS=<<EOF
+aezi @ 0x00454ecc
+ar xmm0l=0x313198a2e0370734
+ar xmm0h=0x3243f6a8885a308d
+aezs 1
+ar xmm0
+aezi @ 0x00454fad
+ar xmm8l=0x313198a2e0370734
+ar xmm8h=0x3243f6a8885a308d
+ar xmm0l=0xabf7158809cf4f3c
+ar xmm0h=0x2b7e151628aed2a6
+aezs 1
+ar xmm8
+EOF
+EXPECT=<<EOF
+xmm0 = 0xfe86336022389bacb8036521766b6953
+xmm8 = 0xe7bbd0de82cc798722c5e80b9f93215b
+EOF
+EXPECT_ERR=
+RUN
