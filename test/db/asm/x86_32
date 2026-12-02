@@ -49,7 +49,7 @@ d "bts dword [eax], eax" 0fab00
 d "call 0x4" 66e80000
 d "call 0x5" e800000000
 d "call dword [eax]" ff10
-d "cbw" 6698 0x0 (set eax (| (& (var eax) (~ (bv 32 0xffff))) (cast 32 false (cast 16 false (cast 8 false (var eax))))))
+d "cbw" 6698 0x0 (set eax (| (& (var eax) (~ (bv 32 0xffff))) (cast 32 false (cast 16 (msb (cast 8 false (var eax))) (cast 8 false (var eax))))))
 d "cdq" 99
 d "clc" f8 0x0 (set cf false)
 d "cld" fc 0x0 (set df false)
