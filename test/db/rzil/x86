@@ -1468,13 +1468,13 @@ rax = 0x81
 EOF
 RUN
 
-NAME=x86-64 SSE2/SSSE3 packed integer and xmm8-xmm15 RzIL self-checking binary
+NAME=x86-64 SSE2/SSSE3/SSE4.1 moves, masks, and shifts RzIL self-checking binary
 FILE=bins/elf/x86_64_sse_rzil
 TIMEOUT=30
 CMDS=<<EOF
 e io.cache=true
 aezi
-aezsu loc.test_sse_moves_bitwise
+aezsu loc.test_sse_cmp_blend_minmax
 ar rdi
 EOF
 EXPECT=<<EOF
@@ -1552,3 +1552,44 @@ EOF
 EXPECT_ERR=
 RUN
 
+NAME=x86-64 SSE shift saturation, count>=2^32, and palignr >=16/>=32
+FILE=malloc://0x100
+ARGS=-ax86 -b64
+CMDS=<<EOF
+wx 660f71f011660f71e010660f73f810660f3a0fc110660f3a0fc120660fd1c2660fe1c2 @ 0x0
+aezi
+ar rip=0
+ar xmm0=0x80017fff80017fff
+aezs
+ar xmm0
+ar xmm0=0x80017fff80017fff
+aezs
+ar xmm0
+ar xmm0=0x090a0b0c0d0e0f10
+aezs
+ar xmm0
+ar xmm0=0x99aabbccddeeff00
+ar xmm1=0x090a0b0c0d0e0f10
+aezs
+ar xmm0
+aezs
+ar xmm0
+ar xmm0=0x80017fff80017fff
+ar xmm2=0x100000000
+aezs
+ar xmm0
+ar xmm0=0x80017fff80017fff
+aezs
+ar xmm0
+EOF
+EXPECT=<<EOF
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x0000000000000000ffff0000ffff0000
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x000000000000000099aabbccddeeff00
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x0000000000000000ffff0000ffff0000
+EOF
+EXPECT_ERR=
+RUN
