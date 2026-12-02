@@ -4,12 +4,13 @@
 /**
  * \file il_sse_ops.inc
  *
- * Contains the IL implementations for x86 SSE/SSE2 scalar floating point
- * instructions, i.e. the ones operating on the low element of an XMM register
- * (the `*sd` doubles and `*ss` singles) plus the scalar conversions between
- * integers and floats.
+ * Contains the IL implementations for x86 SSE/SSE2/SSSE3/SSE4.1 instructions:
+ *  - Scalar floating-point arithmetic, conversions, and comparisons (`*sd`, `*ss`,
+ *    `cvt*`, `comis*`, `ucomis*`).
+ *  - 128-bit packed moves, bitwise logic, packed integer arithmetic, byte/dword
+ *    shuffles, masks, lane extract/insert, zero/sign-extending loads, and shifts.
  *
- * The legacy (non-VEX) encodings leave the upper bits of the destination XMM
+ * Legacy (non-VEX) scalar encodings leave the upper bits of the destination XMM
  * register unmodified, which is what these lifters emulate.
  *
  * Rounding follows the MXCSR default (round to nearest, ties to even). MXCSR is
@@ -19,7 +20,6 @@
  *
  * References:
  *  - Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 2
- *    (ADDSD, ADDSS, ..., CVTSI2SD, CVTTSD2SI, ...)
  */
 
 #include "common.h"
@@ -382,13 +382,20 @@ static RzILOpEffect *x86_il_set_xmm128_op(X86Op op, RZ_OWN RZ_NONNULL RzILOpBitV
 }
 
 /**
- * \brief Extract lane \p idx of width \p lane_bits from 64-bit local variable \p name.
+ * \brief Extract lane \p idx of width \p lane_bits from local variable \p name.
  */
-static RzILOpBitVector *x86_il_extract_lane64(const char *name, ut32 idx, ut32 lane_bits) {
+static RzILOpBitVector *x86_il_extract_lane(const char *name, ut32 idx, ut32 lane_bits) {
 	if (idx == 0) {
 		return CAST(lane_bits, IL_FALSE, VARLP(name));
 	}
 	return CAST(lane_bits, IL_FALSE, SHIFTR0(VARLP(name), U8((ut8)(idx * lane_bits))));
+}
+
+/**
+ * \brief Extract lane \p idx of width \p lane_bits from 64-bit local variable \p name.
+ */
+static RzILOpBitVector *x86_il_extract_lane64(const char *name, ut32 idx, ut32 lane_bits) {
+	return x86_il_extract_lane(name, idx, lane_bits);
 }
 
 /**
@@ -402,7 +409,7 @@ static RzILOpBitVector *x86_il_let_xmm_halves(const char *full_name, const char 
 }
 
 /**
- * MOVDQA, MOVDQU, MOVAPS, MOVUPS
+ * MOVDQA, MOVDQU, MOVAPS, MOVUPS, MOVAPD, MOVUPD, MOVNTDQ, MOVNTDQA
  * Move 128-bit packed data between XMM registers and 128-bit memory operands.
  */
 IL_LIFTER(sse_mov128) {
@@ -412,6 +419,191 @@ IL_LIFTER(sse_mov128) {
 	}
 	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
 	return x86_il_set_xmm128_op(ins->operands[0], src, analysis->bits, pc);
+}
+
+/**
+ * \brief Lift `MOVD` (32-bit) and `MOVQ` (64-bit) moves involving XMM registers.
+ *
+ * Writing to an XMM register zero-extends the upper bits to 128 bits.
+ * Writing to a GPR or memory operand writes the low \p width_bits bits
+ * (32-bit GPR writes in 64-bit mode zero-extend to 64 bits via `x86_il_set_op`).
+ */
+static RzILOpEffect *x86_il_sse_mov_scalar_int(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 width_bits) {
+	bool dst_xmm = x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits);
+	bool src_xmm = x86_il_is_bound_xmm_reg(ins->operands[1], analysis->bits);
+	if (!dst_xmm && !src_xmm) {
+		return NULL;
+	}
+	if (dst_xmm) {
+		RzILOpBitVector *val = src_xmm
+			? CAST(width_bits, IL_FALSE, x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc))
+			: x86_il_get_op(1);
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, UNSIGNED(128, val), analysis->bits);
+	}
+	RzILOpBitVector *val = CAST(width_bits, IL_FALSE, x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc));
+	return x86_il_set_op(0, val);
+}
+
+/**
+ * MOVD
+ * Move doubleword between XMM register and 32-bit GPR or memory operand.
+ */
+IL_LIFTER(movd) {
+	return x86_il_sse_mov_scalar_int(ins, pc, analysis, 32);
+}
+
+/**
+ * MOVQ
+ * Move quadword between XMM register and XMM/64-bit GPR/memory operand.
+ */
+IL_LIFTER(movq) {
+	return x86_il_sse_mov_scalar_int(ins, pc, analysis, 64);
+}
+
+/**
+ * \brief Lift scalar SSE `MOVSS` (32-bit) and `MOVSD` (64-bit).
+ *
+ * Register-to-register moves preserve the upper bits of the destination XMM;
+ * memory loads zero-extend to 128 bits; memory stores write the low scalar.
+ */
+static RzILOpEffect *x86_il_sse_mov_scalar(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 width_bits) {
+	bool dst_xmm = x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits);
+	bool src_xmm = x86_il_is_bound_xmm_reg(ins->operands[1], analysis->bits);
+	if (!dst_xmm && !src_xmm) {
+		return NULL;
+	}
+	if (dst_xmm) {
+		if (src_xmm) {
+			RzILOpBitVector *low = CAST(width_bits, IL_FALSE,
+				x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc));
+			RzILOpBitVector *high = CAST(128 - width_bits, IL_FALSE,
+				SHIFTR0(x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc), U8((ut8)width_bits)));
+			return x86_il_set_reg_bits(ins->operands[0].reg.value, APPEND(high, low), analysis->bits);
+		}
+		if (ins->operands[1].type != X86_OP_MEM) {
+			return NULL;
+		}
+		RzILOpBitVector *low = LOADW(width_bits, x86_il_get_memaddr_bits(ins->operands[1].mem, analysis->bits, pc));
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, UNSIGNED(128, low), analysis->bits);
+	}
+	if (ins->operands[0].type != X86_OP_MEM) {
+		return NULL;
+	}
+	RzILOpBitVector *low = CAST(width_bits, IL_FALSE,
+		x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc));
+	return x86_il_set_mem_bits(ins->operands[0].mem, low, analysis->bits, pc);
+}
+
+/**
+ * MOVSS
+ * Move scalar single-precision floating-point value.
+ */
+IL_LIFTER(movss) {
+	return x86_il_sse_mov_scalar(ins, pc, analysis, 32);
+}
+
+/**
+ * MOVSD (string or SSE2 scalar double)
+ * Dispatch SSE2 `movsd` (which always has at least one XMM register operand)
+ * to `x86_il_sse_mov_scalar`, preserving string `movsd` (`A5`) otherwise.
+ */
+IL_LIFTER(sse_or_str_movsd) {
+	if (ins->operands[0].type == X86_OP_REG || ins->operands[1].type == X86_OP_REG) {
+		return x86_il_sse_mov_scalar(ins, pc, analysis, 64);
+	}
+	return x86_il_movsd(ins, pc, analysis, ctx);
+}
+
+/**
+ * MOVDDUP
+ * Duplicate low 64-bit lane from XMM/m64 into both 64-bit lanes of destination XMM.
+ */
+IL_LIFTER(movddup) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) ||
+		!x86_il_is_scalar_xmm_op(ins->operands[1], analysis->bits)) {
+		return NULL;
+	}
+	RzILOpBitVector *low = ins->operands[1].type == X86_OP_REG
+		? CAST(64, IL_FALSE, x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc))
+		: LOADW(64, x86_il_get_memaddr_bits(ins->operands[1].mem, analysis->bits, pc));
+	RzILOpBitVector *val = LET("_lo", low, APPEND(VARLP("_lo"), VARLP("_lo")));
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
+}
+
+/**
+ * MOVLHPS
+ * Move low 64 bits of source XMM to high 64 bits of destination XMM (low 64 bits preserved).
+ */
+IL_LIFTER(movlhps) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) ||
+		!x86_il_is_bound_xmm_reg(ins->operands[1], analysis->bits)) {
+		return NULL;
+	}
+	RzILOpBitVector *dst_lo = CAST(64, IL_FALSE, x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc));
+	RzILOpBitVector *src_lo = CAST(64, IL_FALSE, x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc));
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, APPEND(src_lo, dst_lo), analysis->bits);
+}
+
+/**
+ * MOVHLPS
+ * Move high 64 bits of source XMM to low 64 bits of destination XMM (high 64 bits preserved).
+ */
+IL_LIFTER(movhlps) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) ||
+		!x86_il_is_bound_xmm_reg(ins->operands[1], analysis->bits)) {
+		return NULL;
+	}
+	RzILOpBitVector *dst_hi = CAST(64, IL_FALSE,
+		SHIFTR0(x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc), U8(64)));
+	RzILOpBitVector *src_hi = CAST(64, IL_FALSE,
+		SHIFTR0(x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc), U8(64)));
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, APPEND(dst_hi, src_hi), analysis->bits);
+}
+
+/**
+ * \brief Lift `MOVLPS`/`MOVLPD` (\p high == false) and `MOVHPS`/`MOVHPD` (\p high == true).
+ */
+static RzILOpEffect *x86_il_sse_mov_half(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool high) {
+	bool dst_xmm = x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits);
+	bool src_xmm = x86_il_is_bound_xmm_reg(ins->operands[1], analysis->bits);
+	if (!dst_xmm && !src_xmm) {
+		return NULL;
+	}
+	if (dst_xmm) {
+		if (ins->operands[1].type != X86_OP_MEM) {
+			return NULL;
+		}
+		RzILOpBitVector *mem64 = LOADW(64, x86_il_get_memaddr_bits(ins->operands[1].mem, analysis->bits, pc));
+		RzILOpBitVector *dst = x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc);
+		RzILOpBitVector *val = high
+			? APPEND(mem64, CAST(64, IL_FALSE, dst))
+			: APPEND(CAST(64, IL_FALSE, SHIFTR0(dst, U8(64))), mem64);
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
+	}
+	if (ins->operands[0].type != X86_OP_MEM) {
+		return NULL;
+	}
+	RzILOpBitVector *src = x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc);
+	RzILOpBitVector *half = high
+		? CAST(64, IL_FALSE, SHIFTR0(src, U8(64)))
+		: CAST(64, IL_FALSE, src);
+	return x86_il_set_mem_bits(ins->operands[0].mem, half, analysis->bits, pc);
+}
+
+/**
+ * MOVLPS, MOVLPD
+ * Move low 64-bit half between XMM register and m64 (preserving upper 64 bits on load).
+ */
+IL_LIFTER(movlps) {
+	return x86_il_sse_mov_half(ins, pc, analysis, false);
+}
+
+/**
+ * MOVHPS, MOVHPD
+ * Move high 64-bit half between XMM register and m64 (preserving lower 64 bits on load).
+ */
+IL_LIFTER(movhps) {
+	return x86_il_sse_mov_half(ins, pc, analysis, true);
 }
 
 /**
@@ -444,7 +636,7 @@ static RzILOpEffect *x86_il_sse_packed_bitwise(const X86ILIns *ins, ut64 pc, RzA
 }
 
 /**
- * PXOR
+ * PXOR, XORPS, XORPD
  * Bitwise logical XOR of 128-bit XMM operands.
  */
 IL_LIFTER(pxor) {
@@ -452,7 +644,7 @@ IL_LIFTER(pxor) {
 }
 
 /**
- * PAND
+ * PAND, ANDPS, ANDPD
  * Bitwise logical AND of 128-bit XMM operands.
  */
 IL_LIFTER(pand) {
@@ -460,7 +652,7 @@ IL_LIFTER(pand) {
 }
 
 /**
- * PANDN
+ * PANDN, ANDNPS, ANDNPD
  * Bitwise logical AND NOT (`(~dst) & src`) of 128-bit XMM operands.
  */
 IL_LIFTER(pandn) {
@@ -468,7 +660,7 @@ IL_LIFTER(pandn) {
 }
 
 /**
- * POR
+ * POR, ORPS, ORPD
  * Bitwise logical OR of 128-bit XMM operands.
  */
 IL_LIFTER(por) {
@@ -672,6 +864,383 @@ IL_LIFTER(pshufb) {
 	RzILOpBitVector *val = x86_il_let_xmm_halves("_dst", "_dst_lo", "_dst_hi", dst,
 		x86_il_let_xmm_halves("_src", "_src_lo", "_src_hi", src, APPEND(hi64, lo64)));
 	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * PMOVMSKB
+ * Create a 16-bit mask from the most significant bit of each byte lane in XMM,
+ * zero-extended into the destination 32/64-bit GPR.
+ */
+IL_LIFTER(pmovmskb) {
+	if (ins->operands[0].type != X86_OP_REG ||
+		!x86_il_is_bound_xmm_reg(ins->operands[1], analysis->bits)) {
+		return NULL;
+	}
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 16; i++) {
+		RzILOpBitVector *bit = BOOL_TO_BV(MSB(x86_il_extract_lane("_src", i, 8)), 1);
+		acc = acc ? APPEND(bit, acc) : bit;
+	}
+	RzILOpBitVector *src = x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc);
+	ut32 dst_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpBitVector *mask = UNSIGNED(dst_bits, LET("_src", src, acc));
+	return x86_il_set_op(0, mask);
+}
+
+/**
+ * \brief Lift `PEXTRB`, `PEXTRW`, `PEXTRD`, and `PEXTRQ` for a given \p lane_bits width.
+ */
+static RzILOpEffect *x86_il_sse_pextr(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[1], analysis->bits) ||
+		ins->operands[2].type != X86_OP_IMM ||
+		(ins->operands[0].type != X86_OP_REG && ins->operands[0].type != X86_OP_MEM)) {
+		return NULL;
+	}
+	ut32 lanes = 128 / lane_bits;
+	ut32 idx = (ut32)ins->operands[2].imm.value.u & (lanes - 1);
+	RzILOpBitVector *src = x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc);
+	RzILOpBitVector *shifted = idx == 0 ? src : SHIFTR0(src, U8((ut8)(idx * lane_bits)));
+	RzILOpBitVector *lane = CAST(lane_bits, IL_FALSE, shifted);
+	if (ins->operands[0].type == X86_OP_REG) {
+		ut32 dst_bits = ins->operands[0].size * BITS_PER_BYTE;
+		if (dst_bits > lane_bits) {
+			lane = UNSIGNED(dst_bits, lane);
+		}
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, lane, analysis->bits);
+	}
+	return x86_il_set_mem_bits(ins->operands[0].mem, lane, analysis->bits, pc);
+}
+
+/**
+ * PEXTRB
+ * Extract byte lane from XMM register into GPR (zero-extended) or m8.
+ */
+IL_LIFTER(pextrb) {
+	return x86_il_sse_pextr(ins, pc, analysis, 8);
+}
+
+/**
+ * PEXTRW
+ * Extract word lane from XMM register into GPR (zero-extended) or m16.
+ */
+IL_LIFTER(pextrw) {
+	return x86_il_sse_pextr(ins, pc, analysis, 16);
+}
+
+/**
+ * PEXTRD
+ * Extract doubleword lane from XMM register into r32 or m32.
+ */
+IL_LIFTER(pextrd) {
+	return x86_il_sse_pextr(ins, pc, analysis, 32);
+}
+
+/**
+ * PEXTRQ
+ * Extract quadword lane from XMM register into r64 or m64.
+ */
+IL_LIFTER(pextrq) {
+	return x86_il_sse_pextr(ins, pc, analysis, 64);
+}
+
+/**
+ * \brief Lift `PINSRB`, `PINSRW`, `PINSRD`, and `PINSRQ` for a given \p lane_bits width.
+ */
+static RzILOpEffect *x86_il_sse_pinsr(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) ||
+		ins->operands[2].type != X86_OP_IMM ||
+		(ins->operands[1].type != X86_OP_REG && ins->operands[1].type != X86_OP_MEM)) {
+		return NULL;
+	}
+	ut32 lanes = X86_XMM_BITS / lane_bits;
+	ut32 idx = (ut32)ins->operands[2].imm.value.u & (lanes - 1);
+	ut8 shift = (ut8)(idx * lane_bits);
+	RzILOpBitVector *val;
+	if (ins->operands[1].type == X86_OP_REG) {
+		RzILOpBitVector *raw = x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc);
+		ut32 src_bits = ins->operands[1].size * BITS_PER_BYTE;
+		val = src_bits == lane_bits ? raw : CAST(lane_bits, IL_FALSE, raw);
+	} else {
+		val = LOADW(lane_bits, x86_il_get_memaddr_bits(ins->operands[1].mem, analysis->bits, pc));
+	}
+	RzILOpBitVector *dst = x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc);
+	ut64 lane_mask = lane_bits == X86_XMM_HALF_BITS ? UT64_MAX : ((1ULL << lane_bits) - 1ULL);
+	ut64 lo_clear = shift < X86_XMM_HALF_BITS ? ~(lane_mask << shift) : UT64_MAX;
+	ut64 hi_clear = shift >= X86_XMM_HALF_BITS ? ~(lane_mask << (shift - X86_XMM_HALF_BITS)) : UT64_MAX;
+	RzILOpBitVector *clear_mask = APPEND(U64(hi_clear), U64(lo_clear));
+	RzILOpBitVector *placed = UNSIGNED(X86_XMM_BITS, val);
+	if (shift != 0) {
+		placed = SHIFTL0(placed, U8(shift));
+	}
+	RzILOpBitVector *res = LOGOR(LOGAND(dst, clear_mask), placed);
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, res, analysis->bits);
+}
+
+/**
+ * PINSRB
+ * Insert byte from GPR/m8 into selected byte lane of destination XMM.
+ */
+IL_LIFTER(pinsrb) {
+	return x86_il_sse_pinsr(ins, pc, analysis, 8);
+}
+
+/**
+ * PINSRW
+ * Insert word from GPR/m16 into selected word lane of destination XMM.
+ */
+IL_LIFTER(pinsrw) {
+	return x86_il_sse_pinsr(ins, pc, analysis, 16);
+}
+
+/**
+ * PINSRD
+ * Insert doubleword from r32/m32 into selected doubleword lane of destination XMM.
+ */
+IL_LIFTER(pinsrd) {
+	return x86_il_sse_pinsr(ins, pc, analysis, 32);
+}
+
+/**
+ * PINSRQ
+ * Insert quadword from r64/m64 into selected quadword lane of destination XMM.
+ */
+IL_LIFTER(pinsrq) {
+	return x86_il_sse_pinsr(ins, pc, analysis, 64);
+}
+
+/**
+ * \brief Lift SSE4.1 packed zero/sign-extending loads (`PMOVZX*` / `PMOVSX*`).
+ */
+static RzILOpEffect *x86_il_sse_pmovx(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 src_bits, ut32 dst_bits, bool is_signed) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) ||
+		!x86_il_is_scalar_xmm_op(ins->operands[1], analysis->bits)) {
+		return NULL;
+	}
+	ut32 lanes = 128 / dst_bits;
+	ut32 total_src_bits = lanes * src_bits;
+	RzILOpBitVector *src = ins->operands[1].type == X86_OP_REG
+		? CAST(total_src_bits, IL_FALSE, x86_il_get_reg_bits(ins->operands[1].reg.value, analysis->bits, pc))
+		: LOADW(total_src_bits, x86_il_get_memaddr_bits(ins->operands[1].mem, analysis->bits, pc));
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *lane = x86_il_extract_lane("_src", i, src_bits);
+		RzILOpBitVector *ext = is_signed ? SIGNED(dst_bits, lane) : UNSIGNED(dst_bits, lane);
+		acc = acc ? APPEND(ext, acc) : ext;
+	}
+	RzILOpBitVector *val = LET("_src", src, acc);
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
+}
+
+/** PMOVZXBW: Zero-extend 8 packed bytes to 8 words. */
+IL_LIFTER(pmovzxbw) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 8, 16, false);
+}
+
+/** PMOVZXBD: Zero-extend 4 packed bytes to 4 doublewords. */
+IL_LIFTER(pmovzxbd) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 8, 32, false);
+}
+
+/** PMOVZXBQ: Zero-extend 2 packed bytes to 2 quadwords. */
+IL_LIFTER(pmovzxbq) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 8, 64, false);
+}
+
+/** PMOVZXWD: Zero-extend 4 packed words to 4 doublewords. */
+IL_LIFTER(pmovzxwd) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 16, 32, false);
+}
+
+/** PMOVZXWQ: Zero-extend 2 packed words to 2 quadwords. */
+IL_LIFTER(pmovzxwq) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 16, 64, false);
+}
+
+/** PMOVZXDQ: Zero-extend 2 packed doublewords to 2 quadwords. */
+IL_LIFTER(pmovzxdq) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 32, 64, false);
+}
+
+/** PMOVSXBW: Sign-extend 8 packed bytes to 8 words. */
+IL_LIFTER(pmovsxbw) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 8, 16, true);
+}
+
+/** PMOVSXBD: Sign-extend 4 packed bytes to 4 doublewords. */
+IL_LIFTER(pmovsxbd) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 8, 32, true);
+}
+
+/** PMOVSXBQ: Sign-extend 2 packed bytes to 2 quadwords. */
+IL_LIFTER(pmovsxbq) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 8, 64, true);
+}
+
+/** PMOVSXWD: Sign-extend 4 packed words to 4 doublewords. */
+IL_LIFTER(pmovsxwd) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 16, 32, true);
+}
+
+/** PMOVSXWQ: Sign-extend 2 packed words to 2 quadwords. */
+IL_LIFTER(pmovsxwq) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 16, 64, true);
+}
+
+/** PMOVSXDQ: Sign-extend 2 packed doublewords to 2 quadwords. */
+IL_LIFTER(pmovsxdq) {
+	return x86_il_sse_pmovx(ins, pc, analysis, 32, 64, true);
+}
+
+typedef enum {
+	X86_SSE_SHIFT_LEFT,
+	X86_SSE_SHIFT_RIGHT_LOGICAL,
+	X86_SSE_SHIFT_RIGHT_ARITH,
+} X86SSEShiftKind;
+
+/**
+ * \brief Lift packed lane shifts (`PSLL{W,D,Q}`, `PSRL{W,D,Q}`, `PSRA{W,D}`).
+ *
+ * Supports both `imm8` and `xmm/m128` (64-bit unsigned count) forms.
+ * Saturates counts >= \p lane_bits to \p lane_bits so 64-bit counts above 2^32
+ * cannot wrap and logical/arithmetic shifts produce zero or sign-bit fill.
+ */
+static RzILOpEffect *x86_il_sse_packed_shift(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, X86SSEShiftKind kind) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits)) {
+		return NULL;
+	}
+	bool is_imm = ins->operands[1].type == X86_OP_IMM;
+	ut8 imm_cnt = 0;
+	RzILOpBitVector *cnt_expr = NULL;
+	if (is_imm) {
+		ut8 imm = (ut8)ins->operands[1].imm.value.u;
+		if (kind != X86_SSE_SHIFT_RIGHT_ARITH && imm >= lane_bits) {
+			return x86_il_set_reg_bits(ins->operands[0].reg.value, UN(X86_XMM_BITS, 0), analysis->bits);
+		}
+		imm_cnt = imm > lane_bits ? (ut8)lane_bits : imm;
+	} else {
+		if (!x86_il_is_xmm128_op(ins->operands[1], analysis->bits)) {
+			return NULL;
+		}
+		RzILOpBitVector *src64 = CAST(64, IL_FALSE, x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc));
+		cnt_expr = LET("_c64", src64,
+			ITE(UGE(VARLP("_c64"), U64(lane_bits)), U8((ut8)lane_bits), CAST(8, IL_FALSE, VARLP("_c64"))));
+	}
+	ut32 lanes = X86_XMM_BITS / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *lane = x86_il_extract_lane("_dst", i, lane_bits);
+		RzILOpBitVector *cnt = is_imm ? U8(imm_cnt) : VARLP("_cnt");
+		RzILOpBitVector *res;
+		if (kind == X86_SSE_SHIFT_LEFT) {
+			res = SHIFTL0(lane, cnt);
+		} else if (kind == X86_SSE_SHIFT_RIGHT_LOGICAL) {
+			res = SHIFTR0(lane, cnt);
+		} else {
+			res = LET("_l", lane, SHIFTRA(VARLP("_l"), cnt));
+		}
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc);
+	RzILOpBitVector *val = is_imm ? LET("_dst", dst, acc) : LET("_dst", dst, LET("_cnt", cnt_expr, acc));
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
+}
+
+/** PSLLW: Packed shift words left logical. */
+IL_LIFTER(psllw) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 16, X86_SSE_SHIFT_LEFT);
+}
+
+/** PSLLD: Packed shift doublewords left logical. */
+IL_LIFTER(pslld) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 32, X86_SSE_SHIFT_LEFT);
+}
+
+/** PSLLQ: Packed shift quadwords left logical. */
+IL_LIFTER(psllq) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 64, X86_SSE_SHIFT_LEFT);
+}
+
+/** PSRLW: Packed shift words right logical. */
+IL_LIFTER(psrlw) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 16, X86_SSE_SHIFT_RIGHT_LOGICAL);
+}
+
+/** PSRLD: Packed shift doublewords right logical. */
+IL_LIFTER(psrld) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 32, X86_SSE_SHIFT_RIGHT_LOGICAL);
+}
+
+/** PSRLQ: Packed shift quadwords right logical. */
+IL_LIFTER(psrlq) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 64, X86_SSE_SHIFT_RIGHT_LOGICAL);
+}
+
+/** PSRAW: Packed shift words right arithmetic. */
+IL_LIFTER(psraw) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 16, X86_SSE_SHIFT_RIGHT_ARITH);
+}
+
+/** PSRAD: Packed shift doublewords right arithmetic. */
+IL_LIFTER(psrad) {
+	return x86_il_sse_packed_shift(ins, pc, analysis, 32, X86_SSE_SHIFT_RIGHT_ARITH);
+}
+
+/**
+ * \brief Lift 128-bit double-quadword byte shifts (`PSLLDQ` and `PSRLDQ`).
+ */
+static RzILOpEffect *x86_il_sse_byte_shift(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool is_left) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) ||
+		ins->operands[1].type != X86_OP_IMM) {
+		return NULL;
+	}
+	ut8 count = (ut8)ins->operands[1].imm.value.u;
+	if (count >= X86_XMM_BYTES) {
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, UN(X86_XMM_BITS, 0), analysis->bits);
+	}
+	ut8 bit_shift = (ut8)(count * BITS_PER_BYTE);
+	RzILOpBitVector *dst = x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc);
+	RzILOpBitVector *val = is_left ? SHIFTL0(dst, U8(bit_shift)) : SHIFTR0(dst, U8(bit_shift));
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
+}
+
+/** PSLLDQ: Shift 128-bit XMM register left logical by `imm8` bytes. */
+IL_LIFTER(pslldq) {
+	return x86_il_sse_byte_shift(ins, pc, analysis, true);
+}
+
+/** PSRLDQ: Shift 128-bit XMM register right logical by `imm8` bytes. */
+IL_LIFTER(psrldq) {
+	return x86_il_sse_byte_shift(ins, pc, analysis, false);
+}
+
+/**
+ * PALIGNR
+ * Concatenate `dst:src` (256 bits), shift right by `imm8` bytes, and store low 128 bits.
+ */
+IL_LIFTER(palignr) {
+	if (!x86_il_check_xmm_binop(ins, analysis) ||
+		ins->operands[2].type != X86_OP_IMM) {
+		return NULL;
+	}
+	ut8 imm = (ut8)ins->operands[2].imm.value.u;
+	if (imm >= X86_XMM_BYTES * 2) {
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, UN(X86_XMM_BITS, 0), analysis->bits);
+	}
+	if (imm == 0) {
+		RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, src, analysis->bits);
+	}
+	if (imm >= X86_XMM_BYTES) {
+		RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+		RzILOpBitVector *val = imm == X86_XMM_BYTES
+			? dst
+			: SHIFTR0(dst, U8((ut8)((imm - X86_XMM_BYTES) * BITS_PER_BYTE)));
+		return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = CAST(X86_XMM_BITS, IL_FALSE, SHIFTR0(APPEND(dst, src), U8((ut8)(imm * BITS_PER_BYTE))));
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
 }
 
 #undef X86_BYTE_BIT_SHIFT
