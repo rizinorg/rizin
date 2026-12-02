@@ -343,6 +343,27 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_CVTSD2SS] = x86_il_cvtsd2ss,
 	[X86_INS_CVTSS2SD] = x86_il_cvtss2sd,
 
+	/* SSE2/SSSE3 128-bit packed integer instructions */
+	[X86_INS_MOVDQA] = x86_il_sse_mov128,
+	[X86_INS_MOVDQU] = x86_il_sse_mov128,
+	[X86_INS_MOVAPS] = x86_il_sse_mov128,
+	[X86_INS_MOVUPS] = x86_il_sse_mov128,
+	[X86_INS_PXOR] = x86_il_pxor,
+	[X86_INS_PAND] = x86_il_pand,
+	[X86_INS_PANDN] = x86_il_pandn,
+	[X86_INS_POR] = x86_il_por,
+	[X86_INS_PADDB] = x86_il_paddb,
+	[X86_INS_PADDW] = x86_il_paddw,
+	[X86_INS_PADDD] = x86_il_paddd,
+	[X86_INS_PADDQ] = x86_il_paddq,
+	[X86_INS_PSUBB] = x86_il_psubb,
+	[X86_INS_PSUBW] = x86_il_psubw,
+	[X86_INS_PSUBD] = x86_il_psubd,
+	[X86_INS_PSUBQ] = x86_il_psubq,
+	[X86_INS_PCMPEQB] = x86_il_pcmpeqb,
+	[X86_INS_PSHUFD] = x86_il_pshufd,
+	[X86_INS_PSHUFB] = x86_il_pshufb,
+
 	/* unimplemented instructions */
 	[X86_INS_IRET] = x86_il_unimpl,
 	[X86_INS_INSB] = x86_il_unimpl,
