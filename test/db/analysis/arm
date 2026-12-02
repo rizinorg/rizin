@@ -2187,6 +2187,7 @@ sign: false
 type: load
 cycles: 0
 esil: 4,w8,<<,x24,+,[16],q16,=
+rzil: (set v16 (loadw 0 128 (+ (var x24) (<< (cast 64 false (cast 32 false (var x8))) (bv 6 0x4) false))))
 opex:
   operands:
     - type: "reg"
