@@ -300,7 +300,8 @@ IL_LIFTER(cvtss2sd) {
  * \return The effect which sets the flags.
  */
 static RZ_OWN RzILOpEffect *x86_il_scalar_compare(RZ_NONNULL const X86ILIns *ins, ut64 pc, RZ_NONNULL RzAnalysis *analysis, RzFloatFormat fmt) {
-	if (!x86_il_check_scalar_xmm_binop(ins, analysis)) {
+	if (!x86_il_check_scalar_xmm_binop(ins, analysis) ||
+		ins->structure->encoding == ZYDIS_INSTRUCTION_ENCODING_EVEX) {
 		return NULL;
 	}
 	/* The operands are saved, so the memory is read only once. */
