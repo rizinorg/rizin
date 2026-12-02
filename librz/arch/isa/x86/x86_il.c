@@ -39,7 +39,8 @@
 		"st6", /* X86_REG_ST6 */ \
 		"st7" /* X86_REG_ST6 */
 
-/* SSE registers (xmm0-xmm7 are the only ones present in the reg profile). */
+/* SSE registers: xmm0-xmm7 are present in both 32-bit and 64-bit reg profiles;
+ * xmm8-xmm15 are present in the 64-bit reg profile only. */
 #define XMM_REGS \
 	"xmm0", /* X86_REG_XMM0 */ \
 		"xmm1", /* X86_REG_XMM1 */ \
@@ -49,6 +50,16 @@
 		"xmm5", /* X86_REG_XMM5 */ \
 		"xmm6", /* X86_REG_XMM6 */ \
 		"xmm7" /* X86_REG_XMM7 */
+
+#define XMM_REGS_64 \
+	"xmm8", /* X86_REG_XMM8 */ \
+		"xmm9", /* X86_REG_XMM9 */ \
+		"xmm10", /* X86_REG_XMM10 */ \
+		"xmm11", /* X86_REG_XMM11 */ \
+		"xmm12", /* X86_REG_XMM12 */ \
+		"xmm13", /* X86_REG_XMM13 */ \
+		"xmm14", /* X86_REG_XMM14 */ \
+		"xmm15" /* X86_REG_XMM15 */
 
 /**
  * \brief All registers bound to IL variables for x86 16-bit
@@ -120,6 +131,7 @@ const char *x86_bound_regs_64[] = {
 	"dr0", /* X86_REG_DR0 */
 	FPU_REGS,
 	XMM_REGS,
+	XMM_REGS_64,
 	NULL
 };
 
