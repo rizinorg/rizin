@@ -6,26 +6,6 @@
 #include <rz_debug.h>
 #include <libqnxr.h>
 
-/* HACK_FOR_PLUGIN_LINKAGE */
-RZ_API RzDebugPid *__r_debug_pid_new(const char *path, int pid, char status, ut64 pc) {
-	RzDebugPid *p = RZ_NEW0(RzDebugPid);
-	if (!p) {
-		return NULL;
-	}
-	p->path = rz_str_dup(path);
-	p->pid = pid;
-	p->status = status;
-	p->runnable = true;
-	p->pc = pc;
-	return p;
-}
-RZ_API void *__r_debug_pid_free(RzDebugPid *pid) {
-	free(pid->path);
-	free(pid);
-	return NULL;
-}
-/* ------------------- */
-
 typedef struct {
 	libqnxr_t desc;
 } RzIOQnx;
@@ -56,7 +36,10 @@ static void debug_qnx_fini(RzDebug *dbg, void *user) {
 
 static void pidlist_cb(void *ctx, pid_t pid, char *name) {
 	RzList *list = ctx;
-	rz_list_append(list, __r_debug_pid_new(name, pid, 's', 0));
+	RzDebugProcess *proc = rz_debug_process_new(name, pid, -1, RZ_DBG_PROC_STOP);
+	if (proc && !rz_list_append(list, proc)) {
+		rz_debug_process_free(proc);
+	}
 }
 
 static int debug_qnx_select(RzDebug *dbg, int pid, int tid) {
@@ -67,17 +50,19 @@ static int debug_qnx_select(RzDebug *dbg, int pid, int tid) {
 	return qnxr_select(ctx->desc, pid, tid);
 }
 
-static RzList /*<RzDebugPid *>*/ *debug_qnx_pids(RzDebug *dbg, int pid) {
+static RzList /*<RzDebugProcess *>*/ *debug_qnx_pids(RzDebug *dbg, int pid) {
 	RzDebugQnxCtx *ctx = dbg->plugin_data;
-	RzList *list = rz_list_new();
+	RzList *list = rz_list_newf((RzListFree)rz_debug_process_free);
 	if (!list) {
 		return NULL;
 	}
-	list->free = (RzListFree)&__r_debug_pid_free;
 
 	/* TODO */
 	if (pid) {
-		rz_list_append(list, __r_debug_pid_new("(current)", pid, 's', 0));
+		RzDebugProcess *proc = rz_debug_process_new("(current)", pid, -1, RZ_DBG_PROC_STOP);
+		if (proc && !rz_list_append(list, proc)) {
+			rz_debug_process_free(proc);
+		}
 	} else if (ctx && ctx->desc) {
 		qnxr_pidlist(ctx->desc, list, &pidlist_cb);
 	}
@@ -204,6 +189,9 @@ static RzDebugReasonType debug_qnx_wait(RzDebug *dbg, int pid) {
 	ptid_t ptid = qnxr_wait(ctx->desc, pid);
 	if (!ptid_equal(ptid, null_ptid)) {
 		dbg->reason.signum = ctx->desc->signal;
+		if (ctx->desc->notify_type == RZ_DEBUG_REASON_DEAD) {
+			rz_debug_process_remove(dbg, pid);
+		}
 		return ctx->desc->notify_type;
 	}
 	return RZ_DEBUG_REASON_NONE;
@@ -218,13 +206,31 @@ static int debug_qnx_stop(RzDebug *dbg) {
 	return true;
 }
 
+static void qnx_register_process(RzDebug *dbg, int pid) {
+	if (pid <= 0 || rz_debug_process_find(dbg, pid)) {
+		return;
+	}
+	RzDebugProcess *proc = rz_debug_process_new(NULL, pid, -1, RZ_DBG_PROC_STOP);
+	if (!proc) {
+		return;
+	}
+	if (!rz_list_append(dbg->processes, proc)) {
+		rz_debug_process_free(proc);
+		return;
+	}
+	RzDebugThread *th = rz_debug_thread_new(pid, pid, RZ_DBG_THREAD_STOP, 0);
+	if (th && !rz_debug_thread_add(dbg, proc, th)) {
+		rz_debug_thread_free(th);
+	}
+}
+
 static int debug_qnx_attach(RzDebug *dbg, int pid) {
 	RzDebugQnxCtx *ctx = dbg->plugin_data;
 	RzIODesc *d = dbg->iob.io->desc;
 	dbg->swstep = false;
 
 	if (!ctx) {
-		return false;
+		return -1;
 	}
 
 	if (d && d->plugin && d->plugin->name && d->data) {
@@ -239,7 +245,7 @@ static int debug_qnx_attach(RzDebug *dbg, int pid) {
 					qnxr_set_architecture(&g->desc, X86_32);
 				} else {
 					eprintf("Not supported register %s %d profile\n", dbg->arch, bits);
-					return false;
+					return -1;
 				}
 				break;
 			case RZ_SYS_ARCH_ARM:
@@ -247,16 +253,17 @@ static int debug_qnx_attach(RzDebug *dbg, int pid) {
 					qnxr_set_architecture(&g->desc, ARM_32);
 				} else {
 					eprintf("Not supported register %s %d profile\n", dbg->arch, bits);
-					return false;
+					return -1;
 				}
 				break;
 			}
 			if (pid) {
 				qnxr_attach(ctx->desc, pid);
+				qnx_register_process(dbg, pid);
 			}
 		} else {
 			eprintf("%s: error: underlying IO descriptor isn't a QNX one\n", __func__);
-			return false;
+			return -1;
 		}
 	}
 
@@ -274,6 +281,7 @@ static int debug_qnx_detach(RzDebug *dbg, int pid) {
 	}
 	RZ_FREE(ctx->reg_buf);
 	ctx->buf_size = 0;
+	rz_debug_process_remove(dbg, pid);
 	return true;
 }
 
