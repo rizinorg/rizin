@@ -644,24 +644,92 @@ IL_LIFTER(psubq) {
 }
 
 /**
- * PCMPEQB
- * Compare packed bytes for equality (each lane becomes 0xff if equal, else 0x00).
+ * \brief Lift lane-wise packed integer comparison (`PCMPEQ{B,W,D,Q}` and `PCMPGT{B,W,D,Q}`).
+ *
+ * Each lane becomes all-1s if the comparison holds, otherwise 0.
+ * `PCMPGT*` performs a signed greater-than comparison.
  */
-IL_LIFTER(pcmpeqb) {
+static RzILOpEffect *x86_il_sse_packed_cmp(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, bool is_gt) {
 	if (!x86_il_check_xmm_binop(ins, analysis)) {
 		return NULL;
 	}
+	ut32 lanes = 128 / lane_bits;
 	RzILOpBitVector *acc = NULL;
-	for (ut32 i = 0; i < 16; i++) {
-		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, 8);
-		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, 8);
-		RzILOpBitVector *res = ITE(EQ(ld, ls), U8(0xff), U8(0x00));
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, lane_bits);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, lane_bits);
+		RzILOpBool *cond = is_gt ? SGT(ld, ls) : EQ(ld, ls);
+		RzILOpBitVector *res = ITE(cond, SN(lane_bits, -1), UN(lane_bits, 0));
 		acc = acc ? APPEND(res, acc) : res;
 	}
 	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
 	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
 	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
 	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * PCMPEQB
+ * Compare packed bytes for equality (each lane becomes 0xff if equal, else 0x00).
+ */
+IL_LIFTER(pcmpeqb) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 8, false);
+}
+
+/**
+ * PCMPEQW
+ * Compare packed words for equality (each lane becomes 0xffff if equal, else 0x0000).
+ */
+IL_LIFTER(pcmpeqw) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 16, false);
+}
+
+/**
+ * PCMPEQD
+ * Compare packed doublewords for equality (each lane becomes 0xffffffff if equal, else 0).
+ */
+IL_LIFTER(pcmpeqd) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 32, false);
+}
+
+/**
+ * PCMPEQQ
+ * Compare packed quadwords for equality (each lane becomes all-1s if equal, else 0).
+ */
+IL_LIFTER(pcmpeqq) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 64, false);
+}
+
+/**
+ * PCMPGTB
+ * Compare packed signed bytes for greater-than.
+ */
+IL_LIFTER(pcmpgtb) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 8, true);
+}
+
+/**
+ * PCMPGTW
+ * Compare packed signed words for greater-than.
+ */
+IL_LIFTER(pcmpgtw) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 16, true);
+}
+
+/**
+ * PCMPGTD
+ * Compare packed signed doublewords for greater-than.
+ */
+IL_LIFTER(pcmpgtd) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 32, true);
+}
+
+/**
+ * PCMPGTQ
+ * Compare packed signed quadwords for greater-than.
+ */
+IL_LIFTER(pcmpgtq) {
+	return x86_il_sse_packed_cmp(ins, pc, analysis, 64, true);
 }
 
 /**
@@ -1048,6 +1116,816 @@ IL_LIFTER(palignr) {
 	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
 	RzILOpBitVector *val = CAST(128, IL_FALSE, SHIFTR0(APPEND(dst, src), U8((ut8)(imm * 8))));
 	return x86_il_set_reg_bits(ins->operands[0].reg.value, val, analysis->bits);
+}
+
+/**
+ * PTEST
+ * Set `ZF = ((dst & src) == 0)` and `CF = (((~dst) & src) == 0)`; clear `OF`, `SF`, `AF`, `PF`.
+ */
+IL_LIFTER(ptest) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	return SEQ8(
+		SETL("_dst", dst),
+		SETL("_src", src),
+		SETG(EFLAGS(ZF), IS_ZERO(LOGAND(VARL("_dst"), VARL("_src")))),
+		SETG(EFLAGS(CF), IS_ZERO(LOGAND(LOGNOT(VARL("_dst")), VARL("_src")))),
+		SETG(EFLAGS(OF), IL_FALSE),
+		SETG(EFLAGS(SF), IL_FALSE),
+		SETG(EFLAGS(AF), IL_FALSE),
+		SETG(EFLAGS(PF), IL_FALSE));
+}
+
+/**
+ * PBLENDVB
+ * Byte-wise select from `src` if MSB of the corresponding byte in implicit `xmm0` is 1, else `dst`.
+ */
+IL_LIFTER(pblendvb) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 16; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, 8);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, 8);
+		RzILOpBitVector *lm = x86_il_extract_lane("_mask", i, 8);
+		RzILOpBitVector *res = ITE(MSB(lm), ls, ld);
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *mask = x86_il_get_reg_bits(X86_REG_XMM0, analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, LET("_mask", mask, acc)));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * PBLENDW
+ * Word-wise select from `src` or `dst` according to bits 0..7 of `imm8`.
+ */
+IL_LIFTER(pblendw) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut8 mask = (ut8)ins->operands[2].imm.value.u;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 8; i++) {
+		const char *src_name = (mask & (1u << i)) ? "_src" : "_dst";
+		RzILOpBitVector *lane = x86_il_extract_lane(src_name, i, 16);
+		acc = acc ? APPEND(lane, acc) : lane;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * \brief Lift lane-wise packed integer minimum/maximum (`PMIN*` / `PMAX*`).
+ */
+static RzILOpEffect *x86_il_sse_packed_minmax(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, bool is_signed, bool is_max) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 lanes = 128 / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, lane_bits);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, lane_bits);
+		RzILOpBool *cond;
+		if (is_max) {
+			cond = is_signed ? SGT(VARLP("_d"), VARLP("_s")) : UGT(VARLP("_d"), VARLP("_s"));
+		} else {
+			cond = is_signed ? SLT(VARLP("_d"), VARLP("_s")) : ULT(VARLP("_d"), VARLP("_s"));
+		}
+		RzILOpBitVector *res = LET("_d", ld, LET("_s", ls, ITE(cond, VARLP("_d"), VARLP("_s"))));
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** PMINUB: Packed unsigned byte minimum. */
+IL_LIFTER(pminub) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 8, false, false);
+}
+
+/** PMINSB: Packed signed byte minimum. */
+IL_LIFTER(pminsb) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 8, true, false);
+}
+
+/** PMINUW: Packed unsigned word minimum. */
+IL_LIFTER(pminuw) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 16, false, false);
+}
+
+/** PMINSW: Packed signed word minimum. */
+IL_LIFTER(pminsw) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 16, true, false);
+}
+
+/** PMINUD: Packed unsigned doubleword minimum. */
+IL_LIFTER(pminud) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 32, false, false);
+}
+
+/** PMINSD: Packed signed doubleword minimum. */
+IL_LIFTER(pminsd) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 32, true, false);
+}
+
+/** PMAXUB: Packed unsigned byte maximum. */
+IL_LIFTER(pmaxub) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 8, false, true);
+}
+
+/** PMAXSB: Packed signed byte maximum. */
+IL_LIFTER(pmaxsb) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 8, true, true);
+}
+
+/** PMAXUW: Packed unsigned word maximum. */
+IL_LIFTER(pmaxuw) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 16, false, true);
+}
+
+/** PMAXSW: Packed signed word maximum. */
+IL_LIFTER(pmaxsw) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 16, true, true);
+}
+
+/** PMAXUD: Packed unsigned doubleword maximum. */
+IL_LIFTER(pmaxud) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 32, false, true);
+}
+
+/** PMAXSD: Packed signed doubleword maximum. */
+IL_LIFTER(pmaxsd) {
+	return x86_il_sse_packed_minmax(ins, pc, analysis, 32, true, true);
+}
+
+/**
+ * \brief Lift packed unpack/interleave instructions (`PUNPCK{L,H}{BW,WD,DQ,QDQ}`).
+ */
+static RzILOpEffect *x86_il_sse_punpck(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, bool is_high) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 half_lanes = 64 / lane_bits;
+	ut32 base = is_high ? half_lanes : 0;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < half_lanes; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", base + i, lane_bits);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", base + i, lane_bits);
+		RzILOpBitVector *pair = APPEND(ls, ld);
+		acc = acc ? APPEND(pair, acc) : pair;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** PUNPCKLBW: Interleave low bytes of destination and source. */
+IL_LIFTER(punpcklbw) {
+	return x86_il_sse_punpck(ins, pc, analysis, 8, false);
+}
+
+/** PUNPCKLWD: Interleave low words of destination and source. */
+IL_LIFTER(punpcklwd) {
+	return x86_il_sse_punpck(ins, pc, analysis, 16, false);
+}
+
+/** PUNPCKLDQ: Interleave low doublewords of destination and source. */
+IL_LIFTER(punpckldq) {
+	return x86_il_sse_punpck(ins, pc, analysis, 32, false);
+}
+
+/** PUNPCKLQDQ: Interleave low quadwords of destination and source. */
+IL_LIFTER(punpcklqdq) {
+	return x86_il_sse_punpck(ins, pc, analysis, 64, false);
+}
+
+/** PUNPCKHBW: Interleave high bytes of destination and source. */
+IL_LIFTER(punpckhbw) {
+	return x86_il_sse_punpck(ins, pc, analysis, 8, true);
+}
+
+/** PUNPCKHWD: Interleave high words of destination and source. */
+IL_LIFTER(punpckhwd) {
+	return x86_il_sse_punpck(ins, pc, analysis, 16, true);
+}
+
+/** PUNPCKHDQ: Interleave high doublewords of destination and source. */
+IL_LIFTER(punpckhdq) {
+	return x86_il_sse_punpck(ins, pc, analysis, 32, true);
+}
+
+/** PUNPCKHQDQ: Interleave high quadwords of destination and source. */
+IL_LIFTER(punpckhqdq) {
+	return x86_il_sse_punpck(ins, pc, analysis, 64, true);
+}
+
+/**
+ * \brief Saturate a signed \p src_bits lane from \p src_var into [\p lo, \p hi] of width \p dst_bits.
+ */
+static RzILOpBitVector *x86_il_sse_pack_lane(const char *src_var, ut32 idx, ut32 src_bits, ut32 dst_bits, st64 lo, st64 hi) {
+	RzILOpBitVector *lane = x86_il_extract_lane(src_var, idx, src_bits);
+	return LET("_v", lane,
+		ITE(SLT(VARLP("_v"), SN(src_bits, lo)),
+			SN(dst_bits, lo),
+			ITE(SGT(VARLP("_v"), SN(src_bits, hi)),
+				UN(dst_bits, (ut64)hi),
+				CAST(dst_bits, IL_FALSE, VARLP("_v")))));
+}
+
+/**
+ * \brief Lift saturating pack instructions (`PACKSSWB`, `PACKSSDW`, `PACKUSWB`, `PACKUSDW`).
+ */
+static RzILOpEffect *x86_il_sse_pack(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 src_bits, bool dst_unsigned) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 dst_bits = src_bits / 2;
+	ut32 half_lanes = 128 / src_bits;
+	st64 lo = dst_unsigned ? 0 : -(1LL << (dst_bits - 1));
+	st64 hi = dst_unsigned ? ((1LL << dst_bits) - 1) : ((1LL << (dst_bits - 1)) - 1);
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < half_lanes; i++) {
+		RzILOpBitVector *sat = x86_il_sse_pack_lane("_dst", i, src_bits, dst_bits, lo, hi);
+		acc = acc ? APPEND(sat, acc) : sat;
+	}
+	for (ut32 i = 0; i < half_lanes; i++) {
+		RzILOpBitVector *sat = x86_il_sse_pack_lane("_src", i, src_bits, dst_bits, lo, hi);
+		acc = APPEND(sat, acc);
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** PACKSSWB: Pack signed words to signed bytes with saturation. */
+IL_LIFTER(packsswb) {
+	return x86_il_sse_pack(ins, pc, analysis, 16, false);
+}
+
+/** PACKSSDW: Pack signed doublewords to signed words with saturation. */
+IL_LIFTER(packssdw) {
+	return x86_il_sse_pack(ins, pc, analysis, 32, false);
+}
+
+/** PACKUSWB: Pack signed words to unsigned bytes with saturation. */
+IL_LIFTER(packuswb) {
+	return x86_il_sse_pack(ins, pc, analysis, 16, true);
+}
+
+/** PACKUSDW: Pack signed doublewords to unsigned words with saturation. */
+IL_LIFTER(packusdw) {
+	return x86_il_sse_pack(ins, pc, analysis, 32, true);
+}
+
+/**
+ * \brief Lift `PSHUFLW` (\p is_high == false) and `PSHUFHW` (\p is_high == true).
+ */
+static RzILOpEffect *x86_il_sse_pshufw_half(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool is_high) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut8 order = (ut8)ins->operands[2].imm.value.u;
+	ut32 base = is_high ? 4 : 0;
+	RzILOpBitVector *shuffled = NULL;
+	for (ut32 i = 0; i < 4; i++) {
+		ut32 sel = base + ((order >> (2 * i)) & 0x3);
+		RzILOpBitVector *lane = x86_il_extract_lane("_src", sel, 16);
+		shuffled = shuffled ? APPEND(lane, shuffled) : lane;
+	}
+	RzILOpBitVector *other = x86_il_extract_lane("_src", is_high ? 0 : 1, 64);
+	RzILOpBitVector *combined = is_high ? APPEND(shuffled, other) : APPEND(other, shuffled);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_src", src, combined);
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** PSHUFLW: Shuffle packed low words according to `imm8`, copying upper 64 bits from `src`. */
+IL_LIFTER(pshuflw) {
+	return x86_il_sse_pshufw_half(ins, pc, analysis, false);
+}
+
+/** PSHUFHW: Shuffle packed high words according to `imm8`, copying lower 64 bits from `src`. */
+IL_LIFTER(pshufhw) {
+	return x86_il_sse_pshufw_half(ins, pc, analysis, true);
+}
+
+/**
+ * SHUFPS
+ * Select low 2 dwords from `dst` (`imm8[1:0]`, `imm8[3:2]`) and high 2 dwords from `src` (`imm8[5:4]`, `imm8[7:6]`).
+ */
+IL_LIFTER(shufps) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut8 imm = (ut8)ins->operands[2].imm.value.u;
+	RzILOpBitVector *l0 = x86_il_extract_lane("_dst", (imm >> 0) & 0x3, 32);
+	RzILOpBitVector *l1 = x86_il_extract_lane("_dst", (imm >> 2) & 0x3, 32);
+	RzILOpBitVector *l2 = x86_il_extract_lane("_src", (imm >> 4) & 0x3, 32);
+	RzILOpBitVector *l3 = x86_il_extract_lane("_src", (imm >> 6) & 0x3, 32);
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, APPEND(l3, APPEND(l2, APPEND(l1, l0)))));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * SHUFPD
+ * Select low qword from `dst` (`imm8[0]`) and high qword from `src` (`imm8[1]`).
+ */
+IL_LIFTER(shufpd) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut8 imm = (ut8)ins->operands[2].imm.value.u;
+	RzILOpBitVector *l0 = x86_il_extract_lane("_dst", imm & 0x1, 64);
+	RzILOpBitVector *l1 = x86_il_extract_lane("_src", (imm >> 1) & 0x1, 64);
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, APPEND(l1, l0)));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * \brief Lift low-half packed integer multiplication (`PMULLW` and `PMULLD`).
+ */
+static RzILOpEffect *x86_il_sse_pmull(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 lanes = 128 / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, lane_bits);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, lane_bits);
+		RzILOpBitVector *res = MUL(ld, ls);
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** PMULLW: Multiply packed 16-bit integers and store low 16 bits. */
+IL_LIFTER(pmullw) {
+	return x86_il_sse_pmull(ins, pc, analysis, 16);
+}
+
+/** PMULLD: Multiply packed 32-bit integers and store low 32 bits. */
+IL_LIFTER(pmulld) {
+	return x86_il_sse_pmull(ins, pc, analysis, 32);
+}
+
+/**
+ * \brief Lift high-half packed word multiplication (`PMULHW` signed, `PMULHUW` unsigned).
+ */
+static RzILOpEffect *x86_il_sse_pmulh(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool is_signed) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 8; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, 16);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, 16);
+		RzILOpBitVector *wd = is_signed ? SIGNED(32, ld) : UNSIGNED(32, ld);
+		RzILOpBitVector *ws = is_signed ? SIGNED(32, ls) : UNSIGNED(32, ls);
+		RzILOpBitVector *res = CAST(16, IL_FALSE, SHIFTR0(MUL(wd, ws), U8(16)));
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** PMULHW: Multiply packed signed 16-bit integers and store high 16 bits. */
+IL_LIFTER(pmulhw) {
+	return x86_il_sse_pmulh(ins, pc, analysis, true);
+}
+
+/** PMULHUW: Multiply packed unsigned 16-bit integers and store high 16 bits. */
+IL_LIFTER(pmulhuw) {
+	return x86_il_sse_pmulh(ins, pc, analysis, false);
+}
+
+/**
+ * PMULUDQ
+ * Multiply unsigned even 32-bit lanes (0 and 2) to produce two 64-bit products.
+ */
+IL_LIFTER(pmuludq) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpBitVector *p0 = MUL(UNSIGNED(64, x86_il_extract_lane("_dst", 0, 32)),
+		UNSIGNED(64, x86_il_extract_lane("_src", 0, 32)));
+	RzILOpBitVector *p1 = MUL(UNSIGNED(64, x86_il_extract_lane("_dst", 2, 32)),
+		UNSIGNED(64, x86_il_extract_lane("_src", 2, 32)));
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, APPEND(p1, p0)));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * PMADDWD
+ * Multiply signed 16-bit lanes and add adjacent pairs into four 32-bit doublewords.
+ */
+IL_LIFTER(pmaddwd) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < 4; i++) {
+		RzILOpBitVector *p0 = MUL(SIGNED(32, x86_il_extract_lane("_dst", 2 * i, 16)),
+			SIGNED(32, x86_il_extract_lane("_src", 2 * i, 16)));
+		RzILOpBitVector *p1 = MUL(SIGNED(32, x86_il_extract_lane("_dst", 2 * i + 1, 16)),
+			SIGNED(32, x86_il_extract_lane("_src", 2 * i + 1, 16)));
+		RzILOpBitVector *sum = ADD(p0, p1);
+		acc = acc ? APPEND(sum, acc) : sum;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/**
+ * \brief Lift packed saturating integer add/sub (`PADD{S,US}{B,W}`, `PSUB{S,US}{B,W}`).
+ */
+static RzILOpEffect *x86_il_sse_packed_sat_arith(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, bool is_sub, bool is_signed) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 lanes = 128 / lane_bits;
+	ut32 wide_bits = lane_bits * 2;
+	st64 slo = -(1LL << (lane_bits - 1));
+	st64 shi = (1LL << (lane_bits - 1)) - 1;
+	ut64 uhi = (1ULL << lane_bits) - 1;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *ld = x86_il_extract_lane("_dst", i, lane_bits);
+		RzILOpBitVector *ls = x86_il_extract_lane("_src", i, lane_bits);
+		RzILOpBitVector *res;
+		if (is_signed) {
+			RzILOpBitVector *wd = SIGNED(wide_bits, ld);
+			RzILOpBitVector *ws = SIGNED(wide_bits, ls);
+			RzILOpBitVector *raw = is_sub ? SUB(wd, ws) : ADD(wd, ws);
+			res = LET("_r", raw,
+				ITE(SLT(VARLP("_r"), SN(wide_bits, slo)),
+					SN(lane_bits, slo),
+					ITE(SGT(VARLP("_r"), SN(wide_bits, shi)),
+						SN(lane_bits, shi),
+						CAST(lane_bits, IL_FALSE, VARLP("_r")))));
+		} else if (is_sub) {
+			res = LET("_d", ld,
+				LET("_s", ls,
+					ITE(ULT(VARLP("_d"), VARLP("_s")),
+						UN(lane_bits, 0),
+						SUB(VARLP("_d"), VARLP("_s")))));
+		} else {
+			RzILOpBitVector *raw = ADD(UNSIGNED(wide_bits, ld), UNSIGNED(wide_bits, ls));
+			res = LET("_r", raw,
+				ITE(UGT(VARLP("_r"), UN(wide_bits, uhi)),
+					UN(lane_bits, uhi),
+					CAST(lane_bits, IL_FALSE, VARLP("_r"))));
+		}
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** PADDSB: Packed signed saturating byte addition. */
+IL_LIFTER(paddsb) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 8, false, true);
+}
+
+/** PADDSW: Packed signed saturating word addition. */
+IL_LIFTER(paddsw) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 16, false, true);
+}
+
+/** PADDUSB: Packed unsigned saturating byte addition. */
+IL_LIFTER(paddusb) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 8, false, false);
+}
+
+/** PADDUSW: Packed unsigned saturating word addition. */
+IL_LIFTER(paddusw) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 16, false, false);
+}
+
+/** PSUBSB: Packed signed saturating byte subtraction. */
+IL_LIFTER(psubsb) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 8, true, true);
+}
+
+/** PSUBSW: Packed signed saturating word subtraction. */
+IL_LIFTER(psubsw) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 16, true, true);
+}
+
+/** PSUBUSB: Packed unsigned saturating byte subtraction. */
+IL_LIFTER(psubusb) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 8, true, false);
+}
+
+/** PSUBUSW: Packed unsigned saturating word subtraction. */
+IL_LIFTER(psubusw) {
+	return x86_il_sse_packed_sat_arith(ins, pc, analysis, 16, true, false);
+}
+
+/**
+ * \brief Lift scalar floating-point comparison setting EFLAGS (`UCOMISS`/`UCOMISD`/`COMISS`/`COMISD`).
+ *
+ * Unordered (NaN): `ZF=1, PF=1, CF=1`; equal: `ZF=1, PF=0, CF=0`;
+ * less-than: `ZF=0, PF=0, CF=1`; greater-than: `ZF=0, PF=0, CF=0`; `OF=AF=SF=0`.
+ */
+static RzILOpEffect *x86_il_sse_ucomi(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt) {
+	if (!x86_il_check_scalar_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpFloat *dst = x86_il_get_scalar_floating_op(ins->operands[0], fmt, analysis->bits, pc);
+	RzILOpFloat *src = x86_il_get_scalar_floating_op(ins->operands[1], fmt, analysis->bits, pc);
+	return SEQ9(
+		SETL("_a", dst),
+		SETL("_b", src),
+		SETL("_unord", OR(IS_FNAN(VARL("_a")), IS_FNAN(VARL("_b")))),
+		SETG(EFLAGS(ZF), OR(VARL("_unord"), FEQ(VARL("_a"), VARL("_b")))),
+		SETG(EFLAGS(PF), VARL("_unord")),
+		SETG(EFLAGS(CF), OR(VARL("_unord"), FLT(VARL("_a"), VARL("_b")))),
+		SETG(EFLAGS(OF), IL_FALSE),
+		SETG(EFLAGS(AF), IL_FALSE),
+		SETG(EFLAGS(SF), IL_FALSE));
+}
+
+/** UCOMISS / COMISS: Compare low single-precision floats and set EFLAGS. */
+IL_LIFTER(ucomiss) {
+	return x86_il_sse_ucomi(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32);
+}
+
+/** UCOMISD / COMISD: Compare low double-precision floats and set EFLAGS. */
+IL_LIFTER(ucomisd) {
+	return x86_il_sse_ucomi(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64);
+}
+
+/**
+ * \brief Lift scalar floating-point square root (`SQRTSS`, `SQRTSD`); upper bits of dest preserved.
+ */
+static RzILOpEffect *x86_il_sse_scalar_sqrt(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt) {
+	if (!x86_il_check_scalar_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpFloat *src = x86_il_get_scalar_floating_op(ins->operands[1], fmt, analysis->bits, pc);
+	RzILOpFloat *res = FSQRT(RZ_FLOAT_RMODE_RNE, src);
+	return x86_il_set_scalar_floating_op(ins->operands[0], res, fmt, analysis->bits, pc);
+}
+
+/** SQRTSS: Compute square root of low single-precision float. */
+IL_LIFTER(sqrtss) {
+	return x86_il_sse_scalar_sqrt(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32);
+}
+
+/** SQRTSD: Compute square root of low double-precision float. */
+IL_LIFTER(sqrtsd) {
+	return x86_il_sse_scalar_sqrt(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64);
+}
+
+/**
+ * \brief Lift scalar floating-point min/max (`MINSS`, `MINSD`, `MAXSS`, `MAXSD`).
+ *
+ * Matches Intel SDM NaN and signed-zero rules: if either operand is NaN or both
+ * compare equal (including `-0.0` vs `+0.0`), the second operand (`src`) is returned.
+ */
+static RzILOpEffect *x86_il_sse_scalar_minmax(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt, bool is_max) {
+	if (!x86_il_check_scalar_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpFloat *dst = x86_il_get_scalar_floating_op(ins->operands[0], fmt, analysis->bits, pc);
+	RzILOpFloat *src = x86_il_get_scalar_floating_op(ins->operands[1], fmt, analysis->bits, pc);
+	RzILOpBool *cond = is_max ? FGT(VARLP("_dst"), VARLP("_src")) : FLT(VARLP("_dst"), VARLP("_src"));
+	RzILOpFloat *res = LET("_dst", dst, LET("_src", src, ITE(cond, VARLP("_dst"), VARLP("_src"))));
+	return x86_il_set_scalar_floating_op(ins->operands[0], res, fmt, analysis->bits, pc);
+}
+
+/** MINSS: Return minimum of low single-precision floats (or `src` on NaN / equal zeros). */
+IL_LIFTER(minss) {
+	return x86_il_sse_scalar_minmax(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, false);
+}
+
+/** MINSD: Return minimum of low double-precision floats (or `src` on NaN / equal zeros). */
+IL_LIFTER(minsd) {
+	return x86_il_sse_scalar_minmax(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, false);
+}
+
+/** MAXSS: Return maximum of low single-precision floats (or `src` on NaN / equal zeros). */
+IL_LIFTER(maxss) {
+	return x86_il_sse_scalar_minmax(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, true);
+}
+
+/** MAXSD: Return maximum of low double-precision floats (or `src` on NaN / equal zeros). */
+IL_LIFTER(maxsd) {
+	return x86_il_sse_scalar_minmax(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, true);
+}
+
+/**
+ * \brief Lift packed 128-bit floating-point binary arithmetic (`ADD{PS,PD}`, `SUB{PS,PD}`, `MUL{PS,PD}`, `DIV{PS,PD}`).
+ */
+static RzILOpEffect *x86_il_sse_packed_fp_arith(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt, X86ILFloatBinOp op_fn) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 lane_bits = x86_format_to_width(fmt);
+	ut32 lanes = 128 / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpFloat *ld = BV2F(fmt, x86_il_extract_lane("_dst", i, lane_bits));
+		RzILOpFloat *ls = BV2F(fmt, x86_il_extract_lane("_src", i, lane_bits));
+		RzILOpBitVector *res = F2BV(op_fn(RZ_FLOAT_RMODE_RNE, ld, ls));
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** ADDPS: Add packed single-precision floats (4 x 32-bit lanes). */
+IL_LIFTER(addps) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fadd);
+}
+
+/** ADDPD: Add packed double-precision floats (2 x 64-bit lanes). */
+IL_LIFTER(addpd) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fadd);
+}
+
+/** SUBPS: Subtract packed single-precision floats (4 x 32-bit lanes). */
+IL_LIFTER(subps) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fsub);
+}
+
+/** SUBPD: Subtract packed double-precision floats (2 x 64-bit lanes). */
+IL_LIFTER(subpd) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fsub);
+}
+
+/** MULPS: Multiply packed single-precision floats (4 x 32-bit lanes). */
+IL_LIFTER(mulps) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fmul);
+}
+
+/** MULPD: Multiply packed double-precision floats (2 x 64-bit lanes). */
+IL_LIFTER(mulpd) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fmul);
+}
+
+/** DIVPS: Divide packed single-precision floats (4 x 32-bit lanes). */
+IL_LIFTER(divps) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fdiv);
+}
+
+/** DIVPD: Divide packed double-precision floats (2 x 64-bit lanes). */
+IL_LIFTER(divpd) {
+	return x86_il_sse_packed_fp_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fdiv);
+}
+
+/**
+ * \brief Lift packed 128-bit floating-point square root (`SQRTPS`, `SQRTPD`).
+ */
+static RzILOpEffect *x86_il_sse_packed_sqrt(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 lane_bits = x86_format_to_width(fmt);
+	ut32 lanes = 128 / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpFloat *ls = BV2F(fmt, x86_il_extract_lane("_src", i, lane_bits));
+		RzILOpBitVector *res = F2BV(FSQRT(RZ_FLOAT_RMODE_RNE, ls));
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_src", src, acc);
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** SQRTPS: Compute square roots of packed single-precision floats (4 x 32-bit lanes). */
+IL_LIFTER(sqrtps) {
+	return x86_il_sse_packed_sqrt(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32);
+}
+
+/** SQRTPD: Compute square roots of packed double-precision floats (2 x 64-bit lanes). */
+IL_LIFTER(sqrtpd) {
+	return x86_il_sse_packed_sqrt(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64);
+}
+
+/**
+ * \brief Build an SSE/SSE2 floating-point predicate (Intel SDM `imm8[2:0]`) over `_a` and `_b`.
+ *
+ * Predicates 0..3 are ordered EQ, LT, LE, and UNORD; predicates 4..7 are their exact
+ * logical negations (NEQ_UQ, NLT_US, NLE_US, ORD_Q).
+ */
+static RzILOpBool *x86_il_sse_fcmp_pred(ut8 imm8) {
+	ut8 base = imm8 & 3;
+	RzILOpBool *cond = NULL;
+	if (base == 0) {
+		cond = FEQ(VARLP("_a"), VARLP("_b"));
+	} else if (base == 1) {
+		cond = FLT(VARLP("_a"), VARLP("_b"));
+	} else if (base == 2) {
+		cond = FLE(VARLP("_a"), VARLP("_b"));
+	} else {
+		cond = OR(IS_FNAN(VARLP("_a")), IS_FNAN(VARLP("_b")));
+	}
+	return (imm8 & 4) ? INV(cond) : cond;
+}
+
+/**
+ * \brief Lift scalar floating-point predicate compare (`CMPSS`, `CMPSD`).
+ *
+ * Writes an all-1s or all-0s mask into the low scalar lane and preserves upper bits.
+ */
+static RzILOpEffect *x86_il_sse_scalar_fcmp(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt) {
+	if (!x86_il_check_scalar_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut8 width = x86_format_to_width(fmt);
+	ut8 pred = (ut8)(ins->operands[2].imm.value.u & 7);
+	RzILOpFloat *dst_f = x86_il_get_scalar_floating_op(ins->operands[0], fmt, analysis->bits, pc);
+	RzILOpFloat *src_f = x86_il_get_scalar_floating_op(ins->operands[1], fmt, analysis->bits, pc);
+	RzILOpBitVector *mask = LET("_a", dst_f,
+		LET("_b", src_f, ITE(x86_il_sse_fcmp_pred(pred), SN(width, -1), UN(width, 0))));
+	RzILOpBitVector *old = x86_il_get_reg_bits(ins->operands[0].reg.value, analysis->bits, pc);
+	RzILOpBitVector *upper = SHIFTL0(SHIFTR0(old, UN(8, width)), UN(8, width));
+	return x86_il_set_reg_bits(ins->operands[0].reg.value, LOGOR(upper, UNSIGNED(128, mask)), analysis->bits);
+}
+
+/** CMPSS: Compare low single-precision floats by `imm8` predicate into a 32-bit mask. */
+IL_LIFTER(cmpss) {
+	return x86_il_sse_scalar_fcmp(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32);
+}
+
+/**
+ * CMPSD (string or SSE2 scalar double compare)
+ * Dispatch SSE2 `cmpsd xmm, xmm/m64, imm8` to `x86_il_sse_scalar_fcmp`,
+ * preserving string `cmpsd` (`A7`) otherwise.
+ */
+IL_LIFTER(sse_or_str_cmpsd) {
+	if (ins->operands[0].type == X86_OP_REG) {
+		return x86_il_sse_scalar_fcmp(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64);
+	}
+	return x86_il_cmpsd(ins, pc, analysis, ctx);
+}
+
+/**
+ * \brief Lift packed floating-point predicate compare (`CMPPS`, `CMPPD`).
+ */
+static RzILOpEffect *x86_il_sse_packed_fcmp(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt) {
+	if (!x86_il_check_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	ut32 lane_bits = x86_format_to_width(fmt);
+	ut32 lanes = 128 / lane_bits;
+	ut8 pred = (ut8)(ins->operands[2].imm.value.u & 7);
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpFloat *ld = BV2F(fmt, x86_il_extract_lane("_dst", i, lane_bits));
+		RzILOpFloat *ls = BV2F(fmt, x86_il_extract_lane("_src", i, lane_bits));
+		RzILOpBitVector *mask = LET("_a", ld,
+			LET("_b", ls, ITE(x86_il_sse_fcmp_pred(pred), SN(lane_bits, -1), UN(lane_bits, 0))));
+		acc = acc ? APPEND(mask, acc) : mask;
+	}
+	RzILOpBitVector *dst = x86_il_get_xmm128_op(ins->operands[0], analysis->bits, pc);
+	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
+	RzILOpBitVector *val = LET("_dst", dst, LET("_src", src, acc));
+	return x86_il_set_xmm128_op(ins->operands[0], val, analysis->bits, pc);
+}
+
+/** CMPPS: Compare packed single-precision floats by `imm8` predicate (4 x 32-bit masks). */
+IL_LIFTER(cmpps) {
+	return x86_il_sse_packed_fcmp(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32);
+}
+
+/** CMPPD: Compare packed double-precision floats by `imm8` predicate (2 x 64-bit masks). */
+IL_LIFTER(cmppd) {
+	return x86_il_sse_packed_fcmp(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64);
 }
 
 #include <rz_il/rz_il_opbuilder_end.h>
