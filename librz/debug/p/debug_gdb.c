@@ -65,20 +65,20 @@ static bool rz_debug_gdb_step(RzDebug *dbg) {
 	return true;
 }
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_gdb_threads(RzDebug *dbg, int pid) {
+static RzList /*<RzDebugThread *>*/ *rz_debug_gdb_threads(RzDebug *dbg, int pid) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	RzList *list;
 	if ((list = gdbr_threads_list(ctx->desc, pid))) {
-		list->free = (RzListFree)&rz_debug_pid_free;
+		list->free = (RzListFree)&rz_debug_thread_free;
 	}
 	return list;
 }
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_gdb_pids(RzDebug *dbg, int pid) {
+static RzList /*<RzDebugProcess *>*/ *rz_debug_gdb_pids(RzDebug *dbg, int pid) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	RzList *list;
 	if ((list = gdbr_pids_list(ctx->desc, pid))) {
-		list->free = (RzListFree)&rz_debug_pid_free;
+		list->free = (RzListFree)&rz_debug_process_free;
 	}
 	return list;
 }
@@ -387,7 +387,48 @@ static RzDebugReasonType rz_debug_gdb_wait(RzDebug *dbg, int pid) {
 	}
 	dbg->reason.signum = ctx->desc->stop_reason.signum;
 	dbg->reason.type = ctx->desc->stop_reason.reason;
+	if (dbg->reason.type == RZ_DEBUG_REASON_DEAD) {
+		rz_debug_process_remove(dbg, dbg->pid);
+	}
 	return ctx->desc->stop_reason.reason;
+}
+
+static void gdb_register_process(RzDebug *dbg, int pid, int tid) {
+	RzDebugGdbCtx *ctx = dbg->plugin_data;
+	if (pid <= 0 || rz_debug_process_find(dbg, pid)) {
+		return;
+	}
+	RzDebugProcess *proc = NULL;
+	RzList *list = gdbr_pids_list(ctx->desc, pid);
+	if (list) {
+		list->free = (RzListFree)rz_debug_process_free;
+		RzDebugProcess *p;
+		RzListIter *it;
+		rz_list_foreach (list, it, p) {
+			if (p->pid == pid) {
+				proc = p;
+				break;
+			}
+		}
+		if (proc) {
+			rz_list_split(list, proc);
+		}
+		rz_list_free(list);
+	}
+	if (!proc) {
+		proc = rz_debug_process_new(NULL, pid, -1, RZ_DBG_PROC_STOP);
+		if (!proc) {
+			return;
+		}
+	}
+	if (!rz_list_append(dbg->processes, proc)) {
+		rz_debug_process_free(proc);
+		return;
+	}
+	RzDebugThread *th = rz_debug_thread_new(tid > 0 ? tid : pid, pid, RZ_DBG_THREAD_STOP, 0);
+	if (th && !rz_debug_thread_add(dbg, proc, th)) {
+		rz_debug_thread_free(th);
+	}
 }
 
 static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
@@ -396,10 +437,10 @@ static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
 	dbg->swstep = false;
 	// eprintf ("XWJSTEP TOFALSE\n");
 	if (!(d && d->plugin && d->plugin->name && d->data)) {
-		return false;
+		return -1;
 	} else if (strcmp("gdb", d->plugin->name)) {
 		eprintf("ERROR: Underlying IO descriptor is not a GDB one..\n");
-		return false;
+		return -1;
 	}
 
 	RzIOGdb *g = d->data;
@@ -410,6 +451,7 @@ static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
 	int arch = rz_sys_arch_id(dbg->arch);
 	int bits = rz_analysis_get_bits(dbg->analysis);
 	gdbr_set_architecture(ctx->desc, arch, bits);
+	gdb_register_process(dbg, ctx->desc->pid, ctx->desc->tid);
 	return true;
 }
 
@@ -421,6 +463,9 @@ static int rz_debug_gdb_detach(RzDebug *dbg, int pid) {
 		gdbr_detach(ctx->desc);
 	}
 	ret = gdbr_detach_pid(ctx->desc, pid);
+	if (ret >= 0) {
+		rz_debug_process_remove(dbg, pid > 0 ? pid : dbg->pid);
+	}
 
 	if (dbg->pid == pid) {
 		ctx->desc = NULL;
@@ -508,6 +553,7 @@ static bool rz_debug_gdb_kill(RzDebug *dbg, int pid, int tid, int sig) {
 		if (gdbr_kill(ctx->desc) < 0) {
 			return false;
 		}
+		rz_debug_process_remove(dbg, pid > 0 ? pid : dbg->pid);
 	}
 	return true;
 }
@@ -524,39 +570,20 @@ static int rz_debug_gdb_select(RzDebug *dbg, int pid, int tid) {
 
 static RzDebugInfo *rz_debug_gdb_info(RzDebug *dbg, const char *arg) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	RzDebugInfo *rdi;
-	if (!(rdi = RZ_NEW0(RzDebugInfo))) {
+	RzDebugInfo *rdi = RZ_NEW0(RzDebugInfo);
+	if (!rdi) {
 		return NULL;
 	}
-	RzList *th_list;
-	bool list_alloc = false;
-	if (dbg->threads) {
-		th_list = dbg->threads;
-	} else {
-		th_list = rz_debug_gdb_threads(dbg, dbg->pid);
-		list_alloc = true;
-	}
-	RzDebugPid *th;
-	RzListIter *it;
-	bool found = false;
-	rz_list_foreach (th_list, it, th) {
-		if (th->pid == dbg->pid) {
-			found = true;
-			break;
-		}
-	}
+	RzDebugProcess *proc = rz_debug_process_find(dbg, dbg->pid);
 	rdi->pid = dbg->pid;
 	rdi->tid = dbg->tid;
 	rdi->exe = gdbr_exec_file_read(ctx->desc, dbg->pid);
-	rdi->status = found ? th->status : RZ_DBG_PROC_STOP;
-	rdi->uid = found ? th->uid : -1;
-	rdi->gid = found ? th->gid : -1;
+	rdi->status = proc ? proc->state : RZ_DBG_PROC_STOP;
+	rdi->uid = proc ? proc->uid : -1;
+	rdi->gid = proc ? proc->gid : -1;
 	if (gdbr_stop_reason(ctx->desc) >= 0) {
 		eprintf("signal: %d\n", ctx->desc->stop_reason.signum);
 		rdi->signum = ctx->desc->stop_reason.signum;
-	}
-	if (list_alloc) {
-		rz_list_free(th_list);
 	}
 	return rdi;
 }
