@@ -26,6 +26,37 @@
 #include <rz_il/rz_il_opbuilder_begin.h>
 
 /**
+ * \brief Check whether \p op is a bound XMM register for the given \p bits mode
+ * (`xmm0`..`xmm7` in 32-bit mode, `xmm0`..`xmm15` in 64-bit mode; none in 16-bit mode).
+ */
+static bool x86_il_is_bound_xmm_reg(X86Op op, int bits) {
+	if (op.type != X86_OP_REG || bits < 32) {
+		return false;
+	}
+	X86Reg max_xmm = bits == 64 ? X86_REG_XMM15 : X86_REG_XMM7;
+	return op.reg.value >= X86_REG_XMM0 && op.reg.value <= max_xmm;
+}
+
+/**
+ * \brief Check whether \p op is a supported scalar SSE operand (bound XMM register or memory)
+ * in the given \p bits mode.
+ */
+static bool x86_il_is_scalar_xmm_op(X86Op op, int bits) {
+	if (bits < 32) {
+		return false;
+	}
+	return x86_il_is_bound_xmm_reg(op, bits) || op.type == X86_OP_MEM;
+}
+
+/**
+ * \brief Validate a scalar SSE register-destination binary op (`xmm`, `xmm`/`mem`).
+ */
+static bool x86_il_check_scalar_xmm_binop(const X86ILIns *ins, const RzAnalysis *analysis) {
+	return x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) &&
+		x86_il_is_scalar_xmm_op(ins->operands[1], analysis->bits);
+}
+
+/**
  * \brief Read operand \p op as a scalar float of format \p fmt.
  *
  * Handles XMM register operands (reinterpreting the low bits of the 128-bit
@@ -58,22 +89,28 @@ static RzILOpEffect *x86_il_set_scalar_floating_op(X86Op op, RZ_OWN RZ_NONNULL R
 
 /* Scalar arithmetic: ADDSD, ADDSS, SUBSD, SUBSS, MULSD, MULSS, DIVSD, DIVSS */
 
-/* dest[scalar] = dest[scalar] <il_op> src[scalar]; upper bits of dest preserved */
-#define SSE_SCALAR_ARITHMETIC(il_op, fmt) \
-	do { \
-		RzFloatFormat _fmt = (fmt); \
-		RzILOpFloat *dst = x86_il_get_scalar_floating_op(ins->operands[0], _fmt, analysis->bits, pc); \
-		RzILOpFloat *src = x86_il_get_scalar_floating_op(ins->operands[1], _fmt, analysis->bits, pc); \
-		RzILOpFloat *res = il_op(RZ_FLOAT_RMODE_RNE, dst, src); \
-		return x86_il_set_scalar_floating_op(ins->operands[0], res, _fmt, analysis->bits, pc); \
-	} while (0)
+typedef RzILOpFloat *(*X86ILFloatBinOp)(RzFloatRMode rmode, RZ_NONNULL RzILOpFloat *x, RZ_NONNULL RzILOpFloat *y);
+
+/**
+ * \brief Lift scalar floating-point arithmetic (`dest[scalar] = dest[scalar] <op> src[scalar]`;
+ * upper bits of dest preserved).
+ */
+static RzILOpEffect *x86_il_sse_scalar_arith(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt, X86ILFloatBinOp op_fn) {
+	if (!x86_il_check_scalar_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpFloat *dst = x86_il_get_scalar_floating_op(ins->operands[0], fmt, analysis->bits, pc);
+	RzILOpFloat *src = x86_il_get_scalar_floating_op(ins->operands[1], fmt, analysis->bits, pc);
+	RzILOpFloat *res = op_fn(RZ_FLOAT_RMODE_RNE, dst, src);
+	return x86_il_set_scalar_floating_op(ins->operands[0], res, fmt, analysis->bits, pc);
+}
 
 /**
  * ADDSD
  * Add the low double precision floating point values
  */
 IL_LIFTER(addsd) {
-	SSE_SCALAR_ARITHMETIC(FADD, RZ_FLOAT_IEEE754_BIN_64);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fadd);
 }
 
 /**
@@ -81,7 +118,7 @@ IL_LIFTER(addsd) {
  * Add the low single precision floating point values
  */
 IL_LIFTER(addss) {
-	SSE_SCALAR_ARITHMETIC(FADD, RZ_FLOAT_IEEE754_BIN_32);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fadd);
 }
 
 /**
@@ -89,7 +126,7 @@ IL_LIFTER(addss) {
  * Subtract the low double precision floating point values
  */
 IL_LIFTER(subsd) {
-	SSE_SCALAR_ARITHMETIC(FSUB, RZ_FLOAT_IEEE754_BIN_64);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fsub);
 }
 
 /**
@@ -97,7 +134,7 @@ IL_LIFTER(subsd) {
  * Subtract the low single precision floating point values
  */
 IL_LIFTER(subss) {
-	SSE_SCALAR_ARITHMETIC(FSUB, RZ_FLOAT_IEEE754_BIN_32);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fsub);
 }
 
 /**
@@ -105,7 +142,7 @@ IL_LIFTER(subss) {
  * Multiply the low double precision floating point values
  */
 IL_LIFTER(mulsd) {
-	SSE_SCALAR_ARITHMETIC(FMUL, RZ_FLOAT_IEEE754_BIN_64);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fmul);
 }
 
 /**
@@ -113,7 +150,7 @@ IL_LIFTER(mulsd) {
  * Multiply the low single precision floating point values
  */
 IL_LIFTER(mulss) {
-	SSE_SCALAR_ARITHMETIC(FMUL, RZ_FLOAT_IEEE754_BIN_32);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fmul);
 }
 
 /**
@@ -121,7 +158,7 @@ IL_LIFTER(mulss) {
  * Divide the low double precision floating point values
  */
 IL_LIFTER(divsd) {
-	SSE_SCALAR_ARITHMETIC(FDIV, RZ_FLOAT_IEEE754_BIN_64);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, rz_il_op_new_fdiv);
 }
 
 /**
@@ -129,26 +166,30 @@ IL_LIFTER(divsd) {
  * Divide the low single precision floating point values
  */
 IL_LIFTER(divss) {
-	SSE_SCALAR_ARITHMETIC(FDIV, RZ_FLOAT_IEEE754_BIN_32);
+	return x86_il_sse_scalar_arith(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, rz_il_op_new_fdiv);
 }
 
 /* Integer to scalar float: CVTSI2SD, CVTSI2SS */
 
-/* dest[scalar] = (float) signed_int(src); upper bits of dest preserved */
-#define SSE_CVT_SI2F(fmt) \
-	do { \
-		RzFloatFormat _fmt = (fmt); \
-		RzILOpBitVector *int_val = x86_il_get_op(1); \
-		RzILOpFloat *res = SINT2F(_fmt, RZ_FLOAT_RMODE_RNE, int_val); \
-		return x86_il_set_scalar_floating_op(ins->operands[0], res, _fmt, analysis->bits, pc); \
-	} while (0)
+/**
+ * \brief Lift signed integer to scalar float conversion (`dest[scalar] = (float) signed_int(src)`;
+ * upper bits of dest preserved).
+ */
+static RzILOpEffect *x86_il_sse_cvt_si2f(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt) {
+	if (!x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits)) {
+		return NULL;
+	}
+	RzILOpBitVector *int_val = x86_il_get_op(1);
+	RzILOpFloat *res = SINT2F(fmt, RZ_FLOAT_RMODE_RNE, int_val);
+	return x86_il_set_scalar_floating_op(ins->operands[0], res, fmt, analysis->bits, pc);
+}
 
 /**
  * CVTSI2SD
  * Convert a signed integer to a double precision floating point value
  */
 IL_LIFTER(cvtsi2sd) {
-	SSE_CVT_SI2F(RZ_FLOAT_IEEE754_BIN_64);
+	return x86_il_sse_cvt_si2f(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64);
 }
 
 /**
@@ -156,28 +197,31 @@ IL_LIFTER(cvtsi2sd) {
  * Convert a signed integer to a single precision floating point value
  */
 IL_LIFTER(cvtsi2ss) {
-	SSE_CVT_SI2F(RZ_FLOAT_IEEE754_BIN_32);
+	return x86_il_sse_cvt_si2f(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32);
 }
 
 /* Scalar float to integer: CVTSD2SI, CVTSS2SI, CVTTSD2SI, CVTTSS2SI */
 
-/* dest = (signed int) src[scalar], rounded using \p rmode */
-#define SSE_CVT_F2SI(fmt, rmode) \
-	do { \
-		RzFloatFormat _fmt = (fmt); \
-		RzILOpFloat *f = x86_il_get_scalar_floating_op( \
-			ins->operands[1], _fmt, analysis->bits, pc); \
-		ut32 width = ins->operands[0].size * BITS_PER_BYTE; \
-		ILPureEffectPair conv = x86_il_int_from_floating_rmode(_fmt, width, (rmode), f); \
-		return SEQ2(conv.eff, x86_il_set_op(0, conv.val)); \
-	} while (0)
+/**
+ * \brief Lift scalar float to signed integer conversion (`dest = (signed int) src[scalar]`,
+ * rounded using \p rmode).
+ */
+static RzILOpEffect *x86_il_sse_cvt_f2si(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat fmt, RzFloatRMode rmode) {
+	if (!x86_il_is_scalar_xmm_op(ins->operands[1], analysis->bits)) {
+		return NULL;
+	}
+	RzILOpFloat *f = x86_il_get_scalar_floating_op(ins->operands[1], fmt, analysis->bits, pc);
+	ut32 width = ins->operands[0].size * BITS_PER_BYTE;
+	ILPureEffectPair conv = x86_il_int_from_floating_rmode(fmt, width, rmode, f);
+	return SEQ2(conv.eff, x86_il_set_op(0, conv.val));
+}
 
 /**
  * CVTSD2SI
  * Convert a double precision floating point value to a signed integer
  */
 IL_LIFTER(cvtsd2si) {
-	SSE_CVT_F2SI(RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE);
+	return x86_il_sse_cvt_f2si(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE);
 }
 
 /**
@@ -185,7 +229,7 @@ IL_LIFTER(cvtsd2si) {
  * Convert a single precision floating point value to a signed integer
  */
 IL_LIFTER(cvtss2si) {
-	SSE_CVT_F2SI(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE);
+	return x86_il_sse_cvt_f2si(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE);
 }
 
 /**
@@ -193,7 +237,7 @@ IL_LIFTER(cvtss2si) {
  * Convert (with truncation) a double precision floating point value to a signed integer
  */
 IL_LIFTER(cvttsd2si) {
-	SSE_CVT_F2SI(RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTZ);
+	return x86_il_sse_cvt_f2si(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTZ);
 }
 
 /**
@@ -201,26 +245,30 @@ IL_LIFTER(cvttsd2si) {
  * Convert (with truncation) a single precision floating point value to a signed integer
  */
 IL_LIFTER(cvttss2si) {
-	SSE_CVT_F2SI(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTZ);
+	return x86_il_sse_cvt_f2si(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTZ);
 }
 
 /* Scalar float to scalar float: CVTSD2SS, CVTSS2SD */
 
-/* dest[scalar] = convert(src[scalar]) from \p src_fmt to \p dst_fmt */
-#define SSE_CVT_F2F(src_fmt, dst_fmt) \
-	do { \
-		RzFloatFormat _dst = (dst_fmt); \
-		RzILOpFloat *f = x86_il_get_scalar_floating_op(ins->operands[1], (src_fmt), analysis->bits, pc); \
-		RzILOpFloat *res = FCONVERT(_dst, RZ_FLOAT_RMODE_RNE, f); \
-		return x86_il_set_scalar_floating_op(ins->operands[0], res, _dst, analysis->bits, pc); \
-	} while (0)
+/**
+ * \brief Lift scalar float-to-float conversion (`dest[scalar] = convert(src[scalar])`
+ * from \p src_fmt to \p dst_fmt).
+ */
+static RzILOpEffect *x86_il_sse_cvt_f2f(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzFloatFormat src_fmt, RzFloatFormat dst_fmt) {
+	if (!x86_il_check_scalar_xmm_binop(ins, analysis)) {
+		return NULL;
+	}
+	RzILOpFloat *f = x86_il_get_scalar_floating_op(ins->operands[1], src_fmt, analysis->bits, pc);
+	RzILOpFloat *res = FCONVERT(dst_fmt, RZ_FLOAT_RMODE_RNE, f);
+	return x86_il_set_scalar_floating_op(ins->operands[0], res, dst_fmt, analysis->bits, pc);
+}
 
 /**
  * CVTSD2SS
  * Convert a double precision floating point value to a single precision floating point value
  */
 IL_LIFTER(cvtsd2ss) {
-	SSE_CVT_F2F(RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_IEEE754_BIN_32);
+	return x86_il_sse_cvt_f2f(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_IEEE754_BIN_32);
 }
 
 /**
@@ -228,24 +276,20 @@ IL_LIFTER(cvtsd2ss) {
  * Convert a single precision floating point value to a double precision floating point value
  */
 IL_LIFTER(cvtss2sd) {
-	SSE_CVT_F2F(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_IEEE754_BIN_64);
+	return x86_il_sse_cvt_f2f(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_IEEE754_BIN_64);
 }
 
 /* Packed 128-bit integer SSE2 / SSSE3 instructions */
 
 /**
- * \brief Check whether \p op is a bound XMM register (`xmm0`..`xmm7`).
+ * \brief Check whether \p op is a supported 128-bit XMM register or memory operand
+ * in the given \p bits mode.
  */
-static bool x86_il_is_bound_xmm_reg(X86Op op) {
-	return op.type == X86_OP_REG &&
-		op.reg.value >= X86_REG_XMM0 && op.reg.value <= X86_REG_XMM7;
-}
-
-/**
- * \brief Check whether \p op is a supported 128-bit XMM register or memory operand.
- */
-static bool x86_il_is_xmm128_op(X86Op op) {
-	return x86_il_is_bound_xmm_reg(op) || (op.type == X86_OP_MEM && op.size == 16);
+static bool x86_il_is_xmm128_op(X86Op op, int bits) {
+	if (bits < 32) {
+		return false;
+	}
+	return x86_il_is_bound_xmm_reg(op, bits) || (op.type == X86_OP_MEM && op.size == 16);
 }
 
 /**
@@ -283,9 +327,8 @@ static RzILOpBitVector *x86_il_extract_lane(const char *name, ut32 idx, ut32 lan
  * Move 128-bit packed data between XMM registers and 128-bit memory operands.
  */
 IL_LIFTER(sse_mov128) {
-	if (analysis->bits < 32 ||
-		!x86_il_is_xmm128_op(ins->operands[0]) ||
-		!x86_il_is_xmm128_op(ins->operands[1])) {
+	if (!x86_il_is_xmm128_op(ins->operands[0], analysis->bits) ||
+		!x86_il_is_xmm128_op(ins->operands[1], analysis->bits)) {
 		return NULL;
 	}
 	RzILOpBitVector *src = x86_il_get_xmm128_op(ins->operands[1], analysis->bits, pc);
@@ -293,12 +336,11 @@ IL_LIFTER(sse_mov128) {
 }
 
 /**
- * \brief Validate a 128-bit XMM register-destination binary op (rejects 16-bit, MMX, and unbound XMM8+).
+ * \brief Validate a 128-bit XMM register-destination binary op (rejects 16-bit, MMX, and unbound XMM).
  */
 static bool x86_il_check_xmm_binop(const X86ILIns *ins, const RzAnalysis *analysis) {
-	return analysis->bits >= 32 &&
-		x86_il_is_bound_xmm_reg(ins->operands[0]) &&
-		x86_il_is_xmm128_op(ins->operands[1]);
+	return x86_il_is_bound_xmm_reg(ins->operands[0], analysis->bits) &&
+		x86_il_is_xmm128_op(ins->operands[1], analysis->bits);
 }
 
 /**
