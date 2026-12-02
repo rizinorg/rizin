@@ -416,6 +416,44 @@ bool test_analysis_graph_serialize() {
 	mu_end;
 }
 
+bool test_analysis_graph_interrupt() {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "new RzCore instance");
+	const char *fpath = "bins/elf/lab1B";
+	mu_assert_true(rz_core_file_open_load(core, fpath, 0, RZ_PERM_R, false), "load file");
+
+	rz_core_analysis_all(core);
+
+	RzAnalysisFunction *f = rz_analysis_get_function_byname(core->analysis, "main");
+	mu_assert_notnull(f, "find main");
+
+	// Normal (non-interrupted) full-binary graphs succeed.
+	RzGraph *g = rz_core_graph_callgraph(core, UT64_MAX);
+	mu_assert_notnull(g, "callgraph all functions");
+	rz_graph_free(g);
+
+	g = rz_core_graph_function(core, UT64_MAX);
+	mu_assert_notnull(g, "function bbs all functions");
+	rz_graph_free(g);
+
+	// Interrupted graph construction aborts cleanly and returns NULL.
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_interrupt_set_breaked(core->intr, true);
+
+	g = rz_core_graph_callgraph(core, UT64_MAX);
+	mu_assert_null(g, "interrupted callgraph returns NULL");
+
+	g = rz_core_graph_function(core, UT64_MAX);
+	mu_assert_null(g, "interrupted all-function bbs graph returns NULL");
+
+	g = rz_core_graph_function(core, f->addr);
+	mu_assert_null(g, "interrupted single-function bbs graph returns NULL");
+
+	rz_interrupt_break_pop(core->intr);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_graph);
 	mu_run_test(test_analysis_graph_more);
@@ -423,6 +461,7 @@ int all_tests() {
 	mu_run_test(test_analysis_graph_cfg);
 	mu_run_test(test_analysis_graph_entrypoints);
 	mu_run_test(test_analysis_graph_serialize);
+	mu_run_test(test_analysis_graph_interrupt);
 	return tests_passed != tests_run;
 }
 
