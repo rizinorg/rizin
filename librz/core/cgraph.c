@@ -40,6 +40,7 @@ static inline void core_graph_dataref(RzCore *core, RzAnalysisFunction *fcn, RzG
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
 	rz_list_foreach (xrefs, iter, xref) {
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, break);
 		RzBinSection *binsec = rz_bin_get_section_at(obj, xref->to, true);
 		if (binsec && binsec->is_data) {
 			char *dst = core_flag_name(core, xref->to);
@@ -67,6 +68,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_datarefs(RZ
 		RzAnalysisFunction *fcn;
 		RzList *fcns = rz_analysis_function_list(core->analysis);
 		rz_list_foreach (fcns, it, fcn) {
+			RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 			if (!is_between(from, fcn->addr, to)) {
 				continue;
 			}
@@ -76,6 +78,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_datarefs(RZ
 		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, -1);
 		core_graph_dataref(core, fcn, graph);
 	}
+	RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 	return graph;
 }
 
@@ -93,6 +96,7 @@ static void core_graph_coderef(RzCore *core, RzAnalysisFunction *fcn, RzGraph /*
 	RzListIter *it;
 	RzAnalysisXRef *xref;
 	rz_list_foreach (xrefs, it, xref) {
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, break);
 		char *dst = core_flag_name(core, xref->to);
 		RzGraphNode *node = rz_graph_add_node_info(graph, dst, NULL, xref->to);
 		free(dst);
@@ -117,6 +121,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_coderefs(RZ
 		RzAnalysisFunction *fcn;
 		RzList *fcns = rz_analysis_function_list(core->analysis);
 		rz_list_foreach (fcns, it, fcn) {
+			RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 			if (!is_between(from, fcn->addr, to)) {
 				continue;
 			}
@@ -126,6 +131,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_coderefs(RZ
 		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, -1);
 		core_graph_coderef(core, fcn, graph);
 	}
+	RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 	return graph;
 }
 
@@ -140,6 +146,7 @@ static void add_single_addr_xrefs(RzCore *core, ut64 addr, RzGraph /*<RzGraphNod
 	RzAnalysisXRef *xref;
 	RzList *list = rz_analysis_xrefs_get_to(core->analysis, addr);
 	rz_list_foreach (list, iter, xref) {
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, break);
 		char *src = core_flag_name(core, xref->from);
 		RzGraphNode *reference_from = rz_graph_add_node_info(graph, src, NULL, xref->from);
 		free(src);
@@ -166,6 +173,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_importxrefs
 	void **iter;
 	RzBinImport *imp;
 	rz_pvector_foreach (obj->imports, iter) {
+		RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 		imp = *iter;
 		RzBinSymbol *sym = rz_bin_object_get_symbol_of_import(obj, imp);
 		ut64 addr = sym ? (va ? rz_bin_object_get_vaddr(obj, sym->paddr, sym->vaddr) : sym->paddr) : UT64_MAX;
@@ -175,6 +183,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_importxrefs
 			rz_graph_add_node_info(graph, imp->name, NULL, 0);
 		}
 	}
+	RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 	return graph;
 }
 
@@ -188,6 +197,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_codexrefs(R
 		return NULL;
 	}
 	add_single_addr_xrefs(core, addr, graph);
+	RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 	return graph;
 }
 
@@ -205,6 +215,7 @@ static void core_graph_fn_call(RzCore *core, RzAnalysisFunction *fcn, RzGraph /*
 	RzListIter *it;
 	RzAnalysisXRef *xref;
 	rz_list_foreach (calls, it, xref) {
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, break);
 		char *src = core_flag_name(core, xref->to);
 		RzGraphNode *node = rz_graph_add_node_info(graph, src, NULL, xref->to);
 		free(src);
@@ -229,6 +240,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_callgraph(R
 		RzAnalysisFunction *fcn;
 		RzList *fcns = rz_analysis_function_list(core->analysis);
 		rz_list_foreach (fcns, it, fcn) {
+			RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 			if (!is_between(from, fcn->addr, to)) {
 				continue;
 			}
@@ -238,6 +250,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_callgraph(R
 		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, -1);
 		core_graph_fn_call(core, fcn, graph);
 	}
+	RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph), return NULL);
 	return graph;
 }
 
@@ -292,6 +305,7 @@ static void core_graph_fn_bbs(RzCore *core, RzAnalysisFunction *fcn, RzGraph /*<
 	RzAnalysisBlock *bbi;
 	void **iter;
 	rz_pvector_foreach (fcn->bbs, iter) {
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return);
 		bbi = (RzAnalysisBlock *)*iter;
 		if (bbi->addr == UT64_MAX) {
 			continue;
@@ -322,6 +336,7 @@ static void core_graph_fn_bbs(RzCore *core, RzAnalysisFunction *fcn, RzGraph /*<
 		RzAnalysisCaseOp *case_op;
 		RzListIter *iter_case;
 		rz_list_foreach (bbi->switch_op->cases, iter_case, case_op) {
+			RZ_CHECK_INTERRUPT(core->intr, (void)0, return);
 			if (case_op->jump == UT64_MAX) {
 				continue;
 			}
@@ -382,6 +397,7 @@ static RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_function_bb
 		RzAnalysisFunction *fcn;
 		RzList *fcns = rz_analysis_function_list(core->analysis);
 		rz_list_foreach (fcns, it, fcn) {
+			RZ_CHECK_INTERRUPT(core->intr, (void)0, goto fail);
 			if (!(is_between(from, fcn->addr, to) && fcn->type & (RZ_ANALYSIS_FCN_TYPE_SYM | RZ_ANALYSIS_FCN_TYPE_FCN | RZ_ANALYSIS_FCN_TYPE_LOC))) {
 				continue;
 			}
@@ -391,6 +407,8 @@ static RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_function_bb
 		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, -1);
 		core_graph_fn_bbs(core, fcn, graph, cache, body_fn);
 	}
+
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, goto fail);
 
 ret:
 	ht_up_free(cache);
@@ -853,14 +871,17 @@ static RZ_OWN RzGraphNode *get_graph_node_of_fcn(RZ_BORROW RzGraph /*<RzGraphNod
  * \param icfg The iCFG to fill.
  * \param graph_idx Hash table to track the graph node indices for each function address.
  * \param fcn The function to add.
+ * \param intr Interrupt state to check for cancellation.
  */
-static void extend_icfg(const RzAnalysis *analysis, RZ_BORROW RzGraph /*<RzGraphNodeInfo *, None *>*/ *icfg, RZ_BORROW HtUU *graph_idx, const RzAnalysisFunction *fcn) {
+static void extend_icfg(const RzAnalysis *analysis, RZ_BORROW RzGraph /*<RzGraphNodeInfo *, None *>*/ *icfg, RZ_BORROW HtUU *graph_idx, const RzAnalysisFunction *fcn, RZ_NULLABLE RzInterrupt *intr) {
 	rz_return_if_fail(analysis && icfg && graph_idx && fcn);
+	RZ_CHECK_INTERRUPT(intr, (void)0, return);
 	RzGraphNode *from_node = get_graph_node_of_fcn(icfg, graph_idx, fcn);
 	RzListIter *it;
 	const RzAnalysisXRef *xref;
 	RzList *xrefs = rz_analysis_function_get_xrefs_from(fcn);
 	rz_list_foreach (xrefs, it, xref) {
+		RZ_CHECK_INTERRUPT(intr, (void)0, break);
 		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
 			continue;
 		}
@@ -876,7 +897,7 @@ static void extend_icfg(const RzAnalysis *analysis, RZ_BORROW RzGraph /*<RzGraph
 		}
 		rz_graph_add_edge(icfg, from_node, to_node, NULL);
 		// Recurse into called function.
-		extend_icfg(analysis, icfg, graph_idx, called_fcn);
+		extend_icfg(analysis, icfg, graph_idx, called_fcn, intr);
 	}
 	rz_list_free(xrefs);
 }
@@ -905,7 +926,8 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_icfg(RZ_NON
 	RzListIter *it;
 	const RzAnalysisFunction *fcn;
 	rz_list_foreach (fcns, it, fcn) {
-		extend_icfg(core->analysis, graph, graph_idx, fcn);
+		extend_icfg(core->analysis, graph, graph_idx, fcn, core->intr);
+		RZ_CHECK_INTERRUPT(core->intr, rz_graph_free(graph); graph = NULL, break);
 	}
 	ht_uu_free(graph_idx);
 	return graph;
