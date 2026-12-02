@@ -1350,13 +1350,13 @@ EOF
 EXPECT_ERR=
 RUN
 
-NAME=x86-64 SSE2/SSSE3 packed integer RzIL self-checking binary
+NAME=x86-64 SSE2/SSSE3 packed integer and xmm8-xmm15 RzIL self-checking binary
 FILE=bins/elf/x86_64_sse_rzil
 TIMEOUT=30
 CMDS=<<EOF
 e io.cache=true
 aezi
-aezsu loc.test_xmm8_15
+aezsu loc.test_sse_moves_bitwise
 ar rdi
 EOF
 EXPECT=<<EOF
@@ -1364,3 +1364,47 @@ rdi = 0x0000000000000000
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86-64 RzIL allxmm loads xmm0 through xmm15 from memory
+FILE=bins/elf/allxmm
+CMDS=<<EOF
+aezi @ entry0
+aezs 16
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm8
+ar xmm9
+ar xmm10
+ar xmm11
+ar xmm12
+ar xmm13
+ar xmm14
+ar xmm15
+EOF
+EXPECT=<<EOF
+xmm0 = 0x408ccccd40533333400ccccd3f8ccccd
+xmm1 = 0x410ccccd40f6666640d3333340b00000
+xmm2 = 0x40533333401333333fa666663e99999a
+xmm3 = 0x4059999a4019999a3fb333333ecccccd
+xmm4 = 0x40600000402000003fc000003f000000
+xmm5 = 0x40666666402666663fcccccd3f19999a
+xmm6 = 0x406ccccd402ccccd3fd9999a3f333333
+xmm7 = 0x410666664104cccd410333334101999a
+xmm8 = 0x411666664114cccd411333334111999a
+xmm9 = 0x412666664124cccd412333334121999a
+xmm10 = 0x413666664134cccd413333334131999a
+xmm11 = 0x414666664144cccd414333334141999a
+xmm12 = 0x415666664154cccd415333334151999a
+xmm13 = 0x416666664164cccd416333334161999a
+xmm14 = 0x417666664174cccd417333334171999a
+xmm15 = 0x41833333418266664181999a4180cccd
+EOF
+EXPECT_ERR=
+RUN
+
