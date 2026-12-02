@@ -177,8 +177,8 @@ RzDebugReasonType linux_ptrace_event(RzDebug *dbg, int pid, int status, bool dow
 int linux_attach(RzDebug *dbg, int pid);
 bool linux_attach_new_process(RzDebug *dbg, int pid);
 RzDebugInfo *linux_info(RzDebug *dbg, const char *arg);
-RzList /*<RzDebugPid *>*/ *linux_pid_list(int pid, RzList /*<RzDebugPid *>*/ *list);
-RzList /*<RzDebugPid *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<RzDebugPid *>*/ *list);
+RzList /*<RzDebugProcess *>*/ *linux_pid_list(int pid, RzList /*<RzDebugPid *>*/ *list);
+RzList /*<RzDebugThread *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<RzDebugPid *>*/ *list);
 bool linux_select(RzDebug *dbg, int pid, int tid);
 RZ_API ut64 get_linux_tls_val(RZ_NONNULL RzDebug *dbg, int tid);
 RzDebugProcess *fill_pid_info(const char *info, const char *path, int tid);
