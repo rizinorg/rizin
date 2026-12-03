@@ -4537,3 +4537,21 @@ jmp dword [eax*4+0x118]
 0x0000011c 0x00000121 00:0000 5
 EOF
 RUN
+
+NAME=x86_32 __chkstk register-indirect stack allocation tracking
+FILE=malloc://128
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx b800100000e83600000029c4894c242081c400100000c3 @ 0
+wx c3 @ 0x40
+af @ 0
+afvl @ 0
+s 0
+afva
+afvl @ 0
+EOF
+EXPECT=<<EOF
+var int32_t var_fe0h @ stack - 0xfe0
+var int32_t var_fe0h @ stack - 0xfe0
+EOF
+RUN

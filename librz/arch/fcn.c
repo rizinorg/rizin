@@ -952,6 +952,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 	bool last_is_mov_lr_pc = false;
 	bool last_is_add_lr_pc = false;
 	ut64 last_push_addr = UT64_MAX;
+	RzAnalysisSpTrack sp_track = { 0 };
 	if (rz_analysis_has_valid_limits(analysis) && addr + idx < rz_itv_begin(analysis->limit)) {
 		gotoBeach(RZ_ANALYSIS_RET_END);
 	}
@@ -1176,7 +1177,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			// A call to the next instruction saves the PC without a return.
 			sp -= analysis->bits / 8;
 		}
-		sp = rz_analysis_op_apply_sp_effect(&op, sp);
+		sp = rz_analysis_op_apply_sp_effect_tracked(analysis, &op, sp, &sp_track);
 		fcn->stack = -sp;
 		if (-sp > fcn->maxstack) {
 			fcn->maxstack = -sp;
