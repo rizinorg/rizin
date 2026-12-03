@@ -1,0 +1,97 @@
+NAME=cil branch target calculation (short vs long) and switch/leave/trap op analysis
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=cil
+wx 2b04 @ 0x0
+ao @ 0x0~size:,type:,jump:
+wx 3810000000 @ 0x0
+ao @ 0x0~size:,type:,jump:
+wx 2cfa @ 0x10
+ao @ 0x10~size:,type:,jump:,fail:
+wx 39f0ffffff @ 0x10
+ao @ 0x10~size:,type:,jump:,fail:
+wx de06 @ 0x0
+ao @ 0x0~size:,type:,jump:
+wx dd10000000 @ 0x0
+ao @ 0x0~size:,type:,jump:
+wx 45020000000400000008000000 @ 0x0
+ao @ 0x0~size:,type:,fail:
+wx 2802000006 @ 0x0
+ao @ 0x0~size:,type:,fail:
+wx dc @ 0x0
+ao @ 0x0~size:,type:
+wx 7a @ 0x0
+ao @ 0x0~size:,type:
+wx fe11 @ 0x0
+ao @ 0x0~size:,type:
+wx fe1a @ 0x0
+ao @ 0x0~size:,type:
+EOF
+EXPECT=<<EOF
+size: 2
+type: jmp
+jump: 0x00000006
+size: 5
+type: jmp
+jump: 0x00000015
+size: 2
+type: cjmp
+jump: 0x0000000c
+fail: 0x00000012
+size: 5
+type: cjmp
+jump: 0x00000005
+fail: 0x00000015
+size: 2
+type: jmp
+jump: 0x00000008
+size: 5
+type: jmp
+jump: 0x00000015
+size: 13
+type: switch
+fail: 0x0000000d
+size: 5
+type: call
+fail: 0x00000005
+size: 1
+type: ret
+size: 1
+type: trap
+size: 2
+type: ret
+size: 2
+type: trap
+EOF
+RUN
+
+NAME=cil truncated prefix and switch bounds safety
+FILE=malloc://6
+CMDS=<<EOF
+e asm.arch=cil
+wx fe14 @ 0x4
+ao @ 0x4~type:
+wx 45ff @ 0x4
+ao @ 0x4~type:
+wx 45ffffffff @ 0x0
+ao @ 0x0~type:
+EOF
+EXPECT=<<EOF
+type: ill
+type: ill
+type: ill
+EOF
+RUN
+
+NAME=cil ch22.exe real .NET PE Button1_Click CFG resolves exact branch targets
+FILE=bins/pe/ch22.exe
+CMDS=<<EOF
+e asm.arch=cil
+aa
+afbj @ sym.CrackMe::Form1::Button1_Click
+pdf @ sym.CrackMe::Form1::Button1_Click~invalid
+EOF
+EXPECT=<<EOF
+[{"jump":4204085,"fail":4204070,"opaddr":4204045,"addr":4204045,"size":25,"inputs":0,"outputs":2,"ninstr":8,"traced":false},{"jump":4204098,"opaddr":4204070,"addr":4204070,"size":15,"inputs":1,"outputs":1,"ninstr":6,"traced":false},{"jump":4204098,"opaddr":4204085,"addr":4204085,"size":13,"inputs":1,"outputs":1,"ninstr":5,"traced":false},{"opaddr":4204098,"addr":4204098,"size":1,"inputs":2,"outputs":0,"ninstr":1,"traced":false}]
+EOF
+RUN
