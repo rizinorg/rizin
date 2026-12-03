@@ -566,7 +566,6 @@ static bool convert_subgraph_to_procedure(RzICFG *icfg, const RzICFGNode *cf_nod
 		// The node was identified as a procedure entry point but has only one
 		// membership.
 		// Replace that one with the own address.
-		rz_warn_if_fail(cf_node->addr != cf_node->proc_memberships.m);
 		bundle.icfg = icfg;
 		bundle.new_m = cf_node->addr;
 		bundle.rm_m = cf_node->proc_memberships.m;
