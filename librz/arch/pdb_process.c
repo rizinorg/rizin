@@ -177,15 +177,16 @@ static RzType *procedure_parse(
 	}
 	// parse parameter list
 	if (!typ->callable->args) {
-		rz_type_callable_free(callable);
-		free(typ);
+		rz_type_free(typ);
 		return NULL;
 	}
 	RzPdbTpiType *arglist = rz_bin_pdb_get_type_by_index(stream, lf_procedure->arg_list);
 	if (arglist) {
 		arglist_parse(typedb, stream, arglist, typ->callable->args);
 	}
-	if (!rz_type_func_save((RzTypeDB *)typedb, callable)) {
+	if (rz_type_func_save((RzTypeDB *)typedb, callable)) {
+		rz_type_callable_ref(callable);
+	} else {
 		// A callable with this name is already registered. PDB type graphs
 		// frequently reference the same procedure type more than once, and
 		// unnamed procedures get a deterministic name derived from their TPI
@@ -194,8 +195,8 @@ static RzType *procedure_parse(
 		// this one; otherwise it (and its whole subtree) would be leaked.
 		RzCallable *existing = rz_type_func_get((RzTypeDB *)typedb, callable->name);
 		rz_type_callable_free(callable);
-		typ->callable = existing;
-		if (!existing) {
+		typ->callable = rz_type_callable_ref(existing);
+		if (!typ->callable) {
 			rz_type_free(typ);
 			return NULL;
 		}
@@ -226,22 +227,23 @@ static RzType *mfunction_parse(const RzTypeDB *typedb, RzPdbTpiStream *stream, R
 	}
 	// parse parameter list
 	if (!type->callable->args) {
-		rz_type_callable_free(callable);
-		free(type);
+		rz_type_free(type);
 		return NULL;
 	}
 	RzPdbTpiType *arglist = rz_bin_pdb_get_type_by_index(stream, lf_mfunction->arglist);
 	if (arglist) {
 		arglist_parse(typedb, stream, arglist, type->callable->args);
 	}
-	if (!rz_type_func_save((RzTypeDB *)typedb, callable)) {
+	if (rz_type_func_save((RzTypeDB *)typedb, callable)) {
+		rz_type_callable_ref(callable);
+	} else {
 		// See procedure_parse(): rz_type_func_save() does not take ownership when
 		// a callable of the same name already exists, so free this duplicate and
 		// reuse the stored one to avoid leaking it together with its subtree.
 		RzCallable *existing = rz_type_func_get((RzTypeDB *)typedb, callable->name);
 		rz_type_callable_free(callable);
-		type->callable = existing;
-		if (!existing) {
+		type->callable = rz_type_callable_ref(existing);
+		if (!type->callable) {
 			rz_type_free(type);
 			return NULL;
 		}

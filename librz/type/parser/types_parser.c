@@ -1650,9 +1650,9 @@ static void parser_unwind_failed_callable(CParserState *state, ParserTypePair *t
 		c_parser_callable_type_find(state, cur->callable->name) == cur->callable) {
 		// An inner function_declarator already stored cur->callable in
 		// state->callables with cur->callable->ret owning the wrapper chain
-		// down to naked_callable; deleting it frees that chain and naked_callable.
+		// down to naked_callable; releasing both refs frees that chain and naked_callable.
 		ht_sp_delete(state->callables, cur->callable->name);
-		free(cur);
+		rz_type_free(cur);
 	} else {
 		free(naked_callable);
 	}

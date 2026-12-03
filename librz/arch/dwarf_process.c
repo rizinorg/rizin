@@ -908,7 +908,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 	RZ_BORROW RZ_IN RZ_NONNULL RzSetU *visited) {
 	RzType *type = ht_up_find(ctx->analysis->debug_info->type_by_offset, offset, NULL);
 	if (type) {
-		return rz_type_clone_shallow(type);
+		return rz_type_clone(type);
 	}
 
 	if (rz_set_u_contains(visited, offset)) {
@@ -1002,7 +1002,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 				goto end;
 			}
 		}
-		type = rz_type_callable(callable);
+		type = rz_type_callable(rz_type_callable_ref(callable));
 		break;
 	}
 	case DW_TAG_array_type: {
@@ -1043,7 +1043,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 		break;
 	}
 
-	RzType *copy = type ? rz_type_clone_shallow(type) : NULL;
+	RzType *copy = type ? rz_type_clone(type) : NULL;
 	if (copy && ht_up_insert(ctx->analysis->debug_info->type_by_offset, offset, copy)) {
 #if RZ_BUILD_DEBUG
 		char *tstring = rz_type_as_string(ctx->analysis->typedb, type);
@@ -1537,7 +1537,7 @@ static bool function_children_parse(
 		}
 		if (v.kind == RZ_ANALYSIS_VAR_KIND_FORMAL_PARAMETER) {
 			RzCallableArg *arg = rz_type_callable_arg_new(
-				ctx->analysis->typedb, v.prefer_name, rz_type_clone_shallow(v.type));
+				ctx->analysis->typedb, v.prefer_name, rz_type_clone(v.type));
 			rz_type_callable_arg_add(callable, arg);
 		}
 		RzAnalysisDwarfVariable *ptr = rz_vector_push(&fn->variables, &v);
@@ -1656,7 +1656,7 @@ static bool function_from_die(
 	}
 
 	RzCallable *callable = rz_type_callable_new(fcn->prefer_name);
-	callable->ret = fcn->ret_type ? rz_type_clone_shallow(fcn->ret_type) : NULL;
+	callable->ret = fcn->ret_type ? rz_type_clone(fcn->ret_type) : NULL;
 	rz_vector_init(&fcn->variables, sizeof(RzAnalysisDwarfVariable), (RzVectorFree)variable_fini, NULL);
 	function_children_parse(ctx, die, callable, fcn);
 
@@ -2078,7 +2078,7 @@ static bool RzAnalysisDwarfVariable_as_RzAnalysisVar(RzAnalysis *a, RzAnalysisFu
 	if (!loc) {
 		return false;
 	}
-	var->type = DW_var->type ? rz_type_clone_shallow(DW_var->type) : rz_type_new_default(a->typedb);
+	var->type = DW_var->type ? rz_type_clone(DW_var->type) : rz_type_new_default(a->typedb);
 	var->name = rz_str_dup(DW_var->prefer_name ? DW_var->prefer_name : "");
 	var->kind = DW_var->kind;
 	var->fcn = f;
