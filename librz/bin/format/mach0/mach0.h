@@ -163,7 +163,7 @@ struct MACH0_(obj_t) {
 	int symstrlen;
 	int nsymtab;
 	ut32 *indirectsyms;
-	int nindirectsyms;
+	ut32 nindirectsyms;
 
 	/**
 	 * Imports by ordinal from chained imports or undefined symbols, depending on MACH0_(has_chained_fixups)()
@@ -176,9 +176,9 @@ struct MACH0_(obj_t) {
 	struct load_command main_cmd;
 	struct dyld_info_command *dyld_info;
 	struct dylib_table_of_contents *toc;
-	int ntoc;
+	ut32 ntoc;
 	struct MACH0_(dylib_module) * modtab;
-	int nmodtab;
+	ut32 nmodtab;
 	struct thread_command thread;
 	ut8 *signature;
 	union {
