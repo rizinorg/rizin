@@ -157,7 +157,7 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 		RzType *newtype = RZ_NEW0(RzType);
 		if (!newtype) {
 			rz_type_base_type_free(bt);
-			return NULL;
+			return false;
 		}
 		newtype->kind = RZ_TYPE_KIND_CALLABLE;
 
@@ -172,8 +172,7 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 		cal->ret = TYPE_TI(omf_obj, type->descriptor.function.rtype_ti);
 		if (!cal->args) {
 			rz_type_base_type_free(bt);
-			free(newtype);
-			rz_type_callable_free(cal);
+			rz_type_free(newtype);
 			return false;
 		}
 
@@ -184,8 +183,7 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 				RzCallableArg *cargs = RZ_NEW0(RzCallableArg);
 				if (!cargs) {
 					rz_type_base_type_free(bt);
-					free(newtype);
-					rz_type_callable_free(cal);
+					rz_type_free(newtype);
 					return false;
 				}
 
@@ -195,8 +193,8 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 			}
 		}
 		bt->type = newtype;
+		type->rz_type = (void *)rz_type_callable_ref(cal);
 		rz_type_db_save_base_type(omf_obj->typedb, bt);
-		type->rz_type = (void *)cal;
 	}
 	return true;
 }

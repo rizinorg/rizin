@@ -377,7 +377,7 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_set_var(
 	if (type) {
 		if (var->type != type) {
 			rz_type_free(var->type);
-			var->type = rz_type_clone_shallow(type);
+			var->type = rz_type_clone(type);
 		}
 	} else {
 		if (!var->type) {

@@ -2420,13 +2420,16 @@ RZ_API bool rz_analysis_function_set_type_str(RzAnalysis *a, RZ_NONNULL RzAnalys
 	// Parsed result should be RzCallable
 	if (result->kind != RZ_TYPE_KIND_CALLABLE) {
 		RZ_LOG_ERROR("Parsed function signature should be RzCallable\n");
+		rz_type_free(result);
 		return false;
 	}
 	if (!result->callable) {
 		RZ_LOG_ERROR("Parsed function signature should not be NULL\n");
+		rz_type_free(result);
 		return false;
 	}
 	rz_analysis_function_set_type(a, f, result->callable);
+	rz_type_free(result);
 	return true;
 }
 
