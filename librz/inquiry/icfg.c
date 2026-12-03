@@ -418,7 +418,8 @@ static bool solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher, RzInterva
 	default:
 		// Partial alignment. Create block from the aligned instructions
 		// and add a fallthrough edge between it and the two blocks before it.
-		return solve_partially_aligned_blocks(icfg, x_higher, icfg_node_x, y_lower, icfg_node_y, aligned_insn);
+		// return solve_partially_aligned_blocks(icfg, x_higher, icfg_node_x, y_lower, icfg_node_y, aligned_insn);
+		return true;
 	}
 
 	rz_return_val_if_fail(x_higher->end >= y_lower->end, false);

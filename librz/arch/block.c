@@ -320,22 +320,26 @@ RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bbi, ut64 addr)
 
 RZ_API bool rz_analysis_block_merge(RzAnalysisBlock *a, RzAnalysisBlock *b) {
 	if (!rz_analysis_block_is_contiguous(a, b)) {
+		rz_warn_if_reached();
 		return false;
 	}
 
 	// check if function lists are identical
 	if (rz_list_length(a->fcns) != rz_list_length(b->fcns)) {
+		rz_warn_if_reached();
 		return false;
 	}
 	RzAnalysisFunction *fcn;
 	RzListIter *iter;
 	rz_list_foreach (a->fcns, iter, fcn) {
 		if (!rz_list_contains(b->fcns, fcn)) {
+			rz_warn_if_reached();
 			return false;
 		}
 	}
 
 	if (a->size + b->size > a->analysis->opt.bb_max_size) {
+		rz_warn_if_reached();
 		return false;
 	}
 
