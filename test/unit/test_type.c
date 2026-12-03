@@ -2078,6 +2078,205 @@ bool test_callable_as_string_with_suffix(void) {
 	mu_end;
 }
 
+static bool test_callable_refcount(void) {
+	mu_assert_null(rz_type_callable_ref(NULL), "ref(NULL) returns NULL");
+	rz_type_callable_free(NULL);
+
+	RzCallable *callable = rz_type_callable_new("cb");
+	mu_assert_notnull(callable, "callable allocated");
+	mu_assert_eq(callable->refcount, 1, "initial refcount is 1");
+
+	RzCallable *ref = rz_type_callable_ref(callable);
+	mu_assert_ptreq(ref, callable, "ref returns same pointer");
+	mu_assert_eq(callable->refcount, 2, "refcount incremented to 2");
+
+	RzCallable *cloned = rz_type_callable_clone(callable);
+	mu_assert_notnull(cloned, "callable cloned");
+	mu_assert_ptrneq(cloned, callable, "clone is distinct allocation");
+	mu_assert_eq(cloned->refcount, 1, "clone starts with refcount 1");
+	mu_assert_eq(callable->refcount, 2, "original refcount unchanged");
+
+	rz_type_callable_free(ref);
+	mu_assert_eq(callable->refcount, 1, "first free decrements to 1");
+	mu_assert_streq(callable->name, "cb", "callable still valid after dropping one ref");
+
+	rz_type_callable_free(callable);
+	rz_type_callable_free(cloned);
+	mu_end;
+}
+
+static bool test_type_callable_clone_and_delete(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+
+	char *error_msg = NULL;
+	RzType *stype = rz_type_parse_string_single(typedb->parser,
+		"struct cb_holder { int (*cb)(int a, const char *b); }", &error_msg);
+	mu_assert_notnull(stype, "parsed struct with callable pointer");
+	free(error_msg);
+
+	RzBaseType *base = rz_type_db_get_base_type(typedb, "cb_holder");
+	mu_assert_notnull(base, "struct registered");
+	RzTypeStructMember *member = rz_vector_index_ptr(&base->struct_data.members, 0);
+	mu_assert_eq(member->type->kind, RZ_TYPE_KIND_POINTER, "member is pointer");
+	mu_assert_eq(member->type->pointer.type->kind, RZ_TYPE_KIND_CALLABLE, "pointee is callable");
+
+	RzCallable *cb = member->type->pointer.type->callable;
+	mu_assert_notnull(cb, "callable non-null");
+	ut32 refs_before = cb->refcount;
+
+	RzType *cloned = rz_type_clone(member->type);
+	RzType *shallow = rz_type_clone_shallow(member->type);
+	mu_assert_notnull(cloned, "rz_type_clone succeeded");
+	mu_assert_notnull(shallow, "rz_type_clone_shallow succeeded");
+	mu_assert_ptreq(cloned->pointer.type->callable, cb, "rz_type_clone shares callable ref");
+	mu_assert_ptreq(shallow->pointer.type->callable, cb, "rz_type_clone_shallow shares callable ref");
+	mu_assert_eq(cb->refcount, refs_before + 2, "clones incremented refcount");
+
+	// Deleting the callable from typedb->callables must not invalidate struct members or clones,
+	// and rz_type_func_delete_all() must refresh typedb->parser->state->callables.
+	rz_type_func_delete(typedb, "cb");
+	rz_type_func_delete_all(typedb);
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, base),
+		"struct cb_holder { int (*cb)(int a, const char *b); }",
+		"struct remains valid after deleting callables");
+	mu_assert_streq_free(rz_type_as_string(typedb, cloned),
+		"int (*cb)(int a, const char *b)",
+		"cloned callable type remains valid after deleting callables");
+	error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "int after_delete_all(int x);", &error_msg), 0,
+		"parser remains usable after rz_type_func_delete_all");
+	RZ_FREE(error_msg);
+	mu_assert_notnull(rz_type_func_get(typedb, "after_delete_all"),
+		"newly parsed callable stored in refreshed typedb->callables");
+
+	rz_type_free(shallow);
+	rz_type_free(cloned);
+	rz_type_free(stype);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_callable_wrapper_and_standalone_parser(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+
+	// Borrowed-to-owned boundary: wrapping a refcounted callable via rz_type_callable()
+	RzCallable *callable = rz_type_callable_new("fn");
+	mu_assert_notnull(callable, "callable created");
+	callable->ret = rz_type_identifier_of_base_type_str(typedb, "int");
+	RzType *ctype = rz_type_callable(rz_type_callable_ref(callable));
+	mu_assert_notnull(ctype, "rz_type_callable succeeded");
+	mu_assert_eq(callable->refcount, 2, "wrapper and owner both hold refs");
+	rz_type_callable_free(callable);
+	mu_assert_eq(ctype->callable->refcount, 1, "wrapper still holds final ref");
+	mu_assert_streq_free(rz_type_as_string(typedb, ctype), "int fn()", "wrapper callable still valid");
+	rz_type_free(ctype);
+
+	// Standalone parser purged before freeing returned callable RzType
+	RzTypeParser *parser = rz_type_parser_new();
+	char *error_msg = NULL;
+	RzType *decl = rz_type_parse_string_declaration_single(parser, "int (*fp)(int x);", &error_msg);
+	mu_assert_notnull(decl, "parsed standalone callable pointer declaration");
+	free(error_msg);
+	RzType *fn2 = rz_type_parse_string_declaration_single(parser, "int fn2(int x);", &error_msg);
+	mu_assert_notnull(fn2, "parsed standalone callable declaration");
+	free(error_msg);
+	RzType *bad = rz_type_parse_string_declaration_single(parser, ";;;", &error_msg);
+	mu_assert_null(bad, "malformed standalone declaration returns NULL");
+	RZ_FREE(error_msg);
+	rz_type_parser_free_purge(parser);
+
+	mu_assert_streq_free(rz_type_as_string(typedb, decl), "int (*fp)(int x)",
+		"callable declaration survives parser purge");
+	mu_assert_eq(fn2->kind, RZ_TYPE_KIND_CALLABLE, "callable survives parser purge");
+	mu_assert_streq_free(rz_type_as_string(typedb, fn2), "int fn2(int x)",
+		"callable string survives parser purge");
+	rz_type_free(decl);
+	rz_type_free(fn2);
+
+	// Duplicate function declaration must fail cleanly without leaking the rejected callable
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "int dup_fn(int a);", &error_msg), 0,
+		"first dup_fn declaration parsed");
+	RZ_FREE(error_msg);
+	mu_assert_neq(rz_type_parse_string_stateless(typedb->parser, "int dup_fn(int a);", &error_msg), 0,
+		"duplicate dup_fn declaration rejected");
+	RZ_FREE(error_msg);
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_callable_cycle_rejection(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+
+	RzCallable *c1 = rz_type_func_new(typedb, "c1", rz_type_identifier_of_base_type_str(typedb, "void"));
+	RzCallable *c2 = rz_type_func_new(typedb, "c2", rz_type_identifier_of_base_type_str(typedb, "void"));
+	mu_assert_notnull(c1, "c1 created");
+	mu_assert_notnull(c2, "c2 created");
+	mu_assert_true(rz_type_func_save(typedb, c1), "c1 saved");
+	mu_assert_true(rz_type_func_save(typedb, c2), "c2 saved");
+
+	// Direct self-cycle via arg must be rejected and release its ref
+	RzType *c1_ptr = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c1)), false);
+	mu_assert_eq(c1->refcount, 2, "c1 refcount 2 with temporary pointer");
+	mu_assert_false(rz_type_func_arg_add(typedb, "c1", "self", c1_ptr), "direct self-cycle arg rejected");
+	mu_assert_eq(c1->refcount, 1, "c1 refcount restored after rejecting self-cycle arg");
+
+	// Direct self-cycle via return type (through array of pointer) must be rejected
+	RzType *c1_arr = rz_type_array_of_type(typedb,
+		rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c1)), false), 2);
+	mu_assert_false(rz_type_func_ret_set(typedb, "c1", c1_arr), "direct self-cycle ret rejected");
+	rz_type_free(c1_arr);
+	mu_assert_eq(c1->refcount, 1, "c1 refcount restored after rejecting self-cycle ret");
+
+	// Non-cyclic DAG (c1 references c2 twice) is allowed
+	RzType *c2_ptr1 = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c2)), false);
+	RzType *c2_ptr2 = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c2)), false);
+	mu_assert_true(rz_type_func_arg_add(typedb, "c1", "cb1", c2_ptr1), "non-cyclic c1->c2 arg1 accepted");
+	mu_assert_true(rz_type_func_arg_add(typedb, "c1", "cb2", c2_ptr2), "non-cyclic c1->c2 arg2 (diamond) accepted");
+	mu_assert_eq(c2->refcount, 3, "c2 refcount includes typedb + 2 args");
+
+	// Mutual cycle c2 -> c1 (via arg and via ret) must be rejected
+	RzType *c1_ptr2 = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c1)), false);
+	mu_assert_false(rz_type_func_arg_add(typedb, "c2", "back", c1_ptr2), "mutual cycle c2->c1 arg rejected");
+	mu_assert_eq(c1->refcount, 1, "c1 refcount restored after rejecting mutual arg");
+
+	RzType *c1_ptr3 = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c1)), false);
+	mu_assert_false(rz_type_func_ret_set(typedb, "c2", c1_ptr3), "mutual cycle c2->c1 ret rejected");
+	rz_type_free(c1_ptr3);
+	mu_assert_eq(c1->refcount, 1, "c1 refcount restored after rejecting mutual ret");
+
+	// Diamond traversal + return-type transitive cycle: c3 -> c1 (which visits c2 twice),
+	// and c2 returning c3* prevents c3 from taking c2*
+	RzCallable *c3 = rz_type_func_new(typedb, "c3", rz_type_identifier_of_base_type_str(typedb, "void"));
+	mu_assert_notnull(c3, "c3 created");
+	mu_assert_true(rz_type_func_save(typedb, c3), "c3 saved");
+	RzType *c3_ptr = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c3)), false);
+	mu_assert_true(rz_type_func_ret_set(typedb, "c2", c3_ptr), "non-cyclic c2 ret -> c3* accepted");
+	rz_type_free(c3_ptr);
+
+	// c3 -> c1 traverses c1 -> c2 -> c3 (return-type cycle) and rejects cleanly
+	RzType *c1_ptr4 = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c1)), false);
+	mu_assert_false(rz_type_func_arg_add(typedb, "c3", "indirect", c1_ptr4),
+		"indirect cycle c3->c1->c2(ret)->c3 rejected");
+
+	// Non-cyclic diamond walk: c4 -> c1 visits c2 twice (hits visited set) and succeeds
+	RzCallable *c4 = rz_type_func_new(typedb, "c4", rz_type_identifier_of_base_type_str(typedb, "void"));
+	mu_assert_notnull(c4, "c4 created");
+	mu_assert_true(rz_type_func_save(typedb, c4), "c4 saved");
+	RzType *c1_ptr5 = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c1)), false);
+	mu_assert_true(rz_type_func_arg_add(typedb, "c4", "dag", c1_ptr5),
+		"non-cyclic diamond c4->c1->{c2,c2}->c3 accepted");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 static bool test_type_format_to_c_declaration_struct(void) {
 	char *s = rz_type_format_to_c_declaration("rgba", "x1x1x1x1 r g b a", NULL);
 	mu_assert_streq_free(s,
@@ -2485,6 +2684,10 @@ int all_tests() {
 	mu_run_test(test_offset_by_path_array);
 	mu_run_test(test_callable_unspecified_parameters);
 	mu_run_test(test_callable_as_string_with_suffix);
+	mu_run_test(test_callable_refcount);
+	mu_run_test(test_type_callable_clone_and_delete);
+	mu_run_test(test_type_callable_wrapper_and_standalone_parser);
+	mu_run_test(test_callable_cycle_rejection);
 	return tests_passed != tests_run;
 }
 
