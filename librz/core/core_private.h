@@ -86,6 +86,8 @@ RZ_IPI void rz_core_meta_append(RzCore *core, const char *newcomment, RzAnalysis
 RZ_IPI void rz_core_meta_editor(RzCore *core, RzAnalysisMetaType mtype, ut64 addr);
 
 RZ_IPI bool rz_core_cmd_calculate_expr(RZ_NONNULL RzCore *core, RZ_NONNULL const char *input, RZ_BORROW PJ *pj);
+RZ_IPI int rz_core_disasm_comments_json(RZ_NONNULL RzCore *core, int nb_opcodes, RZ_NONNULL PJ *pj);
+RZ_IPI bool rz_core_print_disasm_strings_json(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn, RZ_NONNULL PJ *pj);
 
 /* ctypes.c */
 // Enums
