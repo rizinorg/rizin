@@ -268,10 +268,20 @@ RZ_API bool rz_absint_add_result_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNU
 	rz_interval_tree_foreach (&res->blocks, it, block) {
 		ut64 start = rz_absint_block_get_start(block);
 		ut64 end_excl = rz_absint_block_get_end(block) + 1;
-		if (!rz_icfg_add_node(icfg, start, end_excl - start, &block->insn_offsets, res->entry)) {
+		ut64 new_shared_block_addr = UT64_MAX;
+		if (!rz_icfg_add_node(icfg, start, end_excl - start, &block->insn_offsets, res->entry, &new_shared_block_addr, NULL)) {
 			RZ_LOG_WARN("Failed to add block 0x%" PFMT64x " to iCFG.\n", start);
 			success = false;
 			continue;
+		}
+		if (new_shared_block_addr != UT64_MAX) {
+			// The edge case of the test "Unaligned block 1".
+			// Please check it out for details.
+			// TLDR: The block here was split due to an partially unaligned overlap
+			// with another block. The two blocks share the last instructoins, but
+			// not the first ones (while still covering the same address range).
+			// The new shared of the two inherits all the edges from its parents.
+			start = new_shared_block_addr;
 		}
 		ut64 *to;
 		rz_vector_foreach (&block->jump_targets, to) {

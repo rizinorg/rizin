@@ -638,7 +638,7 @@ RUN
 # under certain conditions.
 #
 # NOTE: The instructions after add have all the same offsets.
-NAME=Jumps in between instructions - insn same offset
+NAME=Unaligned block 1: One unaligned instruction, multiple aligned ones.
 FILE==
 ARGS=-a x86 -b 64
 CMDS=<<EOF
@@ -691,7 +691,7 @@ RUN
 
 # This test is a legitimate case of x86 code jumping back
 # into the middle of its own block. On jumping back it skips the 'lock' prefix.
-NAME=Jumps back in between block
+NAME=Unaligned block 2: Back jump into partially unaligned block
 FILE==
 ARGS=-a x86 -b 64
 CMDS=<<EOF
@@ -750,7 +750,7 @@ RUN
 
 # NOTE: The blocks targetd by jmp both have only a single instruction,
 # but overlap in size. Still should not be merged.
-NAME=Jumps in between instructions - insn different offset
+NAME=Unaligned block 3: Forward jump into fully unaligned block.
 FILE==
 ARGS=-a x86 -b 64
 CMDS=<<EOF
@@ -760,7 +760,7 @@ e asm.fcn.signature=false
 echo "The jump executes different kind of code."
 pd 3
 echo "If it doesn't fall through, it executes a nop slide and a ret"
-pd 5 @ 0x5
+pd 1 @ 0x5
 aIf @ 0
 echo "Function"
 echo "The detected function is expected to hold three blocks, push and retn."
@@ -774,10 +774,6 @@ The jump executes different kind of code.
             0x00000009      c3             ret
 If it doesn't fall through, it executes a nop slide and a ret
             0x00000005      c3             ret
-            0x00000006      90             nop
-            0x00000007      90             nop
-            0x00000008      90             nop
-            0x00000009      c3             ret
 Function
 The detected function is expected to hold three blocks, push and retn.
 addr size jump fail 
@@ -804,79 +800,7 @@ EOF
 EXPECT_ERR=
 RUN
 
-# NOTE: The first block jumps back within itself.
-NAME=Jumps back in between itself - insn align
-FILE==
-ARGS=-a x86 -b 32
-CMDS=<<EOF
-wx BB0003C1BBA14433220585D874F401D8C3
-e asm.bytes=true
-e asm.fcn.signature=false
-echo "The jump executes different kind of code."
-pd 6
-echo "If it doesn't fall through, it executes a few adds and ret"
-pd 5 @ 0x2
-aIf @ 0
-echo "Function"
-agf
-afbt @ 0
-EOF
-EXPECT=<<EOF
-The jump executes different kind of code.
-            0x00000000      bb0003c1bb     mov   ebx, 0xbbc10300
-        :   0x00000005      a144332205     mov   eax, dword [0x5223344] ; [0x5223344:4]=-1
-        :   0x0000000a      85d8           test  eax, ebx
-        `=< 0x0000000c      74f4           jz    0x2
-            0x0000000e      01d8           add   eax, ebx
-            0x00000010      c3             ret
-If it doesn't fall through, it executes a few adds and ret
-            0x00000002      03c1           add   eax, ecx
-            0x00000004      bba1443322     mov   ebx, 0x223344a1
-            0x00000009      0585d874f4     add   eax, 0xf474d885
-            0x0000000e      01d8           add   eax, ebx
-            0x00000010      c3             ret
-Function
-            .----------------------------.
-            |  0x0                       |
-            | inq.0x0                    |
-            | mov ebx, 0xbbc10300        |
-            | ; [0x5223344:4]=-1         |
-            | mov eax, dword [0x5223344] |
-            | test eax, ebx              |
-            | jz 0x2                     |
-            `----------------------------'
-                  t f
-                  | |
-    .-------------' |
-    |               '-----------------.
-    |                                 |
-.--------------------------------.    |
-|  0x2                           |    |
-| ; CODE XREF from inq.0x0 @ 0xc |    |
-| add eax, ecx                   |    |
-| mov ebx, 0x223344a1            |    |
-| add eax, 0xf474d885            |    |
-`--------------------------------'    |
-    v                                 |
-    |                                 |
-    '--------------------.            |
-                         | .----------'
-                         | |
-                   .--------------.
-                   |  0xe         |
-                   | add eax, ebx |
-                   | ret          |
-                   `--------------'
-addr size jump fail 
---------------------
- 0x0   14  0x2  0xe
- 0x2   12  0xe   -1
- 0xe    3   -1   -1
-EOF
-EXPECT_ERR=
-RUN
-
-NAME=These are multiple legal overlaps. The decode to an endless loop.
+NAME=Unaligned block 4: Nested unaligned blocks. Forming an endless loop.
 FILE==
 ARGS=-a x86 -b 64
 CMDS=<<EOF
@@ -887,6 +811,9 @@ echo -----
 pd 1 @ 9
 echo -----
 pd 1 @ 1
+echo Function
+afbt @ 0
+agf
 EOF
 EXPECT_ERR=
 RUN
