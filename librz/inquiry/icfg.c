@@ -425,7 +425,7 @@ static bool solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher, RzInterva
 
 	// Shrink block Y.
 	// Resize in itv tree
-	rz_interval_tree_resize(&icfg->itv_tree, y_lower, y_lower->start, x_higher->start - 1);
+	rz_interval_tree_resize(&icfg->itv_tree, y_lower, y_lower->start, x_higher->start);
 
 	// resize icfg size
 	icfg_node_y->size = x_higher->start - y_lower->start;
@@ -498,7 +498,7 @@ static void add_conflict_node(RzVector /*<ConflictNode>*/ *node_conflicts, ut64 
 	return;
 }
 
-RZ_API bool rz_icfg_add_node(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 addr, size_t size, RZ_NONNULL const RzVector /*<ut16>*/ *insn_offsets, ut64 proc_membership) {
+RZ_API bool rz_icfg_add_node(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 addr, size_t size_bytes, RZ_NONNULL const RzVector /*<ut16>*/ *insn_offsets, ut64 proc_membership) {
 	rz_return_val_if_fail(icfg && insn_offsets, false);
 	if (icfg->heuristics & RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0 && addr == 0) {
 		return true;
@@ -511,25 +511,25 @@ RZ_API bool rz_icfg_add_node(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 addr, size_
 	// Search for any graph node intersection with the new one.
 	RzPVector /*<RzIntervalNode *>*/ overlaps = { 0 };
 	rz_pvector_init(&overlaps, NULL);
-
-	rz_interval_tree_all_intersect(&icfg->itv_tree, addr, addr + size, true, itv_intersect_cb, &overlaps);
+	rz_interval_tree_all_intersect(&icfg->itv_tree, addr, addr + size_bytes, false, itv_intersect_cb, &overlaps);
 	bool new_node_overlaps = !rz_pvector_empty(&overlaps);
 
-	graph_node = get_already_solved(&overlaps, addr, size);
+	graph_node = get_already_solved(&overlaps, addr, size_bytes);
 	bool was_solved_before = graph_node != NULL;
 	if (!graph_node) {
 		// Create a new graph node.
-		icfg_node = icfg_node_new(addr, size, insn_offsets);
+		icfg_node = icfg_node_new(addr, size_bytes, insn_offsets);
 		if (!icfg_node) {
 			rz_warn_if_reached();
 			goto error;
 		}
-		if (rz_graph_add_node(icfg->graph, icfg_node, &graph_node) != RZ_GRAPH_STATUS_OK) {
+		RzGraphStatus s = rz_graph_add_node(icfg->graph, icfg_node, &graph_node);
+		if (s != RZ_GRAPH_STATUS_OK) {
 			rz_warn_if_reached();
 			goto error;
 		}
 		// Add the new node to the overlaps vector.
-		RzIntervalNode *itv_node = rz_interval_tree_insert(&icfg->itv_tree, addr, addr + size - 1, graph_node);
+		RzIntervalNode *itv_node = rz_interval_tree_insert(&icfg->itv_tree, addr, addr + size_bytes, graph_node);
 		rz_pvector_insert_sorted(&overlaps, itv_node, (RzPVectorComparator)itv_node_cmp_asc, NULL);
 	} else {
 		icfg_node = rz_graph_node_get_data_mut(graph_node);
@@ -760,7 +760,7 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 		return;
 	}
 	// Check the fall_through node for any other incoming edge.
-	// If it has one it cannot be merged.
+	// If it has more than one it cannot be merged.
 	if (rz_graph_in_degree(bundle->icfg->graph, to_ft_node) != 1) {
 		return;
 	}
