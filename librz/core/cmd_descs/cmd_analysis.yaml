@@ -208,6 +208,10 @@ commands:
       - name: adk
         summary: Analyze data kind (code, text, data, invalid, etc)
         cname: analysis_data_kind
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
         args: []
       - name: adt
         summary: Analyze data trampolines
