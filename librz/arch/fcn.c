@@ -645,13 +645,21 @@ static const char *retpoline_reg(RzAnalysis *analysis, ut64 addr) {
 }
 
 static void analyze_retpoline(RzAnalysis *analysis, RzAnalysisOp *op) {
-	if (analysis->opt.retpoline) {
-		const char *rr = retpoline_reg(analysis, op->jump);
-		if (rr) {
-			op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
-			op->reg = rr;
-		}
+	if (!analysis->opt.retpoline) {
+		return;
 	}
+	ut32 base_type = op->type & RZ_ANALYSIS_OP_TYPE_MASK;
+	if (base_type != RZ_ANALYSIS_OP_TYPE_JMP && base_type != RZ_ANALYSIS_OP_TYPE_CALL) {
+		return;
+	}
+	const char *rr = retpoline_reg(analysis, op->jump);
+	if (!rr) {
+		return;
+	}
+	op->type = (base_type == RZ_ANALYSIS_OP_TYPE_CALL)
+		? RZ_ANALYSIS_OP_TYPE_RCALL
+		: RZ_ANALYSIS_OP_TYPE_RJMP;
+	op->reg = rr;
 }
 
 /**
