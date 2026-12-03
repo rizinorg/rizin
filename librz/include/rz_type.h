@@ -159,6 +159,7 @@ typedef struct rz_callable_at {
 	RZ_NULLABLE const char *cc; // optional
 	bool noret : 1; // Does not return
 	bool has_unspecified_parameters : 1;
+	ut32 refcount; ///< reference count for shared RzCallable ownership
 } RzCallable;
 
 /**
@@ -432,6 +433,7 @@ RZ_API RZ_OWN char *rz_type_as_format_pair(const RzTypeDB *typedb, RZ_NONNULL Rz
 
 // Function prototypes api
 RZ_API RZ_OWN RzCallable *rz_type_callable_new(RZ_NULLABLE const char *name);
+RZ_API RZ_OWN RzCallable *rz_type_callable_ref(RZ_NULLABLE RzCallable *callable);
 RZ_API RZ_OWN RzCallable *rz_type_callable_clone(RZ_BORROW RZ_NONNULL const RzCallable *callable);
 RZ_API void rz_type_callable_free(RZ_NULLABLE RzCallable *callable);
 
