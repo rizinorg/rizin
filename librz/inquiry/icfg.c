@@ -484,7 +484,10 @@ static bool solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher, RzInterva
 
 	// Shrink block Y.
 	// Resize in itv tree
-	rz_interval_tree_resize(&icfg->itv_tree, y_lower, y_lower->start, x_higher->start);
+	if (!rz_interval_tree_resize(&icfg->itv_tree, y_lower, y_lower->start, x_higher->start)) {
+		rz_warn_if_reached();
+		return false;
+	}
 
 	// resize icfg size
 	icfg_node_y->size = x_higher->start - y_lower->start;
