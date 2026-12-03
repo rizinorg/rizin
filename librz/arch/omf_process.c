@@ -163,17 +163,15 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 		}
 		newtype->kind = RZ_TYPE_KIND_CALLABLE;
 
-		RzCallable *cal = RZ_NEW0(RzCallable);
+		RzCallable *cal = rz_type_callable_new("function");
 		if (!cal) {
 			rz_type_base_type_free(bt);
 			free(newtype);
 			return false;
 		}
 
-		cal->name = rz_str_dup("function");
 		newtype->callable = cal;
 		cal->ret = TYPE_TI(omf_obj, type->descriptor.function.rtype_ti);
-		cal->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 		if (!cal->args) {
 			rz_type_base_type_free(bt);
 			free(newtype);
