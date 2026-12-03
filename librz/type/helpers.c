@@ -238,7 +238,7 @@ RZ_API bool rz_type_atomic_str_eq(const RzTypeDB *typedb, RZ_NONNULL const RzTyp
 // Here we provide helpers for some commonly used RzTypes for use within the analysis
 
 /**
- * \brief Checks if the RzType is "void"
+ * \brief Checks if the RzType is "void" (following typedef aliases when \p typedb is given)
  *
  * \param typedb Type Database instance
  * \param type RzType type pointer
@@ -248,7 +248,18 @@ RZ_API bool rz_type_atomic_is_void(const RzTypeDB *typedb, RZ_NONNULL const RzTy
 	if (type->kind != RZ_TYPE_KIND_IDENTIFIER) {
 		return false;
 	}
-	return !strcmp(type->identifier.name, "void");
+	if (!strcmp(type->identifier.name, "void")) {
+		return true;
+	}
+	if (!typedb) {
+		return false;
+	}
+	RzBaseType *btype = rz_type_db_get_base_type(typedb, type->identifier.name);
+	if (!btype || btype->kind != RZ_BASE_TYPE_KIND_TYPEDEF) {
+		return false;
+	}
+	RzType *unwrapped = rz_type_db_base_type_unwrap_typedef(typedb, btype);
+	return unwrapped && unwrapped->kind == RZ_TYPE_KIND_IDENTIFIER && !strcmp(unwrapped->identifier.name, "void");
 }
 
 /**
