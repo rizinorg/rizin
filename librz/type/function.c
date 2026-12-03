@@ -22,6 +22,22 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_new(RZ_NULLABLE const char *name) {
 	callable->ret = NULL;
 	callable->name = rz_str_dup(name);
 	callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
+	callable->refcount = 1;
+	return callable;
+}
+
+/**
+ * \brief Increments the reference count of an RzCallable
+ *
+ * \param callable RzCallable instance to reference
+ * \return The same \p callable pointer, or NULL if \p callable is NULL
+ */
+RZ_API RZ_OWN RzCallable *rz_type_callable_ref(RZ_NULLABLE RzCallable *callable) {
+	if (!callable) {
+		return NULL;
+	}
+	rz_return_val_if_fail(callable->refcount > 0 && callable->refcount < UT32_MAX, NULL);
+	callable->refcount++;
 	return callable;
 }
 
@@ -36,6 +52,7 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_clone(RZ_BORROW RZ_NONNULL const RzCa
 	if (!newcallable) {
 		return NULL;
 	}
+	newcallable->refcount = 1;
 	newcallable->ret = callable->ret ? rz_type_clone_shallow(callable->ret) : NULL;
 	newcallable->name = rz_str_dup(callable->name);
 	newcallable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
@@ -48,11 +65,19 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_clone(RZ_BORROW RZ_NONNULL const RzCa
 }
 
 /**
- * \brief Frees the RzCallable
+ * \brief Frees the RzCallable (or decrements its reference count if still shared)
  *
  * \param callable RzCallable type
  */
-RZ_API void rz_type_callable_free(RZ_NONNULL RzCallable *callable) {
+RZ_API void rz_type_callable_free(RZ_NULLABLE RzCallable *callable) {
+	if (!callable) {
+		return;
+	}
+	rz_return_if_fail(callable->refcount > 0);
+	callable->refcount--;
+	if (callable->refcount > 0) {
+		return;
+	}
 	rz_type_free(callable->ret);
 	rz_pvector_free(callable->args);
 	free(callable->name);

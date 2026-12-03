@@ -774,13 +774,11 @@ RZ_OWN RzType *c_parser_new_naked_callable(CParserState *state) {
 	if (!type) {
 		return NULL;
 	}
-	RzCallable *callable = RZ_NEW0(RzCallable);
+	RzCallable *callable = rz_type_callable_new(NULL);
 	if (!callable) {
 		free(type);
 		return NULL;
 	}
-	callable->name = NULL;
-	callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 	type->kind = RZ_TYPE_KIND_CALLABLE;
 	type->callable = callable;
 	return type;
@@ -810,13 +808,11 @@ RZ_OWN RzType *c_parser_new_callable(CParserState *state, RZ_NONNULL const char 
 	RzCallable *callable = ht_sp_find(state->callables, name, &found);
 	if (!found || !callable) {
 		// If not found - create a new one
-		callable = RZ_NEW0(RzCallable);
+		callable = rz_type_callable_new(name);
 		if (!callable) {
 			free(type);
 			return NULL;
 		}
-		callable->name = rz_str_dup(name);
-		callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 	}
 	type->kind = RZ_TYPE_KIND_CALLABLE;
 	type->callable = callable;
