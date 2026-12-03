@@ -395,3 +395,11 @@ os       darwin
 subsys   visionOS
 EOF
 RUN
+
+NAME=mach0 corrupt dysymtab nindirectsyms
+FILE=bins/fuzzed/corrupt_macho_nindirectsyms
+CMDS=isj
+EXPECT=<<EOF
+[{"name":"entry11","flagname":"sym.entry11","realname":"entry11","ordinal":0,"bind":"LOCAL","size":0,"type":"FUNC","vaddr":12396349317982921488,"paddr":0,"is_imported":false,"lib":""}]
+EOF
+RUN
