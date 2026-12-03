@@ -141,6 +141,34 @@ RZ_API void Atomic_(fini)(RZ_NONNULL ATOMIC_PUBTYPE *a) {
 }
 
 /**
+ * \brief Allocates and initializes a new atomic value on the heap.
+ *
+ * \param value The initial value to store.
+ * \return A newly allocated, initialized atomic value, or NULL on allocation failure.
+ */
+RZ_API RZ_OWN ATOMIC_PUBTYPE *Atomic_(new)(ATOMIC_CTYPE value) {
+	ATOMIC_PUBTYPE *a = RZ_NEW(ATOMIC_PUBTYPE);
+	if (!a) {
+		return NULL;
+	}
+	Atomic_(init)(a, value);
+	return a;
+}
+
+/**
+ * \brief Finalizes and frees a heap-allocated atomic value created by _new().
+ *
+ * \param a Pointer to the atomic value to free.
+ */
+RZ_API void Atomic_(free)(RZ_NULLABLE ATOMIC_PUBTYPE *a) {
+	if (!a) {
+		return;
+	}
+	Atomic_(fini)(a);
+	free(a);
+}
+
+/**
  * \brief Atomic compare-and-exchange (also known as compare-and-swap / CAS) operation.
  *
  * If \p a equals \p *expected, sets it to \p desired and returns true.

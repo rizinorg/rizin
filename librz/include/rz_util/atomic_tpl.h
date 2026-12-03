@@ -90,6 +90,8 @@ typedef struct {
 
 RZ_API void Atomic_(init)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value);
 RZ_API void Atomic_(fini)(RZ_NONNULL ATOMIC_PUBTYPE *a);
+RZ_API RZ_OWN ATOMIC_PUBTYPE *Atomic_(new)(ATOMIC_CTYPE value);
+RZ_API void Atomic_(free)(RZ_NULLABLE ATOMIC_PUBTYPE *a);
 RZ_API ATOMIC_CTYPE Atomic_(load)(RZ_NONNULL ATOMIC_PUBTYPE *a, RzAtomicMemOrder order);
 RZ_API void Atomic_(store)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value, RzAtomicMemOrder order);
 RZ_API ATOMIC_CTYPE Atomic_(exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value, RzAtomicMemOrder order);

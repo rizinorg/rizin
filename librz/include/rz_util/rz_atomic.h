@@ -24,6 +24,8 @@ extern "C" {
  *
  *      rz_atomic_<T>_init(a, value)
  *      rz_atomic_<T>_fini(a)
+ *      rz_atomic_<T>_new(value)
+ *      rz_atomic_<T>_free(a)
  *
  *      rz_atomic_<T>_load(a, order)
  *      rz_atomic_<T>_store(a, value, order)
