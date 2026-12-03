@@ -102,11 +102,13 @@ static bool is_valid_ordinal_table_size(ut64 size) {
 }
 
 static int parse_import_ptr(struct MACH0_(obj_t) * bin, struct reloc_t *reloc, int idx) {
-	int i, j, sym;
+	int i;
+	ut32 j;
+	st64 sym;
 	size_t wordsize;
 	ut32 stype;
 	wordsize = get_word_size(bin);
-	if (idx < 0 || idx >= bin->nsymtab) {
+	if (!bin->indirectsyms || !bin->symtab || idx < 0 || idx >= bin->nsymtab) {
 		return 0;
 	}
 	if ((bin->symtab[idx].n_desc & REFERENCE_TYPE) == REFERENCE_FLAG_UNDEFINED_LAZY) {
@@ -131,12 +133,12 @@ static int parse_import_ptr(struct MACH0_(obj_t) * bin, struct reloc_t *reloc, i
 
 	for (i = 0; i < bin->nsects; i++) {
 		if ((bin->sects[i].flags & SECTION_TYPE) == stype) {
-			for (j = 0, sym = -1; bin->sects[i].reserved1 + j < bin->nindirectsyms; j++) {
-				int indidx = bin->sects[i].reserved1 + j;
-				if (indidx < 0 || indidx >= bin->nindirectsyms) {
+			for (j = 0, sym = -1; j < bin->nindirectsyms; j++) {
+				ut64 indidx = (ut64)bin->sects[i].reserved1 + j;
+				if (indidx >= bin->nindirectsyms) {
 					break;
 				}
-				if (idx == bin->indirectsyms[indidx]) {
+				if ((ut32)idx == bin->indirectsyms[indidx]) {
 					sym = j;
 					break;
 				}
