@@ -140,7 +140,7 @@ features o32 n32
             ;-- _start:
             ;-- pc:
 / entry0(int32_t arg4 @ a3);
-\           0x004003d4      move  fp, zero                             ; [08] -r-x section size 474 named .text
+|           0x004003d4      move  fp, zero                             ; [08] -r-x section size 474 named .text
 |           0x004003d6      lapc.h t0, sym._start_c
 |           0x004003da      lapc.h a1, obj._DYNAMIC
 |           0x004003de      lapc.h gp, loc._gp
@@ -512,6 +512,29 @@ fcn.80100020();
 0x80100024      00000000   nop
 0x80100000    1 32           fcn.80100000
 0x80100020    1 8            fcn.80100020
+EOF
+RUN
+
+NAME=mips call to a function starting with a nop
+FILE=malloc://64
+ARGS=-a mips -b 32 -E big -m 0x1000
+CMDS=<<EOF
+e analysis.nopskip=true
+wx 0c0004080000000003e0000800000000 @ 0x1000 # jal 0x1020 then return
+wx 0000000003e0000800000000 @ 0x1020 # called entry
+wx 0000000003e0000800000000 @ 0x1030 # same bytes without a caller
+af @ 0x1000
+af @ 0x1030
+aflq
+axf @ 0x1000
+afb @ 0x1020
+EOF
+EXPECT=<<EOF
+0x00001000 fcn.00001000
+0x00001020 fcn.00001020
+0x00001034 fcn.00001034
+C 0x1020 fcn.00001020
+0x00001020 0x0000102c 00:0000 12
 EOF
 RUN
 

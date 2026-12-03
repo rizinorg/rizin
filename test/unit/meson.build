@@ -21,6 +21,7 @@ if get_option('enable_tests')
     'analysis_h8300',
     'analysis_hints',
     'analysis_meta',
+    'analysis_prelude',
     'analysis_var',
     'analysis_xrefs',
     'annotated_code',
@@ -152,13 +153,14 @@ if get_option('enable_tests')
     'trie',
     'type',
     'uleb128',
+    'unicode',
     'unum',
     'util',
     'vector',
     'yank',
   ]
 
-  if capstone_dep.type_name() == 'internal'
+  if not use_system_capstone
     tests += ['analysis_op', 'analysis_m68k']
   endif
 

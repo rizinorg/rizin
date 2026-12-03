@@ -1839,7 +1839,7 @@ static RzILOpEffect *mov(cs_insn *insn) {
 #else
 	RzILOpBitVector *src = NULL;
 	if ((insn->alias_id == AARCH64_INS_ALIAS_MOV || insn->alias_id == AARCH64_INS_ALIAS_MOVZ) &&
-		(REGID(1) == AARCH64_REG_XZR || REGID(1) == AARCH64_REG_WZR)) {
+		ISREG(1) && (REGID(1) == AARCH64_REG_XZR || REGID(1) == AARCH64_REG_WZR)) {
 		// Sometimes regs are ORed with the zero register for the MOV alias.
 		// Sometimes not.
 		src = ARG(2, &bits);

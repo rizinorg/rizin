@@ -199,18 +199,15 @@ static bool flag_set_comment(RzFlagItem *item, const char *comment) {
 
 RZ_IPI RzCmdStatus rz_flag_add_handler(RzCore *core, int argc, const char **argv) {
 	RzFlagItem *item;
-	bool addFlag = true;
 	ut64 size = argc > 2 ? rz_num_math(core->num, argv[2]) : 1;
 	if ((item = rz_flag_get_at(core->flags, core->offset, false))) {
 		RZ_LOG_ERROR("Cannot create flag \"%s\" at 0x%" PFMT64x
-			     " because there is already \"%s\" flag\n",
+			     " because there is already \"%s\" flag (use 'f+' to add another flag at the same offset)\n",
 			argv[1],
 			core->offset, item->name);
-		addFlag = false;
+		return RZ_CMD_STATUS_ERROR;
 	}
-	if (addFlag) {
-		item = rz_flag_set(core->flags, argv[1], core->offset, size);
-	}
+	item = rz_flag_set(core->flags, argv[1], core->offset, size);
 	if (!item) {
 		RZ_LOG_ERROR("Cannot create flag \"%s\" at 0x%" PFMT64x "\n", argv[1], core->offset);
 		return RZ_CMD_STATUS_ERROR;
@@ -318,6 +315,35 @@ static int cmpflag(const void *_a, const void *_b, void *user) {
 	return (flag1->offset - flag2->offset);
 }
 
+/**
+ * \brief Describe the already looked up flag \p f relative to \p addr
+ *
+ * \return "name" if \p f starts at \p addr, "name + delta" otherwise
+ */
+static RZ_OWN char *flag_describe_str(RZ_NONNULL RzCore *core, RZ_NONNULL RzFlagItem *f, ut64 addr) {
+	// Print realname if exists and asm.flags.real is enabled
+	const char *name = core->flags->realnames && f->realname ? f->realname : f->name;
+	if (f->offset != addr) {
+		return rz_str_newf("%s + %d", name, (int)(addr - f->offset));
+	}
+	return rz_str_dup(name);
+}
+
+/**
+ * \brief Describe the flag at \p addr as "name" or "name + delta"
+ *
+ * \param strict_offset if true, only a flag starting exactly at \p addr matches
+ * \return the description, or NULL if no flag matches
+ */
+RZ_IPI RZ_OWN char *rz_core_flag_describe_str(RZ_NONNULL RzCore *core, ut64 addr, bool strict_offset) {
+	rz_return_val_if_fail(core, NULL);
+	RzFlagItem *f = rz_flag_get_at(core->flags, addr, !strict_offset);
+	if (!f) {
+		return NULL;
+	}
+	return flag_describe_str(core, f, addr);
+}
+
 RZ_IPI void rz_core_flag_describe(RzCore *core, ut64 addr, bool strict_offset, RzCmdStateOutput *state) {
 	RzFlagItem *f = rz_flag_get_at(core->flags, addr, !strict_offset);
 	if (!f) {
@@ -338,27 +364,21 @@ RZ_IPI void rz_core_flag_describe(RzCore *core, ut64 addr, bool strict_offset, R
 		pj_end(pj);
 		break;
 	case RZ_OUTPUT_MODE_TABLE: {
-		// Print realname if exists and asm.flags.real is enabled
-		const char *name = core->flags->realnames && f->realname ? f->realname : f->name;
-		ut64 paddr = rz_io_v2p(core->io, addr);
-		if (f->offset != addr) {
-			char *descr_name = rz_str_newf("%s + %d", name, (int)(addr - f->offset));
-			rz_table_add_rowf(state->d.t, "ssXXds", f->name, descr_name,
-				addr, paddr, f->size, f->comment);
-			free(descr_name);
-		} else {
-			rz_table_add_rowf(state->d.t, "ssXXds", f->name, name, addr,
-				paddr, f->size, f->comment);
+		char *descr = flag_describe_str(core, f, addr);
+		if (!descr) {
+			break;
 		}
+		ut64 paddr = rz_io_v2p(core->io, addr);
+		rz_table_add_rowf(state->d.t, "ssXXds", f->name, descr, addr,
+			paddr, f->size, f->comment);
+		free(descr);
 		break;
 	}
 	case RZ_OUTPUT_MODE_STANDARD: {
-		// Print realname if exists and asm.flags.real is enabled
-		const char *name = core->flags->realnames && f->realname ? f->realname : f->name;
-		if (f->offset != addr) {
-			rz_cons_printf(core->cons, "%s + %d\n", name, (int)(addr - f->offset));
-		} else {
-			rz_cons_println(core->cons, name);
+		char *descr = flag_describe_str(core, f, addr);
+		if (descr) {
+			rz_cons_println(core->cons, descr);
+			free(descr);
 		}
 		break;
 	}

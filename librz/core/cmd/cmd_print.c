@@ -1250,18 +1250,27 @@ static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *bu
 	}
 }
 
-static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, ut8 *saved_arena, char p_type, bool fromHere) {
+/**
+ * \brief Address of the first block printed by `pdr.` and `pir.`: the block holding the seek
+ *
+ * The blocks of \p f must be sorted by address, so that the lowest block holding the seek wins.
+ */
+static ut64 recursive_print_start(RzCore *core, RzAnalysisFunction *f) {
+	void **it;
+	rz_pvector_foreach (f->bbs, it) {
+		RzAnalysisBlock *b = *it;
+		if (rz_analysis_block_contains(b, core->offset)) {
+			return b->addr;
+		}
+	}
+	return core->offset;
+}
+
+static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, ut8 *saved_arena, char p_type) {
 	bool show_flags = rz_config_get_i(core->config, "asm.flags");
 	const bool orig_bb_middle = rz_config_get_b(core->config, "asm.bb.middle");
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	rz_analysis_set_gp(core->analysis, saved_gp);
-	if (fromHere) {
-		if (b->addr < core->offset) {
-			core->cons->null = true;
-		} else {
-			core->cons->null = false;
-		}
-	}
 	if (emu) {
 		if (b->parent_reg_arena) {
 			ut64 gp;
@@ -1453,6 +1462,7 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 	rz_config_set_b(core->config, "asm.bb.middle", false);
 
 	rz_pvector_sort(f->bbs, (RzPVectorComparator)bbcmp, NULL);
+	const ut64 start = fromHere ? recursive_print_start(core, f) : 0;
 
 	RzAnalysisBlock *b;
 	void **iter;
@@ -1462,12 +1472,8 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
-			if (fromHere) {
-				if (b->addr < core->offset) {
-					core->cons->null = true;
-				} else {
-					core->cons->null = false;
-				}
+			if (b->addr < start) {
+				continue;
 			}
 			ut8 *buf = malloc(b->size);
 			if (!buf) {
@@ -1491,10 +1497,14 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 
+		const int orig_null = core->cons->null;
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
-			pr_bb(core, f, b, emu, saved_gp, saved_arena, 'I', fromHere);
+			// the earlier blocks still run muted to hand their emulation state on
+			core->cons->null = orig_null || b->addr < start;
+			pr_bb(core, f, b, emu, saved_gp, saved_arena, 'I');
 		}
+		core->cons->null = orig_null;
 		if (emu) {
 			rz_analysis_set_gp(core->analysis, saved_gp);
 			if (saved_arena) {
@@ -3348,16 +3358,20 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 	}
 
 	rz_pvector_sort(f->bbs, (RzPVectorComparator)bbcmp, NULL);
+	const ut64 start = fromHere ? recursive_print_start(core, f) : 0;
 	if (state->mode == RZ_OUTPUT_MODE_JSON) {
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
+			if (b->addr < start) {
+				continue;
+			}
 			ut8 *buf = malloc(b->size);
 			if (!buf) {
 				RZ_LOG_ERROR("cannot allocate %" PFMT64u " byte(s)\n", b->size);
 				return false;
 			}
 			(void)rz_io_read_at_mapped(core->io, b->addr, buf, b->size);
-			rz_core_print_disasm_json(core, b->addr, buf, b->size, 0, state->d.pj);
+			rz_core_print_disasm_json_il(core, b->addr, buf, b->size, 0, state->d.pj);
 			free(buf);
 		}
 	} else {
@@ -3370,10 +3384,14 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 			saved_arena = rz_reg_arena_peek(rreg);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
+		const int orig_null = core->cons->null;
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
-			pr_bb(core, f, b, emu, saved_gp, saved_arena, type_print, fromHere);
+			// the earlier blocks still run muted to hand their emulation state on
+			core->cons->null = orig_null || b->addr < start;
+			pr_bb(core, f, b, emu, saved_gp, saved_arena, type_print);
 		}
+		core->cons->null = orig_null;
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
 			if (saved_arena) {
@@ -4973,7 +4991,21 @@ static CoreBlockRange *calculate_blocks_range(RzCore *core, ut64 from, ut64 to, 
 		rz_list_free(boundaries);
 	}
 	if (nblocks < 1) {
-		brange->nblocks = brange->totalsize / blocksize;
+		ut64 n = brange->totalsize / blocksize;
+		if (!n) {
+			RZ_LOG_ERROR("core: the range of %" PFMT64u " bytes is smaller than a block of %" PFMT64d " bytes\n",
+				brange->totalsize, blocksize);
+			free(brange);
+			return NULL;
+		}
+		// nblocks is an int, a larger count would wrap to 0 or below.
+		if (n > INT_MAX) {
+			RZ_LOG_ERROR("core: the range of %" PFMT64u " bytes holds more than %d blocks of %" PFMT64d " bytes\n",
+				brange->totalsize, INT_MAX, blocksize);
+			free(brange);
+			return NULL;
+		}
+		brange->nblocks = (int)n;
 	} else {
 		blocksize = brange->totalsize / nblocks;
 		brange->nblocks = nblocks;
@@ -5402,6 +5434,11 @@ static RzCmdStatus print_histogram_bytes(RzCore *core, int argc, const char **ar
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *data = calloc(1, brange->nblocks);
+	if (!data) {
+		RZ_LOG_ERROR("core: failed to malloc memory\n");
+		free(brange);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	// Sample one byte at the start of each block (not nblocks contiguous bytes
 	// from core->offset, which for blocksize > 1 rendered only the file's first
 	// bytes; #4431). Byte-by-byte keeps huge/sparse files cheap.
@@ -5477,8 +5514,8 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *data = calloc(1, brange->nblocks);
-	// fp metric values feed the static horizontal ruler via opts->data_f; the
-	// ut8 copy keeps the visual / vertical paths working.
+	// fp metric values feed the static horizontal chart and the visual status
+	// line via opts->data_f; the ut8 copy draws the visual and vertical bars.
 	double *fdata = RZ_NEWS0(double, brange->nblocks);
 	ut8 *tmp = malloc(brange->blocksize);
 	if (!tmp || !fdata || !data) {
@@ -5540,9 +5577,10 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 			free(data);
 			return RZ_CMD_STATUS_ERROR;
 		}
-		opts->value_max = 8;
-		opts->value_precision = 1;
-		opts->data_f = fdata; // visual fp path uses Shannon directly
+		opts->value_min = imin;
+		opts->value_max = imax;
+		opts->value_precision = spec->precision;
+		opts->data_f = fdata;
 		if (print_visual_bytes(core, opts, data, brange) != RZ_CMD_STATUS_OK) {
 			RZ_LOG_ERROR("Cannot generate interactive histogram\n");
 			res = RZ_CMD_STATUS_ERROR;
@@ -6648,17 +6686,31 @@ static int compare_type_formats(const RzTypeFormat *a, const RzTypeFormat *b, RZ
 	return strcmp(a->name, b->name);
 }
 
-RZ_IPI RzCmdStatus rz_cmd_print_format_named_handler(RzCore *core, int argc, const char **argv) {
+static void print_format_named_json(PJ *pj, const char *name, const char *body) {
+	pj_o(pj);
+	pj_ks(pj, "name", name);
+	pj_ks(pj, "format", body);
+	pj_end(pj);
+}
+
+RZ_IPI RzCmdStatus rz_cmd_print_format_named_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	bool json = state->mode == RZ_OUTPUT_MODE_JSON;
 	if (argc < 2) {
 		// List all named formats
 		RzListIter *iter;
 		RzTypeFormat *fmt = NULL;
 		RzList *formats = rz_type_db_format_all(typedb);
 		rz_list_sort(formats, (RzListComparator)compare_type_formats, NULL);
+		rz_cmd_state_output_array_start(state);
 		rz_list_foreach (formats, iter, fmt) {
-			rz_cons_printf(core->cons, "%s \"%s\"\n", fmt->name, fmt->body);
+			if (json) {
+				print_format_named_json(state->d.pj, fmt->name, fmt->body);
+			} else {
+				rz_cons_printf(core->cons, "%s \"%s\"\n", fmt->name, fmt->body);
+			}
 		}
+		rz_cmd_state_output_array_end(state);
 		rz_list_free(formats);
 		return RZ_CMD_STATUS_OK;
 	} else if (argc < 3) {
@@ -6668,10 +6720,18 @@ RZ_IPI RzCmdStatus rz_cmd_print_format_named_handler(RzCore *core, int argc, con
 			RZ_LOG_ERROR("Format with \"%s\" name not found\n", argv[1]);
 			return RZ_CMD_STATUS_ERROR;
 		}
-		rz_cons_printf(core->cons, "%s\n", fmt);
+		if (json) {
+			print_format_named_json(state->d.pj, argv[1], fmt);
+		} else {
+			rz_cons_printf(core->cons, "%s\n", fmt);
+		}
 		return RZ_CMD_STATUS_OK;
 	}
 	rz_type_db_format_set(typedb, argv[1], argv[2]);
+	// a definition in JSON mode prints the new format, not an empty line
+	if (json) {
+		print_format_named_json(state->d.pj, argv[1], argv[2]);
+	}
 	return RZ_CMD_STATUS_OK;
 }
 
