@@ -79,6 +79,31 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 	return ret;
 }
 
+static RzStructuredData *spc700_structure(RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->buf, NULL);
+	spc_hdr hdr;
+	if (rz_buf_read_at(bf->buf, 0, (ut8 *)&hdr, SPC_HDR_SIZE) != (st64)SPC_HDR_SIZE) {
+		return NULL;
+	}
+	RzStructuredData *info = rz_structured_data_new_map();
+	if (!info) {
+		return NULL;
+	}
+
+	RzStructuredData *spc = rz_structured_data_map_add_map(info, "spc700");
+	if (!spc) {
+		rz_structured_data_free(info);
+		return NULL;
+	}
+
+	rz_structured_data_map_add_string_n(spc, "signature", hdr.signature, sizeof(hdr.signature));
+	rz_structured_data_map_add_bytes(spc, "signature2", hdr.signature2, sizeof(hdr.signature2), RZ_STRUCTURED_DATA_FORMAT_DEFAULT);
+	rz_structured_data_map_add_boolean(spc, "has_id666", hdr.has_id666 == 0x1a);
+	rz_structured_data_map_add_unsigned(spc, "version", hdr.version, true);
+
+	return info;
+}
+
 RzBinPlugin rz_bin_plugin_spc700 = {
 	.name = "spc700",
 	.desc = "SNES SPC700 sound data",
@@ -90,6 +115,7 @@ RzBinPlugin rz_bin_plugin_spc700 = {
 	.maps = &rz_bin_maps_of_file_sections,
 	.sections = &sections,
 	.info = &info,
+	.bin_structure = &spc700_structure
 };
 
 #ifndef RZ_PLUGIN_INCORE
