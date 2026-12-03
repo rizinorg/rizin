@@ -213,13 +213,13 @@ typedef struct {
 	RzPVector /*<RzIntervalNode *>*/ *itv_node;
 } CoveringNodes;
 
-static int itv_node_cmp_asc(const RzIntervalNode *a, const RzIntervalNode *b, void *user) {
+static int itv_node_cmp_desc(const RzIntervalNode *a, const RzIntervalNode *b, void *user) {
 	return (a->start < b->start) - (a->start > b->start);
 }
 
 static bool itv_intersect_cb(RzIntervalNode *node, void *user) {
 	RzPVector /*<RzIntervalNode *>*/ *overlaps = user;
-	rz_pvector_insert_sorted(overlaps, node, (RzPVectorComparator)itv_node_cmp_asc, NULL);
+	rz_pvector_insert_sorted(overlaps, node, (RzPVectorComparator)itv_node_cmp_desc, NULL);
 	return true;
 }
 
@@ -612,7 +612,7 @@ RZ_API bool rz_icfg_add_node(
 		}
 		// Add the new node to the overlaps vector.
 		RzIntervalNode *itv_node = rz_interval_tree_insert(&icfg->itv_tree, addr, addr + size_bytes, graph_node);
-		rz_pvector_insert_sorted(&overlaps, itv_node, (RzPVectorComparator)itv_node_cmp_asc, NULL);
+		rz_pvector_insert_sorted(&overlaps, itv_node, (RzPVectorComparator)itv_node_cmp_desc, NULL);
 	} else {
 		icfg_node = rz_graph_node_get_data_mut(graph_node);
 	}
