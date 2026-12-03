@@ -2214,8 +2214,40 @@ static bool test_c_highlight(void) {
 	mu_end;
 }
 
+static bool test_windows_pointer_typedefs(void) {
+	const int bit_modes[] = { 32, 64 };
+	const char *ptr_types[] = {
+		"FARPROC",
+		"LPSECURITY_ATTRIBUTES",
+		"LPTHREAD_START_ROUTINE",
+		"PTOKEN_PRIVILEGES",
+		"PCSTR",
+		"HCRYPTKEY",
+		"HCRYPTHASH",
+		"BCRYPT_ALG_HANDLE",
+		"WINHTTP_STATUS_CALLBACK",
+		"SC_HANDLE",
+	};
+	for (size_t b = 0; b < RZ_ARRAY_SIZE(bit_modes); b++) {
+		RzTypeDB *typedb = rz_type_db_new();
+		mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
+		rz_type_db_set_bits(typedb, bit_modes[b]);
+		rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", bit_modes[b], "windows");
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(ptr_types); i++) {
+			RzBaseType *bt = rz_type_db_get_base_type(typedb, ptr_types[i]);
+			mu_assert_notnull(bt, ptr_types[i]);
+			mu_assert_eq(bt->kind, RZ_BASE_TYPE_KIND_TYPEDEF, ptr_types[i]);
+			ut64 bitsize = rz_type_db_base_get_bitsize(typedb, bt);
+			mu_assert_eq(bitsize, (ut64)bit_modes[b], ptr_types[i]);
+		}
+		rz_type_db_free(typedb);
+	}
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_c_highlight);
+	mu_run_test(test_windows_pointer_typedefs);
 	mu_run_test(test_type_format_to_c_declaration_struct);
 	mu_run_test(test_type_format_to_c_declaration_union);
 	mu_run_test(test_type_format_to_c_declaration_pointers_and_strings);

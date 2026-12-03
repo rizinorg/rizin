@@ -1,18 +1,23 @@
 ### ws2spi.h ###
 
-LPNSP_ROUTINE=type
+LPNSP_ROUTINE=typedef
+typedef.LPNSP_ROUTINE=void *
 type.LPNSP_ROUTINE=p
 
-LPCNSPV2_ROUTINE=type
+LPCNSPV2_ROUTINE=typedef
+typedef.LPCNSPV2_ROUTINE=void *
 type.LPCNSPV2_ROUTINE=p
 
-LPWSATHREADID=type
+LPWSATHREADID=typedef
+typedef.LPWSATHREADID=void *
 type.LPWSATHREADID=p
 
-LPWSPPROC_TABLE=type
+LPWSPPROC_TABLE=typedef
+typedef.LPWSPPROC_TABLE=void *
 type.LPWSPPROC_TABLE=p
 
-LPWSPDATA=type
+LPWSPDATA=typedef
+typedef.LPWSPDATA=void *
 type.LPWSPDATA=p
 
 WSC_PROVIDER_INFO_TYPE=typedef
