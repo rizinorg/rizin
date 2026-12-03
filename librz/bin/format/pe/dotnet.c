@@ -505,7 +505,7 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 			break;
 
 		case BIT_STANDALONESIG:
-			TRY_SEEK(index_sizes.blob, fieldlayout)
+			TRY_SEEK(index_sizes.blob, standalonesig)
 			break;
 
 		case BIT_EVENTMAP:
@@ -652,9 +652,35 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 				rowcounts->assemblyref);
 			INDEX_SIZE_FROM_TAG(index_size, 2)
 
-			ut32 row_size = (4 + 4 + index_sizes.string + index_size);
-
-			TRY_SEEK(row_size, manifestresource)
+			ut32 rowsize = 4 + 4 + index_sizes.string + index_size;
+			ut32 rowcount = rowcounts->manifestresource;
+			if (!rowcount) {
+				break;
+			}
+			ut8 *rows = calloc(rowcount, rowsize);
+			if (!rows) {
+				goto error;
+			}
+			if (!rz_buf_read(b, rows, (st64)rowsize * rowcount)) {
+				free(rows);
+				goto error;
+			}
+			ut8 *buf = rows;
+			for (ut32 i = 0; i < rowcount; ++i) {
+				Pe_image_metadata_manifestresource *mr = RZ_NEW0(Pe_image_metadata_manifestresource);
+				if (!mr) {
+					free(rows);
+					goto error;
+				}
+				mr->offset = rz_read_le32(buf);
+				buf += 4;
+				mr->flags = rz_read_le32(buf);
+				buf += 4;
+				READ_BUF_INDEX_SIZE(mr->name, index_sizes.string);
+				READ_BUF_INDEX_SIZE(mr->implementation, index_size);
+				rz_pvector_push(clr->manifestresources, mr);
+			}
+			free(rows);
 			break;
 		}
 
@@ -887,6 +913,8 @@ int bin_pe_dotnet_init_metadata(Pe_image_clr *clr, bool big_endian, RzBuffer *b,
 			clr->tilde_stream = stream;
 		} else if (strncmp(stream_name, "#Blob", 5) == 0) {
 			clr->blob_stream = stream;
+		} else if (strcmp(stream_name, "#US") == 0 && clr->us_stream == NULL) {
+			clr->us_stream = stream;
 		}
 	}
 	clr->streams = streams;
@@ -899,10 +927,15 @@ int bin_pe_dotnet_init_metadata(Pe_image_clr *clr, bool big_endian, RzBuffer *b,
 		clr->strings = strings;
 	}
 
+	if (clr->us_stream && clr->us_stream->Size > 1) {
+		clr->us = rz_buf_new_slice(b, metadata_directory + clr->us_stream->Offset, clr->us_stream->Size);
+	}
+
 	if (clr->tilde_stream && clr->blob_stream && clr->strings) {
 		clr->methoddefs = rz_pvector_new(free);
 		clr->typedefs = rz_list_newf(free);
-		if (!clr->methoddefs || !clr->typedefs) {
+		clr->manifestresources = rz_pvector_new(free);
+		if (!clr->methoddefs || !clr->typedefs || !clr->manifestresources) {
 			goto fail;
 		}
 
@@ -972,9 +1005,11 @@ void bin_pe_dotnet_destroy_clr(Pe_image_clr *clr) {
 	free_metadata_header(clr->metadata_header);
 	rz_list_free(clr->streams);
 	rz_buf_free(clr->strings);
+	rz_buf_free(clr->us);
 
 	rz_pvector_free(clr->methoddefs);
 	rz_list_free(clr->typedefs);
+	rz_pvector_free(clr->manifestresources);
 
 	free(clr);
 }
