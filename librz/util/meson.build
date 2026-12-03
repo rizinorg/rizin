@@ -7,6 +7,7 @@ rz_util_common_sources = [
   'asn1.c',
   'asn1_str.c',
   'assert.c',
+  'atomic.c',
   'axml.c',
   'bits.c',
   'bitvector.c',
