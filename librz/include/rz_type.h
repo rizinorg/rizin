@@ -156,7 +156,7 @@ typedef struct rz_callable_at {
 	RZ_NULLABLE char *name; // optional
 	RZ_NULLABLE RzType *ret; /// optional for the time being
 	RzPVector /*<RzCallableArg *>*/ *args;
-	RZ_NULLABLE const char *cc; // optional
+	RZ_NULLABLE char *cc; // optional
 	bool noret : 1; // Does not return
 	bool has_unspecified_parameters : 1;
 } RzCallable;
