@@ -127,12 +127,30 @@ RZ_API bool rz_bin_file_set_xtr_data_as_current_obj(
 	ut64 sz = data->size;
 
 	RzBinPlugin *plugin = get_plugin_from_buffer(bin, NULL, data->buf);
+	RzBuffer *old_buf = bf->buf;
+	RzBinObject *old_o = bf->o;
 	bf->buf = rz_buf_ref(data->buf);
+	bf->o = NULL;
 
 	RzBinObject *o = rz_bin_object_new(bf, plugin, opts, offset, sz);
 	if (!o) {
+		rz_buf_free(bf->buf);
+		bf->buf = old_buf;
+		bf->o = old_o;
 		return false;
 	}
+	if (old_o) {
+		if (old_o->plugin && old_o->plugin->destroy) {
+			RzBuffer *new_buf = bf->buf;
+			bf->buf = old_buf;
+			bf->o = old_o;
+			old_o->plugin->destroy(bf);
+			bf->buf = new_buf;
+			bf->o = o;
+		}
+		rz_bin_object_free(old_o);
+	}
+	rz_buf_free(old_buf);
 	// size is set here because the reported size of the object depends on
 	// if loaded from xtr plugin or partially read
 	if (!o->size) {
