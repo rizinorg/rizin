@@ -1068,3 +1068,61 @@ ERROR: winedbg: refusing to run unsafe command for file '.tmp/winedbg_oodf_q'a`b
 ERROR: Cannot open file 'winedbg://.tmp/winedbg_oodf_q'a`b'
 EOF
 RUN
+
+NAME=oob rebases analysis functions, blocks, flags, xrefs, and comments
+FILE=bins/elf/analysis/pie
+CMDS=<<EOF
+aaa
+f+ my_flag @ main
+CC hello @ main
+oob 0x12345000
+afl~main
+fl~main
+fl~fcn
+fl~my_flag
+axt @ sym._init
+CC. @ main
+pdf @ main
+oob 0x12345100
+afl~main
+pdf @ main
+oob 0
+afl~main
+fl~my_flag
+pdf @ main
+EOF
+EXPECT=<<EOF
+0x12345440    1 6            sym.imp.__libc_start_main
+0x123455c5    1 4            main
+0x0000187c 4 reloc.target.__libc_start_main
+0x123452a9 18 str.libc_start_main
+0x12345440 16 sym.imp.__libc_start_main
+0x123455c5 256 main
+0x123455c5 6 sym.main
+0x1234685c 4 reloc.__libc_start_main
+0x12345482 4 fcn.00000482
+0x123455c5 1 my_flag
+sym.__libc_csu_init 0x123455ee [CALL] call sym._init
+hello
+            ;-- my_flag:
+/ int main(int argc, char **argv, char **envp);
+|           0x123455c5      push  ebp                                  ; hello
+|           0x123455c6      mov   ebp, esp
+\           0x123455c8      int3
+0x12345540    1 6            sym.imp.__libc_start_main
+0x123456c5    1 4            main
+            ;-- my_flag:
+/ int main(int argc, char **argv, char **envp);
+|           0x123456c5      push  ebp                                  ; hello
+|           0x123456c6      mov   ebp, esp
+\           0x123456c8      int3
+0x00000440    1 6            sym.imp.__libc_start_main
+0x000005c5    1 4            main
+0x000005c5 1 my_flag
+            ;-- my_flag:
+/ int main(int argc, char **argv, char **envp);
+|           0x000005c5      push  ebp                                  ; hello
+|           0x000005c6      mov   ebp, esp
+\           0x000005c8      int3
+EOF
+RUN
