@@ -81,7 +81,7 @@ echo --cmd-catalog=json
 echo --cmd-catalog json
 !!rizin -Nq --cmd-catalog json
 EOF
-REGEXP_FILTER_OUT=(--cmd-catalog=json|--cmd-catalog json|--cmd-catalog|"n_children":52)
+REGEXP_FILTER_OUT=(--cmd-catalog=json|--cmd-catalog\ json|--cmd-catalog|"n_children":52)
 EXPECT=<<EOF
 --cmd-catalog
 "n_children":52
@@ -89,7 +89,7 @@ EXPECT=<<EOF
 --cmd-catalog json
 "n_children":52
 EOF
-REGEXP_FILTER_ERR=illegal option -- cmd-catalog=json
+REGEXP_FILTER_ERR=illegal\ option\ --\ cmd-catalog=json
 EXPECT_ERR=<<EOF
 illegal option -- cmd-catalog=json
 EOF
