@@ -175,7 +175,7 @@ FILE=bins/elf/emulateme.arm32
 CMDS=<<EOF
 e asm.arch=arm
 e asm.bits=32
-/C/ mov r[0-9]
+/C/ "mov\ r[0-9]"
 EOF
 EXPECT=<<EOF
   0x00010690           0920a0e1  mov r2, sb
@@ -716,7 +716,7 @@ CMDS=<<EOF
 e asm.arch=mips
 e asm.bits=64
 e gadget.len=3
-/C/ "jalr [$]t9;move [$]a3, [$]s[0-9]"
+/C/ "jalr\ [$]t9;move\ [$]a3,\ [$]s[0-9]"
 EOF
 EXPECT=<<EOF
   0x00406350           27396120  addiu t9, t9, 0x6120

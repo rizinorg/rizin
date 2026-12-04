@@ -1,7 +1,7 @@
 NAME=rz-ar -h
 TOOL=rz-ar
 ARGS=-h
-REGEXP_FILTER_OUT=(Usage:|Show this help|List matching members|Set output directory \(default \.\)|Quiet mode|Show version information)
+REGEXP_FILTER_OUT=(Usage:|Show\ this\ help|List\ matching\ members|Set\ output\ directory\ \(default\ \.\)|Quiet\ mode|Show\ version\ information)
 EXPECT=<<EOF
 Usage:
 Show this help

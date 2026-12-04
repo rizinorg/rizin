@@ -28,13 +28,9 @@
 #define RZ_REGEX_LITERAL  0x02000000u /* PCRE2_LITERAL       - C      */
 #define RZ_REGEX_CASELESS 0x00000008u /* PCRE2_CASELESS      - C      */
 /**
- * \brief If RZ_REGEX_EXTENDED is passed to rz_regex_new_16() or rz_regex_new_32()
- * spaces in the pattern **will** be skipped! You need to replace them with \s.
+ * \brief If RZ_REGEX_EXTENDED is passed, spaces in the pattern **will** be skipped!
  * This is in accordance with the PCRE2 documentation.
- *
- * If RZ_REGEX_EXTENDED is passed to rz_regex_new() (the UTF-8 regular expressions)
- * the spaces **will not** be skipped but interally be replaced with '\s'.
- * This was done to keep our interal regex matching stable.
+ * Use '\s' or an escaped space ('\ ') to match a space, or do not pass RZ_REGEX_EXTENDED.
  *
  * Values can be passed as cflags.
  */

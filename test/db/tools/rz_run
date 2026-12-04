@@ -2,7 +2,7 @@ NAME=rz-run repeat error
 TOOL=rz-run
 ARGS=arg1=@32@ -- echo
 EXIT_STATUS=1
-REGEXP_FILTER_ERR=(ERROR: rz-run:.+$)
+REGEXP_FILTER_ERR=(ERROR:\ rz-run:.+$)
 EXPECT_ERR=<<EOF
 ERROR: rz-run: invalid string after @<num>@ in `@32@`
 EOF
@@ -12,7 +12,7 @@ NAME=rz-run repeat error
 TOOL=rz-run
 ARGS=arg1=@32aaa -- echo
 EXIT_STATUS=1
-REGEXP_FILTER_ERR=(ERROR: rz-run:.+$)
+REGEXP_FILTER_ERR=(ERROR:\ rz-run:.+$)
 EXPECT_ERR=<<EOF
 ERROR: rz-run: invalid @<num>@ in `@32aaa`
 EOF
