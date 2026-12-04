@@ -199,9 +199,12 @@ static ut64 buf_sparse_size(RzBuffer *b) {
 	return r;
 }
 
-static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
+static bool buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
 	if (!len) {
-		return 0;
+		if (nread) {
+			*nread = 0;
+		}
+		return true;
 	}
 	SparsePriv *priv = get_priv_sparse(b);
 	ut64 max = priv->offset + len - 1;
@@ -249,10 +252,13 @@ static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		buf += next_off - priv->offset;
 		priv->offset = next_off;
 	}
-	return priv->base ? len : r; // if there is a base file, read always fills the entire buffer (to keep the 0xff of the base)
+	if (nread) {
+		*nread = priv->base ? len : r; // if there is a base file, read always fills the entire buffer (to keep the 0xff of the base)
+	}
+	return true;
 }
 
-static st64 buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len) {
+static bool buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
 	SparsePriv *priv = get_priv_sparse(b);
 	st64 r = -1;
 	switch (priv->write_mode) {
@@ -266,37 +272,31 @@ static st64 buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 		r = rz_buf_write_at(priv->base, priv->offset, buf, len);
 		break;
 	}
-	if (r >= 0) {
-		priv->offset += r;
+	if (r < 0) {
+		return false;
 	}
-	return r;
+	priv->offset += r;
+	if (nwritten) {
+		*nwritten = (ut64)r;
+	}
+	return true;
 }
 
-static st64 buf_sparse_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_sparse_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_sparse_priv *priv = get_priv_sparse(b);
-	ut64 max;
-	if (addr < 0 && (-addr) > (st64)priv->offset) {
-		return -1;
+	ut64 max = 0;
+	if (whence == RZ_BUF_END && !sparse_limits(priv, &max)) {
+		max = 0;
 	}
-
-	switch (whence) {
-	case RZ_BUF_CUR:
-		priv->offset += addr;
-		break;
-	case RZ_BUF_SET:
-		priv->offset = addr;
-		break;
-	case RZ_BUF_END:
-		if (!sparse_limits(priv, &max)) {
-			max = 0;
-		}
-		priv->offset = max + addr;
-		break;
-	default:
-		rz_warn_if_reached();
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(priv->offset, max, addr, whence, &val)) {
+		return false;
 	}
-	return priv->offset;
+	priv->offset = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static const RzBufferMethods buffer_sparse_methods = {
