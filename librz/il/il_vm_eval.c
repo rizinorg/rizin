@@ -205,7 +205,9 @@ RZ_API RzBitVector *rz_il_vm_mem_load(RzILVM *vm, RzILMemIndex index, RzBitVecto
 		return NULL;
 	}
 	RzBitVector *value = rz_il_mem_load(mem, key);
-	rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	}
 	return value;
 }
 
@@ -225,10 +227,14 @@ RZ_API void rz_il_vm_mem_store(RzILVM *vm, RzILMemIndex index, RzBitVector *key,
 		RZ_LOG_ERROR("Non-existent mem %u referenced\n", (unsigned int)index);
 		return;
 	}
-	RzBitVector *old_value = rz_il_mem_load(mem, key);
-	rz_il_mem_store(mem, key, value);
-	rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
-	rz_bv_free(old_value);
+	if (vm->events_enabled) {
+		RzBitVector *old_value = rz_il_mem_load(mem, key);
+		rz_il_mem_store(mem, key, value);
+		rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+		rz_bv_free(old_value);
+	} else {
+		rz_il_mem_store(mem, key, value);
+	}
 }
 
 /**
@@ -247,7 +253,9 @@ RZ_API RzBitVector *rz_il_vm_mem_loadw(RzILVM *vm, RzILMemIndex index, RzBitVect
 		return NULL;
 	}
 	RzBitVector *value = rz_il_mem_loadw(mem, key, n_bits, vm->big_endian);
-	rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	}
 	return value;
 }
 
@@ -267,14 +275,32 @@ RZ_API void rz_il_vm_mem_storew(RzILVM *vm, RzILMemIndex index, RzBitVector *key
 		RZ_LOG_ERROR("Non-existent mem %u referenced\n", (unsigned int)index);
 		return;
 	}
-	RzBitVector *old_value = rz_il_mem_loadw(mem, key, rz_bv_len(value), vm->big_endian);
+	RzBitVector *old_value = vm->events_enabled ? rz_il_mem_loadw(mem, key, rz_bv_len(value), vm->big_endian) : NULL;
 	if (!rz_il_mem_storew(mem, key, value, vm->big_endian)) {
 		RZ_LOG_ERROR("StoreW mem %u 0x%" PFMT64x " failed\n", (unsigned int)index, rz_bv_to_ut64(key));
 		goto end;
 	}
-	rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+	}
 end:
 	rz_bv_free(old_value);
+}
+
+static void check_exception_halt(RzILVM *vm, RzILEventException exc) {
+	if (vm->halt_exceptions & exc) {
+		RZ_LOG_WARN("Reached exception '%s'. Requesting VM to halt.\n", rz_il_event_exception_msg(exc));
+		vm->halt = true;
+	}
+}
+
+RZ_IPI void rz_il_vm_raise_exception(RZ_NONNULL RzILVM *vm, RzILEventException exc) {
+	rz_return_if_fail(vm);
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_exception_new(exc));
+	} else {
+		check_exception_halt(vm, exc);
+	}
 }
 
 /**
@@ -284,13 +310,16 @@ end:
  */
 RZ_API void rz_il_vm_event_add(RzILVM *vm, RzILEvent *evt) {
 	rz_return_if_fail(vm && vm->events && evt);
+	if (evt->type == RZ_IL_EVENT_EXCEPTION) {
+		check_exception_halt(vm, evt->data.exception);
+	}
+	if (!vm->events_enabled) {
+		rz_il_event_free(evt);
+		return;
+	}
 	if (!rz_pvector_push(vm->events, evt)) {
 		rz_warn_if_reached();
 		rz_il_event_free(evt);
-	}
-	if (evt->type == RZ_IL_EVENT_EXCEPTION && (vm->halt_exceptions & evt->data.exception)) {
-		RZ_LOG_WARN("Reached exception '%s'. Requesting VM to halt.\n", rz_il_event_exception_msg(evt->data.exception));
-		vm->halt = true;
 	}
 }
 
@@ -310,12 +339,16 @@ RZ_API void rz_il_vm_clear_events(RzILVM *vm) {
 RZ_API bool rz_il_vm_step(RzILVM *vm, RzILOpEffect *op, ut64 fallthrough_addr) {
 	rz_return_val_if_fail(vm && op, false);
 
-	rz_il_vm_clear_events(vm);
+	if (!rz_pvector_empty(vm->events)) {
+		rz_il_vm_clear_events(vm);
+	}
 
 	// Set the successor pc **before** evaluating. Any jmp/goto may then overwrite it again.
 	ut64 old_pc = rz_bv_to_ut64(vm->pc);
 	RzBitVector *next_pc = rz_bv_new_from_ut64(vm->pc->len, fallthrough_addr);
-	rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, next_pc));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, next_pc));
+	}
 	rz_bv_free(vm->pc);
 	vm->pc = next_pc;
 
