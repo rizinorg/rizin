@@ -254,6 +254,10 @@ static HtUP *var_set_clone(const RzAbsIntInstance *inst, HtUP *vars) {
 		.ok = true,
 	};
 	ht_up_foreach(vars, var_set_clone_cb, &ctx);
+	if (!ctx.ok) {
+		var_set_free((RzAbsIntInstance *)inst, r);
+		return NULL;
+	}
 	return r;
 }
 
@@ -269,6 +273,10 @@ RZ_API RZ_OWN RzAbsIntState *rz_absint_state_clone(RZ_NONNULL RzAbsIntInstance *
 	r->globals = var_set_clone(iset, state->globals);
 	r->locals = var_set_clone(iset, state->locals);
 	r->lets = var_set_clone(iset, state->lets);
+	if (!r->globals || !r->locals || !r->lets) {
+		rz_absint_state_free(iset, r);
+		return NULL;
+	}
 	return r;
 }
 
@@ -278,6 +286,9 @@ RZ_API RZ_OWN RzAbsIntState *rz_absint_state_clone(RZ_NONNULL RzAbsIntInstance *
  */
 RZ_API bool rz_absint_state_copy(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL RZ_INOUT RzAbsIntState *dst, RZ_NONNULL const RzAbsIntState *src) {
 	rz_return_val_if_fail(inst && dst && src, false);
+	if (dst == src) {
+		return true;
+	}
 	dst->pc = src->pc;
 	dst->pc_state = src->pc_state;
 
@@ -289,6 +300,13 @@ RZ_API bool rz_absint_state_copy(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL R
 	ht_up_foreach(src->globals, var_set_copy_inplace_cb, &gctx);
 	if (!gctx.ok) {
 		return false;
+	}
+	if (RZ_UNLIKELY(ht_up_size(dst->globals) > ht_up_size(src->globals))) {
+		var_set_clear(inst, dst->globals);
+		ht_up_foreach(src->globals, var_set_clone_cb, &gctx);
+		if (!gctx.ok) {
+			return false;
+		}
 	}
 
 	var_set_clear(inst, dst->locals);
