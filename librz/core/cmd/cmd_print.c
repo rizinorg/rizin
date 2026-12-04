@@ -6524,6 +6524,180 @@ RZ_IPI RzCmdStatus rz_cmd_print_raw_colors_handler(RzCore *core, int argc, const
 	return RZ_CMD_STATUS_OK;
 }
 
+static int raw_file_seek(FILE *fp, ut64 off) {
+#if __WINDOWS__
+	if (off > (ut64)ST64_MAX) {
+		return -1;
+	}
+	return _fseeki64(fp, (st64)off, SEEK_SET);
+#else
+	const ut64 max_off = sizeof(off_t) < sizeof(ut64)
+		? (((ut64)1 << (sizeof(off_t) * CHAR_BIT - 1)) - 1)
+		: (ut64)ST64_MAX;
+	if (off > max_off) {
+		return -1;
+	}
+	return fseeko(fp, (off_t)off, SEEK_SET);
+#endif
+}
+
+static FILE *open_raw_output_file(const char *filename, bool append, bool has_file_offset, ut64 file_offset) {
+	FILE *fp = NULL;
+	if (has_file_offset) {
+		fp = rz_sys_fopen(filename, "r+b");
+		if (!fp && !rz_file_exists(filename)) {
+			fp = rz_sys_fopen(filename, "wb");
+		}
+		if (fp && file_offset > 0 && raw_file_seek(fp, file_offset) != 0) {
+			RZ_LOG_ERROR("core: Failed to seek to offset 0x%" PFMT64x " in '%s'\n", file_offset, filename);
+			fclose(fp);
+			return NULL;
+		}
+	} else {
+		fp = rz_sys_fopen(filename, append ? "ab" : "wb");
+	}
+	if (!fp) {
+		RZ_LOG_ERROR("core: Cannot open '%s' for writing\n", filename);
+	}
+	return fp;
+}
+
+static bool range_has_mapped_bytes(RzIO *io, ut64 addr, ut64 size) {
+	if (!io || !size) {
+		return false;
+	}
+	const RzInterval req = { .addr = addr, .size = size };
+	if (io->va) {
+		const RzSkylineItem *item;
+		rz_vector_foreach (&io->map_skyline.v, item) {
+			const RzIOMap *map = item->user;
+			if (map && (map->perm & RZ_PERM_R) && rz_itv_overlap(req, item->itv)) {
+				return true;
+			}
+		}
+	} else if (io->desc) {
+		ut64 desc_sz = rz_io_desc_size(io->desc);
+		if (desc_sz != UT64_MAX && addr < desc_sz) {
+			return true;
+		}
+	}
+	if (io->cached & RZ_PERM_R) {
+		const RzSkylineItem *item;
+		rz_vector_foreach (&io->cache_skyline.v, item) {
+			if (rz_itv_overlap(req, item->itv)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static void read_raw_chunk(RzCore *core, ut64 addr, ut8 *buf, size_t todo) {
+	if (!core->io->ff) {
+		memset(buf, 0, todo);
+	}
+	(void)rz_io_read_at_mapped(core->io, addr, buf, todo);
+}
+
+static bool parse_nonneg_num(RzCore *core, const char *arg, ut64 *out) {
+	if (RZ_STR_ISEMPTY(arg)) {
+		return false;
+	}
+	core->num->nc.errors = 0;
+	RzNumValue nv;
+	rz_num_value_init(&nv);
+	bool ok = rz_num_math_value(core->num, arg, &nv, NULL) &&
+		nv.err == RZ_NUM_ERR_OK && !core->num->nc.errors &&
+		nv.kind == RZ_NUM_KIND_UT64 && !nv.negative;
+	if (ok) {
+		*out = nv.val.n;
+	}
+	rz_num_value_fini(&nv);
+	return ok;
+}
+
+#define PRINT_RAW_FILE_CHUNK_SIZE (64 * 1024)
+
+static RzCmdStatus print_raw_to_file(RzCore *core, const char *filename, ut64 size, bool append, bool has_file_offset, ut64 file_offset) {
+	if (RZ_STR_ISEMPTY(filename)) {
+		RZ_LOG_ERROR("core: Invalid filename\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	ut8 *buf = NULL;
+	size_t buf_sz = 0;
+	ut64 addr = core->offset;
+	if (size > 0) {
+		if (UT64_ADD_OVFCHK(addr, size - 1)) {
+			RZ_LOG_ERROR("core: Address overflow reading %" PFMT64u " bytes at 0x%" PFMT64x "\n", size, addr);
+			return RZ_CMD_STATUS_ERROR;
+		}
+		if (!range_has_mapped_bytes(core->io, addr, size)) {
+			RZ_LOG_ERROR("core: Failed to read %" PFMT64u " bytes at 0x%" PFMT64x "\n", size, addr);
+			return RZ_CMD_STATUS_ERROR;
+		}
+		buf_sz = (size_t)RZ_MIN(size, (ut64)PRINT_RAW_FILE_CHUNK_SIZE);
+		buf = calloc(1, buf_sz);
+		if (!buf) {
+			return RZ_CMD_STATUS_ERROR;
+		}
+	}
+	FILE *fp = open_raw_output_file(filename, append, has_file_offset, file_offset);
+	if (!fp) {
+		free(buf);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCmdStatus status = RZ_CMD_STATUS_OK;
+	ut64 remaining = size;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	while (remaining > 0) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			status = RZ_CMD_STATUS_ERROR;
+			break;
+		}
+		size_t todo = (size_t)RZ_MIN(remaining, (ut64)buf_sz);
+		read_raw_chunk(core, addr, buf, todo);
+		if (fwrite(buf, 1, todo, fp) != todo) {
+			RZ_LOG_ERROR("core: Failed to write to '%s'\n", filename);
+			status = RZ_CMD_STATUS_ERROR;
+			break;
+		}
+		remaining -= todo;
+		addr += todo;
+	}
+	rz_interrupt_break_pop(core->intr);
+	free(buf);
+	if (fclose(fp) != 0) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return status;
+}
+
+#undef PRINT_RAW_FILE_CHUNK_SIZE
+
+RZ_IPI RzCmdStatus rz_cmd_print_raw_file_handler(RzCore *core, int argc, const char **argv) {
+	ut64 size = core->blocksize;
+	if (argc > 2 && !parse_nonneg_num(core, argv[2], &size)) {
+		RZ_LOG_ERROR("core: Invalid size '%s'\n", argv[2]);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return print_raw_to_file(core, argv[1], size, false, false, 0);
+}
+
+RZ_IPI RzCmdStatus rz_cmd_print_raw_file_append_handler(RzCore *core, int argc, const char **argv) {
+	ut64 size = core->blocksize;
+	if (argc > 2 && !parse_nonneg_num(core, argv[2], &size)) {
+		RZ_LOG_ERROR("core: Invalid size '%s'\n", argv[2]);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	bool has_offset = argc > 3;
+	ut64 offset = 0;
+	if (has_offset && !parse_nonneg_num(core, argv[3], &offset)) {
+		RZ_LOG_ERROR("core: Invalid file offset '%s'\n", argv[3]);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return print_raw_to_file(core, argv[1], size, true, has_offset, offset);
+}
+
 static bool gunzip_and_print_block(RzCore *core, bool verbose) {
 	int outlen = 0;
 	int inConsumed = 0;

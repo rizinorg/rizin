@@ -341,3 +341,163 @@ EXPECT=<<EOF
 أسيا مساعدة جعل عن, أخذ قد يونيو الثانية, نهاية الإقتصادية أي فقد. كما فسقط يتعلّق محاولات أي, هو الأحمر العمليات تلك, اكتوبر مقاطعة من كلا. هو لان وسفن أسيا الأوضاع, لم بوابة المبرمة عرض. إبّان اسبوعين البشريةً تعد في. كنقطة إيطاليا قام بل, أضف أن وبغطاء الباهضة.
 EOF
 RUN
+
+NAME=prf and prfa write, overwrite, append, and file offset
+FILE=bins/elf/ls
+CMDS=<<EOF
+# Write 4 bytes at offset 0 (ELF magic)
+prf .prf_test_out.bin 4 @ 0
+on .prf_test_out.bin 0x1000000
+p8 4 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Overwrite with 8 bytes from offset 0
+prf .prf_test_out.bin 8 @ 0
+on .prf_test_out.bin 0x1000000
+p8 8 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Append 4 bytes from offset 0x10
+prfa .prf_test_out.bin 4 @ 0x10
+on .prf_test_out.bin 0x1000000
+p8 12 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Patch 2 bytes at file offset 2 without truncating
+prfa .prf_test_out.bin 2 2 @ 0x18
+on .prf_test_out.bin 0x1000000
+p8 12 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Patch 2 bytes at file offset 0 without truncating
+prfa .prf_test_out.bin 2 0 @ 0x18
+on .prf_test_out.bin 0x1000000
+p8 12 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Write 0 bytes (truncate to empty)
+prf .prf_test_out.bin 0 @ 0
+on .prf_test_out.bin 0x1000000
+ol~.prf_test_out.bin[3]
+o- $(ol~.prf_test_out.bin[0])
+# Omitted size defaults to core->blocksize
+b 16
+prf .prf_test_out.bin @ 0
+on .prf_test_out.bin 0x1000000
+ol~.prf_test_out.bin[3]
+p8 8 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+b 4
+prfa .prf_test_out.bin @ 0x10
+on .prf_test_out.bin 0x1000000
+ol~.prf_test_out.bin[3]
+o- $(ol~.prf_test_out.bin[0])
+b 0x100
+# Create new file with prfa and explicit offset
+rm .prf_test_out.bin
+prfa .prf_test_out.bin 4 2 @ 0
+on .prf_test_out.bin 0x1000000
+p8 6 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+rm .prf_test_out.bin
+# Multi-chunk write (> 64 KiB)
+prf .prf_test_big.bin 70000 @ 0
+on .prf_test_big.bin 0x1000000
+ol~.prf_test_big.bin[3]
+p8 4 @ 0x1000000
+o- $(ol~.prf_test_big.bin[0])
+rm .prf_test_big.bin
+# Partial reads under io.ff=false zero-fill unmapped tail without leaking stale heap bytes
+e io.ff=false
+prf .prf_test_out.bin 8 @ 0x1678d
+on .prf_test_out.bin 0x1000000
+p8 8 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+rm .prf_test_out.bin
+prf .prf_test_big.bin 0x10008 @ 0x678d
+on .prf_test_big.bin 0x1000000
+p8 8 @ 0x1010000
+o- $(ol~.prf_test_big.bin[0])
+rm .prf_test_big.bin
+e io.ff=true
+EOF
+EXPECT=<<EOF
+7f454c46
+7f454c4602010100
+7f454c460201010003003e00
+7f45e05a0201010003003e00
+e05ae05a0201010003003e00
+0x00000000
+0x00000010
+7f454c4602010100
+0x00000014
+00007f454c46
+0x00011170
+7f454c46
+83c408c300000000
+83c408c300000000
+EOF
+RUN
+
+NAME=prf and prfa error paths
+FILE=bins/elf/ls
+CMDS=<<EOF
+prf "" 4
+_s
+prf .nonexistent_dir_5901/out.bin 4
+_s
+prf .prf_err.bin -1
+_s
+prf .prf_err.bin ""
+_s
+prf .prf_err.bin mod
+_s
+prf .prf_err.bin "4 5"
+_s
+prfa .prf_err.bin -1
+_s
+prfa .prf_err.bin 4 -1
+_s
+prfa .prf_err.bin 4 ""
+_s
+# Unmapped read does not create a new 0-byte file
+prf .prf_err_new.bin 4 @ 0xffffffffffff0000
+_s
+on .prf_err_new.bin 0x1000000
+ol~.prf_err_new.bin
+# Failing read and 64-bit wrap-around do not truncate an existing file
+prf .prf_err.bin 4 @ 0
+_s
+prf .prf_err.bin 4 @ 0xffffffffffff0000
+_s
+prf .prf_err.bin 0x10001 @ 0xffffffffffff0000
+_s
+prf .prf_err.bin 8 @ 0xfffffffffffffffc
+_s
+on .prf_err.bin 0x1000000
+p8 4 @ 0x1000000
+o- $(ol~.prf_err.bin[0])
+rm .prf_err.bin
+# Multi-chunk dump extending past mapped tail succeeds consistently with pr
+prf .prf_gap_tail.bin 0x10004 @ 0x23000
+_s
+on .prf_gap_tail.bin 0x1000000
+ol~.prf_gap_tail.bin[3]
+o- $(ol~.prf_gap_tail.bin[0])
+rm .prf_gap_tail.bin
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+OK
+ERROR
+ERROR
+ERROR
+7f454c46
+OK
+0x00010004
+EOF
+RUN
