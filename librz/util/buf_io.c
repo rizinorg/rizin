@@ -185,6 +185,9 @@ static st64 buf_io_cache_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	if (!len) {
 		return 0;
 	}
+	if (len > ST64_MAX) {
+		return -1;
+	}
 	st64 off = rz_buf_seek(priv->overlay, 0, RZ_BUF_CUR);
 	if (off < 0) {
 		return -1;
