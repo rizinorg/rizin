@@ -637,7 +637,8 @@ RUN
 # the middle of an instruction. Here it skips a 'lock' prefix
 # under certain conditions.
 #
-# NOTE: The instructions after add have all the same offsets.
+# NOTE: The instructions after "add" have all the same offsets.
+# They form a shared block.
 NAME=Unaligned block 1: One unaligned instruction, multiple aligned ones.
 FILE==
 ARGS=-a x86 -b 64
@@ -675,16 +676,25 @@ The detected function is expected to hold both blocks, lock and lock-free.
 .----------------------------.    .---------------------------.
 |  0x3                       |    |  0x2                      |
 | ; CODE XREF from inq.0x0 @ |    | lock add dword [rsi], edx |
-| add dword [rsi], edx       |    | mov dword [rsp+0x14], edx |
-| mov dword [rsp+0x14], edx  |    | mov edx, dword [rsp+0x14] |
-| mov edx, dword [rsp+0x14]  |    | ret                       |
-| ret                        |    `---------------------------'
-`----------------------------'
+| add dword [rsi], edx       |    `---------------------------'
+`----------------------------'        v
+    v                                 |
+    |                                 |
+    '--------------------.            |
+                       .--------------'
+                       | |
+                 .---------------------------.
+                 |  0x5                      |
+                 | mov dword [rsp+0x14], edx |
+                 | mov edx, dword [rsp+0x14] |
+                 | ret                       |
+                 `---------------------------'
 addr size jump fail 
 --------------------
  0x0    2  0x3  0x2
- 0x2   12   -1   -1
- 0x3   11   -1   -1
+ 0x2    3  0x5   -1
+ 0x3    2  0x5   -1
+ 0x5    9   -1   -1
 EOF
 EXPECT_ERR=
 RUN
@@ -712,43 +722,39 @@ The jump can skip the 'lock' prefix (bytes: 0xf0) if zero.
         `=< 0x0000000b      74f4           jz    0x1
             0x0000000d      c3             ret
 The detected function is expected to hold both blocks, lock and lock-free.
-              .---------------------------.
-              |  0x0                      |
-              | inq.0x0                   |
-              | lock add dword [rsi], edx |
-              | mov dword [rsp+0x14], edx |
-              | mov edx, dword [rsp+0x14] |
-              | jz 0x1                    |
-              `---------------------------'
-                    t f
-                    | |
-       .------------' |
-       |              '----------------.
-.--------.                             |
-|      | |                             |
-|.--------------------------------.    |
-||  0x1                           |    |
-|| ; CODE XREF from inq.0x0 @ 0xb |    |
-|| add dword [rsi], edx           |    |
-|| mov dword [rsp+0x14], edx      |    |
-|| mov edx, dword [rsp+0x14]      |    |
-|| jz 0x1                         |    |
-|`--------------------------------'    |
-|        f t                           |
-|        | |                           |
-`----------'                           |
-         '------------------.          |
-                            | .--------'
-                            | |
-                      .-----------.
-                      |  0xd      |
-                      | ret       |
-                      `-----------'
+                 .---------------------------.
+                 |  0x0                      |
+                 | inq.0x0                   |
+                 | lock add dword [rsi], edx |
+                 `---------------------------'
+                     v
+                     |
+.------------------------.
+|                      | |
+|                .---------------------------.
+|                |  0x3                      |
+|                | mov dword [rsp+0x14], edx |
+|                | mov edx, dword [rsp+0x14] |
+|                | jz 0x1                    |
+|                `---------------------------'
+|                      t f
+|                      | |
+|    .-----------------' |
+|    |                   '-----------------.
+|    |                                     |
+|.--------------------------------.    .----------.
+||  0x1                           |    |  0xd     |
+|| ; CODE XREF from inq.0x0 @ 0xb |    | ret      |
+|| add dword [rsi], edx           |    `----------'
+|`--------------------------------'
+|    v
+|    |
+`----'
 EOF
 EXPECT_ERR=
 RUN
 
-# NOTE: The blocks targetd by jmp both have only a single instruction,
+# NOTE: The blocks targeted by jmp both have only a single instruction,
 # but overlap in size. Still should not be merged.
 NAME=Unaligned block 3: Forward jump into fully unaligned block.
 FILE==
@@ -759,11 +765,11 @@ e asm.bytes=true
 e asm.fcn.signature=false
 echo "The jump executes different kind of code."
 pd 3
-echo "If it doesn't fall through, it executes a nop slide and a ret"
+echo "If it doesn't fall through it executes a ret."
+echo "The return is techinically the last byte of the push instruction."
 pd 1 @ 0x5
 aIf @ 0
-echo "Function"
-echo "The detected function is expected to hold three blocks, push and retn."
+echo "The detected function is expected to hold three blocks: jmp, push, and ret."
 afbt @ 0
 agf
 EOF
@@ -772,10 +778,10 @@ The jump executes different kind of code.
         ,=< 0x00000000      7403           jz    0x5
         |   0x00000002      ff3425c39090.  push  qword [0xffffffff909090c3]
             0x00000009      c3             ret
-If it doesn't fall through, it executes a nop slide and a ret
+If it doesn't fall through it executes a ret.
+The return is techinically the last byte of the push instruction.
             0x00000005      c3             ret
-Function
-The detected function is expected to hold three blocks, push and retn.
+The detected function is expected to hold three blocks: jmp, push, and ret.
 addr size jump fail 
 --------------------
  0x0    2  0x5  0x2
@@ -811,9 +817,57 @@ echo -----
 pd 1 @ 9
 echo -----
 pd 1 @ 1
+aIf
 echo Function
 afbt @ 0
 agf
+EOF
+EXPECT=<<EOF
+            0x00000000      b8ebfd9090     mov   eax, 0x9090fdeb
+            0x00000005      b9563412eb     mov   ecx, 0xeb123456
+        :   0x0000000a      f6c000         test  al, 0x00
+        `=< 0x0000000d      ebfa           jmp   0x9
+-----
+        `=< 0x00000009      ebf6           jmp   0x1
+-----
+            0x00000001      ebfd           jmp   0x0
+Function
+addr size jump fail 
+--------------------
+ 0x0   15  0x9   -1
+ 0x1    2  0x0   -1
+ 0x9    2  0x1   -1
+.----.
+|    |
+|.----------------------------------.
+||  0x0                             |
+||   ; CODE XREF from inq.0x0 @ 0x1 |
+|| inq.0x0();                       |
+|| mov eax, 0x9090fdeb              |
+|| mov ecx, 0xeb123456              |
+|| test al, 0x00                    |
+|| jmp 0x9                          |
+|`----------------------------------'
+|    v
+|    |
+|    '.
+|     |
+| .--------------------------------.
+| |  0x9                           |
+| | ; CODE XREF from inq.0x0 @ 0xd |
+| | jmp 0x1                        |
+| `--------------------------------'
+|     v
+|     |
+|     |
+| .--------------------------------.
+| |  0x1                           |
+| | ; CODE XREF from inq.0x0 @ 0x9 |
+| | jmp inq.0x0                    |
+| `--------------------------------'
+|     v
+|     |
+`-----'
 EOF
 EXPECT_ERR=
 RUN
