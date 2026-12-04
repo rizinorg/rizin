@@ -223,6 +223,28 @@ static bool itv_intersect_cb(RzIntervalNode *node, void *user) {
 	return true;
 }
 
+static inline int edge_cmp_from_desc(ICFGEdge *a, ICFGEdge *b, void *user) {
+	return (a->from < b->from) - (a->from > b->from);
+}
+
+static void edges_update_from_address(RzVector /* ICFGEdge */ *prepared_edges, ut64 from, ut64 repl) {
+	// TODO: Can possibly be optimized to delete the range of all edges,
+	// and then add them again.
+	if (from == 0x5cd0a) {
+		printf("ASDASD\n");
+	}
+	ICFGEdge e = { 0 };
+	e.from = from;
+	size_t idx = rz_vector_find_sorted(prepared_edges, &e, (RzVectorComparator)edge_cmp_from_desc, NULL);
+	while (idx != SZT_MAX) {
+		rz_vector_remove_at(prepared_edges, idx, &e);
+		e.from = repl;
+		rz_vector_insert_sorted(prepared_edges, &e, (RzVectorComparator)edge_cmp_from_desc, NULL);
+		e.from = from;
+		idx = rz_vector_find_sorted(prepared_edges, &e, (RzVectorComparator)edge_cmp_from_desc, NULL);
+	}
+}
+
 /**
  * \brief Returns the start address of the shared block.
  */
@@ -288,14 +310,8 @@ static bool solve_partially_aligned_blocks(
 	icfg_proc_memberships_update(icfg_node_s, icfg_node_y);
 
 	// Update all existing edges from the overlapping blocks to the new from address.
-	// Luckily this case is rare. So we don't have to worry about
-	// runtime here.
-	ICFGEdge *e;
-	rz_vector_foreach(&icfg->prepared_edges, e) {
-		if (e->from == icfg_node_x->addr || e->from == icfg_node_y->addr) {
-			e->from = shared_block_addr;
-		}
-	}
+	edges_update_from_address(&icfg->prepared_edges, icfg_node_x->addr, shared_block_addr);
+	edges_update_from_address(&icfg->prepared_edges, icfg_node_y->addr, shared_block_addr);
 	rz_icfg_prepare_edge(icfg, icfg_node_x->addr, shared_block_addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 	rz_icfg_prepare_edge(icfg, icfg_node_y->addr, shared_block_addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 
@@ -525,7 +541,11 @@ static OverlapSolution solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher
 	icfg_proc_memberships_update(icfg_node_x, icfg_node_y);
 
 	// add fallthru edge
+	edges_update_from_address(&icfg->prepared_edges, y_lower->start, x_higher->start);
 	rz_icfg_prepare_edge(icfg, y_lower->start, x_higher->start, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+	// The shared_addr has to be set, so the edges added later start at
+	// block Y, not at the block X if it was added.
+	*new_shared_addr = x_higher->start;
 	return OVERLAP_SHRUNK;
 }
 
@@ -539,7 +559,7 @@ static OverlapSolution solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher
  * added as new block to the CFG.
  * This block has to inherit all the edges of its parent nodes.
  * To let the caller update these edges, the address of the new block is
- * writte to \p new_shared_addr.
+ * written to \p new_shared_addr.
  */
 static bool solve_overlaps(RzICFG *icfg, RzPVector /*<RzIntervalNode *>*/ *overlaps, RZ_OUT ut64 *new_shared_addr) {
 	RzIntervalNode *itv_bigger; // The bigger block (starts at lower address).
@@ -676,7 +696,7 @@ error:
 RZ_API bool rz_icfg_prepare_edge(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 from, ut64 to, RzICFGEdgeType type) {
 	rz_return_val_if_fail(icfg, false);
 	ICFGEdge edge = { .from = from, .to = to, .type = type };
-	rz_vector_push(&icfg->prepared_edges, &edge);
+	rz_vector_insert_sorted(&icfg->prepared_edges, &edge, (RzVectorComparator)edge_cmp_from_desc, NULL);
 
 	// The edge could give a hint if the node is a conflict node.
 	if (type == RZ_ICFG_EDGE_TYPE_CALL && rz_vector_find_sorted(&icfg->known_entries, &to, (RzVectorComparator)uint_cmp, NULL) == SZT_MAX) {
@@ -872,8 +892,7 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 	}
 	rz_iterator_fini(&out_iter);
 	if (!to_ft_node || n_total - n_calls != 1 || n_falltrhu != 1) {
-		// This node doesn't have exactly one outgoing fallthrough edge.
-		// Call edges are ignored.
+		// This node doesn't have exactly one outgoing fallthrough edge and one call edge.
 		// The RzAnalysisBlocks cannot be merged together.
 		return;
 	}
@@ -882,13 +901,18 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 	if (rz_graph_in_degree(bundle->icfg->graph, to_ft_node) != 1) {
 		return;
 	}
-	// Merge is possible.
 	// const RzICFGNode *calling_node = rz_graph_node_get_data(n);
 	const RzICFGNode *fallthru_node = rz_graph_node_get_data(to_ft_node);
 	if (rz_set_u_contains(bundle->merged_blocks, fallthru_node->addr)) {
 		// Already merged.
 		return;
 	}
+	ut64 to_addr = fallthru_node->addr;
+	if (rz_vector_find_sorted((RzVector *)&bundle->icfg->known_entries, &to_addr, (RzVectorComparator)uint_cmp, NULL) != SZT_MAX) {
+		// Don't merge over entry point boundaires.
+		return;
+	}
+	// Merge is possible.
 	RzAnalysisBlock *call_ab = rz_analysis_get_block_at(bundle->analysis, calling_node->addr);
 	RzAnalysisBlock *fallthru_ab = rz_analysis_get_block_at(bundle->analysis, fallthru_node->addr);
 	if (!rz_analysis_block_merge(call_ab, fallthru_ab)) {
