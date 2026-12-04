@@ -45,6 +45,7 @@ typedef enum {
 	RZ_BUFFER_FILE,
 	RZ_BUFFER_IO_FD,
 	RZ_BUFFER_IO, ///< A buffer over RzIO.
+	RZ_BUFFER_IO_CACHE, ///< A buffer over RzIO with a per-buffer write overlay respecting IO map permissions and bounds.
 	RZ_BUFFER_BYTES, ///< A buffer over raw bytes.
 	RZ_BUFFER_MMAP,
 	RZ_BUFFER_SPARSE,
@@ -113,6 +114,7 @@ RZ_API RZ_OWN RzBuffer *rz_buf_new_with_bytes(RZ_NULLABLE RZ_BORROW const ut8 *b
 RZ_API RZ_OWN RzBuffer *rz_buf_new_from_bytes(RZ_NULLABLE RZ_OWN ut8 *bytes, ut64 len);
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io_fd(RZ_NONNULL void /* RzIOBind */ *iob, int fd);
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io(RZ_NONNULL void /* RzIOBind */ *iob);
+RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io_cache(RZ_NONNULL void /* RzIOBind */ *iob);
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_methods(RZ_NONNULL const RzBufferMethods *methods, void *init_user, RzBufferType type);
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_pointers(const ut8 *bytes, ut64 len, bool steal);
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_string(RZ_NONNULL const char *msg);
