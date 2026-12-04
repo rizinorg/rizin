@@ -608,3 +608,65 @@ RZ_API RZ_OWN char *rz_analysis_function_name_resolve(RZ_NONNULL RzAnalysis *ana
 	}
 	return rz_analysis_function_name_guess(typedb, (char *)func_name);
 }
+
+typedef struct {
+	HtUP *labels_new;
+	ut64 diff;
+} LabelsRebaseCtx;
+
+static bool labels_rebase_cb(void *user, const ut64 k, const void *v) {
+	LabelsRebaseCtx *ctx = user;
+	ht_up_insert(ctx->labels_new, k + ctx->diff, (void *)v);
+	return true;
+}
+
+static bool label_addrs_rebase_cb(void *user, const char *k, const void *v) {
+	ut64 *diff = user;
+	ut64 *addr = (ut64 *)v;
+	if (addr) {
+		*addr += *diff;
+	}
+	return true;
+}
+
+/**
+ * \brief Rebase a set of functions by \p diff without colliding on overlapping ranges.
+ *
+ * Unlike rz_analysis_function_relocate(), this preserves function-relative variable
+ * access offsets (since both the function entry and its instructions move by \p diff),
+ * shifts function labels, and rebuilds \c analysis->ht_addr_fun in two passes.
+ */
+RZ_API void rz_analysis_functions_rebase(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisFunction *>*/ *fcns, ut64 diff) {
+	rz_return_if_fail(analysis && fcns);
+	if (!diff || rz_pvector_empty(fcns)) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (fcns, it) {
+		RzAnalysisFunction *fcn = *it;
+		if (ht_up_find(analysis->ht_addr_fun, fcn->addr, NULL) == fcn) {
+			ht_up_delete(analysis->ht_addr_fun, fcn->addr);
+		}
+	}
+	rz_pvector_foreach (fcns, it) {
+		RzAnalysisFunction *fcn = *it;
+		fcn->addr += diff;
+		fcn->meta._min = UT64_MAX;
+		if (fcn->labels && ht_up_size(fcn->labels) > 0) {
+			LabelsRebaseCtx ctx = {
+				.labels_new = ht_up_new(NULL, free),
+				.diff = diff,
+			};
+			if (ctx.labels_new) {
+				ht_up_foreach(fcn->labels, labels_rebase_cb, &ctx);
+				fcn->labels->opt.finiKV = NULL;
+				ht_up_free(fcn->labels);
+				fcn->labels = ctx.labels_new;
+			}
+			if (fcn->label_addrs) {
+				ht_sp_foreach(fcn->label_addrs, label_addrs_rebase_cb, &diff);
+			}
+		}
+		ht_up_insert(analysis->ht_addr_fun, fcn->addr, fcn);
+	}
+}
