@@ -217,6 +217,7 @@ static bool step_handle_result(RzCore *core, RzAnalysisILStepResult r) {
 typedef struct step_cond_ctx_t {
 	RzCore *core;
 	ut64 val;
+	bool restore_events;
 } StepCondCtx;
 
 static bool step_cond_n(RzAnalysisILVM *vm, void *user) {
@@ -227,6 +228,9 @@ static bool step_cond_n(RzAnalysisILVM *vm, void *user) {
 	}
 	if (!ctx->val) {
 		return false;
+	}
+	if (ctx->val == 1 && ctx->restore_events) {
+		rz_il_vm_set_events_enabled(vm->vm, true);
 	}
 	ctx->val--;
 	return true;
@@ -243,12 +247,18 @@ RZ_API bool rz_core_il_step(RZ_NONNULL RzCore *core, ut64 n) {
 	}
 	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
+	bool prev_events = rz_il_vm_events_enabled(il_vm->vm);
+	if (n > 1 && prev_events) {
+		rz_il_vm_set_events_enabled(il_vm->vm, false);
+	}
 	StepCondCtx ctx = {
 		.core = core,
-		.val = n
+		.val = n,
+		.restore_events = n > 1 && prev_events
 	};
 	RzAnalysisILStepResult r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
 		step_cond_n, &ctx);
+	rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
 	return step_handle_result(core, r);
 }
 
@@ -280,8 +290,11 @@ RZ_API bool rz_core_il_step_until(RZ_NONNULL RzCore *core, ut64 until) {
 		.core = core,
 		.val = until
 	};
+	bool prev_events = rz_il_vm_events_enabled(il_vm->vm);
+	rz_il_vm_set_events_enabled(il_vm->vm, false);
 	RzAnalysisILStepResult r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
 		step_cond_until, &ctx);
+	rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
 	return step_handle_result(core, r);
 }
 
@@ -302,9 +315,12 @@ RZ_API bool rz_core_il_step_until_with_events(RZ_NONNULL RzCore *core, ut64 unti
 		.core = core,
 		.val = until
 	};
+	bool prev_events = rz_il_vm_events_enabled(il_vm->vm);
+	rz_il_vm_set_events_enabled(il_vm->vm, true);
 	RzAnalysisILStepResult r = rz_analysis_il_vm_step_while_with_events(
 		core->analysis, il_vm, rreg, core->cons,
 		step_cond_until, &ctx);
+	rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
 	return step_handle_result(core, r);
 }
 
