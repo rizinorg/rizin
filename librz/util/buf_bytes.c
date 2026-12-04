@@ -80,9 +80,11 @@ static bool buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_
 		// file.
 		return false;
 	}
-	ut64 real_len = priv->length < priv->offset ? 0 : RZ_MIN(priv->length - priv->offset, len);
-	memmove(buf, priv->buf + priv->offset, real_len);
-	priv->offset += real_len;
+	ut64 real_len = priv->length <= priv->offset ? 0 : RZ_MIN(priv->length - priv->offset, len);
+	if (real_len > 0) {
+		memmove(buf, priv->buf + priv->offset, real_len);
+		priv->offset += real_len;
+	}
 	if (nread) {
 		*nread = real_len;
 	}
@@ -91,6 +93,12 @@ static bool buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_
 
 static bool buf_bytes_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
+	if (!len) {
+		if (nwritten) {
+			*nwritten = 0;
+		}
+		return true;
+	}
 	if (UT64_ADD_OVFCHK(priv->offset, len)) {
 		return false;
 	}
