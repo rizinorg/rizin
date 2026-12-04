@@ -85,7 +85,8 @@ typedef struct {
 	ATOMIC_CTYPE value;
 #if __WINDOWS__
 	/* Reserves enough bytes for a Windows SRWLOCK */
-	RZ_ALIGNED(16) unsigned char mtx[16];
+	RZ_ALIGNED(16)
+	unsigned char mtx[16];
 #else
 	pthread_mutex_t mtx;
 #endif
