@@ -92,7 +92,7 @@ rip = 0x000000000040056e
 rip = 0x0000000000400510
 EOF
 REGEXP_FILTER_ERR=<<EOF
-Process exited[ a-zA-Z0-9=]+
+Process\ exited[ a-zA-Z0-9=]+
 EOF
 EXPECT_ERR=<<EOF
 Process exited with status=0x0

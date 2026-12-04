@@ -39,7 +39,7 @@ CMDS=<<EOF
 EOF
 EXPECT=
 REGEXP_FILTER_ERR=<<EOF
-ERROR: Truncated Code at [.+]
+ERROR:\ Truncated\ Code\ at\ [.+]
 EOF
 EXPECT_ERR=<<EOF
 EOF

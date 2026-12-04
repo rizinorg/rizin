@@ -1277,7 +1277,7 @@ NAME=rz-bin -d
 FILE=bins/elf/analysis/dwarftest
 TOOL=rz-bin
 ARGS=-d
-REGEXP_FILTER_OUT=0x00400535 /tmp/r2-regressions/\./dwarftest\.c
+REGEXP_FILTER_OUT=0x00400535\t/tmp/r2-regressions/\./dwarftest\.c
 EXPECT=<<EOF
 0x00400535	/tmp/r2-regressions/./dwarftest.c
 EOF
