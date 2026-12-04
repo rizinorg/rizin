@@ -175,6 +175,10 @@ RZ_API void Atomic_(free)(RZ_NULLABLE ATOMIC_PUBTYPE *a) {
  * Otherwise writes the current value of \p a into \p *expected and returns
  * false.
  *
+ * \param a Pointer to the atomic value to compare and exchange.
+ * \param expected Pointer to the expected value; updated with the current
+ * value of \p a on failure.
+ * \param desired The value to set \p a to if the comparison succeeds.
  * \param order Memory ordering to use.
  */
 RZ_API bool Atomic_(compare_exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, RZ_NONNULL ATOMIC_CTYPE *expected, ATOMIC_CTYPE desired, RzAtomicMemOrder order) {

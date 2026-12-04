@@ -38,7 +38,7 @@ extern "C" {
  *      rz_atomic_<T>_fetch_or(a, value, order)
  *      rz_atomic_<T>_fetch_xor(a, value, order)
  *
- * Supported types (<T>):
+ * Supported types (T):
  *
  *      bool  (RzAtomicBool)
  *      ptr   (RzAtomicPtr)
