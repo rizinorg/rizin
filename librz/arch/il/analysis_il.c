@@ -167,10 +167,7 @@ static void analysis_il_mem_free(void *e, void *user) {
 	rz_buf_free(mem->base_buf);
 }
 
-/**
- * \brief Resolve a concrete IL context from the current plugin's IL config
- */
-RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a) {
+static RzAnalysisILContext *analysis_il_context_resolve(RzAnalysis *a, bool isolated_io_cache) {
 	rz_return_val_if_fail(a && a->cur && a->cur->il_config, NULL);
 	RzAnalysisILContext *ctx = RZ_NEW0(RzAnalysisILContext);
 	if (!ctx) {
@@ -194,7 +191,7 @@ RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a)
 	}
 	io_mem->type = RZ_ANALYSIS_IL_MEM_TYPE_IO;
 	io_mem->key_size = ctx->config->mem_key_size;
-	io_mem->base_buf = rz_buf_new_with_io(&a->iob);
+	io_mem->base_buf = isolated_io_cache ? rz_buf_new_with_io_cache(&a->iob) : rz_buf_new_with_io(&a->iob);
 	if (!io_mem->base_buf) {
 		goto err_memory;
 	}
@@ -208,6 +205,23 @@ err_config:
 err_ctx:
 	free(ctx);
 	return NULL;
+}
+
+/**
+ * \brief Resolve a concrete IL context from the current plugin's IL config
+ */
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a) {
+	return analysis_il_context_resolve(a, false);
+}
+
+/**
+ * \brief Resolve a concrete IL context backed by an isolated per-VM IO write cache
+ *
+ * Writes made through this context stay local to its memory buffer, respect IO
+ * map boundaries and RZ_PERM_W permissions, and do not modify RzIO or other VMs.
+ */
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve_isolated(RzAnalysis *a) {
+	return analysis_il_context_resolve(a, true);
 }
 
 RZ_API void rz_analysis_il_context_free(RzAnalysisILContext *ctx) {
@@ -231,16 +245,11 @@ RZ_API void rz_analysis_il_context_free(RzAnalysisILContext *ctx) {
 static void setup_vm_from_context(RzAnalysis *analysis, RzAnalysisILVM *vm, RZ_OWN RzAnalysisILContext *ctx);
 static void setup_vm_init_state(RzAnalysisILVM *vm, RZ_NULLABLE RzAnalysisILInitState *is, RZ_NULLABLE RzReg *reg);
 
-/**
- * Create and initialize an RzAnalysisILVM with the current arch/cpu/bits configuration and plugin
- * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
- * \return RzAnalysisRzil* a pointer to RzAnalysisILVM instance
- */
-RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+static RzAnalysisILVM *analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg, bool isolated_io_cache) {
 	rz_return_val_if_fail(a && a->cur && a->cur->il_config, NULL);
-	RzAnalysisILContext *context = rz_analysis_il_context_resolve(a);
+	RzAnalysisILContext *context = analysis_il_context_resolve(a, isolated_io_cache);
 	if (!context) {
-		return false;
+		return NULL;
 	}
 	RzAnalysisILVM *r = RZ_NEW0(RzAnalysisILVM);
 	if (!r) {
@@ -257,6 +266,28 @@ RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE R
 ruby_pool:
 	rz_analysis_il_context_free(context);
 	return NULL;
+}
+
+/**
+ * Create and initialize an RzAnalysisILVM with the current arch/cpu/bits configuration and plugin
+ * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
+ * \return RzAnalysisILVM* a pointer to RzAnalysisILVM instance
+ */
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+	return analysis_il_vm_new(a, init_state_reg, false);
+}
+
+/**
+ * Create and initialize an RzAnalysisILVM with an isolated per-VM IO write cache.
+ *
+ * Multiple isolated VMs can execute over the same RzIO without enabling global
+ * io.cache or interfering with each other's memory writes. Writes to unmapped
+ * addresses or maps without RZ_PERM_W fail without altering the cache or RzIO.
+ * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
+ * \return RzAnalysisILVM* a pointer to RzAnalysisILVM instance
+ */
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new_isolated(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+	return analysis_il_vm_new(a, init_state_reg, true);
 }
 
 /**
