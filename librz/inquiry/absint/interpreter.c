@@ -124,7 +124,7 @@ RZ_API void rz_absint_instance_free(RZ_OWN RZ_NULLABLE RzAbsIntInstance *inst) {
 static inline RZ_OWN RzAbsIntState *state_pool_acquire_new(RzAbsIntInstance *inst) {
 	RzPVector *pool = &inst->state_pool;
 	if (RZ_LIKELY(pool->v.len > 0)) {
-		return ((RzAbsIntState **)pool->v.a)[--pool->v.len];
+		return ((void **)pool->v.a)[--pool->v.len];
 	}
 	return rz_absint_state_new(inst);
 }
@@ -132,7 +132,7 @@ static inline RZ_OWN RzAbsIntState *state_pool_acquire_new(RzAbsIntInstance *ins
 static inline RZ_OWN RzAbsIntState *state_pool_acquire_clone(RzAbsIntInstance *inst, const RzAbsIntState *src) {
 	RzPVector *pool = &inst->state_pool;
 	if (RZ_LIKELY(pool->v.len > 0)) {
-		RzAbsIntState *dst = ((RzAbsIntState **)pool->v.a)[--pool->v.len];
+		RzAbsIntState *dst = ((void **)pool->v.a)[--pool->v.len];
 		if (RZ_LIKELY(rz_absint_state_copy(inst, dst, src))) {
 			return dst;
 		}
@@ -148,7 +148,7 @@ static inline void state_pool_release(RzAbsIntInstance *inst, RZ_NULLABLE RzAbsI
 	}
 	RzPVector *pool = &inst->state_pool;
 	if (RZ_LIKELY(pool->v.len < pool->v.capacity)) {
-		((RzAbsIntState **)pool->v.a)[pool->v.len++] = state;
+		((void **)pool->v.a)[pool->v.len++] = state;
 		return;
 	}
 	if (!rz_pvector_push(pool, state)) {

@@ -1326,6 +1326,26 @@ bool test_absint_state_copy(void) {
 	mu_assert_true(val_domain(interp->inst)->to_concrete_const(dst_let, &out_bv), "dst let const");
 	mu_assert_eq(rz_bv_to_ut64(&out_bv), 0x42, "dst let value");
 
+	// Self-copy is a no-op that preserves values
+	mu_assert_true(rz_absint_state_copy(interp->inst, dst, dst), "self copy ok");
+	mu_assert_eq(dst->pc, 0x10004, "self copy preserves pc");
+	dst_x0 = ht_up_find(dst->globals, rz_il_var_name_hash("x0"), NULL);
+	mu_assert_true(val_domain(interp->inst)->to_concrete_const(dst_x0, &out_bv), "self copy preserves x0");
+	mu_assert_eq(rz_bv_to_ut64(&out_bv), 0x42, "self copy x0 value");
+
+	// Mismatched globals keys: extra key removed, missing key inserted from src
+	ut64 extra_key = rz_il_var_name_hash("__extra_global");
+	ut64 x0_key = rz_il_var_name_hash("x0");
+	ht_up_insert(dst->globals, extra_key, val_domain(interp->inst)->val_new_top());
+	val_domain(interp->inst)->val_free(dst_x0);
+	ht_up_delete(dst->globals, x0_key);
+	mu_assert_true(rz_absint_state_copy(interp->inst, dst, src), "mismatched globals copy ok");
+	mu_assert_null(ht_up_find(dst->globals, extra_key, NULL), "extra global key pruned");
+	dst_x0 = ht_up_find(dst->globals, x0_key, NULL);
+	mu_assert_notnull(dst_x0, "missing global key inserted");
+	mu_assert_true(val_domain(interp->inst)->to_concrete_const(dst_x0, &out_bv), "inserted x0 const");
+	mu_assert_eq(rz_bv_to_ut64(&out_bv), 0x42, "inserted x0 value");
+
 	// Copying a clean state back into dst must clear locals/lets and reset globals to top.
 	RzAbsIntState *clean = rz_absint_state_new(interp->inst);
 	mu_assert_notnull(clean, "clean state");
