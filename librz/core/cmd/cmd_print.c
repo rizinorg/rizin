@@ -2619,16 +2619,49 @@ RZ_IPI RzCmdStatus rz_print_hexdump_oct_handler(RzCore *core, int argc, const ch
 		return result; \
 	}
 
+static RzCmdStatus print_c_word_array(RzCore *core, int argc, const char **argv, RzLangByteArrayType type) {
+	ut32 size = core->blocksize;
+	if (argc > 1) {
+		const ut32 max_size = core->blocksize_max ? core->blocksize_max : UT32_MAX;
+		RzNumValue length;
+		bool valid = rz_num_math_value(core->num, argv[1], &length, NULL) &&
+			length.kind == RZ_NUM_KIND_UT64 && !length.negative &&
+			length.val.n > 0 && length.val.n <= max_size;
+		if (valid) {
+			size = (ut32)length.val.n;
+		}
+		rz_num_value_fini(&length);
+		if (!valid) {
+			RZ_LOG_ERROR("Length must be an integer between 1 and %" PFMT32u " bytes\n", max_size);
+			return RZ_CMD_STATUS_ERROR;
+		}
+	}
+
+	ut8 *buffer = NULL;
+	if (size > core->blocksize) {
+		buffer = malloc(size);
+		if (!buffer) {
+			RZ_LOG_ERROR("Failed to allocate byte array buffer\n");
+			return RZ_CMD_STATUS_ERROR;
+		}
+		// Use the same fill as a resized core block for unreadable bytes.
+		memset(buffer, 0xff, size);
+		rz_io_read_at_mapped(core->io, core->offset, buffer, size);
+	}
+	char *code = rz_lang_byte_array(buffer ? buffer : core->block, size, type);
+	free(buffer);
+	if (RZ_STR_ISNOTEMPTY(code)) {
+		rz_cons_println(core->cons, code);
+	}
+	RzCmdStatus result = code ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	free(code);
+	return result;
+}
+
 #define CMD_PRINT_BYTE_ARRAY_HANDLER_ENDIAN(name, type) \
 	RZ_IPI RzCmdStatus name(RzCore *core, int argc, const char **argv) { \
 		bool big_endian = rz_config_get_b(core->config, "cfg.bigendian"); \
-		char *code = rz_lang_byte_array(core->block, core->blocksize, big_endian ? type##_BE : type##_LE); \
-		if (RZ_STR_ISNOTEMPTY(code)) { \
-			rz_cons_println(core->cons, code); \
-		} \
-		RzCmdStatus result = code ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR; \
-		free(code); \
-		return result; \
+		return print_c_word_array(core, argc, argv, big_endian ? type##_BE : type##_LE); \
 	}
 
 CMD_PRINT_BYTE_ARRAY_HANDLER_NORMAL(rz_cmd_print_byte_array_rizin_handler, RZ_LANG_BYTE_ARRAY_RIZIN);

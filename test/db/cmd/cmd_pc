@@ -1,3 +1,11 @@
+NAME=Byte-array help describes the pch example as 16-bit.
+FILE==
+CMDS=pc?~bigendian=true
+EXPECT=<<EOF
+| pch 64 @e:cfg.bigendian=true # Generate a C array from 64 bytes interpreted as big-endian 16-bit values
+EOF
+RUN
+
 NAME=Print bytes as C/C++ byte array.
 FILE=bins/elf/analysis/hello-arm32
 CMDS=pc @! 30
@@ -137,6 +145,93 @@ const uint64_t array[ARRAY_SIZE] = {
   0x80402de900708de2ull, 0x000200e3010040e3ull,
   0xf1ffffeb0030b0e3ull
 };
+EOF
+RUN
+
+NAME=Export C/C++ word arrays with a byte length and preserve the block size.
+FILE=hex://0102030405060708090a0b0c
+CMDS=<<EOF
+b 4
+e cfg.bigendian=false
+pch 2 @ 1
+pcw 4
+pcd 0x9
+pch 1
+b
+EOF
+EXPECT=<<EOF
+#define ARRAY_SIZE 1
+const uint16_t array[ARRAY_SIZE] = {
+  0x0302
+};
+#define ARRAY_SIZE 1
+const uint32_t array[ARRAY_SIZE] = {
+  0x04030201u
+};
+#define ARRAY_SIZE 1
+const uint64_t array[ARRAY_SIZE] = {
+  0x0807060504030201ull
+};
+// Warning: the number of available bytes is less than 2
+0x4
+EOF
+RUN
+
+NAME=Export big-endian C/C++ word arrays using a byte length.
+FILE=hex://0102030405060708
+ARGS=-a arm -b 32
+CMDS=<<EOF
+b 2
+e cfg.bigendian=true
+pch 2+2
+pcw 4
+pcd 8
+b
+EOF
+EXPECT=<<EOF
+#define ARRAY_SIZE 2
+const uint16_t array[ARRAY_SIZE] = {
+  0x0102, 0x0304
+};
+#define ARRAY_SIZE 1
+const uint32_t array[ARRAY_SIZE] = {
+  0x01020304u
+};
+#define ARRAY_SIZE 1
+const uint64_t array[ARRAY_SIZE] = {
+  0x0102030405060708ull
+};
+0x2
+EOF
+RUN
+
+NAME=Reject invalid C/C++ word array lengths and accept the configured limit.
+FILE=hex://0102030405060708
+ARGS=-a arm -b 32
+CMDS=<<EOF
+b 4
+bm 8
+pch 0
+pcw -2
+pcd 9
+pch 2.5
+pch 18446744073709551618
+pcd 8 @e:cfg.bigendian=true
+b
+EOF
+EXPECT=<<EOF
+#define ARRAY_SIZE 1
+const uint64_t array[ARRAY_SIZE] = {
+  0x0102030405060708ull
+};
+0x4
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Length must be an integer between 1 and 8 bytes
+ERROR: Length must be an integer between 1 and 8 bytes
+ERROR: Length must be an integer between 1 and 8 bytes
+ERROR: Length must be an integer between 1 and 8 bytes
+ERROR: Length must be an integer between 1 and 8 bytes
 EOF
 RUN
 
