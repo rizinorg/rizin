@@ -64,6 +64,7 @@ RZ_API bool rz_il_vm_init(RzILVM *vm, ut64 start_addr, ut32 addr_size, bool big_
 	vm->big_endian = big_endian;
 	vm->halt_exceptions = halt_exc;
 	vm->halt = false;
+	vm->events_enabled = true;
 
 	vm->events = rz_pvector_new((RzPVectorFree)rz_il_event_free);
 	if (!vm->events) {
@@ -133,6 +134,26 @@ RZ_API void rz_il_vm_free(RzILVM *vm) {
  */
 RZ_API ut32 rz_il_vm_get_pc_len(RzILVM *vm) {
 	return rz_bv_len(vm->pc);
+}
+
+/**
+ * \brief Enable or disable VM event recording during evaluation.
+ *
+ * When disabled, event objects are not allocated or pushed to `vm->events`
+ * during evaluation, while exception halting (`vm->halt_exceptions`) still
+ * remains active.
+ */
+RZ_API void rz_il_vm_set_events_enabled(RZ_NONNULL RzILVM *vm, bool enabled) {
+	rz_return_if_fail(vm);
+	vm->events_enabled = enabled;
+}
+
+/**
+ * \brief Return whether VM event recording is currently enabled.
+ */
+RZ_API bool rz_il_vm_events_enabled(RZ_NONNULL const RzILVM *vm) {
+	rz_return_val_if_fail(vm, false);
+	return vm->events_enabled;
 }
 
 /**
