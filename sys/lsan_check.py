@@ -2,24 +2,28 @@
 # SPDX-FileCopyrightText: 2025 Rot127 <rot127@posteo.com>
 # SPDX-License-Identifier: LGPL-3.0-only
 
+import os
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 def get_changed_lines(diff: str) -> dict[str, list[range]]:
     """
-    Return dict:  filename -> [(start_line, end_line), …]
+    Return dict:  repo_relative_path -> [range(start_line, end_line), …]
     representing *added/modified* line ranges in the current branch.
     """
-    changed: dict[Path, list[tuple[int, int]]] = {}
+    changed: dict[str, list[range]] = {}
 
     path = None
     for line in diff.splitlines():
         # New file header
         if line.startswith("+++ b/"):
-            path = Path(line.strip("+++ b/")).name
-            changed[path] = []
+            path = PurePosixPath(line[6:].strip()).as_posix()
+            changed.setdefault(path, [])
+            continue
+        if line.startswith("+++ "):
+            path = None
             continue
         # Changed lines
         m = re.match(r"@@ -\d+(,\d+)? \+(?P<line_b>\d+)(,(?P<n_b>\d+))? @@", line)
@@ -31,27 +35,51 @@ def get_changed_lines(diff: str) -> dict[str, list[range]]:
     return changed
 
 
+def _normalize_frame_path(raw: str) -> str:
+    norm = os.path.normpath(raw.strip()).replace("\\", "/")
+    while norm.startswith("../"):
+        norm = norm[3:]
+    if norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
 def parse_asan_leaks(
     asan_output: str, changed: dict[str, list[range]]
-) -> tuple[int, list[tuple[Path, int, str]]]:
-    leaks: list[tuple[Path, int]] = []
+) -> tuple[int, list[tuple[str, int, str]]]:
+    leaks: list[tuple[str, int, str]] = []
     leak_traces = re.split(r"\n\n", asan_output)
     # Remove empty lines
     leak_traces = [t for t in leak_traces if t]
     total_leaks = len([x for x in leak_traces if " leak " in x])
+
+    by_basename: dict[str, list[tuple[str, list[range]]]] = {}
+    for rel_path, ranges in changed.items():
+        if ranges:
+            by_basename.setdefault(PurePosixPath(rel_path).name, []).append(
+                (rel_path, ranges)
+            )
 
     # Split into individual leak lines and search.
     leak_re = re.compile(
         r"^\s*#\d+\s+0x[0-9a-fA-F]+\s+in\s+\w+\s+([^\n(]+):(\d+)", re.MULTILINE
     )
     for trace in leak_traces:
+        matched = False
         for match in leak_re.finditer(trace):
-            name = Path(match.group(1)).name
+            frame_path = _normalize_frame_path(match.group(1))
+            candidates = by_basename.get(PurePosixPath(frame_path).name)
+            if not candidates:
+                continue
             line = int(match.group(2))
-            if name in changed and any(
-                line in start_end for start_end in changed[name]
-            ):
-                leaks.append((name, line, trace))
+            for rel_path, ranges in candidates:
+                if (
+                    frame_path == rel_path or frame_path.endswith("/" + rel_path)
+                ) and any(line in start_end for start_end in ranges):
+                    leaks.append((rel_path, line, trace))
+                    matched = True
+                    break
+            if matched:
                 break
     return (total_leaks, leaks)
 
