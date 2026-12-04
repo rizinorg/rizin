@@ -366,35 +366,35 @@ RZ_API RZ_OWN void *rz_list_pop_head(RZ_NONNULL RzList *list) {
 	return data;
 }
 
+static RzListIter *list_get_iter_n(RZ_NONNULL const RzList *list, ut32 n) {
+	if (n >= list->length) {
+		return NULL;
+	}
+	RzListIter *it;
+	if (n >= list->length / 2) {
+		ut32 i = list->length - 1;
+		for (it = list->tail; it && i > n; it = it->prev, i--) {
+		}
+	} else {
+		ut32 i = 0;
+		for (it = list->head; it && i < n; it = it->next, i++) {
+		}
+	}
+	return it;
+}
+
 /**
  * \brief Removes the N-th element of the list
  *
  **/
 RZ_API ut32 rz_list_del_n(RZ_NONNULL RzList *list, ut32 n) {
-	RzListIter *it;
-	ut32 i;
-
 	rz_return_val_if_fail(list, false);
-
-	for (it = list->head, i = 0; it && it->val; it = it->next, i++) {
-		if (i == n) {
-			if (!it->prev && !it->next) {
-				list->head = list->tail = NULL;
-			} else if (!it->prev) {
-				it->next->prev = NULL;
-				list->head = it->next;
-			} else if (!it->next) {
-				it->prev->next = NULL;
-				list->tail = it->prev;
-			} else {
-				it->prev->next = it->next;
-				it->next->prev = it->prev;
-			}
-			rz_list_delete(list, it);
-			return true;
-		}
+	RzListIter *it = list_get_iter_n(list, n);
+	if (!it) {
+		return false;
 	}
-	return false;
+	rz_list_delete(list, it);
+	return true;
 }
 
 /**
@@ -406,7 +406,7 @@ RZ_API void rz_list_reverse(RZ_NONNULL RzList *list) {
 
 	rz_return_if_fail(list);
 
-	for (it = list->head; it && it->val; it = it->prev) {
+	for (it = list->head; it; it = it->prev) {
 		tmp = it->prev;
 		it->prev = it->next;
 		it->next = tmp;
@@ -475,21 +475,17 @@ RZ_API RZ_BORROW RzListIter *rz_list_add_sorted(RZ_NONNULL RzList *list, RZ_NONN
  *
  **/
 RZ_API ut32 rz_list_set_n(RZ_NONNULL RzList *list, ut32 n, RZ_NONNULL void *data) {
-	RzListIter *it;
-	ut32 i;
-
 	rz_return_val_if_fail(list, false);
-	for (it = list->head, i = 0; it; it = it->next, i++) {
-		if (i == n) {
-			if (list->free) {
-				list->free(it->val);
-			}
-			it->val = data;
-			list->sorted = false;
-			return true;
-		}
+	RzListIter *it = list_get_iter_n(list, n);
+	if (!it) {
+		return false;
 	}
-	return false;
+	if (list->free) {
+		list->free(it->val);
+	}
+	it->val = data;
+	list->sorted = false;
+	return true;
 }
 
 /**
@@ -498,28 +494,9 @@ RZ_API ut32 rz_list_set_n(RZ_NONNULL RzList *list, ut32 n, RZ_NONNULL void *data
  * Walks the list from the end which is nearest to the N-th element.
  **/
 RZ_API RZ_BORROW void *rz_list_get_n(RZ_NONNULL const RzList *list, ut32 n) {
-	RzListIter *it;
-	ut32 i;
-
 	rz_return_val_if_fail(list, NULL);
-	if (n >= list->length) {
-		return NULL;
-	}
-
-	if (n >= list->length / 2) {
-		for (it = list->tail, i = list->length - 1; it && it->val; it = it->prev, i--) {
-			if (i == n) {
-				return it->val;
-			}
-		}
-	} else {
-		for (it = list->head, i = 0; it && it->val; it = it->next, i++) {
-			if (i == n) {
-				return it->val;
-			}
-		}
-	}
-	return NULL;
+	RzListIter *it = list_get_iter_n(list, n);
+	return it ? it->val : NULL;
 }
 
 /**
