@@ -98,6 +98,7 @@ static const RzCmdDescDetail open_binary_select_details[2];
 static const RzCmdDescDetail cmd_print_byte_array_details[3];
 static const RzCmdDescDetail pf_details[10];
 static const RzCmdDescDetail print_function_rzil_enriched_details[6];
+static const RzCmdDescDetail prf_details[2];
 static const RzCmdDescDetail print_string_details[2];
 static const RzCmdDescDetail print_hexdump_format_details[4];
 static const RzCmdDescDetail print_rising_and_falling_entropy_details[2];
@@ -795,6 +796,8 @@ static const RzCmdDescArg print_operation_sub_args[2];
 static const RzCmdDescArg print_operation_xor_args[2];
 static const RzCmdDescArg cmd_print_raw_args[2];
 static const RzCmdDescArg cmd_print_raw_colors_args[2];
+static const RzCmdDescArg cmd_print_raw_file_args[3];
+static const RzCmdDescArg cmd_print_raw_file_append_args[4];
 static const RzCmdDescArg cmd_print_raw_string_args[2];
 static const RzCmdDescArg print_string_args[3];
 static const RzCmdDescArg print_pascal_string_args[2];
@@ -17325,6 +17328,66 @@ static const RzCmdDescHelp cmd_print_raw_colors_help = {
 	.args = cmd_print_raw_colors_args,
 };
 
+static const RzCmdDescDetailEntry prf_Examples_detail_entries[] = {
+	{ .text = "prf", .arg_str = " out.bin 0x100 @ 0x401000", .comment = "Create or overwrite out.bin with 0x100 raw bytes from 0x401000." },
+	{ .text = "prfa", .arg_str = " out.bin 0x40 @ 0x402000", .comment = "Append 0x40 raw bytes from 0x402000 to out.bin." },
+	{ .text = "prfa", .arg_str = " out.bin 0x10 0x20 @ 0x403000", .comment = "Write 0x10 raw bytes from 0x403000 into out.bin at file offset 0x20." },
+	{ 0 },
+};
+static const RzCmdDescDetail prf_details[] = {
+	{ .name = "Examples", .entries = prf_Examples_detail_entries },
+	{ 0 },
+};
+static const RzCmdDescHelp prf_help = {
+	.summary = "Write raw bytes from memory to file",
+	.details = prf_details,
+};
+static const RzCmdDescArg cmd_print_raw_file_args[] = {
+	{
+		.name = "file",
+		.type = RZ_CMD_ARG_TYPE_FILE,
+
+	},
+	{
+		.name = "size",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp cmd_print_raw_file_help = {
+	.summary = "Write raw bytes from current offset to file (create or overwrite)",
+	.args = cmd_print_raw_file_args,
+};
+
+static const RzCmdDescArg cmd_print_raw_file_append_args[] = {
+	{
+		.name = "file",
+		.type = RZ_CMD_ARG_TYPE_FILE,
+
+	},
+	{
+		.name = "size",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.optional = true,
+
+	},
+	{
+		.name = "offset",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp cmd_print_raw_file_append_help = {
+	.summary = "Append raw bytes from current offset to file (or write at file offset)",
+	.args = cmd_print_raw_file_append_args,
+};
+
 static const RzCmdDescHelp prg_help = {
 	.summary = "Print uncompressed data",
 };
@@ -25941,6 +26004,11 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	rz_warn_if_fail(pr_cd);
 	RzCmdDesc *cmd_print_raw_colors_cd = rz_cmd_desc_argv_new(core->rcmd, pr_cd, "prc", rz_cmd_print_raw_colors_handler, &cmd_print_raw_colors_help);
 	rz_warn_if_fail(cmd_print_raw_colors_cd);
+
+	RzCmdDesc *prf_cd = rz_cmd_desc_group_new(core->rcmd, pr_cd, "prf", rz_cmd_print_raw_file_handler, &cmd_print_raw_file_help, &prf_help);
+	rz_warn_if_fail(prf_cd);
+	RzCmdDesc *cmd_print_raw_file_append_cd = rz_cmd_desc_argv_new(core->rcmd, prf_cd, "prfa", rz_cmd_print_raw_file_append_handler, &cmd_print_raw_file_append_help);
+	rz_warn_if_fail(cmd_print_raw_file_append_cd);
 
 	RzCmdDesc *prg_cd = rz_cmd_desc_group_new(core->rcmd, pr_cd, "prg", rz_cmd_print_raw_gunzip_handler, &cmd_print_raw_gunzip_help, &prg_help);
 	rz_warn_if_fail(prg_cd);
