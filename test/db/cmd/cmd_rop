@@ -1164,7 +1164,7 @@ Changed registers: x2 x30 x29 sp
 Register dependencies:
 
 Gadget 0x42f538
-Stack change: 0x2cd30
+Stack change: 0x2cc31
 Changed registers: x3 x30 x29 sp 
 Register dependencies:
 
@@ -1252,11 +1252,15 @@ Gadget 0x43d72c
 Stack change: 0x110
 Changed registers: x27 x28 x21 x22 sp 
 Register dependencies:
+Memory Write: x7 Initial Value: 0xffffffffffffffff New Value: 0xffffffff
+Memory Write: x21 Initial Value: 0xffffffffffffffff New Value: 0xffffffff
 
 Gadget 0x43d730
 Stack change: 0x110
 Changed registers: x21 x22 sp 
 Register dependencies:
+Memory Write: x7 Initial Value: 0xffffffff New Value: 0xffffffff
+Memory Write: x21 Initial Value: 0xffffffff New Value: 0xffffffff
 
 Gadget 0x43d734
 Stack change: 0x110
@@ -1264,19 +1268,19 @@ Changed registers: x21 x22 sp
 Register dependencies:
 
 Gadget 0x43e850
-Stack change: 0x1030
+Stack change: 0x11233
 Changed registers: x29 x30 x19 x20 x21 x22 sp 
 Register dependencies:
 Var Read: x12
 
 Gadget 0x43e854
-Stack change: 0x1030
+Stack change: 0x11233
 Changed registers: x19 x20 x21 x22 sp 
 Register dependencies:
 Var Read: x12
 
 Gadget 0x43e8f4
-Stack change: 0x1030
+Stack change: 0x11233
 Changed registers: x0 x19 x20 x21 x22 sp 
 Register dependencies:
 Var Read: x21
@@ -1323,7 +1327,7 @@ Changed registers: sp
 Register dependencies:
 
 Gadget 0x43fe5c
-Stack change: 0x3c631
+Stack change: 0x6cc3a
 Changed registers: x29 x30 x0 sp 
 Register dependencies:
 
@@ -1392,13 +1396,6 @@ Changed registers: x23 x24 sp
 Register dependencies:
 Var Read: x12
 
-Gadget 0x44a0f8
-Stack change: 0x1a411
-Changed registers: x0 x29 x30 
-Register dependencies:
-Var Read: x0
-Var write: x0 Initial value: 0x16 New Value: 0xfffff5ca
-
 Gadget 0x44bf40
 Stack change: 0x20
 Changed registers: sp 
@@ -1437,16 +1434,6 @@ Register dependencies:
 Gadget 0x45052c
 Stack change: 0x520
 Changed registers: sp 
-Register dependencies:
-
-Gadget 0x451974
-Stack change: 0x1d9e1
-Changed registers: x29 x30 x0 sp 
-Register dependencies:
-
-Gadget 0x451a08
-Stack change: 0x1da11
-Changed registers: x29 x30 x0 sp 
 Register dependencies:
 
 Gadget 0x451ff4
@@ -1570,13 +1557,6 @@ Stack change: 0x6d0
 Changed registers: x25 x26 sp 
 Register dependencies:
 
-Gadget 0x453d48
-Stack change: 0x247a1
-Changed registers: sp x29 x30 x0 
-Register dependencies:
-Memory Write: x30 Initial Value: 0xffffffffffffffff New Value: 0x453ce8
-Memory Read: x0 Value: 0x318
-
 Gadget 0x453ec0
 Stack change: 0xa70
 Changed registers: x29 x30 x19 x20 x21 sp 
@@ -1656,23 +1636,6 @@ Register dependencies:
 Gadget 0x45445c
 Stack change: 0xae0
 Changed registers: sp 
-Register dependencies:
-
-Gadget 0x4570d4
-Stack change: 0x2fd5a
-Changed registers: sp x29 x30 
-Register dependencies:
-Memory Write: x30 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
-
-Gadget 0x4570d8
-Stack change: 0x2fd5a
-Changed registers: sp x29 x30 
-Register dependencies:
-Memory Write: x30 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
-
-Gadget 0x4570dc
-Stack change: 0x2fd7a
-Changed registers: x29 x30 sp 
 Register dependencies:
 
 EOF
@@ -1982,7 +1945,7 @@ Changed registers: x2 x30 x29 sp
 Register dependencies:
 
 Gadget 0x42f538
-Stack change: 0x2cd30
+Stack change: 0x2cc31
 Changed registers: x3 x30 x29 sp 
 Register dependencies:
 
@@ -2070,11 +2033,15 @@ Gadget 0x43d72c
 Stack change: 0x110
 Changed registers: x27 x28 x21 x22 sp 
 Register dependencies:
+Memory Write: x7 Initial Value: 0xffffffffffffffff New Value: 0xffffffff
+Memory Write: x21 Initial Value: 0xffffffffffffffff New Value: 0xffffffff
 
 Gadget 0x43d730
 Stack change: 0x110
 Changed registers: x21 x22 sp 
 Register dependencies:
+Memory Write: x7 Initial Value: 0xffffffff New Value: 0xffffffff
+Memory Write: x21 Initial Value: 0xffffffff New Value: 0xffffffff
 
 Gadget 0x43d734
 Stack change: 0x110
@@ -2082,19 +2049,19 @@ Changed registers: x21 x22 sp
 Register dependencies:
 
 Gadget 0x43e850
-Stack change: 0x1030
+Stack change: 0x11233
 Changed registers: x29 x30 x19 x20 x21 x22 sp 
 Register dependencies:
 Var Read: x12
 
 Gadget 0x43e854
-Stack change: 0x1030
+Stack change: 0x11233
 Changed registers: x19 x20 x21 x22 sp 
 Register dependencies:
 Var Read: x12
 
 Gadget 0x43e8f4
-Stack change: 0x1030
+Stack change: 0x11233
 Changed registers: x0 x19 x20 x21 x22 sp 
 Register dependencies:
 Var Read: x21
@@ -2141,7 +2108,7 @@ Changed registers: sp
 Register dependencies:
 
 Gadget 0x43fe5c
-Stack change: 0x3c631
+Stack change: 0x6cc3a
 Changed registers: x29 x30 x0 sp 
 Register dependencies:
 
@@ -2210,13 +2177,6 @@ Changed registers: x23 x24 sp
 Register dependencies:
 Var Read: x12
 
-Gadget 0x44a0f8
-Stack change: 0x1a411
-Changed registers: x0 x29 x30 
-Register dependencies:
-Var Read: x0
-Var write: x0 Initial value: 0x16 New Value: 0xfffff5ca
-
 Gadget 0x44bf40
 Stack change: 0x20
 Changed registers: sp 
@@ -2255,16 +2215,6 @@ Register dependencies:
 Gadget 0x45052c
 Stack change: 0x520
 Changed registers: sp 
-Register dependencies:
-
-Gadget 0x451974
-Stack change: 0x1d9e1
-Changed registers: x29 x30 x0 sp 
-Register dependencies:
-
-Gadget 0x451a08
-Stack change: 0x1da11
-Changed registers: x29 x30 x0 sp 
 Register dependencies:
 
 Gadget 0x451ff4
@@ -2388,13 +2338,6 @@ Stack change: 0x6d0
 Changed registers: x25 x26 sp 
 Register dependencies:
 
-Gadget 0x453d48
-Stack change: 0x247a1
-Changed registers: sp x29 x30 x0 
-Register dependencies:
-Memory Write: x30 Initial Value: 0xffffffffffffffff New Value: 0x453ce8
-Memory Read: x0 Value: 0x318
-
 Gadget 0x453ec0
 Stack change: 0xa70
 Changed registers: x29 x30 x19 x20 x21 sp 
@@ -2474,23 +2417,6 @@ Register dependencies:
 Gadget 0x45445c
 Stack change: 0xae0
 Changed registers: sp 
-Register dependencies:
-
-Gadget 0x4570d4
-Stack change: 0x2fd5a
-Changed registers: sp x29 x30 
-Register dependencies:
-Memory Write: x30 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
-
-Gadget 0x4570d8
-Stack change: 0x2fd5a
-Changed registers: sp x29 x30 
-Register dependencies:
-Memory Write: x30 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
-
-Gadget 0x4570dc
-Stack change: 0x2fd7a
-Changed registers: x29 x30 sp 
 Register dependencies:
 
 EOF

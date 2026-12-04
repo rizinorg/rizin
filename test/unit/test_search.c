@@ -20,17 +20,24 @@ static bool slow_buf_init(RzBuffer *b, const void *user) {
 	return true;
 }
 
-static st64 slow_buf_seek(RzBuffer *b, st64 addr, int whence) {
+static bool slow_buf_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	SlowBufCtx *ctx = b->priv;
-	ctx->offset = rz_seek_offset(ctx->offset, SLOW_BUF_SIZE, addr, whence);
-	return ctx->offset;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(ctx->offset, SLOW_BUF_SIZE, addr, whence, &val)) {
+		return false;
+	}
+	ctx->offset = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static ut64 slow_buf_get_size(RzBuffer *b) {
 	return SLOW_BUF_SIZE;
 }
 
-static st64 slow_buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
+static bool slow_buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
 	SlowBufCtx *ctx = b->priv;
 	ut64 size = ctx->offset < SLOW_BUF_SIZE ? RZ_MIN(len, SLOW_BUF_SIZE - ctx->offset) : 0;
 	rz_sys_usleep(SLOW_READ_USEC_PER_KIB * (size / 1024));
@@ -38,7 +45,10 @@ static st64 slow_buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		buf[i] = (ctx->offset + i) % PATTERN_PERIOD ? 0 : 'R';
 	}
 	ctx->offset += size;
-	return size;
+	if (nread) {
+		*nread = size;
+	}
+	return true;
 }
 
 static const RzBufferMethods slow_buf_methods = {
