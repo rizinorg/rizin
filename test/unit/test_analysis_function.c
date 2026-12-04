@@ -668,6 +668,81 @@ bool test_rz_analysis_function_get_ret_var() {
 	mu_end;
 }
 
+bool test_rz_analysis_rebase() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+
+	RzAnalysisFunction *f1 = rz_analysis_create_function(analysis, "f1", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f2 = rz_analysis_create_function(analysis, "f2", 0x1100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f1, "create f1");
+	mu_assert_notnull(f2, "create f2");
+
+	// Label and function-relative variable access on f1
+	mu_assert_true(rz_analysis_function_set_label(f1, "lbl1", 0x1010), "set label");
+	RzAnalysisVarStorage stor = { .type = RZ_ANALYSIS_VAR_STORAGE_STACK, .stack_off = -8 };
+	RzAnalysisVar *var = rz_analysis_function_set_var(f1, &stor, NULL, 8, "v1");
+	mu_assert_notnull(var, "set var");
+	rz_analysis_var_set_access(var, "rbp", 0x1008, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, -8);
+
+	// Overlapping basic blocks + switch_op
+	RzAnalysisBlock *b1 = rz_analysis_create_block(analysis, 0x1000, 0x20);
+	RzAnalysisBlock *b2 = rz_analysis_create_block(analysis, 0x1100, 0x20);
+	b1->jump = 0x1100;
+	b1->fail = 0x1020;
+	b1->switch_op = rz_analysis_switch_op_new(0x1004, 0, 1, 0);
+	rz_analysis_switch_op_add_case(b1->switch_op, 0x1008, 0, 0x1100);
+	rz_analysis_function_add_block(f1, b1);
+	rz_analysis_function_add_block(f2, b2);
+	rz_analysis_block_unref(b1);
+	rz_analysis_block_unref(b2);
+
+	RzPVector *fcns = rz_pvector_new(NULL);
+	rz_pvector_push(fcns, f1);
+	rz_pvector_push(fcns, f2);
+	RzPVector *bbs = rz_pvector_new(NULL);
+	rz_pvector_push(bbs, b1);
+	rz_pvector_push(bbs, b2);
+
+	// Zero diff is a no-op
+	rz_analysis_functions_rebase(analysis, fcns, 0);
+	rz_analysis_blocks_rebase(analysis, bbs, 0);
+	mu_assert_eq(f1->addr, 0x1000, "zero diff f1");
+
+	// Rebase by +0x100 (f1 moves onto f2's old address)
+	rz_analysis_functions_rebase(analysis, fcns, 0x100);
+	rz_analysis_blocks_rebase(analysis, bbs, 0x100);
+
+	mu_assert_eq(f1->addr, 0x1100, "rebased f1 addr");
+	mu_assert_eq(f2->addr, 0x1200, "rebased f2 addr");
+	mu_assert_ptreq(rz_analysis_get_function_at(analysis, 0x1100), f1, "lookup rebased f1");
+	mu_assert_ptreq(rz_analysis_get_function_at(analysis, 0x1200), f2, "lookup rebased f2");
+	mu_assert_null(rz_analysis_get_function_at(analysis, 0x1000), "old f1 addr gone");
+	mu_assert_eq(rz_analysis_function_get_label(f1, "lbl1"), 0x1110, "rebased label addr");
+	mu_assert_streq(rz_analysis_function_get_label_at(f1, 0x1110), "lbl1", "rebased label lookup");
+
+	// Function-relative var access must stay at offset +8 (now inst addr 0x1108)
+	RzPVector *used = rz_analysis_function_get_vars_used_at(f1, 0x1108);
+	mu_assert_notnull(used, "var access at rebased inst addr");
+	mu_assert_eq((int)rz_pvector_len(used), 1, "one var at 0x1108");
+	mu_assert_ptreq(rz_pvector_at(used, 0), var, "same var at 0x1108");
+
+	// Blocks and switch_op rebased cleanly
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1100), b1, "lookup rebased b1");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1200), b2, "lookup rebased b2");
+	mu_assert_eq(b1->jump, 0x1200, "rebased b1->jump");
+	mu_assert_eq(b1->fail, 0x1120, "rebased b1->fail");
+	mu_assert_eq(b1->switch_op->addr, 0x1104, "rebased switch_op->addr");
+	RzAnalysisCaseOp *cop = rz_list_first_val(b1->switch_op->cases);
+	mu_assert_eq(cop->addr, 0x1108, "rebased case addr");
+	mu_assert_eq(cop->jump, 0x1200, "rebased case jump");
+
+	rz_pvector_free(bbs);
+	rz_pvector_free(fcns);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -682,6 +757,7 @@ int all_tests() {
 	mu_run_test(test_analysis_function_rename);
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
+	mu_run_test(test_rz_analysis_rebase);
 	return tests_passed != tests_run;
 }
 
