@@ -2,13 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util/rz_atomic.h>
+#include <rz_th.h>
 #include "minunit.h"
-
-#if __WINDOWS__
-#include <rz_windows.h>
-#else
-#include <pthread.h>
-#endif
 
 static const RzAtomicMemOrder all_orders[] = {
 	RZ_ATOMIC_RELAXED,
@@ -247,50 +242,72 @@ bool test_atomic_ut64(void) {
 	mu_end;
 }
 
+bool test_atomic_static_init(void) {
+	static RzAtomicBool sa = RZ_ATOMIC_BOOL_INIT(true);
+	mu_assert_eq(rz_atomic_bool_load(&sa, RZ_ATOMIC_SEQ_CST), true, "static bool initial value");
+	rz_atomic_bool_store(&sa, false, RZ_ATOMIC_SEQ_CST);
+	mu_assert_eq(rz_atomic_bool_load(&sa, RZ_ATOMIC_SEQ_CST), false, "static bool store after static init");
+	rz_atomic_bool_fini(&sa);
+
+	static RzAtomicSt32 ss32 = RZ_ATOMIC_ST32_INIT(-42);
+	mu_assert_eq(rz_atomic_st32_load(&ss32, RZ_ATOMIC_SEQ_CST), -42, "static st32 initial value");
+	rz_atomic_st32_store(&ss32, 42, RZ_ATOMIC_SEQ_CST);
+	mu_assert_eq(rz_atomic_st32_load(&ss32, RZ_ATOMIC_SEQ_CST), 42, "static st32 store after static init");
+	rz_atomic_st32_fini(&ss32);
+
+	static RzAtomicUt32 su32 = RZ_ATOMIC_UT32_INIT(42U);
+	mu_assert_eq(rz_atomic_ut32_load(&su32, RZ_ATOMIC_SEQ_CST), 42U, "static ut32 initial value");
+	rz_atomic_ut32_store(&su32, 7U, RZ_ATOMIC_SEQ_CST);
+	mu_assert_eq(rz_atomic_ut32_load(&su32, RZ_ATOMIC_SEQ_CST), 7U, "static ut32 store after static init");
+	rz_atomic_ut32_fini(&su32);
+
+	static RzAtomicSt64 ss64 = RZ_ATOMIC_ST64_INIT(-1000000000000LL);
+	mu_assert_eq(rz_atomic_st64_load(&ss64, RZ_ATOMIC_SEQ_CST), -1000000000000LL, "static st64 initial value");
+	rz_atomic_st64_store(&ss64, 1000000000000LL, RZ_ATOMIC_SEQ_CST);
+	mu_assert_eq(rz_atomic_st64_load(&ss64, RZ_ATOMIC_SEQ_CST), 1000000000000LL, "static st64 store after static init");
+	rz_atomic_st64_fini(&ss64);
+
+	static RzAtomicUt64 su64 = RZ_ATOMIC_UT64_INIT(0xFFFFFFFF00000000ULL);
+	mu_assert_eq(rz_atomic_ut64_load(&su64, RZ_ATOMIC_SEQ_CST), 0xFFFFFFFF00000000ULL, "static ut64 initial value");
+	rz_atomic_ut64_store(&su64, 1ULL, RZ_ATOMIC_SEQ_CST);
+	mu_assert_eq(rz_atomic_ut64_load(&su64, RZ_ATOMIC_SEQ_CST), 1ULL, "static ut64 store after static init");
+	rz_atomic_ut64_fini(&su64);
+
+	static int x = 1, y = 2;
+	static RzAtomicPtr sp = RZ_ATOMIC_PTR_INIT(&x);
+	mu_assert_eq(rz_atomic_ptr_load(&sp, RZ_ATOMIC_SEQ_CST) == &x, true, "static ptr initial value");
+	rz_atomic_ptr_store(&sp, &y, RZ_ATOMIC_SEQ_CST);
+	mu_assert_eq(rz_atomic_ptr_load(&sp, RZ_ATOMIC_SEQ_CST) == &y, true, "static ptr store after static init");
+	rz_atomic_ptr_fini(&sp);
+
+	mu_end;
+}
+
 #define N_THREADS        8
 #define ITERS_PER_THREAD 10000
 
 static RzAtomicSt32 g_counter;
 
-#if __WINDOWS__
-static DWORD WINAPI atomic_test_worker(LPVOID user) {
-#else
 static void *atomic_test_worker(void *user) {
-#endif
 	(void)user;
 	for (int i = 0; i < ITERS_PER_THREAD; i++) {
 		rz_atomic_st32_fetch_add(&g_counter, 1, RZ_ATOMIC_SEQ_CST);
 	}
-#if __WINDOWS__
-	return 0;
-#else
 	return NULL;
-#endif
 }
 
-// TODO: use rz_th.h
 bool test_atomic_concurrency(void) {
 	rz_atomic_st32_init(&g_counter, 0);
 
-#if __WINDOWS__
-	HANDLE threads[N_THREADS];
+	RzThread *threads[N_THREADS];
 	for (int i = 0; i < N_THREADS; i++) {
-		threads[i] = CreateThread(NULL, 0, atomic_test_worker, NULL, 0, NULL);
-		mu_assert_notnull(threads[i], "CreateThread");
-	}
-	WaitForMultipleObjects(N_THREADS, threads, TRUE, INFINITE);
-	for (int i = 0; i < N_THREADS; i++) {
-		CloseHandle(threads[i]);
-	}
-#else
-	pthread_t threads[N_THREADS];
-	for (int i = 0; i < N_THREADS; i++) {
-		mu_assert_eq(pthread_create(&threads[i], NULL, atomic_test_worker, NULL), 0, "pthread_create");
+		threads[i] = rz_th_new(atomic_test_worker, NULL);
+		mu_assert_notnull(threads[i], "rz_th_new");
 	}
 	for (int i = 0; i < N_THREADS; i++) {
-		pthread_join(threads[i], NULL);
+		rz_th_wait(threads[i]);
+		rz_th_free(threads[i]);
 	}
-#endif
 
 	mu_assert_eq(rz_atomic_st32_load(&g_counter, RZ_ATOMIC_SEQ_CST), N_THREADS * ITERS_PER_THREAD, "exact count under contention");
 	rz_atomic_st32_fini(&g_counter);
@@ -304,6 +321,7 @@ int all_tests() {
 	mu_run_test(test_atomic_ut32);
 	mu_run_test(test_atomic_st64);
 	mu_run_test(test_atomic_ut64);
+	mu_run_test(test_atomic_static_init);
 	mu_run_test(test_atomic_concurrency);
 	return tests_passed != tests_run;
 }
