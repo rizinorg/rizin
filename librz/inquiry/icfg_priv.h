@@ -20,6 +20,10 @@ typedef struct conflict_node {
 } ConflictNode;
 
 struct rz_icfg_t {
+	/**
+	 * \brief Edges to add to the graph. Sorted in descending order by edge->from address.
+	 * Can contain duplicates.
+	 */
 	RzVector /* ICFGEdge */ prepared_edges;
 	/**
 	 * \brief Sorted vector of all procedure entry points in the icfg.
