@@ -1965,7 +1965,7 @@ static const RzCmdDescHelp cmd_search_cryptographic_material_help = {
 static const RzCmdDescDetailEntry slash_C_Examples_detail_entries[] = {
 	{ .text = "/C", .arg_str = NULL, .comment = "List call-terminated gadgets in the search range" },
 	{ .text = "/Cq \"pop rdi\"", .arg_str = NULL, .comment = "Filter x86-64 gadgets by instruction text; print one line per gadget" },
-	{ .text = "/C/q \"pop r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
+	{ .text = "/C/q \"pop\\ r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
 	{ .text = "/Cj \"pop rdi\"", .arg_str = NULL, .comment = "Print matching x86-64 gadgets as JSON" },
 	{ .text = "/C-", .arg_str = NULL, .comment = "Clear the gadget cache before searching modified bytes" },
 	{ 0 },
@@ -2187,7 +2187,7 @@ static const RzCmdDescHelp cmd_search_file_help = {
 static const RzCmdDescDetailEntry slash_J_Examples_detail_entries[] = {
 	{ .text = "/J", .arg_str = NULL, .comment = "List jump-terminated gadgets in the search range" },
 	{ .text = "/Jq \"pop rdi\"", .arg_str = NULL, .comment = "Filter x86-64 gadgets by instruction text; print one line per gadget" },
-	{ .text = "/J/q \"pop r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
+	{ .text = "/J/q \"pop\\ r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
 	{ .text = "/Jj \"pop rdi\"", .arg_str = NULL, .comment = "Print matching x86-64 gadgets as JSON" },
 	{ .text = "/J-", .arg_str = NULL, .comment = "Clear the gadget cache before searching modified bytes" },
 	{ 0 },
@@ -2539,7 +2539,7 @@ static const RzCmdDescHelp cmd_search_reference_execute_help = {
 static const RzCmdDescDetailEntry slash_R_Examples_detail_entries[] = {
 	{ .text = "/R", .arg_str = NULL, .comment = "List return-terminated gadgets in the search range" },
 	{ .text = "/Rq \"pop rdi\"", .arg_str = NULL, .comment = "Filter x86-64 gadgets by instruction text; print one line per gadget" },
-	{ .text = "/R/q \"pop r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
+	{ .text = "/R/q \"pop\\ r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
 	{ .text = "/Rj \"pop rdi\"", .arg_str = NULL, .comment = "Print matching x86-64 gadgets as JSON" },
 	{ .text = "/R-", .arg_str = NULL, .comment = "Clear the gadget cache before searching modified bytes" },
 	{ 0 },
@@ -2950,7 +2950,7 @@ static const RzCmdDescDetailEntry slash_z_Regex_space_Flags_detail_entries[] = {
 	{ .text = "l", .arg_str = NULL, .comment = "Default. Literal string comparison. Ignores all meta-characters." },
 	{ .text = "i", .arg_str = NULL, .comment = "Caseless (equivalent: PCRE2_CASELESS)" },
 	{ .text = "r", .arg_str = NULL, .comment = "Regular expression." },
-	{ .text = "e", .arg_str = NULL, .comment = "Extended regular expression." },
+	{ .text = "e", .arg_str = NULL, .comment = "Extended regular expression. Spaces are ignored, use \"[ ]\" to match one." },
 	{ .text = "m", .arg_str = NULL, .comment = "Multiline regular expression (equivalent flag: PCRE2_MULTILINE)" },
 	{ .text = "d", .arg_str = NULL, .comment = "Dot matches any one character, without exception (equivalent flag: PCRE2_DOTALL)" },
 	{ 0 },

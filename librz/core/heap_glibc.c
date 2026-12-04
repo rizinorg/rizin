@@ -322,7 +322,7 @@ RZ_API double rz_get_glibc_version(RzCore *core, const char *libc_path, ut8 *ban
 		}
 	}
 
-	const char *pattern = "release version (\\d.\\d\\d)";
+	const char *pattern = "release\\ version\\ (\\d.\\d\\d)";
 	RzRegex *re = rz_regex_new(pattern, RZ_REGEX_EXTENDED | RZ_REGEX_CASELESS, 0, NULL);
 	if (!re) {
 		return version;

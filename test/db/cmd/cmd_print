@@ -645,6 +645,18 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=pm detects an OS/2 REXX batch file
+FILE=malloc://256
+CMDS=<<EOF
+wb 78
+wx 0a736179202278220a @ 99
+pm
+EOF
+EXPECT=<<EOF
+0x00000000 OS/2 REXX batch file text
+EOF
+RUN
+
 NAME=pm perl/exam.pl
 FILE=bins/perl/exam.pl
 ARGS=-n
