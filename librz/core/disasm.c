@@ -6445,7 +6445,7 @@ RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 	return count;
 }
 
-RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut32 nb_bytes, int fmt) {
+static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut32 nb_bytes, int fmt, RZ_NULLABLE RzCmdStateOutput *state) {
 	bool show_offset = rz_config_get_b(core->config, "asm.offset");
 	bool show_bytes = rz_config_get_b(core->config, "asm.bytes");
 	bool decode = rz_config_get_b(core->config, "asm.decode");
@@ -6471,6 +6471,11 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 	if (fmt == 'e') {
 		show_bytes = false;
 		decode = 1;
+	}
+	if (fmt == 'C') {
+		// Each comment line has its own address
+		show_offset = false;
+		flags = false;
 	}
 
 	if (nb_opcodes < 1 && nb_bytes < 1) {
@@ -6504,6 +6509,15 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 			break;
 		}
 		ut64 at = address + i;
+		if (fmt == 'C') {
+			ut64 size;
+			RzAnalysisMetaItem *comment = rz_meta_get_at(core->analysis, at, RZ_META_TYPE_COMMENT, &size);
+			if (comment && state && state->mode == RZ_OUTPUT_MODE_JSON) {
+				rz_core_meta_print(core, comment, at, size, true, state);
+			} else if (comment) {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", at, comment->str);
+			}
+		}
 		if (flags) {
 			if (fmt != 'e') { // pie
 				RzFlagItem *item = rz_flag_get_i(core->flags, at);
@@ -6532,6 +6546,9 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 			case RZ_META_TYPE_DATA:
 				// rz_cons_printf (".data: %s\n", meta->str);
 				i += meta_size;
+				if (fmt == 'C') {
+					continue;
+				}
 				{
 					int idx = i;
 					ut64 at = address + i;
@@ -6592,11 +6609,9 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 			}
 		}
 		if (fmt == 'C') {
-			const char *comment = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, core->offset + i);
-			if (comment) {
-				rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", core->offset + i, comment);
-			}
-			i += ret;
+			// Unaligned or empty ones report sizes below 1, which would revisit addresses
+			i += ret > 0 ? ret : RZ_MAX(asmop.size, 1);
+			rz_asm_op_fini(&asmop);
 			continue;
 		}
 		// rz_cons_printf ("0x%08"PFMT64x"  ", core->offset+i);
@@ -6640,6 +6655,7 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 					}
 					rz_cons_println(core->cons, opstr);
 				}
+				free(tmpopstr);
 				rz_analysis_op_fini(&analysis_op);
 				rz_asm_op_fini(&asmop);
 			} else {
@@ -6676,6 +6692,7 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 					rz_asm_op_fini(&asmop);
 				} else {
 					rz_cons_println(core->cons, asm_str);
+					rz_asm_op_fini(&asmop);
 				}
 			}
 		}
@@ -6687,6 +6704,24 @@ RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut3
 		free(buf);
 	}
 	return err;
+}
+
+RZ_API int rz_core_disasm_pdi_with_buf(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut32 nb_bytes, int fmt) {
+	return disasm_pdi(core, address, buf, nb_opcodes, nb_bytes, fmt, NULL);
+}
+
+/**
+ * \brief Print the comments of \p nb_opcodes instructions from the current offset
+ *
+ * \param nb_opcodes Number of instructions, negative to end at the current offset
+ */
+RZ_IPI void rz_core_disasm_comments_print(RZ_NONNULL RzCore *core, int nb_opcodes, RZ_NONNULL RzCmdStateOutput *state) {
+	rz_return_if_fail(core && state);
+	int nb_bytes = 0;
+	ut64 offset = rz_core_backward_offset(core, core->offset, &nb_opcodes, &nb_bytes);
+	rz_cmd_state_output_array_start(state);
+	disasm_pdi(core, offset, NULL, nb_opcodes, 0, 'C', state);
+	rz_cmd_state_output_array_end(state);
 }
 
 RZ_API int rz_core_disasm_pdi(RzCore *core, int nb_opcodes, int nb_bytes, int fmt) {

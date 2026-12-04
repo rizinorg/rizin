@@ -2958,16 +2958,13 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_basic_block_as_text_json_handler(RzCore *c
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_comments_in_n_instructions_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_cmd_comments_in_n_instructions_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	st64 parsed = argc > 1 ? (st64)rz_num_math(core->num, argv[1]) : core->blocksize;
 	if (parsed > ST16_MAX || parsed < ST16_MIN) {
 		RZ_LOG_ERROR("the number of instructions is too big (%d < n_instrs < %d).\n", ST16_MAX, ST16_MIN);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	int n_instrs = parsed;
-	if (rz_core_disasm_pdi(core, n_instrs, 0, 'C') < 0) {
-		return RZ_CMD_STATUS_ERROR;
-	}
+	rz_core_disasm_comments_print(core, (int)parsed, state);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -3089,7 +3086,23 @@ exit:
 	return RZ_CMD_STATUS_ERROR;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassembly_function_summary_handler(RzCore *core, int argc, const char **argv) {
+static RzCmdStatus print_disasm_strings(RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RzAnalysisFunction *fcn, RzCmdStateOutput *state) {
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		rz_cmd_state_output_array_start(state);
+		bool ret = rz_core_print_disasm_strings_json(core, mode, n_bytes, fcn, state->d.pj);
+		rz_cmd_state_output_array_end(state);
+		return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	}
+	char *string = rz_core_print_disasm_strings(core, mode, n_bytes, fcn);
+	if (!string) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_cons_print(core->cons, string);
+	free(string);
+	return RZ_CMD_STATUS_OK;
+}
+
+RZ_IPI RzCmdStatus rz_cmd_disassembly_function_summary_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	ut32 old_blocksize = core->blocksize;
 	RzAnalysisFunction *function = rz_analysis_get_fcn_in(core->analysis, core->offset, RZ_ANALYSIS_FCN_TYPE_FCN | RZ_ANALYSIS_FCN_TYPE_SYM);
 	if (!function) {
@@ -3099,15 +3112,12 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_function_summary_handler(RzCore *core, int
 	ut32 rs = rz_analysis_function_realsize(function);
 	ut32 fs = rz_analysis_function_linear_size(function);
 	rz_core_block_size(core, RZ_MAX(rs, fs));
-	char *string = rz_core_print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_INST, 0, function);
+	RzCmdStatus status = print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_INST, 0, function, state);
 	rz_core_block_size(core, old_blocksize);
-	if (!string) {
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
 RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instrs_as_text_json_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
@@ -3480,7 +3490,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_recursively_no_function_handler(RzCore *co
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	if (argc <= 1) {
 		RZ_LOG_ERROR("Invalid argument.\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3489,38 +3499,29 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, in
 	ut64 n_bytes = rz_num_math(core->num, argv[1]);
 	// small patch to reuse rz_core_print_disasm_strings which
 	// needs to be rewritten entirely
-	char *string = rz_core_print_disasm_strings(core, argc > 1 ? RZ_CORE_DISASM_STRINGS_MODE_BYTES : RZ_CORE_DISASM_STRINGS_MODE_INST, n_bytes, NULL);
-	if (!string) {
+	RzCmdStatus status = print_disasm_strings(core, argc > 1 ? RZ_CORE_DISASM_STRINGS_MODE_BYTES : RZ_CORE_DISASM_STRINGS_MODE_INST, n_bytes, NULL, state);
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize bytes %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_function_handler(RzCore *core, int argc, const char **argv) {
-	char *string = rz_core_print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_FUNCTION, 0, NULL);
-	if (!string) {
+RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_function_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzCmdStatus status = print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_FUNCTION, 0, NULL, state);
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize function %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_block_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_block_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	// small patch to reuse rz_core_print_disasm_strings which
 	// needs to be rewritten entirely
-	char *string = rz_core_print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_BLOCK, 0, NULL);
-	if (!string) {
+	RzCmdStatus status = print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_BLOCK, 0, NULL, state);
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize block %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
 RZ_IPI RzCmdStatus rz_cmd_base64_encode_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
