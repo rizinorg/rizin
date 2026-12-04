@@ -385,7 +385,7 @@ bool test_rz_analysis_function_set_type() {
 	rz_type_callable_arg_add(c, rz_type_callable_arg_new(analysis->typedb, "arg3", rz_type_identifier_of_base_type_str(analysis->typedb, "uint32_t")));
 	c->noret = false;
 	c->ret = rz_type_identifier_of_base_type_str(analysis->typedb, "uint16_t");
-	c->cc = rz_str_constpool_get(&analysis->constpool, "sectarian");
+	c->cc = rz_str_dup("sectarian");
 
 	// Actual testing
 	rz_analysis_function_set_type(analysis, f, c);
