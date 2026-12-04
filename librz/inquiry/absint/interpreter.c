@@ -81,6 +81,7 @@ RZ_API RZ_OWN RzAbsIntInstance *rz_absint_instance_new(RzAnalysis *analysis, RZ_
 	}
 
 	inst->il_ctx = il_ctx;
+	rz_pvector_init(&inst->state_pool, NULL);
 
 	inst->var_name_hashes = ht_up_new(NULL, free);
 	if (!inst->var_name_hashes) {
@@ -110,9 +111,49 @@ RZ_API void rz_absint_instance_free(RZ_OWN RZ_NULLABLE RzAbsIntInstance *inst) {
 	if (!inst) {
 		return;
 	}
+	void **it;
+	rz_pvector_foreach (&inst->state_pool, it) {
+		rz_absint_state_free(inst, *it);
+	}
+	rz_pvector_fini(&inst->state_pool);
 	ht_up_free(inst->var_name_hashes);
 	rz_analysis_il_context_free(inst->il_ctx);
 	free(inst);
+}
+
+static inline RZ_OWN RzAbsIntState *state_pool_acquire_new(RzAbsIntInstance *inst) {
+	RzPVector *pool = &inst->state_pool;
+	if (RZ_LIKELY(pool->v.len > 0)) {
+		return ((RzAbsIntState **)pool->v.a)[--pool->v.len];
+	}
+	return rz_absint_state_new(inst);
+}
+
+static inline RZ_OWN RzAbsIntState *state_pool_acquire_clone(RzAbsIntInstance *inst, const RzAbsIntState *src) {
+	RzPVector *pool = &inst->state_pool;
+	if (RZ_LIKELY(pool->v.len > 0)) {
+		RzAbsIntState *dst = ((RzAbsIntState **)pool->v.a)[--pool->v.len];
+		if (RZ_LIKELY(rz_absint_state_copy(inst, dst, src))) {
+			return dst;
+		}
+		rz_absint_state_free(inst, dst);
+		return NULL;
+	}
+	return rz_absint_state_clone(inst, src);
+}
+
+static inline void state_pool_release(RzAbsIntInstance *inst, RZ_NULLABLE RzAbsIntState *state) {
+	if (!state) {
+		return;
+	}
+	RzPVector *pool = &inst->state_pool;
+	if (RZ_LIKELY(pool->v.len < pool->v.capacity)) {
+		((RzAbsIntState **)pool->v.a)[pool->v.len++] = state;
+		return;
+	}
+	if (!rz_pvector_push(pool, state)) {
+		rz_absint_state_free(inst, state);
+	}
 }
 
 /*
@@ -839,12 +880,21 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		bool may_be_false = val_domain(ctx->inst)->may_be_bool(eval_out, false);
 		ut64 fallthrough_pc = ctx->astate->pc;
 		if (may_be_true && may_be_false) {
-			RzAbsIntState *true_state = rz_absint_state_clone(ctx->inst, ctx->astate);
+			RzAbsIntState *true_state = state_pool_acquire_clone(ctx->inst, ctx->astate);
+			if (!true_state) {
+				res = EVAL_RESULT_ERROR;
+				goto cleanup;
+			}
 			RzAbsIntState *false_state = ctx->astate;
 			ctx->astate = true_state;
-			EVAL_SUB_OR_RETURN(effect->op.branch.true_eff);
+			EVAL_SUB_OR_RETURN_CLEANUP(effect->op.branch.true_eff, {
+				ctx->astate = false_state;
+				state_pool_release(ctx->inst, true_state);
+			});
 			ctx->astate = false_state;
-			EVAL_SUB_OR_RETURN(effect->op.branch.false_eff);
+			EVAL_SUB_OR_RETURN_CLEANUP(effect->op.branch.false_eff, {
+				state_pool_release(ctx->inst, true_state);
+			});
 			if (true_state->pc_state == false_state->pc_state && true_state->pc == false_state->pc) {
 				// identical target location, simply join the data and continue
 				join_state(ctx->inst, false_state, true_state);
@@ -856,7 +906,7 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 				}
 				// false_state is already in ctx->inst->astate and will be continued automatically
 			}
-			rz_absint_state_free(ctx->inst, true_state);
+			state_pool_release(ctx->inst, true_state);
 		} else if (may_be_true) {
 			EVAL_SUB_OR_RETURN(effect->op.branch.true_eff);
 		} else if (may_be_false) {
@@ -1064,13 +1114,13 @@ RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *i
 
 	// Prepare the initial state from the given entry point
 	// Hint: nothing speaks against supporting multiple entry points in a single run
-	RzAbsIntState *estate = rz_absint_state_new(inst);
+	RzAbsIntState *estate = state_pool_acquire_new(inst);
 	if (!estate || !reset_state(inst, estate, entry_point)) {
-		rz_absint_state_free(inst, estate);
+		state_pool_release(inst, estate);
 		goto cleanup;
 	}
 	rz_absint_run_push(&ctx, estate, false);
-	rz_absint_state_free(inst, estate);
+	state_pool_release(inst, estate);
 
 	// Loop and interpret until a fixpoint has been reached
 	while (true) {
@@ -1079,18 +1129,21 @@ RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *i
 			// No uninterpreted states left, fixpoint reached.
 			break;
 		}
-		ctx.astate = rz_absint_state_clone(inst, interp_block->entry_state);
+		ctx.astate = state_pool_acquire_clone(inst, interp_block->entry_state);
+		if (!ctx.astate) {
+			goto cleanup;
+		}
 
 		const RzILCacheBlock *il_block;
 		RzAbsIntLiftBlockResult lift_res = interp_lift_block(inst, ctx.astate->pc, &il_block);
 		if (lift_res == RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK) {
 			ret = RZ_ABSINT_RESULT_BREAK;
-			rz_absint_state_free(inst, ctx.astate);
+			state_pool_release(inst, ctx.astate);
 			goto cleanup;
 		}
 		if (lift_res != RZ_ABSINT_LIFT_BLOCK_RESULT_OK) {
 			// Failed lifting, keep the entry state unimplemented
-			rz_absint_state_free(inst, ctx.astate);
+			state_pool_release(inst, ctx.astate);
 			continue;
 		}
 
@@ -1099,11 +1152,10 @@ RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *i
 		// Evaluate the effect on the abstract state.
 		if (eval_block(&ctx, interp_block, il_block) == EVAL_RESULT_BREAK) {
 			ret = RZ_ABSINT_RESULT_BREAK;
-			rz_absint_state_free(inst, ctx.astate);
+			state_pool_release(inst, ctx.astate);
 			goto cleanup;
 		}
-		// TODO: ctx.astate could be moved instead of freeing, or it could be reused for the next iteration
-		rz_absint_state_free(inst, ctx.astate);
+		state_pool_release(inst, ctx.astate);
 	}
 
 	// Fixpoint reached, collect results.
@@ -1145,24 +1197,27 @@ RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *i
 		rz_interval_tree_foreach (&ctx.blocks, it, interp_block) {
 			// Note: depending on what info is requested, i.e. whether the entry states are read again later,
 			// this might not have to be cloned but could just be interpreted further.
-			ctx.astate = rz_absint_state_clone(inst, interp_block->entry_state);
+			ctx.astate = state_pool_acquire_clone(inst, interp_block->entry_state);
+			if (!ctx.astate) {
+				goto cleanup_res;
+			}
 			const RzILCacheBlock *il_block;
 			RzAbsIntLiftBlockResult lift_res = interp_lift_block(inst, ctx.astate->pc, &il_block);
 			if (lift_res == RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK) {
 				ret = RZ_ABSINT_RESULT_BREAK;
-				rz_absint_state_free(inst, ctx.astate);
+				state_pool_release(inst, ctx.astate);
 				goto cleanup_res;
 			}
 			if (lift_res != RZ_ABSINT_LIFT_BLOCK_RESULT_OK) {
-				rz_absint_state_free(inst, ctx.astate);
+				state_pool_release(inst, ctx.astate);
 				continue;
 			}
 			if (eval_block(&ctx, interp_block, il_block) == EVAL_RESULT_BREAK) {
 				ret = RZ_ABSINT_RESULT_BREAK;
-				rz_absint_state_free(inst, ctx.astate);
+				state_pool_release(inst, ctx.astate);
 				goto cleanup_res;
 			}
-			rz_absint_state_free(inst, ctx.astate);
+			state_pool_release(inst, ctx.astate);
 		}
 	}
 
