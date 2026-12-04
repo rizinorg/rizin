@@ -36,7 +36,7 @@ int tpi_type_node_cmp(const void *incoming, const RBNode *in_tree, void *user) {
  */
 RZ_API RZ_BORROW const char *rz_bin_pdb_calling_convention_as_string(RZ_NONNULL RzPdbTpiCallingConvention idx) {
 	// The returned string is a static literal and must not be freed by the
-	// caller. RzCallable.cc (where these are stored) is a borrowed pointer.
+	// caller; callers storing it in RzCallable.cc must duplicate it.
 	switch (idx) {
 	case NEAR_C:
 	case FAR_C:

@@ -166,7 +166,7 @@ static RzType *procedure_parse(
 		typ->callable->name = rz_str_dup(name);
 	}
 
-	typ->callable->cc = rz_bin_pdb_calling_convention_as_string(lf_procedure->func_attr.calling_convention);
+	typ->callable->cc = rz_str_dup(rz_bin_pdb_calling_convention_as_string(lf_procedure->func_attr.calling_convention));
 	// parse return type
 	RzPdbTpiType *ret_type = rz_bin_pdb_get_type_by_index(stream, lf_procedure->return_type);
 	if (ret_type) {
@@ -216,7 +216,7 @@ static RzType *mfunction_parse(const RzTypeDB *typedb, RzPdbTpiStream *stream, R
 	type->kind = RZ_TYPE_KIND_CALLABLE;
 	type->callable = callable;
 	type->callable->name = rz_str_dup(name);
-	type->callable->cc = rz_bin_pdb_calling_convention_as_string(lf_mfunction->func_attr.calling_convention);
+	type->callable->cc = rz_str_dup(rz_bin_pdb_calling_convention_as_string(lf_mfunction->func_attr.calling_convention));
 	// parse return type
 	RzPdbTpiType *ret_type = rz_bin_pdb_get_type_by_index(stream, lf_mfunction->return_type);
 	if (ret_type) {
