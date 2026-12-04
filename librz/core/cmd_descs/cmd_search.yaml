@@ -311,6 +311,7 @@ commands:
             - "ecc"
             - "safecurves"
             - "x509"
+            - "constants"
       details:
         - name: Types
           entries:
@@ -332,6 +333,8 @@ commands:
               comment: "Searches for DER/BER encoded SafeCurves keys (see RFC 8410)."
             - text: x509
               comment: "Searches for DER/BER encoded X.509 certificates."
+            - text: constants
+              comment: "Searches for known cryptographic constants (elliptic curve orders, S-boxes, hash tables)."
   - name: "/C"
     summary: Search, List, Query for COP Gadgets
     details:
