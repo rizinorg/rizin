@@ -2055,8 +2055,133 @@ static bool test_pvector_sort_patterns(void) {
 	mu_end;
 }
 
+static int cmp_u32_intmin(const void *a, const void *b, void *user) {
+	if (user) {
+		(*(size_t *)user)++;
+	}
+	ut32 x = *(const ut32 *)a;
+	ut32 y = *(const ut32 *)b;
+	if (x < y) {
+		return INT_MIN;
+	}
+	return x > y ? INT_MAX : 0;
+}
+
+static bool test_vector_introsort_adversarial(void) {
+	// 1. Duplicate-heavy RzVector (asc + desc with INT_MIN comparator) & RzPVector
+	const size_t n_dup = 4096;
+	size_t expected_buckets[5] = { 0 };
+	ut32 *dup_vals = RZ_NEWS(ut32, n_dup);
+	mu_assert_notnull(dup_vals, "alloc dup_vals");
+	RzVector v;
+	rz_vector_init(&v, sizeof(ut32), NULL, NULL);
+	for (size_t i = 0; i < n_dup; i++) {
+		dup_vals[i] = (ut32)(i % 5);
+		expected_buckets[dup_vals[i]]++;
+		rz_vector_push(&v, &dup_vals[i]);
+	}
+	size_t cmps = 0;
+	rz_vector_sort(&v, cmp_u32_intmin, false, &cmps);
+	mu_assert_true(cmps < 20 * n_dup, "dup asc O(n) comparisons");
+	size_t got_buckets[5] = { 0 };
+	for (size_t i = 0; i < n_dup; i++) {
+		ut32 cur = *(ut32 *)rz_vector_index_ptr(&v, i);
+		mu_assert_true(cur < 5, "dup asc range");
+		got_buckets[cur]++;
+		if (i > 0) {
+			ut32 prev = *(ut32 *)rz_vector_index_ptr(&v, i - 1);
+			mu_assert_true(prev <= cur, "dup asc sorted");
+		}
+	}
+	for (size_t b = 0; b < 5; b++) {
+		mu_assert_eq(got_buckets[b], expected_buckets[b], "dup asc bucket count");
+	}
+	cmps = 0;
+	rz_vector_sort(&v, cmp_u32_intmin, true, &cmps);
+	mu_assert_true(cmps < 20 * n_dup, "dup desc O(n) comparisons");
+	memset(got_buckets, 0, sizeof(got_buckets));
+	for (size_t i = 0; i < n_dup; i++) {
+		ut32 cur = *(ut32 *)rz_vector_index_ptr(&v, i);
+		mu_assert_true(cur < 5, "dup desc range");
+		got_buckets[cur]++;
+		if (i > 0) {
+			ut32 prev = *(ut32 *)rz_vector_index_ptr(&v, i - 1);
+			mu_assert_true(prev >= cur, "dup desc sorted");
+		}
+	}
+	for (size_t b = 0; b < 5; b++) {
+		mu_assert_eq(got_buckets[b], expected_buckets[b], "dup desc bucket count");
+	}
+	rz_vector_fini(&v);
+
+	RzPVector pv;
+	rz_pvector_init(&pv, NULL);
+	for (size_t i = 0; i < n_dup; i++) {
+		rz_pvector_push(&pv, &dup_vals[i]);
+	}
+	cmps = 0;
+	rz_pvector_sort(&pv, cmp_u32_intmin, &cmps);
+	mu_assert_true(cmps < 20 * n_dup, "dup RzPVector O(n) comparisons");
+	memset(got_buckets, 0, sizeof(got_buckets));
+	for (size_t i = 0; i < n_dup; i++) {
+		ut32 cur = *(ut32 *)rz_pvector_at(&pv, i);
+		mu_assert_true(cur < 5, "dup RzPVector range");
+		got_buckets[cur]++;
+		if (i > 0) {
+			ut32 prev = *(ut32 *)rz_pvector_at(&pv, i - 1);
+			mu_assert_true(prev <= cur, "dup RzPVector sorted");
+		}
+	}
+	for (size_t b = 0; b < 5; b++) {
+		mu_assert_eq(got_buckets[b], expected_buckets[b], "dup RzPVector bucket count");
+	}
+	rz_pvector_fini(&pv);
+	free(dup_vals);
+
+	// 2. Median-of-three killer sequence to exercise introsort heapsort fallback
+	const size_t n_kill = 1024;
+	const size_t half = n_kill / 2;
+	ut32 *killer = RZ_NEWS(ut32, n_kill);
+	mu_assert_notnull(killer, "alloc killer");
+	for (size_t i = 0; i < half; i++) {
+		killer[i] = (ut32)((i & 1) ? (half + i) : (i + 1));
+	}
+	for (size_t i = 0; i < half; i++) {
+		killer[half + i] = (ut32)(2 * (i + 1));
+	}
+
+	rz_vector_init(&v, sizeof(ut32), NULL, NULL);
+	for (size_t i = 0; i < n_kill; i++) {
+		rz_vector_push(&v, &killer[i]);
+	}
+	cmps = 0;
+	rz_vector_sort(&v, cmp_u32_intmin, false, &cmps);
+	mu_assert_true(cmps < 32 * n_kill, "killer RzVector O(n log n) comparisons");
+	for (size_t i = 0; i < n_kill; i++) {
+		ut32 cur = *(ut32 *)rz_vector_index_ptr(&v, i);
+		mu_assert_eq(cur, (ut32)(i + 1), "killer RzVector exact value");
+	}
+	rz_vector_fini(&v);
+
+	rz_pvector_init(&pv, NULL);
+	for (size_t i = 0; i < n_kill; i++) {
+		rz_pvector_push(&pv, &killer[i]);
+	}
+	cmps = 0;
+	rz_pvector_sort(&pv, cmp_u32_intmin, &cmps);
+	mu_assert_true(cmps < 32 * n_kill, "killer RzPVector O(n log n) comparisons");
+	for (size_t i = 0; i < n_kill; i++) {
+		ut32 cur = *(ut32 *)rz_pvector_at(&pv, i);
+		mu_assert_eq(cur, (ut32)(i + 1), "killer RzPVector exact value");
+	}
+	rz_pvector_fini(&pv);
+	free(killer);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_pvector_sort_patterns);
+	mu_run_test(test_vector_introsort_adversarial);
 	time_t seed = time(0);
 	printf("Gillian Seed: %" PFMT64u "\n", (ut64)seed);
 	srand(seed);
