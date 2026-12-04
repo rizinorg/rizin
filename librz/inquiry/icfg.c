@@ -779,6 +779,11 @@ typedef struct {
 	size_t n_errors;
 	RzAnalysis *analysis;
 	RzAnalysisFunction *fcn;
+	/**
+	 * \brief Addresses of the blocks which are invalid, due to being merged with
+	 * their predecessor. A block with a single fall trough edge.
+	 */
+	RzSetU *merged_blocks;
 } ConvertBundle;
 
 static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
@@ -799,8 +804,10 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 	case RZ_ICFG_EDGE_TYPE_FALLTHROUGH: {
 		RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, from_addr);
 		if (ablock) {
-			bb_add_target(ablock, to_addr, rz_graph_out_degree(bundle->icfg->graph, from) > 1);
-		} else {
+			if (!rz_set_u_contains(bundle->merged_blocks, to_addr)) {
+				bb_add_target(ablock, to_addr, rz_graph_out_degree(bundle->icfg->graph, from) > 1);
+			}
+		} else if (!rz_set_u_contains(bundle->merged_blocks, from_addr)) {
 			bundle->n_errors++;
 			rz_warn_if_reached();
 		}
@@ -817,7 +824,7 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, from_addr);
 		if (ablock) {
 			bb_add_target(ablock, to_addr, false);
-		} else {
+		} else if (!rz_set_u_contains(bundle->merged_blocks, from_addr)) {
 			bundle->n_errors++;
 			rz_warn_if_reached();
 		}
@@ -878,11 +885,16 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 	// Merge is possible.
 	// const RzICFGNode *calling_node = rz_graph_node_get_data(n);
 	const RzICFGNode *fallthru_node = rz_graph_node_get_data(to_ft_node);
+	if (rz_set_u_contains(bundle->merged_blocks, fallthru_node->addr)) {
+		// Already merged.
+		return;
+	}
 	RzAnalysisBlock *call_ab = rz_analysis_get_block_at(bundle->analysis, calling_node->addr);
 	RzAnalysisBlock *fallthru_ab = rz_analysis_get_block_at(bundle->analysis, fallthru_node->addr);
 	if (!rz_analysis_block_merge(call_ab, fallthru_ab)) {
 		rz_warn_if_reached();
 	}
+	rz_set_u_add(bundle->merged_blocks, fallthru_node->addr);
 }
 
 /**
@@ -891,6 +903,12 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 static void create_add_block_to_fcn(RzGraphNode *n, RzGraphVisitor *vis) {
 	ConvertBundle *bundle = vis->visitor_data;
 	const RzICFGNode *cfg_node = rz_graph_node_get_data(n);
+	if (rz_set_u_contains(bundle->merged_blocks, cfg_node->addr)) {
+		// Block had a single incoming fall through edge and was merged into its
+		// predecessor. It is ignored.
+		return;
+	}
+
 	RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, cfg_node->addr);
 	if (ablock) {
 		// Already created.
@@ -915,6 +933,10 @@ static void create_add_block_to_fcn(RzGraphNode *n, RzGraphVisitor *vis) {
 RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE RzAnalysisFcnNameChooser chooser, void *chooser_priv) {
 	rz_return_val_if_fail(icfg && analysis, false);
 	size_t n_errors = 0;
+	RzSetU *merged_blocks = rz_set_u_new();
+	if (!merged_blocks) {
+		return false;
+	}
 
 	ut64 *addr_it;
 	rz_vector_foreach (&icfg->known_entries, addr_it) {
@@ -933,7 +955,11 @@ RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL R
 			continue;
 		}
 		RzGraphNode *fcn_entry = rz_graph_find_node(icfg->graph, addr);
-		ConvertBundle bundle = { .analysis = analysis, .fcn = fcn, .n_errors = 0, .icfg = icfg };
+		if (!fcn_entry) {
+			rz_warn_if_reached();
+			continue;
+		}
+		ConvertBundle bundle = { .analysis = analysis, .fcn = fcn, .n_errors = 0, .icfg = icfg, .merged_blocks = merged_blocks };
 		RzGraphVisitor visitor = { 0 };
 		visitor.edge_selector = handle_edge;
 		visitor.discover_node = create_add_block_to_fcn;
@@ -943,6 +969,7 @@ RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL R
 		rz_graph_dfs_from_node(icfg->graph, fcn_entry, &visitor);
 		n_errors += bundle.n_errors;
 	}
+	rz_set_u_free(merged_blocks);
 	return n_errors == 0;
 }
 

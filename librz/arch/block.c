@@ -319,6 +319,7 @@ RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bbi, ut64 addr)
 }
 
 RZ_API bool rz_analysis_block_merge(RzAnalysisBlock *a, RzAnalysisBlock *b) {
+	rz_return_val_if_fail(a && b, false);
 	if (!rz_analysis_block_is_contiguous(a, b)) {
 		rz_warn_if_reached();
 		return false;
