@@ -356,6 +356,11 @@ static RzAnalysisILStepResult analysis_il_vm_step_while(
 		rz_analysis_il_vm_sync_from_reg(vm, reg);
 	}
 
+	bool prev_events = rz_il_vm_events_enabled(vm->vm);
+	if (with_events && !prev_events) {
+		rz_il_vm_set_events_enabled(vm->vm, true);
+	}
+
 	RzAnalysisOp op = { 0 };
 	RzAnalysisILStepResult res = RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS;
 	while (cond(vm, user)) {
@@ -396,6 +401,9 @@ static RzAnalysisILStepResult analysis_il_vm_step_while(
 		rz_analysis_op_fini(&op);
 	}
 	rz_analysis_op_fini(&op);
+	if (with_events && !prev_events) {
+		rz_il_vm_set_events_enabled(vm->vm, prev_events);
+	}
 	if (reg) {
 		rz_analysis_il_vm_sync_to_reg(vm, reg);
 	}
@@ -427,7 +435,10 @@ RZ_API RzAnalysisILStepResult rz_analysis_il_vm_step_while(
 
 /**
  * \brief Repeatedly perform steps in the VM until the \p cond callback returns false
- *        and output VM changes (read & write)
+ *        and output VM changes (read & write).
+ *
+ * Temporarily enables VM event recording while stepping and restores the
+ * previous `events_enabled` flag on return.
  *
  * \param analysis Pointer to an RzAnalysis struct, likely representing the analysis context.
  * \param vm Pointer to an RzAnalysisILVM struct, representing the IL virtual machine to be stepped.
