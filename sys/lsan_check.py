@@ -2,56 +2,92 @@
 # SPDX-FileCopyrightText: 2025 Rot127 <rot127@posteo.com>
 # SPDX-License-Identifier: LGPL-3.0-only
 
+import os
 import re
 import sys
 from pathlib import Path
 
 
-def get_changed_lines(diff: str) -> dict[str, list[range]]:
+def _split_normalized_parts(raw: str) -> tuple[str, ...]:
+    """Normalize a path from git diff or ASan/LSan output across POSIX and Windows."""
+    cleaned = raw.strip().replace("\\", os.sep).replace("/", os.sep)
+    norm = os.path.normpath(cleaned)
+    parts = [p for p in Path(norm).parts if p not in (".", "..", os.sep, "/", "\\")]
+    # Drop Windows drive/anchor roots (e.g. "C:\\" or "C:") when matching repo-relative paths.
+    if parts and parts[0].endswith((":", f":{os.sep}", ":/", ":\\")):
+        parts = parts[1:]
+    return tuple(parts)
+
+
+def _format_rel_path(parts: tuple[str, ...]) -> str:
+    return str(Path(*parts)) if parts else ""
+
+
+def get_changed_lines(diff: str) -> dict[tuple[str, ...], list[range]]:
     """
-    Return dict:  filename -> [(start_line, end_line), …]
+    Return dict: repo_relative_path_parts -> [range(start_line, end_line), …]
     representing *added/modified* line ranges in the current branch.
     """
-    changed: dict[Path, list[tuple[int, int]]] = {}
+    changed: dict[tuple[str, ...], list[range]] = {}
 
-    path = None
+    path_parts: tuple[str, ...] | None = None
     for line in diff.splitlines():
         # New file header
         if line.startswith("+++ b/"):
-            path = Path(line.strip("+++ b/")).name
-            changed[path] = []
+            path_parts = _split_normalized_parts(line[6:])
+            changed.setdefault(path_parts, [])
+            continue
+        if line.startswith("+++ "):
+            path_parts = None
             continue
         # Changed lines
         m = re.match(r"@@ -\d+(,\d+)? \+(?P<line_b>\d+)(,(?P<n_b>\d+))? @@", line)
-        if m and path:
+        if m and path_parts:
             start = int(m.group("line_b"))
             count = int(m.group("n_b")) if m.group("n_b") else 1
             if count != 0:
-                changed[path].append(range(start, start + count))
+                changed[path_parts].append(range(start, start + count))
     return changed
 
 
 def parse_asan_leaks(
-    asan_output: str, changed: dict[str, list[range]]
-) -> tuple[int, list[tuple[Path, int, str]]]:
-    leaks: list[tuple[Path, int]] = []
+    asan_output: str, changed: dict[tuple[str, ...], list[range]]
+) -> tuple[int, list[tuple[str, int, str]]]:
+    leaks: list[tuple[str, int, str]] = []
     leak_traces = re.split(r"\n\n", asan_output)
     # Remove empty lines
     leak_traces = [t for t in leak_traces if t]
     total_leaks = len([x for x in leak_traces if " leak " in x])
+
+    by_basename: dict[str, list[tuple[tuple[str, ...], list[range]]]] = {}
+    for rel_parts, ranges in changed.items():
+        if ranges and rel_parts:
+            by_basename.setdefault(rel_parts[-1], []).append((rel_parts, ranges))
 
     # Split into individual leak lines and search.
     leak_re = re.compile(
         r"^\s*#\d+\s+0x[0-9a-fA-F]+\s+in\s+\w+\s+([^\n(]+):(\d+)", re.MULTILINE
     )
     for trace in leak_traces:
+        matched = False
         for match in leak_re.finditer(trace):
-            name = Path(match.group(1)).name
+            frame_parts = _split_normalized_parts(match.group(1))
+            if not frame_parts:
+                continue
+            candidates = by_basename.get(frame_parts[-1])
+            if not candidates:
+                continue
             line = int(match.group(2))
-            if name in changed and any(
-                line in start_end for start_end in changed[name]
-            ):
-                leaks.append((name, line, trace))
+            for rel_parts, ranges in candidates:
+                if (
+                    len(frame_parts) >= len(rel_parts)
+                    and frame_parts[-len(rel_parts) :] == rel_parts
+                    and any(line in start_end for start_end in ranges)
+                ):
+                    leaks.append((_format_rel_path(rel_parts), line, trace))
+                    matched = True
+                    break
+            if matched:
                 break
     return (total_leaks, leaks)
 
@@ -75,7 +111,7 @@ def main() -> None:
     if not changed:
         print("No changed files")
         sys.exit(1)
-    print(changed)
+    print({_format_rel_path(k): v for k, v in changed.items()})
 
     asan_text = ""
     for p in log_dir.rglob("*"):
