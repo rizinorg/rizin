@@ -22,7 +22,7 @@ wa "add esp,8;pop ebx; pop ebp; ret"
 /a ad esp, 8
 EOF
 EXPECT=
-REGEXP_FILTER_ERR=cannot assemble.*
+REGEXP_FILTER_ERR=cannot\ assemble.*
 EXPECT_ERR=<<EOF
 cannot assemble 'ad esp, 8': invalid instruction
 EOF

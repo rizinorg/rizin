@@ -46,7 +46,7 @@ dpa $(!pgrep sleep-macos-arm64)
 pi 3 @ pc
 !pkill sleep-macos-arm64
 EOF
-REGEXP_FILTER_OUT=((b\.lo)|(pacibsp)|(stp fp, lr, \[sp, -0x10\]!))
+REGEXP_FILTER_OUT=((b\.lo)|(pacibsp)|(stp\ fp,\ lr,\ \[sp,\ -0x10\]!))
 EXPECT=<<EOF
 b.lo
 pacibsp
@@ -129,7 +129,7 @@ fl@F:maps~hello~[1-]
 echo --
 dmt:name/cols/perms/size~hello
 EOF
-REGEXP_FILTER_OUT=([0-9]+ [a-zA-Z0-9_-]+\.[\.rwx_]+|--\n|hello-macos-arm64.+)
+REGEXP_FILTER_OUT=([0-9]+\ [a-zA-Z0-9_-]+\.[\.rwx_]+|--\n|hello-macos-arm64.+)
 EXPECT=<<EOF
 16384 hello_macos_arm64.r_x
 16384 hello_macos_arm64.rw
