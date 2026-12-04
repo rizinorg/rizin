@@ -866,6 +866,12 @@ bool test_thread_ring_buf_reader_cond(void) {
 	mu_end;
 }
 
+bool test_thread_ring_buf_overflow(void) {
+	mu_assert_null(rz_th_ring_buf_new(SIZE_MAX / sizeof(ut64) + 1, sizeof(ut64)), "overflow in n * elem_size must return NULL");
+	mu_assert_null(rz_th_ring_buf_new(SIZE_MAX, 2), "SIZE_MAX * 2 must return NULL");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_thread_limit);
 	mu_run_test(test_thread_pool_cores);
@@ -877,6 +883,7 @@ int all_tests() {
 	mu_run_test(test_thread_iterator_pvec);
 	mu_run_test(test_thread_ring_buf_seq, false);
 	mu_run_test(test_thread_ring_buf_seq, true);
+	mu_run_test(test_thread_ring_buf_overflow);
 	mu_run_test(test_thread_ring_buf_writer_cond, false);
 	mu_run_test(test_thread_ring_buf_writer_cond, true);
 	mu_run_test(test_thread_ring_buf_writer_clear);

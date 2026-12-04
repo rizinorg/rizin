@@ -77,6 +77,9 @@ struct rz_th_ring_buf_t {
  */
 RZ_API RZ_OWN RzThreadRingBuf *rz_th_ring_buf_new(size_t n, size_t elem_size) {
 	rz_return_val_if_fail(n > 0 && elem_size > 0, NULL);
+	if (!elem_size || n > SIZE_MAX / elem_size) {
+		return NULL;
+	}
 	RzThreadRingBuf *rbuf = RZ_NEW0(RzThreadRingBuf);
 	if (!rbuf) {
 		rz_warn_if_reached();
@@ -108,6 +111,7 @@ err_free:
 	rz_th_lock_free(rbuf->counter_lock);
 	rz_th_lock_free(rbuf->lock);
 	free(rbuf->buf);
+	free(rbuf);
 	return NULL;
 }
 

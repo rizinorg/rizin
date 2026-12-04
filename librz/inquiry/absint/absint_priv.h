@@ -10,6 +10,7 @@
 // These functions are actually internal, but need RZ_API to be called from unit tests
 RZ_API bool rz_absint_run_context_init(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *ctx, RZ_BORROW RZ_NONNULL RzAbsIntInstance *inst);
 RZ_API void rz_absint_run_context_fini(RZ_NULLABLE RzAbsIntRunContext *ctx);
+RZ_API size_t rz_absint_driver_main_ch_size(size_t n_threads);
 
 RZ_IPI RZ_OWN RzAbsIntBlock *rz_absint_run_pop(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *ctx);
 RZ_API void rz_absint_run_push(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *ctx, RZ_BORROW RZ_NONNULL RzAbsIntState *as, bool is_fallthrough);
