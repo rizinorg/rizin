@@ -276,7 +276,7 @@ static void *search_string_thread_runner(SearchThreadData *std) {
 		RZ_LOG_DEBUG("[%p] searching between [0x%08" PFMT64x " : 0x%08" PFMT64x "]\n", std, paddr, paddr + psize);
 
 		RzList *list = string_scan_range(shared, paddr, psize);
-		while (list && rz_atomic_bool_get(std->loop)) {
+		while (list && rz_atomic_bool_load(std->loop, RZ_ATOMIC_RELAXED)) {
 			detected = rz_list_pop_head(list);
 			if (!detected) {
 				break;
@@ -299,7 +299,7 @@ static void *search_string_thread_runner(SearchThreadData *std) {
 		}
 
 		rz_list_free(list);
-	} while (loop && rz_atomic_bool_get(std->loop));
+	} while (loop && rz_atomic_bool_load(std->loop, RZ_ATOMIC_RELAXED));
 
 	RZ_LOG_DEBUG("[%p] died\n", std);
 	return NULL;
@@ -319,7 +319,7 @@ static void interrupt_thread(RzThread *thread) {
 		return;
 	}
 	SearchThreadData *std = (SearchThreadData *)rz_th_get_user(thread);
-	rz_atomic_bool_set(std->loop, false);
+	rz_atomic_bool_store(std->loop, false, RZ_ATOMIC_RELAXED);
 	rz_th_wait(thread);
 }
 
