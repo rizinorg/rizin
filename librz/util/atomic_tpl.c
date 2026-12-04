@@ -45,21 +45,21 @@
 #define ATOMIC_IMPL_T Atomic_(impl_t)
 
 #undef ATOMIC_IMPL_CAST
-#define ATOMIC_IMPL_CAST(a) ((ATOMIC_IMPL_T *)(void *)&((a)->storage))
+#define ATOMIC_IMPL_CAST(a) ((ATOMIC_IMPL_T *)(void *)(a))
 
 /**
- * Define macros for abstracting POSIX and Windows mutex APIs
+ * Define macros for abstracting POSIX and Windows mutex APIs.
  */
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
 #ifndef ATOMIC_MUTEX_T_DEFINED_
 #define ATOMIC_MUTEX_T_DEFINED_ 1
 #if __WINDOWS__
 #include <rz_windows.h>
-typedef CRITICAL_SECTION AtomicMutex_;
-#define ATOMIC_MUTEX_INIT(m)    InitializeCriticalSection(m)
-#define ATOMIC_MUTEX_LOCK(m)    EnterCriticalSection(m)
-#define ATOMIC_MUTEX_UNLOCK(m)  LeaveCriticalSection(m)
-#define ATOMIC_MUTEX_DESTROY(m) DeleteCriticalSection(m)
+typedef SRWLOCK AtomicMutex_;
+#define ATOMIC_MUTEX_INIT(m)    InitializeSRWLock(m)
+#define ATOMIC_MUTEX_LOCK(m)    AcquireSRWLockExclusive(m)
+#define ATOMIC_MUTEX_UNLOCK(m)  ReleaseSRWLockExclusive(m)
+#define ATOMIC_MUTEX_DESTROY(m) ((void)0)
 #else
 #include <pthread.h>
 typedef pthread_mutex_t AtomicMutex_;
@@ -69,21 +69,12 @@ typedef pthread_mutex_t AtomicMutex_;
 #define ATOMIC_MUTEX_DESTROY(m) pthread_mutex_destroy(m)
 #endif
 #endif
-
-/**
- * In a mutex-fallback backend the value and the mutex are allocated in a single heap block.
- */
-#undef ATOMIC_MUTEX_BLOCK_T
-#define ATOMIC_MUTEX_BLOCK_T Atomic_(mutex_block_t)
-typedef struct {
-	ATOMIC_CTYPE value;
-	AtomicMutex_ mtx;
-} ATOMIC_MUTEX_BLOCK_T;
 #endif
 
 typedef struct {
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
-	ATOMIC_MUTEX_BLOCK_T *block;
+	ATOMIC_CTYPE value;
+	AtomicMutex_ mtx;
 #else
 	ATOMIC_NATIVE_STORAGE value;
 #endif
@@ -101,7 +92,7 @@ typedef struct {
  */
 RZ_API void Atomic_(init)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value) {
 	rz_return_if_fail(a);
-	RZ_STATIC_ASSERT(sizeof(ATOMIC_IMPL_T) <= sizeof(a->storage));
+	RZ_STATIC_ASSERT(sizeof(ATOMIC_IMPL_T) <= sizeof(*a));
 	ATOMIC_IMPL_T *impl = ATOMIC_IMPL_CAST(a);
 
 #if defined(ATOMIC_BACKEND_EFFECTIVE_GCC_ATOMIC)
@@ -116,18 +107,16 @@ RZ_API void Atomic_(init)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value) {
 	impl->value = value;
 #else
 	/* Mutex-based fallback */
-	impl->block = RZ_NEW0(ATOMIC_MUTEX_BLOCK_T);
-	rz_return_if_fail(impl->block);
-	impl->block->value = value;
-	ATOMIC_MUTEX_INIT(&impl->block->mtx);
+	impl->value = value;
+	ATOMIC_MUTEX_INIT(&impl->mtx);
 #endif
 }
 
 /**
  * \brief Finalizes an atomic value.
  *
- * No-op on native backends. Frees the heap-allocated value/mutex block on
- * the mutex-fallback backend.
+ * No-op on native backends. Frees the embedded mutex on the mutex-fallback
+ * backend.
  *
  * \param a Pointer to the atomic value to finalize.
  */
@@ -135,9 +124,7 @@ RZ_API void Atomic_(fini)(RZ_NONNULL ATOMIC_PUBTYPE *a) {
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
 	rz_return_if_fail(a);
 	ATOMIC_IMPL_T *impl = ATOMIC_IMPL_CAST(a);
-	ATOMIC_MUTEX_DESTROY(&impl->block->mtx);
-	free(impl->block);
-	impl->block = NULL;
+	ATOMIC_MUTEX_DESTROY(&impl->mtx);
 #endif
 }
 
@@ -255,14 +242,14 @@ RZ_API bool Atomic_(compare_exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, RZ_NONNULL A
 #else
 	/* Mutex-based fallback */
 	(void)order;
-	ATOMIC_MUTEX_LOCK(&impl->block->mtx);
-	bool ok = (impl->block->value == *expected);
+	ATOMIC_MUTEX_LOCK(&impl->mtx);
+	bool ok = (impl->value == *expected);
 	if (ok) {
-		impl->block->value = desired;
+		impl->value = desired;
 	} else {
-		*expected = impl->block->value;
+		*expected = impl->value;
 	}
-	ATOMIC_MUTEX_UNLOCK(&impl->block->mtx);
+	ATOMIC_MUTEX_UNLOCK(&impl->mtx);
 	return ok;
 #endif
 }
@@ -324,10 +311,10 @@ RZ_API ATOMIC_CTYPE Atomic_(exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE
 #else
 	/* Mutex-based fallback */
 	(void)order;
-	ATOMIC_MUTEX_LOCK(&impl->block->mtx);
-	ATOMIC_CTYPE old = impl->block->value;
-	impl->block->value = value;
-	ATOMIC_MUTEX_UNLOCK(&impl->block->mtx);
+	ATOMIC_MUTEX_LOCK(&impl->mtx);
+	ATOMIC_CTYPE old = impl->value;
+	impl->value = value;
+	ATOMIC_MUTEX_UNLOCK(&impl->mtx);
 	return old;
 #endif
 }
@@ -422,15 +409,15 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_add)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 #else
 	/* Mutex-based fallback */
 	(void)order;
-	ATOMIC_MUTEX_LOCK(&impl->block->mtx);
-	ATOMIC_CTYPE old = impl->block->value;
+	ATOMIC_MUTEX_LOCK(&impl->mtx);
+	ATOMIC_CTYPE old = impl->value;
 	/* Cast to unsigned to avoid signed integer overflow for st32/st64 */
 #if ATOMIC_TYPE == 2 || ATOMIC_TYPE == 3
-	impl->block->value = (ATOMIC_CTYPE)((ut32)impl->block->value + (ut32)value);
+	impl->value = (ATOMIC_CTYPE)((ut32)impl->value + (ut32)value);
 #else
-	impl->block->value = (ATOMIC_CTYPE)((ut64)impl->block->value + (ut64)value);
+	impl->value = (ATOMIC_CTYPE)((ut64)impl->value + (ut64)value);
 #endif
-	ATOMIC_MUTEX_UNLOCK(&impl->block->mtx);
+	ATOMIC_MUTEX_UNLOCK(&impl->mtx);
 	return old;
 #endif
 }
@@ -483,15 +470,15 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_sub)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 #else
 	/* Mutex-based fallback */
 	(void)order;
-	ATOMIC_MUTEX_LOCK(&impl->block->mtx);
-	ATOMIC_CTYPE old = impl->block->value;
+	ATOMIC_MUTEX_LOCK(&impl->mtx);
+	ATOMIC_CTYPE old = impl->value;
 	/* Cast to unsigned to avoid signed integer overflow for st32/st64 */
 #if ATOMIC_TYPE == 2 || ATOMIC_TYPE == 3
-	impl->block->value = (ATOMIC_CTYPE)((ut32)impl->block->value - (ut32)value);
+	impl->value = (ATOMIC_CTYPE)((ut32)impl->value - (ut32)value);
 #else
-	impl->block->value = (ATOMIC_CTYPE)((ut64)impl->block->value - (ut64)value);
+	impl->value = (ATOMIC_CTYPE)((ut64)impl->value - (ut64)value);
 #endif
-	ATOMIC_MUTEX_UNLOCK(&impl->block->mtx);
+	ATOMIC_MUTEX_UNLOCK(&impl->mtx);
 	return old;
 #endif
 }
@@ -542,10 +529,10 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_and)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 #else
 	/* Mutex-based fallback */
 	(void)order;
-	ATOMIC_MUTEX_LOCK(&impl->block->mtx);
-	ATOMIC_CTYPE old = impl->block->value;
-	impl->block->value &= value;
-	ATOMIC_MUTEX_UNLOCK(&impl->block->mtx);
+	ATOMIC_MUTEX_LOCK(&impl->mtx);
+	ATOMIC_CTYPE old = impl->value;
+	impl->value &= value;
+	ATOMIC_MUTEX_UNLOCK(&impl->mtx);
 	return old;
 #endif
 }
@@ -596,10 +583,10 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_or)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE
 #else
 	/* Mutex-based fallback */
 	(void)order;
-	ATOMIC_MUTEX_LOCK(&impl->block->mtx);
-	ATOMIC_CTYPE old = impl->block->value;
-	impl->block->value |= value;
-	ATOMIC_MUTEX_UNLOCK(&impl->block->mtx);
+	ATOMIC_MUTEX_LOCK(&impl->mtx);
+	ATOMIC_CTYPE old = impl->value;
+	impl->value |= value;
+	ATOMIC_MUTEX_UNLOCK(&impl->mtx);
 	return old;
 #endif
 }
@@ -650,10 +637,10 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_xor)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 #else
 	/* Mutex-based fallback */
 	(void)order;
-	ATOMIC_MUTEX_LOCK(&impl->block->mtx);
-	ATOMIC_CTYPE old = impl->block->value;
-	impl->block->value ^= value;
-	ATOMIC_MUTEX_UNLOCK(&impl->block->mtx);
+	ATOMIC_MUTEX_LOCK(&impl->mtx);
+	ATOMIC_CTYPE old = impl->value;
+	impl->value ^= value;
+	ATOMIC_MUTEX_UNLOCK(&impl->mtx);
 	return old;
 #endif
 }

@@ -72,13 +72,23 @@
 #define ATOMIC_BACKEND_EFFECTIVE_MUTEX 1
 #endif
 
+#if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
+#include <pthread.h>
+#endif
+
 #ifndef ATOMIC_SKIP_TYPEDEF
 /**
  * \brief The public type for this atomic value.
  */
 typedef struct {
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
-	void *storage;
+	ATOMIC_CTYPE value;
+#if __WINDOWS__
+	/* Reserves enough bytes for a Windows SRWLOCK */
+	RZ_ALIGNED(16) unsigned char mtx[16];
+#else
+	pthread_mutex_t mtx;
+#endif
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC) && ATOMIC_TYPE == 1
 	/* For Windows we need at least 32-bit storage for bools. */
 	ut32 storage;
@@ -86,6 +96,65 @@ typedef struct {
 	ATOMIC_CTYPE storage;
 #endif
 } ATOMIC_PUBTYPE;
+#endif
+
+/**
+ * Define `RZ_ATOMIC_<T>_INIT(v)` static initializers.
+ */
+#if ATOMIC_TYPE == 1
+#undef RZ_ATOMIC_BOOL_INIT
+#if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
+#define RZ_ATOMIC_BOOL_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
+#define RZ_ATOMIC_BOOL_INIT(v) { .value = (v) }
+#else
+#define RZ_ATOMIC_BOOL_INIT(v) { .storage = (v) }
+#endif
+#elif ATOMIC_TYPE == 2
+#undef RZ_ATOMIC_ST32_INIT
+#if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
+#define RZ_ATOMIC_ST32_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
+#define RZ_ATOMIC_ST32_INIT(v) { .value = (v) }
+#else
+#define RZ_ATOMIC_ST32_INIT(v) { .storage = (v) }
+#endif
+#elif ATOMIC_TYPE == 3
+#undef RZ_ATOMIC_UT32_INIT
+#if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
+#define RZ_ATOMIC_UT32_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
+#define RZ_ATOMIC_UT32_INIT(v) { .value = (v) }
+#else
+#define RZ_ATOMIC_UT32_INIT(v) { .storage = (v) }
+#endif
+#elif ATOMIC_TYPE == 4
+#undef RZ_ATOMIC_ST64_INIT
+#if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
+#define RZ_ATOMIC_ST64_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
+#define RZ_ATOMIC_ST64_INIT(v) { .value = (v) }
+#else
+#define RZ_ATOMIC_ST64_INIT(v) { .storage = (v) }
+#endif
+#elif ATOMIC_TYPE == 5
+#undef RZ_ATOMIC_UT64_INIT
+#if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
+#define RZ_ATOMIC_UT64_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
+#define RZ_ATOMIC_UT64_INIT(v) { .value = (v) }
+#else
+#define RZ_ATOMIC_UT64_INIT(v) { .storage = (v) }
+#endif
+#elif ATOMIC_TYPE == 6
+#undef RZ_ATOMIC_PTR_INIT
+#if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
+#define RZ_ATOMIC_PTR_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
+#define RZ_ATOMIC_PTR_INIT(v) { .value = (v) }
+#else
+#define RZ_ATOMIC_PTR_INIT(v) { .storage = (v) }
+#endif
 #endif
 
 RZ_API void Atomic_(init)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value);
