@@ -79,6 +79,7 @@ static void shared_context_fini(SharedContext *context) {
 	if (context->lock_a != context->lock_b) {
 		rz_th_lock_free(context->lock_b);
 	}
+	rz_atomic_bool_free(context->loop);
 }
 
 static bool shared_context_alloc_a(SharedContext *context, void *ptr, ut8 **buffer, ut32 *buf_sz) {
