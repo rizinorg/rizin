@@ -34,7 +34,7 @@ void *rz_il_handler_var(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 		return NULL;
 	}
 
-	if (var_op->kind == RZ_IL_VAR_KIND_GLOBAL) {
+	if (var_op->kind == RZ_IL_VAR_KIND_GLOBAL && vm->events_enabled) {
 		rz_il_vm_event_add(vm, rz_il_event_var_read_new(var_op->v, val));
 	}
 
