@@ -106,6 +106,7 @@ RZ_API void Atomic_(init)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value) {
 
 #if defined(ATOMIC_BACKEND_EFFECTIVE_GCC_ATOMIC)
 	/* GCC/Clang __atomic builtins */
+	rz_atomic_static_mem_order_check();
 	__atomic_store_n(&impl->value, value, __ATOMIC_RELAXED);
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_GCC_SYNC)
 	/* GCC __sync builtins */
