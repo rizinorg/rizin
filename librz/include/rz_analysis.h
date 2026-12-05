@@ -1533,8 +1533,20 @@ RZ_API void rz_analysis_purge_imports(RzAnalysis *analysis);
 RZ_API int rz_analysis_get_address_bits(RzAnalysis *analysis);
 
 /* op.c */
+typedef struct rz_analysis_sp_track_t {
+	bool valid;
+	bool after_call;
+	ut64 val;
+	char reg[16];
+} RzAnalysisSpTrack;
+
 RZ_API const char *rz_analysis_stackop_tostring(int s);
 RZ_API RzStackAddr rz_analysis_op_apply_sp_effect(RzAnalysisOp *op, RzStackAddr sp);
+RZ_API RzStackAddr rz_analysis_op_apply_sp_effect_tracked(
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL RzAnalysisOp *op,
+	RzStackAddr sp,
+	RZ_NULLABLE RzAnalysisSpTrack *track);
 RZ_API RZ_NULLABLE RZ_OWN char *rz_analysis_op_describe_sp_effect(RzAnalysisOp *op);
 RZ_API RzAnalysisOp *rz_analysis_op_new(void);
 RZ_API void rz_analysis_op_free(void *op);
