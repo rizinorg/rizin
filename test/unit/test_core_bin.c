@@ -3,6 +3,7 @@
 
 #include <rz_core.h>
 #include <rz_bin_dwarf.h>
+#include <rz_endian.h>
 #include "minunit.h"
 
 // --------------------------
@@ -1206,6 +1207,140 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+static RzBinFile *open_synthetic_bin(RzIO **io_out, RzBin **bin_out, RzBuffer **buf_out,
+	const ut8 *bytes, size_t size, const char *force_plugin) {
+	RzIO *io = rz_io_new();
+	RzBin *bin = rz_bin_new();
+	RzBuffer *buf = rz_buf_new_with_bytes(bytes, size);
+	if (!io || !bin || !buf) {
+		rz_buf_free(buf);
+		rz_bin_free(bin);
+		rz_io_free(io);
+		return NULL;
+	}
+	rz_io_bind(io, &bin->iob);
+	if (force_plugin) {
+		rz_bin_force_plugin(bin, force_plugin);
+	}
+	RzBinOptions bopt = { 0 };
+	rz_bin_options_init(&bopt, 0, 0, 0, false);
+	bopt.filename = "synthetic.bin";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &bopt);
+	*io_out = io;
+	*bin_out = bin;
+	*buf_out = buf;
+	return bf;
+}
+
+bool test_bin_mdmp_duplicate_and_eof_modules(void) {
+	ut8 raw[0x700] = { 0 };
+
+	// MiniDmpHeader (32 bytes): "MDMP\x93\xa7", 3 streams at RVA 0x20
+	memcpy(raw, "MDMP\x93\xa7", 6);
+	rz_write_at_le32(raw, 3, 0x08); // number_of_streams
+	rz_write_at_le32(raw, 0x20, 0x0c); // stream_directory_rva
+
+	// Stream directory (3 * 12 bytes at 0x20)
+	// [0] MEMORY_64_LIST_STREAM (9): 16 + 3 * 16 = 64 bytes at 0x50
+	rz_write_at_le32(raw, 9, 0x20);
+	rz_write_at_le32(raw, 64, 0x24);
+	rz_write_at_le32(raw, 0x50, 0x28);
+	// [1] MODULE_LIST_STREAM (4): 4 + 5 * 108 = 544 bytes at 0xa0
+	rz_write_at_le32(raw, 4, 0x2c);
+	rz_write_at_le32(raw, 4 + 5 * 108, 0x30);
+	rz_write_at_le32(raw, 0xa0, 0x34);
+	// [2] THREAD_EX_LIST_STREAM (8): 4 + 64 = 68 bytes at 0x300
+	rz_write_at_le32(raw, 8, 0x38);
+	rz_write_at_le32(raw, 68, 0x3c);
+	rz_write_at_le32(raw, 0x300, 0x40);
+
+	// MEMORY_64_LIST_STREAM at 0x50: base_rva = 0x400, 3 ranges
+	// Range 0 -> paddr 0x400 (PE32), Range 1 -> paddr 0x500 (PE64),
+	// Range 2 -> paddr 0x900 (past EOF -> rz_buf_read_at returns 0)
+	rz_write_at_le64(raw, 3, 0x50);
+	rz_write_at_le64(raw, 0x400, 0x58);
+	rz_write_at_le64(raw, 0x10000000, 0x60);
+	rz_write_at_le64(raw, 0x100, 0x68);
+	rz_write_at_le64(raw, 0x20000000, 0x70);
+	rz_write_at_le64(raw, 0x400, 0x78);
+	rz_write_at_le64(raw, 0x30000000, 0x80);
+	rz_write_at_le64(raw, 0x100, 0x88);
+
+	// UTF-16LE module name "ab" at 0x380 (length = 4 bytes)
+	rz_write_at_le32(raw, 4, 0x380);
+	raw[0x384] = 'a';
+	raw[0x386] = 'b';
+
+	// MODULE_LIST_STREAM at 0xa0: PE32, dup PE32, PE64, dup PE64, past-EOF module
+	rz_write_at_le32(raw, 5, 0xa0);
+	static const ut64 mod_bases[5] = {
+		0x10000000, 0x10000000, 0x20000000, 0x20000000, 0x30000000
+	};
+	for (size_t i = 0; i < 5; i++) {
+		size_t off = 0xa4 + i * 108;
+		rz_write_at_le64(raw, mod_bases[i], off);
+		rz_write_at_le32(raw, 0x100, off + 8);
+		rz_write_at_le32(raw, 0x380, off + 20);
+	}
+
+	// THREAD_EX_LIST_STREAM at 0x300: 1 entry to exercise ex_threads cleanup
+	rz_write_at_le32(raw, 1, 0x300);
+
+	// Minimal PE32 header at 0x400 and PE64 header at 0x500
+	memcpy(raw + 0x400, "MZ", 2);
+	rz_write_at_le16(raw, 0x40, 0x43c);
+	memcpy(raw + 0x440, "PE\0\0", 4);
+	rz_write_at_le16(raw, 0x010b, 0x458);
+
+	memcpy(raw + 0x500, "MZ", 2);
+	rz_write_at_le16(raw, 0x40, 0x53c);
+	memcpy(raw + 0x540, "PE\0\0", 4);
+	rz_write_at_le16(raw, 0x020b, 0x558);
+
+	RzIO *io = NULL;
+	RzBin *bin = NULL;
+	RzBuffer *buf = NULL;
+	RzBinFile *bf = open_synthetic_bin(&io, &bin, &buf, raw, sizeof(raw), NULL);
+	mu_assert_notnull(bf, "open synthetic mdmp");
+	mu_assert_notnull(bf->o, "mdmp bin object");
+	mu_assert_streq(bf->o->plugin->name, "mdmp", "mdmp plugin selected");
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_bin_art_te_cleanup(void) {
+	// ART: 56-byte header + destroy(NULL bin_obj) guard (no ART fixture in rizin-testbins)
+	ut8 art_raw[56] = { 'a', 'r', 't', '\n', '0', '0', '9', '\0' };
+	RzIO *io = NULL;
+	RzBin *bin = NULL;
+	RzBuffer *buf = NULL;
+	RzBinFile *bf = open_synthetic_bin(&io, &bin, &buf, art_raw, sizeof(art_raw), NULL);
+	mu_assert_notnull(bf, "open synthetic ART");
+	mu_assert_streq(bf->o->plugin->name, "art", "art plugin selected");
+	RzBinObject empty_obj = { 0 };
+	RzBinFile empty_bf = { .o = &empty_obj };
+	bf->o->plugin->destroy(&empty_bf);
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	// TE: 40-byte header with 0 sections (no TE fixture in rizin-testbins)
+	ut8 te_raw[40] = { 'V', 'Z' };
+	io = NULL;
+	bin = NULL;
+	buf = NULL;
+	bf = open_synthetic_bin(&io, &bin, &buf, te_raw, sizeof(te_raw), NULL);
+	mu_assert_notnull(bf, "open synthetic TE");
+	mu_assert_streq(bf->o->plugin->name, "te", "te plugin selected");
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1222,6 +1357,8 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_bin_mdmp_duplicate_and_eof_modules);
+	mu_run_test(test_bin_art_te_cleanup);
 	return tests_passed != tests_run;
 }
 
