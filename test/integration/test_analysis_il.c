@@ -159,9 +159,113 @@ static bool test_analysis_il() {
 	mu_end;
 }
 
+static bool stop_at_addr(RzAnalysisILVM *vm, void *user) {
+	ut64 target = *(ut64 *)user;
+	return rz_bv_to_ut64(vm->vm->pc) != target;
+}
+
+/**
+ * Test running multiple isolated RzAnalysisILVM instances over a shared read-only
+ * RzIO without enabling global io.cache, verifying memory isolation and map
+ * permission enforcement.
+ */
+static bool test_analysis_il_vm_isolated() {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "init core");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/elf/emulateme.arm64", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open file read-only");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load file");
+	rz_core_perform_auto_analysis(core, RZ_CORE_ANALYSIS_DEEP);
+
+	// Global io.cache stays disabled throughout
+	mu_assert_false(rz_config_get_b(core->config, "io.cache"), "io.cache disabled");
+
+	RzAnalysisFunction *f = rz_analysis_get_function_byname(core->analysis, "sym.decrypt");
+	mu_assert_notnull(f, "get sym.decrypt");
+
+	// Map writable stack and key buffer (not relying on io.cache)
+	rz_core_file_open_load(core, "malloc://0x1000", 0x40000, RZ_PERM_RW, false);
+	rz_core_file_open_load(core, "malloc://0x10", 0x50000, RZ_PERM_RW, false);
+
+	ut64 obj_seckrit = rz_num_get(core->num, "obj.seckrit");
+	ut8 orig_seckrit[0x11] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, orig_seckrit, sizeof(orig_seckrit)), "read orig seckrit");
+
+	// Create two coexisting isolated VMs over the same RzIO
+	char *profile = rz_analysis_get_reg_profile(core->analysis);
+	mu_assert_notnull(profile, "reg profile");
+	RzReg *reg1 = rz_reg_new();
+	RzReg *reg2 = rz_reg_new();
+	mu_assert_true(rz_reg_set_profile_string(reg1, profile), "apply profile reg1");
+	mu_assert_true(rz_reg_set_profile_string(reg2, profile), "apply profile reg2");
+	free(profile);
+
+	rz_reg_set_value_by_role(reg1, RZ_REG_NAME_PC, f->addr);
+	rz_reg_setv(reg1, "sp", 0x41000);
+	rz_reg_setv(reg1, "x0", 0x50000);
+
+	rz_reg_set_value_by_role(reg2, RZ_REG_NAME_PC, f->addr);
+	rz_reg_setv(reg2, "sp", 0x41000);
+	rz_reg_setv(reg2, "x0", 0x50000);
+
+	RzAnalysisILVM *vm1 = rz_analysis_il_vm_new_isolated(core->analysis, reg1);
+	RzAnalysisILVM *vm2 = rz_analysis_il_vm_new_isolated(core->analysis, reg2);
+	mu_assert_notnull(vm1, "create isolated vm1");
+	mu_assert_notnull(vm2, "create isolated vm2");
+
+	// Write distinct decryption keys into each VM's isolated memory overlay
+	RzILMem *mem1 = rz_il_vm_get_mem(vm1->vm, 0);
+	RzILMem *mem2 = rz_il_vm_get_mem(vm2->vm, 0);
+	mu_assert_notnull(mem1, "vm1 mem 0");
+	mu_assert_notnull(mem2, "vm2 mem 0");
+	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x50000, (const ut8 *)"AnyColourYouLike", 16), 16, "write vm1 key");
+	mu_assert_eq(rz_buf_write_at(mem2->buf, 0x50000, (const ut8 *)"WrongKey12345678", 16), 16, "write vm2 key");
+
+	// Attempting to write to non-writable .text and RO data must fail without modifying memory
+	const ut8 patch[4] = { 0xde, 0xad, 0xbe, 0xef };
+	mu_assert_eq(rz_buf_write_at(mem1->buf, f->addr, patch, sizeof(patch)), -1, "reject write to RX .text");
+	mu_assert_eq(rz_buf_write_at(mem1->buf, obj_seckrit, patch, sizeof(patch)), -1, "reject write to RO map before enabling W perm");
+
+	// Mark the .data map writable (underlying ELF fd stays RZ_PERM_R and io.cache stays false)
+	RzIOMap *data_map = rz_io_map_get(core->io, obj_seckrit);
+	mu_assert_notnull(data_map, "data map");
+	data_map->perm |= RZ_PERM_W;
+
+	// Execute both VMs through sym.decrypt -> 0x914
+	ut64 stop_pc = 0x914;
+	mu_assert_eq(rz_analysis_il_vm_step_while(core->analysis, vm1, reg1, core->cons, stop_at_addr, &stop_pc),
+		RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step vm1");
+	mu_assert_eq(rz_analysis_il_vm_step_while(core->analysis, vm2, reg2, core->cons, stop_at_addr, &stop_pc),
+		RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step vm2");
+
+	// Check vm1 decrypted the message, vm2 produced different output, and RzIO is untouched
+	char out1[0x11] = { 0 };
+	char out2[0x11] = { 0 };
+	ut8 io_after[0x11] = { 0 };
+	ut8 io_key[16] = { 0 };
+	ut8 zero_key[16] = { 0 };
+	mu_assert_eq(rz_buf_read_at(mem1->buf, obj_seckrit, (ut8 *)out1, 16), 16, "read vm1 seckrit");
+	mu_assert_eq(rz_buf_read_at(mem2->buf, obj_seckrit, (ut8 *)out2, 16), 16, "read vm2 seckrit");
+	mu_assert_streq(out1, "Hello from RzIL!", "vm1 decrypted in isolated cache");
+	mu_assert("vm2 memory isolated from vm1", strcmp(out2, "Hello from RzIL!") != 0);
+
+	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, io_after, sizeof(io_after)), "read RzIO seckrit");
+	mu_assert_memeq(io_after, orig_seckrit, sizeof(orig_seckrit), "RzIO seckrit untouched");
+	mu_assert_true(rz_io_read_at_mapped(core->io, 0x50000, io_key, sizeof(io_key)), "read RzIO key");
+	mu_assert_memeq(io_key, zero_key, sizeof(zero_key), "RzIO key buffer untouched");
+
+	rz_analysis_il_vm_free(vm2);
+	rz_analysis_il_vm_free(vm1);
+	rz_reg_free(reg2);
+	rz_reg_free(reg1);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_il_vm_step);
 	mu_run_test(test_analysis_il);
+	mu_run_test(test_analysis_il_vm_isolated);
 	return tests_passed != tests_run;
 }
 
