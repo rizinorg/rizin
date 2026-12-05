@@ -40,6 +40,20 @@ bool test_rz_str_replace(void) {
 	str = rz_str_replace(strdup("hello horld"), "h", "hello", 0);
 	mu_assert_streq(str, "helloello horld", "error, replace char multi failed");
 	free(str);
+
+	// an empty key must not loop forever
+	str = rz_str_replace(strdup("hello"), "", "replacement", 1);
+	mu_assert_streq(str, "hello", "empty key, global");
+	free(str);
+	str = rz_str_replace(strdup(""), "", "replacement", 1);
+	mu_assert_streq(str, "", "empty key, empty string");
+	free(str);
+	str = rz_str_replace_icase(strdup("hello"), "", "", 1, false);
+	mu_assert_streq(str, "hello", "empty key and value, icase");
+	free(str);
+	str = rz_str_replace_icase(strdup("hello"), "", "x", 1, false);
+	mu_assert_streq(str, "hello", "empty key, icase");
+	free(str);
 	mu_end;
 }
 
