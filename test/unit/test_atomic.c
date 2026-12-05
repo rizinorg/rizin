@@ -627,6 +627,94 @@ bool test_atomic_cas_stress(void) {
 	mu_end;
 }
 
+/**
+ * Exchange concurrency test:
+ *
+ * Every thread tries to exchange the value of a global variable, then
+ * records the old value in an array. The final recorded sequence, plus
+ * the last value should form the set {0, 1, ..., n_threads*ITERS_PER_THREAD}.
+ */
+typedef struct {
+	RzAtomicSt32 exchange_target;
+	RzAtomicSt32 next_slot;
+	st32 *old_values;
+} ExchangeCtx;
+
+typedef struct {
+	ExchangeCtx *ctx;
+	int thread_index;
+} ExchangeWorkerArgs;
+
+static void *exchange_worker(void *user) {
+	ExchangeWorkerArgs *args = (ExchangeWorkerArgs *)user;
+	ExchangeCtx *ctx = args->ctx;
+	for (int i = 0; i < ITERS_PER_THREAD; i++) {
+		st32 value = args->thread_index * ITERS_PER_THREAD + i + 1;
+		st32 old = rz_atomic_st32_exchange(&ctx->exchange_target, value, RZ_ATOMIC_SEQ_CST);
+		st32 slot = rz_atomic_st32_fetch_add(&ctx->next_slot, 1, RZ_ATOMIC_SEQ_CST);
+		ctx->old_values[slot] = old;
+	}
+	return NULL;
+}
+
+bool test_atomic_exchange_concurrency(void) {
+	ExchangeCtx ctx = { 0 };
+	rz_atomic_st32_init(&ctx.exchange_target, 0);
+	rz_atomic_st32_init(&ctx.next_slot, 0);
+
+	int n_threads = 2 * (int)rz_th_physical_core_number();
+	int n_calls = n_threads * ITERS_PER_THREAD;
+	ctx.old_values = RZ_NEWS(st32, n_calls + 1);
+	mu_assert_notnull(ctx.old_values, "RZ_NEWS old_values");
+
+	ExchangeWorkerArgs *args = RZ_NEWS(ExchangeWorkerArgs, n_threads);
+	mu_assert_notnull(args, "RZ_NEWS args");
+	RzThread **threads = RZ_NEWS(RzThread *, n_threads);
+	mu_assert_notnull(threads, "RZ_NEWS threads");
+	for (int i = 0; i < n_threads; i++) {
+		args[i].ctx = &ctx;
+		args[i].thread_index = i;
+		threads[i] = rz_th_new(exchange_worker, &args[i]);
+		mu_assert_notnull(threads[i], "rz_th_new");
+	}
+	for (int i = 0; i < n_threads; i++) {
+		rz_th_wait(threads[i]);
+		rz_th_free(threads[i]);
+	}
+	free(threads);
+	free(args);
+
+	ctx.old_values[n_calls] = rz_atomic_st32_load(&ctx.exchange_target, RZ_ATOMIC_SEQ_CST);
+
+	bool *seen = RZ_NEWS0(bool, n_calls + 1);
+	mu_assert_notnull(seen, "RZ_NEWS0 seen");
+	bool duplicate = false;
+	for (int i = 0; i <= n_calls; i++) {
+		st32 v = ctx.old_values[i];
+		if (v < 0 || v > n_calls || seen[v]) {
+			duplicate = true;
+			break;
+		}
+		seen[v] = true;
+	}
+	mu_assert_false(duplicate, "no old value returned by exchange was handed to two callers");
+
+	bool missing = false;
+	for (int i = 0; i <= n_calls; i++) {
+		if (!seen[i]) {
+			missing = true;
+			break;
+		}
+	}
+	mu_assert_false(missing, "every written value was seen as some exchange's old value or survived as final");
+
+	free(seen);
+	free(ctx.old_values);
+	rz_atomic_st32_fini(&ctx.exchange_target);
+	rz_atomic_st32_fini(&ctx.next_slot);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_atomic_bool);
 	mu_run_test(test_atomic_ptr);
@@ -640,6 +728,7 @@ int all_tests() {
 	mu_run_test(test_atomic_msgpass_ptr);
 	mu_run_test(test_atomic_concurrency);
 	mu_run_test(test_atomic_cas_stress);
+	mu_run_test(test_atomic_exchange_concurrency);
 	return tests_passed != tests_run;
 }
 
