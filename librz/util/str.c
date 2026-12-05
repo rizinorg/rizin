@@ -976,7 +976,7 @@ RZ_API int rz_str_ccpy(char *dst, const char *src, int ch) {
  * \param[in] len Upper limit for new string size
  * \return New copy of string \p ptr with size limited by \p len or NULL if \p ptr is NULL
  */
-RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, int len) {
+RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, ssize_t len) {
 	if (!ptr || len < 0) {
 		return NULL;
 	}
