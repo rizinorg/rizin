@@ -75,6 +75,11 @@ extern "C" {
  *
  * The enum values are ordered from less strict to stricter - when in doubt, use
  * a stricter memory order constraint.
+ *
+ * The values are picked to they match the GCC's __atomic builtins memory order
+ * enum (which avoids a runtime enum conversion). There are static asserts
+ * in `rz_atomic_static_mem_order_check()` confirming the enum values actually
+ * match.
  */
 typedef enum {
 	/**
