@@ -1167,3 +1167,21 @@ EXPECT=<<EOF
 0x00000000 0x0000000004030201        ....
 EOF
 RUN
+
+NAME=pxi with hex.cols=0
+FILE=malloc://4
+CMDS=<<EOF
+wx 41424344
+b 4
+e hex.cols=0
+pxi
+EOF
+EXPECT=<<EOF
+           0
+       0: .A
+       1: .B
+       2: .C
+       3: .D
+       4: ]
+EOF
+RUN

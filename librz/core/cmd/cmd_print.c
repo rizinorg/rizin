@@ -2445,7 +2445,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_function_handler(RzCore *core, int argc, con
 RZ_IPI RzCmdStatus rz_print_hexdump_hexii_handler(RzCore *core, int argc, const char **argv) {
 	core->print->show_offset = rz_config_get_i(core->config, "hex.offset");
 	rz_print_hexii(core->print, core->offset, core->block,
-		(int)core->blocksize, rz_config_get_i(core->config, "hex.cols"));
+		(int)core->blocksize, core->print->cols);
 	return RZ_CMD_STATUS_OK;
 }
 

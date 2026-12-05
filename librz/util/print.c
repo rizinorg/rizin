@@ -329,6 +329,9 @@ RZ_API void rz_print_hexii(RzPrint *rp, ut64 addr, const ut8 *buf, int len, int 
 	int i, j;
 	bool show_offset = rp->show_offset;
 
+	if (step < 1) {
+		step = 1;
+	}
 	if (rp->flags & RZ_PRINT_FLAGS_HEADER) {
 		p(rp->cons, "         ");
 		for (i = 0; i < step; i++) {
