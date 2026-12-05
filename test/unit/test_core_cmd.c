@@ -595,6 +595,54 @@ static bool test_type_and_signature_cmd_status(void) {
 	mu_end;
 }
 
+static bool test_il_step_max_and_status(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core,
+			     "e asm.arch=x86; e asm.bits=64; o malloc://64"),
+		RZ_CMD_STATUS_OK, "setup");
+
+	// RzIL error status before VM init
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezs"), RZ_CMD_STATUS_ERROR, "aezs fails without VM");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezse"), RZ_CMD_STATUS_ERROR, "aezse fails without VM");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezsu 0x10"), RZ_CMD_STATUS_ERROR, "aezsu fails without VM");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezsue 0x10"), RZ_CMD_STATUS_ERROR, "aezsue fails without VM");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezv rax 1"), RZ_CMD_STATUS_ERROR, "aezv set fails without VM");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezv"), RZ_CMD_STATUS_ERROR, "aezv status fails without VM");
+
+	// RzIL invalid reg and bounded loop via rzil.step.max
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "e io.cache=true; wx ebfe @ 0x10; s 0x10; aezi"),
+		RZ_CMD_STATUS_OK, "aezi init on eb fe loop");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezv no_such_register 0x42"),
+		RZ_CMD_STATUS_ERROR, "aezv fails on unknown register");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezv rax 0x42"),
+		RZ_CMD_STATUS_OK, "aezv succeeds on rax");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezs 0"),
+		RZ_CMD_STATUS_OK, "aezs 0 is a no-op");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "e rzil.step.max=3; aezsu 0x100"),
+		RZ_CMD_STATUS_ERROR, "aezsu stops and fails when exceeding rzil.step.max");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "e rzil.step.max=2; aezsue 0x100"),
+		RZ_CMD_STATUS_ERROR, "aezsue stops and fails when exceeding rzil.step.max");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "wx 909090 @ 0x20; s 0x20; aezi; e rzil.step.max=2"),
+		RZ_CMD_STATUS_OK, "aezi init on nops");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aezsue 0x22"),
+		RZ_CMD_STATUS_OK, "aezsue succeeds when reaching target PC at exact rzil.step.max");
+	mu_assert_eq(rz_reg_getv(rz_analysis_get_reg(core->analysis), "rip"), 0x22,
+		"aezsue stops at target PC");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "s 0x20; aezi; e rzil.step.max=1; aezsu 0x22"),
+		RZ_CMD_STATUS_ERROR, "aezsu fails when target PC requires more than rzil.step.max steps");
+	mu_assert_eq(rz_reg_getv(rz_analysis_get_reg(core->analysis), "rip"), 0x21,
+		"aezsu executes exactly rzil.step.max steps before stopping");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "s 0x20; aezi; e rzil.step.max=0; aezsu 0x22"),
+		RZ_CMD_STATUS_OK, "aezsu succeeds with rzil.step.max=0 (unlimited)");
+	mu_assert_eq(rz_reg_getv(rz_analysis_get_reg(core->analysis), "rip"), 0x22,
+		"aezsu reaches target PC when unlimited");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -611,6 +659,7 @@ int all_tests() {
 	mu_run_test(test_hist_push_seq);
 	mu_run_test(test_hist_push_load);
 	mu_run_test(test_type_and_signature_cmd_status);
+	mu_run_test(test_il_step_max_and_status);
 	return tests_passed != tests_run;
 }
 
