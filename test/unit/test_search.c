@@ -381,11 +381,27 @@ static bool test_search_crypto_constants_extended(void) {
 	mu_end;
 }
 
+static bool test_search_regexp_keyword_str(void) {
+	RzSearch *s = rz_search_new(RZ_SEARCH_REGEXP);
+	mu_assert_notnull(s, "search");
+	// Keywords made by rz_search_keyword_new_str() are used as regex patterns.
+	RzSearchKeyword *kw = rz_search_keyword_new_str("l+o", NULL, NULL, 0);
+	mu_assert_notnull(kw, "keyword");
+	mu_assert_eq(kw->bin_keyword[kw->keyword_length], 0, "keyword is NUL-terminated");
+	rz_search_kw_add(s, kw);
+	const ut8 buf[] = "hello world";
+	int hits = rz_search_regexp_update(s, 0, buf, sizeof(buf) - 1);
+	mu_assert_eq(hits, 1, "one regexp hit");
+	rz_search_free(s);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_search_not_interrupted);
 	mu_run_test(test_search_interrupted);
 	mu_run_test(test_search_crypto_constants_api);
 	mu_run_test(test_search_crypto_constants_extended);
+	mu_run_test(test_search_regexp_keyword_str);
 	return tests_passed != tests_run;
 }
 
