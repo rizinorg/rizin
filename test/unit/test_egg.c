@@ -58,7 +58,7 @@ bool test_egg_filter_c_assembly_strings(void) {
 		"\t.asciz\t\"get_pc_thunk.bx\"\n"
 		"lbl: .asciz \"size zero\"\n";
 
-	char *out = rz_egg_filter_c_assembly(input);
+	char *out = rz_egg_filter_c_assembly(input, "x86", "linux");
 	mu_assert_notnull(out, "filtered assembly must not be NULL");
 	const char *expected =
 		"\t.file\t\"test.c\"\n"
@@ -82,17 +82,11 @@ bool test_egg_filter_c_assembly_strings(void) {
 	mu_end;
 }
 
-bool test_egg_filter_c_assembly_directives_and_stubs(void) {
+bool test_egg_filter_c_assembly_x86_elf(void) {
 	const char *input =
 		"\t.text\n"
-		"\t.cstring\n"
-		"\t.rdata\n"
 		"\t.rodata\n"
-		"\t.section\t__TEXT,__cstring,cstring_literals\n"
-		"\t.section\t__TEXT,__literal8,8byte_literals\n"
-		"\t.section\t__TEXT,__text,regular,pure_instructions\n"
-		"\t.section\t\".foo\\\\\",__cstring\n"
-		"\t.section\t.rdata,\"dr\"\n"
+		"\t.section\t\".rodata\"\n"
 		"\t.section\t\".note.GNU-stack\",\"\",@progbits\n"
 		"\t.globl\tmain\n"
 		"\t.type\tmain, @function\n"
@@ -100,30 +94,35 @@ bool test_egg_filter_c_assembly_directives_and_stubs(void) {
 		"\t.cfi_startproc\n"
 		"\tcall\t___main\n"
 		"\tcallq\t__alloca\n"
-		"\tbl\t___main\n"
+		"\tcall\t___main@PLT\n"
+		"\tcall\t*___main\n"
 		"\tcall\tmy___main\n"
 		"\tcall\t__alloca_custom\n"
 		"\tcall\t__x86.get_pc_thunk.bx\n"
 		"\tcall\tget_pc_thunk.bx\n"
 		"\tcall\tmy_get_pc_thunk.bx\n"
+		"\tcall\taget_pc_thunk.bx\n"
+		"\tcall\tget_pc_thunk.bx2\n"
 		"\tleaq\tsize_buf(%rip), %rsi # cfi comment get_pc_thunk.bx\n"
+		"\tcall\tfoo # ___main\n"
+		"\tcall\tfoo ; ___main\n"
+		"\tcall\tfoo // ___main\n"
+		"\tcall\tfoo, \"a\\\"___main\"\n"
+		"\t.ident\t\"a\\\"get_pc_thunk.bx\"\n"
+		"\t.ident\t\"a\\\\\" get_pc_thunk.bx\n"
+		"\tnop ; get_pc_thunk.bx\n"
+		"\tnop // get_pc_thunk.bx\n"
 		".zero_label:\n"
 		"zeroing:\n"
 		"\t.zero\t16\n"
 		"\t.cfi_endproc\n"
 		"\t.size\tmain, .-main\n";
 
-	char *out = rz_egg_filter_c_assembly(input);
-	mu_assert_notnull(out, "filtered assembly must not be NULL");
+	char *out = rz_egg_filter_c_assembly(input, "x86", "linux");
+	mu_assert_notnull(out, "filtered x86/linux assembly must not be NULL");
 	const char *expected =
 		"\t.text\n"
 		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.section\t\".foo\\\\\",__cstring\n"
 		"\t.text\n"
 		"\t.section\t\".note.GNU-stack\",\"\",@progbits\n"
 		"\t.globl\tmain\n"
@@ -134,11 +133,119 @@ bool test_egg_filter_c_assembly_directives_and_stubs(void) {
 		"\tcall\t__x86.__getesp__\n"
 		"\tcall\t__getesp__\n"
 		"\tcall\tmy_get_pc_thunk.bx\n"
+		"\tcall\taget_pc_thunk.bx\n"
+		"\tcall\tget_pc_thunk.bx2\n"
 		"\tleaq\tsize_buf(%rip), %rsi # cfi comment get_pc_thunk.bx\n"
+		"\tcall\tfoo # ___main\n"
+		"\tcall\tfoo ; ___main\n"
+		"\tcall\tfoo // ___main\n"
+		"\tcall\tfoo, \"a\\\"___main\"\n"
+		"\t.ident\t\"a\\\"get_pc_thunk.bx\"\n"
+		"\t.ident\t\"a\\\\\" __getesp__\n"
+		"\tnop ; get_pc_thunk.bx\n"
+		"\tnop // get_pc_thunk.bx\n"
 		".zero_label:\n"
 		"zeroing:\n";
-	mu_assert_streq(out, expected, "directives, stubs, and thunks filtered accurately");
+	mu_assert_streq(out, expected, "x86/ELF directives, stubs, and thunks filtered accurately");
 	free(out);
+	mu_end;
+}
+
+bool test_egg_filter_c_assembly_formats_and_arches(void) {
+	// Mach-O (darwin) section folding: folds __TEXT/* and .cstring, does NOT fold ELF .rodata.
+	const char *macho_in =
+		"\t.cstring\n"
+		"\t.rodata\n"
+		"\t.section\t__TEXT,__cstring,cstring_literals\n"
+		"\t.section\t__TEXT,__literal4\n"
+		"\t.section\t__TEXT,__literal8,8byte_literals\n"
+		"\t.section\t__TEXT,__literal16\n"
+		"\t.section\t__TEXT,__text,regular,pure_instructions\n"
+		"\t.section\t__TEXT,\"__cstring\"\n"
+		"\t.section\t__TEXT , __cstring\n"
+		"\t.section\t__TEXT,__cstring#comment\n"
+		"\t.section\t__TEXT,__const;comment\n"
+		"\t.section\t__TEXT,__text//comment\n"
+		"\t.section\t__literal8\n"
+		"\t.section\t\".foo\\\\\",__cstring\n"
+		"\t.section\t__TEXT,__literal_foo\n"
+		"\t.section\t__TEXT,__literal\n"
+		"\t.section\t__TEXT\n"
+		"\t.section\t__TEXT foo\n";
+	char *macho_out = rz_egg_filter_c_assembly(macho_in, "x86", "darwin");
+	mu_assert_notnull(macho_out, "x86/darwin output must not be NULL");
+	const char *macho_expected =
+		"\t.text\n"
+		"\t.rodata\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.text\n"
+		"\t.section\t\".foo\\\\\",__cstring\n"
+		"\t.section\t__TEXT,__literal_foo\n"
+		"\t.section\t__TEXT,__literal\n"
+		"\t.section\t__TEXT\n"
+		"\t.section\t__TEXT foo\n";
+	mu_assert_streq(macho_out, macho_expected, "Mach-O section rules applied strictly");
+	free(macho_out);
+
+	// PE/COFF (windows) section folding: folds .rdata/.rdata$*/.text$*, not ELF .rodata.
+	const char *pe_in =
+		"\t.rdata\n"
+		"\t.rodata\n"
+		"\t.section\t.rdata,\"dr\"\n"
+		"bar: .section .rdata$zzz\n"
+		"\t.section\t.text$foo\n";
+	char *pe_out = rz_egg_filter_c_assembly(pe_in, "x86", "windows");
+	mu_assert_notnull(pe_out, "x86/windows output must not be NULL");
+	const char *pe_expected =
+		"\t.text\n"
+		"\t.rodata\n"
+		"\t.text\n"
+		"bar:\n"
+		"\t.text\n"
+		"\t.text\n";
+	mu_assert_streq(pe_out, pe_expected, "PE/COFF section rules applied strictly");
+	free(pe_out);
+
+	// ARM/linux: `@` comments, `b`/`bl`/`blx` stubs, no x86 `call` stripping or `get_pc_thunk.bx` rewrite.
+	const char *arm_in =
+		"\t.section\t.rodata.str1.1,\"aMS\",%progbits,1\n"
+		"main:\n"
+		"\tmov\tr0, #1 @ immediate #1 preserved\n"
+		"\tbl\t___main\n"
+		"\tb\t__alloca\n"
+		"\tbl\thelper @ calls ___main\n"
+		"\tcall\t___main\n"
+		"\tbl\tget_pc_thunk.bx\n"
+		"@ arm call ___main\n"
+		"lbl_a: @ call ___main\n"
+		"# line-start preprocessor comment\n";
+	char *arm_out = rz_egg_filter_c_assembly(arm_in, "arm", "linux");
+	mu_assert_notnull(arm_out, "arm/linux output must not be NULL");
+	const char *arm_expected =
+		"\t.text\n"
+		"main:\n"
+		"\tmov\tr0, #1 @ immediate #1 preserved\n"
+		"\tbl\thelper @ calls ___main\n"
+		"\tcall\t___main\n"
+		"\tbl\tget_pc_thunk.bx\n"
+		"@ arm call ___main\n"
+		"lbl_a: @ call ___main\n"
+		"# line-start preprocessor comment\n";
+	mu_assert_streq(arm_out, arm_expected, "ARM/ELF rules stay isolated from x86 rules");
+	free(arm_out);
+
+	// Unsupported architecture or OS fails cleanly with NULL.
+	mu_assert_null(rz_egg_filter_c_assembly("\tnop\n", "mips", "linux"), "unsupported arch returns NULL");
+	mu_assert_null(rz_egg_filter_c_assembly("\tnop\n", "x86", "plan9"), "unsupported os returns NULL");
 	mu_end;
 }
 
@@ -163,7 +270,7 @@ bool test_egg_filter_c_assembly_thunk_comdat_and_crlf(void) {
 		"get_pc_thunk.bx: .byte 0xc3\n"
 		"__x86.get_pc_thunk.bx: # get_pc_thunk.bx in comment\n";
 
-	char *comdat_out = rz_egg_filter_c_assembly(comdat_input);
+	char *comdat_out = rz_egg_filter_c_assembly(comdat_input, "x86", "linux");
 	mu_assert_notnull(comdat_out, "comdat filtered assembly must not be NULL");
 	const char *comdat_expected =
 		"\t.text\n"
@@ -193,7 +300,7 @@ bool test_egg_filter_c_assembly_thunk_comdat_and_crlf(void) {
 		"\tcall\t__x86.get_pc_thunk.bx\r\n"
 		"\t.size\tmain, .-main\r\n";
 
-	char *crlf_out = rz_egg_filter_c_assembly(crlf_input);
+	char *crlf_out = rz_egg_filter_c_assembly(crlf_input, "x86", "linux");
 	mu_assert_notnull(crlf_out, "crlf filtered assembly must not be NULL");
 	const char *crlf_expected =
 		"\t.text\n"
@@ -207,60 +314,31 @@ bool test_egg_filter_c_assembly_thunk_comdat_and_crlf(void) {
 	mu_end;
 }
 
-bool test_egg_filter_c_assembly_labels_and_sections(void) {
+bool test_egg_filter_c_assembly_labels_and_edge_lines(void) {
 	const char *input =
 		"buf: .zero 16\n"
 		"lbl$1: .zero 4\n"
 		"l1: l2: .size main, .-main\n"
 		"__x86.get_pc_thunk.bx: .cfi_startproc\n"
 		"foo: .rodata\n"
-		"bar: .section .rdata$zzz\n"
 		"lbl: call ___main\n"
 		"lbl2: call my_func\n"
-		"\tcall\t___main@PLT\n"
-		"\tbl\thelper @ calls ___main\n"
-		"\tcall\tfoo # ___main\n"
-		"\tcall\tfoo ; ___main\n"
-		"\tcall\tfoo // ___main\n"
-		"\tcall\tfoo, \"a\\\"___main\"\n"
 		"\t.section\n"
 		"\t.section # comment\n"
 		"\t.section ,.rodata\n"
-		"\t.section\t__TEXT,\"__cstring\"\n"
-		"\t.section\t__TEXT,__cstring#comment\n"
-		"\t.section\t__TEXT,__const;comment\n"
-		"\t.section\t__TEXT,__text//comment\n"
-		"\t.section\t__TEXT,__literal4\n"
-		"\t.section\t__TEXT,__literal16\n"
-		"\t.section\t__TEXT,__literal_foo\n"
-		"\t.section\t__TEXT,__literal\n"
-		"\t.section\t__literal8\n"
-		"\t.section\t.rdata$zzz\n"
-		"\t.section\t.text$foo\n"
-		"\t.section\t\".rodata\"\n"
-		"\t.ident\t\"a\\\"get_pc_thunk.bx\"\n"
-		"\t.ident\t\"a\\\\\" get_pc_thunk.bx\n"
-		"\tnop ; get_pc_thunk.bx\n"
-		"\tnop // get_pc_thunk.bx\n"
+		"\t.section\t\".rodata\n"
+		"\t.section\t\"\n"
+		"\t.section\t.rodata_extra\n"
 		"lbl_ws:   \n"
 		"\tcall   \n"
 		"foo:bar\n"
 		"\t.section   \n"
-		"\t.section\t__TEXT , __cstring\n"
-		"\t.section\t__TEXT\n"
-		"\t.section\t__TEXT foo\n"
 		"\t.section\tfoo/\n"
 		"\t.section\tfoo/bar\n"
-		"\t.section\t\".rodata\n"
-		"\t.section\t\"\n"
-		"\t.section\t.rodata_extra\n"
 		"\tcall\tfoo/\n"
 		"\tcall\tfoo/bar\n"
-		"\tcall\t*___main\n"
 		"\tnop\t/\n"
 		"\tnop\ta/b\n"
-		"\tcall\taget_pc_thunk.bx\n"
-		"\tcall\tget_pc_thunk.bx2\n"
 		"/\n"
 		"/foo\n"
 		"lbl_slash: /\n"
@@ -270,7 +348,7 @@ bool test_egg_filter_c_assembly_labels_and_sections(void) {
 		"\t.a#c\n"
 		"\t.a;c\n";
 
-	char *out = rz_egg_filter_c_assembly(input);
+	char *out = rz_egg_filter_c_assembly(input, "x86", "linux");
 	mu_assert_notnull(out, "filtered assembly must not be NULL");
 	const char *expected =
 		"buf:\n"
@@ -279,52 +357,24 @@ bool test_egg_filter_c_assembly_labels_and_sections(void) {
 		"__x86.__getesp__:\n"
 		"foo:\n"
 		"\t.text\n"
-		"bar:\n"
-		"\t.text\n"
 		"lbl:\n"
 		"lbl2: call my_func\n"
-		"\tbl\thelper @ calls ___main\n"
-		"\tcall\tfoo # ___main\n"
-		"\tcall\tfoo ; ___main\n"
-		"\tcall\tfoo // ___main\n"
-		"\tcall\tfoo, \"a\\\"___main\"\n"
 		"\t.section\n"
 		"\t.section # comment\n"
 		"\t.section ,.rodata\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.section\t__TEXT,__literal_foo\n"
-		"\t.section\t__TEXT,__literal\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.text\n"
-		"\t.ident\t\"a\\\"get_pc_thunk.bx\"\n"
-		"\t.ident\t\"a\\\\\" __getesp__\n"
-		"\tnop ; get_pc_thunk.bx\n"
-		"\tnop // get_pc_thunk.bx\n"
+		"\t.section\t\".rodata\n"
+		"\t.section\t\"\n"
+		"\t.section\t.rodata_extra\n"
 		"lbl_ws:   \n"
 		"\tcall   \n"
 		"foo:bar\n"
 		"\t.section   \n"
-		"\t.text\n"
-		"\t.section\t__TEXT\n"
-		"\t.section\t__TEXT foo\n"
 		"\t.section\tfoo/\n"
 		"\t.section\tfoo/bar\n"
-		"\t.section\t\".rodata\n"
-		"\t.section\t\"\n"
-		"\t.section\t.rodata_extra\n"
 		"\tcall\tfoo/\n"
 		"\tcall\tfoo/bar\n"
 		"\tnop\t/\n"
 		"\tnop\ta/b\n"
-		"\tcall\taget_pc_thunk.bx\n"
-		"\tcall\tget_pc_thunk.bx2\n"
 		"/\n"
 		"/foo\n"
 		"lbl_slash: /\n"
@@ -334,13 +384,10 @@ bool test_egg_filter_c_assembly_labels_and_sections(void) {
 		"\t.a#c\n"
 		"\t.a;c\n";
 	mu_assert_streq(out, expected,
-		"label-prefixed directives/stubs, sections, comments, and escapes must filter accurately");
+		"label-prefixed directives/stubs and malformed sections must filter accurately");
 	free(out);
-	mu_end;
-}
 
-bool test_egg_filter_c_assembly_edge_lines(void) {
-	char *empty_out = rz_egg_filter_c_assembly("");
+	char *empty_out = rz_egg_filter_c_assembly("", "x86", "linux");
 	mu_assert_notnull(empty_out, "empty input must not return NULL");
 	mu_assert_streq(empty_out, "", "empty input must stay empty");
 	free(empty_out);
@@ -351,12 +398,10 @@ bool test_egg_filter_c_assembly_edge_lines(void) {
 		"\t\n"
 		"# hash get_pc_thunk.bx\n"
 		"; semi .zero 4\n"
-		"@ arm call ___main\n"
 		"// slash .rodata\n"
 		"lbl_s: ; .zero 4\n"
-		"lbl_a: @ call ___main\n"
 		"lbl_c: // .rodata\n";
-	char *bc_out = rz_egg_filter_c_assembly(blanks_and_comments);
+	char *bc_out = rz_egg_filter_c_assembly(blanks_and_comments, "x86", "linux");
 	mu_assert_notnull(bc_out, "blanks and comments output must not be NULL");
 	mu_assert_streq(bc_out, blanks_and_comments, "blank and comment-only lines must be preserved verbatim");
 	free(bc_out);
@@ -369,7 +414,7 @@ bool test_egg_filter_c_assembly_edge_lines(void) {
 		{ "\tcall\t__x86.get_pc_thunk.bx", "\tcall\t__x86.__getesp__" },
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
-		char *no_nl_out = rz_egg_filter_c_assembly(cases[i][0]);
+		char *no_nl_out = rz_egg_filter_c_assembly(cases[i][0], "x86", "linux");
 		mu_assert_notnull(no_nl_out, "no-trailing-newline output must not be NULL");
 		mu_assert_streq(no_nl_out, cases[i][1], "input without trailing newline must filter cleanly");
 		free(no_nl_out);
@@ -561,10 +606,10 @@ bool test_egg_core_apis(void) {
 
 int all_tests(void) {
 	mu_run_test(test_egg_filter_c_assembly_strings);
-	mu_run_test(test_egg_filter_c_assembly_directives_and_stubs);
+	mu_run_test(test_egg_filter_c_assembly_x86_elf);
+	mu_run_test(test_egg_filter_c_assembly_formats_and_arches);
 	mu_run_test(test_egg_filter_c_assembly_thunk_comdat_and_crlf);
-	mu_run_test(test_egg_filter_c_assembly_labels_and_sections);
-	mu_run_test(test_egg_filter_c_assembly_edge_lines);
+	mu_run_test(test_egg_filter_c_assembly_labels_and_edge_lines);
 	mu_run_test(test_egg_compile_c_source_strings);
 	mu_run_test(test_egg_core_apis);
 	return tests_passed != tests_run;
