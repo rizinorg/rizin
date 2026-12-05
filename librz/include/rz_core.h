@@ -1430,6 +1430,21 @@ RZ_API void rz_serialize_core_seek_save(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *c
 RZ_API bool rz_serialize_core_seek_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, RZ_NULLABLE RzSerializeResultInfo *res);
 
 /**
+ * \brief Serialize command macros into \p db
+ *
+ * Each macro is stored as `<name>={"args":[...],"code":"<body>"}`.
+ */
+RZ_API void rz_serialize_macros_save(RZ_NONNULL Sdb *db, RZ_NONNULL RzCmd *cmd);
+
+/**
+ * \brief Deserialize command macros from \p db into \p cmd
+ *
+ * Macros already defined under the same name are updated. Macros that are not
+ * present in \p db are left unchanged.
+ */
+RZ_API bool rz_serialize_macros_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzCmd *cmd, RZ_NULLABLE RzSerializeResultInfo *res);
+
+/**
  * \brief Load a project and print info and errors
  */
 RZ_API bool rz_core_project_load_for_cli(RzCore *core, const char *file, bool load_bin_io);

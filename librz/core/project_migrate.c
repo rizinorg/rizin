@@ -838,6 +838,25 @@ RZ_API bool rz_project_migrate_v27_v28(RzProject *prj, RzSerializeResultInfo *re
 	return true;
 }
 
+// --
+// Migration 28 -> 29
+//
+// Changes:
+//   Command macros are stored under "/core/macros".
+//   Projects from version 28 and earlier have no such namespace. Create an
+//   empty one so the loader, which requires the namespace, can open them.
+//   There are no macro records to convert.
+
+RZ_API bool rz_project_migrate_v28_v29(RzProject *prj, RzSerializeResultInfo *res) {
+	Sdb *core_db;
+	RZ_SERIALIZE_SUB(prj, core_db, res, "core", return false;);
+	if (!sdb_ns(core_db, "macros", true)) {
+		RZ_SERIALIZE_ERR(res, "failed to create /core/macros namespace");
+		return false;
+	}
+	return true;
+}
+
 static bool (*const migrations[])(RzProject *prj, RzSerializeResultInfo *res) = {
 	rz_project_migrate_v1_v2,
 	rz_project_migrate_v2_v3,
@@ -866,6 +885,7 @@ static bool (*const migrations[])(RzProject *prj, RzSerializeResultInfo *res) = 
 	rz_project_migrate_v25_v26,
 	rz_project_migrate_v26_v27,
 	rz_project_migrate_v27_v28,
+	rz_project_migrate_v28_v29,
 };
 
 /// Migrate the given project to the current version in-place
