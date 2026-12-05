@@ -555,8 +555,57 @@ static bool test_rz_list_insertion_sort_links(void) {
 	mu_end;
 }
 
+static bool test_rz_list_indexed_and_null_elems(void) {
+	RzList *list = rz_list_new();
+	int a = 1, b = 2, c = 3, d = 4;
+	rz_list_append(list, &a);
+	rz_list_append(list, NULL);
+	rz_list_append(list, &b);
+	rz_list_append(list, &c);
+
+	// Bidirectional get_n and set_n across both halves and NULL slots
+	mu_assert_null(rz_list_get_n(list, 1), "get_n returns NULL slot");
+	mu_assert_ptreq(rz_list_get_n(list, 3), &c, "get_n near tail");
+	mu_assert_null(rz_list_get_n(list, 4), "get_n out of bounds");
+	mu_assert_true(rz_list_set_n(list, 3, &d), "set_n near tail");
+	mu_assert_false(rz_list_set_n(list, 4, &d), "set_n out of bounds");
+	mu_assert_ptreq(rz_list_get_n(list, 3), &d, "set_n updated tail");
+
+	// Reverse must not stop at NULL element
+	rz_list_reverse(list);
+	mu_assert_ptreq(rz_list_get_n(list, 0), &d, "reversed[0]");
+	mu_assert_ptreq(rz_list_get_n(list, 1), &b, "reversed[1]");
+	mu_assert_null(rz_list_get_n(list, 2), "reversed[2] is NULL");
+	mu_assert_ptreq(rz_list_get_n(list, 3), &a, "reversed[3]");
+
+	// del_n works from tail, middle (NULL slot), head, and out of bounds
+	mu_assert_false(rz_list_del_n(list, 4), "del_n out of bounds");
+	mu_assert_true(rz_list_del_n(list, 3), "del_n tail");
+	mu_assert_true(rz_list_del_n(list, 2), "del_n NULL slot");
+	mu_assert_true(rz_list_del_n(list, 0), "del_n head");
+	mu_assert_eq(rz_list_length(list), 1, "one element remaining");
+	mu_assert_ptreq(rz_list_first_val(list), &b, "remaining element");
+	mu_assert_ptreq(list->head, list->tail, "head == tail for singleton");
+	mu_assert_true(rz_list_del_n(list, 0), "del_n last element");
+	mu_assert_eq(rz_list_length(list), 0, "empty list");
+	mu_assert_null(list->head, "head NULL");
+	mu_assert_null(list->tail, "tail NULL");
+
+	rz_list_free(list);
+
+	// set_n frees replaced element when list->free is set
+	RzList /*<char *>*/ *owned = rz_list_newf(free);
+	rz_list_append(owned, strdup("first"));
+	rz_list_append(owned, strdup("second"));
+	mu_assert_true(rz_list_set_n(owned, 1, strdup("updated")), "set_n with free callback");
+	mu_assert_streq((const char *)rz_list_get_n(owned, 1), "updated", "owned element replaced");
+	rz_list_free(owned);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_list_insertion_sort_links);
+	mu_run_test(test_rz_list_indexed_and_null_elems);
 	mu_run_test(test_rz_list_size);
 	mu_run_test(test_rz_list_values);
 	mu_run_test(test_rz_list_join);
