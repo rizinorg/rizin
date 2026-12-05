@@ -830,8 +830,8 @@ static bool il_state_complete(RzILState *ils) {
  *
  * \return Number of instructions decoded successfully.
  */
-RZ_API int rz_core_il_print_rzil(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL ut8 *buf, size_t len, size_t n_lines, RZ_NULLABLE RzCoreILPrintOptions *options) {
-	rz_return_val_if_fail(core && buf && (n_lines || len), 0);
+RZ_API int rz_core_il_print_rzil(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL ut8 *buf, size_t len, size_t n_lines, RZ_NONNULL RzCoreILPrintOptions *options) {
+	rz_return_val_if_fail(core && buf && options && (n_lines || len), 0);
 
 	if (!options->vec) {
 		return 0;
