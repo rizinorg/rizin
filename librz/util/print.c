@@ -593,14 +593,14 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 	int last_sparse = 0;
 	const char *a, *b;
 
+	if (step < 1) {
+		step = 1;
+	}
 	if (step < len) {
 		len = len - (len % step);
 	}
 	if (!use_hexa) {
 		inc *= 4;
-	}
-	if (step < 1) {
-		step = 1;
 	}
 	if (inc < 1) {
 		inc = 1;
