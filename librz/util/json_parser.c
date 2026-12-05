@@ -60,41 +60,66 @@ RZ_API void rz_json_free(RzJson *js) {
 	free(js);
 }
 
-static char *unescape_string(char *s, char **end) {
+#define RZ_JSON_MAX_DEPTH 1024
+
+static inline bool is_json_ws(char c) {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+static char *parse_string(char *s, char **end, bool strict) {
 	char *p = s;
 	char *d = s;
 	char c;
 	while ((c = *p++)) {
 		if (c == '"') {
-			*d = '\0';
+			if (!strict) {
+				*d = '\0';
+			}
 			*end = p;
 			return s;
+		}
+		if (strict && (ut8)c < 0x20) {
+			RZ_JSON_REPORT_ERROR("unescaped control character", p - 1);
+			return NULL;
 		}
 		if (c == '\\') {
 			switch (*p) {
 			case '\\':
 			case '/':
 			case '"':
-				*d++ = *p++;
+				if (!strict) {
+					*d++ = *p;
+				}
+				p++;
 				break;
 			case 'b':
-				*d++ = '\b';
+				if (!strict) {
+					*d++ = '\b';
+				}
 				p++;
 				break;
 			case 'f':
-				*d++ = '\f';
+				if (!strict) {
+					*d++ = '\f';
+				}
 				p++;
 				break;
 			case 'n':
-				*d++ = '\n';
+				if (!strict) {
+					*d++ = '\n';
+				}
 				p++;
 				break;
 			case 'r':
-				*d++ = '\r';
+				if (!strict) {
+					*d++ = '\r';
+				}
 				p++;
 				break;
 			case 't':
-				*d++ = '\t';
+				if (!strict) {
+					*d++ = '\t';
+				}
 				p++;
 				break;
 			case 'u': { // unicode
@@ -105,10 +130,18 @@ static char *unescape_string(char *s, char **end) {
 					return NULL;
 				}
 				RzCodePoint codepoint = (RzCodePoint)high << 8 | (RzCodePoint)low;
+				if (strict && (codepoint & 0xfc00) == 0xdc00) {
+					RZ_JSON_REPORT_ERROR("unexpected low surrogate", ps);
+					return NULL;
+				}
 				if ((codepoint & 0xfc00) == 0xd800) { // high surrogate; need one more unicode to succeed
+					if (p[5] != '\\' || p[6] != 'u') {
+						RZ_JSON_REPORT_ERROR("invalid unicode surrogate", ps);
+						return NULL;
+					}
 					p += 6;
 					high = low = 0;
-					if (p[-1] != '\\' || *p != 'u' || rz_hex_to_byte(&high, p[1]) || rz_hex_to_byte(&high, p[2]) || rz_hex_to_byte(&low, p[3]) || rz_hex_to_byte(&low, p[4])) {
+					if (rz_hex_to_byte(&high, p[1]) || rz_hex_to_byte(&high, p[2]) || rz_hex_to_byte(&low, p[3]) || rz_hex_to_byte(&low, p[4])) {
 						RZ_JSON_REPORT_ERROR("invalid unicode surrogate", ps);
 						return NULL;
 					}
@@ -119,26 +152,64 @@ static char *unescape_string(char *s, char **end) {
 					}
 					codepoint = 0x10000 + ((codepoint - 0xd800) << 10) + (codepoint2 - 0xdc00);
 				}
-				int sz = rz_utf8_encode((ut8 *)d, codepoint);
-				if (!s) {
-					RZ_JSON_REPORT_ERROR("invalid codepoint", ps);
-					return NULL;
+				if (!strict) {
+					d += rz_utf8_encode((ut8 *)d, codepoint);
 				}
-				d += sz;
 				p += 5;
 				break;
 			}
 			default:
+				if (strict) {
+					RZ_JSON_REPORT_ERROR("invalid escape sequence", p);
+					return NULL;
+				}
 				// leave untouched
 				*d++ = c;
 				break;
 			}
-		} else {
+		} else if (!strict) {
 			*d++ = c;
 		}
 	}
 	RZ_JSON_REPORT_ERROR("no closing quote for string", s);
 	return NULL;
+}
+
+static char *skip_strict_number(char *p) {
+	if (*p == '-') {
+		p++;
+	}
+	if (*p == '0') {
+		p++;
+	} else if (*p >= '1' && *p <= '9') {
+		while (*p >= '0' && *p <= '9') {
+			p++;
+		}
+	} else {
+		return NULL;
+	}
+	if (*p == '.') {
+		p++;
+		if (*p < '0' || *p > '9') {
+			return NULL;
+		}
+		while (*p >= '0' && *p <= '9') {
+			p++;
+		}
+	}
+	if (*p == 'e' || *p == 'E') {
+		p++;
+		if (*p == '+' || *p == '-') {
+			p++;
+		}
+		if (*p < '0' || *p > '9') {
+			return NULL;
+		}
+		while (*p >= '0' && *p <= '9') {
+			p++;
+		}
+	}
+	return p;
 }
 
 static char *skip_block_comment(char *ps) {
@@ -161,9 +232,9 @@ REPEAT:
 	return p + 1;
 }
 
-static char *skip_whitespace(char *p) {
+static char *skip_whitespace(char *p, bool strict) {
 	while (*p) {
-		if (*p == '/') {
+		if (!strict && *p == '/') {
 			if (p[1] == '/') { // line comment
 				char *ps = p;
 				p = strchr(p + 2, '\n');
@@ -183,7 +254,7 @@ static char *skip_whitespace(char *p) {
 				return NULL; // error
 			}
 			continue;
-		} else if (!IS_WHITECHAR(*p)) {
+		} else if (strict ? !is_json_ws(*p) : !IS_WHITECHAR(*p)) {
 			break;
 		}
 		p++;
@@ -191,42 +262,30 @@ static char *skip_whitespace(char *p) {
 	return p;
 }
 
-static char *parse_key(const char **key, char *p) {
-	// on '}' return with *p=='}'
-	p = skip_whitespace(p);
-	if (!p) {
+static char *parse_key(const char **key, char *p, bool strict) {
+	if (*p != '"') {
+		RZ_JSON_REPORT_ERROR("unexpected chars", p);
 		return NULL;
 	}
-	char c;
-	while ((c = *p++)) {
-		if (c == '"') {
-			*key = unescape_string(p, &p);
-			if (!*key) {
-				return NULL; // propagate error
-			}
-			p = skip_whitespace(p);
-			if (!p) {
-				return NULL;
-			}
-			if (*p == ':') {
-				return p + 1;
-			}
-			RZ_JSON_REPORT_ERROR("unexpected chars", p);
-			return NULL;
-		}
-		if (c == '}') {
-			return p - 1;
-		}
-		RZ_JSON_REPORT_ERROR("unexpected chars", p - 1);
-		return NULL; // error
+	*key = parse_string(p + 1, &p, strict);
+	if (!*key) {
+		return NULL; // propagate error
 	}
-	RZ_JSON_REPORT_ERROR("unexpected chars", p - 1);
-	return NULL; // error
+	p = skip_whitespace(p, strict);
+	if (!p || *p != ':') {
+		RZ_JSON_REPORT_ERROR("unexpected chars", p);
+		return NULL;
+	}
+	return p + 1;
 }
 
-static char *parse_value(RzJson *parent, const char *key, char *p) {
+static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, int depth) {
+	if (depth > RZ_JSON_MAX_DEPTH) {
+		RZ_JSON_REPORT_ERROR("maximum nesting depth exceeded", p);
+		return NULL;
+	}
 	RzJson *js;
-	p = skip_whitespace(p);
+	p = skip_whitespace(p, strict);
 	if (!p) {
 		return NULL;
 	}
@@ -235,28 +294,31 @@ static char *parse_value(RzJson *parent, const char *key, char *p) {
 		RZ_JSON_REPORT_ERROR("unexpected end of text", p);
 		return NULL; // error
 	case '{':
-		js = create_json(RZ_JSON_OBJECT, key, parent);
-		p++;
+		js = parent ? create_json(RZ_JSON_OBJECT, key, parent) : NULL;
+		p = skip_whitespace(p + 1, strict);
+		if (!p) {
+			return NULL;
+		}
+		if (*p == '}') {
+			return p + 1;
+		}
 		while (1) {
 			const char *new_key = NULL;
-			p = parse_key(&new_key, p);
+			p = parse_key(&new_key, p, strict);
 			if (!p) {
 				return NULL; // error
 			}
-			if (*p != '}') {
-				p = parse_value(js, new_key, p);
-				if (!p) {
-					return NULL; // error
-				}
+			p = parse_value(js, new_key, p, strict, depth + 1);
+			if (!p) {
+				return NULL; // error
 			}
-			p = skip_whitespace(p);
+			p = skip_whitespace(p, strict);
 			if (!p) {
 				return NULL;
 			}
 			if (*p == ',') {
 				char *commapos = p;
-				p++;
-				p = skip_whitespace(p);
+				p = skip_whitespace(p + 1, strict);
 				if (!p) {
 					return NULL;
 				}
@@ -272,21 +334,26 @@ static char *parse_value(RzJson *parent, const char *key, char *p) {
 			}
 		}
 	case '[':
-		js = create_json(RZ_JSON_ARRAY, key, parent);
-		p++;
+		js = parent ? create_json(RZ_JSON_ARRAY, key, parent) : NULL;
+		p = skip_whitespace(p + 1, strict);
+		if (!p) {
+			return NULL;
+		}
+		if (*p == ']') {
+			return p + 1;
+		}
 		while (1) {
-			p = parse_value(js, 0, p);
+			p = parse_value(js, NULL, p, strict, depth + 1);
 			if (!p) {
 				return NULL; // error
 			}
-			p = skip_whitespace(p);
+			p = skip_whitespace(p, strict);
 			if (!p) {
 				return NULL;
 			}
 			if (*p == ',') {
 				char *commapos = p;
-				p++;
-				p = skip_whitespace(p);
+				p = skip_whitespace(p + 1, strict);
 				if (!p) {
 					return NULL;
 				}
@@ -301,16 +368,17 @@ static char *parse_value(RzJson *parent, const char *key, char *p) {
 				return NULL;
 			}
 		}
-	case ']':
-		return p;
-	case '"':
-		p++;
-		js = create_json(RZ_JSON_STRING, key, parent);
-		js->str_value = unescape_string(p, &p);
-		if (!js->str_value) {
+	case '"': {
+		const char *str = parse_string(p + 1, &p, strict);
+		if (!str) {
 			return NULL; // propagate error
 		}
+		if (parent) {
+			js = create_json(RZ_JSON_STRING, key, parent);
+			js->str_value = str;
+		}
 		return p;
+	}
 	case '-':
 	case '0':
 	case '1':
@@ -322,6 +390,9 @@ static char *parse_value(RzJson *parent, const char *key, char *p) {
 	case '7':
 	case '8':
 	case '9': {
+		if (strict) {
+			return skip_strict_number(p);
+		}
 		js = create_json(RZ_JSON_INTEGER, key, parent);
 		errno = 0;
 		char *pe;
@@ -358,23 +429,29 @@ static char *parse_value(RzJson *parent, const char *key, char *p) {
 	}
 	case 't':
 		if (!strncmp(p, "true", 4)) {
-			js = create_json(RZ_JSON_BOOLEAN, key, parent);
-			js->num.u_value = 1;
+			if (parent) {
+				js = create_json(RZ_JSON_BOOLEAN, key, parent);
+				js->num.u_value = 1;
+			}
 			return p + 4;
 		}
 		RZ_JSON_REPORT_ERROR("unexpected chars", p);
 		return NULL; // error
 	case 'f':
 		if (!strncmp(p, "false", 5)) {
-			js = create_json(RZ_JSON_BOOLEAN, key, parent);
-			js->num.u_value = 0;
+			if (parent) {
+				js = create_json(RZ_JSON_BOOLEAN, key, parent);
+				js->num.u_value = 0;
+			}
 			return p + 5;
 		}
 		RZ_JSON_REPORT_ERROR("unexpected chars", p);
 		return NULL; // error
 	case 'n':
 		if (!strncmp(p, "null", 4)) {
-			create_json(RZ_JSON_NULL, key, parent);
+			if (parent) {
+				create_json(RZ_JSON_NULL, key, parent);
+			}
 			return p + 4;
 		}
 		RZ_JSON_REPORT_ERROR("unexpected chars", p);
@@ -388,13 +465,37 @@ static char *parse_value(RzJson *parent, const char *key, char *p) {
 
 RZ_API RzJson *rz_json_parse(char *text) {
 	RzJson js = { 0 };
-	if (!parse_value(&js, 0, text)) {
+	if (!parse_value(&js, 0, text, false, 0)) {
 		if (js.children.first) {
 			rz_json_free(js.children.first);
 		}
 		return 0;
 	}
 	return js.children.first;
+}
+
+/**
+ * \brief Validate that \p text is a stream of zero or more strict RFC 8259 JSON values.
+ * \param text NUL-terminated string to validate without modifying it or allocating nodes.
+ * \return true if every value in the stream is valid RFC 8259 JSON with no trailing garbage.
+ */
+RZ_API bool rz_json_validate_stream(RZ_NONNULL const char *text) {
+	rz_return_val_if_fail(text, false);
+	char *p = skip_whitespace((char *)text, true);
+	while (*p) {
+		char start = *p;
+		p = parse_value(NULL, NULL, p, true, 0);
+		if (!p) {
+			return false;
+		}
+		if (start != '{' && start != '[' && start != '"') {
+			if (*p != '\0' && !is_json_ws(*p) && *p != '{' && *p != '[' && *p != '"') {
+				return false;
+			}
+		}
+		p = skip_whitespace(p, true);
+	}
+	return true;
 }
 
 // getter with explicit size parameter, since in rz_json_get_path our key is
