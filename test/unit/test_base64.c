@@ -36,6 +36,22 @@ bool test_rz_base64_decode_invalid(void) {
 	mu_end;
 }
 
+bool test_sdb_decode_invalid(void) {
+	int len = 1234;
+	// rz_base64_decode() returns -1 here, which must not be used as an index
+	ut8 *out = sdb_decode("QUFB!", &len);
+	mu_assert_null(out, "invalid base64 is rejected");
+	mu_assert_eq(len, 0, "length is not set on error");
+	out = sdb_decode("Q", &len);
+	mu_assert_null(out, "single trailing character is rejected");
+	out = sdb_decode("QUFB", &len);
+	mu_assert_notnull(out, "valid base64 is decoded");
+	mu_assert_eq(len, 3, "decoded length");
+	mu_assert_streq((char *)out, "AAA", "decoded data");
+	free(out);
+	mu_end;
+}
+
 int test_rz_base64_encode_dyn(void) {
 	char *hello = rz_base64_encode_dyn((const ut8 *)"hello", 6);
 	mu_assert_streq(hello, "aGVsbG8A", "base64_encode_dyn");
@@ -74,6 +90,7 @@ int all_tests() {
 	mu_run_test(test_rz_base64_decode_dyn);
 	mu_run_test(test_rz_base64_decode);
 	mu_run_test(test_rz_base64_decode_invalid);
+	mu_run_test(test_sdb_decode_invalid);
 	mu_run_test(test_rz_base64_encode_dyn);
 	mu_run_test(test_rz_base64_encode);
 	mu_run_test(test_rz_base64_decode_offby1);
