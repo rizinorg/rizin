@@ -2844,6 +2844,18 @@ bool test_rz_num_math_ut64_segment() {
 #undef ASSERT_F64
 #undef ASSERT_FAIL
 
+bool test_rz_big_decimal_huge_exponent() {
+	// exponents that do not fit in 32 bits are rejected
+	mu_assert_null(rz_big_decimal_new_from_str("0e99999999999"), "huge positive exponent");
+	mu_assert_null(rz_big_decimal_new_from_str("0e-99999999999"), "huge negative exponent");
+	mu_assert_null(rz_big_decimal_new_from_str("0.0e-2147483647"), "scale overflow");
+	RzBigDecimal *d = rz_big_decimal_new_from_str("1.5e3");
+	mu_assert_notnull(d, "normal exponent");
+	rz_big_decimal_free(d);
+	mu_assert_eq(rz_num_get(NULL, "0e99999999999"), 0, "zero with huge exponent");
+	mu_end;
+}
+
 bool test_rz_big_decimal() {
 #define BD_STR(input, want) \
 	do { \
@@ -3327,6 +3339,7 @@ bool all_tests() {
 	mu_run_test(test_rz_num_il_lift_negative_values);
 	mu_run_test(test_rz_num_il_lift_evaluates_once);
 	mu_run_test(test_rz_big_decimal);
+	mu_run_test(test_rz_big_decimal_huge_exponent);
 	mu_run_test(test_rz_num_get_leading);
 	mu_run_test(test_rz_num_double_to_str);
 	mu_run_test(test_rz_num_float_to_str);
