@@ -7,6 +7,8 @@
 #include <rz_parse.h>
 #include <rz_types_overflow.h>
 
+#define RZ_ANALYSIS_JMPTBL_MAX_SEARCH_SZ RZ_ANALYSIS_BLOCK_MAX_SIZE
+
 static void apply_case(RzAnalysis *analysis, RzAnalysisBlock *block, ut64 switch_addr, ut64 offset_sz, ut64 case_addr, ut64 id, ut64 case_addr_loc) {
 	RZ_LOG_DEBUG("jump table: apply_case: 0x%" PFMT64x " from 0x%" PFMT64x "\n", case_addr, case_addr_loc);
 
@@ -103,6 +105,7 @@ RZ_API bool rz_analysis_walkthrough_casetbl(RZ_NONNULL RzAnalysis *analysis, RZ_
 		return false;
 	}
 	for (case_idx = 0; case_idx < params->table_count; case_idx++) {
+		RZ_CHECK_INTERRUPT(analysis->intr, free(jmptbl); free(casetbl), return false);
 		jmpptr_idx = casetbl[case_idx];
 
 		if (jmpptr_idx >= params->table_count) {
@@ -196,8 +199,14 @@ RZ_API bool rz_analysis_walkthrough_jmptbl(RZ_NONNULL RzAnalysis *analysis, RZ_N
 	RZ_LOG_DEBUG("Detected jump table at 0x%" PFMT64x ", walking...\n", params->jmptbl_loc);
 
 	bool is_arm = analysis->cur->arch && !strncmp(analysis->cur->arch, "arm", 3);
-	analysis->iob.read_at(analysis->iob.io, params->jmptbl_loc, jmptbl, params->table_count * params->entry_size);
+	int nread = analysis->iob.nread_at(analysis->iob.io, params->jmptbl_loc, jmptbl, params->table_count * params->entry_size);
+	if (nread <= 0 || (ut64)nread < params->entry_size) {
+		free(jmptbl);
+		return false;
+	}
+	params->table_count = (ut64)nread / params->entry_size;
 	for (offs = 0; offs + params->entry_size - 1 < params->table_count * params->entry_size; offs += params->entry_size) {
+		RZ_CHECK_INTERRUPT(analysis->intr, free(jmptbl), return false);
 		switch (params->entry_size) {
 		case 1:
 			jmpptr = (ut64)(ut8)rz_read_le8(jmptbl + offs);
@@ -310,18 +319,26 @@ RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, R
 
 	params->jmp_address = jmp_address;
 
-	int search_sz = jmp_address - lea_address;
+	ut64 search_sz_u64 = jmp_address - lea_address;
+	if (search_sz_u64 == 0 || search_sz_u64 > RZ_ANALYSIS_JMPTBL_MAX_SEARCH_SZ) {
+		return false;
+	}
+	int search_sz = (int)search_sz_u64;
 	ut8 *buf = malloc(search_sz);
 	if (!buf) {
 		return false;
 	}
 	// search for a cmp register with a reasonable size
-	analysis->iob.read_at(analysis->iob.io, lea_address, (ut8 *)buf, search_sz);
+	if (!analysis->iob.read_at(analysis->iob.io, lea_address, (ut8 *)buf, search_sz)) {
+		free(buf);
+		return false;
+	}
 	RzVector v;
 	rz_vector_init(&v, sizeof(ut64), NULL, NULL);
 	int len = 0;
 	RzRegItem *cmp_reg = NULL;
 	for (i = 0; i + 8 < search_sz; i += len) {
+		RZ_CHECK_INTERRUPT(analysis->intr, rz_vector_fini(&v); free(buf), return false);
 		rz_analysis_op_init(&tmp_aop);
 		len = rz_analysis_op(analysis, &tmp_aop, lea_address + i, buf + i, search_sz - i, RZ_ANALYSIS_OP_MASK_BASIC);
 		if (len < 1) {
@@ -335,6 +352,7 @@ RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, R
 			}
 
 			params->default_case = tmp_aop.jump == tmp_aop.jump + len ? tmp_aop.fail : tmp_aop.jump;
+			rz_analysis_op_fini(&tmp_aop);
 			break;
 		}
 
@@ -360,6 +378,8 @@ RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, R
 			params->table_count = tmp_aop.refptr + 1;
 		}
 		rz_vector_push(&v, &i);
+		rz_analysis_op_fini(&tmp_aop);
+		rz_analysis_op_init(&tmp_aop);
 		rz_analysis_op(analysis, &tmp_aop, lea_address + i, buf + i, search_sz - i, RZ_ANALYSIS_OP_MASK_VAL);
 		if (tmp_aop.dst && tmp_aop.dst->reg) {
 			cmp_reg = tmp_aop.dst->reg;
@@ -431,6 +451,7 @@ RZ_API bool rz_analysis_walkthrough_arm_jmptbl_style(RZ_NONNULL RzAnalysis *anal
 	}
 
 	for (offs = 0; offs + params->entry_size - 1 < params->table_count * params->entry_size; offs += params->entry_size) {
+		RZ_CHECK_INTERRUPT(analysis->intr, (void)0, return false);
 		jmpptr = params->jmptbl_loc + offs;
 		apply_case(analysis, block, params->jmp_address, params->entry_size, jmpptr, offs / params->entry_size, params->jmptbl_loc + offs);
 		rz_analysis_task_item_new(analysis, params->tasks, fcn, NULL, jmpptr, params->sp);
@@ -466,6 +487,7 @@ RZ_API bool rz_analysis_walkthrough_arm_thumb1_case_uqi_table(RZ_NONNULL RzAnaly
 	}
 
 	for (table_size = 0; table_size < params->table_count; table_size++) {
+		RZ_CHECK_INTERRUPT(analysis->intr, (void)0, return false);
 		ut8 offs = 0;
 
 		if (!analysis->cb.read_at(analysis, params->jmptbl_loc + table_size, &offs, 1)) {
@@ -547,15 +569,6 @@ RZ_API bool rz_analysis_get_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, RZ_NONN
 	// default case is the jump target of the unconditional jump
 	params->default_case = prev_bb->jump == block->addr ? prev_bb->fail : prev_bb->jump;
 
-	RzAnalysisOp tmp_aop = { 0 };
-	ut8 *bb_buf = calloc(1, prev_bb->size);
-	if (!bb_buf) {
-		return false;
-	}
-	// search for a cmp register with a reasonable size
-	analysis->iob.read_at(analysis->iob.io, prev_bb->addr, (ut8 *)bb_buf, prev_bb->size);
-	isValid = false;
-
 	RzAnalysisHint *hint = rz_analysis_hint_get(analysis, jmp_address);
 	if (hint) {
 		ut64 val = hint->val;
@@ -565,6 +578,18 @@ RZ_API bool rz_analysis_get_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, RZ_NONN
 			return true;
 		}
 	}
+
+	RzAnalysisOp tmp_aop = { 0 };
+	ut8 *bb_buf = calloc(1, prev_bb->size);
+	if (!bb_buf) {
+		return false;
+	}
+	// search for a cmp register with a reasonable size
+	if (!analysis->iob.read_at(analysis->iob.io, prev_bb->addr, (ut8 *)bb_buf, prev_bb->size)) {
+		free(bb_buf);
+		return false;
+	}
+	isValid = false;
 
 	RzRegItem *cmp_reg = NULL;
 	for (i = prev_bb->ninstr - 1; i >= 0; i--) {
