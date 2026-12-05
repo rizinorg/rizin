@@ -1288,6 +1288,7 @@ RZ_API void rz_analysis_block_set_size(RzAnalysisBlock *block, ut64 size);
 // Set the address and size of the block.
 // This can fail (and return false) if there is already another block at the new address
 RZ_API bool rz_analysis_block_relocate(RzAnalysisBlock *block, ut64 addr, ut64 size);
+RZ_API void rz_analysis_blocks_rebase(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisBlock *>*/ *blocks, ut64 diff);
 
 RZ_API RzAnalysisBlock *rz_analysis_get_block_at(RzAnalysis *analysis, ut64 addr);
 RZ_API bool rz_analysis_blocks_foreach_in(RzAnalysis *analysis, ut64 addr, RzAnalysisBlockCb cb, void *user);
@@ -1393,6 +1394,7 @@ RZ_API bool rz_analysis_function_exists_with_name(RZ_NONNULL const RzAnalysis *a
 // rhange the entrypoint of fcn
 // This can fail (and return false) if there is already another function at the new address
 RZ_API bool rz_analysis_function_relocate(RzAnalysisFunction *fcn, ut64 addr);
+RZ_API void rz_analysis_functions_rebase(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisFunction *>*/ *fcns, ut64 diff);
 
 // rename the given function
 // This can fail (and return false) if there is another function with the name given
