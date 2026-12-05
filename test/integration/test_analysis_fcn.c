@@ -96,9 +96,25 @@ static bool test_analysis_xrefs_comment() {
 	mu_end;
 }
 
+static bool test_rust_resolve_strings(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new failed");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/elf/analysis/rust_full", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open rust_full");
+	mu_assert_true(rz_core_bin_load(core, "bins/elf/analysis/rust_full", UT64_MAX), "load rust_full");
+	ut32 first = rz_core_analysis_resolve_rust_strings(core);
+	mu_assert_eq(first, 201, "resolve_rust_strings recovers 201 strings");
+	// Re-run to exercise existing string deduplication/update paths
+	ut32 second = rz_core_analysis_resolve_rust_strings(core);
+	mu_assert_eq(second, 201, "resolve_rust_strings idempotent on repeat");
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
+	mu_run_test(test_rust_resolve_strings);
 	return tests_passed != tests_run;
 }
 
