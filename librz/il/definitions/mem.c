@@ -142,9 +142,8 @@ static RzBitVector *read_n_bits(RzBuffer *buf, ut32 n_bits, RzBitVector *key, bo
 		return NULL;
 	}
 
-	if (rz_buf_seek(buf, rz_bv_to_ut64(key), RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek_u64(buf, rz_bv_to_ut64(key), RZ_BUF_SET, NULL)) {
 		// Seek failed
-		RZ_LOG_WARN("Attempted read beyond ST64_MAX. See issue #5806.");
 		return value;
 	}
 
@@ -163,15 +162,18 @@ RZ_API bool rz_il_loadw_into(RZ_NONNULL RzBuffer *mem_buf, RZ_NONNULL RZ_OUT RzB
 	if (!data) {
 		return false;
 	}
-	st64 cur_pos = rz_buf_tell(mem_buf);
-	if (rz_buf_seek(mem_buf, address, RZ_BUF_SET) != address) {
-		rz_buf_seek(mem_buf, cur_pos, RZ_BUF_SET);
+	ut64 cur_pos = 0;
+	ut64 seek_pos = 0;
+	if (!rz_buf_tell_u64(mem_buf, &cur_pos) ||
+		!rz_buf_seek_u64(mem_buf, address, RZ_BUF_SET, &seek_pos) ||
+		seek_pos != address) {
+		rz_buf_seek_u64(mem_buf, cur_pos, RZ_BUF_SET, NULL);
 		free(data);
 		RZ_LOG_INFO("rz_il_loadw_into: OOB read from invalid address: 0x%" PFMT64x "\n", address);
 		return false;
 	}
 	rz_bv_set_from_buffer_ble(out_bv, mem_buf, n_bits, big_endian);
-	rz_buf_seek(mem_buf, cur_pos, RZ_BUF_SET);
+	rz_buf_seek_u64(mem_buf, cur_pos, RZ_BUF_SET, NULL);
 	free(data);
 	return true;
 }

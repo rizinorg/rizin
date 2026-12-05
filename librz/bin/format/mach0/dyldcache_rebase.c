@@ -216,20 +216,33 @@ static bool buf_resize(RzBuffer *b, ut64 newsize) {
 	return rz_buf_resize(ctx->cache->buf, newsize);
 }
 
-static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
+static bool buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
 	BufCtx *ctx = b->priv;
 	st64 r = rz_buf_read_at(ctx->cache->buf, ctx->off, buf, len);
-	if (r <= 0 || !len) {
-		return r;
+	if (r < 0) {
+		return false;
+	}
+	if (r == 0 || !len) {
+		if (nread) {
+			*nread = 0;
+		}
+		return true;
 	}
 
 	RzDyldCache *cache = ctx->cache;
 	RzDyldRebaseInfo *rebase_info = rebase_info_by_range(cache->rebase_infos, ctx->off, len);
 
 	if (!rebase_info) {
-		return rz_buf_read_at(cache->buf, ctx->off, buf, len);
+		st64 raw = rz_buf_read_at(cache->buf, ctx->off, buf, len);
+		if (raw < 0) {
+			return false;
+		}
+		if (nread) {
+			*nread = (ut64)raw;
+		}
+		return true;
 	} else if (rebase_info->page_size < 1) {
-		return -1;
+		return false;
 	}
 
 	st64 result = 0;
@@ -238,7 +251,7 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 
 	ut64 internal_offset = ctx->off & ~((ut64)rebase_info->page_size - 1);
 	if (UT64_ADD_OVFCHK(ctx->off, len)) {
-		return -1;
+		return false;
 	}
 	ut64 buf_size = rz_buf_size(cache->buf);
 	ut64 internal_end = RZ_MIN(ctx->off + len, buf_size);
@@ -248,7 +261,7 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		internal_end += RZ_MIN(pad, buf_size - internal_end);
 	}
 	if (internal_end < internal_offset || internal_end - internal_offset > INT_MAX) {
-		return -1;
+		return false;
 	}
 	int rounded_count = (int)(internal_end - internal_offset);
 
@@ -257,7 +270,7 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		internal_buf = malloc(rounded_count);
 		if (!internal_buf) {
 			RZ_LOG_ERROR("dyldcache: Cannot allocate memory for 'internal_buf'\n");
-			return -1;
+			return false;
 		}
 	}
 
@@ -274,12 +287,25 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	if (internal_buf != rebase_info->one_page_buf) {
 		RZ_FREE(internal_buf);
 	}
-	return result;
+	if (result < 0) {
+		return false;
+	}
+	if (nread) {
+		*nread = (ut64)result;
+	}
+	return true;
 }
 
-static st64 buf_write(RzBuffer *b, const ut8 *buf, ut64 len) {
+static bool buf_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
 	BufCtx *ctx = b->priv;
-	return rz_buf_write_at(ctx->cache->buf, ctx->off, buf, len);
+	st64 res = rz_buf_write_at(ctx->cache->buf, ctx->off, buf, len);
+	if (res < 0) {
+		return false;
+	}
+	if (nwritten) {
+		*nwritten = (ut64)res;
+	}
+	return true;
 }
 
 static ut64 buf_get_size(RzBuffer *b) {
@@ -287,13 +313,17 @@ static ut64 buf_get_size(RzBuffer *b) {
 	return rz_buf_size(ctx->cache->buf);
 }
 
-static st64 buf_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	BufCtx *ctx = b->priv;
-	st64 val = rz_seek_offset(ctx->off, rz_buf_size(b), addr, whence);
-	if (val == -1) {
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(ctx->off, rz_buf_size(b), addr, whence, &val)) {
+		return false;
 	}
-	return ctx->off = (ut64)val;
+	ctx->off = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static ut8 *buf_get_whole_buf(RzBuffer *b, ut64 *sz) {

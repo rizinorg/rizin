@@ -55,25 +55,48 @@ static ut64 buf_file_get_size(RzBuffer *b) {
 	return (ut64)res;
 }
 
-static st64 buf_file_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
+static bool buf_file_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
 	struct buf_file_priv *priv = get_priv_file(b);
 	ssize_t result = read(priv->fd, buf, len);
-	return result;
+	if (result < 0) {
+		return false;
+	}
+	if (nread) {
+		*nread = (ut64)result;
+	}
+	return true;
 }
 
-static st64 buf_file_write(RzBuffer *b, const ut8 *buf, ut64 len) {
+static bool buf_file_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
 	struct buf_file_priv *priv = get_priv_file(b);
-	return write(priv->fd, buf, len);
+	ssize_t result = write(priv->fd, buf, len);
+	if (result < 0) {
+		return false;
+	}
+	if (nwritten) {
+		*nwritten = (ut64)result;
+	}
+	return true;
 }
 
-static st64 buf_file_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_file_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_file_priv *priv = get_priv_file(b);
+	if (whence == RZ_BUF_SET && addr > (ut64)ST64_MAX) {
+		return false;
+	}
 	switch (whence) {
 	case RZ_BUF_CUR: whence = SEEK_CUR; break;
 	case RZ_BUF_SET: whence = SEEK_SET; break;
 	case RZ_BUF_END: whence = SEEK_END; break;
 	}
-	return lseek(priv->fd, (off_t)addr, whence);
+	off_t res = lseek(priv->fd, (off_t)(st64)addr, whence);
+	if (res < 0) {
+		return false;
+	}
+	if (new_offset) {
+		*new_offset = (ut64)res;
+	}
+	return true;
 }
 
 static bool buf_file_resize(RzBuffer *b, ut64 newsize) {
