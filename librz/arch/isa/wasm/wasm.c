@@ -908,7 +908,9 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		ut32 simdop;
 		op->type = WASM_TYPE_OP_SIMD;
 		size_t simdop_size = read_u32_leb128(buf + 1, buf + buf_len, &simdop);
-		if (simdop_size > buf_len) {
+		if (simdop_size < 1 ||
+			simdop_size >= (size_t)buf_len ||
+			simdop >= RZ_ARRAY_SIZE(opcodes_simd)) {
 			goto err;
 		}
 		op->len = 1 + simdop_size;
