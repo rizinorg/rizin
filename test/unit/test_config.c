@@ -579,6 +579,42 @@ bool test_config_binds() {
 	mu_end;
 }
 
+bool test_config_missing_var_errors() {
+	RzConfig *cfg = rz_config_new(NULL);
+	const char *missing = "does.not.exist";
+	RzInterval itv = { 0x10, 0x20 };
+
+	mu_assert_false(rz_config_set_readonly(cfg, missing, true), "set_readonly missing");
+	mu_assert_false(rz_config_is_readonly(cfg, missing), "is_readonly missing");
+	mu_assert_false(rz_config_toggle_bool(cfg, missing), "toggle_bool missing");
+	mu_assert_false(rz_config_set_string(cfg, missing, "v"), "set_string missing");
+	mu_assert_false(rz_config_set_integer(cfg, missing, 1), "set_integer missing");
+	mu_assert_false(rz_config_set_bool(cfg, missing, true), "set_bool missing");
+	mu_assert_false(rz_config_set_set(cfg, missing, NULL), "set_set missing");
+	mu_assert_false(rz_config_set_set2(cfg, missing, "a", NULL), "set_set2 missing");
+	mu_assert_false(rz_config_set_set3(cfg, missing, "a,b"), "set_set3 missing");
+	mu_assert_false(rz_config_set_interval(cfg, missing, itv), "set_interval missing");
+	mu_assert_false(rz_config_set_interval2(cfg, missing, 0, 1), "set_interval2 missing");
+	mu_assert_false(rz_config_set_interval3(cfg, missing, "0,1"), "set_interval3 missing");
+	mu_assert_false(rz_config_set_any(cfg, missing, "v"), "set_any missing");
+	mu_assert_false(rz_config_get_bool(cfg, missing), "get_bool missing");
+	mu_assert_eq(rz_config_get_integer(cfg, missing), 0, "get_integer missing");
+	mu_assert_null(rz_config_get_string(cfg, missing), "get_string missing");
+	mu_assert_null(rz_config_get_set(cfg, missing), "get_set missing");
+	RzInterval got_itv = rz_config_get_interval(cfg, missing);
+	mu_assert_eq(got_itv.addr, 0, "get_interval missing addr");
+	mu_assert_eq(got_itv.size, 0, "get_interval missing size");
+	mu_assert_null(rz_config_get_as_string(cfg, missing), "get_as_string missing");
+	mu_assert_null(rz_config_get_options(cfg, missing), "get_options missing");
+	mu_assert_eq(rz_config_get_flags(cfg, missing), 0, "get_flags missing");
+	mu_assert_false(rz_config_set_options(cfg, missing, rz_set_s_new(0)), "set_options missing");
+	mu_assert_false(rz_config_set_options2(cfg, missing, "a", NULL), "set_options2 missing");
+	mu_assert_false(rz_config_set_validator(cfg, missing, test_config_validator, NULL), "set_validator missing");
+
+	rz_config_free(cfg);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_config_strings);
 	mu_run_test(test_config_intergers);
@@ -587,6 +623,7 @@ bool all_tests() {
 	mu_run_test(test_config_itv);
 	mu_run_test(test_config_invalid);
 	mu_run_test(test_config_binds);
+	mu_run_test(test_config_missing_var_errors);
 	return tests_passed != tests_run;
 }
 

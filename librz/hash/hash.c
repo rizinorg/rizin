@@ -459,7 +459,7 @@ RZ_API bool rz_hash_cfg_configure(RZ_NONNULL RzHashCfg *md, RZ_NONNULL const cha
 		return true;
 	}
 
-	RZ_LOG_ERROR("msg digest: '%s' does not exists.\n", name);
+	RZ_LOG_ERROR("msg digest: '%s' does not exist.\n", name);
 	return false;
 }
 
