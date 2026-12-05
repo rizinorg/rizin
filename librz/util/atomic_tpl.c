@@ -94,26 +94,17 @@ RZ_API void Atomic_(init)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE value) {
 	rz_return_if_fail(a);
 	RZ_STATIC_ASSERT(sizeof(ATOMIC_IMPL_T) <= sizeof(*a));
 	ATOMIC_IMPL_T *impl = ATOMIC_IMPL_CAST(a);
+	impl->value = value;
 
 #if defined(ATOMIC_BACKEND_EFFECTIVE_GCC_ATOMIC)
-	/* GCC/Clang __atomic builtins */
 	rz_atomic_static_mem_order_check();
-	__atomic_store_n(&impl->value, value, __ATOMIC_RELAXED);
-#elif defined(ATOMIC_BACKEND_EFFECTIVE_GCC_SYNC)
-	/* GCC __sync builtins */
-	impl->value = value;
-#elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
-	/* MSVC */
-	impl->value = value;
-#else
-	/* Mutex-based fallback */
-	impl->value = value;
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX)
 	ATOMIC_MUTEX_INIT(&impl->mtx);
 #endif
 }
 
 /**
- * \brief Finalizes an atomic value.
+ * \brief Finalizes an atomic value, previously initialized with _init().
  *
  * No-op on native backends. Frees the embedded mutex on the mutex-fallback
  * backend.
