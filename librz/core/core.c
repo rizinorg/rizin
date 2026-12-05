@@ -1632,6 +1632,7 @@ RZ_IPI void rz_core_file_io_desc_closed(RzCore *core, RzIODesc *desc);
 RZ_IPI void rz_core_file_io_map_deleted(RzCore *core, RzIOMap *map);
 RZ_IPI void rz_core_file_bin_file_deleted(RzCore *core, RzBinFile *bf);
 RZ_IPI void rz_core_vfile_bin_file_deleted(RzCore *core, RzBinFile *bf);
+RZ_IPI void rz_core_vfile_bin_object_deleted(RzCore *core, RzBinObject *obj);
 
 static void ev_iodescclose_cb(RzEvent *ev, int type, void *user, void *data) {
 	RzEventIODescClose *ioc = data;
@@ -1647,6 +1648,11 @@ static void ev_binfiledel_cb(RzEvent *ev, int type, void *user, void *data) {
 	RzEventBinFileDel *bev = data;
 	rz_core_file_bin_file_deleted(user, bev->bf);
 	rz_core_vfile_bin_file_deleted(user, bev->bf);
+}
+
+static void ev_binobjdel_cb(RzEvent *ev, int type, void *user, void *data) {
+	RzEventBinObjectDel *bev = data;
+	rz_core_vfile_bin_object_deleted(user, bev->obj);
 }
 
 RZ_API char *color_cb(void *user, int idx, int last, bool bg) {
@@ -1796,6 +1802,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	rz_parse_set_user_ptr(core->parser, core);
 	core->bin = rz_bin_new();
 	rz_event_hook(core->bin->event, RZ_EVENT_BIN_FILE_DEL, ev_binfiledel_cb, core);
+	rz_event_hook(core->bin->event, RZ_EVENT_BIN_OBJECT_DEL, ev_binobjdel_cb, core);
 	rz_cons_bind(&core->bin->consb);
 	// XXX we shuold use RzConsBind instead of this hardcoded pointer
 	core->bin->cb_printf = (PrintfCallback)rz_cons_printf;

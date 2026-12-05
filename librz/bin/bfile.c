@@ -140,6 +140,8 @@ RZ_API bool rz_bin_file_set_xtr_data_as_current_obj(
 		return false;
 	}
 	if (old_o) {
+		RzEventBinObjectDel ev = { bf, old_o };
+		rz_event_send(bin->event, RZ_EVENT_BIN_OBJECT_DEL, &ev);
 		if (old_o->plugin && old_o->plugin->destroy) {
 			RzBuffer *new_buf = bf->buf;
 			bf->buf = old_buf;
