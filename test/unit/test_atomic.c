@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util/rz_atomic.h>
+#include <rz_util/rz_time.h>
 #include <rz_th.h>
 #include "minunit.h"
 
@@ -283,34 +284,195 @@ bool test_atomic_static_init(void) {
 	mu_end;
 }
 
-#define N_THREADS        8
+#define MSGPASS_ROUNDS 100000
+
+/**
+ * Message-passing test:
+ *  - a producer writes a non-atomic payload, then publishes it via a RELEASE store to a flag;
+ *  - a consumer spins on an ACQUIRE load of the flag and only then reads the payload.
+ */
+typedef void (*MsgPassStore)(void *flag, int ready);
+typedef int (*MsgPassLoad)(void *flag);
+
+typedef struct {
+	void *flag;
+	MsgPassStore store_release; // pointer to rz_atomic_* store operation (any type)
+	MsgPassLoad load_acquire;
+	ut32 payload_a;
+	ut64 payload_b;
+	volatile bool failed;
+	volatile bool timed_out;
+} MsgPassCtx;
+
+static void *msgpass_producer(void *user) {
+	MsgPassCtx *ctx = (MsgPassCtx *)user;
+	ut64 deadline = rz_time_now_mono() + 10000000ULL;
+	for (int round = 0; round < MSGPASS_ROUNDS; round++) {
+		ctx->payload_a = (ut32)round;
+		ctx->payload_b = 0xAAAAAAAA00000000ULL | (ut32)round;
+		ctx->store_release(ctx->flag, 1);
+		while (ctx->load_acquire(ctx->flag) != 0) {
+			if (rz_time_now_mono() > deadline) {
+				ctx->timed_out = true;
+				return NULL;
+			}
+			// wait for consumer
+			rz_th_yield();
+		}
+	}
+	return NULL;
+}
+
+static void *msgpass_consumer(void *user) {
+	MsgPassCtx *ctx = (MsgPassCtx *)user;
+	ut64 deadline = rz_time_now_mono() + 10000000ULL;
+	for (int round = 0; round < MSGPASS_ROUNDS; round++) {
+		while (ctx->load_acquire(ctx->flag) == 0) {
+			if (rz_time_now_mono() > deadline) {
+				ctx->timed_out = true;
+				return NULL;
+			}
+			// wait for producer
+			rz_th_yield();
+		}
+		if (ctx->payload_a != (ut32)round || ctx->payload_b != (0xAAAAAAAA00000000ULL | (ut32)round)) {
+			ctx->failed = true;
+		}
+		ctx->store_release(ctx->flag, 0);
+	}
+	return NULL;
+}
+
+static bool msgpass_run(void *flag, MsgPassStore store_release, MsgPassLoad load_acquire, RZ_NONNULL bool *timed_out) {
+	MsgPassCtx ctx = { flag, store_release, load_acquire, 0, 0, false, false };
+
+	RzThread *producer = rz_th_new(msgpass_producer, &ctx);
+	RzThread *consumer = rz_th_new(msgpass_consumer, &ctx);
+	if (!producer || !consumer) {
+		return false;
+	}
+
+	rz_th_wait(producer);
+	rz_th_wait(consumer);
+	rz_th_free(producer);
+	rz_th_free(consumer);
+	*timed_out = ctx.timed_out;
+	return !ctx.failed;
+}
+
+static void msgpass_store_release_st32(void *flag, int ready) {
+	rz_atomic_st32_store((RzAtomicSt32 *)flag, ready, RZ_ATOMIC_RELEASE);
+}
+static int msgpass_load_acquire_st32(void *flag) {
+	return rz_atomic_st32_load((RzAtomicSt32 *)flag, RZ_ATOMIC_ACQUIRE);
+}
+
+bool test_atomic_msgpass_st32(void) {
+	RzAtomicSt32 flag;
+	rz_atomic_st32_init(&flag, 0);
+	bool timed_out = false;
+	bool ok = msgpass_run(&flag, msgpass_store_release_st32, msgpass_load_acquire_st32, &timed_out);
+	rz_atomic_st32_fini(&flag);
+	mu_assert_eq(timed_out, false, "producer/consumer did not deadlock");
+	mu_assert_eq(ok, true, "payload visible after ACQUIRE load observes RELEASE store");
+	mu_end;
+}
+
+static void msgpass_store_release_st64(void *flag, int ready) {
+	rz_atomic_st64_store((RzAtomicSt64 *)flag, ready, RZ_ATOMIC_RELEASE);
+}
+static int msgpass_load_acquire_st64(void *flag) {
+	return (int)rz_atomic_st64_load((RzAtomicSt64 *)flag, RZ_ATOMIC_ACQUIRE);
+}
+
+bool test_atomic_msgpass_st64(void) {
+	RzAtomicSt64 flag;
+	rz_atomic_st64_init(&flag, 0);
+	bool timed_out = false;
+	bool ok = msgpass_run(&flag, msgpass_store_release_st64, msgpass_load_acquire_st64, &timed_out);
+	rz_atomic_st64_fini(&flag);
+	mu_assert_eq(timed_out, false, "producer/consumer did not deadlock");
+	mu_assert_eq(ok, true, "payload visible after ACQUIRE load observes RELEASE store");
+	mu_end;
+}
+
+static int msgpass_ptr_ready_marker;
+
+static void msgpass_store_release_ptr(void *flag, int ready) {
+	rz_atomic_ptr_store((RzAtomicPtr *)flag, ready ? &msgpass_ptr_ready_marker : NULL, RZ_ATOMIC_RELEASE);
+}
+static int msgpass_load_acquire_ptr(void *flag) {
+	return rz_atomic_ptr_load((RzAtomicPtr *)flag, RZ_ATOMIC_ACQUIRE) != NULL;
+}
+
+bool test_atomic_msgpass_ptr(void) {
+	RzAtomicPtr flag;
+	rz_atomic_ptr_init(&flag, NULL);
+	bool timed_out = false;
+	bool ok = msgpass_run(&flag, msgpass_store_release_ptr, msgpass_load_acquire_ptr, &timed_out);
+	rz_atomic_ptr_fini(&flag);
+	mu_assert_eq(timed_out, false, "producer/consumer did not deadlock");
+	mu_assert_eq(ok, true, "payload visible after ACQUIRE load observes RELEASE store");
+	mu_end;
+}
+
 #define ITERS_PER_THREAD 10000
 
-static RzAtomicSt32 g_counter;
+/**
+ * Read-modify-write atomicity test:
+ *
+ * Every thread modifies the same four counters (one per arithmetic type)
+ * with fetch_add, without external synchronization. At the end of the test
+ * every counter should equal `n_threads * ITERS_PER_THREAD`.
+ */
+typedef struct {
+	RzAtomicSt32 counter_st32;
+	RzAtomicUt32 counter_ut32;
+	RzAtomicSt64 counter_st64;
+	RzAtomicUt64 counter_ut64;
+} CountersCtx;
 
 static void *atomic_test_worker(void *user) {
-	(void)user;
+	CountersCtx *ctx = (CountersCtx *)user;
 	for (int i = 0; i < ITERS_PER_THREAD; i++) {
-		rz_atomic_st32_fetch_add(&g_counter, 1, RZ_ATOMIC_SEQ_CST);
+		rz_atomic_st32_fetch_add(&ctx->counter_st32, 1, RZ_ATOMIC_SEQ_CST);
+		rz_atomic_ut32_fetch_add(&ctx->counter_ut32, 1, RZ_ATOMIC_SEQ_CST);
+		rz_atomic_st64_fetch_add(&ctx->counter_st64, 1, RZ_ATOMIC_SEQ_CST);
+		rz_atomic_ut64_fetch_add(&ctx->counter_ut64, 1, RZ_ATOMIC_SEQ_CST);
 	}
 	return NULL;
 }
 
 bool test_atomic_concurrency(void) {
-	rz_atomic_st32_init(&g_counter, 0);
+	CountersCtx ctx;
+	rz_atomic_st32_init(&ctx.counter_st32, 0);
+	rz_atomic_ut32_init(&ctx.counter_ut32, 0);
+	rz_atomic_st64_init(&ctx.counter_st64, 0);
+	rz_atomic_ut64_init(&ctx.counter_ut64, 0);
 
-	RzThread *threads[N_THREADS];
-	for (int i = 0; i < N_THREADS; i++) {
-		threads[i] = rz_th_new(atomic_test_worker, NULL);
+	int n_threads = 2 * (int)rz_th_physical_core_number();
+	RzThread **threads = RZ_NEWS(RzThread *, n_threads);
+	mu_assert_notnull(threads, "RZ_NEWS threads");
+	for (int i = 0; i < n_threads; i++) {
+		threads[i] = rz_th_new(atomic_test_worker, &ctx);
 		mu_assert_notnull(threads[i], "rz_th_new");
 	}
-	for (int i = 0; i < N_THREADS; i++) {
+	for (int i = 0; i < n_threads; i++) {
 		rz_th_wait(threads[i]);
 		rz_th_free(threads[i]);
 	}
+	free(threads);
 
-	mu_assert_eq(rz_atomic_st32_load(&g_counter, RZ_ATOMIC_SEQ_CST), N_THREADS * ITERS_PER_THREAD, "exact count under contention");
-	rz_atomic_st32_fini(&g_counter);
+	ut64 expected = (ut64)n_threads * ITERS_PER_THREAD;
+	mu_assert_eq(rz_atomic_st32_load(&ctx.counter_st32, RZ_ATOMIC_SEQ_CST), (st32)expected, "st32 exact count under contention");
+	mu_assert_eq(rz_atomic_ut32_load(&ctx.counter_ut32, RZ_ATOMIC_SEQ_CST), (ut32)expected, "ut32 exact count under contention");
+	mu_assert_eq(rz_atomic_st64_load(&ctx.counter_st64, RZ_ATOMIC_SEQ_CST), (st64)expected, "st64 exact count under contention");
+	mu_assert_eq(rz_atomic_ut64_load(&ctx.counter_ut64, RZ_ATOMIC_SEQ_CST), expected, "ut64 exact count under contention");
+
+	rz_atomic_st32_fini(&ctx.counter_st32);
+	rz_atomic_ut32_fini(&ctx.counter_ut32);
+	rz_atomic_st64_fini(&ctx.counter_st64);
+	rz_atomic_ut64_fini(&ctx.counter_ut64);
 	mu_end;
 }
 
@@ -322,6 +484,9 @@ int all_tests() {
 	mu_run_test(test_atomic_st64);
 	mu_run_test(test_atomic_ut64);
 	mu_run_test(test_atomic_static_init);
+	mu_run_test(test_atomic_msgpass_st32);
+	mu_run_test(test_atomic_msgpass_st64);
+	mu_run_test(test_atomic_msgpass_ptr);
 	mu_run_test(test_atomic_concurrency);
 	return tests_passed != tests_run;
 }
