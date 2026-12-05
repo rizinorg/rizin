@@ -52,7 +52,7 @@ rz_bin_c166_obj *rz_bin_format_c166_load(const ut8 *buf, ut64 size) {
 	}
 	ut16 i = 0;
 	while (i <= (1 << 9)) {
-		if (i > size) {
+		if (i >= size) {
 			break;
 		}
 		const ut8 cc = rz_read_le8(buf + i);
@@ -63,6 +63,9 @@ rz_bin_c166_obj *rz_bin_format_c166_load(const ut8 *buf, ut64 size) {
 			continue;
 		}
 		i += 4;
+		if (i >= size) {
+			break;
+		}
 		const ut8 cc2 = rz_read_le8(buf + i);
 		if (!cc2 || cc2 != 0xFA) {
 			if (cc2 == 0xFF || cc2 == 0x00) {

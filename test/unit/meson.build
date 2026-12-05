@@ -31,6 +31,7 @@ if get_option('enable_tests')
     'base64',
     'base85',
     'big',
+    'bin_c166',
     'bin_lines',
     'bin_cf_dict',
     'bin_mach0',
