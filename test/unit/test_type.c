@@ -2214,8 +2214,28 @@ static bool test_c_highlight(void) {
 	mu_end;
 }
 
+static bool test_typeclass_get_default_sized(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	rz_type_db_set_bits(typedb, 64);
+
+	// Non-existent bitsize returns NULL without leaking the empty candidate list
+	RzBaseType *missing = rz_type_typeclass_get_default_sized(typedb, RZ_TYPE_TYPECLASS_INTEGRAL_SIGNED, 13);
+	mu_assert_null(missing, "non-existent bitsize returns NULL");
+
+	// Valid bitsize returns a matching base type
+	RzBaseType *found = rz_type_typeclass_get_default_sized(typedb, RZ_TYPE_TYPECLASS_INTEGRAL_SIGNED, 32);
+	mu_assert_notnull(found, "valid 32-bit signed integral type found");
+	mu_assert_eq(found->size, 32, "returned base type has expected bitsize");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_c_highlight);
+	mu_run_test(test_typeclass_get_default_sized);
 	mu_run_test(test_type_format_to_c_declaration_struct);
 	mu_run_test(test_type_format_to_c_declaration_union);
 	mu_run_test(test_type_format_to_c_declaration_pointers_and_strings);
