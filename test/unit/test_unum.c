@@ -409,6 +409,9 @@ bool test_rz_num_math_value_bigdecimal() {
 }
 
 bool test_rz_num_math_value_units() {
+	// A unit on a literal wider than 64 bits scales the bignum.
+	ASSERT_U64("0x10000000000000000KiB / 0x10000000000000000", 1024);
+	ASSERT_U64("0x11111111111111111111TB / 0x11111111111111111111", 1000000000000ULL);
 	ASSERT_U64("1KiB", 1024);
 	ASSERT_U64("2MiB", 2 * 1024 * 1024);
 	ASSERT_U64("3PiB", 3ULL << 50);
