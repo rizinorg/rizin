@@ -120,6 +120,45 @@ bool test_rz_file_deflate_inflate_truncates_dst(void) {
 	mu_end;
 }
 
+bool test_rz_file_deflate_inflate_missing_src_preserves_dst(void) {
+	char *missing = rz_file_temp("rz_missing_src");
+	char *dst = rz_file_temp("rz_keep_dst");
+	mu_assert_notnull(missing, "missing temp path");
+	mu_assert_notnull(dst, "dst temp path");
+	rz_file_rm(missing);
+
+	const char *sentinel = "existing-destination-content";
+	const size_t sentinel_len = strlen(sentinel);
+	mu_assert_true(rz_file_dump(dst, (const ut8 *)sentinel, (int)sentinel_len, false), "seed dst");
+
+	mu_assert_false(rz_file_deflate(missing, dst), "deflate fails on missing src");
+	size_t out_len = 0;
+	char *after_deflate = rz_file_slurp(dst, &out_len);
+	mu_assert_notnull(after_deflate, "slurp dst after failed deflate");
+	mu_assert_eq(out_len, sentinel_len, "dst length preserved after failed deflate");
+	mu_assert_memeq((const ut8 *)after_deflate, (const ut8 *)sentinel, sentinel_len, "dst content preserved after failed deflate");
+	free(after_deflate);
+
+	mu_assert_false(rz_file_inflate(missing, dst), "inflate fails on missing src");
+	out_len = 0;
+	char *after_inflate = rz_file_slurp(dst, &out_len);
+	mu_assert_notnull(after_inflate, "slurp dst after failed inflate");
+	mu_assert_eq(out_len, sentinel_len, "dst length preserved after failed inflate");
+	mu_assert_memeq((const ut8 *)after_inflate, (const ut8 *)sentinel, sentinel_len, "dst content preserved after failed inflate");
+	free(after_inflate);
+
+	char *bad_dst = rz_file_path_join(missing, "out");
+	mu_assert_notnull(bad_dst, "bad_dst path");
+	mu_assert_false(rz_file_deflate(dst, bad_dst), "deflate fails when dst cannot be opened");
+	mu_assert_false(rz_file_inflate(dst, bad_dst), "inflate fails when dst cannot be opened");
+	free(bad_dst);
+
+	rz_file_rm(dst);
+	free(missing);
+	free(dst);
+	mu_end;
+}
+
 bool test_rz_project_load_and_compressed_overwrite(void) {
 	char *missing = rz_file_temp("rz_missing");
 	mu_assert_notnull(missing, "missing temp path");
@@ -175,6 +214,7 @@ int all_tests() {
 	mu_run_test(test_rz_inflate_buf);
 	mu_run_test(test_rz_deflate_buf);
 	mu_run_test(test_rz_file_deflate_inflate_truncates_dst);
+	mu_run_test(test_rz_file_deflate_inflate_missing_src_preserves_dst);
 	mu_run_test(test_rz_project_load_and_compressed_overwrite);
 
 	return tests_passed != tests_run;
