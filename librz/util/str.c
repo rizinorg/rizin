@@ -1129,6 +1129,10 @@ RZ_API RZ_OWN char *rz_str_replace(RZ_OWN char *str, const char *key, const char
 	char *newstr, *key_ptr = str;
 	int key_len = strlen(key);
 	int val_len = strlen(val);
+	if (!key_len) {
+		// an empty key matches everywhere and would never stop
+		return str;
+	}
 	if (key_len == 1 && val_len < 2) {
 		rz_str_replace_char(str, *key, *val);
 		return str;
@@ -1260,6 +1264,10 @@ RZ_API char *rz_str_replace_icase(char *str, const char *key, const char *val, i
 	char *newstr, *p = str;
 	klen = strlen(key);
 	vlen = strlen(val);
+	if (!klen) {
+		// an empty key matches everywhere and would never stop
+		return str;
+	}
 
 	slen = strlen(str);
 	for (i = 0; i < slen;) {
