@@ -2504,7 +2504,7 @@ static bool cb_analysis_in(void *user, void *data) {
 		}
 	} else if (node->value[0] != '?') {
 		RzAnalysisOptions *opt = rz_analysis_get_options(core->analysis);
-		opt->noncode = (strchr(node->value, 'x') == NULL);
+		opt->noncode = (strchr(node->value, 'x') == NULL && !RZ_STR_EQ(node->value, "code"));
 		return true;
 	}
 	return false;
