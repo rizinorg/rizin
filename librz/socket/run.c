@@ -212,7 +212,7 @@ static char *resolve_value(char *src, size_t *result_len) {
 		break;
 	}
 	case '`': {
-		char *backtick_end = strchr(src + 1, '`');
+		char *backtick_end = strchr(copy + 1, '`');
 		if (!backtick_end) {
 			RZ_LOG_ERROR("rz-run: missing `\n");
 			free(copy);
@@ -226,6 +226,10 @@ static char *resolve_value(char *src, size_t *result_len) {
 		*backtick_end = 0;
 		char *tmp = rz_sys_cmd_str(copy + 1, NULL, NULL);
 		free(copy);
+		if (!tmp) {
+			RZ_LOG_ERROR("rz-run: cannot run command\n");
+			return NULL;
+		}
 		rz_str_trim_tail(tmp);
 		copy = tmp;
 		copy_len = strlen(copy);
@@ -234,6 +238,10 @@ static char *resolve_value(char *src, size_t *result_len) {
 	case '!': {
 		char *tmp = rz_sys_cmd_str(copy + 1, NULL, NULL);
 		free(copy);
+		if (!tmp) {
+			RZ_LOG_ERROR("rz-run: cannot run command\n");
+			return NULL;
+		}
 		rz_str_trim_tail(tmp);
 		copy = tmp;
 		copy_len = strlen(copy);
@@ -252,6 +260,10 @@ static char *resolve_value(char *src, size_t *result_len) {
 			}
 			char *tmp = rz_sys_cmd_str(copy + 2, NULL, NULL);
 			free(copy);
+			if (!tmp) {
+				RZ_LOG_ERROR("rz-run: cannot run command\n");
+				return NULL;
+			}
 			rz_str_trim_tail(tmp);
 			copy = tmp;
 			src_len = strlen(copy);
