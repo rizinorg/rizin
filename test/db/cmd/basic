@@ -68,3 +68,14 @@ EXPECT=<<EOF
 0x00000002 2 hit.bytes.2
 EOF
 RUN
+
+NAME=io malloc hex:// short invalid string no over-read
+FILE=malloc://16
+CMDS=<<EOF
+o hex://g
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
