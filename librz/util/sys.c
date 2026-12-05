@@ -838,6 +838,11 @@ RZ_API int rz_sys_cmd_str_full(const char *cmd, const char *input, char **output
 	if (!argv) {
 		return false;
 	}
+	if (argc < 1) {
+		// empty or blank command: nothing to run
+		rz_str_argv_free(argv);
+		return false;
+	}
 	RzSubprocessOpt opts = {
 		.file = argv[0],
 		.args = (const char **)&argv[1],
