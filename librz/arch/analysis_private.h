@@ -115,5 +115,6 @@ static inline void analysis_resolve_hppa_pc_link(const RzAnalysis *analysis, RzA
 }
 
 RZ_IPI RZ_OWN RzAnalysisSwitchOp *rz_analysis_hppa_switch(RZ_NONNULL RzAnalysis *analysis, ut64 addr, ut32 bv);
+RZ_IPI bool rz_analysis_xrefs_set_raw(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type);
 
 #endif // RZ_ANALYSIS_PRIVATE_H
