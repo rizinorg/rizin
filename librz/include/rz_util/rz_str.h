@@ -153,7 +153,7 @@ RZ_API bool rz_str_is_printable_limited(RZ_NONNULL const char *str, size_t size)
 RZ_API bool rz_str_is_printable_incl_newlines(const char *str);
 RZ_API char *rz_str_appendlen(char *ptr, const char *string, int slen);
 RZ_API char *rz_str_newf(const char *fmt, ...) RZ_PRINTF_CHECK(1, 2);
-RZ_API char *rz_str_newlen(const char *str, int len);
+RZ_API char *rz_str_newlen(RZ_NULLABLE const char *str, int len);
 RZ_API const char *rz_str_sysbits(const int v);
 RZ_API char *rz_str_trunc_ellipsis(const char *str, int len);
 RZ_API const char *rz_str_bool(int b);
