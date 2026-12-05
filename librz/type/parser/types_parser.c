@@ -24,6 +24,38 @@ static char *ts_node_sub_string(TSNode node, const char *cstr) {
 	return rz_str_newf("%.*s", end - start, cstr + start);
 }
 
+static void free_unstored_callable_type(CParserState *state, RzType *type) {
+	if (!type) {
+		return;
+	}
+	switch (type->kind) {
+	case RZ_TYPE_KIND_IDENTIFIER:
+		break;
+	case RZ_TYPE_KIND_POINTER:
+		free_unstored_callable_type(state, type->pointer.type);
+		break;
+	case RZ_TYPE_KIND_ARRAY:
+		free_unstored_callable_type(state, type->array.type);
+		break;
+	case RZ_TYPE_KIND_CALLABLE: {
+		RzCallable *callable = type->callable;
+		if (!callable || (callable->name && c_parser_callable_type_find(state, callable->name) == callable)) {
+			break;
+		}
+		free_unstored_callable_type(state, callable->ret);
+		void **it;
+		rz_pvector_foreach (callable->args, it) {
+			RzCallableArg *arg = *it;
+			if (arg) {
+				free_unstored_callable_type(state, arg->type);
+			}
+		}
+		rz_type_callable_free(callable);
+		break;
+	}
+	}
+}
+
 void node_malformed_error(CParserState *state, TSNode node, const char *text, const char *nodetype) {
 	rz_return_if_fail(nodetype);
 	char *string = ts_node_is_null(node) ? NULL : ts_node_string(node);
@@ -560,7 +592,7 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				RzVector *members = &struct_pair->btype->struct_data.members;
 				RzTypeStructMember memb = {
 					.name = membname,
-					.type = rz_type_clone(membtpair->type),
+					.type = rz_type_clone_shallow(membtpair->type),
 					.offset = 0, // FIXME
 					.size = bits,
 				};
@@ -587,7 +619,7 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				RzVector *members = &struct_pair->btype->struct_data.members;
 				RzTypeStructMember memb = {
 					.name = membname,
-					.type = rz_type_clone(membtpair->type),
+					.type = rz_type_clone_shallow(membtpair->type),
 					.offset = 0, // FIXME
 					.size = 0, // FIXME
 				};
@@ -1130,6 +1162,7 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 	rz_return_val_if_fail(state && text && tpair, -1);
 	rz_return_val_if_fail(!ts_node_is_null(node), -1);
 	rz_return_val_if_fail(ts_node_is_named(node), -1);
+	*tpair = NULL;
 
 	parser_debug(state, "parse_typedef_node()\n");
 
@@ -1181,6 +1214,11 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 	if (parse_type_node_single(state, typedef_type, text, &type_pair, is_const)) {
 		parser_error(state, "ERROR: parsing typedef type identifier\n");
 		node_malformed_error(state, typedef_type, text, "typedef type");
+		if (type_pair) {
+			free_unstored_callable_type(state, type_pair->type);
+			rz_type_free(type_pair->type);
+			free(type_pair);
+		}
 		return -1;
 	}
 	// Every typedef node could have multiple declarators
@@ -1188,6 +1226,9 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 	if (ts_node_is_null(typedef_declarator)) {
 		parser_error(state, "ERROR: Typedef should have at least one declarator node!\n");
 		node_malformed_error(state, node, text, "typedef");
+		free_unstored_callable_type(state, type_pair->type);
+		rz_type_free(type_pair->type);
+		free(type_pair);
 		return -1;
 	}
 
@@ -1197,6 +1238,10 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 		if (parse_type_declarator_node(state, typedef_declarator, text, &type_pair, &typedef_name)) {
 			parser_error(state, "ERROR: parsing typedef declarator\n");
 			node_malformed_error(state, typedef_declarator, text, "typedef declarator");
+			free(typedef_name);
+			free_unstored_callable_type(state, type_pair->type);
+			rz_type_free(type_pair->type);
+			free(type_pair);
 			return -1;
 		}
 
@@ -1208,6 +1253,10 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 		ParserTypePair *typedef_pair = c_parser_new_typedef(state, typedef_name, base_type_name);
 		if (!typedef_pair) {
 			parser_error(state, "Error forming RzType and RzBaseType pair out of typedef: \"%s\"\n", typedef_name);
+			free(typedef_name);
+			free_unstored_callable_type(state, type_pair->type);
+			rz_type_free(type_pair->type);
+			free(type_pair);
 			return -1;
 		}
 		// If parsing successfull completed - we store the state
@@ -1215,15 +1264,31 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 			// c_parser_new_typedef() may seed btype->type with a placeholder
 			// identifier; release it before overwriting with the resolved type.
 			rz_type_free(typedef_pair->btype->type);
-			typedef_pair->btype->type = rz_type_clone(type_pair->type);
+			typedef_pair->btype->type = rz_type_clone_shallow(type_pair->type);
 			parser_debug(state, "storing typedef \"%s\" -> \"%s\"\n", typedef_name, base_type_name);
-			c_parser_base_type_store(state, typedef_name, typedef_pair);
+			if (!c_parser_base_type_store(state, typedef_name, typedef_pair)) {
+				parser_error(state, "Error storing typedef: \"%s\"\n", typedef_name);
+				rz_type_free(typedef_pair->type);
+				rz_type_base_type_free(typedef_pair->btype);
+				free(typedef_pair);
+				free(typedef_name);
+				free_unstored_callable_type(state, type_pair->type);
+				rz_type_free(type_pair->type);
+				free(type_pair);
+				return -1;
+			}
 			// If it was a forward definition previously - remove it
 			if (c_parser_base_type_is_forward_definition(state, typedef_name)) {
 				c_parser_forward_definition_remove(state, typedef_name);
 			}
 		}
 		// FIXME: We should return multiple types at once
+		// A typedef declaration can contain multiple declarators. Only the final
+		// pair is returned to the caller; previous base types are already stored.
+		if (*tpair) {
+			rz_type_free((*tpair)->type);
+			free(*tpair);
+		}
 		*tpair = typedef_pair;
 		// c_parser_new_typedef()/c_parser_base_type_store() copy the name, so the
 		// declarator string extracted above can be released each iteration.
@@ -1318,9 +1383,9 @@ int parse_parameter_list(CParserState *state, TSNode paramlist, const char *text
 		return -1;
 	}
 	int paramlist_child_count = ts_node_named_child_count(paramlist);
-	if (paramlist_child_count < 1) {
-		node_malformed_error(state, paramlist, text, "parameter_list");
-		return -1;
+	if (paramlist_child_count == 0) {
+		// An empty parameter list is valid in a function declaration (e.g. `void f()`).
+		return 0;
 	}
 	int i;
 	for (i = 0; i < paramlist_child_count; i++) {
@@ -1782,7 +1847,23 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 		}
 		// Restore the true parent type
 		(*tpair)->type = parent_type;
-		if (!c_parser_callable_type_store(state, *identifier, naked_callable)) {
+		RzCallable *stored_callable = c_parser_callable_type_find(state, *identifier);
+		if (stored_callable) {
+			// Repeated declarations update the cached callable in place so users
+			// holding its pointer keep a valid object, and the temporary callable
+			// does not become unowned.
+			RzCallable *parsed_callable = naked_callable->callable;
+			rz_type_free(stored_callable->ret);
+			rz_pvector_free(stored_callable->args);
+			stored_callable->ret = parsed_callable->ret;
+			stored_callable->args = parsed_callable->args;
+			stored_callable->cc = parsed_callable->cc;
+			stored_callable->noret = parsed_callable->noret;
+			stored_callable->has_unspecified_parameters = parsed_callable->has_unspecified_parameters;
+			free(parsed_callable->name);
+			free(parsed_callable);
+			naked_callable->callable = stored_callable;
+		} else if (!c_parser_callable_type_store(state, *identifier, naked_callable)) {
 			parser_error(state, "ERROR: storing the new callable type: \"%s\"\n", *identifier);
 			return -1;
 		}
@@ -1799,6 +1880,7 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 		}
 
 		result = parse_type_declarator_node(state, declarator, text, tpair, identifier);
+		free(real_ident);
 	}
 	return result;
 }
@@ -1937,7 +2019,9 @@ int parse_declaration_node(CParserState *state, TSNode node, const char *text, P
 	TSNode type_declarator = ts_node_child_by_field_name(node, "declarator", 10);
 	if (!ts_node_is_null(type_declarator)) {
 		char *identifier = NULL;
-		return parse_type_declarator_node(state, type_declarator, text, tpair, &identifier);
+		result = parse_type_declarator_node(state, type_declarator, text, tpair, &identifier);
+		free(identifier);
+		return result;
 	} else {
 		result = 0;
 	}
@@ -1966,21 +2050,41 @@ int parse_type_nodes_save(CParserState *state, TSNode node, const char *text) {
 	if (!strcmp(node_type, "struct_specifier")) {
 		result = parse_struct_node(state, node, text, &tpair, false);
 		if (result || !tpair) {
+			if (tpair) {
+				free_unstored_callable_type(state, tpair->type);
+				rz_type_free(tpair->type);
+				free(tpair);
+			}
 			return -1;
 		}
 	} else if (!strcmp(node_type, "union_specifier")) {
 		result = parse_union_node(state, node, text, &tpair, false);
 		if (result || !tpair) {
+			if (tpair) {
+				free_unstored_callable_type(state, tpair->type);
+				rz_type_free(tpair->type);
+				free(tpair);
+			}
 			return -1;
 		}
 	} else if (!strcmp(node_type, "enum_specifier")) {
 		result = parse_enum_node(state, node, text, &tpair, false);
 		if (result || !tpair) {
+			if (tpair) {
+				free_unstored_callable_type(state, tpair->type);
+				rz_type_free(tpair->type);
+				free(tpair);
+			}
 			return -1;
 		}
 	} else if (!strcmp(node_type, "type_definition")) {
 		result = parse_typedef_node(state, node, text, &tpair);
 		if (result || !tpair) {
+			if (tpair) {
+				free_unstored_callable_type(state, tpair->type);
+				rz_type_free(tpair->type);
+				free(tpair);
+			}
 			return -1;
 		}
 	}
@@ -1992,6 +2096,11 @@ int parse_type_nodes_save(CParserState *state, TSNode node, const char *text) {
 	if (!strcmp(node_type, "declaration")) {
 		result = parse_declaration_node(state, node, text, &tpair);
 		if (result || !tpair) {
+			if (tpair) {
+				free_unstored_callable_type(state, tpair->type);
+				rz_type_free(tpair->type);
+				free(tpair);
+			}
 			return -1;
 		}
 	}

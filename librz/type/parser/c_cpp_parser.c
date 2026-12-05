@@ -316,7 +316,44 @@ RZ_API int rz_type_parse_string(RzTypeDB *typedb, const char *code, char **error
  */
 RZ_API void rz_type_parse_reset(RzTypeDB *typedb) {
 	rz_type_parser_free(typedb->parser);
-	typedb->parser = rz_type_parser_new();
+	typedb->parser = rz_type_parser_init(typedb->types, typedb->callables);
+	rz_type_parser_set_typedb(typedb->parser, typedb);
+}
+
+static void c_parser_free_unstored_callables(CParserState *state, RzType *type) {
+	if (!type) {
+		return;
+	}
+	switch (type->kind) {
+	case RZ_TYPE_KIND_IDENTIFIER:
+		break;
+	case RZ_TYPE_KIND_POINTER:
+		c_parser_free_unstored_callables(state, type->pointer.type);
+		break;
+	case RZ_TYPE_KIND_ARRAY:
+		c_parser_free_unstored_callables(state, type->array.type);
+		break;
+	case RZ_TYPE_KIND_CALLABLE: {
+		RzCallable *callable = type->callable;
+		if (!callable) {
+			break;
+		}
+		RzCallable *stored = callable->name ? c_parser_callable_type_find(state, callable->name) : NULL;
+		if (stored == callable) {
+			break;
+		}
+		c_parser_free_unstored_callables(state, callable->ret);
+		void **it;
+		rz_pvector_foreach (callable->args, it) {
+			RzCallableArg *arg = *it;
+			if (arg) {
+				c_parser_free_unstored_callables(state, arg->type);
+			}
+		}
+		rz_type_callable_free(callable);
+		break;
+	}
+	}
 }
 
 /**
@@ -473,17 +510,22 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_declaration_single(RzTypeParser *pars
 
 	// Filter types function prototypes and start parsing
 	int i = 0, result = 0;
+	bool parse_failed = false;
 	ParserTypePair *tpair = NULL;
 	for (i = 0; i < root_node_child_count; i++) {
 		parser_debug(parser->state, "Processing %d child...\n", i);
 		TSNode child = ts_node_named_child(root_node, i);
-		if (!parse_declaration_node(parser->state, child, code, &tpair)) {
+		// Ignore non-declaration nodes, but stop after the first declaration.
+		// A successful parse can still have other named syntax-tree nodes, so
+		// continuing here would treat those as parser failures.
+		if (!strcmp(ts_node_type(child), "declaration")) {
+			parse_failed = parse_declaration_node(parser->state, child, code, &tpair) != 0;
 			break;
 		}
 	}
 
 	// If there were errors during the parser then the result is different from 0
-	if (result || !tpair) {
+	if (result || parse_failed || !tpair) {
 		char *error_msgs = rz_strbuf_drain_nofree(parser->state->errors);
 		RZ_LOG_DEBUG("Errors:\n");
 		RZ_LOG_DEBUG("%s", error_msgs);
@@ -507,5 +549,12 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_declaration_single(RzTypeParser *pars
 	c_parser_state_reset_keep_ht(parser->state);
 	ts_tree_delete(tree);
 	ts_parser_delete(tsparser);
-	return tpair ? tpair->type : NULL;
+	RzType *type = tpair ? tpair->type : NULL;
+	if (parse_failed || result) {
+		c_parser_free_unstored_callables(parser->state, type);
+		rz_type_free(type);
+		type = NULL;
+	}
+	free(tpair);
+	return type;
 }
