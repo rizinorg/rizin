@@ -970,6 +970,11 @@ typedef struct rz_event_bin_file_del_t {
 	RzBinFile *bf;
 } RzEventBinFileDel;
 
+typedef struct rz_event_bin_object_del_t {
+	RzBinFile *bf;
+	RzBinObject *obj;
+} RzEventBinObjectDel;
+
 RZ_API RzBinImport *rz_bin_import_clone(RzBinImport *o);
 RZ_API RZ_OWN char *rz_bin_symbol_name(RZ_NONNULL RzBinSymbol *s);
 typedef void (*RzBinSymbolCallback)(RzBinObject *obj, RzBinSymbol *symbol);
