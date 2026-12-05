@@ -18,32 +18,32 @@
 #undef ATOMIC_CTYPE
 #undef ATOMIC_HAS_ARITH
 
-#if ATOMIC_TYPE == ATOMIC_TYPE_ID_BOOL
+#if ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_BOOL_
 #define Atomic_(name)    rz_atomic_bool_##name
 #define ATOMIC_PUBTYPE   RzAtomicBool
 #define ATOMIC_CTYPE     bool
 #define ATOMIC_HAS_ARITH 0
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST32
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_ST32_
 #define Atomic_(name)    rz_atomic_st32_##name
 #define ATOMIC_PUBTYPE   RzAtomicSt32
 #define ATOMIC_CTYPE     st32
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT32
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_UT32_
 #define Atomic_(name)    rz_atomic_ut32_##name
 #define ATOMIC_PUBTYPE   RzAtomicUt32
 #define ATOMIC_CTYPE     ut32
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_ST64_
 #define Atomic_(name)    rz_atomic_st64_##name
 #define ATOMIC_PUBTYPE   RzAtomicSt64
 #define ATOMIC_CTYPE     st64
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_UT64_
 #define Atomic_(name)    rz_atomic_ut64_##name
 #define ATOMIC_PUBTYPE   RzAtomicUt64
 #define ATOMIC_CTYPE     ut64
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_PTR_
 #define Atomic_(name)    rz_atomic_ptr_##name
 #define ATOMIC_PUBTYPE   RzAtomicPtr
 #define ATOMIC_CTYPE     void *
@@ -60,13 +60,13 @@
 #undef ATOMIC_BACKEND_EFFECTIVE_GCC_SYNC
 #undef ATOMIC_BACKEND_EFFECTIVE_MSVC
 #undef ATOMIC_BACKEND_EFFECTIVE_MUTEX
-#if (ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64) && !(RZ_SYS_BITS & RZ_SYS_BITS_64)
+#if (ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_ST64_ || ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_UT64_) && !(RZ_SYS_BITS & RZ_SYS_BITS_64)
 #define ATOMIC_BACKEND_EFFECTIVE_MUTEX 1
-#elif defined(ATOMIC_BACKEND_GCC_ATOMIC)
+#elif defined(RZ_ATOMIC_BACKEND_GCC_ATOMIC_)
 #define ATOMIC_BACKEND_EFFECTIVE_GCC_ATOMIC 1
-#elif defined(ATOMIC_BACKEND_GCC_SYNC)
+#elif defined(RZ_ATOMIC_BACKEND_GCC_SYNC_)
 #define ATOMIC_BACKEND_EFFECTIVE_GCC_SYNC 1
-#elif defined(ATOMIC_BACKEND_MSVC)
+#elif defined(RZ_ATOMIC_BACKEND_MSVC_)
 #define ATOMIC_BACKEND_EFFECTIVE_MSVC 1
 #else
 #define ATOMIC_BACKEND_EFFECTIVE_MUTEX 1
@@ -90,7 +90,7 @@ typedef struct {
 #else
 	pthread_mutex_t mtx;
 #endif
-#elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC) && ATOMIC_TYPE == ATOMIC_TYPE_ID_BOOL
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC) && ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_BOOL_
 	/* For Windows we need at least 32-bit storage for bools. */
 	ut32 storage;
 #else
@@ -102,7 +102,7 @@ typedef struct {
 /**
  * Define `RZ_ATOMIC_<T>_INIT(v)` static initializers.
  */
-#if ATOMIC_TYPE == ATOMIC_TYPE_ID_BOOL
+#if ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_BOOL_
 #undef RZ_ATOMIC_BOOL_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_BOOL_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -111,7 +111,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_BOOL_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST32
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_ST32_
 #undef RZ_ATOMIC_ST32_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_ST32_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -120,7 +120,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_ST32_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT32
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_UT32_
 #undef RZ_ATOMIC_UT32_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_UT32_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -129,7 +129,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_UT32_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_ST64_
 #undef RZ_ATOMIC_ST64_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_ST64_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -138,7 +138,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_ST64_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_UT64_
 #undef RZ_ATOMIC_UT64_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_UT64_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -147,7 +147,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_UT64_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
+#elif ATOMIC_TYPE == RZ_ATOMIC_TYPE_ID_PTR_
 #undef RZ_ATOMIC_PTR_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_PTR_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }

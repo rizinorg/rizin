@@ -11,12 +11,12 @@
 #include <rz_util/rz_assert.h>
 #include <stdlib.h>
 
-#if defined(ATOMIC_BACKEND_MSVC)
+#if defined(RZ_ATOMIC_BACKEND_MSVC_)
 #include <rz_windows.h>
 #include <intrin.h>
 #endif
 
-#if defined(ATOMIC_BACKEND_GCC_ATOMIC)
+#if defined(RZ_ATOMIC_BACKEND_GCC_ATOMIC_)
 /**
  * RzAtomicMemOrder's values are deliberately hand-mapped to match the
  * GCC __atomic builtin enums. This function does a static check to confirm
@@ -56,32 +56,32 @@ static int derive_gcc_atomic_cas_fail_order(int succ_order) {
  */
 #define ATOMIC_SKIP_TYPEDEF 1
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_BOOL
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_BOOL_
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_ST32
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_ST32_
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_UT32
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_UT32_
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_ST64
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_ST64_
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_UT64
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_UT64_
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_PTR
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_PTR_
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE

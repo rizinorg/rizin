@@ -57,13 +57,13 @@ extern "C" {
  * Backend selection.
  */
 #if (defined(__GNUC__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 9))) || defined(__clang__)
-#define ATOMIC_BACKEND_GCC_ATOMIC 1
+#define RZ_ATOMIC_BACKEND_GCC_ATOMIC_ 1
 #elif defined(__GNUC__)
-#define ATOMIC_BACKEND_GCC_SYNC 1
+#define RZ_ATOMIC_BACKEND_GCC_SYNC_ 1
 #elif defined(_MSC_VER)
-#define ATOMIC_BACKEND_MSVC 1
+#define RZ_ATOMIC_BACKEND_MSVC_ 1
 #else
-#define ATOMIC_BACKEND_MUTEX 1
+#define RZ_ATOMIC_BACKEND_MUTEX_ 1
 #endif
 
 /**
@@ -116,34 +116,34 @@ typedef enum {
 /**
  * Symbolic names for each atomic type, used for template instantiation.
  */
-#define ATOMIC_TYPE_ID_BOOL 1
-#define ATOMIC_TYPE_ID_ST32 2
-#define ATOMIC_TYPE_ID_UT32 3
-#define ATOMIC_TYPE_ID_ST64 4
-#define ATOMIC_TYPE_ID_UT64 5
-#define ATOMIC_TYPE_ID_PTR  6
+#define RZ_ATOMIC_TYPE_ID_BOOL_ 1
+#define RZ_ATOMIC_TYPE_ID_ST32_ 2
+#define RZ_ATOMIC_TYPE_ID_UT32_ 3
+#define RZ_ATOMIC_TYPE_ID_ST64_ 4
+#define RZ_ATOMIC_TYPE_ID_UT64_ 5
+#define RZ_ATOMIC_TYPE_ID_PTR_  6
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_BOOL
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_BOOL_
 #include <rz_util/atomic_tpl.h>
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_ST32
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_ST32_
 #include <rz_util/atomic_tpl.h>
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_UT32
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_UT32_
 #include <rz_util/atomic_tpl.h>
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_ST64
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_ST64_
 #include <rz_util/atomic_tpl.h>
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_UT64
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_UT64_
 #include <rz_util/atomic_tpl.h>
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE ATOMIC_TYPE_ID_PTR
+#define ATOMIC_TYPE RZ_ATOMIC_TYPE_ID_PTR_
 #include <rz_util/atomic_tpl.h>
 #undef ATOMIC_TYPE
 
