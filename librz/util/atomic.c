@@ -56,32 +56,32 @@ static int derive_gcc_atomic_cas_fail_order(int succ_order) {
  */
 #define ATOMIC_SKIP_TYPEDEF 1
 
-#define ATOMIC_TYPE 1
+#define ATOMIC_TYPE ATOMIC_TYPE_ID_BOOL
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE 2
+#define ATOMIC_TYPE ATOMIC_TYPE_ID_ST32
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE 3
+#define ATOMIC_TYPE ATOMIC_TYPE_ID_UT32
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE 4
+#define ATOMIC_TYPE ATOMIC_TYPE_ID_ST64
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE 5
+#define ATOMIC_TYPE ATOMIC_TYPE_ID_UT64
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE
 
-#define ATOMIC_TYPE 6
+#define ATOMIC_TYPE ATOMIC_TYPE_ID_PTR
 #include <rz_util/atomic_tpl.h>
 #include "atomic_tpl.c"
 #undef ATOMIC_TYPE

@@ -18,32 +18,32 @@
 #undef ATOMIC_CTYPE
 #undef ATOMIC_HAS_ARITH
 
-#if ATOMIC_TYPE == 1
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_BOOL
 #define Atomic_(name)    rz_atomic_bool_##name
 #define ATOMIC_PUBTYPE   RzAtomicBool
 #define ATOMIC_CTYPE     bool
 #define ATOMIC_HAS_ARITH 0
-#elif ATOMIC_TYPE == 2
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST32
 #define Atomic_(name)    rz_atomic_st32_##name
 #define ATOMIC_PUBTYPE   RzAtomicSt32
 #define ATOMIC_CTYPE     st32
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == 3
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT32
 #define Atomic_(name)    rz_atomic_ut32_##name
 #define ATOMIC_PUBTYPE   RzAtomicUt32
 #define ATOMIC_CTYPE     ut32
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == 4
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64
 #define Atomic_(name)    rz_atomic_st64_##name
 #define ATOMIC_PUBTYPE   RzAtomicSt64
 #define ATOMIC_CTYPE     st64
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == 5
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 #define Atomic_(name)    rz_atomic_ut64_##name
 #define ATOMIC_PUBTYPE   RzAtomicUt64
 #define ATOMIC_CTYPE     ut64
 #define ATOMIC_HAS_ARITH 1
-#elif ATOMIC_TYPE == 6
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
 #define Atomic_(name)    rz_atomic_ptr_##name
 #define ATOMIC_PUBTYPE   RzAtomicPtr
 #define ATOMIC_CTYPE     void *
@@ -60,7 +60,7 @@
 #undef ATOMIC_BACKEND_EFFECTIVE_GCC_SYNC
 #undef ATOMIC_BACKEND_EFFECTIVE_MSVC
 #undef ATOMIC_BACKEND_EFFECTIVE_MUTEX
-#if (ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5) && !(RZ_SYS_BITS & RZ_SYS_BITS_64)
+#if (ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64) && !(RZ_SYS_BITS & RZ_SYS_BITS_64)
 #define ATOMIC_BACKEND_EFFECTIVE_MUTEX 1
 #elif defined(ATOMIC_BACKEND_GCC_ATOMIC)
 #define ATOMIC_BACKEND_EFFECTIVE_GCC_ATOMIC 1
@@ -90,7 +90,7 @@ typedef struct {
 #else
 	pthread_mutex_t mtx;
 #endif
-#elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC) && ATOMIC_TYPE == 1
+#elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC) && ATOMIC_TYPE == ATOMIC_TYPE_ID_BOOL
 	/* For Windows we need at least 32-bit storage for bools. */
 	ut32 storage;
 #else
@@ -102,7 +102,7 @@ typedef struct {
 /**
  * Define `RZ_ATOMIC_<T>_INIT(v)` static initializers.
  */
-#if ATOMIC_TYPE == 1
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_BOOL
 #undef RZ_ATOMIC_BOOL_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_BOOL_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -111,7 +111,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_BOOL_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == 2
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST32
 #undef RZ_ATOMIC_ST32_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_ST32_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -120,7 +120,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_ST32_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == 3
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT32
 #undef RZ_ATOMIC_UT32_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_UT32_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -129,7 +129,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_UT32_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == 4
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64
 #undef RZ_ATOMIC_ST64_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_ST64_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -138,7 +138,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_ST64_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == 5
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 #undef RZ_ATOMIC_UT64_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_UT64_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }
@@ -147,7 +147,7 @@ typedef struct {
 #else
 #define RZ_ATOMIC_UT64_INIT(v) { .storage = (v) }
 #endif
-#elif ATOMIC_TYPE == 6
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
 #undef RZ_ATOMIC_PTR_INIT
 #if defined(ATOMIC_BACKEND_EFFECTIVE_MUTEX) && !__WINDOWS__
 #define RZ_ATOMIC_PTR_INIT(v) { .value = (v), .mtx = PTHREAD_MUTEX_INITIALIZER }

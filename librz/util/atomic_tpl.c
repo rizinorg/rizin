@@ -22,16 +22,16 @@
 #define ATOMIC_NATIVE_STORAGE ATOMIC_CTYPE
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_GCC_SYNC)
 /* GCC __sync builtins backend (old GCC < 4.9, non-Clang) */
-#if ATOMIC_TYPE == 6
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
 #define ATOMIC_NATIVE_STORAGE void *volatile
 #else
 #define ATOMIC_NATIVE_STORAGE volatile ATOMIC_CTYPE
 #endif
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 /* MSVC backend */
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 #define ATOMIC_NATIVE_STORAGE volatile LONGLONG
-#elif ATOMIC_TYPE == 6
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
 #define ATOMIC_NATIVE_STORAGE volatile PVOID
 #else
 #define ATOMIC_NATIVE_STORAGE volatile LONG
@@ -188,7 +188,7 @@ RZ_API bool Atomic_(compare_exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, RZ_NONNULL A
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 	/* MSVC */
 	ATOMIC_CTYPE old;
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		old = (ATOMIC_CTYPE)InterlockedCompareExchangeAcquire64(&impl->value, (LONGLONG)desired, (LONGLONG)*expected);
@@ -203,7 +203,7 @@ RZ_API bool Atomic_(compare_exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, RZ_NONNULL A
 		old = (ATOMIC_CTYPE)_InterlockedCompareExchange64(&impl->value, (LONGLONG)desired, (LONGLONG)*expected);
 		break;
 	}
-#elif ATOMIC_TYPE == 6
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		old = (ATOMIC_CTYPE)InterlockedCompareExchangePointerAcquire(&impl->value, (PVOID)desired, (PVOID)*expected);
@@ -280,7 +280,7 @@ RZ_API ATOMIC_CTYPE Atomic_(exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE
 	return old;
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 	/* MSVC */
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		return (ATOMIC_CTYPE)InterlockedExchangeAcquire64(&impl->value, (LONGLONG)value);
@@ -289,7 +289,7 @@ RZ_API ATOMIC_CTYPE Atomic_(exchange)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE
 	default:
 		return (ATOMIC_CTYPE)_InterlockedExchange64(&impl->value, (LONGLONG)value);
 	}
-#elif ATOMIC_TYPE == 6
+#elif ATOMIC_TYPE == ATOMIC_TYPE_ID_PTR
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		return (ATOMIC_CTYPE)InterlockedExchangePointerAcquire(&impl->value, (PVOID)value);
@@ -383,7 +383,7 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_add)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 	return (ATOMIC_CTYPE)__sync_fetch_and_add(&impl->value, value);
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 	/* MSVC */
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		return (ATOMIC_CTYPE)InterlockedExchangeAddAcquire64(&impl->value, (LONGLONG)value);
@@ -412,7 +412,7 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_add)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 	ATOMIC_MUTEX_LOCK(&impl->mtx);
 	ATOMIC_CTYPE old = impl->value;
 	/* Cast to unsigned to avoid signed integer overflow for st32/st64 */
-#if ATOMIC_TYPE == 2 || ATOMIC_TYPE == 3
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST32 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT32
 	impl->value = (ATOMIC_CTYPE)((ut32)impl->value + (ut32)value);
 #else
 	impl->value = (ATOMIC_CTYPE)((ut64)impl->value + (ut64)value);
@@ -442,7 +442,7 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_sub)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 	return (ATOMIC_CTYPE)__sync_fetch_and_sub(&impl->value, value);
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 	/* MSVC */
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 	LONGLONG neg = (LONGLONG)((ut64)0 - (ut64)value);
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
@@ -473,7 +473,7 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_sub)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 	ATOMIC_MUTEX_LOCK(&impl->mtx);
 	ATOMIC_CTYPE old = impl->value;
 	/* Cast to unsigned to avoid signed integer overflow for st32/st64 */
-#if ATOMIC_TYPE == 2 || ATOMIC_TYPE == 3
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST32 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT32
 	impl->value = (ATOMIC_CTYPE)((ut32)impl->value - (ut32)value);
 #else
 	impl->value = (ATOMIC_CTYPE)((ut64)impl->value - (ut64)value);
@@ -503,7 +503,7 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_and)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 	return (ATOMIC_CTYPE)__sync_fetch_and_and(&impl->value, value);
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 	/* MSVC */
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		return (ATOMIC_CTYPE)InterlockedAnd64Acquire(&impl->value, (LONGLONG)value);
@@ -557,7 +557,7 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_or)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYPE
 	return (ATOMIC_CTYPE)__sync_fetch_and_or(&impl->value, value);
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 	/* MSVC */
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		return (ATOMIC_CTYPE)InterlockedOr64Acquire(&impl->value, (LONGLONG)value);
@@ -611,7 +611,7 @@ RZ_API ATOMIC_CTYPE Atomic_(fetch_xor)(RZ_NONNULL ATOMIC_PUBTYPE *a, ATOMIC_CTYP
 	return (ATOMIC_CTYPE)__sync_fetch_and_xor(&impl->value, value);
 #elif defined(ATOMIC_BACKEND_EFFECTIVE_MSVC)
 	/* MSVC */
-#if ATOMIC_TYPE == 4 || ATOMIC_TYPE == 5
+#if ATOMIC_TYPE == ATOMIC_TYPE_ID_ST64 || ATOMIC_TYPE == ATOMIC_TYPE_ID_UT64
 	switch (order) {
 	case RZ_ATOMIC_ACQUIRE:
 		return (ATOMIC_CTYPE)InterlockedXor64Acquire(&impl->value, (LONGLONG)value);
