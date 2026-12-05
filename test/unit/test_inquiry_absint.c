@@ -1295,6 +1295,7 @@ bool all_tests() {
 	mu_run_test(test_absint_let_ite_top_cond_same_name_in_arms);
 	mu_run_test(test_absint_driver, 1);
 	mu_run_test(test_absint_driver, 8);
+	mu_run_test(test_absint_driver, 20);
 	return tests_passed != tests_run;
 }
 
