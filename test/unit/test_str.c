@@ -1084,7 +1084,18 @@ bool test_rz_str_casecmp_null(void) {
 	mu_end;
 }
 
+bool test_rz_str_newlen_null(void) {
+	// An empty RzCons buffer is returned as NULL with length 0.
+	char *s = rz_str_newlen(NULL, 0);
+	mu_assert_streq_free(s, "", "NULL with len 0 gives an empty string");
+	mu_assert_null(rz_str_newlen(NULL, 4), "NULL with len > 0 fails");
+	s = rz_str_newlen("abcdef", 3);
+	mu_assert_streq_free(s, "abc", "truncated copy");
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_rz_str_newlen_null);
 	mu_run_test(test_rz_str_newf);
 	mu_run_test(test_rz_str_casecmp_null);
 	mu_run_test(test_rz_str_replace_char_once);

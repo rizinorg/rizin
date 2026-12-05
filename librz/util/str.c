@@ -808,13 +808,15 @@ RZ_API const char *rz_str_case_nstr(RZ_NONNULL const char *s, RZ_NONNULL const c
 
 // Returns a new heap-allocated copy of str, sets str[len] to '\0'.
 // If the input str is longer than len, it will be truncated.
-RZ_API char *rz_str_newlen(const char *str, int len) {
-	if (len < 0) {
+RZ_API char *rz_str_newlen(RZ_NULLABLE const char *str, int len) {
+	if (len < 0 || (!str && len > 0)) {
 		return NULL;
 	}
 	char *buf = malloc(len + 1);
 	if (buf) {
-		memcpy(buf, str, len);
+		if (len > 0) {
+			memcpy(buf, str, len);
+		}
 		buf[len] = 0;
 	}
 	return buf;
