@@ -3,7 +3,7 @@
 
 #include <rz_egg.h>
 #include <rz_bin.h>
-#include <ctype.h>
+#include <rz_util/rz_regex.h>
 
 typedef struct egg_c_config {
 	const char *triplet; ///< `<os>-<arch>-<bits>`
@@ -16,6 +16,8 @@ typedef struct egg_c_config {
 
 // compilation environment
 typedef struct c_env_s {
+	const char *arch; ///< target architecture name (e.g. "x86", "arm").
+	const char *os; ///< target OS name (e.g. "linux", "darwin", "ios").
 	const char *asm_text_segment; ///< hardcoded `.text` segment name to use for dumping the compiled code.
 	const char *asm_text_header; ///< hardcoded header of the assembly.
 	char *exe_objcopy; ///< objcopy exec
@@ -237,6 +239,8 @@ static c_env_t *egg_c_env_new(RzPath *sys_path, const char *arch, const char *os
 		return NULL;
 	}
 
+	env->arch = arch;
+	env->os = os;
 	env->asm_text_segment = config->asm_text_segment;
 	env->asm_text_header = config->asm_text_header;
 	// heap allocated below
@@ -256,340 +260,206 @@ static c_env_t *egg_c_env_new(RzPath *sys_path, const char *arch, const char *os
 	return env;
 }
 
-static inline bool is_hws(char c) {
-	return c == ' ' || c == '\t';
-}
-
-static inline bool is_asm_ident(char c) {
-	return isalnum((unsigned char)c) || c == '_' || c == '.' || c == '$';
-}
-
-static const char *skip_hws(const char *p, const char *end) {
-	while (p < end && is_hws(*p)) {
-		p++;
-	}
-	return p;
-}
-
-static bool token_eq(const char *tok, size_t len, const char *lit) {
-	return len == strlen(lit) && !strncmp(tok, lit, len);
-}
-
-/**
- * \brief Skip optional leading assembly labels and trailing horizontal whitespace.
- * \param p Start of the trimmed line.
- * \param end End of the line (exclusive).
- * \return Pointer to the token after any leading `label:` prefixes (and whitespace), or \p p if none.
+/*
+ * Assembly filter rules for GCC/Clang GNU Assembler (GAS) `-S` output.
+ *
+ * Rules are split across three layers so adding a new architecture or object
+ * format requires only adding a table entry below:
+ *   1. Common GAS directives/labels shared by GCC and Clang across targets.
+ *   2. Object format rules (ELF, Mach-O, PE/COFF) selected by target `os`.
+ *   3. Architecture rules (x86, ARM/AArch64) selected by target `arch`.
  */
-static const char *skip_leading_label(const char *p, const char *end) {
-	const char *pos = p;
-	while (pos < end && is_asm_ident(*pos)) {
-		const char *cur = pos;
-		while (cur < end && is_asm_ident(*cur)) {
-			cur++;
+
+// Common GAS (GCC/Clang `-S`) patterns:
+// Leading label prefix(es) such as `main:` or `l1: l2: `, preserving indentation.
+static const char *const EGG_GAS_LABEL_RE =
+	"^([ \\t]*(?:[A-Za-z0-9_.$]+:[ \\t]+|[A-Za-z0-9_.$]+:[ \\t]*$)+)(.*)$";
+
+// Common GAS data-emission directives whose operands must be preserved verbatim.
+static const char *const EGG_GAS_DATA_DIR_RE =
+	"^\\.(?:ascii|asciz|string(?:8|16|32)?|byte|short|word|hword|long|int|quad|octa|value|[248]byte)(?![A-Za-z0-9_.$])";
+
+// Common GAS metadata/padding directives stripped when building flat shellcode.
+static const char *const EGG_GAS_DROP_DIR_RE =
+	"^\\.(?:size|zero|cfi[A-Za-z0-9_.$]*)(?![A-Za-z0-9_.$])";
+
+typedef struct egg_asm_format_rules_s {
+	const char *os; ///< Target OS identifier (e.g. "linux", "darwin", "windows").
+	const char *format; ///< Executable object format ("elf", "mach0", "pe").
+	const char *fold_section_re; ///< GAS section directive pattern to redirect to `.text`.
+} egg_asm_format_rules_t;
+
+// ELF (Linux/BSD) read-only data and `.text.*` COMDAT/subsections.
+#define EGG_ELF_FOLD_SECTION_RE \
+	"^(?:\\.rodata(?![A-Za-z0-9_.$])|" \
+	"\\.section[ \\t]+(?:\"(?:\\.rodata|rodata|\\.text)(?:[.$][^\"]*)?\"|" \
+	"(?:\\.rodata|rodata|\\.text)(?:[.$][^ \\t,;#/]*|(?=[ \\t,;#/]|$))))"
+
+// Mach-O (macOS/iOS) `__TEXT` read-only, literal, and code sections.
+#define EGG_MACHO_FOLD_SECTION_RE \
+	"^(?:\\.cstring(?![A-Za-z0-9_.$])|" \
+	"\\.section[ \\t]+(?:(?:\"__TEXT\"|__TEXT)[ \\t]*,[ \\t]*" \
+	"(?:\"(?:__cstring|__const|__text|__literal[0-9]+)\"|" \
+	"(?:__cstring|__const|__text|__literal[0-9]+)(?=[ \\t,;#/]|$))|" \
+	"(?:\"(?:__cstring|__const|__text|__literal[0-9]+)\"|" \
+	"(?:__cstring|__const|__text|__literal[0-9]+)(?=[ \\t,;#/]|$))))"
+
+// PE/COFF (Windows/MinGW) read-only `.rdata` and `.text$` subsections.
+#define EGG_PE_FOLD_SECTION_RE \
+	"^(?:\\.rdata(?![A-Za-z0-9_.$])|" \
+	"\\.section[ \\t]+(?:\"(?:\\.rdata|rdata|\\.text)(?:[.$][^\"]*)?\"|" \
+	"(?:\\.rdata|rdata|\\.text)(?:[.$][^ \\t,;#/]*|(?=[ \\t,;#/]|$))))"
+
+static const egg_asm_format_rules_t egg_asm_format_rules[] = {
+	{ "linux", "elf", EGG_ELF_FOLD_SECTION_RE },
+	{ "freebsd", "elf", EGG_ELF_FOLD_SECTION_RE },
+	{ "darwin", "mach0", EGG_MACHO_FOLD_SECTION_RE },
+	{ "ios", "mach0", EGG_MACHO_FOLD_SECTION_RE },
+	{ "osx", "mach0", EGG_MACHO_FOLD_SECTION_RE },
+	{ "macos", "mach0", EGG_MACHO_FOLD_SECTION_RE },
+	{ "windows", "pe", EGG_PE_FOLD_SECTION_RE },
+	{ "w32", "pe", EGG_PE_FOLD_SECTION_RE },
+};
+
+typedef struct egg_asm_arch_rules_s {
+	const char *arch; ///< Target architecture identifier (e.g. "x86", "arm").
+	const char *comment_split_re; ///< Splits a line into group 1 (code) and group 2 (comment/unclosed quote).
+	const char *stub_call_re; ///< Branch/call to runtime startup/probe stubs (`___main`, `__alloca`).
+	const char *rewrite_re; ///< Optional token-rewrite pattern (group 1 = token to replace; quoted strings skipped).
+	const char *rewrite_replacement; ///< Replacement string for group 1 of `rewrite_re`.
+} egg_asm_arch_rules_t;
+
+static const egg_asm_arch_rules_t egg_asm_arch_rules[] = {
+	{
+		/* GCC/Clang x86-32 & x86-64 GAS AT&T syntax (`#`, `;`, `//` comments; `@` is modifier). */
+		.arch = "x86",
+		.comment_split_re = "^((?:\"(?:\\\\.|[^\"\\\\])*\"|[^\"#;/]|/(?!/))*)(.*)$",
+		.stub_call_re = "^(?:call|callq|calll|jmp|jmpq)[ \\t]+(?:\"(?:\\\\.|[^\"\\\\])*\"|[^\"])*?(?<![A-Za-z0-9_.$])(?:___main|__alloca)(?![A-Za-z0-9_.$])",
+		.rewrite_re = "\"(?:\\\\.|[^\"\\\\])*\"|(?<![A-Za-z0-9_])(get_pc_thunk\\.bx)(?![A-Za-z0-9_.$])",
+		.rewrite_replacement = "__getesp__",
+	},
+	{
+		/* GCC/Clang ARM32 & AArch64 GAS syntax (`@`, `;`, `//`, and leading `#` comments). */
+		.arch = "arm",
+		.comment_split_re = "^(?|([ \\t]*)(#.*)|((?:\"(?:\\\\.|[^\"\\\\])*\"|[^\"@;/]|/(?!/))*)(.*))$",
+		.stub_call_re = "^(?:b|bl|blx)[ \\t]+(?:\"(?:\\\\.|[^\"\\\\])*\"|[^\"])*?(?<![A-Za-z0-9_.$])(?:___main|__alloca)(?![A-Za-z0-9_.$])",
+		.rewrite_re = NULL,
+		.rewrite_replacement = NULL,
+	},
+};
+
+typedef struct egg_asm_filter_ctx_s {
+	RzRegex *comment_split_re;
+	RzRegex *label_re;
+	RzRegex *data_dir_re;
+	RzRegex *drop_dir_re;
+	RzRegex *fold_section_re;
+	RzRegex *stub_call_re;
+	RzRegex *rewrite_re;
+	const char *rewrite_replacement;
+} egg_asm_filter_ctx_t;
+
+static const egg_asm_arch_rules_t *egg_find_arch_rules(const char *arch) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(egg_asm_arch_rules); i++) {
+		if (RZ_STR_EQ(egg_asm_arch_rules[i].arch, arch)) {
+			return &egg_asm_arch_rules[i];
 		}
-		if (cur < end && *cur == ':' && (cur + 1 == end || is_hws(cur[1]))) {
-			pos = skip_hws(cur + 1, end);
-			continue;
-		}
-		break;
 	}
-	return pos;
+	return NULL;
 }
 
-/**
- * \brief Check whether an assembly directive token emits literal/constant data.
- * \param tok Pointer to the directive token starting with `.`.
- * \param len Byte length of \p tok.
- * \return true if \p tok is a data-emission directive (e.g. `.string`, `.byte`), false otherwise.
- */
-static bool is_data_directive(const char *tok, size_t len) {
-	static const char *const data_dirs[] = {
-		".ascii", ".asciz", ".string", ".string8", ".string16", ".string32",
-		".byte", ".short", ".word", ".hword", ".long", ".int",
-		".quad", ".octa", ".value", ".2byte", ".4byte", ".8byte"
-	};
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(data_dirs); i++) {
-		if (token_eq(tok, len, data_dirs[i])) {
-			return true;
+static const egg_asm_format_rules_t *egg_find_format_rules(const char *os) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(egg_asm_format_rules); i++) {
+		if (RZ_STR_EQ(egg_asm_format_rules[i].os, os)) {
+			return &egg_asm_format_rules[i];
 		}
 	}
-	return false;
+	return NULL;
 }
 
-/**
- * \brief Parse a single (optionally quoted) section token up to a delimiter or comment.
- * \param p Start of the slice to parse.
- * \param end End of the line (exclusive).
- * \param out_start Receives pointer to the unquoted token start.
- * \param out_len Receives byte length of the unquoted token.
- * \return Pointer to the delimiter or end of line immediately following the token.
- */
-static const char *parse_section_token(const char *p, const char *end,
-	const char **out_start, size_t *out_len) {
-	p = skip_hws(p, end);
-	const char *start = p;
-	bool in_quote = false;
-	bool escaped = false;
-	while (p < end) {
-		if (in_quote) {
-			if (escaped) {
-				escaped = false;
-			} else if (*p == '\\') {
-				escaped = true;
-			} else if (*p == '"') {
-				in_quote = false;
-			}
-		} else if (*p == '"') {
-			in_quote = true;
-		} else if (*p == ',' || is_hws(*p) || *p == '#' || *p == ';' ||
-			(*p == '/' && p + 1 < end && p[1] == '/')) {
-			break;
-		}
-		p++;
-	}
-	const char *tok_start = start;
-	const char *tok_end = p;
-	if (tok_end - tok_start >= 2 && *tok_start == '"' && tok_end[-1] == '"') {
-		tok_start++;
-		tok_end--;
-	}
-	*out_start = tok_start;
-	*out_len = (size_t)(tok_end - tok_start);
-	return p;
+static void egg_asm_filter_ctx_fini(egg_asm_filter_ctx_t *ctx) {
+	rz_regex_free(ctx->comment_split_re);
+	rz_regex_free(ctx->label_re);
+	rz_regex_free(ctx->data_dir_re);
+	rz_regex_free(ctx->drop_dir_re);
+	rz_regex_free(ctx->fold_section_re);
+	rz_regex_free(ctx->stub_call_re);
+	rz_regex_free(ctx->rewrite_re);
 }
 
-/**
- * \brief Check whether a section name is a Mach-O `__literal<N>` section.
- * \param s Pointer to the section name slice.
- * \param len Byte length of \p s.
- * \return true if \p s is `__literal` followed by one or more ASCII digits.
- */
-static bool is_macho_literal_section(const char *s, size_t len) {
-	static const char prefix[] = "__literal";
-	const size_t plen = sizeof(prefix) - 1;
-	if (len <= plen || strncmp(s, prefix, plen) != 0) {
+static bool egg_asm_filter_ctx_init(egg_asm_filter_ctx_t *ctx, const char *arch, const char *os) {
+	memset(ctx, 0, sizeof(*ctx));
+	const egg_asm_arch_rules_t *arch_rules = egg_find_arch_rules(arch);
+	if (!arch_rules) {
+		RZ_LOG_ERROR("egg: unsupported architecture '%s' for GCC/Clang GAS assembly filtering\n", arch);
 		return false;
 	}
-	for (size_t i = plen; i < len; i++) {
-		if (!isdigit((unsigned char)s[i])) {
+	const egg_asm_format_rules_t *fmt_rules = egg_find_format_rules(os);
+	if (!fmt_rules) {
+		RZ_LOG_ERROR("egg: unsupported OS '%s' for GCC/Clang GAS assembly filtering\n", os);
+		return false;
+	}
+
+	ctx->comment_split_re = rz_regex_new(arch_rules->comment_split_re, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+	ctx->label_re = rz_regex_new(EGG_GAS_LABEL_RE, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+	ctx->data_dir_re = rz_regex_new(EGG_GAS_DATA_DIR_RE, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+	ctx->drop_dir_re = rz_regex_new(EGG_GAS_DROP_DIR_RE, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+	ctx->fold_section_re = rz_regex_new(fmt_rules->fold_section_re, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+	ctx->stub_call_re = rz_regex_new(arch_rules->stub_call_re, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+	if (arch_rules->rewrite_re) {
+		ctx->rewrite_re = rz_regex_new(arch_rules->rewrite_re, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+		ctx->rewrite_replacement = arch_rules->rewrite_replacement;
+	}
+
+	if (!ctx->comment_split_re || !ctx->label_re || !ctx->data_dir_re ||
+		!ctx->drop_dir_re || !ctx->fold_section_re || !ctx->stub_call_re ||
+		(arch_rules->rewrite_re && !ctx->rewrite_re)) {
+		egg_asm_filter_ctx_fini(ctx);
+		return false;
+	}
+	return true;
+}
+
+static bool append_with_rewrite(RzStrBuf *sb, const egg_asm_filter_ctx_t *ctx, const char *text, size_t len) {
+	if (!ctx->rewrite_re || len == 0) {
+		return rz_strbuf_append_n(sb, text, len);
+	}
+	size_t pos = 0;
+	while (pos < len) {
+		RzPVector *matches = rz_regex_match_first(ctx->rewrite_re, text, len, pos, RZ_REGEX_DEFAULT);
+		if (!matches || rz_pvector_empty(matches)) {
+			rz_pvector_free(matches);
+			return rz_strbuf_append_n(sb, text + pos, len - pos);
+		}
+		const RzRegexMatch *full = rz_pvector_at(matches, 0);
+		const RzRegexMatch *tok = rz_pvector_len(matches) > 1 ? rz_pvector_at(matches, 1) : NULL;
+		bool ok = true;
+		if (tok && tok->start != RZ_REGEX_UNSET) {
+			ok = rz_strbuf_append_n(sb, text + pos, tok->start - pos) &&
+				rz_strbuf_append(sb, ctx->rewrite_replacement);
+			pos = tok->start + tok->len;
+		} else {
+			size_t end_off = full->start + full->len;
+			ok = rz_strbuf_append_n(sb, text + pos, end_off - pos);
+			pos = end_off;
+		}
+		if (full->len == 0 && pos < len) {
+			pos++;
+		}
+		rz_pvector_free(matches);
+		if (!ok) {
 			return false;
 		}
 	}
 	return true;
 }
 
-/**
- * \brief Determine whether a `.section` argument targets a read-only/text section to fold.
- * \param args Pointer immediately after `.section`.
- * \param end End of the line (exclusive).
- * \return true if the section should be folded into `.text`, false otherwise.
- */
-static bool section_targets_text_fold(const char *args, const char *end) {
-	// Stop at trailing line comments; section names and flags may use quoted strings.
-	static const char *const sec_names[] = {
-		".rodata", "rodata", ".rdata", "rdata",
-		"__cstring", ".cstring", "__const", ".text", "__text"
-	};
-	const char *seg_start = NULL;
-	size_t seg_len = 0;
-	const char *p = parse_section_token(args, end, &seg_start, &seg_len);
-	if (seg_len == 0) {
-		return false;
+static bool append_trimmed_label(RzStrBuf *sb, const egg_asm_filter_ctx_t *ctx,
+	const char *label, size_t label_len, bool append_nl) {
+	while (label_len > 0 && (label[label_len - 1] == ' ' || label[label_len - 1] == '\t')) {
+		label_len--;
 	}
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(sec_names); i++) {
-		size_t nlen = strlen(sec_names[i]);
-		if (seg_len >= nlen && !strncmp(seg_start, sec_names[i], nlen) &&
-			(seg_len == nlen || seg_start[nlen] == '.' ||
-				seg_start[nlen] == '$')) {
-			return true;
-		}
-	}
-	if (is_macho_literal_section(seg_start, seg_len)) {
-		return true;
-	}
-	// Check Mach-O style ".section __TEXT,<sect>,..." (comma-separated segment and section).
-	const char *comma = skip_hws(p, end);
-	if (token_eq(seg_start, seg_len, "__TEXT") && comma < end && *comma == ',') {
-		const char *sect = NULL;
-		size_t sect_len = 0;
-		parse_section_token(comma + 1, end, &sect, &sect_len);
-		static const char *const macho_sects[] = {
-			"__cstring", "__const", "__text"
-		};
-		for (size_t i = 0; i < RZ_ARRAY_SIZE(macho_sects); i++) {
-			if (token_eq(sect, sect_len, macho_sects[i])) {
-				return true;
-			}
-		}
-		if (is_macho_literal_section(sect, sect_len)) {
-			return true;
-		}
-	}
-	return false;
-}
-
-/**
- * \brief Check whether a standalone identifier appears outside quotes and comments.
- * \param p Start of operand/text slice to scan.
- * \param end End of the line (exclusive).
- * \param sym NUL-terminated symbol identifier to look for.
- * \return true if \p sym occurs with non-identifier boundaries outside quotes/comments.
- */
-static bool line_has_standalone_symbol(const char *p, const char *end, const char *sym) {
-	size_t slen = strlen(sym);
-	bool in_quote = false;
-	bool escaped = false;
-	const char *cur = p;
-	while (cur < end) {
-		char c = *cur;
-		if (in_quote) {
-			if (escaped) {
-				escaped = false;
-			} else if (c == '\\') {
-				escaped = true;
-			} else if (c == '"') {
-				in_quote = false;
-			}
-			cur++;
-			continue;
-		}
-		if (c == '"') {
-			in_quote = true;
-			cur++;
-			continue;
-		}
-		if (c == '#' || c == ';' || c == '@' ||
-			(c == '/' && cur + 1 < end && cur[1] == '/')) {
-			break;
-		}
-		if ((size_t)(end - cur) >= slen && !strncmp(cur, sym, slen)) {
-			bool left_ok = (cur == p) || !is_asm_ident(cur[-1]);
-			bool right_ok = (cur + slen == end) || !is_asm_ident(cur[slen]);
-			if (left_ok && right_ok) {
-				return true;
-			}
-		}
-		cur++;
-	}
-	return false;
-}
-
-/**
- * \brief Check whether an instruction line calls or branches to a runtime startup/probe stub.
- * \param p Start of the trimmed instruction line.
- * \param end End of the line (exclusive).
- * \return true if the line invokes `___main` or `__alloca`, false otherwise.
- */
-static bool is_branch_or_call_to_stub(const char *p, const char *end) {
-	static const char *const mnemonics[] = {
-		"call", "callq", "calll", "jmp", "jmpq", "b", "bl", "blx"
-	};
-	static const char *const stubs[] = { "___main", "__alloca" };
-	const char *m_end = p;
-	while (m_end < end && !is_hws(*m_end)) {
-		m_end++;
-	}
-	if (m_end == p) {
-		return false;
-	}
-	bool is_branch = false;
-	size_t m_len = (size_t)(m_end - p);
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(mnemonics); i++) {
-		if (token_eq(p, m_len, mnemonics[i])) {
-			is_branch = true;
-			break;
-		}
-	}
-	if (!is_branch) {
-		return false;
-	}
-	const char *args = skip_hws(m_end, end);
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(stubs); i++) {
-		if (line_has_standalone_symbol(args, end, stubs[i])) {
-			return true;
-		}
-	}
-	return false;
-}
-
-/**
- * \brief Append an assembly slice while rewriting `get_pc_thunk.bx` tokens to `__getesp__`.
- * \param sb Output string buffer.
- * \param line Start of the line or label prefix to rewrite.
- * \param len Byte length of \p line.
- * \return true on success, false on allocation failure.
- */
-static bool append_with_thunk_rewrite(RzStrBuf *sb, const char *line, size_t len) {
-	static const char needle[] = "get_pc_thunk.bx";
-	static const char repl[] = "__getesp__";
-	const size_t nlen = sizeof(needle) - 1;
-	const char *end = line + len;
-	const char *cur = line;
-	bool in_quote = false;
-	bool escaped = false;
-	while (cur < end) {
-		char c = *cur;
-		if (in_quote) {
-			if (!rz_strbuf_append_n(sb, cur, 1)) {
-				return false;
-			}
-			if (escaped) {
-				escaped = false;
-			} else if (c == '\\') {
-				escaped = true;
-			} else if (c == '"') {
-				in_quote = false;
-			}
-			cur++;
-			continue;
-		}
-		if (c == '"') {
-			in_quote = true;
-			if (!rz_strbuf_append_n(sb, cur, 1)) {
-				return false;
-			}
-			cur++;
-			continue;
-		}
-		if (c == '#' || c == ';' || (c == '/' && cur + 1 < end && cur[1] == '/')) {
-			return rz_strbuf_append_n(sb, cur, (size_t)(end - cur));
-		}
-		if ((size_t)(end - cur) >= nlen && !strncmp(cur, needle, nlen)) {
-			// Allow preceding '.' (e.g. __x86.get_pc_thunk.bx).
-			bool left_ok = (cur == line) ||
-				(!isalnum((unsigned char)cur[-1]) && cur[-1] != '_');
-			bool right_ok = (cur + nlen == end) || !is_asm_ident(cur[nlen]);
-			if (left_ok && right_ok) {
-				if (!rz_strbuf_append(sb, repl)) {
-					return false;
-				}
-				cur += nlen;
-				continue;
-			}
-		}
-		if (!rz_strbuf_append_n(sb, cur, 1)) {
-			return false;
-		}
-		cur++;
-	}
-	return true;
-}
-
-/**
- * \brief Append a leading label prefix (trimmed of trailing horizontal whitespace) with thunk rewriting.
- * \param sb Output string buffer.
- * \param cur Start of the line (including any leading indentation before the label).
- * \param after_lbl Pointer immediately after the leading label(s) and trailing whitespace.
- * \param append_nl Whether to append a trailing newline after the label prefix.
- * \return true on success, false on allocation failure.
- */
-static bool append_leading_label(RzStrBuf *sb, const char *cur, const char *after_lbl, bool append_nl) {
-	const char *lbl_end = after_lbl;
-	while (lbl_end > cur && is_hws(lbl_end[-1])) {
-		lbl_end--;
-	}
-	if (!append_with_thunk_rewrite(sb, cur, (size_t)(lbl_end - cur))) {
+	if (!append_with_rewrite(sb, ctx, label, label_len)) {
 		return false;
 	}
 	if (append_nl && !rz_strbuf_append_n(sb, "\n", 1)) {
@@ -599,20 +469,32 @@ static bool append_leading_label(RzStrBuf *sb, const char *cur, const char *afte
 }
 
 /**
- * \brief Filter compiler-generated assembly for embedding into a single-section shellcode object.
+ * \brief Filter GCC/Clang GAS (`-S`) assembly for embedding into a single-section shellcode object.
  *
- * Redirects read-only data sections to \c .text, strips metadata directives (\c .size, \c .zero,
- * \c .cfi*) and runtime startup/stack-probe calls (\c ___main, \c __alloca), and rewrites
- * \c get_pc_thunk.bx references to \c __getesp__ without altering quoted string literals or
- * data-emission directives.
+ * Uses architecture-specific (\p arch: \c x86, \c arm) and object-format-specific (\p os:
+ * ELF for \c linux/\c freebsd, Mach-O for \c darwin/\c ios/\c osx/\c macos, PE/COFF for
+ * \c windows/\c w32) regex rules to redirect read-only sections to \c .text, strip GAS
+ * metadata directives (\c .size, \c .zero, \c .cfi*) and runtime startup/stack-probe calls
+ * (\c ___main, \c __alloca), and rewrite x86 PIC thunks (\c get_pc_thunk.bx -> \c __getesp__)
+ * without altering quoted string literals, comments, or data-emission directives.
  *
- * \param asm_str NUL-terminated assembly source generated by the C compiler.
- * \return Newly allocated filtered assembly string, or NULL on error.
+ * \param asm_str NUL-terminated GCC/Clang GAS assembly source.
+ * \param arch Target architecture name (\c "x86" or \c "arm").
+ * \param os Target operating system name (determines ELF/Mach-O/PE section rules).
+ * \return Newly allocated filtered assembly string, or NULL on error/unsupported target.
  */
-RZ_API RZ_OWN char *rz_egg_filter_c_assembly(RZ_NONNULL const char *asm_str) {
-	rz_return_val_if_fail(asm_str, NULL);
+RZ_API RZ_OWN char *rz_egg_filter_c_assembly(RZ_NONNULL const char *asm_str,
+	RZ_NONNULL const char *arch, RZ_NONNULL const char *os) {
+	rz_return_val_if_fail(asm_str && arch && os, NULL);
+
+	egg_asm_filter_ctx_t ctx;
+	if (!egg_asm_filter_ctx_init(&ctx, arch, os)) {
+		return NULL;
+	}
+
 	RzStrBuf *sb = rz_strbuf_new("");
 	if (!sb) {
+		egg_asm_filter_ctx_fini(&ctx);
 		return NULL;
 	}
 
@@ -620,46 +502,84 @@ RZ_API RZ_OWN char *rz_egg_filter_c_assembly(RZ_NONNULL const char *asm_str) {
 	while (*cur != '\0') {
 		const char *nl = strchr(cur, '\n');
 		size_t raw_len = nl ? (size_t)(nl - cur) : strlen(cur);
-		size_t line_len = (raw_len > 0 && cur[raw_len - 1] == '\r')
-			? raw_len - 1
-			: raw_len;
-		const char *line_end = cur + line_len;
+		size_t line_len = (raw_len > 0 && cur[raw_len - 1] == '\r') ? raw_len - 1 : raw_len;
 		const char *next_cur = nl ? nl + 1 : cur + raw_len;
-		const char *p = skip_hws(cur, line_end);
-		const char *after_lbl = skip_leading_label(p, line_end);
 
-		const char *verbatim_from = NULL;
-		if (p >= line_end || *p == '#' || *p == ';' || *p == '@' ||
-			(p + 1 < line_end && p[0] == '/' && p[1] == '/')) {
-			verbatim_from = cur;
-		} else if (after_lbl < line_end &&
-			(*after_lbl == '#' || *after_lbl == ';' || *after_lbl == '@' ||
-				(after_lbl + 1 < line_end && after_lbl[0] == '/' &&
-					after_lbl[1] == '/'))) {
-			verbatim_from = after_lbl;
-		} else if (after_lbl < line_end && *after_lbl == '.') {
-			const char *tok_end = after_lbl + 1;
-			while (tok_end < line_end && !is_hws(*tok_end) &&
-				*tok_end != ',' && *tok_end != '#' && *tok_end != ';') {
-				tok_end++;
+		if (line_len == 0) {
+			if (nl && !rz_strbuf_append_n(sb, "\n", 1)) {
+				goto oom;
 			}
-			size_t tok_len = (size_t)(tok_end - after_lbl);
-			if (is_data_directive(after_lbl, tok_len)) {
-				verbatim_from = (after_lbl > p) ? after_lbl : cur;
-			} else if (token_eq(after_lbl, tok_len, ".size") ||
-				token_eq(after_lbl, tok_len, ".zero") ||
-				(tok_len >= 4 && !strncmp(after_lbl, ".cfi", 4))) {
-				if (after_lbl > p && !append_leading_label(sb, cur, after_lbl, nl != NULL)) {
+			cur = next_cur;
+			continue;
+		}
+
+		// Split line into code prefix and trailing comment / unclosed quote tail.
+		const char *code = cur;
+		size_t code_len = line_len;
+		const char *comment = cur + line_len;
+		size_t comment_len = 0;
+		RzPVector *csplit = rz_regex_match_first(ctx.comment_split_re, cur, line_len, 0, RZ_REGEX_DEFAULT);
+		if (csplit && rz_pvector_len(csplit) >= 3) {
+			const RzRegexMatch *m_code = rz_pvector_at(csplit, 1);
+			const RzRegexMatch *m_comm = rz_pvector_at(csplit, 2);
+			code = cur + m_code->start;
+			code_len = m_code->len;
+			comment = cur + m_comm->start;
+			comment_len = m_comm->len;
+		}
+		rz_pvector_free(csplit);
+
+		// Separate optional leading GAS label(s) from the directive/instruction body.
+		const char *label = code;
+		size_t label_len = 0;
+		const char *body = code;
+		size_t body_len = code_len;
+		if (code_len > 0) {
+			RzPVector *lsplit = rz_regex_match_first(ctx.label_re, code, code_len, 0, RZ_REGEX_DEFAULT);
+			if (lsplit && rz_pvector_len(lsplit) >= 3) {
+				const RzRegexMatch *m_lbl = rz_pvector_at(lsplit, 1);
+				const RzRegexMatch *m_body = rz_pvector_at(lsplit, 2);
+				label = code + m_lbl->start;
+				label_len = m_lbl->len;
+				body = code + m_body->start;
+				body_len = m_body->len;
+			}
+			rz_pvector_free(lsplit);
+		}
+
+		// Skip leading horizontal whitespace on the body for directive/instruction matching.
+		const char *body_trim = body;
+		size_t body_trim_len = body_len;
+		while (body_trim_len > 0 && (*body_trim == ' ' || *body_trim == '\t')) {
+			body_trim++;
+			body_trim_len--;
+		}
+
+		if (body_trim_len > 0) {
+			if (rz_regex_match(ctx.data_dir_re, body_trim, body_trim_len, 0, RZ_REGEX_DEFAULT) > 0) {
+				// Preserve data-emission directive operands verbatim; rewrite only label prefix.
+				if (label_len > 0 && !append_with_rewrite(sb, &ctx, label, label_len)) {
+					goto oom;
+				}
+				if (!rz_strbuf_append_n(sb, body, (size_t)((cur + line_len) - body))) {
+					goto oom;
+				}
+				if (nl && !rz_strbuf_append_n(sb, "\n", 1)) {
 					goto oom;
 				}
 				cur = next_cur;
 				continue;
-			} else if (token_eq(after_lbl, tok_len, ".cstring") ||
-				token_eq(after_lbl, tok_len, ".rdata") ||
-				token_eq(after_lbl, tok_len, ".rodata") ||
-				(token_eq(after_lbl, tok_len, ".section") &&
-					section_targets_text_fold(tok_end, line_end))) {
-				if (after_lbl > p && !append_leading_label(sb, cur, after_lbl, true)) {
+			}
+			if (rz_regex_match(ctx.drop_dir_re, body_trim, body_trim_len, 0, RZ_REGEX_DEFAULT) > 0 ||
+				rz_regex_match(ctx.stub_call_re, body_trim, body_trim_len, 0, RZ_REGEX_DEFAULT) > 0) {
+				if (label_len > 0 && !append_trimmed_label(sb, &ctx, label, label_len, nl != NULL)) {
+					goto oom;
+				}
+				cur = next_cur;
+				continue;
+			}
+			if (rz_regex_match(ctx.fold_section_re, body_trim, body_trim_len, 0, RZ_REGEX_DEFAULT) > 0) {
+				if (label_len > 0 && !append_trimmed_label(sb, &ctx, label, label_len, true)) {
 					goto oom;
 				}
 				if (!rz_strbuf_append(sb, "\t.text") ||
@@ -669,46 +589,33 @@ RZ_API RZ_OWN char *rz_egg_filter_c_assembly(RZ_NONNULL const char *asm_str) {
 				cur = next_cur;
 				continue;
 			}
-		} else if (is_branch_or_call_to_stub(after_lbl, line_end)) {
-			if (after_lbl > p && !append_leading_label(sb, cur, after_lbl, nl != NULL)) {
-				goto oom;
-			}
-			cur = next_cur;
-			continue;
 		}
 
-		if (verbatim_from) {
-			if (verbatim_from > cur &&
-				!append_with_thunk_rewrite(sb, cur, (size_t)(verbatim_from - cur))) {
-				goto oom;
-			}
-			if (!rz_strbuf_append_n(sb, verbatim_from, (size_t)(line_end - verbatim_from))) {
-				goto oom;
-			}
-		} else if (!append_with_thunk_rewrite(sb, cur, line_len)) {
-			goto oom;
-		}
-		if (nl && !rz_strbuf_append_n(sb, "\n", 1)) {
+		if (!append_with_rewrite(sb, &ctx, code, code_len) ||
+			!rz_strbuf_append_n(sb, comment, comment_len) ||
+			(nl && !rz_strbuf_append_n(sb, "\n", 1))) {
 			goto oom;
 		}
 		cur = next_cur;
 	}
 
+	egg_asm_filter_ctx_fini(&ctx);
 	return rz_strbuf_drain(sb);
 
 oom:
 	rz_strbuf_free(sb);
+	egg_asm_filter_ctx_fini(&ctx);
 	return NULL;
 }
 
-static bool egg_append_tmp_to_assembly_file(const char *outfile_tmp, const char *assembly_file) {
+static bool egg_append_tmp_to_assembly_file(const c_env_t *env, const char *outfile_tmp, const char *assembly_file) {
 	char *buffer = rz_file_slurp(outfile_tmp, NULL);
 	if (!buffer) {
 		RZ_LOG_ERROR("egg: Could not open '%s'.\n", outfile_tmp);
 		return false;
 	}
 
-	char *filtered = rz_egg_filter_c_assembly(buffer);
+	char *filtered = rz_egg_filter_c_assembly(buffer, env->arch, env->os);
 	free(buffer);
 	if (!filtered) {
 		RZ_LOG_ERROR("egg: Failed to filter '%s'.\n", outfile_tmp);
@@ -838,7 +745,7 @@ RZ_API RZ_OWN char *rz_egg_compile_c_source(RZ_NONNULL const char *source_file, 
 	} else if (!egg_compile_c_source_to_assembly(env, source_file, outfile_tmp)) {
 		RZ_LOG_ERROR("egg: failed to compile source file: %s\n", source_file);
 		ok = false;
-	} else if (!egg_append_tmp_to_assembly_file(outfile_tmp, outfile_asm)) {
+	} else if (!egg_append_tmp_to_assembly_file(env, outfile_tmp, outfile_asm)) {
 		RZ_LOG_ERROR("egg: failed to append '%s' to %s\n", outfile_tmp, outfile_asm);
 		ok = false;
 	} else if (!egg_compile_assembly_to_object(env, outfile_asm, outfile_obj)) {
