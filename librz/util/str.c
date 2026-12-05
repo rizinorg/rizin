@@ -2349,17 +2349,43 @@ RZ_API char *rz_str_ansi_crop(const char *str, ut32 x, ut32 y, ut32 x2, ut32 y2)
 	return ret;
 }
 
-RZ_API size_t rz_str_utf8_codepoint(const char *s, size_t left) {
-	if ((*s & 0x80) != 0x80) {
+/**
+ * \brief Decodes the UTF-8 sequence starting at \p s into a code point.
+ *
+ * Decoding stops at the first byte that is not a continuation byte
+ * (this includes the NUL terminator), so a truncated sequence at the
+ * end of a string never reads past the terminator.
+ *
+ * \param s Pointer to the first byte of the sequence.
+ * \param left Number of bytes available after \p s.
+ * \return The code point, or 0 for ASCII, invalid or truncated sequences.
+ */
+RZ_API size_t rz_str_utf8_codepoint(RZ_NONNULL const char *s, size_t left) {
+	rz_return_val_if_fail(s, 0);
+	const ut8 *u = (const ut8 *)s;
+	size_t len, cp;
+	if ((u[0] & 0xe0) == 0xc0) {
+		len = 2;
+		cp = u[0] & 0x1f;
+	} else if ((u[0] & 0xf0) == 0xe0) {
+		len = 3;
+		cp = u[0] & 0xf;
+	} else if ((u[0] & 0xf8) == 0xf0) {
+		len = 4;
+		cp = u[0] & 0x7;
+	} else {
 		return 0;
-	} else if ((*s & 0xe0) == 0xc0 && left >= 1) {
-		return ((*s & 0x1f) << 6) + (*(s + 1) & 0x3f);
-	} else if ((*s & 0xf0) == 0xe0 && left >= 2) {
-		return ((*s & 0xf) << 12) + ((*(s + 1) & 0x3f) << 6) + (*(s + 2) & 0x3f);
-	} else if ((*s & 0xf8) == 0xf0 && left >= 3) {
-		return ((*s & 0x7) << 18) + ((*(s + 1) & 0x3f) << 12) + ((*(s + 2) & 0x3f) << 6) + (*(s + 3) & 0x3f);
 	}
-	return 0;
+	if (left < len - 1) {
+		return 0;
+	}
+	for (size_t i = 1; i < len; i++) {
+		if ((u[i] & 0xc0) != 0x80) {
+			return 0;
+		}
+		cp = (cp << 6) | (u[i] & 0x3f);
+	}
+	return cp;
 }
 
 RZ_API bool rz_str_char_fullwidth(const char *s, size_t left) {
