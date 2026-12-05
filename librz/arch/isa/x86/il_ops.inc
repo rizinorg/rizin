@@ -1232,7 +1232,20 @@ IL_LIFTER(lds) {
  * Cast the M to R in an unsigned cast
  */
 IL_LIFTER(lea) {
-	return x86_il_set_op(0, UNSIGNED(ins->operands[1].size * BITS_PER_BYTE, x86_il_get_memaddr(ins->operands[1].mem)));
+	// The effective address is computed in the address size (operand 1),
+	// then truncated or zero-extended to the destination size (operand 0).
+	ut32 cur_bits = analysis->bits;
+	ut32 addr_bits = ins->operands[1].size * BITS_PER_BYTE;
+	ut32 dst_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpPure *addr = x86_il_get_memaddr(ins->operands[1].mem);
+	if (addr_bits < cur_bits && dst_bits > addr_bits) {
+		addr = UNSIGNED(addr_bits, addr);
+		cur_bits = addr_bits;
+	}
+	if (dst_bits != cur_bits) {
+		addr = UNSIGNED(dst_bits, addr);
+	}
+	return x86_il_set_op(0, addr);
 }
 
 /**
@@ -1405,7 +1418,11 @@ IL_LIFTER(loopne) {
  *  - MI
  */
 IL_LIFTER(mov) {
-	return x86_il_set_op(0, x86_il_get_op(1));
+	RzILOpPure *src = x86_il_get_op(1);
+	if (ins->operands[1].type == X86_OP_REG && ins->operands[0].size != ins->operands[1].size) {
+		src = UNSIGNED(ins->operands[0].size * BITS_PER_BYTE, src);
+	}
+	return x86_il_set_op(0, src);
 }
 
 RzILOpEffect *x86_il_movs_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {

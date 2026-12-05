@@ -338,6 +338,8 @@ bool x86_il_is_gpr(X86Reg reg) {
 	return false;
 }
 
+static ut8 get_extreg_size(X86Reg reg);
+
 /**
  * \brief Get size of \p reg
  *
@@ -356,7 +358,7 @@ ut8 x86_il_get_reg_size(X86Reg reg) {
 		}
 	}
 
-	return 0;
+	return get_extreg_size(reg);
 }
 
 /**
@@ -557,22 +559,23 @@ bool is_pc_reg(X86Reg reg) {
 struct extreg_lookup_helper_t {
 	X86Reg curr_reg; ///< register being used
 	X86Reg base_reg; ///< base register for `curr_reg`
+	ut8 size; ///< register size in bits
 	RzILOpPure *(*get_handler)(X86Reg, int); ///< getter
 	RzILOpEffect *(*set_handler)(X86Reg, RzILOpPure *, int); ///< setter
 };
 
 const struct extreg_lookup_helper_t extreg_lookup_table[] = {
 	// 64-bit wide
-	extreg_lookup(, x86_il_get_gpr64, x86_il_set_gpr64)
+	extreg_lookup(, 64, x86_il_get_gpr64, x86_il_set_gpr64)
 
 	// 8-bit wide (byte)
-	extreg_lookup(B, x86_il_get_gprl, x86_il_set_gpr64)
+	extreg_lookup(B, 8, x86_il_get_gprl, x86_il_set_gprl)
 
 	// 16-bit wide (word)
-	extreg_lookup(W, x86_il_get_gpr16, x86_il_set_gpr64)
+	extreg_lookup(W, 16, x86_il_get_gpr16, x86_il_set_gpr16)
 
 	// 32-bit wide (dword)
-	extreg_lookup(D, x86_il_get_gpr32, x86_il_set_gpr64)
+	extreg_lookup(D, 32, x86_il_get_gpr32, x86_il_set_gpr32)
 };
 
 /**
@@ -588,6 +591,14 @@ int get_extreg_ind(X86Reg reg) {
 	}
 
 	return -1;
+}
+
+static ut8 get_extreg_size(X86Reg reg) {
+	int ind = get_extreg_ind(reg);
+	if (ind != -1) {
+		return extreg_lookup_table[ind].size;
+	}
+	return 0;
 }
 
 /**
@@ -641,7 +652,7 @@ RZ_IPI RzILOpEffect *x86_il_set_reg_bits(X86Reg reg, RZ_OWN RZ_NONNULL RzILOpPur
 		return entry.set_handler(get_bitness_reg(entry.index, bits), val, bits);
 	} else if ((ind = get_extreg_ind(reg)) != -1 && bits == 64) {
 		struct extreg_lookup_helper_t entry = extreg_lookup_table[ind];
-		return entry.set_handler(entry.base_reg, UNSIGNED(64, val), bits);
+		return entry.set_handler(entry.base_reg, val, bits);
 	}
 
 	return SETG(x86_registers[reg], val);

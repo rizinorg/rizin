@@ -34,15 +34,15 @@
 
 #define EFLAGS(f) x86_eflags_registers[X86_EFLAGS_##f]
 
-#define extreg_lookup(suff, getter, setter) \
-	{ X86_REG_R8##suff, X86_REG_R8, getter, setter }, \
-		{ X86_REG_R9##suff, X86_REG_R9, getter, setter }, \
-		{ X86_REG_R10##suff, X86_REG_R10, getter, setter }, \
-		{ X86_REG_R11##suff, X86_REG_R11, getter, setter }, \
-		{ X86_REG_R12##suff, X86_REG_R12, getter, setter }, \
-		{ X86_REG_R13##suff, X86_REG_R13, getter, setter }, \
-		{ X86_REG_R14##suff, X86_REG_R14, getter, setter }, \
-		{ X86_REG_R15##suff, X86_REG_R15, getter, setter },
+#define extreg_lookup(suff, size, getter, setter) \
+	{ X86_REG_R8##suff, X86_REG_R8, size, getter, setter }, \
+		{ X86_REG_R9##suff, X86_REG_R9, size, getter, setter }, \
+		{ X86_REG_R10##suff, X86_REG_R10, size, getter, setter }, \
+		{ X86_REG_R11##suff, X86_REG_R11, size, getter, setter }, \
+		{ X86_REG_R12##suff, X86_REG_R12, size, getter, setter }, \
+		{ X86_REG_R13##suff, X86_REG_R13, size, getter, setter }, \
+		{ X86_REG_R14##suff, X86_REG_R14, size, getter, setter }, \
+		{ X86_REG_R15##suff, X86_REG_R15, size, getter, setter },
 
 #define x86_il_get_reg(reg)      x86_il_get_reg_bits(reg, analysis->bits, pc)
 #define x86_il_set_reg(reg, val) x86_il_set_reg_bits(reg, val, analysis->bits)
