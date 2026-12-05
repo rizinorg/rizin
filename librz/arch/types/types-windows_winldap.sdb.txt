@@ -103,14 +103,18 @@ typedef.LDAPMessage=struct ldapmsg
 PLDAPMessage=typedef
 typedef.PLDAPMessage=struct ldapmsg*
 
-PLDAPSearch=type
+PLDAPSearch=typedef
+typedef.PLDAPSearch=void *
 type.PLDAPSearch=p
 
-PLDAPSortKeyA=type
+PLDAPSortKeyA=typedef
+typedef.PLDAPSortKeyA=void *
 type.PLDAPSortKeyA=p
 
-PLDAPSortKeyW=type
+PLDAPSortKeyW=typedef
+typedef.PLDAPSortKeyW=void *
 type.PLDAPSortKeyW=p
 
-PLDAPVLVInfo=type
+PLDAPVLVInfo=typedef
+typedef.PLDAPVLVInfo=void *
 type.PLDAPVLVInfo=p
