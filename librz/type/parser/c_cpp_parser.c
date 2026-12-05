@@ -34,12 +34,12 @@ TSLanguage *tree_sitter_c();
 CParserState *c_parser_state_new(HtSP *base_types, HtSP *callable_types) {
 	CParserState *state = RZ_NEW0(CParserState);
 	if (!base_types) {
-		state->types = ht_sp_new(HT_STR_DUP, NULL, NULL);
+		state->types = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_base_type_free);
 	} else {
 		state->types = base_types;
 	}
 	if (!callable_types) {
-		state->callables = ht_sp_new(HT_STR_DUP, NULL, NULL);
+		state->callables = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
 	} else {
 		state->callables = callable_types;
 	}
@@ -316,7 +316,8 @@ RZ_API int rz_type_parse_string(RzTypeDB *typedb, const char *code, char **error
  */
 RZ_API void rz_type_parse_reset(RzTypeDB *typedb) {
 	rz_type_parser_free(typedb->parser);
-	typedb->parser = rz_type_parser_new();
+	typedb->parser = rz_type_parser_init(typedb->types, typedb->callables);
+	rz_type_parser_set_typedb(typedb->parser, typedb);
 }
 
 /**
@@ -507,5 +508,7 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_declaration_single(RzTypeParser *pars
 	c_parser_state_reset_keep_ht(parser->state);
 	ts_tree_delete(tree);
 	ts_parser_delete(tsparser);
-	return tpair ? tpair->type : NULL;
+	RzType *ret = tpair ? tpair->type : NULL;
+	free(tpair);
+	return ret;
 }

@@ -9,6 +9,7 @@
 #include <tree_sitter/api.h>
 
 #include <types_parser.h>
+#include "../type_internal.h"
 
 // Searching and storing types in the context of the parser (types and callables hashables)
 
@@ -106,7 +107,11 @@ bool c_parser_callable_type_store(CParserState *state, RZ_NONNULL const char *na
 		return false;
 	}
 
-	ht_sp_insert(state->callables, name, type->callable);
+	RzCallable *ref = rz_type_callable_ref(type->callable);
+	if (!ref || !ht_sp_insert(state->callables, name, ref)) {
+		rz_type_callable_free(ref);
+		return false;
+	}
 	parser_debug(state, "Stored \"%s\" callable type\n", name);
 	return true;
 }
@@ -774,13 +779,11 @@ RZ_OWN RzType *c_parser_new_naked_callable(CParserState *state) {
 	if (!type) {
 		return NULL;
 	}
-	RzCallable *callable = RZ_NEW0(RzCallable);
+	RzCallable *callable = rz_type_callable_new(NULL);
 	if (!callable) {
 		free(type);
 		return NULL;
 	}
-	callable->name = NULL;
-	callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 	type->kind = RZ_TYPE_KIND_CALLABLE;
 	type->callable = callable;
 	return type;
@@ -793,8 +796,8 @@ RZ_OWN RzType *c_parser_new_naked_callable(CParserState *state) {
  * that are in the hashtable of the existing types in the parser
  * state, then it creates new RzType with the found RzCallable as a base.
  *
- * In case of the callable found in the hashtable the ownership transfer
- * doesn't happen. If not - it does.
+ * Acquires a new reference to the existing RzCallable if found in the
+ * hashtable, or creates a new one otherwise.
  *
  * \param state The parser state
  * \param name Name of the callable type to create
@@ -810,13 +813,17 @@ RZ_OWN RzType *c_parser_new_callable(CParserState *state, RZ_NONNULL const char 
 	RzCallable *callable = ht_sp_find(state->callables, name, &found);
 	if (!found || !callable) {
 		// If not found - create a new one
-		callable = RZ_NEW0(RzCallable);
+		callable = rz_type_callable_new(name);
 		if (!callable) {
 			free(type);
 			return NULL;
 		}
-		callable->name = rz_str_dup(name);
-		callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
+	} else {
+		callable = rz_type_callable_ref(callable);
+		if (!callable) {
+			free(type);
+			return NULL;
+		}
 	}
 	type->kind = RZ_TYPE_KIND_CALLABLE;
 	type->callable = callable;
@@ -833,6 +840,10 @@ RZ_OWN RzType *c_parser_new_callable(CParserState *state, RZ_NONNULL const char 
  */
 bool c_parser_new_callable_argument(CParserState *state, RZ_NONNULL RzCallable *callable, RZ_NONNULL const char *name, RZ_OWN RZ_NONNULL RzType *type) {
 	rz_return_val_if_fail(state && callable && name && type, false);
+	if (rz_type_references_callable(type, callable)) {
+		rz_type_free(type);
+		return false;
+	}
 	// At first we check if there is an argument with the same name already - error if yes
 	void **it;
 	rz_pvector_foreach (callable->args, it) {

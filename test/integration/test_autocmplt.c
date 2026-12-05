@@ -523,7 +523,7 @@ static bool test_autocmplt_global(void) {
 	mu_assert_streq(rz_pvector_at(&r->options, 1), "GCHR", "GCHR found");
 	rz_line_ns_completion_result_free(r);
 
-	rz_type_parser_free(parser);
+	rz_type_parser_free_purge(parser);
 	rz_core_free(core);
 	mu_end;
 }
