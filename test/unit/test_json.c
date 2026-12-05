@@ -5,6 +5,7 @@
 
 #include <rz_util/rz_json.h>
 #include <rz_util/rz_strbuf.h>
+#include <rz_util/rz_print.h>
 #include <float.h>
 #include <fenv.h>
 #include <locale.h>
@@ -1423,6 +1424,34 @@ static int test_json_locale() {
 	mu_end;
 }
 
+static int test_json_indent_long_colors_and_tab() {
+	// Color escape sequences and tabs longer than the 10 bytes the
+	// output buffer used to reserve per input character.
+	const char *palette[] = {
+		"\x1b[1;38;2;197;15;31m",
+		"\x1b[1;38;2;19;161;14m",
+		"\x1b[1;38;2;240;240;240m\x1b[48;2;18;18;18m",
+		"\x1b[1;38;2;193;156;0m\x1b[48;2;18;18;18m",
+		"\x1b[0m",
+		NULL
+	};
+	RzStrBuf *sb = rz_strbuf_new("[");
+	for (int i = 0; i < 64; i++) {
+		rz_strbuf_appendf(sb, "%s\"%.*s\"", i ? "," : "", i, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+	}
+	rz_strbuf_append(sb, "]");
+	char *in = rz_strbuf_drain(sb);
+	char *out = rz_print_json_indent(in, true, "  ", palette);
+	mu_assert_notnull(out, "colored output");
+	free(out);
+	out = rz_print_json_indent("[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]", false, "                                ", NULL);
+	mu_assert_notnull(out, "long tab output");
+	mu_assert_true(strstr(out, "1") != NULL, "value kept");
+	free(out);
+	free(in);
+	mu_end;
+}
+
 static int all_tests(void) {
 	size_t i;
 	for (i = 1; i < sizeof(tests) / sizeof(tests[0]); i++) {
@@ -1436,6 +1465,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_overflow_rounding);
 	mu_run_test(test_json_eq);
 	mu_run_test(test_json_locale);
+	mu_run_test(test_json_indent_long_colors_and_tab);
 	return tests_passed != tests_run;
 }
 
