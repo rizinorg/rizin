@@ -1466,6 +1466,7 @@ reread:
 			: UT64_MAX;
 		if (n == 0LL) {
 			RZ_LOG_ERROR("core: Cannot find null references.\n");
+			ret = false;
 			break;
 		}
 		switch (input[1]) {
@@ -1648,7 +1649,7 @@ beach:
 	core->num->value = search->nhits;
 	core->in_search = false;
 	rz_flag_space_pop(core->flags);
-	if (param.outmode == RZ_OUTPUT_MODE_JSON) {
+	if (ret && param.outmode == RZ_OUTPUT_MODE_JSON) {
 		rz_cons_println(core->cons, pj_string(param.pj));
 	}
 	pj_free(param.pj);

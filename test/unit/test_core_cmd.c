@@ -595,6 +595,18 @@ static bool test_type_and_signature_cmd_status(void) {
 	mu_end;
 }
 
+static bool test_search_ref_null_status(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "o malloc://16"), RZ_CMD_STATUS_OK, "open malloc");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "/r 0"), RZ_CMD_STATUS_ERROR, "/r 0 returns ERROR");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "/rj 0"), RZ_CMD_STATUS_ERROR, "/rj 0 returns ERROR");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -611,6 +623,7 @@ int all_tests() {
 	mu_run_test(test_hist_push_seq);
 	mu_run_test(test_hist_push_load);
 	mu_run_test(test_type_and_signature_cmd_status);
+	mu_run_test(test_search_ref_null_status);
 	return tests_passed != tests_run;
 }
 
