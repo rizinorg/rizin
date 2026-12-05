@@ -241,7 +241,7 @@ static bool is_go_build_info(const ut8 *magic) {
 struct scan_go_info_s {
 	RzBinFile *bf;
 	GoBuildInfo *go_info;
-	RzBinSection *section;
+	ut64 offset;
 };
 
 static ut64 scan_go_build_info(const ut8 *buf, ut64 len, void *user) {
@@ -252,15 +252,18 @@ static ut64 scan_go_build_info(const ut8 *buf, ut64 len, void *user) {
 	struct scan_go_info_s *ctx = user;
 	for (ut64 pos = 0; pos <= len - build_info_align; pos += build_info_align) {
 		if (is_go_build_info(buf + pos)) {
-			parse_go_build_info(ctx->bf, ctx->go_info, ctx->section->paddr + pos);
-			return 0;
+			parse_go_build_info(ctx->bf, ctx->go_info, ctx->offset + pos);
+			if (ctx->go_info->version) {
+				return 0;
+			}
 		}
 	}
+	ctx->offset += len;
 	return len;
 }
 
 static void find_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, RzBinSection *section) {
-	struct scan_go_info_s ctx = { bf, go_info, section };
+	struct scan_go_info_s ctx = { bf, go_info, section->paddr };
 	rz_buf_fwd_scan(bf->buf, section->paddr, section->size, scan_go_build_info, &ctx);
 }
 

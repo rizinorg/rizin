@@ -434,6 +434,45 @@ bool test_rz_bin_plugin_destroy_and_sections(void) {
 	mu_end;
 }
 
+bool test_rz_bin_golang_buildinfo_chunk_offset(void) {
+	size_t size = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/golang/go-re-sample-windows-amd64-go121.exe", &size);
+	mu_assert_notnull(data, "failed to read go-re-sample-windows-amd64-go121.exe");
+	const size_t bi_off = 0x13ce00;
+	const size_t bi_len = 416;
+	const size_t shifted_off = bi_off + 0x1000;
+	mu_assert_true(size > shifted_off + bi_len, "binary size too small for shifted buildinfo");
+
+	// Move Go 1.21 inline buildinfo past the 0x1000 rz_buf_fwd_scan chunk boundary
+	// and plant a corrupt magic header at offset 0 of .data.
+	memcpy(data + shifted_off, data + bi_off, bi_len);
+	memset(data + bi_off, 0, bi_len);
+	memcpy(data + bi_off, "\xff Go buildinf:\x00\x00", 16);
+
+	RzIO *io = rz_io_new();
+	char *uri = rz_str_newf("malloc://%" PFMTSZu, size);
+	RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_RW, 0);
+	free(uri);
+	mu_assert_notnull(desc, "failed to open malloc:// io desc");
+	mu_assert_true(rz_io_pwrite_at(io, 0, data, (int)size), "failed to write patched binary into io");
+	free(data);
+
+	RzBin *bin = rz_bin_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, desc->fd, 0, 0, false);
+	RzBinFile *bf = rz_bin_open_io(bin, &opt);
+	mu_assert_notnull(bf, "failed to open shifted Go PE via io");
+	mu_assert_notnull(bf->o, "bin object");
+	mu_assert_notnull(bf->o->info, "bin info");
+	mu_assert_notnull(bf->o->info->compiler, "compiler info");
+	mu_assert_notnull(strstr(bf->o->info->compiler, "go1.21.3"), "expected go1.21.3 compiler past 0x1000 chunk");
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -442,6 +481,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_sections_mapping);
 	mu_run_test(test_rz_bin_p2v2p);
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
+	mu_run_test(test_rz_bin_golang_buildinfo_chunk_offset);
 	return tests_passed != tests_run;
 }
 
