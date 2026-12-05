@@ -102,6 +102,7 @@ if get_option('enable_tests')
     'list',
     'log',
     'lzma',
+    'magic',
     'math',
     'mutual_info',
     'mem',

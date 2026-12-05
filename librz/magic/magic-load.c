@@ -1057,10 +1057,10 @@ bool magic_load(RZ_NONNULL RZ_BORROW RzMagic *m, RZ_NONNULL FILE *f) {
 		if (*line == '\0' || *line == '#')
 			continue;
 
-		char *newline_remover = line;
-		while (*newline_remover != '\n')
-			newline_remover++;
-		*newline_remover = '\0';
+		char *newline_remover = strchr(line, '\n');
+		if (newline_remover) {
+			*newline_remover = '\0';
+		}
 
 		if (strncmp(line, "!:mime", 6) == 0) {
 			magic_set_mimetype(m, at, ml, line);
