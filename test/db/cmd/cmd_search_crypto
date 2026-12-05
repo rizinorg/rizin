@@ -973,15 +973,16 @@ EXPECT=<<EOF
 0x005f7800 256 hit.const.5 aes_sbox
 0x005f7900 256 hit.const.6 aes_inv_sbox
 0x005f7a00 32 hit.const.7 sha256_k_le
-0x005fb0a0 32 hit.const.8 sha512_k_le
-0x005ff440 32 hit.const.9 aes_td0_le
-0x005ff840 32 hit.const.10 aes_td1_le
-0x005ffc40 32 hit.const.11 aes_td2_le
-0x00600040 32 hit.const.12 aes_td3_le
-0x00600440 32 hit.const.13 aes_te0_le
-0x00600840 32 hit.const.14 aes_te1_le
-0x00600c40 32 hit.const.15 aes_te2_le
-0x00601040 32 hit.const.16 aes_te3_le
+0x005fa100 16 hit.const.8 des_s1
+0x005fb0a0 32 hit.const.9 sha512_k_le
+0x005ff440 32 hit.const.10 aes_td0_le
+0x005ff840 32 hit.const.11 aes_td1_le
+0x005ffc40 32 hit.const.12 aes_td2_le
+0x00600040 32 hit.const.13 aes_td3_le
+0x00600440 32 hit.const.14 aes_te0_le
+0x00600840 32 hit.const.15 aes_te1_le
+0x00600c40 32 hit.const.16 aes_te2_le
+0x00601040 32 hit.const.17 aes_te3_le
 EOF
 RUN
 

@@ -4,10 +4,14 @@
 /**
  * \file cryptographic_search_constants.c
  * Find well-known cryptographic constants (ECC parameters, cipher S-boxes/T-tables,
- * hash IVs/round constants, MurmurHash3, PQC NTT roots, and DH safe primes).
+ * 3GPP baseband ciphers, hash IVs/round constants, CRC-16/32/64, MurmurHash3,
+ * PQC NTT/Montgomery constants, and DH safe primes), including 16-bit word-widened
+ * DSP byte-table layouts.
  */
 
 #include <rz_crypto/rz_aes.h>
+
+#define CRYPTO_WIDEN16_MAX_PREFIX 32
 
 typedef struct crypto_constant_t {
 	const char *name;
@@ -17,6 +21,12 @@ typedef struct crypto_constant_t {
 	size_t companion_len;
 	size_t window; ///< Forward search window size in bytes
 } CryptoConstant;
+
+typedef struct crypto_widen_source_t {
+	const char *name;
+	const ut8 *bytes;
+	size_t len;
+} CryptoWidenSource;
 
 // Elliptic curve group orders and field primes (OpenSSL ec_curve.c, PyCryptodome ECC, RFC 5639, GM/T 0003)
 static const ut8 const_secp192k1[] = {
@@ -547,6 +557,10 @@ static const ut8 const_des_tt_be[] = {
 	0x27, 0xe9, 0xd4, 0x92, 0x60, 0x9f, 0x1f, 0x29,
 	0x91, 0x7b, 0xe9, 0x06, 0x6f, 0x81, 0xb4, 0x78
 };
+static const ut8 const_des_s1[] = {
+	0x0e, 0x04, 0x0d, 0x01, 0x02, 0x0f, 0x0b, 0x08,
+	0x03, 0x0a, 0x06, 0x0c, 0x05, 0x09, 0x00, 0x07
+};
 static const ut8 const_des_ip[] = {
 	0x3a, 0x32, 0x2a, 0x22, 0x1a, 0x12, 0x0a, 0x02,
 	0x3c, 0x34, 0x2c, 0x24, 0x1c, 0x14, 0x0c, 0x04,
@@ -614,6 +628,22 @@ static const ut8 const_aria_key_rc_le[] = {
 static const ut8 const_aria_key_rc_be[] = {
 	0x51, 0x7c, 0xc1, 0xb7, 0x27, 0x22, 0x0a, 0x94,
 	0xfe, 0x13, 0xab, 0xe8, 0xfa, 0x9a, 0x6e, 0xe0
+};
+static const ut8 const_aria_c2_le[] = {
+	0xcc, 0x4a, 0xb1, 0x6d, 0x20, 0xc8, 0x21, 0x9e,
+	0xd5, 0xb1, 0x28, 0xff, 0xb0, 0xe2, 0x5d, 0xef
+};
+static const ut8 const_aria_c2_be[] = {
+	0x6d, 0xb1, 0x4a, 0xcc, 0x9e, 0x21, 0xc8, 0x20,
+	0xff, 0x28, 0xb1, 0xd5, 0xef, 0x5d, 0xe2, 0xb0
+};
+static const ut8 const_aria_c3_le[] = {
+	0x1d, 0x37, 0x92, 0xdb, 0x70, 0xe9, 0x26, 0x21,
+	0x75, 0x97, 0x24, 0x03, 0x0e, 0xc9, 0xe8, 0x04
+};
+static const ut8 const_aria_c3_be[] = {
+	0xdb, 0x92, 0x37, 0x1d, 0x21, 0x26, 0xe9, 0x70,
+	0x03, 0x24, 0x97, 0x75, 0x04, 0xe8, 0xc9, 0x0e
 };
 static const ut8 const_aria_s2_u32_le[] = {
 	0xe2, 0xe2, 0x00, 0xe2, 0x4e, 0x4e, 0x00, 0x4e,
@@ -772,6 +802,116 @@ static const ut8 const_rabbit_a_le[] = {
 static const ut8 const_rabbit_a_be[] = {
 	0x4d, 0x34, 0xd3, 0x4d, 0xd3, 0x4d, 0x34, 0xd3,
 	0x34, 0xd3, 0x4d, 0x34, 0x4d, 0x34, 0xd3, 0x4d
+};
+static const ut8 const_lea_delta_le[] = {
+	0xdb, 0xe9, 0xef, 0xc3, 0x02, 0x6b, 0x62, 0x44,
+	0x8a, 0x7c, 0xe2, 0x79, 0xec, 0x30, 0xdf, 0x78,
+	0x9e, 0xa4, 0x5e, 0x71, 0x0a, 0xda, 0x85, 0xc7,
+	0x2a, 0xf2, 0x4e, 0xe0, 0x57, 0x09, 0xc4, 0xe5
+};
+static const ut8 const_lea_delta_be[] = {
+	0xc3, 0xef, 0xe9, 0xdb, 0x44, 0x62, 0x6b, 0x02,
+	0x79, 0xe2, 0x7c, 0x8a, 0x78, 0xdf, 0x30, 0xec,
+	0x71, 0x5e, 0xa4, 0x9e, 0xc7, 0x85, 0xda, 0x0a,
+	0xe0, 0x4e, 0xf2, 0x2a, 0xe5, 0xc4, 0x09, 0x57
+};
+static const ut8 const_hight_delta[] = {
+	0x5a, 0x6d, 0x36, 0x1b, 0x0d, 0x06, 0x03, 0x41,
+	0x60, 0x30, 0x18, 0x4c, 0x66, 0x33, 0x59, 0x2c,
+	0x56, 0x2b, 0x15, 0x4a, 0x65, 0x72, 0x39, 0x1c,
+	0x4e, 0x67, 0x73, 0x79, 0x3c, 0x5e, 0x6f, 0x37,
+	0x5b, 0x2d, 0x16, 0x0b, 0x05, 0x42, 0x21, 0x50,
+	0x28, 0x54, 0x2a, 0x55, 0x6a, 0x75, 0x7a, 0x7d,
+	0x3e, 0x5f, 0x2f, 0x17, 0x4b, 0x25, 0x52, 0x29,
+	0x14, 0x0a, 0x45, 0x62, 0x31, 0x58, 0x6c, 0x76
+};
+static const ut8 const_misty1_s7[] = {
+	0x1b, 0x32, 0x33, 0x5a, 0x3b, 0x10, 0x17, 0x54,
+	0x5b, 0x1a, 0x72, 0x73, 0x6b, 0x2c, 0x66, 0x49,
+	0x1f, 0x24, 0x13, 0x6c, 0x37, 0x2e, 0x3f, 0x4a,
+	0x5d, 0x0f, 0x40, 0x56, 0x25, 0x51, 0x1c, 0x04,
+	0x0b, 0x46, 0x20, 0x0d, 0x7b, 0x35, 0x44, 0x42,
+	0x2b, 0x1e, 0x41, 0x14, 0x4b, 0x79, 0x15, 0x6f,
+	0x0e, 0x55, 0x09, 0x36, 0x74, 0x0c, 0x67, 0x53,
+	0x28, 0x0a, 0x7e, 0x38, 0x02, 0x07, 0x60, 0x29
+};
+static const ut8 const_ascon_rc[] = {
+	0xf0, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5, 0x96, 0x87,
+	0x78, 0x69, 0x5a, 0x4b
+};
+
+// 3GPP / cellular baseband ciphers (ZUC, SNOW 3G, KASUMI, GSM A5/1)
+static const ut8 const_zuc_s0[] = {
+	0x3e, 0x72, 0x5b, 0x47, 0xca, 0xe0, 0x00, 0x33,
+	0x04, 0xd1, 0x54, 0x98, 0x09, 0xb9, 0x6d, 0xcb,
+	0x7b, 0x1b, 0xf9, 0x32, 0xaf, 0x9d, 0x6a, 0xa5,
+	0xb8, 0x2d, 0xfc, 0x1d, 0x08, 0x53, 0x03, 0x90,
+	0x4d, 0x4e, 0x84, 0x99, 0xe4, 0xce, 0xd9, 0x91,
+	0xdd, 0xb6, 0x85, 0x48, 0x8b, 0x29, 0x6e, 0xac,
+	0xcd, 0xc1, 0xf8, 0x1e, 0x73, 0x43, 0x69, 0xc6,
+	0xb5, 0xbd, 0xfd, 0x39, 0x63, 0x20, 0xd4, 0x38
+};
+static const ut8 const_zuc_s1[] = {
+	0x55, 0xc2, 0x63, 0x71, 0x3b, 0xc8, 0x47, 0x86,
+	0x9f, 0x3c, 0xda, 0x5b, 0x29, 0xaa, 0xfd, 0x77,
+	0x8c, 0xc5, 0x94, 0x0c, 0xa6, 0x1a, 0x13, 0x00,
+	0xe3, 0xa8, 0x16, 0x72, 0x40, 0xf9, 0xf8, 0x42,
+	0x44, 0x26, 0x68, 0x96, 0x81, 0xd9, 0x45, 0x3e,
+	0x10, 0x76, 0xc6, 0xa7, 0x8b, 0x39, 0x43, 0xe1,
+	0x3a, 0xb5, 0x56, 0x2a, 0xc0, 0x6d, 0xb3, 0x05,
+	0x22, 0x66, 0xbf, 0xdc, 0x0b, 0xfa, 0x62, 0x48
+};
+static const ut8 const_snow3g_sq[] = {
+	0x25, 0x24, 0x73, 0x67, 0xd7, 0xae, 0x5c, 0x30,
+	0xa4, 0xee, 0x6e, 0xcb, 0x7d, 0xb5, 0x82, 0xdb,
+	0xe4, 0x8e, 0x48, 0x49, 0x4f, 0x5d, 0x6a, 0x78,
+	0x70, 0x88, 0xe8, 0x5f, 0x5e, 0x84, 0x65, 0xe2,
+	0xd8, 0xe9, 0xcc, 0xed, 0x40, 0x2f, 0x11, 0x28,
+	0x57, 0xd2, 0xac, 0xe3, 0x4a, 0x15, 0x1b, 0xb9,
+	0xb2, 0x80, 0x85, 0xa6, 0x2e, 0x02, 0x47, 0x29,
+	0x07, 0x4b, 0x0e, 0xc1, 0x51, 0xaa, 0x89, 0xd4
+};
+static const ut8 const_kasumi_s7[] = {
+	0x36, 0x32, 0x3e, 0x38, 0x16, 0x22, 0x5e, 0x60,
+	0x26, 0x06, 0x3f, 0x5d, 0x02, 0x12, 0x7b, 0x21,
+	0x37, 0x71, 0x27, 0x72, 0x15, 0x43, 0x41, 0x0c,
+	0x2f, 0x49, 0x2e, 0x1b, 0x19, 0x6f, 0x7c, 0x51,
+	0x35, 0x09, 0x79, 0x4f, 0x34, 0x3c, 0x3a, 0x30,
+	0x65, 0x7f, 0x28, 0x78, 0x68, 0x46, 0x47, 0x2b,
+	0x14, 0x7a, 0x48, 0x3d, 0x17, 0x6d, 0x0d, 0x64,
+	0x4d, 0x01, 0x10, 0x07, 0x52, 0x0a, 0x69, 0x62
+};
+static const ut8 const_kasumi_s9_le[] = {
+	0xa7, 0x00, 0xef, 0x00, 0xa1, 0x00, 0x7b, 0x01,
+	0x87, 0x01, 0x4e, 0x01, 0x09, 0x00, 0x52, 0x01,
+	0x26, 0x00, 0xe2, 0x00, 0x30, 0x00, 0x66, 0x01,
+	0xc4, 0x01, 0x81, 0x01, 0x5a, 0x00, 0x8d, 0x01,
+	0xb7, 0x00, 0xfd, 0x00, 0x93, 0x00, 0x4b, 0x01,
+	0x9f, 0x01, 0x54, 0x01, 0x33, 0x00, 0x6a, 0x01,
+	0x32, 0x01, 0xf4, 0x01, 0x06, 0x01, 0x52, 0x00,
+	0xd8, 0x00, 0x9f, 0x00, 0x64, 0x01, 0xb1, 0x00
+};
+static const ut8 const_kasumi_s9_be[] = {
+	0x00, 0xa7, 0x00, 0xef, 0x00, 0xa1, 0x01, 0x7b,
+	0x01, 0x87, 0x01, 0x4e, 0x00, 0x09, 0x01, 0x52,
+	0x00, 0x26, 0x00, 0xe2, 0x00, 0x30, 0x01, 0x66,
+	0x01, 0xc4, 0x01, 0x81, 0x00, 0x5a, 0x01, 0x8d,
+	0x00, 0xb7, 0x00, 0xfd, 0x00, 0x93, 0x01, 0x4b,
+	0x01, 0x9f, 0x01, 0x54, 0x00, 0x33, 0x01, 0x6a,
+	0x01, 0x32, 0x01, 0xf4, 0x01, 0x06, 0x00, 0x52,
+	0x00, 0xd8, 0x00, 0x9f, 0x01, 0x64, 0x00, 0xb1
+};
+static const ut8 const_a51_r1_taps_le[] = {
+	0x00, 0x20, 0x07, 0x00
+};
+static const ut8 const_a51_r3_taps_le[] = {
+	0x80, 0x00, 0x70, 0x00
+};
+static const ut8 const_a51_r1_taps_be[] = {
+	0x00, 0x07, 0x20, 0x00
+};
+static const ut8 const_a51_r3_taps_be[] = {
+	0x00, 0x70, 0x00, 0x80
 };
 
 // Hash, MAC, CRC-32, and MurmurHash3 constants
@@ -1079,6 +1219,30 @@ static const ut8 const_crc32_bzip2_be[] = {
 	0x13, 0x04, 0x76, 0xdc, 0x17, 0xc5, 0x6b, 0x6b,
 	0x1a, 0x86, 0x4d, 0xb2, 0x1e, 0x47, 0x50, 0x05
 };
+static const ut8 const_crc16_ccitt_xmodem_le[] = {
+	0x00, 0x00, 0x21, 0x10, 0x42, 0x20, 0x63, 0x30,
+	0x84, 0x40, 0xa5, 0x50, 0xc6, 0x60, 0xe7, 0x70
+};
+static const ut8 const_crc16_ccitt_xmodem_be[] = {
+	0x00, 0x00, 0x10, 0x21, 0x20, 0x42, 0x30, 0x63,
+	0x40, 0x84, 0x50, 0xa5, 0x60, 0xc6, 0x70, 0xe7
+};
+static const ut8 const_crc16_ccitt_kermit_le[] = {
+	0x00, 0x00, 0x89, 0x11, 0x12, 0x23, 0x9b, 0x32,
+	0x24, 0x46, 0xad, 0x57, 0x36, 0x65, 0xbf, 0x74
+};
+static const ut8 const_crc16_ccitt_kermit_be[] = {
+	0x00, 0x00, 0x11, 0x89, 0x23, 0x12, 0x32, 0x9b,
+	0x46, 0x24, 0x57, 0xad, 0x65, 0x36, 0x74, 0xbf
+};
+static const ut8 const_crc16_arc_le[] = {
+	0x00, 0x00, 0xc1, 0xc0, 0x81, 0xc1, 0x40, 0x01,
+	0x01, 0xc3, 0xc0, 0x03, 0x80, 0x02, 0x41, 0xc2
+};
+static const ut8 const_crc16_arc_be[] = {
+	0x00, 0x00, 0xc0, 0xc1, 0xc1, 0x81, 0x01, 0x40,
+	0xc3, 0x01, 0x03, 0xc0, 0x02, 0x80, 0xc2, 0x41
+};
 static const ut8 const_blake3_msg_perm[] = {
 	0x02, 0x06, 0x03, 0x0a, 0x07, 0x00, 0x04, 0x0d,
 	0x01, 0x0b, 0x0c, 0x05, 0x09, 0x0e, 0x0f, 0x08
@@ -1239,6 +1403,18 @@ static const ut8 const_mldsa_zetas_be[] = {
 	0x00, 0x03, 0x9e, 0x44, 0xff, 0xf4, 0x21, 0x18,
 	0xff, 0xf2, 0xa1, 0x28, 0x00, 0x07, 0x1e, 0x24
 };
+static const ut8 const_mldsa_q_le[] = {
+	0x01, 0xe0, 0x7f, 0x00
+};
+static const ut8 const_mldsa_qinv_le[] = {
+	0x01, 0x20, 0x80, 0x03
+};
+static const ut8 const_mldsa_q_be[] = {
+	0x00, 0x7f, 0xe0, 0x01
+};
+static const ut8 const_mldsa_qinv_be[] = {
+	0x03, 0x80, 0x20, 0x01
+};
 
 // Diffie-Hellman safe primes, LE 64-bit limb prefixes (RFC 3526 MODP, RFC 7919 FFDHE)
 static const ut8 const_dh_modp_2048_le[] = {
@@ -1364,6 +1540,7 @@ static const CryptoConstant crypto_constants[] = {
 	{ "des_sptrans_be", const_des_sptrans_be, sizeof(const_des_sptrans_be), NULL, 0, 0 },
 	{ "des_tt_le", const_des_tt_le, sizeof(const_des_tt_le), NULL, 0, 0 },
 	{ "des_tt_be", const_des_tt_be, sizeof(const_des_tt_be), NULL, 0, 0 },
+	{ "des_s1", const_des_s1, sizeof(const_des_s1), NULL, 0, 0 },
 	{ "des_ip", const_des_ip, sizeof(const_des_ip), NULL, 0, 0 },
 	{ "sm4_sbox", const_sm4_sbox, sizeof(const_sm4_sbox), NULL, 0, 0 },
 	{ "sm4_fk_le", const_sm4_fk_le, sizeof(const_sm4_fk_le), NULL, 0, 0 },
@@ -1376,6 +1553,10 @@ static const CryptoConstant crypto_constants[] = {
 	{ "camellia_sp1110_be", const_camellia_sp1110_be, sizeof(const_camellia_sp1110_be), NULL, 0, 0 },
 	{ "aria_key_rc_le", const_aria_key_rc_le, sizeof(const_aria_key_rc_le), NULL, 0, 0 },
 	{ "aria_key_rc_be", const_aria_key_rc_be, sizeof(const_aria_key_rc_be), NULL, 0, 0 },
+	{ "aria_c2_le", const_aria_c2_le, sizeof(const_aria_c2_le), NULL, 0, 0 },
+	{ "aria_c2_be", const_aria_c2_be, sizeof(const_aria_c2_be), NULL, 0, 0 },
+	{ "aria_c3_le", const_aria_c3_le, sizeof(const_aria_c3_le), NULL, 0, 0 },
+	{ "aria_c3_be", const_aria_c3_be, sizeof(const_aria_c3_be), NULL, 0, 0 },
 	{ "aria_s2_u32_le", const_aria_s2_u32_le, sizeof(const_aria_s2_u32_le), NULL, 0, 0 },
 	{ "aria_s2_u32_be", const_aria_s2_u32_be, sizeof(const_aria_s2_u32_be), NULL, 0, 0 },
 	{ "aria_s2", const_aria_s2, sizeof(const_aria_s2), NULL, 0, 0 },
@@ -1403,6 +1584,19 @@ static const CryptoConstant crypto_constants[] = {
 	{ "gost_magma_sbox", const_gost_magma_sbox, sizeof(const_gost_magma_sbox), NULL, 0, 0 },
 	{ "rabbit_a_le", const_rabbit_a_le, sizeof(const_rabbit_a_le), NULL, 0, 0 },
 	{ "rabbit_a_be", const_rabbit_a_be, sizeof(const_rabbit_a_be), NULL, 0, 0 },
+	{ "lea_delta_le", const_lea_delta_le, sizeof(const_lea_delta_le), NULL, 0, 0 },
+	{ "lea_delta_be", const_lea_delta_be, sizeof(const_lea_delta_be), NULL, 0, 0 },
+	{ "hight_delta", const_hight_delta, sizeof(const_hight_delta), NULL, 0, 0 },
+	{ "misty1_s7", const_misty1_s7, sizeof(const_misty1_s7), NULL, 0, 0 },
+	{ "ascon_rc", const_ascon_rc, sizeof(const_ascon_rc), NULL, 0, 0 },
+	{ "zuc_s0", const_zuc_s0, sizeof(const_zuc_s0), NULL, 0, 0 },
+	{ "zuc_s1", const_zuc_s1, sizeof(const_zuc_s1), NULL, 0, 0 },
+	{ "snow3g_sq", const_snow3g_sq, sizeof(const_snow3g_sq), NULL, 0, 0 },
+	{ "kasumi_s7", const_kasumi_s7, sizeof(const_kasumi_s7), NULL, 0, 0 },
+	{ "kasumi_s9_le", const_kasumi_s9_le, sizeof(const_kasumi_s9_le), NULL, 0, 0 },
+	{ "kasumi_s9_be", const_kasumi_s9_be, sizeof(const_kasumi_s9_be), NULL, 0, 0 },
+	{ "a51_taps_le", const_a51_r1_taps_le, sizeof(const_a51_r1_taps_le), const_a51_r3_taps_le, sizeof(const_a51_r3_taps_le), 256 },
+	{ "a51_taps_be", const_a51_r1_taps_be, sizeof(const_a51_r1_taps_be), const_a51_r3_taps_be, sizeof(const_a51_r3_taps_be), 256 },
 	{ "md2_s", const_md2_s, sizeof(const_md2_s), NULL, 0, 0 },
 	{ "md5_h0_le", const_md5_h0_le, sizeof(const_md5_h0_le), NULL, 0, 0 },
 	{ "md5_h0_be", const_md5_h0_be, sizeof(const_md5_h0_be), NULL, 0, 0 },
@@ -1460,6 +1654,12 @@ static const CryptoConstant crypto_constants[] = {
 	{ "crc32c_be", const_crc32c_be, sizeof(const_crc32c_be), NULL, 0, 0 },
 	{ "crc32_bzip2_le", const_crc32_bzip2_le, sizeof(const_crc32_bzip2_le), NULL, 0, 0 },
 	{ "crc32_bzip2_be", const_crc32_bzip2_be, sizeof(const_crc32_bzip2_be), NULL, 0, 0 },
+	{ "crc16_ccitt_xmodem_le", const_crc16_ccitt_xmodem_le, sizeof(const_crc16_ccitt_xmodem_le), NULL, 0, 0 },
+	{ "crc16_ccitt_xmodem_be", const_crc16_ccitt_xmodem_be, sizeof(const_crc16_ccitt_xmodem_be), NULL, 0, 0 },
+	{ "crc16_ccitt_kermit_le", const_crc16_ccitt_kermit_le, sizeof(const_crc16_ccitt_kermit_le), NULL, 0, 0 },
+	{ "crc16_ccitt_kermit_be", const_crc16_ccitt_kermit_be, sizeof(const_crc16_ccitt_kermit_be), NULL, 0, 0 },
+	{ "crc16_arc_le", const_crc16_arc_le, sizeof(const_crc16_arc_le), NULL, 0, 0 },
+	{ "crc16_arc_be", const_crc16_arc_be, sizeof(const_crc16_arc_be), NULL, 0, 0 },
 	{ "blake3_msg_perm", const_blake3_msg_perm, sizeof(const_blake3_msg_perm), NULL, 0, 0 },
 	{ "fnv1a_64_basis_le", const_fnv1a_64_basis_le, sizeof(const_fnv1a_64_basis_le), NULL, 0, 0 },
 	{ "fnv1a_64_basis_be", const_fnv1a_64_basis_be, sizeof(const_fnv1a_64_basis_be), NULL, 0, 0 },
@@ -1496,6 +1696,10 @@ static const CryptoConstant crypto_constants[] = {
 	{ "mldsa_zetas_mont_be", const_mldsa_zetas_mont_be, sizeof(const_mldsa_zetas_mont_be), NULL, 0, 0 },
 	{ "mldsa_zetas_le", const_mldsa_zetas_le, sizeof(const_mldsa_zetas_le), NULL, 0, 0 },
 	{ "mldsa_zetas_be", const_mldsa_zetas_be, sizeof(const_mldsa_zetas_be), NULL, 0, 0 },
+	{ "mldsa_mont_le", const_mldsa_q_le, sizeof(const_mldsa_q_le), const_mldsa_qinv_le, sizeof(const_mldsa_qinv_le), 256 },
+	{ "mldsa_mont_le", const_mldsa_qinv_le, sizeof(const_mldsa_qinv_le), const_mldsa_q_le, sizeof(const_mldsa_q_le), 256 },
+	{ "mldsa_mont_be", const_mldsa_q_be, sizeof(const_mldsa_q_be), const_mldsa_qinv_be, sizeof(const_mldsa_qinv_be), 256 },
+	{ "mldsa_mont_be", const_mldsa_qinv_be, sizeof(const_mldsa_qinv_be), const_mldsa_q_be, sizeof(const_mldsa_q_be), 256 },
 	{ "dh_modp_2048_le", const_dh_modp_2048_le, sizeof(const_dh_modp_2048_le), NULL, 0, 0 },
 	{ "dh_modp_3072_le", const_dh_modp_3072_le, sizeof(const_dh_modp_3072_le), NULL, 0, 0 },
 	{ "dh_modp_4096_le", const_dh_modp_4096_le, sizeof(const_dh_modp_4096_le), NULL, 0, 0 },
@@ -1504,13 +1708,109 @@ static const CryptoConstant crypto_constants[] = {
 	{ "dh_ffdhe_4096_le", const_dh_ffdhe_4096_le, sizeof(const_dh_ffdhe_4096_le), NULL, 0, 0 },
 };
 
+// Byte-array tables also matched one byte per 16-bit word (LE and BE) for 16-bit word-addressed DSPs.
+static const CryptoWidenSource crypto_widen16_tables[] = {
+	{ "aes_sbox", RZ_AES_SBOX, sizeof(RZ_AES_SBOX) },
+	{ "aes_inv_sbox", RZ_AES_INV_SBOX, sizeof(RZ_AES_INV_SBOX) },
+	{ "aes_rcon", const_aes_rcon, sizeof(const_aes_rcon) },
+	{ "rc2_pitable", const_rc2_pitable, sizeof(const_rc2_pitable) },
+	{ "des_s1", const_des_s1, sizeof(const_des_s1) },
+	{ "des_ip", const_des_ip, sizeof(const_des_ip) },
+	{ "sm4_sbox", const_sm4_sbox, sizeof(const_sm4_sbox) },
+	{ "aria_s2", const_aria_s2, sizeof(const_aria_s2) },
+	{ "aria_inv_s2", const_aria_inv_s2, sizeof(const_aria_inv_s2) },
+	{ "twofish_q0", const_twofish_q0, sizeof(const_twofish_q0) },
+	{ "twofish_q1", const_twofish_q1, sizeof(const_twofish_q1) },
+	{ "serpent_sbox", const_serpent_sbox, sizeof(const_serpent_sbox) },
+	{ "gost_pi_sbox", const_gost_pi_sbox, sizeof(const_gost_pi_sbox) },
+	{ "gost_magma_sbox", const_gost_magma_sbox, sizeof(const_gost_magma_sbox) },
+	{ "hight_delta", const_hight_delta, sizeof(const_hight_delta) },
+	{ "misty1_s7", const_misty1_s7, sizeof(const_misty1_s7) },
+	{ "ascon_rc", const_ascon_rc, sizeof(const_ascon_rc) },
+	{ "zuc_s0", const_zuc_s0, sizeof(const_zuc_s0) },
+	{ "zuc_s1", const_zuc_s1, sizeof(const_zuc_s1) },
+	{ "snow3g_sq", const_snow3g_sq, sizeof(const_snow3g_sq) },
+	{ "kasumi_s7", const_kasumi_s7, sizeof(const_kasumi_s7) },
+	{ "md2_s", const_md2_s, sizeof(const_md2_s) },
+	{ "blake2_sigma", const_blake2_sigma, sizeof(const_blake2_sigma) },
+	{ "blake3_msg_perm", const_blake3_msg_perm, sizeof(const_blake3_msg_perm) },
+};
+
+#define CRYPTO_CONSTANTS_TOTAL (RZ_ARRAY_SIZE(crypto_constants) + 2 * RZ_ARRAY_SIZE(crypto_widen16_tables))
+
+typedef struct crypto_index_entry_t {
+	CryptoConstant c;
+	bool align2; ///< Require 2-byte aligned offset (for 16-bit DSP word-widened tables)
+} CryptoIndexEntry;
+
 typedef struct crypto_constants_index_t {
 	ut64 b0b1_bits[1024]; ///< 65536-bit exact presence bitmap for (b0 << 8) | b1
 	ut16 b0_start[256];
 	ut16 b0_end[256];
-	const CryptoConstant *entries[RZ_ARRAY_SIZE(crypto_constants)];
+	CryptoIndexEntry entries[CRYPTO_CONSTANTS_TOTAL];
+	char *owned_names[2 * RZ_ARRAY_SIZE(crypto_widen16_tables)];
+	ut8 *owned_bufs[2 * RZ_ARRAY_SIZE(crypto_widen16_tables)];
+	size_t n_owned;
 	size_t min_len;
 } CryptoConstantsIndex;
+
+static void crypto_constants_index_free(CryptoConstantsIndex *idx) {
+	if (!idx) {
+		return;
+	}
+	for (size_t i = 0; i < idx->n_owned; i++) {
+		free(idx->owned_names[i]);
+		free(idx->owned_bufs[i]);
+	}
+	free(idx);
+}
+
+static void crypto_constants_index_insert(CryptoConstantsIndex *idx, size_t *count, const CryptoConstant *c, bool align2) {
+	ut16 key = ((ut16)c->bytes[0] << 8) | c->bytes[1];
+	idx->b0b1_bits[key >> 6] |= 1ULL << (key & 63);
+	idx->min_len = RZ_MIN(idx->min_len, c->len);
+	// Insertion sort by (bytes[0] ASC, len DESC)
+	size_t j = (*count)++;
+	while (j > 0) {
+		const CryptoIndexEntry *prev = &idx->entries[j - 1];
+		if (prev->c.bytes[0] < c->bytes[0] ||
+			(prev->c.bytes[0] == c->bytes[0] && prev->c.len >= c->len)) {
+			break;
+		}
+		idx->entries[j] = *prev;
+		j--;
+	}
+	idx->entries[j].c = *c;
+	idx->entries[j].align2 = align2;
+}
+
+static bool crypto_constants_index_add_widened(CryptoConstantsIndex *idx, size_t *count,
+	const CryptoWidenSource *src, bool lo_first) {
+	size_t prefix_len = RZ_MIN(src->len, CRYPTO_WIDEN16_MAX_PREFIX);
+	size_t wide_len = prefix_len * 2;
+	ut8 *buf = calloc(1, wide_len);
+	if (!buf) {
+		return false;
+	}
+	char *name = rz_str_newf("%s_%s", src->name, lo_first ? "w16le" : "w16be");
+	if (!name) {
+		free(buf);
+		return false;
+	}
+	for (size_t k = 0; k < prefix_len; k++) {
+		buf[2 * k + (lo_first ? 0 : 1)] = src->bytes[k];
+	}
+	idx->owned_names[idx->n_owned] = name;
+	idx->owned_bufs[idx->n_owned] = buf;
+	idx->n_owned++;
+	CryptoConstant c = {
+		.name = name,
+		.bytes = buf,
+		.len = wide_len,
+	};
+	crypto_constants_index_insert(idx, count, &c, true);
+	return true;
+}
 
 /**
  * \brief Build the two-byte bitmap and per-first-byte sorted lookup index.
@@ -1524,38 +1824,26 @@ static CryptoConstantsIndex *crypto_constants_index_new(void) {
 	if (!idx) {
 		return NULL;
 	}
-	const size_t n = RZ_ARRAY_SIZE(crypto_constants);
+	size_t count = 0;
 	idx->min_len = SIZE_MAX;
-	for (size_t i = 0; i < n; i++) {
-		const CryptoConstant *c = &crypto_constants[i];
-		ut16 key = ((ut16)c->bytes[0] << 8) | c->bytes[1];
-		idx->b0b1_bits[key >> 6] |= 1ULL << (key & 63);
-		idx->min_len = RZ_MIN(idx->min_len, c->len);
-		// Insertion sort by (bytes[0] ASC, len DESC)
-		size_t j = i;
-		while (j > 0) {
-			const CryptoConstant *prev = idx->entries[j - 1];
-			if (prev->bytes[0] < c->bytes[0] ||
-				(prev->bytes[0] == c->bytes[0] && prev->len >= c->len)) {
-				break;
-			}
-			idx->entries[j] = prev;
-			j--;
-		}
-		idx->entries[j] = c;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(crypto_constants); i++) {
+		crypto_constants_index_insert(idx, &count, &crypto_constants[i], false);
 	}
-	for (size_t i = 0; i < n; i++) {
-		ut8 b0 = idx->entries[i]->bytes[0];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(crypto_widen16_tables); i++) {
+		if (!crypto_constants_index_add_widened(idx, &count, &crypto_widen16_tables[i], true) ||
+			!crypto_constants_index_add_widened(idx, &count, &crypto_widen16_tables[i], false)) {
+			crypto_constants_index_free(idx);
+			return NULL;
+		}
+	}
+	for (size_t i = 0; i < count; i++) {
+		ut8 b0 = idx->entries[i].c.bytes[0];
 		if (idx->b0_end[b0] == 0) {
 			idx->b0_start[b0] = (ut16)i;
 		}
 		idx->b0_end[b0] = (ut16)(i + 1);
 	}
 	return idx;
-}
-
-static void crypto_constants_index_free(CryptoConstantsIndex *idx) {
-	free(idx);
 }
 
 static RzSearchHit *constants_find(const CryptoConstantsIndex *idx, ut64 address, const ut8 *bytes, size_t n_bytes) {
@@ -1569,8 +1857,9 @@ static RzSearchHit *constants_find(const CryptoConstantsIndex *idx, ut64 address
 		return NULL;
 	}
 	for (ut16 i = idx->b0_start[b0]; i < idx->b0_end[b0]; i++) {
-		const CryptoConstant *c = idx->entries[i];
-		if (b1 != c->bytes[1] || n_bytes < c->len || memcmp(bytes, c->bytes, c->len)) {
+		const CryptoIndexEntry *e = &idx->entries[i];
+		const CryptoConstant *c = &e->c;
+		if ((e->align2 && (address & 1)) || b1 != c->bytes[1] || n_bytes < c->len || memcmp(bytes, c->bytes, c->len)) {
 			continue;
 		}
 		if (c->companion) {
