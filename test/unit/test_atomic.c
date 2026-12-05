@@ -476,6 +476,157 @@ bool test_atomic_concurrency(void) {
 	mu_end;
 }
 
+/**
+ * CAS stress test.
+ *
+ * Exercises compare_exchange under contention for all six types:
+ * 	- St32/Ut32/St64/Ut64 via a retry-loop increment
+ *  - Bool as a CAS-spinlock
+ *  - Ptr via a lock-free stack push.
+ *
+ * Every resulting count should equal `n_threads * ITERS_PER_THREAD`.
+ */
+#define CAS_STRESS_MAX_ATTEMPTS 10000000
+
+typedef struct cas_stress_node_t {
+	struct cas_stress_node_t *next;
+} CasStressNode;
+
+typedef struct {
+	RzAtomicSt32 counter_st32;
+	RzAtomicUt32 counter_ut32;
+	RzAtomicSt64 counter_st64;
+	RzAtomicUt64 counter_ut64;
+	RzAtomicPtr stack_head; // A simple lock-free stack
+
+	RzAtomicBool lock; // CAS-based spinlock protecting `unprotected_counter`
+	int unprotected_counter;
+
+	volatile bool timed_out;
+	volatile bool alloc_failed;
+} CasStressCtx;
+
+static void *cas_stress_worker(void *user) {
+	CasStressCtx *ctx = (CasStressCtx *)user;
+	for (int i = 0; i < ITERS_PER_THREAD; i++) {
+		int attempts = 0;
+		st32 expected_st32 = rz_atomic_st32_load(&ctx->counter_st32, RZ_ATOMIC_RELAXED);
+		while (!rz_atomic_st32_compare_exchange(&ctx->counter_st32, &expected_st32, expected_st32 + 1, RZ_ATOMIC_SEQ_CST)) {
+			if (++attempts > CAS_STRESS_MAX_ATTEMPTS) {
+				ctx->timed_out = true;
+				return NULL;
+			}
+		}
+
+		attempts = 0;
+		ut32 expected_ut32 = rz_atomic_ut32_load(&ctx->counter_ut32, RZ_ATOMIC_RELAXED);
+		while (!rz_atomic_ut32_compare_exchange(&ctx->counter_ut32, &expected_ut32, expected_ut32 + 1, RZ_ATOMIC_SEQ_CST)) {
+			if (++attempts > CAS_STRESS_MAX_ATTEMPTS) {
+				ctx->timed_out = true;
+				return NULL;
+			}
+		}
+
+		attempts = 0;
+		st64 expected_st64 = rz_atomic_st64_load(&ctx->counter_st64, RZ_ATOMIC_RELAXED);
+		while (!rz_atomic_st64_compare_exchange(&ctx->counter_st64, &expected_st64, expected_st64 + 1, RZ_ATOMIC_SEQ_CST)) {
+			if (++attempts > CAS_STRESS_MAX_ATTEMPTS) {
+				ctx->timed_out = true;
+				return NULL;
+			}
+		}
+
+		attempts = 0;
+		ut64 expected_ut64 = rz_atomic_ut64_load(&ctx->counter_ut64, RZ_ATOMIC_RELAXED);
+		while (!rz_atomic_ut64_compare_exchange(&ctx->counter_ut64, &expected_ut64, expected_ut64 + 1, RZ_ATOMIC_SEQ_CST)) {
+			if (++attempts > CAS_STRESS_MAX_ATTEMPTS) {
+				ctx->timed_out = true;
+				return NULL;
+			}
+		}
+
+		attempts = 0;
+		bool expected_lock = false;
+		while (!rz_atomic_bool_compare_exchange(&ctx->lock, &expected_lock, true, RZ_ATOMIC_SEQ_CST)) {
+			expected_lock = false; // CAS failure sets expected_lock = true, must reset before retrying
+			if (++attempts > CAS_STRESS_MAX_ATTEMPTS) {
+				ctx->timed_out = true;
+				return NULL;
+			}
+		}
+		ctx->unprotected_counter++;
+		rz_atomic_bool_store(&ctx->lock, false, RZ_ATOMIC_SEQ_CST);
+
+		CasStressNode *node = RZ_NEW(CasStressNode);
+		if (!node) {
+			ctx->alloc_failed = true;
+			return NULL;
+		}
+		attempts = 0;
+		void *expected_head = rz_atomic_ptr_load(&ctx->stack_head, RZ_ATOMIC_RELAXED);
+		do {
+			node->next = expected_head;
+			if (++attempts > CAS_STRESS_MAX_ATTEMPTS) {
+				ctx->timed_out = true;
+				free(node);
+				return NULL;
+			}
+		} while (!rz_atomic_ptr_compare_exchange(&ctx->stack_head, &expected_head, node, RZ_ATOMIC_SEQ_CST));
+	}
+	return NULL;
+}
+
+bool test_atomic_cas_stress(void) {
+	CasStressCtx ctx = { 0 };
+	rz_atomic_st32_init(&ctx.counter_st32, 0);
+	rz_atomic_ut32_init(&ctx.counter_ut32, 0);
+	rz_atomic_st64_init(&ctx.counter_st64, 0);
+	rz_atomic_ut64_init(&ctx.counter_ut64, 0);
+	rz_atomic_bool_init(&ctx.lock, false);
+	rz_atomic_ptr_init(&ctx.stack_head, NULL);
+
+	int n_threads = 2 * (int)rz_th_physical_core_number();
+	RzThread **threads = RZ_NEWS(RzThread *, n_threads);
+	mu_assert_notnull(threads, "RZ_NEWS threads");
+	for (int i = 0; i < n_threads; i++) {
+		threads[i] = rz_th_new(cas_stress_worker, &ctx);
+		mu_assert_notnull(threads[i], "rz_th_new");
+	}
+	for (int i = 0; i < n_threads; i++) {
+		rz_th_wait(threads[i]);
+		rz_th_free(threads[i]);
+	}
+	free(threads);
+
+	mu_assert_false(ctx.timed_out, "compare_exchange retry loop did not get stuck");
+	mu_assert_false(ctx.alloc_failed, "CasStressNode allocation did not fail");
+
+	ut64 expected = (ut64)n_threads * ITERS_PER_THREAD;
+	mu_assert_eq(rz_atomic_st32_load(&ctx.counter_st32, RZ_ATOMIC_SEQ_CST), (st32)expected, "st32 exact count via CAS retry loop");
+	mu_assert_eq(rz_atomic_ut32_load(&ctx.counter_ut32, RZ_ATOMIC_SEQ_CST), (ut32)expected, "ut32 exact count via CAS retry loop");
+	mu_assert_eq(rz_atomic_st64_load(&ctx.counter_st64, RZ_ATOMIC_SEQ_CST), (st64)expected, "st64 exact count via CAS retry loop");
+	mu_assert_eq(rz_atomic_ut64_load(&ctx.counter_ut64, RZ_ATOMIC_SEQ_CST), expected, "ut64 exact count via CAS retry loop");
+	mu_assert_eq((ut64)ctx.unprotected_counter, expected, "bool-cas-spinlock-protected counter exact count under contention");
+
+	ut64 n_nodes = 0;
+	CasStressNode *node = (CasStressNode *)rz_atomic_ptr_load(&ctx.stack_head, RZ_ATOMIC_SEQ_CST);
+	while (node) {
+		CasStressNode *next = node->next;
+		free(node);
+		node = next;
+		n_nodes++;
+	}
+	mu_assert_eq(n_nodes, expected, "ptr-cas treiber stack has exactly one node per push");
+
+	rz_atomic_st32_fini(&ctx.counter_st32);
+	rz_atomic_ut32_fini(&ctx.counter_ut32);
+	rz_atomic_st64_fini(&ctx.counter_st64);
+	rz_atomic_ut64_fini(&ctx.counter_ut64);
+	rz_atomic_bool_fini(&ctx.lock);
+	rz_atomic_ptr_fini(&ctx.stack_head);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_atomic_bool);
 	mu_run_test(test_atomic_ptr);
@@ -488,6 +639,7 @@ int all_tests() {
 	mu_run_test(test_atomic_msgpass_st64);
 	mu_run_test(test_atomic_msgpass_ptr);
 	mu_run_test(test_atomic_concurrency);
+	mu_run_test(test_atomic_cas_stress);
 	return tests_passed != tests_run;
 }
 
