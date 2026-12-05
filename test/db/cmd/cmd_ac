@@ -830,3 +830,27 @@ impl_rust_any::Dog_as_rust_any::Pet:
      0 vtable 0x512f8 @ +0x0 size:+0x20
 EOF
 RUN
+
+NAME=Detect stripped Rust ELF64 language
+FILE=bins/elf/rust_stripped
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     rust
+stripped true
+EOF
+RUN
+
+NAME=Detect stripped Rust PE64 language
+FILE=bins/pe/rust_stripped.exe
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     rust
+stripped true
+EOF
+RUN
