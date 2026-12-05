@@ -546,6 +546,11 @@ RZ_API void rz_big_lshift(RzNumBig *b, RzNumBig *a, size_t nbits) {
 	rz_big_assign(b, a);
 	/* Handle shift in multiples of word-size */
 	const int nbits_pr_word = (RZ_BIG_WORD_SIZE * 8);
+	if (nbits >= (size_t)RZ_BIG_ARRAY_SIZE * nbits_pr_word) {
+		/* every bit is shifted out; also keeps nwords in int range */
+		_lshift_word(b, RZ_BIG_ARRAY_SIZE);
+		return;
+	}
 	int nwords = nbits / nbits_pr_word;
 	if (nwords != 0) {
 		_lshift_word(b, nwords);
@@ -570,6 +575,11 @@ RZ_API void rz_big_rshift(RzNumBig *b, RzNumBig *a, size_t nbits) {
 	rz_big_assign(b, a);
 	/* Handle shift in multiples of word-size */
 	const int nbits_pr_word = (RZ_BIG_WORD_SIZE * 8);
+	if (nbits >= (size_t)RZ_BIG_ARRAY_SIZE * nbits_pr_word) {
+		/* every bit is shifted out; also keeps nwords in int range */
+		_rshift_word(b, RZ_BIG_ARRAY_SIZE);
+		return;
+	}
 	int nwords = nbits / nbits_pr_word;
 	if (nwords != 0) {
 		_rshift_word(b, nwords);
