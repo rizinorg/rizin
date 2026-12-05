@@ -79,7 +79,8 @@ RZ_API RZ_OWN char *rz_base16_encode_dyn(RZ_NONNULL const ut8 *src, size_t n) {
 /**
  * \brief Decode a Base-16 string into binary form.
  * \param[out] dest Output buffer for decoded bytes.
- *                  Must have at least (\c strlen(src) / 2) + 1 bytes.
+ *                  Must have at least ((\c strlen(src) + 1) / 2) + 1 bytes
+ *                  (the decoded bytes plus the NUL terminator).
  * \param[in]  src  NUL-terminated Base-16 string.
  * \return Number of decoded bytes on success,
  *         or a negative value if an odd number of nibbles was parsed,
@@ -121,7 +122,7 @@ RZ_API RZ_OWN ut8 *rz_base16_decode_dyn(RZ_NONNULL const char *src, st64 len) {
 		return NULL;
 	}
 
-	st64 cap = (len / 2) + 1;
+	st64 cap = ((len + 1) / 2) + 1;
 	ut8 *buf = (ut8 *)malloc((size_t)cap);
 	if (!buf) {
 		return NULL;
