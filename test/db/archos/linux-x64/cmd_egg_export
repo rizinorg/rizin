@@ -1,0 +1,39 @@
+NAME=gx - native x86-64 compile, static archive, and runnable binary from emulateme.x86
+FILE=bins/elf/emulateme.x86
+CMDS=<<EOF
+gx gx_out_linux_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)"
+gxj gx_out_linux_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)" ~{.library}
+gxj gx_out_linux_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)" ~{.binary}
+gx gx_out_linux_x64 0x00173f40:53 "uint64_t base_of_encoded_value(uint8_t enc, void *obj)" regs=rdi=0xff ~symbol
+! ./gx_out_linux_x64/base_of_encoded_value
+! rm -rf gx_out_linux_x64
+EOF
+EXPECT=<<EOF
+symbol: fde_cmp (28 bytes)
+asm: gx_out_linux_x64/fde_cmp_code.S
+header: gx_out_linux_x64/fde_cmp.h
+main: gx_out_linux_x64/fde_cmp_main.c
+object: gx_out_linux_x64/fde_cmp_code.o
+library: gx_out_linux_x64/libfde_cmp.a
+binary: gx_out_linux_x64/fde_cmp
+gx_out_linux_x64/libfde_cmp.a
+gx_out_linux_x64/fde_cmp
+symbol: base_of_encoded_value (53 bytes)
+0x0
+EOF
+RUN
+
+NAME=gx - export and execute emulateme.x86 decrypt with preserved .data RIP-relative offsets
+FILE=bins/elf/emulateme.x86
+CMDS=<<EOF
+gx gx_out_decrypt 0x1006f5:0xc6,0x1a10b0:0x20 "int decrypt(const char *key)" preserve_offsets=true writable=true ~symbol
+! sh -c '(echo "#include <stdio.h>"; echo "#include \"decrypt.h\""; echo "int main(void) { putchar(48 + decrypt(\"AAAAAAAAAAAAAAAA\")); putchar(10); return 0; }") > gx_out_decrypt/call_bad.c && cc -I gx_out_decrypt gx_out_decrypt/call_bad.c gx_out_decrypt/libdecrypt.a -o gx_out_decrypt/call_bad && ./gx_out_decrypt/call_bad'
+! sh -c '(echo "#include <stdio.h>"; echo "#include \"decrypt.h\""; echo "int main(void) { putchar(48 + decrypt(\"AAAAAAAAAAAAAAAW\")); putchar(10); return 0; }") > gx_out_decrypt/call_ok.c && cc -I gx_out_decrypt gx_out_decrypt/call_ok.c gx_out_decrypt/libdecrypt.a -o gx_out_decrypt/call_ok && ./gx_out_decrypt/call_ok'
+! rm -rf gx_out_decrypt
+EOF
+EXPECT=<<EOF
+symbol: decrypt (230 bytes)
+0
+1
+EOF
+RUN
