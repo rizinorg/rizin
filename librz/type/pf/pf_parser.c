@@ -141,14 +141,14 @@ static int decode_sleb128(const ut8 *buf, int max, st64 *out) {
 	ut8 byte = 0;
 	while (i < max && sh < 64) {
 		byte = buf[i++];
-		r |= (st64)(byte & 0x7f) << sh;
+		r |= (st64)((ut64)(byte & 0x7f) << sh);
 		sh += 7;
 		if (!(byte & 0x80)) {
 			break;
 		}
 	}
 	if (sh < 64 && (byte & 0x40)) {
-		r |= -(1LL << sh);
+		r |= (st64)(UT64_MAX << sh);
 	}
 	*out = r;
 	return i;
