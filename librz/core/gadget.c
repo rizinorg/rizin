@@ -1311,6 +1311,11 @@ static bool print_gadget_hitlist(const RzCore *core, RzPVector /*<RzCoreAsmHit *
 			free(asmop_str);
 			asmop_str = new_str;
 		}
+		if (asmop_hex_str && context->max_bytes && strlen(asmop_hex_str) > context->max_bytes * 2) {
+			char *trunc_str = rz_str_newf("%.*s...", (int)(context->max_bytes * 2), asmop_hex_str);
+			free(asmop_hex_str);
+			asmop_hex_str = trunc_str;
+		}
 		if (!context->ret_val) {
 			rz_table_add_rowf(state->d.t, "Xss", addr, asmop_hex_str, asmop_str);
 		}
