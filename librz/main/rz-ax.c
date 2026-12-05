@@ -814,11 +814,16 @@ dotherax:
 		return true;
 	} else if (has_flag(flags, RZ_AX_FLAG_BASE64_DECODE)) { // -D
 		int n = strlen(str);
-		ut8 *out = calloc(1, n / 4 * 3 + 1);
+		// Decoding 4 base64 chars yields up to 3 bytes, so the output
+		// can be larger than n / 4 * 3 when n is not a multiple of 4.
+		size_t outsz = 1 + 3 * (n / 4) + (3 * (n % 4 + 1)) / 4;
+		ut8 *out = calloc(1, outsz);
 		if (out) {
 			n = rz_base64_decode(out, str, n);
-			fwrite(out, n, 1, stdout);
-			fflush(stdout);
+			if (n >= 0) {
+				fwrite(out, n, 1, stdout);
+				fflush(stdout);
+			}
 			free(out);
 		}
 		return true;
