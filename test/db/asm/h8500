@@ -138,3 +138,4 @@ d "xorc.b #0x11:8, tp" 04116f
 d "xorc.b #0x1111:16, tp" 0c11116f
 d "mov:i #0x2000:16, r7" 5f2000
 d "dsub r1, r0" a100b0
+d "mov:l.b @0x63:8, r6" 0c66636e

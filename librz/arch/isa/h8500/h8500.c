@@ -462,7 +462,11 @@ static bool operand_parse(const ut8 *buf, size_t pat_index, int len,
 
 	if (pat & Crr) {
 		op->rn = b & MASK_Rrr;
-		ins->operand_size = get_ccr_describe(op->rn)->sz;
+		const CCRDescribe *ccr = get_ccr_describe(op->rn);
+		if (!ccr) {
+			return false;
+		}
+		ins->operand_size = ccr->sz;
 		op->flags = AddrREG | Crr;
 	}
 
