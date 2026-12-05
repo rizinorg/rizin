@@ -216,11 +216,11 @@ static ut32 encodeBitMasksWithSize(ut64 imm, ut32 reg_size) {
 }
 
 static inline ut32 encode1reg(ArmOp *op) {
-	return op->operands[0].reg << 24;
+	return (ut32)op->operands[0].reg << 24;
 }
 
 static inline ut32 encode2regs(ArmOp *op) {
-	return (op->operands[1].reg & 0x7) << 29 | (op->operands[1].reg & 0x18) << 13 | encode1reg(op);
+	return ((ut32)(op->operands[1].reg & 0x7) << 29) | ((ut32)(op->operands[1].reg & 0x18) << 13) | encode1reg(op);
 }
 
 static inline ut32 encodeImm9(ut32 n) {
@@ -358,7 +358,7 @@ static ut32 cmp(ArmOp *op) {
 		return UT32_MAX;
 	}
 
-	data = k | (op->operands[0].reg & 0x18) << 13 | op->operands[0].reg << 29 | op->operands[1].reg << 8;
+	data = (ut32)k | ((ut32)(op->operands[0].reg & 0x18) << 13) | ((ut32)op->operands[0].reg << 29) | ((ut32)op->operands[1].reg << 8);
 
 	if (op->operands[2].type != ARM_SHIFT) {
 		data |= op->operands[2].shift_amount << 18 | op->operands[2].shift << 14;
@@ -594,10 +594,10 @@ static ut32 branch(ArmOp *op, ut64 addr, int k) {
 			int m = (n & 0xff00) >> 8;
 			n &= 0xff;
 			data = k;
-			data |= n << 24;
-			data |= m << 16;
-			data |= h << 8;
-			data |= t;
+			data |= (ut32)n << 24;
+			data |= (ut32)m << 16;
+			data |= (ut32)h << 8;
+			data |= (ut32)t;
 		}
 	} else {
 		n = op->operands[0].reg;
@@ -608,8 +608,8 @@ static ut32 branch(ArmOp *op, ut64 addr, int k) {
 		int h = n >> 8;
 		n &= 0xff;
 		data = k;
-		data |= n << 24;
-		data |= h << 16;
+		data |= (ut32)n << 24;
+		data |= (ut32)h << 16;
 	}
 	return data;
 }
@@ -627,17 +627,17 @@ static ut32 bdot(ArmOp *op, ut64 addr, int k) {
 		if (n < 0) {
 			n *= -1;
 			a = (n << 3) - 1;
-			data |= (0xff - a) << 24;
+			data |= (ut32)(0xff - a) << 24;
 
 			a = calcNegOffset(n, 5);
-			data |= a << 16;
+			data |= (ut32)a << 16;
 
 			a = calcNegOffset(n, 13);
-			data |= a << 8;
+			data |= (ut32)a << 8;
 		} else {
-			data |= (n & 31) << 27;
-			data |= (0xff & (n >> 5)) << 16;
-			data |= (0xff & (n >> 13)) << 8;
+			data |= (ut32)(n & 31) << 27;
+			data |= (ut32)(0xff & (n >> 5)) << 16;
+			data |= (ut32)(0xff & (n >> 13)) << 8;
 		}
 	}
 
@@ -817,7 +817,7 @@ static ut32 logical(ArmOp *op, bool invert, LogicalOp opc) {
 
 		data |= op->operands[0].reg;
 		data |= op->operands[1].reg << 5;
-		data |= (opc & 3) << 29;
+		data |= (ut32)(opc & 3) << 29;
 
 		ut32 imm_orig = op->operands[2].immediate;
 		ut32 imm_mask = encodeBitMasksWithSize(invert ? ~imm_orig : imm_orig, is64bit ? 64 : 32);
@@ -837,7 +837,7 @@ static ut32 logical(ArmOp *op, bool invert, LogicalOp opc) {
 		data |= op->operands[0].reg;
 		data |= op->operands[1].reg << 5;
 		data |= op->operands[2].reg << 16;
-		data |= (opc & 3) << 29;
+		data |= (ut32)(opc & 3) << 29;
 
 		if (op->operands_count == 4) {
 			Operand shift_op = op->operands[3];
@@ -889,9 +889,9 @@ static ut32 adr(ArmOp *op, int addr) {
 	ut8 b0 = at;
 	ut8 b1 = (at >> 3) & 0xff;
 	ut8 b2 = (at >> (8 + 7)) & 0xff;
-	data += b0 << 29;
-	data += b1 << 16;
-	data += b2 << 24;
+	data += (ut32)b0 << 29;
+	data += (ut32)b1 << 16;
+	data += (ut32)b2 << 24;
 	return data;
 }
 
@@ -918,8 +918,8 @@ static ut32 exception(ArmOp *op, ut32 k) {
 	if (op->operands[0].type == ARM_CONSTANT) {
 		int n = op->operands[0].immediate;
 		data = k;
-		data += (((n / 8) & 0xff) << 16);
-		data += n << 29; //((n >> 8) << 8);
+		data += (((ut32)(n / 8) & 0xff) << 16);
+		data += (ut32)n << 29; //((n >> 8) << 8);
 	}
 	return data;
 }
@@ -939,7 +939,7 @@ static ut32 arithmetic(ArmOp *op, int k) {
 	}
 	data = k;
 	data += encode1reg(op);
-	data += (op->operands[1].reg & 7) << (24 + 5);
+	data += (ut32)(op->operands[1].reg & 7) << (24 + 5);
 	data += (op->operands[1].reg >> 3) << 16;
 	if (op->operands[2].type & ARM_GPR) {
 		data += op->operands[2].reg << 8;
