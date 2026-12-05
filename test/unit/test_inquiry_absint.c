@@ -18,8 +18,8 @@ typedef struct test_absint_t {
 	 * to lift, which leaves successors uninterpreted but still records the edges to them and their entry states.
 	 */
 	const RzILCacheBlock *handmade;
-	RzSetS *preserved; ///< If non-null, the preserved registers answered for every call info request.
-	RzAbsIntCalleeInfo callee_info;
+	HtSP *cc_preserved; ///< If non-null, holds the single calling convention "test".
+	RzVector cc_addrs; ///< Maps the callee of every test, TEST_CALLEE, to "test".
 } TestInterp;
 
 static RzAbsIntIOReadResult io_read(RzAbsIntIOReadRequest *req, void *user) {
@@ -43,15 +43,11 @@ static RzAbsIntLiftBlockResult lift_block(ut64 addr, const RzILCacheBlock **bloc
 	return RZ_ABSINT_LIFT_BLOCK_RESULT_FAILED;
 }
 
-static RzAbsIntCallInfoResult call_info(ut64 addr, const RzAbsIntCalleeInfo **info_out, void *user) {
-	TestInterp *interp = user;
-	*info_out = &interp->callee_info;
-	return RZ_ABSINT_CALL_INFO_RESULT_OK;
-}
+#define TEST_CALLEE 0x11000 ///< Address every call of the call clobber tests goes to
 
 /**
  * \param cc_preserved If non-null, calls clobber by calling convention and this is the comma-separated list
- *        of registers preserved by every callee. Otherwise, calls clobber everything.
+ *        of registers preserved by the callee at TEST_CALLEE. Otherwise, calls clobber everything.
  */
 static TestInterp *interp_new_cc(const char *arch, int bits, ut64 baddr, const char *url, const char *cc_preserved) {
 	// for debugging, uncomment:
@@ -74,12 +70,18 @@ static TestInterp *interp_new_cc(const char *arch, int bits, ut64 baddr, const c
 		.io_read = io_read,
 		.lift_block = lift_block
 	};
-	interp->preserved = NULL;
 	if (cc_preserved) {
-		interp->preserved = rz_str_split_dupset(cc_preserved, ",", true);
-		interp->callee_info.preserved = interp->preserved;
+		interp->cc_preserved = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_set_s_free);
+		ht_sp_insert(interp->cc_preserved, "test", rz_str_split_dupset(cc_preserved, ",", true));
+		RzAbsIntCCEntry e = { .addr = TEST_CALLEE, .cc = ht_sp_find_kv(interp->cc_preserved, "test", NULL)->key };
+		rz_vector_init(&interp->cc_addrs, sizeof(RzAbsIntCCEntry), NULL, NULL);
+		rz_vector_push(&interp->cc_addrs, &e);
 		config.clobber_policy = RZ_ABSINT_CLOBBER_BY_CC;
-		config.call_info = call_info;
+		config.cc_info = (RzAbsIntCCInfo){
+			.fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_ALL,
+			.addrs = &interp->cc_addrs,
+			.preserved = interp->cc_preserved
+		};
 	}
 	interp->inst = rz_absint_instance_new(interp->analysis, &config);
 	RzIODesc *desc = rz_io_open_at(interp->io, url, RZ_PERM_RX, 0644, baddr, NULL);
@@ -96,7 +98,8 @@ static TestInterp *interp_new(const char *arch, int bits, ut64 baddr, const char
 
 static void interp_free(TestInterp *interp) {
 	rz_absint_instance_free(interp->inst);
-	rz_set_s_free(interp->preserved);
+	rz_vector_fini(&interp->cc_addrs);
+	ht_sp_free(interp->cc_preserved);
 	rz_il_cache_free(interp->il_cache);
 	rz_core_free(interp->core);
 	free(interp);

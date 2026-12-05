@@ -198,39 +198,37 @@ typedef enum rz_absint_lift_block_result_t {
 	RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK ///< interpreter is signaled to stop
 } RzAbsIntLiftBlockResult;
 
-typedef enum rz_absint_call_info_result_t {
-	RZ_ABSINT_CALL_INFO_RESULT_OK, ///< info_out is filled
-	RZ_ABSINT_CALL_INFO_RESULT_FAILED, ///< no information is available, everything must be considered clobbered
-	RZ_ABSINT_CALL_INFO_RESULT_BREAK ///< interpreter is signaled to stop
-} RzAbsIntCallInfoResult;
+/**
+ * \brief Calling convention of a function entry
+ */
+typedef struct rz_absint_cc_entry_t {
+	ut64 addr; ///< Entry address of the function
+	const char *cc; ///< Name of its calling convention, borrowed from the keys of RzAbsIntCCInfo.preserved.
+} RzAbsIntCCEntry;
 
 /**
- * \brief Information about the effects of a call, as answered for a call info request
+ * \brief Calling convention data an interpreter resolves calls with, for RZ_ABSINT_CLOBBER_BY_CC
+ *
+ * Built on the main thread before the interpreters run and only read by them. It is a snapshot: functions
+ * created while the interpreters run are not in it. Only calling conventions with known preserved registers
+ * are in it.
  */
-typedef struct rz_absint_callee_info_t {
-	/**
-	 * Names of all registers that are preserved according to the calling convention
-	 * of the callee address provided in the request, or the calling convention
-	 * that is assumed for it as a fallback.
-	 */
-	const RzSetS *preserved;
-} RzAbsIntCalleeInfo;
+typedef struct rz_absint_cc_info_t {
+	RzAbsIntClobberFallbackPolicy fallback_policy; ///< What to assume for callees not in addrs.
+	const RzVector /*<RzAbsIntCCEntry>*/ *addrs; ///< Function entries and their calling convention, sorted by addr.
+	const HtSP /*<RzSetS *>*/ *preserved; ///< Calling convention name -> names of the registers it preserves.
+	const char *default_cc; ///< Default calling convention, a key of preserved, or NULL.
+} RzAbsIntCCInfo;
 
 typedef struct rz_absint_config_t {
 	const RzAbsIntValueDomain *val_domain;
 	RzAbsIntTraceOptions trace_opts;
 	RzAbsIntClobberPolicy clobber_policy;
+	RzAbsIntCCInfo cc_info; ///< Only used with RZ_ABSINT_CLOBBER_BY_CC.
 
 	void *cb_user;
 	RzAbsIntIOReadResult (*io_read)(RZ_NONNULL RZ_BORROW RzAbsIntIOReadRequest *req, void *user);
 	RzAbsIntLiftBlockResult (*lift_block)(ut64 addr, RZ_OUT const RzILCacheBlock **block_out, void *user);
-	/**
-	 * Request the info to apply for a call to \p addr, which is UT64_MAX if the callee is not known.
-	 * Only used with RZ_ABSINT_CLOBBER_BY_CC.
-	 * Any fallback for unknown callees is up to the implementation, so the info returned may for example
-	 * be the one of the caller instead.
-	 */
-	RzAbsIntCallInfoResult (*call_info)(ut64 addr, RZ_OUT const RzAbsIntCalleeInfo **info_out, void *user);
 } RzAbsIntConfig;
 
 /**
@@ -265,6 +263,7 @@ typedef enum rz_absint_result_dimen_t {
  */
 struct rz_absint_run_context_t {
 	RZ_BORROW RzAbsIntInstance *inst; //< parent interpreter thread
+	ut64 entry; ///< Entry point of the function being interpreted.
 
 	RzList /*<RzAbsIntBlock *>*/ *workqueue; ///< States that have to be interpreted still. If this is empty, a fixpoint has been reached.
 	/**
@@ -315,28 +314,10 @@ typedef struct rz_absint_driver_config_t {
 	RzAbsIntResultDimen dimens; ///< The results the interpreter can detect.
 	RzAbsIntTraceOptions trace_opts; ///< Trace options, to choose which logs to print.
 	RzAbsIntClobberPolicy clobber_policy; ///< Which registers are assumed to be clobbered by a call.
-	RzAbsIntClobberFallbackPolicy clobber_fallback_policy; ///< Same, for callees of unknown calling convention.
 	size_t n_threads; ///< Number of interpreter threads spawned.
 	char *(*choose_fcn_name)(ut64 addr, void *priv_data); ///< Callback to generate a function name for the given address.
 	void *choose_fcn_name_priv_data; ///< Private data for the function name chooser.
-	/**
-	 * Name of the default calling convention, or NULL if there is none.
-	 * Used by RZ_ABSINT_FALLBACK_CLOBBER_BY_DEFAULT_CC and RZ_ABSINT_FALLBACK_CLOBBER_BY_CALLER_CC.
-	 * Must stay valid until rz_absint_driver_run() returns.
-	 */
-	RZ_NULLABLE const char *default_cc;
-	/**
-	 * Callback to determine the name of the calling convention of the function at \p addr.
-	 * This must not guess the default calling convention, the driver applies clobber_fallback_policy for that.
-	 * \return the name of the calling convention, or NULL if it is unknown
-	 */
-	RZ_OWN char *(*get_callee_cc)(ut64 addr, void *priv_data);
-	/**
-	 * Callback to add the names of all registers preserved by the calling convention \p cc to \p preserved.
-	 * \return false if the preserved registers of \p cc are unknown
-	 */
-	bool (*get_cc_preserved)(RZ_NONNULL const char *cc, RZ_NONNULL RZ_OUT RzSetS *preserved, void *priv_data);
-	void *call_info_priv_data; ///< Private data for get_callee_cc and get_cc_preserved.
+	RzAbsIntCCInfo cc_info; ///< Handed as is to every interpreter, only used with RZ_ABSINT_CLOBBER_BY_CC.
 } RzAbsIntDriverConfig;
 
 RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config);

@@ -57,8 +57,6 @@ static void interp_add_comment(RzAbsIntRunContext *ctx, ut64 addr, const char *c
 
 RZ_API RZ_OWN RzAbsIntInstance *rz_absint_instance_new(RzAnalysis *analysis, RZ_NONNULL RZ_BORROW const RzAbsIntConfig *config) {
 	rz_return_val_if_fail(analysis && config && config->val_domain && config->io_read && config->lift_block, NULL);
-	// call_info is only ever used with RZ_ABSINT_CLOBBER_BY_CC
-	rz_return_val_if_fail(config->clobber_policy != RZ_ABSINT_CLOBBER_BY_CC || config->call_info, NULL);
 
 	RzAbsIntInstance *inst = RZ_NEW0(RzAbsIntInstance);
 	if (!inst) {
@@ -666,24 +664,48 @@ map_to_top:
 }
 
 /**
+ * \return the calling convention of the function at \p addr, or NULL if it is unknown
+ */
+static const char *cc_at(const RzVector /*<RzAbsIntCCEntry>*/ *addrs, ut64 addr) {
+#define CC_ENTRY_CMP(x, e) ((x) < ((const RzAbsIntCCEntry *)(e))->addr ? -1 : (x) > ((const RzAbsIntCCEntry *)(e))->addr)
+	size_t i;
+	rz_vector_lower_bound(addrs, addr, i, CC_ENTRY_CMP);
+#undef CC_ENTRY_CMP
+	const RzAbsIntCCEntry *e = i < rz_vector_len(addrs) ? rz_vector_index_ptr((RzVector *)addrs, i) : NULL;
+	return e && e->addr == addr ? e->cc : NULL;
+}
+
+/**
+ * \brief Determine the registers preserved by a call from the function at \p caller_entry to \p callee_addr
+ *
+ * The callee's own calling convention is tried first, then those cc_info->fallback_policy names, in order.
+ * Functions created after cc_info was built are not in it and get the fallback.
+ *
+ * \return the preserved registers, or NULL if every register must be considered clobbered
+ */
+static const RzSetS *resolve_call_preserved(const RzAbsIntCCInfo *cc_info, ut64 callee_addr, ut64 caller_entry) {
+	const char *cc = cc_at(cc_info->addrs, callee_addr);
+	if (!cc && cc_info->fallback_policy == RZ_ABSINT_FALLBACK_CLOBBER_BY_CALLER_CC) {
+		cc = cc_at(cc_info->addrs, caller_entry);
+	}
+	if (!cc && cc_info->fallback_policy != RZ_ABSINT_FALLBACK_CLOBBER_ALL) {
+		cc = cc_info->default_cc;
+	}
+	return cc ? ht_sp_find((HtSP *)cc_info->preserved, cc, NULL) : NULL;
+}
+
+/**
  * \param callee_addr address of the callee, or UT64_MAX if it is not known
  */
 static EvalResult eval_call(RzAbsIntRunContext *ctx, ut64 callee_addr) {
 	// For calls, assume control flow will continue like fallthrough.
 	// But any data that may be modified by the callee must be set to top.
 	const RzAbsIntConfig *config = &ctx->inst->config;
-	const RzAbsIntCalleeInfo *callee_info = NULL;
-	RzAbsIntCallInfoResult callee_info_res = RZ_ABSINT_CALL_INFO_RESULT_FAILED;
-	bool clobber_all = config->clobber_policy == RZ_ABSINT_CLOBBER_ALL;
+	const RzSetS *preserved = NULL;
 	if (config->clobber_policy == RZ_ABSINT_CLOBBER_BY_CC) {
-		// The request is made even if the callee is unknown, since whoever answers it
-		// may still fall back to other info, e.g. the caller's calling convention.
-		callee_info_res = config->call_info(callee_addr, &callee_info, config->cb_user);
-		if (callee_info_res == RZ_ABSINT_CALL_INFO_RESULT_BREAK) {
-			return EVAL_RESULT_BREAK;
-		}
-		clobber_all = callee_info_res != RZ_ABSINT_CALL_INFO_RESULT_OK;
+		preserved = resolve_call_preserved(&config->cc_info, callee_addr, ctx->entry);
 	}
+	bool clobber_all = !preserved;
 	if (clobber_all) {
 		RzIterator it = (RzIterator){ 0 };
 		if (!ht_up_as_iter(ctx->astate->globals, &it)) {
@@ -703,7 +725,7 @@ static EvalResult eval_call(RzAbsIntRunContext *ctx, ut64 callee_addr) {
 		ut64 *var_hash;
 		rz_iterator_foreach(&it, var_hash) {
 			const char *reg_name = ht_up_find(ctx->inst->var_name_hashes, *var_hash, NULL);
-			if (reg_name && rz_set_s_contains(callee_info->preserved, reg_name)) {
+			if (reg_name && rz_set_s_contains(preserved, reg_name)) {
 				continue;
 			}
 			RzAbsIntVal *av = ht_up_find(ctx->astate->globals, *var_hash, NULL);
@@ -1099,6 +1121,7 @@ RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *i
 	if (!rz_absint_run_context_init(&ctx, inst)) {
 		return RZ_ABSINT_RESULT_FAILED;
 	}
+	ctx.entry = entry_point;
 
 	// Prepare the initial state from the given entry point
 	// Hint: nothing speaks against supporting multiple entry points in a single run

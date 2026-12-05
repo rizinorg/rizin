@@ -5384,55 +5384,6 @@ RZ_API void rz_core_analysis_cc_init(RzCore *core) {
 }
 
 /**
- * \brief Whether flags of \p space may name a function the type database knows
- */
-static bool is_callee_flag_space(RZ_NULLABLE const RzSpace *space) {
-	return space && (!strcmp(space->name, RZ_FLAGS_FS_IMPORTS) || !strcmp(space->name, RZ_FLAGS_FS_SYMBOLS) || !strcmp(space->name, RZ_FLAGS_FS_RELOCS));
-}
-
-/**
- * \brief Determine the calling convention of the function at \p addr
- *
- * This does not require a function to exist at \p addr. The following sources are tried in order:
- * 1. The calling convention of the RzAnalysisFunction starting at \p addr.
- * 2. The calling convention the type database knows for the function named by the import, symbol or reloc
- *    flag at \p addr, in this order of preference. This covers functions without an RzAnalysisFunction,
- *    e.g. imports. Only calling conventions that exist for the current arch are considered.
- *
- * The default calling convention is never returned as a guess, see rz_analysis_cc_default() for that.
- *
- * \return The name of the calling convention or NULL if it is unknown.
- *         It is only valid until functions, types or calling conventions are edited.
- */
-RZ_API RZ_BORROW RZ_NULLABLE const char *rz_core_analysis_cc_at(RZ_NONNULL RzCore *core, ut64 addr) {
-	rz_return_val_if_fail(core && core->analysis, NULL);
-	RzAnalysis *analysis = core->analysis;
-
-	RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, addr);
-	if (fcn && fcn->cc) {
-		return fcn->cc;
-	}
-
-	// rz_flag_get_by_spaces() only prefers flags of these spaces, it may return one of any other.
-	RzFlagItem *flag = rz_flag_get_by_spaces(core->flags, addr, RZ_FLAGS_FS_IMPORTS, RZ_FLAGS_FS_SYMBOLS, RZ_FLAGS_FS_RELOCS, NULL);
-	if (!flag || !is_callee_flag_space(flag->space)) {
-		return NULL;
-	}
-	const char *name = RZ_STR_ISNOTEMPTY(flag->realname) ? flag->realname : flag->name;
-	if (RZ_STR_ISEMPTY(name)) {
-		return NULL;
-	}
-	// This also drops prefixes like sym.imp. or reloc.
-	char *fcn_name = rz_analysis_function_name_resolve(analysis, name);
-	if (!fcn_name) {
-		return NULL;
-	}
-	const char *cc = rz_type_func_cc(rz_analysis_get_type_db(analysis), fcn_name);
-	free(fcn_name);
-	return cc && rz_analysis_cc_exist(analysis, cc) ? cc : NULL;
-}
-
-/**
  * \brief Print Calling Convention info
  *
  * \param core The RzCore instance
@@ -6770,33 +6721,116 @@ static char *choose_function_name_cb(ut64 addr, void *user) {
 	return cinquiry_choose_function_name(user, addr);
 }
 
-static char *get_callee_cc_cb(ut64 addr, void *user) {
-	return rz_str_dup(rz_core_analysis_cc_at(user, addr));
+typedef struct cc_info_build_t {
+	RzAnalysis *analysis;
+	HtSP /*<RzSetS *>*/ *preserved; ///< Output, see RzAbsIntCCInfo.preserved.
+	HtUP /*<const char *>*/ *flag_ccs; ///< Address -> calling convention the type database knows via a flag there.
+} CCInfoBuild;
+
+/**
+ * \return the name of \p cc as owned by b->preserved, or NULL if the preserved registers of \p cc are unknown
+ */
+static const char *cc_info_load(CCInfoBuild *b, const char *cc) {
+	if (!cc) {
+		return NULL;
+	}
+	HtSPKv *kv = ht_sp_find_kv(b->preserved, cc, NULL);
+	if (!kv) {
+		char *key = rz_str_newf("cc.%s.preserved", cc);
+		const char *regs = sdb_const_get(rz_analysis_get_sdb_cc(b->analysis), key);
+		free(key);
+		if (!regs) {
+			return NULL;
+		}
+		ht_sp_insert(b->preserved, cc, rz_str_split_dupset(regs, ",", true));
+		kv = ht_sp_find_kv(b->preserved, cc, NULL);
+	}
+	return kv ? kv->key : NULL;
 }
 
-static bool get_cc_preserved_cb(const char *cc, RzSetS *preserved, void *user) {
-	RzCore *core = user;
-	char *key = rz_str_newf("cc.%s.preserved", cc);
-	if (!key) {
+static bool cc_info_collect_flag(RzFlagItem *fi, void *user) {
+	CCInfoBuild *b = user;
+	if (ht_up_find(b->flag_ccs, fi->offset, NULL)) {
+		// A flag of a preferred space already gave this address a calling convention.
+		return true;
+	}
+	// This also drops prefixes like sym.imp. or reloc.
+	char *name = rz_analysis_function_name_resolve(b->analysis, RZ_STR_ISNOTEMPTY(fi->realname) ? fi->realname : fi->name);
+	const char *cc = name ? cc_info_load(b, rz_type_func_cc(rz_analysis_get_type_db(b->analysis), name)) : NULL;
+	free(name);
+	if (cc) {
+		ht_up_insert(b->flag_ccs, fi->offset, (void *)cc);
+	}
+	return true;
+}
+
+static bool cc_info_push_entry(void *user, ut64 addr, const void *cc) {
+	RzAbsIntCCEntry e = { .addr = addr, .cc = cc };
+	rz_vector_push(user, &e);
+	return true;
+}
+
+static int cc_entry_cmp(const void *a, const void *b, void *user) {
+	ut64 x = ((const RzAbsIntCCEntry *)a)->addr;
+	ut64 y = ((const RzAbsIntCCEntry *)b)->addr;
+	return x < y ? -1 : x > y;
+}
+
+/**
+ * \brief Fill the calling convention data the absint interpreters resolve calls with
+ *
+ * The calling convention of an address a is resolved as follows:
+ * 1. A function is at a, its cc is set and is not the default one: the function's cc.
+ * 2. A function is at a and its cc is the default one: the cc the type database knows for the function named
+ *    by an imports, then symbols, then relocs flag at a, if any. Otherwise the function's cc.
+ * 3. A function is at a without a cc: like 2., but without the function's cc to end with.
+ * 4. No function is at a: the cc of the flags like in 2., if any.
+ * Calling conventions without known preserved registers are skipped, so the fallback policy applies to a.
+ *
+ * Reading functions, flags and types is not thread-safe, so this runs on the main thread before the
+ * interpreters start. The result is a snapshot, functions created while they run are not in it.
+ *
+ * Known blind spot: a function whose cc is explicitly set to the default one still loses to the type database.
+ */
+static bool cc_info_build(RzCore *core, HtSP *preserved, RzVector /*<RzAbsIntCCEntry>*/ *addrs, const char **default_cc) {
+	CCInfoBuild b = {
+		.analysis = core->analysis,
+		.preserved = preserved,
+		.flag_ccs = ht_up_new(NULL, NULL)
+	};
+	if (!b.flag_ccs) {
 		return false;
 	}
-	const char *regs = sdb_const_get(rz_analysis_get_sdb_cc(core->analysis), key);
-	free(key);
-	if (!regs) {
-		return false;
-	}
-	RzList *names = rz_str_split_duplist(regs, ",", true);
-	if (!names) {
-		return false;
-	}
-	RzListIter *it;
-	const char *name;
-	rz_list_foreach (names, it, name) {
-		if (RZ_STR_ISNOTEMPTY(name)) {
-			rz_set_s_add(preserved, name);
+	const char *default_name = rz_analysis_cc_default(core->analysis);
+	*default_cc = cc_info_load(&b, default_name);
+
+	const char *spaces[] = { RZ_FLAGS_FS_IMPORTS, RZ_FLAGS_FS_SYMBOLS, RZ_FLAGS_FS_RELOCS };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(spaces); i++) {
+		RzSpace *space = rz_flag_space_get(core->flags, spaces[i]);
+		if (space) { // a NULL space would iterate all flags
+			rz_flag_foreach_space(core->flags, space, cc_info_collect_flag, &b);
 		}
 	}
-	rz_list_free(names);
+
+	RzListIter *it;
+	RzAnalysisFunction *fcn;
+	rz_list_foreach (rz_analysis_function_list(core->analysis), it, fcn) {
+		const char *flag_cc = ht_up_find(b.flag_ccs, fcn->addr, NULL);
+		ht_up_delete(b.flag_ccs, fcn->addr);
+		const char *cc;
+		if (fcn->cc && (!default_name || strcmp(fcn->cc, default_name))) {
+			cc = cc_info_load(&b, fcn->cc);
+		} else {
+			cc = flag_cc ? flag_cc : cc_info_load(&b, fcn->cc);
+		}
+		if (cc) {
+			cc_info_push_entry(addrs, fcn->addr, cc);
+		}
+	}
+	// What is left are addresses with a flag but no function.
+	ht_up_foreach(b.flag_ccs, cc_info_push_entry, addrs);
+	ht_up_free(b.flag_ccs);
+	rz_vector_sort(addrs, cc_entry_cmp, false, NULL);
 	return true;
 }
 
@@ -6815,20 +6849,28 @@ static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	if (rz_config_get_bool(core->config, "inquiry.comment")) {
 		config.dimens |= RZ_ABSINT_RESULT_DIMEN_COMMENTS;
 	}
+	HtSP *cc_preserved = NULL;
+	RzVector cc_addrs;
+	rz_vector_init(&cc_addrs, sizeof(RzAbsIntCCEntry), NULL, NULL);
 	if (!strcmp(rz_config_get_string(core->config, "inquiry.clobber"), "cc")) {
 		config.clobber_policy = RZ_ABSINT_CLOBBER_BY_CC;
 		const char *fallback = rz_config_get_string(core->config, "inquiry.clobber.fallback");
 		if (!strcmp(fallback, "callercc")) {
-			config.clobber_fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_CALLER_CC;
+			config.cc_info.fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_CALLER_CC;
 		} else if (!strcmp(fallback, "defaultcc")) {
-			config.clobber_fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_DEFAULT_CC;
+			config.cc_info.fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_DEFAULT_CC;
 		}
-		config.default_cc = rz_analysis_cc_default(core->analysis);
-		config.get_callee_cc = get_callee_cc_cb;
-		config.get_cc_preserved = get_cc_preserved_cb;
-		config.call_info_priv_data = core;
+		cc_preserved = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_set_s_free);
+		if (!cc_preserved || !cc_info_build(core, cc_preserved, &cc_addrs, &config.cc_info.default_cc)) {
+			ht_sp_free(cc_preserved);
+			return false;
+		}
+		config.cc_info.preserved = cc_preserved;
+		config.cc_info.addrs = &cc_addrs;
 	}
 	bool success = rz_absint_driver_run(&config);
+	rz_vector_fini(&cc_addrs);
+	ht_sp_free(cc_preserved);
 	if (!success) {
 		RZ_LOG_ERROR("Analysis failed.\n");
 	}
