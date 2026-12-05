@@ -6721,6 +6721,131 @@ static char *choose_function_name_cb(ut64 addr, void *user) {
 	return cinquiry_choose_function_name(user, addr);
 }
 
+// not what will be passed to the absint, but an intermediate builder state to pass as void* to foreach callbacks
+typedef struct cc_info_build_ctx_t {
+	RzAnalysis *analysis;
+	HtSP /*<RzSetS *>*/ *preserved; ///< Output, see RzAbsIntCCInfo.preserved.
+	HtUP /*<const char *>*/ *flag_ccs; ///< Address -> calling convention the type database knows via a flag there.
+} CCInfoBuildCtx;
+
+/**
+ * \return the name of \p cc as owned by ctx->preserved, or NULL if the preserved registers of \p cc are unknown
+ */
+static const char *cc_info_load(CCInfoBuildCtx *ctx, const char *cc) {
+	if (!cc) {
+		return NULL;
+	}
+	HtSPKv *kv = ht_sp_find_kv(ctx->preserved, cc, NULL);
+	if (!kv) {
+		char *key = rz_str_newf("cc.%s.preserved", cc);
+		const char *regs = sdb_const_get(rz_analysis_get_sdb_cc(ctx->analysis), key);
+		free(key);
+		if (!regs) {
+			return NULL;
+		}
+		ht_sp_insert(ctx->preserved, cc, rz_str_split_dupset(regs, ",", true));
+		kv = ht_sp_find_kv(ctx->preserved, cc, NULL);
+	}
+	return kv ? kv->key : NULL;
+}
+
+static const char *cc_info_flag_cc(CCInfoBuildCtx *ctx, const RzFlagItem *fi) {
+	// This also drops prefixes like sym.imp. or reloc.
+	char *name = rz_analysis_function_name_resolve(ctx->analysis, RZ_STR_ISNOTEMPTY(fi->realname) ? fi->realname : fi->name);
+	const char *cc = name ? cc_info_load(ctx, rz_type_func_cc(rz_analysis_get_type_db(ctx->analysis), name)) : NULL;
+	free(name);
+	return cc;
+}
+
+/**
+ * Give the address the calling convention of its first flag that has a known one,
+ * trying the flags of the imports, then symbols, then relocs space.
+ */
+static bool cc_info_collect_flags_at(const RzFlagsAtOffset *flags_at, void *user) {
+	static const char *const spaces[] = { RZ_FLAGS_FS_IMPORTS, RZ_FLAGS_FS_SYMBOLS, RZ_FLAGS_FS_RELOCS };
+	CCInfoBuildCtx *ctx = user;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(spaces); i++) {
+		RzListIter *it;
+		RzFlagItem *fi;
+		rz_list_foreach (flags_at->flags, it, fi) {
+			if (!fi->space || strcmp(fi->space->name, spaces[i])) {
+				continue;
+			}
+			const char *cc = cc_info_flag_cc(ctx, fi);
+			if (cc) {
+				ht_up_insert(ctx->flag_ccs, flags_at->off, (void *)cc);
+				return true;
+			}
+		}
+	}
+	return true;
+}
+
+static bool cc_info_push_entry(void *user, ut64 addr, const void *cc) {
+	RzAbsIntCCEntry e = { .addr = addr, .cc = cc };
+	rz_vector_push(user, &e);
+	return true;
+}
+
+static int cc_entry_cmp(const void *a, const void *b, void *user) {
+	ut64 x = ((const RzAbsIntCCEntry *)a)->addr;
+	ut64 y = ((const RzAbsIntCCEntry *)b)->addr;
+	return x < y ? -1 : x > y;
+}
+
+/**
+ * \brief Fill the calling convention data the absint interpreters resolve calls with
+ *
+ * The calling convention of an address a is resolved as follows:
+ * 1. A function is at a, its cc is set and is NOT the default one: then the function's cc.
+ * 2. A function is at a, and its cc is the default one or NULL, or the function does not exist at all:
+ *    then the cc the type database knows for the function named
+ *    by an imports-, then symbols-, then relocs- space flag at a, if any. Otherwise the function's cc if any.
+ * Calling conventions without known preserved registers are skipped.
+ *
+ * Reading functions, flags and types is not thread-safe, so this runs on the main thread before the
+ * interpreters start and is shared as read-only by all interpreters. This means that this info itself
+ * doesn't get better from what Abstract Interpetation reveals, this is a snapshot of all the information
+ * that pre-abstract-interp analysis knows about calling conventions at each address.
+ *
+ * Known blind spot: a function whose cc is explicitly set to the default one still loses to the type database.
+ */
+static bool cc_info_build(RzCore *core, HtSP *preserved, RzVector /*<RzAbsIntCCEntry>*/ *addrs, const char **default_cc) {
+	CCInfoBuildCtx ctx = {
+		.analysis = core->analysis,
+		.preserved = preserved,
+		.flag_ccs = ht_up_new(NULL, NULL)
+	};
+	if (!ctx.flag_ccs) {
+		return false;
+	}
+	const char *default_name = rz_analysis_cc_default(core->analysis);
+	*default_cc = cc_info_load(&ctx, default_name);
+
+	rz_flag_foreach_offset(core->flags, cc_info_collect_flags_at, &ctx);
+
+	RzListIter *it;
+	RzAnalysisFunction *fcn;
+	rz_list_foreach (rz_analysis_function_list(core->analysis), it, fcn) {
+		const char *flag_cc = ht_up_find(ctx.flag_ccs, fcn->addr, NULL);
+		ht_up_delete(ctx.flag_ccs, fcn->addr);
+		const char *cc;
+		if (fcn->cc && (!default_name || strcmp(fcn->cc, default_name))) {
+			cc = cc_info_load(&ctx, fcn->cc);
+		} else {
+			cc = flag_cc ? flag_cc : cc_info_load(&ctx, fcn->cc);
+		}
+		if (cc) {
+			cc_info_push_entry(addrs, fcn->addr, cc);
+		}
+	}
+	// What is left are addresses with a flag but no function.
+	ht_up_foreach(ctx.flag_ccs, cc_info_push_entry, addrs);
+	ht_up_free(ctx.flag_ccs);
+	rz_vector_sort(addrs, cc_entry_cmp, false, NULL);
+	return true;
+}
+
 static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	RzAbsIntDriverConfig config = {
 		.intr = core->intr,
@@ -6736,7 +6861,28 @@ static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	if (rz_config_get_bool(core->config, "inquiry.comment")) {
 		config.dimens |= RZ_ABSINT_RESULT_DIMEN_COMMENTS;
 	}
+	HtSP *cc_preserved = NULL;
+	RzVector cc_addrs;
+	rz_vector_init(&cc_addrs, sizeof(RzAbsIntCCEntry), NULL, NULL);
+	if (!strcmp(rz_config_get_string(core->config, "inquiry.clobber"), "cc")) {
+		config.clobber_policy = RZ_ABSINT_CLOBBER_BY_CC;
+		const char *fallback = rz_config_get_string(core->config, "inquiry.clobber.fallback");
+		if (!strcmp(fallback, "callercc")) {
+			config.cc_info.fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_CALLER_CC;
+		} else if (!strcmp(fallback, "defaultcc")) {
+			config.cc_info.fallback_policy = RZ_ABSINT_FALLBACK_CLOBBER_BY_DEFAULT_CC;
+		}
+		cc_preserved = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_set_s_free);
+		if (!cc_preserved || !cc_info_build(core, cc_preserved, &cc_addrs, &config.cc_info.default_cc)) {
+			ht_sp_free(cc_preserved);
+			return false;
+		}
+		config.cc_info.preserved = cc_preserved;
+		config.cc_info.addrs = &cc_addrs;
+	}
 	bool success = rz_absint_driver_run(&config);
+	rz_vector_fini(&cc_addrs);
+	ht_sp_free(cc_preserved);
 	if (!success) {
 		RZ_LOG_ERROR("Analysis failed.\n");
 	}

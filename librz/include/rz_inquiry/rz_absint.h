@@ -24,6 +24,27 @@ typedef enum rz_absint_trace_options_t {
 	RZ_ABSINT_TRACE_BOUNDS = (1 << 2) ///< e inquiry.trace=bounds; log resolving absint block bounds based on instruction offsets and in-edges
 } RzAbsIntTraceOptions;
 
+/**
+ * \brief Which registers are assumed to be clobbered by a call
+ */
+typedef enum rz_absint_clobber_policy_t {
+	RZ_ABSINT_CLOBBER_ALL, ///< every register is clobbered by a call
+	RZ_ABSINT_CLOBBER_BY_CC ///< registers preserved by the callee's calling convention survive a call
+} RzAbsIntClobberPolicy;
+
+/**
+ * \brief Which calling conventions to try, in order, for a callee whose own one is unknown or has no known
+ * preserved registers
+ *
+ * Each policy tries what the one above it does after its own guess, and every one ends with clobbering every
+ * register.
+ */
+typedef enum rz_absint_clobber_fallback_policy_t {
+	RZ_ABSINT_FALLBACK_CLOBBER_ALL, ///< no guess, every register is clobbered by a call
+	RZ_ABSINT_FALLBACK_CLOBBER_BY_DEFAULT_CC, ///< assume the default calling convention
+	RZ_ABSINT_FALLBACK_CLOBBER_BY_CALLER_CC ///< assume the caller's calling convention, then the default one
+} RzAbsIntClobberFallbackPolicy;
+
 typedef struct rz_absint_run_context_t RzAbsIntRunContext;
 typedef struct rz_absint_result_t RzAbsIntResult;
 
@@ -177,9 +198,33 @@ typedef enum rz_absint_lift_block_result_t {
 	RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK ///< interpreter is signaled to stop
 } RzAbsIntLiftBlockResult;
 
+/**
+ * \brief Calling convention of a function entry
+ */
+typedef struct rz_absint_cc_entry_t {
+	ut64 addr; ///< Entry address of the function
+	const char *cc; ///< Name of its calling convention, borrowed from the keys of RzAbsIntCCInfo.preserved.
+} RzAbsIntCCEntry;
+
+/**
+ * \brief Calling convention data an interpreter resolves calls with, for RZ_ABSINT_CLOBBER_BY_CC
+ *
+ * Built on the main thread before the interpreters run and only read by them. It is a snapshot: functions
+ * created while the interpreters run are not in it. Only calling conventions with known preserved registers
+ * are in it.
+ */
+typedef struct rz_absint_cc_info_t {
+	RzAbsIntClobberFallbackPolicy fallback_policy; ///< What to assume for callees not in addrs.
+	const RzVector /*<RzAbsIntCCEntry>*/ *addrs; ///< Function entries and their calling convention, sorted by addr.
+	const HtSP /*<RzSetS *>*/ *preserved; ///< Calling convention name -> names of the registers it preserves.
+	const char *default_cc; ///< Default calling convention, a key of preserved, or NULL.
+} RzAbsIntCCInfo;
+
 typedef struct rz_absint_config_t {
 	const RzAbsIntValueDomain *val_domain;
 	RzAbsIntTraceOptions trace_opts;
+	RzAbsIntClobberPolicy clobber_policy;
+	RzAbsIntCCInfo cc_info; ///< Only used with RZ_ABSINT_CLOBBER_BY_CC.
 
 	void *cb_user;
 	RzAbsIntIOReadResult (*io_read)(RZ_NONNULL RZ_BORROW RzAbsIntIOReadRequest *req, void *user);
@@ -218,6 +263,7 @@ typedef enum rz_absint_result_dimen_t {
  */
 struct rz_absint_run_context_t {
 	RZ_BORROW RzAbsIntInstance *inst; //< parent interpreter thread
+	ut64 entry; ///< Entry point of the function being interpreted.
 
 	RzList /*<RzAbsIntBlock *>*/ *workqueue; ///< States that have to be interpreted still. If this is empty, a fixpoint has been reached.
 	/**
@@ -267,9 +313,11 @@ typedef struct rz_absint_driver_config_t {
 	RZ_NONNULL RzSetU *fcn_entry_points; ///< Addresses considered function entry points.
 	RzAbsIntResultDimen dimens; ///< The results the interpreter can detect.
 	RzAbsIntTraceOptions trace_opts; ///< Trace options, to choose which logs to print.
+	RzAbsIntClobberPolicy clobber_policy; ///< Which registers are assumed to be clobbered by a call.
 	size_t n_threads; ///< Number of interpreter threads spawned.
 	char *(*choose_fcn_name)(ut64 addr, void *priv_data); ///< Callback to generate a function name for the given address.
 	void *choose_fcn_name_priv_data; ///< Private data for the function name chooser.
+	RzAbsIntCCInfo cc_info; ///< Handed as is to every interpreter, only used with RZ_ABSINT_CLOBBER_BY_CC.
 } RzAbsIntDriverConfig;
 
 RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config);

@@ -21,6 +21,9 @@
  *     Interpreters push io, instruction request and analysis results to this for the main loop to handle.
  * - n InterpThread.ch                   (1 main -> 1 thread)
  *     For io and instruction requests, main replies with the result to the thread that sent the request.
+ *
+ * Calling convention data for call-site clobbering (RzAbsIntDriverConfig.cc_info) needs no channel: it is built
+ * before the driver runs, never modified while it does, and every interpreter reads it directly.
  */
 
 #include <rz_inquiry/rz_absint.h>
@@ -75,6 +78,8 @@ typedef struct interp_driver_t {
 	 * \brief Flags for what is logged.
 	 */
 	RzAbsIntTraceOptions trace_opts;
+	RzAbsIntClobberPolicy clobber_policy;
+	RzAbsIntCCInfo cc_info; ///< Read-only, shared by all interpreters as is.
 } InterpDriver;
 
 /**
@@ -190,6 +195,8 @@ static InterpThread *interp_thread_new(RzAnalysis *analysis, InterpDriver *drive
 	RzAbsIntConfig interp_config = {
 		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
 		.trace_opts = driver->trace_opts,
+		.clobber_policy = driver->clobber_policy,
+		.cc_info = driver->cc_info,
 		.cb_user = ctx,
 		.io_read = send_io_read,
 		.lift_block = send_lift_il_block
@@ -272,7 +279,9 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 
 	InterpDriver driver = {
 		.dimens = config->dimens,
-		.trace_opts = config->trace_opts
+		.trace_opts = config->trace_opts,
+		.clobber_policy = config->clobber_policy,
+		.cc_info = config->cc_info
 	};
 	driver.entry_points_ch = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, free);
 	if (!driver.entry_points_ch) {
