@@ -96,9 +96,198 @@ static bool test_analysis_xrefs_comment() {
 	mu_end;
 }
 
+static RzCoreFile *open_mutable_copy(RzCore *core, const char *path) {
+	size_t sz = 0;
+	char *buf = rz_file_slurp(path, &sz);
+	if (!buf || !sz) {
+		free(buf);
+		return NULL;
+	}
+	char *uri = rz_str_newf("malloc://%" PFMT64u, (ut64)sz);
+	RzCoreFile *f = uri ? rz_core_file_open(core, uri, RZ_PERM_RW, 0) : NULL;
+	free(uri);
+	if (f && !rz_io_pwrite_at(core->io, 0, (const ut8 *)buf, sz)) {
+		f = NULL;
+	}
+	free(buf);
+	return f;
+}
+
+static bool test_af_function_range_bounds(void) {
+	/* 1. Real PE64 (.pdata): standalone af @ 0x140001310 clamps tail-jmp to 0x140001329
+	 *    while still recursing into direct callees and restoring unset analysis limits. */
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *f = rz_core_file_open(core, "bins/pe/seh_x64.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open bins/pe/seh_x64.exe");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load bins/pe/seh_x64.exe");
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "cur binfile");
+	const RzPVector *franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "function ranges vector");
+	mu_assert_eq(rz_pvector_len(franges), 31, "31 .pdata ranges");
+	for (size_t i = 1; i < rz_pvector_len(franges); i++) {
+		const RzBinFunctionRange *prev = rz_pvector_at(franges, i - 1);
+		const RzBinFunctionRange *curr = rz_pvector_at(franges, i);
+		mu_assert_true(prev->start <= curr->start, "function ranges sorted by start");
+	}
+
+	/* Entry 7 [0x140001310, 0x140001329): calls 0x1400019d4 and tail-jmps 0x140001ce4 */
+	rz_core_analysis_fcn(core, 0x140001310ULL, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 4);
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0x140001310ULL);
+	mu_assert_notnull(fcn, "af creates function at 0x140001310");
+	mu_assert_true(rz_analysis_function_max_addr(fcn) <= 0x140001329ULL,
+		"standalone af clamps tail-jmp function to fr->end");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x1400019d4ULL),
+		"standalone af restores limits before recursing into direct callee");
+	mu_assert_false(rz_analysis_has_valid_limits(core->analysis),
+		"analysis limits restored to unset after af");
+
+	/* Entry 4 [0x1400011f0, 0x140001245): calls unlisted leaf function at 0x140001000 */
+	rz_core_analysis_fcn(core, 0x1400011f0ULL, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 4);
+	RzAnalysisFunction *fcn4 = rz_analysis_get_function_at(core->analysis, 0x1400011f0ULL);
+	mu_assert_notnull(fcn4, "af creates function at 0x1400011f0");
+	mu_assert_true(rz_analysis_function_max_addr(fcn4) <= 0x140001245ULL,
+		"entry 4 bounded by fr->end");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x140001000ULL),
+		"standalone af recurses into unlisted leaf callee");
+
+	/* 2. Tighter user analysis.limits is honored and restored */
+	rz_analysis_function_delete_all(core->analysis);
+	rz_analysis_set_limits(core->analysis, 0x140001310ULL, 0x14000131eULL);
+	rz_core_analysis_fcn(core, 0x140001310ULL, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	fcn = rz_analysis_get_function_at(core->analysis, 0x140001310ULL);
+	mu_assert_notnull(fcn, "af with tighter user limits");
+	mu_assert_true(rz_analysis_function_max_addr(fcn) <= 0x14000131eULL,
+		"tighter user limit honored");
+	ut64 lim_from = 0, lim_to = 0;
+	rz_analysis_get_limits(core->analysis, &lim_from, &lim_to);
+	mu_assert_eq(lim_from, 0x140001310ULL, "tighter user limit from restored");
+	mu_assert_eq(lim_to, 0x14000131eULL, "tighter user limit to restored");
+
+	/* Wider user analysis.limits is tightened to fr->end during af and restored afterward */
+	rz_analysis_function_delete_all(core->analysis);
+	rz_analysis_set_limits(core->analysis, 0x140000000ULL, 0x140005000ULL);
+	rz_core_analysis_fcn(core, 0x140001310ULL, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	fcn = rz_analysis_get_function_at(core->analysis, 0x140001310ULL);
+	mu_assert_notnull(fcn, "af with wider user limits");
+	mu_assert_true(rz_analysis_function_max_addr(fcn) <= 0x140001329ULL,
+		"wider user limit tightened to fr->end");
+	rz_analysis_get_limits(core->analysis, &lim_from, &lim_to);
+	mu_assert_eq(lim_from, 0x140000000ULL, "wider user limit from restored");
+	mu_assert_eq(lim_to, 0x140005000ULL, "wider user limit to restored");
+
+	/* Out-of-range user analysis.limits rejects af */
+	rz_analysis_function_delete_all(core->analysis);
+	rz_analysis_set_limits(core->analysis, 0x140002000ULL, 0x140003000ULL);
+	rz_core_analysis_fcn(core, 0x140001310ULL, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x140001310ULL),
+		"out-of-range user limit rejects af");
+	rz_core_free(core);
+
+	/* 3. io.va=false with shifted base clamps standalone af @ paddr 0x710 to <= 0x729 */
+	core = rz_core_new();
+	rz_config_set_b(core->config, "io.va", false);
+	f = rz_core_file_open(core, "bins/pe/seh_x64.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open bins/pe/seh_x64.exe for io.va=false");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0x200000000ULL),
+		"load seh_x64.exe shifted base io.va=false");
+	rz_core_analysis_fcn(core, 0x710, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	fcn = rz_analysis_get_function_at(core->analysis, 0x710);
+	mu_assert_notnull(fcn, "af creates entry 7 in io.va=false");
+	mu_assert_true(rz_analysis_function_max_addr(fcn) <= 0x729,
+		"io.va=false af clamps entry 7 to paddr end");
+	rz_core_free(core);
+
+	/* 4. Unsorted .pdata entries in real PE64 (in-memory copy swap) are sorted on load */
+	core = rz_core_new();
+	f = open_mutable_copy(core, "bins/pe/seh_x64.exe");
+	mu_assert_notnull(f, "open mutable copy of bins/pe/seh_x64.exe");
+	ut8 pdata_pair[24] = { 0 };
+	mu_assert_true(rz_io_pread_at(core->io, 0x2400, pdata_pair, sizeof(pdata_pair)),
+		"read first two .pdata entries");
+	ut8 swapped[24];
+	memcpy(swapped, pdata_pair + 12, 12);
+	memcpy(swapped + 12, pdata_pair, 12);
+	mu_assert_true(rz_io_pwrite_at(core->io, 0x2400, swapped, sizeof(swapped)),
+		"swap first two .pdata entries in memory");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX),
+		"load seh_x64.exe with swapped .pdata");
+	bf = rz_bin_cur(core->bin);
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "sorted function ranges after swap");
+	mu_assert_eq(rz_pvector_len(franges), 31, "31 sorted ranges after swap");
+	const RzBinFunctionRange *fr0 = rz_pvector_at(franges, 0);
+	const RzBinFunctionRange *fr1 = rz_pvector_at(franges, 1);
+	mu_assert_eq(fr0->start, 0x140001010ULL, "sorted range 0 start");
+	mu_assert_eq(fr1->start, 0x1400010b0ULL, "sorted range 1 start");
+	rz_core_free(core);
+
+	/* 5. Real PE64 contiguous shrink-wrapped UNW_FLAG_CHAININFO extends fr->end */
+	core = rz_core_new();
+	f = rz_core_file_open(core, "bins/pe/testapp-msvc64.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open bins/pe/testapp-msvc64.exe");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load testapp-msvc64.exe");
+	bf = rz_bin_cur(core->bin);
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "testapp-msvc64.exe function ranges");
+	const RzBinFunctionRange *contig_fr = NULL;
+	void **it;
+	rz_pvector_foreach (franges, it) {
+		const RzBinFunctionRange *fr = *it;
+		if (fr && fr->start == 0x140009940ULL) {
+			contig_fr = fr;
+			break;
+		}
+	}
+	mu_assert_notnull(contig_fr, "found chained primary range 0x140009940");
+	mu_assert_eq(contig_fr->end, 0x140009a0cULL, "contiguous chained chunks extend fr->end");
+	rz_core_analysis_fcn(core, 0x140009940ULL, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	fcn = rz_analysis_get_function_at(core->analysis, 0x140009940ULL);
+	mu_assert_notnull(fcn, "af creates coalesced shrink-wrapped function");
+	mu_assert_true(rz_analysis_function_max_addr(fcn) > 0x140009957ULL,
+		"af extends past primary chunk into contiguous chained chunks");
+	mu_assert_true(rz_analysis_function_max_addr(fcn) <= 0x140009a0cULL,
+		"af remains bounded by coalesced fr->end");
+	rz_core_free(core);
+
+	/* 6. Non-contiguous hot/cold split UNW_FLAG_CHAININFO leaves fr->end open */
+	core = rz_core_new();
+	f = open_mutable_copy(core, "bins/pe/testapp-msvc64.exe");
+	mu_assert_notnull(f, "open mutable copy of bins/pe/testapp-msvc64.exe");
+	ut8 split_entry[8];
+	rz_write_le32(split_entry, 0x9a10);
+	rz_write_le32(split_entry + 4, 0x9a20);
+	mu_assert_true(rz_io_pwrite_at(core->io, 0x15dc0, split_entry, sizeof(split_entry)),
+		"move second chained entry past a gap to simulate hot/cold split");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load testapp-msvc64.exe split");
+	bf = rz_bin_cur(core->bin);
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "split testapp-msvc64.exe function ranges");
+	const RzBinFunctionRange *split_fr = NULL;
+	rz_pvector_foreach (franges, it) {
+		const RzBinFunctionRange *fr = *it;
+		if (fr && fr->start == 0x140009940ULL) {
+			split_fr = fr;
+			break;
+		}
+	}
+	mu_assert_notnull(split_fr, "found hot/cold split primary range 0x140009940");
+	mu_assert_eq(split_fr->end, UT64_MAX, "non-contiguous cold chunk leaves fr->end open");
+	rz_core_analysis_fcn(core, 0x140009940ULL, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	fcn = rz_analysis_get_function_at(core->analysis, 0x140009940ULL);
+	mu_assert_notnull(fcn, "af creates hot/cold split function");
+	mu_assert_true(rz_analysis_function_max_addr(fcn) > 0x140009957ULL,
+		"af does not truncate hot/cold split function at primary chunk end");
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
+	mu_run_test(test_af_function_range_bounds);
 	return tests_passed != tests_run;
 }
 
