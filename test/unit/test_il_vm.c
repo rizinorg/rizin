@@ -1647,12 +1647,92 @@ static bool test_rzil_vm_runtime_rmode_compact_composition() {
 	mu_end;
 }
 
+static bool test_rzil_vm_optional_events(void) {
+	RzILVM *vm = rz_il_vm_new(0x1000, 32, false, RZ_IL_EVENT_EXC_DIV_ZERO | RZ_IL_EVENT_EXC_FP_DIV_ZERO);
+	mu_assert_notnull(vm, "vm init");
+	mu_assert_true(rz_il_vm_events_enabled(vm), "events enabled by default");
+
+	ut8 data[16] = { 0 };
+	RzBuffer *buf = rz_buf_new_with_bytes(data, sizeof(data));
+	rz_il_vm_add_mem(vm, 0, rz_il_mem_new_owned(buf, 32));
+	rz_il_vm_create_global_var(vm, "r0", rz_il_sort_pure_bv(32));
+
+	// Step with events enabled populates vm->events
+	RzILOpEffect *step_op = rz_il_op_new_seq(
+		rz_il_op_new_set("r0", false, rz_il_op_new_add(rz_il_op_new_var("r0", RZ_IL_VAR_KIND_GLOBAL), rz_il_op_new_bitv_from_ut64(32, 7))),
+		rz_il_op_new_seq(
+			rz_il_op_new_store(0, rz_il_op_new_bitv_from_ut64(32, 0), rz_il_op_new_bitv_from_ut64(8, 0x42)),
+			rz_il_op_new_seq(
+				rz_il_op_new_storew(0, rz_il_op_new_bitv_from_ut64(32, 4), rz_il_op_new_var("r0", RZ_IL_VAR_KIND_GLOBAL)),
+				rz_il_op_new_jmp(rz_il_op_new_bitv_from_ut64(32, 0x2000)))));
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x1004), "step with events enabled");
+	mu_assert("events recorded when enabled", rz_pvector_len(vm->events) > 0);
+	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x2000, "pc updated");
+
+	// Disable events: state updates identically, vm->events stays empty
+	rz_il_vm_set_events_enabled(vm, false);
+	mu_assert_false(rz_il_vm_events_enabled(vm), "events disabled");
+
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x2004), "step with events disabled (clears prior events)");
+	mu_assert_true(rz_pvector_empty(vm->events), "no events recorded after first disabled step");
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x2008), "second step with events disabled");
+	mu_assert_true(rz_pvector_empty(vm->events), "no events recorded after second disabled step");
+
+	RzILVal *r0 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r0");
+	mu_assert_eq(rz_bv_to_ut64(r0->data.bv), 21, "r0 accumulated 3 * 7");
+	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x2000, "jmp updated pc with events disabled");
+
+	RzBitVector *addr0 = rz_bv_new_from_ut64(32, 0);
+	RzBitVector *addr4 = rz_bv_new_from_ut64(32, 4);
+	RzBitVector *b = rz_il_vm_mem_load(vm, 0, addr0);
+	RzBitVector *w = rz_il_vm_mem_loadw(vm, 0, addr4, 32);
+	mu_assert_eq(rz_bv_to_ut64(b), 0x42, "mem_load reads stored byte");
+	mu_assert_eq(rz_bv_to_ut64(w), 21, "mem_loadw reads stored word");
+	mu_assert_true(rz_pvector_empty(vm->events), "mem loads record no events when disabled");
+	rz_bv_free(addr0);
+	rz_bv_free(addr4);
+	rz_bv_free(b);
+	rz_bv_free(w);
+
+	// Direct rz_il_vm_event_add respects events_enabled and still halts on exception
+	rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, vm->pc));
+	mu_assert_true(rz_pvector_empty(vm->events), "direct non-exc event ignored when disabled");
+	mu_assert_false(vm->halt, "non-exc event does not halt");
+
+	// div0 still triggers vm->halt when events are disabled
+	RzILOpEffect *div0_op = rz_il_op_new_set("r0", false,
+		rz_il_op_new_div(rz_il_op_new_bitv_from_ut64(32, 10), rz_il_op_new_bitv_from_ut64(32, 0)));
+	mu_assert_false(rz_il_vm_step(vm, div0_op, 0x200c), "div0 halts VM even with events disabled");
+	mu_assert_true(vm->halt, "vm->halt set on div0");
+	mu_assert_true(rz_pvector_empty(vm->events), "div0 records no event when disabled");
+
+	// Re-enable events on a fresh step after clearing halt
+	vm->halt = false;
+	rz_il_vm_set_events_enabled(vm, true);
+	mu_assert_true(rz_il_vm_events_enabled(vm), "events re-enabled");
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x2010), "step after re-enabling events");
+	mu_assert("events recorded again after re-enabling", rz_pvector_len(vm->events) > 0);
+
+	// Direct exception event when disabled still halts
+	rz_il_vm_clear_events(vm);
+	rz_il_vm_set_events_enabled(vm, false);
+	rz_il_vm_event_add(vm, rz_il_event_exception_new(RZ_IL_EVENT_EXC_FP_DIV_ZERO));
+	mu_assert_true(vm->halt, "direct exception event halts even when disabled");
+	mu_assert_true(rz_pvector_empty(vm->events), "direct exception event not stored when disabled");
+
+	rz_il_op_effect_free(div0_op);
+	rz_il_op_effect_free(step_op);
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rzil_vm_init);
 	mu_run_test(test_rzil_vm_global_vars);
 	mu_run_test(test_rzil_vm_labels);
 	mu_run_test(test_rzil_vm_root_evaluation);
 	mu_run_test(test_rzil_vm_step);
+	mu_run_test(test_rzil_vm_optional_events);
 	mu_run_test(test_rzil_vm_op_let);
 	mu_run_test(test_rzil_vm_op_cast);
 	mu_run_test(test_rzil_vm_op_unsigned);

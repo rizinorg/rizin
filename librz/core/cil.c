@@ -231,6 +231,7 @@ typedef struct step_cond_ctx_t {
 	ut64 remaining;
 	/// Only used in `step_until` functions.
 	bool has_limit;
+	bool restore_events;
 } StepCondCtx;
 
 static bool step_cond_n(RzAnalysisILVM *vm, void *user) {
@@ -241,6 +242,9 @@ static bool step_cond_n(RzAnalysisILVM *vm, void *user) {
 	}
 	if (!ctx->val) {
 		return false;
+	}
+	if (ctx->val == 1 && ctx->restore_events) {
+		rz_il_vm_set_events_enabled(vm->vm, true);
 	}
 	ctx->val--;
 	return true;
@@ -257,12 +261,18 @@ RZ_API bool rz_core_il_step(RZ_NONNULL RzCore *core, ut64 n) {
 	}
 	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
+	bool prev_events = rz_il_vm_events_enabled(il_vm->vm);
+	if (n > 1 && prev_events) {
+		rz_il_vm_set_events_enabled(il_vm->vm, false);
+	}
 	StepCondCtx ctx = {
 		.core = core,
-		.val = n
+		.val = n,
+		.restore_events = n > 1 && prev_events
 	};
 	RzAnalysisILStepResult r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
 		step_cond_n, &ctx);
+	rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
 	return step_handle_result(core, r);
 }
 
@@ -301,6 +311,8 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
 		.remaining = max_steps > 0 ? (ut64)max_steps + 1 : 0,
 		.has_limit = max_steps > 0,
 	};
+	bool prev_events = rz_il_vm_events_enabled(il_vm->vm);
+	rz_il_vm_set_events_enabled(il_vm->vm, with_events);
 	RzAnalysisILStepResult r;
 	if (with_events) {
 		r = rz_analysis_il_vm_step_while_with_events(core->analysis, il_vm, rreg, core->cons,
@@ -309,6 +321,7 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
 		r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
 			step_cond_until, &ctx);
 	}
+	rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
 	if (!step_handle_result(core, r)) {
 		return false;
 	}
