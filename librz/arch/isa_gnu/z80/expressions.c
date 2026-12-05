@@ -93,9 +93,11 @@ rd_otherbasenumber(Z80AssemblerState *state, const char **p, int *valid, int pri
 	}
 	c = **p;
 	(*p)++;
-	if (isalpha((const unsigned char)**p))
-		return rd_number(state, p, NULL, tolower((unsigned char)c) - 'a' + 1);
-	return rd_number(state, p, NULL, c - '0' + 1);
+	/* The base is written as its highest digit: '1'..'9' are bases 2..10, 'a'..'z' are bases 11..36. */
+	if (isdigit((const unsigned char)c)) {
+		return rd_number(state, p, NULL, c - '0' + 1);
+	}
+	return rd_number(state, p, NULL, tolower((const unsigned char)c) - 'a' + 11);
 }
 
 static int
@@ -281,6 +283,13 @@ rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *c
 		dummy_check = 0;
 		retval = not ^(sign *do_rd_expr(state, p, ')', valid, level, &dummy_check,
 			print_errors));
+		if (**p != ')') {
+			if (valid)
+				*valid = 0;
+			else if (print_errors)
+				fprintf(stderr, "assembler: z80: missing closing parenthesis\n");
+			return 0;
+		}
 		++*p;
 		return retval;
 	case '0':
