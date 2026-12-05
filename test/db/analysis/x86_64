@@ -4028,6 +4028,23 @@ EOF
 EXPECT=
 RUN
 
+NAME=x86_64 retpoline indirect call
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 4883ec084889f889f7e8120000004883c40883c001c3 @ 0x0
+f sym.__x86_indirect_thunk_rax @ 0x20
+af @ 0x0
+afi~^size
+afi~^num-bbs
+EOF
+EXPECT=<<EOF
+size: 22
+num-bbs: 1
+EOF
+RUN
+
 NAME=lea pseudo improvements (pseudo disabled)
 FILE==
 CMDS=<<EOF
