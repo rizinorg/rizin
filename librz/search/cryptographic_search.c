@@ -113,7 +113,7 @@ static bool cryptographic_find(RzSearchFindOpt *fopts, void *user, ut64 address,
 			continue;
 		}
 		size_t leftovers = n_bytes - offset;
-		size_t match_len = UT64_MAX;
+		size_t match_len = SIZE_MAX;
 		rz_pvector_foreach (ctx->methods, it) {
 			find_cb = (CryptographicCallback)*it;
 			hit = find_cb(address + offset, bytes + offset, leftovers);
@@ -127,7 +127,7 @@ static bool cryptographic_find(RzSearchFindOpt *fopts, void *user, ut64 address,
 				break;
 			}
 		}
-		if (ctx->constants_idx && (fopts->match_overlap || match_len == UT64_MAX)) {
+		if (ctx->constants_idx && (fopts->match_overlap || match_len == SIZE_MAX)) {
 			hit = constants_find(ctx->constants_idx, address + offset, bytes + offset, leftovers);
 			if (hit && !cryptographic_push_hit(fopts, hits, n_hits, &match_len, hit)) {
 				return false;
