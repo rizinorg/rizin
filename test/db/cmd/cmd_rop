@@ -114,7 +114,7 @@ ARGS=-n
 CMDS=<<EOF
 e asm.arch=x86
 e asm.bits=32
-/R/ mov e[abcd]x
+/R/ "mov\ e[abcd]x"
 EOF
 EXPECT=<<EOF
   0x000000b4               cd80  int 0x80
@@ -377,7 +377,7 @@ NAME=search rop with regex sequence.
 FILE=bins/elf/analysis/x86-helloworld-gcc
 CMDS=<<EOF
 e asm.bits=32
-/R/ "pop esi;pop edi;pop ebp;ret"
+/R/ "pop\ esi;pop\ edi;pop\ ebp;ret"
 EOF
 EXPECT=<<EOF
   0x0804847a             c41c5b  les ebx, fword [ebx+ebx*2]
@@ -4267,7 +4267,7 @@ e search.show_progress=false
 /R?~Examples
 /R
 /Rq "pop rdi"
-/R/q "pop r(di|si)"
+/R/q "pop\ r(di|si)"
 /Rj "pop rdi"
 /R-
 o--
@@ -4275,7 +4275,7 @@ on hex://5fffd0
 /C?~Examples
 /C
 /Cq "pop rdi"
-/C/q "pop r(di|si)"
+/C/q "pop\ r(di|si)"
 /Cj "pop rdi"
 /C-
 o--
@@ -4283,7 +4283,7 @@ on hex://5fffe0
 /J?~Examples
 /J
 /Jq "pop rdi"
-/J/q "pop r(di|si)"
+/J/q "pop\ r(di|si)"
 /Jj "pop rdi"
 /J-
 EOF

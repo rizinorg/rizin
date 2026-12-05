@@ -739,7 +739,7 @@ CMDS=<<EOF
 e asm.arch=mips
 e asm.bits=64
 e gadget.len=4
-/J/ "move [$]a1, [$]a0;move [$]a2, [$][a-z0-9]"
+/J/ "move\ [$]a1,\ [$]a0;move\ [$]a2,\ [$][a-z0-9]"
 EOF
 EXPECT=<<EOF
   0x00430e34           00802821  move a1, a0

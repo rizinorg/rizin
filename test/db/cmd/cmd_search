@@ -464,7 +464,7 @@ CMDS=<<EOF
 e asm.arch=x86
 e analysis.arch=x86
 e asm.bits=32
-/ad/ "ror (bh|...), (cl|.)"
+/ad/ "ror\ (bh|...),\ (cl|.)"
 q
 EOF
 EXPECT=<<EOF
@@ -1071,8 +1071,8 @@ e asm.arch=x86
 e asm.bits=32
 e asm.os=linux
 wx 5589e55dc3
-/ad/j push e.p
-/ad/aj pop e.p
+/ad/j "push\ e.p"
+/ad/aj "pop\ e.p"
 /aflj
 /afl~?
 /atlj~{[1]}

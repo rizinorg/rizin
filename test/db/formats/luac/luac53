@@ -61,8 +61,8 @@ CMDS=<<EOF
 EOF
 EXPECT=
 REGEXP_FILTER_ERR=<<EOF
-ERROR: file truncated, offset: .+
-ERROR: Invalid luac file
+ERROR:\ file\ truncated,\ offset:\ .+
+ERROR:\ Invalid\ luac\ file
 EOF
 EXPECT_ERR=<<EOF
 EOF
