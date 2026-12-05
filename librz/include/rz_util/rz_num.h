@@ -101,6 +101,22 @@ static inline void rz_num_value_init(RzNumValue *v) {
 }
 
 /**
+ * \brief Convert a double to ut64 without undefined behaviour.
+ *
+ * Values in [0, 2^64) truncate toward zero, values in [-2^63, 0) are read as
+ * st64 (two's complement), NaN gives 0 and out of range values saturate.
+ */
+static inline ut64 rz_num_double_to_ut64(double d) {
+	if (isnan(d)) {
+		return 0;
+	}
+	if (d >= 0.0) {
+		return d < 0x1p64 ? (ut64)d : UT64_MAX;
+	}
+	return d >= -0x1p63 ? (ut64)(st64)d : (ut64)ST64_MIN;
+}
+
+/**
  * \brief Project an RzNumValue to a ut64.
  *
  * UT64 values pass through unchanged. FLOAT truncates toward zero.
@@ -120,7 +136,7 @@ static inline ut64 rz_num_value_to_ut64(const RzNumValue *v) {
 	case RZ_NUM_KIND_UT64:
 		return v->val.n;
 	case RZ_NUM_KIND_FLOAT:
-		return (ut64)v->val.d;
+		return rz_num_double_to_ut64(v->val.d);
 	case RZ_NUM_KIND_BIG:
 		return (ut64)rz_big_to_int(v->val.big);
 	case RZ_NUM_KIND_BITVECTOR:
