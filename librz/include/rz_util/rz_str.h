@@ -210,7 +210,7 @@ static inline const char *rz_str_get(const char *str) {
 static inline const char *rz_str_get_null(const char *str) {
 	return str ? str : "(null)";
 }
-RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, int len);
+RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, ssize_t len);
 RZ_API RZ_OWN char *rz_str_dup(RZ_NULLABLE const char *str);
 RZ_API int rz_str_delta(char *p, char a, char b);
 RZ_API void rz_str_filter(char *str);

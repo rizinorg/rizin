@@ -59,9 +59,19 @@ bool test_rz_base16_decode_dyn_odd(void) {
 	mu_end;
 }
 
+bool test_rz_base16_decode_dyn_len(void) {
+	// Only the first len characters must be decoded.
+	ut8 *dec = rz_base16_decode_dyn("41424344454647484950", 4);
+	mu_assert_notnull(dec, "decode_dyn len");
+	mu_assert_streq((const char *)dec, "AB", "decode_dyn honors len");
+	free(dec);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_base16_decode_dyn);
 	mu_run_test(test_rz_base16_decode_dyn_odd);
+	mu_run_test(test_rz_base16_decode_dyn_len);
 	mu_run_test(test_rz_base16_decode_even);
 	mu_run_test(test_rz_base16_decode_odd);
 	mu_run_test(test_rz_base16_decode_invalid);
