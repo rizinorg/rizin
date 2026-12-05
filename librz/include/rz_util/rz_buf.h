@@ -19,11 +19,11 @@ typedef struct rz_buf_t RzBuffer;
 
 typedef bool (*RzBufferInit)(RzBuffer *b, const void *user);
 typedef bool (*RzBufferFini)(RzBuffer *b);
-typedef st64 (*RzBufferRead)(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len);
-typedef st64 (*RzBufferWrite)(RzBuffer *b, const ut8 *buf, ut64 len);
+typedef bool (*RzBufferRead)(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread);
+typedef bool (*RzBufferWrite)(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten);
 typedef ut64 (*RzBufferGetSize)(RzBuffer *b);
 typedef bool (*RzBufferResize)(RzBuffer *b, ut64 newsize);
-typedef st64 (*RzBufferSeek)(RzBuffer *b, st64 addr, int whence);
+typedef bool (*RzBufferSeek)(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset);
 typedef ut8 *(*RzBufferGetWholeBuf)(RzBuffer *b, ut64 *sz);
 typedef void (*RzBufferFreeWholeBuf)(RzBuffer *b);
 typedef RzList *(*RzBufferNonEmptyList)(RzBuffer *b);
@@ -75,6 +75,52 @@ typedef enum {
 } RzBufferSparseWriteMode;
 
 /* utils */
+
+/// Compute a new unsigned 64-bit cursor position according to \p addr and \p whence.
+/// For RZ_BUF_SET, \p addr is an unsigned 64-bit offset (may exceed ST64_MAX).
+/// For RZ_BUF_CUR and RZ_BUF_END, \p addr is interpreted as a signed st64 delta.
+static inline bool rz_seek_offset_u64(ut64 cur, ut64 length, ut64 addr, int whence, RZ_NONNULL RZ_OUT ut64 *out) {
+	switch (whence) {
+	case RZ_BUF_SET:
+		*out = addr;
+		return true;
+	case RZ_BUF_CUR: {
+		st64 delta = (st64)addr;
+		if (delta >= 0) {
+			if (UT64_ADD_OVFCHK(cur, (ut64)delta)) {
+				return false;
+			}
+			*out = cur + (ut64)delta;
+			return true;
+		}
+		ut64 neg = (ut64)(-(delta + 1)) + 1;
+		if (neg > cur) {
+			return false;
+		}
+		*out = cur - neg;
+		return true;
+	}
+	case RZ_BUF_END: {
+		st64 delta = (st64)addr;
+		if (delta >= 0) {
+			if (UT64_ADD_OVFCHK(length, (ut64)delta)) {
+				return false;
+			}
+			*out = length + (ut64)delta;
+			return true;
+		}
+		ut64 neg = (ut64)(-(delta + 1)) + 1;
+		if (neg > length) {
+			return false;
+		}
+		*out = length - neg;
+		return true;
+	}
+	default:
+		rz_warn_if_reached();
+		return false;
+	}
+}
 
 /// change cur according to addr and whence (RZ_BUF_SET/RZ_BUF_CUR/RZ_BUF_END)
 static inline st64 rz_seek_offset(ut64 cur, ut64 length, st64 addr, int whence) {
@@ -149,10 +195,12 @@ RZ_API st64 rz_buf_insert_bytes(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL co
 RZ_API st64 rz_buf_read(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_OUT ut8 *buf, ut64 len);
 RZ_API st64 rz_buf_read_at(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL RZ_OUT ut8 *buf, ut64 len);
 RZ_API st64 rz_buf_seek(RZ_NONNULL RzBuffer *b, st64 addr, int whence);
+RZ_API bool rz_buf_seek_u64(RZ_NONNULL RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset);
 RZ_API st64 rz_buf_write(RZ_NONNULL RzBuffer *b, RZ_NONNULL const ut8 *buf, ut64 len);
 RZ_API st64 rz_buf_write_at(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL const ut8 *buf, ut64 len);
 RZ_API ut64 rz_buf_size(RZ_NONNULL RzBuffer *b);
 RZ_API ut64 rz_buf_tell(RZ_NONNULL RzBuffer *b);
+RZ_API bool rz_buf_tell_u64(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_OUT ut64 *offset);
 RZ_API void rz_buf_free(RzBuffer *b);
 RZ_API void rz_buf_set_overflow_byte(RZ_NONNULL RzBuffer *b, ut8 Oxff);
 RZ_API bool rz_buf_is_bytes_buf(const RzBuffer *b);
@@ -176,11 +224,15 @@ RZ_API st64 rz_buf_uleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL ut64 *value);
 RZ_API st64 rz_buf_sleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL st64 *value);
 
 static inline st64 rz_buf_uleb128_at(RzBuffer *b, ut64 addr, ut64 *v) {
-	rz_buf_seek(b, addr, RZ_BUF_SET);
+	if (!rz_buf_seek_u64(b, addr, RZ_BUF_SET, NULL)) {
+		return -1;
+	}
 	return rz_buf_uleb128(b, v);
 }
 static inline st64 rz_buf_sleb128_at(RzBuffer *b, ut64 addr, st64 *v) {
-	rz_buf_seek(b, addr, RZ_BUF_SET);
+	if (!rz_buf_seek_u64(b, addr, RZ_BUF_SET, NULL)) {
+		return -1;
+	}
 	return rz_buf_sleb128(b, v);
 }
 

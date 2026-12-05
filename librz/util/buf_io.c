@@ -29,33 +29,43 @@ static bool buf_io_fini(RzBuffer *b) {
 	return true;
 }
 
-static st64 buf_io_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_io_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	BufIOPriv *priv = b->priv;
-	st64 val = rz_seek_offset(priv->offset, 0, addr, whence);
-	if (val == -1) {
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(priv->offset, 0, addr, whence, &val)) {
+		return false;
 	}
 	priv->offset = val;
-	// can't express the seek right if the highest bit is set,
-	// but at least tell the caller there was no error:
-	return RZ_MIN(priv->offset, ST64_MAX);
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
-static st64 buf_io_read(RzBuffer *b, ut8 *buf, ut64 len) {
+static bool buf_io_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
 	BufIOPriv *priv = b->priv;
 	len = RZ_MIN(INT_MAX, len); // remove if read_at takes ut64 at some point
 	bool success = priv->iob->read_at(priv->iob->io, priv->offset, buf, len);
-	if (success) {
-		rz_seek_offset(priv->offset, 0, len, RZ_BUF_CUR);
+	if (!success) {
+		return false;
 	}
-	return success ? len : -1;
+	if (nread) {
+		*nread = len;
+	}
+	return true;
 }
 
-static st64 buf_io_write(RzBuffer *b, const ut8 *buf, ut64 len) {
+static bool buf_io_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
 	BufIOPriv *priv = b->priv;
 	len = RZ_MIN(INT_MAX, len); // remove if write_at takes ut64 at some point
 	bool r = priv->iob->write_at(priv->iob->io, priv->offset, buf, len);
-	return r ? len : -1;
+	if (!r) {
+		return false;
+	}
+	if (nwritten) {
+		*nwritten = len;
+	}
+	return true;
 }
 
 static const RzBufferMethods buffer_io_methods = {
