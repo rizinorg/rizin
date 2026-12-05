@@ -371,19 +371,64 @@ RZ_IPI RzBinPlugin *rz_bin_get_binplugin_by_name(RzBin *bin, const char *name) {
 	return NULL;
 }
 
-static RZ_OWN RzStrBuf *join_plugin_names(const RzPVector /*<char *>*/ *plugin_names) {
+static int bin_plugin_cmp(const void *a, const void *b, void *user) {
+	const RzBinPlugin *pa = (const RzBinPlugin *)a;
+	const RzBinPlugin *pb = (const RzBinPlugin *)b;
+	if (pa->priority != pb->priority) {
+		return (pa->priority > pb->priority) ? -1 : 1;
+	}
+	return strcmp(pa->name ? pa->name : "", pb->name ? pb->name : "");
+}
+
+static RZ_OWN RzStrBuf *join_plugin_names(const RzPVector /*<RzBinPlugin *>*/ *plugins) {
 	RzStrBuf *result = rz_strbuf_new("");
 	if (!result) {
 		return NULL;
 	}
 	void **it = NULL;
 	ut32 idx = 0;
-	rz_pvector_enumerate (plugin_names, it, idx) {
-		const char *name = *it;
-		rz_strbuf_append(result, name);
-		rz_strbuf_append(result, idx < rz_pvector_len(plugin_names) - 1 ? "," : "\0");
+	rz_pvector_enumerate (plugins, it, idx) {
+		const RzBinPlugin *plugin = *it;
+		rz_strbuf_append(result, plugin->name ? plugin->name : "");
+		rz_strbuf_append(result, idx < rz_pvector_len(plugins) - 1 ? "," : "\0");
 	}
 	return result;
+}
+
+/**
+ * \brief Iterates through the registered bin plugins and returns all plugins compatible with \p buf.
+ *
+ * Results are ordered deterministically by plugin priority descending, then by
+ * plugin name ascending so callers can present choices or pick the default
+ * without depending on hash-table iteration order.
+ *
+ * \param bin bin context.
+ * \param buf buffer holding the contents of an input file.
+ * \return newly allocated vector of borrowed `RzBinPlugin *`, or NULL on allocation failure.
+ */
+RZ_API RZ_OWN RzPVector /*<RzBinPlugin *>*/ *rz_bin_get_binplugins_by_buffer(RZ_NONNULL RzBin *bin, RZ_NONNULL RzBuffer *buf) {
+	rz_return_val_if_fail(bin && buf, NULL);
+
+	RzPVector /*<RzBinPlugin *>*/ *compatible_plugins = rz_pvector_new(NULL);
+	if (!compatible_plugins) {
+		return NULL;
+	}
+	RzIterator it = { 0 };
+	if (!ht_sp_as_iter(bin->plugins, &it)) {
+		rz_pvector_free(compatible_plugins);
+		return NULL;
+	}
+	RzBinPlugin **val;
+	rz_iterator_foreach(&it, val) {
+		RzBinPlugin *plugin = *val;
+		if (plugin && plugin->check_buffer && plugin->check_buffer(buf)) {
+			rz_pvector_push(compatible_plugins, plugin);
+		}
+	}
+	rz_iterator_fini(&it);
+
+	rz_pvector_sort(compatible_plugins, bin_plugin_cmp, NULL);
+	return compatible_plugins;
 }
 
 /**
@@ -396,69 +441,45 @@ static RZ_OWN RzStrBuf *join_plugin_names(const RzPVector /*<char *>*/ *plugin_n
 RZ_API RzBinPlugin *rz_bin_get_binplugin_by_buffer(RzBin *bin, RzBuffer *buf) {
 	rz_return_val_if_fail(bin && buf, NULL);
 
-	RzPVector /*<char *>*/ *compatible_plugins = rz_pvector_new((RzPVectorFree)free);
-	if (!compatible_plugins) {
-		return NULL;
-	}
-	RzIterator it = { 0 };
-	if (!ht_sp_as_iter_keys(bin->plugins, &it)) {
+	RzPVector /*<RzBinPlugin *>*/ *compatible_plugins = rz_bin_get_binplugins_by_buffer(bin, buf);
+	if (!compatible_plugins || rz_pvector_empty(compatible_plugins)) {
 		rz_pvector_free(compatible_plugins);
 		return NULL;
 	}
-	// Iterate all plugins and save compatible plugins to `compatible_plugins`
-	char **key;
-	rz_iterator_foreach(&it, key) {
-		bool found = false;
-		RzBinPlugin *plugin = (RzBinPlugin *)ht_sp_find(bin->plugins, *key, &found);
-		if (!found) {
-			rz_warn_if_reached();
-			continue;
-		}
-		if (plugin->check_buffer && plugin->check_buffer(buf)) {
-			rz_pvector_push(compatible_plugins, rz_str_dup(*key));
-		}
-	}
-	rz_iterator_fini(&it);
-
-	if (rz_pvector_empty(compatible_plugins)) {
-		rz_pvector_free(compatible_plugins);
-		return NULL;
-	}
-	const char *default_plugin = rz_pvector_at(compatible_plugins, 0);
+	RzBinPlugin *result = rz_pvector_at(compatible_plugins, 0);
 	if (rz_pvector_len(compatible_plugins) > 1) {
 		RzStrBuf *compatible_plugin_list = join_plugin_names(compatible_plugins);
 		RZ_LOG_WARN("The input file can be opened by multiple binary plugins (%s). The '%s' plugin will be used by default.\n"
 			    "You can also open the file with 'rizin -F <bin_plugin> <binary>' to force a specific one.\n\n",
-			compatible_plugin_list ? rz_strbuf_get(compatible_plugin_list) : "", default_plugin);
+			compatible_plugin_list ? rz_strbuf_get(compatible_plugin_list) : "",
+			result->name ? result->name : "");
 		rz_strbuf_free(compatible_plugin_list);
 	}
-	RzBinPlugin *result = (RzBinPlugin *)ht_sp_find(bin->plugins, default_plugin, NULL);
 	rz_pvector_free(compatible_plugins);
 	return result;
 }
 
 RZ_IPI RzBinPlugin *rz_bin_get_binplugin_by_filename(RzBin *bin) {
+	rz_return_val_if_fail(bin, NULL);
 	RzIterator it = { 0 };
 	if (!ht_sp_as_iter(bin->plugins, &it)) {
 		return NULL;
 	}
 	RzBinPlugin **val;
-
-	rz_return_val_if_fail(bin, NULL);
+	RzBinPlugin *best = NULL;
 
 	const char *filename = strrchr(bin->file, RZ_SYS_DIR[0]);
 	filename = filename ? filename + 1 : bin->file;
 	rz_iterator_foreach(&it, val) {
 		RzBinPlugin *plugin = *val;
-		if (plugin->check_filename) {
-			if (plugin->check_filename(filename)) {
-				rz_iterator_fini(&it);
-				return plugin;
+		if (plugin && plugin->check_filename && plugin->check_filename(filename)) {
+			if (!best || bin_plugin_cmp(plugin, best, NULL) < 0) {
+				best = plugin;
 			}
 		}
 	}
 	rz_iterator_fini(&it);
-	return NULL;
+	return best;
 }
 
 RZ_IPI RzBinXtrPlugin *rz_bin_get_xtrplugin_by_name(RzBin *bin, const char *name) {

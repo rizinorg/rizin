@@ -32,6 +32,7 @@ RzBinPlugin rz_bin_plugin_mdt = {
 	.desc = "Qualcomm Peripheral Image Loader (32bit only)",
 	.author = "Rot127",
 	.license = "LGPL3",
+	.priority = 10,
 	.check_filename = &rz_bin_mdt_check_filename,
 	.load_buffer = &rz_bin_mdt_load_buffer,
 	.info = &mdt_info,
