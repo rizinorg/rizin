@@ -8,6 +8,7 @@
 
 typedef struct {
 	RzBinFile *bf;
+	RzBinObject *obj;
 	RzBinVirtualFile *vfile;
 	ut64 off;
 } VFileCtx;
@@ -66,6 +67,7 @@ static RzIODesc *vf_open(RzIO *io, const char *pathname, int rw, int mode) {
 		goto beach;
 	}
 	ctx->bf = bf;
+	ctx->obj = bf->o;
 	ctx->vfile = vfile;
 	ctx->off = 0;
 	desc = rz_io_desc_new(io, &rz_core_io_plugin_vfile, pathname, rw, ctx);
@@ -154,9 +156,7 @@ RZ_API RzLibStruct rizin_plugin = {
 };
 #endif
 
-RZ_IPI void rz_core_vfile_bin_file_deleted(RzCore *core, RzBinFile *bf) {
-	// close all vfile descs that point into the binfile that is about to be closed
-	// This is strictly necessary because VFileCtx holds pointers into it!
+static void vfile_close_matching(RzCore *core, RZ_NULLABLE RzBinFile *bf, RZ_NULLABLE RzBinObject *obj) {
 	RzList *descs = rz_id_storage_list(core->io->files);
 	if (!descs) {
 		return;
@@ -168,9 +168,21 @@ RZ_IPI void rz_core_vfile_bin_file_deleted(RzCore *core, RzBinFile *bf) {
 			continue;
 		}
 		VFileCtx *ctx = desc->data;
-		if (ctx->bf == bf) {
+		if ((bf && ctx->bf == bf) || (obj && ctx->obj == obj)) {
 			rz_io_desc_close(desc);
 		}
 	}
 	rz_list_free(descs);
+}
+
+RZ_IPI void rz_core_vfile_bin_file_deleted(RzCore *core, RzBinFile *bf) {
+	// close all vfile descs that point into the binfile that is about to be closed
+	// This is strictly necessary because VFileCtx holds pointers into it!
+	vfile_close_matching(core, bf, NULL);
+}
+
+RZ_IPI void rz_core_vfile_bin_object_deleted(RzCore *core, RzBinObject *obj) {
+	// close all vfile descs that point into the bin object that is about to be freed
+	// This is strictly necessary because VFileCtx holds pointers into it!
+	vfile_close_matching(core, NULL, obj);
 }
