@@ -1064,6 +1064,19 @@ fcn.00000000; first line 0x0 [CALL] call 0x10
 EOF
 RUN
 
+NAME=/r and /rj with null target
+FILE==
+CMDS=<<EOF
+/r 0
+/rj 0
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find null references.
+ERROR: core: Cannot find null references.
+EOF
+RUN
+
 NAME=/ad/, /ad/a, /afl, /asl and /atl in JSON
 FILE==
 CMDS=<<EOF
