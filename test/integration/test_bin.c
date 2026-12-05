@@ -434,6 +434,71 @@ bool test_rz_bin_plugin_destroy_and_sections(void) {
 	mu_end;
 }
 
+bool test_rz_bin_pe_obfuscated_go_pclntab(void) {
+	size_t pe_sz = 0;
+	ut8 *pe_data = (ut8 *)rz_file_slurp("bins/golang/go-re-sample-windows-amd64-go121.exe", &pe_sz);
+	mu_assert_notnull(pe_data, "slurp go-re-sample-windows-amd64-go121.exe");
+	mu_assert_true(pe_sz > 0x000d18c8, "pe size");
+
+	// Overwrite the 4-byte Go 1.20 pclntab magic with an obfuscated value.
+	const ut64 pclntab_paddr = 0x000d18a0;
+	rz_write_le32(pe_data + pclntab_paddr, 0x0520d757U);
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+
+	RzBuffer *buf = rz_buf_new_with_bytes(pe_data, pe_sz);
+	mu_assert_notnull(buf, "patched pe buffer");
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/golang/go-re-sample-windows-amd64-go121.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open patched go pe");
+
+	const RzPVector *syms = rz_bin_object_get_symbols(bf->o);
+	mu_assert_notnull(syms, "symbols");
+	const RzBinSymbol *found = NULL;
+	void **it;
+	rz_pvector_foreach (syms, it) {
+		const RzBinSymbol *sym = *it;
+		if (sym->name && !strcmp(sym->name, "gopclntab")) {
+			found = sym;
+			break;
+		}
+	}
+	mu_assert_notnull(found, "obfuscated PE gopclntab recovered");
+	mu_assert_eq(found->paddr, pclntab_paddr, "gopclntab paddr");
+	mu_assert_eq(found->vaddr, 0x004d2aa0, "gopclntab vaddr");
+	mu_assert_eq(found->size, 439648, "gopclntab size");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	// Corrupt textStart so structural fallback rejects the table.
+	rz_write_le64(pe_data + pclntab_paddr + 24, 0xdeadbeefULL);
+	RzBuffer *bad_buf = rz_buf_new_with_bytes(pe_data, pe_sz);
+	free(pe_data);
+	mu_assert_notnull(bad_buf, "corrupt pe buffer");
+	bf = rz_bin_open_buf(bin, bad_buf, &opt);
+	mu_assert_notnull(bf, "open corrupt go pe");
+	syms = rz_bin_object_get_symbols(bf->o);
+	found = NULL;
+	rz_pvector_foreach (syms, it) {
+		const RzBinSymbol *sym = *it;
+		if (sym->name && !strcmp(sym->name, "gopclntab")) {
+			found = sym;
+			break;
+		}
+	}
+	mu_assert_null(found, "corrupt textStart must not match gopclntab");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(bad_buf);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -442,6 +507,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_sections_mapping);
 	mu_run_test(test_rz_bin_p2v2p);
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
+	mu_run_test(test_rz_bin_pe_obfuscated_go_pclntab);
 	return tests_passed != tests_run;
 }
 
