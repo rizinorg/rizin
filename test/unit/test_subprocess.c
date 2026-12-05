@@ -3,6 +3,9 @@
 
 #include <rz_util.h>
 #include <rz_cons.h>
+#if !__WINDOWS__ && HAVE_SIGACTION
+#include <signal.h>
+#endif
 #include "minunit.h"
 
 #define UT_TIMEOUT 100000000
@@ -388,6 +391,58 @@ bool test_interactive_not_raw_pty(void) {
 }
 #endif // PTY functions
 
+bool test_stdin_preserves_sigpipe(void) {
+#if !__WINDOWS__ && HAVE_SIGACTION
+	rz_subprocess_init();
+	const char *exe_path = get_auxiliary_path("subprocess-stdin");
+
+	struct sigaction saved = { 0 };
+	mu_assert_eq(sigaction(SIGPIPE, NULL, &saved), 0, "query initial SIGPIPE");
+
+	// Case 1: caller installed SIG_IGN -> must remain SIG_IGN after stdin write
+	struct sigaction ign = { 0 };
+	ign.sa_handler = SIG_IGN;
+	sigemptyset(&ign.sa_mask);
+	mu_assert_eq(sigaction(SIGPIPE, &ign, NULL), 0, "set SIG_IGN");
+
+	RzSubprocess *sp = rz_subprocess_start(exe_path, NULL, 0, NULL, NULL, 0);
+	mu_assert_notnull(sp, "start subprocess with SIG_IGN");
+	const char *input = "4\n5\n";
+	ssize_t w = rz_subprocess_stdin_write(sp, (const ut8 *)input, strlen(input));
+	mu_assert_eq(w, (ssize_t)strlen(input), "stdin write succeeds with SIG_IGN");
+	struct sigaction cur = { 0 };
+	mu_assert_eq(sigaction(SIGPIPE, NULL, &cur), 0, "query SIGPIPE after SIG_IGN write");
+	mu_assert("SIG_IGN preserved", cur.sa_handler == SIG_IGN);
+	rz_subprocess_wait(sp, UT_TIMEOUT);
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_eq(spo->ret, 9, "sum equals 9");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+
+	// Case 2: caller has SIG_DFL -> must remain SIG_DFL after stdin write
+	struct sigaction dfl = { 0 };
+	dfl.sa_handler = SIG_DFL;
+	sigemptyset(&dfl.sa_mask);
+	mu_assert_eq(sigaction(SIGPIPE, &dfl, NULL), 0, "set SIG_DFL");
+
+	sp = rz_subprocess_start(exe_path, NULL, 0, NULL, NULL, 0);
+	mu_assert_notnull(sp, "start subprocess with SIG_DFL");
+	w = rz_subprocess_stdin_write(sp, (const ut8 *)input, strlen(input));
+	mu_assert_eq(w, (ssize_t)strlen(input), "stdin write succeeds with SIG_DFL");
+	mu_assert_eq(sigaction(SIGPIPE, NULL, &cur), 0, "query SIGPIPE after SIG_DFL write");
+	mu_assert("SIG_DFL restored", cur.sa_handler == SIG_DFL);
+	rz_subprocess_wait(sp, UT_TIMEOUT);
+	spo = rz_subprocess_drain(sp);
+	mu_assert_eq(spo->ret, 9, "sum equals 9");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+
+	sigaction(SIGPIPE, &saved, NULL);
+	rz_subprocess_fini();
+#endif
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_noargs_noinput_outerr);
 	mu_run_test(test_args);
@@ -403,6 +458,7 @@ bool all_tests() {
 	mu_run_test(test_interactive_pty);
 	mu_run_test(test_interactive_custom_pty);
 	mu_run_test(test_interactive_not_raw_pty);
+	mu_run_test(test_stdin_preserves_sigpipe);
 	return tests_passed != tests_run;
 }
 
