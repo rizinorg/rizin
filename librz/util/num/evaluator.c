@@ -1258,6 +1258,21 @@ static RzNumValue eval_number(EvalCtx *c, TSNode n) {
 					rz_num_value_fini(&out);
 					out = val_bigdecimal(res);
 				}
+			} else if (out.kind == RZ_NUM_KIND_BIG) {
+				// val.n aliases the bignum pointer: scale the bignum itself.
+				RzNumBig *mul = rz_big_new();
+				RzNumBig *res = rz_big_new();
+				if (mul && res) {
+					rz_big_from_int(mul, (st64)m);
+					rz_big_mul(res, out.val.big, mul);
+					rz_num_value_fini(&out);
+					out = val_big(res);
+					res = NULL;
+				} else {
+					set_err_code(c, RZ_NUM_ERR_OUT_OF_MEMORY, "out of memory");
+				}
+				rz_big_free(mul);
+				rz_big_free(res);
 			} else {
 				out.val.n *= m;
 			}
