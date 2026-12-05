@@ -4,6 +4,8 @@
 #include <rz_il/rz_il_opcodes.h>
 #include <rz_il/rz_il_vm.h>
 
+extern RZ_IPI void rz_il_vm_raise_exception(RZ_NONNULL RzILVM *vm, RzILEventException exc);
+
 void *rz_il_handler_float(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	rz_return_val_if_fail(vm && op && type, NULL);
 
@@ -504,7 +506,7 @@ void *rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	default:;
 	}
 	if (e) {
-		rz_il_vm_event_add(vm, rz_il_event_exception_new(exception));
+		rz_il_vm_raise_exception(vm, exception);
 	}
 
 	RzILBool *ret = rz_il_bool_new(e);
