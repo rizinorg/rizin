@@ -411,6 +411,30 @@ bool test_rz_str_ansi_len(void) {
 	mu_end;
 }
 
+bool test_rz_str_utf8_cols_truncated(void) {
+	// Valid fullwidth character: U+3000 IDEOGRAPHIC SPACE
+	mu_assert_eq(rz_str_utf8_codepoint("\xe3\x80\x80", 2), 0x3000, "3 byte codepoint");
+	mu_assert_eq(rz_str_utf8_codepoint("\xf0\xa0\x80\x80", 3), 0x20000, "4 byte codepoint");
+	mu_assert_eq(rz_str_utf8_cols("a\xe3\x80\x80"), 3, "fullwidth counted as 2 cols");
+	// Truncated sequences must not be decoded past the NUL terminator
+	mu_assert_eq(rz_str_utf8_codepoint("\xe3", 4), 0, "truncated 3 byte sequence");
+	mu_assert_eq(rz_str_utf8_codepoint("\xf0\xa0", 4), 0, "truncated 4 byte sequence");
+	// Heap strings sized exactly to their content (ASan catches over-reads)
+	char *s = rz_str_dup(".commen\xe3");
+	mu_assert_notnull(s, "dup");
+	mu_assert_eq(rz_str_utf8_cols(s), 8, "truncated 3 byte lead at end");
+	free(s);
+	s = rz_str_dup("mai\xf0");
+	mu_assert_notnull(s, "dup");
+	mu_assert_eq(rz_str_utf8_cols(s), 4, "truncated 4 byte lead at end");
+	free(s);
+	s = rz_str_dup("x\xf1\x80");
+	mu_assert_notnull(s, "dup");
+	mu_assert_eq(rz_str_utf8_cols(s), 2, "truncated 4 byte sequence at end");
+	free(s);
+	mu_end;
+}
+
 bool test_rz_str_utf8_ansi_cols(void) {
 	int len;
 
@@ -1074,6 +1098,7 @@ bool all_tests() {
 	mu_run_test(test_rz_sub_str_rchr);
 	mu_run_test(test_rz_str_rchr);
 	mu_run_test(test_rz_str_ansi_len);
+	mu_run_test(test_rz_str_utf8_cols_truncated);
 	mu_run_test(test_rz_str_utf8_ansi_cols);
 	mu_run_test(test_rz_str_utf8_charsize);
 	mu_run_test(test_rz_str_utf8_charsize_prev);
