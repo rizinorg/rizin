@@ -188,9 +188,77 @@ bool test_rz_test_fix(void) {
 	mu_end;
 }
 
+bool test_rz_test_schedule_queue_lpt(void) {
+	RzPVector tests;
+	rz_pvector_init(&tests, (RzPVectorFree)rz_test_test_free);
+
+	RzTest *t_norm1 = RZ_NEW0(RzTest);
+	t_norm1->type = RZ_TEST_TYPE_CMD;
+	t_norm1->path = "db/cmd/cmd_a";
+	t_norm1->cmd_test = rz_test_cmd_test_new();
+	rz_pvector_push(&tests, t_norm1);
+
+	RzTest *t_heavy_1200 = RZ_NEW0(RzTest);
+	t_heavy_1200->type = RZ_TEST_TYPE_CMD;
+	t_heavy_1200->path = "db/archos/linux-x64/dbg_cont_back";
+	t_heavy_1200->cmd_test = rz_test_cmd_test_new();
+	t_heavy_1200->cmd_test->timeout.set = true;
+	t_heavy_1200->cmd_test->timeout.value = 1200;
+	rz_pvector_push(&tests, t_heavy_1200);
+
+	RzTest *t_rzil = RZ_NEW0(RzTest);
+	t_rzil->type = RZ_TEST_TYPE_CMD;
+	t_rzil->path = "db/rzil/hexagon";
+	t_rzil->cmd_test = rz_test_cmd_test_new();
+	rz_pvector_push(&tests, t_rzil);
+
+	RzTest *t_norm2 = RZ_NEW0(RzTest);
+	t_norm2->type = RZ_TEST_TYPE_CMD;
+	t_norm2->path = "db/cmd/cmd_b";
+	t_norm2->cmd_test = rz_test_cmd_test_new();
+	rz_pvector_push(&tests, t_norm2);
+
+	RzTest *t_heavy_2040 = RZ_NEW0(RzTest);
+	t_heavy_2040->type = RZ_TEST_TYPE_CMD;
+	t_heavy_2040->path = "db/cmd/cmd_aae";
+	t_heavy_2040->cmd_test = rz_test_cmd_test_new();
+	t_heavy_2040->cmd_test->timeout.set = true;
+	t_heavy_2040->cmd_test->timeout.value = 2040;
+	rz_pvector_push(&tests, t_heavy_2040);
+
+	RzTest *t_heavy_max = RZ_NEW0(RzTest);
+	t_heavy_max->type = RZ_TEST_TYPE_CMD;
+	t_heavy_max->path = "db/cmd/cmd_max_timeout";
+	t_heavy_max->cmd_test = rz_test_cmd_test_new();
+	t_heavy_max->cmd_test->timeout.set = true;
+	t_heavy_max->cmd_test->timeout.value = UT64_MAX;
+	rz_pvector_push(&tests, t_heavy_max);
+
+	mu_assert_eq(test_schedule_priority(t_heavy_max), UT64_MAX, "max timeout priority clamped");
+
+	// Schedule the owning vector in-place to verify elements are not freed during reordering.
+	rz_test_schedule_queue(&tests);
+	RzPVector queue;
+	rz_pvector_init(&queue, NULL);
+	rz_pvector_insert_range(&queue, 0, tests.v.a, rz_pvector_len(&tests));
+
+	// Pop order (back to front): UT64_MAX, 2040, 1200, rzil, norm2, norm1
+	mu_assert_ptreq(rz_pvector_pop(&queue), t_heavy_max, "pop 1: timeout UT64_MAX clamped");
+	mu_assert_ptreq(rz_pvector_pop(&queue), t_heavy_2040, "pop 2: timeout 2040");
+	mu_assert_ptreq(rz_pvector_pop(&queue), t_heavy_1200, "pop 3: timeout 1200");
+	mu_assert_ptreq(rz_pvector_pop(&queue), t_rzil, "pop 4: db/rzil");
+	mu_assert_ptreq(rz_pvector_pop(&queue), t_norm2, "pop 5: norm2 order preserved");
+	mu_assert_ptreq(rz_pvector_pop(&queue), t_norm1, "pop 6: norm1 order preserved");
+
+	rz_pvector_fini(&queue);
+	rz_pvector_fini(&tests);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_test_database_load_cmd);
 	mu_run_test(test_rz_test_fix);
+	mu_run_test(test_rz_test_schedule_queue_lpt);
 	return tests_passed != tests_run;
 }
 
