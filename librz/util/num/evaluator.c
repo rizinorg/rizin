@@ -633,7 +633,7 @@ static RzNumBig *value_to_big(const RzNumValue *v) {
 		return dst;
 	}
 	case RZ_NUM_KIND_FLOAT:
-		return big_from_u64((ut64)v->val.d);
+		return big_from_u64(rz_num_double_to_ut64(v->val.d));
 	case RZ_NUM_KIND_BIGDECIMAL:
 		return big_from_u64(v->val.bigdec ? rz_big_decimal_to_ut64(v->val.bigdec) : 0);
 	default:
@@ -718,7 +718,7 @@ static ut64 to_u64(const RzNumValue *v) {
 	case RZ_NUM_KIND_UT64:
 		return v->val.n;
 	case RZ_NUM_KIND_FLOAT:
-		return (ut64)to_double(v);
+		return rz_num_double_to_ut64(to_double(v));
 	case RZ_NUM_KIND_BIG:
 		return (ut64)rz_big_to_int(v->val.big);
 	case RZ_NUM_KIND_BITVECTOR:
@@ -1131,7 +1131,7 @@ static RzNumValue eval_legacy_suffix(EvalCtx *c, const char *digits, char suffix
 		if (!parse_float_literal(digits, &d, &c->err)) {
 			return val_u64(0);
 		}
-		return val_u64((ut64)(d * (double)mult));
+		return val_u64(rz_num_double_to_ut64(d * (double)mult));
 	}
 	errno = 0;
 	char *endp = NULL;
