@@ -6700,6 +6700,78 @@ RZ_API int rz_core_disasm_pdi(RzCore *core, int nb_opcodes, int nb_bytes, int fm
 	return ret;
 }
 
+RZ_IPI int rz_core_disasm_comments_json(RZ_NONNULL RzCore *core, int nb_opcodes, RZ_NONNULL PJ *pj) {
+	rz_return_val_if_fail(core && pj, -1);
+	int nb_bytes = 0;
+	bool backward = nb_opcodes < 0;
+	ut64 address = rz_core_backward_offset(core, core->offset, &nb_opcodes, &nb_bytes);
+	pj_a(pj);
+	if ((backward && !nb_opcodes && !nb_bytes) || nb_opcodes < 1) {
+		pj_end(pj);
+		return 0;
+	}
+	ut32 total_bytes = MAX_OPSIZE * (ut32)nb_opcodes + 1;
+	ut8 *buf = malloc(total_bytes + 1);
+	if (!buf) {
+		pj_end(pj);
+		RZ_LOG_ERROR("Failed to alloc memory.\n");
+		return -1;
+	}
+	if (rz_io_nread_at(core->io, address, buf, total_bytes + 1) == -1) {
+		free(buf);
+		pj_end(pj);
+		RZ_LOG_ERROR("Failed to read from 0x%" PFMT64x ".\n", address);
+		return -1;
+	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	int midflags = rz_config_get_i(core->config, "asm.flags.middle");
+	bool midbb = rz_config_get_b(core->config, "asm.bb.middle");
+	RzAsmOp asmop = { 0 };
+	ut32 i = 0;
+	for (int j = 0; rz_disasm_check_end(nb_opcodes, j, total_bytes, i); j++) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		ut64 at = address + i;
+		ut64 meta_size = 0;
+		RzAnalysisMetaItem *meta = rz_meta_get_at(core->analysis, at, RZ_META_TYPE_ANY, &meta_size);
+		if (meta && (meta->type == RZ_META_TYPE_DATA || meta->type == RZ_META_TYPE_STRING || meta->type == RZ_META_TYPE_FORMAT || meta->type == RZ_META_TYPE_MAGIC)) {
+			i += meta_size;
+			continue;
+		}
+		rz_asm_set_pc(core->rasm, at);
+		int ret = rz_asm_disassemble(core->rasm, &asmop, buf + i, total_bytes - i);
+		if (midflags || midbb) {
+			RzDisasmState ds = {
+				.oplen = ret,
+				.at = at,
+				.midflags = midflags
+			};
+			int skip_bytes_flag = handleMidFlags(core, &ds, true);
+			int skip_bytes_bb = midbb ? handleMidBB(core, &ds) : 0;
+			if (skip_bytes_flag && midflags > RZ_MIDFLAGS_SHOW) {
+				ret = skip_bytes_flag;
+			}
+			if (skip_bytes_bb && skip_bytes_bb < ret) {
+				ret = skip_bytes_bb;
+			}
+		}
+		const char *comment = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, at);
+		if (comment) {
+			pj_o(pj);
+			pj_kn(pj, "offset", at);
+			pj_ks(pj, "comment", comment);
+			pj_end(pj);
+		}
+		rz_asm_op_fini(&asmop);
+		i += ret > 0 ? ret : 1;
+	}
+	rz_interrupt_break_pop(core->intr);
+	free(buf);
+	pj_end(pj);
+	return 0;
+}
+
 static bool read_ahead(RzIO *io, ut8 **buf, size_t *buf_sz, ut64 address, size_t offset_into_buf, size_t bytes_to_read) {
 	if (offset_into_buf + bytes_to_read > *buf_sz) {
 		const size_t new_sz = *buf_sz * 2;

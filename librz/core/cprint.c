@@ -619,14 +619,17 @@ RZ_IPI RZ_OWN char *rz_core_print_cons_disassembly(RzCore *core, ut64 addr, ut32
 // TODO: this is just a PoC, the disasm loop should be rewritten
 // TODO: this is based on string matching, it should be written upon RzAnalysisOp to know
 // when we have a call and such
-RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn) {
+static RZ_OWN char *core_print_disasm_strings_impl(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn, RZ_NULLABLE PJ *pj, bool *ok) {
 	rz_return_val_if_fail(core, NULL);
+	if (ok) {
+		*ok = false;
+	}
 	RzConfigHold *hc = rz_config_hold_new(core->config);
 	if (!hc) {
 		return NULL;
 	}
-	RzStrBuf *sb = rz_strbuf_new(NULL);
-	if (!sb) {
+	RzStrBuf *sb = pj ? NULL : rz_strbuf_new(NULL);
+	if (!pj && !sb) {
 		rz_config_hold_free(hc);
 		return NULL;
 	}
@@ -703,8 +706,17 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 	if (!lines) {
 		goto restore_conf;
 	}
+	if (ok) {
+		*ok = true;
+	}
+	if (pj) {
+		pj_a(pj);
+	}
 	int count = (int)rz_list_length(lines);
 	if (count < 1) {
+		if (pj) {
+			pj_end(pj);
+		}
 		goto restore_conf;
 	}
 	RzListIter *iter;
@@ -776,7 +788,17 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 			str = strstr(line, ";-- ");
 			if (str) {
 				if (!rz_str_startswith(str + 4, "case")) {
-					rz_strbuf_appendf(sb, "%s\n", str);
+					if (pj) {
+						pj_o(pj);
+						if (addr != UT64_MAX) {
+							pj_kn(pj, "offset", addr);
+						}
+						pj_ks(pj, "type", "flag");
+						pj_ks(pj, "text", str + 4);
+						pj_end(pj);
+					} else {
+						rz_strbuf_appendf(sb, "%s\n", str);
+					}
 				}
 			}
 		}
@@ -833,9 +855,11 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 				mark_malloc = true;
 			}
 		}
+		bool is_call = false;
 		if (str) {
 			string2 = mark_malloc ? str : rz_str_dup(str);
 			linecolor = RZ_CONS_COLOR(call);
+			is_call = true;
 		}
 		if (!string && string2) {
 			string = string2;
@@ -848,18 +872,19 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 			if (show_comments) {
 				char *comment = rz_core_analysis_get_comments(core, addr);
 				if (comment) {
-					if (switchcmp) {
-						if (strcmp(comment, switchcmp)) {
+					if (!switchcmp || strcmp(comment, switchcmp)) {
+						if (pj) {
+							pj_o(pj);
+							pj_kn(pj, "offset", addr);
+							pj_ks(pj, "type", "comment");
+							pj_ks(pj, "text", comment);
+							pj_end(pj);
+						} else {
 							if (show_offset) {
 								rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " ", use_color ? pal->offset : "", addr);
 							}
 							rz_strbuf_appendf(sb, "%s%s\n", use_color ? pal->comment : "", comment);
 						}
-					} else {
-						if (show_offset) {
-							rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " ", use_color ? pal->offset : "", addr);
-						}
-						rz_strbuf_appendf(sb, "%s%s\n", use_color ? pal->comment : "", comment);
 					}
 					if (rz_str_startswith(comment, "switch table")) {
 						free(switchcmp);
@@ -877,7 +902,12 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 				rz_pvector_foreach (fcn->bbs, vit) {
 					bb = (RzAnalysisBlock *)*vit;
 					if (addr == bb->jump) {
-						if (show_offset) {
+						if (pj) {
+							pj_o(pj);
+							pj_kn(pj, "offset", addr);
+							pj_ks(pj, "type", "label");
+							pj_end(pj);
+						} else if (show_offset) {
 							rz_strbuf_appendf(sb, "%s0x%08" PFMT64x ":\n", use_color ? Color_YELLOW : "", addr);
 						}
 						label = true;
@@ -885,24 +915,39 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 					}
 				}
 				if (!label && strstr(line, "->")) {
-					rz_strbuf_appendf(sb, "%s0x%08" PFMT64x ":\n", use_color ? Color_YELLOW : "", addr);
+					if (pj) {
+						pj_o(pj);
+						pj_kn(pj, "offset", addr);
+						pj_ks(pj, "type", "label");
+						pj_end(pj);
+					} else {
+						rz_strbuf_appendf(sb, "%s0x%08" PFMT64x ":\n", use_color ? Color_YELLOW : "", addr);
+					}
 				}
 				if (strstr(line, "=<")) {
 					RzAnalysisBlock *bb;
 					rz_pvector_foreach (fcn->bbs, vit) {
 						bb = (RzAnalysisBlock *)*vit;
 						if (addr >= bb->addr && addr < bb->addr + bb->size) {
-							const char *op;
-							if (use_color) {
-								op = (bb->fail == UT64_MAX) ? Color_GREEN "jmp" : Color_GREEN "cjmp";
+							if (pj) {
+								pj_o(pj);
+								pj_kn(pj, "offset", addr);
+								pj_ks(pj, "type", (bb->fail == UT64_MAX) ? "jmp" : "cjmp");
+								pj_kn(pj, "target", bb->jump);
+								pj_end(pj);
 							} else {
-								op = (bb->fail == UT64_MAX) ? "jmp" : "cjmp";
+								const char *op;
+								if (use_color) {
+									op = (bb->fail == UT64_MAX) ? Color_GREEN "jmp" : Color_GREEN "cjmp";
+								} else {
+									op = (bb->fail == UT64_MAX) ? "jmp" : "cjmp";
+								}
+								if (show_offset) {
+									rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " " Color_RESET, use_color ? pal->offset : "", addr);
+								}
+								rz_strbuf_appendf(sb, "%s 0x%08" PFMT64x "%s\n",
+									op, bb->jump, use_color ? Color_RESET : "");
 							}
-							if (show_offset) {
-								rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " " Color_RESET, use_color ? pal->offset : "", addr);
-							}
-							rz_strbuf_appendf(sb, "%s 0x%08" PFMT64x "%s\n",
-								op, bb->jump, use_color ? Color_RESET : "");
 							break;
 						}
 					}
@@ -936,7 +981,19 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 					}
 					//// TODO implememnt avoid duplicated strings
 					// eprintf ("---> %s\n", string);
-					if (use_color) {
+					if (pj) {
+						pj_o(pj);
+						pj_kn(pj, "offset", addr);
+						pj_ks(pj, "type", is_call ? "call" : "string");
+						if (string2) {
+							pj_ks(pj, "prefix", string2);
+						}
+						pj_ks(pj, "text", string);
+						if (flag) {
+							pj_ks(pj, "flag", flag->name);
+						}
+						pj_end(pj);
+					} else if (use_color) {
 						if (show_offset) {
 							rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " " Color_RESET, pal->offset, addr);
 						}
@@ -958,13 +1015,27 @@ RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCore
 		free(string);
 		free(string2);
 	}
+	if (pj) {
+		pj_end(pj);
+	}
 	free(switchcmp);
 restore_conf:
 	free(dump_string);
 	rz_list_free(lines);
 	rz_config_hold_restore(hc);
 	rz_config_hold_free(hc);
-	return rz_strbuf_drain(sb);
+	return sb ? rz_strbuf_drain(sb) : NULL;
+}
+
+RZ_API RZ_OWN char *rz_core_print_disasm_strings(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn) {
+	return core_print_disasm_strings_impl(core, mode, n_bytes, fcn, NULL, NULL);
+}
+
+RZ_IPI bool rz_core_print_disasm_strings_json(RZ_NONNULL RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RZ_NULLABLE RzAnalysisFunction *fcn, RZ_NONNULL PJ *pj) {
+	rz_return_val_if_fail(core && pj, false);
+	bool ok = false;
+	core_print_disasm_strings_impl(core, mode, n_bytes, fcn, pj, &ok);
+	return ok;
 }
 
 RZ_IPI const char *rz_core_print_stack_command(RZ_NONNULL RzCore *core) {
