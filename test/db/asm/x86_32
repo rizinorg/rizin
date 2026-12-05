@@ -810,8 +810,8 @@ d "vfnmsubpd ymm0, ymm0, ymm0, ymm0" c4e37d7dc000
 d "vfnmsubps ymm0, ymm0, ymm0, ymm0" c4e37d7cc000
 d "vfnmsubss xmm0, xmm0, xmm0, xmm0" c4e3797ec000
 d "vfnmsubsd xmm0, xmm0, xmm0, xmm0" c4e3797fc000
-d "movsd xmm0, qword [eax]" f20f1000 0x0 (seq (storew 0 (+ (var edi) (<< (cast 32 false (var es)) (bv 8 0x4) false)) (loadw 0 32 (var esi))) (branch (var df) (seq (set esi (- (var esi) (bv 32 0x4))) (set edi (- (var edi) (bv 32 0x4)))) (seq (set esi (+ (var esi) (bv 32 0x4))) (set edi (+ (var edi) (bv 32 0x4))))))
-d "movsd qword [eax], xmm0" f20f1100 0x0 (seq (storew 0 (+ (var edi) (<< (cast 32 false (var es)) (bv 8 0x4) false)) (loadw 0 32 (var esi))) (branch (var df) (seq (set esi (- (var esi) (bv 32 0x4))) (set edi (- (var edi) (bv 32 0x4)))) (seq (set esi (+ (var esi) (bv 32 0x4))) (set edi (+ (var edi) (bv 32 0x4))))))
+d "movsd xmm0, qword [eax]" f20f1000 0x0 (set xmm0 (cast 128 false (loadw 0 64 (var eax))))
+d "movsd qword [eax], xmm0" f20f1100 0x0 (storew 0 (var eax) (cast 64 false (var xmm0)))
 d "movddup xmm0, qword [eax]" f20f1200
 d "cvtps2pd xmm0, qword [eax]" 0f5a00
 d "cvtpd2ps xmm0, xmmword [eax]" 660f5a00
