@@ -6721,45 +6721,62 @@ static char *choose_function_name_cb(ut64 addr, void *user) {
 	return cinquiry_choose_function_name(user, addr);
 }
 
-typedef struct cc_info_build_t {
+// not what will be passed to the absint, but an intermediate builder state to pass as void* to foreach callbacks
+typedef struct cc_info_build_ctx_t {
 	RzAnalysis *analysis;
 	HtSP /*<RzSetS *>*/ *preserved; ///< Output, see RzAbsIntCCInfo.preserved.
 	HtUP /*<const char *>*/ *flag_ccs; ///< Address -> calling convention the type database knows via a flag there.
-} CCInfoBuild;
+} CCInfoBuildCtx;
 
 /**
- * \return the name of \p cc as owned by b->preserved, or NULL if the preserved registers of \p cc are unknown
+ * \return the name of \p cc as owned by ctx->preserved, or NULL if the preserved registers of \p cc are unknown
  */
-static const char *cc_info_load(CCInfoBuild *b, const char *cc) {
+static const char *cc_info_load(CCInfoBuildCtx *ctx, const char *cc) {
 	if (!cc) {
 		return NULL;
 	}
-	HtSPKv *kv = ht_sp_find_kv(b->preserved, cc, NULL);
+	HtSPKv *kv = ht_sp_find_kv(ctx->preserved, cc, NULL);
 	if (!kv) {
 		char *key = rz_str_newf("cc.%s.preserved", cc);
-		const char *regs = sdb_const_get(rz_analysis_get_sdb_cc(b->analysis), key);
+		const char *regs = sdb_const_get(rz_analysis_get_sdb_cc(ctx->analysis), key);
 		free(key);
 		if (!regs) {
 			return NULL;
 		}
-		ht_sp_insert(b->preserved, cc, rz_str_split_dupset(regs, ",", true));
-		kv = ht_sp_find_kv(b->preserved, cc, NULL);
+		ht_sp_insert(ctx->preserved, cc, rz_str_split_dupset(regs, ",", true));
+		kv = ht_sp_find_kv(ctx->preserved, cc, NULL);
 	}
 	return kv ? kv->key : NULL;
 }
 
-static bool cc_info_collect_flag(RzFlagItem *fi, void *user) {
-	CCInfoBuild *b = user;
-	if (ht_up_find(b->flag_ccs, fi->offset, NULL)) {
-		// A flag of a preferred space already gave this address a calling convention.
-		return true;
-	}
+static const char *cc_info_flag_cc(CCInfoBuildCtx *ctx, const RzFlagItem *fi) {
 	// This also drops prefixes like sym.imp. or reloc.
-	char *name = rz_analysis_function_name_resolve(b->analysis, RZ_STR_ISNOTEMPTY(fi->realname) ? fi->realname : fi->name);
-	const char *cc = name ? cc_info_load(b, rz_type_func_cc(rz_analysis_get_type_db(b->analysis), name)) : NULL;
+	char *name = rz_analysis_function_name_resolve(ctx->analysis, RZ_STR_ISNOTEMPTY(fi->realname) ? fi->realname : fi->name);
+	const char *cc = name ? cc_info_load(ctx, rz_type_func_cc(rz_analysis_get_type_db(ctx->analysis), name)) : NULL;
 	free(name);
-	if (cc) {
-		ht_up_insert(b->flag_ccs, fi->offset, (void *)cc);
+	return cc;
+}
+
+/**
+ * Give the address the calling convention of its first flag that has a known one,
+ * trying the flags of the imports, then symbols, then relocs space.
+ */
+static bool cc_info_collect_flags_at(const RzFlagsAtOffset *flags_at, void *user) {
+	static const char *const spaces[] = { RZ_FLAGS_FS_IMPORTS, RZ_FLAGS_FS_SYMBOLS, RZ_FLAGS_FS_RELOCS };
+	CCInfoBuildCtx *ctx = user;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(spaces); i++) {
+		RzListIter *it;
+		RzFlagItem *fi;
+		rz_list_foreach (flags_at->flags, it, fi) {
+			if (!fi->space || strcmp(fi->space->name, spaces[i])) {
+				continue;
+			}
+			const char *cc = cc_info_flag_cc(ctx, fi);
+			if (cc) {
+				ht_up_insert(ctx->flag_ccs, flags_at->off, (void *)cc);
+				return true;
+			}
+		}
 	}
 	return true;
 }
@@ -6780,56 +6797,51 @@ static int cc_entry_cmp(const void *a, const void *b, void *user) {
  * \brief Fill the calling convention data the absint interpreters resolve calls with
  *
  * The calling convention of an address a is resolved as follows:
- * 1. A function is at a, its cc is set and is not the default one: the function's cc.
- * 2. A function is at a and its cc is the default one: the cc the type database knows for the function named
- *    by an imports, then symbols, then relocs flag at a, if any. Otherwise the function's cc.
- * 3. A function is at a without a cc: like 2., but without the function's cc to end with.
- * 4. No function is at a: the cc of the flags like in 2., if any.
- * Calling conventions without known preserved registers are skipped, so the fallback policy applies to a.
+ * 1. A function is at a, its cc is set and is NOT the default one: then the function's cc.
+ * 2. A function is at a, and its cc is the default one or NULL, or the function does not exist at all:
+ *    then the cc the type database knows for the function named
+ *    by an imports-, then symbols-, then relocs- space flag at a, if any. Otherwise the function's cc if any.
+ * Calling conventions without known preserved registers are skipped.
  *
  * Reading functions, flags and types is not thread-safe, so this runs on the main thread before the
- * interpreters start. The result is a snapshot, functions created while they run are not in it.
+ * interpreters start and is shared as read-only by all interpreters. This means that this info itself
+ * doesn't get better from what Abstract Interpetation reveals, this is a snapshot of all the information
+ * that pre-abstract-interp analysis knows about calling conventions at each address.
  *
  * Known blind spot: a function whose cc is explicitly set to the default one still loses to the type database.
  */
 static bool cc_info_build(RzCore *core, HtSP *preserved, RzVector /*<RzAbsIntCCEntry>*/ *addrs, const char **default_cc) {
-	CCInfoBuild b = {
+	CCInfoBuildCtx ctx = {
 		.analysis = core->analysis,
 		.preserved = preserved,
 		.flag_ccs = ht_up_new(NULL, NULL)
 	};
-	if (!b.flag_ccs) {
+	if (!ctx.flag_ccs) {
 		return false;
 	}
 	const char *default_name = rz_analysis_cc_default(core->analysis);
-	*default_cc = cc_info_load(&b, default_name);
+	*default_cc = cc_info_load(&ctx, default_name);
 
-	const char *spaces[] = { RZ_FLAGS_FS_IMPORTS, RZ_FLAGS_FS_SYMBOLS, RZ_FLAGS_FS_RELOCS };
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(spaces); i++) {
-		RzSpace *space = rz_flag_space_get(core->flags, spaces[i]);
-		if (space) { // a NULL space would iterate all flags
-			rz_flag_foreach_space(core->flags, space, cc_info_collect_flag, &b);
-		}
-	}
+	rz_flag_foreach_offset(core->flags, cc_info_collect_flags_at, &ctx);
 
 	RzListIter *it;
 	RzAnalysisFunction *fcn;
 	rz_list_foreach (rz_analysis_function_list(core->analysis), it, fcn) {
-		const char *flag_cc = ht_up_find(b.flag_ccs, fcn->addr, NULL);
-		ht_up_delete(b.flag_ccs, fcn->addr);
+		const char *flag_cc = ht_up_find(ctx.flag_ccs, fcn->addr, NULL);
+		ht_up_delete(ctx.flag_ccs, fcn->addr);
 		const char *cc;
 		if (fcn->cc && (!default_name || strcmp(fcn->cc, default_name))) {
-			cc = cc_info_load(&b, fcn->cc);
+			cc = cc_info_load(&ctx, fcn->cc);
 		} else {
-			cc = flag_cc ? flag_cc : cc_info_load(&b, fcn->cc);
+			cc = flag_cc ? flag_cc : cc_info_load(&ctx, fcn->cc);
 		}
 		if (cc) {
 			cc_info_push_entry(addrs, fcn->addr, cc);
 		}
 	}
 	// What is left are addresses with a flag but no function.
-	ht_up_foreach(b.flag_ccs, cc_info_push_entry, addrs);
-	ht_up_free(b.flag_ccs);
+	ht_up_foreach(ctx.flag_ccs, cc_info_push_entry, addrs);
+	ht_up_free(ctx.flag_ccs);
 	rz_vector_sort(addrs, cc_entry_cmp, false, NULL);
 	return true;
 }
