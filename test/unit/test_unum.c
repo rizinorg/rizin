@@ -408,6 +408,17 @@ bool test_rz_num_math_value_bigdecimal() {
 	mu_end;
 }
 
+bool test_rz_num_double_to_ut64() {
+	mu_assert_eq(rz_num_double_to_ut64(1.9), 1, "truncate");
+	mu_assert_eq(rz_num_double_to_ut64(-2.0), (ut64)-2, "negative as st64");
+	mu_assert_eq(rz_num_double_to_ut64(1e30), UT64_MAX, "saturate high");
+	mu_assert_eq(rz_num_double_to_ut64(-1e30), (ut64)ST64_MIN, "saturate low");
+	mu_assert_eq(rz_num_double_to_ut64(INFINITY), UT64_MAX, "inf");
+	mu_assert_eq(rz_num_double_to_ut64(NAN), 0, "nan");
+	mu_assert_eq(rz_num_get(NULL, "4354**524002"), UT64_MAX, "infinite power");
+	mu_end;
+}
+
 bool test_rz_num_math_value_units() {
 	// A unit on a literal wider than 64 bits scales the bignum.
 	ASSERT_U64("0x10000000000000000KiB / 0x10000000000000000", 1024);
@@ -3275,6 +3286,7 @@ bool all_tests() {
 	mu_run_test(test_rz_num_math_value_increment);
 	mu_run_test(test_rz_num_math_value_floats);
 	mu_run_test(test_rz_num_math_value_bigdecimal);
+	mu_run_test(test_rz_num_double_to_ut64);
 	mu_run_test(test_rz_num_math_value_units);
 	mu_run_test(test_rz_num_math_value_comparisons);
 	mu_run_test(test_rz_num_math_value_special_variables);
