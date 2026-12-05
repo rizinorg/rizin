@@ -1172,3 +1172,11 @@ EXPECT=<<EOF
 1
 EOF
 RUN
+
+NAME=rz-ax -D base64 partial group no overflow
+TOOL=rz-ax
+ARGS=-D QUFBCg
+EXPECT=<<EOF
+AAA
+EOF
+RUN

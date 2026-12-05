@@ -2119,7 +2119,7 @@ RZ_API void rz_print_offset_sg(RzPrint *p, ut64 off, int invert, int offseg, int
 		if (offseg) {
 			ut32 s, a;
 			a = off & 0xffff;
-			s = ((off - a) >> seggrn) & 0xffff;
+			s = seggrn >= 0 && seggrn < 64 ? ((off - a) >> seggrn) & 0xffff : 0;
 			if (offdec) {
 				snprintf(space, sizeof(space), "%d:%d", s, a);
 				rz_cons_printf(p->cons, "%s%s%9s%s", k, inv, space, reset);
@@ -2172,7 +2172,7 @@ RZ_API void rz_print_offset_sg(RzPrint *p, ut64 off, int invert, int offseg, int
 		if (offseg) {
 			ut32 s, a;
 			a = off & 0xffff;
-			s = (off - a) >> seggrn;
+			s = seggrn >= 0 && seggrn < 64 ? (off - a) >> seggrn : 0;
 			if (offdec) {
 				snprintf(space, sizeof(space), "%d:%d", s & 0xffff, a & 0xffff);
 				rz_cons_printf(p->cons, "%9s%s", space, reset);
@@ -2445,7 +2445,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_function_handler(RzCore *core, int argc, con
 RZ_IPI RzCmdStatus rz_print_hexdump_hexii_handler(RzCore *core, int argc, const char **argv) {
 	core->print->show_offset = rz_config_get_i(core->config, "hex.offset");
 	rz_print_hexii(core->print, core->offset, core->block,
-		(int)core->blocksize, rz_config_get_i(core->config, "hex.cols"));
+		(int)core->blocksize, core->print->cols);
 	return RZ_CMD_STATUS_OK;
 }
 

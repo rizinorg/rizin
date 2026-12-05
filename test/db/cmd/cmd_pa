@@ -26,3 +26,17 @@ ffd0
 1021
 EOF
 RUN
+
+NAME=x86.nz: x87/mmx register name after a memory base
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+pa "fld [eax+st(1)]"
+pa " [+@mm6"
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN

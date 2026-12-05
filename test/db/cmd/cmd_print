@@ -1154,3 +1154,34 @@ ERROR: core: the range of 549755813888 bytes holds more than 2147483647 blocks o
 ERROR: Cannot calculate blocks range
 EOF
 RUN
+
+NAME=pxr with a 4 bit arch
+FILE=malloc://8
+CMDS=<<EOF
+e asm.arch=i4004
+e asm.bits=4
+wx 0102030405060708
+pxr 4
+EOF
+EXPECT=<<EOF
+0x00000000 0x0000000004030201        ....
+EOF
+RUN
+
+NAME=pxi with hex.cols=0
+FILE=malloc://4
+CMDS=<<EOF
+wx 41424344
+b 4
+e hex.cols=0
+pxi
+EOF
+EXPECT=<<EOF
+           0
+       0: .A
+       1: .B
+       2: .C
+       3: .D
+       4: ]
+EOF
+RUN

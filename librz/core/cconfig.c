@@ -2242,6 +2242,10 @@ static bool cb_segoff(void *user, void *data) {
 static bool cb_seggrn(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
+	if (node->i_value > 63) {
+		RZ_LOG_ERROR("asm.seggrn must be between 0 and 63\n");
+		return false;
+	}
 	rz_asm_set_segment_granularity(core->rasm, node->i_value);
 	rz_analysis_set_segment_granularity(core->analysis, node->i_value);
 	core->print->seggrn = node->i_value;

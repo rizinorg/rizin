@@ -9,12 +9,14 @@
 #define CMP_CNUM_CHKPT(x, y) ((x) >= ((RzDebugCheckpoint *)y)->cnum ? 1 : -1)
 
 RZ_API void rz_debug_session_free(RzDebugSession *session) {
-	if (session) {
-		rz_vector_free(session->checkpoints);
-		ht_up_free(session->registers);
-		ht_up_free(session->memory);
-		RZ_FREE(session);
+	if (!session) {
+		return;
 	}
+
+	rz_vector_free(session->checkpoints);
+	ht_up_free(session->registers);
+	ht_up_free(session->memory);
+	RZ_FREE(session);
 }
 
 static void rz_debug_checkpoint_fini(void *element, void *user) {
@@ -100,10 +102,11 @@ RZ_API bool rz_debug_add_checkpoint(RzDebug *dbg) {
 static void _set_initial_registers(RzDebug *dbg) {
 	size_t i;
 	for (i = 0; i < RZ_REG_TYPE_LAST; i++) {
-		RzRegArena *a = dbg->session->cur_chkpt->arena[i];
+		const RzRegArena *a = dbg->session->cur_chkpt->arena[i];
 		RzRegArena *b = dbg->reg->regset[i].arena;
 		if (a && b && a->bytes && b->bytes) {
-			memcpy(b->bytes, a->bytes, a->size);
+			const size_t max_copy = RZ_MIN(a->size, b->size);
+			memcpy(b->bytes, a->bytes, max_copy);
 		}
 	}
 }
@@ -602,14 +605,21 @@ static bool deserialize_checkpoints_cb(void *user, const SdbKv *kv) {
 		}
 		baby = rz_json_get(child, "bytes");
 		CHECK_TYPE(baby, RZ_JSON_STRING);
-		ut8 *bytes = sdb_decode(baby->str_value, NULL);
+
+		int declen = 0;
+		ut8 *bytes = sdb_decode(baby->str_value, &declen);
+		if (!bytes || declen < 1) {
+			continue;
+		}
 
 		RzRegArena *a = rz_reg_arena_new(size);
 		if (!a) {
 			free(bytes);
 			continue;
 		}
-		memcpy(a->bytes, bytes, a->size);
+
+		const size_t max_copy = RZ_MIN(a->size, declen);
+		memcpy(a->bytes, bytes, max_copy);
 		checkpoint.arena[arena] = a;
 		free(bytes);
 	}
@@ -647,7 +657,17 @@ static bool deserialize_checkpoints_cb(void *user, const SdbKv *kv) {
 		snap->addr = addrj->num.u_value;
 		snap->addr_end = addr_endj->num.u_value;
 		snap->size = sizej->num.u_value;
-		snap->data = sdb_decode(dataj->str_value, NULL);
+
+		int snap_declen = 0;
+		snap->data = sdb_decode(dataj->str_value, &snap_declen);
+		if (!snap->data || snap_declen || (ut64)snap_declen < snap->size) {
+			// data must be present and large enough for snap->size bytes
+			free(snap->data);
+			free(snap->name);
+			free(snap);
+			continue;
+		}
+
 		snap->perm = permj->num.s_value;
 		snap->user = userj->num.s_value;
 		snap->shared = sharedj->num.u_value;

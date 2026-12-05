@@ -57,7 +57,7 @@ RZ_API ut8 *sdb_decode(const char *in, int *len) {
 		return NULL;
 	}
 	olen = sdb_decode_raw(out, in, ilen);
-	if (!olen) {
+	if (olen < 1) {
 		free(out);
 		return NULL;
 	}

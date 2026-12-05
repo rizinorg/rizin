@@ -604,14 +604,19 @@ static RzCFValueData *rz_cf_value_data_new(char *string) {
 		return NULL;
 	}
 
-	const int len = strlen(string);
-	const int out_len = len / 4 * 3 + 1;
-	ut8 *out = calloc(sizeof(ut8), out_len);
+	const size_t len = strlen(string);
+	// rz_base64_decode() writes up to 3 bytes for the last, partial group
+	ut8 *out = calloc(sizeof(ut8), len / 4 * 3 + 3);
 	if (!out) {
 		RZ_FREE(data);
 		return NULL;
 	}
-	rz_base64_decode(out, string, len);
+	st64 out_len = rz_base64_decode(out, string, len);
+	if (out_len < 0) {
+		free(out);
+		RZ_FREE(data);
+		return NULL;
+	}
 
 	data->type = RZ_CF_DATA;
 	data->value = rz_buf_new_with_pointers(out, out_len, true);
