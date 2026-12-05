@@ -142,6 +142,8 @@ rz_util_files = [
   'rz_util/ht_sp.h',
   'rz_util/ht_ss.h',
   'rz_util/ht_su.h',
+  'rz_util/atomic_tpl.h',
+  'rz_util/rz_atomic.h',
 ]
 install_headers(rz_util_files, install_dir: join_paths(rizin_incdir, 'rz_util'))
 
