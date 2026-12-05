@@ -59,7 +59,7 @@ typedef SRWLOCK AtomicMutex_;
 #define ATOMIC_MUTEX_INIT(m)    InitializeSRWLock(m)
 #define ATOMIC_MUTEX_LOCK(m)    AcquireSRWLockExclusive(m)
 #define ATOMIC_MUTEX_UNLOCK(m)  ReleaseSRWLockExclusive(m)
-#define ATOMIC_MUTEX_DESTROY(m) ((void)0)
+#define ATOMIC_MUTEX_DESTROY(m) ((void)(m))
 #else
 #include <pthread.h>
 typedef pthread_mutex_t AtomicMutex_;
