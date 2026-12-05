@@ -79,6 +79,7 @@ static void shared_context_fini(SharedContext *context) {
 	if (context->lock_a != context->lock_b) {
 		rz_th_lock_free(context->lock_b);
 	}
+	rz_atomic_bool_free(context->loop);
 }
 
 static bool shared_context_alloc_a(SharedContext *context, void *ptr, ut8 **buffer, ut32 *buf_sz) {
@@ -259,7 +260,7 @@ static void *match_thread_ui(MatchUIInfo *ui_info) {
 		size_t n_left = rz_th_queue_size(shared->queue);
 		size_t n_matches = rz_th_queue_size(shared->matches);
 		if (!callback(n_left, n_matches, user)) {
-			rz_atomic_bool_set(shared->loop, false);
+			rz_atomic_bool_store(shared->loop, false, RZ_ATOMIC_RELAXED);
 			rz_list_free(rz_th_queue_pop_all(shared->queue));
 			break;
 		}
@@ -297,7 +298,7 @@ static RZ_OWN RzAnalysisMatchResult *analysis_match_result_new(RZ_NONNULL RzAnal
 		ui_info.callback = opt->callback;
 		user_thread = rz_th_new((RzThreadFunction)match_thread_ui, &ui_info);
 		if (!user_thread) {
-			rz_atomic_bool_set(shared.loop, false);
+			rz_atomic_bool_store(shared.loop, false, RZ_ATOMIC_RELAXED);
 			rz_list_free(rz_th_queue_pop_all(shared.queue));
 			rz_th_pool_wait(pool);
 			goto fail;
@@ -307,7 +308,7 @@ static RZ_OWN RzAnalysisMatchResult *analysis_match_result_new(RZ_NONNULL RzAnal
 	rz_th_queue_close_when_empty(shared.queue);
 	rz_th_pool_wait(pool);
 
-	if (!rz_atomic_bool_get(shared.loop)) {
+	if (!rz_atomic_bool_load(shared.loop, RZ_ATOMIC_RELAXED)) {
 		if (user_thread) {
 			rz_th_wait(user_thread);
 		}
@@ -364,7 +365,7 @@ RZ_API void rz_analysis_match_result_free(RZ_NULLABLE RzAnalysisMatchResult *res
 
 static void *shared_queue_pop(SharedContext *shared) {
 	void *data = NULL;
-	if (!rz_atomic_bool_get(shared->loop) ||
+	if (!rz_atomic_bool_load(shared->loop, RZ_ATOMIC_RELAXED) ||
 		!rz_th_queue_pop(shared->queue, false, &data)) {
 		return NULL;
 	}
@@ -389,7 +390,7 @@ static void *analysis_match_basic_blocks(SharedContext *shared) {
 		match = NULL;
 		max_similarity = 0.0;
 		rz_list_foreach (shared->list_b, iter, bb_b) {
-			if (!rz_atomic_bool_get(shared->loop)) {
+			if (!rz_atomic_bool_load(shared->loop, RZ_ATOMIC_RELAXED)) {
 				break;
 			} else if (!shared_context_alloc_b(shared, bb_b, &buf_b, &size_b)) {
 				RZ_LOG_ERROR("analysis_match: cannot allocate buffer for block 0x%08" PFMT64x " (B)\n", bb_b->addr);
@@ -487,7 +488,7 @@ static void *analysis_match_functions(SharedContext *shared) {
 		match = NULL;
 		max_similarity = 0.0;
 		rz_list_foreach (shared->list_b, iter, fcn_b) {
-			if (!rz_atomic_bool_get(shared->loop)) {
+			if (!rz_atomic_bool_load(shared->loop, RZ_ATOMIC_RELAXED)) {
 				break;
 			} else if (!shared_context_alloc_b(shared, fcn_b, &buf_b, &size_b)) {
 				RZ_LOG_ERROR("analysis_match: cannot allocate buffer for function %s (B)\n", fcn_b->name);
