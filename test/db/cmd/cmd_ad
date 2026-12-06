@@ -23,3 +23,57 @@ EXPECT=<<EOF
             0x00000440      .dword 0x00000034
 EOF
 RUN
+
+NAME=adj number, null, header, string, pointer, invalid
+FILE=bins/arm/elf/hello_world
+CMDS=<<EOF
+aaa
+s 0x0
+adj 4
+s 0x434
+adj 4
+s 0x448
+adj 8
+s 0x574
+adj 16
+s 0x5c4
+adj 4
+EOF
+EXPECT=<<EOF
+[{"offset":0,"len":2,"bytes":"7f45","type":"header"},{"offset":6,"len":2,"bytes":"0100","type":"pointer","pointer":1,"target":[]}]
+[{"offset":1076,"len":2,"bytes":"cc0b","type":"number","value":3020},{"offset":1082,"len":2,"bytes":"0000","type":"null"}]
+[{"offset":1096,"len":4,"bytes":"14209fe5","type":"number","value":18446744073266995220},{"offset":1100,"len":4,"bytes":"03308fe0","type":"number","value":18446744073182064643},{"offset":1108,"len":4,"bytes":"000052e3","type":"number","value":18446744073228386304},{"offset":1112,"len":4,"bytes":"1eff2f01","type":"number","value":19922718},{"offset":1116,"len":4,"bytes":"e0ffffea","type":"number","value":18446744073357230048},{"offset":1120,"len":4,"bytes":"ac0b0100","type":"number","value":68524},{"offset":1124,"len":4,"bytes":"2c000000","type":"pointer","pointer":44,"target":[]}]
+[{"offset":1396,"len":13,"bytes":"48656c6c6f20776f","type":"string","string":"Hello world!"},{"offset":1413,"len":4,"bytes":"feff7f01","type":"number","value":25165822},{"offset":1417,"len":4,"bytes":"00000000","type":"null"},{"offset":1421,"len":4,"bytes":"000000ff","type":"number","value":18446744073692774400},{"offset":1425,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1429,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1433,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1437,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1441,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1445,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1449,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1453,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1457,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1461,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1465,"len":4,"bytes":"ffffffff","type":"invalid"}]
+[{"offset":1476,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1484,"len":4,"bytes":"ffffffff","type":"invalid"},{"offset":1488,"len":4,"bytes":"ffffffff","type":"invalid"}]
+EOF
+RUN
+
+NAME=adk and adkj
+FILE=bins/arm/elf/hello_world
+CMDS=<<EOF
+s 0x0
+adk
+adkj
+s 0x434
+adk
+adkj
+b 12
+s 0x574
+adk
+adkj
+b 256
+s 0x5c4
+adk
+adkj
+EOF
+EXPECT=<<EOF
+data
+{"offset":0,"kind":"data"}
+code
+{"offset":1076,"kind":"code"}
+text
+{"offset":1396,"kind":"text"}
+invalid
+{"offset":1476,"kind":"invalid"}
+EOF
+RUN
