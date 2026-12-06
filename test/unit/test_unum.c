@@ -413,8 +413,8 @@ bool test_rz_num_double_to_ut64() {
 	mu_assert_eq(rz_num_double_to_ut64(-2.0), (ut64)-2, "negative as st64");
 	mu_assert_eq(rz_num_double_to_ut64(1e30), UT64_MAX, "saturate high");
 	mu_assert_eq(rz_num_double_to_ut64(-1e30), (ut64)ST64_MIN, "saturate low");
-	mu_assert_eq(rz_num_double_to_ut64(INFINITY), UT64_MAX, "inf");
-	mu_assert_eq(rz_num_double_to_ut64(NAN), 0, "nan");
+	mu_assert_eq(rz_num_double_to_ut64(F64_PINF), UT64_MAX, "inf");
+	mu_assert_eq(rz_num_double_to_ut64(F64_NAN), 0, "nan");
 	mu_assert_eq(rz_num_get(NULL, "4354**524002"), UT64_MAX, "infinite power");
 	mu_end;
 }
