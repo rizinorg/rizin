@@ -4,6 +4,7 @@
 
 #include <rz_util.h>
 #include <rz_bin.h>
+#include <rz_core.h>
 #include "../unit/minunit.h"
 
 bool test_rz_bin(void) {
@@ -434,6 +435,109 @@ bool test_rz_bin_plugin_destroy_and_sections(void) {
 	mu_end;
 }
 
+bool test_bin_pe64_function_ranges(void) {
+	/* 1. AMD64 PE64 with CHAININFO entries (bins/pe/cpp_sample.exe) */
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *f = rz_core_file_open(core, "bins/pe/cpp_sample.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open cpp_sample.exe");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load cpp_sample.exe");
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "cur binfile");
+	mu_assert_streq(bf->o->plugin->name, "pe64", "pe64 plugin loaded");
+	const RzVector /*<RzInterval>*/ *franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "function ranges vector");
+	mu_assert_eq(rz_vector_len(franges), 100, "100 valid ranges (14 UNW_FLAG_CHAININFO skipped)");
+	mu_assert_ptreq(rz_bin_file_get_function_ranges(bf), franges, "cached function ranges pointer");
+	const RzInterval *fr0 = rz_vector_index_ptr(franges, 0);
+	mu_assert_notnull(fr0, "first range");
+	mu_assert_eq(fr0->addr, 0x140001510ULL, "cpp_sample range 0 addr");
+	mu_assert_eq(fr0->size, 0x44ULL, "cpp_sample range 0 size");
+	const RzInterval *fr;
+	bool found_chained = false;
+	rz_vector_foreach (franges, fr) {
+		if (fr->addr == 0x140001a26ULL) {
+			found_chained = true;
+			break;
+		}
+	}
+	mu_assert_false(found_chained, "UNW_FLAG_CHAININFO entry skipped");
+	rz_core_free(core);
+
+	/* 2. AMD64 PE64 bound clamping & aa discovery (bins/pe/seh_x64.exe) */
+	core = rz_core_new();
+	f = rz_core_file_open(core, "bins/pe/seh_x64.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open seh_x64.exe");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load seh_x64.exe");
+
+	bf = rz_bin_cur(core->bin);
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_eq(rz_vector_len(franges), 31, "31 valid .pdata ranges in seh_x64.exe");
+	fr0 = rz_vector_index_ptr(franges, 0);
+	mu_assert_eq(fr0->addr, 0x140001010ULL, "seh_x64 range 0 addr");
+	mu_assert_eq(fr0->size, 0x9fULL, "seh_x64 range 0 size");
+
+	rz_core_analysis_all(core);
+	RzAnalysisFunction *entry0 = rz_analysis_get_function_at(core->analysis, 0x1400014a8ULL);
+	mu_assert_notnull(entry0, "entry0 recovered");
+	mu_assert_true(rz_analysis_function_max_addr(entry0) <= 0x1400014baULL, "entry0 clamped to .pdata range");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x140001010ULL), "aa finds .pdata function");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x140001c60ULL), "Pass 2 recovers non-range call target");
+	rz_core_free(core);
+
+	/* 3. AMD64 PE64 with io.va=false and shifted base (tests rz_bin_object_v2p) */
+	core = rz_core_new();
+	rz_config_set_b(core->config, "io.va", false);
+	f = rz_core_file_open(core, "bins/pe/seh_x64.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open seh_x64.exe for io.va=false");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0x200000000ULL), "load seh_x64.exe shifted base");
+	rz_core_analysis_all(core);
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x410ULL), "aa finds .pdata function at paddr 0x410");
+	rz_core_free(core);
+
+	/* 4. analysis.limits intersection */
+	core = rz_core_new();
+	f = rz_core_file_open(core, "bins/pe/seh_x64.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open seh_x64.exe for limits");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load seh_x64.exe for limits");
+	rz_analysis_set_limits(core->analysis, 0x140001010ULL, 0x14000104cULL);
+	rz_core_analysis_all(core);
+	RzAnalysisFunction *fcn0 = rz_analysis_get_function_at(core->analysis, 0x140001010ULL);
+	mu_assert_notnull(fcn0, "in-limit range recovered");
+	mu_assert_true(rz_analysis_function_max_addr(fcn0) <= 0x14000104cULL, "range intersected with analysis.to");
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x1400010b0ULL), "out-of-limit range skipped");
+	rz_core_free(core);
+
+	/* 5. ARM64 PE64: packed (flag == 1) + .xdata (flag == 0) and pe64_trycatch safety */
+	core = rz_core_new();
+	f = rz_core_file_open(core, "bins/pe/hello_world_arm/hello_world_arm64.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "open hello_world_arm64.exe");
+	mu_assert_true(rz_core_bin_load(core, NULL, UT64_MAX), "load hello_world_arm64.exe");
+
+	bf = rz_bin_cur(core->bin);
+	mu_assert_streq(bf->o->plugin->name, "pe64", "arm64 pe64 plugin loaded");
+	const RzPVector /*<RzBinTrycatch *>*/ *tc = rz_bin_file_get_trycatch(bf);
+	mu_assert_notnull(tc, "arm64 trycatch returns empty vector without crashing");
+	mu_assert_eq(rz_pvector_len(tc), 0, "arm64 trycatch empty");
+
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "arm64 function ranges vector");
+	mu_assert_eq(rz_vector_len(franges), 22, "22 valid arm64 ranges (14 packed + 8 .xdata)");
+	fr0 = rz_vector_index_ptr(franges, 0);
+	const RzInterval *fr1 = rz_vector_index_ptr(franges, 1);
+	mu_assert_eq(fr0->addr, 0x140001000ULL, "arm64 packed range 0 addr");
+	mu_assert_eq(fr0->size, 0x24ULL, "arm64 packed range 0 size");
+	mu_assert_eq(fr1->addr, 0x140001028ULL, "arm64 .xdata range 1 addr");
+	mu_assert_eq(fr1->size, 0xb4ULL, "arm64 .xdata range 1 size");
+	rz_core_analysis_all(core);
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x140001000ULL), "aa finds arm64 packed .pdata function");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x140001028ULL), "aa finds arm64 .xdata .pdata function");
+	rz_core_free(core);
+
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -442,6 +546,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_sections_mapping);
 	mu_run_test(test_rz_bin_p2v2p);
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
+	mu_run_test(test_bin_pe64_function_ranges);
 	return tests_passed != tests_run;
 }
 
