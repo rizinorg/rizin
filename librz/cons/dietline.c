@@ -1728,16 +1728,17 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 				__move_cursor_left(line);
 			}
 			break;
-		case 21: // ^U - cut
-			free(line->clipboard);
-			line->clipboard = rz_str_dup(line->buffer.data);
-			rz_line_clipboard_push(line, line->clipboard);
-			if (line->buffer.length) {
+		case 21: // ^U - cut from the beginning of the line to the cursor
+			if (line->buffer.index > 0) {
+				free(line->clipboard);
+				line->clipboard = rz_str_ndup(line->buffer.data, line->buffer.index);
+				rz_line_clipboard_push(line, line->clipboard);
 				undo_add_entry(line, 0, rz_str_dup(line->clipboard), NULL);
+				memmove(line->buffer.data, line->buffer.data + line->buffer.index,
+					line->buffer.length - line->buffer.index + 1);
+				line->buffer.length -= line->buffer.index;
+				line->buffer.index = 0;
 			}
-			line->buffer.data[0] = '\0';
-			line->buffer.length = 0;
-			line->buffer.index = 0;
 			break;
 #if __WINDOWS__
 		case 22: // ^V - Paste from windows clipboard

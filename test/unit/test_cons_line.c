@@ -196,6 +196,80 @@ bool test_line_undo(void) {
 	mu_end;
 }
 
+bool test_line_kill_line(void) {
+	RzCons *cons = rz_cons_new();
+	// Make test reproducible everywhere
+	cons->force_columns = 80;
+	cons->force_rows = 23;
+	RzLine *line = cons->line;
+	line->cons = cons;
+
+	// ^U on an empty line
+	const char in_empty[] = "\x15\n";
+	rz_cons_readpush(cons, in_empty, sizeof(in_empty));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "", "^U on empty line keeps it empty");
+	mu_assert_eq(line->buffer.length, 0, "length is 0");
+	mu_assert_eq(line->buffer.index, 0, "index is 0");
+
+	// ^U with the cursor at the beginning (^A) deletes nothing
+	const char in_begin[] = "hello world\x01\x15\n";
+	rz_cons_readpush(cons, in_begin, sizeof(in_begin));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "hello world", "^U at beginning keeps the line");
+	mu_assert_eq(line->buffer.length, 11, "length is unchanged");
+	mu_assert_eq(line->buffer.index, 0, "index is 0");
+
+	// ^U with the cursor in the middle (5x ^B) deletes up to the cursor
+	const char in_middle[] = "hello world\x02\x02\x02\x02\x02\x15\n";
+	rz_cons_readpush(cons, in_middle, sizeof(in_middle));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "world", "^U deletes from beginning to cursor");
+	mu_assert_eq(line->buffer.length, 5, "length is updated");
+	mu_assert_eq(line->buffer.index, 0, "index is 0");
+
+	// ^U with the cursor at the end deletes the whole line
+	const char in_end[] = "hello world\x15\n";
+	rz_cons_readpush(cons, in_end, sizeof(in_end));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "", "^U at end deletes everything");
+	mu_assert_eq(line->buffer.length, 0, "length is 0");
+	mu_assert_eq(line->buffer.index, 0, "index is 0");
+
+	// the text cut by ^U can be pasted back with ^Y
+	const char in_yank[] = "hello world\x02\x02\x02\x02\x02\x15\x05\x19\n";
+	rz_cons_readpush(cons, in_yank, sizeof(in_yank));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "worldhello ", "^Y pastes the text cut by ^U");
+	mu_assert_eq(line->buffer.index, 11, "index is after the pasted text");
+
+	// ^U can be undone
+	const char in_undo[] = "hello world\x02\x02\x02\x02\x02\x15\x1f\n";
+	rz_cons_readpush(cons, in_undo, sizeof(in_undo));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "hello world", "^U is undone");
+
+	// ^K deletes from the cursor to the end of the line
+	const char in_k[] = "hello world\x02\x02\x02\x02\x02\x0b\n";
+	rz_cons_readpush(cons, in_k, sizeof(in_k));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "hello ", "^K deletes from cursor to end");
+	mu_assert_eq(line->buffer.length, 6, "length is updated");
+	mu_assert_eq(line->buffer.index, 6, "index is unchanged");
+
+	// ^C flushes the whole line, wherever the cursor is
+	const char in_c[] = "hello world\x02\x02\x02\x02\x02\x03";
+	rz_cons_readpush(cons, in_c, sizeof(in_c));
+	const char *ret = rz_line_readline(line);
+	mu_assert_streq(ret, "", "^C returns an empty line");
+	mu_assert_streq(line->buffer.data, "", "^C flushes the line");
+	mu_assert_eq(line->buffer.length, 0, "length is 0");
+	mu_assert_eq(line->buffer.index, 0, "index is 0");
+
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool test_line_misc(void) {
 	RzCons *cons = rz_cons_new();
 	RzLine *line = rz_line_new(cons);
@@ -241,6 +315,7 @@ bool all_tests() {
 	mu_run_test(test_line_multicompletion);
 	mu_run_test(test_line_kill_word);
 	mu_run_test(test_line_undo);
+	mu_run_test(test_line_kill_line);
 	mu_run_test(test_line_misc);
 	mu_run_test(test_line_ns_completion);
 	return tests_passed != tests_run;
