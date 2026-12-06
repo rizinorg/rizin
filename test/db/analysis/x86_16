@@ -319,7 +319,7 @@ EXPECT=<<EOF
                                     "opcode": "ite",
                                     "condition": {
                                       "opcode": "var",
-                                      "value": "zf"
+                                      "value": "sf"
                                     },
                                     "x": {
                                       "opcode": "bitv",
