@@ -434,6 +434,192 @@ bool test_rz_bin_plugin_destroy_and_sections(void) {
 	mu_end;
 }
 
+static RzBinFile *open_fixture_buf(RzIO **io_out, RzBin **bin_out, RzBuffer **buf_out,
+	const ut8 *bytes, size_t size, const char *force_plugin) {
+	RzIO *io = rz_io_new();
+	RzBin *bin = rz_bin_new();
+	RzBuffer *buf = rz_buf_new_with_bytes(bytes, size);
+	if (!io || !bin || !buf) {
+		rz_buf_free(buf);
+		rz_bin_free(bin);
+		rz_io_free(io);
+		return NULL;
+	}
+	rz_io_bind(io, &bin->iob);
+	if (force_plugin) {
+		rz_bin_force_plugin(bin, force_plugin);
+	}
+	RzBinOptions bopt = { 0 };
+	rz_bin_options_init(&bopt, 0, 0, 0, false);
+	bopt.filename = "fixture.bin";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &bopt);
+	*io_out = io;
+	*bin_out = bin;
+	*buf_out = buf;
+	return bf;
+}
+
+bool test_bin_mz_fixture_error_paths(void) {
+	size_t sz = 0;
+	ut8 *raw = (ut8 *)rz_file_slurp("bins/mz/cblp0.exe", &sz);
+	mu_assert_notnull(raw, "slurp bins/mz/cblp0.exe");
+	mu_assert_true(sz >= 64, "mz fixture size");
+
+	// Truncated MZ buffer (< sizeof(MZ_image_dos_header))
+	RzIO *io = NULL;
+	RzBin *bin = NULL;
+	RzBuffer *buf = NULL;
+	RzBinFile *bf = open_fixture_buf(&io, &bin, &buf, raw, 4, "mz");
+	mu_assert_null(bf, "truncated MZ fixture must fail load cleanly");
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	// Valid MZ fixture with blocks_in_file patched to 0
+	rz_write_at_le16(raw, 0, 4);
+	io = NULL;
+	bin = NULL;
+	buf = NULL;
+	bf = open_fixture_buf(&io, &bin, &buf, raw, sz, "mz");
+	mu_assert_null(bf, "MZ fixture with zero blocks_in_file must fail load cleanly");
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	free(raw);
+	mu_end;
+}
+
+bool test_bin_vsf_fixture_cleanup(void) {
+	// Open real VSF fixture + exercise destroy(NULL bin_obj) guard
+	RzIO *io = rz_io_new();
+	RzBin *bin = rz_bin_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	RzBinFile *bf = rz_bin_open(bin, "bins/vsf/c64-rambo2-norom.vsf", &opt);
+	mu_assert_notnull(bf, "open bins/vsf/c64-rambo2-norom.vsf");
+	mu_assert_streq(bf->o->plugin->name, "vsf", "vsf plugin selected");
+	RzBinObject empty_obj = { 0 };
+	RzBinFile empty_bf = { .o = &empty_obj };
+	bf->o->plugin->destroy(&empty_bf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	// Truncate fixture after two MAINCPU copies + 4B partial module header
+	size_t sz = 0;
+	ut8 *raw = (ut8 *)rz_file_slurp("bins/vsf/c64-rambo2-norom.vsf", &sz);
+	mu_assert_notnull(raw, "slurp c64-rambo2-norom.vsf");
+	mu_assert_true(sz >= 110, "vsf fixture size");
+	ut8 dup_trunc[37 + 69 + 69 + 4];
+	memcpy(dup_trunc, raw, 37 + 69);
+	memcpy(dup_trunc + 37 + 69, raw + 37, 69);
+	memcpy(dup_trunc + 37 + 69 + 69, raw + 106, 4);
+	free(raw);
+
+	RzBuffer *buf = NULL;
+	bf = open_fixture_buf(&io, &bin, &buf, dup_trunc, sizeof(dup_trunc), NULL);
+	mu_assert_null(bf, "VSF with duplicate MAINCPU and truncated trailing header must fail cleanly");
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_bin_qnx_fixture_cleanup(void) {
+	// Open real QNX fixture cleanly
+	RzIO *io = rz_io_new();
+	RzBin *bin = rz_bin_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	RzBinFile *bf = rz_bin_open(bin, "bins/qnx/test.x", &opt);
+	mu_assert_notnull(bf, "open bins/qnx/test.x");
+	mu_assert_streq(bf->o->plugin->name, "qnx", "qnx plugin selected");
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	// Truncated 6-byte prefix passes check_buffer, fails lmf_header_load, hits beach cleanup
+	size_t sz = 0;
+	ut8 *raw = (ut8 *)rz_file_slurp("bins/qnx/test.x", &sz);
+	mu_assert_notnull(raw, "slurp bins/qnx/test.x");
+	mu_assert_true(sz >= 6, "qnx fixture size");
+	RzBuffer *buf = NULL;
+	bf = open_fixture_buf(&io, &bin, &buf, raw, 6, NULL);
+	mu_assert_null(bf, "truncated QNX fixture must fail load cleanly");
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	free(raw);
+	mu_end;
+}
+
+bool test_bin_java_fixture_sdb_cleanup(void) {
+	RzIO *io = rz_io_new();
+	RzBin *bin = rz_bin_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	RzBinFile *bf = rz_bin_open(bin, "bins/java/Hello.class", &opt);
+	mu_assert_notnull(bf, "open bins/java/Hello.class");
+	mu_assert_streq(bf->o->plugin->name, "java", "java plugin selected");
+	RzBinPlugin *jplug = bf->o->plugin;
+	mu_assert_notnull(jplug->get_sdb(bf), "java get_sdb returns info namespace");
+	mu_assert_null(jplug->get_sdb(NULL), "java get_sdb(NULL) returns NULL");
+	RzBinObject empty_obj = { 0 };
+	RzBinFile empty_bf = { .o = &empty_obj };
+	mu_assert_null(jplug->get_sdb(&empty_bf), "java get_sdb(bf with NULL sdb) returns NULL");
+	RzBuffer *empty_buf = rz_buf_new_with_bytes((const ut8 *)"", 0);
+	mu_assert_false(jplug->load_buffer(NULL, &empty_obj, empty_buf, NULL),
+		"java load_buffer with NULL sdb and empty buffer returns false");
+	rz_buf_free(empty_buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_bin_pe_rsrc_fixture_zero_length_version_info(void) {
+	size_t sz = 0;
+	ut8 *raw = (ut8 *)rz_file_slurp("bins/pe/version_mini.exe", &sz);
+	mu_assert_notnull(raw, "slurp bins/pe/version_mini.exe");
+	mu_assert_true(sz >= 0x260, "version_mini.exe size");
+
+	// Patch VS_VERSIONINFO.wLength at 0x258 (6 bytes before L"VS_VERSION_INFO" at 0x25e) to 0
+	rz_write_at_le16(raw, 0, 0x258);
+
+	RzIO *io = NULL;
+	RzBin *bin = NULL;
+	RzBuffer *buf = NULL;
+	RzBinFile *bf = open_fixture_buf(&io, &bin, &buf, raw, sz, NULL);
+	mu_assert_notnull(bf, "open version_mini.exe with zero-length version info");
+	mu_assert_notnull(bf->o, "pe bin object");
+	mu_assert_streq(bf->o->plugin->name, "pe", "pe plugin selected");
+	Sdb *kv = bf->o->plugin->get_sdb(bf);
+	mu_assert_notnull(kv, "pe sdb");
+	mu_assert_notnull(sdb_ns(kv, "vs_version_info", 0), "vs_version_info namespace created");
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	free(raw);
+	mu_end;
+}
+
+bool test_bin_dmp64_fixture_cleanup(void) {
+	RzIO *io = rz_io_new();
+	RzBin *bin = rz_bin_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	RzBinFile *bf = rz_bin_open(bin, "bins/dmp/triage_x64.dmp", &opt);
+	mu_assert_notnull(bf, "open bins/dmp/triage_x64.dmp");
+	mu_assert_notnull(bf->o, "dmp64 bin object");
+	mu_assert_streq(bf->o->plugin->name, "dmp64", "dmp64 plugin selected");
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -442,6 +628,12 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_sections_mapping);
 	mu_run_test(test_rz_bin_p2v2p);
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
+	mu_run_test(test_bin_mz_fixture_error_paths);
+	mu_run_test(test_bin_vsf_fixture_cleanup);
+	mu_run_test(test_bin_qnx_fixture_cleanup);
+	mu_run_test(test_bin_java_fixture_sdb_cleanup);
+	mu_run_test(test_bin_pe_rsrc_fixture_zero_length_version_info);
+	mu_run_test(test_bin_dmp64_fixture_cleanup);
 	return tests_passed != tests_run;
 }
 
