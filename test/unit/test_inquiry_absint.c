@@ -1254,6 +1254,70 @@ bool test_absint_let_ite_top_cond_same_name_in_arms(void) {
 
 #include <rz_il/rz_il_opbuilder_end.h>
 
+static size_t g_pool_test_new_cnt;
+static size_t g_pool_test_free_cnt;
+static const RzAbsIntValueDomain *g_pool_test_base_dom;
+
+static RZ_OWN RzAbsIntVal *pool_test_val_new_top(void) {
+	g_pool_test_new_cnt++;
+	return g_pool_test_base_dom->val_new_top();
+}
+
+static void pool_test_val_free(RzAbsIntVal *val) {
+	if (val) {
+		g_pool_test_free_cnt++;
+	}
+	g_pool_test_base_dom->val_free(val);
+}
+
+/**
+ * Verify that repeated eval_pure/eval_effect calls reuse pooled temporary values
+ * instead of allocating and freeing per operand, and release every pooled value
+ * on rz_absint_instance_free().
+ */
+bool test_absint_val_pool_reuse(void) {
+	g_pool_test_new_cnt = 0;
+	g_pool_test_free_cnt = 0;
+	g_pool_test_base_dom = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST);
+	RzAbsIntValueDomain counting_dom = *g_pool_test_base_dom;
+	counting_dom.val_new_top = pool_test_val_new_top;
+	counting_dom.val_free = pool_test_val_free;
+
+	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
+		"200080d2" // 0x00 mov x0, 1
+		"410080d2" // 0x04 mov x1, 2
+		"0004018b" // 0x08 add x0, x0, x1, lsl 1
+		"0004018b" // 0x0c add x0, x0, x1, lsl 1
+		"0004018b" // 0x10 add x0, x0, x1, lsl 1
+		"0004018b" // 0x14 add x0, x0, x1, lsl 1
+		"0004018b" // 0x18 add x0, x0, x1, lsl 1
+		"0004018b" // 0x1c add x0, x0, x1, lsl 1
+		"c0035fd6" // 0x20 ret
+		// clang-format on
+	);
+	mu_assert_notnull(interp, "init interp");
+	interp->inst->config.val_domain = &counting_dom;
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "first run ok");
+	rz_absint_result_free(interp->inst, res);
+	size_t pool_after_first = rz_pvector_len(&interp->inst->val_pool);
+	mu_assert("operand pool populated after first run", pool_after_first > 0);
+
+	size_t new_before_second = g_pool_test_new_cnt;
+	res = NULL;
+	code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "second run ok");
+	rz_absint_result_free(interp->inst, res);
+	mu_assert_eq(rz_pvector_len(&interp->inst->val_pool), pool_after_first, "pool size unchanged on second run");
+
+	interp_free(interp);
+	mu_assert("second run allocated only state values", g_pool_test_new_cnt > new_before_second);
+	mu_assert_eq(g_pool_test_new_cnt, g_pool_test_free_cnt, "no leaked RzAbsIntVal");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_absint_block_resolve_bounds_single);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, false);
@@ -1293,6 +1357,7 @@ bool all_tests() {
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_top);
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_const);
 	mu_run_test(test_absint_let_ite_top_cond_same_name_in_arms);
+	mu_run_test(test_absint_val_pool_reuse);
 	mu_run_test(test_absint_driver, 1);
 	mu_run_test(test_absint_driver, 8);
 	return tests_passed != tests_run;

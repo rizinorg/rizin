@@ -81,6 +81,7 @@ RZ_API RZ_OWN RzAbsIntInstance *rz_absint_instance_new(RzAnalysis *analysis, RZ_
 	}
 
 	inst->il_ctx = il_ctx;
+	rz_pvector_init(&inst->val_pool, NULL);
 
 	inst->var_name_hashes = ht_up_new(NULL, free);
 	if (!inst->var_name_hashes) {
@@ -110,9 +111,38 @@ RZ_API void rz_absint_instance_free(RZ_OWN RZ_NULLABLE RzAbsIntInstance *inst) {
 	if (!inst) {
 		return;
 	}
+	void **it;
+	rz_pvector_foreach (&inst->val_pool, it) {
+		val_domain(inst)->val_free(*it);
+	}
+	rz_pvector_fini(&inst->val_pool);
 	ht_up_free(inst->var_name_hashes);
 	rz_analysis_il_context_free(inst->il_ctx);
 	free(inst);
+}
+
+static inline RZ_OWN RzAbsIntVal *val_pool_acquire(RzAbsIntInstance *inst) {
+	RzPVector *pool = &inst->val_pool;
+	if (RZ_LIKELY(pool->v.len > 0)) {
+		RzAbsIntVal *val = ((RzAbsIntVal **)pool->v.a)[--pool->v.len];
+		val_domain(inst)->set_top(val);
+		return val;
+	}
+	return val_domain(inst)->val_new_top();
+}
+
+static inline void val_pool_release(RzAbsIntInstance *inst, RZ_NULLABLE RzAbsIntVal *val) {
+	if (!val) {
+		return;
+	}
+	RzPVector *pool = &inst->val_pool;
+	if (RZ_LIKELY(pool->v.len < pool->v.capacity)) {
+		((RzAbsIntVal **)pool->v.a)[pool->v.len++] = val;
+		return;
+	}
+	if (!rz_pvector_push(pool, val)) {
+		val_domain(inst)->val_free(val);
+	}
 }
 
 /*
@@ -407,7 +437,7 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		// Bind the variable for the duration of the body.
 		// The values in the table are heap allocated, so bound stays valid
 		// even if LETs nested in the body insert new names into the table.
-		RzAbsIntVal *new = dom->val_new_top();
+		RzAbsIntVal *new = val_pool_acquire(ctx->inst);
 		if (!new) {
 			goto map_to_top;
 		}
@@ -421,7 +451,7 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		} else {
 			bound = new;
 			if (!ht_up_insert(lets, vhash, bound)) {
-				dom->val_free(bound);
+				val_pool_release(ctx->inst, bound);
 				goto map_to_top;
 			}
 		}
@@ -432,12 +462,12 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		// Leave the scope, the table must look exactly like before the LET.
 		if (shadowed) {
 			dom->copy(bound, shadowed);
-			dom->val_free(shadowed);
+			val_pool_release(ctx->inst, shadowed);
 		} else {
 			// Unbound names are removed again instead of being kept for reuse,
 			// otherwise every clone of the state would also clone these dead values.
 			ht_up_delete(lets, vhash);
-			dom->val_free(bound);
+			val_pool_release(ctx->inst, bound);
 		}
 
 		if (RZ_UNLIKELY(body_res == EVAL_RESULT_BREAK)) {
@@ -464,14 +494,14 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 			// Must eval both and join, as the TOP condition may concretize to either true or false
 			EVAL_SUB_OR_RETURN(pure->op.ite.x, out);
 			// false arm
-			RzAbsIntVal *another = val_domain(ctx->inst)->val_new_top();
+			RzAbsIntVal *another = val_pool_acquire(ctx->inst);
 			if (!another) {
 				goto map_to_top;
 			}
-			EVAL_SUB_OR_RETURN_CLEANUP(pure->op.ite.y, another, { val_domain(ctx->inst)->val_free(another); });
+			EVAL_SUB_OR_RETURN_CLEANUP(pure->op.ite.y, another, { val_pool_release(ctx->inst, another); });
 
 			val_domain(ctx->inst)->join(out, another);
-			val_domain(ctx->inst)->val_free(another);
+			val_pool_release(ctx->inst, another);
 		}
 		break;
 	}
@@ -483,15 +513,15 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		break;
 	case RZ_IL_OP_CAST: {
 		EVAL_SUB_OR_RETURN(pure->op.cast.val, out);
-		RzAbsIntVal *fill_bit = val_domain(ctx->inst)->val_new_top();
+		RzAbsIntVal *fill_bit = val_pool_acquire(ctx->inst);
 		if (!fill_bit) {
 			return EVAL_RESULT_ERROR;
 		}
 		EVAL_SUB_OR_RETURN_CLEANUP(pure->op.cast.fill, fill_bit, {
-			val_domain(ctx->inst)->val_free(fill_bit);
+			val_pool_release(ctx->inst, fill_bit);
 		});
 		val_domain(ctx->inst)->eval_cast(pure->op.cast.length, fill_bit, out);
-		val_domain(ctx->inst)->val_free(fill_bit);
+		val_pool_release(ctx->inst, fill_bit);
 		break;
 	}
 	case RZ_IL_OP_BITV:
@@ -527,15 +557,15 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		EVAL_SUB_OR_RETURN(px, out);
 		// Hint: As an optimization, we could short-circuit if out is top here.
 		// However it entirely depends on the plugin whether this is possible, or we lose a lot of precision by doing so.
-		RzAbsIntVal *y = val_domain(ctx->inst)->val_new_top();
+		RzAbsIntVal *y = val_pool_acquire(ctx->inst);
 		if (!y) {
 			return EVAL_RESULT_ERROR;
 		}
 		EVAL_SUB_OR_RETURN_CLEANUP(py, y, {
-			val_domain(ctx->inst)->val_free(y);
+			val_pool_release(ctx->inst, y);
 		});
 		val_domain(ctx->inst)->eval_binop(pure->code, out, y);
-		val_domain(ctx->inst)->val_free(y);
+		val_pool_release(ctx->inst, y);
 		break;
 	}
 	case RZ_IL_OP_LOGNOT:
@@ -556,25 +586,25 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		EVAL_SUB_OR_RETURN(px, out);
 		// Hint: As an optimization, we could short-circuit if out is top here.
 		// However it entirely depends on the plugin whether this is possible, or we lose a lot of precision by doing so.
-		RzAbsIntVal *y = val_domain(ctx->inst)->val_new_top();
+		RzAbsIntVal *y = val_pool_acquire(ctx->inst);
 		if (!y) {
 			return EVAL_RESULT_ERROR;
 		}
 		EVAL_SUB_OR_RETURN_CLEANUP(py, y, {
-			val_domain(ctx->inst)->val_free(y);
+			val_pool_release(ctx->inst, y);
 		});
-		RzAbsIntVal *fill_bit = val_domain(ctx->inst)->val_new_top();
+		RzAbsIntVal *fill_bit = val_pool_acquire(ctx->inst);
 		if (!fill_bit) {
-			val_domain(ctx->inst)->val_free(y);
+			val_pool_release(ctx->inst, y);
 			return EVAL_RESULT_ERROR;
 		}
 		EVAL_SUB_OR_RETURN_CLEANUP(pfill_bit, fill_bit, {
-			val_domain(ctx->inst)->val_free(y);
-			val_domain(ctx->inst)->val_free(fill_bit);
+			val_pool_release(ctx->inst, y);
+			val_pool_release(ctx->inst, fill_bit);
 		});
 		val_domain(ctx->inst)->eval_shift(pure->code == RZ_IL_OP_SHIFTR, out, y, fill_bit);
-		val_domain(ctx->inst)->val_free(y);
-		val_domain(ctx->inst)->val_free(fill_bit);
+		val_pool_release(ctx->inst, y);
+		val_pool_release(ctx->inst, fill_bit);
 		break;
 	}
 	case RZ_IL_OP_LOADW:
@@ -688,13 +718,13 @@ static bool set_written_vars_to_top(RzAbsIntRunContext *ctx, const RzILOpEffect 
 	bool all = true;
 	switch (effect->code) {
 	case RZ_IL_OP_SET: {
-		RzAbsIntVal *top = val_domain(ctx->inst)->val_new_top();
+		RzAbsIntVal *top = val_pool_acquire(ctx->inst);
 		if (!top) {
 			break;
 		}
 		RzILVarKind kind = effect->op.set.is_local ? RZ_IL_VAR_KIND_LOCAL : RZ_IL_VAR_KIND_GLOBAL;
 		write_var_to_state(ctx->inst, ctx->astate, kind, effect->op.set.hash, top);
-		val_domain(ctx->inst)->val_free(top);
+		val_pool_release(ctx->inst, top);
 		break;
 	}
 	case RZ_IL_OP_SEQ:
@@ -739,7 +769,7 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 #define EVAL_SUB_OR_RETURN(op) EVAL_SUB_OR_RETURN_CLEANUP(op, )
 #define EVAL_PURE_OR_RETURN_CLEANUP(op, dst, cleanup_local) \
 	do { \
-		dst = val_domain(ctx->inst)->val_new_top(); \
+		dst = val_pool_acquire(ctx->inst); \
 		if (RZ_UNLIKELY(!(dst))) { \
 			res = EVAL_RESULT_ERROR; \
 			cleanup_local goto cleanup; \
@@ -869,7 +899,7 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		RzILOpPure *key = effect->code == RZ_IL_OP_STORE ? effect->op.store.key : effect->op.storew.key;
 		RzAbsIntVal *st_addr;
 		EVAL_PURE_OR_RETURN_CLEANUP(key, st_addr, {
-			val_domain(ctx->inst)->val_free(st_addr);
+			val_pool_release(ctx->inst, st_addr);
 		});
 		RzILMemIndex mem_idx = effect->code == RZ_IL_OP_STORE ? 0 : effect->op.storew.mem;
 		RzBitVector st_addr_bv;
@@ -890,7 +920,7 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		RzILOpPure *pval = effect->code == RZ_IL_OP_STORE ? effect->op.store.value : effect->op.storew.value;
 		EVAL_PURE_OR_RETURN_CLEANUP(pval, eval_out, {
 			rz_bv_fini(&st_addr_bv);
-			val_domain(ctx->inst)->val_free(st_addr);
+			val_pool_release(ctx->inst, st_addr);
 		});
 		if (value_indicates_ret_addr_write(ctx, eval_out)) {
 			ctx->block_stores_ret_addr = true;
@@ -899,7 +929,7 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 			}
 		}
 		store_abstr_data(ctx->inst, mem_idx, st_addr, eval_out);
-		val_domain(ctx->inst)->val_free(st_addr);
+		val_pool_release(ctx->inst, st_addr);
 		rz_bv_fini(&st_addr_bv);
 		break;
 	}
@@ -908,7 +938,7 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 			EVAL_PURE_OR_RETURN(effect->op.repeat.condition);
 			bool may_be_true = val_domain(ctx->inst)->may_be_bool(eval_out, true);
 			bool may_be_false = val_domain(ctx->inst)->may_be_bool(eval_out, false);
-			val_domain(ctx->inst)->val_free(eval_out);
+			val_pool_release(ctx->inst, eval_out);
 			eval_out = NULL;
 			if (!may_be_true) {
 				break;
@@ -932,7 +962,7 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		break;
 	}
 cleanup:
-	val_domain(ctx->inst)->val_free(eval_out);
+	val_pool_release(ctx->inst, eval_out);
 	return res;
 #undef EVAL_SUB_OR_RETURN_CLEANUP
 #undef EVAL_SUB_OR_RETURN
