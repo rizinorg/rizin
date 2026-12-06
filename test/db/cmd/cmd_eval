@@ -254,3 +254,18 @@ ERROR: core: Invalid config key 'plugins.missing'
 EOF
 RUN
 
+NAME=analysis.strings=true preserves bin.strings
+FILE=bins/pe/cm01.exe
+ARGS=-e analysis.strings=true
+CMDS=<<EOF
+e bin.strings
+e analysis.strings
+izq~CrackMe v1.0
+EOF
+EXPECT=<<EOF
+true
+true
+0x4020e7 13 12 CrackMe v1.0
+0x40705e 26 12 CrackMe v1.0
+EOF
+RUN
