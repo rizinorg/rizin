@@ -715,13 +715,20 @@ void propagate_types_among_used_variables(RzCore *core, HtUP *op_cache, RzAnalys
 				char *cc = rz_str_dup(Cc);
 				type_match(core, fcn_name, aop->addr, bb->addr, cc, prev_idx, userfnc, callee_addr, op_cache);
 				prev_idx = ctx->cur_idx;
-				ctx->retctx->ret_type = rz_type_func_ret(typedb, fcn_name);
-				RZ_FREE(ctx->retctx->ret_reg);
-				const char *rr = rz_analysis_cc_ret(core->analysis, cc);
-				if (rr) {
-					ctx->retctx->ret_reg = rz_str_dup(rr);
+				RzType *ret_type = rz_type_func_ret(typedb, fcn_name);
+				if (ret_type && !rz_type_atomic_is_void(typedb, ret_type)) {
+					ctx->retctx->ret_type = ret_type;
+					RZ_FREE(ctx->retctx->ret_reg);
+					const char *rr = rz_analysis_cc_ret(core->analysis, cc);
+					if (rr) {
+						ctx->retctx->ret_reg = rz_str_dup(rr);
+					}
+					ctx->retctx->resolved = false;
+				} else {
+					ctx->retctx->ret_type = NULL;
+					RZ_FREE(ctx->retctx->ret_reg);
+					ctx->retctx->resolved = true;
 				}
-				ctx->retctx->resolved = false;
 				free(cc);
 			}
 			if (!strcmp(fcn_name, "__stack_chk_fail")) {
