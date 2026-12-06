@@ -769,7 +769,7 @@ RZ_IPI RzCmdStatus rz_type_print_handler(RzCore *core, int argc, const char **ar
 		return type_format_print(core, argv[1], core->offset, mode);
 	}
 	ut64 addr = rz_num_math(core->num, addr_or_var);
-	if (!addr) {
+	if (!addr && core->num->nc.errors) {
 		return type_format_print_variable(core, argv[1], addr_or_var, mode);
 	}
 	return type_format_print(core, argv[1], addr, mode);
