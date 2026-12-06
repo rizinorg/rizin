@@ -605,6 +605,43 @@ RZ_API RZ_BORROW RzPVector /*<RzBinTrycatch *>*/ *rz_bin_file_get_trycatch(RZ_NO
 	return bf->o->trycatch;
 }
 
+static int cmp_function_range(const void *a, const void *b, void *user) {
+	(void)user;
+	const RzInterval *fa = a;
+	const RzInterval *fb = b;
+	if (fa->addr != fb->addr) {
+		return RZ_NUM_CMP(fa->addr, fb->addr);
+	}
+	ut64 ea = (fa->size && !UT64_ADD_OVFCHK(fa->addr, fa->size)) ? (fa->addr + fa->size) : UT64_MAX;
+	ut64 eb = (fb->size && !UT64_ADD_OVFCHK(fb->addr, fb->size)) ? (fb->addr + fb->size) : UT64_MAX;
+	return RZ_NUM_CMP(eb, ea);
+}
+
+/**
+ * \brief Get the function ranges information from the given binary file.
+ *
+ * If the function ranges have not been parsed yet, it will call the plugin's
+ * function_ranges method to load them and sort the result by ascending start address.
+ * If that fails then an empty vector will be returned.
+ *
+ * \param bf Binary file
+ * \return Borrowed vector of RzInterval entries sorted by ascending start address
+ */
+RZ_API RZ_BORROW RzVector /*<RzInterval>*/ *rz_bin_file_get_function_ranges(RZ_NONNULL RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o, NULL);
+	if (!bf->o->function_ranges) {
+		if (bf->o->plugin && bf->o->plugin->function_ranges) {
+			bf->o->function_ranges = bf->o->plugin->function_ranges(bf);
+		}
+		if (!bf->o->function_ranges) {
+			bf->o->function_ranges = rz_vector_new(sizeof(RzInterval), NULL, NULL);
+		} else {
+			rz_vector_sort(bf->o->function_ranges, cmp_function_range, false, NULL);
+		}
+	}
+	return bf->o->function_ranges;
+}
+
 RZ_API RzPVector /*<RzBinSymbol *>*/ *rz_bin_file_get_symbols(RzBinFile *bf) {
 	rz_return_val_if_fail(bf, NULL);
 	RzBinObject *o = bf->o;

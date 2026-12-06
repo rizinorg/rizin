@@ -845,6 +845,44 @@ static bool is_entry_flag(RzFlagItem *f) {
 	return f->space && !strcmp(f->space->name, RZ_FLAGS_FS_SYMBOLS) && rz_str_startswith(f->name, "entry.");
 }
 
+static int cmp_addr_to_function_range(ut64 addr, const void *elem) {
+	const RzInterval *fr = elem;
+	return RZ_NUM_CMP(addr, fr->addr);
+}
+
+static ut64 find_function_range_end(RzCore *core, ut64 at) {
+	RzBinFile *bf = core->bin ? core->bin->cur : NULL;
+	RzBinObject *o = bf ? bf->o : NULL;
+	if (!o || at == UT64_MAX) {
+		return UT64_MAX;
+	}
+	const RzVector /*<RzInterval>*/ *franges = rz_bin_file_get_function_ranges(bf);
+	if (!franges || rz_vector_empty(franges)) {
+		return UT64_MAX;
+	}
+	ut64 target_va = at;
+	if (!core->io->va) {
+		ut64 p2v = rz_bin_object_p2v(o, at);
+		if (p2v == UT64_MAX) {
+			return UT64_MAX;
+		}
+		target_va = rz_bin_object_addr_with_base(o, p2v);
+	}
+	size_t idx = 0;
+	rz_vector_lower_bound(franges, target_va, idx, cmp_addr_to_function_range);
+	if (idx >= rz_vector_len(franges)) {
+		return UT64_MAX;
+	}
+	const RzInterval *fr = rz_vector_index_ptr(franges, idx);
+	if (!fr || fr->addr != target_va || fr->size == 0) {
+		return UT64_MAX;
+	}
+	if (UT64_ADD_OVFCHK(at, fr->size)) {
+		return UT64_MAX;
+	}
+	return at + fr->size;
+}
+
 static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int depth) {
 	if (depth < 0) {
 		return false;
@@ -886,6 +924,7 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 	if (!fcn->name) {
 		fcn->name = rz_str_newf("%s.%08" PFMT64x, fcnpfx, at);
 	}
+	ut64 fr_end = find_function_range_end(core, at);
 	do {
 		RzFlagItem *f;
 		ut64 delta = rz_analysis_function_linear_size(fcn);
@@ -895,7 +934,32 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
+		bool clamped_limits = false;
+		bool had_limits = false;
+		ut64 prev_from = UT64_MAX, prev_to = UT64_MAX;
+		if (fr_end != UT64_MAX && at < fr_end) {
+			had_limits = rz_analysis_has_valid_limits(core->analysis);
+			if (had_limits) {
+				rz_analysis_get_limits(core->analysis, &prev_from, &prev_to);
+			}
+			if (!had_limits || (at >= prev_from && at < prev_to)) {
+				ut64 clamped_from = had_limits ? RZ_MAX(prev_from, at) : at;
+				ut64 clamped_to = had_limits ? RZ_MIN(prev_to, fr_end) : fr_end;
+				if (clamped_from < clamped_to &&
+					(!had_limits || clamped_from != prev_from || clamped_to != prev_to)) {
+					rz_analysis_set_limits(core->analysis, clamped_from, clamped_to);
+					clamped_limits = true;
+				}
+			}
+		}
 		fcnlen = rz_analysis_fcn(core->analysis, fcn, at + delta, aopt->bb_max_size, reftype);
+		if (clamped_limits) {
+			if (had_limits) {
+				rz_analysis_set_limits(core->analysis, prev_from, prev_to);
+			} else {
+				rz_analysis_unset_limits(core->analysis);
+			}
+		}
 		at = fcn->addr; // potentially shifted by nopskip
 		if (aopt->searchstringrefs) {
 			rz_analysis_set_stringrefs(core, fcn);
@@ -2312,6 +2376,96 @@ static int compare_symbol_names(const char *s1, RzBinSymbol *sym, RZ_UNUSED void
 	return strcmp(s1, sym->name);
 }
 
+static ut64 resolve_function_range_addr(RzBinObject *o, const RzInterval *fr, bool va) {
+	if (fr->addr == UT64_MAX) {
+		return UT64_MAX;
+	}
+	return va ? fr->addr : rz_bin_object_v2p(o, fr->addr);
+}
+
+static void analysis_function_ranges(RzCore *core, RzBinFile *bf, int depth) {
+	RzBinObject *o = bf ? bf->o : NULL;
+	const RzVector /*<RzInterval>*/ *franges = o ? rz_bin_file_get_function_ranges(bf) : NULL;
+	if (depth <= 0 || !franges || rz_vector_empty(franges)) {
+		return;
+	}
+
+	bool va = core->io->va;
+	bool prev_hasnext = rz_config_get_b(core->config, "analysis.hasnext");
+	bool had_limits = rz_analysis_has_valid_limits(core->analysis);
+	ut64 prev_from = UT64_MAX, prev_to = UT64_MAX;
+	if (had_limits) {
+		rz_analysis_get_limits(core->analysis, &prev_from, &prev_to);
+	}
+	rz_config_set_b(core->config, "analysis.hasnext", false);
+
+	/* Pass 1: analyze each binary-provided range within its bounds at depth 1
+	 * so per-range limits cannot leak into callees or overshoot into neighbors. */
+	const RzInterval *fr;
+	rz_vector_foreach (franges, fr) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		ut64 addr = resolve_function_range_addr(o, fr, va);
+		if (addr == UT64_MAX || (had_limits && (addr < prev_from || addr >= prev_to))) {
+			continue;
+		}
+		if (rz_analysis_get_function_at(core->analysis, addr)) {
+			continue;
+		}
+		ut64 end = UT64_MAX;
+		if (fr->size > 0 && !UT64_ADD_OVFCHK(addr, fr->size)) {
+			end = addr + fr->size;
+		}
+		if (had_limits) {
+			end = (end != UT64_MAX) ? RZ_MIN(end, prev_to) : prev_to;
+		}
+		if (end != UT64_MAX) {
+			rz_analysis_set_limits(core->analysis, addr, end);
+		}
+		rz_core_analysis_fcn(core, addr, -1, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+		if (end != UT64_MAX) {
+			if (had_limits) {
+				rz_analysis_set_limits(core->analysis, prev_from, prev_to);
+			} else {
+				rz_analysis_unset_limits(core->analysis);
+			}
+		}
+	}
+
+	/* Pass 2: after restoring limits, follow outgoing call/jump xrefs from
+	 * range-seeded functions into targets not covered by function_ranges. */
+	rz_vector_foreach (franges, fr) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		ut64 addr = resolve_function_range_addr(o, fr, va);
+		if (addr == UT64_MAX || rz_analysis_is_beyond_limits(core->analysis, addr)) {
+			continue;
+		}
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, addr);
+		if (!fcn) {
+			continue;
+		}
+		RzList /*<RzAnalysisXRef *>*/ *xrefs = rz_analysis_function_get_xrefs_from(fcn);
+		RzListIter *iter;
+		RzAnalysisXRef *xref;
+		rz_list_foreach (xrefs, iter, xref) {
+			if (xref->to == UT64_MAX || (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL && xref->type != RZ_ANALYSIS_XREF_TYPE_CODE)) {
+				continue;
+			}
+			if (rz_analysis_is_beyond_limits(core->analysis, xref->to)) {
+				continue;
+			}
+			if (!rz_analysis_get_fcn_in(core->analysis, xref->to, 0)) {
+				rz_core_analysis_fcn(core, xref->to, xref->from, xref->type, depth - 1);
+			}
+		}
+		rz_list_free(xrefs);
+	}
+	rz_config_set_b(core->config, "analysis.hasnext", prev_hasnext);
+}
+
 RZ_API int rz_core_analysis_all(RzCore *core) {
 	RzPVector *vector;
 	RzListIter *iter;
@@ -2323,8 +2477,14 @@ RZ_API int rz_core_analysis_all(RzCore *core) {
 	RzAnalysisOptions *aopt = rz_analysis_get_options(core->analysis);
 	int depth = aopt->depth;
 	bool analysis_vars = rz_config_get_i(core->config, "analysis.vars");
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 
-	/* Analyze Functions */
+	RzBinFile *bf = core->bin->cur;
+	RzBinObject *o = bf ? bf->o : NULL;
+	analysis_function_ranges(core, bf, depth);
+
+	/* Analyze functions */
+	rz_core_task_yield(&core->tasks);
 	/* Entries */
 	item = rz_flag_get(core->flags, "entry0");
 	if (item) {
@@ -2340,10 +2500,6 @@ RZ_API int rz_core_analysis_all(RzCore *core) {
 
 	rz_core_task_yield(&core->tasks);
 
-	rz_interrupt_break_push(core->intr, NULL, NULL);
-
-	RzBinFile *bf = core->bin->cur;
-	RzBinObject *o = bf ? bf->o : NULL;
 	/* Symbols (Imports are already analyzed by rz_bin on init) */
 	void **it;
 	if (o && (vector = o->symbols) != NULL) {
