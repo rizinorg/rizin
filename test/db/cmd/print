@@ -341,3 +341,27 @@ EXPECT=<<EOF
 أسيا مساعدة جعل عن, أخذ قد يونيو الثانية, نهاية الإقتصادية أي فقد. كما فسقط يتعلّق محاولات أي, هو الأحمر العمليات تلك, اكتوبر مقاطعة من كلا. هو لان وسفن أسيا الأوضاع, لم بوابة المبرمة عرض. إبّان اسبوعين البشريةً تعد في. كنقطة إيطاليا قام بل, أضف أن وبغطاء الباهضة.
 EOF
 RUN
+
+NAME=pdCj, pdfsj, pdsfj, pdsbj, pdsj JSON output
+FILE=bins/elf/retpoline
+CMDS=<<EOF
+aaa
+s 0x9f0
+CC hello @ 0x9f0
+pdCj 6
+pdfsj
+pdsfj
+pdsbj
+pdsj 21
+s 0x910
+pdfsj
+EOF
+EXPECT=<<EOF
+[{"offset":2544,"comment":"hello"}]
+[{"offset":2544,"type":"comment","text":"hello"},{"offset":2544,"type":"string","text":"str.add_user__d"},{"offset":2551,"type":"comment","text":"arg1"},{"offset":2560,"type":"jmp","target":18446744073709551615},{"offset":2560,"type":"call","text":"sym.imp.__printf_chk"},{"offset":2576,"type":"string","text":"str.remove_user__d"},{"offset":2583,"type":"comment","text":"arg1"},{"offset":2592,"type":"call","text":"sym.imp.__printf_chk"},{"offset":2608,"type":"string","text":"str.print_user_name__d"},{"offset":2615,"type":"comment","text":"arg1"},{"offset":2624,"type":"call","text":"sym.imp.__printf_chk"}]
+[{"offset":2544,"type":"comment","text":"hello"},{"offset":2544,"type":"string","text":"str.add_user__d"},{"offset":2551,"type":"comment","text":"arg1"},{"offset":2560,"type":"call","text":"sym.imp.__printf_chk"}]
+[{"offset":2544,"type":"comment","text":"hello"},{"offset":2544,"type":"string","text":"str.add_user__d"},{"offset":2551,"type":"comment","text":"arg1"},{"offset":2560,"type":"call","text":"sym.imp.__printf_chk"}]
+[{"offset":2544,"type":"comment","text":"hello"},{"offset":2544,"type":"string","text":"str.add_user__d"},{"offset":2551,"type":"comment","text":"arg1"},{"offset":2560,"type":"call","text":"sym.imp.__printf_chk"}]
+[{"offset":2320,"type":"string","text":"obj.stdout"},{"offset":2101264,"type":"comment","text":"[23] -rw- section size 32 named .bss"},{"offset":2328,"type":"string","text":"obj.stdout"},{"offset":2101264,"type":"comment","text":"[23] -rw- section size 32 named .bss"},{"offset":2341,"type":"cjmp","target":2368},{"offset":2343,"type":"string","text":"\"h\\U00000010 \""},{"offset":2353,"type":"cjmp","target":2368},{"offset":2368,"type":"label"},{"offset":2384,"type":"string","text":"obj.stdout"},{"offset":2101264,"type":"comment","text":"[23] -rw- section size 32 named .bss"},{"offset":2391,"type":"string","text":"obj.stdout"},{"offset":2101264,"type":"comment","text":"[23] -rw- section size 32 named .bss"},{"offset":2448,"type":"label"},{"offset":2449,"type":"call","text":"sym._start"},{"type":"flag","text":"entry.fini0:"},{"offset":2487,"type":"string","text":"obj.__dso_handle"},{"offset":2494,"type":"call","text":"call sym.imp.__cxa_finalize"},{"offset":2499,"type":"label"},{"offset":2499,"type":"call","text":"call sym.deregister_tm_clones"}]
+EOF
+RUN
