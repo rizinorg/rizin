@@ -744,7 +744,45 @@ bool test_rz_io_boundaries(void) {
 	mu_end;
 }
 
+#if HAVE_SHM_OPEN || __WINDOWS__
+static bool test_rz_io_shm_permissions(void) {
+	char *name = rz_str_newf("rz_io_shm_%d", rz_sys_getpid());
+	mu_assert_notnull(name, "shared memory name");
+	char *uri = rz_str_newf("shm://%s/4096", name);
+	mu_assert_notnull(uri, "shared memory URI");
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "io allocation");
+
+	RzIODesc *reader = rz_io_open(io, uri, RZ_PERM_R, 0);
+	mu_assert_null(reader, "read-only open cannot create shared memory");
+
+	RzIODesc *writer = rz_io_open(io, uri, RZ_PERM_RW, 0);
+	mu_assert_notnull(writer, "create shared memory");
+	mu_assert_eq(rz_io_desc_size(writer), 4096, "shared memory size");
+
+	const ut8 message[] = "shared memory";
+	mu_assert_eq(rz_io_desc_write_at(writer, 0, message, sizeof(message)), sizeof(message), "write shared memory");
+
+	reader = rz_io_open(io, uri, RZ_PERM_R, 0);
+	mu_assert_notnull(reader, "read-only open of existing shared memory");
+	ut8 buffer[sizeof(message)] = { 0 };
+	mu_assert_eq(rz_io_desc_read_at(reader, 0, buffer, sizeof(buffer)), sizeof(buffer), "read shared memory");
+	mu_assert_memeq(buffer, message, sizeof(message), "shared content");
+
+	mu_assert_eq(rz_shm_write(reader->data, 0, message, sizeof(message)), -1, "read-only mapping rejects writes");
+
+	rz_io_free(io);
+	rz_shm_unlink(name);
+	free(uri);
+	free(name);
+	mu_end;
+}
+#endif
+
 bool all_tests(void) {
+#if HAVE_SHM_OPEN || __WINDOWS__
+	mu_run_test(test_rz_io_shm_permissions);
+#endif
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
 	mu_run_test(test_rz_io_cache);

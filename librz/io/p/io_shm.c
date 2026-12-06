@@ -7,7 +7,7 @@
 
 #include "rz_io_plugins.h"
 
-#if HAVE_HEADER_LINUX_ASHMEM_H || HAVE_HEADER_SYS_SHM_H || __WINDOWS__
+#if HAVE_SHM_OPEN || HAVE_HEADER_LINUX_ASHMEM_H || HAVE_HEADER_SYS_SHM_H || __WINDOWS__
 
 static int shm__write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 	rz_return_val_if_fail(fd && fd->data, -1);
@@ -33,17 +33,18 @@ static int shm__close(RzIODesc *fd) {
 static ut64 shm__lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
 	rz_return_val_if_fail(fd && fd->data, -1);
 	RzShm *shm = fd->data;
+	size_t size = rz_shm_get_size(shm);
 	switch (whence) {
 	case RZ_IO_SEEK_SET:
 		return io->off = offset;
 	case RZ_IO_SEEK_CUR:
-		if (io->off + offset > shm->size) {
-			return io->off = shm->size;
+		if (io->off + offset > size) {
+			return io->off = size;
 		}
 		io->off += offset;
 		return io->off;
 	case RZ_IO_SEEK_END:
-		return io->off = (shm->size ? shm->size : 0xffffffff) + offset;
+		return io->off = (size ? size : 0xffffffff) + offset;
 	}
 	return io->off;
 }
@@ -76,19 +77,16 @@ static RzIODesc *shm__open(RzIO *io, const char *file, int rw, int mode) {
 		sz = rz_num_math(NULL, size);
 	}
 
-	RzShm *shm = rz_shm_new();
+	RzShm *shm = rz_shm_new(name, (rw & RZ_PERM_W) != 0, sz);
 	if (!shm) {
 		free(uri);
 		return NULL;
 	}
 
-	if (!rz_shm_open(shm, name, rw, sz)) {
-		rz_shm_free(shm);
-		free(uri);
-		return NULL;
-	}
-
 	RzIODesc *desc = rz_io_desc_new(io, &rz_io_plugin_shm, uri, rw, shm);
+	if (!desc) {
+		rz_shm_free(shm);
+	}
 	free(uri);
 	return desc;
 }
