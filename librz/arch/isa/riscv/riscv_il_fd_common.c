@@ -192,17 +192,23 @@ static RZ_INLINE RzILOpEffect *fd_raise_invalid_if(RzILOpBool *condition) {
 /** Maps a statically encoded Capstone rounding mode at lift time. */
 static RZ_INLINE RzFloatRMode fd_rounding_mode(riscv_rounding_mode mode) {
 	static const RzFloatRMode modes[] = {
-		RZ_FLOAT_RMODE_RNE,
-		RZ_FLOAT_RMODE_RTZ,
-		RZ_FLOAT_RMODE_RTN,
-		RZ_FLOAT_RMODE_RTP,
-		RZ_FLOAT_RMODE_RNA,
+		[RISCV_RM_RNE] = RZ_FLOAT_RMODE_RNE,
+		[RISCV_RM_RTZ] = RZ_FLOAT_RMODE_RTZ,
+		[RISCV_RM_RDN] = RZ_FLOAT_RMODE_RTN,
+		[RISCV_RM_RUP] = RZ_FLOAT_RMODE_RTP,
+		[RISCV_RM_RMM] = RZ_FLOAT_RMODE_RNA,
 	};
-	if (mode < RISCV_RM_RNE || mode > RISCV_RM_RMM) {
+	switch (mode) {
+	case RISCV_RM_RNE:
+	case RISCV_RM_RTZ:
+	case RISCV_RM_RDN:
+	case RISCV_RM_RUP:
+	case RISCV_RM_RMM:
+		return modes[mode];
+	default:
 		rz_warn_if_reached();
 		return RZ_FLOAT_RMODE_RNE;
 	}
-	return modes[mode - RISCV_RM_RNE];
 }
 
 static RZ_INLINE RzILOpBitVector *fd_fflags_mask_from_exception(ut64 riscv_bit,

@@ -26,6 +26,11 @@
 // (e.g., mstatus, sstatus, cycle) are added.
 // -----------------------------------------------------------------------
 
+// Only the FP CSRs are modelled; lifters bail out (no IL) for any other CSR.
+static RZ_INLINE bool riscv_csr_is_modelled(uint16_t csr) {
+	return csr == RISCV_SYSREG_FFLAGS || csr == RISCV_SYSREG_FRM || csr == RISCV_SYSREG_FCSR;
+}
+
 // Read a CSR value as an XLEN-bit bitvector from the "fcsr" IL global.
 static RzILOpBitVector *riscv_csr_read(uint16_t csr, int xlen) {
 	switch (csr) {
@@ -39,6 +44,7 @@ static RzILOpBitVector *riscv_csr_read(uint16_t csr, int xlen) {
 		// full "fcsr" (only bits [7:0] are meaningful), zero-extended to XLEN
 		return CAST(xlen, IL_FALSE, VARG("fcsr"));
 	default:
+		rz_warn_if_reached();
 		return UN(xlen, 0);
 	}
 }
@@ -57,6 +63,7 @@ static RzILOpEffect *riscv_csr_write(uint16_t csr, RzILOpBitVector *val, int xle
 		// update "fcsr" directly, masking to the 8 meaningful bits
 		return SETG("fcsr", LOGAND(CAST(32, IL_FALSE, val), UN(32, 0xFF)));
 	default:
+		rz_warn_if_reached();
 		rz_il_op_pure_free(val);
 		return NOP();
 	}
@@ -73,6 +80,9 @@ static RzILOpEffect *riscv_csr_write(uint16_t csr, RzILOpBitVector *val, int xle
 	REQUIRE_OP(2, RISCV_OP_REG); \
 	uint32_t rd = insn->detail->riscv.operands[0].reg; \
 	uint16_t csr = insn->detail->riscv.operands[1].csr; \
+	if (!riscv_csr_is_modelled(csr)) { \
+		return NULL; \
+	} \
 	RzILOpBitVector *rs = riscv_il_get_reg(rz_analysis_get_bits(analysis), insn->detail->riscv.operands[2].reg);
 
 // rd=IntReg[0], csr=CSR[1], uimm=5-bit unsigned IMM[2]  (csrrwi, csrrsi, csrrci)
@@ -82,6 +92,9 @@ static RzILOpEffect *riscv_csr_write(uint16_t csr, RzILOpBitVector *val, int xle
 	REQUIRE_OP(2, RISCV_OP_IMM); \
 	uint32_t rd = insn->detail->riscv.operands[0].reg; \
 	uint16_t csr = insn->detail->riscv.operands[1].csr; \
+	if (!riscv_csr_is_modelled(csr)) { \
+		return NULL; \
+	} \
 	RzILOpBitVector *uimm = UN(rz_analysis_get_bits(analysis), (ut64)(insn->detail->riscv.operands[2].imm) & 0x1F);
 
 // -----------------------------------------------------------------------
