@@ -3959,15 +3959,24 @@ static char *objc_type_toc(const char *objc_type) {
 	}
 	if (*objc_type == '^' && objc_type[1] == '{') {
 		char *a = rz_str_dup(objc_type + 2);
+		if (!a) {
+			return NULL;
+		}
 		char *b = strchr(a, '>');
 		if (b) {
 			*b = 0;
 		}
-		a[strlen(a) - 1] = 0;
+		size_t len = strlen(a);
+		if (len > 0) {
+			a[len - 1] = 0;
+		}
 		return a;
 	}
 	if (*objc_type == '<') {
 		char *a = rz_str_dup(objc_type + 1);
+		if (!a) {
+			return NULL;
+		}
 		char *b = strchr(a, '>');
 		if (b) {
 			*b = 0;
@@ -4224,7 +4233,9 @@ static void classdump_java(RzCons *cons, RzBinClass *c) {
 	if (tmp) {
 		package = rz_str_dup(c->name);
 		classname = rz_str_dup(tmp + 1);
-		classname[strlen(classname) - 1] = 0;
+		if (classname && *classname) {
+			classname[strlen(classname) - 1] = 0;
+		}
 		simplify = true;
 	} else {
 		package = rz_str_dup("defpackage");
