@@ -496,15 +496,29 @@ error:
 	return false;
 }
 
+static void *alloc_dysymtab_table(const struct MACH0_(obj_t) * bin, ut32 count, size_t elem_size, ut32 off, const char *name) {
+	ut32 size_tab;
+	if (!UT32_MUL(&size_tab, count, elem_size)) {
+		return NULL;
+	}
+	if (!size_tab || bin->size < 0 || off > (ut64)bin->size || size_tab > (ut64)bin->size - off) {
+		return NULL;
+	}
+	void *table = calloc(count, elem_size);
+	if (!table) {
+		perror(name);
+	}
+	return table;
+}
+
 static bool parse_dysymtab(struct MACH0_(obj_t) * bin, ut64 off) {
 	size_t len, i;
-	ut32 size_tab;
 	ut8 dysym[sizeof(struct dysymtab_command)] = { 0 };
 	ut8 dytoc[sizeof(struct dylib_table_of_contents)] = { 0 };
 	ut8 dymod[sizeof(struct MACH0_(dylib_module))] = { 0 };
 	ut8 idsyms[sizeof(ut32)] = { 0 };
 
-	if (off > bin->size || off + sizeof(struct dysymtab_command) > bin->size) {
+	if (bin->size < 0 || off > (ut64)bin->size || sizeof(struct dysymtab_command) > (ut64)bin->size - off) {
 		return false;
 	}
 
@@ -514,83 +528,63 @@ static bool parse_dysymtab(struct MACH0_(obj_t) * bin, ut64 off) {
 		return false;
 	}
 
-	bin->dysymtab.cmd = rz_read_ble32(&dysym[0], bin->big_endian);
-	bin->dysymtab.cmdsize = rz_read_ble32(&dysym[4], bin->big_endian);
-	bin->dysymtab.ilocalsym = rz_read_ble32(&dysym[8], bin->big_endian);
-	bin->dysymtab.nlocalsym = rz_read_ble32(&dysym[12], bin->big_endian);
-	bin->dysymtab.iextdefsym = rz_read_ble32(&dysym[16], bin->big_endian);
-	bin->dysymtab.nextdefsym = rz_read_ble32(&dysym[20], bin->big_endian);
-	bin->dysymtab.iundefsym = rz_read_ble32(&dysym[24], bin->big_endian);
-	bin->dysymtab.nundefsym = rz_read_ble32(&dysym[28], bin->big_endian);
-	bin->dysymtab.tocoff = rz_read_ble32(&dysym[32], bin->big_endian);
-	bin->dysymtab.ntoc = rz_read_ble32(&dysym[36], bin->big_endian);
-	bin->dysymtab.modtaboff = rz_read_ble32(&dysym[40], bin->big_endian);
-	bin->dysymtab.nmodtab = rz_read_ble32(&dysym[44], bin->big_endian);
-	bin->dysymtab.extrefsymoff = rz_read_ble32(&dysym[48], bin->big_endian);
-	bin->dysymtab.nextrefsyms = rz_read_ble32(&dysym[52], bin->big_endian);
-	bin->dysymtab.indirectsymoff = rz_read_ble32(&dysym[56], bin->big_endian);
-	bin->dysymtab.nindirectsyms = rz_read_ble32(&dysym[60], bin->big_endian);
-	bin->dysymtab.extreloff = rz_read_ble32(&dysym[64], bin->big_endian);
-	bin->dysymtab.nextrel = rz_read_ble32(&dysym[68], bin->big_endian);
-	bin->dysymtab.locreloff = rz_read_ble32(&dysym[72], bin->big_endian);
-	bin->dysymtab.nlocrel = rz_read_ble32(&dysym[76], bin->big_endian);
+	struct dysymtab_command dysymtab = { 0 };
+	dysymtab.cmd = rz_read_ble32(&dysym[0], bin->big_endian);
+	dysymtab.cmdsize = rz_read_ble32(&dysym[4], bin->big_endian);
+	dysymtab.ilocalsym = rz_read_ble32(&dysym[8], bin->big_endian);
+	dysymtab.nlocalsym = rz_read_ble32(&dysym[12], bin->big_endian);
+	dysymtab.iextdefsym = rz_read_ble32(&dysym[16], bin->big_endian);
+	dysymtab.nextdefsym = rz_read_ble32(&dysym[20], bin->big_endian);
+	dysymtab.iundefsym = rz_read_ble32(&dysym[24], bin->big_endian);
+	dysymtab.nundefsym = rz_read_ble32(&dysym[28], bin->big_endian);
+	dysymtab.tocoff = rz_read_ble32(&dysym[32], bin->big_endian);
+	dysymtab.ntoc = rz_read_ble32(&dysym[36], bin->big_endian);
+	dysymtab.modtaboff = rz_read_ble32(&dysym[40], bin->big_endian);
+	dysymtab.nmodtab = rz_read_ble32(&dysym[44], bin->big_endian);
+	dysymtab.extrefsymoff = rz_read_ble32(&dysym[48], bin->big_endian);
+	dysymtab.nextrefsyms = rz_read_ble32(&dysym[52], bin->big_endian);
+	dysymtab.indirectsymoff = rz_read_ble32(&dysym[56], bin->big_endian);
+	dysymtab.nindirectsyms = rz_read_ble32(&dysym[60], bin->big_endian);
+	dysymtab.extreloff = rz_read_ble32(&dysym[64], bin->big_endian);
+	dysymtab.nextrel = rz_read_ble32(&dysym[68], bin->big_endian);
+	dysymtab.locreloff = rz_read_ble32(&dysym[72], bin->big_endian);
+	dysymtab.nlocrel = rz_read_ble32(&dysym[76], bin->big_endian);
 
-	bin->ntoc = bin->dysymtab.ntoc;
-	if (bin->ntoc > 0) {
-		if (!(bin->toc = calloc(bin->ntoc, sizeof(struct dylib_table_of_contents)))) {
-			perror("calloc (toc)");
-			return false;
+	ZERO_FILL(bin->dysymtab);
+	RZ_FREE(bin->toc);
+	bin->ntoc = 0;
+	RZ_FREE(bin->modtab);
+	bin->nmodtab = 0;
+	RZ_FREE(bin->indirectsyms);
+	bin->nindirectsyms = 0;
+
+	if (dysymtab.ntoc > 0) {
+		if (!(bin->toc = alloc_dysymtab_table(bin, dysymtab.ntoc, sizeof(struct dylib_table_of_contents), dysymtab.tocoff, "calloc (toc)"))) {
+			goto fail;
 		}
-		if (!UT32_MUL(&size_tab, bin->ntoc, sizeof(struct dylib_table_of_contents))) {
-			RZ_FREE(bin->toc);
-			return false;
-		}
-		if (!size_tab) {
-			RZ_FREE(bin->toc);
-			return false;
-		}
-		if (bin->dysymtab.tocoff > bin->size || bin->dysymtab.tocoff + size_tab > bin->size) {
-			RZ_FREE(bin->toc);
-			return false;
-		}
+		bin->ntoc = dysymtab.ntoc;
 		for (i = 0; i < bin->ntoc; i++) {
-			len = rz_buf_read_at(bin->b, bin->dysymtab.tocoff + i * sizeof(struct dylib_table_of_contents),
+			len = rz_buf_read_at(bin->b, dysymtab.tocoff + i * sizeof(struct dylib_table_of_contents),
 				dytoc, sizeof(struct dylib_table_of_contents));
 			if (len != sizeof(struct dylib_table_of_contents)) {
 				bprintf("Error: read (toc)\n");
-				RZ_FREE(bin->toc);
-				return false;
+				goto fail;
 			}
 			bin->toc[i].symbol_index = rz_read_ble32(&dytoc[0], bin->big_endian);
 			bin->toc[i].module_index = rz_read_ble32(&dytoc[4], bin->big_endian);
 		}
 	}
-	bin->nmodtab = bin->dysymtab.nmodtab;
-	if (bin->nmodtab > 0) {
-		if (!(bin->modtab = calloc(bin->nmodtab, sizeof(struct MACH0_(dylib_module))))) {
-			perror("calloc (modtab)");
-			return false;
+	if (dysymtab.nmodtab > 0) {
+		if (!(bin->modtab = alloc_dysymtab_table(bin, dysymtab.nmodtab, sizeof(struct MACH0_(dylib_module)), dysymtab.modtaboff, "calloc (modtab)"))) {
+			goto fail;
 		}
-		if (!UT32_MUL(&size_tab, bin->nmodtab, sizeof(struct MACH0_(dylib_module)))) {
-			RZ_FREE(bin->modtab);
-			return false;
-		}
-		if (!size_tab) {
-			RZ_FREE(bin->modtab);
-			return false;
-		}
-		if (bin->dysymtab.modtaboff > bin->size ||
-			bin->dysymtab.modtaboff + size_tab > bin->size) {
-			RZ_FREE(bin->modtab);
-			return false;
-		}
+		bin->nmodtab = dysymtab.nmodtab;
 		for (i = 0; i < bin->nmodtab; i++) {
-			len = rz_buf_read_at(bin->b, bin->dysymtab.modtaboff + i * sizeof(struct MACH0_(dylib_module)),
+			len = rz_buf_read_at(bin->b, dysymtab.modtaboff + i * sizeof(struct MACH0_(dylib_module)),
 				dymod, sizeof(struct MACH0_(dylib_module)));
 			if (len == -1) {
 				bprintf("Error: read (modtab)\n");
-				RZ_FREE(bin->modtab);
-				return false;
+				goto fail;
 			}
 
 			bin->modtab[i].module_name = rz_read_ble32(&dymod[0], bin->big_endian);
@@ -613,37 +607,31 @@ static bool parse_dysymtab(struct MACH0_(obj_t) * bin, ut64 off) {
 #endif
 		}
 	}
-	bin->nindirectsyms = bin->dysymtab.nindirectsyms;
-	if (bin->nindirectsyms > 0) {
-		if (!(bin->indirectsyms = calloc(bin->nindirectsyms, sizeof(ut32)))) {
-			perror("calloc (indirectsyms)");
-			return false;
+	if (dysymtab.nindirectsyms > 0) {
+		if (!(bin->indirectsyms = alloc_dysymtab_table(bin, dysymtab.nindirectsyms, sizeof(ut32), dysymtab.indirectsymoff, "calloc (indirectsyms)"))) {
+			goto fail;
 		}
-		if (!UT32_MUL(&size_tab, bin->nindirectsyms, sizeof(ut32))) {
-			RZ_FREE(bin->indirectsyms);
-			return false;
-		}
-		if (!size_tab) {
-			RZ_FREE(bin->indirectsyms);
-			return false;
-		}
-		if (bin->dysymtab.indirectsymoff > bin->size ||
-			bin->dysymtab.indirectsymoff + size_tab > bin->size) {
-			RZ_FREE(bin->indirectsyms);
-			return false;
-		}
+		bin->nindirectsyms = dysymtab.nindirectsyms;
 		for (i = 0; i < bin->nindirectsyms; i++) {
-			len = rz_buf_read_at(bin->b, bin->dysymtab.indirectsymoff + i * sizeof(ut32), idsyms, 4);
-			if (len == -1) {
+			len = rz_buf_read_at(bin->b, dysymtab.indirectsymoff + i * sizeof(ut32), idsyms, 4);
+			if (len != sizeof(ut32)) {
 				bprintf("Error: read (indirect syms)\n");
-				RZ_FREE(bin->indirectsyms);
-				return false;
+				goto fail;
 			}
 			bin->indirectsyms[i] = rz_read_ble32(&idsyms[0], bin->big_endian);
 		}
 	}
+	bin->dysymtab = dysymtab;
 	/* TODO extrefsyms, extrel, locrel */
 	return true;
+fail:
+	RZ_FREE(bin->toc);
+	bin->ntoc = 0;
+	RZ_FREE(bin->modtab);
+	bin->nmodtab = 0;
+	RZ_FREE(bin->indirectsyms);
+	bin->nindirectsyms = 0;
+	return false;
 }
 
 static char *readString(ut8 *p, int off, int len) {
@@ -2248,7 +2236,7 @@ static bool parse_import_stub(struct MACH0_(obj_t) * bin, struct symbol_t *symbo
 	symbol->name = NULL;
 	symbol->is_imported = true;
 
-	if (!bin || !bin->sects) {
+	if (!bin || !bin->sects || !bin->indirectsyms || !bin->symtab) {
 		return false;
 	}
 	for (i = 0; i < bin->nsects; i++) {
@@ -2265,17 +2253,14 @@ static bool parse_import_stub(struct MACH0_(obj_t) * bin, struct symbol_t *symbo
 			}
 			nsyms = (int)(sect_size / sect_fragment);
 			for (j = 0; j < nsyms; j++) {
-				if (bin->sects) {
-					if (bin->sects[i].reserved1 + j >= bin->nindirectsyms) {
-						continue;
-					}
+				ut64 indidx = (ut64)bin->sects[i].reserved1 + j;
+				if (indidx >= bin->nindirectsyms) {
+					break;
 				}
-				if (bin->indirectsyms) {
-					if (idx != bin->indirectsyms[bin->sects[i].reserved1 + j]) {
-						continue;
-					}
+				if ((ut32)idx != bin->indirectsyms[indidx]) {
+					continue;
 				}
-				if (idx > bin->nsymtab) {
+				if (idx >= bin->nsymtab) {
 					continue;
 				}
 				symbol->type = RZ_BIN_MACH0_SYMBOL_TYPE_LOCAL;
