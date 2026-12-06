@@ -341,3 +341,73 @@ EXPECT=<<EOF
 أسيا مساعدة جعل عن, أخذ قد يونيو الثانية, نهاية الإقتصادية أي فقد. كما فسقط يتعلّق محاولات أي, هو الأحمر العمليات تلك, اكتوبر مقاطعة من كلا. هو لان وسفن أسيا الأوضاع, لم بوابة المبرمة عرض. إبّان اسبوعين البشريةً تعد في. كنقطة إيطاليا قام بل, أضف أن وبغطاء الباهضة.
 EOF
 RUN
+
+NAME=prf and prfa write, overwrite, append, and file offset
+FILE=bins/elf/ls
+CMDS=<<EOF
+# Write 4 bytes at offset 0 (ELF magic)
+prf .prf_test_out.bin 4 @ 0
+on .prf_test_out.bin 0x1000000
+p8 4 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Overwrite with 8 bytes from offset 0
+prf .prf_test_out.bin 8 @ 0
+on .prf_test_out.bin 0x1000000
+p8 8 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Append 4 bytes from offset 0x10
+prfa .prf_test_out.bin 4 @ 0x10
+on .prf_test_out.bin 0x1000000
+p8 12 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Patch 2 bytes at file offset 2 without truncating
+prfa .prf_test_out.bin 2 2 @ 0x18
+on .prf_test_out.bin 0x1000000
+p8 12 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+# Write 0 bytes (truncate to empty)
+prf .prf_test_out.bin 0 @ 0
+on .prf_test_out.bin 0x1000000
+ol~.prf_test_out.bin[3]
+o- $(ol~.prf_test_out.bin[0])
+# Create new file with prfa and explicit offset
+rm .prf_test_out.bin
+prfa .prf_test_out.bin 4 2 @ 0
+on .prf_test_out.bin 0x1000000
+p8 6 @ 0x1000000
+o- $(ol~.prf_test_out.bin[0])
+rm .prf_test_out.bin
+# Multi-chunk write (> 64 KiB)
+prf .prf_test_big.bin 70000 @ 0
+on .prf_test_big.bin 0x1000000
+ol~.prf_test_big.bin[3]
+p8 4 @ 0x1000000
+o- $(ol~.prf_test_big.bin[0])
+rm .prf_test_big.bin
+EOF
+EXPECT=<<EOF
+7f454c46
+7f454c4602010100
+7f454c460201010003003e00
+7f45e05a0201010003003e00
+0x00000000
+00007f454c46
+0x00011170
+7f454c46
+EOF
+RUN
+
+NAME=prf and prfa error paths
+FILE=bins/elf/ls
+CMDS=<<EOF
+prf "" 4
+prf .nonexistent_dir_5901/out.bin 4
+prf .prf_err.bin -1
+prfa .prf_err.bin -1
+prfa .prf_err.bin 4 -1
+prf .prf_err.bin 4 @ 0xffffffffffff0000
+rm .prf_err.bin
+EOF
+EXPECT=<<EOF
+EOF
+RUN
