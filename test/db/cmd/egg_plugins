@@ -1,0 +1,59 @@
+NAME=egg: linux-arm-64 exec RzIL verification
+FILE=malloc://0x20000
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e asm.os=linux
+e io.cache=true
+gi exec
+wx `g` @ 0
+aezi
+aezv sp 0x10000
+aezs 10
+aezv x0
+aezv x1
+aezv x2
+aezv x8
+ps @ 0xfff0
+pi 1 @ 0x28
+EOF
+EXPECT=<<EOF
+sp = 0x10000
+ x0: 0x000000000000fff0
+ x1: 0x0000000000000000
+ x2: 0x0000000000000000
+ x8: 0x00000000000000dd
+/bin/sh
+svc 0
+EOF
+RUN
+
+NAME=egg: darwin-arm-64 exec RzIL verification
+FILE=malloc://0x20000
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e asm.os=darwin
+e io.cache=true
+gi exec
+wx `g` @ 0
+aezi
+aezv sp 0x10000
+aezs 10
+aezv x0
+aezv x1
+aezv x2
+aezv x16
+ps @ 0xfff0
+pi 1 @ 0x28
+EOF
+EXPECT=<<EOF
+sp = 0x10000
+ x0: 0x000000000000fff0
+ x1: 0x0000000000000000
+ x2: 0x0000000000000000
+ x16: 0x000000000000003b
+/bin/sh
+svc 0x80
+EOF
+RUN
