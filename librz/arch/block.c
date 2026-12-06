@@ -249,6 +249,50 @@ RZ_API bool rz_analysis_block_relocate(RzAnalysisBlock *block, ut64 addr, ut64 s
 	return true;
 }
 
+/**
+ * \brief Rebase a set of basic blocks by \p diff without colliding on overlapping ranges.
+ *
+ * Removes all blocks from \c analysis->bb_tree, shifts their \c addr, \c jump, \c fail,
+ * and \c switch_op addresses by \p diff, invalidates cached bounds on owning functions,
+ * and re-inserts them into \c analysis->bb_tree.
+ */
+RZ_API void rz_analysis_blocks_rebase(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisBlock *>*/ *blocks, ut64 diff) {
+	rz_return_if_fail(analysis && blocks);
+	if (!diff || rz_pvector_empty(blocks)) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (blocks, it) {
+		RzAnalysisBlock *bb = *it;
+		RzAnalysisFunction *fcn;
+		RzListIter *fiter;
+		rz_list_foreach (bb->fcns, fiter, fcn) {
+			fcn->meta._min = UT64_MAX;
+		}
+		rz_rbtree_aug_delete(&analysis->bb_tree, &bb->addr, __bb_addr_cmp, NULL, NULL, NULL, __max_end);
+	}
+	rz_pvector_foreach (blocks, it) {
+		RzAnalysisBlock *bb = *it;
+		bb->addr += diff;
+		if (bb->jump != UT64_MAX) {
+			bb->jump += diff;
+		}
+		if (bb->fail != UT64_MAX) {
+			bb->fail += diff;
+		}
+		if (bb->switch_op) {
+			bb->switch_op->addr += diff;
+			RzListIter *cit;
+			RzAnalysisCaseOp *cop;
+			rz_list_foreach (bb->switch_op->cases, cit, cop) {
+				cop->addr += diff;
+				cop->jump += diff;
+			}
+		}
+		rz_rbtree_aug_insert(&analysis->bb_tree, &bb->addr, &bb->_rb, __bb_addr_cmp, NULL, __max_end);
+	}
+}
+
 RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bbi, ut64 addr) {
 	RzAnalysis *analysis = bbi->analysis;
 	rz_return_val_if_fail(bbi && addr >= bbi->addr && addr < bbi->addr + bbi->size && addr != UT64_MAX, 0);
