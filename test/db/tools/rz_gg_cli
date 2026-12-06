@@ -1,0 +1,129 @@
+NAME=rz-gg -f javascript
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f javascript
+EXPECT=<<EOF
+var byteArray = new Buffer('kMM=', 'base64');
+EOF
+RUN
+
+NAME=rz-gg -f js
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f js
+EXPECT=<<EOF
+var byteArray = new Buffer('kMM=', 'base64');
+EOF
+RUN
+
+NAME=rz-gg -f c
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f c
+EXPECT=<<EOF
+#define ARRAY_SIZE 2
+const uint8_t array[ARRAY_SIZE] = {
+  0x90, 0xc3
+};
+EOF
+RUN
+
+NAME=rz-gg -f json
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f json
+EXPECT=<<EOF
+[144,195]
+EOF
+RUN
+
+NAME=rz-gg -f py
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f py
+EXPECT=<<EOF
+byteArray = b'\x90\xc3'
+EOF
+RUN
+
+NAME=rz-gg -f python
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f python
+EXPECT=<<EOF
+byteArray = b'\x90\xc3'
+EOF
+RUN
+
+NAME=rz-gg -s assembly output
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -s -B 90c3
+EXPECT=<<EOF
+.hex 90c3
+
+EOF
+RUN
+
+NAME=rz-gg -w missing colon
+TOOL=rz-gg
+ARGS=-w deadbeef
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: missing colon in -w
+EOF
+RUN
+
+NAME=rz-gg -w invalid hex
+TOOL=rz-gg
+ARGS=-w 0:zzzz
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: invalid hexstr for -w
+EOF
+RUN
+
+NAME=rz-gg -B invalid hex
+TOOL=rz-gg
+ARGS=-B zzzz
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: invalid hexpair string for -B
+EOF
+RUN
+
+NAME=rz-gg unsupported arch
+TOOL=rz-gg
+ARGS=-a nope -B 90
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: unsupported architecture 'nope'
+EOF
+RUN
+
+NAME=rz-gg unknown format starting with p
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f potato
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: unknown executable format (potato)
+EOF
+RUN
+
+NAME=rz-gg unknown shellcode name
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -i nosuchshellcode
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: unknown shellcode 'nosuchshellcode'
+EOF
+RUN
+
+NAME=rz-gg unwritable output path
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -o /nonexistent_rz_gg_dir_xyz/out.bin
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: cannot open file '/nonexistent_rz_gg_dir_xyz/out.bin'
+EOF
+RUN
