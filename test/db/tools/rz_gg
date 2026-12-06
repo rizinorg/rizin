@@ -674,3 +674,158 @@ EXPECT=<<EOF
 ???
 EOF
 RUN
+
+NAME=rz-gg -S append string
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -S Hello
+EXPECT=<<EOF
+48656c6c6f
+EOF
+RUN
+
+NAME=rz-gg -B append hexpairs
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3
+EXPECT=<<EOF
+90c3
+EOF
+RUN
+
+NAME=rz-gg -n and -N append 32/64-bit numbers
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -n 0x11223344 -N 0x1122334455667788
+EXPECT=<<EOF
+443322118877665544332211
+EOF
+RUN
+
+NAME=rz-gg -f c output format
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f c
+EXPECT=<<EOF
+#define ARRAY_SIZE 2
+const uint8_t array[ARRAY_SIZE] = {
+  0x90, 0xc3
+};
+EOF
+RUN
+
+NAME=rz-gg -f json output format
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f json
+EXPECT=<<EOF
+[144,195]
+EOF
+RUN
+
+NAME=rz-gg -f python output format
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 90c3 -f python
+EXPECT=<<EOF
+byteArray = b'\x90\xc3'
+EOF
+RUN
+
+NAME=rz-gg -e xor encoder (x86-64)
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -B 41424344 -e xor -c key=0x22
+EXPECT=<<EOF
+6a04596a225be8ffffffffc15e4883c60d301e48ffc6e2f963606166
+EOF
+RUN
+
+NAME=rz-gg -e xor encoder (x86-32)
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -B 41424344 -e xor -c key=0x22
+EXPECT=<<EOF
+6a04596a225be8ffffffffc15e4883c60d301e48ffc6e2f963606166
+EOF
+RUN
+
+NAME=rz-gg -d missing colon
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -d 1234
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: missing colon in -d
+EOF
+RUN
+
+NAME=rz-gg -D missing colon
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -D 1234
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: missing colon in -D
+EOF
+RUN
+
+NAME=rz-gg unknown encoder
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -e nonexistent -B 90
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: invalid encoder 'nonexistent'
+EOF
+RUN
+
+NAME=rz-gg unknown shellcode
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -i nonexistent
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: unknown shellcode 'nonexistent'
+EOF
+RUN
+
+NAME=rz-gg unknown executable format
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -f nonexistent -B 90
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: unknown executable format (nonexistent)
+EOF
+RUN
+
+NAME=rz-gg invalid padding format
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -p z4
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Invalid padding format ( )
+Valid ones are:
+	s S : NULL byte
+	n N : nop
+	a A : 0x41
+	t T : trap (0xcc)
+ERROR: rz-gg: cannot add padding
+EOF
+RUN
+
+NAME=rz-gg invalid padding length
+TOOL=rz-gg
+ARGS=-a x86 -b 64 -p a0
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: egg: invalid padding length at 0
+ERROR: rz-gg: cannot add padding
+EOF
+RUN
+
+NAME=rz-gg missing input file
+TOOL=rz-gg
+ARGS=-a x86 -b 64 nonexistent_egg_file.r
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: egg: cannot open 'nonexistent_egg_file.r'
+ERROR: rz-gg: cannot load file "nonexistent_egg_file.r"
+EOF
+RUN
