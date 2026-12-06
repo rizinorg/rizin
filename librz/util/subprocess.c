@@ -741,6 +741,7 @@ RZ_API bool rz_subprocess_login_tty(RZ_BORROW RZ_NONNULL const RzPty *pty) {
 #else // !__WINDOWS__
 
 #include <errno.h>
+#include <signal.h>
 #include <sys/wait.h>
 
 struct rz_subprocess_t {
@@ -760,6 +761,13 @@ static RzPVector subprocs;
 static RzThreadLock *subprocs_mutex;
 static int sigchld_pipe[2];
 static RzThread *sigchld_thread;
+static size_t sigpipe_ignore_depth = 0;
+#if HAVE_SIGACTION
+static struct sigaction sigpipe_saved_act;
+#else
+static void (*sigpipe_saved_handler)(int) = SIG_DFL;
+#endif
+static bool sigpipe_saved_valid = false;
 
 static void subprocess_lock(void) {
 	rz_th_lock_enter(subprocs_mutex);
@@ -827,6 +835,8 @@ static void *sigchld_th(void *th) {
 
 RZ_API bool rz_subprocess_init(void) {
 	rz_pvector_init(&subprocs, NULL);
+	sigpipe_ignore_depth = 0;
+	sigpipe_saved_valid = false;
 	subprocs_mutex = rz_th_lock_new(true);
 	if (!subprocs_mutex) {
 		return false;
@@ -1378,9 +1388,58 @@ RZ_API ssize_t rz_subprocess_stdin_write(RzSubprocess *proc, const ut8 *buf, siz
 	if (proc->stdin_fd == -1) {
 		return written;
 	}
-	rz_sys_signal(SIGPIPE, SIG_IGN);
-	written = write(proc->stdin_fd, buf, buf_size);
-	rz_sys_signal(SIGPIPE, SIG_DFL);
+	bool acquired_sigpipe = false;
+	subprocess_lock();
+	if (sigpipe_ignore_depth == 0) {
+#if HAVE_SIGACTION
+		struct sigaction ignact = { 0 };
+		ignact.sa_handler = SIG_IGN;
+		sigemptyset(&ignact.sa_mask);
+		struct sigaction oldact = { 0 };
+		if (sigaction(SIGPIPE, &ignact, &oldact) == 0) {
+			if ((oldact.sa_flags & SA_SIGINFO) || oldact.sa_handler != SIG_IGN) {
+				sigpipe_saved_act = oldact;
+				sigpipe_saved_valid = true;
+			} else {
+				sigpipe_saved_valid = false;
+			}
+			sigpipe_ignore_depth = 1;
+			acquired_sigpipe = true;
+		}
+#else
+		void (*old_handler)(int) = signal(SIGPIPE, SIG_IGN);
+		if (old_handler != SIG_ERR) {
+			sigpipe_saved_valid = (old_handler != SIG_IGN);
+			sigpipe_saved_handler = old_handler;
+			sigpipe_ignore_depth = 1;
+			acquired_sigpipe = true;
+		}
+#endif
+	} else {
+		sigpipe_ignore_depth++;
+		acquired_sigpipe = true;
+	}
+	subprocess_unlock();
+
+	do {
+		written = write(proc->stdin_fd, buf, buf_size);
+	} while (written < 0 && errno == EINTR);
+
+	if (acquired_sigpipe) {
+		int saved_errno = errno;
+		subprocess_lock();
+		sigpipe_ignore_depth--;
+		if (sigpipe_ignore_depth == 0 && sigpipe_saved_valid) {
+#if HAVE_SIGACTION
+			sigaction(SIGPIPE, &sigpipe_saved_act, NULL);
+#else
+			signal(SIGPIPE, sigpipe_saved_handler);
+#endif
+			sigpipe_saved_valid = false;
+		}
+		subprocess_unlock();
+		errno = saved_errno;
+	}
 	return written;
 }
 
