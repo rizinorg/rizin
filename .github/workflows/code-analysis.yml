@@ -38,6 +38,7 @@ jobs:
       with:
         languages: cpp
         setup-python-dependencies: false
+        trap-caching: false
 
     - name: Initialize CodeQL - javascript
       if: matrix.name == 'CodeQL-javascript'
