@@ -429,6 +429,7 @@ RZ_API RZ_OWN RzGadgetSearchContext *rz_core_gadget_search_context_new(RZ_NONNUL
 	context->detail_mask = detail_mask;
 	context->state = state;
 	context->max_instr = rz_config_get_i(core->config, "gadget.len");
+	context->max_bytes = rz_config_get_integer(core->config, "gadget.maxbytes");
 	context->max_count = rz_config_get_i(core->config, "search.maxhits");
 	context->increment = 1;
 	context->from = 0;
