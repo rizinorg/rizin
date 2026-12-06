@@ -11,6 +11,7 @@ RZ_LIB_VERSION(rz_egg);
 extern RzEggEmit emit_x86;
 extern RzEggEmit emit_x64;
 extern RzEggEmit emit_arm;
+extern RzEggEmit emit_arm64;
 extern RzEggEmit emit_trace;
 
 static RzEggPlugin *egg_static_plugins[] = { RZ_EGG_STATIC_PLUGINS };
@@ -142,6 +143,8 @@ RZ_API void rz_egg_free(RzEgg *egg) {
 }
 
 RZ_API void rz_egg_reset(RzEgg *egg) {
+	rz_egg_lang_free(egg);
+	egg->context = 0;
 	rz_egg_lang_include_init(egg);
 	rz_buf_free(egg->src);
 	rz_buf_free(egg->buf);
@@ -177,9 +180,14 @@ RZ_API bool rz_egg_setup(RzEgg *egg, const char *arch, int bits, int endian, con
 		switch (bits) {
 		case 16:
 		case 32:
-		case 64:
 			rz_syscall_setup(egg->syscall, egg->sys_path, arch, bits, asmcpu, os);
 			egg->remit = &emit_arm;
+			egg->bits = bits;
+			egg->endian = endian;
+			break;
+		case 64:
+			rz_syscall_setup(egg->syscall, egg->sys_path, arch, bits, asmcpu, os);
+			egg->remit = &emit_arm64;
 			egg->bits = bits;
 			egg->endian = endian;
 			break;
@@ -355,12 +363,14 @@ static int rz_egg_append_bytes(RzEgg *egg, const ut8 *b, int len) {
 
 RZ_API void rz_egg_printf(RzEgg *egg, const char *fmt, ...) {
 	va_list ap;
-	int len;
-	char buf[1024];
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
 	va_start(ap, fmt);
-	len = vsnprintf(buf, sizeof(buf), fmt, ap);
-	rz_buf_append_bytes(egg->buf, (const ut8 *)buf, len);
+	if (rz_strbuf_vappendf(&sb, fmt, ap)) {
+		rz_buf_append_bytes(egg->buf, (const ut8 *)rz_strbuf_get(&sb), rz_strbuf_length(&sb));
+	}
 	va_end(ap);
+	rz_strbuf_fini(&sb);
 }
 
 RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
@@ -381,7 +391,7 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 	if (!asm_name) {
 		if (egg->remit == &emit_x86 || egg->remit == &emit_x64) {
 			asm_name = "x86.nz";
-		} else if (egg->remit == &emit_arm) {
+		} else if (egg->remit == &emit_arm || egg->remit == &emit_arm64) {
 			asm_name = "arm";
 		}
 	}
