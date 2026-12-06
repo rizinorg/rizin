@@ -6,6 +6,7 @@
 #include "il_ops.inc"
 #include "il_fp_ops.inc"
 #include "il_sse_ops.inc"
+#include "il_avx_ops.inc"
 
 #define COMMON_REGS \
 	"cs", /* X86_REG_CS */ \
@@ -39,16 +40,27 @@
 		"st6", /* X86_REG_ST6 */ \
 		"st7" /* X86_REG_ST6 */
 
-/* SSE registers (xmm0-xmm7 are the only ones present in the reg profile). */
-#define XMM_REGS \
-	"xmm0", /* X86_REG_XMM0 */ \
-		"xmm1", /* X86_REG_XMM1 */ \
-		"xmm2", /* X86_REG_XMM2 */ \
-		"xmm3", /* X86_REG_XMM3 */ \
-		"xmm4", /* X86_REG_XMM4 */ \
-		"xmm5", /* X86_REG_XMM5 */ \
-		"xmm6", /* X86_REG_XMM6 */ \
-		"xmm7" /* X86_REG_XMM7 */
+/* AVX/SSE vector registers: ymm0-ymm7 are present in both 32-bit and 64-bit reg profiles;
+ * ymm8-ymm15 are present in the 64-bit reg profile only. xmm0-xmm15 alias bits [127:0]. */
+#define YMM_REGS \
+	"ymm0", /* X86_REG_YMM0 */ \
+		"ymm1", /* X86_REG_YMM1 */ \
+		"ymm2", /* X86_REG_YMM2 */ \
+		"ymm3", /* X86_REG_YMM3 */ \
+		"ymm4", /* X86_REG_YMM4 */ \
+		"ymm5", /* X86_REG_YMM5 */ \
+		"ymm6", /* X86_REG_YMM6 */ \
+		"ymm7" /* X86_REG_YMM7 */
+
+#define YMM_REGS_64 \
+	"ymm8", /* X86_REG_YMM8 */ \
+		"ymm9", /* X86_REG_YMM9 */ \
+		"ymm10", /* X86_REG_YMM10 */ \
+		"ymm11", /* X86_REG_YMM11 */ \
+		"ymm12", /* X86_REG_YMM12 */ \
+		"ymm13", /* X86_REG_YMM13 */ \
+		"ymm14", /* X86_REG_YMM14 */ \
+		"ymm15" /* X86_REG_YMM15 */
 
 /**
  * \brief All registers bound to IL variables for x86 16-bit
@@ -86,7 +98,7 @@ const char *x86_bound_regs_32[] = {
 	"gs", /* X86_REG_GS */
 	"cr0", /* X86_REG_CR0 */
 	"dr0", /* X86_REG_DR0 */
-	XMM_REGS,
+	YMM_REGS,
 	NULL
 };
 
@@ -119,7 +131,8 @@ const char *x86_bound_regs_64[] = {
 	"cr0", /* X86_REG_CR0 */
 	"dr0", /* X86_REG_DR0 */
 	FPU_REGS,
-	XMM_REGS,
+	YMM_REGS,
+	YMM_REGS_64,
 	NULL
 };
 
@@ -342,6 +355,88 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_CVTTSS2SI] = x86_il_cvttss2si,
 	[X86_INS_CVTSD2SS] = x86_il_cvtsd2ss,
 	[X86_INS_CVTSS2SD] = x86_il_cvtss2sd,
+
+	/* SSE2/SSSE3 128-bit packed integer instructions */
+	[X86_INS_MOVDQA] = x86_il_sse_mov128,
+	[X86_INS_MOVDQU] = x86_il_sse_mov128,
+	[X86_INS_MOVAPS] = x86_il_sse_mov128,
+	[X86_INS_MOVUPS] = x86_il_sse_mov128,
+	[X86_INS_PXOR] = x86_il_pxor,
+	[X86_INS_PAND] = x86_il_pand,
+	[X86_INS_PANDN] = x86_il_pandn,
+	[X86_INS_POR] = x86_il_por,
+	[X86_INS_PADDB] = x86_il_paddb,
+	[X86_INS_PADDW] = x86_il_paddw,
+	[X86_INS_PADDD] = x86_il_paddd,
+	[X86_INS_PADDQ] = x86_il_paddq,
+	[X86_INS_PSUBB] = x86_il_psubb,
+	[X86_INS_PSUBW] = x86_il_psubw,
+	[X86_INS_PSUBD] = x86_il_psubd,
+	[X86_INS_PSUBQ] = x86_il_psubq,
+	[X86_INS_PCMPEQB] = x86_il_pcmpeqb,
+	[X86_INS_PSHUFD] = x86_il_pshufd,
+	[X86_INS_PSHUFB] = x86_il_pshufb,
+
+	/* AVX / AVX2 VEX 128-bit and 256-bit packed integer instructions */
+	[X86_INS_VMOVDQA] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVDQU] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVAPS] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVAPD] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVUPS] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVUPD] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVNTDQ] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVNTDQA] = x86_il_vex_mov_vec,
+	[X86_INS_VMOVD] = x86_il_vmovd,
+	[X86_INS_VMOVQ] = x86_il_vmovq,
+	[X86_INS_VPXOR] = x86_il_vex_xor,
+	[X86_INS_VXORPS] = x86_il_vex_xor,
+	[X86_INS_VXORPD] = x86_il_vex_xor,
+	[X86_INS_VPAND] = x86_il_vex_and,
+	[X86_INS_VANDPS] = x86_il_vex_and,
+	[X86_INS_VANDPD] = x86_il_vex_and,
+	[X86_INS_VPANDN] = x86_il_vex_andn,
+	[X86_INS_VANDNPS] = x86_il_vex_andn,
+	[X86_INS_VANDNPD] = x86_il_vex_andn,
+	[X86_INS_VPOR] = x86_il_vex_or,
+	[X86_INS_VORPS] = x86_il_vex_or,
+	[X86_INS_VORPD] = x86_il_vex_or,
+	[X86_INS_VPADDB] = x86_il_vpaddb,
+	[X86_INS_VPADDW] = x86_il_vpaddw,
+	[X86_INS_VPADDD] = x86_il_vpaddd,
+	[X86_INS_VPADDQ] = x86_il_vpaddq,
+	[X86_INS_VPSUBB] = x86_il_vpsubb,
+	[X86_INS_VPSUBW] = x86_il_vpsubw,
+	[X86_INS_VPSUBD] = x86_il_vpsubd,
+	[X86_INS_VPSUBQ] = x86_il_vpsubq,
+	[X86_INS_VPCMPEQB] = x86_il_vpcmpeqb,
+	[X86_INS_VPCMPEQW] = x86_il_vpcmpeqw,
+	[X86_INS_VPCMPEQD] = x86_il_vpcmpeqd,
+	[X86_INS_VPCMPEQQ] = x86_il_vpcmpeqq,
+	[X86_INS_VPCMPGTB] = x86_il_vpcmpgtb,
+	[X86_INS_VPCMPGTW] = x86_il_vpcmpgtw,
+	[X86_INS_VPCMPGTD] = x86_il_vpcmpgtd,
+	[X86_INS_VPCMPGTQ] = x86_il_vpcmpgtq,
+	[X86_INS_VPMOVMSKB] = x86_il_vpmovmskb,
+	[X86_INS_VPTEST] = x86_il_vptest,
+	[X86_INS_VPSHUFD] = x86_il_vpshufd,
+	[X86_INS_VPSHUFB] = x86_il_vpshufb,
+	[X86_INS_VPALIGNR] = x86_il_vpalignr,
+	[X86_INS_VPBROADCASTB] = x86_il_vpbroadcastb,
+	[X86_INS_VPBROADCASTW] = x86_il_vpbroadcastw,
+	[X86_INS_VPBROADCASTD] = x86_il_vpbroadcastd,
+	[X86_INS_VPBROADCASTQ] = x86_il_vpbroadcastq,
+	[X86_INS_VPSLLW] = x86_il_vpsllw,
+	[X86_INS_VPSLLD] = x86_il_vpslld,
+	[X86_INS_VPSLLQ] = x86_il_vpsllq,
+	[X86_INS_VPSRLW] = x86_il_vpsrlw,
+	[X86_INS_VPSRLD] = x86_il_vpsrld,
+	[X86_INS_VPSRLQ] = x86_il_vpsrlq,
+	[X86_INS_VPSRAW] = x86_il_vpsraw,
+	[X86_INS_VPSRAD] = x86_il_vpsrad,
+	[X86_INS_VPSLLDQ] = x86_il_vpslldq,
+	[X86_INS_VPSRLDQ] = x86_il_vpsrldq,
+	[X86_INS_VZEROUPPER] = x86_il_vzeroupper,
+	[X86_INS_VZEROALL] = x86_il_vzeroall,
 
 	/* unimplemented instructions */
 	[X86_INS_IRET] = x86_il_unimpl,
