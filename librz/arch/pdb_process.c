@@ -152,10 +152,10 @@ static RzType *procedure_parse(
 	rz_return_val_if_fail(type && stream && typedb, NULL);
 	Tpi_LF_Procedure *lf_procedure = type->data;
 	RzType *typ = RZ_NEW0(RzType);
-	RzCallable *callable = RZ_NEW0(RzCallable);
+	RzCallable *callable = rz_type_callable_new(NULL);
 	if (!typ || !callable) {
 		free(typ);
-		free(callable);
+		rz_type_callable_free(callable);
 		return NULL;
 	}
 	typ->kind = RZ_TYPE_KIND_CALLABLE;
@@ -176,7 +176,6 @@ static RzType *procedure_parse(
 		}
 	}
 	// parse parameter list
-	typ->callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 	if (!typ->callable->args) {
 		rz_type_free(typ);
 		return NULL;
@@ -185,7 +184,9 @@ static RzType *procedure_parse(
 	if (arglist) {
 		arglist_parse(typedb, stream, arglist, typ->callable->args);
 	}
-	if (!rz_type_func_save((RzTypeDB *)typedb, callable)) {
+	if (rz_type_func_save((RzTypeDB *)typedb, callable)) {
+		rz_type_callable_ref(callable);
+	} else {
 		// A callable with this name is already registered. PDB type graphs
 		// frequently reference the same procedure type more than once, and
 		// unnamed procedures get a deterministic name derived from their TPI
@@ -194,8 +195,8 @@ static RzType *procedure_parse(
 		// this one; otherwise it (and its whole subtree) would be leaked.
 		RzCallable *existing = rz_type_func_get((RzTypeDB *)typedb, callable->name);
 		rz_type_callable_free(callable);
-		typ->callable = existing;
-		if (!existing) {
+		typ->callable = rz_type_callable_ref(existing);
+		if (!typ->callable) {
 			rz_type_free(typ);
 			return NULL;
 		}
@@ -207,15 +208,14 @@ static RzType *mfunction_parse(const RzTypeDB *typedb, RzPdbTpiStream *stream, R
 	rz_return_val_if_fail(type_info && stream && typedb, NULL);
 	Tpi_LF_MFcuntion *lf_mfunction = type_info->data;
 	RzType *type = RZ_NEW0(RzType);
-	RzCallable *callable = RZ_NEW0(RzCallable);
+	RzCallable *callable = rz_type_callable_new(name);
 	if (!type || !callable) {
 		free(type);
-		free(callable);
+		rz_type_callable_free(callable);
 		return NULL;
 	}
 	type->kind = RZ_TYPE_KIND_CALLABLE;
 	type->callable = callable;
-	type->callable->name = rz_str_dup(name);
 	type->callable->cc = rz_bin_pdb_calling_convention_as_string(lf_mfunction->func_attr.calling_convention);
 	// parse return type
 	RzPdbTpiType *ret_type = rz_bin_pdb_get_type_by_index(stream, lf_mfunction->return_type);
@@ -226,7 +226,6 @@ static RzType *mfunction_parse(const RzTypeDB *typedb, RzPdbTpiStream *stream, R
 		}
 	}
 	// parse parameter list
-	type->callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 	if (!type->callable->args) {
 		rz_type_free(type);
 		return NULL;
@@ -235,14 +234,16 @@ static RzType *mfunction_parse(const RzTypeDB *typedb, RzPdbTpiStream *stream, R
 	if (arglist) {
 		arglist_parse(typedb, stream, arglist, type->callable->args);
 	}
-	if (!rz_type_func_save((RzTypeDB *)typedb, callable)) {
+	if (rz_type_func_save((RzTypeDB *)typedb, callable)) {
+		rz_type_callable_ref(callable);
+	} else {
 		// See procedure_parse(): rz_type_func_save() does not take ownership when
 		// a callable of the same name already exists, so free this duplicate and
 		// reuse the stored one to avoid leaking it together with its subtree.
 		RzCallable *existing = rz_type_func_get((RzTypeDB *)typedb, callable->name);
 		rz_type_callable_free(callable);
-		type->callable = existing;
-		if (!existing) {
+		type->callable = rz_type_callable_ref(existing);
+		if (!type->callable) {
 			rz_type_free(type);
 			return NULL;
 		}

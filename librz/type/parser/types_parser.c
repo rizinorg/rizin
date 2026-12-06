@@ -1777,6 +1777,7 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 		(*tpair)->type = naked_callable;
 		result = parse_parameter_list(state, parameter_list, text, tpair);
 		if (result) {
+			(*tpair)->type = parent_type;
 			parser_error(state, "ERROR: parsing parameters for callable type: \"%s\"\n", *identifier);
 			return -1;
 		}
@@ -1799,6 +1800,7 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 		}
 
 		result = parse_type_declarator_node(state, declarator, text, tpair, identifier);
+		free(real_ident);
 	}
 	return result;
 }
@@ -1937,7 +1939,9 @@ int parse_declaration_node(CParserState *state, TSNode node, const char *text, P
 	TSNode type_declarator = ts_node_child_by_field_name(node, "declarator", 10);
 	if (!ts_node_is_null(type_declarator)) {
 		char *identifier = NULL;
-		return parse_type_declarator_node(state, type_declarator, text, tpair, &identifier);
+		result = parse_type_declarator_node(state, type_declarator, text, tpair, &identifier);
+		free(identifier);
+		return result;
 	} else {
 		result = 0;
 	}
@@ -1992,6 +1996,10 @@ int parse_type_nodes_save(CParserState *state, TSNode node, const char *text) {
 	if (!strcmp(node_type, "declaration")) {
 		result = parse_declaration_node(state, node, text, &tpair);
 		if (result || !tpair) {
+			if (tpair) {
+				rz_type_free(tpair->type);
+				free(tpair);
+			}
 			return -1;
 		}
 	}

@@ -7,6 +7,7 @@
 #include <rz_util.h>
 #include <rz_type.h>
 #include <string.h>
+#include "type_internal.h"
 
 /**
  * \brief Creates a new RzCallable type
@@ -22,6 +23,22 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_new(RZ_NULLABLE const char *name) {
 	callable->ret = NULL;
 	callable->name = rz_str_dup(name);
 	callable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
+	callable->refcount = 1;
+	return callable;
+}
+
+/**
+ * \brief Increments the reference count of an RzCallable
+ *
+ * \param callable RzCallable instance to reference
+ * \return The same \p callable pointer, or NULL if \p callable is NULL
+ */
+RZ_API RZ_OWN RzCallable *rz_type_callable_ref(RZ_BORROW RZ_NULLABLE RzCallable *callable) {
+	if (!callable) {
+		return NULL;
+	}
+	rz_return_val_if_fail(callable->refcount > 0 && callable->refcount < UT32_MAX, NULL);
+	callable->refcount++;
 	return callable;
 }
 
@@ -36,7 +53,8 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_clone(RZ_BORROW RZ_NONNULL const RzCa
 	if (!newcallable) {
 		return NULL;
 	}
-	newcallable->ret = callable->ret ? rz_type_clone_shallow(callable->ret) : NULL;
+	newcallable->refcount = 1;
+	newcallable->ret = callable->ret ? rz_type_clone(callable->ret) : NULL;
 	newcallable->name = rz_str_dup(callable->name);
 	newcallable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 	void **it;
@@ -48,11 +66,19 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_clone(RZ_BORROW RZ_NONNULL const RzCa
 }
 
 /**
- * \brief Frees the RzCallable
+ * \brief Frees the RzCallable (or decrements its reference count if still shared)
  *
  * \param callable RzCallable type
  */
-RZ_API void rz_type_callable_free(RZ_NONNULL RzCallable *callable) {
+RZ_API void rz_type_callable_free(RZ_NULLABLE RzCallable *callable) {
+	if (!callable) {
+		return;
+	}
+	rz_return_if_fail(callable->refcount > 0);
+	callable->refcount--;
+	if (callable->refcount > 0) {
+		return;
+	}
 	rz_type_free(callable->ret);
 	rz_pvector_free(callable->args);
 	free(callable->name);
@@ -90,7 +116,7 @@ RZ_API RZ_OWN RzCallableArg *rz_type_callable_arg_clone(RZ_BORROW RZ_NONNULL con
 		return NULL;
 	}
 	newarg->name = rz_str_dup(arg->name);
-	newarg->type = rz_type_clone_shallow(arg->type);
+	newarg->type = rz_type_clone(arg->type);
 	return newarg;
 }
 
@@ -111,11 +137,18 @@ RZ_API void rz_type_callable_arg_free(RzCallableArg *arg) {
 /**
  * \brief Adds a new argument to the RzCallable
  *
+ * Rejects arguments whose type transitively references \p callable to keep
+ * refcounted RzCallable graphs acyclic, freeing \p arg on failure.
+ *
  * \param callable RzCallable instance
- * \param arg Argument to add
+ * \param arg Argument to add (ownership always transferred)
  */
 RZ_API bool rz_type_callable_arg_add(RZ_NONNULL RzCallable *callable, RZ_OWN RZ_NONNULL RzCallableArg *arg) {
 	rz_return_val_if_fail(callable && arg, false);
+	if (rz_type_references_callable(arg->type, callable)) {
+		rz_type_callable_arg_free(arg);
+		return false;
+	}
 	rz_pvector_push(callable->args, arg);
 	return true;
 }
@@ -211,9 +244,13 @@ RZ_API bool rz_type_func_delete(RzTypeDB *typedb, RZ_NONNULL const char *name) {
  * \brief Removes all RzCallable types
  */
 RZ_API void rz_type_func_delete_all(RzTypeDB *typedb) {
+	rz_return_if_fail(typedb);
 	rz_type_db_load_pending(typedb);
 	ht_sp_free(typedb->callables);
 	typedb->callables = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
+	if (typedb->parser) {
+		rz_type_parse_reset(typedb);
+	}
 }
 
 /**
@@ -358,8 +395,7 @@ RZ_API bool rz_type_func_arg_add(RzTypeDB *typedb, RZ_NONNULL const char *func_n
 	if (!arg) {
 		return false;
 	}
-	rz_pvector_push(callable->args, arg);
-	return true;
+	return rz_type_callable_arg_add(callable, arg);
 }
 
 /**
@@ -372,11 +408,11 @@ RZ_API bool rz_type_func_arg_add(RzTypeDB *typedb, RZ_NONNULL const char *func_n
 RZ_API bool rz_type_func_ret_set(RzTypeDB *typedb, const char *name, RZ_BORROW RZ_NONNULL RzType *type) {
 	rz_return_val_if_fail(typedb && name && type, false);
 	RzCallable *callable = rz_type_func_get(typedb, name);
-	if (!callable) {
+	if (!callable || rz_type_references_callable(type, callable)) {
 		return false;
 	}
 	rz_type_free(callable->ret);
-	callable->ret = rz_type_clone_shallow(type);
+	callable->ret = rz_type_clone(type);
 	return true;
 }
 
@@ -731,4 +767,63 @@ RZ_API RZ_OWN RzList /*<char *>*/ *rz_type_noreturn_function_names(RzTypeDB *typ
 	RzList *noretl = rz_list_newf(free);
 	ht_sp_foreach(typedb->callables, noreturn_function_names_collect_cb, noretl);
 	return noretl;
+}
+
+static bool type_references_callable_rec(RZ_NULLABLE const RzType *type, RZ_NONNULL const RzCallable *target, RzSetU **visited) {
+	while (type) {
+		switch (type->kind) {
+		case RZ_TYPE_KIND_POINTER:
+			type = type->pointer.type;
+			break;
+		case RZ_TYPE_KIND_ARRAY:
+			type = type->array.type;
+			break;
+		case RZ_TYPE_KIND_CALLABLE: {
+			const RzCallable *c = type->callable;
+			if (!c) {
+				return false;
+			}
+			if (c == target) {
+				return true;
+			}
+			if (!*visited) {
+				*visited = rz_set_u_new();
+				if (!*visited) {
+					return false;
+				}
+			}
+			ut64 key = (ut64)(uintptr_t)c;
+			if (rz_set_u_contains(*visited, key)) {
+				return false;
+			}
+			rz_set_u_add(*visited, key);
+			if (type_references_callable_rec(c->ret, target, visited)) {
+				return true;
+			}
+			void **it;
+			rz_pvector_foreach (c->args, it) {
+				const RzCallableArg *arg = *it;
+				if (arg && type_references_callable_rec(arg->type, target, visited)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case RZ_TYPE_KIND_IDENTIFIER:
+		default:
+			return false;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Returns true if \p type transitively references \p target
+ */
+RZ_IPI bool rz_type_references_callable(RZ_NULLABLE const RzType *type, RZ_NONNULL const RzCallable *target) {
+	rz_return_val_if_fail(target, false);
+	RzSetU *visited = NULL;
+	bool found = type_references_callable_rec(type, target, &visited);
+	rz_set_u_free(visited);
+	return found;
 }
