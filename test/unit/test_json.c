@@ -1423,6 +1423,94 @@ static int test_json_locale() {
 	mu_end;
 }
 
+static int test_json_validate_stream(void) {
+	const char *valid_cases[] = {
+		"",
+		" \t\r\n ",
+		"{}",
+		"[]",
+		"null",
+		"true",
+		"false",
+		"0",
+		"-0",
+		"1234567890",
+		"-42.5e+10",
+		"1e-3",
+		"1E3",
+		"\"hello \\\" \\\\ \\/ \\b \\f \\n \\r \\t \\u0041\"",
+		"\"\\uD83D\\uDE00\"",
+		"\"\\uD800\\uDC00\\uDBFF\\uDFFF\"",
+		"{\"a\":[1,true,false,null,{\"b\":\"c\"}],\"d\":2}",
+		"{\"a\":1}\n[2,3]\ntrue\nnull\n",
+		"{}[]\"s\"",
+		"1{}",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(valid_cases); i++) {
+		mu_assert_true(rz_json_validate_stream(valid_cases[i]), valid_cases[i]);
+	}
+
+	const char *invalid_cases[] = {
+		"this is not json lol",
+		"{",
+		"}",
+		"[",
+		"]",
+		"{\"a\":1,}",
+		"{\"a\":}",
+		"{\"a\":1 \"b\":2}",
+		"[1,]",
+		"[1 2]",
+		"{a:1}",
+		"{\"a\" 1}",
+		"{\"unterminated\":1",
+		"{\"a\n\":1}",
+		"-",
+		"-a",
+		"01",
+		"-01",
+		"+1",
+		".5",
+		"1.",
+		"1e",
+		"1e+",
+		"1e-",
+		"\"unterminated",
+		"\"raw\nnewline\"",
+		"\"bad\\xescape\"",
+		"\"bad\\u123g\"",
+		"\"\\uD800\"",
+		"\"\\uD800x\"",
+		"\"\\uD800\\uZZZZ\"",
+		"\"\\uD800\\u0041\"",
+		"\"\\uDC00\"",
+		"\"\\uDFFF\"",
+		"// comment\n{}",
+		"/* comment */ {}",
+		"{} garbage",
+		"truefalse",
+		"123abc",
+		"null1",
+		"tru",
+		"fal",
+		"nul",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(invalid_cases); i++) {
+		mu_assert_false(rz_json_validate_stream(invalid_cases[i]), invalid_cases[i]);
+	}
+
+	// Deep nesting beyond RZ_JSON_MAX_DEPTH must be rejected safely without stack overflow.
+	size_t depth = 1034;
+	char *deep = malloc(depth * 2 + 1);
+	mu_assert_notnull(deep, "alloc deep");
+	memset(deep, '[', depth);
+	memset(deep + depth, ']', depth);
+	deep[depth * 2] = '\0';
+	mu_assert_false(rz_json_validate_stream(deep), "excessive nesting rejected");
+	free(deep);
+	mu_end;
+}
+
 static int all_tests(void) {
 	size_t i;
 	for (i = 1; i < sizeof(tests) / sizeof(tests[0]); i++) {
@@ -1436,6 +1524,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_overflow_rounding);
 	mu_run_test(test_json_eq);
 	mu_run_test(test_json_locale);
+	mu_run_test(test_json_validate_stream);
 	return tests_passed != tests_run;
 }
 

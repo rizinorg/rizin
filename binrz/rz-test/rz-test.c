@@ -488,21 +488,6 @@ int rz_test_main(int argc, const char **argv) {
 		goto coast;
 	}
 
-	bool jq_available = rz_test_check_jq_available();
-	if (!jq_available) {
-		eprintf("Skipping json tests because jq is not available.\n");
-		size_t i;
-		for (i = 0; i < rz_pvector_len(&state.db->tests);) {
-			RzTest *test = rz_pvector_at(&state.db->tests, i);
-			if (test->type == RZ_TEST_TYPE_JSON) {
-				rz_test_test_free(test);
-				rz_pvector_remove_at(&state.db->tests, i);
-				continue;
-			}
-			i++;
-		}
-	}
-
 	if (rz_pvector_len(&state.db->tests) != 0) {
 		rz_pvector_insert_range(&state.queue, 0, state.db->tests.v.a, rz_pvector_len(&state.db->tests));
 	} else {
