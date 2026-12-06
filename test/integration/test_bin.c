@@ -538,6 +538,402 @@ bool test_bin_pe64_function_ranges(void) {
 	mu_end;
 }
 
+bool test_rz_bin_elf_eh_frame_function_ranges(void) {
+	/* 1. ELF64 LE with .eh_frame: recovers 4 .text FDEs and skips .plt FDE (0x4003d0..0x400410) */
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, UT64_MAX, 0, false);
+	RzBinFile *bf = rz_bin_open(bin, "bins/elf/analysis/hello-linux-x86_64", &opt);
+	mu_assert_notnull(bf, "open hello-linux-x86_64");
+	const RzVector *franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "elf64 function ranges");
+	mu_assert_eq(rz_vector_len(franges), 4, "4 .text FDEs (.plt FDE skipped)");
+	bool has_entry = false;
+	bool has_main = false;
+	bool has_plt = false;
+	const RzInterval *fr;
+	rz_vector_foreach (franges, fr) {
+		if (fr->addr == 0x400410 && fr->addr + fr->size == 0x40043a) {
+			has_entry = true;
+		} else if (fr->addr == 0x4004fc && fr->addr + fr->size == 0x400511) {
+			has_main = true;
+		} else if (fr->addr == 0x4003d0) {
+			has_plt = true;
+		}
+	}
+	mu_assert_true(has_entry, "elf64 entry FDE recovered");
+	mu_assert_true(has_main, "elf64 main FDE recovered");
+	mu_assert_false(has_plt, "elf64 .plt FDE skipped");
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	/* 2. Sectionless ELF64 (e_shnum=0): PT_GNU_EH_FRAME fallback recovers FDEs */
+	bin = rz_bin_new();
+	io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	rz_bin_options_init(&opt, 0, UT64_MAX, 0, false);
+	bf = rz_bin_open(bin, "bins/elf/analysis/dynamic-poffset", &opt);
+	mu_assert_notnull(bf, "open sectionless dynamic-poffset");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "sectionless elf64 function ranges");
+	mu_assert_true(rz_vector_len(franges) >= 4, "PT_GNU_EH_FRAME recovers >= 4 FDEs");
+	rz_vector_foreach (franges, fr) {
+		mu_assert_true(fr->size > 0, "valid sectionless FDE bounds");
+	}
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	/* 3. ELF32 PIE with zPLR CIE (P=0x9b indirect pcrel sdata4) + base-address rebasing */
+	bin = rz_bin_new();
+	io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	bf = rz_bin_open(bin, "bins/elf/redpill", &opt);
+	mu_assert_notnull(bf, "open elf32 redpill");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "elf32 zPLR function ranges");
+	size_t redpill_cnt = rz_vector_len(franges);
+	mu_assert_true(redpill_cnt >= 15, "elf32 zPLR recovers FDEs");
+	const RzInterval *first0 = rz_vector_index_ptr(franges, 0);
+	ut64 orig_start = first0->addr;
+	ut64 orig_size = first0->size;
+	bool redpill_has_plt = false;
+	rz_vector_foreach (franges, fr) {
+		if (fr->addr == 0xd70) {
+			redpill_has_plt = true;
+		}
+	}
+	mu_assert_false(redpill_has_plt, "elf32 .plt FDE skipped");
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	bin = rz_bin_new();
+	io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	rz_bin_options_init(&opt, 0, 0x500000, 0, false);
+	bf = rz_bin_open(bin, "bins/elf/redpill", &opt);
+	mu_assert_notnull(bf, "open rebased elf32 redpill");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "rebased elf32 function ranges");
+	mu_assert_eq(rz_vector_len(franges), redpill_cnt, "rebased elf32 FDE count preserved");
+	const RzInterval *first_rebased = rz_vector_index_ptr(franges, 0);
+	mu_assert_eq(first_rebased->addr, orig_start + 0x500000, "rebased start shifted by baddr");
+	mu_assert_eq(first_rebased->size, orig_size, "rebased size preserved");
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	/* 4. Big-endian ELF64 .eh_frame (PowerPC64) */
+	bin = rz_bin_new();
+	io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	rz_bin_options_init(&opt, 0, UT64_MAX, 0, false);
+	bf = rz_bin_open(bin, "bins/elf/ppc/emulateme-ppc64be", &opt);
+	mu_assert_notnull(bf, "open emulateme-ppc64be");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "ppc64be function ranges");
+	mu_assert_eq(rz_vector_len(franges), 2, "ppc64be recovers 2 FDEs");
+	const RzInterval *be0 = rz_vector_index_ptr(franges, 0);
+	const RzInterval *be1 = rz_vector_index_ptr(franges, 1);
+	mu_assert_eq(be0->addr, 0x100494, "ppc64be FDE 0 start");
+	mu_assert_eq(be0->addr + be0->size, 0x1005c4, "ppc64be FDE 0 end");
+	mu_assert_eq(be1->addr, 0x1005c4, "ppc64be FDE 1 start");
+	mu_assert_eq(be1->addr + be1->size, 0x1006c8, "ppc64be FDE 1 end");
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	/* 5. Real multi-arch ELF testbins exercising CIE v3, zRS, aligned, absptr, sdata8, udata4/8, and sectionless ELF32 */
+	const char *extra_bins[] = {
+		"bins/elf/riscv_bitmanip",
+		"bins/elf/riscv_bitmanip_32",
+		"bins/elf/ifunc_rel64",
+		"bins/elf/elf-solaris-sparc-ls",
+		"bins/elf/analysis/go_stripped",
+		"bins/elf/analysis/mips64r2-ld-2.28.so",
+		"bins/elf/ppc/emulateme-ppc64le",
+		"bins/elf/analysis/clark",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(extra_bins); i++) {
+		bin = rz_bin_new();
+		io = rz_io_new();
+		rz_io_bind(io, &bin->iob);
+		rz_bin_options_init(&opt, 0, UT64_MAX, 0, false);
+		bf = rz_bin_open(bin, extra_bins[i], &opt);
+		mu_assert_notnull(bf, extra_bins[i]);
+		franges = rz_bin_file_get_function_ranges(bf);
+		mu_assert_notnull(franges, extra_bins[i]);
+		mu_assert_true(rz_vector_len(franges) > 0, extra_bins[i]);
+		rz_bin_free(bin);
+		rz_io_free(io);
+	}
+
+	/* 5b. Relocatable object, core dump, and ELF without .eh_frame return NULL/empty cleanly */
+	const char *skip_bins[] = {
+		"bins/elf/x86_64_relocs.o",
+		"bins/elf/core/core-linux-x86",
+		"bins/elf/msp430.elf",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(skip_bins); i++) {
+		bin = rz_bin_new();
+		io = rz_io_new();
+		rz_io_bind(io, &bin->iob);
+		rz_bin_options_init(&opt, 0, UT64_MAX, 0, false);
+		bf = rz_bin_open(bin, skip_bins[i], &opt);
+		mu_assert_notnull(bf, skip_bins[i]);
+		franges = rz_bin_file_get_function_ranges(bf);
+		mu_assert_true(!franges || rz_vector_empty(franges), skip_bins[i]);
+		rz_bin_free(bin);
+		rz_io_free(io);
+	}
+
+	/* 6. In-memory copy of hello-linux-x86_64 exercising CIE v4, textrel/datarel, udata2/sdata2/uleb/sleb, DWARF64, and unknown aug */
+	size_t fsz = 0;
+	char *fbuf = rz_file_slurp("bins/elf/analysis/hello-linux-x86_64", &fsz);
+	mu_assert_notnull(fbuf, "slurp hello-linux-x86_64");
+	mu_assert_true(fsz >= 0x608 + 0xd4, "hello-linux-x86_64 size");
+	ut8 eh[0xd4] = { 0 };
+	size_t p = 0;
+	/* CIE v4 (zR, enc=0x22 textrel|udata2), len=16 (total 20) */
+	rz_write_le32(eh + p, 16);
+	p += 4;
+	eh[p + 4] = 4;
+	memcpy(eh + p + 5, "zR", 3);
+	eh[p + 8] = 8;
+	eh[p + 9] = 0;
+	eh[p + 10] = 1;
+	eh[p + 11] = 0x78;
+	eh[p + 12] = 16;
+	eh[p + 13] = 1;
+	eh[p + 14] = 0x22;
+	p += 16;
+	/* FDE 1: textrel 0x400410 + 0x10, range 0x20 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 24);
+	rz_write_le16(eh + p + 8, 0x10);
+	rz_write_le16(eh + p + 10, 0x20);
+	p += 12;
+	/* CIE v1 (zR, enc=0x2a textrel|sdata2), len=16 */
+	rz_write_le32(eh + p, 16);
+	p += 4;
+	eh[p + 4] = 1;
+	memcpy(eh + p + 5, "zR", 3);
+	eh[p + 8] = 1;
+	eh[p + 9] = 0x78;
+	eh[p + 10] = 16;
+	eh[p + 11] = 1;
+	eh[p + 12] = 0x2a;
+	p += 16;
+	/* FDE 2: textrel 0x400410 + 0x30, range 0x10 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 24);
+	rz_write_le16(eh + p + 8, 0x30);
+	rz_write_le16(eh + p + 10, 0x10);
+	p += 12;
+	/* CIE v1 (zR, enc=0x21 textrel|uleb128), len=16 */
+	rz_write_le32(eh + p, 16);
+	p += 4;
+	eh[p + 4] = 1;
+	memcpy(eh + p + 5, "zR", 3);
+	eh[p + 8] = 1;
+	eh[p + 9] = 0x78;
+	eh[p + 10] = 16;
+	eh[p + 11] = 1;
+	eh[p + 12] = 0x21;
+	p += 16;
+	/* FDE 3: textrel 0x400410 + 0x40, range 0x10 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 24);
+	eh[p + 8] = 0x40;
+	eh[p + 9] = 0x10;
+	p += 12;
+	/* CIE v1 (zR, enc=0x29 textrel|sleb128), len=16 */
+	rz_write_le32(eh + p, 16);
+	p += 4;
+	eh[p + 4] = 1;
+	memcpy(eh + p + 5, "zR", 3);
+	eh[p + 8] = 1;
+	eh[p + 9] = 0x78;
+	eh[p + 10] = 16;
+	eh[p + 11] = 1;
+	eh[p + 12] = 0x29;
+	p += 16;
+	/* FDE 4: textrel 0x400410 + 0x38, range 0x08 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 24);
+	eh[p + 8] = 0x38;
+	eh[p + 9] = 0x08;
+	p += 12;
+	/* CIE v1 (zR, enc=0x3b datarel|sdata4), len=16 */
+	rz_write_le32(eh + p, 16);
+	p += 4;
+	eh[p + 4] = 1;
+	memcpy(eh + p + 5, "zR", 3);
+	eh[p + 8] = 1;
+	eh[p + 9] = 0x78;
+	eh[p + 10] = 16;
+	eh[p + 11] = 1;
+	eh[p + 12] = 0x3b;
+	p += 16;
+	/* FDE 5: datarel (.got=0x6008c8) + (-0x200448) = 0x400480, range 0x10 */
+	rz_write_le32(eh + p, 12);
+	rz_write_le32(eh + p + 4, 24);
+	rz_write_le32(eh + p + 8, (ut32)(st32)-0x200448);
+	rz_write_le32(eh + p + 12, 0x10);
+	p += 16;
+	/* DWARF64 CIE v1 with unknown aug letter 'X' */
+	rz_write_le32(eh + p, UT32_MAX);
+	rz_write_le64(eh + p + 4, 16);
+	p += 12;
+	eh[p + 4] = 1;
+	memcpy(eh + p + 5, "zRX", 4);
+	eh[p + 9] = 1;
+	eh[p + 10] = 0x78;
+	eh[p + 11] = 16;
+	eh[p + 12] = 2;
+	eh[p + 13] = 0x00;
+	p += 16;
+	memcpy(fbuf + 0x608, eh, sizeof(eh));
+
+	bin = rz_bin_new();
+	io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	char *uri = rz_str_newf("malloc://%" PFMT64u, (ut64)fsz);
+	RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_RW, 0);
+	free(uri);
+	mu_assert_notnull(desc, "open malloc:// for mutated elf64");
+	mu_assert_true(rz_io_pwrite_at(io, 0, (const ut8 *)fbuf, fsz), "write mutated elf64");
+	free(fbuf);
+	rz_bin_options_init(&opt, desc->fd, UT64_MAX, 0, false);
+	bf = rz_bin_open_io(bin, &opt);
+	mu_assert_notnull(bf, "open mutated elf64");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "mutated elf64 function ranges");
+	mu_assert_eq(rz_vector_len(franges), 5, "5 variant FDEs recovered");
+	const RzInterval *v0 = rz_vector_index_ptr(franges, 0);
+	const RzInterval *v4 = rz_vector_index_ptr(franges, 4);
+	mu_assert_eq(v0->addr, 0x400420, "CIE v4 textrel|udata2 start");
+	mu_assert_eq(v0->addr + v0->size, 0x400440, "CIE v4 textrel|udata2 end");
+	mu_assert_eq(v4->addr, 0x400480, "datarel|sdata4 start");
+	mu_assert_eq(v4->addr + v4->size, 0x400490, "datarel|sdata4 end");
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	/* 7. Second in-memory pass on hello-linux-x86_64 covering indirect/aligned/malformed CIE/FDE edge cases */
+	fbuf = rz_file_slurp("bins/elf/analysis/hello-linux-x86_64", &fsz);
+	mu_assert_notnull(fbuf, "slurp hello-linux-x86_64 pass 2");
+	memset(eh, 0, sizeof(eh));
+	p = 0;
+	/* CIE 0 (off 0): v1 zR indirect|pcrel|sdata4 (0x9b), len=16 -> ends at 20 */
+	rz_write_le32(eh + p, 16);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0x9b;
+	p += 20;
+	/* FDE 0 (off 20): pc_begin field at vaddr 0x400608+28=0x400624 -> points to 0x4006c4 (eh+0xbc, delta +0xa0) */
+	rz_write_le32(eh + p, 12);
+	rz_write_le32(eh + p + 4, 24);
+	rz_write_le32(eh + p + 8, 0xa0);
+	rz_write_le32(eh + p + 12, 0x10);
+	p += 16;
+	/* FDE 1 (off 36): bad indirect vaddr (unmapped) */
+	rz_write_le32(eh + p, 12);
+	rz_write_le32(eh + p + 4, 40);
+	rz_write_le32(eh + p + 8, 0x10000000);
+	rz_write_le32(eh + p + 12, 0x10);
+	p += 16;
+	/* CIE 1 (off 52): v1 zR aligned|absptr (0x50), len=13 -> ends at 69 (unaligned!) */
+	rz_write_le32(eh + p, 13);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0x50;
+	p += 17;
+	/* FDE 2 (off 69): pos=77 (rem=5 -> pads +3 to 80), absptr 0x400440 + range 0x10 */
+	rz_write_le32(eh + p, 23);
+	rz_write_le32(eh + p + 4, 21); /* 73 - 52 */
+	rz_write_le64(eh + 80, 0x400440);
+	rz_write_le64(eh + 88, 0x10);
+	p += 27; /* off 96 */
+	/* CIE 2 (off 96): bad version=2 (len=8) */
+	rz_write_le32(eh + p, 8);
+	eh[p + 8] = 2;
+	p += 12; /* off 108 */
+	/* CIE 3 (off 108): v4 with invalid addr_size=2 (len=12) */
+	rz_write_le32(eh + p, 12);
+	eh[p + 8] = 4;
+	eh[p + 9] = 0;
+	eh[p + 10] = 2;
+	p += 16; /* off 124 */
+	/* CIE 4 (off 124): v1 zR enc=0xff (DW_EH_PE_omit) -> FDE rejected */
+	rz_write_le32(eh + p, 13);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0xff;
+	p += 17; /* off 141 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 21);
+	p += 12; /* off 153 */
+	/* CIE 5 (off 153): v1 zR unsupported app=0x40 -> FDE rejected */
+	rz_write_le32(eh + p, 13);
+	eh[p + 8] = 1;
+	memcpy(eh + p + 9, "zR", 3);
+	eh[p + 12] = 1;
+	eh[p + 13] = 0x78;
+	eh[p + 14] = 16;
+	eh[p + 15] = 1;
+	eh[p + 16] = 0x43;
+	p += 17; /* off 170 */
+	rz_write_le32(eh + p, 8);
+	rz_write_le32(eh + p + 4, 21);
+	p += 12; /* off 182 */
+	/* Skipped CIE (off 182, len=18 -> ends at 204 = 0xcc) holding indirect pointer 0x400420 at eh+0xbc (vaddr 0x4006c4) */
+	rz_write_le32(eh + p, 18);
+	eh[p + 8] = 99; /* bad version, skipped */
+	rz_write_le64(eh + 0xbc, 0x400420);
+	p += 22; /* off 204 = 0xcc */
+	/* Truncated DWARF64 header at off 0xcc (only 8 bytes remaining < 12) */
+	rz_write_le32(eh + p, UT32_MAX);
+	memcpy(fbuf + 0x608, eh, sizeof(eh));
+
+	bin = rz_bin_new();
+	io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	uri = rz_str_newf("malloc://%" PFMT64u, (ut64)fsz);
+	desc = rz_io_open_nomap(io, uri, RZ_PERM_RW, 0);
+	free(uri);
+	mu_assert_notnull(desc, "open malloc:// for pass 2 elf64");
+	mu_assert_true(rz_io_pwrite_at(io, 0, (const ut8 *)fbuf, fsz), "write pass 2 elf64");
+	free(fbuf);
+	rz_bin_options_init(&opt, desc->fd, UT64_MAX, 0, false);
+	bf = rz_bin_open_io(bin, &opt);
+	mu_assert_notnull(bf, "open pass 2 elf64");
+	franges = rz_bin_file_get_function_ranges(bf);
+	mu_assert_notnull(franges, "pass 2 function ranges");
+	mu_assert_eq(rz_vector_len(franges), 2, "indirect + aligned FDEs recovered");
+	const RzInterval *ind0 = rz_vector_index_ptr(franges, 0);
+	const RzInterval *aln1 = rz_vector_index_ptr(franges, 1);
+	mu_assert_eq(ind0->addr, 0x400420, "indirect FDE start");
+	mu_assert_eq(ind0->addr + ind0->size, 0x400430, "indirect FDE end");
+	mu_assert_eq(aln1->addr, 0x400440, "aligned FDE start");
+	mu_assert_eq(aln1->addr + aln1->size, 0x400450, "aligned FDE end");
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -547,6 +943,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_p2v2p);
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
 	mu_run_test(test_bin_pe64_function_ranges);
+	mu_run_test(test_rz_bin_elf_eh_frame_function_ranges);
 	return tests_passed != tests_run;
 }
 
