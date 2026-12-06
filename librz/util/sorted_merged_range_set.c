@@ -4,7 +4,7 @@
 #include <rz_sorted_merged_range_set.h>
 #include <rz_util.h>
 
-/// Inclusive last byte of a non-empty range. Never overflows for valid ranges.
+/// Inclusive last byte of a range. Wraps to UT64_MAX for the full-space range {0, 0}, as intended.
 static inline ut64 range_last(const RzInterval *itv) {
 	return itv->addr + itv->size - 1;
 }
@@ -33,8 +33,8 @@ static size_t first_start_after(const RzVector *ranges, ut64 addr) {
  *
  * \param set The set to initialize.
  * \param ranges Unsorted ranges, possibly overlapping. Ownership is taken: its storage becomes the set's and the vector itself is freed, also on failure.
- * \return false if a range extends past 2^64, or if the merged set would be the whole address space [0, 2^64)
- *         (not representable in RzInterval). \p set is left empty in that case.
+ * \return false if a range extends past 2^64. \p set is left empty in that case.
+ *         If the ranges merge into the whole address space [0, 2^64), it is stored as the single range {0, 0}.
  */
 RZ_API bool rz_sorted_merged_range_set_init(RZ_NONNULL RZ_OUT RzSortedMergedRangeSet *set, RZ_NONNULL RZ_OWN RzVector /*<RzInterval>*/ *ranges) {
 	rz_return_val_if_fail(set && ranges && ranges->elem_size == sizeof(RzInterval), false);
@@ -46,20 +46,18 @@ RZ_API bool rz_sorted_merged_range_set_init(RZ_NONNULL RZ_OUT RzSortedMergedRang
 	size_t n_out = 0;
 	for (size_t r = 0; r < rz_vector_len(v); r++) {
 		RzInterval itv = *(RzInterval *)rz_vector_index_ptr(v, r);
-		if (!itv.size) {
+		if (itv.size == 0) {
 			continue;
 		}
 		if (UT64_ADD_OVFCHK(itv.addr, itv.size - 1)) {
 			goto fail;
 		}
-		if (n_out) {
+		if (n_out > 0) {
 			RzInterval *prev = rz_vector_index_ptr(v, n_out - 1);
 			ut64 prev_last = range_last(prev);
 			if (prev_last == UT64_MAX || itv.addr <= prev_last + 1) {
 				ut64 last = RZ_MAX(prev_last, range_last(&itv));
-				if (!prev->addr && last == UT64_MAX) {
-					goto fail;
-				}
+				// Wraps to 0 for the full space [0, 2^64), which range_last() maps back to UT64_MAX.
 				prev->size = last - prev->addr + 1;
 				continue;
 			}
@@ -93,10 +91,10 @@ RZ_API void rz_sorted_merged_range_set_fini(RZ_NULLABLE RzSortedMergedRangeSet *
  * \return false if size is 0 or addr + size overflows past 2^64.
  */
 RZ_API bool rz_sorted_merged_range_set_contains(RZ_NONNULL const RzSortedMergedRangeSet *set, ut64 addr, ut64 size) {
-	rz_return_val_if_fail(set && size && !UT64_ADD_OVFCHK(addr, size - 1), false);
+	rz_return_val_if_fail(set && size > 0 && !UT64_ADD_OVFCHK(addr, size - 1), false);
 	const RzVector *v = &set->ranges;
 	size_t k = first_start_after(v, addr);
-	if (!k) {
+	if (k == 0) {
 		return false;
 	}
 	const RzInterval *r = rz_vector_index_ptr(v, k - 1);
@@ -113,10 +111,10 @@ RZ_API bool rz_sorted_merged_range_set_contains(RZ_NONNULL const RzSortedMergedR
  * \return false if size is 0 or addr + size overflows past 2^64.
  */
 RZ_API bool rz_sorted_merged_range_set_disjoint(RZ_NONNULL const RzSortedMergedRangeSet *set, ut64 addr, ut64 size) {
-	rz_return_val_if_fail(set && size && !UT64_ADD_OVFCHK(addr, size - 1), false);
+	rz_return_val_if_fail(set && size > 0 && !UT64_ADD_OVFCHK(addr, size - 1), false);
 	const RzVector *v = &set->ranges;
 	size_t k = first_start_after(v, addr);
-	if (k && addr <= range_last(rz_vector_index_ptr(v, k - 1))) {
+	if (k > 0 && addr <= range_last(rz_vector_index_ptr(v, k - 1))) {
 		return false;
 	}
 	if (k < rz_vector_len(v) && ((const RzInterval *)rz_vector_index_ptr(v, k))->addr <= addr + size - 1) {

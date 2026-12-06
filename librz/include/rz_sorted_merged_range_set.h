@@ -19,6 +19,7 @@ extern "C" {
  * i.e. every range is non-empty, ranges are sorted, and any two neighbours
  * are separated by a gap of at least one byte (overlapping and touching ranges are merged).
  * The last range may end at 2^64, in which case its end wraps to 0.
+ * The whole address space [0, 2^64) is stored as the single range {0, 0}: its size wraps to 0.
  */
 typedef struct rz_sorted_merged_range_set_t {
 	RzVector /*<RzInterval>*/ ranges; ///< The ranges, satisfying the invariant above. A zero-initialized vector is the empty set.

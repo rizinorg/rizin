@@ -6723,7 +6723,6 @@ static char *choose_function_name_cb(ut64 addr, void *user) {
 
 static bool absint_parse_mem_range_end(RzCore *core, const char *expr, const char *var, ut64 *out) {
 	RzNumValue v;
-	rz_num_value_init(&v);
 	char *err = NULL;
 	bool ok = rz_num_math_value(core->num, expr, &v, &err);
 	if (ok) {
@@ -6773,9 +6772,15 @@ static RZ_OWN RzVector /*<RzInterval>*/ *absint_parse_mem_ranges(RzCore *core, c
 			RZ_LOG_ERROR("core: %s: '%s' ends before it starts\n", var, elem);
 			goto err_elems;
 		}
-		if (!from && to == UT64_MAX) {
-			RZ_LOG_ERROR("core: %s: '%s' covers the whole address space, which is not representable\n", var, elem);
-			goto err_elems;
+		if (from == 0 && to == UT64_MAX) {
+			// [0, 2^64) has no RzInterval: push two ranges that the set merges into the full space.
+			RzInterval low = { .addr = 0, .size = UT64_MAX };
+			RzInterval high = { .addr = UT64_MAX, .size = 1 };
+			if (!rz_vector_push(ranges, &low) || !rz_vector_push(ranges, &high)) {
+				goto err_elems;
+			}
+			RZ_LOG_WARN("core: %s: '%s' covers the whole address space, ignoring the remaining ranges\n", var, elem);
+			break;
 		}
 		// inclusive <to> -> exclusive end
 		RzInterval itv = { .addr = from, .size = to - from + 1 };
@@ -6803,7 +6808,7 @@ static bool absint_add_bin_ro_ranges(RzCore *core, RzVector /*<RzInterval>*/ *ra
 	rz_pvector_foreach (rz_io_maps(core->io), it) {
 		RzIOMap *map = *it;
 		RzCoreIOMapInfo *info = map->user;
-		if (!info || !(info->perm_orig & RZ_PERM_R) || (info->perm_orig & RZ_PERM_W) || !map->itv.size) {
+		if (!info || (info->perm_orig & RZ_PERM_R) == 0 || (info->perm_orig & RZ_PERM_W) != 0) {
 			continue;
 		}
 		if (!rz_vector_push(ranges, &map->itv)) {
@@ -6814,7 +6819,7 @@ static bool absint_add_bin_ro_ranges(RzCore *core, RzVector /*<RzInterval>*/ *ra
 	RzBinFile *bf;
 	rz_list_foreach (core->bin->binfiles, bf_it, bf) {
 		RzBinObject *obj = bf->o;
-		if (!obj || !obj->kv) {
+		if (!obj) {
 			continue;
 		}
 		char *relro = sdb_get(obj->kv, "elf.relro");
@@ -6830,7 +6835,7 @@ static bool absint_add_bin_ro_ranges(RzCore *core, RzVector /*<RzInterval>*/ *ra
 		void **seg_it;
 		rz_pvector_foreach (segments, seg_it) {
 			RzBinSection *seg = *seg_it;
-			if (!seg->vsize || !RZ_STR_EQ(seg->name, "GNU_RELRO")) {
+			if (!RZ_STR_EQ(seg->name, "GNU_RELRO")) {
 				continue;
 			}
 			RzInterval itv = { .addr = rz_bin_object_get_vaddr(obj, seg->paddr, seg->vaddr), .size = seg->vsize };
