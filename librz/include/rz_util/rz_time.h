@@ -9,6 +9,7 @@
 #define RZ_USEC_PER_SEC  1000000ULL
 #define RZ_NSEC_PER_USEC 1000ULL
 #define RZ_USEC_PER_MSEC 1000ULL
+#define RZ_MSEC_PER_SEC  1000ULL
 
 #define ASCTIME_BUF_MINLEN 26
 
@@ -27,6 +28,19 @@ RZ_API ut64 rz_time_now(void);
 
 // monotonic time in microseconds
 RZ_API ut64 rz_time_now_mono(void);
+
+/**
+ * \brief Convert seconds to milliseconds, clamping to [0, ST32_MAX].
+ */
+static inline int rz_time_sec_to_msec(st64 seconds) {
+	if (seconds <= 0) {
+		return 0;
+	}
+	if (seconds > (st64)(ST32_MAX / RZ_MSEC_PER_SEC)) {
+		return ST32_MAX;
+	}
+	return (int)(seconds * (st64)RZ_MSEC_PER_SEC);
+}
 
 RZ_API RZ_OWN char *rz_time_stamp_to_str(ut32 timestamp);
 RZ_API ut32 rz_time_dos_time_stamp_to_posix(ut32 timestamp);
