@@ -50,6 +50,7 @@ jobs:
             - '**.inc'
             - '.github/workflows/linter.yml'
             - 'sys/clang-format.py'
+            - 'test/scripts/test_clang_format.py'
             - '.clang-format'
           prettier:
             - '**.js'
@@ -146,6 +147,7 @@ jobs:
       run: |
         sudo update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-20 200
         clang-format --version
+        python test/scripts/test_clang_format.py
         python sys/clang-format.py --check --verbose
 
   prettier:
