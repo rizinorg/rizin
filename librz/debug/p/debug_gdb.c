@@ -401,7 +401,7 @@ static void gdb_register_process(RzDebug *dbg, int pid, int tid) {
 	RzDebugProcess *proc = NULL;
 	RzList *list = gdbr_pids_list(ctx->desc, pid);
 	if (list) {
-		list->free = (RzListFree)rz_debug_process_free;
+		list->free = NULL;
 		RzDebugProcess *p;
 		RzListIter *it;
 		rz_list_foreach (list, it, p) {
@@ -411,8 +411,9 @@ static void gdb_register_process(RzDebug *dbg, int pid, int tid) {
 			}
 		}
 		if (proc) {
-			rz_list_split(list, proc);
+			rz_list_delete_val(list, proc);
 		}
+		list->free = (RzListFree)rz_debug_process_free;
 		rz_list_free(list);
 	}
 	if (!proc) {

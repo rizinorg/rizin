@@ -45,7 +45,7 @@ static bool rz_debug_native_step(RzDebug *dbg) {
 
 static RzDebugProcess *dragonfly_build_process(RzDebug *dbg, int pid) {
 	RzDebugProcess *proc = NULL;
-	RzList *list = rz_list_newf((RzListFree)rz_debug_process_free);
+	RzList *list = rz_list_new();
 	if (list && bsd_pid_list(dbg, pid, list)) {
 		RzDebugProcess *p;
 		RzListIter *it;
@@ -56,10 +56,13 @@ static RzDebugProcess *dragonfly_build_process(RzDebug *dbg, int pid) {
 			}
 		}
 		if (proc) {
-			rz_list_split(list, proc);
+			rz_list_delete_val(list, proc);
 		}
 	}
-	rz_list_free(list);
+	if (list) {
+		list->free = (RzListFree)rz_debug_process_free;
+		rz_list_free(list);
+	}
 	if (!proc) {
 		proc = rz_debug_process_new(NULL, pid, -1, RZ_DBG_PROC_STOP);
 		if (!proc) {
