@@ -781,8 +781,8 @@ RZ_API void rz_cfg_fini(RZ_NULLABLE RZ_BORROW RzCFG *cfg) {
 	rz_iterator_fini(cfg->cfg_nodes);
 }
 
-static void bb_add_target(RzAnalysisBlock *abb, ut64 target, bool is_fail) {
-	if (abb->jump == UT64_MAX && abb->fail != target && !is_fail) {
+static void bb_add_target(RzAnalysisBlock *abb, ut64 target) {
+	if (abb->jump == UT64_MAX && abb->fail != target) {
 		abb->jump = target;
 	} else if (abb->fail == UT64_MAX && abb->jump != target) {
 		abb->fail = target;
@@ -825,7 +825,7 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, from_addr);
 		if (ablock) {
 			if (!rz_set_u_contains(bundle->merged_blocks, to_addr)) {
-				bb_add_target(ablock, to_addr, rz_graph_out_degree(bundle->icfg->graph, from) > 1);
+				bb_add_target(ablock, to_addr);
 			}
 		} else if (!rz_set_u_contains(bundle->merged_blocks, from_addr)) {
 			bundle->n_errors++;
@@ -843,7 +843,7 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		// when this outgoing edge is walked.
 		RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, from_addr);
 		if (ablock) {
-			bb_add_target(ablock, to_addr, false);
+			bb_add_target(ablock, to_addr);
 		} else if (!rz_set_u_contains(bundle->merged_blocks, from_addr)) {
 			bundle->n_errors++;
 			rz_warn_if_reached();
