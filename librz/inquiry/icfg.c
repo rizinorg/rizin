@@ -545,25 +545,146 @@ static OverlapSolution solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher
 	rz_icfg_prepare_edge(icfg, y_lower->start, x_higher->start, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 	// The shared_addr has to be set, so the edges added later start at
 	// block Y, not at the block X if it was added.
-	*new_shared_addr = x_higher->start;
+	if (new_shared_addr && *new_shared_addr == UT64_MAX) {
+		// It can only be set once to the higher address of the overlapping blocks.
+		*new_shared_addr = x_higher->start;
+	}
 	return OVERLAP_SHRUNK;
 }
 
+// Block dimensions an overlapping block should be changed to.
+typedef struct {
+	ut64 addr; ///< The address of the block (never changes).
+	/**
+	 * \brief The size of the block it should be shrunk to.
+	 * UT64_MAX if it keeps its size as is.
+	 */
+	ut64 size;
+	/**
+	 * \brief If the block is shrunk but ended in a JUMP or CALL edge,
+	 * this edge->from must be set to the fallthrough block.
+	 * In that case the this value is set to something else than UT64_MAX.
+	 */
+	ut64 new_edge_src;
+} ICFGBlockDim;
+
 /**
- * \brief This function solves the given overlaps.
+ * \brief This function solves block when blocks are added.
+ * There a many cases to consider.
+ * Blocks overlap each other if they cover the same address ranges with their instructions.
+ * But how these overlaps are solved, depends on the instruction alignment in the blocks.
  *
- * \param new_shared_addr This address is writte for the specific case of an
- * basic block being _partially_ unaligned to another basic block.
- * Please see "Unaligned block 1" test case for an example.
- * The instructions which align betwee two partially aligned blocks are
- * added as new block to the CFG.
- * This block has to inherit all the edges of its parent nodes.
- * To let the caller update these edges, the address of the new block is
- * written to \p new_shared_addr.
+ * Cases covered here.
+ *
+ * Agenda
+ * - Each column is a block.
+ * - "---": Start and end of an instruction.
+ * - "#":   Marks bytes which are used by a single instruction.
+ * - "===": Instructions which align in muliple blocks.
+ *
+ * Case 1 - Simple overlap, aligned instructions
+ *
+ *     Block X  Block Y
+ *               ---
+ * 0x0            #
+ *                #
+ * 0x1            #
+ *               ---
+ * 0x2            #
+ *      ---      ---
+ * 0x3   #  ===   #
+ *       #  ===   #
+ * 0x4   #  ===   #
+ *      ---      ---
+ * 0x5   #  ===   #
+ *      ---      ---
+ *
+ * Solution:
+ * - Block Y is shrunk to 0x2. Then a fallthrough edge is added from
+ * - Block Y to Block X. Any other edge from Block Y, has to be updated, to
+ *   originate from Block X now.
+ *
+ *
+ * Case 2 - Instructions don't align at all.
+ * This can happend, because not all architectures require instructions
+ * to be aligned to an address, notably x86.
+ *
+ *     Block X  Block Y
+ *               ---
+ * 0x0            #
+ *               ---
+ * 0x1            #
+ *               ---
+ * 0x2            #
+ *      ---       #
+ * 0x3   #        #
+ *       #       ---
+ * 0x4   #        #
+ *      ---       #
+ * 0x5            #
+ *               ---
+ *
+ * Solution:
+ * - Don't change anything.
+ *
+ *
+ * Case 3 - Some instructions align, some not.
+ *
+ *     Block X  Block Y
+ *               ---
+ * 0x0            #
+ *               ---
+ * 0x1            #
+ *      ---       #
+ * 0x2   #        #
+ *      ---      ---
+ * 0x3   #  ====  #
+ *      ---      ---
+ *
+ * Solution:
+ * - Shrink Block Y and Block X by the aligned instruction.
+ * - The aligned instructions are added as new Block S to the graph.
+ * - Fallthrough edges are added from Block X and Y to the newly created shared Block S.
+ * - Any other edge from Block X and Y, has to be updated, to
+ *   originate from Block S now.
+ *
+ *
+ * Case 3 - Newly added Block A overlaps with up to n other blocks.
+ *
+ * Note how Block n0 and Block n1 were a Case 1 overlap before.
+ * Also, Block n0 and Block n2 were possibly a case 3 overlap before.
+ *
+ *     Block n0    Block n1   Block A   Block n2
+ *                                        ---
+ * 0x0                                     #
+ *                                        ---
+ * 0x1                                     #
+ *                               ---       #
+ * 0x2                            #        #
+ *                    ---        ---       #
+ * 0x3                 #   ===    #        #
+ *                    ---        ---       #
+ * 0x4                 #   ===    #        #
+ *                     #   ===    #       ---
+ * 0x4                 #   ===    #        #
+ *         ---        ---        ---      ---
+ * 0x5      #    =============    #
+ *         ---                   ---
+ * 0x6      #    =============    #
+ *         ---                   ---
+ *
+ * Solution:
+ * - Iteratively solve every block again according to case 1, 2, and 3.
+ * - After that process Block A should be shrunk to 0x2 and a fallthrough edge
+ *   must be added to Block n1.
+ * - Any other edge from Block A, has to be updated, to
+ *   originate from Block n0 now.
  */
-static bool solve_overlaps(RzICFG *icfg, RzPVector /*<RzIntervalNode *>*/ *overlaps, RZ_OUT ut64 *new_shared_addr) {
+static bool solve_overlaps(RzICFG *icfg, ut64 added_node_addr, RzPVector /*<RzIntervalNode *>*/ *overlaps, RZ_OUT RzVector /* ICFGBlockDim */ new_dimensions) {
 	RzIntervalNode *itv_bigger; // The bigger block (starts at lower address).
 	RzIntervalNode *itv_smaller; // The smaller block (starts at higher address).
+	RzVector bounds;
+	rz_vector_init(&bounds, sizeof(ICFGBlockDim), NULL, NULL);
 
 	bool success = true;
 	while (rz_pvector_len(overlaps)) {
