@@ -1883,6 +1883,142 @@ bool float_convert_snan_test(void) {
 	mu_end;
 }
 
+bool float_convert_nan_payload_test(void) {
+	const ut64 inputs[] = {
+		0x7ff0000000000042ULL,
+		0x7ff8000000000042ULL,
+	};
+
+	for (size_t i = 0; i < 2; i++) {
+		RzFloat *source = rz_float_new_from_ut64_as_f64(inputs[i]);
+		mu_assert_notnull(source, "create source NaN");
+
+		RzFloat *converted = rz_float_convert(source,
+			RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE);
+		mu_assert_notnull(converted, "convert NaN");
+
+		bool invalid = converted->exception & RZ_FLOAT_E_INVALID_OP;
+		char *hex = rz_float_as_hex_string(converted, true);
+
+		rz_float_free(converted);
+		rz_float_free(source);
+
+		mu_assert_eq(invalid, i == 0, "correct invalid-operation flag");
+		mu_assert_streq_free(hex, "0x7ff8000000000042",
+			"NaN conversion preserves payload");
+	}
+
+	mu_end;
+}
+
+bool float_convert_nan_roundtrip_test(void) {
+	RzFloat *source = rz_float_new_from_ut32_as_f32(0xffc00042);
+	mu_assert_notnull(source, "create source NaN");
+
+	RzFloat *wide = rz_float_convert(source,
+		RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE);
+	mu_assert_notnull(wide, "widen NaN");
+
+	RzFloat *narrow = rz_float_convert(wide,
+		RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE);
+	mu_assert_notnull(narrow, "narrow NaN");
+
+	char *hex = rz_float_as_hex_string(narrow, true);
+	bool invalid = narrow->exception & RZ_FLOAT_E_INVALID_OP;
+
+	rz_float_free(source);
+	rz_float_free(wide);
+	rz_float_free(narrow);
+
+	mu_assert_false(invalid, "quiet NaN does not raise invalid operation");
+	mu_assert_streq_free(hex, "0xffc00042",
+		"NaN roundtrip preserves sign and payload");
+
+	mu_end;
+}
+
+bool float_convert_nan_formats_test(void) {
+	const struct {
+		RzFloatFormat format;
+		ut32 quiet_bit;
+	} formats[] = {
+		{ RZ_FLOAT_IEEE754_BIN_16, 9 },
+		{ RZ_FLOAT_IEEE754_BIN_32, 22 },
+		{ RZ_FLOAT_IEEE754_BIN_64, 51 },
+		{ RZ_FLOAT_IEEE754_BIN_80, 62 },
+		{ RZ_FLOAT_IEEE754_BIN_128, 111 },
+	};
+
+	size_t count = sizeof(formats) / sizeof(formats[0]);
+
+	for (size_t i = 0; i < count; i++) {
+		for (size_t j = 0; j < count; j++) {
+			for (size_t signaling = 0; signaling < 2; signaling++) {
+				RzFloat *source = rz_float_new_qnan(formats[i].format);
+				mu_assert_notnull(source, "create source NaN");
+
+				rz_bv_set(source->s, 0, false);
+				rz_bv_set(source->s, formats[i].quiet_bit - 1, true);
+				rz_bv_set(source->s, formats[i].quiet_bit, !signaling);
+				rz_float_set_sign(source, true);
+				source->exception = RZ_FLOAT_E_INEXACT;
+
+				RzFloat *converted = rz_float_convert(source,
+					formats[j].format, RZ_FLOAT_RMODE_RNE);
+				mu_assert_notnull(converted, "convert NaN");
+
+				mu_assert_eq(rz_float_detect_spec(converted),
+					RZ_FLOAT_SPEC_QNAN, "result is quiet NaN");
+
+				mu_assert_true(rz_float_get_sign(converted),
+					"preserve sign");
+
+				mu_assert_true(rz_bv_get(converted->s,
+						       formats[j].quiet_bit - 1),
+					"preserve payload");
+
+				mu_assert_true(converted->exception & RZ_FLOAT_E_INEXACT,
+					"preserve existing exception");
+
+				bool invalid = converted->exception & RZ_FLOAT_E_INVALID_OP;
+				mu_assert_eq(invalid, signaling != 0,
+					"correct invalid-operation flag");
+
+				rz_float_free(source);
+				rz_float_free(converted);
+			}
+		}
+	}
+
+	mu_end;
+}
+
+bool float_convert_noncanonical_nan_test(void) {
+	RzFloat *source = rz_float_new_qnan(RZ_FLOAT_IEEE754_BIN_80);
+	mu_assert_notnull(source, "create binary80 NaN");
+
+	/* Clear the significand, including the explicit integer bit. */
+	rz_bv_set_range(source->s, 0, 63, false);
+
+	mu_assert_eq(rz_float_detect_spec(source),
+		RZ_FLOAT_SPEC_QNAN, "noncanonical binary80 NaN");
+
+	RzFloat *converted = rz_float_convert(source,
+		RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE);
+	mu_assert_notnull(converted, "convert noncanonical NaN");
+
+	bool is_nan = rz_float_is_nan(converted);
+	bool invalid = converted->exception & RZ_FLOAT_E_INVALID_OP;
+
+	rz_float_free(source);
+	rz_float_free(converted);
+
+	mu_assert_true(is_nan, "conversion preserves NaN classification");
+	mu_assert_false(invalid, "quiet NaN does not raise invalid operation");
+
+	mu_end;
+}
+
 bool f80_ieee_fma_test(void) {
 	/* The exact product-sum (1 + 2^-63) * 1 + (2^-64 - 2^-113) rounds to
 	 * 1 + 2^-63 in a single rounding. Staging it through an f128 FMA double
@@ -2222,6 +2358,10 @@ bool all_tests() {
 	mu_run_test(f80_ieee_sqrt_test);
 	mu_run_test(f80_ieee_cast_test);
 	mu_run_test(float_convert_snan_test);
+	mu_run_test(float_convert_nan_payload_test);
+	mu_run_test(float_convert_nan_roundtrip_test);
+	mu_run_test(float_convert_nan_formats_test);
+	mu_run_test(float_convert_noncanonical_nan_test);
 	mu_run_test(f80_ieee_fma_test);
 	mu_run_test(f128_ieee_div_test);
 	return tests_passed != tests_run;
