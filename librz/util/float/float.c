@@ -1966,27 +1966,54 @@ static RzFloatConvertThunk const softfloat_convert_table[RZ_FLOAT_BINARY_FORMAT_
 	},
 };
 
+
 /**
- * convert float from format A to a new format B
- * \param f float
- * \param format new format
+ * Convert a float from format A to a new format B.
+ *
+ * NaN conversions preserve the sign and payload as far as the
+ * destination format permits. Signaling NaNs are converted to
+ * quiet NaNs and raise the invalid-operation exception.
+ *
+ * \param f source float
+ * \param format destination format
  * \param mode rounding mode
- * \return converted float with format B
+ * \return converted float with the destination format, or NULL on failure
  */
+
 RZ_API RZ_OWN RzFloat *rz_float_convert(RZ_NONNULL RzFloat *f, RzFloatFormat format, RzFloatRMode mode) {
 	rz_return_val_if_fail(f, NULL);
 
-	if (rz_float_is_nan(f)) {
-		RzFloat *ret = rz_float_new_qnan(format);
-		if (ret) {
-			rz_float_set_sign(ret, rz_float_get_sign(f));
-			ret->exception |= f->exception;
-			if (rz_float_detect_spec(f) == RZ_FLOAT_SPEC_SNAN) {
-				/* Quieting a signaling NaN raises the invalid-operation
-				 * exception, like the SoftFloat conversions below do. */
-				ret->exception |= RZ_FLOAT_E_INVALID_OP;
-			}
+	if (f->r == RZ_FLOAT_IEEE754_BIN_80 && format != f->r && rz_float_is_nan(f) && !rz_bv_get(f->s, 63)) {
+		RzFloat *canonical = rz_float_convert(f, f->r, mode);
+		if (!canonical) {
+			return NULL;
 		}
+
+		RzFloat *ret = rz_float_convert(canonical, format, mode);
+		rz_float_free(canonical);
+		return ret;
+	}
+
+	if (rz_float_is_nan(f) && f->r == format) {
+		RzFloat *ret = rz_float_dup(f);
+		if (!ret || !ret->s) {
+			rz_float_free(ret);
+			return NULL;
+		}
+
+		ut32 man_len = rz_float_get_format_info(format, RZ_FLOAT_INFO_MAN_LEN);
+
+		if (format == RZ_FLOAT_IEEE754_BIN_80) {
+			rz_bv_set(ret->s, man_len - 1, true);
+			rz_bv_set(ret->s, man_len - 2, true);
+		} else {
+			rz_bv_set(ret->s, man_len - 1, true);
+		}
+
+		if (rz_float_detect_spec(f) == RZ_FLOAT_SPEC_SNAN) {
+			ret->exception |= RZ_FLOAT_E_INVALID_OP;
+		}
+
 		return ret;
 	}
 
