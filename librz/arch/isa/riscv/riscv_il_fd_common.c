@@ -3,7 +3,6 @@
 
 #include "riscv_il_base.h"
 #include "riscv_il_fd_common.h"
-#include "riscv_il_float_reg_names.h"
 #include "rz_il/rz_il_opcodes.h"
 
 #include <rz_il/rz_il_opbuilder_begin.h>
