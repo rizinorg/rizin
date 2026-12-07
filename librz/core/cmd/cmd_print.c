@@ -1172,7 +1172,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_hash_cfg_handler(RzCore *core, int argc, const c
 	const RzHashPlugin *plugin = rz_hash_plugin_by_name(core->hash, argv[1]);
 
 	if (!plugin) {
-		RZ_LOG_ERROR("algorithm '%s' does not exists\n", argv[1]);
+		RZ_LOG_ERROR("algorithm '%s' does not exist\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
 
