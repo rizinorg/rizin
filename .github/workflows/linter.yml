@@ -97,10 +97,18 @@ jobs:
           path: rizin
       - name: Checkout rz-bindgen (stable)
         if: (github.event.merge_group.base_ref || github.ref) == 'refs/heads/stable'
-        run: git clone --depth 1 -b stable https://github.com/rizinorg/rz-bindgen
+        uses: actions/checkout@v7
+        with:
+          repository: rizinorg/rz-bindgen
+          path: rz-bindgen
+          ref: stable
       - name: Checkout rz-bindgen (dev)
         if: (github.event.merge_group.base_ref || github.ref) != 'refs/heads/stable'
-        run: git clone --depth 1 -b dev https://github.com/rizinorg/rz-bindgen
+        uses: actions/checkout@v7
+        with:
+          repository: rizinorg/rz-bindgen
+          path: rz-bindgen
+          ref: dev
       - name: Install dependencies
         run: |
           sudo pip install meson
