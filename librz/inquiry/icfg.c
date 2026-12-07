@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_inquiry/rz_icfg.h>
+#include <sys/types.h>
 #include "icfg_priv.h"
 #include "rz_util/rz_assert.h"
 #include "rz_util/rz_graph.h"
+#include "rz_util/rz_intervaltree.h"
 #include "rz_util/rz_set.h"
 #include "rz_vector.h"
 
@@ -230,151 +232,83 @@ static inline int edge_cmp_from_desc(ICFGEdge *a, ICFGEdge *b, void *user) {
 static void edges_update_from_address(RzVector /* ICFGEdge */ *prepared_edges, ut64 from, ut64 repl) {
 	// TODO: Can possibly be optimized to delete the range of all edges,
 	// and then add them again.
-	if (from == 0x5cd0a) {
-		printf("ASDASD\n");
-	}
 	ICFGEdge e = { 0 };
 	e.from = from;
 	size_t idx = rz_vector_find_sorted(prepared_edges, &e, (RzVectorComparator)edge_cmp_from_desc, NULL);
-	while (idx != SZT_MAX) {
-		rz_vector_remove_at(prepared_edges, idx, &e);
-		e.from = repl;
-		rz_vector_insert_sorted(prepared_edges, &e, (RzVectorComparator)edge_cmp_from_desc, NULL);
-		e.from = from;
-		idx = rz_vector_find_sorted(prepared_edges, &e, (RzVectorComparator)edge_cmp_from_desc, NULL);
+	if (idx == SZT_MAX) {
+		return;
 	}
+	ICFGEdge *x = &e;
+	size_t hidx = idx;
+	while (hidx < rz_vector_len(prepared_edges)) {
+		x = rz_vector_index_ptr(prepared_edges, hidx);
+		if (x->from != from) {
+			break;
+		}
+		x->from = repl;
+		hidx++;
+	}
+	ssize_t lidx = idx - 1;
+	while (lidx >= 0) {
+		x = rz_vector_index_ptr(prepared_edges, lidx);
+		if (x->from != from) {
+			break;
+		}
+		x->from = repl;
+		lidx--;
+	}
+	rz_vector_sort(prepared_edges, (RzVectorComparator)edge_cmp_from_desc, false, NULL);
 }
 
 /**
  * \brief Returns the start address of the shared block.
  */
-static bool solve_partially_aligned_blocks(
+static bool shrink_block(
 	RzICFG *icfg,
-	RzIntervalNode *x_higher,
-	RzICFGNode *icfg_node_x,
-	RzIntervalNode *y_lower,
-	RzICFGNode *icfg_node_y,
-	ut64 aligned_insn,
-	ut64 *new_shared_addr) {
-	// Remove instruction offsets from X and Y which are shared.
-	ut64 shared_block_addr;
-	RzVector insn_offsets = { 0 };
-	rz_vector_init(&insn_offsets, sizeof(ut16), NULL, NULL);
-	ut16 off;
-	while (aligned_insn) {
-		rz_vector_pop(&icfg_node_x->insn_offsets, &off);
-		rz_vector_pop(&icfg_node_y->insn_offsets, NULL);
-		// Determine start address of new shared block.
-		shared_block_addr = icfg_node_x->addr + off;
-		rz_vector_push_front(&insn_offsets, &off);
-		aligned_insn--;
-	};
-
-	// Shrink x and y
-	ut64 shared_block_size = icfg_node_x->addr + icfg_node_x->size - shared_block_addr;
-	icfg_node_x->size = shared_block_addr - x_higher->start;
-	icfg_node_y->size = shared_block_addr - y_lower->start;
-	rz_interval_tree_resize(&icfg->itv_tree, y_lower, y_lower->start, shared_block_addr);
-	rz_interval_tree_resize(&icfg->itv_tree, x_higher, x_higher->start, shared_block_addr);
-
-	if (!new_shared_addr) {
-		rz_warn_if_reached();
-	} else {
-		*new_shared_addr = shared_block_addr;
+	RzIntervalNode *itv_node,
+	RzICFGNode *icfg_node,
+	size_t new_size,
+	RZ_NULLABLE RzVector /*ut16*/ *insn_offsets) {
+	if (icfg_node->size == new_size) {
+		return true;
 	}
+	// Nodes which only cover a single instruction cannot be shrunk.
+	rz_return_val_if_fail(rz_vector_len(&icfg_node->insn_offsets) > 0, false);
+	rz_return_val_if_fail(icfg_node->size > new_size, false);
 
-	// Correct the offsets of the shared block. The first one must be removed
+	ut16 off;
+	do {
+		rz_vector_pop(&icfg_node->insn_offsets, &off);
+		// Determine start address of new shared block.
+		if (insn_offsets) {
+			rz_vector_push_front(insn_offsets, &off);
+		}
+	} while (off > new_size && rz_vector_len(&icfg_node->insn_offsets));
+	rz_return_val_if_fail(off == new_size, false);
+
+	// Correct the offsets. The first one must be removed
 	// (because don't store the first instruction offset in the vector).
 	// Every other must be decremented by the first offset, to make them relative
-	// to the new shared_block_addr.
-	rz_vector_pop_front(&insn_offsets, &off);
-	for (size_t i = 0; i < rz_vector_len(&insn_offsets); ++i) {
-		ut16 *offi = rz_vector_index_ptr(&insn_offsets, i);
-		*offi -= off;
+	// to the new start address.
+	if (insn_offsets) {
+		rz_vector_pop_front(insn_offsets, &off);
+		for (size_t i = 0; i < rz_vector_len(insn_offsets); ++i) {
+			ut16 *offi = rz_vector_index_ptr(insn_offsets, i);
+			*offi -= off;
+		}
 	}
 
-	// Recurse to add new node.
-	// It should never overlap with any other node, because the interval tree was updated above.
-	// TODO: There might be an edge case here. There might be a third or more unaligned
-	// overlapping blocks still present. But I can't come up with a test case from the top of my head.
-	// And frankly, it should be super rare and we will be warned.
-	// So, this case should be solved when we enounter it.
-	RzICFGNode *icfg_node_s = NULL;
-	if (!rz_icfg_add_node(icfg, shared_block_addr, shared_block_size, &insn_offsets, UT64_MAX, NULL, &icfg_node_s) ||
-		!icfg_node_s) {
-		rz_warn_if_reached();
-		rz_vector_fini(&insn_offsets);
-		return false;
-	}
-	icfg_proc_memberships_update(icfg_node_s, icfg_node_x);
-	icfg_proc_memberships_update(icfg_node_s, icfg_node_y);
-
-	// Update all existing edges from the overlapping blocks to the new from address.
-	edges_update_from_address(&icfg->prepared_edges, icfg_node_x->addr, shared_block_addr);
-	edges_update_from_address(&icfg->prepared_edges, icfg_node_y->addr, shared_block_addr);
-	rz_icfg_prepare_edge(icfg, icfg_node_x->addr, shared_block_addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
-	rz_icfg_prepare_edge(icfg, icfg_node_y->addr, shared_block_addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
-
-	rz_vector_fini(&insn_offsets);
+	icfg_node->size = new_size;
+	rz_interval_tree_resize(&icfg->itv_tree, itv_node, itv_node->start, itv_node->start + new_size);
 	return true;
 }
 
 /**
- * \brief There are cases where blocks overlap but their instructions do not align.
- * Architectures which don't have any instruction alignment (e.g. x86) can
- * jump into the "middle" of a previously executed instruction.
- * This is commonly used for obfuscation or for skipping x86 prefixes.
- * To see practical examples, please check out the inquiry regression tests.
- *
  * Here we test these overlap alignments by simply checking if the instruction
  * offsets align between the blocks or not.
  * If they do not align, we know we have such a misaligned overlap.
  *
- * Example 1:
- *
- *        X    Y
- *      -----+---
- * 0x10      | h
- * 0x11 | i  | i
- * 0x12 | j  | j
- * 0x13 | j  | j
- * 0x14 | k  | k
- *
- * The most common case. X and Y are perfectly aligned to each other.
- * Block X is fully contained in block Y. Block Y is hences reduced to cover only
- * instruction `h` and a fallthrough edge to block X is added.
- * Our function returns UT64_MAX for this case.
- *
- * Example 2:
- *
- * The block X and Y share the instructions `j` and `k`, which cover [0x2, 0x4].
- * But they differ for instruction `a` and `b`, because the decoding started
- * at different offsets.
- * X and Y are miss-aligned up until address 0x12.
- * Our function will return `2`, because they align for the last two share instructions (`j` and `k`).
- *
- *        X    Y
- *      -----+---
- * 0x10      | b
- * 0x11 | a  | b
- * 0x12 | j  | j
- * 0x13 | j  | j
- * 0x14 | k  | k
- *
- * Example 3:
- *
- * The block X and Y are completely miss-aligned.
- * Our function will return `0`, because no instruction is shared between them.
- *
- *        X    Y
- *      -----+---
- * 0x10      | h
- * 0x11 | a  | h
- * 0x12 | b  | h
- * 0x13 | b  | i
- * 0x14 | c  | i
- *
- * \return The number if instructions which align.
+ * \return The number if instructions (not offsets!) which align.
  * UT64_MAX if block X and Y are perfectly aligned and block X is fully contained in block Y.
  */
 static ut64 aligned_instructions(RzICFGNode *x_higher, RzICFGNode *y_lower) {
@@ -438,191 +372,129 @@ static ut64 aligned_instructions(RzICFGNode *x_higher, RzICFGNode *y_lower) {
 
 typedef enum overlap_solution {
 	OVERLAP_FAILURE,
-	OVERLAP_SOLVED, ///< Blocks were already solved.
-	OVERLAP_SHRUNK, ///< Blocks were fully aligned, bigger block was shrunk.
-	OVERLAP_CREATED_SHARED, ///< Some (not all) instructions were aligned, a new shared block was created from them.
-	OVERLAP_BOTH_KEPT, ///< Both blocks were totally unaligned, both were kept.
+	OVERLAP_SHRINK, ///< Blocks were fully aligned, bigger block was shrunk.
+	OVERLAP_CREATE_SHARED, ///< Some (not all) instructions were aligned, a new shared block was created from them.
+	OVERLAP_KEEP_BOTH, ///< Both blocks were totally unaligned or already solved. Keep both.
 } OverlapSolution;
 
-// Changes the size of an overlapping blocks.
-//
-//
-// \param x_higher The block with a higher starting address.
-// \param y_lower The block with a lower starting address.
-//
-// Case 0 - Block X and Block Y are duplicates -> warn and fail.
-// Duplicates must be handled before.
-//
-// +-  +-
-// | X | Y
-// +- +-
-//
-// Case 1 - Block X has a lower start address than Block Y.
-//          And block X has higher end address than block Y -> Shorten Block Y.
-//     +-             +-
-//     |              | Y
-// +-  | Y  ===>  +-  +-
-// | X |          | X
-// +- +-          +-
-//
-// Or
-//     +-             +-
-//     |              | Y
-// +-  | Y  ===>  +-  +-
-// | X +-         | X
-// +-             +-
-//
-// Case 2 - Block Y covers the full memory region of block X, but non of their
-// instructions are aligned.
-// See overlap_alignment() for details.
-// => We keep both blocks.
-//
-//     +-
-//     |
-// +-  | Y
-// | X |
-// +-  |
-//     +-
-//
-// NOTE: If you change this part, remember that the start address of every
-// block must stay the same! Otherwise edges get invalidated.
-static OverlapSolution solve_intersection(RzICFG *icfg, RzIntervalNode *x_higher, RzIntervalNode *y_lower, ut64 *new_shared_addr) {
-	rz_return_val_if_fail(x_higher->start > y_lower->start, OVERLAP_FAILURE);
-	if (x_higher->start > y_lower->end) {
-		// Block was already solved in a previous iteration.
-		return OVERLAP_SOLVED;
-	}
-
-	RzGraphNode *graph_node_y = y_lower->data;
-	RzICFGNode *icfg_node_y = rz_graph_node_get_data_mut(graph_node_y);
-	RzGraphNode *graph_node_x = x_higher->data;
-	RzICFGNode *icfg_node_x = rz_graph_node_get_data_mut(graph_node_x);
-
-	// TODO! Add a comment that the blocks are miss-aligned.
-	ut64 aligned_insn = aligned_instructions(icfg_node_x, icfg_node_y);
-	switch (aligned_insn) {
-	case UT64_MAX:
-		// All instructions are aligned, proceed with shrinking Y.
-		break;
-	case 0:
-		// No alignment at all. Keep both.
-		printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
-			x_higher->start, x_higher->end, y_lower->start, y_lower->end, aligned_insn);
-		return OVERLAP_BOTH_KEPT;
-	default:
-		printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
-			x_higher->start, x_higher->end, y_lower->start, y_lower->end, aligned_insn);
-		// Partial alignment. Create block from the aligned instructions
-		// and add a fallthrough edge between it and the two blocks before it.
-		return solve_partially_aligned_blocks(icfg, x_higher, icfg_node_x, y_lower, icfg_node_y, aligned_insn, new_shared_addr) ? OVERLAP_CREATED_SHARED : OVERLAP_FAILURE;
-	}
-
-	rz_return_val_if_fail(x_higher->end >= y_lower->end, OVERLAP_FAILURE);
-
-	// Shrink block Y.
-	// Resize in itv tree
-	if (!rz_interval_tree_resize(&icfg->itv_tree, y_lower, y_lower->start, x_higher->start)) {
-		rz_warn_if_reached();
-		return OVERLAP_FAILURE;
-	}
-
-	// resize icfg size
-	icfg_node_y->size = x_higher->start - y_lower->start;
-
-	// update insn_offsets
-	ut16 last_off = icfg_node_y->size;
-	ut16 insn_off;
-	do {
-		rz_vector_pop(&icfg_node_y->insn_offsets, &insn_off);
-	} while (insn_off > last_off && rz_vector_len(&icfg_node_y->insn_offsets));
-	rz_warn_if_fail(insn_off == last_off);
-
-	// update memberships (important if just added node is itv_x)
-	icfg_proc_memberships_update(icfg_node_x, icfg_node_y);
-
-	// add fallthru edge
-	edges_update_from_address(&icfg->prepared_edges, y_lower->start, x_higher->start);
-	rz_icfg_prepare_edge(icfg, y_lower->start, x_higher->start, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
-	// The shared_addr has to be set, so the edges added later start at
-	// block Y, not at the block X if it was added.
-	if (new_shared_addr && *new_shared_addr == UT64_MAX) {
-		// It can only be set once to the higher address of the overlapping blocks.
-		*new_shared_addr = x_higher->start;
-	}
-	return OVERLAP_SHRUNK;
-}
-
-// Block dimensions an overlapping block should be changed to.
+// Block fragment of overlapping blocks.
 typedef struct {
+	/**
+	 * \brief These block dimensions are a new block, shared by its predecessors. (see Case 3 below)
+	 */
+	bool is_new_shared;
+	// The addresses and new sizes of the blocks sharing this fragment.
+	struct {
+		ut64 x_addr;
+		ut64 x_size;
+		ut64 y_addr;
+		ut64 y_size;
+
+	} parents;
+
 	ut64 addr; ///< The address of the block (never changes).
 	/**
 	 * \brief The size of the block it should be shrunk to.
-	 * UT64_MAX if it keeps its size as is.
+	 * Is 0 if the overlap doesn't produce a fragment.
 	 */
 	ut64 size;
 	/**
-	 * \brief If the block is shrunk but ended in a JUMP or CALL edge,
-	 * this edge->from must be set to the fallthrough block.
-	 * In that case the this value is set to something else than UT64_MAX.
+	 * \brief If the block is shrunk but had an outgoing JUMP or CALL edge,
+	 * any edge for which `edge.from == this.addr` must be updated with
+	 * the address of the last (highest address) fragment.
 	 */
-	ut64 new_edge_src;
-} ICFGBlockDim;
+	bool update_edge_src;
+} ICFGBlockFragment;
+
+static OverlapSolution solve_intersection(RzICFG *icfg,
+	RzIntervalNode *x_high_addr,
+	RzIntervalNode *y_low_addr,
+	RZ_OUT RzVector /* ICFGBlockFragment */ *fragments) {
+	rz_return_val_if_fail(x_high_addr->start > y_low_addr->start, OVERLAP_FAILURE);
+	rz_return_val_if_fail(x_high_addr->start <= y_low_addr->end, OVERLAP_FAILURE);
+
+	RzGraphNode *graph_node_y = y_low_addr->data;
+	RzICFGNode *icfg_node_y = rz_graph_node_get_data_mut(graph_node_y);
+	RzGraphNode *graph_node_x = x_high_addr->data;
+	RzICFGNode *icfg_node_x = rz_graph_node_get_data_mut(graph_node_x);
+
+	ICFGBlockFragment fragment = { 0 };
+	ut64 aligned_offsets = aligned_instructions(icfg_node_x, icfg_node_y);
+	switch (aligned_offsets) {
+	case UT64_MAX:
+		// All instructions are aligned, proceed with shrinking Y.
+		fragment.addr = y_low_addr->start;
+		fragment.size = x_high_addr->start - y_low_addr->start;
+		fragment.update_edge_src = true;
+		if (!rz_vector_push(fragments, &fragment)) {
+			rz_warn_if_reached();
+		}
+		return OVERLAP_SHRINK;
+	case 0:
+		// No alignment at all. Keep both.
+		printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
+			x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
+		return OVERLAP_KEEP_BOTH;
+	default:
+		printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
+			x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
+		// Partial alignment. Create block from the aligned instructions
+		// and add a fallthrough edge between it and the two blocks before it.
+		rz_return_val_if_fail(aligned_offsets > 1, OVERLAP_FAILURE);
+		ut16 off = *(ut16 *)rz_vector_index_ptr(&icfg_node_x->insn_offsets, rz_vector_len(&icfg_node_x->insn_offsets) - aligned_offsets);
+		// Determine start address of new shared block.
+		fragment.addr = icfg_node_x->addr + off;
+		fragment.size = icfg_node_x->addr + icfg_node_x->size - fragment.addr;
+		fragment.parents.x_addr = icfg_node_x->addr;
+		fragment.parents.x_size = fragment.addr - icfg_node_x->addr;
+		fragment.parents.y_addr = icfg_node_y->addr;
+		fragment.parents.y_size = fragment.addr - icfg_node_y->size;
+
+		fragment.is_new_shared = true;
+		fragment.update_edge_src = true;
+		if (!rz_vector_push(fragments, &fragment)) {
+			rz_warn_if_reached();
+		}
+		return OVERLAP_CREATE_SHARED;
+	}
+}
 
 /**
- * \brief This function solves block when blocks are added.
+ * \brief This function solves block overlaps whenever blocks are added.
  * There a many cases to consider.
  * Blocks overlap each other if they cover the same address ranges with their instructions.
  * But how these overlaps are solved, depends on the instruction alignment in the blocks.
  *
  * Cases covered here.
  *
- * Agenda
- * - Each column is a block.
- * - "---": Start and end of an instruction.
- * - "#":   Marks bytes which are used by a single instruction.
- * - "===": Instructions which align in muliple blocks.
- *
  * Case 1 - Simple overlap, aligned instructions
  *
- *     Block X  Block Y
- *               ---
- * 0x0            #
- *                #
- * 0x1            #
- *               ---
- * 0x2            #
- *      ---      ---
- * 0x3   #  ===   #
- *       #  ===   #
- * 0x4   #  ===   #
- *      ---      ---
- * 0x5   #  ===   #
- *      ---      ---
+ *        X    Y
+ *      -----+---
+ * 0x10      | h
+ * 0x11 | i  | i
+ * 0x12 | j  | j
+ * 0x13 | j  | j
+ * 0x14 | k  | k
  *
  * Solution:
- * - Block Y is shrunk to 0x2. Then a fallthrough edge is added from
+ * - Block Y is shrunk to 0x10. Then a fallthrough edge is added from.
  * - Block Y to Block X. Any other edge from Block Y, has to be updated, to
  *   originate from Block X now.
  *
  *
  * Case 2 - Instructions don't align at all.
  * This can happend, because not all architectures require instructions
- * to be aligned to an address, notably x86.
+ * to be aligned to a certain address bit, notably x86.
  *
- *     Block X  Block Y
- *               ---
- * 0x0            #
- *               ---
- * 0x1            #
- *               ---
- * 0x2            #
- *      ---       #
- * 0x3   #        #
- *       #       ---
- * 0x4   #        #
- *      ---       #
- * 0x5            #
- *               ---
+ *        X    Y
+ *      -----+---
+ * 0x10      | h
+ * 0x11 | a  | h
+ * 0x12 | b  | h
+ * 0x13 | b  | i
+ * 0x14 | c  | i
+ * 0x15      | i
  *
  * Solution:
  * - Don't change anything.
@@ -630,78 +502,123 @@ typedef struct {
  *
  * Case 3 - Some instructions align, some not.
  *
- *     Block X  Block Y
- *               ---
- * 0x0            #
- *               ---
- * 0x1            #
- *      ---       #
- * 0x2   #        #
- *      ---      ---
- * 0x3   #  ====  #
- *      ---      ---
+ *        X    Y
+ *      -----+---
+ * 0x10      | b
+ * 0x11 | a  | b
+ * 0x12 | j  | j
+ * 0x13 | j  | j
+ * 0x14 | k  | k
  *
  * Solution:
  * - Shrink Block Y and Block X by the aligned instruction.
- * - The aligned instructions are added as new Block S to the graph.
+ * - The aligned instructions (j, k) are added as new Block S to the graph.
  * - Fallthrough edges are added from Block X and Y to the newly created shared Block S.
  * - Any other edge from Block X and Y, has to be updated, to
  *   originate from Block S now.
  *
  *
- * Case 3 - Newly added Block A overlaps with up to n other blocks.
+ * Case 4 - Newly added Block A overlaps with up to n other blocks.
  *
  * Note how Block n0 and Block n1 were a Case 1 overlap before.
  * Also, Block n0 and Block n2 were possibly a case 3 overlap before.
- *
- *     Block n0    Block n1   Block A   Block n2
- *                                        ---
- * 0x0                                     #
- *                                        ---
- * 0x1                                     #
- *                               ---       #
- * 0x2                            #        #
- *                    ---        ---       #
- * 0x3                 #   ===    #        #
- *                    ---        ---       #
- * 0x4                 #   ===    #        #
- *                     #   ===    #       ---
- * 0x4                 #   ===    #        #
- *         ---        ---        ---      ---
- * 0x5      #    =============    #
- *         ---                   ---
- * 0x6      #    =============    #
- *         ---                   ---
+
+ *        X    Y   A   Z
+ *      -----+---+---+---
+ * 0x10      |   |   | c
+ * 0x10      |   | h | c
+ * 0x11 |    | i | i | c
+ * 0x12 |    | j | j | c
+ * 0x13 |    | j | j | d
+ * 0x14 | k  |   | k | d
  *
  * Solution:
  * - Iteratively solve every block again according to case 1, 2, and 3.
- * - After that process Block A should be shrunk to 0x2 and a fallthrough edge
- *   must be added to Block n1.
- * - Any other edge from Block A, has to be updated, to
- *   originate from Block n0 now.
+ * - After that process Block A should be shrunk to 0x10 and a fallthrough edge
+ *   must be added to Block Y.
+ * - Any other edge from Block A, has to be updated, to originate from Block X now.
  */
-static bool solve_overlaps(RzICFG *icfg, ut64 added_node_addr, RzPVector /*<RzIntervalNode *>*/ *overlaps, RZ_OUT RzVector /* ICFGBlockDim */ new_dimensions) {
-	RzIntervalNode *itv_bigger; // The bigger block (starts at lower address).
-	RzIntervalNode *itv_smaller; // The smaller block (starts at higher address).
-	RzVector bounds;
-	rz_vector_init(&bounds, sizeof(ICFGBlockDim), NULL, NULL);
-
+static bool solve_overlaps(
+	RzICFG *icfg,
+	RzIntervalNode *new_itv_node,
+	RzPVector /*<RzIntervalNode *>*/ *overlaps,
+	RZ_OUT RzVector /* ICFGBlockFragment */ *fragments) {
 	bool success = true;
-	while (rz_pvector_len(overlaps)) {
-		itv_bigger = rz_pvector_pop(overlaps);
-		for (size_t i = 0; i < rz_pvector_len(overlaps); ++i) {
-			itv_smaller = rz_pvector_at(overlaps, i);
-			// Duplicates should have been removed before.
-			rz_warn_if_fail(itv_smaller->start != itv_bigger->start);
-
-			OverlapSolution sol = solve_intersection(icfg, itv_smaller, itv_bigger, new_shared_addr);
-			success &= sol != OVERLAP_FAILURE;
-		}
+	for (size_t i = 0; i < rz_pvector_len(overlaps); ++i) {
+		RzIntervalNode *overlapping_itv = rz_pvector_at(overlaps, i);
+		rz_warn_if_fail(new_itv_node->start != overlapping_itv->start);
+		RzIntervalNode *x_high_addr = new_itv_node->start > overlapping_itv->start ? new_itv_node : overlapping_itv;
+		RzIntervalNode *y_low_addr = new_itv_node->start < overlapping_itv->start ? new_itv_node : overlapping_itv;
+		success &= solve_intersection(icfg, x_high_addr, y_low_addr, fragments) != OVERLAP_FAILURE;
+		// TODO! Add a comment that the blocks are miss-aligned!
 	}
 	return success;
 }
 
-static RzGraphNode *get_already_solved(RzPVector /*<RzIntervalNode *>*/ *overlaps, ut64 addr, ut64 size) {
+static inline int frag_cmp_asc(ICFGBlockFragment *a, ICFGBlockFragment *b, void *user) {
+	return (a->addr < b->addr) - (a->addr > b->addr);
+}
+
+static bool apply_fragments(
+	RzICFG *icfg,
+	RzIntervalNode *new_itv_node,
+	RzICFGNode *new_icfg_node,
+	RzPVector /*<RzIntervalNode *>*/ *overlaps,
+	RzVector /* ICFGBlockFragment */ *fragments,
+	ut64 *block_s_addr) {
+	if (rz_vector_len(fragments) == 0) {
+		return true;
+	}
+	rz_vector_sort(fragments, (RzVectorComparator)frag_cmp_asc, false, NULL);
+
+	// All edges from previous blocks have to originate now from
+	// the highest address of all overlaps (the last block with a branch instruction).
+	ut64 new_edge_from = 0;
+	void **it;
+	rz_pvector_foreach (overlaps, it) {
+		new_edge_from = RZ_MAX(new_edge_from, (*(RzIntervalNode **)it)->start);
+	}
+	ICFGBlockFragment *frag = rz_vector_tail(fragments);
+	*block_s_addr = RZ_MAX(new_edge_from, frag->addr);
+	edges_update_from_address(&icfg->prepared_edges, new_itv_node->start, new_edge_from);
+
+	rz_vector_foreach (fragments, frag) {
+		if (frag->is_new_shared) {
+			RzVector insn_offsets = { 0 };
+			rz_vector_init(&insn_offsets, sizeof(ut16), NULL, NULL);
+			rz_return_val_if_fail(new_icfg_node->addr == frag->addr, false);
+			RzIntervalNode *itv_x_node = rz_interval_tree_node_at(&icfg->itv_tree, frag->parents.x_addr);
+			RzICFGNode *icfg_x_node = rz_graph_node_get_data_mut(itv_x_node->data);
+			RzIntervalNode *itv_y_node = rz_interval_tree_node_at(&icfg->itv_tree, frag->parents.y_addr);
+			RzICFGNode *icfg_y_node = rz_graph_node_get_data_mut(itv_y_node->data);
+
+			shrink_block(icfg, itv_x_node, icfg_x_node, frag->parents.x_size, &insn_offsets);
+			shrink_block(icfg, itv_y_node, icfg_y_node, frag->parents.y_size, NULL);
+
+			// It should never overlap with any other node, because the interval tree was updated above.
+			RzICFGNode *icfg_node_s = NULL;
+			if (!rz_icfg_add_node(icfg, frag->addr, frag->size, &insn_offsets, UT64_MAX, NULL, &icfg_node_s) ||
+				!icfg_node_s) {
+				rz_warn_if_reached();
+				return false;
+			}
+			icfg_proc_memberships_update(icfg_node_s, icfg_x_node);
+			icfg_proc_memberships_update(icfg_node_s, icfg_y_node);
+			edges_update_from_address(&icfg->prepared_edges, icfg_x_node->addr, new_edge_from);
+			edges_update_from_address(&icfg->prepared_edges, icfg_y_node->addr, new_edge_from);
+			rz_icfg_prepare_edge(icfg, icfg_x_node->addr, frag->addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+			rz_icfg_prepare_edge(icfg, icfg_y_node->addr, frag->addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+			continue;
+		}
+
+		rz_return_val_if_fail(new_icfg_node->addr == frag->addr, false);
+		shrink_block(icfg, new_itv_node, new_icfg_node, frag->size, NULL);
+		rz_icfg_prepare_edge(icfg, new_icfg_node->addr, frag->addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+	}
+	return true;
+}
+
+static RzGraphNode *find_already_solved(RzPVector /*<RzIntervalNode *>*/ *overlaps, ut64 addr, ut64 size) {
 	if (rz_pvector_len(overlaps) == 0) {
 		return NULL;
 	}
@@ -746,7 +663,7 @@ RZ_API bool rz_icfg_add_node(
 	size_t size_bytes,
 	RZ_NONNULL const RzVector /*<ut16>*/ *insn_offsets,
 	ut64 proc_membership,
-	RZ_NULLABLE RZ_OUT ut64 *new_shared_addr,
+	RZ_NULLABLE RZ_OUT ut64 *block_s_addr,
 	RZ_NULLABLE RZ_BORROW RzICFGNode **node_out) {
 	rz_return_val_if_fail(icfg && insn_offsets, false);
 	if (icfg->heuristics & RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0 && addr == 0) {
@@ -763,8 +680,9 @@ RZ_API bool rz_icfg_add_node(
 	rz_interval_tree_all_intersect(&icfg->itv_tree, addr, addr + size_bytes, false, itv_intersect_cb, &overlaps);
 	bool new_node_overlaps = !rz_pvector_empty(&overlaps);
 
-	graph_node = get_already_solved(&overlaps, addr, size_bytes);
-	bool was_solved_before = graph_node != NULL;
+	RzIntervalNode *new_itv_node = NULL;
+	bool was_solved = false;
+	graph_node = find_already_solved(&overlaps, addr, size_bytes);
 	if (!graph_node) {
 		// Create a new graph node.
 		icfg_node = icfg_node_new(addr, size_bytes, insn_offsets);
@@ -778,9 +696,9 @@ RZ_API bool rz_icfg_add_node(
 			goto error;
 		}
 		// Add the new node to the overlaps vector.
-		RzIntervalNode *itv_node = rz_interval_tree_insert(&icfg->itv_tree, addr, addr + size_bytes, graph_node);
-		rz_pvector_insert_sorted(&overlaps, itv_node, (RzPVectorComparator)itv_node_cmp_desc, NULL);
+		new_itv_node = rz_interval_tree_insert(&icfg->itv_tree, addr, addr + size_bytes, graph_node);
 	} else {
+		was_solved = true;
 		icfg_node = rz_graph_node_get_data_mut(graph_node);
 	}
 	if (node_out) {
@@ -790,8 +708,16 @@ RZ_API bool rz_icfg_add_node(
 		rz_warn_if_reached();
 	}
 
-	if (new_node_overlaps && !was_solved_before && !solve_overlaps(icfg, &overlaps, new_shared_addr)) {
-		rz_warn_if_reached();
+	if (new_node_overlaps && !was_solved) {
+		RzVector fragments;
+		rz_vector_init(&fragments, sizeof(fragments), NULL, NULL);
+		if (!solve_overlaps(icfg, new_itv_node, &overlaps, &fragments)) {
+			rz_warn_if_reached();
+		}
+		if (!apply_fragments(icfg, new_itv_node, icfg_node, &overlaps, &fragments, block_s_addr)) {
+			rz_warn_if_reached();
+		}
+		rz_vector_fini(&fragments);
 	}
 	if (icfg_node->memberships_n > 1) {
 		add_conflict_node(&icfg->node_conflicts, icfg_node->addr, CONFLICT_REASON_MULT_MEMBERS);

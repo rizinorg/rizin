@@ -78,7 +78,7 @@ RZ_API bool rz_icfg_add_node(
 	size_t size,
 	RZ_NONNULL const RzVector /*<ut16>*/ *insn_offsets,
 	ut64 fcn_membership,
-	RZ_NULLABLE RZ_OUT ut64 *new_shared_addr,
+	RZ_NULLABLE RZ_OUT ut64 *block_s_addr,
 	RZ_NULLABLE RZ_BORROW RzICFGNode **node_out);
 RZ_API bool rz_icfg_prepare_edge(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 from, ut64 to, RzICFGEdgeType type);
 RZ_API size_t rz_icfg_apply(RZ_NONNULL RZ_BORROW RzICFG *icfg);
