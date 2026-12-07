@@ -6,6 +6,7 @@
 import argparse
 import glob
 import itertools
+import stat
 import subprocess
 import sys
 
@@ -60,8 +61,11 @@ def get_matching_files():
 def get_edited_files(args):
     repo = Repo()
 
-    for diff in repo.index.diff(args.diff):
-        filename = diff.a_path
+    for diff in repo.commit(args.diff).diff(None):
+        # Only format regular files on the working-tree side of the diff.
+        if not stat.S_ISREG(diff.b_mode or 0):
+            continue
+        filename = diff.b_path
         if should_scan(filename) and not skip(filename):
             yield filename
 
