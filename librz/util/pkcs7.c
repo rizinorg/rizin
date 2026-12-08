@@ -446,8 +446,10 @@ static RzStructuredData *pkcs7_signedinfo_to_structure(RzPKCS7SignerInfo *si) {
 
 	if (si->encryptedDigest) {
 		RzASN1String *bytes = rz_asn1_stringify_bytes(si->encryptedDigest->binary, si->encryptedDigest->length);
-		rz_structured_data_map_add_string(root, "encryptedDigest", bytes->string);
-		rz_asn1_string_free(bytes);
+		if (bytes) {
+			rz_structured_data_map_add_string(root, "encryptedDigest", bytes->string);
+			rz_asn1_string_free(bytes);
+		}
 	}
 
 	if (si->unauthenticatedAttributes.length) {

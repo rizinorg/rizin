@@ -59,6 +59,27 @@ static ut32 clr_max_rows(int count, ...) {
 	return biggest;
 }
 
+static ut8 *read_tilde_table_rows(RzBuffer *b, ut32 rowcount, ut32 rowsize) {
+	if (SZT_MUL_OVFCHK(rowcount, rowsize)) {
+		return NULL;
+	}
+	ut64 total = (ut64)rowsize * rowcount;
+	ut64 bsize = rz_buf_size(b);
+	ut64 cur = rz_buf_tell(b);
+	if (cur > bsize || total > bsize - cur || total > ST64_MAX) {
+		return NULL;
+	}
+	ut8 *rows = calloc(rowcount, rowsize);
+	if (!rows) {
+		return NULL;
+	}
+	if (rz_buf_read(b, rows, total) != (st64)total) {
+		free(rows);
+		return NULL;
+	}
+	return rows;
+}
+
 static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr *clr) {
 	Pe_image_metadata_tilde_header *tilde = clr->tilde;
 
@@ -69,7 +90,8 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 
 	// Header structure
 	ut8 buf[(32 + (8 * 4) + 64 + 64) / 8];
-	if (!rz_buf_read(b, buf, sizeof(buf))) {
+	if (rz_buf_read(b, buf, sizeof(buf)) != sizeof(buf)) {
+		rz_buf_seek(b, o_addr, RZ_BUF_SET);
 		return -1;
 	}
 	PE_READ_STRUCT_FIELD(tilde, Pe_image_metadata_tilde_header, Reserved1, 32);
@@ -111,7 +133,7 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 			continue;
 		}
 
-		if (!rz_buf_read(b, rowcountbuf, sizeof(rowcountbuf))) { // Read row count
+		if (rz_buf_read(b, rowcountbuf, sizeof(rowcountbuf)) != sizeof(rowcountbuf)) { // Read row count
 			goto error;
 		}
 
@@ -322,16 +344,22 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 				index_size + index_sizes.field +
 				index_sizes.methoddef;
 			ut32 rowcount = rowcounts->typedef_;
+			if (!rowcount) {
+				break;
+			}
 
-			ut8 *rows = calloc(rowcount, rowsize);
-			if (!rz_buf_read(b, rows, (st64)rowsize * rowcount)) {
-				free(rows);
+			ut8 *rows = read_tilde_table_rows(b, rowcount, rowsize);
+			if (!rows) {
 				goto error;
 			}
 
 			ut8 *buf = rows;
-			for (int i = 0; i < rowcount; ++i) {
+			for (ut32 i = 0; i < rowcount; ++i) {
 				Pe_image_metadata_typedef *typedef_ = RZ_NEW0(Pe_image_metadata_typedef);
+				if (!typedef_) {
+					free(rows);
+					goto error;
+				}
 
 				PE_READ_STRUCT_FIELD(typedef_, Pe_image_metadata_typedef, flags, 32);
 				buf += 4;
@@ -369,16 +397,22 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 			ut32 rowsize = 4 + 2 + 2 + index_sizes.string +
 				index_sizes.blob + index_sizes.param;
 			ut32 rowcount = rowcounts->methoddef;
+			if (!rowcount) {
+				break;
+			}
 
-			ut8 *rows = calloc(rowcount, rowsize);
-			if (!rz_buf_read(b, rows, (st64)rowsize * rowcount)) {
-				free(rows);
+			ut8 *rows = read_tilde_table_rows(b, rowcount, rowsize);
+			if (!rows) {
 				goto error;
 			}
 
 			ut8 *buf = rows;
-			for (int i = 0; i < rowcount; ++i) {
+			for (ut32 i = 0; i < rowcount; ++i) {
 				Pe_image_metadata_methoddef *methoddef = RZ_NEW0(Pe_image_metadata_methoddef);
+				if (!methoddef) {
+					free(rows);
+					goto error;
+				}
 
 				PE_READ_STRUCT_FIELD(methoddef, Pe_image_metadata_methoddef, rva, 32);
 				PE_READ_STRUCT_FIELD(methoddef, Pe_image_metadata_methoddef, implflags, 16);
@@ -741,7 +775,10 @@ static int read_image_clr_header(RzBuffer *b, ut64 addr, Pe_image_clr_header *he
 		return -1;
 	}
 	ut8 buf[sizeof(Pe_image_clr_header)];
-	rz_buf_read(b, buf, sizeof(buf));
+	if (rz_buf_read(b, buf, sizeof(buf)) != sizeof(buf)) {
+		rz_buf_seek(b, o_addr, RZ_BUF_SET);
+		return -1;
+	}
 	PE_READ_STRUCT_FIELD(header, Pe_image_clr_header, HeaderSize, 32);
 	PE_READ_STRUCT_FIELD(header, Pe_image_clr_header, MajorRuntimeVersion, 16);
 	PE_READ_STRUCT_FIELD(header, Pe_image_clr_header, MinorRuntimeVersion, 16);
@@ -832,15 +869,20 @@ int bin_pe_dotnet_init_metadata(Pe_image_clr *clr, bool big_endian, RzBuffer *b,
 	}
 
 	// read the version string
-	int len = metadata->VersionStringLength; // XXX: dont trust this length
+	ut32 len = metadata->VersionStringLength; // XXX: dont trust this length
 	if (len > 0) {
-		metadata->VersionString = calloc(1, len + 1);
+		ut64 bsize = rz_buf_size(b);
+		if (UT64_ADD_OVFCHK(metadata_directory, 16) || metadata_directory + 16 > bsize ||
+			len > bsize - (metadata_directory + 16) || SZT_ADD_OVFCHK(len, 1)) {
+			goto fail;
+		}
+		metadata->VersionString = calloc(1, (size_t)len + 1);
 		if (!metadata->VersionString) {
 			goto fail;
 		}
 
-		rr = rz_buf_read_at(b, metadata_directory + 16, (ut8 *)(metadata->VersionString), len);
-		if (rr != len) {
+		st64 ver_read = rz_buf_read_at(b, metadata_directory + 16, (ut8 *)(metadata->VersionString), len);
+		if (ver_read != (st64)len) {
 			RZ_LOG_WARN("read (metadata header) - cannot parse version string\n");
 			free(metadata->VersionString);
 			free(metadata);

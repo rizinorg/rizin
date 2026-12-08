@@ -223,6 +223,62 @@ bool test_path_normalize_expand(void) {
 	mu_end;
 }
 
+bool test_asn1_stringify_bits(void) {
+	// 1-byte bitstring with non-zero unused bits must be rejected (no heap underflow)
+	const ut8 invalid_unused[] = { 0x01 };
+	mu_assert_null(rz_asn1_stringify_bits(invalid_unused, sizeof(invalid_unused)),
+		"1-byte bitstring with unused bits should return NULL");
+
+	// Unused-bits octet > 7 is invalid per X.690
+	const ut8 invalid_high_unused[] = { 0x08, 0xff };
+	mu_assert_null(rz_asn1_stringify_bits(invalid_high_unused, sizeof(invalid_high_unused)),
+		"bitstring with >7 unused bits should return NULL");
+
+	// Empty 0-bit bitstring (1 byte, 0 unused bits)
+	const ut8 empty_bits[] = { 0x00 };
+	RzASN1String *s = rz_asn1_stringify_bits(empty_bits, sizeof(empty_bits));
+	mu_assert_notnull(s, "empty bitstring should succeed");
+	mu_assert_streq(s->string, "", "empty bitstring should produce empty string");
+	rz_asn1_string_free(s);
+
+	// Valid DER bitstring (e.g. X.509 keyUsage 01 86)
+	const ut8 valid_bits[] = { 0x01, 0x86 };
+	s = rz_asn1_stringify_bits(valid_bits, sizeof(valid_bits));
+	mu_assert_notnull(s, "valid bitstring should succeed");
+	mu_assert_streq(s->string, "0110000", "valid bitstring should match expected bits");
+	rz_asn1_string_free(s);
+
+	mu_end;
+}
+
+bool test_asn1_stringify_string_and_x509_params(void) {
+	// Leading NUL byte yields empty filtered string -> must return NULL without leaking
+	const ut8 nul_byte[] = { 0x00 };
+	mu_assert_null(rz_asn1_stringify_string(nul_byte, sizeof(nul_byte)),
+		"NUL-only string should return NULL without leaking");
+
+	// Minimal DER X.509 Certificate whose AlgorithmIdentifier has a 1-byte {0x00} parameter:
+	// SEQUENCE { SEQUENCE {}, SEQUENCE { OID 2.5.4.3, OCTET STRING { 0x00 } }, BIT STRING { 0x00, 0xaa } }
+	const ut8 cert_der[] = {
+		0x30, 0x10,
+		0x30, 0x00,
+		0x30, 0x08,
+		0x06, 0x03, 0x55, 0x04, 0x03,
+		0x04, 0x01, 0x00,
+		0x03, 0x02, 0x00, 0xaa
+	};
+	RzX509Certificate *cert = rz_x509_certificate_parse2(cert_der, sizeof(cert_der));
+	mu_assert_notnull(cert, "minimal X.509 cert should parse");
+	mu_assert_notnull(cert->algorithmIdentifier.parameters, "AlgorithmIdentifier parameters should be parsed");
+
+	RzStructuredData *sd = rz_x509_certificate_to_structure(cert);
+	mu_assert_notnull(sd, "X.509 cert to structure should not crash on 1-byte NUL parameter");
+	rz_structured_data_free(sd);
+	rz_x509_certificate_free(cert);
+
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_file_slurp);
 	mu_run_test(test_leading_zeros);
@@ -230,6 +286,8 @@ int all_tests() {
 	mu_run_test(test_getopt_long_option);
 	mu_run_test(test_getopt_reentrant);
 	mu_run_test(test_path_normalize_expand);
+	mu_run_test(test_asn1_stringify_bits);
+	mu_run_test(test_asn1_stringify_string_and_x509_params);
 	return tests_passed != tests_run;
 }
 
