@@ -205,6 +205,44 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	return ret;
 }
 
+static RzStructuredData *art_structure(RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
+
+	ArtObj *ao = bf->o->bin_obj;
+	if (!ao->buf || rz_buf_size(ao->buf) < sizeof(ARTHeader)) {
+		return NULL;
+	}
+	ARTHeader *art = &ao->art;
+
+	RzStructuredData *info = rz_structured_data_new_map();
+	if (!info) {
+		return NULL;
+	}
+
+	RzStructuredData *root = rz_structured_data_map_add_map(info, "art");
+	if (!root) {
+		rz_structured_data_free(info);
+		return NULL;
+	}
+
+	char version[4] = { (char)art->version[0], (char)art->version[1], (char)art->version[2], '\0' };
+	rz_structured_data_map_add_string(root, "version", version);
+	rz_structured_data_map_add_unsigned(root, "image_base", art->image_base, true);
+	rz_structured_data_map_add_unsigned(root, "image_size", art->image_size, true);
+	rz_structured_data_map_add_unsigned(root, "bitmap_offset", art->bitmap_offset, true);
+	rz_structured_data_map_add_unsigned(root, "bitmap_size", art->bitmap_size, true);
+	rz_structured_data_map_add_unsigned(root, "checksum", art->checksum, true);
+	rz_structured_data_map_add_unsigned(root, "oat_file_begin", art->oat_file_begin, true);
+	rz_structured_data_map_add_unsigned(root, "oat_data_begin", art->oat_data_begin, true);
+	rz_structured_data_map_add_unsigned(root, "oat_data_end", art->oat_data_end, true);
+	rz_structured_data_map_add_unsigned(root, "oat_file_end", art->oat_file_end, true);
+	rz_structured_data_map_add_signed(root, "patch_delta", art->patch_delta);
+	rz_structured_data_map_add_unsigned(root, "image_roots", art->image_roots, true);
+	rz_structured_data_map_add_unsigned(root, "compile_pic", art->compile_pic, false);
+
+	return info;
+}
+
 RzBinPlugin rz_bin_plugin_art = {
 	.name = "art",
 	.desc = "Android Runtime",
@@ -220,6 +258,7 @@ RzBinPlugin rz_bin_plugin_art = {
 	.entries = entries,
 	.strings = &strings,
 	.info = &info,
+	.bin_structure = &art_structure,
 };
 
 #ifndef RZ_PLUGIN_INCORE
