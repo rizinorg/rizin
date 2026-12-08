@@ -42,9 +42,17 @@ e asm.seggrn=100
 e asm.seggrn
 s 0x10
 pd 1~[0]
+echo ---
+e asm.seggrn=17
+s 0x20000
+px 1~[0]:1
+pd 1~[0]
 EOF
 EXPECT=<<EOF
 4
 0000:0010
+---
+0001:0000
+0001:0000
 EOF
 RUN
