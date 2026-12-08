@@ -1469,6 +1469,13 @@ bool test_dwarf4_loclists(void) {
 		rz_bin_dwarf_location_free(loc);
 	}
 
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_bin_dwarf_loclists_dump(dw->loclists, dw, &sb);
+	mu_assert_notnull(strstr(rz_strbuf_get(&sb), ".debug_loclists content:"), "loclists dump header");
+	mu_assert_notnull(strstr(rz_strbuf_get(&sb), "0x4013b0"), "loclists dump range");
+	rz_strbuf_fini(&sb);
+
 	rz_bin_dwarf_free(dw);
 	rz_bin_free(bin);
 	rz_io_free(io);
