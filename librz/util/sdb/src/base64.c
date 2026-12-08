@@ -37,7 +37,8 @@ RZ_API char *sdb_encode(const ut8 *bin, int len) {
 RZ_API ut8 *sdb_decode(const char *in, int *len) {
 	ut8 *out;
 	ut32 size;
-	int olen, ilen;
+	int olen;
+	size_t ilen;
 	if (len) {
 		*len = 0;
 	}
@@ -45,18 +46,15 @@ RZ_API ut8 *sdb_decode(const char *in, int *len) {
 		return NULL;
 	}
 	ilen = strlen(in);
-	if (!ilen) {
+	if (!ilen || ilen > (size_t)(INT_MAX / 3 - 16)) {
 		return NULL;
 	}
-	size = (ilen * 3) + 16;
-	if (size < (ut32)ilen) {
-		return NULL;
-	}
+	size = (ut32)((ilen * 3) + 16);
 	out = calloc(1, size);
 	if (!out) {
 		return NULL;
 	}
-	olen = sdb_decode_raw(out, in, ilen);
+	olen = sdb_decode_raw(out, in, (int)ilen);
 	if (olen < 1) {
 		free(out);
 		return NULL;
