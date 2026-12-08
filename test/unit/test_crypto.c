@@ -65,6 +65,9 @@ bool test_base64_decrypt_single_pad(void) {
 	// 1-byte heap buffer containing '=' must not under-read buf[-1].
 	ut8 *data = malloc(1);
 	mu_assert_notnull(data, "alloc");
+	if (!data) {
+		return false;
+	}
 	data[0] = '=';
 	RzCrypto *cry = rz_crypto_new();
 	mu_assert_true(rz_crypto_use(cry, "base64"), "use base64");
