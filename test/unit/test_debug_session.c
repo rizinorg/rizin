@@ -226,6 +226,19 @@ static bool test_session_load_malformed(void) {
 	mu_assert_null(chkpt->arena[0], "invalid-base64 arena rejected");
 	// Undersized snapshot data must be rejected (no snap kept).
 	mu_assert_eq(rz_list_length(chkpt->snaps), 0, "undersized snapshot rejected");
+	// size 0 arena (a->bytes == NULL -> no memcpy(NULL, ..., 0) UB) + duplicate arena (no leak),
+	// plus non-object checkpoint and non-array register/memory entries (no JSON leaks).
+	sdb_set(sdb_ns(db, "registers", true), "0x1", "{\"not\":\"array\"}");
+	sdb_set(sdb_ns(db, "memory", true), "0x1", "{\"not\":\"array\"}");
+	sdb_set(checkpoints_sdb, "0x1", "[1,2,3]");
+	sdb_set(checkpoints_sdb, "0x2",
+		"{\"registers\":["
+		"{\"arena\":0,\"bytes\":\"QUFB\",\"size\":0},"
+		"{\"arena\":0,\"bytes\":\"QUFB\",\"size\":4}],"
+		"\"snaps\":[]}");
+	RzDebugSession *s2 = rz_debug_session_new();
+	rz_debug_session_deserialize(s2, db);
+	rz_debug_session_free(s2);
 	sdb_free(db);
 	rz_debug_session_free(s);
 	mu_end;
