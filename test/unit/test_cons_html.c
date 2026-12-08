@@ -170,6 +170,12 @@ bool test_cons_to_html_truncated_escape() {
 	html = rz_cons_html_filter(cons, "AAAA\x1b[0J", NULL);
 	mu_assert_streq_free(html, "AAAA", "Clear to end at end of input");
 
+	html = rz_cons_html_filter(cons, "\x1b[2J", NULL);
+	mu_assert_streq_free(html, "<hr />", "Clear screen at end of input without stray J");
+
+	html = rz_cons_html_filter(cons, "AA\x1b[2JBB", NULL);
+	mu_assert_streq_free(html, "AA<hr />BB", "Clear screen before text without stray J");
+
 	html = rz_cons_html_filter(cons, "AAAA\x1b[0;0", NULL);
 	mu_assert_notnull(html, "Truncated cursor move");
 	free(html);
