@@ -306,6 +306,10 @@ static bool get_dynamic_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbol>*/ *
 		return true;
 	}
 
+	if (!entry_size) {
+		return true;
+	}
+
 	ut64 offset = Elf_(rz_bin_elf_v2p)(bin, addr);
 	if (offset == UT64_MAX) {
 		return true;
@@ -369,6 +373,9 @@ static bool get_section_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbol>*/ *
 
 static bool get_gnu_debugdata_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbol>*/ *result, RzBinElfSymbolFilter filter, HtUU *set) {
 	// Get symbols from .gnu_debugdata according to https://sourceware.org/gdb/onlinedocs/gdb/MiniDebugInfo.html
+	if (bin->is_gnu_debugdata) {
+		return false;
+	}
 	bool res = false;
 	const RzBinElfSection *gnu_debugdata = Elf_(rz_bin_elf_get_section_with_name)(bin, ".gnu_debugdata");
 	if (!gnu_debugdata) {
@@ -394,7 +401,7 @@ static bool get_gnu_debugdata_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbo
 		.loadaddr = 0,
 		.elf_load_sections = true,
 	};
-	ELFOBJ *debug_data_bin = Elf_(rz_bin_elf_new_buf)(dec_buf, &obj_opts);
+	ELFOBJ *debug_data_bin = Elf_(rz_bin_elf_new_gnu_debugdata_buf)(dec_buf, &obj_opts);
 	if (!debug_data_bin) {
 		goto dec_buf_err;
 	}
