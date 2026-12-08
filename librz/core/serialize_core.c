@@ -39,6 +39,13 @@ static const char *config_exclude_save[] = {
 };
 
 static const char *config_exclude_load[] = {
+	// Exclude command hooks, external programs, symbol/library loaders, and HTTP server
+	// settings from project loading to prevent arbitrary execution and unintended I/O.
+	"bin.dbginfo.debug_file_directory",
+	"bin.dbginfo.debuginfod",
+	"bin.dbginfo.debuginfod_urls",
+	"bin.dbginfo.dwo_path",
+	"bin.libs",
 	"cfg.cpuaffinity", // host/session preference
 	"cfg.editor", // host/session preference
 	"cfg.exit.errorcode", // session-level batch exit code setting
@@ -47,6 +54,31 @@ static const char *config_exclude_load[] = {
 	"cfg.fortunes.file",
 	"cfg.json.status", // session-level JSON status envelope for rzpipe/batch consumers
 	"cfg.user", // host/session preference
+	"cmd.bp",
+	"cmd.cprompt",
+	"cmd.esil.intr",
+	"cmd.esil.ioer",
+	"cmd.esil.mdev",
+	"cmd.esil.step",
+	"cmd.esil.stepout",
+	"cmd.esil.todo",
+	"cmd.esil.trap",
+	"cmd.fcn.delete",
+	"cmd.fcn.new",
+	"cmd.fcn.rename",
+	"cmd.gprompt",
+	"cmd.hexcursor",
+	"cmd.hit",
+	"cmd.load",
+	"cmd.onsyscall",
+	"cmd.open",
+	"cmd.prompt",
+	"cmd.repeat",
+	"cmd.stack",
+	"cmd.times",
+	"cmd.visual",
+	"cmd.vprompt",
+	"dbg.profile",
 	"dir.home",
 	"dir.libs",
 	"dir.magic",
@@ -56,13 +88,28 @@ static const char *config_exclude_load[] = {
 	"dir.source",
 	"dir.tmp",
 	"dir.types",
+	"http.allow",
+	"http.auth",
+	"http.authfile",
+	"http.bind",
+	"http.browser",
+	"http.cors",
+	"http.dirlist",
+	"http.homeroot",
+	"http.logfile",
+	"http.port",
 	"http.root",
+	"http.upget",
+	"http.upload",
+	"http.uri",
 	"log.abortlevel", // host/session logging config
 	"log.colors",
 	"log.events",
 	"log.file", // loading log.file from an external project would redirect host log writes
 	"log.level",
 	"log.show.sources",
+	"pdb.autoload",
+	"pdb.server",
 	"pdb.symstore",
 	"prj.compress", // user save-compression preference
 	"scr.color",
@@ -74,8 +121,10 @@ static const char *config_exclude_load[] = {
 	"scr.html", // session output format; loading true would corrupt plain/pipe output
 	"scr.interactive", // especially relevant for Cutter since it needs this to be false
 	"scr.null", // loading true would silently suppress all subsequent output
+	"scr.pager",
 	"scr.prompt", // especially relevant for rzpipe, otherwise loading a project might break the pipe
 	"scr.rainbow",
+	"scr.tee",
 	"scr.utf8",
 	"scr.utf8.curvy",
 	"ghidra.sleighhome", // also important for Cutter

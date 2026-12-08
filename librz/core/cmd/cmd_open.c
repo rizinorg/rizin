@@ -915,14 +915,24 @@ static RzCmdStatus open_core_file(RzCore *core, const char *filename) {
 		RZ_LOG_ERROR("This command can only be executed on the main task!\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
+	if (RZ_STR_ISEMPTY(filename)) {
+		RZ_LOG_ERROR("Cannot open empty file name\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	char *path = rz_str_dup(filename);
+	if (!path) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_core_task_sync_end(&core->tasks);
 	rz_core_fini(core);
 	rz_core_init(core);
 	rz_core_task_sync_begin(&core->tasks);
-	if (!rz_core_file_open(core, filename, RZ_PERM_R, 0)) {
-		RZ_LOG_ERROR("Cannot open file '%s'\n", filename);
+	if (!rz_core_file_open(core, path, RZ_PERM_R, 0)) {
+		RZ_LOG_ERROR("Cannot open file '%s'\n", path);
+		free(path);
 		return RZ_CMD_STATUS_ERROR;
 	}
+	free(path);
 	ut64 baddr = rz_config_get_i(core->config, "bin.baddr");
 	return bool2status(rz_core_bin_load(core, NULL, baddr));
 }
@@ -1013,7 +1023,7 @@ RZ_IPI RzCmdStatus rz_reopen_binary_handler(RzCore *core, int argc, const char *
 }
 
 RZ_IPI RzCmdStatus rz_reopen_core_handler(RzCore *core, int argc, const char **argv) {
-	if (!core->io || !core->io->desc) {
+	if (!core->io || !core->io->desc || !core->io->desc->uri) {
 		RZ_LOG_ERROR("Could not find current file\n");
 		return RZ_CMD_STATUS_ERROR;
 	}

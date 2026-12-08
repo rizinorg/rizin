@@ -654,6 +654,149 @@ static bool test_project_save_error_status(void) {
 	mu_end;
 }
 
+static bool test_bin_prefix_auto_and_ownership(void) {
+	char *tmp_path = rz_file_temp("rz-binprefix");
+	mu_assert_notnull(tmp_path, "temp path");
+	const ut8 payload[] = { 0x90, 0x90, 0x90, 0xc3 };
+	mu_assert_true(rz_file_dump(tmp_path, payload, (int)sizeof(payload), false), "dump temp file");
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	// Without a loaded binary, bin.prefix=auto must fail cleanly.
+	rz_config_set(core->config, "bin.prefix", "initial");
+	mu_assert_streq(core->bin->prefix, "initial", "initial custom prefix");
+	mu_assert_null(rz_config_set(core->config, "bin.prefix", "auto"), "auto fails without bin->file");
+	mu_assert_streq(core->bin->prefix, "initial", "existing prefix remains valid after failed auto");
+
+	mu_assert_true(rz_core_file_open_load(core, tmp_path, 0, RZ_PERM_R, false), "open temp file");
+	mu_assert_notnull(core->bin->file, "bin->file set");
+	char *orig_file = rz_str_dup(core->bin->file);
+	mu_assert_notnull(orig_file, "dup orig_file");
+
+	mu_assert_notnull(rz_config_set(core->config, "bin.prefix", "auto"), "bin.prefix=auto succeeds");
+	mu_assert_streq(core->bin->file, orig_file, "bin->file must not be mutated in place");
+	mu_assert_notnull(core->bin->prefix, "bin->prefix populated");
+	mu_assert_true(RZ_STR_ISNOTEMPTY(core->bin->prefix), "bin->prefix non-empty");
+	mu_assert_null(strchr(core->bin->prefix, '/'), "bin->prefix is basename without path separator");
+
+	mu_assert_notnull(rz_config_set(core->config, "bin.prefix", ""), "clearing bin.prefix succeeds");
+	mu_assert_null(core->bin->prefix, "clearing bin.prefix sets NULL");
+
+	free(orig_file);
+	rz_core_free(core);
+	rz_file_rm(tmp_path);
+	free(tmp_path);
+	mu_end;
+}
+
+static bool test_reopen_core_ooc(void) {
+	char *tmp_path = rz_file_temp("rz-ooc");
+	mu_assert_notnull(tmp_path, "temp path");
+	const ut8 payload[] = { 0x90, 0x90, 0x90, 0xc3 };
+	mu_assert_true(rz_file_dump(tmp_path, payload, (int)sizeof(payload), false), "dump temp file");
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, tmp_path, 0, RZ_PERM_R, false), "open temp file");
+	mu_assert_notnull(core->io->desc, "io desc");
+	mu_assert_streq(core->io->desc->uri, tmp_path, "initial uri");
+
+	// Reopening via ooc calls rz_core_fini(core) before rz_core_file_open(); must not UAF desc->uri.
+	rz_core_task_sync_begin(&core->tasks);
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "ooc"), RZ_CMD_STATUS_OK, "ooc succeeds without UAF");
+	mu_assert_notnull(core->io->desc, "io desc after ooc");
+	mu_assert_streq(core->io->desc->uri, tmp_path, "uri preserved after ooc");
+	rz_core_task_sync_end(&core->tasks);
+
+	rz_core_free(core);
+	rz_file_rm(tmp_path);
+	free(tmp_path);
+	mu_end;
+}
+
+static bool test_serialize_core_config_exclude_load(void) {
+	RzCore *src_core = rz_core_new();
+	mu_assert_notnull(src_core, "src_core");
+
+	Sdb *db = sdb_new0();
+	mu_assert_notnull(db, "db");
+	rz_serialize_core_save(db, src_core, NULL);
+	rz_core_free(src_core);
+
+	Sdb *cfg_db = sdb_ns(db, "config", false);
+	mu_assert_notnull(cfg_db, "config ns");
+
+	// Non-excluded config key must still load normally.
+	sdb_set(cfg_db, "asm.bits", "32");
+
+	// Security-sensitive config keys must NOT be applied from serialized project data.
+	static const struct {
+		const char *key;
+		const char *malicious;
+	} excluded_cases[] = {
+		{ "cmd.prompt", "!id" },
+		{ "cmd.open", "!id" },
+		{ "cmd.load", "!id" },
+		{ "cmd.hit", "!id" },
+		{ "cmd.bp", "!id" },
+		{ "cmd.onsyscall", "!id" },
+		{ "cmd.fcn.new", "!id" },
+		{ "cmd.fcn.delete", "!id" },
+		{ "cmd.fcn.rename", "!id" },
+		{ "cmd.visual", "!id" },
+		{ "cmd.vprompt", "!id" },
+		{ "cmd.cprompt", "!id" },
+		{ "cmd.gprompt", "!id" },
+		{ "cmd.stack", "!id" },
+		{ "cmd.times", "!id" },
+		{ "cmd.esil.step", "!id" },
+		{ "cmd.esil.intr", "!id" },
+		{ "scr.pager", "/bin/sh" },
+		{ "scr.tee", "/tmp/pwned" },
+		{ "dbg.profile", "/tmp/evil.rr2" },
+		{ "pdb.server", "http://127.0.0.1:9999/symbols" },
+		{ "pdb.autoload", "true" },
+		{ "bin.libs", "true" },
+		{ "bin.dbginfo.debuginfod", "true" },
+		{ "bin.dbginfo.debuginfod_urls", "http://127.0.0.1:9999/" },
+		{ "bin.dbginfo.dwo_path", "/tmp/evil.dwo" },
+		{ "http.bind", "0.0.0.0" },
+		{ "http.browser", "/bin/sh" },
+		{ "http.cors", "true" },
+		{ "http.upload", "true" },
+	};
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded_cases); i++) {
+		sdb_set(cfg_db, excluded_cases[i].key, excluded_cases[i].malicious);
+	}
+
+	RzCore *dst_core = rz_core_new();
+	mu_assert_notnull(dst_core, "dst_core");
+
+	char *defaults[RZ_ARRAY_SIZE(excluded_cases)];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded_cases); i++) {
+		defaults[i] = rz_config_get_as_string(dst_core->config, excluded_cases[i].key);
+		mu_assert_notnull(defaults[i], excluded_cases[i].key);
+		mu_assert_true(RZ_STR_NE(defaults[i], excluded_cases[i].malicious), excluded_cases[i].key);
+	}
+
+	mu_assert_true(rz_serialize_core_load(db, dst_core, false, NULL, NULL), "rz_serialize_core_load");
+	mu_assert_eq(rz_config_get_i(dst_core->config, "asm.bits"), 32, "non-excluded key loaded");
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded_cases); i++) {
+		char *after = rz_config_get_as_string(dst_core->config, excluded_cases[i].key);
+		mu_assert_notnull(after, excluded_cases[i].key);
+		mu_assert_streq(after, defaults[i], excluded_cases[i].key);
+		free(after);
+		free(defaults[i]);
+	}
+
+	sdb_free(db);
+	rz_core_free(dst_core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -672,6 +815,9 @@ int all_tests() {
 	mu_run_test(test_type_and_signature_cmd_status);
 	mu_run_test(test_il_step_max_and_status);
 	mu_run_test(test_project_save_error_status);
+	mu_run_test(test_bin_prefix_auto_and_ownership);
+	mu_run_test(test_reopen_core_ooc);
+	mu_run_test(test_serialize_core_config_exclude_load);
 	return tests_passed != tests_run;
 }
 

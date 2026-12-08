@@ -169,6 +169,53 @@ bool test_rz_project_load_and_compressed_overwrite(void) {
 	mu_end;
 }
 
+bool test_rz_inflate_need_dict_and_truncated(void) {
+	// Zlib stream with FDICT bit set (0x78 0xbb, (0x78 << 8 | 0xbb) % 31 == 0) + 4-byte dictid.
+	// inflate() returns Z_NEED_DICT (2 > 0), which must fail immediately instead of looping forever.
+	const ut8 need_dict[] = { 0x78, 0xbb, 0x00, 0x00, 0x00, 0x01 };
+	int dst_len = -1;
+	ut8 *out = rz_inflate(need_dict, (int)sizeof(need_dict), NULL, &dst_len);
+	mu_assert_null(out, "Z_NEED_DICT zlib stream must return NULL");
+
+	RzBuffer *src_buf = rz_buf_new_with_bytes(need_dict, sizeof(need_dict));
+	RzBuffer *dst_buf = rz_buf_new_empty(0);
+	mu_assert_notnull(src_buf, "src_buf");
+	mu_assert_notnull(dst_buf, "dst_buf");
+	mu_assert_false(rz_inflate_buf(src_buf, dst_buf, 64, NULL), "Z_NEED_DICT must fail in rz_inflate_buf");
+	rz_buf_free(src_buf);
+	rz_buf_free(dst_buf);
+
+	// Truncated zlib stream (returns Z_BUF_ERROR).
+	const ut8 truncated[] = { 0x78, 0x9c, 0x03 };
+	out = rz_inflate(truncated, (int)sizeof(truncated), NULL, &dst_len);
+	mu_assert_null(out, "truncated zlib stream must return NULL");
+
+	mu_end;
+}
+
+bool test_rz_inflate_geometric_growth(void) {
+	// Highly compressible 64 KiB payload forces multiple geometric buffer doublings.
+	const int plain_len = 64 * 1024;
+	ut8 *plain = calloc(1, (size_t)plain_len);
+	mu_assert_notnull(plain, "alloc plain");
+
+	int comp_len = 0;
+	ut8 *comp = rz_deflate(plain, plain_len, NULL, &comp_len);
+	mu_assert_notnull(comp, "deflate 64 KiB");
+	mu_assert_true(comp_len > 0 && comp_len < 1024, "compressed payload is small");
+
+	int out_len = 0;
+	ut8 *out = rz_inflate(comp, comp_len, NULL, &out_len);
+	mu_assert_notnull(out, "inflate 64 KiB");
+	mu_assert_eq(out_len, plain_len, "inflated length matches");
+	mu_assert_memeq(out, plain, (size_t)plain_len, "inflated content matches");
+
+	free(out);
+	free(comp);
+	free(plain);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_inflate);
 	mu_run_test(test_rz_deflate);
@@ -176,6 +223,8 @@ int all_tests() {
 	mu_run_test(test_rz_deflate_buf);
 	mu_run_test(test_rz_file_deflate_inflate_truncates_dst);
 	mu_run_test(test_rz_project_load_and_compressed_overwrite);
+	mu_run_test(test_rz_inflate_need_dict_and_truncated);
+	mu_run_test(test_rz_inflate_geometric_growth);
 
 	return tests_passed != tests_run;
 }

@@ -624,6 +624,7 @@ static ut8 read_module_tail_bytes(RzFlirtModule *module, ParseStatus *b) {
 		}
 		rz_list_append(tail_bytes, tail_byte);
 		sig_dbg("dbg: read tail byte: %04X: %02X\n", tail_byte->offset, tail_byte->value);
+		tail_byte = NULL;
 	}
 
 	module->tail_bytes = tail_bytes;
@@ -716,6 +717,7 @@ static ut8 read_module_referenced_functions(RzFlirtModule *module, ParseStatus *
 		}
 		rz_list_append(module->referenced_functions, ref_function);
 		sig_dbg("dbg: (REF: %04X: %s)\n", ref_function->offset, ref_function->name);
+		ref_function = NULL;
 	}
 
 	return true;
@@ -737,6 +739,10 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 
 	do {
 		function = RZ_NEW0(RzFlirtFunction);
+		if (!function) {
+			RZ_LOG_ERROR("FLIRT: failed to allocate RzFlirtFunction.\n");
+			goto err_exit;
+		}
 		if (b->version >= 9) { // seems like version 9 introduced some larger offsets
 			offset += read_multiple_bytes(b); // offsets are dependent of the previous ones
 			if (is_status_err_or_eof(b)) {
@@ -791,6 +797,7 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 		sig_dbg("dbg: %04X: %s \n", function->offset, function->name);
 		*flags = current_byte;
 		rz_list_append(module->public_functions, function);
+		function = NULL;
 	} while (*flags & IDASIG_PARSE_MORE_PUBLIC_NAMES);
 
 	return true;
@@ -864,6 +871,7 @@ static ut8 parse_leaf(ParseStatus *b, RzFlirtNode *node) {
 			}
 
 			rz_list_append(node->module_list, module);
+			module = NULL;
 		} while (flags & IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC);
 	} while (flags & IDASIG_PARSE_MORE_MODULES); // same prefix but different crc
 
@@ -976,6 +984,7 @@ static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
 			goto err_exit; // parse child nodes
 		}
 		rz_list_append(root_node->child_list, node);
+		node = NULL;
 	}
 	return true;
 err_exit:
