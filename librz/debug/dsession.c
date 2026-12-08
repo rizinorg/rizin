@@ -475,6 +475,7 @@ static bool deserialize_memory_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *reg_json = rz_json_parse(json_str);
 	if (!reg_json || reg_json->type != RZ_JSON_ARRAY) {
+		rz_json_free(reg_json);
 		free(json_str);
 		return true;
 	}
@@ -525,6 +526,7 @@ static bool deserialize_registers_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *reg_json = rz_json_parse(json_str);
 	if (!reg_json || reg_json->type != RZ_JSON_ARRAY) {
+		rz_json_free(reg_json);
 		free(json_str);
 		return true;
 	}
@@ -574,6 +576,7 @@ static bool deserialize_checkpoints_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *chkpt_json = rz_json_parse(json_str);
 	if (!chkpt_json || chkpt_json->type != RZ_JSON_OBJECT) {
+		rz_json_free(chkpt_json);
 		free(json_str);
 		return true;
 	}
@@ -609,6 +612,7 @@ static bool deserialize_checkpoints_cb(void *user, const SdbKv *kv) {
 		int declen = 0;
 		ut8 *bytes = sdb_decode(baby->str_value, &declen);
 		if (!bytes || declen < 1) {
+			free(bytes);
 			continue;
 		}
 
@@ -619,7 +623,10 @@ static bool deserialize_checkpoints_cb(void *user, const SdbKv *kv) {
 		}
 
 		const size_t max_copy = RZ_MIN(a->size, declen);
-		memcpy(a->bytes, bytes, max_copy);
+		if (a->bytes && max_copy > 0) {
+			memcpy(a->bytes, bytes, max_copy);
+		}
+		rz_reg_arena_free(checkpoint.arena[arena]);
 		checkpoint.arena[arena] = a;
 		free(bytes);
 	}
