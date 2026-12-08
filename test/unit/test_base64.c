@@ -25,6 +25,7 @@ bool test_rz_base64_decode_invalid(void) {
 	int status = rz_base64_decode(hello, "\x01\x02\x03\x04\x00", -1);
 	// Returns the length of the decoded string, 0 == invalid input.
 	mu_assert_eq(status, -1, "invalid base64 decoding");
+	mu_assert_eq(rz_base64_decode(hello, "\x80\xff", 2), -1, "high-bit bytes rejected");
 	free(hello);
 
 	unsigned char *foo1, *foo2;

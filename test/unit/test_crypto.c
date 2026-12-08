@@ -61,11 +61,33 @@ bool test_base16_decrypt_odd(void) {
 	mu_end;
 }
 
+bool test_base64_decrypt_single_pad(void) {
+	// 1-byte heap buffer containing '=' must not under-read buf[-1].
+	ut8 *data = malloc(1);
+	mu_assert_notnull(data, "alloc");
+	data[0] = '=';
+	RzCrypto *cry = rz_crypto_new();
+	mu_assert_true(rz_crypto_use(cry, "base64"), "use base64");
+	mu_assert_true(rz_crypto_set_key(cry, NULL, 0, 0, RZ_CRYPTO_DIR_DECRYPT), "set key");
+	mu_assert_true(rz_crypto_update(cry, data, 1), "update");
+	mu_assert_true(rz_crypto_update(cry, (const ut8 *)"YQ==", 4), "update 2-pad");
+	mu_assert_true(rz_crypto_update(cry, (const ut8 *)"YWI=", 4), "update 1-pad");
+	mu_assert_true(rz_crypto_update(cry, (const ut8 *)"YWJj", 4), "update 0-pad");
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "base16"), "use base16 encrypt");
+	mu_assert_true(rz_crypto_set_key(cry, NULL, 0, 0, RZ_CRYPTO_DIR_ENCRYPT), "set encrypt");
+	mu_assert_true(rz_crypto_update(cry, (const ut8 *)"AB", 2), "base16 encrypt");
+	rz_crypto_free(cry);
+	free(data);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_use);
 	mu_run_test(test_multi_use);
 	mu_run_test(test_base16_decrypt_unterminated);
 	mu_run_test(test_base16_decrypt_odd);
+	mu_run_test(test_base64_decrypt_single_pad);
 	return tests_passed != tests_run;
 }
 

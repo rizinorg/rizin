@@ -40,7 +40,7 @@ static const char cb64[] =
  * \brief Function for mapping symbol to 6-bit index.
  */
 static size_t cd64(int c) {
-	if (isdigit(c)) {
+	if (c >= '0' && c <= '9') {
 		return 52 + c - '0';
 	} else if (c >= 'A' && c <= 'Z') {
 		return c - 'A';
@@ -100,7 +100,7 @@ static void unpack_from6(ut8 dest[3], const ut8 src[4]) {
  * returns \false.
  */
 static bool is_base64(int c) {
-	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || isdigit(c) ||
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
 		c == '+' || c == '/';
 }
 
