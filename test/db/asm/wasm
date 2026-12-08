@@ -130,3 +130,7 @@ d "i16x8.narrow_i32x4_s" fd8501
 d "i16x8.narrow_i32x4_u" fd8601
 d "i32x4.abs" fda001
 d "i8x16.bitmask" fd64
+d "invalid;f32.neg;i64.div_u;i64.div_u;i64.div_u;trap;nop;block (result ?);if (result ?);invalid;invalid;invalid;invalid;invalid;end;invalid" fd8c808080000102030405060708090a0b0c
+d "v128.const 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10" fd0c0102030405060708090a0b0c0d0e0f10
+d "invalid;f32.div;trap" fd9500
+d "i8x16.extract_lane_s 1" fd950001
