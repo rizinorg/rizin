@@ -24,6 +24,7 @@ typedef struct dwarf_context_t {
 	RzBinDWARF *dw;
 	HtUP /*<ut64, String *>*/ *str_escaped;
 	ut32 byte_bits; ///< bits of DW_AT_byte_size's byte (the addressable unit), a multiple of CHAR_BIT
+	RzSetU *functions_in_progress;
 } DwContext;
 
 /**
@@ -1623,8 +1624,9 @@ static bool function_children_parse(
 				ctx->analysis->typedb, v.prefer_name, rz_type_clone_shallow(v.type));
 			rz_type_callable_arg_add(callable, arg);
 		}
-		RzAnalysisDwarfVariable *ptr = rz_vector_push(&fn->variables, &v);
-		ht_up_insert(ctx->analysis->debug_info->variable_by_offset, v.offset, ptr);
+		if (!rz_vector_push(&fn->variables, &v)) {
+			goto loop_end;
+		}
 		continue;
 	loop_end:
 		variable_fini(&v);
@@ -1659,10 +1661,14 @@ static bool function_from_die(
 	if (rz_bin_dwarf_die_get_attr(die, DW_AT_declaration)) {
 		return true; /* just declaration skip */
 	}
+	if (rz_set_u_contains(ctx->functions_in_progress, die->offset)) {
+		return false;
+	}
 	RzAnalysisDwarfFunction *fcn = RZ_NEW0(RzAnalysisDwarfFunction);
 	if (!fcn) {
-		goto cleanup;
+		return false;
 	}
+	rz_set_u_add(ctx->functions_in_progress, die->offset);
 	fcn->offset = die->offset;
 	RZ_LOG_DEBUG("DWARF function parsing [0x%" PFMT64x "]\n", die->offset);
 	RzBinDwarfAttr *attr;
@@ -1772,8 +1778,14 @@ static bool function_from_die(
 			goto cleanup;
 		}
 	}
+	RzAnalysisDwarfVariable *var;
+	rz_vector_foreach (&fcn->variables, var) {
+		ht_up_insert(ctx->analysis->debug_info->variable_by_offset, var->offset, var);
+	}
+	rz_set_u_delete(ctx->functions_in_progress, die->offset);
 	return true;
 cleanup:
+	rz_set_u_delete(ctx->functions_in_progress, die->offset);
 	RZ_LOG_ERROR("Failed to parse function %s at 0x%" PFMT64x "\n", fcn->prefer_name, die->offset);
 	function_free(fcn);
 	return false;
@@ -1868,10 +1880,15 @@ static void die_parse(DwContext *ctx, RzBinDwarfDie *die) {
 	}
 }
 
-static RzBinDwarfDie *die_next(RzBinDwarfDie *die, RzBinDWARF *dw) {
-	return (die->sibling > die->offset)
-		? ht_up_find(dw->info->die_by_offset, die->sibling, NULL)
-		: die + 1;
+static RzBinDwarfDie *die_next(RzBinDwarfDie *die, RzBinDwarfCompUnit *unit, RzBinDWARF *dw) {
+	if (die->sibling > die->offset) {
+		RzBinDwarfDie *next = ht_up_find(dw->info->die_by_offset, die->sibling, NULL);
+		if (next && next->index > die->index && next->index < rz_vector_len(&unit->dies) &&
+			rz_vector_index_ptr(&unit->dies, next->index) == next) {
+			return next;
+		}
+	}
+	return die + 1;
 }
 
 static RzBinDwarfDie *die_end(RzBinDwarfCompUnit *unit) {
@@ -1897,9 +1914,15 @@ RZ_API void rz_analysis_dwarf_preprocess_info(
 		.analysis = analysis,
 		.dw = dw,
 		.str_escaped = ht_up_new(NULL, (HtUPFreeValue)String_free),
+		.functions_in_progress = rz_set_u_new(),
 		.unit = NULL,
 		.byte_bits = dwarf_byte_bits(analysis),
 	};
+	if (!ctx.str_escaped || !ctx.functions_in_progress) {
+		ht_up_free(ctx.str_escaped);
+		rz_set_u_free(ctx.functions_in_progress);
+		return;
+	}
 	RzBinDwarfCompUnit *unit;
 	rz_vector_foreach (&dw->info->units, unit) {
 		if (rz_vector_empty(&unit->dies)) {
@@ -1908,12 +1931,13 @@ RZ_API void rz_analysis_dwarf_preprocess_info(
 		ctx.unit = unit;
 		for (RzBinDwarfDie *die = rz_vector_head(&unit->dies);
 			die && die < die_end(unit);
-			die = die_next(die, dw)) {
+			die = die_next(die, unit, dw)) {
 
 			die_parse(&ctx, die);
 		}
 	}
 	ht_up_free(ctx.str_escaped);
+	rz_set_u_free(ctx.functions_in_progress);
 }
 
 #define SWAP(T, a, b) \
