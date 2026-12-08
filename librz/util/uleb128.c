@@ -30,6 +30,8 @@ RZ_API const ut8 *rz_uleb128(const ut8 *data, int datalen, RZ_NULLABLE ut64 *v, 
 					if (error) {
 						*error = rz_str_newf("rz_uleb128: undefined behaviour in %d shift on ut32\n", (int)s);
 					}
+					// already reported, avoid overwriting (and leaking) the error below
+					malformed_uleb = false;
 					break;
 				} else {
 					sum |= ((ut64)(c & 0x7f) << s);

@@ -1,13 +1,19 @@
+// SPDX-FileCopyrightText: 2026 deroad <deroad@kumo.xn--q9jyb4c>
 // SPDX-FileCopyrightText: 2023 Florian Märkl <info@florianmaerkl.de>
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_types.h>
 #include "mach0_defines.h"
 
+// the low byte of cpusubtype identifies the cpu subtype, the other bits are capabilities
+#define CPU_SUBTYPE_ID_MASK 0xff
+
 /**
- * String representation of MACH0_PLATFORM_* values, e.g. from LC_BUILD_VERSION load command
+ * \brief String representation of MACH0_PLATFORM_* values, e.g. from LC_BUILD_VERSION load command
+ * \param platform Platform value (MACH0_PLATFORM_*)
+ * \return The name of the platform, or "unknown"
  */
-RZ_API RZ_NONNULL const char *rz_mach0_platform_to_string(ut32 platform) {
+RZ_IPI RZ_NONNULL const char *rz_mach0_platform_to_string(ut32 platform) {
 	switch (platform) {
 	case MACH0_PLATFORM_MACOS:
 		return "macOS";
@@ -39,9 +45,11 @@ RZ_API RZ_NONNULL const char *rz_mach0_platform_to_string(ut32 platform) {
 }
 
 /**
- * String representation of CPU_TYPE_* values
+ * \brief String representation of CPU_TYPE_* values
+ * \param cputype CPU type (CPU_TYPE_*)
+ * \return The name of the cpu type, or "unknown"
  */
-RZ_API RZ_NONNULL const char *rz_mach0_cputype_to_string(ut32 cputype) {
+RZ_IPI RZ_NONNULL const char *rz_mach0_cputype_to_string(ut32 cputype) {
 	switch (cputype) {
 	case CPU_TYPE_VAX:
 		return "vax";
@@ -75,9 +83,12 @@ RZ_API RZ_NONNULL const char *rz_mach0_cputype_to_string(ut32 cputype) {
 }
 
 /**
- * String representation of CPU_SUBTYPE_* values as part of their \p cputype (CPU_TYPE_*)
+ * \brief String representation of CPU_SUBTYPE_* values as part of their \p cputype (CPU_TYPE_*)
+ * \param cputype CPU type (CPU_TYPE_*) the subtype belongs to
+ * \param cpusubtype CPU subtype (CPU_SUBTYPE_*)
+ * \return The name of the cpu subtype, or a string describing it as unknown
  */
-RZ_API RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cpusubtype) {
+RZ_IPI RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cpusubtype) {
 	switch (cputype) {
 	case CPU_TYPE_VAX:
 		switch (cpusubtype) {
@@ -127,32 +138,32 @@ RZ_API RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cp
 		default: return "Unknown i386 subtype";
 		}
 	case CPU_TYPE_X86_64:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_X86_64_ALL: return "x86 64 all";
 		case CPU_SUBTYPE_X86_ARCH1: return "x86 arch 1";
 		default: return "Unknown x86 subtype";
 		}
 	case CPU_TYPE_MC88000:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_MC88000_ALL: return "all";
 		case CPU_SUBTYPE_MC88100: return "mc88100";
 		case CPU_SUBTYPE_MC88110: return "mc88110";
 		default: return "Unknown mc88000 subtype";
 		}
 	case CPU_TYPE_MC98000:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_MC98000_ALL: return "all";
 		case CPU_SUBTYPE_MC98601: return "mc98601";
 		default: return "Unknown mc98000 subtype";
 		}
 	case CPU_TYPE_HPPA:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_HPPA_7100: return "hppa7100";
 		case CPU_SUBTYPE_HPPA_7100LC: return "hppa7100LC";
 		default: return "Unknown HPPA subtype";
 		}
 	case CPU_TYPE_ARM64:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_ARM64_ALL: return "all";
 		case CPU_SUBTYPE_ARM64_V8: return "arm64v8";
 		case CPU_SUBTYPE_ARM64E: return "arm64e";
@@ -161,7 +172,7 @@ RZ_API RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cp
 	case CPU_TYPE_ARM64_32:
 		return "arm64_32";
 	case CPU_TYPE_ARM:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_ARM_ALL:
 			return "all";
 		case CPU_SUBTYPE_ARM_V4T:
@@ -185,16 +196,16 @@ RZ_API RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cp
 		case CPU_SUBTYPE_ARM_V7EM:
 			return "v7em";
 		default:
-			eprintf("Unknown arm subtype %d\n", cpusubtype & 0xff);
+			RZ_LOG_WARN("mach0: unknown arm subtype %d\n", cpusubtype & CPU_SUBTYPE_ID_MASK);
 			return "unknown arm subtype";
 		}
 	case CPU_TYPE_SPARC:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_SPARC_ALL: return "all";
 		default: return "Unknown sparc subtype";
 		}
 	case CPU_TYPE_MIPS:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_MIPS_ALL: return "all";
 		case CPU_SUBTYPE_MIPS_R2300: return "r2300";
 		case CPU_SUBTYPE_MIPS_R2600: return "r2600";
@@ -206,14 +217,14 @@ RZ_API RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cp
 		default: return "Unknown mips subtype";
 		}
 	case CPU_TYPE_I860:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_I860_ALL: return "all";
 		case CPU_SUBTYPE_I860_860: return "860";
 		default: return "Unknown i860 subtype";
 		}
 	case CPU_TYPE_POWERPC:
 	case CPU_TYPE_POWERPC64:
-		switch (cpusubtype & 0xff) {
+		switch (cpusubtype & CPU_SUBTYPE_ID_MASK) {
 		case CPU_SUBTYPE_POWERPC_ALL: return "all";
 		case CPU_SUBTYPE_POWERPC_601: return "601";
 		case CPU_SUBTYPE_POWERPC_602: return "602";
@@ -234,9 +245,11 @@ RZ_API RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cp
 }
 
 /**
- * String representation of a tool identifier from a LC_BUILD_VERSION load command
+ * \brief String representation of a tool identifier from a LC_BUILD_VERSION load command
+ * \param tool Tool identifier (TOOL_*)
+ * \return The name of the tool, or "unknown"
  */
-RZ_API RZ_NONNULL const char *rz_mach0_build_version_tool_to_string(ut32 tool) {
+RZ_IPI RZ_NONNULL const char *rz_mach0_build_version_tool_to_string(ut32 tool) {
 	switch (tool) {
 	case 1:
 		return "clang";

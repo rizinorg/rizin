@@ -43,7 +43,7 @@ static bool check_buffer(RzBuffer *buf) {
 }
 
 static void free_xtr(void *xtr_obj) {
-	rz_bin_fatmach0_free((struct rz_bin_fatmach0_obj_t *)xtr_obj);
+	fatmach0_free((struct fatmach0_obj_t *)xtr_obj);
 }
 
 static void destroy(RzBin *bin) {
@@ -51,7 +51,7 @@ static void destroy(RzBin *bin) {
 }
 
 static bool load(RzBin *bin) {
-	return ((bin->cur->xtr_obj = rz_bin_fatmach0_new(bin->file)) != NULL);
+	return ((bin->cur->xtr_obj = fatmach0_new(bin->file)) != NULL);
 }
 
 static int size(RzBin *bin) {
@@ -72,8 +72,8 @@ static inline void fill_metadata_info_from_hdr(RzBinXtrMetadata *meta, struct MA
 // XXX deprecate
 static RzBinXtrData *extract(RzBin *bin, int idx) {
 	int narch;
-	struct rz_bin_fatmach0_obj_t *fb = bin->cur->xtr_obj;
-	struct rz_bin_fatmach0_arch_t *arch = rz_bin_fatmach0_extract(fb, idx, &narch);
+	struct fatmach0_obj_t *fb = bin->cur->xtr_obj;
+	struct fatmach0_arch_t *arch = fatmach0_extract(fb, idx, &narch);
 	if (!arch) {
 		return NULL;
 	}
@@ -103,11 +103,11 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 	rz_return_val_if_fail(bin && bin->cur, NULL);
 
 	if (!bin->cur->xtr_obj) {
-		bin->cur->xtr_obj = rz_bin_fatmach0_from_buffer_new(b);
+		bin->cur->xtr_obj = fatmach0_from_buffer_new(b);
 	}
 	int narch;
-	struct rz_bin_fatmach0_obj_t *fb = bin->cur->xtr_obj;
-	struct rz_bin_fatmach0_arch_t *arch = rz_bin_fatmach0_extract(fb, idx, &narch);
+	struct fatmach0_obj_t *fb = bin->cur->xtr_obj;
+	struct fatmach0_arch_t *arch = fatmach0_extract(fb, idx, &narch);
 	if (!arch) {
 		return NULL;
 	}

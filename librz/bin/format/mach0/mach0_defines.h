@@ -174,7 +174,12 @@ enum LoadCommandType {
 	LC_BUILD_VERSION = 0x00000032u,
 	LC_DYLD_EXPORTS_TRIE = 0x80000033u,
 	LC_DYLD_CHAINED_FIXUPS = 0x80000034u,
-	LC_KEXT = 0x80000035u, /* TODO: get the right name */
+	LC_FILESET_ENTRY = 0x80000035u,
+	LC_ATOM_INFO = 0x00000036u,
+	LC_FUNCTION_VARIANTS = 0x00000037u,
+	LC_FUNCTION_VARIANT_FIXUPS = 0x00000038u,
+	LC_TARGET_TRIPLE = 0x00000039u,
+	LC_LAZY_LOAD_DYLIB_INFO = 0x0000003Au,
 	/*
 Load command 9
        cmd LC_BUILD_VERSION
@@ -953,6 +958,50 @@ struct fvmfile_command {
 	uint32_t header_addr;
 };
 
+struct note_command {
+	uint32_t cmd;
+	uint32_t cmdsize;
+	char data_owner[16];
+	uint64_t offset;
+	uint64_t size;
+};
+
+struct target_triple_command {
+	uint32_t cmd;
+	uint32_t cmdsize;
+	uint32_t triple; ///< target triple string (e.g. "arm64e-apple-macosx15.0.0")
+};
+
+/**
+ * Layout of LC_LOAD_DYLIB and LC_LOAD_WEAK_DYLIB since macOS 15 / iOS 18, recognized by
+ * nameoff == DYLIB_USE_NAME_OFFSET and marker == DYLIB_USE_MARKER (marker is in place of dylib.timestamp).
+ */
+struct dylib_use_command {
+	uint32_t cmd;
+	uint32_t cmdsize;
+	uint32_t nameoff;
+	uint32_t marker;
+	uint32_t current_version;
+	uint32_t compat_version;
+	uint32_t flags; ///< DYLIB_USE_* flags
+};
+
+#define DYLIB_USE_WEAK_LINK    0x01
+#define DYLIB_USE_REEXPORT     0x02
+#define DYLIB_USE_UPWARD       0x04
+#define DYLIB_USE_DELAYED_INIT 0x08
+#define DYLIB_USE_MARKER       0x1a741800
+#define DYLIB_USE_NAME_OFFSET  28
+
+struct fileset_entry_command {
+	uint32_t cmd;
+	uint32_t cmdsize;
+	uint64_t vmaddr;
+	uint64_t fileoff;
+	uint32_t entry_id;
+	uint32_t reserved;
+};
+
 struct tlv_descriptor_32 {
 	uint32_t thunk;
 	uint32_t key;
@@ -1453,7 +1502,15 @@ struct rz_dyld_chained_starts_in_segment {
 	ut64 segment_offset;
 	ut32 max_valid_pointer;
 	ut16 page_count;
-	ut16 *page_start;
+	ut16 *page_start; ///< offset of the first pointer of each page, DYLD_CHAINED_PTR_START_NONE or index into chain_starts when DYLD_CHAINED_PTR_START_MULTI is set
+	ut16 chain_starts_count;
+	ut16 *chain_starts; ///< list of starts of the pages with multiple starts (32 bit formats); the last start of a page has DYLD_CHAINED_PTR_START_LAST set
+};
+
+struct dyld_chained_starts_offsets {
+	ut32 pointer_format; ///< DYLD_CHAINED_PTR_32_FIRMWARE
+	ut32 starts_count; ///< number of starts in array
+	// followed by ut32 chain_starts[starts_count];
 };
 
 enum {
@@ -1463,15 +1520,20 @@ enum {
 };
 
 enum {
-	DYLD_CHAINED_PTR_ARM64E = 1,
-	DYLD_CHAINED_PTR_64 = 2,
+	DYLD_CHAINED_PTR_ARM64E = 1, ///< stride 8, unauth target is a virtual address
+	DYLD_CHAINED_PTR_64 = 2, ///< target is a virtual address
 	DYLD_CHAINED_PTR_32 = 3,
 	DYLD_CHAINED_PTR_32_CACHE = 4,
 	DYLD_CHAINED_PTR_32_FIRMWARE = 5,
-	DYLD_CHAINED_PTR_64_OFFSET = 6,
-	DYLD_CHAINED_PTR_ARM64E_KERNEL = 7,
+	DYLD_CHAINED_PTR_64_OFFSET = 6, ///< target is an offset from the base virtual address (vm offset)
+	DYLD_CHAINED_PTR_ARM64E_OFFSET = 7, ///< old name of DYLD_CHAINED_PTR_ARM64E_KERNEL
+	DYLD_CHAINED_PTR_ARM64E_KERNEL = 7, ///< stride 4, unauth target is an offset from the base virtual address
 	DYLD_CHAINED_PTR_64_KERNEL_CACHE = 8,
-	DYLD_CHAINED_PTR_ARM64E_USERLAND24 = 12,
+	DYLD_CHAINED_PTR_ARM64E_USERLAND = 9, ///< stride 8, unauth target is an offset from the base virtual address
+	DYLD_CHAINED_PTR_ARM64E_FIRMWARE = 10, ///< stride 4, unauth target is a virtual address
+	DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE = 11, ///< stride 1, x86_64 kernel caches
+	DYLD_CHAINED_PTR_ARM64E_USERLAND24 = 12, ///< stride 8, unauth target is an offset from the base virtual address, 24-bit bind
+	DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE = 13, ///< stride 8, regular/auth targets both offsets from the base virtual address. Only A keys supported
 };
 
 #include <rz_util/rz_num.h>
@@ -1590,36 +1652,60 @@ static inline void dyld_chained_ptr_64_bind_read(struct dyld_chained_ptr_64_bind
 	READ_BITS(dst->bind, 1);
 }
 
-/* WARNING: this is guesswork based on trial and error */
-struct dyld_chained_ptr_arm64e_cache_rebase {
-	uint64_t target : 43,
-		high8 : 8,
-		next : 12,
-		auth : 1; // == 0
-};
-
-static inline void dyld_chained_ptr_arm64e_cache_rebase_read(struct dyld_chained_ptr_arm64e_cache_rebase *dst, ut64 raw_val) {
-	READ_BITS(dst->target, 43);
-	READ_BITS(dst->high8, 8);
-	READ_BITS(dst->next, 12);
-	READ_BITS(dst->auth, 1);
-}
-
-struct dyld_chained_ptr_arm64e_cache_auth_rebase {
-	uint64_t target : 32,
+// DYLD_CHAINED_PTR_64_KERNEL_CACHE, DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE
+struct dyld_chained_ptr_64_kernel_cache_rebase {
+	uint64_t target : 30, // basePointers[cacheLevel] + target
+		cacheLevel : 2, // what level of cache to bind to (indexes a mach_header array)
 		diversity : 16,
 		addrDiv : 1,
 		key : 2,
-		next : 12,
-		auth : 1; // == 1
+		next : 12, // 1 or 4-byte stide
+		isAuth : 1; // 0 -> not authenticated.  1 -> authenticated
 };
 
-static inline void dyld_chained_ptr_arm64e_cache_auth_rebase_read(struct dyld_chained_ptr_arm64e_cache_auth_rebase *dst, ut64 raw_val) {
-	READ_BITS(dst->target, 32);
+static inline void dyld_chained_ptr_64_kernel_cache_rebase_read(struct dyld_chained_ptr_64_kernel_cache_rebase *dst, ut64 raw_val) {
+	READ_BITS(dst->target, 30);
+	READ_BITS(dst->cacheLevel, 2);
 	READ_BITS(dst->diversity, 16);
 	READ_BITS(dst->addrDiv, 1);
 	READ_BITS(dst->key, 2);
 	READ_BITS(dst->next, 12);
+	READ_BITS(dst->isAuth, 1);
+}
+
+// DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE
+struct dyld_chained_ptr_arm64e_shared_cache_rebase {
+	uint64_t runtimeOffset : 34, // offset from the base virtual address of the shared cache
+		high8 : 8,
+		unused : 10,
+		next : 11, // 8-byte stide
+		auth : 1; // == 0
+};
+
+static inline void dyld_chained_ptr_arm64e_shared_cache_rebase_read(struct dyld_chained_ptr_arm64e_shared_cache_rebase *dst, ut64 raw_val) {
+	READ_BITS(dst->runtimeOffset, 34);
+	READ_BITS(dst->high8, 8);
+	READ_BITS(dst->unused, 10);
+	READ_BITS(dst->next, 11);
+	READ_BITS(dst->auth, 1);
+}
+
+// DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE
+struct dyld_chained_ptr_arm64e_shared_cache_auth_rebase {
+	uint64_t runtimeOffset : 34, // offset from the base virtual address of the shared cache
+		diversity : 16,
+		addrDiv : 1,
+		keyIsData : 1, // implicitly always the 'A' key.  0 -> IA.  1 -> DA
+		next : 11, // 8-byte stide
+		auth : 1; // == 1
+};
+
+static inline void dyld_chained_ptr_arm64e_shared_cache_auth_rebase_read(struct dyld_chained_ptr_arm64e_shared_cache_auth_rebase *dst, ut64 raw_val) {
+	READ_BITS(dst->runtimeOffset, 34);
+	READ_BITS(dst->diversity, 16);
+	READ_BITS(dst->addrDiv, 1);
+	READ_BITS(dst->keyIsData, 1);
+	READ_BITS(dst->next, 11);
 	READ_BITS(dst->auth, 1);
 }
 
@@ -1690,6 +1776,28 @@ static inline void dyld_chained_ptr_32_bind_read(struct dyld_chained_ptr_32_bind
 	READ_BITS(dst->bind, 1);
 }
 
+// DYLD_CHAINED_PTR_32_CACHE
+struct dyld_chained_ptr_32_cache_rebase {
+	ut32 target : 30, // 1GB max dyld cache TEXT and DATA
+		next : 2; // 4-byte stride
+};
+
+static inline void dyld_chained_ptr_32_cache_rebase_read(struct dyld_chained_ptr_32_cache_rebase *dst, ut32 raw_val) {
+	READ_BITS(dst->target, 30);
+	READ_BITS(dst->next, 2);
+}
+
+// DYLD_CHAINED_PTR_32_FIRMWARE
+struct dyld_chained_ptr_32_firmware_rebase {
+	ut32 target : 26, // 64MB max firmware TEXT and DATA
+		next : 6; // 4-byte stride
+};
+
+static inline void dyld_chained_ptr_32_firmware_rebase_read(struct dyld_chained_ptr_32_firmware_rebase *dst, ut32 raw_val) {
+	READ_BITS(dst->target, 26);
+	READ_BITS(dst->next, 6);
+}
+
 // When adding more structs/readers here, also add tests to test/unit/test_bin_mach0.c!
 
 enum dyld_chained_import_format {
@@ -1716,27 +1824,12 @@ struct dyld_chained_import {
 		name_offset : 23;
 };
 
-static inline void dyld_chained_import_read(struct dyld_chained_import *dst, ut8 *data) {
-	ut32 raw_val = rz_read_le32(data);
-	READ_BITS(dst->lib_ordinal, 8);
-	READ_BITS(dst->weak_import, 1);
-	READ_BITS(dst->name_offset, 23);
-}
-
 struct dyld_chained_import_addend {
 	ut32 lib_ordinal : 8,
 		weak_import : 1,
 		name_offset : 23;
 	st32 addend;
 };
-
-static inline void dyld_chained_import_addend_read(struct dyld_chained_import_addend *dst, ut8 *data) {
-	ut32 raw_val = rz_read_le32(data);
-	READ_BITS(dst->lib_ordinal, 8);
-	READ_BITS(dst->weak_import, 1);
-	READ_BITS(dst->name_offset, 23);
-	dst->addend = rz_read_at_le32(data, 4);
-}
 
 struct dyld_chained_import_addend64 {
 	ut64 lib_ordinal : 16,
@@ -1745,15 +1838,6 @@ struct dyld_chained_import_addend64 {
 		name_offset : 32;
 	st64 addend;
 };
-
-static inline void dyld_chained_import_addend64_read(struct dyld_chained_import_addend64 *dst, ut8 *data) {
-	ut64 raw_val = rz_read_le64(data);
-	READ_BITS(dst->lib_ordinal, 16);
-	READ_BITS(dst->weak_import, 1);
-	READ_BITS(dst->reserved, 15);
-	READ_BITS(dst->name_offset, 32);
-	dst->addend = rz_read_at_le64(data, 8);
-}
 
 static inline size_t dyld_chained_import_format_size(enum dyld_chained_import_format format) {
 	switch (format) {
@@ -1787,9 +1871,9 @@ enum mach0_platform {
 	MACH0_PLATFORM_VISIONOS_SIMULATOR = 12
 };
 
-RZ_API RZ_NONNULL const char *rz_mach0_platform_to_string(ut32 platform);
-RZ_API RZ_NONNULL const char *rz_mach0_cputype_to_string(ut32 cputype);
-RZ_API RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cpusubtype);
-RZ_API RZ_NONNULL const char *rz_mach0_build_version_tool_to_string(ut32 tool);
+RZ_IPI RZ_NONNULL const char *rz_mach0_platform_to_string(ut32 platform);
+RZ_IPI RZ_NONNULL const char *rz_mach0_cputype_to_string(ut32 cputype);
+RZ_IPI RZ_NONNULL const char *rz_mach0_cpusubtype_tostring(ut32 cputype, ut32 cpusubtype);
+RZ_IPI RZ_NONNULL const char *rz_mach0_build_version_tool_to_string(ut32 tool);
 
 #endif

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 deroad <deroad@kumo.xn--q9jyb4c>
 // SPDX-FileCopyrightText: 2023 Florian Märkl <info@florianmaerkl.de>
 // SPDX-FileCopyrightText: 2009-2019 pancake <pancake@nopcode.org>
 // SPDX-License-Identifier: LGPL-3.0-only
@@ -299,7 +300,7 @@ static RzBinAddr *mach0_binsym(RzBinFile *bf, RzBinSpecialSymbol sym) {
 		//  align for thumb
 		ret->vaddr = ((addr >> 1) << 1);
 		//}
-		ret->paddr = ret->vaddr;
+		ret->paddr = mach0_vaddr_to_file_paddr(bf, ret->vaddr);
 		break;
 	default:
 		break;
@@ -345,8 +346,8 @@ RzBinPlugin rz_bin_plugin_mach0 = {
 	.imports = &mach0_imports,
 	.size = &mach0_size,
 	.info = &mach0_info,
-	.bin_structure = MACH0_(mach_structure),
-	.fields = MACH0_(mach_fields),
+	.bin_structure = &mach0_structure,
+	.fields = &mach0_fields,
 	.libs = &mach0_libs,
 	.relocs = &mach0_relocs,
 	.create = &mach0_create,

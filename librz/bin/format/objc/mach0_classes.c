@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 deroad <deroad@kumo.xn--q9jyb4c>
 // SPDX-FileCopyrightText: 2015-2020 inisider <inisider@gmail.com>
 // SPDX-FileCopyrightText: 2015-2020 pancake <pancake@nopcode.org>
 // SPDX-License-Identifier: LGPL-3.0-only
@@ -146,7 +147,7 @@ static mach0_ut va2pa(mach0_ut p, ut32 *offset, ut32 *left, RzBinFile *bf) {
 
 	struct MACH0_(obj_t) *bin = (struct MACH0_(obj_t) *)obj->bin_obj;
 	if (bin->va2pa) {
-		return bin->va2pa(p, offset, left, bf);
+		return bin->va2pa(p, offset, left, bin->user);
 	}
 
 	const RzPVector *sctns = bin->sections_cache;
@@ -1202,9 +1203,9 @@ RZ_API RZ_OWN RzPVector /*<RzBinClass *>*/ *MACH0_(parse_classes)(RzBinFile *bf,
 		return NULL;
 	}
 	bigendian = bf->o->info->big_endian;
-	struct MACH0_(obj_t) *obj = bf->o->bin_obj;
-
-	RzBuffer *buf = obj->buf_patched ? obj->buf_patched : bf->buf;
+	// read from the virtual file with the patched relocs, when available
+	RzBinVirtualFile *patched = rz_bin_object_get_virtual_file(bf->o, MACH0_VFILE_NAME_PATCHED);
+	RzBuffer *buf = patched && patched->buf ? patched->buf : bf->buf;
 
 	RzSkipList *relocs = MACH0_(get_relocs)(bf->o->bin_obj);
 
