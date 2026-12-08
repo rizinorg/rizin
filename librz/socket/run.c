@@ -4,6 +4,7 @@
 
 /* this helper api is here because it depends on rz_util and rz_socket */
 /* we should find a better place for it. rz_io? */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -186,12 +187,14 @@ static char *resolve_value(char *src, size_t *result_len) {
 	switch (*copy) {
 	case '@': {
 		char *at_end = NULL;
-		size_t at_size = strtol(copy + 1, &at_end, 10);
-		if (!at_size || *at_end != '@') {
+		errno = 0;
+		long parsed_size = strtol(copy + 1, &at_end, 10);
+		if (errno == ERANGE || parsed_size < 1 || *at_end != '@' || (size_t)parsed_size >= SIZE_MAX) {
 			RZ_LOG_ERROR("rz-run: invalid @<num>@ in `%s`\n", copy);
 			free(copy);
 			return NULL;
 		}
+		size_t at_size = (size_t)parsed_size;
 		at_end++;
 		size_t suffix_len = end - at_end;
 		if (suffix_len < 1) {
@@ -200,11 +203,13 @@ static char *resolve_value(char *src, size_t *result_len) {
 			return NULL;
 		}
 		char *buf = malloc(at_size + 1);
-		if (buf) {
-			buf[at_size] = 0;
-			for (size_t i = 0; i < at_size; i++) {
-				buf[i] = at_end[i % suffix_len];
-			}
+		if (!buf) {
+			free(copy);
+			return NULL;
+		}
+		buf[at_size] = 0;
+		for (size_t i = 0; i < at_size; i++) {
+			buf[i] = at_end[i % suffix_len];
 		}
 		free(copy);
 		copy = buf;
@@ -221,7 +226,9 @@ static char *resolve_value(char *src, size_t *result_len) {
 		size_t msg_len = backtick_end - (copy + 1);
 		if (msg_len < 1) {
 			free(copy);
-			return rz_str_dup("");
+			copy = rz_str_dup("");
+			copy_len = 0;
+			break;
 		}
 		*backtick_end = 0;
 		char *tmp = rz_sys_cmd_str(copy + 1, NULL, NULL);
@@ -274,9 +281,14 @@ static char *resolve_value(char *src, size_t *result_len) {
 			return NULL;
 		}
 		ut8 *buf = calloc(1, src_len);
+		if (!buf) {
+			free(copy);
+			return NULL;
+		}
 		int len = rz_hex_str2bin(copy, buf);
 		if (len < 1) {
 			RZ_LOG_ERROR("rz-run: invalid hexpair string `%s`\n", copy);
+			free(buf);
 			free(copy);
 			return NULL;
 		}
