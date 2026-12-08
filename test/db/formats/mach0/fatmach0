@@ -1,5 +1,6 @@
 NAME=fatmach0 string location
 FILE=bins/mach0/BatteryLife
+ARGS=-aarm -b16
 CMDS=<<EOF
 s str.batteryLevel
 ps @e:str.encoding=utf8
@@ -154,7 +155,7 @@ FILE=bins/mach0/fatmach0-3true
 ARGS=-n
 CMDS=!rz-bin -a x86 -b 32 -e bins/mach0/fatmach0-3true | grep program
 EXPECT=<<EOF
-0x00001f44 0x00005f44 ---------- 0x00000420 program
+0x00001f44 0x00005f44 ---------- 0x00005420 program
 EOF
 RUN
 
@@ -326,4 +327,41 @@ EXPECT=<<EOF
 0x00024000 49152 sparc   32 all      true
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=fat mach0 physical addresses include the slice offset
+FILE=bins/mach0/hellocxx-osx-fat-intel
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+ie:quiet
+iM:quiet
+iS:quiet~mod_init
+e io.va=false
+p8 8 @ 0x4bc7
+p8 8 @ 0x4d2f
+pv8 @ 0x5028
+e io.va=true
+p8 8 @ 0x100000bc7
+p8 8 @ 0x100000d2f
+EOF
+EXPECT=<<EOF
+0x100000bdc 0x00004bdc ---------- 0x00004660 program
+0x100000bc7 0x00004bc7 ---------- 0x00005028 init
+0x100000d2f 0x00004d2f
+0x00005028   0x8 0x100001028   0x8   0x8 -rw- 7.__DATA.__mod_init_func MOD_INIT_FUNC_POINTERS   
+554889e5beffff00
+554889e5488d35aa
+0x0000000100000bc7
+554889e5beffff00
+554889e5488d35aa
+EOF
+RUN
+
+NAME=fat mach0 ppc entrypoint header address includes the slice offset
+FILE=bins/mach0/fatmach0-3true
+ARGS=-a ppc -b 32
+CMDS=ie:quiet
+EXPECT=<<EOF
+0x00001f64 0x00009f64 ---------- 0x000092fc program
+EOF
 RUN

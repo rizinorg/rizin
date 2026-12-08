@@ -1,226 +1,751 @@
 NAME=mach0 headers
 FILE=bins/mach0/hello-osx-i386
-BROKEN=1
 CMDS=iH
 EXPECT=<<EOF
-pf.mach0_header @ 0x00001000
-0x00001000  Magic       0xfeedface
-0x00001004  CpuType     0x7
-0x00001008  CpuSubType  0x3
-0x0000100c  FileType    0x2
-0x00001010  nCmds       11
-0x00001014  sizeOfCmds  1172
-0x00001018  Flags       0x85
-pf.mach0_segment @ 0x0000101c
-0x0000101c  cmd       0 0x1 LC_SEGMENT
-0x00001020  cmdsize     56
-0x00001024  name        __PAGEZERO
-pf.mach0_segment @ 0x00001054
-0x00001054  cmd       1 0x1 LC_SEGMENT
-0x00001058  cmdsize     396
-0x0000105c  name        __TEXT
-pf.mach0_section @ 0x0000108c
-pf.mach0_section @ 0x000010d0
-pf.mach0_section @ 0x00001114
-pf.mach0_section @ 0x00001158
-pf.mach0_section @ 0x0000119c
-pf.mach0_segment @ 0x000011e0
-0x000011e0  cmd       2 0x1 LC_SEGMENT
-0x000011e4  cmdsize     328
-0x000011e8  name        __DATA
-pf.mach0_section @ 0x00001218
-pf.mach0_section @ 0x0000125c
-pf.mach0_section @ 0x000012a0
-pf.mach0_section @ 0x000012e4
-pf.mach0_segment @ 0x00001328
-0x00001328  cmd       3 0x1 LC_SEGMENT
-0x0000132c  cmdsize     56
-0x00001330  name        __LINKEDIT
-pf.mach0_dyld_info_only_command @ 0x00001360
-0x00001360  cmd       4 0x80000022 LC_DYLD_INFO_ONLY
-0x00001364  cmdsize     48
-pf.mach0_symtab_command @ 0x00001390
-0x00001390  cmd       5 0x2 LC_SYMTAB
-0x00001394  cmdsize     24
-pf.mach0_dysymtab_command @ 0x000013a8
-0x000013a8  cmd       6 0xb LC_DYSYMTAB
-0x000013ac  cmdsize     80
-pf.mach0_load_dylinker_command @ 0x000013f8
-0x000013f8  cmd       7 0xe LC_LOAD_DYLINKER
-0x000013fc  cmdsize     28
-pf.mach0_uuid_command @ 0x00001414
-0x00001414  cmd       8 0x1b LC_UUID
-0x00001418  cmdsize     24
-0x0000141c  uuid        2310026f6db717b4a9d7d991a5a686ff
-pf.mach0_unixthread_command @ 0x0000142c
-0x0000142c  cmd       9 0x5 LC_UNIXTHREAD
-0x00001430  cmdsize     80
-pf.mach0_dylib_command @ 0x0000147c
-0x0000147c  cmd      10 0xc LC_LOAD_DYLIB
-0x00001480  cmdsize     52
-0x0000148c  current     125.2.10
-0x00001490  compat      1.0.0
-0x00001494  load_dylib  /usr/lib/libSystem.B.dylib
+mach0:
+  Magic: 0xfeedface
+  CpuType: "x86"
+  CpuSubType: 0x3
+  FileType: 0x2
+  nCmds: 11
+  sizeOfCmds: 1172
+  Flags: 0x85
+  LoadCommands:
+    - LcType: "LC_SEGMENT"
+      Offset: 0x1c
+      CmdSize: 56
+      Name: "__PAGEZERO"
+      VmAddr: 0x0
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x0
+      MaxProt: 0x0
+      InitProt: 0x0
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x54
+      CmdSize: 396
+      Name: "__TEXT"
+      VmAddr: 0x1000
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x1000
+      MaxProt: 0x7
+      InitProt: 0x5
+      nSects: 5
+      Flags: 0x0
+      Sections:
+        - SectName: "__text"
+          SegName: "__TEXT"
+          Addr: 0x1f14
+          Size: 0x64
+          Offset: 0xf14
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__cstring"
+          SegName: "__TEXT"
+          Addr: 0x1f78
+          Size: 0xc
+          Offset: 0xf78
+          Align: 0
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x2
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__symbol_stub"
+          SegName: "__TEXT"
+          Addr: 0x1f84
+          Size: 0xc
+          Offset: 0xf84
+          Align: 1
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000408
+          Reserved1: 0
+          Reserved2: 6
+        - SectName: "__stub_helper"
+          SegName: "__TEXT"
+          Addr: 0x1f90
+          Size: 0x20
+          Offset: 0xf90
+          Align: 0
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__unwind_info"
+          SegName: "__TEXT"
+          Addr: 0x1fb0
+          Size: 0x48
+          Offset: 0xfb0
+          Align: 4
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x0
+          Reserved1: 0
+          Reserved2: 0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x1e0
+      CmdSize: 328
+      Name: "__DATA"
+      VmAddr: 0x2000
+      VmSize: 0x1000
+      FileOff: 0x1000
+      FileSize: 0x1000
+      MaxProt: 0x7
+      InitProt: 0x3
+      nSects: 4
+      Flags: 0x0
+      Sections:
+        - SectName: "__program_vars"
+          SegName: "__DATA"
+          Addr: 0x2000
+          Size: 0x14
+          Offset: 0x1000
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x0
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__nl_symbol_ptr"
+          SegName: "__DATA"
+          Addr: 0x2014
+          Size: 0x8
+          Offset: 0x1014
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x6
+          Reserved1: 2
+          Reserved2: 0
+        - SectName: "__la_symbol_ptr"
+          SegName: "__DATA"
+          Addr: 0x201c
+          Size: 0x8
+          Offset: 0x101c
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x7
+          Reserved1: 4
+          Reserved2: 0
+        - SectName: "__data"
+          SegName: "__DATA"
+          Addr: 0x2024
+          Size: 0x10
+          Offset: 0x1024
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x0
+          Reserved1: 0
+          Reserved2: 0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x328
+      CmdSize: 56
+      Name: "__LINKEDIT"
+      VmAddr: 0x3000
+      VmSize: 0x1000
+      FileOff: 0x2000
+      FileSize: 0x1c8
+      MaxProt: 0x7
+      InitProt: 0x1
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_DYLD_INFO_ONLY"
+      Offset: 0x360
+      CmdSize: 48
+      RebaseOff: 0x0
+      RebaseSize: 0
+      BindOff: 0x2000
+      BindSize: 24
+      WeakBindOff: 0x0
+      WeakBindSize: 0
+      LazyBindOff: 0x2018
+      LazyBindSize: 24
+      ExportOff: 0x2030
+      ExportSize: 116
+    - LcType: "LC_SYMTAB"
+      Offset: 0x390
+      CmdSize: 24
+      SymOff: 0x20a4
+      nSyms: 12
+      StrOff: 0x214c
+      StrSize: 124
+    - LcType: "LC_DYSYMTAB"
+      Offset: 0x3a8
+      CmdSize: 80
+      iLocalSym: 0
+      nLocalSym: 2
+      iExtDefSym: 2
+      nExtDefSym: 7
+      iUndefSym: 9
+      nUndefSym: 3
+      TocOff: 0x0
+      nToc: 0
+      ModTabOff: 0x0
+      nModTab: 0
+      ExtRefSymOff: 0x0
+      nExtRefSyms: 0
+      IndirectSymOff: 0x2134
+      nIndirectSyms: 6
+      ExtRelOff: 0x0
+      nExtRel: 0
+      LocRelOff: 0x0
+      nLocRel: 0
+    - LcType: "LC_LOAD_DYLINKER"
+      Offset: 0x3f8
+      CmdSize: 28
+      Name: "/usr/lib/dyld"
+    - LcType: "LC_UUID"
+      Offset: 0x414
+      CmdSize: 24
+      UUID: "2310026f6db717b4a9d7d991a5a686ff"
+    - LcType: "LC_UNIXTHREAD"
+      Offset: 0x42c
+      CmdSize: 80
+      Flavor: 1
+      Count: 16
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x47c
+      CmdSize: 52
+      LoadDyLib: "/usr/lib/libSystem.B.dylib"
+      Timestamp: 2
+      Current: "125.2.10"
+      Compat: "1.0.0"
+
 EOF
 RUN
 
 NAME=mach0 headers big-endian
 FILE=bins/mach0/ppc-ls
-BROKEN=1
 CMDS=iH
 EXPECT=<<EOF
-pf.mach0_header @ 0x00001000
-0x00001000  Magic       0xfeedface
-0x00001004  CpuType     0x12
-0x00001008  CpuSubType  0x0
-0x0000100c  FileType    0x2
-0x00001010  nCmds       11
-0x00001014  sizeOfCmds  1608
-0x00001018  Flags       0x85
-pf.mach0_segment @ 0x0000101c
-0x0000101c  cmd       0 0x1 LC_SEGMENT
-0x00001020  cmdsize     56
-0x00001024  name        __PAGEZERO
-pf.mach0_segment @ 0x00001054
-0x00001054  cmd       1 0x1 LC_SEGMENT
-0x00001058  cmdsize     600
-0x0000105c  name        __TEXT
-pf.mach0_section @ 0x0000108c
-pf.mach0_section @ 0x000010d0
-pf.mach0_section @ 0x00001114
-pf.mach0_section @ 0x00001158
-pf.mach0_section @ 0x0000119c
-pf.mach0_section @ 0x000011e0
-pf.mach0_section @ 0x00001224
-pf.mach0_section @ 0x00001268
-pf.mach0_segment @ 0x000012ac
-0x000012ac  cmd       2 0x1 LC_SEGMENT
-0x000012b0  cmdsize     464
-0x000012b4  name        __DATA
-pf.mach0_section @ 0x000012e4
-pf.mach0_section @ 0x00001328
-pf.mach0_section @ 0x0000136c
-pf.mach0_section @ 0x000013b0
-pf.mach0_section @ 0x000013f4
-pf.mach0_section @ 0x00001438
-pf.mach0_segment @ 0x0000147c
-0x0000147c  cmd       3 0x1 LC_SEGMENT
-0x00001480  cmdsize     56
-0x00001484  name        __LINKEDIT
-pf.mach0_load_dylinker_command @ 0x000014b4
-0x000014b4  cmd       4 0xe LC_LOAD_DYLINKER
-0x000014b8  cmdsize     28
-pf.mach0_dylib_command @ 0x000014d0
-0x000014d0  cmd       5 0xc LC_LOAD_DYLIB
-0x000014d4  cmdsize     56
-0x000014e0  current     4.5.0
-0x000014e4  compat      4.5.0
-0x000014e8  load_dylib  /usr/lib/libncurses.5.4.dylib
-pf.mach0_dylib_command @ 0x00001508
-0x00001508  cmd       6 0xc LC_LOAD_DYLIB
-0x0000150c  cmdsize     52
-0x00001518  current     0.88.0
-0x0000151c  compat      0.1.0
-0x00001520  load_dylib  /usr/lib/libSystem.B.dylib
-pf.mach0_symtab_command @ 0x0000153c
-0x0000153c  cmd       7 0x2 LC_SYMTAB
-0x00001540  cmdsize     24
-pf.mach0_dysymtab_command @ 0x00001554
-0x00001554  cmd       8 0xb LC_DYSYMTAB
-0x00001558  cmdsize     80
-0x000015a4  cmd       9 0x16 LC_TWOLEVEL_HINTS
-0x000015a8  cmdsize     16
-pf.mach0_unixthread_command @ 0x000015b4
-0x000015b4  cmd      10 0x5 LC_UNIXTHREAD
-0x000015b8  cmdsize     176
+mach0:
+  Magic: 0xfeedface
+  CpuType: "ppc"
+  CpuSubType: 0x0
+  FileType: 0x2
+  nCmds: 11
+  sizeOfCmds: 1608
+  Flags: 0x85
+  LoadCommands:
+    - LcType: "LC_SEGMENT"
+      Offset: 0x1c
+      CmdSize: 56
+      Name: "__PAGEZERO"
+      VmAddr: 0x0
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x0
+      MaxProt: 0x0
+      InitProt: 0x0
+      nSects: 0
+      Flags: 0x4
+    - LcType: "LC_SEGMENT"
+      Offset: 0x54
+      CmdSize: 600
+      Name: "__TEXT"
+      VmAddr: 0x1000
+      VmSize: 0x6000
+      FileOff: 0x0
+      FileSize: 0x6000
+      MaxProt: 0x7
+      InitProt: 0x5
+      nSects: 8
+      Flags: 0x0
+      Sections:
+        - SectName: "__text"
+          SegName: "__TEXT"
+          Addr: 0x1ac4
+          Size: 0x46e8
+          Offset: 0xac4
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__picsymbol_stub"
+          SegName: "__TEXT"
+          Addr: 0x61ac
+          Size: 0x0
+          Offset: 0x51ac
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000008
+          Reserved1: 0
+          Reserved2: 36
+        - SectName: "__symbol_stub"
+          SegName: "__TEXT"
+          Addr: 0x61ac
+          Size: 0x0
+          Offset: 0x51ac
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000008
+          Reserved1: 0
+          Reserved2: 20
+        - SectName: "__picsymbolstub1"
+          SegName: "__TEXT"
+          Addr: 0x61c0
+          Size: 0x160
+          Offset: 0x51c0
+          Align: 5
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000408
+          Reserved1: 0
+          Reserved2: 32
+        - SectName: "__cstring"
+          SegName: "__TEXT"
+          Addr: 0x6320
+          Size: 0x7ec
+          Offset: 0x5320
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x2
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__symbol_stub1"
+          SegName: "__TEXT"
+          Addr: 0x6b0c
+          Size: 0x430
+          Offset: 0x5b0c
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000408
+          Reserved1: 11
+          Reserved2: 16
+        - SectName: "__literal8"
+          SegName: "__TEXT"
+          Addr: 0x6f40
+          Size: 0x30
+          Offset: 0x5f40
+          Align: 3
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x4
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__eh_frame"
+          SegName: "__TEXT"
+          Addr: 0x6f70
+          Size: 0x68
+          Offset: 0x5f70
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x6800000b
+          Reserved1: 0
+          Reserved2: 0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x2ac
+      CmdSize: 464
+      Name: "__DATA"
+      VmAddr: 0x7000
+      VmSize: 0x1000
+      FileOff: 0x6000
+      FileSize: 0x1000
+      MaxProt: 0x7
+      InitProt: 0x3
+      nSects: 6
+      Flags: 0x0
+      Sections:
+        - SectName: "__data"
+          SegName: "__DATA"
+          Addr: 0x7000
+          Size: 0x1a0
+          Offset: 0x6000
+          Align: 3
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x0
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__nl_symbol_ptr"
+          SegName: "__DATA"
+          Addr: 0x71a0
+          Size: 0xbc
+          Offset: 0x61a0
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x6
+          Reserved1: 78
+          Reserved2: 0
+        - SectName: "__la_symbol_ptr"
+          SegName: "__DATA"
+          Addr: 0x725c
+          Size: 0x130
+          Offset: 0x625c
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x7
+          Reserved1: 125
+          Reserved2: 0
+        - SectName: "__dyld"
+          SegName: "__DATA"
+          Addr: 0x738c
+          Size: 0x1c
+          Offset: 0x638c
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x0
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__common"
+          SegName: "__DATA"
+          Addr: 0x73b0
+          Size: 0xa4
+          Offset: 0x0
+          Align: 4
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x1
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__bss"
+          SegName: "__DATA"
+          Addr: 0x7454
+          Size: 0xc8
+          Offset: 0x0
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x1
+          Reserved1: 0
+          Reserved2: 0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x47c
+      CmdSize: 56
+      Name: "__LINKEDIT"
+      VmAddr: 0x8000
+      VmSize: 0xecc
+      FileOff: 0x7000
+      FileSize: 0xecc
+      MaxProt: 0x7
+      InitProt: 0x1
+      nSects: 0
+      Flags: 0x4
+    - LcType: "LC_LOAD_DYLINKER"
+      Offset: 0x4b4
+      CmdSize: 28
+      Name: "/usr/lib/dyld"
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x4d0
+      CmdSize: 56
+      LoadDyLib: "/usr/lib/libncurses.5.4.dylib"
+      Timestamp: 1111407638
+      Current: "5.4.0"
+      Compat: "5.4.0"
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x508
+      CmdSize: 52
+      LoadDyLib: "/usr/lib/libSystem.B.dylib"
+      Timestamp: 1111407267
+      Current: "88.0.0"
+      Compat: "1.0.0"
+    - LcType: "LC_SYMTAB"
+      Offset: 0x53c
+      CmdSize: 24
+      SymOff: 0x7000
+      nSyms: 101
+      StrOff: 0x792c
+      StrSize: 1440
+    - LcType: "LC_DYSYMTAB"
+      Offset: 0x554
+      CmdSize: 80
+      iLocalSym: 0
+      nLocalSym: 0
+      iExtDefSym: 0
+      nExtDefSym: 18
+      iUndefSym: 18
+      nUndefSym: 83
+      TocOff: 0x0
+      nToc: 0
+      ModTabOff: 0x0
+      nModTab: 0
+      ExtRefSymOff: 0x0
+      nExtRefSyms: 0
+      IndirectSymOff: 0x7608
+      nIndirectSyms: 201
+      ExtRelOff: 0x0
+      nExtRel: 0
+      LocRelOff: 0x0
+      nLocRel: 0
+    - LcType: "LC_TWOLEVEL_HINTS"
+      Offset: 0x5a4
+      CmdSize: 16
+      HintsOff: 0x74bc
+      nHints: 83
+    - LcType: "LC_UNIXTHREAD"
+      Offset: 0x5b4
+      CmdSize: 176
+      Flavor: 1
+      Count: 40
+
 EOF
 RUN
 
 NAME=mach0 headers2
 FILE=bins/mach0/ired
-BROKEN=1
 ARGS=-aarm -b32
 CMDS=iH
 EXPECT=<<EOF
-pf.mach0_header @ 0x00004000
-0x00004000  Magic       0xfeedface
-0x00004004  CpuType     0xc
-0x00004008  CpuSubType  0x9
-0x0000400c  FileType    0x2
-0x00004010  nCmds       17
-0x00004014  sizeOfCmds  1148
-0x00004018  Flags       0x200085
-pf.mach0_segment @ 0x0000401c
-0x0000401c  cmd       0 0x1 LC_SEGMENT
-0x00004020  cmdsize     56
-0x00004024  name        __PAGEZERO
-pf.mach0_segment @ 0x00004054
-0x00004054  cmd       1 0x1 LC_SEGMENT
-0x00004058  cmdsize     328
-0x0000405c  name        __TEXT
-pf.mach0_section @ 0x0000408c
-pf.mach0_section @ 0x000040d0
-pf.mach0_section @ 0x00004114
-pf.mach0_section @ 0x00004158
-pf.mach0_segment @ 0x0000419c
-0x0000419c  cmd       2 0x1 LC_SEGMENT
-0x000041a0  cmdsize     328
-0x000041a4  name        __DATA
-pf.mach0_section @ 0x000041d4
-pf.mach0_section @ 0x00004218
-pf.mach0_section @ 0x0000425c
-pf.mach0_section @ 0x000042a0
-pf.mach0_segment @ 0x000042e4
-0x000042e4  cmd       3 0x1 LC_SEGMENT
-0x000042e8  cmdsize     56
-0x000042ec  name        __LINKEDIT
-pf.mach0_dyld_info_only_command @ 0x0000431c
-0x0000431c  cmd       4 0x80000022 LC_DYLD_INFO_ONLY
-0x00004320  cmdsize     48
-pf.mach0_symtab_command @ 0x0000434c
-0x0000434c  cmd       5 0x2 LC_SYMTAB
-0x00004350  cmdsize     24
-pf.mach0_dysymtab_command @ 0x00004364
-0x00004364  cmd       6 0xb LC_DYSYMTAB
-0x00004368  cmdsize     80
-pf.mach0_load_dylinker_command @ 0x000043b4
-0x000043b4  cmd       7 0xe LC_LOAD_DYLINKER
-0x000043b8  cmdsize     28
-pf.mach0_uuid_command @ 0x000043d0
-0x000043d0  cmd       8 0x1b LC_UUID
-0x000043d4  cmdsize     24
-0x000043d8  uuid        ef8520a2ad483e1aa0e38b60d92c1dc8
-pf.mach0_version_min_command @ 0x000043e8
-0x000043e8  cmd       9 0x25 LC_VERSION_MIN_IPHONEOS
-0x000043ec  cmdsize     16
-pf.mach0_source_version_command @ 0x000043f8
-0x000043f8  cmd      10 0x2a LC_SOURCE_VERSION
-0x000043fc  cmdsize     16
-pf.mach0_entry_point_command @ 0x00004408
-0x00004408  cmd      11 0x80000028 LC_MAIN
-0x0000440c  cmdsize     24
-0x00004410  entry0      0x4da9
-0x00004414  stacksize   0x0
-pf.mach0_encryption_info_command @ 0x00004420
-0x00004420  cmd      12 0x21 LC_ENCRYPTION_INFO
-0x00004424  cmdsize     20
-0x00004428  cryptoff   0x00004000
-0x0000442c  cryptsize  16384
-0x00004430  cryptid    0
-pf.mach0_dylib_command @ 0x00004434
-0x00004434  cmd      13 0xc LC_LOAD_DYLIB
-0x00004438  cmdsize     52
-0x00004444  current     1214.5.1
-0x00004448  compat      1.0.0
-0x0000444c  load_dylib  /usr/lib/libSystem.B.dylib
-pf.mach0_function_starts_command @ 0x00004468
-0x00004468  cmd      14 0x26 LC_FUNCTION_STARTS
-0x0000446c  cmdsize     16
-pf.mach0_data_in_code_command @ 0x00004478
-0x00004478  cmd      15 0x29 LC_DATA_IN_CODE
-0x0000447c  cmdsize     16
-0x00004488  cmd      16 0x2b LC_DYLIB_CODE_SIGN_DRS
-0x0000448c  cmdsize     16
+mach0:
+  Magic: 0xfeedface
+  CpuType: "arm"
+  CpuSubType: 0x9
+  FileType: 0x2
+  nCmds: 17
+  sizeOfCmds: 1148
+  Flags: 0x200085
+  LoadCommands:
+    - LcType: "LC_SEGMENT"
+      Offset: 0x1c
+      CmdSize: 56
+      Name: "__PAGEZERO"
+      VmAddr: 0x0
+      VmSize: 0x4000
+      FileOff: 0x0
+      FileSize: 0x0
+      MaxProt: 0x0
+      InitProt: 0x0
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x54
+      CmdSize: 328
+      Name: "__TEXT"
+      VmAddr: 0x4000
+      VmSize: 0x8000
+      FileOff: 0x0
+      FileSize: 0x8000
+      MaxProt: 0x5
+      InitProt: 0x5
+      nSects: 4
+      Flags: 0x0
+      Sections:
+        - SectName: "__text"
+          SegName: "__TEXT"
+          Addr: 0x86e8
+          Size: 0x3114
+          Offset: 0x46e8
+          Align: 3
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__stub_helper"
+          SegName: "__TEXT"
+          Addr: 0xb7fc
+          Size: 0x1d4
+          Offset: 0x77fc
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__cstring"
+          SegName: "__TEXT"
+          Addr: 0xb9d0
+          Size: 0x59d
+          Offset: 0x79d0
+          Align: 0
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x2
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__symbolstub1"
+          SegName: "__TEXT"
+          Addr: 0xbf70
+          Size: 0x90
+          Offset: 0x7f70
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000408
+          Reserved1: 0
+          Reserved2: 4
+    - LcType: "LC_SEGMENT"
+      Offset: 0x19c
+      CmdSize: 328
+      Name: "__DATA"
+      VmAddr: 0xc000
+      VmSize: 0x4000
+      FileOff: 0x8000
+      FileSize: 0x4000
+      MaxProt: 0x3
+      InitProt: 0x3
+      nSects: 4
+      Flags: 0x0
+      Sections:
+        - SectName: "__lazy_symbol"
+          SegName: "__DATA"
+          Addr: 0xc000
+          Size: 0x90
+          Offset: 0x8000
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x7
+          Reserved1: 36
+          Reserved2: 0
+        - SectName: "__nl_symbol_ptr"
+          SegName: "__DATA"
+          Addr: 0xc090
+          Size: 0x18
+          Offset: 0x8090
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x6
+          Reserved1: 72
+          Reserved2: 0
+        - SectName: "__data"
+          SegName: "__DATA"
+          Addr: 0xc0a8
+          Size: 0xc
+          Offset: 0x80a8
+          Align: 2
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x0
+          Reserved1: 0
+          Reserved2: 0
+        - SectName: "__bss"
+          SegName: "__DATA"
+          Addr: 0xc0b8
+          Size: 0x2c
+          Offset: 0x0
+          Align: 3
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x1
+          Reserved1: 0
+          Reserved2: 0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x2e4
+      CmdSize: 56
+      Name: "__LINKEDIT"
+      VmAddr: 0x10000
+      VmSize: 0x4000
+      FileOff: 0xc000
+      FileSize: 0xd04
+      MaxProt: 0x1
+      InitProt: 0x1
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_DYLD_INFO_ONLY"
+      Offset: 0x31c
+      CmdSize: 48
+      RebaseOff: 0xc000
+      RebaseSize: 8
+      BindOff: 0xc008
+      BindSize: 96
+      WeakBindOff: 0x0
+      WeakBindSize: 0
+      LazyBindOff: 0xc068
+      LazyBindSize: 536
+      ExportOff: 0xc280
+      ExportSize: 80
+    - LcType: "LC_SYMTAB"
+      Offset: 0x34c
+      CmdSize: 24
+      SymOff: 0xc368
+      nSyms: 99
+      StrOff: 0xc944
+      StrSize: 960
+    - LcType: "LC_DYSYMTAB"
+      Offset: 0x364
+      CmdSize: 80
+      iLocalSym: 0
+      nLocalSym: 54
+      iExtDefSym: 54
+      nExtDefSym: 4
+      iUndefSym: 58
+      nUndefSym: 41
+      TocOff: 0x0
+      nToc: 0
+      ModTabOff: 0x0
+      nModTab: 0
+      ExtRefSymOff: 0x0
+      nExtRefSyms: 0
+      IndirectSymOff: 0xc80c
+      nIndirectSyms: 78
+      ExtRelOff: 0x0
+      nExtRel: 0
+      LocRelOff: 0x0
+      nLocRel: 0
+    - LcType: "LC_LOAD_DYLINKER"
+      Offset: 0x3b4
+      CmdSize: 28
+      Name: "/usr/lib/dyld"
+    - LcType: "LC_UUID"
+      Offset: 0x3d0
+      CmdSize: 24
+      UUID: "ef8520a2ad483e1aa0e38b60d92c1dc8"
+    - LcType: "LC_VERSION_MIN_IPHONEOS"
+      Offset: 0x3e8
+      CmdSize: 16
+      Version: "8.3.0"
+      SDK: "8.3.0"
+    - LcType: "LC_SOURCE_VERSION"
+      Offset: 0x3f8
+      CmdSize: 16
+      Version: "0.0.0.0.0"
+    - LcType: "LC_MAIN"
+      Offset: 0x408
+      CmdSize: 24
+      Entry: 0x4da9
+      StackSize: 0
+    - LcType: "LC_ENCRYPTION_INFO"
+      Offset: 0x420
+      CmdSize: 20
+      CryptOffset: 0x4000
+      CryptSize: 16384
+      CryptId: 0
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x434
+      CmdSize: 52
+      LoadDyLib: "/usr/lib/libSystem.B.dylib"
+      Timestamp: 2
+      Current: "1214.5.1"
+      Compat: "1.0.0"
+    - LcType: "LC_FUNCTION_STARTS"
+      Offset: 0x468
+      CmdSize: 16
+      DataOffset: 0xc2d0
+      DataSize: 76
+    - LcType: "LC_DATA_IN_CODE"
+      Offset: 0x478
+      CmdSize: 16
+      DataOffset: 0xc31c
+      DataSize: 56
+    - LcType: "LC_DYLIB_CODE_SIGN_DRS"
+      Offset: 0x488
+      CmdSize: 16
+      DataOffset: 0xc354
+      DataSize: 20
+
 EOF
 RUN
 
@@ -256,6 +781,19 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=mach0 constructor and main physical addresses
+FILE=bins/mach0/hellocxx-osx-i386
+CMDS=<<EOF
+ie:quiet
+iM:quiet
+EOF
+EXPECT=<<EOF
+0x00001c10 0x00000c10 ---------- 0x00000530 program
+0x00001bf2 0x00000bf2 ---------- 0x00001014 init
+0x00001d52 0x00000d52
+EOF
+RUN
+
 NAME=osx mach0 entrypoint
 FILE=bins/mach0/ls-osx-x86_64
 CMDS=ie:quiet
@@ -270,7 +808,7 @@ CMDS=ik~uuid
 EXPECT=<<EOF
 mach0_cmd_8.cmd=uuid
 mach0_cmd_8.format=mach0_uuid_command
-mach0_load_command_type.cparse=enum mach0_load_command_type{ LC_SEGMENT=0x00000001ULL, LC_SYMTAB=0x00000002ULL, LC_SYMSEG=0x00000003ULL, LC_THREAD=0x00000004ULL, LC_UNIXTHREAD=0x00000005ULL, LC_LOADFVMLIB=0x00000006ULL, LC_IDFVMLIB=0x00000007ULL, LC_IDENT=0x00000008ULL, LC_FVMFILE=0x00000009ULL, LC_PREPAGE=0x0000000aULL, LC_DYSYMTAB=0x0000000bULL, LC_LOAD_DYLIB=0x0000000cULL, LC_ID_DYLIB=0x0000000dULL, LC_LOAD_DYLINKER=0x0000000eULL, LC_ID_DYLINKER=0x0000000fULL, LC_PREBOUND_DYLIB=0x00000010ULL, LC_ROUTINES=0x00000011ULL, LC_SUB_FRAMEWORK=0x00000012ULL, LC_SUB_UMBRELLA=0x00000013ULL, LC_SUB_CLIENT=0x00000014ULL, LC_SUB_LIBRARY=0x00000015ULL, LC_TWOLEVEL_HINTS=0x00000016ULL, LC_PREBIND_CKSUM=0x00000017ULL, LC_LOAD_WEAK_DYLIB=0x80000018ULL, LC_SEGMENT_64=0x00000019ULL, LC_ROUTINES_64=0x0000001aULL, LC_UUID=0x0000001bULL, LC_RPATH=0x8000001cULL, LC_CODE_SIGNATURE=0x0000001dULL, LC_SEGMENT_SPLIT_INFO=0x0000001eULL, LC_REEXPORT_DYLIB=0x8000001fULL, LC_LAZY_LOAD_DYLIB=0x00000020ULL, LC_ENCRYPTION_INFO=0x00000021ULL, LC_DYLD_INFO=0x00000022ULL, LC_DYLD_INFO_ONLY=0x80000022ULL, LC_LOAD_UPWARD_DYLIB=0x80000023ULL, LC_VERSION_MIN_MACOSX=0x00000024ULL, LC_VERSION_MIN_IPHONEOS=0x00000025ULL, LC_FUNCTION_STARTS=0x00000026ULL, LC_DYLD_ENVIRONMENT=0x00000027ULL, LC_MAIN=0x80000028ULL, LC_DATA_IN_CODE=0x00000029ULL, LC_SOURCE_VERSION=0x0000002aULL, LC_DYLIB_CODE_SIGN_DRS=0x0000002bULL, LC_ENCRYPTION_INFO_64=0x0000002cULL, LC_LINKER_OPTION=0x0000002dULL, LC_LINKER_OPTIMIZATION_HINT=0x0000002eULL, LC_VERSION_MIN_TVOS=0x0000002fULL, LC_VERSION_MIN_WATCHOS=0x00000030ULL, LC_NOTE=0x00000031ULL, LC_BUILD_VERSION=0x00000032ULL };
+mach0_load_command_type.cparse=enum mach0_load_command_type{ LC_SEGMENT=0x00000001ULL, LC_SYMTAB=0x00000002ULL, LC_SYMSEG=0x00000003ULL, LC_THREAD=0x00000004ULL, LC_UNIXTHREAD=0x00000005ULL, LC_LOADFVMLIB=0x00000006ULL, LC_IDFVMLIB=0x00000007ULL, LC_IDENT=0x00000008ULL, LC_FVMFILE=0x00000009ULL, LC_PREPAGE=0x0000000aULL, LC_DYSYMTAB=0x0000000bULL, LC_LOAD_DYLIB=0x0000000cULL, LC_ID_DYLIB=0x0000000dULL, LC_LOAD_DYLINKER=0x0000000eULL, LC_ID_DYLINKER=0x0000000fULL, LC_PREBOUND_DYLIB=0x00000010ULL, LC_ROUTINES=0x00000011ULL, LC_SUB_FRAMEWORK=0x00000012ULL, LC_SUB_UMBRELLA=0x00000013ULL, LC_SUB_CLIENT=0x00000014ULL, LC_SUB_LIBRARY=0x00000015ULL, LC_TWOLEVEL_HINTS=0x00000016ULL, LC_PREBIND_CKSUM=0x00000017ULL, LC_LOAD_WEAK_DYLIB=0x80000018ULL, LC_SEGMENT_64=0x00000019ULL, LC_ROUTINES_64=0x0000001aULL, LC_UUID=0x0000001bULL, LC_RPATH=0x8000001cULL, LC_CODE_SIGNATURE=0x0000001dULL, LC_SEGMENT_SPLIT_INFO=0x0000001eULL, LC_REEXPORT_DYLIB=0x8000001fULL, LC_LAZY_LOAD_DYLIB=0x00000020ULL, LC_ENCRYPTION_INFO=0x00000021ULL, LC_DYLD_INFO=0x00000022ULL, LC_DYLD_INFO_ONLY=0x80000022ULL, LC_LOAD_UPWARD_DYLIB=0x80000023ULL, LC_VERSION_MIN_MACOSX=0x00000024ULL, LC_VERSION_MIN_IPHONEOS=0x00000025ULL, LC_FUNCTION_STARTS=0x00000026ULL, LC_DYLD_ENVIRONMENT=0x00000027ULL, LC_MAIN=0x80000028ULL, LC_DATA_IN_CODE=0x00000029ULL, LC_SOURCE_VERSION=0x0000002aULL, LC_DYLIB_CODE_SIGN_DRS=0x0000002bULL, LC_ENCRYPTION_INFO_64=0x0000002cULL, LC_LINKER_OPTION=0x0000002dULL, LC_LINKER_OPTIMIZATION_HINT=0x0000002eULL, LC_VERSION_MIN_TVOS=0x0000002fULL, LC_VERSION_MIN_WATCHOS=0x00000030ULL, LC_NOTE=0x00000031ULL, LC_BUILD_VERSION=0x00000032ULL, LC_DYLD_EXPORTS_TRIE=0x80000033ULL, LC_DYLD_CHAINED_FIXUPS=0x80000034ULL, LC_FILESET_ENTRY=0x80000035ULL, LC_ATOM_INFO=0x00000036ULL, LC_FUNCTION_VARIANTS=0x00000037ULL, LC_FUNCTION_VARIANT_FIXUPS=0x00000038ULL, LC_TARGET_TRIPLE=0x00000039ULL, LC_LAZY_LOAD_DYLIB_INFO=0x0000003aULL };
 mach0_uuid_command.format=[4]Ed4[16]x1 (mach0_load_command_type)cmd cmdsize uuid
 uuid.0=ff4d6c2e1dc0369d98d0d3040a8049e8
 EOF
@@ -393,5 +931,25 @@ EOF
 EXPECT=<<EOF
 os       darwin
 subsys   visionOS
+EOF
+RUN
+
+NAME=mach0 armv7k is thumb
+FILE=bins/mach0/watchos-relocs.obj
+CMDS=<<EOF
+iI~^bits,^machine
+e asm.bits
+pd 5 @ 0
+EOF
+EXPECT=<<EOF
+bits     16
+16
+            ;-- segment.:
+            ;-- section.0..__text:
+            0x00000000      push  {r7, lr}                             ; [00] -rwx section size 34 named 0..__text
+            0x00000002      mov   r7, sp
+            0x00000004      sub   sp, 8
+            0x00000006      movw  r0, 0x10
+            0x0000000a      movt  r0, 0
 EOF
 RUN

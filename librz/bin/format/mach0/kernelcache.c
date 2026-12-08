@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 deroad <deroad@kumo.xn--q9jyb4c>
 // SPDX-FileCopyrightText: 2021 Florian Märkl <info@florianmaerkl.de>
 // SPDX-FileCopyrightText: 2019-2020 Francesco Tamagni <mrmacete@protonmail.ch>
 // SPDX-FileCopyrightText: 2019 pancake <pancake@nopcode.org>
@@ -44,7 +45,7 @@ RZ_API bool rz_xnu_kernelcache_buf_is_kernelcache(RzBuffer *b) {
 	bool has_negative_vaddr = false;
 	bool has_kext = false;
 
-	ut32 cursor = sizeof(struct MACH0_(mach_header));
+	ut64 cursor = sizeof(struct MACH0_(mach_header));
 	for (size_t i = 0; i < ncmds && cursor < length; i++) {
 
 		ut32 cmdtype;
@@ -58,7 +59,7 @@ RZ_API bool rz_xnu_kernelcache_buf_is_kernelcache(RzBuffer *b) {
 		}
 
 		switch (cmdtype) {
-		case LC_KEXT:
+		case LC_FILESET_ENTRY:
 			has_kext = true;
 			break;
 		case LC_UNIXTHREAD:
@@ -84,6 +85,10 @@ RZ_API bool rz_xnu_kernelcache_buf_is_kernelcache(RzBuffer *b) {
 		} break;
 		}
 
+		if (cmdsize < sizeof(struct load_command)) {
+			// it would loop on the same command for ncmds (up to UT32_MAX) times
+			break;
+		}
 		cursor += cmdsize;
 	}
 
@@ -217,22 +222,22 @@ RZ_API bool rz_xnu_kernelcache_parse_pointer(RzXNUKernelCacheParsedPointer *ptr,
 }
 
 RZ_API RzBuffer *rz_xnu_kernelcache_new_patched_buf(RzXNUKernelCacheObj *obj) {
-	RzBuffer *r = rz_buf_new_sparse_overlay(obj->cache_buf, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
-	if (!r) {
+	RzBuffer *out_buf = rz_buf_new_sparse_overlay(obj->cache_buf, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	if (!out_buf) {
 		return NULL;
 	}
 
 	if (MACH0_(has_chained_fixups)(obj->mach0)) {
 		// clang-format off
-		MACH0_(patch_chained_fixups)(obj->mach0, r);
+		MACH0_(patch_chained_fixups)(obj->mach0, out_buf);
 		// clang-format on
 	} else if (obj->rebase_info) {
-		rebase_buffer(obj, r);
+		rebase_buffer(obj, out_buf);
 	}
 
 	// from now on, all writes should propagate through to the actual file
-	rz_buf_sparse_set_write_mode(r, RZ_BUF_SPARSE_WRITE_MODE_THROUGH);
-	return r;
+	rz_buf_sparse_set_write_mode(out_buf, RZ_BUF_SPARSE_WRITE_MODE_THROUGH);
+	return out_buf;
 }
 
 RZ_API bool rz_xnu_kernelcache_needs_rebasing(RzXNUKernelCacheObj *obj) {
