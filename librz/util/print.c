@@ -425,8 +425,9 @@ static inline void print_addr(RzStrBuf *sb, RzPrint *p, ut64 addr) {
 	}
 	if (use_segoff) {
 		ut32 s, a;
+		int seggrn = p ? p->seggrn : 0;
 		a = addr & 0xffff;
-		s = (addr - a) >> (p ? p->seggrn : 0);
+		s = seggrn >= 0 && seggrn < 64 ? (addr - a) >> seggrn : 0;
 		if (dec) {
 			rz_strf(space, "%d:%d", s & 0xffff, a & 0xffff);
 			white = allocated = rz_str_pad(' ', 9 - strlen(space));
@@ -682,7 +683,7 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 				if (use_segoff) {
 					ut32 s, a;
 					a = addr & 0xffff;
-					s = ((addr - a) >> p->seggrn) & 0xffff;
+					s = p->seggrn >= 0 && p->seggrn < 64 ? ((addr - a) >> p->seggrn) & 0xffff : 0;
 					snprintf(soff, sizeof(soff), "%04x:%04x ", s, a);
 					delta = strlen(soff) - 10;
 				} else {

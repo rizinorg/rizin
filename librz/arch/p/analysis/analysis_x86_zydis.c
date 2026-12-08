@@ -2756,7 +2756,7 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 				ut64 seg = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
 				ut64 off = get_imm_reg_value(&INSOP(1), zydx->addr, zydx->zydecode->length, a->bits);
 				op->ptr = INSOP(0).mem.disp.value;
-				op->jump = (seg << a->seggrn) + off;
+				op->jump = (a->seggrn >= 0 && a->seggrn < 64 ? (seg << a->seggrn) : 0) + off;
 			} else {
 				op->jump = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
 			}
@@ -2814,7 +2814,7 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 				ut64 seg = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
 				ut64 off = get_imm_reg_value(&INSOP(1), zydx->addr, zydx->zydecode->length, a->bits);
 				op->ptr = INSOP(0).mem.disp.value;
-				op->jump = (seg << a->seggrn) + off;
+				op->jump = (a->seggrn >= 0 && a->seggrn < 64 ? (seg << a->seggrn) : 0) + off;
 			} else {
 				op->jump = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
 				if (a->bits == 16) {
@@ -2862,7 +2862,7 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 			ut64 seg = INSOP(0).ptr.segment;
 			ut64 off = INSOP(0).ptr.offset;
 			op->ptr = INSOP(0).mem.disp.value;
-			op->jump = (seg << a->seggrn) + off;
+			op->jump = (a->seggrn >= 0 && a->seggrn < 64 ? (seg << a->seggrn) : 0) + off;
 		} break;
 		default: // other?
 			op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
