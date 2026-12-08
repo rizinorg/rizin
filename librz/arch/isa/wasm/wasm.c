@@ -1096,7 +1096,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		} break;
 		case WASM_OP_V128CONST:
 		case WASM_OP_V8X16SHUFFLE: {
-			if (buf_len < 18) {
+			if (1 + simdop_size + 16 > (size_t)buf_len) {
 				goto err;
 			}
 			op->len += 16;
@@ -1126,7 +1126,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_F32X4REPLACELANE:
 		case WASM_OP_F64X2EXTRACTLANE:
 		case WASM_OP_F64X2REPLACELANE: {
-			if (buf_len < 3) {
+			if (1 + simdop_size >= (size_t)buf_len) {
 				goto err;
 			}
 			unsigned char lane = buf[1 + simdop_size];
