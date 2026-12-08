@@ -859,11 +859,13 @@ RZ_API int rz_sys_cmd_str_full(const char *cmd, const char *input, char **output
 
 	if (!rz_subprocess_init()) {
 		RZ_LOG_ERROR("Failed to initialize subprocess\n");
+		rz_str_argv_free(argv);
 		return false;
 	}
 	RzSubprocess *subprocess = rz_subprocess_start_opt(&opts);
 	if (!subprocess) {
 		rz_subprocess_fini();
+		rz_str_argv_free(argv);
 		return false;
 	}
 	if (input) {
