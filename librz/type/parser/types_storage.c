@@ -735,8 +735,9 @@ RZ_OWN ParserTypePair *c_parser_new_typedef(CParserState *state, RZ_NONNULL cons
  *
  * \param state The parser state
  * \param name Name of the type alias to fetch
+ * \param is_const If the type alias reference is const
  */
-RZ_OWN ParserTypePair *c_parser_get_typedef(CParserState *state, RZ_NONNULL const char *name) {
+RZ_OWN ParserTypePair *c_parser_get_typedef(CParserState *state, RZ_NONNULL const char *name, bool is_const) {
 	rz_return_val_if_fail(state && name, NULL);
 
 	RzBaseType *base_type = c_parser_base_type_find(state, name);
@@ -749,7 +750,7 @@ RZ_OWN ParserTypePair *c_parser_get_typedef(CParserState *state, RZ_NONNULL cons
 		return NULL;
 	}
 	type->kind = RZ_TYPE_KIND_IDENTIFIER;
-	type->identifier.is_const = false;
+	type->identifier.is_const = is_const;
 	type->identifier.name = rz_str_dup(name);
 	type->identifier.kind = RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED;
 

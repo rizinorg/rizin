@@ -114,8 +114,7 @@ int parse_primitive_type(CParserState *state, TSNode node, const char *text, Par
 		free(real_type);
 		return 0;
 	}
-	if ((*tpair = c_parser_get_typedef(state, real_type))) {
-		(*tpair)->type->identifier.is_const = is_const;
+	if ((*tpair = c_parser_get_typedef(state, real_type, is_const))) {
 		parser_debug(state, "Fetched type alias: \"%s\"\n", real_type);
 		free(real_type);
 		return 0;
@@ -156,8 +155,7 @@ int parse_sized_primitive_type(CParserState *state, TSNode node, const char *tex
 		free(real_type);
 		return 0;
 	}
-	if ((*tpair = c_parser_get_typedef(state, real_type))) {
-		(*tpair)->type->identifier.is_const = is_const;
+	if ((*tpair = c_parser_get_typedef(state, real_type, is_const))) {
 		parser_debug(state, "Fetched type alias: \"%s\"\n", real_type);
 		free(real_type);
 		return 0;
@@ -193,7 +191,7 @@ int parse_sole_type_name(CParserState *state, TSNode node, const char *text, Par
 		return 0;
 	}
 	// After that we search if the type is already presented in the state and is a type alias
-	if ((*tpair = c_parser_get_typedef(state, real_type))) {
+	if ((*tpair = c_parser_get_typedef(state, real_type, is_const))) {
 		parser_debug(state, "Fetched type: \"%s\"\n", real_type);
 		free(real_type);
 		return 0;
