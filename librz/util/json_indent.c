@@ -15,8 +15,8 @@ static void doIndent(int idt, char **o, const char *tab) {
 
 #define EMIT_ESC(s, code) \
 	do { \
-		if (color) { \
-			const char *p = code; \
+		if (color && (code)) { \
+			const char *p = (code); \
 			while (*p) { \
 				*(s)++ = *p++; \
 			} \
@@ -51,10 +51,11 @@ RZ_API char *rz_print_json_human(const char *s) {
 	if (!s) {
 		return NULL;
 	}
-	int osz = (1 + strlen(s)) * 20;
-	if (osz < 1) {
+	size_t slen = strlen(s);
+	if (slen >= (size_t)INT_MAX / 20) {
 		return NULL;
 	}
+	int osz = (int)((1 + slen) * 20);
 
 	char *O = malloc(osz);
 	if (!O) {
@@ -171,10 +172,11 @@ RZ_API RZ_OWN char *rz_print_json_indent(RZ_NULLABLE const char *s, bool color, 
 			max_esc = RZ_MAX(max_esc, esc_len);
 		}
 	}
-	int osz = (1 + strlen(s)) * 20;
-	if (osz < 1) {
+	size_t slen = strlen(s);
+	if (slen >= (size_t)INT_MAX / 20) {
 		return NULL;
 	}
+	int osz = (int)((1 + slen) * 20);
 
 	char *O = RZ_NEWS0(char, osz);
 	if (!O) {
