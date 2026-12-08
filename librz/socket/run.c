@@ -188,8 +188,8 @@ static char *resolve_value(char *src, size_t *result_len) {
 	case '@': {
 		char *at_end = NULL;
 		errno = 0;
-		long parsed_size = strtol(copy + 1, &at_end, 10);
-		if (errno == ERANGE || parsed_size < 1 || *at_end != '@' || (size_t)parsed_size >= SIZE_MAX) {
+		st64 parsed_size = strtoll(copy + 1, &at_end, 10);
+		if (errno == ERANGE || parsed_size < 1 || *at_end != '@' || (ut64)parsed_size >= SIZE_MAX) {
 			RZ_LOG_ERROR("rz-run: invalid @<num>@ in `%s`\n", copy);
 			free(copy);
 			return NULL;

@@ -80,6 +80,35 @@ bool test_cf_dict_data_invalid(void) {
 	mu_assert_notnull(dict, "array IDREF parsed without NULL deref");
 	rz_cf_value_dict_free(dict);
 	rz_buf_free(buf);
+
+	// Array with IDREF that already has elements must reject cleanly.
+	const char *xml_idref_nonempty = "<dict><key>a</key><array ID=\"0\"><integer>1</integer></array><key>b</key><array IDREF=\"0\"><integer>2</integer></array></dict>";
+	buf = rz_buf_new_with_bytes((const ut8 *)xml_idref_nonempty, strlen(xml_idref_nonempty));
+	dict = rz_cf_value_dict_parse(buf, 0, strlen(xml_idref_nonempty), RZ_CF_OPTION_SUPPORT_IDREF);
+	mu_assert_null(dict, "array IDREF with existing elements rejected");
+	rz_buf_free(buf);
+
+	// Duplicate key overwrites previous key without leaking, and non-dict root rejects cleanly.
+	const char *xml_dup_key = "<dict><key>first</key><key>second</key><integer>1</integer></dict>";
+	buf = rz_buf_new_with_bytes((const ut8 *)xml_dup_key, strlen(xml_dup_key));
+	dict = rz_cf_value_dict_parse(buf, 0, strlen(xml_dup_key), RZ_CF_OPTION_NONE);
+	mu_assert_notnull(dict, "duplicate key parsed without leak");
+	rz_cf_value_dict_free(dict);
+	rz_buf_free(buf);
+
+	const char *xml_root_array = "<array><integer>1</integer></array>";
+	buf = rz_buf_new_with_bytes((const ut8 *)xml_root_array, strlen(xml_root_array));
+	dict = rz_cf_value_dict_parse(buf, 0, strlen(xml_root_array), RZ_CF_OPTION_NONE);
+	mu_assert_null(dict, "non-dict root rejected without leak");
+	rz_buf_free(buf);
+
+	// Nested dict transfers ownership of state->dict cleanly.
+	const char *xml_nested = "<dict><key>outer</key><dict><key>inner</key><integer>42</integer></dict></dict>";
+	buf = rz_buf_new_with_bytes((const ut8 *)xml_nested, strlen(xml_nested));
+	dict = rz_cf_value_dict_parse(buf, 0, strlen(xml_nested), RZ_CF_OPTION_NONE);
+	mu_assert_notnull(dict, "nested dict parsed");
+	rz_cf_value_dict_free(dict);
+	rz_buf_free(buf);
 	mu_end;
 }
 

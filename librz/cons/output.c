@@ -82,22 +82,6 @@ static int wrapline(const char *s, int len) {
 	return n - ((n > len) ? l : 1);
 }
 
-// Dupe from canvas.c
-static int utf8len_fixed(const char *s, int n) {
-	int i = 0, j = 0, fullwidths = 0;
-	while (s[i] && n > 0) {
-		if ((s[i] & 0xc0) != 0x80) {
-			j++;
-			if (rz_str_char_fullwidth(s + i, n - 1)) {
-				fullwidths++;
-			}
-		}
-		n--;
-		i++;
-	}
-	return j + fullwidths;
-}
-
 static int bytes_utf8len(const char *s, int n) {
 	int ret = 0;
 	while (n > 0) {
@@ -132,7 +116,7 @@ static int rz_cons_w32_hprint(RZ_NONNULL RZ_BORROW RzCons *cons, DWORD hdl, cons
 		for (; *ptr && ptr < ptr_end; ptr++) {
 			if (ptr[0] == 0xa) {
 				raw_ll = (size_t)(ptr - str);
-				ll = utf8len_fixed(str, raw_ll);
+				ll = raw_ll > 0 ? (int)rz_utf8_strncols((const ut8 *)str, (size_t)raw_ll) : 0;
 				lines--;
 				if (vmode && lines < 1) {
 					break;
@@ -173,7 +157,7 @@ static int rz_cons_w32_hprint(RZ_NONNULL RZ_BORROW RzCons *cons, DWORD hdl, cons
 			}
 			if (ptr[0] == 0x1b) {
 				raw_ll = (size_t)(ptr - str);
-				ll = utf8len_fixed(str, raw_ll);
+				ll = raw_ll > 0 ? (int)rz_utf8_strncols((const ut8 *)str, (size_t)raw_ll) : 0;
 				if (str[0] == '\n') {
 					str++;
 					ll--;

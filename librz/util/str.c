@@ -2319,7 +2319,9 @@ RZ_API char *rz_str_ansi_crop(const char *str, ut32 x, ut32 y, ut32 x2, ut32 y2)
 					}
 					continue;
 				}
-				if (rz_str_char_fullwidth(str, str_len - (str - s_start) - 1)) {
+				RzCodePoint cp = 0;
+				if (rz_utf8_decode((const ut8 *)str, str_len - (size_t)(str - s_start), &cp, false) > 0 &&
+					rz_unicode_code_point_is_fullwidth(cp)) {
 					cw++;
 					if (cw == x) {
 						*r++ = ' ';
@@ -2396,22 +2398,6 @@ RZ_API size_t rz_str_utf8_codepoint(RZ_NONNULL const char *s, size_t left) {
 		cp = (cp << 6) | (u[i] & 0x3f);
 	}
 	return cp;
-}
-
-RZ_API bool rz_str_char_fullwidth(const char *s, size_t left) {
-	size_t codepoint = rz_str_utf8_codepoint(s, left);
-	return (codepoint >= 0x1100 &&
-		(codepoint <= 0x115f || /* Hangul Jamo init. consonants */
-			codepoint == 0x2329 || codepoint == 0x232a ||
-			(RZ_BETWEEN(0x2e80, codepoint, 0xa4cf) && codepoint != 0x303f) || /* CJK ... Yi */
-			RZ_BETWEEN(0xac00, codepoint, 0xd7a3) || /* Hangul Syllables */
-			RZ_BETWEEN(0xf900, codepoint, 0xfaff) || /* CJK Compatibility Ideographs */
-			RZ_BETWEEN(0xfe10, codepoint, 0xfe19) || /* Vertical forms */
-			RZ_BETWEEN(0xfe30, codepoint, 0xfe6f) || /* CJK Compatibility Forms */
-			RZ_BETWEEN(0xff00, codepoint, 0xff60) || /* Fullwidth Forms */
-			RZ_BETWEEN(0xffe0, codepoint, 0xffe6) ||
-			RZ_BETWEEN(0x20000, codepoint, 0x2fffd) ||
-			RZ_BETWEEN(0x30000, codepoint, 0x3fffd)));
 }
 
 /**
@@ -2846,18 +2832,10 @@ RZ_API size_t rz_str_len_utf8char(const char *s, int left) {
  * \return The number of console columns for `s`.
  */
 RZ_API size_t rz_str_utf8_cols(const char *s) {
-	size_t i = 0, j = 0, fullwidths = 0;
-	while (s[i]) {
-		if ((s[i] & 0xc0) != 0x80) {
-			// TODO Zero-width chars; human emoji
-			j++;
-			if (rz_str_char_fullwidth(s + i, 4)) {
-				fullwidths++;
-			}
-		}
-		i++;
+	if (!s) {
+		return 0;
 	}
-	return j + fullwidths;
+	return rz_utf8_strncols((const ut8 *)s, strlen(s));
 }
 
 /**
@@ -2922,8 +2900,12 @@ RZ_API size_t rz_str_utf8_get_width_utf16(RZ_NONNULL const char *str) {
  *         escape sequences.
  */
 RZ_API size_t rz_str_utf8_ansi_cols(const char *str) {
-	int i = 0, cols = 0, fullwidths = 0;
-	while (str[i]) {
+	if (!str) {
+		return 0;
+	}
+	size_t slen = strlen(str);
+	size_t i = 0, cols = 0, fullwidths = 0;
+	while (i < slen) {
 		char ch = str[i];
 		size_t chlen = __str_ansi_length(str + i);
 		if (chlen > 1) {
@@ -2931,7 +2913,9 @@ RZ_API size_t rz_str_utf8_ansi_cols(const char *str) {
 		} else if ((ch & 0xc0) != 0x80) { // utf8
 			// TODO Zero-width chars; human emoji
 			cols++;
-			if (rz_str_char_fullwidth(str + i, 3)) {
+			RzCodePoint cp = 0;
+			if (rz_utf8_decode((const ut8 *)(str + i), slen - i, &cp, false) > 0 &&
+				rz_unicode_code_point_is_fullwidth(cp)) {
 				fullwidths++;
 			}
 		}
