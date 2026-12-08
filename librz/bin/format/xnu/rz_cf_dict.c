@@ -84,6 +84,7 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 	yxml_t x;
 	int i;
 	char *content = NULL;
+	RzCFParseState *cur_state = NULL;
 
 	void *xml_buf = malloc(XMLBUFSIZE);
 	if (!xml_buf) {
@@ -189,6 +190,7 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 		}
 		case YXML_ELEMEND: {
 			RzCFParseState *state = (RzCFParseState *)rz_list_pop(stack);
+			cur_state = state;
 			RzCFParseState *next_state = (RzCFParseState *)rz_list_last_val(stack);
 			if (!state || !next_state) {
 				goto beach;
@@ -197,7 +199,9 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 			if (next_state->phase == RZ_CF_STATE_ROOT) {
 				if (state->phase == RZ_CF_STATE_IN_DICT) {
 					result = state->dict;
+					state->dict = NULL;
 					rz_cf_parse_state_free(state);
+					cur_state = NULL;
 					break;
 				} else {
 					RZ_LOG_ERROR("Root element is not a dict\n");
@@ -210,6 +214,7 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 					RZ_LOG_ERROR("NULL key is not supported\n");
 					goto beach;
 				}
+				free(next_state->key);
 				next_state->key = content;
 			}
 
@@ -230,7 +235,7 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 						rz_cf_value_dict_free(state->dict);
 						state->dict = NULL;
 					} else if (state->phase == RZ_CF_STATE_IN_ARRAY) {
-						if (rz_list_length(state->dict->pairs) != 0) {
+						if (rz_list_length(state->array->values) != 0) {
 							RZ_LOG_ERROR("Array with IDREF already has elements\n");
 							goto beach;
 						}
@@ -248,9 +253,11 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 					switch (state->phase) {
 					case RZ_CF_STATE_IN_DICT:
 						value = (RzCFValue *)state->dict;
+						state->dict = NULL;
 						break;
 					case RZ_CF_STATE_IN_ARRAY:
 						value = (RzCFValue *)state->array;
+						state->array = NULL;
 						break;
 					case RZ_CF_STATE_IN_SCALAR:
 						if (!content && state->value_type != RZ_CF_FALSE && state->value_type != RZ_CF_TRUE) {
@@ -295,11 +302,11 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 				if (next_state->phase == RZ_CF_STATE_IN_DICT) {
 					if (value) {
 						RzCFKeyValue *key_value = rz_cf_key_value_new(next_state->key, value);
+						next_state->key = NULL;
 						rz_cf_value_dict_add(next_state->dict, key_value);
 					} else if (state->phase != RZ_CF_STATE_IN_IGNORE) {
 						RZ_LOG_ERROR("Missing value for key %s\n", next_state->key);
 						rz_cf_value_free((RzCFValue *)value);
-						rz_cf_parse_state_free(state);
 						goto beach;
 					}
 				} else if (next_state->phase == RZ_CF_STATE_IN_ARRAY) {
@@ -315,6 +322,7 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 
 			content = NULL;
 			rz_cf_parse_state_free(state);
+			cur_state = NULL;
 			break;
 		}
 		case YXML_CONTENT: {
@@ -397,6 +405,7 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 
 beach:
 	RZ_FREE(xml_buf);
+	rz_cf_parse_state_free(cur_state);
 	rz_list_free(stack);
 	rz_list_free(idlist);
 	free(content);
@@ -413,9 +422,20 @@ static RzCFParseState *rz_cf_parse_state_new(RzCFParsePhase phase) {
 }
 
 static void rz_cf_parse_state_free(RzCFParseState *state) {
-	if (state) {
-		RZ_FREE(state);
+	if (!state) {
+		return;
 	}
+	if (state->phase == RZ_CF_STATE_IN_DICT) {
+		if (state->dict) {
+			rz_cf_value_dict_free(state->dict);
+		}
+		free(state->key);
+	} else if (state->phase == RZ_CF_STATE_IN_ARRAY) {
+		if (state->array) {
+			rz_cf_value_array_free(state->array);
+		}
+	}
+	free(state);
 }
 
 static RzCFKeyValue *rz_cf_key_value_new(char *key, RzCFValue *value) {
@@ -621,6 +641,11 @@ static RzCFValueData *rz_cf_value_data_new(char *string) {
 
 	data->type = RZ_CF_DATA;
 	data->value = rz_buf_new_with_pointers(out, out_len, true);
+	if (!data->value) {
+		free(out);
+		RZ_FREE(data);
+		return NULL;
+	}
 
 	return data;
 }

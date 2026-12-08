@@ -65,6 +65,21 @@ bool test_cf_dict_data_invalid(void) {
 	// One trailing base64 char cannot be decoded: the plist is rejected.
 	RzCFValueDict *dict = parse_data("QUJD/");
 	mu_assert_null(dict, "invalid data rejected");
+
+	// Same invalid data inside an array must reject cleanly without leaking parse state.
+	const char *xml = "<dict><key>a</key><array><data>QUJD/</data></array></dict>";
+	RzBuffer *buf = rz_buf_new_with_bytes((const ut8 *)xml, strlen(xml));
+	dict = rz_cf_value_dict_parse(buf, 0, strlen(xml), RZ_CF_OPTION_NONE);
+	mu_assert_null(dict, "invalid array data rejected");
+	rz_buf_free(buf);
+
+	// Array with IDREF must check array->values, not NULL dict->pairs.
+	const char *xml_idref = "<dict><key>a</key><array ID=\"0\"><integer>1</integer></array><key>b</key><array IDREF=\"0\"/></dict>";
+	buf = rz_buf_new_with_bytes((const ut8 *)xml_idref, strlen(xml_idref));
+	dict = rz_cf_value_dict_parse(buf, 0, strlen(xml_idref), RZ_CF_OPTION_SUPPORT_IDREF);
+	mu_assert_notnull(dict, "array IDREF parsed without NULL deref");
+	rz_cf_value_dict_free(dict);
+	rz_buf_free(buf);
 	mu_end;
 }
 
