@@ -812,7 +812,7 @@ RZ_API char *rz_str_newlen(RZ_NULLABLE const char *str, int len) {
 	if (len < 0 || (!str && len > 0)) {
 		return NULL;
 	}
-	char *buf = malloc(len + 1);
+	char *buf = malloc((size_t)len + 1);
 	if (buf) {
 		if (len > 0) {
 			memcpy(buf, str, len);
@@ -2319,7 +2319,7 @@ RZ_API char *rz_str_ansi_crop(const char *str, ut32 x, ut32 y, ut32 x2, ut32 y2)
 					}
 					continue;
 				}
-				if (rz_str_char_fullwidth(str, str_len - (str - s_start))) {
+				if (rz_str_char_fullwidth(str, str_len - (str - s_start) - 1)) {
 					cw++;
 					if (cw == x) {
 						*r++ = ' ';
@@ -2931,7 +2931,7 @@ RZ_API size_t rz_str_utf8_ansi_cols(const char *str) {
 		} else if ((ch & 0xc0) != 0x80) { // utf8
 			// TODO Zero-width chars; human emoji
 			cols++;
-			if (rz_str_char_fullwidth(str + i, chlen)) {
+			if (rz_str_char_fullwidth(str + i, 3)) {
 				fullwidths++;
 			}
 		}

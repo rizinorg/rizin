@@ -140,6 +140,32 @@ bool test_canvas_lines(void) {
 	mu_end;
 }
 
+bool test_canvas_truncated_utf8_at_eol(void) {
+	RzCons *cons = rz_cons_new();
+	RzConsCanvas *c = rz_cons_canvas_new(4, 1, cons);
+	mu_assert_notnull(c, "Canvas should be created");
+	// Fill row 0 to its exact allocation size (blen == bsize) ending in a
+	// 2-byte UTF-8 lead byte so ASan catches any 1-byte over-read.
+	c->blen[0] = c->bsize[0];
+	memset(c->b[0], 'A', c->bsize[0]);
+	c->b[0][c->bsize[0] - 1] = (char)0xc2;
+	char *res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas string should not be null");
+	free(res);
+	// Also exercise fullwidth UTF-8 character handling in canvas write/render.
+	rz_cons_canvas_clear(c);
+	rz_cons_canvas_gotoxy(c, 0, 0);
+	rz_cons_canvas_write(c, "\xe3\x80\x80");
+	rz_cons_canvas_gotoxy(c, 0, 0);
+	rz_cons_canvas_write(c, "a");
+	res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas fullwidth string should not be null");
+	free(res);
+	rz_cons_canvas_free(c);
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_canvas_new_free);
 	mu_run_test(test_canvas_write_tostring);
@@ -148,6 +174,7 @@ bool all_tests() {
 	mu_run_test(test_canvas_fill);
 	mu_run_test(test_canvas_box);
 	mu_run_test(test_canvas_lines);
+	mu_run_test(test_canvas_truncated_utf8_at_eol);
 	return tests_passed != tests_run;
 }
 

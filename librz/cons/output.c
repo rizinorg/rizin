@@ -88,7 +88,7 @@ static int utf8len_fixed(const char *s, int n) {
 	while (s[i] && n > 0) {
 		if ((s[i] & 0xc0) != 0x80) {
 			j++;
-			if (rz_str_char_fullwidth(s + i, n)) {
+			if (rz_str_char_fullwidth(s + i, n - 1)) {
 				fullwidths++;
 			}
 		}
