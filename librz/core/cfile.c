@@ -485,6 +485,7 @@ RZ_API bool rz_core_file_reopen(RzCore *core, const char *args, int perm, int lo
 		}
 		rz_core_file_close(ofile);
 		rz_core_file_set_by_file(core, file);
+		rz_core_file_close_all_but(core);
 		ofile = NULL;
 		odesc = NULL;
 		RZ_LOG_WARN("File %s reopened in %s mode\n", path,
@@ -537,12 +538,6 @@ RZ_API bool rz_core_file_reopen(RzCore *core, const char *args, int perm, int lo
 	// update analysis io bind
 	RzIOBind *iob = rz_analysis_get_io_bind(core->analysis);
 	rz_io_bind(core->io, iob);
-	if (core->file && core->file->fd >= 0) {
-		rz_core_file_close_all_but(core);
-	}
-	rz_core_file_close_all_but(core);
-	// This is done to ensure that the file is correctly
-	// loaded into the view
 	free(obinfilepath);
 	// free (ofilepath);
 	free(path);
