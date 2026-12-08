@@ -52,7 +52,7 @@ RZ_API char *rz_print_json_human(const char *s) {
 		return NULL;
 	}
 	size_t slen = strlen(s);
-	if (slen >= (size_t)INT_MAX / 20) {
+	if (slen >= ST32_MAX || ST32_MUL_OVFCHK((st64)slen + 1, 20)) {
 		return NULL;
 	}
 	int osz = (int)((1 + slen) * 20);
@@ -173,7 +173,7 @@ RZ_API RZ_OWN char *rz_print_json_indent(RZ_NULLABLE const char *s, bool color, 
 		}
 	}
 	size_t slen = strlen(s);
-	if (slen >= (size_t)INT_MAX / 20) {
+	if (slen >= ST32_MAX || ST32_MUL_OVFCHK((st64)slen + 1, 20)) {
 		return NULL;
 	}
 	int osz = (int)((1 + slen) * 20);

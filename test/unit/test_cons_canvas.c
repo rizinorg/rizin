@@ -156,11 +156,32 @@ bool test_canvas_truncated_utf8_at_eol(void) {
 	rz_cons_canvas_clear(c);
 	rz_cons_canvas_gotoxy(c, 0, 0);
 	rz_cons_canvas_write(c, "\xe3\x80\x80");
-	rz_cons_canvas_gotoxy(c, 0, 0);
+	// Move to column 1 (middle of a 2-column fullwidth char) to hit w > rem_cols.
+	rz_cons_canvas_gotoxy(c, 1, 0);
 	rz_cons_canvas_write(c, "a");
 	res = rz_cons_canvas_to_string(c);
 	mu_assert_notnull(res, "Canvas fullwidth string should not be null");
 	free(res);
+
+	// Writing over a row containing an invalid UTF-8 byte hits sz == 0 in canvas_utf8_cols_to_bytes.
+	rz_cons_canvas_clear(c);
+	c->b[0][0] = (char)0xc2;
+	c->b[0][1] = 'B';
+	c->blen[0] = 2;
+	rz_cons_canvas_gotoxy(c, 1, 0);
+	rz_cons_canvas_write(c, "XYZ012345");
+	res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas invalid utf8 overwrite should not be null");
+	free(res);
+
+	// Multi-line write exercises the newline cursor reset branch in rz_cons_canvas_write.
+	rz_cons_canvas_resize(c, 4, 3);
+	rz_cons_canvas_gotoxy(c, 1, 0);
+	rz_cons_canvas_write(c, "A\nB\n");
+	res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas multiline string should not be null");
+	free(res);
+
 	rz_cons_canvas_free(c);
 	rz_cons_free(cons);
 	mu_end;

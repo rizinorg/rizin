@@ -266,6 +266,9 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 							switch (state->value_type) {
 							case RZ_CF_STRING:
 								value = (RzCFValue *)rz_cf_value_string_new(content);
+								if (value) {
+									content = NULL;
+								}
 								break;
 							case RZ_CF_INTEGER:
 								value = (RzCFValue *)rz_cf_value_integer_new(content);
@@ -302,6 +305,10 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 				if (next_state->phase == RZ_CF_STATE_IN_DICT) {
 					if (value) {
 						RzCFKeyValue *key_value = rz_cf_key_value_new(next_state->key, value);
+						if (!key_value) {
+							rz_cf_value_free(value);
+							goto beach;
+						}
 						next_state->key = NULL;
 						rz_cf_value_dict_add(next_state->dict, key_value);
 					} else if (state->phase != RZ_CF_STATE_IN_IGNORE) {
@@ -317,6 +324,10 @@ RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut
 						rz_cf_value_free((RzCFValue *)value);
 						goto beach;
 					}
+				} else if (value) {
+					RZ_LOG_ERROR("Unexpected element nesting\n");
+					rz_cf_value_free(value);
+					goto beach;
 				}
 			}
 

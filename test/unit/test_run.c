@@ -65,6 +65,8 @@ bool test_rz_run_blank_command(void) {
 	mu_assert_false(rz_run_parseline(rp, "arg2=:! "), "blank :! command");
 	mu_assert_false(rz_run_parseline(rp, "arg1=@-1@A"), "negative @<num>@ rejected");
 	mu_assert_false(rz_run_parseline(rp, "arg1=@0@A"), "zero @<num>@ rejected");
+	mu_assert_false(rz_run_parseline(rp, "arg1=@999999999999999999999999@A"), "overflow @<num>@ rejected");
+	mu_assert_false(rz_run_parseline(rp, "arg1=@4xAB"), "missing closing @ rejected");
 	mu_assert_true(rz_run_parseline(rp, "arg1=@4@AB"), "valid @<num>@ accepted");
 	mu_assert_streq(rp->_args[1], "ABAB", "valid @4@AB expanded");
 	mu_assert_false(rz_run_parseline(rp, "arg1=:zzzz"), "invalid hexpair rejected without leak");

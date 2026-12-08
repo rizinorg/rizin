@@ -20,7 +20,7 @@
  *
  * This function returns \p len as it is unless it is negative, in
  * which case, it returns the string length of \p src. A possibility
- * of a string size larger than \c ST64_MAX requires us to make a
+ * of a string size larger than \c ST32_MAX requires us to make a
  * bounds check, and error if overflow is possible. This function is
  * provided in lieu of modifying the decoding API parameter list.
  */
