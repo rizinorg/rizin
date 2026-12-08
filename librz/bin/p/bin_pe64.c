@@ -645,6 +645,7 @@ RzBinPlugin rz_bin_plugin_pe64 = {
 	.baddr = &pe_baddr,
 	.binsym = &pe_binsym,
 	.entries = &pe_entries,
+	.virtual_files = &pe_virtual_files,
 	.maps = &pe_maps,
 	.sections = &pe_sections,
 	.symbols = &pe_symbols,

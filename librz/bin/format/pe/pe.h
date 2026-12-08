@@ -186,6 +186,8 @@ struct PE_(rz_bin_pe_obj_t) {
 	RzList /*<Pe_image_rich_entry *>*/ *rich_entries;
 	RzList /*<rz_pe_resource *>*/ *resources;
 	RzVector /*<RzBinPeRelocEnt>*/ *relocs;
+	RzBuffer *buf_patched;
+	bool relocs_patched;
 	const char *file;
 	RzBuffer *b;
 	Sdb *kv;
@@ -226,6 +228,7 @@ struct rz_bin_pe_import_t *PE_(rz_bin_pe_get_imports)(RzBinPEObj *bin);
 // pe_relocs.c
 int PE_(bin_pe_init_relocs)(RZ_NONNULL RzBinPEObj *bin);
 bool PE_(bin_pe_has_base_relocs)(RZ_NONNULL RzBinPEObj *bin);
+bool PE_(bin_pe_patch_relocs)(RZ_NONNULL RzBinPEObj *bin, ut64 delta, RZ_NONNULL RzBuffer *orig_buf);
 
 // pe_info.c
 char *PE_(rz_bin_pe_get_arch)(RzBinPEObj *bin);
