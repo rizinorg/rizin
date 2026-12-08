@@ -4044,7 +4044,7 @@ EXPECT=<<EOF
 / fcn.00000000(int64_t arg_3h @ stack + 0x3, int64_t arg_4h @ stack + 0x4);
 |           ; var int64_t var_13h @ stack - 0x13
 |           ; var int64_t var_10h @ stack - 0x10
-|           ; var int64_t var_4h @ stack - 0x4
+|           ; var int32_t var_4h @ stack - 0x4
 |           0x00000000      54             push  rsp
 |           0x00000001      4889e5         mov   rbp, rsp
 |           0x00000004      b402           mov   ah, 0x02
@@ -4062,7 +4062,7 @@ EXPECT=<<EOF
 |           0x00000039      488d450b       lea   rax, qword [arg_3h]
 |           0x0000003d      488d45f5       lea   rax, qword [var_13h]
 |           0x00000041      488d442404     lea   rax, qword [var_4h]
-|           0x00000046      488d4508       lea   rax, qword [var_4h + 0x4]
+|           0x00000046      488d4508       lea   rax, qword [rbp+0x08]
 |           0x0000004a      488d45f8       lea   rax, qword [var_10h]
 EOF
 RUN
@@ -4083,7 +4083,7 @@ EXPECT=<<EOF
 / fcn.00000000(int64_t arg_3h @ stack + 0x3, int64_t arg_4h @ stack + 0x4);
 |           ; var int64_t var_13h @ stack - 0x13
 |           ; var int64_t var_10h @ stack - 0x10
-|           ; var int64_t var_4h @ stack - 0x4
+|           ; var int32_t var_4h @ stack - 0x4
 |           0x00000000      54             push rsp
 |           0x00000001      4889e5         rbp = rsp
 |           0x00000004      b402           ah = 0x02
@@ -4101,7 +4101,7 @@ EXPECT=<<EOF
 |           0x00000039      488d450b       rax = qword arg_3h
 |           0x0000003d      488d45f5       rax = qword var_13h
 |           0x00000041      488d442404     rax = qword var_4h
-|           0x00000046      488d4508       rax = qword var_4h + 0x4
+|           0x00000046      488d4508       rax = qword rbp+0x08
 |           0x0000004a      488d45f8       rax = qword var_10h
 EOF
 RUN

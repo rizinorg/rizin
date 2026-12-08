@@ -1182,6 +1182,32 @@ static inline bool is_not_read_nor_write(const RzAnalysisOpDirection direction) 
 }
 
 /**
+ * \brief Clamp a recovered local stack variable's default byte width to the frame boundary.
+ *
+ * Local stack variables at negative offsets (`stack_off < 0`) cannot legally extend past
+ * `stack_off == 0` (the saved return address / caller frame boundary). When the access width
+ * is not explicitly known (for example `lea` taking the address of a 1-byte stack local),
+ * clamping prevents oversized default widths (e.g. 8-byte `int64_t` at `-1`..`-7`) from
+ * overflowing the stack frame.
+ */
+static int clamp_local_stack_var_size(int size, RzStackAddr stack_off) {
+	if (stack_off >= 0 || stack_off == ST64_MIN) {
+		return size;
+	}
+	ut64 avail = (ut64)(-stack_off);
+	if ((ut64)size <= avail) {
+		return size;
+	}
+	if (avail >= 4) {
+		return 4;
+	}
+	if (avail >= 2) {
+		return 2;
+	}
+	return 1;
+}
+
+/**
  * \brief Recover a stack slot from a memory operand, falling back to ESIL.
  *
  * \param reg name of the register to look at for accesses
@@ -1193,6 +1219,7 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 	st64 addend = 0;
 	bool found_addend = false;
 	int size = rz_analysis_guessed_mem_access_width(analysis);
+	bool explicit_size = false;
 	size_t i;
 	for (i = 0; i <= RZ_ARRAY_SIZE(op->src); i++) {
 		RzAnalysisValue *value = i < RZ_ARRAY_SIZE(op->src) ? op->src[i] : op->dst;
@@ -1208,6 +1235,9 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 		}
 		if (value->memref == 1 || value->memref == 2 || value->memref == 4 || value->memref == 8) {
 			size = value->memref;
+			if (!is_not_read_nor_write(op->direction)) {
+				explicit_size = true;
+			}
 		}
 		if (value == op->dst) {
 			continue;
@@ -1368,6 +1398,9 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 			varname = rz_str_newf("%s_%" PFMT64x "h", pfx, RZ_ABS(stack_off));
 		}
 		if (varname) {
+			if (!explicit_size && !isarg && !vartype) {
+				size = clamp_local_stack_var_size(size, stack_off);
+			}
 			RzAnalysisVarStorage stor;
 			rz_analysis_var_storage_init_stack(&stor, stack_off);
 			RzAnalysisVar *var = rz_analysis_function_set_var(fcn, &stor, vartype, size, varname);
@@ -1386,6 +1419,9 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 		}
 		char *varname = rz_str_newf("%s_%" PFMT64x "h", VARPREFIX, RZ_ABS(stor.stack_off));
 		if (varname) {
+			if (!explicit_size) {
+				size = clamp_local_stack_var_size(size, stor.stack_off);
+			}
 			RzAnalysisVar *var = rz_analysis_function_set_var(fcn, &stor, NULL, size, varname);
 			if (var) {
 				rz_analysis_var_set_access(var, reg, op->addr, rw, addend);

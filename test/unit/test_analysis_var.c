@@ -776,6 +776,96 @@ static bool test_x86_chkstk_stack_delta(void) {
 	mu_end;
 }
 
+bool test_clamp_local_stack_var_size() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, NULL, 64, NULL);
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn_lea_frame", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	fcn->bp_frame = true;
+	fcn->bp_off = 0;
+
+	// x86-64 SP-relative `lea rcx, [rsp + disp]` with sp = -0x48 -> stack_off = -1..-8 and +8 (arg)
+	const struct {
+		ut8 disp;
+		st64 stack_off;
+		const char *expected_type;
+	} sp_cases[] = {
+		{ 0x47, -1, "int8_t" },
+		{ 0x46, -2, "int16_t" },
+		{ 0x45, -3, "int16_t" },
+		{ 0x44, -4, "int32_t" },
+		{ 0x41, -7, "int32_t" },
+		{ 0x40, -8, "int64_t" },
+		{ 0x50, 8, "int64_t" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(sp_cases); i++) {
+		ut8 insn[5] = { 0x48, 0x8d, 0x4c, 0x24, sp_cases[i].disp }; // lea rcx, [rsp + disp]
+		RzAnalysisOp op;
+		rz_analysis_op_init(&op);
+		int ret = rz_analysis_op(analysis, &op, 0x1000 + i * 5, insn, sizeof(insn), RZ_ANALYSIS_OP_MASK_ALL);
+		mu_assert_eq(ret, 5, "decode x64 sp lea");
+		rz_analysis_extract_vars(analysis, fcn, &op, -0x48);
+		rz_analysis_op_fini(&op);
+
+		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, sp_cases[i].stack_off);
+		mu_assert_notnull(var, "sp lea var created");
+		char *tstr = rz_type_as_string(analysis->typedb, var->type);
+		mu_assert_streq_free(tstr, sp_cases[i].expected_type, "sp lea var type clamped to frame");
+	}
+
+	// x86-64 BP-relative `lea rdx, [rbp - disp]` with bp_off = 0 -> stack_off = -1, -2, -5, -8
+	RzAnalysisFunction *bp_fcn = rz_analysis_create_function(analysis, "fcn_bp_lea", 0x2000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(bp_fcn, "create bp function");
+	bp_fcn->bp_frame = true;
+	bp_fcn->bp_off = 0;
+	const struct {
+		ut8 neg_disp;
+		st64 stack_off;
+		const char *expected_type;
+	} bp_cases[] = {
+		{ 0xff, -1, "int8_t" },
+		{ 0xfe, -2, "int16_t" },
+		{ 0xfb, -5, "int32_t" },
+		{ 0xf8, -8, "int64_t" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bp_cases); i++) {
+		ut8 insn[4] = { 0x48, 0x8d, 0x55, bp_cases[i].neg_disp }; // lea rdx, [rbp - disp]
+		RzAnalysisOp op;
+		rz_analysis_op_init(&op);
+		int ret = rz_analysis_op(analysis, &op, 0x2000 + i * 4, insn, sizeof(insn), RZ_ANALYSIS_OP_MASK_ALL);
+		mu_assert_eq(ret, 4, "decode x64 bp lea");
+		rz_analysis_extract_vars(analysis, bp_fcn, &op, -0x20);
+		rz_analysis_op_fini(&op);
+
+		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(bp_fcn, bp_cases[i].stack_off);
+		mu_assert_notnull(var, "bp lea var created");
+		char *tstr = rz_type_as_string(analysis->typedb, var->type);
+		mu_assert_streq_free(tstr, bp_cases[i].expected_type, "bp lea var type clamped to frame");
+	}
+
+	// Explicit memory access width (mov rax, [rbp - 4]) must NOT be clamped
+	{
+		ut8 insn[4] = { 0x48, 0x8b, 0x45, 0xfc }; // mov rax, qword [rbp - 4]
+		RzAnalysisOp op;
+		rz_analysis_op_init(&op);
+		int ret = rz_analysis_op(analysis, &op, 0x2020, insn, sizeof(insn), RZ_ANALYSIS_OP_MASK_ALL);
+		mu_assert_eq(ret, 4, "decode x64 bp mov");
+		rz_analysis_extract_vars(analysis, bp_fcn, &op, -0x20);
+		rz_analysis_op_fini(&op);
+
+		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(bp_fcn, -4);
+		mu_assert_notnull(var, "bp mov var created");
+		char *tstr = rz_type_as_string(analysis->typedb, var->type);
+		mu_assert_streq_free(tstr, "int64_t", "explicit 8-byte mov access not clamped");
+	}
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
@@ -789,6 +879,7 @@ int all_tests() {
 	mu_run_test(test_stack_access_width_and_sp);
 	mu_run_test(test_stack_access_unknown_or_indexed);
 	mu_run_test(test_rz_analysis_var_is_arg);
+	mu_run_test(test_clamp_local_stack_var_size);
 	return tests_passed != tests_run;
 }
 
