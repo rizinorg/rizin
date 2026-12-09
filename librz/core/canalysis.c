@@ -1618,6 +1618,7 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	rz_pvector_push(&ctx->reg_set, reg_set);
 	RzAnalysisFunction *fcn = ctx->fcn;
 	RzStackAddr sp = bb->sp_entry;
+	RzAnalysisSpTrack sp_track = { 0 };
 	ut64 pos = bb->addr;
 	while (pos < bb->addr + bb->size) {
 		if (rz_interrupt_is_breaked(core->intr)) {
@@ -1631,7 +1632,7 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 		if (!ctx->argonly) {
 			rz_analysis_extract_vars(core->analysis, fcn, op, sp);
 			if (sp != RZ_STACK_ADDR_INVALID) {
-				sp = rz_analysis_op_apply_sp_effect(op, sp);
+				sp = rz_analysis_op_apply_sp_effect_tracked(core->analysis, op, sp, &sp_track);
 			}
 		}
 		int opsize = op->size;
