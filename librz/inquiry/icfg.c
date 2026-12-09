@@ -606,14 +606,14 @@ static bool apply_fragments(
 			icfg_proc_memberships_update(icfg_node_s, icfg_y_node);
 			edges_update_from_address(&icfg->prepared_edges, icfg_x_node->addr, new_edge_from);
 			edges_update_from_address(&icfg->prepared_edges, icfg_y_node->addr, new_edge_from);
-			rz_icfg_prepare_edge(icfg, icfg_x_node->addr, frag->addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
-			rz_icfg_prepare_edge(icfg, icfg_y_node->addr, frag->addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+			rz_icfg_prepare_edge(icfg, icfg_x_node->addr, icfg_x_node->addr + icfg_x_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+			rz_icfg_prepare_edge(icfg, icfg_y_node->addr, icfg_y_node->addr + icfg_y_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			continue;
 		}
 
 		rz_return_val_if_fail(new_icfg_node->addr == frag->addr, false);
 		shrink_block(icfg, new_itv_node, new_icfg_node, frag->size, NULL);
-		rz_icfg_prepare_edge(icfg, new_icfg_node->addr, frag->addr, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+		rz_icfg_prepare_edge(icfg, new_icfg_node->addr, new_icfg_node->addr + new_icfg_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 	}
 	return true;
 }
