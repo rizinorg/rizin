@@ -10,6 +10,27 @@
 #include "rz_util/rz_set.h"
 #include "rz_vector.h"
 
+static int cf_node_cmp(const ConflictNode *a, const ConflictNode *b, void *user) {
+	return (a->node_addr > b->node_addr) - (a->node_addr < b->node_addr);
+}
+
+static void add_conflict_node(RzVector /*<ConflictNode>*/ *node_conflicts, ut64 addr, enum conflict_reason reason) {
+	rz_return_if_fail(reason != CONFLICT_REASON_INVALID);
+	// printf("Add conflict 0x%lx type: %d\n", addr, reason);
+	ConflictNode cf = { .node_addr = addr, .reason = reason };
+	size_t idx = rz_vector_find_sorted(node_conflicts, &cf, (RzVectorComparator)cf_node_cmp, NULL);
+	if (idx != SZT_MAX) {
+		ConflictNode *existing = rz_vector_index_ptr(node_conflicts, idx);
+		existing->reason |= reason;
+		return;
+	}
+
+	cf.node_addr = addr;
+	cf.reason = reason;
+	rz_vector_insert_sorted(node_conflicts, &cf, (RzVectorComparator)cf_node_cmp, NULL);
+	return;
+}
+
 RZ_IPI bool rz_icfg_edge_crosses_symbol(const RzVector *proc_entries, ut64 from, ut64 to) {
 	if (from == to) {
 		return false;
@@ -622,6 +643,9 @@ static bool apply_fragments(
 			rz_icfg_prepare_edge(icfg, icfg_x_node->addr, icfg_x_node->addr + icfg_x_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			rz_icfg_prepare_edge(icfg, icfg_y_node->addr, icfg_y_node->addr + icfg_y_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			rz_vector_fini(&insn_offsets);
+			if (icfg_node_s->memberships_n > 1) {
+				add_conflict_node(&icfg->node_conflicts, icfg_node_s->addr, CONFLICT_REASON_MULT_MEMBERS);
+			}
 			continue;
 		}
 
@@ -649,27 +673,6 @@ static RzGraphNode *find_already_solved(RzPVector /*<RzIntervalNode *>*/ *overla
 		}
 	}
 	return NULL;
-}
-
-static int cf_node_cmp(const ConflictNode *a, const ConflictNode *b, void *user) {
-	return (a->node_addr > b->node_addr) - (a->node_addr < b->node_addr);
-}
-
-static void add_conflict_node(RzVector /*<ConflictNode>*/ *node_conflicts, ut64 addr, enum conflict_reason reason) {
-	rz_return_if_fail(reason != CONFLICT_REASON_INVALID);
-	// printf("Add conflict 0x%lx type: %d\n", addr, reason);
-	ConflictNode cf = { .node_addr = addr, .reason = reason };
-	size_t idx = rz_vector_find_sorted(node_conflicts, &cf, (RzVectorComparator)cf_node_cmp, NULL);
-	if (idx != SZT_MAX) {
-		ConflictNode *existing = rz_vector_index_ptr(node_conflicts, idx);
-		existing->reason |= reason;
-		return;
-	}
-
-	cf.node_addr = addr;
-	cf.reason = reason;
-	rz_vector_insert_sorted(node_conflicts, &cf, (RzVectorComparator)cf_node_cmp, NULL);
-	return;
 }
 
 /**
