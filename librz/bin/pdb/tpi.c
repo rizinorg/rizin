@@ -585,7 +585,7 @@ RZ_API RZ_BORROW RzPVector /*<RzPdbTpiType *>*/ *rz_bin_pdb_get_type_members(
 	err:
 		return NULL;
 	}
-	map_err(fieldlist && fieldlist->data);
+	map_err(fieldlist && fieldlist->kind == TpiKind_FILEDLIST && fieldlist->data);
 	return ((Tpi_LF_FieldList *)fieldlist->data)->substructs;
 }
 
@@ -1351,11 +1351,13 @@ static Tpi_LF_Vftable *vftable_parse(RzBuffer *b, ut16 leaf) {
 	rz_pvector_init(&vft->method_names, free);
 	while (!buf_empty(b) && rz_buf_peek(b) < LF_PAD0) {
 		char *name = NULL;
-		const ut64 nlen = buf_read_string(b, leaf, &name);
-		if (nlen <= 0) {
-			continue;
+		if (!buf_read_string(b, leaf, &name)) {
+			goto err;
 		}
-		map_err(rz_pvector_push(&vft->method_names, name));
+		if (!rz_pvector_push(&vft->method_names, name)) {
+			free(name);
+			goto err;
+		}
 	}
 	return vft;
 err:
