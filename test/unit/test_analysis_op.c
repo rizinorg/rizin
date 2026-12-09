@@ -778,11 +778,132 @@ static bool test_alpha_branch_values(void) {
 	mu_end;
 }
 
+static bool test_dalvik_short_buffer_bounds(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "dalvik"), "dalvik asm");
+	rz_asm_set_bits(a, 32);
+
+	// 2-byte exact heap buffers for packed-switch (0x01), sparse-switch (0x02),
+	// and fill-array-data (0x03) pseudo-opcodes must not read past len.
+	const ut8 short_payloads[][2] = {
+		{ 0x00, 0x01 },
+		{ 0x00, 0x02 },
+		{ 0x00, 0x03 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(short_payloads); i++) {
+		ut8 *buf = malloc(2);
+		mu_assert_notnull(buf, "alloc 2-byte dalvik payload");
+		memcpy(buf, short_payloads[i], 2);
+		RzAsmOp aop = { 0 };
+		int ret = rz_asm_disassemble(a, &aop, buf, 2);
+		mu_assert_eq(ret, 0, "truncated dalvik payload must fail disassembly");
+		mu_assert_streq(rz_asm_op_get_asm(&aop), "invalid", "truncated dalvik payload mnemonic");
+		rz_asm_op_fini(&aop);
+		free(buf);
+	}
+
+	// Valid packed-switch-payload (8 bytes, high bit set in first_key) and sparse-switch-payload (4 bytes).
+	const ut8 valid_packed[8] = { 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x80 };
+	RzAsmOp aop = { 0 };
+	mu_assert_eq(rz_asm_disassemble(a, &aop, valid_packed, sizeof(valid_packed)), 8, "valid packed-switch-payload");
+	rz_asm_op_fini(&aop);
+
+	const ut8 valid_sparse[4] = { 0x00, 0x02, 0x02, 0x00 };
+	mu_assert_eq(rz_asm_disassemble(a, &aop, valid_sparse, sizeof(valid_sparse)), 4, "valid sparse-switch-payload");
+	rz_asm_op_fini(&aop);
+	rz_asm_free(a);
+
+	// 5-byte exact heap buffer on analysis_dalvik const ops (previously read data[2..5] when len > 4).
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	SWITCH_TO_ARCH_BITS("dalvik", 32);
+	const ut8 five_byte_ops[][5] = {
+		{ 0x12, 0x10, 0x00, 0x00, 0x00 }, // const/4 (sz=2)
+		{ 0x15, 0x00, 0x20, 0x41, 0x00 }, // const/high16 (sz=4)
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(five_byte_ops); i++) {
+		ut8 *buf = malloc(5);
+		mu_assert_notnull(buf, "alloc 5-byte dalvik op");
+		memcpy(buf, five_byte_ops[i], 5);
+		RzAnalysisOp op = { 0 };
+		int sz = rz_analysis_op(analysis, &op, 0, buf, 5, RZ_ANALYSIS_OP_MASK_BASIC);
+		mu_assert_true(sz > 0, "5-byte dalvik op decoded");
+		mu_assert_eq(op.val, 0x22, "short len < 6 must not read 4 bytes at data+2");
+		rz_analysis_op_fini(&op);
+		free(buf);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_8051_short_buffer_bounds(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	SWITCH_TO_ARCH_BITS("8051", 8);
+
+	// 1-byte exact heap buffers for 2-byte and 3-byte 8051 opcodes with RZ_ANALYSIS_OP_MASK_IL.
+	const ut8 truncated_1byte[] = {
+		0x01, // ajmp (2)
+		0x02, // ljmp (3)
+		0x05, // inc direct (2)
+		0x10, // jbc (3)
+		0x12, // lcall (3)
+		0x43, // orl direct, #imm (3)
+		0x75, // mov direct, #imm (3)
+		0x90, // mov dptr, #imm16 (3)
+		0xb4, // cjne a, #imm, rel (3)
+		0xc0, // push direct (2)
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(truncated_1byte); i++) {
+		ut8 *buf = malloc(1);
+		mu_assert_notnull(buf, "alloc 1-byte 8051 op");
+		buf[0] = truncated_1byte[i];
+		RzAnalysisOp op = { 0 };
+		int sz = rz_analysis_op(analysis, &op, 0, buf, 1, RZ_ANALYSIS_OP_MASK_ALL);
+		mu_assert_eq(sz, -1, "1-byte truncated 8051 op returns -1");
+		mu_assert_null(op.il_op, "truncated 8051 op must not lift IL");
+		rz_analysis_op_fini(&op);
+		free(buf);
+	}
+
+	// 2-byte exact heap buffer for a 3-byte 8051 opcode (ljmp).
+	ut8 *buf2 = malloc(2);
+	mu_assert_notnull(buf2, "alloc 2-byte 8051 op");
+	buf2[0] = 0x02;
+	buf2[1] = 0x12;
+	RzAnalysisOp op = { 0 };
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, buf2, 2, RZ_ANALYSIS_OP_MASK_IL), -1, "2-byte ljmp returns -1");
+	mu_assert_null(op.il_op, "2-byte ljmp has no IL");
+	rz_analysis_op_fini(&op);
+	free(buf2);
+
+	// Undefined opcode 0xa5 must not lift IL or warn.
+	ut8 *undef = malloc(1);
+	mu_assert_notnull(undef, "alloc 1-byte undefined 8051 op");
+	undef[0] = 0xa5;
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, undef, 1, RZ_ANALYSIS_OP_MASK_IL), 0, "undefined 8051 op size");
+	mu_assert_null(op.il_op, "undefined 8051 op has no IL");
+	rz_analysis_op_fini(&op);
+	free(undef);
+
+	// Valid 3-byte ljmp still lifts IL cleanly.
+	const ut8 valid_ljmp[3] = { 0x02, 0x12, 0x34 };
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, valid_ljmp, sizeof(valid_ljmp), RZ_ANALYSIS_OP_MASK_IL), 3, "valid ljmp size");
+	mu_assert_notnull(op.il_op, "valid ljmp lifts IL");
+	rz_analysis_op_fini(&op);
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);
 	mu_run_test(test_dalvik_switch_payload_bounds);
 	mu_run_test(test_dalvik_switch_blocks);
+	mu_run_test(test_dalvik_short_buffer_bounds);
+	mu_run_test(test_8051_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
 	mu_run_test(test_alpha_branch_values);
 	mu_run_test(test_rz_core_analysis_bytes);

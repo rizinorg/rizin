@@ -744,6 +744,43 @@ bool test_rz_io_boundaries(void) {
 	mu_end;
 }
 
+static bool open_srec_sample(const char *content, bool expect_ok, ut8 *first_byte) {
+	char *filename = NULL;
+	int fd = rz_file_mkstemp("srec", &filename);
+	if (fd < 0) {
+		return false;
+	}
+	close(fd);
+	bool dumped = rz_file_dump(filename, (const ut8 *)content, strlen(content), false);
+	char *uri = rz_str_newf("srec://%s", filename);
+	RzIO *io = rz_io_new();
+	RzIODesc *desc = dumped ? rz_io_open_nomap(io, uri, RZ_PERM_R, 0) : NULL;
+	bool ok = dumped && (expect_ok ? (desc != NULL) : (desc == NULL));
+	if (ok && desc && first_byte) {
+		ok = rz_io_fd_read_at(io, desc->fd, 0, first_byte, 1) == 1;
+	}
+	rz_io_free(io);
+	free(uri);
+	rz_file_rm(filename);
+	free(filename);
+	return ok;
+}
+
+bool test_rz_io_srec_malformed(void) {
+	// 8-byte S5 record claiming byte_count=0xFF must reject without 504-byte heap over-read.
+	mu_assert_true(open_srec_sample("S5FF0000", false, NULL), "truncated S5FF0000 must fail safely");
+	// Reserved S4 record must advance instead of spinning infinitely.
+	mu_assert_true(open_srec_sample("S400", true, NULL), "reserved S400 must terminate cleanly");
+	// Too-small byte_count for S1 (min 3) and S3 (min 5) must fail without negative counter underflow.
+	mu_assert_true(open_srec_sample("S1020000", false, NULL), "S1 with byte_count < 3 must fail");
+	mu_assert_true(open_srec_sample("S30400000000", false, NULL), "S3 with byte_count < 5 must fail");
+	// Reserved S4 followed by valid S1 and S9 terminator still parses data.
+	ut8 b = 0;
+	mu_assert_true(open_srec_sample("S400\nS104000041BA\nS9030000FC\n", true, &b), "S4 followed by valid S1/S9");
+	mu_assert_eq(b, 0x41, "S1 payload byte parsed after S4");
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -764,6 +801,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close);
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
+	mu_run_test(test_rz_io_srec_malformed);
 	return tests_passed != tests_run;
 }
 

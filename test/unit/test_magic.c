@@ -45,9 +45,88 @@ static bool test_magic_load_long_line(void) {
 	mu_end;
 }
 
+static char *load_and_match_buf(const char *magic_src, const ut8 *buf, size_t buf_len) {
+	char *path = NULL;
+	int fd = rz_file_mkstemp("magic", &path);
+	if (fd < 0) {
+		return NULL;
+	}
+	close(fd);
+	bool ok = rz_file_dump(path, (const ut8 *)magic_src, strlen(magic_src), false);
+	RzMagic *m = rz_magic_new();
+	ok = ok && m && rz_magic_load(m, path);
+	ut8 *exact = malloc(buf_len);
+	if (!exact) {
+		ok = false;
+	} else {
+		memcpy(exact, buf, buf_len);
+	}
+	char *res = ok ? rz_magic_buffer(m, exact, buf_len) : NULL;
+	free(exact);
+	rz_magic_free(m);
+	rz_file_rm(path);
+	free(path);
+	return res;
+}
+
+static bool test_magic_search_bounds_and_not(void) {
+	// Match near the end of an exact-sized heap buffer (no NUL terminator):
+	// magic_add_string must bound by remaining bytes from `found`, not `ms->offset`.
+	const ut8 near_end[12] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', 'X', 'Y', 'Z' };
+	char *res = load_and_match_buf("0\tsearch/16\tXY\tFOUND %s\n", near_end, sizeof(near_end));
+	mu_assert_notnull(res, "search near end matched");
+	mu_assert_strcontains(res, "FOUND XYZ", "search near end result");
+	free(res);
+
+	// Negated search non-match (`test_not == 1`, `found == NULL`): must not NULL-deref.
+	const ut8 no_match[] = "hello world";
+	res = load_and_match_buf("0\tsearch/16\t!ZZZ\tNOTFOUND %s\n", no_match, sizeof(no_match) - 1);
+	free(res);
+	mu_end;
+}
+
+static bool test_magic_qdate_out_of_range(void) {
+	// Out-of-range 64-bit timestamps (0x7fffffffffffffff) cause gmtime_r/localtime_r to fail;
+	// must not pass NULL to rz_asctime_r or read uninitialized stack bytes.
+	const ut8 max_le[8] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f };
+	const ut8 max_be[8] = { 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	const char *rules_le[] = {
+		"0\tleqldate\tx\tLEQLDATE %s\n",
+		"0\tleqdate\tx\tLEQDATE %s\n",
+		"0\tuleqldate\tx\tULEQLDATE %s\n",
+		"0\tuleqdate\tx\tULEQDATE %s\n",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(rules_le); i++) {
+		char *res = load_and_match_buf(rules_le[i], max_le, sizeof(max_le));
+		mu_assert_null(res, "out-of-range LE qdate must fail cleanly");
+		free(res);
+	}
+	const char *rules_be[] = {
+		"0\tbeqldate\tx\tBEQLDATE %s\n",
+		"0\tbeqdate\tx\tBEQDATE %s\n",
+		"0\tubeqldate\tx\tUBEQLDATE %s\n",
+		"0\tubeqdate\tx\tUBEQDATE %s\n",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(rules_be); i++) {
+		char *res = load_and_match_buf(rules_be[i], max_be, sizeof(max_be));
+		mu_assert_null(res, "out-of-range BE qdate must fail cleanly");
+		free(res);
+	}
+
+	// Valid epoch 0 timestamp still formats cleanly.
+	const ut8 zero_ts[8] = { 0 };
+	char *res = load_and_match_buf("0\tleqdate\tx\tDATE %s\n", zero_ts, sizeof(zero_ts));
+	mu_assert_notnull(res, "valid leqdate matched");
+	mu_assert_strcontains(res, "1970", "valid leqdate formatted");
+	free(res);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_magic_load_no_trailing_newline);
 	mu_run_test(test_magic_load_long_line);
+	mu_run_test(test_magic_search_bounds_and_not);
+	mu_run_test(test_magic_qdate_out_of_range);
 	return tests_passed != tests_run;
 }
 

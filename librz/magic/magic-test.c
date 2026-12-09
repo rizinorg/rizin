@@ -804,11 +804,22 @@ static int magic_test_type_pstring(RzMagicLine *ml, RzMagicState *ms) {
 	return (result);
 }
 
+static bool magic_format_date(time_t t, bool is_local, char *s, size_t s_size) {
+	struct tm tm_buf;
+	const struct tm *tm = is_local ? rz_localtime_r(&t, &tm_buf) : rz_gmtime_r(&t, &tm_buf);
+	if (!tm || !rz_asctime_r(tm, s)) {
+		return false;
+	}
+	s[s_size - 1] = '\0';
+	s[strcspn(s, "\n")] = '\0';
+	return true;
+}
+
 static int magic_test_type_date(RzMagicLine *ml, RzMagicState *ms) {
 	int32_t value;
 	int result;
 	time_t t;
-	char s[64];
+	char s[64] = { 0 };
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
@@ -831,17 +842,12 @@ static int magic_test_type_date(RzMagicLine *ml, RzMagicState *ms) {
 	result = magic_test_signed(ml, value, (int32_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
 		t = value;
-		switch (ml->type) {
-		case MAGIC_TYPE_LDATE:
-		case MAGIC_TYPE_LELDATE:
-		case MAGIC_TYPE_BELDATE:
-			rz_ctime_r(&t, s);
-			break;
-		default:
-			rz_asctime_r(gmtime(&t), s);
-			break;
+		bool is_local = ml->type == MAGIC_TYPE_LDATE ||
+			ml->type == MAGIC_TYPE_LELDATE ||
+			ml->type == MAGIC_TYPE_BELDATE;
+		if (!magic_format_date(t, is_local, s, sizeof(s))) {
+			return (0);
 		}
-		s[strcspn(s, "\n")] = '\0';
 		magic_add_result(ms, ml, "%s", s);
 		ms->offset += sizeof value;
 	}
@@ -852,7 +858,7 @@ static int magic_test_type_qdate(RzMagicLine *ml, RzMagicState *ms) {
 	int64_t value;
 	int result;
 	time_t t;
-	char s[64];
+	char s[64] = { 0 };
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
@@ -875,17 +881,12 @@ static int magic_test_type_qdate(RzMagicLine *ml, RzMagicState *ms) {
 	result = magic_test_signed(ml, value, (int64_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
 		t = value;
-		switch (ml->type) {
-		case MAGIC_TYPE_QLDATE:
-		case MAGIC_TYPE_LEQLDATE:
-		case MAGIC_TYPE_BEQLDATE:
-			rz_ctime_r(&t, s);
-			break;
-		default:
-			rz_asctime_r(gmtime(&t), s);
-			break;
+		bool is_local = ml->type == MAGIC_TYPE_QLDATE ||
+			ml->type == MAGIC_TYPE_LEQLDATE ||
+			ml->type == MAGIC_TYPE_BEQLDATE;
+		if (!magic_format_date(t, is_local, s, sizeof(s))) {
+			return (0);
 		}
-		s[strcspn(s, "\n")] = '\0';
 		magic_add_result(ms, ml, "%s", s);
 		ms->offset += sizeof value;
 	}
@@ -896,7 +897,7 @@ static int magic_test_type_udate(RzMagicLine *ml, RzMagicState *ms) {
 	uint32_t value;
 	int result;
 	time_t t;
-	char s[64];
+	char s[64] = { 0 };
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
@@ -919,17 +920,12 @@ static int magic_test_type_udate(RzMagicLine *ml, RzMagicState *ms) {
 	result = magic_test_unsigned(ml, value, (uint32_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
 		t = value;
-		switch (ml->type) {
-		case MAGIC_TYPE_LDATE:
-		case MAGIC_TYPE_LELDATE:
-		case MAGIC_TYPE_BELDATE:
-			rz_ctime_r(&t, s);
-			break;
-		default:
-			rz_asctime_r(gmtime(&t), s);
-			break;
+		bool is_local = ml->type == MAGIC_TYPE_LDATE ||
+			ml->type == MAGIC_TYPE_LELDATE ||
+			ml->type == MAGIC_TYPE_BELDATE;
+		if (!magic_format_date(t, is_local, s, sizeof(s))) {
+			return (0);
 		}
-		s[strcspn(s, "\n")] = '\0';
 		magic_add_result(ms, ml, "%s", s);
 		ms->offset += sizeof value;
 	}
@@ -940,7 +936,7 @@ static int magic_test_type_uqdate(RzMagicLine *ml, RzMagicState *ms) {
 	uint64_t value;
 	int result;
 	time_t t;
-	char s[64];
+	char s[64] = { 0 };
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
@@ -963,17 +959,12 @@ static int magic_test_type_uqdate(RzMagicLine *ml, RzMagicState *ms) {
 	result = magic_test_unsigned(ml, value, (uint64_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
 		t = value;
-		switch (ml->type) {
-		case MAGIC_TYPE_UQLDATE:
-		case MAGIC_TYPE_ULEQLDATE:
-		case MAGIC_TYPE_UBEQLDATE:
-			rz_ctime_r(&t, s);
-			break;
-		default:
-			rz_asctime_r(gmtime(&t), s);
-			break;
+		bool is_local = ml->type == MAGIC_TYPE_UQLDATE ||
+			ml->type == MAGIC_TYPE_ULEQLDATE ||
+			ml->type == MAGIC_TYPE_UBEQLDATE;
+		if (!magic_format_date(t, is_local, s, sizeof(s))) {
+			return (0);
 		}
-		s[strcspn(s, "\n")] = '\0';
 		magic_add_result(ms, ml, "%s", s);
 		ms->offset += sizeof value;
 	}
@@ -1146,10 +1137,12 @@ static int magic_test_type_search(RzMagicLine *ml, RzMagicState *ms) {
 	result = (found != NULL);
 
 	if (result == !ml->test_not) {
-		if (ml->result != NULL)
-			magic_add_string(ms, ml, found, ms->size - ms->offset);
-		if (result && found != NULL && ml->test_operator == '=')
+		if (found != NULL && ml->result != NULL) {
+			magic_add_string(ms, ml, found, ms->size - (size_t)(found - ms->base));
+		}
+		if (result && found != NULL && ml->test_operator == '=') {
 			ms->offset = (found + size) - ms->base;
+		}
 	}
 	return (result);
 }

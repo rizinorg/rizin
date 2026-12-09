@@ -182,6 +182,25 @@ static bool parse_srecord_prefix(const char *str, RZ_OUT char *record_type, RZ_O
 	return true;
 }
 
+static st32 srecord_min_byte_count(char record_type) {
+	switch (record_type) {
+	case '0':
+	case '1':
+	case '5':
+	case '9':
+		return 3;
+	case '2':
+	case '6':
+	case '8':
+		return 4;
+	case '3':
+	case '7':
+		return 5;
+	default:
+		return -1;
+	}
+}
+
 static bool srecord_parse(RzBuffer *buf, char *str) {
 	if (!str || *str != 'S') {
 		return false;
@@ -192,7 +211,6 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 	ut32 record_addr = 0;
 	ut32 record_next = 0;
 	char record_type = 0;
-	char *eol = NULL;
 	ut8 cksum = 0;
 	st32 byte_count = 0;
 	st32 i = 0, counter = 0;
@@ -204,13 +222,29 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 	}
 
 	do {
+		bool is_terminator = false;
 		line++;
-		if (!parse_srecord_prefix(str, &record_type, &byte_count)) {
+		size_t line_len = strcspn(str, "\r\n");
+		if (line_len < 4 || !parse_srecord_prefix(str, &record_type, &byte_count)) {
 			RZ_LOG_ERROR("srec:parse(): invalid prefix in Motorola S-record file at line %d\n", line);
 			goto fail;
 		}
 
 		byte_count &= 0xff;
+		if (record_type == '4') { // reserved
+			str = strchr(str + 1, 'S');
+			continue;
+		}
+
+		st32 min_bc = srecord_min_byte_count(record_type);
+		if (min_bc < 0) {
+			RZ_LOG_ERROR("srec:parse(): invalid Motorola S-record type '%c' at line %d\n", record_type, line);
+			goto fail;
+		}
+		if (byte_count < min_bc || line_len < 4 + (size_t)byte_count * 2) {
+			RZ_LOG_ERROR("srec:parse(): invalid byte count %d at line %d\n", byte_count, line);
+			goto fail;
+		}
 
 		switch (record_type) {
 		case '0': // Header with 16-bit address
@@ -291,10 +325,7 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 				goto fail;
 			}
 
-			eol = strchr(str + 1, 'S');
-			if (eol) {
-				*eol = 0;
-			}
+			is_terminator = true;
 
 			record_addr &= 0xffff;
 			cksum = byte_count;
@@ -360,10 +391,7 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 			}
 			record_addr &= 0xffffff;
 
-			eol = strchr(str + 1, 'S');
-			if (eol) {
-				*eol = 0;
-			}
+			is_terminator = true;
 
 			cksum = byte_count;
 			cksum += record_addr & 0xff;
@@ -419,10 +447,7 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 			}
 			record_addr &= 0xffffffff;
 
-			eol = strchr(str + 1, 'S');
-			if (eol) {
-				*eol = 0;
-			}
+			is_terminator = true;
 
 			cksum = byte_count;
 			cksum += record_addr & 0xff;
@@ -431,8 +456,6 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 			cksum += record_addr >> 24;
 			break;
 
-		case '4': // reserved
-			continue;
 		default:
 			RZ_LOG_ERROR("srec:parse(): invalid Motorola S-record type '%c' at line %d\n", record_type, line);
 			goto fail;
@@ -448,6 +471,9 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 		if (cksum != cksum_expect) {
 			RZ_LOG_ERROR("srec:parse(): checksum test failed (calculated %02x, but expected %02x) at line %d\n", cksum, cksum_expect, line);
 			goto fail;
+		}
+		if (is_terminator) {
+			break;
 		}
 		str = strchr(str + 1, 'S');
 	} while (str);

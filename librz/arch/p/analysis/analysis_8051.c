@@ -1011,6 +1011,9 @@ static ut32 map_direct_addr(RzAnalysis *analysis, ut8 addr) {
 }
 
 static int i8051_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
+	if (!buf || len < 1) {
+		return -1;
+	}
 	set_cpu_model(analysis, false);
 
 	int i = 0;
@@ -1028,6 +1031,11 @@ static int i8051_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	op->type = _8051_ops[i].type;
 	op->family = RZ_ANALYSIS_OP_FAMILY_CPU; // maybe also FAMILY_IO...
 	op->id = i;
+
+	if (len < (int)_8051_ops[i].len) {
+		op->mnemonic = rz_8051_disas(addr, buf, len, &op->size);
+		return op->size;
+	}
 
 	switch (_8051_ops[i].instr) {
 	default:

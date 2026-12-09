@@ -152,7 +152,7 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	{
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		ut32 vA = (data[1] & 0xf0) >> 4;
-		ut32 vC = (len > 4) ? rz_read_le32(data + 2) : 0x22;
+		ut32 vC = (len >= 6) ? rz_read_le32(data + 2) : 0x22;
 		// op->stackop = RZ_ANALYSIS_STACK_SET;
 		// op->ptr = vC; // why
 		ut64 val = vC ? vC : vA;
@@ -182,7 +182,7 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0x09: // move-object/16
 	case 0x13: // const/16
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		if (len > 2) {
+		if (len >= 4) {
 			ut32 vB = (data[3] << 8) | data[2];
 			op->val = vB;
 		}
@@ -202,7 +202,7 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0x1a: // const-string
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		op->datatype = RZ_ANALYSIS_DATATYPE_STRING;
-		if (len > 2) {
+		if (len >= 4) {
 			ut32 vB = (data[3] << 8) | data[2];
 			ut64 offset = RZ_ANALYSIS_GET_OFFSET(analysis, 's', vB);
 			op->ptr = offset;
@@ -416,8 +416,8 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		}
 		break;
 	case 0x2a: // goto/32
-		if (len > 5) {
-			st32 rel = (st32)(data[2] | (data[3] << 8) | (data[4] << 16) | (data[5] << 24));
+		if (len >= 6) {
+			st32 rel = (st32)rz_read_at_le32(data, 2);
 			op->jump = addr + (rel * 2);
 			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 		}
@@ -547,7 +547,7 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		break;
 	case 0x22: // new-instance
 		op->type = RZ_ANALYSIS_OP_TYPE_NEW;
-		if (len > 2) {
+		if (len >= 4) {
 			// resolve class name for vB
 			int vB = (data[3] << 8) | data[2];
 			ut64 off = RZ_ANALYSIS_GET_OFFSET(analysis, 't', vB);
@@ -563,7 +563,7 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0x26: // filled-new-array-data
 		op->type = RZ_ANALYSIS_OP_TYPE_NEW;
 		// 0x1c, 0x1f, 0x22
-		if (len > 2) {
+		if (len >= 4) {
 			// int vA = (int) data[1];
 			int vB = (data[3] << 8) | data[2];
 			// resolve class name for vB
