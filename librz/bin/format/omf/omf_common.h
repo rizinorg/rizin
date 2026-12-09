@@ -96,12 +96,12 @@ typedef struct {
 	ut16 LineNumber; ///< gives the line number in range 0 to 32767. The most significant bit is reserved for future use and is always zero.
 	ut64 address; ///< Specifies the address of the following line numbers using the base address + offset format.
 	ut8 n;
-	char filename[MAX_NAME_LEN];
+	char filename[MAX_NAME_LEN + 1];
 } OMF_linnums;
 
 typedef struct {
 	ut16 index;
-	char name[MAX_NAME_LEN];
+	char name[MAX_NAME_LEN + 1];
 } OMF_lnames;
 
 typedef struct {
@@ -111,8 +111,8 @@ typedef struct {
 
 typedef struct {
 	ut16 index; // 51
-	ut8 n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN];
+	ut8 n; ///< n max 255, so name array len is 255 + NUL
+	char name[MAX_NAME_LEN + 1];
 	ut32 timestamp;
 } OMF_debug_includes;
 
@@ -138,8 +138,8 @@ typedef struct {
 	ut16 GroupIndex;
 	ut16 SectionIndex;
 	ut16 FrameNumber; // (optional) if GroupIndex and SectionIndex equals 0
-	ut8 n; ///< Pathname length, n max 255, so name array len is 255
-	char name[MAX_NAME_LEN]; ///< is the block name. If the record describes an unnamed block, then a null name is used.
+	ut8 n; ///< Pathname length, n max 255, so name array len is 255 + NUL
+	char name[MAX_NAME_LEN + 1]; ///< is the block name. If the record describes an unnamed block, then a null name is used.
 	ut16 BlockOffset16; ///< is a 16 Bit value which is the offset of the first byte of the block with respect to the referent value specified by ’BlockBase’.
 	ut16 BlockLength16; ///< this field gives the length of the block in bytes.
 
@@ -155,7 +155,7 @@ typedef struct {
 	bool nolist; ///< no list bit; 1 = comment may not be purged from the file
 	bool is_filename;
 	ut8 n;
-	char text[MAX_NAME_LEN]; ///< this field provides the commentary text.
+	char text[MAX_NAME_LEN + 1]; ///< this field provides the commentary text.
 } OMF_coments;
 
 /**
@@ -196,8 +196,8 @@ typedef struct {
 	ut32 offset;
 	ut32 Seclen;
 	bool isXSec; ///< XSECDEF and SECDEF is same records
-	ut8 n51; ///< name length, n max 255, so name array len is 255
-	char name51[MAX_NAME_LEN];
+	ut8 n51; ///< name length, n max 255, so name array len is 255 + NUL
+	char name51[MAX_NAME_LEN + 1];
 } OMF_sections;
 
 /**
@@ -206,8 +206,8 @@ typedef struct {
 typedef struct {
 	bool is_data;
 	ut32 base; ///< specifies the local address base for the following symbolic formation using the base address format.
-	ut8 n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN]; ///< represents the symbol name
+	ut8 n; ///< n max 255, so name array len is 255 + NUL
+	char name[MAX_NAME_LEN + 1]; ///< represents the symbol name
 	ut64 size;
 	ut16 seg_idx;
 	ut32 offset; ///< is a 16 Bit offset of the symbol with respect to the referent value pecified by ’LocBase’.

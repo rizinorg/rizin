@@ -82,28 +82,47 @@ static const LuacBinInfo *get_luac_bin_info(const RzAnalysis *analysis) {
 	return bobj->bin_obj;
 }
 
-static char *get_const_string_b(const LuacBinInfo *lbi, ut64 addr, ut32 index, st32 *data_len, char *out_buffer) {
+static char *get_const_string_b(const LuacBinInfo *lbi, ut64 addr, ut32 index, st32 *data_len, char *out_buffer, size_t out_size) {
+	if (!out_buffer || out_size == 0) {
+		if (data_len) {
+			*data_len = 0;
+		}
+		return NULL;
+	}
 	LuaConstEntry *const_entrie = get_const_entry(lbi, addr, index);
 	if (!const_entrie) {
 		RZ_LOG_DEBUG("const_entrie is null, addr: 0x%" PFMT64x ", index: %d\n", addr, index);
-		*data_len = 0;
+		if (data_len) {
+			*data_len = 0;
+		}
 		return NULL;
 	}
-	*data_len = const_entrie->data_len;
+	if (data_len) {
+		*data_len = const_entrie->data_len;
+	}
 	switch (const_entrie->tag) {
 	case LUA_VNUMINT:
-		sprintf(out_buffer, "%" PFMT64u, *(ut64 *)const_entrie->data);
+		if (!const_entrie->data) {
+			return NULL;
+		}
+		snprintf(out_buffer, out_size, "%" PFMT64u, *(ut64 *)const_entrie->data);
 		return out_buffer;
 	case LUA_VNUMFLT: {
+		if (!const_entrie->data) {
+			return NULL;
+		}
 		const double r = *(double *)const_entrie->data;
-		sprintf(out_buffer, "%f", r);
+		snprintf(out_buffer, out_size, "%f", r);
 		return out_buffer;
 	}
 	case LUA_TSTRING:
-		sprintf(out_buffer, "%s", (char *)const_entrie->data);
+		if (!const_entrie->data) {
+			return NULL;
+		}
+		snprintf(out_buffer, out_size, "%s", (char *)const_entrie->data);
 		return out_buffer;
 	case LUA_TBOOLEAN:
-		sprintf(out_buffer, "%s", const_entrie->data ? "true" : "false");
+		snprintf(out_buffer, out_size, "%s", const_entrie->data ? "true" : "false");
 		return out_buffer;
 	case LUA_TNIL:
 	default:
@@ -111,18 +130,23 @@ static char *get_const_string_b(const LuacBinInfo *lbi, ut64 addr, ut32 index, s
 	}
 }
 
-RZ_IPI char *get_const_string(const RzAnalysis *analysis, ut64 addr, ut32 index, st32 *data_len, char *out_buffer) {
+RZ_IPI char *get_const_string(const RzAnalysis *analysis, ut64 addr, ut32 index, st32 *data_len, char *out_buffer, size_t out_size) {
 	const LuacBinInfo *lbi = get_luac_bin_info(analysis);
 	if (!lbi) {
 		RZ_LOG_DEBUG("LuacBinInfo is null, addr: 0x%" PFMT64x ", index: %d\n", addr, index);
 		return NULL;
 	}
-	return get_const_string_b(lbi, addr, index, data_len, out_buffer);
+	return get_const_string_b(lbi, addr, index, data_len, out_buffer, out_size);
 }
 
-RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *out_buffer) {
+RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *out_buffer, size_t out_size) {
+	if (!out_buffer || out_size == 0) {
+		return out_buffer;
+	}
 	st32 data_len = 0;
-	get_const_string(analysis, addr, index, &data_len, out_buffer);
+	if (!get_const_string(analysis, addr, index, &data_len, out_buffer, out_size)) {
+		out_buffer[0] = '\0';
+	}
 	return out_buffer;
 }
 
@@ -183,10 +207,10 @@ RZ_IPI ut64 get_upvalue_address(const RzAnalysis *analysis, ut64 addr, ut32 inde
 
 RZ_IPI LuaInstruction lua_build_instruction(const ut8 *buf) {
 	LuaInstruction ret = 0;
-	ret |= buf[3] << 24;
-	ret |= buf[2] << 16;
-	ret |= buf[1] << 8;
-	ret |= buf[0];
+	ret |= (LuaInstruction)buf[3] << 24;
+	ret |= (LuaInstruction)buf[2] << 16;
+	ret |= (LuaInstruction)buf[1] << 8;
+	ret |= (LuaInstruction)buf[0];
 	return ret;
 }
 

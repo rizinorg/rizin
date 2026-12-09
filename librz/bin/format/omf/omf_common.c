@@ -146,7 +146,7 @@ static OMF_record *rz_bin_format_omf_load_record_omf(RZ_NONNULL rz_bin_omf_base_
 		RZ_FREE(new);
 		return NULL;
 	}
-	new->checksum = buf[offset + new->size];
+	new->checksum = buf[offset + new->size - 1];
 	return new;
 }
 
@@ -272,7 +272,7 @@ void omf_linnums_free(void *it) {
 int find_symbol_by_vaddr(const void *vaddr, const void *sym, void *user) {
 	(void)user;
 	const OMF_symbol *p = sym;
-	const ut64 offset = p->seg_idx << 16 | p->offset;
+	const ut64 offset = ((ut64)p->seg_idx << 16) | p->offset;
 	const ut32 addr = *(const ut32 *)vaddr;
 	if (addr > offset) {
 		return 1;

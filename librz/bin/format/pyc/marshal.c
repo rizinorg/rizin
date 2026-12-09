@@ -411,7 +411,7 @@ static pyc_object *get_string_object(RzBuffer *buffer) {
 	ut32 n = 0;
 
 	n = get_ut32(buffer, &error);
-	if (n > ST32_MAX) {
+	if (n >= ST32_MAX) {
 		RZ_LOG_ERROR("bad marshal data (string size out of range)\n");
 		return NULL;
 	}
@@ -428,6 +428,7 @@ static pyc_object *get_string_object(RzBuffer *buffer) {
 		RZ_FREE(ret);
 		return NULL;
 	}
+	ret->size = n;
 	return ret;
 }
 
@@ -781,19 +782,38 @@ static void free_object(pyc_object *object) {
 	switch (object->type) {
 	case TYPE_SMALL_TUPLE:
 	case TYPE_TUPLE:
+	case TYPE_LIST:
+	case TYPE_SET:
+	case TYPE_FROZENSET:
+	case TYPE_DICT:
+	case TYPE_SLICE:
 		rz_list_free(object->data);
 		break;
 	case TYPE_STRING:
 	case TYPE_TRUE:
 	case TYPE_FALSE:
 	case TYPE_INT:
+	case TYPE_INT64:
 	case TYPE_NONE:
 	case TYPE_NULL:
 	case TYPE_ASCII_INTERNED:
 	case TYPE_SHORT_ASCII:
 	case TYPE_ASCII:
 	case TYPE_SHORT_ASCII_INTERNED:
+	case TYPE_FLOAT:
+	case TYPE_BINARY_FLOAT:
+	case TYPE_COMPLEX:
+	case TYPE_BINARY_COMPLEX:
+	case TYPE_LONG:
+	case TYPE_UNICODE:
+	case TYPE_ELLIPSIS:
+	case TYPE_STOPITER:
+	case TYPE_UNKNOWN:
 		free(object->data);
+		break;
+	case TYPE_INTERNED:
+	case TYPE_STRINGREF:
+		// Owned by pyc->interned_table.
 		break;
 	case TYPE_CODE_v0:
 	case TYPE_CODE_v1: {
@@ -807,28 +827,14 @@ static void free_object(pyc_object *object) {
 		free_object(cobj->filename);
 		free_object(cobj->name);
 		free_object(cobj->lnotab);
+		free_object(cobj->localsplusnames);
+		free_object(cobj->localspluskinds);
+		free_object(cobj->qualname);
+		free_object(cobj->exceptiontable);
 		free(object->data);
 	} break;
 	case TYPE_REF:
 		free_object(object->data);
-		break;
-	case TYPE_SET:
-	case TYPE_FROZENSET:
-	case TYPE_ELLIPSIS:
-	case TYPE_STOPITER:
-	case TYPE_BINARY_COMPLEX:
-	case TYPE_BINARY_FLOAT:
-	case TYPE_COMPLEX:
-	case TYPE_STRINGREF:
-	case TYPE_DICT:
-	case TYPE_FLOAT:
-	case TYPE_INT64:
-	case TYPE_INTERNED:
-	case TYPE_LIST:
-	case TYPE_LONG:
-	case TYPE_UNICODE:
-	case TYPE_UNKNOWN:
-		RZ_LOG_ERROR("Free not implemented for type %x\n", object->type);
 		break;
 	default:
 		RZ_LOG_ERROR("Undefined type in free_object (%x)\n", object->type);
@@ -851,12 +857,21 @@ static pyc_object *copy_object(pyc_object *object) {
 	case TYPE_SMALL_TUPLE:
 		copy->data = rz_list_clone(object->data);
 		break;
+	case TYPE_STRING:
+		if (object->data) {
+			copy->data = malloc((size_t)object->size + 1);
+			if (copy->data) {
+				memcpy(copy->data, object->data, object->size);
+				((ut8 *)copy->data)[object->size] = '\0';
+				copy->size = object->size;
+			}
+		}
+		break;
 	case TYPE_INT:
 	case TYPE_INT64:
 	case TYPE_NONE:
 	case TYPE_TRUE:
 	case TYPE_FALSE:
-	case TYPE_STRING:
 	case TYPE_ASCII:
 	case TYPE_SHORT_ASCII:
 	case TYPE_ASCII_INTERNED:
@@ -931,22 +946,30 @@ static void extract_variables_from_localplus(
 	pyc_object **freevars,
 	pyc_object **cellvars,
 	bool *error) {
-	if (!localplusnames || !localpluskinds) {
+	if (!localplusnames || !localpluskinds ||
+		(localplusnames->type != TYPE_TUPLE && localplusnames->type != TYPE_SMALL_TUPLE) ||
+		!localplusnames->data ||
+		localpluskinds->type != TYPE_STRING ||
+		!localpluskinds->data) {
 		*error = true;
 		return;
 	}
 
-	RzList *names_list = (RzList *)localplusnames->data;
+	RzList /*<pyc_object *>*/ *names_list = (RzList *)localplusnames->data;
 	ut8 *kinds_list = (ut8 *)localpluskinds->data;
+	if (rz_list_length(names_list) > localpluskinds->size) {
+		*error = true;
+		return;
+	}
 
 	*varnames = RZ_NEW0(pyc_object);
 	*freevars = RZ_NEW0(pyc_object);
 	*cellvars = RZ_NEW0(pyc_object);
 
 	if (!*varnames || !*cellvars || !*freevars) {
-		free(*varnames);
-		free(*cellvars);
-		free(*freevars);
+		RZ_FREE(*varnames);
+		RZ_FREE(*cellvars);
+		RZ_FREE(*freevars);
 		*error = true;
 		return;
 	}
@@ -954,6 +977,16 @@ static void extract_variables_from_localplus(
 	(*varnames)->data = rz_list_new();
 	(*freevars)->data = rz_list_new();
 	(*cellvars)->data = rz_list_new();
+	if (!(*varnames)->data || !(*freevars)->data || !(*cellvars)->data) {
+		rz_list_free((*varnames)->data);
+		rz_list_free((*freevars)->data);
+		rz_list_free((*cellvars)->data);
+		RZ_FREE(*varnames);
+		RZ_FREE(*freevars);
+		RZ_FREE(*cellvars);
+		*error = true;
+		return;
+	}
 
 	(*varnames)->type = localplusnames->type;
 	(*freevars)->type = localplusnames->type;
@@ -961,9 +994,19 @@ static void extract_variables_from_localplus(
 
 	RzListIter *iter;
 	pyc_object *name;
-	int offset = 0;
+	ut32 offset = 0;
 
 	rz_list_foreach (names_list, iter, name) {
+		if (offset >= localpluskinds->size) {
+			rz_list_free((*varnames)->data);
+			rz_list_free((*freevars)->data);
+			rz_list_free((*cellvars)->data);
+			RZ_FREE(*varnames);
+			RZ_FREE(*freevars);
+			RZ_FREE(*cellvars);
+			*error = true;
+			return;
+		}
 		ut8 kind = kinds_list[offset];
 
 		if (kind & RZ_PYC_CO_FAST_LOCAL) {
@@ -993,7 +1036,7 @@ static pyc_object *get_code_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 		return NULL;
 	}
 
-	// ret->type = TYPE_CODE_v1;
+	ret->type = TYPE_CODE_v1;
 	//  support start from v1.0
 	ret->data = cobj;
 
@@ -1378,7 +1421,13 @@ bool get_sections_symbols_from_code_objects(RzBinPycObj *pyc, RzBuffer *buffer, 
 	if (!pyc->refs) {
 		return false;
 	}
-	ret = extract_sections_symbols(pyc, get_object(pyc, buffer), sections, symbols, cobjs, NULL);
+	pyc->root_obj = get_object(pyc, buffer);
+	ret = extract_sections_symbols(pyc, pyc->root_obj, sections, symbols, cobjs, NULL);
 	rz_list_free(pyc->refs);
+	pyc->refs = NULL;
 	return ret;
+}
+
+void pyc_object_free(pyc_object *object) {
+	free_object(object);
 }

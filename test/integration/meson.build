@@ -22,6 +22,7 @@ if get_option('enable_tests') and cli_enabled
     'dwarf',
     'dwarf_info',
     'dwarf_integration',
+    'format_luac_pyc',
     'format_omf',
     'glibc_version',
     'interrupt_signal',
