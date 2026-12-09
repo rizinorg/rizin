@@ -1473,38 +1473,6 @@ reread:
 			break;
 		}
 		switch (input[1]) {
-		case 'c': // "/rc"
-		{
-			RzListIter *iter;
-			RzIOMap *map;
-			rz_list_foreach (param.boundaries, iter, map) {
-				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 'c');
-			}
-		} break;
-		case 'a': // "/ra"
-		{
-			RzListIter *iter;
-			RzIOMap *map;
-			rz_list_foreach (param.boundaries, iter, map) {
-				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 0);
-			}
-		} break;
-		case 'r': // "/rr" - read refs
-		{
-			RzListIter *iter;
-			RzIOMap *map;
-			rz_list_foreach (param.boundaries, iter, map) {
-				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 'r');
-			}
-		} break;
-		case 'w': // "/rw" - write refs
-		{
-			RzListIter *iter;
-			RzIOMap *map;
-			rz_list_foreach (param.boundaries, iter, map) {
-				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 'w');
-			}
-		} break;
 		case 'j': // "/rj"
 		case ' ': // "/r $$"
 		case 0: // "/r"
@@ -2305,29 +2273,96 @@ RZ_IPI RzCmdStatus rz_cmd_search_reference_handler(RzCore *core, int argc, const
 	return pass_to_legacy_api(core, argc, argv, mode);
 }
 
+static int reference_cmp_from(const void *a, const void *b, void *user) {
+	const RzAnalysisXRef *xa = a;
+	const RzAnalysisXRef *xb = b;
+	return xa->from < xb->from ? -1 : xa->from > xb->from;
+}
+
+/**
+ * \brief Searches the search range for the references of a kind, to the address
+ * in \p argv[1] or to any, records them as cross-references and prints them.
+ *
+ * \param mode Kind of reference, as rz_core_analysis_search_refs() takes it
+ */
+static RzCmdStatus search_references(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state, int mode) {
+	ut64 ref = UT64_MAX;
+	if (argc > 1) {
+		ref = rz_num_math(core->num, argv[1]);
+		if (!ref) {
+			RZ_LOG_ERROR("core: Cannot find null references.\n");
+			return RZ_CMD_STATUS_ERROR;
+		}
+	}
+	CMD_SEARCH_BEGIN();
+	RzCmdStatus status = RZ_CMD_STATUS_ERROR;
+	RzList *hits = NULL;
+	RzList *boundaries = rz_core_setup_io_search_parameters(core, NULL);
+	if (!boundaries) {
+		goto beach;
+	}
+	hits = rz_analysis_xref_list_new();
+	if (!hits) {
+		goto beach;
+	}
+	ut64 max_hits = rz_config_get_i(core->config, "search.maxhits");
+	RzListIter *it;
+	RzIOMap *map;
+	rz_list_foreach (boundaries, it, map) {
+		ut64 found = rz_list_length(hits);
+		if ((max_hits && found >= max_hits) || rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (rz_core_analysis_search_refs(core, map->itv.addr, rz_itv_end(map->itv), ref, mode,
+			    max_hits ? max_hits - found : 0, hits) < 0) {
+			goto beach;
+		}
+	}
+	// the ranges of the maps can overlap
+	rz_list_sort(hits, reference_cmp_from, NULL);
+	rz_list_sorted_uniq(hits, reference_cmp_from, NULL);
+	RzAnalysisXRef *xref;
+	const char *cmd_hit = rz_config_get(core->config, "cmd.hit");
+	rz_cmd_state_output_array_start(state);
+	rz_list_foreach (hits, it, xref) {
+		reference_print(core, xref, state->mode == RZ_OUTPUT_MODE_JSON ? state->d.pj : NULL);
+		if (RZ_STR_ISNOTEMPTY(cmd_hit)) {
+			reference_run_cmd_hit(core, xref->from, cmd_hit);
+		}
+	}
+	rz_cmd_state_output_array_end(state);
+	core->num->value = rz_list_length(hits);
+	status = RZ_CMD_STATUS_OK;
+beach:
+	rz_list_free(hits);
+	rz_list_free(boundaries);
+	CMD_SEARCH_END();
+	return status;
+}
+
 // "/ra"
-RZ_IPI RzCmdStatus rz_cmd_search_reference_all_handler(RzCore *core, int argc, const char **argv) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+RZ_IPI RzCmdStatus rz_cmd_search_reference_all_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return search_references(core, argc, argv, state, 0);
 }
 
 // "/rc"
-RZ_IPI RzCmdStatus rz_cmd_search_reference_call_handler(RzCore *core, int argc, const char **argv) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+RZ_IPI RzCmdStatus rz_cmd_search_reference_call_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return search_references(core, argc, argv, state, 'c');
 }
 
 // "/rr"
-RZ_IPI RzCmdStatus rz_cmd_search_reference_read_handler(RzCore *core, int argc, const char **argv) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+RZ_IPI RzCmdStatus rz_cmd_search_reference_read_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return search_references(core, argc, argv, state, 'r');
 }
 
 // "/rw"
-RZ_IPI RzCmdStatus rz_cmd_search_reference_write_handler(RzCore *core, int argc, const char **argv) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+RZ_IPI RzCmdStatus rz_cmd_search_reference_write_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return search_references(core, argc, argv, state, 'w');
 }
 
 // "/rx"
-RZ_IPI RzCmdStatus rz_cmd_search_reference_execute_handler(RzCore *core, int argc, const char **argv) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+RZ_IPI RzCmdStatus rz_cmd_search_reference_execute_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return search_references(core, argc, argv, state, 'x');
 }
 
 static void set_byte_properties(RzCore *core, RzSearchValueRange *range, const char *byte_arg) {
