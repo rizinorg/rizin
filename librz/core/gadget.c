@@ -1354,6 +1354,7 @@ static void init_grep_context(const RzGadgetSearchContext *context, char **grep_
 		}
 		*grep_str = calloc(1, *end - *start + 1);
 		strncpy(*grep_str, *start, *end - *start);
+		rz_str_trim(*grep_str);
 		if (context->regexp && rz_list_length(rx_list) > 0) {
 			*rx = rz_list_get_n(rx_list, (*count)++);
 		}
@@ -1393,6 +1394,7 @@ static void update_search_context(const RzGadgetSearchContext *context, const ch
 		*grep_str = calloc(1, *end - *start + 1);
 		if (*grep_str) {
 			strncpy(*grep_str, *start, *end - *start);
+			rz_str_trim(*grep_str);
 		}
 	} else {
 		*end = NULL;
@@ -1850,6 +1852,8 @@ RZ_API RZ_NULLABLE RZ_OWN RzList /*<char *>*/ *rz_core_gadget_handle_grep_args(R
 		if (!rx) {
 			break;
 		}
+		// the space after a `;` separates the fields, as in "pop rdi; ret"
+		rz_str_trim(rx);
 		rz_list_append(rx_list, rx);
 		tok = strtok(NULL, ";");
 	}

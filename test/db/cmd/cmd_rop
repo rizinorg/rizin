@@ -410,6 +410,27 @@ Gadget size: 4
 EOF
 RUN
 
+NAME=search rop with a sequence written as it is printed
+FILE=bins/elf/analysis/x86-helloworld-gcc
+CMDS=<<EOF
+e asm.bits=32
+/Rq "pop esi; pop edi; pop ebp; ret"
+echo --
+/R/q "pop esi ; pop edi; pop ebp ;ret"
+EOF
+EXPECT=<<EOF
+0x0804847a: les ebx, fword [ebx+ebx*2]; pop esi; pop edi; pop ebp; ret;
+0x0804847b: sbb al, 0x5b; pop esi; pop edi; pop ebp; ret;
+0x0804847c: pop ebx; pop esi; pop edi; pop ebp; ret;
+0x0804847d: pop esi; pop edi; pop ebp; ret;
+--
+0x0804847a: les ebx, fword [ebx+ebx*2]; pop esi; pop edi; pop ebp; ret;
+0x0804847b: sbb al, 0x5b; pop esi; pop edi; pop ebp; ret;
+0x0804847c: pop ebx; pop esi; pop edi; pop ebp; ret;
+0x0804847d: pop esi; pop edi; pop ebp; ret;
+EOF
+RUN
+
 NAME=search rop for AVR
 FILE=malloc://512
 CMDS=<<EOF
