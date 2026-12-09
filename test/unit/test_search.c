@@ -3,6 +3,7 @@
 
 #include <rz_search.h>
 #include <rz_util.h>
+#include <rz_crypto/rz_aes.h>
 #include "minunit.h"
 
 #define SLOW_BUF_SIZE  0x40000
@@ -105,9 +106,9 @@ static RzList /*<RzSearchHit *>*/ *run_crypto_search(const ut8 *data, size_t len
 		rz_search_find_opt_set_overlap_match(fopt, overlap) &&
 		rz_search_opt_set_find_options(opt, fopt) &&
 		rz_search_opt_set_max_threads(opt, 1) &&
-		rz_search_opt_set_chunk_size(opt, 2) &&
 		rz_search_opt_set_show_progress(opt, RZ_SEARCH_PROGRESS_DISABLED) &&
-		rz_search_collection_cryptographic_add(col, type)) {
+		rz_search_collection_cryptographic_add(col, type) &&
+		rz_search_opt_set_chunk_size(opt, rz_search_cryptographic_get_element_size(col))) {
 		hits = rz_search_on_buffer(opt, col, buf, NULL);
 	}
 	rz_search_collection_free(col);
@@ -396,12 +397,181 @@ static bool test_search_regexp_keyword_str(void) {
 	mu_end;
 }
 
+static bool test_search_crypto_element_size(void) {
+	RzSearchCollection *bcol = rz_search_collection_bytes();
+	mu_assert_notnull(bcol, "alloc bytes collection");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(bcol), 0, "non-crypto collection returns 0");
+	rz_search_collection_free(bcol);
+
+	RzSearchCollection *col = rz_search_collection_cryptographic();
+	mu_assert_notnull(col, "alloc crypto collection");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(col), 0, "empty crypto collection returns 0");
+	rz_search_collection_free(col);
+
+	static const struct {
+		RzSearchCollectionCryptographicType type;
+		ut64 expected;
+	} cases[] = {
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_128, 24 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_192, 32 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_256, 40 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_SM4_BE, 24 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_SM4_LE, 24 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS, 256 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ECC, 0x800 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_RSA, 0x4000 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_PKCS8_PRIVKEY, 0x4000 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_X509, 0x4000 },
+		{ RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ALL, 0x4000 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		col = rz_search_collection_cryptographic();
+		mu_assert_notnull(col, "alloc single crypto collection");
+		mu_assert_true(rz_search_collection_cryptographic_add(col, cases[i].type), "add crypto method");
+		mu_assert_eq(rz_search_cryptographic_get_element_size(col), cases[i].expected, "single method element size");
+		rz_search_collection_free(col);
+	}
+
+	col = rz_search_collection_cryptographic();
+	mu_assert_notnull(col, "alloc combined crypto collection");
+	mu_assert_true(rz_search_collection_cryptographic_add(col, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_128), "add aes128");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(col), 24, "aes128 size");
+	mu_assert_true(rz_search_collection_cryptographic_add(col, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_256), "add aes256");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(col), 40, "aes256 raises max size");
+	mu_assert_true(rz_search_collection_cryptographic_add(col, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS), "add constants");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(col), 256, "constants raises max size");
+	mu_assert_true(rz_search_collection_cryptographic_add(col, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ECC), "add ecc");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(col), 0x800, "ecc raises max size");
+	mu_assert_true(rz_search_collection_cryptographic_add(col, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_RSA), "add rsa");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(col), 0x4000, "rsa raises max size");
+	mu_assert_true(rz_search_collection_cryptographic_add(col, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_192), "add aes192");
+	mu_assert_eq(rz_search_cryptographic_get_element_size(col), 0x4000, "smaller method does not shrink max size");
+	rz_search_collection_free(col);
+	mu_end;
+}
+
+static bool test_search_crypto_chunk_boundary(void) {
+	// AES-128 expanded key (FIPS-197 Appendix A.1) crossing 0x1000 and 0x2000 chunk boundaries
+	const ut8 aes128_exp[24] = {
+		0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+		0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c,
+		0xa0, 0xfa, 0xfe, 0x17, 0x88, 0x54, 0x2c, 0xb1
+	};
+	ut8 *aes_buf = calloc(1, 0x3000);
+	if (!aes_buf) {
+		mu_fail("alloc aes_buf");
+		return false;
+	}
+	memcpy(aes_buf + 0x0ff0, aes128_exp, sizeof(aes128_exp));
+	memcpy(aes_buf + 0x1fff, aes128_exp, sizeof(aes128_exp));
+	RzList /*<RzSearchHit *>*/ *hits = run_crypto_search(aes_buf, 0x3000, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_128, false);
+	free(aes_buf);
+	mu_assert_notnull(hits, "aes boundary search");
+	mu_assert_eq(rz_list_length(hits), 2, "both boundary-crossing aes128 keys found");
+	RzSearchHit *h0 = rz_list_get_n(hits, 0);
+	RzSearchHit *h1 = rz_list_get_n(hits, 1);
+	mu_assert_eq(h0->address, 0x0ff0, "aes128 hit crossing 0x1000");
+	mu_assert_eq(h0->size, 16, "aes128 hit size");
+	mu_assert_eq(h1->address, 0x1fff, "aes128 hit starting 1 byte before 0x2000");
+	mu_assert_eq(h1->size, 16, "aes128 second hit size");
+	rz_list_free(hits);
+
+	// Constants crossing 0x4000 and 0x8000 chunk boundaries (chunk_size = 0x4000, element_size = 256)
+	ut8 *const_buf = calloc(1, 0x9000);
+	if (!const_buf) {
+		mu_fail("alloc const_buf");
+		return false;
+	}
+	const ut8 mmh_c1[4] = { 0x51, 0x2d, 0x9e, 0xcc };
+	const ut8 mmh_c2[4] = { 0x93, 0x35, 0x87, 0x1b };
+	const ut8 sha1_iv[20] = {
+		0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+		0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10,
+		0xf0, 0xe1, 0xd2, 0xc3
+	};
+	memcpy(const_buf + 0x3ff0, RZ_AES_SBOX, sizeof(RZ_AES_SBOX));
+	memcpy(const_buf + 0x7ff0, mmh_c1, sizeof(mmh_c1));
+	memcpy(const_buf + 0x8020, mmh_c2, sizeof(mmh_c2));
+	// Inside chunk 1 overlap tail [0x8000, 0x80ff) and chunk 2 start -> must deduplicate to 1 hit
+	memcpy(const_buf + 0x8040, sha1_iv, sizeof(sha1_iv));
+	hits = run_crypto_search(const_buf, 0x9000, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS, false);
+	free(const_buf);
+	mu_assert_notnull(hits, "constants boundary search");
+	mu_assert_eq(rz_list_length(hits), 3, "three constants hits without overlap duplicates");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0x3ff0, "aes_sbox crossing 0x4000");
+	mu_assert_streq_free(rz_search_hit_detail_as_string(rz_list_get_n(hits, 0)), "aes_sbox", "aes_sbox detail");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 0x7ff0, "murmur3 companion crossing 0x8000");
+	mu_assert_streq_free(rz_search_hit_detail_as_string(rz_list_get_n(hits, 1)), "murmur3_x86_32_le", "murmur3 detail");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 0x8040, "sha1_h0 in overlap tail");
+	mu_assert_streq_free(rz_search_hit_detail_as_string(rz_list_get_n(hits, 2)), "sha1_h0_le", "sha1_h0_le detail");
+	rz_list_free(hits);
+
+	// RSA DER crossing 0x1000 and 0x100000 (chunk_size = 0x100000, element_size = 0x4000)
+	const ut8 rsa_small_hdr[6] = { 0x30, 0x62, 0x02, 0x01, 0x00, 0x02 };
+	const ut8 rsa_med_hdr[8] = { 0x30, 0x82, 0x01, 0x28, 0x02, 0x01, 0x00, 0x02 };
+	ut8 *rsa_buf = calloc(1, 0x105000);
+	if (!rsa_buf) {
+		mu_fail("alloc rsa_buf");
+		return false;
+	}
+	memcpy(rsa_buf + 0x0fe0, rsa_small_hdr, sizeof(rsa_small_hdr));
+	memcpy(rsa_buf + 0x0fff80, rsa_med_hdr, sizeof(rsa_med_hdr));
+	// Inside chunk 0 overlap tail [0x100000, 0x103fff) and chunk 1 start -> must deduplicate to 1 hit
+	memcpy(rsa_buf + 0x100200, rsa_small_hdr, sizeof(rsa_small_hdr));
+	hits = run_crypto_search(rsa_buf, 0x105000, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_RSA, false);
+	free(rsa_buf);
+	mu_assert_notnull(hits, "rsa boundary search");
+	mu_assert_eq(rz_list_length(hits), 3, "three rsa hits without overlap duplicates");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0x0fe0, "small rsa crossing 0x1000");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->size, 100, "small rsa size");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 0x0fff80, "rsa crossing 0x100000 chunk boundary");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->size, 300, "med rsa size");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 0x100200, "rsa in overlap tail");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->size, 100, "overlap tail rsa size");
+	rz_list_free(hits);
+
+	// Caller-configured larger element_size (e.g. search.chunk=0x6000) must not be shrunk
+	const ut8 rsa_large_hdr[8] = { 0x30, 0x82, 0x4f, 0xfc, 0x02, 0x01, 0x00, 0x02 };
+	ut8 *large_buf = calloc(1, 0x188000);
+	if (!large_buf) {
+		mu_fail("alloc large_buf");
+		return false;
+	}
+	memcpy(large_buf + 0x17e000, rsa_large_hdr, sizeof(rsa_large_hdr));
+	RzBuffer *buf = rz_buf_new_with_bytes(large_buf, 0x188000);
+	free(large_buf);
+	RzSearchOpt *opt = rz_search_opt_new();
+	RzSearchFindOpt *fopt = rz_search_find_opt_new();
+	RzSearchCollection *col = rz_search_collection_cryptographic();
+	hits = NULL;
+	if (buf && opt && fopt && col &&
+		rz_search_opt_set_find_options(opt, fopt) &&
+		rz_search_opt_set_max_threads(opt, 1) &&
+		rz_search_opt_set_show_progress(opt, RZ_SEARCH_PROGRESS_DISABLED) &&
+		rz_search_collection_cryptographic_add(col, RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_RSA) &&
+		rz_search_opt_set_chunk_size(opt, 0x6000) &&
+		rz_search_opt_set_chunk_size(opt, rz_search_cryptographic_get_element_size(col))) {
+		hits = rz_search_on_buffer(opt, col, buf, NULL);
+	}
+	rz_search_collection_free(col);
+	rz_search_opt_free(opt);
+	rz_buf_free(buf);
+	mu_assert_notnull(hits, "large rsa search with user search.chunk");
+	mu_assert_eq(rz_list_length(hits), 1, "0x5000 rsa crossing 0x180000 boundary found");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0x17e000, "large rsa offset");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->size, 0x5000, "large rsa size");
+	rz_list_free(hits);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_search_not_interrupted);
 	mu_run_test(test_search_interrupted);
 	mu_run_test(test_search_crypto_constants_api);
 	mu_run_test(test_search_crypto_constants_extended);
 	mu_run_test(test_search_regexp_keyword_str);
+	mu_run_test(test_search_crypto_element_size);
+	mu_run_test(test_search_crypto_chunk_boundary);
 	return tests_passed != tests_run;
 }
 
