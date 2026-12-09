@@ -25,7 +25,6 @@ concurrency:
 
 jobs:
   authorize:
-    if: github.repository == 'rizinorg/rizin' && github.ref == 'refs/heads/dev' && github.ref_protected && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
