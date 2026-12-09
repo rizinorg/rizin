@@ -31,15 +31,21 @@ RZ_IPI RzCmdStatus rz_flirt_scan_handler(RzCore *core, int argc, const char **ar
 	RzList *files = rz_file_globsearch(argv[1], depth);
 	ut8 arch_id = rz_core_flirt_arch_from_name(arch);
 
+	bool failed = rz_list_empty(files);
+	if (failed) {
+		RZ_LOG_ERROR("core: No signature file found via %s\n", argv[1]);
+	}
 	old = rz_flag_count(core->flags, "flirt");
 	rz_list_foreach (files, iter, file) {
-		rz_sign_flirt_apply(core->analysis, file, arch_id);
+		if (!rz_sign_flirt_apply(core->analysis, file, arch_id)) {
+			failed = true;
+		}
 	}
 	rz_list_free(files);
 	new = rz_flag_count(core->flags, "flirt");
 
 	rz_cons_printf(core->cons, "Found %d FLIRT signatures via %s\n", new - old, argv[1]);
-	return RZ_CMD_STATUS_OK;
+	return failed ? RZ_CMD_STATUS_ERROR : RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_flirt_function_handler(RzCore *core, int argc, const char **argv) {

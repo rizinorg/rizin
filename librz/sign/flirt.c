@@ -520,7 +520,7 @@ static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_n
 
 	if (rz_analysis_function_list_size(analysis) < 1) {
 		RZ_LOG_ERROR("FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
-		return ret;
+		return false;
 	}
 	RzListIter *it_func = NULL;
 	RzAnalysisFunction *func = NULL;
@@ -1356,11 +1356,12 @@ RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL cons
 
 	rz_buf_free(flirt_buf);
 	if (node) {
-		if (!node_match_functions(analysis, node)) {
+		bool matched = node_match_functions(analysis, node);
+		if (!matched) {
 			RZ_LOG_ERROR("FLIRT: Error while scanning the file %s\n", flirt_file);
 		}
 		rz_sign_flirt_node_free(node);
-		return true;
+		return matched;
 	}
 	RZ_LOG_ERROR("FLIRT: We encountered an error while parsing the file %s. Sorry.\n", flirt_file);
 	return false;

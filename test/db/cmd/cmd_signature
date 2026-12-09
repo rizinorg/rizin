@@ -37,6 +37,38 @@ Architecture: 0 (x86)
 EOF
 RUN
 
+NAME=Fs fails when a signature file cannot be applied
+FILE=bins/elf/analysis/pid_stripped
+CMDS=<<EOF
+Fs bins/other/sigs/nosuch.sig
+_s
+Fs bins/other/sigs/nosuch*.sig
+_s
+Fs bins/other/sigs/libc-v7.sig
+_s
+s 0x4e2420
+af
+Fs bins/other/sigs/libc-v7.sig
+_s
+EOF
+EXPECT=<<EOF
+Found 0 FLIRT signatures via bins/other/sigs/nosuch.sig
+ERROR
+Found 0 FLIRT signatures via bins/other/sigs/nosuch*.sig
+ERROR
+Found 0 FLIRT signatures via bins/other/sigs/libc-v7.sig
+ERROR
+Found 1 FLIRT signatures via bins/other/sigs/libc-v7.sig
+OK
+EOF
+EXPECT_ERR=<<EOF
+ERROR: FLIRT: Can't open bins/other/sigs/nosuch.sig
+ERROR: core: No signature file found via bins/other/sigs/nosuch*.sig
+ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
+ERROR: FLIRT: Error while scanning the file bins/other/sigs/libc-v7.sig
+EOF
+RUN
+
 NAME=af ; af ; Fs libc-v7.sig - rzshell
 FILE=bins/elf/analysis/pid_stripped
 CMDS=s 0x4e2420 ; af ; s 0x4e25c7 ; af ; Fs bins/other/sigs/libc-v7.sig ; afl ~4e2420
