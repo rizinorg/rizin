@@ -172,6 +172,17 @@ EOF
 EXPECT=
 RUN
 
+NAME=/r leaves out the references at search.to
+FILE=bins/elf/analysis/ls-linux64
+CMDS=<<EOF
+axC sym.imp.__libc_start_main @ 0x5c44
+e search.from=0x5c20
+e search.to=0x5c44
+/r sym.imp.__libc_start_main
+EOF
+EXPECT=
+RUN
+
 NAME=cmd.hit for /s
 FILE=bins/elf/analysis/x86-simple
 CMDS=<<EOF

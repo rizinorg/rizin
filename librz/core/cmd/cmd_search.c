@@ -751,7 +751,7 @@ static void do_ref_search(RzCore *core, ut64 addr, ut64 from, ut64 to, struct se
 			char *buf_fcn = comment
 				? rz_str_newf("%s; %s", fcn ? fcn->name : "(nofunc)", comment)
 				: rz_str_newf("%s", fcn ? fcn->name : "(nofunc)");
-			if (from <= xref->from && to >= xref->from) {
+			if (from <= xref->from && xref->from < to) {
 				if (param->outmode == RZ_OUTPUT_MODE_JSON) {
 					pj_o(param->pj);
 					pj_kn(param->pj, "from", xref->from);
