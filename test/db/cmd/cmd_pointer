@@ -74,3 +74,17 @@ EXPECT=<<EOF
 0xffffbeefdeadffff
 EOF
 RUN
+
+NAME=pointer write hex fails where nothing is mapped
+FILE=malloc://1024
+CMDS=<<EOF
+*0x1000=addeefbe
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not write hexpair 'addeefbe' at 1000
+EOF
+RUN

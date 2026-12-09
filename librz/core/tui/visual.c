@@ -1871,7 +1871,7 @@ static bool insert_mode_enabled(RzCore *core) {
 	case 'f':
 		if (visual->insertNibble != -1) {
 			char hexpair[3] = { visual->insertNibble, ch, 0 };
-			bool res = rz_core_write_hexpair(core, core->offset + core->print->cur, hexpair);
+			bool res = rz_core_write_hexpair(core, core->offset + core->print->cur, hexpair) > 0;
 			visual->insertNibble = -1;
 			if (!res) {
 				RZ_LOG_ERROR("Cannot write at address %" PFMT64x ".\n", core->offset + core->print->cur);
