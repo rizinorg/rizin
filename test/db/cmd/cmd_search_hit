@@ -172,6 +172,20 @@ EOF
 EXPECT=
 RUN
 
+NAME=cmd.hit for /rc
+FILE=bins/elf/analysis/ls-linux64
+CMDS=<<EOF
+e cmd.hit="pi 1"
+e search.from=0x5c20
+e search.to=0x5c49
+/rc
+EOF
+EXPECT=<<EOF
+(nofunc) 0x5c44 [CALL] call sym.imp.__libc_start_main
+call sym.imp.__libc_start_main
+EOF
+RUN
+
 NAME=/r leaves out the references at search.to
 FILE=bins/elf/analysis/ls-linux64
 CMDS=<<EOF

@@ -27,6 +27,7 @@ static const RzCmdDescDetail cmd_query_jop_gadget_details[5];
 static const RzCmdDescDetail cmd_jop_search_stack_details[2];
 static const RzCmdDescDetail cmd_jop_gadget_search_size_details[2];
 static const RzCmdDescDetail slash_J_details[2];
+static const RzCmdDescDetail slash_r_details[2];
 static const RzCmdDescDetail cmd_query_rop_gadget_details[5];
 static const RzCmdDescDetail cmd_rop_search_stack_details[2];
 static const RzCmdDescDetail cmd_rop_gadget_search_size_details[2];
@@ -186,6 +187,11 @@ static const RzCmdDescArg cmd_search_graph_path_args[3];
 static const RzCmdDescArg cmd_search_graph_path_follow_calls_args[3];
 static const RzCmdDescArg cmd_search_magic_const_args[2];
 static const RzCmdDescArg cmd_search_reference_args[2];
+static const RzCmdDescArg cmd_search_reference_all_args[2];
+static const RzCmdDescArg cmd_search_reference_call_args[2];
+static const RzCmdDescArg cmd_search_reference_read_args[2];
+static const RzCmdDescArg cmd_search_reference_write_args[2];
+static const RzCmdDescArg cmd_search_reference_execute_args[2];
 static const RzCmdDescArg cmd_info_rop_gadget_args[2];
 static const RzCmdDescArg cmd_search_rop_gadget_args[2];
 static const RzCmdDescArg cmd_query_rop_gadget_args[2];
@@ -2479,8 +2485,19 @@ static const RzCmdDescHelp cmd_search_magic_bin_headers_help = {
 	.args = cmd_search_magic_bin_headers_args,
 };
 
+static const RzCmdDescDetailEntry slash_r_Examples_detail_entries[] = {
+	{ .text = "/rc sym.imp.malloc", .arg_str = NULL, .comment = "List the calls to malloc in the search range" },
+	{ .text = "/rw obj.counter", .arg_str = NULL, .comment = "List the instructions writing to obj.counter" },
+	{ .text = "/rxj", .arg_str = NULL, .comment = "List the jumps and calls in the search range as JSON" },
+	{ 0 },
+};
+static const RzCmdDescDetail slash_r_details[] = {
+	{ .name = "Examples", .entries = slash_r_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescHelp slash_r_help = {
 	.summary = "Reference search.",
+	.details = slash_r_details,
 };
 static const RzCmdDescArg cmd_search_reference_args[] = {
 	{
@@ -2497,6 +2514,13 @@ static const RzCmdDescHelp cmd_search_reference_help = {
 };
 
 static const RzCmdDescArg cmd_search_reference_all_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_all_help = {
@@ -2505,6 +2529,13 @@ static const RzCmdDescHelp cmd_search_reference_all_help = {
 };
 
 static const RzCmdDescArg cmd_search_reference_call_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_call_help = {
@@ -2513,26 +2544,47 @@ static const RzCmdDescHelp cmd_search_reference_call_help = {
 };
 
 static const RzCmdDescArg cmd_search_reference_read_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_read_help = {
-	.summary = "Search read references.",
+	.summary = "Search memory read references.",
 	.args = cmd_search_reference_read_args,
 };
 
 static const RzCmdDescArg cmd_search_reference_write_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_write_help = {
-	.summary = "Search write references.",
+	.summary = "Search memory write references.",
 	.args = cmd_search_reference_write_args,
 };
 
 static const RzCmdDescArg cmd_search_reference_execute_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_execute_help = {
-	.summary = "Search execute references.",
+	.summary = "Search jump and call references.",
 	.args = cmd_search_reference_execute_args,
 };
 
@@ -22893,19 +22945,19 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *slash_r_cd = rz_cmd_desc_group_modes_new(core->rcmd, slash__cd, "/r", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_handler, &cmd_search_reference_help, &slash_r_help);
 	rz_warn_if_fail(slash_r_cd);
-	RzCmdDesc *cmd_search_reference_all_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/ra", rz_cmd_search_reference_all_handler, &cmd_search_reference_all_help);
+	RzCmdDesc *cmd_search_reference_all_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/ra", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_all_handler, &cmd_search_reference_all_help);
 	rz_warn_if_fail(cmd_search_reference_all_cd);
 
-	RzCmdDesc *cmd_search_reference_call_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rc", rz_cmd_search_reference_call_handler, &cmd_search_reference_call_help);
+	RzCmdDesc *cmd_search_reference_call_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rc", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_call_handler, &cmd_search_reference_call_help);
 	rz_warn_if_fail(cmd_search_reference_call_cd);
 
-	RzCmdDesc *cmd_search_reference_read_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rr", rz_cmd_search_reference_read_handler, &cmd_search_reference_read_help);
+	RzCmdDesc *cmd_search_reference_read_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rr", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_read_handler, &cmd_search_reference_read_help);
 	rz_warn_if_fail(cmd_search_reference_read_cd);
 
-	RzCmdDesc *cmd_search_reference_write_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rw", rz_cmd_search_reference_write_handler, &cmd_search_reference_write_help);
+	RzCmdDesc *cmd_search_reference_write_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rw", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_write_handler, &cmd_search_reference_write_help);
 	rz_warn_if_fail(cmd_search_reference_write_cd);
 
-	RzCmdDesc *cmd_search_reference_execute_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rx", rz_cmd_search_reference_execute_handler, &cmd_search_reference_execute_help);
+	RzCmdDesc *cmd_search_reference_execute_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rx", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_execute_handler, &cmd_search_reference_execute_help);
 	rz_warn_if_fail(cmd_search_reference_execute_cd);
 
 	RzCmdDesc *slash_R_cd = rz_cmd_desc_group_state_new(core->rcmd, slash__cd, "/R", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_cmd_info_rop_gadget_handler, &cmd_info_rop_gadget_help, &slash_R_help);

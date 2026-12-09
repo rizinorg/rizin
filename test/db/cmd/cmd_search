@@ -1128,6 +1128,13 @@ ax-*
 axl
 EOF
 EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x5 [CODE] jmp 0x110
+(nofunc) 0xa [DATA] mov eax, dword [0x00000200]
+(nofunc) 0x10 [MEM_WRITE] mov dword [0x00000204], eax
+(nofunc) 0x16 [CALL] call qword [0x00000208]
+(nofunc) 0x1c [DATA] lea rax, qword [0x0000020c]
+(nofunc) 0x23 [DATA] mov dword [rsp], 0x210
                                        ? 0x0 ->      CALL -> 0x100
                                        ? 0x5 ->      CODE -> 0x110
                                        ? 0xa ->      DATA -> 0x200
@@ -1136,11 +1143,15 @@ EXPECT=<<EOF
                                        ? 0x1c ->      DATA -> 0x20c
                                        ? 0x23 ->      DATA -> 0x210
 -- /rc
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x16 [CALL] call qword [0x00000208]
                                        ? 0x0 ->      CALL -> 0x100
                                        ? 0x16 ->      CALL -> 0x208
 -- /rr
+(nofunc) 0xa [DATA] mov eax, dword [0x00000200]
                                        ? 0xa ->      DATA -> 0x200
 -- /rw
+(nofunc) 0x10 [MEM_WRITE] mov dword [0x00000204], eax
                                        ? 0x10 -> MEM_WRITE -> 0x204
 EOF
 RUN
@@ -1154,6 +1165,10 @@ e search.to=0x5c49
 axl
 EOF
 EXPECT=<<EOF
+(nofunc) 0x5c2f [DATA] lea r8, qword [0x00013e80]
+(nofunc) 0x5c36 [DATA] lea rcx, qword [0x00013e10]
+(nofunc) 0x5c3d [DATA] lea rdi, qword main
+(nofunc) 0x5c44 [CALL] call sym.imp.__libc_start_main
                                entry0+15 0x5c2f ->      DATA -> 0x13e80 sym._obstack_memory_used+1776
                                entry0+22 0x5c36 ->      DATA -> 0x13e10 sym._obstack_memory_used+1664
                                entry0+29 0x5c3d ->      DATA -> 0x3ad0 main
@@ -1178,7 +1193,23 @@ b 0x1000
 axl~?
 EOF
 EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call qword [0x00000300]
+(nofunc) 0x6 [CALL] call qword [0x00000306]
+(nofunc) 0xc [CALL] call qword [0x0000030c]
+(nofunc) 0x12 [CALL] call qword [0x00000312]
+(nofunc) 0x18 [CALL] call qword [0x00000318]
+(nofunc) 0x1e [CALL] call qword [0x0000031e]
+(nofunc) 0x24 [CALL] call qword [0x00000324]
+(nofunc) 0x2a [CALL] call qword [0x0000032a]
 8
+(nofunc) 0x0 [CALL] call qword [0x00000300]
+(nofunc) 0x6 [CALL] call qword [0x00000306]
+(nofunc) 0xc [CALL] call qword [0x0000030c]
+(nofunc) 0x12 [CALL] call qword [0x00000312]
+(nofunc) 0x18 [CALL] call qword [0x00000318]
+(nofunc) 0x1e [CALL] call qword [0x0000031e]
+(nofunc) 0x24 [CALL] call qword [0x00000324]
+(nofunc) 0x2a [CALL] call qword [0x0000032a]
 8
 EOF
 RUN
@@ -1212,9 +1243,133 @@ e search.to=0x6
 axl~?
 EOF
 EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x0 [CALL] call 0x100
 1
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=/rx lists the jumps and calls
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+e search.from=0
+e search.to=0x2b
+/rx
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x5 [CODE] jmp 0x110
+(nofunc) 0x16 [CALL] call qword [0x00000208]
+EOF
+RUN
+
+NAME=/ra, /rc, /rr, /rw and /rx in JSON
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+af
+CC store @ 0x10
+e search.from=0
+e search.to=0x2b
+/raj
+/rcj
+/rrj
+/rwj
+/rxj
+EOF
+EXPECT=<<EOF
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":10,"to":512,"type":"DATA","disasm":"mov eax, dword [0x00000200]"},{"from":16,"to":516,"type":"MEM_WRITE","disasm":"mov dword [0x00000204], eax","comment":"store"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"},{"from":28,"to":524,"type":"DATA","disasm":"lea rax, qword [0x0000020c]"},{"from":35,"to":528,"type":"DATA","disasm":"mov dword [rsp], 0x210"}]
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
+[{"from":10,"to":512,"type":"DATA","disasm":"mov eax, dword [0x00000200]"}]
+[{"from":16,"to":516,"type":"MEM_WRITE","disasm":"mov dword [0x00000204], eax","comment":"store"}]
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
+EOF
+RUN
+
+NAME=/rc, /rx, /rr, /rw and /ra to an address
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+wv8 0x300 @ 0x208
+e search.from=0
+e search.to=0x2b
+/rc 0x100
+echo -- through the pointer
+/rc 0x300
+echo -- /rx
+/rx 0x110
+echo -- /rr
+/rr 0x200
+/rr 0x204
+echo -- /rw
+/rw 0x204
+echo -- /ra
+/ra 0x210
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+-- through the pointer
+(nofunc) 0x16 [CALL] call qword [0x00000208]
+-- /rx
+(nofunc) 0x5 [CODE] jmp 0x110
+-- /rr
+(nofunc) 0xa [DATA] mov eax, dword [0x00000200]
+-- /rw
+(nofunc) 0x10 [MEM_WRITE] mov dword [0x00000204], eax
+-- /ra
+(nofunc) 0x23 [DATA] mov dword [rsp], 0x210
+EOF
+RUN
+
+NAME=/ra stops at search.maxhits
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+e search.from=0
+e search.to=0x2b
+e search.maxhits=2
+/ra
+/rxj
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x5 [CODE] jmp 0x110
+[{"from":0,"to":256,"type":"CALL","disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","disasm":"jmp 0x110"}]
+EOF
+RUN
+
+NAME=/rc and /rwj of a null address fail
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+/rc 0
+/rwj 0
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find null references.
+ERROR: core: Cannot find null references.
+EOF
+RUN
+
+NAME=/rc and /rw in the code of ls
+FILE=bins/elf/analysis/ls-linux64
+CMDS=<<EOF
+e search.in=bin.sections.x
+/rc sym.imp.__cxa_finalize
+/rwj~{[0]}
+EOF
+EXPECT=<<EOF
+(nofunc) 0x5cfe [CALL] call sym.imp.__cxa_finalize
+{"from":15188,"to":2219376,"type":"MEM_WRITE","disasm":"mov dword [0x0021dd70], 0x00"}
+EOF
 RUN
 
 NAME=/ad/, /ad/a, /afl, /asl and /atl in JSON

@@ -10,6 +10,11 @@
 /oj
 /Rj
 /rj sym.main
+/raj
+/rcj sym.imp.puts
+/rrj
+/rwj
+/rxj
 /wj
 %j 0x10
 verj
