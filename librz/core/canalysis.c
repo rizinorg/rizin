@@ -2103,7 +2103,7 @@ static bool maybe_disp_xref(RzAnalysisOp *op) {
 }
 
 /**
- * \brief Searches for xrefs in the range of the paramters \p 'from' and \p 'to'.
+ * \brief Searches for xrefs in the range of the parameters \p 'from' and \p 'to'.
  *
  * \param core The Rizin core.
  * \param from Start of search interval.

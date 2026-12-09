@@ -65,7 +65,7 @@ typedef enum {
 
 /**
  * \struct LuaJIT_binInfo
- * \brief Store the global binary info (majority recieved from header)
+ * \brief Store the global binary info (majority received from header)
  */
 typedef struct LuaJIT_binInfo {
 	int cpu;

@@ -130,7 +130,7 @@ static void replaceWords(char *s, const char *k, const char *v) {
  *
  * \param str The string to search the number in.
  *
- * \return Pointer into \p str there the number starts or NULL if not found or a failure occured.
+ * \return Pointer into \p str where the number starts or NULL if not found or a failure occurred.
  */
 static char *find_next_number(char *str) {
 	rz_return_val_if_fail(str, NULL);
