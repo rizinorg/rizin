@@ -389,8 +389,6 @@ RUN
 NAME=search crypto dump
 FILE=bins/other/pkcs8.keys.bin
 CMDS=<<EOF
-# ml-dsa-87 exceeds the default chunk size
-e search.chunk=0x4000
 /cmt
 b 0x4000
 echo alg-ml-kem-512

@@ -633,6 +633,7 @@ static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
 
 		rz_pvector_push(res, br);
 	}
+	PE_(rz_bin_pe_get_clr_resources)(obj, res, &index);
 	return res;
 
 err:
@@ -800,5 +801,6 @@ static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {
 		RZ_LOG_ERROR("Failed to search for strings. Abort.\n");
 		return NULL;
 	}
+	PE_(rz_bin_pe_get_clr_user_strings)(bf->o->bin_obj, strings);
 	return strings;
 }
