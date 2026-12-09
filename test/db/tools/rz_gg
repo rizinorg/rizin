@@ -370,20 +370,18 @@ EOF
 RUN
 
 NAME=rz-gg -i exec -z -a arm -b 64
-BROKEN=1 # RzEgg exec encoder has no arm64 shellcode
 TOOL=rz-gg
 ARGS=-i exec -z -k linux -a arm -b 64
 EXPECT=<<EOF
-???
+"\xe0\x45\x8c\xd2\x20\xcd\xad\xf2\xe0\x65\xce\xf2\x00\x0d\xe0\xf2\xff\x43\x00\xd1\xe0\x03\x00\xf9\xe0\x03\x00\x91\x01\x00\x80\xd2\x02\x00\x80\xd2\xa8\x1b\x80\xd2\x01\x00\x00\xd4"
 EOF
 RUN
 
 NAME=rz-gg -k linux -i exec -a arm -b 64 -p n3N3
-BROKEN=1 # RzEgg exec encoder has no arm64 shellcode
 TOOL=rz-gg
 ARGS=-k linux -i exec -a arm -b 64 -p n3N3
 EXPECT=<<EOF
-???
+909090e0458cd220cdadf2e065cef2000de0f2ff4300d1e00300f9e0030091010080d2020080d2a81b80d2010000d4909090
 EOF
 RUN
 
@@ -639,20 +637,18 @@ EOF
 RUN
 
 NAME=rz-gg -i exec -z -k darwin -a arm -b 64
-BROKEN=1 # RzEgg exec encoder has no arm64 shellcode
 TOOL=rz-gg
 ARGS=-i exec -z -k darwin -a arm -b 64
 EXPECT=<<EOF
-???
+"\xe0\x45\x8c\xd2\x20\xcd\xad\xf2\xe0\x65\xce\xf2\x00\x0d\xe0\xf2\xff\x43\x00\xd1\xe0\x03\x00\xf9\xe0\x03\x00\x91\x01\x00\x80\xd2\x02\x00\x80\xd2\x70\x07\x80\xd2\x01\x10\x00\xd4"
 EOF
 RUN
 
 NAME=rz-gg -i exec -k darwin -a arm -b 64 -p n3N3
-BROKEN=1 # RzEgg exec encoder has no arm64 shellcode
 TOOL=rz-gg
 ARGS=-i exec -k darwin -a arm -b 64 -p n3N3
 EXPECT=<<EOF
-???
+909090e0458cd220cdadf2e065cef2000de0f2ff4300d1e00300f9e0030091010080d2020080d2700780d2011000d4909090
 EOF
 RUN
 
