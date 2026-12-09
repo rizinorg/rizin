@@ -563,8 +563,28 @@ RZ_IPI RzCmdStatus rz_eval_list_handler(RzCore *core, int argc, const char **arg
 }
 
 RZ_IPI RzCmdStatus rz_eval_reset_handler(RzCore *core, int argc, const char **argv) {
-	rz_config_free(core->config);
-	return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	const char *key = argc > 1 ? argv[1] : NULL;
+	if (key) {
+		RzConfigEntry *entry = rz_config_find_entry(core->config, key);
+		if (!entry) {
+			RZ_LOG_ERROR("core: Config key '%s' doesn't exist\n", key);
+			return RZ_CMD_STATUS_ERROR;
+		}
+		if (entry->is_variable) {
+			RZ_LOG_ERROR("core: e- <key> is not supported for config var '%s'\n", key);
+			return RZ_CMD_STATUS_ERROR;
+		} else {
+			if (entry->node.default_val) {
+				rz_config_set(core->config, key, entry->node.default_val);
+			} else {
+				RZ_LOG_WARN("core: No default value for config var '%s'\n", key);
+			}
+			return RZ_CMD_STATUS_OK;
+		}
+	} else {
+		rz_config_free(core->config);
+		return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	}
 }
 
 RZ_IPI RzCmdStatus rz_eval_bool_invert_handler(RzCore *core, int argc, const char **argv) {

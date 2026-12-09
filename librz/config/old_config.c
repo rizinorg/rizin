@@ -404,6 +404,17 @@ RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const cha
 	return node->desc;
 }
 
+RZ_API void rz_config_node_desc_default(RzConfigNode *node, RZ_NULLABLE const char *desc,
+	RZ_NONNULL const char *default_val) {
+	rz_return_if_fail(node && default_val);
+	node->default_val = default_val;
+	rz_config_node_desc(node, desc);
+}
+
+RZ_DEPRECATE RZ_API RzConfigEntry *rz_config_find_entry(RzConfig *cfg, const char *name) {
+	return config_find_entry(cfg, name);
+}
+
 RZ_API void rz_config_node_value_format_i(RZ_OUT char *buf, size_t buf_size, const ut64 i, RZ_NULLABLE RzConfigNode *node) {
 	if (node && rz_config_node_is_bool(node)) {
 		rz_str_ncpy(buf, rz_str_bool((int)i), buf_size);

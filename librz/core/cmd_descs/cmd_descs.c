@@ -588,6 +588,7 @@ static const RzCmdDescArg cmd_debug_inject_opcode_restore_args[2];
 static const RzCmdDescArg cmd_debug_inject_syscall_args[2];
 static const RzCmdDescArg eval_getset_args[2];
 static const RzCmdDescArg eval_list_args[2];
+static const RzCmdDescArg eval_reset_args[2];
 static const RzCmdDescArg eval_bool_invert_args[2];
 static const RzCmdDescArg cmd_eval_color_list_args[3];
 static const RzCmdDescArg cmd_eval_color_display_palette_css_args[2];
@@ -12316,10 +12317,16 @@ static const RzCmdDescHelp eval_list_help = {
 };
 
 static const RzCmdDescArg eval_reset_args[] = {
+	{
+		.name = "key",
+		.type = RZ_CMD_ARG_TYPE_EVAL_KEY,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp eval_reset_help = {
-	.summary = "Reset config variables",
+	.summary = "Reset all config variables or only config variable <key>",
 	.args = eval_reset_args,
 };
 

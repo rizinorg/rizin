@@ -42,8 +42,11 @@ commands:
         optional: true
   - name: e-
     cname: eval_reset
-    summary: Reset config variables
-    args: []
+    summary: Reset all config variables or only config variable <key>
+    args:
+      - name: key
+        type: RZ_CMD_ARG_TYPE_EVAL_KEY
+        optional: true
   - name: e!
     cname: eval_bool_invert
     summary: Invert the boolean value of config variable <key>
