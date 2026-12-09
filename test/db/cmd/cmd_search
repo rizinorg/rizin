@@ -4,12 +4,19 @@ CMDS=<<EOF
 e search.from=2
 e search.to=3
 e search.to=2
+_s
 e search.to=1
+_s
+e search.to
 EOF
 EXPECT=<<EOF
-search.to cannot be smaller than search.from.
+OK
+ERROR
+2
 EOF
-EXPECT_ERR=
+EXPECT_ERR=<<EOF
+ERROR: core: search.to cannot be smaller than search.from.
+EOF
 RUN
 
 NAME=trailing comment
