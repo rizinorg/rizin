@@ -4247,6 +4247,22 @@ Register dependencies:
 EOF
 RUN
 
+NAME=/Rgj prints valid JSON
+FILE==
+CMDS=<<EOF
+e asm.arch=mips
+e asm.bits=32
+e cfg.bigendian=false
+wa "addiu sp, sp, 0x20; jr ra; nop"
+/Rgj
+/Rgj~{[1].address}
+EOF
+EXPECT=<<EOF
+[{"address":0,"stack_change":32,"modified_registers":[{"name":"sp","type":"var_write"}],"dependencies":[]},{"address":4,"stack_change":0,"modified_registers":[],"dependencies":[]}]
+4
+EOF
+RUN
+
 NAME=consistency check between /R and /Rg
 FILE=bins/elf/analysis/mips64r2-busybox
 CMDS=<<EOF

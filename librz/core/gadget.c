@@ -1011,6 +1011,7 @@ static void gadget_print_json_mode(const RzCore *core, const RzGadgetInfo *gadge
 		pj_end(pj);
 	}
 	pj_end(pj);
+	pj_end(pj);
 }
 
 static void print_modified_reg(RzCons *cons, const RzGadgetInfo *gadget_info) {
