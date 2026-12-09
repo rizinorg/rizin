@@ -405,9 +405,9 @@ RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const cha
 }
 
 RZ_API void rz_config_node_desc_default(RzConfigNode *node, RZ_NULLABLE const char *desc,
-	RZ_NONNULL const char *default_val) {
-	rz_return_if_fail(node && default_val);
-	node->default_val = default_val;
+	RZ_NONNULL const char *init_value) {
+	rz_return_if_fail(node && init_value);
+	node->init_value = init_value;
 	rz_config_node_desc(node, desc);
 }
 

@@ -574,8 +574,8 @@ RZ_IPI RzCmdStatus rz_eval_reset_handler(RzCore *core, int argc, const char **ar
 			RZ_LOG_ERROR("core: e- <key> is not supported for config var '%s'\n", key);
 			return RZ_CMD_STATUS_ERROR;
 		} else {
-			if (entry->node.default_val) {
-				rz_config_set(core->config, key, entry->node.default_val);
+			if (entry->node.init_value) {
+				rz_config_set(core->config, key, entry->node.init_value);
 			} else {
 				RZ_LOG_WARN("core: No default value for config var '%s'\n", key);
 			}
