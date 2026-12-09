@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
+# SPDX-License-Identifier: LGPL-3.0-only
+name: Advisory GLM review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Public pull request number
+        required: true
+        type: string
+      head:
+        description: Approved full pull request head SHA
+        required: true
+        type: string
+      base:
+        description: Approved full dev base SHA
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: glm-review-${{ inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    if: github.repository == 'rizinorg/rizin' && github.ref == 'refs/heads/dev' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: rizinorg/z.ai-code-review-bot@dev
+        with:
+          stage: authorize
+        env:
+          REVIEW_GITHUB_TOKEN: ${{ github.token }}
+
+  screen:
+    needs: authorize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    outputs:
+      fingerprint: ${{ steps.screen.outputs.fingerprint }}
+    steps:
+      - id: screen
+        uses: rizinorg/z.ai-code-review-bot@dev
+        with:
+          stage: screen
+
+  infer:
+    needs: screen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    environment: glm-review
+    outputs:
+      result: ${{ steps.infer.outputs.result }}
+    steps:
+      - id: infer
+        uses: rizinorg/z.ai-code-review-bot@dev
+        with:
+          stage: infer
+        env:
+          REVIEW_FINGERPRINT: ${{ needs.screen.outputs.fingerprint }}
+          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
+
+  publish:
+    needs: [screen, infer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: rizinorg/z.ai-code-review-bot@dev
+        with:
+          stage: publish
+        env:
+          REVIEW_FINGERPRINT: ${{ needs.screen.outputs.fingerprint }}
+          REVIEW_RESULT: ${{ needs.infer.outputs.result }}
+          REVIEW_GITHUB_TOKEN: ${{ github.token }}
