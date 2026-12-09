@@ -1966,7 +1966,6 @@ static RzFloatConvertThunk const softfloat_convert_table[RZ_FLOAT_BINARY_FORMAT_
 	},
 };
 
-
 /**
  * Convert a float from format A to a new format B.
  *
