@@ -432,12 +432,12 @@ static OverlapSolution solve_intersection(RzICFG *icfg,
 		return OVERLAP_SHRINK;
 	case 0:
 		// No alignment at all. Keep both.
-		printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
-			x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
+		// printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
+		// 	x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
 		return OVERLAP_KEEP_BOTH;
 	default:
-		printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
-			x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
+		// printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
+		// 	x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
 		// Partial alignment. Create block from the aligned instructions
 		// and add a fallthrough edge between it and the two blocks before it.
 		rz_return_val_if_fail(aligned_offsets > 1, OVERLAP_FAILURE);
@@ -448,7 +448,7 @@ static OverlapSolution solve_intersection(RzICFG *icfg,
 		fragment.parents.x_addr = icfg_node_x->addr;
 		fragment.parents.x_size = fragment.addr - icfg_node_x->addr;
 		fragment.parents.y_addr = icfg_node_y->addr;
-		fragment.parents.y_size = fragment.addr - icfg_node_y->size;
+		fragment.parents.y_size = fragment.addr - icfg_node_y->addr;
 
 		fragment.is_new_shared = true;
 		fragment.update_edge_src = true;
@@ -565,28 +565,34 @@ static bool apply_fragments(
 	RzICFGNode *new_icfg_node,
 	RzPVector /*<RzIntervalNode *>*/ *overlaps,
 	RzVector /* ICFGBlockFragment */ *fragments,
-	ut64 *block_s_addr) {
+	ut64 *new_from_addr) {
 	if (rz_vector_len(fragments) == 0) {
 		return true;
 	}
 	rz_vector_sort(fragments, (RzVectorComparator)frag_cmp_asc, false, NULL);
+	ICFGBlockFragment *frag;
 
 	// All edges from previous blocks have to originate now from
 	// the highest address of all overlaps (the last block with a branch instruction).
-	ut64 new_edge_from = 0;
-	void **it;
-	rz_pvector_foreach (overlaps, it) {
-		new_edge_from = RZ_MAX(new_edge_from, (*(RzIntervalNode **)it)->start);
+	if (new_from_addr) {
+		*new_from_addr = 0;
+		void **it;
+		rz_pvector_foreach (overlaps, it) {
+			*new_from_addr = RZ_MAX(*new_from_addr, (*(RzIntervalNode **)it)->start);
+		}
+		frag = rz_vector_tail(fragments);
+		*new_from_addr = RZ_MAX(*new_from_addr, frag->addr);
+		*new_from_addr = RZ_MAX(*new_from_addr, new_icfg_node->addr);
 	}
-	ICFGBlockFragment *frag = rz_vector_tail(fragments);
-	*block_s_addr = RZ_MAX(new_edge_from, frag->addr);
-	edges_update_from_address(&icfg->prepared_edges, new_itv_node->start, new_edge_from);
 
+	// Shink blocks or split of shared blocks.
 	rz_vector_foreach (fragments, frag) {
+		if (*new_from_addr) {
+			edges_update_from_address(&icfg->prepared_edges, frag->addr, *new_from_addr);
+		}
 		if (frag->is_new_shared) {
 			RzVector insn_offsets = { 0 };
 			rz_vector_init(&insn_offsets, sizeof(ut16), NULL, NULL);
-			rz_return_val_if_fail(new_icfg_node->addr == frag->addr, false);
 			RzIntervalNode *itv_x_node = rz_interval_tree_node_at(&icfg->itv_tree, frag->parents.x_addr);
 			RzICFGNode *icfg_x_node = rz_graph_node_get_data_mut(itv_x_node->data);
 			RzIntervalNode *itv_y_node = rz_interval_tree_node_at(&icfg->itv_tree, frag->parents.y_addr);
@@ -599,19 +605,32 @@ static bool apply_fragments(
 			RzICFGNode *icfg_node_s = NULL;
 			if (!rz_icfg_add_node(icfg, frag->addr, frag->size, &insn_offsets, UT64_MAX, NULL, &icfg_node_s) ||
 				!icfg_node_s) {
+				// NOTE: There is a theoretical case, that a shared block has N parents.
+				// THen the addition here would fail, because there is still an overlapping,
+				// paritally aligned node, in the graph.
+				// But that should be super rare if it exists at all.
+				// And adding the node will fail and warn the user. The we can add it.
+				// This node splitting code is already complicated enough.
+				rz_vector_fini(&insn_offsets);
 				rz_warn_if_reached();
 				return false;
 			}
 			icfg_proc_memberships_update(icfg_node_s, icfg_x_node);
 			icfg_proc_memberships_update(icfg_node_s, icfg_y_node);
-			edges_update_from_address(&icfg->prepared_edges, icfg_x_node->addr, new_edge_from);
-			edges_update_from_address(&icfg->prepared_edges, icfg_y_node->addr, new_edge_from);
+			edges_update_from_address(&icfg->prepared_edges, icfg_x_node->addr, *new_from_addr);
+			edges_update_from_address(&icfg->prepared_edges, icfg_y_node->addr, *new_from_addr);
 			rz_icfg_prepare_edge(icfg, icfg_x_node->addr, icfg_x_node->addr + icfg_x_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			rz_icfg_prepare_edge(icfg, icfg_y_node->addr, icfg_y_node->addr + icfg_y_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+			rz_vector_fini(&insn_offsets);
 			continue;
 		}
 
-		rz_return_val_if_fail(new_icfg_node->addr == frag->addr, false);
+		if (new_icfg_node->addr != frag->addr) {
+			// The newly added node is not always the node which is shrunk (the fragment).
+			// In that case we have to get the node to shrink.
+			new_itv_node = rz_interval_tree_node_at(&icfg->itv_tree, frag->addr);
+			new_icfg_node = rz_graph_node_get_data_mut(new_itv_node->data);
+		}
 		shrink_block(icfg, new_itv_node, new_icfg_node, frag->size, NULL);
 		rz_icfg_prepare_edge(icfg, new_icfg_node->addr, new_icfg_node->addr + new_icfg_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 	}
@@ -663,7 +682,7 @@ RZ_API bool rz_icfg_add_node(
 	size_t size_bytes,
 	RZ_NONNULL const RzVector /*<ut16>*/ *insn_offsets,
 	ut64 proc_membership,
-	RZ_NULLABLE RZ_OUT ut64 *block_s_addr,
+	RZ_NULLABLE RZ_OUT ut64 *new_from_addr,
 	RZ_NULLABLE RZ_BORROW RzICFGNode **node_out) {
 	rz_return_val_if_fail(icfg && insn_offsets, false);
 	if (icfg->heuristics & RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0 && addr == 0) {
@@ -714,7 +733,7 @@ RZ_API bool rz_icfg_add_node(
 		if (!solve_overlaps(icfg, new_itv_node, &overlaps, &fragments)) {
 			rz_warn_if_reached();
 		}
-		if (!apply_fragments(icfg, new_itv_node, icfg_node, &overlaps, &fragments, block_s_addr)) {
+		if (!apply_fragments(icfg, new_itv_node, icfg_node, &overlaps, &fragments, new_from_addr)) {
 			rz_warn_if_reached();
 		}
 		rz_vector_fini(&fragments);
