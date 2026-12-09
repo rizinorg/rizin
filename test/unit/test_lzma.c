@@ -153,12 +153,11 @@ bool test_rz_lzma_alone_dec(void) {
 
 // A buffer back-end whose every operation reports failure. Used as the
 // source to trigger the "src_readlen < 0" branch on the first read attempt.
-static bool failing_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 failing_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 	(void)b;
 	(void)buf;
 	(void)len;
-	(void)nread;
-	return false;
+	return -1;
 }
 static const RzBufferMethods failing_src_methods = {
 	.read = failing_read,
@@ -167,12 +166,11 @@ static const RzBufferMethods failing_src_methods = {
 // A buffer back-end that accepts no writes. Used as the destination to
 // trigger the "rz_buf_write(dst, ...) != write_size" branch after the
 // decoder produces its first decompressed chunk.
-static bool failing_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
+static st64 failing_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	(void)b;
 	(void)buf;
 	(void)len;
-	(void)nwritten;
-	return false;
+	return -1;
 }
 static const RzBufferMethods failing_dst_methods = {
 	.write = failing_write,

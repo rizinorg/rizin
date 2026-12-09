@@ -55,21 +55,18 @@ static bool buf_ref_resize(RzBuffer *b, ut64 newsize) {
 	return true;
 }
 
-static bool buf_ref_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 buf_ref_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	struct buf_ref_priv *priv = get_priv_ref(b);
 	if (priv->size < priv->cur) {
-		return false;
+		return -1;
 	}
 	len = RZ_MIN(len, priv->size - priv->cur);
 	st64 r = rz_buf_read_at(priv->parent, priv->base + priv->cur, buf, len);
 	if (r < 0) {
-		return false;
+		return r;
 	}
 	priv->cur += r;
-	if (nread) {
-		*nread = (ut64)r;
-	}
-	return true;
+	return r;
 }
 
 static ut64 buf_ref_get_size(RzBuffer *b) {

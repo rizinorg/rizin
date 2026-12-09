@@ -55,28 +55,15 @@ static ut64 buf_file_get_size(RzBuffer *b) {
 	return (ut64)res;
 }
 
-static bool buf_file_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 buf_file_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 	struct buf_file_priv *priv = get_priv_file(b);
 	ssize_t result = read(priv->fd, buf, len);
-	if (result < 0) {
-		return false;
-	}
-	if (nread) {
-		*nread = (ut64)result;
-	}
-	return true;
+	return result;
 }
 
-static bool buf_file_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
+static st64 buf_file_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	struct buf_file_priv *priv = get_priv_file(b);
-	ssize_t result = write(priv->fd, buf, len);
-	if (result < 0) {
-		return false;
-	}
-	if (nwritten) {
-		*nwritten = (ut64)result;
-	}
-	return true;
+	return write(priv->fd, buf, len);
 }
 
 static bool buf_file_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {

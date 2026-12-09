@@ -73,48 +73,39 @@ static bool buf_bytes_resize(RzBuffer *b, ut64 newsize) {
 	return true;
 }
 
-static bool buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
 	if (!priv->buf) {
 		// This can happen when called from buf_mmap.c, when you open a 0-length
 		// file.
-		return false;
+		return -1;
 	}
 	ut64 real_len = priv->length <= priv->offset ? 0 : RZ_MIN(priv->length - priv->offset, len);
 	if (real_len > 0) {
 		memmove(buf, priv->buf + priv->offset, real_len);
 		priv->offset += real_len;
 	}
-	if (nread) {
-		*nread = real_len;
-	}
-	return true;
+	return real_len;
 }
 
-static bool buf_bytes_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
+static st64 buf_bytes_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
 	if (!len) {
-		if (nwritten) {
-			*nwritten = 0;
-		}
-		return true;
+		return 0;
 	}
 	if (UT64_ADD_OVFCHK(priv->offset, len)) {
-		return false;
+		return -1;
 	}
 	if (priv->offset > priv->length || priv->offset + len >= priv->length) {
 		bool r = rz_buf_resize(b, priv->offset + len);
 		if (!r) {
-			return false;
+			return -1;
 		}
 	}
 	rz_warn_if_fail(priv->buf);
 	memmove(priv->buf + priv->offset, buf, len);
 	priv->offset += len;
-	if (nwritten) {
-		*nwritten = len;
-	}
-	return true;
+	return len;
 }
 
 static ut64 buf_bytes_get_size(RzBuffer *b) {

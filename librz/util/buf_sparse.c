@@ -199,12 +199,9 @@ static ut64 buf_sparse_size(RzBuffer *b) {
 	return r;
 }
 
-static bool buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	if (!len) {
-		if (nread) {
-			*nread = 0;
-		}
-		return true;
+		return 0;
 	}
 	SparsePriv *priv = get_priv_sparse(b);
 	ut64 max = priv->offset + len - 1;
@@ -252,13 +249,10 @@ static bool buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE 
 		buf += next_off - priv->offset;
 		priv->offset = next_off;
 	}
-	if (nread) {
-		*nread = priv->base ? len : r; // if there is a base file, read always fills the entire buffer (to keep the 0xff of the base)
-	}
-	return true;
+	return priv->base ? len : r; // if there is a base file, read always fills the entire buffer (to keep the 0xff of the base)
 }
 
-static bool buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
+static st64 buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	SparsePriv *priv = get_priv_sparse(b);
 	st64 r = -1;
 	switch (priv->write_mode) {
@@ -272,14 +266,10 @@ static bool buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NU
 		r = rz_buf_write_at(priv->base, priv->offset, buf, len);
 		break;
 	}
-	if (r < 0) {
-		return false;
+	if (r >= 0) {
+		priv->offset += r;
 	}
-	priv->offset += r;
-	if (nwritten) {
-		*nwritten = (ut64)r;
-	}
-	return true;
+	return r;
 }
 
 static bool buf_sparse_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {

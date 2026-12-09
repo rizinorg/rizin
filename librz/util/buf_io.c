@@ -42,30 +42,18 @@ static bool buf_io_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE u
 	return true;
 }
 
-static bool buf_io_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 buf_io_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	BufIOPriv *priv = b->priv;
 	len = RZ_MIN(INT_MAX, len); // remove if read_at takes ut64 at some point
 	bool success = priv->iob->read_at(priv->iob->io, priv->offset, buf, len);
-	if (!success) {
-		return false;
-	}
-	if (nread) {
-		*nread = len;
-	}
-	return true;
+	return success ? len : -1;
 }
 
-static bool buf_io_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
+static st64 buf_io_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	BufIOPriv *priv = b->priv;
 	len = RZ_MIN(INT_MAX, len); // remove if write_at takes ut64 at some point
 	bool r = priv->iob->write_at(priv->iob->io, priv->offset, buf, len);
-	if (!r) {
-		return false;
-	}
-	if (nwritten) {
-		*nwritten = len;
-	}
-	return true;
+	return r ? len : -1;
 }
 
 static const RzBufferMethods buffer_io_methods = {

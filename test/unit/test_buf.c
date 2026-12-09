@@ -1265,16 +1265,13 @@ static bool custom_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE u
 	return true;
 }
 
-static bool custom_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 custom_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	CustomCtx *ctx = b->priv;
 	if (ctx->offset != 0x100) {
 		ctx->offset_fail = true;
 	}
 	memset(buf, 0x42, len);
-	if (nread) {
-		*nread = len;
-	}
-	return true;
+	return len;
 }
 
 const RzBufferMethods custom_methods = {

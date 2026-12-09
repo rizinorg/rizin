@@ -64,23 +64,23 @@ static ut64 buf_get_size(RzBuffer *b) {
 	}
 }
 
-static bool buf_read(RzBuffer *b, ut8 *buf, ut64 len, ut64 *nread) {
-	rz_return_val_if_fail(b, false);
+static st64 buf_read(RzBuffer *b, ut8 *buf, size_t len) {
+	rz_return_val_if_fail(b, -1);
 
 	if (b->type == RZ_BUFFER_BYTES || b->type == RZ_BUFFER_MMAP) {
-		return buf_bytes_read(b, buf, len, nread);
+		return buf_bytes_read(b, buf, len);
 	} else {
-		rz_return_val_if_fail(b->methods, false);
-		return b->methods->read ? b->methods->read(b, buf, len, nread) : false;
+		rz_return_val_if_fail(b->methods, -1);
+		return b->methods->read ? b->methods->read(b, buf, len) : -1;
 	}
 }
 
-static bool buf_write(RzBuffer *b, const ut8 *buf, ut64 len, ut64 *nwritten) {
-	rz_return_val_if_fail(b && b->methods, false);
+static st64 buf_write(RzBuffer *b, const ut8 *buf, size_t len) {
+	rz_return_val_if_fail(b && b->methods, -1);
 
 	buf_whole_buf_free(b);
 
-	return b->methods->write ? b->methods->write(b, buf, len, nwritten) : false;
+	return b->methods->write ? b->methods->write(b, buf, len) : -1;
 }
 
 static bool buf_seek(RzBuffer *b, ut64 addr, int whence, ut64 *new_offset) {
@@ -1245,8 +1245,8 @@ static RzIO *get_io_from_buffer(RZ_NONNULL RzBuffer *b) {
 RZ_API st64 rz_buf_read(RZ_NONNULL RzBuffer *b, RZ_NONNULL ut8 RZ_OUT *buf, ut64 len) {
 	rz_return_val_if_fail(b && buf, -1);
 
-	ut64 result = 0;
-	if (!buf_read(b, buf, len, &result)) {
+	st64 result = buf_read(b, buf, len);
+	if (result < 0) {
 		return -1;
 	}
 
@@ -1255,7 +1255,7 @@ RZ_API st64 rz_buf_read(RZ_NONNULL RzBuffer *b, RZ_NONNULL ut8 RZ_OUT *buf, ut64
 		RzIO *io = get_io_from_buffer(b);
 		if (io) {
 			if (!io->ff) {
-				RZ_LOG_ERROR("Incomplete buffer read: expected 0x%" PFMT64x " bytes, got %" PFMT64u " bytes.\n", len, result);
+				RZ_LOG_ERROR("Incomplete buffer read: expected 0x%" PFMT64x " bytes, got %" PFMT64d " bytes.\n", len, result);
 				return -1;
 			}
 			Oxff = io->Oxff;
@@ -1263,7 +1263,7 @@ RZ_API st64 rz_buf_read(RZ_NONNULL RzBuffer *b, RZ_NONNULL ut8 RZ_OUT *buf, ut64
 		memset(buf + result, Oxff, len - result);
 	}
 
-	return (st64)RZ_MIN(result, (ut64)ST64_MAX);
+	return result;
 }
 
 /**
@@ -1342,11 +1342,7 @@ RZ_API bool rz_buf_seek_u64(RZ_NONNULL RzBuffer *b, ut64 addr, int whence, RZ_OU
 RZ_API st64 rz_buf_write(RZ_NONNULL RzBuffer *b, RZ_NONNULL const ut8 *buf, ut64 len) {
 	rz_return_val_if_fail(b && buf && !b->readonly, -1);
 
-	ut64 result = 0;
-	if (!buf_write(b, buf, len, &result)) {
-		return -1;
-	}
-	return (st64)RZ_MIN(result, (ut64)ST64_MAX);
+	return buf_write(b, buf, len);
 }
 
 /**
@@ -1367,10 +1363,11 @@ RZ_API st64 rz_buf_write_at(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL const 
 		return -1;
 	}
 
-	st64 result = -1;
-	if (buf_seek(b, addr, RZ_BUF_SET, NULL)) {
-		result = rz_buf_write(b, buf, len);
+	if (!buf_seek(b, addr, RZ_BUF_SET, NULL)) {
+		return -1;
 	}
+
+	st64 result = rz_buf_write(b, buf, len);
 
 	if (!buf_seek(b, tmp, RZ_BUF_SET, NULL)) {
 		return -1;

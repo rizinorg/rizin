@@ -77,28 +77,15 @@ static bool buf_io_fd_resize(RzBuffer *b, ut64 newsize) {
 	return priv->iob->fd_resize(priv->iob->io, priv->fd, newsize);
 }
 
-static bool buf_io_fd_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 buf_io_fd_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 	struct buf_io_fd_priv *priv = get_priv_io(b);
 	st64 result = priv->iob->fd_read(priv->iob->io, priv->fd, buf, len);
-	if (result < 0) {
-		return false;
-	}
-	if (nread) {
-		*nread = (ut64)result;
-	}
-	return true;
+	return result;
 }
 
-static bool buf_io_fd_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
+static st64 buf_io_fd_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	struct buf_io_fd_priv *priv = get_priv_io(b);
-	st64 result = priv->iob->fd_write(priv->iob->io, priv->fd, buf, len);
-	if (result < 0) {
-		return false;
-	}
-	if (nwritten) {
-		*nwritten = (ut64)result;
-	}
-	return true;
+	return priv->iob->fd_write(priv->iob->io, priv->fd, buf, len);
 }
 
 static ut8 *buf_io_fd_get_whole_buf(RzBuffer *b, ut64 *size) {

@@ -37,7 +37,7 @@ static ut64 slow_buf_get_size(RzBuffer *b) {
 	return SLOW_BUF_SIZE;
 }
 
-static bool slow_buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 slow_buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	SlowBufCtx *ctx = b->priv;
 	ut64 size = ctx->offset < SLOW_BUF_SIZE ? RZ_MIN(len, SLOW_BUF_SIZE - ctx->offset) : 0;
 	rz_sys_usleep(SLOW_READ_USEC_PER_KIB * (size / 1024));
@@ -45,10 +45,7 @@ static bool slow_buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut
 		buf[i] = (ctx->offset + i) % PATTERN_PERIOD ? 0 : 'R';
 	}
 	ctx->offset += size;
-	if (nread) {
-		*nread = size;
-	}
-	return true;
+	return size;
 }
 
 static const RzBufferMethods slow_buf_methods = {

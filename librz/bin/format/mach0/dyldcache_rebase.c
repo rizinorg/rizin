@@ -216,33 +216,20 @@ static bool buf_resize(RzBuffer *b, ut64 newsize) {
 	return rz_buf_resize(ctx->cache->buf, newsize);
 }
 
-static bool buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nread) {
+static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	BufCtx *ctx = b->priv;
 	st64 r = rz_buf_read_at(ctx->cache->buf, ctx->off, buf, len);
-	if (r < 0) {
-		return false;
-	}
-	if (r == 0 || !len) {
-		if (nread) {
-			*nread = 0;
-		}
-		return true;
+	if (r <= 0 || !len) {
+		return r;
 	}
 
 	RzDyldCache *cache = ctx->cache;
 	RzDyldRebaseInfo *rebase_info = rebase_info_by_range(cache->rebase_infos, ctx->off, len);
 
 	if (!rebase_info) {
-		st64 raw = rz_buf_read_at(cache->buf, ctx->off, buf, len);
-		if (raw < 0) {
-			return false;
-		}
-		if (nread) {
-			*nread = (ut64)raw;
-		}
-		return true;
+		return rz_buf_read_at(cache->buf, ctx->off, buf, len);
 	} else if (rebase_info->page_size < 1) {
-		return false;
+		return -1;
 	}
 
 	st64 result = 0;
@@ -251,7 +238,7 @@ static bool buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *n
 
 	ut64 internal_offset = ctx->off & ~((ut64)rebase_info->page_size - 1);
 	if (UT64_ADD_OVFCHK(ctx->off, len)) {
-		return false;
+		return -1;
 	}
 	ut64 buf_size = rz_buf_size(cache->buf);
 	ut64 internal_end = RZ_MIN(ctx->off + len, buf_size);
@@ -261,7 +248,7 @@ static bool buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *n
 		internal_end += RZ_MIN(pad, buf_size - internal_end);
 	}
 	if (internal_end < internal_offset || internal_end - internal_offset > INT_MAX) {
-		return false;
+		return -1;
 	}
 	int rounded_count = (int)(internal_end - internal_offset);
 
@@ -270,7 +257,7 @@ static bool buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *n
 		internal_buf = malloc(rounded_count);
 		if (!internal_buf) {
 			RZ_LOG_ERROR("dyldcache: Cannot allocate memory for 'internal_buf'\n");
-			return false;
+			return -1;
 		}
 	}
 
@@ -287,25 +274,12 @@ static bool buf_read(RzBuffer *b, ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *n
 	if (internal_buf != rebase_info->one_page_buf) {
 		RZ_FREE(internal_buf);
 	}
-	if (result < 0) {
-		return false;
-	}
-	if (nread) {
-		*nread = (ut64)result;
-	}
-	return true;
+	return result;
 }
 
-static bool buf_write(RzBuffer *b, const ut8 *buf, ut64 len, RZ_OUT RZ_NULLABLE ut64 *nwritten) {
+static st64 buf_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	BufCtx *ctx = b->priv;
-	st64 res = rz_buf_write_at(ctx->cache->buf, ctx->off, buf, len);
-	if (res < 0) {
-		return false;
-	}
-	if (nwritten) {
-		*nwritten = (ut64)res;
-	}
-	return true;
+	return rz_buf_write_at(ctx->cache->buf, ctx->off, buf, len);
 }
 
 static ut64 buf_get_size(RzBuffer *b) {
