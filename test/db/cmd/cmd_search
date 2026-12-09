@@ -1088,6 +1088,23 @@ ERROR: core: Cannot find null references.
 EOF
 RUN
 
+NAME=/r shows the target of a pc-relative operand
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 488d3df9010000c3
+f obj.table @ 0x200
+e search.from=0
+e search.to=0x8
+/r obj.table
+/rj obj.table
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [DATA] lea rdi, qword obj.table
+[{"from":0,"to":512,"type":"DATA","disasm":"lea rdi, qword obj.table"}]
+EOF
+RUN
+
 NAME=/ra, /rc, /rr and /rw record their kind of references
 FILE=malloc://0x400
 ARGS=-a x86 -b 64
@@ -1178,7 +1195,7 @@ e search.to=0x8
 /r 0x300
 EOF
 EXPECT=<<EOF
-(nofunc) 0x0 [DATA] ldr r0, [pc, 0x1f8]
+(nofunc) 0x0 [DATA] ldr r0, [0x00000200]
 EOF
 RUN
 
