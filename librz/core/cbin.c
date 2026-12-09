@@ -4623,18 +4623,26 @@ RZ_API bool rz_core_bin_classes_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinF
 	return true;
 }
 
+/**
+ * \brief Prints the code signature of \p bf
+ *
+ * A file whose format has no code signature, or that has none, gives no line
+ * and a null "signature" in JSON.
+ *
+ * \return false on failure
+ */
 RZ_API bool rz_core_bin_signatures_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && state, false);
 
-	RzBinFile *cur = rz_bin_cur(core->bin);
-	RzBinPlugin *plg = rz_bin_file_cur_plugin(cur);
-	if (!plg || !plg->signature) {
-		return false;
-	}
-
-	char *signature = plg->signature(cur, state->mode == RZ_OUTPUT_MODE_JSON);
+	RzBinPlugin *plg = rz_bin_file_cur_plugin(bf);
+	char *signature = plg && plg->signature ? plg->signature(bf, state->mode == RZ_OUTPUT_MODE_JSON) : NULL;
 	if (!signature) {
-		return false;
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_o(state->d.pj);
+			pj_knull(state->d.pj, "signature");
+			pj_end(state->d.pj);
+		}
+		return true;
 	}
 
 	switch (state->mode) {
