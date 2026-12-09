@@ -502,6 +502,7 @@ static RZ_BORROW RzConfig *eval_get_config_obj_by_key_or_error(RzCore *core, con
 }
 
 RZ_IPI RzCmdStatus rz_eval_getset_handler(RzCore *core, int argc, const char **argv) {
+	RzCmdStatus ret = RZ_CMD_STATUS_OK;
 	int i;
 	for (i = 1; i < argc; i++) {
 		RzList *l = rz_str_split_duplist_n(argv[i], "=", 1, false);
@@ -544,11 +545,14 @@ RZ_IPI RzCmdStatus rz_eval_getset_handler(RzCore *core, int argc, const char **a
 			free(v);
 		} else if (llen == 2) {
 			char *value = rz_list_get_n(l, 1);
-			rz_config_set_any(cfg, key, value);
+			// the setters list the accepted values for `?` instead of setting it
+			if (!rz_config_set_any(cfg, key, value) && strcmp(value, "?")) {
+				ret = RZ_CMD_STATUS_ERROR;
+			}
 		}
 		rz_list_free(l);
 	}
-	return RZ_CMD_STATUS_OK;
+	return ret;
 }
 
 RZ_IPI RzCmdStatus rz_eval_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
