@@ -626,8 +626,8 @@ static bool apply_fragments(
 			RzICFGNode *icfg_node_s = NULL;
 			if (!rz_icfg_add_node(icfg, frag->addr, frag->size, &insn_offsets, UT64_MAX, NULL, &icfg_node_s) ||
 				!icfg_node_s) {
-				// NOTE: There is a theoretical case, that a shared block has N parents.
-				// THen the addition here would fail, because there is still an overlapping,
+				// NOTE: There is a theoretical case that a shared block has N parents.
+				// THen the addition here would fail because there is still an overlapping,
 				// paritally aligned node, in the graph.
 				// But that should be super rare if it exists at all.
 				// And adding the node will fail and warn the user. The we can add it.
