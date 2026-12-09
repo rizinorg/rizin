@@ -300,8 +300,12 @@ static void reconstruct_threaded_bind(ut64 paddr, ut64 vaddr, st64 addend, ut8 r
 static void reconstruct_threaded_apply(int seg_idx, ut64 seg_off, void *user) {
 	ReconstructThreadedCtx *ctx = user;
 	struct mach0_chained_fixups_t *cf = &ctx->bin->chained_fixups;
+	if (!cf->starts || !ctx->bin->segs || seg_idx < 0 ||
+		(size_t)seg_idx >= cf->starts_count || seg_idx >= ctx->bin->nsegs) {
+		return;
+	}
 	const size_t ps = 0x1000;
-	if (!ctx->cur_seg || ctx->cur_seg_idx != seg_idx) {
+	if (!ctx->cur_seg || ctx->cur_seg_idx != (size_t)seg_idx) {
 		ctx->cur_seg_idx = seg_idx;
 		ctx->cur_seg = cf->starts[seg_idx];
 		if (!ctx->cur_seg) {
@@ -323,8 +327,8 @@ static void reconstruct_threaded_apply(int seg_idx, ut64 seg_off, void *user) {
 			}
 		}
 	}
-	if (ctx->cur_seg) {
-		ut32 page_index = (ut32)(seg_off / ps);
+	if (ctx->cur_seg && ctx->cur_seg->page_start) {
+		ut64 page_index = seg_off / ps;
 		if (page_index < ctx->cur_seg->page_count) {
 			ctx->cur_seg->page_start[page_index] = seg_off & 0xfff;
 		}
@@ -332,6 +336,9 @@ static void reconstruct_threaded_apply(int seg_idx, ut64 seg_off, void *user) {
 }
 
 RZ_IPI void MACH0_(reconstruct_chained_fixups_from_threaded)(struct MACH0_(obj_t) * bin) {
+	if (bin->nsegs <= 0 || !bin->segs) {
+		return;
+	}
 	struct mach0_chained_fixups_t *cf = &bin->chained_fixups;
 	cf->starts_count = bin->nsegs;
 	cf->starts = RZ_NEWS0(struct rz_dyld_chained_starts_in_segment *, cf->starts_count);
@@ -348,6 +355,12 @@ RZ_IPI void MACH0_(reconstruct_chained_fixups_from_threaded)(struct MACH0_(obj_t
 	if (!ctx.found_threaded) {
 		// found no BIND_OPCODE_THREADED to reconstruct chained relocs from,
 		// so allow MACH0_(has_chained_fixups)() to still be false
+		for (ut32 i = 0; i < cf->starts_count; i++) {
+			if (cf->starts[i]) {
+				free(cf->starts[i]->page_start);
+				free(cf->starts[i]);
+			}
+		}
 		RZ_FREE(cf->starts);
 		cf->starts_count = 0;
 	}

@@ -2355,9 +2355,12 @@ static int walk_exports(struct MACH0_(obj_t) * bin, ExportsIterator iterator, vo
 	size_t count = 0;
 	ut8 *p = NULL;
 	ut8 *trie = NULL;
-	RzList *states = NULL;
+	ut8 *visited = NULL;
+	RzList /*<TrieState *>*/ *states = NULL;
 	ut64 size = bin->dyld_info->export_size;
-	if (!size || size >= SIZE_MAX) {
+	if (!size || size >= SIZE_MAX || bin->size < 0 ||
+		bin->dyld_info->export_off > (ut64)bin->size ||
+		size > (ut64)bin->size - bin->dyld_info->export_off) {
 		return count;
 	}
 	trie = calloc(size + 1, 1);
@@ -2367,6 +2370,11 @@ static int walk_exports(struct MACH0_(obj_t) * bin, ExportsIterator iterator, vo
 	ut8 *end = trie + size;
 
 	if (rz_buf_read_at(bin->b, bin->dyld_info->export_off, trie, bin->dyld_info->export_size) != size) {
+		goto beach;
+	}
+
+	visited = calloc((size + 7) / 8, 1);
+	if (!visited) {
 		goto beach;
 	}
 
@@ -2384,7 +2392,14 @@ static int walk_exports(struct MACH0_(obj_t) * bin, ExportsIterator iterator, vo
 	root->label = NULL;
 	rz_list_push(states, root);
 
+	ut64 steps = 0;
+	const ut64 max_steps = RZ_MAX(size * 8, 65536);
+
 	do {
+		if (++steps > max_steps) {
+			RZ_LOG_ERROR("malformed export trie\n");
+			goto beach;
+		}
 		TrieState *state = rz_list_last_val(states);
 		p = state->node;
 		ut64 len = read_uleb128(&p, end);
@@ -2411,6 +2426,9 @@ static int walk_exports(struct MACH0_(obj_t) * bin, ExportsIterator iterator, vo
 				resolver = res + bin->options.header_at;
 			} else if (isReexport) {
 				p += strlen((char *)p) + 1;
+				if (p >= end) {
+					goto beach;
+				}
 				// TODO: handle this
 			}
 			if (!isReexport) {
@@ -2457,6 +2475,8 @@ static int walk_exports(struct MACH0_(obj_t) * bin, ExportsIterator iterator, vo
 		}
 		if (!state->next_child) {
 			state->next_child = p;
+			size_t node_off = (size_t)(state->node - trie);
+			visited[node_off >> 3] |= (ut8)(1U << (node_off & 7));
 		} else {
 			p = state->next_child;
 		}
@@ -2482,17 +2502,11 @@ static int walk_exports(struct MACH0_(obj_t) * bin, ExportsIterator iterator, vo
 			goto beach;
 		}
 		next->node = trie + (size_t)tr;
-		{
-			// avoid loops
-			RzListIter *it;
-			TrieState *s;
-			rz_list_foreach (states, it, s) {
-				if (s->node == next->node) {
-					RZ_LOG_ERROR("malformed export trie\n");
-					RZ_FREE(next);
-					goto beach;
-				}
-			}
+		// avoid loops and exponential DAG revisits of internal nodes
+		if (visited[(size_t)tr >> 3] & (ut8)(1U << ((size_t)tr & 7))) {
+			RZ_LOG_ERROR("malformed export trie\n");
+			RZ_FREE(next);
+			goto beach;
 		}
 		next->i = 0;
 		state->i++;
@@ -2502,6 +2516,7 @@ static int walk_exports(struct MACH0_(obj_t) * bin, ExportsIterator iterator, vo
 
 beach:
 	rz_list_free(states);
+	RZ_FREE(visited);
 	RZ_FREE(trie);
 	return count;
 }

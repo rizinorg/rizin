@@ -298,17 +298,25 @@ static void populate_cache_maps(RzDyldCache *cache) {
 
 	ut32 i;
 	ut32 n_maps = 0;
-	ut64 max_count = 0;
+	ut64 buf_size = rz_buf_size(cache->buf);
 	for (i = 0; i < cache->n_hdr; i++) {
 		RzDyldCacheHeader *hdr = &cache->hdr[i];
 		if (!hdr->mappingCount || !hdr->mappingOffset) {
 			continue;
 		}
-		max_count = RZ_MAX(hdr->mappingCount, max_count);
+		ut64 size = sizeof(cache_map_t) * (ut64)hdr->mappingCount;
+		if (hdr->mappingOffset > buf_size || size > buf_size - hdr->mappingOffset) {
+			continue;
+		}
+		if (UT32_ADD_OVFCHK(n_maps, hdr->mappingCount)) {
+			cache->maps = NULL;
+			cache->n_maps = 0;
+			return;
+		}
 		n_maps += hdr->mappingCount;
 	}
 
-	if (n_maps < 1 || n_maps < max_count /* overflow */) {
+	if (n_maps < 1) {
 		cache->maps = NULL;
 		cache->n_maps = 0;
 		return;
@@ -318,8 +326,15 @@ static void populate_cache_maps(RzDyldCache *cache) {
 	if (!cache->maps_index) {
 		return;
 	}
+	cache->maps_count = RZ_NEWS0(ut32, cache->n_hdr);
+	if (!cache->maps_count) {
+		RZ_FREE(cache->maps_index);
+		return;
+	}
 	cache_map_t *maps = RZ_NEWS0(cache_map_t, n_maps);
 	if (!maps) {
+		RZ_FREE(cache->maps_index);
+		RZ_FREE(cache->maps_count);
 		return;
 	}
 
@@ -329,11 +344,15 @@ static void populate_cache_maps(RzDyldCache *cache) {
 	for (i = 0; i < cache->n_hdr; i++) {
 		RzDyldCacheHeader *hdr = &cache->hdr[i];
 		cache->maps_index[i] = next_map;
+		cache->maps_count[i] = 0;
 
 		if (!hdr->mappingCount || !hdr->mappingOffset) {
 			continue;
 		}
-		ut64 size = sizeof(cache_map_t) * hdr->mappingCount;
+		ut64 size = sizeof(cache_map_t) * (ut64)hdr->mappingCount;
+		if (hdr->mappingOffset > buf_size || size > buf_size - hdr->mappingOffset) {
+			continue;
+		}
 		if (rz_buf_fread_at(cache->buf, hdr->mappingOffset, (ut8 *)&maps[next_map], "3l2i", hdr->mappingCount) != size) {
 			continue;
 		}
@@ -347,6 +366,7 @@ static void populate_cache_maps(RzDyldCache *cache) {
 				max_address = map->address;
 			}
 		}
+		cache->maps_count[i] = hdr->mappingCount;
 		next_map += hdr->mappingCount;
 	}
 
@@ -664,6 +684,7 @@ static RzList /*<RzDyldBinImage *>*/ *create_cache_bins(RzDyldCache *cache) {
 		ut64 hdr_offset = cache->hdr_offset[i];
 		ut64 symbols_off = cache->symbols_off_base - hdr_offset;
 		ut32 maps_index = cache->maps_index[i];
+		ut32 maps_count = cache->maps_count[i];
 		cache_img_t *img = read_cache_images(cache->buf, hdr, hdr_offset);
 		if (!img) {
 			goto next;
@@ -745,11 +766,15 @@ static RzList /*<RzDyldBinImage *>*/ *create_cache_bins(RzDyldCache *cache) {
 			RZ_FREE(extras);
 		}
 
+		if (maps_index >= cache->n_maps || !maps_count) {
+			goto next;
+		}
+		ut32 n_maps = RZ_MIN(maps_count, cache->n_maps - maps_index);
 		for (ut32 j = 0; j < hdr->imagesCount; j++) {
 			if (deps && !deps[j]) {
 				continue;
 			}
-			ut64 pa = va2pa(img[j].address, hdr->mappingCount, &cache->maps[maps_index], cache->buf, 0, NULL, NULL);
+			ut64 pa = va2pa(img[j].address, n_maps, &cache->maps[maps_index], cache->buf, 0, NULL, NULL);
 			if (pa == UT64_MAX) {
 				continue;
 			}
@@ -1247,7 +1272,7 @@ static RzDyldRebaseInfos *get_rebase_infos(RzDyldCache *cache) {
 		return result;
 	}
 
-	if (cache->hdr->mappingCount > 1) {
+	if (cache->n_maps > 1) {
 		RzDyldRebaseInfosEntry *infos = RZ_NEWS0(RzDyldRebaseInfosEntry, 1);
 		if (!infos) {
 			goto beach;
@@ -1355,7 +1380,7 @@ RZ_API RzDyldCache *rz_dyldcache_new_buf(RzBuffer *buf) {
 	if (!cache->maps) {
 		goto cupertino;
 	}
-	cache->accel = read_cache_accel(cache->buf, cache->hdr, cache->maps, cache->n_maps);
+	cache->accel = read_cache_accel(cache->buf, cache->hdr, cache->maps, cache->maps_count[0]);
 	cache->bins = create_cache_bins(cache);
 	if (!cache->bins) {
 		goto cupertino;
@@ -1517,6 +1542,7 @@ RZ_API void rz_dyldcache_free(RzDyldCache *cache) {
 	free(cache->hdr);
 	free(cache->maps);
 	free(cache->maps_index);
+	free(cache->maps_count);
 	free(cache->hdr_offset);
 	free(cache->accel);
 	free(cache->locsym);

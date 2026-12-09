@@ -223,6 +223,7 @@ typedef struct rz_dyldcache_t {
 	ut64 *hdr_offset;
 	ut64 symbols_off_base;
 	ut32 *maps_index;
+	ut32 *maps_count;
 	ut32 n_hdr;
 	cache_map_t *maps;
 	ut32 n_maps;

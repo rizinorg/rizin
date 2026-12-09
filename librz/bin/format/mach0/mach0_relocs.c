@@ -243,7 +243,7 @@ RZ_API void MACH0_(bind_opcodes_foreach)(struct MACH0_(obj_t) * bin,
 	if (amount == 0 || amount > UT32_MAX) {
 		return;
 	}
-	if (!bin->segs) {
+	if (!bin->segs || bin->nsegs <= 0) {
 		return;
 	}
 	opcodes = calloc(1, amount + 1);
@@ -270,10 +270,10 @@ RZ_API void MACH0_(bind_opcodes_foreach)(struct MACH0_(obj_t) * bin,
 		ut8 type = 0;
 		int lib_ord = 0, seg_idx = -1, sym_ord = -1;
 		char *sym_name = NULL;
-		size_t j, count, skip;
+		size_t j;
 		st64 addend = 0;
 		ut64 seg_off = 0;
-		ut64 seg_size = bin->segs[0].vmsize;
+		ut64 seg_size = 0;
 
 		ut8 *p = opcodes + opcodes_offset;
 		ut8 *end = p + partition_size;
@@ -307,7 +307,7 @@ RZ_API void MACH0_(bind_opcodes_foreach)(struct MACH0_(obj_t) * bin,
 					break;
 				}
 				case BIND_SUBOPCODE_THREADED_APPLY:
-					if (threaded_apply_cb) {
+					if (threaded_apply_cb && seg_idx >= 0) {
 						threaded_apply_cb(seg_idx, seg_off, user);
 					}
 					break;
@@ -409,6 +409,10 @@ RZ_API void MACH0_(bind_opcodes_foreach)(struct MACH0_(obj_t) * bin,
 				if (is_threaded) {
 					sym_ord++;
 				} else {
+					if (UT64_ADD_OVFCHK(seg_off, wordsize)) {
+						RZ_LOG_ERROR("Error: Malformed DO bind opcode 0x%" PFMT64x "\n", seg_off);
+						goto beach;
+					}
 					seg_off += wordsize;
 				}
 				break;
@@ -420,26 +424,42 @@ RZ_API void MACH0_(bind_opcodes_foreach)(struct MACH0_(obj_t) * bin,
 				DO_BIND();
 				seg_off += read_uleb128(&p, end) + wordsize;
 				break;
-			case BIND_OPCODE_DO_BIND_ADD_ADDR_IMM_SCALED:
+			case BIND_OPCODE_DO_BIND_ADD_ADDR_IMM_SCALED: {
 				if (seg_off >= seg_size) {
 					RZ_LOG_ERROR("Error: Malformed IMM SCALED bind opcode\n");
 					goto beach;
 				}
 				DO_BIND();
-				seg_off += (ut64)imm * (ut64)wordsize + wordsize;
+				ut64 step = (ut64)imm * (ut64)wordsize + wordsize;
+				if (UT64_ADD_OVFCHK(seg_off, step)) {
+					RZ_LOG_ERROR("Error: Malformed IMM SCALED bind opcode\n");
+					goto beach;
+				}
+				seg_off += step;
 				break;
-			case BIND_OPCODE_DO_BIND_ULEB_TIMES_SKIPPING_ULEB:
-				count = read_uleb128(&p, end);
-				skip = read_uleb128(&p, end);
-				for (j = 0; j < count; j++) {
+			}
+			case BIND_OPCODE_DO_BIND_ULEB_TIMES_SKIPPING_ULEB: {
+				ut64 count = read_uleb128(&p, end);
+				ut64 skip = read_uleb128(&p, end);
+				if (UT64_ADD_OVFCHK(skip, wordsize)) {
+					RZ_LOG_ERROR("Error: Malformed ULEB TIMES bind opcode\n");
+					goto beach;
+				}
+				ut64 step = skip + wordsize;
+				for (ut64 k = 0; k < count; k++) {
 					if (seg_off >= seg_size) {
 						RZ_LOG_ERROR("Error: Malformed ULEB TIMES bind opcode\n");
 						goto beach;
 					}
 					DO_BIND();
-					seg_off += skip + wordsize;
+					if (UT64_ADD_OVFCHK(seg_off, step)) {
+						RZ_LOG_ERROR("Error: Malformed ULEB TIMES bind opcode\n");
+						goto beach;
+					}
+					seg_off += step;
 				}
 				break;
+			}
 #undef DO_BIND
 			default:
 				RZ_LOG_ERROR("Error: unknown bind opcode 0x%02x in dyld_info\n", *p);
