@@ -1791,163 +1791,241 @@ RZ_API RzList /*<RzAnalysisBlock *>*/ *rz_core_analysis_graph_to(RzCore *core, u
 	return paths;
 }
 
-static int core_analysis_followptr(RzCore *core, int type, ut64 at, ut64 ptr, ut64 ref, int code, int depth) {
-	// SLOW Operation try to reduce as much as possible
-	if (!ptr) {
-		return false;
-	}
-	if (ref == UT64_MAX || ptr == ref) {
-		const RzAnalysisXRefType t = code ? type ? type : RZ_ANALYSIS_XREF_TYPE_CODE : RZ_ANALYSIS_XREF_TYPE_DATA;
-		rz_analysis_xrefs_set(core->analysis, at, ptr, t);
-		return true;
-	}
-	if (depth < 1) {
-		return false;
-	}
-	int wordsize = (int)(rz_analysis_get_bits(core->analysis) / 8);
-	ut64 dataptr;
-	if (!rz_io_read_i(core->io, ptr, &dataptr, wordsize, false)) {
-		// RZ_LOG_ERROR("core_analysis_followptr: Cannot read word at destination\n");
-		return false;
-	}
-	return core_analysis_followptr(core, type, at, dataptr, ref, code, depth - 1);
+/// Bytes the reference search reads at once.
+#define REF_SEARCH_WINDOW 0x1000
+/// Bytes read past the last op start of a window, so that op is not cut.
+#define REF_SEARCH_LOOKAHEAD 256
+
+typedef struct {
+	RzCore *core;
+	ut64 ref; ///< Address looked for, UT64_MAX for any
+	int mode;
+	int ptrdepth;
+	int wordsize;
+	bool big_endian;
+	RzList /*<RzAnalysisXRef *>*/ *hits;
+} RefSearch;
+
+static bool op_ptr_is_memory_operand(const RzAnalysisOp *op) {
+	// some plugins put an immediate in ptr as well, as x86 for `mov dword [esp], str.foo`
+	return op->ptr != op->val;
 }
 
-static bool opiscall(RzCore *core, RzAnalysisOp *aop, ut64 addr, const ut8 *buf, int len, int arch) {
-	if (rz_analysis_op(core->analysis, aop, addr, buf, len, RZ_ANALYSIS_OP_MASK_BASIC) > 0) {
-		analysis_resolve_hppa_pc_link(core->analysis, aop);
-		switch (aop->type & RZ_ANALYSIS_OP_TYPE_MASK) {
-		case RZ_ANALYSIS_OP_TYPE_CALL:
-		case RZ_ANALYSIS_OP_TYPE_CCALL:
+static bool op_reads_memory(const RzAnalysisOp *op) {
+	if (!op_ptr_is_memory_operand(op)) {
+		return false;
+	}
+	if (op->direction) {
+		return op->direction & RZ_ANALYSIS_OP_DIR_READ;
+	}
+	// plugins that do not give the direction still type their loads and stores
+	return (op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_LOAD;
+}
+
+static bool op_writes_memory(const RzAnalysisOp *op) {
+	if (!op_ptr_is_memory_operand(op)) {
+		return false;
+	}
+	if (op->direction) {
+		return op->direction & RZ_ANALYSIS_OP_DIR_WRITE;
+	}
+	return (op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_STORE;
+}
+
+/**
+ * \brief Gives the address \p op refers to, if the search looks at its kind of reference.
+ *
+ * \param type Set to the type of the reference
+ * \param depth Set to the number of pointers that may lead from the address to the one looked for
+ * \return The address, or UT64_MAX if the search does not look at \p op
+ */
+static ut64 ref_search_op_target(const RefSearch *rs, const RzAnalysisOp *op, RzAnalysisXRefType *type, int *depth) {
+	bool code = !rs->mode || rs->mode == 'x';
+	bool call = code || rs->mode == 'c';
+	*depth = 0;
+	switch (op->type) {
+	case RZ_ANALYSIS_OP_TYPE_JMP:
+	case RZ_ANALYSIS_OP_TYPE_CJMP:
+		*type = RZ_ANALYSIS_XREF_TYPE_CODE;
+		return code ? op->jump : UT64_MAX;
+	case RZ_ANALYSIS_OP_TYPE_CALL:
+	case RZ_ANALYSIS_OP_TYPE_CCALL:
+		*type = RZ_ANALYSIS_XREF_TYPE_CALL;
+		return call ? op->jump : UT64_MAX;
+	case RZ_ANALYSIS_OP_TYPE_UJMP:
+	case RZ_ANALYSIS_OP_TYPE_UCJMP:
+	case RZ_ANALYSIS_OP_TYPE_IJMP:
+	case RZ_ANALYSIS_OP_TYPE_RJMP:
+	case RZ_ANALYSIS_OP_TYPE_IRJMP:
+	case RZ_ANALYSIS_OP_TYPE_RCJMP:
+	case RZ_ANALYSIS_OP_TYPE_MJMP:
+	case RZ_ANALYSIS_OP_TYPE_MCJMP:
+		// the target is read through the pointer
+		*type = RZ_ANALYSIS_XREF_TYPE_CODE;
+		*depth = 1;
+		return code ? op->ptr : UT64_MAX;
+	case RZ_ANALYSIS_OP_TYPE_UCALL:
+	case RZ_ANALYSIS_OP_TYPE_ICALL:
+	case RZ_ANALYSIS_OP_TYPE_RCALL:
+	case RZ_ANALYSIS_OP_TYPE_IRCALL:
+	case RZ_ANALYSIS_OP_TYPE_UCCALL:
+		*type = RZ_ANALYSIS_XREF_TYPE_CALL;
+		*depth = 1;
+		return call ? op->ptr : UT64_MAX;
+	default:
+		break;
+	}
+	bool write = op_writes_memory(op);
+	*type = write ? RZ_ANALYSIS_XREF_TYPE_MEM_WRITE : RZ_ANALYSIS_XREF_TYPE_DATA;
+	switch (rs->mode) {
+	case 0:
+		*depth = rs->ptrdepth;
+		return op->ptr;
+	case 'r':
+		return op_reads_memory(op) ? op->ptr : UT64_MAX;
+	case 'w':
+		return write ? op->ptr : UT64_MAX;
+	default:
+		return UT64_MAX;
+	}
+}
+
+/**
+ * \brief Records the reference from \p from to \p ptr, or to the address
+ * looked for if it is reached through at most \p depth pointers from \p ptr.
+ */
+static bool ref_search_record(RefSearch *rs, ut64 from, ut64 ptr, RzAnalysisXRefType type, int depth) {
+	RzCore *core = rs->core;
+	while (ptr && ptr != UT64_MAX) {
+		if (rs->ref == UT64_MAX || ptr == rs->ref) {
+			// a reference that cannot be recorded, e.g. to unmapped memory, is not reported either
+			if (!rz_analysis_xrefs_set(core->analysis, from, ptr, type)) {
+				return false;
+			}
+			if (rs->hits) {
+				RzAnalysisXRef *xref = RZ_NEW(RzAnalysisXRef);
+				if (!xref) {
+					return false;
+				}
+				xref->from = from;
+				xref->to = ptr;
+				xref->type = type;
+				if (!rz_list_append(rs->hits, xref)) {
+					free(xref);
+					return false;
+				}
+			}
 			return true;
+		}
+		if (depth-- < 1 || !rz_io_read_i(core->io, ptr, &ptr, rs->wordsize, rs->big_endian)) {
+			return false;
 		}
 	}
 	return false;
 }
 
-#define OPSZ 8
-RZ_API int rz_core_analysis_search(RzCore *core, ut64 from, ut64 to, ut64 ref, int mode) {
-	ut8 *buf = (ut8 *)malloc(core->blocksize);
+/**
+ * \brief Searches [\p from, \p to) for the references to \p ref and records them as cross-references.
+ *
+ * The bytes are decoded one op after the other from \p from. When looking for
+ * a given address, a reference through a pointer to it counts as well: from an
+ * indirect jump or call, or, up to `analysis.ptrdepth` pointers, from data.
+ *
+ * \param core The RzCore to use
+ * \param from Address of the first op
+ * \param to End of the range, no op starting from it is decoded
+ * \param ref The address to look for, or UT64_MAX for any
+ * \param mode 0 for every reference, 'c' for calls, 'x' for jumps and calls,
+ * 'r' for memory reads and 'w' for memory writes, as the architecture plugin
+ * gives them
+ * \param max_hits Number of references to stop after, 0 for no limit
+ * \param hits If not NULL, gets the references found
+ * \return The number of references found, -1 on failure
+ */
+RZ_IPI st64 rz_core_analysis_search_refs(RZ_NONNULL RzCore *core, ut64 from, ut64 to, ut64 ref, int mode, ut64 max_hits, RZ_NULLABLE RZ_OUT RzList /*<RzAnalysisXRef *>*/ *hits) {
+	rz_return_val_if_fail(core, -1);
+	if (!ref) {
+		RZ_LOG_ERROR("core: null reference search is not supported\n");
+		return -1;
+	}
+	ut8 *buf = malloc(REF_SEARCH_WINDOW + REF_SEARCH_LOOKAHEAD);
 	if (!buf) {
 		return -1;
 	}
-	int ptrdepth = rz_config_get_i(core->config, "analysis.ptrdepth");
-	int i, count = 0;
-	RzAnalysisOp op = { 0 };
-	ut64 at;
-	int arch = -1;
-	if (rz_asm_is_arch(core->rasm, "arm") && rz_asm_is_bits(core->rasm, 64)) {
-		// speedup search
-		arch = RZ_ARCH_ARM64;
-	}
+	RefSearch rs = {
+		.core = core,
+		.ref = ref,
+		.mode = mode,
+		.ptrdepth = rz_config_get_i(core->config, "analysis.ptrdepth"),
+		.wordsize = rz_config_get_i(core->config, "asm.bits") / 8,
+		.big_endian = rz_config_get_b(core->config, "cfg.bigendian"),
+		.hits = hits,
+	};
 	if (core->file) {
 		rz_io_use_fd(core->io, core->file->fd);
 	}
-	if (!ref) {
-		RZ_LOG_ERROR("core: null reference search is not supported\n");
-		free(buf);
-		return -1;
-	}
+	bool progress = rz_core_search_shows_hit_count(core);
+	ut64 count = 0;
+	ut64 at = from;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
-	if (core->blocksize > OPSZ) {
-		at = from;
-		while (at < to) {
-			eprintf("\r[0x%08" PFMT64x "-0x%08" PFMT64x "] ", at, to);
-			if (rz_interrupt_is_breaked(core->intr)) {
-				break;
-			}
-			// TODO: this can be probably enhanced
-			if (!rz_io_read_at_mapped(core->io, at, buf, core->blocksize)) {
-				RZ_LOG_ERROR("core: failed to read at 0x%08" PFMT64x "\n", at);
-				break;
-			}
-			for (i = 0; (i < core->blocksize - OPSZ); i++) {
-				// TODO: honor analysis.align
-				if (rz_interrupt_is_breaked(core->intr)) {
-					break;
-				}
-				switch (mode) {
-				case 'c':
-					(void)opiscall(core, &op, at + i, buf + i, core->blocksize - i, arch);
-					if (op.size < 1) {
-						op.size = 1;
-					}
-					break;
-				case 'r':
-				case 'w':
-				case 'x': {
-					rz_analysis_op_init(&op);
-					rz_analysis_op(core->analysis, &op, at + i, buf + i, core->blocksize - i, RZ_ANALYSIS_OP_MASK_BASIC);
-					int mask = mode == 'r' ? 1 : mode == 'w' ? 2
-						: mode == 'x'                    ? 4
-										 : 0;
-					if (op.direction == mask) {
-						i += op.size;
-					}
-					rz_analysis_op_fini(&op);
-					continue;
-				} break;
-				default:
-					rz_analysis_op_init(&op);
-					if (rz_analysis_op(core->analysis, &op, at + i, buf + i, core->blocksize - i, RZ_ANALYSIS_OP_MASK_BASIC) < 1) {
-						rz_analysis_op_fini(&op);
-						continue;
-					}
-				}
-				switch (op.type) {
-				case RZ_ANALYSIS_OP_TYPE_JMP:
-				case RZ_ANALYSIS_OP_TYPE_CJMP:
-				case RZ_ANALYSIS_OP_TYPE_CALL:
-				case RZ_ANALYSIS_OP_TYPE_CCALL:
-					if (op.jump != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_CALL, at + i, op.jump, ref, true, 0)) {
-						count++;
-					}
-					break;
-				case RZ_ANALYSIS_OP_TYPE_UCJMP:
-				case RZ_ANALYSIS_OP_TYPE_UJMP:
-				case RZ_ANALYSIS_OP_TYPE_IJMP:
-				case RZ_ANALYSIS_OP_TYPE_RJMP:
-				case RZ_ANALYSIS_OP_TYPE_IRJMP:
-				case RZ_ANALYSIS_OP_TYPE_MJMP:
-					if (op.ptr != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_CODE, at + i, op.ptr, ref, true, 1)) {
-						count++;
-					}
-					break;
-				case RZ_ANALYSIS_OP_TYPE_UCALL:
-				case RZ_ANALYSIS_OP_TYPE_ICALL:
-				case RZ_ANALYSIS_OP_TYPE_RCALL:
-				case RZ_ANALYSIS_OP_TYPE_IRCALL:
-				case RZ_ANALYSIS_OP_TYPE_UCCALL:
-					if (op.ptr != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_CALL, at + i, op.ptr, ref, true, 1)) {
-						count++;
-					}
-					break;
-				default:
-					if (op.ptr != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_DATA, at + i, op.ptr, ref, false, ptrdepth)) {
-						count++;
-					}
-					break;
-				}
-				if (op.size < 1) {
-					op.size = 1;
-				}
-				i += op.size - 1;
-				rz_analysis_op_fini(&op);
-			}
-			at += core->blocksize - OPSZ;
+	while (at < to && (!max_hits || count < max_hits) && !rz_interrupt_is_breaked(core->intr)) {
+		if (progress) {
+			eprintf("Searching... hits: %" PFMT64u "\r", count);
 		}
-	} else {
-		RZ_LOG_ERROR("core: block size too small\n");
+		// ops start before `to`, the lookahead only completes the last one
+		ut64 starts = RZ_MIN(REF_SEARCH_WINDOW, to - at);
+		size_t len = starts + REF_SEARCH_LOOKAHEAD;
+		// unmapped bytes are the fill byte also without io.ff, not the previous window
+		memset(buf, core->io->Oxff, len);
+		if (!rz_io_read_at_mapped(core->io, at, buf, len)) {
+			at += starts;
+			continue;
+		}
+		ut64 i = 0;
+		while (i < starts && (!max_hits || count < max_hits)) {
+			RzAnalysisOp op;
+			int size = rz_analysis_op(core->analysis, &op, at + i, buf + i, len - i, RZ_ANALYSIS_OP_MASK_BASIC);
+			if (size > 0) {
+				analysis_resolve_hppa_pc_link(core->analysis, &op);
+				RzAnalysisXRefType type;
+				int depth;
+				ut64 ptr = ref_search_op_target(&rs, &op, &type, &depth);
+				if (ref_search_record(&rs, at + i, ptr, type, depth)) {
+					count++;
+				}
+				size = op.size;
+			}
+			rz_analysis_op_fini(&op);
+			i += size > 0 ? size : 1;
+		}
+		if (at + i < at) {
+			break;
+		}
+		// the next window starts after the last op, which may end past this one
+		at += i;
+	}
+	if (progress) {
+		rz_cons_clear_line(core->cons, stderr);
 	}
 	rz_interrupt_break_pop(core->intr);
 	free(buf);
-	rz_analysis_op_fini(&op);
-	return count;
+	return (st64)count;
 }
+
+/**
+ * \brief Searches [\p from, \p to) for the references to \p ref and records them as cross-references.
+ *
+ * \param mode 0 for every reference, 'c' for calls, 'x' for jumps and calls,
+ * 'r' for memory reads and 'w' for memory writes
+ * \return The number of references found, -1 on failure
+ * \see rz_core_analysis_search_refs()
+ */
+RZ_API int rz_core_analysis_search(RzCore *core, ut64 from, ut64 to, ut64 ref, int mode) {
+	rz_return_val_if_fail(core, -1);
+	return (int)rz_core_analysis_search_refs(core, from, to, ref, mode, 0, NULL);
+}
+
+#define OPSZ 8
 
 static bool core_search_for_xrefs_in_boundaries(RzCore *core, ut64 from, ut64 to) {
 	if ((from == UT64_MAX && to == UT64_MAX) ||

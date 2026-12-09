@@ -1475,7 +1475,6 @@ reread:
 			RzListIter *iter;
 			RzIOMap *map;
 			rz_list_foreach (param.boundaries, iter, map) {
-				eprintf("-- 0x%" PFMT64x " 0x%" PFMT64x "\n", map->itv.addr, rz_itv_end(map->itv));
 				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 'c');
 			}
 		} break;
@@ -1484,7 +1483,6 @@ reread:
 			RzListIter *iter;
 			RzIOMap *map;
 			rz_list_foreach (param.boundaries, iter, map) {
-				eprintf("-- 0x%" PFMT64x " 0x%" PFMT64x "\n", map->itv.addr, rz_itv_end(map->itv));
 				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 0);
 			}
 		} break;
@@ -1493,7 +1491,6 @@ reread:
 			RzListIter *iter;
 			RzIOMap *map;
 			rz_list_foreach (param.boundaries, iter, map) {
-				eprintf("-- 0x%" PFMT64x " 0x%" PFMT64x "\n", map->itv.addr, rz_itv_end(map->itv));
 				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 'r');
 			}
 		} break;
@@ -1502,7 +1499,6 @@ reread:
 			RzListIter *iter;
 			RzIOMap *map;
 			rz_list_foreach (param.boundaries, iter, map) {
-				eprintf("-- 0x%" PFMT64x " 0x%" PFMT64x "\n", map->itv.addr, rz_itv_end(map->itv));
 				rz_core_analysis_search(core, map->itv.addr, rz_itv_end(map->itv), n, 'w');
 			}
 		} break;

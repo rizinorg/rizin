@@ -26,7 +26,6 @@ FILE=bins/pe/x.dll
 CMDS=/r 0x69682004
 EXPECT=<<EOF
 (nofunc); [00] -r-x section size 4096 named .text 0x69681000 [DATA] push dword [0x69682004]
-(nofunc); [00] -r-x section size 4096 named .text 0x69681000 [DATA] push dword [0x69682004]
 (nofunc) 0x69681006 [DATA] push 0x69682004
 (nofunc) 0x6968100b [DATA] mov eax, dword [0x69682004]
 (nofunc) 0x69681010 [DATA] mov eax, 0x69682004
@@ -1087,6 +1086,118 @@ EXPECT_ERR=<<EOF
 ERROR: core: Cannot find null references.
 ERROR: core: Cannot find null references.
 EOF
+RUN
+
+NAME=/ra, /rc, /rr and /rw record their kind of references
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+e search.from=0
+e search.to=0x2b
+/ra
+axl
+echo -- /rc
+ax-*
+/rc
+axl
+echo -- /rr
+ax-*
+/rr
+axl
+echo -- /rw
+ax-*
+/rw
+axl
+EOF
+EXPECT=<<EOF
+                                       ? 0x0 ->      CALL -> 0x100
+                                       ? 0x5 ->      CODE -> 0x110
+                                       ? 0xa ->      DATA -> 0x200
+                                       ? 0x10 -> MEM_WRITE -> 0x204
+                                       ? 0x16 ->      CALL -> 0x208
+                                       ? 0x1c ->      DATA -> 0x20c
+                                       ? 0x23 ->      DATA -> 0x210
+-- /rc
+                                       ? 0x0 ->      CALL -> 0x100
+                                       ? 0x16 ->      CALL -> 0x208
+-- /rr
+                                       ? 0xa ->      DATA -> 0x200
+-- /rw
+                                       ? 0x10 -> MEM_WRITE -> 0x204
+EOF
+RUN
+
+NAME=/ra stays within the search range
+FILE=bins/elf/analysis/ls-linux64
+CMDS=<<EOF
+e search.from=0x5c20
+e search.to=0x5c49
+/ra
+axl
+EOF
+EXPECT=<<EOF
+                               entry0+15 0x5c2f ->      DATA -> 0x13e80 sym._obstack_memory_used+1776
+                               entry0+22 0x5c36 ->      DATA -> 0x13e10 sym._obstack_memory_used+1664
+                               entry0+29 0x5c3d ->      DATA -> 0x3ad0 main
+                               entry0+36 0x5c44 ->      CALL -> 0x3730 sym.imp.__libc_start_main
+EOF
+RUN
+
+NAME=/rc finds the same references for every block size
+FILE=malloc://0x1000
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+b 0x30
+wb ff15fa020000
+e search.from=0
+e search.to=0x30
+b 0x10
+/rc
+axl~?
+ax-*
+b 0x1000
+/rc
+axl~?
+EOF
+EXPECT=<<EOF
+8
+8
+EOF
+RUN
+
+NAME=/r follows big-endian pointers
+FILE=malloc://0x400
+ARGS=-a arm -b 32
+CMDS=<<EOF
+e cfg.bigendian=true
+wx e59f01f8e12fff1e
+wx 00000300 @ 0x200
+e search.from=0
+e search.to=0x8
+/r 0x300
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [DATA] ldr r0, [pc, 0x1f8]
+EOF
+RUN
+
+NAME=/ra and /rc print no progress outside of a terminal
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000c3
+e search.show_progress=num_hits
+e search.from=0
+e search.to=0x6
+/ra
+/rc
+axl~?
+EOF
+EXPECT=<<EOF
+1
+EOF
+EXPECT_ERR=
 RUN
 
 NAME=/ad/, /ad/a, /afl, /asl and /atl in JSON
