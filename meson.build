@@ -381,12 +381,7 @@ if r.returncode() == 1 and get_option('subprojects_check')
   error(subproject_clean_error_msg)
 endif
 
-libdemangle_options = [
-  'default_library=static',
-  'use_swift_demangler=false',
-]
-
-libdemangle_proj = subproject('libdemangle', default_options: libdemangle_options)
+libdemangle_proj = subproject('libdemangle', default_options: ['default_library=static'])
 libdemangle_dep = libdemangle_proj.get_variable('libdemangle_dep')
 
 blake2_dep = dependency('libblake2', fallback: ['blake2', 'libblake2_dep'])
