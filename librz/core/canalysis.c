@@ -3912,33 +3912,39 @@ RZ_API void rz_core_analysis_propagate_noreturn(RzCore *core, ut64 addr) {
 }
 
 RZ_IPI bool rz_core_analysis_var_rename(RzCore *core, const char *name, const char *newname) {
+	bool ret = false;
 	RzAnalysisOp *op = rz_core_analysis_op(core, core->offset, RZ_ANALYSIS_OP_MASK_BASIC);
 	if (!name) {
 		RzAnalysisVar *var = op ? rz_analysis_get_used_function_var(core->analysis, op->addr) : NULL;
-		if (var) {
-			name = var->name;
-		} else {
+		if (!var) {
 			RZ_LOG_ERROR("core: cannot find var at 0x%08" PFMT64x "\n", core->offset);
-			rz_analysis_op_free(op);
-			return false;
+			goto beach;
 		}
+		name = var->name;
 	}
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, core->offset, -1);
-	if (fcn) {
-		RzAnalysisVar *v1 = rz_analysis_function_get_var_byname(fcn, name);
-		if (v1) {
-			rz_analysis_var_rename(v1, newname, true);
-		} else {
-			RZ_LOG_ERROR("core: cannot find var by name (%s)\n", name);
-			return false;
-		}
-	} else {
+	if (!fcn) {
 		RZ_LOG_ERROR("core: cannot find function at 0x%08" PFMT64x "\n", core->offset);
-		rz_analysis_op_free(op);
-		return false;
+		goto beach;
 	}
+	RzAnalysisVar *v1 = rz_analysis_function_get_var_byname(fcn, name);
+	if (!v1) {
+		RZ_LOG_ERROR("core: cannot find var by name (%s)\n", name);
+		goto beach;
+	}
+	RzAnalysisVar *taken = rz_analysis_function_get_var_byname(fcn, newname);
+	if (taken && taken != v1) {
+		RZ_LOG_ERROR("core: var name already in use (%s)\n", newname);
+		goto beach;
+	}
+	if (!taken && !rz_analysis_var_rename(v1, newname, false)) {
+		RZ_LOG_ERROR("core: invalid var name (%s)\n", newname);
+		goto beach;
+	}
+	ret = true;
+beach:
 	rz_analysis_op_free(op);
-	return true;
+	return ret;
 }
 
 static bool is_in_data_map(RzCore *core, const ut64 address) {
