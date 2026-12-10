@@ -347,6 +347,7 @@ RZ_API void rz_asm_free(RzAsm *a) {
 	rz_syscall_free(a->syscall);
 	free(a->cpu);
 	free(a->features);
+	free(a->platforms);
 	sdb_free(a->pair);
 	ht_ss_free(a->flags);
 	rz_path_free(a->sdb_opcodes_path);
