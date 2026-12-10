@@ -16,6 +16,7 @@ if get_option('enable_tests') and cli_enabled
     'autocmplt',
     'basefind',
     'bin',
+    'bin_dotnet',
     'bin_symbols',
     'bin_vfiles',
     'cpu_platform_profiles',

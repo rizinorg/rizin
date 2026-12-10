@@ -33,3 +33,26 @@ EXPECT=<<EOF
 0x00002ae6 0x004046e6   8   16 .text   utf16le DotNetOP
 EOF
 RUN
+
+NAME=PE: dotnet20.exe CLR structured metadata (iH)
+FILE=bins/pe/dotnet20.exe
+CMDS=<<EOF
+iH~MajorRuntimeVersion:,Version: ",Mvid:,Name:,Compressed:
+EOF
+EXPECT=<<EOF
+      MajorRuntimeVersion: 2
+      Version: "v2.0.50727"
+        - Name: "#~"
+        - Name: "#Strings"
+        - Name: "#US"
+        - Name: "#GUID"
+        - Name: "#Blob"
+      Compressed: true
+      Name: "hw.exe"
+      Mvid: "ac552bf4-319c-4e97-98d8-911d5d928fd5"
+      Name: "hw"
+      Version: "0.0.0.0"
+      - Name: "mscorlib"
+        Version: "2.0.0.0"
+EOF
+RUN

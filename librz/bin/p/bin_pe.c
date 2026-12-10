@@ -526,6 +526,13 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 		rz_structured_data_map_add(pe32, "Authenticode", pe_auth);
 	}
 
+	if (bin->clr) {
+		RzStructuredData *clr_sd = rz_bin_dotnet_to_structure(bin->clr);
+		if (clr_sd) {
+			rz_structured_data_map_add(pe32, "CLR", clr_sd);
+		}
+	}
+
 	return info;
 }
 
