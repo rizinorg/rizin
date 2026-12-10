@@ -751,7 +751,7 @@ RZ_API RzICFGStatus rz_icfg_add_node(
 		void **it;
 		rz_pvector_foreach (&overlaps, it) {
 			RzIntervalNode *itvn = *it;
-			if (itvn->end > addr + size_bytes) {
+			if (itvn->end != addr + size_bytes) {
 				// This is the case if the overlapping node is completely unaligned
 				// to the node we try to add here.
 				// So this unaligned block doesn't have a branch instruction
