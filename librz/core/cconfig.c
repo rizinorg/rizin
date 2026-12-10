@@ -790,20 +790,6 @@ static bool cb_bigendian(void *user, void *data) {
 	return rz_core_set_endianness(core, node->i_value);
 }
 
-static bool cb_cfgdatefmt(void *user, void *data) {
-	RzCore *core = (RzCore *)user;
-	RzConfigNode *node = (RzConfigNode *)data;
-	snprintf(core->print->datefmt, 32, "%s", node->value);
-	return true;
-}
-
-static bool cb_timezone(void *user, void *data) {
-	RzCore *core = (RzCore *)user;
-	RzConfigNode *node = (RzConfigNode *)data;
-	core->print->datezone = node->i_value;
-	return true;
-}
-
 static bool cb_cfgdebug(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -2339,27 +2325,6 @@ static bool cb_dotted(void *user, void *data) {
 	return true;
 }
 
-static bool cb_zoombyte(void *user, void *data) {
-	RzCore *core = (RzCore *)user;
-	RzConfigNode *node = (RzConfigNode *)data;
-	switch (*node->value) {
-	case 'p':
-	case 'f':
-	case 's':
-	case '0':
-	case 'F':
-	case 'e':
-	case 'h':
-		core->print->zoom->mode = *node->value;
-		break;
-	default:
-		RZ_LOG_ERROR("core: invalid zoom.byte value. See pz? for help\n");
-		rz_cons_printf(core->cons, "pzp\npzf\npzs\npz0\npzF\npze\npzh\n");
-		return false;
-	}
-	return true;
-}
-
 static bool cb_binverbose(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -2509,20 +2474,6 @@ static bool cb_analysis_in(void *user, void *data) {
 	} else if (node->value[0] != '?') {
 		RzAnalysisOptions *opt = rz_analysis_get_options(core->analysis);
 		opt->noncode = (strchr(node->value, 'x') == NULL);
-		return true;
-	}
-	return false;
-}
-
-static bool cb_zoom_in(void *user, void *data) {
-	RzCore *core = (RzCore *)user;
-	RzConfigNode *node = (RzConfigNode *)data;
-	if (RZ_STR_EQ(node->value, "?")) {
-		rz_cons_printf(core->cons, "Valid values for zoom.in (depends on .from/.to and io.va):\n");
-		for (size_t i = 0; i < RZ_ARRAY_SIZE(search_in_opts); ++i) {
-			rz_cons_printf(core->cons, "%-18s - %s\n", search_in_opts[i].option, search_in_opts[i].description);
-		}
-	} else if (node->value[0] != '?') {
 		return true;
 	}
 	return false;
@@ -2840,6 +2791,9 @@ static bool var_validator_int_positive(void *user, const void *value) {
 #include "config/cconfig_pdb.c"
 #include "config/cconfig_elf.c"
 #include "config/cconfig_esil.c"
+#include "config/cconfig_prj.c"
+#include "config/cconfig_time.c"
+#include "config/cconfig_zoom.c"
 
 RZ_API int rz_core_config_init(RzCore *core) {
 	int i;
@@ -3228,13 +3182,16 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETCB("bin.hashes.default", "md5,sha1,sha256,crc32,entropy,temperature", &cb_binhashesdefault, "Select hash algorithms");
 
 	/* prj */
-	SETPREF("prj.file", "", "Path of the currently opened project");
-	SETBPREF("prj.compress", "false", "Compress the project file while saving");
+	if (!core_config_init_prj(core)) {
+		return 0;
+	}
 
 	/* cfg */
 	SETBPREF("cfg.plugins", "true", "Load plugins at startup");
-	SETCB("time.fmt", "%Y-%m-%d %H:%M:%S %z", &cb_cfgdatefmt, "Date format (%Y-%m-%d %H:%M:%S %z)");
-	SETICB("time.zone", 0, &cb_timezone, "Time zone, in hours relative to GMT: +2, -1,..");
+	/* time */
+	if (!core_config_init_time(core)) {
+		return 0;
+	}
 	SETCB("cfg.debug", "false", &cb_cfgdebug, "Debugger mode");
 	p = rz_sys_getenv("EDITOR");
 #if __WINDOWS__
@@ -3722,19 +3679,9 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	}
 
 	/* zoom */
-	SETCB("zoom.byte", "h", &cb_zoombyte, "Zoom callback to calculate each byte (See pz? for help)");
-	SETI("zoom.from", 0, "Zoom start address");
-	SETI("zoom.maxsz", 512, "Zoom max size of block");
-	SETI("zoom.to", 0, "Zoom end address");
-	n = NODECB("zoom.in", "io.map", &cb_zoom_in);
-	SETDESC(n, "Specify  boundaries for zoom");
-	SETOPTIONS(n, "raw", "block",
-		"bin.section", "bin.sections", "bin.sections.rwx", "bin.sections.r", "bin.sections.rw", "bin.sections.rx", "bin.sections.wx", "bin.sections.x",
-		"io.map", "io.maps", "io.maps.rwx", "io.maps.r", "io.maps.rw", "io.maps.rx", "io.maps.wx", "io.maps.x",
-		"dbg.stack", "dbg.heap",
-		"dbg.map", "dbg.maps", "dbg.maps.rwx", "dbg.maps.r", "dbg.maps.rw", "dbg.maps.rx", "dbg.maps.wx", "dbg.maps.x",
-		"analysis.fcn", "analysis.bb",
-		NULL);
+	if (!core_config_init_zoom(core)) {
+		return 0;
+	}
 
 	/* RzIL config */
 	SETB("rzil.step.events.read", false, "enables/disables printing aezse read event");
