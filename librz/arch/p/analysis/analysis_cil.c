@@ -4,6 +4,10 @@
 #include <rz_analysis.h>
 #include <cil/cil_dis.h>
 
+#define CIL_TOKEN_TABLE_SHIFT 24
+#define CIL_TOKEN_RID_MASK    0x00ffffffu
+#define CIL_TOKEN_USER_STRING 0x70u
+
 /**
  * Resolves InlineMethod token to paddr
  * \returns offset normally, UT64_MAX if fail
@@ -22,6 +26,29 @@ static ut64 analyze_InlineMethod(RzAnalysis *analysis, CILOp *cilop) {
 	ut32 table = tok >> 24;
 	if (table == 0x06) { // MethodDef index
 		return get_offset(bin, 'd', tok & 0xffffff);
+	}
+
+	return UT64_MAX;
+}
+
+/**
+ * Resolves InlineString (#US) token to string vaddr
+ * \returns vaddr normally, UT64_MAX if fail
+ */
+static ut64 analyze_InlineString(RzAnalysis *analysis, CILOp *cilop) {
+	RzBinGetOffset get_offset;
+	RzBin *bin;
+
+	if (!analysis ||
+		!(bin = analysis->binb.bin) ||
+		!(get_offset = analysis->binb.get_offset)) {
+		return UT64_MAX;
+	}
+
+	ut32 tok = cilop->tok;
+	ut32 table = tok >> CIL_TOKEN_TABLE_SHIFT;
+	if (table == CIL_TOKEN_USER_STRING) { // #US user-string offset
+		return get_offset(bin, 's', tok & CIL_TOKEN_RID_MASK);
 	}
 
 	return UT64_MAX;
@@ -77,7 +104,6 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	case CIL_OP_LDIND_R8:
 	case CIL_OP_LDIND_REF:
 	case CIL_OP_LDOBJ:
-	case CIL_OP_LDSTR:
 	case CIL_OP_LDFLD:
 	case CIL_OP_LDFLDA:
 	case CIL_OP_LDSFLD:
@@ -98,6 +124,10 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	case CIL_OP_LDELEM:
 	case CIL_OP_LDTOKEN:
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		break;
+	case CIL_OP_LDSTR:
+		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		op->ptr = analyze_InlineString(analysis, &cilop);
 		break;
 	case CIL_OP_STLOC_0:
 	case CIL_OP_STLOC_1:

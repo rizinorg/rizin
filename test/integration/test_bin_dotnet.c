@@ -5,7 +5,7 @@
 #include <rz_util.h>
 #include "../unit/minunit.h"
 
-static RzBinFile *open_pe_bytes(RzBin *bin, const ut8 *data, size_t len, const char *name) {
+static RzBinFile *open_pe_bytes_baddr(RzBin *bin, const ut8 *data, size_t len, const char *name, ut64 baddr) {
 	ut8 *copy = rz_mem_dup(data, len);
 	if (!copy) {
 		return NULL;
@@ -29,11 +29,15 @@ static RzBinFile *open_pe_bytes(RzBin *bin, const ut8 *data, size_t len, const c
 		return NULL;
 	}
 	RzBinOptions opt;
-	rz_bin_options_init(&opt, 0, 0, 0, false);
+	rz_bin_options_init(&opt, 0, baddr, 0, false);
 	opt.filename = name;
 	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
 	rz_buf_free(buf);
 	return bf;
+}
+
+static RzBinFile *open_pe_bytes(RzBin *bin, const ut8 *data, size_t len, const char *name) {
+	return open_pe_bytes_baddr(bin, data, len, name, UT64_MAX);
 }
 
 static st64 find_bytes(const ut8 *hay, size_t hlen, const ut8 *needle, size_t nlen) {
@@ -365,11 +369,164 @@ static bool test_dotnet_malformed_mutations(void) {
 	mu_end;
 }
 
+static bool test_dotnet_cil_enrichment_and_imports(void) {
+	// 1. AStyleWhore.exe: P/Invoke ImplMap imports, ModuleRef+AssemblyRef libs, get_name, enrich_asm
+	size_t sz = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/cil/AStyleWhore.exe", &sz);
+	mu_assert_notnull(data, "slurp AStyleWhore.exe");
+
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzBinFile *bf = open_pe_bytes(bin, data, sz, "bins/cil/AStyleWhore.exe");
+	mu_assert_notnull(bf, "open AStyleWhore.exe");
+
+	// P/Invoke imports
+	const RzPVector *imports = rz_bin_object_get_imports(bf->o);
+	mu_assert_notnull(imports, "imports vector");
+	bool found_ver = false;
+	bool found_main = false;
+	void **it;
+	rz_pvector_foreach (imports, it) {
+		RzBinImport *imp = *it;
+		if (imp->libname && RZ_STR_EQ(imp->libname, "AStyle.dll")) {
+			if (imp->name && RZ_STR_EQ(imp->name, "AStyleGetVersion")) {
+				found_ver = true;
+			} else if (imp->name && RZ_STR_EQ(imp->name, "AStyleMainUtf16")) {
+				found_main = true;
+			}
+		}
+	}
+	mu_assert_true(found_ver, "P/Invoke AStyleGetVersion imported from AStyle.dll");
+	mu_assert_true(found_main, "P/Invoke AStyleMainUtf16 imported from AStyle.dll");
+
+	// CLR libs (ModuleRef + AssemblyRef)
+	const RzPVector *libs = rz_bin_object_get_libs(bf->o);
+	mu_assert_notnull(libs, "libs vector");
+	bool found_astyle = false;
+	bool found_mscorlib = false;
+	rz_pvector_foreach (libs, it) {
+		const char *lib = *it;
+		if (RZ_STR_EQ(lib, "AStyle.dll")) {
+			found_astyle = true;
+		} else if (RZ_STR_EQ(lib, "mscorlib")) {
+			found_mscorlib = true;
+		}
+	}
+	mu_assert_true(found_astyle, "ModuleRef AStyle.dll in libs");
+	mu_assert_true(found_mscorlib, "AssemblyRef mscorlib in libs");
+
+	// Constant table (0x0B) ELEMENT_TYPE_STRING extracted into strings
+	const RzPVector *strings = rz_bin_object_get_strings(bf->o);
+	mu_assert_notnull(strings, "strings vector");
+	bool found_const_str = false;
+	rz_pvector_foreach (strings, it) {
+		RzBinString *bs = *it;
+		if (bs->string && RZ_STR_EQ(bs->string, "AStyle.dll")) {
+			found_const_str = true;
+			break;
+		}
+	}
+	mu_assert_true(found_const_str, "Constant table string AStyle.dll in strings");
+
+	// get_name across token types
+	char *n = bf->o->plugin->get_name(bf, 'c', 2);
+	mu_assert_notnull(n, "TypeDef RID 2 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 'd', 1);
+	mu_assert_notnull(n, "MethodDef RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 'm', 1);
+	mu_assert_notnull(n, "MemberRef RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 'f', 1);
+	mu_assert_notnull(n, "Field RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 't', 1);
+	mu_assert_notnull(n, "TypeRef RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 's', 1);
+	mu_assert_notnull(n, "#US offset 1 resolved");
+	free(n);
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 0), "RID 0 returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', -1), "negative RID returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 0x01000000), "overflow RID returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 999999), "OOB RID returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'z', 1), "unknown type returns NULL");
+
+	rz_bin_free(bin);
+	free(data);
+
+	// 2. dotnet20.exe: get_name + get_offset('s', ...)
+	data = (ut8 *)rz_file_slurp("bins/pe/dotnet20.exe", &sz);
+	mu_assert_notnull(data, "slurp dotnet20.exe");
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "bins/pe/dotnet20.exe");
+	mu_assert_notnull(bf, "open dotnet20.exe");
+
+	char *e = bf->o->plugin->get_name(bf, 's', 1);
+	mu_assert_notnull(e, "ldstr #US resolved");
+	mu_assert_streq(e, "\" * a .NET 2.0 PE\"", "ldstr string content");
+	free(e);
+
+	e = bf->o->plugin->get_name(bf, 'm', 3);
+	mu_assert_notnull(e, "MemberRef resolved");
+	mu_assert_streq(e, "System.Console::WriteLine", "MemberRef content");
+	free(e);
+
+	// get_offset('s', ...) resolves #US string vaddr for CIL ldstr xrefs
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 1), 0x0040226eu, "#US offset 1 vaddr");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 0), UT64_MAX, "#US offset 0 returns UT64_MAX");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 0x01000000), UT64_MAX, "#US overflow offset returns UT64_MAX");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 999999), UT64_MAX, "#US OOB offset returns UT64_MAX");
+
+	rz_bin_free(bin);
+
+	// Rebased -B PE: get_offset shifts both MethodDef ('d') and #US ('s') by baddr_shift
+	bin = rz_bin_new();
+	bf = open_pe_bytes_baddr(bin, data, sz, "bins/pe/dotnet20.exe", 0x10000000u);
+	mu_assert_notnull(bf, "open rebased dotnet20.exe");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 'd', 1), 0x10002051u, "rebased MethodDef RID 1 vaddr");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 1), 0x1000226eu, "rebased #US offset 1 vaddr");
+	rz_bin_free(bin);
+	free(data);
+
+	// 3. ch22.exe: TypeSpec ('T') and MethodSpec ('M') token resolution
+	data = (ut8 *)rz_file_slurp("bins/pe/ch22.exe", &sz);
+	mu_assert_notnull(data, "slurp ch22.exe");
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "bins/pe/ch22.exe");
+	mu_assert_notnull(bf, "open ch22.exe");
+
+	e = bf->o->plugin->get_name(bf, 'T', 1);
+	mu_assert_notnull(e, "TypeSpec resolved");
+	free(e);
+
+	e = bf->o->plugin->get_name(bf, 'M', 1);
+	mu_assert_notnull(e, "MethodSpec resolved");
+	free(e);
+
+	rz_bin_free(bin);
+	free(data);
+
+	// 4. Non-CLR PE returns NULL from get_name
+	data = (ut8 *)rz_file_slurp("bins/pe/fakenet.exe", &sz);
+	mu_assert_notnull(data, "slurp fakenet.exe");
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "bins/pe/fakenet.exe");
+	mu_assert_notnull(bf, "open fakenet.exe");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 1), "non-CLR get_name is NULL");
+	rz_bin_free(bin);
+	free(data);
+
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_dotnet_valid_binaries);
 	mu_run_test(test_dotnet_non_clr_pe);
 	mu_run_test(test_dotnet_uncompressed_and_extradata);
 	mu_run_test(test_dotnet_malformed_mutations);
+	mu_run_test(test_dotnet_cil_enrichment_and_imports);
 	return tests_passed != tests_run;
 }
 

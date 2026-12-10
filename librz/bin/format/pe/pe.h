@@ -207,9 +207,12 @@ RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_pe_get_clr_symbols)(RzBinPEObj *bi
 RZ_OWN RzPVector /*<RzBinClass *>*/ *PE_(rz_bin_pe_get_clr_classes)(RzBinPEObj *bin);
 void PE_(rz_bin_pe_get_clr_trycatch)(RzBinPEObj *bin, RzPVector /*<RzBinTrycatch *>*/ *out);
 RZ_OWN struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_clr_entrypoint)(RzBinPEObj *bin);
+void PE_(rz_bin_pe_get_clr_imports)(RzBinPEObj *bin, RzPVector /*<RzBinImport *>*/ *out);
+void PE_(rz_bin_pe_get_clr_libs)(RzBinPEObj *bin, RzPVector /*<char *>*/ *out);
 void PE_(rz_bin_pe_get_clr_resources)(RzBinPEObj *bin, RzPVector /*<RzBinResource *>*/ *out, size_t *index);
 void PE_(rz_bin_pe_get_clr_user_strings)(RzBinPEObj *bin, RzPVector /*<RzBinString *>*/ *out);
 ut64 PE_(rz_bin_pe_get_clr_methoddef_offset)(RzBinPEObj *bin, ut32 method_rid);
+ut64 PE_(rz_bin_pe_get_clr_us_offset)(RzBinPEObj *bin, ut32 us_offset);
 int PE_(bin_pe_init_clr)(RzBinPEObj *bin);
 
 // pe_debug.c

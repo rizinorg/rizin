@@ -188,12 +188,14 @@
 #define DOTNET_SIG_EXPLICITTHIS   0x40u
 
 // Metadata token helpers (upper 8 bits = table ID or 0x70 for #US, lower 24 bits = RID / offset)
-#define DOTNET_TOKEN_TABLE_SHIFT 24
-#define DOTNET_TOKEN_TABLE_MASK  0xffu
-#define DOTNET_TOKEN_RID_MASK    0x00ffffffu
-#define DOTNET_TOKEN_TABLE(tok)  (((tok) >> DOTNET_TOKEN_TABLE_SHIFT) & DOTNET_TOKEN_TABLE_MASK)
-#define DOTNET_TOKEN_RID(tok)    ((tok) & DOTNET_TOKEN_RID_MASK)
-#define DOTNET_TOKEN_USER_STRING 0x70u
+#define DOTNET_TOKEN_TABLE_SHIFT    24
+#define DOTNET_TOKEN_TABLE_MASK     0xffu
+#define DOTNET_TOKEN_RID_MASK       0x00ffffffu
+#define DOTNET_TOKEN_TABLE(tok)     (((tok) >> DOTNET_TOKEN_TABLE_SHIFT) & DOTNET_TOKEN_TABLE_MASK)
+#define DOTNET_TOKEN_RID(tok)       ((tok) & DOTNET_TOKEN_RID_MASK)
+#define DOTNET_TOKEN_MAKE(tbl, rid) (((ut32)(tbl) << DOTNET_TOKEN_TABLE_SHIFT) | ((ut32)(rid) & DOTNET_TOKEN_RID_MASK))
+#define DOTNET_TOKEN_MIN_VALUE      (1u << DOTNET_TOKEN_TABLE_SHIFT)
+#define DOTNET_TOKEN_USER_STRING    0x70u
 
 // ECMA-335 II.22 + Portable PDB v1.0 Metadata Table IDs
 typedef enum rz_bin_dotnet_table_id_t {

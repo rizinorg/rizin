@@ -536,6 +536,7 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 	}
 
 	if (!(imports = PE_(rz_bin_pe_get_imports)(bin))) {
+		PE_(rz_bin_pe_get_clr_imports)(bin, ret);
 		return ret;
 	}
 	for (i = 0; !imports[i].last; i++) {
@@ -554,6 +555,7 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 		rz_pvector_push(ret, ptr);
 	}
 	free(imports);
+	PE_(rz_bin_pe_get_clr_imports)(bin, ret);
 	return ret;
 }
 
@@ -688,7 +690,19 @@ static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 }
 
 static RzPVector /*<char *>*/ *pe_libs(RzBinFile *bf) {
-	return PE_(rz_bin_pe_get_libs)(bf->o->bin_obj);
+	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	RzPVector /*<char *>*/ *ret = PE_(rz_bin_pe_get_libs)(bin);
+	if (!bin || !bin->clr) {
+		return ret;
+	}
+	if (!ret) {
+		ret = rz_pvector_new(free);
+		if (!ret) {
+			return NULL;
+		}
+	}
+	PE_(rz_bin_pe_get_clr_libs)(bin, ret);
+	return ret;
 }
 
 static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
@@ -867,7 +881,7 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
 }
 
 /**
- * Currently only used by CIL plugin to resolve `call` and `jmp` targets
+ * Currently only used by CIL plugin to resolve `call`, `jmp`, and `ldstr` targets
  * \returns offset on success, UT64_MAX on fail
  */
 static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
@@ -875,15 +889,57 @@ static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
 
 	if (!bf || !bf->o ||
 		!(bin = bf->o->bin_obj) ||
-		!bin->clr || idx <= 0) {
+		!bin->clr || idx <= 0 || (ut32)idx > DOTNET_TOKEN_RID_MASK) {
 		return UT64_MAX;
 	}
 
+	ut64 vaddr = UT64_MAX;
 	if (type == 'd') { // MethodDef index
-		return PE_(rz_bin_pe_get_clr_methoddef_offset)(bin, (ut32)idx);
+		vaddr = PE_(rz_bin_pe_get_clr_methoddef_offset)(bin, (ut32)idx);
+	} else if (type == 's') { // #US user-string heap offset
+		vaddr = PE_(rz_bin_pe_get_clr_us_offset)(bin, (ut32)idx);
 	}
+	if (vaddr == UT64_MAX) {
+		return UT64_MAX;
+	}
+	return rz_bin_object_addr_with_base(bf->o, vaddr);
+}
 
-	return UT64_MAX;
+static char *pe_get_name(RzBinFile *bf, int type, int idx) {
+	struct PE_(rz_bin_pe_obj_t) * bin;
+	if (!bf || !bf->o || !(bin = bf->o->bin_obj) || !bin->clr || idx <= 0 || (ut32)idx > DOTNET_TOKEN_RID_MASK) {
+		return NULL;
+	}
+	ut32 token = 0;
+	switch (type) {
+	case 'c':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TABLE_TYPE_DEF, idx);
+		break;
+	case 'd':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TABLE_METHOD_DEF, idx);
+		break;
+	case 'm':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TABLE_MEMBER_REF, idx);
+		break;
+	case 'f':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TABLE_FIELD, idx);
+		break;
+	case 't':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TABLE_TYPE_REF, idx);
+		break;
+	case 'T':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TABLE_TYPE_SPEC, idx);
+		break;
+	case 'M':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TABLE_METHOD_SPEC, idx);
+		break;
+	case 's':
+		token = DOTNET_TOKEN_MAKE(DOTNET_TOKEN_USER_STRING, idx);
+		break;
+	default:
+		return NULL;
+	}
+	return rz_bin_dotnet_resolve_token(bin->clr, token);
 }
 
 static RzPVector /*<RzBinClass *>*/ *pe_classes(RzBinFile *bf) {

@@ -579,6 +579,7 @@ RzBinPlugin rz_bin_plugin_pe = {
 	.classes = &pe_classes,
 	.create = &pe_create,
 	.get_offset = &pe_get_offset,
+	.get_name = &pe_get_name,
 	.get_vaddr = &pe_get_vaddr,
 	.hashes = &pe_compute_hashes,
 	.resources = &pe_resources,

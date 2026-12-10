@@ -29,6 +29,7 @@ typedef struct {
 	int size;
 	ut8 byte1;
 	ut8 byte2;
+	bool has_tok;
 	union {
 		ut32 tok;
 		st32 target;
