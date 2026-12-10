@@ -727,10 +727,14 @@ RZ_API RzICFGStatus rz_icfg_add_node(
 	} else {
 		was_solved = true;
 		new_itv_node = rz_interval_tree_node_at(&icfg->itv_tree, addr);
-		if (new_itv_node->end > addr + size_bytes) {
+		if (RZ_UNLIKELY(new_itv_node->end > addr + size_bytes)) {
 			// This happens if the interpreter reports a block it has shrank during interpretation.
-			// We will ignore this node and wait for the one shringking it.
-			return RZ_ICFG_STATUS_SKIP;
+			// In our itv tree this node is not shrank.
+			// This state should not be reachable, because rz_icfg_add_node() is given
+			// the blocks in descending order. So the new node should have been
+			// shrank before.
+			rz_warn_if_reached();
+			return RZ_ICFG_STATUS_ERR;
 		}
 		icfg_node = rz_graph_node_get_data_mut(graph_node);
 	}
