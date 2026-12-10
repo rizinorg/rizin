@@ -134,6 +134,30 @@ typedef struct rz_bin_dotnet_methoddef_row_t {
 	ut32 param_list;
 } RzBinDotnetMethodDefRow;
 
+typedef struct rz_bin_dotnet_memberref_row_t {
+	ut32 class_;
+	ut32 name;
+	ut32 signature;
+} RzBinDotnetMemberRefRow;
+
+typedef struct rz_bin_dotnet_constant_row_t {
+	ut8 type;
+	ut32 parent;
+	ut32 value;
+} RzBinDotnetConstantRow;
+
+typedef struct rz_bin_dotnet_implmap_row_t {
+	ut16 mapping_flags;
+	ut32 member_forwarded;
+	ut32 import_name;
+	ut32 import_scope;
+} RzBinDotnetImplMapRow;
+
+typedef struct rz_bin_dotnet_methodspec_row_t {
+	ut32 method;
+	ut32 instantiation;
+} RzBinDotnetMethodSpecRow;
+
 typedef struct rz_bin_dotnet_assembly_row_t {
 	ut32 hash_alg_id;
 	ut16 major_version;
@@ -210,6 +234,7 @@ RZ_IPI bool rz_bin_dotnet_read_method_eh(RZ_NONNULL RzBuffer *buf, ut64 method_p
 	RZ_NONNULL const RzBinDotnetMethodHeader *hdr, RZ_NONNULL RzVector /*<RzBinDotnetEhClause>*/ *out);
 
 RZ_IPI RZ_OWN char *rz_bin_dotnet_get_string(RZ_NONNULL const RzBinDotnetObj *clr, ut32 idx);
+RZ_IPI RZ_OWN char *rz_bin_dotnet_get_us_string(RZ_NONNULL const RzBinDotnetObj *clr, ut32 offset);
 RZ_IPI bool rz_bin_dotnet_get_guid(RZ_NONNULL const RzBinDotnetObj *clr, ut32 idx, char out[DOTNET_GUID_STR_LEN]);
 RZ_IPI bool rz_bin_dotnet_get_blob(RZ_NONNULL const RzBinDotnetObj *clr, ut32 idx, RZ_NONNULL ut64 *off_out, RZ_NONNULL ut32 *len_out);
 RZ_IPI RZ_OWN char *rz_bin_dotnet_get_typedef_fullname(RZ_NONNULL const RzBinDotnetObj *clr, ut32 typedef_rid);
@@ -229,6 +254,10 @@ RZ_IPI bool rz_bin_dotnet_read_typedef(RZ_NONNULL const RzBinDotnetObj *clr, ut3
 RZ_IPI bool rz_bin_dotnet_read_field(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetFieldRow *out);
 RZ_IPI bool rz_bin_dotnet_read_field_rva(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetFieldRvaRow *out);
 RZ_IPI bool rz_bin_dotnet_read_methoddef(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetMethodDefRow *out);
+RZ_IPI bool rz_bin_dotnet_read_memberref(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetMemberRefRow *out);
+RZ_IPI bool rz_bin_dotnet_read_constant(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetConstantRow *out);
+RZ_IPI bool rz_bin_dotnet_read_implmap(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetImplMapRow *out);
+RZ_IPI bool rz_bin_dotnet_read_methodspec(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetMethodSpecRow *out);
 RZ_IPI bool rz_bin_dotnet_read_typespec(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL ut32 *sig_out);
 RZ_IPI bool rz_bin_dotnet_read_assembly(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetAssemblyRow *out);
 RZ_IPI bool rz_bin_dotnet_read_assembly_ref(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetAssemblyRefRow *out);
@@ -242,6 +271,7 @@ RZ_IPI RZ_OWN char *rz_bin_dotnet_decode_method_sig(RZ_NONNULL const RzBinDotnet
 RZ_IPI RZ_OWN char *rz_bin_dotnet_decode_field_sig(RZ_NONNULL const RzBinDotnetObj *clr, ut32 blob_idx);
 RZ_IPI RZ_OWN char *rz_bin_dotnet_decode_typespec_sig_depth(RZ_NONNULL const RzBinDotnetObj *clr, ut32 blob_idx, ut32 depth);
 RZ_IPI RZ_OWN char *rz_bin_dotnet_decode_typespec_sig(RZ_NONNULL const RzBinDotnetObj *clr, ut32 blob_idx);
+RZ_IPI RZ_OWN char *rz_bin_dotnet_resolve_token(RZ_NONNULL const RzBinDotnetObj *clr, ut32 token);
 
 RZ_IPI RZ_OWN RzStructuredData *rz_bin_dotnet_to_structure(RZ_NONNULL const RzBinDotnetObj *clr);
 

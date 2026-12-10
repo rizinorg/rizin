@@ -102,3 +102,110 @@ EXPECT=<<EOF
 0x00402398 0x0040239e 0x004023ba 0x004023e9 0x00000000
 EOF
 RUN
+
+NAME=PE: dotnet20.exe CLR libs and CIL token enrichment
+FILE=bins/pe/dotnet20.exe
+CMDS=<<EOF
+il
+e asm.arch=cil
+pi 5 @ sym.HelloWorld::Main
+EOF
+EXPECT=<<EOF
+library     
+------------
+mscoree.dll
+mscorlib
+nop
+ldstr " * a .NET 2.0 PE"
+call System.Console::WriteLine
+nop
+ret
+EOF
+RUN
+
+NAME=PE: AStyleWhore.exe CLR P/Invoke imports, libs, and CIL enrichment
+FILE=bins/cil/AStyleWhore.exe
+CMDS=<<EOF
+ii
+il
+e asm.arch=cil
+pi 12 @ sym.AStyleInterface::FormatSource
+EOF
+EXPECT=<<EOF
+nth      vaddr bind type lib         name             
+------------------------------------------------------
+  1 0x00402000 NONE FUNC mscoree.dll _CorExeMain
+  2 ---------- NONE FUNC AStyle.dll  AStyleGetVersion
+  3 ---------- NONE FUNC AStyle.dll  AStyleMainUtf16
+library              
+---------------------
+mscoree.dll
+AStyle.dll
+System.Windows.Forms
+mscorlib
+System
+System.Drawing
+System.Core
+ldsfld System.String::Empty
+stloc.0
+ldarg.1
+ldarg.2
+ldarg.0
+ldfld AStyleInterface::AStyleError
+ldarg.0
+ldfld AStyleInterface::AStyleMemAlloc
+call AStyleInterface::AStyleMainUtf16
+stloc.1
+ldloc.1
+ldsfld System.IntPtr::Zero
+EOF
+RUN
+
+NAME=PE: ch22.exe CIL token enrichment and ldstr xrefs
+FILE=bins/pe/ch22.exe
+CMDS=<<EOF
+e asm.arch=cil
+pi 10 @ sym.CrackMe::Form1::Button1_Click
+aa
+axt @ 0x004046e6
+EOF
+EXPECT=<<EOF
+ldarg.0
+callvirt CrackMe::Form1::get_TextBox1
+callvirt System.Windows.Forms.TextBox::get_Text
+ldstr "DotNetOP"
+ldc.i4.0
+call Microsoft.VisualBasic.CompilerServices.Operators::CompareString
+ldc.i4.0
+bne.un.s 15
+ldstr "Bravo! Vous pouvez valider avec ce mot de passe\r\nWell done! You can validate with this password"
+ldc.i4.0
+method.private.CrackMe::Form1.void_Button1_Click_object__System.EventArgs 0x402618 [DATA] ldstr str.DotNetOP
+EOF
+RUN
+
+NAME=PE: AStyleWhore.exe Constant table string in iz
+FILE=bins/cil/AStyleWhore.exe
+CMDS=<<EOF
+iz~AStyle.dll
+EOF
+EXPECT=<<EOF
+0x00005e36 0x00407c36  73  146 .text   utf16le Cannot load native library: AStyle.dll\r\n\r\nAStyleWhore will be terminated!
+0x0000602e 0x00407e2e  10   20 .text   utf16le AStyle.dll
+EOF
+RUN
+
+NAME=PE: dotnet20.exe CIL ldstr data xref to #US string
+FILE=bins/pe/dotnet20.exe
+CMDS=<<EOF
+e asm.arch=cil
+aa
+ao @ 0x00402052~ptr:
+axt @ 0x0040226e
+EOF
+EXPECT=<<EOF
+ptr: 0x0040226e
+refptr: 0
+fcn.00402052 0x402052 [DATA] ldstr str.a_.NET_2.0_PE
+EOF
+RUN

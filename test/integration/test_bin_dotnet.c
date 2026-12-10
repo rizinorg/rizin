@@ -363,11 +363,199 @@ static bool test_dotnet_malformed_mutations(void) {
 	mu_end;
 }
 
+static bool test_dotnet_cil_enrichment_and_imports(void) {
+	// 1. AStyleWhore.exe: P/Invoke ImplMap imports, ModuleRef+AssemblyRef libs, get_name, enrich_asm
+	size_t sz = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/cil/AStyleWhore.exe", &sz);
+	mu_assert_notnull(data, "slurp AStyleWhore.exe");
+
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzBinFile *bf = open_pe_bytes(bin, data, sz, "bins/cil/AStyleWhore.exe");
+	mu_assert_notnull(bf, "open AStyleWhore.exe");
+
+	// P/Invoke imports
+	const RzPVector *imports = rz_bin_object_get_imports(bf->o);
+	mu_assert_notnull(imports, "imports vector");
+	bool found_ver = false;
+	bool found_main = false;
+	void **it;
+	rz_pvector_foreach (imports, it) {
+		RzBinImport *imp = *it;
+		if (imp->libname && RZ_STR_EQ(imp->libname, "AStyle.dll")) {
+			if (imp->name && RZ_STR_EQ(imp->name, "AStyleGetVersion")) {
+				found_ver = true;
+			} else if (imp->name && RZ_STR_EQ(imp->name, "AStyleMainUtf16")) {
+				found_main = true;
+			}
+		}
+	}
+	mu_assert_true(found_ver, "P/Invoke AStyleGetVersion imported from AStyle.dll");
+	mu_assert_true(found_main, "P/Invoke AStyleMainUtf16 imported from AStyle.dll");
+
+	// CLR libs (ModuleRef + AssemblyRef)
+	const RzPVector *libs = rz_bin_object_get_libs(bf->o);
+	mu_assert_notnull(libs, "libs vector");
+	bool found_astyle = false;
+	bool found_mscorlib = false;
+	rz_pvector_foreach (libs, it) {
+		const char *lib = *it;
+		if (RZ_STR_EQ(lib, "AStyle.dll")) {
+			found_astyle = true;
+		} else if (RZ_STR_EQ(lib, "mscorlib")) {
+			found_mscorlib = true;
+		}
+	}
+	mu_assert_true(found_astyle, "ModuleRef AStyle.dll in libs");
+	mu_assert_true(found_mscorlib, "AssemblyRef mscorlib in libs");
+
+	// Constant table (0x0B) ELEMENT_TYPE_STRING extracted into strings
+	const RzPVector *strings = rz_bin_object_get_strings(bf->o);
+	mu_assert_notnull(strings, "strings vector");
+	bool found_const_str = false;
+	rz_pvector_foreach (strings, it) {
+		RzBinString *bs = *it;
+		if (bs->string && RZ_STR_EQ(bs->string, "AStyle.dll")) {
+			found_const_str = true;
+			break;
+		}
+	}
+	mu_assert_true(found_const_str, "Constant table string AStyle.dll in strings");
+
+	// get_name across token types
+	char *n = bf->o->plugin->get_name(bf, 'c', 2);
+	mu_assert_notnull(n, "TypeDef RID 2 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 'd', 1);
+	mu_assert_notnull(n, "MethodDef RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 'm', 1);
+	mu_assert_notnull(n, "MemberRef RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 'f', 1);
+	mu_assert_notnull(n, "Field RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 't', 1);
+	mu_assert_notnull(n, "TypeRef RID 1 resolved");
+	free(n);
+	n = bf->o->plugin->get_name(bf, 's', 1);
+	mu_assert_notnull(n, "#US offset 1 resolved");
+	free(n);
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 0), "RID 0 returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', -1), "negative RID returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 0x01000000), "overflow RID returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 999999), "OOB RID returns NULL");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'z', 1), "unknown type returns NULL");
+
+	// enrich_asm positive cases (including padded mnemonic and lowercase hex)
+	char *e = bf->o->plugin->enrich_asm(bf, "call  0x600000A", 15);
+	mu_assert_notnull(e, "call MethodDef enriched");
+	mu_assert_streq(e, "call  AStyleInterface::AStyleMainUtf16", "call MethodDef text");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "call 0x0600000a", 15);
+	mu_assert_notnull(e, "lowercase hex call enriched");
+	mu_assert_streq(e, "call AStyleInterface::AStyleMainUtf16", "lowercase hex call text");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "ldfld 0x04000001", 16);
+	mu_assert_notnull(e, "ldfld Field enriched");
+	mu_assert_notnull(strstr(e, "::"), "ldfld contains owner::field");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "call 0x2B000001", 15);
+	mu_assert_notnull(e, "call MethodSpec enriched");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "newobj 0x0A000001", 17);
+	mu_assert_notnull(e, "newobj MemberRef enriched");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "ldtoken 0x02000002", 18);
+	mu_assert_notnull(e, "ldtoken TypeDef enriched");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "box 0x01000001", 14);
+	mu_assert_notnull(e, "box TypeRef enriched");
+	free(e);
+
+	// enrich_asm negative / non-interference cases (must not alter x86/non-CIL asm)
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "mov eax, 0x0600000A", 19), "x86 mov untouched");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "call 0x401000", 13), "x86 low addr call untouched");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "call dword [0x0600000A]", 23), "x86 indirect call untouched");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "call 0x0600000A + 4", 19), "call with trailing expr untouched");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "call 0x04000001", 15), "call rejects Field token");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "ldstr 0x70FFFFFF", 16), "OOB #US token returns NULL");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "ldstr 0x0600000G", 16), "non-hex operand returns NULL");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "nop", 3), "short asm returns NULL");
+
+	rz_bin_free(bin);
+	free(data);
+
+	// 2. dotnet20.exe: ldstr + call MemberRef
+	data = (ut8 *)rz_file_slurp("bins/pe/dotnet20.exe", &sz);
+	mu_assert_notnull(data, "slurp dotnet20.exe");
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "bins/pe/dotnet20.exe");
+	mu_assert_notnull(bf, "open dotnet20.exe");
+
+	e = bf->o->plugin->enrich_asm(bf, "ldstr 0x70000001", 16);
+	mu_assert_notnull(e, "ldstr #US enriched");
+	mu_assert_streq(e, "ldstr \" * a .NET 2.0 PE\"", "ldstr string content");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "call  0xA000003", 15);
+	mu_assert_notnull(e, "call MemberRef enriched");
+	mu_assert_streq(e, "call  System.Console::WriteLine", "call MemberRef content");
+	free(e);
+
+	// get_offset('s', ...) resolves #US string vaddr for CIL ldstr xrefs
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 1), 0x0040226eu, "#US offset 1 vaddr");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 0), UT64_MAX, "#US offset 0 returns UT64_MAX");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 0x01000000), UT64_MAX, "#US overflow offset returns UT64_MAX");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 's', 999999), UT64_MAX, "#US OOB offset returns UT64_MAX");
+
+	rz_bin_free(bin);
+	free(data);
+
+	// 3. ch22.exe: TypeSpec (0x1B) and MethodSpec (0x2B) token enrichment
+	data = (ut8 *)rz_file_slurp("bins/pe/ch22.exe", &sz);
+	mu_assert_notnull(data, "slurp ch22.exe");
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "bins/pe/ch22.exe");
+	mu_assert_notnull(bf, "open ch22.exe");
+
+	e = bf->o->plugin->enrich_asm(bf, "ldtoken 0x1B000001", 18);
+	mu_assert_notnull(e, "ldtoken TypeSpec enriched");
+	free(e);
+
+	e = bf->o->plugin->enrich_asm(bf, "call 0x2B000001", 15);
+	mu_assert_notnull(e, "call MethodSpec on ch22 enriched");
+	free(e);
+
+	rz_bin_free(bin);
+	free(data);
+
+	// 4. Non-CLR PE returns NULL from get_name and enrich_asm
+	data = (ut8 *)rz_file_slurp("bins/pe/fakenet.exe", &sz);
+	mu_assert_notnull(data, "slurp fakenet.exe");
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "bins/pe/fakenet.exe");
+	mu_assert_notnull(bf, "open fakenet.exe");
+	mu_assert_null(bf->o->plugin->get_name(bf, 'd', 1), "non-CLR get_name is NULL");
+	mu_assert_null(bf->o->plugin->enrich_asm(bf, "ldstr 0x70000001", 16), "non-CLR enrich_asm is NULL");
+	rz_bin_free(bin);
+	free(data);
+
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_dotnet_valid_binaries);
 	mu_run_test(test_dotnet_non_clr_pe);
 	mu_run_test(test_dotnet_uncompressed_and_extradata);
 	mu_run_test(test_dotnet_malformed_mutations);
+	mu_run_test(test_dotnet_cil_enrichment_and_imports);
 	return tests_passed != tests_run;
 }
 

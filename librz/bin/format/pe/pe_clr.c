@@ -500,6 +500,256 @@ RZ_OWN struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_clr_entrypoint)(RzBinPEObj *bi
 }
 
 /**
+ * \brief Append .NET CLR P/Invoke (`ImplMap`) native imports to \p out.
+ */
+void PE_(rz_bin_pe_get_clr_imports)(RzBinPEObj *bin, RzPVector /*<RzBinImport *>*/ *out) {
+	if (!bin || !bin->clr || !bin->clr->has_tables || !out) {
+		return;
+	}
+	const RzBinDotnetObj *clr = bin->clr;
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_IMPL_MAP);
+	if (count == 0) {
+		return;
+	}
+
+	ut32 ord_base = (ut32)rz_pvector_len(out);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		RzBinDotnetImplMapRow im;
+		if (!rz_bin_dotnet_read_implmap(clr, rid, &im)) {
+			break;
+		}
+		ut32 mod_name_idx = 0;
+		char *libname = NULL;
+		if (im.import_scope && rz_bin_dotnet_read_module_ref(clr, im.import_scope, &mod_name_idx)) {
+			libname = rz_bin_dotnet_get_string(clr, mod_name_idx);
+		}
+		char *imp_name = rz_bin_dotnet_get_string(clr, im.import_name);
+		if (RZ_STR_ISEMPTY(imp_name)) {
+			free(imp_name);
+			free(libname);
+			continue;
+		}
+
+		RzBinImport *imp = RZ_NEW0(RzBinImport);
+		if (!imp) {
+			free(imp_name);
+			free(libname);
+			break;
+		}
+		imp->name = imp_name;
+		imp->libname = libname ? libname : rz_str_dup("");
+		imp->bind = "NONE";
+		imp->type = "FUNC";
+		imp->ordinal = ++ord_base;
+
+		RzBinDotnetTableId ftbl = DOTNET_TABLE_COUNT;
+		ut32 frid = 0;
+		if (rz_bin_dotnet_decode_coded_index(DOTNET_CODED_MEMBER_FORWARDED, im.member_forwarded, &ftbl, &frid) &&
+			ftbl == DOTNET_TABLE_METHOD_DEF) {
+			char *full = rz_bin_dotnet_resolve_token(clr, ((ut32)DOTNET_TABLE_METHOD_DEF << 24) | frid);
+			if (full) {
+				char *sep = strrchr(full, ':');
+				if (sep && sep > full && sep[-1] == ':') {
+					imp->classname = rz_str_ndup(full, (size_t)(sep - 1 - full));
+				}
+				free(full);
+			}
+		}
+		rz_pvector_push(out, imp);
+	}
+}
+
+/**
+ * \brief Append deduplicated .NET `ModuleRef` (P/Invoke DLL) and `AssemblyRef` library names to \p out.
+ */
+void PE_(rz_bin_pe_get_clr_libs)(RzBinPEObj *bin, RzPVector /*<char *>*/ *out) {
+	if (!bin || !bin->clr || !bin->clr->has_tables || !out) {
+		return;
+	}
+	const RzBinDotnetObj *clr = bin->clr;
+	ut32 mref_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_MODULE_REF);
+	ut32 aref_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_ASSEMBLY_REF);
+	if (mref_count == 0 && aref_count == 0) {
+		return;
+	}
+
+	RzSetS *seen = rz_set_s_new(HT_STR_DUP);
+	if (!seen) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (out, it) {
+		const char *existing = *it;
+		if (RZ_STR_ISNOTEMPTY(existing)) {
+			rz_set_s_add(seen, existing);
+		}
+	}
+
+	for (ut32 rid = 1; rid <= mref_count; rid++) {
+		ut32 name_idx = 0;
+		if (!rz_bin_dotnet_read_module_ref(clr, rid, &name_idx)) {
+			continue;
+		}
+		char *name = rz_bin_dotnet_get_string(clr, name_idx);
+		if (RZ_STR_ISNOTEMPTY(name) && !rz_set_s_contains(seen, name)) {
+			rz_set_s_add(seen, name);
+			rz_pvector_push(out, name);
+		} else {
+			free(name);
+		}
+	}
+
+	for (ut32 rid = 1; rid <= aref_count; rid++) {
+		RzBinDotnetAssemblyRefRow ar;
+		if (!rz_bin_dotnet_read_assembly_ref(clr, rid, &ar)) {
+			continue;
+		}
+		char *name = rz_bin_dotnet_get_string(clr, ar.name);
+		if (RZ_STR_ISNOTEMPTY(name) && !rz_set_s_contains(seen, name)) {
+			rz_set_s_add(seen, name);
+			rz_pvector_push(out, name);
+		} else {
+			free(name);
+		}
+	}
+
+	rz_set_s_free(seen);
+}
+
+static bool pe_clr_is_token_mnemonic(const char *mnem, size_t len, bool *is_call_or_jmp) {
+	static const char *const cil_token_ops[] = {
+		"ldstr",
+		"callvirt",
+		"newobj",
+		"ldfld",
+		"ldflda",
+		"stfld",
+		"ldsfld",
+		"ldsflda",
+		"stsfld",
+		"ldobj",
+		"stobj",
+		"cpobj",
+		"initobj",
+		"newarr",
+		"castclass",
+		"isinst",
+		"box",
+		"unbox",
+		"unbox.any",
+		"ldelema",
+		"ldelem",
+		"stelem",
+		"refanyval",
+		"mkrefany",
+		"sizeof",
+		"constrained.",
+		"ldtoken",
+		"ldftn",
+		"ldvirtftn",
+	};
+	*is_call_or_jmp = false;
+	if ((len == 4 && !strncmp(mnem, "call", 4)) || (len == 3 && !strncmp(mnem, "jmp", 3))) {
+		*is_call_or_jmp = true;
+		return true;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cil_token_ops); i++) {
+		if (strlen(cil_token_ops[i]) == len && !strncmp(mnem, cil_token_ops[i], len)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Replace CIL metadata token operands (`0x0A000001`, `0x70000001`, ...) with resolved names.
+ */
+RZ_OWN char *PE_(rz_bin_pe_enrich_clr_asm)(RzBinPEObj *bin, const char *asm_str, int asm_len) {
+	if (!bin || !bin->clr || !asm_str || asm_len <= 4) {
+		return NULL;
+	}
+
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	bool changed = false;
+	int pos = 0;
+	int last_mnem_start = -1;
+	int last_mnem_len = 0;
+
+	while (pos < asm_len) {
+		if (asm_str[pos] == ' ') {
+			rz_strbuf_append_n(&sb, " ", 1);
+			pos++;
+			continue;
+		}
+		int tok_start = pos;
+		while (pos < asm_len && asm_str[pos] != ' ') {
+			pos++;
+		}
+		int tok_len = pos - tok_start;
+		bool replaced = false;
+
+		if (last_mnem_start >= 0 && tok_len > 2 &&
+			asm_str[tok_start] == '0' && asm_str[tok_start + 1] == 'x') {
+			bool is_call_or_jmp = false;
+			if (pe_clr_is_token_mnemonic(asm_str + last_mnem_start, (size_t)last_mnem_len, &is_call_or_jmp)) {
+				// Parse 32-bit CIL metadata token with no trailing punctuation.
+				bool all_hex = (tok_len <= 10);
+				ut32 token = 0;
+				for (int k = 2; all_hex && k < tok_len; k++) {
+					char ch = asm_str[tok_start + k];
+					ut32 nib = 0;
+					if (ch >= '0' && ch <= '9') {
+						nib = (ut32)(ch - '0');
+					} else if (ch >= 'a' && ch <= 'f') {
+						nib = (ut32)(ch - 'a' + 10);
+					} else if (ch >= 'A' && ch <= 'F') {
+						nib = (ut32)(ch - 'A' + 10);
+					} else {
+						all_hex = false;
+						break;
+					}
+					token = (token << 4) | nib;
+				}
+				int tail = pos;
+				while (tail < asm_len && asm_str[tail] == ' ') {
+					tail++;
+				}
+				ut32 tbl = DOTNET_TOKEN_TABLE(token);
+				bool allowed = all_hex && token >= 0x01000000u &&
+					(!is_call_or_jmp || (tail == asm_len && (tbl == DOTNET_TABLE_METHOD_DEF || tbl == DOTNET_TABLE_MEMBER_REF || tbl == DOTNET_TABLE_METHOD_SPEC)));
+				if (allowed) {
+					char *resolved = rz_bin_dotnet_resolve_token(bin->clr, token);
+					if (RZ_STR_ISNOTEMPTY(resolved)) {
+						rz_strbuf_append(&sb, resolved);
+						free(resolved);
+						replaced = true;
+						changed = true;
+					} else {
+						free(resolved);
+					}
+				}
+			}
+		}
+
+		if (!replaced) {
+			rz_strbuf_append_n(&sb, asm_str + tok_start, tok_len);
+			last_mnem_start = tok_start;
+			last_mnem_len = tok_len;
+		} else {
+			last_mnem_start = -1;
+			last_mnem_len = 0;
+		}
+	}
+
+	if (!changed) {
+		rz_strbuf_fini(&sb);
+		return NULL;
+	}
+	return rz_strbuf_drain_nofree(&sb);
+}
+
+/**
  * \brief Resolve a 1-based `MethodDef` RID to its CIL body virtual address.
  */
 ut64 PE_(rz_bin_pe_get_clr_methoddef_offset)(RzBinPEObj *bin, ut32 method_rid) {
@@ -515,6 +765,27 @@ ut64 PE_(rz_bin_pe_get_clr_methoddef_offset)(RzBinPEObj *bin, ut32 method_rid) {
 		return UT64_MAX;
 	}
 	return vaddr;
+}
+
+/**
+ * \brief Resolve a `#US` user-string heap offset to its string data virtual address.
+ */
+ut64 PE_(rz_bin_pe_get_clr_us_offset)(RzBinPEObj *bin, ut32 us_offset) {
+	if (!bin || !bin->clr || !bin->clr->us_buf || !bin->clr->us_stream || us_offset == 0) {
+		return UT64_MAX;
+	}
+	ut64 us_size = rz_buf_size(bin->clr->us_buf);
+	if (us_offset >= us_size) {
+		return UT64_MAX;
+	}
+	ut64 data_off = us_offset;
+	ut32 blob_len = 0;
+	if (!rz_bin_dotnet_read_compressed_u32(bin->clr->us_buf, &data_off, &blob_len) ||
+		blob_len > us_size - data_off) {
+		return UT64_MAX;
+	}
+	return PE_(rz_bin_pe_get_image_base)(bin) +
+		(ut64)bin->clr->header.metadata_rva + bin->clr->us_stream->offset + data_off;
 }
 
 /**
@@ -597,20 +868,53 @@ void PE_(rz_bin_pe_get_clr_resources)(RzBinPEObj *bin, RzPVector /*<RzBinResourc
 	}
 }
 
+static void pe_clr_push_utf16le_string(RzBuffer *heap_buf, ut64 data_off, ut32 str_bytes,
+	ut64 paddr_base, ut64 vaddr_base, RzPVector /*<RzBinString *>*/ *out, RzSetU *seen) {
+	ut64 str_paddr = paddr_base + data_off;
+	if (str_bytes < 2 || rz_set_u_contains(seen, str_paddr)) {
+		return;
+	}
+	ut8 *raw = malloc(str_bytes);
+	if (!raw) {
+		return;
+	}
+	if (rz_buf_read_at(heap_buf, data_off, raw, str_bytes) == (st64)str_bytes) {
+		ut8 *utf8 = rz_str_utf16_to_utf8(raw, str_bytes, false);
+		if (RZ_STR_ISNOTEMPTY(utf8)) {
+			RzBinString *bs = RZ_NEW0(RzBinString);
+			if (bs) {
+				bs->string = (char *)utf8;
+				bs->paddr = str_paddr;
+				bs->vaddr = vaddr_base + data_off;
+				bs->size = str_bytes;
+				bs->length = str_bytes / 2;
+				bs->type = RZ_STRING_ENC_UTF16LE;
+				rz_pvector_push(out, bs);
+				rz_set_u_add(seen, str_paddr);
+			} else {
+				free(utf8);
+			}
+		} else {
+			free(utf8);
+		}
+	}
+	free(raw);
+}
+
 /**
- * \brief Append decoded UTF-16LE entries from the .NET CLR `#US` user-string heap to \p out.
+ * \brief Append decoded UTF-16LE entries from `#US` and `Constant` (`ELEMENT_TYPE_STRING`) `#Blob` rows to \p out.
  */
 void PE_(rz_bin_pe_get_clr_user_strings)(RzBinPEObj *bin, RzPVector /*<RzBinString *>*/ *out) {
-	if (!bin->clr || !bin->clr->us_buf || !bin->clr->us_stream) {
+	if (!bin || !bin->clr || !out) {
 		return;
 	}
-	ut64 us_size = rz_buf_size(bin->clr->us_buf);
-	if (us_size <= 1) {
+	const RzBinDotnetObj *clr = bin->clr;
+	bool has_us = clr->us_buf && clr->us_stream && rz_buf_size(clr->us_buf) > 1;
+	bool has_const = clr->has_tables && clr->blob_buf && clr->blob_stream &&
+		rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_CONSTANT) > 0;
+	if (!has_us && !has_const) {
 		return;
 	}
-	ut64 us_paddr_base = bin->clr->metadata_paddr + bin->clr->us_stream->offset;
-	ut64 us_vaddr_base = PE_(rz_bin_pe_get_image_base)(bin) +
-		(ut64)bin->clr->header.metadata_rva + bin->clr->us_stream->offset;
 
 	RzSetU *seen = rz_set_u_new();
 	if (!seen) {
@@ -622,44 +926,48 @@ void PE_(rz_bin_pe_get_clr_user_strings)(RzBinPEObj *bin, RzPVector /*<RzBinStri
 		rz_set_u_add(seen, existing->paddr);
 	}
 
-	ut64 off = 1;
-	while (off < us_size) {
-		ut32 blob_len = 0;
-		ut64 data_off = off;
-		if (!rz_bin_dotnet_read_compressed_u32(bin->clr->us_buf, &data_off, &blob_len) ||
-			blob_len > us_size - data_off) {
-			break;
-		}
-		ut32 str_bytes = blob_len & ~1u;
-		ut64 str_paddr = us_paddr_base + data_off;
-		if (str_bytes >= 2 && !rz_set_u_contains(seen, str_paddr)) {
-			ut8 *raw = malloc(str_bytes);
-			if (!raw) {
+	ut64 image_base = PE_(rz_bin_pe_get_image_base)(bin);
+	if (has_us) {
+		ut64 us_size = rz_buf_size(clr->us_buf);
+		ut64 us_paddr_base = clr->metadata_paddr + clr->us_stream->offset;
+		ut64 us_vaddr_base = image_base + (ut64)clr->header.metadata_rva + clr->us_stream->offset;
+		ut64 off = 1;
+		while (off < us_size) {
+			ut32 blob_len = 0;
+			ut64 data_off = off;
+			if (!rz_bin_dotnet_read_compressed_u32(clr->us_buf, &data_off, &blob_len) ||
+				blob_len > us_size - data_off) {
 				break;
 			}
-			if (rz_buf_read_at(bin->clr->us_buf, data_off, raw, str_bytes) == (st64)str_bytes) {
-				ut8 *utf8 = rz_str_utf16_to_utf8(raw, str_bytes, false);
-				if (RZ_STR_ISNOTEMPTY(utf8)) {
-					RzBinString *bs = RZ_NEW0(RzBinString);
-					if (bs) {
-						bs->string = (char *)utf8;
-						bs->paddr = str_paddr;
-						bs->vaddr = us_vaddr_base + data_off;
-						bs->size = str_bytes;
-						bs->length = str_bytes / 2;
-						bs->type = RZ_STRING_ENC_UTF16LE;
-						rz_pvector_push(out, bs);
-						rz_set_u_add(seen, str_paddr);
-					} else {
-						free(utf8);
-					}
-				} else {
-					free(utf8);
-				}
-			}
-			free(raw);
+			pe_clr_push_utf16le_string(clr->us_buf, data_off, blob_len & ~1u,
+				us_paddr_base, us_vaddr_base, out, seen);
+			off = data_off + blob_len;
 		}
-		off = data_off + blob_len;
 	}
+
+	if (has_const) {
+		ut64 blob_size = rz_buf_size(clr->blob_buf);
+		ut64 blob_paddr_base = clr->metadata_paddr + clr->blob_stream->offset;
+		ut64 blob_vaddr_base = image_base + (ut64)clr->header.metadata_rva + clr->blob_stream->offset;
+		ut32 const_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_CONSTANT);
+		for (ut32 rid = 1; rid <= const_count; rid++) {
+			RzBinDotnetConstantRow cr;
+			if (!rz_bin_dotnet_read_constant(clr, rid, &cr)) {
+				break;
+			}
+			if (cr.type != DOTNET_ELEMENT_TYPE_STRING || cr.value == 0 || cr.value >= blob_size) {
+				continue;
+			}
+			ut64 data_off = cr.value;
+			ut32 blob_len = 0;
+			if (!rz_bin_dotnet_read_compressed_u32(clr->blob_buf, &data_off, &blob_len) ||
+				blob_len > blob_size - data_off) {
+				continue;
+			}
+			pe_clr_push_utf16le_string(clr->blob_buf, data_off, blob_len & ~1u,
+				blob_paddr_base, blob_vaddr_base, out, seen);
+		}
+	}
+
 	rz_set_u_free(seen);
 }

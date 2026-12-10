@@ -1012,6 +1012,40 @@ RZ_IPI RZ_OWN char *rz_bin_dotnet_get_string(RZ_NONNULL const RzBinDotnetObj *cl
 }
 
 /**
+ * \brief Decode a single UTF-16LE user string from `#US` at byte \p offset.
+ */
+RZ_IPI RZ_OWN char *rz_bin_dotnet_get_us_string(RZ_NONNULL const RzBinDotnetObj *clr, ut32 offset) {
+	rz_return_val_if_fail(clr, NULL);
+	if (!clr->us_buf || offset == 0) {
+		return NULL;
+	}
+	ut64 us_size = rz_buf_size(clr->us_buf);
+	if (offset >= us_size) {
+		return NULL;
+	}
+	ut64 data_off = offset;
+	ut32 blob_len = 0;
+	if (!rz_bin_dotnet_read_compressed_u32(clr->us_buf, &data_off, &blob_len) ||
+		blob_len > us_size - data_off) {
+		return NULL;
+	}
+	ut32 str_bytes = blob_len & ~1u;
+	if (str_bytes < 2) {
+		return rz_str_dup("");
+	}
+	ut8 *raw = malloc(str_bytes);
+	if (!raw) {
+		return NULL;
+	}
+	char *utf8 = NULL;
+	if (rz_buf_read_at(clr->us_buf, data_off, raw, str_bytes) == (st64)str_bytes) {
+		utf8 = (char *)rz_str_utf16_to_utf8(raw, str_bytes, false);
+	}
+	free(raw);
+	return utf8;
+}
+
+/**
  * \brief Format a 1-based `#GUID` heap entry into a canonical UUID string.
  */
 RZ_IPI bool rz_bin_dotnet_get_guid(RZ_NONNULL const RzBinDotnetObj *clr, ut32 idx, char out[DOTNET_GUID_STR_LEN]) {
@@ -1220,6 +1254,66 @@ RZ_IPI bool rz_bin_dotnet_read_methoddef(RZ_NONNULL const RzBinDotnetObj *clr, u
 	out->name = c[3];
 	out->signature = c[4];
 	out->param_list = c[5];
+	return true;
+}
+
+/**
+ * \brief Read 1-based row \p rid from the `MemberRef` metadata table (0x0A).
+ */
+RZ_IPI bool rz_bin_dotnet_read_memberref(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetMemberRefRow *out) {
+	rz_return_val_if_fail(clr && out, false);
+	ut32 c[9] = { 0 };
+	if (!rz_bin_dotnet_table_read_row(clr, DOTNET_TABLE_MEMBER_REF, rid, c)) {
+		return false;
+	}
+	out->class_ = c[0];
+	out->name = c[1];
+	out->signature = c[2];
+	return true;
+}
+
+/**
+ * \brief Read 1-based row \p rid from the `Constant` metadata table (0x0B).
+ */
+RZ_IPI bool rz_bin_dotnet_read_constant(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetConstantRow *out) {
+	rz_return_val_if_fail(clr && out, false);
+	ut32 c[9] = { 0 };
+	if (!rz_bin_dotnet_table_read_row(clr, DOTNET_TABLE_CONSTANT, rid, c)) {
+		return false;
+	}
+	out->type = (ut8)c[0];
+	out->parent = c[2];
+	out->value = c[3];
+	return true;
+}
+
+/**
+ * \brief Read 1-based row \p rid from the `ImplMap` metadata table (0x1C).
+ */
+RZ_IPI bool rz_bin_dotnet_read_implmap(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetImplMapRow *out) {
+	rz_return_val_if_fail(clr && out, false);
+	ut32 c[9] = { 0 };
+	if (!rz_bin_dotnet_table_read_row(clr, DOTNET_TABLE_IMPL_MAP, rid, c)) {
+		return false;
+	}
+	out->mapping_flags = (ut16)c[0];
+	out->member_forwarded = c[1];
+	out->import_name = c[2];
+	out->import_scope = c[3];
+	return true;
+}
+
+/**
+ * \brief Read 1-based row \p rid from the `MethodSpec` metadata table (0x2B).
+ */
+RZ_IPI bool rz_bin_dotnet_read_methodspec(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RzBinDotnetMethodSpecRow *out) {
+	rz_return_val_if_fail(clr && out, false);
+	ut32 c[9] = { 0 };
+	if (!rz_bin_dotnet_table_read_row(clr, DOTNET_TABLE_METHOD_SPEC, rid, c)) {
+		return false;
+	}
+	out->method = c[0];
+	out->instantiation = c[1];
 	return true;
 }
 
@@ -1511,6 +1605,209 @@ RZ_IPI RZ_OWN char *rz_bin_dotnet_get_typedef_or_ref_name_depth(RZ_NONNULL const
  */
 RZ_IPI RZ_OWN char *rz_bin_dotnet_get_typedef_or_ref_name(RZ_NONNULL const RzBinDotnetObj *clr, ut32 coded_idx) {
 	return rz_bin_dotnet_get_typedef_or_ref_name_depth(clr, coded_idx, 0);
+}
+
+static ut32 dotnet_find_owner_typedef(const RzBinDotnetObj *clr, bool is_method, ut32 target_rid) {
+	ut32 td_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_TYPE_DEF);
+	ut32 member_count = rz_bin_dotnet_table_row_count(clr,
+		is_method ? DOTNET_TABLE_METHOD_DEF : DOTNET_TABLE_FIELD);
+	if (td_count == 0 || target_rid == 0 || target_rid > member_count) {
+		return 0;
+	}
+	bool has_ptr = clr->tables[is_method ? DOTNET_TABLE_METHOD_PTR : DOTNET_TABLE_FIELD_PTR].present;
+	for (ut32 t = 1; t <= td_count; t++) {
+		RzBinDotnetTypeDefRow td;
+		if (!rz_bin_dotnet_read_typedef(clr, t, &td)) {
+			break;
+		}
+		ut32 start = is_method ? td.method_list : td.field_list;
+		ut32 end = member_count + 1;
+		if (t < td_count) {
+			RzBinDotnetTypeDefRow next_td;
+			if (rz_bin_dotnet_read_typedef(clr, t + 1, &next_td)) {
+				end = is_method ? next_td.method_list : next_td.field_list;
+			}
+		}
+		if (start == 0 || start > member_count || end <= start) {
+			continue;
+		}
+		if (end > member_count + 1) {
+			end = member_count + 1;
+		}
+		if (!has_ptr) {
+			if (target_rid >= start && target_rid < end) {
+				return t;
+			}
+			continue;
+		}
+		for (ut32 m = start; m < end; m++) {
+			ut32 rid = is_method ? rz_bin_dotnet_resolve_method_rid(clr, m)
+					     : rz_bin_dotnet_resolve_field_rid(clr, m);
+			if (rid == target_rid) {
+				return t;
+			}
+		}
+	}
+	return 0;
+}
+
+static char *dotnet_format_member_name(char *parent, char *member) {
+	char *res = NULL;
+	if (RZ_STR_ISNOTEMPTY(parent) && RZ_STR_ISNOTEMPTY(member)) {
+		res = rz_str_newf("%s::%s", parent, member);
+	} else if (RZ_STR_ISNOTEMPTY(member)) {
+		res = rz_str_dup(member);
+	}
+	free(parent);
+	free(member);
+	return res;
+}
+
+static char *dotnet_format_us_literal(const char *s) {
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_strbuf_append(&sb, "\"");
+	size_t emitted = 0;
+	for (const char *p = s; *p && !(emitted >= 128 && (((ut8)*p) & 0xc0u) != 0x80u); p++) {
+		ut8 c = (ut8)*p;
+		if (c == '"') {
+			rz_strbuf_append(&sb, "\\\"");
+		} else if (c == '\\') {
+			rz_strbuf_append(&sb, "\\\\");
+		} else if (c == '\n') {
+			rz_strbuf_append(&sb, "\\n");
+		} else if (c == '\r') {
+			rz_strbuf_append(&sb, "\\r");
+		} else if (c == '\t') {
+			rz_strbuf_append(&sb, "\\t");
+		} else if (c < 0x20 || c == 0x7f) {
+			rz_strbuf_appendf(&sb, "\\x%02x", c);
+		} else {
+			rz_strbuf_append_n(&sb, p, 1);
+		}
+		emitted++;
+	}
+	if (s[emitted] != '\0') {
+		rz_strbuf_append(&sb, "...");
+	}
+	rz_strbuf_append(&sb, "\"");
+	return rz_strbuf_drain_nofree(&sb);
+}
+
+/**
+ * \brief Resolve a 32-bit CIL metadata token into a human-readable symbol, type, or string literal.
+ */
+RZ_IPI RZ_OWN char *rz_bin_dotnet_resolve_token(RZ_NONNULL const RzBinDotnetObj *clr, ut32 token) {
+	rz_return_val_if_fail(clr, NULL);
+	ut32 table = DOTNET_TOKEN_TABLE(token);
+	ut32 rid = DOTNET_TOKEN_RID(token);
+	if (rid == 0) {
+		return NULL;
+	}
+
+	if (table == DOTNET_TOKEN_USER_STRING) {
+		char *us = rz_bin_dotnet_get_us_string(clr, rid);
+		if (!us) {
+			return NULL;
+		}
+		char *lit = dotnet_format_us_literal(us);
+		free(us);
+		return lit;
+	}
+
+	if (!clr->has_tables) {
+		return NULL;
+	}
+
+	switch (table) {
+	case DOTNET_TABLE_TYPE_REF:
+		return rz_bin_dotnet_get_typeref_fullname(clr, rid);
+	case DOTNET_TABLE_TYPE_DEF:
+		return rz_bin_dotnet_get_typedef_fullname(clr, rid);
+	case DOTNET_TABLE_FIELD: {
+		RzBinDotnetFieldRow fld;
+		if (!rz_bin_dotnet_read_field(clr, rid, &fld)) {
+			return NULL;
+		}
+		ut32 owner = dotnet_find_owner_typedef(clr, false, rid);
+		char *parent = owner ? rz_bin_dotnet_get_typedef_fullname(clr, owner) : NULL;
+		char *name = rz_bin_dotnet_get_string(clr, fld.name);
+		return dotnet_format_member_name(parent, name);
+	}
+	case DOTNET_TABLE_METHOD_DEF: {
+		RzBinDotnetMethodDefRow md;
+		if (!rz_bin_dotnet_read_methoddef(clr, rid, &md)) {
+			return NULL;
+		}
+		ut32 owner = dotnet_find_owner_typedef(clr, true, rid);
+		char *parent = owner ? rz_bin_dotnet_get_typedef_fullname(clr, owner) : NULL;
+		char *name = rz_bin_dotnet_get_string(clr, md.name);
+		return dotnet_format_member_name(parent, name);
+	}
+	case DOTNET_TABLE_MEMBER_REF: {
+		RzBinDotnetMemberRefRow mr;
+		if (!rz_bin_dotnet_read_memberref(clr, rid, &mr)) {
+			return NULL;
+		}
+		RzBinDotnetTableId ptbl = DOTNET_TABLE_COUNT;
+		ut32 prid = 0;
+		char *parent = NULL;
+		if (rz_bin_dotnet_decode_coded_index(DOTNET_CODED_MEMBER_REF_PARENT, mr.class_, &ptbl, &prid)) {
+			switch (ptbl) {
+			case DOTNET_TABLE_TYPE_DEF:
+				parent = rz_bin_dotnet_get_typedef_fullname(clr, prid);
+				break;
+			case DOTNET_TABLE_TYPE_REF:
+				parent = rz_bin_dotnet_get_typeref_fullname(clr, prid);
+				break;
+			case DOTNET_TABLE_MODULE_REF: {
+				ut32 mname_idx = 0;
+				if (rz_bin_dotnet_read_module_ref(clr, prid, &mname_idx)) {
+					parent = rz_bin_dotnet_get_string(clr, mname_idx);
+				}
+				break;
+			}
+			case DOTNET_TABLE_METHOD_DEF: {
+				ut32 owner = dotnet_find_owner_typedef(clr, true, prid);
+				parent = owner ? rz_bin_dotnet_get_typedef_fullname(clr, owner) : NULL;
+				break;
+			}
+			case DOTNET_TABLE_TYPE_SPEC: {
+				ut32 sig_idx = 0;
+				if (rz_bin_dotnet_read_typespec(clr, prid, &sig_idx)) {
+					parent = rz_bin_dotnet_decode_typespec_sig(clr, sig_idx);
+				}
+				break;
+			}
+			default:
+				break;
+			}
+		}
+		char *name = rz_bin_dotnet_get_string(clr, mr.name);
+		return dotnet_format_member_name(parent, name);
+	}
+	case DOTNET_TABLE_TYPE_SPEC: {
+		ut32 sig_idx = 0;
+		if (!rz_bin_dotnet_read_typespec(clr, rid, &sig_idx)) {
+			return NULL;
+		}
+		return rz_bin_dotnet_decode_typespec_sig(clr, sig_idx);
+	}
+	case DOTNET_TABLE_METHOD_SPEC: {
+		RzBinDotnetMethodSpecRow ms;
+		if (!rz_bin_dotnet_read_methodspec(clr, rid, &ms)) {
+			return NULL;
+		}
+		RzBinDotnetTableId mtbl = DOTNET_TABLE_COUNT;
+		ut32 mrid = 0;
+		if (!rz_bin_dotnet_decode_coded_index(DOTNET_CODED_METHOD_DEF_OR_REF, ms.method, &mtbl, &mrid)) {
+			return NULL;
+		}
+		return rz_bin_dotnet_resolve_token(clr, ((ut32)mtbl << 24) | mrid);
+	}
+	default:
+		return NULL;
+	}
 }
 
 static void dotnet_add_clr_flags(RzStructuredData *parent, ut32 flags) {
