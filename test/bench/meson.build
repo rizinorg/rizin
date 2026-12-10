@@ -28,7 +28,8 @@ if get_option('enable_benchmarks')
     'util',
     'vector',
     'list',
-    'core_analysis'
+    'core_analysis',
+    'analysis_il'
   ]
 
   # Create benchmark executables
@@ -41,7 +42,10 @@ if get_option('enable_benchmarks')
         rz_util_dep,
         rz_diff_dep,
         rz_core_dep,
+        rz_arch_dep,
+        rz_io_dep,
         rz_config_dep,
+        rz_io_dep,
       ],
       install: false,
       implicit_include_directories: false,
