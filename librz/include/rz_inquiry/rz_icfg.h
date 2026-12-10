@@ -75,7 +75,13 @@ RZ_API RZ_OWN RzICFG *rz_icfg_new();
 RZ_API void rz_icfg_free(RZ_NULLABLE RZ_OWN RzICFG *icfg);
 RZ_API void rz_icfg_set_heuristics(RZ_BORROW RzICFG *icfg, RzICFGHeuristics heuristics);
 
-RZ_API bool rz_icfg_add_node(
+typedef enum {
+	RZ_ICFG_STATUS_ERR = 0,
+	RZ_ICFG_STATUS_OK,
+	RZ_ICFG_STATUS_SKIP,
+} RzICFGStatus;
+
+RZ_API RzICFGStatus rz_icfg_add_node(
 	RZ_NONNULL RZ_BORROW RzICFG *icfg,
 	ut64 addr,
 	size_t size,

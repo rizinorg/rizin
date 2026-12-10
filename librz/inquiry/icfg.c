@@ -629,14 +629,14 @@ static bool apply_fragments(
 
 			// It should never overlap with any other node, because the interval tree was updated above.
 			RzICFGNode *icfg_node_s = NULL;
-			if (!rz_icfg_add_node(icfg, frag->addr, frag->size, &insn_offsets, UT64_MAX, NULL, &icfg_node_s) ||
-				!icfg_node_s) {
-				// NOTE: There is a theoretical case that a shared block has N parents.
-				// THen the addition here would fail because there is still an overlapping,
+			RzICFGStatus s = rz_icfg_add_node(icfg, frag->addr, frag->size, &insn_offsets, UT64_MAX, NULL, &icfg_node_s);
+			if (s != RZ_ICFG_STATUS_OK || !icfg_node_s) {
+				// TODO: There is a theoretical case that a shared block has >2 parents.
+				// Then the addition here would fail because there is still an overlapping,
 				// paritally aligned node, in the graph.
 				// But that should be super rare if it exists at all.
-				// And adding the node will fail and warn the user. The we can add it.
-				// This node splitting code is already complicated enough.
+				// And adding the node will fail and warn the user.
+				// For this version I leave it like that, until we encounter the issue.
 				rz_vector_fini(&insn_offsets);
 				rz_warn_if_reached();
 				return false;
@@ -684,7 +684,7 @@ static RzGraphNode *find_already_solved(RzPVector /*<RzIntervalNode *>*/ *overla
  * \brief
  * \param proc_membership UT64_MAX if invalid
  */
-RZ_API bool rz_icfg_add_node(
+RZ_API RzICFGStatus rz_icfg_add_node(
 	RZ_NONNULL RZ_BORROW RzICFG *icfg,
 	ut64 addr,
 	size_t size_bytes,
@@ -692,9 +692,9 @@ RZ_API bool rz_icfg_add_node(
 	ut64 proc_membership,
 	RZ_NULLABLE RZ_OUT ut64 *new_from_addr,
 	RZ_NULLABLE RZ_BORROW RzICFGNode **node_out) {
-	rz_return_val_if_fail(icfg && insn_offsets, false);
+	rz_return_val_if_fail(icfg && insn_offsets, RZ_ICFG_STATUS_ERR);
 	if (icfg->heuristics & RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0 && addr == 0) {
-		return true;
+		return RZ_ICFG_STATUS_SKIP;
 	}
 
 	RzICFGNode *icfg_node = NULL;
@@ -727,6 +727,11 @@ RZ_API bool rz_icfg_add_node(
 	} else {
 		was_solved = true;
 		new_itv_node = rz_interval_tree_node_at(&icfg->itv_tree, addr);
+		if (new_itv_node->end > addr + size_bytes) {
+			// This happens if the interpreter reports a block it has shrank during interpretation.
+			// We will ignore this node and wait for the one shringking it.
+			return RZ_ICFG_STATUS_SKIP;
+		}
 		icfg_node = rz_graph_node_get_data_mut(graph_node);
 	}
 	if (node_out) {
@@ -778,11 +783,11 @@ RZ_API bool rz_icfg_add_node(
 		rz_vector_insert_sorted(&icfg->known_entries, &proc_membership, (RzVectorComparator)uint_cmp, NULL);
 	}
 	rz_pvector_fini(&overlaps);
-	return true;
+	return RZ_ICFG_STATUS_OK;
 
 error:
 	rz_pvector_fini(&overlaps);
-	return false;
+	return RZ_ICFG_STATUS_OK;
 }
 
 /**
@@ -891,8 +896,8 @@ RZ_API void rz_cfg_fini(RZ_NULLABLE RZ_BORROW RzCFG *cfg) {
 
 static void bb_add_target(RzAnalysisBlock *abb, ut64 target, RzICFGEdgeType type) {
 	if (type == RZ_ICFG_EDGE_TYPE_JUMP && abb->jump != UT64_MAX && abb->fail == UT64_MAX && abb->jump != target) {
-				abb->fail = abb->jump;
-				abb->jump = target;
+		abb->fail = abb->jump;
+		abb->jump = target;
 	} else if (abb->jump == UT64_MAX && abb->fail != target) {
 		abb->jump = target;
 	} else if (abb->fail == UT64_MAX && abb->jump != target) {
