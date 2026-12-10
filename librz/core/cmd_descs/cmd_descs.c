@@ -1739,7 +1739,7 @@ static const RzCmdDescHelp cmd_search_assemble_m_help = {
 
 static const RzCmdDescArg cmd_search_assemble_o_args[] = {
 	{
-		.name = "instr",
+		.name = "regex",
 		.type = RZ_CMD_ARG_TYPE_STRING,
 		.flags = RZ_CMD_ARG_FLAG_LAST,
 
@@ -1747,7 +1747,7 @@ static const RzCmdDescArg cmd_search_assemble_o_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_assemble_o_help = {
-	.summary = "Search for instruction 'instr' (in all offsets)",
+	.summary = "Search for instructions whose disassembly matches an extended regex (see search.asm.offset)",
 	.args = cmd_search_assemble_o_args,
 };
 
@@ -22796,7 +22796,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_search_assemble_m_cd = rz_cmd_desc_argv_modes_new(core->rcmd, slash_a_cd, "/am", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_m_handler, &cmd_search_assemble_m_help);
 	rz_warn_if_fail(cmd_search_assemble_m_cd);
 
-	RzCmdDesc *cmd_search_assemble_o_cd = rz_cmd_desc_argv_modes_new(core->rcmd, slash_a_cd, "/ao", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_o_handler, &cmd_search_assemble_o_help);
+	RzCmdDesc *cmd_search_assemble_o_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_a_cd, "/ao", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_cmd_search_assemble_o_handler, &cmd_search_assemble_o_help);
 	rz_warn_if_fail(cmd_search_assemble_o_cd);
 
 	RzCmdDesc *slash_as_cd = rz_cmd_desc_group_modes_new(core->rcmd, slash_a_cd, "/as", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_s_handler, &cmd_search_assemble_s_help, &slash_as_help);

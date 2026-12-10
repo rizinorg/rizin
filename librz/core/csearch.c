@@ -553,3 +553,219 @@ quit:
 	rz_search_collection_free(collection);
 	return hits;
 }
+
+typedef struct {
+	RzAsm *rasm; ///< Private disassembler, rz_asm_set_pc() mutates it.
+	RzRegexMulti *regex; ///< Private clone of the compiled pattern (JIT state is per thread).
+} AsmSearchWorker;
+
+typedef struct {
+	RzThreadQueue /*<AsmSearchWorker *>*/ *workers; ///< Idle workers. Popping waits until one is returned.
+	bool linear; ///< Decode instruction by instruction instead of at every aligned offset.
+} AsmSearchCtx;
+
+static void asm_search_worker_free(AsmSearchWorker *w) {
+	if (!w) {
+		return;
+	}
+	rz_asm_free(w->rasm);
+	rz_regex_free_multi_clone(w->regex);
+	free(w);
+}
+
+static AsmSearchWorker *asm_search_worker_new(const RzAsm *src, RzRegexMulti *regex) {
+	AsmSearchWorker *w = RZ_NEW0(AsmSearchWorker);
+	if (!w) {
+		return NULL;
+	}
+	w->rasm = rz_asm_new();
+	w->regex = rz_regex_multi_clone(regex, true);
+	if (!w->rasm || !w->regex || !rz_asm_plugin_current(src) || !rz_asm_use(w->rasm, rz_asm_plugin_current(src)->name)) {
+		asm_search_worker_free(w);
+		return NULL;
+	}
+	// Same configuration as the core's disassembler.
+	rz_asm_set_bits(w->rasm, rz_asm_get_bits(src));
+	const char *cpu = rz_asm_get_cpu(src);
+	if (cpu) {
+		rz_asm_set_cpu(w->rasm, cpu);
+	}
+	rz_asm_set_features(w->rasm, rz_asm_get_features(src));
+	rz_asm_set_platforms(w->rasm, rz_asm_get_platforms(src));
+	rz_asm_set_syntax(w->rasm, rz_asm_get_syntax(src));
+	rz_asm_set_big_endian(w->rasm, rz_asm_is_big_endian_set(src));
+	rz_asm_set_pseudo(w->rasm, rz_asm_get_pseudo(src));
+	rz_asm_set_utf8(w->rasm, rz_asm_get_utf8(src));
+	rz_asm_set_pc_align(w->rasm, rz_asm_get_pc_align(src));
+	rz_asm_set_segment_granularity(w->rasm, rz_asm_get_segment_granularity(src));
+	rz_asm_set_invalid_as_hex_flag(w->rasm, rz_asm_get_invalid_as_hex_flag(src));
+	rz_asm_set_show_immediate_hashtag(w->rasm, rz_asm_get_show_immediate_hashtag(src));
+	return w;
+}
+
+static bool asm_search_is_empty(void *user) {
+	AsmSearchCtx *ctx = (AsmSearchCtx *)user;
+	return !ctx || !ctx->workers;
+}
+
+static void asm_search_ctx_free(void *user) {
+	AsmSearchCtx *ctx = (AsmSearchCtx *)user;
+	if (!ctx) {
+		return;
+	}
+	rz_th_queue_free(ctx->workers);
+	free(ctx);
+}
+
+static bool asm_search_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
+	RZ_OUT RzThreadQueue *hits, RZ_OUT size_t *n_hits) {
+	AsmSearchCtx *ctx = (AsmSearchCtx *)user;
+	ut64 size = 0;
+	const ut8 *bytes = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &size);
+	void *data = NULL;
+	if (!bytes || !rz_th_queue_pop(ctx->workers, false, &data) || !data) {
+		return false;
+	}
+	AsmSearchWorker *w = (AsmSearchWorker *)data;
+	const ut64 align = RZ_MAX(1, rz_search_find_opt_get_alignment(fopts));
+	bool ok = true;
+
+	// Start at the first aligned address.
+	ut64 i = (align - (address % align)) % align;
+	while (ok && i < size) {
+		RzAsmOp op = { 0 };
+		rz_asm_set_pc(w->rasm, address + i);
+		int len = rz_asm_disassemble(w->rasm, &op, bytes + i, (int)RZ_MIN(size - i, (ut64)INT_MAX));
+		const char *text = len > 0 ? rz_asm_op_get_asm(&op) : NULL;
+		if (RZ_STR_ISNOTEMPTY(text)) {
+			RzPVector *matches = rz_regex_match_all_multi(w->regex, (const ut8 *)text, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
+			bool matched = matches && !rz_pvector_empty(matches);
+			rz_pvector_free(matches);
+			if (matched) {
+				RzSearchHit *hit = rz_search_hit_new("asm", address + i, len, rz_search_hit_detail_string_new(text));
+				if (!hit) {
+					ok = false;
+				} else if (!rz_th_queue_push(hits, hit, true)) {
+					rz_search_hit_free(hit);
+					ok = false;
+				} else {
+					(*n_hits)++;
+				}
+			}
+		}
+		rz_asm_op_fini(&op);
+		i += (ctx->linear && len > 0) ? (ut64)len : align;
+	}
+	if (!rz_th_queue_push(ctx->workers, w, true)) {
+		asm_search_worker_free(w);
+		ok = false;
+	}
+	return ok;
+}
+
+static int asm_hit_cmp(const void *a, const void *b, void *user) {
+	const RzSearchHit *x = a;
+	const RzSearchHit *y = b;
+	return x->address < y->address ? -1 : (x->address > y->address ? 1 : 0);
+}
+
+/**
+ * \brief Disassembles the search ranges and returns the instructions matching the given regex.
+ *
+ * \param core The RzCore core.
+ * \param user_opts The search options. If NULL, a default set is used.
+ * \param regex_pattern The extended regex matched against the disassembly text of each instruction.
+ *
+ * \return The hits (address, size and disassembly as detail), or NULL in case of failure.
+ */
+RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_asm(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, RZ_NONNULL const char *regex_pattern) {
+	rz_return_val_if_fail(core && core->rasm && core->config && regex_pattern, NULL);
+	RzList *hits = NULL;
+	RzList *boundaries = NULL;
+	RzSearchOpt *search_opts = NULL;
+	RzSearchCollection *collection = NULL;
+	AsmSearchCtx *ctx = NULL;
+
+	if (!rz_asm_plugin_current(core->rasm)) {
+		RZ_LOG_ERROR("core: no assembler plugin is selected.\n");
+		return NULL;
+	}
+	RzRegexMulti *regex = rz_regex_new_multi(regex_pattern, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT, RZ_REGEX_UTF8);
+	if (!regex) {
+		RZ_LOG_ERROR("core: failed to compile the regex '%s'.\n", regex_pattern);
+		return NULL;
+	}
+	if (!user_opts) {
+		user_opts = search_opts = default_search_options(core);
+		if (!search_opts) {
+			goto quit;
+		}
+	}
+	boundaries = rz_core_setup_io_search_parameters(core, user_opts);
+	if (!boundaries) {
+		RZ_LOG_ERROR("core: Setting up search from core failed.\n");
+		goto quit;
+	}
+
+	// The window overlap must cover the longest instruction.
+	int max_op = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE);
+	if (max_op < 1) {
+		max_op = 16;
+	}
+	if (!rz_search_opt_set_chunk_size(user_opts, max_op)) {
+		RZ_LOG_ERROR("search: Failed to update chunk size in the search options.\n");
+		goto quit;
+	}
+
+	ctx = RZ_NEW0(AsmSearchCtx);
+	if (!ctx) {
+		goto quit;
+	}
+	ctx->linear = RZ_STR_EQ(rz_config_get(core->config, "search.asm.offset"), "linear");
+	ctx->workers = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, (RzListFree)asm_search_worker_free);
+	if (!ctx->workers) {
+		goto quit;
+	}
+	// All workers are created here, on this thread. Plugin init() never runs concurrently.
+	size_t n_workers = RZ_MAX(1, rz_search_opt_get_max_threads(user_opts));
+	for (size_t k = 0; k < n_workers; k++) {
+		AsmSearchWorker *w = asm_search_worker_new(core->rasm, regex);
+		if (!w || !rz_th_queue_push(ctx->workers, w, true)) {
+			RZ_LOG_ERROR("core: failed to create the disassembler for a search thread.\n");
+			asm_search_worker_free(w);
+			goto quit;
+		}
+	}
+
+	collection = rz_search_collection_new_bytes_space(asm_search_find, asm_search_is_empty, asm_search_ctx_free, ctx);
+	if (!collection) {
+		goto quit;
+	}
+	ctx = NULL; // owned by the collection now
+
+	hits = perform_search_on_core_io(core, user_opts, boundaries, collection);
+	if (hits) {
+		// Neighbouring windows overlap, so the same instruction can be reported twice.
+		rz_list_sort(hits, asm_hit_cmp, NULL);
+		RzListIter *it, *tmp;
+		RzSearchHit *hit;
+		ut64 prev = UT64_MAX;
+		bool first = true;
+		rz_list_foreach_safe (hits, it, tmp, hit) {
+			if (!first && hit->address == prev) {
+				rz_list_delete(hits, it);
+				continue;
+			}
+			first = false;
+			prev = hit->address;
+		}
+	}
+
+quit:
+	asm_search_ctx_free(ctx);
+	rz_regex_free_multi(regex);
+	rz_list_free(boundaries);
+	rz_search_opt_free(search_opts);
+	rz_search_collection_free(collection);
+	return hits;
+}

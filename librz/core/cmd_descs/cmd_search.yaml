@@ -151,13 +151,16 @@ commands:
         - name: "opcode"
           type: RZ_CMD_ARG_TYPE_STRING
     - name: "/ao"
-      summary: "Search for instruction 'instr' (in all offsets)"
+      summary: "Search for instructions whose disassembly matches an extended regex (see search.asm.offset)"
       cname: cmd_search_assemble_o
+      type: RZ_CMD_DESC_TYPE_ARGV_STATE
       modes:
         - RZ_OUTPUT_MODE_STANDARD
         - RZ_OUTPUT_MODE_JSON
+        - RZ_OUTPUT_MODE_QUIET
+        - RZ_OUTPUT_MODE_TABLE
       args:
-        - name: "instr"
+        - name: "regex"
           type: RZ_CMD_ARG_TYPE_STRING
     - name: "/as"
       summary: "Search for syscalls (See /at swi and /af priv)"

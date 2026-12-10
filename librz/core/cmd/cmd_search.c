@@ -1993,8 +1993,17 @@ RZ_IPI RzCmdStatus rz_cmd_search_assemble_m_handler(RzCore *core, int argc, cons
 }
 
 // "/ao"
-RZ_IPI RzCmdStatus rz_cmd_search_assemble_o_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+RZ_IPI RzCmdStatus rz_cmd_search_assemble_o_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	rz_return_val_if_fail(core && state && argv, RZ_CMD_STATUS_ERROR);
+	if (argc < 2 || RZ_STR_ISEMPTY(argv[1])) {
+		return RZ_CMD_STATUS_WRONG_ARGS;
+	}
+	CMD_SEARCH_BEGIN();
+	RzSearchOpt *search_opts = setup_search_options(core);
+	RzList *hits = search_opts ? rz_core_search_asm(core, search_opts, argv[1]) : NULL;
+	rz_search_opt_free(search_opts);
+	CMD_SEARCH_END();
+	return cmd_core_handle_search_hits(core, state, hits);
 }
 
 // "/as"
