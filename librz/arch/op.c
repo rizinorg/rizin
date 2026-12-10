@@ -577,6 +577,98 @@ RZ_API RzStackAddr rz_analysis_op_apply_sp_effect(RzAnalysisOp *op, RzStackAddr 
 	}
 }
 
+#define X86_MAX_TRACKED_STACK_ALLOC 0x10000000ULL
+#define X86_CHKSTK_MIN_FRAME        0x1000ULL
+
+static bool x86_sp_track_reg_eq(RZ_NONNULL const char *a, RZ_NONNULL const char *b, int bits) {
+	rz_return_val_if_fail(a && b, false);
+	if (RZ_STR_EQ(a, b)) {
+		return true;
+	}
+	if (bits == 64 && ((a[0] == 'e' && b[0] == 'r') || (a[0] == 'r' && b[0] == 'e'))) {
+		return RZ_STR_EQ(a + 1, b + 1);
+	}
+	return false;
+}
+
+static bool x86_is_acc_reg(RZ_NONNULL const char *reg, int bits) {
+	rz_return_val_if_fail(reg, false);
+	return RZ_STR_EQ(reg, "eax") || (bits == 64 && RZ_STR_EQ(reg, "rax"));
+}
+
+/**
+ * \brief Apply \p op's stack pointer effect while tracking x86/x64 register-based
+ *        stack allocations such as `mov eax, IMM; call __chkstk; sub rsp, rax`.
+ *
+ * \param analysis Active RzAnalysis context
+ * \param op Decoded instruction (requires `RZ_ANALYSIS_OP_MASK_VAL` for register tracking)
+ * \param sp Current stack pointer relative to function entry
+ * \param track Optional per-block constant-register tracker state
+ * \return Updated stack pointer after \p op
+ */
+RZ_API RzStackAddr rz_analysis_op_apply_sp_effect_tracked(
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL RzAnalysisOp *op,
+	RzStackAddr sp,
+	RZ_NULLABLE RzAnalysisSpTrack *track) {
+	rz_return_val_if_fail(analysis && op, sp);
+	if (op->stackop != RZ_ANALYSIS_STACK_NULL) {
+		if (track) {
+			track->valid = false;
+		}
+		return rz_analysis_op_apply_sp_effect(op, sp);
+	}
+	if (!track || !analysis_is_x86_32_or_64(analysis)) {
+		return sp;
+	}
+	const char *sp_reg = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
+	if (!sp_reg) {
+		return sp;
+	}
+	const ut32 op_type = op->type & RZ_ANALYSIS_OP_TYPE_MASK;
+	const char *dst_reg = (op->dst && op->dst->type == RZ_ANALYSIS_VAL_REG && op->dst->reg) ? op->dst->reg->name : NULL;
+	const char *src0_reg = (op->src[0] && op->src[0]->type == RZ_ANALYSIS_VAL_REG && op->src[0]->reg) ? op->src[0]->reg->name : NULL;
+
+	if (op_type == RZ_ANALYSIS_OP_TYPE_SUB && dst_reg && RZ_STR_EQ(dst_reg, sp_reg) && src0_reg) {
+		if (track->valid && x86_sp_track_reg_eq(track->reg, src0_reg, analysis->bits)) {
+			const st64 delta = (st64)track->val;
+			if (sp != RZ_STACK_ADDR_INVALID && sp >= ST64_MIN + delta) {
+				sp -= delta;
+			}
+		}
+		track->valid = false;
+		return sp;
+	}
+
+	if (op_type == RZ_ANALYSIS_OP_TYPE_MOV && dst_reg) {
+		if (op->src[0] && op->src[0]->type == RZ_ANALYSIS_VAL_IMM && op->val > 0 && op->val <= X86_MAX_TRACKED_STACK_ALLOC) {
+			track->valid = true;
+			track->after_call = false;
+			track->val = op->val;
+			rz_str_ncpy(track->reg, dst_reg, sizeof(track->reg));
+			return sp;
+		}
+		if (track->valid && (track->after_call || x86_sp_track_reg_eq(track->reg, dst_reg, analysis->bits))) {
+			track->valid = false;
+		}
+		return sp;
+	}
+
+	if (op_type == RZ_ANALYSIS_OP_TYPE_CALL) {
+		if (track->valid && !track->after_call && x86_is_acc_reg(track->reg, analysis->bits) && track->val >= X86_CHKSTK_MIN_FRAME) {
+			track->after_call = true;
+		} else {
+			track->valid = false;
+		}
+		return sp;
+	}
+
+	if (track->valid && (track->after_call || rz_analysis_op_is_eob(op) || (dst_reg && x86_sp_track_reg_eq(track->reg, dst_reg, analysis->bits)))) {
+		track->valid = false;
+	}
+	return sp;
+}
+
 /**
  * Generate a textual description of the effect on the stack pointer that \p op has.
  * \return a description like "-= 8" or NULL if the op has no effect on the stack pointer

@@ -280,7 +280,7 @@ static RzAnalysisValue *m68k_value_from_operand(RzAnalysis *a, csh handle, const
 		}
 		value->regdelta = m68k_reg_get(a, handle, operand->mem.index_reg);
 		value->mul = operand->mem.scale;
-		value->delta = operand->mem.disp + operand->mem.in_disp + operand->mem.out_disp;
+		value->delta = (st64)operand->mem.disp + (st64)operand->mem.in_disp + (st64)operand->mem.out_disp;
 		if (rz_m68k_op_is_absolute_mem(operand)) {
 			value->absolute = true;
 			value->base = rz_m68k_op_absolute_mem_address(operand);

@@ -1941,13 +1941,14 @@ static const RzCmdDescDetailEntry cmd_search_cryptographic_material_Types_detail
 	{ .text = "ecc", .arg_str = NULL, .comment = "Searches for DER/BER encoded ECC keys (see RFC 5915)." },
 	{ .text = "safecurves", .arg_str = NULL, .comment = "Searches for DER/BER encoded SafeCurves keys (see RFC 8410)." },
 	{ .text = "x509", .arg_str = NULL, .comment = "Searches for DER/BER encoded X.509 certificates." },
+	{ .text = "constants", .arg_str = NULL, .comment = "Searches for known cryptographic constants (elliptic curve orders, S-boxes, hash tables)." },
 	{ 0 },
 };
 static const RzCmdDescDetail cmd_search_cryptographic_material_details[] = {
 	{ .name = "Types", .entries = cmd_search_cryptographic_material_Types_detail_entries },
 	{ 0 },
 };
-static const char *cmd_search_cryptographic_material_type_choices[] = { "all", "aes128", "aes192", "aes256", "sm4be", "sm4le", "rsa", "ecc", "safecurves", "x509", NULL };
+static const char *cmd_search_cryptographic_material_type_choices[] = { "all", "aes128", "aes192", "aes256", "sm4be", "sm4le", "rsa", "ecc", "safecurves", "x509", "constants", NULL };
 static const RzCmdDescArg cmd_search_cryptographic_material_args[] = {
 	{
 		.name = "type",
@@ -7768,6 +7769,7 @@ static const RzCmdDescArg analysis_class_graph_args[] = {
 		.name = "class_name",
 		.type = RZ_CMD_ARG_TYPE_STRING,
 		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
 
 	},
 	{ 0 },
@@ -23254,7 +23256,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analyze_value_to_maps_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aav", RZ_OUTPUT_MODE_STANDARD, rz_analyze_value_to_maps_handler, &analyze_value_to_maps_help);
 	rz_warn_if_fail(analyze_value_to_maps_cd);
 
-	RzCmdDesc *ad_cd = rz_cmd_desc_group_new(core->rcmd, cmd_analysis_cd, "ad", rz_analysis_data_handler, &analysis_data_help, &ad_help);
+	RzCmdDesc *ad_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_analysis_cd, "ad", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_data_handler, &analysis_data_help, &ad_help);
 	rz_warn_if_fail(ad_cd);
 	RzCmdDesc *analysis_data_function_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adf", rz_analysis_data_function_handler, &analysis_data_function_help);
 	rz_warn_if_fail(analysis_data_function_cd);
@@ -25720,7 +25722,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_disassembly_basic_block_as_text_json_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disasm_basic_block_cd, "pdbJ", RZ_OUTPUT_MODE_STANDARD, rz_cmd_disassembly_basic_block_as_text_json_handler, &cmd_disassembly_basic_block_as_text_json_help);
 	rz_warn_if_fail(cmd_disassembly_basic_block_as_text_json_cd);
 
-	RzCmdDesc *cmd_comments_in_n_instructions_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_print_disassembly_cd, "pdC", rz_cmd_comments_in_n_instructions_handler, &cmd_comments_in_n_instructions_help);
+	RzCmdDesc *cmd_comments_in_n_instructions_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdC", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_comments_in_n_instructions_handler, &cmd_comments_in_n_instructions_help);
 	rz_warn_if_fail(cmd_comments_in_n_instructions_cd);
 
 	RzCmdDesc *cmd_disassembly_n_instructions_with_flow_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pde", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_QUIETEST, rz_cmd_disassembly_n_instructions_with_flow_handler, &cmd_disassembly_n_instructions_with_flow_help);
@@ -25728,7 +25730,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *cmd_disasm_func_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_print_disassembly_cd, "pdf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassembly_function_handler, &cmd_disassembly_function_help, &cmd_disasm_func_help);
 	rz_warn_if_fail(cmd_disasm_func_cd);
-	RzCmdDesc *cmd_disassembly_function_summary_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_disasm_func_cd, "pdfs", rz_cmd_disassembly_function_summary_handler, &cmd_disassembly_function_summary_help);
+	RzCmdDesc *cmd_disassembly_function_summary_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disasm_func_cd, "pdfs", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassembly_function_summary_handler, &cmd_disassembly_function_summary_help);
 	rz_warn_if_fail(cmd_disassembly_function_summary_cd);
 
 	RzCmdDesc *cmd_disassembly_n_instrs_as_text_json_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdJ", RZ_OUTPUT_MODE_STANDARD, rz_cmd_disassembly_n_instrs_as_text_json_handler, &cmd_disassembly_n_instrs_as_text_json_help);
@@ -25751,12 +25753,12 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_disassemble_recursively_no_function_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdR", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_recursively_no_function_handler, &cmd_disassemble_recursively_no_function_help);
 	rz_warn_if_fail(cmd_disassemble_recursively_no_function_cd);
 
-	RzCmdDesc *cmd_disassemble_summarize_cd = rz_cmd_desc_group_new(core->rcmd, cmd_print_disassembly_cd, "pds", rz_cmd_disassemble_summarize_n_bytes_handler, &cmd_disassemble_summarize_n_bytes_help, &cmd_disassemble_summarize_help);
+	RzCmdDesc *cmd_disassemble_summarize_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_print_disassembly_cd, "pds", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_summarize_n_bytes_handler, &cmd_disassemble_summarize_n_bytes_help, &cmd_disassemble_summarize_help);
 	rz_warn_if_fail(cmd_disassemble_summarize_cd);
-	RzCmdDesc *cmd_disassemble_summarize_function_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsf", rz_cmd_disassemble_summarize_function_handler, &cmd_disassemble_summarize_function_help);
+	RzCmdDesc *cmd_disassemble_summarize_function_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_summarize_function_handler, &cmd_disassemble_summarize_function_help);
 	rz_warn_if_fail(cmd_disassemble_summarize_function_cd);
 
-	RzCmdDesc *cmd_disassemble_summarize_block_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsb", rz_cmd_disassemble_summarize_block_handler, &cmd_disassemble_summarize_block_help);
+	RzCmdDesc *cmd_disassemble_summarize_block_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsb", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_summarize_block_handler, &cmd_disassemble_summarize_block_help);
 	rz_warn_if_fail(cmd_disassemble_summarize_block_cd);
 
 	RzCmdDesc *pf_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_print_cd, "pf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_cmd_print_format_handler, &cmd_print_format_help, &pf_help);

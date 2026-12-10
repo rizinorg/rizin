@@ -399,8 +399,7 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 		rz_list_foreach (clr_symbols, iter, sym) {
 			rz_pvector_push(ret, sym);
 		}
-		clr_symbols->length = 0;
-		clr_symbols->head = clr_symbols->tail = NULL;
+		clr_symbols->free = NULL;
 		rz_list_free(clr_symbols);
 	}
 
@@ -634,6 +633,7 @@ static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
 
 		rz_pvector_push(res, br);
 	}
+	PE_(rz_bin_pe_get_clr_resources)(obj, res, &index);
 	return res;
 
 err:
@@ -801,5 +801,6 @@ static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {
 		RZ_LOG_ERROR("Failed to search for strings. Abort.\n");
 		return NULL;
 	}
+	PE_(rz_bin_pe_get_clr_user_strings)(bf->o->bin_obj, strings);
 	return strings;
 }

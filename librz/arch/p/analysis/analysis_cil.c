@@ -80,6 +80,7 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	case CIL_OP_LDSTR:
 	case CIL_OP_LDFLD:
 	case CIL_OP_LDFLDA:
+	case CIL_OP_LDSFLD:
 	case CIL_OP_LDSFLDA:
 	case CIL_OP_LDLEN:
 	case CIL_OP_LDELEMA:
@@ -217,12 +218,15 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	case CIL_OP_NEWOBJ:
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		op->jump = analyze_InlineMethod(analysis, &cilop);
+		op->fail = addr + cilop.size;
 		break;
 	// InlineBrTarget / ShortInlineBrTarget
 	case CIL_OP_BR_S:
 	case CIL_OP_BR:
+	case CIL_OP_LEAVE_S:
+	case CIL_OP_LEAVE:
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = addr + 2 + cilop.target;
+		op->jump = addr + cilop.size + cilop.target;
 		break;
 	case CIL_OP_BRFALSE_S:
 	case CIL_OP_BRTRUE_S:
@@ -249,12 +253,22 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	case CIL_OP_BLE_UN:
 	case CIL_OP_BLT_UN:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = addr + 5 + cilop.target;
+		op->jump = addr + cilop.size + cilop.target;
+		op->fail = addr + cilop.size;
+		break;
+	case CIL_OP_SWITCH:
+		op->type = RZ_ANALYSIS_OP_TYPE_SWITCH;
+		op->fail = addr + cilop.size;
 		break;
 	case CIL_OP_NOP:
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 		break;
+	case CIL_OP_BREAK:
+	case CIL_OP_THROW:
+		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
+		break;
 	case CIL_OP_RET:
+	case CIL_OP_ENDFINALLY:
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		break;
 	case 0xFE:
@@ -277,6 +291,12 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 		case CIL_OP2_STARG:
 		case CIL_OP2_STLOC:
 			op->type = RZ_ANALYSIS_OP_TYPE_STORE;
+			break;
+		case CIL_OP2_ENDFILTER:
+			op->type = RZ_ANALYSIS_OP_TYPE_RET;
+			break;
+		case CIL_OP2_RETHROW:
+			op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
 			break;
 		default:
 			op->type = RZ_ANALYSIS_OP_TYPE_NULL;

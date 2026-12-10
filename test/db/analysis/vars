@@ -951,10 +951,10 @@ false  b_normal_exp int                          DWARF  loclist: [(0x80003cc0, 3
 false  a_fraction   fractype                     DWARF  loclist: [(0x80003cd4, 104): composite: [(.0, 32): d10,	(.0, 32): d11],	(0x80003d44, 12): composite: [(.0, 32): d10,	(.0, 32): d11],	(0x80003d50, 2): a4+12,	(0x80003d52, 176): composite: [(.0, 32): d10,	(.0, 32): d11]]
 false  tfraction    intfrac                      DWARF  composite: [(.0, 32): d2,	(.0, 32): d3]
 false  b_fraction   fractype                     DWARF  loclist: [(0x80003cd8, 48): composite: [(.0, 32): d8,	(.0, 32): d9],	(0x80003d0e, 244): composite: [(.0, 32): d8,	(.0, 32): d9]]
-fp_number_type * _fpadd_parts(fp_number_type *a @ a13, fp_number_type *b @ a12, fp_number_type *tmp @ a15);
+const fp_number_type * _fpadd_parts(fp_number_type *a @ a13, fp_number_type *b @ a12, fp_number_type *tmp @ a15);
             ; CALL XREF from dbg.__adddf3 @ 0x80003e32
             ; CALL XREF from dbg.__subdf3 @ 0x80003e72
-/ fp_number_type * _fpadd_parts(fp_number_type *a @ a13, fp_number_type *b @ a12, fp_number_type *tmp @ a15)
+/ const fp_number_type * _fpadd_parts(fp_number_type *a @ a13, fp_number_type *b @ a12, fp_number_type *tmp @ a15)
 |           ; var int32_t arg5 @ a4
 |           ; var int32_t arg6 @ a5
 |           ; var int32_t arg7 @ a6
@@ -1178,13 +1178,13 @@ locals: 3
 args: 2
 var char *result @ rax
 var struct variable_set_list *savev @ rbp
-var floc *savef @ rbx
+var const floc *savef @ rbx
 arg const char *line @ rdi
 arg struct file *file @ rsi
 ---
 var char *result @ rax
 var struct variable_set_list *savev @ rbp
-var floc *savef @ rbx
+var const floc *savef @ rbx
 arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
@@ -1192,11 +1192,11 @@ arg struct file *file @ rsi
 / char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
-|           ; var floc *savef @ rbx
+|           ; var const floc *savef @ rbx
 |           0x0040bbe0      test  rsi, rsi                             ; expand.c:458 ; file
 var char *result @ rax
 var struct variable_set_list *savev @ rbp
-var floc *savef @ rbx
+var const floc *savef @ rbx
 arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
@@ -1204,11 +1204,11 @@ arg struct file *file @ rsi
 / char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
-|           ; var floc *savef @ rbx
+|           ; var const floc *savef @ rbx
 |           0x0040bbe0      test  rsi, rsi                             ; expand.c:458 ; file
 var char *result @ rax
 var struct variable_set_list *savev @ rbp
-var floc *savef @ rbx
+var const floc *savef @ rbx
 arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
@@ -1216,7 +1216,7 @@ arg struct file *file @ rsi
 / char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
-|           ; var floc *savef @ rbx
+|           ; var const floc *savef @ rbx
 |           0x0040bbe0      test  rsi, rsi                             ; expand.c:458 ; file
 EOF
 RUN

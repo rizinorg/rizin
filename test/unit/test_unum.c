@@ -408,7 +408,21 @@ bool test_rz_num_math_value_bigdecimal() {
 	mu_end;
 }
 
+bool test_rz_num_double_to_ut64() {
+	mu_assert_eq(rz_num_double_to_ut64(1.9), 1, "truncate");
+	mu_assert_eq(rz_num_double_to_ut64(-2.0), (ut64)-2, "negative as st64");
+	mu_assert_eq(rz_num_double_to_ut64(1e30), UT64_MAX, "saturate high");
+	mu_assert_eq(rz_num_double_to_ut64(-1e30), (ut64)ST64_MIN, "saturate low");
+	mu_assert_eq(rz_num_double_to_ut64(F64_PINF), UT64_MAX, "inf");
+	mu_assert_eq(rz_num_double_to_ut64(F64_NAN), 0, "nan");
+	mu_assert_eq(rz_num_get(NULL, "4354**524002"), UT64_MAX, "infinite power");
+	mu_end;
+}
+
 bool test_rz_num_math_value_units() {
+	// A unit on a literal wider than 64 bits scales the bignum.
+	ASSERT_U64("0x10000000000000000KiB / 0x10000000000000000", 1024);
+	ASSERT_U64("0x11111111111111111111TB / 0x11111111111111111111", 1000000000000ULL);
 	ASSERT_U64("1KiB", 1024);
 	ASSERT_U64("2MiB", 2 * 1024 * 1024);
 	ASSERT_U64("3PiB", 3ULL << 50);
@@ -2830,6 +2844,18 @@ bool test_rz_num_math_ut64_segment() {
 #undef ASSERT_F64
 #undef ASSERT_FAIL
 
+bool test_rz_big_decimal_huge_exponent() {
+	// exponents that do not fit in 32 bits are rejected
+	mu_assert_null(rz_big_decimal_new_from_str("0e99999999999"), "huge positive exponent");
+	mu_assert_null(rz_big_decimal_new_from_str("0e-99999999999"), "huge negative exponent");
+	mu_assert_null(rz_big_decimal_new_from_str("0.0e-2147483647"), "scale overflow");
+	RzBigDecimal *d = rz_big_decimal_new_from_str("1.5e3");
+	mu_assert_notnull(d, "normal exponent");
+	rz_big_decimal_free(d);
+	mu_assert_eq(rz_num_get(NULL, "0e99999999999"), 0, "zero with huge exponent");
+	mu_end;
+}
+
 bool test_rz_big_decimal() {
 #define BD_STR(input, want) \
 	do { \
@@ -3272,6 +3298,7 @@ bool all_tests() {
 	mu_run_test(test_rz_num_math_value_increment);
 	mu_run_test(test_rz_num_math_value_floats);
 	mu_run_test(test_rz_num_math_value_bigdecimal);
+	mu_run_test(test_rz_num_double_to_ut64);
 	mu_run_test(test_rz_num_math_value_units);
 	mu_run_test(test_rz_num_math_value_comparisons);
 	mu_run_test(test_rz_num_math_value_special_variables);
@@ -3312,6 +3339,7 @@ bool all_tests() {
 	mu_run_test(test_rz_num_il_lift_negative_values);
 	mu_run_test(test_rz_num_il_lift_evaluates_once);
 	mu_run_test(test_rz_big_decimal);
+	mu_run_test(test_rz_big_decimal_huge_exponent);
 	mu_run_test(test_rz_num_get_leading);
 	mu_run_test(test_rz_num_double_to_str);
 	mu_run_test(test_rz_num_float_to_str);

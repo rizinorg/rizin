@@ -241,3 +241,6 @@ d "unaligned. 0xFF initblk" fe12fffe18
 d "unaligned. 0xFF volatile. initblk" fe12fffe13fe18
 d "tail. call 0x6000007" fe142807000006
 d "constrained. 0x2000002 callvirt 0xA000003" fe16020000026f0300000a
+d "leave 16" dd10000000
+d "leave.s 8" de08
+d "switch" 45020000000400000008000000

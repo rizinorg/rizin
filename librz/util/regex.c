@@ -88,7 +88,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		regex = pcre2_compile_8(
 			(PCRE2_SPTR8)pat,
 			PCRE2_ZERO_TERMINATED,
-			cflags | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF,
+			cflags | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
 			&err_num,
 			&err_off,
 			ccontext);
@@ -109,7 +109,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		regex = pcre2_compile_16(
 			(PCRE2_SPTR16)utf16_pat,
 			PCRE2_ZERO_TERMINATED,
-			cflags | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF,
+			cflags | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
 			&err_num,
 			&err_off,
 			ccontext);
@@ -132,7 +132,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		regex = pcre2_compile_32(
 			(PCRE2_SPTR32)utf32_pat,
 			PCRE2_ZERO_TERMINATED,
-			cflags | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF,
+			cflags | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
 			&err_num,
 			&err_off,
 			ccontext);
@@ -163,7 +163,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
  *
  * \param pattern The regex pattern string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
+ *        PCRE2_UTF | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to 0.
@@ -187,7 +187,7 @@ RZ_API RZ_OWN RzRegex *rz_regex_new(RZ_NONNULL const char *pattern, RzRegexFlags
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
+ *        PCRE2_UTF | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to 0.
@@ -209,7 +209,7 @@ RZ_API RZ_OWN RzRegex16 *rz_regex_new_16(RZ_NONNULL const char *pattern, RzRegex
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
+ *        PCRE2_UTF | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to 0.
@@ -231,7 +231,7 @@ RZ_API RZ_OWN RzRegex32 *rz_regex_new_32(RZ_NONNULL const char *pattern, RzRegex
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UCP | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF are enforced currently.
+ *        PCRE2_UCP | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to RZ_REGEX_DEFAULT.

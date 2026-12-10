@@ -1139,6 +1139,7 @@ pascal LGPL3        deroad
 c++    LGPL3        billow
 rust   LGPL3        Dhruv Maroo/RizinOrg
 dlang  LGPL3        historicattle
+swift  LGPL3        deroad
 EOF
 RUN
 

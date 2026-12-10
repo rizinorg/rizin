@@ -140,9 +140,9 @@ RUN
 NAME=rizin project with explicit file
 FILE==
 CMDS=<<EOF
-!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -qc "f easy @ 0x080483fe; Ps .crackme.rzdb" bins/elf/ioli/crackme0x00
+!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -qc "f easy @ 0x080483fe; axC 0x0804831c @ 0x08048407; Ps .crackme.rzdb" bins/elf/ioli/crackme0x00
 echo Same project, different file
-!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -p .crackme.rzdb -qc "ol; pdq 3 @ easy" bins/elf/ioli/crackme0x01
+!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -p .crackme.rzdb -qc "ol; axl~0x8048407~?; pdq 3 @ easy" bins/elf/ioli/crackme0x01
 !rm .crackme.rzdb
 EOF
 EXPECT=<<EOF
@@ -150,6 +150,7 @@ Same project, different file
  3 * r-x 0x00001d4b bins/elf/ioli/crackme0x01
  4 - r-x 0x00000010 vfile://0/reloc-targets
  5 - rw- 0x00000004 null://4
+1
 0x080483fe   easy:
 0x080483fe                 29c4  sub esp, eax
 0x08048400       c7042428850408  mov dword [esp], str.IOLI_Crackme_Level_0x01

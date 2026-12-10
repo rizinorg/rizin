@@ -3239,7 +3239,7 @@ static void patch_reloc_parisc(ELFOBJ *bin, ut64 patch_addr, const int rel_type,
 static void patch_reloc_avr(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const int rel_type, bool big_endian, const RelocFormularSymbols *fs) {
 	rz_return_if_fail(buf_patched && fs);
 
-	ut8 buf[2] = { 0 };
+	ut8 buf[4] = { 0 };
 	st64 offset = 0;
 	ut16 opcode = 0;
 	ut32 nbytes = 2;

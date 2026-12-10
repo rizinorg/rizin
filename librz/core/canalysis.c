@@ -1618,6 +1618,7 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	rz_pvector_push(&ctx->reg_set, reg_set);
 	RzAnalysisFunction *fcn = ctx->fcn;
 	RzStackAddr sp = bb->sp_entry;
+	RzAnalysisSpTrack sp_track = { 0 };
 	ut64 pos = bb->addr;
 	while (pos < bb->addr + bb->size) {
 		if (rz_interrupt_is_breaked(core->intr)) {
@@ -1631,7 +1632,7 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 		if (!ctx->argonly) {
 			rz_analysis_extract_vars(core->analysis, fcn, op, sp);
 			if (sp != RZ_STACK_ADDR_INVALID) {
-				sp = rz_analysis_op_apply_sp_effect(op, sp);
+				sp = rz_analysis_op_apply_sp_effect_tracked(core->analysis, op, sp, &sp_track);
 			}
 		}
 		int opsize = op->size;
@@ -2417,68 +2418,169 @@ RZ_API int rz_core_analysis_all(RzCore *core) {
 	return true;
 }
 
+typedef struct {
+	RzCore *core;
+	ut32 wordsize; ///< Word size for the analysis, 0 for the one of the arch bits
+	ut32 window; ///< Bytes available to the analysis of each data item
+	RzConsPrintablePalette *pal;
+	PJ *pj; ///< JSON output, if not NULL
+} AnalysisDataPrint;
+
+static const char *analysis_data_type_name(int type) {
+	switch (type) {
+	case RZ_ANALYSIS_DATA_INFO_TYPE_UNKNOWN: return "unknown";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_STRING: return "string";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_POINTER: return "pointer";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_NUMBER: return "number";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_INVALID: return "invalid";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_HEADER: return "header";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_SEQUENCE: return "sequence";
+	case RZ_ANALYSIS_DATA_INFO_TYPE_PATTERN: return "pattern";
+	default: return "null";
+	}
+}
+
+static void analysis_data_json(PJ *pj, RzAnalysisData *d) {
+	pj_kn(pj, "addr", d->addr);
+	pj_ks(pj, "type", analysis_data_type_name(d->type));
+	pj_kn(pj, "size", d->len);
+	// Only strings keep more than the first 8 bytes
+	int n = d->type == RZ_ANALYSIS_DATA_INFO_TYPE_STRING ? d->len : RZ_MIN(d->len, 8);
+	char *hex = rz_hex_bin2strdup(d->buf, n);
+	pj_ks(pj, "bytes", rz_str_get(hex));
+	free(hex);
+	switch (d->type) {
+	case RZ_ANALYSIS_DATA_INFO_TYPE_STRING:
+		pj_ks(pj, "string", rz_str_get(d->str));
+		break;
+	case RZ_ANALYSIS_DATA_INFO_TYPE_NUMBER:
+		pj_kn(pj, "value", rz_mem_get_num(d->buf, d->len));
+		break;
+	case RZ_ANALYSIS_DATA_INFO_TYPE_POINTER:
+		pj_kn(pj, "value", d->ptr);
+		break;
+	default:
+		break;
+	}
+}
+
+static ut32 analysis_data_word(RzCore *core, ut64 addr, ut32 wordsize) {
+	rz_core_seek_arch_bits(core, addr);
+	ut32 word = wordsize ? wordsize : rz_asm_get_bits(core->rasm) / 8;
+	// Moving by 0 would analyze the same address again
+	return RZ_MAX(word, 1);
+}
+
+static void analysis_data_print_at(AnalysisDataPrint *p, ut64 addr, ut32 depth);
+
+/**
+ * \brief Print the data item at \p addr in \p buf, then the items its pointers point to up to \p depth
+ *
+ * \return The number of bytes to the next data item
+ */
+static ut32 analysis_data_print_item(AnalysisDataPrint *p, ut64 addr, const ut8 *buf, ut32 size, ut32 word, ut32 depth, bool nested) {
+	RzAnalysisData *d = rz_analysis_data(p->core->analysis, addr, buf, size, p->wordsize);
+	if (!d) {
+		return word;
+	}
+	if (p->pj) {
+		if (nested) {
+			pj_k(p->pj, "ref");
+		}
+		pj_o(p->pj);
+		analysis_data_json(p->pj, d);
+	} else {
+		char *str = rz_analysis_data_to_string(d, p->pal);
+		if (RZ_STR_ISNOTEMPTY(str)) {
+			rz_cons_printf(p->core->cons, "%s%s\n", nested ? "`- " : "", str);
+		}
+		free(str);
+	}
+	ut32 len;
+	switch (d->type) {
+	case RZ_ANALYSIS_DATA_INFO_TYPE_POINTER:
+		if (depth > 0) {
+			analysis_data_print_at(p, d->ptr, depth - 1);
+		}
+		len = word;
+		break;
+	case RZ_ANALYSIS_DATA_INFO_TYPE_STRING:
+		len = d->len;
+		break;
+	default:
+		len = (d->len > 3) ? d->len : word;
+		break;
+	}
+	if (p->pj) {
+		pj_end(p->pj);
+	}
+	rz_analysis_data_free(d);
+	return len;
+}
+
+static void analysis_data_print_at(AnalysisDataPrint *p, ut64 addr, ut32 depth) {
+	ut32 word = analysis_data_word(p->core, addr, p->wordsize);
+	ut8 *buf = malloc(p->window);
+	if (!buf) {
+		return;
+	}
+	rz_io_read_at_mapped(p->core->io, addr, buf, p->window);
+	analysis_data_print_item(p, addr, buf, p->window, word, depth, true);
+	free(buf);
+}
+
+static void analysis_data_print(RzCore *core, ut64 addr, ut32 count, ut32 depth, ut32 wordsize, RZ_NULLABLE PJ *pj) {
+	AnalysisDataPrint p = {
+		.core = core,
+		.wordsize = wordsize,
+		.window = core->blocksize,
+		.pal = !pj && rz_config_get_i(core->config, "scr.color") ? &core->cons->context->pal : NULL,
+		.pj = pj,
+	};
+	ut8 *buf = malloc(p.window);
+	if (!buf) {
+		return;
+	}
+	ut32 word = analysis_data_word(core, addr, wordsize);
+	ut64 base = addr;
+	ut64 at = addr;
+	rz_io_read_at_mapped(core->io, base, buf, p.window);
+	for (ut32 j = 0; j < count; j++) {
+		// Leave each item at least half of the window, for its strings
+		if (at - base > p.window / 2) {
+			base = at;
+			rz_io_read_at_mapped(core->io, base, buf, p.window);
+		}
+		ut32 off = at - base;
+		at += analysis_data_print_item(&p, at, buf + off, p.window - off, word, depth, false);
+	}
+	free(buf);
+}
+
 /**
  * \brief      Tries to detect the type of data at a given address and prints its contents.
  *
  * \param  core      The RzCore structure to use
  * \param  addr      The address to analyze
- * \param  count     The number of bytes to analyze
+ * \param  count     The number of data items to analyze
  * \param  depth     The max depth for analyzing pointers
  * \param  wordsize  The word size (when 0, the word size will be set to arch bits/8)
  */
 RZ_API void rz_core_analysis_data(RZ_NONNULL RzCore *core, ut64 addr, ut32 count, ut32 depth, ut32 wordsize) {
 	rz_return_if_fail(core);
+	analysis_data_print(core, addr, count, depth, wordsize, NULL);
+}
 
-	RzAnalysisData *d = NULL;
-	ut8 *buf = core->block;
-	ut32 old_len = core->blocksize;
-	ut64 old_offset = core->offset;
-	rz_core_seek_arch_bits(core, addr);
-	int bits = rz_asm_get_bits(core->rasm);
-	int word = wordsize ? wordsize : bits / 8;
-	char *str = NULL;
-	RzConsPrintablePalette *pal = rz_config_get_i(core->config, "scr.color") ? &core->cons->context->pal : NULL;
-
-	if (count > old_len) {
-		rz_core_block_size(core, count);
-	}
-	rz_core_seek(core, addr, true);
-
-	for (ut32 i = 0, j = 0; j < count; j++) {
-		d = rz_analysis_data(core->analysis, addr + i, buf + i, count - i, wordsize);
-		if (!d) {
-			i += word;
-			continue;
-		}
-
-		str = rz_analysis_data_to_string(d, pal);
-		if (RZ_STR_ISNOTEMPTY(str)) {
-			rz_cons_println(core->cons, str);
-		}
-		switch (d->type) {
-		case RZ_ANALYSIS_DATA_INFO_TYPE_POINTER:
-			rz_cons_printf(core->cons, "`- ");
-			if (depth > 0) {
-				ut64 pointer = rz_mem_get_num(buf + i, word);
-				rz_core_analysis_data(core, pointer, 1, depth - 1, wordsize);
-			}
-			i += word;
-			break;
-		case RZ_ANALYSIS_DATA_INFO_TYPE_STRING:
-			i += d->len;
-			break;
-		default:
-			i += (d->len > 3) ? d->len : word;
-			break;
-		}
-		free(str);
-		rz_analysis_data_free(d);
-	}
-
-	if (count > old_len) {
-		rz_core_block_size(core, old_len);
-	}
-	rz_core_seek(core, old_offset, true);
+/**
+ * \brief Same as rz_core_analysis_data(), into \p state
+ *
+ * In JSON, each item is an object whose "ref" holds the item its pointer points to.
+ */
+RZ_IPI void rz_core_analysis_data_print(RZ_NONNULL RzCore *core, ut64 addr, ut32 count, ut32 depth, ut32 wordsize, RZ_NONNULL RzCmdStateOutput *state) {
+	rz_return_if_fail(core && state);
+	rz_cmd_state_output_array_start(state);
+	analysis_data_print(core, addr, count, depth, wordsize, state->mode == RZ_OUTPUT_MODE_JSON ? state->d.pj : NULL);
+	rz_cmd_state_output_array_end(state);
 }
 
 struct block_flags_stat_t {

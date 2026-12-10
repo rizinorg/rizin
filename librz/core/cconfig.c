@@ -2242,6 +2242,10 @@ static bool cb_segoff(void *user, void *data) {
 static bool cb_seggrn(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
+	if (node->i_value > 63) {
+		RZ_LOG_ERROR("asm.seggrn must be between 0 and 63\n");
+		return false;
+	}
 	rz_asm_set_segment_granularity(core->rasm, node->i_value);
 	rz_analysis_set_segment_granularity(core->analysis, node->i_value);
 	core->print->seggrn = node->i_value;
@@ -3738,6 +3742,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	n = NODECB("rzil.step.events.halt_on_exc", "div0,fp_invalid_op", &rzil_halt_on_exec);
 	SETDESC(n, "Enables/disable exceptions the VM should halt if reached.");
 	SETOPTIONS(n, "div0", "fp_div0", "fp_inexact", "fp_underflow", "fp_overflow", "fp_invalid_op", "none", "all", NULL);
+	SETI("rzil.step.max", 0, "Maximum number of steps for aezsu/aezsue (0 = unlimited)");
 
 	/* FLIRT config */
 	SETBPREF("flirt.sig.library", RZ_FLIRT_LIBRARY_NAME_DFL, "FLIRT library name for sig format");
