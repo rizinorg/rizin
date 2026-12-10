@@ -6,7 +6,7 @@
 #include <rz_util/rz_alloc_i.h>
 
 /**
- * \file bench_il_alloc.c
+ * \file bench_alloc.c
  *
  * \brief Benchmark comparing raw malloc/free against the arena allocator.
  *
