@@ -164,7 +164,7 @@ RZ_API RzPVector /*<RzCodeAnnotation *>*/ *rz_annotated_code_annotations_range(R
 /**
  * @brief Returns the offset for every line of decompiled code in the specified RzAnnotatedCode.
  *
- * Creates an @ref RzVector <ut64> and inserts the offsets for every seperate line of decompiled code in
+ * Creates an @ref RzVector <ut64> and inserts the offsets for every separate line of decompiled code in
  * the specified RzAnnotatedCode.
  * If a line of decompiled code doesn't have a unique offset, UT64_MAX is inserted as its offset.
  *
