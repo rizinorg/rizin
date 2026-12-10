@@ -186,7 +186,12 @@ RZ_API RZ_OWN RzICFG *rz_icfg_new() {
 	}
 	m->graph = icfg;
 	rz_interval_tree_init(&m->itv_tree, NULL);
-	rz_vector_init(&m->prepared_edges, sizeof(ICFGEdge), NULL, NULL);
+	m->prepared_edges = ht_up_new(NULL, (HtUPFreeValue)rz_vector_free);
+	if (!m->prepared_edges) {
+		rz_graph_free(icfg);
+		free(m);
+		return NULL;
+	}
 	rz_vector_init(&m->known_entries, sizeof(ut64), NULL, NULL);
 	rz_vector_init(&m->node_conflicts, sizeof(ConflictNode), NULL, NULL);
 	return m;
@@ -198,7 +203,7 @@ RZ_API void rz_icfg_free(RZ_NULLABLE RZ_OWN RzICFG *icfg) {
 	}
 	rz_interval_tree_fini(&icfg->itv_tree);
 	rz_graph_free(icfg->graph);
-	rz_vector_fini(&icfg->prepared_edges);
+	ht_up_free(icfg->prepared_edges);
 	rz_vector_fini(&icfg->known_entries);
 	rz_vector_fini(&icfg->node_conflicts);
 	free(icfg);
@@ -246,39 +251,52 @@ static bool itv_intersect_cb(RzIntervalNode *node, void *user) {
 	return true;
 }
 
-static inline int edge_cmp_from_desc(ICFGEdge *a, ICFGEdge *b, void *user) {
-	return (a->from < b->from) - (a->from > b->from);
+/**
+ * \brief Adds an edge to the \ref RzICFG.prepared_edges hash map.
+ *
+ * \return True on success, false otherwise.
+ */
+static bool edges_add(RZ_NONNULL RzICFG *icfg, ut64 from, ut64 to, RzICFGEdgeType type) {
+	rz_return_val_if_fail(icfg, false);
+	RzVector *edges = ht_up_find(icfg->prepared_edges, from, NULL);
+	if (!edges) {
+		edges = rz_vector_new(sizeof(ICFGEdge), NULL, NULL);
+		if (!edges ||
+			!ht_up_insert(icfg->prepared_edges, from, edges)) {
+			rz_vector_free(edges);
+			rz_warn_if_reached();
+			return false;
+		}
+	}
+	ICFGEdge edge = { .from = from, .to = to, .type = type };
+	return rz_vector_push(edges, &edge) != NULL;
 }
 
-static void edges_update_from_address(RzVector /* ICFGEdge */ *prepared_edges, ut64 from, ut64 repl) {
-	// TODO: Can possibly be optimized to delete the range of all edges,
-	// and then add them again.
-	ICFGEdge e = { 0 };
-	e.from = from;
-	size_t idx = rz_vector_find_sorted(prepared_edges, &e, (RzVectorComparator)edge_cmp_from_desc, NULL);
-	if (idx == SZT_MAX) {
+/**
+ * \brief Changes the start address of all prepared edges from \p from to \p repl.
+ */
+static void edges_update_from_address(HtUP /* ut64, RzVector<ICFGEdge> */ *prepared_edges, ut64 from, ut64 repl) {
+	RzVector *edges = ht_up_find(prepared_edges, from, NULL);
+	if (!edges || from == repl) {
 		return;
 	}
-	ICFGEdge *x = &e;
-	size_t hidx = idx;
-	while (hidx < rz_vector_len(prepared_edges)) {
-		x = rz_vector_index_ptr(prepared_edges, hidx);
-		if (x->from != from) {
-			break;
-		}
-		x->from = repl;
-		hidx++;
+	ICFGEdge *e;
+	rz_vector_foreach (edges, e) {
+		e->from = repl;
 	}
-	ssize_t lidx = idx - 1;
-	while (lidx >= 0) {
-		x = rz_vector_index_ptr(prepared_edges, lidx);
-		if (x->from != from) {
-			break;
+	RzVector *repl_edges = ht_up_find(prepared_edges, repl, NULL);
+	if (!repl_edges) {
+		if (!ht_up_update_key(prepared_edges, from, repl)) {
+			rz_warn_if_reached();
 		}
-		x->from = repl;
-		lidx--;
+		return;
 	}
-	rz_vector_sort(prepared_edges, (RzVectorComparator)edge_cmp_from_desc, false, NULL);
+	// There are already edges prepared from the replacement address.
+	// Merge the edges of \p from into them.
+	rz_vector_foreach (edges, e) {
+		rz_vector_push(repl_edges, e);
+	}
+	ht_up_delete(prepared_edges, from);
 }
 
 /**
@@ -596,7 +614,7 @@ static bool apply_fragments(
 	// Shink blocks or split of shared blocks.
 	rz_vector_foreach (fragments, frag) {
 		if (*new_from_addr) {
-			edges_update_from_address(&icfg->prepared_edges, frag->addr, *new_from_addr);
+			edges_update_from_address(icfg->prepared_edges, frag->addr, *new_from_addr);
 		}
 		if (frag->is_new_shared) {
 			RzVector insn_offsets = { 0 };
@@ -625,8 +643,8 @@ static bool apply_fragments(
 			}
 			icfg_proc_memberships_update(icfg_node_s, icfg_x_node);
 			icfg_proc_memberships_update(icfg_node_s, icfg_y_node);
-			edges_update_from_address(&icfg->prepared_edges, icfg_x_node->addr, *new_from_addr);
-			edges_update_from_address(&icfg->prepared_edges, icfg_y_node->addr, *new_from_addr);
+			edges_update_from_address(icfg->prepared_edges, icfg_x_node->addr, *new_from_addr);
+			edges_update_from_address(icfg->prepared_edges, icfg_y_node->addr, *new_from_addr);
 			rz_icfg_prepare_edge(icfg, icfg_x_node->addr, icfg_x_node->addr + icfg_x_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			rz_icfg_prepare_edge(icfg, icfg_y_node->addr, icfg_y_node->addr + icfg_y_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			rz_vector_fini(&insn_offsets);
@@ -743,7 +761,9 @@ RZ_API bool rz_icfg_add_node(
 			rz_warn_if_reached();
 		}
 		ICFGBlockFragment *frag = rz_vector_tail(&fragments);
-		*new_from_addr = RZ_MAX(*new_from_addr, frag->addr);
+		if (new_from_addr && frag) {
+			*new_from_addr = RZ_MAX(*new_from_addr, frag->addr);
+		}
 		// Only apply the fragments if the block wasn't solved yet.
 		if (!apply_fragments(icfg, new_itv_node, icfg_node, &overlaps, &fragments, new_from_addr)) {
 			rz_warn_if_reached();
@@ -773,8 +793,9 @@ error:
  */
 RZ_API bool rz_icfg_prepare_edge(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 from, ut64 to, RzICFGEdgeType type) {
 	rz_return_val_if_fail(icfg, false);
-	ICFGEdge edge = { .from = from, .to = to, .type = type };
-	rz_vector_insert_sorted(&icfg->prepared_edges, &edge, (RzVectorComparator)edge_cmp_from_desc, NULL);
+	if (!edges_add(icfg, from, to, type)) {
+		return false;
+	}
 
 	// The edge could give a hint if the node is a conflict node.
 	if (type == RZ_ICFG_EDGE_TYPE_CALL && rz_vector_find_sorted(&icfg->known_entries, &to, (RzVectorComparator)uint_cmp, NULL) == SZT_MAX) {
@@ -800,48 +821,57 @@ RZ_API size_t rz_icfg_apply(RZ_NONNULL RZ_BORROW RzICFG *icfg) {
 	rz_return_val_if_fail(icfg, SZT_MAX);
 
 	size_t errors = 0;
-	ICFGEdge *edge;
-	rz_vector_foreach (&icfg->prepared_edges, edge) {
-		if (icfg->heuristics & RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0 && (edge->to == 0 || edge->from == 0)) {
-			continue;
-		}
-		RzGraphStatus status = rz_graph_add_edge_by_id(icfg->graph, edge->from, edge->to, RZ_GRAPH_INT_AS_DATA(edge->type));
-		switch (status) {
-		case RZ_GRAPH_STATUS_OK:
-		case RZ_GRAPH_STATUS_EXISTED:
-			break;
-		case RZ_GRAPH_STATUS_MISSING_NODE: {
-			// The to node was never interpreted and never added to the graph.
-			// This means the assembly of that node is not mapped in memory.
-			// And was never interpreted.
-			RzGraphNode *from_node = rz_graph_find_node(icfg->graph, edge->from);
-			if (!from_node) {
-				errors++;
-				rz_warn_if_reached();
+	RzIterator it = (RzIterator){ 0 };
+	if (!ht_up_as_iter_mut(icfg->prepared_edges, &it)) {
+		rz_warn_if_reached();
+		return SZT_MAX;
+	}
+	RzVector **edges_vec;
+	rz_iterator_foreach(&it, edges_vec) {
+		ICFGEdge *edge;
+		rz_vector_foreach (*edges_vec, edge) {
+			if (icfg->heuristics & RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0 && (edge->to == 0 || edge->from == 0)) {
+				continue;
 			}
-			RzICFGNode *unmapped_node = icfg_node_new(edge->to, 0, NULL);
-			RzGraphNode *to_node;
-			if (rz_graph_add_node(icfg->graph, unmapped_node, &to_node) != RZ_GRAPH_STATUS_OK) {
-				rz_warn_if_reached();
-				errors++;
+			RzGraphStatus status = rz_graph_add_edge_by_id(icfg->graph, edge->from, edge->to, RZ_GRAPH_INT_AS_DATA(edge->type));
+			switch (status) {
+			case RZ_GRAPH_STATUS_OK:
+			case RZ_GRAPH_STATUS_EXISTED:
+				break;
+			case RZ_GRAPH_STATUS_MISSING_NODE: {
+				// The to node was never interpreted and never added to the graph.
+				// This means the assembly of that node is not mapped in memory.
+				// And was never interpreted.
+				RzGraphNode *from_node = rz_graph_find_node(icfg->graph, edge->from);
+				if (!from_node) {
+					errors++;
+					rz_warn_if_reached();
+				}
+				RzICFGNode *unmapped_node = icfg_node_new(edge->to, 0, NULL);
+				RzGraphNode *to_node;
+				if (rz_graph_add_node(icfg->graph, unmapped_node, &to_node) != RZ_GRAPH_STATUS_OK) {
+					rz_warn_if_reached();
+					errors++;
+				}
+				if (rz_graph_add_edge(icfg->graph, from_node, to_node, RZ_GRAPH_INT_AS_DATA(edge->type)) != RZ_GRAPH_STATUS_OK) {
+					rz_warn_if_reached();
+					errors++;
+				}
+				break;
 			}
-			if (rz_graph_add_edge(icfg->graph, from_node, to_node, RZ_GRAPH_INT_AS_DATA(edge->type)) != RZ_GRAPH_STATUS_OK) {
-				rz_warn_if_reached();
+			case RZ_GRAPH_STATUS_ERR:
+			default:
 				errors++;
+				RZ_LOG_ERROR("icfg: Failed to add apply edge (0x%" PFMT64x ", 0x%" PFMT64x ", %" PFMT32d ") to iCFG.\n",
+					edge->from,
+					edge->to,
+					edge->type);
+				break;
 			}
-			break;
-		}
-		case RZ_GRAPH_STATUS_ERR:
-		default:
-			errors++;
-			RZ_LOG_ERROR("icfg: Failed to add apply edge (0x%" PFMT64x ", 0x%" PFMT64x ", %" PFMT32d ") to iCFG.\n",
-				edge->from,
-				edge->to,
-				edge->type);
-			break;
 		}
 	}
-	rz_vector_clear(&icfg->prepared_edges);
+	rz_iterator_fini(&it);
+	ht_up_clear(icfg->prepared_edges);
 	return errors;
 }
 
@@ -859,8 +889,11 @@ RZ_API void rz_cfg_fini(RZ_NULLABLE RZ_BORROW RzCFG *cfg) {
 	rz_iterator_fini(cfg->cfg_nodes);
 }
 
-static void bb_add_target(RzAnalysisBlock *abb, ut64 target) {
-	if (abb->jump == UT64_MAX && abb->fail != target) {
+static void bb_add_target(RzAnalysisBlock *abb, ut64 target, RzICFGEdgeType type) {
+	if (type == RZ_ICFG_EDGE_TYPE_JUMP && abb->jump != UT64_MAX && abb->fail == UT64_MAX && abb->jump != target) {
+				abb->fail = abb->jump;
+				abb->jump = target;
+	} else if (abb->jump == UT64_MAX && abb->fail != target) {
 		abb->jump = target;
 	} else if (abb->fail == UT64_MAX && abb->jump != target) {
 		abb->fail = target;
@@ -903,7 +936,7 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, from_addr);
 		if (ablock) {
 			if (!rz_set_u_contains(bundle->merged_blocks, to_addr)) {
-				bb_add_target(ablock, to_addr);
+				bb_add_target(ablock, to_addr, type);
 			}
 		} else if (!rz_set_u_contains(bundle->merged_blocks, from_addr)) {
 			bundle->n_errors++;
@@ -921,7 +954,7 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		// when this outgoing edge is walked.
 		RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, from_addr);
 		if (ablock) {
-			bb_add_target(ablock, to_addr);
+			bb_add_target(ablock, to_addr, type);
 		} else if (!rz_set_u_contains(bundle->merged_blocks, from_addr)) {
 			bundle->n_errors++;
 			rz_warn_if_reached();

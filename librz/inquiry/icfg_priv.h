@@ -7,6 +7,7 @@
 #include "rz_inquiry/rz_icfg.h"
 #include <rz_analysis.h>
 #include <rz_core.h>
+#include <rz_util/ht_up.h>
 #include <rz_util/rz_set.h>
 
 typedef struct conflict_node {
@@ -21,10 +22,10 @@ typedef struct conflict_node {
 
 struct rz_icfg_t {
 	/**
-	 * \brief Edges to add to the graph. Sorted in descending order by edge->from address.
-	 * Can contain duplicates.
+	 * \brief The edges to be added to the iCFG, keyed by their `from` address.
+	 * The values are the vectors of all edges starting from the key address.
 	 */
-	RzVector /* ICFGEdge */ prepared_edges;
+	HtUP /* ut64, RzVector<ICFGEdge> */ *prepared_edges;
 	/**
 	 * \brief Sorted vector of all procedure entry points in the icfg.
 	 * This is a vector and no set, so we can do O(log n) search for

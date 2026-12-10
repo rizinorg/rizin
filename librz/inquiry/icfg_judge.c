@@ -636,7 +636,7 @@ RZ_IPI bool rz_icfg_solve_conflicts(RZ_NONNULL RzICFG *icfg,
 	if (rz_vector_len(&icfg->node_conflicts) == 0) {
 		return true;
 	}
-	if (rz_vector_len(&icfg->prepared_edges) != 0) {
+	if (ht_up_size(icfg->prepared_edges) != 0) {
 		RZ_LOG_ERROR("All ICFG edges must be applied before resolving conflicts.\n");
 		return false;
 	}
