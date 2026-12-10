@@ -1,0 +1,8 @@
+d "enter #0x0000" 0b00
+d "enter #0x0005" 0b05
+d "enter #0x007f" 0b7f
+d "enterl #0x0003" 0bfd
+d "enterl #0x0080" 0b80
+d "leave #0x0005" 0f05
+d "leavel #0x0006" 0ffa
+d "unsigned" 0900

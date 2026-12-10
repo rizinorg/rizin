@@ -24,6 +24,7 @@ static int decode_fixed(xap_state_t *s, xap_directive_t *d) {
 	case INST_BRXL: rz_strbuf_set(d->d_asm, "brxl"); break;
 	case INST_U:
 		s->s_u = 1;
+		rz_strbuf_set(d->d_asm, "unsigned");
 		break;
 	case INST_RTS: rz_strbuf_set(d->d_asm, "rts"); break;
 	}
@@ -120,6 +121,15 @@ static int decode_known(xap_state_t *s, xap_directive_t *d) {
 			op = "st";
 			regn = "XH";
 			break;
+		case 0xb: {
+			int v = get_operand(s, d);
+			if (v < 0) {
+				rz_strbuf_setf(d->d_asm, "enterl #0x%04x", -v);
+			} else {
+				rz_strbuf_setf(d->d_asm, "enter #0x%04x", v);
+			}
+			return 1;
+		}
 		case 0xd:
 			op = "rti";
 			regn = "";
@@ -129,6 +139,15 @@ static int decode_known(xap_state_t *s, xap_directive_t *d) {
 			op = "ld";
 			regn = "XH";
 			break;
+		case 0xf: {
+			int v = get_operand(s, d);
+			if (v < 0) {
+				rz_strbuf_setf(d->d_asm, "leavel #0x%04x", -v);
+			} else {
+				rz_strbuf_setf(d->d_asm, "leave #0x%04x", v);
+			}
+			return 1;
+		}
 		}
 		break;
 
