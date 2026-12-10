@@ -38,10 +38,10 @@ static void bench_malloc_passthrough(const char *title, RzTable *t_out) {
 	void **ptrs = malloc(sizeof(void *) * BENCH_ALLOC_COUNT);
 	RZ_BENCH_RUN(title, t_out, BENCH_ITERATIONS, {
 		for (size_t i = 0; i < BENCH_ALLOC_COUNT; i++) {
-			ptrs[i] = il_alloc_new(il_alloc_stdlib_allocator(), sizes[i % size_count]);
+			ptrs[i] = rz_alloc_new(rz_alloc_stdlib_allocator(), sizes[i % size_count]);
 		}
 		for (size_t i = 0; i < BENCH_ALLOC_COUNT; i++) {
-			il_alloc_free(ptrs[i]);
+			rz_alloc_free(ptrs[i]);
 		}
 	});
 	free(ptrs);
@@ -51,14 +51,14 @@ static void bench_arena_mm(const char *title, RzTable *t_out) {
 	size_t size_count = RZ_ARRAY_SIZE(sizes);
 	void **ptrs = malloc(sizeof(void *) * BENCH_ALLOC_COUNT);
 	RZ_BENCH_RUN(title, t_out, BENCH_ITERATIONS, {
-		ILAlloc *arena = il_alloc_arena_new(IL_ARENA_MODE_MM, BENCH_ARENA_INITIAL_CAPACITY);
+		RzAlloc *arena = rz_alloc_arena_new(RZ_ARENA_MODE_MM, BENCH_ARENA_INITIAL_CAPACITY);
 		for (size_t i = 0; i < BENCH_ALLOC_COUNT; i++) {
-			ptrs[i] = il_alloc_new(arena, sizes[i % size_count]);
+			ptrs[i] = rz_alloc_new(arena, sizes[i % size_count]);
 		}
 		for (size_t i = 0; i < BENCH_ALLOC_COUNT; i++) {
-			il_alloc_free(ptrs[i]);
+			rz_alloc_free(ptrs[i]);
 		}
-		il_alloc_arena_free(arena);
+		rz_alloc_arena_free(arena);
 	});
 	free(ptrs);
 }
@@ -66,11 +66,11 @@ static void bench_arena_mm(const char *title, RzTable *t_out) {
 static void bench_arena_gc(const char *title, RzTable *t_out) {
 	size_t size_count = RZ_ARRAY_SIZE(sizes);
 	RZ_BENCH_RUN(title, t_out, BENCH_ITERATIONS, {
-		ILAlloc *arena = il_alloc_arena_new(IL_ARENA_MODE_GC, BENCH_ARENA_INITIAL_CAPACITY);
+		RzAlloc *arena = rz_alloc_arena_new(RZ_ARENA_MODE_GC, BENCH_ARENA_INITIAL_CAPACITY);
 		for (size_t i = 0; i < BENCH_ALLOC_COUNT; i++) {
-			il_alloc_new(arena, sizes[i % size_count]);
+			rz_alloc_new(arena, sizes[i % size_count]);
 		}
-		il_alloc_arena_free(arena);
+		rz_alloc_arena_free(arena);
 	});
 }
 
