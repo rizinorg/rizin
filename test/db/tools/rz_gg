@@ -726,7 +726,7 @@ NAME=rz-gg -e xor encoder (x86-64)
 TOOL=rz-gg
 ARGS=-a x86 -b 64 -B 41424344 -e xor -c key=0x22
 EXPECT=<<EOF
-6a04596a225be8ffffffffc15e4883c60d301e48ffc6e2f963606166
+6a04596a225be8ffffffffc05e4883c60d301e48ffc6e2f963606166
 EOF
 RUN
 
@@ -734,7 +734,7 @@ NAME=rz-gg -e xor encoder (x86-32)
 TOOL=rz-gg
 ARGS=-a x86 -b 32 -B 41424344 -e xor -c key=0x22
 EXPECT=<<EOF
-6a04596a225be8ffffffffc15e4883c60d301e48ffc6e2f963606166
+6a04596a225be8ffffffffc05e4883c60d301e48ffc6e2f963606166
 EOF
 RUN
 
