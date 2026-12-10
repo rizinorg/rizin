@@ -17,21 +17,21 @@ RUN
 NAME=e- <key>
 FILE=--
 CMDS=<<EOF
-e log.level  # Should be 3
-e log.level=5
+e cfg.seek.histsize  # Should be 63
+e cfg.seek.histsize=128
 
 e analysis.fcnprefix=mtd
 e analysis.fcnprefix
 e- analysis.fcnprefix
 e analysis.fcnprefix
 
-e log.level
+e cfg.seek.histsize
 EOF
 EXPECT=<<EOF
-3
+63
 mtd
 fcn
-5
+128
 EOF
 RUN
 
