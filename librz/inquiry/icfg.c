@@ -593,19 +593,6 @@ static bool apply_fragments(
 	rz_vector_sort(fragments, (RzVectorComparator)frag_cmp_asc, false, NULL);
 	ICFGBlockFragment *frag;
 
-	// All edges from previous blocks have to originate now from
-	// the highest address of all overlaps (the last block with a branch instruction).
-	if (new_from_addr) {
-		*new_from_addr = 0;
-		void **it;
-		rz_pvector_foreach (overlaps, it) {
-			*new_from_addr = RZ_MAX(*new_from_addr, (*(RzIntervalNode **)it)->start);
-		}
-		frag = rz_vector_tail(fragments);
-		*new_from_addr = RZ_MAX(*new_from_addr, frag->addr);
-		*new_from_addr = RZ_MAX(*new_from_addr, new_icfg_node->addr);
-	}
-
 	// Shink blocks or split of shared blocks.
 	rz_vector_foreach (fragments, frag) {
 		if (*new_from_addr) {
@@ -700,7 +687,7 @@ RZ_API bool rz_icfg_add_node(
 	RzPVector /*<RzIntervalNode *>*/ overlaps = { 0 };
 	rz_pvector_init(&overlaps, NULL);
 	rz_interval_tree_all_intersect(&icfg->itv_tree, addr, addr + size_bytes, false, itv_intersect_cb, &overlaps);
-	bool new_node_overlaps = !rz_pvector_empty(&overlaps);
+	bool block_overlaps = !rz_pvector_empty(&overlaps);
 
 	RzIntervalNode *new_itv_node = NULL;
 	bool was_solved = false;
@@ -721,6 +708,7 @@ RZ_API bool rz_icfg_add_node(
 		new_itv_node = rz_interval_tree_insert(&icfg->itv_tree, addr, addr + size_bytes, graph_node);
 	} else {
 		was_solved = true;
+		new_itv_node = rz_interval_tree_node_at(&icfg->itv_tree, addr);
 		icfg_node = rz_graph_node_get_data_mut(graph_node);
 	}
 	if (node_out) {
@@ -729,13 +717,34 @@ RZ_API bool rz_icfg_add_node(
 	if (proc_membership != UT64_MAX && !icfg_proc_memberships_add(icfg_node, proc_membership)) {
 		rz_warn_if_reached();
 	}
+	// All edges from previous blocks have to originate now from
+	// the highest address of all overlaps (the last block with a branch instruction).
+	if (new_from_addr) {
+		*new_from_addr = 0;
+		void **it;
+		rz_pvector_foreach (&overlaps, it) {
+			RzIntervalNode *itvn = *it;
+			if (itvn->end > addr + size_bytes) {
+				// This is the case if the overlapping node is completely unaligned
+				// to the node we try to add here.
+				// So this unaligned block doesn't have a branch instruction
+				// where the new block has one.
+				continue;
+			}
+			*new_from_addr = RZ_MAX(*new_from_addr, (*(RzIntervalNode **)it)->start);
+		}
+		*new_from_addr = RZ_MAX(*new_from_addr, icfg_node->addr);
+	}
 
-	if (new_node_overlaps && !was_solved) {
+	if (block_overlaps && !was_solved) {
 		RzVector fragments;
-		rz_vector_init(&fragments, sizeof(fragments), NULL, NULL);
+		rz_vector_init(&fragments, sizeof(ICFGBlockFragment), NULL, NULL);
 		if (!solve_overlaps(icfg, new_itv_node, &overlaps, &fragments)) {
 			rz_warn_if_reached();
 		}
+		ICFGBlockFragment *frag = rz_vector_tail(&fragments);
+		*new_from_addr = RZ_MAX(*new_from_addr, frag->addr);
+		// Only apply the fragments if the block wasn't solved yet.
 		if (!apply_fragments(icfg, new_itv_node, icfg_node, &overlaps, &fragments, new_from_addr)) {
 			rz_warn_if_reached();
 		}

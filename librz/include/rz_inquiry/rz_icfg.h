@@ -18,6 +18,9 @@ typedef struct rz_icfg_t RzICFG;
 
 /**
  * \brief An iCFG node.
+ * A iCFG node is different to the interpreter blocks in so far,
+ * that there is never an incoming edge jumping within the address
+ * range the node covers.
  */
 typedef struct rz_icfg_node_t RzICFGNode;
 
