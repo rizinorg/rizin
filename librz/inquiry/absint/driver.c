@@ -252,7 +252,7 @@ static RzAbsIntIOReadResult handle_io_request(RzIO *io, const RzAnalysisILContex
 	// TODO: here only memory should be read that can be assumed to be constant!
 	// https://github.com/rizinorg/rizin/issues/6655
 	RzIOMap *map = rz_io_map_get(io, rz_bv_to_ut64(io_req->addr));
-	if (!map || !(map->perm & RZ_PERM_R)) {
+	if (!map || !(map->perm & RZ_PERM_R) || (map->perm & RZ_PERM_W)) {
 		return RZ_ABSINT_IO_READ_RESULT_TOP;
 	}
 	bool ok = rz_il_loadw_into(mem->base_buf, io_req->ld_data, io_req->addr, io_req->n_bits, io_req->big_endian);
