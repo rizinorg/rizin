@@ -8,6 +8,7 @@
 #include <rz_th.h>
 #include <rz_util/rz_intervaltree.h>
 #include <rz_util/rz_log.h>
+#include <rz_util/rz_alloc_tl_temp.h>
 
 /**
  * \file
@@ -74,6 +75,66 @@ typedef enum rz_alloc_type_t {
 typedef struct rz_alloc_t {
 	RzAllocType type;
 } RzAlloc;
+
+static inline RzAlloc *rz_alloc_stdlib_allocator(void) {
+	static const RzAlloc stdlib_allocator = { .type = RZ_ALLOC_TYPE_STDLIB };
+	return (RzAlloc *)&stdlib_allocator;
+}
+
+/**
+ * \brief Ambient, thread-local allocator.
+ *
+ * Lets a caller implicitly hand an allocator down to code that doesn't take
+ * one as an explicit parameter (e.g. opbuilder-style macros), by bracketing
+ * the call(s) that should use it with RZ_ALLOC_SELECT_BEGIN()/_END().
+ *
+ * Nesting is not supported: RZ_ALLOC_SELECT_BEGIN() warns if a selection
+ * is already active, and rejects (with a warning) being passed NULL - it
+ * only ever selects a real allocator; use RZ_ALLOC_SELECT_END() to clear a
+ * selection instead. RZ_ALLOC_SELECT_END() takes the same allocator passed
+ * to the matching _BEGIN() and warns if it doesn't match what's currently
+ * selected.
+ */
+extern RZ_ALLOC_TH_LOCAL RzAlloc *rz_alloc_ambient_allocator;
+
+/**
+ * Select `alloc` as the ambient allocator for the call(s) that follow.
+ */
+#define RZ_ALLOC_SELECT_BEGIN(alloc) rz_alloc_select_begin(alloc)
+
+/**
+ * End the selection started by the matching RZ_ALLOC_SELECT_BEGIN(alloc).
+ */
+#define RZ_ALLOC_SELECT_END(alloc)   rz_alloc_select_end(alloc)
+
+/**
+ * Get the currently-selected ambient allocator (see RZ_ALLOC_SELECT_BEGIN()).
+ */
+#define RZ_ALLOC_GET_SELECTED()      rz_alloc_selected_get()
+
+static inline void rz_alloc_select_begin(RzAlloc *alloc) {
+	if (RZ_UNLIKELY(!alloc)) {
+		RZ_LOG_WARN("rz_alloc_select_begin: selecting NULL is not valid; use RZ_ALLOC_SELECT_END() to clear a selection\n");
+		return;
+	}
+	if (RZ_UNLIKELY(rz_alloc_ambient_allocator)) {
+		RZ_LOG_WARN("rz_alloc_select_begin: overwriting already-selected allocator %p with %p (missing RZ_ALLOC_SELECT_END()?)\n",
+			rz_alloc_ambient_allocator, alloc);
+	}
+	rz_alloc_ambient_allocator = alloc;
+}
+
+static inline void rz_alloc_select_end(RzAlloc *alloc) {
+	if (RZ_UNLIKELY(rz_alloc_ambient_allocator != alloc)) {
+		RZ_LOG_WARN("rz_alloc_select_end: expected selected allocator %p, got %p (mismatched RZ_ALLOC_SELECT_BEGIN()/_END()?)\n",
+			alloc, rz_alloc_ambient_allocator);
+	}
+	return rz_alloc_ambient_allocator = NULL;
+}
+
+static inline RzAlloc *rz_alloc_selected_get(void) {
+	return rz_alloc_ambient_allocator ? rz_alloc_ambient_allocator : rz_alloc_stdlib_allocator();
+}
 
 typedef struct rz_arena_chunk_t {
 	void *arena; ///< pointer back to the arena
@@ -211,11 +272,6 @@ static inline void rz_arena_chunk_free(RzArenaChunk *chunk) {
 	}
 	free(chunk);
 	rz_alloc_arena_free((RzAlloc *)arena);
-}
-
-static inline RzAlloc *rz_alloc_stdlib_allocator(void) {
-	static const RzAlloc stdlib_allocator = { .type = RZ_ALLOC_TYPE_STDLIB };
-	return (RzAlloc *)&stdlib_allocator;
 }
 
 // Allocate a memory block via a custom allocator `alloc`
