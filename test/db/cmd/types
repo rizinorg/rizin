@@ -910,6 +910,24 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=tp at address 0
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+wx 2a000000
+tp int 0
+tp int 0x0
+tp int 1-1
+tpj int 0
+EOF
+EXPECT=<<EOF
+0x00000000 : int = 42 [LE]
+0x00000000 : int = 42 [LE]
+0x00000000 : int = 42 [LE]
+[{"name":"int","type":"signed","size":4,"offset":0,"endian":"little","value":42}]
+EOF
+RUN
+
 NAME=tp union
 FILE==
 CMDS=<<EOF
