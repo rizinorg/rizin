@@ -265,7 +265,7 @@ RZ_API bool rz_absint_add_result_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNU
 	bool success = true;
 	RzAbsIntBlock *block;
 	RzIntervalTreeIter it;
-	rz_interval_tree_foreach (&res->blocks, it, block) {
+	rz_interval_tree_foreach_prev (&res->blocks, it, block) {
 		ut64 start = rz_absint_block_get_start(block);
 		ut64 end_excl = rz_absint_block_get_end(block) + 1;
 		ut64 new_shared_block_addr = UT64_MAX;
