@@ -175,6 +175,14 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i_cb(RZ_BORROW RzConfig *cfg, const
 	return rz_config_node_get(cfg, name);
 }
 
+RZ_API RZ_BORROW RzConfigNode *rz_config_set_init_i_cb(RZ_BORROW RzConfig *cfg, const char *name, st64 init_ivalue, RzConfigCallback cb) {
+	RzConfigNode *node = rz_config_set_i_cb(cfg, name, init_ivalue, cb);
+	if (node) {
+		node->init_i_value = init_ivalue;
+	}
+	return node;
+}
+
 static bool __is_true_or_false(const char *s) {
 	return s && (!rz_str_casecmp(s, "true") || !rz_str_casecmp(s, "false"));
 }

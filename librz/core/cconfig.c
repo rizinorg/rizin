@@ -2841,7 +2841,8 @@ static bool var_validator_int_positive(void *user, const void *value) {
 #include "config/cconfig_elf.c"
 #include "config/cconfig_esil.c"
 
-#define rz_config_set use_rz_config_set_init_or_SETPREF
+#define rz_config_set_i_cb use_rz_config_set_init_i_cb_or_NODEICB
+#define rz_config_set      use_rz_config_set_init_or_SETPREF
 
 RZ_API int rz_core_config_init(RzCore *core) {
 	int i;
@@ -3775,6 +3776,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	return true;
 }
 
+#undef rz_config_set_i_cb
 #undef rz_config_set
 
 RZ_API void rz_core_parse_rizinrc(RzCore *r) {

@@ -21,14 +21,14 @@ RZ_LIB_VERSION_HEADER(rz_config);
 #define CN_RO   0x000010
 
 #define NODECB(w, x, y)     rz_config_set_cb(cfg, w, x, y)
-#define NODEICB(w, x, y)    rz_config_set_i_cb(cfg, w, x, y)
+#define NODEICB(w, x, y)    rz_config_set_init_i_cb(cfg, w, x, y)
 #define SETDESC(x, y)       rz_config_node_desc(x, y)
 #define SETDESCDEF(x, y, z) rz_config_node_desc_default(x, y, z)
 #define SETOPTIONS(x, ...)  set_options(x, __VA_ARGS__)
 // Note that the initial value (2nd param) can be evaluated twice
 #define SETI(x, y, z)      SETDESCDEF(rz_config_set_i(cfg, x, y), z, #y)
 #define SETB(x, y, z)      SETDESCDEF(rz_config_set_b(cfg, x, y), z, #y)
-#define SETICB(w, x, y, z) SETDESCDEF(NODEICB(w, x, y), z, #x)
+#define SETICB(w, x, y, z) SETDESC(NODEICB(w, x, y), z)
 #define SETPREF(x, y, z)   SETDESC(rz_config_set_init(cfg, x, y), z)
 #define SETCB(w, x, y, z)  SETDESCDEF(NODECB(w, x, y), z, x)
 #define SETBPREF(x, y, z)  SETDESCDEF(NODECB(x, y, boolify_var_cb), z, y)
@@ -46,6 +46,7 @@ typedef struct rz_config_node_t {
 	RzConfigCallback setter;
 	char *desc;
 	const char *init_value;
+	ut64 init_i_value;
 	RzSetS *options;
 } RzConfigNode;
 
@@ -206,6 +207,7 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i(RZ_BORROW RzConfig *cfg, RZ_NONNU
 RZ_API RZ_BORROW RzConfigNode *rz_config_set_b(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name, bool value);
 RZ_API RZ_BORROW RzConfigNode *rz_config_set_cb(RZ_BORROW RzConfig *cfg, const char *name, const char *value, bool (*callback)(void *user, void *data));
 RZ_API RZ_BORROW RzConfigNode *rz_config_set_i_cb(RZ_BORROW RzConfig *cfg, const char *name, st64 ivalue, bool (*callback)(void *user, void *data));
+RZ_API RZ_BORROW RzConfigNode *rz_config_set_init_i_cb(RZ_BORROW RzConfig *cfg, const char *name, st64 init_ivalue, bool (*callback)(void *user, void *data));
 RZ_API RZ_BORROW RzConfigNode *rz_config_set(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name, const char *value);
 RZ_API RZ_BORROW RzConfigNode *rz_config_set_init(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name, const char *init_value);
 RZ_API ut64 rz_config_get_i(RzConfig *cfg, RZ_NONNULL const char *name);

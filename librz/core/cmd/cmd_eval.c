@@ -574,11 +574,10 @@ RZ_IPI RzCmdStatus rz_eval_reset_handler(RzCore *core, int argc, const char **ar
 			RZ_LOG_ERROR("core: e- <key> is not supported for config var '%s'\n", key);
 			return RZ_CMD_STATUS_ERROR;
 		} else {
-			if (entry->node.init_value) {
-				rz_config_set(core->config, key, entry->node.init_value);
+			if (rz_config_node_is_int(&entry->node)) {
+				rz_config_set_i(core->config, key, entry->node.init_i_value);
 			} else {
-				// nonsensical
-				RZ_LOG_WARN("core: No initial value for config var '%s'\n", key);
+				rz_config_set(core->config, key, entry->node.init_value);
 			}
 			return RZ_CMD_STATUS_OK;
 		}
