@@ -88,7 +88,7 @@ void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	free(bin->resource_directory);
 	PE_(free_security_directory)(bin->security_directory);
 	free(bin->delay_import_directory);
-	bin_pe_dotnet_destroy_clr(bin->clr);
+	rz_bin_dotnet_free(bin->clr);
 	free(bin->tls_directory);
 	free(bin->sections);
 	free(bin->authentihash);

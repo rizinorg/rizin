@@ -440,6 +440,13 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 		rz_structured_data_map_add_unsigned(image, "Size", bin->nt_headers->optional_header.DataDirectory[i].Size, false);
 	}
 
+	if (bin->clr) {
+		RzStructuredData *clr_sd = rz_bin_dotnet_to_structure(bin->clr);
+		if (clr_sd) {
+			rz_structured_data_map_add(pe64, "CLR", clr_sd);
+		}
+	}
+
 	return info;
 }
 

@@ -170,14 +170,14 @@ struct rz_bin_pemixed_obj_t *rz_bin_pemixed_from_bytes_new(const ut8 *buf, ut64 
 		PE_(rz_bin_pe_free)(pe_bin);
 		return rz_bin_pemixed_free(bin);
 	}
-	if (!pe_bin->clr || !pe_bin->clr->header) {
+	if (!pe_bin->clr) {
 		PE_(rz_bin_pe_free)(pe_bin);
 		return rz_bin_pemixed_free(bin);
 	}
 	// check if binary only contains managed code
 	// check implemented here cuz we need to intialize
 	// the pe header to access the clr hdr
-	if (check_il_only(pe_bin->clr->header->Flags)) {
+	if (check_il_only(pe_bin->clr->header.flags)) {
 		PE_(rz_bin_pe_free)(pe_bin);
 		return rz_bin_pemixed_free(bin);
 	}
