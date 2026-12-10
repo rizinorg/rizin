@@ -105,12 +105,10 @@ bool test_egg_filter_c_assembly_x86_elf(void) {
 		"\tcall\tget_pc_thunk.bx2\n"
 		"\tleaq\tsize_buf(%rip), %rsi # cfi comment get_pc_thunk.bx\n"
 		"\tcall\tfoo # ___main\n"
-		"\tcall\tfoo ; ___main\n"
 		"\tcall\tfoo // ___main\n"
 		"\tcall\tfoo, \"a\\\"___main\"\n"
 		"\t.ident\t\"a\\\"get_pc_thunk.bx\"\n"
 		"\t.ident\t\"a\\\\\" get_pc_thunk.bx\n"
-		"\tnop ; get_pc_thunk.bx\n"
 		"\tnop // get_pc_thunk.bx\n"
 		".zero_label:\n"
 		"zeroing:\n"
@@ -137,12 +135,10 @@ bool test_egg_filter_c_assembly_x86_elf(void) {
 		"\tcall\tget_pc_thunk.bx2\n"
 		"\tleaq\tsize_buf(%rip), %rsi # cfi comment get_pc_thunk.bx\n"
 		"\tcall\tfoo # ___main\n"
-		"\tcall\tfoo ; ___main\n"
 		"\tcall\tfoo // ___main\n"
 		"\tcall\tfoo, \"a\\\"___main\"\n"
 		"\t.ident\t\"a\\\"get_pc_thunk.bx\"\n"
 		"\t.ident\t\"a\\\\\" __getesp__\n"
-		"\tnop ; get_pc_thunk.bx\n"
 		"\tnop // get_pc_thunk.bx\n"
 		".zero_label:\n"
 		"zeroing:\n";
@@ -152,7 +148,8 @@ bool test_egg_filter_c_assembly_x86_elf(void) {
 }
 
 bool test_egg_filter_c_assembly_formats_and_arches(void) {
-	// Mach-O (darwin) section folding: folds __TEXT/* and .cstring, does NOT fold ELF .rodata.
+	// Mach-O (darwin) section folding and `;` comment syntax: folds __TEXT/* and .cstring,
+	// does NOT fold ELF .rodata, and treats `;` as a comment delimiter.
 	const char *macho_in =
 		"\t.cstring\n"
 		"\t.rodata\n"
@@ -171,7 +168,11 @@ bool test_egg_filter_c_assembly_formats_and_arches(void) {
 		"\t.section\t__TEXT,__literal_foo\n"
 		"\t.section\t__TEXT,__literal\n"
 		"\t.section\t__TEXT\n"
-		"\t.section\t__TEXT foo\n";
+		"\t.section\t__TEXT foo\n"
+		"\tcall\tfoo ; ___main\n"
+		"\tnop ; get_pc_thunk.bx\n"
+		"; semi .zero 4\n"
+		"lbl_s: ; .zero 4\n";
 	char *macho_out = rz_egg_filter_c_assembly(macho_in, "x86", "darwin");
 	mu_assert_notnull(macho_out, "x86/darwin output must not be NULL");
 	const char *macho_expected =
@@ -192,56 +193,151 @@ bool test_egg_filter_c_assembly_formats_and_arches(void) {
 		"\t.section\t__TEXT,__literal_foo\n"
 		"\t.section\t__TEXT,__literal\n"
 		"\t.section\t__TEXT\n"
-		"\t.section\t__TEXT foo\n";
-	mu_assert_streq(macho_out, macho_expected, "Mach-O section rules applied strictly");
+		"\t.section\t__TEXT foo\n"
+		"\tcall\tfoo ; ___main\n"
+		"\tnop ; get_pc_thunk.bx\n"
+		"; semi .zero 4\n"
+		"lbl_s: ; .zero 4\n";
+	mu_assert_streq(macho_out, macho_expected, "Mach-O section and comment rules applied strictly");
 	free(macho_out);
 
-	// PE/COFF (windows) section folding: folds .rdata/.rdata$*/.text$*, not ELF .rodata.
+	// PE/COFF (windows / win32 / w32) section folding and `;` GAS statement separation.
 	const char *pe_in =
 		"\t.rdata\n"
 		"\t.rodata\n"
 		"\t.section\t.rdata,\"dr\"\n"
 		"bar: .section .rdata$zzz\n"
-		"\t.section\t.text$foo\n";
-	char *pe_out = rz_egg_filter_c_assembly(pe_in, "x86", "windows");
-	mu_assert_notnull(pe_out, "x86/windows output must not be NULL");
+		"\t.section\t.text$foo\n"
+		"\tnop; call ___main\n"
+		"baz: .rdata; .asciz \"hi\"\n";
 	const char *pe_expected =
 		"\t.text\n"
 		"\t.rodata\n"
 		"\t.text\n"
 		"bar:\n"
 		"\t.text\n"
-		"\t.text\n";
-	mu_assert_streq(pe_out, pe_expected, "PE/COFF section rules applied strictly");
-	free(pe_out);
+		"\t.text\n"
+		"\tnop\n"
+		"baz:\n"
+		"\t.text\n"
+		".asciz \"hi\"\n";
+	const char *pe_oses[] = { "windows", "win32", "w32" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(pe_oses); i++) {
+		char *pe_out = rz_egg_filter_c_assembly(pe_in, i == 1 ? "x86_64" : "x86", pe_oses[i]);
+		mu_assert_notnull(pe_out, "PE/COFF output must not be NULL");
+		mu_assert_streq(pe_out, pe_expected, "PE/COFF section rules applied strictly");
+		free(pe_out);
+	}
 
-	// ARM/linux: `@` comments, `b`/`bl`/`blx` stubs, no x86 `call` stripping or `get_pc_thunk.bx` rewrite.
+	// ARM32 ELF (linux): `@`, `//`, leading `#` comments; `;` is GAS statement separator;
+	// `b`/`bl`/`blx` stubs; no x86 `call` stripping or `get_pc_thunk.bx` rewrite.
 	const char *arm_in =
 		"\t.section\t.rodata.str1.1,\"aMS\",%progbits,1\n"
 		"main:\n"
 		"\tmov\tr0, #1 @ immediate #1 preserved\n"
 		"\tbl\t___main\n"
 		"\tb\t__alloca\n"
+		"\tblx\t___main\n"
 		"\tbl\thelper @ calls ___main\n"
+		"\tbl\thelper // calls ___main\n"
+		"\tmov\tr0, #1; bl ___main\n"
+		"foo: .rodata; .asciz \"hi\"\n"
 		"\tcall\t___main\n"
 		"\tbl\tget_pc_thunk.bx\n"
 		"@ arm call ___main\n"
 		"lbl_a: @ call ___main\n"
 		"# line-start preprocessor comment\n";
-	char *arm_out = rz_egg_filter_c_assembly(arm_in, "arm", "linux");
-	mu_assert_notnull(arm_out, "arm/linux output must not be NULL");
 	const char *arm_expected =
 		"\t.text\n"
 		"main:\n"
 		"\tmov\tr0, #1 @ immediate #1 preserved\n"
 		"\tbl\thelper @ calls ___main\n"
+		"\tbl\thelper // calls ___main\n"
+		"\tmov\tr0, #1\n"
+		"foo:\n"
+		"\t.text\n"
+		".asciz \"hi\"\n"
 		"\tcall\t___main\n"
 		"\tbl\tget_pc_thunk.bx\n"
 		"@ arm call ___main\n"
 		"lbl_a: @ call ___main\n"
 		"# line-start preprocessor comment\n";
-	mu_assert_streq(arm_out, arm_expected, "ARM/ELF rules stay isolated from x86 rules");
-	free(arm_out);
+	const char *arm32_arches[] = { "arm", "arm32" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(arm32_arches); i++) {
+		char *arm_out = rz_egg_filter_c_assembly(arm_in, arm32_arches[i], "linux");
+		mu_assert_notnull(arm_out, "arm32/linux output must not be NULL");
+		mu_assert_streq(arm_out, arm_expected, "ARM32/ELF rules stay isolated from x86 and AArch64");
+		free(arm_out);
+	}
+
+	// ARM32 Mach-O (ios): `;` and `@` and `//` and leading `#` are comments.
+	const char *arm_macho_in =
+		"\t.section\t__TEXT,__cstring;comment\n"
+		"\tbl\thelper ; calls ___main\n"
+		"\tbl\thelper @ calls ___main\n"
+		"\tblx\t___main\n";
+	char *arm_macho_out = rz_egg_filter_c_assembly(arm_macho_in, "arm", "ios");
+	mu_assert_notnull(arm_macho_out, "arm/ios output must not be NULL");
+	const char *arm_macho_expected =
+		"\t.text\n"
+		"\tbl\thelper ; calls ___main\n"
+		"\tbl\thelper @ calls ___main\n";
+	mu_assert_streq(arm_macho_out, arm_macho_expected, "ARM32/Mach-O treats ';' and '@' as comments");
+	free(arm_macho_out);
+
+	// AArch64 ELF (linux): `//` and leading `#` comments, `@` is NOT a comment, `;` separates statements,
+	// `b`/`bl` stubs stripped (`blx` does not exist on AArch64).
+	const char *a64_elf_in =
+		"\t.section\t.rodata.str1.1,\"aMS\",@progbits,1\n"
+		"\t.type\tmain, @function\n"
+		"main:\n"
+		"\tmov\tw0, #1 // immediate #1 preserved\n"
+		"\tbl\t___main\n"
+		"\tbl\t___main@PLT\n"
+		"\tb\t__alloca\n"
+		"\tblx\t___main\n"
+		"\tbl\thelper // calls ___main\n"
+		"\tmov\tx0, #1; bl ___main\n"
+		"foo: .rodata; .asciz \"hi\"\n"
+		"# line-start comment\n";
+	const char *a64_elf_expected =
+		"\t.text\n"
+		"\t.type\tmain, @function\n"
+		"main:\n"
+		"\tmov\tw0, #1 // immediate #1 preserved\n"
+		"\tblx\t___main\n"
+		"\tbl\thelper // calls ___main\n"
+		"\tmov\tx0, #1\n"
+		"foo:\n"
+		"\t.text\n"
+		".asciz \"hi\"\n"
+		"# line-start comment\n";
+	const char *a64_arches[] = { "aarch64", "arm64" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(a64_arches); i++) {
+		char *a64_out = rz_egg_filter_c_assembly(a64_elf_in, a64_arches[i], "linux");
+		mu_assert_notnull(a64_out, "aarch64/linux output must not be NULL");
+		mu_assert_streq(a64_out, a64_elf_expected, "AArch64/ELF rules separate '//' and ';' from ARM32");
+		free(a64_out);
+	}
+
+	// AArch64 Mach-O (darwin): `;`, `//`, and leading `#` are comments; `@` is NOT a comment.
+	const char *a64_macho_in =
+		"\t.section\t__TEXT,__cstring;comment\n"
+		"\tadrp\tx0, _str@PAGE ; page addr\n"
+		"\tbl\thelper ; calls ___main\n"
+		"\tbl\thelper // calls ___main\n"
+		"\tbl\t___main\n"
+		"# line-start comment\n";
+	char *a64_macho_out = rz_egg_filter_c_assembly(a64_macho_in, "arm64", "darwin");
+	mu_assert_notnull(a64_macho_out, "arm64/darwin output must not be NULL");
+	const char *a64_macho_expected =
+		"\t.text\n"
+		"\tadrp\tx0, _str@PAGE ; page addr\n"
+		"\tbl\thelper ; calls ___main\n"
+		"\tbl\thelper // calls ___main\n"
+		"# line-start comment\n";
+	mu_assert_streq(a64_macho_out, a64_macho_expected, "AArch64/Mach-O treats ';' and '//' as comments");
+	free(a64_macho_out);
 
 	// Unsupported architecture or OS fails cleanly with NULL.
 	mu_assert_null(rz_egg_filter_c_assembly("\tnop\n", "mips", "linux"), "unsupported arch returns NULL");
@@ -397,14 +493,59 @@ bool test_egg_filter_c_assembly_labels_and_edge_lines(void) {
 		"   \n"
 		"\t\n"
 		"# hash get_pc_thunk.bx\n"
-		"; semi .zero 4\n"
 		"// slash .rodata\n"
-		"lbl_s: ; .zero 4\n"
 		"lbl_c: // .rodata\n";
 	char *bc_out = rz_egg_filter_c_assembly(blanks_and_comments, "x86", "linux");
 	mu_assert_notnull(bc_out, "blanks and comments output must not be NULL");
 	mu_assert_streq(bc_out, blanks_and_comments, "blank and comment-only lines must be preserved verbatim");
 	free(bc_out);
+
+	// ELF GAS `;` multi-statement lines (statement separator, not comment).
+	const char *semi_input =
+		"nop; call ___main\n"
+		"call ___main; nop\n"
+		"foo: .rodata; .asciz \"hi\"\n"
+		"foo: .section .rodata; .asciz \"a;b\" # keep\n"
+		"\t.asciz\t\"a;b\"\n"
+		"lbl: .zero 16; nop\n"
+		"lbl_s: ; .zero 4\n"
+		"; .zero 4\n"
+		"nop; call __x86.get_pc_thunk.bx\n"
+		"nop; .rodata\n"
+		"nop; lbl: .rodata\n"
+		"nop; lbl2: .zero 8\n"
+		"nop; lbl_end:\n"
+		"nop; # trailing comment\n"
+		"call ___main; .size main, .-main\n";
+	char *semi_out = rz_egg_filter_c_assembly(semi_input, "x86", "linux");
+	mu_assert_notnull(semi_out, "ELF semicolon multi-statement output must not be NULL");
+	const char *semi_expected =
+		"nop\n"
+		"nop\n"
+		"foo:\n"
+		"\t.text\n"
+		".asciz \"hi\"\n"
+		"foo:\n"
+		"\t.text\n"
+		".asciz \"a;b\" # keep\n"
+		"\t.asciz\t\"a;b\"\n"
+		"lbl:\n"
+		"nop\n"
+		"lbl_s:\n"
+		"nop; call __x86.__getesp__\n"
+		"nop\n"
+		"\t.text\n"
+		"nop\n"
+		"lbl:\n"
+		"\t.text\n"
+		"nop\n"
+		"lbl2:\n"
+		"nop\n"
+		"lbl_end:\n"
+		"nop; # trailing comment\n";
+	mu_assert_streq(semi_out, semi_expected,
+		"ELF GAS ';' must split statements rather than act as a comment delimiter");
+	free(semi_out);
 
 	const char *cases[][2] = {
 		{ "\t.rodata", "\t.text" },
@@ -412,6 +553,8 @@ bool test_egg_filter_c_assembly_labels_and_edge_lines(void) {
 		{ "foo: .rodata", "foo:\n\t.text" },
 		{ "lbl: call ___main", "lbl:" },
 		{ "\tcall\t__x86.get_pc_thunk.bx", "\tcall\t__x86.__getesp__" },
+		{ "nop; call ___main", "nop" },
+		{ "foo: .rodata; .asciz \"hi\"", "foo:\n\t.text\n.asciz \"hi\"" },
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
 		char *no_nl_out = rz_egg_filter_c_assembly(cases[i][0], "x86", "linux");
@@ -432,7 +575,11 @@ bool test_egg_compile_c_source_strings(void) {
 	mu_assert_notnull(abs_sflib, "abspath sflib");
 
 	char *prev_sflib = rz_sys_getenv("SFLIBPATH");
+	char *prev_cflags = rz_sys_getenv("CFLAGS");
+	char *prev_ldflags = rz_sys_getenv("LDFLAGS");
 	rz_sys_setenv("SFLIBPATH", abs_sflib);
+	rz_sys_setenv("CFLAGS", NULL);
+	rz_sys_setenv("LDFLAGS", NULL);
 
 	char *tmp_base = rz_file_temp("egg_test");
 	mu_assert_notnull(tmp_base, "temp base path");
@@ -454,7 +601,11 @@ bool test_egg_compile_c_source_strings(void) {
 	rz_path_free(sys_path);
 
 	rz_sys_setenv("SFLIBPATH", prev_sflib);
+	rz_sys_setenv("CFLAGS", prev_cflags);
+	rz_sys_setenv("LDFLAGS", prev_ldflags);
 	free(prev_sflib);
+	free(prev_cflags);
+	free(prev_ldflags);
 	rz_file_rm(tmp_c);
 	rz_file_rm(tmp_base);
 	free(tmp_c);
@@ -486,7 +637,7 @@ bool test_egg_compile_c_source_strings(void) {
 	mu_assert_notnull(elf_buf, "rz_bin_create elf64");
 
 	ut64 elf_len = 0;
-	const ut8 *elf_data = rz_buf_data(elf_buf, &elf_len);
+	const ut8 *elf_data = rz_buf_get_whole_hot_paths(elf_buf, &elf_len);
 	mu_assert_notnull(elf_data, "elf64 data");
 	static const ut8 elf_magic[4] = { 0x7f, 'E', 'L', 'F' };
 	mu_assert_true(elf_len > 4 && !memcmp(elf_data, elf_magic, 4), "valid elf64 magic");
@@ -569,7 +720,7 @@ bool test_egg_core_apis(void) {
 	mu_assert_false(rz_egg_encode(egg, "nonexistent"), "unknown encoder fails");
 	mu_assert_true(rz_egg_encode(egg, "xor"), "xor encode succeeds");
 	ut64 enc_len = 0;
-	const ut8 *enc_data = rz_buf_data(rz_egg_get_bin(egg), &enc_len);
+	const ut8 *enc_data = rz_buf_get_whole_hot_paths(rz_egg_get_bin(egg), &enc_len);
 	mu_assert_eq(enc_len, 28, "xor encoded x86-64 length");
 	static const ut8 expected_tail[4] = { 0x63, 0x60, 0x61, 0x66 };
 	mu_assert_memeq(enc_data + enc_len - 4, expected_tail, 4, "xor encoded payload bytes");
@@ -583,7 +734,7 @@ bool test_egg_core_apis(void) {
 	mu_assert_true(rz_egg_patch_num(egg, 4, 0x1122, 16), "patch u16");
 	rz_egg_finalize(egg);
 	ut64 pad_len = 0;
-	const ut8 *pad_data = rz_buf_data(rz_egg_get_bin(egg), &pad_len);
+	const ut8 *pad_data = rz_buf_get_whole_hot_paths(rz_egg_get_bin(egg), &pad_len);
 	static const ut8 expected_pad[7] = { 0x90, 0x90, 0xde, 0xad, 0x22, 0x11, 0xcc };
 	mu_assert_eq(pad_len, sizeof(expected_pad), "padded+patched length");
 	mu_assert_memeq(pad_data, expected_pad, sizeof(expected_pad), "padded+patched bytes");
@@ -592,7 +743,7 @@ bool test_egg_core_apis(void) {
 	rz_egg_reset(egg);
 	mu_assert_true(rz_egg_pattern(egg, 8), "prepend debruijn pattern");
 	ut64 pat_len = 0;
-	const ut8 *pat_data = rz_buf_data(rz_egg_get_bin(egg), &pat_len);
+	const ut8 *pat_data = rz_buf_get_whole_hot_paths(rz_egg_get_bin(egg), &pat_len);
 	mu_assert_eq(pat_len, 8, "debruijn pattern length");
 	mu_assert_memeq(pat_data, (const ut8 *)"AAABAACA", 8, "debruijn pattern bytes");
 
