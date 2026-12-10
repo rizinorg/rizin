@@ -180,6 +180,7 @@ rz_bin_sources = [
   'format/dex/dex.c',
   'format/dmp/dmp64.c',
   'format/dotnet/dotnet.c',
+  'format/dotnet/dotnet_sig.c',
   'format/ecoff/ecoff.c',
   'format/elf/elf.c',
   'format/elf/elf64.c',
