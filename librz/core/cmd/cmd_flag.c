@@ -659,12 +659,16 @@ RZ_IPI RzCmdStatus rz_flag_tag_list_handler(RzCore *core, int argc, const char *
 	}
 	RzListIter *iter;
 	const char *tag;
-	rz_cmd_state_output_array_start(state);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_o(state->d.pj);
+	}
 	rz_list_foreach (list, iter, tag) {
 		flag_tag_print(core, tag, state);
 	}
 	rz_list_free(list);
-	rz_cmd_state_output_array_end(state);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_end(state->d.pj);
+	}
 	return RZ_CMD_STATUS_OK;
 }
 
