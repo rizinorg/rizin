@@ -740,6 +740,30 @@ bool test_analysis_xrefs_load() {
 	mu_end;
 }
 
+static bool always_invalid_offset(RzIO *io, ut64 offset, int hasperm) {
+	(void)io;
+	(void)offset;
+	(void)hasperm;
+	return false;
+}
+
+bool test_analysis_xrefs_load_unmapped_io() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	analysis->iob.is_valid_offset = always_invalid_offset;
+
+	mu_assert_false(rz_analysis_xrefs_set(analysis, 0x1337, 4242, RZ_ANALYSIS_XREF_TYPE_CALL),
+		"rz_analysis_xrefs_set should still honor is_valid_offset");
+
+	Sdb *db = xrefs_ref_db();
+	bool succ = rz_serialize_analysis_xrefs_load(db, analysis, NULL);
+	mu_assert("load success with unmapped io", succ);
+	mu_assert_eq(rz_analysis_xrefs_count(analysis), 7, "all serialized xrefs loaded despite empty io");
+
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 Sdb *meta_ref_db() {
 	Sdb *db = sdb_new0();
 	Sdb *spaces_db = sdb_ns(db, "spaces", true);
@@ -1517,6 +1541,7 @@ int all_tests() {
 	mu_run_test(test_analysis_var_load);
 	mu_run_test(test_analysis_xrefs_save);
 	mu_run_test(test_analysis_xrefs_load);
+	mu_run_test(test_analysis_xrefs_load_unmapped_io);
 	mu_run_test(test_analysis_meta_save);
 	mu_run_test(test_analysis_meta_load);
 	mu_run_test(test_analysis_hints_save);

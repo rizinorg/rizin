@@ -4675,3 +4675,23 @@ fcn.000000d0 0xd0 [DATA] lea eax, dword [0xd8]
 fcn.000000d0 0xd6 [CODE] jmp eax
 EOF
 RUN
+
+NAME=x86_64 __chkstk register-indirect stack allocation tracking
+FILE=malloc://128
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 57b800200000e8350000004829c4894c24404881c4002000005fc3 @ 0
+wx c3 @ 0x40
+af @ 0
+afvl @ 0
+s 0
+afva
+afvl @ 0
+EOF
+EXPECT=<<EOF
+var int32_t var_1fc8h @ stack - 0x1fc8
+arg int64_t arg1 @ rdi
+var int32_t var_1fc8h @ stack - 0x1fc8
+arg int64_t arg1 @ rdi
+EOF
+RUN

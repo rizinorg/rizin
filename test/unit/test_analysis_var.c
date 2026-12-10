@@ -643,10 +643,144 @@ static bool test_x86_stack_var_recovery(void) {
 	mu_end;
 }
 
+static bool test_x86_chkstk_stack_delta(void) {
+	// 1. x86-64 MSVC/MinGW/Rust prologue: push rdi; mov eax, 0x2000; call chkstk; sub rsp, rax; mov [rsp+0x40], ecx; add rsp, 0x2000; pop rdi; ret
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 64);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://128", 0, RZ_PERM_RWX, true), "file");
+		// 0x00: 57 (push rdi)
+		// 0x01: b8 00 20 00 00 (mov eax, 0x2000)
+		// 0x06: e8 35 00 00 00 (call 0x40)
+		// 0x0b: 48 29 c4 (sub rsp, rax)
+		// 0x0e: 89 4c 24 40 (mov [rsp+0x40], ecx)
+		// 0x12: 48 81 c4 00 20 00 00 (add rsp, 0x2000)
+		// 0x19: 5f (pop rdi)
+		// 0x1a: c3 (ret)
+		rz_core_cmd0(core, "wx 57b800200000e8350000004829c4894c24404881c4002000005fc3 @ 0");
+		rz_core_cmd0(core, "wx c3 @ 0x40");
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(fcn, "x64 chkstk function");
+		mu_assert_eq(fcn->maxstack, 0x2008, "x64 chkstk maxstack");
+		for (int pass = 0; pass < 2; pass++) {
+			RzAnalysisVar *local = rz_analysis_function_get_stack_var_at(fcn, -0x1fc8);
+			mu_assert_notnull(local, "x64 local var after chkstk");
+			mu_assert_false(rz_analysis_var_is_arg(local), "x64 var is local not arg");
+			mu_assert_null(rz_analysis_function_get_stack_var_at(fcn, 0x38), "no bogus positive arg");
+			assert_sane(core->analysis);
+			if (!pass) {
+				rz_core_cmd0(core, "afva @ 0");
+			}
+		}
+		RzAnalysisBlock *bb = rz_analysis_get_block_at(core->analysis, 0);
+		mu_assert_notnull(bb, "entry bb");
+		rz_analysis_block_analyze_ops(bb);
+		mu_assert_eq(rz_analysis_block_get_sp_at(bb, 0x0e), -0x2008, "block analyze_ops tracks chkstk sp");
+		rz_core_free(core);
+	}
+
+	// 2. x86-32 chkstk prologue: mov eax, 0x1000; call chkstk; sub esp, eax; mov [esp+0x20], ecx; add esp, 0x1000; ret
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 32);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://128", 0, RZ_PERM_RWX, true), "file");
+		// 0x00: b8 00 10 00 00 (mov eax, 0x1000)
+		// 0x05: e8 36 00 00 00 (call 0x40)
+		// 0x0a: 29 c4 (sub esp, eax)
+		// 0x0c: 89 4c 24 20 (mov [esp+0x20], ecx)
+		// 0x10: 81 c4 00 10 00 00 (add esp, 0x1000)
+		// 0x16: c3 (ret)
+		rz_core_cmd0(core, "wx b800100000e83600000029c4894c242081c400100000c3 @ 0");
+		rz_core_cmd0(core, "wx c3 @ 0x40");
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(fcn, "x86-32 chkstk function");
+		mu_assert_eq(fcn->maxstack, 0x1000, "x86-32 chkstk maxstack");
+		RzAnalysisVar *local = rz_analysis_function_get_stack_var_at(fcn, -0xfe0);
+		mu_assert_notnull(local, "x86-32 local var after chkstk");
+		mu_assert_false(rz_analysis_var_is_arg(local), "x86-32 var is local");
+		rz_core_free(core);
+	}
+
+	// 3. Direct mov rax, 0x200; sub rsp, rax (no call) + negative guards (non-chkstk call clobber, small frame across call, overwritten reg)
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 64);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://256", 0, RZ_PERM_RWX, true), "file");
+		// 3a. Direct mov eax, 0x200; sub rsp, rax; mov [rsp+0x10], ecx; ret
+		rz_core_cmd0(core, "wx b8000200004829c4894c2410c3 @ 0");
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *f_direct = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(f_direct, "direct sub rsp, rax fcn");
+		mu_assert_eq(f_direct->maxstack, 0x200, "direct mov+sub maxstack");
+		mu_assert_notnull(rz_analysis_function_get_stack_var_at(f_direct, -0x1f0), "direct local var");
+
+		// 3b. Negative guards:
+		//   mov eax, 0x2000; call 0x80; mov rbx, rax; sub rsp, rax (intervening mov cancels after_call)
+		//   mov eax, 0x100; call 0x80; sub rsp, rax (frame < 0x1000 across call ignored)
+		//   mov ecx, 0x2000; call 0x80; sub rsp, rcx (non-acc reg across call ignored)
+		//   mov eax, 0x2000; xor eax, eax; sub rsp, rax (clobbered reg ignored)
+		//   mov rax, 0x2000; mov eax, ecx; sub rsp, rax (32-bit clobber of 64-bit reg clears tracker)
+		//   mov eax, 0x2000; call 0x80; call 0x80; sub rsp, rax (second call cancels after_call)
+		//   mov eax, 0x20000000; sub rsp, rax (> 256 MiB cap ignored)
+		rz_core_cmd0(core, "wx c3 @ 0xc0");
+		rz_core_cmd0(
+			core,
+			"wx b800200000e8960000004889c34829c4" // mov eax, 0x2000; call 0xc0; mov rbx, rax; sub rsp, rax
+			"b800010000e8860000004829c4" // mov eax, 0x100; call 0xc0; sub rsp, rax
+			"b900200000e8790000004829cc" // mov ecx, 0x2000; call 0xc0; sub rsp, rcx
+			"b80020000031c04829c4" // mov eax, 0x2000; xor eax, eax; sub rsp, rax
+			"48c7c00020000089c84829c4" // mov rax, 0x2000; mov eax, ecx; sub rsp, rax
+			"b800200000e854000000e84f0000004829c4" // mov eax, 0x2000; call 0xc0; call 0xc0; sub rsp, rax
+			"b8000000204829c4" // mov eax, 0x20000000; sub rsp, rax
+			"c3 @ 0x20");
+		rz_core_cmd0(core, "af @ 0x20");
+		RzAnalysisFunction *f_neg = rz_analysis_get_function_at(core->analysis, 0x20);
+		mu_assert_notnull(f_neg, "negative guard fcn");
+		mu_assert_eq(f_neg->maxstack, 0, "none of the guarded sequences should adjust sp");
+
+		// 3c. 64-bit mov rax, 0x2000; call 0xc0; sub rsp, rax; ret
+		rz_core_cmd0(core, "wx 48c7c000200000e8340000004829c4c3 @ 0x80");
+		rz_core_cmd0(core, "af @ 0x80");
+		RzAnalysisFunction *f_rax = rz_analysis_get_function_at(core->analysis, 0x80);
+		mu_assert_notnull(f_rax, "64-bit mov rax chkstk fcn");
+		mu_assert_eq(f_rax->maxstack, 0x2000, "64-bit mov rax chkstk maxstack");
+
+		// Direct API edge cases: NULL track, RZ_STACK_ADDR_INVALID, and 16-bit x86
+		RzAnalysisOp op = { 0 };
+		rz_analysis_op_init(&op);
+		op.stackop = RZ_ANALYSIS_STACK_INC;
+		op.stackptr = 16;
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, -8, NULL), -24, "null track inc");
+		rz_analysis_op_fini(&op);
+
+		rz_analysis_op_init(&op);
+		const ut8 sub_rsp_rax[] = { 0x48, 0x29, 0xc4 };
+		rz_analysis_op(core->analysis, &op, 0, sub_rsp_rax, sizeof(sub_rsp_rax), RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, -8, NULL), -8, "null track non-stackop");
+		RzAnalysisSpTrack sp_track = { .valid = true, .after_call = false, .val = 0x2000, .reg = "rax" };
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, RZ_STACK_ADDR_INVALID, &sp_track), RZ_STACK_ADDR_INVALID, "invalid sp unchanged");
+		rz_config_set_i(core->config, "asm.bits", 16);
+		sp_track = (RzAnalysisSpTrack){ .valid = true, .after_call = false, .val = 0x2000, .reg = "rax" };
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, -8, &sp_track), -8, "16-bit x86 ignored");
+		rz_analysis_op_fini(&op);
+		rz_core_free(core);
+	}
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
 	mu_run_test(test_x86_stack_var_recovery);
+	mu_run_test(test_x86_chkstk_stack_delta);
 #if !ASAN
 	mu_run_test(test_rz_analysis_var);
 #endif
