@@ -2,6 +2,7 @@ subdir('sdb/src')
 
 rz_util_common_sources = [
   'alloc.c',
+  'alloc_i.c',
   'annotated_code.c',
   'ascii_table.c',
   'asn1.c',
