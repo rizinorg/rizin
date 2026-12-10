@@ -94,7 +94,21 @@ static const RzCmdDescDetail history_list_or_exec_details[2];
 static const RzCmdDescDetail cmd_info_query_details[2];
 static const RzCmdDescDetail query_sdb_get_set_details[2];
 static const RzCmdDescDetail plugins_asm_print_details[2];
+static const RzCmdDescDetail open_details[2];
+static const RzCmdDescDetail open_write_details[2];
+static const RzCmdDescDetail open_core_file_details[2];
+static const RzCmdDescDetail open_malloc_details[2];
+static const RzCmdDescDetail open_nobin_details[2];
+static const RzCmdDescDetail reopen_details[2];
+static const RzCmdDescDetail reopen_write_details[2];
+static const RzCmdDescDetail reopen_debug_rzrun_details[2];
+static const RzCmdDescDetail open_arch_bits_details[2];
 static const RzCmdDescDetail open_binary_select_details[2];
+static const RzCmdDescDetail open_maps_map_details[2];
+static const RzCmdDescDetail open_maps_relocate_details[2];
+static const RzCmdDescDetail open_maps_flags_details[2];
+static const RzCmdDescDetail open_maps_flags_global_details[2];
+static const RzCmdDescDetail open_maps_resize_details[2];
 static const RzCmdDescDetail cmd_print_byte_array_details[3];
 static const RzCmdDescDetail pf_details[10];
 static const RzCmdDescDetail print_function_rzil_enriched_details[6];
@@ -14590,6 +14604,14 @@ static const RzCmdDescHelp plugins_demanglers_print_help = {
 static const RzCmdDescHelp o_help = {
 	.summary = "Open files and handle opened files",
 };
+static const RzCmdDescDetailEntry open_Examples_detail_entries[] = {
+	{ .text = "o", .arg_str = " myfile.exe", .comment = "Open myfile.exe in read-only mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_details[] = {
+	{ .name = "Examples", .entries = open_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_args[] = {
 	{
 		.name = "file",
@@ -14613,9 +14635,18 @@ static const RzCmdDescArg open_args[] = {
 };
 static const RzCmdDescHelp open_help = {
 	.summary = "Open <file>",
+	.details = open_details,
 	.args = open_args,
 };
 
+static const RzCmdDescDetailEntry open_write_Examples_detail_entries[] = {
+	{ .text = "o+", .arg_str = " myfile.exe", .comment = "Open myfile.exe in read-write mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_write_details[] = {
+	{ .name = "Examples", .entries = open_write_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_write_args[] = {
 	{
 		.name = "file",
@@ -14639,6 +14670,7 @@ static const RzCmdDescArg open_write_args[] = {
 };
 static const RzCmdDescHelp open_write_help = {
 	.summary = "Open <file> in write mode",
+	.details = open_write_details,
 	.args = open_write_args,
 };
 
@@ -14679,6 +14711,14 @@ static const RzCmdDescHelp open_close_all_help = {
 	.args = open_close_all_args,
 };
 
+static const RzCmdDescDetailEntry open_core_file_Examples_detail_entries[] = {
+	{ .text = "oc", .arg_str = " myfile.exe", .comment = "Close all opened files and open myfile.exe in read-only mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_core_file_details[] = {
+	{ .name = "Examples", .entries = open_core_file_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_core_file_args[] = {
 	{
 		.name = "file",
@@ -14689,9 +14729,18 @@ static const RzCmdDescArg open_core_file_args[] = {
 };
 static const RzCmdDescHelp open_core_file_help = {
 	.summary = "Close all opened files and open <file>, like relaunching rizin",
+	.details = open_core_file_details,
 	.args = open_core_file_args,
 };
 
+static const RzCmdDescDetailEntry open_malloc_Examples_detail_entries[] = {
+	{ .text = "oC", .arg_str = " 100", .comment = "Open malloc://100 with a copy of 100 bytes from the current offset" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_malloc_details[] = {
+	{ .name = "Examples", .entries = open_malloc_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_malloc_args[] = {
 	{
 		.name = "len",
@@ -14703,11 +14752,20 @@ static const RzCmdDescArg open_malloc_args[] = {
 };
 static const RzCmdDescHelp open_malloc_help = {
 	.summary = "Open a 'malloc://<len>' file, copying the bytes from current offset",
+	.details = open_malloc_details,
 	.args = open_malloc_args,
 };
 
 static const RzCmdDescHelp on_help = {
 	.summary = "Open files without parsing binary info",
+};
+static const RzCmdDescDetailEntry open_nobin_Examples_detail_entries[] = {
+	{ .text = "on", .arg_str = " firmware.bin 0x1000 r--", .comment = "Map firmware.bin read-only at 0x1000 without parsing binary info" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_nobin_details[] = {
+	{ .name = "Examples", .entries = open_nobin_Examples_detail_entries },
+	{ 0 },
 };
 static const RzCmdDescArg open_nobin_args[] = {
 	{
@@ -14732,6 +14790,7 @@ static const RzCmdDescArg open_nobin_args[] = {
 };
 static const RzCmdDescHelp open_nobin_help = {
 	.summary = "Open <file> without parsing binary info",
+	.details = open_nobin_details,
 	.args = open_nobin_args,
 };
 
@@ -14764,6 +14823,14 @@ static const RzCmdDescHelp open_nobin_write_help = {
 static const RzCmdDescHelp oo_help = {
 	.summary = "Reopen current file",
 };
+static const RzCmdDescDetailEntry reopen_Examples_detail_entries[] = {
+	{ .text = "oo", .arg_str = " 3", .comment = "Reopen the file with file descriptor 3" },
+	{ 0 },
+};
+static const RzCmdDescDetail reopen_details[] = {
+	{ .name = "Examples", .entries = reopen_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg reopen_args[] = {
 	{
 		.name = "fd",
@@ -14775,9 +14842,18 @@ static const RzCmdDescArg reopen_args[] = {
 };
 static const RzCmdDescHelp reopen_help = {
 	.summary = "Reopen current file or file <fd>",
+	.details = reopen_details,
 	.args = reopen_args,
 };
 
+static const RzCmdDescDetailEntry reopen_write_Examples_detail_entries[] = {
+	{ .text = "oo+", .arg_str = " 3", .comment = "Reopen the file with file descriptor 3 in read-write mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail reopen_write_details[] = {
+	{ .name = "Examples", .entries = reopen_write_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg reopen_write_args[] = {
 	{
 		.name = "fd",
@@ -14789,6 +14865,7 @@ static const RzCmdDescArg reopen_write_args[] = {
 };
 static const RzCmdDescHelp reopen_write_help = {
 	.summary = "Reopen current file or file <fd> in write mode",
+	.details = reopen_write_details,
 	.args = reopen_write_args,
 };
 
@@ -14853,6 +14930,14 @@ static const RzCmdDescHelp reopen_debug_file_help = {
 	.args = reopen_debug_file_args,
 };
 
+static const RzCmdDescDetailEntry reopen_debug_rzrun_Examples_detail_entries[] = {
+	{ .text = "oodr", .arg_str = " stdin=myfile.txt", .comment = "Reopen in debug mode with standard input redirected from myfile.txt" },
+	{ 0 },
+};
+static const RzCmdDescDetail reopen_debug_rzrun_details[] = {
+	{ .name = "Examples", .entries = reopen_debug_rzrun_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg reopen_debug_rzrun_args[] = {
 	{
 		.name = "rz-run-directives",
@@ -14864,6 +14949,7 @@ static const RzCmdDescArg reopen_debug_rzrun_args[] = {
 };
 static const RzCmdDescHelp reopen_debug_rzrun_help = {
 	.summary = "Reopen current file in debug mode with given rz-run directives",
+	.details = reopen_debug_rzrun_details,
 	.args = reopen_debug_rzrun_args,
 };
 
@@ -14929,6 +15015,14 @@ static const RzCmdDescHelp open_list_ascii_help = {
 	.args = open_list_ascii_args,
 };
 
+static const RzCmdDescDetailEntry open_arch_bits_Examples_detail_entries[] = {
+	{ .text = "oa", .arg_str = " arm 64", .comment = "Select the 64-bit ARM architecture for the current file" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_arch_bits_details[] = {
+	{ .name = "Examples", .entries = open_arch_bits_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_arch_bits_args[] = {
 	{
 		.name = "arch",
@@ -14950,6 +15044,7 @@ static const RzCmdDescArg open_arch_bits_args[] = {
 };
 static const RzCmdDescHelp open_arch_bits_help = {
 	.summary = "Specify <arch> and <bits> for the file <filename> or the current one if none is specified",
+	.details = open_arch_bits_details,
 	.args = open_arch_bits_args,
 };
 
@@ -15152,6 +15247,14 @@ static const RzCmdDescHelp open_prioritize_next_rotate_help = {
 static const RzCmdDescHelp om_help = {
 	.summary = "Handle IO maps",
 };
+static const RzCmdDescDetailEntry open_maps_map_Examples_detail_entries[] = {
+	{ .text = "om", .arg_str = " 3 0x75000000 0x200 0x200 r--", .comment = "Create a map for file descriptor 3 with vaddr=0x75000000, size=0x200, paddr=0x200 and read-only permissions" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_map_details[] = {
+	{ .name = "Examples", .entries = open_maps_map_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_map_args[] = {
 	{
 		.name = "fd",
@@ -15192,6 +15295,7 @@ static const RzCmdDescArg open_maps_map_args[] = {
 };
 static const RzCmdDescHelp open_maps_map_help = {
 	.summary = "Create a new map",
+	.details = open_maps_map_details,
 	.args = open_maps_map_args,
 };
 
@@ -15205,7 +15309,7 @@ static const RzCmdDescArg open_maps_list_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp open_maps_list_help = {
-	.summary = "List maps of all file descriptor or only the specified <fd>",
+	.summary = "List maps of all file descriptors or only the specified <fd>",
 	.args = open_maps_list_args,
 };
 
@@ -15260,6 +15364,14 @@ static const RzCmdDescHelp open_maps_all_fd_help = {
 	.args = open_maps_all_fd_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_relocate_Examples_detail_entries[] = {
+	{ .text = "omb", .arg_str = " 4 0x200400000", .comment = "Relocate map 4 to virtual address 0x200400000" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_relocate_details[] = {
+	{ .name = "Examples", .entries = open_maps_relocate_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_relocate_args[] = {
 	{
 		.name = "id",
@@ -15276,6 +15388,7 @@ static const RzCmdDescArg open_maps_relocate_args[] = {
 };
 static const RzCmdDescHelp open_maps_relocate_help = {
 	.summary = "Relocate map with corresponding <id> to <addr>",
+	.details = open_maps_relocate_details,
 	.args = open_maps_relocate_args,
 };
 
@@ -15293,6 +15406,14 @@ static const RzCmdDescHelp open_maps_relocate_current_help = {
 	.args = open_maps_relocate_current_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_flags_Examples_detail_entries[] = {
+	{ .text = "omf", .arg_str = " rw 1", .comment = "Set map 1 permissions to read-write, clearing execute permission" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_flags_details[] = {
+	{ .name = "Examples", .entries = open_maps_flags_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_flags_args[] = {
 	{
 		.name = "flags",
@@ -15309,9 +15430,20 @@ static const RzCmdDescArg open_maps_flags_args[] = {
 };
 static const RzCmdDescHelp open_maps_flags_help = {
 	.summary = "Change flags/perms for map with given <id> or current one",
+	.details = open_maps_flags_details,
 	.args = open_maps_flags_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_flags_global_Examples_detail_entries[] = {
+	{ .text = "omfg", .arg_str = " +w", .comment = "Add write permission to all maps, preserving other permissions" },
+	{ .text = "omfg", .arg_str = " -w", .comment = "Remove write permission from all maps, preserving other permissions" },
+	{ .text = "omfg", .arg_str = " r--", .comment = "Set all maps to read-only permissions" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_flags_global_details[] = {
+	{ .name = "Examples", .entries = open_maps_flags_global_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_flags_global_args[] = {
 	{
 		.name = "flags",
@@ -15324,6 +15456,7 @@ static const RzCmdDescArg open_maps_flags_global_args[] = {
 static const RzCmdDescHelp open_maps_flags_global_help = {
 	.summary = "Change flags/perms for all maps",
 	.description = "Update flags of all maps. If <flags> starts with a +, the specified flags are added to the maps. If <flags> starts with a -, the specified flags are removed from the maps. Otherwise, the exact <flags> are set for each map.",
+	.details = open_maps_flags_global_details,
 	.args = open_maps_flags_global_args,
 };
 
@@ -15398,6 +15531,14 @@ static const RzCmdDescHelp open_maps_name_id_del_help = {
 	.args = open_maps_name_id_del_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_resize_Examples_detail_entries[] = {
+	{ .text = "omr", .arg_str = " 4 0x1000", .comment = "Resize map 4 to 0x1000 bytes (4096 bytes)" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_resize_details[] = {
+	{ .name = "Examples", .entries = open_maps_resize_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_resize_args[] = {
 	{
 		.name = "id",
@@ -15414,6 +15555,7 @@ static const RzCmdDescArg open_maps_resize_args[] = {
 };
 static const RzCmdDescHelp open_maps_resize_help = {
 	.summary = "Resize map with corresponding <id>",
+	.details = open_maps_resize_details,
 	.args = open_maps_resize_args,
 };
 
