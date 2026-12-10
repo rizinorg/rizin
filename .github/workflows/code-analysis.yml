@@ -8,6 +8,7 @@ on:
     - 'stable'
     - 'container-*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Automatically cancel any previous workflow on new push.
 concurrency:
@@ -17,6 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
 
     strategy:
       fail-fast: false

@@ -5,6 +5,7 @@ on:
     paths: 
       - 'binrz/man/*.[1-9]'
   pull_request: 
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: 
       - 'binrz/man/*.[1-9]'
 
@@ -16,6 +17,7 @@ concurrency:
 jobs:
   mandoc:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - uses: actions/checkout@v7
       - name: Install mandoc
