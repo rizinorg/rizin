@@ -62,6 +62,7 @@ install_headers(include_files, install_dir: rizin_incdir)
 
 rz_util_files = [
   'rz_util/rz_alloc.h',
+  'rz_util/rz_alloc_i.h',
   'rz_util/rz_annotated_code.h',
   'rz_util/rz_ascii_table.h',
   'rz_util/rz_asn1.h',
@@ -164,7 +165,6 @@ rz_il_definitions_files = [
 install_headers(rz_il_definitions_files, install_dir: join_paths(rizin_incdir, 'rz_il', 'definitions'))
 
 rz_il_files = [
-  'rz_il/rz_il_alloc.h',
   'rz_il/rz_il_opcodes.h',
   'rz_il/rz_il_opbuilder_begin.h',
   'rz_il/rz_il_opbuilder_end.h',

@@ -3,7 +3,7 @@
 
 #include "bench_utils.h"
 #include <rz_util.h>
-#include <rz_il/rz_il_alloc.h>
+#include <rz_util/rz_alloc_i.h>
 
 /**
  * \file bench_il_alloc.c
