@@ -104,6 +104,49 @@
 #define DOTNET_MANIFEST_RESOURCE_PUBLIC          0x0001u
 #define DOTNET_MANIFEST_RESOURCE_PRIVATE         0x0002u
 
+// ECMA-335 II.23.1.16 Element types used in signatures
+#define DOTNET_ELEMENT_TYPE_END         0x00u
+#define DOTNET_ELEMENT_TYPE_VOID        0x01u
+#define DOTNET_ELEMENT_TYPE_BOOLEAN     0x02u
+#define DOTNET_ELEMENT_TYPE_CHAR        0x03u
+#define DOTNET_ELEMENT_TYPE_I1          0x04u
+#define DOTNET_ELEMENT_TYPE_U1          0x05u
+#define DOTNET_ELEMENT_TYPE_I2          0x06u
+#define DOTNET_ELEMENT_TYPE_U2          0x07u
+#define DOTNET_ELEMENT_TYPE_I4          0x08u
+#define DOTNET_ELEMENT_TYPE_U4          0x09u
+#define DOTNET_ELEMENT_TYPE_I8          0x0au
+#define DOTNET_ELEMENT_TYPE_U8          0x0bu
+#define DOTNET_ELEMENT_TYPE_R4          0x0cu
+#define DOTNET_ELEMENT_TYPE_R8          0x0du
+#define DOTNET_ELEMENT_TYPE_STRING      0x0eu
+#define DOTNET_ELEMENT_TYPE_PTR         0x0fu
+#define DOTNET_ELEMENT_TYPE_BYREF       0x10u
+#define DOTNET_ELEMENT_TYPE_VALUETYPE   0x11u
+#define DOTNET_ELEMENT_TYPE_CLASS       0x12u
+#define DOTNET_ELEMENT_TYPE_VAR         0x13u
+#define DOTNET_ELEMENT_TYPE_ARRAY       0x14u
+#define DOTNET_ELEMENT_TYPE_GENERICINST 0x15u
+#define DOTNET_ELEMENT_TYPE_TYPEDBYREF  0x16u
+#define DOTNET_ELEMENT_TYPE_I           0x18u
+#define DOTNET_ELEMENT_TYPE_U           0x19u
+#define DOTNET_ELEMENT_TYPE_FNPTR       0x1bu
+#define DOTNET_ELEMENT_TYPE_OBJECT      0x1cu
+#define DOTNET_ELEMENT_TYPE_SZARRAY     0x1du
+#define DOTNET_ELEMENT_TYPE_MVAR        0x1eu
+#define DOTNET_ELEMENT_TYPE_CMOD_REQD   0x1fu
+#define DOTNET_ELEMENT_TYPE_CMOD_OPT    0x20u
+#define DOTNET_ELEMENT_TYPE_INTERNAL    0x21u
+#define DOTNET_ELEMENT_TYPE_SENTINEL    0x41u
+#define DOTNET_ELEMENT_TYPE_PINNED      0x45u
+
+// ECMA-335 II.23.2 Signature calling conventions
+#define DOTNET_SIG_CALL_CONV_MASK 0x0fu
+#define DOTNET_SIG_FIELD          0x06u
+#define DOTNET_SIG_GENERIC        0x10u
+#define DOTNET_SIG_HASTHIS        0x20u
+#define DOTNET_SIG_EXPLICITTHIS   0x40u
+
 // Metadata token helpers (upper 8 bits = table ID or 0x70 for #US, lower 24 bits = RID / offset)
 #define DOTNET_TOKEN_TABLE(tok)  (((tok) >> 24) & 0xffu)
 #define DOTNET_TOKEN_RID(tok)    ((tok) & 0x00ffffffu)

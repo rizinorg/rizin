@@ -77,6 +77,35 @@ static bool test_dotnet_valid_binaries(void) {
 		mu_assert_notnull(strstr(json, "\"AssemblyRefs\""), "AssemblyRefs key present");
 		free(json);
 
+		// Verify CLR classes and managed entrypoint
+		const RzPVector *classes = rz_bin_object_get_classes(bf->o);
+		mu_assert_notnull(classes, "CLR classes");
+		mu_assert_true(rz_pvector_len(classes) >= 2, "at least 2 TypeDef classes");
+		if (i < 3) {
+			const RzBinAddr *main_addr = rz_bin_object_get_special_symbol(bf->o, RZ_BIN_SPECIAL_SYMBOL_MAIN);
+			mu_assert_notnull(main_addr, "CLR EntryPointToken resolved as MAIN");
+			mu_assert_true(main_addr->vaddr > 0x400000, "valid managed main vaddr");
+		}
+		if (i == 0) {
+			const RzPVector *syms = rz_bin_object_get_symbols(bf->o);
+			bool found_ctor = false;
+			void **sit;
+			rz_pvector_foreach (syms, sit) {
+				RzBinSymbol *sym = *sit;
+				if (sym->name && RZ_STR_EQ(sym->name, "HelloWorld::.ctor")) {
+					mu_assert_true((sym->method_flags & RZ_BIN_METH_CONSTRUCTOR) != 0,
+						"HelloWorld::.ctor symbol has RZ_BIN_METH_CONSTRUCTOR");
+					found_ctor = true;
+				}
+			}
+			mu_assert_true(found_ctor, "HelloWorld::.ctor found in symbols");
+		}
+		const RzPVector *tcs = rz_bin_file_get_trycatch(bf);
+		mu_assert_notnull(tcs, "trycatch vector");
+		if (i == 1 || i == 2) {
+			mu_assert_true(rz_pvector_len(tcs) >= 5, "at least 5 EH clauses");
+		}
+
 		// Verify get_offset bounds checks (RID 0, huge RID, unknown type)
 		mu_assert_neq(bf->o->plugin->get_offset(bf, 'd', 1), UT64_MAX, "valid MethodDef RID 1");
 		mu_assert_eq(bf->o->plugin->get_offset(bf, 'd', 0), UT64_MAX, "RID 0 returns UT64_MAX");
@@ -105,6 +134,7 @@ static bool test_dotnet_non_clr_pe(void) {
 		mu_assert_notnull(bf, "open PE");
 		mu_assert_notnull(bf->o, "bin object");
 		mu_assert_eq(bf->o->plugin->get_offset(bf, 'd', 1), UT64_MAX, "no CLR returns UT64_MAX");
+		mu_assert_eq(rz_pvector_len(rz_bin_file_get_trycatch(bf)), 0, "no CLR trycatch");
 		rz_bin_free(bin);
 		free(data);
 	}

@@ -45,7 +45,10 @@ static RzBinAddr *pe_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
 	if (bf && bf->o && bf->o->bin_obj) {
 		switch (type) {
 		case RZ_BIN_SPECIAL_SYMBOL_MAIN:
-			peaddr = PE_(rz_bin_pe_get_main_vaddr)(bf->o->bin_obj);
+			peaddr = PE_(rz_bin_pe_get_clr_entrypoint)(bf->o->bin_obj);
+			if (!peaddr) {
+				peaddr = PE_(rz_bin_pe_get_main_vaddr)(bf->o->bin_obj);
+			}
 			break;
 		default:
 			break;
@@ -107,6 +110,7 @@ static RzPVector /*<RzBinAddr *>*/ *pe_entries(RzBinFile *bf) {
 	if (!(entry = PE_(rz_bin_pe_get_entrypoint)(bf->o->bin_obj))) {
 		return ret;
 	}
+	ut64 entry0_vaddr = entry->vaddr;
 	if ((ptr = RZ_NEW0(RzBinAddr))) {
 		ptr->paddr = entry->paddr;
 		ptr->vaddr = entry->vaddr;
@@ -117,6 +121,18 @@ static RzPVector /*<RzBinAddr *>*/ *pe_entries(RzBinFile *bf) {
 	free(entry);
 	// get TLS callback addresses
 	add_tls_callbacks(bf, ret);
+
+	// append managed .NET EntryPointToken when present
+	struct rz_bin_pe_addr_t *clr_ep = PE_(rz_bin_pe_get_clr_entrypoint)(bf->o->bin_obj);
+	if (clr_ep && clr_ep->vaddr && clr_ep->vaddr != entry0_vaddr) {
+		if ((ptr = RZ_NEW0(RzBinAddr))) {
+			ptr->paddr = clr_ep->paddr;
+			ptr->vaddr = clr_ep->vaddr;
+			ptr->type = RZ_BIN_ENTRY_TYPE_MAIN;
+			rz_pvector_push(ret, ptr);
+		}
+	}
+	free(clr_ep);
 
 	return ret;
 }
@@ -779,6 +795,13 @@ static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
 	}
 
 	return UT64_MAX;
+}
+
+static RzPVector /*<RzBinClass *>*/ *pe_classes(RzBinFile *bf) {
+	if (!bf || !bf->o || !bf->o->bin_obj) {
+		return NULL;
+	}
+	return PE_(rz_bin_pe_get_clr_classes)(bf->o->bin_obj);
 }
 
 static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {
