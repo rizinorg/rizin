@@ -50,8 +50,28 @@ bool test_rz_base16_encode(void) {
 	mu_end;
 }
 
+bool test_rz_base16_decode_dyn_odd(void) {
+	// An odd number of nibbles gets padded: 3 nibbles give 2 bytes plus the NUL.
+	ut8 *dec = rz_base16_decode_dyn("abc", -1);
+	mu_assert_notnull(dec, "decode_dyn odd");
+	mu_assert_memeq(dec, (const ut8 *)"\xab\xc0", 3, "decode_dyn odd bytes and NUL");
+	free(dec);
+	mu_end;
+}
+
+bool test_rz_base16_decode_dyn_len(void) {
+	// Only the first len characters must be decoded.
+	ut8 *dec = rz_base16_decode_dyn("41424344454647484950", 4);
+	mu_assert_notnull(dec, "decode_dyn len");
+	mu_assert_streq((const char *)dec, "AB", "decode_dyn honors len");
+	free(dec);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_base16_decode_dyn);
+	mu_run_test(test_rz_base16_decode_dyn_odd);
+	mu_run_test(test_rz_base16_decode_dyn_len);
 	mu_run_test(test_rz_base16_decode_even);
 	mu_run_test(test_rz_base16_decode_odd);
 	mu_run_test(test_rz_base16_decode_invalid);

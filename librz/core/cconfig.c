@@ -2242,6 +2242,10 @@ static bool cb_segoff(void *user, void *data) {
 static bool cb_seggrn(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
+	if (node->i_value > 63) {
+		RZ_LOG_ERROR("asm.seggrn must be between 0 and 63\n");
+		return false;
+	}
 	rz_asm_set_segment_granularity(core->rasm, node->i_value);
 	rz_analysis_set_segment_granularity(core->analysis, node->i_value);
 	core->print->seggrn = node->i_value;
@@ -2915,6 +2919,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETICB("analysis.sleep", 0, &cb_analysis_sleep, "Sleep N usecs every so often during analysis. Avoid 100% CPU usage");
 	SETCB("analysis.ignbithints", "false", &cb_analysis_ignbithints, "Ignore the ahb hints (only obey asm.bits)");
 	SETBPREF("analysis.calls", "false", "Make basic af analysis walk into calls");
+	SETBPREF("analysis.golang.fcns", "true", "Analyze all recovered sym.go.* functions during Golang recovery");
 	SETBPREF("analysis.autoname", "false", "Speculatively set a name for the functions, may result in some false positives");
 	SETBPREF("analysis.hasnext", "false", "Continue analysis after each function");
 	SETICB("analysis.nonull", 0, &cb_analysis_nonull, "Do not analyze regions of N null bytes");
@@ -3096,6 +3101,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETBPREF("asm.lines.right", "false", "Show lines before opcode instead of offset");
 	SETBPREF("asm.lines.wide", "false", "Put a space between lines");
 	SETBPREF("asm.fcn.signature", "true", "Show function signature in disasm");
+	rz_config_add_bool(cfg, "asm.fcn.signature.location", "Show the location of the arguments in the function signature. If false, it shows each argument on one line.", true);
 	SETBPREF("asm.fcn.size", "false", "Show function size in disasm");
 	SETICB("asm.lines.width", 7, &cb_asmlineswidth, "Number of columns for program flow arrows");
 	SETICB("asm.sub.varmin", 0x100, &cb_asmsubvarmin, "Minimum value to substitute in instructions (asm.sub.var)");
@@ -3736,6 +3742,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	n = NODECB("rzil.step.events.halt_on_exc", "div0,fp_invalid_op", &rzil_halt_on_exec);
 	SETDESC(n, "Enables/disable exceptions the VM should halt if reached.");
 	SETOPTIONS(n, "div0", "fp_div0", "fp_inexact", "fp_underflow", "fp_overflow", "fp_invalid_op", "none", "all", NULL);
+	SETI("rzil.step.max", 0, "Maximum number of steps for aezsu/aezsue (0 = unlimited)");
 
 	/* FLIRT config */
 	SETBPREF("flirt.sig.library", RZ_FLIRT_LIBRARY_NAME_DFL, "FLIRT library name for sig format");

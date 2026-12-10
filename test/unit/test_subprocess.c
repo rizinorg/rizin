@@ -135,6 +135,14 @@ bool test_multi(void) {
 	mu_end;
 }
 
+bool test_sys_cmd_str_empty(void) {
+	char *out = rz_sys_cmd_str("", NULL, NULL);
+	mu_assert_null(out, "empty command must fail");
+	out = rz_sys_cmd_str("  \t ", NULL, NULL);
+	mu_assert_null(out, "blank command must fail");
+	mu_end;
+}
+
 bool test_specialchar_args(void) {
 	rz_subprocess_init();
 	const char *exe_path = get_auxiliary_path("subprocess-multiargs");
@@ -394,6 +402,7 @@ bool all_tests() {
 	mu_run_test(test_env);
 	mu_run_test(test_stdin);
 	mu_run_test(test_multi);
+	mu_run_test(test_sys_cmd_str_empty);
 	mu_run_test(test_specialchar_args);
 	mu_run_test(test_nopipes);
 	mu_run_test(test_stdoutonly);

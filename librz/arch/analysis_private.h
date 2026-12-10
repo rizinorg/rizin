@@ -101,4 +101,24 @@ struct rz_analysis_t {
 	RzInterrupt *intr; ///< Interrupt handler for cancellation and timeouts
 };
 
+RZ_IPI RZ_BORROW RzAnalysisVar *rz_analysis_fcn_sig_arg_var(RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE const char *name, RZ_NULLABLE const RzType *type);
+RZ_IPI RZ_OWN char *rz_analysis_fcn_callable_with_location(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn,
+	RZ_NONNULL const RzCallable *callable, RZ_NONNULL RZ_OUT RzPVector /*<RzAnalysisVar *>*/ *shown);
+
+/** A PA-RISC branch linking to its own return address saves the PC for PIC code. */
+static inline void analysis_resolve_hppa_pc_link(const RzAnalysis *analysis, RzAnalysisOp *op) {
+	if (op->type == RZ_ANALYSIS_OP_TYPE_CALL && op->jump != UT64_MAX && op->jump == op->fail &&
+		analysis->cur && RZ_STR_EQ(analysis->cur->arch, "hppa")) {
+		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->fail = UT64_MAX;
+	}
+}
+
+static inline bool analysis_is_x86_32_or_64(const RzAnalysis *a) {
+	return a && a->cur && RZ_STR_EQ(a->cur->arch, "x86") && a->bits != 16;
+}
+
+RZ_IPI RZ_OWN RzAnalysisSwitchOp *rz_analysis_hppa_switch(RZ_NONNULL RzAnalysis *analysis, ut64 addr, ut32 bv);
+RZ_IPI bool rz_analysis_xrefs_set_raw(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type);
+
 #endif // RZ_ANALYSIS_PRIVATE_H

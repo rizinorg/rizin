@@ -28,6 +28,13 @@ typedef enum {
 } EvalResult;
 
 /**
+ * Runs of a repeat's body in a row while its condition stays true. Past them
+ * the condition is taken as unknown: a loop the code never leaves, such as one
+ * polling memory, which is not modelled, would run forever otherwise.
+ */
+#define REPEAT_RUNS_MAX 0x1000
+
+/**
  * \brief Adds a comment to \p addr.
  * If there is already a comment at this address \p cmt will be appended to it.
  */
@@ -81,10 +88,10 @@ RZ_API RZ_OWN RzAbsIntInstance *rz_absint_instance_new(RzAnalysis *analysis, RZ_
 	}
 	for (size_t i = 0; i < il_ctx->reg_binding->regs_count; i++) {
 		const char *rname = il_ctx->reg_binding->regs[i].name;
-		ut64 djb2_reg_hash = rz_str_djb2_hash(rname);
-		if (!ht_up_insert(inst->var_name_hashes, djb2_reg_hash, rz_str_dup(rname))) {
-			RZ_LOG_ERROR("DJB2 hash collision of the register name %s. DJB2 hash = 0x%" PFMT64x "\n",
-				rname, djb2_reg_hash);
+		ut64 reg_hash = rz_il_var_name_hash(rname);
+		if (!ht_up_insert(inst->var_name_hashes, reg_hash, rz_str_dup(rname))) {
+			RZ_LOG_ERROR("Hash collision of the register name %s. Hash = 0x%" PFMT64x "\n",
+				rname, reg_hash);
 			goto err_var_name_hashes;
 		}
 	}
@@ -223,9 +230,6 @@ static void write_var_to_state(RzAbsIntInstance *inst,
 		break;
 	case RZ_IL_VAR_KIND_LOCAL:
 		ht_vals = astate->locals;
-		break;
-	case RZ_IL_VAR_KIND_LOCAL_PURE:
-		ht_vals = astate->lets;
 		break;
 	}
 	RzAbsIntVal *av = ht_up_find(ht_vals, var_id, NULL);
@@ -395,32 +399,79 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		break;
 	}
 	case RZ_IL_OP_LET: {
+		const RzAbsIntValueDomain *dom = val_domain(ctx->inst);
+		HtUP *lets = ctx->astate->lets;
 		ut64 vhash = pure->op.let.hash;
 		EVAL_SUB_OR_RETURN(pure->op.let.exp, out);
-		write_var_to_state(ctx->inst, ctx->astate, RZ_IL_VAR_KIND_LOCAL_PURE, vhash, out);
-		EVAL_SUB_OR_RETURN(pure->op.let.body, out);
-		// No need to free the LET variable.
-		// It is simply overwritten next time.
+
+		// Bind the variable for the duration of the body.
+		// The values in the table are heap allocated, so bound stays valid
+		// even if LETs nested in the body insert new names into the table.
+		RzAbsIntVal *new = dom->val_new_top();
+		if (!new) {
+			goto map_to_top;
+		}
+		RzAbsIntVal *bound = ht_up_find(lets, vhash, NULL);
+		RzAbsIntVal *shadowed = NULL;
+		if (bound) {
+			// The name is already bound, e.g. by an enclosing LET.
+			// Save that value, it must be visible again after the body.
+			shadowed = new;
+			dom->copy(shadowed, bound);
+		} else {
+			bound = new;
+			if (!ht_up_insert(lets, vhash, bound)) {
+				dom->val_free(bound);
+				goto map_to_top;
+			}
+		}
+		dom->copy(bound, out);
+
+		EvalResult body_res = eval_pure(ctx, pure->op.let.body, out);
+
+		// Leave the scope, the table must look exactly like before the LET.
+		if (shadowed) {
+			dom->copy(bound, shadowed);
+			dom->val_free(shadowed);
+		} else {
+			// Unbound names are removed again instead of being kept for reuse,
+			// otherwise every clone of the state would also clone these dead values.
+			ht_up_delete(lets, vhash);
+			dom->val_free(bound);
+		}
+
+		if (RZ_UNLIKELY(body_res == EVAL_RESULT_BREAK)) {
+			return EVAL_RESULT_BREAK;
+		}
+		if (RZ_UNLIKELY(body_res != EVAL_RESULT_OK)) {
+			RZ_LOG_ERROR("eval_pure failed to evaluate pure->op.let.body\n");
+			goto map_to_top;
+		}
 		break;
 	}
 	case RZ_IL_OP_ITE: {
 		EVAL_SUB_OR_RETURN(pure->op.ite.condition, out);
-		RzBitVector cond_bv;
-		rz_bv_init(&cond_bv, 64);
-		if (!val_domain(ctx->inst)->to_concrete_const(out, &cond_bv)) {
-			// Can't decide which pure to evaluate.
-			// TODO: must eval both and join instead!
-			rz_bv_fini(&cond_bv);
-			goto map_to_top;
-		}
-		bool cond_bool = !rz_bv_is_zero_vector(&cond_bv);
-		rz_bv_fini(&cond_bv);
-
-		// TODO: eval both if top
-		if (cond_bool) {
+		bool may_be_true = val_domain(ctx->inst)->may_be_bool(out, true);
+		bool may_be_false = val_domain(ctx->inst)->may_be_bool(out, false);
+		if (may_be_true && !may_be_false) {
+			// the condition is definitely true
 			EVAL_SUB_OR_RETURN(pure->op.ite.x, out);
-		} else {
+		} else if (may_be_false && !may_be_true) {
+			// the condition is definitely false
 			EVAL_SUB_OR_RETURN(pure->op.ite.y, out);
+		} else {
+			// Can't decide which pure to evaluate
+			// Must eval both and join, as the TOP condition may concretize to either true or false
+			EVAL_SUB_OR_RETURN(pure->op.ite.x, out);
+			// false arm
+			RzAbsIntVal *another = val_domain(ctx->inst)->val_new_top();
+			if (!another) {
+				goto map_to_top;
+			}
+			EVAL_SUB_OR_RETURN_CLEANUP(pure->op.ite.y, another, { val_domain(ctx->inst)->val_free(another); });
+
+			val_domain(ctx->inst)->join(out, another);
+			val_domain(ctx->inst)->val_free(another);
 		}
 		break;
 	}
@@ -627,6 +678,52 @@ static void eval_call(RzAbsIntRunContext *ctx) {
 	rz_iterator_fini(&it);
 }
 
+// Set every variable \p effect may write to top. Returns false when \p effect
+// holds a store: the memory it may write would need to be set to top as well,
+// which is not done as long as memory is not modelled.
+static bool set_written_vars_to_top(RzAbsIntRunContext *ctx, const RzILOpEffect *effect) {
+	if (!effect) {
+		return true;
+	}
+	bool all = true;
+	switch (effect->code) {
+	case RZ_IL_OP_SET: {
+		RzAbsIntVal *top = val_domain(ctx->inst)->val_new_top();
+		if (!top) {
+			break;
+		}
+		RzILVarKind kind = effect->op.set.is_local ? RZ_IL_VAR_KIND_LOCAL : RZ_IL_VAR_KIND_GLOBAL;
+		write_var_to_state(ctx->inst, ctx->astate, kind, effect->op.set.hash, top);
+		val_domain(ctx->inst)->val_free(top);
+		break;
+	}
+	case RZ_IL_OP_SEQ:
+		all = set_written_vars_to_top(ctx, effect->op.seq.x);
+		all = set_written_vars_to_top(ctx, effect->op.seq.y) && all;
+		break;
+	case RZ_IL_OP_BRANCH:
+		all = set_written_vars_to_top(ctx, effect->op.branch.true_eff);
+		all = set_written_vars_to_top(ctx, effect->op.branch.false_eff) && all;
+		break;
+	case RZ_IL_OP_REPEAT:
+		all = set_written_vars_to_top(ctx, effect->op.repeat.data_eff);
+		break;
+	case RZ_IL_OP_BLK:
+		all = set_written_vars_to_top(ctx, effect->op.blk.data_eff);
+		all = set_written_vars_to_top(ctx, effect->op.blk.ctrl_eff) && all;
+		break;
+	case RZ_IL_OP_STORE:
+	case RZ_IL_OP_STOREW:
+		// TODO: set what it may store to top, with memory abstractions.
+		// See: https://github.com/rizinorg/rizin/issues/6749
+		all = false;
+		break;
+	default:
+		break;
+	}
+	return all;
+}
+
 static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effect, size_t insn_pkt_size) {
 	rz_return_val_if_fail(ctx->astate->pc_state == RZ_ABSINT_PC_CONST, EVAL_RESULT_ERROR);
 #define EVAL_SUB_OR_RETURN_CLEANUP(op, cleanup_local) \
@@ -806,9 +903,30 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		rz_bv_fini(&st_addr_bv);
 		break;
 	}
+	case RZ_IL_OP_REPEAT:
+		for (size_t runs = 0;; runs++) {
+			EVAL_PURE_OR_RETURN(effect->op.repeat.condition);
+			bool may_be_true = val_domain(ctx->inst)->may_be_bool(eval_out, true);
+			bool may_be_false = val_domain(ctx->inst)->may_be_bool(eval_out, false);
+			val_domain(ctx->inst)->val_free(eval_out);
+			eval_out = NULL;
+			if (!may_be_true) {
+				break;
+			}
+			if (may_be_false || runs == REPEAT_RUNS_MAX) {
+				// The body may run any number of times more. It holds data
+				// effects only, so setting what it writes to top covers them all.
+				bool all = set_written_vars_to_top(ctx, effect->op.repeat.data_eff);
+				if (interp_is_analyzing(ctx) && !all) {
+					RZ_LOG_WARN("The repeat at 0x%" PFMT64x " stores to memory, which is not set to top: memory is not modelled yet.\n", ctx->insn_addr);
+				}
+				break;
+			}
+			EVAL_SUB_OR_RETURN(effect->op.repeat.data_eff);
+		}
+		break;
 	case RZ_IL_OP_GOTO:
 	case RZ_IL_OP_BLK:
-	case RZ_IL_OP_REPEAT:
 		RZ_LOG_WARN("Unhandled effect %" PFMT32d "\n", effect->code);
 		// Ignore for now.
 		break;

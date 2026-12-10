@@ -1,5 +1,6 @@
 if get_option('enable_tests')
   test_conf_data = configuration_data()
+  test_conf_data.set10('TEST_HAVE_RISCV_CS', 'riscv_cs' in arch_plugins.get('list'))
   test_conf_data.set_quoted('TEST_BUILD_TYPES_DIR', fs.as_posix(types_build_dir))
   test_config_h = configure_file(
     input: 'test_config.h.in',
@@ -20,6 +21,7 @@ if get_option('enable_tests')
     'analysis_h8300',
     'analysis_hints',
     'analysis_meta',
+    'analysis_prelude',
     'analysis_var',
     'analysis_xrefs',
     'annotated_code',
@@ -29,7 +31,9 @@ if get_option('enable_tests')
     'base64',
     'base85',
     'big',
+    'bin_c166',
     'bin_lines',
+    'bin_cf_dict',
     'bin_mach0',
     'bitvector',
     'bits',
@@ -64,8 +68,10 @@ if get_option('enable_tests')
     'debug_session',
     'diff',
     'ebcdic',
+    'egg_plugins',
     'endian',
     'encodings',
+    'egg_lang',
     'event',
     'file',
     'flags',
@@ -98,11 +104,13 @@ if get_option('enable_tests')
     'list',
     'log',
     'lzma',
+    'magic',
     'math',
     'mutual_info',
     'mem',
     'ovf',
     'parse',
+    'pdb',
     'pf',
     'pj',
     'rbtree',
@@ -132,7 +140,9 @@ if get_option('enable_tests')
     'sparse',
     'stack',
     'str',
+    'c6x_decode',
     'c6x_packet',
+    'c6x_il',
     'strbuf',
     'structured_data',
     'str_search',
@@ -147,13 +157,14 @@ if get_option('enable_tests')
     'trie',
     'type',
     'uleb128',
+    'unicode',
     'unum',
     'util',
     'vector',
     'yank',
   ]
 
-  if capstone_dep.type_name() == 'internal'
+  if not use_system_capstone
     tests += ['analysis_op', 'analysis_m68k']
   endif
 

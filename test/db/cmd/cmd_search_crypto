@@ -389,8 +389,6 @@ RUN
 NAME=search crypto dump
 FILE=bins/other/pkcs8.keys.bin
 CMDS=<<EOF
-# ml-dsa-87 exceeds the default chunk size
-e search.chunk=0x4000
 /cmt
 b 0x4000
 echo alg-ml-kem-512
@@ -931,5 +929,203 @@ PrivateKeyInfo:
     73 ef f3 e8 e7 f8 f1 38 72 20 8d f4 ff 1c 71 62 s......8r ....qb
     75 e5 b6                                        u.
 
+EOF
+RUN
+
+NAME=search crypto constants in kaputty.exe
+FILE=bins/pe/kaputty.exe
+CMDS=<<EOF
+/cm constants
+/cmj constants
+EOF
+EXPECT=<<EOF
+0x00493480 32 hit.const.0 blowfish_p_le
+0x004934c8 32 hit.const.1 blowfish_s1_le
+0x004938c8 32 hit.const.2 blowfish_s2_le
+0x00493cc8 32 hit.const.3 blowfish_s3_le
+0x004940c8 32 hit.const.4 blowfish_s4_le
+0x00494620 16 hit.const.5 chacha20_sigma
+0x00495400 16 hit.const.6 md5_h0_le
+0x00495684 32 hit.const.7 sha256_h0_le
+0x004956a4 32 hit.const.8 sha256_k_le
+0x00495800 32 hit.const.9 sha256_k_le
+0x00495948 32 hit.const.10 sha512_h0_le
+0x00495988 32 hit.const.11 sha384_h0_le
+0x004959c8 32 hit.const.12 sha512_k_le
+0x00495ccc 20 hit.const.13 sha1_h0_le
+[{"address":4797568,"size":32,"flag":"hit.const.0","detail":"blowfish_p_le"},{"address":4797640,"size":32,"flag":"hit.const.1","detail":"blowfish_s1_le"},{"address":4798664,"size":32,"flag":"hit.const.2","detail":"blowfish_s2_le"},{"address":4799688,"size":32,"flag":"hit.const.3","detail":"blowfish_s3_le"},{"address":4800712,"size":32,"flag":"hit.const.4","detail":"blowfish_s4_le"},{"address":4802080,"size":16,"flag":"hit.const.5","detail":"chacha20_sigma"},{"address":4805632,"size":16,"flag":"hit.const.6","detail":"md5_h0_le"},{"address":4806276,"size":32,"flag":"hit.const.7","detail":"sha256_h0_le"},{"address":4806308,"size":32,"flag":"hit.const.8","detail":"sha256_k_le"},{"address":4806656,"size":32,"flag":"hit.const.9","detail":"sha256_k_le"},{"address":4806984,"size":32,"flag":"hit.const.10","detail":"sha512_h0_le"},{"address":4807048,"size":32,"flag":"hit.const.11","detail":"sha384_h0_le"},{"address":4807112,"size":32,"flag":"hit.const.12","detail":"sha512_k_le"},{"address":4807884,"size":20,"flag":"hit.const.13","detail":"sha1_h0_le"}]
+EOF
+RUN
+
+NAME=search crypto constants in golang btcctl
+FILE=bins/golang/btcctl-linux-arm64-v0.22.0-beta
+CMDS=<<EOF
+/cm constants
+EOF
+EXPECT=<<EOF
+0x00491c40 32 hit.const.0 prime256v1_le
+0x00491c60 16 hit.const.1 chacha20_sigma
+0x005f06d0 16 hit.const.2 aes_rcon
+0x005f06f0 16 hit.const.3 sha1_k_le
+0x005f1120 32 hit.const.4 ed25519_l_le
+0x005f7800 256 hit.const.5 aes_sbox
+0x005f7900 256 hit.const.6 aes_inv_sbox
+0x005f7a00 32 hit.const.7 sha256_k_le
+0x005fa100 16 hit.const.8 des_s1
+0x005fb0a0 32 hit.const.9 sha512_k_le
+0x005ff440 32 hit.const.10 aes_td0_le
+0x005ff840 32 hit.const.11 aes_td1_le
+0x005ffc40 32 hit.const.12 aes_td2_le
+0x00600040 32 hit.const.13 aes_td3_le
+0x00600440 32 hit.const.14 aes_te0_le
+0x00600840 32 hit.const.15 aes_te1_le
+0x00600c40 32 hit.const.16 aes_te2_le
+0x00601040 32 hit.const.17 aes_te3_le
+EOF
+RUN
+
+NAME=search crypto constants in 0pack ELF (LE ECC curves and hashes)
+FILE=bins/elf/0pack
+CMDS=<<EOF
+/cm constants
+EOF
+EXPECT=<<EOF
+0x0049bf5a 4 hit.const.0 mt19937_le
+0x00762690 16 hit.const.1 md5_h0_le
+0x007633e0 32 hit.const.2 sha256_k_le
+0x007634e0 32 hit.const.3 sha256_h0_le
+0x00763500 32 hit.const.4 sha224_h0_le
+0x007638c0 32 hit.const.5 sha512_k_le
+0x00763b40 32 hit.const.6 sha512_h0_le
+0x00763b80 32 hit.const.7 sha384_h0_le
+0x0076afa0 32 hit.const.8 secp256k1_le
+0x0076b020 32 hit.const.9 secp256k1_p_le
+0x0076b040 29 hit.const.10 secp224k1_le
+0x0076b0e0 24 hit.const.11 secp192k1_le
+0x0076b180 66 hit.const.12 secp521r1_le
+0x0076b300 66 hit.const.13 secp521r1_p_le
+0x0076b360 48 hit.const.14 secp384r1_le
+0x0076b460 48 hit.const.15 secp384r1_p_le
+0x0076b4a0 32 hit.const.16 prime256v1_le
+0x0076b520 32 hit.const.17 prime256v1_p_le
+0x0076b540 28 hit.const.18 secp224r1_le
+0x0076b5e0 24 hit.const.19 secp192r1_le
+0x0076cde0 32 hit.const.20 blowfish_s1_le
+0x0076d1e0 32 hit.const.21 blowfish_s2_le
+0x0076d5e0 32 hit.const.22 blowfish_s3_le
+0x0076d9e0 32 hit.const.23 blowfish_s4_le
+0x0076dde0 32 hit.const.24 blowfish_p_le
+0x0076e200 16 hit.const.25 md5_h0_le
+0x0076e220 16 hit.const.26 md5_h0_le
+0x0076e260 16 hit.const.27 md5_h0_le
+0x0076e2a0 16 hit.const.28 md5_h0_le
+EOF
+RUN
+
+NAME=search MurmurHash3 and FNV-1a constants in dlang_pet.exe
+FILE=bins/pe/dlang_pet/dlang_pet.exe
+CMDS=<<EOF
+/cm constants
+EOF
+EXPECT=<<EOF
+0x140010025 4 hit.const.0 murmur3_x86_32_le
+0x140010097 4 hit.const.1 murmur3_x86_32_le
+0x1400100be 4 hit.const.2 murmur3_fmix32_le
+0x140027205 4 hit.const.3 murmur3_x86_32_le
+0x140027277 4 hit.const.4 murmur3_x86_32_le
+0x14002729e 4 hit.const.5 murmur3_fmix32_le
+0x1400345a1 8 hit.const.6 murmur3_x64_128_c1_le
+0x1400345b2 8 hit.const.7 murmur3_x64_128_c2_le
+0x14006693a 8 hit.const.8 murmur3_x64_128_c1_le
+0x14006694b 8 hit.const.9 murmur3_x64_128_c2_le
+0x140088d46 8 hit.const.10 fnv1a_64_basis_le
+0x140154d80 32 hit.const.11 crc32_ieee_le
+0x140155180 32 hit.const.12 crc32_ieee_be
+EOF
+RUN
+
+NAME=search CityHash64 constants in kotlin-hello.kexe
+FILE=bins/mach0/kotlin-hello.kexe
+CMDS=<<EOF
+/cm constants
+EOF
+EXPECT=<<EOF
+0x100025eb7 8 hit.const.0 cityhash64_k1_le
+0x10002c92d 8 hit.const.1 cityhash64_k2_le
+0x10002c9e4 8 hit.const.2 cityhash64_k1_le
+0x10002ca2d 8 hit.const.3 cityhash64_k2_le
+0x10002ca5a 8 hit.const.4 cityhash64_k0_le
+0x10002cb4e 8 hit.const.5 cityhash64_k0_le
+0x10002cd37 8 hit.const.6 cityhash64_k2_le
+0x10002faa0 8 hit.const.7 cityhash64_k1_le
+0x10002fdfb 8 hit.const.8 cityhash64_k2_le
+0x10002ff2c 8 hit.const.9 cityhash64_k0_le
+0x10002ff67 8 hit.const.10 cityhash64_k2_le
+0x10002ff82 8 hit.const.11 cityhash64_k1_le
+0x100030056 8 hit.const.12 cityhash64_k2_le
+EOF
+RUN
+
+NAME=search MurmurHash3 x86_128 constants in jemalloc i386
+FILE=bins/heap/simpleheap-jemalloc-5.3.0-static-i386
+CMDS=<<EOF
+/cm constants
+EOF
+EXPECT=<<EOF
+0x0008b742 4 hit.const.0 murmur3_x86_128_le
+0x0008b7a8 4 hit.const.1 murmur3_x86_128_le
+0x0008b7e7 4 hit.const.2 murmur3_x86_128_le
+0x0008b86e 4 hit.const.3 murmur3_x86_128_le
+0x0008b89e 4 hit.const.4 murmur3_fmix32_le
+0x0008b8b8 4 hit.const.5 murmur3_fmix32_le
+0x0008b8de 4 hit.const.6 murmur3_fmix32_le
+0x0008b903 4 hit.const.7 murmur3_fmix32_le
+0x0008b9e6 4 hit.const.8 murmur3_x86_128_le
+0x0008ba12 4 hit.const.9 murmur3_fmix32_le
+0x0008ba2c 4 hit.const.10 murmur3_fmix32_le
+EOF
+RUN
+
+NAME=search MurmurHash3 BE constants in PokeMe64.z64
+FILE=bins/z64/PokeMe64.z64
+CMDS=<<EOF
+/cm constants
+EOF
+EXPECT=<<EOF
+0x8005a85a 8 hit.const.0 murmur3_x64_128_c1_be
+0x8005a862 8 hit.const.1 murmur3_x64_128_c2_be
+0x8005a86a 8 hit.const.2 murmur3_fmix64_1_be
+0x8005a872 8 hit.const.3 murmur3_fmix64_2_be
+EOF
+RUN
+
+NAME=search crypto ECC and PQC constants
+FILE=malloc://640
+CMDS=<<EOF
+wx fffffffffffffffffffffffe26f2fc170f69466a74defd8d @ 0x00
+wx ffffffffffffffffffffffff99def836146bc9b1b4d22831 @ 0x20
+wx 010000000000000000000000000001dce8d2ec6184caf0a971769fb1f7 @ 0x40
+wx ffffffffffffffffffffffffffff16a2e0b8f03e13dd29455c5c2a3d @ 0x60
+wx fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141 @ 0x80
+wx ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551 @ 0xa0
+wx ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973 @ 0xc0
+wx 01000000fffffffffe5bfeff02a4bd5305d8a10908d83933487d9d2953a7ed73 @ 0x100
+wx 01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409 @ 0x140
+wx 0100c106140ad90c520a760269075003 @ 0x1a0
+wx 00fe3f00f76400000311580004f57700449e03001901740029817200241e0700 @ 0x1c0
+/cm constants
+EOF
+EXPECT=<<EOF
+0x00000000 24 hit.const.0 secp192k1
+0x00000020 24 hit.const.1 secp192r1
+0x00000040 29 hit.const.2 secp224k1
+0x00000060 28 hit.const.3 secp224r1
+0x00000080 32 hit.const.4 secp256k1
+0x000000a0 32 hit.const.5 prime256v1
+0x000000c0 48 hit.const.6 secp384r1
+0x00000100 32 hit.const.7 bls12_381_r
+0x00000140 66 hit.const.8 secp521r1
+0x000001a0 16 hit.const.9 mlkem_ntt_roots_le
+0x000001c0 32 hit.const.10 mldsa_zetas_mont_le
 EOF
 RUN

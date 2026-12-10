@@ -73,7 +73,7 @@ d "div-long/2addr v0, v2" BE20
 d "double-to-float v0, v4" 8C40
 d "double-to-int v0, v4" 8A40
 d "double-to-long v0, v4" 8B40
-d "fill-array-data v6, 0x00000052" 260625000000
+d "fill-array-data v6, 0x0000004a" 260625000000
 d "filled-new-array {v0, v0}, class+1" 242001000000
 d "filled-new-array/range {v19..v21}, class+6" 250306001300
 d "float-to-double v0, v3" 8930
@@ -83,17 +83,25 @@ d "goto 0xffffffffffffffe0" 28F0
 d "goto/16 0xfffffffffffffc1e" 29000FFE
 d "goto/32 0x0001fc1e" 2A000FFE0000
 d "if-eq v3, v11, 0x00000000" 32b30000
+d "if-eq v0, v1, 0x00000ffe" 3210ffff 0x1000
 d "if-eqz v2, 0x00000000" 38020000
+d "if-eqz v0, 0x0000fffe" 3800ff7f
+d "if-eqz v0, 0x00000000" 38000080 0x10000
+d "if-eqz v3, 0x100019610" 3803a3ff 0x1000196ca
 d "if-ge v0, v1, 0x00000000" 35100000
 d "if-gez v0, 0x00000000" 3B000000
 d "if-gt v0, v1, 0x00000000" 36100000
 d "if-gtz v0, 0x00000000" 3C000000
 d "if-le v6, v5, 0x00000000" 37560000
+d "if-le v0, v1, 0x0000fffe" 3710ff7f
 d "if-lez v0, 0x00000000" 3D000000
+d "if-lez v7, 0x0000001c" 3d07feff 0x20
 d "if-lt v2, v3, 0x00000000" 34320000
 d "if-ltz v0, 0x00000000" 3A000000
 d "if-ne v3, v10, 0x00000000" 33A30000
+d "if-ne v3, v10, 0x00000000" 33a30080 0x10000
 d "if-nez v2, 0x00000000" 39020000
+d "if-nez v1, 0x0000000a" 3901feff 0xe
 d "iget v0, v1, field+3" 52100300
 d "iget-boolean v12, v15, field+0" 55FC0000
 d "iget-byte v2, v3, field+1" 56320100
@@ -173,7 +181,10 @@ d "or-int/lit16 v1, v0, 0x4d2" D601D204
 d "or-int/lit8 v0, v2, 0x3" DE000203
 d "or-long v6, v0, v2" A1060002
 d "or-long/2addr v0, v2" C120
-d "packed-switch v2, 0x00000020" 2B020C000000
+d "packed-switch v2, 0x00000018" 2B020C000000
+d "packed-switch v2, 0x100000000" 2b02f0ffffff 0x100000020
+d "packed-switch v2, 0x100000000" 2b0200000080 0x200000000
+d "packed-switch v2, 0x100000000" 2b02ffffff7f 2
 d "rem-double v6, v0, v2" AF060002
 d "rem-double/2addr v0, v2" CF20
 d "rem-float v3, v0, v1" AA030001
@@ -207,7 +218,10 @@ d "shr-int/2addr v0, v1" B910
 d "shr-int/lit8 v1, v0, 0x1" E1010001
 d "shr-long v2, v0, v4" A4020004
 d "shr-long/2addr v0, v2" C420
-d "sparse-switch v2, 0x00000020" 2C020c000000
+d "sparse-switch v2, 0x00000018" 2C020c000000
+d "sparse-switch v2, 0x100000000" 2c02f0ffffff 0x100000020
+d "sparse-switch v2, 0x100000000" 2c0200000080 0x200000000
+d "sparse-switch v2, 0x100000000" 2c02ffffff7f 2
 d "sput v0, field+1" 67000100
 d "sput-boolean v0, field+3" 6A000300
 d "sput-byte v0, field+2" 6B000200

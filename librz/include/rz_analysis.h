@@ -342,6 +342,7 @@ typedef enum {
 	RZ_ANALYSIS_OP_TYPE_BCNT = 48, /* bit-counting operations like pop count */
 	RZ_ANALYSIS_OP_TYPE_REV = 49, /* byte-reversal and bit-reversal operations  */
 	RZ_ANALYSIS_OP_TYPE_REDUCE = 50, /* instructions that reduce a sequence, like string operations or vector sum */
+	RZ_ANALYSIS_OP_TYPE_LAST, ///< One past the last type without modifier bits
 // RZ_ANALYSIS_OP_TYPE_DEBUG = 43, // monitor/trace/breakpoint
 #if 0
 	RZ_ANALYSIS_OP_TYPE_PRIV = 40, /* privileged instruction */
@@ -358,6 +359,7 @@ typedef enum {
 	RZ_ANALYSIS_OP_MASK_DISASM = (1 << 4), ///< It fills RzAnalysisop->mnemonic // should be RzAnalysisOp->disasm // only from rz_core_analysis_op()
 	RZ_ANALYSIS_OP_MASK_IL = (1 << 5), ///< It fills RzAnalysisop->il_op
 	RZ_ANALYSIS_OP_MASK_INSN_PKT = (1 << 6), ///< Set op.size to the size of the instruction packet, not the single instruction.
+	RZ_ANALYSIS_OP_MASK_INPUT_SIZE = (1 << 7), ///< Allow a decoder to request more input through a negative return value.
 	RZ_ANALYSIS_OP_MASK_ALL = RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_OPEX | RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_IL
 } RzAnalysisOpMask;
 
@@ -869,12 +871,42 @@ typedef struct rz_analysis_op_t {
 	ut64 jump; /* true jmp */
 	ut64 fail; /* false jmp */
 	RzAnalysisOpDirection direction;
-	st64 ptr; /* reference to memory */ /* XXX signed? */
+	/**
+	 * \brief Address of the memory the instruction refers to, if the instruction gives it.
+	 *
+	 * The address of an absolute or PC-relative memory operand, or of one
+	 * relative to a register the plugin knows the value of (gp on MIPS): e.g.
+	 * the literal pool slot that `ldr r0, [pc, 8]` loads, the slot that
+	 * `call [rip + 0x100]` calls through, or the address `lea` and `adr`
+	 * compute. x86 also gives an immediate that can be an address, as in
+	 * `mov eax, 0x401000`, and for a `call` or `jmp` through a register, the
+	 * displacement: 8 for `call [rbx + 8]`. UT64_MAX if there is none, as
+	 * rz_analysis_op_init() sets it; where it is taken as an address, 0 and
+	 * UT32_MAX count as none too.
+	 *
+	 * With `stackop` set, it is instead the offset of a frame-pointer-relative
+	 * access, which can be negative and whose sign differs between plugins:
+	 * ARM gives -8 for `str r2, [fp, 8]`, AArch64 16 for `ldr x0, [x29, 0x10]`.
+	 * Addresses use all 64 bits, with bit 63 set e.g. in x86-64 kernel code,
+	 * so compare one as unsigned.
+	 */
+	st64 ptr;
 	ut64 val; /* reference to value */ /* XXX signed? */
 	RzAnalysisValue analysis_vals[6]; /* Analyzable values */
 	int ptrsize; /* f.ex: zero extends for 8, 16 or 32 bits only */
 	st64 stackptr; /* stack pointer */
-	int refptr; /* if (0) ptr = "reference" else ptr = "load memory of refptr bytes" */
+	/**
+	 * \brief Size in bytes of the memory access at `ptr`, 0 if there is none.
+	 *
+	 * The size of what a load reads or a store writes there, or of the pointer
+	 * an indirect call or jump goes through, so that reading `refptr` bytes at
+	 * `ptr` gives that value. Plugins differ, e.g. x86 gives the size of a
+	 * memory operand also without `ptr` and for `lea`, which accesses no
+	 * memory, but for a `call` or `jmp` only when RIP-relative; 32-bit ARM
+	 * gives 4 for any PC-relative load, with the size of `ldrb` and `ldrh` in
+	 * `ptrsize`, and 1 for `adr`. So check `ptr`, the type and `ptrsize` too.
+	 */
+	int refptr;
 	ut8 mmios_count; ///< used MMIO count
 	ut64 mmios[4]; ///< MMIO addresses
 	RzAnalysisValue *src[8];
@@ -1501,8 +1533,20 @@ RZ_API void rz_analysis_purge_imports(RzAnalysis *analysis);
 RZ_API int rz_analysis_get_address_bits(RzAnalysis *analysis);
 
 /* op.c */
+typedef struct rz_analysis_sp_track_t {
+	bool valid;
+	bool after_call;
+	ut64 val;
+	char reg[16];
+} RzAnalysisSpTrack;
+
 RZ_API const char *rz_analysis_stackop_tostring(int s);
 RZ_API RzStackAddr rz_analysis_op_apply_sp_effect(RzAnalysisOp *op, RzStackAddr sp);
+RZ_API RzStackAddr rz_analysis_op_apply_sp_effect_tracked(
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL RzAnalysisOp *op,
+	RzStackAddr sp,
+	RZ_NULLABLE RzAnalysisSpTrack *track);
 RZ_API RZ_NULLABLE RZ_OWN char *rz_analysis_op_describe_sp_effect(RzAnalysisOp *op);
 RZ_API RzAnalysisOp *rz_analysis_op_new(void);
 RZ_API void rz_analysis_op_free(void *op);
@@ -1592,8 +1636,10 @@ RZ_API ut32 rz_analysis_function_loops(RzAnalysisFunction *fcn);
 RZ_API void rz_analysis_trim_jmprefs(RzAnalysis *analysis, RzAnalysisFunction *fcn);
 RZ_API void rz_analysis_del_jmprefs(RzAnalysis *analysis, RzAnalysisFunction *fcn);
 RZ_API RZ_OWN char *rz_analysis_function_get_json(RzAnalysisFunction *function);
+RZ_API RZ_OWN char *rz_analysis_function_get_json_with_location(RZ_NONNULL RzAnalysisFunction *function);
 RZ_API RzAnalysisFunction *rz_analysis_fcn_next(RzAnalysis *analysis, ut64 addr);
 RZ_API RZ_OWN char *rz_analysis_function_get_signature(RZ_NONNULL RzAnalysisFunction *function);
+RZ_API RZ_OWN char *rz_analysis_function_get_signature_with_location(RZ_NONNULL RzAnalysisFunction *function);
 RZ_API void rz_analysis_function_set_type(RzAnalysis *a, RZ_NONNULL RzAnalysisFunction *f, RZ_NONNULL RzCallable *callable);
 RZ_API bool rz_analysis_function_set_type_str(RzAnalysis *a, RZ_NONNULL RzAnalysisFunction *f, RZ_NONNULL const char *sig);
 RZ_API bool rz_analysis_function_set_cc(RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE const char *cc);
@@ -1720,7 +1766,8 @@ RZ_API RZ_OWN RzAnalysisFcnVarsCache *rz_analysis_fcn_vars_cache_from_fcn(
 RZ_API void rz_analysis_fcn_vars_cache_fini(RzAnalysisFcnVarsCache *cache);
 
 RZ_API char *rz_analysis_fcn_format_sig(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE char *fcn_name,
-	RZ_NULLABLE RzAnalysisFcnVarsCache *reuse_cache, RZ_NULLABLE const char *fcn_name_pre, RZ_NULLABLE const char *fcn_name_post);
+	RZ_NULLABLE RzAnalysisFcnVarsCache *reuse_cache, RZ_NULLABLE const char *fcn_name_pre, RZ_NULLABLE const char *fcn_name_post,
+	RZ_NULLABLE RZ_OUT RzPVector /*<RzAnalysisVar *>*/ *shown_args);
 
 RZ_API void rz_analysis_fcn_vars_add_types(RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn);
 
@@ -1838,6 +1885,7 @@ typedef struct rz_jmptable_params_t {
 	ut64 default_case; ///< Code address of the default case of the switch
 	RzStackAddr sp; ///< Value of the stack pointer after the jump instruction is executed
 	RzVector /*<RzAnalysisTaskItem>*/ *tasks; /// RzVector of RzAnalysisTaskItem to add new tasks to
+	bool relative; ///< Entries are signed 32-bit offsets from jmptbl_off, even if mapped as addresses.
 } RzAnalysisJmpTableParams;
 
 RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn, ut64 jmp_address, ut64 lea_address, RZ_NONNULL RzAnalysisJmpTableParams *params);
@@ -1849,6 +1897,9 @@ RZ_API bool rz_analysis_walkthrough_arm_thumb1_case_uqi_table(RZ_NONNULL RzAnaly
 
 /* reflines.c */
 RZ_API RZ_OWN RzPVector /*<RzAnalysisRefline *>*/ *rz_analysis_reflines_get(RZ_NONNULL RzAnalysis *analysis, ut64 addr, RZ_NONNULL const ut8 *buf, ut64 len, int nlines, int linesout, int linescall);
+/** Decodes one instruction for refline collection. Return its display size, or zero to stop. */
+typedef int (*RzAnalysisReflineDecode)(void *user, ut64 addr, RzAnalysisOp *op);
+RZ_API RZ_OWN RzPVector /*<RzAnalysisRefline *>*/ *rz_analysis_reflines_get_count(RZ_NONNULL RzAnalysis *analysis, ut64 addr, int nlines, bool linesout, bool linescall, RZ_NONNULL RzAnalysisReflineDecode decode, RZ_NULLABLE void *user);
 RZ_API bool rz_analysis_reflines_middle(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisRefline *>*/ *reflines, ut64 addr, int len);
 RZ_API RzAnalysisRefStr *rz_analysis_reflines_str(void *core, ut64 addr, int opts);
 RZ_API void rz_analysis_reflines_str_free(RzAnalysisRefStr *refstr);
@@ -2199,6 +2250,9 @@ RZ_API RzAnalysisClassErr rz_analysis_class_vtable_set(RzAnalysis *analysis, con
 RZ_API RzAnalysisClassErr rz_analysis_class_vtable_delete(RzAnalysis *analysis, const char *class_name, const char *vtable_id);
 
 RZ_API RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_analysis_class_get_inheritance_graph(RzAnalysis *analysis);
+RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *
+rz_analysis_class_get_inheritance_graph_by_name(
+	RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name);
 
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnalysis *a, RzAnalysisFunction *fcn);
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_vars(RZ_NONNULL RzAnalysis *a, RZ_NONNULL RzAnalysisFunction *fcn);

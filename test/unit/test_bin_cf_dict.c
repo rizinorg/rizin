@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: 2026 Siddharth Mishra <admin@brightprogrammer.in>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+#include <rz_util.h>
+#include "../../librz/bin/format/xnu/rz_cf_dict.h"
+#include "minunit.h"
+
+static RzCFValueDict *parse_data(const char *b64) {
+	char *xml = rz_str_newf("<dict><key>k</key><data>%s</data></dict>", b64);
+	RzBuffer *buf = rz_buf_new_with_bytes((const ut8 *)xml, strlen(xml));
+	RzCFValueDict *dict = rz_cf_value_dict_parse(buf, 0, strlen(xml), RZ_CF_OPTION_NONE);
+	rz_buf_free(buf);
+	free(xml);
+	return dict;
+}
+
+static RzBuffer *get_data(RzCFValueDict *dict) {
+	if (!dict || rz_list_length(dict->pairs) != 1) {
+		return NULL;
+	}
+	RzCFKeyValue *kv = rz_list_get_n(dict->pairs, 0);
+	if (!kv->value || kv->value->type != RZ_CF_DATA) {
+		return NULL;
+	}
+	return ((RzCFValueData *)kv->value)->value;
+}
+
+static bool check_data(const char *b64, const ut8 *expect, ut64 expect_len) {
+	RzCFValueDict *dict = parse_data(b64);
+	mu_assert_notnull(dict, "dict parsed");
+	RzBuffer *data = get_data(dict);
+	mu_assert_notnull(data, "data value");
+	mu_assert_eq(rz_buf_size(data), expect_len, "decoded size");
+	ut8 got[64] = { 0 };
+	mu_assert_eq(rz_buf_read_at(data, 0, got, expect_len), expect_len, "read decoded");
+	mu_assert_memeq(got, expect, expect_len, "decoded bytes");
+	rz_cf_value_dict_free(dict);
+	return true;
+}
+
+bool test_cf_dict_data_partial_group(void) {
+	// 40 bytes of 0xff are 52 base64 chars + "/w" (4k+2) or "//8" (4k+3).
+	// The decode buffer used to be (len / 4) * 3 + 1 bytes, too small for
+	// the last partial group.
+	ut8 ff[42];
+	memset(ff, 0xff, sizeof(ff));
+	char b64[64] = { 0 };
+	memset(b64, '/', 52);
+	strcpy(b64 + 52, "/w");
+	if (!check_data(b64, ff, 40)) {
+		return false;
+	}
+	strcpy(b64 + 52, "//8");
+	if (!check_data(b64, ff, 41)) {
+		return false;
+	}
+	strcpy(b64 + 52, "////");
+	if (!check_data(b64, ff, 42)) {
+		return false;
+	}
+	mu_end;
+}
+
+bool test_cf_dict_data_invalid(void) {
+	// One trailing base64 char cannot be decoded: the plist is rejected.
+	RzCFValueDict *dict = parse_data("QUJD/");
+	mu_assert_null(dict, "invalid data rejected");
+	mu_end;
+}
+
+int all_tests() {
+	mu_run_test(test_cf_dict_data_partial_group);
+	mu_run_test(test_cf_dict_data_invalid);
+	return tests_passed != tests_run;
+}
+
+mu_main(all_tests)

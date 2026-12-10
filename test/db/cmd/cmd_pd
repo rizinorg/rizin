@@ -1053,9 +1053,9 @@ EXPECT=<<EOF
             0x004016ac      mov   edi, 0x40224a                        ; 'J"@' ; u"utf16le> \\u00a2\\u20ac\\U00010348 in green:\e[32m ¢€𐍈 \e[0m\n"
             0x004016b6      mov   edi, str.e_e_b                       ; "_%e%e%b% "
             0x004016b6      mov   edi, str.e_e_b                       ; u"╟╥╥╢ is a wall with no embedded zeros\n"
-            0x004016c0      mov   edi, 0x40230c
-            0x004016c0      mov   edi, 0x40230c                        ; u"┠╂──╂┨ is a fence with embedded zeros\n"
-            0x004016ca      mov   edi, 0x40235a                        ; 'Z#@' ; u"┠╂-─-─╂┨ is a fence with embedded double zeros\n"
+            0x004016c0      mov   edi, str.B                           ; " %B%"
+            0x004016c0      mov   edi, str.B                           ; u"┠╂──╂┨ is a fence with embedded zeros\n"
+            0x004016ca      mov   edi, str.B.40235a                    ; u"┠╂-─-─╂┨ is a fence with embedded double zeros\n"
             0x004016d4      mov   edi, str.e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k_e_e_e_e_e_e_e_e_e_k ; u"╥╥╥╥╥╥╥╥╥╫╥╥╥╥╥╥╥╥╥╫╥╥╥╥╥╥╥╥╥╫╥╥╥╥╥╥╥╥╥╫╥╥�"
 EOF
 RUN
@@ -1914,6 +1914,32 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=pd small loaded value named by a flag
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 0c009fe50c109fe50c209fe50c309fe51eff2fe18001000040000000c001000000010000
+f obj.named @ 0x180
+f obj.low @ 0x40
+f obj.min @ 0x100
+pd 4 @ 0
+e asm.sub.varmin=0x181
+pd 1 @ 0
+e asm.sub.varmin=0x80000000
+pd 1 @ 0
+EOF
+EXPECT=<<EOF
+            0x00000000      ldr   r0, [0x00000014]                     ; [0x14:4]=0x180 obj.named
+            0x00000004      ldr   r1, [0x00000018]                     ; [0x18:4]=64
+            0x00000008      ldr   r2, [0x0000001c]                     ; [0x1c:4]=448
+            0x0000000c      ldr   r3, [0x00000020]                     ; [0x20:4]=0x100 obj.min
+            0x00000000      ldr   r0, [0x00000014]                     ; [0x14:4]=384
+            0x00000000      ldr   r0, [0x00000014]                     ; [0x14:4]=384
+EOF
+RUN
+
 NAME=two-operand line highlight; asm.highlight ecHw fix; ec wordhl/linehl
 FILE=bins/elf/redpill
 CMDS=<<EOF
@@ -2158,6 +2184,7 @@ RUN
 NAME=asm.imm.str and flag
 FILE=bins/elf/strenc
 CMDS=<<EOF
+f- str.B.40235a
 e asm.bytes=false
 e asm.imm.str=true
 e str.encoding=utf16le
@@ -2193,8 +2220,7 @@ aa
 pdf
 EOF
 EXPECT=<<EOF
-/ entry0(int64_t arg3);
-|           ; arg int64_t arg3 @ rdx
+/ entry0(int64_t arg3 @ rdx);
 |           0x00005ae0      f30f1efa       endbr64
 |           0x00005ae4      31ed           xor   ebp, ebp
 |           0x00005ae6      4989d1         mov   r9, rdx               ; arg3
@@ -2308,7 +2334,7 @@ aaa
 pdf @ 0x08048484~:1
 EOF
 EXPECT=<<EOF
-sym.parell(const char *s);
+sym.parell(const char *s @ stack + 0x4);
 EOF
 RUN
 
@@ -2322,7 +2348,121 @@ aaa
 pdf @ 0x08048484~:1
 EOF
 EXPECT=<<EOF
-parell(const char *s);
+parell(const char *s @ stack + 0x4);
+EOF
+RUN
+
+NAME=pd: argument location in the signature
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.cc=ms
+wx 40534883ec20418bd8e80a00000003c34883c4205bc3cccc2bca8bc1c3
+aa
+pd 1
+echo --
+e asm.fcn.signature.location=false
+pd 1
+echo --
+e asm.fcn.signature.location=true
+e asm.fcn.signature=false
+pd 1
+echo --
+e asm.fcn.signature=true
+e asm.var.summary=1
+pd 1
+EOF
+EXPECT=<<EOF
+/ fcn.00000000(int64_t arg1 @ rcx, int64_t arg2 @ rdx, int64_t arg3 @ r8);
+|           0x00000000      push  rbx
+--
+/ fcn.00000000(int64_t arg1, int64_t arg2, int64_t arg3);
+|           ; arg int64_t arg1 @ rcx
+|           ; arg int64_t arg2 @ rdx
+|           ; arg int64_t arg3 @ r8
+|           0x00000000      push  rbx
+--
+/ fcn.00000000
+|           ; arg int64_t arg1 @ rcx
+|           ; arg int64_t arg2 @ rdx
+|           ; arg int64_t arg3 @ r8
+|           0x00000000      push  rbx
+--
+/ fcn.00000000(int64_t arg1, int64_t arg2, int64_t arg3);
+| stack: 0 (vars 0, args 0)
+| rg: 3 (vars 0, args 3)
+|           0x00000000      push  rbx
+EOF
+RUN
+
+NAME=pd: arguments keep a line for their comment
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.cc=ms
+wx 40534883ec20418bd8e80a00000003c34883c4205bc3cccc2bca8bc1c3
+aa
+Cv arg2 second argument
+pd 1
+EOF
+EXPECT=<<EOF
+/ fcn.00000000(int64_t arg1 @ rcx, int64_t arg2 @ rdx, int64_t arg3 @ r8);
+|           ; arg int64_t arg2 @ rdx    ; second argument
+|           0x00000000      push  rbx
+EOF
+RUN
+
+NAME=pd: argument location in a signature from the types
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.cc=ms
+wx 40534883ec20418bd8e80a00000003c34883c4205bc3cccc2bca8bc1c3
+aa
+s 0x18
+afn strlen
+pd 1
+echo --
+afvn s arg1
+pd 1
+echo --
+afvt s "const char *"
+pd 1
+EOF
+EXPECT=<<EOF
+            ; CALL XREF from fcn.00000000 @ 0x9
+/ size_t strlen(const char *s);
+|           ; arg int64_t arg1 @ rcx
+|           ; arg int64_t arg2 @ rdx
+|           0x00000018      sub   ecx, edx                             ; arg2
+--
+            ; CALL XREF from fcn.00000000 @ 0x9
+/ size_t strlen(const char *s);
+|           ; arg int64_t s @ rcx
+|           ; arg int64_t arg2 @ rdx
+|           0x00000018      sub   ecx, edx                             ; arg2
+--
+            ; CALL XREF from fcn.00000000 @ 0x9
+/ size_t strlen(const char *s @ rcx);
+|           ; arg int64_t arg2 @ rdx
+|           0x00000018      sub   ecx, edx                             ; arg2
+EOF
+RUN
+
+NAME=pd: a function pointer argument keeps its line
+FILE=bins/elf/analysis/guess-number-riscv64
+CMDS=<<EOF
+aaa
+pd 1 @ dbg.atexit
+EOF
+EXPECT=<<EOF
+            ; CALL XREF from entry0 @ 0x1002c
+/ int atexit(void (*anonymous_fcn_0x83)())
+|           ; arg void (*anonymous_fcn_0x83)() fn @ x10
+|           0x000101f0      mv    a1, a0                               ; atexit.c:64 ; fn
 EOF
 RUN
 
@@ -2726,7 +2866,7 @@ CMDS=<<EOF
 aaa
 s main
 pdr
-pdrj~{}
+pdrj~{.[]\|{offset,disasm}}
 EOF
 EXPECT=<<EOF
   ; DATA XREF from entry0 @ 0x80483e7
@@ -2753,471 +2893,131 @@ EXPECT=<<EOF
 | 0x08048585      call  sym.imp.scanf                                  ; int scanf(const char *format)
 | 0x0804858a      lea   eax, dword [var_7ch]
 | 0x0804858d      mov   dword [esp], eax                               ; int32_t arg_4h
-| 0x08048590      call  sym.check
-| 0x08048595      mov   eax, 0x00
-| 0x0804859a      leave
-\ 0x0804859b      ret
+\ 0x08048590      call  sym.check
 
-[
-  {
-    "offset": 134513984,
-    "esil": "ebp,4,esp,-,=[4],4,esp,-=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514075,
-    "size": 1,
-    "opcode": "push ebp",
-    "disasm": "push ebp",
-    "bytes": "55",
-    "family": "cpu",
-    "type": "rpush",
-    "reloc": false,
-    "type_num": 268435468,
-    "type2_num": 0,
-    "flags": [
-      "main",
-      "sym.main"
-    ],
-    "xrefs_to": [
-      {
-        "addr": 134513639,
-        "type": "DATA"
-      }
-    ]
-  },
-  {
-    "offset": 134513985,
-    "esil": "esp,ebp,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514074,
-    "size": 2,
-    "opcode": "mov ebp, esp",
-    "disasm": "mov ebp, esp",
-    "bytes": "89e5",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0
-  },
-  {
-    "offset": 134513987,
-    "val": 136,
-    "esil": "136,esp,-=,136,0x80000000,-,!,31,$o,^,of,:=,31,$s,sf,:=,$z,zf,:=,$p,pf,:=,32,$b,cf,:=,3,$b,af,:=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514070,
-    "size": 6,
-    "opcode": "sub esp, 0x88",
-    "disasm": "sub esp, 0x88",
-    "bytes": "81ec88000000",
-    "family": "cpu",
-    "type": "sub",
-    "reloc": false,
-    "type_num": 18,
-    "type2_num": 0
-  },
-  {
-    "offset": 134513993,
-    "val": 4294967280,
-    "esil": "4294967280,esp,&=,$z,zf,:=,$p,pf,:=,31,$s,sf,:=,0,cf,:=,0,of,:=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "and esp, 0xfffffff0",
-    "disasm": "and esp, 0xfffffff0",
-    "bytes": "83e4f0",
-    "family": "cpu",
-    "type": "and",
-    "reloc": false,
-    "type_num": 27,
-    "type2_num": 0
-  },
-  {
-    "offset": 134513996,
-    "val": 0,
-    "esil": "0,eax,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514071,
-    "size": 5,
-    "opcode": "mov eax, 0x00",
-    "disasm": "mov eax, 0x00",
-    "bytes": "b800000000",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514001,
-    "ptr": 15,
-    "val": 15,
-    "esil": "15,eax,+=,31,$o,of,:=,31,$s,sf,:=,$z,zf,:=,31,$c,cf,:=,$p,pf,:=,3,$c,af,:=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "add eax, 0x0f",
-    "disasm": "add eax, 0x0f",
-    "bytes": "83c00f",
-    "family": "cpu",
-    "type": "add",
-    "reloc": false,
-    "type_num": 17,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514004,
-    "ptr": 15,
-    "val": 15,
-    "esil": "15,eax,+=,31,$o,of,:=,31,$s,sf,:=,$z,zf,:=,31,$c,cf,:=,$p,pf,:=,3,$c,af,:=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "add eax, 0x0f",
-    "disasm": "add eax, 0x0f",
-    "bytes": "83c00f",
-    "family": "cpu",
-    "type": "add",
-    "reloc": false,
-    "type_num": 17,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514007,
-    "val": 4,
-    "esil": "0,cf,:=,1,4,-,1,<<,eax,&,?{,1,cf,:=,},4,eax,>>,eax,=,$z,zf,:=,$p,pf,:=,31,$s,sf,:=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "shr eax, 0x04",
-    "disasm": "shr eax, 0x04",
-    "bytes": "c1e804",
-    "family": "cpu",
-    "type": "shr",
-    "reloc": false,
-    "type_num": 22,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514010,
-    "esil": "0,4,!,!,?{,1,4,-,eax,<<,0x80000000,&,!,!,^,},4,eax,<<=,$z,zf,:=,$p,pf,:=,31,$s,sf,:=,cf,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "shl eax, 0x04",
-    "disasm": "shl eax, 0x04",
-    "bytes": "c1e004",
-    "family": "cpu",
-    "type": "shl",
-    "reloc": false,
-    "type_num": 23,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514013,
-    "esil": "eax,esp,-=,eax,0x80000000,-,!,31,$o,^,of,:=,31,$s,sf,:=,$z,zf,:=,$p,pf,:=,32,$b,cf,:=,3,$b,af,:=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514074,
-    "size": 2,
-    "opcode": "sub esp, eax",
-    "disasm": "sub esp, eax",
-    "bytes": "29c4",
-    "family": "cpu",
-    "type": "sub",
-    "reloc": false,
-    "type_num": 18,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514015,
-    "ptr": 134514318,
-    "val": 134514318,
-    "esil": "134514318,esp,=[4]",
-    "refptr": true,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514069,
-    "size": 7,
-    "opcode": "mov dword [esp], 0x804868e",
-    "disasm": "mov dword [esp], str.IOLI_Crackme_Level_0x05",
-    "bytes": "c704248e860408",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0,
-    "xrefs_from": [
-      {
-        "addr": 134514318,
-        "type": "DATA"
-      }
-    ]
-  },
-  {
-    "offset": 134514022,
-    "esil": "134513556,eip,4,esp,-=,esp,=[],eip,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514071,
-    "size": 5,
-    "opcode": "call 0x8048394",
-    "disasm": "call sym.imp.printf",
-    "bytes": "e829feffff",
-    "family": "cpu",
-    "type": "call",
-    "reloc": false,
-    "type_num": 3,
-    "type2_num": 0,
-    "jump": 134513556,
-    "fail": 134514027,
-    "xrefs_from": [
-      {
-        "addr": 134513556,
-        "type": "CALL"
-      }
-    ]
-  },
-  {
-    "offset": 134514027,
-    "ptr": 134514343,
-    "val": 134514343,
-    "esil": "134514343,esp,=[4]",
-    "refptr": true,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514069,
-    "size": 7,
-    "opcode": "mov dword [esp], 0x80486a7",
-    "disasm": "mov dword [esp], str.Password:",
-    "bytes": "c70424a7860408",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0,
-    "xrefs_from": [
-      {
-        "addr": 134514343,
-        "type": "DATA"
-      }
-    ]
-  },
-  {
-    "offset": 134514034,
-    "esil": "134513556,eip,4,esp,-=,esp,=[],eip,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514071,
-    "size": 5,
-    "opcode": "call 0x8048394",
-    "disasm": "call sym.imp.printf",
-    "bytes": "e81dfeffff",
-    "family": "cpu",
-    "type": "call",
-    "reloc": false,
-    "type_num": 3,
-    "type2_num": 0,
-    "jump": 134513556,
-    "fail": 134514039,
-    "xrefs_from": [
-      {
-        "addr": 134513556,
-        "type": "CALL"
-      }
-    ]
-  },
-  {
-    "offset": 134514039,
-    "esil": "0x78,ebp,-,eax,=",
-    "refptr": true,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "lea eax, dword [ebp-0x78]",
-    "disasm": "lea eax, dword [var_7ch]",
-    "bytes": "8d4588",
-    "family": "cpu",
-    "type": "lea",
-    "reloc": false,
-    "type_num": 33,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514042,
-    "esil": "eax,0x4,esp,+,=[4]",
-    "refptr": true,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514072,
-    "size": 4,
-    "opcode": "mov dword [esp+0x04], eax",
-    "disasm": "mov dword [var_88h], eax",
-    "bytes": "89442404",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514046,
-    "ptr": 134514354,
-    "val": 134514354,
-    "esil": "134514354,esp,=[4]",
-    "refptr": true,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514069,
-    "size": 7,
-    "opcode": "mov dword [esp], 0x80486b2",
-    "disasm": "mov dword [esp], str.s",
-    "bytes": "c70424b2860408",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0,
-    "xrefs_from": [
-      {
-        "addr": 134514354,
-        "type": "DATA"
-      }
-    ]
-  },
-  {
-    "offset": 134514053,
-    "esil": "134513524,eip,4,esp,-=,esp,=[],eip,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514071,
-    "size": 5,
-    "opcode": "call 0x8048374",
-    "disasm": "call sym.imp.scanf",
-    "bytes": "e8eafdffff",
-    "family": "cpu",
-    "type": "call",
-    "reloc": false,
-    "type_num": 3,
-    "type2_num": 0,
-    "jump": 134513524,
-    "fail": 134514058,
-    "xrefs_from": [
-      {
-        "addr": 134513524,
-        "type": "CALL"
-      }
-    ]
-  },
-  {
-    "offset": 134514058,
-    "esil": "0x78,ebp,-,eax,=",
-    "refptr": true,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "lea eax, dword [ebp-0x78]",
-    "disasm": "lea eax, dword [var_7ch]",
-    "bytes": "8d4588",
-    "family": "cpu",
-    "type": "lea",
-    "reloc": false,
-    "type_num": 33,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514061,
-    "esil": "eax,esp,=[4]",
-    "refptr": true,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514073,
-    "size": 3,
-    "opcode": "mov dword [esp], eax",
-    "disasm": "mov dword [esp], eax",
-    "bytes": "890424",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514064,
-    "esil": "134513864,eip,4,esp,-=,esp,=[],eip,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514071,
-    "size": 5,
-    "opcode": "call 0x80484c8",
-    "disasm": "call sym.check",
-    "bytes": "e833ffffff",
-    "family": "cpu",
-    "type": "call",
-    "reloc": false,
-    "type_num": 3,
-    "type2_num": 0,
-    "jump": 134513864,
-    "fail": 134514069,
-    "xrefs_from": [
-      {
-        "addr": 134513864,
-        "type": "CALL"
-      }
-    ]
-  },
-  {
-    "offset": 134514069,
-    "val": 0,
-    "esil": "0,eax,=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514071,
-    "size": 5,
-    "opcode": "mov eax, 0x00",
-    "disasm": "mov eax, 0x00",
-    "bytes": "b800000000",
-    "family": "cpu",
-    "type": "mov",
-    "reloc": false,
-    "type_num": 9,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514074,
-    "esil": "ebp,esp,=,esp,[4],ebp,=,4,esp,+=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514075,
-    "size": 1,
-    "opcode": "leave",
-    "disasm": "leave",
-    "bytes": "c9",
-    "family": "cpu",
-    "type": "pop",
-    "reloc": false,
-    "type_num": 14,
-    "type2_num": 0
-  },
-  {
-    "offset": 134514075,
-    "esil": "esp,[4],eip,=,4,esp,+=",
-    "refptr": false,
-    "fcn_addr": 134513984,
-    "fcn_last": 134514075,
-    "size": 1,
-    "opcode": "ret",
-    "disasm": "ret",
-    "bytes": "c3",
-    "family": "cpu",
-    "type": "ret",
-    "reloc": false,
-    "type_num": 5,
-    "type2_num": 0
-  }
-]
+[{"offset":134513984,"disasm":"push ebp"},{"offset":134513985,"disasm":"mov ebp, esp"},{"offset":134513987,"disasm":"sub esp, 0x88"},{"offset":134513993,"disasm":"and esp, 0xfffffff0"},{"offset":134513996,"disasm":"mov eax, 0x00"},{"offset":134514001,"disasm":"add eax, 0x0f"},{"offset":134514004,"disasm":"add eax, 0x0f"},{"offset":134514007,"disasm":"shr eax, 0x04"},{"offset":134514010,"disasm":"shl eax, 0x04"},{"offset":134514013,"disasm":"sub esp, eax"},{"offset":134514015,"disasm":"mov dword [esp], str.IOLI_Crackme_Level_0x05"},{"offset":134514022,"disasm":"call sym.imp.printf"},{"offset":134514027,"disasm":"mov dword [esp], str.Password:"},{"offset":134514034,"disasm":"call sym.imp.printf"},{"offset":134514039,"disasm":"lea eax, dword [var_7ch]"},{"offset":134514042,"disasm":"mov dword [var_88h], eax"},{"offset":134514046,"disasm":"mov dword [esp], str.s"},{"offset":134514053,"disasm":"call sym.imp.scanf"},{"offset":134514058,"disasm":"lea eax, dword [var_7ch]"},{"offset":134514061,"disasm":"mov dword [esp], eax"},{"offset":134514064,"disasm":"call sym.check"}]
+EOF
+RUN
+
+NAME=pdC prints only the comments of the instructions
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+s main
+CC "push" @ main
+CC "mov" @ main+1
+CC "sub" @ main+3
+CC "inside sub" @ main+6
+CC "and" @ main+9
+pdC 4
+e asm.offset=false
+pdC 4
+EOF
+EXPECT=<<EOF
+0x08048540 push
+0x08048541 mov
+0x08048543 sub
+0x08048549 and
+0x08048540 push
+0x08048541 mov
+0x08048543 sub
+0x08048549 and
+EOF
+RUN
+
+NAME=pdC with a negative number of instructions
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+CC "push" @ main
+CC "mov" @ main+1
+CC "sub" @ main+3
+s main+3
+pdC -2
+EOF
+EXPECT=<<EOF
+0x08048540 push
+0x08048541 mov
+EOF
+RUN
+
+NAME=pdC on data
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 9090909090909090efbeadde0000000090
+Cd 8 @ 8
+CC "nop1" @ 1
+CC "data" @ 8
+CC "after data" @ 16
+pdC 10
+EOF
+EXPECT=<<EOF
+0x00000001 nop1
+0x00000008 data
+0x00000010 after data
+EOF
+RUN
+
+NAME=pdC from an unaligned address
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+wx 0000a0e10000a0e10000a0e1
+CC "zero" @ 0
+CC "odd" @ 1
+CC "four" @ 4
+s 1
+pdC 3
+EOF
+EXPECT=<<EOF
+0x00000001 odd
+0x00000004 four
+EOF
+RUN
+
+NAME=pdCj
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+CC "push" @ main
+CC "mov" @ main+1
+s main
+pdCj 3
+pdCj 0
+EOF
+EXPECT=<<EOF
+[{"offset":134513984,"type":"CCu","name":"push"},{"offset":134513985,"type":"CCu","name":"mov"}]
+[]
+EOF
+RUN
+
+NAME=pdsj, pdsfj, pdsbj and pdfsj
+FILE=malloc://0x40
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 5589e585c0740a6830000000e80f0000005dc3
+wx c3 @ 0x20
+w Hello @ 0x30
+f str.hello 6 @ 0x30
+f myflag @ 0x11
+af @ 0x20
+af @ 0
+CC "test it" @ 3
+pdsf
+pdsfj
+pdfsj
+pdsbj
+pdsj 0x13
+EOF
+EXPECT=<<EOF
+0x00000003 test it
+0x00000007 str.hello
+0x0000000c call fcn.00000020 fcn.00000020
+;-- myflag:
+[{"addr":3,"type":"comment","text":"test it"},{"addr":7,"type":"string","text":"str.hello"},{"addr":12,"type":"call","text":"call fcn.00000020 fcn.00000020"},{"type":"flag","text":";-- myflag:"}]
+[{"addr":3,"type":"comment","text":"test it"},{"addr":5,"type":"cjmp","jump":17},{"addr":7,"type":"string","text":"str.hello"},{"addr":12,"type":"call","text":"call fcn.00000020 fcn.00000020"},{"type":"flag","text":";-- myflag:"},{"addr":17,"type":"label"}]
+[{"addr":3,"type":"comment","text":"test it"}]
+[{"addr":3,"type":"comment","text":"test it"},{"addr":7,"type":"string","text":"str.hello"},{"addr":12,"type":"call","text":"call fcn.00000020 fcn.00000020"},{"type":"flag","text":";-- myflag:"}]
 EOF
 RUN

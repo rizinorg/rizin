@@ -481,10 +481,24 @@ td "enum FOO { A=1, B=0x100, C=0xFF, D=4, E=5 };"
 td "enum BAR { G=0x800, Z=0xEE, P=4, E=5 };"
 tej FOO
 tej BAR
+tej FOO 0x100
+tej BAR 0x800
+td "enum WIDE { ZERO=0, HIGH=0x100000000 };"
+tej WIDE 0
+tej WIDE 0x100000000
+e cfg.json.status=true
+tej missing 0
+tej WIDE 1
 EOF
 EXPECT=<<EOF
 {"name":"FOO","values":{"A":1,"B":256,"C":255,"D":4,"E":5}}
 {"name":"BAR","values":{"G":2048,"Z":238,"P":4,"E":5}}
+{"name":"FOO","values":{"B":256}}
+{"name":"BAR","values":{"G":2048}}
+{"name":"WIDE","values":{"ZERO":0}}
+{"name":"WIDE","values":{"HIGH":4294967296}}
+{"error":{"code":"ERROR","message":"Command execution failed","command":"tej","args":["missing","0"]}}
+{"error":{"code":"ERROR","message":"Command execution failed","command":"tej","args":["WIDE","1"]}}
 EOF
 RUN
 
@@ -893,6 +907,24 @@ EXPECT=<<EOF
 0x0000000e : name = [ 'C', 'a', 'r', 'l', 'o', 's', '.', '.', '.', '.' ]
 0x0000000a :  age = 19 [LE]
 0x0000000e : name = [ 'C', 'a', 'r', 'l', 'o', 's', '.', '.', '.', '.' ]
+EOF
+RUN
+
+NAME=tp at address 0
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+wx 2a000000
+tp int 0
+tp int 0x0
+tp int 1-1
+tpj int 0
+EOF
+EXPECT=<<EOF
+0x00000000 : int = 42 [LE]
+0x00000000 : int = 42 [LE]
+0x00000000 : int = 42 [LE]
+[{"name":"int","type":"signed","size":4,"offset":0,"endian":"little","value":42}]
 EOF
 RUN
 
@@ -1656,31 +1688,29 @@ ar bp=0x98
 afvd var_70h
 EOF
 EXPECT=<<EOF
-var unsigned long var_80h @ stack - 0x80
-var unsigned long var_71h @ stack - 0x71
+var uint8_t var_80h @ stack - 0x80
+var uint8_t var_71h @ stack - 0x71
 var int64_t var_70h @ stack - 0x70
 var char *var_60h @ stack - 0x60
 var int64_t var_58h @ stack - 0x58
-var int64_t var_56h @ stack - 0x56
+var int16_t var_56h @ stack - 0x56
 var int64_t var_50h @ stack - 0x50
-var int64_t var_43h @ stack - 0x43
-var int64_t var_42h @ stack - 0x42
-var int64_t var_41h @ stack - 0x41
+var int16_t var_43h @ stack - 0x43
+var int8_t var_42h @ stack - 0x42
+var int8_t var_41h @ stack - 0x41
 var int64_t var_40h @ stack - 0x40
-arg int64_t arg_5h @ stack + 0x5
 arg int argc @ rdi
 arg char **argv @ rsi
-var unsigned long var_80h @ stack - 0x80
-var unsigned long var_71h @ stack - 0x71
+var uint8_t var_80h @ stack - 0x80
+var uint8_t var_71h @ stack - 0x71
 var char [20] var_70h @ stack - 0x70
 var int64_t var_58h @ stack - 0x58
-var int64_t var_56h @ stack - 0x56
+var int16_t var_56h @ stack - 0x56
 var int64_t var_50h @ stack - 0x50
-var int64_t var_43h @ stack - 0x43
-var int64_t var_42h @ stack - 0x42
-var int64_t var_41h @ stack - 0x41
+var int16_t var_43h @ stack - 0x43
+var int8_t var_42h @ stack - 0x42
+var int8_t var_41h @ stack - 0x41
 var int64_t var_40h @ stack - 0x40
-arg int64_t arg_5h @ stack + 0x5
 arg int argc @ rdi
 arg char **argv @ rsi
 var var_70h = 0x00000028 = [ 'h', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '@', '.', '8', '.', '.', '.', '@', '.' ]
@@ -1696,7 +1726,7 @@ aaft
 afvl
 EOF
 EXPECT=<<EOF
-var size_t size @ stack - 0x1c
+var int32_t size @ stack - 0x1c
 var char *dest @ stack - 0x18
 var const char *src @ stack - 0x10
 EOF
@@ -1711,7 +1741,7 @@ aaft
 afvl
 EOF
 EXPECT=<<EOF
-var size_t size @ stack - 0x1c
+var int32_t size @ stack - 0x1c
 var char *ptr @ stack - 0x18
 var const char *src @ stack - 0x10
 EOF
@@ -1726,7 +1756,7 @@ aaft
 afvl
 EOF
 EXPECT=<<EOF
-var size_t var_24h @ stack - 0x24
+var int var_24h @ stack - 0x24
 var const char *var_20h @ stack - 0x20
 var const char *s @ stack - 0x18
 var const char *var_10h @ stack - 0x10
@@ -1742,8 +1772,8 @@ aaft
 afvl
 EOF
 EXPECT=<<EOF
-var size_t var_28h @ stack - 0x28
-var size_t size @ stack - 0x24
+var int32_t var_28h @ stack - 0x28
+var int32_t size @ stack - 0x24
 var const char *src @ stack - 0x20
 var const char *s2 @ stack - 0x18
 var char *dest @ stack - 0x10
@@ -1775,15 +1805,12 @@ CMDS=aa; pd 1 @ main
 EXPECT=<<EOF
             ; DATA XREF from entry0 @ 0x8048e5b
             ;-- section..text:
-/ int main(int argc, char **argv, char **envp);
-|           ; var int32_t var_40h @ stack - 0x40
+/ int main(int argc @ stack + 0x4, char **argv @ stack + 0x8, char **envp);
 |           ; var int32_t var_24h @ stack - 0x24
 |           ; var int32_t var_20h @ stack - 0x20
 |           ; var int32_t var_1ch @ stack - 0x1c
 |           ; var int32_t var_18h @ stack - 0x18
 |           ; var int32_t var_14h @ stack - 0x14
-|           ; arg int argc @ stack + 0x4
-|           ; arg char **argv @ stack + 0x8
 |           0x08048d60      push  ebp                                  ; [13] -r-x section size 9756 named .text
 EOF
 RUN
@@ -1812,9 +1839,9 @@ s sym.funcarg
 afvr
 EOF
 EXPECT=<<EOF
-arg size_t arg4 @ rcx
+arg int32_t arg4 @ rcx
 arg const char *arg1 @ rdi
-arg int64_t arg3 @ rdx
+arg int32_t arg3 @ rdx
 arg const char *arg2 @ rsi
 EOF
 RUN
@@ -1831,10 +1858,8 @@ s sym.funcarg
 pd 1
 EOF
 EXPECT=<<EOF
-sym.funcarg(const char *arg1, unsigned long arg2);
-; arg const char *arg1 @ rdi
-; arg unsigned long arg2 @ rsi
-; var unsigned long var_14h @ stack - 0x14
+sym.funcarg(const char *arg1 @ rdi, uint_least32_t arg2 @ rsi);
+; var uint_least32_t var_14h @ stack - 0x14
 ; var const char *var_10h @ stack - 0x10
 0x0000068a      55             push  rbp
 EOF
@@ -1852,10 +1877,8 @@ s sym.funcarg
 pd 1
 EOF
 EXPECT=<<EOF
-sym.funcarg(const char *arg_4h, unsigned long arg_8h);
+sym.funcarg(const char *arg_4h @ stack + 0x4, unsigned long arg_8h @ stack + 0x8);
 ; var int32_t var_8h @ stack - 0x8
-; arg const char *arg_4h @ stack + 0x4
-; arg unsigned long arg_8h @ stack + 0x8
 0x0000054d      55             push  ebp
 EOF
 RUN
@@ -1921,8 +1944,8 @@ afvl~var_30h
 EOF
 EXPECT=<<EOF
 var int var_3ch @ stack - 0x3c
-var int64_t var_38h  { > 0x0} @ stack - 0x38
-var unsigned long var_30h @ stack - 0x30
+var int32_t var_38h  { > 0x0} @ stack - 0x38
+var uint_least32_t var_30h @ stack - 0x30
 EOF
 RUN
 
@@ -1936,8 +1959,8 @@ afvl
 EOF
 EXPECT=<<EOF
 var int var_3ch @ stack - 0x3c
-var unsigned long var_38h @ stack - 0x38
-var unsigned long var_34h @ stack - 0x34
+var uint_least32_t var_38h @ stack - 0x38
+var uint_least32_t var_34h @ stack - 0x34
 var FILE *stream @ stack - 0x30
 var const char *s @ stack - 0x28
 var const char *var_20h @ stack - 0x20
@@ -1973,13 +1996,13 @@ EXPECT=<<EOF
 var char **var_14e8h @ stack - 0x14e8
 var int var_14dch @ stack - 0x14dc
 var int *wstatus @ stack - 0x14d4
-var int64_t var_14cch @ stack - 0x14cc
-var int64_t var_14c8h  { <= 0x1} @ stack - 0x14c8
-var int64_t var_14c4h @ stack - 0x14c4
-var unsigned long pid @ stack - 0x14c0
-var unsigned long var_14bch @ stack - 0x14bc
-var unsigned long var_14b8h @ stack - 0x14b8
-var int64_t var_14b4h @ stack - 0x14b4
+var int32_t var_14cch @ stack - 0x14cc
+var int32_t var_14c8h  { <= 0x1} @ stack - 0x14c8
+var int32_t var_14c4h @ stack - 0x14c4
+var uint_least32_t pid @ stack - 0x14c0
+var uint_least32_t var_14bch @ stack - 0x14bc
+var uint_least32_t var_14b8h @ stack - 0x14b8
+var int32_t var_14b4h @ stack - 0x14b4
 var const char *var_14b0h @ stack - 0x14b0
 var const char *s @ stack - 0x14a8
 var int64_t var_14a0h @ stack - 0x14a0
@@ -1987,16 +2010,16 @@ var char *src @ stack - 0x1498
 var const char *v2 @ stack - 0x1490
 var const char *var_1488h @ stack - 0x1488
 var void *var_1480h @ stack - 0x1480
-var char *dest @ stack - 0x1478
+var int64_t var_1478h @ stack - 0x1478
 var void *var_1428h @ stack - 0x1428
 var const char *s1 @ stack - 0x1028
 var int64_t var_20h @ stack - 0x20
 arg int argc @ rdi
 arg char **argv @ rsi
-var char *str @ stack - 0xb8
-var int_fast64_t var_ach @ stack - 0xac
-var int64_t var_a8h  { <= 0x0} @ stack - 0xa8
-var unsigned long var_a4h @ stack - 0xa4
+var const char **str @ stack - 0xb8
+var signed int var_ach @ stack - 0xac
+var int32_t var_a8h  { <= 0x0} @ stack - 0xa8
+var uint_least32_t var_a4h @ stack - 0xa4
 var int var_a0h @ stack - 0xa0
 var int var_9ch @ stack - 0x9c
 var int var_98h @ stack - 0x98
@@ -2005,12 +2028,12 @@ var int var_90h @ stack - 0x90
 var int var_8ch @ stack - 0x8c
 var int var_88h @ stack - 0x88
 var int var_84h @ stack - 0x84
-var int64_t var_80h @ stack - 0x80
+var int32_t var_80h @ stack - 0x80
 var int var_7ch @ stack - 0x7c
 var int var_78h @ stack - 0x78
 var int var_74h @ stack - 0x74
-var int64_t var_70h @ stack - 0x70
-var int64_t var_6ch @ stack - 0x6c
+var int32_t var_70h @ stack - 0x70
+var int32_t var_6ch @ stack - 0x6c
 var char *var_68h @ stack - 0x68
 var char *var_60h @ stack - 0x60
 var char *var_58h @ stack - 0x58
@@ -2022,8 +2045,8 @@ var const char *var_30h @ stack - 0x30
 var const char *var_28h @ stack - 0x28
 var int64_t var_20h @ stack - 0x20
 var int64_t var_10h @ stack - 0x10
-arg int_fast64_t arg1 @ rdi
-arg char *arg2 @ rsi
+arg signed int arg1 @ rdi
+arg const char **arg2 @ rsi
 EOF
 RUN
 
@@ -2070,10 +2093,10 @@ s main
 afvl
 EOF
 EXPECT=<<EOF
-var int64_t var_2dh @ stack - 0x2d
-var int64_t var_2ch  { > 0x9} @ stack - 0x2c
+var int8_t var_2dh @ stack - 0x2d
+var int32_t var_2ch  { > 0x9} @ stack - 0x2c
 var unsigned int var_28h @ stack - 0x28
-var int64_t var_24h @ stack - 0x24
+var int32_t var_24h @ stack - 0x24
 var const char *var_20h @ stack - 0x20
 var long int var_18h @ stack - 0x18
 var const char *var_10h @ stack - 0x10
@@ -2115,10 +2138,10 @@ s sym.range_or
 pd 1~ch
 EOF
 EXPECT=<<EOF
-| ; var int64_t var_ch  { > 0xa} @ stack - 0xc
-| ; var int64_t var_1ch  { > 0x0 && <= 0x9} @ stack - 0x1c
-| ; var int64_t var_ch  { > 0x64 && <= 0xc7} @ stack - 0xc
-| ; var int64_t var_ch  { > 0xff && <= 0x12b || > 0x14 && <= 0x31 || > 0x6f && <= 0xdd} @ stack - 0xc
+| ; var int32_t var_ch  { > 0xa} @ stack - 0xc
+| ; var int32_t var_1ch  { > 0x0 && <= 0x9} @ stack - 0x1c
+| ; var int32_t var_ch  { > 0x64 && <= 0xc7} @ stack - 0xc
+| ; var int32_t var_ch  { > 0xff && <= 0x12b || > 0x14 && <= 0x31 || > 0x6f && <= 0xdd} @ stack - 0xc
 EOF
 RUN
 
@@ -2194,9 +2217,9 @@ afs "char type(int a, char **b);"
 afs
 EOF
 EXPECT=<<EOF
-void fcn.004e2420(int64_t arg1, int64_t arg2, int64_t arg3, int64_t arg4, int64_t arg5, int64_t arg6, int64_t arg_8h);
-void no_type(int a, char **b);
-char type(int a, char **b);
+void fcn.004e2420(int64_t arg1 @ rdi, int64_t arg2 @ rsi, int64_t arg3 @ rdx, int64_t arg4 @ rcx, int64_t arg5 @ r8, int64_t arg6 @ r9, int64_t arg_8h @ stack + 0x8);
+void no_type(int a @ rdi, char **b @ rsi);
+char type(int a @ rdi, char **b @ rsi);
 EOF
 RUN
 
@@ -2211,9 +2234,9 @@ afs "char foo.bar(int a, ...);"
 afs
 EOF
 EXPECT=<<EOF
-void entry0(int64_t arg3);
+void entry0(int64_t arg3 @ rdx);
 void foo.bar();
-char foo.bar(int a);
+char foo.bar(int a @ rdi);
 EOF
 RUN
 
@@ -2241,7 +2264,7 @@ afvl
 afi~name,convention
 EOF
 EXPECT=<<EOF
-int fastcalled(int sarg0, int sarg1, int sarg2, int sarg3);
+int fastcalled(int sarg0 @ ecx, int sarg1 @ edx, int sarg2 @ stack + 0x4, int sarg3 @ stack + 0x8);
 var int32_t var_24h @ stack - 0x24
 var int32_t var_20h @ stack - 0x20
 var int32_t var_14h @ stack - 0x14
@@ -2359,17 +2382,23 @@ EOF
 EXPECT=<<EOF
 int64_t
 const char *
-unsigned long
+uint8_t
+int16_t
+int8_t
 int
 char **
 =
 int64_t
 const char *
+uint_least32_t
+int32_t
 unsigned long
+uint8_t
 const void *
 size_t
-mbstate_t *
+const mbstate_t *
 wint_t
+int8_t
 size_t *
 =
 fcn.00011b90
@@ -2872,20 +2901,20 @@ CONFIGRET CM_Request_Eject_PC();
 CONFIGRET CM_Request_Eject_PC_Ex(HMACHINE hMachine);
 CONFIGRET CM_Run_Detection(ULONG ulFlags);
 CONFIGRET CM_Run_Detection_Ex(ULONG ulFlags, HMACHINE hMachine);
-CONFIGRET CM_Set_Class_PropertyW(LPCGUID ClassGUID, unknown_t *PropertyKey, unknown_t PropertyType, PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags);
-CONFIGRET CM_Set_Class_Property_ExW(LPCGUID ClassGUID, unknown_t *PropertyKey, unknown_t PropertyType, PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags, HMACHINE hMachine);
+CONFIGRET CM_Set_Class_PropertyW(LPCGUID ClassGUID, unknown_t *PropertyKey, unknown_t PropertyType, const PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags);
+CONFIGRET CM_Set_Class_Property_ExW(LPCGUID ClassGUID, unknown_t *PropertyKey, unknown_t PropertyType, const PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Set_Class_Registry_PropertyA(LPGUID ClassGuid, ULONG ulProperty, PCVOID Buffer, ULONG ulLength, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Set_Class_Registry_PropertyW(LPGUID ClassGuid, ULONG ulProperty, PCVOID Buffer, ULONG ulLength, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Set_DevNode_Problem(DEVINST dnDevInst, ULONG ulProblem, ULONG ulFlags);
 CONFIGRET CM_Set_DevNode_Problem_Ex(DEVINST dnDevInst, ULONG ulProblem, ULONG ulFlags, HMACHINE hMachine);
-CONFIGRET CM_Set_DevNode_PropertyW(DEVINST dnDevInst, unknown_t *PropertyKey, unknown_t PropertyType, PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags);
-CONFIGRET CM_Set_DevNode_Property_ExW(DEVINST dnDevInst, unknown_t *PropertyKey, unknown_t PropertyType, PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags, HMACHINE hMachine);
+CONFIGRET CM_Set_DevNode_PropertyW(DEVINST dnDevInst, unknown_t *PropertyKey, unknown_t PropertyType, const PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags);
+CONFIGRET CM_Set_DevNode_Property_ExW(DEVINST dnDevInst, unknown_t *PropertyKey, unknown_t PropertyType, const PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Set_DevNode_Registry_PropertyA(DEVINST dnDevInst, ULONG ulProperty, PCVOID Buffer, ULONG ulLength, ULONG ulFlags);
 CONFIGRET CM_Set_DevNode_Registry_PropertyW(DEVINST dnDevInst, ULONG ulProperty, PCVOID Buffer, ULONG ulLength, ULONG ulFlags);
 CONFIGRET CM_Set_DevNode_Registry_Property_ExA(DEVINST dnDevInst, ULONG ulProperty, PCVOID Buffer, ULONG ulLength, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Set_DevNode_Registry_Property_ExW(DEVINST dnDevInst, ULONG ulProperty, PCVOID Buffer, ULONG ulLength, ULONG ulFlags, HMACHINE hMachine);
-CONFIGRET CM_Set_Device_Interface_PropertyW(LPCWSTR pszDeviceInterface, unknown_t *PropertyKey, unknown_t PropertyType, PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags);
-CONFIGRET CM_Set_Device_Interface_Property_ExW(LPCWSTR pszDeviceInterface, unknown_t *PropertyKey, unknown_t PropertyType, PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags, HMACHINE hMachine);
+CONFIGRET CM_Set_Device_Interface_PropertyW(LPCWSTR pszDeviceInterface, unknown_t *PropertyKey, unknown_t PropertyType, const PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags);
+CONFIGRET CM_Set_Device_Interface_Property_ExW(LPCWSTR pszDeviceInterface, unknown_t *PropertyKey, unknown_t PropertyType, const PBYTE PropertyBuffer, ULONG PropertyBufferSize, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Set_HW_Prof(ULONG ulHardwareProfile, ULONG ulFlags);
 CONFIGRET CM_Set_HW_Prof_Ex(ULONG ulHardwareProfile, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Set_HW_Prof_FlagsA(DEVINSTID_A pDeviceID, ULONG ulConfig, ULONG ulValue, ULONG ulFlags);
@@ -2902,7 +2931,7 @@ CONFIGRET CM_Unregister_Device_InterfaceW(LPCWSTR pszDeviceInterface, ULONG ulFl
 CONFIGRET CM_Unregister_Device_Interface_ExA(LPCSTR pszDeviceInterface, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Unregister_Device_Interface_ExW(LPCWSTR pszDeviceInterface, ULONG ulFlags, HMACHINE hMachine);
 CONFIGRET CM_Unregister_Notification(HCMNOTIFICATION NotifyContext);
-BOOL CalculatePopupWindowPosition(POINT *anchorPoint, SIZE *windowSize, UINT flags, RECT *excludeRect, RECT *popupWindowPosition);
+BOOL CalculatePopupWindowPosition(const POINT *anchorPoint, const SIZE *windowSize, UINT flags, RECT *excludeRect, RECT *popupWindowPosition);
 BOOL CallEnclave(unknown_t lpRoutine, LPVOID lpParameter, BOOL fWaitForThread, LPVOID *lpReturnValue);
 BOOL CallMsgFilterA(LPMSG lpMsg, int nCode);
 BOOL CallMsgFilterW(LPMSG lpMsg, int nCode);
@@ -2922,22 +2951,22 @@ BOOL CancelSynchronousIo(HANDLE hThread);
 VOID CancelThreadpoolIo(PTP_IO pio);
 BOOL CancelTimerQueueTimer(HANDLE TimerQueue, HANDLE Timer);
 BOOL CancelWaitableTimer(HANDLE hTimer);
-WORD CascadeWindows(HWND hwndParent, UINT wHow, RECT *lpRect, UINT cKids, HWND *lpKids);
+WORD CascadeWindows(HWND hwndParent, UINT wHow, const RECT *lpRect, UINT cKids, const HWND *lpKids);
 BOOL CertAddCRLContextToStore(HCERTSTORE hCertStore, PCCRL_CONTEXT pCrlContext, DWORD dwAddDisposition, PCCRL_CONTEXT *ppStoreContext);
 BOOL CertAddCRLLinkToStore(HCERTSTORE hCertStore, PCCRL_CONTEXT pCrlContext, DWORD dwAddDisposition, PCCRL_CONTEXT *ppStoreContext);
 BOOL CertAddCTLContextToStore(HCERTSTORE hCertStore, PCCTL_CONTEXT pCtlContext, DWORD dwAddDisposition, PCCTL_CONTEXT *ppStoreContext);
 BOOL CertAddCTLLinkToStore(HCERTSTORE hCertStore, PCCTL_CONTEXT pCtlContext, DWORD dwAddDisposition, PCCTL_CONTEXT *ppStoreContext);
 BOOL CertAddCertificateContextToStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pCertContext, DWORD dwAddDisposition, PCCERT_CONTEXT *ppStoreContext);
 BOOL CertAddCertificateLinkToStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pCertContext, DWORD dwAddDisposition, PCCERT_CONTEXT *ppStoreContext);
-BOOL CertAddEncodedCRLToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, BYTE *pbCrlEncoded, DWORD cbCrlEncoded, DWORD dwAddDisposition, PCCRL_CONTEXT *ppCrlContext);
-BOOL CertAddEncodedCTLToStore(HCERTSTORE hCertStore, DWORD dwMsgAndCertEncodingType, BYTE *pbCtlEncoded, DWORD cbCtlEncoded, DWORD dwAddDisposition, PCCTL_CONTEXT *ppCtlContext);
-BOOL CertAddEncodedCertificateToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, BYTE *pbCertEncoded, DWORD cbCertEncoded, DWORD dwAddDisposition, PCCERT_CONTEXT *ppCertContext);
-BOOL CertAddEncodedCertificateToSystemStoreA(LPCSTR szCertStoreName, BYTE *pbCertEncoded, DWORD cbCertEncoded);
-BOOL CertAddEncodedCertificateToSystemStoreW(LPCWSTR szCertStoreName, BYTE *pbCertEncoded, DWORD cbCertEncoded);
+BOOL CertAddEncodedCRLToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, const BYTE *pbCrlEncoded, DWORD cbCrlEncoded, DWORD dwAddDisposition, PCCRL_CONTEXT *ppCrlContext);
+BOOL CertAddEncodedCTLToStore(HCERTSTORE hCertStore, DWORD dwMsgAndCertEncodingType, const BYTE *pbCtlEncoded, DWORD cbCtlEncoded, DWORD dwAddDisposition, PCCTL_CONTEXT *ppCtlContext);
+BOOL CertAddEncodedCertificateToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, const BYTE *pbCertEncoded, DWORD cbCertEncoded, DWORD dwAddDisposition, PCCERT_CONTEXT *ppCertContext);
+BOOL CertAddEncodedCertificateToSystemStoreA(LPCSTR szCertStoreName, const BYTE *pbCertEncoded, DWORD cbCertEncoded);
+BOOL CertAddEncodedCertificateToSystemStoreW(LPCWSTR szCertStoreName, const BYTE *pbCertEncoded, DWORD cbCertEncoded);
 BOOL CertAddEnhancedKeyUsageIdentifier(PCCERT_CONTEXT pCertContext, LPCSTR pszUsageIdentifier);
 VOID CertAddRefServerOcspResponse(HCERT_SERVER_OCSP_RESPONSE hServerOcspResponse);
 VOID CertAddRefServerOcspResponseContext(PCCERT_SERVER_OCSP_RESPONSE_CONTEXT pServerOcspResponseContext);
-BOOL CertAddSerializedElementToStore(HCERTSTORE hCertStore, BYTE *pbElement, DWORD cbElement, DWORD dwAddDisposition, DWORD dwFlags, DWORD dwContextTypeFlags, DWORD *pdwContextType, const void **ppvContext);
+BOOL CertAddSerializedElementToStore(HCERTSTORE hCertStore, const BYTE *pbElement, DWORD cbElement, DWORD dwAddDisposition, DWORD dwFlags, DWORD dwContextTypeFlags, DWORD *pdwContextType, const void **ppvContext);
 BOOL CertAddStoreToCollection(HCERTSTORE hCollectionStore, HCERTSTORE hSiblingStore, DWORD dwUpdateFlags, DWORD dwPriority);
 LPCSTR CertAlgIdToOID(DWORD dwAlgId);
 VOID CertCloseServerOcspResponse(HCERT_SERVER_OCSP_RESPONSE hServerOcspResponse, DWORD dwFlags);
@@ -2946,12 +2975,12 @@ BOOL CertCompareCertificate(DWORD dwCertEncodingType, PCERT_INFO pCertId1, PCERT
 BOOL CertCompareCertificateName(DWORD dwCertEncodingType, PCERT_NAME_BLOB pCertName1, PCERT_NAME_BLOB pCertName2);
 BOOL CertComparePublicKeyInfo(DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pPublicKey1, PCERT_PUBLIC_KEY_INFO pPublicKey2);
 BOOL CertControlStore(HCERTSTORE hCertStore, DWORD dwFlags, DWORD dwCtrlType, void *pvCtrlPara);
-PCCRL_CONTEXT CertCreateCRLContext(DWORD dwCertEncodingType, BYTE *pbCrlEncoded, DWORD cbCrlEncoded);
-PCCTL_CONTEXT CertCreateCTLContext(DWORD dwMsgAndCertEncodingType, BYTE *pbCtlEncoded, DWORD cbCtlEncoded);
+PCCRL_CONTEXT CertCreateCRLContext(DWORD dwCertEncodingType, const BYTE *pbCrlEncoded, DWORD cbCrlEncoded);
+PCCTL_CONTEXT CertCreateCTLContext(DWORD dwMsgAndCertEncodingType, const BYTE *pbCtlEncoded, DWORD cbCtlEncoded);
 BOOL CertCreateCTLEntryFromCertificateContextProperties(PCCERT_CONTEXT pCertContext, DWORD cOptAttr, PCRYPT_ATTRIBUTE rgOptAttr, DWORD dwFlags, void *pvReserved, PCTL_ENTRY pCtlEntry, DWORD *pcbCtlEntry);
 BOOL CertCreateCertificateChainEngine(PCERT_CHAIN_ENGINE_CONFIG pConfig, HCERTCHAINENGINE *phChainEngine);
-PCCERT_CONTEXT CertCreateCertificateContext(DWORD dwCertEncodingType, BYTE *pbCertEncoded, DWORD cbCertEncoded);
-const void * CertCreateContext(DWORD dwContextType, DWORD dwEncodingType, BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, PCERT_CREATE_CONTEXT_PARA pCreatePara);
+PCCERT_CONTEXT CertCreateCertificateContext(DWORD dwCertEncodingType, const BYTE *pbCertEncoded, DWORD cbCertEncoded);
+const void * CertCreateContext(DWORD dwContextType, DWORD dwEncodingType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, PCERT_CREATE_CONTEXT_PARA pCreatePara);
 PCCERT_CONTEXT CertCreateSelfSignCertificate(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE hCryptProvOrNCryptKey, PCERT_NAME_BLOB pSubjectIssuerBlob, DWORD dwFlags, PCRYPT_KEY_PROV_INFO pKeyProvInfo, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm, PSYSTEMTIME pStartTime, PSYSTEMTIME pEndTime, PCERT_EXTENSIONS pExtensions);
 BOOL CertDeleteCRLFromStore(PCCRL_CONTEXT pCrlContext);
 BOOL CertDeleteCTLFromStore(PCCTL_CONTEXT pCtlContext);
@@ -3101,7 +3130,7 @@ void ClearCustData(LPCUSTDATA pCustData);
 BOOL ClearEventLogA(HANDLE hEventLog, LPCSTR lpBackupFileName);
 BOOL ClearEventLogW(HANDLE hEventLog, LPCWSTR lpBackupFileName);
 BOOL ClientToScreen(HWND hWnd, LPPOINT lpPoint);
-BOOL ClipCursor(RECT *lpRect);
+BOOL ClipCursor(const RECT *lpRect);
 BOOL CloseClipboard();
 BOOL CloseCompressor(COMPRESSOR_HANDLE CompressorHandle);
 BOOL CloseDecompressor(DECOMPRESSOR_HANDLE DecompressorHandle);
@@ -3218,7 +3247,7 @@ void CoUninitialize();
 HRESULT CoUnmarshalHresult(LPSTREAM pstm, HRESULT *phresult);
 HRESULT CoUnmarshalInterface(LPSTREAM pStm, REFIID riid, LPVOID *ppv);
 HRESULT CoWaitForMultipleHandles(DWORD dwFlags, DWORD dwTimeout, ULONG cHandles, LPHANDLE pHandles, LPDWORD lpdwindex);
-HRESULT CoWaitForMultipleObjects(DWORD dwFlags, DWORD dwTimeout, ULONG cHandles, HANDLE *pHandles, LPDWORD lpdwindex);
+HRESULT CoWaitForMultipleObjects(DWORD dwFlags, DWORD dwTimeout, ULONG cHandles, const HANDLE *pHandles, LPDWORD lpdwindex);
 COLORREF ColorAdjustLuma(COLORREF clrRGB, int n, BOOL fScale);
 BOOL ColorCorrectPalette(HDC hDC, HPALETTE hPalette, DWORD dwFirstEntry, DWORD dwNumOfEntries);
 COLORREF ColorHLSToRGB(WORD wHue, WORD wLuminance, WORD wSaturation);
@@ -3229,7 +3258,7 @@ BOOL CombineTransform(unknown_t lpxformResult, unknown_t *lpxform1, unknown_t *l
 BOOL CommConfigDialogA(LPCSTR lpszName, HWND hWnd, LPCOMMCONFIG lpCC);
 BOOL CommConfigDialogW(LPCWSTR lpszName, HWND hWnd, LPCOMMCONFIG lpCC);
 LPWSTR * CommandLineToArgvW(LPCWSTR lpCmdLine, int *pNumArgs);
-LONG CompareFileTime(FILETIME *lpFileTime1, FILETIME *lpFileTime2);
+LONG CompareFileTime(const FILETIME *lpFileTime1, const FILETIME *lpFileTime2);
 BOOL CompareObjectHandles(HANDLE hFirstObjectHandle, HANDLE hSecondObjectHandle);
 int CompareStringA(LCID Locale, DWORD dwCmpFlags, PCNZCH lpString1, int cchCount1, PCNZCH lpString2, int cchCount2);
 int CompareStringEx(LPCWSTR lpLocaleName, DWORD dwCmpFlags, LPCWCH lpString1, int cchCount1, LPCWCH lpString2, int cchCount2, LPNLSVERSIONINFO lpVersionInformation, LPVOID lpReserved, LPARAM lParam);
@@ -3279,7 +3308,7 @@ HICON CopyIcon(HICON hIcon);
 HANDLE CopyImage(HANDLE h, UINT type, int cx, int cy, UINT flags);
 HMETAFILE CopyMetaFileA(HMETAFILE hmfSrc, LPCSTR lpszFile);
 HMETAFILE CopyMetaFileW(HMETAFILE hmfSrc, LPCWSTR lpszFile);
-BOOL CopyRect(LPRECT lprcDst, RECT *lprcSrc);
+BOOL CopyRect(LPRECT lprcDst, const RECT *lprcSrc);
 BOOL CopySid(DWORD nDestinationSidLength, PSID pDestinationSid, PSID pSourceSid);
 int CountClipboardFormats();
 HACCEL CreateAcceleratorTableA(LPACCEL paccel, int cAccel);
@@ -3301,8 +3330,8 @@ HCOLORSPACE CreateColorSpaceW();
 HBITMAP CreateCompatibleBitmap(HDC hdc, int nWidth, int nHeight);
 HDC CreateCompatibleDC();
 BOOL CreateCompressor(DWORD Algorithm, PCOMPRESS_ALLOCATION_ROUTINES AllocationRoutines, PCOMPRESSOR_HANDLE CompressorHandle);
-HANDLE CreateConsoleScreenBuffer(DWORD dwDesiredAccess, DWORD dwShareMode, SECURITY_ATTRIBUTES *lpSecurityAttributes, DWORD dwFlags, LPVOID lpScreenBufferData);
-HCURSOR CreateCursor(HINSTANCE hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, VOID *pvANDPlane, VOID *pvXORPlane);
+HANDLE CreateConsoleScreenBuffer(DWORD dwDesiredAccess, DWORD dwShareMode, const SECURITY_ATTRIBUTES *lpSecurityAttributes, DWORD dwFlags, LPVOID lpScreenBufferData);
+HCURSOR CreateCursor(HINSTANCE hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, const VOID *pvANDPlane, const VOID *pvXORPlane);
 HDC CreateDCA(LPCSTR lpszDriver, LPCSTR lpszDevice, LPCSTR lpszOutput, unknown_t *lpInitData);
 HDC CreateDCW(LPCWSTR lpszDriver, LPCWSTR lpszDevice, LPCWSTR lpszOutput, unknown_t *lpInitData);
 HBRUSH CreateDIBPatternBrush(HGLOBAL hglbDIBPacked, unknown_t fuColorSpec);
@@ -3366,7 +3395,7 @@ BOOL CreateHardLinkW(LPCWSTR lpFileName, LPCWSTR lpExistingFileName, LPSECURITY_
 HBRUSH CreateHatchBrush(int fnStyle, COLORREF clrref);
 HDC CreateICA(LPCSTR lpszDriver, LPCSTR lpszDevice, LPCSTR lpszOutput, unknown_t *lpdvmInit);
 HDC CreateICW(LPCWSTR lpszDriver, LPCWSTR lpszDevice, LPCWSTR lpszOutput, unknown_t *lpdvmInit);
-HICON CreateIcon(HINSTANCE hInstance, int nWidth, int nHeight, BYTE cPlanes, BYTE cBitsPixel, BYTE *lpbANDbits, BYTE *lpbXORbits);
+HICON CreateIcon(HINSTANCE hInstance, int nWidth, int nHeight, BYTE cPlanes, BYTE cBitsPixel, const BYTE *lpbANDbits, const BYTE *lpbXORbits);
 HICON CreateIconFromResource(PBYTE presbits, DWORD dwResSize, BOOL fIcon, DWORD dwVer);
 HICON CreateIconFromResourceEx(PBYTE presbits, DWORD dwResSize, BOOL fIcon, DWORD dwVer, int cxDesired, int cyDesired, UINT Flags);
 HICON CreateIconIndirect(PICONINFO piconinfo);
@@ -3514,20 +3543,20 @@ BOOL CredWriteW(PCREDENTIALW Credential, DWORD Flags);
 BOOL CryptAcquireCertificatePrivateKey(PCCERT_CONTEXT pCert, DWORD dwFlags, void *pvParameters, HCRYPTPROV_OR_NCRYPT_KEY_HANDLE *phCryptProvOrNCryptKey, DWORD *pdwKeySpec, BOOL *pfCallerFreeProvOrNCryptKey);
 BOOL CryptAcquireContextA(HCRYPTPROV *phProv, LPCSTR szContainer, LPCSTR szProvider, DWORD dwProvType, DWORD dwFlags);
 BOOL CryptAcquireContextW(HCRYPTPROV *phProv, LPCWSTR szContainer, LPCWSTR szProvider, DWORD dwProvType, DWORD dwFlags);
-BOOL CryptBinaryToStringA(BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPSTR pszString, DWORD *pcchString);
-BOOL CryptBinaryToStringW(BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPWSTR pszString, DWORD *pcchString);
+BOOL CryptBinaryToStringA(const BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPSTR pszString, DWORD *pcchString);
+BOOL CryptBinaryToStringW(const BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPWSTR pszString, DWORD *pcchString);
 BOOL CryptCancelAsyncRetrieval(HCRYPTASYNC hAsyncRetrieval);
 BOOL CryptCloseAsyncHandle(HCRYPTASYNC hAsync);
 BOOL CryptContextAddRef(HCRYPTPROV hProv, DWORD *pdwReserved, DWORD dwFlags);
 BOOL CryptCreateAsyncHandle(DWORD dwFlags, unknown_t phAsync);
 BOOL CryptCreateHash(HCRYPTPROV hProv, ALG_ID Algid, HCRYPTKEY hKey, DWORD dwFlags, HCRYPTHASH *phHash);
 BOOL CryptCreateKeyIdentifierFromCSP(DWORD dwCertEncodingType, LPCSTR pszPubKeyOID, unknown_t *pPubKeyStruc, DWORD cbPubKeyStruc, DWORD dwFlags, void *pvReserved, BYTE *pbHash, DWORD *pcbHash);
-BOOL CryptDecodeMessage(DWORD dwMsgTypeFlags, PCRYPT_DECRYPT_MESSAGE_PARA pDecryptPara, PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, BYTE *pbEncodedBlob, DWORD cbEncodedBlob, DWORD dwPrevInnerContentType, DWORD *pdwMsgType, DWORD *pdwInnerContentType, BYTE *pbDecoded, DWORD *pcbDecoded, PCCERT_CONTEXT *ppXchgCert, PCCERT_CONTEXT *ppSignerCert);
-BOOL CryptDecodeObject(DWORD dwCertEncodingType, LPCSTR lpszStructType, BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo);
-BOOL CryptDecodeObjectEx(DWORD dwCertEncodingType, LPCSTR lpszStructType, BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo);
+BOOL CryptDecodeMessage(DWORD dwMsgTypeFlags, PCRYPT_DECRYPT_MESSAGE_PARA pDecryptPara, PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, const BYTE *pbEncodedBlob, DWORD cbEncodedBlob, DWORD dwPrevInnerContentType, DWORD *pdwMsgType, DWORD *pdwInnerContentType, BYTE *pbDecoded, DWORD *pcbDecoded, PCCERT_CONTEXT *ppXchgCert, PCCERT_CONTEXT *ppSignerCert);
+BOOL CryptDecodeObject(DWORD dwCertEncodingType, LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo);
+BOOL CryptDecodeObjectEx(DWORD dwCertEncodingType, LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo);
 BOOL CryptDecrypt(HCRYPTKEY hKey, HCRYPTHASH hHash, BOOL Final, DWORD dwFlags, BYTE *pbData, DWORD *pdwDataLen);
-BOOL CryptDecryptAndVerifyMessageSignature(PCRYPT_DECRYPT_MESSAGE_PARA pDecryptPara, PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, BYTE *pbEncryptedBlob, DWORD cbEncryptedBlob, BYTE *pbDecrypted, DWORD *pcbDecrypted, PCCERT_CONTEXT *ppXchgCert, PCCERT_CONTEXT *ppSignerCert);
-BOOL CryptDecryptMessage(PCRYPT_DECRYPT_MESSAGE_PARA pDecryptPara, BYTE *pbEncryptedBlob, DWORD cbEncryptedBlob, BYTE *pbDecrypted, DWORD *pcbDecrypted, PCCERT_CONTEXT *ppXchgCert);
+BOOL CryptDecryptAndVerifyMessageSignature(PCRYPT_DECRYPT_MESSAGE_PARA pDecryptPara, PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, const BYTE *pbEncryptedBlob, DWORD cbEncryptedBlob, BYTE *pbDecrypted, DWORD *pcbDecrypted, PCCERT_CONTEXT *ppXchgCert, PCCERT_CONTEXT *ppSignerCert);
+BOOL CryptDecryptMessage(PCRYPT_DECRYPT_MESSAGE_PARA pDecryptPara, const BYTE *pbEncryptedBlob, DWORD cbEncryptedBlob, BYTE *pbDecrypted, DWORD *pcbDecrypted, PCCERT_CONTEXT *ppXchgCert);
 BOOL CryptDeriveKey(HCRYPTPROV hProv, ALG_ID Algid, HCRYPTHASH hBaseData, DWORD dwFlags, HCRYPTKEY *phKey);
 BOOL CryptDestroyHash(HCRYPTHASH hHash);
 BOOL CryptDestroyKey(HCRYPTKEY hKey);
@@ -3536,7 +3565,7 @@ BOOL CryptDuplicateKey(HCRYPTKEY hKey, DWORD *pdwReserved, DWORD dwFlags, HCRYPT
 BOOL CryptEncodeObject(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo, BYTE *pbEncoded, DWORD *pcbEncoded);
 BOOL CryptEncodeObjectEx(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags, PCRYPT_ENCODE_PARA pEncodePara, void *pvEncoded, DWORD *pcbEncoded);
 BOOL CryptEncrypt(HCRYPTKEY hKey, HCRYPTHASH hHash, BOOL Final, DWORD dwFlags, BYTE *pbData, DWORD *pdwDataLen, DWORD dwBufLen);
-BOOL CryptEncryptMessage(PCRYPT_ENCRYPT_MESSAGE_PARA pEncryptPara, DWORD cRecipientCert, PCCERT_CONTEXT *rgpRecipientCert, BYTE *pbToBeEncrypted, DWORD cbToBeEncrypted, BYTE *pbEncryptedBlob, DWORD *pcbEncryptedBlob);
+BOOL CryptEncryptMessage(PCRYPT_ENCRYPT_MESSAGE_PARA pEncryptPara, DWORD cRecipientCert, PCCERT_CONTEXT *rgpRecipientCert, const BYTE *pbToBeEncrypted, DWORD cbToBeEncrypted, BYTE *pbEncryptedBlob, DWORD *pcbEncryptedBlob);
 BOOL CryptEnumKeyIdentifierProperties(unknown_t *pKeyIdentifier, DWORD dwPropId, DWORD dwFlags, LPCWSTR pwszComputerName, void *pvReserved, void *pvArg, PFN_CRYPT_ENUM_KEYID_PROP pfnEnum);
 BOOL CryptEnumOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID, DWORD dwFlags, void *pvArg, PFN_CRYPT_ENUM_OID_FUNC pfnEnumOIDFunc);
 BOOL CryptEnumOIDInfo(DWORD dwGroupId, DWORD dwFlags, void *pvArg, PFN_CRYPT_ENUM_OID_INFO pfnEnumOIDInfo);
@@ -3554,7 +3583,7 @@ BOOL CryptFindCertificateKeyProvInfo(PCCERT_CONTEXT pCert, DWORD dwFlags, void *
 LPCWSTR CryptFindLocalizedName(LPCWSTR pwszCryptName);
 PCCRYPT_OID_INFO CryptFindOIDInfo(DWORD dwKeyType, void *pvKey, DWORD dwGroupId);
 BOOL CryptFlushTimeValidObject(LPCSTR pszFlushTimeValidOid, LPVOID pvPara, PCCERT_CONTEXT pIssuer, DWORD dwFlags, LPVOID pvReserved);
-BOOL CryptFormatObject(DWORD dwCertEncodingType, DWORD dwFormatType, DWORD dwFormatStrType, void *pFormatStruct, LPCSTR lpszStructType, BYTE *pbEncoded, DWORD cbEncoded, void *pbFormat, DWORD *pcbFormat);
+BOOL CryptFormatObject(DWORD dwCertEncodingType, DWORD dwFormatType, DWORD dwFormatStrType, void *pFormatStruct, LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, void *pbFormat, DWORD *pcbFormat);
 BOOL CryptFreeOIDFunctionAddress(HCRYPTOIDFUNCADDR hFuncAddr, DWORD dwFlags);
 BOOL CryptGenKey(HCRYPTPROV hProv, ALG_ID Algid, DWORD dwFlags, HCRYPTKEY *phKey);
 BOOL CryptGenRandom(HCRYPTPROV hProv, DWORD dwLen, BYTE *pbBuffer);
@@ -3566,22 +3595,22 @@ BOOL CryptGetDefaultProviderW(DWORD dwProvType, DWORD *pdwReserved, DWORD dwFlag
 BOOL CryptGetHashParam(HCRYPTHASH hHash, DWORD dwParam, BYTE *pbData, DWORD *pdwDataLen, DWORD dwFlags);
 BOOL CryptGetKeyIdentifierProperty(unknown_t *pKeyIdentifier, DWORD dwPropId, DWORD dwFlags, LPCWSTR pwszComputerName, void *pvReserved, void *pvData, DWORD *pcbData);
 BOOL CryptGetKeyParam(HCRYPTKEY hKey, DWORD dwParam, BYTE *pbData, DWORD *pdwDataLen, DWORD dwFlags);
-HCERTSTORE CryptGetMessageCertificates(DWORD dwMsgAndCertEncodingType, HCRYPTPROV_LEGACY hCryptProv, DWORD dwFlags, BYTE *pbSignedBlob, DWORD cbSignedBlob);
-LONG CryptGetMessageSignerCount(DWORD dwMsgEncodingType, BYTE *pbSignedBlob, DWORD cbSignedBlob);
+HCERTSTORE CryptGetMessageCertificates(DWORD dwMsgAndCertEncodingType, HCRYPTPROV_LEGACY hCryptProv, DWORD dwFlags, const BYTE *pbSignedBlob, DWORD cbSignedBlob);
+LONG CryptGetMessageSignerCount(DWORD dwMsgEncodingType, const BYTE *pbSignedBlob, DWORD cbSignedBlob);
 BOOL CryptGetOIDFunctionAddress(HCRYPTOIDFUNCSET hFuncSet, DWORD dwEncodingType, LPCSTR pszOID, DWORD dwFlags, void **ppvFuncAddr, HCRYPTOIDFUNCADDR *phFuncAddr);
 BOOL CryptGetOIDFunctionValue(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID, LPCWSTR pwszValueName, DWORD *pdwValueType, BYTE *pbValueData, DWORD *pcbValueData);
 BOOL CryptGetObjectUrl(LPCSTR pszUrlOid, LPVOID pvPara, DWORD dwFlags, PCRYPT_URL_ARRAY pUrlArray, DWORD *pcbUrlArray, PCRYPT_URL_INFO pUrlInfo, DWORD *pcbUrlInfo, LPVOID pvReserved);
 BOOL CryptGetProvParam(HCRYPTPROV hProv, DWORD dwParam, BYTE *pbData, DWORD *pdwDataLen, DWORD dwFlags);
 BOOL CryptGetTimeValidObject(LPCSTR pszTimeValidOid, LPVOID pvPara, PCCERT_CONTEXT pIssuer, LPFILETIME pftValidFor, DWORD dwFlags, DWORD dwTimeout, LPVOID *ppvObject, PCRYPT_CREDENTIALS pCredentials, PCRYPT_GET_TIME_VALID_OBJECT_EXTRA_INFO pExtraInfo);
 BOOL CryptGetUserKey(HCRYPTPROV hProv, DWORD dwKeySpec, HCRYPTKEY *phUserKey);
-BOOL CryptHashCertificate(HCRYPTPROV_LEGACY hCryptProv, ALG_ID Algid, DWORD dwFlags, BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
-BOOL CryptHashCertificate2(LPCWSTR pwszCNGHashAlgid, DWORD dwFlags, void *pvReserved, BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
-BOOL CryptHashData(HCRYPTHASH hHash, BYTE *pbData, DWORD dwDataLen, DWORD dwFlags);
-BOOL CryptHashMessage(PCRYPT_HASH_MESSAGE_PARA pHashPara, BOOL fDetachedHash, DWORD cToBeHashed, BYTE **rgpbToBeHashed, DWORD *rgcbToBeHashed, BYTE *pbHashedBlob, DWORD *pcbHashedBlob, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+BOOL CryptHashCertificate(HCRYPTPROV_LEGACY hCryptProv, ALG_ID Algid, DWORD dwFlags, const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+BOOL CryptHashCertificate2(LPCWSTR pwszCNGHashAlgid, DWORD dwFlags, void *pvReserved, const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+BOOL CryptHashData(HCRYPTHASH hHash, const BYTE *pbData, DWORD dwDataLen, DWORD dwFlags);
+BOOL CryptHashMessage(PCRYPT_HASH_MESSAGE_PARA pHashPara, BOOL fDetachedHash, DWORD cToBeHashed, const BYTE **rgpbToBeHashed, DWORD *rgcbToBeHashed, BYTE *pbHashedBlob, DWORD *pcbHashedBlob, BYTE *pbComputedHash, DWORD *pcbComputedHash);
 BOOL CryptHashPublicKeyInfo(HCRYPTPROV_LEGACY hCryptProv, ALG_ID Algid, DWORD dwFlags, DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, BYTE *pbComputedHash, DWORD *pcbComputedHash);
 BOOL CryptHashSessionKey(HCRYPTHASH hHash, HCRYPTKEY hKey, DWORD dwFlags);
-BOOL CryptHashToBeSigned(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
-BOOL CryptImportKey(HCRYPTPROV hProv, BYTE *pbData, DWORD dwDataLen, HCRYPTKEY hPubKey, DWORD dwFlags, HCRYPTKEY *phKey);
+BOOL CryptHashToBeSigned(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+BOOL CryptImportKey(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwDataLen, HCRYPTKEY hPubKey, DWORD dwFlags, HCRYPTKEY *phKey);
 BOOL CryptImportPKCS8(unknown_t sPrivateKeyAndParams, DWORD dwFlags, HCRYPTPROV *phCryptProv, void *pvAuxInfo);
 BOOL CryptImportPublicKeyInfo(HCRYPTPROV hCryptProv, DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, HCRYPTKEY *phKey);
 BOOL CryptImportPublicKeyInfoEx(HCRYPTPROV hCryptProv, DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, ALG_ID aiKeyAlg, DWORD dwFlags, void *pvAuxInfo, HCRYPTKEY *phKey);
@@ -3603,7 +3632,7 @@ BOOL CryptMsgGetParam(HCRYPTMSG hCryptMsg, DWORD dwParamType, DWORD dwIndex, voi
 HCRYPTMSG CryptMsgOpenToDecode(DWORD dwMsgEncodingType, DWORD dwFlags, DWORD dwMsgType, HCRYPTPROV_LEGACY hCryptProv, PCERT_INFO pRecipientInfo, PCMSG_STREAM_INFO pStreamInfo);
 HCRYPTMSG CryptMsgOpenToEncode(DWORD dwMsgEncodingType, DWORD dwFlags, DWORD dwMsgType, void *pvMsgEncodeInfo, LPSTR pszInnerContentObjID, PCMSG_STREAM_INFO pStreamInfo);
 BOOL CryptMsgSignCTL(DWORD dwMsgEncodingType, BYTE *pbCtlContent, DWORD cbCtlContent, PCMSG_SIGNED_ENCODE_INFO pSignInfo, DWORD dwFlags, BYTE *pbEncoded, DWORD *pcbEncoded);
-BOOL CryptMsgUpdate(HCRYPTMSG hCryptMsg, BYTE *pbData, DWORD cbData, BOOL fFinal);
+BOOL CryptMsgUpdate(HCRYPTMSG hCryptMsg, const BYTE *pbData, DWORD cbData, BOOL fFinal);
 BOOL CryptProtectData(unknown_t *pDataIn, LPCWSTR szDataDescr, unknown_t *pOptionalEntropy, PVOID pvReserved, unknown_t *pPromptStruct, DWORD dwFlags, unknown_t *pDataOut);
 BOOL CryptProtectMemory(LPVOID pDataIn, DWORD cbDataIn, DWORD dwFlags);
 BOOL CryptQueryObject(DWORD dwObjectType, const void *pvObject, DWORD dwExpectedContentTypeFlags, DWORD dwExpectedFormatTypeFlags, DWORD dwFlags, DWORD *pdwMsgAndCertEncodingType, DWORD *pdwContentType, DWORD *pdwFormatType, HCERTSTORE *phCertStore, HCRYPTMSG *phMsg, const void **ppvContext);
@@ -3617,7 +3646,7 @@ BOOL CryptSIPAddProvider(unknown_t *psNewProv);
 BOOL CryptSIPCreateIndirectData(unknown_t *pSubjectInfo, DWORD *pcbIndirectData, unknown_t *pIndirectData);
 BOOL CryptSIPGetCaps(unknown_t *pSubjInfo, unknown_t *pCaps);
 BOOL CryptSIPGetSignedDataMsg(unknown_t *pSubjectInfo, DWORD *pdwEncodingType, DWORD dwIndex, DWORD *pcbSignedDataMsg, BYTE *pbSignedDataMsg);
-BOOL CryptSIPLoad(GUID *pgSubject, DWORD dwFlags, unknown_t *pSipDispatch);
+BOOL CryptSIPLoad(const GUID *pgSubject, DWORD dwFlags, unknown_t *pSipDispatch);
 BOOL CryptSIPPutSignedDataMsg(unknown_t *pSubjectInfo, DWORD dwEncodingType, DWORD *pdwIndex, DWORD cbSignedDataMsg, BYTE *pbSignedDataMsg);
 BOOL CryptSIPRemoveProvider(GUID *pgProv);
 BOOL CryptSIPRemoveSignedDataMsg(unknown_t *pSubjectInfo, DWORD dwIndex);
@@ -3625,22 +3654,22 @@ BOOL CryptSIPRetrieveSubjectGuid(LPCWSTR FileName, HANDLE hFileIn, GUID *pgSubje
 BOOL CryptSIPRetrieveSubjectGuidForCatalogFile(LPCWSTR FileName, HANDLE hFileIn, GUID *pgSubject);
 BOOL CryptSIPVerifyIndirectData(unknown_t *pSubjectInfo, unknown_t *pIndirectData);
 BOOL CryptSetAsyncParam(HCRYPTASYNC hAsync, LPSTR pszParamOid, LPVOID pvParam, unknown_t pfnFree);
-BOOL CryptSetHashParam(HCRYPTHASH hHash, DWORD dwParam, BYTE *pbData, DWORD dwFlags);
+BOOL CryptSetHashParam(HCRYPTHASH hHash, DWORD dwParam, const BYTE *pbData, DWORD dwFlags);
 BOOL CryptSetKeyIdentifierProperty(unknown_t *pKeyIdentifier, DWORD dwPropId, DWORD dwFlags, LPCWSTR pwszComputerName, void *pvReserved, const void *pvData);
-BOOL CryptSetKeyParam(HCRYPTKEY hKey, DWORD dwParam, BYTE *pbData, DWORD dwFlags);
-BOOL CryptSetOIDFunctionValue(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID, LPCWSTR pwszValueName, DWORD dwValueType, BYTE *pbValueData, DWORD cbValueData);
-BOOL CryptSetProvParam(HCRYPTPROV hProv, DWORD dwParam, BYTE *pbData, DWORD dwFlags);
+BOOL CryptSetKeyParam(HCRYPTKEY hKey, DWORD dwParam, const BYTE *pbData, DWORD dwFlags);
+BOOL CryptSetOIDFunctionValue(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID, LPCWSTR pwszValueName, DWORD dwValueType, const BYTE *pbValueData, DWORD cbValueData);
+BOOL CryptSetProvParam(HCRYPTPROV hProv, DWORD dwParam, const BYTE *pbData, DWORD dwFlags);
 BOOL CryptSetProviderA(LPCSTR pszProvName, DWORD dwProvType);
 BOOL CryptSetProviderExA(LPCSTR pszProvName, DWORD dwProvType, DWORD *pdwReserved, DWORD dwFlags);
 BOOL CryptSetProviderExW(LPCWSTR pszProvName, DWORD dwProvType, DWORD *pdwReserved, DWORD dwFlags);
 BOOL CryptSetProviderW(LPCWSTR pszProvName, DWORD dwProvType);
 BOOL CryptSignAndEncodeCertificate(BCRYPT_KEY_HANDLE hBCryptKey, DWORD dwKeySpec, DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm, const void *pvHashAuxInfo, BYTE *pbEncoded, DWORD *pcbEncoded);
-BOOL CryptSignAndEncryptMessage(PCRYPT_SIGN_MESSAGE_PARA pSignPara, PCRYPT_ENCRYPT_MESSAGE_PARA pEncryptPara, DWORD cRecipientCert, PCCERT_CONTEXT *rgpRecipientCert, BYTE *pbToBeSignedAndEncrypted, DWORD cbToBeSignedAndEncrypted, BYTE *pbSignedAndEncryptedBlob, DWORD *pcbSignedAndEncryptedBlob);
-BOOL CryptSignCertificate(BCRYPT_KEY_HANDLE hBCryptKey, DWORD dwKeySpec, DWORD dwCertEncodingType, BYTE *pbEncodedToBeSigned, DWORD cbEncodedToBeSigned, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm, const void *pvHashAuxInfo, BYTE *pbSignature, DWORD *pcbSignature);
+BOOL CryptSignAndEncryptMessage(PCRYPT_SIGN_MESSAGE_PARA pSignPara, PCRYPT_ENCRYPT_MESSAGE_PARA pEncryptPara, DWORD cRecipientCert, PCCERT_CONTEXT *rgpRecipientCert, const BYTE *pbToBeSignedAndEncrypted, DWORD cbToBeSignedAndEncrypted, BYTE *pbSignedAndEncryptedBlob, DWORD *pcbSignedAndEncryptedBlob);
+BOOL CryptSignCertificate(BCRYPT_KEY_HANDLE hBCryptKey, DWORD dwKeySpec, DWORD dwCertEncodingType, const BYTE *pbEncodedToBeSigned, DWORD cbEncodedToBeSigned, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm, const void *pvHashAuxInfo, BYTE *pbSignature, DWORD *pcbSignature);
 BOOL CryptSignHashA(HCRYPTHASH hHash, DWORD dwKeySpec, LPCSTR szDescription, DWORD dwFlags, BYTE *pbSignature, DWORD *pdwSigLen);
 BOOL CryptSignHashW(HCRYPTHASH hHash, DWORD dwKeySpec, LPCWSTR szDescription, DWORD dwFlags, BYTE *pbSignature, DWORD *pdwSigLen);
-BOOL CryptSignMessage(PCRYPT_SIGN_MESSAGE_PARA pSignPara, BOOL fDetachedSignature, DWORD cToBeSigned, BYTE **rgpbToBeSigned, DWORD *rgcbToBeSigned, BYTE *pbSignedBlob, DWORD *pcbSignedBlob);
-BOOL CryptSignMessageWithKey(PCRYPT_KEY_SIGN_MESSAGE_PARA pSignPara, BYTE *pbToBeSigned, DWORD cbToBeSigned, BYTE *pbSignedBlob, DWORD *pcbSignedBlob);
+BOOL CryptSignMessage(PCRYPT_SIGN_MESSAGE_PARA pSignPara, BOOL fDetachedSignature, DWORD cToBeSigned, const BYTE **rgpbToBeSigned, DWORD *rgcbToBeSigned, BYTE *pbSignedBlob, DWORD *pcbSignedBlob);
+BOOL CryptSignMessageWithKey(PCRYPT_KEY_SIGN_MESSAGE_PARA pSignPara, const BYTE *pbToBeSigned, DWORD cbToBeSigned, BYTE *pbSignedBlob, DWORD *pcbSignedBlob);
 BOOL CryptStringToBinaryA(LPCSTR pszString, DWORD cchString, DWORD dwFlags, BYTE *pbBinary, DWORD *pcbBinary, DWORD *pdwSkip, DWORD *pdwFlags);
 BOOL CryptStringToBinaryW(LPCWSTR pszString, DWORD cchString, DWORD dwFlags, BYTE *pbBinary, DWORD *pcbBinary, DWORD *pdwSkip, DWORD *pdwFlags);
 BOOL CryptUninstallCancelRetrieval(DWORD dwFlags, void *pvReserved);
@@ -3651,15 +3680,15 @@ BOOL CryptUnregisterDefaultOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName,
 BOOL CryptUnregisterOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID);
 BOOL CryptUnregisterOIDInfo(PCCRYPT_OID_INFO pInfo);
 BOOL CryptUpdateProtectedState(PSID pOldSid, LPCWSTR pwszOldPassword, DWORD dwFlags, DWORD *pdwSuccessCount, DWORD *pdwFailureCount);
-BOOL CryptVerifyCertificateSignature(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, BYTE *pbEncoded, DWORD cbEncoded, PCERT_PUBLIC_KEY_INFO pPublicKey);
+BOOL CryptVerifyCertificateSignature(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, const BYTE *pbEncoded, DWORD cbEncoded, PCERT_PUBLIC_KEY_INFO pPublicKey);
 BOOL CryptVerifyCertificateSignatureEx(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, DWORD dwSubjectType, void *pvSubject, DWORD dwIssuerType, void *pvIssuer, DWORD dwFlags, void *pvExtra);
-BOOL CryptVerifyDetachedMessageHash(PCRYPT_HASH_MESSAGE_PARA pHashPara, BYTE *pbDetachedHashBlob, DWORD cbDetachedHashBlob, DWORD cToBeHashed, BYTE **rgpbToBeHashed, DWORD *rgcbToBeHashed, BYTE *pbComputedHash, DWORD *pcbComputedHash);
-BOOL CryptVerifyDetachedMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, BYTE *pbDetachedSignBlob, DWORD cbDetachedSignBlob, DWORD cToBeSigned, BYTE **rgpbToBeSigned, DWORD *rgcbToBeSigned, PCCERT_CONTEXT *ppSignerCert);
+BOOL CryptVerifyDetachedMessageHash(PCRYPT_HASH_MESSAGE_PARA pHashPara, BYTE *pbDetachedHashBlob, DWORD cbDetachedHashBlob, DWORD cToBeHashed, const BYTE **rgpbToBeHashed, DWORD *rgcbToBeHashed, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+BOOL CryptVerifyDetachedMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, const BYTE *pbDetachedSignBlob, DWORD cbDetachedSignBlob, DWORD cToBeSigned, const BYTE **rgpbToBeSigned, DWORD *rgcbToBeSigned, PCCERT_CONTEXT *ppSignerCert);
 BOOL CryptVerifyMessageHash(PCRYPT_HASH_MESSAGE_PARA pHashPara, BYTE *pbHashedBlob, DWORD cbHashedBlob, BYTE *pbToBeHashed, DWORD *pcbToBeHashed, BYTE *pbComputedHash, DWORD *pcbComputedHash);
-BOOL CryptVerifyMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, BYTE *pbSignedBlob, DWORD cbSignedBlob, BYTE *pbDecoded, DWORD *pcbDecoded, PCCERT_CONTEXT *ppSignerCert);
-BOOL CryptVerifyMessageSignatureWithKey(PCRYPT_KEY_VERIFY_MESSAGE_PARA pVerifyPara, PCERT_PUBLIC_KEY_INFO pPublicKeyInfo, BYTE *pbSignedBlob, DWORD cbSignedBlob, BYTE *pbDecoded, DWORD *pcbDecoded);
-BOOL CryptVerifySignatureA(HCRYPTHASH hHash, BYTE *pbSignature, DWORD dwSigLen, HCRYPTKEY hPubKey, LPCSTR szDescription, DWORD dwFlags);
-BOOL CryptVerifySignatureW(HCRYPTHASH hHash, BYTE *pbSignature, DWORD dwSigLen, HCRYPTKEY hPubKey, LPCWSTR szDescription, DWORD dwFlags);
+BOOL CryptVerifyMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara, DWORD dwSignerIndex, const BYTE *pbSignedBlob, DWORD cbSignedBlob, BYTE *pbDecoded, DWORD *pcbDecoded, PCCERT_CONTEXT *ppSignerCert);
+BOOL CryptVerifyMessageSignatureWithKey(PCRYPT_KEY_VERIFY_MESSAGE_PARA pVerifyPara, PCERT_PUBLIC_KEY_INFO pPublicKeyInfo, const BYTE *pbSignedBlob, DWORD cbSignedBlob, BYTE *pbDecoded, DWORD *pcbDecoded);
+BOOL CryptVerifySignatureA(HCRYPTHASH hHash, const BYTE *pbSignature, DWORD dwSigLen, HCRYPTKEY hPubKey, LPCSTR szDescription, DWORD dwFlags);
+BOOL CryptVerifySignatureW(HCRYPTHASH hHash, const BYTE *pbSignature, DWORD dwSigLen, HCRYPTKEY hPubKey, LPCWSTR szDescription, DWORD dwFlags);
 LONG CveEventWrite(PCWSTR CveId, PCWSTR AdditionalDetails);
 BOOL DPtoLP(HDC hdc, LPPOINT lpPoints, int nCount);
 HRESULT DcomChannelSetHResult(LPVOID pvReserved, ULONG *pulReserved, HRESULT appsHR);
@@ -3768,8 +3797,8 @@ HRESULT DispCallFunc(void *pvInstance, ULONG_PTR oVft, unknown_t cc, VARTYPE vtR
 HRESULT DispGetIDsOfNames(unknown_t *ptinfo, LPOLESTR *rgszNames, UINT cNames, unknown_t *rgdispid);
 HRESULT DispGetParam(unknown_t *pdispparams, UINT position, VARTYPE vtTarg, VARIANT *pvarResult, UINT *puArgErr);
 HRESULT DispInvoke(void *_this, unknown_t *ptinfo, unknown_t dispidMember, WORD wFlags, unknown_t *pparams, VARIANT *pvarResult, unknown_t *pexcepinfo, UINT *puArgErr);
-LRESULT DispatchMessageA(MSG *lpMsg);
-LRESULT DispatchMessageW(MSG *lpMsg);
+LRESULT DispatchMessageA(const MSG *lpMsg);
+LRESULT DispatchMessageW(const MSG *lpMsg);
 LONG DisplayConfigGetDeviceInfo(unknown_t *requestPacket);
 LONG DisplayConfigSetDeviceInfo(unknown_t *setPacket);
 int DlgDirListA(HWND hDlg, LPSTR lpPathSpec, int nIDListBox, int nIDStaticPath, UINT uFileType);
@@ -3802,11 +3831,11 @@ UINT DragQueryFileA(HDROP hDrop, UINT iFile, LPSTR lpszFile, UINT cch);
 UINT DragQueryFileW(HDROP hDrop, UINT iFile, LPWSTR lpszFile, UINT cch);
 BOOL DragQueryPoint(HDROP hDrop, POINT *ppt);
 HRESULT Draw(DWORD dwDrawAspect, LONG lindex, void *pvAspect, unknown_t *ptd, HDC hdcTargetDev, HDC hdcDraw, unknown_t lprcBounds, unknown_t lprcWBounds, unknown_t ContinueProc, ULONG_PTR dwContinue);
-BOOL DrawAnimatedRects(HWND hwnd, int idAni, RECT *lprcFrom, RECT *lprcTo);
-BOOL DrawCaption(HWND hwnd, HDC hdc, RECT *lprect, UINT flags);
+BOOL DrawAnimatedRects(HWND hwnd, int idAni, const RECT *lprcFrom, const RECT *lprcTo);
+BOOL DrawCaption(HWND hwnd, HDC hdc, const RECT *lprect, UINT flags);
 BOOL DrawEdge(HDC hdc, LPRECT qrc, UINT edge, UINT grfFlags);
 int DrawEscape(HDC hdc, int nEscape, int cbInput, LPCSTR lpszInData);
-BOOL DrawFocusRect(HDC hDC, RECT *lprc);
+BOOL DrawFocusRect(HDC hDC, const RECT *lprc);
 BOOL DrawFrameControl(HDC ARG_0, LPRECT ARG_1, UINT ARG_2, UINT ARG_3);
 BOOL DrawIcon(HDC hDC, int X, int Y, HICON hIcon);
 BOOL DrawIconEx(HDC hdc, int xLeft, int yTop, HICON hIcon, int cxWidth, int cyWidth, UINT istepIfAniCur, HBRUSH hbrFlickerFreeDraw, UINT diFlags);
@@ -3884,7 +3913,7 @@ BOOL EnumDisplaySettingsA(LPCSTR lpszDeviceName, DWORD iModeNum, unknown_t *lpDe
 BOOL EnumDisplaySettingsExA(LPCSTR lpszDeviceName, DWORD iModeNum, unknown_t *lpDevMode, DWORD dwFlags);
 BOOL EnumDisplaySettingsExW(LPCWSTR lpszDeviceName, DWORD iModeNum, unknown_t *lpDevMode, DWORD dwFlags);
 BOOL EnumDisplaySettingsW(LPCWSTR lpszDeviceName, DWORD iModeNum, unknown_t *lpDevMode);
-DWORD EnumDynamicTimeZoneInformation(DWORD dwIndex, PDYNAMIC_TIME_ZONE_INFORMATION lpTimeZoneInformation);
+DWORD EnumDynamicTimeZoneInformation(const DWORD dwIndex, PDYNAMIC_TIME_ZONE_INFORMATION lpTimeZoneInformation);
 BOOL EnumEnhMetaFile(HDC hdc, HENHMETAFILE hemf, unknown_t lpEnhMetaFunc, LPVOID lpData, RECT *lpRect);
 int EnumFontFamiliesA(HDC hdc, LPCSTR lpszFamily, unknown_t lpEnumFontFamProc, LPARAM lParam);
 int EnumFontFamiliesExA(HDC hdc, unknown_t lpLogfont, unknown_t lpEnumFontFamExProc, LPARAM lParam, DWORD dwFlags);
@@ -3975,14 +4004,14 @@ ULONG EnumerateTraceGuids(PTRACE_GUID_PROPERTIES *GuidPropertiesArray, ULONG Pro
 ULONG EnumerateTraceGuidsEx(TRACE_QUERY_INFO_CLASS TraceQueryInfoClass, PVOID InBuffer, ULONG InBufferSize, PVOID OutBuffer, ULONG OutBufferSize, PULONG ReturnLength);
 BOOL EqualDomainSid(PSID pSid1, PSID pSid2, BOOL *pfEqual);
 BOOL EqualPrefixSid(PSID pSid1, PSID pSid2);
-BOOL EqualRect(RECT *lprc1, RECT *lprc2);
+BOOL EqualRect(const RECT *lprc1, const RECT *lprc2);
 BOOL EqualRgn(HRGN hSrcRgn1, HRGN hSrcRgn2);
 BOOL EqualSid(PSID pSid1, PSID pSid2);
 DWORD EraseTape(HANDLE hDevice, DWORD dwEraseType, BOOL bImmediate);
 int Escape(HDC hdc, unknown_t escapeCode, int cbSize, LPSTR pszInData, LPVOID pOutData);
 BOOL EscapeCommFunction(HANDLE hFile, DWORD dwFunc);
-BOOL EvaluateProximityToPolygon(UINT32 numVertices, POINT *controlPolygon, unknown_t *pHitTestingInput, unknown_t *pProximityEval);
-BOOL EvaluateProximityToRect(RECT *controlBoundingBox, unknown_t *pHitTestingInput, unknown_t *pProximityEval);
+BOOL EvaluateProximityToPolygon(UINT32 numVertices, const POINT *controlPolygon, unknown_t *pHitTestingInput, unknown_t *pProximityEval);
+BOOL EvaluateProximityToRect(const RECT *controlBoundingBox, unknown_t *pHitTestingInput, unknown_t *pProximityEval);
 ULONG EventAccessControl(LPGUID Guid, ULONG Operation, PSID Sid, ULONG Rights, BOOLEAN AllowOrDeny);
 ULONG EventAccessQuery(LPGUID Guid, PSECURITY_DESCRIPTOR Buffer, PULONG BufferSize);
 ULONG EventAccessRemove(LPGUID Guid);
@@ -4026,18 +4055,18 @@ VOID FatalAppExitW(UINT uAction, LPCWSTR lpMessageText);
 __attribute__((noreturn)) VOID FatalExit(int ExitCode);
 BOOL FileEncryptionStatusA(LPCSTR lpFileName, LPDWORD lpStatus);
 BOOL FileEncryptionStatusW(LPCWSTR lpFileName, LPDWORD lpStatus);
-BOOL FileTimeToDosDateTime(FILETIME *lpFileTime, LPWORD lpFatDate, LPWORD lpFatTime);
-BOOL FileTimeToLocalFileTime(FILETIME *lpFileTime, LPFILETIME lpLocalFileTime);
-BOOL FileTimeToSystemTime(FILETIME *lpFileTime, LPSYSTEMTIME lpSystemTime);
+BOOL FileTimeToDosDateTime(const FILETIME *lpFileTime, LPWORD lpFatDate, LPWORD lpFatTime);
+BOOL FileTimeToLocalFileTime(const FILETIME *lpFileTime, LPFILETIME lpLocalFileTime);
+BOOL FileTimeToSystemTime(const FILETIME *lpFileTime, LPSYSTEMTIME lpSystemTime);
 BOOL FillConsoleOutputAttribute(HANDLE hConsoleOutput, WORD wAttribute, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfAttrsWritten);
 BOOL FillConsoleOutputCharacterA(HANDLE hConsoleOutput, CHAR cCharacter, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfCharsWritten);
 BOOL FillConsoleOutputCharacterW(HANDLE hConsoleOutput, WCHAR cCharacter, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfCharsWritten);
 BOOL FillPath();
-int FillRect(HDC hDC, RECT *lprc, HBRUSH hbr);
+int FillRect(HDC hDC, const RECT *lprc, HBRUSH hbr);
 BOOL FillRgn(HDC hdc, HRGN HRGN, HBRUSH hbr);
-BOOL FindActCtxSectionGuid(DWORD dwFlags, GUID *lpExtensionGuid, ULONG ulSectionId, GUID *lpGuidToFind, PACTCTX_SECTION_KEYED_DATA ReturnedData);
-BOOL FindActCtxSectionStringA(DWORD dwFlags, GUID *lpExtensionGuid, ULONG ulSectionId, LPCSTR lpStringToFind, PACTCTX_SECTION_KEYED_DATA ReturnedData);
-BOOL FindActCtxSectionStringW(DWORD dwFlags, GUID *lpExtensionGuid, ULONG ulSectionId, LPCWSTR lpStringToFind, PACTCTX_SECTION_KEYED_DATA ReturnedData);
+BOOL FindActCtxSectionGuid(DWORD dwFlags, const GUID *lpExtensionGuid, ULONG ulSectionId, const GUID *lpGuidToFind, PACTCTX_SECTION_KEYED_DATA ReturnedData);
+BOOL FindActCtxSectionStringA(DWORD dwFlags, const GUID *lpExtensionGuid, ULONG ulSectionId, LPCSTR lpStringToFind, PACTCTX_SECTION_KEYED_DATA ReturnedData);
+BOOL FindActCtxSectionStringW(DWORD dwFlags, const GUID *lpExtensionGuid, ULONG ulSectionId, LPCWSTR lpStringToFind, PACTCTX_SECTION_KEYED_DATA ReturnedData);
 ATOM FindAtomA(LPCSTR lpString);
 ATOM FindAtomW(LPCWSTR lpString);
 BOOL FindClose(HANDLE hFindFile);
@@ -4124,7 +4153,7 @@ int FoldStringA(DWORD dwMapFlags, LPCSTR lpSrcStr, int cchSrc, LPSTR lpDestStr, 
 int FoldStringW(DWORD dwMapFlags, LPCWCH lpSrcStr, int cchSrc, LPWSTR lpDestStr, int cchDest);
 DWORD FormatMessageA(DWORD dwFlags, LPCVOID lpSource, DWORD dwMessageId, DWORD dwLanguageId, LPSTR lpBuffer, DWORD nSize, va_list *Arguments);
 DWORD FormatMessageW(DWORD dwFlags, LPCVOID lpSource, DWORD dwMessageId, DWORD dwLanguageId, LPWSTR lpBuffer, DWORD nSize, va_list *Arguments);
-int FrameRect(HDC hDC, RECT *lprc, HBRUSH hbr);
+int FrameRect(HDC hDC, const RECT *lprc, HBRUSH hbr);
 BOOL FrameRgn(HDC hdc, HRGN HRGN, HBRUSH hbr, int nWidth, int nHeight);
 void FreeAddrInfoEx(unknown_t pAddrInfoEx);
 void FreeAddrInfoExW(unknown_t pAddrInfoEx);
@@ -4307,9 +4336,9 @@ BOOL GetDCOrgEx(HDC hdc, LPPOINT lpPoint);
 COLORREF GetDCPenColor();
 DWORD GetDIBColorTable(HDC hdc, UINT uStartIndex, UINT cEntries, RGBQUAD *pColors);
 long GetDIBits(HDC hdc, HBITMAP hbmp, UINT uStartScan, UINT cScanLines, LPVOID lpvBits, LPBITMAPINFO lpbi, unknown_t uUsage);
-int GetDateFormatA(LCID Locale, DWORD dwFlags, SYSTEMTIME *lpDate, LPCSTR lpFormat, LPSTR lpDateStr, int cchDate);
-int GetDateFormatEx(LPCWSTR lpLocaleName, DWORD dwFlags, SYSTEMTIME *lpDate, LPCWSTR lpFormat, LPWSTR lpDateStr, int cchDate, LPCWSTR lpCalendar);
-int GetDateFormatW(LCID Locale, DWORD dwFlags, SYSTEMTIME *lpDate, LPCWSTR lpFormat, LPWSTR lpDateStr, int cchDate);
+int GetDateFormatA(LCID Locale, DWORD dwFlags, const SYSTEMTIME *lpDate, LPCSTR lpFormat, LPSTR lpDateStr, int cchDate);
+int GetDateFormatEx(LPCWSTR lpLocaleName, DWORD dwFlags, const SYSTEMTIME *lpDate, LPCWSTR lpFormat, LPWSTR lpDateStr, int cchDate, LPCWSTR lpCalendar);
+int GetDateFormatW(LCID Locale, DWORD dwFlags, const SYSTEMTIME *lpDate, LPCWSTR lpFormat, LPWSTR lpDateStr, int cchDate);
 BOOL GetDefaultCommConfigA(LPCSTR lpszName, LPCOMMCONFIG lpCC, LPDWORD lpdwSize);
 BOOL GetDefaultCommConfigW(LPCWSTR lpszName, LPCOMMCONFIG lpCC, LPDWORD lpdwSize);
 BOOL GetDefaultPrinterA(LPSTR pszBuffer, int *pcchBuffer);
@@ -4347,11 +4376,11 @@ UINT GetDpiForWindow(HWND hwnd);
 UINT GetDpiFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT value);
 UINT GetDriveTypeA(LPCSTR lpRootPathName);
 UINT GetDriveTypeW(LPCWSTR lpRootPathName);
-int GetDurationFormat(LCID Locale, DWORD dwFlags, SYSTEMTIME *lpDuration, ULONGLONG ullDuration, LPCWSTR lpFormat, LPWSTR lpDurationStr, int cchDuration);
-int GetDurationFormatEx(LPCWSTR lpLocaleName, DWORD dwFlags, SYSTEMTIME *lpDuration, ULONGLONG ullDuration, LPCWSTR lpFormat, LPWSTR lpDurationStr, int cchDuration);
+int GetDurationFormat(LCID Locale, DWORD dwFlags, const SYSTEMTIME *lpDuration, ULONGLONG ullDuration, LPCWSTR lpFormat, LPWSTR lpDurationStr, int cchDuration);
+int GetDurationFormatEx(LPCWSTR lpLocaleName, DWORD dwFlags, const SYSTEMTIME *lpDuration, ULONGLONG ullDuration, LPCWSTR lpFormat, LPWSTR lpDurationStr, int cchDuration);
 DWORD GetDynamicTimeZoneInformation(PDYNAMIC_TIME_ZONE_INFORMATION pTimeZoneInformation);
 DWORD GetDynamicTimeZoneInformationEffectiveYears(const PDYNAMIC_TIME_ZONE_INFORMATION lpTimeZoneInformation, LPDWORD FirstYear, LPDWORD LastYear);
-void GetEffectiveClientRect(HWND hWnd, LPRECT lprc, INT *lpInfo);
+void GetEffectiveClientRect(HWND hWnd, LPRECT lprc, const INT *lpInfo);
 DWORD64 GetEnabledXStateFeatures();
 HENHMETAFILE GetEnhMetaFileA();
 DWORD GetEnhMetaFileBits(HENHMETAFILE hemf, UINT cbBuffer, LPBYTE lpbBuffer);
@@ -4530,7 +4559,7 @@ BOOL GetNLSVersion(NLS_FUNCTION Function, LCID Locale, LPNLSVERSIONINFO lpVersio
 BOOL GetNLSVersionEx(NLS_FUNCTION function, LPCWSTR lpLocaleName, LPNLSVERSIONINFOEX lpVersionInformation);
 INT GetNameByTypeA(LPGUID lpServiceType, LPSTR lpServiceName, DWORD dwNameLength);
 INT GetNameByTypeW(LPGUID lpServiceType, LPWSTR lpServiceName, DWORD dwNameLength);
-INT GetNameInfoW(SOCKADDR *pSockaddr, socklen_t SockaddrLength, PWCHAR pNodeBuffer, DWORD NodeBufferSize, PWCHAR pServiceBuffer, DWORD ServiceBufferSize, INT Flags);
+INT GetNameInfoW(const SOCKADDR *pSockaddr, socklen_t SockaddrLength, PWCHAR pNodeBuffer, DWORD NodeBufferSize, PWCHAR pServiceBuffer, DWORD ServiceBufferSize, INT Flags);
 BOOL GetNamedPipeClientComputerNameA(HANDLE Pipe, LPSTR ClientComputerName, ULONG ClientComputerNameLength);
 BOOL GetNamedPipeClientComputerNameW(HANDLE Pipe, LPWSTR ClientComputerName, ULONG ClientComputerNameLength);
 BOOL GetNamedPipeClientProcessId(HANDLE Pipe, PULONG ClientProcessId);
@@ -4756,8 +4785,8 @@ UINT GetSystemWow64Directory2A(LPSTR lpBuffer, UINT uSize, WORD ImageFileMachine
 UINT GetSystemWow64Directory2W(LPWSTR lpBuffer, UINT uSize, WORD ImageFileMachineType);
 UINT GetSystemWow64DirectoryA(LPSTR lpBuffer, UINT uSize);
 UINT GetSystemWow64DirectoryW(LPWSTR lpBuffer, UINT uSize);
-DWORD GetTabbedTextExtentA(HDC hdc, LPCSTR lpString, int chCount, int nTabPositions, INT *lpnTabStopPositions);
-DWORD GetTabbedTextExtentW(HDC hdc, LPCWSTR lpString, int chCount, int nTabPositions, INT *lpnTabStopPositions);
+DWORD GetTabbedTextExtentA(HDC hdc, LPCSTR lpString, int chCount, int nTabPositions, const INT *lpnTabStopPositions);
+DWORD GetTabbedTextExtentW(HDC hdc, LPCWSTR lpString, int chCount, int nTabPositions, const INT *lpnTabStopPositions);
 DWORD GetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPDWORD lpdwSize, LPVOID lpTapeInformation);
 DWORD GetTapePosition(HANDLE hDevice, DWORD dwPositionType, LPDWORD lpdwPartition, LPDWORD lpdwOffsetLow, LPDWORD lpdwOffsetHigh);
 DWORD GetTapeStatus(HANDLE hDevice);
@@ -4802,9 +4831,9 @@ BOOL GetThreadTimes(HANDLE hThread, LPFILETIME lpCreationTime, LPFILETIME lpExit
 LANGID GetThreadUILanguage();
 DWORD GetTickCount();
 ULONGLONG GetTickCount64();
-int GetTimeFormatA(LCID Locale, DWORD dwFlags, SYSTEMTIME *lpTime, LPCSTR lpFormat, LPSTR lpTimeStr, int cchTime);
-int GetTimeFormatEx(LPCWSTR lpLocaleName, DWORD dwFlags, SYSTEMTIME *lpTime, LPCWSTR lpFormat, LPWSTR lpTimeStr, int cchTime);
-int GetTimeFormatW(LCID Locale, DWORD dwFlags, SYSTEMTIME *lpTime, LPCWSTR lpFormat, LPWSTR lpTimeStr, int cchTime);
+int GetTimeFormatA(LCID Locale, DWORD dwFlags, const SYSTEMTIME *lpTime, LPCSTR lpFormat, LPSTR lpTimeStr, int cchTime);
+int GetTimeFormatEx(LPCWSTR lpLocaleName, DWORD dwFlags, const SYSTEMTIME *lpTime, LPCWSTR lpFormat, LPWSTR lpTimeStr, int cchTime);
+int GetTimeFormatW(LCID Locale, DWORD dwFlags, const SYSTEMTIME *lpTime, LPCWSTR lpFormat, LPWSTR lpTimeStr, int cchTime);
 DWORD GetTimeZoneInformation(LPTIME_ZONE_INFORMATION lpTimeZoneInformation);
 DWORD GetTimestampForLoadedLibrary(HMODULE Module);
 BOOL GetTitleBarInfo(HWND hwnd, PTITLEBARINFO pti);
@@ -5043,18 +5072,18 @@ PSLIST_ENTRY InterlockedPushEntrySList(PSLIST_HEADER ListHead, PSLIST_ENTRY List
 PSLIST_ENTRY InterlockedPushListSListEx(PSLIST_HEADER ListHead, PSLIST_ENTRY List, PSLIST_ENTRY ListEnd, ULONG Count);
 int InternalGetWindowText(HWND hWnd, LPWSTR pString, int cchMaxCount);
 int IntersectClipRect(HDC hdc, int nLeftRect, int nTopRect, int nRightRect, int nBottomRect);
-BOOL IntersectRect(LPRECT lprcDst, RECT *lprcSrc1, RECT *lprcSrc2);
+BOOL IntersectRect(LPRECT lprcDst, const RECT *lprcSrc1, const RECT *lprcSrc2);
 BOOL IntlStrEqWorkerA(BOOL fCaseSens, LPCSTR lpString1, LPCSTR lpString2, int nChar);
 BOOL IntlStrEqWorkerW(BOOL fCaseSens, LPCWSTR lpString1, LPCWSTR lpString2, int nChar);
-BOOL InvalidateRect(HWND hWnd, RECT *lpRect, BOOL bErase);
+BOOL InvalidateRect(HWND hWnd, const RECT *lpRect, BOOL bErase);
 BOOL InvalidateRgn(HWND hWnd, HRGN hRgn, BOOL bErase);
-BOOL InvertRect(HDC hDC, RECT *lprc);
+BOOL InvertRect(HDC hDC, const RECT *lprc);
 BOOL InvertRgn(HDC hdc, HRGN HRGN);
 HRESULT Invoke(unknown_t dispIdMember, REFIID riid, LCID lcid, WORD wFlags, unknown_t *pDispParams, VARIANT *pVarResult, unknown_t *pExcepInfo, UINT *puArgErr);
 BOOL IsBadCodePtr(FARPROC lpfn);
-BOOL IsBadHugeReadPtr(VOID *lp, UINT_PTR ucb);
+BOOL IsBadHugeReadPtr(const VOID *lp, UINT_PTR ucb);
 BOOL IsBadHugeWritePtr(LPVOID lp, UINT_PTR ucb);
-BOOL IsBadReadPtr(VOID *lp, UINT_PTR ucb);
+BOOL IsBadReadPtr(const VOID *lp, UINT_PTR ucb);
 BOOL IsBadStringPtrA(LPCSTR lpsz, UINT_PTR ucchMax);
 BOOL IsBadStringPtrW(LPCWSTR lpsz, UINT_PTR ucchMax);
 BOOL IsBadWritePtr(LPVOID lp, UINT_PTR ucb);
@@ -5095,9 +5124,9 @@ BOOL IsProcessCritical(HANDLE hProcess, PBOOL Critical);
 BOOL IsProcessDPIAware();
 BOOL IsProcessInJob(HANDLE ProcessHandle, HANDLE JobHandle, PBOOL Result);
 BOOL IsProcessorFeaturePresent(DWORD ProcessorFeature);
-BOOL IsRectEmpty(RECT *lprc);
+BOOL IsRectEmpty(const RECT *lprc);
 BOOL IsSystemResumeAutomatic();
-BOOL IsTextUnicode(VOID *lpv, int iSize, LPINT lpiResult);
+BOOL IsTextUnicode(const VOID *lpv, int iSize, LPINT lpiResult);
 BOOL IsThreadAFiber();
 BOOL IsThreadpoolTimerSet(PTP_TIMER pti);
 BOOL IsTokenRestricted(HANDLE TokenHandle);
@@ -5156,7 +5185,7 @@ int LCIDToLocaleName(LCID Locale, LPWSTR lpName, int cchName, DWORD dwFlags);
 int LCMapStringA(LCID Locale, DWORD dwMapFlags, LPCSTR lpSrcStr, int cchSrc, LPSTR lpDestStr, int cchDest);
 int LCMapStringEx(LPCWSTR lpLocaleName, DWORD dwMapFlags, LPCWSTR lpSrcStr, int cchSrc, LPWSTR lpDestStr, int cchDest, LPNLSVERSIONINFO lpVersionInformation, LPVOID lpReserved, LPARAM sortHandle);
 int LCMapStringW(LCID Locale, DWORD dwMapFlags, LPCWSTR lpSrcStr, int cchSrc, LPWSTR lpDestStr, int cchDest);
-ULONG LHashValOfNameSys(unknown_t syskind, LCID lcid, OLECHAR *szName);
+ULONG LHashValOfNameSys(unknown_t syskind, LCID lcid, const OLECHAR *szName);
 ULONG LHashValOfNameSysA(unknown_t syskind, LCID lcid, LPCSTR szName);
 BOOL LPtoDP(HDC hdc, LPPOINT lpPoints, int nCount);
 ULONG LdapGetLastError();
@@ -5209,7 +5238,7 @@ BOOL LoadUserProfileA(HANDLE hToken, LPPROFILEINFOA lpProfileInfo);
 BOOL LoadUserProfileW(HANDLE hToken, LPPROFILEINFOW lpProfileInfo);
 HLOCAL LocalAlloc(UINT uFlags, SIZE_T uBytes);
 SIZE_T LocalCompact(UINT uMinFree);
-BOOL LocalFileTimeToFileTime(FILETIME *lpLocalFileTime, LPFILETIME lpFileTime);
+BOOL LocalFileTimeToFileTime(const FILETIME *lpLocalFileTime, LPFILETIME lpFileTime);
 UINT LocalFlags(HLOCAL hMem);
 HLOCAL LocalFree(HLOCAL hMem);
 HLOCAL LocalHandle(LPCVOID pMem);
@@ -5304,8 +5333,8 @@ BOOL MoveFileWithProgressA(LPCSTR lpExistingFileName, LPCSTR lpNewFileName, LPPR
 BOOL MoveFileWithProgressW(LPCWSTR lpExistingFileName, LPCWSTR lpNewFileName, LPPROGRESS_ROUTINE lpProgressRoutine, LPVOID lpData, DWORD dwFlags);
 BOOL MoveToEx(HDC hdc, int X, int Y, LPPOINT lpPoint);
 BOOL MoveWindow(HWND hWnd, int X, int Y, int nWidth, int nHeight, BOOL bRepaint);
-DWORD MsgWaitForMultipleObjects(DWORD nCount, HANDLE *pHandles, BOOL fWaitAll, DWORD dwMilliseconds, DWORD dwWakeMask);
-DWORD MsgWaitForMultipleObjectsEx(DWORD nCount, HANDLE *pHandles, DWORD dwMilliseconds, DWORD dwWakeMask, DWORD dwFlags);
+DWORD MsgWaitForMultipleObjects(DWORD nCount, const HANDLE *pHandles, BOOL fWaitAll, DWORD dwMilliseconds, DWORD dwWakeMask);
+DWORD MsgWaitForMultipleObjectsEx(DWORD nCount, const HANDLE *pHandles, DWORD dwMilliseconds, DWORD dwWakeMask, DWORD dwFlags);
 int MulDiv(int nNumber, int nNumerator, int nDenominator);
 int MultiByteToWideChar(UINT CodePage, DWORD dwFlags, LPCCH lpMultiByteStr, int cbMultiByte, LPWSTR lpWideCharStr, int cchWideChar);
 SECURITY_STATUS NCryptCloseProtectionDescriptor(NCRYPT_DESCRIPTOR_HANDLE hDescriptor);
@@ -5332,7 +5361,7 @@ SECURITY_STATUS NCryptKeyDerivation(NCRYPT_KEY_HANDLE hKey, unknown_t *pParamete
 SECURITY_STATUS NCryptNotifyChangeKey(NCRYPT_PROV_HANDLE hProvider, HANDLE *phEvent, DWORD dwFlags);
 SECURITY_STATUS NCryptOpenKey(NCRYPT_PROV_HANDLE hProvider, NCRYPT_KEY_HANDLE *phKey, LPCWSTR pszKeyName, DWORD dwLegacyKeySpec, DWORD dwFlags);
 SECURITY_STATUS NCryptOpenStorageProvider(NCRYPT_PROV_HANDLE *phProvider, LPCWSTR pszProviderName, DWORD dwFlags);
-SECURITY_STATUS NCryptProtectSecret(NCRYPT_DESCRIPTOR_HANDLE hDescriptor, DWORD dwFlags, BYTE *pbData, ULONG cbData, unknown_t *pMemPara, HWND hWnd, BYTE **ppbProtectedBlob, ULONG *pcbProtectedBlob);
+SECURITY_STATUS NCryptProtectSecret(NCRYPT_DESCRIPTOR_HANDLE hDescriptor, DWORD dwFlags, const BYTE *pbData, ULONG cbData, unknown_t *pMemPara, HWND hWnd, BYTE **ppbProtectedBlob, ULONG *pcbProtectedBlob);
 SECURITY_STATUS NCryptQueryProtectionDescriptorName(LPCWSTR pwszName, LPWSTR pwszDescriptorString, SIZE_T *pcDescriptorString, DWORD dwFlags);
 SECURITY_STATUS NCryptRegisterProtectionDescriptorName(LPCWSTR pwszName, LPCWSTR pwszDescriptorString, DWORD dwFlags);
 SECURITY_STATUS NCryptSecretAgreement(NCRYPT_KEY_HANDLE hPrivKey, NCRYPT_KEY_HANDLE hPubKey, NCRYPT_SECRET_HANDLE *phAgreedSecret, DWORD dwFlags);
@@ -5342,9 +5371,9 @@ SECURITY_STATUS NCryptStreamClose(NCRYPT_STREAM_HANDLE hStream);
 SECURITY_STATUS NCryptStreamOpenToProtect(NCRYPT_DESCRIPTOR_HANDLE hDescriptor, DWORD dwFlags, HWND hWnd, unknown_t *pStreamInfo, NCRYPT_STREAM_HANDLE *phStream);
 SECURITY_STATUS NCryptStreamOpenToUnprotect(unknown_t *pStreamInfo, DWORD dwFlags, HWND hWnd, NCRYPT_STREAM_HANDLE *phStream);
 SECURITY_STATUS NCryptStreamOpenToUnprotectEx(unknown_t *pStreamInfo, DWORD dwFlags, HWND hWnd, NCRYPT_STREAM_HANDLE *phStream);
-SECURITY_STATUS NCryptStreamUpdate(NCRYPT_STREAM_HANDLE hStream, BYTE *pbData, SIZE_T cbData, BOOL fFinal);
+SECURITY_STATUS NCryptStreamUpdate(NCRYPT_STREAM_HANDLE hStream, const BYTE *pbData, SIZE_T cbData, BOOL fFinal);
 SECURITY_STATUS NCryptTranslateHandle(NCRYPT_PROV_HANDLE *phProvider, NCRYPT_KEY_HANDLE *phKey, HCRYPTPROV hLegacyProv, HCRYPTKEY hLegacyKey, DWORD dwLegacyKeySpec, DWORD dwFlags);
-SECURITY_STATUS NCryptUnprotectSecret(NCRYPT_DESCRIPTOR_HANDLE *phDescriptor, DWORD dwFlags, BYTE *pbProtectedBlob, ULONG cbProtectedBlob, unknown_t *pMemPara, HWND hWnd, BYTE **ppbData, ULONG *pcbData);
+SECURITY_STATUS NCryptUnprotectSecret(NCRYPT_DESCRIPTOR_HANDLE *phDescriptor, DWORD dwFlags, const BYTE *pbProtectedBlob, ULONG cbProtectedBlob, unknown_t *pMemPara, HWND hWnd, BYTE **ppbData, ULONG *pcbData);
 SECURITY_STATUS NCryptVerifyClaim(NCRYPT_KEY_HANDLE hSubjectKey, NCRYPT_KEY_HANDLE hAuthorityKey, DWORD dwClaimType, unknown_t *pParameterList, PBYTE pbClaimBlob, DWORD cbClaimBlob, unknown_t *pOutput, DWORD dwFlags);
 SECURITY_STATUS NCryptVerifySignature(NCRYPT_KEY_HANDLE hKey, VOID *pPaddingInfo, PBYTE pbHashValue, DWORD cbHashValue, PBYTE pbSignature, DWORD cbSignature, DWORD dwFlags);
 INT NSPStartup(LPGUID lpProviderId, LPNSP_ROUTINE lpnspRoutines);
@@ -5513,8 +5542,8 @@ LPSTR PathFindNextComponentA(LPCSTR pszPath);
 LPWSTR PathFindNextComponentW(LPCWSTR pszPath);
 BOOL PathFindOnPathA(LPSTR pszPath, unknown_t ppszOtherDirs);
 BOOL PathFindOnPathW(LPWSTR pszPath, unknown_t ppszOtherDirs);
-LPCSTR PathFindSuffixArrayA(LPCSTR pszPath, LPCSTR *apszSuffix, int iArraySize);
-LPCWSTR PathFindSuffixArrayW(LPCWSTR pszPath, LPCWSTR *apszSuffix, int iArraySize);
+LPCSTR PathFindSuffixArrayA(LPCSTR pszPath, const LPCSTR *apszSuffix, int iArraySize);
+LPCWSTR PathFindSuffixArrayW(LPCWSTR pszPath, const LPCWSTR *apszSuffix, int iArraySize);
 LPSTR PathGetArgsA(LPCSTR pszPath);
 LPWSTR PathGetArgsW(LPCWSTR pszPath);
 UINT PathGetCharTypeA(UCHAR ch);
@@ -5630,18 +5659,18 @@ BOOL PowerClearRequest(HANDLE PowerRequest, POWER_REQUEST_TYPE RequestType);
 HANDLE PowerCreateRequest(PREASON_CONTEXT Context);
 POWER_PLATFORM_ROLE PowerDeterminePlatformRoleEx(ULONG Version);
 DWORD PowerGetActiveScheme(HKEY UserRootPowerKey, GUID **ActivePolicyGuid);
-DWORD PowerReadACValue(HKEY RootPowerKey, GUID *SchemeGuid, GUID *SubGroupOfPowerSettingsGuid, GUID *PowerSettingGuid, PULONG Type, LPBYTE Buffer, LPDWORD BufferSize);
-DWORD PowerReadDCValue(HKEY RootPowerKey, GUID *SchemeGuid, GUID *SubGroupOfPowerSettingsGuid, GUID *PowerSettingGuid, PULONG Type, PUCHAR Buffer, LPDWORD BufferSize);
+DWORD PowerReadACValue(HKEY RootPowerKey, const GUID *SchemeGuid, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, PULONG Type, LPBYTE Buffer, LPDWORD BufferSize);
+DWORD PowerReadDCValue(HKEY RootPowerKey, const GUID *SchemeGuid, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, PULONG Type, PUCHAR Buffer, LPDWORD BufferSize);
 HRESULT PowerRegisterForEffectivePowerModeNotifications(ULONG Version, EFFECTIVE_POWER_MODE_CALLBACK *Callback, VOID *Context, VOID **RegistrationHandle);
 DWORD PowerRegisterSuspendResumeNotification(DWORD Flags, HANDLE Recipient, PHPOWERNOTIFY RegistrationHandle);
-DWORD PowerSetActiveScheme(HKEY UserRootPowerKey, GUID *SchemeGuid);
+DWORD PowerSetActiveScheme(HKEY UserRootPowerKey, const GUID *SchemeGuid);
 BOOL PowerSetRequest(HANDLE PowerRequest, POWER_REQUEST_TYPE RequestType);
 DWORD PowerSettingRegisterNotification(LPCGUID SettingGuid, DWORD Flags, HANDLE Recipient, PHPOWERNOTIFY RegistrationHandle);
 DWORD PowerSettingUnregisterNotification(HPOWERNOTIFY RegistrationHandle);
 HRESULT PowerUnregisterFromEffectivePowerModeNotifications(VOID *RegistrationHandle);
 DWORD PowerUnregisterSuspendResumeNotification(HPOWERNOTIFY RegistrationHandle);
-DWORD PowerWriteACValueIndex(HKEY RootPowerKey, GUID *SchemeGuid, GUID *SubGroupOfPowerSettingsGuid, GUID *PowerSettingGuid, DWORD AcValueIndex);
-DWORD PowerWriteDCValueIndex(HKEY RootPowerKey, GUID *SchemeGuid, GUID *SubGroupOfPowerSettingsGuid, GUID *PowerSettingGuid, DWORD DcValueIndex);
+DWORD PowerWriteACValueIndex(HKEY RootPowerKey, const GUID *SchemeGuid, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, DWORD AcValueIndex);
+DWORD PowerWriteDCValueIndex(HKEY RootPowerKey, const GUID *SchemeGuid, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, DWORD DcValueIndex);
 BOOL PrefetchVirtualMemory(HANDLE hProcess, ULONG_PTR NumberOfEntries, PWIN32_MEMORY_RANGE_ENTRY VirtualAddresses, ULONG Flags);
 DWORD PrepareTape(HANDLE hDevice, DWORD dwOperation, BOOL bImmediate);
 BOOL PrintWindow(HWND hwnd, HDC hdcBlt, UINT nFlags);
@@ -5658,7 +5687,7 @@ ULONG ProcessTrace(PTRACEHANDLE HandleArray, ULONG HandleCount, LPFILETIME Start
 HRESULT ProgIDFromCLSID(REFCLSID clsid, LPOLESTR *lplpszProgID);
 HRESULT PropVariantClear(unknown_t *pvar);
 HRESULT PropVariantCopy(unknown_t *pvarDest, unknown_t *pvarSrc);
-BOOL PtInRect(RECT *lprc, POINT pt);
+BOOL PtInRect(const RECT *lprc, POINT pt);
 BOOL PtInRegion(HRGN HRGN, int X, int Y);
 BOOL PtVisible(HDC hdc, int X, int Y);
 BOOL PulseEvent(HANDLE hEvent);
@@ -5714,13 +5743,13 @@ ULONG QueryTraceW(TRACEHANDLE TraceHandle, LPCWSTR InstanceName, PEVENT_TRACE_PR
 BOOL QueryUmsThreadInformation(PUMS_CONTEXT UmsThread, UMS_THREAD_INFO_CLASS UmsThreadInfoClass, PVOID UmsThreadInformation, ULONG UmsThreadInformationLength, PULONG ReturnLength);
 BOOL QueryUnbiasedInterruptTime(PULONGLONG UnbiasedTime);
 VOID QueryUnbiasedInterruptTimePrecise(PULONGLONG lpUnbiasedInterruptTimePrecise);
-BOOL QueryVirtualMemoryInformation(HANDLE Process, VOID *VirtualAddress, WIN32_MEMORY_INFORMATION_CLASS MemoryInformationClass, PVOID MemoryInformation, SIZE_T MemoryInformationSize, PSIZE_T ReturnSize);
+BOOL QueryVirtualMemoryInformation(HANDLE Process, const VOID *VirtualAddress, WIN32_MEMORY_INFORMATION_CLASS MemoryInformationClass, PVOID MemoryInformation, SIZE_T MemoryInformationSize, PSIZE_T ReturnSize);
 BOOL QueryWorkingSet(HANDLE hProcess, PVOID pv, DWORD cb);
 BOOL QueryWorkingSetEx(HANDLE hProcess, PVOID pv, DWORD cb);
 DWORD QueueUserAPC(PAPCFUNC pfnAPC, HANDLE hThread, ULONG_PTR dwData);
 BOOL QueueUserWorkItem(LPTHREAD_START_ROUTINE Function, PVOID Context, ULONG Flags);
 DWORD RaiseCustomSystemEventTrigger(unknown_t CustomSystemEventTriggerConfig);
-__attribute__((noreturn)) VOID RaiseException(DWORD dwExceptionCode, DWORD dwExceptionFlags, DWORD nNumberOfArguments, ULONG_PTR *lpArguments);
+__attribute__((noreturn)) VOID RaiseException(DWORD dwExceptionCode, DWORD dwExceptionFlags, DWORD nNumberOfArguments, const ULONG_PTR *lpArguments);
 VOID RaiseFailFastException(PEXCEPTION_RECORD pExceptionRecord, PCONTEXT pContextRecord, DWORD dwFlags);
 HANDLE ReOpenFile(HANDLE hOriginalFile, DWORD dwDesiredAccess, DWORD dwShareMode, DWORD dwFlagsAndAttributes);
 BOOL ReadConsoleA(HANDLE hConsoleInput, LPVOID lpBuffer, DWORD nNumberOfCharsToRead, LPDWORD lpNumberOfCharsRead, unknown_t pInputControl);
@@ -5750,7 +5779,7 @@ UINT RealizePalette();
 BOOL RectInRegion(HRGN HRGN, RECT *lprc);
 BOOL RectVisible(HDC hdc, RECT *lprc);
 BOOL Rectangle(HDC hdc, int nLeftRect, int nTopRect, int nRightRect, int nBottomRect);
-BOOL RedrawWindow(HWND hWnd, RECT *lprcUpdate, HRGN hrgnUpdate, UINT flags);
+BOOL RedrawWindow(HWND hWnd, const RECT *lprcUpdate, HRGN hrgnUpdate, UINT flags);
 BOOL RefreshPolicy(BOOL bMachine);
 BOOL RefreshPolicyEx(BOOL bMachine, DWORD dwOptions);
 LSTATUS RegCloseKey(HKEY hKey);
@@ -5830,8 +5859,8 @@ LSTATUS RegSetKeySecurity(HKEY hKey, SECURITY_INFORMATION SecurityInformation, P
 LSTATUS RegSetKeyValueA(HKEY hKey, LPCSTR lpSubKey, LPCSTR lpValueName, DWORD dwType, LPCVOID lpData, DWORD cbData);
 LSTATUS RegSetKeyValueW(HKEY hKey, LPCWSTR lpSubKey, LPCWSTR lpValueName, DWORD dwType, LPCVOID lpData, DWORD cbData);
 LSTATUS RegSetValueA(HKEY hKey, LPCSTR lpSubKey, DWORD dwType, LPCSTR lpData, DWORD cbData);
-LSTATUS RegSetValueExA(HKEY hKey, LPCSTR lpValueName, DWORD Reserved, DWORD dwType, BYTE *lpData, DWORD cbData);
-LSTATUS RegSetValueExW(HKEY hKey, LPCWSTR lpValueName, DWORD Reserved, DWORD dwType, BYTE *lpData, DWORD cbData);
+LSTATUS RegSetValueExA(HKEY hKey, LPCSTR lpValueName, DWORD Reserved, DWORD dwType, const BYTE *lpData, DWORD cbData);
+LSTATUS RegSetValueExW(HKEY hKey, LPCWSTR lpValueName, DWORD Reserved, DWORD dwType, const BYTE *lpData, DWORD cbData);
 LSTATUS RegSetValueW(HKEY hKey, LPCWSTR lpSubKey, DWORD dwType, LPCWSTR lpData, DWORD cbData);
 LSTATUS RegUnLoadKeyA(HKEY hKey, LPCSTR lpSubKey);
 LSTATUS RegUnLoadKeyW(HKEY hKey, LPCWSTR lpSubKey);
@@ -5937,7 +5966,7 @@ NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING DestinationString, PCANSI_
 VOID RtlCaptureContext(PCONTEXT ContextRecord);
 USHORT RtlCaptureStackBackTrace(ULONG FramesToSkip, ULONG FramesToCapture, PVOID *BackTrace, PULONG BackTraceHash);
 NTSTATUS RtlCharToInteger(PCSZ String, ULONG Base, PULONG Value);
-SIZE_T RtlCompareMemory(VOID *Source1, VOID *Source2, SIZE_T Length);
+SIZE_T RtlCompareMemory(const VOID *Source1, const VOID *Source2, SIZE_T Length);
 NTSTATUS RtlConvertSidToUnicodeString(PUNICODE_STRING UnicodeString, PSID Sid, BOOLEAN AllocateDestinationString);
 BOOLEAN RtlDeleteFunctionTable(PRUNTIME_FUNCTION FunctionTable);
 VOID RtlDeleteGrowableFunctionTable(PVOID DynamicTable);
@@ -5986,7 +6015,7 @@ HRESULT SHCreateItemFromParsingName(PCWSTR pszPath, unknown_t *pbc, REFIID riid,
 HRESULT SHCreateItemFromRelativeName(unknown_t *psiParent, PCWSTR pszName, unknown_t *pbc, REFIID riid, void **ppv);
 HRESULT SHCreateItemInKnownFolder(unknown_t kfid, DWORD dwKFFlags, PCWSTR pszItem, REFIID riid, void **ppv);
 HRESULT SHCreateItemWithParent(unknown_t pidlParent, unknown_t *psfParent, unknown_t pidl, REFIID riid, void **ppvItem);
-struct IStream * SHCreateMemStream(BYTE *pInit, UINT cbInit);
+struct IStream * SHCreateMemStream(const BYTE *pInit, UINT cbInit);
 BOOL SHCreateProcessAsUserW(PSHCREATEPROCESSINFOW pscpi);
 HRESULT SHCreateShellItemArray(unknown_t pidlParent, unknown_t *psf, UINT cidl, unknown_t ppidl, unknown_t **ppsiItemArray);
 HRESULT SHCreateShellItemArrayFromDataObject(unknown_t *pdo, REFIID riid, void **ppv);
@@ -6014,8 +6043,8 @@ LSTATUS SHEnumValueW(HKEY hkey, DWORD dwIndex, PWSTR pszValueName, LPDWORD pcchV
 HRESULT SHEvaluateSystemCommandTemplate(PCWSTR pszCmdTemplate, PWSTR *ppszApplication, PWSTR *ppszCommandLine, PWSTR *ppszParameters);
 int SHFileOperationA(LPSHFILEOPSTRUCTA lpFileOp);
 int SHFileOperationW(LPSHFILEOPSTRUCTW lpFileOp);
-int SHFormatDateTimeA(FILETIME *pft, DWORD *pdwFlags, LPSTR pszBuf, UINT cchBuf);
-int SHFormatDateTimeW(FILETIME *pft, DWORD *pdwFlags, LPWSTR pszBuf, UINT cchBuf);
+int SHFormatDateTimeA(const FILETIME *pft, DWORD *pdwFlags, LPSTR pszBuf, UINT cchBuf);
+int SHFormatDateTimeW(const FILETIME *pft, DWORD *pdwFlags, LPWSTR pszBuf, UINT cchBuf);
 void SHFreeNameMappings(HANDLE hNameMappings);
 BOOL SHFreeShared(HANDLE hData, DWORD dwProcessId);
 DWORD SHGetAssocKeys(unknown_t *pqa, HKEY *rgKeys, DWORD cKeys);
@@ -6127,7 +6156,7 @@ HRESULT SHSetThreadRef(IUnknown *punk);
 LSTATUS SHSetValueA(HKEY hkey, LPCSTR pszSubKey, LPCSTR pszValue, DWORD dwType, LPCVOID pvData, DWORD cbData);
 LSTATUS SHSetValueW(HKEY hkey, LPCWSTR pszSubKey, LPCWSTR pszValue, DWORD dwType, LPCVOID pvData, DWORD cbData);
 PIDLIST_ABSOLUTE SHSimpleIDListFromPath(PCWSTR pszPath);
-BOOL SHSkipJunction(unknown_t *pbc, CLSID *pclsid);
+BOOL SHSkipJunction(unknown_t *pbc, const CLSID *pclsid);
 HRESULT SHStrDupA(LPCSTR psz, LPWSTR *ppwsz);
 HRESULT SHStrDupW(LPCWSTR psz, LPWSTR *ppwsz);
 CHAR SHStripMneumonicA(LPSTR pszMenu);
@@ -6174,11 +6203,11 @@ BOOL ScaleViewportExtEx(HDC hdc, int Xnum, int Xdenom, int Ynum, int Ydenom, LPS
 BOOL ScaleWindowExtEx(HDC hdc, int Xnum, int Xdenom, int Ynum, int Ydenom, LPSIZE lpSize);
 BOOL ScheduleJob(HPRINTER hPrinter, DWORD dwJobID);
 BOOL ScreenToClient(HWND hWnd, LPPOINT lpPoint);
-BOOL ScrollConsoleScreenBufferA(HANDLE hConsoleOutput, SMALL_RECT *lpScrollRectangle, SMALL_RECT *lpClipRectangle, COORD dwDestinationOrigin, CHAR_INFO *lpFill);
-BOOL ScrollConsoleScreenBufferW(HANDLE hConsoleOutput, SMALL_RECT *lpScrollRectangle, SMALL_RECT *lpClipRectangle, COORD dwDestinationOrigin, CHAR_INFO *lpFill);
-BOOL ScrollDC(HDC hDC, int dx, int dy, RECT *lprcScroll, RECT *lprcClip, HRGN hrgnUpdate, LPRECT lprcUpdate);
-BOOL ScrollWindow(HWND hWnd, int XAmount, int YAmount, RECT *lpRect, RECT *lpClipRect);
-int ScrollWindowEx(HWND hWnd, int dx, int dy, RECT *prcScroll, RECT *prcClip, HRGN hrgnUpdate, LPRECT prcUpdate, UINT flags);
+BOOL ScrollConsoleScreenBufferA(HANDLE hConsoleOutput, const SMALL_RECT *lpScrollRectangle, const SMALL_RECT *lpClipRectangle, COORD dwDestinationOrigin, const CHAR_INFO *lpFill);
+BOOL ScrollConsoleScreenBufferW(HANDLE hConsoleOutput, const SMALL_RECT *lpScrollRectangle, const SMALL_RECT *lpClipRectangle, COORD dwDestinationOrigin, const CHAR_INFO *lpFill);
+BOOL ScrollDC(HDC hDC, int dx, int dy, const RECT *lprcScroll, const RECT *lprcClip, HRGN hrgnUpdate, LPRECT lprcUpdate);
+BOOL ScrollWindow(HWND hWnd, int XAmount, int YAmount, const RECT *lpRect, const RECT *lpClipRect);
+int ScrollWindowEx(HWND hWnd, int dx, int dy, const RECT *prcScroll, const RECT *prcClip, HRGN hrgnUpdate, LPRECT prcUpdate, UINT flags);
 DWORD SearchPathA(LPCSTR lpPath, LPCSTR lpFileName, LPCSTR lpExtension, DWORD nBufferLength, LPSTR lpBuffer, LPSTR *lpFilePart);
 DWORD SearchPathW(LPCWSTR lpPath, LPCWSTR lpFileName, LPCWSTR lpExtension, DWORD nBufferLength, LPWSTR lpBuffer, LPWSTR *lpFilePart);
 BOOL SearchTreeForFile(PCSTR RootPath, PCSTR InputPathName, PSTR OutputPathBuffer);
@@ -6250,7 +6279,7 @@ BOOL SetConsoleScreenBufferSize(HANDLE hConsoleOutput, COORD dwSize);
 BOOL SetConsoleTextAttribute(HANDLE hConsoleOutput, WORD wAttributes);
 BOOL SetConsoleTitleA(LPCSTR lpConsoleTitle);
 BOOL SetConsoleTitleW(LPCWSTR lpConsoleTitle);
-BOOL SetConsoleWindowInfo(HANDLE hConsoleOutput, BOOL bAbsolute, SMALL_RECT *lpConsoleWindow);
+BOOL SetConsoleWindowInfo(HANDLE hConsoleOutput, BOOL bAbsolute, const SMALL_RECT *lpConsoleWindow);
 DWORD SetCriticalSectionSpinCount(LPCRITICAL_SECTION lpCriticalSection, DWORD dwSpinCount);
 BOOL SetCurrentDirectoryA(LPCSTR lpPathName);
 BOOL SetCurrentDirectoryW(LPCWSTR lpPathName);
@@ -6305,7 +6334,7 @@ BOOL SetFileSecurityA(LPCSTR lpFileName, SECURITY_INFORMATION SecurityInformatio
 BOOL SetFileSecurityW(LPCWSTR lpFileName, SECURITY_INFORMATION SecurityInformation, PSECURITY_DESCRIPTOR pSecurityDescriptor);
 BOOL SetFileShortNameA(HANDLE hFile, LPCSTR lpShortName);
 BOOL SetFileShortNameW(HANDLE hFile, LPCWSTR lpShortName);
-BOOL SetFileTime(HANDLE hFile, FILETIME *lpCreationTime, FILETIME *lpLastAccessTime, FILETIME *lpLastWriteTime);
+BOOL SetFileTime(HANDLE hFile, const FILETIME *lpCreationTime, const FILETIME *lpLastAccessTime, const FILETIME *lpLastWriteTime);
 BOOL SetFileValidData(HANDLE hFile, LONGLONG ValidDataLength);
 BOOL SetFirmwareEnvironmentVariableA(LPCSTR lpName, LPCSTR lpGuid, PVOID pValue, DWORD nSize);
 BOOL SetFirmwareEnvironmentVariableExA(LPCSTR lpName, LPCSTR lpGuid, PVOID pValue, DWORD nSize, DWORD dwAttributes);
@@ -6332,7 +6361,7 @@ VOID SetLastError(DWORD dwErrCode);
 VOID SetLastErrorEx(DWORD dwErrCode, DWORD dwType);
 BOOL SetLayeredWindowAttributes(HWND hwnd, COLORREF crKey, BYTE bAlpha, DWORD dwFlags);
 DWORD SetLayout(HDC hdc, DWORD dwLayout);
-BOOL SetLocalTime(SYSTEMTIME *lpSystemTime);
+BOOL SetLocalTime(const SYSTEMTIME *lpSystemTime);
 BOOL SetLocaleInfoA(LCID Locale, LCTYPE LCType, LPCSTR lpLCData);
 BOOL SetLocaleInfoW(LCID Locale, LCTYPE LCType, LPCWSTR lpLCData);
 BOOL SetMailslotInfo(HANDLE hMailslot, DWORD lReadTimeout);
@@ -6414,12 +6443,12 @@ BOOL SetStdHandle(DWORD nStdHandle, HANDLE hHandle);
 BOOL SetStdHandleEx(DWORD nStdHandle, HANDLE hHandle, PHANDLE phPrevValue);
 long SetStretchBltMode(HDC hdc, unknown_t iStretchMode);
 void SetSymLoadError(DWORD error);
-BOOL SetSysColors(int cElements, INT *lpaElements, COLORREF *lpaRgbValues);
+BOOL SetSysColors(int cElements, const INT *lpaElements, const COLORREF *lpaRgbValues);
 BOOL SetSystemCursor(HCURSOR hcur, DWORD id);
 BOOL SetSystemFileCacheSize(SIZE_T MinimumFileCacheSize, SIZE_T MaximumFileCacheSize, DWORD Flags);
 UINT SetSystemPaletteUse(HDC hdc, unknown_t uUsage);
 BOOL SetSystemPowerState(BOOL fSuspend, BOOL fForce);
-BOOL SetSystemTime(SYSTEMTIME *lpSystemTime);
+BOOL SetSystemTime(const SYSTEMTIME *lpSystemTime);
 BOOL SetSystemTimeAdjustment(DWORD dwTimeAdjustment, BOOL bTimeAdjustmentDisabled);
 BOOL SetSystemTimeAdjustmentPrecise(DWORD64 dwTimeAdjustment, BOOL bTimeAdjustmentDisabled);
 DWORD SetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPVOID lpTapeInformation);
@@ -6429,7 +6458,7 @@ int SetTextCharacterExtra(HDC hdc, int nCharExtra);
 COLORREF SetTextColor(HDC hdc, COLORREF crColor);
 BOOL SetTextJustification(HDC hdc, int nBreakExtra, int nBreakCount);
 DWORD_PTR SetThreadAffinityMask(HANDLE hThread, DWORD_PTR dwThreadAffinityMask);
-BOOL SetThreadContext(HANDLE hThread, CONTEXT *lpContext);
+BOOL SetThreadContext(HANDLE hThread, const CONTEXT *lpContext);
 HRESULT SetThreadDescription(HANDLE hThread, PCWSTR lpThreadDescription);
 BOOL SetThreadDesktop(HDESK hDesktop);
 DPI_AWARENESS_CONTEXT SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT dpiContext);
@@ -6472,13 +6501,13 @@ BOOL SetVolumeLabelA(LPCSTR lpRootPathName, LPCSTR lpVolumeName);
 BOOL SetVolumeLabelW(LPCWSTR lpRootPathName, LPCWSTR lpVolumeName);
 BOOL SetVolumeMountPointA(LPCSTR lpszVolumeMountPoint, LPCSTR lpszVolumeName);
 BOOL SetVolumeMountPointW(LPCWSTR lpszVolumeMountPoint, LPCWSTR lpszVolumeName);
-BOOL SetWaitableTimer(HANDLE hTimer, LARGE_INTEGER *lpDueTime, LONG lPeriod, PTIMERAPCROUTINE pfnCompletionRoutine, LPVOID lpArgToCompletionRoutine, BOOL fResume);
+BOOL SetWaitableTimer(HANDLE hTimer, const LARGE_INTEGER *lpDueTime, LONG lPeriod, PTIMERAPCROUTINE pfnCompletionRoutine, LPVOID lpArgToCompletionRoutine, BOOL fResume);
 HWINEVENTHOOK SetWinEventHook(DWORD eventMin, DWORD eventMax, HMODULE hmodWinEventProc, unknown_t pfnWinEventProc, DWORD idProcess, DWORD idThread, DWORD dwFlags);
 HENHMETAFILE SetWinMetaFileBits(UINT cbBuffer, BYTE *lpbBuffer, HDC hdcRef, unknown_t *lpmfp);
 BOOL SetWindowContextHelpId(HWND ARG_0, DWORD ARG_1);
 BOOL SetWindowDisplayAffinity(HWND hWnd, DWORD dwAffinity);
 BOOL SetWindowExtEx(HDC hdc, int nXExtent, int nYExtent, LPSIZE lpSize);
-BOOL SetWindowFeedbackSetting(HWND hwnd, FEEDBACK_TYPE feedback, DWORD dwFlags, UINT32 size, VOID *configuration);
+BOOL SetWindowFeedbackSetting(HWND hwnd, FEEDBACK_TYPE feedback, DWORD dwFlags, UINT32 size, const VOID *configuration);
 LONG SetWindowLongA(HWND hWnd, int nIndex, LONG dwNewLong);
 LONG_PTR SetWindowLongPtrA(HWND hWnd, int nIndex, LONG_PTR dwNewLong);
 LONG_PTR SetWindowLongPtrW(HWND hWnd, int nIndex, LONG_PTR dwNewLong);
@@ -6632,7 +6661,7 @@ BOOL StrokeAndFillPath();
 BOOL StrokePath();
 VOID SubmitThreadpoolWork(PTP_WORK pwk);
 DWORD SubscribeServiceChangeNotifications(SC_HANDLE hService, unknown_t eEventType, unknown_t pCallback, PVOID pCallbackContext, unknown_t *pSubscription);
-BOOL SubtractRect(LPRECT lprcDst, RECT *lprcSrc1, RECT *lprcSrc2);
+BOOL SubtractRect(LPRECT lprcDst, const RECT *lprcSrc1, const RECT *lprcSrc2);
 DWORD SuspendThread(HANDLE hThread);
 BOOL SwapMouseButton(BOOL fSwap);
 BOOL SwitchDesktop(HDESK hDesktop);
@@ -6801,24 +6830,24 @@ BOOL SymUnDName64(PIMAGEHLP_SYMBOL64 sym, PSTR UnDecName, DWORD UnDecNameLength)
 BOOL SymUnloadModule(HANDLE hProcess, DWORD BaseOfDll);
 BOOL SymUnloadModule64(HANDLE hProcess, DWORD64 BaseOfDll);
 HRESULT SysAddRefString(BSTR bstrString);
-BSTR SysAllocString(OLECHAR *psz);
+BSTR SysAllocString(const OLECHAR *psz);
 BSTR SysAllocStringByteLen(LPCSTR psz, UINT len);
-BSTR SysAllocStringLen(OLECHAR *strIn, UINT ui);
+BSTR SysAllocStringLen(const OLECHAR *strIn, UINT ui);
 void SysFreeString(BSTR bstrString);
-INT SysReAllocString(BSTR *pbstr, OLECHAR *psz);
-INT SysReAllocStringLen(BSTR *pbstr, OLECHAR *psz, unsigned int len);
+INT SysReAllocString(BSTR *pbstr, const OLECHAR *psz);
+INT SysReAllocStringLen(BSTR *pbstr, const OLECHAR *psz, unsigned int len);
 void SysReleaseString(BSTR bstrString);
 UINT SysStringByteLen(BSTR bstr);
 UINT SysStringLen(BSTR pbstr);
 BOOL SystemParametersInfoA(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni);
 BOOL SystemParametersInfoForDpi(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni, UINT dpi);
 BOOL SystemParametersInfoW(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni);
-BOOL SystemTimeToFileTime(SYSTEMTIME *lpSystemTime, LPFILETIME lpFileTime);
-BOOL SystemTimeToTzSpecificLocalTime(unknown_t *lpTimeZoneInformation, SYSTEMTIME *lpUniversalTime, LPSYSTEMTIME lpLocalTime);
-BOOL SystemTimeToTzSpecificLocalTimeEx(unknown_t *lpTimeZoneInformation, SYSTEMTIME *lpUniversalTime, LPSYSTEMTIME lpLocalTime);
+BOOL SystemTimeToFileTime(const SYSTEMTIME *lpSystemTime, LPFILETIME lpFileTime);
+BOOL SystemTimeToTzSpecificLocalTime(unknown_t *lpTimeZoneInformation, const SYSTEMTIME *lpUniversalTime, LPSYSTEMTIME lpLocalTime);
+BOOL SystemTimeToTzSpecificLocalTimeEx(unknown_t *lpTimeZoneInformation, const SYSTEMTIME *lpUniversalTime, LPSYSTEMTIME lpLocalTime);
 INT SystemTimeToVariantTime(LPSYSTEMTIME lpSystemTime, DOUBLE *pvtime);
-LONG TabbedTextOutA(HDC hdc, int x, int y, LPCSTR lpString, int chCount, int nTabPositions, INT *lpnTabStopPositions, int nTabOrigin);
-LONG TabbedTextOutW(HDC hdc, int x, int y, LPCWSTR lpString, int chCount, int nTabPositions, INT *lpnTabStopPositions, int nTabOrigin);
+LONG TabbedTextOutA(HDC hdc, int x, int y, LPCSTR lpString, int chCount, int nTabPositions, const INT *lpnTabStopPositions, int nTabOrigin);
+LONG TabbedTextOutW(HDC hdc, int x, int y, LPCWSTR lpString, int chCount, int nTabPositions, const INT *lpnTabStopPositions, int nTabOrigin);
 HRESULT TaskDialog(HWND hwndOwner, HINSTANCE hInstance, PCWSTR pszWindowTitle, PCWSTR pszMainInstruction, PCWSTR pszContent, TASKDIALOG_COMMON_BUTTON_FLAGS dwCommonButtons, PCWSTR pszIcon, int *pnButton);
 HRESULT TaskDialogIndirect(unknown_t *pTaskConfig, int *pnButton, int *pnRadioButton, BOOL *pfVerificationFlagChecked);
 BOOL TerminateEnclave(LPVOID lpAddress, BOOL fWait);
@@ -6828,15 +6857,15 @@ VOID TerminateProcessOnMemoryExhaustion(SIZE_T FailedAllocationSize);
 BOOL TerminateThread(HANDLE hThread, DWORD dwExitCode);
 BOOL TextOutA(HDC hdc, int nXStart, int nYStart, LPCSTR lpString, int cbString);
 BOOL TextOutW(HDC hdc, int nXStart, int nYStart, LPCWSTR lpString, int cbString);
-WORD TileWindows(HWND hwndParent, UINT wHow, RECT *lpRect, UINT cKids, HWND *lpKids);
+WORD TileWindows(HWND hwndParent, UINT wHow, const RECT *lpRect, UINT cKids, const HWND *lpKids);
 DWORD TlsAlloc();
 BOOL TlsFree(DWORD dwTlsIndex);
 LPVOID TlsGetValue(DWORD dwTlsIndex);
 BOOL TlsSetValue(DWORD dwTlsIndex, LPVOID lpTlsValue);
-int ToAscii(UINT uVirtKey, UINT uScanCode, BYTE *lpKeyState, LPWORD lpChar, UINT uFlags);
-int ToAsciiEx(UINT uVirtKey, UINT uScanCode, BYTE *lpKeyState, LPWORD lpChar, UINT uFlags, HKL dwhkl);
-int ToUnicode(UINT wVirtKey, UINT wScanCode, BYTE *lpKeyState, LPWSTR pwszBuff, int cchBuff, UINT wFlags);
-int ToUnicodeEx(UINT wVirtKey, UINT wScanCode, BYTE *lpKeyState, LPWSTR pwszBuff, int cchBuff, UINT wFlags, HKL dwhkl);
+int ToAscii(UINT uVirtKey, UINT uScanCode, const BYTE *lpKeyState, LPWORD lpChar, UINT uFlags);
+int ToAsciiEx(UINT uVirtKey, UINT uScanCode, const BYTE *lpKeyState, LPWORD lpChar, UINT uFlags, HKL dwhkl);
+int ToUnicode(UINT wVirtKey, UINT wScanCode, const BYTE *lpKeyState, LPWSTR pwszBuff, int cchBuff, UINT wFlags);
+int ToUnicodeEx(UINT wVirtKey, UINT wScanCode, const BYTE *lpKeyState, LPWSTR pwszBuff, int cchBuff, UINT wFlags, HKL dwhkl);
 ULONG TraceEvent(TRACEHANDLE TraceHandle, PEVENT_TRACE_HEADER EventTrace);
 ULONG TraceEventInstance(TRACEHANDLE TraceHandle, PEVENT_INSTANCE_HEADER EventTrace, PEVENT_INSTANCE_INFO InstInfo, PEVENT_INSTANCE_INFO ParentInstInfo);
 ULONG TraceMessage(TRACEHANDLE LoggerHandle, ULONG MessageFlags, LPCGUID MessageGuid, USHORT MessageNumber, unknown_t ...);
@@ -6844,14 +6873,14 @@ ULONG TraceMessageVa(TRACEHANDLE LoggerHandle, ULONG MessageFlags, LPCGUID Messa
 ULONG TraceQueryInformation(TRACEHANDLE SessionHandle, TRACE_INFO_CLASS InformationClass, PVOID TraceInformation, ULONG InformationLength, PULONG ReturnLength);
 ULONG TraceSetInformation(TRACEHANDLE SessionHandle, TRACE_INFO_CLASS InformationClass, PVOID TraceInformation, ULONG InformationLength);
 BOOL TrackMouseEvent(LPTRACKMOUSEEVENT lpEventTrack);
-BOOL TrackPopupMenu(HMENU hMenu, UINT uFlags, int x, int y, int nReserved, HWND hWnd, RECT *prcRect);
+BOOL TrackPopupMenu(HMENU hMenu, UINT uFlags, int x, int y, int nReserved, HWND hWnd, const RECT *prcRect);
 BOOL TrackPopupMenuEx(HMENU hMenu, UINT uFlags, int x, int y, HWND hwnd, LPTPMPARAMS lptpm);
 BOOL TransactNamedPipe(HANDLE hNamedPipe, LPVOID lpInBuffer, DWORD nInBufferSize, LPVOID lpOutBuffer, DWORD nOutBufferSize, LPDWORD lpBytesRead, LPOVERLAPPED lpOverlapped);
 int TranslateAcceleratorA(HWND hWnd, HACCEL hAccTable, LPMSG lpMsg);
 int TranslateAcceleratorW(HWND hWnd, HACCEL hAccTable, LPMSG lpMsg);
 BOOL TranslateCharsetInfo(DWORD *lpSrc, unknown_t lpCs, unknown_t dwFlags);
 BOOL TranslateMDISysAccel(HWND hWndClient, LPMSG lpMsg);
-BOOL TranslateMessage(MSG *lpMsg);
+BOOL TranslateMessage(const MSG *lpMsg);
 BOOLEAN TranslateNameA(LPCSTR lpAccountName, EXTENDED_NAME_FORMAT AccountNameFormat, EXTENDED_NAME_FORMAT DesiredNameFormat, LPSTR lpTranslatedName, PULONG nSize);
 BOOLEAN TranslateNameW(LPCWSTR lpAccountName, EXTENDED_NAME_FORMAT AccountNameFormat, EXTENDED_NAME_FORMAT DesiredNameFormat, LPWSTR lpTranslatedName, PULONG nSize);
 HRESULT TranslateURL(LPCSTR pcszURL, unknown_t dwInFlags, LPSTR *ppszTranslatedURL);
@@ -6861,8 +6890,8 @@ BOOLEAN TryAcquireSRWLockExclusive(PSRWLOCK SRWLock);
 BOOLEAN TryAcquireSRWLockShared(PSRWLOCK SRWLock);
 BOOL TryEnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
 BOOL TrySubmitThreadpoolCallback(PTP_SIMPLE_CALLBACK pfns, PVOID pv, PTP_CALLBACK_ENVIRON pcbe);
-BOOL TzSpecificLocalTimeToSystemTime(unknown_t *lpTimeZoneInformation, SYSTEMTIME *lpLocalTime, LPSYSTEMTIME lpUniversalTime);
-BOOL TzSpecificLocalTimeToSystemTimeEx(unknown_t *lpTimeZoneInformation, SYSTEMTIME *lpLocalTime, LPSYSTEMTIME lpUniversalTime);
+BOOL TzSpecificLocalTimeToSystemTime(unknown_t *lpTimeZoneInformation, const SYSTEMTIME *lpLocalTime, LPSYSTEMTIME lpUniversalTime);
+BOOL TzSpecificLocalTimeToSystemTimeEx(unknown_t *lpTimeZoneInformation, const SYSTEMTIME *lpLocalTime, LPSYSTEMTIME lpUniversalTime);
 HRESULT URLAssociationDialog(HWND hwndParent, unknown_t dwInFlags, LPCSTR pcszFile, LPCSTR pcszURL, LPSTR pszAppBuf, UINT ucAppBufLen);
 BOOL UmsThreadYield(PVOID SchedulerParam);
 DWORD UnDecorateSymbolName(PCSTR name, PSTR outputString, DWORD maxStringLength, DWORD flags);
@@ -6875,7 +6904,7 @@ BOOL UnhookWinEvent(HWINEVENTHOOK hWinEventHook);
 BOOL UnhookWindowsHook(int nCode, HOOKPROC pfnFilterProc);
 BOOL UnhookWindowsHookEx(HHOOK hhk);
 HRESULT UninitializeFlatSB(HWND ARG_0);
-BOOL UnionRect(LPRECT lprcDst, RECT *lprcSrc1, RECT *lprcSrc2);
+BOOL UnionRect(LPRECT lprcDst, const RECT *lprcSrc1, const RECT *lprcSrc2);
 BOOL UnloadKeyboardLayout(HKL hkl);
 BOOL UnloadUserProfile(HANDLE hToken, HANDLE hProfile);
 BOOL UnlockFile(HANDLE hFile, DWORD dwFileOffsetLow, DWORD dwFileOffsetHigh, DWORD nNumberOfBytesToUnlockLow, DWORD nNumberOfBytesToUnlockHigh);
@@ -6943,14 +6972,14 @@ BOOL UrlIsW(PCWSTR pszUrl, unknown_t UrlIs);
 HRESULT UrlUnescapeA(PSTR pszUrl, PSTR pszUnescaped, DWORD *pcchUnescaped, DWORD dwFlags);
 HRESULT UrlUnescapeW(PWSTR pszUrl, PWSTR pszUnescaped, DWORD *pcchUnescaped, DWORD dwFlags);
 BOOL UserHandleGrantAccess(HANDLE hUserHandle, HANDLE hJob, BOOL bGrant);
-BOOL ValidateRect(HWND hWnd, RECT *lpRect);
+BOOL ValidateRect(HWND hWnd, const RECT *lpRect);
 BOOL ValidateRgn(HWND hWnd, HRGN hRgn);
 HRESULT VarAbs(LPVARIANT pvarIn, LPVARIANT pvarResult);
 HRESULT VarAdd(LPVARIANT pvarLeft, LPVARIANT pvarRight, LPVARIANT pvarResult);
 HRESULT VarAnd(LPVARIANT pvarLeft, LPVARIANT pvarRight, LPVARIANT pvarResult);
 HRESULT VarBoolFromCy(unknown_t cyIn, unknown_t *pboolOut);
 HRESULT VarBoolFromDate(unknown_t dateIn, unknown_t *pboolOut);
-HRESULT VarBoolFromDec(DECIMAL *pdecIn, unknown_t *pboolOut);
+HRESULT VarBoolFromDec(const DECIMAL *pdecIn, unknown_t *pboolOut);
 HRESULT VarBoolFromDisp(unknown_t *pdispIn, LCID lcid, unknown_t *pboolOut);
 HRESULT VarBoolFromI1(CHAR cIn, unknown_t *pboolOut);
 HRESULT VarBoolFromI2(SHORT sIn, unknown_t *pboolOut);
@@ -6968,7 +6997,7 @@ HRESULT VarBstrCmp(BSTR bstrLeft, BSTR bstrRight, LCID lcid, ULONG dwFlags);
 HRESULT VarBstrFromBool(unknown_t boolIn, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
 HRESULT VarBstrFromCy(unknown_t cyIn, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
 HRESULT VarBstrFromDate(unknown_t dateIn, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
-HRESULT VarBstrFromDec(DECIMAL *pdecIn, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
+HRESULT VarBstrFromDec(const DECIMAL *pdecIn, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
 HRESULT VarBstrFromDisp(unknown_t *pdispIn, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
 HRESULT VarBstrFromI1(CHAR cIn, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
 HRESULT VarBstrFromI2(SHORT iVal, LCID lcid, ULONG dwFlags, BSTR *pbstrOut);
@@ -6989,7 +7018,7 @@ HRESULT VarCyCmpR8(unknown_t cyLeft, double dblRight);
 HRESULT VarCyFix(unknown_t cyIn, unknown_t pcyResult);
 HRESULT VarCyFromBool(unknown_t boolIn, unknown_t *pcyOut);
 HRESULT VarCyFromDate(unknown_t dateIn, unknown_t *pcyOut);
-HRESULT VarCyFromDec(DECIMAL *pdecIn, unknown_t *pcyOut);
+HRESULT VarCyFromDec(const DECIMAL *pdecIn, unknown_t *pcyOut);
 HRESULT VarCyFromDisp(unknown_t *pdispIn, LCID lcid, unknown_t *pcyOut);
 HRESULT VarCyFromI1(CHAR cIn, unknown_t *pcyOut);
 HRESULT VarCyFromI2(SHORT sIn, unknown_t *pcyOut);
@@ -7011,7 +7040,7 @@ HRESULT VarCyRound(unknown_t cyIn, int cDecimals, unknown_t pcyResult);
 HRESULT VarCySub(unknown_t cyLeft, unknown_t cyRight, unknown_t pcyResult);
 HRESULT VarDateFromBool(unknown_t boolIn, unknown_t *pdateOut);
 HRESULT VarDateFromCy(unknown_t cyIn, unknown_t *pdateOut);
-HRESULT VarDateFromDec(DECIMAL *pdecIn, unknown_t *pdateOut);
+HRESULT VarDateFromDec(const DECIMAL *pdecIn, unknown_t *pdateOut);
 HRESULT VarDateFromDisp(unknown_t *pdispIn, LCID lcid, unknown_t *pdateOut);
 HRESULT VarDateFromI1(CHAR cIn, unknown_t *pdateOut);
 HRESULT VarDateFromI2(SHORT sIn, unknown_t *pdateOut);
@@ -7064,7 +7093,7 @@ HRESULT VarFormatPercent(LPVARIANT pvarIn, int iNumDig, int iIncLead, int iUsePa
 HRESULT VarI1FromBool(unknown_t boolIn, CHAR *pcOut);
 HRESULT VarI1FromCy(unknown_t cyIn, CHAR *pcOut);
 HRESULT VarI1FromDate(unknown_t dateIn, CHAR *pcOut);
-HRESULT VarI1FromDec(DECIMAL *pdecIn, CHAR *pcOut);
+HRESULT VarI1FromDec(const DECIMAL *pdecIn, CHAR *pcOut);
 HRESULT VarI1FromDisp(unknown_t *pdispIn, LCID lcid, CHAR *pcOut);
 HRESULT VarI1FromI2(SHORT uiIn, CHAR *pcOut);
 HRESULT VarI1FromI4(LONG lIn, CHAR *pcOut);
@@ -7079,7 +7108,7 @@ HRESULT VarI1FromUI8(ULONG64 i64In, CHAR *pcOut);
 HRESULT VarI2FromBool(unknown_t boolIn, SHORT *psOut);
 HRESULT VarI2FromCy(unknown_t cyIn, SHORT *psOut);
 HRESULT VarI2FromDate(unknown_t dateIn, SHORT *psOut);
-HRESULT VarI2FromDec(DECIMAL *pdecIn, SHORT *psOut);
+HRESULT VarI2FromDec(const DECIMAL *pdecIn, SHORT *psOut);
 HRESULT VarI2FromDisp(unknown_t *pdispIn, LCID lcid, SHORT *psOut);
 HRESULT VarI2FromI1(CHAR cIn, SHORT *psOut);
 HRESULT VarI2FromI4(LONG lIn, SHORT *psOut);
@@ -7094,7 +7123,7 @@ HRESULT VarI2FromUI8(ULONG64 ui64In, SHORT *psOut);
 HRESULT VarI4FromBool(unknown_t boolIn, LONG *plOut);
 HRESULT VarI4FromCy(unknown_t cyIn, LONG *plOut);
 HRESULT VarI4FromDate(unknown_t dateIn, LONG *plOut);
-HRESULT VarI4FromDec(DECIMAL *pdecIn, LONG *plOut);
+HRESULT VarI4FromDec(const DECIMAL *pdecIn, LONG *plOut);
 HRESULT VarI4FromDisp(unknown_t *pdispIn, LCID lcid, LONG *plOut);
 HRESULT VarI4FromI1(CHAR cIn, LONG *plOut);
 HRESULT VarI4FromI2(SHORT sIn, LONG *plOut);
@@ -7109,7 +7138,7 @@ HRESULT VarI4FromUI8(ULONG64 ui64In, LONG *plOut);
 HRESULT VarI8FromBool(unknown_t boolIn, LONG64 *pi64Out);
 HRESULT VarI8FromCy(unknown_t cyIn, LONG64 *pi64Out);
 HRESULT VarI8FromDate(unknown_t dateIn, LONG64 *pi64Out);
-HRESULT VarI8FromDec(DECIMAL *pdecIn, LONG64 *pi64Out);
+HRESULT VarI8FromDec(const DECIMAL *pdecIn, LONG64 *pi64Out);
 HRESULT VarI8FromDisp(unknown_t *pdispIn, LCID lcid, LONG64 *pi64Out);
 HRESULT VarI8FromI1(CHAR cIn, LONG64 *pi64Out);
 HRESULT VarI8FromI2(SHORT sIn, LONG64 *pi64Out);
@@ -7136,7 +7165,7 @@ HRESULT VarR4CmpR8(float fltLeft, double dblRight);
 HRESULT VarR4FromBool(unknown_t boolIn, FLOAT *pfltOut);
 HRESULT VarR4FromCy(unknown_t cyIn, FLOAT *pfltOut);
 HRESULT VarR4FromDate(unknown_t dateIn, FLOAT *pfltOut);
-HRESULT VarR4FromDec(DECIMAL *pdecIn, FLOAT *pfltOut);
+HRESULT VarR4FromDec(const DECIMAL *pdecIn, FLOAT *pfltOut);
 HRESULT VarR4FromDisp(unknown_t *pdispIn, LCID lcid, FLOAT *pfltOut);
 HRESULT VarR4FromI1(CHAR cIn, FLOAT *pfltOut);
 HRESULT VarR4FromI2(SHORT sIn, FLOAT *pfltOut);
@@ -7151,7 +7180,7 @@ HRESULT VarR4FromUI8(ULONG64 ui64In, FLOAT *pfltOut);
 HRESULT VarR8FromBool(unknown_t boolIn, DOUBLE *pdblOut);
 HRESULT VarR8FromCy(unknown_t cyIn, DOUBLE *pdblOut);
 HRESULT VarR8FromDate(unknown_t dateIn, DOUBLE *pdblOut);
-HRESULT VarR8FromDec(DECIMAL *pdecIn, DOUBLE *pdblOut);
+HRESULT VarR8FromDec(const DECIMAL *pdecIn, DOUBLE *pdblOut);
 HRESULT VarR8FromDisp(unknown_t *pdispIn, LCID lcid, DOUBLE *pdblOut);
 HRESULT VarR8FromI1(CHAR cIn, DOUBLE *pdblOut);
 HRESULT VarR8FromI2(SHORT sIn, DOUBLE *pdblOut);
@@ -7171,7 +7200,7 @@ HRESULT VarTokenizeFormatString(LPOLESTR pstrFormat, LPBYTE rgbTok, int cbTok, i
 HRESULT VarUI1FromBool(unknown_t boolIn, BYTE *pbOut);
 HRESULT VarUI1FromCy(unknown_t cyIn, BYTE *pbOut);
 HRESULT VarUI1FromDate(unknown_t dateIn, BYTE *pbOut);
-HRESULT VarUI1FromDec(DECIMAL *pdecIn, BYTE *pbOut);
+HRESULT VarUI1FromDec(const DECIMAL *pdecIn, BYTE *pbOut);
 HRESULT VarUI1FromDisp(unknown_t *pdispIn, LCID lcid, BYTE *pbOut);
 HRESULT VarUI1FromI1(CHAR cIn, BYTE *pbOut);
 HRESULT VarUI1FromI2(SHORT sIn, BYTE *pbOut);
@@ -7186,7 +7215,7 @@ HRESULT VarUI1FromUI8(ULONG64 ui64In, BYTE *pbOut);
 HRESULT VarUI2FromBool(unknown_t boolIn, USHORT *puiOut);
 HRESULT VarUI2FromCy(unknown_t cyIn, USHORT *puiOut);
 HRESULT VarUI2FromDate(unknown_t dateIn, USHORT *puiOut);
-HRESULT VarUI2FromDec(DECIMAL *pdecIn, USHORT *puiOut);
+HRESULT VarUI2FromDec(const DECIMAL *pdecIn, USHORT *puiOut);
 HRESULT VarUI2FromDisp(unknown_t *pdispIn, LCID lcid, USHORT *puiOut);
 HRESULT VarUI2FromI1(CHAR cIn, USHORT *puiOut);
 HRESULT VarUI2FromI2(SHORT uiIn, USHORT *puiOut);
@@ -7201,7 +7230,7 @@ HRESULT VarUI2FromUI8(ULONG64 i64In, USHORT *puiOut);
 HRESULT VarUI4FromBool(unknown_t boolIn, ULONG *pulOut);
 HRESULT VarUI4FromCy(unknown_t cyIn, ULONG *pulOut);
 HRESULT VarUI4FromDate(unknown_t dateIn, ULONG *pulOut);
-HRESULT VarUI4FromDec(DECIMAL *pdecIn, ULONG *pulOut);
+HRESULT VarUI4FromDec(const DECIMAL *pdecIn, ULONG *pulOut);
 HRESULT VarUI4FromDisp(unknown_t *pdispIn, LCID lcid, ULONG *pulOut);
 HRESULT VarUI4FromI1(CHAR cIn, ULONG *pulOut);
 HRESULT VarUI4FromI2(SHORT uiIn, ULONG *pulOut);
@@ -7216,7 +7245,7 @@ HRESULT VarUI4FromUI8(ULONG64 ui64In, ULONG *plOut);
 HRESULT VarUI8FromBool(unknown_t boolIn, ULONG64 *pi64Out);
 HRESULT VarUI8FromCy(unknown_t cyIn, ULONG64 *pi64Out);
 HRESULT VarUI8FromDate(unknown_t dateIn, ULONG64 *pi64Out);
-HRESULT VarUI8FromDec(DECIMAL *pdecIn, ULONG64 *pi64Out);
+HRESULT VarUI8FromDec(const DECIMAL *pdecIn, ULONG64 *pi64Out);
 HRESULT VarUI8FromDisp(unknown_t *pdispIn, LCID lcid, ULONG64 *pi64Out);
 HRESULT VarUI8FromI1(CHAR cIn, ULONG64 *pi64Out);
 HRESULT VarUI8FromI2(SHORT sIn, ULONG64 *pi64Out);
@@ -7291,7 +7320,7 @@ BOOL WPUSetEvent(WSAEVENT hEvent, LPINT lpErrno);
 SOCKET WSAAccept(SOCKET s, struct sockaddr *addr, LPINT addrlen, LPCONDITIONPROC lpfnCondition, DWORD_PTR dwCallbackData);
 INT WSAAddressToStringA(LPSOCKADDR lpsaAddress, DWORD dwAddressLength, LPWSAPROTOCOL_INFOA lpProtocolInfo, LPSTR lpszAddressString, LPDWORD lpdwAddressStringLength);
 INT WSAAddressToStringW(LPSOCKADDR lpsaAddress, DWORD dwAddressLength, LPWSAPROTOCOL_INFOW lpProtocolInfo, LPWSTR lpszAddressString, LPDWORD lpdwAddressStringLength);
-INT WSAAdvertiseProvider(GUID *puuidProviderId, const LPCNSPV2_ROUTINE pNSPv2Routine);
+INT WSAAdvertiseProvider(const GUID *puuidProviderId, const LPCNSPV2_ROUTINE pNSPv2Routine);
 HANDLE WSAAsyncGetHostByAddr(HWND hWnd, u_int wMsg, const char *addr, int len, int type, char *buf, int buflen);
 HANDLE WSAAsyncGetHostByName(HWND hWnd, u_int wMsg, const char *name, char *buf, int buflen);
 HANDLE WSAAsyncGetProtoByName(HWND hWnd, u_int wMsg, const char *name, char *buf, int buflen);
@@ -7368,9 +7397,9 @@ SOCKET WSASocketW(int af, int type, int protocol, LPWSAPROTOCOL_INFOW lpProtocol
 int WSAStartup(WORD wVersionRequested, LPWSADATA lpWSAData);
 INT WSAStringToAddressA(LPSTR AddressString, INT AddressFamily, LPWSAPROTOCOL_INFOA lpProtocolInfo, LPSOCKADDR lpAddress, LPINT lpAddressLength);
 INT WSAStringToAddressW(LPWSTR AddressString, INT AddressFamily, LPWSAPROTOCOL_INFOW lpProtocolInfo, LPSOCKADDR lpAddress, LPINT lpAddressLength);
-INT WSAUnadvertiseProvider(GUID *puuidProviderId);
+INT WSAUnadvertiseProvider(const GUID *puuidProviderId);
 int WSAUnhookBlockingHook();
-DWORD WSAWaitForMultipleEvents(DWORD cEvents, WSAEVENT *lphEvents, BOOL fWaitAll, DWORD dwTimeout, BOOL fAlertable);
+DWORD WSAWaitForMultipleEvents(DWORD cEvents, const WSAEVENT *lphEvents, BOOL fWaitAll, DWORD dwTimeout, BOOL fAlertable);
 int WSCDeinstallProvider(LPGUID lpProviderId, LPINT lpErrno);
 int WSCDeinstallProvider32(LPGUID lpProviderId, LPINT lpErrno);
 INT WSCEnableNSProvider(LPGUID lpProviderId, BOOL fEnable);
@@ -7388,19 +7417,19 @@ INT WSCInstallNameSpace(LPWSTR lpszIdentifier, LPWSTR lpszPathName, DWORD dwName
 INT WSCInstallNameSpace32(LPWSTR lpszIdentifier, LPWSTR lpszPathName, DWORD dwNameSpace, DWORD dwVersion, LPGUID lpProviderId);
 INT WSCInstallNameSpaceEx(LPWSTR lpszIdentifier, LPWSTR lpszPathName, DWORD dwNameSpace, DWORD dwVersion, LPGUID lpProviderId, LPBLOB lpProviderSpecific);
 INT WSCInstallNameSpaceEx32(LPWSTR lpszIdentifier, LPWSTR lpszPathName, DWORD dwNameSpace, DWORD dwVersion, LPGUID lpProviderId, LPBLOB lpProviderSpecific);
-int WSCInstallProvider(LPGUID lpProviderId, WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
-int WSCInstallProvider64_32(LPGUID lpProviderId, WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
-int WSCInstallProviderAndChains(LPGUID lpProviderId, LPWSTR lpszProviderDllPath, LPWSTR lpszLspName, DWORD dwServiceFlags, LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPDWORD lpdwCatalogEntryId, LPINT lpErrno);
-int WSCInstallProviderAndChains64_32(LPGUID lpProviderId, LPWSTR lpszProviderDllPath, LPWSTR lpszProviderDllPath32, LPWSTR lpszLspName, DWORD dwServiceFlags, LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPDWORD lpdwCatalogEntryId, LPINT lpErrno);
-int WSCInstallQOSTemplate(LPGUID Guid, LPWSABUF QosName, LPQOS Qos);
-int WSCRemoveQOSTemplate(LPGUID Guid, LPWSABUF QosName);
+int WSCInstallProvider(LPGUID lpProviderId, const WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
+int WSCInstallProvider64_32(LPGUID lpProviderId, const WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
+int WSCInstallProviderAndChains(LPGUID lpProviderId, const LPWSTR lpszProviderDllPath, const LPWSTR lpszLspName, DWORD dwServiceFlags, LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPDWORD lpdwCatalogEntryId, LPINT lpErrno);
+int WSCInstallProviderAndChains64_32(LPGUID lpProviderId, const LPWSTR lpszProviderDllPath, const LPWSTR lpszProviderDllPath32, const LPWSTR lpszLspName, DWORD dwServiceFlags, LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPDWORD lpdwCatalogEntryId, LPINT lpErrno);
+int WSCInstallQOSTemplate(const LPGUID Guid, LPWSABUF QosName, LPQOS Qos);
+int WSCRemoveQOSTemplate(const LPGUID Guid, LPWSABUF QosName);
 int WSCSetApplicationCategory(LPCWSTR Path, DWORD PathLength, LPCWSTR Extra, DWORD ExtraLength, DWORD PermittedLspCategories, DWORD *pPrevPermLspCat, LPINT lpErrno);
 int WSCSetProviderInfo(LPGUID lpProviderId, WSC_PROVIDER_INFO_TYPE InfoType, PBYTE Info, size_t InfoSize, DWORD Flags, LPINT lpErrno);
 int WSCSetProviderInfo32(LPGUID lpProviderId, WSC_PROVIDER_INFO_TYPE InfoType, PBYTE Info, size_t InfoSize, DWORD Flags, LPINT lpErrno);
 INT WSCUnInstallNameSpace(LPGUID lpProviderId);
 INT WSCUnInstallNameSpace32(LPGUID lpProviderId);
-int WSCUpdateProvider(LPGUID lpProviderId, WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
-int WSCUpdateProvider32(LPGUID lpProviderId, WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
+int WSCUpdateProvider(LPGUID lpProviderId, const WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
+int WSCUpdateProvider32(LPGUID lpProviderId, const WCHAR *lpszProviderDllPath, const LPWSAPROTOCOL_INFOW lpProtocolInfoList, DWORD dwNumberOfEntries, LPINT lpErrno);
 int WSPStartup(WORD wVersionRequested, LPWSPDATA lpWSPData, LPWSAPROTOCOL_INFOW lpProtocolInfo, unknown_t UpcallTable, LPWSPPROC_TABLE lpProcTable);
 DWORD WTSGetActiveConsoleSessionId();
 DWORD WTSGetServiceSessionId();
@@ -7409,8 +7438,8 @@ BOOL WaitCommEvent(HANDLE hFile, LPDWORD lpEvtMask, LPOVERLAPPED lpOverlapped);
 BOOL WaitForDebugEvent(unknown_t lpDebugEvent, DWORD dwMilliseconds);
 BOOL WaitForDebugEventEx(unknown_t lpDebugEvent, DWORD dwMilliseconds);
 DWORD WaitForInputIdle(HANDLE hProcess, DWORD dwMilliseconds);
-DWORD WaitForMultipleObjects(DWORD nCount, HANDLE *lpHandles, BOOL bWaitAll, DWORD dwMilliseconds);
-DWORD WaitForMultipleObjectsEx(DWORD nCount, HANDLE *lpHandles, BOOL bWaitAll, DWORD dwMilliseconds, BOOL bAlertable);
+DWORD WaitForMultipleObjects(DWORD nCount, const HANDLE *lpHandles, BOOL bWaitAll, DWORD dwMilliseconds);
+DWORD WaitForMultipleObjectsEx(DWORD nCount, const HANDLE *lpHandles, BOOL bWaitAll, DWORD dwMilliseconds, BOOL bAlertable);
 DWORD WaitForSingleObject(HANDLE hHandle, DWORD dwMilliseconds);
 DWORD WaitForSingleObjectEx(HANDLE hHandle, DWORD dwMilliseconds, BOOL bAlertable);
 VOID WaitForThreadpoolIoCallbacks(PTP_IO pio, BOOL fCancelPendingCallbacks);
@@ -7466,7 +7495,7 @@ BOOL WinHttpSetDefaultProxyConfiguration(unknown_t *pProxyInfo);
 BOOL WinHttpSetOption(HINTERNET hInternet, DWORD dwOption, LPVOID lpBuffer, DWORD dwBufferLength);
 WINHTTP_STATUS_CALLBACK WinHttpSetStatusCallback(HINTERNET hInternet, WINHTTP_STATUS_CALLBACK lpfnInternetCallback, DWORD dwNotificationFlags, DWORD_PTR dwReserved);
 BOOL WinHttpSetTimeouts(HINTERNET hInternet, int nResolveTimeout, int nConnectTimeout, int nSendTimeout, int nReceiveTimeout);
-BOOL WinHttpTimeFromSystemTime(SYSTEMTIME *pst, LPWSTR pwszTime);
+BOOL WinHttpTimeFromSystemTime(const SYSTEMTIME *pst, LPWSTR pwszTime);
 BOOL WinHttpTimeToSystemTime(LPCWSTR pwszTime, SYSTEMTIME *pst);
 DWORD WinHttpWebSocketClose(HINTERNET hWebSocket, USHORT usStatus, PVOID pvReason, DWORD dwReasonLength);
 HINTERNET WinHttpWebSocketCompleteUpgrade(HINTERNET hRequest, DWORD_PTR pContext);
@@ -7487,15 +7516,15 @@ BOOL Wow64RevertWow64FsRedirection(PVOID OlValue);
 BOOL Wow64SetThreadContext(HANDLE hThread, unknown_t *lpContext);
 USHORT Wow64SetThreadDefaultGuestMachine(USHORT Machine);
 DWORD Wow64SuspendThread(HANDLE hThread);
-BOOL WriteConsoleA(HANDLE hConsoleOutput, VOID *lpBuffer, DWORD nNumberOfCharsToWrite, LPDWORD lpNumberOfCharsWritten, LPVOID lpReserved);
+BOOL WriteConsoleA(HANDLE hConsoleOutput, const VOID *lpBuffer, DWORD nNumberOfCharsToWrite, LPDWORD lpNumberOfCharsWritten, LPVOID lpReserved);
 BOOL WriteConsoleInputA(HANDLE hConsoleInput, unknown_t *lpBuffer, DWORD nLength, LPDWORD lpNumberOfEventsWritten);
 BOOL WriteConsoleInputW(HANDLE hConsoleInput, unknown_t *lpBuffer, DWORD nLength, LPDWORD lpNumberOfEventsWritten);
-BOOL WriteConsoleOutputA(HANDLE hConsoleOutput, CHAR_INFO *lpBuffer, COORD dwBufferSize, COORD dwBufferCoord, PSMALL_RECT lpWriteRegion);
-BOOL WriteConsoleOutputAttribute(HANDLE hConsoleOutput, WORD *lpAttribute, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfAttrsWritten);
+BOOL WriteConsoleOutputA(HANDLE hConsoleOutput, const CHAR_INFO *lpBuffer, COORD dwBufferSize, COORD dwBufferCoord, PSMALL_RECT lpWriteRegion);
+BOOL WriteConsoleOutputAttribute(HANDLE hConsoleOutput, const WORD *lpAttribute, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfAttrsWritten);
 BOOL WriteConsoleOutputCharacterA(HANDLE hConsoleOutput, LPCSTR lpCharacter, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfCharsWritten);
 BOOL WriteConsoleOutputCharacterW(HANDLE hConsoleOutput, LPCWSTR lpCharacter, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfCharsWritten);
-BOOL WriteConsoleOutputW(HANDLE hConsoleOutput, CHAR_INFO *lpBuffer, COORD dwBufferSize, COORD dwBufferCoord, PSMALL_RECT lpWriteRegion);
-BOOL WriteConsoleW(HANDLE hConsoleOutput, VOID *lpBuffer, DWORD nNumberOfCharsToWrite, LPDWORD lpNumberOfCharsWritten, LPVOID lpReserved);
+BOOL WriteConsoleOutputW(HANDLE hConsoleOutput, const CHAR_INFO *lpBuffer, COORD dwBufferSize, COORD dwBufferCoord, PSMALL_RECT lpWriteRegion);
+BOOL WriteConsoleW(HANDLE hConsoleOutput, const VOID *lpBuffer, DWORD nNumberOfCharsToWrite, LPDWORD lpNumberOfCharsWritten, LPVOID lpReserved);
 DWORD WriteEncryptedFileRaw(PFE_IMPORT_FUNC pfImportCallback, PVOID pvCallbackContext, PVOID pvContext);
 BOOL WriteFile(HANDLE hFile, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite, LPDWORD lpNumberOfBytesWritten, LPOVERLAPPED lpOverlapped);
 BOOL WriteFileEx(HANDLE hFile, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite, LPOVERLAPPED lpOverlapped, LPOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine);
@@ -7605,7 +7634,7 @@ double cosh(double x);
 float coshf(float x);
 long double coshl(long double x);
 long double cosl(long double x);
-char * ctime(time_t *timer);
+char * ctime(const time_t *timer);
 double difftime(time_t time1, time_t time0);
 div_t div(int numer, int denom);
 double erf(double x);
@@ -7640,11 +7669,11 @@ int feholdexcept(fenv_t *envp);
 int feof(FILE *stream);
 int feraiseexcept(int excepts);
 int ferror(FILE *stream);
-int fesetenv(fenv_t *arg);
-int fesetexceptflag(fexcept_t *arg, int excepts);
+int fesetenv(const fenv_t *arg);
+int fesetexceptflag(const fexcept_t *arg, int excepts);
 int fesetround(int round);
 int fetestexcept(int excepts);
-int feupdateenv(fenv_t *arg);
+int feupdateenv(const fenv_t *arg);
 int fflush(FILE *stream);
 int fgetc(FILE *stream);
 int fgetpos(FILE *stream, fpos_t *pos);
@@ -7673,7 +7702,7 @@ int fprintf(FILE *stream, const char *format, void *va_args);
 int fputc(int c, FILE *stream);
 int fputs(const char *s, FILE *stream);
 wint_t fputwc(wchar_t c, FILE *stream);
-int fputws(wchar_t *s, FILE *stream);
+int fputws(const wchar_t *s, FILE *stream);
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream);
 void free(void *ptr);
 VOID freeaddrinfo(unknown_t pAddrInfo);
@@ -7683,7 +7712,7 @@ float frexpf(float value, int *exp);
 long double frexpl(long double value, int *exp);
 int fscanf(FILE *stream, const char *format, void *va_args);
 int fseek(FILE *stream, long offset, int whence);
-int fsetpos(FILE *stream, fpos_t *pos);
+int fsetpos(FILE *stream, const fpos_t *pos);
 int fstat(int fildes, void *buf);
 long ftell(FILE *stream);
 void * fts_children_INODE64(void *ftsp, int opotions);
@@ -7692,9 +7721,9 @@ void * fts_open_INODE64(const char *path_argv, int options, void *compar, void *
 void * fts_read_INODE64(void *ftsp);
 int fts_set_INODE64(void *ftsp, void *f, int options);
 int fwide(FILE *stream, int mode);
-int fwprintf(FILE *stream, wchar_t *format);
+int fwprintf(FILE *stream, const wchar_t *format);
 size_t fwrite(const void *ptr, size_t size, size_t nitems, FILE *stream);
-int fwscanf(FILE *stream, wchar_t *format);
+int fwscanf(FILE *stream, const wchar_t *format);
 INT getaddrinfo(PCSTR pNodeName, PCSTR pServiceName, unknown_t *pHints, unknown_t *ppResult);
 int getc(FILE *stream);
 int getchar();
@@ -7703,7 +7732,7 @@ uid_t geteuid();
 struct hostent * gethostbyaddr(const char *addr, int len, int type);
 struct hostent * gethostbyname(const char *name);
 int gethostname(char *name, int namelen);
-INT getnameinfo(SOCKADDR *pSockaddr, socklen_t SockaddrLength, PCHAR pNodeBuffer, DWORD NodeBufferSize, PCHAR pServiceBuffer, DWORD ServiceBufferSize, INT Flags);
+INT getnameinfo(const SOCKADDR *pSockaddr, socklen_t SockaddrLength, PCHAR pNodeBuffer, DWORD NodeBufferSize, PCHAR pServiceBuffer, DWORD ServiceBufferSize, INT Flags);
 int getopt(int argc, const char **argv, const char *optstring);
 int getpeername(SOCKET s, struct sockaddr *name, int *namelen);
 int getpid();
@@ -7718,7 +7747,7 @@ int getsockopt(SOCKET s, int level, int optname, char *optval, int *optlen);
 uid_t getuid();
 wint_t getwc(FILE *stream);
 wint_t getwchar();
-struct tm * gmtime(time_t *timer);
+struct tm * gmtime(const time_t *timer);
 char * group_from_gid(gid_t gid, int nogroup);
 __uint64 htond(double Value);
 __uint32 htonf(float Value);
@@ -7786,17 +7815,17 @@ ULONG ldap_addA(LDAP *ld, PSTR dn, unknown_t **attrs);
 ULONG ldap_addW(LDAP *ld, PWSTR dn, unknown_t **attrs);
 ULONG ldap_add_ext(LDAP *ld, const PSTR dn, unknown_t **attrs, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
 ULONG ldap_add_extA(LDAP *ld, const PSTR dn, unknown_t **attrs, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
-ULONG ldap_add_extW(LDAP *ld, PWSTR dn, unknown_t **attrs, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
+ULONG ldap_add_extW(LDAP *ld, const PWSTR dn, unknown_t **attrs, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
 ULONG ldap_add_ext_s(LDAP *ld, const PSTR dn, unknown_t **attrs, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
 ULONG ldap_add_ext_sA(LDAP *ld, const PSTR dn, unknown_t **attrs, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
-ULONG ldap_add_ext_sW(LDAP *ld, PWSTR dn, unknown_t **attrs, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
+ULONG ldap_add_ext_sW(LDAP *ld, const PWSTR dn, unknown_t **attrs, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
 ULONG ldap_add_s(LDAP *ld, PSTR dn, unknown_t **attrs);
 ULONG ldap_add_sA(LDAP *ld, PSTR dn, unknown_t **attrs);
 ULONG ldap_add_sW(LDAP *ld, PWSTR dn, unknown_t **attrs);
-ULONG ldap_bind(LDAP *ld, const PSTR dn, PCHAR cred, ULONG method);
+ULONG ldap_bind(LDAP *ld, const PSTR dn, const PCHAR cred, ULONG method);
 ULONG ldap_bindA(LDAP *ld, PSTR dn, PCHAR cred, ULONG method);
 ULONG ldap_bindW(LDAP *ld, PWSTR dn, PWCHAR cred, ULONG method);
-ULONG ldap_bind_s(LDAP *ld, const PSTR dn, PCHAR cred, ULONG method);
+ULONG ldap_bind_s(LDAP *ld, const PSTR dn, const PCHAR cred, ULONG method);
 ULONG ldap_bind_sA(LDAP *ld, PSTR dn, PCHAR cred, ULONG method);
 ULONG ldap_bind_sW(LDAP *ld, PWSTR dn, PWCHAR cred, ULONG method);
 ULONG ldap_check_filterA(LDAP *ld, PSTR SearchFilter);
@@ -7805,16 +7834,16 @@ ULONG ldap_cleanup(HANDLE hInstance);
 ULONG ldap_close_extended_op(LDAP *ld, ULONG MessageNumber);
 ULONG ldap_compare(LDAP *ld, const PSTR dn, const PSTR attr, PSTR value);
 ULONG ldap_compareA(LDAP *ld, const PSTR dn, const PSTR attr, PSTR value);
-ULONG ldap_compareW(LDAP *ld, PWSTR dn, PWSTR attr, PWSTR value);
+ULONG ldap_compareW(LDAP *ld, const PWSTR dn, const PWSTR attr, PWSTR value);
 ULONG ldap_compare_ext(LDAP *ld, const PSTR dn, const PSTR Attr, const PSTR Value, struct berval *Data, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
 ULONG ldap_compare_extA(LDAP *ld, const PSTR dn, const PSTR Attr, const PSTR Value, struct berval *Data, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
-ULONG ldap_compare_extW(LDAP *ld, PWSTR dn, PWSTR Attr, PWSTR Value, struct berval *Data, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
+ULONG ldap_compare_extW(LDAP *ld, const PWSTR dn, const PWSTR Attr, const PWSTR Value, struct berval *Data, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
 ULONG ldap_compare_ext_s(LDAP *ld, const PSTR dn, const PSTR Attr, const PSTR Value, struct berval *Data, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
 ULONG ldap_compare_ext_sA(LDAP *ld, const PSTR dn, const PSTR Attr, const PSTR Value, struct berval *Data, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
-ULONG ldap_compare_ext_sW(LDAP *ld, PWSTR dn, PWSTR Attr, PWSTR Value, struct berval *Data, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
+ULONG ldap_compare_ext_sW(LDAP *ld, const PWSTR dn, const PWSTR Attr, const PWSTR Value, struct berval *Data, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
 ULONG ldap_compare_s(LDAP *ld, const PSTR dn, const PSTR attr, PSTR value);
 ULONG ldap_compare_sA(LDAP *ld, const PSTR dn, const PSTR attr, PSTR value);
-ULONG ldap_compare_sW(LDAP *ld, PWSTR dn, PWSTR attr, PWSTR value);
+ULONG ldap_compare_sW(LDAP *ld, const PWSTR dn, const PWSTR attr, PWSTR value);
 LDAP * ldap_conn_from_msg(LDAP *PrimaryConn, LDAPMessage *res);
 ULONG ldap_connect(LDAP *ld, struct l_timeval *timeout);
 ULONG ldap_control_free(LDAPControlA *Control);
@@ -7839,19 +7868,19 @@ INT ldap_create_vlv_controlA(PLDAP ExternalHandle, PLDAPVLVInfo VlvInfo, UCHAR I
 INT ldap_create_vlv_controlW(PLDAP ExternalHandle, PLDAPVLVInfo VlvInfo, UCHAR IsCritical, PLDAPControlW *Control);
 ULONG ldap_delete(LDAP *ld, PSTR dn);
 ULONG ldap_deleteA(LDAP *ld, const PSTR dn);
-ULONG ldap_deleteW(LDAP *ld, PWSTR dn);
+ULONG ldap_deleteW(LDAP *ld, const PWSTR dn);
 ULONG ldap_delete_ext(LDAP *ld, const PSTR dn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
 ULONG ldap_delete_extA(LDAP *ld, const PSTR dn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
-ULONG ldap_delete_extW(LDAP *ld, PWSTR dn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
+ULONG ldap_delete_extW(LDAP *ld, const PWSTR dn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
 ULONG ldap_delete_ext_s(LDAP *ld, const PSTR dn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
 ULONG ldap_delete_ext_sA(LDAP *ld, const PSTR dn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
-ULONG ldap_delete_ext_sW(LDAP *ld, PWSTR dn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
+ULONG ldap_delete_ext_sW(LDAP *ld, const PWSTR dn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
 ULONG ldap_delete_s(LDAP *ld, PSTR dn);
 ULONG ldap_delete_sA(LDAP *ld, const PSTR dn);
-ULONG ldap_delete_sW(LDAP *ld, PWSTR dn);
+ULONG ldap_delete_sW(LDAP *ld, const PWSTR dn);
 PCHAR ldap_dn2ufn(const PSTR dn);
 PCHAR ldap_dn2ufnA(const PSTR dn);
-PWCHAR ldap_dn2ufnW(PWSTR dn);
+PWCHAR ldap_dn2ufnW(const PWSTR dn);
 ULONG ldap_encode_sort_control(PLDAP ExternalHandle, PLDAPSortKeyA *SortKeys, PLDAPControlA Control, BOOLEAN Criticality);
 ULONG ldap_encode_sort_controlA(PLDAP ExternalHandle, PLDAPSortKeyA *SortKeys, PLDAPControlA Control, BOOLEAN Criticality);
 ULONG ldap_encode_sort_controlW(PLDAP ExternalHandle, PLDAPSortKeyW *SortKeys, PLDAPControlW Control, BOOLEAN Criticality);
@@ -7863,10 +7892,10 @@ ULONG ldap_escape_filter_elementA(PCHAR sourceFilterElement, ULONG sourceLength,
 ULONG ldap_escape_filter_elementW(PCHAR sourceFilterElement, ULONG sourceLength, PWCHAR destFilterElement, ULONG destLength);
 PCHAR * ldap_explode_dn(const PSTR dn, ULONG notypes);
 PCHAR * ldap_explode_dnA(const PSTR dn, ULONG notypes);
-PWCHAR * ldap_explode_dnW(PWSTR dn, ULONG notypes);
+PWCHAR * ldap_explode_dnW(const PWSTR dn, ULONG notypes);
 ULONG ldap_extended_operation(LDAP *ld, const PSTR Oid, struct berval *Data, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
 ULONG ldap_extended_operationA(LDAP *ld, const PSTR Oid, struct berval *Data, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
-ULONG ldap_extended_operationW(LDAP *ld, PWSTR Oid, struct berval *Data, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
+ULONG ldap_extended_operationW(LDAP *ld, const PWSTR Oid, struct berval *Data, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
 ULONG ldap_extended_operation_sA(LDAP *ExternalHandle, PSTR Oid, struct berval *Data, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, PCHAR *ReturnedOid, struct berval **ReturnedData);
 ULONG ldap_extended_operation_sW(LDAP *ExternalHandle, PWSTR Oid, struct berval *Data, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, PWCHAR *ReturnedOid, struct berval **ReturnedData);
 PCHAR ldap_first_attribute(LDAP *ld, LDAPMessage *entry, BerElement **ptr);
@@ -7887,13 +7916,13 @@ ULONG ldap_get_optionW(LDAP *ld, int option, void *outvalue);
 ULONG ldap_get_paged_count(PLDAP ExternalHandle, PLDAPSearch SearchBlock, ULONG *TotalCount, PLDAPMessage Results);
 PCHAR * ldap_get_values(LDAP *ld, LDAPMessage *entry, const PSTR attr);
 PCHAR * ldap_get_valuesA(LDAP *ld, LDAPMessage *entry, const PSTR attr);
-PWCHAR * ldap_get_valuesW(LDAP *ld, LDAPMessage *entry, PWSTR attr);
+PWCHAR * ldap_get_valuesW(LDAP *ld, LDAPMessage *entry, const PWSTR attr);
 struct berval ** ldap_get_values_len(LDAP *ExternalHandle, LDAPMessage *Message, const PSTR attr);
 struct berval ** ldap_get_values_lenA(LDAP *ExternalHandle, LDAPMessage *Message, const PSTR attr);
-struct berval ** ldap_get_values_lenW(LDAP *ExternalHandle, LDAPMessage *Message, PWSTR attr);
+struct berval ** ldap_get_values_lenW(LDAP *ExternalHandle, LDAPMessage *Message, const PWSTR attr);
 LDAP * ldap_init(PSTR HostName, ULONG PortNumber);
 LDAP * ldap_initA(const PSTR HostName, ULONG PortNumber);
-LDAP * ldap_initW(PWSTR HostName, ULONG PortNumber);
+LDAP * ldap_initW(const PWSTR HostName, ULONG PortNumber);
 VOID ldap_memfree(PCHAR Block);
 VOID ldap_memfreeA(PCHAR Block);
 VOID ldap_memfreeW(PWCHAR Block);
@@ -7902,25 +7931,25 @@ ULONG ldap_modifyA(LDAP *ld, PSTR dn, unknown_t **mods);
 ULONG ldap_modifyW(LDAP *ld, PWSTR dn, unknown_t **mods);
 ULONG ldap_modify_ext(LDAP *ld, const PSTR dn, unknown_t **mods, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
 ULONG ldap_modify_extA(LDAP *ld, const PSTR dn, unknown_t **mods, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
-ULONG ldap_modify_extW(LDAP *ld, PWSTR dn, unknown_t **mods, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
+ULONG ldap_modify_extW(LDAP *ld, const PWSTR dn, unknown_t **mods, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
 ULONG ldap_modify_ext_s(LDAP *ld, const PSTR dn, unknown_t **mods, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
 ULONG ldap_modify_ext_sA(LDAP *ld, const PSTR dn, unknown_t **mods, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
-ULONG ldap_modify_ext_sW(LDAP *ld, PWSTR dn, unknown_t **mods, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
+ULONG ldap_modify_ext_sW(LDAP *ld, const PWSTR dn, unknown_t **mods, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
 ULONG ldap_modify_s(LDAP *ld, PSTR dn, unknown_t **mods);
 ULONG ldap_modify_sA(LDAP *ld, PSTR dn, unknown_t **mods);
 ULONG ldap_modify_sW(LDAP *ld, PWSTR dn, unknown_t **mods);
 ULONG ldap_modrdn(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName);
 ULONG ldap_modrdn2(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName, INT DeleteOldRdn);
 ULONG ldap_modrdn2A(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName, INT DeleteOldRdn);
-ULONG ldap_modrdn2W(LDAP *ExternalHandle, PWSTR DistinguishedName, PWSTR NewDistinguishedName, INT DeleteOldRdn);
+ULONG ldap_modrdn2W(LDAP *ExternalHandle, const PWSTR DistinguishedName, const PWSTR NewDistinguishedName, INT DeleteOldRdn);
 ULONG ldap_modrdn2_s(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName, INT DeleteOldRdn);
 ULONG ldap_modrdn2_sA(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName, INT DeleteOldRdn);
-ULONG ldap_modrdn2_sW(LDAP *ExternalHandle, PWSTR DistinguishedName, PWSTR NewDistinguishedName, INT DeleteOldRdn);
+ULONG ldap_modrdn2_sW(LDAP *ExternalHandle, const PWSTR DistinguishedName, const PWSTR NewDistinguishedName, INT DeleteOldRdn);
 ULONG ldap_modrdnA(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName);
-ULONG ldap_modrdnW(LDAP *ExternalHandle, PWSTR DistinguishedName, PWSTR NewDistinguishedName);
+ULONG ldap_modrdnW(LDAP *ExternalHandle, const PWSTR DistinguishedName, const PWSTR NewDistinguishedName);
 ULONG ldap_modrdn_s(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName);
 ULONG ldap_modrdn_sA(LDAP *ExternalHandle, const PSTR DistinguishedName, const PSTR NewDistinguishedName);
-ULONG ldap_modrdn_sW(LDAP *ExternalHandle, PWSTR DistinguishedName, PWSTR NewDistinguishedName);
+ULONG ldap_modrdn_sW(LDAP *ExternalHandle, const PWSTR DistinguishedName, const PWSTR NewDistinguishedName);
 ULONG ldap_msgfree(LDAPMessage *res);
 PCHAR ldap_next_attribute(LDAP *ld, LDAPMessage *entry, BerElement *ptr);
 PCHAR ldap_next_attributeA(LDAP *ld, LDAPMessage *entry, BerElement *ptr);
@@ -7929,7 +7958,7 @@ LDAPMessage * ldap_next_entry(LDAP *ld, LDAPMessage *entry);
 LDAPMessage * ldap_next_reference(LDAP *ld, LDAPMessage *entry);
 LDAP * ldap_open(PSTR HostName, ULONG PortNumber);
 LDAP * ldap_openA(const PSTR HostName, ULONG PortNumber);
-LDAP * ldap_openW(PWSTR HostName, ULONG PortNumber);
+LDAP * ldap_openW(const PWSTR HostName, ULONG PortNumber);
 ULONG ldap_parse_extended_resultA(LDAP *Connection, LDAPMessage *ResultMessage, PSTR *ResultOID, struct berval **ResultData, BOOLEAN Freeit);
 ULONG ldap_parse_extended_resultW(LDAP *Connection, LDAPMessage *ResultMessage, PWSTR *ResultOID, struct berval **ResultData, BOOLEAN Freeit);
 ULONG ldap_parse_page_control(PLDAP ExternalHandle, PLDAPControlA *ServerControls, ULONG *TotalCount, struct berval **Cookie);
@@ -7946,38 +7975,38 @@ ULONG ldap_parse_sort_controlA(PLDAP ExternalHandle, PLDAPControlA *Control, ULO
 ULONG ldap_parse_sort_controlW(PLDAP ExternalHandle, PLDAPControlW *Control, ULONG *Result, PWCHAR *Attribute);
 INT ldap_parse_vlv_controlA(PLDAP ExternalHandle, PLDAPControlA *Control, PULONG TargetPos, PULONG ListCount, PBERVAL *Context, PINT ErrCode);
 INT ldap_parse_vlv_controlW(PLDAP ExternalHandle, PLDAPControlW *Control, PULONG TargetPos, PULONG ListCount, PBERVAL *Context, PINT ErrCode);
-void ldap_perror(LDAP *ld, PCHAR msg);
+void ldap_perror(LDAP *ld, const PCHAR msg);
 ULONG ldap_rename_ext(LDAP *ld, const PSTR dn, const PSTR NewRDN, const PSTR NewParent, INT DeleteOldRdn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
 ULONG ldap_rename_extA(LDAP *ld, const PSTR dn, const PSTR NewRDN, const PSTR NewParent, INT DeleteOldRdn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG *MessageNumber);
-ULONG ldap_rename_extW(LDAP *ld, PWSTR dn, PWSTR NewRDN, PWSTR NewParent, INT DeleteOldRdn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
+ULONG ldap_rename_extW(LDAP *ld, const PWSTR dn, const PWSTR NewRDN, const PWSTR NewParent, INT DeleteOldRdn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG *MessageNumber);
 ULONG ldap_rename_ext_s(LDAP *ld, const PSTR dn, const PSTR NewRDN, const PSTR NewParent, INT DeleteOldRdn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
 ULONG ldap_rename_ext_sA(LDAP *ld, const PSTR dn, const PSTR NewRDN, const PSTR NewParent, INT DeleteOldRdn, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls);
-ULONG ldap_rename_ext_sW(LDAP *ld, PWSTR dn, PWSTR NewRDN, PWSTR NewParent, INT DeleteOldRdn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
+ULONG ldap_rename_ext_sW(LDAP *ld, const PWSTR dn, const PWSTR NewRDN, const PWSTR NewParent, INT DeleteOldRdn, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls);
 ULONG ldap_result(LDAP *ld, ULONG msgid, ULONG all, PLDAP_TIMEVAL timeout, PLDAPMessage *res);
 ULONG ldap_result2error(LDAP *ld, LDAPMessage *res, ULONG freeit);
-INT ldap_sasl_bindA(LDAP *ExternalHandle, const PSTR DistName, const PSTR AuthMechanism, BERVAL *cred, PLDAPControlA *ServerCtrls, PLDAPControlA *ClientCtrls, int *MessageNumber);
-INT ldap_sasl_bindW(LDAP *ExternalHandle, PWSTR DistName, PWSTR AuthMechanism, BERVAL *cred, PLDAPControlW *ServerCtrls, PLDAPControlW *ClientCtrls, int *MessageNumber);
-INT ldap_sasl_bind_sA(LDAP *ExternalHandle, const PSTR DistName, const PSTR AuthMechanism, BERVAL *cred, PLDAPControlA *ServerCtrls, PLDAPControlA *ClientCtrls, PBERVAL *ServerData);
-INT ldap_sasl_bind_sW(LDAP *ExternalHandle, PWSTR DistName, PWSTR AuthMechanism, BERVAL *cred, PLDAPControlW *ServerCtrls, PLDAPControlW *ClientCtrls, PBERVAL *ServerData);
+INT ldap_sasl_bindA(LDAP *ExternalHandle, const PSTR DistName, const PSTR AuthMechanism, const BERVAL *cred, PLDAPControlA *ServerCtrls, PLDAPControlA *ClientCtrls, int *MessageNumber);
+INT ldap_sasl_bindW(LDAP *ExternalHandle, const PWSTR DistName, const PWSTR AuthMechanism, const BERVAL *cred, PLDAPControlW *ServerCtrls, PLDAPControlW *ClientCtrls, int *MessageNumber);
+INT ldap_sasl_bind_sA(LDAP *ExternalHandle, const PSTR DistName, const PSTR AuthMechanism, const BERVAL *cred, PLDAPControlA *ServerCtrls, PLDAPControlA *ClientCtrls, PBERVAL *ServerData);
+INT ldap_sasl_bind_sW(LDAP *ExternalHandle, const PWSTR DistName, const PWSTR AuthMechanism, const BERVAL *cred, PLDAPControlW *ServerCtrls, PLDAPControlW *ClientCtrls, PBERVAL *ServerData);
 ULONG ldap_search(LDAP *ld, PSTR base, ULONG scope, PSTR filter, PZPSTR attrs, ULONG attrsonly);
 ULONG ldap_searchA(LDAP *ld, const PSTR base, ULONG scope, const PSTR filter, PZPSTR attrs, ULONG attrsonly);
-ULONG ldap_searchW(LDAP *ld, PWSTR base, ULONG scope, PWSTR filter, PZPWSTR attrs, ULONG attrsonly);
+ULONG ldap_searchW(LDAP *ld, const PWSTR base, ULONG scope, const PWSTR filter, PZPWSTR attrs, ULONG attrsonly);
 ULONG ldap_search_abandon_page(PLDAP ExternalHandle, PLDAPSearch SearchBlock);
 ULONG ldap_search_ext(LDAP *ld, PSTR base, ULONG scope, PSTR filter, PZPSTR attrs, ULONG attrsonly, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG TimeLimit, ULONG SizeLimit, ULONG *MessageNumber);
 ULONG ldap_search_extA(LDAP *ld, const PSTR base, ULONG scope, const PSTR filter, PZPSTR attrs, ULONG attrsonly, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG TimeLimit, ULONG SizeLimit, ULONG *MessageNumber);
-ULONG ldap_search_extW(LDAP *ld, PWSTR base, ULONG scope, PWSTR filter, PZPWSTR attrs, ULONG attrsonly, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG TimeLimit, ULONG SizeLimit, ULONG *MessageNumber);
+ULONG ldap_search_extW(LDAP *ld, const PWSTR base, ULONG scope, const PWSTR filter, PZPWSTR attrs, ULONG attrsonly, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG TimeLimit, ULONG SizeLimit, ULONG *MessageNumber);
 ULONG ldap_search_ext_s(LDAP *ld, PSTR base, ULONG scope, PSTR filter, PZPSTR attrs, ULONG attrsonly, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, struct l_timeval *timeout, ULONG SizeLimit, PLDAPMessage *res);
 ULONG ldap_search_ext_sA(LDAP *ld, const PSTR base, ULONG scope, const PSTR filter, PZPSTR attrs, ULONG attrsonly, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, struct l_timeval *timeout, ULONG SizeLimit, PLDAPMessage *res);
-ULONG ldap_search_ext_sW(LDAP *ld, PWSTR base, ULONG scope, PWSTR filter, PZPWSTR attrs, ULONG attrsonly, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, struct l_timeval *timeout, ULONG SizeLimit, PLDAPMessage *res);
+ULONG ldap_search_ext_sW(LDAP *ld, const PWSTR base, ULONG scope, const PWSTR filter, PZPWSTR attrs, ULONG attrsonly, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, struct l_timeval *timeout, ULONG SizeLimit, PLDAPMessage *res);
 PLDAPSearch ldap_search_init_page(PLDAP ExternalHandle, const PSTR DistinguishedName, ULONG ScopeOfSearch, const PSTR SearchFilter, PZPSTR AttributeList, ULONG AttributesOnly, unknown_t *ServerControls, unknown_t *ClientControls, ULONG PageTimeLimit, ULONG TotalSizeLimit, unknown_t *SortKeys);
 PLDAPSearch ldap_search_init_pageA(PLDAP ExternalHandle, const PSTR DistinguishedName, ULONG ScopeOfSearch, const PSTR SearchFilter, PZPSTR AttributeList, ULONG AttributesOnly, PLDAPControlA *ServerControls, PLDAPControlA *ClientControls, ULONG PageTimeLimit, ULONG TotalSizeLimit, PLDAPSortKeyA *SortKeys);
-PLDAPSearch ldap_search_init_pageW(PLDAP ExternalHandle, PWSTR DistinguishedName, ULONG ScopeOfSearch, PWSTR SearchFilter, PZPWSTR AttributeList, ULONG AttributesOnly, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG PageTimeLimit, ULONG TotalSizeLimit, PLDAPSortKeyW *SortKeys);
+PLDAPSearch ldap_search_init_pageW(PLDAP ExternalHandle, const PWSTR DistinguishedName, ULONG ScopeOfSearch, const PWSTR SearchFilter, PZPWSTR AttributeList, ULONG AttributesOnly, PLDAPControlW *ServerControls, PLDAPControlW *ClientControls, ULONG PageTimeLimit, ULONG TotalSizeLimit, PLDAPSortKeyW *SortKeys);
 ULONG ldap_search_s(LDAP *ld, PSTR base, ULONG scope, PSTR filter, PZPSTR attrs, ULONG attrsonly, PLDAPMessage *res);
 ULONG ldap_search_sA(LDAP *ld, const PSTR base, ULONG scope, const PSTR filter, PZPSTR attrs, ULONG attrsonly, LDAPMessage **res);
-ULONG ldap_search_sW(LDAP *ld, PWSTR base, ULONG scope, PWSTR filter, PZPWSTR attrs, ULONG attrsonly, LDAPMessage **res);
+ULONG ldap_search_sW(LDAP *ld, const PWSTR base, ULONG scope, const PWSTR filter, PZPWSTR attrs, ULONG attrsonly, LDAPMessage **res);
 ULONG ldap_search_st(LDAP *ld, PSTR base, ULONG scope, PSTR filter, PZPSTR attrs, ULONG attrsonly, struct l_timeval *timeout, PLDAPMessage *res);
 ULONG ldap_search_stA(LDAP *ld, const PSTR base, ULONG scope, const PSTR filter, PZPSTR attrs, ULONG attrsonly, struct l_timeval *timeout, PLDAPMessage *res);
-ULONG ldap_search_stW(LDAP *ld, PWSTR base, ULONG scope, PWSTR filter, PZPWSTR attrs, ULONG attrsonly, struct l_timeval *timeout, PLDAPMessage *res);
+ULONG ldap_search_stW(LDAP *ld, const PWSTR base, ULONG scope, const PWSTR filter, PZPWSTR attrs, ULONG attrsonly, struct l_timeval *timeout, PLDAPMessage *res);
 ULONG ldap_set_dbg_flags(ULONG NewFlags);
 VOID ldap_set_dbg_routine(unknown_t DebugPrintRoutine);
 ULONG ldap_set_option(LDAP *ld, int option, const void *invalue);
@@ -7997,7 +8026,7 @@ ULONG ldap_startup(unknown_t version, HANDLE *Instance);
 BOOLEAN ldap_stop_tls_s(PLDAP ExternalHandle);
 ULONG ldap_ufn2dn(const PSTR ufn, PSTR *pDn);
 ULONG ldap_ufn2dnA(const PSTR ufn, PSTR *pDn);
-ULONG ldap_ufn2dnW(PWSTR ufn, PWSTR *pDn);
+ULONG ldap_ufn2dnW(const PWSTR ufn, PWSTR *pDn);
 ULONG ldap_unbind(LDAP *ld);
 ULONG ldap_unbind_s(LDAP *ld);
 ULONG ldap_value_free(PCHAR *vals);
@@ -8021,7 +8050,7 @@ long long llround(double x);
 long long llroundf(float x);
 long long llroundl(long double x);
 struct lconv * localeconv();
-struct tm * localtime(time_t *timer);
+struct tm * localtime(const time_t *timer);
 double log(double x);
 double log10(double x);
 float log10f(float x);
@@ -8063,7 +8092,7 @@ int maskrune(uint32_t c, unsigned long f);
 int mblen(const char *s, size_t n);
 size_t mbrlen(const char *s, size_t n, mbstate_t *ps);
 size_t mbrtowc(wchar_t *pwc, const char *s, size_t n, mbstate_t *ps);
-int mbsinit(mbstate_t *ps);
+int mbsinit(const mbstate_t *ps);
 size_t mbsrtowcs(wchar_t *dst, const char **src, size_t len, mbstate_t *ps);
 size_t mbstowcs(wchar_t *pwcs, const char *s, size_t n);
 int mbtowc(wchar_t *pwc, const char *s, size_t n);
@@ -8222,8 +8251,8 @@ long strtoul(const char *str, char **endptr, int base);
 long long strtoull(const char *str, char **endptr, int base);
 uintmax_t strtoumax(const char *str, char **endptr, int base);
 size_t strxfrm(char *s1, const char *s2, size_t n);
-int swprintf(wchar_t *s, size_t n, wchar_t *format);
-int swscanf(wchar_t *s, wchar_t *format);
+int swprintf(wchar_t *s, size_t n, const wchar_t *format);
+int swscanf(const wchar_t *s, const wchar_t *format);
 int symlink(const char *path1, const char *path2);
 int system(const char *string);
 double tan(double x);
@@ -8256,63 +8285,63 @@ char * user_from_uid(uid_t uid, int nouser);
 int usleep(int s);
 int vfprintf(FILE *stream, const char *format, va_list ap);
 int vfscanf(FILE *stream, const char *format, va_list ap);
-int vfwprintf(FILE *stream, wchar_t *format, va_list arg);
-int vfwscanf(FILE *stream, wchar_t *format, va_list arg);
+int vfwprintf(FILE *stream, const wchar_t *format, va_list arg);
+int vfwscanf(FILE *stream, const wchar_t *format, va_list arg);
 int vprintf(const char *format, va_list ap);
 int vscanf(const char *format, va_list ap);
 int vsnprintf(char *s, size_t size, const char *format, va_list arg);
 int vsprintf(char *s, const char *format, va_list arg);
 int vsscanf(const char *s, const char *format, va_list arg);
-int vswprintf(wchar_t *s, size_t n, wchar_t *format, va_list arg);
-int vswscanf(wchar_t *s, wchar_t *format, va_list arg);
-int vwprintf(wchar_t *format, va_list arg);
-int vwscanf(wchar_t *format, va_list arg);
+int vswprintf(wchar_t *s, size_t n, const wchar_t *format, va_list arg);
+int vswscanf(const wchar_t *s, const wchar_t *format, va_list arg);
+int vwprintf(const wchar_t *format, va_list arg);
+int vwscanf(const wchar_t *format, va_list arg);
 void warn(const char *format);
 void warnc(const char *format, int opt);
 void warnx(const char *format);
 size_t wcrtomb(char *s, wchar_t wc, mbstate_t *ps);
-wchar_t * wcscat(wchar_t *s1, wchar_t *s2);
+wchar_t * wcscat(wchar_t *s1, const wchar_t *s2);
 wchar_t * wcschr(wchar_t *s, wchar_t c);
-int wcscmp(wchar_t *s1, wchar_t *s2);
-int wcscoll(wchar_t *s1, wchar_t *s2);
-wchar_t * wcscpy(wchar_t *s1, wchar_t *s2);
-size_t wcscspn(wchar_t *s1, wchar_t *s2);
-size_t wcsftime(wchar_t *s, size_t maxsize, wchar_t *format, struct tm *timeptr);
-size_t wcslen(wchar_t *s);
-wchar_t * wcsncat(wchar_t *s1, wchar_t *s2, size_t n);
-int wcsncmp(wchar_t *s1, wchar_t *s2, size_t n);
-wchar_t * wcsncpy(wchar_t *s1, wchar_t *s2, size_t n);
-wchar_t * wcspbrk(wchar_t *s1, wchar_t *s2);
+int wcscmp(const wchar_t *s1, const wchar_t *s2);
+int wcscoll(const wchar_t *s1, const wchar_t *s2);
+wchar_t * wcscpy(wchar_t *s1, const wchar_t *s2);
+size_t wcscspn(const wchar_t *s1, const wchar_t *s2);
+size_t wcsftime(wchar_t *s, size_t maxsize, const wchar_t *format, struct tm *timeptr);
+size_t wcslen(const wchar_t *s);
+wchar_t * wcsncat(wchar_t *s1, const wchar_t *s2, size_t n);
+int wcsncmp(const wchar_t *s1, const wchar_t *s2, size_t n);
+wchar_t * wcsncpy(wchar_t *s1, const wchar_t *s2, size_t n);
+wchar_t * wcspbrk(wchar_t *s1, const wchar_t *s2);
 wchar_t * wcsrchr(wchar_t *s, wchar_t c);
-size_t wcsrtombs(char *dst, wchar_t **src, size_t len, mbstate_t *ps);
-size_t wcsspn(wchar_t *s1, wchar_t *s2);
-wchar_t * wcsstr(wchar_t *s1, wchar_t *s2);
-double wcstod(wchar_t *nptr, wchar_t **endptr);
-float wcstof(wchar_t *nptr, wchar_t **endptr);
-intmax_t wcstoimax(wchar_t *nptr, wchar_t **endptr, int base);
-wchar_t * wcstok(wchar_t *s1, wchar_t *s2, wchar_t **ptr);
-long wcstol(wchar_t *nptr, wchar_t **endptr, int base);
-long double wcstold(wchar_t *nptr, wchar_t **endptr);
-long long wcstoll(wchar_t *nptr, wchar_t **endptr, int base);
-size_t wcstombs(char *s, wchar_t *pwcs, size_t n);
-long wcstoul(wchar_t *nptr, wchar_t **endptr, int base);
-long long wcstoull(wchar_t *nptr, wchar_t **endptr, int base);
-uintmax_t wcstoumax(wchar_t *nptr, wchar_t **endptr, int base);
-size_t wcsxfrm(wchar_t *s1, wchar_t *s2, size_t n);
+size_t wcsrtombs(char *dst, const wchar_t **src, size_t len, mbstate_t *ps);
+size_t wcsspn(const wchar_t *s1, const wchar_t *s2);
+wchar_t * wcsstr(wchar_t *s1, const wchar_t *s2);
+double wcstod(const wchar_t *nptr, wchar_t **endptr);
+float wcstof(const wchar_t *nptr, wchar_t **endptr);
+intmax_t wcstoimax(const wchar_t *nptr, wchar_t **endptr, int base);
+wchar_t * wcstok(wchar_t *s1, const wchar_t *s2, wchar_t **ptr);
+long wcstol(const wchar_t *nptr, wchar_t **endptr, int base);
+long double wcstold(const wchar_t *nptr, wchar_t **endptr);
+long long wcstoll(const wchar_t *nptr, wchar_t **endptr, int base);
+size_t wcstombs(char *s, const wchar_t *pwcs, size_t n);
+long wcstoul(const wchar_t *nptr, wchar_t **endptr, int base);
+long long wcstoull(const wchar_t *nptr, wchar_t **endptr, int base);
+uintmax_t wcstoumax(const wchar_t *nptr, wchar_t **endptr, int base);
+size_t wcsxfrm(wchar_t *s1, const wchar_t *s2, size_t n);
 int wctob(wint_t c);
 int wctomb(char *s, wchar_t wchar);
 wctrans_t wctrans(const char *property);
 wctype_t wctype(const char *property);
 wchar_t * wmemchr(wchar_t *s, wchar_t c, size_t n);
-int wmemcmp(wchar_t *s1, wchar_t *s2, size_t n);
-wchar_t * wmemcpy(wchar_t *s1, wchar_t *s2, size_t n);
-wchar_t * wmemmove(wchar_t *s1, wchar_t *s2, size_t n);
+int wmemcmp(wchar_t *s1, const wchar_t *s2, size_t n);
+wchar_t * wmemcpy(wchar_t *s1, const wchar_t *s2, size_t n);
+wchar_t * wmemmove(wchar_t *s1, const wchar_t *s2, size_t n);
 wchar_t * wmemset(wchar_t *s, wchar_t c, size_t n);
 int wnsprintfA(PSTR pszDest, int cchDest, PCSTR pszFmt, unknown_t ...);
 int wnsprintfW(PWSTR pszDest, int cchDest, PCWSTR pszFmt, unknown_t ...);
-int wprintf(wchar_t *format);
+int wprintf(const wchar_t *format);
 ssize_t write(int fd, const char *ptr, size_t nbytes);
-int wscanf(wchar_t *format);
+int wscanf(const wchar_t *format);
 int wsprintfA(LPSTR ARG_0, LPCSTR ARG_1, unknown_t ...);
 int wsprintfW(LPWSTR ARG_0, LPCWSTR ARG_1, unknown_t ...);
 int wvnsprintfA(PSTR pszDest, int cchDest, PCSTR pszFmt, va_list arglist);
@@ -8409,7 +8438,7 @@ LPCLSID = CLSID *
 LPBC = struct _IBindCtx *
 PSID = PVOID
 LPOLESTR = OLECHAR *
-LPCOLESTR = OLECHAR *
+LPCOLESTR = const OLECHAR *
 OLECHAR = WCHAR
 EVENT_TRACE_HEADER = struct _EVENT_TRACE_HEADER
 PEVENT_TRACE_HEADER = struct _EVENT_TRACE_HEADER *
@@ -8643,5 +8672,42 @@ struct pixtype {
 	uint8_t b;
 	uint8_t a;
 };
+EOF
+RUN
+
+NAME=tp, tpv and tpx in JSON
+FILE==
+CMDS=<<EOF
+td "struct S { int a; char b; };"
+wx 01000000ff
+tpj S
+tpvj int 0x1234
+tpxj S 0200000041
+EOF
+EXPECT=<<EOF
+[{"name":"a","type":"signed","size":4,"offset":0,"endian":"little","value":1},{"name":"b","type":"int8_t","size":1,"offset":4,"value":"."}]
+[{"name":"int","type":"signed","size":4,"offset":0,"endian":"little","value":4660}]
+[{"name":"a","type":"signed","size":4,"offset":0,"endian":"little","value":2},{"name":"b","type":"int8_t","size":1,"offset":4,"value":"A"}]
+EOF
+RUN
+
+NAME=tef, ahts and pfn in JSON
+FILE==
+CMDS=<<EOF
+td "enum FOO { A=1, B=0x7a5a5 };"
+td "enum BAR { X=0x7a5a5 };"
+tefj 0x7a5a5
+td "struct pfnjs { char pad[0x1230]; int z; };"
+ahtsj 0x1230
+pfnj int
+pfnj mine "dd a b"
+pfn mine
+EOF
+EXPECT=<<EOF
+[{"enum":"FOO","member":"B"},{"enum":"BAR","member":"X"}]
+[{"path":"pfnjs.z","type":"int"}]
+{"name":"int","format":"d4"}
+{"name":"mine","format":"dd a b"}
+dd a b
 EOF
 RUN

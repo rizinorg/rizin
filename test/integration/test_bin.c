@@ -351,6 +351,128 @@ bool test_rz_bin_p2v2p(void) {
 	mu_end;
 }
 
+bool test_rz_bin_plugin_destroy_and_sections(void) {
+	static const struct {
+		const char *path;
+		const char *plugin;
+		bool check_structure;
+		bool check_fields;
+	} cases[] = {
+		{ "bins/pebble/pebble-app.bin", "pebble", false, false },
+		{ "bins/nro/appstore.nro", "nro", false, false },
+		{ "bins/fuzzed/CVE-2022-0139", "te", false, false },
+		{ "bins/fuzzed/hang_1.dms", "te", false, false },
+		{ "bins/dol/sqrxz4-gc.dol", "dol", false, false },
+		{ "bins/pef/Test1", "pef", false, false },
+		{ "bins/snes/speed_test_v51.sfc", "sfc", false, false },
+		{ "bins/zimg/arm32", "zimg", true, false },
+		{ "bins/xbe/default.xbe", "xbe", true, false },
+		{ "bins/bootimg/empty.img", "bootimg", false, false },
+		{ "bins/menuet/dosbox", "menuet", false, false },
+		{ "bins/nes/Pong.nes", "nes", false, false },
+		{ "bins/firmware/luma3ds_boot.firm", "nin3ds", false, false },
+		{ "bins/psx/HITPSX.EXE", "psxexe", false, false },
+		{ "bins/spc700/bin.spc", "spc700", false, false },
+		{ "bins/pe/pemixed.exe", "pe", false, true },
+	};
+
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	RzBinOptions opt;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		rz_bin_options_init(&opt, 0, 0, 0, false);
+		RzBinFile *bf = rz_bin_open(bin, cases[i].path, &opt);
+		mu_assert_notnull(bf, cases[i].path);
+		mu_assert_notnull(bf->o, "bin object");
+		mu_assert_streq(bf->o->plugin->name, cases[i].plugin, "expected bin plugin");
+		if (cases[i].check_structure && bf->o->plugin->bin_structure) {
+			RzStructuredData *sd = bf->o->plugin->bin_structure(bf);
+			mu_assert_notnull(sd, "bin_structure");
+			rz_structured_data_free(sd);
+		}
+		if (cases[i].check_fields && bf->o->plugin->fields) {
+			RzPVector /*<RzBinField *>*/ *fields = bf->o->plugin->fields(bf);
+			mu_assert_notnull(fields, "bin fields");
+			rz_pvector_free(fields);
+		}
+		rz_bin_file_delete(bin, bf);
+	}
+
+	// Patch NRO mod_memoffset on a copy of bins/nro/appstore.nro to trigger
+	// ut32 wraparound on mod0 + 8 < bufsz and verify mod0sz error-path cleanup.
+	size_t nro_sz = 0;
+	ut8 *nro_data = (ut8 *)rz_file_slurp("bins/nro/appstore.nro", &nro_sz);
+	mu_assert_notnull(nro_data, "slurp appstore.nro");
+	mu_assert_true(nro_sz >= 0x80, "appstore.nro size");
+	rz_write_le32(nro_data + 0x04, 0xfffffff9U);
+	RzBuffer *nbad = rz_buf_new_with_bytes(nro_data, nro_sz);
+	free(nro_data);
+	mu_assert_notnull(nbad, "patched nro buffer");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/nro/appstore.nro";
+	RzBinFile *nbad_bf = rz_bin_open_buf(bin, nbad, &opt);
+	mu_assert_notnull(nbad_bf, "open patched nro");
+	mu_assert_streq(nbad_bf->o->plugin->name, "nro", "nro plugin for patched appstore.nro");
+
+	// Slice real NRO buffer to 0 bytes to verify NRO_OFFSET_MODMEMOFF read failure cleanup.
+	RzBuffer *orig_buf = nbad_bf->buf;
+	RzBuffer *empty_slice = rz_buf_new_slice(nbad, 0, 0);
+	mu_assert_notnull(empty_slice, "empty nro slice");
+	nbad_bf->buf = empty_slice;
+	mu_assert_null(nbad_bf->o->plugin->sections(nbad_bf), "nro sections NULL on empty slice");
+	nbad_bf->buf = orig_buf;
+	rz_buf_free(empty_slice);
+	rz_bin_file_delete(bin, nbad_bf);
+	rz_buf_free(nbad);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_rz_bin_golang_buildinfo_chunk_offset(void) {
+	size_t size = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/golang/go-re-sample-windows-amd64-go121.exe", &size);
+	mu_assert_notnull(data, "failed to read go-re-sample-windows-amd64-go121.exe");
+	const size_t bi_off = 0x13ce00;
+	const size_t bi_len = 416;
+	const size_t shifted_off = bi_off + 0x1000;
+	mu_assert_true(size > shifted_off + bi_len, "binary size too small for shifted buildinfo");
+
+	// Move Go 1.21 inline buildinfo past the 0x1000 rz_buf_fwd_scan chunk boundary
+	// and plant a corrupt magic header at offset 0 of .data.
+	memcpy(data + shifted_off, data + bi_off, bi_len);
+	memset(data + bi_off, 0, bi_len);
+	memcpy(data + bi_off, "\xff Go buildinf:\x00\x00", 16);
+
+	RzIO *io = rz_io_new();
+	char *uri = rz_str_newf("malloc://%" PFMTSZu, size);
+	RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_RW, 0);
+	free(uri);
+	mu_assert_notnull(desc, "failed to open malloc:// io desc");
+	mu_assert_true(rz_io_pwrite_at(io, 0, data, (int)size), "failed to write patched binary into io");
+	free(data);
+
+	RzBin *bin = rz_bin_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, desc->fd, 0, 0, false);
+	RzBinFile *bf = rz_bin_open_io(bin, &opt);
+	mu_assert_notnull(bf, "failed to open shifted Go PE via io");
+	mu_assert_notnull(bf->o, "bin object");
+	mu_assert_notnull(bf->o->info, "bin info");
+	mu_assert_notnull(bf->o->info->compiler, "compiler info");
+	mu_assert_notnull(strstr(bf->o->info->compiler, "go1.21.3"), "expected go1.21.3 compiler past 0x1000 chunk");
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -358,6 +480,8 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_file_delete_all);
 	mu_run_test(test_rz_bin_sections_mapping);
 	mu_run_test(test_rz_bin_p2v2p);
+	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
+	mu_run_test(test_rz_bin_golang_buildinfo_chunk_offset);
 	return tests_passed != tests_run;
 }
 

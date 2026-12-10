@@ -270,6 +270,272 @@ r0 = 0x00000000
 EOF
 RUN
 
+NAME=arm parallel add and subtract set the ge flags
+FILE=malloc://0x100
+ARGS=-aarm -b32
+CMDS=<<EOF
+e cfg.bigendian=false
+wx 120f11e6720f51e6320f51e6520f51e6920f51e6f20f51e6f20f11e6
+aezi
+ar gef=0
+echo -- sadd16 0x7fff8000, 0x00018000
+ar r1=0x7fff8000
+ar r2=0x00018000
+aezs
+ar gef
+echo -- usub16 0x00018000, 0x00027fff
+ar r1=0x00018000
+ar r2=0x00027fff
+aezs
+ar gef
+echo -- uasx 0xffff0001, 0x00010002
+ar r1=0xffff0001
+ar r2=0x00010002
+aezs
+ar gef
+echo -- usax 0x0001ffff, 0x00010002
+ar r1=0x0001ffff
+ar r2=0x00010002
+aezs
+ar gef
+echo -- uadd8 0x80ff7f01, 0x80017fff
+ar r1=0x80ff7f01
+ar r2=0x80017fff
+aezs
+ar gef
+echo -- usub8 0x10ff2080, 0x2001ff7f
+ar r1=0x10ff2080
+ar r2=0x2001ff7f
+aezs
+ar gef
+echo -- ssub8 0x10ff2080, 0x2001ff7f
+aezs
+ar gef
+EOF
+EXPECT=<<EOF
+-- sadd16 0x7fff8000, 0x00018000
+gef = 0xc
+-- usub16 0x00018000, 0x00027fff
+gef = 0x3
+-- uasx 0xffff0001, 0x00010002
+gef = 0xf
+-- usax 0x0001ffff, 0x00010002
+gef = 0x3
+-- uadd8 0x80ff7f01, 0x80017fff
+gef = 0xd
+-- usub8 0x10ff2080, 0x2001ff7f
+gef = 0x5
+-- ssub8 0x10ff2080, 0x2001ff7f
+gef = 0x2
+EOF
+RUN
+
+NAME=thumb usub8 and sel take the bytewise maximum
+FILE=malloc://0x100
+ARGS=-aarm -b16
+CMDS=<<EOF
+e cfg.bigendian=false
+wx c0fa41f2a0fa81f2
+aezi
+ar r0=0x10ff2080
+ar r1=0x2001ff7f
+aezs 2
+ar gef
+ar r2
+EOF
+EXPECT=<<EOF
+gef = 0x5
+r2 = 0x20ffff80
+EOF
+RUN
+
+NAME=arm halving parallel add and subtract
+FILE=malloc://0x100
+ARGS=-aarm -b32
+CMDS=<<EOF
+e cfg.bigendian=false
+wx 320f31e6520f31e6320f71e6520f71e6920f31e6920f71e6f20f31e6f20f71e6
+aezi
+ar gef=0xa
+echo -- shasx 0x00040002, 0x00020006
+ar r1=0x00040002
+ar r2=0x00020006
+aezs
+ar r0
+echo -- shsax 0x00040002, 0x00020006
+aezs
+ar r0
+echo -- uhasx 0xffff0001, 0x0003ffff
+ar r1=0xffff0001
+ar r2=0x0003ffff
+aezs
+ar r0
+echo -- uhsax 0xffff0001, 0x0003ffff
+aezs
+ar r0
+echo -- shadd8 0x7f80ff01, 0x7f80ff01
+ar r1=0x7f80ff01
+ar r2=0x7f80ff01
+aezs
+ar r0
+echo -- uhadd8 0xff80ff01, 0x01807f03
+ar r1=0xff80ff01
+ar r2=0x01807f03
+aezs
+ar r0
+echo -- shsub8 0x7f80017f, 0x807f7f80
+ar r1=0x7f80017f
+ar r2=0x807f7f80
+aezs
+ar r0
+echo -- uhsub8 0x00ff1080, 0xff001080
+ar r1=0x00ff1080
+ar r2=0xff001080
+aezs
+ar r0
+ar gef
+EOF
+EXPECT=<<EOF
+-- shasx 0x00040002, 0x00020006
+r0 = 0x00050000
+-- shsax 0x00040002, 0x00020006
+r0 = 0xffff0002
+-- uhasx 0xffff0001, 0x0003ffff
+r0 = 0xffffffff
+-- uhsax 0xffff0001, 0x0003ffff
+r0 = 0x00000002
+-- shadd8 0x7f80ff01, 0x7f80ff01
+r0 = 0x7f80ff01
+-- uhadd8 0xff80ff01, 0x01807f03
+r0 = 0x8080bf02
+-- shsub8 0x7f80017f, 0x807f7f80
+r0 = 0x7f80c17f
+-- uhsub8 0x00ff1080, 0xff001080
+r0 = 0x807f0000
+gef = 0xa
+EOF
+RUN
+
+NAME=thumb returns clear bit 0 of the pc
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+o malloc://0x100 0x20000000 rw
+wx 00f002f8 @ 0x0 # bl 0x8
+wx 00bf @ 0x4 # nop
+wx fee7 @ 0x6 # b 0x6
+wx 00b5 @ 0x8 # push {lr}
+wx 00f001f8 @ 0xa # bl 0x10
+wx 00bd @ 0xe # pop {pc}
+wx 7047 @ 0x10 # bx lr
+aezi
+ar sp=0x20000100
+aezs 1
+ar pc
+ar lr
+aezs 3
+ar pc
+ar lr
+aezs 1
+ar pc
+ar sp
+aezs 1
+ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x00000008
+lr = 0x00000005
+pc = 0x0000000e
+lr = 0x0000000f
+pc = 0x00000004
+sp = 0x20000100
+pc = 0x00000006
+EOF
+RUN
+
+NAME=thumb loads and alu writes of the pc clear bit 0
+FILE=malloc://0x1000
+ARGS=-a arm -b 16
+CMDS=<<EOF
+e cfg.bigendian=false
+wx 7047 @ 0x100 # bx lr
+wx 00bd @ 0x102 # pop {pc}
+wx f746 @ 0x104 # mov pc, lr
+wx 5df804fb @ 0x106 # ldr pc, [sp], 4
+wx 9847 @ 0x10a # blx r3
+wx 50f821f0 @ 0x10c # ldr.w pc, [r0, r1, lsl 2]
+wx 8744 @ 0x110 # add pc, r0
+wv4 0x241 @ 0x800
+wv4 0x261 @ 0x804
+wv4 0x2a1 @ 0x90c
+aezi
+ar sp=0x800
+ar lr=0x221
+ar r3=0x281
+ar r0=0x900
+ar r1=3
+ar pc=0x100
+aezs 1
+ar pc
+ar pc=0x102
+aezs 1
+ar pc
+ar sp
+ar pc=0x104
+aezs 1
+ar pc
+ar pc=0x106
+aezs 1
+ar pc
+ar sp
+ar pc=0x10a
+aezs 1
+ar pc
+ar lr
+ar pc=0x10c
+aezs 1
+ar pc
+ar r0=0x11
+ar pc=0x110
+aezs 1
+ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x00000220
+pc = 0x00000240
+sp = 0x00000804
+pc = 0x00000220
+pc = 0x00000260
+sp = 0x00000808
+pc = 0x00000280
+lr = 0x0000010d
+pc = 0x000002a0
+pc = 0x00000124
+EOF
+RUN
+
+NAME=blx lr branches to lr from before the link
+FILE=malloc://0x1000
+ARGS=-a arm -b 16
+CMDS=<<EOF
+e cfg.bigendian=false
+wx f047 @ 0x100 # blx lr
+aezi
+ar lr=0x221
+ar pc=0x100
+aezs 1
+ar pc
+ar lr
+EOF
+EXPECT=<<EOF
+pc = 0x00000220
+lr = 0x00000103
+EOF
+RUN
+
 NAME=emulateme_vfp
 FILE=bins/elf/emulateme_vfp.arm32
 TIMEOUT=60
@@ -306,4 +572,606 @@ r3 = 0x40159999
 0x00040fd0  0x3ee0c6f7a0000000  0x401599a2e0000000   .......>.......@
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=vldn and vstn with a list past d31 have no il
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e cfg.bigendian=false
+wx 64f919f3 @ 0x0 # vld2.8 {d31, fpinst2, mvfr0, mvfr1}, [r4:0x40], sb
+wx 64f90fd2 @ 0x4 # vld1.8 {d29, d30, d31, fpinst2}, [r4]
+wx 44f90fd3 @ 0x8 # vst2.8 {d29, d30, d31, fpinst2}, [r4]
+wx 24f919f3 @ 0xc # vld2.8 {d15, d16, d17, d18}, [r4:0x40], sb
+aoi 1 @ 0x0
+aoi 1 @ 0x4
+aoi 1 @ 0x8
+aoi 1 @ 0xc~?
+e asm.bits=32
+wx 0fd264f4 @ 0x10 # vld1.8 {d29, d30, d31, fpinst2}, [r4]
+wx 0fd344f4 @ 0x14 # vst2.8 {d29, d30, d31, fpinst2}, [r4]
+aoi 1 @ 0x10
+aoi 1 @ 0x14
+EOF
+EXPECT=<<EOF
+1
+EOF
+EXPECT_ERR=<<EOF
+EOF
+RUN
+
+NAME=arm msr and mrs of the spsr and cpsr
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 03f06ce1 @ 0x0 # msr spsr_fs, r3
+wx 00204fe1 @ 0x4 # mrs r2, spsr
+wx 00f26ee1 @ 0x8 # msr spsr_fiq, r0
+wx 03f02ce1 @ 0xc # msr apsr_nzcvqg, r3
+wx 00200fe1 @ 0x10 # mrs r2, apsr
+aoi 1 @ 0x0
+aoi 1 @ 0x4
+aoi 1 @ 0x8
+aoi 1 @ 0xc
+aoi 1 @ 0x10
+EOF
+EXPECT=<<EOF
+0x0 (set spsr (| (& (var spsr) (bv 32 0xffff)) (& (var r3) (bv 32 0xffff0000))))
+0x4 (set r2 (var spsr))
+0xc (seq (set gef (cast 4 false (>> (var r3) (bv 5 0x10) false))) (set nf (! (is_zero (& (var r3) (bv 32 0x80000000))))) (set zf (! (is_zero (& (var r3) (bv 32 0x40000000))))) (set cf (! (is_zero (& (var r3) (bv 32 0x20000000))))) (set vf (! (is_zero (& (var r3) (bv 32 0x10000000))))) (set qf (! (is_zero (& (var r3) (bv 32 0x8000000))))))
+0x10 (set r2 (| (ite (var nf) (bv 32 0x80000000) (bv 32 0x0)) (| (ite (var zf) (bv 32 0x40000000) (bv 32 0x0)) (| (ite (var cf) (bv 32 0x20000000) (bv 32 0x0)) (| (ite (var vf) (bv 32 0x10000000) (bv 32 0x0)) (| (ite (var qf) (bv 32 0x8000000) (bv 32 0x0)) (<< (cast 32 false (var gef)) (bv 5 0x10) false)))))))
+EOF
+RUN
+
+NAME=arm msr spsr leaves the cpsr flags alone
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 0000b0e3 @ 0x0 # movs r0, 0
+wx 01f06fe1 @ 0x4 # msr spsr_fsxc, r1
+wx 02f068e1 @ 0x8 # msr spsr_f, r2
+wx 00304fe1 @ 0xc # mrs r3, spsr
+aezi
+ar r1=0x800001d3
+ar r2=0x20000000
+aezs 4
+ar zf
+ar nf
+ar spsr
+ar r3
+EOF
+EXPECT=<<EOF
+zf = 0x1
+nf = 0x0
+spsr = 0x200001d3
+r3 = 0x200001d3
+EOF
+RUN
+
+NAME=cortex-m msr lifts no other security state
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx 80f30588 @ 0x0 # msr ipsr, r0
+wx 80f38888 @ 0x4 # msr msp_ns, r0
+wx 80f39888 @ 0x8 # msr sp_ns, r0
+wx 80f39488 @ 0xc # msr control_ns, r0
+wx 80f30188 @ 0x10 # msr iapsr_nzcvq, r0
+aoi 1 @ 0x0
+aoi 1 @ 0x4
+aoi 1 @ 0x8
+aoi 1 @ 0xc
+aoi 1 @ 0x10
+EOF
+EXPECT=<<EOF
+0x0 nop
+0x10 (seq (set nf (! (is_zero (& (var r0) (bv 32 0x80000000))))) (set zf (! (is_zero (& (var r0) (bv 32 0x40000000))))) (set cf (! (is_zero (& (var r0) (bv 32 0x20000000))))) (set vf (! (is_zero (& (var r0) (bv 32 0x10000000))))) (set qf (! (is_zero (& (var r0) (bv 32 0x8000000))))))
+EOF
+RUN
+
+NAME=cortex-m msr in thread mode
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx 80f30888 @ 0x0 # msr msp, r0
+wx 81f30988 @ 0x4 # msr psp, r1
+wx 82f31488 @ 0x8 # msr control, r2
+wx adf1040d @ 0xc # sub.w sp, sp, 4
+wx 83f31488 @ 0x10 # msr control, r3
+wx 84f31188 @ 0x14 # msr basepri, r4
+wx 85f31288 @ 0x18 # msr basepri_max, r5
+wx 86f31288 @ 0x1c # msr basepri_max, r6
+wx 87f31388 @ 0x20 # msr faultmask, r7
+wx 87f31088 @ 0x24 # msr primask, r7
+wx 80f30a88 @ 0x28 # msr msplim, r0
+wx 87f31488 @ 0x2c # msr control, r7
+wx 83f31088 @ 0x30 # msr primask, r3
+wx 83f30888 @ 0x34 # msr msp, r3
+wx 83f30588 @ 0x38 # msr ipsr, r3
+aezi
+ar r0=0x20001003
+ar r1=0x20000806
+ar r2=2
+ar r3=0
+ar r4=0x140
+ar r5=0x80
+ar r6=0x20
+ar r7=1
+aezs 3
+ar sp
+ar msp
+ar psp
+aezs 2
+ar sp
+ar msp
+ar psp
+aezs 10
+ar pc
+ar sp
+ar sys
+EOF
+EXPECT=<<EOF
+sp = 0x20000804
+msp = 0x20001000
+psp = 0x20000804
+sp = 0x20001000
+msp = 0x20001000
+psp = 0x20000800
+pc = 0x0000003c
+sp = 0x20001000
+msp = 0x20001000
+psp = 0x20000800
+msplim = 0x20001000
+psplim = 0x00000000
+ipsr = 0x00000000
+primask = 0x1
+basepri = 0x20
+faultmask = 0x1
+control = 0x01
+EOF
+RUN
+
+NAME=cortex-m msr in handler mode
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx 87f31388 @ 0x0 # msr faultmask, r7
+wx 82f31488 @ 0x4 # msr control, r2
+wx 81f30988 @ 0x8 # msr psp, r1
+wx 80f30888 @ 0xc # msr msp, r0
+wx 83f31388 @ 0x10 # msr faultmask, r3
+aezi
+ar r0=0x20001003
+ar r1=0x20000806
+ar r2=2
+ar r3=0
+ar r7=1
+ar sp=0x20002000
+ar ipsr=3 # HardFault
+ar control=1
+aezs 1
+ar faultmask
+aezs 1
+ar sp
+ar control
+aezs 1
+ar sp
+ar psp
+aezs 1
+ar sp
+ar msp
+ar faultmask=1
+aezs 1
+ar faultmask
+EOF
+EXPECT=<<EOF
+faultmask = 0x0
+sp = 0x20002000
+control = 0x02
+sp = 0x20002000
+psp = 0x20000804
+sp = 0x20001000
+msp = 0x20001000
+faultmask = 0x0
+EOF
+RUN
+
+NAME=cortex-m mrs in thread mode
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx eff30080 @ 0x0 # mrs r0, apsr
+wx eff30381 @ 0x4 # mrs r1, xpsr
+wx eff30882 @ 0x8 # mrs r2, msp
+wx eff30983 @ 0xc # mrs r3, psp
+wx eff31084 @ 0x10 # mrs r4, primask
+wx eff31185 @ 0x14 # mrs r5, basepri
+wx eff31386 @ 0x18 # mrs r6, faultmask
+wx eff31487 @ 0x1c # mrs r7, control
+wx eff30a88 @ 0x20 # mrs r8, msplim
+wx eff30689 @ 0x24 # mrs sb, epsr
+aezi
+ar nf=1
+ar cf=1
+ar qf=1
+ar gef=0x5
+ar sp=0x20001000
+ar msp=0x20003000
+ar psp=0x20000800
+ar msplim=0x20000400
+ar primask=1
+ar basepri=0x40
+ar faultmask=1
+ar control=0x4
+aezs 10
+ar r0
+ar r1
+ar r2
+ar r3
+ar r4
+ar r5
+ar r6
+ar r7
+ar r8
+ar r9
+ar control=0x5 # unprivileged
+ar pc=0
+aezs 10
+ar r0
+ar r2
+ar r3
+ar r4
+ar r5
+ar r6
+ar r7
+ar r8
+ar control=0x6 # process stack pointer in use
+ar pc=0x8
+aezs 2
+ar r2
+ar r3
+EOF
+EXPECT=<<EOF
+r0 = 0xa8050000
+r1 = 0xa8050000
+r2 = 0x20001000
+r3 = 0x20000800
+r4 = 0x00000001
+r5 = 0x00000040
+r6 = 0x00000001
+r7 = 0x00000004
+r8 = 0x20000400
+r9 = 0x00000000
+r0 = 0xa8050000
+r2 = 0x00000000
+r3 = 0x00000000
+r4 = 0x00000000
+r5 = 0x00000000
+r6 = 0x00000000
+r7 = 0x00000005
+r8 = 0x00000000
+r2 = 0x20003000
+r3 = 0x20001000
+EOF
+RUN
+
+NAME=cortex-m mrs in handler mode
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx eff30581 @ 0x0 # mrs r1, ipsr
+wx eff30182 @ 0x4 # mrs r2, iapsr
+wx eff30783 @ 0x8 # mrs r3, iepsr
+wx eff30884 @ 0xc # mrs r4, msp
+wx eff30985 @ 0x10 # mrs r5, psp
+wx eff30386 @ 0x14 # mrs r6, xpsr
+wx eff31087 @ 0x18 # mrs r7, primask
+aezi
+ar zf=1
+ar ipsr=0x13 # IRQ 3
+ar control=0x3
+ar sp=0x20001000
+ar msp=0x20003000
+ar psp=0x20000800
+ar primask=1
+aezs 7
+ar r1
+ar r2
+ar r3
+ar r4
+ar r5
+ar r6
+ar r7
+EOF
+EXPECT=<<EOF
+r1 = 0x00000013
+r2 = 0x40000013
+r3 = 0x00000013
+r4 = 0x20001000
+r5 = 0x20000800
+r6 = 0x40000013
+r7 = 0x00000001
+EOF
+RUN
+
+NAME=cortex-m mrs lifts no other security state
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx eff38881 @ 0x0 # mrs r1, msp_ns
+wx eff39082 @ 0x4 # mrs r2, primask_ns
+wx eff39483 @ 0x8 # mrs r3, control_ns
+wx eff31480 @ 0xc # mrs r0, control
+aoi 1 @ 0x0
+aoi 1 @ 0x4
+aoi 1 @ 0x8
+aoi 1 @ 0xc
+EOF
+EXPECT=<<EOF
+0xc (set r0 (cast 32 false (& (var control) (bv 8 0x7))))
+EOF
+RUN
+
+NAME=cortex-m mrs and msr save and restore primask
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx eff31080 @ 0x0 # mrs r0, primask
+wx 81f31088 @ 0x4 # msr primask, r1
+wx 80f31088 @ 0x8 # msr primask, r0
+aezi
+ar r1=1
+aezs 2
+ar primask
+aezs 1
+ar primask
+ar primask=1
+ar pc=0
+aezs 2
+ar r0
+aezs 1
+ar primask
+EOF
+EXPECT=<<EOF
+primask = 0x1
+primask = 0x0
+r0 = 0x00000001
+primask = 0x1
+EOF
+RUN
+
+NAME=cortex-m mrs in big endian
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=true
+wx f3ef8010 @ 0x0 # mrs r0, primask
+wx f3ef8114 @ 0x4 # mrs r1, control
+wx f3ef8203 @ 0x8 # mrs r2, xpsr
+wx f3ef8311 @ 0xc # mrs r3, basepri
+aezi
+ar primask=1
+ar control=0x2
+ar ipsr=0xb # SVCall
+ar vf=1
+ar basepri=0x80
+aezs 4
+ar r0
+ar r1
+ar r2
+ar r3
+EOF
+EXPECT=<<EOF
+r0 = 0x00000001
+r1 = 0x00000002
+r2 = 0x1000000b
+r3 = 0x00000080
+EOF
+RUN
+
+NAME=cortex-m msr in big endian
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=true
+wx f3808813 @ 0x0 # msr faultmask, r0
+wx f3808814 @ 0x4 # msr control, r0
+wx f3808810 @ 0x8 # msr primask, r0
+aezi
+ar r0=7
+ar ipsr=3 # HardFault
+aezs 2
+ar faultmask
+ar control
+ar ipsr=0
+aezs 1
+ar primask
+EOF
+EXPECT=<<EOF
+faultmask = 0x0
+control = 0x07
+primask = 0x0
+EOF
+RUN
+
+NAME=cortex-m cps in thread mode
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx 72b6 @ 0x0 # cpsid i
+wx 71b6 @ 0x2 # cpsid f
+wx 62b6 @ 0x4 # cpsie i
+wx 61b6 @ 0x6 # cpsie f
+wx 73b6 @ 0x8 # cpsid if
+wx 63b6 @ 0xa # cpsie if
+wx 73b6 @ 0xc # cpsid if
+wx 63b6 @ 0xe # cpsie if
+aezi
+aezs 1
+ar primask
+ar faultmask
+aezs 1
+ar primask
+ar faultmask
+aezs 1
+ar primask
+ar faultmask
+aezs 1
+ar primask
+ar faultmask
+aezs 1
+ar primask
+ar faultmask
+aezs 1
+ar primask
+ar faultmask
+ar control=1 # unprivileged
+aezs 1
+ar primask
+ar faultmask
+ar primask=1
+ar faultmask=1
+aezs 1
+ar pc
+ar primask
+ar faultmask
+EOF
+EXPECT=<<EOF
+primask = 0x1
+faultmask = 0x0
+primask = 0x1
+faultmask = 0x1
+primask = 0x0
+faultmask = 0x1
+primask = 0x0
+faultmask = 0x0
+primask = 0x1
+faultmask = 0x1
+primask = 0x0
+faultmask = 0x0
+primask = 0x0
+faultmask = 0x0
+pc = 0x00000010
+primask = 0x1
+faultmask = 0x1
+EOF
+RUN
+
+NAME=cortex-m cps in handler mode
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx 73b6 @ 0x0 # cpsid if
+wx 61b6 @ 0x2 # cpsie f
+wx 71b6 @ 0x4 # cpsid f
+wx 71b6 @ 0x6 # cpsid f
+aezi
+ar control=1
+ar ipsr=3 # HardFault
+aezs 1
+ar primask
+ar faultmask
+ar faultmask=1
+aezs 1
+ar faultmask
+ar ipsr=2 # NMI
+aezs 1
+ar faultmask
+ar ipsr=0x10 # IRQ 0
+aezs 1
+ar faultmask
+EOF
+EXPECT=<<EOF
+primask = 0x1
+faultmask = 0x0
+faultmask = 0x0
+faultmask = 0x0
+faultmask = 0x1
+EOF
+RUN
+
+NAME=cortex-m cps lifts no unpredictable form
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx 64b6 @ 0x0 # cpsie a
+wx 60b6 @ 0x2 # cpsie none
+wx 66b6 @ 0x4 # cpsie ai
+wx 62b6 @ 0x6 # cpsie i
+aoi 1 @ 0x0
+aoi 1 @ 0x2
+aoi 1 @ 0x4
+aoi 1 @ 0x6
+EOF
+EXPECT=<<EOF
+0x6 (branch (|| (! (is_zero (var ipsr))) (! (lsb (var control)))) (set primask false) nop)
+EOF
+RUN
+
+NAME=arm cps without a mode change changes no il state
+FILE=malloc://0x100
+ARGS=-a arm -b 16
+CMDS=<<EOF
+e cfg.bigendian=false
+wx 72b6 @ 0x0 # cpsid i
+wx aff34084 @ 0x2 # cpsie.w i
+wx aff31381 @ 0x6 # cps 0x13
+wx aff3f385 @ 0xa # cpsie aif, 0x13
+wx 60b6 @ 0xe # cpsie none
+aoi 1 @ 0x0
+aoi 1 @ 0x2
+aoi 1 @ 0x6
+aoi 1 @ 0xa
+aoi 1 @ 0xe
+ao 1 @ 0x0~type:,family:
+aezi
+aezs 2
+ar pc
+EOF
+EXPECT=<<EOF
+0x0 nop
+0x2 nop
+type: mov
+family: priv
+pc = 0x00000006
+EOF
 RUN

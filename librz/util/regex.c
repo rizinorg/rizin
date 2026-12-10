@@ -88,7 +88,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		regex = pcre2_compile_8(
 			(PCRE2_SPTR8)pat,
 			PCRE2_ZERO_TERMINATED,
-			cflags | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF,
+			cflags | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
 			&err_num,
 			&err_off,
 			ccontext);
@@ -109,7 +109,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		regex = pcre2_compile_16(
 			(PCRE2_SPTR16)utf16_pat,
 			PCRE2_ZERO_TERMINATED,
-			cflags | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF,
+			cflags | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
 			&err_num,
 			&err_off,
 			ccontext);
@@ -132,7 +132,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		regex = pcre2_compile_32(
 			(PCRE2_SPTR32)utf32_pat,
 			PCRE2_ZERO_TERMINATED,
-			cflags | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF,
+			cflags | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
 			&err_num,
 			&err_off,
 			ccontext);
@@ -163,7 +163,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
  *
  * \param pattern The regex pattern string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
+ *        PCRE2_UTF | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to 0.
@@ -187,7 +187,7 @@ RZ_API RZ_OWN RzRegex *rz_regex_new(RZ_NONNULL const char *pattern, RzRegexFlags
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
+ *        PCRE2_UTF | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to 0.
@@ -209,7 +209,7 @@ RZ_API RZ_OWN RzRegex16 *rz_regex_new_16(RZ_NONNULL const char *pattern, RzRegex
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
+ *        PCRE2_UTF | PCRE2_MATCH_INVALID_UTF and PCRE2_UCP are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to 0.
@@ -231,7 +231,7 @@ RZ_API RZ_OWN RzRegex32 *rz_regex_new_32(RZ_NONNULL const char *pattern, RzRegex
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
- *        PCRE2_UCP | PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MATCH_INVALID_UTF are enforced currently.
+ *        PCRE2_UCP | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF are enforced currently.
  * \param jflags The compilation flags for the JIT compiler.
  *        You can pass RZ_REGEX_JIT_PARTIAL_SOFT or RZ_REGEX_JIT_PARTIAL_HARD if you
  *        intend to use the pattern for partial matching. Otherwise set it to RZ_REGEX_DEFAULT.
@@ -1064,9 +1064,21 @@ static RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *match_all_internal_8(
 	RzPVector *matches = NULL;
 	matches = match_first_8(regex, text, text_size, text_offset, mflags, jit_stack);
 	while (matches && rz_pvector_len(matches) > 0) {
-		rz_pvector_push(all_matches, matches);
 		RzRegexMatch *m = rz_pvector_head(matches);
-		// Search again after the last match.
+		if (m->len == 0) {
+			RzPVector *rechecked_matches = match_first_8(regex, text, text_size, text_offset, mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED, jit_stack);
+			if (rechecked_matches && rz_pvector_len(rechecked_matches) > 0) {
+				matches = rechecked_matches;
+				RzRegexMatch *m = rz_pvector_head(matches);
+				rz_pvector_push(all_matches, matches);
+				text_offset = allow_overlap ? m->start + 1 : m->start + m->len;
+			} else {
+				text_offset = m->start + 1;
+				matches = match_first_8(regex, text, text_size, text_offset, mflags, jit_stack);
+			}
+			continue;
+		}
+		rz_pvector_push(all_matches, matches);
 		text_offset = allow_overlap ? m->start + 1 : m->start + m->len;
 		matches = match_first_8(regex, text, text_size, text_offset, mflags, jit_stack);
 	}
@@ -1090,14 +1102,25 @@ static RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *match_all_internal_16(
 	RzPVector *matches = NULL;
 	matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
 	while (matches && rz_pvector_len(matches) > 0) {
-		rz_pvector_push(all_matches, matches);
 		RzRegexMatch *m = rz_pvector_head(matches);
-		// Search again after the last match.
+		if (m->len == 0) {
+			RzPVector *rechecked_matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED, jit_stack);
+			if (rechecked_matches && rz_pvector_len(rechecked_matches) > 0) {
+				matches = rechecked_matches;
+				m = rz_pvector_head(matches);
+				rz_pvector_push(all_matches, matches);
+				text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
+			} else {
+				text_offset_code_units = m->start + 1;
+				matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
+			}
+			continue;
+		}
+		rz_pvector_push(all_matches, matches);
 		text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
 		matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
 	}
 
-	// Free last vector without matches.
 	rz_pvector_free(matches);
 	return all_matches;
 }
@@ -1116,18 +1139,28 @@ static RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *match_all_internal_32(
 	RzPVector *matches = NULL;
 	matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
 	while (matches && rz_pvector_len(matches) > 0) {
-		rz_pvector_push(all_matches, matches);
 		RzRegexMatch *m = rz_pvector_head(matches);
-		// Search again after the last match.
+		if (m->len == 0) {
+			RzPVector *rechecked_matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED, jit_stack);
+			if (rechecked_matches && rz_pvector_len(rechecked_matches) > 0) {
+				matches = rechecked_matches;
+				m = rz_pvector_head(matches);
+				rz_pvector_push(all_matches, matches);
+				text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
+			} else {
+				text_offset_code_units = m->start + 1;
+				matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
+			}
+			continue;
+		}
+		rz_pvector_push(all_matches, matches);
 		text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
 		matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
 	}
 
-	// Free last vector without matches.
 	rz_pvector_free(matches);
 	return all_matches;
 }
-
 /**
  * \brief Finds all matches in a text and returns them as vector of vector matches.
  *

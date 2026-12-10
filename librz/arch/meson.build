@@ -339,6 +339,7 @@ arch_isa_sources = [
   'isa/tms320/c6x/c6x_format.c',
   'isa/tms320/c6x/c6x_analysis.c',
   'isa/tms320/c6x/c6x_il.c',
+  'isa/tms320/c6x/c6x_il_window.c',
   'isa/tms320/c6x/c6x_packet.c',
   'isa/tms320/c28x/c28x_decode.c',
   'isa/tms320/c28x/c28x_format.c',
@@ -367,7 +368,6 @@ if capstone_dep.version() == 'next'
   arch_plugins_list += [
     'alpha_cs',
     'cbpf_cs',
-    'hppa_cs',
     'loongarch_cs',
     'riscv_cs',
     'xtensa_cs',
@@ -377,7 +377,6 @@ if capstone_dep.version() == 'next'
   arch_plugin_sources += [
     'p/arch_alpha.c',
     'p/arch_cbpf_cs.c',
-    'p/arch_hppa_cs.c',
     'p/arch_loongarch_cs.c',
     'p/arch_riscv_cs.c',
     'p/arch_xtensa_cs.c',
@@ -388,11 +387,17 @@ if capstone_dep.version() == 'next'
     'isa/riscv/riscv_il.c',
     'isa/riscv/riscv_il_integer.c',
     'isa/riscv/riscv_il_m.c',
+    'isa/riscv/riscv_il_a.c',
     'isa/riscv/riscv_il_compressed.c',
     'isa/xtensa/xtensa.c',
     'isa/xtensa/xtensa_esil.c',
     'isa/xtensa/xtensa_il.c',
   ]
+endif
+
+if has_capstone_hppa
+  arch_plugins_list += ['hppa_cs']
+  arch_plugin_sources += ['p/arch_hppa_cs.c']
 endif
 
 if capstone_dep.version() == 'next' or capstone_dep.version().split('.')[0].to_int() >= 6
@@ -483,6 +488,8 @@ arch_common_sources = [
   'hint.c',
   'il_trace.c',
   'jmptbl.c',
+  'isa/hppa/hppa_registers.c',
+  'isa/hppa/hppa_switch.c',
   'labels.c',
   'meta.c',
   'no_rtti.c',

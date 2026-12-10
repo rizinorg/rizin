@@ -12,25 +12,71 @@
 #include "cryptographic_search_sm4.c"
 #include "cryptographic_search_pki.c"
 #include "cryptographic_search_x509.c"
+#include "cryptographic_search_constants.c"
 
 typedef RzSearchHit *(*CryptographicCallback)(ut64 address, const ut8 *buffer, size_t size);
 
 typedef struct cryptographic_method_t {
 	const char *name;
 	CryptographicCallback find;
+	size_t max_element_size;
 } CryptographicMethod;
 
+typedef struct cryptographic_search_ctx_t {
+	RzPVector /*<void *>*/ *methods;
+	CryptoConstantsIndex *constants_idx;
+	size_t max_element_size;
+} CryptographicSearchCtx;
+
 static CryptographicMethod cryptographic_methods[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ENUM_SIZE] = {
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_128] = { "aes128", aes_128_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_192] = { "aes192", aes_192_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_256] = { "aes256", aes_256_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_SM4_BE] = { "sm4be", sm4_be_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_SM4_LE] = { "sm4le", sm4_le_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_RSA] = { "rsa", rsa_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ECC] = { "ecc", ecc_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_PKCS8_PRIVKEY] = { "pkcs8_pkey", pkcs8_privkey_find },
-	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_X509] = { "x509", x509_find },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_128] = { "aes128", aes_128_find, AES128_SEARCH_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_192] = { "aes192", aes_192_find, AES192_SEARCH_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_AES_256] = { "aes256", aes_256_find, AES256_SEARCH_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_SM4_BE] = { "sm4be", sm4_be_find, SM4_SEARCH_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_SM4_LE] = { "sm4le", sm4_le_find, SM4_SEARCH_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_RSA] = { "rsa", rsa_find, PKI_RSA_MAX_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ECC] = { "ecc", ecc_find, PKI_ECC_MAX_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_PKCS8_PRIVKEY] = { "pkcs8_pkey", pkcs8_privkey_find, PKI_PKCS8_MAX_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_X509] = { "x509", x509_find, X509_SEARCH_MAX_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS] = { "constants", NULL, 0 },
 };
+
+static void cryptographic_search_ctx_free(void *user) {
+	if (!user) {
+		return;
+	}
+	CryptographicSearchCtx *ctx = (CryptographicSearchCtx *)user;
+	rz_pvector_free(ctx->methods);
+	crypto_constants_index_free(ctx->constants_idx);
+	free(ctx);
+}
+
+static bool cryptographic_add_constants(CryptographicSearchCtx *ctx) {
+	if (ctx->constants_idx) {
+		RZ_LOG_WARN("search: constants already in cryptographic search collection!\n");
+		return true;
+	}
+	ctx->constants_idx = crypto_constants_index_new();
+	if (!ctx->constants_idx) {
+		RZ_LOG_ERROR("search: failed to initialize cryptographic constants index\n");
+		return false;
+	}
+	ctx->max_element_size = RZ_MAX(ctx->max_element_size, ctx->constants_idx->max_len);
+	return true;
+}
+
+static bool cryptographic_push_hit(RzSearchFindOpt *fopts, RzThreadQueue /*<RzSearchHit *>*/ *hits,
+	size_t *n_hits, size_t *match_len, RzSearchHit *hit) {
+	if (!rz_th_queue_push(hits, hit, true)) {
+		rz_search_hit_free(hit);
+		return false;
+	}
+	(*n_hits)++;
+	if (!fopts->match_overlap) {
+		*match_len = RZ_MIN(*match_len, hit->size);
+	}
+	return true;
+}
 
 RZ_API bool rz_search_collection_cryptographic_name_to_type(RZ_NONNULL const char *name, RzSearchCollectionCryptographicType *type) {
 	rz_return_val_if_fail(name && type, false);
@@ -52,7 +98,7 @@ RZ_API bool rz_search_collection_cryptographic_name_to_type(RZ_NONNULL const cha
 
 static bool cryptographic_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
 	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
-	RzPVector /*<CryptographicCallback *>*/ *pvec = (RzPVector *)user;
+	CryptographicSearchCtx *ctx = (CryptographicSearchCtx *)user;
 
 	ut64 n_bytes = 0;
 	// Remove const classifier. Because the buffer API is not constified, unfortunately.
@@ -70,20 +116,24 @@ static bool cryptographic_find(RzSearchFindOpt *fopts, void *user, ut64 address,
 			continue;
 		}
 		size_t leftovers = n_bytes - offset;
-		size_t match_len = UT64_MAX;
-		rz_pvector_foreach (pvec, it) {
+		size_t match_len = SIZE_MAX;
+		rz_pvector_foreach (ctx->methods, it) {
 			find_cb = (CryptographicCallback)*it;
 			hit = find_cb(address + offset, bytes + offset, leftovers);
 			if (!hit) {
 				continue;
-			} else if (!rz_th_queue_push(hits, hit, true)) {
-				rz_search_hit_free(hit);
+			}
+			if (!cryptographic_push_hit(fopts, hits, n_hits, &match_len, hit)) {
 				return false;
 			}
-			(*n_hits)++;
 			if (!fopts->match_overlap) {
-				match_len = RZ_MIN(match_len, hit->size);
 				break;
+			}
+		}
+		if (ctx->constants_idx && (fopts->match_overlap || match_len == SIZE_MAX)) {
+			hit = constants_find(ctx->constants_idx, address + offset, bytes + offset, leftovers);
+			if (hit && !cryptographic_push_hit(fopts, hits, n_hits, &match_len, hit)) {
+				return false;
 			}
 		}
 		if (fopts->match_overlap || !match_len || match_len >= n_bytes) {
@@ -96,7 +146,8 @@ static bool cryptographic_find(RzSearchFindOpt *fopts, void *user, ut64 address,
 }
 
 static bool cryptographic_is_empty(void *user) {
-	return rz_pvector_len((RzPVector *)user) < 1;
+	CryptographicSearchCtx *ctx = (CryptographicSearchCtx *)user;
+	return rz_pvector_empty(ctx->methods) && !ctx->constants_idx;
 }
 
 /**
@@ -105,13 +156,19 @@ static bool cryptographic_is_empty(void *user) {
  * \return     On success returns a valid pointer, otherwise NULL
  */
 RZ_API RZ_OWN RzSearchCollection *rz_search_collection_cryptographic() {
-	RzPVector /*<CryptographicCallback *>*/ *pvec = rz_pvector_new(NULL);
-	if (!pvec) {
+	CryptographicSearchCtx *ctx = RZ_NEW0(CryptographicSearchCtx);
+	if (!ctx) {
+		RZ_LOG_ERROR("search: cannot allocate internal data for cryptographic search collection\n");
+		return NULL;
+	}
+	ctx->methods = rz_pvector_new(NULL);
+	if (!ctx->methods) {
+		free(ctx);
 		RZ_LOG_ERROR("search: cannot allocate internal data for cryptographic search collection\n");
 		return NULL;
 	}
 
-	return rz_search_collection_new_bytes_space(cryptographic_find, cryptographic_is_empty, (RzSearchFreeCallback)rz_pvector_free, pvec);
+	return rz_search_collection_new_bytes_space(cryptographic_find, cryptographic_is_empty, cryptographic_search_ctx_free, ctx);
 }
 
 /**
@@ -130,22 +187,34 @@ RZ_API bool rz_search_collection_cryptographic_add(RZ_NONNULL RzSearchCollection
 		return false;
 	}
 
+	CryptographicSearchCtx *ctx = (CryptographicSearchCtx *)col->user;
+
 	if (type >= RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ALL) {
-		RzPVector *pvec = col->user;
 		CryptographicCallback find_cb;
 		for (size_t i = 0; i < RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ENUM_SIZE; ++i) {
+			if (i == RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS) {
+				if (!cryptographic_add_constants(ctx)) {
+					return false;
+				}
+				continue;
+			}
 			find_cb = cryptographic_methods[i].find;
-			if (rz_pvector_contains(pvec, find_cb)) {
+			if (rz_pvector_contains(ctx->methods, find_cb)) {
 				RZ_LOG_WARN("search: %s already in cryptographic search collection!\n", cryptographic_methods[i].name);
 				continue;
 			}
-			if (!rz_pvector_push(pvec, find_cb)) {
+			if (!rz_pvector_push(ctx->methods, find_cb)) {
 				const char *name = cryptographic_methods[i].name;
 				RZ_LOG_ERROR("search: cannot add %s to cryptographic search collection\n", name);
 				return false;
 			}
+			ctx->max_element_size = RZ_MAX(ctx->max_element_size, cryptographic_methods[i].max_element_size);
 		}
 		return true;
+	}
+
+	if (type == RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS) {
+		return cryptographic_add_constants(ctx);
 	}
 
 	if (!cryptographic_methods[type].find) {
@@ -153,17 +222,39 @@ RZ_API bool rz_search_collection_cryptographic_add(RZ_NONNULL RzSearchCollection
 		return false;
 	}
 
-	RzPVector /*<CryptographicCallback *>*/ *pvec = (RzPVector *)col->user;
 	CryptographicCallback find = cryptographic_methods[type].find;
 	const char *name = cryptographic_methods[type].name;
 
-	if (rz_pvector_contains(pvec, find)) {
+	if (rz_pvector_contains(ctx->methods, find)) {
 		RZ_LOG_WARN("search: %s already in cryptographic search collection!\n", name);
 		return true; // do not fail.
-	} else if (!rz_pvector_push(pvec, find)) {
+	} else if (!rz_pvector_push(ctx->methods, find)) {
 		RZ_LOG_ERROR("search: failed to add %s to cryptographic search collection\n", name);
 		return false;
 	}
+	ctx->max_element_size = RZ_MAX(ctx->max_element_size, cryptographic_methods[type].max_element_size);
 
 	return true;
+}
+
+/**
+ * \brief Returns the element size required to satisfy the overlap window of all
+ * cryptographic methods in this collection.
+ *
+ * \param col The cryptographic search collection.
+ *
+ * \return The required element size in bytes, or 0 on failure.
+ */
+RZ_API ut64 rz_search_cryptographic_get_element_size(RZ_NONNULL RzSearchCollection *col) {
+	rz_return_val_if_fail(col, 0);
+	if (!rz_search_collection_has_find_callback(col, cryptographic_find)) {
+		RZ_LOG_ERROR("search: requires a cryptographic search collection. But the given collection isn't one.\n");
+		return 0;
+	}
+	CryptographicSearchCtx *ctx = (CryptographicSearchCtx *)col->user;
+	if (cryptographic_is_empty(ctx)) {
+		RZ_LOG_ERROR("search: no cryptographic methods added to search collection.\n");
+		return 0;
+	}
+	return ctx->max_element_size;
 }

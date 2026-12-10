@@ -53,8 +53,8 @@ global int32_t (*type_0x1028)() pinit @ 0x15514
 global void (*(type_0x1093[4]))() __xi_z @ 0x1571c
 global const char *[24] _RTC_ErrorMessages @ 0x1594c
 global const char *[20] _RTC_errlist @ 0x16034
-global wchar_t [26] mspdbName @ 0x1640c
-global wchar_t [8] dllExt @ 0x1654c
+global const wchar_t [26] mspdbName @ 0x1640c
+global const wchar_t [8] dllExt @ 0x1654c
 global struct _EXCEPTION_POINTERS GS_ExceptionPointers @ 0x165a0
 global struct IMAGE_LOAD_CONFIG_DIRECTORY32_2 _load_config_used @ 0x165b0
 global void (*(type_0x1093[4]))() __rtc_iaa @ 0x168e0
@@ -128,8 +128,8 @@ global const char [15] uninit_premsg @ 0x14000d8d0
 global const char [43] uninit_postmsg @ 0x14000d8e0
 global const char *[40] _RTC_errlist @ 0x14000df58
 global struct _EXCEPTION_POINTERS GS_ExceptionPointers @ 0x14000e060
-global wchar_t [46] mspdbName @ 0x14000e078
-global wchar_t [8] dllExt @ 0x14000e240
+global const wchar_t [46] mspdbName @ 0x14000e078
+global const wchar_t [8] dllExt @ 0x14000e240
 global struct _RS5_IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used @ 0x14000e2d0
 global void * __CastGuardVftablesStart @ 0x14000e600
 global void * __CastGuardVftablesEnd @ 0x14000e710
@@ -150,7 +150,7 @@ global const int32_t __scrt_ucrt_dll_is_in_use @ 0x140011060
 global bool init @ 0x140011470
 global uint64_t _OptionsStorage @ 0x140011478
 global int32_t (*type_0x1d1a)(int32_t arg0, const char *arg1, int32_t arg2, const char *arg3, const char *arg4) _RTC_ErrorReportFunc @ 0x140011488
-global int32_t (*type_0x1d02)(int32_t arg0, wchar_t *arg1, int32_t arg2, wchar_t *arg3, wchar_t *arg4) _RTC_ErrorReportFuncW @ 0x140011490
+global int32_t (*type_0x1d02)(int32_t arg0, const wchar_t *arg1, int32_t arg2, const wchar_t *arg3, const wchar_t *arg4) _RTC_ErrorReportFuncW @ 0x140011490
 global struct _EXCEPTION_RECORD GS_ExceptionRecord @ 0x1400114a0
 global int32_t __scrt_current_native_startup_state @ 0x140011b28
 global void * __scrt_native_startup_lock @ 0x140011b30
@@ -179,8 +179,7 @@ pdb.exceptions_test._guard_icall_checks_enforced 0x140007344 [DATA] lea rcx, qwo
 |           0x140007350      lea   rcx, qword data.14000101e           ; 0x14000101e
 pdb.exceptions_test.__crt_debugger_hook 0x140006a64 [DATA] mov dword [pdb.exceptions_test.__scrt_debugger_hook_flag], 0x00
   ; CALL XREFS from pdb.exceptions_test.__scrt_fastfail @ 0x140006aab, 0x140006c04
-/ fcn.140001366(int64_t arg1);
-| ; arg int64_t arg1 @ rcx
+/ fcn.140001366(int64_t arg1 @ rcx);
 \ 0x140001366      jmp   pdb.exceptions_test.__crt_debugger_hook
 | ----------- true: 0x140006a60
 pdb.exceptions_test.__scrt_get_dyn_tls_init_callback 0x140006a40 [DATA] lea rax, qword pdb.exceptions_test.__dyn_tls_init_callback

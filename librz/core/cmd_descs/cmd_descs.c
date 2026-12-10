@@ -21,17 +21,21 @@ static const RzCmdDescDetail cmd_search_cryptographic_material_details[2];
 static const RzCmdDescDetail cmd_query_cop_gadget_details[5];
 static const RzCmdDescDetail cmd_cop_search_stack_details[2];
 static const RzCmdDescDetail cmd_cop_gadget_search_size_details[2];
+static const RzCmdDescDetail slash_C_details[2];
 static const RzCmdDescDetail cmd_search_file_details[2];
 static const RzCmdDescDetail cmd_query_jop_gadget_details[5];
 static const RzCmdDescDetail cmd_jop_search_stack_details[2];
 static const RzCmdDescDetail cmd_jop_gadget_search_size_details[2];
+static const RzCmdDescDetail slash_J_details[2];
 static const RzCmdDescDetail cmd_query_rop_gadget_details[5];
 static const RzCmdDescDetail cmd_rop_search_stack_details[2];
 static const RzCmdDescDetail cmd_rop_gadget_search_size_details[2];
+static const RzCmdDescDetail slash_R_details[2];
 static const RzCmdDescDetail cmd_search_value_details[3];
 static const RzCmdDescDetail cmd_search_hex_details[2];
 static const RzCmdDescDetail cmd_search_hex_regex_details[2];
 static const RzCmdDescDetail slash_z_details[4];
+static const RzCmdDescDetail calculate_expr_details[2];
 static const RzCmdDescDetail base64_encode_details[2];
 static const RzCmdDescDetail base64_decode_details[2];
 static const RzCmdDescDetail print_boundaries_prot_details[2];
@@ -45,6 +49,7 @@ static const RzCmdDescDetail exec_cmd_if_core_num_value_negative_details[2];
 static const RzCmdDescDetail push_escaped_details[3];
 static const RzCmdDescDetail analysis_all_esil_details[2];
 static const RzCmdDescDetail analyze_all_preludes_details[2];
+static const RzCmdDescDetail analysis_function_signature_details[2];
 static const RzCmdDescDetail analysis_functions_merge_details[2];
 static const RzCmdDescDetail analysis_appcall_details[2];
 static const RzCmdDescDetail analysis_graph_write_details[2];
@@ -1680,6 +1685,7 @@ static const RzCmdDescArg cmd_search_assemble_fl_args[] = {
 		.name = "family",
 		.type = RZ_CMD_ARG_TYPE_STRING,
 		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
 
 	},
 	{ 0 },
@@ -1932,13 +1938,14 @@ static const RzCmdDescDetailEntry cmd_search_cryptographic_material_Types_detail
 	{ .text = "ecc", .arg_str = NULL, .comment = "Searches for DER/BER encoded ECC keys (see RFC 5915)." },
 	{ .text = "safecurves", .arg_str = NULL, .comment = "Searches for DER/BER encoded SafeCurves keys (see RFC 8410)." },
 	{ .text = "x509", .arg_str = NULL, .comment = "Searches for DER/BER encoded X.509 certificates." },
+	{ .text = "constants", .arg_str = NULL, .comment = "Searches for known cryptographic constants (elliptic curve orders, S-boxes, hash tables)." },
 	{ 0 },
 };
 static const RzCmdDescDetail cmd_search_cryptographic_material_details[] = {
 	{ .name = "Types", .entries = cmd_search_cryptographic_material_Types_detail_entries },
 	{ 0 },
 };
-static const char *cmd_search_cryptographic_material_type_choices[] = { "all", "aes128", "aes192", "aes256", "sm4be", "sm4le", "rsa", "ecc", "safecurves", "x509", NULL };
+static const char *cmd_search_cryptographic_material_type_choices[] = { "all", "aes128", "aes192", "aes256", "sm4be", "sm4le", "rsa", "ecc", "safecurves", "x509", "constants", NULL };
 static const RzCmdDescArg cmd_search_cryptographic_material_args[] = {
 	{
 		.name = "type",
@@ -1955,8 +1962,21 @@ static const RzCmdDescHelp cmd_search_cryptographic_material_help = {
 	.args = cmd_search_cryptographic_material_args,
 };
 
+static const RzCmdDescDetailEntry slash_C_Examples_detail_entries[] = {
+	{ .text = "/C", .arg_str = NULL, .comment = "List call-terminated gadgets in the search range" },
+	{ .text = "/Cq \"pop rdi\"", .arg_str = NULL, .comment = "Filter x86-64 gadgets by instruction text; print one line per gadget" },
+	{ .text = "/C/q \"pop r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
+	{ .text = "/Cj \"pop rdi\"", .arg_str = NULL, .comment = "Print matching x86-64 gadgets as JSON" },
+	{ .text = "/C-", .arg_str = NULL, .comment = "Clear the gadget cache before searching modified bytes" },
+	{ 0 },
+};
+static const RzCmdDescDetail slash_C_details[] = {
+	{ .name = "Examples", .entries = slash_C_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescHelp slash_C_help = {
 	.summary = "Search, List, Query for COP Gadgets",
+	.details = slash_C_details,
 };
 static const RzCmdDescArg cmd_info_cop_gadget_args[] = {
 	{
@@ -2164,8 +2184,21 @@ static const RzCmdDescHelp cmd_search_file_help = {
 	.args = cmd_search_file_args,
 };
 
+static const RzCmdDescDetailEntry slash_J_Examples_detail_entries[] = {
+	{ .text = "/J", .arg_str = NULL, .comment = "List jump-terminated gadgets in the search range" },
+	{ .text = "/Jq \"pop rdi\"", .arg_str = NULL, .comment = "Filter x86-64 gadgets by instruction text; print one line per gadget" },
+	{ .text = "/J/q \"pop r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
+	{ .text = "/Jj \"pop rdi\"", .arg_str = NULL, .comment = "Print matching x86-64 gadgets as JSON" },
+	{ .text = "/J-", .arg_str = NULL, .comment = "Clear the gadget cache before searching modified bytes" },
+	{ 0 },
+};
+static const RzCmdDescDetail slash_J_details[] = {
+	{ .name = "Examples", .entries = slash_J_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescHelp slash_J_help = {
 	.summary = "Search, List, Query for JOP Gadgets",
+	.details = slash_J_details,
 };
 static const RzCmdDescArg cmd_info_jop_gadget_args[] = {
 	{
@@ -2503,8 +2536,21 @@ static const RzCmdDescHelp cmd_search_reference_execute_help = {
 	.args = cmd_search_reference_execute_args,
 };
 
+static const RzCmdDescDetailEntry slash_R_Examples_detail_entries[] = {
+	{ .text = "/R", .arg_str = NULL, .comment = "List return-terminated gadgets in the search range" },
+	{ .text = "/Rq \"pop rdi\"", .arg_str = NULL, .comment = "Filter x86-64 gadgets by instruction text; print one line per gadget" },
+	{ .text = "/R/q \"pop r(di|si)\"", .arg_str = NULL, .comment = "Match x86-64 pop rdi or pop rsi using a regular expression" },
+	{ .text = "/Rj \"pop rdi\"", .arg_str = NULL, .comment = "Print matching x86-64 gadgets as JSON" },
+	{ .text = "/R-", .arg_str = NULL, .comment = "Clear the gadget cache before searching modified bytes" },
+	{ 0 },
+};
+static const RzCmdDescDetail slash_R_details[] = {
+	{ .name = "Examples", .entries = slash_R_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescHelp slash_R_help = {
 	.summary = "Search, List, Query for ROP Gadgets",
+	.details = slash_R_details,
 };
 static const RzCmdDescArg cmd_info_rop_gadget_args[] = {
 	{
@@ -3240,6 +3286,18 @@ static const RzCmdDescHelp cmd_catalog_json_help = {
 static const RzCmdDescHelp cmd_math_help = {
 	.summary = "Math commands",
 };
+static const RzCmdDescDetailEntry calculate_expr_Expression_space_syntax_space_and_space_functions_detail_entries[] = {
+	{ .text = "%", .arg_str = " <addr>:[le|be]?(s?(8|16|32|64|128)|f(16|32|64|128))", .comment = "Read typed value from memory at <addr> (e.g. 0x400000:le32, sym.main:be16, 0x1000:lef32)" },
+	{ .text = "%", .arg_str = " <num>u<width>", .comment = "Construct bit-vector literal of explicit bit-width (e.g. 0xffu8, 42u128)" },
+	{ .text = "%", .arg_str = " entropy(<addr>, <len>)", .comment = "Compute Shannon entropy (0.0 to 8.0) of <len> bytes at <addr>" },
+	{ .text = "%", .arg_str = " temperature(<addr>, <len>)", .comment = "Compute byte temperature of <len> bytes at <addr>" },
+	{ .text = "%", .arg_str = " sha256(<addr>, <len>)", .comment = "Compute SHA-256 digest of <len> bytes at <addr> (also md5, sha1, sha384, sha512, xxhash, crc, ...)" },
+	{ 0 },
+};
+static const RzCmdDescDetail calculate_expr_details[] = {
+	{ .name = "Expression syntax and functions", .entries = calculate_expr_Expression_space_syntax_space_and_space_functions_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg calculate_expr_args[] = {
 	{
 		.name = "expr",
@@ -3251,6 +3309,7 @@ static const RzCmdDescArg calculate_expr_args[] = {
 };
 static const RzCmdDescHelp calculate_expr_help = {
 	.summary = "Evaluate numerical expression <expr>",
+	.details = calculate_expr_details,
 	.args = calculate_expr_args,
 };
 
@@ -4679,6 +4738,15 @@ static const RzCmdDescHelp analysis_function_setbits_help = {
 static const RzCmdDescHelp afs_help = {
 	.summary = "Function signatures commands",
 };
+static const RzCmdDescDetailEntry analysis_function_signature_Examples_detail_entries[] = {
+	{ .text = "afs", .arg_str = "", .comment = "Print the signature, e.g. int main(int argc @ rdi, char **argv @ rsi, char **envp);" },
+	{ .text = "afs", .arg_str = " int main(int argc, char **argv)", .comment = "Set the signature from a C prototype" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_function_signature_details[] = {
+	{ .name = "Examples", .entries = analysis_function_signature_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_function_signature_args[] = {
 	{
 		.name = "signature",
@@ -4691,6 +4759,8 @@ static const RzCmdDescArg analysis_function_signature_args[] = {
 };
 static const RzCmdDescHelp analysis_function_signature_help = {
 	.summary = "Get/Set function signature at current address",
+	.description = "Without an argument, prints the signature of the function. An argument is followed by its location when an argument variable has the same name and type. With an argument, sets the signature from a C prototype, like the one `afT` prints.",
+	.details = analysis_function_signature_details,
 	.args = analysis_function_signature_args,
 };
 
@@ -4722,6 +4792,14 @@ static const RzCmdDescArg analysis_function_signature_type_args[] = {
 static const RzCmdDescHelp analysis_function_signature_type_help = {
 	.summary = "Change type for current function",
 	.args = analysis_function_signature_type_args,
+};
+
+static const RzCmdDescArg analysis_function_type_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_function_type_help = {
+	.summary = "Show the type of the function at current address",
+	.args = analysis_function_type_args,
 };
 
 static const RzCmdDescArg analysis_function_address_args[] = {
@@ -6502,7 +6580,8 @@ static const RzCmdDescArg analysis_reg_profile_comments_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp analysis_reg_profile_comments_help = {
-	.summary = "Show register profile comments",
+	.summary = "Show the full-line comments of the register profile",
+	.description = "A comment after a register definition describes that register, and `arpj` shows it as the `comment` of the register.",
 	.args = analysis_reg_profile_comments_args,
 };
 
@@ -7687,6 +7766,7 @@ static const RzCmdDescArg analysis_class_graph_args[] = {
 		.name = "class_name",
 		.type = RZ_CMD_ARG_TYPE_STRING,
 		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
 
 	},
 	{ 0 },
@@ -11915,7 +11995,8 @@ static const RzCmdDescArg debug_reg_profile_comments_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp debug_reg_profile_comments_help = {
-	.summary = "Show register profile comments",
+	.summary = "Show the full-line comments of the register profile",
+	.description = "A comment after a register definition describes that register, and `drpj` shows it as the `comment` of the register.",
 	.args = debug_reg_profile_comments_args,
 };
 
@@ -16227,28 +16308,29 @@ static const RzCmdDescDetailEntry pf_Skip_space__slash__space_repeat_space__slas
 };
 
 static const RzCmdDescDetailEntry pf_Examples_detail_entries[] = {
-	{ .text = "pf 'x4 d2 u8 z magic ver size name'", .arg_str = NULL, .comment = "header with hex u32, signed s16, unsigned u64, NUL-terminated string" },
-	{ .text = "pf 'B4(R=1,W=2,X=4,KERN=0x100) perms'", .arg_str = NULL, .comment = "inline bitfield with named flags" },
-	{ .text = "pf 'u1 [@count] x4 count items'", .arg_str = NULL, .comment = "u8 count, then that many u32 hex values" },
-	{ .text = "pf 'z(utf16le)[2b] bstr'", .arg_str = NULL, .comment = "BSTR-style: 2-byte length prefix counting bytes, UTF-16 LE body" },
-	{ .text = "pf ':1 :7 x4 flag rest tail'", .arg_str = NULL, .comment = "bit-level: 1 bit then 7 bits, then 4 bytes" },
-	{ .text = "pf 'G(be) uuid'", .arg_str = NULL, .comment = "RFC 4122 big-endian UUID" },
-	{ .text = "pf 'V(t=u1,l=u2,d=usb_desc) record'", .arg_str = NULL, .comment = "TLV dispatched via the 'usb_desc' tag-to-format table" },
-	{ .text = "pf 't(filetime) created'", .arg_str = NULL, .comment = "8-byte Windows FILETIME timestamp" },
-	{ .text = "pf '3 0x4d4 a b'", .arg_str = NULL, .comment = "repeat 3 times, union with fields x4 and d4" },
-	{ .text = "pf '? (mytype) field'", .arg_str = NULL, .comment = "nested struct of typedb format 'mytype'" },
+	{ .text = "pf \"x4d2u8z magic ver size name\"", .arg_str = NULL, .comment = "Header with hex u32, signed s16, unsigned u64 and a NUL-terminated string" },
+	{ .text = "pf \"B4(R=1,W=2,X=4,KERN=0x100) perms\"", .arg_str = NULL, .comment = "Big-endian inline bitfield with named flags" },
+	{ .text = "pf \"u1[@count]x4 count items\"", .arg_str = NULL, .comment = "u8 count followed by that many u32 hex values" },
+	{ .text = "pf \"z(utf16le)[2b] bstr\"", .arg_str = NULL, .comment = "2-byte length prefix counting bytes, followed by UTF-16 LE text" },
+	{ .text = "pf \":1:7x4 flag rest tail\"", .arg_str = NULL, .comment = "One bit, seven bits, then a 4-byte hex value" },
+	{ .text = "pf \"G(be) uuid\"", .arg_str = NULL, .comment = "UUID with RFC 4122 byte order" },
+	{ .text = "pf \"V(t=u1,l=u2,e=le) record\"", .arg_str = NULL, .comment = "TLV with a u8 tag, LE u16 byte length and raw payload" },
+	{ .text = "pf \"t(filetime) created\"", .arg_str = NULL, .comment = "8-byte Windows FILETIME timestamp" },
+	{ .text = "pf \"3 0x4d4 a b\"", .arg_str = NULL, .comment = "Repeat a union of x4 and d4 three times" },
+	{ .text = "pfn point \"x4x4 x y\"; pf \"? (point)pos\"", .arg_str = NULL, .comment = "Define a named format and embed it as a nested field" },
+	{ .text = "pf \"X2D4u8 bigWord signedValue qword\"", .arg_str = NULL, .comment = "BE u16, BE s32 and LE u64 in one record" },
+	{ .text = "pf \"x1@4[2]x2[2].x4 tag words tail\"", .arg_str = NULL, .comment = "Align to 4 bytes, read an array, skip 2 bytes, then read a u32" },
+	{ .text = "pf \"v(8,lsb) bits\"", .arg_str = NULL, .comment = "Read a bitvector in least-significant-bit-first order" },
+	{ .text = "pfn header \"x4u2 magic ver\"; pf. header.ver", .arg_str = NULL, .comment = "Print one field of a named format" },
 	{ 0 },
 };
 
 static const RzCmdDescDetailEntry pf_Notes_detail_entries[] = {
-	{ .text = "bit order", .arg_str = NULL, .comment = ":N defaults to MSB-first (matches DWARF and most network protocols); use <N for LSB-first" },
+	{ .text = "bit order", .arg_str = NULL, .comment = ":N defaults to MSB-first (matches DWARF and most network protocols); use :N< for LSB-first" },
 	{ .text = "endian via case", .arg_str = NULL, .comment = "lowercase specifier = little-endian, UPPERCASE = big-endian" },
 	{ .text = "context endian", .arg_str = NULL, .comment = "n1/n2/n4/n8 take the active pf parsing context's current endian setting, not the spec's case" },
 	{ .text = "skip vs alignment", .arg_str = NULL, .comment = "'.' / '[N].' skip an exact number of bytes; '@N' pads to the next N-byte boundary" },
 	{ .text = "deprecation", .arg_str = NULL, .comment = "bare-letter codes (b, C, d, f, F, i, o, q, t, T, w, x, X, Z) still parse with a one-time warning; use the sized or parenthesised forms in new code" },
-	{ .text = "pf 'X2D4u8 bigWord beef qword'", .arg_str = NULL, .comment = "BE u16, BE s32, LE u64 -- one of every endianness/sign combination" },
-	{ .text = "pfn foo 'rr (eax)reg1 (eip)reg2'", .arg_str = NULL, .comment = "Create object foo referencing two registers" },
-	{ .text = "pf 't(unix32)t(unix32) troll plop'", .arg_str = NULL, .comment = "Print two unix-epoch (32-bit) timestamps with labels 'troll' and 'plop'" },
 	{ 0 },
 };
 static const RzCmdDescDetail pf_details[] = {
@@ -19745,6 +19827,7 @@ static const RzCmdDescHelp type_del_all_help = {
 
 static const RzCmdDescHelp tc_help = {
 	.summary = "List loaded types in C format",
+	.description = "C declarations use scr.color and the active console palette for syntax highlighting.",
 };
 static const RzCmdDescArg type_list_c_args[] = {
 	{
@@ -19881,6 +19964,7 @@ static const RzCmdDescArg type_list_enum_args[] = {
 };
 static const RzCmdDescHelp type_list_enum_help = {
 	.summary = "List loaded enums / Show enum member",
+	.description = "With an enum name, show its members and their values. Providing a value restricts the output to the matching member.",
 	.args = type_list_enum_args,
 };
 
@@ -20312,6 +20396,7 @@ static const RzCmdDescArg type_xrefs_list_args[] = {
 };
 static const RzCmdDescHelp type_xrefs_list_help = {
 	.summary = "List functions using the type",
+	.description = "Without a type, list each function with its distinct variable and argument types. With a type, list only matching functions. Return types are excluded. JSON output additionally contains the address of the function.",
 	.args = type_xrefs_list_args,
 };
 
@@ -20327,6 +20412,7 @@ static const RzCmdDescArg type_xrefs_function_args[] = {
 };
 static const RzCmdDescHelp type_xrefs_function_help = {
 	.summary = "List all types used in the function",
+	.description = "List distinct variable and argument types at the function's entry address, excluding its return type.",
 	.args = type_xrefs_function_args,
 };
 
@@ -20343,6 +20429,7 @@ static const RzCmdDescArg type_xrefs_list_all_args[] = {
 };
 static const RzCmdDescHelp type_xrefs_list_all_help = {
 	.summary = "List all types used by any function",
+	.description = "List sorted, distinct type identifiers from function variables and arguments. Pointer and array types contribute their underlying identifiers.",
 	.args = type_xrefs_list_all_args,
 };
 
@@ -22686,10 +22773,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_search_assemble_d_cd = rz_cmd_desc_argv_modes_new(core->rcmd, slash_a_cd, "/ad", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_d_handler, &cmd_search_assemble_d_help);
 	rz_warn_if_fail(cmd_search_assemble_d_cd);
 
-	RzCmdDesc *cmd_search_assemble_d_slash_cd = rz_cmd_desc_argv_new(core->rcmd, slash_a_cd, "/ad/", rz_cmd_search_assemble_d_slash_handler, &cmd_search_assemble_d_slash_help);
+	RzCmdDesc *cmd_search_assemble_d_slash_cd = rz_cmd_desc_argv_modes_new(core->rcmd, slash_a_cd, "/ad/", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_d_slash_handler, &cmd_search_assemble_d_slash_help);
 	rz_warn_if_fail(cmd_search_assemble_d_slash_cd);
 
-	RzCmdDesc *cmd_search_assemble_d_slasha_cd = rz_cmd_desc_argv_new(core->rcmd, slash_a_cd, "/ad/a", rz_cmd_search_assemble_d_slasha_handler, &cmd_search_assemble_d_slasha_help);
+	RzCmdDesc *cmd_search_assemble_d_slasha_cd = rz_cmd_desc_argv_modes_new(core->rcmd, slash_a_cd, "/ad/a", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_d_slasha_handler, &cmd_search_assemble_d_slasha_help);
 	rz_warn_if_fail(cmd_search_assemble_d_slasha_cd);
 
 	RzCmdDesc *cmd_search_assemble_e_cd = rz_cmd_desc_argv_modes_new(core->rcmd, slash_a_cd, "/ae", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_e_handler, &cmd_search_assemble_e_help);
@@ -22697,7 +22784,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *slash_af_cd = rz_cmd_desc_group_modes_new(core->rcmd, slash_a_cd, "/af", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_f_handler, &cmd_search_assemble_f_help, &slash_af_help);
 	rz_warn_if_fail(slash_af_cd);
-	RzCmdDesc *cmd_search_assemble_fl_cd = rz_cmd_desc_argv_new(core->rcmd, slash_af_cd, "/afl", rz_cmd_search_assemble_fl_handler, &cmd_search_assemble_fl_help);
+	RzCmdDesc *cmd_search_assemble_fl_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_af_cd, "/afl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_fl_handler, &cmd_search_assemble_fl_help);
 	rz_warn_if_fail(cmd_search_assemble_fl_cd);
 
 	RzCmdDesc *cmd_search_assemble_i_cd = rz_cmd_desc_argv_modes_new(core->rcmd, slash_a_cd, "/ai", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_i_handler, &cmd_search_assemble_i_help);
@@ -22714,12 +22801,12 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *slash_as_cd = rz_cmd_desc_group_modes_new(core->rcmd, slash_a_cd, "/as", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_s_handler, &cmd_search_assemble_s_help, &slash_as_help);
 	rz_warn_if_fail(slash_as_cd);
-	RzCmdDesc *cmd_search_assemble_sl_cd = rz_cmd_desc_argv_new(core->rcmd, slash_as_cd, "/asl", rz_cmd_search_assemble_sl_handler, &cmd_search_assemble_sl_help);
+	RzCmdDesc *cmd_search_assemble_sl_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_as_cd, "/asl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_sl_handler, &cmd_search_assemble_sl_help);
 	rz_warn_if_fail(cmd_search_assemble_sl_cd);
 
 	RzCmdDesc *slash_at_cd = rz_cmd_desc_group_modes_new(core->rcmd, slash_a_cd, "/at", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_t_handler, &cmd_search_assemble_t_help, &slash_at_help);
 	rz_warn_if_fail(slash_at_cd);
-	RzCmdDesc *cmd_search_assemble_tl_cd = rz_cmd_desc_argv_new(core->rcmd, slash_at_cd, "/atl", rz_cmd_search_assemble_tl_handler, &cmd_search_assemble_tl_help);
+	RzCmdDesc *cmd_search_assemble_tl_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_at_cd, "/atl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_assemble_tl_handler, &cmd_search_assemble_tl_help);
 	rz_warn_if_fail(cmd_search_assemble_tl_cd);
 
 	RzCmdDesc *slash_c_cd = rz_cmd_desc_group_new(core->rcmd, slash__cd, "/c", NULL, NULL, &slash_c_help);
@@ -22804,7 +22891,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_search_magic_bin_headers_cd = rz_cmd_desc_argv_new(core->rcmd, slash_m_cd, "/mb", rz_cmd_search_magic_bin_headers_handler, &cmd_search_magic_bin_headers_help);
 	rz_warn_if_fail(cmd_search_magic_bin_headers_cd);
 
-	RzCmdDesc *slash_r_cd = rz_cmd_desc_group_new(core->rcmd, slash__cd, "/r", rz_cmd_search_reference_handler, &cmd_search_reference_help, &slash_r_help);
+	RzCmdDesc *slash_r_cd = rz_cmd_desc_group_modes_new(core->rcmd, slash__cd, "/r", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_handler, &cmd_search_reference_help, &slash_r_help);
 	rz_warn_if_fail(slash_r_cd);
 	RzCmdDesc *cmd_search_reference_all_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/ra", rz_cmd_search_reference_all_handler, &cmd_search_reference_all_help);
 	rz_warn_if_fail(cmd_search_reference_all_cd);
@@ -23145,7 +23232,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analyze_value_to_maps_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aav", RZ_OUTPUT_MODE_STANDARD, rz_analyze_value_to_maps_handler, &analyze_value_to_maps_help);
 	rz_warn_if_fail(analyze_value_to_maps_cd);
 
-	RzCmdDesc *ad_cd = rz_cmd_desc_group_new(core->rcmd, cmd_analysis_cd, "ad", rz_analysis_data_handler, &analysis_data_help, &ad_help);
+	RzCmdDesc *ad_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_analysis_cd, "ad", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_data_handler, &analysis_data_help, &ad_help);
 	rz_warn_if_fail(ad_cd);
 	RzCmdDesc *analysis_data_function_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adf", rz_analysis_data_function_handler, &analysis_data_function_help);
 	rz_warn_if_fail(analysis_data_function_cd);
@@ -23199,7 +23286,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_function_blocks_switch_type_cd = rz_cmd_desc_argv_new(core->rcmd, afb_cd, "afbet", rz_analysis_function_blocks_switch_type_handler, &analysis_function_blocks_switch_type_help);
 	rz_warn_if_fail(analysis_function_blocks_switch_type_cd);
 
-	RzCmdDesc *analysis_function_returns_cd = rz_cmd_desc_argv_new(core->rcmd, afb_cd, "afbr", rz_analysis_function_returns_handler, &analysis_function_returns_help);
+	RzCmdDesc *analysis_function_returns_cd = rz_cmd_desc_argv_state_new(core->rcmd, afb_cd, "afbr", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_returns_handler, &analysis_function_returns_help);
 	rz_warn_if_fail(analysis_function_returns_cd);
 
 	RzCmdDesc *analysis_function_blocks_asciiart_cd = rz_cmd_desc_argv_new(core->rcmd, afb_cd, "afb=", rz_analysis_function_blocks_asciiart_handler, &analysis_function_blocks_asciiart_help);
@@ -23225,6 +23312,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_function_signature_type_cd = rz_cmd_desc_argv_new(core->rcmd, afs_cd, "afsr", rz_analysis_function_signature_type_handler, &analysis_function_signature_type_help);
 	rz_warn_if_fail(analysis_function_signature_type_cd);
 
+	RzCmdDesc *analysis_function_type_cd = rz_cmd_desc_argv_modes_new(core->rcmd, af_cd, "afT", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_type_handler, &analysis_function_type_help);
+	rz_warn_if_fail(analysis_function_type_cd);
+
 	RzCmdDesc *analysis_function_address_cd = rz_cmd_desc_argv_modes_new(core->rcmd, af_cd, "afo", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_address_handler, &analysis_function_address_help);
 	rz_warn_if_fail(analysis_function_address_cd);
 
@@ -23242,7 +23332,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_function_vars_cd = rz_cmd_desc_argv_state_new(core->rcmd, afv_cd, "afvl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_LONG, rz_analysis_function_vars_handler, &analysis_function_vars_help);
 	rz_warn_if_fail(analysis_function_vars_cd);
 
-	RzCmdDesc *analysis_function_vars_dis_refs_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afv=", rz_analysis_function_vars_dis_refs_handler, &analysis_function_vars_dis_refs_help);
+	RzCmdDesc *analysis_function_vars_dis_refs_cd = rz_cmd_desc_argv_state_new(core->rcmd, afv_cd, "afv=", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_vars_dis_refs_handler, &analysis_function_vars_dis_refs_help);
 	rz_warn_if_fail(analysis_function_vars_dis_refs_cd);
 
 	RzCmdDesc *analysis_function_vars_del_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afv-", rz_analysis_function_vars_del_handler, &analysis_function_vars_del_help);
@@ -23254,16 +23344,16 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_function_vars_display_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afvd", rz_analysis_function_vars_display_handler, &analysis_function_vars_display_help);
 	rz_warn_if_fail(analysis_function_vars_display_cd);
 
-	RzCmdDesc *analysis_function_vars_stackframe_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afvf", rz_analysis_function_vars_stackframe_handler, &analysis_function_vars_stackframe_help);
+	RzCmdDesc *analysis_function_vars_stackframe_cd = rz_cmd_desc_argv_state_new(core->rcmd, afv_cd, "afvf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_vars_stackframe_handler, &analysis_function_vars_stackframe_help);
 	rz_warn_if_fail(analysis_function_vars_stackframe_cd);
 
 	RzCmdDesc *analysis_function_vars_rename_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afvn", rz_analysis_function_vars_rename_handler, &analysis_function_vars_rename_help);
 	rz_warn_if_fail(analysis_function_vars_rename_cd);
 
-	RzCmdDesc *analysis_function_vars_reads_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afvR", rz_analysis_function_vars_reads_handler, &analysis_function_vars_reads_help);
+	RzCmdDesc *analysis_function_vars_reads_cd = rz_cmd_desc_argv_state_new(core->rcmd, afv_cd, "afvR", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_vars_reads_handler, &analysis_function_vars_reads_help);
 	rz_warn_if_fail(analysis_function_vars_reads_cd);
 
-	RzCmdDesc *analysis_function_vars_writes_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afvW", rz_analysis_function_vars_writes_handler, &analysis_function_vars_writes_help);
+	RzCmdDesc *analysis_function_vars_writes_cd = rz_cmd_desc_argv_state_new(core->rcmd, afv_cd, "afvW", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_vars_writes_handler, &analysis_function_vars_writes_help);
 	rz_warn_if_fail(analysis_function_vars_writes_cd);
 
 	RzCmdDesc *analysis_function_vars_type_cd = rz_cmd_desc_argv_new(core->rcmd, afv_cd, "afvt", rz_analysis_function_vars_type_handler, &analysis_function_vars_type_help);
@@ -23315,7 +23405,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *afl_cd = rz_cmd_desc_group_state_new(core->rcmd, af_cd, "afl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_LONG | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_analysis_function_list_handler, &analysis_function_list_help, &afl_help);
 	rz_warn_if_fail(afl_cd);
-	RzCmdDesc *analysis_function_list_in_cd = rz_cmd_desc_argv_new(core->rcmd, afl_cd, "afl.", rz_analysis_function_list_in_handler, &analysis_function_list_in_help);
+	RzCmdDesc *analysis_function_list_in_cd = rz_cmd_desc_argv_state_new(core->rcmd, afl_cd, "afl.", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_list_in_handler, &analysis_function_list_in_help);
 	rz_warn_if_fail(analysis_function_list_in_cd);
 
 	RzCmdDesc *analysis_function_count_cd = rz_cmd_desc_argv_new(core->rcmd, afl_cd, "aflc", rz_analysis_function_count_handler, &analysis_function_count_help);
@@ -23332,7 +23422,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *afi_cd = rz_cmd_desc_group_state_new(core->rcmd, af_cd, "afi", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_TABLE, rz_analysis_function_info_handler, &analysis_function_info_help, &afi_help);
 	rz_warn_if_fail(afi_cd);
-	RzCmdDesc *afii_cd = rz_cmd_desc_group_new(core->rcmd, afi_cd, "afii", rz_analysis_function_import_list_handler, &analysis_function_import_list_help, &afii_help);
+	RzCmdDesc *afii_cd = rz_cmd_desc_group_state_new(core->rcmd, afi_cd, "afii", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_import_list_handler, &analysis_function_import_list_help, &afii_help);
 	rz_warn_if_fail(afii_cd);
 	RzCmdDesc *analysis_function_import_list_del_cd = rz_cmd_desc_argv_new(core->rcmd, afii_cd, "afii-", rz_analysis_function_import_list_del_handler, &analysis_function_import_list_del_help);
 	rz_warn_if_fail(analysis_function_import_list_del_cd);
@@ -23371,7 +23461,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_function_cc_reg_usage_cd = rz_cmd_desc_argv_state_new(core->rcmd, afc_cd, "afcr", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_cc_reg_usage_handler, &analysis_function_cc_reg_usage_help);
 	rz_warn_if_fail(analysis_function_cc_reg_usage_cd);
 
-	RzCmdDesc *analysis_function_describe_offset_cd = rz_cmd_desc_argv_new(core->rcmd, af_cd, "afd", rz_analysis_function_describe_offset_handler, &analysis_function_describe_offset_help);
+	RzCmdDesc *analysis_function_describe_offset_cd = rz_cmd_desc_argv_state_new(core->rcmd, af_cd, "afd", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_describe_offset_handler, &analysis_function_describe_offset_help);
 	rz_warn_if_fail(analysis_function_describe_offset_cd);
 
 	RzCmdDesc *analysis_function_add_nodepth_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_analysis_cd, "aF", rz_analysis_function_add_nodepth_handler, &analysis_function_add_nodepth_help);
@@ -23565,7 +23655,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_reg_flags_unset_cd = rz_cmd_desc_argv_new(core->rcmd, arf_cd, "arf-", rz_analysis_reg_flags_unset_handler, &analysis_reg_flags_unset_help);
 	rz_warn_if_fail(analysis_reg_flags_unset_cd);
 
-	RzCmdDesc *ara_cd = rz_cmd_desc_group_new(core->rcmd, ar_cd, "ara", rz_analysis_reg_arenas_handler, &analysis_reg_arenas_help, &ara_help);
+	RzCmdDesc *ara_cd = rz_cmd_desc_group_state_new(core->rcmd, ar_cd, "ara", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_reg_arenas_handler, &analysis_reg_arenas_help, &ara_help);
 	rz_warn_if_fail(ara_cd);
 	RzCmdDesc *analysis_reg_arenas_push_cd = rz_cmd_desc_argv_new(core->rcmd, ara_cd, "ara+", rz_analysis_reg_arenas_push_handler, &analysis_reg_arenas_push_help);
 	rz_warn_if_fail(analysis_reg_arenas_push_cd);
@@ -23590,7 +23680,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *arp_cd = rz_cmd_desc_group_state_new(core->rcmd, ar_cd, "arp", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_reg_profile_handler, &analysis_reg_profile_help, &arp_help);
 	rz_warn_if_fail(arp_cd);
-	RzCmdDesc *analysis_reg_profile_comments_cd = rz_cmd_desc_argv_new(core->rcmd, arp_cd, "arpc", rz_analysis_reg_profile_comments_handler, &analysis_reg_profile_comments_help);
+	RzCmdDesc *analysis_reg_profile_comments_cd = rz_cmd_desc_argv_state_new(core->rcmd, arp_cd, "arpc", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_reg_profile_comments_handler, &analysis_reg_profile_comments_help);
 	rz_warn_if_fail(analysis_reg_profile_comments_cd);
 
 	RzCmdDesc *analysis_reg_profile_open_cd = rz_cmd_desc_argv_new(core->rcmd, arp_cd, "arpo", rz_analysis_reg_profile_open_handler, &analysis_reg_profile_open_help);
@@ -23602,10 +23692,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_reg_cond_cd = rz_cmd_desc_argv_new(core->rcmd, ar_cd, "arc", rz_analysis_reg_cond_handler, &analysis_reg_cond_help);
 	rz_warn_if_fail(analysis_reg_cond_cd);
 
-	RzCmdDesc *analysis_reg_types_cd = rz_cmd_desc_argv_new(core->rcmd, ar_cd, "arT", rz_analysis_reg_types_handler, &analysis_reg_types_help);
+	RzCmdDesc *analysis_reg_types_cd = rz_cmd_desc_argv_state_new(core->rcmd, ar_cd, "arT", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_reg_types_handler, &analysis_reg_types_help);
 	rz_warn_if_fail(analysis_reg_types_cd);
 
-	RzCmdDesc *analysis_reg_roles_cd = rz_cmd_desc_argv_new(core->rcmd, ar_cd, "arR", rz_analysis_reg_roles_handler, &analysis_reg_roles_help);
+	RzCmdDesc *analysis_reg_roles_cd = rz_cmd_desc_argv_state_new(core->rcmd, ar_cd, "arR", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_reg_roles_handler, &analysis_reg_roles_help);
 	rz_warn_if_fail(analysis_reg_roles_cd);
 
 	RzCmdDesc *ai_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_analysis_cd, "ai", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_info_show_handler, &analysis_info_show_help, &ai_help);
@@ -23822,7 +23912,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_hint_del_offset_cd = rz_cmd_desc_argv_new(core->rcmd, ah_cd, "aht-", rz_analysis_hint_del_offset_handler, &analysis_hint_del_offset_help);
 	rz_warn_if_fail(analysis_hint_del_offset_cd);
 
-	RzCmdDesc *analysis_list_struct_offsets_cd = rz_cmd_desc_argv_new(core->rcmd, ah_cd, "ahts", rz_analysis_list_struct_offsets_handler, &analysis_list_struct_offsets_help);
+	RzCmdDesc *analysis_list_struct_offsets_cd = rz_cmd_desc_argv_state_new(core->rcmd, ah_cd, "ahts", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_list_struct_offsets_handler, &analysis_list_struct_offsets_help);
 	rz_warn_if_fail(analysis_list_struct_offsets_cd);
 
 	RzCmdDesc *ac_cd = rz_cmd_desc_group_new(core->rcmd, cmd_analysis_cd, "ac", rz_analysis_class_add_handler, &analysis_class_add_help, &ac_help);
@@ -24651,7 +24741,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_debug_dmL_cd = rz_cmd_desc_argv_new(core->rcmd, dm_cd, "dmL", rz_cmd_debug_dmL_handler, &cmd_debug_dmL_help);
 	rz_warn_if_fail(cmd_debug_dmL_cd);
 
-	RzCmdDesc *cmd_debug_dmS_cd = rz_cmd_desc_argv_modes_new(core->rcmd, dm_cd, "dmS", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_debug_dmS_handler, &cmd_debug_dmS_help);
+	RzCmdDesc *cmd_debug_dmS_cd = rz_cmd_desc_argv_state_new(core->rcmd, dm_cd, "dmS", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_debug_dmS_handler, &cmd_debug_dmS_help);
 	rz_warn_if_fail(cmd_debug_dmS_cd);
 
 	RzCmdDesc *dp_cd = rz_cmd_desc_group_state_new(core->rcmd, d_cd, "dp", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_TABLE, rz_cmd_debug_pid_list_handler, &cmd_debug_pid_list_help, &dp_help);
@@ -24720,7 +24810,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *debug_reg_flags_unset_cd = rz_cmd_desc_argv_new(core->rcmd, drf_cd, "drf-", rz_debug_reg_flags_unset_handler, &debug_reg_flags_unset_help);
 	rz_warn_if_fail(debug_reg_flags_unset_cd);
 
-	RzCmdDesc *dra_cd = rz_cmd_desc_group_new(core->rcmd, dr_cd, "dra", rz_debug_reg_arenas_handler, &debug_reg_arenas_help, &dra_help);
+	RzCmdDesc *dra_cd = rz_cmd_desc_group_state_new(core->rcmd, dr_cd, "dra", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_debug_reg_arenas_handler, &debug_reg_arenas_help, &dra_help);
 	rz_warn_if_fail(dra_cd);
 	RzCmdDesc *debug_reg_arenas_push_cd = rz_cmd_desc_argv_new(core->rcmd, dra_cd, "dra+", rz_debug_reg_arenas_push_handler, &debug_reg_arenas_push_help);
 	rz_warn_if_fail(debug_reg_arenas_push_cd);
@@ -24745,7 +24835,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *drp_cd = rz_cmd_desc_group_state_new(core->rcmd, dr_cd, "drp", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_debug_reg_profile_handler, &debug_reg_profile_help, &drp_help);
 	rz_warn_if_fail(drp_cd);
-	RzCmdDesc *debug_reg_profile_comments_cd = rz_cmd_desc_argv_new(core->rcmd, drp_cd, "drpc", rz_debug_reg_profile_comments_handler, &debug_reg_profile_comments_help);
+	RzCmdDesc *debug_reg_profile_comments_cd = rz_cmd_desc_argv_state_new(core->rcmd, drp_cd, "drpc", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_debug_reg_profile_comments_handler, &debug_reg_profile_comments_help);
 	rz_warn_if_fail(debug_reg_profile_comments_cd);
 
 	RzCmdDesc *debug_reg_profile_open_cd = rz_cmd_desc_argv_new(core->rcmd, drp_cd, "drpo", rz_debug_reg_profile_open_handler, &debug_reg_profile_open_help);
@@ -24757,10 +24847,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *debug_reg_cond_cd = rz_cmd_desc_argv_new(core->rcmd, dr_cd, "drc", rz_debug_reg_cond_handler, &debug_reg_cond_help);
 	rz_warn_if_fail(debug_reg_cond_cd);
 
-	RzCmdDesc *debug_reg_types_cd = rz_cmd_desc_argv_new(core->rcmd, dr_cd, "drT", rz_debug_reg_types_handler, &debug_reg_types_help);
+	RzCmdDesc *debug_reg_types_cd = rz_cmd_desc_argv_state_new(core->rcmd, dr_cd, "drT", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_debug_reg_types_handler, &debug_reg_types_help);
 	rz_warn_if_fail(debug_reg_types_cd);
 
-	RzCmdDesc *debug_reg_roles_cd = rz_cmd_desc_argv_new(core->rcmd, dr_cd, "drR", rz_debug_reg_roles_handler, &debug_reg_roles_help);
+	RzCmdDesc *debug_reg_roles_cd = rz_cmd_desc_argv_state_new(core->rcmd, dr_cd, "drR", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_debug_reg_roles_handler, &debug_reg_roles_help);
 	rz_warn_if_fail(debug_reg_roles_cd);
 
 	RzCmdDesc *drx_cd = rz_cmd_desc_group_new(core->rcmd, dr_cd, "drx", rz_debug_drx_handler, &debug_drx_help, &drx_help);
@@ -25608,7 +25698,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_disassembly_basic_block_as_text_json_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disasm_basic_block_cd, "pdbJ", RZ_OUTPUT_MODE_STANDARD, rz_cmd_disassembly_basic_block_as_text_json_handler, &cmd_disassembly_basic_block_as_text_json_help);
 	rz_warn_if_fail(cmd_disassembly_basic_block_as_text_json_cd);
 
-	RzCmdDesc *cmd_comments_in_n_instructions_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_print_disassembly_cd, "pdC", rz_cmd_comments_in_n_instructions_handler, &cmd_comments_in_n_instructions_help);
+	RzCmdDesc *cmd_comments_in_n_instructions_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdC", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_comments_in_n_instructions_handler, &cmd_comments_in_n_instructions_help);
 	rz_warn_if_fail(cmd_comments_in_n_instructions_cd);
 
 	RzCmdDesc *cmd_disassembly_n_instructions_with_flow_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pde", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_QUIETEST, rz_cmd_disassembly_n_instructions_with_flow_handler, &cmd_disassembly_n_instructions_with_flow_help);
@@ -25616,7 +25706,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *cmd_disasm_func_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_print_disassembly_cd, "pdf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassembly_function_handler, &cmd_disassembly_function_help, &cmd_disasm_func_help);
 	rz_warn_if_fail(cmd_disasm_func_cd);
-	RzCmdDesc *cmd_disassembly_function_summary_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_disasm_func_cd, "pdfs", rz_cmd_disassembly_function_summary_handler, &cmd_disassembly_function_summary_help);
+	RzCmdDesc *cmd_disassembly_function_summary_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disasm_func_cd, "pdfs", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassembly_function_summary_handler, &cmd_disassembly_function_summary_help);
 	rz_warn_if_fail(cmd_disassembly_function_summary_cd);
 
 	RzCmdDesc *cmd_disassembly_n_instrs_as_text_json_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdJ", RZ_OUTPUT_MODE_STANDARD, rz_cmd_disassembly_n_instrs_as_text_json_handler, &cmd_disassembly_n_instrs_as_text_json_help);
@@ -25639,12 +25729,12 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_disassemble_recursively_no_function_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdR", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_recursively_no_function_handler, &cmd_disassemble_recursively_no_function_help);
 	rz_warn_if_fail(cmd_disassemble_recursively_no_function_cd);
 
-	RzCmdDesc *cmd_disassemble_summarize_cd = rz_cmd_desc_group_new(core->rcmd, cmd_print_disassembly_cd, "pds", rz_cmd_disassemble_summarize_n_bytes_handler, &cmd_disassemble_summarize_n_bytes_help, &cmd_disassemble_summarize_help);
+	RzCmdDesc *cmd_disassemble_summarize_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_print_disassembly_cd, "pds", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_summarize_n_bytes_handler, &cmd_disassemble_summarize_n_bytes_help, &cmd_disassemble_summarize_help);
 	rz_warn_if_fail(cmd_disassemble_summarize_cd);
-	RzCmdDesc *cmd_disassemble_summarize_function_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsf", rz_cmd_disassemble_summarize_function_handler, &cmd_disassemble_summarize_function_help);
+	RzCmdDesc *cmd_disassemble_summarize_function_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_summarize_function_handler, &cmd_disassemble_summarize_function_help);
 	rz_warn_if_fail(cmd_disassemble_summarize_function_cd);
 
-	RzCmdDesc *cmd_disassemble_summarize_block_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsb", rz_cmd_disassemble_summarize_block_handler, &cmd_disassemble_summarize_block_help);
+	RzCmdDesc *cmd_disassemble_summarize_block_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_disassemble_summarize_cd, "pdsb", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassemble_summarize_block_handler, &cmd_disassemble_summarize_block_help);
 	rz_warn_if_fail(cmd_disassemble_summarize_block_cd);
 
 	RzCmdDesc *pf_cd = rz_cmd_desc_group_state_new(core->rcmd, cmd_print_cd, "pf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_cmd_print_format_handler, &cmd_print_format_help, &pf_help);
@@ -25667,7 +25757,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_print_format_named_dot_cd = rz_cmd_desc_argv_state_new(core->rcmd, pf_cd, "pf.", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_cmd_print_format_named_dot_handler, &cmd_print_format_named_dot_help);
 	rz_warn_if_fail(cmd_print_format_named_dot_cd);
 
-	RzCmdDesc *cmd_print_format_named_cd = rz_cmd_desc_argv_new(core->rcmd, pf_cd, "pfn", rz_cmd_print_format_named_handler, &cmd_print_format_named_help);
+	RzCmdDesc *cmd_print_format_named_cd = rz_cmd_desc_argv_state_new(core->rcmd, pf_cd, "pfn", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_print_format_named_handler, &cmd_print_format_named_help);
 	rz_warn_if_fail(cmd_print_format_named_cd);
 
 	RzCmdDesc *cmd_print_format_file_cd = rz_cmd_desc_argv_new(core->rcmd, pf_cd, "pfo", rz_cmd_print_format_file_handler, &cmd_print_format_file_help);
@@ -26322,7 +26412,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *type_enum_c_nl_cd = rz_cmd_desc_argv_new(core->rcmd, te_cd, "ted", rz_type_enum_c_nl_handler, &type_enum_c_nl_help);
 	rz_warn_if_fail(type_enum_c_nl_cd);
 
-	RzCmdDesc *type_enum_find_cd = rz_cmd_desc_argv_new(core->rcmd, te_cd, "tef", rz_type_enum_find_handler, &type_enum_find_help);
+	RzCmdDesc *type_enum_find_cd = rz_cmd_desc_argv_state_new(core->rcmd, te_cd, "tef", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_enum_find_handler, &type_enum_find_help);
 	rz_warn_if_fail(type_enum_find_cd);
 
 	RzCmdDesc *tf_cd = rz_cmd_desc_group_modes_new(core->rcmd, t_cd, "tf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_list_function_handler, &type_list_function_help, &tf_help);
@@ -26352,12 +26442,12 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *type_open_sdb_cd = rz_cmd_desc_argv_new(core->rcmd, to_cd, "tos", rz_type_open_sdb_handler, &type_open_sdb_help);
 	rz_warn_if_fail(type_open_sdb_cd);
 
-	RzCmdDesc *tp_cd = rz_cmd_desc_group_new(core->rcmd, t_cd, "tp", rz_type_print_handler, &type_print_help, &tp_help);
+	RzCmdDesc *tp_cd = rz_cmd_desc_group_modes_new(core->rcmd, t_cd, "tp", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_print_handler, &type_print_help, &tp_help);
 	rz_warn_if_fail(tp_cd);
-	RzCmdDesc *type_print_value_cd = rz_cmd_desc_argv_new(core->rcmd, tp_cd, "tpv", rz_type_print_value_handler, &type_print_value_help);
+	RzCmdDesc *type_print_value_cd = rz_cmd_desc_argv_modes_new(core->rcmd, tp_cd, "tpv", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_print_value_handler, &type_print_value_help);
 	rz_warn_if_fail(type_print_value_cd);
 
-	RzCmdDesc *type_print_hexstring_cd = rz_cmd_desc_argv_new(core->rcmd, tp_cd, "tpx", rz_type_print_hexstring_handler, &type_print_hexstring_help);
+	RzCmdDesc *type_print_hexstring_cd = rz_cmd_desc_argv_modes_new(core->rcmd, tp_cd, "tpx", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_print_hexstring_handler, &type_print_hexstring_help);
 	rz_warn_if_fail(type_print_hexstring_cd);
 
 	RzCmdDesc *type_rename_cd = rz_cmd_desc_argv_new(core->rcmd, t_cd, "tr", rz_type_rename_handler, &type_rename_help);
@@ -26384,15 +26474,15 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *type_union_c_nl_cd = rz_cmd_desc_argv_new(core->rcmd, tu_cd, "tud", rz_type_union_c_nl_handler, &type_union_c_nl_help);
 	rz_warn_if_fail(type_union_c_nl_cd);
 
-	RzCmdDesc *tx_cd = rz_cmd_desc_group_new(core->rcmd, t_cd, "tx", rz_type_xrefs_list_handler, &type_xrefs_list_help, &tx_help);
+	RzCmdDesc *tx_cd = rz_cmd_desc_group_state_new(core->rcmd, t_cd, "tx", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_xrefs_list_handler, &type_xrefs_list_help, &tx_help);
 	rz_warn_if_fail(tx_cd);
-	RzCmdDesc *type_xrefs_function_cd = rz_cmd_desc_argv_new(core->rcmd, tx_cd, "txf", rz_type_xrefs_function_handler, &type_xrefs_function_help);
+	RzCmdDesc *type_xrefs_function_cd = rz_cmd_desc_argv_state_new(core->rcmd, tx_cd, "txf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_xrefs_function_handler, &type_xrefs_function_help);
 	rz_warn_if_fail(type_xrefs_function_cd);
 
 	RzCmdDesc *type_xrefs_graph_cd = rz_cmd_desc_argv_new(core->rcmd, tx_cd, "txg", rz_type_xrefs_graph_handler, &type_xrefs_graph_help);
 	rz_warn_if_fail(type_xrefs_graph_cd);
 
-	RzCmdDesc *type_xrefs_list_all_cd = rz_cmd_desc_argv_new(core->rcmd, tx_cd, "txl", rz_type_xrefs_list_all_handler, &type_xrefs_list_all_help);
+	RzCmdDesc *type_xrefs_list_all_cd = rz_cmd_desc_argv_state_new(core->rcmd, tx_cd, "txl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_type_xrefs_list_all_handler, &type_xrefs_list_all_help);
 	rz_warn_if_fail(type_xrefs_list_all_cd);
 
 	RzCmdDesc *tk_cd = rz_cmd_desc_group_new(core->rcmd, t_cd, "tk", rz_type_typeclass_handler, &type_typeclass_help, &tk_help);

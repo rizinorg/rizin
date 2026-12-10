@@ -46,6 +46,17 @@ ad "adrp x0, 0x11341000" e07fff90 0x12345678
 ad "adrp x0, 0x18343000" e0ff02d0 0x12345678
 a "add x0, x1, x2" 2000028b
 a "add x0, xzr, x30" e0031e8b
+a "add x15, x15, 1" ef050091
+a "cmp x15, x16" ff0110eb
+a "eor x15, x15, 3" ef0540d2
+a "eor x15, x15, x16" ef0110ca
+a "str x15, [x15, 8]" ef8100f8
+a "b 0x3e0" f8000014
+a "blr x15" e0013fd6
+a "b.lt -0x10" 8bffff54
+a "b.lt 0x10" 8b000054
+a "adr x15, 0x10" 8f000030
+a "svc 0x80" 011000d4
 a "b 0x0" 00000014
 a "b ." 00000014
 a "b 0x7efd4" f5fb0114
@@ -621,6 +632,12 @@ d "mov x1, -0x12300000001" 6124c092 0x0 (set x1 (bv 64 0xfffffedcffffffff))
 d "mov w1, -0x1230001" 6124a012 0x0 (set x1 (cast 64 false (bv 32 0xfedcffff)))
 d "mov x1, 0x2a" 410580d2 0x0 (set x1 (bv 64 0x2a))
 d "mov w1, 0x2a" 41058052 0x0 (set x1 (cast 64 false (bv 32 0x2a)))
+d "mov x1, 9" 210180d2 0x0 (set x1 (bv 64 0x9))
+d "mov x9, 0xa" 490180d2 0x0 (set x9 (bv 64 0xa))
+d "mov w1, 9" 21018052 0x0 (set x1 (cast 64 false (bv 32 0x9)))
+d "mov w9, 0xa" 49018052 0x0 (set x9 (cast 64 false (bv 32 0xa)))
+d "mov x1, 0x90000" 2101a0d2 0x0 (set x1 (bv 64 0x90000))
+d "mov x1, 0xa0000" 4101a0d2 0x0 (set x1 (bv 64 0xa0000))
 
 d "mov x2, x3" e20303aa 0x0 (set x2 (var x3))
 d "mov w2, w3" e203032a 0x0 (set x2 (cast 64 false (cast 32 false (var x3))))

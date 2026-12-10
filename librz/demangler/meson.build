@@ -6,6 +6,7 @@ demangler_plugins_list = [
   'cpp',
   'rust',
   'dlang',
+  'swift',
 ]
 
 demangler_plugins = {

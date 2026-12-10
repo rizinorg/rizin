@@ -75,12 +75,18 @@ commands:
     - name: "/ad/"
       summary: "Search for regex instruction 'ins1' followed by regex 'ins2'"
       cname: cmd_search_assemble_d_slash
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
       args:
         - name: "ins1;ins2"
           type: RZ_CMD_ARG_TYPE_STRING
     - name: "/ad/a"
       summary: "Search for every byte instruction that matches regexp 'instr'"
       cname: cmd_search_assemble_d_slasha
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
       args:
         - name: "instr"
           type: RZ_CMD_ARG_TYPE_STRING
@@ -108,9 +114,14 @@ commands:
       - name: "/afl"
         summary: "Search for instruction of specific family. List mode."
         cname: cmd_search_assemble_fl
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
         args:
           - name: "family"
             type: RZ_CMD_ARG_TYPE_STRING
+            optional: true
     - name: "/ai"
       summary: "Find all the instructions using that immediate (in range)"
       cname: cmd_search_assemble_i
@@ -164,6 +175,10 @@ commands:
       - name: "/asl"
         summary: "Search for syscalls (See /at swi and /af priv). List mode."
         cname: cmd_search_assemble_sl
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
         args:
           - name: "type"
             optional: true
@@ -184,6 +199,10 @@ commands:
       - name: "/atl"
         summary: "Search for instructions of given type. List mode."
         cname: cmd_search_assemble_tl
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
         args:
           - name: "type"
             optional: true
@@ -292,6 +311,7 @@ commands:
             - "ecc"
             - "safecurves"
             - "x509"
+            - "constants"
       details:
         - name: Types
           entries:
@@ -313,8 +333,23 @@ commands:
               comment: "Searches for DER/BER encoded SafeCurves keys (see RFC 8410)."
             - text: x509
               comment: "Searches for DER/BER encoded X.509 certificates."
+            - text: constants
+              comment: "Searches for known cryptographic constants (elliptic curve orders, S-boxes, hash tables)."
   - name: "/C"
     summary: Search, List, Query for COP Gadgets
+    details:
+      - name: Examples
+        entries:
+          - text: "/C"
+            comment: "List call-terminated gadgets in the search range"
+          - text: "/Cq \"pop rdi\""
+            comment: "Filter x86-64 gadgets by instruction text; print one line per gadget"
+          - text: "/C/q \"pop r(di|si)\""
+            comment: "Match x86-64 pop rdi or pop rsi using a regular expression"
+          - text: "/Cj \"pop rdi\""
+            comment: "Print matching x86-64 gadgets as JSON"
+          - text: "/C-"
+            comment: "Clear the gadget cache before searching modified bytes"
     subcommands:
       - name: "/C"
         cname: cmd_info_cop_gadget
@@ -483,6 +518,19 @@ commands:
             comment: "Number of bytes to read from the <file>."
   - name: "/J"
     summary: Search, List, Query for JOP Gadgets
+    details:
+      - name: Examples
+        entries:
+          - text: "/J"
+            comment: "List jump-terminated gadgets in the search range"
+          - text: "/Jq \"pop rdi\""
+            comment: "Filter x86-64 gadgets by instruction text; print one line per gadget"
+          - text: "/J/q \"pop r(di|si)\""
+            comment: "Match x86-64 pop rdi or pop rsi using a regular expression"
+          - text: "/Jj \"pop rdi\""
+            comment: "Print matching x86-64 gadgets as JSON"
+          - text: "/J-"
+            comment: "Clear the gadget cache before searching modified bytes"
     subcommands:
       - name: "/J"
         cname: cmd_info_jop_gadget
@@ -711,6 +759,9 @@ commands:
     - name: "/r"
       summary: Reference search.
       cname: cmd_search_reference
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
       args:
         - name: address
           type: RZ_CMD_ARG_TYPE_STRING
@@ -737,6 +788,19 @@ commands:
 
   - name: "/R"
     summary: Search, List, Query for ROP Gadgets
+    details:
+      - name: Examples
+        entries:
+          - text: "/R"
+            comment: "List return-terminated gadgets in the search range"
+          - text: "/Rq \"pop rdi\""
+            comment: "Filter x86-64 gadgets by instruction text; print one line per gadget"
+          - text: "/R/q \"pop r(di|si)\""
+            comment: "Match x86-64 pop rdi or pop rsi using a regular expression"
+          - text: "/Rj \"pop rdi\""
+            comment: "Print matching x86-64 gadgets as JSON"
+          - text: "/R-"
+            comment: "Clear the gadget cache before searching modified bytes"
     subcommands:
       - name: "/R"
         cname: cmd_info_rop_gadget

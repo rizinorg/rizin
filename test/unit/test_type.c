@@ -2046,6 +2046,38 @@ bool test_callable_unspecified_parameters(void) {
 	mu_end;
 }
 
+static void arg_suffix_cb(RzStrBuf *sb, const RzCallableArg *arg, void *user) {
+	int *calls = user;
+	(*calls)++;
+	rz_strbuf_appendf(sb, " @ %s", arg->name ? arg->name : "?");
+}
+
+bool test_callable_as_string_with_suffix(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+
+	RzCallable *callable = rz_type_func_new(typedb, "f", rz_type_identifier_of_base_type_str(typedb, "int"));
+	RzType *type = rz_type_array_of_base_type_str(typedb, "char", 4);
+	rz_type_callable_arg_add(callable, rz_type_callable_arg_new(typedb, "a", type));
+	type = rz_type_identifier_of_base_type_str(typedb, "void *");
+	rz_type_callable_arg_add(callable, rz_type_callable_arg_new(typedb, "p", type));
+	callable->has_unspecified_parameters = true;
+
+	int calls = 0;
+	mu_assert_streq_free(rz_type_callable_as_string_with_suffix(typedb, callable, arg_suffix_cb, &calls),
+		"int f(char a[4] @ a, void * p @ p, ...)", "suffix after each argument, before the varargs");
+	mu_assert_eq(calls, 2, "called once per argument");
+	mu_assert_streq_free(rz_type_callable_as_string_with_suffix(typedb, callable, NULL, NULL),
+		"int f(char a[4], void * p, ...)", "no suffix");
+	mu_assert_streq_free(rz_type_callable_as_string(typedb, callable),
+		"int f(char a[4], void * p, ...)", "same as without a callback");
+
+	rz_type_callable_free(callable);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 static bool test_type_format_to_c_declaration_struct(void) {
 	char *s = rz_type_format_to_c_declaration("rgba", "x1x1x1x1 r g b a", NULL);
 	mu_assert_streq_free(s,
@@ -2119,13 +2151,171 @@ static bool test_type_format_to_c_declaration_registers_base_type(void) {
 	mu_end;
 }
 
+static bool test_typedef_parse_error_and_multi_declarator(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+
+	char *error_msg = NULL;
+	int r = rz_type_parse_string(typedb, "typedef int my_base_t;\ntypedef my_base_t my_dup_t;\n", &error_msg);
+	mu_assert_eq(r, 0, "initial typedefs parsed");
+	mu_assert_null(error_msg, "no error on initial typedefs");
+
+	// Duplicate typedef targeting an existing typedef (exercises c_parser_get_typedef + c_parser_new_typedef failure)
+	r = rz_type_parse_string(typedb, "typedef my_base_t my_dup_t;\n", &error_msg);
+	mu_assert_neq(r, 0, "duplicate typedef should fail");
+	free(error_msg);
+	error_msg = NULL;
+
+	// Multi-declarator typedef (exercises releasing previous ParserTypePair across iterations)
+	r = rz_type_parse_string(typedb, "typedef int my_multi_a, my_multi_b;\n", &error_msg);
+	mu_assert_eq(r, 0, "multi-declarator typedef parsed");
+	mu_assert_null(error_msg, "no error on multi-declarator typedef");
+	mu_assert_notnull(rz_type_db_get_base_type(typedb, "my_multi_a"), "first declarator registered");
+	mu_assert_notnull(rz_type_db_get_base_type(typedb, "my_multi_b"), "second declarator registered");
+
+	// Multi-declarator typedef failing on the second declarator (exercises cleanup of last_typedef on error)
+	r = rz_type_parse_string(typedb, "typedef int my_multi_c, my_multi_a;\n", &error_msg);
+	mu_assert_neq(r, 0, "multi-declarator duplicate typedef should fail");
+	free(error_msg);
+	error_msg = NULL;
+
+	// Malformed typedef declarator (exercises parse_type_declarator_node failure cleanup)
+	r = rz_type_parse_string(typedb, "typedef int my_bad_fn(int)(int);\n", &error_msg);
+	mu_assert_neq(r, 0, "malformed typedef declarator should fail");
+	free(error_msg);
+	error_msg = NULL;
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_c_highlight(void) {
+	const char *source = "/* caf\xc3\xa9 */\n"
+			     "typedef unsigned long size_t;\n"
+			     "struct Point { const char *name; size_t count; int (*callback)(int); };\n"
+			     "enum Mode { READ = 1, WRITE = 0x20 };\n"
+			     "int process(const struct Point *p);\n";
+	RzAnnotatedCode *code = rz_type_c_highlight(source);
+	mu_assert_notnull(code, "C annotations");
+	mu_assert_streq(code->code, source, "source is preserved");
+	const struct {
+		const char *text;
+		RSyntaxHighlightType type;
+	} expected[] = {
+		{ "/* caf\xc3\xa9 */", RZ_SYNTAX_HIGHLIGHT_TYPE_COMMENT },
+		{ "typedef", RZ_SYNTAX_HIGHLIGHT_TYPE_KEYWORD },
+		{ "unsigned long", RZ_SYNTAX_HIGHLIGHT_TYPE_DATATYPE },
+		{ "struct", RZ_SYNTAX_HIGHLIGHT_TYPE_KEYWORD },
+		{ "const", RZ_SYNTAX_HIGHLIGHT_TYPE_KEYWORD },
+		{ "char", RZ_SYNTAX_HIGHLIGHT_TYPE_DATATYPE },
+		{ "callback", RZ_SYNTAX_HIGHLIGHT_TYPE_FUNCTION_NAME },
+		{ "enum", RZ_SYNTAX_HIGHLIGHT_TYPE_KEYWORD },
+		{ "READ", RZ_SYNTAX_HIGHLIGHT_TYPE_CONSTANT_VARIABLE },
+		{ "0x20", RZ_SYNTAX_HIGHLIGHT_TYPE_CONSTANT_VARIABLE },
+		{ "process", RZ_SYNTAX_HIGHLIGHT_TYPE_FUNCTION_NAME },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expected); i++) {
+		size_t start = strstr(source, expected[i].text) - source;
+		size_t end = start + strlen(expected[i].text);
+		bool found = false;
+		RzCodeAnnotation *annotation;
+		rz_vector_foreach (&code->annotations, annotation) {
+			if (annotation->start == start && annotation->end == end &&
+				annotation->syntax_highlight.type == expected[i].type) {
+				found = true;
+				break;
+			}
+		}
+		mu_assert_true(found, expected[i].text);
+	}
+	size_t previous_end = 0;
+	RzCodeAnnotation *annotation;
+	rz_vector_foreach (&code->annotations, annotation) {
+		mu_assert_eq(annotation->type, RZ_CODE_ANNOTATION_TYPE_SYNTAX_HIGHLIGHT, "syntax annotation");
+		mu_assert_true(annotation->start >= previous_end, "sorted, non-overlapping spans");
+		mu_assert_true(annotation->end > annotation->start, "non-empty span");
+		mu_assert_true(annotation->end <= strlen(source), "span within source");
+		previous_end = annotation->end;
+	}
+	rz_annotated_code_free(code);
+
+	const char *fragments[] = { "", " \n", "int *", "struct Broken { int member;", "/* unfinished" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(fragments); i++) {
+		code = rz_type_c_highlight(fragments[i]);
+		mu_assert_notnull(code, "partial C annotations");
+		mu_assert_streq(code->code, fragments[i], "partial source is preserved");
+		if (i < 2) {
+			mu_assert_true(rz_vector_empty(&code->annotations), "empty source has no highlights");
+		}
+		rz_annotated_code_free(code);
+	}
+	mu_end;
+}
+
+static bool test_atomic_is_void_typedef(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "windows");
+
+	char *err = NULL;
+	RzType *t_void = rz_type_parse_string_single(typedb->parser, "void", &err);
+	RzType *t_win_void = rz_type_parse_string_single(typedb->parser, "VOID", &err);
+	RzType *t_void_ptr = rz_type_parse_string_single(typedb->parser, "void *", &err);
+	RzType *t_pvoid = rz_type_parse_string_single(typedb->parser, "PVOID", &err);
+	RzType *t_int = rz_type_parse_string_single(typedb->parser, "int", &err);
+	RzType *t_unknown = rz_type_parse_string_single(typedb->parser, "UnknownVoidAlias", &err);
+	mu_assert_notnull(t_void, "parse void");
+	mu_assert_notnull(t_win_void, "parse VOID");
+	mu_assert_notnull(t_void_ptr, "parse void *");
+	mu_assert_notnull(t_pvoid, "parse PVOID");
+	mu_assert_notnull(t_int, "parse int");
+	mu_assert_notnull(t_unknown, "parse UnknownVoidAlias");
+
+	// Direct void works with and without typedb
+	mu_assert_true(rz_type_atomic_is_void(typedb, t_void), "void is void");
+	mu_assert_true(rz_type_atomic_is_void(NULL, t_void), "void is void without typedb");
+	// Windows VOID typedef resolves to void when typedb is provided
+	mu_assert_true(rz_type_atomic_is_void(typedb, t_win_void), "VOID typedef is void");
+	mu_assert_false(rz_type_atomic_is_void(NULL, t_win_void), "VOID without typedb is not void");
+	// Pointers to void, non-void types, and unknown identifiers are not atomic void
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_void_ptr), "void * is not atomic void");
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_pvoid), "PVOID is not atomic void");
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_int), "int is not atomic void");
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_unknown), "unknown identifier is not void");
+
+	// Cyclic typedef does not infinite-loop and returns false
+	RzBaseType *cyc = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
+	cyc->name = rz_str_dup("VoidCycle");
+	cyc->type = RZ_NEW0(RzType);
+	cyc->type->kind = RZ_TYPE_KIND_IDENTIFIER;
+	cyc->type->identifier.name = rz_str_dup("VoidCycle");
+	rz_type_db_save_base_type(typedb, cyc);
+	RzType *t_cyc = rz_type_identifier_of_base_type(typedb, cyc, false);
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_cyc), "cyclic typedef is not void");
+
+	rz_type_free(t_cyc);
+	rz_type_free(t_unknown);
+	rz_type_free(t_int);
+	rz_type_free(t_pvoid);
+	rz_type_free(t_void_ptr);
+	rz_type_free(t_win_void);
+	rz_type_free(t_void);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_c_highlight);
+	mu_run_test(test_atomic_is_void_typedef);
 	mu_run_test(test_type_format_to_c_declaration_struct);
 	mu_run_test(test_type_format_to_c_declaration_union);
 	mu_run_test(test_type_format_to_c_declaration_pointers_and_strings);
 	mu_run_test(test_type_format_to_c_declaration_array);
 	mu_run_test(test_type_format_to_c_declaration_invalid);
 	mu_run_test(test_type_format_to_c_declaration_registers_base_type);
+	mu_run_test(test_typedef_parse_error_and_multi_declarator);
 	mu_run_test(test_types_get_base_type_struct);
 	mu_run_test(test_types_get_base_type_union);
 	mu_run_test(test_types_get_base_type_enum);
@@ -2160,6 +2350,7 @@ int all_tests() {
 	mu_run_test(test_offset_by_path_struct);
 	mu_run_test(test_offset_by_path_array);
 	mu_run_test(test_callable_unspecified_parameters);
+	mu_run_test(test_callable_as_string_with_suffix);
 	return tests_passed != tests_run;
 }
 

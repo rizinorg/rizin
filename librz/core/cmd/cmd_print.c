@@ -1168,73 +1168,20 @@ static bool print_operation_transform(RzCore *core, RzCoreWriteOp op, RZ_NULLABL
 	return true;
 }
 
-static void handle_entropy(RzCore *core, const char *name, const ut8 *block, int len) {
-	RzHashSize digest_size = 0;
-	ut8 *digest = rz_hash_cfg_calculate_small_block(core->hash, name, block, len, &digest_size);
-	if (!digest) {
-		return;
-	}
-	double entropy = rz_read_be_double(digest);
-	rz_cons_printf(core->cons, "%f\n", entropy);
-	free(digest);
-}
-
-static void handle_temperature(RzCore *core, const char *name, const ut8 *block, int len) {
-	RzHashSize digest_size = 0;
-	ut8 *digest = rz_hash_cfg_calculate_small_block(core->hash, name, block, len, &digest_size);
-	if (!digest) {
-		return;
-	}
-	double temperature = rz_read_be_double(digest);
-	rz_cons_printf(core->cons, "%f\n", temperature);
-	free(digest);
-}
-
-static void handle_ssdeep(RzCore *core, const char *name, const ut8 *block, int len) {
-	RzHashSize digest_size = 0;
-	char *digest = (char *)rz_hash_cfg_calculate_small_block(core->hash, name, block, len, &digest_size);
-	if (!digest) {
-		return;
-	}
-	rz_cons_printf(core->cons, "%s\n", digest);
-	free(digest);
-}
-
-static inline void hexprint(RzCons *cons, const ut8 *data, int len) {
-	if (!data || len < 1) {
-		return;
-	}
-	for (int i = 0; i < len; i++) {
-		rz_cons_printf(cons, "%02x", data[i]);
-	}
-	rz_cons_newline(cons);
-}
-
-static void handle_hash_cfg(RzCore *core, const char *name, const ut8 *block, int len) {
-	RzHashSize digest_size = 0;
-	ut8 *digest = rz_hash_cfg_calculate_small_block(core->hash, name, block, len, &digest_size);
-	hexprint(core->cons, digest, digest_size);
-	free(digest);
-}
-
 RZ_IPI RzCmdStatus rz_cmd_print_hash_cfg_handler(RzCore *core, int argc, const char **argv) {
 	const RzHashPlugin *plugin = rz_hash_plugin_by_name(core->hash, argv[1]);
 
 	if (!plugin) {
-		RZ_LOG_ERROR("algorithm '%s' does not exists\n", argv[1]);
+		RZ_LOG_ERROR("algorithm '%s' does not exist\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	if (!strncmp(plugin->name, "entropy", strlen("entropy"))) {
-		handle_entropy(core, plugin->name, core->block, core->blocksize);
-	} else if (!strncmp(plugin->name, "temperature", strlen("temperature"))) {
-		handle_temperature(core, plugin->name, core->block, core->blocksize);
-	} else if (!strcmp(plugin->name, "ssdeep")) {
-		handle_ssdeep(core, plugin->name, core->block, core->blocksize);
-	} else {
-		handle_hash_cfg(core, plugin->name, core->block, core->blocksize);
+	char *result = rz_hash_cfg_calculate_small_block_string(core->hash, plugin->name, core->block, core->blocksize, NULL, false);
+	if (!result) {
+		return RZ_CMD_STATUS_ERROR;
 	}
-
+	rz_cons_println(core->cons, result);
+	free(result);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -1303,18 +1250,27 @@ static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *bu
 	}
 }
 
-static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, ut8 *saved_arena, char p_type, bool fromHere) {
+/**
+ * \brief Address of the first block printed by `pdr.` and `pir.`: the block holding the seek
+ *
+ * The blocks of \p f must be sorted by address, so that the lowest block holding the seek wins.
+ */
+static ut64 recursive_print_start(RzCore *core, RzAnalysisFunction *f) {
+	void **it;
+	rz_pvector_foreach (f->bbs, it) {
+		RzAnalysisBlock *b = *it;
+		if (rz_analysis_block_contains(b, core->offset)) {
+			return b->addr;
+		}
+	}
+	return core->offset;
+}
+
+static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, ut8 *saved_arena, char p_type) {
 	bool show_flags = rz_config_get_i(core->config, "asm.flags");
 	const bool orig_bb_middle = rz_config_get_b(core->config, "asm.bb.middle");
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	rz_analysis_set_gp(core->analysis, saved_gp);
-	if (fromHere) {
-		if (b->addr < core->offset) {
-			core->cons->null = true;
-		} else {
-			core->cons->null = false;
-		}
-	}
 	if (emu) {
 		if (b->parent_reg_arena) {
 			ut64 gp;
@@ -1506,6 +1462,7 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 	rz_config_set_b(core->config, "asm.bb.middle", false);
 
 	rz_pvector_sort(f->bbs, (RzPVectorComparator)bbcmp, NULL);
+	const ut64 start = fromHere ? recursive_print_start(core, f) : 0;
 
 	RzAnalysisBlock *b;
 	void **iter;
@@ -1515,12 +1472,8 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
-			if (fromHere) {
-				if (b->addr < core->offset) {
-					core->cons->null = true;
-				} else {
-					core->cons->null = false;
-				}
+			if (b->addr < start) {
+				continue;
 			}
 			ut8 *buf = malloc(b->size);
 			if (!buf) {
@@ -1544,10 +1497,14 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 
+		const int orig_null = core->cons->null;
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
-			pr_bb(core, f, b, emu, saved_gp, saved_arena, 'I', fromHere);
+			// the earlier blocks still run muted to hand their emulation state on
+			core->cons->null = orig_null || b->addr < start;
+			pr_bb(core, f, b, emu, saved_gp, saved_arena, 'I');
 		}
+		core->cons->null = orig_null;
 		if (emu) {
 			rz_analysis_set_gp(core->analysis, saved_gp);
 			if (saved_arena) {
@@ -2162,7 +2119,7 @@ RZ_API void rz_print_offset_sg(RzPrint *p, ut64 off, int invert, int offseg, int
 		if (offseg) {
 			ut32 s, a;
 			a = off & 0xffff;
-			s = ((off - a) >> seggrn) & 0xffff;
+			s = seggrn >= 0 && seggrn < 64 ? ((off - a) >> seggrn) & 0xffff : 0;
 			if (offdec) {
 				snprintf(space, sizeof(space), "%d:%d", s, a);
 				rz_cons_printf(p->cons, "%s%s%9s%s", k, inv, space, reset);
@@ -2215,7 +2172,7 @@ RZ_API void rz_print_offset_sg(RzPrint *p, ut64 off, int invert, int offseg, int
 		if (offseg) {
 			ut32 s, a;
 			a = off & 0xffff;
-			s = (off - a) >> seggrn;
+			s = seggrn >= 0 && seggrn < 64 ? (off - a) >> seggrn : 0;
 			if (offdec) {
 				snprintf(space, sizeof(space), "%d:%d", s & 0xffff, a & 0xffff);
 				rz_cons_printf(p->cons, "%9s%s", space, reset);
@@ -2488,7 +2445,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_function_handler(RzCore *core, int argc, con
 RZ_IPI RzCmdStatus rz_print_hexdump_hexii_handler(RzCore *core, int argc, const char **argv) {
 	core->print->show_offset = rz_config_get_i(core->config, "hex.offset");
 	rz_print_hexii(core->print, core->offset, core->block,
-		(int)core->blocksize, rz_config_get_i(core->config, "hex.cols"));
+		(int)core->blocksize, core->print->cols);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -2749,7 +2706,13 @@ static void disassembly_as_table(RzTable *t, RzCore *core, ut64 addr, int n_inst
 }
 
 static bool core_disassembly(RzCore *core, int n_bytes, int n_instrs, RzCmdStateOutput *state, bool cbytes) {
+	bool backward = n_instrs < 0 || n_bytes < 0;
 	ut64 offset = rz_core_backward_offset(core, core->offset, &n_instrs, &n_bytes);
+	if (backward && !n_instrs && (offset == core->offset || !n_bytes)) {
+		rz_cmd_state_output_array_start(state);
+		rz_cmd_state_output_array_end(state);
+		return true;
+	}
 
 	if (state->mode == RZ_OUTPUT_MODE_JSON && n_instrs > 0) {
 		// read from io as the ops need it, so neither the block size nor a
@@ -2778,15 +2741,17 @@ static bool core_disassembly(RzCore *core, int n_bytes, int n_instrs, RzCmdState
 		.cbytes = cbytes,
 	};
 
-	ut8 *buf = RZ_NEWS0(ut8, n_bytes + 1);
+	size_t size = (size_t)n_bytes + 1;
+	ut8 *buf = malloc(size);
 	if (!buf) {
 		RZ_LOG_ERROR("Failed to allocate memory\n");
 		return false;
 	}
-	if (!rz_io_read_at_mapped(core->io, offset, buf, n_bytes + 1)) {
+	memset(buf, cbytes ? 0 : core->io->Oxff, size);
+	if (!rz_io_read_at_mapped(core->io, offset, buf, size)) {
 		// Even with an error, keep on disassembling as at least some data may be read successfully
 		// Do not fail the command: the output would be discarded in JSON mode.
-		RZ_LOG_WARN("Failed to read chunk of size 0x%" PFMT64x " at 0x%" PFMT64x " from io.\n", (ut64)(n_bytes + 1), offset);
+		RZ_LOG_WARN("Failed to read chunk of size 0x%" PFMT64x " at 0x%" PFMT64x " from io.\n", (ut64)size, offset);
 	}
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_STANDARD:
@@ -2993,16 +2958,13 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_basic_block_as_text_json_handler(RzCore *c
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_comments_in_n_instructions_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_cmd_comments_in_n_instructions_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	st64 parsed = argc > 1 ? (st64)rz_num_math(core->num, argv[1]) : core->blocksize;
 	if (parsed > ST16_MAX || parsed < ST16_MIN) {
 		RZ_LOG_ERROR("the number of instructions is too big (%d < n_instrs < %d).\n", ST16_MAX, ST16_MIN);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	int n_instrs = parsed;
-	if (rz_core_disasm_pdi(core, n_instrs, 0, 'C') < 0) {
-		return RZ_CMD_STATUS_ERROR;
-	}
+	rz_core_disasm_comments_print(core, (int)parsed, state);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -3124,7 +3086,23 @@ exit:
 	return RZ_CMD_STATUS_ERROR;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassembly_function_summary_handler(RzCore *core, int argc, const char **argv) {
+static RzCmdStatus print_disasm_strings(RzCore *core, RzCorePrintDisasmStringsMode mode, ut64 n_bytes, RzAnalysisFunction *fcn, RzCmdStateOutput *state) {
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		rz_cmd_state_output_array_start(state);
+		bool ret = rz_core_print_disasm_strings_json(core, mode, n_bytes, fcn, state->d.pj);
+		rz_cmd_state_output_array_end(state);
+		return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	}
+	char *string = rz_core_print_disasm_strings(core, mode, n_bytes, fcn);
+	if (!string) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_cons_print(core->cons, string);
+	free(string);
+	return RZ_CMD_STATUS_OK;
+}
+
+RZ_IPI RzCmdStatus rz_cmd_disassembly_function_summary_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	ut32 old_blocksize = core->blocksize;
 	RzAnalysisFunction *function = rz_analysis_get_fcn_in(core->analysis, core->offset, RZ_ANALYSIS_FCN_TYPE_FCN | RZ_ANALYSIS_FCN_TYPE_SYM);
 	if (!function) {
@@ -3134,20 +3112,15 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_function_summary_handler(RzCore *core, int
 	ut32 rs = rz_analysis_function_realsize(function);
 	ut32 fs = rz_analysis_function_linear_size(function);
 	rz_core_block_size(core, RZ_MAX(rs, fs));
-	char *string = rz_core_print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_INST, 0, function);
+	RzCmdStatus status = print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_INST, 0, function, state);
 	rz_core_block_size(core, old_blocksize);
-	if (!string) {
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
 RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instrs_as_text_json_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	ut32 old_blocksize = core->blocksize;
-	ut64 old_offset = core->offset;
 	core->num->value = 0;
 
 	st64 parsed = argc > 1 ? (st64)rz_num_math(core->num, argv[1]) : 0;
@@ -3156,19 +3129,21 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instrs_as_text_json_handler(RzCore *core
 		return RZ_CMD_STATUS_ERROR;
 	}
 	int n_instrs = parsed;
-	if (n_instrs < 0) {
-		ut64 new_offset = old_offset;
-		if (!rz_core_prevop_addr(core, old_offset, -n_instrs, &new_offset)) {
-			new_offset = rz_core_prevop_addr_force(core, old_offset, -n_instrs);
-		}
-		ut32 new_blocksize = new_offset - old_blocksize;
-		if (new_blocksize > old_blocksize) {
-			rz_core_block_size(core, new_blocksize);
-		}
-		rz_core_seek(core, new_offset, true);
-	} else {
-		rz_core_block_read(core);
+	int n_bytes = 0;
+	ut64 offset = rz_core_backward_offset(core, core->offset, &n_instrs, &n_bytes);
+	if (parsed < 0 && !n_instrs) {
+		core->num->value = 0;
+		rz_cons_println(core->cons, "[]");
+		return RZ_CMD_STATUS_OK;
 	}
+	int size = parsed < 0 ? (int)RZ_MIN(core->offset - offset, ST32_MAX) : (int)core->blocksize;
+	ut8 *buf = malloc(size);
+	if (!buf) {
+		RZ_LOG_ERROR("Cannot allocate buffer\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	memset(buf, core->io->Oxff, size);
+	rz_io_read_at_mapped(core->io, offset, buf, size);
 
 	state->mode = RZ_OUTPUT_MODE_JSON;
 
@@ -3176,15 +3151,12 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instrs_as_text_json_handler(RzCore *core
 		core->cons->is_html = false;
 		core->cons->was_html = true;
 	}
+	// A backward listing ends at the original seek.
 	RzCoreDisasmOptions disasm_options = {
-		.cbytes = 1,
+		.cbytes = parsed <= 0,
 	};
-	core->num->value = rz_core_print_disasm(core, core->offset, core->block, core->blocksize, RZ_ABS(n_instrs), state, &disasm_options);
-
-	if (n_instrs < 0) {
-		rz_core_block_size(core, old_blocksize);
-		rz_core_seek(core, old_offset, true);
-	}
+	core->num->value = rz_core_print_disasm(core, offset, buf, size, n_instrs, state, &disasm_options);
+	free(buf);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -3396,35 +3368,42 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 	}
 
 	rz_pvector_sort(f->bbs, (RzPVectorComparator)bbcmp, NULL);
+	const ut64 start = fromHere ? recursive_print_start(core, f) : 0;
 	if (state->mode == RZ_OUTPUT_MODE_JSON) {
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
+			if (b->addr < start) {
+				continue;
+			}
 			ut8 *buf = malloc(b->size);
 			if (!buf) {
 				RZ_LOG_ERROR("cannot allocate %" PFMT64u " byte(s)\n", b->size);
 				return false;
 			}
 			(void)rz_io_read_at_mapped(core->io, b->addr, buf, b->size);
-			rz_core_print_disasm_json(core, b->addr, buf, b->size, 0, state->d.pj);
+			rz_core_print_disasm_json_il(core, b->addr, buf, b->size, 0, state->d.pj);
 			free(buf);
 		}
 	} else {
 		RzReg *rreg = rz_analysis_get_reg(core->analysis);
 		bool asm_lines = rz_config_get_i(core->config, "asm.lines.bb");
 		bool emu = rz_config_get_i(core->config, "asm.emu");
-		ut64 saved_gp = 0;
+		ut64 saved_gp = rz_analysis_get_gp(core->analysis);
 		ut8 *saved_arena = NULL;
 		if (emu) {
-			saved_gp = rz_analysis_get_gp(core->analysis);
 			saved_arena = rz_reg_arena_peek(rreg);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
+		const int orig_null = core->cons->null;
 		rz_pvector_foreach (f->bbs, iter) {
 			b = (RzAnalysisBlock *)*iter;
-			pr_bb(core, f, b, emu, saved_gp, saved_arena, type_print, fromHere);
+			// the earlier blocks still run muted to hand their emulation state on
+			core->cons->null = orig_null || b->addr < start;
+			pr_bb(core, f, b, emu, saved_gp, saved_arena, type_print);
 		}
+		core->cons->null = orig_null;
+		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			rz_analysis_set_gp(core->analysis, saved_gp);
 			if (saved_arena) {
 				rz_reg_arena_poke(rreg, saved_arena);
 				RZ_FREE(saved_arena);
@@ -3511,7 +3490,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_recursively_no_function_handler(RzCore *co
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	if (argc <= 1) {
 		RZ_LOG_ERROR("Invalid argument.\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3520,38 +3499,29 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, in
 	ut64 n_bytes = rz_num_math(core->num, argv[1]);
 	// small patch to reuse rz_core_print_disasm_strings which
 	// needs to be rewritten entirely
-	char *string = rz_core_print_disasm_strings(core, argc > 1 ? RZ_CORE_DISASM_STRINGS_MODE_BYTES : RZ_CORE_DISASM_STRINGS_MODE_INST, n_bytes, NULL);
-	if (!string) {
+	RzCmdStatus status = print_disasm_strings(core, argc > 1 ? RZ_CORE_DISASM_STRINGS_MODE_BYTES : RZ_CORE_DISASM_STRINGS_MODE_INST, n_bytes, NULL, state);
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize bytes %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_function_handler(RzCore *core, int argc, const char **argv) {
-	char *string = rz_core_print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_FUNCTION, 0, NULL);
-	if (!string) {
+RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_function_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzCmdStatus status = print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_FUNCTION, 0, NULL, state);
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize function %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_block_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_block_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	// small patch to reuse rz_core_print_disasm_strings which
 	// needs to be rewritten entirely
-	char *string = rz_core_print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_BLOCK, 0, NULL);
-	if (!string) {
+	RzCmdStatus status = print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_BLOCK, 0, NULL, state);
+	if (status != RZ_CMD_STATUS_OK) {
 		RZ_LOG_ERROR("failed summarize block %" PFMT64x "\n", core->offset);
-		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return RZ_CMD_STATUS_OK;
+	return status;
 }
 
 RZ_IPI RzCmdStatus rz_cmd_base64_encode_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
@@ -5022,7 +4992,21 @@ static CoreBlockRange *calculate_blocks_range(RzCore *core, ut64 from, ut64 to, 
 		rz_list_free(boundaries);
 	}
 	if (nblocks < 1) {
-		brange->nblocks = brange->totalsize / blocksize;
+		ut64 n = brange->totalsize / blocksize;
+		if (!n) {
+			RZ_LOG_ERROR("core: the range of %" PFMT64u " bytes is smaller than a block of %" PFMT64d " bytes\n",
+				brange->totalsize, blocksize);
+			free(brange);
+			return NULL;
+		}
+		// nblocks is an int, a larger count would wrap to 0 or below.
+		if (n > INT_MAX) {
+			RZ_LOG_ERROR("core: the range of %" PFMT64u " bytes holds more than %d blocks of %" PFMT64d " bytes\n",
+				brange->totalsize, INT_MAX, blocksize);
+			free(brange);
+			return NULL;
+		}
+		brange->nblocks = (int)n;
 	} else {
 		blocksize = brange->totalsize / nblocks;
 		brange->nblocks = nblocks;
@@ -5451,6 +5435,11 @@ static RzCmdStatus print_histogram_bytes(RzCore *core, int argc, const char **ar
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *data = calloc(1, brange->nblocks);
+	if (!data) {
+		RZ_LOG_ERROR("core: failed to malloc memory\n");
+		free(brange);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	// Sample one byte at the start of each block (not nblocks contiguous bytes
 	// from core->offset, which for blocksize > 1 rendered only the file's first
 	// bytes; #4431). Byte-by-byte keeps huge/sparse files cheap.
@@ -5526,8 +5515,8 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *data = calloc(1, brange->nblocks);
-	// fp metric values feed the static horizontal ruler via opts->data_f; the
-	// ut8 copy keeps the visual / vertical paths working.
+	// fp metric values feed the static horizontal chart and the visual status
+	// line via opts->data_f; the ut8 copy draws the visual and vertical bars.
 	double *fdata = RZ_NEWS0(double, brange->nblocks);
 	ut8 *tmp = malloc(brange->blocksize);
 	if (!tmp || !fdata || !data) {
@@ -5589,9 +5578,10 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 			free(data);
 			return RZ_CMD_STATUS_ERROR;
 		}
-		opts->value_max = 8;
-		opts->value_precision = 1;
-		opts->data_f = fdata; // visual fp path uses Shannon directly
+		opts->value_min = imin;
+		opts->value_max = imax;
+		opts->value_precision = spec->precision;
+		opts->data_f = fdata;
 		if (print_visual_bytes(core, opts, data, brange) != RZ_CMD_STATUS_OK) {
 			RZ_LOG_ERROR("Cannot generate interactive histogram\n");
 			res = RZ_CMD_STATUS_ERROR;
@@ -6697,17 +6687,31 @@ static int compare_type_formats(const RzTypeFormat *a, const RzTypeFormat *b, RZ
 	return strcmp(a->name, b->name);
 }
 
-RZ_IPI RzCmdStatus rz_cmd_print_format_named_handler(RzCore *core, int argc, const char **argv) {
+static void print_format_named_json(PJ *pj, const char *name, const char *body) {
+	pj_o(pj);
+	pj_ks(pj, "name", name);
+	pj_ks(pj, "format", body);
+	pj_end(pj);
+}
+
+RZ_IPI RzCmdStatus rz_cmd_print_format_named_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	bool json = state->mode == RZ_OUTPUT_MODE_JSON;
 	if (argc < 2) {
 		// List all named formats
 		RzListIter *iter;
 		RzTypeFormat *fmt = NULL;
 		RzList *formats = rz_type_db_format_all(typedb);
 		rz_list_sort(formats, (RzListComparator)compare_type_formats, NULL);
+		rz_cmd_state_output_array_start(state);
 		rz_list_foreach (formats, iter, fmt) {
-			rz_cons_printf(core->cons, "%s \"%s\"\n", fmt->name, fmt->body);
+			if (json) {
+				print_format_named_json(state->d.pj, fmt->name, fmt->body);
+			} else {
+				rz_cons_printf(core->cons, "%s \"%s\"\n", fmt->name, fmt->body);
+			}
 		}
+		rz_cmd_state_output_array_end(state);
 		rz_list_free(formats);
 		return RZ_CMD_STATUS_OK;
 	} else if (argc < 3) {
@@ -6717,10 +6721,18 @@ RZ_IPI RzCmdStatus rz_cmd_print_format_named_handler(RzCore *core, int argc, con
 			RZ_LOG_ERROR("Format with \"%s\" name not found\n", argv[1]);
 			return RZ_CMD_STATUS_ERROR;
 		}
-		rz_cons_printf(core->cons, "%s\n", fmt);
+		if (json) {
+			print_format_named_json(state->d.pj, argv[1], fmt);
+		} else {
+			rz_cons_printf(core->cons, "%s\n", fmt);
+		}
 		return RZ_CMD_STATUS_OK;
 	}
 	rz_type_db_format_set(typedb, argv[1], argv[2]);
+	// a definition in JSON mode prints the new format, not an empty line
+	if (json) {
+		print_format_named_json(state->d.pj, argv[1], argv[2]);
+	}
 	return RZ_CMD_STATUS_OK;
 }
 

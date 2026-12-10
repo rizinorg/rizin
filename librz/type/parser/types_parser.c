@@ -114,8 +114,7 @@ int parse_primitive_type(CParserState *state, TSNode node, const char *text, Par
 		free(real_type);
 		return 0;
 	}
-	if ((*tpair = c_parser_get_typedef(state, real_type))) {
-		(*tpair)->type->identifier.is_const = is_const;
+	if ((*tpair = c_parser_get_typedef(state, real_type, is_const))) {
 		parser_debug(state, "Fetched type alias: \"%s\"\n", real_type);
 		free(real_type);
 		return 0;
@@ -156,8 +155,7 @@ int parse_sized_primitive_type(CParserState *state, TSNode node, const char *tex
 		free(real_type);
 		return 0;
 	}
-	if ((*tpair = c_parser_get_typedef(state, real_type))) {
-		(*tpair)->type->identifier.is_const = is_const;
+	if ((*tpair = c_parser_get_typedef(state, real_type, is_const))) {
 		parser_debug(state, "Fetched type alias: \"%s\"\n", real_type);
 		free(real_type);
 		return 0;
@@ -193,7 +191,7 @@ int parse_sole_type_name(CParserState *state, TSNode node, const char *text, Par
 		return 0;
 	}
 	// After that we search if the type is already presented in the state and is a type alias
-	if ((*tpair = c_parser_get_typedef(state, real_type))) {
+	if ((*tpair = c_parser_get_typedef(state, real_type, is_const))) {
 		parser_debug(state, "Fetched type: \"%s\"\n", real_type);
 		free(real_type);
 		return 0;
@@ -1183,12 +1181,14 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 		node_malformed_error(state, typedef_type, text, "typedef type");
 		return -1;
 	}
+	ParserTypePair *current_typedef = NULL;
+	int result = -1;
 	// Every typedef node could have multiple declarators
 	TSNode typedef_declarator = ts_node_child_by_field_name(node, "declarator", 10);
 	if (ts_node_is_null(typedef_declarator)) {
 		parser_error(state, "ERROR: Typedef should have at least one declarator node!\n");
 		node_malformed_error(state, node, text, "typedef");
-		return -1;
+		goto cleanup;
 	}
 
 	do {
@@ -1197,7 +1197,8 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 		if (parse_type_declarator_node(state, typedef_declarator, text, &type_pair, &typedef_name)) {
 			parser_error(state, "ERROR: parsing typedef declarator\n");
 			node_malformed_error(state, typedef_declarator, text, "typedef declarator");
-			return -1;
+			free(typedef_name);
+			goto cleanup;
 		}
 
 		// Now we form both RzType and RzBaseType to store in the Types database
@@ -1208,7 +1209,8 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 		ParserTypePair *typedef_pair = c_parser_new_typedef(state, typedef_name, base_type_name);
 		if (!typedef_pair) {
 			parser_error(state, "Error forming RzType and RzBaseType pair out of typedef: \"%s\"\n", typedef_name);
-			return -1;
+			free(typedef_name);
+			goto cleanup;
 		}
 		// If parsing successfull completed - we store the state
 		if (typedef_pair) {
@@ -1224,18 +1226,31 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 			}
 		}
 		// FIXME: We should return multiple types at once
-		*tpair = typedef_pair;
+		if (current_typedef) {
+			rz_type_free(current_typedef->type);
+			free(current_typedef);
+		}
+		current_typedef = typedef_pair;
 		// c_parser_new_typedef()/c_parser_base_type_store() copy the name, so the
 		// declarator string extracted above can be released each iteration.
 		free(typedef_name);
 		typedef_declarator = ts_node_next_named_sibling(typedef_declarator);
 	} while (!ts_node_is_null(typedef_declarator) && is_type_declarator(ts_node_type(typedef_declarator)));
 
+	*tpair = current_typedef;
+	current_typedef = NULL;
+	result = 0;
+
+cleanup:
 	// The underlying type pair was only needed to derive the typedef target; its
 	// RzBaseType is owned by the parser state, so drop the wrapper and its RzType.
 	rz_type_free(type_pair->type);
 	free(type_pair);
-	return 0;
+	if (current_typedef) {
+		rz_type_free(current_typedef->type);
+		free(current_typedef);
+	}
+	return result;
 }
 
 // Parses the node that represents just one type

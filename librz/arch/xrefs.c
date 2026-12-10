@@ -104,12 +104,11 @@ static bool set_xref(HtUP *m, RzAnalysisXRef *xref, bool from2to) {
 	return ht_up_update(ht, key2, xref);
 }
 
-// Set a cross reference from FROM to TO.
-RZ_API bool rz_analysis_xrefs_set(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type) {
+static bool analysis_xrefs_set(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type, bool check_io) {
 	if (!analysis || from == to) {
 		return false;
 	}
-	if (analysis->iob.is_valid_offset) {
+	if (check_io && analysis->iob.is_valid_offset) {
 		if (!analysis->iob.is_valid_offset(analysis->iob.io, from, 0)) {
 			return false;
 		}
@@ -134,6 +133,20 @@ RZ_API bool rz_analysis_xrefs_set(RzAnalysis *analysis, ut64 from, ut64 to, RzAn
 		return false;
 	}
 	return true;
+}
+
+/**
+ * \brief Set a cross reference from \p from to \p to without checking IO bounds.
+ *
+ * Used by project deserialization when a project is loaded before IO maps are opened.
+ */
+RZ_IPI bool rz_analysis_xrefs_set_raw(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type) {
+	return analysis_xrefs_set(analysis, from, to, type, false);
+}
+
+// Set a cross reference from FROM to TO.
+RZ_API bool rz_analysis_xrefs_set(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type) {
+	return analysis_xrefs_set(analysis, from, to, type, true);
 }
 
 RZ_API bool rz_analysis_xrefs_deln(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type) {

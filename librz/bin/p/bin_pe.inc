@@ -399,8 +399,7 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 		rz_list_foreach (clr_symbols, iter, sym) {
 			rz_pvector_push(ret, sym);
 		}
-		clr_symbols->length = 0;
-		clr_symbols->head = clr_symbols->tail = NULL;
+		clr_symbols->free = NULL;
 		rz_list_free(clr_symbols);
 	}
 
@@ -570,12 +569,16 @@ static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 
 		// Allocating symbol just so we can have a name for the reloc
 		general_reloc->symbol = RZ_NEW0(RzBinSymbol);
+		if (!general_reloc->symbol) {
+			rz_bin_reloc_free(general_reloc);
+			return ret;
+		}
 		general_reloc->symbol->name = rz_str_newf("pe_%08" PFMT64x, general_reloc->vaddr);
-
-		rz_pvector_push(ret, general_reloc);
+		if (!general_reloc->symbol->name || !rz_pvector_push(ret, general_reloc)) {
+			rz_bin_reloc_free(general_reloc);
+			return ret;
+		}
 	}
-
-	rz_vector_free(bin->relocs);
 
 	return ret;
 }
@@ -630,6 +633,7 @@ static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
 
 		rz_pvector_push(res, br);
 	}
+	PE_(rz_bin_pe_get_clr_resources)(obj, res, &index);
 	return res;
 
 err:
@@ -797,5 +801,6 @@ static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {
 		RZ_LOG_ERROR("Failed to search for strings. Abort.\n");
 		return NULL;
 	}
+	PE_(rz_bin_pe_get_clr_user_strings)(bf->o->bin_obj, strings);
 	return strings;
 }
