@@ -386,6 +386,15 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set(RZ_BORROW RzConfig *cfg, RZ_NONNULL
 	return node;
 }
 
+RZ_API RZ_BORROW RzConfigNode *rz_config_set_init(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name, const char *init_value) {
+	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), NULL);
+	RzConfigNode *node = rz_config_set(cfg, name, init_value);
+	if (node) {
+		node->init_value = init_value;
+	}
+	return node;
+}
+
 /* rz_config_desc takes a RzConfig and a name,
  * rz_config_node_desc takes a RzConfigNode
  * Both set and return node->desc */

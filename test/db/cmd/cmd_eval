@@ -14,6 +14,27 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=e- <key>
+FILE=--
+CMDS=<<EOF
+e log.level  # Should be 3
+e log.level=5
+
+e analysis.fcnprefix=mtd
+e analysis.fcnprefix
+e- analysis.fcnprefix
+e analysis.fcnprefix
+
+e log.level
+EOF
+EXPECT=<<EOF
+3
+mtd
+fcn
+5
+EOF
+RUN
+
 NAME=et
 FILE==
 CMDS=<<EOF
