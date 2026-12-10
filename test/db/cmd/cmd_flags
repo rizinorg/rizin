@@ -552,7 +552,7 @@ network
 env
 threads
 dylib
-["time":[],"fs":[],"stdout":[],"string":[],"process":[],"alloc":[],"network":[],"env":[],"threads":[],"dylib":[]]
+{"time":[],"fs":[],"stdout":[],"string":[],"process":[],"alloc":[],"network":[],"env":[],"threads":[],"dylib":[]}
 time:
 fs:
 stdout:
