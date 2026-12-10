@@ -15,6 +15,12 @@ commands:
       - name: perm
         type: RZ_CMD_ARG_TYPE_STRING
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "o"
+            arg_str: " myfile.exe"
+            comment: Open myfile.exe in read-only mode
   - name: o+
     cname: open_write
     summary: Open <file> in write mode
@@ -27,6 +33,12 @@ commands:
       - name: perm
         type: RZ_CMD_ARG_TYPE_STRING
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "o+"
+            arg_str: " myfile.exe"
+            comment: Open myfile.exe in read-write mode
   - name: ol
     cname: open_list
     summary: List opened files
@@ -63,12 +75,24 @@ commands:
     args:
       - name: file
         type: RZ_CMD_ARG_TYPE_FILE
+    details:
+      - name: Examples
+        entries:
+          - text: "oc"
+            arg_str: " myfile.exe"
+            comment: Close all opened files and open myfile.exe in read-only mode
   - name: oC
     cname: open_malloc
     summary: Open a 'malloc://<len>' file, copying the bytes from current offset
     args:
       - name: len
         type: RZ_CMD_ARG_TYPE_RZNUM
+    details:
+      - name: Examples
+        entries:
+          - text: "oC"
+            arg_str: " 100"
+            comment: Open malloc://100 with a copy of 100 bytes from the current offset
   - name: "on"
     summary: Open files without parsing binary info
     subcommands:
@@ -84,6 +108,12 @@ commands:
           - name: perm
             type: RZ_CMD_ARG_TYPE_STRING
             optional: true
+        details:
+          - name: Examples
+            entries:
+              - text: "on"
+                arg_str: " firmware.bin 0x1000 r--"
+                comment: Map firmware.bin read-only at 0x1000 without parsing binary info
       - name: on+
         cname: open_nobin_write
         summary: Open <file> in write mode, without parsing binary info
@@ -106,6 +136,12 @@ commands:
           - name: fd
             type: RZ_CMD_ARG_TYPE_NUM
             optional: true
+        details:
+          - name: Examples
+            entries:
+              - text: "oo"
+                arg_str: " 3"
+                comment: Reopen the file with file descriptor 3
       - name: oo+
         cname: reopen_write
         summary: Reopen current file or file <fd> in write mode
@@ -113,6 +149,12 @@ commands:
           - name: fd
             type: RZ_CMD_ARG_TYPE_NUM
             optional: true
+        details:
+          - name: Examples
+            entries:
+              - text: "oo+"
+                arg_str: " 3"
+                comment: Reopen the file with file descriptor 3 in read-write mode
       - name: oob
         cname: reopen_binary
         summary: Reopen current file and reload binary information
@@ -150,6 +192,12 @@ commands:
             args:
               - name: rz-run-directives
                 type: RZ_CMD_ARG_TYPE_STRING
+            details:
+              - name: Examples
+                entries:
+                  - text: "oodr"
+                    arg_str: " stdin=myfile.txt"
+                    comment: Reopen in debug mode with standard input redirected from myfile.txt
       - name: oom
         cname: reopen_malloc
         summary: Reopen curent file in malloc://
@@ -199,6 +247,12 @@ commands:
       - name: filename
         type: RZ_CMD_ARG_TYPE_FILE
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "oa"
+            arg_str: " arm 64"
+            comment: Select the 64-bit ARM architecture for the current file
   - name: ob
     summary: Handle binary files
     subcommands:
@@ -327,9 +381,17 @@ commands:
           - name: name
             type: RZ_CMD_ARG_TYPE_STRING
             optional: true
+        details:
+          - name: Examples
+            entries:
+              - text: "om"
+                arg_str: " 3 0x75000000 0x200 0x200 r--"
+                comment: >
+                  Create a map for file descriptor 3 with vaddr=0x75000000,
+                  size=0x200, paddr=0x200 and read-only permissions
       - name: oml
         cname: open_maps_list
-        summary: List maps of all file descriptor or only the specified <fd>
+        summary: List maps of all file descriptors or only the specified <fd>
         type: RZ_CMD_DESC_TYPE_ARGV_STATE
         modes:
           - RZ_OUTPUT_MODE_QUIET
@@ -381,6 +443,12 @@ commands:
             type: RZ_CMD_ARG_TYPE_NUM
           - name: addr
             type: RZ_CMD_ARG_TYPE_RZNUM
+        details:
+          - name: Examples
+            entries:
+              - text: "omb"
+                arg_str: " 4 0x200400000"
+                comment: Relocate map 4 to virtual address 0x200400000
       - name: omb.
         cname: open_maps_relocate_current
         summary: Relocate map at current offset to <addr>
@@ -396,6 +464,12 @@ commands:
           - name: id
             type: RZ_CMD_ARG_TYPE_NUM
             optional: true
+        details:
+          - name: Examples
+            entries:
+              - text: "omf"
+                arg_str: " rw 1"
+                comment: Set map 1 permissions to read-write, clearing execute permission
       - name: omfg
         cname: open_maps_flags_global
         summary: Change flags/perms for all maps
@@ -407,6 +481,18 @@ commands:
         args:
           - name: flags
             type: RZ_CMD_ARG_TYPE_STRING
+        details:
+          - name: Examples
+            entries:
+              - text: "omfg"
+                arg_str: " +w"
+                comment: Add write permission to all maps, preserving other permissions
+              - text: "omfg"
+                arg_str: " -w"
+                comment: Remove write permission from all maps, preserving other permissions
+              - text: "omfg"
+                arg_str: " r--"
+                comment: Set all maps to read-only permissions
       - name: omm
         cname: open_maps_map_fd
         summary: Create default map for given <fd> or current one
@@ -449,6 +535,12 @@ commands:
             type: RZ_CMD_ARG_TYPE_NUM
           - name: newsize
             type: RZ_CMD_ARG_TYPE_RZNUM
+        details:
+          - name: Examples
+            entries:
+              - text: "omr"
+                arg_str: " 4 0x1000"
+                comment: Resize map 4 to 0x1000 bytes (4096 bytes)
       - name: omp
         summary: Prioritize maps
         subcommands:
