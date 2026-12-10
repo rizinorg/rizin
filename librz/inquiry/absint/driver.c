@@ -269,9 +269,12 @@ RZ_API bool rz_absint_add_result_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNU
 		ut64 start = rz_absint_block_get_start(block);
 		ut64 end_excl = rz_absint_block_get_end(block) + 1;
 		ut64 new_shared_block_addr = UT64_MAX;
-		if (!rz_icfg_add_node(icfg, start, end_excl - start, &block->insn_offsets, res->entry, &new_shared_block_addr, NULL)) {
+		RzICFGStatus s = rz_icfg_add_node(icfg, start, end_excl - start, &block->insn_offsets, res->entry, &new_shared_block_addr, NULL);
+		if (s == RZ_ICFG_STATUS_ERR) {
 			RZ_LOG_WARN("Failed to add block 0x%" PFMT64x " to iCFG.\n", start);
 			success = false;
+			continue;
+		} else if (s == RZ_ICFG_STATUS_SKIP) {
 			continue;
 		}
 		if (new_shared_block_addr != UT64_MAX) {
