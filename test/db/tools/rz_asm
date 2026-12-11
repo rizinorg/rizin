@@ -712,3 +712,39 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+# LSan leak regression tests for truncated V850 PREPARE (ff=0b01/0b10/0b11).
+# The trailing resync lines after "invalid" are incidental rz-asm behavior and only LSan is tested here.
+NAME=rz-asm v850 truncated prepare ff=0b01 returns invalid without leak
+TOOL=rz-asm
+ARGS=-a v850 -d
+FILE=80072b00ff
+EXPECT=<<EOF
+invalid
+sldb 7[ep] tp
+ld.b 0[r0], lp
+EOF
+RUN
+
+NAME=rz-asm v850 truncated prepare ff=0b10 returns invalid without leak
+TOOL=rz-asm
+ARGS=-a v850 -d
+FILE=8007330001
+EXPECT=<<EOF
+invalid
+sldb 7[ep] r6
+or r0, r0
+EOF
+RUN
+
+NAME=rz-asm v850 truncated prepare ff=0b11 returns invalid without leak
+TOOL=rz-asm
+ARGS=-a v850 -d
+FILE=80073b00010203
+EXPECT=<<EOF
+invalid
+sldb 7[ep] r7
+or r0, r0
+sldb 2[ep] r0
+EOF
+RUN

@@ -5,7 +5,7 @@
 #define RZ_V850_DISASM_H
 
 #define V850_INSTR_MAXLEN    16
-#define V850_OPERANDS_MAXLEN 32
+#define V850_OPERANDS_MAXLEN 64
 
 typedef enum {
 	V850_MOV = 0x0,
