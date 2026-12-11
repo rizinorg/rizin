@@ -602,6 +602,11 @@ RZ_API const RzJson *rz_json_get_path(const RzJson *json, const char *path) {
 	return (js == json) ? NULL : js;
 }
 
+// The signed and unsigned fields share storage. Only dbl_value preserves the sign.
+static inline bool json_int_negative(const RzJson *json) {
+	return json->num.dbl_value < 0;
+}
+
 static void json_pj_recurse(const RzJson *json, PJ *pj, bool with_key) {
 	rz_return_if_fail(json && pj);
 	switch (json->type) {
@@ -650,10 +655,17 @@ static void json_pj_recurse(const RzJson *json, PJ *pj, bool with_key) {
 		break;
 	}
 	case RZ_JSON_INTEGER: {
+		bool negative = json_int_negative(json);
 		if (with_key && json->key) {
-			pj_kN(pj, json->key, json->num.u_value);
+			if (negative) {
+				pj_kN(pj, json->key, json->num.s_value);
+			} else {
+				pj_kn(pj, json->key, json->num.u_value);
+			}
+		} else if (negative) {
+			pj_N(pj, json->num.s_value);
 		} else {
-			pj_N(pj, json->num.u_value);
+			pj_n(pj, json->num.u_value);
 		}
 		break;
 	}
@@ -686,8 +698,12 @@ RZ_API void rz_json_to_pj(const RzJson *json, RZ_NONNULL PJ *pj, bool with_key) 
 	json_pj_recurse(json, pj, with_key);
 }
 
-/* \brief returns the string representation of RzJson object
- * \param with_key choose if include the object key name in the output
+/**
+ * \brief Render a JSON value, preserving the sign of parsed integers.
+ * \param json Value to render
+ * \param with_key Include the member name if present
+ * \return An owned string, or NULL on failure. A string value without its key
+ * is returned without surrounding quotes.
  */
 RZ_API RZ_OWN char *rz_json_as_string(const RzJson *json, bool with_key) {
 	rz_return_val_if_fail(json, NULL);
