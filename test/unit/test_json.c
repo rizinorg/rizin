@@ -1417,6 +1417,33 @@ static int test_json_get_key() {
 	mu_end;
 }
 
+static int test_json_get_no_members() {
+	char text[] = "{\"i\":7,\"d\":1.5,\"s\":\"x\",\"b\":true,\"n\":null,\"o\":{\"k\":8},\"a\":[9]}";
+	RzJson *json = rz_json_parse(text);
+	mu_assert_notnull(json, "parse");
+	const char *keys[] = { "i", "d", "s", "b", "n" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(keys); i++) {
+		const RzJson *v = rz_json_get(json, keys[i]);
+		mu_assert_notnull(v, keys[i]);
+		mu_assert_null(rz_json_get(v, "k"), "member of a value without members");
+		mu_assert_null(rz_json_item(v, 0), "item of a value without items");
+	}
+	mu_assert_null(rz_json_get_path(json, ".i.k"), "path through an integer");
+	mu_assert_null(rz_json_get_path(json, ".d[0]"), "path through a double");
+	mu_assert_null(rz_json_get(rz_json_get(json, "a"), "k"), "member of an array");
+	const RzJson *v = rz_json_get_path(json, ".a[0]");
+	mu_assert_notnull(v, ".a[0]");
+	mu_assert_eq(v->num.u_value, 9, ".a[0]");
+	v = rz_json_get_path(json, ".o.k");
+	mu_assert_notnull(v, ".o.k");
+	mu_assert_eq(v->num.u_value, 8, ".o.k");
+	v = rz_json_get_path(json, ".o[0]");
+	mu_assert_notnull(v, ".o[0]");
+	mu_assert_eq(v->num.u_value, 8, "member of an object by its index");
+	rz_json_free(json);
+	mu_end;
+}
+
 static int test_json_locale() {
 	// Exercise both comma and multibyte decimal points.
 	static const char *locales[] = { "de_DE.UTF-8", "ps_AF.UTF-8", "German_Germany.1252" };
@@ -1576,6 +1603,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_overflow_rounding);
 	mu_run_test(test_json_eq);
 	mu_run_test(test_json_get_key);
+	mu_run_test(test_json_get_no_members);
 	mu_run_test(test_json_locale);
 	mu_run_test(test_json_indent_long_colors_and_tab);
 	mu_run_test(test_json_validate_stream);
