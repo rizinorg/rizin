@@ -164,7 +164,7 @@ RZ_API char *rz_hex_from_py(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = malloc(strlen(code) * 3);
+	char *const ret = malloc(strlen(code) * 3 + 1);
 	if (!ret) {
 		return NULL;
 	}
@@ -176,6 +176,9 @@ RZ_API char *rz_hex_from_py(const char *code) {
 	}
 	for (; *code && *code != '[' && *code != '\'' && *code != '"'; code++) {
 		code = skip_comment_py(code);
+		if (!*code || *code == '[' || *code == '\'' || *code == '"') {
+			break;
+		}
 	}
 	if (*code == '[') {
 		out = rz_hex_from_py_array(out, code);
@@ -248,7 +251,7 @@ RZ_API char *rz_hex_from_c_str(char *out, const char **code) {
 
 const char *skip_comment_c(const char *code) {
 	if (!strncmp(code, "/*", 2)) {
-		const char *end = (const char *)strstr(code, "*/");
+		const char *end = (const char *)strstr(code + 2, "*/");
 		if (end) {
 			code = end + 2;
 		} else {
@@ -257,7 +260,7 @@ const char *skip_comment_c(const char *code) {
 	} else if (!strncmp(code, "//", 2)) {
 		const char *end = (const char *)strchr(code, '\n');
 		if (end) {
-			code = end + 2;
+			code = end + 1;
 		}
 	}
 	return code;
@@ -307,7 +310,7 @@ RZ_API char *rz_hex_from_c(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = malloc(strlen(code) * 3);
+	char *const ret = malloc(strlen(code) * 3 + 1);
 	if (!ret) {
 		return NULL;
 	}
@@ -319,6 +322,9 @@ RZ_API char *rz_hex_from_c(const char *code) {
 	}
 	for (; *code != '\0' && *code != '{' && *code != '"'; code++) {
 		code = skip_comment_c(code);
+		if (*code == '\0' || *code == '{' || *code == '"') {
+			break;
+		}
 	}
 	if (*code == '{') {
 		out = rz_hex_from_c_array(out, code);
@@ -328,7 +334,7 @@ RZ_API char *rz_hex_from_c(const char *code) {
 		do {
 			code = s1;
 			out = rz_hex_from_c_str(out, &code);
-			if (!out) {
+			if (!out || !*code) {
 				break;
 			}
 			s1 = (const char *)strchr(code + 1, '"');
@@ -353,22 +359,25 @@ RZ_API char *rz_hex_no_code(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = calloc(1, strlen(code) * 3);
+	char *const ret = calloc(1, strlen(code) * 3 + 1);
 	if (!ret) {
 		return NULL;
 	}
 	*ret = '\0';
 	char *out = ret;
 	out = rz_hex_from_c_str(out, &code);
-	code = (const char *)strchr(code + 1, '"');
 	if (!out) {
 		free(ret);
 		return NULL;
 	}
 	*out = '\0';
+	code = *code ? (const char *)strchr(code + 1, '"') : NULL;
 	while (out && code) {
 		*out = '\0';
 		out = rz_hex_from_c_str(out, &code);
+		if (!out || !*code) {
+			break;
+		}
 		code = (const char *)strchr(code + 1, '"');
 	}
 	return ret;

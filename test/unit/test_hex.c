@@ -327,6 +327,51 @@ static bool test_rz_hex_bin2str_all_bytes(void) {
 	mu_end;
 }
 
+static bool test_rz_hex_comment_eof_and_asn1_depth(void) {
+	// Trailing comments and unterminated quotes must not read past NUL terminator.
+	char *c_res = rz_hex_from_c("int a = //\n");
+	mu_assert_streq(c_res, "", "c trailing line comment");
+	free(c_res);
+
+	char *py_res = rz_hex_from_py("a=#");
+	mu_assert_streq(py_res, "", "py trailing comment");
+	free(py_res);
+
+	char *unterm = rz_hex_no_code("\"a");
+	mu_assert_streq(unterm, "61", "unterminated string stops at NUL without OOB read");
+	free(unterm);
+	char *empty_c = rz_hex_from_c("");
+	mu_assert_streq(empty_c, "", "empty c input");
+	free(empty_c);
+	char *empty_py = rz_hex_from_py("");
+	mu_assert_streq(empty_py, "", "empty py input");
+	free(empty_py);
+
+	// Deeply nested ASN.1 SEQUENCE (2000 levels) must terminate cleanly without stack overflow.
+	const size_t depth = 2000;
+	const size_t der_len = depth * 4;
+	ut8 *der = malloc(der_len);
+	mu_assert_notnull(der, "alloc nested der");
+	for (size_t i = 0; i < depth; i++) {
+		size_t rem = (depth - 1 - i) * 4;
+		der[i * 4 + 0] = 0x30;
+		der[i * 4 + 1] = 0x82;
+		der[i * 4 + 2] = (ut8)((rem >> 8) & 0xff);
+		der[i * 4 + 3] = (ut8)(rem & 0xff);
+	}
+	RzASN1Object *obj = rz_asn1_object_parse(der, der_len);
+	mu_assert_notnull(obj, "nested ASN.1 parsed up to depth limit");
+	char *s = rz_asn1_to_string(obj);
+	mu_assert_notnull(s, "nested ASN.1 to_string");
+	free(s);
+	RzStructuredData *sd = rz_asn1_to_structure(obj, false);
+	mu_assert_notnull(sd, "nested ASN.1 to_structure");
+	rz_structured_data_free(sd);
+	rz_asn1_object_free(obj);
+	free(der);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_hex_bin2str_all_bytes);
 	mu_run_test(test_rz_hex_from_c);
@@ -338,6 +383,7 @@ bool all_tests() {
 	mu_run_test(test_rz_str2bin);
 	mu_run_test(test_rz_str2bin_msb);
 	mu_run_test(test_rz_str2bin_mask);
+	mu_run_test(test_rz_hex_comment_eof_and_asn1_depth);
 	return tests_passed != tests_run;
 }
 
