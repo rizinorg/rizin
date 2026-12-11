@@ -75,6 +75,19 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=json path through a value without members
+FILE==
+CMDS=<<EOF
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.d.k}
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.n[0]}
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.s.k}
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.n}
+EOF
+EXPECT=<<EOF
+7
+EOF
+RUN
+
 NAME=/zj with backslash
 FILE=bins/pe/ConsoleApplication1.exe
 CMDS=/zj ConsoleApplication1.pdb~{}
