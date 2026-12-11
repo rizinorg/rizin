@@ -39,7 +39,8 @@
 		"st6", /* X86_REG_ST6 */ \
 		"st7" /* X86_REG_ST6 */
 
-/* SSE registers (xmm0-xmm7 are the only ones present in the reg profile). */
+/* SSE registers: xmm0-xmm7 are present in both 32-bit and 64-bit reg profiles;
+ * xmm8-xmm15 are present in the 64-bit reg profile only. */
 #define XMM_REGS \
 	"xmm0", /* X86_REG_XMM0 */ \
 		"xmm1", /* X86_REG_XMM1 */ \
@@ -49,6 +50,16 @@
 		"xmm5", /* X86_REG_XMM5 */ \
 		"xmm6", /* X86_REG_XMM6 */ \
 		"xmm7" /* X86_REG_XMM7 */
+
+#define XMM_REGS_64 \
+	"xmm8", /* X86_REG_XMM8 */ \
+		"xmm9", /* X86_REG_XMM9 */ \
+		"xmm10", /* X86_REG_XMM10 */ \
+		"xmm11", /* X86_REG_XMM11 */ \
+		"xmm12", /* X86_REG_XMM12 */ \
+		"xmm13", /* X86_REG_XMM13 */ \
+		"xmm14", /* X86_REG_XMM14 */ \
+		"xmm15" /* X86_REG_XMM15 */
 
 /**
  * \brief All registers bound to IL variables for x86 16-bit
@@ -120,6 +131,7 @@ const char *x86_bound_regs_64[] = {
 	"dr0", /* X86_REG_DR0 */
 	FPU_REGS,
 	XMM_REGS,
+	XMM_REGS_64,
 	NULL
 };
 
@@ -210,7 +222,7 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_MOV] = x86_il_mov,
 	[X86_INS_MOVSB] = x86_il_movsb,
 	[X86_INS_MOVSW] = x86_il_movsw,
-	[X86_INS_MOVSD] = x86_il_movsd,
+	[X86_INS_MOVSD] = x86_il_sse_or_str_movsd,
 	[X86_INS_MOVSQ] = x86_il_movsq,
 	[X86_INS_MOVSX] = x86_il_movsx,
 	[X86_INS_MOVSXD] = x86_il_movsx,
@@ -342,6 +354,81 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_CVTTSS2SI] = x86_il_cvttss2si,
 	[X86_INS_CVTSD2SS] = x86_il_cvtsd2ss,
 	[X86_INS_CVTSS2SD] = x86_il_cvtss2sd,
+
+	/* SSE2/SSSE3/SSE4.1 128-bit packed integer, moves, masks, and shifts */
+	[X86_INS_MOVDQA] = x86_il_sse_mov128,
+	[X86_INS_MOVDQU] = x86_il_sse_mov128,
+	[X86_INS_MOVAPS] = x86_il_sse_mov128,
+	[X86_INS_MOVUPS] = x86_il_sse_mov128,
+	[X86_INS_MOVAPD] = x86_il_sse_mov128,
+	[X86_INS_MOVUPD] = x86_il_sse_mov128,
+	[X86_INS_MOVNTDQ] = x86_il_sse_mov128,
+	[X86_INS_MOVNTDQA] = x86_il_sse_mov128,
+	[X86_INS_MOVD] = x86_il_movd,
+	[X86_INS_MOVQ] = x86_il_movq,
+	[X86_INS_MOVSS] = x86_il_movss,
+	[X86_INS_MOVDDUP] = x86_il_movddup,
+	[X86_INS_MOVLHPS] = x86_il_movlhps,
+	[X86_INS_MOVHLPS] = x86_il_movhlps,
+	[X86_INS_MOVLPS] = x86_il_movlps,
+	[X86_INS_MOVLPD] = x86_il_movlps,
+	[X86_INS_MOVHPS] = x86_il_movhps,
+	[X86_INS_MOVHPD] = x86_il_movhps,
+	[X86_INS_PXOR] = x86_il_pxor,
+	[X86_INS_XORPS] = x86_il_pxor,
+	[X86_INS_XORPD] = x86_il_pxor,
+	[X86_INS_PAND] = x86_il_pand,
+	[X86_INS_ANDPS] = x86_il_pand,
+	[X86_INS_ANDPD] = x86_il_pand,
+	[X86_INS_PANDN] = x86_il_pandn,
+	[X86_INS_ANDNPS] = x86_il_pandn,
+	[X86_INS_ANDNPD] = x86_il_pandn,
+	[X86_INS_POR] = x86_il_por,
+	[X86_INS_ORPS] = x86_il_por,
+	[X86_INS_ORPD] = x86_il_por,
+	[X86_INS_PADDB] = x86_il_paddb,
+	[X86_INS_PADDW] = x86_il_paddw,
+	[X86_INS_PADDD] = x86_il_paddd,
+	[X86_INS_PADDQ] = x86_il_paddq,
+	[X86_INS_PSUBB] = x86_il_psubb,
+	[X86_INS_PSUBW] = x86_il_psubw,
+	[X86_INS_PSUBD] = x86_il_psubd,
+	[X86_INS_PSUBQ] = x86_il_psubq,
+	[X86_INS_PCMPEQB] = x86_il_pcmpeqb,
+	[X86_INS_PSHUFD] = x86_il_pshufd,
+	[X86_INS_PSHUFB] = x86_il_pshufb,
+	[X86_INS_PMOVMSKB] = x86_il_pmovmskb,
+	[X86_INS_PEXTRB] = x86_il_pextrb,
+	[X86_INS_PEXTRW] = x86_il_pextrw,
+	[X86_INS_PEXTRD] = x86_il_pextrd,
+	[X86_INS_PEXTRQ] = x86_il_pextrq,
+	[X86_INS_PINSRB] = x86_il_pinsrb,
+	[X86_INS_PINSRW] = x86_il_pinsrw,
+	[X86_INS_PINSRD] = x86_il_pinsrd,
+	[X86_INS_PINSRQ] = x86_il_pinsrq,
+	[X86_INS_PMOVZXBW] = x86_il_pmovzxbw,
+	[X86_INS_PMOVZXBD] = x86_il_pmovzxbd,
+	[X86_INS_PMOVZXBQ] = x86_il_pmovzxbq,
+	[X86_INS_PMOVZXWD] = x86_il_pmovzxwd,
+	[X86_INS_PMOVZXWQ] = x86_il_pmovzxwq,
+	[X86_INS_PMOVZXDQ] = x86_il_pmovzxdq,
+	[X86_INS_PMOVSXBW] = x86_il_pmovsxbw,
+	[X86_INS_PMOVSXBD] = x86_il_pmovsxbd,
+	[X86_INS_PMOVSXBQ] = x86_il_pmovsxbq,
+	[X86_INS_PMOVSXWD] = x86_il_pmovsxwd,
+	[X86_INS_PMOVSXWQ] = x86_il_pmovsxwq,
+	[X86_INS_PMOVSXDQ] = x86_il_pmovsxdq,
+	[X86_INS_PSLLW] = x86_il_psllw,
+	[X86_INS_PSLLD] = x86_il_pslld,
+	[X86_INS_PSLLQ] = x86_il_psllq,
+	[X86_INS_PSRLW] = x86_il_psrlw,
+	[X86_INS_PSRLD] = x86_il_psrld,
+	[X86_INS_PSRLQ] = x86_il_psrlq,
+	[X86_INS_PSRAW] = x86_il_psraw,
+	[X86_INS_PSRAD] = x86_il_psrad,
+	[X86_INS_PSLLDQ] = x86_il_pslldq,
+	[X86_INS_PSRLDQ] = x86_il_psrldq,
+	[X86_INS_PALIGNR] = x86_il_palignr,
 
 	/* unimplemented instructions */
 	[X86_INS_IRET] = x86_il_unimpl,
