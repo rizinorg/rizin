@@ -2423,21 +2423,33 @@ static bool cb_binprefix(void *user, void *data) {
 	if (!core || !core->bin) {
 		return false;
 	}
-	if (node->value && *node->value) {
-		if (RZ_STR_EQ(node->value, "auto")) {
-			if (!core->bin->file) {
-				return false;
-			}
-			char *name = (char *)rz_file_basename(core->bin->file);
-			if (name) {
-				rz_name_filter(name, strlen(name), true);
-				rz_str_filter(name);
-				core->bin->prefix = rz_str_dup(name);
-				free(name);
-			}
-		} else {
-			core->bin->prefix = node->value;
+	if (RZ_STR_ISEMPTY(node->value)) {
+		RZ_FREE(core->bin->prefix);
+		return true;
+	}
+	if (RZ_STR_EQ(node->value, "auto")) {
+		if (!core->bin->file) {
+			return false;
 		}
+		const char *base = rz_file_basename(core->bin->file);
+		if (!base) {
+			return false;
+		}
+		char *name = rz_str_dup(base);
+		if (!name) {
+			return false;
+		}
+		rz_name_filter(name, strlen(name), true);
+		rz_str_filter(name);
+		free(core->bin->prefix);
+		core->bin->prefix = name;
+	} else {
+		char *prefix = rz_str_dup(node->value);
+		if (!prefix) {
+			return false;
+		}
+		free(core->bin->prefix);
+		core->bin->prefix = prefix;
 	}
 	return true;
 }

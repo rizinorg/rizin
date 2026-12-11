@@ -12,8 +12,8 @@
 #include <lzma.h>
 #endif
 
-// set a maximum output buffer of 5000MB
-#define MAXOUT 5000000000
+// set a maximum output buffer of 256MiB (<= INT_MAX)
+#define MAXOUT (256ULL * 1024 * 1024)
 
 /**
  * \brief inflate zlib compressed or gzipped, automatically accepts either the zlib or gzip format, and use MAX_WBITS as the window size logarithm.
@@ -66,13 +66,13 @@ RZ_API ut8 *rz_inflatew(RZ_NONNULL const ut8 *src, int srcLen, int *srcConsumed,
 	rz_return_val_if_fail(srcLen > 0, NULL);
 
 	int err = 0;
-	ut64 out_size = 0;
+	size_t out_size = 0;
 	ut8 *dst = NULL;
 	ut8 *tmp_ptr;
 	z_stream stream;
 
 	memset(&stream, 0, sizeof(z_stream));
-	stream.avail_in = srcLen;
+	stream.avail_in = (uInt)srcLen;
 	stream.next_in = (Bytef *)src;
 
 	stream.zalloc = Z_NULL;
@@ -85,32 +85,43 @@ RZ_API ut8 *rz_inflatew(RZ_NONNULL const ut8 *src, int srcLen, int *srcConsumed,
 
 	do {
 		if (stream.avail_out == 0) {
-			tmp_ptr = realloc(dst, stream.total_out + srcLen * 2);
+			if (out_size >= MAXOUT) {
+				RZ_LOG_ERROR("inflate: output size is bigger than maximum allowed\n");
+				goto err_exit;
+			}
+			size_t new_size;
+			if (out_size == 0) {
+				size_t initial = (size_t)srcLen;
+				new_size = initial > MAXOUT / 2 ? MAXOUT : initial * 2;
+			} else {
+				new_size = out_size > MAXOUT / 2 ? MAXOUT : out_size * 2;
+			}
+			tmp_ptr = realloc(dst, new_size);
 			if (!tmp_ptr) {
 				RZ_LOG_ERROR("inflate: not enough memory\n");
 				goto err_exit;
 			}
 			dst = tmp_ptr;
-			out_size += srcLen * 2;
-			if (out_size > MAXOUT) {
-				RZ_LOG_ERROR("inflate: output size is bigger than maximum allowed\n");
-				goto err_exit;
-			}
+			out_size = new_size;
 			stream.next_out = dst + stream.total_out;
-			stream.avail_out = srcLen * 2;
+			stream.avail_out = (uInt)(out_size - stream.total_out);
 		}
 		err = inflate(&stream, Z_NO_FLUSH);
-		if (err < 0) {
-			RZ_LOG_ERROR("inflate error: %d %s\n", err, gzerr(-err));
+		if (err != Z_OK && err != Z_STREAM_END) {
+			if (err < 0) {
+				RZ_LOG_ERROR("inflate error: %d %s\n", err, gzerr(-err));
+			} else {
+				RZ_LOG_ERROR("inflate error: %d\n", err);
+			}
 			goto err_exit;
 		}
 	} while (err != Z_STREAM_END);
 
 	if (dstLen) {
-		*dstLen = stream.total_out;
+		*dstLen = (int)stream.total_out;
 	}
 	if (srcConsumed) {
-		*srcConsumed = (const ut8 *)stream.next_in - (const ut8 *)src;
+		*srcConsumed = (int)((const ut8 *)stream.next_in - (const ut8 *)src);
 	}
 
 	inflateEnd(&stream);
@@ -136,14 +147,14 @@ RZ_API ut8 *rz_deflatew(RZ_NONNULL const ut8 *src, int srcLen, int *srcConsumed,
 	rz_return_val_if_fail(srcLen > 0, NULL);
 
 	int err = 0;
-	ut64 out_size = 0;
+	size_t out_size = 0;
 	ut8 *dst = NULL;
 	ut8 *tmp_ptr;
 	z_stream stream;
 
 	memset(&stream, 0, sizeof(z_stream));
 
-	stream.avail_in = srcLen;
+	stream.avail_in = (uInt)srcLen;
 	stream.next_in = (Bytef *)src;
 	stream.zalloc = Z_NULL;
 	stream.zfree = Z_NULL;
@@ -155,30 +166,41 @@ RZ_API ut8 *rz_deflatew(RZ_NONNULL const ut8 *src, int srcLen, int *srcConsumed,
 
 	do {
 		if (stream.avail_out == 0) {
-			tmp_ptr = realloc(dst, stream.total_out + srcLen);
+			if (out_size >= MAXOUT) {
+				goto err_exit;
+			}
+			size_t new_size;
+			if (out_size == 0) {
+				size_t initial = (size_t)srcLen;
+				new_size = initial > MAXOUT ? MAXOUT : initial;
+			} else {
+				new_size = out_size > MAXOUT / 2 ? MAXOUT : out_size * 2;
+			}
+			tmp_ptr = realloc(dst, new_size);
 			if (!tmp_ptr) {
 				goto err_exit;
 			}
 			dst = tmp_ptr;
-			out_size += srcLen;
-			if (out_size > MAXOUT) {
-				goto err_exit;
-			}
+			out_size = new_size;
 			stream.next_out = dst + stream.total_out;
-			stream.avail_out = srcLen;
+			stream.avail_out = (uInt)(out_size - stream.total_out);
 		}
 		err = deflate(&stream, Z_FINISH);
-		if (err < 0) {
-			RZ_LOG_ERROR("deflate error: %d %s\n", err, gzerr(-err));
+		if (err != Z_OK && err != Z_STREAM_END) {
+			if (err < 0) {
+				RZ_LOG_ERROR("deflate error: %d %s\n", err, gzerr(-err));
+			} else {
+				RZ_LOG_ERROR("deflate error: %d\n", err);
+			}
 			goto err_exit;
 		}
 	} while (err != Z_STREAM_END);
 
 	if (dstLen) {
-		*dstLen = stream.total_out;
+		*dstLen = (int)stream.total_out;
 	}
 	if (srcConsumed) {
-		*srcConsumed = (const ut8 *)stream.next_in - (const ut8 *)src;
+		*srcConsumed = (int)((const ut8 *)stream.next_in - (const ut8 *)src);
 	}
 
 	deflateEnd(&stream);
@@ -300,8 +322,12 @@ RZ_API bool rz_inflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 			flush = Z_FINISH;
 		}
 		err = inflate(&stream, flush);
-		if (err < 0) {
-			RZ_LOG_ERROR("inflate error: %d %s\n", err, gzerr(-err));
+		if (err != Z_OK && err != Z_STREAM_END) {
+			if (err < 0) {
+				RZ_LOG_ERROR("inflate error: %d %s\n", err, gzerr(-err));
+			} else {
+				RZ_LOG_ERROR("inflate error: %d\n", err);
+			}
 			ret = false;
 			goto return_goto;
 		}
@@ -389,7 +415,12 @@ static bool lzma_action_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 
 	ut8 *inbuf = RZ_NEWS(ut8, block_size);
 	ut8 *outbuf = RZ_NEWS(ut8, block_size);
+	if (!inbuf || !outbuf) {
+		res = false;
+		goto buf_exit;
+	}
 	ut64 src_cursor = 0;
+	ut64 total_out = 0;
 	st64 src_readlen = 0;
 
 	strm.next_in = NULL;
@@ -419,6 +450,12 @@ static bool lzma_action_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 			// full. Calculate how much new data there is to
 			// be written to the output file.
 			size_t write_size = block_size - strm.avail_out;
+			if (!encode && (UT64_ADD_OVFCHK(total_out, write_size) || total_out + write_size > MAXOUT)) {
+				RZ_LOG_ERROR("lzma: output size is bigger than maximum allowed\n");
+				res = false;
+				goto buf_exit;
+			}
+			total_out += write_size;
 
 			if (rz_buf_write(dst, outbuf, write_size) != write_size) {
 				res = false;
@@ -502,6 +539,7 @@ static bool lzma_alone_action_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer 
 		return false;
 	}
 	ut64 src_cursor = 0;
+	ut64 total_out = 0;
 
 	strm.next_in = NULL;
 	strm.avail_in = 0;
@@ -525,6 +563,12 @@ static bool lzma_alone_action_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer 
 		ret = lzma_code(&strm, action);
 		if (strm.avail_out == 0 || ret == LZMA_STREAM_END) {
 			size_t write_size = block_size - strm.avail_out;
+			if (UT64_ADD_OVFCHK(total_out, write_size) || total_out + write_size > MAXOUT) {
+				RZ_LOG_ERROR("lzma: output size is bigger than maximum allowed\n");
+				res = false;
+				goto exit;
+			}
+			total_out += write_size;
 			if (rz_buf_write(dst, outbuf, write_size) != write_size) {
 				res = false;
 				goto exit;
