@@ -1639,6 +1639,11 @@ typedef struct {
 	};
 } RzBinDwarfEvaluationState;
 
+/**
+ * \brief Default upper bound on DWARF expression evaluation loop iterations when no explicit limit is configured.
+ */
+#define RZ_BIN_DWARF_EVAL_DEFAULT_MAX_ITERATIONS 1024
+
 typedef struct {
 	const RzBinDWARF *dw;
 	const RzBinDwarfCompUnit *unit;
