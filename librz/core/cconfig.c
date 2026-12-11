@@ -2842,7 +2842,6 @@ static bool var_validator_int_positive(void *user, const void *value) {
 #include "config/cconfig_esil.c"
 
 #define rz_config_set_i_cb use_rz_config_set_init_i_cb_or_NODEICB
-#define rz_config_set      use_rz_config_set_init_or_SETPREF
 
 RZ_API int rz_core_config_init(RzCore *core) {
 	int i;
@@ -3241,9 +3240,9 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETCB("cfg.debug", "false", &cb_cfgdebug, "Debugger mode");
 	p = rz_sys_getenv("EDITOR");
 #if __WINDOWS__
-	rz_config_set_init(cfg, "cfg.editor", p ? p : "notepad");
+	rz_config_set(cfg, "cfg.editor", p ? p : "notepad");
 #else
-	rz_config_set_init(cfg, "cfg.editor", p ? p : "vi");
+	rz_config_set(cfg, "cfg.editor", p ? p : "vi");
 #endif
 	free(p);
 	rz_config_desc(cfg, "cfg.editor", "Select default editor program");
@@ -3440,19 +3439,19 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETBPREF("http.dirlist", "false", "Enable directory listing");
 	SETPREF("http.allow", "", "Only accept clients from the comma separated IP list");
 #if __WINDOWS__
-	rz_config_set_init(cfg, "http.browser", "start");
+	rz_config_set(cfg, "http.browser", "start");
 #else
 	if (rz_file_exists("/usr/bin/openURL")) { // iOS ericautils
-		rz_config_set_init(cfg, "http.browser", "/usr/bin/openURL");
+		rz_config_set(cfg, "http.browser", "/usr/bin/openURL");
 	} else if (rz_file_exists("/system/bin/toolbox")) {
-		rz_config_set_init(cfg, "http.browser",
+		rz_config_set(cfg, "http.browser",
 			"LD_LIBRARY_PATH=/system/lib am start -a android.intent.action.VIEW -d");
 	} else if (rz_file_exists("/usr/bin/xdg-open")) {
-		rz_config_set_init(cfg, "http.browser", "xdg-open");
+		rz_config_set(cfg, "http.browser", "xdg-open");
 	} else if (rz_file_exists("/usr/bin/open")) {
-		rz_config_set_init(cfg, "http.browser", "open");
+		rz_config_set(cfg, "http.browser", "open");
 	} else {
-		rz_config_set_init(cfg, "http.browser", "firefox");
+		rz_config_set(cfg, "http.browser", "firefox");
 	}
 	rz_config_desc(cfg, "http.browser", "Command to open HTTP URLs");
 #endif
@@ -3480,7 +3479,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	p = rz_sys_getenv("RZ_HTTP_AUTHFILE");
 	SETPREF("http.authfile", p ? p : "", "HTTP Authentification user file");
 	tmpdir = rz_file_tmpdir();
-	rz_config_set_init(cfg, "http.uproot", tmpdir);
+	rz_config_set(cfg, "http.uproot", tmpdir);
 	free(tmpdir);
 	rz_config_desc(cfg, "http.uproot", "Path where files are uploaded");
 
@@ -3720,7 +3719,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 		switch (i) {
 		default: p = ""; break;
 		}
-		rz_config_set_init(cfg, buf, p);
+		rz_config_set(cfg, buf, p);
 		rz_config_desc(cfg, buf, buf + 10);
 	}
 
@@ -3777,7 +3776,6 @@ RZ_API int rz_core_config_init(RzCore *core) {
 }
 
 #undef rz_config_set_i_cb
-#undef rz_config_set
 
 RZ_API void rz_core_parse_rizinrc(RzCore *r) {
 	bool has_debug = rz_sys_getenv_as_bool("RZ_DEBUG", false);
