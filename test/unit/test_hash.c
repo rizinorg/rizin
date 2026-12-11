@@ -350,12 +350,44 @@ bool test_shake_edge_cases() {
 	mu_end;
 }
 
+bool test_ssdeep_compare_bounds(void) {
+	// Valid ssdeep hashes compare cleanly.
+	const char *h1 = "3:AXGBicFlgVNhBGcL6wCrFQEv:AXGHsNhxLsr2C";
+	const char *h2 = "3:AXGBicFlgVNhBGcL6wCrFQEx:AXGHsNhxLsr2D";
+	double sim = rz_hash_ssdeep_compare(h1, h2);
+	mu_assert_true(sim >= 0.0 && sim <= 1.0, "valid ssdeep similarity in range");
+
+	// Oversized digest (> 64 chars) must be rejected without overflowing hashes[58].
+	char long_hash_a[256];
+	char long_hash_b[256];
+	char payload_a[101];
+	char payload_b[101];
+	for (size_t i = 0; i < 100; i++) {
+		payload_a[i] = (char)('A' + (i % 26));
+		payload_b[i] = (char)('a' + (i % 26));
+	}
+	payload_a[100] = '\0';
+	payload_b[100] = '\0';
+	rz_strf(long_hash_a, "3:%s:ABCDEFG", payload_a);
+	rz_strf(long_hash_b, "3:%s:HIJKLMN", payload_b);
+	mu_assert_true(rz_hash_ssdeep_compare(long_hash_a, long_hash_b) < 0.0, "oversized digest rejected");
+
+	// Short valid input produces a non-empty digest cleanly.
+	const ut8 sample[] = "rizin ssdeep test payload for digest generation";
+	char *digest = rz_hash_ssdeep(sample, sizeof(sample) - 1);
+	mu_assert_notnull(digest, "ssdeep digest generated");
+	mu_assert_true(rz_hash_ssdeep_compare(digest, digest) == 1.0, "self similarity is 1.0");
+	free(digest);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
+	mu_run_test(test_ssdeep_compare_bounds);
 	return tests_passed != tests_run;
 }
 
