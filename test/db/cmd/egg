@@ -47,3 +47,33 @@ EXPECT=<<EOF
 6a038b1c24b806000000cd8083c404ccc3
 EOF
 RUN
+
+NAME=egg: linux-arm-64 bug1.r .arg0 RzIL verification
+FILE=malloc://0x20000
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e asm.os=linux
+e io.cache=true
+wx `g bins/other/rz-gg/bug1.r` @ 0
+aezi
+aezv sp 0x10000
+aezs 56
+aezv x0
+aezv x1
+aezv x2
+aezv x8
+ps @ 0xfe80
+pi 1 @ 0x104
+EOF
+EXPECT=<<EOF
+sp = 0x10000
+ x0: 0x0000000000000001
+ x1: 0x000000000000fe80
+ x2: 0x0000000000000006
+ x8: 0x0000000000000001
+Hello
+test
+svc 0
+EOF
+RUN
