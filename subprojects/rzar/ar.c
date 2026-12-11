@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2023 deroad <wargio@libero.it>
 // SPDX-FileCopyrightText: 2017 xarkes <antide.petit@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-only
+#include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include "ar.h"
@@ -56,7 +57,7 @@ static inline void arf_clean_name(RzArFp *arf) {
 }
 
 static char *name_from_table(ut64 off, filetable *tbl) {
-	if (off > tbl->size) {
+	if (!tbl->data || off >= tbl->size) {
 		RZ_LOG_ERROR("ar: Malformed ar: name lookup out of bounds for header at offset 0x%" PFMT64x "\n", off);
 		return NULL;
 	}
@@ -155,7 +156,22 @@ static bool ar_read_entry(RzBuffer *buffer, char *e_name, ut64 *e_size, ut32 *e_
 	rz_str_trim_tail(s_mode);
 	rz_str_trim_tail(s_size);
 
-	*e_size = s_size[0] ? atol(s_size) : 0;
+	if (!s_size[0]) {
+		*e_size = 0;
+	} else {
+		if (s_size[0] < '0' || s_size[0] > '9') {
+			RZ_LOG_ERROR("ar: invalid entry size '%s'\n", s_size);
+			return false;
+		}
+		char *end = NULL;
+		errno = 0;
+		unsigned long long parsed = strtoull(s_size, &end, 10);
+		if (errno || end == s_size || *end != '\0') {
+			RZ_LOG_ERROR("ar: invalid entry size '%s'\n", s_size);
+			return false;
+		}
+		*e_size = (ut64)parsed;
+	}
 	*e_mode = parse_st_mode(s_mode);
 	return true;
 }
@@ -193,47 +209,62 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 	ut64 e_size = 0;
 	ut32 e_mode = 0;
 
-	ut64 e_offset = rz_buf_tell(b);
-	if (e_offset % 2 == 1) {
-		// headers start at even offset
-		ut8 tmp[1];
-		if (rz_buf_read(b, tmp, 1) != 1 || tmp[0] != '\n') {
-			return -1;
-		}
-		e_offset++;
-	}
+	ut64 e_offset = 0;
+	while (true) {
+		memset(e_name, 0, sizeof(e_name));
+		e_size = 0;
+		e_mode = 0;
 
-	if (!ar_read_entry(b, e_name, &e_size, &e_mode)) {
-		return -1;
-	}
+		e_offset = rz_buf_tell(b);
+		if (e_offset % 2 == 1) {
+			// headers start at even offset
+			ut8 tmp[1];
+			if (rz_buf_read(b, tmp, 1) != 1 || tmp[0] != '\n') {
+				return -1;
+			}
+			e_offset++;
+		}
 
-	/*
-	 * handle fake files
-	 */
-	if (!strcmp(e_name, "/")) {
-		// skip over symbol table
-		if (rz_buf_seek(b, e_size, RZ_BUF_CUR) <= 0 || rz_buf_tell(b) > arsize) {
-			RZ_LOG_ERROR("ar: Malformed ar: too short\n");
+		if (!ar_read_entry(b, e_name, &e_size, &e_mode)) {
 			return -1;
 		}
-		// return next entry
-		return ar_parse_entry(arf, tbl, arsize);
-	} else if (!strcmp(e_name, "//")) {
-		// table of file names
-		if (tbl->data || tbl->size != 0) {
-			RZ_LOG_ERROR("ar: invalid ar file: two filename lookup tables (at 0x%" PFMT64x ", and 0x%" PFMT64x ")\n", tbl->offset, e_offset);
-			return -1;
-		}
-		tbl->data = (char *)malloc(e_size + 1);
-		if (!tbl->data || rz_buf_read(b, (ut8 *)tbl->data, e_size) != e_size) {
-			return -1;
-		}
-		tbl->data[e_size] = '\0';
-		tbl->size = e_size;
-		tbl->offset = e_offset;
 
-		// return next entry
-		return ar_parse_entry(arf, tbl, arsize);
+		ut64 data_off = rz_buf_tell(b);
+		if (data_off > arsize || e_size > arsize - data_off) {
+			RZ_LOG_ERROR("ar: Malformed ar: entry size 0x%" PFMT64x " exceeds archive bounds\n", e_size);
+			return -1;
+		}
+
+		/*
+		 * handle fake files
+		 */
+		if (RZ_STR_EQ(e_name, "/")) {
+			// skip over symbol table
+			if (rz_buf_seek(b, e_size, RZ_BUF_CUR) < 0 || rz_buf_tell(b) > arsize) {
+				RZ_LOG_ERROR("ar: Malformed ar: too short\n");
+				return -1;
+			}
+			continue;
+		} else if (RZ_STR_EQ(e_name, "//")) {
+			// table of file names
+			if (tbl->data || tbl->size != 0) {
+				RZ_LOG_ERROR("ar: invalid ar file: two filename lookup tables (at 0x%" PFMT64x ", and 0x%" PFMT64x ")\n", tbl->offset, e_offset);
+				return -1;
+			}
+			if (e_size == UT64_MAX) {
+				return -1;
+			}
+			tbl->data = (char *)malloc(e_size + 1);
+			if (!tbl->data || rz_buf_read(b, (ut8 *)tbl->data, e_size) != e_size) {
+				RZ_FREE(tbl->data);
+				return -1;
+			}
+			tbl->data[e_size] = '\0';
+			tbl->size = e_size;
+			tbl->offset = e_offset;
+			continue;
+		}
+		break;
 	}
 
 	/*
