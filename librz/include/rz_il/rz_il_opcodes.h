@@ -611,14 +611,6 @@ typedef enum {
 	RZ_IL_OP_PURE_MAX
 } RzILOpPureCode;
 
-struct rz_il_op_alloc_flags_t {
-	// 0 - malloc
-	// 1 - arena - main
-	// 2 - arena - non-main: allocated
-	// 3 - arena - non-main: free
-	ut8 alloc_type : 2;
-};
-
 /**
  * \brief An IL op performing a pure computation, 'a pure
  *
