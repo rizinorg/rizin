@@ -35,6 +35,7 @@ static const char *config_exclude_save[] = {
 	"inquiry.comment", // experimental
 	"inquiry.trace", // experimental
 	"inquiry.threads", // experimental
+	"inquiry.heuristics", // experimental
 	NULL
 };
 
@@ -131,6 +132,7 @@ static const char *config_exclude_load[] = {
 	"inquiry.comment", // experimental
 	"inquiry.trace", // experimental
 	"inquiry.threads", // experimental
+	"inquiry.heuristics", // experimental
 	NULL
 };
 

@@ -23,8 +23,15 @@
  *     For io and instruction requests, main replies with the result to the thread that sent the request.
  */
 
+#include "inquiry/absint/absint_priv.h"
+#include "rz_util/rz_assert.h"
+#include "rz_util/rz_intervaltree.h"
+#include "rz_util/rz_iterator.h"
+#include "rz_util/rz_log.h"
+#include "rz_util/rz_strbuf.h"
+#include "rz_vector.h"
+#include <rz_inquiry/rz_icfg.h>
 #include <rz_inquiry/rz_absint.h>
-#include <rz_core.h>
 
 typedef struct interp_thread InterpThread;
 
@@ -224,7 +231,7 @@ static void interp_thread_free(InterpThread *th) {
 	free(th);
 }
 
-static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx, RzAbsIntIOReadRequest *io_req) {
+static RzAbsIntIOReadResult handle_io_request(RzIO *io, const RzAnalysisILContext *il_ctx, RzAbsIntIOReadRequest *io_req) {
 	RZ_LOG_DEBUG("inquiry: Received IO read request: mem:%" PFMTSZd " 0x%" PFMT64x "\n",
 		io_req->mem_idx,
 		rz_bv_to_ut64(io_req->addr));
@@ -246,9 +253,105 @@ static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx,
 	}
 	// TODO: here only memory should be read that can be assumed to be constant!
 	// https://github.com/rizinorg/rizin/issues/6655
+	RzIOMap *map = rz_io_map_get(io, rz_bv_to_ut64(io_req->addr));
+	if (!map || !(map->perm & RZ_PERM_R) || (map->perm & RZ_PERM_W)) {
+		return RZ_ABSINT_IO_READ_RESULT_TOP;
+	}
 	bool ok = rz_il_loadw_into(mem->base_buf, io_req->ld_data, io_req->addr, io_req->n_bits, io_req->big_endian);
 	RZ_LOG_DEBUG("inquiry: Sent IO read result. Success = %s.\n", rz_str_bool(ok));
 	return ok ? RZ_ABSINT_IO_READ_RESULT_OK : RZ_ABSINT_IO_READ_RESULT_TOP;
+}
+
+RZ_API bool rz_absint_add_control_flow_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNULL RzAbsIntResult *res) {
+	rz_return_val_if_fail(icfg && res, false);
+	bool success = true;
+	RzAbsIntBlock *block;
+	RzIntervalTreeIter it;
+	rz_interval_tree_foreach_prev(&res->blocks, it, block) {
+		ut64 start = rz_absint_block_get_start(block);
+		ut64 end_excl = rz_absint_block_get_end(block) + 1;
+		ut64 new_shared_block_addr = UT64_MAX;
+		RzICFGStatus s = rz_icfg_add_node(icfg, start, end_excl - start, &block->insn_offsets, res->entry, &new_shared_block_addr, NULL);
+		if (s == RZ_ICFG_STATUS_ERR) {
+			RZ_LOG_WARN("Failed to add block 0x%" PFMT64x " to iCFG.\n", start);
+			success = false;
+			continue;
+		} else if (s == RZ_ICFG_STATUS_SKIP) {
+			continue;
+		}
+		if (new_shared_block_addr != UT64_MAX) {
+			// The edge case of the test "Unaligned block 1".
+			// Please check it out for details.
+			// TLDR: The block here was split due to an partially unaligned overlap
+			// with another block. The two blocks share the last instructoins, but
+			// not the first ones (while still covering the same address range).
+			// The new shared of the two inherits all the edges from its parents.
+			start = new_shared_block_addr;
+		}
+		ut64 *to;
+		rz_vector_foreach (&block->jump_targets, to) {
+			rz_icfg_prepare_edge(icfg, start, *to, RZ_ICFG_EDGE_TYPE_JUMP);
+		}
+		rz_vector_foreach (&block->call_targets, to) {
+			rz_icfg_prepare_edge(icfg, start, *to, RZ_ICFG_EDGE_TYPE_CALL);
+		}
+		if (block->is_fallthrough) {
+			rz_icfg_prepare_edge(icfg, start, end_excl, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
+		}
+	}
+	return success;
+}
+
+RZ_API bool rz_absint_apply_icfg_to_analysis(
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL RzBin *bin,
+	RZ_NONNULL RzIO *io,
+	RZ_NONNULL RzICFG *icfg,
+	RZ_NULLABLE RzAnalysisFcnNameChooser fcn_name_chooser,
+	RZ_NULLABLE void *fcn_name_chooser_priv) {
+	rz_return_val_if_fail(analysis && icfg, false);
+	size_t missing_nodes = rz_icfg_apply(icfg);
+	if (missing_nodes > 0) {
+		RZ_LOG_WARN("The analysis didn't find nodes for all edges.\n");
+	}
+	if (!rz_icfg_solve_conflicts(icfg, bin, io)) {
+		RZ_LOG_WARN("Some errors occurred during iCFG conflict solving.\n");
+	}
+
+	if (!rz_icfg_copy_to_analysis(icfg, analysis, fcn_name_chooser, fcn_name_chooser_priv)) {
+		RZ_LOG_WARN("Some errors occurred during the RzInquiry -> RzAnalysis conversion.\n");
+	}
+	const HtUP *overlaps = rz_icfg_get_unaligned_overlaps(icfg);
+	if (!overlaps) {
+		goto warn_fail;
+	}
+	RzIterator iter;
+	if (!ht_up_as_iter_kv(overlaps, &iter)) {
+		goto warn_fail;
+	}
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+
+	const HtUPKv *kv;
+	rz_iterator_foreach(&iter, kv) {
+		rz_strbuf_append(&sb, "overlaps: ");
+		size_t i = 0;
+		ut64 *a;
+		rz_vector_foreach ((const RzVector *)kv->value, a) {
+			if (i++ != 0) {
+				rz_strbuf_append(&sb, ", ");
+			}
+			rz_strbuf_appendf(&sb, "0x%08" PFMT64x, *a);
+		}
+		rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, kv->key, rz_strbuf_get(&sb));
+		rz_strbuf_set(&sb, "");
+	}
+	rz_iterator_fini(&iter);
+	rz_strbuf_fini(&sb);
+	return true;
+warn_fail:
+	rz_warn_if_reached();
+	return false;
 }
 
 /**
@@ -256,9 +359,9 @@ static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx,
  * It initialises: The IL cache, communication channels with the interpreter threads and collects the entry points to analyze.
  * It then spawns n interpreter threads, serving them IO requests, IL block lifting requests, collecting their results.
  */
-RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config) {
-	rz_return_val_if_fail(config && config->analysis && config->io && config->fcn_entry_points && config->n_threads > 0, false);
-	bool return_code = false;
+RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config, RZ_NONNULL RZ_BORROW RzICFG *icfg) {
+	rz_return_val_if_fail(config && config->analysis && config->io && config->bin && config->fcn_entry_points && config->n_threads > 0 && icfg, false);
+	bool return_code = true;
 	bool breaked = false;
 
 	RzILCacheConfig il_cache_config = RZ_IL_CACHE_CONFIG_NOP_UNLIFTED;
@@ -338,7 +441,7 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		}
 		switch (msg.type) {
 		case DRIVER_MESSAGE_IO_READ: {
-			RzAbsIntIOReadResult res = handle_io_request(msg.sender->inst->il_ctx, msg.payload.io_read.request);
+			RzAbsIntIOReadResult res = handle_io_request(config->io, msg.sender->inst->il_ctx, msg.payload.io_read.request);
 			InterpDriverAnswer res_msg = {
 				.type = INTERP_ANSWER_IO_READ,
 				.payload = {
@@ -366,11 +469,10 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		case DRIVER_MESSAGE_INTERP_RESULT: {
 			RzAbsIntResult *res = msg.payload.interp_result.res;
 			if (res) {
-				char *name = config->choose_fcn_name ? config->choose_fcn_name(res->entry, config->choose_fcn_name_priv_data) : NULL;
-				if (!rz_absint_result_apply_to_analysis(res, config->analysis, name)) {
-					RZ_LOG_WARN("Failed to apply to analysis\n");
+				if (!rz_absint_add_control_flow_to_icfg(icfg, res)) {
+					RZ_LOG_WARN("Failed to copy blocks to iCFG\n");
 				}
-				free(name);
+				rz_absint_result_apply_to_analysis(config->analysis, res);
 				rz_absint_result_free(msg.sender->inst, res);
 			} else {
 				RZ_LOG_WARN("Failed to analyze entry point 0x%" PFMT64x "\n", msg.payload.interp_result.entry);
@@ -384,7 +486,16 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		}
 	}
 
-	return_code = true;
+	if (!rz_absint_apply_icfg_to_analysis(
+		    config->analysis,
+		    config->bin,
+		    config->io,
+		    icfg,
+		    config->choose_fcn_name,
+		    config->choose_fcn_name_priv_data)) {
+		RZ_LOG_WARN("Failed to convert resolved icfg to analysis.\n");
+		return_code = false;
+	}
 
 	rz_interrupt_break_pop(config->intr);
 
