@@ -798,6 +798,54 @@ bool test_rz_io_srec_malformed(void) {
 	mu_end;
 }
 
+static bool open_temp_plugin_sample(const char *scheme, const char *prefix, const ut8 *data, size_t len, bool expect_ok) {
+	char *filename = NULL;
+	int fd = rz_file_mkstemp(prefix, &filename);
+	if (fd < 0 || !filename) {
+		free(filename);
+		return false;
+	}
+	close(fd);
+	bool dumped = rz_file_dump(filename, data, (int)len, false);
+	char *uri = rz_str_newf("%s://%s", scheme, filename);
+	RzIO *io = rz_io_new();
+	RzIODesc *desc = dumped ? rz_io_open_nomap(io, uri, RZ_PERM_R, 0) : NULL;
+	bool ok = dumped && (expect_ok ? (desc != NULL) : (desc == NULL));
+	rz_io_free(io);
+	free(uri);
+	rz_file_rm(filename);
+	free(filename);
+	return ok;
+}
+
+bool test_rz_io_titxt_gzip_sparse_guards(void) {
+	// 1. titxt sections missing EOF marker ('q') must fail instead of looping forever.
+	mu_assert_true(open_temp_plugin_sample("titxt", "titxt_empty", (const ut8 *)"@1000\n", 6, false),
+		"empty unterminated titxt rejected");
+	mu_assert_true(open_temp_plugin_sample("titxt", "titxt_data", (const ut8 *)"@1000\n01 02\n", 12, false),
+		"data-bearing unterminated titxt rejected");
+
+	// 2. gzip:// empty path and 0-byte file must fail cleanly without OOB or rz_inflate assert.
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	mu_assert_null(rz_io_open_nomap(io, "gzip://", RZ_PERM_R, 0), "empty gzip URI rejected");
+	mu_assert_true(open_temp_plugin_sample("gzip", "gzip_empty", (const ut8 *)"", 0, false),
+		"0-byte gzip file rejected cleanly");
+
+	// 3. sparse:// write, readback, and close (freeing its backing RzBuffer cleanly).
+	RzIODesc *sp = rz_io_open_nomap(io, "sparse://64", RZ_PERM_RW, 0);
+	mu_assert_notnull(sp, "open sparse://64");
+	const ut8 wbuf[4] = { 0xde, 0xad, 0xbe, 0xef };
+	ut8 rbuf[4] = { 0 };
+	mu_assert_eq(rz_io_desc_write_at(sp, 8, wbuf, sizeof(wbuf)), 4, "sparse write");
+	mu_assert_eq(rz_io_desc_read_at(sp, 8, rbuf, sizeof(rbuf)), 4, "sparse read");
+	mu_assert_memeq(rbuf, wbuf, sizeof(wbuf), "sparse readback matches");
+	mu_assert_true(rz_io_desc_close(sp), "sparse close succeeds");
+
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -819,6 +867,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
 	mu_run_test(test_rz_io_srec_malformed);
+	mu_run_test(test_rz_io_titxt_gzip_sparse_guards);
 	return tests_passed != tests_run;
 }
 
