@@ -406,13 +406,6 @@ RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const cha
 	return node->desc;
 }
 
-RZ_API void rz_config_node_desc_default(RzConfigNode *node, RZ_NULLABLE const char *desc,
-	RZ_NONNULL const char *init_value) {
-	rz_return_if_fail(node && init_value);
-	node->init_value = init_value;
-	rz_config_node_desc(node, desc);
-}
-
 RZ_DEPRECATE RZ_API RzConfigEntry *rz_config_find_entry(RzConfig *cfg, const char *name) {
 	return config_find_entry(cfg, name);
 }

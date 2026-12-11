@@ -20,18 +20,16 @@ RZ_LIB_VERSION_HEADER(rz_config);
 #define CN_STR  0x000008
 #define CN_RO   0x000010
 
-#define NODECB(w, x, y)     rz_config_set_cb(cfg, w, x, y)
-#define NODEICB(w, x, y)    rz_config_set_i_cb(cfg, w, x, y)
-#define SETDESC(x, y)       rz_config_node_desc(x, y)
-#define SETDESCDEF(x, y, z) rz_config_node_desc_default(x, y, z)
-#define SETOPTIONS(x, ...)  set_options(x, __VA_ARGS__)
-// Note that the initial value (2nd param) can be evaluated twice
-#define SETI(x, y, z)      SETDESCDEF(rz_config_set_i(cfg, x, y), z, #y)
+#define NODECB(w, x, y)    rz_config_set_cb(cfg, w, x, y)
+#define NODEICB(w, x, y)   rz_config_set_i_cb(cfg, w, x, y)
+#define SETDESC(x, y)      rz_config_node_desc(x, y)
+#define SETOPTIONS(x, ...) set_options(x, __VA_ARGS__)
+#define SETI(x, y, z)      SETDESC(rz_config_set_i(cfg, x, y), z)
 #define SETB(x, y, z)      SETDESC(rz_config_set_b(cfg, x, y), z)
 #define SETICB(w, x, y, z) SETDESC(NODEICB(w, x, y), z)
 #define SETPREF(x, y, z)   SETDESC(rz_config_set(cfg, x, y), z)
-#define SETCB(w, x, y, z)  SETDESCDEF(NODECB(w, x, y), z, x)
-#define SETBPREF(x, y, z)  SETDESCDEF(NODECB(x, y, boolify_var_cb), z, y)
+#define SETCB(w, x, y, z)  SETDESC(NODECB(w, x, y), z)
+#define SETBPREF(x, y, z)  SETDESC(NODECB(x, y, boolify_var_cb), z)
 
 typedef bool (*RzConfigCallback)(void *user, void *data);
 
@@ -213,7 +211,6 @@ RZ_API bool rz_config_get_b(RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API RZ_BORROW const char *rz_config_get(RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API const char *rz_config_desc(RzConfig *cfg, RZ_NONNULL const char *name, RZ_NULLABLE const char *desc);
 RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const char *desc);
-RZ_API void rz_config_node_desc_default(RzConfigNode *node, RZ_NULLABLE const char *desc, RZ_NONNULL const char *init_value);
 RZ_DEPRECATE RZ_API RzConfigEntry *rz_config_find_entry(RzConfig *cfg, const char *name);
 RZ_API RZ_BORROW RzConfigNode *rz_config_node_get(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API void rz_config_node_value_format_i(RZ_OUT char *buf, size_t buf_size, const ut64 i, RZ_NULLABLE RzConfigNode *node);
