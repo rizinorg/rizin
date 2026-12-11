@@ -420,8 +420,6 @@ static void base_type_rename_formats(RzTypeDB *typedb, const char *from, const c
 	for (size_t i = 0; i < rz_pvector_len(&renamed_names); i++) {
 		const char *nm = rz_pvector_at(&renamed_names, i);
 		const char *body = rz_pvector_at(&renamed_bodies, i);
-		// rz_type_db_format_set does not overwrite, so delete first.
-		rz_type_db_format_delete(typedb, nm);
 		rz_type_db_format_set(typedb, nm, body);
 	}
 	rz_pvector_fini(&renamed_names);
