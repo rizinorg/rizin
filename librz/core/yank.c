@@ -359,7 +359,7 @@ RZ_API bool rz_core_yank_hexpair(RzCore *core, const char *str) {
 	if (RZ_STR_ISEMPTY(str)) {
 		return false;
 	}
-	ut8 *out = malloc(strlen(str) / 2 + 2);
+	ut8 *out = calloc(strlen(str) / 2 + 2, 1);
 	if (!out) {
 		return false;
 	}
