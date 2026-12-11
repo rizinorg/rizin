@@ -1777,6 +1777,7 @@ RZ_API bool rz_core_bin_apply_symbols(RzCore *core, RzBinFile *binfile, bool va)
 					if (fi->offset == addr) {
 						// we have a duplicate flag which points
 						// at the same address and same name.
+						rz_flag_space_pop(core->flags);
 						rz_core_sym_name_fini(&sn);
 						continue;
 					}
