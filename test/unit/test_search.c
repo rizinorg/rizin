@@ -211,7 +211,7 @@ static bool test_search_crypto_constants_api(void) {
 	mu_assert_streq_free(rz_search_hit_detail_as_string(rz_list_get_n(hits, 3)), "chacha20_sigma_inline", "chacha20_sigma_inline");
 	mu_assert_streq_free(rz_search_hit_detail_as_string(rz_list_get_n(hits, 4)), "blake3_msg_perm", "blake3_msg_perm");
 	rz_list_free(hits);
-        mu_end;
+	mu_end;
 }
 
 typedef struct {
