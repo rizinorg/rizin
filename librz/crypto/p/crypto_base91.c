@@ -5,8 +5,6 @@
 #include <rz_crypto.h>
 #include <rz_util.h>
 
-#define INSIZE 32768
-
 static bool base91_set_key(RzCrypto *cry, const ut8 *key, int keylen, int mode, int direction) {
 	cry->dir = direction;
 	return true;
@@ -21,25 +19,25 @@ static bool base91_use(const char *algo) {
 }
 
 static bool update(RzCrypto *cry, const ut8 *buf, int len) {
-	if (len < 1) {
-		return false;
-	}
-
-	int olen = INSIZE;
 	if (!cry || !buf || len < 1) {
 		return false;
 	}
-	ut8 *obuf = malloc(olen);
+	if (cry->dir != RZ_CRYPTO_DIR_ENCRYPT && cry->dir != RZ_CRYPTO_DIR_DECRYPT) {
+		return false;
+	}
+	if (len > INT_MAX / 2 - 4) {
+		return false;
+	}
+	size_t obuf_sz = cry->dir == RZ_CRYPTO_DIR_ENCRYPT ? ((size_t)len * 2 + 4) : ((size_t)len + 2);
+	ut8 *obuf = malloc(obuf_sz);
 	if (!obuf) {
 		return false;
 	}
+	int olen = 0;
 	if (cry->dir == RZ_CRYPTO_DIR_ENCRYPT) {
 		olen = rz_base91_encode((char *)obuf, (const ut8 *)buf, len);
-	} else if (cry->dir == 1) {
-		olen = rz_base91_decode(obuf, (const char *)buf, len);
 	} else {
-		free(obuf);
-		return false;
+		olen = rz_base91_decode(obuf, (const char *)buf, len);
 	}
 	rz_crypto_append(cry, obuf, olen);
 	free(obuf);

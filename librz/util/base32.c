@@ -211,6 +211,7 @@ RZ_API RZ_OWN char *rz_base32_encode_dyn(RZ_NONNULL const ut8 *src, size_t n) {
 		return NULL;
 	}
 	if (rz_base32_encode(out, src, n) == 0) {
+		free(out);
 		return NULL;
 	}
 	out[buf_sz - 1] = '\0';
