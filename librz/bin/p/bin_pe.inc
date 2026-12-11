@@ -10,6 +10,37 @@
 #include "../i/private.h"
 #include "pe/pe.h"
 
+#define VFILE_NAME_PATCHED "patched"
+
+static void pe_apply_base_relocs(RzBinFile *bf) {
+	if (!bf || !bf->o || !bf->o->bin_obj || !bf->buf) {
+		return;
+	}
+	if (!bf->o->opts.patch_relocs || !bf->o->baddr_shift) {
+		return;
+	}
+	PE_(bin_pe_patch_relocs)(bf->o->bin_obj, bf->o->baddr_shift, bf->buf);
+}
+
+static RzPVector /*<RzBinVirtualFile *>*/ *pe_virtual_files(RzBinFile *bf) {
+	RzPVector /*<RzBinVirtualFile *>*/ *ret = rz_pvector_new((RzPVectorFree)rz_bin_virtual_file_free);
+	if (!ret) {
+		return NULL;
+	}
+	pe_apply_base_relocs(bf);
+	struct PE_(rz_bin_pe_obj_t) *bin = (bf && bf->o) ? bf->o->bin_obj : NULL;
+	if (bin && bin->buf_patched) {
+		RzBinVirtualFile *vf = RZ_NEW0(RzBinVirtualFile);
+		if (!vf) {
+			return ret;
+		}
+		vf->buf = bin->buf_patched;
+		vf->name = rz_str_dup(VFILE_NAME_PATCHED);
+		rz_pvector_push(ret, vf);
+	}
+	return ret;
+}
+
 static Sdb *pe_get_sdb(RzBinFile *bf) {
 	RzBinObject *o = bf->o;
 	struct PE_(rz_bin_pe_obj_t) * bin;
@@ -190,6 +221,8 @@ static RzPVector /*<RzBinMap *>*/ *pe_maps(RzBinFile *bf) {
 		map->perm = perm_of_section_perm(sections[i].perm);
 		rz_pvector_push(ret, map);
 	}
+	pe_apply_base_relocs(bf);
+	rz_bin_relocs_patch_maps(ret, bin->buf_patched, 0, 0, 0, VFILE_NAME_PATCHED, VFILE_NAME_PATCHED);
 	return ret;
 }
 
@@ -621,9 +654,8 @@ static const char *get_reloc_type_name(const ut8 reloc_type, const ut32 machine_
 	}
 }
 
-// NOTE: No patching is needed because base relocations (as their name suggests) patch relocations based off the delta
-// between the executable expected load address, and the actual load address. And since Rizin always loads
-// the binaries at their preferred base address, the delta is always 0 and so no patching is needed.
+// Base relocation patching for non-zero `-B` rebase deltas is applied lazily via
+// `pe_virtual_files()` and `pe_maps()` using a sparse overlay buffer (`VFILE_NAME_PATCHED`).
 static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 	RzBinPEObj *bin = bf->o->bin_obj;

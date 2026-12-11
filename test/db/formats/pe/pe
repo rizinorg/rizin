@@ -1710,3 +1710,77 @@ EXPECT=<<EOF
 machine  AMD 64
 EOF
 RUN
+
+NAME=pe32 base relocation patching on -B rebase (positive delta)
+FILE=bins/pe/cpp-msvc-x86.exe
+ARGS=-B 0x20000000
+CMDS=<<EOF
+pxw 4 @ 0x20001004
+pd 2 @ 0x20001003
+EOF
+EXPECT=<<EOF
+0x20001004  0x2001216c                                   l!. 
+            0x20001003      push  str.Album::Album                     ; 0x2001216c ; "Album::Album()\n"
+            0x20001008      mov   dword [esi], 0x20012164              ; [0x20012164:4]=0x2000105d
+EOF
+RUN
+
+NAME=pe32 base relocation patching on -B rebase (negative delta)
+FILE=bins/pe/cpp-msvc-x86.exe
+ARGS=-B 0x00100000
+CMDS=<<EOF
+pxw 4 @ 0x00101004
+EOF
+EXPECT=<<EOF
+0x00101004  0x0011216c                                   l!..
+EOF
+RUN
+
+NAME=pe32 base relocation patching skipped when bin.relocs=false
+FILE=bins/pe/cpp-msvc-x86.exe
+ARGS=-e bin.relocs=false -B 0x20000000
+CMDS=<<EOF
+pxw 4 @ 0x20001004
+EOF
+EXPECT=<<EOF
+0x20001004  0x0041216c                                   l!A.
+EOF
+RUN
+
+NAME=pe64 DIR64 base relocation patching on -B rebase
+FILE=bins/abi_bins/pe/compilers/echo_64_pelleC.exe
+ARGS=-B 0x200000000
+CMDS=<<EOF
+pxq 8 @ 0x200009550
+EOF
+EXPECT=<<EOF
+0x200009550  0x000000020000229f                       ."......
+EOF
+RUN
+
+NAME=pe32 ABSOLUTE-only reloc table rebase leaves empty overlay unmapped
+FILE=bins/pe/aslr.dll
+ARGS=-B 0x20000000
+CMDS=<<EOF
+iI~baddr
+pd 1 @ 0x20001000
+EOF
+EXPECT=<<EOF
+baddr    0x20000000
+            ;-- entry0:
+            ;-- section.sect_0:
+            0x20001000      mov   eax, 0x01                            ; [00] -rwx section size 4096 named sect_0
+EOF
+RUN
+
+NAME=pe32 stripped relocations rebase skips overlay
+FILE=bins/pe/relocsstripped.exe
+ARGS=-B 0x20000000
+CMDS=<<EOF
+iI~baddr
+oml~vfile
+EOF
+EXPECT=<<EOF
+baddr    0x20000000
+EOF
+RUN
