@@ -1963,15 +1963,33 @@ static bool core_search_for_xrefs_in_boundaries(RzCore *core, ut64 from, ut64 to
  * \param[in]  core  The RzCore to use
  */
 RZ_API void rz_core_analysis_resolve_jumps(RZ_NONNULL RzCore *core) {
+	rz_return_if_fail(core);
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
 	RzList *xrefs = rz_analysis_xrefs_list(core->analysis);
+	RzSetU *visited = rz_set_u_new();
+	if (!xrefs || !visited) {
+		goto beach;
+	}
 	bool analyze_recursively = rz_config_get_b(core->config, "analysis.calls");
+	ut64 timeout = rz_config_get_i(core->config, "analysis.timeout");
+
+	bool armed_timeout = false;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	if (timeout > 0 && core->intr && !core->intr->timeout) {
+		ut64 timeout_ms = rz_time_sec_to_msec(timeout);
+		rz_interrupt_break_timeout(core->intr, (int)RZ_MIN(timeout_ms, (ut64)ST32_MAX));
+		armed_timeout = true;
+	}
 
 	rz_list_foreach (xrefs, iter, xref) {
-		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL || rz_set_u_contains(visited, xref->from)) {
 			continue;
 		}
+		rz_set_u_add(visited, xref->from);
 
 		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, xref->from, -1);
 		if (fcn) {
@@ -1981,6 +1999,12 @@ RZ_API void rz_core_analysis_resolve_jumps(RZ_NONNULL RzCore *core) {
 		rz_core_analysis_function_add(core, NULL, xref->from, analyze_recursively);
 	}
 
+	if (armed_timeout) {
+		rz_interrupt_break_timeout(core->intr, 0);
+	}
+	rz_interrupt_break_pop(core->intr);
+beach:
+	rz_set_u_free(visited);
 	rz_list_free(xrefs);
 }
 
