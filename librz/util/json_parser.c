@@ -501,9 +501,12 @@ RZ_API bool rz_json_validate_stream(RZ_NONNULL const char *text) {
 // getter with explicit size parameter, since in rz_json_get_path our key is
 // not zero-terminated.
 static const RzJson *rz_json_get_len(const RzJson *json, const char *key, size_t keysize) {
+	if (!json || json->type != RZ_JSON_OBJECT || !key) {
+		return NULL;
+	}
 	RzJson *js;
 	for (js = json->children.first; js; js = js->next) {
-		if (js->key && !strncmp(js->key, key, keysize)) {
+		if (js->key && strlen(js->key) == keysize && !strncmp(js->key, key, keysize)) {
 			return js;
 		}
 	}
@@ -511,10 +514,16 @@ static const RzJson *rz_json_get_len(const RzJson *json, const char *key, size_t
 }
 
 RZ_API const RzJson *rz_json_get(const RzJson *json, const char *key) {
+	if (!key) {
+		return NULL;
+	}
 	return rz_json_get_len(json, key, strlen(key));
 }
 
 RZ_API const RzJson *rz_json_item(const RzJson *json, size_t idx) {
+	if (!json || json->type != RZ_JSON_ARRAY) {
+		return NULL;
+	}
 	RzJson *js;
 	for (js = json->children.first; js; js = js->next) {
 		if (!idx--) {
@@ -525,6 +534,9 @@ RZ_API const RzJson *rz_json_item(const RzJson *json, size_t idx) {
 }
 
 RZ_API const RzJson *rz_json_get_path(const RzJson *json, const char *path) {
+	if (!json || !path) {
+		return NULL;
+	}
 	const RzJson *js = json;
 	const char *key;
 	size_t keysize;

@@ -1540,6 +1540,56 @@ static int test_json_validate_stream(void) {
 	mu_end;
 }
 
+static bool test_json_get_item_type_safety(void) {
+	char *text = rz_str_dup("{\"num\":64,\"dbl\":1.5,\"str\":\"abc\",\"flag\":true,\"nil\":null,\"arr\":[10,20],\"prefix2\":\"p2\",\"prefix\":\"p1\"}");
+	mu_assert_notnull(text, "dup json");
+	RzJson *j = rz_json_parse(text);
+	mu_assert_notnull(j, "parse json");
+
+	const RzJson *num = rz_json_get(j, "num");
+	const RzJson *dbl = rz_json_get(j, "dbl");
+	const RzJson *str = rz_json_get(j, "str");
+	const RzJson *flag = rz_json_get(j, "flag");
+	const RzJson *nil = rz_json_get(j, "nil");
+	const RzJson *arr = rz_json_get(j, "arr");
+	mu_assert_notnull(num, "num");
+	mu_assert_notnull(dbl, "dbl");
+	mu_assert_notnull(str, "str");
+	mu_assert_notnull(flag, "flag");
+	mu_assert_notnull(nil, "nil");
+	mu_assert_notnull(arr, "arr");
+
+	// Non-container nodes must return NULL instead of treating scalar union fields as children.first.
+	mu_assert_null(rz_json_item(num, 0), "item on integer");
+	mu_assert_null(rz_json_item(dbl, 0), "item on double");
+	mu_assert_null(rz_json_item(str, 0), "item on string");
+	mu_assert_null(rz_json_item(flag, 0), "item on boolean");
+	mu_assert_null(rz_json_item(nil, 0), "item on null");
+	mu_assert_null(rz_json_item(j, 0), "item on object");
+
+	mu_assert_null(rz_json_get(num, "x"), "get on integer");
+	mu_assert_null(rz_json_get(dbl, "x"), "get on double");
+	mu_assert_null(rz_json_get(str, "x"), "get on string");
+	mu_assert_null(rz_json_get(flag, "x"), "get on boolean");
+	mu_assert_null(rz_json_get(nil, "x"), "get on null");
+	mu_assert_null(rz_json_get(arr, "x"), "get on array");
+
+	mu_assert_null(rz_json_get_path(j, ".num[0]"), "path index into integer");
+	mu_assert_null(rz_json_get_path(j, ".dbl[0]"), "path index into double");
+	mu_assert_null(rz_json_get_path(j, ".str.sub"), "path key into string");
+	mu_assert_null(rz_json_get_path(NULL, ".num"), "path on NULL json");
+	mu_assert_null(rz_json_get_path(j, NULL), "NULL path");
+
+	// Exact key length match (".prefix" must not match "prefix2").
+	const RzJson *exact = rz_json_get_path(j, ".prefix");
+	mu_assert_notnull(exact, "exact prefix key found");
+	mu_assert_streq(exact->str_value, "p1", "exact prefix key value");
+
+	rz_json_free(j);
+	free(text);
+	mu_end;
+}
+
 static int all_tests(void) {
 	size_t i;
 	for (i = 1; i < sizeof(tests) / sizeof(tests[0]); i++) {
@@ -1555,6 +1605,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_locale);
 	mu_run_test(test_json_indent_long_colors_and_tab);
 	mu_run_test(test_json_validate_stream);
+	mu_run_test(test_json_get_item_type_safety);
 	return tests_passed != tests_run;
 }
 
