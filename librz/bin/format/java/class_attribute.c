@@ -577,6 +577,9 @@ void java_attribute_free(Attribute *attr) {
 	} else if (attr->type == ATTRIBUTE_TYPE_LOCALVARIABLETABLE) {
 		AttributeLocalVariableTable *alvt = (AttributeLocalVariableTable *)attr->info;
 		free(alvt->table);
+	} else if (attr->type == ATTRIBUTE_TYPE_LOCALVARIABLETYPETABLE) {
+		AttributeLocalVariableTypeTable *alvtt = (AttributeLocalVariableTypeTable *)attr->info;
+		free(alvtt->table);
 	} else if (attr->type == ATTRIBUTE_TYPE_MODULE) {
 		AttributeModule *am = (AttributeModule *)attr->info;
 		for (ut32 i = 0; i < am->exports_count; ++i) {
@@ -590,6 +593,8 @@ void java_attribute_free(Attribute *attr) {
 		}
 		free(am->uses_index);
 		free(am->exports);
+		free(am->opens);
+		free(am->provides);
 		free(am->requires);
 	} else if (attr->type == ATTRIBUTE_TYPE_MODULEPACKAGES) {
 		AttributeModulePackages *amp = (AttributeModulePackages *)attr->info;

@@ -1140,3 +1140,20 @@ paddr size vaddr vsize align perm name type flags
 --------------------------------------------------
 EOF
 RUN
+
+NAME=Java cyclic and zero-target constant pool entries do not crash
+FILE=hex://cafebabe000000340003070001070000002100010002000000000000000000000000
+CMDS=<<EOF
+iS~class.constant_pool?
+javas
+echo ok
+EOF
+EXPECT=<<EOF
+1
+import #1;
+
+class public #1 {
+}
+ok
+EOF
+RUN
