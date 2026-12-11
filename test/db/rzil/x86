@@ -1349,3 +1349,40 @@ cwd = 0x37f
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86_64 extended register partial writes (r8b-r15b, r8w-r15w, r8d-r15d)
+FILE=malloc://0x100
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+# 8-bit writes to r8b-r15b must preserve bits [63:8]
+wx 41b0aa @ 0; s 0; aezi; ar r8=0x1122334455667788; aezs; ar r8
+wx 4180c101 @ 0; s 0; aezi; ar r9=0x11223344556677ff; aezs; ar r9; ar zf; ar cf
+wx 4180f7ff @ 0; s 0; aezi; ar r15=0xdeadbeefcafeba55; aezs; ar r15
+wx 4586da @ 0; s 0; aezi; ar r10=0x11111111111111aa; ar r11=0x22222222222222bb; aezs; ar r10; ar r11
+# 16-bit writes to r8w-r15w must preserve bits [63:16]
+wx 6641b8efbe @ 0; s 0; aezi; ar r8=0x1122334455667788; aezs; ar r8
+wx 664183c401 @ 0; s 0; aezi; ar r12=0x112233445566ffff; aezs; ar r12; ar zf; ar cf
+wx 664587fe @ 0; s 0; aezi; ar r14=0xaaaaaaaabbbb1111; ar r15=0xccccccccdddd2222; aezs; ar r14; ar r15
+# 32-bit writes to r8d-r15d must still zero-extend bits [63:32]
+wx 41b878563412 @ 0; s 0; aezi; ar r8=0xdeadbeefcafebabe; aezs; ar r8
+wx 41ffc5 @ 0; s 0; aezi; ar r13=0xffffffff00000001; aezs; ar r13
+EOF
+EXPECT=<<EOF
+r8 = 0x11223344556677aa
+r9 = 0x1122334455667700
+zf = 0x1
+cf = 0x1
+r15 = 0xdeadbeefcafebaaa
+r10 = 0x11111111111111bb
+r11 = 0x22222222222222aa
+r8 = 0x112233445566beef
+r12 = 0x1122334455660000
+zf = 0x1
+cf = 0x1
+r14 = 0xaaaaaaaabbbb2222
+r15 = 0xccccccccdddd1111
+r8 = 0x0000000012345678
+r13 = 0x0000000000000002
+EOF
+EXPECT_ERR=
+RUN
