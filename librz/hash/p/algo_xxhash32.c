@@ -42,7 +42,7 @@ static bool plugin_xxhash32_final(void *context, ut8 *digest) {
 	rz_return_val_if_fail(context && digest, false);
 
 	ut32 dgst = XXH32_digest((XXH32_state_t *)context);
-	rz_write_le32(digest, dgst);
+	rz_write_be32(digest, dgst);
 	return true;
 }
 
@@ -54,7 +54,7 @@ static bool plugin_xxhash32_small_block(const ut8 *data, ut64 size, ut8 **digest
 	}
 
 	ut32 result = XXH32(data, size, 0);
-	rz_write_le32(dgst, result);
+	rz_write_be32(dgst, result);
 
 	*digest = dgst;
 	if (digest_size) {
