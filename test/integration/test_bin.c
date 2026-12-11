@@ -646,6 +646,294 @@ bool test_rz_bin_wasm_custom_names(void) {
 	mu_end;
 }
 
+static bool bin_obj_has_symbol(RzBinObject *obj, const char *name) {
+	const RzPVector /*<RzBinSymbol *>*/ *symbols = rz_bin_object_get_symbols(obj);
+	if (!symbols) {
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (symbols, it) {
+		RzBinSymbol *sym = *it;
+		if (sym && sym->name && RZ_STR_EQ(sym->name, name)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool test_rz_bin_elf_arm_attributes_bounds(void) {
+	size_t orig_sz = 0;
+	ut8 *orig = (ut8 *)rz_file_slurp("bins/arm/elf/mini/mini-cortex-m4.elf", &orig_sz);
+	mu_assert_notnull(orig, "slurp mini-cortex-m4.elf");
+	mu_assert_true(orig_sz >= 0x158, "mini-cortex-m4.elf size");
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+
+	static const struct {
+		ut64 patch_off;
+		ut32 patch_val;
+		const char *expected_cpu;
+		const char *desc;
+	} cases[] = {
+		{ 0x112, 0x46U, "cortexm", "baseline valid .ARM.attributes" },
+		{ 0x112, 5U, "", "subsection_size=5 avoids underflow on aeabi" },
+		{ 0x112, 0xffffffffU, "", "subsection_size=UT32_MAX avoids pointer overflow" },
+		{ 0x11d, 0U, "", "subsubsection_size=0 avoids infinite loop" },
+		{ 0x11d, 4U, "", "subsubsection_size=4 rejected (<5)" },
+	};
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		ut8 *copy = malloc(orig_sz);
+		mu_assert_notnull(copy, "alloc arm copy");
+		memcpy(copy, orig, orig_sz);
+		rz_write_le32(copy + cases[i].patch_off, cases[i].patch_val);
+
+		RzBuffer *buf = rz_buf_new_with_bytes(copy, orig_sz);
+		free(copy);
+		mu_assert_notnull(buf, cases[i].desc);
+
+		RzBinOptions opt;
+		rz_bin_options_init(&opt, -1, 0, 0, false);
+		opt.filename = "bins/arm/elf/mini/mini-cortex-m4.elf";
+		RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+		mu_assert_notnull(bf, cases[i].desc);
+		mu_assert_notnull(bf->o, cases[i].desc);
+		const RzBinInfo *info = rz_bin_object_get_info(bf->o);
+		mu_assert_notnull(info, cases[i].desc);
+		mu_assert_streq(info->cpu ? info->cpu : "", cases[i].expected_cpu, cases[i].desc);
+
+		rz_bin_file_delete(bin, bf);
+		rz_buf_free(buf);
+	}
+
+	free(orig);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_rz_bin_elf_zero_dynamic_entsize(void) {
+	size_t orig_sz = 0;
+	ut8 *orig = (ut8 *)rz_file_slurp("bins/elf/ioli/crackme0x00", &orig_sz);
+	mu_assert_notnull(orig, "slurp crackme0x00");
+	mu_assert_true(orig_sz >= 0x1000, "crackme0x00 size");
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+
+	// 1. Patch DT_RELENT value (offset 0xfa4) to 0: must not hang in get_relocs_entry().
+	ut8 *rel_copy = malloc(orig_sz);
+	mu_assert_notnull(rel_copy, "alloc crackme0x00 rel copy");
+	memcpy(rel_copy, orig, orig_sz);
+	rz_write_le32(rel_copy + 0xfa4, 0);
+	RzBuffer *rel_buf = rz_buf_new_with_bytes(rel_copy, orig_sz);
+	free(rel_copy);
+	mu_assert_notnull(rel_buf, "rel_buf");
+
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/elf/ioli/crackme0x00";
+	RzBinFile *bf = rz_bin_open_buf(bin, rel_buf, &opt);
+	mu_assert_notnull(bf, "open crackme0x00 with DT_RELENT=0");
+	mu_assert_notnull(bf->o, "bin object with DT_RELENT=0");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(rel_buf);
+
+	// 2. Patch DT_SYMENT value (offset 0xf64) to 0: must skip dynamic symbols without looping on symbol 0.
+	ut8 *sym_copy = malloc(orig_sz);
+	mu_assert_notnull(sym_copy, "alloc crackme0x00 sym copy");
+	memcpy(sym_copy, orig, orig_sz);
+	rz_write_le32(sym_copy + 0xf64, 0);
+	RzBuffer *sym_buf = rz_buf_new_with_bytes(sym_copy, orig_sz);
+	free(sym_copy);
+	mu_assert_notnull(sym_buf, "sym_buf");
+
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/elf/ioli/crackme0x00";
+	bf = rz_bin_open_buf(bin, sym_buf, &opt);
+	mu_assert_notnull(bf, "open crackme0x00 with DT_SYMENT=0");
+	mu_assert_notnull(bf->o, "bin object with DT_SYMENT=0");
+	mu_assert_true(bin_obj_has_symbol(bf->o, "main"), "section symbols still resolved when DT_SYMENT=0");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(sym_buf);
+
+	free(orig);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_rz_bin_elf_gnu_debugdata_no_recursion(void) {
+	size_t orig_sz = 0;
+	ut8 *orig = (ut8 *)rz_file_slurp("bins/elf/fedora_32_bin_ls", &orig_sz);
+	mu_assert_notnull(orig, "slurp fedora_32_bin_ls");
+	mu_assert_true(orig_sz >= 0x24ee0, "fedora_32_bin_ls size");
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+
+	// 1. Baseline: depth-1 .gnu_debugdata symbols are still extracted.
+	RzBuffer *orig_buf = rz_buf_new_with_bytes(orig, orig_sz);
+	mu_assert_notnull(orig_buf, "orig_buf");
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/elf/fedora_32_bin_ls";
+	RzBinFile *bf = rz_bin_open_buf(bin, orig_buf, &opt);
+	mu_assert_notnull(bf, "open fedora_32_bin_ls");
+	mu_assert_notnull(bf->o, "bin object");
+	mu_assert_true(bin_obj_has_symbol(bf->o, "x2realloc"), "depth-1 .gnu_debugdata symbol resolved");
+	rz_bin_file_delete(bin, bf);
+
+	// 2. Embed fedora_32_bin_ls (which itself has .gnu_debugdata) inside outer .gnu_debugdata.
+	//    Recursion must stop at depth 1 so depth-2 symbol "x2realloc" is NOT extracted.
+	RzBuffer *enc_buf = rz_buf_new_empty(0);
+	mu_assert_notnull(enc_buf, "enc_buf");
+	mu_assert_true(rz_lzma_enc_buf(orig_buf, enc_buf, 1 << 13, NULL), "lzma compress inner ELF");
+	rz_buf_free(orig_buf);
+
+	ut64 enc_sz = rz_buf_size(enc_buf);
+	mu_assert_true(enc_sz > 0, "compressed size > 0");
+	ut8 *nested = malloc(orig_sz + enc_sz);
+	mu_assert_notnull(nested, "alloc nested ELF");
+	memcpy(nested, orig, orig_sz);
+	mu_assert_eq(rz_buf_read_at(enc_buf, 0, nested + orig_sz, enc_sz), (st64)enc_sz, "read compressed ELF");
+	rz_buf_free(enc_buf);
+	free(orig);
+
+	// Point section [29] (.gnu_debugdata) sh_offset/sh_size to the appended compressed ELF.
+	rz_write_le64(nested + 0x24ed0, orig_sz);
+	rz_write_le64(nested + 0x24ed8, enc_sz);
+
+	RzBuffer *nested_buf = rz_buf_new_with_bytes(nested, orig_sz + enc_sz);
+	free(nested);
+	mu_assert_notnull(nested_buf, "nested_buf");
+
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/elf/fedora_32_bin_ls";
+	bf = rz_bin_open_buf(bin, nested_buf, &opt);
+	mu_assert_notnull(bf, "open nested .gnu_debugdata ELF");
+	mu_assert_notnull(bf->o, "nested bin object");
+	mu_assert_false(bin_obj_has_symbol(bf->o, "x2realloc"), "depth-2 .gnu_debugdata must not be parsed recursively");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(nested_buf);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_rz_bin_golang_buildinfo_truncated(void) {
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+
+	// Part 1: Go 1.18+ inline buildinfo truncation cases (parse_go_build_info).
+	size_t go121_sz = 0;
+	ut8 *go121 = (ut8 *)rz_file_slurp("bins/golang/go-re-sample-linux-amd64-go121", &go121_sz);
+	mu_assert_notnull(go121, "slurp go-re-sample-linux-amd64-go121");
+	mu_assert_true(go121_sz >= 0x12f040, "go121 size");
+
+	static const struct {
+		ut64 bi_size;
+		const char *expected_compiler;
+		const char *desc;
+	} go121_cases[] = {
+		{ 16, NULL, "truncated 32-byte buildinfo header rejected" },
+		{ 36, NULL, "truncated inline version string rejected without heap leak" },
+		{ 44, "go1.21.3", "valid version with truncated settings omits leaked settings" },
+	};
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(go121_cases); i++) {
+		size_t cut_sz = 0x12f000 + go121_cases[i].bi_size;
+		ut8 *copy = malloc(cut_sz);
+		mu_assert_notnull(copy, "alloc go121 copy");
+		memcpy(copy, go121, cut_sz);
+		// Update .go.buildinfo sh_size so the section stays valid up to the truncated EOF.
+		rz_write_le64(copy + 0x3b0, go121_cases[i].bi_size);
+
+		RzBuffer *buf = rz_buf_new_with_bytes(copy, cut_sz);
+		free(copy);
+		mu_assert_notnull(buf, go121_cases[i].desc);
+
+		RzBinOptions opt;
+		rz_bin_options_init(&opt, -1, 0, 0, false);
+		opt.filename = "bins/golang/go-re-sample-linux-amd64-go121";
+		RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+		mu_assert_notnull(bf, go121_cases[i].desc);
+		mu_assert_notnull(bf->o, go121_cases[i].desc);
+		const RzBinInfo *info = rz_bin_object_get_info(bf->o);
+		mu_assert_notnull(info, go121_cases[i].desc);
+		if (go121_cases[i].expected_compiler) {
+			mu_assert_notnull(info->compiler, go121_cases[i].desc);
+			mu_assert_streq(info->compiler, go121_cases[i].expected_compiler, go121_cases[i].desc);
+		} else {
+			mu_assert_true(RZ_STR_ISEMPTY(info->compiler), go121_cases[i].desc);
+		}
+
+		rz_bin_file_delete(bin, bf);
+		rz_buf_free(buf);
+	}
+	free(go121);
+
+	// Part 2: Pre-Go 1.18 table buildinfo truncation cases (go_string_from_table).
+	size_t go115_sz = 0;
+	ut8 *go115 = (ut8 *)rz_file_slurp("bins/golang/hello_go_strip.elf", &go115_sz);
+	mu_assert_notnull(go115, "slurp hello_go_strip.elf");
+	mu_assert_true(go115_sz >= 0x156000, "hello_go_strip.elf size");
+
+	// 2a. Version string pointer near EOF with length exceeding remaining bytes.
+	ut8 *copy_str = malloc(go115_sz);
+	mu_assert_notnull(copy_str, "alloc go115 str copy");
+	memcpy(copy_str, go115, go115_sz);
+	rz_write_le64(copy_str + 0x14ece0, 0x55593cULL);
+	rz_write_le64(copy_str + 0x14ece8, 0x1000ULL);
+	RzBuffer *buf_str = rz_buf_new_with_bytes(copy_str, go115_sz);
+	free(copy_str);
+	mu_assert_notnull(buf_str, "buf_str");
+
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/golang/hello_go_strip.elf";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf_str, &opt);
+	mu_assert_notnull(bf, "open go115 truncated string");
+	mu_assert_notnull(bf->o, "go115 bin object");
+	const RzBinInfo *info = rz_bin_object_get_info(bf->o);
+	mu_assert_notnull(info, "go115 info");
+	mu_assert_true(RZ_STR_ISEMPTY(info->compiler), "short read in go_string_from_table rejected");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf_str);
+
+	// 2b. Table entry pointer 8 bytes before EOF (< 16 bytes for 64-bit entry).
+	size_t cut_tbl_sz = 0x155940;
+	ut8 *copy_tbl = malloc(cut_tbl_sz);
+	mu_assert_notnull(copy_tbl, "alloc go115 tbl copy");
+	memcpy(copy_tbl, go115, cut_tbl_sz);
+	rz_write_le64(copy_tbl + 0x140010, 0x555938ULL);
+	RzBuffer *buf_tbl = rz_buf_new_with_bytes(copy_tbl, cut_tbl_sz);
+	free(copy_tbl);
+	mu_assert_notnull(buf_tbl, "buf_tbl");
+
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/golang/hello_go_strip.elf";
+	bf = rz_bin_open_buf(bin, buf_tbl, &opt);
+	mu_assert_notnull(bf, "open go115 truncated table entry");
+	mu_assert_notnull(bf->o, "go115 tbl bin object");
+	info = rz_bin_object_get_info(bf->o);
+	mu_assert_notnull(info, "go115 tbl info");
+	mu_assert_true(RZ_STR_ISEMPTY(info->compiler), "short table entry read in go_string_from_table rejected");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf_tbl);
+
+	free(go115);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -657,6 +945,10 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
 	mu_run_test(test_rz_bin_golang_buildinfo_chunk_offset);
 	mu_run_test(test_rz_bin_pe_obfuscated_go_pclntab);
+	mu_run_test(test_rz_bin_elf_arm_attributes_bounds);
+	mu_run_test(test_rz_bin_elf_zero_dynamic_entsize);
+	mu_run_test(test_rz_bin_elf_gnu_debugdata_no_recursion);
+	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	return tests_passed != tests_run;
 }
 
