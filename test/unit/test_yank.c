@@ -58,9 +58,26 @@ bool test_yank_string(void) {
 	mu_end;
 }
 
+bool test_yank_hexpair(void) {
+	RzCore *core = fake_core_new();
+	bool r = rz_core_yank_hexpair(core, "41424344");
+	mu_assert_true(r, "hexpair should be yanked");
+	mu_assert_eq(rz_buf_size(core->yank_buf), 4, "yank length should be 4 decoded bytes");
+	ut8 buf[4] = { 0 };
+	mu_assert_eq(rz_buf_read_at(core->yank_buf, 0, buf, 4), 4, "yank buffer should be readable");
+	mu_assert_memeq(buf, (const ut8 *)"ABCD", 4, "hexpair should decode to raw bytes");
+	r = rz_core_yank_hexpair(core, "zzzz");
+	mu_assert_false(r, "invalid hexpair should fail");
+	mu_assert_eq(rz_buf_read_at(core->yank_buf, 0, buf, 4), 4, "failed hexpair should keep the previous yank");
+	mu_assert_memeq(buf, (const ut8 *)"ABCD", 4, "failed hexpair should not replace yanked bytes");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_yank);
 	mu_run_test(test_yank_string);
+	mu_run_test(test_yank_hexpair);
 	return tests_passed != tests_run;
 }
 
