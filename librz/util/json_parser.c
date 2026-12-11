@@ -719,41 +719,136 @@ RZ_API RZ_OWN char *rz_json_as_string(const RzJson *json, bool with_key) {
 	return pj_drain(pj);
 }
 
+static bool json_value_eq(const RzJson *a, const RzJson *b);
+
+static bool json_int_eq(const RzJson *a, const RzJson *b) {
+	return json_int_negative(a) == json_int_negative(b) && a->num.u_value == b->num.u_value;
+}
+
 /**
- * \brief Check if two RzJson objects are equal
- * \param a the first RzJson object
- * \param b the second RzJson object
- * \return true if the objects are equal, false otherwise
+ * \brief Compare an integer with a double without rounding the integer to double.
+ *
+ * Check the range before casting. The exclusive upper bound is exact in double,
+ * whereas converting UT64_MAX to double can round it up to 2^64.
  */
-RZ_API bool rz_json_eq(RZ_NONNULL RZ_BORROW const RzJson *a, RZ_NONNULL RZ_BORROW const RzJson *b) {
-	rz_return_val_if_fail(a && b, false);
-	if (a->type != b->type) {
+static bool json_int_eq_double(const RzJson *integer, double d) {
+	static const double ut64_limit = 0x1p64;
+	if (d != floor(d)) {
 		return false;
 	}
-	if (a->key && b->key && RZ_STR_NE(a->key, b->key)) {
+	if (json_int_negative(integer)) {
+		return d < 0 && d >= ST64_MIN && (st64)d == integer->num.s_value;
+	}
+	return d >= 0 && d < ut64_limit && (ut64)d == integer->num.u_value;
+}
+
+/**
+ * \brief Find an occurrence of a key among the remaining object members.
+ * \param member First member to search
+ * \param key Key to match
+ * \param skip Number of matches to skip. Zero selects the first match.
+ * \return The matching member, or NULL if too few occurrences remain.
+ */
+static const RzJson *json_member_nth(const RzJson *member, const char *key, size_t skip) {
+	for (; member; member = member->next) {
+		if (!RZ_STR_EQ(member->key, key)) {
+			continue;
+		}
+		if (skip == 0) {
+			return member;
+		}
+		skip--;
+	}
+	return NULL;
+}
+
+/**
+ * \brief Two objects are equal if each key has the same sequence of values in both.
+ *
+ * Different keys may appear in any order. RzJson preserves duplicates, so the
+ * first value of a key in one object must match its first value in the other.
+ */
+static bool json_object_eq(const RzJson *a, const RzJson *b) {
+	if (a->children.count != b->children.count) {
+		return false;
+	}
+	const RzJson *left = a->children.first;
+	const RzJson *right = b->children.first;
+	// Objects written in the same order need only one pass.
+	while (left && right && RZ_STR_EQ(left->key, right->key)) {
+		if (!json_value_eq(left, right)) {
+			return false;
+		}
+		left = left->next;
+		right = right->next;
+	}
+	// The common prefix consumed the same number of occurrences of each key.
+	for (const RzJson *member = left; member; member = member->next) {
+		size_t skip = 0;
+		for (const RzJson *prev = left; prev != member; prev = prev->next) {
+			if (RZ_STR_EQ(prev->key, member->key)) {
+				skip++;
+			}
+		}
+		const RzJson *match = json_member_nth(right, member->key, skip);
+		if (!match || !json_value_eq(member, match)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool json_array_eq(const RzJson *a, const RzJson *b) {
+	const RzJson *x = a->children.first;
+	const RzJson *y = b->children.first;
+	for (; x && y; x = x->next, y = y->next) {
+		if (!json_value_eq(x, y)) {
+			return false;
+		}
+	}
+	return !x && !y;
+}
+
+static bool json_value_eq(const RzJson *a, const RzJson *b) {
+	if (a->type == RZ_JSON_INTEGER && b->type == RZ_JSON_DOUBLE) {
+		return json_int_eq_double(a, b->num.dbl_value);
+	}
+	if (a->type == RZ_JSON_DOUBLE && b->type == RZ_JSON_INTEGER) {
+		return json_int_eq_double(b, a->num.dbl_value);
+	}
+	if (a->type != b->type) {
 		return false;
 	}
 	switch (a->type) {
 	case RZ_JSON_NULL: return true;
-	case RZ_JSON_OBJECT:
-	case RZ_JSON_ARRAY: {
-		RzJson *a_child, *b_child;
-		for (a_child = a->children.first, b_child = b->children.first;
-			a_child && b_child;
-			a_child = a_child->next, b_child = b_child->next) {
-			if (!rz_json_eq(a_child, b_child)) {
-				return false;
-			}
-		}
-		return !a_child && !b_child;
-	}
+	case RZ_JSON_OBJECT: return json_object_eq(a, b);
+	case RZ_JSON_ARRAY: return json_array_eq(a, b);
 	case RZ_JSON_STRING: return RZ_STR_EQ(a->str_value, b->str_value);
-	case RZ_JSON_INTEGER: return a->num.u_value == b->num.u_value;
-	case RZ_JSON_DOUBLE: return fabs(a->num.dbl_value - b->num.dbl_value) < FLT_EPSILON;
+	case RZ_JSON_INTEGER: return json_int_eq(a, b);
+	case RZ_JSON_DOUBLE: return a->num.dbl_value == b->num.dbl_value;
 	case RZ_JSON_BOOLEAN: return a->num.u_value == b->num.u_value;
 	default: break;
 	}
 	return false;
+}
+
+/**
+ * \brief Check if two JSON values are equal
+ *
+ * Objects must have the same keys. For each key, the values must compare equal
+ * in the order they occur. For example, `{"a":1,"b":0,"a":2}` equals
+ * `{"b":0,"a":1,"a":2}`. Swapping the two values of `a` changes the object.
+ *
+ * Arrays compare element by element in order. Numbers compare by exact value,
+ * so `1` equals `1.0`. When comparing two members directly, their keys are ignored.
+ *
+ * \param a The first JSON value
+ * \param b The second JSON value
+ * \return true if the values are equal, false otherwise
+ */
+RZ_API bool rz_json_eq(RZ_NONNULL RZ_BORROW const RzJson *a, RZ_NONNULL RZ_BORROW const RzJson *b) {
+	rz_return_val_if_fail(a && b, false);
+	return json_value_eq(a, b);
 }
 
 /**
