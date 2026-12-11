@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_il/rz_il_opcodes.h>
+#include <rz_util/rz_alloc_i.h>
 
 #define rz_il_op_new_0(sort, id) \
 	do { \
-		ret = RZ_NEW0(RzILOp##sort); \
+		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -14,7 +15,7 @@
 
 #define rz_il_op_new_1(sort, id, t, s, v0) \
 	do { \
-		ret = RZ_NEW0(RzILOp##sort); \
+		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -24,7 +25,7 @@
 
 #define rz_il_op_new_2(sort, id, t, s, v0, v1) \
 	do { \
-		ret = RZ_NEW0(RzILOp##sort); \
+		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -35,7 +36,7 @@
 
 #define rz_il_op_new_3(sort, id, t, s, v0, v1, v2) \
 	do { \
-		ret = RZ_NEW0(RzILOp##sort); \
+		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -208,7 +209,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv_from_ut64(ut32 length, ut64 num
 	if (!value) {
 		return NULL;
 	}
-	RzILOpBitVector *ret = RZ_NEW0(RzILOpBitVector);
+	RzILOpBitVector *ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpBitVector));
 	if (!ret) {
 		rz_bv_free(value);
 		return NULL;
@@ -228,7 +229,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv_from_st64(ut32 length, st64 num
 	if (!value) {
 		return NULL;
 	}
-	RzILOpBitVector *ret = RZ_NEW0(RzILOpBitVector);
+	RzILOpBitVector *ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpBitVector));
 	if (!ret) {
 		rz_bv_free(value);
 		return NULL;
@@ -685,7 +686,7 @@ RZ_API RZ_OWN RzILOpEffect *rz_il_op_new_seqn(ut32 n, ...) {
 			}
 			break;
 		}
-		RzILOpEffect *seq = RZ_NEW0(RzILOpEffect);
+		RzILOpEffect *seq = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
 		if (!seq) {
 			// Free the ops chained so far, this one and the ones not read yet,
 			// instead of returning a partial tree.
@@ -1293,7 +1294,7 @@ static void float_rmode_fini(RzILOpArgFloatRMode *rmode) {
  */
 RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 	rz_return_val_if_fail(op, NULL);
-	RzILOpPure *r = RZ_NEW0(RzILOpPure);
+	RzILOpPure *r = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpPure));
 	if (!r) {
 		return NULL;
 	}
@@ -1483,7 +1484,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		DUP_OP1(fcast_int, f);
 		if (!float_rmode_dup(&r->op.fcast_int.rmode, &op->op.fcast_int.rmode)) {
 			rz_il_op_pure_free(r->op.fcast_int.f);
-			free(r);
+			rz_alloc_free(r);
 			return NULL;
 		}
 		break;
@@ -1493,7 +1494,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		DUP_OP1(fcast_float, bv);
 		if (!float_rmode_dup(&r->op.fcast_float.rmode, &op->op.fcast_float.rmode)) {
 			rz_il_op_pure_free(r->op.fcast_float.bv);
-			free(r);
+			rz_alloc_free(r);
 			return NULL;
 		}
 		break;
@@ -1502,7 +1503,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		DUP_OP1(fconvert, f);
 		if (!float_rmode_dup(&r->op.fconvert.rmode, &op->op.fconvert.rmode)) {
 			rz_il_op_pure_free(r->op.fconvert.f);
-			free(r);
+			rz_alloc_free(r);
 			return NULL;
 		}
 		break;
@@ -1524,7 +1525,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		DUP_OP1(fround, f);
 		if (!float_rmode_dup(&r->op.fround.rmode, &op->op.fround.rmode)) {
 			rz_il_op_pure_free(r->op.fround.f);
-			free(r);
+			rz_alloc_free(r);
 			return NULL;
 		}
 		break;
@@ -1543,7 +1544,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		if (!float_rmode_dup(&r->op.fadd.rmode, &op->op.fadd.rmode)) {
 			rz_il_op_pure_free(r->op.fadd.x);
 			rz_il_op_pure_free(r->op.fadd.y);
-			free(r);
+			rz_alloc_free(r);
 			return NULL;
 		}
 		break;
@@ -1553,7 +1554,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 			rz_il_op_pure_free(r->op.fmad.x);
 			rz_il_op_pure_free(r->op.fmad.y);
 			rz_il_op_pure_free(r->op.fmad.z);
-			free(r);
+			rz_alloc_free(r);
 			return NULL;
 		}
 		break;
@@ -1564,7 +1565,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		if (!float_rmode_dup(&r->op.fcompound.rmode, &op->op.fcompound.rmode)) {
 			rz_il_op_pure_free(r->op.fcompound.f);
 			rz_il_op_pure_free(r->op.fcompound.n);
-			free(r);
+			rz_alloc_free(r);
 			return NULL;
 		}
 		break;
@@ -1761,7 +1762,7 @@ RZ_API void rz_il_op_pure_free(RZ_NULLABLE RzILOpPure *op) {
 		RZ_LOG_ERROR("RzIL: unknown opcode %u\n", op->code);
 		break;
 	}
-	free(op);
+	rz_alloc_free(op);
 }
 
 RZ_API void rz_il_op_effect_free(RZ_NULLABLE RzILOpEffect *op) {
@@ -1806,7 +1807,7 @@ RZ_API void rz_il_op_effect_free(RZ_NULLABLE RzILOpEffect *op) {
 		RZ_LOG_ERROR("RzIL: unknown opcode %u\n", op->code);
 		break;
 	}
-	free(op);
+	rz_alloc_free(op);
 }
 
 #undef rz_il_op_free_0
