@@ -55,10 +55,10 @@ static void *thread_iterate_list_cb(th_list_ctx_t *context) {
 		rz_th_lock_leave(lock);
 
 		if (element && !iterator(element, user)) {
-			rz_atomic_bool_set(loop, false);
+			rz_atomic_bool_store(loop, false, RZ_ATOMIC_RELAXED);
 			break;
 		}
-	} while (rz_atomic_bool_get(loop));
+	} while (rz_atomic_bool_load(loop, RZ_ATOMIC_RELAXED));
 	return NULL;
 }
 
@@ -131,10 +131,10 @@ static void *thread_iterate_pvec_cb(th_vec_ctx_t *context) {
 		rz_th_lock_leave(lock);
 
 		if (element && !iterator(element, user)) {
-			rz_atomic_bool_set(loop, false);
+			rz_atomic_bool_store(loop, false, RZ_ATOMIC_RELAXED);
 			break;
 		}
-	} while (rz_atomic_bool_get(loop));
+	} while (rz_atomic_bool_load(loop, RZ_ATOMIC_RELAXED));
 	return NULL;
 }
 

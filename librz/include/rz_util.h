@@ -24,6 +24,7 @@
 #include <rz_util/rz_ascii_table.h>
 #include <rz_util/rz_asn1.h>
 #include <rz_util/rz_assert.h>
+#include <rz_util/rz_atomic.h>
 #include <rz_util/rz_axml.h>
 #include <rz_util/rz_base16.h>
 #include <rz_util/rz_base32.h>
