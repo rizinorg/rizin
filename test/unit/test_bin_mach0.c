@@ -849,6 +849,238 @@ bool test_xnu_kernelcache_detection_bad_cmdsize(void) {
 	mu_end;
 }
 
+static void init_synthetic_sep64_image(ut8 *raw, size_t total_size, ut64 n_apps, ut64 init_off) {
+	memset(raw, 0, total_size);
+	rz_write_le32(raw + 1 * 4, 0x10003fe2U); // adr
+	rz_write_le32(raw + 2 * 4, 0xd518c002U); // msr vbar_el1
+	rz_write_le32(raw + 512 * 4, 0x14000000U); // exception vector start
+	rz_write_le32(raw + 1023 * 4, 0x14000000U); // exception vector end
+	rz_write_le32(raw + 1028 * 4, 0x326e6f69U); // "ion2"
+	rz_write_le64(raw + 1029 * 4, 0x10f8ULL); // hdr_offset (read as le32 by check_buffer and le64 by ctx_new)
+
+	// RSepHdr64 at 0x10f8:
+	//   +0x00 kernel_uuid[16]
+	//   +0x10 unknown0, +0x18 kernel_base_paddr, +0x20 kernel_max_paddr
+	//   +0x28 app_images_base_paddr, +0x30 app_images_max_paddr, +0x38 paddr_max (offset 56)
+	//   +0x58 init_base_paddr
+	//   +0x90 init_name[16], +0xa0 init_uuid[16], +0xb0 unknown10, +0xb8 unknown11, +0xc0 n_apps
+	const size_t h = 0x10f8;
+	rz_write_le64(raw + h + 0x18, 0x1000ULL); // kernel_base_paddr
+	rz_write_le64(raw + h + 0x38, (ut64)total_size); // paddr_max == file size
+	rz_write_le64(raw + h + 0x58, init_off); // init_base_paddr
+	memcpy(raw + h + 0x90, "INITNAME1234    ", 16); // 12 non-NUL chars
+	rz_write_le64(raw + h + 0xc0, n_apps);
+}
+
+bool test_sep64_malformed_bounds(void) {
+	ut8 raw[0x2000];
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	bin->use_xtr = true;
+	RzBinXtrPlugin *xtr = ht_sp_find(bin->binxtrs, "xtr.sep64", NULL);
+	mu_assert_notnull(xtr, "xtr.sep64 plugin registered");
+	RzBinFile cur = { 0 };
+	bin->cur = &cur;
+
+	// Case 1: huge n_apps must be rejected before allocation inside xtr.sep64
+	init_synthetic_sep64_image(raw, sizeof(raw), 0x10000000ULL, 0x1400);
+	RzBuffer *buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 huge n_apps buf");
+	mu_assert_true(xtr->check_buffer(buf), "sep64 check_buffer matches case 1");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 0), "huge n_apps rejected by sep64");
+	mu_assert_null(cur.xtr_obj, "xtr_obj stays NULL on huge n_apps");
+	rz_buf_free(buf);
+
+	// Case 2: negative idx and slice offset within 1024 bytes of EOF must return NULL cleanly
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, 0x1fc0);
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 near-eof buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, -1), "negative idx rejected");
+	mu_assert_notnull(cur.xtr_obj, "valid header parsed before slice checks");
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 2), "slice offset within 1024B of EOF returns NULL without abort");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 3: overflowing LC_SEGMENT_64 fileoff+filesize rejected directly in init slice (idx 2)
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, 0x1400);
+	rz_write_le32(raw + 0x1400, MH_MAGIC_64);
+	rz_write_le32(raw + 0x1400 + 16, 1); // ncmds
+	rz_write_le32(raw + 0x1400 + 20, 72); // sizeofcmds
+	rz_write_le32(raw + 0x1420, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1420 + 4, 72); // cmdsize
+	memcpy(raw + 0x1420 + 8, "__DATA__DATA__DA", 16); // non-NUL-terminated 16-byte segname
+	rz_write_le64(raw + 0x1420 + 40, UT64_MAX - 8); // fileoff
+	rz_write_le64(raw + 0x1420 + 48, 0x100); // filesize -> overflows
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 overflow seg buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 2), "overflowing LC_SEGMENT_64 rejected");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 4: truncated & misaligned cmdsize (< sizeof(segment_command_64)) rejected without OOB/UB
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, 0x1400);
+	rz_write_le32(raw + 0x1400, MH_MAGIC_64);
+	rz_write_le32(raw + 0x1400 + 16, 2);
+	rz_write_le32(raw + 0x1400 + 20, 25);
+	rz_write_le32(raw + 0x1420, 0x99); // unknown cmd with misaligned size 9
+	rz_write_le32(raw + 0x1420 + 4, 9);
+	rz_write_le32(raw + 0x1429, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1429 + 4, 16); // truncated segment_command_64
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 short cmd buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 2), "misaligned/truncated LC_SEGMENT_64 rejected");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 5: unbounded info->total_size (> whole_size) rejected before calloc() DoS
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, 0x1400);
+	rz_write_le32(raw + 0x1400, MH_MAGIC_64);
+	rz_write_le32(raw + 0x1400 + 16, 2);
+	rz_write_le32(raw + 0x1400 + 20, 144);
+	rz_write_le32(raw + 0x1420, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1420 + 4, 72);
+	memcpy(raw + 0x1420 + 8, "__TEXT\0\0\0\0\0\0\0\0\0\0", 16);
+	rz_write_le64(raw + 0x1420 + 40, 0);
+	rz_write_le64(raw + 0x1420 + 48, 0x100);
+	rz_write_le32(raw + 0x1468, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1468 + 4, 72);
+	memcpy(raw + 0x1468 + 8, "__DATA\0\0\0\0\0\0\0\0\0\0", 16);
+	rz_write_le64(raw + 0x1468 + 40, 0x40000000ULL);
+	rz_write_le64(raw + 0x1468 + 48, 0x10);
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 huge total_size buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 2), "huge total_size rejected without allocation");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 6: valid init slice extracts cleanly and get_proper_name() stops at 12 non-space chars
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, 0x1400);
+	memcpy(raw + 0x10f8 + 0x90, "INITNAME12345678", 16); // non-space byte 12
+	rz_write_le32(raw + 0x1400, MH_MAGIC_64);
+	rz_write_le32(raw + 0x1400 + 4, CPU_TYPE_ARM64);
+	rz_write_le32(raw + 0x1400 + 16, 2);
+	rz_write_le32(raw + 0x1400 + 20, 144);
+	rz_write_le32(raw + 0x1420, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1420 + 4, 72);
+	memcpy(raw + 0x1420 + 8, "__TEXT\0\0\0\0\0\0\0\0\0\0", 16);
+	rz_write_le64(raw + 0x1420 + 40, 0);
+	rz_write_le64(raw + 0x1420 + 48, 0x100);
+	rz_write_le32(raw + 0x1468, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1468 + 4, 72);
+	memcpy(raw + 0x1468 + 8, "__DATA\0\0\0\0\0\0\0\0\0\0", 16);
+	rz_write_le64(raw + 0x1468 + 40, 0x100);
+	rz_write_le64(raw + 0x1468 + 48, 0x40);
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 valid init buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	RzBinXtrData *xtr_data = xtr->extract_from_buffer(bin, buf, 2);
+	mu_assert_notnull(xtr_data, "valid init slice extracted");
+	mu_assert_eq(xtr_data->size, 0x140, "extracted init slice size");
+	mu_assert_notnull(xtr_data->metadata, "extracted metadata");
+	mu_assert_streq(xtr_data->metadata->libname, "INITNAME1234", "get_proper_name capped to 12 chars");
+	rz_bin_xtrdata_free(xtr_data);
+	// oneshotall_buffer returns boot slice and stops cleanly when kernel slice (idx 1) is invalid
+	RzList *all = xtr->extractall_from_buffer(bin, buf);
+	mu_assert_notnull(all, "extractall_from_buffer succeeds on valid image");
+	mu_assert_eq(rz_list_length(all), 1, "extractall_from_buffer returns boot slice and stops cleanly on invalid kernel");
+	rz_list_free(all);
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 7: idx == 0 kernel_base_paddr > whole_size, max_size < hdr_size, and cmdsize < sizeof(load_command)
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, sizeof(raw) - 8);
+	rz_write_le64(raw + 0x10f8 + 0x18, (ut64)sizeof(raw) + 0x100); // kernel_base_paddr > whole_size
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 bad boot/hdr_size buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 0), "idx 0 out-of-bounds kernel_base_paddr rejected");
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 1), "idx 1 out-of-bounds kernel_base_paddr rejected");
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 2), "idx 2 max_size < mach_header_64 rejected");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 8: cmdsize < sizeof(struct load_command) rejected
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, 0x1400);
+	rz_write_le32(raw + 0x1400, MH_MAGIC_64);
+	rz_write_le32(raw + 0x1400 + 16, 1);
+	rz_write_le32(raw + 0x1400 + 20, 16);
+	rz_write_le32(raw + 0x1420, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1420 + 4, 4); // < sizeof(struct load_command)
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 tiny cmdsize buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 2), "cmdsize < sizeof(load_command) rejected");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 9: app slice (idx 3) exercises extract_slice() total_size and phys_data bounds guards
+	init_synthetic_sep64_image(raw, sizeof(raw), 1, 0x1400);
+	// RSepApp64 starts at 0x10f8 + sizeof(RSepHdr64) = 0x10f8 + 0xc8 = 0x11c0:
+	//   +0x00 phys_text, +0x08 size_text, +0x10 phys_data, +0x18 size_data, ..., +0x50 app_name[16]
+	const size_t app0 = 0x10f8 + 0xc8;
+	rz_write_le64(raw + app0 + 0x00, 0x1400ULL); // phys_text
+	rz_write_le64(raw + app0 + 0x10, (ut64)sizeof(raw) - 0x10); // phys_data out of bounds for 0x40 __DATA
+	memcpy(raw + app0 + 0x50, "APP0NAME        ", 16);
+	rz_write_le32(raw + 0x1400, MH_MAGIC_64);
+	rz_write_le32(raw + 0x1400 + 4, CPU_TYPE_ARM64);
+	rz_write_le32(raw + 0x1400 + 16, 2);
+	rz_write_le32(raw + 0x1400 + 20, 144);
+	rz_write_le32(raw + 0x1420, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1420 + 4, 72);
+	memcpy(raw + 0x1420 + 8, "__TEXT\0\0\0\0\0\0\0\0\0\0", 16);
+	rz_write_le64(raw + 0x1420 + 40, 0);
+	rz_write_le64(raw + 0x1420 + 48, 0x100);
+	rz_write_le32(raw + 0x1468, LC_SEGMENT_64);
+	rz_write_le32(raw + 0x1468 + 4, 72);
+	memcpy(raw + 0x1468 + 8, "__DATA\0\0\0\0\0\0\0\0\0\0", 16);
+	rz_write_le64(raw + 0x1468 + 40, 0x100);
+	rz_write_le64(raw + 0x1468 + 48, 0x40);
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 app0 bad phys_data buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 3), "app slice out-of-bounds phys_data rejected in extract_slice");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	// Case 10: app slice (idx 3) with total_size > whole_size rejected directly in extract_slice()
+	rz_write_le64(raw + app0 + 0x10, 0x1500ULL);
+	rz_write_le64(raw + 0x1468 + 40, 0x40000000ULL); // total_size > whole_size
+	buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(buf, "sep64 app0 huge total_size buf");
+	cur.buf = buf;
+	cur.xtr_obj = NULL;
+	mu_assert_null(xtr->extract_from_buffer(bin, buf, 3), "app slice huge total_size rejected in extract_slice");
+	xtr->destroy(bin);
+	cur.xtr_obj = NULL;
+	rz_buf_free(buf);
+
+	bin->cur = NULL;
+	rz_bin_free(bin);
+	mu_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 #if !RZ_SYS_ENDIAN
@@ -876,6 +1108,7 @@ bool all_tests() {
 	mu_run_test(test_mach0_walk_exports_bounds_and_dag);
 	mu_run_test(test_mach0_relocs_far_apart);
 	mu_run_test(test_xnu_kernelcache_detection_bad_cmdsize);
+	mu_run_test(test_sep64_malformed_bounds);
 	return tests_passed != tests_run;
 }
 
