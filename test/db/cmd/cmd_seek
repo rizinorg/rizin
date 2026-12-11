@@ -359,3 +359,101 @@ ERROR: invalid argument: number is negative or zero
 ERROR: invalid argument: number is negative or zero
 EOF
 RUN
+
+NAME=temporary seek unknown flag suggestions (suffix fallback)
+FILE=malloc://256
+CMDS=<<EOF
+f sym.go.runtime.main 4 @ 0x10
+f sym.go.main.main 4 @ 0x20
+f sym.go.main.main.func1 4 @ 0x30
+axt @ sym.main.main
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid address or unknown flag (sym.main.main); similar flags: sym.go.main.main, sym.go.main.main.func1
+ERROR: core: Error while executing command: axt @ sym.main.main
+EOF
+RUN
+
+NAME=temporary seek unknown flag suggestions (direct substring)
+FILE=malloc://256
+CMDS=<<EOF
+f sym.go.runtime.main 4 @ 0x10
+f sym.go.main.main 4 @ 0x20
+f sym.go.main.main.func1 4 @ 0x30
+axt @ main.main
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid address or unknown flag (main.main); similar flags: sym.go.main.main, sym.go.main.main.func1
+ERROR: core: Error while executing command: axt @ main.main
+EOF
+RUN
+
+NAME=temporary seek unknown flag suggestions (no match)
+FILE=malloc://256
+CMDS=<<EOF
+f sym.go.main.main 4 @ 0x20
+axt @ sym.missing_xyz
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid address or unknown flag (sym.missing_xyz)
+ERROR: core: Error while executing command: axt @ sym.missing_xyz
+EOF
+RUN
+
+NAME=temporary seek unknown flag suggestions (short query)
+FILE=malloc://256
+CMDS=<<EOF
+f sym.go.main.main 4 @ 0x20
+axt @ x
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid address or unknown flag (x)
+ERROR: core: Error while executing command: axt @ x
+EOF
+RUN
+
+NAME=temporary seek unknown flag suggestions (short suffix)
+FILE=malloc://256
+CMDS=<<EOF
+f sym.go.main.main 4 @ 0x20
+axt @ foo.a
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid address or unknown flag (foo.a)
+ERROR: core: Error while executing command: axt @ foo.a
+EOF
+RUN
+
+NAME=temporary seek unknown flag suggestions (direct match truncation)
+FILE=malloc://256
+CMDS=<<EOF
+f sym.go.worker_0 4 @ 0x40
+f sym.go.worker_1 4 @ 0x44
+f sym.go.worker_2 4 @ 0x48
+f sym.go.worker_3 4 @ 0x4c
+f sym.go.worker_4 4 @ 0x50
+f sym.go.worker_5 4 @ 0x54
+axt @ worker_
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid address or unknown flag (worker_); similar flags: sym.go.worker_0, sym.go.worker_1, sym.go.worker_2, sym.go.worker_3, sym.go.worker_4, ...
+ERROR: core: Error while executing command: axt @ worker_
+EOF
+RUN
+
+NAME=temporary seek unknown flag suggestions (suffix fallback truncation)
+FILE=malloc://256
+CMDS=<<EOF
+f sym.go.worker_0 4 @ 0x40
+f sym.go.worker_1 4 @ 0x44
+f sym.go.worker_2 4 @ 0x48
+f sym.go.worker_3 4 @ 0x4c
+f sym.go.worker_4 4 @ 0x50
+f sym.go.worker_5 4 @ 0x54
+axt @ fcn.worker_
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid address or unknown flag (fcn.worker_); similar flags: sym.go.worker_0, sym.go.worker_1, sym.go.worker_2, sym.go.worker_3, sym.go.worker_4, ...
+ERROR: core: Error while executing command: axt @ fcn.worker_
+EOF
+RUN
