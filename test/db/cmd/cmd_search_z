@@ -1591,3 +1591,20 @@ EXPECT=<<EOF
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=String Search - regex flags extended skips spaces.
+FILE=malloc://32
+CMDS=<<EOF
+e str.encoding=ascii
+wx 616220612062
+/z "a b" e~[0]
+/z "a\\ b" e~[0]
+/z "a[ ]b" e~[0]
+EOF
+EXPECT=<<EOF
+0x00000000
+0x00000003
+0x00000003
+EOF
+EXPECT_ERR=
+RUN
