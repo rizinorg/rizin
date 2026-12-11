@@ -2230,10 +2230,27 @@ RZ_API int rz_core_analysis_search_xrefs(RZ_NONNULL RzCore *core, ut64 from, ut6
 	return count;
 }
 
-static bool isValidSymbol(RzBinSymbol *symbol) {
+/**
+ * \brief Checks if the symbol is executable.
+ */
+static bool isValidXSymbol(RzBinSymbol *symbol) {
 	if (symbol && symbol->type) {
 		const char *type = symbol->type;
-		return (symbol->paddr != UT64_MAX) && (!strcmp(type, RZ_BIN_TYPE_FUNC_STR) || !strcmp(type, RZ_BIN_TYPE_HIOS_STR) || !strcmp(type, RZ_BIN_TYPE_LOOS_STR) || !strcmp(type, RZ_BIN_TYPE_METH_STR) || !strcmp(type, RZ_BIN_TYPE_STATIC_STR));
+		return RZ_STR_EQ(type, RZ_BIN_TYPE_FUNC_STR) ||
+			RZ_STR_EQ(type, RZ_BIN_TYPE_HIOS_STR) ||
+			RZ_STR_EQ(type, RZ_BIN_TYPE_LOOS_STR) ||
+			RZ_STR_EQ(type, RZ_BIN_TYPE_METH_STR) ||
+			RZ_STR_EQ(type, RZ_BIN_TYPE_STATIC_STR);
+	}
+	return false;
+}
+
+/**
+ * \brief Checks if the symbol has a paddr set and of an executable type.
+ */
+static bool isValidSymbol(RzBinSymbol *symbol) {
+	if (symbol) {
+		return (symbol->paddr != UT64_MAX) && isValidXSymbol(symbol);
 	}
 	return false;
 }
@@ -6553,8 +6570,11 @@ RZ_API void rz_core_inquiry_collect_entrypoints_all(RzCore *core, RZ_OUT RzSetU 
 			if (isSkippable(symbol)) {
 				continue;
 			}
-			if (isValidSymbol(symbol)) {
-				ut64 addr = rz_bin_object_get_vaddr(o, symbol->paddr, symbol->vaddr);
+			if (!isValidXSymbol(symbol)) {
+				continue;
+			}
+			ut64 addr = rz_bin_object_get_vaddr(o, symbol->paddr, symbol->vaddr);
+			if (addr != UT64_MAX) {
 				rz_set_u_add(res, addr);
 			}
 		}
