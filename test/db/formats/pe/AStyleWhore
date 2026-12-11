@@ -3,14 +3,14 @@ FILE=bins/cil/AStyleWhore.exe
 CMDS=<<EOF
 s @ sym.AStyleInterface::AStyleGetVersion
 s @ sym.AStyleInterface::AStyleMainUtf16
-s @ sym.AStyleMemAllocDelgate::.ctor
-s @ sym.AStyleMemAllocDelgate::Invoke
-s @ sym.AStyleMemAllocDelgate::BeginInvoke
-s @ sym.AStyleMemAllocDelgate::EndInvoke
-s @ sym.AStyleErrorDelgate::.ctor
-s @ sym.AStyleErrorDelgate::Invoke
-s @ sym.AStyleErrorDelgate::BeginInvoke
-s @ sym.AStyleErrorDelgate::EndInvoke
+s @ sym.AStyleInterface::AStyleMemAllocDelgate::.ctor
+s @ sym.AStyleInterface::AStyleMemAllocDelgate::Invoke
+s @ sym.AStyleInterface::AStyleMemAllocDelgate::BeginInvoke
+s @ sym.AStyleInterface::AStyleMemAllocDelgate::EndInvoke
+s @ sym.AStyleInterface::AStyleErrorDelgate::.ctor
+s @ sym.AStyleInterface::AStyleErrorDelgate::Invoke
+s @ sym.AStyleInterface::AStyleErrorDelgate::BeginInvoke
+s @ sym.AStyleInterface::AStyleErrorDelgate::EndInvoke
 s @ sym.AStyleWhore::Form1::Dispose
 s @ sym.AStyleWhore::Form1::InitializeComponent
 s @ sym.AStyleWhore::Form1::.ctor

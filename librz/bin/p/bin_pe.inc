@@ -45,7 +45,10 @@ static RzBinAddr *pe_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
 	if (bf && bf->o && bf->o->bin_obj) {
 		switch (type) {
 		case RZ_BIN_SPECIAL_SYMBOL_MAIN:
-			peaddr = PE_(rz_bin_pe_get_main_vaddr)(bf->o->bin_obj);
+			peaddr = PE_(rz_bin_pe_get_clr_entrypoint)(bf->o->bin_obj);
+			if (!peaddr) {
+				peaddr = PE_(rz_bin_pe_get_main_vaddr)(bf->o->bin_obj);
+			}
 			break;
 		default:
 			break;
@@ -107,6 +110,7 @@ static RzPVector /*<RzBinAddr *>*/ *pe_entries(RzBinFile *bf) {
 	if (!(entry = PE_(rz_bin_pe_get_entrypoint)(bf->o->bin_obj))) {
 		return ret;
 	}
+	ut64 entry0_vaddr = entry->vaddr;
 	if ((ptr = RZ_NEW0(RzBinAddr))) {
 		ptr->paddr = entry->paddr;
 		ptr->vaddr = entry->vaddr;
@@ -117,6 +121,18 @@ static RzPVector /*<RzBinAddr *>*/ *pe_entries(RzBinFile *bf) {
 	free(entry);
 	// get TLS callback addresses
 	add_tls_callbacks(bf, ret);
+
+	// append managed .NET EntryPointToken when present
+	struct rz_bin_pe_addr_t *clr_ep = PE_(rz_bin_pe_get_clr_entrypoint)(bf->o->bin_obj);
+	if (clr_ep && clr_ep->vaddr && clr_ep->vaddr != entry0_vaddr) {
+		if ((ptr = RZ_NEW0(RzBinAddr))) {
+			ptr->paddr = clr_ep->paddr;
+			ptr->vaddr = clr_ep->vaddr;
+			ptr->type = RZ_BIN_ENTRY_TYPE_MAIN;
+			rz_pvector_push(ret, ptr);
+		}
+	}
+	free(clr_ep);
 
 	return ret;
 }
@@ -520,6 +536,7 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 	}
 
 	if (!(imports = PE_(rz_bin_pe_get_imports)(bin))) {
+		PE_(rz_bin_pe_get_clr_imports)(bin, ret);
 		return ret;
 	}
 	for (i = 0; !imports[i].last; i++) {
@@ -538,6 +555,7 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 		rz_pvector_push(ret, ptr);
 	}
 	free(imports);
+	PE_(rz_bin_pe_get_clr_imports)(bin, ret);
 	return ret;
 }
 
@@ -672,7 +690,19 @@ static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 }
 
 static RzPVector /*<char *>*/ *pe_libs(RzBinFile *bf) {
-	return PE_(rz_bin_pe_get_libs)(bf->o->bin_obj);
+	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	RzPVector /*<char *>*/ *ret = PE_(rz_bin_pe_get_libs)(bin);
+	if (!bin || !bin->clr) {
+		return ret;
+	}
+	if (!ret) {
+		ret = rz_pvector_new(free);
+		if (!ret) {
+			return NULL;
+		}
+	}
+	PE_(rz_bin_pe_get_clr_libs)(bin, ret);
+	return ret;
 }
 
 static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
@@ -759,7 +789,7 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	ret->compiler = PE_(rz_bin_pe_get_compiler)(bf->o->bin_obj);
 
 	RzPVector *libs = PE_(rz_bin_pe_get_libs)(bf->o->bin_obj);
-	if (libs && rz_pvector_find(libs, "mscoree.dll", compare_strings, NULL)) {
+	if (bin->clr || (libs && rz_pvector_find(libs, "mscoree.dll", compare_strings, NULL))) {
 		ret->lang = "cil";
 	}
 	if (libs && rz_pvector_find(libs, "msvbvm60.dll", compare_strings, NULL)) {
@@ -855,20 +885,66 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
  */
 static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
 	struct PE_(rz_bin_pe_obj_t) * bin;
-	Pe_image_clr *clr;
 
 	if (!bf || !bf->o ||
 		!(bin = bf->o->bin_obj) ||
-		!(clr = bin->clr)) {
+		!bin->clr || idx <= 0 || (ut32)idx > 0x00ffffffu) {
 		return UT64_MAX;
 	}
 
 	if (type == 'd') { // MethodDef index
-		Pe_image_metadata_methoddef *methoddef = rz_pvector_at(clr->methoddefs, idx - 1);
-		return PE_(rz_bin_pe_get_clr_methoddef_offset)(bin, methoddef);
+		return PE_(rz_bin_pe_get_clr_methoddef_offset)(bin, (ut32)idx);
+	}
+	if (type == 's') { // #US user-string heap offset
+		return PE_(rz_bin_pe_get_clr_us_offset)(bin, (ut32)idx);
 	}
 
 	return UT64_MAX;
+}
+
+static char *pe_get_name(RzBinFile *bf, int type, int idx) {
+	struct PE_(rz_bin_pe_obj_t) * bin;
+	if (!bf || !bf->o || !(bin = bf->o->bin_obj) || !bin->clr || idx <= 0 || (ut32)idx > 0x00ffffffu) {
+		return NULL;
+	}
+	ut32 token = 0;
+	switch (type) {
+	case 'c':
+		token = ((ut32)DOTNET_TABLE_TYPE_DEF << 24) | (ut32)idx;
+		break;
+	case 'd':
+		token = ((ut32)DOTNET_TABLE_METHOD_DEF << 24) | (ut32)idx;
+		break;
+	case 'm':
+		token = ((ut32)DOTNET_TABLE_MEMBER_REF << 24) | (ut32)idx;
+		break;
+	case 'f':
+		token = ((ut32)DOTNET_TABLE_FIELD << 24) | (ut32)idx;
+		break;
+	case 't':
+		token = ((ut32)DOTNET_TABLE_TYPE_REF << 24) | (ut32)idx;
+		break;
+	case 's':
+		token = ((ut32)DOTNET_TOKEN_USER_STRING << 24) | (ut32)idx;
+		break;
+	default:
+		return NULL;
+	}
+	return rz_bin_dotnet_resolve_token(bin->clr, token);
+}
+
+static char *pe_enrich_asm(RzBinFile *bf, const char *asm_str, int asm_len) {
+	if (!bf || !bf->o || !bf->o->bin_obj) {
+		return NULL;
+	}
+	return PE_(rz_bin_pe_enrich_clr_asm)(bf->o->bin_obj, asm_str, asm_len);
+}
+
+static RzPVector /*<RzBinClass *>*/ *pe_classes(RzBinFile *bf) {
+	if (!bf || !bf->o || !bf->o->bin_obj) {
+		return NULL;
+	}
+	return PE_(rz_bin_pe_get_clr_classes)(bf->o->bin_obj);
 }
 
 static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {

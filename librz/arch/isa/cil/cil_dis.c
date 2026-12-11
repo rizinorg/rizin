@@ -51,7 +51,7 @@ static int read_InlineNone(int *pos, CILOp *op, const ut8 *buf, int len) {
 #define read_InlineSig    read_generic32
 #define read_InlineType   read_generic32
 #define read_InlineField  read_generic32
-#define read_InlineString read_generic32
+#define read_InlineString read_InlineMethod
 #define read_InlineTok    read_generic32
 
 #define read_InlineI8 read_generic64

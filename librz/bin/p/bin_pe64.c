@@ -440,6 +440,13 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 		rz_structured_data_map_add_unsigned(image, "Size", bin->nt_headers->optional_header.DataDirectory[i].Size, false);
 	}
 
+	if (bin->clr) {
+		RzStructuredData *clr_sd = rz_bin_dotnet_to_structure(bin->clr);
+		if (clr_sd) {
+			rz_structured_data_map_add(pe64, "CLR", clr_sd);
+		}
+	}
+
 	return info;
 }
 
@@ -495,28 +502,28 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 	ut64 offset;
 
 	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
-	if (bin->optional_header->NumberOfRvaAndSizes < PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION) {
-		return NULL;
-	}
-	if (bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress == 0) {
-		return NULL;
-	}
-	PE_(image_data_directory) *expdir = &bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-	if (!expdir->Size) {
-		return NULL;
-	}
-	const struct rz_bin_pe_section_t *pdata = get_section(bin, NULL, expdir->VirtualAddress);
-	if (!pdata) {
-		return NULL;
-	}
-	const ut64 paddr = rva_to_paddr(pdata, expdir->VirtualAddress);
-	if (paddr > rz_buf_size(bin->b)) {
-		return NULL;
-	}
-
 	RzPVector *tc_vec = rz_pvector_new((RzPVectorFree)rz_bin_trycatch_free);
 	if (!tc_vec) {
 		return NULL;
+	}
+
+	if (bin->optional_header->NumberOfRvaAndSizes < PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION) {
+		goto clr_eh;
+	}
+	if (bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress == 0) {
+		goto clr_eh;
+	}
+	PE_(image_data_directory) *expdir = &bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+	if (!expdir->Size) {
+		goto clr_eh;
+	}
+	const struct rz_bin_pe_section_t *pdata = get_section(bin, NULL, expdir->VirtualAddress);
+	if (!pdata) {
+		goto clr_eh;
+	}
+	const ut64 paddr = rva_to_paddr(pdata, expdir->VirtualAddress);
+	if (paddr > rz_buf_size(bin->b)) {
+		goto clr_eh;
 	}
 	const struct rz_bin_pe_section_t *unwind_data_section = NULL;
 
@@ -630,6 +637,13 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 			rz_pvector_push(tc_vec, tc);
 		}
 	}
+
+clr_eh:
+	PE_(rz_bin_pe_get_clr_trycatch)(bin, tc_vec);
+	if (rz_pvector_empty(tc_vec)) {
+		rz_pvector_free(tc_vec);
+		return NULL;
+	}
 	return tc_vec;
 }
 
@@ -655,8 +669,11 @@ RzBinPlugin rz_bin_plugin_pe64 = {
 	.libs = &pe_libs,
 	.relocs = &pe_relocs,
 	.get_offset = &pe_get_offset,
+	.get_name = &pe_get_name,
+	.enrich_asm = &pe_enrich_asm,
 	.get_vaddr = &pe_get_vaddr,
 	.trycatch = &pe64_trycatch,
+	.classes = &pe_classes,
 	.hashes = &pe_compute_hashes,
 	.resources = &pe_resources,
 	.strings = &pe_strings,
