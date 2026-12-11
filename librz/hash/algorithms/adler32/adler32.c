@@ -22,6 +22,6 @@ bool rz_adler32_update(RzAdler32 *ctx, const ut8 *data, size_t len) {
 
 bool rz_adler32_final(ut8 *digest, RzAdler32 *ctx) {
 	rz_return_val_if_fail(digest && ctx, false);
-	rz_write_le32(digest, ctx->high << 16 | ctx->low);
+	rz_write_be32(digest, ctx->high << 16 | ctx->low);
 	return true;
 }

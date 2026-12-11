@@ -648,6 +648,28 @@ EOF
 RUN
 
 FILE=malloc://1024
+NAME=% adler32 digest
+CMDS=<<EOF
+w Wikipedia
+% adler32(0, 9)
+EOF
+EXPECT=<<EOF
+int32   300286872
+uint32  300286872
+hex     0x11e60398
+octal   02171401630
+unit    286.4M
+segment 11e6000:0398
+string  "\x98\x03\xe6\x11"
+fvalue  300286872.0
+float   300286880.000000f
+double  300286872.000000
+binary  0b00010001111001100000001110011000
+trits   0t202221001011011000
+EOF
+RUN
+
+FILE=malloc://1024
 NAME=% entropy uniform data
 CMDS=<<EOF
 w AAAABBBBCCCCDDDD
