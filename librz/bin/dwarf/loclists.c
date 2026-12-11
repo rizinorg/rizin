@@ -427,19 +427,18 @@ static bool cb_loclist_dump(void *u, ut64 k, const void *v) {
 		RzBinDwarfLocListEntry *entry = *it;
 		rz_strbuf_appendf(sb, "\t(0x%" PFMT64x ", 0x%" PFMT64x ")\t",
 			entry->range.begin, entry->range.end);
-		if (entry->expression) {
+		if (entry->expression && ctx->dw->info && ctx->dw->info->location_encoding) {
 			const RzBinDwarfEncoding *enc = ht_up_find(
 				ctx->dw->info->location_encoding, k, NULL);
-			if (!enc) {
-				continue;
+			if (enc) {
+				RzBinDWARFDumpOption dump_opt = {
+					.loclist_sep = ",\t",
+					.loclist_indent = "",
+					.expr_sep = ", "
+				};
+				rz_bin_dwarf_expression_dump(
+					enc, entry->expression, ctx->sb, &dump_opt);
 			}
-			RzBinDWARFDumpOption dump_opt = {
-				.loclist_sep = ",\t",
-				.loclist_indent = "",
-				.expr_sep = ", "
-			};
-			rz_bin_dwarf_expression_dump(
-				enc, entry->expression, ctx->sb, &dump_opt);
 		}
 		rz_strbuf_append(sb, "\n");
 	}

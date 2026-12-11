@@ -107,16 +107,6 @@ static bool CU_attrs_parse(
 		case DW_AT_sibling:
 			die->sibling = rz_bin_dwarf_attr_udata(&attr);
 			break;
-		case DW_AT_location: {
-			if (attr.value.kind == RzBinDwarfAttr_LoclistPtr ||
-				attr.value.kind == RzBinDwarfAttr_Reference ||
-				attr.value.kind == RzBinDwarfAttr_UConstant ||
-				attr.value.kind == RzBinDwarfAttr_SecOffset) {
-				ut64 offset = rz_bin_dwarf_attr_udata(&attr);
-				ht_up_insert(ctx->info->location_encoding,
-					offset, &cu->hdr.encoding);
-			}
-		}
 		default:
 			break;
 		}
@@ -336,7 +326,7 @@ static bool info_init(RzBinDwarfInfo *info) {
 	rz_vector_init(&info->units, sizeof(RzBinDwarfCompUnit), (RzVectorFree)CU_fini, NULL);
 	info->comp_dir_by_offset = ht_up_new(NULL, NULL);
 	info->location_encoding = ht_up_new(NULL, NULL);
-	if (!info->comp_dir_by_offset) {
+	if (!info->comp_dir_by_offset || !info->location_encoding) {
 		goto beach;
 	}
 	return true;
@@ -412,6 +402,17 @@ RZ_API RZ_OWN RzBinDwarfInfo *rz_bin_dwarf_info_from_buf(
 		RzBinDwarfDie *die = NULL;
 		rz_vector_foreach (&unit->dies, die) {
 			ht_up_insert(info->die_by_offset, die->offset, die); // optimization for further processing
+			RzBinDwarfAttr *attr = NULL;
+			rz_vector_foreach (&die->attrs, attr) {
+				if (attr->at == DW_AT_location &&
+					(attr->value.kind == RzBinDwarfAttr_LoclistPtr ||
+						attr->value.kind == RzBinDwarfAttr_Reference ||
+						attr->value.kind == RzBinDwarfAttr_UConstant ||
+						attr->value.kind == RzBinDwarfAttr_SecOffset)) {
+					ut64 offset = rz_bin_dwarf_attr_udata(attr);
+					ht_up_insert(info->location_encoding, offset, &unit->hdr.encoding);
+				}
+			}
 		}
 	}
 	return info;

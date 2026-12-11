@@ -94,10 +94,14 @@ static inline bool R_clone(const RzBinEndianReader *R, RzBinEndianReader *dst) {
 	return true;
 }
 
+static inline bool R_can_read(const RzBinEndianReader *R, ut64 length) {
+	return R->data && R->offset <= R->length && length <= R->length - R->offset;
+}
+
 #define READX_IMPL(T, F, B) \
 	static inline bool R_read##B(RzBinEndianReader *R, T *x) { \
 		rz_return_val_if_fail(R, false); \
-		if (!(R->data && R->offset + (B / 8) <= R->length)) { \
+		if (!R_can_read(R, B / 8)) { \
 			return false; \
 		} \
 		if (x) { \
@@ -117,7 +121,7 @@ READX_IMPL(ut128, rz_read_at_ble128(R->data, R->offset, R->big_endian), 128);
 
 static inline bool R_read_ule128(RzBinEndianReader *R, ut64 *x) {
 	rz_return_val_if_fail(R, false);
-	if (!(R->data && R->offset + 1 <= R->length)) {
+	if (!R_can_read(R, 1)) {
 		return false;
 	}
 	ut64 len = read_u64_leb128(R_data(R), R_end(R), x);
@@ -127,7 +131,7 @@ static inline bool R_read_ule128(RzBinEndianReader *R, ut64 *x) {
 
 static inline bool R_read_sle128(RzBinEndianReader *R, st64 *x) {
 	rz_return_val_if_fail(R, false);
-	if (!(R->data && R->offset + 1 <= R->length)) {
+	if (!R_can_read(R, 1)) {
 		return false;
 	}
 	ut64 len = read_i64_leb128(R_data(R), R_end(R), x);
@@ -137,10 +141,14 @@ static inline bool R_read_sle128(RzBinEndianReader *R, st64 *x) {
 
 static inline bool R_read_cstring(RzBinEndianReader *R, const char **x) {
 	rz_return_val_if_fail(R && x, false);
-	if (!(R->data && R->offset + 1 <= R->length)) {
+	if (!R_can_read(R, 1)) {
 		return false;
 	}
-	ut64 len = rz_str_nlen((char *)R_data(R), R_remain(R));
+	ut64 remain = R_remain(R);
+	ut64 len = rz_str_nlen((char *)R_data(R), remain);
+	if (len == remain) {
+		return false;
+	}
 	*x = (const char *)R_data(R);
 	R->offset += len + 1;
 	return true;
@@ -148,7 +156,7 @@ static inline bool R_read_cstring(RzBinEndianReader *R, const char **x) {
 
 static inline bool R_read(RzBinEndianReader *R, ut8 *x, ut64 length) {
 	rz_return_val_if_fail(R && x && length, false);
-	if (!(R->data && R->offset + length <= R->length)) {
+	if (!R_can_read(R, length)) {
 		return false;
 	}
 	rz_mem_copy(x, length, R_data(R), R_remain(R));
@@ -158,7 +166,7 @@ static inline bool R_read(RzBinEndianReader *R, ut8 *x, ut64 length) {
 
 static inline bool R_take(RzBinEndianReader *R, const ut8 **x, ut64 length) {
 	rz_return_val_if_fail(R && length, false);
-	if (!(R->data && R->offset + length <= R->length)) {
+	if (!R_can_read(R, length)) {
 		return false;
 	}
 	if (x) {
@@ -170,7 +178,7 @@ static inline bool R_take(RzBinEndianReader *R, const ut8 **x, ut64 length) {
 
 static inline bool R_split(RzBinEndianReader *R, ut64 length, RzBinEndianReader *o) {
 	rz_return_val_if_fail(R && o && length, false);
-	if (!(R->data && R->offset + length <= R->length)) {
+	if (!R_can_read(R, length)) {
 		return false;
 	}
 	memcpy(o, R, sizeof(RzBinEndianReader));
@@ -184,7 +192,7 @@ static inline bool R_split(RzBinEndianReader *R, ut64 length, RzBinEndianReader 
 
 static inline bool R_read_block(RzBinEndianReader *R, RzBinEndianReader *x) {
 	rz_return_val_if_fail(R && x, false);
-	if (!(R->data && R->offset + x->length <= R->length)) {
+	if (!R_can_read(R, x->length)) {
 		return false;
 	}
 	x->data = R_data(R);
