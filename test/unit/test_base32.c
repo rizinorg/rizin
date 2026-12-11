@@ -42,6 +42,8 @@ bool test_rz_base32_encode_dyn(void) {
 		mu_assert_streq(enc, vec[i].exp, "encode_dyn mismatch");
 		free(enc);
 	}
+	// Zero-length input returns NULL without leaking the output buffer.
+	mu_assert_null(rz_base32_encode_dyn((const ut8 *)"", 0), "empty base32 encode_dyn returns NULL");
 	mu_end;
 }
 

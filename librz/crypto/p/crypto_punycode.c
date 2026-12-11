@@ -30,6 +30,9 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	} else {
 		obuf = rz_punycode_encode(buf, len, &olen);
 	}
+	if (!obuf) {
+		return false;
+	}
 	rz_crypto_append(cry, (ut8 *)obuf, olen);
 	free(obuf);
 	return true;
