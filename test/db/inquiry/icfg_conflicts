@@ -485,7 +485,9 @@ addr size jump fail
 --------------------
  0x0   12   -1   -1
 EOF
-EXPECT_ERR=
+EXPECT_ERR=<<EOF
+ERROR: icfg: Failed to set xref 0x4 -Call-> 0x11000
+EOF
 RUN
 
 # The result should be a single block.
@@ -630,7 +632,10 @@ addr size jump fail
 0x1c    4 0x20   -1
 0x20    4   -1   -1
 EOF
-EXPECT_ERR=
+EXPECT_ERR=<<EOF
+ERROR: icfg: Failed to set xref 0x10 -Call-> 0x2000
+ERROR: icfg: Failed to set xref 0x8 -Call-> 0x1000
+EOF
 RUN
 
 # This test is a legitimate case of x86 code jumping into
@@ -799,11 +804,14 @@ addr size jump fail
     |                                 |
 .----------------------------.    .---------------------------------.
 |  0x5                       |    |  0x2                            |
+| ; overlaps: 0x00000002     |    | ; overlaps: 0x00000005          |
 | ; CODE XREF from inq.0x0 @ |    | push qword [0xffffffff909090c3] |
 | ret                        |    | ret                             |
 `----------------------------'    `---------------------------------'
 EOF
-EXPECT_ERR=
+EXPECT_ERR=<<EOF
+ERROR: failed to set xref 0x2 -d-> 0xffffffff909090c3
+EOF
 RUN
 
 NAME=Unaligned block 4: Nested unaligned blocks. Forming an endless loop.
@@ -839,35 +847,38 @@ addr size jump fail
  0x9    2  0x1   -1
 .----.
 |    |
-|.----------------------------------.
-||  0x0                             |
-||   ; CODE XREF from inq.0x0 @ 0x1 |
-|| inq.0x0();                       |
-|| mov eax, 0x9090fdeb              |
-|| mov ecx, 0xeb123456              |
-|| test al, 0x00                    |
-|| jmp 0x9                          |
-|`----------------------------------'
+|.------------------------------------.
+||  0x0                               |
+|| ; overlaps: 0x00000009, 0x00000001 |
+||   ; CODE XREF from inq.0x0 @ 0x1   |
+|| inq.0x0();                         |
+|| mov eax, 0x9090fdeb                |
+|| mov ecx, 0xeb123456                |
+|| test al, 0x00                      |
+|| jmp 0x9                            |
+|`------------------------------------'
 |    v
 |    |
-|    '.
-|     |
-| .--------------------------------.
-| |  0x9                           |
-| | ; CODE XREF from inq.0x0 @ 0xd |
-| | jmp 0x1                        |
-| `--------------------------------'
-|     v
-|     |
-|     |
-| .--------------------------------.
-| |  0x1                           |
-| | ; CODE XREF from inq.0x0 @ 0x9 |
-| | jmp inq.0x0                    |
-| `--------------------------------'
-|     v
-|     |
-`-----'
+|    '-.
+|      |
+|  .--------------------------------.
+|  |  0x9                           |
+|  | ; overlaps: 0x00000000         |
+|  | ; CODE XREF from inq.0x0 @ 0xd |
+|  | jmp 0x1                        |
+|  `--------------------------------'
+|      v
+|      |
+|      |
+|  .--------------------------------.
+|  |  0x1                           |
+|  | ; overlaps: 0x00000000         |
+|  | ; CODE XREF from inq.0x0 @ 0x9 |
+|  | jmp inq.0x0                    |
+|  `--------------------------------'
+|      v
+|      |
+`------'
 EOF
 EXPECT_ERR=
 RUN

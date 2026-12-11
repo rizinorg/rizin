@@ -53,6 +53,10 @@ struct rz_icfg_t {
 	 * Interval ends are exclusive. Meaning, 'end' is the first byte of the next block.
 	 */
 	RzIntervalTree /* RzGraphNode */ itv_tree;
+	/**
+	 * \brief Comments which mark addresses where 2+ blocks overlap unaligned.
+	 */
+	HtUP *unaligned;
 	RzICFGHeuristics heuristics; ///< The classification heuristics for the blocks.
 };
 

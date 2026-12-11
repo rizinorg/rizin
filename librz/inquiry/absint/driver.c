@@ -26,7 +26,9 @@
 #include "inquiry/absint/absint_priv.h"
 #include "rz_util/rz_assert.h"
 #include "rz_util/rz_intervaltree.h"
+#include "rz_util/rz_iterator.h"
 #include "rz_util/rz_log.h"
+#include "rz_util/rz_strbuf.h"
 #include "rz_vector.h"
 #include <rz_inquiry/rz_icfg.h>
 #include <rz_inquiry/rz_absint.h>
@@ -260,12 +262,12 @@ static RzAbsIntIOReadResult handle_io_request(RzIO *io, const RzAnalysisILContex
 	return ok ? RZ_ABSINT_IO_READ_RESULT_OK : RZ_ABSINT_IO_READ_RESULT_TOP;
 }
 
-RZ_API bool rz_absint_add_result_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNULL RzAbsIntResult *res) {
+RZ_API bool rz_absint_add_control_flow_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNULL RzAbsIntResult *res) {
 	rz_return_val_if_fail(icfg && res, false);
 	bool success = true;
 	RzAbsIntBlock *block;
 	RzIntervalTreeIter it;
-	rz_interval_tree_foreach_prev (&res->blocks, it, block) {
+	rz_interval_tree_foreach_prev(&res->blocks, it, block) {
 		ut64 start = rz_absint_block_get_start(block);
 		ut64 end_excl = rz_absint_block_get_end(block) + 1;
 		ut64 new_shared_block_addr = UT64_MAX;
@@ -319,7 +321,37 @@ RZ_API bool rz_absint_apply_icfg_to_analysis(
 	if (!rz_icfg_copy_to_analysis(icfg, analysis, fcn_name_chooser, fcn_name_chooser_priv)) {
 		RZ_LOG_WARN("Some errors occurred during the RzInquiry -> RzAnalysis conversion.\n");
 	}
+	const HtUP *overlaps = rz_icfg_get_unaligned_overlaps(icfg);
+	if (!overlaps) {
+		goto warn_fail;
+	}
+	RzIterator iter;
+	if (!ht_up_as_iter_kv(overlaps, &iter)) {
+		goto warn_fail;
+	}
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+
+	const HtUPKv *kv;
+	rz_iterator_foreach(&iter, kv) {
+		rz_strbuf_append(&sb, "overlaps: ");
+		size_t i = 0;
+		ut64 *a;
+		rz_vector_foreach ((const RzVector *)kv->value, a) {
+			if (i++ != 0) {
+				rz_strbuf_append(&sb, ", ");
+			}
+			rz_strbuf_appendf(&sb, "0x%08" PFMT64x, *a);
+		}
+		rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, kv->key, rz_strbuf_get(&sb));
+		rz_strbuf_set(&sb, "");
+	}
+	rz_iterator_fini(&iter);
+	rz_strbuf_fini(&sb);
 	return true;
+warn_fail:
+	rz_warn_if_reached();
+	return false;
 }
 
 /**
@@ -437,9 +469,10 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		case DRIVER_MESSAGE_INTERP_RESULT: {
 			RzAbsIntResult *res = msg.payload.interp_result.res;
 			if (res) {
-				if (!rz_absint_add_result_to_icfg(icfg, res)) {
+				if (!rz_absint_add_control_flow_to_icfg(icfg, res)) {
 					RZ_LOG_WARN("Failed to copy blocks to iCFG\n");
 				}
+				rz_absint_result_apply_to_analysis(config->analysis, res);
 				rz_absint_result_free(msg.sender->inst, res);
 			} else {
 				RZ_LOG_WARN("Failed to analyze entry point 0x%" PFMT64x "\n", msg.payload.interp_result.entry);
@@ -453,12 +486,16 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		}
 	}
 
-	if (!rz_absint_apply_icfg_to_analysis(config->analysis, config->bin, config->io, icfg, config->choose_fcn_name, config->choose_fcn_name_priv_data)) {
+	if (!rz_absint_apply_icfg_to_analysis(
+		    config->analysis,
+		    config->bin,
+		    config->io,
+		    icfg,
+		    config->choose_fcn_name,
+		    config->choose_fcn_name_priv_data)) {
 		RZ_LOG_WARN("Failed to convert resolved icfg to analysis.\n");
 		return_code = false;
 	}
-	// TODO: Add comments
-	// TODO: data xrefs
 
 	rz_interrupt_break_pop(config->intr);
 

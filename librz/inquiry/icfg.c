@@ -8,6 +8,7 @@
 #include "rz_util/rz_graph.h"
 #include "rz_util/rz_intervaltree.h"
 #include "rz_util/rz_set.h"
+#include "rz_util/rz_strbuf.h"
 #include "rz_vector.h"
 
 static int cf_node_cmp(const ConflictNode *a, const ConflictNode *b, void *user) {
@@ -192,6 +193,13 @@ RZ_API RZ_OWN RzICFG *rz_icfg_new() {
 		free(m);
 		return NULL;
 	}
+	m->unaligned = ht_up_new(NULL, (HtUPFreeValue)rz_vector_free);
+	if (!m->unaligned) {
+		ht_up_free(m->prepared_edges);
+		rz_graph_free(icfg);
+		free(m);
+		return NULL;
+	}
 	rz_vector_init(&m->known_entries, sizeof(ut64), NULL, NULL);
 	rz_vector_init(&m->node_conflicts, sizeof(ConflictNode), NULL, NULL);
 	return m;
@@ -204,6 +212,7 @@ RZ_API void rz_icfg_free(RZ_NULLABLE RZ_OWN RzICFG *icfg) {
 	rz_interval_tree_fini(&icfg->itv_tree);
 	rz_graph_free(icfg->graph);
 	ht_up_free(icfg->prepared_edges);
+	ht_up_free(icfg->unaligned);
 	rz_vector_fini(&icfg->known_entries);
 	rz_vector_fini(&icfg->node_conflicts);
 	free(icfg);
@@ -299,9 +308,6 @@ static void edges_update_from_address(HtUP /* ut64, RzVector<ICFGEdge> */ *prepa
 	ht_up_delete(prepared_edges, from);
 }
 
-/**
- * \brief Returns the start address of the shared block.
- */
 static bool shrink_block(
 	RzICFG *icfg,
 	RzIntervalNode *itv_node,
@@ -445,6 +451,19 @@ typedef struct {
 	bool update_edge_src;
 } ICFGBlockFragment;
 
+static void comment_unaligned_overlap(HtUP *unaligned, ut64 location, ut64 overlap_block_addr) {
+	RzVector *vec = NULL;
+	if (!(vec = ht_up_find(unaligned, location, NULL))) {
+		vec = rz_vector_new(sizeof(ut64), NULL, NULL);
+		if (!vec) {
+			rz_warn_if_reached();
+			return;
+		}
+		ht_up_insert(unaligned, location, vec);
+	}
+	rz_vector_push(vec, &overlap_block_addr);
+}
+
 static OverlapSolution solve_intersection(RzICFG *icfg,
 	RzIntervalNode *x_high_addr,
 	RzIntervalNode *y_low_addr,
@@ -469,11 +488,14 @@ static OverlapSolution solve_intersection(RzICFG *icfg,
 			rz_warn_if_reached();
 		}
 		return OVERLAP_SHRINK;
-	case 0:
+	case 0: {
 		// No alignment at all. Keep both.
 		// printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
 		// 	x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
+		comment_unaligned_overlap(icfg->unaligned, y_low_addr->start, x_high_addr->start);
+		comment_unaligned_overlap(icfg->unaligned, x_high_addr->start, y_low_addr->start);
 		return OVERLAP_KEEP_BOTH;
+	}
 	default:
 		// printf("X: [0x%lx, 0x%lx] Y: [0x%lx, 0x%lx] aligned: %lu\n",
 		// 	x_high_addr->start, x_high_addr->end, y_low_addr->start, y_low_addr->end, aligned_offsets);
@@ -954,9 +976,10 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		return true;
 	}
 	case RZ_ICFG_EDGE_TYPE_JUMP:
+		// Check unmapped flag here first, because jumps should never
+		// go to an unmapped memory region.
 		if (!to_node->unmapped && !rz_analysis_xrefs_set(bundle->analysis, xref_from_addr, to_addr, RZ_ANALYSIS_XREF_TYPE_CODE)) {
-			bundle->n_errors++;
-			rz_warn_if_reached();
+			RZ_LOG_ERROR("icfg: Failed to set xref 0x%" PFMT64x " -code-> 0x%" PFMT64x "\n", xref_from_addr, to_addr);
 		}
 		// The block is created when the node is discovered.
 		// Because we do DFS the "from" block should have been added already,
@@ -971,9 +994,8 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 		return true;
 	case RZ_ICFG_EDGE_TYPE_CALL:
 		// Don't follow call edges, just add them as xrefs.
-		if (!to_node->unmapped && !rz_analysis_xrefs_set(bundle->analysis, xref_from_addr, to_addr, RZ_ANALYSIS_XREF_TYPE_CALL)) {
-			bundle->n_errors++;
-			rz_warn_if_reached();
+		if (!rz_analysis_xrefs_set(bundle->analysis, xref_from_addr, to_addr, RZ_ANALYSIS_XREF_TYPE_CALL)) {
+			RZ_LOG_ERROR("icfg: Failed to set xref 0x%" PFMT64x " -Call-> 0x%" PFMT64x "\n", xref_from_addr, to_addr);
 		}
 		return false;
 	case RZ_ICFG_EDGE_TYPE_RETURN:
@@ -1143,4 +1165,9 @@ RZ_API RzICFGHeuristics rz_icfg_heuristics_from_core(RzCore *core) {
 	}
 	rz_set_s_free(heuristic_set);
 	return h;
+}
+
+RZ_API const HtUP /*<ut64, RzVector<ut64>>*/ *rz_icfg_get_unaligned_overlaps(const RzICFG *icfg) {
+	rz_return_val_if_fail(icfg, NULL);
+	return icfg->unaligned;
 }
