@@ -474,5 +474,6 @@ RZ_API void rz_bin_coff_free(struct rz_bin_coff_obj *obj) {
 	rz_vector_free(obj->scn_hdrs);
 	rz_vector_free(obj->symbols);
 	rz_buf_free(obj->buf_patched);
+	rz_buf_free(obj->b);
 	free(obj);
 }
