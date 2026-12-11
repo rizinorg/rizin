@@ -353,11 +353,13 @@
 		return get_instruction##ver(opcode, arg_start); \
 	}
 
+#define LUA_CONST_BUF_SIZE 128
+
 #define FMT(buffer, fmt, ...) \
 	fmt_str(sizeof(buffer), (buffer), (fmt), __VA_ARGS__)
 
 RZ_IPI char *fmt_str(size_t len, char *buffer, const char *fmt, ...);
-RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *out_buffer);
+RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *out_buffer, size_t out_size);
 
 #define SCOPE(x) (x == 0) ? (char *)FMT((char[5]){ 0 }, "%s", "_ENV") : (char *)FMT((char[8]){ 0 }, "r%" PFMT32d, x)
 #define SCOPEa   SCOPE(a)
@@ -367,8 +369,8 @@ RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *out_
 #define RKC4 (char *)FMT((char[128]){ 0 }, isk ? "%" PFMT32d "k" : "r%" PFMT32d, c)
 
 #define ISRKix(x) ISK(x) ? FMT((char[128]){ 0 }, "%" PFMT32d, (MYK(INDEXK(x)))) : FMT((char[128]){ 0 }, "r%" PFMT32d, x)
-#define ISRKx(x)  ISK(x) ? FMT((char[128]){ 0 }, "%s", get_k(analysis, addr, INDEXK(x), (char[128]){ 0 })) : FMT((char[128]){ 0 }, "r%" PFMT32d, x)
-#define Kst(x)    FMT((char[128]){ 0 }, "%s", get_k(analysis, addr, INDEXK(x), (char[128]){ 0 }))
+#define ISRKx(x)  ISK(x) ? FMT((char[LUA_CONST_BUF_SIZE]){ 0 }, "%s", get_k(analysis, addr, INDEXK(x), (char[LUA_CONST_BUF_SIZE]){ 0 }, LUA_CONST_BUF_SIZE)) : FMT((char[LUA_CONST_BUF_SIZE]){ 0 }, "r%" PFMT32d, x)
+#define Kst(x)    FMT((char[LUA_CONST_BUF_SIZE]){ 0 }, "%s", get_k(analysis, addr, INDEXK(x), (char[LUA_CONST_BUF_SIZE]){ 0 }, LUA_CONST_BUF_SIZE))
 
 #define ISRKBi ISRKix(b)
 #define ISRKCi ISRKix(c)
@@ -620,7 +622,7 @@ RZ_IPI LuaOpNameList get_lua50_opnames(void);
 RZ_IPI ut8 get_lua50_opcode_by_name(const char *name, int len);
 
 RZ_IPI ut64 get_k_vaddr(RzAnalysis *analysis, ut64 addr, int k_idx);
-RZ_IPI char *get_const_string(const RzAnalysis *analysis, ut64 addr, ut32 index, st32 *data_len, char *out_buffer);
+RZ_IPI char *get_const_string(const RzAnalysis *analysis, ut64 addr, ut32 index, st32 *data_len, char *out_buffer, size_t out_size);
 RZ_IPI ut64 get_const_address(const RzAnalysis *analysis, ut64 addr, ut32 index);
 RZ_IPI ut64 get_upvalue_address(const RzAnalysis *analysis, ut64 addr, ut32 index);
 RZ_IPI bool load_args_asm(const char *arg_start, int *args);
