@@ -2062,8 +2062,8 @@ static bool prompt_add_offset(RzCore *core, RzStrBuf *sb, bool add_sep) {
 		ut32 a, b;
 		unsigned int seggrn = rz_config_get_i(core->config, "asm.seggrn");
 
-		a = ((core->offset >> 16) << (16 - seggrn));
 		b = (core->offset & 0xffff);
+		a = seggrn < 64 ? (ut32)((core->offset - b) >> seggrn) : 0;
 		rz_strbuf_appendf(sb, "%04x:%04x", a, b);
 	} else {
 		if (core->print->wide_offsets && core->dbg->bits & RZ_SYS_BITS_64) {

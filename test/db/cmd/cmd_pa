@@ -34,6 +34,8 @@ e asm.arch=x86
 e asm.bits=32
 pa "fld [eax+st(1)]"
 pa " [+@mm6"
+pa "fadd st(0), st(0x80000000)"
+pa "movaps xmm15, xmm0"
 echo done
 EOF
 EXPECT=<<EOF

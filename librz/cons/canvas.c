@@ -71,41 +71,35 @@ static const char *set_attr(RzConsCanvas *c, const char *s) {
 	return p;
 }
 
-static int __getUtf8Length(const char *s, int n) {
-	int i = 0, j = 0, fullwidths = 0;
-	while (s[i] && n > 0) {
-		if ((s[i] & 0xc0) != 0x80) {
-			j++;
-			if (rz_str_char_fullwidth(s + i, n)) {
-				fullwidths++;
+static int canvas_utf8_cols_to_bytes(const char *s, int cols, int left) {
+	if (!s || cols <= 0 || left <= 0) {
+		return 0;
+	}
+	size_t i = 0;
+	size_t rem_cols = (size_t)cols;
+	while (i < (size_t)left && s[i] && rem_cols > 0) {
+		RzCodePoint cp = 0;
+		size_t sz = rz_utf8_decode((const ut8 *)(s + i), (size_t)left - i, &cp, false);
+		if (sz == 0) {
+			sz = 1;
+			rem_cols--;
+		} else {
+			size_t w = rz_unicode_code_point_is_fullwidth(cp) ? 2 : 1;
+			if (w > rem_cols) {
+				break;
 			}
+			rem_cols -= w;
 		}
-		n--;
-		i++;
+		i += sz;
 	}
-	return j + fullwidths;
-}
-
-static int __getUtf8Length2(const char *s, int n, int left) {
-	int i = 0, fullwidths = 0;
-	while (n > -1 && i < left && s[i]) {
-		if (rz_str_char_fullwidth(s + i, left - i)) {
-			fullwidths++;
-		}
-		if ((s[i] & 0xc0) != 0x80) {
-			n--;
-		}
-		i++;
-	}
-	i -= fullwidths;
-	return n == -1 ? i - 1 : i;
+	return (int)i;
 }
 
 static bool __expandLine(RzConsCanvas *c, int real_len, int utf8_len) {
 	if (real_len == 0) {
 		return true;
 	}
-	int buf_utf8_len = __getUtf8Length2(c->b[c->y] + c->x, utf8_len, c->blen[c->y] - c->x);
+	int buf_utf8_len = canvas_utf8_cols_to_bytes(c->b[c->y] + c->x, utf8_len, c->blen[c->y] - c->x);
 	int goback = RZ_MAX(0, (buf_utf8_len - utf8_len));
 	int padding = (real_len - utf8_len) - goback;
 
@@ -282,7 +276,7 @@ RZ_API void rz_cons_canvas_write(RzConsCanvas *c, const char *s) {
 	int left, slen, attr_len, piece_len;
 	int orig_x = c->x, attr_x = c->x;
 
-	c->x = __getUtf8Length2(c->b[c->y], c->x, c->blen[c->y]);
+	c->x = canvas_utf8_cols_to_bytes(c->b[c->y], c->x, c->blen[c->y]);
 
 	/* split the string into pieces of non-ANSI chars and print them normally,
 	** using the ANSI chars to set the attr of the canvas */
@@ -298,14 +292,14 @@ RZ_API void rz_cons_canvas_write(RzConsCanvas *c, const char *s) {
 		slen = piece_len;
 
 		if (piece_len > left) {
-			int utf8_piece_len = __getUtf8Length(s_part, piece_len);
+			int utf8_piece_len = piece_len > 0 ? (int)rz_utf8_strncols((const ut8 *)s_part, (size_t)piece_len) : 0;
 			if (utf8_piece_len > c->w - attr_x) {
 				slen = left;
 			}
 		}
 
 		int real_len = rz_str_nlen(s_part, slen);
-		int utf8_len = __getUtf8Length(s_part, slen);
+		int utf8_len = slen > 0 ? (int)rz_utf8_strncols((const ut8 *)s_part, (size_t)slen) : 0;
 
 		if (!__expandLine(c, real_len, utf8_len)) {
 			break;
@@ -329,7 +323,7 @@ RZ_API void rz_cons_canvas_write(RzConsCanvas *c, const char *s) {
 			if (*s == '\0' || c->y >= c->h) {
 				break;
 			}
-			c->x = __getUtf8Length2(c->b[c->y], orig_x, c->blen[c->y]);
+			c->x = canvas_utf8_cols_to_bytes(c->b[c->y], orig_x, c->blen[c->y]);
 			attr_x = orig_x;
 		} else {
 			c->x += slen;
@@ -375,7 +369,9 @@ RZ_API RZ_OWN char *rz_cons_canvas_to_string(RzConsCanvas *c) {
 					olen += len;
 				}
 				attr_x++;
-				if (rz_str_char_fullwidth(c->b[y] + x, c->blen[y] - x)) {
+				RzCodePoint cp = 0;
+				if (rz_utf8_decode((const ut8 *)(c->b[y] + x), (size_t)(c->blen[y] - x), &cp, false) > 0 &&
+					rz_unicode_code_point_is_fullwidth(cp)) {
 					attr_x++;
 				}
 			}

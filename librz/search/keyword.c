@@ -36,7 +36,7 @@ RZ_API RZ_OWN RzSearchKeyword *rz_search_keyword_new(const ut8 *kw_buf, int kw_l
 	kw->type = RZ_SEARCH_KEYWORD_TYPE_BINARY;
 	kw->data = (void *)data;
 	kw->keyword_length = kw_len;
-	kw->bin_keyword = malloc(kw_len + 1);
+	kw->bin_keyword = malloc((size_t)kw_len + 1);
 	if (!kw->bin_keyword) {
 		rz_search_keyword_free(kw);
 		return NULL;

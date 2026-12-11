@@ -546,6 +546,37 @@ RZ_API size_t rz_utf8_strnlen(RZ_NULLABLE const ut8 *str, size_t maxlen) {
 	return len;
 }
 
+/**
+ * \brief Returns the console column width of a UTF-8 string up to \p maxlen bytes.
+ *
+ * Halfwidth characters count as 1 column and fullwidth characters count as 2.
+ *
+ * \param str The UTF-8 string.
+ * \param maxlen Maximum number of bytes to inspect.
+ * \return The number of console columns occupied by \p str.
+ */
+RZ_API size_t rz_utf8_strncols(RZ_NULLABLE const ut8 *str, size_t maxlen) {
+	if (!str || !maxlen) {
+		return 0;
+	}
+	size_t cols = 0;
+	size_t i = 0;
+	while (i < maxlen && str[i]) {
+		RzCodePoint cp = 0;
+		size_t sz = rz_utf8_decode(str + i, maxlen - i, &cp, false);
+		if (sz == 0) {
+			if ((str[i] & 0xc0) != 0x80) {
+				cols++;
+			}
+			i++;
+			continue;
+		}
+		cols += rz_unicode_code_point_is_fullwidth(cp) ? 2 : 1;
+		i += sz;
+	}
+	return cols;
+}
+
 #if __WINDOWS__
 RZ_API char *rz_utf16_to_utf8_l(const wchar_t *wc, int len) {
 	// -1 is allowed on purpose.

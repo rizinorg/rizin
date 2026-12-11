@@ -418,6 +418,7 @@ bool test_rz_regex_invalid_utf8_pattern(void) {
 	RzRegex *re = rz_regex_new("\xc3\xa4+", RZ_REGEX_EXTENDED, 0, NULL);
 	mu_assert_notnull(re, "Valid UTF-8 pattern must compile");
 	mu_assert_true(rz_regex_contains("\xc3\xa4+", "x\xc3\xa4\xc3\xa4", RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT), "Valid UTF-8 pattern must match");
+	mu_assert_true(rz_regex_match(re, "x\xc3\xa4", RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT) >= 0, "rz_regex_match UTF-8");
 	rz_regex_free(re);
 	mu_end;
 }

@@ -65,6 +65,10 @@ bool test_rz_base16_decode_dyn_len(void) {
 	mu_assert_notnull(dec, "decode_dyn len");
 	mu_assert_streq((const char *)dec, "AB", "decode_dyn honors len");
 	free(dec);
+	// Reject lengths exceeding INT_MAX cleanly.
+	mu_assert_null(rz_base16_decode_dyn("4142", (st64)INT_MAX + 1), "decode_dyn > INT_MAX rejected");
+	// Empty encode must fail without leaking output buffer.
+	mu_assert_null(rz_base16_encode_dyn((const ut8 *)"", 0), "encode_dyn empty returns NULL");
 	mu_end;
 }
 

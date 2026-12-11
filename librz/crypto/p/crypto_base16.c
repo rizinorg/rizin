@@ -24,7 +24,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	}
 
 	if (cry->dir == RZ_CRYPTO_DIR_ENCRYPT) {
-		size_t outlen = 1 + 2 * len;
+		size_t outlen = 1 + 2 * (size_t)len;
 		char *encoded = malloc(outlen);
 		if (!encoded) {
 			return false;
@@ -39,7 +39,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 		if (!str) {
 			return false;
 		}
-		size_t outlen = (size_t)((len + 1) / 2 + 1);
+		size_t outlen = ((size_t)len + 1) / 2 + 1;
 		ut8 *decoded = malloc(outlen);
 		if (!decoded) {
 			free(str);

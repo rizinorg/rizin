@@ -778,6 +778,9 @@ RZ_API bool rz_core_write_base64d_at(RzCore *core, ut64 addr, RZ_NONNULL const c
 	bool res = false;
 	size_t str_len = strlen(s) + 1;
 	ut8 *buf = malloc(str_len);
+	if (!buf) {
+		return false;
+	}
 	int len = rz_base64_decode(buf, s, -1);
 	if (len < 0) {
 		goto err;

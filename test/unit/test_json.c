@@ -1448,6 +1448,13 @@ static int test_json_indent_long_colors_and_tab() {
 	mu_assert_notnull(out, "long tab output");
 	mu_assert_true(strstr(out, "1") != NULL, "value kept");
 	free(out);
+	const char *partial_palette[] = { NULL, NULL, NULL, NULL, NULL };
+	out = rz_print_json_indent("{\"k\":true,\"f\":false,\"s\":\"v\"}", true, "  ", partial_palette);
+	mu_assert_notnull(out, "partial NULL palette output");
+	free(out);
+	out = rz_print_json_human("{\"a\":1}");
+	mu_assert_notnull(out, "human output");
+	free(out);
 	free(in);
 	mu_end;
 }
