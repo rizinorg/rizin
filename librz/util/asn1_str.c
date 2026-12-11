@@ -36,7 +36,11 @@ static RzASN1String *newstr_const(const char *string) {
 static RzASN1String *newstr_strbuf_drain(RzStrBuf *sb) {
 	size_t length = rz_strbuf_length(sb) + 1;
 	char *string = rz_strbuf_drain_nofree(sb);
-	return rz_asn1_string_parse(string, true, length);
+	RzASN1String *asn1str = rz_asn1_string_parse(string, true, length);
+	if (!asn1str) {
+		free(string);
+	}
+	return asn1str;
 }
 
 /**
@@ -56,7 +60,11 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_string(RZ_NULLABLE const ut8 *buff
 		return NULL;
 	}
 	rz_str_filter(str);
-	return rz_asn1_string_parse(str, true, strlen(str));
+	RzASN1String *asn1str = rz_asn1_string_parse(str, true, strlen(str));
+	if (!asn1str) {
+		free(str);
+	}
+	return asn1str;
 }
 
 /**
@@ -167,23 +175,34 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_time(RZ_NULLABLE const ut8 *buffer
  * \return     On success returns a valid pointer, otherwise NULL
  */
 RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_bits(RZ_NULLABLE const ut8 *buffer, ut32 length) {
-	if (!buffer || length < 1 || buffer[0] > length) {
+	if (!buffer || length < 1 || buffer[0] > 7) {
 		return NULL;
 	}
-	ut64 size = 1 + ((length - 1) * 8) - buffer[0];
-	char *str = (char *)malloc(size);
+	ut64 bit_count = (ut64)(length - 1) * 8;
+	if (buffer[0] > bit_count) {
+		return NULL;
+	}
+	ut64 size = 1 + bit_count - buffer[0];
+	if (size > UT32_MAX) {
+		return NULL;
+	}
+	char *str = (char *)calloc(1, size);
 	if (!str) {
 		return NULL;
 	}
-	for (ut32 i = 1, j = 0; i < length && j < size; i++) {
+	for (ut32 i = 1; i < length; i++) {
 		ut8 c = buffer[i];
-		for (ut32 k = 0; k < 8 && j < size; k++, j++) {
+		for (ut32 k = 0; k < 8; k++) {
+			ut64 j = (ut64)(i - 1) * 8 + k;
+			if (j >= size) {
+				break;
+			}
 			str[size - j - 1] = c & 0x80 ? '1' : '0';
 			c <<= 1;
 		}
 	}
 	str[size - 1] = '\0';
-	RzASN1String *asn1str = rz_asn1_string_parse(str, true, size);
+	RzASN1String *asn1str = rz_asn1_string_parse(str, true, (ut32)size);
 	if (!asn1str) {
 		free(str);
 	}

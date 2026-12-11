@@ -345,7 +345,7 @@ static ut64 buf_fwd_checksum(const ut8 *buf, ut64 size, void *user) {
 	checksum_ctx *ctx = user;
 	ut64 computed_cs = *ctx->computed_cs;
 	ut64 i;
-	for (i = 0; i < size; i += 4) {
+	for (i = 0; i + 4 <= size; i += 4) {
 		ut32 cur = rz_read_at_ble32(buf, i, ctx->big_endian);
 
 		computed_cs = (computed_cs & 0xFFFFFFFF) + cur + (computed_cs >> 32);
@@ -353,55 +353,37 @@ static ut64 buf_fwd_checksum(const ut8 *buf, ut64 size, void *user) {
 			computed_cs = (computed_cs & 0xFFFFFFFF) + (computed_cs >> 32);
 		}
 	}
-	*ctx->computed_cs = computed_cs;
-	return i;
-}
-
-int PE_(bin_pe_get_actual_checksum)(RzBinPEObj *bin) {
-	size_t i, j, checksum_offset = 0;
-	ut64 computed_cs = 0;
-	int remaining_bytes;
-	int shift;
-	ut32 cur;
-	if (!bin || !bin->nt_header_offset) {
-		return 0;
-	}
-	const size_t buf_sz = 0x1000;
-	ut32 *buf = malloc(buf_sz);
-	if (!buf) {
-		return 0;
-	}
-	if (rz_buf_read_at(bin->b, 0, (ut8 *)buf, buf_sz) < 0) {
-		free(buf);
-		return 0;
-	}
-	checksum_offset = bin->nt_header_offset + 4 + sizeof(PE_(image_file_header)) + 0x40;
-	checksum_ctx ctx = { &computed_cs, bin->big_endian };
-	rz_buf_fwd_scan(bin->b, 0, checksum_offset, buf_fwd_checksum, &ctx);
-	rz_buf_fwd_scan(bin->b, checksum_offset + 4, bin->size - checksum_offset - 4 - bin->size % 4, buf_fwd_checksum, &ctx);
-
-	// add resultant bytes to checksum
-	remaining_bytes = bin->size % 4;
-	i = bin->size - remaining_bytes;
-	if (remaining_bytes != 0) {
-		ut8 tmp;
-		if (!rz_buf_read8_at(bin->b, i, &tmp)) {
-			return 0;
-		}
-		cur = tmp;
-
-		shift = 8;
-		for (j = 1; j < remaining_bytes; j++, shift += 8) {
-			if (!rz_buf_read8_at(bin->b, i + j, &tmp)) {
-				return 0;
-			}
-			cur |= tmp << shift;
+	if (i < size) {
+		ut32 cur = 0;
+		for (ut64 j = 0; i + j < size; j++) {
+			cur |= (ut32)buf[i + j] << (j * 8);
 		}
 		computed_cs = (computed_cs & 0xFFFFFFFF) + cur + (computed_cs >> 32);
 		if (computed_cs >> 32) {
 			computed_cs = (computed_cs & 0xFFFFFFFF) + (computed_cs >> 32);
 		}
+		i = size;
 	}
+	*ctx->computed_cs = computed_cs;
+	return i;
+}
+
+int PE_(bin_pe_get_actual_checksum)(RzBinPEObj *bin) {
+	ut64 computed_cs = 0;
+	if (!bin || !bin->nt_header_offset) {
+		return 0;
+	}
+	const ut64 checksum_rel_off = 4 + sizeof(PE_(image_file_header)) + 0x40;
+	if (UT64_ADD_OVFCHK(bin->nt_header_offset, checksum_rel_off)) {
+		return 0;
+	}
+	const ut64 checksum_offset = bin->nt_header_offset + checksum_rel_off;
+	if (UT64_ADD_OVFCHK(checksum_offset, 4) || checksum_offset + 4 > bin->size) {
+		return 0;
+	}
+	checksum_ctx ctx = { &computed_cs, bin->big_endian };
+	rz_buf_fwd_scan(bin->b, 0, checksum_offset, buf_fwd_checksum, &ctx);
+	rz_buf_fwd_scan(bin->b, checksum_offset + 4, bin->size - checksum_offset - 4, buf_fwd_checksum, &ctx);
 
 	// 32bits -> 16bits
 	computed_cs = (computed_cs & 0xFFFF) + (computed_cs >> 16);
@@ -410,7 +392,6 @@ int PE_(bin_pe_get_actual_checksum)(RzBinPEObj *bin) {
 
 	// add filesize
 	computed_cs += bin->size;
-	free(buf);
 	return computed_cs;
 }
 

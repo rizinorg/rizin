@@ -646,6 +646,159 @@ bool test_rz_bin_wasm_custom_names(void) {
 	mu_end;
 }
 
+bool test_rz_bin_pe_security_guards(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	size_t pe_sz = 0;
+	ut8 *pe_base = (ut8 *)rz_file_slurp("bins/pe/normal.exe", &pe_sz);
+	mu_assert_notnull(pe_base, "slurp normal.exe");
+	mu_assert_true(pe_sz >= 0x160, "normal.exe size");
+	const ut32 orig_lfanew = rz_read_le32(pe_base + 0x3c);
+	mu_assert_eq(orig_lfanew, 0x40, "normal.exe e_lfanew");
+
+	// 1. Unaligned e_lfanew (% 4 == 1) and near-EOF NT header via IO-backed rz_bin_open_io
+	//    (exercises chunked rz_buf_fwd_scan path in PE_(bin_pe_get_actual_checksum)).
+	const size_t unaligned_sz = pe_sz + 1;
+	ut8 *unaligned = malloc(unaligned_sz);
+	mu_assert_notnull(unaligned, "alloc unaligned PE");
+	memcpy(unaligned, pe_base, orig_lfanew);
+	unaligned[orig_lfanew] = 0;
+	memcpy(unaligned + orig_lfanew + 1, pe_base + orig_lfanew, pe_sz - orig_lfanew);
+	rz_write_le32(unaligned + 0x3c, orig_lfanew + 1);
+
+	char uri[64];
+	rz_strf(uri, "malloc://%" PFMTSZu, unaligned_sz);
+	RzIODesc *desc = rz_io_open(io, uri, RZ_PERM_RW, 0);
+	mu_assert_notnull(desc, "open malloc:// for unaligned PE");
+	mu_assert_true(rz_io_write_at(io, 0, unaligned, unaligned_sz), "write unaligned PE");
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, desc->fd, 0, 0, false);
+	RzBinFile *bf = rz_bin_open_io(bin, &opt);
+	mu_assert_notnull(bf, "open unaligned PE via rz_bin_open_io");
+	mu_assert_notnull(bf->o, "unaligned PE bin object");
+	mu_assert_streq(bf->o->plugin->name, "pe", "unaligned PE plugin");
+	mu_assert_notnull(bf->o->info, "unaligned PE info");
+	mu_assert_notnull(bf->o->info->actual_checksum, "unaligned PE actual checksum");
+	rz_bin_file_delete(bin, bf);
+	rz_io_desc_close(desc);
+
+	// Truncate unaligned PE close to NT header end (size % 4 == 3)
+	const size_t trunc_sz = orig_lfanew + 1 + 0xf8 + 2;
+	rz_strf(uri, "malloc://%" PFMTSZu, trunc_sz);
+	desc = rz_io_open(io, uri, RZ_PERM_RW, 0);
+	mu_assert_notnull(desc, "open malloc:// for truncated unaligned PE");
+	mu_assert_true(rz_io_write_at(io, 0, unaligned, trunc_sz), "write truncated unaligned PE");
+	rz_bin_options_init(&opt, desc->fd, 0, 0, false);
+	bf = rz_bin_open_io(bin, &opt);
+	mu_assert_notnull(bf, "open truncated unaligned PE");
+	mu_assert_notnull(bf->o, "truncated PE bin object");
+	mu_assert_streq(bf->o->plugin->name, "pe", "truncated PE plugin");
+	rz_bin_file_delete(bin, bf);
+	rz_io_desc_close(desc);
+	free(unaligned);
+
+	// 2. PE COFF symbol table signed 32-bit int overflow (0x0e38e390 * 18 wraps to 32 in int32)
+	ut8 *ovf_pe = malloc(pe_sz);
+	mu_assert_notnull(ovf_pe, "alloc ovf PE");
+	memcpy(ovf_pe, pe_base, pe_sz);
+	rz_write_le32(ovf_pe + orig_lfanew + 12, 0x40); // PointerToSymbolTable
+	rz_write_le32(ovf_pe + orig_lfanew + 16, 0x0e38e390U); // NumberOfSymbols
+	RzBuffer *ovf_buf = rz_buf_new_with_bytes(ovf_pe, pe_sz);
+	free(ovf_pe);
+	mu_assert_notnull(ovf_buf, "ovf PE buffer");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "ovf_coff_syms.exe";
+	bf = rz_bin_open_buf(bin, ovf_buf, &opt);
+	mu_assert_notnull(bf, "open PE with overflowing NumberOfSymbols");
+	mu_assert_notnull(bf->o, "ovf PE bin object");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(ovf_buf);
+
+	// 3. PE COFF symbol table longname OOB read fallback ("unk_0") & short-read NUL termination
+	const char strtab[] = "\x0c\x00\x00\x00longsym";
+	const size_t coff_pe_sz = pe_sz + 36 + sizeof(strtab);
+	ut8 *coff_pe = calloc(1, coff_pe_sz);
+	mu_assert_notnull(coff_pe, "alloc coff PE");
+	memcpy(coff_pe, pe_base, pe_sz);
+	memcpy(coff_pe + orig_lfanew + 24 + 0xe0, ".text", 6); // name section 0 ".text"
+	rz_write_le32(coff_pe + orig_lfanew + 12, (ut32)pe_sz); // PointerToSymbolTable
+	rz_write_le32(coff_pe + orig_lfanew + 16, 2); // NumberOfSymbols = 2
+	// Symbol 0: longname pointing past EOF -> must fall back to "unk_0"
+	rz_write_le32(coff_pe + pe_sz + 4, 0xffff0000U); // string table offset OOB
+	rz_write_le16(coff_pe + pe_sz + 12, 1); // secnum = 1 (.text)
+	rz_write_le16(coff_pe + pe_sz + 14, 32); // symtype = 32
+	// Symbol 1: longname with short read (< 128 bytes before EOF) -> "longsym"
+	rz_write_le32(coff_pe + pe_sz + 18 + 4, 4); // string table offset = 4
+	rz_write_le16(coff_pe + pe_sz + 18 + 12, 1); // secnum = 1 (.text)
+	rz_write_le16(coff_pe + pe_sz + 18 + 14, 32); // symtype = 32
+	memcpy(coff_pe + pe_sz + 36, strtab, sizeof(strtab));
+
+	RzBuffer *coff_buf = rz_buf_new_with_bytes(coff_pe, coff_pe_sz);
+	free(coff_pe);
+	mu_assert_notnull(coff_buf, "coff PE buffer");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "coff_longname.exe";
+	bf = rz_bin_open_buf(bin, coff_buf, &opt);
+	mu_assert_notnull(bf, "open PE with COFF longname symbols");
+	mu_assert_notnull(bf->o, "coff PE bin object");
+	const RzPVector /*<RzBinSymbol *>*/ *syms = rz_bin_object_get_symbols(bf->o);
+	mu_assert_notnull(syms, "coff PE symbols");
+	bool saw_unk0 = false;
+	bool saw_longsym = false;
+	void **it;
+	rz_pvector_foreach (syms, it) {
+		RzBinSymbol *sym = *it;
+		if (sym->name && RZ_STR_EQ(sym->name, "unk_0")) {
+			saw_unk0 = true;
+		} else if (sym->name && RZ_STR_EQ(sym->name, "longsym")) {
+			saw_longsym = true;
+		}
+	}
+	mu_assert_true(saw_unk0, "OOB COFF longname should fall back to unk_0");
+	mu_assert_true(saw_longsym, "short-read COFF longname should decode cleanly");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(coff_buf);
+	free(pe_base);
+
+	// 4. .NET #~ metadata huge rowcount (BIT_TYPEDEF, BIT_METHODDEF) and VersionStringLength
+	size_t dn_sz = 0;
+	ut8 *dn_base = (ut8 *)rz_file_slurp("bins/pe/dotnet20.exe", &dn_sz);
+	mu_assert_notnull(dn_base, "slurp dotnet20.exe");
+	mu_assert_true(dn_sz >= 0x310, "dotnet20.exe size");
+
+	const size_t patch_offsets[] = {
+		0x2f4, // BIT_TYPEDEF rowcount
+		0x2f8, // BIT_METHODDEF rowcount
+		0x274, // VersionStringLength
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(patch_offsets); i++) {
+		ut8 *dn_bad = malloc(dn_sz);
+		mu_assert_notnull(dn_bad, "alloc patched dotnet PE");
+		memcpy(dn_bad, dn_base, dn_sz);
+		// Clear Resource DataDirectory[2] (0x108) to avoid unrelated pe_rsrc sdb leak
+		memset(dn_bad + 0x108, 0, 8);
+		rz_write_le32(dn_bad + patch_offsets[i], 0x7fffffffU);
+		RzBuffer *dn_buf = rz_buf_new_with_bytes(dn_bad, dn_sz);
+		free(dn_bad);
+		mu_assert_notnull(dn_buf, "patched dotnet buffer");
+		rz_bin_options_init(&opt, -1, 0, 0, false);
+		opt.filename = "bins/pe/dotnet20.exe";
+		bf = rz_bin_open_buf(bin, dn_buf, &opt);
+		mu_assert_notnull(bf, "open patched dotnet PE cleanly");
+		rz_bin_file_delete(bin, bf);
+		rz_buf_free(dn_buf);
+	}
+	free(dn_base);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -657,6 +810,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
 	mu_run_test(test_rz_bin_golang_buildinfo_chunk_offset);
 	mu_run_test(test_rz_bin_pe_obfuscated_go_pclntab);
+	mu_run_test(test_rz_bin_pe_security_guards);
 	return tests_passed != tests_run;
 }
 
