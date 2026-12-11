@@ -1336,6 +1336,30 @@ string: 0x00000000-0x0000000b fletcher64: 49ff47dc88f79724
 EOF
 RUN
 
+NAME=rz-hash -a xxhash32 -s Wikipedia
+TOOL=rz-hash
+ARGS=-a xxhash32 -s Wikipedia
+EXPECT=<<EOF
+string: 0x00000000-0x00000009 xxhash32: f628bb38
+EOF
+RUN
+
+NAME=rz-hash -a xxhash32 -c with the canonical digest
+TOOL=rz-hash
+ARGS=-a xxhash32 -c f628bb38 -s Wikipedia
+EXPECT=<<EOF
+string: 0x00000000-0x00000009 xxhash32: computed hash matches the expected one
+EOF
+RUN
+
+NAME=rz-hash -a xxhash32 -e little
+TOOL=rz-hash
+ARGS=-a xxhash32 -e little -s Wikipedia
+EXPECT=<<EOF
+string: 0x00000000-0x00000009 xxhash32: 38bb28f6
+EOF
+RUN
+
 NAME=rz-hash -qqE sm4-ecb
 FILE==
 CMDS=!rz-hash  -qqE sm4-ecb -K eb54a02a277466043a8045838590d7f8 -x 0f297f79fd109457bbd23ad98f8a6ee1460558 | rz-ax -S
