@@ -1452,6 +1452,16 @@ static int test_json_eq_values() {
 	mu_end;
 }
 
+static int test_json_string_eq_whole() {
+	mu_assert_false(rz_json_string_eq("1 2", "1"), "text after the value");
+	mu_assert_false(rz_json_string_eq("{}", "{} x"), "text after the value");
+	mu_assert_false(rz_json_string_eq("[1][2]", "[1]"), "second value");
+	mu_assert_false(rz_json_string_eq("1 /*", "1"), "unterminated comment after the value");
+	mu_assert_true(rz_json_string_eq(" 1 \n\t", "1"), "whitespace around the value");
+	mu_assert_true(rz_json_string_eq("1 // one\n", "/* one */ 1"), "comments around the value");
+	mu_end;
+}
+
 static int test_json_get_key() {
 	char text[] = "{\"ab\":1,\"a\":2,\"\":3,\"abc\":{\"ab\":4,\"a\":5}}";
 	RzJson *json = rz_json_parse(text);
@@ -1682,6 +1692,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_overflow_rounding);
 	mu_run_test(test_json_eq);
 	mu_run_test(test_json_eq_values);
+	mu_run_test(test_json_string_eq_whole);
 	mu_run_test(test_json_get_key);
 	mu_run_test(test_json_get_no_members);
 	mu_run_test(test_json_as_string_int);

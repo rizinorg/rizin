@@ -818,23 +818,41 @@ RZ_API bool rz_json_eq(RZ_NONNULL RZ_BORROW const RzJson *a, RZ_NONNULL RZ_BORRO
 	return json_value_eq(a, b);
 }
 
+// Unlike rz_json_parse(), which ignores what follows the value, \p text must hold only the value.
+static RzJson *json_parse_whole(char *text) {
+	RzJson js = { 0 };
+	char *end = parse_value(&js, 0, text, false, 0);
+	if (end) {
+		end = skip_whitespace(end, false);
+	}
+	if (!end || *end) {
+		rz_json_free(js.children.first);
+		return NULL;
+	}
+	return js.children.first;
+}
+
 /**
- * \brief Check if two RzJson objects are equal in JSON value
- * \param a the first JSON string
- * \param b the second JSON string
+ * \brief Check if two JSON texts hold equal JSON values, as rz_json_eq() compares them
+ * \param sa the first JSON string
+ * \param sb the second JSON string
  * \return true if they are equal in JSON value, false if they are NULL or not valid JSON or not equal
  */
 RZ_API bool rz_json_string_eq(RZ_NONNULL RZ_BORROW const char *sa, RZ_NONNULL RZ_BORROW const char *sb) {
 	rz_return_val_if_fail(sa && sb, false);
 	char *sa_dup = rz_str_dup(sa);
 	char *sb_dup = rz_str_dup(sb);
-	RzJson *a = rz_json_parse(sa_dup);
+	RzJson *a = NULL;
 	RzJson *b = NULL;
 	bool ret = false;
+	if (!sa_dup || !sb_dup) {
+		goto beach;
+	}
+	a = json_parse_whole(sa_dup);
 	if (!a) {
 		goto beach;
 	}
-	b = rz_json_parse(sb_dup);
+	b = json_parse_whole(sb_dup);
 	if (!b) {
 		goto beach;
 	}
