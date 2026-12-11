@@ -107,18 +107,18 @@ static bool RzBinDwarfAbbrevs_parse(RzBinDwarfAbbrev *abbrevs) {
 
 		do {
 			RzBinDwarfAttrSpec def = { 0 };
-			ULE128_OR_GOTO(def.at, err);
+			ULE128_OR_GOTO(def.at, decl_err);
 			if (def.at == 0) {
-				ULE128_OR_GOTO(def.form, err);
+				ULE128_OR_GOTO(def.form, decl_err);
 				if (def.form == 0) {
 					goto abbrev_ok;
 				}
 				RZ_LOG_ERROR("invalid name and form %" PFMT32d " %" PFMT32d "\n",
 					def.at, def.form);
-				goto err;
+				goto decl_err;
 			}
 
-			ULE128_OR_GOTO(def.form, err);
+			ULE128_OR_GOTO(def.form, decl_err);
 
 			/**
 			 * http://www.dwarfstd.org/doc/DWARF5.pdf#page=225
@@ -129,7 +129,7 @@ static bool RzBinDwarfAbbrevs_parse(RzBinDwarfAbbrev *abbrevs) {
 			 * attribute, and no value is stored in the .debug_info section.
 			 */
 			if (def.form == DW_FORM_implicit_const) {
-				SLE128_OR_GOTO(def.special, err);
+				SLE128_OR_GOTO(def.special, decl_err);
 			}
 			RZ_LOG_DEBUG("0x%" PFMT64x ":\t\t%s [%s] special = %" PFMT64d "\n",
 				R_tell(R), rz_bin_dwarf_attr(def.at), rz_bin_dwarf_form(def.form), def.special);
@@ -138,6 +138,10 @@ static bool RzBinDwarfAbbrevs_parse(RzBinDwarfAbbrev *abbrevs) {
 	abbrev_ok:
 		rz_vector_push(&tbl->abbrevs, &decl);
 		abbrevs->count++;
+		continue;
+	decl_err:
+		RzBinDwarfAbbrevDecl_fini(&decl);
+		goto err;
 	}
 ok:
 	ht_up_update(abbrevs->by_offset, tbl->offset, tbl);

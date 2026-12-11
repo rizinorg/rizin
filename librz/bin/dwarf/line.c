@@ -167,21 +167,29 @@ static bool LineHdr_parse_v5(DWLineContext *ctx) {
 	ut64 count = 0;
 	ULE128_OR_RET_FALSE(count);
 	for (ut64 i = 0; i < count; ++i) {
+		ut64 before = R_tell(R);
 		const char *dir = directory_parse_v5(ctx, hdr);
 		if (!dir) {
 			break;
 		}
 		rz_pvector_push(&hdr->directories, (void *)dir);
+		if (R_tell(R) <= before) {
+			break;
+		}
 	}
 
 	RET_FALSE_IF_FAIL(FileEntryFormat_parse(R, &hdr->file_name_entry_formats, hdr));
 	ULE128_OR_RET_FALSE(count);
 	for (ut64 i = 0; i < count; ++i) {
+		ut64 before = R_tell(R);
 		RzBinDwarfFileEntry entry = { 0 };
 		if (!FileEntry_parse_v5(ctx, &entry)) {
 			break;
 		}
 		rz_vector_push(&hdr->file_names, &entry);
+		if (R_tell(R) <= before) {
+			break;
+		}
 	}
 	return true;
 }
@@ -279,6 +287,11 @@ static const char *full_file_path_cached(DWLineContext *ctx, ut64 file_index) {
 	}
 	if (!ctx->file_path_cache) {
 		return ((RzBinDwarfFileEntry *)rz_vector_index_ptr(&ctx->hdr->file_names, file_index))->path_name;
+	}
+	while (rz_pvector_len(ctx->file_path_cache) <= file_index) {
+		if (!rz_pvector_push(ctx->file_path_cache, NULL)) {
+			return ((RzBinDwarfFileEntry *)rz_vector_index_ptr(&ctx->hdr->file_names, file_index))->path_name;
+		}
 	}
 	char *path = rz_pvector_at(ctx->file_path_cache, file_index);
 	if (!path) {

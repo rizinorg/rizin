@@ -246,10 +246,12 @@ RZ_API RZ_OWN RzBinDWARF *rz_bin_dwarf_search_debug_file_directory(
 	RzBinDWARF *dw = NULL;
 	char *build_id = read_build_id(bf);
 	if (build_id) {
-		char *build_id_path = rz_str_newf("%c%c/%s", build_id[0], build_id[1], build_id + 2);
-		dw = dwarf_from_build_id(debug_file_directorys, build_id_path);
+		if (strlen(build_id) >= 3) {
+			char *build_id_path = rz_str_newf("%c%c/%s", build_id[0], build_id[1], build_id + 2);
+			dw = dwarf_from_build_id(debug_file_directorys, build_id_path);
+			free(build_id_path);
+		}
 		free(build_id);
-		free(build_id_path);
 		if (dw) {
 			return dw;
 		}
