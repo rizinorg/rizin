@@ -640,13 +640,17 @@ RZ_IPI RzStructuredData *rz_bin_mdt_structure(RzBinFile *bf) {
 			break;
 		case RZ_BIN_MDT_PART_ELF:
 			rz_structured_data_map_add_string(segment, "format", "elf binary");
-			content = elf_structure(part->obj.elf);
-			rz_structured_data_map_add(segment, "content", content);
+			if (part->obj.elf) {
+				content = elf_structure(part->obj.elf);
+				rz_structured_data_map_add(segment, "content", content);
+			}
 			break;
 		case RZ_BIN_MDT_PART_MBN:
 			rz_structured_data_map_add_string(segment, "format", "mbn signature");
-			content = mbn_structure(part->obj.mbn);
-			rz_structured_data_map_add(segment, "content", content);
+			if (part->obj.mbn) {
+				content = mbn_structure(part->obj.mbn);
+				rz_structured_data_map_add(segment, "content", content);
+			}
 			break;
 		case RZ_BIN_MDT_PART_COMPRESSED_Q6ZIP:
 			rz_structured_data_map_add_string(segment, "format", "Q6ZIP compressed");

@@ -531,16 +531,21 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinAddr *>*/ *ne_get_entrypoints(RZ_NONNULL ne_t *b
 	size_t segment_number = bin->ne_header->csEntryPoint;
 	if (segment_number > 0) {
 		const NE_image_segment_entry *segment = ne_safe_vector_at(bin->image_segment_entries, segment_number - 1);
-		ut64 addr = ne_image_segment_entry_to_paddr(bin, segment) + bin->ne_header->ipEntryPoint;
-		RzBinAddr *baddr = ne_new_bin_addr(addr, RZ_BIN_ENTRY_TYPE_PROGRAM);
-		if (baddr) {
-			rz_pvector_push(entries, baddr);
+		if (segment) {
+			ut64 addr = ne_image_segment_entry_to_paddr(bin, segment) + bin->ne_header->ipEntryPoint;
+			RzBinAddr *baddr = ne_new_bin_addr(addr, RZ_BIN_ENTRY_TYPE_PROGRAM);
+			if (baddr) {
+				rz_pvector_push(entries, baddr);
+			}
 		}
 	}
 
 	size_t count = rz_vector_len(bin->segment_entries);
 	for (size_t i = 0; i < count; ++i) {
 		const NE_segment_entry *seg_entry = ne_safe_vector_at(bin->segment_entries, i);
+		if (!seg_entry) {
+			continue;
+		}
 		ut64 addr = ne_resolve_entry_addr(bin, seg_entry);
 		RzBinAddr *baddr = ne_new_bin_addr(addr, RZ_BIN_ENTRY_TYPE_PROGRAM);
 		if (!baddr) {
