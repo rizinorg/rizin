@@ -3632,6 +3632,10 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 		}
 		if (info->rclass && !strcmp(info->rclass, "pe")) {
 			pj_kb(pj, "overlay", info->pe_overlay);
+			if (info->pe_overlay) {
+				pj_kn(pj, "overlay_offset", sdb_num_get(obj->kv, "pe_overlay.offset"));
+				pj_kn(pj, "overlay_size", sdb_num_get(obj->kv, "pe_overlay.size"));
+			}
 		}
 		if (info->default_cc) {
 			pj_ks(pj, "cc", info->default_cc);
@@ -3775,6 +3779,10 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 		rz_table_add_rowf(t, "ss", "os", str2na(info->os));
 		if (info->rclass && !strcmp(info->rclass, "pe")) {
 			table_add_row_bool(t, "overlay", info->pe_overlay);
+			if (info->pe_overlay) {
+				rz_table_add_rowf(t, "sX", "overlay_offset", sdb_num_get(obj->kv, "pe_overlay.offset"));
+				rz_table_add_rowf(t, "sX", "overlay_size", sdb_num_get(obj->kv, "pe_overlay.size"));
+			}
 		}
 		rz_table_add_rowf(t, "ss", "cc", str2na(info->default_cc));
 		uv = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN);
