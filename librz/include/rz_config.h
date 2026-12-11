@@ -21,7 +21,7 @@ RZ_LIB_VERSION_HEADER(rz_config);
 #define CN_RO   0x000010
 
 #define NODECB(w, x, y)     rz_config_set_cb(cfg, w, x, y)
-#define NODEICB(w, x, y)    rz_config_set_init_i_cb(cfg, w, x, y)
+#define NODEICB(w, x, y)    rz_config_set_i_cb(cfg, w, x, y)
 #define SETDESC(x, y)       rz_config_node_desc(x, y)
 #define SETDESCDEF(x, y, z) rz_config_node_desc_default(x, y, z)
 #define SETOPTIONS(x, ...)  set_options(x, __VA_ARGS__)
@@ -207,7 +207,6 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i(RZ_BORROW RzConfig *cfg, RZ_NONNU
 RZ_API RZ_BORROW RzConfigNode *rz_config_set_b(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name, bool value);
 RZ_API RZ_BORROW RzConfigNode *rz_config_set_cb(RZ_BORROW RzConfig *cfg, const char *name, const char *value, bool (*callback)(void *user, void *data));
 RZ_API RZ_BORROW RzConfigNode *rz_config_set_i_cb(RZ_BORROW RzConfig *cfg, const char *name, st64 ivalue, bool (*callback)(void *user, void *data));
-RZ_API RZ_BORROW RzConfigNode *rz_config_set_init_i_cb(RZ_BORROW RzConfig *cfg, const char *name, st64 init_ivalue, bool (*callback)(void *user, void *data));
 RZ_API RZ_BORROW RzConfigNode *rz_config_set(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name, const char *value);
 RZ_API ut64 rz_config_get_i(RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API bool rz_config_get_b(RzConfig *cfg, RZ_NONNULL const char *name);

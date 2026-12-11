@@ -175,14 +175,6 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i_cb(RZ_BORROW RzConfig *cfg, const
 	return rz_config_node_get(cfg, name);
 }
 
-RZ_API RZ_BORROW RzConfigNode *rz_config_set_init_i_cb(RZ_BORROW RzConfig *cfg, const char *name, st64 init_ivalue, RzConfigCallback cb) {
-	RzConfigNode *node = rz_config_set_i_cb(cfg, name, init_ivalue, cb);
-	if (node) {
-		node->init_i_value = init_ivalue;
-	}
-	return node;
-}
-
 static bool __is_true_or_false(const char *s) {
 	return s && (!rz_str_casecmp(s, "true") || !rz_str_casecmp(s, "false"));
 }
@@ -470,7 +462,7 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i(RZ_BORROW RzConfig *cfg, RZ_NONNU
 			return NULL;
 		}
 		new_entry.node.flags = CN_INT;
-		new_entry.node.i_value = i;
+		new_entry.node.init_i_value = new_entry.node.i_value = i;
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
 	}
