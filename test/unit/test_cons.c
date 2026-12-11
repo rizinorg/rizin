@@ -385,6 +385,21 @@ static bool test_cons_visual_write_carriage_return(void) {
 	mu_end;
 }
 
+static bool test_cons_push_pop_cleanup(void) {
+	RzCons *cons = rz_cons_new();
+	mu_assert_notnull(cons, "create console");
+
+	// Popping an empty stack must be a safe no-op.
+	rz_cons_pop(cons);
+
+	// Pushing without a matching pop must tear down cleanly in rz_cons_free().
+	rz_cons_strcat(cons, "outer");
+	rz_cons_push(cons);
+	rz_cons_strcat(cons, "inner");
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_cons);
 	mu_run_test(test_cons_justify);
@@ -395,6 +410,7 @@ bool all_tests() {
 	mu_run_test(test_cons_last_capture);
 	mu_run_test(test_cons_last_sizes);
 	mu_run_test(test_cons_visual_write_carriage_return);
+	mu_run_test(test_cons_push_pop_cleanup);
 	return tests_passed != tests_run;
 }
 

@@ -79,13 +79,15 @@ static void cons_stack_free(void *ptr) {
 	RzCons *cons = s->cons;
 	free(s->buf);
 	if (s->grep) {
-		if (cons->context->grep.str == s->grep->str) {
-			cons->context->grep.str = NULL;
+		if (cons && cons->context) {
+			if (cons->context->grep.str == s->grep->str) {
+				cons->context->grep.str = NULL;
+			}
+			if (cons->context->grep.json_path == s->grep->json_path) {
+				cons->context->grep.json_path = NULL;
+			}
 		}
 		RZ_FREE(s->grep->str);
-		if (cons->context->grep.json_path == s->grep->json_path) {
-			cons->context->grep.json_path = NULL;
-		}
 		RZ_FREE(s->grep->json_path);
 	}
 	free(s->grep);
@@ -95,6 +97,7 @@ static void cons_stack_free(void *ptr) {
 static RzConsStack *cons_stack_dump(RzCons *cons, bool recreate) {
 	RzConsStack *data = RZ_NEW0(RzConsStack);
 	if (data) {
+		data->cons = cons;
 		if (cons->context->buffer) {
 			data->buf = cons->context->buffer;
 			data->buf_len = cons->context->buffer_len;
@@ -851,10 +854,10 @@ RZ_API void rz_cons_pop(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		return;
 	}
 	RzConsStack *data = (RzConsStack *)rz_stack_pop(cons->context->cons_stack);
-	data->cons = cons;
 	if (!data) {
 		return;
 	}
+	data->cons = cons;
 	cons_stack_load(data, true);
 	cons_stack_free((void *)data);
 }
