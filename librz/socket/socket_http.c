@@ -84,7 +84,9 @@ static char *socket_http_answer(RzSocket *s, int *code, int *rlen, ut32 redirect
 			rz_str_trim(url);
 			res = socket_http_get_recursive(url, code, rlen, --redirections);
 			free(url);
-			len = *rlen;
+			if (rlen) {
+				len = *rlen;
+			}
 		}
 		goto exit;
 	}
@@ -314,26 +316,27 @@ RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, i
 		return NULL;
 	}
 	host += 3;
-	char *port = strchr(host, ':');
-	if (!port) {
-		port = (ssl) ? "443" : "80";
-	} else {
-		*port++ = 0;
-	}
 	char *path = strchr(host, '/');
 	if (!path) {
 		path = "";
 	} else {
 		*path++ = 0;
 	}
+	char *port = strchr(host, ':');
+	if (!port) {
+		port = (ssl) ? "443" : "80";
+	} else {
+		*port++ = 0;
+	}
 	s = rz_socket_new(ssl);
 	if (!s) {
-		printf("Cannot create socket\n");
+		RZ_LOG_ERROR("Cannot create socket\n");
 		free(uri);
 		return NULL;
 	}
 	if (!rz_socket_connect_tcp(s, host, port, 0)) {
-		eprintf("Cannot connect to %s:%s\n", host, port);
+		RZ_LOG_ERROR("Cannot connect to %s:%s\n", host, port);
+		rz_socket_free(s);
 		free(uri);
 		return NULL;
 	}
@@ -349,5 +352,7 @@ RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, i
 		path, host, (int)strlen(data));
 	free(uri);
 	rz_socket_write(s, (void *)data, strlen(data));
-	return socket_http_answer(s, code, rlen, 0);
+	char *res = socket_http_answer(s, code, rlen, 0);
+	rz_socket_free(s);
+	return res;
 }

@@ -29,6 +29,8 @@ RZ_API struct rz_socket_proc_t *rz_socket_proc_open(char *const argv[]) {
 
 	if (rz_sys_pipe(sp->fd1, true) == -1) {
 		perror("pipe");
+		rz_sys_pipe_close(sp->fd0[0]);
+		rz_sys_pipe_close(sp->fd0[1]);
 		goto error;
 	}
 
@@ -58,16 +60,31 @@ error:
 }
 
 RZ_API int rz_socket_proc_close(struct rz_socket_proc_t *sp) {
+	if (!sp) {
+		return -1;
+	}
 #if __UNIX__
-	/* this is wrong */
-	kill(sp->pid, SIGKILL);
-	waitpid(sp->pid, NULL, 0); // WNOHANG);
-	close(sp->fd0[0]);
-	close(sp->fd0[1]);
-	// close(sp->fd1[0]);
-	close(sp->fd1[1]);
-	// sp->fd[0] = -1;
-	// sp->fd[1] = -1;
+	if (sp->pid > 0) {
+		kill(sp->pid, SIGKILL);
+		waitpid(sp->pid, NULL, 0);
+		sp->pid = -1;
+	}
+	if (sp->fd0[0] >= 0) {
+		rz_sys_pipe_close(sp->fd0[0]);
+		sp->fd0[0] = -1;
+	}
+	if (sp->fd0[1] >= 0) {
+		rz_sys_pipe_close(sp->fd0[1]);
+		sp->fd0[1] = -1;
+	}
+	if (sp->fd1[0] >= 0) {
+		rz_sys_pipe_close(sp->fd1[0]);
+		sp->fd1[0] = -1;
+	}
+	if (sp->fd1[1] >= 0) {
+		rz_sys_pipe_close(sp->fd1[1]);
+		sp->fd1[1] = -1;
+	}
 #endif
 	return 0;
 }
