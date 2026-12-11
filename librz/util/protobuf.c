@@ -42,11 +42,12 @@ static void pad(RzStrBuf *sb, ut32 count) {
 
 static bool is_string(const ut8 *start, const ut8 *end) {
 	while (start < end) {
-		// TODO UTF-8 Support.
-		if (!IS_PRINTABLE(*start)) {
+		RzCodePoint cp;
+		size_t bytes = rz_utf8_decode(start, end - start, &cp, false);
+		if (!bytes || !rz_unicode_code_point_is_printable(cp)) {
 			return false;
 		}
-		start++;
+		start += bytes;
 	}
 	return true;
 }
