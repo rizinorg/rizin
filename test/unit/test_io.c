@@ -798,6 +798,116 @@ bool test_rz_io_srec_malformed(void) {
 	mu_end;
 }
 
+static bool test_rz_io_ar_malformed_sizes(void) {
+	// Malformed ar archives covering negative sizes, trailing-garbage/signed sizes,
+	// out-of-bounds positive "//" sizes, duplicate "//" tables, and boundary/missing
+	// "//" filename lookup tables must fail cleanly.
+	static const char ar_neg_table[] =
+		"!<arch>\n"
+		"//              0           0     0     644     -1        `\n"
+		"0123456789abcdef";
+	static const char ar_neg_symtab[] =
+		"!<arch>\n"
+		"/               0           0     0     644     -60       `\n";
+	static const char ar_oob_table_size[] =
+		"!<arch>\n"
+		"//              0           0     0     644     999999    `\n"
+		"short";
+	static const char ar_garbage_size[] =
+		"!<arch>\n"
+		"//              0           0     0     644     12abc     `\n"
+		"0123456789abcdef";
+	static const char ar_plus_size[] =
+		"!<arch>\n"
+		"//              0           0     0     644     +4        `\n"
+		"a/\n\n";
+	static const char ar_dup_table[] =
+		"!<arch>\n"
+		"//              0           0     0     644     4         `\n"
+		"a/\n\n"
+		"//              0           0     0     644     4         `\n"
+		"b/\n\n";
+	static const char ar_missing_nametab[] =
+		"!<arch>\n"
+		"/0              0           0     0     644     0         `\n";
+	static const char ar_oob_nametab[] =
+		"!<arch>\n"
+		"//              0           0     0     644     4         `\n"
+		"a/\n\n"
+		"/4              0           0     0     644     0         `\n";
+
+	const char *cases[] = {
+		ar_neg_table,
+		ar_neg_symtab,
+		ar_oob_table_size,
+		ar_garbage_size,
+		ar_plus_size,
+		ar_dup_table,
+		ar_missing_nametab,
+		ar_oob_nametab,
+	};
+	const size_t sizes[] = {
+		sizeof(ar_neg_table) - 1,
+		sizeof(ar_neg_symtab) - 1,
+		sizeof(ar_oob_table_size) - 1,
+		sizeof(ar_garbage_size) - 1,
+		sizeof(ar_plus_size) - 1,
+		sizeof(ar_dup_table) - 1,
+		sizeof(ar_missing_nametab) - 1,
+		sizeof(ar_oob_nametab) - 1,
+	};
+
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		char *fname = NULL;
+		int fd = rz_file_mkstemp("rzar_test", &fname);
+		mu_assert_true(fd >= 0 && fname != NULL, "mkstemp ar name");
+		close(fd);
+		mu_assert_true(rz_file_dump(fname, (const ut8 *)cases[i], (int)sizes[i], false), "write ar fixture");
+
+		// Collapse any duplicate slashes (e.g. macOS TMPDIR) before forming ar://<path>//<entry>.
+		char *norm = rz_str_replace(rz_str_dup(fname), "//", "/", true);
+		char *uri = rz_str_newf("ar://%s//x", norm);
+		RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_R, 0);
+		mu_assert_null(desc, "malformed ar entry size must be rejected");
+		free(uri);
+		free(norm);
+		rz_file_rm(fname);
+		free(fname);
+	}
+
+	// 60,000 repeated "/" headers would overflow the stack under recursive ar_parse_entry(),
+	// but must be skipped cleanly in the iterative loop.
+	static const char symtab_hdr[] =
+		"/               0           0     0     644     0         `\n";
+	const size_t symtab_count = 60000;
+	const size_t hdr_len = sizeof(symtab_hdr) - 1;
+	const size_t deep_len = 8 + symtab_count * hdr_len;
+	ut8 *deep_buf = malloc(deep_len);
+	mu_assert_notnull(deep_buf, "alloc deep repeated symtab ar");
+	memcpy(deep_buf, "!<arch>\n", 8);
+	for (size_t i = 0; i < symtab_count; i++) {
+		memcpy(deep_buf + 8 + i * hdr_len, symtab_hdr, hdr_len);
+	}
+	char *deep_fname = NULL;
+	int dfd = rz_file_mkstemp("rzar_deep", &deep_fname);
+	mu_assert_true(dfd >= 0 && deep_fname != NULL, "mkstemp deep ar name");
+	close(dfd);
+	mu_assert_true(rz_file_dump(deep_fname, deep_buf, (int)deep_len, false), "write deep ar fixture");
+	free(deep_buf);
+	char *deep_norm = rz_str_replace(rz_str_dup(deep_fname), "//", "/", true);
+	char *deep_uri = rz_str_newf("ar://%s//x", deep_norm);
+	mu_assert_null(rz_io_open_nomap(io, deep_uri, RZ_PERM_R, 0), "60000 repeated '/' entries rejected without stack overflow");
+	free(deep_uri);
+	free(deep_norm);
+	rz_file_rm(deep_fname);
+	free(deep_fname);
+
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -819,6 +929,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
 	mu_run_test(test_rz_io_srec_malformed);
+	mu_run_test(test_rz_io_ar_malformed_sizes);
 	return tests_passed != tests_run;
 }
 
