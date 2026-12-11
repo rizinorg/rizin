@@ -21,10 +21,17 @@ static bool slow_buf_init(RzBuffer *b, const void *user) {
 	return true;
 }
 
-static st64 slow_buf_seek(RzBuffer *b, st64 addr, int whence) {
+static bool slow_buf_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	SlowBufCtx *ctx = b->priv;
-	ctx->offset = rz_seek_offset(ctx->offset, SLOW_BUF_SIZE, addr, whence);
-	return ctx->offset;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(ctx->offset, SLOW_BUF_SIZE, addr, whence, &val)) {
+		return false;
+	}
+	ctx->offset = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static ut64 slow_buf_get_size(RzBuffer *b) {

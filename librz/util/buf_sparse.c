@@ -272,31 +272,21 @@ static st64 buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	return r;
 }
 
-static st64 buf_sparse_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_sparse_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_sparse_priv *priv = get_priv_sparse(b);
-	ut64 max;
-	if (addr < 0 && (-addr) > (st64)priv->offset) {
-		return -1;
+	ut64 max = 0;
+	if (whence == RZ_BUF_END && !sparse_limits(priv, &max)) {
+		max = 0;
 	}
-
-	switch (whence) {
-	case RZ_BUF_CUR:
-		priv->offset += addr;
-		break;
-	case RZ_BUF_SET:
-		priv->offset = addr;
-		break;
-	case RZ_BUF_END:
-		if (!sparse_limits(priv, &max)) {
-			max = 0;
-		}
-		priv->offset = max + addr;
-		break;
-	default:
-		rz_warn_if_reached();
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(priv->offset, max, addr, whence, &val)) {
+		return false;
 	}
-	return priv->offset;
+	priv->offset = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static const RzBufferMethods buffer_sparse_methods = {

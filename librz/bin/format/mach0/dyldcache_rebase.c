@@ -287,13 +287,17 @@ static ut64 buf_get_size(RzBuffer *b) {
 	return rz_buf_size(ctx->cache->buf);
 }
 
-static st64 buf_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	BufCtx *ctx = b->priv;
-	st64 val = rz_seek_offset(ctx->off, rz_buf_size(b), addr, whence);
-	if (val == -1) {
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(ctx->off, rz_buf_size(b), addr, whence, &val)) {
+		return false;
 	}
-	return ctx->off = (ut64)val;
+	ctx->off = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static ut8 *buf_get_whole_buf(RzBuffer *b, ut64 *sz) {

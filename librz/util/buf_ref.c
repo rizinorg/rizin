@@ -74,23 +74,17 @@ static ut64 buf_ref_get_size(RzBuffer *b) {
 	return priv->size;
 }
 
-static st64 buf_ref_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_ref_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_ref_priv *priv = get_priv_ref(b);
-	switch (whence) {
-	case RZ_BUF_CUR:
-		priv->cur += addr;
-		break;
-	case RZ_BUF_SET:
-		priv->cur = addr;
-		break;
-	case RZ_BUF_END:
-		priv->cur = priv->size + addr;
-		break;
-	default:
-		rz_warn_if_reached();
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(priv->cur, priv->size, addr, whence, &val)) {
+		return false;
 	}
-	return priv->cur;
+	priv->cur = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static const RzBufferMethods buffer_ref_methods = {

@@ -80,14 +80,22 @@ static st64 buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 		// file.
 		return -1;
 	}
-	ut64 real_len = priv->length < priv->offset ? 0 : RZ_MIN(priv->length - priv->offset, len);
-	memmove(buf, priv->buf + priv->offset, real_len);
-	priv->offset += real_len;
+	ut64 real_len = priv->length <= priv->offset ? 0 : RZ_MIN(priv->length - priv->offset, len);
+	if (real_len > 0) {
+		memmove(buf, priv->buf + priv->offset, real_len);
+		priv->offset += real_len;
+	}
 	return real_len;
 }
 
 static st64 buf_bytes_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
+	if (!len) {
+		return 0;
+	}
+	if (UT64_ADD_OVFCHK(priv->offset, len)) {
+		return -1;
+	}
 	if (priv->offset > priv->length || priv->offset + len >= priv->length) {
 		bool r = rz_buf_resize(b, priv->offset + len);
 		if (!r) {
@@ -105,13 +113,17 @@ static ut64 buf_bytes_get_size(RzBuffer *b) {
 	return priv->length;
 }
 
-static st64 buf_bytes_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_bytes_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
-	st64 val = rz_seek_offset(priv->offset, priv->length, addr, whence);
-	if (val == -1) {
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset_u64(priv->offset, priv->length, addr, whence, &val)) {
+		return false;
 	}
-	return priv->offset = val;
+	priv->offset = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static ut8 *buf_bytes_get_whole_buf(RzBuffer *b, ut64 *sz) {
