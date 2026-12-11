@@ -152,7 +152,7 @@ bool test_rz_analysis_global_var() {
 	mu_assert_eq(flag->offset, glob->addr, "flag item addr");
 	mu_assert_streq(flag->name, "crab", "flag item name");
 
-	rz_type_parser_free(parser);
+	rz_type_parser_free_purge(parser);
 	rz_core_free(core);
 	mu_end;
 }
@@ -182,7 +182,7 @@ bool test_flag_confusion_space_name() {
 	fi = rz_analysis_var_global_get_flag_item(glob);
 	mu_assert_null(fi, "flag lost");
 
-	rz_type_parser_free(parser);
+	rz_type_parser_free_purge(parser);
 	rz_core_free(core);
 	mu_end;
 }
@@ -203,7 +203,7 @@ bool test_flag_confusion_addr() {
 	fi = rz_analysis_var_global_get_flag_item(glob);
 	mu_assert_null(fi, "flag lost");
 
-	rz_type_parser_free(parser);
+	rz_type_parser_free_purge(parser);
 	rz_core_free(core);
 	mu_end;
 }
@@ -251,7 +251,7 @@ bool test_flag_confusion_delete() {
 	mu_assert_eq(glob->addr, 0x1337, "global var address");
 	mu_assert_streq(glob->type->identifier.name, "int", "global var type");
 
-	rz_type_parser_free(parser);
+	rz_type_parser_free_purge(parser);
 	rz_core_free(core);
 	mu_end;
 }

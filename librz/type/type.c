@@ -1278,7 +1278,15 @@ RZ_API RZ_BORROW const char *rz_type_identifier(RZ_NONNULL const RzType *type) {
 	return NULL;
 }
 
-static RZ_OWN RzType *type_clone(RZ_BORROW RZ_NONNULL const RzType *type, const bool clone_callable) {
+/**
+ * \brief Creates a clone of the RzType
+ *
+ * For RZ_TYPE_KIND_CALLABLE, shares the underlying RzCallable by incrementing
+ * its reference count instead of deep-cloning it.
+ *
+ * \param type RzType pointer
+ */
+RZ_API RZ_OWN RzType *rz_type_clone(RZ_BORROW RZ_NONNULL const RzType *type) {
 	rz_return_val_if_fail(type, NULL);
 	RzType *newtype = RZ_NEW0(RzType);
 	if (!newtype) {
@@ -1294,39 +1302,28 @@ static RZ_OWN RzType *type_clone(RZ_BORROW RZ_NONNULL const RzType *type, const 
 	case RZ_TYPE_KIND_ARRAY:
 		newtype->kind = RZ_TYPE_KIND_ARRAY;
 		newtype->array.count = type->array.count;
-		newtype->array.type = type_clone(type->array.type, clone_callable);
+		newtype->array.type = rz_type_clone(type->array.type);
 		break;
 	case RZ_TYPE_KIND_POINTER:
 		newtype->kind = RZ_TYPE_KIND_POINTER;
 		newtype->pointer.is_const = type->pointer.is_const;
-		newtype->pointer.type = type_clone(type->pointer.type, clone_callable);
+		newtype->pointer.type = rz_type_clone(type->pointer.type);
 		break;
 	case RZ_TYPE_KIND_CALLABLE:
 		newtype->kind = RZ_TYPE_KIND_CALLABLE;
-		newtype->callable = clone_callable ? rz_type_callable_clone(type->callable) : type->callable;
+		newtype->callable = rz_type_callable_ref(type->callable);
 		break;
 	}
 	return newtype;
 }
 
 /**
- * \brief Creates a shallow clone of the RzType, i.e. the callables are shared between the original and the cloned type
+ * \brief Creates a shallow clone of the RzType (deprecated alias for rz_type_clone())
  * \param type RzType pointer
  * \return clone of the RzType
  */
-RZ_API RZ_OWN RzType *rz_type_clone_shallow(RZ_BORROW RZ_NONNULL const RzType *type) {
-	rz_return_val_if_fail(type, NULL);
-	return type_clone(type, false);
-}
-
-/**
- * \brief Creates an exact clone of the RzType
- *
- * \param type RzType pointer
- */
-RZ_API RZ_OWN RzType *rz_type_clone(RZ_BORROW RZ_NONNULL const RzType *type) {
-	rz_return_val_if_fail(type, NULL);
-	return type_clone(type, true);
+RZ_DEPRECATE RZ_API RZ_OWN RzType *rz_type_clone_shallow(RZ_BORROW RZ_NONNULL const RzType *type) {
+	return rz_type_clone(type);
 }
 
 /**
@@ -1385,8 +1382,7 @@ RZ_API RZ_BORROW RzBaseType *rz_type_get_base_type(const RzTypeDB *typedb, RZ_NO
  * \brief Frees the RzType
  *
  * Doesn't free the underlying RzBaseType, only the RzType wrapper.
- * Same goes for the RzCallable. Both are stored in the corresponding
- * hashtables and should not be touched until deleted explicitly.
+ * For RZ_TYPE_KIND_CALLABLE, releases this type's reference to the RzCallable.
  *
  * \param type RzType type
  */
@@ -1405,6 +1401,7 @@ RZ_API void rz_type_free(RZ_NULLABLE RzType *type) {
 		rz_type_free(type->array.type);
 		break;
 	case RZ_TYPE_KIND_CALLABLE:
+		rz_type_callable_free(type->callable);
 		break;
 	}
 	free(type);
