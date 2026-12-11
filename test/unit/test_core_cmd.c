@@ -797,6 +797,26 @@ static bool test_serialize_core_config_exclude_load(void) {
 	mu_end;
 }
 
+static bool test_analysis_in_noncode(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	RzAnalysisOptions *opt = rz_analysis_get_options(core->analysis);
+	mu_assert_notnull(opt, "analysis options");
+
+	mu_assert_notnull(rz_config_set(core->config, "analysis.in", "io.maps"), "set analysis.in=io.maps");
+	mu_assert_true(opt->noncode, "io.maps sets noncode=true");
+
+	mu_assert_notnull(rz_config_set(core->config, "analysis.in", "io.maps.x"), "set analysis.in=io.maps.x");
+	mu_assert_false(opt->noncode, "io.maps.x sets noncode=false");
+
+	mu_assert_notnull(rz_config_set(core->config, "analysis.in", "code"), "set analysis.in=code");
+	mu_assert_false(opt->noncode, "code keeps noncode=false");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -818,6 +838,7 @@ int all_tests() {
 	mu_run_test(test_bin_prefix_auto_and_ownership);
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
+	mu_run_test(test_analysis_in_noncode);
 	return tests_passed != tests_run;
 }
 
