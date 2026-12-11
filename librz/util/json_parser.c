@@ -503,14 +503,21 @@ RZ_API bool rz_json_validate_stream(RZ_NONNULL const char *text) {
 static const RzJson *rz_json_get_len(const RzJson *json, const char *key, size_t keysize) {
 	RzJson *js;
 	for (js = json->children.first; js; js = js->next) {
-		if (js->key && !strncmp(js->key, key, keysize)) {
+		if (js->key && !strncmp(js->key, key, keysize) && !js->key[keysize]) {
 			return js;
 		}
 	}
 	return NULL;
 }
 
+/**
+ * \brief Get the member of an object by its key
+ * \param json The object
+ * \param key The whole key of the member
+ * \return The first member with \p key, or NULL if there is none
+ */
 RZ_API const RzJson *rz_json_get(const RzJson *json, const char *key) {
+	rz_return_val_if_fail(json && key, NULL);
 	return rz_json_get_len(json, key, strlen(key));
 }
 
@@ -524,7 +531,14 @@ RZ_API const RzJson *rz_json_item(const RzJson *json, size_t idx) {
 	return NULL;
 }
 
+/**
+ * \brief Get a value inside \p json by its path
+ * \param json The value to look into
+ * \param path Steps of `.key` for a member and `[index]` for an item, as `[0].methods[1].flags[0]`
+ * \return The value, or NULL if \p path is empty or invalid, or leads to nothing
+ */
 RZ_API const RzJson *rz_json_get_path(const RzJson *json, const char *path) {
+	rz_return_val_if_fail(json && path, NULL);
 	const RzJson *js = json;
 	const char *key;
 	size_t keysize;

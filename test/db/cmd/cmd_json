@@ -60,6 +60,21 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=json path to a key that starts another key
+FILE==
+CMDS=<<EOF
+echo {\"ab\":2,\"a\":1}~{.a}
+echo [{\"ab\":{\"x\":3},\"a\":{\"x\":4}}]~{[0].a.x}
+echo {\"ab\":2}~{.a}
+echo {\"ab\":2,\"\":3}~{.ab}
+EOF
+EXPECT=<<EOF
+1
+4
+2
+EOF
+RUN
+
 NAME=/zj with backslash
 FILE=bins/pe/ConsoleApplication1.exe
 CMDS=/zj ConsoleApplication1.pdb~{}
