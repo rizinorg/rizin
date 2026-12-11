@@ -1721,7 +1721,9 @@ RZ_API bool rz_sign_flirt_write_compressed_pattern_to_buffer(RZ_NONNULL const Rz
 	rz_buf_append_string(buffer, options->libname);
 
 	if (!flirt_write_node(node, body, options->version)) {
-		rz_buf_free(body);
+		if (options->deflate) {
+			rz_buf_free(body);
+		}
 		return false;
 	}
 
