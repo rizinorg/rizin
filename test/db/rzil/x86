@@ -1349,3 +1349,99 @@ cwd = 0x37f
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86-64 SSE/SSE2/SSSE3/SSE4.1 RzIL self-checking binary
+FILE=bins/elf/x86_64_sse_rzil
+TIMEOUT=30
+CMDS=<<EOF
+e io.cache=true
+aezi
+aezsu loc.pass
+ar rdi
+EOF
+EXPECT=<<EOF
+rdi = 0x0000000000000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 SSE/SSE2/SSSE3/SSE4.1 fallback on 16-bit and MMX
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+wx 0f75c10f64c10fdac10feec10f60c10f63c10fd5c10fe5c10fe4c10ff4c10ff5c10fecc10fd8c1
+ao 13~rzil
+e asm.bits=16
+e analysis.bits=16
+wx 660f75c1660f3817c1660f3810ca660f3a0ec1aa660fdac1660f60c1660f63c1f20f70c11b0fc6c193660fc6c101660fd5c1660fe5c1660ff4c1660ff5c1660fecc10f2ec1f30f51c1f30f5dc10f58c10f51c1f30fc2c100f20fc2c1000fc2c100660fc2c100660f14c1 @ 0x80
+ao 25 @ 0x80~rzil
+echo ok
+EOF
+EXPECT=<<EOF
+ok
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 string movsd and cmpsd disambiguation
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+wx a5a7
+wv4 0x12345678 @ 0x100
+wv4 0x00000000 @ 0x104
+aezi
+ar rsi=0x100
+ar rdi=0x104
+ar df=0
+ar rip=0
+aezs 1
+wv4 0x12345678 @ 0x104
+ar rsi=0x100
+ar rdi=0x104
+aezs 1
+ar zf
+ar rsi
+ar rdi
+EOF
+EXPECT=<<EOF
+zf = 0x1
+rsi = 0x0000000000000104
+rdi = 0x0000000000000108
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL real binary lifting smoke test (a.out.asan punpck/shufps/pcmpeqd)
+FILE=bins/elf/analysis/a.out.asan
+CMDS=<<EOF
+ao @ 0x41dc1b~rzil
+ao @ 0x41dc2d~rzil
+ao @ 0x4255ce~rzil
+ao @ 0x4292d6~rzil
+EOF
+EXPECT=<<EOF
+rzil: (set xmm0 (let _dst (var xmm0) (let _src (var xmm3) (append (append (cast 32 false (>> (var _src) (bv 8 0x20) false)) (cast 32 false (>> (var _dst) (bv 8 0x20) false))) (append (cast 32 false (var _src)) (cast 32 false (var _dst)))))))
+rzil: (set xmm0 (let _dst (var xmm0) (let _src (var xmm1) (append (cast 64 false (var _src)) (cast 64 false (var _dst))))))
+rzil: (set xmm0 (let _dst (var xmm0) (let _src (var xmm2) (append (cast 32 false (>> (var _src) (bv 8 0x40) false)) (append (cast 32 false (var _src)) (append (cast 32 false (>> (var _dst) (bv 8 0x40) false)) (cast 32 false (var _dst))))))))
+rzil: (set xmm1 (let _dst (var xmm1) (let _src (var xmm1) (append (ite (== (cast 32 false (>> (var _dst) (bv 8 0x60) false)) (cast 32 false (>> (var _src) (bv 8 0x60) false))) (bv 32 0xffffffff) (bv 32 0x0)) (append (ite (== (cast 32 false (>> (var _dst) (bv 8 0x40) false)) (cast 32 false (>> (var _src) (bv 8 0x40) false))) (bv 32 0xffffffff) (bv 32 0x0)) (append (ite (== (cast 32 false (>> (var _dst) (bv 8 0x20) false)) (cast 32 false (>> (var _src) (bv 8 0x20) false))) (bv 32 0xffffffff) (bv 32 0x0)) (ite (== (cast 32 false (var _dst)) (cast 32 false (var _src))) (bv 32 0xffffffff) (bv 32 0x0))))))))
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL real binary lifting smoke test (class_dlang ucomiss)
+FILE=bins/elf/analysis/class_dlang
+CMDS=<<EOF
+ao @ 0x7d8f1~rzil
+EOF
+EXPECT=<<EOF
+rzil: (seq (set _a (float 0 (cast 32 false (var xmm6)) )) (set _b (float 0 (cast 32 false (var xmm3)) )) (set _unord (|| (is_nan (var _a)) (is_nan (var _b)))) (set zf (|| (var _unord) (! (|| (|| (is_nan (var _a)) (is_nan (var _b))) (|| (<. (var _a) (var _b)) (<. (var _b) (var _a))))))) (set pf (var _unord)) (set cf (|| (var _unord) (&& (! (|| (is_nan (var _a)) (is_nan (var _b)))) (<. (var _a) (var _b))))) (set of false) (set af false) (set sf false))
+EOF
+EXPECT_ERR=
+RUN
