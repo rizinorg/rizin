@@ -501,6 +501,10 @@ RZ_API bool rz_json_validate_stream(RZ_NONNULL const char *text) {
 // getter with explicit size parameter, since in rz_json_get_path our key is
 // not zero-terminated.
 static const RzJson *rz_json_get_len(const RzJson *json, const char *key, size_t keysize) {
+	// items of an array have no keys, and in a scalar the children overlap the value
+	if (json->type != RZ_JSON_OBJECT) {
+		return NULL;
+	}
 	RzJson *js;
 	for (js = json->children.first; js; js = js->next) {
 		if (js->key && !strncmp(js->key, key, keysize) && !js->key[keysize]) {
@@ -521,12 +525,23 @@ RZ_API const RzJson *rz_json_get(const RzJson *json, const char *key) {
 	return rz_json_get_len(json, key, strlen(key));
 }
 
+/**
+ * \brief Get an array item or an object member by position
+ * \param json The JSON value to inspect
+ * \param idx Zero-based index in input order
+ * \return The item, or NULL for a scalar or an out-of-range index
+ */
 RZ_API const RzJson *rz_json_item(const RzJson *json, size_t idx) {
-	RzJson *js;
-	for (js = json->children.first; js; js = js->next) {
-		if (!idx--) {
+	rz_return_val_if_fail(json, NULL);
+	// in a scalar the children overlap the value
+	if (json->type != RZ_JSON_ARRAY && json->type != RZ_JSON_OBJECT) {
+		return NULL;
+	}
+	for (const RzJson *js = json->children.first; js; js = js->next) {
+		if (idx == 0) {
 			return js;
 		}
+		idx--;
 	}
 	return NULL;
 }
@@ -549,8 +564,6 @@ RZ_API const RzJson *rz_json_get_path(const RzJson *json, const char *path) {
 		case '\0':
 			break;
 		case '[':
-			// we could check if js->type != RZ_JSON_ARRAY but rz_json_item will
-			// fail in that case anyway
 			key = path;
 			index = (ut64)strtoull(key, (char **)&path, 10);
 			if (key == path || *path != ']') {
