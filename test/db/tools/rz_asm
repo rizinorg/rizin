@@ -720,3 +720,25 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm v850 prepare ff=0b10 high-bit imm16 no signed shift UB
+TOOL=rz-asm
+ARGS=-a v850 -c e2v3 -d
+FILE=80073300018000000000
+EXPECT=<<EOF
+prepare {lp}, 0, -2147418112
+nop 
+nop 
+EOF
+RUN
+
+NAME=rz-asm v850 truncated prepare ff=0b10 returns invalid without leak
+TOOL=rz-asm
+ARGS=-a v850 -c e2v3 -d
+FILE=80073300
+EXPECT=<<EOF
+invalid
+sldb 0[ep] r6
+
+EOF
+RUN
