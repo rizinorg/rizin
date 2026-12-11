@@ -1394,6 +1394,29 @@ static int test_json_eq() {
 	mu_end;
 }
 
+static int test_json_get_key() {
+	char text[] = "{\"ab\":1,\"a\":2,\"\":3,\"abc\":{\"ab\":4,\"a\":5}}";
+	RzJson *json = rz_json_parse(text);
+	mu_assert_notnull(json, "parse");
+	const RzJson *v = rz_json_get(json, "a");
+	mu_assert_notnull(v, "a");
+	mu_assert_eq(v->num.u_value, 2, "a, not ab");
+	v = rz_json_get(json, "ab");
+	mu_assert_notnull(v, "ab");
+	mu_assert_eq(v->num.u_value, 1, "ab");
+	v = rz_json_get(json, "");
+	mu_assert_notnull(v, "empty key");
+	mu_assert_eq(v->num.u_value, 3, "empty key, not the first one");
+	mu_assert_null(rz_json_get(json, "abcd"), "longer key");
+	mu_assert_null(rz_json_get(json, "b"), "missing key");
+	v = rz_json_get_path(json, ".abc.a");
+	mu_assert_notnull(v, ".abc.a");
+	mu_assert_eq(v->num.u_value, 5, ".abc.a, not .abc.ab");
+	mu_assert_null(rz_json_get_path(json, ".abc.b"), ".abc.b");
+	rz_json_free(json);
+	mu_end;
+}
+
 static int test_json_locale() {
 	// Exercise both comma and multibyte decimal points.
 	static const char *locales[] = { "de_DE.UTF-8", "ps_AF.UTF-8", "German_Germany.1252" };
@@ -1552,6 +1575,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_float_range);
 	mu_run_test(test_json_overflow_rounding);
 	mu_run_test(test_json_eq);
+	mu_run_test(test_json_get_key);
 	mu_run_test(test_json_locale);
 	mu_run_test(test_json_indent_long_colors_and_tab);
 	mu_run_test(test_json_validate_stream);
