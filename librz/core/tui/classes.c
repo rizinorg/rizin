@@ -48,8 +48,8 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 				}
 			} else {
 				if (*idx > 10) {
-					skip--;
 					if (skip > 0) {
+						skip--;
 						i++;
 						continue;
 					}
@@ -94,8 +94,8 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 				}
 			} else {
 				if (*idx > 10) {
-					skip--;
 					if (skip > 0) {
+						skip--;
 						i++;
 						continue;
 					}
@@ -154,8 +154,8 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 				}
 			} else {
 				if (*idx > 10) {
-					skip--;
 					if (skip > 0) {
+						skip--;
 						i++;
 						continue;
 					}
@@ -466,8 +466,8 @@ static const char *show_analysis_classes(RzCore *core, TuiClassMode mode, int *i
 	rz_pvector_enumerate (classes, iter, i) {
 		SdbKv *kv = *iter;
 		if (*idx > 10) {
-			skip--;
 			if (skip > 0) {
+				skip--;
 				continue;
 			}
 		}
