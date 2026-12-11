@@ -5832,7 +5832,8 @@ static RzVector /*<ut64>*/ *get_xrefs(RzAnalysisBlock *block) {
 	return set;
 }
 
-static RZ_OWN RzVector /*<ut64>*/ *get_calls(RzCore *core, RzAnalysisBlock *block) {
+static RZ_OWN RzVector /*<ut64>*/ *get_calls(RzCore *core, RzAnalysisBlock *block, RZ_NONNULL RZ_OUT bool *is_tail_jump) {
+	*is_tail_jump = false;
 	ut8 *data = malloc(block->size);
 	if (!data) {
 		return NULL;
@@ -5866,6 +5867,9 @@ static RZ_OWN RzVector /*<ut64>*/ *get_calls(RzCore *core, RzAnalysisBlock *bloc
 				}
 				if (!rz_vector_contains(set, &xref->to)) {
 					rz_vector_push(set, &xref->to);
+				}
+				if (block->jump != UT64_MAX && xref->to == block->jump && rz_analysis_op_is_eob(&op)) {
+					*is_tail_jump = true;
 				}
 			}
 			rz_list_free(xrefs);
@@ -5902,8 +5906,9 @@ RZ_IPI RzCmdStatus rz_analysis_basic_block_list_handler(RzCore *core, int argc, 
 	RzAnalysisBlock *block;
 	RBTree *bb_tree = rz_analysis_get_bb_tree(core->analysis);
 	rz_rbtree_foreach ((*bb_tree), iter, block, RzAnalysisBlock, _rb) {
+		bool is_tail_jump = false;
 		RzVector *sorted_xrefs = get_xrefs(block);
-		RzVector *sorted_calls = get_calls(core, block);
+		RzVector *sorted_calls = get_calls(core, block, &is_tail_jump);
 		rz_return_val_if_fail(sorted_xrefs && sorted_calls, RZ_CMD_STATUS_ERROR);
 
 		ut64 *addr;
@@ -5914,10 +5919,10 @@ RZ_IPI RzCmdStatus rz_analysis_basic_block_list_handler(RzCore *core, int argc, 
 			pj_kb(pj, "traced", block->traced);
 			pj_kn(pj, "ninstr", block->ninstr);
 			pj_kn(pj, "size", block->size);
-			if (block->jump != UT64_MAX && !rz_vector_contains(sorted_calls, &block->jump)) {
+			if (block->jump != UT64_MAX && !is_tail_jump) {
 				pj_kn(pj, "jump", block->jump);
 			}
-			if (block->fail != UT64_MAX && !rz_vector_contains(sorted_calls, &block->fail)) {
+			if (block->fail != UT64_MAX) {
 				pj_kn(pj, "fail", block->fail);
 			}
 
@@ -5943,8 +5948,8 @@ RZ_IPI RzCmdStatus rz_analysis_basic_block_list_handler(RzCore *core, int argc, 
 			pj_end(pj);
 			break;
 		case RZ_OUTPUT_MODE_TABLE: {
-			char *jump = block->jump != UT64_MAX && !rz_vector_contains(sorted_calls, &block->jump) ? rz_str_newf("0x%08" PFMT64x, block->jump) : rz_str_dup("");
-			char *fail = block->fail != UT64_MAX && !rz_vector_contains(sorted_calls, &block->fail) ? rz_str_newf("0x%08" PFMT64x, block->fail) : rz_str_dup("");
+			char *jump = block->jump != UT64_MAX && !is_tail_jump ? rz_str_newf("0x%08" PFMT64x, block->jump) : rz_str_dup("");
+			char *fail = block->fail != UT64_MAX ? rz_str_newf("0x%08" PFMT64x, block->fail) : rz_str_dup("");
 			char *call = ut64join(sorted_calls);
 			char *xref = ut64join(sorted_xrefs);
 			char *fcns = fcnjoin(block->fcns);
@@ -5969,10 +5974,10 @@ RZ_IPI RzCmdStatus rz_analysis_basic_block_list_handler(RzCore *core, int argc, 
 			break;
 		case RZ_OUTPUT_MODE_STANDARD:
 			rz_cons_printf(core->cons, "0x%08" PFMT64x, block->addr);
-			if (block->jump != UT64_MAX && !rz_vector_contains(sorted_calls, &block->jump)) {
+			if (block->jump != UT64_MAX && !is_tail_jump) {
 				rz_cons_printf(core->cons, " .j 0x%08" PFMT64x, block->jump);
 			}
-			if (block->fail != UT64_MAX && !rz_vector_contains(sorted_calls, &block->fail)) {
+			if (block->fail != UT64_MAX) {
 				rz_cons_printf(core->cons, " .f 0x%08" PFMT64x, block->fail);
 			}
 			rz_vector_foreach (sorted_xrefs, addr) {
