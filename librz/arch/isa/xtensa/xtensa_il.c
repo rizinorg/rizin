@@ -196,13 +196,10 @@ static RzAnalysisLiftedILOp f_cons_(RzILOpEffect *x, RzILOpEffect *y) {
 		last = last->op.seq.y;
 	}
 	if (last->op.seq.y) {
-		RzILOpEffect *seq = RZ_NEW0(RzILOpEffect);
+		RzILOpEffect *seq = rz_il_op_new_seq(last->op.seq.y, y);
 		if (!seq) {
 			goto err;
 		}
-		seq->code = RZ_IL_OP_SEQ;
-		seq->op.seq.x = last->op.seq.y;
-		seq->op.seq.y = y;
 		last->op.seq.y = seq;
 	} else {
 		last->op.seq.y = y;

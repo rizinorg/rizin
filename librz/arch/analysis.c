@@ -170,6 +170,7 @@ RZ_API RzAnalysis *rz_analysis_new(RZ_NULLABLE const char *sdb_types_path) {
 	analysis->gadget_cache[2] = NULL;
 	analysis->global_var_tree = NULL;
 	analysis->il_vm = NULL;
+	analysis->il_alloc = rz_alloc_arena_new(RZ_ARENA_MODE_MM, 128 * 1024);
 	analysis->hash = rz_hash_new();
 	analysis->debug_info = rz_analysis_debug_info_new();
 	analysis->cmpval = UT64_MAX;
@@ -207,6 +208,7 @@ RZ_API void rz_analysis_free(RZ_NULLABLE RzAnalysis *a) {
 
 	rz_hash_free(a->hash);
 	rz_analysis_il_vm_cleanup(a);
+	rz_alloc_arena_free(a->il_alloc);
 	rz_list_free(a->fcns);
 	ht_up_free(a->ht_addr_fun);
 	ht_sp_free(a->ht_name_fun);

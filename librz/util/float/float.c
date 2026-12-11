@@ -17,6 +17,7 @@
  **/
 
 #include "rz_util/rz_float.h"
+#include <rz_util/rz_alloc_i.h>
 
 static RzFloat *float_overflow_result(RzFloatFormat format, bool sign, RzFloatRMode mode);
 
@@ -487,7 +488,7 @@ RZ_API void rz_float_free(RZ_NULLABLE RzFloat *f) {
 		return;
 	}
 	rz_float_fini(f);
-	free(f);
+	rz_alloc_free(f);
 }
 
 /**
@@ -515,7 +516,7 @@ RZ_API bool rz_float_init(RZ_NONNULL RzFloat *f, RzFloatFormat format) {
  * \return return an RzFloat instance with zero value
  */
 RZ_API RZ_OWN RzFloat *rz_float_new(RzFloatFormat format) {
-	RzFloat *f = RZ_NEW0(RzFloat);
+	RzFloat *f = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzFloat));
 	if (!f) {
 		return NULL;
 	}
@@ -538,7 +539,7 @@ RZ_API RZ_OWN RzFloat *rz_float_new(RzFloatFormat format) {
  */
 RZ_API RZ_OWN RzFloat *rz_float_dup(RZ_NONNULL RzFloat *f) {
 	rz_return_val_if_fail(f, NULL);
-	RzFloat *cp = RZ_NEW0(RzFloat);
+	RzFloat *cp = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzFloat));
 	if (!cp) {
 		RZ_LOG_ERROR("float: dup: Cannot allocate RzFloat\n");
 		return NULL;
@@ -852,7 +853,7 @@ static RZ_OWN RzFloat *float_new_from_ut64(ut64 value, RzFloatFormat format) {
 	case RZ_FLOAT_IEEE754_BIN_32:
 		/* fall-thru */
 	case RZ_FLOAT_IEEE754_BIN_64:
-		ret = RZ_NEW0(RzFloat);
+		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzFloat));
 		if (!ret) {
 			RZ_LOG_ERROR("float: Cannot allocate RzFloat\n");
 			break;

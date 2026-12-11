@@ -104,12 +104,12 @@ static inline RzAlloc *rz_alloc_stdlib_allocator(void) {
 /**
  * End the selection started by the matching RZ_ALLOC_SELECT_BEGIN(alloc).
  */
-#define RZ_ALLOC_SELECT_END(alloc)   rz_alloc_select_end(alloc)
+#define RZ_ALLOC_SELECT_END(alloc) rz_alloc_select_end(alloc)
 
 /**
  * Get the currently-selected ambient allocator (see RZ_ALLOC_SELECT_BEGIN()).
  */
-#define RZ_ALLOC_GET_SELECTED()      rz_alloc_selected_get()
+#define RZ_ALLOC_GET_SELECTED() rz_alloc_selected_get()
 
 RZ_API void rz_alloc_select_begin(RzAlloc *alloc);
 RZ_API void rz_alloc_select_end(RzAlloc *alloc);
