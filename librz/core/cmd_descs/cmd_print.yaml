@@ -1368,6 +1368,42 @@ commands:
           - name: len
             type: RZ_CMD_ARG_TYPE_RZNUM
             optional: true
+      - name: prf
+        summary: Write raw bytes from memory to file
+        subcommands:
+          - name: prf
+            summary: Write raw bytes from current offset to file (create or overwrite)
+            cname: cmd_print_raw_file
+            args:
+              - name: file
+                type: RZ_CMD_ARG_TYPE_FILE
+              - name: size
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+          - name: prfa
+            summary: Append raw bytes from current offset to file (or write at file offset)
+            cname: cmd_print_raw_file_append
+            args:
+              - name: file
+                type: RZ_CMD_ARG_TYPE_FILE
+              - name: size
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+              - name: offset
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+        details:
+          - name: Examples
+            entries:
+              - text: "prf"
+                arg_str: " out.bin 0x100 @ 0x401000"
+                comment: Create or overwrite out.bin with 0x100 raw bytes from 0x401000.
+              - text: "prfa"
+                arg_str: " out.bin 0x40 @ 0x402000"
+                comment: Append 0x40 raw bytes from 0x402000 to out.bin.
+              - text: "prfa"
+                arg_str: " out.bin 0x10 0x20 @ 0x403000"
+                comment: Write 0x10 raw bytes from 0x403000 into out.bin at file offset 0x20.
       - name: prg
         summary: Print uncompressed data
         subcommands:
