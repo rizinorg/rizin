@@ -1444,6 +1444,27 @@ static int test_json_get_no_members() {
 	mu_end;
 }
 
+static int test_json_as_string_int() {
+	const char *values[] = {
+		"18446744073709551615", "9223372036854775808", "9223372036854775807",
+		"0", "-1", "-9223372036854775808"
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(values); i++) {
+		char *text = rz_str_newf("{\"k\":%s}", values[i]);
+		RzJson *json = rz_json_parse(text);
+		mu_assert_notnull(json, values[i]);
+		const RzJson *v = rz_json_get(json, "k");
+		mu_assert_notnull(v, values[i]);
+		mu_assert_streq_free(rz_json_as_string(v, false), values[i], "integer as string");
+		char *expected = rz_str_newf("\"k\":%s", values[i]);
+		mu_assert_streq_free(rz_json_as_string(v, true), expected, "member as string");
+		free(expected);
+		rz_json_free(json);
+		free(text);
+	}
+	mu_end;
+}
+
 static int test_json_locale() {
 	// Exercise both comma and multibyte decimal points.
 	static const char *locales[] = { "de_DE.UTF-8", "ps_AF.UTF-8", "German_Germany.1252" };
@@ -1604,6 +1625,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_eq);
 	mu_run_test(test_json_get_key);
 	mu_run_test(test_json_get_no_members);
+	mu_run_test(test_json_as_string_int);
 	mu_run_test(test_json_locale);
 	mu_run_test(test_json_indent_long_colors_and_tab);
 	mu_run_test(test_json_validate_stream);

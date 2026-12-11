@@ -88,6 +88,20 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=json path to an integer above INT64_MAX
+FILE==
+CMDS=<<EOF
+echo {\"u\":18446744073709551615,\"s\":-1}~{.u}
+echo {\"u\":18446744073709551615,\"s\":-1}~{.s}
+echo [{\"u\":9223372036854775808}]~{.[]\|{u}}
+EOF
+EXPECT=<<EOF
+18446744073709551615
+-1
+[{"u":9223372036854775808}]
+EOF
+RUN
+
 NAME=/zj with backslash
 FILE=bins/pe/ConsoleApplication1.exe
 CMDS=/zj ConsoleApplication1.pdb~{}

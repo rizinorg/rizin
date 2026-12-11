@@ -650,10 +650,18 @@ static void json_pj_recurse(const RzJson *json, PJ *pj, bool with_key) {
 		break;
 	}
 	case RZ_JSON_INTEGER: {
+		// u_value and s_value share their bits, dbl_value tells the sign
+		bool negative = json->num.dbl_value < 0;
 		if (with_key && json->key) {
-			pj_kN(pj, json->key, json->num.u_value);
+			if (negative) {
+				pj_kN(pj, json->key, json->num.s_value);
+			} else {
+				pj_kn(pj, json->key, json->num.u_value);
+			}
+		} else if (negative) {
+			pj_N(pj, json->num.s_value);
 		} else {
-			pj_N(pj, json->num.u_value);
+			pj_n(pj, json->num.u_value);
 		}
 		break;
 	}
