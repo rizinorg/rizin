@@ -1180,3 +1180,20 @@ EXPECT=<<EOF
 AAA
 EOF
 RUN
+
+NAME=rz-ax -I high last octet no signed shift UB
+TOOL=rz-ax
+ARGS=-I 1.2.3.128
+EXPECT=<<EOF
+0x80030201
+EOF
+RUN
+
+NAME=rz-ax -i empty string no underflow
+FILE==
+CMDS=!rz-ax -i ""
+EXPECT=<<EOF
+unsigned char buf[] = {};
+unsigned int buf_len = 0;
+EOF
+RUN

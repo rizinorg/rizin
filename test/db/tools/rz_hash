@@ -1653,3 +1653,32 @@ ERROR: rz-hash: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=rz-hash -E -c accepts even-length hex compare value
+TOOL=rz-hash
+ARGS=-E xor -K 01 -c 40 -s A
+EXPECT=<<EOF
+0x00000000-0x00000001 xor: @
+EOF
+RUN
+
+NAME=rz-hash -E -c rejects odd-length hex compare value
+TOOL=rz-hash
+ARGS=-E xor -K 01 -c 4 -s A
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-hash: error, option -c value length is not multiple of 2 (expected hexadecimal value).
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=rz-hash multi-file comma-separated algorithms preserved across files
+TOOL=rz-hash
+ARGS=-q -a md5,sha1 bins/elf/analysis/x86-helloworld-gcc bins/elf/analysis/hello-arm32
+EXPECT=<<EOF
+bins/elf/analysis/x86-helloworld-gcc: md5: 16cfa923310491f801efeb685150d9d6
+bins/elf/analysis/x86-helloworld-gcc: sha1: e218202875386cf4a0cd3ce22490fcd48db91491
+bins/elf/analysis/hello-arm32: md5: 8ca8ccf8e20299d01e6283a94ebfd422
+bins/elf/analysis/hello-arm32: sha1: 18745a4f8045a7eda99a4318305b74944f262381
+EOF
+RUN

@@ -73,6 +73,7 @@ static bool marks_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}

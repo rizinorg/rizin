@@ -597,6 +597,30 @@ bool test_config_binds() {
 	mu_end;
 }
 
+static bool reject_setter(void *user, void *data) {
+	(void)user;
+	(void)data;
+	return false;
+}
+
+bool test_old_config_setter_rollback(void) {
+	RzConfig *cfg = rz_config_new(NULL);
+	mu_assert_notnull(cfg, "rz_config_new");
+
+	RzConfigNode *bnode = rz_config_set_cb(cfg, "legacy.bool", "true", reject_setter);
+	mu_assert_notnull(bnode, "create legacy bool");
+	mu_assert_null(rz_config_set_b(cfg, "legacy.bool", false), "failing bool setter must return NULL");
+	mu_assert_true(rz_config_get_b(cfg, "legacy.bool"), "failing bool setter preserves old bool value");
+
+	RzConfigNode *inode = rz_config_set_i_cb(cfg, "legacy.int", 42, reject_setter);
+	mu_assert_notnull(inode, "create legacy int");
+	mu_assert_null(rz_config_set_i(cfg, "legacy.int", 99), "failing int setter must return NULL");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.int"), 42, "failing int setter rolls back i_value to 42");
+
+	rz_config_free(cfg);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_config_strings);
 	mu_run_test(test_config_intergers);
@@ -605,6 +629,7 @@ bool all_tests() {
 	mu_run_test(test_config_itv);
 	mu_run_test(test_config_invalid);
 	mu_run_test(test_config_binds);
+	mu_run_test(test_old_config_setter_rollback);
 	return tests_passed != tests_run;
 }
 

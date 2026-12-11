@@ -1521,6 +1521,7 @@ RZ_IPI RzCmdStatus rz_analysis_syscall_number_handler(RzCore *core, int argc, co
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_cons_println(core->cons, si->name);
+	rz_syscall_item_free(si);
 	return RZ_CMD_STATUS_OK;
 }
 
