@@ -29,6 +29,8 @@ RZ_API struct rz_socket_proc_t *rz_socket_proc_open(char *const argv[]) {
 
 	if (rz_sys_pipe(sp->fd1, true) == -1) {
 		perror("pipe");
+		close(sp->fd0[0]);
+		close(sp->fd0[1]);
 		goto error;
 	}
 
@@ -59,15 +61,14 @@ error:
 
 RZ_API int rz_socket_proc_close(struct rz_socket_proc_t *sp) {
 #if __UNIX__
-	/* this is wrong */
-	kill(sp->pid, SIGKILL);
-	waitpid(sp->pid, NULL, 0); // WNOHANG);
+	if (sp->pid > 0) {
+		kill(sp->pid, SIGKILL);
+		waitpid(sp->pid, NULL, 0);
+	}
 	close(sp->fd0[0]);
 	close(sp->fd0[1]);
-	// close(sp->fd1[0]);
+	close(sp->fd1[0]);
 	close(sp->fd1[1]);
-	// sp->fd[0] = -1;
-	// sp->fd[1] = -1;
 #endif
 	return 0;
 }

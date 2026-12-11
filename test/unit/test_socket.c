@@ -179,6 +179,28 @@ static void *perturbator_th(void *user) {
 static void signal_handler(int sig) {}
 #endif
 
+bool test_http_upload_and_close_bounds(void) {
+	int retlen = 99;
+	// Short (< 40 bytes) payload must return NULL instead of underflowing str + len - 40.
+	const char short_body[] = "----------\nContent-Disposition: form-data; \n\n";
+	mu_assert_null(rz_socket_http_handle_upload((const ut8 *)short_body, 20, &retlen),
+		"short upload rejected without underflow");
+	mu_assert_eq(retlen, 0, "retlen reset to 0");
+
+	// Payload where str + len - 40 precedes data must return NULL instead of negative datalen.
+	const char neg_body[] = "----------\nContent-Disposition: form-data; a\nb\nc\nd";
+	mu_assert_null(rz_socket_http_handle_upload((const ut8 *)neg_body, (int)strlen(neg_body), &retlen),
+		"upload with end < data rejected");
+
+	// rz_socket_http_close must free referer without leaking.
+	RzSocketHTTPRequest *req = RZ_NEW0(RzSocketHTTPRequest);
+	mu_assert_notnull(req, "alloc http req");
+	req->referer = rz_str_dup("http://example.invalid/");
+	rz_socket_http_close(req);
+	rz_socket_http_close(NULL);
+	mu_end;
+}
+
 bool all_tests() {
 #if USE_PERTURBATOR
 	my_pid = getpid();
@@ -191,6 +213,7 @@ bool all_tests() {
 	mu_run_test(test_stop_pipe_nostop);
 	mu_run_test(test_stop_pipe_stop);
 	mu_run_test(test_stop_pipe_timeout);
+	mu_run_test(test_http_upload_and_close_bounds);
 
 #if USE_PERTURBATOR
 	rz_th_lock_enter(perturbator_stop_lock);
