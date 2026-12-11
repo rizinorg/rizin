@@ -510,6 +510,7 @@ typedef struct rz_bin_plugin_t {
 	char *author;
 	char *version;
 	char *license;
+	int priority; ///< Selection priority when multiple plugins match a buffer (higher is preferred, default 0)
 	RZ_DEPRECATE Sdb *(*get_sdb)(RzBinFile *obj); ///< deprecated, put info in C structures instead of this
 	bool (*load_buffer)(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb);
 	ut64 (*size)(RzBinFile *bin);
@@ -1006,6 +1007,7 @@ RZ_API bool rz_bin_plugin_del(RzBin *bin, RZ_NONNULL RzBinPlugin *plugin);
 RZ_API bool rz_bin_xtr_plugin_add(RzBin *bin, RZ_NONNULL RzBinXtrPlugin *plugin);
 RZ_API bool rz_bin_xtr_plugin_del(RzBin *bin, RZ_NONNULL RzBinXtrPlugin *plugin);
 RZ_API bool rz_bin_list_plugin(RzBin *bin, const char *name, PJ *pj, int json);
+RZ_API RZ_OWN RzPVector /*<RzBinPlugin *>*/ *rz_bin_get_binplugins_by_buffer(RZ_NONNULL RzBin *bin, RZ_NONNULL RzBuffer *buf);
 RZ_API RzBinPlugin *rz_bin_get_binplugin_by_buffer(RzBin *bin, RzBuffer *buf);
 RZ_API const RzBinPlugin *rz_bin_plugin_get(RZ_NONNULL RzBin *bin, RZ_NONNULL const char *name);
 RZ_API const RzBinXtrPlugin *rz_bin_xtrplugin_get(RZ_NONNULL RzBin *bin, RZ_NONNULL const char *name);

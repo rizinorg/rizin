@@ -76,6 +76,7 @@ RzBinPlugin rz_bin_plugin_any = {
 	.name = "any",
 	.desc = "Dummy format binary",
 	.license = "LGPL3",
+	.priority = -100,
 	.author = "nibble",
 	.load_buffer = &load_buffer,
 	.destroy = &destroy,
