@@ -73,6 +73,8 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "fletcher32", .expected = "cda87d23" },
 	{ INDATA("password"), .algo = "fletcher64", .expected = "e7d0e5d75732594b" },
 	{ INDATA("password"), .algo = "fnv1a", .expected = "364b5f18" },
+	{ INDATA("password"), .algo = "djb2", .expected = "001506844713b1da" },
+	{ INDATA("password"), .algo = "ror13", .expected = "731b5a5e" },
 	{ INDATA("password"), .algo = "jenkins", .expected = "08d63509" },
 	{ INDATA("password"), .algo = "adler32", .expected = "7403910f" },
 	{ INDATA("password"), .algo = "crc8smbus", .expected = "4f" },
