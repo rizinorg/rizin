@@ -561,3 +561,11 @@ ccebfd9090909000
 69010600
 EOF
 RUN
+
+NAME=LE BW zero-delta header does not hang format detection
+FILE=hex://425700000000
+CMDS=iI~class
+EXPECT=<<EOF
+class    N/A
+EOF
+RUN
