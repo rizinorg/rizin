@@ -1680,8 +1680,18 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	val->offset = base_addr + off;
 	val->is_pointer = fld->is_pointer;
 	val->guid_layout = fld->guid_layout;
-	val->bitflags = fld->bitflags;
-	val->bitflag_count = fld->bitflag_count;
+	if (fld->bitflags && fld->bitflag_count > 0) {
+		val->bitflags = RZ_NEWS0(RzPfBitflag, fld->bitflag_count);
+		if (val->bitflags) {
+			for (int bi = 0; bi < fld->bitflag_count; bi++) {
+				val->bitflags[bi].name = fld->bitflags[bi].name
+					? rz_str_dup(fld->bitflags[bi].name)
+					: NULL;
+				val->bitflags[bi].value = fld->bitflags[bi].value;
+			}
+			val->bitflag_count = fld->bitflag_count;
+		}
+	}
 
 	/* Snap-flush rule: any non-BITS field starting mid-byte rounds
 	 * the bit cursor up to the next byte boundary, advancing the
@@ -2148,6 +2158,12 @@ RZ_API void rz_pf_values_free(RZ_NULLABLE RzPfValue *vals, int count) {
 		RzPfValue *v = &vals[i];
 		free(v->name);
 		free(v->type_name);
+		if (v->bitflags) {
+			for (int k = 0; k < v->bitflag_count; k++) {
+				free(v->bitflags[k].name);
+			}
+			free(v->bitflags);
+		}
 		if (v->scalars) {
 			if (is_string_type(v->type)) {
 				for (int k = 0; k < v->count; k++) {
@@ -2318,7 +2334,7 @@ static bool pf_path_navigate(
 			} else if (match->count > 1 && match->scalars) {
 				/* Scalar array. Path must end here (you can't
 				 * descend further from a scalar). */
-				if (*next) {
+				if (*next || idx < 0 || idx >= match->count) {
 					return false;
 				}
 				*out_vals = match;
