@@ -33,3 +33,72 @@ EXPECT=<<EOF
 0x00002ae6 0x004046e6   8   16 .text   utf16le DotNetOP
 EOF
 RUN
+
+NAME=PE: dotnet20.exe CLR structured metadata (iH)
+FILE=bins/pe/dotnet20.exe
+CMDS=<<EOF
+iH~MajorRuntimeVersion:,Version: ",Mvid:,Name:,Compressed:
+EOF
+EXPECT=<<EOF
+      MajorRuntimeVersion: 2
+      Version: "v2.0.50727"
+        - Name: "#~"
+        - Name: "#Strings"
+        - Name: "#US"
+        - Name: "#GUID"
+        - Name: "#Blob"
+      Compressed: true
+      Name: "hw.exe"
+      Mvid: "ac552bf4-319c-4e97-98d8-911d5d928fd5"
+      Name: "hw"
+      Version: "0.0.0.0"
+      - Name: "mscorlib"
+        Version: "2.0.0.0"
+EOF
+RUN
+
+NAME=PE: AStyleWhore.exe CLR classes, signatures, entrypoint, and try/catch
+FILE=bins/cil/AStyleWhore.exe
+CMDS=<<EOF
+ie
+iM
+ic~AStyleInterface
+icf AStyleInterface
+icm AStyleInterface
+iw
+EOF
+EXPECT=<<EOF
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x004083fe 0x000065fe ---------- 0x000000a8 program
+0x00402230 0x00000430 ---------- ---------- main
+     vaddr      paddr 
+----------------------
+0x00402230 0x00000430
+0x004022b3 0x00400000 0x00402469 AStyleInterface                        System.Object
+0x00000000 0x00400000 0x00400000 AStyleInterface::AStyleMemAllocDelgate System.MulticastDelegate
+0x00000000 0x00400000 0x00400000 AStyleInterface::AStyleErrorDelgate    System.MulticastDelegate
+   address index class           flags name           type                                   
+---------------------------------------------------------------------------------------------
+----------     0 AStyleInterface P     AStyleError    AStyleInterface::AStyleErrorDelgate
+----------     1 AStyleInterface P     AStyleMemAlloc AStyleInterface::AStyleMemAllocDelgate
+----------     2 AStyleInterface sPf   dllName        string
+   address index class           flags name                                                                                                              
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+0x00400000     0 AStyleInterface sPn   nint AStyleGetVersion()
+0x00400000     1 AStyleInterface sPn   nint AStyleMainUtf16(string, string, AStyleInterface::AStyleErrorDelgate, AStyleInterface::AStyleMemAllocDelgate)
+0x004022b3     2 AStyleInterface pC    void .ctor()
+0x004022ec     3 AStyleInterface p     string FormatSource(string, string)
+0x00402398     4 AStyleInterface p     string GetVersion()
+0x00402425     5 AStyleInterface P     nint OnAStyleMemAlloc(int32)
+0x00402438     6 AStyleInterface P     void OnAStyleError(int32, string)
+    source       from         to    handler     filter 
+-------------------------------------------------------
+0x004022ec 0x004022f2 0x00402322 0x00402322 0x00000000
+0x004022ec 0x004022f2 0x00402322 0x0040233d 0x00000000
+0x004022ec 0x004022f2 0x00402322 0x00402351 0x00000000
+0x00402398 0x0040239e 0x004023ba 0x004023ba 0x00000000
+0x00402398 0x0040239e 0x004023ba 0x004023d5 0x00000000
+0x00402398 0x0040239e 0x004023ba 0x004023e9 0x00000000
+EOF
+RUN

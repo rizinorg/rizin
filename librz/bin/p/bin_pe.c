@@ -526,7 +526,31 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 		rz_structured_data_map_add(pe32, "Authenticode", pe_auth);
 	}
 
+	if (bin->clr) {
+		RzStructuredData *clr_sd = rz_bin_dotnet_to_structure(bin->clr);
+		if (clr_sd) {
+			rz_structured_data_map_add(pe32, "CLR", clr_sd);
+		}
+	}
+
 	return info;
+}
+
+static RzPVector /*<RzBinTrycatch *>*/ *pe_trycatch(RzBinFile *bf) {
+	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	if (!bin || !bin->clr) {
+		return NULL;
+	}
+	RzPVector *tc_vec = rz_pvector_new((RzPVectorFree)rz_bin_trycatch_free);
+	if (!tc_vec) {
+		return NULL;
+	}
+	PE_(rz_bin_pe_get_clr_trycatch)(bin, tc_vec);
+	if (rz_pvector_empty(tc_vec)) {
+		rz_pvector_free(tc_vec);
+		return NULL;
+	}
+	return tc_vec;
 }
 
 RzBinPlugin rz_bin_plugin_pe = {
@@ -551,6 +575,8 @@ RzBinPlugin rz_bin_plugin_pe = {
 	.fields = &pe_fields,
 	.libs = &pe_libs,
 	.relocs = &pe_relocs,
+	.trycatch = &pe_trycatch,
+	.classes = &pe_classes,
 	.create = &pe_create,
 	.get_offset = &pe_get_offset,
 	.get_vaddr = &pe_get_vaddr,
