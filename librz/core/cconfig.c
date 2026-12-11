@@ -408,15 +408,6 @@ static bool cb_analysis_nonull(void *user, void *data) {
 	return true;
 }
 
-static bool cb_analysis_strings(void *user, void *data) {
-	RzCore *core = (RzCore *)user;
-	RzConfigNode *node = (RzConfigNode *)data;
-	if (node->i_value) {
-		rz_config_set(core->config, "bin.strings", "false");
-	}
-	return true;
-}
-
 static bool cb_analysis_ignbithints(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -2924,7 +2915,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETBPREF("analysis.hasnext", "false", "Continue analysis after each function");
 	SETICB("analysis.nonull", 0, &cb_analysis_nonull, "Do not analyze regions of N null bytes");
 	SETBPREF("analysis.esil", "false", "Use the new ESIL code analysis");
-	SETCB("analysis.strings", "false", &cb_analysis_strings, "Identify and register strings during analysis (aar only)");
+	SETBPREF("analysis.strings", "false", "Identify and register strings during analysis (aar, aav, aae)");
 	SETPREF("analysis.types.spec", "gcc", "Set profile for specifying format chars used in type analysis");
 	SETBPREF("analysis.types.verbose", "false", "Verbose output from type analysis");
 	SETBPREF("analysis.types.constraint", "true", "Enable constraint types analysis for variables");
