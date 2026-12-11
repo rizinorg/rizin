@@ -2510,6 +2510,15 @@ static bool cb_search_show_progress(void *user, void *data) {
 	return true;
 }
 
+static bool cb_search_asm_offset(void *user, void *data) {
+	RzConfigNode *node = (RzConfigNode *)data;
+	if (!RZ_STR_EQ(node->value, "linear") && !RZ_STR_EQ(node->value, "aligned")) {
+		RZ_LOG_ERROR("search.asm.offset: invalid value (%s), supported only `linear, aligned`\n", node->value);
+		return false;
+	}
+	return true;
+}
+
 static bool cb_analysis_in(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -3655,6 +3664,9 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	n = NODECB("search.show_progress", "num_hits", &cb_search_show_progress);
 	SETDESC(n, "Show the search process (false, num_hits, intervals)");
 	SETOPTIONS(n, "false", "num_hits", "intervals", NULL);
+	n = NODECB("search.asm.offset", "linear", &cb_search_asm_offset);
+	SETDESC(n, "How /ao picks instruction offsets: linear (instruction by instruction) or aligned (every search.align bytes)");
+	SETOPTIONS(n, "linear", "aligned", NULL);
 	SETICB("search.str.min_length", RZ_BIN_STRING_SEARCH_MIN_STRING, &cb_search_str_min_length, "Smallest string length (in number of characters).");
 	SETICB("search.str.max_length", RZ_BIN_STRING_SEARCH_BUFFER_SIZE, &cb_search_str_max_length, "Maximum string length (in number of characters).");
 	SETICB("search.str.max_region_size", RZ_BIN_STRING_SEARCH_MAX_REGION_SIZE, &cb_search_str_max_region_size, "Maximum allowable size for the string search interval between two memory regions.");

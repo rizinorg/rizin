@@ -141,3 +141,38 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=/ao regex asm search
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 31c040 90 b801000000 c3
+/ao nop
+/ao mov
+e search.asm.offset=aligned
+/ao nop
+EOF
+EXPECT=<<EOF
+0x00000003 1 hit.asm.0 nop
+0x00000004 5 hit.asm.0 mov eax, 0x01
+0x00000003 1 hit.asm.0 nop
+EOF
+RUN
+
+NAME=/ao regex asm search
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 31c04090b801000000c3
+/ao nop
+/ao mov
+e search.asm.offset=aligned
+/ao nop
+EOF
+EXPECT=<<EOF
+0x00000003 1 hit.asm.0 nop
+0x00000004 5 hit.asm.0 mov eax, 0x01
+0x00000003 1 hit.asm.0 nop
+EOF
+RUN

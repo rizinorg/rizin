@@ -214,6 +214,73 @@ static bool test_search_crypto_constants_api(void) {
 	mu_end;
 }
 
+typedef struct {
+	ut8 needle;
+	size_t calls;
+} NeedleCtx;
+
+static bool needle_is_empty(void *user) {
+	return !user;
+}
+
+static bool needle_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
+	RZ_OUT RzThreadQueue *hits, RZ_OUT size_t *n_hits) {
+	NeedleCtx *ctx = (NeedleCtx *)user;
+	ut64 size = 0;
+	const ut8 *bytes = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &size);
+	if (!bytes) {
+		return false;
+	}
+	for (ut64 i = 0; i < size; i++) {
+		if (bytes[i] != ctx->needle) {
+			continue;
+		}
+		RzSearchHitDetail *detail = rz_search_hit_detail_string_new("needle");
+		RzSearchHit *hit = rz_search_hit_new("custom", address + i, 1, detail);
+		if (!hit) {
+			return false;
+		}
+		if (!rz_th_queue_push(hits, hit, true)) {
+			rz_search_hit_free(hit);
+			return false;
+		}
+		(*n_hits)++;
+	}
+	return true;
+}
+
+static bool test_custom_collection(void) {
+	const ut8 data[] = { 'a', 'X', 'b', 'X', 'X', 'c' };
+	RzBuffer *buf = rz_buf_new_with_bytes(data, sizeof(data));
+	NeedleCtx ctx = { .needle = 'X' };
+	RzSearchOpt *opt = rz_search_opt_new();
+	RzSearchCollection *col = rz_search_collection_new_bytes_space(needle_find, needle_is_empty, NULL, &ctx);
+	mu_assert_notnull(buf, "buffer");
+	mu_assert_notnull(opt, "options");
+	mu_assert_notnull(col, "custom collection");
+
+	mu_assert_true(rz_search_opt_set_find_options(opt, rz_search_find_opt_new()), "find options");
+	mu_assert_true(rz_search_opt_set_max_threads(opt, 1), "threads");
+	mu_assert_true(rz_search_opt_set_chunk_size(opt, 1), "chunk size");
+	mu_assert_true(rz_search_opt_set_show_progress(opt, RZ_SEARCH_PROGRESS_DISABLED), "progress");
+
+	RzList *hits = rz_search_on_buffer(opt, col, buf, NULL);
+	mu_assert_notnull(hits, "search failed");
+	mu_assert_eq(rz_list_length(hits), 3, "number of hits");
+
+	RzSearchHit *first = rz_list_first_val(hits);
+	mu_assert_notnull(first, "first hit");
+	mu_assert_eq(first->address, 1, "first hit address");
+	char *desc = rz_search_hit_detail_as_string(first);
+	mu_assert_streq_free(desc, "needle", "hit detail");
+
+	rz_list_free(hits);
+	rz_search_collection_free(col);
+	rz_search_opt_free(opt);
+	rz_buf_free(buf);
+	mu_end;
+}
+
 static bool test_search_crypto_constants_extended(void) {
 	// 3GPP baseband, NIST LWC Ascon, Korean/Japanese ciphers, DES S1, and CRC-16 tables
 	ut8 ext_buf[768] = { 0 };
@@ -572,6 +639,7 @@ int all_tests() {
 	mu_run_test(test_search_regexp_keyword_str);
 	mu_run_test(test_search_crypto_element_size);
 	mu_run_test(test_search_crypto_chunk_boundary);
+	mu_run_test(test_custom_collection);
 	return tests_passed != tests_run;
 }
 
