@@ -1,0 +1,774 @@
+// SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+/**
+ * \file il_avx_ops.inc
+ *
+ * Contains the RzIL implementations for VEX-encoded 128-bit and 256-bit AVX /
+ * AVX2 packed integer, bitwise, move, compare, shuffle, broadcast, shift, and
+ * YMM state instructions.
+ *
+ * VEX 128-bit register-destination instructions zero bits [255:128] of the
+ * corresponding bound 256-bit YMM register. EVEX/512-bit ZMM encodings and
+ * 16-bit mode return NULL.
+ *
+ * References:
+ *  - Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 2
+ */
+
+#include "common.h"
+#include <rz_il/rz_il_opbuilder_begin.h>
+
+/**
+ * \brief Check whether \p ins is a VEX-encoded instruction in 32-bit or 64-bit mode.
+ */
+static bool x86_il_avx_is_vex(const X86ILIns *ins, int bits) {
+	return bits >= 32 && ins->structure->encoding == ZYDIS_INSTRUCTION_ENCODING_VEX;
+}
+
+/**
+ * \brief Return the bit width (`128` or `256`) of a bound XMM/YMM register operand, or `0`.
+ */
+static ut32 x86_il_avx_reg_width(X86Op op, int bits) {
+	if (x86_il_is_bound_xmm_reg(op, bits)) {
+		return 128;
+	}
+	if (op.type == X86_OP_REG) {
+		X86Reg max_ymm = bits == 64 ? X86_REG_YMM15 : X86_REG_YMM7;
+		if (op.reg.value >= X86_REG_YMM0 && op.reg.value <= max_ymm) {
+			return 256;
+		}
+	}
+	return 0;
+}
+
+/**
+ * \brief Read a 128-bit or 256-bit VEX register or memory operand as a bitvector.
+ */
+static RzILOpBitVector *x86_il_get_vex_vec_op(X86Op op, ut32 vec_bits, int bits, ut64 pc) {
+	if (op.type == X86_OP_REG) {
+		return x86_il_get_reg_bits(op.reg.value, bits, pc);
+	}
+	return LOADW(vec_bits, x86_il_get_memaddr_bits(op.mem, bits, pc));
+}
+
+/**
+ * \brief Write a 128-bit or 256-bit VEX result into register \p reg.
+ *
+ * VEX 128-bit writes zero bits [255:128] of the backing YMM register.
+ */
+static RzILOpEffect *x86_il_set_vex_vec_reg(X86Reg reg, RZ_OWN RZ_NONNULL RzILOpBitVector *val, ut32 vec_bits, int bits) {
+	if (vec_bits == 128) {
+		X86Reg ymm = X86_REG_YMM0 + (reg - X86_REG_XMM0);
+		return x86_il_set_reg_bits(ymm, UNSIGNED(256, val), bits);
+	}
+	return x86_il_set_reg_bits(reg, val, bits);
+}
+
+/**
+ * \brief Write a 128-bit or 256-bit VEX result into a register or memory operand \p op.
+ */
+static RzILOpEffect *x86_il_set_vex_vec_op(X86Op op, RZ_OWN RZ_NONNULL RzILOpBitVector *val, ut32 vec_bits, int bits, ut64 pc) {
+	if (op.type == X86_OP_REG) {
+		return x86_il_set_vex_vec_reg(op.reg.value, val, vec_bits, bits);
+	}
+	return x86_il_set_mem_bits(op.mem, val, bits, pc);
+}
+
+/**
+ * \brief Validate a VEX instruction with a bound XMM/YMM destination register
+ * and return its vector width (`128` or `256`), or `0` on mismatch.
+ */
+static ut32 x86_il_avx_dst_width(const X86ILIns *ins, const RzAnalysis *analysis) {
+	if (!x86_il_avx_is_vex(ins, analysis->bits)) {
+		return 0;
+	}
+	return x86_il_avx_reg_width(ins->operands[0], analysis->bits);
+}
+
+/* Vector moves: VMOVDQA, VMOVDQU, VMOVAPS, VMOVAPD, VMOVUPS, VMOVUPD, VMOVNTDQ, VMOVNTDQA */
+
+/**
+ * VMOVDQA, VMOVDQU, VMOVAPS, VMOVAPD, VMOVUPS, VMOVUPD, VMOVNTDQ, VMOVNTDQA
+ * Move 128-bit or 256-bit packed data between XMM/YMM registers and memory.
+ */
+IL_LIFTER(vex_mov_vec) {
+	if (!x86_il_avx_is_vex(ins, analysis->bits)) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	ut32 vec_bits = x86_il_avx_reg_width(ins->operands[0], bits);
+	if (!vec_bits) {
+		vec_bits = x86_il_avx_reg_width(ins->operands[1], bits);
+	}
+	RzILOpBitVector *src = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, bits, pc);
+	return x86_il_set_vex_vec_op(ins->operands[0], src, vec_bits, bits, pc);
+}
+
+/* Scalar integer moves: VMOVD, VMOVQ */
+
+/**
+ * \brief Lift VEX `VMOVD` (32-bit) and `VMOVQ` (64-bit) between XMM and GPR/memory/XMM.
+ */
+static RzILOpEffect *x86_il_vex_mov_scalar(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 elem_bits) {
+	if (!x86_il_avx_is_vex(ins, analysis->bits)) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	X86Op dst = ins->operands[0];
+	X86Op src = ins->operands[1];
+	if (x86_il_is_bound_xmm_reg(dst, bits)) {
+		RzILOpBitVector *val = x86_il_is_bound_xmm_reg(src, bits)
+			? CAST(elem_bits, IL_FALSE, x86_il_get_reg_bits(src.reg.value, bits, pc))
+			: x86_il_get_operand_bits(src, bits, pc, 0, ins);
+		X86Reg ymm = X86_REG_YMM0 + (dst.reg.value - X86_REG_XMM0);
+		return x86_il_set_reg_bits(ymm, UNSIGNED(256, val), bits);
+	}
+	RzILOpBitVector *val = CAST(elem_bits, IL_FALSE, x86_il_get_reg_bits(src.reg.value, bits, pc));
+	return x86_il_set_operand_bits(dst, val, bits, pc);
+}
+
+/**
+ * VMOVD
+ * Move doubleword between XMM register and r/m32 (zero-extending to 256-bit YMM on XMM dest).
+ */
+IL_LIFTER(vmovd) {
+	return x86_il_vex_mov_scalar(ins, pc, analysis, 32);
+}
+
+/**
+ * VMOVQ
+ * Move quadword between XMM register and r/m64 or XMM (zero-extending to 256-bit YMM on XMM dest).
+ */
+IL_LIFTER(vmovq) {
+	return x86_il_vex_mov_scalar(ins, pc, analysis, 64);
+}
+
+/* 3-operand VEX bitwise operations (128-bit and 256-bit) */
+
+typedef enum {
+	X86_AVX_BIT_XOR,
+	X86_AVX_BIT_AND,
+	X86_AVX_BIT_ANDN,
+	X86_AVX_BIT_OR,
+} X86AvxBitwiseKind;
+
+/**
+ * \brief Lift 3-operand VEX packed bitwise operations (`XOR`, `AND`, `ANDN`, `OR`).
+ */
+static RzILOpEffect *x86_il_vex_bitwise(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, X86AvxBitwiseKind kind) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	RzILOpBitVector *s1 = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *s2 = x86_il_get_vex_vec_op(ins->operands[2], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *res;
+	switch (kind) {
+	case X86_AVX_BIT_XOR:
+		res = LOGXOR(s1, s2);
+		break;
+	case X86_AVX_BIT_AND:
+		res = LOGAND(s1, s2);
+		break;
+	case X86_AVX_BIT_ANDN:
+		res = LOGAND(LOGNOT(s1), s2);
+		break;
+	default:
+		res = LOGOR(s1, s2);
+		break;
+	}
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, res, vec_bits, analysis->bits);
+}
+
+/**
+ * VPXOR, VXORPS, VXORPD
+ * Bitwise logical XOR of 128-bit or 256-bit VEX operands.
+ */
+IL_LIFTER(vex_xor) {
+	return x86_il_vex_bitwise(ins, pc, analysis, X86_AVX_BIT_XOR);
+}
+
+/**
+ * VPAND, VANDPS, VANDPD
+ * Bitwise logical AND of 128-bit or 256-bit VEX operands.
+ */
+IL_LIFTER(vex_and) {
+	return x86_il_vex_bitwise(ins, pc, analysis, X86_AVX_BIT_AND);
+}
+
+/**
+ * VPANDN, VANDNPS, VANDNPD
+ * Bitwise logical AND NOT (`(~src1) & src2`) of 128-bit or 256-bit VEX operands.
+ */
+IL_LIFTER(vex_andn) {
+	return x86_il_vex_bitwise(ins, pc, analysis, X86_AVX_BIT_ANDN);
+}
+
+/**
+ * VPOR, VORPS, VORPD
+ * Bitwise logical OR of 128-bit or 256-bit VEX operands.
+ */
+IL_LIFTER(vex_or) {
+	return x86_il_vex_bitwise(ins, pc, analysis, X86_AVX_BIT_OR);
+}
+
+/* Packed integer arithmetic: VPADD{B,W,D,Q}, VPSUB{B,W,D,Q} */
+
+/**
+ * \brief Lift 3-operand VEX lane-wise packed integer addition or subtraction.
+ */
+static RzILOpEffect *x86_il_vex_packed_arith(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, bool is_sub) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	ut32 lanes = vec_bits / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *l1 = x86_il_extract_lane("_s1", i, lane_bits);
+		RzILOpBitVector *l2 = x86_il_extract_lane("_s2", i, lane_bits);
+		RzILOpBitVector *res = is_sub ? SUB(l1, l2) : ADD(l1, l2);
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *s1 = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *s2 = x86_il_get_vex_vec_op(ins->operands[2], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *val = LET("_s1", s1, LET("_s2", s2, acc));
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, val, vec_bits, analysis->bits);
+}
+
+/**
+ * VPADDB
+ * Packed byte integer addition (16 or 32 x 8-bit lanes).
+ */
+IL_LIFTER(vpaddb) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 8, false);
+}
+
+/**
+ * VPADDW
+ * Packed word integer addition (8 or 16 x 16-bit lanes).
+ */
+IL_LIFTER(vpaddw) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 16, false);
+}
+
+/**
+ * VPADDD
+ * Packed doubleword integer addition (4 or 8 x 32-bit lanes).
+ */
+IL_LIFTER(vpaddd) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 32, false);
+}
+
+/**
+ * VPADDQ
+ * Packed quadword integer addition (2 or 4 x 64-bit lanes).
+ */
+IL_LIFTER(vpaddq) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 64, false);
+}
+
+/**
+ * VPSUBB
+ * Packed byte integer subtraction (16 or 32 x 8-bit lanes).
+ */
+IL_LIFTER(vpsubb) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 8, true);
+}
+
+/**
+ * VPSUBW
+ * Packed word integer subtraction (8 or 16 x 16-bit lanes).
+ */
+IL_LIFTER(vpsubw) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 16, true);
+}
+
+/**
+ * VPSUBD
+ * Packed doubleword integer subtraction (4 or 8 x 32-bit lanes).
+ */
+IL_LIFTER(vpsubd) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 32, true);
+}
+
+/**
+ * VPSUBQ
+ * Packed quadword integer subtraction (2 or 4 x 64-bit lanes).
+ */
+IL_LIFTER(vpsubq) {
+	return x86_il_vex_packed_arith(ins, pc, analysis, 64, true);
+}
+
+/* Packed integer comparisons: VPCMPEQ{B,W,D,Q}, VPCMPGT{B,W,D,Q} */
+
+/**
+ * \brief Lift 3-operand VEX lane-wise packed integer comparison (`EQ` or signed `GT`).
+ */
+static RzILOpEffect *x86_il_vex_packed_cmp(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, bool is_gt) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	ut32 lanes = vec_bits / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *l1 = x86_il_extract_lane("_s1", i, lane_bits);
+		RzILOpBitVector *l2 = x86_il_extract_lane("_s2", i, lane_bits);
+		RzILOpBool *cond = is_gt ? SGT(l1, l2) : EQ(l1, l2);
+		RzILOpBitVector *res = ITE(cond, SN(lane_bits, -1), UN(lane_bits, 0));
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *s1 = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *s2 = x86_il_get_vex_vec_op(ins->operands[2], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *val = LET("_s1", s1, LET("_s2", s2, acc));
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, val, vec_bits, analysis->bits);
+}
+
+/**
+ * VPCMPEQB
+ * Compare packed bytes for equality.
+ */
+IL_LIFTER(vpcmpeqb) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 8, false);
+}
+
+/**
+ * VPCMPEQW
+ * Compare packed words for equality.
+ */
+IL_LIFTER(vpcmpeqw) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 16, false);
+}
+
+/**
+ * VPCMPEQD
+ * Compare packed doublewords for equality.
+ */
+IL_LIFTER(vpcmpeqd) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 32, false);
+}
+
+/**
+ * VPCMPEQQ
+ * Compare packed quadwords for equality.
+ */
+IL_LIFTER(vpcmpeqq) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 64, false);
+}
+
+/**
+ * VPCMPGTB
+ * Compare packed signed bytes for greater-than.
+ */
+IL_LIFTER(vpcmpgtb) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 8, true);
+}
+
+/**
+ * VPCMPGTW
+ * Compare packed signed words for greater-than.
+ */
+IL_LIFTER(vpcmpgtw) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 16, true);
+}
+
+/**
+ * VPCMPGTD
+ * Compare packed signed doublewords for greater-than.
+ */
+IL_LIFTER(vpcmpgtd) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 32, true);
+}
+
+/**
+ * VPCMPGTQ
+ * Compare packed signed quadwords for greater-than.
+ */
+IL_LIFTER(vpcmpgtq) {
+	return x86_il_vex_packed_cmp(ins, pc, analysis, 64, true);
+}
+
+/**
+ * VPMOVMSKB
+ * Extract MSB of each byte lane from an XMM (16-bit mask) or YMM (32-bit mask)
+ * register into a 32-bit or 64-bit general-purpose register.
+ */
+IL_LIFTER(vpmovmskb) {
+	if (!x86_il_avx_is_vex(ins, analysis->bits)) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	X86Op dst = ins->operands[0];
+	ut32 vec_bits = x86_il_avx_reg_width(ins->operands[1], bits);
+	ut32 lanes = vec_bits / BITS_PER_BYTE;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *bit = BOOL_TO_BV(MSB(x86_il_extract_lane("_src", i, 8)), 1);
+		acc = acc ? APPEND(bit, acc) : bit;
+	}
+	RzILOpBitVector *src = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, bits, pc);
+	RzILOpBitVector *mask = LET("_src", src, acc);
+	ut32 dst_bits = dst.size * BITS_PER_BYTE;
+	if (dst_bits != lanes) {
+		mask = UNSIGNED(dst_bits, mask);
+	}
+	return x86_il_set_reg_bits(dst.reg.value, mask, bits);
+}
+
+/**
+ * VPTEST
+ * Logical compare setting ZF = ((src2 & src1) == 0), CF = ((src2 & ~src1) == 0),
+ * and clearing AF, OF, PF, SF.
+ */
+IL_LIFTER(vptest) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	RzILOpBitVector *s1 = x86_il_get_vex_vec_op(ins->operands[0], vec_bits, bits, pc);
+	RzILOpBitVector *s2 = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, bits, pc);
+	return SEQ8(
+		SETL("_s1", s1),
+		SETL("_s2", s2),
+		SETG(EFLAGS(ZF), IS_ZERO(LOGAND(VARL("_s2"), VARL("_s1")))),
+		SETG(EFLAGS(CF), IS_ZERO(LOGAND(VARL("_s2"), LOGNOT(VARL("_s1"))))),
+		SETG(EFLAGS(AF), IL_FALSE),
+		SETG(EFLAGS(OF), IL_FALSE),
+		SETG(EFLAGS(PF), IL_FALSE),
+		SETG(EFLAGS(SF), IL_FALSE));
+}
+
+/* Shuffles, align, broadcasts (in-lane 128-bit semantics for 256-bit AVX2) */
+
+/**
+ * VPSHUFD
+ * Shuffle packed doublewords within each 128-bit lane using 8-bit immediate selector.
+ */
+IL_LIFTER(vpshufd) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	ut8 order = (ut8)ins->operands[2].imm.value.u;
+	ut32 halves = vec_bits / 128;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 h = 0; h < halves; h++) {
+		for (ut32 i = 0; i < 4; i++) {
+			ut32 sel = h * 4 + ((order >> (2 * i)) & 0x3);
+			RzILOpBitVector *lane = x86_il_extract_lane("_src", sel, 32);
+			acc = acc ? APPEND(lane, acc) : lane;
+		}
+	}
+	RzILOpBitVector *src = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, bits, pc);
+	RzILOpBitVector *val = LET("_src", src, acc);
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, val, vec_bits, bits);
+}
+
+/**
+ * VPSHUFB
+ * Shuffle packed bytes independently within each 128-bit lane using control mask bytes.
+ */
+IL_LIFTER(vpshufb) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	ut32 halves = vec_bits / 128;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 h = 0; h < halves; h++) {
+		RzILOpBitVector *lane_acc = NULL;
+		for (ut32 i = 0; i < 16; i++) {
+			RzILOpBitVector *ctrl = x86_il_extract_lane("_s2", h * 16 + i, 8);
+			RzILOpBitVector *shift = SHIFTL0(LOGAND(VARLP("_c"), U8(0x0f)), U8(3));
+			RzILOpBitVector *picked = CAST(8, IL_FALSE, SHIFTR0(VARLP("_lane"), shift));
+			RzILOpBitVector *byte_val = LET("_c", ctrl, ITE(MSB(VARLP("_c")), U8(0x00), picked));
+			lane_acc = lane_acc ? APPEND(byte_val, lane_acc) : byte_val;
+		}
+		RzILOpBitVector *half_val = LET("_lane", x86_il_extract_lane("_s1", h, 128), lane_acc);
+		acc = acc ? APPEND(half_val, acc) : half_val;
+	}
+	RzILOpBitVector *s1 = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *s2 = x86_il_get_vex_vec_op(ins->operands[2], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *val = LET("_s1", s1, LET("_s2", s2, acc));
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, val, vec_bits, analysis->bits);
+}
+
+/**
+ * VPALIGNR
+ * Concatenate pairs of 128-bit lanes (`src1:src2`) and shift right by `imm8` bytes.
+ */
+IL_LIFTER(vpalignr) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	ut8 imm = (ut8)ins->operands[3].imm.value.u;
+	if (imm >= 32) {
+		return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, UN(vec_bits, 0), vec_bits, analysis->bits);
+	}
+	ut32 halves = vec_bits / 128;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 h = 0; h < halves; h++) {
+		RzILOpBitVector *s1_lane = x86_il_extract_lane("_s1", h, 128);
+		RzILOpBitVector *s2_lane = x86_il_extract_lane("_s2", h, 128);
+		RzILOpBitVector *cat = APPEND(s1_lane, s2_lane);
+		RzILOpBitVector *shifted = imm ? SHIFTR0(cat, U8((ut8)(imm * 8))) : cat;
+		RzILOpBitVector *res = CAST(128, IL_FALSE, shifted);
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *s1 = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *s2 = x86_il_get_vex_vec_op(ins->operands[2], vec_bits, analysis->bits, pc);
+	RzILOpBitVector *val = LET("_s1", s1, LET("_s2", s2, acc));
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, val, vec_bits, analysis->bits);
+}
+
+/**
+ * \brief Lift VEX `VPBROADCAST{B,W,D,Q}` from low element of an XMM register or memory.
+ */
+static RzILOpEffect *x86_il_vex_broadcast(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 elem_bits) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	X86Op src = ins->operands[1];
+	RzILOpBitVector *elem = src.type == X86_OP_REG
+		? CAST(elem_bits, IL_FALSE, x86_il_get_reg_bits(src.reg.value, bits, pc))
+		: LOADW(elem_bits, x86_il_get_memaddr_bits(src.mem, bits, pc));
+	static const char *const bcast_vars[] = { "_b0", "_b1", "_b2", "_b3", "_b4" };
+	RzILOpBitVector *cur = elem;
+	for (ut32 w = elem_bits, step = 0; w < vec_bits; w *= 2, step++) {
+		const char *vname = bcast_vars[step];
+		cur = LET(vname, cur, APPEND(VARLP(vname), VARLP(vname)));
+	}
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, cur, vec_bits, bits);
+}
+
+/**
+ * VPBROADCASTB
+ * Broadcast low byte to all 16 or 32 byte lanes.
+ */
+IL_LIFTER(vpbroadcastb) {
+	return x86_il_vex_broadcast(ins, pc, analysis, 8);
+}
+
+/**
+ * VPBROADCASTW
+ * Broadcast low word to all 8 or 16 word lanes.
+ */
+IL_LIFTER(vpbroadcastw) {
+	return x86_il_vex_broadcast(ins, pc, analysis, 16);
+}
+
+/**
+ * VPBROADCASTD
+ * Broadcast low doubleword to all 4 or 8 doubleword lanes.
+ */
+IL_LIFTER(vpbroadcastd) {
+	return x86_il_vex_broadcast(ins, pc, analysis, 32);
+}
+
+/**
+ * VPBROADCASTQ
+ * Broadcast low quadword to all 2 or 4 quadword lanes.
+ */
+IL_LIFTER(vpbroadcastq) {
+	return x86_il_vex_broadcast(ins, pc, analysis, 64);
+}
+
+/* Packed shifts: VPSLL{W,D,Q}, VPSRL{W,D,Q}, VPSRA{W,D}, VPSLLDQ, VPSRLDQ */
+
+typedef enum {
+	X86_AVX_SHIFT_SHL,
+	X86_AVX_SHIFT_SHR,
+	X86_AVX_SHIFT_SAR,
+} X86AvxShiftKind;
+
+/**
+ * \brief Lift VEX lane-wise packed shifts with immediate or 128-bit register/memory count.
+ */
+static RzILOpEffect *x86_il_vex_packed_shift(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 lane_bits, X86AvxShiftKind kind) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	X86Op cnt_op = ins->operands[2];
+	RzILOpBitVector *cnt_expr;
+	if (cnt_op.type == X86_OP_IMM) {
+		ut8 imm = (ut8)cnt_op.imm.value.u;
+		cnt_expr = U8(imm >= lane_bits ? (ut8)lane_bits : imm);
+	} else {
+		RzILOpBitVector *raw = CAST(64, IL_FALSE, x86_il_get_vex_vec_op(cnt_op, 128, bits, pc));
+		cnt_expr = LET("_c64", raw,
+			ITE(UGE(VARLP("_c64"), U64(lane_bits)), U8((ut8)lane_bits), CAST(8, IL_FALSE, VARLP("_c64"))));
+	}
+	ut32 lanes = vec_bits / lane_bits;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 i = 0; i < lanes; i++) {
+		RzILOpBitVector *lane = x86_il_extract_lane("_s1", i, lane_bits);
+		RzILOpBitVector *res;
+		if (kind == X86_AVX_SHIFT_SHL) {
+			res = SHIFTL0(lane, VARLP("_cnt"));
+		} else if (kind == X86_AVX_SHIFT_SHR) {
+			res = SHIFTR0(lane, VARLP("_cnt"));
+		} else {
+			res = SHIFTRA(lane, VARLP("_cnt"));
+		}
+		acc = acc ? APPEND(res, acc) : res;
+	}
+	RzILOpBitVector *s1 = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, bits, pc);
+	RzILOpBitVector *val = LET("_s1", s1, LET("_cnt", cnt_expr, acc));
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, val, vec_bits, bits);
+}
+
+/**
+ * VPSLLW
+ * Shift packed words left logical.
+ */
+IL_LIFTER(vpsllw) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 16, X86_AVX_SHIFT_SHL);
+}
+
+/**
+ * VPSLLD
+ * Shift packed doublewords left logical.
+ */
+IL_LIFTER(vpslld) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 32, X86_AVX_SHIFT_SHL);
+}
+
+/**
+ * VPSLLQ
+ * Shift packed quadwords left logical.
+ */
+IL_LIFTER(vpsllq) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 64, X86_AVX_SHIFT_SHL);
+}
+
+/**
+ * VPSRLW
+ * Shift packed words right logical.
+ */
+IL_LIFTER(vpsrlw) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 16, X86_AVX_SHIFT_SHR);
+}
+
+/**
+ * VPSRLD
+ * Shift packed doublewords right logical.
+ */
+IL_LIFTER(vpsrld) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 32, X86_AVX_SHIFT_SHR);
+}
+
+/**
+ * VPSRLQ
+ * Shift packed quadwords right logical.
+ */
+IL_LIFTER(vpsrlq) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 64, X86_AVX_SHIFT_SHR);
+}
+
+/**
+ * VPSRAW
+ * Shift packed signed words right arithmetic.
+ */
+IL_LIFTER(vpsraw) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 16, X86_AVX_SHIFT_SAR);
+}
+
+/**
+ * VPSRAD
+ * Shift packed signed doublewords right arithmetic.
+ */
+IL_LIFTER(vpsrad) {
+	return x86_il_vex_packed_shift(ins, pc, analysis, 32, X86_AVX_SHIFT_SAR);
+}
+
+/**
+ * \brief Lift VEX in-lane 128-bit byte shift (`VPSLLDQ`, `VPSRLDQ`).
+ */
+static RzILOpEffect *x86_il_vex_byte_shift(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool is_right) {
+	ut32 vec_bits = x86_il_avx_dst_width(ins, analysis);
+	if (!vec_bits) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	ut8 count = (ut8)ins->operands[2].imm.value.u;
+	if (count >= 16) {
+		return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, UN(vec_bits, 0), vec_bits, bits);
+	}
+	ut8 bit_shift = (ut8)(count * 8);
+	ut32 halves = vec_bits / 128;
+	RzILOpBitVector *acc = NULL;
+	for (ut32 h = 0; h < halves; h++) {
+		RzILOpBitVector *lane = x86_il_extract_lane("_src", h, 128);
+		RzILOpBitVector *shifted = is_right ? SHIFTR0(lane, U8(bit_shift)) : SHIFTL0(lane, U8(bit_shift));
+		acc = acc ? APPEND(shifted, acc) : shifted;
+	}
+	RzILOpBitVector *src = x86_il_get_vex_vec_op(ins->operands[1], vec_bits, bits, pc);
+	RzILOpBitVector *val = LET("_src", src, acc);
+	return x86_il_set_vex_vec_reg(ins->operands[0].reg.value, val, vec_bits, bits);
+}
+
+/**
+ * VPSLLDQ
+ * Shift each 128-bit lane left by `imm8` bytes.
+ */
+IL_LIFTER(vpslldq) {
+	return x86_il_vex_byte_shift(ins, pc, analysis, false);
+}
+
+/**
+ * VPSRLDQ
+ * Shift each 128-bit lane right by `imm8` bytes.
+ */
+IL_LIFTER(vpsrldq) {
+	return x86_il_vex_byte_shift(ins, pc, analysis, true);
+}
+
+/* YMM state management: VZEROUPPER, VZEROALL */
+
+/**
+ * \brief Zero the upper 128 bits (`VZEROUPPER`) or all 256 bits (`VZEROALL`) of all bound YMM registers.
+ */
+static RzILOpEffect *x86_il_vex_zero_ymm(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool upper_only) {
+	if (!x86_il_avx_is_vex(ins, analysis->bits)) {
+		return NULL;
+	}
+	int bits = analysis->bits;
+	ut32 count = bits == 64 ? 16 : 8;
+	RzILOpEffect *eff = NULL;
+	for (ut32 i = 0; i < count; i++) {
+		X86Reg ymm = X86_REG_YMM0 + i;
+		RzILOpBitVector *val = upper_only
+			? UNSIGNED(256, CAST(128, IL_FALSE, x86_il_get_reg_bits(ymm, bits, pc)))
+			: UN(256, 0);
+		RzILOpEffect *step = x86_il_set_reg_bits(ymm, val, bits);
+		eff = eff ? SEQ2(eff, step) : step;
+	}
+	return eff;
+}
+
+/**
+ * VZEROUPPER
+ * Zero bits [255:128] of all bound YMM registers while preserving bits [127:0].
+ */
+IL_LIFTER(vzeroupper) {
+	return x86_il_vex_zero_ymm(ins, pc, analysis, true);
+}
+
+/**
+ * VZEROALL
+ * Zero all 256 bits of all bound YMM registers.
+ */
+IL_LIFTER(vzeroall) {
+	return x86_il_vex_zero_ymm(ins, pc, analysis, false);
+}
+
+#include <rz_il/rz_il_opbuilder_end.h>
