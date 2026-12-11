@@ -178,6 +178,68 @@ bool test_flirt_pat_unsorted_local_apply_no_delete(void) {
 	mu_end;
 }
 
+bool test_flirt_sig_truncated_multimodule_no_double_free(void) {
+	// Three modules sharing the exact same 32-byte leading pattern:
+	// two with CRC 0x1111 (differing by tail bytes / referenced functions) and one with CRC 0x2222.
+	// Optimizing merges them into a single leaf node whose serialized .sig sets both
+	// IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC and IDASIG_PARSE_MORE_MODULES.
+	const char *pat =
+		"554889E5909090909090909090909090909090909090909090909090909090C3 04 1111 0040 :0000 mod_a ^0010 ref_a AABBCCDD\n"
+		"554889E5909090909090909090909090909090909090909090909090909090C3 04 1111 0040 :0000 mod_b ^0010 ref_b 11223344\n"
+		"554889E5909090909090909090909090909090909090909090909090909090C3 04 2222 0040 :0000 mod_c\n"
+		"---\n";
+	RzBuffer *pat_buf = rz_buf_new_with_string(pat);
+	mu_assert_notnull(pat_buf, "pat_buf");
+	RzFlirtNode *node = rz_sign_flirt_parse_string_pattern_from_buffer(pat_buf, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, NULL);
+	mu_assert_notnull(node, "parsed optimized pat node");
+
+	RzFlirtNode *leaf = rz_list_first_val(node->child_list);
+	mu_assert_notnull(leaf, "leaf node");
+	mu_assert_eq(rz_list_length(leaf->module_list), 3, "leaf holds all 3 modules");
+
+	RzBuffer *sig_buf = rz_buf_new_with_bytes(NULL, 0);
+	mu_assert_notnull(sig_buf, "sig_buf");
+	RzFlirtCompressedOptions opts = {
+		.version = 10,
+		.arch = RZ_FLIRT_SIG_ARCH_386,
+		.file = RZ_FLIRT_SIG_FILE_ALL,
+		.os = RZ_FLIRT_SIG_OS_ALL,
+		.app = RZ_FLIRT_SIG_APP_ALL,
+		.deflate = false,
+		.libname = "test_trunc",
+	};
+	mu_assert_true(rz_sign_flirt_write_compressed_pattern_to_buffer(node, sig_buf, &opts), "write sig");
+
+	ut64 full_len = rz_buf_size(sig_buf);
+	mu_assert_true(full_len > 0, "sig non-empty");
+	ut8 *sig_bytes = malloc(full_len);
+	mu_assert_notnull(sig_bytes, "alloc sig_bytes");
+	mu_assert_eq(rz_buf_read_at(sig_buf, 0, sig_bytes, full_len), (st64)full_len, "read sig bytes");
+
+	// Full signature parses cleanly.
+	RzBuffer *full_copy = rz_buf_new_with_bytes(sig_bytes, full_len);
+	mu_assert_notnull(full_copy, "full_copy");
+	RzFlirtNode *parsed = rz_sign_flirt_parse_compressed_pattern_from_buffer(full_copy, RZ_FLIRT_SIG_ARCH_386, NULL);
+	mu_assert_notnull(parsed, "full multi-module sig parses");
+	rz_sign_flirt_node_free(parsed);
+	rz_buf_free(full_copy);
+
+	// Every truncated prefix must fail cleanly without double-free or leaks.
+	for (ut64 trunc_len = 0; trunc_len < full_len; trunc_len++) {
+		RzBuffer *trunc = rz_buf_new_with_bytes(sig_bytes, trunc_len);
+		mu_assert_notnull(trunc, "trunc buf");
+		RzFlirtNode *bad = rz_sign_flirt_parse_compressed_pattern_from_buffer(trunc, RZ_FLIRT_SIG_ARCH_386, NULL);
+		mu_assert_null(bad, "truncated multi-module sig must fail cleanly");
+		rz_buf_free(trunc);
+	}
+
+	free(sig_bytes);
+	rz_buf_free(sig_buf);
+	rz_sign_flirt_node_free(node);
+	rz_buf_free(pat_buf);
+	mu_end;
+}
+
 int all_tests() {
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
@@ -187,6 +249,7 @@ int all_tests() {
 	test_flirt_pat_run(parse_multiline);
 	mu_run_test(test_flirt_pat_unsorted_local_offsets_sig_roundtrip);
 	mu_run_test(test_flirt_pat_unsorted_local_apply_no_delete);
+	mu_run_test(test_flirt_sig_truncated_multimodule_no_double_free);
 	return tests_passed != tests_run;
 }
 

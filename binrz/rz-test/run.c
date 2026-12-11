@@ -2,26 +2,44 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "rz_test.h"
+#include <rz_util/rz_json.h>
 #include <rz_util/rz_str.h>
 #include <rz_util/rz_regex.h>
 #include <rz_cons.h>
 
-#if __WINDOWS__
-static ut8 *crlf2lf(ut8 *str) {
-	char *src = (char *)str;
-	char *dest = src;
-	while (*src) {
-		*dest = *src;
-		if (src[0] == '\r' && src[1] == '\n') {
-			// dest does not move
-		} else {
-			dest++;
-		}
-		src++;
+/**
+ * \brief Normalize CRLF ("\\r\\n") sequences to LF ("\\n") in-place, optionally updating \p len.
+ *
+ * When \p len is non-NULL, scans all \p *len bytes so embedded NUL bytes are preserved instead of
+ * truncating early, updates \p *len, and NUL-terminates \p buf at the updated length.
+ * When \p len is NULL, operates on the NUL-terminated string \p buf.
+ */
+RZ_API RZ_BORROW ut8 *rz_test_crlf2lf_buf(RZ_NULLABLE ut8 *buf, RZ_NULLABLE int *len) {
+	if (!buf) {
+		return NULL;
 	}
-	*dest = '\0';
-	return str;
+	int n = len ? *len : (int)strlen((const char *)buf);
+	if (n <= 0) {
+		return buf;
+	}
+	int src = 0;
+	int dst = 0;
+	while (src < n) {
+		if (buf[src] == '\r' && src + 1 < n && buf[src + 1] == '\n') {
+			src++;
+			continue;
+		}
+		buf[dst++] = buf[src++];
+	}
+	buf[dst] = '\0';
+	if (len) {
+		*len = dst;
+	}
+	return buf;
 }
+
+#if __WINDOWS__
+#define crlf2lf(x) rz_test_crlf2lf_buf((x), NULL)
 #else
 #define crlf2lf(x) (x)
 #endif
@@ -39,8 +57,10 @@ static RzSubprocessOutput *subprocess_runner(const char *file, const char *args[
 	RzSubprocessOutput *out = rz_subprocess_drain(proc);
 	if (out) {
 		out->timeout = r == RZ_SUBPROCESS_TIMEDOUT;
-		out->out = crlf2lf(out->out);
-		out->err = crlf2lf(out->err);
+#if __WINDOWS__
+		rz_test_crlf2lf_buf(out->out, &out->out_len);
+		rz_test_crlf2lf_buf(out->err, &out->err_len);
+#endif
 	}
 	rz_subprocess_free(proc);
 	return out;
@@ -376,32 +396,6 @@ RZ_API bool rz_test_check_cmd_test(RzSubprocessOutput *out, RzCmdTest *test) {
 	return true;
 }
 
-#define JQ_CMD "jq"
-
-RZ_API bool rz_test_check_jq_available(void) {
-	const char *args[] = { "." };
-	const char *invalid_json = "this is not json lol";
-	char *jq_path = rz_file_path(JQ_CMD);
-	RzSubprocess *proc = rz_subprocess_start(jq_path, args, 1, NULL, NULL, 0);
-	if (proc) {
-		rz_subprocess_stdin_write(proc, (const ut8 *)invalid_json, strlen(invalid_json));
-		rz_subprocess_wait(proc, UT64_MAX);
-	}
-	bool invalid_detected = proc && rz_subprocess_ret(proc) != 0;
-	rz_subprocess_free(proc);
-
-	const char *valid_json = "{\"this is\":\"valid json\",\"lol\":true}";
-	proc = rz_subprocess_start(jq_path, args, 1, NULL, NULL, 0);
-	if (proc) {
-		rz_subprocess_stdin_write(proc, (const ut8 *)valid_json, strlen(valid_json));
-		rz_subprocess_wait(proc, UT64_MAX);
-	}
-	bool valid_detected = proc && rz_subprocess_ret(proc) == 0;
-	rz_subprocess_free(proc);
-	free(jq_path);
-	return invalid_detected && valid_detected;
-}
-
 /**
  * \brief Checks if the tool \p exec is available by running it with -v.
  *
@@ -457,15 +451,10 @@ RZ_API bool rz_test_check_json_test(RzSubprocessOutput *out, RzJsonTest *test) {
 	if (!out || out->ret != 0 || !out->out || !out->err || out->timeout) {
 		return false;
 	}
-	const char *args[] = { "." };
-	char *jq_path = rz_file_path(JQ_CMD);
-	RzSubprocess *proc = rz_subprocess_start(jq_path, args, 1, NULL, NULL, 0);
-	rz_subprocess_stdin_write(proc, (const ut8 *)out->out, strlen((char *)out->out));
-	rz_subprocess_wait(proc, UT64_MAX);
-	bool ret = rz_subprocess_ret(proc) == 0;
-	rz_subprocess_free(proc);
-	free(jq_path);
-	return ret;
+	if (out->out_len > 0 && memchr(out->out, '\0', out->out_len) != NULL) {
+		return false;
+	}
+	return rz_json_validate_stream((const char *)out->out);
 }
 
 RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest *test) {

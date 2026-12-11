@@ -23299,7 +23299,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_data_function_gaps_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adfg", rz_analysis_data_function_gaps_handler, &analysis_data_function_gaps_help);
 	rz_warn_if_fail(analysis_data_function_gaps_cd);
 
-	RzCmdDesc *analysis_data_kind_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adk", rz_analysis_data_kind_handler, &analysis_data_kind_help);
+	RzCmdDesc *analysis_data_kind_cd = rz_cmd_desc_argv_state_new(core->rcmd, ad_cd, "adk", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_data_kind_handler, &analysis_data_kind_help);
 	rz_warn_if_fail(analysis_data_kind_cd);
 
 	RzCmdDesc *analysis_data_trampoline_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adt", rz_analysis_data_trampoline_handler, &analysis_data_trampoline_help);
