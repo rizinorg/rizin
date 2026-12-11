@@ -8,6 +8,7 @@ on:
     - 'stable'
     - 'container-*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
 
@@ -19,6 +20,7 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
       yaml: ${{ steps.filter.outputs.yaml }}
       clang-format: ${{ steps.filter.outputs.clang-format }}
@@ -185,6 +187,7 @@ jobs:
 
   licenses:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7

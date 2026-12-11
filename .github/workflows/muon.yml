@@ -16,6 +16,7 @@ on:
     - 'stable'
     - 'container-*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
     - '**.c'
     - '**.h'
@@ -39,6 +40,7 @@ jobs:
   build:
     name: ubuntu-muon
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
     - uses: actions/checkout@v7
     - name: Install dependencies

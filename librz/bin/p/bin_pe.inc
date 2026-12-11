@@ -277,6 +277,42 @@ static bool is_go_pclntab(ut8 *magic) {
 #undef IS_GOPCLNTAB_1_20_BE
 }
 
+/**
+ * \brief Validate a Go 1.18+ pcHeader whose 4-byte magic was randomized.
+ *
+ * Obfuscators such as garble (https://github.com/burrowers/garble, >= v0.9.0)
+ * randomize the pclntab magic while preserving the pcHeader layout and
+ * subtable offsets. Match the header structurally against .text vaddr.
+ */
+static bool is_obfuscated_go_pclntab_1_18(const ut8 *buf, ut32 avail, ut8 ptrsize, ut64 text_vaddr) {
+	ut32 hdr_size = 8 + 8 * (ut32)ptrsize;
+	if (avail < hdr_size || buf[4] != 0 || buf[5] != 0 ||
+		(buf[6] != 1 && buf[6] != 2 && buf[6] != 4) || buf[7] != ptrsize) {
+		return false;
+	}
+	ut64 words[8];
+	for (int k = 0; k < 8; k++) {
+		const ut8 *p = buf + 8 + k * ptrsize;
+		words[k] = ptrsize == 8 ? rz_read_le64(p) : rz_read_le32(p);
+	}
+	ut64 nfunc = words[0];
+	ut64 text_start = words[2];
+	ut64 funcname_off = words[3];
+	ut64 cu_off = words[4];
+	ut64 filetab_off = words[5];
+	ut64 pctab_off = words[6];
+	ut64 pcln_off = words[7];
+	if (nfunc == 0 || nfunc > 0x100000 || text_start != text_vaddr) {
+		return false;
+	}
+	if (funcname_off < hdr_size || funcname_off > cu_off || cu_off > filetab_off ||
+		filetab_off > pctab_off || pctab_off > pcln_off || pcln_off >= avail) {
+		return false;
+	}
+	ut64 ftab_size = ((nfunc * 2) + 1) * 4;
+	return ftab_size <= (ut64)avail - pcln_off;
+}
+
 static ut64 find_go_pclntab(RzBinFile *bf, ut32 *size, ut64 *vaddr) {
 	ut8 magic[16];
 	struct PE_(rz_bin_pe_obj_t) *bin = (struct PE_(rz_bin_pe_obj_t) *)bf->o->bin_obj;
@@ -285,7 +321,11 @@ static ut64 find_go_pclntab(RzBinFile *bf, ut32 *size, ut64 *vaddr) {
 		return 0;
 	}
 	ut64 ba = pe_baddr(bf);
+	ut64 text_vaddr = 0;
 	for (int i = 0; !sections[i].last; i++) {
+		if (!text_vaddr && RZ_STR_EQ((char *)sections[i].name, ".text")) {
+			text_vaddr = ba + sections[i].vaddr;
+		}
 		if (!strstr((char *)sections[i].name, "data")) {
 			continue;
 		}
@@ -311,6 +351,54 @@ static ut64 find_go_pclntab(RzBinFile *bf, ut32 *size, ut64 *vaddr) {
 			}
 		}
 	}
+
+	if (!text_vaddr) {
+		return 0;
+	}
+	ut8 expected_ptrsize = PE_(rz_bin_pe_get_bits)(bin) == 64 ? 8 : 4;
+	ut32 hdr_size = 8 + 8 * (ut32)expected_ptrsize;
+	const ut32 chunk_cap = 0x10000;
+	ut8 *chunk = malloc(chunk_cap + hdr_size);
+	if (!chunk) {
+		return 0;
+	}
+	for (int i = 0; !sections[i].last; i++) {
+		if (!strstr((char *)sections[i].name, "data") || sections[i].size < hdr_size) {
+			continue;
+		}
+		ut64 offset = sections[i].paddr;
+		ut32 section_size = sections[i].size;
+		for (ut64 base = 0; base < section_size; base += chunk_cap) {
+			ut32 rem = section_size - (ut32)base;
+			ut32 read_len = RZ_MIN(rem, chunk_cap + hdr_size);
+			st64 got = rz_buf_read_at(bf->buf, offset + base, chunk, read_len);
+			if (got < (st64)hdr_size) {
+				break;
+			}
+			ut32 avail = (ut32)got;
+			ut32 limit = RZ_MIN(chunk_cap, avail - hdr_size + 1);
+			for (ut32 rel = 0; rel < limit; rel += 8) {
+				if (rel + hdr_size > avail) {
+					break;
+				}
+				ut64 pos = base + rel;
+				if (is_obfuscated_go_pclntab_1_18(chunk + rel, section_size - (ut32)pos, expected_ptrsize, text_vaddr)) {
+					if (size) {
+						*size = section_size - (ut32)pos;
+					}
+					if (vaddr) {
+						*vaddr = ba + sections[i].vaddr + pos;
+					}
+					free(chunk);
+					return offset + pos;
+				}
+			}
+			if (avail < read_len) {
+				break;
+			}
+		}
+	}
+	free(chunk);
 	return 0;
 }
 
