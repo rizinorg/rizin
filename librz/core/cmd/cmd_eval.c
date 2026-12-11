@@ -578,7 +578,9 @@ RZ_IPI RzCmdStatus rz_eval_reset_handler(RzCore *core, int argc, const char **ar
 			RZ_LOG_ERROR("core: e- <key> is not supported for config var '%s'\n", key);
 			return RZ_CMD_STATUS_ERROR;
 		} else {
-			if (rz_config_node_is_int(&entry->node)) {
+			if (rz_config_node_is_bool(&entry->node)) {
+				rz_config_set_b(core->config, key, entry->node.init_i_value);
+			} else if (rz_config_node_is_int(&entry->node)) {
 				rz_config_set_i(core->config, key, entry->node.init_i_value);
 			} else {
 				rz_config_set(core->config, key, entry->node.init_value);

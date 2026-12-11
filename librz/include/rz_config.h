@@ -27,7 +27,7 @@ RZ_LIB_VERSION_HEADER(rz_config);
 #define SETOPTIONS(x, ...)  set_options(x, __VA_ARGS__)
 // Note that the initial value (2nd param) can be evaluated twice
 #define SETI(x, y, z)      SETDESCDEF(rz_config_set_i(cfg, x, y), z, #y)
-#define SETB(x, y, z)      SETDESCDEF(rz_config_set_b(cfg, x, y), z, #y)
+#define SETB(x, y, z)      SETDESC(rz_config_set_b(cfg, x, y), z)
 #define SETICB(w, x, y, z) SETDESC(NODEICB(w, x, y), z)
 #define SETPREF(x, y, z)   SETDESC(rz_config_set(cfg, x, y), z)
 #define SETCB(w, x, y, z)  SETDESCDEF(NODECB(w, x, y), z, x)

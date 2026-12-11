@@ -340,7 +340,7 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_b(RZ_BORROW RzConfig *cfg, RZ_NONNU
 			return NULL;
 		}
 		new_entry.node.flags = CN_BOOL;
-		new_entry.node.i_value = value ? 1 : 0;
+		new_entry.node.init_i_value = new_entry.node.i_value = value ? 1 : 0;
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
 	}

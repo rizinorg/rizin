@@ -20,10 +20,9 @@ CMDS=<<EOF
 e cfg.seek.histsize  # Should be 63
 e cfg.seek.histsize=128
 
-e analysis.fcnprefix=mtd
-e analysis.fcnprefix
-e- analysis.fcnprefix
-e analysis.fcnprefix
+(teste- var newval; e ${var}=${newval}; e ${var}; e- ${var}; e ${var})
+.(teste- analysis.fcnprefix mtd)
+.(teste- analysis.resolve.pointers false)
 
 e cfg.seek.histsize
 EOF
@@ -31,6 +30,8 @@ EXPECT=<<EOF
 63
 mtd
 fcn
+false
+true
 128
 EOF
 RUN
