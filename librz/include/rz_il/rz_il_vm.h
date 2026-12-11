@@ -48,6 +48,7 @@ struct rz_il_vm_t {
 	RzILOpPureHandler *op_handler_pure_table; ///< Array of Handler, handler can be indexed by opcode
 	RzILOpEffectHandler *op_handler_effect_table; ///< Array of Handler, handler can be indexed by opcode
 	RzPVector /*<RzILEvent *>*/ *events; ///< List of events that has happened in the last step
+	bool events_enabled; ///< If true, record VM events during evaluation
 	bool big_endian; ///< Sets the endianness of the memory reads/writes operations
 	RzILEventException halt_exceptions; ///< The exceptions the VM should halt if encountered.
 	bool halt; ///< If set the VM should halt and notify the user.
@@ -64,6 +65,8 @@ RZ_API ut32 rz_il_vm_get_pc_len(RzILVM *vm);
 // VM Event operations
 RZ_API void rz_il_vm_event_add(RzILVM *vm, RzILEvent *evt);
 RZ_API void rz_il_vm_clear_events(RzILVM *vm);
+RZ_API void rz_il_vm_set_events_enabled(RZ_NONNULL RzILVM *vm, bool enabled);
+RZ_API bool rz_il_vm_events_enabled(RZ_NONNULL const RzILVM *vm);
 
 // Memory operations
 RZ_API void rz_il_vm_add_mem(RzILVM *vm, RzILMemIndex index, RZ_OWN RzILMem *mem);
