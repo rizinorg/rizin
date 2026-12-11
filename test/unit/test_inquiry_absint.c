@@ -1254,6 +1254,139 @@ bool test_absint_let_ite_top_cond_same_name_in_arms(void) {
 
 #include <rz_il/rz_il_opbuilder_end.h>
 
+static size_t g_state_pool_new_cnt;
+static size_t g_state_pool_free_cnt;
+static const RzAbsIntValueDomain *g_state_pool_base_dom;
+
+static RZ_OWN RzAbsIntVal *state_pool_test_val_new_top(void) {
+	g_state_pool_new_cnt++;
+	return g_state_pool_base_dom->val_new_top();
+}
+
+static void state_pool_test_val_free(RzAbsIntVal *val) {
+	if (val) {
+		g_state_pool_free_cnt++;
+	}
+	g_state_pool_base_dom->val_free(val);
+}
+
+/**
+ * Verify that rz_absint_state_copy() copies globals, locals, and lets in place
+ * and clears stale locals/lets from recycled states without leaking values.
+ */
+bool test_absint_state_copy(void) {
+	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://c0035fd6");
+	mu_assert_notnull(interp, "init interp");
+
+	RzAbsIntState *src = rz_absint_state_new(interp->inst);
+	RzAbsIntState *dst = rz_absint_state_new(interp->inst);
+	mu_assert_notnull(src, "src state");
+	mu_assert_notnull(dst, "dst state");
+
+	rz_absint_state_set_pc_const(src, 0x10004);
+	RzBitVector *bv_42 = rz_bv_new_from_ut64(64, 0x42);
+	RzBitVector *bv_99 = rz_bv_new_from_ut64(64, 0x99);
+	RzAbsIntVal *src_x0 = ht_up_find(src->globals, rz_il_var_name_hash("x0"), NULL);
+	mu_assert_notnull(src_x0, "src x0");
+	val_domain(interp->inst)->set_const_bv(src_x0, bv_42);
+
+	// Seed a local and a let in src, plus stale entries in dst that must be cleared.
+	RzAbsIntVal *src_loc = val_domain(interp->inst)->val_new_top();
+	val_domain(interp->inst)->set_const_bv(src_loc, bv_99);
+	ht_up_insert(src->locals, rz_il_var_name_hash("tmp_loc"), src_loc);
+
+	RzAbsIntVal *src_let = val_domain(interp->inst)->val_new_top();
+	val_domain(interp->inst)->set_const_bv(src_let, bv_42);
+	ht_up_insert(src->lets, rz_il_var_name_hash("tmp_let"), src_let);
+
+	RzAbsIntVal *stale_loc = val_domain(interp->inst)->val_new_top();
+	ht_up_insert(dst->locals, rz_il_var_name_hash("stale_loc"), stale_loc);
+	RzAbsIntVal *stale_let = val_domain(interp->inst)->val_new_top();
+	ht_up_insert(dst->lets, rz_il_var_name_hash("stale_let"), stale_let);
+
+	mu_assert_true(rz_absint_state_copy(interp->inst, dst, src), "state copy ok");
+	mu_assert_eq(dst->pc, 0x10004, "pc copied");
+	mu_assert_eq(dst->pc_state, RZ_ABSINT_PC_CONST, "pc_state copied");
+
+	RzBitVector out_bv;
+	rz_bv_init(&out_bv, 64);
+	RzAbsIntVal *dst_x0 = ht_up_find(dst->globals, rz_il_var_name_hash("x0"), NULL);
+	mu_assert_true(val_domain(interp->inst)->to_concrete_const(dst_x0, &out_bv), "dst x0 const");
+	mu_assert_eq(rz_bv_to_ut64(&out_bv), 0x42, "dst x0 value");
+
+	mu_assert_null(ht_up_find(dst->locals, rz_il_var_name_hash("stale_loc"), NULL), "stale local cleared");
+	RzAbsIntVal *dst_loc = ht_up_find(dst->locals, rz_il_var_name_hash("tmp_loc"), NULL);
+	mu_assert_notnull(dst_loc, "local copied");
+	mu_assert_true(val_domain(interp->inst)->to_concrete_const(dst_loc, &out_bv), "dst local const");
+	mu_assert_eq(rz_bv_to_ut64(&out_bv), 0x99, "dst local value");
+
+	mu_assert_null(ht_up_find(dst->lets, rz_il_var_name_hash("stale_let"), NULL), "stale let cleared");
+	RzAbsIntVal *dst_let = ht_up_find(dst->lets, rz_il_var_name_hash("tmp_let"), NULL);
+	mu_assert_notnull(dst_let, "let copied");
+	mu_assert_true(val_domain(interp->inst)->to_concrete_const(dst_let, &out_bv), "dst let const");
+	mu_assert_eq(rz_bv_to_ut64(&out_bv), 0x42, "dst let value");
+
+	// Copying a clean state back into dst must clear locals/lets and reset globals to top.
+	RzAbsIntState *clean = rz_absint_state_new(interp->inst);
+	mu_assert_notnull(clean, "clean state");
+	rz_absint_state_set_pc_const(clean, 0x20000);
+	mu_assert_true(rz_absint_state_copy(interp->inst, dst, clean), "copy clean state ok");
+	mu_assert_eq(dst->pc, 0x20000, "copied pc");
+	mu_assert_true(val_domain(interp->inst)->is_top(dst_x0), "dst x0 reset to top");
+	mu_assert_eq(ht_up_size(dst->locals), 0, "locals cleared on copy");
+	mu_assert_eq(ht_up_size(dst->lets), 0, "lets cleared on copy");
+	rz_absint_state_free(interp->inst, clean);
+
+	rz_bv_fini(&out_bv);
+	rz_bv_free(bv_42);
+	rz_bv_free(bv_99);
+	rz_absint_state_free(interp->inst, dst);
+	rz_absint_state_free(interp->inst, src);
+	interp_free(interp);
+	mu_end;
+}
+
+/**
+ * Verify that working states cloned for block evaluation and branching are
+ * recycled in RzAbsIntInstance.state_pool and freed with zero leaks on cleanup.
+ */
+bool test_absint_state_pool_reuse(void) {
+	g_state_pool_new_cnt = 0;
+	g_state_pool_free_cnt = 0;
+	g_state_pool_base_dom = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST);
+	RzAbsIntValueDomain counting_dom = *g_state_pool_base_dom;
+	counting_dom.val_new_top = state_pool_test_val_new_top;
+	counting_dom.val_free = state_pool_test_val_free;
+
+	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
+		"600000b4" // 0x00 cbz x0, 0x1000c
+		"210080d2" // 0x04 mov x1, 1
+		"02000014" // 0x08 b 0x10010
+		"410080d2" // 0x0c mov x1, 2
+		"c0035fd6" // 0x10 ret
+		// clang-format on
+	);
+	mu_assert_notnull(interp, "init interp");
+	interp->inst->config.val_domain = &counting_dom;
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "first run ok");
+	rz_absint_result_free(interp->inst, res);
+	size_t pool_after_first = rz_pvector_len(&interp->inst->state_pool);
+	mu_assert("state pool populated (>= 2 slots for branch)", pool_after_first >= 2);
+
+	res = NULL;
+	code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "second run ok");
+	rz_absint_result_free(interp->inst, res);
+	mu_assert_eq(rz_pvector_len(&interp->inst->state_pool), pool_after_first, "state pool size stable on second run");
+
+	interp_free(interp);
+	mu_assert_eq(g_state_pool_new_cnt, g_state_pool_free_cnt, "no leaked RzAbsIntVal");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_absint_block_resolve_bounds_single);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, false);
@@ -1293,6 +1426,8 @@ bool all_tests() {
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_top);
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_const);
 	mu_run_test(test_absint_let_ite_top_cond_same_name_in_arms);
+	mu_run_test(test_absint_state_copy);
+	mu_run_test(test_absint_state_pool_reuse);
 	mu_run_test(test_absint_driver, 1);
 	mu_run_test(test_absint_driver, 8);
 	return tests_passed != tests_run;

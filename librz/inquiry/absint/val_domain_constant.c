@@ -84,9 +84,12 @@ static void val_copy(RzAbsIntVal *dst_val, const RzAbsIntVal *src_val) {
 	ValueData *dst = AD(dst_val);
 	ValueData *src = AD(src_val);
 	rz_return_if_fail(dst && src && dst->bv && src->bv);
+	dst->is_const = src->is_const;
+	if (!src->is_const) {
+		return;
+	}
 	rz_bv_cast_inplace(dst->bv, rz_bv_len(src->bv), false);
 	rz_bv_copy(dst->bv, src->bv);
-	dst->is_const = src->is_const;
 }
 
 /**
