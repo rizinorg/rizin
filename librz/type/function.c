@@ -38,6 +38,7 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_clone(RZ_BORROW RZ_NONNULL const RzCa
 	}
 	newcallable->ret = callable->ret ? rz_type_clone_shallow(callable->ret) : NULL;
 	newcallable->name = rz_str_dup(callable->name);
+	newcallable->cc = rz_str_dup(callable->cc);
 	newcallable->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 	void **it;
 	rz_pvector_foreach (callable->args, it) {
@@ -59,6 +60,7 @@ RZ_API void rz_type_callable_free(RZ_NULLABLE RzCallable *callable) {
 	rz_type_free(callable->ret);
 	rz_pvector_free(callable->args);
 	free(callable->name);
+	free(callable->cc);
 	free(callable);
 }
 
@@ -275,7 +277,12 @@ RZ_API bool rz_type_func_cc_set(RzTypeDB *typedb, const char *name, const char *
 	if (!callable) {
 		return false;
 	}
-	callable->cc = rz_str_dup(cc);
+	char *new_cc = rz_str_dup(cc);
+	if (cc && !new_cc) {
+		return false;
+	}
+	free(callable->cc);
+	callable->cc = new_cc;
 	return true;
 }
 
