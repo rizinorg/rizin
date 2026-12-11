@@ -95,11 +95,11 @@ commands:
           - text: "pch @e:cfg.bigendian=<true|false>"
             comment: "Change endianness for pch, pcw and pcd commands"
           - text: "pc @! <n>"
-            comment: "Change the N of bytes (i.e. block size)."
+            comment: "Temporarily set the block size. An omitted length defaults to the block size."
       - name: Example of usages
         entries:
-          - text: "pch @! 64 @e:cfg.bigendian=true"
-            comment: "Generate a C 32 bits array in big endian format, using 64 bytes"
+          - text: "pch 64 @e:cfg.bigendian=true"
+            comment: "Generate a C array from 64 bytes interpreted as big-endian 16-bit values"
           - text: "pcp 1024"
             comment: "Generate a Python byte array of size 1024"
           - text: "pcj 10"
@@ -113,17 +113,26 @@ commands:
             type: RZ_CMD_ARG_TYPE_RZNUM
             optional: true
       - name: pch
-        summary: Generate a C/C++ 16 bits array.
+        summary: Generate a C/C++ array of 16-bit values.
         cname: cmd_print_byte_array_c_cpp_half_word
-        args: []
+        args:
+          - name: len
+            type: RZ_CMD_ARG_TYPE_RZNUM
+            optional: true
       - name: pcw
-        summary: Generate a C/C++ 32 bits array.
+        summary: Generate a C/C++ array of 32-bit values.
         cname: cmd_print_byte_array_c_cpp_word
-        args: []
+        args:
+          - name: len
+            type: RZ_CMD_ARG_TYPE_RZNUM
+            optional: true
       - name: pcd
-        summary: Generate a C/C++ 64 bits array.
+        summary: Generate a C/C++ array of 64-bit values.
         cname: cmd_print_byte_array_c_cpp_double_word
-        args: []
+        args:
+          - name: len
+            type: RZ_CMD_ARG_TYPE_RZNUM
+            optional: true
       - name: pca
         summary: Generate a byte array in GAS assembly.
         cname: cmd_print_byte_array_asm

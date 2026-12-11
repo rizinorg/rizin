@@ -729,6 +729,9 @@ static const RzCmdDescArg esil_of_assembly_args[2];
 static const RzCmdDescArg assembly_of_hex_args[2];
 static const RzCmdDescArg esil_of_hex_args[2];
 static const RzCmdDescArg cmd_print_byte_array_c_cpp_bytes_args[2];
+static const RzCmdDescArg cmd_print_byte_array_c_cpp_half_word_args[2];
+static const RzCmdDescArg cmd_print_byte_array_c_cpp_word_args[2];
+static const RzCmdDescArg cmd_print_byte_array_c_cpp_double_word_args[2];
 static const RzCmdDescArg cmd_print_byte_array_asm_args[2];
 static const RzCmdDescArg cmd_print_byte_array_with_inst_args[2];
 static const RzCmdDescArg cmd_print_byte_array_bash_args[2];
@@ -15686,12 +15689,12 @@ static const RzCmdDescHelp esil_of_hex_help = {
 
 static const RzCmdDescDetailEntry cmd_print_byte_array_Useful_space_modifiers_detail_entries[] = {
 	{ .text = "pch @e:cfg.bigendian=<true|false>", .arg_str = NULL, .comment = "Change endianness for pch, pcw and pcd commands" },
-	{ .text = "pc @! <n>", .arg_str = NULL, .comment = "Change the N of bytes (i.e. block size)." },
+	{ .text = "pc @! <n>", .arg_str = NULL, .comment = "Temporarily set the block size. An omitted length defaults to the block size." },
 	{ 0 },
 };
 
 static const RzCmdDescDetailEntry cmd_print_byte_array_Example_space_of_space_usages_detail_entries[] = {
-	{ .text = "pch @! 64 @e:cfg.bigendian=true", .arg_str = NULL, .comment = "Generate a C 32 bits array in big endian format, using 64 bytes" },
+	{ .text = "pch 64 @e:cfg.bigendian=true", .arg_str = NULL, .comment = "Generate a C array from 64 bytes interpreted as big-endian 16-bit values" },
 	{ .text = "pcp 1024", .arg_str = NULL, .comment = "Generate a Python byte array of size 1024" },
 	{ .text = "pcj 10", .arg_str = NULL, .comment = "Generate a JSON bytes array of size 10" },
 	{ 0 },
@@ -15721,26 +15724,47 @@ static const RzCmdDescHelp cmd_print_byte_array_c_cpp_bytes_help = {
 };
 
 static const RzCmdDescArg cmd_print_byte_array_c_cpp_half_word_args[] = {
+	{
+		.name = "len",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_print_byte_array_c_cpp_half_word_help = {
-	.summary = "Generate a C/C++ 16 bits array.",
+	.summary = "Generate a C/C++ array of 16-bit values.",
 	.args = cmd_print_byte_array_c_cpp_half_word_args,
 };
 
 static const RzCmdDescArg cmd_print_byte_array_c_cpp_word_args[] = {
+	{
+		.name = "len",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_print_byte_array_c_cpp_word_help = {
-	.summary = "Generate a C/C++ 32 bits array.",
+	.summary = "Generate a C/C++ array of 32-bit values.",
 	.args = cmd_print_byte_array_c_cpp_word_args,
 };
 
 static const RzCmdDescArg cmd_print_byte_array_c_cpp_double_word_args[] = {
+	{
+		.name = "len",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_print_byte_array_c_cpp_double_word_help = {
-	.summary = "Generate a C/C++ 64 bits array.",
+	.summary = "Generate a C/C++ array of 64-bit values.",
 	.args = cmd_print_byte_array_c_cpp_double_word_args,
 };
 
