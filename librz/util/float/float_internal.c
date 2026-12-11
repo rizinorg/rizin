@@ -460,7 +460,7 @@ static RZ_OWN RzFloat *round_float_bv_new(bool sign, st32 exp, RzBitVector *sig,
 	}
 
 	// pack to float
-	ret = RZ_NEW0(RzFloat);
+	ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzFloat));
 	if (!ret) {
 		rz_bv_free(exp_bv);
 		rz_bv_free(rounded_sig);

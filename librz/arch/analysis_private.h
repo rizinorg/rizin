@@ -7,6 +7,7 @@
 
 #include <rz_analysis.h>
 #include <rz_util.h>
+#include <rz_util/rz_alloc_i.h>
 #include <rz_arch.h>
 #include <rz_lib.h>
 #include <rz_list.h>
@@ -54,6 +55,7 @@ struct rz_analysis_t {
 	RzEsilConfig esil_config; ///< Esil configuration.
 	RzAnalysisEsil *esil;
 	RzAnalysisILVM *il_vm; ///< user-faced VM, NEVER use this for any analysis passes!
+	RzAlloc *il_alloc; ///< arena (MM mode) backing RzAnalysisOp::il_op allocations made during rz_analysis_op()
 	RzAnalysisPlugin *cur;
 	RzInterval limit; // analysis.from, analysis.to
 	HtSP /*<RzAnalysisPlugin *>*/ *plugins;

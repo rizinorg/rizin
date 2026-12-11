@@ -9,6 +9,7 @@
  */
 #include <rz_il/definitions/float.h>
 #include <rz_il/rz_il_opcodes.h>
+#include <rz_util/rz_alloc_i.h>
 
 /**
  * create a float by specifying `format` and `bitv`
@@ -26,14 +27,14 @@ RZ_API RZ_OWN RzFloat *rz_il_float_new(RZ_NONNULL RzFloatFormat format, RZ_NONNU
 		return NULL;
 	}
 
-	RzFloat *f = RZ_NEW0(RzFloat);
+	RzFloat *f = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzFloat));
 	if (!f) {
 		return NULL;
 	}
 
 	RzBitVector *dup_bv = rz_bv_dup(bv);
 	if (!dup_bv) {
-		free(f);
+		rz_alloc_free(f);
 		return NULL;
 	}
 

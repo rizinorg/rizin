@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_analysis.h>
+#include <rz_util/rz_alloc_i.h>
 #include "tricore.inc"
 
 #include "tricore_il.h"
@@ -497,7 +498,7 @@ static RzAnalysisLiftedILOp ST_MB(RzILOpPure *dst, size_t n, ...) {
 	va_start(args, n);
 
 	RzILOpEffect *root = NULL;
-	RzILOpEffect *eff = RZ_NEW0(RzILOpEffect);
+	RzILOpEffect *eff = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
 	if (!eff) {
 		goto err;
 	}
@@ -517,7 +518,7 @@ static RzAnalysisLiftedILOp ST_MB(RzILOpPure *dst, size_t n, ...) {
 			eff->op.seq.y = act;
 			break;
 		}
-		RzILOpEffect *seq = RZ_NEW0(RzILOpEffect);
+		RzILOpEffect *seq = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
 		if (!seq) {
 			rz_il_op_effect_free(act);
 			goto err;
@@ -553,7 +554,7 @@ static RzAnalysisLiftedILOp SETG_MB(const char *fst, size_t n, ...) {
 	if (index + n >= RZ_ARRAY_SIZE(TriCoreREGs)) {
 		goto err;
 	}
-	eff = RZ_NEW0(RzILOpEffect);
+	eff = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
 	if (!eff) {
 		goto err;
 	}
@@ -575,7 +576,7 @@ static RzAnalysisLiftedILOp SETG_MB(const char *fst, size_t n, ...) {
 			eff->op.seq.y = act;
 			break;
 		}
-		RzILOpEffect *seq = RZ_NEW0(RzILOpEffect);
+		RzILOpEffect *seq = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
 		if (!seq) {
 			rz_il_op_effect_free(act);
 			goto err;
@@ -869,13 +870,10 @@ static RzAnalysisLiftedILOp f_cons_(RzILOpEffect *x, RzILOpEffect *y) {
 		last = last->op.seq.y;
 	}
 	if (last->op.seq.y) {
-		RzILOpEffect *seq = RZ_NEW0(RzILOpEffect);
+		RzILOpEffect *seq = rz_il_op_new_seq(last->op.seq.y, y);
 		if (!seq) {
 			goto err;
 		}
-		seq->code = RZ_IL_OP_SEQ;
-		seq->op.seq.x = last->op.seq.y;
-		seq->op.seq.y = y;
 		last->op.seq.y = seq;
 	} else {
 		last->op.seq.y = y;
