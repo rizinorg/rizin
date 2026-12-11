@@ -111,7 +111,8 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 		rioqnx = rz_io_desc_new(io, &rz_io_plugin_qnx, file, rw, qnx);
 		return rioqnx;
 	}
-	eprintf("qnx.io.open: Cannot connect to host.\n");
+	RZ_LOG_ERROR("qnx.io.open: Cannot connect to host.\n");
+	qnxr_cleanup(&qnx->desc);
 	free(qnx);
 	return NULL;
 }

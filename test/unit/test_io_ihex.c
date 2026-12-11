@@ -332,12 +332,49 @@ bool test_rz_io_ihex_resize_smaller(void) {
 	mu_end;
 }
 
+static bool test_rz_io_ihex_titxt_gzip_sparse_guards(void) {
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+
+	// 1. ihex unknown record type (>= 6) must fail instead of looping forever.
+	char *ihex_path = rz_file_temp("ihex_bad");
+	mu_assert_notnull(ihex_path, "temp ihex");
+	mu_assert_true(rz_file_dump(ihex_path, (const ut8 *)":00000006\n", 10, false), "dump bad ihex");
+	char *ihex_uri = rz_str_newf("ihex://%s", ihex_path);
+	mu_assert_null(rz_io_open_nomap(io, ihex_uri, RZ_PERM_R, 0), "unknown ihex record type rejected");
+	free(ihex_uri);
+	rz_file_rm(ihex_path);
+	free(ihex_path);
+
+	// 2. titxt section missing EOF marker ('q') must fail instead of looping forever.
+	char *titxt_path = rz_file_temp("titxt_bad");
+	mu_assert_notnull(titxt_path, "temp titxt");
+	mu_assert_true(rz_file_dump(titxt_path, (const ut8 *)"@1000\n", 6, false), "dump bad titxt");
+	char *titxt_uri = rz_str_newf("titxt://%s", titxt_path);
+	mu_assert_null(rz_io_open_nomap(io, titxt_uri, RZ_PERM_R, 0), "unterminated titxt rejected");
+	free(titxt_uri);
+	rz_file_rm(titxt_path);
+	free(titxt_path);
+
+	// 3. gzip:// empty path must not over-read pathname + 9.
+	mu_assert_null(rz_io_open_nomap(io, "gzip://", RZ_PERM_R, 0), "empty gzip URI rejected");
+
+	// 4. sparse:// close must free its RzBuffer cleanly without leaking.
+	RzIODesc *sp = rz_io_open_nomap(io, "sparse://64", RZ_PERM_RW, 0);
+	mu_assert_notnull(sp, "open sparse://64");
+	rz_io_desc_close(sp);
+
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_ihex_read);
 	mu_run_test(test_rz_io_ihex_write);
 	mu_run_test(test_rz_io_ihex_write_large);
 	mu_run_test(test_rz_io_ihex_resize_bigger);
 	mu_run_test(test_rz_io_ihex_resize_smaller);
+	mu_run_test(test_rz_io_ihex_titxt_gzip_sparse_guards);
 	return tests_passed != tests_run;
 }
 

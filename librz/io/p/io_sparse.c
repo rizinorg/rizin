@@ -56,7 +56,8 @@ static int __close(RzIODesc *fd) {
 		return -1;
 	}
 	riom = fd->data;
-	RZ_FREE(riom->buf);
+	rz_buf_free(riom->buf);
+	riom->buf = NULL;
 	RZ_FREE(fd->data);
 	return 0;
 }

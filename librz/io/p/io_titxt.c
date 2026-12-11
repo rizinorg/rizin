@@ -200,11 +200,13 @@ static bool titxt_parse_section(const char **str, RzBuffer *buf) {
 		// Terminate if we've reached end of section
 		if (end_of_section) {
 			*str = p;
-			break;
+			return true;
 		}
 	}
 
-	return true;
+	*str = p;
+	RZ_LOG_ERROR("titxt:parse_section(): unexpected end of file without EOF marker\n");
+	return false;
 }
 
 static void titxt_get_line_and_column(const char *str, size_t max_chars, int *line, int *column) {

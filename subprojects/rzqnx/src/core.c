@@ -136,36 +136,50 @@ int qnxr_set_architecture(libqnxr_t *g, ut8 architecture) {
 }
 
 int qnxr_cleanup(libqnxr_t *g) {
-	if (!g)
+	if (!g) {
 		return -1;
-	free(g->send_buff);
+	}
+	rz_socket_free(g->sock);
+	g->sock = NULL;
+	RZ_FREE(g->send_buff);
 	g->send_len = 0;
-	free(g->read_buff);
+	RZ_FREE(g->read_buff);
 	return 0;
 }
 
 int qnxr_connect(libqnxr_t *g, const char *host, int port) {
 	char tmp[255];
 	int ret;
-	if (!g || !host || g->connected)
+	if (!g || !host || g->connected) {
 		return -1;
+	}
 
 	g->data_len = 0;
 	g->read_len = 0;
 	g->read_ptr = 0;
+	rz_socket_free(g->sock);
 	g->sock = rz_socket_new(0);
+	if (!g->sock) {
+		return -1;
+	}
 	g->connected = 0;
 	g->mid = 0;
 
-	memmove(g->host, host, strlen(host) + 1);
+	rz_str_ncpy(g->host, host, sizeof(g->host));
 	g->port = port;
 
 	ret = snprintf(tmp, sizeof(tmp) - 1, "%d", port);
-	if (!ret)
+	if (ret <= 0) {
+		rz_socket_free(g->sock);
+		g->sock = NULL;
 		return -1;
+	}
 	ret = rz_socket_connect_tcp(g->sock, host, tmp, 200);
-	if (!ret)
+	if (!ret) {
+		rz_socket_free(g->sock);
+		g->sock = NULL;
 		return -1;
+	}
 	g->connected = 1;
 
 	qnxr_send_ch_reset(g);
