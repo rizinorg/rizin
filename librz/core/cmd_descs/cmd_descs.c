@@ -1944,6 +1944,7 @@ static const RzCmdDescDetailEntry cmd_search_cryptographic_material_Types_detail
 	{ .text = "ecc", .arg_str = NULL, .comment = "Searches for DER/BER encoded ECC keys (see RFC 5915)." },
 	{ .text = "safecurves", .arg_str = NULL, .comment = "Searches for DER/BER encoded SafeCurves keys (see RFC 8410)." },
 	{ .text = "x509", .arg_str = NULL, .comment = "Searches for DER/BER encoded X.509 certificates." },
+	{ .text = "pgp", .arg_str = NULL, .comment = "Searches for PGP public and secret keys and subkeys, binary or ASCII armored (see RFC 9580)." },
 	{ .text = "constants", .arg_str = NULL, .comment = "Searches for known cryptographic constants (elliptic curve orders, S-boxes, hash tables)." },
 	{ 0 },
 };
@@ -1951,7 +1952,7 @@ static const RzCmdDescDetail cmd_search_cryptographic_material_details[] = {
 	{ .name = "Types", .entries = cmd_search_cryptographic_material_Types_detail_entries },
 	{ 0 },
 };
-static const char *cmd_search_cryptographic_material_type_choices[] = { "all", "aes128", "aes192", "aes256", "sm4be", "sm4le", "rsa", "ecc", "safecurves", "x509", "constants", NULL };
+static const char *cmd_search_cryptographic_material_type_choices[] = { "all", "aes128", "aes192", "aes256", "sm4be", "sm4le", "rsa", "ecc", "safecurves", "x509", "pgp", "constants", NULL };
 static const RzCmdDescArg cmd_search_cryptographic_material_args[] = {
 	{
 		.name = "type",
