@@ -93,6 +93,15 @@ static RzBinNXOObj *nso_new(RzBuffer *buf) {
 		free(bin);
 		return NULL;
 	}
+	bin->methods_vec = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	bin->imports_vec = rz_pvector_new((RzPVectorFree)rz_bin_import_free);
+	if (!bin->methods_vec || !bin->imports_vec) {
+		rz_pvector_free(bin->methods_vec);
+		rz_pvector_free(bin->imports_vec);
+		free(bin->header);
+		free(bin);
+		return NULL;
+	}
 	return bin;
 }
 
@@ -100,6 +109,8 @@ static void nso_free(RzBinNXOObj *bin) {
 	if (!bin) {
 		return;
 	}
+	rz_pvector_free(bin->methods_vec);
+	rz_pvector_free(bin->imports_vec);
 	rz_buf_free(bin->decompressed);
 	free(bin->header);
 	free(bin);
@@ -130,13 +141,16 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 	}
 	ut8 *tmp = NULL;
 	NSOHeader *hdr = bin->header;
-	if (hdr->ro_memoffset >= rz_buf_size(buf)) {
-		RZ_LOG_ERROR("NSO file smaller than ro section offset\n");
+	ut64 bufsz = rz_buf_size(buf);
+	if (hdr->text_memoffset > hdr->ro_memoffset ||
+		hdr->ro_memoffset > hdr->data_memoffset ||
+		hdr->data_memoffset > bufsz) {
+		RZ_LOG_ERROR("Invalid NSO section offsets\n");
 		goto another_castle;
 	}
-	ut64 total_size = hdr->text_size + hdr->ro_size + hdr->data_size;
-	if (total_size < hdr->text_size) {
-		// Prevent integer overflow
+	ut64 total_size = (ut64)hdr->text_size + (ut64)hdr->ro_size + (ut64)hdr->data_size;
+	if (!total_size || total_size > (ut64)SIZE_MAX) {
+		// Prevent zero-size allocation or overflow
 		goto another_castle;
 	}
 	tmp = RZ_NEWS0(ut8, total_size);
@@ -154,7 +168,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 		RZ_LOG_ERROR("Failed to decompress NSO ro section\n");
 		goto another_castle;
 	}
-	if (!decompress(buf, hdr->data_memoffset, rz_buf_size(buf) - hdr->data_memoffset, tmp + hdr->text_size + hdr->ro_size, hdr->data_size)) {
+	if (!decompress(buf, hdr->data_memoffset, bufsz - hdr->data_memoffset, tmp + hdr->text_size + hdr->ro_size, hdr->data_size)) {
 		RZ_LOG_ERROR("Failed to decompress NSO data section\n");
 		goto another_castle;
 	}
@@ -162,6 +176,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 	if (!bin->decompressed) {
 		goto another_castle;
 	}
+	tmp = NULL;
 
 	/* Load unpacked binary */
 	ut32 modoff;

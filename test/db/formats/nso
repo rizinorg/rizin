@@ -44,3 +44,17 @@ data
 00000000000000000000000000000000e044000000000000000000000000000000000000000000000000000000000000
 EOF
 RUN
+
+NAME=nso overflowing total section size rejected cleanly
+FILE=bins/nso/application.nso
+CMDS=<<EOF
+e io.pcache.write=true
+wv4 0xffff0000 @ 0x18
+wv4 0x00010010 @ 0x28
+oba 0
+echo ok
+EOF
+EXPECT=<<EOF
+ok
+EOF
+RUN
