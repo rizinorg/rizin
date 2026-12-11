@@ -720,3 +720,39 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm dcpu16 truncated non-basic opcode no OOB
+TOOL=rz-asm
+ARGS=-a dcpu16 -d
+FILE=2000
+EXPECT=<<EOF
+invalid
+EOF
+RUN
+
+NAME=rz-asm dcpu16 overlong line no stack overflow
+TOOL=rz-asm
+ARGS=-a dcpu16
+FILE=set a, 0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+EXPECT=<<EOF
+0180
+EOF
+RUN
+
+NAME=rz-asm sh overlong line does not loop infinitely
+TOOL=rz-asm
+ARGS=-a sh
+FILE=nop                                                                                                                                                                                                                                                                                                 
+EXPECT=<<EOF
+0900
+EOF
+RUN
+
+NAME=rz-asm propeller waitpeq opcode no NULL deref
+TOOL=rz-asm
+ARGS=-a propeller -d
+FILE=f03c0000
+EXPECT=<<EOF
+waitpeq 0x0, 0x0
+EOF
+RUN

@@ -10,8 +10,11 @@
 
 static int propeller_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	rz_return_val_if_fail(a && op && buf && len >= 4, -1);
-	struct propeller_cmd cmd;
+	struct propeller_cmd cmd = { 0 };
 	int ret = propeller_decode_command(buf, &cmd);
+	if (ret < 0) {
+		return -1;
+	}
 	if (cmd.prefix[0] && cmd.operands[0]) {
 		rz_asm_op_setf_asm(op, "%s %s %s", cmd.prefix, cmd.instr, cmd.operands);
 	} else if (cmd.operands[0]) {

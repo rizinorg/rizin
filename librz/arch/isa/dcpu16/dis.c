@@ -123,8 +123,12 @@ static int instrGet(ut16 in, op *o, ut16 a, ut16 b) {
 }
 
 static int instrGetCycles(const op *o) {
-	if (o->code.opcode == 0)
+	if (o->code.opcode == 0) {
+		if (o->n.opcode >= sizeof(opCycleB) / sizeof(opCycleB[0])) {
+			return 0;
+		}
 		return opCycleB[o->n.opcode] + needWord(o->n.a_type);
+	}
 	return opCycle[o->b.opcode] + needWord(o->b.a_type) + needWord(o->b.b_type);
 }
 
@@ -132,7 +136,20 @@ int dcpu16_disasm(char *out, size_t size_out, const ut16 *inp, int len, int *cos
 	op o;
 	memset(&o, 0, sizeof(o));
 
-	int delta = instrGet(inp[0], &o, inp[1], inp[2]);
+	if (len < 2) {
+		return 0;
+	}
+	ut16 w0 = inp[0];
+	ut16 w1 = len >= 4 ? inp[1] : 0;
+	ut16 w2 = len >= 6 ? inp[2] : 0;
+	int delta = instrGet(w0, &o, w1, w2);
+	if ((delta << 1) > len) {
+		strncpy(out, "invalid", size_out);
+		if (size_out > 0) {
+			out[size_out - 1] = 0;
+		}
+		return 2;
+	}
 	if (cost) {
 		*cost = instrGetCycles(&o) + ((o.b.opcode >= 0xc) ? 1 : 0);
 	}
