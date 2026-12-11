@@ -1394,6 +1394,64 @@ static int test_json_eq() {
 	mu_end;
 }
 
+static int test_json_eq_values() {
+	static const struct {
+		const char *a;
+		const char *b;
+		bool eq;
+	} cases[] = {
+		{ "{\"a\":1,\"b\":[1,{\"c\":2,\"d\":3}]}", "{\"b\":[1,{\"d\":3,\"c\":2}],\"a\":1}", true },
+		{ "[1,2]", "[2,1]", false },
+		{ "{\"a\":1}", "{\"b\":1}", false },
+		{ "{\"a\":1}", "{\"a\":1,\"b\":2}", false },
+		{ "{\"a\":1,\"b\":2}", "{\"a\":1}", false },
+		{ "{\"a\":1,\"a\":2}", "{\"a\":1,\"a\":2}", true },
+		{ "{\"b\":0,\"a\":1,\"a\":2}", "{\"a\":1,\"b\":0,\"a\":2}", true },
+		{ "{\"a\":1,\"a\":2}", "{\"a\":2,\"a\":1}", false },
+		{ "{\"a\":1,\"a\":1}", "{\"a\":1,\"a\":2}", false },
+		{ "{\"a\":1,\"a\":2}", "{\"a\":1,\"a\":1}", false },
+		{ "-1", "18446744073709551615", false },
+		{ "18446744073709551615", "-1", false },
+		{ "-1", "-1", true },
+		{ "0", "-0", true },
+		{ "1", "1.0", true },
+		{ "1.0", "1", true },
+		{ "-1", "-1.0", true },
+		{ "1", "1.5", false },
+		{ "9007199254740993", "9007199254740992.0", false },
+		{ "9223372036854775808", "9223372036854775808.0", true },
+		{ "-9223372036854775808", "-9223372036854775808.0", true },
+		{ "18446744073709551615", "18446744073709551616.0", false },
+		{ "1e-10", "2e-10", false },
+		{ "1.0", "1.00000001", false },
+		{ "0.1", "0.10", true },
+		{ "0.0", "-0.0", true },
+		{ "true", "1", false },
+		{ "null", "0", false },
+		{ "\"1\"", "1", false },
+		{ "[]", "{}", false },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		char msg[256];
+		snprintf(msg, sizeof(msg), "%s %s %s", cases[i].a, cases[i].eq ? "==" : "!=", cases[i].b);
+		mu_assert(msg, rz_json_string_eq(cases[i].a, cases[i].b) == cases[i].eq);
+	}
+
+	// the keys of the values compared are not part of them
+	char text[] = "{\"x\":\"v\",\"y\":\"v\",\"z\":\"w\"}";
+	char value[] = "\"v\"";
+	RzJson *json = rz_json_parse(text);
+	RzJson *v = rz_json_parse(value);
+	mu_assert_notnull(json, "parse");
+	mu_assert_notnull(v, "parse");
+	mu_assert_true(rz_json_eq(rz_json_get(json, "x"), rz_json_get(json, "y")), "members of other keys");
+	mu_assert_true(rz_json_eq(rz_json_get(json, "x"), v), "member and value");
+	mu_assert_false(rz_json_eq(rz_json_get(json, "x"), rz_json_get(json, "z")), "other values");
+	rz_json_free(json);
+	rz_json_free(v);
+	mu_end;
+}
+
 static int test_json_get_key() {
 	char text[] = "{\"ab\":1,\"a\":2,\"\":3,\"abc\":{\"ab\":4,\"a\":5}}";
 	RzJson *json = rz_json_parse(text);
@@ -1623,6 +1681,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_float_range);
 	mu_run_test(test_json_overflow_rounding);
 	mu_run_test(test_json_eq);
+	mu_run_test(test_json_eq_values);
 	mu_run_test(test_json_get_key);
 	mu_run_test(test_json_get_no_members);
 	mu_run_test(test_json_as_string_int);

@@ -711,41 +711,111 @@ RZ_API RZ_OWN char *rz_json_as_string(const RzJson *json, bool with_key) {
 	return pj_drain(pj);
 }
 
+static bool json_value_eq(const RzJson *a, const RzJson *b);
+
+// u_value and s_value share their bits, dbl_value tells the sign
+static inline bool json_int_negative(const RzJson *json) {
+	return json->num.dbl_value < 0;
+}
+
+static bool json_int_eq(const RzJson *a, const RzJson *b) {
+	return json_int_negative(a) == json_int_negative(b) && a->num.u_value == b->num.u_value;
+}
+
+// Exact, since converting either way can round: the double 2^53 is not 2^53 + 1.
+static bool json_int_eq_double(const RzJson *integer, double d) {
+	if (d != floor(d)) {
+		return false;
+	}
+	if (json_int_negative(integer)) {
+		return d < 0 && d >= -9223372036854775808.0 && (st64)d == integer->num.s_value;
+	}
+	return d >= 0 && d < 18446744073709551616.0 && (ut64)d == integer->num.u_value;
+}
+
+static const RzJson *json_member_nth(const RzJson *json, const char *key, size_t n) {
+	for (const RzJson *js = json->children.first; js; js = js->next) {
+		if (RZ_STR_EQ(js->key, key) && !n--) {
+			return js;
+		}
+	}
+	return NULL;
+}
+
+static bool json_object_eq(const RzJson *a, const RzJson *b) {
+	if (a->children.count != b->children.count) {
+		return false;
+	}
+	const RzJson *x = a->children.first;
+	const RzJson *y = b->children.first;
+	// the members are usually in the same order
+	for (; x && y && RZ_STR_EQ(x->key, y->key); x = x->next, y = y->next) {
+		if (!json_value_eq(x, y)) {
+			return false;
+		}
+	}
+	// the nth member with a key matches the nth one with it, as there can be several
+	for (; x; x = x->next) {
+		size_t n = 0;
+		for (const RzJson *prev = a->children.first; prev != x; prev = prev->next) {
+			n += RZ_STR_EQ(prev->key, x->key);
+		}
+		y = json_member_nth(b, x->key, n);
+		if (!y || !json_value_eq(x, y)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool json_array_eq(const RzJson *a, const RzJson *b) {
+	const RzJson *x = a->children.first;
+	const RzJson *y = b->children.first;
+	for (; x && y; x = x->next, y = y->next) {
+		if (!json_value_eq(x, y)) {
+			return false;
+		}
+	}
+	return !x && !y;
+}
+
+static bool json_value_eq(const RzJson *a, const RzJson *b) {
+	if (a->type == RZ_JSON_INTEGER && b->type == RZ_JSON_DOUBLE) {
+		return json_int_eq_double(a, b->num.dbl_value);
+	}
+	if (a->type == RZ_JSON_DOUBLE && b->type == RZ_JSON_INTEGER) {
+		return json_int_eq_double(b, a->num.dbl_value);
+	}
+	if (a->type != b->type) {
+		return false;
+	}
+	switch (a->type) {
+	case RZ_JSON_NULL: return true;
+	case RZ_JSON_OBJECT: return json_object_eq(a, b);
+	case RZ_JSON_ARRAY: return json_array_eq(a, b);
+	case RZ_JSON_STRING: return RZ_STR_EQ(a->str_value, b->str_value);
+	case RZ_JSON_INTEGER: return json_int_eq(a, b);
+	case RZ_JSON_DOUBLE: return a->num.dbl_value == b->num.dbl_value;
+	case RZ_JSON_BOOLEAN: return a->num.u_value == b->num.u_value;
+	default: break;
+	}
+	return false;
+}
+
 /**
- * \brief Check if two RzJson objects are equal
+ * \brief Check if two JSON values are equal
+ *
+ * The keys that \p a and \p b have as members are not part of their values. Members of
+ * objects match by key in any order, those of a repeated key in their order. Numbers
+ * are equal if their values are, as 1 and 1.0.
+ *
  * \param a the first RzJson object
  * \param b the second RzJson object
  * \return true if the objects are equal, false otherwise
  */
 RZ_API bool rz_json_eq(RZ_NONNULL RZ_BORROW const RzJson *a, RZ_NONNULL RZ_BORROW const RzJson *b) {
 	rz_return_val_if_fail(a && b, false);
-	if (a->type != b->type) {
-		return false;
-	}
-	if (a->key && b->key && RZ_STR_NE(a->key, b->key)) {
-		return false;
-	}
-	switch (a->type) {
-	case RZ_JSON_NULL: return true;
-	case RZ_JSON_OBJECT:
-	case RZ_JSON_ARRAY: {
-		RzJson *a_child, *b_child;
-		for (a_child = a->children.first, b_child = b->children.first;
-			a_child && b_child;
-			a_child = a_child->next, b_child = b_child->next) {
-			if (!rz_json_eq(a_child, b_child)) {
-				return false;
-			}
-		}
-		return !a_child && !b_child;
-	}
-	case RZ_JSON_STRING: return RZ_STR_EQ(a->str_value, b->str_value);
-	case RZ_JSON_INTEGER: return a->num.u_value == b->num.u_value;
-	case RZ_JSON_DOUBLE: return fabs(a->num.dbl_value - b->num.dbl_value) < FLT_EPSILON;
-	case RZ_JSON_BOOLEAN: return a->num.u_value == b->num.u_value;
-	default: break;
-	}
-	return false;
+	return json_value_eq(a, b);
 }
 
 /**
