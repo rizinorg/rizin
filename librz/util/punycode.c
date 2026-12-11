@@ -194,8 +194,11 @@ RZ_API char *rz_punycode_encode(const ut8 *src, int srclen, int *dstlen) {
 	}
 
 	len = utf32len(actualsrc);
-
-	dst = calloc(2 * len + 10, 1);
+	if ((size_t)len > (SIZE_MAX - 16) / 11) {
+		free(actualsrc);
+		return NULL;
+	}
+	dst = calloc((size_t)len * 11 + 16, 1);
 	if (!dst) {
 		free(actualsrc);
 		return NULL;
@@ -295,6 +298,10 @@ RZ_API char *rz_punycode_decode(const char *src, int srclen, int *dstlen) {
 		org_i = i;
 
 		for (w = 1, k = BASE;; k += BASE) {
+			if (si >= (ut32)srclen) {
+				free(dst);
+				return NULL;
+			}
 			digit = decode_digit(src[si++]);
 
 			if (digit == UT32_MAX) {
