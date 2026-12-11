@@ -582,9 +582,16 @@ RZ_API RZ_OWN void *rz_vector_take_array(RZ_BORROW RzVector *vec) {
  */
 #define RZ_VECTOR_SORT_CUTOFF 16
 
-static inline bool vector_elem_less(const void *x, const void *y, RzVectorComparator cmp, bool reverse, void *user) {
+static inline int vector_elem_cmp(const void *x, const void *y, RzVectorComparator cmp, bool reverse, void *user) {
 	int c = cmp(x, y, user);
-	return (c < 0 && !reverse) || (c > 0 && reverse);
+	if (reverse) {
+		return (c < 0) - (c > 0);
+	}
+	return c;
+}
+
+static inline bool vector_elem_less(const void *x, const void *y, RzVectorComparator cmp, bool reverse, void *user) {
+	return vector_elem_cmp(x, y, cmp, reverse, user) < 0;
 }
 
 static inline void vector_swap_elems(void *x, void *y, size_t elem_size, void *t) {
@@ -594,6 +601,40 @@ static inline void vector_swap_elems(void *x, void *y, size_t elem_size, void *t
 	memcpy(t, x, elem_size);
 	memcpy(x, y, elem_size);
 	memcpy(y, t, elem_size);
+}
+
+static size_t sort_depth_limit(size_t n) {
+	size_t limit = 0;
+	while (n > 1) {
+		n >>= 1;
+		limit++;
+	}
+	return limit * 2;
+}
+
+static void vector_sift_down(void *a, size_t elem_size, size_t start, size_t end, RzVectorComparator cmp, bool reverse, void *user, void *t) {
+	size_t root = start;
+	while (root * 2 + 1 < end) {
+		size_t child = root * 2 + 1;
+		if (child + 1 < end && vector_elem_less(VEC_INDEX(a, child), VEC_INDEX(a, child + 1), cmp, reverse, user)) {
+			child++;
+		}
+		if (!vector_elem_less(VEC_INDEX(a, root), VEC_INDEX(a, child), cmp, reverse, user)) {
+			return;
+		}
+		vector_swap_elems(VEC_INDEX(a, root), VEC_INDEX(a, child), elem_size, t);
+		root = child;
+	}
+}
+
+static void vector_heap_sort(void *a, size_t elem_size, size_t len, RzVectorComparator cmp, bool reverse, void *user, void *t) {
+	for (size_t i = len / 2; i > 0; i--) {
+		vector_sift_down(a, elem_size, i - 1, len, cmp, reverse, user, t);
+	}
+	for (size_t end = len; end > 1; end--) {
+		vector_swap_elems(VEC_INDEX(a, 0), VEC_INDEX(a, end - 1), elem_size, t);
+		vector_sift_down(a, elem_size, 0, end - 1, cmp, reverse, user, t);
+	}
 }
 
 static void vector_insertion_sort(void *a, size_t elem_size, size_t len, RzVectorComparator cmp, bool reverse, void *user, void *t) {
@@ -611,15 +652,20 @@ static void vector_insertion_sort(void *a, size_t elem_size, size_t len, RzVecto
 	}
 }
 
-// Recursive quicksort. \p t and \p pivot are caller-provided scratch buffers of
-// elem_size bytes each; they are reused across the whole recursion so the sort
-// performs no per-call allocation.
-static void vector_quick_sort_rec(void *a, size_t elem_size, size_t len, RzVectorComparator cmp, bool reverse, void *user, void *t, void *pivot) {
+// 3-way introsort with median-of-three pivot selection, Dutch National Flag
+// partitioning (O(n) on duplicates), heapsort fallback (O(n log n) worst case),
+// and insertion sort for small partitions. \p t and \p pivot are caller-provided
+// scratch buffers of elem_size bytes reused across the whole recursion.
+static void vector_introsort_rec(void *a, size_t elem_size, size_t len, size_t depth_limit, RzVectorComparator cmp, bool reverse, void *user, void *t, void *pivot) {
 	while (len > RZ_VECTOR_SORT_CUTOFF) {
+		if (depth_limit == 0) {
+			vector_heap_sort(a, elem_size, len, cmp, reverse, user, t);
+			return;
+		}
+		depth_limit--;
+
 		// Median-of-three pivot selection: order a[0], a[len/2], a[len-1]
-		// so that the median of the three is at a[len/2]. This avoids the
-		// quadratic worst case for already sorted or reversed input without
-		// having to call rand() for every partition.
+		// so that the median of the three is at a[len/2].
 		size_t mid = len / 2;
 		void *first = VEC_INDEX(a, 0);
 		void *mmid = VEC_INDEX(a, mid);
@@ -634,30 +680,42 @@ static void vector_quick_sort_rec(void *a, size_t elem_size, size_t len, RzVecto
 			}
 		}
 		memcpy(pivot, mmid, elem_size);
-		// The element at len-1 is >= the pivot. Put it out of the way by
-		// moving it to the (now unused) median slot.
-		memcpy(mmid, last, elem_size);
+		vector_swap_elems(first, mmid, elem_size, t);
 
-		size_t j = 0;
-		for (size_t i = 0; i < len - 1; i++) {
-			if (vector_elem_less(VEC_INDEX(a, i), pivot, cmp, reverse, user)) {
-				vector_swap_elems(VEC_INDEX(a, i), VEC_INDEX(a, j), elem_size, t);
-				j++;
+		// 3-way partition: [0..lt) < pivot, [lt..gt] == pivot, (gt..len-1] > pivot.
+		// Pivot sits at index 0 so i starts at 1, avoiding self-comparison and gt underflow.
+		size_t lt = 0;
+		size_t i = 1;
+		size_t gt = len - 1;
+		while (i <= gt) {
+			int c = vector_elem_cmp(VEC_INDEX(a, i), pivot, cmp, reverse, user);
+			if (c < 0) {
+				vector_swap_elems(VEC_INDEX(a, lt), VEC_INDEX(a, i), elem_size, t);
+				lt++;
+				i++;
+			} else if (c > 0) {
+				vector_swap_elems(VEC_INDEX(a, i), VEC_INDEX(a, gt), elem_size, t);
+				gt--;
+			} else {
+				i++;
 			}
 		}
-		memcpy(VEC_INDEX(a, len - 1), VEC_INDEX(a, j), elem_size);
-		memcpy(VEC_INDEX(a, j), pivot, elem_size);
 
 		// Recurse into the smaller partition and iterate over the bigger one
 		// to limit the stack depth to O(log(n)).
-		size_t left_len = j;
-		size_t right_len = len - j - 1;
+		size_t left_len = lt;
+		size_t right_start = gt + 1;
+		size_t right_len = len - right_start;
 		if (left_len < right_len) {
-			vector_quick_sort_rec(a, elem_size, left_len, cmp, reverse, user, t, pivot);
-			a = VEC_INDEX(a, j + 1);
+			if (left_len > 1) {
+				vector_introsort_rec(a, elem_size, left_len, depth_limit, cmp, reverse, user, t, pivot);
+			}
+			a = VEC_INDEX(a, right_start);
 			len = right_len;
 		} else {
-			vector_quick_sort_rec(VEC_INDEX(a, j + 1), elem_size, right_len, cmp, reverse, user, t, pivot);
+			if (right_len > 1) {
+				vector_introsort_rec(VEC_INDEX(a, right_start), elem_size, right_len, depth_limit, cmp, reverse, user, t, pivot);
+			}
 			len = left_len;
 		}
 	}
@@ -690,7 +748,7 @@ static void vector_quick_sort(void *a, size_t elem_size, size_t len, RzVectorCom
 		return;
 	}
 
-	vector_quick_sort_rec(a, elem_size, len, cmp, reverse, user, t, pivot);
+	vector_introsort_rec(a, elem_size, len, sort_depth_limit(len), cmp, reverse, user, t, pivot);
 
 	if (t != (void *)t_buf) {
 		free(t);
@@ -1075,6 +1133,35 @@ RZ_API void *rz_pvector_pop_front(RzPVector *vec) {
  */
 #define RZ_PVECTOR_SORT_CUTOFF 16
 
+static void pvector_sift_down(void **a, size_t start, size_t end, RzPVectorComparator cmp, void *user) {
+	size_t root = start;
+	while (root * 2 + 1 < end) {
+		size_t child = root * 2 + 1;
+		if (child + 1 < end && cmp(a[child], a[child + 1], user) < 0) {
+			child++;
+		}
+		if (cmp(a[root], a[child], user) >= 0) {
+			return;
+		}
+		void *t = a[root];
+		a[root] = a[child];
+		a[child] = t;
+		root = child;
+	}
+}
+
+static void pvector_heap_sort(void **a, size_t n, RzPVectorComparator cmp, void *user) {
+	for (size_t i = n / 2; i > 0; i--) {
+		pvector_sift_down(a, i - 1, n, cmp, user);
+	}
+	for (size_t end = n; end > 1; end--) {
+		void *t = a[0];
+		a[0] = a[end - 1];
+		a[end - 1] = t;
+		pvector_sift_down(a, 0, end - 1, cmp, user);
+	}
+}
+
 static void pvector_insertion_sort(void **a, size_t len, RzPVectorComparator cmp, void *user) {
 	for (size_t i = 1; i < len; i++) {
 		void *v = a[i];
@@ -1087,12 +1174,16 @@ static void pvector_insertion_sort(void **a, size_t len, RzPVectorComparator cmp
 	}
 }
 
-static void pvector_quick_sort(void **a, size_t n, RzPVectorComparator cmp, void *user) {
+static void pvector_introsort_rec(void **a, size_t n, size_t depth_limit, RzPVectorComparator cmp, void *user) {
 	while (n > RZ_PVECTOR_SORT_CUTOFF) {
+		if (depth_limit == 0) {
+			pvector_heap_sort(a, n, cmp, user);
+			return;
+		}
+		depth_limit--;
+
 		// Median-of-three pivot selection: order a[0], a[n/2], a[n-1] so that
-		// the median of the three is at a[n/2]. This avoids the quadratic worst
-		// case for already sorted or reversed input without having to call
-		// rand() for every partition.
+		// the median of the three is at a[n/2].
 		size_t mid = n / 2;
 		if (cmp(a[mid], a[0], user) < 0) {
 			void *t = a[mid];
@@ -1110,31 +1201,48 @@ static void pvector_quick_sort(void **a, size_t n, RzPVectorComparator cmp, void
 			}
 		}
 		void *pivot = a[mid];
-		// The element at n-1 is >= the pivot. Put it out of the way by moving
-		// it to the (now unused) median slot.
-		a[mid] = a[n - 1];
+		a[mid] = a[0];
+		a[0] = pivot;
 
-		size_t j = 0;
-		for (size_t i = 0; i < n - 1; i++) {
-			if (cmp(a[i], pivot, user) < 0) {
+		// 3-way partition: [0..lt) < pivot, [lt..gt] == pivot, (gt..n-1] > pivot.
+		// Pivot sits at index 0 so i starts at 1, avoiding self-comparison and gt underflow.
+		size_t lt = 0;
+		size_t i = 1;
+		size_t gt = n - 1;
+		while (i <= gt) {
+			int c = cmp(a[i], pivot, user);
+			if (c < 0) {
+				void *t = a[lt];
+				a[lt] = a[i];
+				a[i] = t;
+				lt++;
+				i++;
+			} else if (c > 0) {
 				void *t = a[i];
-				a[i] = a[j];
-				a[j] = t;
-				j++;
+				a[i] = a[gt];
+				a[gt] = t;
+				gt--;
+			} else {
+				i++;
 			}
 		}
-		a[n - 1] = a[j];
-		a[j] = pivot;
 
 		// Recurse into the smaller partition and iterate over the bigger one
 		// to limit the stack depth to O(log(n)).
-		if (j < n - j - 1) {
-			pvector_quick_sort(a, j, cmp, user);
-			a += j + 1;
-			n = n - j - 1;
+		size_t left_len = lt;
+		size_t right_start = gt + 1;
+		size_t right_len = n - right_start;
+		if (left_len < right_len) {
+			if (left_len > 1) {
+				pvector_introsort_rec(a, left_len, depth_limit, cmp, user);
+			}
+			a += right_start;
+			n = right_len;
 		} else {
-			pvector_quick_sort(a + j + 1, n - j - 1, cmp, user);
-			n = j;
+			if (right_len > 1) {
+				pvector_introsort_rec(a + right_start, right_len, depth_limit, cmp, user);
+			}
+			n = left_len;
 		}
 	}
 	if (n > 1) {
@@ -1147,7 +1255,7 @@ RZ_API void rz_pvector_sort(RzPVector *vec, RzPVectorComparator cmp, void *user)
 	if (rz_pvector_empty(vec)) {
 		return;
 	}
-	pvector_quick_sort(vec->v.a, vec->v.len, cmp, user);
+	pvector_introsort_rec(vec->v.a, vec->v.len, sort_depth_limit(vec->v.len), cmp, user);
 }
 
 /**
