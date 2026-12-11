@@ -595,15 +595,19 @@ static int cr16_decode_slpr(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 		*cmd->instr = 0;
 	}
 
+	ut8 dreg = cr16_get_dstreg(c);
+	if (dreg >= RZ_ARRAY_SIZE(dedicated_regs) || !dedicated_regs[dreg]) {
+		return -1;
+	}
 	switch (c >> 9) {
 	case CR16_LPR:
 		snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1,
 			"%s,%s", cr16_regs_names[cr16_get_srcreg(c)],
-			dedicated_regs[cr16_get_dstreg(c)]);
+			dedicated_regs[dreg]);
 		break;
 	case CR16_SPR:
 		snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1,
-			"%s,%s", dedicated_regs[cr16_get_dstreg(c)],
+			"%s,%s", dedicated_regs[dreg],
 			cr16_regs_names[cr16_get_srcreg(c)]);
 		break;
 	}
@@ -695,8 +699,12 @@ static int cr16_decode_jmp(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 		if (((c >> 5) & 0xf) == 0xE) {
 			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "jump");
 		} else {
+			ut8 cond = cr16_get_dstreg(c);
+			if (cond >= RZ_ARRAY_SIZE(cr16_conds) || !cr16_conds[cond]) {
+				return -1;
+			}
 			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "j%s",
-				cr16_conds[cr16_get_dstreg(c)]);
+				cr16_conds[cond]);
 		}
 		snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1, "%s",
 			cr16_regs_names[cr16_get_srcreg(c)]);
@@ -719,8 +727,12 @@ static int cr16_decode_jmp(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 				cr16_regs_names[cr16_get_srcreg(c) + 1],
 				cr16_regs_names[cr16_get_srcreg(c)]);
 		} else if (cr16_get_dstreg(c) != 0xE) {
+			ut8 cond = cr16_get_dstreg(c);
+			if (cond >= RZ_ARRAY_SIZE(cr16_conds) || !cr16_conds[cond]) {
+				return -1;
+			}
 			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "j%s",
-				cr16_conds[cr16_get_dstreg(c)]);
+				cr16_conds[cond]);
 			snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1, "(%s,%s)",
 				cr16_regs_names[cr16_get_srcreg(c) + 1],
 				cr16_regs_names[cr16_get_srcreg(c)]);
@@ -807,8 +819,12 @@ static int cr16_decode_bcond_br(const ut8 *instr, struct cr16_cmd *cmd, int len)
 		}
 		cmd->type = CR16_TYPE_JUMP;
 	} else {
+		ut8 cond = cr16_get_cond(c);
+		if (cond >= RZ_ARRAY_SIZE(cr16_conds) || !cr16_conds[cond]) {
+			return -1;
+		}
 		snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "b%s",
-			cr16_conds[cr16_get_cond(c)]);
+			cr16_conds[cond]);
 		if (c & 0x1) {
 			return -1;
 		}
@@ -1105,8 +1121,12 @@ int cr16_decode_scond(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 		return -1;
 	}
 
+	ut8 cond = cr16_get_dstreg(c);
+	if (cond >= RZ_ARRAY_SIZE(cr16_conds) || !cr16_conds[cond]) {
+		return -1;
+	}
 	snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "s%s",
-		cr16_conds[cr16_get_dstreg(c)]);
+		cr16_conds[cond]);
 	snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1, "%s",
 		cr16_regs_names[cr16_get_srcreg(c)]);
 

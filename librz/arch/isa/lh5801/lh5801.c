@@ -672,6 +672,9 @@ const struct lh5801_insn_desc lh5801_insn_descs[] = {
  * returns -1 on invalid instructions, the length on valid instructions,
  * and 0 when decoding wasn't possible due to a too small length */
 int lh5801_decode(struct lh5801_insn *insn, const ut8 *buf, int len) {
+	if (len <= 0) {
+		return 0;
+	}
 	int fd = (buf[0] == 0xfd);
 	int type = -1;
 	unsigned i;
@@ -727,19 +730,23 @@ int lh5801_decode(struct lh5801_insn *insn, const ut8 *buf, int len) {
 	if (type == -1)
 		return -1;
 
+	int imms = LH5801_IFMT_IMMS(desc.format);
+	if (len < 1 + imms) {
+		return 0;
+	}
 	/* fill the insn structure. */
 	insn->iclass = desc.iclass;
 	insn->type = type;
 	insn->fd = fd;
 	insn->opcode = buf[0];
-	switch (LH5801_IFMT_IMMS(desc.format)) {
+	switch (imms) {
 	case 3: insn->imm[2] = buf[3]; // fallthrough
 	case 2: insn->imm[1] = buf[2]; // fallthrough
 	case 1: insn->imm[0] = buf[1]; // fallthrough
 	}
 
 	/* return the instruction length */
-	return fd + 1 + LH5801_IFMT_IMMS(desc.format);
+	return fd + 1 + imms;
 }
 
 /* Print the accessed register. Buf must point to a buffer of at least eight

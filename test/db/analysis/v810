@@ -72,3 +72,11 @@ Reserved_30 = 0x00000000
 Reserved_31 = 0x00000000
 EOF
 RUN
+
+NAME=v810 truncated 1-byte input does not OOB read
+FILE==
+CMDS=!rz-asm -a v810 -D 00~[0]
+EXPECT=<<EOF
+0x00000000
+EOF
+RUN
