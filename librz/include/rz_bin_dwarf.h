@@ -1639,6 +1639,8 @@ typedef struct {
 	};
 } RzBinDwarfEvaluationState;
 
+#define RZ_BIN_DWARF_EVAL_DEFAULT_MAX_ITERATIONS 1024
+
 typedef struct {
 	const RzBinDWARF *dw;
 	const RzBinDwarfCompUnit *unit;

@@ -446,10 +446,121 @@ bool test_dwarf2_big_endian(void) {
 	mu_end;
 }
 
+static RzBinEndianReader *make_owned_reader(const ut8 *bytes, size_t len) {
+	ut8 *copy = malloc(len);
+	if (!copy) {
+		return NULL;
+	}
+	memcpy(copy, bytes, len);
+	RzBinEndianReader *r = RZ_NEW0(RzBinEndianReader);
+	if (!r) {
+		free(copy);
+		return NULL;
+	}
+	r->data = copy;
+	r->owned = true;
+	r->length = len;
+	return r;
+}
+
+bool test_dwarf_malformed_ops_and_abbrevs(void) {
+	// 1. Truncated .debug_abbrev after pushing an attribute def must not leak decl.defs
+	static const ut8 trunc_abbrev[] = { 1, 1, 0, 1, 1, 2 }; // code=1, tag=1, no children, attr=1/form=1, truncated attr=2
+	RzBinEndianReader *ar = make_owned_reader(trunc_abbrev, sizeof(trunc_abbrev));
+	mu_assert_notnull(ar, "alloc abbrev reader");
+	mu_assert_null(rz_bin_dwarf_abbrev_new(ar), "truncated abbrev rejected without leak");
+
+	RzBinDWARF dw = { 0 };
+	RzBinDwarfCompUnit cu = { 0 };
+	cu.hdr.encoding.version = 5;
+	cu.hdr.encoding.address_size = 8;
+
+	// 2. INT64_MIN / -1 in DW_OP_div must not raise SIGFPE
+	// BINARY_OP pops lhs (a) from top of stack, then rhs (b), so push rhs (-1) first.
+	static const ut8 div_ovf[] = {
+		DW_OP_const1s, 0xff,
+		DW_OP_const8s, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
+		DW_OP_div
+	};
+	RzBinEndianReader r = { .data = (ut8 *)div_ovf, .length = sizeof(div_ovf) };
+	RzBinDwarfEvaluation *ev = rz_bin_dwarf_evaluation_new(&r, &dw, &cu, NULL);
+	mu_assert_notnull(ev, "eval div new");
+	RzBinDwarfEvaluationResult res = { 0 };
+	mu_assert_false(rz_bin_dwarf_evaluation_evaluate(ev, &res), "INT64_MIN / -1 fails cleanly");
+	rz_bin_dwarf_evaluation_free(ev);
+
+	// 3. Backward DW_OP_skip loop must hit default iteration bound instead of hanging
+	static const ut8 skip_loop[] = { DW_OP_skip, 0xfd, 0xff }; // skip -3 -> offset 0
+	RzBinEndianReader r_skip = { .data = (ut8 *)skip_loop, .length = sizeof(skip_loop) };
+	ev = rz_bin_dwarf_evaluation_new(&r_skip, &dw, &cu, NULL);
+	mu_assert_notnull(ev, "eval skip new");
+	memset(&res, 0, sizeof(res));
+	mu_assert_false(rz_bin_dwarf_evaluation_evaluate(ev, &res), "DW_OP_skip self-loop terminates");
+	mu_assert_true(ev->iteration > RZ_BIN_DWARF_EVAL_DEFAULT_MAX_ITERATIONS, "DW_OP_skip hit default iteration limit");
+	rz_bin_dwarf_evaluation_free(ev);
+
+	// 3b. Division by zero in DW_OP_mod must fail cleanly without SIGFPE
+	static const ut8 mod_zero[] = { DW_OP_const1u, 0x00, DW_OP_const1u, 0x01, DW_OP_mod };
+	RzBinEndianReader r_mod = { .data = (ut8 *)mod_zero, .length = sizeof(mod_zero) };
+	ev = rz_bin_dwarf_evaluation_new(&r_mod, &dw, &cu, NULL);
+	mu_assert_notnull(ev, "eval mod new");
+	memset(&res, 0, sizeof(res));
+	mu_assert_false(rz_bin_dwarf_evaluation_evaluate(ev, &res), "DW_OP_mod by zero fails cleanly");
+	rz_bin_dwarf_evaluation_free(ev);
+
+	// 3c. DW_OP_swap / DW_OP_rot stack underflow fails cleanly without leaking popped values
+	static const ut8 swap_underflow[] = { DW_OP_const1u, 0x01, DW_OP_swap };
+	RzBinEndianReader r_swap = { .data = (ut8 *)swap_underflow, .length = sizeof(swap_underflow) };
+	ev = rz_bin_dwarf_evaluation_new(&r_swap, &dw, &cu, NULL);
+	mu_assert_notnull(ev, "eval swap new");
+	memset(&res, 0, sizeof(res));
+	mu_assert_false(rz_bin_dwarf_evaluation_evaluate(ev, &res), "DW_OP_swap underflow fails cleanly");
+	rz_bin_dwarf_evaluation_free(ev);
+
+	static const ut8 rot_underflow[] = { DW_OP_const1u, 0x01, DW_OP_const1u, 0x02, DW_OP_rot };
+	RzBinEndianReader r_rot = { .data = (ut8 *)rot_underflow, .length = sizeof(rot_underflow) };
+	ev = rz_bin_dwarf_evaluation_new(&r_rot, &dw, &cu, NULL);
+	mu_assert_notnull(ev, "eval rot new");
+	memset(&res, 0, sizeof(res));
+	mu_assert_false(rz_bin_dwarf_evaluation_evaluate(ev, &res), "DW_OP_rot underflow fails cleanly");
+	rz_bin_dwarf_evaluation_free(ev);
+
+	// 4. Self-referencing DW_OP_fbreg inside DW_AT_frame_base must not recurse infinitely
+	static const ut8 fbreg_self[] = { DW_OP_fbreg, 0x00 };
+	RzBinDwarfDie fn_die = { 0 };
+	rz_vector_init(&fn_die.attrs, sizeof(RzBinDwarfAttr), NULL, NULL);
+	RzBinDwarfAttr fb = { 0 };
+	fb.at = DW_AT_frame_base;
+	fb.form = DW_FORM_exprloc;
+	fb.value.kind = RzBinDwarfAttr_Block;
+	fb.value.block.data = (ut8 *)fbreg_self;
+	fb.value.block.length = sizeof(fbreg_self);
+	rz_vector_push(&fn_die.attrs, &fb);
+	RzBinDwarfLocation *loc = rz_bin_dwarf_location_from_block(&fb.value.block, &dw, &cu, &fn_die);
+	mu_assert_notnull(loc, "self-referencing fbreg returns waiting location");
+	mu_assert_eq(loc->kind, RzBinDwarfLocationKind_EVALUATION_WAITING, "self-referencing fbreg yields EVALUATION_WAITING");
+	rz_bin_dwarf_location_free(loc);
+	rz_vector_fini(&fn_die.attrs);
+
+	// 5. address_size > 8 must not trigger undefined shift in addrmask_from_size
+	cu.hdr.encoding.address_size = 9;
+	static const ut8 nop_op[] = { DW_OP_const1s, 0x01 };
+	RzBinEndianReader r_addr9 = { .data = (ut8 *)nop_op, .length = sizeof(nop_op) };
+	ev = rz_bin_dwarf_evaluation_new(&r_addr9, &dw, &cu, NULL);
+	mu_assert_notnull(ev, "eval addr9 new");
+	mu_assert_eq(ev->addr_mask, UT64_MAX, "address_size > 8 clamps addr_mask to UT64_MAX");
+	memset(&res, 0, sizeof(res));
+	mu_assert_true(rz_bin_dwarf_evaluation_evaluate(ev, &res), "eval with address_size > 8 succeeds");
+	rz_bin_dwarf_evaluation_free(ev);
+
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_dwarf3_c);
 	mu_run_test(test_dwarf4_cpp_multiple_modules);
 	mu_run_test(test_dwarf2_big_endian);
+	mu_run_test(test_dwarf_malformed_ops_and_abbrevs);
 	return tests_passed != tests_run;
 }
 
