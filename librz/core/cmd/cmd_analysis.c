@@ -6554,25 +6554,34 @@ RZ_IPI RzCmdStatus rz_analysis_data_function_gaps_handler(RzCore *core, int argc
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_data_kind_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_analysis_data_kind_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzAnalysisDataKind kind = rz_analysis_data_kind(core->analysis,
 		core->offset, core->block, core->blocksize);
+	const char *kind_str;
 	switch (kind) {
 	case RZ_ANALYSIS_DATA_KIND_INVALID:
-		rz_cons_println(core->cons, "invalid");
+		kind_str = "invalid";
 		break;
 	case RZ_ANALYSIS_DATA_KIND_CODE:
-		rz_cons_println(core->cons, "code");
+		kind_str = "code";
 		break;
 	case RZ_ANALYSIS_DATA_KIND_STRING:
-		rz_cons_println(core->cons, "text");
+		kind_str = "text";
 		break;
 	case RZ_ANALYSIS_DATA_KIND_DATA:
-		rz_cons_println(core->cons, "data");
+		kind_str = "data";
 		break;
 	default:
-		rz_cons_println(core->cons, "unknown");
+		kind_str = "unknown";
 		break;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_o(state->d.pj);
+		pj_kn(state->d.pj, "offset", core->offset);
+		pj_ks(state->d.pj, "kind", kind_str);
+		pj_end(state->d.pj);
+	} else {
+		rz_cons_println(core->cons, kind_str);
 	}
 	return RZ_CMD_STATUS_OK;
 }
