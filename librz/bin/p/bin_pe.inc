@@ -759,7 +759,7 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	ret->compiler = PE_(rz_bin_pe_get_compiler)(bf->o->bin_obj);
 
 	RzPVector *libs = PE_(rz_bin_pe_get_libs)(bf->o->bin_obj);
-	if (libs && rz_pvector_find(libs, "mscoree.dll", compare_strings, NULL)) {
+	if (bin->clr || (libs && rz_pvector_find(libs, "mscoree.dll", compare_strings, NULL))) {
 		ret->lang = "cil";
 	}
 	if (libs && rz_pvector_find(libs, "msvbvm60.dll", compare_strings, NULL)) {
@@ -855,17 +855,15 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
  */
 static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
 	struct PE_(rz_bin_pe_obj_t) * bin;
-	Pe_image_clr *clr;
 
 	if (!bf || !bf->o ||
 		!(bin = bf->o->bin_obj) ||
-		!(clr = bin->clr)) {
+		!bin->clr || idx <= 0) {
 		return UT64_MAX;
 	}
 
 	if (type == 'd') { // MethodDef index
-		Pe_image_metadata_methoddef *methoddef = rz_pvector_at(clr->methoddefs, idx - 1);
-		return PE_(rz_bin_pe_get_clr_methoddef_offset)(bin, methoddef);
+		return PE_(rz_bin_pe_get_clr_methoddef_offset)(bin, (ut32)idx);
 	}
 
 	return UT64_MAX;
