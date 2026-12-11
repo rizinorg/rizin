@@ -245,7 +245,7 @@ void rz_ssdeep_fini(RzSSDeep *context, char *result) {
 
 	ut64 block_size = SSDEEP_BLOCK_SIZE(start);
 	block_0 = &context->blocks[start];
-	block_1 = &context->blocks[start + 1];
+	block_1 = &tmp;
 
 	if (roll_hash) {
 		block_0->digest[block_0->length++] = base64_charset[block_0->complete];
@@ -258,6 +258,7 @@ void rz_ssdeep_fini(RzSSDeep *context, char *result) {
 	block_0->digest[block_0->length] = 0;
 
 	if (start < context->end - 1) {
+		block_1 = &context->blocks[start + 1];
 		if (block_1->length > SSDEEP_SPAMSUM_HALF_LENGTH - 1) {
 			block_1->length = SSDEEP_SPAMSUM_HALF_LENGTH - 1;
 		}
@@ -269,7 +270,6 @@ void rz_ssdeep_fini(RzSSDeep *context, char *result) {
 	} else if (roll_hash) {
 		tmp.length++;
 		tmp.digest[0] = start ? base64_charset[context->lasth] : base64_charset[block_0->complete];
-		block_1 = &tmp;
 	}
 
 	// ensure the last char is always the delimiter
@@ -301,6 +301,10 @@ static char *remove_triplets(const char *old) {
 }
 
 static bool has_same_roll_hashes(const char *hash_a, size_t len_a, const char *hash_b, size_t len_b) {
+	if (len_a < SSDEEP_ROLL_SLIDE_WINDOW_SIZE || len_a > SSDEEP_SPAMSUM_LENGTH ||
+		len_b < SSDEEP_ROLL_SLIDE_WINDOW_SIZE || len_b > SSDEEP_SPAMSUM_LENGTH) {
+		return false;
+	}
 	RollHash hash = { 0 };
 	ut32 hashes[SSDEEP_ROLL_HASHES_SIZE] = { 0 };
 
@@ -425,7 +429,9 @@ double rz_ssdeep_compare(const char *hash_a, const char *hash_b) {
 	digest_b0 = remove_triplets(rz_list_get_n(token_b, 1));
 	digest_b1 = remove_triplets(rz_list_last_val(token_b));
 
-	if (!block_a || !block_b || !digest_a0 || !digest_a1 || !digest_b0 || !digest_b1) {
+	if (!block_a || !block_b || !digest_a0 || !digest_a1 || !digest_b0 || !digest_b1 ||
+		strlen(digest_a0) > SSDEEP_SPAMSUM_LENGTH || strlen(digest_a1) > SSDEEP_SPAMSUM_LENGTH ||
+		strlen(digest_b0) > SSDEEP_SPAMSUM_LENGTH || strlen(digest_b1) > SSDEEP_SPAMSUM_LENGTH) {
 		RZ_LOG_ERROR("diff: the expected hashes are not in ssdeep format\n");
 		similarity = -1.0;
 		goto end;
