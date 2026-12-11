@@ -3238,17 +3238,27 @@ RZ_IPI RzCmdStatus rz_cmd_debug_inject_egg_handler(RzCore *core, int argc, const
 	const char *asm_arch = rz_config_get(core->config, "asm.arch");
 	int asm_bits = rz_config_get_i(core->config, "asm.bits");
 	const char *asm_os = rz_config_get(core->config, "asm.os");
-	rz_egg_setup(egg, asm_arch, asm_bits, 0, asm_os);
+	if (!rz_egg_setup(egg, asm_arch, asm_bits, 0, asm_os)) {
+		RZ_LOG_ERROR("core: cannot setup egg compiler for %s/%d/%s\n", asm_arch, asm_bits, asm_os);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_egg_reset(egg);
 	rz_egg_load(egg, argv[1], 0);
-	rz_egg_compile(egg);
+	if (egg->rasm) {
+		rz_asm_set_pc(egg->rasm, core->offset);
+	}
+	if (!rz_egg_compile(egg) || !rz_egg_assemble(egg)) {
+		RZ_LOG_ERROR("core: failed to compile/assemble egg code\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	b = rz_egg_get_bin(egg);
-	rz_asm_set_pc(core->rasm, core->offset);
-	rz_reg_arena_push(core->dbg->reg);
-	ut64 tmpsz;
-	const ut8 *tmp = rz_buf_data(b, &tmpsz);
+	ut64 tmpsz = 0;
+	const ut8 *tmp = b ? rz_buf_data(b, &tmpsz) : NULL;
+	if (!tmp || !tmpsz) {
+		RZ_LOG_ERROR("core: empty egg output\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_debug_execute(core->dbg, tmp, tmpsz, 0);
-	rz_reg_arena_pop(core->dbg->reg);
 	return RZ_CMD_STATUS_OK;
 }
 
