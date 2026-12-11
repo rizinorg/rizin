@@ -877,7 +877,7 @@ static bool cb_search_to(void *user, void *data) {
 	RzConfigNode *node = (RzConfigNode *)data;
 	ut64 from = rz_config_get_i(core->config, "search.from");
 	if (node->i_value < from) {
-		rz_cons_printf(core->cons, "search.to cannot be smaller than search.from.\n");
+		RZ_LOG_ERROR("core: search.to cannot be smaller than search.from.\n");
 		return false;
 	}
 	return true;

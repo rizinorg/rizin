@@ -2575,8 +2575,7 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_stackframe_handler(RzCore *core, in
 RZ_IPI RzCmdStatus rz_analysis_function_vars_rename_handler(RzCore *core, int argc, const char **argv) {
 	const char *newname = argv[1];
 	const char *oldname = argv[2];
-	bool result = rz_core_analysis_var_rename(core, oldname, newname);
-	return result ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_OK;
+	return bool2status(rz_core_analysis_var_rename(core, oldname, newname));
 }
 
 static RzCmdStatus analysis_function_vars_accesses(RzCore *core, int access_type, const char *varname, RzCmdStateOutput *state) {

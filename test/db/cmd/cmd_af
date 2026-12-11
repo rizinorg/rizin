@@ -696,3 +696,39 @@ imp1
 imp2
 EOF
 RUN
+
+NAME=afvn fails when the var is not renamed
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+af @ main
+afvn good var_80h @ main
+_s
+afvn var_68h good @ main
+_s
+afvn 1bad good @ main
+_s
+afvn new nosuchvar @ main
+_s
+afvn good good @ main
+_s
+afvn x var_68h @ 0
+_s
+afvl~good,var_68h @ main
+EOF
+EXPECT=<<EOF
+OK
+ERROR
+ERROR
+ERROR
+OK
+ERROR
+var int32_t good @ stack - 0x80
+var int32_t var_68h @ stack - 0x68
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: var name already in use (var_68h)
+ERROR: core: invalid var name (1bad)
+ERROR: core: cannot find var by name (nosuchvar)
+ERROR: core: cannot find function at 0x00000000
+EOF
+RUN

@@ -234,6 +234,25 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=wx fails where nothing is mapped
+FILE=malloc://0x10
+CMDS=<<EOF
+wx 90 @ 0x1000
+_s
+wx 90 @ 0x8
+_s
+p8 1 @ 0x8
+EOF
+EXPECT=<<EOF
+ERROR
+OK
+90
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not write hexpair '90' at 1000
+EOF
+RUN
+
 NAME=wa
 FILE==
 CMDS=<<EOF

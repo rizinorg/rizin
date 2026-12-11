@@ -35,6 +35,43 @@ fcn
 EOF
 RUN
 
+NAME=e fails when a variable cannot be set
+FILE==
+CMDS=<<EOF
+e nosuch.var=1
+_s
+e asm.bits=7
+_s
+e asm.bits=16
+_s
+e asm.syntax=?
+_s
+e asm.bits=32 nosuch.var=1 asm.arch=arm
+_s
+e asm.bits
+e asm.arch
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+OK
+att
+masm
+intel
+regnum
+jz
+OK
+ERROR
+32
+arm
+EOF
+EXPECT_ERR=<<EOF
+ERROR: config: variable 'nosuch.var' does not exist.
+ERROR: core: asm.bits: cannot set '7'
+ERROR: config: variable 'nosuch.var' does not exist.
+EOF
+RUN
+
 NAME=et
 FILE==
 CMDS=<<EOF
