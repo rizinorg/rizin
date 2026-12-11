@@ -333,7 +333,7 @@ bool test_absint_cfg_single_block(void) {
 	mu_assert_eq(res->entry, 0x10000, "result entry");
 	ASSERT_BLOCK(0, 0x10000, 0x10008, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -365,7 +365,7 @@ bool test_absint_cfg_direct_jmp(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x10008, false, 0x10010);
 	ASSERT_BLOCK(1, 0x10010, 0x10018, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -399,7 +399,7 @@ bool test_absint_cfg_branch(void) {
 	ASSERT_BLOCK(1, 0x10008, 0x10010, false, UT64_MAX);
 	ASSERT_BLOCK(2, 0x10010, 0x10018, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -438,7 +438,7 @@ bool test_absint_cfg_branch_join(void) {
 	ASSERT_BLOCK(2, 0x10010, 0x10014, true, UT64_MAX);
 	ASSERT_BLOCK(3, 0x10014, 0x10018, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -489,7 +489,7 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp(bool swap) {
 	ASSERT_BLOCK(2, 0x1000c, 0x10014, true, UT64_MAX);
 	ASSERT_BLOCK(3, 0x10014, 0x1001c, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -523,7 +523,7 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_before() {
 	ASSERT_BLOCK(1, 0x10008, 0x1000c, true, 0x10000);
 	ASSERT_BLOCK(2, 0x1000c, 0x10010, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10008);
@@ -556,7 +556,7 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_self() {
 	ASSERT_BLOCK(1, 0x10004, 0x1000c, true, 0X10004);
 	ASSERT_BLOCK(2, 0x1000c, 0x10010, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -592,7 +592,7 @@ bool test_absint_cfg_multi_entry_fallthrough_jmp_inside_other() {
 	ASSERT_BLOCK(2, 0x10010, 0x10014, true, 0x10004);
 	ASSERT_BLOCK(3, 0x10014, 0x10018, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -624,7 +624,7 @@ bool test_absint_cfg_call_link_register(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x10008, true, UT64_MAX);
 	ASSERT_BLOCK(1, 0x10008, 0x1000c, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -655,7 +655,7 @@ bool test_absint_cfg_call_multi_insn(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x1000c, true, UT64_MAX);
 	ASSERT_BLOCK(1, 0x1000c, 0x10010, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -684,7 +684,7 @@ bool test_absint_cfg_call_ret_in_memory(void) {
 	ASSERT_BLOCK(0, 0x10000, 0x10009, true, UT64_MAX);
 	ASSERT_BLOCK(1, 0x10009, 0x1000a, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -725,7 +725,7 @@ bool test_absint_cfg_merge_multiple_consecutive(void) {
 	ASSERT_BLOCK(4, 0x1001c, 0x10020, true, UT64_MAX);
 	ASSERT_BLOCK(5, 0x10020, 0x10024, false, UT64_MAX);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
@@ -771,22 +771,46 @@ bool test_absint_xrefs(void) {
 	ASSERT_BLOCK(1, 0x10008, 0x10018, true, UT64_MAX);
 	ASSERT_BLOCK(2, 0x10018, 0x10020, false, UT64_MAX);
 
-	mu_assert_eq(rz_vector_len(&res->xrefs), 4, "xrefs count");
+	mu_assert_eq(rz_vector_len(&res->xrefs), 2, "xrefs count");
 	rz_vector_sort(&res->xrefs, xref_cmp, false, NULL);
-	ASSERT_XREF(0, 0x10004, 0x10018, RZ_ANALYSIS_XREF_TYPE_CODE);
-	ASSERT_XREF(1, 0x1000c, 0x20008, RZ_ANALYSIS_XREF_TYPE_MEM_READ);
-	ASSERT_XREF(2, 0x10010, 0x20010, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
-	ASSERT_XREF(3, 0x10014, 0x11000, RZ_ANALYSIS_XREF_TYPE_CALL);
+	ASSERT_XREF(0, 0x1000c, 0x20008, RZ_ANALYSIS_XREF_TYPE_MEM_READ);
+	ASSERT_XREF(1, 0x10010, 0x20010, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
+	rz_absint_result_apply_to_analysis(interp->analysis, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
+
 	RzList *l = rz_analysis_xrefs_get_from(interp->analysis, 0x1000c);
 	mu_assert_eq(rz_list_length(l), 1, "analysis xref");
 	RzAnalysisXRef *x = rz_list_first_val(l);
 	mu_assert_eq(x->from, 0x1000c, "analysis xref from");
 	mu_assert_eq(x->to, 0x20008, "analysis xref to");
 	mu_assert_eq(x->type, RZ_ANALYSIS_XREF_TYPE_MEM_READ, "analysis xref type");
+	rz_list_free(l);
+
+	l = rz_analysis_xrefs_get_from(interp->analysis, 0x10004);
+	mu_assert_eq(rz_list_length(l), 1, "analysis xref");
+	x = rz_list_first_val(l);
+	mu_assert_eq(x->from, 0x10004, "analysis xref from");
+	mu_assert_eq(x->to, 0x10018, "analysis xref to");
+	mu_assert_eq(x->type, RZ_ANALYSIS_XREF_TYPE_CODE, "analysis xref type");
+	rz_list_free(l);
+
+	l = rz_analysis_xrefs_get_from(interp->analysis, 0x10010);
+	mu_assert_eq(rz_list_length(l), 1, "analysis xref");
+	x = rz_list_first_val(l);
+	mu_assert_eq(x->from, 0x10010, "analysis xref from");
+	mu_assert_eq(x->to, 0x20010, "analysis xref to");
+	mu_assert_eq(x->type, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE, "analysis xref type");
+	rz_list_free(l);
+
+	l = rz_analysis_xrefs_get_from(interp->analysis, 0x10014);
+	mu_assert_eq(rz_list_length(l), 1, "analysis xref");
+	x = rz_list_first_val(l);
+	mu_assert_eq(x->from, 0x10014, "analysis xref from");
+	mu_assert_eq(x->to, 0x11000, "analysis xref to");
+	mu_assert_eq(x->type, RZ_ANALYSIS_XREF_TYPE_CALL, "analysis xref type");
 	rz_list_free(l);
 
 	interp_free(interp);
@@ -831,7 +855,7 @@ bool test_absint_comments(void) {
 	mu_assert_streq(ht_up_find(res->comments, 0x10010, NULL), "x1 = 0x20000, x0 = 0x43", "comment");
 	mu_assert_streq(ht_up_find(res->comments, 0x1001c, NULL), "x0 = 0x42; ->", "comment");
 
-	rz_absint_add_result_to_icfg(icfg, res);
+	rz_absint_add_control_flow_to_icfg(icfg, res);
 	rz_absint_apply_icfg_to_analysis(interp->analysis, interp->bin, interp->io, icfg, NULL, NULL);
 	rz_absint_result_free(interp->inst, res);
 

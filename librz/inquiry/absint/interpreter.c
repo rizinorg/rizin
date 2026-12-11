@@ -1078,3 +1078,38 @@ RZ_API RZ_NULLABLE const RzAbsIntValueDomain *rz_absint_builtin_value_domain(RzA
 	}
 	return NULL;
 }
+
+/**
+ * \brief Applies any non-control flow related interpreter results to RzAnalysis.
+ *
+ * \param res The results.
+ * \param analysis The RzAnalysis instance to add the results to.
+ *
+ * \return True for success, false in case of failure.
+ */
+RZ_API bool rz_absint_result_apply_to_analysis(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAbsIntResult *res) {
+	rz_return_val_if_fail(res && analysis, false);
+	RzAnalysisXRef *xref;
+	rz_vector_foreach (&res->xrefs, xref) {
+		if (!rz_analysis_xrefs_set(analysis, xref->from, xref->to, xref->type)) {
+			RZ_LOG_ERROR("failed to set xref 0x%" PFMT64x " -%c-> 0x%" PFMT64x "\n", xref->from, xref->type, xref->to);
+		}
+	}
+
+	if (res->comments) {
+		RzIterator it = (RzIterator){ 0 };
+		if (!ht_up_as_iter_keys(res->comments, &it)) {
+			return false;
+		}
+		ut64 *k;
+		rz_iterator_foreach(&it, k) {
+			const char *cmt = ht_up_find(res->comments, *k, NULL);
+			if (cmt) {
+				rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, *k, cmt);
+			}
+		}
+		rz_iterator_fini(&it);
+	}
+
+	return true;
+}
