@@ -213,7 +213,7 @@ static void save_callable(const RzTypeDB *typedb, Sdb *sdb, const RzCallable *ca
 		char *arg_name = rz_str_sanitize_sdb_key(arg->name);
 		char *arg_type = rz_type_as_string(typedb, arg->type);
 		sdb_set(sdb,
-			rz_strbuf_setf(&param_key, "func.%s.arg.%zu", cname, i),
+			rz_strbuf_setf(&param_key, "func.%s.arg.%zu", cname, i++),
 			rz_strbuf_setf(&param_val, "%s,%s", arg_type, arg_name));
 		free(arg_name);
 		free(arg_type);

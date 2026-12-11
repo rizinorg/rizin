@@ -175,16 +175,20 @@ static TypeFormatPair *get_struct_type(RzTypeDB *typedb, Sdb *sdb, const char *s
 
 			sdb_aforeach_next(cur);
 		}
-		free(sdb_members);
+		RZ_FREE(sdb_members);
 	}
 
 	RzStrBuf key;
-	const char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
+	char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
 	rz_strbuf_fini(&key);
 
 	TypeFormatPair *tpair = RZ_NEW0(TypeFormatPair);
+	if (!tpair) {
+		free(format);
+		goto error;
+	}
 	tpair->type = base_type;
-	tpair->format = rz_str_dup(format);
+	tpair->format = format;
 
 	return tpair;
 
@@ -254,16 +258,20 @@ static TypeFormatPair *get_union_type(RzTypeDB *typedb, Sdb *sdb, const char *sn
 
 			sdb_aforeach_next(cur);
 		}
-		free(sdb_members);
+		RZ_FREE(sdb_members);
 	}
 
 	RzStrBuf key;
-	const char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
+	char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
 	rz_strbuf_fini(&key);
 
 	TypeFormatPair *tpair = RZ_NEW0(TypeFormatPair);
+	if (!tpair) {
+		free(format);
+		goto error;
+	}
 	tpair->type = base_type;
-	tpair->format = rz_str_dup(format);
+	tpair->format = format;
 
 	return tpair;
 
