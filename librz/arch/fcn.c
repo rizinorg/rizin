@@ -2848,7 +2848,7 @@ static void clear_bb_vars(RzAnalysisFunction *fcn, RzAnalysisBlock *bb, ut64 fro
 			rz_pvector_foreach (vars_clone, v) {
 				rz_analysis_var_remove_access_at((RzAnalysisVar *)*v, addr);
 			}
-			rz_pvector_clear(vars_clone);
+			rz_pvector_free(vars_clone);
 		}
 	}
 }
@@ -3091,12 +3091,15 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_get_arg_idx(RZ_NONNULL RzAn
 		RZ_LOG_VERBOSE("Function %s has no arguments\n", f->name);
 		return NULL;
 	}
-	if (rz_pvector_len(args) < index) {
+	if (rz_pvector_len(args) <= index) {
 		RZ_LOG_VERBOSE("Function %s has less arguments (%zu) than requested (%zu)\n",
 			f->name, rz_pvector_len(args), index);
+		rz_pvector_free(args);
 		return NULL;
 	}
-	return rz_pvector_at(args, index);
+	RzAnalysisVar *arg = rz_pvector_at(args, index);
+	rz_pvector_free(args);
+	return arg;
 }
 
 static int typecmp(const void *a, const void *b, void *user) {
@@ -3208,24 +3211,30 @@ RZ_API bool rz_analysis_function_derive_args(RzAnalysis *analysis, RzAnalysisFun
 			// TODO: maybe create a stub void arg here?
 			continue;
 		}
-		RzType *cloned_type = rz_type_clone(var->type);
+		if (!analysis->typedb || !var->name) {
+			RZ_LOG_ERROR("Cannot create callable argument\n");
+			goto fail;
+		}
+		RzType *cloned_type = var->type ? rz_type_clone(var->type) : NULL;
 		if (!cloned_type) {
-			rz_pvector_free(args);
-			rz_type_callable_free(*callable);
 			RZ_LOG_ERROR("Cannot parse function's argument type\n");
-			return false;
+			goto fail;
 		}
 		RzCallableArg *arg = rz_type_callable_arg_new(analysis->typedb, var->name, cloned_type);
 		if (!arg) {
-			rz_pvector_free(args);
-			rz_type_callable_free(*callable);
 			RZ_LOG_ERROR("Cannot create callable argument\n");
-			return false;
+			goto fail;
 		}
 		rz_type_callable_arg_add(*callable, arg);
 	}
 	rz_pvector_free(args);
 	return true;
+
+fail:
+	rz_pvector_free(args);
+	rz_type_callable_free(*callable);
+	*callable = NULL;
+	return false;
 }
 
 /**
