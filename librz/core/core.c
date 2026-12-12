@@ -1036,6 +1036,7 @@ static void append_marks(RzStrBuf *sb, RzList /*<RzMarkItem *>*/ *list, ut64 add
 
 static const char *rz_core_print_offname(void *p, ut64 addr) {
 	RzCore *c = (RzCore *)p;
+	RZ_FREE(c->offname_cache);
 	RzStrBuf *sb = rz_strbuf_new("");
 	RzList *all = rz_mark_get_all_off(c->marks, addr);
 
@@ -1050,7 +1051,8 @@ static const char *rz_core_print_offname(void *p, ut64 addr) {
 			rz_strbuf_set(sb, item->name);
 	}
 
-	return rz_strbuf_drain(sb);
+	c->offname_cache = rz_strbuf_drain(sb);
+	return c->offname_cache;
 }
 
 static int rz_core_print_offsize(void *p, ut64 addr) {
@@ -1949,6 +1951,7 @@ RZ_API void rz_core_fini(RzCore *c) {
 	RZ_FREE(c->cmdqueue);
 	RZ_FREE(c->lastcmd);
 	RZ_FREE(c->stkcmd);
+	RZ_FREE(c->offname_cache);
 	RZ_FREE(c->block);
 
 	RZ_FREE_CUSTOM(c->num, rz_num_free);
