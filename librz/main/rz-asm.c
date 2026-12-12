@@ -90,7 +90,7 @@ static void print_analysis_info(RzAsmState *as, RzAnalysisOp *op, ut64 offset, u
 		}
 		pj_ks(pj, "stackop", stackop);
 		pj_ks(pj, "esil", rz_strbuf_get(&op->esil));
-		pj_kn(pj, "stackptr", op->stackptr);
+		pj_kN(pj, "stackptr", op->stackptr);
 		pj_end(pj);
 	} else {
 		printf("offset:   0x%08" PFMT64x "\n", offset);
