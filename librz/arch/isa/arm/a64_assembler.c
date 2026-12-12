@@ -30,9 +30,9 @@ typedef enum {
 	A64_MOV, ///< mov
 	A64_MOVW, ///< movz, movn, movk
 	A64_BFM, ///< sbfm, bfm, ubfm
-	A64_BFX, ///< sbfx, ubfx, bfxil: Rd, Rn, #lsb, #width
-	A64_BFIZ, ///< sbfiz, ubfiz, bfi: Rd, Rn, #lsb, #width
-	A64_BFC, ///< bfc: Rd, #lsb, #width
+	A64_BFX, ///< sbfx, ubfx, bfxil: Rd, Rn, \#lsb, \#width
+	A64_BFIZ, ///< sbfiz, ubfiz, bfi: Rd, Rn, \#lsb, \#width
+	A64_BFC, ///< bfc: Rd, \#lsb, \#width
 	A64_SHIFT, ///< lsl, lsr, asr, ror: by register or immediate
 	A64_EXTEND, ///< sxtb, sxth, sxtw, uxtb, uxth
 	A64_EXTR, ///< extr
@@ -65,7 +65,7 @@ typedef enum {
 	A64_STXR, ///< stxr, stlxr: Ws, Rt, [Xn]
 	A64_LDXP, ///< ldxp, ldaxp: Rt, Rt2, [Xn]
 	A64_STXP, ///< stxp, stlxp: Ws, Rt, Rt2, [Xn]
-	A64_EXC, ///< svc, hvc, smc, brk, hlt: #imm16
+	A64_EXC, ///< svc, hvc, smc, brk, hlt: \#imm16
 	A64_HINT, ///< nop, yield, wfe, wfi, sev, sevl, hint
 	A64_BTI, ///< bti
 	A64_BARRIER, ///< dmb, dsb, isb, clrex
@@ -300,9 +300,9 @@ typedef struct {
 } A64Reg;
 
 typedef enum {
-	A64_MEM_OFFSET, ///< [Xn, #imm]
-	A64_MEM_PRE, ///< [Xn, #imm]!
-	A64_MEM_POST, ///< [Xn], #imm
+	A64_MEM_OFFSET, ///< [Xn, \#imm]
+	A64_MEM_PRE, ///< [Xn, \#imm]!
+	A64_MEM_POST, ///< [Xn], \#imm
 	A64_MEM_REG, ///< [Xn, Rm{, extend}]
 	A64_MEM_LITERAL, ///< address, relative to pc
 } A64MemMode;
@@ -829,7 +829,7 @@ static bool a64_logic_operand(RZ_NONNULL A64Insn *in, int first, bool neg, A64Re
 }
 
 /**
- * \brief Encodes `mov Rd, #imm` as movz, movn or orr, the first one that can
+ * \brief Encodes `mov Rd, \#imm` as movz, movn or orr, the first one that can
  * hold the value, like GNU as.
  *
  * \return false when the value cannot be encoded.
