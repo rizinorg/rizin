@@ -897,6 +897,80 @@ static bool test_8051_short_buffer_bounds(void) {
 	mu_end;
 }
 
+static int mock_asm_fini_calls = 0;
+
+static bool mock_asm_init_ok(void **user) {
+	*user = malloc(16);
+	return *user != NULL;
+}
+
+static bool mock_asm_fini_ok(void *user) {
+	mock_asm_fini_calls++;
+	free(user);
+	return true;
+}
+
+static bool mock_asm_init_fail(void **user) {
+	(void)user;
+	return false;
+}
+
+static RzAsmPlugin mock_asm_plugin_a = {
+	.name = "mock_asm_a",
+	.arch = "mock_arch",
+	.desc = "Mock asm plugin A",
+	.license = "LGPL3",
+	.bits = 32,
+	.init = mock_asm_init_ok,
+	.fini = mock_asm_fini_ok,
+};
+
+static RzAsmPlugin mock_asm_plugin_b = {
+	.name = "mock_asm_b",
+	.arch = "mock_arch",
+	.desc = "Mock asm plugin B",
+	.license = "LGPL3",
+	.bits = 32,
+	.init = mock_asm_init_ok,
+	.fini = mock_asm_fini_ok,
+};
+
+static RzAsmPlugin mock_asm_plugin_fail = {
+	.name = "mock_asm_fail",
+	.arch = "mock_arch_other",
+	.desc = "Mock asm plugin init failure",
+	.license = "LGPL3",
+	.bits = 32,
+	.init = mock_asm_init_fail,
+};
+
+static bool test_rz_asm_use_and_platforms(void) {
+	mock_asm_fini_calls = 0;
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "rz_asm_new");
+	mu_assert_true(rz_asm_plugin_add(a, &mock_asm_plugin_a), "add mock_asm_a");
+	mu_assert_true(rz_asm_plugin_add(a, &mock_asm_plugin_b), "add mock_asm_b");
+	mu_assert_true(rz_asm_plugin_add(a, &mock_asm_plugin_fail), "add mock_asm_fail");
+
+	mu_assert_true(rz_asm_use(a, "mock_asm_a"), "use mock_asm_a");
+	mu_assert_true(rz_asm_use(a, "mock_asm_a"), "re-use mock_asm_a fast path");
+	mu_assert_eq(mock_asm_fini_calls, 0, "no fini on same-plugin re-use");
+
+	// Switching to another plugin sharing the same arch must finalize the previous plugin.
+	mu_assert_true(rz_asm_use(a, "mock_asm_b"), "switch to same-arch mock_asm_b");
+	mu_assert_eq(mock_asm_fini_calls, 1, "mock_asm_a finalized on switch");
+
+	// Failed init must finalize previous plugin and clear a->cur.
+	mu_assert_false(rz_asm_use(a, "mock_asm_fail"), "failed plugin init returns false");
+	mu_assert_eq(mock_asm_fini_calls, 2, "mock_asm_b finalized before failed init");
+	mu_assert_null(rz_asm_plugin_current(a), "a->cur cleared after failed init");
+
+	rz_asm_set_platforms(a, "test_platform");
+	mu_assert_streq(rz_asm_get_platforms(a), "test_platform", "platforms getter");
+	rz_asm_free(a);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);
@@ -917,6 +991,7 @@ int all_tests() {
 	mu_run_test(test_avr_op_input_size);
 	mu_run_test(test_rz_core_print_disasm_resolve_aav_symbols);
 	mu_run_test(test_rz_core_il_print_rzil);
+	mu_run_test(test_rz_asm_use_and_platforms);
 	return tests_passed != tests_run;
 }
 
