@@ -132,6 +132,25 @@ switch(something) {
 }
 ```
 
+* Do not use magic numbers in your code. Magic numbers are constant numbers
+  which are important but it isn't trivial to know what they mean.
+  These numbers must be defined in a macro or, if type is important, in a typed constant.
+
+```c
+// BAD
+//
+// What does 8 mean here? Is it an instruction length, some kind of word width?
+for (ut64 offset = paddr; offset + 8 <= end; offset += 8) {
+```
+
+```c
+// GOOD
+#define ARM64_PTR_WIDTH 8
+for (ut64 offset = paddr; offset + ARM64_PTR_WIDTH <= end; offset += ARM64_PTR_WIDTH) {
+...
+#undef ARM64_PTR_WIDTH
+```
+
 * Split long conditional expressions into small `static inline` functions to make them more readable:
 
 ```diff
