@@ -325,3 +325,113 @@ EXPECT=<<EOF
 0x81c8    4      0      1                        0x00008138              0x00008150 0x00008174 0x000081b0
 EOF
 RUN
+
+# inquiry.mem.ro policies on the call through fcn_arr_const[1] (.rodata, 0x8000128-0x800013f)
+# at 0x800007c. The call at 0x8000087 goes through fcn_arr_mutable (.data).
+# inquiry.mem.ro_bin is disabled so only the explicit lists apply.
+# 0x7ff00000->0x7fffffff stands in for a stack range, the object file has none.
+
+NAME=Inquiry memory policy x86_64: default policy reads .rodata
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.ro_bin=false
+s sym.indirect_call_single
+aIf
+axl~CALL
+EOF
+EXPECT=<<EOF
+                         reloc..rodata+4 0x800007c ->      CALL -> 0x8000056 sym.function_1
+                   reloc..data.8000083+4 0x8000087 ->      CALL -> 0x8000056 sym.function_1
+EOF
+RUN
+
+NAME=Inquiry memory policy x86_64: ro=all with empty ro_exclude reads .rodata
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.ro_bin=false
+e inquiry.mem.ro=all
+e inquiry.mem.ro_exclude=
+s sym.indirect_call_single
+aIf
+axl~CALL
+EOF
+EXPECT=<<EOF
+                         reloc..rodata+4 0x800007c ->      CALL -> 0x8000056 sym.function_1
+                   reloc..data.8000083+4 0x8000087 ->      CALL -> 0x8000056 sym.function_1
+EOF
+RUN
+
+NAME=Inquiry memory policy x86_64: ro=all with .rodata in ro_exclude does not read .rodata
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.ro_bin=false
+e inquiry.mem.ro=all
+e "inquiry.mem.ro_exclude=0x8000128->0x800013f"
+s sym.indirect_call_single
+aIf
+axl~CALL
+EOF
+EXPECT=<<EOF
+                   reloc..data.8000083+4 0x8000087 ->      CALL -> 0x8000056 sym.function_1
+EOF
+RUN
+
+NAME=Inquiry memory policy x86_64: ro=none with empty ro_include reads nothing
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.ro_bin=false
+e inquiry.mem.ro=none
+e inquiry.mem.ro_include=
+s sym.indirect_call_single
+aIf
+axl~CALL
+EOF
+EXPECT=<<EOF
+EOF
+RUN
+
+NAME=Inquiry memory policy x86_64: ro=none with .rodata in ro_include reads .rodata
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.ro_bin=false
+e inquiry.mem.ro=none
+e "inquiry.mem.ro_include=0x8000128->0x800013f"
+s sym.indirect_call_single
+aIf
+axl~CALL
+EOF
+EXPECT=<<EOF
+                         reloc..rodata+4 0x800007c ->      CALL -> 0x8000056 sym.function_1
+EOF
+RUN
+
+NAME=Inquiry memory policy x86_64: ro=some with .rodata included and the stack excluded reads .rodata
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.ro_bin=false
+e inquiry.mem.ro=some
+e "inquiry.mem.ro_include=0x8000128->0x800013f"
+e "inquiry.mem.ro_exclude=0x7ff00000->0x7fffffff"
+s sym.indirect_call_single
+aIf
+axl~CALL
+EOF
+EXPECT=<<EOF
+                         reloc..rodata+4 0x800007c ->      CALL -> 0x8000056 sym.function_1
+EOF
+RUN
+
+NAME=Inquiry memory policy x86_64: ro=some with .rodata included but also excluded does not read .rodata
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.ro_bin=false
+e inquiry.mem.ro=some
+e "inquiry.mem.ro_include=0x8000128->0x800013f"
+e "inquiry.mem.ro_exclude=0x8000128->0x800013f, 0x7ff00000->0x7fffffff"
+s sym.indirect_call_single
+aIf
+axl~CALL
+EOF
+EXPECT=<<EOF
+EOF
+RUN
