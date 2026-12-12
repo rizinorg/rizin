@@ -411,7 +411,7 @@ static pyc_object *get_string_object(RzBuffer *buffer) {
 	ut32 n = 0;
 
 	n = get_ut32(buffer, &error);
-	if (n > ST32_MAX) {
+	if (n >= ST32_MAX) {
 		RZ_LOG_ERROR("bad marshal data (string size out of range)\n");
 		return NULL;
 	}
@@ -428,6 +428,7 @@ static pyc_object *get_string_object(RzBuffer *buffer) {
 		RZ_FREE(ret);
 		return NULL;
 	}
+	ret->size = n;
 	return ret;
 }
 
@@ -459,7 +460,7 @@ static pyc_object *get_unicode_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 	ut32 n = 0;
 
 	n = get_ut32(buffer, &error);
-	if (n > ST32_MAX) {
+	if (n >= ST32_MAX) {
 		RZ_LOG_ERROR("bad marshal data (unicode size out of range)\n");
 		return NULL;
 	}
@@ -489,7 +490,7 @@ static pyc_object *get_interned_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 	ut32 n = 0;
 
 	n = get_ut32(buffer, &error);
-	if (n > ST32_MAX) {
+	if (n >= ST32_MAX) {
 		RZ_LOG_ERROR("bad marshal data (string size out of range)\n");
 		return NULL;
 	}
@@ -711,7 +712,7 @@ static pyc_object *get_ascii_object_generic(RzBinPycObj *pyc, RzBuffer *buffer, 
 static pyc_object *get_ascii_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 	bool error = false;
 	ut32 n = get_ut32(buffer, &error);
-	if (n > ST32_MAX) {
+	if (n >= ST32_MAX) {
 		RZ_LOG_ERROR("bad marshal data (string size out of range)\n");
 		return NULL;
 	} else if (error) {
@@ -723,7 +724,7 @@ static pyc_object *get_ascii_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 static pyc_object *get_ascii_interned_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 	bool error = false;
 	ut32 n = get_ut32(buffer, &error);
-	if (n > ST32_MAX) {
+	if (n >= ST32_MAX) {
 		RZ_LOG_ERROR("bad marshal data (string size out of range)\n");
 		return NULL;
 	} else if (error) {
@@ -867,12 +868,21 @@ static pyc_object *copy_object(pyc_object *object) {
 	case TYPE_SMALL_TUPLE:
 		copy->data = rz_list_clone(object->data);
 		break;
+	case TYPE_STRING:
+		if (object->data) {
+			copy->data = malloc((size_t)object->size + 1);
+			if (copy->data) {
+				memcpy(copy->data, object->data, object->size);
+				((ut8 *)copy->data)[object->size] = '\0';
+				copy->size = object->size;
+			}
+		}
+		break;
 	case TYPE_INT:
 	case TYPE_INT64:
 	case TYPE_NONE:
 	case TYPE_TRUE:
 	case TYPE_FALSE:
-	case TYPE_STRING:
 	case TYPE_ASCII:
 	case TYPE_SHORT_ASCII:
 	case TYPE_ASCII_INTERNED:
@@ -947,22 +957,30 @@ static void extract_variables_from_localplus(
 	pyc_object **freevars,
 	pyc_object **cellvars,
 	bool *error) {
-	if (!localplusnames || !localpluskinds) {
+	if (!localplusnames || !localpluskinds ||
+		(localplusnames->type != TYPE_TUPLE && localplusnames->type != TYPE_SMALL_TUPLE) ||
+		!localplusnames->data ||
+		localpluskinds->type != TYPE_STRING ||
+		!localpluskinds->data) {
 		*error = true;
 		return;
 	}
 
-	RzList *names_list = (RzList *)localplusnames->data;
+	RzList /*<pyc_object *>*/ *names_list = (RzList *)localplusnames->data;
 	ut8 *kinds_list = (ut8 *)localpluskinds->data;
+	if (rz_list_length(names_list) > localpluskinds->size) {
+		*error = true;
+		return;
+	}
 
 	*varnames = RZ_NEW0(pyc_object);
 	*freevars = RZ_NEW0(pyc_object);
 	*cellvars = RZ_NEW0(pyc_object);
 
 	if (!*varnames || !*cellvars || !*freevars) {
-		free(*varnames);
-		free(*cellvars);
-		free(*freevars);
+		RZ_FREE(*varnames);
+		RZ_FREE(*cellvars);
+		RZ_FREE(*freevars);
 		*error = true;
 		return;
 	}
@@ -970,6 +988,16 @@ static void extract_variables_from_localplus(
 	(*varnames)->data = rz_list_new();
 	(*freevars)->data = rz_list_new();
 	(*cellvars)->data = rz_list_new();
+	if (!(*varnames)->data || !(*freevars)->data || !(*cellvars)->data) {
+		rz_list_free((*varnames)->data);
+		rz_list_free((*freevars)->data);
+		rz_list_free((*cellvars)->data);
+		RZ_FREE(*varnames);
+		RZ_FREE(*freevars);
+		RZ_FREE(*cellvars);
+		*error = true;
+		return;
+	}
 
 	(*varnames)->type = localplusnames->type;
 	(*freevars)->type = localplusnames->type;
@@ -977,7 +1005,7 @@ static void extract_variables_from_localplus(
 
 	RzListIter *iter;
 	pyc_object *name;
-	int offset = 0;
+	ut32 offset = 0;
 
 	rz_list_foreach (names_list, iter, name) {
 		ut8 kind = kinds_list[offset];

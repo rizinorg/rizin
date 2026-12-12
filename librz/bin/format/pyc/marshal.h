@@ -55,6 +55,7 @@ typedef enum {
 typedef struct {
 	pyc_marshal_type type;
 	void *data;
+	ut32 size;
 } pyc_object;
 
 typedef struct {
