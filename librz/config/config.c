@@ -197,7 +197,7 @@ static inline bool config_init_var_bool(RzConfigVar *var, const char *name, cons
 	}
 	var->desc = rz_str_dup(desc);
 	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_BOOL;
-	var->value.boolean = value;
+	var->init_value.boolean = var->value.boolean = value;
 	return true;
 }
 

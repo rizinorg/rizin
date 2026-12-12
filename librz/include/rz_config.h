@@ -99,6 +99,7 @@ typedef struct rz_config_var_t {
 		RzConfigOwned value; ///< owned value
 		RzConfigBind bind; ///< bind value
 	};
+	RzConfigOwned init_value; ///< initial value
 } RzConfigVar;
 
 typedef struct rz_config_entry_t {

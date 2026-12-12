@@ -23,6 +23,7 @@ e cfg.seek.histsize=128
 (teste- var newval; e ${var}=${newval}; e ${var}; e- ${var}; e ${var})
 .(teste- analysis.fcnprefix mtd)
 .(teste- analysis.resolve.pointers false)
+.(teste- elf.load.sections false)
 
 e cfg.seek.histsize
 EOF
@@ -32,8 +33,11 @@ mtd
 fcn
 false
 true
+false
+true
 128
 EOF
+EXPECT_ERR=
 RUN
 
 NAME=e fails when a variable cannot be set
