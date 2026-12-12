@@ -452,6 +452,9 @@ static bool le_get_header_offset(RzBuffer *b, ut64 *mz_off, ut64 *le_off) {
 				break;
 			}
 			if (bound_le_off & 0xFFFF) {
+				if (UT64_ADD_OVFCHK(pos, bound_le_off)) {
+					break;
+				}
 				mz = pos;
 				pos += bound_le_off;
 				continue;
@@ -466,7 +469,14 @@ static bool le_get_header_offset(RzBuffer *b, ut64 *mz_off, ut64 *le_off) {
 				!rz_buf_read_le16_at(b, pos + 4, &page_count)) {
 				break;
 			}
-			pos += ((ut64)page_count - is_mz) * 512 + last_page_bytes;
+			if (is_mz && page_count == 0) {
+				break;
+			}
+			ut64 delta = ((ut64)page_count - is_mz) * 512 + last_page_bytes;
+			if (delta == 0 || UT64_ADD_OVFCHK(pos, delta)) {
+				break;
+			}
+			pos += delta;
 			continue;
 		}
 		break;
@@ -914,7 +924,7 @@ static void le_unpack_compressed(rz_bin_le_obj_t *bin, ut8 *out, ut32 out_size, 
 
 // appends N bytes at *(out - backstep) to *out, ranges can overlap!
 #define DUP(backstep, N) \
-	CHECK(out_size_total - out_size >= backstep); \
+	CHECK((backstep) > 0 && (N) <= out_size && out_size_total - out_size >= (backstep)); \
 	for (ut32 i = (N); i; i--, out++, out_size--) { \
 		*out = *(out - backstep); \
 	}
