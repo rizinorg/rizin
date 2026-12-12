@@ -353,3 +353,11 @@ offset - 0 1 2 3 4 5
 /   immext(##segment.load_test.b04)
 EOF
 RUN
+
+NAME=MBN sections free cleanly without leaking section names
+FILE=hex://01000000030000000000000000100000100000000000000010100000100000002010000010000000
+CMDS=iS~text?
+EXPECT=<<EOF
+1
+EOF
+RUN

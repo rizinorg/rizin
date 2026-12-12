@@ -135,3 +135,16 @@ EXPECT=<<EOF
 bool std::__2::__cxx_atomic_compare_exchange_strong<icu::numparse::impl::NumberParserImpl*>(std::__2::__cxx_atomic_base_impl<icu::numparse::impl::NumberParserImpl*>*, icu::numparse::impl::NumberParserImpl**, icu::numparse::impl::NumberParserImpl*, std::__2::memory_order, std::__2::memory_order)
 EOF
 RUN
+
+NAME=WASM unknown zero-size section does not seek backwards or leak
+FILE=hex://0061736d010000007f00
+CMDS=<<EOF
+iS
+echo ok
+EOF
+EXPECT=<<EOF
+paddr size vaddr vsize align perm name type flags 
+--------------------------------------------------
+ok
+EOF
+RUN
