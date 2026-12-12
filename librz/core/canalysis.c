@@ -4897,6 +4897,7 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 	int n_flags_new, n_flags_old;
 	ut8 arch_id = RZ_FLIRT_SIG_ARCH_ANY;
 	bool failed = false;
+	bool found = false;
 
 	if (n_applied) {
 		*n_applied = 0;
@@ -4904,7 +4905,7 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 	if (RZ_STR_ISEMPTY(filter)) {
 		obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
 		if ((!obj || !obj->plugin)) {
-			RZ_LOG_INFO("Cannot apply signatures due unknown bin type\n");
+			RZ_LOG(level, NULL, "core: Cannot apply signatures due to unknown bin type\n");
 			return false;
 		} else if (!strcmp(obj->plugin->name, "elf64")) {
 			bin = "elf";
@@ -4922,7 +4923,7 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 	bits = rz_config_get_i(core->config, "asm.bits");
 	arch_id = rz_core_flirt_arch_from_name(arch);
 	if (RZ_STR_ISEMPTY(filter) && arch_id >= RZ_FLIRT_SIG_ARCH_ANY) {
-		RZ_LOG_INFO("Cannot apply signatures due unknown arch (%s)\n", arch);
+		RZ_LOG(level, NULL, "core: Cannot apply signatures due to unknown FLIRT arch (%s)\n", arch);
 		return false;
 	}
 
@@ -4946,7 +4947,9 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 			// apply signatures automatically based on bin, arch and bits
 			if (strcmp(bin, sig->bin_name) || strcmp(arch, sig->arch_name) || bits != sig->arch_bits) {
 				continue;
-			} else if (strstr(sig->base_name, "c++") &&
+			}
+			found = true;
+			if (strstr(sig->base_name, "c++") &&
 				obj->lang != RZ_BIN_LANGUAGE_CXX &&
 				obj->lang != RZ_BIN_LANGUAGE_RUST) {
 				// C++ libs can create many false positives, especially on C binaries.
@@ -4959,6 +4962,7 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 			if (!strstr(sig->short_path, filter)) {
 				continue;
 			}
+			found = true;
 			rz_cons_printf(core->cons, "Applying %s/%s/%u/%s signature file\n",
 				sig->bin_name, sig->arch_name, sig->arch_bits, sig->base_name);
 		}
@@ -4973,6 +4977,14 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 	if (n_applied) {
 		*n_applied = n_flags_new - n_flags_old;
 	}
+	if (!found && !rz_interrupt_is_breaked(core->intr)) {
+		if (RZ_STR_ISEMPTY(filter)) {
+			RZ_LOG(level, NULL, "core: No signature file found in the sigdb for %s/%s/%" PFMT64u "\n", bin, arch, bits);
+		} else {
+			RZ_LOG(level, NULL, "core: No signature file found in the sigdb for '%s'\n", filter);
+		}
+		return false;
+	}
 	return !failed;
 }
 
@@ -4985,8 +4997,9 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
  * \param core       The RzCore instance
  * \param n_applied  Returns the number of successfully applied signatures
  * \param filter     Filters the signatures found following the user input
- * \return false when an error occurs, no function is analyzed or a signature
- *         file cannot be applied, otherwise true
+ * \return false, logging why as an error, when the binary has an unknown bin
+ *         type or FLIRT arch, no function is analyzed, no signature file is
+ *         found, or one cannot be applied; otherwise true
  */
 RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE int *n_applied, RZ_NULLABLE const char *filter) {
 	rz_return_val_if_fail(core, false);
