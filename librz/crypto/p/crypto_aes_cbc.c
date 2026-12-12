@@ -157,7 +157,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 			for (j = 0; j < AES_BLOCK_SIZE; j++) {
 				obuf[i * AES_BLOCK_SIZE + j] ^= ctx->iv[j];
 			}
-			memcpy(ctx->iv, buf + AES_BLOCK_SIZE * i, AES_BLOCK_SIZE);
+			memcpy(ctx->iv, ibuf + AES_BLOCK_SIZE * i, AES_BLOCK_SIZE);
 		}
 	}
 
