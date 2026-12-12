@@ -117,6 +117,7 @@ RZ_API void rz_flag_unset_all(RzFlag *f);
 RZ_API void rz_flag_unset_all_in_space(RzFlag *f, const char *space_name);
 RZ_API RZ_BORROW RzFlagItem *rz_flag_set(RZ_BORROW RZ_NONNULL RzFlag *fo, RZ_NONNULL const char *name, ut64 addr, ut32 size);
 RZ_API RZ_BORROW RzFlagItem *rz_flag_set_next(RZ_BORROW RZ_NONNULL RzFlag *fo, RZ_NONNULL const char *name, ut64 addr, ut32 size);
+RZ_API RZ_BORROW RzFlagItem *rz_flag_set_if_free(RZ_BORROW RZ_NONNULL RzFlag *f, RZ_NONNULL const char *name, ut64 off, ut32 size);
 RZ_API void rz_flag_item_set_alias(RzFlagItem *item, const char *alias);
 RZ_API void rz_flag_item_free(RzFlagItem *item);
 RZ_API void rz_flag_item_set_comment(RzFlagItem *item, const char *comment);

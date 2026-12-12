@@ -5176,9 +5176,9 @@ static void cb_in_range_aav(RzCore *core, ut64 from, ut64 to, int vsize, void *u
 
 	rz_analysis_xrefs_set(core->analysis, from, to, RZ_ANALYSIS_XREF_TYPE_NULL);
 	rz_meta_set(core->analysis, RZ_META_TYPE_DATA, from, vsize, NULL);
-	if (!rz_flag_get_at(core->flags, to, false)) {
-		char *name = rz_str_newf("aav.0x%08" PFMT64x, to);
-		rz_flag_set(core->flags, name, to, vsize);
+	char *name = rz_str_newf("aav.0x%08" PFMT64x, to);
+	if (name) {
+		rz_flag_set_if_free(core->flags, name, to, vsize);
 		free(name);
 	}
 }

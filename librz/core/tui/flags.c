@@ -51,6 +51,15 @@ static void sort_flags(RzList /*<RzFlagItem *>*/ *l, int sort) {
 	}
 }
 
+/* Move flag \p name by \p delta bytes, resetting its size to 1 (same as `f name @ name+delta`). */
+static void flag_shift(RzCore *core, const char *name, st64 delta) {
+	RzFlagItem *fi = name ? rz_flag_get(core->flags, name) : NULL;
+	if (!fi) {
+		return;
+	}
+	rz_flag_set_if_free(core->flags, name, fi->offset + delta, 1);
+}
+
 RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 	const char *fs = NULL, *fs2 = NULL;
 	int hit, i, j, ch;
@@ -250,14 +259,14 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			break;
 		case '+':
 			if (menu == 1) {
-				rz_core_cmdf(core, "f %s @ %s+1", fs2, fs2);
+				flag_shift(core, fs2, 1);
 			} else {
 				rz_core_block_size(core, core->blocksize + 1);
 			}
 			break;
 		case '-':
 			if (menu == 1) {
-				rz_core_cmdf(core, "f %s @ %s-1", fs2, fs2);
+				flag_shift(core, fs2, -1);
 			} else {
 				rz_core_block_size(core, core->blocksize - 1);
 			}
