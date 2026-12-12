@@ -54,13 +54,12 @@ RZ_API void rz_core_asm_hit_free(void *_hit) {
 }
 
 RZ_API char *rz_core_asm_search(RzCore *core, const char *input) {
-	RzAsmCode *acode;
-	char *ret;
-	if (!(acode = rz_asm_massemble(core->rasm, input))) {
+	RzAssemblerOutput *output = rz_asm_assemble_source(core->rasm, input);
+	if (!output) {
 		return NULL;
 	}
-	ret = rz_asm_code_get_hex(acode);
-	rz_asm_code_free(acode);
+	char *ret = rz_hex_bin2strdup(output->bytes, (int)output->size);
+	rz_assembler_output_free(output);
 	return ret;
 }
 
@@ -758,7 +757,7 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_bwdisassemble(RzCore *core, ut64
 	ut64 at;
 	ut32 idx = 0, hit_count;
 	int numinstr, asmlen, ii;
-	RzAsmCode *c;
+	char *c;
 	RzList *hits = rz_core_asm_hit_list_new();
 	if (!hits) {
 		return NULL;
@@ -789,18 +788,18 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_bwdisassemble(RzCore *core, ut64
 			break;
 		}
 		c = rz_asm_mdisassemble(core->rasm, buf + len - idx, idx);
-		if (strstr(c->assembly, "invalid") || strstr(c->assembly, ".byte")) {
-			rz_asm_code_free(c);
+		if (!c || strstr(c, "invalid") || strstr(c, ".byte")) {
+			free(c);
 			continue;
 		}
 		numinstr = 0;
-		asmlen = strlen(c->assembly);
+		asmlen = strlen(c);
 		for (ii = 0; ii < asmlen; ii++) {
-			if (c->assembly[ii] == '\n') {
+			if (c[ii] == '\n') {
 				++numinstr;
 			}
 		}
-		rz_asm_code_free(c);
+		free(c);
 		if (numinstr >= n || idx > 16 * n) { // assume average instruction length <= 16
 			break;
 		}

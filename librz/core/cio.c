@@ -336,23 +336,23 @@ RZ_API int rz_core_write_assembly(RzCore *core, ut64 addr, RZ_NONNULL const char
 	int ret = -1;
 
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_massemble(core->rasm, instructions);
+	RzAssemblerOutput *acode = rz_asm_assemble_source(core->rasm, instructions);
 	if (!acode) {
 		return -1;
 	}
-	if (acode->len <= 0) {
+	if (!acode->size || acode->size > INT_MAX) {
 		ret = 0;
 		goto err;
 	}
 
-	if (!rz_core_write_at(core, core->offset, acode->bytes, acode->len)) {
-		RZ_LOG_ERROR("Cannot write %d bytes at 0x%" PFMT64x " address\n", acode->len, core->offset);
+	if (!rz_core_write_at(core, core->offset, acode->bytes, acode->size)) {
+		RZ_LOG_ERROR("Cannot write %" PFMTSZu " bytes at 0x%" PFMT64x " address\n", acode->size, core->offset);
 		core->num->value = 1;
 		goto err;
 	}
-	ret = acode->len;
+	ret = (int)acode->size;
 err:
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 	return ret;
 }
 
@@ -374,11 +374,11 @@ RZ_API int rz_core_write_assembly_fill(RzCore *core, ut64 addr, RZ_NONNULL const
 	int ret = -1;
 
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_massemble(core->rasm, instructions);
+	RzAssemblerOutput *acode = rz_asm_assemble_source(core->rasm, instructions);
 	if (!acode) {
 		return -1;
 	}
-	if (acode->len <= 0) {
+	if (!acode->size || acode->size > INT_MAX) {
 		ret = 0;
 		goto err;
 	}
@@ -389,21 +389,21 @@ RZ_API int rz_core_write_assembly_fill(RzCore *core, ut64 addr, RZ_NONNULL const
 		RZ_LOG_ERROR("Invalid instruction at %" PFMT64x "\n", core->offset);
 		goto err;
 	}
-	if (op.size < acode->len) {
+	if (op.size < (int)acode->size) {
 		RZ_LOG_ERROR("Instructions do not fit at %" PFMT64x "\n", core->offset);
 		goto err;
 	}
 	rz_core_hack(core, "nop");
 
-	if (!rz_core_write_at(core, core->offset, acode->bytes, acode->len)) {
-		RZ_LOG_ERROR("Cannot write %d bytes at 0x%" PFMT64x " address\n", acode->len, core->offset);
+	if (!rz_core_write_at(core, core->offset, acode->bytes, acode->size)) {
+		RZ_LOG_ERROR("Cannot write %" PFMTSZu " bytes at 0x%" PFMT64x " address\n", acode->size, core->offset);
 		core->num->value = 1;
 		goto err;
 	}
-	ret = acode->len;
+	ret = (int)acode->size;
 err:
 	rz_analysis_op_fini(&op);
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 	return ret;
 }
 

@@ -59,7 +59,6 @@ librz/config.h
 librz/include/rz_userconf.h
 librz/include/rz_version.h
 librz/include/rz_version.h.tmp
-subprojects/spp/config.h
 sys/travis/*.txt
 sys/.mark_python-deps
 sys/.mark_swig

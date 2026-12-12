@@ -11,7 +11,16 @@
 #define ASSEMBLER32 "RZ_ARM32_AS"
 #define ASSEMBLER64 "RZ_ARM64_AS"
 
-static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
+/**
+ * \brief Assembles one instruction with GNU as.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 	int bits = a->bits;
 	char *as = "";
 #if __arm__
@@ -29,7 +38,7 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		a->big_endian ? "-EB" : "-EL");
 	return binutils_assemble(a, op, buf, as,
 		bits == 64 ? ASSEMBLER64 : ASSEMBLER32,
-		bits <= 32 ? ".syntax unified\n" : "", cmd_opt);
+		bits <= 32 ? ".syntax unified\n" : "", cmd_opt, error);
 }
 
 RzAsmPlugin rz_asm_plugin_arm_as = {

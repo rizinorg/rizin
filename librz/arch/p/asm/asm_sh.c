@@ -24,18 +24,27 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	return op->size;
 }
 
-static int assemble(const RzAsm *a, RzAsmOp *ao, const char *str) {
-	bool success;
-	SHCpu cpu = sh_cpu_by_name(a->cpu);
-	ut16 opcode = sh_assembler(str, a->pc, &success, cpu);
-	if (!success) {
-		return -1;
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
+	ut16 opcode = 0;
+	RzAsmAssembleStatus status = sh_assembler(buf, a->pc, sh_cpu_by_name(a->cpu), &opcode, error);
+	if (status != RZ_ASM_ASSEMBLE_OK) {
+		return status;
 	}
 
 	ut8 buffer[2];
 	rz_write_ble16(buffer, opcode, a->big_endian);
-	rz_strbuf_setbin(&ao->buf, buffer, 2);
-	return 2;
+	rz_strbuf_setbin(&op->buf, buffer, 2);
+	op->size = 2;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 static bool sh_sw_breakpoint(const RzAsm *a, ut64 addr, const RzAsmOp *original, RzAsmOp *breakpoint) {

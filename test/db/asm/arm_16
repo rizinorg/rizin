@@ -325,7 +325,8 @@ d "ldr r0, [pc, 0x10]" 0448 0x1059e (set r0 (loadw 0 32 (bv 32 0x105b0)))
 d "ldr r0, [pc, 0x10]" 0448 0x105a0 (set r0 (loadw 0 32 (bv 32 0x105b4)))
 d "ldr r0, [pc, 0x10]" 0448 0x105a2 (set r0 (loadw 0 32 (bv 32 0x105b4)))
 d "ldr.w r0, [pc, 0x10]" dff81000 0x1059e (set r0 (loadw 0 32 (bv 32 0x105b0)))
-a "ldr r4, 0x144" 514c
+a "ldr r4, 0x144" 504c
+a "ldr r0, 0xf0" 5ff81400 0x100
 d "ldr.w r8, [pc, 0x342]" dff84283
 a "ldr r8, [pc, +0x342]" dff84283
 d "ldr.w sb, [pc, -0x735]" 5ff83597

@@ -48,14 +48,52 @@ static char *sh_op_space_params(const char *buffer) {
 	return spaced;
 }
 
+#define SH_PARAM_BITS_ERROR UT32_MAX
+
+/**
+ * \brief Failure of the assembler, reported to the caller of sh_assembler()
+ */
+typedef struct sh_asm_error_t {
+	RzAsmAssembleStatus status; ///< RZ_ASM_ASSEMBLE_OK until a failure happens
+	char **message; ///< where the failure message is stored, can be NULL
+} SHAsmError;
+
+static ut32 sh_asm_fail(RZ_NONNULL SHAsmError *err, RzAsmAssembleStatus status, RZ_NONNULL const char *fmt, ...) RZ_PRINTF_CHECK(3, 4);
+
+/**
+ * \brief Records a failure of the assembler
+ *
+ * \param err The error context
+ * \param status Failure status
+ * \param fmt printf-like format of the message
+ * \return ut32 Always SH_PARAM_BITS_ERROR, to be returned by the opcode bits helpers
+ */
+static ut32 sh_asm_fail(RZ_NONNULL SHAsmError *err, RzAsmAssembleStatus status, RZ_NONNULL const char *fmt, ...) {
+	err->status = status;
+	if (!err->message) {
+		return SH_PARAM_BITS_ERROR;
+	}
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	va_list ap;
+	va_start(ap, fmt);
+	bool ok = rz_strbuf_vappendf(&sb, fmt, ap);
+	va_end(ap);
+	free(*err->message);
+	*err->message = ok ? rz_strbuf_drain_nofree(&sb) : NULL;
+	rz_strbuf_fini(&sb);
+	return SH_PARAM_BITS_ERROR;
+}
+
 /**
  * \brief Get the bits corresponding to the register \p param (i.e. register number shifted at \p offset)
  *
  * \param param Register param string
  * \param offset Offset to shift the register number to (a.k.a. nibble position)
- * \return ut32 Opcode bits for the given register \p param
+ * \param err Error context, set when \p param is not a register
+ * \return ut32 Opcode bits for the given register \p param or SH_PARAM_BITS_ERROR on failure
  */
-static ut32 sh_op_reg_bits(const char *param, ut8 offset) {
+static ut32 sh_op_reg_bits(RZ_NONNULL const char *param, ut8 offset, RZ_NONNULL SHAsmError *err) {
 	const int reg_num = sizeof(sh_registers) / sizeof(char *);
 	for (ut8 i = 0; i < reg_num; i++) {
 		if (!strcmp(sh_registers[i], param)) {
@@ -66,8 +104,92 @@ static ut32 sh_op_reg_bits(const char *param, ut8 offset) {
 			return ((ut32)i) << offset;
 		}
 	}
-	RZ_LOG_ERROR("SuperH: Invalid register encountered by the assembler\n");
-	return 0;
+	return sh_asm_fail(err, RZ_ASM_ASSEMBLE_INVALID_OPERANDS, "sh: invalid register '%s'", param);
+}
+
+/**
+ * \brief Parse an immediate operand, with or without the GNU `#` prefix (i.e. `#0x13` or `0x13`)
+ *
+ * \param param Immediate operand string
+ * \return ut64 Value of the immediate
+ */
+static ut64 sh_op_parse_imm(RZ_NONNULL const char *param) {
+	if (*param == '#') {
+		param++;
+	}
+	return rz_num_get(NULL, param);
+}
+
+/**
+ * \brief Get the bits of an 8 bit immediate operand (i.e. `mov #-1, r0` or `and #0xff, r0`)
+ *
+ * Signed immediates (SH_IMM_S) accept -128..255, since the disassembler shows them
+ * as unsigned (i.e. `mov 0xff, r0`); unsigned ones (SH_IMM_U) accept 0..255.
+ *
+ * \param param Immediate operand string
+ * \param mode SH_IMM_S or SH_IMM_U
+ * \param start Start bit of the immediate in the opcode
+ * \param err Error context, set when the value does not fit
+ * \return ut32 Opcode bits or SH_PARAM_BITS_ERROR on failure
+ */
+static ut32 sh_op_imm_bits(RZ_NONNULL const char *param, SHAddrMode mode, ut8 start, RZ_NONNULL SHAsmError *err) {
+	const st64 value = (st64)sh_op_parse_imm(param);
+	const st64 min = mode == SH_IMM_S ? -128 : 0;
+	if (value < min || value > 0xff) {
+		return sh_asm_fail(err, RZ_ASM_ASSEMBLE_OUT_OF_RANGE, "sh: the immediate %" PFMT64d " is out of range (%" PFMT64d "..255)", value, min);
+	}
+	return ((ut32)value & 0xff) << start;
+}
+
+/**
+ * \brief Get the bits of a branch displacement from its target address (i.e. `bra 0x100`)
+ *
+ * The displacement is (target - (pc + 4)) / 2, signed on 8 bits (SH_PC_RELATIVE8: bf, bt, bf/s, bt/s)
+ * or 12 bits (SH_PC_RELATIVE12: bra, bsr).
+ *
+ * \param param Target address string
+ * \param mode SH_PC_RELATIVE8 or SH_PC_RELATIVE12
+ * \param start Start bit of the displacement in the opcode
+ * \param pc Program counter
+ * \param err Error context, set when the target is not reachable
+ * \return ut32 Opcode bits or SH_PARAM_BITS_ERROR on failure
+ */
+static ut32 sh_op_branch_bits(RZ_NONNULL const char *param, SHAddrMode mode, ut8 start, ut64 pc, RZ_NONNULL SHAsmError *err) {
+	const ut32 bits = mode == SH_PC_RELATIVE8 ? 8 : 12;
+	const st64 min = -(1ll << (bits - 1)), max = (1ll << (bits - 1)) - 1;
+	const ut64 target = sh_op_parse_imm(param);
+	const ut64 base = pc + 4;
+	const st64 offset = (st64)(target - base);
+	if (offset % 2 || offset / 2 < min || offset / 2 > max) {
+		return sh_asm_fail(err, RZ_ASM_ASSEMBLE_OUT_OF_RANGE, "sh: the target 0x%" PFMT64x " is not reachable from 0x%" PFMT64x " (must be aligned to 2 and within %" PFMT64d "..%" PFMT64d " bytes from 0x%" PFMT64x ")",
+			target, pc, min * 2, max * 2, base);
+	}
+	return ((ut32)(offset / 2) & ((1u << bits) - 1)) << start;
+}
+
+/**
+ * \brief Get the displacement bits of a PC relative load from its target address (i.e. `mov.l label, r1`)
+ *
+ * The displacement is computed from (pc + 4) for words and from (pc + 4) & ~3 for long words.
+ *
+ * \param param Target address string
+ * \param scaling Instruction scaling
+ * \param pc Program counter
+ * \param err Error context, set when the target is not reachable
+ * \return ut32 The 8 bit displacement or SH_PARAM_BITS_ERROR when the target is not reachable
+ */
+static ut32 sh_op_pc_relative_target(RZ_NONNULL const char *param, SHScaling scaling, ut64 pc, RZ_NONNULL SHAsmError *err) {
+	const ut64 scale = sh_scaling_size[scaling];
+	const ut64 target = sh_op_parse_imm(param);
+	ut64 base = pc + 4;
+	if (scaling == SH_SCALING_L) {
+		base &= ~3ull;
+	}
+	if (target < base || (target - base) % scale || (target - base) / scale > 0xff) {
+		return sh_asm_fail(err, RZ_ASM_ASSEMBLE_OUT_OF_RANGE, "sh: the target 0x%" PFMT64x " is not reachable from 0x%" PFMT64x " (must be aligned to %" PFMT64u " and within %" PFMT64u " bytes after 0x%" PFMT64x ")",
+			target, pc, scale, 0xff * scale, base);
+	}
+	return (ut32)((target - base) / scale);
 }
 
 /**
@@ -78,9 +200,10 @@ static ut32 sh_op_reg_bits(const char *param, ut8 offset) {
  * \param param Param string to be assembled
  * \param scaling Instruction scaling
  * \param pc Program counter
- * \return ut32 Opcode bits corresponding to the given \p param
+ * \param err Error context, set on failure
+ * \return ut32 Opcode bits corresponding to the given \p param or SH_PARAM_BITS_ERROR on failure
  */
-static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling scaling, ut64 pc) {
+static ut32 sh_op_param_bits(SHParamBuilder shb, RZ_NONNULL const char *param, SHScaling scaling, ut64 pc, RZ_NONNULL SHAsmError *err) {
 	if (shb.is_param) {
 		return 0;
 	}
@@ -96,12 +219,12 @@ static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling sc
 	case SH_REG_DIRECT:
 	case SH_PC_RELATIVE_REG:
 		// %s
-		opcode = sh_op_reg_bits(reg, shba.start);
+		opcode = sh_op_reg_bits(reg, shba.start, err);
 		break;
 	case SH_REG_INDIRECT:
 		// @%s
 		sscanf(param, "@%s", reg);
-		opcode = sh_op_reg_bits(reg, shba.start);
+		opcode = sh_op_reg_bits(reg, shba.start, err);
 		break;
 	case SH_REG_INDIRECT_I: {
 		// @%s+
@@ -111,13 +234,13 @@ static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling sc
 		}
 		*plus = '\0';
 		sscanf(dup, "@%s", reg);
-		opcode = sh_op_reg_bits(reg, shba.start);
+		opcode = sh_op_reg_bits(reg, shba.start, err);
 		break;
 	}
 	case SH_REG_INDIRECT_D:
 		// @-%s
 		sscanf(param, "@-%s", reg);
-		opcode = sh_op_reg_bits(reg, shba.start);
+		opcode = sh_op_reg_bits(reg, shba.start, err);
 		break;
 	case SH_REG_INDIRECT_DISP: {
 		// @(%s,%s)
@@ -136,8 +259,10 @@ static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling sc
 		*paren = '\0';
 
 		d = (rz_num_get(NULL, disp) / sh_scaling_size[scaling]) & 0xf;
-		opcode = d << shba.start;
-		opcode |= sh_op_reg_bits(comma, shba.start + 4);
+		opcode = sh_op_reg_bits(comma, shba.start + 4, err);
+		if (opcode != SH_PARAM_BITS_ERROR) {
+			opcode |= d << shba.start;
+		}
 		break;
 	}
 	case SH_REG_INDIRECT_INDEXED: {
@@ -148,7 +273,7 @@ static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling sc
 		}
 		*paren = '\0';
 		paren = dup + strlen("@(r0,");
-		opcode = sh_op_reg_bits(paren, shba.start);
+		opcode = sh_op_reg_bits(paren, shba.start, err);
 		break;
 	}
 	case SH_GBR_INDIRECT_DISP: {
@@ -164,6 +289,14 @@ static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling sc
 		break;
 	}
 	case SH_PC_RELATIVE_DISP: {
+		if (*param != '@') {
+			// label form: the operand is the target address
+			opcode = sh_op_pc_relative_target(param, scaling, pc, err);
+			if (opcode != SH_PARAM_BITS_ERROR) {
+				opcode <<= shba.start;
+			}
+			break;
+		}
 		// @(%s,pc)
 		char *comma = strchr(dup, ',');
 		if (!comma) {
@@ -176,21 +309,16 @@ static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling sc
 		break;
 	}
 	case SH_PC_RELATIVE8:
-		d = (st16)((st64)rz_num_get(NULL, disp) - (st64)pc - 4) / 2;
-		opcode = d << shba.start;
+	case SH_PC_RELATIVE12:
+		opcode = sh_op_branch_bits(param, shba.mode, shba.start, pc, err);
 		break;
-	case SH_PC_RELATIVE12: {
-		ut16 dd = ((st16)((st64)rz_num_get(NULL, disp) - (st64)pc - 4) / 2) & 0xfff;
-		opcode = dd << shba.start;
-		break;
-	}
 	case SH_IMM_U:
 	case SH_IMM_S:
-		d = rz_num_get(NULL, disp);
-		opcode = d << shba.start;
+		opcode = sh_op_imm_bits(param, shba.mode, shba.start, err);
 		break;
 	default:
-		RZ_LOG_ERROR("SuperH: Invalid addressing mode encountered by the assembler\n");
+		opcode = sh_asm_fail(err, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "sh: invalid addressing mode %d", shba.mode);
+		break;
 	}
 
 	free(reg);
@@ -204,10 +332,14 @@ static ut32 sh_op_param_bits(SHParamBuilder shb, const char *param, SHScaling sc
  *
  * \param reg_direct Operand string for direct register addressing mode
  * \param reg_disp_indirect Operand string for register indirect addressing mode
- * \return ut64 Opcode bits corresponding to the operands
+ * \param err Error context, set on failure
+ * \return ut32 Opcode bits corresponding to the operands or SH_PARAM_BITS_ERROR on failure
  */
-static ut64 sh_op_movl_param_bits(const char *reg_direct, const char *reg_disp_indirect) {
-	ut64 opcode = sh_op_reg_bits(reg_direct, NIB1);
+static ut32 sh_op_movl_param_bits(RZ_NONNULL const char *reg_direct, RZ_NONNULL const char *reg_disp_indirect, RZ_NONNULL SHAsmError *err) {
+	ut32 opcode = sh_op_reg_bits(reg_direct, NIB1, err);
+	if (opcode == SH_PARAM_BITS_ERROR) {
+		return opcode;
+	}
 
 	char *const dup = rz_str_dup(reg_disp_indirect);
 	char *comma = strchr(dup, ',');
@@ -225,8 +357,8 @@ static ut64 sh_op_movl_param_bits(const char *reg_direct, const char *reg_disp_i
 	char *const disp = rz_str_dup(reg_disp_indirect);
 	sscanf(dup, "@(%s", disp);
 	ut8 d = (rz_num_get(NULL, disp) / sh_scaling_size[SH_SCALING_L]) & 0xf;
-	opcode |= d << NIB0;
-	opcode |= sh_op_reg_bits(reg, NIB2);
+	ut32 reg_bits = sh_op_reg_bits(reg, NIB2, err);
+	opcode = reg_bits == SH_PARAM_BITS_ERROR ? reg_bits : opcode | (d << NIB0) | reg_bits;
 
 	free(disp);
 fail:
@@ -246,9 +378,9 @@ The resulting assembled instruction will be complete gibberish and should not be
  * \brief Get the addressing mode being used in \p param
  *
  * \param param Param string
- * \return SHAddrHelper
+ * \return SHAddrHelper The mode is SH_ADDR_INVALID when \p param is not a valid operand
  */
-static SHAddrHelper sh_op_get_addr_mode(const char *param) {
+static SHAddrHelper sh_op_get_addr_mode(RZ_NONNULL const char *param) {
 	SHAddrHelper ret;
 	// Assume that we don't care about the register index
 	ret.reg = SH_REG_IND_SIZE;
@@ -302,11 +434,11 @@ static SHAddrHelper sh_op_get_addr_mode(const char *param) {
 			}
 			break;
 		default:
-			// unreachable
-			rz_warn_if_reached();
+			ret.mode = SH_ADDR_INVALID;
+			break;
 		}
 		break;
-	default:
+	default: {
 		/* If none of the above checks pass, we can assume it is a number
 		In this case, it could be any one of the following:
 		  - SH_PC_RELATIVE8
@@ -314,9 +446,16 @@ static SHAddrHelper sh_op_get_addr_mode(const char *param) {
 		  - SH_IMM_U
 		  - SH_IMM_S
 		Again, we will just return SH_IMM_U, and take care of it in sh_op_compare
-		by considering all the above addressing modes to be equal
+		by considering all the above addressing modes to be equal.
+		Anything else (i.e. an unknown register name) is not a valid operand.
 		*/
-		ret.mode = SH_IMM_U;
+		const char *number = param[0] == '#' ? param + 1 : param;
+		if (*number == '-') {
+			number++;
+		}
+		ret.mode = rz_num_is_int_literal(number, NULL, NULL) ? SH_IMM_U : SH_ADDR_INVALID;
+		break;
+	}
 	}
 
 	return ret;
@@ -356,7 +495,9 @@ static bool sh_op_compare(SHOpRaw raw, const char *mnem, SHAddrHelper modes[]) {
 			break;
 		}
 
-		x &= (modes[i].mode == md);
+		/* A bare address is also the label form of the PC relative loads (i.e. `mov.l label, r1`).
+		The instructions with this addressing mode (mov.w, mov.l and mova) have no immediate variant */
+		x &= (modes[i].mode == md || (modes[i].mode == SH_IMM_U && md == SH_PC_RELATIVE_DISP));
 
 		/* We also need to make sure that we got the instruction corresponding
 		to the correct register by checking the register index in the SHAddrHelper
@@ -396,22 +537,22 @@ static bool sh_op_compare(SHOpRaw raw, const char *mnem, SHAddrHelper modes[]) {
  *
  * \param buffer Instruction string buffer
  * \param pc Current value of program counter
- * \param success Store bool whether the assembler succeeded or not (RZ_NULLABLE)
  * \param cpu SuperH CPU model to assemble for (instructions not available on it will fail)
- * \return ut16 Opcode for the given instruction
+ * \param opcode Set to the opcode of the instruction on success
+ * \param error Set to the failure reason, when not NULL
+ * \return RzAsmAssembleStatus RZ_ASM_ASSEMBLE_OK on success, otherwise the failure reason
  */
-RZ_IPI ut16 sh_assembler(RZ_NONNULL const char *buffer, ut64 pc, RZ_NULLABLE bool *success, SHCpu cpu) {
-	rz_return_val_if_fail(buffer, -1);
-	if (success) {
-		*success = true;
-	}
+RZ_IPI RzAsmAssembleStatus sh_assembler(RZ_NONNULL const char *buffer, ut64 pc, SHCpu cpu, RZ_NONNULL RZ_OUT ut16 *opcode, RZ_NULLABLE RZ_OUT char **error) {
+	rz_return_val_if_fail(buffer && opcode, RZ_ASM_ASSEMBLE_INTERNAL_ERROR);
+	SHAsmError err = { RZ_ASM_ASSEMBLE_OK, error };
+	*opcode = 0;
 
 	char *mnem = NULL;
-	ut16 opcode = 0;
 	char *spaced = sh_op_space_params(buffer);
-	RzList *tokens = rz_str_split_duplist(spaced, " ", true);
+	RzList *tokens = spaced ? rz_str_split_duplist(spaced, " ", true) : NULL;
 	free(spaced);
 	if (!tokens) {
+		sh_asm_fail(&err, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "sh: cannot split the operands");
 		goto bye;
 	}
 	RzListIter *itr, *tmp;
@@ -422,8 +563,11 @@ RZ_IPI ut16 sh_assembler(RZ_NONNULL const char *buffer, ut64 pc, RZ_NULLABLE boo
 		}
 	}
 	ut32 token_num = rz_list_length(tokens);
-	if (token_num == 0 || token_num > 3) {
-		RZ_LOG_ERROR("SuperH: Invalid number of operands in the instruction\n")
+	if (token_num == 0) {
+		sh_asm_fail(&err, RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION, "sh: empty instruction");
+		goto bye;
+	} else if (token_num > 3) {
+		sh_asm_fail(&err, RZ_ASM_ASSEMBLE_INVALID_OPERANDS, "sh: too many operands (%u, at most 2)", token_num - 1);
 		goto bye;
 	}
 
@@ -432,33 +576,42 @@ RZ_IPI ut16 sh_assembler(RZ_NONNULL const char *buffer, ut64 pc, RZ_NULLABLE boo
 	ut8 j = 0;
 	rz_list_foreach (tokens, itr, tok) {
 		sham[j] = sh_op_get_addr_mode(tok);
+		if (sham[j].mode == SH_ADDR_INVALID) {
+			sh_asm_fail(&err, RZ_ASM_ASSEMBLE_INVALID_OPERANDS, "sh: invalid operand '%s'", tok);
+			goto bye;
+		}
 		j++;
 	}
 
 	SHArch want = (cpu == SH_CPU_SH3) ? SH_ARCH_SH3 : SH_ARCH_SH4;
+	bool known_mnem = false, other_cpu = false;
 	for (ut16 i = 0; i < OPCODE_NUM; i++) {
+		known_mnem |= !strcmp(mnem, sh_op_lookup[i].str_mnem);
 		if (!sh_op_compare(sh_op_lookup[i], mnem, sham)) {
 			continue;
 		}
 		if (!(sh_op_lookup[i].arch & want)) {
 			// instruction is not available on the selected CPU
+			other_cpu = true;
 			continue;
 		}
 
 		SHOpRaw raw = sh_op_lookup[i];
-		opcode = raw.opcode ^ raw.mask;
-		/* Now opcode only has the bits corresponding to the instruction
+		ut32 bits = raw.opcode ^ raw.mask;
+		/* Now the opcode only has the bits corresponding to the instruction
 		The bits corresponding to the operands are supposed to be calculated */
 
 		// check for "weird" MOVL
 		if (raw.opcode == MOVL) {
 			char *reg_direct = rz_list_pop_head(tokens);
 			char *reg_disp_indirect = rz_list_pop_head(tokens);
-
-			opcode |= sh_op_movl_param_bits(reg_direct, reg_disp_indirect);
-
+			ut32 param_bits = sh_op_movl_param_bits(reg_direct, reg_disp_indirect, &err);
 			free(reg_direct);
 			free(reg_disp_indirect);
+			if (param_bits == SH_PARAM_BITS_ERROR) {
+				goto bye;
+			}
+			bits |= param_bits;
 			goto return_opcode;
 		}
 
@@ -466,23 +619,31 @@ RZ_IPI ut16 sh_assembler(RZ_NONNULL const char *buffer, ut64 pc, RZ_NULLABLE boo
 		char *param;
 		j = 0;
 		rz_list_foreach (tokens, itr, param) {
-			opcode |= sh_op_param_bits(raw.param_builder[j], param, raw.scaling, pc);
+			ut32 param_bits = sh_op_param_bits(raw.param_builder[j], param, raw.scaling, pc, &err);
+			if (param_bits == SH_PARAM_BITS_ERROR) {
+				goto bye;
+			}
+			bits |= param_bits;
 			j++;
 		}
 
 	return_opcode:
+		*opcode = (ut16)bits;
 		rz_list_free(tokens);
 		free(mnem);
-		return opcode;
+		return RZ_ASM_ASSEMBLE_OK;
 	}
 
-	RZ_LOG_ERROR("SuperH: Failed to assemble: \"%s\"\n", buffer);
+	if (other_cpu) {
+		sh_asm_fail(&err, RZ_ASM_ASSEMBLE_UNSUPPORTED, "sh: '%s' is not available on %s", buffer, cpu == SH_CPU_SH3 ? "sh3" : "sh4");
+	} else if (known_mnem) {
+		sh_asm_fail(&err, RZ_ASM_ASSEMBLE_INVALID_OPERANDS, "sh: invalid operands for '%s'", mnem);
+	} else {
+		sh_asm_fail(&err, RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION, "sh: unknown instruction '%s'", mnem);
+	}
 
 bye:
-	if (success) {
-		*success = false;
-	}
 	rz_list_free(tokens);
 	free(mnem);
-	return 0;
+	return err.status != RZ_ASM_ASSEMBLE_OK ? err.status : RZ_ASM_ASSEMBLE_INTERNAL_ERROR;
 }

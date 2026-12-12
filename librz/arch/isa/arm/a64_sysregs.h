@@ -1,10 +1,17 @@
 // SPDX-FileCopyrightText: 2016 pancake <pancake@nopcode.org>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-struct {
+#ifndef A64_SYSREGS_H
+#define A64_SYSREGS_H
+
+/**
+ * \brief The AArch64 system registers of mrs and msr, with their encoding:
+ * op0 (bits 15:14), op1 (13:11), CRn (10:7), CRm (6:3) and op2 (2:0).
+ */
+static const struct {
 	const char *name;
 	ut16 val;
-} msr_const[] = {
+} a64_sysregs[] = {
 	{ "MDCCSR_EL0", 0x9808 },
 	{ "DBGDTRRX_EL0", 0x9828 },
 	{ "MDRAR_EL1", 0x8080 },
@@ -634,5 +641,6 @@ struct {
 	{ "PMSLATFR_EL1", 0xc4ce },
 	{ "PMSIDR_EL1", 0xc4cf },
 	{ "CPM_IOACC_CTL_EL3", 0xff90 },
-	{ NULL, 0x0000 }
 };
+
+#endif /* A64_SYSREGS_H */

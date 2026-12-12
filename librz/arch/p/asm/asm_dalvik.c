@@ -525,20 +525,32 @@ static int dalvik_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int l
 }
 
 // TODO
-static int dalvik_assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
-	ut8 temp[4];
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus dalvik_assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 	for (ut32 i = 0; i < 256; i++) {
 		if (strcmp(dalvik_opcodes[i].name, buf)) {
 			continue;
 		}
-
+		// the operands are left zero
+		ut8 temp[16] = { 0 };
+		int len = dalvik_opcodes[i].len;
+		if (len < 1 || len > sizeof(temp)) {
+			return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "dalvik: cannot encode '%s'", buf);
+		}
 		rz_write_ble32(temp, i, a->big_endian);
-		rz_strbuf_setbin(&op->buf, temp, sizeof(temp));
-		op->size = dalvik_opcodes[i].len;
-		return op->size;
+		rz_strbuf_setbin(&op->buf, temp, len);
+		op->size = len;
+		return RZ_ASM_ASSEMBLE_OK;
 	}
-
-	return 0;
+	return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 }
 
 RzAsmPlugin rz_asm_plugin_dalvik = {
