@@ -340,7 +340,7 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_b(RZ_BORROW RzConfig *cfg, RZ_NONNU
 			return NULL;
 		}
 		new_entry.node.flags = CN_BOOL;
-		new_entry.node.i_value = value ? 1 : 0;
+		new_entry.node.init_i_value = new_entry.node.i_value = value ? 1 : 0;
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
 	}
@@ -374,7 +374,9 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set(RZ_BORROW RzConfig *cfg, RZ_NONNULL
 		}
 		if (__is_true_or_false(value)) {
 			new_entry.node.flags = CN_BOOL;
-			new_entry.node.i_value = rz_str_is_true(value) ? 1 : 0;
+			new_entry.node.init_i_value = new_entry.node.i_value = rz_str_is_true(value) ? 1 : 0;
+		} else {
+			new_entry.node.init_value = value;
 		}
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
@@ -402,6 +404,10 @@ RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const cha
 		node->desc = rz_str_dup(desc);
 	}
 	return node->desc;
+}
+
+RZ_DEPRECATE RZ_API RzConfigEntry *rz_config_find_entry(RzConfig *cfg, const char *name) {
+	return config_find_entry(cfg, name);
 }
 
 RZ_API void rz_config_node_value_format_i(RZ_OUT char *buf, size_t buf_size, const ut64 i, RZ_NULLABLE RzConfigNode *node) {
@@ -449,7 +455,7 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i(RZ_BORROW RzConfig *cfg, RZ_NONNU
 			return NULL;
 		}
 		new_entry.node.flags = CN_INT;
-		new_entry.node.i_value = i;
+		new_entry.node.init_i_value = new_entry.node.i_value = i;
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
 	}

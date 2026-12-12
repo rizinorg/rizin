@@ -43,6 +43,8 @@ typedef struct rz_config_node_t {
 	char **cb_ptr_s;
 	RzConfigCallback setter;
 	char *desc;
+	const char *init_value;
+	ut64 init_i_value;
 	RzSetS *options;
 } RzConfigNode;
 
@@ -69,14 +71,17 @@ typedef bool (*RzConfigBindGet)(void *user, void *value);
 typedef bool (*RzConfigBindSet)(void *user, const void *value);
 typedef bool (*RzConfigBindOpts)(void *user, RzSetS **options);
 
+#define RZ_CONFIG_VALUE_UNION \
+	union { \
+		bool boolean; /* Owned boolean */ \
+		ut64 integer; /* Owned unsigned integer */ \
+		char *string; /* Owned zero-terminated string (can be NULL) */ \
+		RzSetS *set; /* Owned set of zero-terminated string (can be NULL) */ \
+		RzInterval interval; /* Owned interval */ \
+	}
+
 typedef struct rz_config_owned_t {
-	union {
-		bool boolean; ///< Owned boolean
-		ut64 integer; ///< Owned unsigned integer
-		char *string; ///< Owned zero-terminated string (can be NULL)
-		RzSetS *set; ///< Owned set of zero-terminated string (can be NULL)
-		RzInterval interval; ///< Owned interval
-	};
+	RZ_CONFIG_VALUE_UNION;
 	RzConfigBindSet validator; ///< Validator callback
 	void *validator_user; ///< Validator callback user pointer
 } RzConfigOwned;
@@ -97,6 +102,7 @@ typedef struct rz_config_var_t {
 		RzConfigOwned value; ///< owned value
 		RzConfigBind bind; ///< bind value
 	};
+	RZ_CONFIG_VALUE_UNION init_value; ///< initial value
 } RzConfigVar;
 
 typedef struct rz_config_entry_t {
@@ -209,6 +215,7 @@ RZ_API bool rz_config_get_b(RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API RZ_BORROW const char *rz_config_get(RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API const char *rz_config_desc(RzConfig *cfg, RZ_NONNULL const char *name, RZ_NULLABLE const char *desc);
 RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const char *desc);
+RZ_DEPRECATE RZ_API RzConfigEntry *rz_config_find_entry(RzConfig *cfg, const char *name);
 RZ_API RZ_BORROW RzConfigNode *rz_config_node_get(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API void rz_config_node_value_format_i(RZ_OUT char *buf, size_t buf_size, const ut64 i, RZ_NULLABLE RzConfigNode *node);
 RZ_API bool rz_config_toggle(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *name);

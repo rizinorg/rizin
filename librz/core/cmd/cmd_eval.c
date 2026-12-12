@@ -567,8 +567,36 @@ RZ_IPI RzCmdStatus rz_eval_list_handler(RzCore *core, int argc, const char **arg
 }
 
 RZ_IPI RzCmdStatus rz_eval_reset_handler(RzCore *core, int argc, const char **argv) {
-	rz_config_free(core->config);
-	return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	const char *key = argc > 1 ? argv[1] : NULL;
+	if (key) {
+		RzConfigEntry *entry = rz_config_find_entry(core->config, key);
+		if (!entry) {
+			RZ_LOG_ERROR("core: Config key '%s' doesn't exist\n", key);
+			return RZ_CMD_STATUS_ERROR;
+		}
+		if (entry->is_variable) {
+			if (!RZ_CONFIG_VAR_HAS_FLAG(entry->var.flags, RZ_CONFIG_VAR_FLAG_BIND) &&
+				RZ_CONFIG_VAR_IS_TYPE(entry->var.flags, RZ_CONFIG_VAR_TYPE_BOOL)) {
+				// Should be using rz_config_var_set_bool()
+				rz_config_set_bool(core->config, key, entry->var.init_value.boolean);
+				return RZ_CMD_STATUS_OK;
+			}
+			RZ_LOG_ERROR("core: e- <key> is not supported for config var '%s'\n", key);
+			return RZ_CMD_STATUS_ERROR;
+		} else {
+			if (rz_config_node_is_bool(&entry->node)) {
+				rz_config_set_b(core->config, key, entry->node.init_i_value);
+			} else if (rz_config_node_is_int(&entry->node)) {
+				rz_config_set_i(core->config, key, entry->node.init_i_value);
+			} else {
+				rz_config_set(core->config, key, entry->node.init_value);
+			}
+			return RZ_CMD_STATUS_OK;
+		}
+	} else {
+		rz_config_free(core->config);
+		return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	}
 }
 
 RZ_IPI RzCmdStatus rz_eval_bool_invert_handler(RzCore *core, int argc, const char **argv) {

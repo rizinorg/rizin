@@ -14,6 +14,32 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=e- <key>
+FILE=--
+CMDS=<<EOF
+e cfg.seek.histsize  # Should be 63
+e cfg.seek.histsize=128
+
+(teste- var newval; e ${var}=${newval}; e ${var}; e- ${var}; e ${var})
+.(teste- analysis.fcnprefix mtd)
+.(teste- analysis.resolve.pointers false)
+.(teste- elf.load.sections false)
+
+e cfg.seek.histsize
+EOF
+EXPECT=<<EOF
+63
+mtd
+fcn
+false
+true
+false
+true
+128
+EOF
+EXPECT_ERR=
+RUN
+
 NAME=e fails when a variable cannot be set
 FILE==
 CMDS=<<EOF
