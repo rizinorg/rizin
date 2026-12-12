@@ -1394,6 +1394,145 @@ static int test_json_eq() {
 	mu_end;
 }
 
+static int test_json_eq_values() {
+	static const struct {
+		const char *a;
+		const char *b;
+		bool eq;
+	} cases[] = {
+		{ "{\"a\":1,\"b\":[1,{\"c\":2,\"d\":3}]}", "{\"b\":[1,{\"d\":3,\"c\":2}],\"a\":1}", true },
+		{ "[1,2]", "[2,1]", false },
+		{ "{\"a\":1}", "{\"b\":1}", false },
+		{ "{\"a\":1}", "{\"a\":1,\"b\":2}", false },
+		{ "{\"a\":1,\"b\":2}", "{\"a\":1}", false },
+		{ "{\"a\":1,\"a\":2}", "{\"a\":1,\"a\":2}", true },
+		{ "{\"b\":0,\"a\":1,\"a\":2}", "{\"a\":1,\"b\":0,\"a\":2}", true },
+		{ "{\"a\":1,\"a\":2}", "{\"a\":2,\"a\":1}", false },
+		{ "{\"a\":1,\"a\":1}", "{\"a\":1,\"a\":2}", false },
+		{ "{\"a\":1,\"a\":2}", "{\"a\":1,\"a\":1}", false },
+		{ "-1", "18446744073709551615", false },
+		{ "18446744073709551615", "-1", false },
+		{ "-1", "-1", true },
+		{ "0", "-0", true },
+		{ "1", "1.0", true },
+		{ "1.0", "1", true },
+		{ "-1", "-1.0", true },
+		{ "1", "1.5", false },
+		{ "9007199254740993", "9007199254740992.0", false },
+		{ "9223372036854775808", "9223372036854775808.0", true },
+		{ "-9223372036854775808", "-9223372036854775808.0", true },
+		{ "18446744073709551615", "18446744073709551616.0", false },
+		{ "1e-10", "2e-10", false },
+		{ "1.0", "1.00000001", false },
+		{ "0.1", "0.10", true },
+		{ "0.0", "-0.0", true },
+		{ "true", "1", false },
+		{ "null", "0", false },
+		{ "\"1\"", "1", false },
+		{ "[]", "{}", false },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		char msg[256];
+		snprintf(msg, sizeof(msg), "%s %s %s", cases[i].a, cases[i].eq ? "==" : "!=", cases[i].b);
+		mu_assert(msg, rz_json_string_eq(cases[i].a, cases[i].b) == cases[i].eq);
+	}
+
+	// the keys of the values compared are not part of them
+	char text[] = "{\"x\":\"v\",\"y\":\"v\",\"z\":\"w\"}";
+	char value[] = "\"v\"";
+	RzJson *json = rz_json_parse(text);
+	RzJson *v = rz_json_parse(value);
+	mu_assert_notnull(json, "parse");
+	mu_assert_notnull(v, "parse");
+	mu_assert_true(rz_json_eq(rz_json_get(json, "x"), rz_json_get(json, "y")), "members of other keys");
+	mu_assert_true(rz_json_eq(rz_json_get(json, "x"), v), "member and value");
+	mu_assert_false(rz_json_eq(rz_json_get(json, "x"), rz_json_get(json, "z")), "other values");
+	rz_json_free(json);
+	rz_json_free(v);
+	mu_end;
+}
+
+static int test_json_string_eq_whole() {
+	mu_assert_false(rz_json_string_eq("1 2", "1"), "text after the value");
+	mu_assert_false(rz_json_string_eq("{}", "{} x"), "text after the value");
+	mu_assert_false(rz_json_string_eq("[1][2]", "[1]"), "second value");
+	mu_assert_false(rz_json_string_eq("1 /*", "1"), "unterminated comment after the value");
+	mu_assert_true(rz_json_string_eq(" 1 \n\t", "1"), "whitespace around the value");
+	mu_assert_true(rz_json_string_eq("1 // one\n", "/* one */ 1"), "comments around the value");
+	mu_end;
+}
+
+static int test_json_get_key() {
+	char text[] = "{\"ab\":1,\"a\":2,\"\":3,\"abc\":{\"ab\":4,\"a\":5}}";
+	RzJson *json = rz_json_parse(text);
+	mu_assert_notnull(json, "parse");
+	const RzJson *v = rz_json_get(json, "a");
+	mu_assert_notnull(v, "a");
+	mu_assert_eq(v->num.u_value, 2, "a, not ab");
+	v = rz_json_get(json, "ab");
+	mu_assert_notnull(v, "ab");
+	mu_assert_eq(v->num.u_value, 1, "ab");
+	v = rz_json_get(json, "");
+	mu_assert_notnull(v, "empty key");
+	mu_assert_eq(v->num.u_value, 3, "empty key, not the first one");
+	mu_assert_null(rz_json_get(json, "abcd"), "longer key");
+	mu_assert_null(rz_json_get(json, "b"), "missing key");
+	v = rz_json_get_path(json, ".abc.a");
+	mu_assert_notnull(v, ".abc.a");
+	mu_assert_eq(v->num.u_value, 5, ".abc.a, not .abc.ab");
+	mu_assert_null(rz_json_get_path(json, ".abc.b"), ".abc.b");
+	rz_json_free(json);
+	mu_end;
+}
+
+static int test_json_get_no_members() {
+	char text[] = "{\"i\":7,\"d\":1.5,\"s\":\"x\",\"b\":true,\"n\":null,\"o\":{\"k\":8},\"a\":[9]}";
+	RzJson *json = rz_json_parse(text);
+	mu_assert_notnull(json, "parse");
+	const char *keys[] = { "i", "d", "s", "b", "n" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(keys); i++) {
+		const RzJson *v = rz_json_get(json, keys[i]);
+		mu_assert_notnull(v, keys[i]);
+		mu_assert_null(rz_json_get(v, "k"), "member of a value without members");
+		mu_assert_null(rz_json_item(v, 0), "item of a value without items");
+	}
+	mu_assert_null(rz_json_get_path(json, ".i.k"), "path through an integer");
+	mu_assert_null(rz_json_get_path(json, ".d[0]"), "path through a double");
+	mu_assert_null(rz_json_get(rz_json_get(json, "a"), "k"), "member of an array");
+	const RzJson *v = rz_json_get_path(json, ".a[0]");
+	mu_assert_notnull(v, ".a[0]");
+	mu_assert_eq(v->num.u_value, 9, ".a[0]");
+	v = rz_json_get_path(json, ".o.k");
+	mu_assert_notnull(v, ".o.k");
+	mu_assert_eq(v->num.u_value, 8, ".o.k");
+	v = rz_json_get_path(json, ".o[0]");
+	mu_assert_notnull(v, ".o[0]");
+	mu_assert_eq(v->num.u_value, 8, "member of an object by its index");
+	rz_json_free(json);
+	mu_end;
+}
+
+static int test_json_as_string_int() {
+	const char *values[] = {
+		"18446744073709551615", "9223372036854775808", "9223372036854775807",
+		"0", "-1", "-9223372036854775808"
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(values); i++) {
+		char *text = rz_str_newf("{\"k\":%s}", values[i]);
+		RzJson *json = rz_json_parse(text);
+		mu_assert_notnull(json, values[i]);
+		const RzJson *v = rz_json_get(json, "k");
+		mu_assert_notnull(v, values[i]);
+		mu_assert_streq_free(rz_json_as_string(v, false), values[i], "integer as string");
+		char *expected = rz_str_newf("\"k\":%s", values[i]);
+		mu_assert_streq_free(rz_json_as_string(v, true), expected, "member as string");
+		free(expected);
+		rz_json_free(json);
+		free(text);
+	}
+	mu_end;
+}
+
 static int test_json_locale() {
 	// Exercise both comma and multibyte decimal points.
 	static const char *locales[] = { "de_DE.UTF-8", "ps_AF.UTF-8", "German_Germany.1252" };
@@ -1552,6 +1691,11 @@ static int all_tests(void) {
 	mu_run_test(test_json_float_range);
 	mu_run_test(test_json_overflow_rounding);
 	mu_run_test(test_json_eq);
+	mu_run_test(test_json_eq_values);
+	mu_run_test(test_json_string_eq_whole);
+	mu_run_test(test_json_get_key);
+	mu_run_test(test_json_get_no_members);
+	mu_run_test(test_json_as_string_int);
 	mu_run_test(test_json_locale);
 	mu_run_test(test_json_indent_long_colors_and_tab);
 	mu_run_test(test_json_validate_stream);

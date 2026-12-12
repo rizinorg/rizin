@@ -501,20 +501,42 @@ RZ_API bool rz_json_validate_stream(RZ_NONNULL const char *text) {
 // getter with explicit size parameter, since in rz_json_get_path our key is
 // not zero-terminated.
 static const RzJson *rz_json_get_len(const RzJson *json, const char *key, size_t keysize) {
+	// items of an array have no keys, and in a scalar the children overlap the value
+	if (json->type != RZ_JSON_OBJECT) {
+		return NULL;
+	}
 	RzJson *js;
 	for (js = json->children.first; js; js = js->next) {
-		if (js->key && !strncmp(js->key, key, keysize)) {
+		if (js->key && !strncmp(js->key, key, keysize) && !js->key[keysize]) {
 			return js;
 		}
 	}
 	return NULL;
 }
 
+/**
+ * \brief Get the member of an object by its key
+ * \param json The object
+ * \param key The whole key of the member
+ * \return The first member with \p key, or NULL if there is none
+ */
 RZ_API const RzJson *rz_json_get(const RzJson *json, const char *key) {
+	rz_return_val_if_fail(json && key, NULL);
 	return rz_json_get_len(json, key, strlen(key));
 }
 
+/**
+ * \brief Get the item of an array by its index
+ * \param json The array, or an object to get its member at \p idx
+ * \param idx The index of the item
+ * \return The item, or NULL if there is none
+ */
 RZ_API const RzJson *rz_json_item(const RzJson *json, size_t idx) {
+	rz_return_val_if_fail(json, NULL);
+	// in a scalar the children overlap the value
+	if (json->type != RZ_JSON_ARRAY && json->type != RZ_JSON_OBJECT) {
+		return NULL;
+	}
 	RzJson *js;
 	for (js = json->children.first; js; js = js->next) {
 		if (!idx--) {
@@ -524,7 +546,14 @@ RZ_API const RzJson *rz_json_item(const RzJson *json, size_t idx) {
 	return NULL;
 }
 
+/**
+ * \brief Get a value inside \p json by its path
+ * \param json The value to look into
+ * \param path Steps of `.key` for a member and `[index]` for an item, as `[0].methods[1].flags[0]`
+ * \return The value, or NULL if \p path is empty or invalid, or leads to nothing
+ */
 RZ_API const RzJson *rz_json_get_path(const RzJson *json, const char *path) {
+	rz_return_val_if_fail(json && path, NULL);
 	const RzJson *js = json;
 	const char *key;
 	size_t keysize;
@@ -535,8 +564,6 @@ RZ_API const RzJson *rz_json_get_path(const RzJson *json, const char *path) {
 		case '\0':
 			break;
 		case '[':
-			// we could check if js->type != RZ_JSON_ARRAY but rz_json_item will
-			// fail in that case anyway
 			key = path;
 			index = (ut64)strtoull(key, (char **)&path, 10);
 			if (key == path || *path != ']') {
@@ -623,10 +650,18 @@ static void json_pj_recurse(const RzJson *json, PJ *pj, bool with_key) {
 		break;
 	}
 	case RZ_JSON_INTEGER: {
+		// u_value and s_value share their bits, dbl_value tells the sign
+		bool negative = json->num.dbl_value < 0;
 		if (with_key && json->key) {
-			pj_kN(pj, json->key, json->num.u_value);
+			if (negative) {
+				pj_kN(pj, json->key, json->num.s_value);
+			} else {
+				pj_kn(pj, json->key, json->num.u_value);
+			}
+		} else if (negative) {
+			pj_N(pj, json->num.s_value);
 		} else {
-			pj_N(pj, json->num.u_value);
+			pj_n(pj, json->num.u_value);
 		}
 		break;
 	}
@@ -676,37 +711,91 @@ RZ_API RZ_OWN char *rz_json_as_string(const RzJson *json, bool with_key) {
 	return pj_drain(pj);
 }
 
-/**
- * \brief Check if two RzJson objects are equal
- * \param a the first RzJson object
- * \param b the second RzJson object
- * \return true if the objects are equal, false otherwise
- */
-RZ_API bool rz_json_eq(RZ_NONNULL RZ_BORROW const RzJson *a, RZ_NONNULL RZ_BORROW const RzJson *b) {
-	rz_return_val_if_fail(a && b, false);
-	if (a->type != b->type) {
+static bool json_value_eq(const RzJson *a, const RzJson *b);
+
+// u_value and s_value share their bits, dbl_value tells the sign
+static inline bool json_int_negative(const RzJson *json) {
+	return json->num.dbl_value < 0;
+}
+
+static bool json_int_eq(const RzJson *a, const RzJson *b) {
+	return json_int_negative(a) == json_int_negative(b) && a->num.u_value == b->num.u_value;
+}
+
+// Exact, since converting either way can round: the double 2^53 is not 2^53 + 1.
+static bool json_int_eq_double(const RzJson *integer, double d) {
+	if (d != floor(d)) {
 		return false;
 	}
-	if (a->key && b->key && RZ_STR_NE(a->key, b->key)) {
+	if (json_int_negative(integer)) {
+		return d < 0 && d >= -9223372036854775808.0 && (st64)d == integer->num.s_value;
+	}
+	return d >= 0 && d < 18446744073709551616.0 && (ut64)d == integer->num.u_value;
+}
+
+static const RzJson *json_member_nth(const RzJson *json, const char *key, size_t n) {
+	for (const RzJson *js = json->children.first; js; js = js->next) {
+		if (RZ_STR_EQ(js->key, key) && !n--) {
+			return js;
+		}
+	}
+	return NULL;
+}
+
+static bool json_object_eq(const RzJson *a, const RzJson *b) {
+	if (a->children.count != b->children.count) {
+		return false;
+	}
+	const RzJson *x = a->children.first;
+	const RzJson *y = b->children.first;
+	// the members are usually in the same order
+	for (; x && y && RZ_STR_EQ(x->key, y->key); x = x->next, y = y->next) {
+		if (!json_value_eq(x, y)) {
+			return false;
+		}
+	}
+	// the nth member with a key matches the nth one with it, as there can be several
+	for (; x; x = x->next) {
+		size_t n = 0;
+		for (const RzJson *prev = a->children.first; prev != x; prev = prev->next) {
+			n += RZ_STR_EQ(prev->key, x->key);
+		}
+		y = json_member_nth(b, x->key, n);
+		if (!y || !json_value_eq(x, y)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool json_array_eq(const RzJson *a, const RzJson *b) {
+	const RzJson *x = a->children.first;
+	const RzJson *y = b->children.first;
+	for (; x && y; x = x->next, y = y->next) {
+		if (!json_value_eq(x, y)) {
+			return false;
+		}
+	}
+	return !x && !y;
+}
+
+static bool json_value_eq(const RzJson *a, const RzJson *b) {
+	if (a->type == RZ_JSON_INTEGER && b->type == RZ_JSON_DOUBLE) {
+		return json_int_eq_double(a, b->num.dbl_value);
+	}
+	if (a->type == RZ_JSON_DOUBLE && b->type == RZ_JSON_INTEGER) {
+		return json_int_eq_double(b, a->num.dbl_value);
+	}
+	if (a->type != b->type) {
 		return false;
 	}
 	switch (a->type) {
 	case RZ_JSON_NULL: return true;
-	case RZ_JSON_OBJECT:
-	case RZ_JSON_ARRAY: {
-		RzJson *a_child, *b_child;
-		for (a_child = a->children.first, b_child = b->children.first;
-			a_child && b_child;
-			a_child = a_child->next, b_child = b_child->next) {
-			if (!rz_json_eq(a_child, b_child)) {
-				return false;
-			}
-		}
-		return !a_child && !b_child;
-	}
+	case RZ_JSON_OBJECT: return json_object_eq(a, b);
+	case RZ_JSON_ARRAY: return json_array_eq(a, b);
 	case RZ_JSON_STRING: return RZ_STR_EQ(a->str_value, b->str_value);
-	case RZ_JSON_INTEGER: return a->num.u_value == b->num.u_value;
-	case RZ_JSON_DOUBLE: return fabs(a->num.dbl_value - b->num.dbl_value) < FLT_EPSILON;
+	case RZ_JSON_INTEGER: return json_int_eq(a, b);
+	case RZ_JSON_DOUBLE: return a->num.dbl_value == b->num.dbl_value;
 	case RZ_JSON_BOOLEAN: return a->num.u_value == b->num.u_value;
 	default: break;
 	}
@@ -714,22 +803,56 @@ RZ_API bool rz_json_eq(RZ_NONNULL RZ_BORROW const RzJson *a, RZ_NONNULL RZ_BORRO
 }
 
 /**
- * \brief Check if two RzJson objects are equal in JSON value
- * \param a the first JSON string
- * \param b the second JSON string
+ * \brief Check if two JSON values are equal
+ *
+ * The keys that \p a and \p b have as members are not part of their values. Members of
+ * objects match by key in any order, those of a repeated key in their order. Numbers
+ * are equal if their values are, as 1 and 1.0.
+ *
+ * \param a the first RzJson object
+ * \param b the second RzJson object
+ * \return true if the objects are equal, false otherwise
+ */
+RZ_API bool rz_json_eq(RZ_NONNULL RZ_BORROW const RzJson *a, RZ_NONNULL RZ_BORROW const RzJson *b) {
+	rz_return_val_if_fail(a && b, false);
+	return json_value_eq(a, b);
+}
+
+// Unlike rz_json_parse(), which ignores what follows the value, \p text must hold only the value.
+static RzJson *json_parse_whole(char *text) {
+	RzJson js = { 0 };
+	char *end = parse_value(&js, 0, text, false, 0);
+	if (end) {
+		end = skip_whitespace(end, false);
+	}
+	if (!end || *end) {
+		rz_json_free(js.children.first);
+		return NULL;
+	}
+	return js.children.first;
+}
+
+/**
+ * \brief Check if two JSON texts hold equal JSON values, as rz_json_eq() compares them
+ * \param sa the first JSON string
+ * \param sb the second JSON string
  * \return true if they are equal in JSON value, false if they are NULL or not valid JSON or not equal
  */
 RZ_API bool rz_json_string_eq(RZ_NONNULL RZ_BORROW const char *sa, RZ_NONNULL RZ_BORROW const char *sb) {
 	rz_return_val_if_fail(sa && sb, false);
 	char *sa_dup = rz_str_dup(sa);
 	char *sb_dup = rz_str_dup(sb);
-	RzJson *a = rz_json_parse(sa_dup);
+	RzJson *a = NULL;
 	RzJson *b = NULL;
 	bool ret = false;
+	if (!sa_dup || !sb_dup) {
+		goto beach;
+	}
+	a = json_parse_whole(sa_dup);
 	if (!a) {
 		goto beach;
 	}
-	b = rz_json_parse(sb_dup);
+	b = json_parse_whole(sb_dup);
 	if (!b) {
 		goto beach;
 	}

@@ -464,7 +464,7 @@ static void core_analysis_bytes_json(RzCore *core, const ut8 *buf, int len, int 
 		if (strcmp(p1, "null") != 0) {
 			PJ_KS(pj, "stack", p1);
 		}
-		pj_kn(pj, "stackptr", op->stackptr);
+		pj_kN(pj, "stackptr", op->stackptr);
 		PJ_KS(pj, "cond", (op->type & RZ_ANALYSIS_OP_TYPE_COND) ? rz_type_cond_tostring(op->cond) : NULL);
 		PJ_KS(pj, "family", rz_analysis_op_family_to_string(op->family));
 		pj_end(pj);

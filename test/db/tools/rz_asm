@@ -361,6 +361,14 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=rz-asm -a x86 -b 64 -Aj 0x5d
+TOOL=rz-asm
+ARGS=-a x86 -b 64 -Aj 0x5d
+EXPECT=<<EOF
+[{"opcode":0,"bytes":"5d","type":"pop","stackop":"unknown","esil":"rsp,[8],8,rsp,+=,rbp,=","stackptr":-8}]
+EOF
+RUN
+
 NAME=rz-asm -a x86 -b 64 push ebp
 TOOL=rz-asm
 ARGS=-a x86 -b 64 push ebp
