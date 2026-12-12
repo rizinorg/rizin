@@ -142,6 +142,7 @@ RZ_IPI RZ_OWN RzBinEndianReader *rz_bin_dwarf_section_reader(
 
 	if (!uncompressed || uncompressed_len == 0) {
 		RZ_LOG_ERROR("section [%s] uncompress failed\n", section->name);
+		free(uncompressed);
 		goto err;
 	}
 	free(sh_buf);
