@@ -29,7 +29,10 @@ int PE_(read_image_delay_import_directory)(RzBuffer *b, ut64 addr, PE_(image_del
 		return -1;
 	}
 	ut8 buf[sizeof(PE_(image_delay_import_directory))];
-	rz_buf_read(b, buf, sizeof(buf));
+	if (rz_buf_read(b, buf, sizeof(buf)) != sizeof(buf)) {
+		rz_buf_seek(b, o_addr, RZ_BUF_SET);
+		return -1;
+	}
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), Attributes, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), Name, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), ModulePlugin, 32);
@@ -415,7 +418,7 @@ int PE_(bin_pe_init_imports)(RzBinPEObj *bin) {
 			bin->delay_import_directory_offset = delay_import_dir_offset;
 			do {
 				indx++;
-				off = indx * delay_import_size;
+				off = delay_import_dir_offset + (ut64)(indx - 1) * delay_import_size;
 				if (off >= rz_buf_size(bin->b)) {
 					RZ_LOG_INFO("Cannot find end of import symbols\n");
 					break;
@@ -429,9 +432,8 @@ int PE_(bin_pe_init_imports)(RzBinPEObj *bin) {
 				}
 				delay_import_dir = new_delay_import_dir;
 				curr_delay_import_dir = delay_import_dir + (indx - 1);
-				rr = PE_(read_image_delay_import_directory)(bin->b, delay_import_dir_offset + (indx - 1) * delay_import_size,
-					curr_delay_import_dir);
-				if (rr != dir_size) {
+				rr = PE_(read_image_delay_import_directory)(bin->b, off, curr_delay_import_dir);
+				if (rr != delay_import_size) {
 					RZ_LOG_INFO("read (delay import directory)\n");
 					goto fail;
 				}

@@ -17,7 +17,7 @@ static bool download_and_write(SPDBDownloaderOpt *opt, const char *file) {
 		free(dir);
 		return false;
 	}
-	char *path = rz_str_newf("%s%s%s", dir, RZ_SYS_DIR, opt->dbg_file);
+	char *path = rz_str_newf("%s%s%s", dir, RZ_SYS_DIR, file);
 	if (rz_file_exists(path)) {
 		free(dir);
 		free(path);
@@ -45,15 +45,16 @@ static bool download_and_write(SPDBDownloaderOpt *opt, const char *file) {
 		free(path);
 		return false;
 	}
+	bool ok = false;
 	FILE *f = fopen(path, "wb");
 	if (f) {
-		fwrite(file_buf, sizeof(char), (size_t)len, f);
+		ok = fwrite(file_buf, sizeof(char), (size_t)len, f) == (size_t)len;
 		fclose(f);
 	}
 	free(dir);
 	free(path);
 	free(file_buf);
-	return true;
+	return ok;
 }
 
 static char *download(struct SPDBDownloader *pd) {
@@ -76,8 +77,7 @@ static char *download(struct SPDBDownloader *pd) {
 		return abspath_to_file;
 	}
 
-	if (opt->extract == 0) {
-		char *extractor_cmd = NULL;
+	if (opt->extract) {
 		char *archive_name = rz_str_dup(opt->dbg_file);
 		archive_name[strlen(archive_name) - 1] = '_';
 		char *abspath_to_archive = rz_str_newf("%s%s%s%s%s%s%s",
@@ -90,7 +90,7 @@ static char *download(struct SPDBDownloader *pd) {
 		eprintf("Attempting to download compressed pdb in %s\n", abspath_to_archive);
 		downloaded = download_and_write(opt, archive_name);
 
-		if (opt->extract > 0 && downloaded) {
+		if (downloaded) {
 			eprintf("Attempting to decompress pdb\n");
 			if (!rz_bin_pdb_extract_in_folder(abspath_to_archive, abspath_to_dir)) {
 				downloaded = false;
@@ -100,7 +100,6 @@ static char *download(struct SPDBDownloader *pd) {
 		free(archive_name);
 		free(abspath_to_dir);
 		free(abspath_to_archive);
-		free(extractor_cmd);
 	}
 	if (!downloaded) {
 		eprintf("Falling back to uncompressed pdb\n");

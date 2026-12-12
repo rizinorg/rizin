@@ -1023,6 +1023,33 @@ bool test_pdb_parse_malformed_tpi_record(void) {
 	mu_end;
 }
 
+bool test_pdb_dbi_truncated_module_no_leak(void) {
+	ut8 *bytes = malformed_pdb_bytes();
+	mu_assert_notnull(bytes, "build pdb bytes");
+	// Grow DBI stream size to cover header + 1 truncated module (64B fixed + "mod\0" + unterminated "obj")
+	const ut32 mod_info_size = 64 + 4 + 3;
+	const ut32 new_dbi_size = DBI_HEADER_SIZE + mod_info_size;
+	rz_write_le32(bytes + BLOCK_DIRECTORY * PDB_BLOCK_SIZE + 16, new_dbi_size);
+	ut8 *dbi = bytes + BLOCK_STREAM_DBI * PDB_BLOCK_SIZE;
+	rz_write_le32(dbi + 24, mod_info_size); // hdr.mod_info_size
+	rz_write_le32(dbi + 48, 0); // optional_dbg_header_size
+	ut8 *mod = dbi + DBI_HEADER_SIZE;
+	memset(mod, 0, mod_info_size);
+	memcpy(mod + 64, "mod\0obj", 7); // module_name succeeds, object_file_name fails (no NUL)
+
+	char *path = rz_file_temp("dbi-trunc-mod.pdb");
+	mu_assert_notnull(path, "temp file path");
+	bool dumped = rz_file_dump(path, bytes, PDB_FILE_SIZE, false);
+	free(bytes);
+	mu_assert_true(dumped, "write truncated dbi pdb");
+
+	RzPdb *pdb = rz_bin_pdb_parse_from_file(path);
+	rz_bin_pdb_free(pdb);
+	rz_file_rm(path);
+	free(path);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_pdb_tpi_cpp);
 	mu_run_test(test_pdb_tpi_rust);
@@ -1030,6 +1057,7 @@ bool all_tests() {
 	mu_run_test(test_pdb_tpi_cpp_vs2019);
 	mu_run_test(test_pdb_tpi_arm);
 	mu_run_test(test_pdb_parse_malformed_tpi_record);
+	mu_run_test(test_pdb_dbi_truncated_module_no_leak);
 	return tests_passed != tests_run;
 }
 
