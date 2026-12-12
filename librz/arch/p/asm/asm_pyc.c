@@ -36,7 +36,7 @@ static int pyc_asm_disassemble(const RzAsm *a, RzAsmOp *aop, const ut8 *buf, int
 		}
 		ctx->cache->bits = a->bits;
 	}
-	int r = rz_pyc_disasm(aop, buf, cobjs, pc, ctx->cache);
+	int r = rz_pyc_disasm(aop, buf, len, cobjs, pc, ctx->cache);
 	aop->size = r;
 	return r;
 }
