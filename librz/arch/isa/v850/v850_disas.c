@@ -674,7 +674,7 @@ static bool decode_formatVIII(V850_Inst *inst) {
 	ut8 opcode = get_opcode(inst, 5, 10);
 	ut8 sub_opcode = V850_word(inst, 1) >> 14;
 	switch (opcode | (sub_opcode << 6)) {
-	case 0x38 | (0x2 << 6): inst->id = V850_CLR1; break;
+	case 0x3e | (0x2 << 6): inst->id = V850_CLR1; break;
 	case 0x3e | (0x1 << 6): inst->id = V850_NOT1; break;
 	case 0x3e | (0x0 << 6): inst->id = V850_SET1; break;
 	case 0x3e | (0x3 << 6): inst->id = V850_TST1; break;
