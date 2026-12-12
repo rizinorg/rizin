@@ -61,11 +61,90 @@ bool test_base16_decrypt_odd(void) {
 	mu_end;
 }
 
+bool test_crypto_shift_ub_ciphers(void) {
+	RzCrypto *cry = rz_crypto_new();
+	mu_assert_notnull(cry, "rz_crypto_new");
+
+	// Serpent-ECB 128-bit (previously hit signed 1 << 31 UB in serpent_keyschedule / apply_IP)
+	const ut8 serpent_key[16] = {
+		0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf,
+		0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf
+	};
+	const ut8 serpent_exp[16] = {
+		0xaf, 0x39, 0x61, 0x4e, 0x74, 0x7b, 0x93, 0x31,
+		0xc3, 0x8b, 0x79, 0x7f, 0x52, 0x7e, 0xbe, 0xa6
+	};
+	mu_assert_true(rz_crypto_use(cry, "serpent-ecb"), "use serpent-ecb");
+	mu_assert_true(rz_crypto_set_key(cry, serpent_key, sizeof(serpent_key), 0, RZ_CRYPTO_DIR_ENCRYPT), "serpent key");
+	mu_assert_true(rz_crypto_update(cry, serpent_key, sizeof(serpent_key)), "serpent update");
+	int out_len = 0;
+	const ut8 *out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, 16, "serpent output len");
+	mu_assert_memeq(out, serpent_exp, 16, "serpent-ecb encrypt matches test vector");
+
+	// CPS2 (previously hit signed 1 << 31 UB in expand_subkey)
+	rz_crypto_reset(cry);
+	const ut8 cps2_key[8] = { 0x94, 0x2a, 0x57, 0x02, 0x05, 0xac, 0x14, 0x0e };
+	const ut8 cps2_in[16] = {
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x32,
+		0x44, 0xd3, 0x1b, 0x9d, 0xeb, 0xa9, 0x0a, 0xc1
+	};
+	const ut8 cps2_exp[16] = {
+		0xd5, 0x64, 0x28, 0x32, 0xbc, 0x24, 0xac, 0x56,
+		0x00, 0x00, 0xfe, 0x02, 0x00, 0x00, 0xfe, 0x02
+	};
+	mu_assert_true(rz_crypto_use(cry, "cps2"), "use cps2");
+	mu_assert_true(rz_crypto_set_key(cry, cps2_key, sizeof(cps2_key), 0, RZ_CRYPTO_DIR_ENCRYPT), "cps2 key");
+	mu_assert_true(rz_crypto_update(cry, cps2_in, sizeof(cps2_in)), "cps2 update");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, 16, "cps2 output len");
+	mu_assert_memeq(out, cps2_exp, 16, "cps2 encrypt matches test vector");
+
+	// RC6 128-bit (previously hit shift-by-32 UB in ROTL during rc6_init_state)
+	rz_crypto_reset(cry);
+	const ut8 rc6_key[16] = {
+		0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+		0x01, 0x12, 0x23, 0x34, 0x45, 0x56, 0x67, 0x78
+	};
+	const ut8 rc6_in[16] = {
+		0x02, 0x13, 0x24, 0x35, 0x46, 0x57, 0x68, 0x79,
+		0x8a, 0x9b, 0xac, 0xbd, 0xce, 0xdf, 0xe0, 0xf1
+	};
+	const ut8 rc6_exp[16] = {
+		0x52, 0x4e, 0x19, 0x2f, 0x47, 0x15, 0xc6, 0x23,
+		0x1f, 0x51, 0xf6, 0x36, 0x7e, 0xa4, 0x3f, 0x18
+	};
+	mu_assert_true(rz_crypto_use(cry, "rc6"), "use rc6");
+	mu_assert_true(rz_crypto_set_key(cry, rc6_key, sizeof(rc6_key), 0, RZ_CRYPTO_DIR_ENCRYPT), "rc6 key");
+	mu_assert_true(rz_crypto_update(cry, rc6_in, sizeof(rc6_in)), "rc6 update");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, 16, "rc6 output len");
+	mu_assert_memeq(out, rc6_exp, 16, "rc6 encrypt matches test vector");
+
+	// Blowfish (previously hit signed byte << 24 UB in blowfish_init_state)
+	rz_crypto_reset(cry);
+	const ut8 bf_in[16] = "hello world 123\n";
+	const ut8 bf_exp[16] = {
+		0x6c, 0xec, 0xed, 0x43, 0xfb, 0x2a, 0x72, 0xc9,
+		0xaa, 0x94, 0x47, 0xd1, 0x93, 0xb0, 0x07, 0x63
+	};
+	mu_assert_true(rz_crypto_use(cry, "blowfish"), "use blowfish");
+	mu_assert_true(rz_crypto_set_key(cry, (const ut8 *)"key", 3, 0, RZ_CRYPTO_DIR_ENCRYPT), "blowfish key");
+	mu_assert_true(rz_crypto_update(cry, bf_in, sizeof(bf_in)), "blowfish update");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, 16, "blowfish output len");
+	mu_assert_memeq(out, bf_exp, 16, "blowfish encrypt matches test vector");
+
+	rz_crypto_free(cry);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_use);
 	mu_run_test(test_multi_use);
 	mu_run_test(test_base16_decrypt_unterminated);
 	mu_run_test(test_base16_decrypt_odd);
+	mu_run_test(test_crypto_shift_ub_ciphers);
 	return tests_passed != tests_run;
 }
 

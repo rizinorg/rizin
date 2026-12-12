@@ -49,10 +49,18 @@ static const ut8 FPTable[] = {
 };
 
 static inline void rotr(ut32 *x, int s) {
+	s &= 31;
+	if (!s) {
+		return;
+	}
 	*x = (*x >> s) | (*x << (32 - s));
 }
 
 static inline void rotl(ut32 *x, int s) {
+	s &= 31;
+	if (!s) {
+		return;
+	}
 	*x = (*x << s) | (*x >> (32 - s));
 }
 
@@ -77,7 +85,7 @@ void apply_IP(ut32 in[DW_BY_BLOCK], ut32 out[DW_BY_BLOCK]) {
 	int i;
 	for (i = 0; i < DW_BY_BLOCK * 32; i++) {
 		index = IPTable[i];
-		out[i / 32] ^= (-(ut32)get_bit(index % 32, in[index / 32]) ^ out[i / 32]) & (1 << (i & 0x1f));
+		out[i / 32] ^= (-(ut32)get_bit(index % 32, in[index / 32]) ^ out[i / 32]) & (1U << (i & 0x1f));
 	}
 }
 
@@ -86,7 +94,7 @@ void apply_FP(ut32 in[DW_BY_BLOCK], ut32 out[DW_BY_BLOCK]) {
 	int i;
 	for (i = 0; i < DW_BY_BLOCK * 32; i++) {
 		index = FPTable[i];
-		out[i / 32] ^= (-(ut32)get_bit(index % 32, in[index / 32]) ^ out[i / 32]) & (1 << (i & 0x1f));
+		out[i / 32] ^= (-(ut32)get_bit(index % 32, in[index / 32]) ^ out[i / 32]) & (1U << (i & 0x1f));
 	}
 }
 
@@ -122,7 +130,7 @@ void serpent_keyschedule(const serpent_state_t *st, ut32 subkeys[NB_SUBKEYS * DW
 			in = get_bit(j, tmpkeys[0 + DW_BY_BLOCK * i + DW_BY_USERKEY]) | get_bit(j, tmpkeys[1 + DW_BY_BLOCK * i + DW_BY_USERKEY]) << 1 | get_bit(j, tmpkeys[2 + DW_BY_BLOCK * i + DW_BY_USERKEY]) << 2 | get_bit(j, tmpkeys[3 + DW_BY_BLOCK * i + DW_BY_USERKEY]) << 3;
 			out = apply_sbox(si, in);
 			for (l = 0; l < DW_BY_BLOCK; l++) {
-				subkeys[l + DW_BY_BLOCK * i] |= get_bit(l, (ut32)out) << j;
+				subkeys[l + DW_BY_BLOCK * i] |= ((ut32)get_bit(l, (ut32)out)) << j;
 			}
 		}
 	}
@@ -183,7 +191,7 @@ void apply_round(int round, ut32 block[DW_BY_BLOCK],
 	for (i = 0; i < DW_BY_BLOCK; i++) {
 		ut32 res = 0;
 		for (j = 0; j < 8; j++) {
-			res |= apply_sbox(round % 8, (block[i] >> 4 * j) & 0xf) << 4 * j;
+			res |= ((ut32)apply_sbox(round % 8, (block[i] >> (4 * j)) & 0xf)) << (4 * j);
 		}
 		block[i] = res;
 	}
@@ -209,7 +217,7 @@ void apply_round_inv(int round, ut32 block[DW_BY_BLOCK],
 	for (i = 0; i < DW_BY_BLOCK; i++) {
 		res = 0;
 		for (j = 0; j < 8; j++) {
-			res |= apply_sbox_inv(round % 8, (block[i] >> 4 * j) & 0xf) << 4 * j;
+			res |= ((ut32)apply_sbox_inv(round % 8, (block[i] >> (4 * j)) & 0xf)) << (4 * j);
 		}
 		block[i] = res;
 	}

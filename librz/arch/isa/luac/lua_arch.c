@@ -182,12 +182,7 @@ RZ_IPI ut64 get_upvalue_address(const RzAnalysis *analysis, ut64 addr, ut32 inde
 }
 
 RZ_IPI LuaInstruction lua_build_instruction(const ut8 *buf) {
-	LuaInstruction ret = 0;
-	ret |= buf[3] << 24;
-	ret |= buf[2] << 16;
-	ret |= buf[1] << 8;
-	ret |= buf[0];
-	return ret;
+	return rz_read_le32(buf);
 }
 
 RZ_IPI void lua_set_instruction(const LuaInstruction instruction, ut8 *data) {
