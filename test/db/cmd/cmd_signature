@@ -65,7 +65,6 @@ EXPECT_ERR=<<EOF
 ERROR: FLIRT: Can't open bins/other/sigs/nosuch.sig
 ERROR: core: No signature file found via bins/other/sigs/nosuch*.sig
 ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
-ERROR: FLIRT: Error while scanning the file bins/other/sigs/libc-v7.sig
 EOF
 RUN
 
@@ -586,6 +585,77 @@ Applying elf/x86/64/match.sig signature file
 0x0046fe50    4 208  -> 197  flirt.printf_2
 0x0046ffb0    4 208          flirt.printf_1
 EOF
+RUN
+
+NAME=aaa applies no SigDB signature where it finds no function, quietly
+FILE=bins/dwarf/demo_dwo-demo.dwo
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+aaa
+aflc
+EOF
+EXPECT=<<EOF
+0
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Fa fails once where no function is analyzed
+FILE=bins/sigdb/elf-x86-64-static-libc
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+Fa
+_s
+Fa match.sig
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
+ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
+EOF
+RUN
+
+NAME=Fa says why it applies no signature
+FILE=bins/sigdb/elf-x86-64-static-libc
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+af
+Fa nosuch
+_s
+e asm.bits=32
+Fa
+_s
+e asm.arch=bf
+Fa
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: No signature file found in the sigdb for 'nosuch'
+ERROR: core: No signature file found in the sigdb for elf/x86/32
+ERROR: core: Cannot apply signatures due to unknown FLIRT arch (bf)
+EOF
+RUN
+
+NAME=aaa applies no SigDB signature where none is for the binary, quietly
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+aaa
+aflc
+EOF
+EXPECT=<<EOF
+16
+EOF
+EXPECT_ERR=
 RUN
 
 NAME=Check function signature flirt and rizin

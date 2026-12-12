@@ -240,6 +240,116 @@ bool test_flirt_sig_truncated_multimodule_no_double_free(void) {
 	mu_end;
 }
 
+static RzStrBuf logged_errors;
+
+static void collect_errors(const char *output, const char *funcname, const char *filename,
+	ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	if (level >= RZ_LOGLVL_ERROR) {
+		rz_strbuf_append(&logged_errors, output);
+	}
+}
+
+bool test_flirt_apply_without_functions(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	char *tmp = rz_file_temp("rz_test_flirt_no_functions");
+	mu_assert_notnull(tmp, "rz_file_temp");
+	char *sig_path = rz_str_newf("%s.sig", tmp);
+	free(tmp);
+	mu_assert_notnull(sig_path, "sig_path");
+	// Parsing this file would fail with an error of its own.
+	const char *junk = "not a signature file";
+	mu_assert_true(rz_file_dump(sig_path, (const ut8 *)junk, (int)strlen(junk), false), "dump sig");
+
+	rz_strbuf_init(&logged_errors);
+	rz_log_add_callback(collect_errors);
+	bool applied = rz_sign_flirt_apply(core->analysis, sig_path, RZ_FLIRT_SIG_ARCH_ANY);
+	rz_log_del_callback(collect_errors);
+	rz_file_rm(sig_path);
+	free(sig_path);
+
+	mu_assert_false(applied, "no function to apply the signatures to");
+	mu_assert_streq(rz_strbuf_get(&logged_errors),
+		"ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?\n",
+		"one error, and the file is not parsed");
+	rz_strbuf_fini(&logged_errors);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_flirt_sigdb_apply_failure(void) {
+	ut8 code[0x20];
+	memset(code, 0x90, sizeof(code));
+	code[0] = 0x55;
+	code[1] = 0x48;
+	code[2] = 0x89;
+	code[3] = 0xe5;
+	code[0x1f] = 0xc3;
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://32", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc://32");
+	rz_core_bin_load(core, "malloc://32", 0);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write code");
+	RzAnalysisFunction *f = rz_analysis_create_function(core->analysis, "fcn.00000000", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0, sizeof(code));
+	mu_assert_notnull(f, "create function");
+	mu_assert_notnull(bb, "create block");
+	rz_analysis_function_add_block(f, bb);
+	rz_analysis_block_unref(bb);
+
+	// A sigdb with a file that cannot be applied and one that can.
+	char *root = rz_file_temp("rz_test_sigdb");
+	mu_assert_notnull(root, "rz_file_temp");
+	char *elf = rz_str_newf("%s" RZ_SYS_DIR "elf", root);
+	char *x86 = rz_str_newf("%s" RZ_SYS_DIR "x86", elf);
+	char *dir = rz_str_newf("%s" RZ_SYS_DIR "64", x86);
+	char *bad = rz_str_newf("%s" RZ_SYS_DIR "bad.sig", dir);
+	char *good = rz_str_newf("%s" RZ_SYS_DIR "good.pat", dir);
+	mu_assert_true(rz_sys_mkdirp(dir), "create the sigdb");
+	const char *junk = "not a signature file";
+	const char *pat = "554889E5909090909090909090909090909090909090909090909090909090C3 00 0000 0020 :0000 sigdb_fcn\n---\n";
+	mu_assert_true(rz_file_dump(bad, (const ut8 *)junk, (int)strlen(junk), false), "dump bad.sig");
+	mu_assert_true(rz_file_dump(good, (const ut8 *)pat, (int)strlen(pat), false), "dump good.pat");
+	rz_config_set(core->config, "flirt.sigdb.path", root);
+	// Only this sigdb, whatever else is installed.
+	rz_config_set_b(core->config, "flirt.sigdb.load.home", false);
+	rz_config_set_b(core->config, "flirt.sigdb.load.system", false);
+	rz_config_set_b(core->config, "flirt.sigdb.load.extra", false);
+
+	int n_applied = -1;
+	bool bad_applied = rz_core_analysis_sigdb_apply(core, &n_applied, "bad.sig");
+	int n_bad = n_applied;
+	bool both_applied = rz_core_analysis_sigdb_apply(core, &n_applied, "x86");
+	int n_both = n_applied;
+
+	rz_file_rm(good);
+	rz_file_rm(bad);
+	rz_file_rm(dir);
+	rz_file_rm(x86);
+	rz_file_rm(elf);
+	rz_file_rm(root);
+	free(good);
+	free(bad);
+	free(dir);
+	free(x86);
+	free(elf);
+	free(root);
+
+	mu_assert_false(bad_applied, "a signature file that cannot be applied fails");
+	mu_assert_eq(n_bad, 0, "nothing applied from the bad file");
+	mu_assert_false(both_applied, "one file that cannot be applied fails the whole");
+	mu_assert_eq(n_both, 1, "the good file is still applied");
+	RzAnalysisFunction *named = rz_analysis_get_function_at(core->analysis, 0);
+	mu_assert_notnull(named, "function at 0");
+	mu_assert_streq(named->name, "flirt.sigdb_fcn", "named by the good file");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
@@ -250,6 +360,8 @@ int all_tests() {
 	mu_run_test(test_flirt_pat_unsorted_local_offsets_sig_roundtrip);
 	mu_run_test(test_flirt_pat_unsorted_local_apply_no_delete);
 	mu_run_test(test_flirt_sig_truncated_multimodule_no_double_free);
+	mu_run_test(test_flirt_apply_without_functions);
+	mu_run_test(test_flirt_sigdb_apply_failure);
 	return tests_passed != tests_run;
 }
 
