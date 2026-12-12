@@ -1156,9 +1156,9 @@ static inline bool get_next_i(IterCtx *ctx, size_t *next_i) {
 				} while (!bbit && !rz_list_empty(ctx->path));
 			}
 			if (!bbit) {
-				rz_list_free(ctx->path);
-				rz_list_free(ctx->switch_path);
-				rz_list_free(ctx->bbl);
+				RZ_FREE_CUSTOM(ctx->path, rz_list_free);
+				RZ_FREE_CUSTOM(ctx->switch_path, rz_list_free);
+				RZ_FREE_CUSTOM(ctx->bbl, rz_list_free);
 				return false;
 			}
 			ctx->cur_bb = rz_list_val(bbit);
@@ -1223,6 +1223,11 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 		}
 		rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
 	}
+	pcname = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
+	if (!pcname || !*pcname) {
+		RZ_LOG_ERROR("core: cannot find program counter register in the current profile.\n");
+		goto out_pop_regs;
+	}
 	estate = esil->esilinterstate;
 	estate->last_read = UT64_MAX;
 	const char *spname = rz_reg_get_name(rreg, RZ_REG_NAME_SP);
@@ -1243,11 +1248,6 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 	}
 	// RZ_LOG_ERROR("core: analyzing esil refs from 0x%"PFMT64x" - 0x%"PFMT64x"\n", addr, end);
 	//  TODO: backup/restore register state before/after analysis
-	pcname = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
-	if (!pcname || !*pcname) {
-		RZ_LOG_ERROR("core: cannot find program counter register in the current profile.\n");
-		goto out_pop_regs;
-	}
 	estate->analysis_stop = false;
 	rz_interrupt_break_push(core->intr, cccb, core);
 
@@ -1536,7 +1536,9 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 		}
 	} while (get_next_i(&ictx, &i));
 #undef CHECKREF
-	free(buf);
+	rz_list_free(ictx.path);
+	rz_list_free(ictx.switch_path);
+	rz_list_free(ictx.bbl);
 	esil->cb.hook_mem_read = NULL;
 	esil->cb.hook_mem_write = NULL;
 	esil->cb.hook_reg_write = NULL;
@@ -1544,6 +1546,7 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 	rz_analysis_op_fini(&op);
 	rz_interrupt_break_pop(core->intr);
 out_pop_regs:
+	free(buf);
 	// restore register
 	rz_reg_arena_pop(rreg);
 }
