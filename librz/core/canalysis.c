@@ -4896,6 +4896,7 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 
 	int n_flags_new, n_flags_old;
 	ut8 arch_id = RZ_FLIRT_SIG_ARCH_ANY;
+	bool failed = false;
 
 	if (n_applied) {
 		*n_applied = 0;
@@ -4961,7 +4962,10 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 			rz_cons_printf(core->cons, "Applying %s/%s/%u/%s signature file\n",
 				sig->bin_name, sig->arch_name, sig->arch_bits, sig->base_name);
 		}
-		rz_sign_flirt_apply(core->analysis, sig->file_path, arch_id);
+		// The other files are still applied, as Fs does.
+		if (!rz_sign_flirt_apply(core->analysis, sig->file_path, arch_id)) {
+			failed = true;
+		}
 	}
 	rz_list_free(sigdb);
 	n_flags_new = rz_flag_count(core->flags, "flirt");
@@ -4969,7 +4973,7 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 	if (n_applied) {
 		*n_applied = n_flags_new - n_flags_old;
 	}
-	return true;
+	return !failed;
 }
 
 /**
@@ -4981,7 +4985,8 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
  * \param core       The RzCore instance
  * \param n_applied  Returns the number of successfully applied signatures
  * \param filter     Filters the signatures found following the user input
- * \return false when an error occurs or no function is analyzed, otherwise true
+ * \return false when an error occurs, no function is analyzed or a signature
+ *         file cannot be applied, otherwise true
  */
 RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE int *n_applied, RZ_NULLABLE const char *filter) {
 	rz_return_val_if_fail(core, false);
