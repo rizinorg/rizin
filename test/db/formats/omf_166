@@ -376,7 +376,7 @@ REGEXP_FILTER_ERR=<<EOF
 WARNING:.+
 EOF
 EXPECT_ERR=<<EOF
-WARNING: File may be corrupted (Overflow detected). [ n: 32, bufsize: 22 ]
+WARNING: File may be corrupted (Overflow detected). [ n: 32, bufsize: 11 ]
 WARNING: File may be corrupted (Overflow detected). [ n: 255, bufsize: 11 ]
 EOF
 RUN
@@ -393,7 +393,7 @@ REGEXP_FILTER_ERR=<<EOF
 [WARNING,ERROR,G]:.+
 EOF
 EXPECT_ERR=<<EOF
-G: File may be corrupted (Overflow detected). [ n: 32, bufsize: 22 ]
+G: File may be corrupted (Overflow detected). [ n: 32, bufsize: 11 ]
 G: File may be corrupted (Overflow detected). [ n: 255, bufsize: 11 ]
 EOF
 RUN
