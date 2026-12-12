@@ -1,0 +1,31 @@
+d "LargeBos 0x8" 0008
+d "FLdRfVar [ebp - 0x88]" 0478ff
+d "FMemLdRf [ebp + 0x8], 0x1234" 0708003412
+d "ImpAdCallI4 pool[0x2], 0x8" 5e02000800
+d "VCallHresult 0x20, pool[0x1]" 0d20000100
+d "LitI2_Byte 0xff" f4ff
+d "LitI2 0x1234" f33412
+d "LitI4 0x12345678" f578563412
+d "LitCy 0x1122334455667788" f68877665544332211
+d "LitStr pool[0x9]" 1b0900
+d "BranchF 0x11" 1c1100
+d "BranchT 0x20" 1d2000
+d "AddI4" aa
+d "ExitProc" 14
+d "FFreeVar {[ebp - 0x88], [ebp - 0x98]}" 36040078ff68ff
+d "XorI4" fb11
+d "CStrR8" fc00
+d "End" fcc8
+d "GetRecOwner3 {0x1, 0x2, 0x3}" fc790300010203
+d "Branch 0x42" fd034200
+d "Gosub 0xa" fd0a0a00
+d "Resume 0xffff" fd0cffff
+d "ForI4 [ebp - 0x88], 0x30" fe6478ff3000
+d "OnGoto {0x4, 0xc, 0x10}" fe96060004000c001000
+d "LateMemNamedCall pool[0x3], 0x8, {pool[0x1]}" fea60600030008000100
+d "LateIdNamedCall 0x10, 0x4, {0x12345678}" feaa0a0010000000040078563412
+d "LitI2_Byte 0x1" ff1a01
+d "ExitProcCbHresult [ebp + 0xc], 0x4" ff2f0c000400
+d "invalid" 01
+d "invalid" fe
+d "invalid;invalid" ffff

@@ -324,6 +324,7 @@ typedef struct rz_bin_file_load_options_t {
 	bool elf_load_sections; ///< ELF specific, load or not ELF sections
 	bool elf_checks_sections; ///< ELF specific, checks or not ELF sections
 	bool elf_checks_segments; ///< ELF specific, checks or not ELF sections
+	bool plugin_forced; ///< Preserve the explicitly selected loader even if the file contains a more specific format.
 } RzBinObjectLoadOptions;
 
 typedef struct rz_bin_string_database_t RzBinStrDb;

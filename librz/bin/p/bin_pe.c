@@ -529,6 +529,8 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 	return info;
 }
 
+#include "bin_vb6.inc"
+
 RzBinPlugin rz_bin_plugin_pe = {
 	.name = "pe",
 	.desc = "PE (Portable Executable)",

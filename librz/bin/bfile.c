@@ -60,7 +60,8 @@ RZ_IPI void rz_bin_file_free(void /*RzBinFile*/ *_bf) {
 	free(bf);
 }
 
-static RzBinPlugin *get_plugin_from_buffer(RzBin *bin, const char *pluginname, RzBuffer *buf) {
+static RzBinPlugin *get_plugin_from_buffer(RzBin *bin, const char *pluginname, RzBuffer *buf, bool *forced) {
+	*forced = true;
 	RzBinPlugin *plugin = bin->force ? rz_bin_get_binplugin_by_name(bin, bin->force) : NULL;
 	if (plugin) {
 		return plugin;
@@ -69,6 +70,7 @@ static RzBinPlugin *get_plugin_from_buffer(RzBin *bin, const char *pluginname, R
 	if (plugin) {
 		return plugin;
 	}
+	*forced = false;
 	plugin = rz_bin_get_binplugin_by_buffer(bin, buf);
 	if (plugin) {
 		return plugin;
@@ -126,10 +128,11 @@ RZ_API bool rz_bin_file_set_xtr_data_as_current_obj(
 	ut64 offset = data->offset;
 	ut64 sz = data->size;
 
-	RzBinPlugin *plugin = get_plugin_from_buffer(bin, NULL, data->buf);
+	RzBinObjectLoadOptions obj_opts = *opts;
+	RzBinPlugin *plugin = get_plugin_from_buffer(bin, NULL, data->buf, &obj_opts.plugin_forced);
 	bf->buf = rz_buf_ref(data->buf);
 
-	RzBinObject *o = rz_bin_object_new(bf, plugin, opts, offset, sz);
+	RzBinObject *o = rz_bin_object_new(bf, plugin, &obj_opts, offset, sz);
 	if (!o) {
 		return false;
 	}
@@ -176,8 +179,9 @@ RZ_IPI RzBinFile *rz_bin_file_new_from_buffer(RzBin *bin, const char *file, RzBu
 
 	RzListIter *item = rz_list_append(bin->binfiles, bf);
 	bf->buf = rz_buf_ref(buf);
-	RzBinPlugin *plugin = get_plugin_from_buffer(bin, pluginname, bf->buf);
-	RzBinObject *o = rz_bin_object_new(bf, plugin, opts, 0, rz_buf_size(bf->buf));
+	RzBinObjectLoadOptions obj_opts = *opts;
+	RzBinPlugin *plugin = get_plugin_from_buffer(bin, pluginname, bf->buf, &obj_opts.plugin_forced);
+	RzBinObject *o = rz_bin_object_new(bf, plugin, &obj_opts, 0, rz_buf_size(bf->buf));
 	if (!o) {
 		rz_list_delete(bin->binfiles, item);
 		return NULL;

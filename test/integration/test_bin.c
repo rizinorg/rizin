@@ -646,6 +646,76 @@ bool test_rz_bin_wasm_custom_names(void) {
 	mu_end;
 }
 
+static bool test_rz_bin_vb6(void) {
+	const char *file = "bins/vb6/branch.exe";
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, UT64_MAX, 0, false);
+	opt.filename = file;
+	RzBuffer *buf = rz_buf_new_slurp(file);
+	mu_assert_notnull(buf, "VB6 fixture");
+	// A floating-point literal can contain printable bytes. A string flag
+	// inside it would split the instruction when disassembling the helper.
+	const ut8 literal[] = { 0xfa, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 0x14 };
+	mu_assert_eq(rz_buf_write_at(buf, 0x290, literal, sizeof(literal)), sizeof(literal), "write literal");
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "load P-code");
+	mu_assert_streq(bf->o->plugin->name, "vb6", "P-code format");
+	const RzPVector *entries = rz_bin_object_get_entries(bf->o);
+	mu_assert_eq(rz_pvector_len(entries), 1, "Sub Main");
+	RzBinAddr *entry = rz_pvector_at(entries, 0);
+	mu_assert_eq(entry->paddr, 0x240, "file offset");
+	mu_assert_eq(entry->vaddr, 0x401040, "virtual address");
+	const RzPVector *strings = rz_bin_object_get_strings(bf->o);
+	mu_assert_true(!strings || rz_pvector_empty(strings), "strings in P-code");
+	rz_bin_file_delete(bin, bf);
+
+	opt.pluginname = "pe";
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "explicit PE view");
+	mu_assert_streq(bf->o->plugin->name, "pe", "honor RzBinOptions.pluginname");
+	rz_bin_file_delete(bin, bf);
+	opt.pluginname = NULL;
+
+	// All these images are valid PE files. Neither the runtime import nor
+	// the shared VB5! signature is sufficient to switch away from x86.
+	static const struct {
+		ut64 offset;
+		ut32 value;
+		const char *reason;
+	} cases[] = {
+		{ 0x400, 0, "missing signature" },
+		{ 0x430, 0xfffffff0, "project outside the image" },
+		{ 0x4a0, 0x401000, "native VB6 code" },
+		{ 0x4f0, 0x4033ff, "object table crosses section end" },
+		{ 0x584, 0x403100, "wrong object table back-pointer" },
+		{ 0x598, 0x403144, "wrong object descriptor" },
+		{ 0x5a0, 0xffff, "excessive procedure count" },
+		{ 0x5a4, 0x4033fc, "truncated procedure table" },
+		{ 0x5c0, 0x401050, "overlapping procedures" },
+		{ 0x730, 0, "missing runtime import" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		ut32 old;
+		mu_assert_true(rz_buf_read_le32_at(buf, cases[i].offset, &old), "read field");
+		mu_assert_true(rz_buf_write_le32_at(buf, cases[i].offset, cases[i].value), "patch field");
+		bf = rz_bin_open_buf(bin, buf, &opt);
+		mu_assert_notnull(bf, "open as PE");
+		mu_assert_streq(bf->o->plugin->name, "pe", cases[i].reason);
+		rz_bin_file_delete(bin, bf);
+		opt.pluginname = "vb6";
+		mu_assert_null(rz_bin_open_buf(bin, buf, &opt), "forced VB6 must reject invalid metadata");
+		opt.pluginname = NULL;
+		mu_assert_true(rz_buf_write_le32_at(buf, cases[i].offset, old), "restore field");
+	}
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -657,6 +727,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_plugin_destroy_and_sections);
 	mu_run_test(test_rz_bin_golang_buildinfo_chunk_offset);
 	mu_run_test(test_rz_bin_pe_obfuscated_go_pclntab);
+	mu_run_test(test_rz_bin_vb6);
 	return tests_passed != tests_run;
 }
 

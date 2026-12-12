@@ -8,7 +8,13 @@
 #include <rz_lib.h>
 #include <rz_bin.h>
 #include "../i/private.h"
+#ifdef RZ_BIN_PE64
 #include "pe/pe.h"
+#else
+#include "pe/vb6.h"
+
+static bool pe_select_vb6(RzBinFile *bf, RzBinObject *obj, RzBinPEObj *pe);
+#endif
 
 static Sdb *pe_get_sdb(RzBinFile *bf) {
 	RzBinObject *o = bf->o;
@@ -24,6 +30,12 @@ static bool pe_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *
 	rz_return_val_if_fail(bf && obj && buf, false);
 	struct PE_(rz_bin_pe_obj_t) *res = PE_(rz_bin_pe_new_buf)(buf, bf->rbin->verbose);
 	if (res) {
+#ifndef RZ_BIN_PE64
+		if (!pe_select_vb6(bf, obj, res)) {
+			PE_(rz_bin_pe_free)(res);
+			return false;
+		}
+#endif
 		sdb_ns_set(sdb, "info", res->kv);
 		obj->bin_obj = res;
 		return true;
