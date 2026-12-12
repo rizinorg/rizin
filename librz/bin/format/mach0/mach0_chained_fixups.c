@@ -207,30 +207,30 @@ RZ_IPI bool MACH0_(parse_chained_fixups)(struct MACH0_(obj_t) * bin, ut32 offset
 		ut32 seg_off = 0;
 		if (!rz_buf_read_le32_at(bin->b, cursor, &seg_off)) {
 			RZ_LOG_ERROR("Failed to read segment offset at: %" PFMT64x "\n", cursor);
-			return false;
+			goto fail;
 		} else if (!seg_off) {
 			cursor += sizeof(ut32);
 			continue;
 		}
 		struct rz_dyld_chained_starts_in_segment *cur_seg = RZ_NEW0(struct rz_dyld_chained_starts_in_segment);
 		if (!cur_seg) {
-			return false;
+			goto fail;
 		}
 		cf->starts[i] = cur_seg;
 		if (!read_dyld_chained_starts_in_segment(cur_seg, bin->b, starts_at + seg_off)) {
-			return false;
+			goto fail;
 		}
 		if (cur_seg->page_count > 0) {
 			ut16 *page_start = RZ_NEWS0(ut16, cur_seg->page_count);
 			if (!page_start) {
 				cur_seg->page_count = 0;
-				return false;
+				goto fail;
 			}
 			ut64 offset_page = starts_at + seg_off + 22;
 			for (size_t j = 0; j < cur_seg->page_count; ++j) {
 				if (!rz_buf_read_le16_offset(bin->b, &offset_page, &page_start[j])) {
 					free(page_start);
-					return false;
+					goto fail;
 				}
 			}
 			cur_seg->page_start = page_start;
@@ -248,6 +248,16 @@ RZ_IPI bool MACH0_(parse_chained_fixups)(struct MACH0_(obj_t) * bin, ut32 offset
 		cf->symbols_base_paddr = UT64_MAX;
 	}
 	return true;
+
+fail:
+	for (size_t i = 0; i < cf->starts_count; i++) {
+		if (cf->starts[i]) {
+			free(cf->starts[i]->page_start);
+			free(cf->starts[i]);
+		}
+	}
+	RZ_FREE(cf->starts);
+	return false;
 }
 
 typedef struct {
