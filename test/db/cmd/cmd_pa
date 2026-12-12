@@ -9,10 +9,31 @@ pa call test
 EOF
 EXPECT=<<EOF
 ffd0
+e81c000000
 EOF
-EXPECT_ERR=<<EOF
-ERROR: assembler: line 1: cannot assemble 'call test': invalid instruction
-ERROR: Fail to assemble by rz_asm_assemble_source()
+RUN
+
+NAME=asm/flags named like registers or keywords
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+f+ eax @ 0x50
+f+ dword @ 0x60
+f+ test @ 0x21
+pa mov eax, test
+pa mov eax, [test+4]
+pa mov dword [eax], 1
+pa .byte test
+s 0x100
+pa jmp test
+EOF
+EXPECT=<<EOF
+b821000000
+a125000000
+c70001000000
+21
+e91cffffff
 EOF
 RUN
 

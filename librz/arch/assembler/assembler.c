@@ -424,10 +424,11 @@ static RZ_OWN Assembler *assembler_new(RZ_NONNULL RzAsm *a) {
  * \param text       The text to process
  * \param skip_first When true the first word is not replaced (instruction mnemonic)
  * \param lowercase  When true the result is converted to lowercase (outside quotes)
+ * \param external   When true the names not defined in the source are looked up with the symbol lookup of the RzAsm
  * \param unknown    When not NULL, it is set to the first word which is not a symbol (to be freed)
  * \return The new string or NULL on failure.
  */
-static RZ_OWN char *assembler_substitute(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *text, bool skip_first, bool lowercase, RZ_NULLABLE RZ_OUT char **unknown) {
+static RZ_OWN char *assembler_substitute(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *text, bool skip_first, bool lowercase, bool external, RZ_NULLABLE RZ_OUT char **unknown) {
 	RzStrBuf sb;
 	rz_strbuf_init(&sb);
 	const char *p = text;
@@ -464,10 +465,17 @@ static RZ_OWN char *assembler_substitute(RZ_NONNULL Assembler *as, RZ_NONNULL co
 		} else if ((n = assembler_symbol_length(p))) {
 			char *name = rz_str_ndup(p, n);
 			AsmSymbol *sym = name && !first ? ht_sp_find(as->symbols, name, NULL) : NULL;
+			ut64 value = 0;
+			bool found = false;
+			if (sym) {
+				value = sym->defined || sym->known ? sym->value : st->address;
+				found = true;
+			} else if (name && !first && external && as->a->symbol_lookup) {
+				found = as->a->symbol_lookup(as->a->symbol_lookup_user, name, &value);
+			}
 			free(name);
 			first = false;
-			if (sym) {
-				ut64 value = sym->defined || sym->known ? sym->value : st->address;
+			if (found) {
 				if ((st64)value < 0) {
 					rz_strbuf_appendf(&sb, "-0x%" PFMT64x, -value);
 				} else {
@@ -552,7 +560,7 @@ static bool assembler_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *s
 		return false;
 	}
 	char *unknown = NULL;
-	char *text = assembler_substitute(as, st, expr, false, false, &unknown);
+	char *text = assembler_substitute(as, st, expr, false, false, true, &unknown);
 	if (!text || unknown) {
 		if (unknown) {
 			// the evaluator would read an unknown name as 0
@@ -603,8 +611,12 @@ static bool assembler_parse_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmS
 		} else if ((n = assembler_symbol_length(p))) {
 			char *name = rz_str_ndup(p, n);
 			const AsmParseSymbol *sym = name ? ht_sp_find(as->parse_symbols, name, NULL) : NULL;
+			ut64 external = 0;
 			if (sym && sym->constant) {
 				rz_strbuf_appendf(&sb, "0x%" PFMT64x, sym->value);
+			} else if (!sym && name && as->a->symbol_lookup && as->a->symbol_lookup(as->a->symbol_lookup_user, name, &external)) {
+				// the names defined outside of the source are constants
+				rz_strbuf_appendf(&sb, "0x%" PFMT64x, external);
 			} else {
 				if (!quiet && n == 1 && *p == '.') {
 					assembler_error(st, "'.' is not a constant in '%s'", expr);
@@ -793,6 +805,14 @@ static bool assembler_literal(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *st, 
  *
  * During the layout passes errors are not reported and the instruction gets
  * size 0, because the symbols can still have a temporary value.
+ *
+ * The names which are not defined in the source are replaced with the values
+ * of the symbol lookup only when the plugin cannot encode the instruction
+ * as written, so a register is never replaced by a symbol with its name.
+ *
+ * \param as The assembler
+ * \param st The instruction
+ * \return false on failure.
  */
 static bool assembler_instruction(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *st) {
 	RzAsm *a = as->a;
@@ -807,9 +827,9 @@ static bool assembler_instruction(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *
 	if (!assembler_literal(as, st, &literal)) {
 		return false;
 	}
-	char *text = assembler_substitute(as, st, literal, true, true, NULL);
-	free(literal);
+	char *text = assembler_substitute(as, st, literal, true, true, false, NULL);
 	if (!text) {
+		free(literal);
 		return false;
 	}
 	RzAsmOp op;
@@ -817,6 +837,22 @@ static bool assembler_instruction(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *
 	rz_asm_set_pc(a, st->address);
 	char *error = NULL;
 	RzAsmAssembleStatus status = assemble(a, &op, text, as->final ? &error : NULL);
+	if (status != RZ_ASM_ASSEMBLE_OK && a->symbol_lookup) {
+		// retry with the values of the names defined outside of the source
+		char *external = assembler_substitute(as, st, literal, true, true, true, NULL);
+		if (external && strcmp(external, text)) {
+			free(error);
+			error = NULL;
+			rz_asm_op_fini(&op);
+			rz_asm_op_init(&op);
+			status = assemble(a, &op, external, as->final ? &error : NULL);
+			free(text);
+			text = external;
+		} else {
+			free(external);
+		}
+	}
+	free(literal);
 
 	bool ok = true;
 	if (status == RZ_ASM_ASSEMBLE_OK && (op.size < 1 || rz_strbuf_length(&op.buf) < op.size)) {
