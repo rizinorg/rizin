@@ -1145,3 +1145,21 @@ RZ_API void rz_flag_foreach_space_glob(RzFlag *f, const char *glob, const RzSpac
 RZ_API void rz_flag_foreach_space(RzFlag *f, const RzSpace *space, RzFlagItemCb cb, void *user) {
 	FOREACH_BODY(IS_FI_IN_SPACE(fi, space));
 }
+
+/**
+ * \brief Call \p cb once per offset that has flags, in ascending offset order.
+ *
+ * Unlike the other foreach functions, \p cb sees all flags at an offset together,
+ * so it can choose among them. \p cb must not add or remove flags.
+ * Iteration stops when \p cb returns false.
+ */
+RZ_API void rz_flag_foreach_offset(RZ_NONNULL RzFlag *f, RZ_NONNULL RzFlagsAtOffsetCb cb, void *user) {
+	rz_return_if_fail(f && cb);
+	RzSkipListNode *it;
+	RzFlagsAtOffset *flags_at;
+	rz_skiplist_foreach (f->by_off, it, flags_at) {
+		if (flags_at && !rz_list_empty(flags_at->flags) && !cb(flags_at, user)) {
+			return;
+		}
+	}
+}

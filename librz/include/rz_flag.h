@@ -73,6 +73,7 @@ typedef bool (*RzFlagPushSpace)(RzFlag *f, const char *name);
 typedef int (*RzFlagRename)(RzFlag *f, RzFlagItem *item, const char *name);
 
 typedef bool (*RzFlagItemCb)(RzFlagItem *fi, void *user);
+typedef bool (*RzFlagsAtOffsetCb)(const RzFlagsAtOffset *flags_at, void *user);
 
 typedef struct rz_flag_bind_t {
 	int init;
@@ -135,6 +136,7 @@ RZ_API void rz_flag_foreach_range(RZ_NONNULL RzFlag *f, ut64 from, ut64 to, RzFl
 RZ_API void rz_flag_foreach_glob(RzFlag *f, const char *glob, RzFlagItemCb cb, void *user);
 RZ_API void rz_flag_foreach_space(RzFlag *f, const RzSpace *space, RzFlagItemCb cb, void *user);
 RZ_API void rz_flag_foreach_space_glob(RzFlag *f, const char *glob, const RzSpace *space, RzFlagItemCb cb, void *user);
+RZ_API void rz_flag_foreach_offset(RZ_NONNULL RzFlag *f, RZ_NONNULL RzFlagsAtOffsetCb cb, void *user);
 
 /* spaces */
 static inline RZ_BORROW RzSpace *rz_flag_space_get(RZ_BORROW RZ_NONNULL RzFlag *f, RZ_NULLABLE const char *name) {
