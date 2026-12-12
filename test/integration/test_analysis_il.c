@@ -247,12 +247,47 @@ static bool test_analysis_il_vm_isolated() {
 	mu_assert_eq(rz_buf_read_at(mem1->buf, obj_seckrit, (ut8 *)out1, 16), 16, "read vm1 seckrit");
 	mu_assert_eq(rz_buf_read_at(mem2->buf, obj_seckrit, (ut8 *)out2, 16), 16, "read vm2 seckrit");
 	mu_assert_streq(out1, "Hello from RzIL!", "vm1 decrypted in isolated cache");
-	mu_assert("vm2 memory isolated from vm1", strcmp(out2, "Hello from RzIL!") != 0);
+	mu_assert("vm2 memory isolated from vm1", RZ_STR_NE(out2, "Hello from RzIL!"));
 
 	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, io_after, sizeof(io_after)), "read RzIO seckrit");
 	mu_assert_memeq(io_after, orig_seckrit, sizeof(orig_seckrit), "RzIO seckrit untouched");
 	mu_assert_true(rz_io_read_at_mapped(core->io, 0x50000, io_key, sizeof(io_key)), "read RzIO key");
 	mu_assert_memeq(io_key, zero_key, sizeof(zero_key), "RzIO key buffer untouched");
+
+	// Verify instruction fetch reads patched/self-modified code from the isolated VM overlay
+	rz_core_file_open_load(core, "malloc://0x10", 0x60000, RZ_PERM_RWX, false);
+	const ut8 mov_x0_1337[4] = { 0xe0, 0x66, 0x82, 0xd2 }; // movz x0, #0x1337
+	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x60000, mov_x0_1337, sizeof(mov_x0_1337)), 4, "patch code in vm1 overlay");
+	rz_reg_set_value_by_role(reg1, RZ_REG_NAME_PC, 0x60000);
+	rz_reg_setv(reg1, "x0", 0);
+	mu_assert_eq(rz_analysis_il_vm_step(core->analysis, vm1, reg1, core->cons), RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step patched code in vm1");
+	mu_assert_eq(rz_reg_getv(reg1, "x0"), 0x1337, "vm1 executed instruction from isolated overlay");
+	ut8 io_code[4] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, 0x60000, io_code, sizeof(io_code)), "read RzIO code page");
+	mu_assert_memeq(io_code, zero_key, sizeof(io_code), "RzIO code page untouched");
+
+	// Directly verify rz_analysis_il_context_resolve_isolated() vs rz_analysis_il_context_resolve()
+	RzAnalysisILContext *std_ctx = rz_analysis_il_context_resolve(core->analysis);
+	mu_assert_notnull(std_ctx, "resolve standard IL context");
+	mu_assert_true(rz_vector_len(&std_ctx->memory) >= 1, "standard context has IO memory");
+	RzAnalysisILMem *std_io_mem = rz_vector_index_ptr(&std_ctx->memory, 0);
+	mu_assert_notnull(std_io_mem->base_buf, "standard IO mem base_buf");
+	mu_assert_eq(rz_buf_type(std_io_mem->base_buf), RZ_BUFFER_IO, "standard context uses RZ_BUFFER_IO");
+	rz_analysis_il_context_free(std_ctx);
+
+	RzAnalysisILContext *iso_ctx = rz_analysis_il_context_resolve_isolated(core->analysis);
+	mu_assert_notnull(iso_ctx, "resolve isolated IL context");
+	mu_assert_true(rz_vector_len(&iso_ctx->memory) >= 1, "isolated context has IO memory");
+	RzAnalysisILMem *iso_io_mem = rz_vector_index_ptr(&iso_ctx->memory, 0);
+	mu_assert_notnull(iso_io_mem->base_buf, "isolated IO mem base_buf");
+	mu_assert_eq(rz_buf_type(iso_io_mem->base_buf), RZ_BUFFER_IO_CACHE, "isolated context uses RZ_BUFFER_IO_CACHE");
+	mu_assert_eq(rz_buf_write_at(iso_io_mem->base_buf, 0x50000, patch, sizeof(patch)), (st64)sizeof(patch), "write to isolated context buf");
+	ut8 ctx_check[4] = { 0 };
+	mu_assert_eq(rz_buf_read_at(iso_io_mem->base_buf, 0x50000, ctx_check, sizeof(ctx_check)), (st64)sizeof(ctx_check), "read back isolated context buf");
+	mu_assert_memeq(ctx_check, patch, sizeof(patch), "isolated context retains write");
+	mu_assert_true(rz_io_read_at_mapped(core->io, 0x50000, ctx_check, sizeof(ctx_check)), "read RzIO after isolated context write");
+	mu_assert_memeq(ctx_check, zero_key, sizeof(ctx_check), "RzIO untouched by isolated context write");
+	rz_analysis_il_context_free(iso_ctx);
 
 	rz_analysis_il_vm_free(vm2);
 	rz_analysis_il_vm_free(vm1);
