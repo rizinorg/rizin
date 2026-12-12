@@ -17,10 +17,11 @@
 
 #include "../core_private.h"
 
+// Logged, not printed: the output of a command, JSON for example, is no place for it.
 #define CMD_CHECK_DEBUG_DEAD(core) \
 	do { \
 		if (rz_debug_is_dead(core->dbg)) { \
-			rz_cons_println(core->cons, "Debugging is not enabled. Run ood?"); \
+			RZ_LOG_ERROR("core: Debugging is not enabled. Run 'ood' first.\n"); \
 			return RZ_CMD_STATUS_ERROR; \
 		} \
 	} while (0)
