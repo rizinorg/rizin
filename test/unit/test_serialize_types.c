@@ -328,10 +328,52 @@ bool test_types_load_enum_underlying_forward() {
 	mu_end;
 }
 
+static bool test_callable_args_save_and_path_safety(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "typedb");
+	rz_type_db_set_bits(typedb, 64);
+	rz_type_db_set_os(typedb, "linux");
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	// Multi-argument function must serialize arg.0, arg.1, arg.2 without overwriting arg.0.
+	char *err = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "int multi_arg(int a, char b, long c);", &err), 0, "parse multi_arg");
+	free(err);
+	Sdb *fdb = sdb_new0();
+	rz_serialize_callables_save(fdb, typedb);
+	mu_assert_eq(sdb_num_get(fdb, "func.multi_arg.args"), 3, "3 args saved");
+	mu_assert_streq(sdb_const_get(fdb, "func.multi_arg.arg.0"), "int,a", "arg 0 saved");
+	mu_assert_streq(sdb_const_get(fdb, "func.multi_arg.arg.1"), "char,b", "arg 1 saved");
+	mu_assert_streq(sdb_const_get(fdb, "func.multi_arg.arg.2"), "long,c", "arg 2 saved");
+	sdb_free(fdb);
+
+	// Struct & union with type.<name> format must deserialize without leaking format strings.
+	Sdb *tdb = sdb_new0();
+	sdb_set(tdb, "MyStruct", "struct");
+	sdb_set(tdb, "struct.MyStruct", "x");
+	sdb_set(tdb, "struct.MyStruct.x", "int,0,0");
+	sdb_set(tdb, "type.MyStruct", "d");
+	sdb_set(tdb, "MyUnion", "union");
+	sdb_set(tdb, "union.MyUnion", "a,b");
+	sdb_set(tdb, "union.MyUnion.a", "int,0,0");
+	sdb_set(tdb, "union.MyUnion.b", "long,0,0");
+	sdb_set(tdb, "type.MyUnion", "q");
+	mu_assert_true(rz_serialize_types_load(tdb, typedb, NULL), "load struct and union with formats");
+	sdb_free(tdb);
+
+	// rz_type_offset_by_path on unknown base type must return -1 safely, and union path must resolve.
+	mu_assert_eq(rz_type_offset_by_path(typedb, "NoSuchType.field"), -1, "unknown base type returns -1");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "MyUnion.b"), 0, "union member offset is 0");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_types_save);
 	mu_run_test(test_types_load);
 	mu_run_test(test_types_load_enum_underlying_forward);
+	mu_run_test(test_callable_args_save_and_path_safety);
 	return tests_passed != tests_run;
 }
 
