@@ -619,6 +619,45 @@ ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
 EOF
 RUN
 
+NAME=Fa says why it applies no signature
+FILE=bins/sigdb/elf-x86-64-static-libc
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+af
+Fa nosuch
+_s
+e asm.bits=32
+Fa
+_s
+e asm.arch=bf
+Fa
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: No signature file found in the sigdb for 'nosuch'
+ERROR: core: No signature file found in the sigdb for elf/x86/32
+ERROR: core: Cannot apply signatures due to unknown FLIRT arch (bf)
+EOF
+RUN
+
+NAME=aaa applies no SigDB signature where none is for the binary, quietly
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+aaa
+aflc
+EOF
+EXPECT=<<EOF
+16
+EOF
+EXPECT_ERR=
+RUN
+
 NAME=Check function signature flirt and rizin
 FILE=bins/sigdb/elf-x86-64-static-libc
 CMDS=<<EOF
