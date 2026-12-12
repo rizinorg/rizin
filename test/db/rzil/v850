@@ -13,3 +13,71 @@ EXPECT=<<EOF
 Hello from RzIL!
 EOF
 RUN
+
+NAME=Bit manipulation instructions
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=v850
+e asm.bits=32
+wx c61f0400c69f0400c65f0400c6df0400 @ 0
+wx e63fe000e63fe400e63fe200e63fe600 @ 0x10
+wx f0 @ 0x100
+wx f0 @ 0x104
+pi 8
+aezi
+ar r6=0x100
+echo -- only the lower 3 bits of the register select the bit
+ar r7=0xb
+aezs
+p8 1 @ 0x104
+ar PSW
+aezs
+p8 1 @ 0x104
+ar PSW
+aezs
+p8 1 @ 0x104
+ar PSW
+aezs
+p8 1 @ 0x104
+ar PSW
+aezs
+p8 1 @ 0x100
+ar PSW
+aezs
+p8 1 @ 0x100
+ar PSW
+aezs
+p8 1 @ 0x100
+ar PSW
+aezs
+p8 1 @ 0x100
+ar PSW
+EOF
+EXPECT=<<EOF
+set1 3, 4[r6]
+clr1 3, 4[r6]
+not1 3, 4[r6]
+tst1 3, 4[r6]
+set1 r7, [r6]
+clr1 r7, [r6]
+not1 r7, [r6]
+tst1 r7, [r6]
+-- only the lower 3 bits of the register select the bit
+f8
+PSW = 0x00000001
+f0
+PSW = 0x00000000
+f8
+PSW = 0x00000001
+f8
+PSW = 0x00000000
+f8
+PSW = 0x00000001
+f0
+PSW = 0x00000000
+f8
+PSW = 0x00000001
+f8
+PSW = 0x00000000
+EOF
+RUN
