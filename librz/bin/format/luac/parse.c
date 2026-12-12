@@ -997,6 +997,6 @@ RzBinInfo *lua_parse_bin_info(const RzBinFile *bf, const LuaHeaderInfo *header) 
 	}
 
 	/* put source file info into GUID */
-	ret->guid = rz_str_dup(header->src_file_name ? header->src_file_name + 1 : "stripped");
+	ret->guid = rz_str_dup((header->src_file_name && header->src_file_name[0]) ? header->src_file_name + 1 : "stripped");
 	return ret;
 }
