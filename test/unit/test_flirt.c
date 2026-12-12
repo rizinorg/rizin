@@ -240,6 +240,43 @@ bool test_flirt_sig_truncated_multimodule_no_double_free(void) {
 	mu_end;
 }
 
+static RzStrBuf logged_errors;
+
+static void collect_errors(const char *output, const char *funcname, const char *filename,
+	ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	if (level >= RZ_LOGLVL_ERROR) {
+		rz_strbuf_append(&logged_errors, output);
+	}
+}
+
+bool test_flirt_apply_without_functions(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	char *tmp = rz_file_temp("rz_test_flirt_no_functions");
+	mu_assert_notnull(tmp, "rz_file_temp");
+	char *sig_path = rz_str_newf("%s.sig", tmp);
+	free(tmp);
+	mu_assert_notnull(sig_path, "sig_path");
+	// Parsing this file would fail with an error of its own.
+	const char *junk = "not a signature file";
+	mu_assert_true(rz_file_dump(sig_path, (const ut8 *)junk, (int)strlen(junk), false), "dump sig");
+
+	rz_strbuf_init(&logged_errors);
+	rz_log_add_callback(collect_errors);
+	bool applied = rz_sign_flirt_apply(core->analysis, sig_path, RZ_FLIRT_SIG_ARCH_ANY);
+	rz_log_del_callback(collect_errors);
+	rz_file_rm(sig_path);
+	free(sig_path);
+
+	mu_assert_false(applied, "no function to apply the signatures to");
+	mu_assert_streq(rz_strbuf_get(&logged_errors),
+		"ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?\n",
+		"one error, and the file is not parsed");
+	rz_strbuf_fini(&logged_errors);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
@@ -250,6 +287,7 @@ int all_tests() {
 	mu_run_test(test_flirt_pat_unsorted_local_offsets_sig_roundtrip);
 	mu_run_test(test_flirt_pat_unsorted_local_apply_no_delete);
 	mu_run_test(test_flirt_sig_truncated_multimodule_no_double_free);
+	mu_run_test(test_flirt_apply_without_functions);
 	return tests_passed != tests_run;
 }
 

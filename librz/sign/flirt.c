@@ -517,11 +517,6 @@ static int node_match_buffer(RzAnalysis *analysis, const RzFlirtNode *node, ut8 
  */
 static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_node) {
 	bool ret = true;
-
-	if (rz_analysis_function_list_size(analysis) < 1) {
-		RZ_LOG_ERROR("FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
-		return false;
-	}
 	RzListIter *it_func = NULL;
 	RzAnalysisFunction *func = NULL;
 	RzList *fcns = rz_analysis_function_list(analysis);
@@ -1332,9 +1327,11 @@ exit:
 /**
  * \brief Parses the FLIRT file and applies the signatures
  *
- * \param  analysis    The RzAnalysis structure
- * \param  flirt_file  The FLIRT file to parse
- * \return true if the signatures were successfully applied to the file
+ * \param  analysis       The RzAnalysis structure
+ * \param  flirt_file     The FLIRT file to parse
+ * \param  expected_arch  The architecture a .sig file must have, or RZ_FLIRT_SIG_ARCH_ANY
+ * \return true if the signatures were successfully applied to the file, false
+ *         on error or when no function is analyzed
  */
 RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *flirt_file, ut8 expected_arch) {
 	rz_return_val_if_fail(analysis && RZ_STR_ISNOTEMPTY(flirt_file), false);
@@ -1354,6 +1351,13 @@ RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL cons
 
 	if (!(flirt_buf = rz_buf_new_file(flirt_file, O_RDONLY, 0))) {
 		RZ_LOG_ERROR("FLIRT: Can't open %s\n", flirt_file);
+		return false;
+	}
+
+	// Without functions nothing can match, so the file is not parsed.
+	if (rz_analysis_function_list_size(analysis) < 1) {
+		RZ_LOG_ERROR("FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
+		rz_buf_free(flirt_buf);
 		return false;
 	}
 

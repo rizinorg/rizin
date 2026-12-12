@@ -65,7 +65,6 @@ EXPECT_ERR=<<EOF
 ERROR: FLIRT: Can't open bins/other/sigs/nosuch.sig
 ERROR: core: No signature file found via bins/other/sigs/nosuch*.sig
 ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
-ERROR: FLIRT: Error while scanning the file bins/other/sigs/libc-v7.sig
 EOF
 RUN
 
