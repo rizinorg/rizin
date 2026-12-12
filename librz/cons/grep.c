@@ -716,8 +716,13 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		return;
 	}
 	if (!cons->context->buffer) {
-		cons->context->buffer_len = len + 20;
-		cons->context->buffer = malloc(cons->context->buffer_len);
+		size_t buf_sz = (size_t)len + 20;
+		cons->context->buffer = malloc(buf_sz);
+		if (!cons->context->buffer) {
+			return;
+		}
+		cons->context->buffer_sz = buf_sz;
+		cons->context->buffer_len = buf_sz;
 		cons->context->buffer[0] = 0;
 	}
 	RzStrBuf *ob = rz_strbuf_new("");
@@ -811,6 +816,7 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 				cons->lines++;
 			} else if (ret < 0) {
 				free(tline);
+				rz_strbuf_free(ob);
 				return;
 			}
 			free(tline);
@@ -823,11 +829,14 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	cons->context->buffer_len = rz_strbuf_length(ob);
 	if (grep->counter) {
 		int cnt = grep->charCounter ? strlen(cons->context->buffer) : cons->lines;
-		if (cons->context->buffer_len < 10) {
-			cons->context->buffer_len = 10; // HACK
+		char *cnt_str = rz_str_newf("%d\n", cnt);
+		if (cnt_str) {
+			size_t cnt_len = strlen(cnt_str);
+			free(cons->context->buffer);
+			cons->context->buffer = cnt_str;
+			cons->context->buffer_sz = cnt_len + 1;
+			cons->context->buffer_len = cnt_len;
 		}
-		snprintf(cons->context->buffer, cons->context->buffer_len, "%d\n", cnt);
-		cons->context->buffer_len = strlen(cons->context->buffer);
 		cons->num->value = cons->lines;
 		rz_strbuf_free(ob);
 		return;

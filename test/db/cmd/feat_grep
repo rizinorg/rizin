@@ -394,3 +394,14 @@ Hello World
 4e2420
 EOF
 RUN
+
+NAME=grep counter on empty output does not overflow buffer
+FILE==
+CMDS=<<EOF
+echo~nonexistent
+ie~program?
+EOF
+EXPECT=<<EOF
+0
+EOF
+RUN
