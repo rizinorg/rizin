@@ -1022,7 +1022,7 @@ static bool decode_formatXIII(V850_Inst *inst, RzBuffer *b) {
 			case 0b01: {
 				ut16 tmp;
 				if (!rz_buf_read_le16(b, &tmp)) {
-					return false;
+					goto err;
 				}
 				inst->byte_size += 2;
 				inst->d |= (ut64)(tmp) << 32;
@@ -1032,17 +1032,17 @@ static bool decode_formatXIII(V850_Inst *inst, RzBuffer *b) {
 			case 0b10: {
 				ut16 tmp;
 				if (!rz_buf_read_le16(b, &tmp)) {
-					return false;
+					goto err;
 				}
 				inst->byte_size += 2;
-				inst->d |= tmp < 32;
+				inst->d |= (ut64)(tmp) << 32;
 				inst->imm = (V850_word(inst, 3)) << 16;
 				break;
 			}
 			case 0b11: {
 				ut32 tmp = 0;
 				if (!rz_buf_read_le32(b, &tmp)) {
-					return false;
+					goto err;
 				}
 				inst->imm = tmp;
 				inst->d |= (ut64)(tmp) << 32;

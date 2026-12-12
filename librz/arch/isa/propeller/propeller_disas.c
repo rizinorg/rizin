@@ -62,6 +62,8 @@ static const char *instrs[] = {
 	[PROP_SUMZ] = "sumz",
 	[PROP_TJZ] = "tjz",
 	[PROP_WAITCNT] = "waitcnt",
+	[PROP_WAITPEQ] = "waitpeq",
+	[PROP_WAITPNE] = "waitpne",
 	[PROP_WAITVID] = "waitvid",
 	[PROP_XOR] = "xor",
 };
@@ -278,6 +280,9 @@ int propeller_decode_command(const ut8 *instr, struct propeller_cmd *cmd) {
 	case PROP_WAITPNE:
 	case PROP_WAITVID:
 	case PROP_XOR:
+		if (opcode >= RZ_ARRAY_SIZE(instrs) || !instrs[opcode]) {
+			return -1;
+		}
 		snprintf(cmd->instr, sizeof cmd->instr, "%s", instrs[opcode]);
 
 		if ((opcode == PROP_RDBYTE || opcode == PROP_RDLONG ||
