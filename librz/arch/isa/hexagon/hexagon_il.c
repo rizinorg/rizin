@@ -448,11 +448,13 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_get_il_op(const ut32 addr, bool get_pkt_op, RZ_N
 
 	if (!set_pkt_il_ops(p)) {
 		RZ_LOG_INFO("IL ops at 0x%" PFMT32x " contain not implemented instructions.\n", addr);
+		rz_pvector_clear(p->il_ops);
 		return NULL;
 	}
 
 	if (!hex_shuffle_insns(p)) {
 		RZ_LOG_WARN("Instruction shuffle failed at 0x%" PFMT32x "\n", addr);
+		rz_pvector_clear(p->il_ops);
 		return NULL;
 	}
 
@@ -466,6 +468,7 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_get_il_op(const ut32 addr, bool get_pkt_op, RZ_N
 
 	if (!insert_set_jmp_addr_effects(p)) {
 		rz_warn_if_reached();
+		rz_pvector_clear(p->il_ops);
 		return NULL;
 	}
 
