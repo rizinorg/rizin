@@ -463,10 +463,7 @@ static RZ_OWN bool rz_graph_list_impl_del_node(RzGraph /*<NodeType *, EdgeType *
 				// find id of node_to_dest_as_ie
 				ut64 eid = edge_vec_find_eid(in_edges_of_dest, node, dest_node);
 				if (eid != -1) {
-					// do not free edge data
-					RzGraphEdge *node_to_dest_as_ie = rz_pvector_at(in_edges_of_dest, eid);
-					edge_free(node_to_dest_as_ie);
-					rz_pvector_remove_at_unsorted(in_edges_of_dest, eid);
+					remove_free_edge_list(g, in_edges_of_dest, eid, true);
 				}
 			}
 			// Only delete don't free.
@@ -497,11 +494,10 @@ static RZ_OWN bool rz_graph_list_impl_del_node(RzGraph /*<NodeType *, EdgeType *
 				}
 			}
 
-			// free struct
+			// free struct and edge user data
 			// NOTE: reverse iteration allows safe rz_pvector_remove_at —
 			// removing from the tail does not shift earlier indices.
-			edge_free(src_to_node_as_ie);
-			rz_pvector_remove_at_unsorted(in_vec, i);
+			remove_free_edge_list(g, in_vec, i, true);
 			g->n_edges -= 1;
 		}
 		rz_pvector_purge(in_vec);

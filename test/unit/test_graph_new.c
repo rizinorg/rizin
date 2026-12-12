@@ -1479,6 +1479,44 @@ static bool test_graph_as_dot_str(void) {
 	mu_end;
 }
 
+static size_t g_edge_data_freed_count = 0;
+
+static void count_edge_data_free(void *data) {
+	free(data);
+	g_edge_data_freed_count++;
+}
+
+static bool test_graph_del_node_frees_edge_data_impl(RzGraphImplType impl_type) {
+	g_edge_data_freed_count = 0;
+	RzGraph *g = rz_graph_new(impl_type, simple_hash, NULL, count_edge_data_free);
+	mu_assert_notnull(g, "rz_graph_new");
+
+	RzGraphNode *n1 = NULL, *n2 = NULL, *n3 = NULL;
+	mu_assert_eq(rz_graph_add_node(g, RZ_GRAPH_INT_AS_DATA(1), &n1), RZ_GRAPH_STATUS_OK, "add n1");
+	mu_assert_eq(rz_graph_add_node(g, RZ_GRAPH_INT_AS_DATA(2), &n2), RZ_GRAPH_STATUS_OK, "add n2");
+	mu_assert_eq(rz_graph_add_node(g, RZ_GRAPH_INT_AS_DATA(3), &n3), RZ_GRAPH_STATUS_OK, "add n3");
+
+	// Incoming, outgoing, and self-loop edges incident to n2, plus an unrelated edge n1->n3.
+	mu_assert_eq(rz_graph_add_edge(g, n1, n2, rz_str_dup("e12")), RZ_GRAPH_STATUS_OK, "add n1->n2");
+	mu_assert_eq(rz_graph_add_edge(g, n2, n3, rz_str_dup("e23")), RZ_GRAPH_STATUS_OK, "add n2->n3");
+	mu_assert_eq(rz_graph_add_edge(g, n2, n2, rz_str_dup("e22")), RZ_GRAPH_STATUS_OK, "add n2->n2");
+	mu_assert_eq(rz_graph_add_edge(g, n1, n3, rz_str_dup("e13")), RZ_GRAPH_STATUS_OK, "add n1->n3");
+
+	mu_assert_eq(rz_graph_del_node(g, n2), RZ_GRAPH_STATUS_EXISTED, "del n2");
+	mu_assert_eq(g_edge_data_freed_count, 3, "del_node must free incoming, outgoing, and self-loop edge data");
+	mu_assert_eq(rz_graph_count_edges(g), 1, "only n1->n3 remains");
+
+	rz_graph_free(g);
+	mu_assert_eq(g_edge_data_freed_count, 4, "rz_graph_free frees remaining edge data");
+	mu_end;
+}
+
+static bool test_graph_del_node_frees_edge_data(void) {
+	mu_assert_true(test_graph_del_node_frees_edge_data_impl(RZ_GRAPH_IMPL_LIST), "list impl del_node frees edge data");
+	mu_assert_true(test_graph_del_node_frees_edge_data_impl(RZ_GRAPH_IMPL_MATRIX), "matrix impl del_node frees edge data");
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_graph_basic);
 	// list impl
@@ -1522,6 +1560,7 @@ static int all_tests(void) {
 	mu_run_test(test_graph_impl_equivalence);
 
 	mu_run_test(test_graph_as_dot_str);
+	mu_run_test(test_graph_del_node_frees_edge_data);
 
 	return tests_passed != tests_run;
 }
