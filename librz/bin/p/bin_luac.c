@@ -175,19 +175,6 @@ static RzPVector /*<RzBinString *>*/ *luac_strings(RzBinFile *bf) {
 	return rz_bin_file_strings(bf, &opt);
 }
 
-static void luajit_build_info_free(LuaJITBinInfo *bin_info) {
-	if (!bin_info) {
-		return;
-	}
-	RZ_FREE(bin_info->file_name);
-
-	rz_pvector_free(bin_info->entry_vec);
-	rz_list_free(bin_info->strings);
-	rz_pvector_free(bin_info->sections);
-	rz_list_free(bin_info->symbol_list);
-	free(bin_info);
-}
-
 static void luac_get_structured_data_protos(RzStructuredData *parent, LuaProto *proto, st32 minor) {
 	const ut8 instruction_size = minor == 0 ? 8 : 4;
 	const size_t var_info_entries_len = rz_pvector_len(proto->local_var_info_entries);
