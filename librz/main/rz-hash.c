@@ -451,7 +451,7 @@ static void hash_parse_cmdline(int argc, const char **argv, RzHashContext *ctx) 
 				rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -c is incompatible with -E or -D with algorithm base64 or base91.\n");
 			} else if (strchr(ctx->algorithm, ',')) {
 				rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -c incompatible with multiple algorithms.\n");
-			} else if (len < 1 || c & 1) {
+			} else if (len < 1 || (len & 1)) {
 				rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -c value length is not multiple of 2 (expected hexadecimal value).\n");
 			}
 		}
@@ -806,7 +806,7 @@ static void hash_context_compare_hashes(RzHashContext *ctx, size_t filesize, boo
 
 static RzList /*<char *>*/ *parse_hash_algorithms(RzHashContext *ctx) {
 	if (strcmp(ctx->algorithm, "all")) {
-		return rz_str_split_list(ctx->algorithm, ",", 0);
+		return rz_str_split_duplist(ctx->algorithm, ",", false);
 	}
 
 	RzList *list = rz_list_newf(NULL);

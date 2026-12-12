@@ -769,7 +769,10 @@ dotherax:
 	} else if (is_timestamp(flags)) { // -t, -m, -W
 		RzList *split = rz_str_split_list(str, "GMT", 0);
 		RzListIter *head = rz_list_head(split);
-		rz_return_val_if_fail(head, false);
+		if (!head) {
+			rz_list_free(split);
+			return false;
+		}
 		char *ts = rz_list_val(head);
 		const char *gmt = rz_list_iter_get_next_data(head);
 		if (gmt && strlen(gmt) < 2) {
@@ -777,10 +780,12 @@ dotherax:
 		}
 		ut64 n = 0;
 		if (!rax_eval_u64(num, ts, &n)) {
+			rz_list_free(split);
 			return false;
 		}
 		ut64 tzv = 0;
 		if (gmt && !rax_eval_u64(num, gmt, &tzv)) {
+			rz_list_free(split);
 			return false;
 		}
 		int timezone = (int)tzv;
@@ -918,18 +923,20 @@ dotherax:
 		printf(start);
 		/* reasonable amount of bytes per line */
 		const int byte_per_col = 12;
-		for (i = 0; i < len - 1; i++) {
-			/* wrapping every N bytes */
+		if (len > 0) {
+			for (i = 0; i < len - 1; i++) {
+				/* wrapping every N bytes */
+				if (i % byte_per_col == 0) {
+					printf("\n  ");
+				}
+				printf("0x%02x, ", (ut8)str[i]);
+			}
+			/* some care for the last element */
 			if (i % byte_per_col == 0) {
 				printf("\n  ");
 			}
-			printf("0x%02x, ", (ut8)str[i]);
+			printf("0x%02x\n", (ut8)str[len - 1]);
 		}
-		/* some care for the last element */
-		if (i % byte_per_col == 0) {
-			printf("\n  ");
-		}
-		printf("0x%02x\n", (ut8)str[len - 1]);
 		printf("};\n");
 		printf("unsigned int buf_len = %d;\n", len);
 		return true;
@@ -966,9 +973,11 @@ dotherax:
 		return true;
 	} else if (has_flag(flags, RZ_AX_FLAG_IPADDR_TO_LONG)) { // -I
 		if (strchr(str, '.')) {
-			ut8 ip[4];
-			sscanf(str, "%hhd.%hhd.%hhd.%hhd", ip, ip + 1, ip + 2, ip + 3);
-			ut32 ip32 = ip[0] | (ip[1] << 8) | (ip[2] << 16) | (ip[3] << 24);
+			ut8 ip[4] = { 0 };
+			if (sscanf(str, "%hhu.%hhu.%hhu.%hhu", ip, ip + 1, ip + 2, ip + 3) != 4) {
+				return false;
+			}
+			ut32 ip32 = (ut32)ip[0] | ((ut32)ip[1] << 8) | ((ut32)ip[2] << 16) | ((ut32)ip[3] << 24);
 			printf("0x%08x\n", ip32);
 		} else {
 			ut64 ipv = 0;

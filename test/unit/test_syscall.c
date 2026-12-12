@@ -42,9 +42,19 @@ bool test_rz_syscall_get_num_negative_base(void) {
 	mu_end;
 }
 
+bool test_rz_syscall_get_num_null_db(void) {
+	RzSyscall s = { 0 };
+	int num = 42;
+	bool ok = rz_syscall_get_num(&s, "foo", &num);
+	mu_assert_false(ok, "rz_syscall_get_num must return false when db is NULL");
+	mu_assert_eq(num, 42, "num must remain untouched when db is NULL");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_syscall_get_num);
 	mu_run_test(test_rz_syscall_get_num_negative_base);
+	mu_run_test(test_rz_syscall_get_num_null_db);
 	return tests_passed != tests_run;
 }
 
