@@ -71,14 +71,17 @@ typedef bool (*RzConfigBindGet)(void *user, void *value);
 typedef bool (*RzConfigBindSet)(void *user, const void *value);
 typedef bool (*RzConfigBindOpts)(void *user, RzSetS **options);
 
+#define RZ_CONFIG_VALUE_UNION \
+	union { \
+		bool boolean; /* Owned boolean */ \
+		ut64 integer; /* Owned unsigned integer */ \
+		char *string; /* Owned zero-terminated string (can be NULL) */ \
+		RzSetS *set; /* Owned set of zero-terminated string (can be NULL) */ \
+		RzInterval interval; /* Owned interval */ \
+	}
+
 typedef struct rz_config_owned_t {
-	union {
-		bool boolean; ///< Owned boolean
-		ut64 integer; ///< Owned unsigned integer
-		char *string; ///< Owned zero-terminated string (can be NULL)
-		RzSetS *set; ///< Owned set of zero-terminated string (can be NULL)
-		RzInterval interval; ///< Owned interval
-	};
+	RZ_CONFIG_VALUE_UNION;
 	RzConfigBindSet validator; ///< Validator callback
 	void *validator_user; ///< Validator callback user pointer
 } RzConfigOwned;
@@ -99,7 +102,7 @@ typedef struct rz_config_var_t {
 		RzConfigOwned value; ///< owned value
 		RzConfigBind bind; ///< bind value
 	};
-	RzConfigOwned init_value; ///< initial value
+	RZ_CONFIG_VALUE_UNION init_value; ///< initial value
 } RzConfigVar;
 
 typedef struct rz_config_entry_t {
