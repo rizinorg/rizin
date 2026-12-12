@@ -1967,56 +1967,118 @@ static RzFloatConvertThunk const softfloat_convert_table[RZ_FLOAT_BINARY_FORMAT_
 };
 
 /**
- * Convert a float from format A to a new format B.
+ * \brief Returns the bit index of the quiet bit
+ * of a NaN in the given format.
+ */
+static ut32 nan_quiet_bit(RzFloatFormat format) {
+	ut32 man_len = rz_float_get_format_info(format, RZ_FLOAT_INFO_MAN_LEN);
+	return format == RZ_FLOAT_IEEE754_BIN_80 ? man_len - 2 : man_len - 1;
+}
+
+/**
+ * \brief Detects unsupported binary80 NaN and
+ * infinity encodings with a clear integer bit.
+ */
+static bool is_f80_noncanonical_nan(RZ_NONNULL RzFloat *f) {
+	if (f->r != RZ_FLOAT_IEEE754_BIN_80) {
+		return false;
+	}
+	ut32 man_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_MAN_LEN);
+	return !rz_bv_get(f->s, man_len - 1);
+}
+
+/**
+ * \brief Creates the default quiet NaN with zero payload.
+ */
+static RZ_OWN RzFloat *new_default_nan(RzFloatFormat format) {
+	RzFloat *ret = rz_float_new_qnan(format);
+	if (!ret) {
+		return NULL;
+	}
+	rz_bv_set(ret->s, 0, false);
+	rz_float_set_sign(ret, true);
+	return ret;
+}
+
+/**
+ * \brief Converts a NaN while preserving its sign,
+ * payload and exception flags where possible.
+ */
+static RZ_OWN RzFloat *convert_nan(RZ_NONNULL RzFloat *f, RzFloatFormat format, RzFloatSpec spec) {
+	RzFloat *ret = NULL;
+
+	if (is_f80_noncanonical_nan(f)) {
+		ret = new_default_nan(format);
+		if (!ret) {
+			return NULL;
+		}
+		ret->exception |= f->exception | RZ_FLOAT_E_INVALID_OP;
+		return ret;
+	}
+
+	if (f->r == format) {
+		ret = rz_float_dup(f);
+		if (!ret || !ret->s) {
+			rz_float_free(ret);
+			return NULL;
+		}
+		rz_bv_set(ret->s, nan_quiet_bit(format), true);
+		if (spec == RZ_FLOAT_SPEC_SNAN) {
+			ret->exception |= RZ_FLOAT_E_INVALID_OP;
+		}
+		return ret;
+	}
+
+	RzFloatConvertThunk thunk = NULL;
+	if (f->r < RZ_FLOAT_BINARY_FORMAT_COUNT && format < RZ_FLOAT_BINARY_FORMAT_COUNT) {
+		thunk = softfloat_convert_table[f->r][format];
+	}
+
+	if (!thunk) {
+		ret = rz_float_new_qnan(format);
+		if (!ret) {
+			return NULL;
+		}
+		rz_float_set_sign(ret, rz_float_get_sign(f));
+		ret->exception |= f->exception;
+		if (spec == RZ_FLOAT_SPEC_SNAN) {
+			ret->exception |= RZ_FLOAT_E_INVALID_OP;
+		}
+		return ret;
+	}
+
+	softfloat_exceptionFlags = 0;
+	ret = thunk(f);
+	softfloat_exceptionFlags = 0;
+	if (!ret) {
+		return NULL;
+	}
+	ret->exception |= f->exception;
+	return ret;
+}
+
+/**
+ * \brief Converts the float \p f to \p format.
+ * \param f Float to convert
+ * \param format Destination format
+ * \param mode Rounding mode
+ * \return Converted float, or NULL on failure
  *
- * NaN conversions preserve the sign and payload as far as the
- * destination format permits. Signaling NaNs are converted to
- * quiet NaNs and raise the invalid-operation exception.
- *
- * \param f source float
- * \param format destination format
- * \param mode rounding mode
- * \return converted float with the destination format, or NULL on failure
+ * NaN conversions preserve the sign and payload where possible.
+ * Signaling NaNs are quieted and raise RZ_FLOAT_E_INVALID_OP.
+ * Binary80 pseudo-NaNs and pseudo-infinities become the default
+ * NaN and raise RZ_FLOAT_E_INVALID_OP.
  */
 
 RZ_API RZ_OWN RzFloat *rz_float_convert(RZ_NONNULL RzFloat *f, RzFloatFormat format, RzFloatRMode mode) {
 	rz_return_val_if_fail(f, NULL);
 
-	if (f->r == RZ_FLOAT_IEEE754_BIN_80 && format != f->r && rz_float_is_nan(f) && !rz_bv_get(f->s, 63)) {
-		RzFloat *canonical = rz_float_convert(f, f->r, mode);
-		if (!canonical) {
-			return NULL;
-		}
-
-		RzFloat *ret = rz_float_convert(canonical, format, mode);
-		rz_float_free(canonical);
-		return ret;
+	RzFloatSpec spec = rz_float_detect_spec(f);
+	if (spec == RZ_FLOAT_SPEC_QNAN || spec == RZ_FLOAT_SPEC_SNAN) {
+		return convert_nan(f, format, spec);
 	}
 
-	if (rz_float_is_nan(f) && f->r == format) {
-		RzFloat *ret = rz_float_dup(f);
-		if (!ret || !ret->s) {
-			rz_float_free(ret);
-			return NULL;
-		}
-
-		ut32 man_len = rz_float_get_format_info(format, RZ_FLOAT_INFO_MAN_LEN);
-
-		if (format == RZ_FLOAT_IEEE754_BIN_80) {
-			rz_bv_set(ret->s, man_len - 1, true);
-			rz_bv_set(ret->s, man_len - 2, true);
-		} else {
-			rz_bv_set(ret->s, man_len - 1, true);
-		}
-
-		if (rz_float_detect_spec(f) == RZ_FLOAT_SPEC_SNAN) {
-			ret->exception |= RZ_FLOAT_E_INVALID_OP;
-		}
-
-		return ret;
-	}
-
-	if (rz_float_is_inf(f)) {
+	if (spec == RZ_FLOAT_SPEC_PINF || spec == RZ_FLOAT_SPEC_NINF) {
 		RzFloat *ret = rz_float_new_inf(format, rz_float_get_sign(f));
 		if (ret) {
 			ret->exception |= f->exception;
@@ -2024,7 +2086,7 @@ RZ_API RZ_OWN RzFloat *rz_float_convert(RZ_NONNULL RzFloat *f, RzFloatFormat for
 		return ret;
 	}
 
-	if (rz_float_is_zero(f)) {
+	if (spec == RZ_FLOAT_SPEC_ZERO) {
 		RzFloat *ret_zero = rz_float_new_zero(format, rz_float_get_sign(f));
 		if (ret_zero) {
 			ret_zero->exception |= f->exception;
