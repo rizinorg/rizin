@@ -15,10 +15,8 @@ static ut64 luajit_get_flag(RzBuffer *b, ut64 off_at) {
 	return (ut64)ret;
 }
 
-static void luajit_parse_filename(RzBuffer *buf, char *dest, ut64 offset_at, int len) {
-	if (!buf) {
-		return;
-	}
+static void luajit_parse_filename(RzBuffer *buf, char *dest, ut64 offset_at, ut64 len) {
+	rz_return_if_fail(buf && dest);
 	rz_buf_read_at(buf, offset_at, (ut8 *)dest, len);
 	dest[len] = '\0';
 }
@@ -53,20 +51,15 @@ RZ_IPI RzBinInfo *luajit_header_parser(RzBinFile *bf, LuaJITBinInfo *bin_info, i
 	if (!IS_FLAG(flag, LUAJIT_BCDUMP_F_STRIP)) {
 		int end_len;
 		end_len = rz_buf_uleb128_at(r_buffer, LUAJIT_FILE_LEN_START, &name_len);
-		if (check_malformed_ULEB128(end_len)) {
-			free(info->file);
-			free(info->type);
-			free(info->bclass);
-			free(info->rclass);
-			free(info->arch);
-			free(info->cpu);
-			free(info->compiler);
-			RZ_FREE(info);
+		const ut64 buf_size = rz_buf_size(r_buffer);
+		if (check_malformed_ULEB128(end_len) ||
+			name_len > buf_size - (LUAJIT_FILE_LEN_START + (ut64)end_len)) {
+			rz_bin_info_free(info);
 			return NULL;
 		}
 		file_name = RZ_NEWS(char, name_len + 1);
 		if (file_name) {
-			luajit_parse_filename(r_buffer, file_name, LUAJIT_FILE_LEN_START + end_len, (st32)name_len);
+			luajit_parse_filename(r_buffer, file_name, LUAJIT_FILE_LEN_START + (ut64)end_len, name_len);
 			info->guid = rz_str_dup(file_name);
 			info->dbg_info |= (RZ_BIN_DBG_LINENUMS | RZ_BIN_DBG_SYMS);
 			bin_info->file_name = rz_str_dup(file_name);
@@ -76,15 +69,18 @@ RZ_IPI RzBinInfo *luajit_header_parser(RzBinFile *bf, LuaJITBinInfo *bin_info, i
 			bin_info->file_name = rz_str_dup("stripped");
 		}
 		/* Header is not fixed size due to (ULEB128) */
-		bin_info->header_end = LUAJIT_FILE_LEN_START + end_len + name_len; // File Len start + uleb128 len of name length + name length
+		bin_info->header_end = LUAJIT_FILE_LEN_START + (ut64)end_len + name_len; // File Len start + uleb128 len of name length + name length
 		RZ_FREE(file_name);
 	}
 	return info;
 }
 
-static ut64 handle_value_type(RzBuffer *buff, LuaJITValue *value, ut64 offset, LuaJITValueType type) {
-	value->offset = offset;
-	value->type = type;
+static bool handle_value_type(RzBuffer *buff, LuaJITValue *value, ut64 *offset, ut64 type) {
+	value->offset = *offset;
+	if (type > INT_MAX) {
+		return false;
+	}
+	value->type = (LuaJITValueType)type;
 
 	ut64 _val, lo_val, hi_val, combined;
 	int end_len;
@@ -95,160 +91,191 @@ static ut64 handle_value_type(RzBuffer *buff, LuaJITValue *value, ut64 offset, L
 		value->size += 1;
 		break;
 	case LUAJIT_TINT:
-		end_len = rz_buf_uleb128_at(buff, offset, &_val);
+		end_len = rz_buf_uleb128_at(buff, *offset, &_val);
 		if (check_malformed_ULEB128(end_len)) {
-			luajit_value_free(value);
-			return offset;
+			return false;
 		}
-		offset += end_len;
+		*offset += end_len;
 		value->size += end_len;
 
 		st32 *heap_int = RZ_NEW(st32);
-		if (heap_int) {
-			*heap_int = (st32)_val;
-			value->data = heap_int;
+		if (!heap_int) {
+			return false;
 		}
+		*heap_int = (st32)_val;
+		value->data = heap_int;
 		break;
 
 	case LUAJIT_TFLT:
-		end_len = rz_buf_uleb128_at(buff, offset, &lo_val);
+		end_len = rz_buf_uleb128_at(buff, *offset, &lo_val);
 		if (check_malformed_ULEB128(end_len)) {
-			luajit_value_free(value);
-			return offset;
+			return false;
 		}
-		offset += end_len;
+		*offset += end_len;
 		value->size += end_len;
 
-		end_len = rz_buf_uleb128_at(buff, offset, &hi_val);
+		end_len = rz_buf_uleb128_at(buff, *offset, &hi_val);
 		if (check_malformed_ULEB128(end_len)) {
-			luajit_value_free(value);
-			return offset;
+			return false;
 		}
-		offset += end_len;
+		*offset += end_len;
 		value->size += end_len;
 
 		double *heap_double = RZ_NEW(double);
-		if (heap_double) {
-			combined = (hi_val << 32) | (lo_val & 0xFFFFFFFF);
-			memcpy(heap_double, &combined, sizeof(double));
-			value->data = heap_double;
+		if (!heap_double) {
+			return false;
 		}
+		combined = (hi_val << 32) | (lo_val & 0xFFFFFFFF);
+		memcpy(heap_double, &combined, sizeof(double));
+		value->data = heap_double;
 		break;
-	default:
-		value->type = type;
+	default: {
 		char *ret = NULL;
-		offset = luajit_parse_string(buff, offset, type, &ret);
+		if (!luajit_parse_string(buff, offset, type, &ret)) {
+			return false;
+		}
 		value->data = ret;
-		value->size += (type - 5);
+		value->size += (int)(type - LUAJIT_TSTR);
 		break;
 	}
-	return offset;
+	}
+	return true;
 }
 
-static ut64 luajit_parse_table(LuaJITProto *proto, LuaJITKgcObj *kgc_obj, RzBuffer *buf, ut64 offset) {
+static bool luajit_parse_table(LuaJITProto *proto, LuaJITKgcObj *kgc_obj, RzBuffer *buf, ut64 *offset) {
 	LuaJITTable *table = luajit_new_table();
-	luajit_return_if_null(table, offset);
+	luajit_return_if_null(table, false);
 
+	const ut64 buf_size = rz_buf_size(buf);
 	ut64 ret;
 	int i, end_len;
-	i = 0;
 
-	table->offset = offset;
-	end_len = rz_buf_uleb128_at(buf, offset, &ret);
+	table->offset = *offset;
+	end_len = rz_buf_uleb128_at(buf, *offset, &ret);
 	if (check_malformed_ULEB128(end_len)) {
 		luajit_table_free(table);
-		return offset;
+		return false;
 	}
-	table->narray = ret;
-	offset += end_len;
+	*offset += end_len;
 	table->size += end_len;
+	if (ret > INT_MAX || ret > buf_size - *offset) {
+		luajit_table_free(table);
+		return false;
+	}
+	table->narray = (int)ret;
 
-	end_len = rz_buf_uleb128_at(buf, offset, &ret);
+	end_len = rz_buf_uleb128_at(buf, *offset, &ret);
 	if (check_malformed_ULEB128(end_len)) {
 		luajit_table_free(table);
-		return offset;
+		return false;
 	}
-	table->nhash = ret;
-	offset += end_len;
+	*offset += end_len;
 	table->size += end_len;
+	if (ret > INT_MAX || ret > (buf_size - *offset) / 2) {
+		luajit_table_free(table);
+		return false;
+	}
+	table->nhash = (int)ret;
 
 	for (i = 0; i < table->narray; i++) {
-		end_len = rz_buf_uleb128_at(buf, offset, &ret);
+		end_len = rz_buf_uleb128_at(buf, *offset, &ret);
 		if (check_malformed_ULEB128(end_len)) {
 			luajit_table_free(table);
-			return offset;
+			return false;
 		}
-		offset += end_len;
+		*offset += end_len;
 		table->size += end_len;
 
 		LuaJITValue *array_value = luajit_new_val();
-		luajit_return_if_null(array_value, offset);
-		offset = handle_value_type(buf, array_value, offset, ret);
+		if (!array_value) {
+			luajit_table_free(table);
+			return false;
+		}
+		if (!handle_value_type(buf, array_value, offset, ret)) {
+			luajit_value_free(array_value);
+			luajit_table_free(table);
+			return false;
+		}
 		table->size += array_value->size;
 		rz_list_append(table->array_items, array_value);
 	}
 
 	for (i = 0; i < table->nhash; i++) {
-		end_len = rz_buf_uleb128_at(buf, offset, &ret);
+		end_len = rz_buf_uleb128_at(buf, *offset, &ret);
 		if (check_malformed_ULEB128(end_len)) {
 			luajit_table_free(table);
-			return offset;
+			return false;
 		}
-		offset += end_len;
+		*offset += end_len;
 
 		LuaJITValue *hash_key = luajit_new_val(); // For hash key
-		luajit_return_if_null(hash_key, offset);
-		offset = handle_value_type(buf, hash_key, offset, ret);
+		if (!hash_key) {
+			luajit_table_free(table);
+			return false;
+		}
+		if (!handle_value_type(buf, hash_key, offset, ret)) {
+			luajit_value_free(hash_key);
+			luajit_table_free(table);
+			return false;
+		}
 		table->size += hash_key->size;
 		rz_list_append(table->hash_keys, hash_key);
 
-		end_len = rz_buf_uleb128_at(buf, offset, &ret);
+		end_len = rz_buf_uleb128_at(buf, *offset, &ret);
 		if (check_malformed_ULEB128(end_len)) {
 			luajit_table_free(table);
-			return offset;
+			return false;
 		}
-		offset += end_len;
+		*offset += end_len;
 
 		LuaJITValue *hash_val = luajit_new_val(); // For hash value
-		luajit_return_if_null(hash_val, offset);
-		offset = handle_value_type(buf, hash_val, offset, ret);
+		if (!hash_val) {
+			luajit_table_free(table);
+			return false;
+		}
+		if (!handle_value_type(buf, hash_val, offset, ret)) {
+			luajit_value_free(hash_val);
+			luajit_table_free(table);
+			return false;
+		}
 		table->size += hash_val->size;
 		rz_list_append(table->hash_values, hash_val);
 	}
 	kgc_obj->size += table->size;
 	rz_list_append(proto->table, table);
-	return offset;
+	return true;
 }
 
-static ut64 read_split_64(RzBuffer *buf, ut64 offset, LuaJITKgcObj *kgc_obj, ut64 *out_val) {
+static bool read_split_64(RzBuffer *buf, ut64 *offset, LuaJITKgcObj *kgc_obj, ut64 *out_val) {
 	ut64 lo_val, hi_val;
 	int len;
 
-	len = rz_buf_uleb128_at(buf, offset, &lo_val);
+	len = rz_buf_uleb128_at(buf, *offset, &lo_val);
 	if (check_malformed_ULEB128(len)) {
-		luajit_kgc_obj_free(kgc_obj);
-		return offset;
+		return false;
 	}
-	offset += len;
+	*offset += len;
 	kgc_obj->size += len;
 
-	len = rz_buf_uleb128_at(buf, offset, &hi_val);
+	len = rz_buf_uleb128_at(buf, *offset, &hi_val);
 	if (check_malformed_ULEB128(len)) {
-		luajit_kgc_obj_free(kgc_obj);
-		return offset;
+		return false;
 	}
-	offset += len;
+	*offset += len;
 	kgc_obj->size += len;
 
 	if (out_val) {
 		*out_val = (hi_val << 32) | (lo_val & 0xFFFFFFFF);
 	}
 
-	return offset;
+	return true;
 }
 
-static ut64 handle_kgc_type(LuaJITProto *proto, LuaJITKgcObj *kgc_obj, RzBuffer *buf, RzList /*<LuaJITProto *>*/ *proto_stack, ut64 offset, LuaJITKGCTypes type) {
-	kgc_obj->type = type;
+static bool handle_kgc_type(LuaJITProto *proto, LuaJITKgcObj *kgc_obj, RzBuffer *buf, RzList /*<LuaJITProto *>*/ *proto_stack, ut64 *offset, ut64 type) {
+	if (type > INT_MAX) {
+		return false;
+	}
+	kgc_obj->type = (LuaJITKGCTypes)type;
 
 	switch (type) {
 	case LUAJIT_KGCCHILD: {
@@ -261,41 +288,49 @@ static ut64 handle_kgc_type(LuaJITProto *proto, LuaJITKgcObj *kgc_obj, RzBuffer 
 		break;
 	}
 	case LUAJIT_KGCTABLE:
-		offset = luajit_parse_table(proto, kgc_obj, buf, offset);
+		if (!luajit_parse_table(proto, kgc_obj, buf, offset)) {
+			return false;
+		}
 		break;
 
 	case LUAJIT_KGCINT:
 	case LUAJIT_KGCFLT: {
 		ut64 combined;
-		offset = read_split_64(buf, offset, kgc_obj, &combined);
+		if (!read_split_64(buf, offset, kgc_obj, &combined)) {
+			return false;
+		}
 
 		ut64 *num_val = RZ_NEW(ut64);
-		if (num_val) {
-			*num_val = combined;
-			kgc_obj->data = num_val;
+		if (!num_val) {
+			return false;
 		}
+		*num_val = combined;
+		kgc_obj->data = num_val;
 		break;
 	}
 	case LUAJIT_KGCCMPLX: {
 		ut64 r_combined, i_combined;
 
-		offset = read_split_64(buf, offset, kgc_obj, &r_combined);
-		offset = read_split_64(buf, offset, kgc_obj, &i_combined);
+		if (!read_split_64(buf, offset, kgc_obj, &r_combined) ||
+			!read_split_64(buf, offset, kgc_obj, &i_combined)) {
+			return false;
+		}
 
 		memcpy(&(kgc_obj->cmplx.r_bits), &r_combined, sizeof(double));
 		memcpy(&(kgc_obj->cmplx.i_bits), &i_combined, sizeof(double));
 		break;
 	}
 	default: {
-		kgc_obj->type = type;
 		char *ret = NULL;
-		offset = luajit_parse_string(buf, offset, type, &ret);
-		kgc_obj->size += (type - 5);
+		if (!luajit_parse_string(buf, offset, type, &ret)) {
+			return false;
+		}
+		kgc_obj->size += (int)(type - LUAJIT_KGCSTR);
 		kgc_obj->data = ret;
 		break;
 	}
 	}
-	return offset;
+	return true;
 }
 
 static ut64 parse_kgc_objects(RzBuffer *buff, LuaJITProto *proto, RzList /*<LuaJITProto *>*/ *proto_stack, ut64 offset_from) {
@@ -313,7 +348,10 @@ static ut64 parse_kgc_objects(RzBuffer *buff, LuaJITProto *proto, RzList /*<LuaJ
 		}
 		off += end_len;
 		kgc_obj->size += end_len;
-		off = handle_kgc_type(proto, kgc_obj, buff, proto_stack, off, ret);
+		if (!handle_kgc_type(proto, kgc_obj, buff, proto_stack, &off, ret)) {
+			luajit_kgc_obj_free(kgc_obj);
+			return off;
+		}
 		rz_list_append(proto->kgc_obj, kgc_obj);
 	}
 	return off;
@@ -451,18 +489,20 @@ static void parse_debug_info(RzBuffer *buf, LuaJITProto *proto, ut64 offset) {
 }
 
 RZ_IPI LuaJITProto *luajit_parse_proto(RzBuffer *buff, RzList /*<LuaJITProto *>*/ *proto_list, ut64 base_offset, ut64 byte_rd, bool last_proto) {
+	const ut64 buff_size = rz_buf_size(buff);
+	ut64 bytes_read_rem;
+	if (last_proto) {
+		rz_return_val_if_fail(byte_rd <= buff_size, NULL);
+		bytes_read_rem = buff_size - byte_rd;
+	} else {
+		bytes_read_rem = byte_rd;
+	}
 	LuaJITProto *proto = luajit_new_proto();
 	luajit_return_if_null(proto, NULL);
 	RzListIter *iter;
 	ut64 offset, U_ret;
 	ut8 ret;
-	int buff_size, bytes_read_rem, end_len;
-	buff_size = rz_buf_size(buff);
-	if (last_proto) {
-		bytes_read_rem = buff_size - byte_rd;
-	} else {
-		bytes_read_rem = byte_rd;
-	}
+	int end_len;
 	/* The nested proto is added to the list which will be attached
 	to parent proto while parsing KGC object */
 	rz_list_append(proto_list, proto);
@@ -476,10 +516,10 @@ RZ_IPI LuaJITProto *luajit_parse_proto(RzBuffer *buff, RzList /*<LuaJITProto *>*
 	}
 	proto->hdr_size += end_len;
 	/* Remaining_bytes_to_read - (size_of_proto + number of bytes holding size) */
-	bytes_read_rem = bytes_read_rem - (U_ret + end_len);
-	if (bytes_read_rem < 0) {
+	if (U_ret > bytes_read_rem || (ut64)end_len > bytes_read_rem - U_ret) {
 		return NULL;
 	}
+	bytes_read_rem -= U_ret + (ut64)end_len;
 	proto->size = U_ret;
 	proto->end_offset = proto->start_offset + proto->size + end_len;
 	offset += end_len;
@@ -505,28 +545,28 @@ RZ_IPI LuaJITProto *luajit_parse_proto(RzBuffer *buff, RzList /*<LuaJITProto *>*
 	offset += 1;
 
 	end_len = rz_buf_uleb128_at(buff, offset, &U_ret);
-	if (check_malformed_ULEB128(end_len)) {
+	if (check_malformed_ULEB128(end_len) || U_ret > INT_MAX || U_ret > proto->size) {
 		return NULL;
 	}
 	proto->hdr_size += end_len;
 	offset += end_len;
-	proto->k_const = U_ret;
+	proto->k_const = (int)U_ret;
 
 	end_len = rz_buf_uleb128_at(buff, offset, &U_ret);
-	if (check_malformed_ULEB128(end_len)) {
+	if (check_malformed_ULEB128(end_len) || U_ret > INT_MAX || U_ret > proto->size) {
 		return NULL;
 	}
 	proto->hdr_size += end_len;
 	offset += end_len;
-	proto->num_const = U_ret;
+	proto->num_const = (int)U_ret;
 
 	end_len = rz_buf_uleb128_at(buff, offset, &U_ret);
-	if (check_malformed_ULEB128(end_len)) {
+	if (check_malformed_ULEB128(end_len) || U_ret > INT_MAX / 4 || U_ret > proto->size / 4) {
 		return NULL;
 	}
 	proto->hdr_size += end_len;
 	offset += end_len;
-	proto->num_istr_cnt = U_ret;
+	proto->num_istr_cnt = (int)U_ret;
 
 	proto->hdr_dbg->offset = offset;
 	end_len = rz_buf_uleb128_at(buff, offset, &U_ret);
@@ -563,7 +603,7 @@ RZ_IPI LuaJITProto *luajit_parse_proto(RzBuffer *buff, RzList /*<LuaJITProto *>*
 	// Proto Body
 	if (proto->num_istr_cnt > 0) {
 		proto->instr_offset = offset;
-		offset += proto->num_istr_cnt * 4; //< Instructions 4 bytes
+		offset += (ut64)proto->num_istr_cnt * 4; //< Instructions 4 bytes
 	}
 
 	if (proto->num_up_val > 0) {
