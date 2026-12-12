@@ -192,6 +192,9 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 	RSepXtr64Ctx *ctx = bin->cur->xtr_obj;
 
 	RSepSlice64 *slice = sep64_xtr_ctx_get_slice(ctx, b, idx);
+	if (!slice) {
+		return NULL;
+	}
 	RzBinXtrData *res = rz_bin_xtrdata_new(slice->buf, slice->nominal_offset, slice->total_size, 3 + ctx->hdr->n_apps, slice->meta);
 
 	rz_buf_free(slice->buf);
@@ -214,7 +217,9 @@ static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
 	int i;
 	for (i = 1; data && i < narch; i++) {
 		data = oneshot_buffer(bin, b, i);
-		rz_list_append(res, data);
+		if (data) {
+			rz_list_append(res, data);
+		}
 	}
 	return res;
 }
@@ -245,7 +250,14 @@ static RSepXtr64Ctx *sep64_xtr_ctx_new(RzBuffer *buf) {
 		goto beach;
 	}
 
+	ut64 buf_size = rz_buf_size(buf);
+	if (UT64_ADD_OVFCHK(hdr_offset, sizeof(RSepHdr64))) {
+		goto beach;
+	}
 	ut64 apps_at = hdr_offset + sizeof(RSepHdr64);
+	if (apps_at > buf_size || hdr->n_apps > (buf_size - apps_at) / sizeof(RSepApp64)) {
+		goto beach;
+	}
 	apps = RZ_NEWS0(RSepApp64, hdr->n_apps);
 	if (!apps) {
 		goto beach;
@@ -285,7 +297,7 @@ static void sep64_xtr_ctx_free(void *p) {
 }
 
 static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, int idx) {
-	if (idx >= ctx->hdr->n_apps + 3) {
+	if (idx < 0 || (ut64)idx >= ctx->hdr->n_apps + 3) {
 		return NULL;
 	}
 
@@ -303,6 +315,9 @@ static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, 
 		slice_buf = rz_buf_new_slice(whole, 0, ctx->hdr->kernel_base_paddr);
 		total_size = ctx->hdr->kernel_base_paddr;
 	} else if (idx == 1) {
+		if (ctx->hdr->kernel_base_paddr >= whole_size) {
+			goto beach;
+		}
 		name = rz_str_dup("kernel");
 		info = mach0_info_new(whole, ctx->hdr->kernel_base_paddr, whole_size - ctx->hdr->kernel_base_paddr);
 		if (!info) {
@@ -312,6 +327,9 @@ static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, 
 		nominal_offset = ctx->hdr->kernel_base_paddr;
 		total_size = info->total_size;
 	} else if (idx == 2) {
+		if (ctx->hdr->init_base_paddr >= whole_size) {
+			goto beach;
+		}
 		name = get_proper_name(ctx->hdr->init_name);
 		info = mach0_info_new(whole, ctx->hdr->init_base_paddr, whole_size - ctx->hdr->init_base_paddr);
 		if (!info) {
@@ -322,6 +340,9 @@ static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, 
 		total_size = info->total_size;
 	} else {
 		int app_idx = idx - 3;
+		if (ctx->apps[app_idx].phys_text >= whole_size) {
+			goto beach;
+		}
 		name = get_proper_name(ctx->apps[app_idx].app_name);
 		info = mach0_info_new(whole, ctx->apps[app_idx].phys_text, whole_size - ctx->apps[app_idx].phys_text);
 		if (!info) {
@@ -411,17 +432,31 @@ static RSepMachoInfo *mach0_info_new(RzBuffer *buf, ut64 at, ut64 max_size) {
 
 	ut32 i;
 	ut8 *cursor = commands;
+	ut8 *commands_end = commands + hdr->sizeofcmds;
 	for (i = 0; i < hdr->ncmds; i++) {
+		if ((size_t)(commands_end - cursor) < sizeof(struct load_command)) {
+			goto beach;
+		}
 		const struct load_command *cmd = (struct load_command *)cursor;
+		if (cmd->cmdsize < sizeof(struct load_command) ||
+			cmd->cmdsize > (size_t)(commands_end - cursor)) {
+			goto beach;
+		}
 		if (cmd->cmd == LC_SEGMENT_64) {
+			if (cmd->cmdsize < sizeof(struct MACH0_(segment_command))) {
+				goto beach;
+			}
 			const struct MACH0_(segment_command) *seg = (struct MACH0_(segment_command) *)cursor;
+			if (UT64_ADD_OVFCHK(seg->fileoff, seg->filesize)) {
+				goto beach;
+			}
 			ut64 end = seg->fileoff + seg->filesize;
 			if (total_size < end) {
 				total_size = end;
 			}
-			if (!strcmp(seg->segname, "__TEXT")) {
+			if (!strncmp(seg->segname, "__TEXT", sizeof(seg->segname))) {
 				text_size = seg->filesize;
-			} else if (!strcmp(seg->segname, "__DATA")) {
+			} else if (!strncmp(seg->segname, "__DATA", sizeof(seg->segname))) {
 				data_offset = seg->fileoff;
 				data_size = seg->filesize;
 			}
@@ -468,20 +503,41 @@ static void mach0_info_free(RSepMachoInfo *info) {
 
 static RzBuffer *extract_slice(RzBuffer *whole, RSepMachoInfo *info) {
 	ut8 *content = NULL;
+	ut64 whole_size = rz_buf_size(whole);
 
-	content = (ut8 *)malloc(info->total_size);
+	if (!info->total_size || info->total_size > (ut64)SIZE_MAX ||
+		info->text_size > info->total_size ||
+		UT64_ADD_OVFCHK(info->data_offset, info->data_size) ||
+		info->data_offset + info->data_size > info->total_size) {
+		return NULL;
+	}
+	if (info->text_offset_in_whole > whole_size || info->text_size > whole_size - info->text_offset_in_whole) {
+		return NULL;
+	}
+	ut64 data_offset = info->data_offset_in_whole ? info->data_offset_in_whole : info->text_offset_in_whole + info->data_offset;
+	if (!info->data_offset_in_whole && UT64_ADD_OVFCHK(info->text_offset_in_whole, info->data_offset)) {
+		return NULL;
+	}
+	if (data_offset > whole_size || info->data_size > whole_size - data_offset) {
+		return NULL;
+	}
+
+	content = (ut8 *)calloc(1, info->total_size);
 	if (!content) {
 		goto beach;
 	}
 	if (rz_buf_read_at(whole, info->text_offset_in_whole, content, info->text_size) != info->text_size) {
 		goto beach;
 	}
-	ut64 data_offset = info->data_offset_in_whole ? info->data_offset_in_whole : info->text_offset_in_whole + info->data_offset;
 	if (rz_buf_read_at(whole, data_offset, content + info->data_offset, info->data_size) != info->data_size) {
 		goto beach;
 	}
 
-	return rz_buf_new_with_pointers(content, info->total_size, true);
+	RzBuffer *res = rz_buf_new_with_pointers(content, info->total_size, true);
+	if (!res) {
+		goto beach;
+	}
+	return res;
 beach:
 	free(content);
 
@@ -502,7 +558,7 @@ static char *get_proper_name(const char *app_name) {
 	}
 	int i;
 
-	for (i = 12; i != -1; i--) {
+	for (i = 11; i >= 0; i--) {
 		if (app_name[i] == ' ') {
 			proper_name[i] = 0;
 		} else {
