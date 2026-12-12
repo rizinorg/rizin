@@ -345,6 +345,8 @@ RZ_API void rz_asm_free(RzAsm *a) {
 		a->plugins = NULL;
 	}
 	rz_syscall_free(a->syscall);
+	rz_parse_free(a->ifilter);
+	rz_parse_free(a->ofilter);
 	free(a->cpu);
 	free(a->features);
 	sdb_free(a->pair);
