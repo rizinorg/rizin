@@ -137,6 +137,60 @@ static RzPVector /*<RzBinSymbol *>*/ *vb6_symbols(RzBinFile *bf) {
 	return symbols;
 }
 
+/** \brief Group class and form procedures by their descriptor, independent of code order. */
+static RzPVector /*<RzBinClass *>*/ *vb6_classes(RzBinFile *bf) {
+	RzPVector *classes = rz_pvector_new((RzPVectorFree)rz_bin_class_free);
+	HtUP *by_addr = ht_up_new(NULL, NULL);
+	if (!classes || !by_addr) {
+		goto fail;
+	}
+	Vb6Procedure *proc;
+	rz_vector_foreach (&vb6_project(bf)->procedures, proc) {
+		if (!proc->class_va) {
+			continue;
+		}
+		// Both identifiers were validated before building the qualified name.
+		const char *dot = strchr(proc->name, '.');
+		if (!dot) {
+			continue;
+		}
+		RzBinClass *klass = ht_up_find(by_addr, proc->class_va, NULL);
+		if (!klass) {
+			klass = RZ_NEW0(RzBinClass);
+			if (!klass || !rz_pvector_push(classes, klass)) {
+				rz_bin_class_free(klass);
+				goto fail;
+			}
+			klass->addr = proc->class_va;
+			klass->name = rz_str_ndup(proc->name, dot - proc->name);
+			klass->methods = rz_list_newf((RzListFree)rz_bin_symbol_free);
+			klass->fields = rz_list_newf((RzListFree)rz_bin_class_field_free);
+			if (!klass->name || !klass->methods || !klass->fields ||
+				!ht_up_insert(by_addr, klass->addr, klass)) {
+				goto fail;
+			}
+		}
+		RzBinSymbol *method = rz_bin_symbol_new(dot + 1, proc->paddr, proc->vaddr);
+		if (!method || !method->name || !rz_list_append(klass->methods, method)) {
+			rz_bin_symbol_free(method);
+			goto fail;
+		}
+		method->classname = rz_str_dup(klass->name);
+		if (!method->classname) {
+			goto fail;
+		}
+		method->type = RZ_BIN_TYPE_METH_STR;
+		method->size = proc->size;
+		method->bits = 32;
+	}
+	ht_up_free(by_addr);
+	return classes;
+fail:
+	ht_up_free(by_addr);
+	rz_pvector_free(classes);
+	return NULL;
+}
+
 static RzPVector /*<RzBinSection *>*/ *vb6_sections(RzBinFile *bf) {
 	RzPVector *sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 	if (!sections) {
@@ -176,6 +230,7 @@ RzBinPlugin rz_bin_plugin_vb6 = {
 	.sections = vb6_sections,
 	.signature = pe_signature,
 	.symbols = vb6_symbols,
+	.classes = vb6_classes,
 	.imports = pe_imports,
 	.info = vb6_info,
 	.bin_structure = vb6_structure,

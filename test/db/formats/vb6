@@ -89,6 +89,7 @@ FILE=bins/vb6/compiled/exprs/exprs.exe
 CMDS=<<EOF
 ieq
 isq
+icj
 izq
 ao @ 0x40161d~opcode:,ptr:
 ao @ 0x4016c5~type:,jump:,fail:
@@ -98,6 +99,7 @@ EXPECT=<<EOF
 0x004015e8
 0x004015a4 20 Program.proc_3
 0x004015e8 344 Program.Main
+[]
 0x4012fc 4 1 x
 0x401304 4 1 y
 0x40130c 4 1 z
@@ -122,6 +124,8 @@ e asm.arch
 ieq
 iH~ProjectName,Objects,Procedures
 isq~Ledger
+icq
+icmQ Ledger
 pi 4
 EOF
 EXPECT=<<EOF
@@ -133,6 +137,10 @@ vb6
   Procedures: 9
 0x11001e80 16 Ledger.Balance
 0x11001fc0 20 Ledger.Post
+0x11001630 [0x11001e44 - 0x11002190] Page
+0x11001660 [0x11001e80 - 0x11001fd4] Ledger
+Balance
+Post
 LitStr pool[0x2]
 FLdPr [ebp + 0x8]
 MemStStrCopy 0x34

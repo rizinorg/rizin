@@ -194,6 +194,11 @@ static bool read_methods(RzBinPEObj *pe, RzBinVB6 *vb, const ut8 *object,
 		}
 		Vb6Procedure proc = { 0 };
 		proc.vaddr = desc - size;
+		// Only objects with a COM interface have methods. Standard modules
+		// contribute free procedures to the symbol table.
+		if (object[0x28] & 2) {
+			proc.class_va = rz_read_at_le32(info, 0x18);
+		}
 		proc.size = size;
 		proc.paddr = vb6_paddr(pe, proc.vaddr, size);
 		if (proc.paddr == UT64_MAX) {

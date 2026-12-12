@@ -8,6 +8,7 @@
 
 typedef struct {
 	ut32 vaddr;
+	ut32 class_va;
 	ut16 size;
 	ut16 constants;
 	ut64 paddr;
