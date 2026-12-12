@@ -2,6 +2,7 @@ NAME=asm/callflag
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
+e asm.bits=64
 f+ rax @ 33
 pa call rax
 f+ test @ rax
@@ -41,6 +42,7 @@ NAME=asm.assembler
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
+e asm.bits=64
 pa call rax
 e asm.assembler=java
 pa bipush 33
