@@ -7,6 +7,7 @@
 #include <analysis_private.h>
 #include <rz_analysis.h>
 #include <rz_util/rz_str_util.h>
+#include "c166/c166_il.h"
 
 #include "librz/arch/isa/c166/c166_disas.h"
 
@@ -1086,9 +1087,13 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		break;
 	case C166_POP_reg:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
+		op->stackop = RZ_ANALYSIS_STACK_INC;
+		op->stackptr = 4;
 		break;
 	case C166_PUSH_reg:
+		op->stackop = RZ_ANALYSIS_STACK_DEC;
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
+		op->stackptr = 4;
 		break;
 	case C166_SHL_Rwn_Rwm:
 		c166_op_rn_rm(analysis, op, operand1, RZ_ANALYSIS_OP_TYPE_SHL, false);
@@ -1423,7 +1428,12 @@ static int c166_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			instr.instr, RZ_STR_ISNOTEMPTY(instr.operands) ? " " : "", instr.operands);
 	}
 
+	// set RzIL
+	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+		rz_c166_il_opcode(analysis, op, buf);
+	}
 	c166_maybe_deactivate_ext(state, instr.addr);
+
 	return op->size;
 }
 
@@ -1439,42 +1449,46 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 
 		"gpr	ODP3	.16	61894	0\n"
 
-		"gpr	SP	.16	64512	0\n" ///< FC00 == SP | Temporarily moved here to avoid confusion in rzil
+		"gpr	XADRS5	.16	61468	0\n" ///< F01C; X-Peripheral Address Select Register 5
 
-		"gpr	r0	.16	65040	0\n" // FE10 == CP
-		"gpr	r1	.16	65042	0\n"
-		"gpr	r2	.16	65044	0\n"
-		"gpr	r3	.16	65046  	0\n"
-		"gpr	r4	.16	65048	0\n"
-		"gpr	r5	.16	65050	0\n"
-		"gpr	r6	.16	65052	0\n"
-		"gpr	r7	.16	65054	0\n"
-		"gpr	r8	.16	65056	0\n"
-		"gpr	r9	.16	65058	0\n"
-		"gpr	r10	.16	65060	0\n"
-		"gpr	r11	.16	65062	0\n"
-		"gpr	r12	.16	65064	0\n"
-		"gpr	r13	.16	65066	0\n"
-		"gpr	r14	.16	65068	0\n"
-		"gpr	r15	.16	65070	0\n"
+		"gpr	PLLCON	.16	61904	0\n" ///< F1D0; PLL Control Register
+		"gpr	SYSCON3	.16	61908	0\n" ///< F1D4; Power Management
+		"gpr	SYSCON1	.16	61916	0\n" ///< F1DC; System Configuration Register SYSCON1
+
+		"gpr	r0	.16	64512	0\n"
+		"gpr	r1	.16	64514	0\n"
+		"gpr	r2	.16	64516	0\n"
+		"gpr	r3	.16	64518  	0\n"
+		"gpr	r4	.16	64520	0\n"
+		"gpr	r5	.16	64522	0\n"
+		"gpr	r6	.16	64524	0\n"
+		"gpr	r7	.16	64526	0\n"
+		"gpr	r8	.16	64528	0\n"
+		"gpr	r9	.16	64530	0\n"
+		"gpr	r10	.16	64532	0\n"
+		"gpr	r11	.16	64534	0\n"
+		"gpr	r12	.16	64536	0\n"
+		"gpr	r13	.16	64538	0\n"
+		"gpr	r14	.16	64540	0\n"
+		"gpr	r15	.16	64542	0\n"
 
 		// Sub regs
-		"gpr	rl0	.8	65040	0\n"
-		"gpr	rh0	.8	65041	0\n"
-		"gpr	rl1	.8	65042	0\n"
-		"gpr	rh1	.8	65043	0\n"
-		"gpr	rl2	.8	65044	0\n"
-		"gpr	rh2	.8	65045	0\n"
-		"gpr	rl3	.8	65046	0\n"
-		"gpr	rh3	.8	65047	0\n"
-		"gpr	rl4	.8	65048	0\n"
-		"gpr	rh4	.8	65049	0\n"
-		"gpr	rl5	.8	65050	0\n"
-		"gpr	rh5	.8	65051	0\n"
-		"gpr	rl6	.8	65052	0\n"
-		"gpr	rh6	.8	65053	0\n"
-		"gpr	rl7	.8	65054	0\n"
-		"gpr	rh7	.8	65055	0\n"
+		"gpr	rl0	.8	64512	0\n"
+		"gpr	rh0	.8	64513	0\n"
+		"gpr	rl1	.8	64514	0\n"
+		"gpr	rh1	.8	64515	0\n"
+		"gpr	rl2	.8	64516	0\n"
+		"gpr	rh2	.8	64517	0\n"
+		"gpr	rl3	.8	64518	0\n"
+		"gpr	rh3	.8	64519	0\n"
+		"gpr	rl4	.8	64520	0\n"
+		"gpr	rh4	.8	64521	0\n"
+		"gpr	rl5	.8	64522	0\n"
+		"gpr	rh5	.8	64523	0\n"
+		"gpr	rl6	.8	64524	0\n"
+		"gpr	rh6	.8	64525	0\n"
+		"gpr	rl7	.8	64526	0\n"
+		"gpr	rh7	.8	64527	0\n"
 
 		"gpr	DPP0	.10	65024	0\n" ///< FE00; CPU Data Page Pointer 0 Register (10 bits)
 		"gpr	DPP1	.10	65026	0\n" ///< FE02; CPU Data Page Pointer 1 Register (10 bits)
@@ -1486,7 +1500,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	MDH	.16	65036	0\n" ///< FE0C; CPU Multiply Divide Register - High Word
 		"gpr	MDL	.16	65038	0\n" ///< FE0E; CPU Multiply Divide Register - Low Word
 		"gpr	CP	.16	65040	0\n" ///< FE10; CPU Context Pointer Register
-		// "gpr	SP	.16	65042	0\n" ///< FE12; CPU System Stack Pointer Register
+		"gpr	SP	.16	65042	0\n" ///< FE12; CPU System Stack Pointer Register
 		"gpr	STKOV	.16	65044	0\n" ///< FE14; CPU Stack Overflow Pointer Register
 		"gpr	STKUN	.16	65046	0\n" ///< FE16; CPU Stack Underflow Pointer Register
 		"gpr	CPUCON1	.16	65048	0\n" ///< FE18; CPU Core Control Register 1
@@ -1497,8 +1511,8 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"flg	BP	.1	65048.1	0\n" ///< CPU Core: Enable Branch Prediction Unit
 		"flg	ZCJ	.1	65048.0	0\n" ///< CPU Core: Enable Zero Cycle Jump function
 		"gpr	CPUCON2	.16	65050	0\n" ///< FE1A; CPU Core Control Register 2
-		"gpr	r_FE1C	.16	65052	0\n" ///< FE1C; RESERVED
-		"gpr	r_FE1E	.16	65054	0\n" ///< FE1E; RESERVED
+		"gpr	CPUCON3	.16	65052	0\n" ///< FE1C; CPU Core Control Register 3
+		"gpr	CPUCON4	.16	65054	0\n" ///< FE1E; CPU Core Control Register 4
 		"gpr	r_FE20	.16	65056	0\n" ///< FE20; RESERVED
 		"gpr	r_FE22	.16	65058	0\n" ///< FE22; RESERVED
 		"gpr	r_FE24	.16	65060	0\n" ///< FE24; RESERVED
@@ -1620,7 +1634,8 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	DP1	.16	65286	0\n" ///< FF06; Port 1 Direction Control Register
 		"gpr	P4	.16	65288	0\n" ///< FF08; Port 4 Register (7 bits)
 		"gpr	DP4	.16	65290	0\n" ///< FF0A; Port 4 Direction Control Register
-		"gpr	SYSCON	.16	65292	0\n" ///< FF0C; CPU System Configuration Register
+		"gpr	SPSEG	.16	65292	0\n" ///< FF0C; Stack Pointer Segment Register
+		"gpr	BUSCON0	.16	65292	0\n" ///< FF0C; Bus configuration register 0
 		"gpr	MDC	.16	65294	0\n" ///< FF0E; CPU Multiply/   Divide Control Register
 		"gpr	PSW	.16	65296	0\n" ///< FF10; CPU Program Status Word
 		"flg	ilvl	.4	65296.12	0\n" ///< ILVL
@@ -1635,11 +1650,12 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"flg	v	.1	65296.2	0\n"
 		"flg	c	.1	65296.1	0\n"
 		"flg	n	.1	65296.0	0\n"
-		"gpr	BUSCON0	.16	65298	0\n" ///< FF12; RESERVED
-		"gpr	BUSCON1	.16	65300	0\n" ///< FF14; RESERVED
-		"gpr	BUSCON2	.16	65302	0\n" ///< FF16; RESERVED
-		"gpr	BUSCON3	.16	65304	0\n" ///< FF18; RESERVED
-		"gpr	BUSCON4	.16	65306	0\n" ///< FF1A; RESERVED
+		"gpr	SYSCON	.16	65298	0\n" ///< FF12; CPU System Configuration Register
+		"gpr	VECSEG	.16	65298	0\n" ///< FF12; Vector Table Segment Register
+		"gpr	BUSCON1	.16	65300	0\n" ///< FF14; Bus configuration register 1
+		"gpr	BUSCON2	.16	65302	0\n" ///< FF16; Bus configuration register 2
+		"gpr	BUSCON3	.16	65304	0\n" ///< FF18; Bus configuration register 3
+		"gpr	BUSCON4	.16	65306	0\n" ///< FF1A; Bus configuration register 4
 		"gpr	ZEROS	.16	65308	0\n" ///< FF1C; Constant Value 0's Register (read only)
 		"gpr	ONES	.16	65310	0\n" ///< FF1E; Constant Value 1's Register (read only)
 		"gpr	r_FF20	.16	65312	0\n" ///< FF20; RESERVED
@@ -1712,7 +1728,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	r_FFA4	.16	65444	0\n" ///< FFA4; RESERVED
 		"gpr	r_FFA6	.16	65446	0\n" ///< FFA6; RESERVED
 		"gpr	r_FFA8	.16	65448	0\n" ///< FFA8; RESERVED
-		"gpr	r_FFAA	.16	65450	0\n" ///< FFAA; RESERVED
+		"gpr	FOCON	.16	65450	0\n" ///< FFAA; Frequency Output Signal
 		"gpr	TFR	.16	65452	0\n" ///< FFAC; Trap Flag Register
 		"gpr	WDTCON	.16	65454	0\n" ///< FFAE; Watchdog Timer Control Register
 		"gpr	S0CON	.16	65456	0\n" ///< FFB0; Serial Channel 0 Control Register
@@ -1766,6 +1782,7 @@ RzAnalysisPlugin rz_analysis_plugin_c166 = {
 	.op = &c166_op,
 	.archinfo = &archinfo,
 	.get_reg_profile = &get_reg_profile,
+	.il_config = rz_c166_il_config,
 	.init = &c16x_init,
 	.fini = &c16x_fini,
 };
