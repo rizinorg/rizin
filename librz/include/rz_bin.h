@@ -970,6 +970,15 @@ typedef struct rz_event_bin_file_del_t {
 	RzBinFile *bf;
 } RzEventBinFileDel;
 
+/**
+ * \brief Sent when the current object of \p bf is replaced by another one (e.g. switching fat binary slices)
+ *
+ * Everything referring to the previous object (like its virtual files) must be dropped.
+ */
+typedef struct rz_event_bin_object_replaced_t {
+	RzBinFile *bf;
+} RzEventBinObjectReplaced;
+
 RZ_API RzBinImport *rz_bin_import_clone(RzBinImport *o);
 RZ_API RZ_OWN char *rz_bin_symbol_name(RZ_NONNULL RzBinSymbol *s);
 typedef void (*RzBinSymbolCallback)(RzBinObject *obj, RzBinSymbol *symbol);

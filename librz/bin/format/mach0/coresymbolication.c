@@ -108,7 +108,7 @@ RZ_API ut64 rz_coresym_cache_element_pa2va(RzCoreSymCacheElement *element, ut64 
 		if (seg->size == 0) {
 			continue;
 		}
-		if (seg->paddr < pa && pa < seg->paddr + seg->size) {
+		if (seg->paddr < pa && pa - seg->paddr < seg->size) {
 			return pa - seg->paddr + seg->vaddr;
 		}
 	}
@@ -120,6 +120,28 @@ static char *str_dup_safe(const ut8 *b, const ut8 *str, const ut8 *end) {
 		return rz_str_ndup((const char *)str, end - str);
 	}
 	return NULL;
+}
+
+/**
+ * \brief Duplicates the string at \p origin + \p off within the element data [b, b + size)
+ *
+ * The offsets come from the file: they are checked before computing the pointer.
+ */
+static char *str_dup_at(const ut8 *b, ut64 size, ut64 origin, ut64 off) {
+	if (origin >= size || off >= size - origin) {
+		return NULL;
+	}
+	return str_dup_safe(b, b + origin + off, b + size);
+}
+
+/**
+ * \brief Limits \p count to the number of entries of \p entry_size bytes that fit in [start, size)
+ */
+static ut32 count_fitting(ut32 count, ut64 start, ut64 size, ut64 entry_size) {
+	if (start >= size) {
+		return 0;
+	}
+	return RZ_MIN(count, (size - start) / entry_size);
 }
 
 static char *str_ndup_safe(const ut8 *b, const ut8 *str, ut64 len, const ut8 *end) {
@@ -177,6 +199,13 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 	ut64 page_zero_size = 0;
 	size_t page_zero_idx = 0;
 
+	// the counts come from the file: do not allocate more entries than the data can hold
+	hdr->n_segments = count_fitting(hdr->n_segments, RZ_CS_EL_OFF_SEGS, hdr->size, RZ_CS_EL_SIZE_SEG);
+	hdr->n_sections = count_fitting(hdr->n_sections, start_of_sections, hdr->size, sect_size);
+	hdr->n_symbols = count_fitting(hdr->n_symbols, start_of_symbols, hdr->size, RZ_CS_EL_SIZE_SYM);
+	hdr->n_lined_symbols = count_fitting(hdr->n_lined_symbols, start_of_lined_symbols, hdr->size, RZ_CS_EL_SIZE_LSYM);
+	hdr->n_line_info = count_fitting(hdr->n_line_info, start_of_line_info, hdr->size, RZ_CS_EL_SIZE_LINFO);
+
 	if (UT32_MUL_OVFCHK(hdr->n_segments, sizeof(RzCoreSymCacheElementSegment))) {
 		goto beach;
 	} else if (UT32_MUL_OVFCHK(hdr->n_sections, sizeof(RzCoreSymCacheElementSection))) {
@@ -194,7 +223,7 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			goto beach;
 		}
 		size_t i;
-		ut8 *cursor = b + RZ_CS_EL_OFF_SEGS;
+		ut8 *cursor = b + RZ_MIN(RZ_CS_EL_OFF_SEGS, hdr->size);
 		for (i = 0; i < hdr->n_segments && (cursor + 8) <= end; i++) {
 			RzCoreSymCacheElementSegment *seg = &result->segments[i];
 			seg->paddr = seg->vaddr = rz_read_le64(cursor);
@@ -231,15 +260,14 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 		}
 	}
 	bool relative_to_strings = false;
-	ut8 *string_origin;
 	if (hdr->n_sections > 0) {
 		result->sections = RZ_NEWS0(RzCoreSymCacheElementSection, hdr->n_sections);
 		if (!result->sections) {
 			goto beach;
 		}
 		size_t i;
-		ut8 *cursor = b + start_of_sections;
-		ut8 *upper_boundary = end - word_size;
+		ut8 *cursor = b + RZ_MIN(start_of_sections, (ut64)hdr->size);
+		ut8 *upper_boundary = hdr->size > word_size ? end - word_size : b;
 		for (i = 0; i < hdr->n_sections && cursor < upper_boundary; i++) {
 			ut8 *sect_start = cursor;
 			RzCoreSymCacheElementSection *sect = &result->sections[i];
@@ -264,11 +292,11 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			if (bits == 32) {
 				cursor += word_size;
 			}
-			string_origin = relative_to_strings ? b + start_of_strings : sect_start;
-			if (string_origin + sect_name_off >= end) {
+			const ut64 origin = relative_to_strings ? start_of_strings : (ut64)(sect_start - b);
+			if (origin >= hdr->size || sect_name_off >= hdr->size - origin) {
 				goto beach;
 			}
-			sect->name = str_dup_safe(b, string_origin + sect_name_off, end);
+			sect->name = str_dup_at(b, hdr->size, origin, sect_name_off);
 		}
 	}
 	if (hdr->n_symbols) {
@@ -277,7 +305,7 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			goto beach;
 		}
 		size_t i;
-		ut8 *cursor = b + start_of_symbols;
+		ut8 *cursor = b + RZ_MIN(start_of_symbols, (ut64)hdr->size);
 		for (i = 0; i < hdr->n_symbols && cursor + RZ_CS_EL_SIZE_SYM <= end; i++) {
 			RzCoreSymCacheElementSymbol *sym = &result->symbols[i];
 			sym->paddr = rz_read_le32(cursor);
@@ -286,14 +314,12 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			size_t name_off = rz_read_le32(cursor + 0xc);
 			size_t mangled_name_off = rz_read_le32(cursor + 0x10);
 			sym->unk2 = (st32)rz_read_le32(cursor + 0x14);
-			string_origin = relative_to_strings ? b + start_of_strings : cursor;
-			sym->name = str_dup_safe(b, string_origin + name_off, end);
+			sym->name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), name_off);
 			if (!sym->name) {
 				cursor += RZ_CS_EL_SIZE_SYM;
 				goto beach;
 			}
-			string_origin = relative_to_strings ? b + start_of_strings : cursor;
-			sym->mangled_name = str_dup_safe(b, string_origin + mangled_name_off, end);
+			sym->mangled_name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), mangled_name_off);
 			if (!sym->mangled_name) {
 				cursor += RZ_CS_EL_SIZE_SYM;
 				goto beach;
@@ -310,7 +336,7 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			goto beach;
 		}
 		size_t i;
-		ut8 *cursor = b + start_of_lined_symbols;
+		ut8 *cursor = b + RZ_MIN(start_of_lined_symbols, (ut64)hdr->size);
 		for (i = 0; i < hdr->n_lined_symbols && cursor + RZ_CS_EL_SIZE_LSYM <= end; i++) {
 			RzCoreSymCacheElementLinedSymbol *lsym = &result->lined_symbols[i];
 			lsym->sym.paddr = rz_read_le32(cursor);
@@ -322,18 +348,15 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			size_t file_name_off = rz_read_le32(cursor + 0x18);
 			lsym->flc.line = rz_read_le32(cursor + 0x1c);
 			lsym->flc.col = rz_read_le32(cursor + 0x20);
-			string_origin = relative_to_strings ? b + start_of_strings : cursor;
-			lsym->sym.name = str_dup_safe(b, string_origin + name_off, end);
+			lsym->sym.name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), name_off);
 			if (!lsym->sym.name) {
 				goto beach;
 			}
-			string_origin = relative_to_strings ? b + start_of_strings : cursor;
-			lsym->sym.mangled_name = str_dup_safe(b, string_origin + mangled_name_off, end);
+			lsym->sym.mangled_name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), mangled_name_off);
 			if (!lsym->sym.mangled_name) {
 				goto beach;
 			}
-			string_origin = relative_to_strings ? b + start_of_strings : cursor;
-			lsym->flc.file = str_dup_safe(b, string_origin + file_name_off, end);
+			lsym->flc.file = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), file_name_off);
 			if (!lsym->flc.file) {
 				goto beach;
 			}
@@ -349,7 +372,7 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			goto beach;
 		}
 		size_t i;
-		ut8 *cursor = b + start_of_line_info;
+		ut8 *cursor = b + RZ_MIN(start_of_line_info, (ut64)hdr->size);
 		for (i = 0; i < hdr->n_line_info && cursor + RZ_CS_EL_SIZE_LINFO <= end; i++) {
 			RzCoreSymCacheElementLineInfo *info = &result->line_info[i];
 			info->paddr = rz_read_le32(cursor);
@@ -357,8 +380,7 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 			size_t file_name_off = rz_read_le32(cursor + 8);
 			info->flc.line = rz_read_le32(cursor + 0xc);
 			info->flc.col = rz_read_le32(cursor + 0x10);
-			string_origin = relative_to_strings ? b + start_of_strings : cursor;
-			info->flc.file = str_dup_safe(b, string_origin + file_name_off, end);
+			info->flc.file = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), file_name_off);
 			if (!info->flc.file) {
 				goto beach;
 			}

@@ -771,6 +771,7 @@ m68k
 mc68030
 32
 true
+            ;-- entry0:
             ;-- section.0.__TEXT.__text:
             0x000049c0      movea.l a7, a0                             ; [00] -r-x section size 6638 named 0.__TEXT.__text
             0x000049c2      suba.w 0xc, a7
@@ -787,6 +788,7 @@ hppa
 hppa7100
 32
 true
+            ;-- entry0:
             ;-- section.0.__TEXT.__text:
             0x000039e8      ldw   0(sp), r26                           ; [00] -r-x section size 10588 named 0.__TEXT.__text
             0x000039ec      ldo   0x7f(sp), sp
@@ -803,6 +805,7 @@ sparc
 all
 32
 true
+            ;-- entry0:
             ;-- section.0.__TEXT.__text:
             0x0000441c      mov   sp, o0                               ; [00] -r-x section size 7912 named 0.__TEXT.__text
             0x00004420      sethi 0x11, o5
@@ -819,6 +822,7 @@ x86
 386
 32
 false
+            ;-- entry0:
             ;-- section.0.__TEXT.__text:
             0x00002a24      push  ebp                                  ; [00] -r-x section size 6524 named 0.__TEXT.__text
             0x00002a25      mov   ebp, esp
@@ -835,6 +839,7 @@ m68k
 mc68030
 32
 true
+            ;-- entry0:
             ;-- section.0.__TEXT.__text:
             0x000049c0      movea.l a7, a0                             ; [00] -r-x section size 6638 named 0.__TEXT.__text
             0x000049c2      suba.w 0xc, a7
@@ -847,10 +852,7 @@ true
             0x000049dc      asl.l 0x2, d0
             0x000049de      adda.l d0, a0
 EOF
-EXPECT_ERR=<<EOF
-ERROR: unknown thread state structure 11
-ERROR: mach0: Cannot parse thread
-EOF
+EXPECT_ERR=
 RUN
 
 NAME=Switch between same archs, with different bits and machine

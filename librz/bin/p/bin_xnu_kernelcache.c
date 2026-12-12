@@ -134,7 +134,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *o, RzBuffer *buf, Sdb *sdb) 
 	RzBuffer *fbuf = rz_buf_ref(buf);
 	struct MACH0_(opts_t) opts;
 	MACH0_(opts_set_default)
-	(&opts, bf);
+	(&opts);
 	struct MACH0_(obj_t) *main_mach0 = MACH0_(new_buf)(fbuf, &opts);
 	if (!main_mach0) {
 		return false;
@@ -570,7 +570,7 @@ static RzList /*<RKext *>*/ *kexts_from_load_commands(RzXNUKernelCacheObj *obj) 
 			return NULL;
 		}
 
-		if (cmdtype != LC_KEXT) {
+		if (cmdtype != LC_FILESET_ENTRY) {
 			cursor += cmdsize;
 			continue;
 		}
@@ -758,7 +758,6 @@ static RKext *rz_kext_index_vget(RKextIndex *index, ut64 vaddr) {
 static struct MACH0_(obj_t) * create_kext_mach0(RzXNUKernelCacheObj *obj, RKext *kext) {
 	RzBuffer *buf = rz_buf_new_slice(obj->cache_buf, kext->range.offset, rz_buf_size(obj->cache_buf) - kext->range.offset);
 	struct MACH0_(opts_t) opts = { 0 };
-	opts.verbose = true;
 	opts.header_at = 0;
 	struct MACH0_(obj_t) *mach0 = MACH0_(new_buf)(buf, &opts);
 	rz_buf_free(buf);
@@ -768,7 +767,6 @@ static struct MACH0_(obj_t) * create_kext_mach0(RzXNUKernelCacheObj *obj, RKext 
 static struct MACH0_(obj_t) * create_kext_shared_mach0(RzXNUKernelCacheObj *obj, RKext *kext) {
 	RzBuffer *buf = rz_buf_ref(obj->cache_buf);
 	struct MACH0_(opts_t) opts = { 0 };
-	opts.verbose = false;
 	opts.header_at = kext->range.offset;
 	struct MACH0_(obj_t) *mach0 = MACH0_(new_buf)(buf, &opts);
 	rz_buf_free(buf);
@@ -815,8 +813,10 @@ static void process_kmod_init_term(RzXNUKernelCacheObj *obj, RKext *kext, RzPVec
 			ut64 *target = NULL;
 			int n_ptrs = 0;
 
+			// the section size comes from the file, the pointers must be in the buffer
+			const ut64 max_ptrs = rz_buf_size(obj->cache_buf) / 8;
 			if (!*inits && strstr(sections[i].name, "__kmod_init")) {
-				int n_inits = sections[i].size / 8;
+				int n_inits = (int)RZ_MIN(sections[i].size / 8, RZ_MIN(max_ptrs, (ut64)INT_MAX - 1));
 				if (n_inits <= 0) {
 					continue;
 				}
@@ -825,7 +825,7 @@ static void process_kmod_init_term(RzXNUKernelCacheObj *obj, RKext *kext, RzPVec
 				n_ptrs = n_inits;
 			}
 			if (!*terms && strstr(sections[i].name, "__kmod_term")) {
-				int n_terms = sections[i].size / 8;
+				int n_terms = (int)RZ_MIN(sections[i].size / 8, RZ_MIN(max_ptrs, (ut64)INT_MAX - 1));
 				if (n_terms <= 0) {
 					continue;
 				}
@@ -923,17 +923,24 @@ static void process_constructors(RzXNUKernelCacheObj *obj, struct MACH0_(obj_t) 
 			continue;
 		}
 
+		// the section size comes from the file
+		const ut64 buf_size = rz_buf_size(obj->cache_buf);
+		const ut64 sect_paddr = sections[i].offset + paddr;
+		if (sect_paddr > buf_size || sections[i].size > buf_size - sect_paddr) {
+			break;
+		}
 		ut8 *buf = calloc(sections[i].size, 1);
 		if (!buf) {
 			break;
 		}
-		if (rz_buf_read_at(obj->cache_buf, sections[i].offset + paddr, buf, sections[i].size) < sections[i].size) {
+		if (rz_buf_read_at(obj->cache_buf, sect_paddr, buf, sections[i].size) < sections[i].size) {
 			free(buf);
 			break;
 		}
-		int j;
+		ut64 j;
 		int count = 0;
-		for (j = 0; j < sections[i].size; j += 8) {
+		// each pointer is 8 bytes: do not read past the end of the section
+		for (j = 0; j + 8 <= sections[i].size; j += 8) {
 			ut64 addr64 = K_RPTR(buf + j);
 			ut64 paddr64 = sections[i].offset + paddr + j;
 			if (mode == RZ_K_CONSTRUCTOR_TO_ENTRY) {
@@ -1333,27 +1340,32 @@ static RzList /*<RzBinSymbol *>*/ *resolve_syscalls(RzXNUKernelCacheObj *obj, ut
 		goto beach;
 	}
 
-	cursor -= 24;
-	while (cursor >= data_const) {
-		ut64 addr = rz_read_le64(cursor);
-		ut64 x = rz_read_le64(cursor + 8);
-		ut64 y = rz_read_le64(cursor + 16);
+	// work with offsets: the pointer must not go below data_const
+	ut64 sysent_off = cursor - data_const;
+	bool found_start = false;
+	while (sysent_off >= 24) {
+		sysent_off -= 24;
+		const ut8 *entry = data_const + sysent_off;
+		ut64 addr = rz_read_le64(entry);
+		ut64 x = rz_read_le64(entry + 8);
+		ut64 y = rz_read_le64(entry + 16);
 
 		// rewind by sizeof(struct sysent) until finding something that is definitely not a struct sysent
 		if (IS_KERNEL_ADDR(addr) &&
 			(x == 0 || IS_KERNEL_ADDR(x)) &&
 			(y != 0 && !IS_KERNEL_ADDR(y))) {
-			cursor -= 24;
 			continue;
 		}
 
-		cursor += 24;
+		sysent_off += 24;
+		found_start = true;
 		break;
 	}
 
-	if (cursor < data_const) {
+	if (!found_start) {
 		goto beach;
 	}
+	cursor = data_const + sysent_off;
 
 	syscalls = rz_list_newf((RzListFree)rz_bin_symbol_free);
 	if (!syscalls) {
@@ -1393,7 +1405,7 @@ static RzList /*<RzBinSymbol *>*/ *resolve_syscalls(RzXNUKernelCacheObj *obj, ut
 	int i = 1;
 	cursor += 24;
 	int num_syscalls = sdb_count(syscall->db);
-	while (cursor < end && i < num_syscalls) {
+	while (cursor < end && end - cursor >= sizeof(ut64) && i < num_syscalls) {
 		ut64 addr = rz_read_le64(cursor);
 		RzSyscallItem *item = rz_syscall_get(syscall, i, 0x80);
 		if (item && item->name) {

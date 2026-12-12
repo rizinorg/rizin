@@ -281,6 +281,19 @@ static inline bool rz_buf_read_offset(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOU
 		return true; \
 	}
 
+#define DEFINE_RZ_BUF_READ_ARRAY_OFFSET_BLE(size) \
+	static inline bool rz_buf_read_ble##size##_array_offset(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT ut##size *array, size_t count, bool big_endian) { \
+		rz_return_val_if_fail(b && offset && array, false); \
+		ut64 cursor = *offset; \
+		for (size_t i = 0; i < count; i++) { \
+			if (!rz_buf_read_ble##size##_offset(b, &cursor, &array[i], big_endian)) { \
+				return false; \
+			} \
+		} \
+		*offset = cursor; \
+		return true; \
+	}
+
 static inline bool rz_buf_write_offset(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL ut8 *result, size_t size) {
 	rz_return_val_if_fail(b && offset && result, false);
 	if (rz_buf_write_at(b, *offset, result, size) != (st64)size) {
@@ -305,6 +318,19 @@ DEFINE_RZ_BUF_READ_OFFSET_BLE(8)
 DEFINE_RZ_BUF_READ_OFFSET_BLE(16)
 DEFINE_RZ_BUF_READ_OFFSET_BLE(32)
 DEFINE_RZ_BUF_READ_OFFSET_BLE(64)
+
+/**
+ * \brief Read an array of big endian or little endian (ut16, ut32, ut64) at the specified offset in the buffer and shifts the offset.
+ * \param b ...
+ * \param offset ... (not modified on failure)
+ * \param array ...
+ * \param count number of elements to read
+ * \param big_endian ...
+ * \return Return the status of the operation.
+ */
+DEFINE_RZ_BUF_READ_ARRAY_OFFSET_BLE(16)
+DEFINE_RZ_BUF_READ_ARRAY_OFFSET_BLE(32)
+DEFINE_RZ_BUF_READ_ARRAY_OFFSET_BLE(64)
 
 /**
  * \brief Write a big endian or little endian ut16 at the specified address or cursor in the buffer and shifts the offset.
@@ -333,6 +359,10 @@ DEFINE_RZ_BUF_WRITE_OFFSET_BLE(64)
 #define rz_buf_read_le32_offset(b, offset, result) rz_buf_read_ble32_offset(b, offset, result, false)
 #define rz_buf_read_le64_offset(b, offset, result) rz_buf_read_ble64_offset(b, offset, result, false)
 
+#define rz_buf_read_le16_array_offset(b, offset, array, count) rz_buf_read_ble16_array_offset(b, offset, array, count, false)
+#define rz_buf_read_le32_array_offset(b, offset, array, count) rz_buf_read_ble32_array_offset(b, offset, array, count, false)
+#define rz_buf_read_le64_array_offset(b, offset, array, count) rz_buf_read_ble64_array_offset(b, offset, array, count, false)
+
 #define rz_buf_read_be16(b, result) rz_buf_read_ble16(b, result, true)
 #define rz_buf_read_be32(b, result) rz_buf_read_ble32(b, result, true)
 #define rz_buf_read_be64(b, result) rz_buf_read_ble64(b, result, true)
@@ -344,6 +374,10 @@ DEFINE_RZ_BUF_WRITE_OFFSET_BLE(64)
 #define rz_buf_read_be16_offset(b, offset, result) rz_buf_read_ble16_offset(b, offset, result, true)
 #define rz_buf_read_be32_offset(b, offset, result) rz_buf_read_ble32_offset(b, offset, result, true)
 #define rz_buf_read_be64_offset(b, offset, result) rz_buf_read_ble64_offset(b, offset, result, true)
+
+#define rz_buf_read_be16_array_offset(b, offset, array, count) rz_buf_read_ble16_array_offset(b, offset, array, count, true)
+#define rz_buf_read_be32_array_offset(b, offset, array, count) rz_buf_read_ble32_array_offset(b, offset, array, count, true)
+#define rz_buf_read_be64_array_offset(b, offset, array, count) rz_buf_read_ble64_array_offset(b, offset, array, count, true)
 
 #define rz_buf_write_le16(b, value) rz_buf_write_ble16(b, value, false)
 #define rz_buf_write_le32(b, value) rz_buf_write_ble32(b, value, false)
@@ -374,6 +408,7 @@ DEFINE_RZ_BUF_WRITE_OFFSET_BLE(64)
 #undef DEFINE_RZ_BUF_READ_BLE
 #undef DEFINE_RZ_BUF_WRITE_BLE
 #undef DEFINE_RZ_BUF_READ_OFFSET_BLE
+#undef DEFINE_RZ_BUF_READ_ARRAY_OFFSET_BLE
 #undef DEFINE_RZ_BUF_WRITE_OFFSET_BLE
 
 /**
