@@ -136,7 +136,12 @@ static ut32 asn1_count_objects(RzASN1Object *object) {
 	return counter;
 }
 
-static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut8 *start_pointer) {
+#define RZ_ASN1_MAX_DEPTH 128
+
+static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut8 *start_pointer, ut32 depth) {
+	if (depth >= RZ_ASN1_MAX_DEPTH) {
+		return NULL;
+	}
 	RzASN1Object *object = asn1_parse_header(buffer, length, start_pointer);
 	if (object && (object->form == RZ_ASN1_FORM_CONSTRUCTED || object->tag == RZ_ASN1_TAG_BITSTRING || object->tag == RZ_ASN1_TAG_OCTETSTRING)) {
 		const ut8 *next = object->sector;
@@ -154,7 +159,7 @@ static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut
 				return NULL;
 			}
 			for (ut32 i = 0; next >= buffer && next < end && i < count; i++) {
-				RzASN1Object *inner = asn1_create_object(next, end - next, start_pointer);
+				RzASN1Object *inner = asn1_create_object(next, end - next, start_pointer, depth + 1);
 				if (!inner || next == inner->sector) {
 					rz_asn1_object_free(inner);
 					break;
@@ -177,7 +182,7 @@ static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut
  */
 RZ_API RZ_OWN RzASN1Object *rz_asn1_object_parse(RZ_NONNULL const ut8 *buffer, ut32 length) {
 	rz_return_val_if_fail(buffer && length > 0, NULL);
-	return asn1_create_object(buffer, length, buffer);
+	return asn1_create_object(buffer, length, buffer, 0);
 }
 
 /**
@@ -259,7 +264,7 @@ static RzASN1String *asn1_print_hexdump_padded(RzASN1Object *object, ut32 depth)
 }
 
 static void asn1_to_strbuf(RzASN1Object *object, ut32 depth, RzStrBuf *sb) {
-	if (!object) {
+	if (!object || depth >= RZ_ASN1_MAX_DEPTH) {
 		return;
 	}
 	// this shall not be freed. it's a pointer into the buffer.
@@ -443,14 +448,14 @@ RZ_API RZ_OWN char *rz_asn1_to_string(RZ_NULLABLE RzASN1Object *object) {
 	return rz_strbuf_drain(sb);
 }
 
-static void asn1_to_structure(RzASN1Object *object, RzStructuredData *parent, bool simplified) {
-	if (!object || !parent) {
+static void asn1_to_structure(RzASN1Object *object, RzStructuredData *parent, bool simplified, ut32 depth) {
+	if (!object || !parent || depth >= RZ_ASN1_MAX_DEPTH) {
 		return;
 	}
 
 	// this shall not be freed. it's a pointer into the buffer.
 	RzASN1String *asn1str = NULL;
-	char temp_name[4096] = { 0 };
+	char temp_name[64] = { 0 };
 	const char *name = "";
 	const char *string = "";
 
@@ -616,7 +621,7 @@ static void asn1_to_structure(RzASN1Object *object, RzStructuredData *parent, bo
 	RzStructuredData *children = rz_structured_data_map_add_array(parent, "value");
 	for (ut32 i = 0; i < object->list.length; i++) {
 		RzStructuredData *child = rz_structured_data_array_add_map(children);
-		asn1_to_structure(object->list.objects[i], child, simplified);
+		asn1_to_structure(object->list.objects[i], child, simplified, depth + 1);
 	}
 }
 
@@ -628,7 +633,7 @@ RZ_API RZ_OWN RzStructuredData *rz_asn1_to_structure(RZ_NULLABLE RzASN1Object *o
 	if (!root) {
 		return NULL;
 	}
-	asn1_to_structure(object, root, simplified);
+	asn1_to_structure(object, root, simplified, 0);
 	return root;
 }
 
