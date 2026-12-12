@@ -139,41 +139,53 @@ RZ_API ut8 *rz_socket_http_handle_upload(const ut8 *str, int len, int *retlen) {
 	if (retlen) {
 		*retlen = 0;
 	}
+	if (!str || len < 40) {
+		return NULL;
+	}
 	if (!strncmp((const char *)str, "----------", 10)) {
-		int datalen;
-		char *ret;
+		const char *buf_end = (const char *)str + len;
 		const char *data, *token = (const char *)str + 10;
-		const char *end = strchr(token, '\n');
+		const char *end = memchr(token, '\n', (size_t)(buf_end - token));
 		if (!end) {
 			return NULL;
 		}
 		data = strstr(end, "Content-Disposition: form-data; ");
-		if (data) {
-			data = strchr(data, '\n');
-			if (data) {
-				data = strchr(data + 1, '\n');
+		if (data && data < buf_end) {
+			data = memchr(data, '\n', (size_t)(buf_end - data));
+			if (data && data + 1 < buf_end) {
+				data = memchr(data + 1, '\n', (size_t)(buf_end - (data + 1)));
+			} else {
+				data = NULL;
 			}
+		} else {
+			data = NULL;
 		}
 		if (data) {
-			while (*data == 10 || *data == 13) {
+			while (data < buf_end && (*data == 10 || *data == 13)) {
 				data++;
 			}
 			end = (const char *)str + len - 40;
-			while (*end == '-') {
+			if (end < data) {
+				return NULL;
+			}
+			while (end > data && *end == '-') {
 				end--;
 			}
-			if (*end == 10 || *end == 13) {
+			if (end > data && (*end == 10 || *end == 13)) {
 				end--;
 			}
-			datalen = (size_t)(end - data);
-			ret = malloc(datalen + 1);
+			if (end < data) {
+				return NULL;
+			}
+			size_t datalen = (size_t)(end - data);
+			char *ret = malloc(datalen + 1);
 			if (!ret) {
 				return NULL;
 			}
 			memcpy(ret, data, datalen);
 			ret[datalen] = 0;
 			if (retlen) {
-				*retlen = datalen;
+				*retlen = (int)datalen;
 			}
 			return (ut8 *)ret;
 		}
@@ -183,10 +195,14 @@ RZ_API ut8 *rz_socket_http_handle_upload(const ut8 *str, int len, int *retlen) {
 
 /* close client socket and free struct */
 RZ_API void rz_socket_http_close(RzSocketHTTPRequest *rs) {
+	if (!rs) {
+		return;
+	}
 	rz_socket_free(rs->s);
 	free(rs->path);
 	free(rs->host);
 	free(rs->agent);
+	free(rs->referer);
 	free(rs->method);
 	free(rs->data);
 	free(rs);
