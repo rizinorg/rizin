@@ -587,6 +587,38 @@ Applying elf/x86/64/match.sig signature file
 EOF
 RUN
 
+NAME=aaa applies no SigDB signature where it finds no function, quietly
+FILE=bins/dwarf/demo_dwo-demo.dwo
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+aaa
+aflc
+EOF
+EXPECT=<<EOF
+0
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Fa fails once where no function is analyzed
+FILE=bins/sigdb/elf-x86-64-static-libc
+CMDS=<<EOF
+e flirt.sigdb.path=bins/sigdb/fake-db
+Fa
+_s
+Fa match.sig
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
+ERROR: FLIRT: There are no analyzed functions. Have you run 'aa'?
+EOF
+RUN
+
 NAME=Check function signature flirt and rizin
 FILE=bins/sigdb/elf-x86-64-static-libc
 CMDS=<<EOF
