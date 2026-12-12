@@ -21,9 +21,11 @@ typedef struct {
 	ut16 count;
 	ut64 base;
 	ut32 extent;
+	ut64 ptr;
+	ut64 callee;
 } Vb6Instruction;
 
-RZ_IPI int vb6_decode(Vb6Instruction *insn, const ut8 *buf, int len);
+RZ_IPI int vb6_decode(Vb6Instruction *insn, RZ_NULLABLE RzBin *bin, ut64 addr, const ut8 *buf, int len);
 RZ_IPI ut64 vb6_branch_target(const Vb6Instruction *insn, char kind, ut16 offset);
 RZ_IPI void vb6_format(const Vb6Instruction *insn, RzStrBuf *out);
 

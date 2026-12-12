@@ -66,6 +66,10 @@ static void vb6_flow(RzAnalysisOp *op, const Vb6Instruction *insn, ut64 addr) {
 		break;
 	}
 	case RZ_ANALYSIS_OP_TYPE_UCALL:
+		if (insn->callee != UT64_MAX) {
+			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+			op->jump = insn->callee;
+		}
 		op->fail = addr + insn->size;
 		break;
 	case RZ_ANALYSIS_OP_TYPE_SWITCH:
@@ -94,7 +98,7 @@ static void vb6_flow(RzAnalysisOp *op, const Vb6Instruction *insn, ut64 addr) {
 static int vb6_analyze(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 	const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	Vb6Instruction insn = { 0 };
-	int size = vb6_decode(&insn, buf, len);
+	int size = vb6_decode(&insn, analysis->binb.bin, addr, buf, len);
 	if (size < 0 || addr > UT64_MAX - insn.size) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		return mask & RZ_ANALYSIS_OP_MASK_INPUT_SIZE && size < 0 ? size : -1;
@@ -103,6 +107,7 @@ static int vb6_analyze(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 	op->nopcode = insn.id > UT8_MAX ? 2 : 1;
 	op->size = insn.size;
 	op->type = insn.opcode->type;
+	op->ptr = insn.ptr;
 	vb6_flow(op, &insn, addr);
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 		RzStrBuf text;

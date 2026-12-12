@@ -7,7 +7,7 @@
 
 static int vb6_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	Vb6Instruction insn = { 0 };
-	if (vb6_decode(&insn, buf, len) < 0) {
+	if (vb6_decode(&insn, a->binb.bin, a->pc, buf, len) < 0) {
 		op->size = 0;
 		return -1;
 	}

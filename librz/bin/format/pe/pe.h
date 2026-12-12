@@ -165,6 +165,9 @@ struct PE_(rz_bin_pe_obj_t) {
 	Pe_image_security_directory *security_directory;
 
 	Pe_image_clr *clr; // dotnet information
+#ifndef RZ_BIN_PE64
+	struct rz_bin_vb6_t *vb6;
+#endif
 
 	/* store the section information for future use */
 	struct rz_bin_pe_section_t *sections;

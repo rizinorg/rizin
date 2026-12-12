@@ -1,0 +1,168 @@
+NAME=VB6 PE32 project, Sub Main and local call xref
+FILE=bins/vb6/branch.exe
+CMDS=<<EOF
+i~format
+e asm.arch
+iH~ProjectName,RuntimeBuild,VBHeader,ProjectInfo,ObjectTable,Objects,Procedures
+ieq
+isq
+ilq
+pi 6
+ao @ 0x401042~type:,jump:,fail:
+ao @ 0x401045~type:,jump:,fail:
+aa
+aflq
+axtq @ 0x401090
+EOF
+EXPECT=<<EOF
+format   vb6
+vb6
+  ProjectName: "BranchTest"
+  RuntimeBuild: 8176
+  VBHeader: 0x403000
+  ProjectInfo: 0x403080
+  ObjectTable: 0x4030c0
+  Objects: 1
+  Procedures: 2
+0x00401040
+0x00401040 16 Module1.Main
+0x00401090 12 Module1.proc_0
+msvbvm60.dll
+LitI2_Byte 0x1
+BranchF 0x40104d
+ImpAdCallFPR4 sym.Module1.proc_0, 0x0
+Branch 0x40104f
+End
+ExitProc
+type: cjmp
+jump: 0x0040104d
+fail: 0x00401045
+type: call
+jump: 0x00401090
+fail: 0x0040104a
+0x00401040 entry0
+0x00401090 sym.Module1.proc_0
+0x00401045
+EOF
+RUN
+
+NAME=VB6 rebased procedure offsets and absolute pool pointers
+FILE=bins/vb6/branch.exe
+ARGS=-B 0x600000
+CMDS=<<EOF
+ieq
+ao @ 0x601042~jump:,fail:
+ao @ 0x601045~jump:,fail:
+EOF
+EXPECT=<<EOF
+0x00601040
+jump: 0x0060104d
+fail: 0x00601045
+jump: 0x00601090
+fail: 0x0060104a
+EOF
+RUN
+
+NAME=VB6 labels, constant indices and instructions cannot cross procedure bounds
+FILE=bins/vb6/branch.exe
+CMDS=<<EOF
+e io.cache=true
+wx 1c10000affff0000 @ 0x401042
+ao @ 0x401042~type:,jump:,fail:
+ao @ 0x401045~type:,jump:,fail:
+wx fa @ 0x40104f
+pi 1 @ 0x40104f
+pi 1 @ 0x401050
+EOF
+EXPECT=<<EOF
+type: ucjmp
+fail: 0x00401045
+type: ucall
+fail: 0x0040104a
+invalid
+invalid
+EOF
+RUN
+
+NAME=VB6 EXE with Declare slots, string literals and a private function
+FILE=bins/vb6/compiled/exprs/exprs.exe
+CMDS=<<EOF
+ieq
+isq
+izq
+ao @ 0x40161d~opcode:,ptr:
+ao @ 0x4016c5~type:,jump:,fail:
+ao @ 0x4016d1~type:,jump:,fail:
+EOF
+EXPECT=<<EOF
+0x004015e8
+0x004015a4 20 Program.proc_3
+0x004015e8 344 Program.Main
+0x4012fc 4 1 x
+0x401304 4 1 y
+0x40130c 4 1 z
+0x401314 16 7 out.txt
+opcode: LitStr pool[0x0]
+ptr: 0x004012fc
+refptr: 0
+type: call
+jump: 0x004015a4
+fail: 0x004016ca
+type: cjmp
+jump: 0x004016e7
+fail: 0x004016d4
+EOF
+RUN
+
+NAME=VB6 ActiveX DLL with public class methods and no Sub Main
+FILE=bins/vb6/compiled/docs/docs.dll
+CMDS=<<EOF
+i~format
+e asm.arch
+ieq
+iH~ProjectName,Objects,Procedures
+isq~Ledger
+pi 4
+EOF
+EXPECT=<<EOF
+format   vb6
+vb6
+0x11001e44
+  ProjectName: "DocsLib"
+  Objects: 2
+  Procedures: 9
+0x11001e80 16 Ledger.Balance
+0x11001fc0 20 Ledger.Post
+LitStr pool[0x2]
+FLdPr [ebp + 0x8]
+MemStStrCopy 0x34
+ExitProcHresult
+EOF
+RUN
+
+NAME=VB6 forced PE view retains the native startup code
+FILE=bins/vb6/branch.exe
+ARGS=-F pe
+CMDS=<<EOF
+i~format
+e asm.arch
+ieq
+EOF
+EXPECT=<<EOF
+format   pe
+x86
+0x00401000
+EOF
+RUN
+
+NAME=PE import of MSVBVM60 by itself does not identify P-code
+FILE=bins/pe/15004.file
+CMDS=<<EOF
+i~format
+e asm.arch
+EOF
+EXPECT=<<EOF
+format   pe
+x86
+EOF
+RUN
