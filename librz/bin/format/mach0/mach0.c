@@ -1012,7 +1012,7 @@ static int parse_thread(struct MACH0_(obj_t) * bin, struct load_command *lc, ut6
 				return false;
 			}
 			if (rz_buf_fread_at(bin->b, ptr_thread,
-				    (ut8 *)&bin->thread_state.x86_64, "32l", 1) == -1) {
+				    (ut8 *)&bin->thread_state.x86_64, "21l", 1) == -1) {
 				RZ_LOG_ERROR("read thread state x86_64\n");
 				return false;
 			}

@@ -85,7 +85,7 @@ int PE_(bin_pe_init_security)(RzBinPEObj *bin) {
 	PE_(image_data_directory) *data_dir_security = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_SECURITY];
 	PE_DWord paddr = data_dir_security->VirtualAddress;
 	ut32 size = data_dir_security->Size;
-	if (size < 8 || paddr > bin->size || paddr + size > bin->size) {
+	if (size < 8 || paddr > bin->size || (ut64)paddr + size > bin->size) {
 		RZ_LOG_INFO("Invalid certificate table\n");
 		return false;
 	}
@@ -112,7 +112,7 @@ int PE_(bin_pe_init_security)(RzBinPEObj *bin) {
 			return false;
 		}
 		cert->dwLength += (8 - (cert->dwLength & 7)) & 7; // align32
-		if (offset + cert->dwLength > paddr + size) {
+		if ((ut64)offset + cert->dwLength > (ut64)paddr + size) {
 			RZ_LOG_INFO("Invalid certificate entry\n");
 			RZ_FREE(cert);
 			return false;
@@ -125,19 +125,23 @@ int PE_(bin_pe_init_security)(RzBinPEObj *bin) {
 			RZ_FREE(cert);
 			return false;
 		}
-		if (cert->dwLength < 6) {
-			RZ_LOG_ERROR("Invalid cert.dwLength (must be > 6)\n");
+		if (cert->dwLength <= 8) {
+			RZ_LOG_ERROR("Invalid cert.dwLength (must be > 8)\n");
 			RZ_FREE(cert);
 			return false;
 		}
-		if (!(cert->bCertificate = malloc(cert->dwLength - 6))) {
+		if (!(cert->bCertificate = malloc(cert->dwLength - 8))) {
 			RZ_FREE(cert);
 			return false;
 		}
-		rz_buf_read_at(bin->b, offset + 8, cert->bCertificate, cert->dwLength - 6);
+		if (rz_buf_read_at(bin->b, offset + 8, cert->bCertificate, cert->dwLength - 8) != cert->dwLength - 8) {
+			RZ_FREE(cert->bCertificate);
+			RZ_FREE(cert);
+			return false;
+		}
 
 		if (!bin->cms && cert->wCertificateType == PE_WIN_CERT_TYPE_PKCS_SIGNED_DATA) {
-			bin->cms = rz_pkcs7_cms_parse(cert->bCertificate, cert->dwLength - 6);
+			bin->cms = rz_pkcs7_cms_parse(cert->bCertificate, cert->dwLength - 8);
 			bin->spcinfo = bin->cms ? rz_pkcs7_spcinfo_parse(bin->cms) : NULL;
 		}
 		if (!bin->cms || !bin->spcinfo) {

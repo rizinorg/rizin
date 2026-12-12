@@ -39,13 +39,14 @@ bool mbn_check_buffer(RzBuffer *b) {
 	if (!mbn_read_sbl_header(b, &sb, &offset)) {
 		return false;
 	}
+	ut64 size = rz_buf_size(b);
 	if (sb.version != 3) { // NAND
 		return false;
 	}
-	if (sb.paddr + sizeof(SblHeader) > offset) { // NAND
+	if (sb.paddr + sizeof(SblHeader) > size) { // NAND
 		return false;
 	}
-	if (sb.vaddr < 0x100 || sb.psize > offset) { // NAND
+	if (sb.vaddr < 0x100 || sb.psize > size) { // NAND
 		return false;
 	}
 	if (sb.cert_va < sb.vaddr) {
