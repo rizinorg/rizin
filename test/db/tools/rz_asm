@@ -711,6 +711,29 @@ b6
 EOF
 RUN
 
+NAME=rz-asm z80 assemble whitespace-only input returns error cleanly
+TOOL=rz-asm
+ARGS=-a z80 "   "
+EXIT_STATUS=1
+EXPECT=
+RUN
+
+NAME=rz-asm z80 assemble label-only input returns error cleanly
+TOOL=rz-asm
+FILE=lbl:
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+RUN
+
+NAME=rz-asm z80 assemble unknown mnemonic returns error cleanly
+TOOL=rz-asm
+FILE=bogusop
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+RUN
+
 NAME=rz-asm .equ multi-stage with space separator
 TOOL=rz-asm
 ARGS=-a x86 -b 32
