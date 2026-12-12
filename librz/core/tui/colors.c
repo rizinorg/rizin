@@ -17,7 +17,7 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 	int ch, opt = 0, oopt = -1;
 	RzCons *cons = core->cons;
 	bool truecolor = cons->context->color_mode == COLOR_MODE_16M;
-	char *rgb_xxx_fmt = truecolor ? "rgb:%2.2x%2.2x%2.2x " : "rgb:%x%x%x ";
+	char *rgb_xxx_fmt = truecolor ? "rgb:%2.2x%2.2x%2.2x" : "rgb:%x%x%x";
 	const char *k;
 	RzColor rcolor;
 
@@ -48,6 +48,7 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 		}
 		sprintf(color, rgb_xxx_fmt, rcolor.r, rcolor.g, rcolor.b);
 		if (rcolor.r2 || rcolor.g2 || rcolor.b2) {
+			color = rz_str_append(color, " ");
 			color = rz_str_appendf(color, rgb_xxx_fmt, rcolor.r2, rcolor.g2, rcolor.b2);
 			rcolor.a = ALPHA_FGBG;
 		} else {
@@ -70,7 +71,9 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 		}
 		rz_cons_newline(core->cons);
 
-		rz_core_cmdf(core, "ec %s %s", k, color);
+		if (rz_cons_pal_set(core->cons, k, color)) {
+			rz_cons_pal_update_event(core->cons);
+		}
 		char *res = rz_core_cmd_str(core, preview_cmd);
 		int h, w = rz_cons_get_size(core->cons, &h);
 		char *body = rz_str_ansi_crop(res, 0, 0, w, h - 8);
