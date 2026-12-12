@@ -2028,9 +2028,11 @@ static bool x86_parse_enc(RZ_NONNULL const char *s, RZ_NONNULL RZ_OUT X86Enc *e)
 /**
  * \brief Builds the VEX form of an SSE instruction form.
  *
- * \param ops  Operand types of the SSE form
- * \param e    Encoding of the SSE form, changed into the VEX encoding
- * \param out  Operand types of the VEX form
+ * \param ops      Operand types of the SSE form
+ * \param e        Encoding of the SSE form, changed into the VEX encoding
+ * \param out      Operand types of the VEX form
+ * \param out_size Size of \p out
+ * \return true on success, false when the form has no VEX form or \p out is too small.
  */
 static bool x86_avx_form(RZ_NONNULL const char *ops, RZ_NONNULL X86Enc *e, RZ_NONNULL RZ_OUT char *out, size_t out_size) {
 	X86AvxKind kind = e->avx;
@@ -3044,7 +3046,12 @@ static int x86_cc(RZ_NONNULL const char *s) {
 /**
  * \brief Assembles \p in with the forms named \p name.
  *
- * \param avx When true, the VEX forms of the SSE instructions named \p name are used.
+ * \param in   The parsed instruction
+ * \param name The name of the forms to try
+ * \param avx  When true, the VEX forms of the SSE instructions named \p name are used.
+ * \param out  The output buffer, at least X86_MAX_INSN_SIZE bytes
+ * \param size Set to the number of bytes written
+ * \return true when a form matched and was encoded.
  */
 static bool x86_assemble_forms(RZ_NONNULL const X86Insn *in, RZ_NONNULL const char *name, bool avx, RZ_NONNULL RZ_OUT ut8 *out, RZ_NONNULL RZ_OUT size_t *size) {
 	for (int pass = 1; pass <= 3; pass++) {

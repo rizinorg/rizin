@@ -32,11 +32,11 @@ typedef enum {
 	A32_DP, ///< and, eor, sub, rsb, add, adc, sbc, rsc, orr, bic: Rd, Rn, operand2
 	A32_DP_TEST, ///< tst, teq, cmp, cmn: Rn, operand2
 	A32_DP_MOV, ///< mov, mvn: Rd, operand2
-	A32_SHIFT, ///< lsl, lsr, asr, ror: Rd, Rm, Rs or #imm
+	A32_SHIFT, ///< lsl, lsr, asr, ror: Rd, Rm, Rs or \#imm
 	A32_RRX, ///< rrx: Rd, Rm
 	A32_NEG, ///< neg: Rd, Rm (rsb Rd, Rm, #0)
 	A32_ADR, ///< adr: Rd, address
-	A32_MOVW, ///< movw, movt: Rd, #imm16
+	A32_MOVW, ///< movw, movt: Rd, \#imm16
 	A32_MUL3, ///< Rd (19:16), Rn (3:0), Rm (11:8)
 	A32_MUL4, ///< Rd (19:16), Rn (3:0), Rm (11:8), Ra (15:12)
 	A32_MULL, ///< RdLo (15:12), RdHi (19:16), Rn (3:0), Rm (11:8)
@@ -46,11 +46,11 @@ typedef enum {
 	A32_EXT, ///< Rd, Rm, optional ror #8, #16 or #24
 	A32_EXTA, ///< Rd, Rn, Rm, optional ror #8, #16 or #24
 	A32_PKH, ///< pkhbt, pkhtb: Rd, Rn, Rm, optional shift
-	A32_SAT, ///< ssat, usat: Rd, #sat, Rn, optional shift
-	A32_SAT16, ///< ssat16, usat16: Rd, #sat, Rn
-	A32_BFX, ///< sbfx, ubfx: Rd, Rn, #lsb, #width
-	A32_BFC, ///< bfc: Rd, #lsb, #width
-	A32_BFI, ///< bfi: Rd, Rn, #lsb, #width
+	A32_SAT, ///< ssat, usat: Rd, \#sat, Rn, optional shift
+	A32_SAT16, ///< ssat16, usat16: Rd, \#sat, Rn
+	A32_BFX, ///< sbfx, ubfx: Rd, Rn, \#lsb, \#width
+	A32_BFC, ///< bfc: Rd, \#lsb, \#width
+	A32_BFI, ///< bfi: Rd, Rn, \#lsb, \#width
 	A32_B, ///< b, bl: address
 	A32_BLX, ///< blx: address or Rm
 	A32_BX, ///< bx, bxj: Rm
@@ -68,22 +68,22 @@ typedef enum {
 	A32_PUSH, ///< push: {registers}
 	A32_POP, ///< pop: {registers}
 	A32_RFE, ///< rfe: Rn{!}
-	A32_SRS, ///< srs: sp{!}, #mode
-	A32_SVC, ///< svc: #imm24
-	A32_IMM16, ///< bkpt, udf, hvc, hlt: #imm16
-	A32_SMC, ///< smc: #imm4
+	A32_SRS, ///< srs: sp{!}, \#mode
+	A32_SVC, ///< svc: \#imm24
+	A32_IMM16, ///< bkpt, udf, hvc, hlt: \#imm16
+	A32_SMC, ///< smc: \#imm4
 	A32_NOARG, ///< nop, yield, wfe, wfi, sev, sevl, clrex
-	A32_DBG, ///< dbg: #option
-	A32_CPS, ///< cps: #mode
-	A32_CPSI, ///< cpsie, cpsid: iflags, optional #mode
+	A32_DBG, ///< dbg: \#option
+	A32_CPS, ///< cps: \#mode
+	A32_CPSI, ///< cpsie, cpsid: iflags, optional \#mode
 	A32_SETEND, ///< setend: be or le
 	A32_BARRIER, ///< dmb, dsb, isb: optional option
 	A32_PLD, ///< pld, pldw, pli: address
 	A32_MRS, ///< mrs: Rd, apsr, cpsr or spsr
-	A32_MSR, ///< msr: register_fields, Rn or #imm
-	A32_MRC, ///< mrc, mcr: coproc, #opc1, Rt, CRn, CRm, optional #opc2
-	A32_MCRR, ///< mcrr, mrrc: coproc, #opc1, Rt, Rt2, CRm
-	A32_CDP, ///< cdp: coproc, #opc1, CRd, CRn, CRm, optional #opc2
+	A32_MSR, ///< msr: register_fields, Rn or \#imm
+	A32_MRC, ///< mrc, mcr: coproc, \#opc1, Rt, CRn, CRm, optional \#opc2
+	A32_MCRR, ///< mcrr, mrrc: coproc, \#opc1, Rt, Rt2, CRm
+	A32_CDP, ///< cdp: coproc, \#opc1, CRd, CRn, CRm, optional \#opc2
 } A32Kind;
 
 typedef struct {
@@ -598,7 +598,7 @@ static bool a32_dp_immediate(RZ_NONNULL RZ_INOUT ut32 *code, ut32 value) {
 
 /**
  * \brief Encodes the flexible second operand of a data-processing instruction:
- * `Rm`, `Rm, shift`, `#imm` or `#imm8, #rotation`.
+ * `Rm`, `Rm, shift`, `\#imm` or `\#imm8, \#rotation`.
  *
  * \param in    The instruction, the operand is added to in->code
  * \param first The index of the first argument of the operand
@@ -1432,7 +1432,7 @@ typedef enum {
 	A32V_N3, ///< NEON three registers of the same length
 	A32V_N2, ///< NEON two registers, size in bits 19:18
 	A32V_NZERO, ///< NEON compare with zero: Dd, Dm, #0
-	A32V_NIMM, ///< vorr, vbic with an immediate: Dd, #imm
+	A32V_NIMM, ///< vorr, vbic with an immediate: Dd, \#imm
 	A32V_MOV, ///< vmov
 	A32V_MVN, ///< vmvn
 	A32V_MRS, ///< vmrs: Rt, special register
