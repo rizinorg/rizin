@@ -2849,6 +2849,11 @@ static bool var_validator_int_positive(void *user, const void *value) {
 	return (st64)val > 0;
 }
 
+static bool var_validator_gadget_maxbytes(void *user, const void *value) {
+	ut64 val = *(const ut64 *)value;
+	return val >= 1 && val <= ST16_MAX;
+}
+
 #include "config/cconfig_pdb.c"
 #include "config/cconfig_elf.c"
 #include "config/cconfig_esil.c"
@@ -3673,6 +3678,8 @@ RZ_API int rz_core_config_init(RzCore *core) {
 
 	/* gadget */
 	SETI("gadget.len", 5, "Maximum number of instructions per gadget");
+	rz_config_add_integer(cfg, "gadget.maxbytes", "Maximum number of gadget bytes shown in table mode, truncated with '...' (1 to 32767)", 16);
+	rz_config_set_validator(cfg, "gadget.maxbytes", var_validator_gadget_maxbytes, NULL);
 	SETBPREF("gadget.cache", "true", "Cache gadget search results");
 	SETBPREF("gadget.subchains", "false", "Display every length gadget from gadget.len=X to 2");
 	SETBPREF("gadget.conditional", "false", "Include conditional jump, calls and returns in gadget search");
