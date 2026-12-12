@@ -3955,6 +3955,79 @@ bool test_assembler_z80(void) {
 	mu_end;
 }
 
+/**
+ * \brief Symbol lookup of the tests: knows `sym` and a symbol named like the keyword `dword`.
+ */
+static bool lookup_test_symbol(RZ_NULLABLE void *user, RZ_NONNULL const char *name, RZ_NONNULL RZ_OUT ut64 *value) {
+	int *calls = user;
+	(*calls)++;
+	if (!strcmp(name, "sym")) {
+		*value = 0x1234;
+		return true;
+	}
+	if (!strcmp(name, "dword")) {
+		*value = 0x50;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * \brief Assembles \p source with the test symbol lookup and returns the bytes in hex.
+ */
+static char *assemble_with_lookup(RZ_NONNULL const char *source, RZ_NULLABLE int *calls) {
+	RzAsm *a = rz_asm_new();
+	if (!a || !rz_asm_setup(a, "x86", 32, false)) {
+		rz_asm_free(a);
+		return NULL;
+	}
+	rz_asm_set_symbol_lookup(a, lookup_test_symbol, calls);
+	RzAssemblerOutput *out = rz_asm_assemble_source(a, source);
+	char *hex = out ? rz_hex_bin2strdup(out->bytes, (int)out->size) : NULL;
+	rz_assembler_output_free(out);
+	rz_asm_free(a);
+	return hex;
+}
+
+bool test_assembler_symbol_lookup(void) {
+	static const struct {
+		const char *source;
+		const char *bytes;
+	} tests[] = {
+		{ "call sym", "e82f120000" },
+		{ "mov eax, sym", "b834120000" },
+		{ "mov eax, [sym+4]", "a138120000" },
+		{ "mov dword [eax], 1", "c70001000000" }, // encoded as written: dword is not replaced
+		{ ".long sym, dword", "3412000050000000" }, // in data dword is only a symbol
+		{ ".equ X, sym + 1\nmov ecx, X", "b935120000" },
+		{ ".if sym == 0x1234\nnop\n.endif", "90" },
+		{ "lbl: jmp lbl", "ebfe" }, // the labels of the source come first
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		int calls = 0;
+		rz_strbuf_init(&logs);
+		char *hex = assemble_with_lookup(tests[i].source, &calls);
+		char *log = rz_strbuf_drain_nofree(&logs);
+		mu_assert_streq_free(hex, tests[i].bytes, tests[i].source);
+		mu_assert_streq(log, "", tests[i].source);
+		free(log);
+	}
+	int calls = 0;
+	rz_strbuf_init(&logs);
+	char *hex = assemble_with_lookup("call nowhere", &calls);
+	free(rz_strbuf_drain_nofree(&logs));
+	mu_assert_null(hex, "unknown names are still errors");
+	mu_assert_true(calls > 0, "the lookup is called for unknown names");
+
+	calls = 0;
+	rz_strbuf_init(&logs);
+	hex = assemble_with_lookup("nop; mov eax, 1", &calls);
+	free(rz_strbuf_drain_nofree(&logs));
+	mu_assert_streq_free(hex, "90b801000000", "no lookup");
+	mu_assert_eq(calls, 0, "the lookup is not called when the instruction is encoded as written");
+	mu_end;
+}
+
 int all_tests() {
 	rz_log_set_level(RZ_LOGLVL_WARN);
 	rz_log_add_callback((RzLogCallback)log_cb);
@@ -3973,6 +4046,7 @@ int all_tests() {
 	mu_run_test(test_assembler_round_trip_x86_64);
 	mu_run_test(test_assembler_round_trip_z80);
 	mu_run_test(test_assembler_z80);
+	mu_run_test(test_assembler_symbol_lookup);
 	return tests_passed != tests_run;
 }
 

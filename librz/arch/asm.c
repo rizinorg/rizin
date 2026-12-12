@@ -204,7 +204,6 @@ RZ_API void rz_asm_free(RzAsm *a) {
 	free(a->cpu);
 	free(a->features);
 	sdb_free(a->pair);
-	ht_ss_free(a->flags);
 	rz_path_free(a->sdb_opcodes_path);
 	a->pair = NULL;
 	free(a);
@@ -532,6 +531,24 @@ static bool has_bits(RzAsmPlugin *h, int bits) {
 RZ_DEPRECATE RZ_API void rz_asm_set_core(RZ_NONNULL RzAsm *a, RZ_NULLABLE void *core) {
 	rz_return_if_fail(a);
 	a->core = core;
+}
+
+/**
+ * \brief Sets the lookup of the names which are not defined in the assembly source.
+ *
+ * rz_asm_assemble_source() uses it for the names which are neither labels
+ * nor constants of the source. An instruction is encoded as written first,
+ * and the names are replaced only when that fails: then every name known by
+ * \p lookup is replaced, so it must not know the names of the registers.
+ *
+ * \param a      The RzAsm
+ * \param lookup The lookup (NULL to remove it)
+ * \param user   The user data given to \p lookup
+ */
+RZ_API void rz_asm_set_symbol_lookup(RZ_NONNULL RzAsm *a, RZ_NULLABLE RzAsmSymbolLookup lookup, RZ_NULLABLE void *user) {
+	rz_return_if_fail(a);
+	a->symbol_lookup = lookup;
+	a->symbol_lookup_user = lookup ? user : NULL;
 }
 
 RZ_DEPRECATE RZ_API RZ_BORROW const RzBinBind *rz_asm_get_bin_bind(const RzAsm *a) {

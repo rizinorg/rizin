@@ -1668,6 +1668,34 @@ RZ_IPI void rz_core_file_free(RzCoreFile *cf);
 
 RZ_IPI extern RzIOPlugin rz_core_io_plugin_vfile;
 
+/**
+ * \brief Gives the address of the flag \p name to the assembler (i.e. `pa call flag`).
+ *
+ * The names of the registers are not looked up, so `mov eax, flag` works
+ * even when a flag is named eax.
+ *
+ * \param user  The RzCore
+ * \param name  The name of the flag
+ * \param value Set to the address of the flag
+ * \return true when the flag exists.
+ */
+static bool core_asm_symbol_lookup(RZ_NULLABLE void *user, RZ_NONNULL const char *name, RZ_NONNULL RZ_OUT ut64 *value) {
+	RzCore *core = user;
+	if (!core || !core->flags) {
+		return false;
+	}
+	RzReg *reg = core->analysis ? rz_analysis_get_reg(core->analysis) : NULL;
+	if (reg && rz_reg_get(reg, name, -1)) {
+		// a register is never replaced by a flag with its name
+		return false;
+	}
+	RzFlagItem *item = rz_flag_get(core->flags, name);
+	if (!item) {
+		return false;
+	}
+	*value = item->offset;
+	return true;
+}
 RZ_API bool rz_core_init(RzCore *core) {
 	core->blocksize = RZ_CORE_BLOCKSIZE;
 	core->block = (ut8 *)calloc(RZ_CORE_BLOCKSIZE + 1, 1);
@@ -1777,6 +1805,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	rz_lang_set_user_ptr(core->lang, core);
 	core->rasm = rz_asm_new();
 	rz_asm_set_core(core->rasm, core);
+	rz_asm_set_symbol_lookup(core->rasm, core_asm_symbol_lookup, core);
 	// initialize path
 	core->sys_path = rz_path_new();
 	char *sdb_types_path = rz_path_system(core->sys_path, RZ_SDB_TYPES);

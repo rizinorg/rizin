@@ -107,6 +107,20 @@ typedef enum {
  * describing the failure (owned by the caller; it can be left NULL).
  * See rz_asm_assemble_error().
  */
+/**
+ * \brief Looks up the value of a name which is not defined in the assembly source.
+ *
+ * When an instruction cannot be encoded as written, every name known by the
+ * lookup is replaced with its value, so the lookup must not know the names
+ * of the registers.
+ *
+ * \param user  The user data given to rz_asm_set_symbol_lookup()
+ * \param name  The name
+ * \param value Set to the value of \p name
+ * \return true when \p name is known.
+ */
+typedef bool (*RzAsmSymbolLookup)(RZ_NULLABLE void *user, RZ_NONNULL const char *name, RZ_NONNULL RZ_OUT ut64 *value);
+
 typedef RzAsmAssembleStatus (*RzAsmAssembleCallback)(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error);
 
 typedef struct rz_asm_plugin_t {
@@ -164,6 +178,7 @@ RZ_API bool rz_asm_set_arch(RzAsm *a, const char *name, int bits);
 RZ_API const char *rz_asm_get_arch(RZ_NONNULL const RzAsm *a);
 RZ_API bool rz_asm_is_arch(RZ_NONNULL const RzAsm *a, RZ_NONNULL const char *name);
 RZ_DEPRECATE RZ_API void rz_asm_set_core(RZ_NONNULL RzAsm *a, RZ_NULLABLE void *core);
+RZ_API void rz_asm_set_symbol_lookup(RZ_NONNULL RzAsm *a, RZ_NULLABLE RzAsmSymbolLookup lookup, RZ_NULLABLE void *user);
 RZ_DEPRECATE RZ_API RZ_BORROW const RzBinBind *rz_asm_get_bin_bind(const RzAsm *a);
 RZ_DEPRECATE RZ_API int rz_asm_set_bits(RzAsm *a, int bits);
 RZ_DEPRECATE RZ_API int rz_asm_get_bits(RZ_NONNULL const RzAsm *a);
