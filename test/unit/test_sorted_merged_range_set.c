@@ -181,15 +181,6 @@ bool test_full_space(void) {
 #define TOP_END(x) ((ut64)0 - (x)) ///< size of the range [x, 2^64)
 #define HALF       (1ULL << 63)
 
-static bool model_has(const RzInterval *itvs, size_t n, ut64 x) {
-	for (size_t i = 0; i < n; i++) {
-		if (itvs[i].size && x >= itvs[i].addr && x - itvs[i].addr < itvs[i].size) {
-			return true;
-		}
-	}
-	return false;
-}
-
 /// smallest covered byte >= x
 static bool model_next_covered(const RzInterval *itvs, size_t n, ut64 x, ut64 *out) {
 	bool found = false;

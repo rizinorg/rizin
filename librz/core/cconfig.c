@@ -3772,9 +3772,9 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	 * - none: no address is read-only, except those in inquiry.mem.ro_include. inquiry.mem.ro_exclude is ignored.
 	 * - some: an address is read-only if it is in inquiry.mem.ro_include and not in inquiry.mem.ro_exclude (exclude wins).
 	 * inquiry.mem.ro_bin additionally adds the read-only (r--, r-x) and full-RELRO segments of the loaded binaries to the include list.
- * The lists are comma separated `<from>-><to>` ranges, both ends inclusive, each end a math expression.
- * `->` is used because `-` is subtraction and `;` sequences expressions in the math language,
- * while `->` can not occur in a valid expression or flag name.
+	 * The lists are comma separated `<from>-><to>` ranges, both ends inclusive, each end a math expression.
+	 * `->` is used because `-` is subtraction and `;` sequences expressions in the math language,
+	 * while `->` can not occur in a valid expression or flag name.
 	 */
 	rz_config_add_options(cfg, "inquiry.mem.ro", "Which memory loads are read from the image: all (except exclude), none (except include), some (include minus exclude)", "all", "none", "some", NULL);
 	rz_config_add_string(cfg, "inquiry.mem.ro_include", "Comma separated <from>-><to> inclusive ranges read from the image (used by inquiry.mem.ro=none|some). Quote the whole assignment, since > is a redirect: e \"inquiry.mem.ro_include=a->b, c->d\"", "");

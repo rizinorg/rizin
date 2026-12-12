@@ -20,7 +20,7 @@ static int range_start_cmp(const void *a, const void *b, void *user) {
  * \return the index of the first range starting after \p addr,
  * so index - 1 (if it exists) is the last range starting at or before \p addr.
  */
-static size_t first_start_after(const RzVector *ranges, ut64 addr) {
+static size_t first_start_after(const RzVector /*<RzInterval>*/ *ranges, ut64 addr) {
 	size_t i;
 	rz_vector_upper_bound(ranges, addr, i, CMP_ADDR_START);
 	return i;
