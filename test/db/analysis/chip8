@@ -120,3 +120,11 @@ jump: 0x00000204
 fail: 0x00000202
 EOF
 RUN
+
+NAME=chip8 truncated 1-byte input does not OOB read
+FILE==
+CMDS=!rz-asm -a chip8 -D 00~[0]
+EXPECT=<<EOF
+0x00000000
+EOF
+RUN

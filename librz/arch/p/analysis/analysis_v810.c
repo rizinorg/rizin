@@ -320,9 +320,12 @@ static int v810_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 
 	memset(&cmd, 0, sizeof(cmd));
 
+	if (len < 2) {
+		return -1;
+	}
 	ret = op->size = v810_decode_command(buf, len, &cmd);
-	if (ret <= 0) {
-		return ret;
+	if (ret <= 0 || ret > len) {
+		return -1;
 	}
 
 	word1 = rz_read_ble16(buf, analysis->big_endian);

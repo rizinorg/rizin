@@ -385,6 +385,9 @@ static int decode_not(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 
 	if (TEST_BIT(bytes[0], 7)) {
 		// immediate/index present
+		if (sz < 4) {
+			return -1;
+		}
 		ret = 4;
 		if (TEST_BIT(bytes[1], 7)) {
 			ebc_index_t idx;

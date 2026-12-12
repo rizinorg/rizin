@@ -81,3 +81,4 @@ d "tbitw $0x05,0x0003e3de" AA25DEE3
 d "tbitw $0x08,0(r9)" B165
 d "tbitw $0x0c,0xe1de(r9)" B925DEE1
 d "wait " FE7F
+d "invalid;invalid" e271

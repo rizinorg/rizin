@@ -96,8 +96,8 @@ static int csr_number_to_string(ut8 csr, char *str, size_t str_sz) {
 // sign_loc is the location of the sign bit before the shift
 static st32 shift_and_signextend(ut8 shift, ut8 sign_loc, ut32 val) {
 	ut32 tmp = val << shift;
-	if (tmp & (1 << (shift + sign_loc))) {
-		tmp |= ~((1 << (shift + sign_loc + 1)) - 1);
+	if (tmp & (1U << (shift + sign_loc))) {
+		tmp |= ~((1U << (shift + sign_loc + 1)) - 1);
 	}
 	return tmp;
 }
@@ -409,8 +409,11 @@ static int rz_asm_lm32_stringify(RzAsmLm32Instruction *instr, RzStrBuf *sb_out) 
 }
 
 static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
+	if (len < 4) {
+		return -1;
+	}
 	RzAsmLm32Instruction instr = { 0 };
-	instr.value = buf[0] << 24 | buf[1] << 16 | buf[2] << 8 | buf[3];
+	instr.value = rz_read_be32(buf);
 	instr.addr = a->pc;
 	if (rz_asm_lm32_decode(&instr)) {
 		rz_strbuf_set(&op->buf_asm, "invalid");
