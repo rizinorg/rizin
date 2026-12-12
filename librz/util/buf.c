@@ -1234,11 +1234,8 @@ static RzIO *get_io_from_buffer(RZ_NONNULL RzBuffer *b) {
 	rz_return_val_if_fail(b, NULL);
 	switch (b->type) {
 	case RZ_BUFFER_IO:
-	case RZ_BUFFER_IO_CACHE:
 	case RZ_BUFFER_IO_FD: {
-		RzIOBind *iob = b->type == RZ_BUFFER_IO ? ((BufIOPriv *)b->priv)->iob
-			: b->type == RZ_BUFFER_IO_CACHE ? ((BufIOCachePriv *)b->priv)->iob
-							: ((struct buf_io_fd_priv *)b->priv)->iob;
+		RzIOBind *iob = b->type == RZ_BUFFER_IO ? ((BufIOPriv *)b->priv)->iob : ((struct buf_io_fd_priv *)b->priv)->iob;
 		rz_return_val_if_fail(iob, NULL);
 		return iob->io;
 	}
