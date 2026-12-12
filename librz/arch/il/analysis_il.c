@@ -392,7 +392,14 @@ static RzAnalysisILStepResult analysis_il_vm_step_while(
 	while (cond(vm, user)) {
 		ut64 addr = rz_bv_to_ut64(vm->vm->pc);
 		ut8 code[32] = { 0 };
-		analysis->cb.read_at(analysis, addr, code, sizeof(code));
+		RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
+		if (mem0 && mem0->buf && rz_buf_type(mem0->buf) == RZ_BUFFER_IO_CACHE) {
+			if (rz_buf_read_at(mem0->buf, addr, code, sizeof(code)) < 0) {
+				analysis->cb.read_at(analysis, addr, code, sizeof(code));
+			}
+		} else {
+			analysis->cb.read_at(analysis, addr, code, sizeof(code));
+		}
 		int r = rz_analysis_op(analysis, &op, addr, code, sizeof(code), RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_DISASM);
 
 		if (r < 0) {
