@@ -96,9 +96,58 @@ static bool test_analysis_xrefs_comment() {
 	mu_end;
 }
 
+static size_t thumb1_uqi_reads = 0;
+
+static bool mock_thumb1_uqi_read_at(RzAnalysis *analysis, ut64 addr, ut8 *buf, int len) {
+	thumb1_uqi_reads++;
+	if (thumb1_uqi_reads > 300) {
+		return false;
+	}
+	memset(buf, 0xff, len);
+	return true;
+}
+
+static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
+	thumb1_uqi_reads = 0;
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	rz_analysis_get_options(analysis)->jmptbl_maxcount = 512;
+	rz_analysis_get_callbacks(analysis)->read_at = mock_thumb1_uqi_read_at;
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "thumb1_uqi", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	RzAnalysisBlock *block = rz_analysis_create_block(analysis, 0x1000, 0x10);
+	mu_assert_notnull(block, "block");
+	rz_analysis_function_add_block(fcn, block);
+
+	RzVector /*<RzAnalysisTaskItem>*/ tasks;
+	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
+	RzAnalysisJmpTableParams params = {
+		.jmp_address = 0x1004,
+		.jmptbl_loc = 0x1010,
+		.entry_size = 1,
+		.table_count = 0,
+		.default_case = UT64_MAX,
+		.tasks = &tasks,
+		.sp = 0,
+	};
+
+	bool ok = rz_analysis_walkthrough_arm_thumb1_case_uqi_table(analysis, fcn, block, &params);
+	mu_assert_true(ok, "thumb1 case_uqi table walkthrough succeeds");
+	mu_assert_eq(thumb1_uqi_reads, 256, "thumb1 case_uqi table capped at 256 entries without ut8 wraparound");
+	mu_assert_eq(params.table_count, 256, "table_count clamped to 256");
+	mu_assert_eq(rz_vector_len(&tasks), 1, "deduplicated target task queued");
+
+	rz_vector_fini(&tasks);
+	rz_analysis_block_unref(block);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
+	mu_run_test(test_analysis_arm_thumb1_case_uqi_no_wrap);
 	return tests_passed != tests_run;
 }
 

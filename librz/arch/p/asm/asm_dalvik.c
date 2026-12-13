@@ -28,39 +28,48 @@ static int dalvik_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int l
 			// ushort size
 			// int first_key
 			// int[size] = relative offsets
-			{
-				ut16 array_size = buf[2] | (buf[3] << 8);
-				int first_key = buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24);
+			if (len >= 8) {
+				ut16 array_size = rz_read_at_le16(buf, 2);
+				int first_key = (st32)rz_read_at_le32(buf, 4);
 				rz_asm_op_setf_asm(op, "packed-switch-payload %d, %d", array_size, first_key);
 				size = 8;
 				payload = 2 * (array_size * 2);
 				len = 0;
+			} else {
+				rz_asm_op_set_asm(op, "invalid");
+				return -1;
 			}
 			break;
 		case 0x02: /* sparse-switch-payload */
 			// ushort size
 			// int[size] keys
 			// int[size] relative offsets
-			{
-				ut16 array_size = buf[2] | (buf[3] << 8);
+			if (len >= 4) {
+				ut16 array_size = rz_read_at_le16(buf, 2);
 				rz_asm_op_setf_asm(op, "sparse-switch-payload %d", array_size);
 				size = 4;
 				payload = 2 * (array_size * 4);
 				len = 0;
+			} else {
+				rz_asm_op_set_asm(op, "invalid");
+				return -1;
 			}
 			break;
 		case 0x03: /* fill-array-data-payload */
 			// element_width = 2 bytes ushort little endian
 			// size = 4 bytes uint
 			// ([size*element_width+1)/2)+4
-			if (len > 7) {
-				ut16 elem_width = buf[2] | (buf[3] << 8);
-				ut32 array_size = buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24);
+			if (len >= 8) {
+				ut16 elem_width = rz_read_at_le16(buf, 2);
+				ut32 array_size = rz_read_at_le32(buf, 4);
 				rz_asm_op_setf_asm(op, "fill-array-data-payload %d, %d", elem_width, array_size);
 				payload = array_size * elem_width;
+				size = 8;
+				len = 0;
+			} else {
+				rz_asm_op_set_asm(op, "invalid");
+				return -1;
 			}
-			size = 8;
-			len = 0;
 			break;
 		default:
 			rz_asm_op_set_asm(op, "invalid");
