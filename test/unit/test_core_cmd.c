@@ -316,6 +316,34 @@ beach:
 	mu_cleanup_end;
 }
 
+static bool test_class_vtable_lookup(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, "malloc://8", 0, RZ_PERM_RW, true), "file");
+	rz_config_set(core->config, "asm.arch", "mips");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	rz_core_cmd0(core, "ac C; acv C 0 0 8; wx 0102030400000000");
+
+	// The printer and the analysis target can differ when embedding Rizin.
+	rz_analysis_set_big_endian(core->analysis, true);
+	core->print->big_endian = false;
+	RzCmdStatus status;
+	char *out = rz_core_cmd_str_status(core, "acvfj 0 C", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "first slot");
+	mu_assert_streq_free(out, "[{\"class\":\"C\",\"vtable\":\"0\",\"addr\":16909060}]\n",
+		"use the target byte order");
+
+	core->num->value = 8;
+	core->num->fvalue = 4.5;
+	out = rz_core_cmd_str_status(core, "acvfj 0x10000000000000000+[2+2] C", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "oversized offset after a bracket read");
+	mu_assert_streq_free(out, "", "no slot on error");
+	mu_assert_eq(core->num->value, 8, "preserve the last integer result");
+	mu_assert_true(core->num->fvalue == 4.5, "preserve the last floating-point result");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_disasm_until_ret_json(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -848,6 +876,7 @@ int all_tests() {
 	mu_run_test(test_arg_cmd_last_opt);
 	mu_run_test(test_last_cmd_status);
 	mu_run_test(test_cmd_str_status);
+	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
 	mu_run_test(test_hist_push);
 	mu_run_test(test_hist_push_seq);

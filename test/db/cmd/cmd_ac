@@ -584,6 +584,120 @@ Function address: 0x00400ac8, in C vtable 0
 EOF
 RUN
 
+NAME=acvfj filters classes and reads only complete vtable slots
+FILE=malloc://32
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+acvfj 0
+ac B
+ac A
+acv B 0 0 16
+acv A 8 0 8
+acv A 16 8 8
+wx 010000000000008034120000000000003412000000000000
+acvfj 1-1
+acvfj 4+4 B
+acvfj $? B
+wx 0800000000000000 @ 24
+acvfj [24] B
+acvfj 8 A
+acvfj 1
+acvfj -8 A
+acvfj 0xfffffffffffffff8 A
+acvfj 16
+ac Broken
+acv Broken 28 0 8
+acv Broken 0xfffffffffffffffc 0 16
+acvfj 0 Broken
+acvfj 8 Broken
+acvfj 0 Missing
+_s
+acvfj bad_offset A
+_s
+acvfj 0 B
+acvfj 0x10000000000000000 A
+_s
+acvfj 4+4 B
+acvfj "" B
+_s
+acvfj "   "
+_s
+acvf mod B
+_s
+acvfj " 0x10000000000000000" B
+_s
+acvfj 0x10000000000000000+0
+_s
+acvfj "0x10000000000000000+[24]" B
+_s
+acvfj $? B
+acvfj [24]-8 B
+f+ sym.C::slot 1 @ 8
+acvfj sym.C::slot B
+EOF
+EXPECT=<<EOF
+[]
+[{"class":"A","vtable":"0","addr":4660},{"class":"A","vtable":"1","addr":4660},{"class":"B","vtable":"0","addr":9223372036854775809}]
+[{"class":"B","vtable":"0","addr":4660}]
+[{"class":"B","vtable":"0","addr":4660}]
+[{"class":"B","vtable":"0","addr":4660}]
+[]
+[]
+[]
+[]
+[]
+[]
+[]
+ERROR
+ERROR
+[{"class":"B","vtable":"0","addr":9223372036854775809}]
+ERROR
+[{"class":"B","vtable":"0","addr":4660}]
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+[{"class":"B","vtable":"0","addr":4660}]
+[{"class":"B","vtable":"0","addr":9223372036854775809}]
+[{"class":"B","vtable":"0","addr":4660}]
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Class does not exist.
+ERROR: Invalid vtable offset 'bad_offset'.
+ERROR: Invalid vtable offset '0x10000000000000000'.
+ERROR: Invalid vtable offset ''.
+ERROR: Invalid vtable offset '   '.
+ERROR: Invalid vtable offset 'mod'.
+ERROR: Invalid vtable offset ' 0x10000000000000000'.
+ERROR: Invalid vtable offset '0x10000000000000000+0'.
+ERROR: Invalid vtable offset '0x10000000000000000+[24]'.
+EOF
+RUN
+
+NAME=acvfj uses the target pointer width and byte order
+FILE=malloc://8
+ARGS=-a mips -b 32
+CMDS=<<EOF
+wx 0102030405060708
+ac "A\"B"
+acv "A\"B" 0 0 8
+e cfg.bigendian=true
+acvfj 4
+acvfj 4 "A\"B"
+e cfg.bigendian=false
+acvfj 4 "A\"B"
+acvfj 4
+EOF
+EXPECT=<<EOF
+[{"class":"A_B","vtable":"0","addr":84281096}]
+[{"class":"A_B","vtable":"0","addr":84281096}]
+[{"class":"A_B","vtable":"0","addr":134678021}]
+[{"class":"A_B","vtable":"0","addr":134678021}]
+EOF
+RUN
+
 NAME=aclj2
 FILE=bins/elf/analysis/elf-virtualtable
 CMDS=<<EOF
