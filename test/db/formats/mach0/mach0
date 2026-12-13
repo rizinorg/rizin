@@ -953,3 +953,11 @@ bits     16
             0x0000000a      movt  r0, 0
 EOF
 RUN
+
+NAME=mach0 corrupt dysymtab nindirectsyms
+FILE=bins/fuzzed/corrupt_macho_nindirectsyms
+CMDS=isj
+EXPECT=<<EOF
+[{"name":"imp.entry11","flagname":"sym.imp.entry11","realname":"entry11","ordinal":0,"bind":"LOCAL","size":0,"type":"FUNC","vaddr":12396349317982921488,"paddr":0,"is_imported":true,"lib":""}]
+EOF
+RUN

@@ -112,13 +112,13 @@ static inline bool is_valid_ordinal_table_size(ut64 size) {
 }
 
 static int parse_import_ptr(struct MACH0_(obj_t) * bin, struct reloc_t *reloc, int idx) {
-	int i, j, sym;
+	int i;
 	size_t wordsize;
 	ut32 stype;
-	wordsize = get_word_size(bin);
-	if (idx < 0 || idx >= bin->nsymtab) {
+	if (!bin || !bin->sects || !bin->symtab || !bin->indirectsyms || idx < 0 || idx >= bin->nsymtab) {
 		return 0;
 	}
+	wordsize = get_word_size(bin);
 	if ((bin->symtab[idx].n_desc & REFERENCE_TYPE) == REFERENCE_FLAG_UNDEFINED_LAZY) {
 		stype = S_LAZY_SYMBOL_POINTERS;
 	} else {
@@ -141,18 +141,19 @@ static int parse_import_ptr(struct MACH0_(obj_t) * bin, struct reloc_t *reloc, i
 
 	for (i = 0; i < bin->nsects; i++) {
 		if ((bin->sects[i].flags & SECTION_TYPE) == stype) {
-			for (j = 0, sym = -1; bin->sects[i].reserved1 + j < bin->nindirectsyms; j++) {
-				int indidx = bin->sects[i].reserved1 + j;
-				if (indidx < 0 || indidx >= bin->nindirectsyms) {
+			st64 sym = -1;
+			for (ut32 j = 0; j < bin->nindirectsyms; j++) {
+				ut64 indidx = (ut64)bin->sects[i].reserved1 + j;
+				if (indidx >= bin->nindirectsyms) {
 					break;
 				}
-				if (idx == bin->indirectsyms[indidx]) {
-					sym = j;
+				if ((ut32)idx == bin->indirectsyms[indidx]) {
+					sym = (st64)j;
 					break;
 				}
 			}
-			reloc->offset = sym == -1 ? 0 : bin->sects[i].offset + sym * wordsize;
-			reloc->addr = sym == -1 ? 0 : bin->sects[i].addr + sym * wordsize;
+			reloc->offset = sym == -1 ? 0 : bin->sects[i].offset + (ut64)sym * wordsize;
+			reloc->addr = sym == -1 ? 0 : bin->sects[i].addr + (ut64)sym * wordsize;
 			return true;
 		}
 	}
