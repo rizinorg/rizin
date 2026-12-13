@@ -1497,6 +1497,26 @@ bool test_histogram_interactive_horizontal_hex_preview(void) {
 	mu_end;
 }
 
+bool test_histogram_interactive_horizontal_visible_span(void) {
+	RzCons *cons = rz_cons_new();
+	RzHistogramOptions *opts = rz_histogram_options_new();
+	mu_assert_notnull(opts, "opts new");
+	ut8 data[1000] = { 0 };
+	RzHistogramInteractive *hist = make_visual_hist(1000, 80, 10, opts, cons);
+	mu_assert_notnull(hist, "hist new");
+
+	rz_strbuf_free(rz_histogram_interactive_horizontal(hist, data));
+	mu_assert_eq(hist->visible_span, 1000, "zoomed out");
+
+	hist->zoom = 10;
+	rz_strbuf_free(rz_histogram_interactive_horizontal(hist, data));
+	mu_assert_eq(hist->visible_span, 100, "zoom 10");
+
+	free_visual_hist(hist);
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_histogram_horizontal);
 	mu_run_test(test_histogram_vertical);
@@ -1535,6 +1555,7 @@ bool all_tests() {
 	mu_run_test(test_histogram_interactive_horizontal_minimap_cursor);
 	mu_run_test(test_histogram_interactive_horizontal_status_value);
 	mu_run_test(test_histogram_interactive_horizontal_hex_preview);
+	mu_run_test(test_histogram_interactive_horizontal_visible_span);
 	return tests_passed != tests_run;
 }
 

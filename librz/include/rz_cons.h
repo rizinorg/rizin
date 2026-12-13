@@ -900,6 +900,7 @@ typedef struct rz_histogram_interactive_t {
 	ut64 blocksize; ///< Bytes per data point (drives the X-axis offset ruler in interactive horizontal mode).
 	int zoom;
 	int movspeed;
+	int visible_span; ///< This will show us the values on screen at the current zoom
 
 	int x, y;
 	int w, h;
