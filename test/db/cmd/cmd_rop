@@ -416,7 +416,7 @@ CMDS=<<EOF
 e asm.bits=32
 /Rq "pop esi; pop edi; pop ebp; ret"
 echo --
-/R/q "pop esi ; pop edi; pop ebp ;ret"
+/R/q "pop\ esi ; pop\ edi; pop\ ebp ;ret"
 EOF
 EXPECT=<<EOF
 0x0804847a: les ebx, fword [ebx+ebx*2]; pop esi; pop edi; pop ebp; ret;
