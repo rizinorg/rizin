@@ -3021,7 +3021,7 @@ static const RzCmdDescDetailEntry slash_z_Regex_space_Flags_detail_entries[] = {
 	{ .text = "l", .arg_str = NULL, .comment = "Default. Literal string comparison. Ignores all meta-characters." },
 	{ .text = "i", .arg_str = NULL, .comment = "Caseless (equivalent: PCRE2_CASELESS)" },
 	{ .text = "r", .arg_str = NULL, .comment = "Regular expression." },
-	{ .text = "e", .arg_str = NULL, .comment = "Extended regular expression. Spaces are ignored, use \"[ ]\" to match one." },
+	{ .text = "e", .arg_str = NULL, .comment = "Extended regular expression. Spaces are ignored, use \"[ ]\" or \"\\ \" to match one." },
 	{ .text = "m", .arg_str = NULL, .comment = "Multiline regular expression (equivalent flag: PCRE2_MULTILINE)" },
 	{ .text = "d", .arg_str = NULL, .comment = "Dot matches any one character, without exception (equivalent flag: PCRE2_DOTALL)" },
 	{ 0 },
