@@ -1344,7 +1344,7 @@ static int get_modes_from_arm_aeabi_vendor_data(const char *data, ut32 size, boo
 			break;
 		}
 		ut32 subsubsection_size = rz_read_ble32(data + 1, big_endian);
-		if (subsubsection_size > size) {
+		if (subsubsection_size < 5 || subsubsection_size > size) {
 			RZ_LOG_WARN("ARM aeabi: sub-subsection size does not fit in subsection\n");
 			break;
 		}
@@ -1386,7 +1386,7 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 		free(buf);
 		return modes;
 	}
-	const char *buf_end = buf + section->size + 1;
+	const char *buf_end = buf + section->size;
 
 	// The current format-version is just 'A'.
 	if (buf[0] != 'A') {
@@ -1397,9 +1397,9 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 	bool big_endian = Elf_(rz_bin_elf_is_big_endian)(bin);
 
 	char *subsection_ptr = buf + 1;
-	while (buf_end > subsection_ptr + 4) {
+	while ((ut64)(buf_end - subsection_ptr) >= 4) {
 		const ut32 subsection_size = rz_read_ble32(subsection_ptr, big_endian);
-		if (subsection_size <= 4 || buf_end <= subsection_ptr + subsection_size) {
+		if (subsection_size <= 4 || subsection_size > (ut64)(buf_end - subsection_ptr)) {
 			RZ_LOG_WARN("ARM aeabi: subsection size\n");
 			break;
 		}
@@ -1407,7 +1407,7 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 
 		// We are only interested in public ("aeabi") attributes subsection
 		const char aeabi[] = "aeabi";
-		if (!rz_str_cmp(&subsection_ptr[i], aeabi, sizeof(aeabi))) {
+		if (subsection_size >= i + sizeof(aeabi) && !rz_str_cmp(&subsection_ptr[i], aeabi, sizeof(aeabi))) {
 			i += sizeof(aeabi);
 			modes |= get_modes_from_arm_aeabi_vendor_data(&subsection_ptr[i], subsection_size - i, big_endian);
 		}

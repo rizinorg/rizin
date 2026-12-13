@@ -225,6 +225,7 @@ struct Elf_(rz_bin_elf_obj_t) {
 	ut64 size;
 
 	bool big_endian;
+	bool is_gnu_debugdata;
 	int bits;
 	ut64 baddr;
 	ut64 boffset;
@@ -253,6 +254,7 @@ struct Elf_(rz_bin_elf_obj_t) {
 
 // elf.c
 RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options);
+RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_gnu_debugdata_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options);
 void Elf_(rz_bin_elf_free)(RZ_NULLABLE ELFOBJ *bin);
 ut64 Elf_(rz_bin_elf_p2v)(RZ_NONNULL ELFOBJ *bin, ut64 paddr);
 ut64 Elf_(rz_bin_elf_v2p)(RZ_NONNULL ELFOBJ *bin, ut64 vaddr);
