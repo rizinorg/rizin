@@ -1151,26 +1151,26 @@ RZ_API int rz_debug_step_cnum(RzDebug *dbg, int steps) {
 	return steps;
 }
 
-// static bool skip_current_instruction(RzDebug *dbg) {
-// 	ut8 buf[64];
-// 	RzAnalysisOp op = { 0 };
-// 	ut64 pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
+static bool skip_current_instruction(RzDebug *dbg) {
+	ut8 buf[64];
+	RzAnalysisOp op = { 0 };
+	ut64 pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
 
-// 	dbg->iob.read_at(dbg->iob.io, pc, buf, sizeof(buf));
+	dbg->iob.read_at(dbg->iob.io, pc, buf, sizeof(buf));
 
-// 	rz_analysis_op_init(&op);
-// 	rz_analysis_op(dbg->analysis, &op, pc, buf, sizeof(buf),
-// 		RZ_ANALYSIS_OP_MASK_BASIC);
+	rz_analysis_op_init(&op);
+	rz_analysis_op(dbg->analysis, &op, pc, buf, sizeof(buf),
+		RZ_ANALYSIS_OP_MASK_BASIC);
 
-// 	if (op.size <= 0) {
-// 		rz_analysis_op_fini(&op);
-// 		return false;
-// 	}
+	if (op.size <= 0) {
+		rz_analysis_op_fini(&op);
+		return false;
+	}
 
-// 	rz_debug_reg_set_by_role(dbg, RZ_REG_NAME_PC, pc + op.size);
-// 	rz_analysis_op_fini(&op);
-// 	return true;
-// }
+	rz_debug_reg_set_by_role(dbg, RZ_REG_NAME_PC, pc + op.size);
+	rz_analysis_op_fini(&op);
+	return true;
+}
 
 static int session_forward_to_breakpoint(RzDebug *dbg) {
 	bool has_bp = false;
