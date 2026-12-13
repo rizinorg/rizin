@@ -418,6 +418,7 @@ RzBinPlugin rz_bin_plugin_pe64 = {
 	.fields = &pe64_fields,
 	.libs = &pe_libs,
 	.relocs = &pe_relocs,
+	.create = &pe64_create,
 	.get_offset = &pe_get_offset,
 	.get_name = &pe_get_name,
 	.get_vaddr = &pe_get_vaddr,
