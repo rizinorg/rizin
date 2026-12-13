@@ -1647,6 +1647,14 @@ RZ_API bool rz_config_set_validator(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const c
 	return true;
 }
 
+/**
+ * \brief      Resets a variable back to its initial value.
+ *
+ * \param[in]  cfg        The RzConfig to use
+ * \param[in]  name       The name of the variable to reset
+ *
+ * \return     On success returns true, otherwise false.
+ */
 RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name) {
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
 	RzConfigEntry *entry = config_find_entry(cfg, name);
