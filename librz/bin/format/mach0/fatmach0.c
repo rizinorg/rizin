@@ -174,30 +174,3 @@ RZ_IPI RZ_OWN struct fatmach0_obj_t *fatmach0_from_buffer_new(RZ_NONNULL RZ_BORR
 	return bo;
 }
 
-/**
- * \brief Parses a copy of the \p size bytes at \p buf as a fat binary
- * \param buf Bytes of the fat binary, NULL fails
- * \param size Number of bytes at \p buf
- * \return The fat object, or NULL on failure
- */
-RZ_IPI RZ_OWN struct fatmach0_obj_t *fatmach0_from_bytes_new(RZ_NULLABLE RZ_BORROW const ut8 *buf, ut64 size) {
-	struct fatmach0_obj_t *bin = RZ_NEW0(struct fatmach0_obj_t);
-	if (!bin) {
-		return NULL;
-	}
-	if (!buf) {
-		fatmach0_free(bin);
-		return NULL;
-	}
-	bin->b = rz_buf_new_with_bytes(NULL, 0);
-	bin->size = size;
-	if (!bin->b || !rz_buf_set_bytes(bin->b, buf, size)) {
-		fatmach0_free(bin);
-		return NULL;
-	}
-	if (!bin_fatmach0_init(bin)) {
-		fatmach0_free(bin);
-		return NULL;
-	}
-	return bin;
-}

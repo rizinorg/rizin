@@ -887,14 +887,6 @@ int vle_init(vle_handle *handle, const ut8 *buffer, const ut32 size) {
 	return 0;
 }
 
-int vle_option(vle_handle *handle, ut32 option) {
-	if (!handle) {
-		return 1;
-	}
-	handle->options |= option;
-	return 0;
-}
-
 vle_t *vle_next(vle_handle *handle) {
 	vle_t *op = NULL;
 	if (!handle || handle->pos + handle->inc >= handle->end) {

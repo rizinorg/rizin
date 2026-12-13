@@ -172,16 +172,6 @@ RZ_IPI void rz_core_print_hexdump(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL
 	free(string);
 }
 
-RZ_IPI void rz_core_print_jsondump(RZ_NONNULL RzCore *core, RZ_NONNULL const ut8 *buf, int len, int wordsize) {
-	char *string = rz_print_jsondump_str(core->print, buf, len, wordsize);
-	if (!string) {
-		RZ_LOG_ERROR("fail to print json hexdump\n");
-		return;
-	}
-	rz_cons_print(core->cons, string);
-	free(string);
-}
-
 RZ_IPI void rz_core_print_hexdiff(RZ_NONNULL RzCore *core, ut64 aa, RZ_NONNULL const ut8 *_a, ut64 ba, RZ_NONNULL const ut8 *_b, int len, int scndcol) {
 	char *string = rz_print_hexdiff_str(core->print, aa, _a, ba, _b, len, scndcol);
 	if (!string) {
@@ -217,17 +207,6 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_diff_str(RZ_NONNULL RzCore *core, ut64
 	free(a);
 	free(b);
 	return pstr;
-}
-
-RZ_IPI bool rz_core_print_hexdump_diff(RZ_NONNULL RzCore *core, ut64 aa, ut64 ba, ut64 len) {
-	char *string = rz_core_print_hexdump_diff_str(core, aa, ba, len);
-	if (!string) {
-		RZ_LOG_ERROR("fail to print hexdump diff between 0x%" PFMT64x " and 0x%" PFMT64x "\n", aa, ba);
-		return false;
-	}
-	rz_cons_print(core->cons, string);
-	free(string);
-	return true;
 }
 
 static inline st8 format_type_to_base(const RzCorePrintFormatType format, const ut8 n) {

@@ -93,7 +93,6 @@ static const BinC166IntTable c166_int_table[] = {
 	// 112 - 126
 	// 0x0001C0 – 0x0001F8  USER TRAPS
 };
-const ut8 c166_int_table_count = RZ_ARRAY_SIZE(c166_int_table);
 
 bool create_isr_sym(RzPVector /*<RzBinSymbol *>*/ *isr_table, char *sym_name, const ut64 addr) {
 	RzBinSymbol *ptr = RZ_NEW0(RzBinSymbol);

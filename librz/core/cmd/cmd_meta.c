@@ -579,7 +579,3 @@ RZ_IPI RzCmdStatus rz_meta_type_remove_all_handler(RzCore *core, int argc, const
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_meta_type_editor_handler(RzCore *core, int argc, const char **argv) {
-	rz_core_meta_editor(core, RZ_META_TYPE_VARTYPE, core->offset);
-	return RZ_CMD_STATUS_OK;
-}

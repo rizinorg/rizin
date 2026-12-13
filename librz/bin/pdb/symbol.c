@@ -121,23 +121,6 @@ err:
 	return false;
 }
 
-RZ_IPI PDBSymbol *PDBSymbolTable_symbol_by_index(PDBSymbolTable *symbol_table, PDBSymbolIndex index) {
-	PDBSymbolIter iter = { 0 };
-	PDBSymbol *symbol = NULL;
-	map_err(PDBSymbolTable_iter(symbol_table, &iter));
-	map_err(PDBSymbolIter_seek(&iter, index));
-	symbol = RZ_NEW0(PDBSymbol);
-	map_err(symbol);
-	map_err(PDBSymbolIter_next(&iter, symbol));
-
-	rz_buf_free(iter.b);
-	return symbol;
-err:
-	rz_buf_free(iter.b);
-	free(symbol);
-	return NULL;
-}
-
 RZ_IPI bool PDBSymbolIter_next(PDBSymbolIter *iter, PDBSymbol *symbol) {
 	if (!iter) {
 		return false;
@@ -180,14 +163,6 @@ RZ_IPI bool PDBSymbolIter_next(PDBSymbolIter *iter, PDBSymbol *symbol) {
 	}
 err:
 	rz_buf_free(b);
-	return false;
-}
-
-RZ_IPI bool PDBSymbolIter_seek(PDBSymbolIter *iter, PDBSymbolIndex index) {
-	map_err(iter);
-	rz_buf_seek(iter->b, index, RZ_BUF_SET);
-	return true;
-err:
 	return false;
 }
 

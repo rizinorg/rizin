@@ -1098,16 +1098,6 @@ RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_unsigned_new(const ut64 u6
 	return detail;
 }
 
-RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_signed_new(const st64 s64) {
-	RzSearchHitDetail *detail = RZ_NEW0(RzSearchHitDetail);
-	if (!detail) {
-		return NULL;
-	}
-	detail->type = RZ_SEARCH_HIT_DETAIL_SIGNED;
-	detail->s64 = s64;
-	return detail;
-}
-
 RZ_IPI RZ_OWN RzSearchHitDetail *rz_search_hit_detail_double_new(const double f64) {
 	RzSearchHitDetail *detail = RZ_NEW0(RzSearchHitDetail);
 	if (!detail) {

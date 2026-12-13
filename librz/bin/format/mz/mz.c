@@ -355,30 +355,6 @@ static bool rz_bin_mz_init(struct rz_bin_mz_obj_t *bin) {
 	return true;
 }
 
-struct rz_bin_mz_obj_t *rz_bin_mz_new(const char *file) {
-	struct rz_bin_mz_obj_t *bin = RZ_NEW0(struct rz_bin_mz_obj_t);
-	if (!bin) {
-		return NULL;
-	}
-	bin->file = file;
-	size_t binsz;
-	ut8 *buf = (ut8 *)rz_file_slurp(file, &binsz);
-	bin->size = binsz;
-	if (!buf) {
-		return rz_bin_mz_free(bin);
-	}
-	bin->b = rz_buf_new_with_bytes(NULL, 0);
-	if (!rz_buf_set_bytes(bin->b, buf, bin->size)) {
-		free((void *)buf);
-		return rz_bin_mz_free(bin);
-	}
-	free((void *)buf);
-	if (!rz_bin_mz_init(bin)) {
-		return rz_bin_mz_free(bin);
-	}
-	return bin;
-}
-
 struct rz_bin_mz_obj_t *rz_bin_mz_new_buf(RzBuffer *buf) {
 	struct rz_bin_mz_obj_t *bin = RZ_NEW0(struct rz_bin_mz_obj_t);
 	if (!bin) {

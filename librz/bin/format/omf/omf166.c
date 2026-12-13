@@ -230,35 +230,6 @@ bool is_valid_omf166_type(ut8 type) {
 	return false;
 }
 
-bool rz_bin_checksum_omf166_ok(const ut8 *buf, size_t buf_size) {
-	ut8 checksum = 0;
-
-	if (buf_size < 3) {
-		RZ_LOG_ERROR("Invalid record (too short)\n");
-		return false;
-	}
-	ut16 size = rz_read_le16(buf + 1);
-	if (buf_size < size + 3) {
-		RZ_LOG_ERROR("Invalid record (too short)\n");
-		return false;
-	}
-	// Some compiler set checksum to 0
-	if (!buf[size + 2]) {
-		return true;
-	}
-	size += 3;
-	for (; size; size--) {
-		if (buf_size < size) {
-			RZ_LOG_ERROR("Invalid record (too short)\n");
-			return false;
-		}
-		checksum += buf[size - 1];
-	}
-	if (checksum)
-		RZ_LOG_ERROR("Invalid record checksum\n");
-	return !checksum ? true : false;
-}
-
 static int load_omf166_global_sym_record(const rz_bin_omf166_obj *obj, const OMF_record *record, const ut8 *buf, const size_t buf_size) {
 	OMF_symbol *sym = NULL;
 	size_t ct = 3;

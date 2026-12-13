@@ -7,7 +7,6 @@
 
 extern const char *rsp_gp_reg_soft_names[];
 extern const char *rsp_c0_reg_soft_names[];
-extern const char *rsp_gp_reg_names[];
 extern const char *rsp_c0_reg_names[];
 extern const char *rsp_c2_creg_names[];
 extern const char *rsp_c2_accu_names[];

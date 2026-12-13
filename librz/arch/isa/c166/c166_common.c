@@ -68,18 +68,6 @@ const char *const c166_extx_names[] = {
 	"extpr"
 };
 
-const char *c166_get_word_reg_name(const ut8 rb_index) {
-	if (rb_index < 0 || rb_index >= 16) {
-		return NULL;
-	}
-	const ut16 rw_index = rb_index >> 1;
-	return c166_rw[rw_index];
-}
-
-ut8 c166_get_byte_offset(const ut8 rb_index) {
-	return (rb_index & 1) << 3;
-}
-
 bool check_unused_opcode(const ut8 opcode) {
 	switch (opcode) {
 	case 0x3b:

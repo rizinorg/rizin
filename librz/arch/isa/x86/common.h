@@ -151,7 +151,6 @@ RZ_IPI ILPureEffectPair x86_il_st_pop_with_val();
 
 #define x86_il_st_push(val, val_format) x86_il_st_push_ctx(val, val_format, ctx)
 
-RZ_IPI RzILOpPure *x86_il_get_fpu_flag(X86FPUFlags flag);
 RZ_IPI RzILOpEffect *x86_il_set_fpu_flag(X86FPUFlags flag, RZ_OWN RZ_NONNULL RzILOpBool *value);
 
 RZ_IPI RzILOpPure *x86_il_fpu_get_rmode();

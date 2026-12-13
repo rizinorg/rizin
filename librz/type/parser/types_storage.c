@@ -645,35 +645,6 @@ RZ_OWN ParserTypePair *c_parser_new_typedef_naked_type(CParserState *state, RZ_N
 }
 
 /**
- * \brief Creates new type alias forward definition
- *
- * \param state The parser state
- * \param name Name of the typedef C type to create
- */
-RZ_OWN ParserTypePair *c_parser_new_typedef_forward_definition(CParserState *state, RZ_NONNULL const char *name) {
-	rz_return_val_if_fail(state && name, NULL);
-
-	if (c_parser_base_type_exists(state, name)) {
-		// We don't create the typedef if it exists already in the parser
-		// state with the same name
-		return NULL;
-	}
-
-	if (c_parser_base_type_is_forward_definition(state, name)) {
-		// We don't create the typedef if it exists already in the forward
-		// definitions table with the same name
-		return NULL;
-	}
-
-	ParserTypePair *tpair = c_parser_new_typedef_naked_type(state, name);
-	if (!tpair) {
-		return NULL;
-	}
-
-	return tpair;
-}
-
-/**
  * \brief Creates new type alias based on the name
  *
  * \param state The parser state
@@ -856,46 +827,6 @@ bool c_parser_new_callable_argument(CParserState *state, RZ_NONNULL RzCallable *
 }
 
 // Helpers to wrap the ParserTypePair into the pointer or the array complex types
-
-RZ_OWN ParserTypePair *c_parser_type_wrap_to_pointer(CParserState *state, ParserTypePair *tpair, bool is_const) {
-	rz_return_val_if_fail(state && tpair, NULL);
-	RzType *type = RZ_NEW0(RzType);
-	type->kind = RZ_TYPE_KIND_POINTER;
-	type->pointer.is_const = is_const;
-	type->pointer.type = tpair->type;
-	ParserTypePair *newtpair = RZ_NEW0(ParserTypePair);
-	newtpair->btype = tpair->btype;
-	newtpair->type = type;
-	return newtpair;
-}
-
-RZ_OWN ParserTypePair *c_parser_type_wrap_to_array(CParserState *state, ParserTypePair *tpair, size_t size) {
-	rz_return_val_if_fail(state && tpair, NULL);
-	RzType *type = RZ_NEW0(RzType);
-	type->kind = RZ_TYPE_KIND_ARRAY;
-	type->array.count = size;
-	type->array.type = tpair->type;
-	ParserTypePair *newtpair = RZ_NEW0(ParserTypePair);
-	newtpair->btype = tpair->btype;
-	newtpair->type = type;
-	return newtpair;
-}
-
-bool c_parser_pointer_set_subtype(CParserState *state, RZ_BORROW ParserTypePair *tpair, RZ_OWN ParserTypePair *subpair) {
-	rz_return_val_if_fail(state && tpair, false);
-	rz_return_val_if_fail(tpair->type->kind == RZ_TYPE_KIND_POINTER, false);
-	tpair->type->pointer.type = subpair->type;
-	tpair->btype = subpair->btype;
-	return true;
-}
-
-bool c_parser_array_set_subtype(CParserState *state, RZ_BORROW ParserTypePair *tpair, RZ_OWN ParserTypePair *subpair) {
-	rz_return_val_if_fail(state && tpair, false);
-	rz_return_val_if_fail(tpair->type->kind == RZ_TYPE_KIND_ARRAY, false);
-	tpair->type->array.type = subpair->type;
-	tpair->btype = subpair->btype;
-	return true;
-}
 
 RZ_OWN char *c_parser_new_anonymous_structure_name(CParserState *state) {
 	char *name = rz_str_newf("anonymous struct %zu", state->anon.structs);

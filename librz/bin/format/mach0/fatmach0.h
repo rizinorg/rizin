@@ -26,7 +26,6 @@ struct fatmach0_arch_t {
 RZ_IPI RZ_OWN struct fatmach0_arch_t *fatmach0_extract(RZ_NULLABLE RZ_BORROW struct fatmach0_obj_t *bin, int idx, RZ_NULLABLE RZ_OUT int *narch);
 RZ_IPI void fatmach0_free(RZ_NULLABLE RZ_OWN struct fatmach0_obj_t *bin);
 RZ_IPI RZ_OWN struct fatmach0_obj_t *fatmach0_new(RZ_NONNULL RZ_BORROW const char *file);
-RZ_IPI RZ_OWN struct fatmach0_obj_t *fatmach0_from_bytes_new(RZ_NULLABLE RZ_BORROW const ut8 *buf, ut64 size);
 RZ_IPI RZ_OWN struct fatmach0_obj_t *fatmach0_from_buffer_new(RZ_NONNULL RZ_BORROW RzBuffer *b);
 
 #endif /* FATMACH0_H */

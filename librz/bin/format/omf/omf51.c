@@ -321,53 +321,6 @@ static int load_omf_blkdef(const rz_bin_omf51_obj *obj, const ut8 *buf, const si
 	return true;
 }
 
-RZ_UNUSED static int load_88_data(const rz_bin_omf51_obj *obj, const ut8 *buf, const OMF_record *record, ut64 global_ct, const size_t buf_size) {
-#ifdef RZ_DEBUG
-	RZ_LOG_DEBUG("load_omf: 0x88        [%05d] (%5" PFMT64u ") [0x%08" PFMT64x "] 0x%02x (%" PFMTSZu ")\n",
-		record->size, global_ct, global_ct, record->type, buf_size);
-#endif
-
-	if (!(obj && obj->symbols_vec)) {
-		return false;
-	}
-
-	size_t ct = 3;
-	while (ct < record->size) {
-		OMF_symbol *sym = RZ_NEW0(OMF_symbol);
-		if (!sym) {
-			return false;
-		}
-		sym->rec_type = record->type;
-
-		const ut8 unk1 = rz_read_le8_offset(buf, &ct);
-		const ut16 unk2 = rz_read_le16_offset(buf, &ct);
-		const ut32 addr = rz_read_le32_offset(buf, &ct);
-		const ut16 unk3 = rz_read_le16_offset(buf, &ct);
-		const ut16 unk4 = rz_read_le16_offset(buf, &ct);
-		(void)unk1;
-		(void)unk2;
-		(void)unk3;
-		(void)unk4;
-
-		const ut8 n = rz_read_le8_offset(buf, &ct);
-		sym->n = n;
-		if (ct + sym->n + 1 > buf_size) {
-			RZ_LOG_ERROR("Invalid sym record (overflow)\n");
-			RZ_FREE(sym);
-			continue;
-		}
-		rz_mem_copy(sym->name, MAX_NAME_LEN, buf + ct, sym->n);
-#ifdef RZ_DEBUG
-		RZ_LOG_DEBUG("unk1: %d, unk2: %d, unk3: 0x%04x, unk4: 0x%04x, addr: 0x%06x, n: %d, `%s`\n",
-			unk1, unk2, unk3, unk4, addr, n, sym->name);
-#endif
-		ct += sym->n;
-		sym->offset = addr;
-		rz_pvector_push(obj->symbols_vec, sym);
-	}
-	return true;
-}
-
 char *reg_type_name(const ut8 type) {
 	switch (type) {
 	case 0x00:
