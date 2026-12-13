@@ -554,6 +554,9 @@ quit:
 	return hits;
 }
 
+/// Instructions decoded to resynchronize at the start of a window (linear mode), as a multiple of the max instruction size.
+#define ASM_SEARCH_WARMUP_INSNS 16
+
 typedef struct {
 	RzAsm *rasm; ///< Private disassembler, rz_asm_set_pc() mutates it.
 	RzRegexMulti *regex; ///< Private clone of the compiled pattern (JIT state is per thread).
@@ -562,6 +565,8 @@ typedef struct {
 typedef struct {
 	RzThreadQueue /*<AsmSearchWorker *>*/ *workers; ///< Idle workers. Popping waits until one is returned.
 	bool linear; ///< Decode instruction by instruction instead of at every aligned offset.
+	ut64 warmup; ///< Linear mode: bytes at the start of a window that are decoded only to resynchronize.
+	RzList /*<ut64 *>*/ *map_starts; ///< Start of every searched map. Decoding there is always in sync.
 } AsmSearchCtx;
 
 static void asm_search_worker_free(AsmSearchWorker *w) {
@@ -614,7 +619,19 @@ static void asm_search_ctx_free(void *user) {
 		return;
 	}
 	rz_th_queue_free(ctx->workers);
+	rz_list_free(ctx->map_starts);
 	free(ctx);
+}
+
+static bool asm_search_is_map_start(const AsmSearchCtx *ctx, ut64 address) {
+	RzListIter *it;
+	ut64 *start;
+	rz_list_foreach (ctx->map_starts, it, start) {
+		if (*start == address) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool asm_search_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
@@ -629,6 +646,10 @@ static bool asm_search_find(RzSearchFindOpt *fopts, void *user, ut64 address, co
 	AsmSearchWorker *w = (AsmSearchWorker *)data;
 	const ut64 align = RZ_MAX(1, rz_search_find_opt_get_alignment(fopts));
 	bool ok = true;
+	// A window can start in the middle of an instruction. In linear mode the decoder needs a few
+	// instructions to resynchronize, so hits in that prefix are left to the previous window,
+	// which decodes through the boundary (the windows overlap). Only a map start is trusted.
+	const ut64 skip = (ctx->linear && !asm_search_is_map_start(ctx, address)) ? ctx->warmup : 0;
 
 	// Start at the first aligned address.
 	ut64 i = (align - (address % align)) % align;
@@ -639,7 +660,7 @@ static bool asm_search_find(RzSearchFindOpt *fopts, void *user, ut64 address, co
 		const char *text = len > 0 ? rz_asm_op_get_asm(&op) : NULL;
 		if (RZ_STR_ISNOTEMPTY(text)) {
 			RzPVector *matches = rz_regex_match_all_multi(w->regex, (const ut8 *)text, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
-			bool matched = matches && !rz_pvector_empty(matches);
+			bool matched = i >= skip && matches && !rz_pvector_empty(matches);
 			rz_pvector_free(matches);
 			if (matched) {
 				RzSearchHit *hit = rz_search_hit_new("asm", address + i, len, rz_search_hit_detail_string_new(text));
@@ -712,7 +733,11 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_asm(RZ_NONNULL RzCore *
 	if (max_op < 1) {
 		max_op = 16;
 	}
-	if (!rz_search_opt_set_chunk_size(user_opts, max_op)) {
+	const bool linear = RZ_STR_EQ(rz_config_get(core->config, "search.asm.offset"), "linear");
+	// Linear: the overlap holds the warm-up of the next window plus as much again,
+	// so the previous window never decodes a truncated instruction inside the warm-up.
+	const ut64 warmup = (ut64)max_op * ASM_SEARCH_WARMUP_INSNS;
+	if (!rz_search_opt_set_chunk_size(user_opts, linear ? warmup * 2 : (ut64)max_op)) {
 		RZ_LOG_ERROR("search: Failed to update chunk size in the search options.\n");
 		goto quit;
 	}
@@ -721,7 +746,22 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_asm(RZ_NONNULL RzCore *
 	if (!ctx) {
 		goto quit;
 	}
-	ctx->linear = RZ_STR_EQ(rz_config_get(core->config, "search.asm.offset"), "linear");
+	ctx->linear = linear;
+	ctx->warmup = warmup;
+	ctx->map_starts = rz_list_newf(free);
+	if (!ctx->map_starts) {
+		goto quit;
+	}
+	RzListIter *mit;
+	RzIOMap *map;
+	rz_list_foreach (boundaries, mit, map) {
+		ut64 *start = RZ_NEW(ut64);
+		if (!start) {
+			goto quit;
+		}
+		*start = map->itv.addr;
+		rz_list_append(ctx->map_starts, start);
+	}
 	ctx->workers = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, (RzListFree)asm_search_worker_free);
 	if (!ctx->workers) {
 		goto quit;
