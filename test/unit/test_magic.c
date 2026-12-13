@@ -136,11 +136,69 @@ static bool test_magic_qdate_out_of_range(void) {
 	mu_end;
 }
 
+static bool test_magic_udate_endian_and_local(void) {
+	// Timestamp 0x00015181 (86401 = 1970-01-02 00:00:01 UTC):
+	// big-endian bytes differ from little-endian (0x81510100), so ubedate/ubeldate
+	// must byte-swap on LE hosts and uledate/uleldate on BE hosts.
+	// Set a non-UTC timezone so local-time formatting differs from UTC even on UTC CI runners.
+	char *orig_tz = rz_sys_getenv("TZ");
+	rz_sys_setenv("TZ", "UTC-5");
+#if __WINDOWS__
+	_tzset();
+#else
+	tzset();
+#endif
+
+	const ut8 be_ts[4] = { 0x00, 0x01, 0x51, 0x81 };
+	const ut8 le_ts[4] = { 0x81, 0x51, 0x01, 0x00 };
+	const uint32_t host_ts = 0x00015181;
+	time_t t = 0x00015181;
+	char expect_local[64] = { 0 };
+	mu_assert_notnull(rz_ctime_r(&t, expect_local), "rz_ctime_r");
+	expect_local[strcspn(expect_local, "\n")] = '\0';
+	mu_assert_null(strstr(expect_local, "00:00:01"), "local time differs from UTC");
+
+	char *res = load_and_match_buf("0\tubedate\t=86401\tUBEDATE %s\n", be_ts, sizeof(be_ts));
+	mu_assert_notnull(res, "ubedate matches big-endian timestamp 86401");
+	mu_assert_strcontains(res, "Jan  2 00:00:01 1970", "ubedate formats UTC timestamp 86401");
+	free(res);
+
+	res = load_and_match_buf("0\tuledate\t=86401\tULEDATE %s\n", le_ts, sizeof(le_ts));
+	mu_assert_notnull(res, "uledate matches little-endian timestamp 86401");
+	mu_assert_strcontains(res, "Jan  2 00:00:01 1970", "uledate formats UTC timestamp 86401");
+	free(res);
+
+	res = load_and_match_buf("0\tubeldate\t=86401\tUBELDATE %s\n", be_ts, sizeof(be_ts));
+	mu_assert_notnull(res, "ubeldate matches big-endian timestamp 86401");
+	mu_assert_strcontains(res, expect_local, "ubeldate formats local timestamp 86401");
+	free(res);
+
+	res = load_and_match_buf("0\tuleldate\t=86401\tULELDATE %s\n", le_ts, sizeof(le_ts));
+	mu_assert_notnull(res, "uleldate matches little-endian timestamp 86401");
+	mu_assert_strcontains(res, expect_local, "uleldate formats local timestamp 86401");
+	free(res);
+
+	res = load_and_match_buf("0\tuldate\t=86401\tULDATE %s\n", (const ut8 *)&host_ts, sizeof(host_ts));
+	mu_assert_notnull(res, "uldate matches host-endian timestamp 86401");
+	mu_assert_strcontains(res, expect_local, "uldate formats local timestamp 86401");
+	free(res);
+
+	rz_sys_setenv("TZ", orig_tz);
+	free(orig_tz);
+#if __WINDOWS__
+	_tzset();
+#else
+	tzset();
+#endif
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_magic_load_no_trailing_newline);
 	mu_run_test(test_magic_load_long_line);
 	mu_run_test(test_magic_search_bounds_and_not);
 	mu_run_test(test_magic_qdate_out_of_range);
+	mu_run_test(test_magic_udate_endian_and_local);
 	return tests_passed != tests_run;
 }
 
