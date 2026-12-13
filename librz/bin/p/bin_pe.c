@@ -6,35 +6,7 @@
 #include "bin_pe.inc"
 
 static bool pe_check_buffer(RzBuffer *b) {
-	ut64 length = rz_buf_size(b);
-	if (length <= 0x3d) {
-		return false;
-	}
-
-	ut16 idx;
-	if (!rz_buf_read_le16_at(b, 0x3c, &idx)) {
-		return false;
-	}
-
-	if (idx + 26 < length) {
-		/* Here PE signature for usual PE files
-		 * and PL signature for Phar Lap TNT DOS extender 32bit executables
-		 */
-		ut8 buf[2];
-		rz_buf_read_at(b, 0, buf, sizeof(buf));
-		if (!memcmp(buf, "MZ", 2)) {
-			rz_buf_read_at(b, idx, buf, sizeof(buf));
-			// TODO: Add one more indicator, to prevent false positives
-			if (!memcmp(buf, "PL", 2)) {
-				return true;
-			}
-			if (!memcmp(buf, "PE", 2)) {
-				rz_buf_read_at(b, idx + 0x18, buf, sizeof(buf));
-				return !memcmp(buf, "\x0b\x01", 2);
-			}
-		}
-	}
-	return false;
+	return pe_check_buffer_magic(b, PE_IMAGE_FILE_TYPE_PE32, true);
 }
 
 /* inspired in http://www.phreedom.org/solar/code/tinype/tiny.97/tiny.asm */
@@ -118,7 +90,7 @@ static char *pe_signature(RzBinFile *bf, bool json) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 
 	RzStructuredData *pe_cms = rz_pkcs7_cms_to_structure(bin->cms);
 	if (!pe_cms) {
@@ -145,7 +117,7 @@ static RzPVector /*<RzBinField *>*/ *pe_fields(RzBinFile *bf) {
 #define ROWL(buf, nam, siz, val, fmt) \
 	rz_pvector_push(ret, rz_bin_field_new(addr, addr, siz, nam, rz_strf(buf, "0x%08x", val), fmt, false));
 
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 	ut64 addr = bin->rich_header_offset ? bin->rich_header_offset : 128;
 
 	char tmpbuf[32];
@@ -241,7 +213,7 @@ static RzPVector /*<RzBinField *>*/ *pe_fields(RzBinFile *bf) {
 	int i;
 	ut64 tmp = addr;
 	for (i = 0; i < PE_IMAGE_DIRECTORY_ENTRIES - 1; i++) {
-		if (bin->nt_headers->optional_header.DataDirectory[i].Size > 0) {
+		if (bin->nt_headers->optional_header.DataDirectory[i].VirtualAddress || bin->nt_headers->optional_header.DataDirectory[i].Size) {
 			addr = tmp + i * 8;
 			switch (i) {
 			case PE_IMAGE_DIRECTORY_ENTRY_EXPORT:
@@ -359,7 +331,7 @@ static RzPVector /*<RzBinField *>*/ *pe_fields(RzBinFile *bf) {
 static RzStructuredData *pe_structure(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 	if (!bin) {
 		return NULL;
 	}
@@ -455,7 +427,8 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 	}
 
 	for (size_t i = 0; i < PE_IMAGE_DIRECTORY_ENTRIES - 1; i++) {
-		if (bin->nt_headers->optional_header.DataDirectory[i].Size < 1) {
+		if (!bin->nt_headers->optional_header.DataDirectory[i].VirtualAddress && !bin->nt_headers->optional_header.DataDirectory[i].Size) {
+			// the directory is not in the file
 			continue;
 		}
 

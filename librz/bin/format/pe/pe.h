@@ -10,10 +10,8 @@
 #include "pe_specs.h"
 #include "dotnet.h"
 
-#ifndef _INCLUDE_RZ_BIN_PE_H_
-#define _INCLUDE_RZ_BIN_PE_H_
-
-#define PE_READ_STRUCT_FIELD(var, struct_type, field, size) var->field = rz_read_le##size(buf + offsetof(struct_type, field))
+#ifndef PE_H
+#define PE_H
 
 #define RZ_BIN_PE_SCN_IS_SHAREABLE(x)  x &PE_IMAGE_SCN_MEM_SHARED
 #define RZ_BIN_PE_SCN_IS_EXECUTABLE(x) x &PE_IMAGE_SCN_MEM_EXECUTE
@@ -71,27 +69,27 @@
 
 // For the following relocation structs,
 // See: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-reloc-section-image-only
-typedef struct rz_bin_pe_reloc_block_t {
+typedef struct pe_reloc_block_t {
 	ut32 page_rva; ///< RVA of the block
 	ut32 block_size; ///< Size of the block
-} RzBinPeRelocBlock;
+} PeRelocBlock;
 
 // encoding is 12 bits for type and 4 bits for offset.
 #define PE_RELOC_ENT_TYPE(val)   ((val) >> 12)
 #define PE_RELOC_ENT_OFFSET(val) ((val) & 0xfff)
 
-typedef struct rz_bin_pe_reloc_ent_t {
+typedef struct pe_reloc_ent_t {
 	ut16 raw_val; ///< Type + Offset of the relocation entry
 	ut32 page_rva; ///< RVA of the block to which the relocation entry belongs
-} RzBinPeRelocEnt;
+} PeRelocEnt;
 
-struct rz_bin_pe_addr_t {
+struct pe_addr_t {
 	ut64 vaddr;
 	ut64 paddr;
 	ut64 haddr;
 };
 
-struct rz_bin_pe_section_t {
+struct pe_section_t {
 	ut8 name[PE_IMAGE_SIZEOF_SHORT_NAME * 3];
 	ut64 size;
 	ut64 vsize;
@@ -102,7 +100,7 @@ struct rz_bin_pe_section_t {
 	int last;
 };
 
-struct rz_bin_pe_import_t {
+struct pe_import_t {
 	ut8 name[PE_NAME_LENGTH + 1];
 	ut8 libname[PE_NAME_LENGTH + 1];
 	ut64 vaddr;
@@ -112,7 +110,7 @@ struct rz_bin_pe_import_t {
 	int last;
 };
 
-struct rz_bin_pe_export_t {
+struct pe_export_t {
 	ut8 name[PE_NAME_LENGTH + 1];
 	ut8 libname[PE_NAME_LENGTH + 1];
 	ut8 forwarder[PE_NAME_LENGTH + 1];
@@ -122,7 +120,7 @@ struct rz_bin_pe_export_t {
 	int last;
 };
 
-struct rz_bin_pe_string_t {
+struct pe_string_t {
 	char string[PE_STRING_LENGTH];
 	ut64 vaddr;
 	ut64 paddr;
@@ -137,7 +135,7 @@ typedef struct _PE_RESOURCE {
 	char *language;
 	char *name;
 	Pe_image_resource_data_entry *data;
-} rz_pe_resource;
+} PeResource;
 
 #define GUIDSTR_LEN       41
 #define DBG_FILE_NAME_LEN 255
@@ -147,10 +145,58 @@ typedef struct SDebugInfo {
 	char file_name[DBG_FILE_NAME_LEN];
 } SDebugInfo;
 
+/**
+ * \brief A resource embedded in the CLR resources directory
+ */
+typedef struct {
+	char *name;
+	ut64 paddr; ///< offset of the data, after its length
+	ut64 vaddr;
+	ut32 size;
+	bool is_public;
+} PeClrResource;
+
+/**
+ * \brief A string of the \#US heap of the .NET metadata
+ */
+typedef struct {
+	char *string; ///< in UTF-8
+	ut64 paddr;
+	ut64 vaddr;
+	ut32 size; ///< bytes of the UTF-16LE string
+	ut32 length; ///< characters of the UTF-16LE string
+} PeClrString;
+
+/**
+ * \brief A scope of the __C_specific_handler of the x64 exception data; the addresses are RVAs
+ */
+typedef struct {
+	ut64 source; ///< start of the function
+	ut64 from; ///< start of the protected code
+	ut64 to; ///< end of the protected code
+	ut64 handler; ///< the handler, or the __finally block
+	ut64 filter; ///< the filter of the handler, valid when has_filter
+	bool has_filter;
+} PeException;
+
+/**
+ * \brief Copies a name into a name of an import or an export
+ * \param dst The name to fill, PE_NAME_LENGTH + 1 bytes
+ * \param src The name to copy, which can miss its terminator
+ * \param src_size The size of src: the bytes after it are never read
+ *
+ * The name is truncated after PE_NAME_LENGTH bytes.
+ */
+static inline void pe_copy_name(RZ_NONNULL RZ_OUT ut8 *dst, RZ_NONNULL const char *src, size_t src_size) {
+	size_t length = rz_str_nlen(src, RZ_MIN(src_size, PE_NAME_LENGTH));
+	memcpy(dst, src, length);
+	dst[length] = '\0';
+}
+
 #endif
 
-#define RzBinPEObj struct PE_(rz_bin_pe_obj_t)
-struct PE_(rz_bin_pe_obj_t) {
+#define PeObj struct PE_(obj_t)
+struct PE_(obj_t) {
 	// these pointers contain a copy of the headers and sections!
 	PE_(image_dos_header) * dos_header;
 	PE_(image_nt_headers) * nt_headers;
@@ -158,16 +204,14 @@ struct PE_(rz_bin_pe_obj_t) {
 	PE_(image_data_directory) * data_directory; // not free this just pointer into nt_headers
 	PE_(image_section_header) * section_header;
 	PE_(image_export_directory) * export_directory;
-	PE_(image_import_directory) * import_directory;
 	PE_(image_tls_directory) * tls_directory;
 	Pe_image_resource_directory *resource_directory;
-	PE_(image_delay_import_directory) * delay_import_directory;
 	Pe_image_security_directory *security_directory;
 
 	Pe_image_clr *clr; // dotnet information
 
 	/* store the section information for future use */
-	struct rz_bin_pe_section_t *sections;
+	struct pe_section_t *sections;
 
 	// these values define the real offset into the untouched binary
 	ut64 rich_header_offset;
@@ -178,16 +222,15 @@ struct PE_(rz_bin_pe_obj_t) {
 	ut64 resource_directory_offset;
 	ut64 delay_import_directory_offset;
 
-	int import_directory_size;
+	ut64 import_directory_size; ///< bytes of the import descriptors, up to the end of the file
 	ut64 size;
 	int num_sections;
 	bool verbose;
-	int big_endian;
+	bool big_endian;
 	RzList /*<Pe_image_rich_entry *>*/ *rich_entries;
-	RzList /*<rz_pe_resource *>*/ *resources;
-	RzVector /*<RzBinPeRelocEnt>*/ *relocs;
+	RzList /*<PeResource *>*/ *resources;
+	RzVector /*<PeRelocEnt>*/ *relocs;
 	const char *file;
-	RzBuffer *b;
 	Sdb *kv;
 	RzCMS *cms;
 	RzSpcIndirectDataContent *spcinfo;
@@ -195,97 +238,119 @@ struct PE_(rz_bin_pe_obj_t) {
 	bool is_authhash_valid;
 	bool is_signed;
 	RzHash *hash;
+
+	// decoded at load by PE_(bin_pe_new_buf)
+	struct pe_addr_t *entrypoint; ///< NULL when the file has none
+	struct pe_addr_t *main_addr; ///< NULL when main was not found
+	struct pe_import_t *imports; ///< ended by an entry whose last is set, NULL when none
+	struct pe_export_t *exports; ///< ended by an entry whose last is set, NULL when none
+	RzPVector /*<char *>*/ *libs; ///< names of the imported libraries, in lowercase
+	SDebugInfo *debug_info; ///< CodeView information, NULL when none
+	ut32 actual_checksum; ///< checksum computed from the file
+	bool has_canary; ///< the load config has a security cookie
+	RzVector /*<PeClrResource>*/ *clr_resources;
+	RzVector /*<PeClrString>*/ *clr_strings;
+	RzVector /*<PeException>*/ *exceptions; ///< x64 exception data, only for PE32+
+	ut64 go_pclntab_paddr; ///< 0 when the file has no Go pclntab
+	ut64 go_pclntab_vaddr;
+	ut32 go_pclntab_size;
 };
 
-#define MAX_METADATA_STRING_LENGTH                                 256
-#define COFF_SYMBOL_SIZE                                           18
-#define PE_READ_STRUCT_FIELD(var, struct_type, field, size)        var->field = rz_read_le##size(buf + offsetof(struct_type, field))
-#define PE_READ_STRUCT_FIELD_L(buf, var, struct_type, field, size) var.field = rz_read_le##size(buf + offsetof(struct_type, field))
+#define COFF_SYMBOL_SIZE 18
 
 // pe_clr.c
-RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_pe_get_clr_symbols)(RzBinPEObj *bin);
-void PE_(rz_bin_pe_get_clr_resources)(RzBinPEObj *bin, RzPVector /*<RzBinResource *>*/ *out, size_t *index);
-void PE_(rz_bin_pe_get_clr_user_strings)(RzBinPEObj *bin, RzPVector /*<RzBinString *>*/ *out);
-ut64 PE_(rz_bin_pe_get_clr_methoddef_offset)(RzBinPEObj *bin, Pe_image_metadata_methoddef *methoddef);
-int PE_(bin_pe_init_clr)(RzBinPEObj *bin);
+RZ_IPI bool PE_(bin_pe_init_clr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI void PE_(bin_pe_init_clr_data)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(bin_pe_get_clr_symbols)(RZ_NONNULL const PeObj *bin);
+RZ_BORROW const RzVector /*<PeClrResource>*/ *PE_(bin_pe_get_clr_resources)(RZ_NONNULL const PeObj *bin);
+RZ_BORROW const RzVector /*<PeClrString>*/ *PE_(bin_pe_get_clr_user_strings)(RZ_NONNULL const PeObj *bin);
+ut64 PE_(bin_pe_get_clr_methoddef_offset)(RZ_NONNULL const PeObj *bin, RZ_NULLABLE const Pe_image_metadata_methoddef *methoddef);
 
 // pe_debug.c
-bool PE_(rz_bin_pe_get_debug_data)(RzBinPEObj *bin, SDebugInfo *res);
+RZ_IPI void PE_(bin_pe_init_debug_data)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_BORROW const SDebugInfo *PE_(bin_pe_get_debug_data)(RZ_NONNULL const PeObj *bin);
 
 // pe_exports.c
-int PE_(bin_pe_init_exports)(RzBinPEObj *bin);
-struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin);
+RZ_IPI bool PE_(bin_pe_init_exports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI void PE_(bin_pe_parse_exports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_BORROW const struct pe_export_t *PE_(bin_pe_get_exports)(RZ_NONNULL const PeObj *bin);
 
 // pe_hdr.c
-int PE_(bin_pe_init_hdr)(RzBinPEObj *bin);
+RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 
 // pe_imports.c
-int PE_(bin_pe_init_imports)(RzBinPEObj *bin);
-int PE_(read_image_import_directory)(RzBuffer *b, ut64 addr, PE_(image_import_directory) * import_dir);
-int PE_(read_image_delay_import_directory)(RzBuffer *b, ut64 addr, PE_(image_delay_import_directory) * directory);
-struct rz_bin_pe_import_t *PE_(rz_bin_pe_get_imports)(RzBinPEObj *bin);
+RZ_IPI bool PE_(bin_pe_init_imports)(RZ_NONNULL PeObj *bin);
+RZ_IPI bool PE_(read_image_import_directory)(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_import_directory) * import_dir);
+RZ_IPI bool PE_(read_image_delay_import_directory)(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_delay_import_directory) * directory);
+RZ_IPI void PE_(bin_pe_parse_imports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_BORROW const struct pe_import_t *PE_(bin_pe_get_imports)(RZ_NONNULL const PeObj *bin);
 
 // pe_relocs.c
-int PE_(bin_pe_init_relocs)(RZ_NONNULL RzBinPEObj *bin);
-bool PE_(bin_pe_has_base_relocs)(RZ_NONNULL RzBinPEObj *bin);
+RZ_IPI bool PE_(bin_pe_init_relocs)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+bool PE_(bin_pe_has_base_relocs)(RZ_NONNULL const PeObj *bin);
 
 // pe_info.c
-char *PE_(rz_bin_pe_get_arch)(RzBinPEObj *bin);
-char *PE_(rz_bin_pe_get_cc)(RzBinPEObj *bin);
-char *PE_(rz_bin_pe_get_compiler)(RzBinPEObj *bin);
-char *PE_(rz_bin_pe_get_machine)(RzBinPEObj *bin);
-char *PE_(rz_bin_pe_get_cpu)(RzBinPEObj *bin);
-char *PE_(rz_bin_pe_get_os)(RzBinPEObj *bin);
-char *PE_(rz_bin_pe_get_class)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_get_bits)(RzBinPEObj *bin);
-char *PE_(rz_bin_pe_get_subsystem)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_is_dll)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_is_big_endian)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_is_stripped_relocs)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_is_stripped_line_nums)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_is_stripped_local_syms)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_is_stripped_debug)(RzBinPEObj *bin);
-int PE_(bin_pe_get_claimed_checksum)(RzBinPEObj *bin);
-int PE_(bin_pe_get_actual_checksum)(RzBinPEObj *bin);
-bool PE_(rz_bin_pe_has_canary)(RzBinPEObj *bin);
-struct rz_bin_pe_addr_t *PE_(check_unknow)(RzBinPEObj *bin);
-struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin);
-struct rz_bin_pe_addr_t *PE_(check_mingw)(RzBinPEObj *bin);
-struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin);
-struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_main_vaddr)(RzBinPEObj *bin);
-int PE_(rz_bin_pe_get_image_size)(RzBinPEObj *bin);
-RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin);
-ut64 PE_(rz_bin_pe_get_image_base)(RzBinPEObj *bin);
+char *PE_(bin_pe_get_arch)(const PeObj *bin);
+char *PE_(bin_pe_get_cc)(const PeObj *bin);
+char *PE_(bin_pe_get_compiler)(const PeObj *bin);
+char *PE_(bin_pe_get_machine)(const PeObj *bin);
+char *PE_(bin_pe_get_cpu)(const PeObj *bin);
+char *PE_(bin_pe_get_os)(const PeObj *bin);
+char *PE_(bin_pe_get_class)(const PeObj *bin);
+ut32 PE_(bin_pe_get_bits)(const PeObj *bin);
+char *PE_(bin_pe_get_subsystem)(const PeObj *bin);
+bool PE_(bin_pe_is_dll)(const PeObj *bin);
+bool PE_(bin_pe_is_pie)(RZ_NONNULL const PeObj *bin);
+bool PE_(bin_pe_is_big_endian)(const PeObj *bin);
+bool PE_(bin_pe_is_stripped_relocs)(const PeObj *bin);
+bool PE_(bin_pe_is_stripped_line_nums)(const PeObj *bin);
+bool PE_(bin_pe_is_stripped_local_syms)(const PeObj *bin);
+bool PE_(bin_pe_is_stripped_debug)(const PeObj *bin);
+ut32 PE_(bin_pe_get_claimed_checksum)(const PeObj *bin);
+RZ_IPI void PE_(bin_pe_init_actual_checksum)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+ut32 PE_(bin_pe_get_actual_checksum)(RZ_NONNULL const PeObj *bin);
+RZ_IPI void PE_(bin_pe_init_canary)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+bool PE_(bin_pe_has_canary)(RZ_NONNULL const PeObj *bin);
+RZ_IPI void PE_(bin_pe_init_entrypoint)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_entrypoint)(RZ_NONNULL const PeObj *bin);
+RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_main_vaddr)(RZ_NONNULL const PeObj *bin);
+ut32 PE_(bin_pe_get_image_size)(const PeObj *bin);
+RZ_IPI void PE_(bin_pe_init_libs)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_BORROW const RzPVector /*<char *>*/ *PE_(bin_pe_get_libs)(RZ_NONNULL const PeObj *bin);
+ut64 PE_(bin_pe_get_image_base)(const PeObj *bin);
+RZ_IPI void PE_(bin_pe_init_go_pclntab)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 
 // pe_overlay.c
-int PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size);
-int PE_(bin_pe_init_overlay)(RzBinPEObj *bin);
+ut64 PE_(bin_pe_get_overlay)(const PeObj *bin, ut64 *size);
+RZ_IPI void PE_(bin_pe_init_overlay)(RZ_NONNULL PeObj *bin);
 
 // pe_rsrc.c
-RZ_API void PE_(bin_pe_parse_resource)(RzBinPEObj *bin);
-void PE_(bin_pe_init_rich_info)(RzBinPEObj *bin);
-int PE_(bin_pe_init_resource)(RzBinPEObj *bin);
+RZ_IPI void PE_(bin_pe_parse_resource)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI void PE_(bin_pe_init_rich_info)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI bool PE_(bin_pe_init_resource)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 
 // pe_section.c
-int PE_(bin_pe_init_sections)(RzBinPEObj *bin);
-void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t **sects);
+RZ_IPI bool PE_(bin_pe_init_sections)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI void PE_(bin_pe_check_sections)(RZ_NONNULL PeObj *bin);
 RzList /*<char *>*/ *PE_(section_flag_to_rzlist)(ut64 flag);
-struct rz_bin_pe_section_t *PE_(rz_bin_pe_get_sections)(RzBinPEObj *bin);
 
 // pe_security.c
-int PE_(bin_pe_init_security)(RzBinPEObj *bin);
-const char *PE_(bin_pe_get_authentihash)(RzBinPEObj *bin);
-char *PE_(bin_pe_compute_authentihash)(RzBinPEObj *bin);
-int PE_(bin_pe_is_authhash_valid)(RzBinPEObj *bin);
+RZ_IPI bool PE_(bin_pe_init_security)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_BORROW const char *PE_(bin_pe_get_authentihash)(RZ_NONNULL const PeObj *bin);
+RZ_IPI RZ_OWN char *PE_(bin_pe_compute_authentihash)(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+bool PE_(bin_pe_is_authhash_valid)(const PeObj *bin);
 void PE_(free_security_directory)(Pe_image_security_directory *security_directory);
 
 // pe_tls.c
-int PE_(bin_pe_init_tls)(RzBinPEObj *bin);
+RZ_IPI bool PE_(bin_pe_init_tls)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+
+// pe64_exceptions.c
+RZ_IPI void PE_(bin_pe_init_exceptions)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 
 // pe.c
-PE_DWord PE_(bin_pe_rva_to_paddr)(RzBinPEObj *bin, PE_DWord rva);
-PE_DWord PE_(bin_pe_rva_to_va)(RzBinPEObj *bin, PE_DWord rva);
-PE_DWord PE_(bin_pe_va_to_rva)(RzBinPEObj *bin, PE_DWord va);
-void *PE_(rz_bin_pe_free)(RzBinPEObj *bin);
-RzBinPEObj *PE_(rz_bin_pe_new)(const char *file, bool verbose);
-RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose);
+PE_DWord PE_(bin_pe_rva_to_paddr)(RZ_NONNULL const PeObj *bin, PE_DWord rva);
+PE_DWord PE_(bin_pe_rva_to_va)(RZ_NONNULL const PeObj *bin, PE_DWord rva);
+PE_DWord PE_(bin_pe_va_to_rva)(RZ_NONNULL const PeObj *bin, PE_DWord va);
+void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin);
+RZ_OWN PeObj *PE_(bin_pe_new_buf)(RZ_BORROW RZ_NONNULL RzBuffer *buf, bool verbose);

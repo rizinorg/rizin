@@ -5,7 +5,15 @@
 
 #include "pe.h"
 
-static bool read_dos_header_aux(RzBuffer *buf, ut64 *offset, PE_(image_dos_header) * header) {
+/**
+ * \brief Reads the MS-DOS header
+ * \param buf The buffer
+ * \param offset The offset of the header, moved past it
+ * \param header The header to fill
+ * \return true on success, false when the buffer ends before the header
+ */
+RZ_IPI bool PE_(read_dos_header)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_dos_header) * header) {
+	rz_return_val_if_fail(buf && offset && header, false);
 	return rz_buf_read_le16_offset(buf, offset, &header->e_magic) &&
 		rz_buf_read_le16_offset(buf, offset, &header->e_cblp) &&
 		rz_buf_read_le16_offset(buf, offset, &header->e_cp) &&
@@ -19,42 +27,26 @@ static bool read_dos_header_aux(RzBuffer *buf, ut64 *offset, PE_(image_dos_heade
 		rz_buf_read_le16_offset(buf, offset, &header->e_ip) &&
 		rz_buf_read_le16_offset(buf, offset, &header->e_cs) &&
 		rz_buf_read_le16_offset(buf, offset, &header->e_lfarlc) &&
-		rz_buf_read_le16_offset(buf, offset, &header->e_ovno);
+		rz_buf_read_le16_offset(buf, offset, &header->e_ovno) &&
+		rz_buf_read_le16_array_offset(buf, offset, header->e_res, RZ_ARRAY_SIZE(header->e_res)) &&
+		rz_buf_read_le16_offset(buf, offset, &header->e_oemid) &&
+		rz_buf_read_le16_offset(buf, offset, &header->e_oeminfo) &&
+		rz_buf_read_le16_array_offset(buf, offset, header->e_res2, RZ_ARRAY_SIZE(header->e_res2)) &&
+		rz_buf_read_le32_offset(buf, offset, &header->e_lfanew);
 }
 
-bool PE_(read_dos_header)(RzBuffer *buf, PE_(image_dos_header) * header) {
-	ut64 offset = 0;
-	if (!read_dos_header_aux(buf, &offset, header)) {
-		return false;
-	}
-
-	for (size_t i = 0; i < 4; i++) {
-		if (!rz_buf_read_le16_offset(buf, &offset, &header->e_res[i])) {
-			return false;
-		}
-	}
-
-	if (!rz_buf_read_le16_offset(buf, &offset, &header->e_oemid)) {
-		return false;
-	}
-
-	if (!rz_buf_read_le16_offset(buf, &offset, &header->e_oeminfo)) {
-		return false;
-	}
-
-	for (size_t i = 0; i < 10; i++) {
-		if (!rz_buf_read_le16_offset(buf, &offset, &header->e_res2[i])) {
-			return false;
-		}
-	}
-
-	if (!rz_buf_read_le32_offset(buf, &offset, &header->e_lfanew)) {
-		return false;
-	}
-	return true;
+/**
+ * \brief Reads a data directory of the optional header
+ */
+static bool read_data_directory(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_data_directory) * dir) {
+	return rz_buf_read_le32_offset(buf, offset, &dir->VirtualAddress) &&
+		rz_buf_read_le32_offset(buf, offset, &dir->Size);
 }
 
-static bool read_nt_headers_aux(RzBuffer *buf, ut64 *offset, PE_(image_nt_headers) * headers) {
+/**
+ * \brief Reads the NT headers up to the data directories
+ */
+static bool read_nt_headers_aux(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_nt_headers) * headers) {
 	return rz_buf_read_le32_offset(buf, offset, &headers->Signature) &&
 		rz_buf_read_le16_offset(buf, offset, &headers->file_header.Machine) &&
 		rz_buf_read_le16_offset(buf, offset, &headers->file_header.NumberOfSections) &&
@@ -106,28 +98,33 @@ static bool read_nt_headers_aux(RzBuffer *buf, ut64 *offset, PE_(image_nt_header
 		rz_buf_read_le32_offset(buf, offset, &headers->optional_header.NumberOfRvaAndSizes);
 }
 
-bool PE_(read_nt_headers)(RzBuffer *buf, ut64 addr, PE_(image_nt_headers) * headers) {
-	ut64 offset = addr;
-	if (!read_nt_headers_aux(buf, &offset, headers)) {
+/**
+ * \brief Reads the NT headers: the signature, the file header and the optional header
+ * \param buf The buffer
+ * \param offset The offset of the headers, moved past them
+ * \param headers The headers to fill
+ * \return true on success, false when the buffer ends before the headers
+ */
+RZ_IPI bool PE_(read_nt_headers)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_nt_headers) * headers) {
+	rz_return_val_if_fail(buf && offset && headers, false);
+	if (!read_nt_headers_aux(buf, offset, headers)) {
 		return false;
 	}
-
 	for (size_t i = 0; i < PE_IMAGE_DIRECTORY_ENTRIES; i++) {
-		if (!rz_buf_read_le32_offset(buf, &offset, &headers->optional_header.DataDirectory[i].VirtualAddress) ||
-			!rz_buf_read_le32_offset(buf, &offset, &headers->optional_header.DataDirectory[i].Size)) {
+		if (!read_data_directory(buf, offset, &headers->optional_header.DataDirectory[i])) {
 			return false;
 		}
 	}
-
 	return true;
 }
 
-int PE_(bin_pe_init_hdr)(RzBinPEObj *bin) {
+RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	if (!(bin->dos_header = malloc(sizeof(PE_(image_dos_header))))) {
 		rz_sys_perror("malloc (dos header)");
 		return false;
 	}
-	if (!PE_(read_dos_header)(bin->b, bin->dos_header)) {
+	ut64 offset = 0;
+	if (!PE_(read_dos_header)(buf, &offset, bin->dos_header)) {
 		RZ_LOG_INFO("read (dos header)\n");
 		return false;
 	}
@@ -145,9 +142,25 @@ int PE_(bin_pe_init_hdr)(RzBinPEObj *bin) {
 		return false;
 	}
 	bin->nt_header_offset = bin->dos_header->e_lfanew;
-	if (!PE_(read_nt_headers)(bin->b, bin->dos_header->e_lfanew, bin->nt_headers)) {
+	offset = bin->dos_header->e_lfanew;
+	if (!PE_(read_nt_headers)(buf, &offset, bin->nt_headers)) {
 		RZ_LOG_INFO("read (nt header)\n");
 		return false;
+	}
+	// The table of the data directories has NumberOfRvaAndSizes entries. From the PE format
+	// documentation of Microsoft:
+	// - NumberOfRvaAndSizes: "The number of data-directory entries in the remainder of the
+	//   optional header. Each describes a location and size."
+	// - Optional Header Data Directories: "Note that the number of directories is not fixed.
+	//   Before looking for a specific directory, check the NumberOfRvaAndSizes field in the
+	//   optional header."
+	// The 16 entries are always read, so the ones after the table are whatever follows it
+	// in the file, often the section headers: they are cleared, as the file does not have
+	// those directories.
+	PE_(image_optional_header) *optional_header = &bin->nt_headers->optional_header;
+	for (ut32 i = optional_header->NumberOfRvaAndSizes; i < PE_IMAGE_DIRECTORY_ENTRIES; i++) {
+		optional_header->DataDirectory[i].VirtualAddress = 0;
+		optional_header->DataDirectory[i].Size = 0;
 	}
 	sdb_set(bin->kv, "pe_magic.cparse", "enum pe_magic { IMAGE_NT_OPTIONAL_HDR32_MAGIC=0x10b, IMAGE_NT_OPTIONAL_HDR64_MAGIC=0x20b, IMAGE_ROM_OPTIONAL_HDR_MAGIC=0x107 };");
 	sdb_set(bin->kv, "pe_subsystem.cparse", "enum pe_subsystem { IMAGE_SUBSYSTEM_UNKNOWN=0, IMAGE_SUBSYSTEM_NATIVE=1, IMAGE_SUBSYSTEM_WINDOWS_GUI=2, "

@@ -17,7 +17,7 @@
 struct PE_(rz_bin_mdmp_pe_bin) {
 	ut64 vaddr;
 	ut64 paddr;
-	struct PE_(rz_bin_pe_obj_t) * bin;
+	struct PE_(obj_t) * bin;
 };
 
 RzPVector /*<RzBinAddr *>*/ *PE_(rz_bin_mdmp_pe_get_entrypoint)(struct PE_(rz_bin_mdmp_pe_bin) * pe_bin);

@@ -31,7 +31,7 @@ typedef struct {
 } Pe_image_clr_header;
 
 typedef struct {
-	ut64 Signature;
+	ut32 Signature;
 	ut16 MajorVersion;
 	ut16 MinorVersion;
 	ut32 Reserved;
@@ -47,54 +47,6 @@ typedef struct {
 	char *Name;
 } Pe_image_metadata_stream;
 
-// Used to store the number of rows of each table.
-typedef struct {
-	ut32 module;
-	ut32 typeref;
-	ut32 typedef_;
-	ut32 fieldptr;
-	ut32 field;
-	ut32 methoddefptr;
-	ut32 methoddef;
-	ut32 param;
-	ut32 interfaceimpl;
-	ut32 memberref;
-	ut32 constant;
-	ut32 customattribute;
-	ut32 fieldmarshal;
-	ut32 declsecurity;
-	ut32 classlayout;
-	ut32 fieldlayout;
-	ut32 standalonesig;
-	ut32 eventmap;
-	ut32 eventptr;
-	ut32 event;
-	ut32 propertymap;
-	ut32 propertyptr;
-	ut32 property;
-	ut32 methodsemantics;
-	ut32 methodimpl;
-	ut32 moduleref;
-	ut32 typespec;
-	ut32 implmap;
-	ut32 fieldrva;
-	ut32 enclog;
-	ut32 encmap;
-	ut32 assembly;
-	ut32 assemblyprocessor;
-	ut32 assemblyos;
-	ut32 assemblyref;
-	ut32 assemblyrefprocessor;
-	ut32 assemblyrefos;
-	ut32 file;
-	ut32 exportedtype;
-	ut32 manifestresource;
-	ut32 nestedclass;
-	ut32 genericparam;
-	ut32 methodspec;
-	ut32 genericparamconstraint;
-} Pe_image_metadata_tilde_rowcounts;
-
 typedef struct {
 	ut32 Reserved1;
 	ut8 MajorVersion;
@@ -106,29 +58,18 @@ typedef struct {
 } Pe_image_metadata_tilde_header;
 
 typedef struct {
-	ut8 string;
-	ut8 guid;
-	ut8 blob;
-	ut8 field;
-	ut8 methoddef;
-	ut8 memberref;
-	ut8 param;
-	ut8 event;
-	ut8 typedef_;
-	ut8 property;
-	ut8 moduleref;
-	ut8 assemblyrefprocessor;
-	ut8 assemblyref;
-	ut8 genericparam;
-} Pe_image_metadata_index_sizes;
-
-typedef struct {
 	ut32 rva;
 	ut16 implflags;
 	ut16 flags;
 	ut32 name;
 	ut32 signature;
 	ut32 paramlist;
+	// resolved at load
+	char *full_name; ///< namespace::type::name
+	ut64 vaddr; ///< virtual address of the code, after the method header
+	ut64 paddr; ///< physical address of the code, after the method header
+	ut64 size; ///< size of the code
+	bool has_header; ///< false when the method header cannot be read
 } Pe_image_metadata_methoddef;
 
 typedef struct {
@@ -166,18 +107,17 @@ typedef struct {
 	Pe_image_metadata_stream *us_stream;
 
 	// header data
+	ut64 metadata_offset; ///< offset of the metadata root, the base of the streams
 	Pe_image_metadata_tilde_header *tilde;
-	RzBuffer *strings;
-	RzBuffer *us;
 	RzPVector /*<Pe_image_metadata_methoddef *>*/ *methoddefs;
 	RzList /*<Pe_image_metadata_typedef *>*/ *typedefs;
 	RzPVector /*<Pe_image_metadata_manifestresource *>*/ *manifestresources;
 } Pe_image_clr;
 
-int bin_pe_dotnet_init_metadata(Pe_image_clr *clr, bool big_endian, RzBuffer *b, ut64 metadata_directory);
-int bin_pe_dotnet_init_clr(Pe_image_clr *clr, RzBuffer *b, ut64 image_clr_hdr_paddr);
-void bin_pe_dotnet_destroy_clr(Pe_image_clr *clr);
-int bin_pe_dotnet_read_method_header(Pe_image_clr *clr, RzBuffer *b, RzBinSymbol *sym);
+RZ_IPI bool bin_pe_dotnet_init_metadata(RZ_NONNULL Pe_image_clr *clr, RZ_NONNULL RzBuffer *b, ut64 metadata_directory);
+RZ_IPI bool bin_pe_dotnet_init_clr(RZ_NONNULL RZ_OWN Pe_image_clr *clr, RZ_NONNULL RzBuffer *b, ut64 image_clr_hdr_paddr);
+RZ_IPI void bin_pe_dotnet_destroy_clr(RZ_NULLABLE Pe_image_clr *clr);
+RZ_IPI bool bin_pe_dotnet_read_method_header(RZ_NONNULL Pe_image_clr *clr, RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT RzBinSymbol *sym);
 
 // These are the bit positions in Valid which will be set if the table
 // exists.

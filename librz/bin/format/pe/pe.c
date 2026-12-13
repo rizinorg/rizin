@@ -12,7 +12,7 @@
 #include "pe.h"
 #include <time.h>
 
-PE_DWord PE_(bin_pe_rva_to_paddr)(RzBinPEObj *bin, PE_DWord rva) {
+PE_DWord PE_(bin_pe_rva_to_paddr)(RZ_NONNULL const PeObj *bin, PE_DWord rva) {
 	PE_DWord section_base;
 	int i, section_size;
 	for (i = 0; i < bin->num_sections; i++) {
@@ -25,69 +25,81 @@ PE_DWord PE_(bin_pe_rva_to_paddr)(RzBinPEObj *bin, PE_DWord rva) {
 	return rva;
 }
 
-PE_DWord PE_(bin_pe_rva_to_va)(RzBinPEObj *bin, PE_DWord rva) {
-	return PE_(rz_bin_pe_get_image_base)(bin) + rva;
+PE_DWord PE_(bin_pe_rva_to_va)(RZ_NONNULL const PeObj *bin, PE_DWord rva) {
+	return PE_(bin_pe_get_image_base)(bin) + rva;
 }
 
-PE_DWord PE_(bin_pe_va_to_rva)(RzBinPEObj *bin, PE_DWord va) {
-	ut64 imageBase = PE_(rz_bin_pe_get_image_base)(bin);
+PE_DWord PE_(bin_pe_va_to_rva)(RZ_NONNULL const PeObj *bin, PE_DWord va) {
+	ut64 imageBase = PE_(bin_pe_get_image_base)(bin);
 	if (va < imageBase) {
 		return va;
 	}
 	return va - imageBase;
 }
 
-static int bin_pe_init(RzBinPEObj *bin) {
-	bin->dos_header = NULL;
-	bin->nt_headers = NULL;
-	bin->section_header = NULL;
-	bin->export_directory = NULL;
-	bin->import_directory = NULL;
-	bin->resource_directory = NULL;
-	bin->security_directory = NULL;
-	bin->delay_import_directory = NULL;
-	bin->optional_header = NULL;
-	bin->data_directory = NULL;
-	bin->big_endian = 0;
-	bin->cms = NULL;
-	bin->spcinfo = NULL;
-	if (!PE_(bin_pe_init_hdr)(bin)) {
-		RZ_LOG_ERROR("File is not PE\n");
+/**
+ * \brief Decodes the whole file into the object
+ * \param bin The PE object
+ * \param buf The buffer of the file, only read here
+ * \return false when the file is not a PE file
+ *
+ * The parsers run in the order the plugin used to call them, since fixing the sections to
+ * map the entry point changes the addresses of what is read after it.
+ */
+static bool bin_pe_init(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	if (!PE_(bin_pe_init_hdr)(bin, buf)) {
+		RZ_LOG_ERROR("pe: the file is not a PE file\n");
 		return false;
 	}
-	if (!PE_(bin_pe_init_sections)(bin)) {
-		RZ_LOG_ERROR("Cannot initialize sections\n");
+	if (!PE_(bin_pe_init_sections)(bin, buf)) {
+		RZ_LOG_ERROR("pe: cannot read the sections\n");
 		return false;
 	}
-	bin->sections = PE_(rz_bin_pe_get_sections)(bin);
+	bin->sections = PE_(bin_pe_parse_sections)(bin, buf);
 	PE_(bin_pe_init_imports)(bin);
-	PE_(bin_pe_init_exports)(bin);
-	PE_(bin_pe_init_resource)(bin);
-	PE_(bin_pe_init_security)(bin);
-	PE_(bin_pe_init_relocs)(bin);
-
-	bin->big_endian = PE_(rz_bin_pe_is_big_endian)(bin);
-
-	PE_(bin_pe_init_rich_info)(bin);
-	PE_(bin_pe_init_tls)(bin);
-	PE_(bin_pe_init_clr)(bin);
+	PE_(bin_pe_init_exports)(bin, buf);
+	PE_(bin_pe_init_resource)(bin, buf);
+	PE_(bin_pe_init_security)(bin, buf);
+	PE_(bin_pe_init_relocs)(bin, buf);
+	bin->big_endian = PE_(bin_pe_is_big_endian)(bin);
+	PE_(bin_pe_init_rich_info)(bin, buf);
+	PE_(bin_pe_init_tls)(bin, buf);
+	PE_(bin_pe_init_clr)(bin, buf);
 	PE_(bin_pe_init_overlay)(bin);
-	PE_(bin_pe_parse_resource)(bin);
+	PE_(bin_pe_parse_resource)(bin, buf);
+
+	// what is read with the sections as they are in the file
+	PE_(bin_pe_init_entrypoint)(bin, buf);
+	PE_(bin_pe_init_libs)(bin, buf);
+	PE_(bin_pe_init_canary)(bin, buf);
+	PE_(bin_pe_init_actual_checksum)(bin, buf);
+	PE_(bin_pe_init_debug_data)(bin, buf);
+
+	// what is read with the sections that map the entry point
+	PE_(bin_pe_check_sections)(bin);
+	PE_(bin_pe_parse_imports)(bin, buf);
+	PE_(bin_pe_parse_exports)(bin, buf);
+	PE_(bin_pe_init_clr_data)(bin, buf);
+	PE_(bin_pe_init_go_pclntab)(bin, buf);
+#if RZ_BIN_PE64
+	PE_(bin_pe_init_exceptions)(bin, buf);
+#endif
 	return true;
 }
 
-void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
+/**
+ * \brief Frees a PE object
+ */
+void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	if (!bin) {
-		return NULL;
+		return;
 	}
 	free(bin->dos_header);
 	free(bin->nt_headers);
 	free(bin->section_header);
 	free(bin->export_directory);
-	free(bin->import_directory);
 	free(bin->resource_directory);
 	PE_(free_security_directory)(bin->security_directory);
-	free(bin->delay_import_directory);
 	bin_pe_dotnet_destroy_clr(bin->clr);
 	free(bin->tls_directory);
 	free(bin->sections);
@@ -98,25 +110,38 @@ void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	rz_pkcs7_cms_free(bin->cms);
 	rz_pkcs7_spcinfo_free(bin->spcinfo);
 	rz_hash_free(bin->hash);
-	rz_buf_free(bin->b);
+	free(bin->entrypoint);
+	free(bin->main_addr);
+	free(bin->imports);
+	free(bin->exports);
+	rz_pvector_free(bin->libs);
+	free(bin->debug_info);
+	rz_vector_free(bin->clr_resources);
+	rz_vector_free(bin->clr_strings);
+	rz_vector_free(bin->exceptions);
 	sdb_free(bin->kv);
-	bin->b = NULL;
 	free(bin);
-	return NULL;
 }
 
-RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose) {
-	RzBinPEObj *bin = RZ_NEW0(RzBinPEObj);
+/**
+ * \brief Decodes a PE file
+ * \param buf The buffer of the file: it is only read while decoding, and not kept
+ * \param verbose Whether to log more
+ * \return The PE object, or NULL when the buffer is not a PE file
+ */
+RZ_OWN PeObj *PE_(bin_pe_new_buf)(RZ_BORROW RZ_NONNULL RzBuffer *buf, bool verbose) {
+	rz_return_val_if_fail(buf, NULL);
+	PeObj *bin = RZ_NEW0(PeObj);
 	if (!bin) {
 		return NULL;
 	}
 	bin->kv = sdb_new0();
-	bin->b = rz_buf_ref(buf);
 	bin->verbose = verbose;
 	bin->size = rz_buf_size(buf);
 	bin->hash = rz_hash_new();
-	if (!bin_pe_init(bin)) {
-		return PE_(rz_bin_pe_free)(bin);
+	if (!bin->kv || !bin->hash || !bin_pe_init(bin, buf)) {
+		PE_(bin_pe_free)(bin);
+		return NULL;
 	}
 	return bin;
 }
