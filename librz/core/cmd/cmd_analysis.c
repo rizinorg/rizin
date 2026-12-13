@@ -4302,7 +4302,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_strings_handler(RzCore *core, int argc, 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	PJ *pj = state->mode == RZ_OUTPUT_MODE_JSON ? state->d.pj : NULL;
+	rz_cmd_state_output_array_start(state);
 	rz_core_analysis_function_strings_print(core, fcn, pj);
+	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;
 }
 
