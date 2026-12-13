@@ -35,7 +35,6 @@ int elf64_get_file_type(RzBinFile *bf);
 char *elf64_regstate(RzBinFile *bf);
 void elf64_destroy(RzBinFile *bf);
 int elf64_check_buffer_aux(RzBuffer *buf);
-RzBuffer *elf64_create_elf(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt);
 RzPVector /*<RzBinMap *>*/ *elf64_maps_unpatched_obj(void *elf_obj, size_t size);
 RzBinAddr *elf64_addr_new_from_paddr(ELFOBJ *bin, ut64 paddr);
 ut64 elf64_get_got_addr(ELFOBJ *bin);

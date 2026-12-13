@@ -24,12 +24,6 @@
 #define VFILE_NAME_RELOC_TARGETS "reloc-targets"
 #define VFILE_NAME_PATCHED       "patched"
 
-#ifdef RZ_BIN_ELF64
-#define rz_buf_append_word rz_buf_append_ut64
-#else
-#define rz_buf_append_word rz_buf_append_ut32
-#endif
-
 static RzBinInfo *info(RzBinFile *bf);
 static void patch_relocs(RzBinFile *bf, struct Elf_(rz_bin_elf_obj_t) * bin);
 static RzPVector /*<RzBinImport *>*/ *imports(RzBinFile *bf);
@@ -385,104 +379,6 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 	add_entry_offset(bin, result);
 	add_java_libraries(bin, result);
 	add_constructors(bin, result);
-
-	return result;
-}
-
-static bool create_set_e_ident(RzBuffer *result) {
-	return rz_buf_append_bytes(result, (ut8 *)ELFMAG, SELFMAG) &&
-#ifdef RZ_BIN_ELF64
-		rz_buf_append_bytes(result, (ut8 *)"\x2\x1\x1\x0", 4) &&
-#else
-		rz_buf_append_bytes(result, (ut8 *)"\x1\x1\x1\x0", 4) &&
-#endif
-		rz_buf_append_nbytes(result, 8);
-}
-
-static bool create_set_e_machine(RzBuffer *result, bool is_arm) {
-#ifdef RZ_BIN_ELF64
-	return rz_buf_append_ut16(result, EM_X86_64);
-#else
-	if (is_arm) {
-		return rz_buf_append_ut16(result, EM_ARM);
-	}
-
-	return rz_buf_append_ut16(result, EM_386);
-#endif
-}
-
-static bool create_set_ehdr(RzBuffer *result, Elf_(Word) baddr, bool is_arm) {
-	return create_set_e_ident(result) &&
-		rz_buf_append_ut16(result, ET_EXEC) &&
-		create_set_e_machine(result, is_arm) &&
-		rz_buf_append_ut32(result, EV_CURRENT) &&
-		rz_buf_append_word(result, baddr + sizeof(Elf_(Ehdr)) + sizeof(Elf_(Phdr))) && // e_entry
-		rz_buf_append_word(result, sizeof(Elf_(Ehdr))) && // e_phoff
-		rz_buf_append_word(result, 0) && // e_shoff
-		rz_buf_append_ut32(result, 0) && // e_flags
-		rz_buf_append_ut16(result, sizeof(Elf_(Ehdr))) && // e_ehsize
-		rz_buf_append_ut16(result, sizeof(Elf_(Phdr))) && // e_phentsize
-		rz_buf_append_ut16(result, 1) && // e_phnum
-		rz_buf_append_ut16(result, 0) && // e_shentsize
-		rz_buf_append_ut16(result, 0) && // e_shnum
-		rz_buf_append_ut16(result, 0); // e_shstrndx
-}
-
-static bool create_set_phdr(RzBuffer *result, Elf_(Word) baddr, int codelen) {
-	ut64 length = sizeof(Elf_(Ehdr)) + sizeof(Elf_(Phdr)) + codelen;
-
-	return rz_buf_append_ut32(result, PT_LOAD) &&
-#ifdef RZ_BIN_ELF64
-		rz_buf_append_ut32(result, PF_X | PF_R) &&
-		rz_buf_append_ut64(result, 0) && // p_offset
-		rz_buf_append_ut64(result, baddr) && // p_vaddr
-		rz_buf_append_ut64(result, baddr) && // p_paddr
-		rz_buf_append_ut64(result, length) && // p_filesz
-		rz_buf_append_ut64(result, length) && // p_memsz
-		rz_buf_append_ut64(result, 0x200000); // p_align
-#else
-		rz_buf_append_ut32(result, 0) && // p_offset
-		rz_buf_append_ut32(result, baddr) && // p_vaddr
-		rz_buf_append_ut32(result, baddr) && // p_paddr
-		rz_buf_append_ut32(result, length) && // p_filesz
-		rz_buf_append_ut32(result, length) && // p_memsz
-		rz_buf_append_ut32(result, PF_X | PF_R) && // p_flags
-		rz_buf_append_ut32(result, 0x1000); // p_align
-#endif
-}
-
-static Elf_(Word) create_get_baddr(bool is_arm) {
-#ifdef RZ_BIN_ELF64
-	return 0x400000LL;
-#else
-	if (is_arm) {
-		return 0x40000;
-	}
-
-	return 0x8048000;
-#endif
-}
-
-static RzBuffer *create_elf(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	rz_return_val_if_fail(bin && opt && opt->arch, NULL);
-
-	RzBuffer *result = rz_buf_new_with_bytes(NULL, 0);
-
-	bool is_arm = !strcmp(opt->arch, "arm");
-	Elf_(Word) baddr = create_get_baddr(is_arm);
-
-	if (!create_set_ehdr(result, baddr, is_arm) ||
-		!create_set_phdr(result, baddr, codelen) ||
-		!rz_buf_append_bytes(result, code, codelen)) {
-		rz_buf_free(result);
-		return NULL;
-	}
-
-	if (data && datalen > 0) {
-		// ut32 data_section = buf->length;
-		RZ_LOG_WARN("DATA section not support for ELF yet\n");
-		rz_buf_append_bytes(result, data, datalen);
-	}
 
 	return result;
 }

@@ -190,10 +190,6 @@ int elf_check_buffer_aux(RzBuffer *buf) {
 	return check_buffer_aux(buf);
 }
 
-RzBuffer *elf_create_elf(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	return create_elf(bin, code, codelen, data, datalen, opt);
-}
-
 RzPVector /*<RzBinMap *>*/ *elf_maps_unpatched_obj(void *elf_obj, size_t size) {
 	return maps_unpatched_obj(elf_obj, size);
 }
