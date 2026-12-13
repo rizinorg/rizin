@@ -224,7 +224,7 @@ static bool needle_is_empty(void *user) {
 }
 
 static bool needle_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	NeedleCtx *ctx = (NeedleCtx *)user;
 	ut64 size = 0;
 	const ut8 *bytes = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &size);

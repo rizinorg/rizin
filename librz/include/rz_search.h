@@ -200,7 +200,7 @@ typedef bool (*RzSearchIsEmptyCallback)(void *user);
  * \return False otherwise.
  */
 typedef bool (*RzSearchFindBytesCallback)(RzSearchFindOpt *fopt, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue *hits, RZ_OUT size_t *n_hits);
+	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits);
 RZ_API RZ_OWN RzSearchHit *rz_search_hit_new(RZ_NULLABLE const char *hit_desc, ut64 address, size_t size, RZ_NULLABLE RZ_OWN RzSearchHitDetail *hit_detail);
 RZ_API void rz_search_hit_free(RZ_NULLABLE RzSearchHit *hit);
 RZ_API RZ_OWN RzSearchHitDetail *rz_search_hit_detail_string_new(const char *string);
