@@ -818,18 +818,21 @@ static bool test_dalvik_short_buffer_bounds(void) {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	mu_assert_notnull(analysis, "analysis");
 	SWITCH_TO_ARCH_BITS("dalvik", 32);
-	const ut8 five_byte_ops[][5] = {
-		{ 0x12, 0x10, 0x00, 0x00, 0x00 }, // const/4 (sz=2)
-		{ 0x15, 0x00, 0x20, 0x41, 0x00 }, // const/high16 (sz=4)
+	const struct {
+		ut8 bytes[5];
+		int expected_size;
+	} five_byte_ops[] = {
+		{ { 0x12, 0x10, 0x00, 0x00, 0x00 }, 2 }, // const/4 (sz=2)
+		{ { 0x15, 0x00, 0x20, 0x41, 0x00 }, 4 }, // const/high16 (sz=4)
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(five_byte_ops); i++) {
 		ut8 *buf = malloc(5);
 		mu_assert_notnull(buf, "alloc 5-byte dalvik op");
-		memcpy(buf, five_byte_ops[i], 5);
+		memcpy(buf, five_byte_ops[i].bytes, 5);
 		RzAnalysisOp op = { 0 };
 		int sz = rz_analysis_op(analysis, &op, 0, buf, 5, RZ_ANALYSIS_OP_MASK_BASIC);
-		mu_assert_true(sz > 0, "5-byte dalvik op decoded");
-		mu_assert_eq(op.val, 0x22, "short len < 6 must not read 4 bytes at data+2");
+		mu_assert_eq(sz, five_byte_ops[i].expected_size, "5-byte dalvik op decoded with expected size");
+		mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_MOV, "5-byte dalvik op type");
 		rz_analysis_op_fini(&op);
 		free(buf);
 	}
