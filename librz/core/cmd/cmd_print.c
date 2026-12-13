@@ -382,49 +382,6 @@ static void colordump(RzCore *core, const ut8 *block, int len) {
 	}
 }
 
-static void findMethodBounds(RzList /*<RzBinSymbol *>*/ *methods, ut64 *min, ut64 *max) {
-	RzBinSymbol *sym;
-	RzListIter *iter;
-	ut64 at_min = UT64_MAX;
-	ut64 at_max = 0LL;
-
-	rz_list_foreach (methods, iter, sym) {
-		if (sym->vaddr) {
-			if (sym->vaddr < at_min) {
-				at_min = sym->vaddr;
-			}
-			if (sym->vaddr + sym->size > at_max) {
-				at_max = sym->vaddr + sym->size;
-			}
-		}
-	}
-	*min = at_min;
-	*max = at_max;
-}
-
-static ut64 findClassBounds(RzCore *core, int *len) {
-	ut64 min = 0, max = 0;
-	void **iter;
-	RzBinClass *c;
-
-	RzBinObject *bin_obj = rz_bin_cur_object(core->bin);
-	const RzPVector *cs = rz_bin_object_get_classes(bin_obj);
-	if (cs) {
-		rz_pvector_foreach (cs, iter) {
-			c = *iter;
-			if (!c || !c->name || !c->name[0]) {
-				continue;
-			}
-			findMethodBounds(c->methods, &min, &max);
-			if (len) {
-				*len = (max - min);
-			}
-			return min;
-		}
-	}
-	return 0;
-}
-
 RZ_IPI RzCmdStatus rz_cmd_print_timestamp_unix_handler(RzCore *core, int argc, const char **argv) {
 	char *date = NULL;
 	const ut8 *block = core->block;
@@ -3162,26 +3119,79 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instrs_as_text_json_handler(RzCore *core
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_cmd_disassembly_all_methods_class_handler(RzCore *core, int argc, const char **argv) {
-	ut32 old_blocksize = core->blocksize;
-	ut64 old_offset = core->offset;
+/** \brief `pdk` uses the first named class from the binary, independent of the seek. */
+static RZ_BORROW RZ_NULLABLE const RzBinClass *first_named_class(RZ_NONNULL RzCore *core) {
+	rz_return_val_if_fail(core, NULL);
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	if (!obj) {
+		return NULL;
+	}
+	const RzPVector *classes = rz_bin_object_get_classes(obj);
+	void **it;
+	rz_pvector_foreach (classes, it) {
+		const RzBinClass *c = *it;
+		if (c && RZ_STR_ISNOTEMPTY(c->name)) {
+			return c;
+		}
+	}
+	return NULL;
+}
 
-	int len = 0;
-	ut64 at = findClassBounds(core, &len);
-	if (!at) {
-		RZ_LOG_ERROR("Cannot find class at 0x%" PFMT64x ".\n", core->offset);
+/**
+ * \brief Keep the gaps between methods, as in a single `pD` over the class.
+ *
+ * Both disassemblers take a signed byte count. A range that narrows to
+ * a negative count would disassemble backwards.
+ */
+static bool class_method_range(const RzBinClass *c, RZ_OUT ut64 *addr, RZ_OUT int *size) {
+	ut64 start = UT64_MAX;
+	ut64 end = 0;
+	RzListIter *it;
+	RzBinSymbol *method;
+	rz_list_foreach (c->methods, it, method) {
+		if (!method->vaddr || method->vaddr == UT64_MAX) {
+			continue;
+		}
+		if (UT64_ADD_OVFCHK(method->vaddr, method->size)) {
+			return false;
+		}
+		start = RZ_MIN(start, method->vaddr);
+		end = RZ_MAX(end, method->vaddr + method->size);
+	}
+	if (end <= start || end - start > INT_MAX) {
+		return false;
+	}
+	*addr = start;
+	*size = (int)(end - start);
+	return true;
+}
+
+RZ_IPI RzCmdStatus rz_cmd_disassembly_all_methods_class_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	const RzBinClass *c = first_named_class(core);
+	if (!c) {
+		RZ_LOG_ERROR("No named class found in the binary.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	ut64 addr;
+	int size;
+	if (!class_method_range(c, &addr, &size)) {
+		RZ_LOG_ERROR("Cannot determine the method range of class '%s'.\n", c->name);
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	rz_core_seek(core, at, true);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		rz_cmd_state_output_array_start(state);
+		bool ok = rz_core_print_disasm_json(core, addr, NULL, size, 0, state->d.pj);
+		rz_cmd_state_output_array_end(state);
+		return bool2status(ok);
+	}
 
-	// TODO: remove this and use C api.
-	// on success returns 0 else negative
-	int ret = rz_core_cmdf(core, "pD %d", len);
-
+	ut32 old_blocksize = core->blocksize;
+	ut64 old_offset = core->offset;
+	bool ok = rz_core_seek(core, addr, true) && core_disassembly(core, size, 0, state, true);
 	rz_core_block_size(core, old_blocksize);
 	rz_core_seek(core, old_offset, true);
-	return ret >= 0 ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	return bool2status(ok);
 }
 
 RZ_IPI RzCmdStatus rz_cmd_sizes_of_n_instructions_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {

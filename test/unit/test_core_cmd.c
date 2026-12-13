@@ -376,6 +376,56 @@ static bool test_disasm_until_ret_json(void) {
 	mu_end;
 }
 
+static bool test_class_disassembly_json(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, "malloc://64", 0, RZ_PERM_RW, true), "file");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	RzCmdStatus status;
+	char *out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "no class");
+	mu_assert_streq_free(out, "", "no output on error");
+
+	RzBinSymbol *first = rz_bin_object_add_method(obj, "A", "first", 8, 8);
+	RzBinSymbol *last = rz_bin_object_add_method(obj, "A", "last", 11, 11);
+	RzBinSymbol *other = rz_bin_object_add_method(obj, "B", "other", 20, 20);
+	mu_assert_notnull(first, "first method");
+	mu_assert_notnull(last, "last method");
+	mu_assert_notnull(other, "other class");
+	first->size = last->size = other->size = 1;
+	rz_core_cmd0(core, "wx 909090c3 @ 8");
+	rz_core_seek(core, 20, true);
+	rz_core_block_size(core, 2);
+	char *expected = rz_core_cmd_str(core, "pDj 4 @ 8");
+	mu_assert_notnull(expected, "reference disassembly");
+	mu_assert_true(rz_str_startswith(expected, "[{"), "non-empty instruction array");
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "disassemble class");
+	mu_assert_streq_free(out, expected, "first class, including the gap between methods");
+	free(expected);
+	mu_assert_eq(core->offset, 20, "preserve seek");
+	mu_assert_eq(core->blocksize, 2, "preserve block size");
+
+	last->vaddr = UT64_MAX - 1;
+	last->size = 4;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "wrapped method end");
+	mu_assert_streq_free(out, "", "no partial JSON");
+	last->vaddr = (ut64)INT_MAX + first->vaddr;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "range too large for the disassembler");
+	mu_assert_streq_free(out, "", "no truncated disassembly");
+	first->vaddr = last->vaddr = UT64_MAX;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "no concrete method addresses");
+	mu_assert_streq_free(out, "", "no instructions from a different class");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_type_command_colors(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -878,6 +928,7 @@ int all_tests() {
 	mu_run_test(test_cmd_str_status);
 	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
+	mu_run_test(test_class_disassembly_json);
 	mu_run_test(test_hist_push);
 	mu_run_test(test_hist_push_seq);
 	mu_run_test(test_hist_push_load);
