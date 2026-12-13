@@ -1647,6 +1647,33 @@ RZ_API bool rz_config_set_validator(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const c
 	return true;
 }
 
+RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name) {
+	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
+	RzConfigEntry *entry = config_find_entry(cfg, name);
+	if (!entry) {
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
+		return false;
+	}
+	if (entry->is_variable) {
+		if (!RZ_CONFIG_VAR_HAS_FLAG(entry->var.flags, RZ_CONFIG_VAR_FLAG_BIND) &&
+			RZ_CONFIG_VAR_IS_TYPE(entry->var.flags, RZ_CONFIG_VAR_TYPE_BOOL)) {
+			rz_config_var_set_bool(&entry->var, entry->var.init_value.boolean);
+			return true;
+		}
+		RZ_LOG_ERROR("config: e- <key> is not supported for variable '%s'.\n", name);
+		return false;
+	} else {
+		if (rz_config_node_is_bool(&entry->node)) {
+			rz_config_set_b(cfg, name, entry->node.init_i_value);
+		} else if (rz_config_node_is_int(&entry->node)) {
+			rz_config_set_i(cfg, name, entry->node.init_i_value);
+		} else {
+			rz_config_set(cfg, name, entry->node.init_value);
+		}
+		return true;
+	}
+}
+
 /**
  * \brief      DEPRECATED: returns the RzConfigEntry name
  *

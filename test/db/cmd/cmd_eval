@@ -17,6 +17,7 @@ RUN
 NAME=e- <key>
 FILE=--
 CMDS=<<EOF
+e- nonexistent.var
 e cfg.seek.histsize  # Should be 63
 e cfg.seek.histsize=128
 
@@ -37,7 +38,9 @@ false
 true
 128
 EOF
-EXPECT_ERR=
+EXPECT_ERR=<<EOF
+ERROR: config: variable 'nonexistent.var' does not exist.
+EOF
 RUN
 
 NAME=e fails when a variable cannot be set
