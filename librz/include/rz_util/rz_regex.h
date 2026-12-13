@@ -30,7 +30,7 @@
 /**
  * \brief If RZ_REGEX_EXTENDED is passed, spaces in the pattern **will** be skipped!
  * This is in accordance with the PCRE2 documentation.
- * Use '\s' or an escaped space ('\ ') to match a space, or do not pass RZ_REGEX_EXTENDED.
+ * Use '\s' or an escaped space ('\ ') to match a space.
  *
  * Values can be passed as cflags.
  */

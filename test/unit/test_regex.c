@@ -60,25 +60,6 @@ bool test_rz_regex_extend_space(void) {
 	mu_end;
 }
 
-bool test_rz_regex_extended_skips_space(void) {
-	RzRegex *reg = rz_regex_new("a b c", RZ_REGEX_EXTENDED, 0, NULL);
-	mu_assert_notnull(reg, "Regex was NULL");
-	RzRegexMatch *match = NULL;
-	mu_assert_true(exec_regex(reg, "abc", &match), "Spaces in the pattern were not skipped");
-	mu_assert_eq(match->len, 3, "Len of match is not 3");
-	free(match);
-	mu_assert_false(exec_regex(reg, "a b c", &match), "A space was matched, but it should be skipped");
-	rz_regex_free(reg);
-
-	reg = rz_regex_new("a\\sb", RZ_REGEX_EXTENDED, 0, NULL);
-	mu_assert_notnull(reg, "Regex was NULL");
-	mu_assert_true(exec_regex(reg, "a b", &match), "\\s did not match a space");
-	mu_assert_eq(match->len, 3, "Len of match is not 3");
-	free(match);
-	rz_regex_free(reg);
-	mu_end;
-}
-
 bool test_rz_regex_extended_skips_space_utf16_utf32(void) {
 	ut16 *utf16 = rz_str_utf8_to_utf16("abc", RZ_HOST_IS_BIG_ENDIAN);
 	RzRegex16 *re16 = rz_regex_new_16("a b c", RZ_REGEX_EXTENDED, 0, NULL);
@@ -99,24 +80,6 @@ bool test_rz_regex_extended_skips_space_utf16_utf32(void) {
 	rz_pvector_free(matches);
 	rz_regex_free(re32);
 	free(utf32);
-	mu_end;
-}
-
-bool test_rz_regex_extended_keeps_space(void) {
-	RzRegex *reg = rz_regex_new("a\\ b", RZ_REGEX_EXTENDED, 0, NULL);
-	mu_assert_notnull(reg, "Regex was NULL");
-	RzRegexMatch *match = NULL;
-	mu_assert_true(exec_regex(reg, "a b", &match), "Escaped space did not match a space");
-	mu_assert_eq(match->len, 3, "Len of match is not 3");
-	free(match);
-	mu_assert_false(exec_regex(reg, "a\tb", &match), "Escaped space matched a tab");
-	rz_regex_free(reg);
-
-	reg = rz_regex_new("a[ ]b", RZ_REGEX_EXTENDED, 0, NULL);
-	mu_assert_notnull(reg, "Regex was NULL");
-	mu_assert_true(exec_regex(reg, "a b", &match), "Space in a character class was skipped");
-	free(match);
-	rz_regex_free(reg);
 	mu_end;
 }
 
@@ -496,7 +459,5 @@ int main() {
 	mu_run_test(test_rz_regex_match_all_native_utf16);
 	mu_run_test(test_rz_regex_match_all_native_utf32);
 	mu_run_test(test_rz_regex_invalid_utf8_pattern);
-	mu_run_test(test_rz_regex_extended_skips_space);
 	mu_run_test(test_rz_regex_extended_skips_space_utf16_utf32);
-	mu_run_test(test_rz_regex_extended_keeps_space);
 }

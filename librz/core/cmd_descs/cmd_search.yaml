@@ -1221,7 +1221,7 @@ commands:
         - text: "r"
           comment: "Regular expression."
         - text: "e"
-          comment: "Extended regular expression. Spaces are ignored, use \"[ ]\" to match one."
+          comment: "Extended regular expression. Spaces are ignored, use \"[ ]\" or \"\\ \" to match one."
         - text: "m"
           comment: "Multiline regular expression (equivalent flag: PCRE2_MULTILINE)"
         - text: "d"
