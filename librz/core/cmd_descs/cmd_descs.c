@@ -73,6 +73,7 @@ static const RzCmdDescDetail analysis_hint_set_immbase_details[3];
 static const RzCmdDescDetail analysis_hint_set_offset_details[2];
 static const RzCmdDescDetail analysis_class_base_list_details[2];
 static const RzCmdDescDetail analysis_class_vtable_list_details[2];
+static const RzCmdDescDetail analysis_class_vtable_lookup_details[2];
 static const RzCmdDescDetail analyze_n_ins_details[2];
 static const RzCmdDescDetail analyze_esil_insn_access_details[4];
 static const RzCmdDescDetail aI_details[2];
@@ -8050,6 +8051,15 @@ static const RzCmdDescHelp analysis_class_vtable_list_help = {
 	.args = analysis_class_vtable_list_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_vtable_lookup_Examples_detail_entries[] = {
+	{ .text = "acvfj", .arg_str = " 0", .comment = "List the first function in each readable vtable" },
+	{ .text = "acvfj", .arg_str = " 8 Derived", .comment = "List the functions at byte offset 8 in the vtables of Derived" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_vtable_lookup_details[] = {
+	{ .name = "Examples", .entries = analysis_class_vtable_lookup_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_vtable_lookup_args[] = {
 	{
 		.name = "offset",
@@ -8066,7 +8076,8 @@ static const RzCmdDescArg analysis_class_vtable_lookup_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp analysis_class_vtable_lookup_help = {
-	.summary = "Lookup function address on vtable offset",
+	.summary = "List function addresses at a byte offset in one class's vtables or all vtables",
+	.details = analysis_class_vtable_lookup_details,
 	.args = analysis_class_vtable_lookup_args,
 };
 
@@ -24028,7 +24039,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_vtable_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, acv_cd, "acvl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_vtable_list_handler, &analysis_class_vtable_list_help);
 	rz_warn_if_fail(analysis_class_vtable_list_cd);
 
-	RzCmdDesc *analysis_class_vtable_lookup_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acvf", rz_analysis_class_vtable_lookup_handler, &analysis_class_vtable_lookup_help);
+	RzCmdDesc *analysis_class_vtable_lookup_cd = rz_cmd_desc_argv_state_new(core->rcmd, acv_cd, "acvf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_vtable_lookup_handler, &analysis_class_vtable_lookup_help);
 	rz_warn_if_fail(analysis_class_vtable_lookup_cd);
 
 	RzCmdDesc *analyze_bytes_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_analysis_cd, "a8", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analyze_bytes_handler, &analyze_bytes_help);
