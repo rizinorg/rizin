@@ -496,8 +496,6 @@ RZ_API bool rz_analysis_walkthrough_arm_thumb1_case_uqi_table(RZ_NONNULL RzAnaly
 	if (!params->table_count) {
 		params->table_count = analysis->opt.jmptbl_maxcount;
 	}
-	// __gnu_thumb1_case_uqi indexes the byte-offset table with an unsigned 8-bit value (0..255)
-	params->table_count = RZ_MIN(params->table_count, 256);
 
 	for (table_size = 0; table_size < params->table_count; table_size++) {
 		ut8 offs = 0;
