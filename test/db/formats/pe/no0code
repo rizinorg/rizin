@@ -1,5 +1,95 @@
-NAME=PE: corkami no0code.exe - open
+NAME=PE: corkami no0code.exe - headers
 FILE=bins/pe/no0code.exe
-CMDS=q!
-EXPECT=
+CMDS=<<EOF
+iI
+ie
+iH
+EOF
+EXPECT=<<EOF
+arch           x86
+cpu            N/A
+features       N/A
+baddr          0x00400000
+binsz          0x01011004
+bintype        pe
+bits           32
+class          PE32
+cmp.csum       0x0101d74f
+compiled       Thu Jan  1 00:00:00 1970 UTC
+compiler       N/A
+dbg_file       N/A
+endian         LE
+hdr.csum       0x00000000
+guid           N/A
+intrp          N/A
+laddr          0x00000000
+lang           c
+machine        i386
+maxopsz        16
+minopsz        1
+os             windows
+overlay        true
+overlay_offset 0x01010208
+overlay_size   0x00000dfc
+cc             cdecl
+pcalign        1
+rpath          N/A
+subsys         Windows CUI
+stripped       false
+havecode       true
+va             true
+static         true
+linenum        true
+lsyms          true
+canary         false
+pie            false
+relrocs        true
+nx             false
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00400041 0x00000041 ---------- 0x010101b8 program
+pe32:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0x14c
+    NumberOfSections: 0
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 96
+    Characteristics: 0x10f
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x10b
+    MajorLinkerVersion: 0
+    MinorLinkerVersion: 0
+    SizeOfCode: 0
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x41
+    BaseOfCode: 0x0
+    BaseOfData: 0x0
+    ImageBase: 0x400000
+    SectionAlignment: 0x4
+    FileAlignment: 0x4
+    MajorOperatingSystemVersion: 0x0
+    MinorOperatingSystemVersion: 0x0
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x4
+    MinorSubsystemVersion: 0x0
+    Win32VersionValue: 0x0
+    SizeOfImage: 16846852
+    SizeOfHeaders: 16846848
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x0
+    SizeOfStackReserve: 0
+    SizeOfStackCommit: 0
+    SizeOfHeapReserve: 0
+    SizeOfHeapCommit: 0
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 0
+
+EOF
 RUN

@@ -81,7 +81,7 @@ static void rz_bin_mdmp_free_pe32_bin(struct Pe32_rz_bin_mdmp_pe_bin *pe_bin) {
 		return;
 	}
 	if (pe_bin->bin) {
-		Pe32_rz_bin_pe_free(pe_bin->bin);
+		Pe32_bin_pe_free(pe_bin->bin);
 	}
 	free(pe_bin);
 }
@@ -91,7 +91,7 @@ static void rz_bin_mdmp_free_pe64_bin(struct Pe64_rz_bin_mdmp_pe_bin *pe_bin) {
 		return;
 	}
 	if (pe_bin->bin) {
-		Pe64_rz_bin_pe_free(pe_bin->bin);
+		Pe64_bin_pe_free(pe_bin->bin);
 	}
 	free(pe_bin);
 }
@@ -1050,24 +1050,32 @@ static bool rz_bin_mdmp_init_directory(MiniDmpObj *obj) {
 }
 
 static bool rz_bin_mdmp_patch_pe_headers(RzBuffer *pe_buf) {
-	int i;
 	Pe64_image_dos_header dos_hdr;
 	Pe64_image_nt_headers nt_hdr;
 
-	if (!Pe64_read_dos_header(pe_buf, &dos_hdr)) {
+	ut64 offset = 0;
+	if (!Pe64_read_dos_header(pe_buf, &offset, &dos_hdr)) {
 		return false;
 	}
-	if (!Pe64_read_nt_headers(pe_buf, dos_hdr.e_lfanew, &nt_hdr)) {
+	offset = dos_hdr.e_lfanew;
+	if (!Pe64_read_nt_headers(pe_buf, &offset, &nt_hdr)) {
 		return false;
 	}
 
 	/* Patch RawData in headers */
-	ut64 sect_hdrs_off = dos_hdr.e_lfanew + 4 + sizeof(Pe64_image_file_header) + nt_hdr.file_header.SizeOfOptionalHeader;
+	ut64 sect_hdrs_off = dos_hdr.e_lfanew + 4 + PE_IMAGE_SIZEOF_FILE_HEADER + nt_hdr.file_header.SizeOfOptionalHeader;
 	Pe64_image_section_header section_hdr;
-	for (i = 0; i < nt_hdr.file_header.NumberOfSections; i++) {
-		Pe64_read_image_section_header(pe_buf, sect_hdrs_off + i * sizeof(section_hdr), &section_hdr);
+	for (ut16 i = 0; i < nt_hdr.file_header.NumberOfSections; i++) {
+		ut64 section_offset = sect_hdrs_off + i * PE_IMAGE_SIZEOF_SECTION_HEADER;
+		offset = section_offset;
+		if (!Pe64_read_image_section_header(pe_buf, &offset, &section_hdr)) {
+			return false;
+		}
 		section_hdr.PointerToRawData = section_hdr.VirtualAddress;
-		Pe64_write_image_section_header(pe_buf, sect_hdrs_off + i * sizeof(section_hdr), &section_hdr);
+		offset = section_offset;
+		if (!Pe64_write_image_section_header(pe_buf, &offset, &section_hdr)) {
+			return false;
+		}
 	}
 
 	return true;
@@ -1155,6 +1163,7 @@ static bool rz_bin_mdmp_init_pe_bins(MiniDmpObj *obj) {
 		}
 		int r = rz_buf_read_at(obj->b, paddr, b, module->size_of_image);
 		buf = rz_buf_new_with_bytes(b, r);
+		free(b);
 		dup = false;
 		if (check_pe32_buf(buf, module->size_of_image)) {
 			rz_list_foreach (obj->pe32_bins, it_dup, pe32_dup) {
@@ -1172,7 +1181,7 @@ static bool rz_bin_mdmp_init_pe_bins(MiniDmpObj *obj) {
 			rz_bin_mdmp_patch_pe_headers(buf);
 			pe32_bin->vaddr = module->base_of_image;
 			pe32_bin->paddr = paddr;
-			pe32_bin->bin = Pe32_rz_bin_pe_new_buf(buf, 0);
+			pe32_bin->bin = Pe32_bin_pe_new_buf(buf, 0);
 
 			rz_list_append(obj->pe32_bins, pe32_bin);
 		} else if (check_pe64_buf(buf, module->size_of_image)) {
@@ -1191,7 +1200,7 @@ static bool rz_bin_mdmp_init_pe_bins(MiniDmpObj *obj) {
 			rz_bin_mdmp_patch_pe_headers(buf);
 			pe64_bin->vaddr = module->base_of_image;
 			pe64_bin->paddr = paddr;
-			pe64_bin->bin = Pe64_rz_bin_pe_new_buf(buf, 0);
+			pe64_bin->bin = Pe64_bin_pe_new_buf(buf, 0);
 
 			rz_list_append(obj->pe64_bins, pe64_bin);
 		}

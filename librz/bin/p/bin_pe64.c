@@ -4,62 +4,8 @@
 #define RZ_BIN_PE64 1
 #include "bin_pe.inc"
 
-// equivalent of PE64_UNWIND_INFO but endian-free
-typedef struct windows_x64_unwind_info_t {
-	ut8 Version; // : 3;
-	ut8 Flags; // : 5;
-	ut8 SizeOfProlog;
-	ut8 CountOfCodes;
-	ut8 FrameRegister; // : 4;
-	ut8 FrameOffset; // : 4;
-} WinUnwindInfo;
-
-static bool windows_unwind_info_read(WinUnwindInfo *info, RzBuffer *b, ut64 at) {
-	ut8 tmp[sizeof(PE64_UNWIND_INFO)] = { 0 };
-
-	if (!rz_buf_read_at(b, at, tmp, sizeof(tmp))) {
-		return false;
-	}
-
-	// The ordering of bits in C bitfields is implementation defined.
-	// this ensures the endianness (here is little endian) is kept
-	info->Version = tmp[0] & 0x07;
-	info->Flags = tmp[0] >> 3;
-	info->SizeOfProlog = tmp[1];
-	info->CountOfCodes = tmp[2];
-	info->FrameRegister = tmp[3] & 0x0F;
-	info->FrameOffset = tmp[3] >> 4;
-	return true;
-}
-
 static bool pe64_check_buffer(RzBuffer *b) {
-	ut64 length = rz_buf_size(b);
-	if (length <= 0x3d) {
-		return false;
-	}
-
-	ut16 idx;
-	if (!rz_buf_read_le16_at(b, 0x3c, &idx)) {
-		return false;
-	}
-
-	if (idx + 26 < length) {
-		/* Here PE signature for usual PE files
-		 * and PL signature for Phar Lap TNT DOS extender 32bit executables
-		 */
-		ut8 buf[2];
-		rz_buf_read_at(b, 0, buf, sizeof(buf));
-		if (!memcmp(buf, "MZ", 2)) {
-			rz_buf_read_at(b, idx, buf, sizeof(buf));
-			// TODO: Add one more indicator, to prevent false positives
-			// if (!memcmp (buf, "PL", 2)) { return true; }
-			if (!memcmp(buf, "PE", 2)) {
-				rz_buf_read_at(b, idx + 0x18, buf, sizeof(buf));
-				return !memcmp(buf, "\x0b\x02", 2);
-			}
-		}
-	}
-	return false;
+	return pe_check_buffer_magic(b, PE_IMAGE_FILE_TYPE_PE32PLUS, false);
 }
 
 static RzPVector /*<RzBinField *>*/ *pe64_fields(RzBinFile *bf) {
@@ -71,7 +17,7 @@ static RzPVector /*<RzBinField *>*/ *pe64_fields(RzBinFile *bf) {
 #define ROWL(buf, nam, siz, val, fmt) \
 	rz_pvector_push(ret, rz_bin_field_new(addr, addr, siz, nam, rz_strf(buf, "0x%08" PFMT64x, (ut64)val), fmt, false));
 
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 	ut64 addr = bin->rich_header_offset ? bin->rich_header_offset : 128;
 
 	char tmpbuf[15];
@@ -165,7 +111,7 @@ static RzPVector /*<RzBinField *>*/ *pe64_fields(RzBinFile *bf) {
 	int i;
 	ut64 tmp = addr;
 	for (i = 0; i < PE_IMAGE_DIRECTORY_ENTRIES - 1; i++) {
-		if (bin->nt_headers->optional_header.DataDirectory[i].Size > 0) {
+		if (bin->nt_headers->optional_header.DataDirectory[i].VirtualAddress || bin->nt_headers->optional_header.DataDirectory[i].Size) {
 			addr = tmp + i * 8;
 			switch (i) {
 			case PE_IMAGE_DIRECTORY_ENTRY_EXPORT:
@@ -283,7 +229,7 @@ static RzPVector /*<RzBinField *>*/ *pe64_fields(RzBinFile *bf) {
 static RzStructuredData *pe64_structure(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 	if (!bin) {
 		return NULL;
 	}
@@ -378,7 +324,8 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 	}
 
 	for (size_t i = 0; i < PE_IMAGE_DIRECTORY_ENTRIES - 1; i++) {
-		if (bin->nt_headers->optional_header.DataDirectory[i].Size < 1) {
+		if (!bin->nt_headers->optional_header.DataDirectory[i].VirtualAddress && !bin->nt_headers->optional_header.DataDirectory[i].Size) {
+			// the directory is not in the file
 			continue;
 		}
 
@@ -443,191 +390,26 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 	return info;
 }
 
-#define RzBinPEObj struct PE_(rz_bin_pe_obj_t)
-static inline int find_section(RzBinPEObj *bin, PE_DWord rva) {
-	PE_DWord section_base;
-	int i, section_size;
-	for (i = 0; i < bin->num_sections; i++) {
-		section_base = bin->sections[i].vaddr;
-		section_size = bin->sections[i].vsize;
-		if (rva >= section_base && rva < section_base + section_size) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-static inline ut64 rva_to_paddr(const struct rz_bin_pe_section_t *section, ut64 rva) {
-	return section->paddr + (rva - section->vaddr);
-}
-
-static inline const struct rz_bin_pe_section_t *get_section(RzBinPEObj *bin, const struct rz_bin_pe_section_t *unwind_data_section, PE_DWord rva) {
-	if (!unwind_data_section || (rva < unwind_data_section->vaddr || rva > unwind_data_section->vaddr + unwind_data_section->vsize)) {
-		const int section_idx = find_section(bin, rva);
-		if (section_idx == -1) {
-			return NULL;
-		}
-		if (bin->sections[section_idx].paddr > rz_buf_size(bin->b)) {
-			return NULL;
-		}
-		return &bin->sections[section_idx];
-	}
-	return unwind_data_section;
-}
-
-static bool read_pe64_runtime_function(RzBuffer *buf, ut64 base, PE64_RUNTIME_FUNCTION *rfcn, bool big_endian) {
-	ut64 offset = base;
-	return rz_buf_read_ble32_offset(buf, &offset, &rfcn->BeginAddress, big_endian) &&
-		rz_buf_read_ble32_offset(buf, &offset, &rfcn->EndAddress, big_endian) &&
-		rz_buf_read_ble32_offset(buf, &offset, &rfcn->UnwindInfoAddress, big_endian);
-}
-
-static bool read_pe64_scope_record(RzBuffer *buf, ut64 base, PE64_SCOPE_RECORD *record, bool big_endian) {
-	ut64 offset = base;
-	return rz_buf_read_ble32_offset(buf, &offset, &record->BeginAddress, big_endian) &&
-		rz_buf_read_ble32_offset(buf, &offset, &record->EndAddress, big_endian) &&
-		rz_buf_read_ble32_offset(buf, &offset, &record->HandlerAddress, big_endian) &&
-		rz_buf_read_ble32_offset(buf, &offset, &record->JumpTarget, big_endian);
-}
-
+/**
+ * \brief Returns the try/catch blocks of the x64 exception data, decoded at load
+ */
 static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
-	ut64 baseAddr = bf->o->opts.baseaddr;
-	ut64 offset;
-
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
-	if (bin->optional_header->NumberOfRvaAndSizes < PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
+	if (!bin->exceptions) {
 		return NULL;
 	}
-	if (bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress == 0) {
-		return NULL;
-	}
-	PE_(image_data_directory) *expdir = &bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-	if (!expdir->Size) {
-		return NULL;
-	}
-	const struct rz_bin_pe_section_t *pdata = get_section(bin, NULL, expdir->VirtualAddress);
-	if (!pdata) {
-		return NULL;
-	}
-	const ut64 paddr = rva_to_paddr(pdata, expdir->VirtualAddress);
-	if (paddr > rz_buf_size(bin->b)) {
-		return NULL;
-	}
-
 	RzPVector *tc_vec = rz_pvector_new((RzPVectorFree)rz_bin_trycatch_free);
 	if (!tc_vec) {
 		return NULL;
 	}
-	const struct rz_bin_pe_section_t *unwind_data_section = NULL;
-
-	const ut64 end = RZ_MIN(rz_buf_size(bin->b), pdata->paddr + pdata->size);
-
-	for (offset = paddr; offset < end; offset += sizeof(PE64_RUNTIME_FUNCTION)) {
-		PE64_RUNTIME_FUNCTION rfcn = { 0 };
-		bool suc = read_pe64_runtime_function(bin->b, offset, &rfcn, bin->big_endian);
-		if (!rfcn.BeginAddress) {
+	const ut64 base = bf->o->opts.baseaddr;
+	const PeException *e;
+	rz_vector_foreach (bin->exceptions, e) {
+		RzBinTrycatch *tc = rz_bin_trycatch_new(e->source + base, e->from + base, e->to + base, e->handler + base, e->has_filter ? e->filter + base : 0);
+		if (!tc || !rz_pvector_push(tc_vec, tc)) {
+			rz_bin_trycatch_free(tc);
 			break;
-		}
-		ut32 savedBeginOff = rfcn.BeginAddress;
-		ut32 savedEndOff = rfcn.EndAddress;
-		while (suc && rfcn.UnwindData & 1) {
-			ut64 paddr = rva_to_paddr(pdata, rfcn.UnwindData & ~1);
-			suc = read_pe64_runtime_function(bin->b, paddr, &rfcn, bin->big_endian);
-		}
-		rfcn.BeginAddress = savedBeginOff;
-		rfcn.EndAddress = savedEndOff;
-		if (!suc) {
-			continue;
-		}
-		unwind_data_section = get_section(bin, unwind_data_section, rfcn.UnwindData);
-		if (!unwind_data_section) {
-			continue;
-		}
-		ut64 unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
-		if (unwind_data_paddr > unwind_data_section->paddr + unwind_data_section->size) {
-			continue;
-		}
-		WinUnwindInfo info;
-		suc = windows_unwind_info_read(&info, bin->b, unwind_data_paddr);
-		if (!suc || info.Version != 1 || (!(info.Flags & PE64_UNW_FLAG_EHANDLER) && !(info.Flags & PE64_UNW_FLAG_CHAININFO))) {
-			continue;
-		}
-
-		ut32 sizeOfCodeEntries = info.CountOfCodes % 2 ? info.CountOfCodes + 1 : info.CountOfCodes;
-		sizeOfCodeEntries *= sizeof(PE64_UNWIND_CODE);
-		ut64 exceptionDataOff = unwind_data_paddr + offsetof(PE64_UNWIND_INFO, UnwindCode) + sizeOfCodeEntries;
-
-		if (info.Flags & PE64_UNW_FLAG_CHAININFO) {
-			savedBeginOff = rfcn.BeginAddress;
-			savedEndOff = rfcn.EndAddress;
-			do {
-				if (!read_pe64_runtime_function(bin->b, exceptionDataOff, &rfcn, bin->big_endian)) {
-					break;
-				}
-				unwind_data_section = get_section(bin, unwind_data_section, rfcn.UnwindData);
-				if (!unwind_data_section) {
-					break;
-				}
-				unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
-				suc = windows_unwind_info_read(&info, bin->b, unwind_data_paddr);
-				if (!suc || info.Version != 1) {
-					break;
-				}
-				while (suc && (unwind_data_paddr & 1)) {
-					suc = read_pe64_runtime_function(bin->b, unwind_data_paddr & ~1, &rfcn, bin->big_endian);
-					unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
-				}
-				if (!suc || info.Version != 1) {
-					break;
-				}
-				sizeOfCodeEntries = info.CountOfCodes % 2 ? info.CountOfCodes + 1 : info.CountOfCodes;
-				sizeOfCodeEntries *= sizeof(PE64_UNWIND_CODE);
-				exceptionDataOff = unwind_data_paddr + offsetof(PE64_UNWIND_INFO, UnwindCode) + sizeOfCodeEntries;
-			} while (info.Flags & PE64_UNW_FLAG_CHAININFO);
-			if (!(info.Flags & PE64_UNW_FLAG_EHANDLER)) {
-				continue;
-			}
-			rfcn.BeginAddress = savedBeginOff;
-			rfcn.EndAddress = savedEndOff;
-		}
-
-		ut32 handler = 0;
-		if (!rz_buf_read_ble32_at(bin->b, exceptionDataOff, &handler, bin->big_endian)) {
-			continue;
-		}
-		exceptionDataOff += sizeof(ut32);
-
-		PE64_SCOPE_TABLE tbl;
-		if (!rz_buf_read_ble32_at(bin->b, exceptionDataOff, &tbl.Count, bin->big_endian)) {
-			continue;
-		}
-		const ut64 last_scope_addr = RZ_MIN(rz_buf_size(bin->b), unwind_data_section->paddr + unwind_data_section->size) - sizeof(PE64_SCOPE_RECORD);
-		PE64_SCOPE_RECORD scope;
-		ut64 scopeRecOff = exceptionDataOff + sizeof(tbl);
-		int i;
-		for (i = 0; i < tbl.Count && scopeRecOff <= last_scope_addr; i++, scopeRecOff += sizeof(PE64_SCOPE_RECORD)) {
-			if (!read_pe64_scope_record(bin->b, scopeRecOff, &scope, bin->big_endian)) {
-				break;
-			}
-			if (scope.BeginAddress > scope.EndAddress || scope.BeginAddress == UT32_MAX || scope.EndAddress == UT32_MAX || !scope.BeginAddress || !scope.EndAddress) {
-				break;
-			}
-			if (!(scope.BeginAddress >= rfcn.BeginAddress - 1 && scope.BeginAddress < rfcn.EndAddress && scope.EndAddress <= rfcn.EndAddress + 1 && scope.EndAddress > rfcn.BeginAddress)) {
-				continue;
-			}
-			if (!scope.JumpTarget) {
-				// scope.HandlerAddress == __finally block
-				scope.JumpTarget = scope.HandlerAddress;
-				scope.HandlerAddress = 1;
-			}
-			ut64 handlerAddr = scope.HandlerAddress == 1 ? 0 : scope.HandlerAddress + baseAddr;
-			RzBinTrycatch *tc = rz_bin_trycatch_new(
-				rfcn.BeginAddress + baseAddr,
-				scope.BeginAddress + baseAddr,
-				scope.EndAddress + baseAddr,
-				scope.JumpTarget + baseAddr,
-				handlerAddr);
-			rz_pvector_push(tc_vec, tc);
 		}
 	}
 	return tc_vec;

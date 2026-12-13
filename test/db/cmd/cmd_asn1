@@ -1189,7 +1189,10 @@ pe32:
     Size: 304
   IMAGE_DIRECTORY_ENTRY_IMPORT:
     VirtualAddress: 0x2c40
-    Size: 65535
+    Size: 0
+  IMAGE_DIRECTORY_ENTRY_RESOURCE:
+    VirtualAddress: 0x1000
+    Size: 0
   IMAGE_DIRECTORY_ENTRY_EXCEPTION:
     VirtualAddress: 0x2f90
     Size: 12
@@ -1202,15 +1205,15 @@ pe32:
   IMAGE_DIRECTORY_ENTRY_ARCHITECTURE:
     VirtualAddress: 0x2da0
     Size: 20
+  IMAGE_DIRECTORY_ENTRY_TLS:
+    VirtualAddress: 0x2ef0
+    Size: 0
   IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG:
     VirtualAddress: 0x2f20
     Size: 64
   IMAGE_DIRECTORY_ENTRY_IAT:
     VirtualAddress: 0x2d30
     Size: 48
-  IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT:
-    VirtualAddress: 0x0
-    Size: 65535
   CryptographicMessageSyntax:
     signedData:
       version: 1

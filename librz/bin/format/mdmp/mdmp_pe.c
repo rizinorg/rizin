@@ -7,7 +7,7 @@
 
 #include "mdmp_pe.h"
 
-static void PE_(add_tls_callbacks)(struct PE_(rz_bin_pe_obj_t) * bin, RzPVector /*<RzBinAddr *>*/ *vec) {
+static void PE_(add_tls_callbacks)(const struct PE_(obj_t) * bin, RzPVector /*<RzBinAddr *>*/ *vec) {
 	char *key;
 	int count = 0;
 	PE_DWord haddr, paddr, vaddr;
@@ -45,15 +45,14 @@ static void PE_(add_tls_callbacks)(struct PE_(rz_bin_pe_obj_t) * bin, RzPVector 
 
 RzPVector /*<RzBinAddr *>*/ *PE_(rz_bin_mdmp_pe_get_entrypoint)(struct PE_(rz_bin_mdmp_pe_bin) * pe_bin) {
 	ut64 offset;
-	struct rz_bin_pe_addr_t *entry = NULL;
+	const struct pe_addr_t *entry = NULL;
 	RzBinAddr *ptr = NULL;
 	RzPVector *ret;
 
-	if (!(entry = PE_(rz_bin_pe_get_entrypoint)(pe_bin->bin))) {
+	if (!(entry = PE_(bin_pe_get_entrypoint)(pe_bin->bin))) {
 		return NULL;
 	}
 	if (!(ret = rz_pvector_new(NULL))) {
-		free(entry);
 		return NULL;
 	}
 
@@ -72,14 +71,11 @@ RzPVector /*<RzBinAddr *>*/ *PE_(rz_bin_mdmp_pe_get_entrypoint)(struct PE_(rz_bi
 
 	PE_(add_tls_callbacks)(pe_bin->bin, ret);
 
-	free(entry);
-
 	return ret;
 }
 
-static void filter_import(ut8 *n) {
-	int I;
-	for (I = 0; n[I]; I++) {
+static void filter_import(RZ_NULLABLE char *n) {
+	for (size_t I = 0; n && I < PE_NAME_LENGTH && n[I]; I++) {
 		if (n[I] < 30 || n[I] >= 0x7f) {
 			n[I] = 0;
 			break;
@@ -88,34 +84,27 @@ static void filter_import(ut8 *n) {
 }
 
 RzPVector /*<RzBinImport *>*/ *PE_(rz_bin_mdmp_pe_get_imports)(struct PE_(rz_bin_mdmp_pe_bin) * pe_bin) {
-	int i;
-	struct rz_bin_pe_import_t *imports = NULL;
-	RzBinImport *ptr = NULL;
-	RzPVector *ret;
-
-	imports = PE_(rz_bin_pe_get_imports)(pe_bin->bin);
-	ret = rz_pvector_new(NULL);
-
-	if (!imports || !ret) {
-		free(imports);
-		free(ret);
+	const struct pe_import_t *imports = PE_(bin_pe_get_imports)(pe_bin->bin);
+	if (!imports) {
 		return NULL;
 	}
-
-	for (i = 0; !imports[i].last; i++) {
+	RzPVector *ret = rz_pvector_new(NULL);
+	if (!ret) {
+		return NULL;
+	}
+	RzBinImport *ptr = NULL;
+	for (size_t i = 0; !imports[i].last; i++) {
 		if (!(ptr = RZ_NEW0(RzBinImport))) {
 			break;
 		}
-		filter_import(imports[i].name);
 		ptr->name = rz_str_dup((const char *)imports[i].name);
+		filter_import(ptr->name);
 		ptr->libname = RZ_STR_ISNOTEMPTY(imports[i].libname) ? rz_str_dup((const char *)imports[i].libname) : NULL;
 		ptr->bind = "NONE";
 		ptr->type = RZ_BIN_TYPE_FUNC_STR;
 		ptr->ordinal = imports[i].ordinal;
 		rz_pvector_push(ret, ptr);
 	}
-	free(imports);
-
 	return ret;
 }
 
@@ -123,7 +112,7 @@ RzPVector /*<RzBinSection *>*/ *PE_(rz_bin_mdmp_pe_get_sections)(struct PE_(rz_b
 	/* TODO: Vet code, taken verbatim(ish) from bin_pe.c */
 	int i;
 	ut64 ba = pe_bin->vaddr; // baddr (arch);
-	struct rz_bin_pe_section_t *sections = NULL;
+	struct pe_section_t *sections = NULL;
 	RzBinSection *ptr;
 	RzPVector *ret;
 
@@ -134,7 +123,6 @@ RzPVector /*<RzBinSection *>*/ *PE_(rz_bin_mdmp_pe_get_sections)(struct PE_(rz_b
 		rz_pvector_free(ret);
 		return NULL;
 	}
-	PE_(rz_bin_pe_check_sections)(pe_bin->bin, &sections);
 	for (i = 0; !sections[i].last; i++) {
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
 			break;
@@ -187,8 +175,8 @@ RzPVector /*<RzBinSection *>*/ *PE_(rz_bin_mdmp_pe_get_sections)(struct PE_(rz_b
 RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_mdmp_pe_get_symbols)(RzBin *rbin, struct PE_(rz_bin_mdmp_pe_bin) * pe_bin) {
 	int i;
 	ut64 offset;
-	struct rz_bin_pe_export_t *symbols = NULL;
-	struct rz_bin_pe_import_t *imports = NULL;
+	const struct pe_export_t *symbols = NULL;
+	const struct pe_import_t *imports = NULL;
 	RzBinSymbol *ptr = NULL;
 	RzList *ret;
 
@@ -200,7 +188,7 @@ RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_mdmp_pe_get_symbols)(RzBin *rbin, struct 
 	}
 
 	/* TODO: Load symbol table from pdb file */
-	if ((symbols = PE_(rz_bin_pe_get_exports)(pe_bin->bin))) {
+	if ((symbols = PE_(bin_pe_get_exports)(pe_bin->bin))) {
 		for (i = 0; !symbols[i].last; i++) {
 			if (!(ptr = RZ_NEW0(RzBinSymbol))) {
 				break;
@@ -221,10 +209,9 @@ RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_mdmp_pe_get_symbols)(RzBin *rbin, struct 
 
 			rz_list_append(ret, ptr);
 		}
-		free(symbols);
 	}
 	/* Calling imports is unstable at the moment, I think this is an issue in pe.c */
-	if ((imports = PE_(rz_bin_pe_get_imports)(pe_bin->bin))) {
+	if ((imports = PE_(bin_pe_get_imports)(pe_bin->bin))) {
 		for (i = 0; !imports[i].last; i++) {
 			if (!(ptr = RZ_NEW0(RzBinSymbol))) {
 				break;
@@ -245,7 +232,6 @@ RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_mdmp_pe_get_symbols)(RzBin *rbin, struct 
 
 			rz_list_append(ret, ptr);
 		}
-		free(imports);
 	}
 
 	return ret;
