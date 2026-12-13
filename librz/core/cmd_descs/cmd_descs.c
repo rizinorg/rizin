@@ -100,6 +100,7 @@ static const RzCmdDescDetail query_sdb_get_set_details[2];
 static const RzCmdDescDetail plugins_asm_print_details[2];
 static const RzCmdDescDetail open_binary_select_details[2];
 static const RzCmdDescDetail cmd_print_byte_array_details[3];
+static const RzCmdDescDetail cmd_disassembly_all_methods_class_details[2];
 static const RzCmdDescDetail pf_details[10];
 static const RzCmdDescDetail print_function_rzil_enriched_details[6];
 static const RzCmdDescDetail print_string_details[2];
@@ -16227,11 +16228,20 @@ static const RzCmdDescHelp cmd_disassembly_n_instrs_as_text_json_help = {
 	.args = cmd_disassembly_n_instrs_as_text_json_args,
 };
 
+static const RzCmdDescDetailEntry cmd_disassembly_all_methods_class_Examples_detail_entries[] = {
+	{ .text = "pdkj", .arg_str = NULL, .comment = "List instructions as in pDj, including the bytes between methods" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_disassembly_all_methods_class_details[] = {
+	{ .name = "Examples", .entries = cmd_disassembly_all_methods_class_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_disassembly_all_methods_class_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_disassembly_all_methods_class_help = {
-	.summary = "Disassemble all methods of a class",
+	.summary = "Disassemble the method range of the first named class in the binary",
+	.details = cmd_disassembly_all_methods_class_details,
 	.args = cmd_disassembly_all_methods_class_args,
 };
 
@@ -25795,7 +25805,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_disassembly_n_instrs_as_text_json_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdJ", RZ_OUTPUT_MODE_STANDARD, rz_cmd_disassembly_n_instrs_as_text_json_handler, &cmd_disassembly_n_instrs_as_text_json_help);
 	rz_warn_if_fail(cmd_disassembly_n_instrs_as_text_json_cd);
 
-	RzCmdDesc *cmd_disassembly_all_methods_class_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_print_disassembly_cd, "pdk", rz_cmd_disassembly_all_methods_class_handler, &cmd_disassembly_all_methods_class_help);
+	RzCmdDesc *cmd_disassembly_all_methods_class_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdk", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassembly_all_methods_class_handler, &cmd_disassembly_all_methods_class_help);
 	rz_warn_if_fail(cmd_disassembly_all_methods_class_cd);
 
 	RzCmdDesc *cmd_sizes_of_n_instructions_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_sizes_of_n_instructions_handler, &cmd_sizes_of_n_instructions_help);

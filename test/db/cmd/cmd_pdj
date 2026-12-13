@@ -204,3 +204,21 @@ EXPECT=<<EOF
 6
 EOF
 RUN
+
+NAME=pdk and pdkj use the first class and preserve the seek and block size
+FILE=bins/elf/analysis/elf-virtualtable
+CMDS=<<EOF
+s 0x20
+b 16
+pdkj~{[0].offset}
+pdk~?0x00400b35
+s
+b
+EOF
+EXPECT=<<EOF
+4197064
+1
+0x20
+0x10
+EOF
+RUN
