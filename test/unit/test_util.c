@@ -223,6 +223,86 @@ bool test_path_normalize_expand(void) {
 	mu_end;
 }
 
+bool test_protobuf_decode_malformed(void) {
+	// 1. 64-bit wrapping length 0xffffffff7fffffff (would wrap pointer and attempt 2 GiB read).
+	static const ut8 wrap_2gb[] = {
+		0x0a, 0xff, 0xff, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff, 0xff, 0x01, 0x41, 0x42
+	};
+	ut8 *buf = malloc(sizeof(wrap_2gb));
+	mu_assert_notnull(buf, "alloc wrap_2gb");
+	memcpy(buf, wrap_2gb, sizeof(wrap_2gb));
+	char *res = rz_protobuf_decode(buf, sizeof(wrap_2gb), false);
+	mu_assert_notnull(res, "wrap_2gb decode returns cleanly");
+	free(res);
+	free(buf);
+
+	// 2. 64-bit wrapping length (ut64)-11 (would wrap buffer back by 1 byte -> infinite loop).
+	static const ut8 wrap_loop[] = {
+		0x0a, 0xf5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01
+	};
+	buf = malloc(sizeof(wrap_loop));
+	mu_assert_notnull(buf, "alloc wrap_loop");
+	memcpy(buf, wrap_loop, sizeof(wrap_loop));
+	res = rz_protobuf_decode(buf, sizeof(wrap_loop), false);
+	mu_assert_notnull(res, "wrap_loop decode terminates cleanly");
+	free(res);
+	free(buf);
+
+	// 3. Truncated varints across wire types (read_u64/u32_leb128 returning 0).
+	static const ut8 trunc_cases[][2] = {
+		{ 0x08, 0x80 }, // WIRE_VARINT
+		{ 0x09, 0x80 }, // WIRE_64_BIT
+		{ 0x0a, 0x80 }, // WIRE_LEN_DELIM
+		{ 0x0d, 0x80 }, // WIRE_32_BIT
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(trunc_cases); i++) {
+		buf = malloc(sizeof(trunc_cases[i]));
+		mu_assert_notnull(buf, "alloc trunc case");
+		memcpy(buf, trunc_cases[i], sizeof(trunc_cases[i]));
+		res = rz_protobuf_decode(buf, sizeof(trunc_cases[i]), false);
+		mu_assert_notnull(res, "truncated varint returns cleanly");
+		free(res);
+		free(buf);
+	}
+
+	// 4. Deeply nested (> 64 levels) WIRE_LEN_DELIM messages must hit depth cap without stack overflow.
+	const size_t depth = 72;
+	ut8 nested[512];
+	size_t nlen = 2;
+	nested[0] = 0x08;
+	nested[1] = 0x01;
+	for (size_t d = 0; d < depth; d++) {
+		ut8 hdr[3];
+		size_t hlen = 0;
+		hdr[hlen++] = 0x0a; // field 1, WIRE_LEN_DELIM
+		if (nlen < 0x80) {
+			hdr[hlen++] = (ut8)nlen;
+		} else {
+			hdr[hlen++] = (ut8)((nlen & 0x7f) | 0x80);
+			hdr[hlen++] = (ut8)(nlen >> 7);
+		}
+		memmove(nested + hlen, nested, nlen);
+		memcpy(nested, hdr, hlen);
+		nlen += hlen;
+	}
+	buf = malloc(nlen);
+	mu_assert_notnull(buf, "alloc nested");
+	memcpy(buf, nested, nlen);
+	res = rz_protobuf_decode(buf, nlen, false);
+	mu_assert_notnull(res, "deeply nested protobuf terminates cleanly");
+	free(res);
+	free(buf);
+
+	// 5. Valid delimited string still decodes cleanly.
+	static const ut8 valid_str[] = { 0x0a, 0x05, 'h', 'e', 'l', 'l', 'o' };
+	res = rz_protobuf_decode(valid_str, sizeof(valid_str), false);
+	mu_assert_notnull(res, "valid string decode");
+	mu_assert_streq(res, "1: \"hello\"\n", "valid string content");
+	free(res);
+
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_file_slurp);
 	mu_run_test(test_leading_zeros);
@@ -230,6 +310,7 @@ int all_tests() {
 	mu_run_test(test_getopt_long_option);
 	mu_run_test(test_getopt_reentrant);
 	mu_run_test(test_path_normalize_expand);
+	mu_run_test(test_protobuf_decode_malformed);
 	return tests_passed != tests_run;
 }
 
