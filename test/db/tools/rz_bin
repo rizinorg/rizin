@@ -1270,7 +1270,7 @@ TOOL=rz-bin
 ARGS=-H
 REGEXP_FILTER_OUT=.+Machine.+
 EXPECT=<<EOF
-0x00000084 Machine                                 0x00000084 0x0000014c
+0x00000084 Machine                           0x00000084 0x0000014c
 EOF
 RUN
 

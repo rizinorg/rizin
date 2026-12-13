@@ -12,17 +12,17 @@
 
 static Sdb *pe_get_sdb(RzBinFile *bf) {
 	RzBinObject *o = bf->o;
-	struct PE_(rz_bin_pe_obj_t) * bin;
+	const struct PE_(obj_t) * bin;
 	if (!o || !o->bin_obj) {
 		return NULL;
 	}
-	bin = (struct PE_(rz_bin_pe_obj_t) *)o->bin_obj;
+	bin = (const struct PE_(obj_t) *)o->bin_obj;
 	return bin ? bin->kv : NULL;
 }
 
 static bool pe_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
 	rz_return_val_if_fail(bf && obj && buf, false);
-	struct PE_(rz_bin_pe_obj_t) *res = PE_(rz_bin_pe_new_buf)(buf, bf->rbin->verbose);
+	struct PE_(obj_t) *res = PE_(bin_pe_new_buf)(buf, bf->rbin->verbose);
 	if (res) {
 		sdb_ns_set(sdb, "info", res->kv);
 		obj->bin_obj = res;
@@ -32,20 +32,20 @@ static bool pe_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *
 }
 
 static void pe_destroy(RzBinFile *bf) {
-	PE_(rz_bin_pe_free)((struct PE_(rz_bin_pe_obj_t) *)bf->o->bin_obj);
+	PE_(bin_pe_free)((struct PE_(obj_t) *)bf->o->bin_obj);
 }
 
 static ut64 pe_baddr(RzBinFile *bf) {
-	return PE_(rz_bin_pe_get_image_base)(bf->o->bin_obj);
+	return PE_(bin_pe_get_image_base)(bf->o->bin_obj);
 }
 
 static RzBinAddr *pe_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
-	struct rz_bin_pe_addr_t *peaddr = NULL;
+	const struct pe_addr_t *peaddr = NULL;
 	RzBinAddr *ret = NULL;
 	if (bf && bf->o && bf->o->bin_obj) {
 		switch (type) {
 		case RZ_BIN_SPECIAL_SYMBOL_MAIN:
-			peaddr = PE_(rz_bin_pe_get_main_vaddr)(bf->o->bin_obj);
+			peaddr = PE_(bin_pe_get_main_vaddr)(bf->o->bin_obj);
 			break;
 		default:
 			break;
@@ -55,7 +55,6 @@ static RzBinAddr *pe_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
 		ret->paddr = peaddr->paddr;
 		ret->vaddr = peaddr->vaddr;
 	}
-	free(peaddr);
 	return ret;
 }
 
@@ -63,7 +62,7 @@ static void add_tls_callbacks(RzBinFile *bf, RzPVector /*<RzBinAddr *>*/ *vec) {
 	PE_DWord paddr, vaddr, haddr;
 	int count = 0;
 	RzBinAddr *ptr = NULL;
-	struct PE_(rz_bin_pe_obj_t) *bin = (struct PE_(rz_bin_pe_obj_t) *)(bf->o->bin_obj);
+	const struct PE_(obj_t) *bin = (const struct PE_(obj_t) *)(bf->o->bin_obj);
 	char *key;
 	char tmpbuf[128];
 
@@ -97,14 +96,14 @@ static void add_tls_callbacks(RzBinFile *bf, RzPVector /*<RzBinAddr *>*/ *vec) {
 }
 
 static RzPVector /*<RzBinAddr *>*/ *pe_entries(RzBinFile *bf) {
-	struct rz_bin_pe_addr_t *entry = NULL;
+	const struct pe_addr_t *entry = NULL;
 	RzBinAddr *ptr = NULL;
 	RzPVector *ret;
 
 	if (!(ret = rz_pvector_new(free))) {
 		return NULL;
 	}
-	if (!(entry = PE_(rz_bin_pe_get_entrypoint)(bf->o->bin_obj))) {
+	if (!(entry = PE_(bin_pe_get_entrypoint)(bf->o->bin_obj))) {
 		return ret;
 	}
 	if ((ptr = RZ_NEW0(RzBinAddr))) {
@@ -114,7 +113,6 @@ static RzPVector /*<RzBinAddr *>*/ *pe_entries(RzBinFile *bf) {
 		ptr->type = RZ_BIN_ENTRY_TYPE_PROGRAM;
 		rz_pvector_push(ret, ptr);
 	}
-	free(entry);
 	// get TLS callback addresses
 	add_tls_callbacks(bf, ret);
 
@@ -140,8 +138,8 @@ static ut32 perm_of_section_perm(ut64 perm) {
 }
 
 static RzPVector /*<RzBinMap *>*/ *pe_maps(RzBinFile *bf) {
-	struct PE_(rz_bin_pe_obj_t) *bin = (struct PE_(rz_bin_pe_obj_t) *)bf->o->bin_obj;
-	struct rz_bin_pe_section_t *sections = NULL;
+	const struct PE_(obj_t) *bin = (const struct PE_(obj_t) *)bf->o->bin_obj;
+	struct pe_section_t *sections = NULL;
 	if (!bin || !(sections = bin->sections)) {
 		return NULL;
 	}
@@ -165,7 +163,6 @@ static RzPVector /*<RzBinMap *>*/ *pe_maps(RzBinFile *bf) {
 	map->vsize = RZ_ROUND(map->psize, 4096);
 	map->perm = RZ_PERM_R;
 	rz_pvector_push(ret, map);
-	PE_(rz_bin_pe_check_sections)(bin, &sections);
 	for (size_t i = 0; !sections[i].last; i++) {
 		RzBinMap *map = RZ_NEW0(RzBinMap);
 		if (!map) {
@@ -196,8 +193,8 @@ static RzPVector /*<RzBinMap *>*/ *pe_maps(RzBinFile *bf) {
 static RzPVector /*<RzBinSection *>*/ *pe_sections(RzBinFile *bf) {
 	RzPVector *ret = NULL;
 	RzBinSection *ptr = NULL;
-	struct rz_bin_pe_section_t *sections = NULL;
-	struct PE_(rz_bin_pe_obj_t) *bin = (struct PE_(rz_bin_pe_obj_t) *)bf->o->bin_obj;
+	struct pe_section_t *sections = NULL;
+	const struct PE_(obj_t) *bin = (const struct PE_(obj_t) *)bf->o->bin_obj;
 	ut64 ba = pe_baddr(bf);
 	int n_nonzero = 0;
 	int i;
@@ -208,7 +205,6 @@ static RzPVector /*<RzBinSection *>*/ *pe_sections(RzBinFile *bf) {
 		rz_pvector_free(ret);
 		return NULL;
 	}
-	PE_(rz_bin_pe_check_sections)(bin, &sections);
 	for (i = 0; !sections[i].last; i++) {
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
 			break;
@@ -244,7 +240,7 @@ static void find_pe_overlay(RzBinFile *bf) {
 	}
 }
 
-static inline bool is_thumb(struct PE_(rz_bin_pe_obj_t) * bin, ut64 address) {
+static inline bool is_thumb(const struct PE_(obj_t) * bin, ut64 address) {
 	switch (bin->nt_headers->file_header.Machine) {
 	case PE_IMAGE_FILE_MACHINE_ARM:
 	case PE_IMAGE_FILE_MACHINE_ARMNT:
@@ -254,170 +250,59 @@ static inline bool is_thumb(struct PE_(rz_bin_pe_obj_t) * bin, ut64 address) {
 	}
 }
 
-static bool is_go_pclntab(ut8 *magic) {
-#define IS_GOPCLNTAB_1_2_LE(x)  (x[0] == 0xfb && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-#define IS_GOPCLNTAB_1_2_BE(x)  (x[3] == 0xfb && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-#define IS_GOPCLNTAB_1_16_LE(x) (x[0] == 0xfa && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-#define IS_GOPCLNTAB_1_16_BE(x) (x[3] == 0xfa && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-#define IS_GOPCLNTAB_1_18_LE(x) (x[0] == 0xf0 && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-#define IS_GOPCLNTAB_1_18_BE(x) (x[3] == 0xf0 && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-#define IS_GOPCLNTAB_1_20_LE(x) (x[0] == 0xf1 && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-#define IS_GOPCLNTAB_1_20_BE(x) (x[3] == 0xf1 && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
-	return IS_GOPCLNTAB_1_2_LE(magic) || IS_GOPCLNTAB_1_2_BE(magic) ||
-		IS_GOPCLNTAB_1_16_LE(magic) || IS_GOPCLNTAB_1_16_BE(magic) ||
-		IS_GOPCLNTAB_1_18_LE(magic) || IS_GOPCLNTAB_1_18_BE(magic) ||
-		IS_GOPCLNTAB_1_20_LE(magic) || IS_GOPCLNTAB_1_20_BE(magic);
-#undef IS_GOPCLNTAB_1_2_LE
-#undef IS_GOPCLNTAB_1_2_BE
-#undef IS_GOPCLNTAB_1_16_LE
-#undef IS_GOPCLNTAB_1_16_BE
-#undef IS_GOPCLNTAB_1_18_LE
-#undef IS_GOPCLNTAB_1_18_BE
-#undef IS_GOPCLNTAB_1_20_LE
-#undef IS_GOPCLNTAB_1_20_BE
-}
-
 /**
- * \brief Validate a Go 1.18+ pcHeader whose 4-byte magic was randomized.
- *
- * Obfuscators such as garble (https://github.com/burrowers/garble, >= v0.9.0)
- * randomize the pclntab magic while preserving the pcHeader layout and
- * subtable offsets. Match the header structurally against .text vaddr.
+ * \brief Checks whether a buffer is a PE file with the given magic of the optional header
+ * \param b The buffer
+ * \param magic The magic of the optional header: PE_IMAGE_FILE_TYPE_PE32 or PE_IMAGE_FILE_TYPE_PE32PLUS
+ * \param accept_pl Whether to accept the PL signature of the Phar Lap TNT DOS extender
+ * \return true when the buffer has the MZ signature, then a PE (or PL) signature
  */
-static bool is_obfuscated_go_pclntab_1_18(const ut8 *buf, ut32 avail, ut8 ptrsize, ut64 text_vaddr) {
-	ut32 hdr_size = 8 + 8 * (ut32)ptrsize;
-	if (avail < hdr_size || buf[4] != 0 || buf[5] != 0 ||
-		(buf[6] != 1 && buf[6] != 2 && buf[6] != 4) || buf[7] != ptrsize) {
+static bool pe_check_buffer_magic(RZ_NONNULL RzBuffer *b, ut16 magic, bool accept_pl) {
+	ut64 length = rz_buf_size(b);
+	ut8 mz[PE_SIGNATURE_SIZE] = { 0 };
+	ut64 offset = 0;
+	if (!rz_buf_read_offset(b, &offset, mz, sizeof(mz)) || memcmp(mz, PE_DOS_SIGNATURE, PE_SIGNATURE_SIZE)) {
 		return false;
 	}
-	ut64 words[8];
-	for (int k = 0; k < 8; k++) {
-		const ut8 *p = buf + 8 + k * ptrsize;
-		words[k] = ptrsize == 8 ? rz_read_le64(p) : rz_read_le32(p);
-	}
-	ut64 nfunc = words[0];
-	ut64 text_start = words[2];
-	ut64 funcname_off = words[3];
-	ut64 cu_off = words[4];
-	ut64 filetab_off = words[5];
-	ut64 pctab_off = words[6];
-	ut64 pcln_off = words[7];
-	if (nfunc == 0 || nfunc > 0x100000 || text_start != text_vaddr) {
+	// the NT headers must have room for the signature, the file header and the magic of
+	// the optional header
+	ut32 e_lfanew = 0;
+	offset = PE_DOS_HEADER_LFANEW_OFFSET;
+	const ut64 magic_end = PE_NT_SIGNATURE_FIELD_SIZE + PE_IMAGE_SIZEOF_FILE_HEADER + sizeof(ut16);
+	if (!rz_buf_read_le32_offset(b, &offset, &e_lfanew) || (ut64)e_lfanew + magic_end >= length) {
 		return false;
 	}
-	if (funcname_off < hdr_size || funcname_off > cu_off || cu_off > filetab_off ||
-		filetab_off > pctab_off || pctab_off > pcln_off || pcln_off >= avail) {
+	ut8 signature[PE_SIGNATURE_SIZE] = { 0 };
+	offset = e_lfanew;
+	if (!rz_buf_read_offset(b, &offset, signature, sizeof(signature))) {
 		return false;
 	}
-	ut64 ftab_size = ((nfunc * 2) + 1) * 4;
-	return ftab_size <= (ut64)avail - pcln_off;
-}
-
-static ut64 find_go_pclntab(RzBinFile *bf, ut32 *size, ut64 *vaddr) {
-	ut8 magic[16];
-	struct PE_(rz_bin_pe_obj_t) *bin = (struct PE_(rz_bin_pe_obj_t) *)bf->o->bin_obj;
-	struct rz_bin_pe_section_t *sections = bin->sections;
-	if (!sections) {
-		return 0;
+	// TODO: Add one more indicator, to prevent false positives
+	if (!memcmp(signature, PE_PHARLAP_SIGNATURE, PE_SIGNATURE_SIZE)) {
+		return accept_pl;
 	}
-	ut64 ba = pe_baddr(bf);
-	ut64 text_vaddr = 0;
-	for (int i = 0; !sections[i].last; i++) {
-		if (!text_vaddr && RZ_STR_EQ((char *)sections[i].name, ".text")) {
-			text_vaddr = ba + sections[i].vaddr;
-		}
-		if (!strstr((char *)sections[i].name, "data")) {
-			continue;
-		}
-		ut64 offset = sections[i].paddr;
-		ut32 section_size = sections[i].size;
-		for (ut32 pos = 0; pos < section_size; pos += 8) {
-			if ((section_size - pos) < 16) {
-				break;
-			}
-			rz_buf_read_at(bf->buf, offset + pos, magic, sizeof(magic));
-			if ((magic[6] != 1 && magic[6] != 2 && magic[6] != 4) || // pc quantum
-				(magic[7] != 4 && magic[7] != 8)) { // pointer size
-				continue;
-			}
-			if (is_go_pclntab(magic)) {
-				if (size) {
-					*size = section_size - pos;
-				}
-				if (vaddr) {
-					*vaddr = ba + sections[i].vaddr + pos;
-				}
-				return offset + pos;
-			}
-		}
+	if (memcmp(signature, PE_NT_SIGNATURE, PE_SIGNATURE_SIZE)) {
+		return false;
 	}
-
-	if (!text_vaddr) {
-		return 0;
-	}
-	ut8 expected_ptrsize = PE_(rz_bin_pe_get_bits)(bin) == 64 ? 8 : 4;
-	ut32 hdr_size = 8 + 8 * (ut32)expected_ptrsize;
-	const ut32 chunk_cap = 0x10000;
-	ut8 *chunk = malloc(chunk_cap + hdr_size);
-	if (!chunk) {
-		return 0;
-	}
-	for (int i = 0; !sections[i].last; i++) {
-		if (!strstr((char *)sections[i].name, "data") || sections[i].size < hdr_size) {
-			continue;
-		}
-		ut64 offset = sections[i].paddr;
-		ut32 section_size = sections[i].size;
-		for (ut64 base = 0; base < section_size; base += chunk_cap) {
-			ut32 rem = section_size - (ut32)base;
-			ut32 read_len = RZ_MIN(rem, chunk_cap + hdr_size);
-			st64 got = rz_buf_read_at(bf->buf, offset + base, chunk, read_len);
-			if (got < (st64)hdr_size) {
-				break;
-			}
-			ut32 avail = (ut32)got;
-			ut32 limit = RZ_MIN(chunk_cap, avail - hdr_size + 1);
-			for (ut32 rel = 0; rel < limit; rel += 8) {
-				if (rel + hdr_size > avail) {
-					break;
-				}
-				ut64 pos = base + rel;
-				if (is_obfuscated_go_pclntab_1_18(chunk + rel, section_size - (ut32)pos, expected_ptrsize, text_vaddr)) {
-					if (size) {
-						*size = section_size - (ut32)pos;
-					}
-					if (vaddr) {
-						*vaddr = ba + sections[i].vaddr + pos;
-					}
-					free(chunk);
-					return offset + pos;
-				}
-			}
-			if (avail < read_len) {
-				break;
-			}
-		}
-	}
-	free(chunk);
-	return 0;
+	// the magic is the first field of the optional header, after the file header
+	ut16 optional_magic = 0;
+	offset = (ut64)e_lfanew + PE_NT_SIGNATURE_FIELD_SIZE + PE_IMAGE_SIZEOF_FILE_HEADER;
+	return rz_buf_read_le16_offset(b, &offset, &optional_magic) && optional_magic == magic;
 }
 
 static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 	RzPVector *ret = NULL;
-	ut64 go_pclntab_paddr = 0;
-	ut64 go_pclntab_vaddr = 0;
-	ut32 go_pclntab_size = 0;
 	RzBinSymbol *ptr = NULL;
-	struct rz_bin_pe_export_t *symbols = NULL;
-	struct rz_bin_pe_import_t *imports = NULL;
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct pe_export_t *symbols = NULL;
+	const struct pe_import_t *imports = NULL;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 	int i;
 
 	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free))) {
 		return NULL;
 	}
-	int file_bits = PE_(rz_bin_pe_get_bits(bin));
-	if ((symbols = PE_(rz_bin_pe_get_exports)(bf->o->bin_obj))) {
+	int file_bits = PE_(bin_pe_get_bits(bin));
+	if ((symbols = PE_(bin_pe_get_exports)(bf->o->bin_obj))) {
 		for (i = 0; !symbols[i].last; i++) {
 			if (!(ptr = RZ_NEW0(RzBinSymbol))) {
 				break;
@@ -441,24 +326,23 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 			ptr->ordinal = symbols[i].ordinal;
 			rz_pvector_push(ret, ptr);
 		}
-		free(symbols);
 	}
 
-	if ((go_pclntab_paddr = find_go_pclntab(bf, &go_pclntab_size, &go_pclntab_vaddr))) {
+	if (bin->go_pclntab_paddr) {
 		if (!(ptr = RZ_NEW0(RzBinSymbol))) {
 			return ret;
 		}
 		ptr->name = rz_str_dup("gopclntab");
 		ptr->bind = RZ_BIN_BIND_GLOBAL_STR;
 		ptr->type = RZ_BIN_TYPE_NOTYPE_STR;
-		ptr->size = go_pclntab_size;
+		ptr->size = bin->go_pclntab_size;
 		ptr->bits = file_bits;
-		ptr->vaddr = go_pclntab_vaddr;
-		ptr->paddr = go_pclntab_paddr;
+		ptr->vaddr = bin->go_pclntab_vaddr;
+		ptr->paddr = bin->go_pclntab_paddr;
 		rz_pvector_push(ret, ptr);
 	}
 
-	if ((imports = PE_(rz_bin_pe_get_imports)(bf->o->bin_obj))) {
+	if ((imports = PE_(bin_pe_get_imports)(bf->o->bin_obj))) {
 		for (i = 0; !imports[i].last; i++) {
 			if (!(ptr = RZ_NEW0(RzBinSymbol))) {
 				break;
@@ -476,11 +360,10 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 			ptr->ordinal = imports[i].ordinal;
 			rz_pvector_push(ret, ptr);
 		}
-		free(imports);
 	}
 
 	// CLR symbols
-	RzList *clr_symbols = PE_(rz_bin_pe_get_clr_symbols)(bf->o->bin_obj);
+	RzList *clr_symbols = PE_(bin_pe_get_clr_symbols)(bf->o->bin_obj);
 	RzListIter *iter;
 	RzBinSymbol *sym;
 	if (clr_symbols) {
@@ -495,11 +378,14 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 	return ret;
 }
 
-static void filter_import(ut8 *n) {
-	int I;
-	for (I = 0; n[I]; I++) {
-		if (n[I] < 30 || n[I] >= 0x7f) {
-			n[I] = 0;
+/**
+ * \brief Cuts the name of an import at its first character that is not printable
+ * \param n The name, at most PE_NAME_LENGTH characters; can be NULL
+ */
+static void filter_import(RZ_NULLABLE char *n) {
+	for (size_t i = 0; n && i < PE_NAME_LENGTH && n[i]; i++) {
+		if (!IS_PRINTABLE(n[i])) {
+			n[i] = 0;
 			break;
 		}
 	}
@@ -507,27 +393,26 @@ static void filter_import(ut8 *n) {
 
 static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 	RzBinImport *ptr = NULL;
-	struct rz_bin_pe_import_t *imports = NULL;
-	int i;
+	const struct pe_import_t *imports = NULL;
 
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
-	RzBinPEObj *bin = (RzBinPEObj *)bf->o->bin_obj;
+	const PeObj *bin = (const PeObj *)bf->o->bin_obj;
 	RzPVector *ret = rz_pvector_new((RzListFree)rz_bin_import_free);
 	if (!ret) {
 		return NULL;
 	}
 
-	if (!(imports = PE_(rz_bin_pe_get_imports)(bin))) {
+	if (!(imports = PE_(bin_pe_get_imports)(bin))) {
 		return ret;
 	}
-	for (i = 0; !imports[i].last; i++) {
+	for (size_t i = 0; !imports[i].last; i++) {
 		if (!(ptr = RZ_NEW0(RzBinImport))) {
 			break;
 		}
-		filter_import(imports[i].name);
-		ptr->name = rz_str_dup((char *)imports[i].name);
+		ptr->name = rz_str_dup((const char *)imports[i].name);
+		filter_import(ptr->name);
 		ptr->libname = rz_str_dup((char *)imports[i].libname);
 		ptr->bind = "NONE";
 		ptr->type = "FUNC";
@@ -537,7 +422,6 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 		// ptr->hint = imports[i].hint;
 		rz_pvector_push(ret, ptr);
 	}
-	free(imports);
 	return ret;
 }
 
@@ -626,7 +510,7 @@ static const char *get_reloc_type_name(const ut8 reloc_type, const ut32 machine_
 // the binaries at their preferred base address, the delta is always 0 and so no patching is needed.
 static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
-	RzBinPEObj *bin = bf->o->bin_obj;
+	const PeObj *bin = bf->o->bin_obj;
 
 	if (!bin->relocs) {
 		return NULL;
@@ -642,7 +526,7 @@ static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 		return NULL;
 	}
 
-	RzBinPeRelocEnt *pe_reloc;
+	PeRelocEnt *pe_reloc;
 	rz_vector_foreach (bin->relocs, pe_reloc) {
 		RzBinReloc *general_reloc = RZ_NEW0(RzBinReloc);
 		if (!general_reloc) {
@@ -672,11 +556,27 @@ static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 }
 
 static RzPVector /*<char *>*/ *pe_libs(RzBinFile *bf) {
-	return PE_(rz_bin_pe_get_libs)(bf->o->bin_obj);
+	const RzPVector *libs = PE_(bin_pe_get_libs)(bf->o->bin_obj);
+	if (!libs) {
+		return NULL;
+	}
+	RzPVector *ret = rz_pvector_new(free);
+	if (!ret) {
+		return NULL;
+	}
+	void **it;
+	rz_pvector_foreach (libs, it) {
+		char *name = rz_str_dup(*it);
+		if (!name || !rz_pvector_push(ret, name)) {
+			free(name);
+			break;
+		}
+	}
+	return ret;
 }
 
 static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
-	struct PE_(rz_bin_pe_obj_t) *obj = bf->o->bin_obj;
+	const struct PE_(obj_t) *obj = bf->o->bin_obj;
 	if (!obj) {
 		return NULL;
 	}
@@ -685,7 +585,7 @@ static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
 	if (!res) {
 		return NULL;
 	}
-	rz_pe_resource *rs;
+	PeResource *rs;
 	RzListIter *it;
 	size_t index = 0;
 	rz_list_foreach (obj->resources, it, rs) {
@@ -705,7 +605,7 @@ static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
 			rz_bin_resource_free(br);
 			goto err;
 		}
-		br->vaddr = PE_(rz_bin_pe_get_image_base)(obj) + rs->data->OffsetToData;
+		br->vaddr = PE_(bin_pe_get_image_base)(obj) + rs->data->OffsetToData;
 		br->paddr = PE_(bin_pe_rva_to_paddr)(obj, rs->data->OffsetToData);
 		br->size = rs->data->Size;
 		br->type = rz_str_dup(rs->type);
@@ -721,7 +621,28 @@ static RzPVector /*<RzBinResource *>*/ *pe_resources(RzBinFile *bf) {
 
 		rz_pvector_push(res, br);
 	}
-	PE_(rz_bin_pe_get_clr_resources)(obj, res, &index);
+	const RzVector *clr_resources = PE_(bin_pe_get_clr_resources)(obj);
+	const PeClrResource *clr_resource;
+	if (clr_resources) {
+		rz_vector_foreach (clr_resources, clr_resource) {
+			RzBinResource *br = RZ_NEW0(RzBinResource);
+			if (!br) {
+				goto err;
+			}
+			br->index = index++;
+			br->name = rz_str_dup(clr_resource->name);
+			br->time = rz_str_dup("");
+			br->type = rz_str_dup("CLR_MANIFEST");
+			br->language = rz_str_dup(clr_resource->is_public ? "PUBLIC" : "PRIVATE");
+			br->paddr = clr_resource->paddr;
+			br->vaddr = clr_resource->vaddr;
+			br->size = clr_resource->size;
+			if (!br->name || !br->time || !br->type || !br->language || !rz_pvector_push(res, br)) {
+				rz_bin_resource_free(br);
+				goto err;
+			}
+		}
+	}
 	return res;
 
 err:
@@ -729,7 +650,7 @@ err:
 	return NULL;
 }
 
-static inline bool haschr(const struct PE_(rz_bin_pe_obj_t) * bin, ut16 dllCharacteristic) {
+static inline bool haschr(const struct PE_(obj_t) * bin, ut16 dllCharacteristic) {
 	return bin->nt_headers->optional_header.DllCharacteristics & dllCharacteristic;
 }
 
@@ -738,8 +659,7 @@ static int compare_strings(const void *a, const void *b, RZ_UNUSED void *user) {
 }
 
 static RzBinInfo *pe_info(RzBinFile *bf) {
-	struct PE_(rz_bin_pe_obj_t) * bin;
-	SDebugInfo di = { { 0 } };
+	const struct PE_(obj_t) * bin;
 	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
 	ut32 claimed_checksum, actual_checksum;
 	ut64 pe_overlay;
@@ -749,26 +669,25 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	}
 	bin = bf->o->bin_obj;
 	ret->file = rz_str_dup(bf->file);
-	ret->bclass = PE_(rz_bin_pe_get_class)(bf->o->bin_obj);
+	ret->bclass = PE_(bin_pe_get_class)(bf->o->bin_obj);
 	ret->rclass = rz_str_dup("pe");
-	ret->os = PE_(rz_bin_pe_get_os)(bf->o->bin_obj);
-	ret->arch = PE_(rz_bin_pe_get_arch)(bf->o->bin_obj);
-	ret->cpu = PE_(rz_bin_pe_get_cpu)(bf->o->bin_obj);
-	ret->machine = PE_(rz_bin_pe_get_machine)(bf->o->bin_obj);
-	ret->subsystem = PE_(rz_bin_pe_get_subsystem)(bf->o->bin_obj);
-	ret->default_cc = PE_(rz_bin_pe_get_cc)(bf->o->bin_obj);
-	ret->compiler = PE_(rz_bin_pe_get_compiler)(bf->o->bin_obj);
+	ret->os = PE_(bin_pe_get_os)(bf->o->bin_obj);
+	ret->arch = PE_(bin_pe_get_arch)(bf->o->bin_obj);
+	ret->cpu = PE_(bin_pe_get_cpu)(bf->o->bin_obj);
+	ret->machine = PE_(bin_pe_get_machine)(bf->o->bin_obj);
+	ret->subsystem = PE_(bin_pe_get_subsystem)(bf->o->bin_obj);
+	ret->default_cc = PE_(bin_pe_get_cc)(bf->o->bin_obj);
+	ret->compiler = PE_(bin_pe_get_compiler)(bf->o->bin_obj);
 
-	RzPVector *libs = PE_(rz_bin_pe_get_libs)(bf->o->bin_obj);
-	if (libs && rz_pvector_find(libs, "mscoree.dll", compare_strings, NULL)) {
+	const RzPVector *libs = PE_(bin_pe_get_libs)(bf->o->bin_obj);
+	if (libs && rz_pvector_find((RzPVector *)libs, "mscoree.dll", compare_strings, NULL)) {
 		ret->lang = "cil";
 	}
-	if (libs && rz_pvector_find(libs, "msvbvm60.dll", compare_strings, NULL)) {
+	if (libs && rz_pvector_find((RzPVector *)libs, "msvbvm60.dll", compare_strings, NULL)) {
 		ret->lang = "vb";
 	}
-	rz_pvector_free(libs);
 
-	if (PE_(rz_bin_pe_is_dll)(bf->o->bin_obj)) {
+	if (PE_(bin_pe_is_dll)(bf->o->bin_obj)) {
 		ret->type = rz_str_dup("DLL (Dynamic Link Library)");
 	} else {
 		ret->type = rz_str_dup("EXEC (Executable file)");
@@ -776,12 +695,12 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	claimed_checksum = PE_(bin_pe_get_claimed_checksum)(bf->o->bin_obj);
 	actual_checksum = PE_(bin_pe_get_actual_checksum)(bf->o->bin_obj);
 	pe_overlay = sdb_num_get(bin->kv, "pe_overlay.size");
-	ret->bits = PE_(rz_bin_pe_get_bits)(bf->o->bin_obj);
-	ret->big_endian = PE_(rz_bin_pe_is_big_endian)(bf->o->bin_obj);
+	ret->bits = PE_(bin_pe_get_bits)(bf->o->bin_obj);
+	ret->big_endian = PE_(bin_pe_is_big_endian)(bf->o->bin_obj);
 	ret->dbg_info = 0;
-	ret->has_canary = PE_(rz_bin_pe_has_canary)(bf->o->bin_obj);
+	ret->has_canary = PE_(bin_pe_has_canary)(bf->o->bin_obj);
 	ret->has_nx = haschr(bin, IMAGE_DLL_CHARACTERISTICS_NX_COMPAT);
-	ret->has_pie = haschr(bin, IMAGE_DLL_CHARACTERISTICS_DYNAMIC_BASE);
+	ret->has_pie = PE_(bin_pe_is_pie)(bf->o->bin_obj);
 	ret->claimed_checksum = rz_str_newf("0x%08x", claimed_checksum);
 	ret->actual_checksum = rz_str_newf("0x%08x", actual_checksum);
 	ret->pe_overlay = pe_overlay > 0;
@@ -806,22 +725,23 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 
 	ret->has_va = true;
 
-	if (PE_(rz_bin_pe_is_stripped_debug)(bf->o->bin_obj)) {
+	if (PE_(bin_pe_is_stripped_debug)(bf->o->bin_obj)) {
 		ret->dbg_info |= RZ_BIN_DBG_STRIPPED;
 	}
-	if (PE_(rz_bin_pe_is_stripped_line_nums)(bf->o->bin_obj)) {
+	if (PE_(bin_pe_is_stripped_line_nums)(bf->o->bin_obj)) {
 		ret->dbg_info |= RZ_BIN_DBG_LINENUMS;
 	}
-	if (PE_(rz_bin_pe_is_stripped_local_syms)(bf->o->bin_obj)) {
+	if (PE_(bin_pe_is_stripped_local_syms)(bf->o->bin_obj)) {
 		ret->dbg_info |= RZ_BIN_DBG_SYMS;
 	}
-	if (PE_(rz_bin_pe_is_stripped_relocs)(bf->o->bin_obj)) {
+	if (PE_(bin_pe_is_stripped_relocs)(bf->o->bin_obj)) {
 		ret->dbg_info |= RZ_BIN_DBG_RELOCS;
 	}
-	if (PE_(rz_bin_pe_get_debug_data)(bf->o->bin_obj, &di)) {
-		ret->guid = rz_str_ndup(di.guidstr, GUIDSTR_LEN);
+	const SDebugInfo *di = PE_(bin_pe_get_debug_data)(bf->o->bin_obj);
+	if (di) {
+		ret->guid = rz_str_ndup(di->guidstr, GUIDSTR_LEN);
 		if (ret->guid) {
-			ret->debug_file_name = rz_str_ndup(di.file_name, DBG_FILE_NAME_LEN);
+			ret->debug_file_name = rz_str_ndup(di->file_name, DBG_FILE_NAME_LEN);
 			if (!ret->debug_file_name) {
 				RZ_FREE(ret->guid);
 			}
@@ -855,7 +775,7 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
  * \returns offset on success, UT64_MAX on fail
  */
 static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
-	struct PE_(rz_bin_pe_obj_t) * bin;
+	const struct PE_(obj_t) * bin;
 	Pe_image_clr *clr;
 
 	if (!bf || !bf->o ||
@@ -866,10 +786,53 @@ static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
 
 	if (type == 'd') { // MethodDef index
 		Pe_image_metadata_methoddef *methoddef = rz_pvector_at(clr->methoddefs, idx - 1);
-		return PE_(rz_bin_pe_get_clr_methoddef_offset)(bin, methoddef);
+		return PE_(bin_pe_get_clr_methoddef_offset)(bin, methoddef);
 	}
 
 	return UT64_MAX;
+}
+
+/**
+ * \brief Adds the strings of the \#US heap of the .NET metadata that the search did not find
+ * \param bin The PE object
+ * \param out The strings found by the search
+ */
+static void add_clr_user_strings(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzPVector /*<RzBinString *>*/ *out) {
+	const RzVector *clr_strings = PE_(bin_pe_get_clr_user_strings)(bin);
+	if (!clr_strings) {
+		return;
+	}
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (out, it) {
+		RzBinString *existing = *it;
+		rz_set_u_add(seen, existing->paddr);
+	}
+	const PeClrString *string;
+	rz_vector_foreach (clr_strings, string) {
+		if (rz_set_u_contains(seen, string->paddr)) {
+			continue;
+		}
+		RzBinString *bs = RZ_NEW0(RzBinString);
+		if (!bs) {
+			break;
+		}
+		bs->string = rz_str_dup(string->string);
+		bs->paddr = string->paddr;
+		bs->vaddr = string->vaddr;
+		bs->size = string->size;
+		bs->length = string->length;
+		bs->type = RZ_STRING_ENC_UTF16LE;
+		if (!bs->string || !rz_pvector_push(out, bs)) {
+			rz_bin_string_free(bs);
+			break;
+		}
+		rz_set_u_add(seen, string->paddr);
+	}
+	rz_set_u_free(seen);
 }
 
 static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {
@@ -890,6 +853,6 @@ static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {
 		RZ_LOG_ERROR("Failed to search for strings. Abort.\n");
 		return NULL;
 	}
-	PE_(rz_bin_pe_get_clr_user_strings)(bf->o->bin_obj, strings);
+	add_clr_user_strings(bf->o->bin_obj, strings);
 	return strings;
 }

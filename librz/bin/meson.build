@@ -266,6 +266,7 @@ rz_bin_sources = [
   'format/pe/dotnet.c',
   'format/pe/pe.c',
   'format/pe/pe64.c',
+  'format/pe/pe64_exceptions.c',
   'format/pe/pe_info.c',
   'format/pe/pe64_info.c',
   'format/pe/pe_overlay.c',
