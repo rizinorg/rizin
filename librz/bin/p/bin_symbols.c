@@ -8,126 +8,195 @@
 #include <rz_util/ht_uu.h>
 #include "../i/private.h"
 #include "mach0/coresymbolication.h"
+#include "../format/mach0/mach0_defines.h"
 
-// enable debugging messages
-#define D              if (0)
+/*
+ * Apple .symbols file layout (all values are little endian):
+ * - 0x00 file header; only the magic SYMBOLS_MAGIC (bytes 02 ff 01 ff) is used
+ * - 0x40 metadata (see SymbolsMetadata):
+ *   - cpu type, cpu subtype, number of segments, length of the binary name (ut32 each)
+ *   - the binary name
+ *   - one SYMBOLS_SEGMENT_SIZE entry per segment: name (16 bytes), virtual address (ut64), virtual size (ut64);
+ *     these are the real addresses of the binary, used to map the addresses of the cache element
+ * - the element block (see SymbolsElementBlock):
+ *   - SYMBOLS_ELEMENT_MARKER, an unknown ut32, SYMBOLS_ELEMENT_MARKER again, the size of the block
+ *   - the CoreSymbolication cache element, parsed by coresym_cache_element_new()
+ */
+
 #define RZ_UUID_LENGTH 33
 
-typedef struct symbols_header_t {
-	ut32 magic;
-	ut32 version;
-	ut8 uuid[16];
-	ut32 unk0;
-	ut32 unk1;
-	ut32 slotsize;
-	ut32 addr;
-	bool valid;
-	int size;
-} SymbolsHeader;
+#define SYMBOLS_MAGIC             0xff01ff02
+#define SYMBOLS_METADATA_OFFSET   0x40
+#define SYMBOLS_SEGMENT_SIZE      0x20
+#define SYMBOLS_ELEMENT_MARKER    0xa1b22b1a
+#define SYMBOLS_ELEMENT_BLOCK_HDR 0x10
 
-typedef struct symbols_metadata_t { // 0x40
-	ut32 cputype;
-	ut32 subtype;
-	ut32 n_segments;
-	ut32 namelen;
-	ut32 name;
-	bool valid;
-	ut64 size;
-	// RzList *segments;
-	ut64 addr;
-	int bits;
-	const char *arch;
-	const char *cpu;
+/**
+ * \brief Metadata of a .symbols file, at SYMBOLS_METADATA_OFFSET
+ */
+typedef struct symbols_metadata_t {
+	ut32 cputype; ///< cpu type of the binary
+	ut32 subtype; ///< cpu subtype of the binary
+	ut32 n_segments; ///< number of segment entries after the binary name
+	ut32 namelen; ///< length of the binary name
+	ut64 name_offset; ///< file offset of the binary name
+	ut64 end; ///< file offset right after the segment entries
+	int bits; ///< word size of the binary
+	const char *arch; ///< architecture of the binary
 } SymbolsMetadata;
 
-// header starts at offset 0 and ends at offset 0x40
-static SymbolsHeader parseHeader(RzBuffer *buf) {
-	ut8 b[64];
-	SymbolsHeader sh = { 0 };
-	(void)rz_buf_read_at(buf, 0, b, sizeof(b));
-	sh.magic = rz_read_le32(b);
-	sh.version = rz_read_le32(b + 4);
-	sh.valid = sh.magic == 0xff01ff02;
-	int i;
-	for (i = 0; i < 16; i++) {
-		sh.uuid[i] = b[24 + i];
-	}
-	sh.unk0 = rz_read_le16(b + 0x28);
-	sh.unk1 = rz_read_le16(b + 0x2c); // is slotsize + 1 :?
-	sh.slotsize = rz_read_le16(b + 0x2e);
-	sh.size = 0x40;
-	return sh;
+/**
+ * \brief Header of the block that holds the CoreSymbolication cache element
+ */
+typedef struct symbols_element_block_t {
+	ut32 marker0; ///< SYMBOLS_ELEMENT_MARKER
+	ut32 unknown; ///< unknown (3 or 5 in the known files)
+	ut32 marker1; ///< SYMBOLS_ELEMENT_MARKER
+	ut32 size; ///< size of the block, header included, aligned to 16 bytes
+} SymbolsElementBlock;
+
+/**
+ * \brief Checks the magic of a .symbols file
+ * \param b The buffer to check
+ * \return true when \p b starts with SYMBOLS_MAGIC
+ */
+static bool symbols_check_magic(RZ_NONNULL RZ_BORROW RzBuffer *b) {
+	ut32 magic = 0;
+	return rz_buf_read_le32_at(b, 0, &magic) && magic == SYMBOLS_MAGIC;
 }
 
-static void set_arch_and_bits(SymbolsMetadata *sm) {
-	// main cpu type
-	switch (sm->cputype) {
-	case 12: // CPU_SUBTYPE_ARM_V7
-		sm->arch = "arm";
-		sm->bits = 32;
-		break;
-	case 0x0100000c: // arm64
-		/* fall-thru */
-	case 0x0200000c: // arm64-32
-		sm->arch = "arm";
-		sm->bits = 64;
-		break;
-	default:
-		sm->arch = "x86";
-		sm->bits = 32;
-		break;
-	}
-
-	// sub-cpu type
-	switch (sm->subtype) {
-	case 9: // CPU_SUBTYPE_ARM_V7
-		sm->cpu = "armv7";
-		break;
-	default:
-		sm->cpu = "?";
-		break;
-	}
+/**
+ * \brief Sets the architecture and the word size from the cpu type of the metadata
+ * \param sm The metadata
+ *
+ * The word size follows the Mach-O parser: 64 bits for the 64 bit ABI and for arm64_32,
+ * 32 bits otherwise. It is also the word size of the cache element tables.
+ */
+static void set_arch_and_bits(RZ_NONNULL RZ_INOUT SymbolsMetadata *sm) {
+	sm->arch = rz_mach0_cputype_to_string(sm->cputype);
+	sm->bits = (sm->cputype & CPU_ARCH_ABI64) || sm->cputype == CPU_TYPE_ARM64_32 ? 64 : 32;
 }
 
-// metadata section starts at offset 0x40 and ends around 0xb0 depending on filenamelength
-static bool parseMetadata(RzBuffer *buf, ut64 address, SymbolsMetadata *sm) {
-	ut64 segments_size = 0, buf_size = rz_buf_size(buf);
+/**
+ * \brief Reads the fixed fields of the metadata and advances \p offset
+ * \param b The buffer to read from
+ * \param offset The cursor where the metadata starts
+ * \param sm The metadata to fill
+ * \return true on success, false when the buffer is too short
+ */
+static bool symbols_init_metadata(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT SymbolsMetadata *sm) {
+	return rz_buf_read_le32_offset(b, offset, &sm->cputype) &&
+		rz_buf_read_le32_offset(b, offset, &sm->subtype) &&
+		rz_buf_read_le32_offset(b, offset, &sm->n_segments) &&
+		rz_buf_read_le32_offset(b, offset, &sm->namelen);
+}
 
-	ut64 offset = address;
-	if (!rz_buf_read_le32_offset(buf, &offset, &sm->cputype) ||
-		!rz_buf_read_le32_offset(buf, &offset, &sm->subtype) ||
-		!rz_buf_read_le32_offset(buf, &offset, &sm->n_segments) ||
-		!rz_buf_read_le32_offset(buf, &offset, &sm->namelen)) {
-		RZ_LOG_ERROR("bin_sym: cannot read symbols_metadata_t.\n");
-		return false;
-	} else if (sm->namelen >= buf_size) {
-		RZ_LOG_ERROR("bin_sym: detected symbols_metadata_t name length overflow.\n");
-		return false;
-	} else if (UT64_MUL_OVFCHK(sm->n_segments, 32)) {
-		RZ_LOG_ERROR("bin_sym: detected symbols_metadata_t segments size overflow (mul).\n");
+/**
+ * \brief Parses the metadata of a .symbols file
+ * \param b The buffer to read from
+ * \param sm The metadata to fill
+ * \return true on success, false when the metadata is truncated or its sizes are out of bounds
+ */
+static bool symbols_parse_metadata(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_OUT SymbolsMetadata *sm) {
+	ut64 offset = SYMBOLS_METADATA_OFFSET;
+	if (!symbols_init_metadata(b, &offset, sm)) {
+		RZ_LOG_ERROR("symbols: cannot read metadata\n");
 		return false;
 	}
-	segments_size = (ut64)sm->n_segments * 32;
-	if (UT64_ADD_OVFCHK(segments_size, (sm->namelen + 16))) {
-		RZ_LOG_ERROR("bin_sym: detected symbols_metadata_t segments size overflow (mul).\n");
+	// the reads succeeded, so offset is within the buffer
+	const ut64 available = rz_buf_size(b) - offset;
+	const ut64 segments_size = (ut64)sm->n_segments * SYMBOLS_SEGMENT_SIZE;
+	if (sm->namelen > available || segments_size > available - sm->namelen) {
+		RZ_LOG_ERROR("symbols: metadata out of bounds (name length 0x%x, %u segments)\n", sm->namelen, sm->n_segments);
 		return false;
 	}
-	segments_size += (sm->namelen + 16);
-	sm->size = segments_size;
-	sm->addr = address;
+	sm->name_offset = offset;
+	sm->end = offset + sm->namelen + segments_size;
 	set_arch_and_bits(sm);
-
-	// hack to detect format
-	ut32 unk_value;
-	if (!rz_buf_read_le32_at(buf, address + sm->size + 8, &unk_value)) {
-		return false;
-	} else if (unk_value != 0xa1b22b1a) {
-		sm->size -= 8;
-	}
 	return true;
 }
 
-static RzBinSection *bin_section_from_section(RzCoreSymCacheElementSection *sect) {
+/**
+ * \brief Reads a segment entry of the metadata and advances \p offset
+ * \param b The buffer to read from
+ * \param offset The cursor where the entry starts
+ * \param seg The segment to fill
+ * \return true on success, false when the buffer is too short
+ */
+static bool symbols_init_image_segment(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT CoreSymImageSegment *seg) {
+	memset(seg->name, 0, sizeof(seg->name));
+	return rz_buf_read_offset(b, offset, (ut8 *)seg->name, sizeof(seg->name) - 1) &&
+		rz_buf_read_le64_offset(b, offset, &seg->vmaddr) &&
+		rz_buf_read_le64_offset(b, offset, &seg->vmsize);
+}
+
+/**
+ * \brief Reads the segment entries of the metadata
+ * \param b The buffer to read from
+ * \param sm The metadata, already parsed by symbols_parse_metadata()
+ * \return The sm->n_segments segments, or NULL when there are none, on read failure or on allocation failure
+ */
+static RZ_OWN CoreSymImageSegment *symbols_read_image_segments(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL const SymbolsMetadata *sm) {
+	if (!sm->n_segments) {
+		return NULL;
+	}
+	CoreSymImageSegment *segments = RZ_NEWS0(CoreSymImageSegment, sm->n_segments);
+	if (!segments) {
+		return NULL;
+	}
+	ut64 offset = sm->name_offset + sm->namelen;
+	for (ut32 i = 0; i < sm->n_segments; i++) {
+		if (!symbols_init_image_segment(b, &offset, &segments[i])) {
+			RZ_LOG_ERROR("symbols: cannot read metadata segment %u\n", i);
+			free(segments);
+			return NULL;
+		}
+	}
+	return segments;
+}
+
+/**
+ * \brief Reads the header of the element block and advances \p offset
+ * \param b The buffer to read from
+ * \param offset The cursor where the block starts
+ * \param block The block header to fill
+ * \return true on success, false when the buffer is too short
+ */
+static bool symbols_init_element_block(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT SymbolsElementBlock *block) {
+	return rz_buf_read_le32_offset(b, offset, &block->marker0) &&
+		rz_buf_read_le32_offset(b, offset, &block->unknown) &&
+		rz_buf_read_le32_offset(b, offset, &block->marker1) &&
+		rz_buf_read_le32_offset(b, offset, &block->size);
+}
+
+/**
+ * \brief Finds the CoreSymbolication cache element of a .symbols file
+ * \param b The buffer to search
+ * \param expected The offset where the element block is expected: the end of the metadata
+ * \param element The file offset of the cache element
+ * \return true when the element block was found, false otherwise
+ *
+ * The element block normally starts right after the metadata, but in some files
+ * it starts 8 or 16 bytes earlier: these positions are tried in order and the first
+ * one that starts with the two SYMBOLS_ELEMENT_MARKER markers is used.
+ */
+static bool symbols_find_cache_element(RZ_NONNULL RZ_BORROW RzBuffer *b, ut64 expected, RZ_NONNULL RZ_OUT ut64 *element) {
+	static const ut64 shifts[] = { 0, 8, 16 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(shifts) && shifts[i] <= expected; i++) {
+		ut64 offset = expected - shifts[i];
+		SymbolsElementBlock block = { 0 };
+		if (symbols_init_element_block(b, &offset, &block) &&
+			block.marker0 == SYMBOLS_ELEMENT_MARKER &&
+			block.marker1 == SYMBOLS_ELEMENT_MARKER) {
+			*element = offset;
+			return true;
+		}
+	}
+	RZ_LOG_ERROR("symbols: cannot find the cache element near 0x%" PFMT64x "\n", expected);
+	return false;
+}
+
+static RzBinSection *bin_section_from_section(CoreSymCacheElementSection *sect) {
 	if (!sect->name) {
 		return NULL;
 	}
@@ -145,7 +214,7 @@ static RzBinSection *bin_section_from_section(RzCoreSymCacheElementSection *sect
 	return s;
 }
 
-static RzBinSection *bin_section_from_segment(RzCoreSymCacheElementSegment *seg) {
+static RzBinSection *bin_section_from_segment(CoreSymCacheElementSegment *seg) {
 	if (!seg->name) {
 		return NULL;
 	}
@@ -163,138 +232,81 @@ static RzBinSection *bin_section_from_segment(RzCoreSymCacheElementSegment *seg)
 	return s;
 }
 
-static RzBinSymbol *bin_symbol_from_symbol(RzCoreSymCacheElement *element, RzCoreSymCacheElementSymbol *s) {
+/**
+ * \brief Converts a symbol of the cache element to a RzBinSymbol
+ * \param element The cache element, used to map the address of the symbol
+ * \param s The symbol
+ * \return The symbol, or NULL when it has no name or on allocation failure
+ *
+ * The type and the binding follow the flags printed by Apple's `symbols` tool:
+ * - FUNC (CORESYM_SYMBOL_FLAG_FUNCTION) gives the FUNC type, otherwise there is no type;
+ * - EXT (CORESYM_SYMBOL_FLAG_EXTERNAL) gives the GLOBAL binding;
+ * - PEXT (CORESYM_SYMBOL_FLAG_PRIVATE_EXTERNAL) and no flag give the LOCAL binding: a
+ *   private external symbol is local to the image after linking, like the Mach-O
+ *   plugin binds N_PEXT symbols without N_EXT.
+ *
+ * - OBJC (CORESYM_SYMBOL_FLAG_OBJC) keeps the type; an Objective-C class method,
+ *   named +[Class selector], also gets RZ_BIN_METH_CLASS in its method flags, like the
+ *   Objective-C class parser sets it (instance methods are named -[Class selector]).
+ *
+ * See CORESYM_SYMBOL_FLAG_EXTERNAL and CORESYM_SYMBOL_FLAG_PRIVATE_EXTERNAL for what
+ * external and private external symbols are.
+ */
+static RZ_OWN RzBinSymbol *bin_symbol_from_symbol(RZ_NONNULL RZ_BORROW CoreSymCacheElement *element, RZ_NONNULL RZ_BORROW const CoreSymCacheElementSymbol *s) {
 	if (!s->name && !s->mangled_name) {
 		return NULL;
 	}
 	RzBinSymbol *sym = RZ_NEW0(RzBinSymbol);
-	if (sym) {
-		if (s->name && s->mangled_name) {
-			sym->dname = rz_str_dup(s->name);
-			sym->name = rz_str_dup(s->mangled_name);
-		} else if (s->name) {
-			sym->name = rz_str_dup(s->name);
-		} else if (s->mangled_name) {
-			sym->name = s->mangled_name;
-		}
-		sym->paddr = s->paddr;
-		sym->vaddr = rz_coresym_cache_element_pa2va(element, s->paddr);
-		sym->size = s->size;
-		sym->type = RZ_BIN_TYPE_FUNC_STR;
-		sym->bind = "NONE";
+	if (!sym) {
+		return NULL;
+	}
+	if (s->name && s->mangled_name) {
+		sym->dname = rz_str_dup(s->name);
+		sym->name = rz_str_dup(s->mangled_name);
+	} else {
+		sym->name = rz_str_dup(s->name ? s->name : s->mangled_name);
+	}
+	if (!sym->name || (s->name && s->mangled_name && !sym->dname)) {
+		rz_bin_symbol_free(sym);
+		return NULL;
+	}
+	sym->paddr = s->paddr;
+	sym->vaddr = coresym_cache_element_pa2va(element, s->paddr);
+	sym->size = s->size;
+	sym->type = (s->flags & CORESYM_SYMBOL_FLAG_FUNCTION) ? RZ_BIN_TYPE_FUNC_STR : RZ_BIN_TYPE_NOTYPE_STR;
+	sym->bind = (s->flags & CORESYM_SYMBOL_FLAG_EXTERNAL) ? RZ_BIN_BIND_GLOBAL_STR : RZ_BIN_BIND_LOCAL_STR;
+	const char *name = sym->dname ? sym->dname : sym->name;
+	if ((s->flags & CORESYM_SYMBOL_FLAG_OBJC) && rz_str_startswith(name, "+[")) {
+		sym->method_flags |= RZ_BIN_METH_CLASS;
 	}
 	return sym;
 }
 
-static RzCoreSymCacheElement *parseDragons(RzBinFile *bf, RzBuffer *buf, int off, int bits, RZ_BORROW char *file_name) {
-	D eprintf("Dragons at 0x%x\n", off);
-	ut64 size = rz_buf_size(buf);
-	if (off >= size) {
-		return NULL;
-	}
-	size -= off;
-	if (!size) {
-		return NULL;
-	}
-	ut8 *b = malloc(size);
-	if (!b) {
-		return NULL;
-	}
-	int available = rz_buf_read_at(buf, off, b, size);
-	if (available != size) {
-		RZ_LOG_ERROR("bin: symbols: cannot read at 0x%08x\n", off);
-		free(b);
-		return NULL;
-	}
-	// after the list of sections, there's a bunch of unknown
-	// data, brobably dwords, and then the same section list again
-	// this function aims to parse it.
-	// 0x00000138 |1a2b b2a1 0300 0000 1a2b b2a1 e055 0000| .+.......+...U..
-	//                      n_segments ----.          .--- how many sections ?
-	// 0x00000148 |0100 0000 ca55 0000 0400 0000 1800 0000| .....U..........
-	//              .---- how many symbols? 0xc7
-	// 0x00000158 |c700 0000 0000 0000 0000 0000 0104 0000| ................
-	// 0x00000168 |250b e803 0000 0100 0000 0000 bd55 0000| %............U..
-	// 0x00000178 |91bb e903 e35a b42c 93a4 340a 8746 9489| .....Z.,..4..F..
-	// 0x00000188 |0cea 4c40 0c00 0000 0900 0000 0000 0000| ..L@............
-	// 0x00000198 |0000 0000 0000 0000 0000 0000 0000 0000| ................
-	// 0x000001a8 |0080 0000 0000 0000 5f5f 5445 5854 0000| ........__TEXT..
-	// 0x000001b8 |0000 0000 0000 0000 0080 0000 0000 0000| ................
-	// 0x000001c8 |0040 0000 0000 0000 5f5f 4441 5441 0000| .@......__DATA..
-	// 0x000001d8 |0000 0000 0000 0000 00c0 0000 0000 0000| ................
-	// 0x000001e8 |0000 0100 0000 0000 5f5f 4c4c 564d 0000| ........__LLVM..
-	// 0x000001f8 |0000 0000 0000 0000 00c0 0100 0000 0000| ................
-	// 0x00000208 |00c0 0000 0000 0000 5f5f 4c49 4e4b 4544| ........__LINKED
-	// 0x00000218 |4954 0000 0000 0000 0000 0000 d069 0000| IT...........i..
-	// eprintf ("Dragon's magic:\n");
-
-	int magicCombo = 0;
-	if (size > 3 && !memcmp("\x1a\x2b\xb2\xa1", b, 4)) { // 0x130  ?
-		magicCombo++;
-	}
-	if (size > 11 && !memcmp("\x1a\x2b\xb2\xa1", b + 8, 4)) {
-		magicCombo++;
-	}
-	if (magicCombo != 2) {
-		// hack for C22F7494
-		available = rz_buf_read_at(buf, off - 8, b, size);
-		if (available != size) {
-			RZ_LOG_WARN("bin: symbols: rz_buf_read_at failed\n");
-			free(b);
-			return NULL;
-		}
-		if (size > 3 && !memcmp("\x1a\x2b\xb2\xa1", b, 4)) { // 0x130  ?
-			off -= 8;
-		} else {
-			RZ_LOG_ERROR("bin: symbols: 0x%08x  parsing error: invalid magic retry\n", off);
-		}
-	}
-	D eprintf("0x%08x  magic  OK\n", off);
-	D {
-		const int e0ss = rz_read_le32(b + 12);
-		eprintf("0x%08x  eoss   0x%x\n", off + 12, e0ss);
-	}
-	free(b);
-	return rz_coresym_cache_element_new(bf, buf, off + 16, bits, file_name);
-}
-
 static bool coresyms_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
-	// 	SYMBOLS HEADER
-	//
-	//  0	MAGIC	02ff01ff
-	//  4	VERSION 1 (little endian)
-	//  8      ffffffff
-	// 16      002b0000 01000000 { 0x2b00, 0x0000 }
-	// 24	UUID    16 bytes
-	// 40	2621 d85b 2100 2000 0000 0000 0000 0000
-	// 56	ffff ffff ffff ff7f 0c00 0000 0900 0000
-	// 72	0400 0000 6800 0000 2f76 6172 2f66 6f6c .... 4, 104 /// 104 length string
-	// 184
-	// 0x000000b8  5f5f 5445 5854 0000 0000 0000 0000 0000 0000 0000 0000 0000 0080 0000 0000 0000  __TEXT..........................
-	// 0x000000d8  5f5f 4441 5441 0000 0000 0000 0000 0000 0080 0000 0000 0000 0040 0000 0000 0000  __DATA...................@......
-	// 0x000000f8  5f5f 4c4c 564d 0000 0000 0000 0000 0000 00c0 0000 0000 0000 0000 0100 0000 0000  __LLVM..........................
-	// 0x00000118  5f5f 4c49 4e4b 4544 4954 0000 0000 0000 00c0 0100 0000 0000 00c0 0000 0000 0000  __LINKEDIT......................
-
-	// 0 - magic check, version ...
-	SymbolsHeader sh = parseHeader(buf);
-	if (!sh.valid) {
-		RZ_LOG_ERROR("bin_sym: invalid headers\n");
+	if (!symbols_check_magic(buf)) {
+		RZ_LOG_ERROR("symbols: invalid magic\n");
 		return false;
 	}
 	SymbolsMetadata sm = { 0 };
-	if (!parseMetadata(buf, 0x40, &sm)) {
+	if (!symbols_parse_metadata(buf, &sm)) {
+		return false;
+	}
+	ut64 element = 0;
+	if (!symbols_find_cache_element(buf, sm.end, &element)) {
 		return false;
 	}
 	char *file_name = NULL;
 	if (sm.namelen) {
-		file_name = calloc(1, sm.namelen + 1);
-		if (!file_name || rz_buf_read_at(buf, 0x50, (ut8 *)file_name, sm.namelen) != sm.namelen) {
-			free(file_name);
+		// the metadata bounds guarantee that the whole name is in the buffer
+		file_name = rz_buf_get_nstring(buf, sm.name_offset, sm.namelen, false);
+		if (!file_name) {
 			return false;
 		}
 	}
-	RzCoreSymCacheElement *element = parseDragons(bf, buf, sm.addr + sm.size, sm.bits, file_name);
-	obj->bin_obj = element;
+	// without these the element addresses are mapped with the __PAGEZERO heuristic only
+	CoreSymImageSegment *segments = symbols_read_image_segments(buf, &sm);
+	obj->bin_obj = coresym_cache_element_new(buf, element, sm.bits, file_name, segments, segments ? sm.n_segments : 0);
+	free(segments);
 	free(file_name);
 	return obj->bin_obj != NULL;
 }
@@ -302,17 +314,17 @@ static bool coresyms_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf,
 static RzPVector /*<RzBinSection *>*/ *coresyms_sections(RzBinFile *bf) {
 	RzPVector *res = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 	rz_return_val_if_fail(res && bf->o && bf->o->bin_obj, res);
-	RzCoreSymCacheElement *element = bf->o->bin_obj;
+	CoreSymCacheElement *element = bf->o->bin_obj;
 	size_t i;
 	for (i = 0; i < element->hdr->n_segments; i++) {
-		RzCoreSymCacheElementSegment *seg = &element->segments[i];
+		CoreSymCacheElementSegment *seg = &element->segments[i];
 		RzBinSection *s = bin_section_from_segment(seg);
 		if (s) {
 			rz_pvector_push(res, s);
 		}
 	}
 	for (i = 0; i < element->hdr->n_sections; i++) {
-		RzCoreSymCacheElementSection *sect = &element->sections[i];
+		CoreSymCacheElementSection *sect = &element->sections[i];
 		RzBinSection *s = bin_section_from_section(sect);
 		if (s) {
 			rz_pvector_push(res, s);
@@ -327,7 +339,7 @@ static ut64 coresyms_baddr(RzBinFile *bf) {
 
 static RzBinInfo *coresyms_info(RzBinFile *bf) {
 	SymbolsMetadata sm = { 0 };
-	if (!parseMetadata(bf->buf, 0x40, &sm)) {
+	if (!symbols_parse_metadata(bf->buf, &sm)) {
 		return NULL;
 	}
 	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
@@ -347,15 +359,13 @@ static RzBinInfo *coresyms_info(RzBinFile *bf) {
 }
 
 static bool coresyms_check_buffer(RzBuffer *b) {
-	ut8 buf[4];
-	rz_buf_read_at(b, 0, buf, sizeof(buf));
-	return !memcmp(buf, "\x02\xff\x01\xff", 4);
+	return symbols_check_magic(b);
 }
 
 static RzPVector /*<RzBinSymbol *>*/ *coresyms_symbols(RzBinFile *bf) {
 	RzPVector *res = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
 	rz_return_val_if_fail(res && bf->o && bf->o->bin_obj, res);
-	RzCoreSymCacheElement *element = bf->o->bin_obj;
+	CoreSymCacheElement *element = bf->o->bin_obj;
 	size_t i;
 	HtUU *hash = ht_uu_new();
 	if (!hash) {
@@ -363,7 +373,7 @@ static RzPVector /*<RzBinSymbol *>*/ *coresyms_symbols(RzBinFile *bf) {
 	}
 	bool found = false;
 	for (i = 0; i < element->hdr->n_lined_symbols; i++) {
-		RzCoreSymCacheElementSymbol *sym = (RzCoreSymCacheElementSymbol *)&element->lined_symbols[i];
+		CoreSymCacheElementSymbol *sym = (CoreSymCacheElementSymbol *)&element->lined_symbols[i];
 		ht_uu_find(hash, sym->paddr, &found);
 		if (found) {
 			continue;
@@ -375,7 +385,7 @@ static RzPVector /*<RzBinSymbol *>*/ *coresyms_symbols(RzBinFile *bf) {
 		}
 	}
 	for (i = 0; i < element->hdr->n_symbols; i++) {
-		RzCoreSymCacheElementSymbol *sym = &element->symbols[i];
+		CoreSymCacheElementSymbol *sym = &element->symbols[i];
 		ht_uu_find(hash, sym->paddr, &found);
 		if (found) {
 			continue;
@@ -394,14 +404,14 @@ static ut64 coresyms_size(RzBinFile *bf) {
 }
 
 static void coresyms_destroy(RzBinFile *bf) {
-	rz_coresym_cache_element_free(bf->o->bin_obj);
+	coresym_cache_element_free(bf->o->bin_obj);
 }
 
 static RzStructuredData *coresyms_structure(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 
 	char uuidstr[RZ_UUID_LENGTH] = { 0 };
-	RzCoreSymCacheElement *element = bf->o->bin_obj;
+	CoreSymCacheElement *element = bf->o->bin_obj;
 	if (!element) {
 		return NULL;
 	}
@@ -441,7 +451,7 @@ static RzStructuredData *coresyms_structure(RzBinFile *bf) {
 
 static RzBinSourceLineInfo *coresyms_lines(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o, NULL);
-	RzCoreSymCacheElement *element = bf->o->bin_obj;
+	CoreSymCacheElement *element = bf->o->bin_obj;
 	if (!element || !element->hdr) {
 		return NULL;
 	}
@@ -449,8 +459,8 @@ static RzBinSourceLineInfo *coresyms_lines(RzBinFile *bf) {
 	rz_bin_source_line_info_builder_init(&alice);
 	if (element->lined_symbols) {
 		for (size_t i = 0; i < element->hdr->n_lined_symbols; i++) {
-			RzCoreSymCacheElementLinedSymbol *lsym = &element->lined_symbols[i];
-			ut64 addr = rz_coresym_cache_element_pa2va(element, lsym->sym.paddr);
+			CoreSymCacheElementLinedSymbol *lsym = &element->lined_symbols[i];
+			ut64 addr = coresym_cache_element_pa2va(element, lsym->sym.paddr);
 			ut32 sz = lsym->sym.size;
 			rz_bin_source_line_info_builder_push_sample(&alice, addr, lsym->flc.line, lsym->flc.col, lsym->flc.file);
 			rz_bin_source_line_info_builder_push_sample(&alice, addr + (sz ? sz : 1), 0, 0, NULL);
@@ -458,8 +468,8 @@ static RzBinSourceLineInfo *coresyms_lines(RzBinFile *bf) {
 	}
 	if (element->line_info) {
 		for (size_t i = 0; i < element->hdr->n_line_info; i++) {
-			RzCoreSymCacheElementLineInfo *info = &element->line_info[i];
-			ut64 addr = rz_coresym_cache_element_pa2va(element, info->paddr);
+			CoreSymCacheElementLineInfo *info = &element->line_info[i];
+			ut64 addr = coresym_cache_element_pa2va(element, info->paddr);
 			ut32 sz = info->size;
 			rz_bin_source_line_info_builder_push_sample(&alice, addr, info->flc.line, info->flc.col, info->flc.file);
 			rz_bin_source_line_info_builder_push_sample(&alice, addr + (sz ? sz : 1), 0, 0, NULL);

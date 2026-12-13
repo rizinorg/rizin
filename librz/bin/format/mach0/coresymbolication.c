@@ -1,93 +1,348 @@
 // SPDX-FileCopyrightText: 2020 mrmacete <mrmacete@protonmail.ch>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+/**
+ * \file coresymbolication.c
+ * \brief Parser of the CoreSymbolication cache element of Apple .symbols files
+ *
+ * CoreSymbolication is the private Apple framework used to symbolicate
+ * addresses (crash reports, profilers, debuggers). The `symbols` tool shipped
+ * with Xcode generates `.symbols` files: a compact copy of the symbols, the
+ * segments, the sections and the source line information of a Mach-O binary,
+ * keyed by the binary UUID, so a binary can be symbolicated without its dSYM.
+ *
+ * The outer container (magic `02ff01ff`, metadata, binary name and the
+ * `1a2bb2a1` markers) is parsed by `bin_symbols.c`, which then calls
+ * coresym_cache_element_new() on the cache element that follows it.
+ *
+ * Cache element format
+ * ====================
+ * All multi byte values are little endian. All offsets are relative to the
+ * start of the element and must lie within hdr.size. A word is 32 or 64 bits
+ * depending on the cpu type of the binary.
+ *
+ * Layout:
+ * - header, 0x58 bytes in version 1 and 0x60 bytes in version 7 (see CoreSymCacheElementHdr):
+ *   - 0x00 version (1 or 7, the one written by current Xcode)
+ *   - 0x04 size of the whole element
+ *   - 0x08 number of segments, sections, symbols, lined symbols and line infos
+ *   - 0x28 offset of the binary file name
+ *   - 0x2c offset of the binary version string
+ *   - 0x34 UUID of the binary, 16 bytes
+ *   - 0x44 cpu type and cpu subtype
+ *   - 0x58 version 7 only: one ut64, meaning unknown
+ * - segments, 0x20 bytes each, right after the header:
+ *   - address (ut64), size (ut64), name (16 bytes, not NUL terminated when 16 characters long)
+ * - sections, 3 words each on 64 bits, 4 words on 32 bits (the last one is unknown):
+ *   - address, size, name offset
+ * - symbols, 0x18 bytes each:
+ *   - address, size, flags, name offset, mangled name offset, unknown (all ut32);
+ *     see CORESYM_SYMBOL_FLAG_* for the known bits of the flags
+ * - lined symbols, 0x24 bytes each:
+ *   - a symbol, then source file name offset, line and column (all ut32)
+ * - line infos, 0x14 bytes each:
+ *   - address, size, source file name offset, line, column (all ut32)
+ * - two arrays of "number of symbols" ut32 values, meaning unknown
+ * - strings, NUL terminated
+ *
+ * Each table starts right after the previous one, using the counts as stored in the header.
+ *
+ * Strings:
+ * the name offsets of the tables are relative to the start of their own entry,
+ * unless the name offset of the first section is 0: then all of them are
+ * relative to the start of the strings.
+ *
+ * Addresses:
+ * all the addresses of the element (segments, sections, symbols, line infos) are in
+ * an address space of its own, the "physical" addresses of CoreSymCacheElement: the
+ * element can lay the segments out in a different order than the binary (version 7
+ * files put `__DATA` before `__DATA_CONST`, for example). The real virtual address of
+ * each segment comes from the segment list of the .symbols container, matched by
+ * name (see CoreSymImageSegment); an address is converted by finding the element
+ * segment that contains it, see coresym_cache_element_pa2va().
+ * When a segment has no match in the container, the old heuristic is used: the
+ * size of `__PAGEZERO` is added to the segment addresses lower than it.
+ * The address and size of `__PAGEZERO` itself are set to 0.
+ */
+
 #include <rz_types.h>
 #include <rz_util.h>
 #include "coresymbolication.h"
 
-#define RZ_CS_EL_OFF_SEGS     0x58
-#define RZ_CS_EL_SIZE_SEG     0x20
-#define RZ_CS_EL_SIZE_SECT_64 0x18
-#define RZ_CS_EL_SIZE_SECT_32 0x10
-#define RZ_CS_EL_SIZE_SYM     0x18
-#define RZ_CS_EL_SIZE_LSYM    0x24
-#define RZ_CS_EL_SIZE_LINFO   0x14
+#define CS_EL_HDR_SIZE_V1  0x58
+#define CS_EL_HDR_SIZE_V7  0x60
+#define CS_EL_SIZE_SEG     0x20
+#define CS_EL_SIZE_SECT_64 0x18
+#define CS_EL_SIZE_SECT_32 0x10
+#define CS_EL_SIZE_SYM     0x18
+#define CS_EL_SIZE_LSYM    0x24
+#define CS_EL_SIZE_LINFO   0x14
+#define CS_EL_SEG_NAME_LEN 16
 
-static RzCoreSymCacheElementHdr *rz_coresym_cache_element_header_new(RzBuffer *buf, size_t off, int bits) {
-	RzCoreSymCacheElementHdr *hdr = RZ_NEW0(RzCoreSymCacheElementHdr);
-	if (hdr && rz_buf_fread_at(buf, off, (ut8 *)hdr, "13i16c5i", 1) == sizeof(RzCoreSymCacheElementHdr)) {
-		return hdr;
-	}
-	free(hdr);
-	return NULL;
+/**
+ * \brief Reads the header of a CoreSymbolication cache element and advances \p offset
+ * \param b The buffer to read from
+ * \param offset The cursor where the header starts
+ * \param hdr The header to fill
+ * \return true on success, false when the buffer is too short
+ */
+static bool coresym_init_header(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT CoreSymCacheElementHdr *hdr) {
+	return rz_buf_read_le32_offset(b, offset, &hdr->version) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->size) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->n_segments) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->n_sections) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->n_symbols) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->n_lined_symbols) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->n_line_info) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->f) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->g) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->h) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->file_name_off) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->version_off) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->k) &&
+		rz_buf_read_offset(b, offset, hdr->uuid, sizeof(hdr->uuid)) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->cputype) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->cpusubtype) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->o) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->strings_off) &&
+		rz_buf_read_le32_offset(b, offset, &hdr->p);
 }
 
-static void rz_coresym_cache_element_segment_fini(RzCoreSymCacheElementSegment *seg) {
-	if (seg) {
-		free(seg->name);
+/**
+ * \brief Reads a little endian word of \p bits bits and advances \p offset
+ * \param b The buffer to read from
+ * \param offset The cursor to read at
+ * \param value The value read, zero extended to 64 bits
+ * \param bits The word size: 32 or 64
+ * \return true on success, false when the buffer is too short
+ */
+static bool coresym_read_word_offset(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT ut64 *value, int bits) {
+	if (bits != 32) {
+		return rz_buf_read_le64_offset(b, offset, value);
 	}
+	ut32 word = 0;
+	if (!rz_buf_read_le32_offset(b, offset, &word)) {
+		return false;
+	}
+	*value = word;
+	return true;
 }
 
-static void rz_coresym_cache_element_section_fini(RzCoreSymCacheElementSection *sec) {
-	if (sec) {
-		free(sec->name);
+/**
+ * \brief Duplicates the NUL terminated string at \p origin + \p off within the element
+ * \param b The buffer holding the element (a slice of exactly the element size)
+ * \param origin The offset the string offset is relative to
+ * \param off The string offset, as read from the file
+ * \return The string, or NULL when it starts outside the element or on allocation failure
+ *
+ * The string is truncated at the end of the element when it is not terminated.
+ */
+static RZ_OWN char *coresym_get_string(RZ_NONNULL RZ_BORROW RzBuffer *b, ut64 origin, ut64 off) {
+	ut64 size = rz_buf_size(b);
+	if (UT64_ADD_OVFCHK(origin, off) || origin + off >= size) {
+		return NULL;
 	}
+	return rz_buf_get_nstring(b, origin + off, size - origin - off, false);
 }
 
-static void rz_coresym_cache_element_flc_fini(RzCoreSymCacheElementFLC *flc) {
-	if (flc) {
-		free(flc->file);
+/**
+ * \brief Reads a segment entry and advances \p offset
+ * \param b The buffer holding the element
+ * \param offset The cursor where the entry starts
+ * \param seg The segment to fill; on failure its name may still need to be freed
+ * \return true on success, false when the buffer is too short or on allocation failure
+ */
+static bool coresym_init_segment(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT CoreSymCacheElementSegment *seg) {
+	char name[CS_EL_SEG_NAME_LEN + 1] = { 0 };
+	if (!rz_buf_read_le64_offset(b, offset, &seg->paddr) ||
+		!rz_buf_read_le64_offset(b, offset, &seg->size) ||
+		!rz_buf_read_offset(b, offset, (ut8 *)name, CS_EL_SEG_NAME_LEN)) {
+		return false;
 	}
+	seg->vaddr = seg->paddr;
+	seg->vsize = seg->size;
+	seg->name = rz_str_dup(name);
+	return seg->name != NULL;
 }
 
-static void rz_coresym_cache_element_symbol_fini(RzCoreSymCacheElementSymbol *sym) {
-	if (sym) {
-		free(sym->name);
-		free(sym->mangled_name);
+/**
+ * \brief Reads a section entry and advances \p offset
+ * \param b The buffer holding the element
+ * \param offset The cursor where the entry starts
+ * \param sect The section to fill (without the name)
+ * \param name_off The offset of the section name, as read from the file
+ * \param bits The word size: 32 or 64; 32 bits entries have one more padding word
+ * \return true on success, false when the buffer is too short
+ */
+static bool coresym_init_section(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT CoreSymCacheElementSection *sect, RZ_NONNULL RZ_OUT ut64 *name_off, int bits) {
+	if (!coresym_read_word_offset(b, offset, &sect->paddr, bits) ||
+		!coresym_read_word_offset(b, offset, &sect->size, bits) ||
+		!coresym_read_word_offset(b, offset, name_off, bits)) {
+		return false;
 	}
+	sect->vaddr = sect->paddr;
+	if (bits == 32) {
+		*offset += sizeof(ut32);
+	}
+	return true;
 }
 
-static void rz_coresym_cache_element_lined_symbol_fini(RzCoreSymCacheElementLinedSymbol *sym) {
-	if (sym) {
-		rz_coresym_cache_element_symbol_fini(&sym->sym);
-		rz_coresym_cache_element_flc_fini(&sym->flc);
+/**
+ * \brief Reads a symbol entry and advances \p offset
+ * \param b The buffer holding the element
+ * \param offset The cursor where the entry starts
+ * \param sym The symbol to fill (without the names)
+ * \param name_off The offset of the symbol name, as read from the file
+ * \param mangled_name_off The offset of the mangled symbol name, as read from the file
+ * \return true on success, false when the buffer is too short
+ */
+static bool coresym_init_symbol(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT CoreSymCacheElementSymbol *sym, RZ_NONNULL RZ_OUT ut32 *name_off, RZ_NONNULL RZ_OUT ut32 *mangled_name_off) {
+	ut32 unk2 = 0;
+	if (!rz_buf_read_le32_offset(b, offset, &sym->paddr) ||
+		!rz_buf_read_le32_offset(b, offset, &sym->size) ||
+		!rz_buf_read_le32_offset(b, offset, &sym->flags) ||
+		!rz_buf_read_le32_offset(b, offset, name_off) ||
+		!rz_buf_read_le32_offset(b, offset, mangled_name_off) ||
+		!rz_buf_read_le32_offset(b, offset, &unk2)) {
+		return false;
 	}
+	sym->unk2 = (st32)unk2;
+	return true;
 }
 
-static void rz_coresym_cache_element_line_info_fini(RzCoreSymCacheElementLineInfo *line) {
-	if (line) {
-		rz_coresym_cache_element_flc_fini(&line->flc);
-	}
+/**
+ * \brief Reads a lined symbol entry and advances \p offset
+ * \param b The buffer holding the element
+ * \param offset The cursor where the entry starts
+ * \param lsym The lined symbol to fill (without the names)
+ * \param name_off The offset of the symbol name, as read from the file
+ * \param mangled_name_off The offset of the mangled symbol name, as read from the file
+ * \param file_name_off The offset of the source file name, as read from the file
+ * \return true on success, false when the buffer is too short
+ */
+static bool coresym_init_lined_symbol(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT CoreSymCacheElementLinedSymbol *lsym, RZ_NONNULL RZ_OUT ut32 *name_off, RZ_NONNULL RZ_OUT ut32 *mangled_name_off, RZ_NONNULL RZ_OUT ut32 *file_name_off) {
+	return coresym_init_symbol(b, offset, &lsym->sym, name_off, mangled_name_off) &&
+		rz_buf_read_le32_offset(b, offset, file_name_off) &&
+		rz_buf_read_le32_offset(b, offset, &lsym->flc.line) &&
+		rz_buf_read_le32_offset(b, offset, &lsym->flc.col);
 }
 
-RZ_API void rz_coresym_cache_element_free(RzCoreSymCacheElement *element) {
+/**
+ * \brief Reads a line info entry and advances \p offset
+ * \param b The buffer holding the element
+ * \param offset The cursor where the entry starts
+ * \param info The line info to fill (without the file name)
+ * \param file_name_off The offset of the source file name, as read from the file
+ * \return true on success, false when the buffer is too short
+ */
+static bool coresym_init_line_info(RZ_NONNULL RZ_BORROW RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT CoreSymCacheElementLineInfo *info, RZ_NONNULL RZ_OUT ut32 *file_name_off) {
+	return rz_buf_read_le32_offset(b, offset, &info->paddr) &&
+		rz_buf_read_le32_offset(b, offset, &info->size) &&
+		rz_buf_read_le32_offset(b, offset, file_name_off) &&
+		rz_buf_read_le32_offset(b, offset, &info->flc.line) &&
+		rz_buf_read_le32_offset(b, offset, &info->flc.col);
+}
+
+/**
+ * \brief Frees the members of a segment
+ * \param seg The segment
+ */
+static void coresym_cache_element_segment_fini(RZ_NULLABLE CoreSymCacheElementSegment *seg) {
+	if (!seg) {
+		return;
+	}
+	free(seg->name);
+}
+
+/**
+ * \brief Frees the members of a section
+ * \param sec The section
+ */
+static void coresym_cache_element_section_fini(RZ_NULLABLE CoreSymCacheElementSection *sec) {
+	if (!sec) {
+		return;
+	}
+	free(sec->name);
+}
+
+/**
+ * \brief Frees the members of a file/line/column triple
+ * \param flc The file/line/column triple
+ */
+static void coresym_cache_element_flc_fini(RZ_NULLABLE CoreSymCacheElementFLC *flc) {
+	if (!flc) {
+		return;
+	}
+	free(flc->file);
+}
+
+/**
+ * \brief Frees the members of a symbol
+ * \param sym The symbol
+ */
+static void coresym_cache_element_symbol_fini(RZ_NULLABLE CoreSymCacheElementSymbol *sym) {
+	if (!sym) {
+		return;
+	}
+	free(sym->name);
+	free(sym->mangled_name);
+}
+
+/**
+ * \brief Frees the members of a lined symbol
+ * \param sym The lined symbol
+ */
+static void coresym_cache_element_lined_symbol_fini(RZ_NULLABLE CoreSymCacheElementLinedSymbol *sym) {
+	if (!sym) {
+		return;
+	}
+	coresym_cache_element_symbol_fini(&sym->sym);
+	coresym_cache_element_flc_fini(&sym->flc);
+}
+
+/**
+ * \brief Frees the members of a line info
+ * \param line The line info
+ */
+static void coresym_cache_element_line_info_fini(RZ_NULLABLE CoreSymCacheElementLineInfo *line) {
+	if (!line) {
+		return;
+	}
+	coresym_cache_element_flc_fini(&line->flc);
+}
+
+/**
+ * \brief Frees a CoreSymbolication cache element and everything it owns
+ * \param element The element
+ */
+RZ_IPI void coresym_cache_element_free(RZ_NULLABLE RZ_OWN CoreSymCacheElement *element) {
 	if (!element) {
 		return;
 	}
 	size_t i;
 	if (element->segments) {
 		for (i = 0; i < element->hdr->n_segments; i++) {
-			rz_coresym_cache_element_segment_fini(&element->segments[i]);
+			coresym_cache_element_segment_fini(&element->segments[i]);
 		}
 	}
 	if (element->sections) {
 		for (i = 0; i < element->hdr->n_sections; i++) {
-			rz_coresym_cache_element_section_fini(&element->sections[i]);
+			coresym_cache_element_section_fini(&element->sections[i]);
 		}
 	}
 	if (element->symbols) {
 		for (i = 0; i < element->hdr->n_symbols; i++) {
-			rz_coresym_cache_element_symbol_fini(&element->symbols[i]);
+			coresym_cache_element_symbol_fini(&element->symbols[i]);
 		}
 	}
 	if (element->lined_symbols) {
 		for (i = 0; i < element->hdr->n_lined_symbols; i++) {
-			rz_coresym_cache_element_lined_symbol_fini(&element->lined_symbols[i]);
+			coresym_cache_element_lined_symbol_fini(&element->lined_symbols[i]);
 		}
 	}
 	if (element->line_info) {
 		for (i = 0; i < element->hdr->n_line_info; i++) {
-			rz_coresym_cache_element_line_info_fini(&element->line_info[i]);
+			coresym_cache_element_line_info_fini(&element->line_info[i]);
 		}
 	}
 	free(element->segments);
@@ -101,37 +356,24 @@ RZ_API void rz_coresym_cache_element_free(RzCoreSymCacheElement *element) {
 	free(element);
 }
 
-RZ_API ut64 rz_coresym_cache_element_pa2va(RzCoreSymCacheElement *element, ut64 pa) {
-	size_t i;
-	for (i = 0; i < element->hdr->n_segments; i++) {
-		RzCoreSymCacheElementSegment *seg = &element->segments[i];
+/**
+ * \brief Converts a physical address of the element to a virtual address
+ * \param element The element
+ * \param pa The physical address
+ * \return The virtual address, or \p pa when no segment contains it
+ */
+RZ_IPI ut64 coresym_cache_element_pa2va(RZ_NONNULL RZ_BORROW CoreSymCacheElement *element, ut64 pa) {
+	rz_return_val_if_fail(element && element->hdr, pa);
+	for (size_t i = 0; i < element->hdr->n_segments; i++) {
+		CoreSymCacheElementSegment *seg = &element->segments[i];
 		if (seg->size == 0) {
 			continue;
 		}
-		if (seg->paddr < pa && pa - seg->paddr < seg->size) {
+		if (seg->paddr <= pa && pa - seg->paddr < seg->size) {
 			return pa - seg->paddr + seg->vaddr;
 		}
 	}
 	return pa;
-}
-
-static char *str_dup_safe(const ut8 *b, const ut8 *str, const ut8 *end) {
-	if (str >= b && str < end) {
-		return rz_str_ndup((const char *)str, end - str);
-	}
-	return NULL;
-}
-
-/**
- * \brief Duplicates the string at \p origin + \p off within the element data [b, b + size)
- *
- * The offsets come from the file: they are checked before computing the pointer.
- */
-static char *str_dup_at(const ut8 *b, ut64 size, ut64 origin, ut64 off) {
-	if (origin >= size || off >= size - origin) {
-		return NULL;
-	}
-	return str_dup_safe(b, b + origin + off, b + size);
 }
 
 /**
@@ -144,250 +386,247 @@ static ut32 count_fitting(ut32 count, ut64 start, ut64 size, ut64 entry_size) {
 	return RZ_MIN(count, (size - start) / entry_size);
 }
 
-static char *str_ndup_safe(const ut8 *b, const ut8 *str, ut64 len, const ut8 *end) {
-	if (str >= b && str + len < end) {
-		return rz_str_ndup((const char *)str, len);
+/**
+ * \brief Finds a segment of the binary by name
+ * \param image_segments The segments of the binary, as listed by the container
+ * \param n_image_segments The number of entries of \p image_segments
+ * \param name The segment name
+ * \return The segment, or NULL when there is none with that name
+ */
+static const CoreSymImageSegment *coresym_find_image_segment(RZ_NULLABLE RZ_BORROW const CoreSymImageSegment *image_segments, size_t n_image_segments, RZ_NONNULL const char *name) {
+	for (size_t i = 0; image_segments && i < n_image_segments; i++) {
+		if (!strcmp(image_segments[i].name, name)) {
+			return &image_segments[i];
+		}
 	}
 	return NULL;
 }
 
-RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuffer *buf, ut64 off, int bits, RZ_BORROW char *file_name) {
-	RzCoreSymCacheElement *result = NULL;
-	ut8 *b = NULL;
-	RzCoreSymCacheElementHdr *hdr = rz_coresym_cache_element_header_new(buf, off, bits);
+/**
+ * \brief Parses the segments of the element and sets their virtual addresses
+ * \param b The buffer holding the element
+ * \param offset The offset of the segment table in \p b
+ * \param result The element to fill; hdr->n_segments must already fit in \p b
+ * \param image_segments The segments of the binary, giving the virtual addresses by name
+ * \param n_image_segments The number of entries of \p image_segments
+ * \return true on success, false on failure
+ *
+ * A segment without a match in \p image_segments is rebased after __PAGEZERO.
+ */
+static bool coresym_parse_segments(RZ_NONNULL RZ_BORROW RzBuffer *b, ut64 offset, RZ_NONNULL RZ_INOUT CoreSymCacheElement *result, RZ_NULLABLE RZ_BORROW const CoreSymImageSegment *image_segments, size_t n_image_segments) {
+	const CoreSymCacheElementHdr *hdr = result->hdr;
+	ut64 page_zero_size = 0;
+	if (!hdr->n_segments) {
+		return true;
+	}
+	result->segments = RZ_NEWS0(CoreSymCacheElementSegment, hdr->n_segments);
+	if (!result->segments) {
+		return false;
+	}
+	for (size_t i = 0; i < hdr->n_segments; i++) {
+		CoreSymCacheElementSegment *seg = &result->segments[i];
+		if (!coresym_init_segment(b, &offset, seg)) {
+			RZ_LOG_ERROR("coresymbolication: cannot read segment %" PFMTSZu "\n", i);
+			return false;
+		}
+		if (!strcmp(seg->name, "__PAGEZERO")) {
+			page_zero_size = seg->size;
+			seg->paddr = seg->vaddr = 0;
+			seg->size = 0;
+		}
+	}
+	for (size_t i = 0; i < hdr->n_segments; i++) {
+		CoreSymCacheElementSegment *seg = &result->segments[i];
+		if (!strcmp(seg->name, "__PAGEZERO")) {
+			continue;
+		}
+		const CoreSymImageSegment *image = coresym_find_image_segment(image_segments, n_image_segments, seg->name);
+		if (image) {
+			seg->vaddr = image->vmaddr;
+		} else if (seg->vaddr < page_zero_size) {
+			seg->vaddr += page_zero_size;
+		}
+	}
+	return true;
+}
+
+/**
+ * \brief Parses a CoreSymbolication cache element
+ * \param buf The buffer to read from
+ * \param off The offset of the element in \p buf
+ * \param bits The word size of the element: 32 or 64
+ * \param file_name The name of the binary; when NULL the one stored in the element is used
+ * \param image_segments The segments of the binary as listed by the container, giving the
+ *        virtual address of the element segments by name; may be NULL
+ * \param n_image_segments The number of entries of \p image_segments
+ * \return The element, or NULL when it is invalid or on allocation failure
+ *
+ * All offsets in the element are relative to its start and must lie within its size.
+ * Counts are limited to the number of entries that fit in the element.
+ * Versions 1 and 7 of the element are supported.
+ */
+RZ_IPI RZ_OWN CoreSymCacheElement *coresym_cache_element_new(RZ_NONNULL RZ_BORROW RzBuffer *buf, ut64 off, int bits, RZ_NULLABLE RZ_BORROW const char *file_name, RZ_NULLABLE RZ_BORROW const CoreSymImageSegment *image_segments, size_t n_image_segments) {
+	rz_return_val_if_fail(buf && (bits == 32 || bits == 64), NULL);
+	CoreSymCacheElementHdr *hdr = RZ_NEW0(CoreSymCacheElementHdr);
 	if (!hdr) {
 		return NULL;
 	}
-	if (hdr->version != 1) {
-		RZ_LOG_ERROR("Unsupported CoreSymbolication cache version (%d)\n", hdr->version);
-		goto beach;
+	ut64 offset = off;
+	if (!coresym_init_header(buf, &offset, hdr)) {
+		RZ_LOG_ERROR("coresymbolication: cannot read header at 0x%" PFMT64x "\n", off);
+		free(hdr);
+		return NULL;
 	}
+	if (hdr->version != 1 && hdr->version != 7) {
+		RZ_LOG_ERROR("coresymbolication: unsupported cache version (%u)\n", hdr->version);
+		free(hdr);
+		return NULL;
+	}
+	if (hdr->version == 7 && !rz_buf_read_le64_offset(buf, &offset, &hdr->v7_unknown)) {
+		RZ_LOG_ERROR("coresymbolication: cannot read header at 0x%" PFMT64x "\n", off);
+		free(hdr);
+		return NULL;
+	}
+	const ut64 start_of_segments = hdr->version == 7 ? CS_EL_HDR_SIZE_V7 : CS_EL_HDR_SIZE_V1;
 	if (hdr->size == 0 || hdr->size > rz_buf_size(buf) - off) {
-		RZ_LOG_ERROR("Corrupted CoreSymbolication header: size out of bounds (0x%x)\n", hdr->size);
-		goto beach;
+		RZ_LOG_ERROR("coresymbolication: corrupted header: size out of bounds (0x%x)\n", hdr->size);
+		free(hdr);
+		return NULL;
 	}
-	result = RZ_NEW0(RzCoreSymCacheElement);
+	CoreSymCacheElement *result = RZ_NEW0(CoreSymCacheElement);
 	if (!result) {
-		goto beach;
+		free(hdr);
+		return NULL;
 	}
 	result->hdr = hdr;
-	b = malloc(hdr->size);
+
+	// every offset below is relative to the start of the element and bound to its size
+	RzBuffer *b = rz_buf_new_slice(buf, off, hdr->size);
 	if (!b) {
-		goto beach;
+		goto fail;
 	}
-	if (rz_buf_read_at(buf, off, b, hdr->size) != hdr->size) {
-		goto beach;
-	}
-	ut8 *end = b + hdr->size;
 	if (file_name) {
 		result->file_name = rz_str_dup(file_name);
 	} else if (hdr->file_name_off) {
-		result->file_name = str_dup_safe(b, b + (size_t)hdr->file_name_off, end);
+		result->file_name = coresym_get_string(b, 0, hdr->file_name_off);
 	}
 	if (hdr->version_off) {
-		result->binary_version = str_dup_safe(b, b + (size_t)hdr->version_off, end);
+		result->binary_version = coresym_get_string(b, 0, hdr->version_off);
 	}
-	const size_t word_size = bits / 8;
-	const ut64 start_of_sections = (ut64)hdr->n_segments * RZ_CS_EL_SIZE_SEG + RZ_CS_EL_OFF_SEGS;
-	const ut64 sect_size = (bits == 32) ? RZ_CS_EL_SIZE_SECT_32 : RZ_CS_EL_SIZE_SECT_64;
+
+	// the start of each table and of the strings depends on the counts as stored in the file
+	const ut64 sect_size = (bits == 32) ? CS_EL_SIZE_SECT_32 : CS_EL_SIZE_SECT_64;
+	const ut64 start_of_sections = start_of_segments + (ut64)hdr->n_segments * CS_EL_SIZE_SEG;
 	const ut64 start_of_symbols = start_of_sections + (ut64)hdr->n_sections * sect_size;
-	const ut64 start_of_lined_symbols = start_of_symbols + (ut64)hdr->n_symbols * RZ_CS_EL_SIZE_SYM;
-	const ut64 start_of_line_info = start_of_lined_symbols + (ut64)hdr->n_lined_symbols * RZ_CS_EL_SIZE_LSYM;
-	const ut64 start_of_unknown_pairs = start_of_line_info + (ut64)hdr->n_line_info * RZ_CS_EL_SIZE_LINFO;
+	const ut64 start_of_lined_symbols = start_of_symbols + (ut64)hdr->n_symbols * CS_EL_SIZE_SYM;
+	const ut64 start_of_line_info = start_of_lined_symbols + (ut64)hdr->n_lined_symbols * CS_EL_SIZE_LSYM;
+	const ut64 start_of_unknown_pairs = start_of_line_info + (ut64)hdr->n_line_info * CS_EL_SIZE_LINFO;
 	const ut64 start_of_strings = start_of_unknown_pairs + (ut64)hdr->n_symbols * 8;
 
-	ut64 page_zero_size = 0;
-	size_t page_zero_idx = 0;
-
 	// the counts come from the file: do not allocate more entries than the data can hold
-	hdr->n_segments = count_fitting(hdr->n_segments, RZ_CS_EL_OFF_SEGS, hdr->size, RZ_CS_EL_SIZE_SEG);
+	hdr->n_segments = count_fitting(hdr->n_segments, start_of_segments, hdr->size, CS_EL_SIZE_SEG);
 	hdr->n_sections = count_fitting(hdr->n_sections, start_of_sections, hdr->size, sect_size);
-	hdr->n_symbols = count_fitting(hdr->n_symbols, start_of_symbols, hdr->size, RZ_CS_EL_SIZE_SYM);
-	hdr->n_lined_symbols = count_fitting(hdr->n_lined_symbols, start_of_lined_symbols, hdr->size, RZ_CS_EL_SIZE_LSYM);
-	hdr->n_line_info = count_fitting(hdr->n_line_info, start_of_line_info, hdr->size, RZ_CS_EL_SIZE_LINFO);
+	hdr->n_symbols = count_fitting(hdr->n_symbols, start_of_symbols, hdr->size, CS_EL_SIZE_SYM);
+	hdr->n_lined_symbols = count_fitting(hdr->n_lined_symbols, start_of_lined_symbols, hdr->size, CS_EL_SIZE_LSYM);
+	hdr->n_line_info = count_fitting(hdr->n_line_info, start_of_line_info, hdr->size, CS_EL_SIZE_LINFO);
 
-	if (UT32_MUL_OVFCHK(hdr->n_segments, sizeof(RzCoreSymCacheElementSegment))) {
-		goto beach;
-	} else if (UT32_MUL_OVFCHK(hdr->n_sections, sizeof(RzCoreSymCacheElementSection))) {
-		goto beach;
-	} else if (UT32_MUL_OVFCHK(hdr->n_symbols, sizeof(RzCoreSymCacheElementSymbol))) {
-		goto beach;
-	} else if (UT32_MUL_OVFCHK(hdr->n_lined_symbols, sizeof(RzCoreSymCacheElementLinedSymbol))) {
-		goto beach;
-	} else if (UT32_MUL_OVFCHK(hdr->n_line_info, sizeof(RzCoreSymCacheElementLineInfo))) {
-		goto beach;
+	if (!coresym_parse_segments(b, start_of_segments, result, image_segments, n_image_segments)) {
+		goto fail;
 	}
-	if (hdr->n_segments > 0) {
-		result->segments = RZ_NEWS0(RzCoreSymCacheElementSegment, hdr->n_segments);
-		if (!result->segments) {
-			goto beach;
-		}
-		size_t i;
-		ut8 *cursor = b + RZ_MIN(RZ_CS_EL_OFF_SEGS, hdr->size);
-		for (i = 0; i < hdr->n_segments && (cursor + 8) <= end; i++) {
-			RzCoreSymCacheElementSegment *seg = &result->segments[i];
-			seg->paddr = seg->vaddr = rz_read_le64(cursor);
-			cursor += 8;
-			if ((cursor + 8) >= end) {
-				goto beach;
-			}
-			seg->size = seg->vsize = rz_read_le64(cursor);
-			cursor += 8;
-			if (cursor >= end) {
-				goto beach;
-			}
-			seg->name = str_ndup_safe(b, cursor, 16, end);
-			cursor += 16;
-			if (!seg->name) {
-				goto beach;
-			}
 
-			if (!strcmp(seg->name, "__PAGEZERO")) {
-				page_zero_size = seg->size;
-				page_zero_idx = i;
-				seg->paddr = seg->vaddr = 0;
-				seg->size = 0;
-			}
-		}
-		for (i = 0; i < hdr->n_segments && page_zero_size > 0; i++) {
-			if (i == page_zero_idx) {
-				continue;
-			}
-			RzCoreSymCacheElementSegment *seg = &result->segments[i];
-			if (seg->vaddr < page_zero_size) {
-				seg->vaddr += page_zero_size;
-			}
-		}
-	}
 	bool relative_to_strings = false;
-	if (hdr->n_sections > 0) {
-		result->sections = RZ_NEWS0(RzCoreSymCacheElementSection, hdr->n_sections);
+	if (hdr->n_sections) {
+		result->sections = RZ_NEWS0(CoreSymCacheElementSection, hdr->n_sections);
 		if (!result->sections) {
-			goto beach;
+			goto fail;
 		}
-		size_t i;
-		ut8 *cursor = b + RZ_MIN(start_of_sections, (ut64)hdr->size);
-		ut8 *upper_boundary = hdr->size > word_size ? end - word_size : b;
-		for (i = 0; i < hdr->n_sections && cursor < upper_boundary; i++) {
-			ut8 *sect_start = cursor;
-			RzCoreSymCacheElementSection *sect = &result->sections[i];
-			sect->vaddr = sect->paddr = rz_read_ble(cursor, false, bits);
-			if (sect->vaddr < page_zero_size) {
-				sect->vaddr += page_zero_size;
+		offset = start_of_sections;
+		for (size_t i = 0; i < hdr->n_sections; i++) {
+			CoreSymCacheElementSection *sect = &result->sections[i];
+			const ut64 entry = offset;
+			ut64 name_off = 0;
+			if (!coresym_init_section(b, &offset, sect, &name_off, bits)) {
+				RZ_LOG_ERROR("coresymbolication: cannot read section %" PFMTSZu "\n", i);
+				goto fail;
 			}
-			cursor += word_size;
-			if (cursor >= upper_boundary) {
-				goto beach;
-			}
-			sect->size = rz_read_ble(cursor, false, bits);
-			cursor += word_size;
-			if (cursor >= upper_boundary) {
-				goto beach;
-			}
-			size_t sect_name_off = rz_read_ble(cursor, false, bits);
-			if (!i && !sect_name_off) {
+			sect->vaddr = coresym_cache_element_pa2va(result, sect->paddr);
+			if (!i && !name_off) {
 				relative_to_strings = true;
 			}
-			cursor += word_size;
-			if (bits == 32) {
-				cursor += word_size;
+			sect->name = coresym_get_string(b, relative_to_strings ? start_of_strings : entry, name_off);
+			if (!sect->name) {
+				RZ_LOG_ERROR("coresymbolication: invalid name of section %" PFMTSZu "\n", i);
+				goto fail;
 			}
-			const ut64 origin = relative_to_strings ? start_of_strings : (ut64)(sect_start - b);
-			if (origin >= hdr->size || sect_name_off >= hdr->size - origin) {
-				goto beach;
-			}
-			sect->name = str_dup_at(b, hdr->size, origin, sect_name_off);
 		}
 	}
+
 	if (hdr->n_symbols) {
-		result->symbols = RZ_NEWS0(RzCoreSymCacheElementSymbol, hdr->n_symbols);
+		result->symbols = RZ_NEWS0(CoreSymCacheElementSymbol, hdr->n_symbols);
 		if (!result->symbols) {
-			goto beach;
+			goto fail;
 		}
-		size_t i;
-		ut8 *cursor = b + RZ_MIN(start_of_symbols, (ut64)hdr->size);
-		for (i = 0; i < hdr->n_symbols && cursor + RZ_CS_EL_SIZE_SYM <= end; i++) {
-			RzCoreSymCacheElementSymbol *sym = &result->symbols[i];
-			sym->paddr = rz_read_le32(cursor);
-			sym->size = rz_read_le32(cursor + 0x4);
-			sym->unk1 = rz_read_le32(cursor + 0x8);
-			size_t name_off = rz_read_le32(cursor + 0xc);
-			size_t mangled_name_off = rz_read_le32(cursor + 0x10);
-			sym->unk2 = (st32)rz_read_le32(cursor + 0x14);
-			sym->name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), name_off);
-			if (!sym->name) {
-				cursor += RZ_CS_EL_SIZE_SYM;
-				goto beach;
+		offset = start_of_symbols;
+		for (size_t i = 0; i < hdr->n_symbols; i++) {
+			CoreSymCacheElementSymbol *sym = &result->symbols[i];
+			const ut64 origin = relative_to_strings ? start_of_strings : offset;
+			ut32 name_off = 0, mangled_name_off = 0;
+			if (!coresym_init_symbol(b, &offset, sym, &name_off, &mangled_name_off)) {
+				RZ_LOG_ERROR("coresymbolication: cannot read symbol %" PFMTSZu "\n", i);
+				goto fail;
 			}
-			sym->mangled_name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), mangled_name_off);
-			if (!sym->mangled_name) {
-				cursor += RZ_CS_EL_SIZE_SYM;
-				goto beach;
+			sym->name = coresym_get_string(b, origin, name_off);
+			sym->mangled_name = coresym_get_string(b, origin, mangled_name_off);
+			if (!sym->name || !sym->mangled_name) {
+				RZ_LOG_ERROR("coresymbolication: invalid name of symbol %" PFMTSZu "\n", i);
+				goto fail;
 			}
-			cursor += RZ_CS_EL_SIZE_SYM;
-		}
-		if (i < hdr->n_symbols) {
-			hdr->n_symbols = i;
 		}
 	}
+
 	if (hdr->n_lined_symbols) {
-		result->lined_symbols = RZ_NEWS0(RzCoreSymCacheElementLinedSymbol, hdr->n_lined_symbols);
+		result->lined_symbols = RZ_NEWS0(CoreSymCacheElementLinedSymbol, hdr->n_lined_symbols);
 		if (!result->lined_symbols) {
-			goto beach;
+			goto fail;
 		}
-		size_t i;
-		ut8 *cursor = b + RZ_MIN(start_of_lined_symbols, (ut64)hdr->size);
-		for (i = 0; i < hdr->n_lined_symbols && cursor + RZ_CS_EL_SIZE_LSYM <= end; i++) {
-			RzCoreSymCacheElementLinedSymbol *lsym = &result->lined_symbols[i];
-			lsym->sym.paddr = rz_read_le32(cursor);
-			lsym->sym.size = rz_read_le32(cursor + 0x4);
-			lsym->sym.unk1 = rz_read_le32(cursor + 0x8);
-			size_t name_off = rz_read_le32(cursor + 0xc);
-			size_t mangled_name_off = rz_read_le32(cursor + 0x10);
-			lsym->sym.unk2 = (st32)rz_read_le32(cursor + 0x14);
-			size_t file_name_off = rz_read_le32(cursor + 0x18);
-			lsym->flc.line = rz_read_le32(cursor + 0x1c);
-			lsym->flc.col = rz_read_le32(cursor + 0x20);
-			lsym->sym.name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), name_off);
-			if (!lsym->sym.name) {
-				goto beach;
+		offset = start_of_lined_symbols;
+		for (size_t i = 0; i < hdr->n_lined_symbols; i++) {
+			CoreSymCacheElementLinedSymbol *lsym = &result->lined_symbols[i];
+			const ut64 origin = relative_to_strings ? start_of_strings : offset;
+			ut32 name_off = 0, mangled_name_off = 0, file_name_off = 0;
+			if (!coresym_init_lined_symbol(b, &offset, lsym, &name_off, &mangled_name_off, &file_name_off)) {
+				RZ_LOG_ERROR("coresymbolication: cannot read lined symbol %" PFMTSZu "\n", i);
+				goto fail;
 			}
-			lsym->sym.mangled_name = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), mangled_name_off);
-			if (!lsym->sym.mangled_name) {
-				goto beach;
+			lsym->sym.name = coresym_get_string(b, origin, name_off);
+			lsym->sym.mangled_name = coresym_get_string(b, origin, mangled_name_off);
+			lsym->flc.file = coresym_get_string(b, origin, file_name_off);
+			if (!lsym->sym.name || !lsym->sym.mangled_name || !lsym->flc.file) {
+				RZ_LOG_ERROR("coresymbolication: invalid name of lined symbol %" PFMTSZu "\n", i);
+				goto fail;
 			}
-			lsym->flc.file = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), file_name_off);
-			if (!lsym->flc.file) {
-				goto beach;
-			}
-			cursor += RZ_CS_EL_SIZE_LSYM;
-		}
-		if (i < hdr->n_lined_symbols) {
-			hdr->n_lined_symbols = i;
 		}
 	}
+
 	if (hdr->n_line_info) {
-		result->line_info = RZ_NEWS0(RzCoreSymCacheElementLineInfo, hdr->n_line_info);
+		result->line_info = RZ_NEWS0(CoreSymCacheElementLineInfo, hdr->n_line_info);
 		if (!result->line_info) {
-			goto beach;
+			goto fail;
 		}
-		size_t i;
-		ut8 *cursor = b + RZ_MIN(start_of_line_info, (ut64)hdr->size);
-		for (i = 0; i < hdr->n_line_info && cursor + RZ_CS_EL_SIZE_LINFO <= end; i++) {
-			RzCoreSymCacheElementLineInfo *info = &result->line_info[i];
-			info->paddr = rz_read_le32(cursor);
-			info->size = rz_read_le32(cursor + 4);
-			size_t file_name_off = rz_read_le32(cursor + 8);
-			info->flc.line = rz_read_le32(cursor + 0xc);
-			info->flc.col = rz_read_le32(cursor + 0x10);
-			info->flc.file = str_dup_at(b, hdr->size, relative_to_strings ? start_of_strings : (ut64)(cursor - b), file_name_off);
-			if (!info->flc.file) {
-				goto beach;
+		offset = start_of_line_info;
+		for (size_t i = 0; i < hdr->n_line_info; i++) {
+			CoreSymCacheElementLineInfo *info = &result->line_info[i];
+			const ut64 origin = relative_to_strings ? start_of_strings : offset;
+			ut32 file_name_off = 0;
+			if (!coresym_init_line_info(b, &offset, info, &file_name_off)) {
+				RZ_LOG_ERROR("coresymbolication: cannot read line info %" PFMTSZu "\n", i);
+				goto fail;
 			}
-			cursor += RZ_CS_EL_SIZE_LINFO;
-		}
-		if (i < hdr->n_line_info) {
-			hdr->n_line_info = i;
+			info->flc.file = coresym_get_string(b, origin, file_name_off);
+			if (!info->flc.file) {
+				RZ_LOG_ERROR("coresymbolication: invalid file name of line info %" PFMTSZu "\n", i);
+				goto fail;
+			}
 		}
 	}
 
@@ -397,11 +636,11 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 	 * 32-bit integers located at the end of line info.
 	 * Those are the last info before the strings at the end.
 	 */
-	free(b);
+	rz_buf_free(b);
 	return result;
 
-beach:
-	free(b);
-	rz_coresym_cache_element_free(result);
+fail:
+	rz_buf_free(b);
+	coresym_cache_element_free(result);
 	return NULL;
 }
