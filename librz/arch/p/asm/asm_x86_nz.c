@@ -1783,13 +1783,13 @@ static int oplea(const RzAsm *a, ut8 *data, const Opcode *op) {
 	if (op->operands[0].type & OT_REGALL &&
 		op->operands[1].type & (OT_MEMORY | OT_CONSTANT)) {
 		if (a->bits == 64) {
-			data[l++] = 0x48;
+			data[l++] = op->operands[0].extended ? 0x4c : 0x48;
 		}
 		data[l++] = 0x8d;
 		if (op->operands[1].regs[0] == X86R_UNDEFINED) {
 			// RIP-relative LEA
 			ut64 offset = op->operands[1].offset - a->pc;
-			if (data[0] == 0x48) {
+			if (a->bits == 64) {
 				offset -= 7;
 			}
 			ut32 high = 0xff00 & offset;
