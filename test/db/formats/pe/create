@@ -1,40 +1,378 @@
-NAME=create pe x86-64
-FILE==
-BROKEN=1
-CMDS=<<EOF
-rm ./tiny64.pe__
-!rz-bin -C pe64:cc -a x86 -b 64 ./tiny64.pe__
-ls -l ./tiny64.pe__~[3]
-rm ./tiny64.pe__
-EOF
-EXPECT=<<EOF
-125
-EOF
-RUN
-
-NAME=create pe x86-64 auto-pe64
-FILE==
-CMDS=<<EOF
-rm ./tiny64.pe__2
-!rz-bin -C pe:cc -a x86 -b 64 ./tiny64.pe__2
-ls -l ./tiny64.pe__2~[3]
-rm ./tiny64.pe__2
-EOF
-EXPECT=<<EOF
-125
-EOF
-RUN
-
 NAME=create pe x86-32
 FILE==
 CMDS=<<EOF
-rm ./tiny32.pe__
-!rz-bin -C pe:cc -a x86 -b 32 ./tiny32.pe__
-ls -l ./tiny32.pe__~[3]
-rm ./tiny32.pe__
+!rz-bin -C pe:b807000000c3 -a x86 -b 32 ./create-pe-x86-32.exe__
+o ./create-pe-x86-32.exe__
+iH
+iI~^arch
+iI~^bits
+iI~^subsys
+iS
+ie
+pi 2 @ entry0
+rm ./create-pe-x86-32.exe__
 EOF
 EXPECT=<<EOF
-125
+pe32:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0x14c
+    NumberOfSections: 1
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 224
+    Characteristics: 0x103
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x10b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    BaseOfData: 0x0
+    ImageBase: 0x400000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x0
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x0
+    Win32VersionValue: 0x0
+    SizeOfImage: 8192
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     x86
+bits     32
+subsys   Windows CUI
+     paddr  size      vaddr  vsize align perm name  type flags    
+------------------------------------------------------------------
+0x00000200 0x200 0x00401000 0x1000   0x0 -r-x .text      CNT_CODE
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00401000 0x00000200 ---------- 0x000000a8 program
+mov eax, 0x07
+ret
 EOF
 RUN
 
+NAME=create pe x86-64
+FILE==
+CMDS=<<EOF
+!rz-bin -C pe64:b82a000000c3 -a x86 -b 64 ./create-pe-x86-64.exe__
+o ./create-pe-x86-64.exe__
+iH
+iI~^arch
+iI~^bits
+iI~^subsys
+iS
+ie
+pi 2 @ entry0
+rm ./create-pe-x86-64.exe__
+EOF
+EXPECT=<<EOF
+pe64:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0x8664
+    NumberOfSections: 1
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 240
+    Characteristics: 0x23
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x20b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    ImageBase: 0x140000000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x0
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x0
+    Win32VersionValue: 0x0
+    SizeOfImage: 8192
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     x86
+bits     64
+subsys   Windows CUI
+     paddr  size       vaddr  vsize align perm name  type flags    
+-------------------------------------------------------------------
+0x00000200 0x200 0x140001000 0x1000   0x0 -r-x .text      CNT_CODE
+      vaddr      paddr     hvaddr      haddr type    
+-----------------------------------------------------
+0x140001000 0x00000200 ---------- 0x000000a8 program
+mov eax, 0x2a
+ret
+EOF
+RUN
+
+NAME=create pe arm-32
+FILE==
+CMDS=<<EOF
+!rz-bin -C pe:7047 -a arm -b 16 ./create-pe-arm-32.exe__
+o ./create-pe-arm-32.exe__
+iH
+iI~^arch
+iI~^bits
+iI~^subsys
+iS
+ie
+pi 2 @ entry0
+rm ./create-pe-arm-32.exe__
+EOF
+EXPECT=<<EOF
+pe32:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0x1c4
+    NumberOfSections: 1
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 224
+    Characteristics: 0x103
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x10b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    BaseOfData: 0x0
+    ImageBase: 0x400000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x2
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x2
+    Win32VersionValue: 0x0
+    SizeOfImage: 8192
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     arm
+bits     16
+subsys   Windows CUI
+     paddr  size      vaddr  vsize align perm name  type flags    
+------------------------------------------------------------------
+0x00000200 0x200 0x00401000 0x1000   0x0 -r-x .text      CNT_CODE
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00401000 0x00000200 ---------- 0x000000a8 program
+bx lr
+movs r0, r0
+EOF
+RUN
+
+NAME=create pe arm-64
+FILE==
+CMDS=<<EOF
+!rz-bin -C pe64:c0035fd6 -a arm -b 64 ./create-pe-arm-64.exe__
+o ./create-pe-arm-64.exe__
+iH
+iI~^arch
+iI~^bits
+iI~^subsys
+iS
+ie
+pi 2 @ entry0
+rm ./create-pe-arm-64.exe__
+EOF
+EXPECT=<<EOF
+pe64:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0xaa64
+    NumberOfSections: 1
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 240
+    Characteristics: 0x23
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x20b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    ImageBase: 0x140000000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x2
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x2
+    Win32VersionValue: 0x0
+    SizeOfImage: 8192
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     arm
+bits     64
+subsys   Windows CUI
+     paddr  size       vaddr  vsize align perm name  type flags    
+-------------------------------------------------------------------
+0x00000200 0x200 0x140001000 0x1000   0x0 -r-x .text      CNT_CODE
+      vaddr      paddr     hvaddr      haddr type    
+-----------------------------------------------------
+0x140001000 0x00000200 ---------- 0x000000a8 program
+ret
+udf 0
+EOF
+RUN
+
+NAME=create pe x86-64 with data
+FILE==
+CMDS=<<EOF
+!rz-bin -C pe64:b82a000000c3:41424344 -a x86 -b 64 ./create-pe-x86-64-data.exe__
+o ./create-pe-x86-64-data.exe__
+iH
+iI~^arch
+iI~^bits
+iI~^subsys
+iS
+ie
+pi 2 @ entry0
+px 4 @ section..data
+rm ./create-pe-x86-64-data.exe__
+EOF
+EXPECT=<<EOF
+pe64:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0x8664
+    NumberOfSections: 2
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 240
+    Characteristics: 0x23
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x20b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 512
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    ImageBase: 0x140000000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x0
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x0
+    Win32VersionValue: 0x0
+    SizeOfImage: 12288
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     x86
+bits     64
+subsys   Windows CUI
+     paddr  size       vaddr  vsize align perm name  type flags                
+-------------------------------------------------------------------------------
+0x00000200 0x200 0x140001000 0x1000   0x0 -r-x .text      CNT_CODE
+0x00000400 0x200 0x140002000 0x1000   0x0 -rw- .data      CNT_INITIALIZED_DATA
+      vaddr      paddr     hvaddr      haddr type    
+-----------------------------------------------------
+0x140001000 0x00000200 ---------- 0x000000a8 program
+mov eax, 0x2a
+ret
+- offset -    0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x140002000  4142 4344                                ABCD
+EOF
+RUN
+
+NAME=create pe unsupported architectures
+FILE==
+CMDS=<<EOF
+!rz-bin -C pe:cc -a x86 -b 64 ./create-pe-err.exe__
+!rz-bin -C pe64:cc -a x86 -b 32 ./create-pe-err.exe__
+!rz-bin -C pe:cc -a mips -b 32 ./create-pe-err.exe__
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: pe: cannot create a 64-bit binary with pe, use pe64
+Cannot create binary for this format 'pe'.
+ERROR: pe: cannot create a 32-bit binary with pe64, use pe
+Cannot create binary for this format 'pe64'.
+ERROR: pe: cannot create a binary for mips with 32 bits
+Cannot create binary for this format 'pe'.
+EOF
+RUN

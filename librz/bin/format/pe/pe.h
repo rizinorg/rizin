@@ -204,6 +204,10 @@ static inline void pe_copy_name(RZ_NONNULL RZ_OUT ut8 *dst, RZ_NONNULL const cha
 	dst[length] = '\0';
 }
 
+// pe_create.c
+RZ_IPI RZ_OWN RzBuffer *pe32_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
+RZ_IPI RZ_OWN RzBuffer *pe64_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
+
 #endif
 
 #define PeObj struct PE_(obj_t)
