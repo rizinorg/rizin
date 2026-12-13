@@ -22,6 +22,8 @@ aaij
 ablj
 abij
 abtj
+ac Base; ac Derived; acb Derived Base; acblj Derived
+ac Base; acv Base 0x1000 0 16; acvlj Base
 adj 8
 aeafj
 aeaj

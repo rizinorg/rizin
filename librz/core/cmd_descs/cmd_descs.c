@@ -71,6 +71,8 @@ static const RzCmdDescDetail analysis_hint_set_val_details[2];
 static const RzCmdDescDetail analysis_hint_set_optype_details[2];
 static const RzCmdDescDetail analysis_hint_set_immbase_details[3];
 static const RzCmdDescDetail analysis_hint_set_offset_details[2];
+static const RzCmdDescDetail analysis_class_base_list_details[2];
+static const RzCmdDescDetail analysis_class_vtable_list_details[2];
 static const RzCmdDescDetail analyze_n_ins_details[2];
 static const RzCmdDescDetail analyze_esil_insn_access_details[4];
 static const RzCmdDescDetail aI_details[2];
@@ -7949,6 +7951,14 @@ static const RzCmdDescHelp analysis_class_base_del_help = {
 	.args = analysis_class_base_del_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_base_list_Examples_detail_entries[] = {
+	{ .text = "acblj", .arg_str = " Derived", .comment = "List the base classes of Derived and their byte offsets" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_base_list_details[] = {
+	{ .name = "Examples", .entries = analysis_class_base_list_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_base_list_args[] = {
 	{
 		.name = "class_name",
@@ -7960,6 +7970,7 @@ static const RzCmdDescArg analysis_class_base_list_args[] = {
 };
 static const RzCmdDescHelp analysis_class_base_list_help = {
 	.summary = "List base classes",
+	.details = analysis_class_base_list_details,
 	.args = analysis_class_base_list_args,
 };
 
@@ -8016,6 +8027,14 @@ static const RzCmdDescHelp analysis_class_vtable_del_help = {
 	.args = analysis_class_vtable_del_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_vtable_list_Examples_detail_entries[] = {
+	{ .text = "acvlj", .arg_str = " Derived", .comment = "List the vtables of Derived with their addresses, offsets and sizes in bytes" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_vtable_list_details[] = {
+	{ .name = "Examples", .entries = analysis_class_vtable_list_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_vtable_list_args[] = {
 	{
 		.name = "class_name",
@@ -8027,6 +8046,7 @@ static const RzCmdDescArg analysis_class_vtable_list_args[] = {
 };
 static const RzCmdDescHelp analysis_class_vtable_list_help = {
 	.summary = "List class vtables",
+	.details = analysis_class_vtable_list_details,
 	.args = analysis_class_vtable_list_args,
 };
 
@@ -23997,7 +24017,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_base_del_cd = rz_cmd_desc_argv_new(core->rcmd, acb_cd, "acb-", rz_analysis_class_base_del_handler, &analysis_class_base_del_help);
 	rz_warn_if_fail(analysis_class_base_del_cd);
 
-	RzCmdDesc *analysis_class_base_list_cd = rz_cmd_desc_argv_new(core->rcmd, acb_cd, "acbl", rz_analysis_class_base_list_handler, &analysis_class_base_list_help);
+	RzCmdDesc *analysis_class_base_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, acb_cd, "acbl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_base_list_handler, &analysis_class_base_list_help);
 	rz_warn_if_fail(analysis_class_base_list_cd);
 
 	RzCmdDesc *acv_cd = rz_cmd_desc_group_new(core->rcmd, ac_cd, "acv", rz_analysis_class_vtable_add_handler, &analysis_class_vtable_add_help, &acv_help);
@@ -24005,7 +24025,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_vtable_del_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acv-", rz_analysis_class_vtable_del_handler, &analysis_class_vtable_del_help);
 	rz_warn_if_fail(analysis_class_vtable_del_cd);
 
-	RzCmdDesc *analysis_class_vtable_list_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acvl", rz_analysis_class_vtable_list_handler, &analysis_class_vtable_list_help);
+	RzCmdDesc *analysis_class_vtable_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, acv_cd, "acvl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_vtable_list_handler, &analysis_class_vtable_list_help);
 	rz_warn_if_fail(analysis_class_vtable_list_cd);
 
 	RzCmdDesc *analysis_class_vtable_lookup_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acvf", rz_analysis_class_vtable_lookup_handler, &analysis_class_vtable_lookup_help);

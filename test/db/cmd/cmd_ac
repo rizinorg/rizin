@@ -516,6 +516,41 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=acblj and acvlj list one class without changing acij
+FILE==
+CMDS=<<EOF
+ac Base
+ac Other
+ac Derived
+acblj Derived
+acvlj Derived
+acb Derived Base
+acb Derived Other 16
+acv Derived 0x1000 0 24
+acv Derived 0x8000000000000000 16 8
+acblj Derived
+acvlj Derived
+acij Derived
+acblj Missing
+_s
+acvlj Missing
+_s
+EOF
+EXPECT=<<EOF
+[]
+[]
+[{"id":"0","name":"Base","offset":0},{"id":"1","name":"Other","offset":16}]
+[{"id":"0","addr":4096,"offset":0,"size":24},{"id":"1","addr":9223372036854775808,"offset":16,"size":8}]
+{"name":"Derived","bases":[{"id":"0","name":"Base","offset":0},{"id":"1","name":"Other","offset":16}],"vtables":[{"id":"0","addr":4096,"offset":0},{"id":"1","addr":9223372036854775808,"offset":16}],"methods":[]}
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Class does not exist.
+ERROR: Class does not exist.
+EOF
+RUN
+
 NAME=acvf
 FILE=bins/elf/analysis/elf-virtualtable
 CMDS=<<EOF
