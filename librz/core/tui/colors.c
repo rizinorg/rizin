@@ -77,6 +77,7 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 		char *res = rz_core_cmd_str(core, preview_cmd);
 		int h, w = rz_cons_get_size(core->cons, &h);
 		char *body = rz_str_ansi_crop(res, 0, 0, w, h - 8);
+		free(res);
 		if (body) {
 			rz_cons_printf(core->cons, "\n%s", body);
 		}

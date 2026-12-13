@@ -122,18 +122,18 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 				// Honor MAX_FORMATS here
 				switch (format) {
 				case 0:
-					snprintf(cmd, sizeof(cmd), "px %d @ %s!64", rows * 16, fs2);
+					snprintf(cmd, sizeof(cmd), "px %d @ %s @!64", rows * 16, fs2);
 					visual->printidx = 0;
 					break;
 				case 1:
-					snprintf(cmd, sizeof(cmd), "pd %d @ %s!64", rows, fs2);
+					snprintf(cmd, sizeof(cmd), "pd %d @ %s @!64", rows, fs2);
 					visual->printidx = 1;
 					break;
 				case 2:
-					snprintf(cmd, sizeof(cmd), "ps @ %s!64", fs2);
+					snprintf(cmd, sizeof(cmd), "ps @ %s @!64", fs2);
 					visual->printidx = 5;
 					break;
-				case 3: strcpy(cmd, "f="); break;
+				case 3: strcpy(cmd, "fl="); break;
 				default: format = 0; continue;
 				}
 				if (*cmd) {

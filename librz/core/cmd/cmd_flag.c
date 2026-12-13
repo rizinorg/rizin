@@ -563,7 +563,9 @@ static bool flagbar_foreach(RzFlagItem *fi, void *user) {
 	if (!strbuf) {
 		RZ_LOG_ERROR("Cannot generate rangebar\n");
 	} else {
-		rz_cons_print(u->core->cons, rz_strbuf_drain(strbuf));
+		char *bar = rz_strbuf_drain(strbuf);
+		rz_cons_print(u->core->cons, bar);
+		free(bar);
 	}
 	rz_cons_printf(u->core->cons, "  %s\n", fi->name);
 	return true;
