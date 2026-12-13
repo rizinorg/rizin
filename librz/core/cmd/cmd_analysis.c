@@ -5051,41 +5051,50 @@ static void analysis_class_print(RzAnalysis *analysis, const char *class_name, b
 	}
 }
 
+/** \brief Share the base class records of `acij`, `aclj` and `acblj`. */
+static void class_bases_json(PJ *pj, const RzVector /*<RzAnalysisBaseClass>*/ *bases) {
+	pj_a(pj);
+	RzAnalysisBaseClass *base;
+	rz_vector_foreach (bases, base) {
+		pj_o(pj);
+		pj_ks(pj, "id", base->id);
+		pj_ks(pj, "name", base->class_name);
+		pj_kn(pj, "offset", base->offset);
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
+/** \brief Only `acvl` reports sizes. Keep the vtable records of `acij` and `aclj` unchanged. */
+static void class_vtables_json(PJ *pj, const RzVector /*<RzAnalysisVTable>*/ *vtables, bool with_size) {
+	pj_a(pj);
+	RzAnalysisVTable *vtable;
+	rz_vector_foreach (vtables, vtable) {
+		pj_o(pj);
+		pj_ks(pj, "id", vtable->id);
+		pj_kn(pj, "addr", vtable->addr);
+		pj_kn(pj, "offset", vtable->offset);
+		if (with_size) {
+			pj_kn(pj, "size", vtable->size);
+		}
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
 static void analysis_class_print_to_json(RzAnalysis *analysis, PJ *pj, const char *class_name) {
 	pj_o(pj);
 	pj_ks(pj, "name", class_name);
 
 	pj_k(pj, "bases");
-	pj_a(pj);
 	RzVector *bases = rz_analysis_class_base_get_all(analysis, class_name);
-	if (bases) {
-		RzAnalysisBaseClass *base;
-		rz_vector_foreach (bases, base) {
-			pj_o(pj);
-			pj_ks(pj, "id", base->id);
-			pj_ks(pj, "name", base->class_name);
-			pj_kn(pj, "offset", base->offset);
-			pj_end(pj);
-		}
-		rz_vector_free(bases);
-	}
-	pj_end(pj);
+	class_bases_json(pj, bases);
+	rz_vector_free(bases);
 
 	pj_k(pj, "vtables");
-	pj_a(pj);
 	RzVector *vtables = rz_analysis_class_vtable_get_all(analysis, class_name);
-	if (vtables) {
-		RzAnalysisVTable *vtable;
-		rz_vector_foreach (vtables, vtable) {
-			pj_o(pj);
-			pj_ks(pj, "id", vtable->id);
-			pj_kn(pj, "addr", vtable->addr);
-			pj_kn(pj, "offset", vtable->offset);
-			pj_end(pj);
-		}
-		rz_vector_free(vtables);
-	}
-	pj_end(pj);
+	class_vtables_json(pj, vtables, false);
+	rz_vector_free(vtables);
 
 	pj_k(pj, "methods");
 	pj_a(pj);
@@ -5311,23 +5320,40 @@ RZ_IPI RzCmdStatus rz_analysis_class_base_del_handler(RzCore *core, int argc, co
 	return class_base_error(err);
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_base_list_handler(RzCore *core, int argc, const char **argv) {
-	const char *class_name = argv[1];
+/** \brief Distinguish a missing class from an empty list. Only text lists have a heading. */
+static bool class_list_begin(RzCore *core, const char *class_name, RzOutputMode mode) {
 	if (!rz_analysis_class_exists(core->analysis, class_name)) {
 		log_err_nonexist_class();
-		return RZ_CMD_STATUS_ERROR;
+		return false;
 	}
-	char *class_name_sanitized = rz_str_sanitize_sdb_key(class_name);
-	if (!class_name_sanitized) {
-		return RZ_CMD_STATUS_ERROR;
+	if (mode == RZ_OUTPUT_MODE_STANDARD) {
+		char *name = rz_str_sanitize_sdb_key(class_name);
+		if (!name) {
+			return false;
+		}
+		rz_cons_printf(core->cons, "%s:\n", name);
+		free(name);
 	}
-	rz_cons_printf(core->cons, "%s:\n", class_name_sanitized);
-	free(class_name_sanitized);
+	return true;
+}
 
+RZ_IPI RzCmdStatus rz_analysis_class_base_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	const char *class_name = argv[1];
+	if (!class_list_begin(core, class_name, state->mode)) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	RzVector *bases = rz_analysis_class_base_get_all(core->analysis, class_name);
-	RzAnalysisBaseClass *base;
-	rz_vector_foreach (bases, base) {
-		rz_cons_printf(core->cons, "  %4s %s @ +0x%" PFMT64x "\n", base->id, base->class_name, base->offset);
+	if (!bases) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		class_bases_json(state->d.pj, bases);
+	} else {
+		RzAnalysisBaseClass *base;
+		rz_vector_foreach (bases, base) {
+			rz_cons_printf(core->cons, "  %4s %s @ +0x%" PFMT64x "\n",
+				base->id, base->class_name, base->offset);
+		}
 	}
 	rz_vector_free(bases);
 	return RZ_CMD_STATUS_OK;
@@ -5371,27 +5397,25 @@ RZ_IPI RzCmdStatus rz_analysis_class_vtable_del_handler(RzCore *core, int argc, 
 	return class_vtable_error(err);
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_vtable_list_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_analysis_class_vtable_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	const char *class_name = argv[1];
-	if (!rz_analysis_class_exists(core->analysis, class_name)) {
-		log_err_nonexist_class();
+	if (!class_list_begin(core, class_name, state->mode)) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	char *class_name_sanitized = rz_str_sanitize_sdb_key(class_name);
-	if (!class_name_sanitized) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-	rz_cons_printf(core->cons, "%s:\n", class_name_sanitized);
-	free(class_name_sanitized);
-
 	RzVector *vtables = rz_analysis_class_vtable_get_all(core->analysis, class_name);
-	if (vtables) {
+	if (!vtables) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		class_vtables_json(state->d.pj, vtables, true);
+	} else {
 		RzAnalysisVTable *vtable;
 		rz_vector_foreach (vtables, vtable) {
-			rz_cons_printf(core->cons, "  %4s vtable 0x%" PFMT64x " @ +0x%" PFMT64x " size:+0x%" PFMT64x "\n", vtable->id, vtable->addr, vtable->offset, vtable->size);
+			rz_cons_printf(core->cons, "  %4s vtable 0x%" PFMT64x " @ +0x%" PFMT64x " size:+0x%" PFMT64x "\n", vtable->id, vtable->addr,
+				vtable->offset, vtable->size);
 		}
-		rz_vector_free(vtables);
 	}
+	rz_vector_free(vtables);
 	return RZ_CMD_STATUS_OK;
 }
 
