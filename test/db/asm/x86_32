@@ -573,7 +573,7 @@ d "prefetch byte [eax]" 0f0d00
 d "rep movsb" f3a4
 dB "retw" 66c3
 dB "skinit" 0f01de
-dB "swapgs" 0f1ff8
+dB "swapgs" 0f01f8
 dB "vmload" 0f01da
 dB "vmrun" 0f01d8
 dB "vmsave" 0f01db
@@ -2002,7 +2002,7 @@ aB "subpd xmm0, xmmword [eax]" 660f5c00
 aB "subps xmm0, xmmword [eax]" 0f5c00
 aB "subsd xmm0, qword [eax]" f20f5c00
 aB "subss xmm0, dword [eax]" f30f5c00
-a "swapgs" 0f1ff8
+a "swapgs" 0f01f8
 a "syscall" 0f05
 a "sysenter" 0f34
 a "sysexit" 0f35
