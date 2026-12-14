@@ -233,13 +233,6 @@ static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx,
 		rz_warn_if_reached();
 		return RZ_ABSINT_IO_READ_RESULT_TOP;
 	}
-	if (rz_bv_len(io_req->addr) == 64 && rz_bv_msb(io_req->addr)) {
-		// TODO: remove this when not needed anymore
-		// https://github.com/rizinorg/rizin/issues/5806
-		RZ_LOG_ERROR("Due to the Unix seek() implementation, addresses with the "
-			     "63 bit set can't be addresses.\n");
-		return RZ_ABSINT_IO_READ_RESULT_TOP;
-	}
 	RzAnalysisILMem *mem = rz_vector_index_ptr(&il_ctx->memory, mem_idx);
 	if (!mem->base_buf) {
 		return RZ_ABSINT_IO_READ_RESULT_TOP;

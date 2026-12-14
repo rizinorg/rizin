@@ -1052,7 +1052,7 @@ bool test_rz_bv_set_from_buffer_ble(bool big_endian) {
 		rz_bv_init(&bv, len[i]);
 
 		for (ut32 bits_to_copy = 1; bits_to_copy < bv.len + 10; bits_to_copy++) {
-			rz_buf_seek(buf, 0, RZ_BUF_SET);
+			rz_buf_seek(buf, 0, RZ_BUF_SET, NULL);
 			rz_bv_set_from_buffer_ble(&bv, buf, bits_to_copy, big_endian);
 			char *result = rz_bv_as_hex_string(&bv, true);
 

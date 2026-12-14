@@ -39,7 +39,7 @@ static bool buf_io_fd_fini(RzBuffer *b) {
 	return true;
 }
 
-static st64 buf_io_fd_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_io_fd_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_io_fd_priv *priv = get_priv_io(b);
 	int io_whence;
 
@@ -57,7 +57,14 @@ static st64 buf_io_fd_seek(RzBuffer *b, st64 addr, int whence) {
 		io_whence = RZ_IO_SEEK_CUR;
 		break;
 	}
-	return priv->iob->fd_seek(priv->iob->io, priv->fd, addr, io_whence);
+	ut64 res = priv->iob->fd_seek(priv->iob->io, priv->fd, addr, io_whence);
+	if (res == UT64_MAX) {
+		return false;
+	}
+	if (new_offset) {
+		*new_offset = res;
+	}
+	return true;
 }
 
 static ut64 buf_io_fd_get_size(RzBuffer *b) {

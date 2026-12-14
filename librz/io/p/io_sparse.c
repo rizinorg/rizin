@@ -9,6 +9,7 @@
 #include <sys/types.h>
 
 #include "rz_io_plugins.h"
+#include "../io_private.h"
 
 typedef struct {
 	int fd;
@@ -30,7 +31,7 @@ static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 	o = RzIOSPARSE_OFF(fd);
 	int r = rz_buf_write_at(b, o, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(b, r, RZ_BUF_CUR);
+		rz_buf_seek(b, r, RZ_BUF_CUR, NULL);
 	}
 	return r;
 }
@@ -45,7 +46,7 @@ static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	o = RzIOSPARSE_OFF(fd);
 	int r = rz_buf_read_at(b, o, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(b, count, RZ_BUF_CUR);
+		rz_buf_seek(b, count, RZ_BUF_CUR, NULL);
 	}
 	return count;
 }
@@ -68,7 +69,7 @@ static ut64 __lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
 		return offset;
 	}
 	b = RzIOSPARSE_BUF(fd);
-	rz_offset = rz_buf_seek(b, offset, whence);
+	rz_offset = io_buf_seek(b, offset, whence);
 	// if (rz_offset != UT64_MAX)
 	RzIOSPARSE_OFF(fd) = rz_offset;
 	return rz_offset;
