@@ -208,7 +208,7 @@ static inline bool config_init_var_integer(RzConfigVar *var, const char *name, c
 	}
 	var->desc = rz_str_dup(desc);
 	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_INT;
-	var->value.integer = value;
+	var->init_value.integer = var->value.integer = value;
 	return true;
 }
 
@@ -1663,10 +1663,15 @@ RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *nam
 		return false;
 	}
 	if (entry->is_variable) {
-		if (!RZ_CONFIG_VAR_HAS_FLAG(entry->var.flags, RZ_CONFIG_VAR_FLAG_BIND) &&
-			RZ_CONFIG_VAR_IS_TYPE(entry->var.flags, RZ_CONFIG_VAR_TYPE_BOOL)) {
-			rz_config_var_set_bool(&entry->var, entry->var.init_value.boolean);
-			return true;
+		if (!RZ_CONFIG_VAR_HAS_FLAG(entry->var.flags, RZ_CONFIG_VAR_FLAG_BIND)) {
+			if (RZ_CONFIG_VAR_IS_TYPE(entry->var.flags, RZ_CONFIG_VAR_TYPE_BOOL)) {
+				rz_config_var_set_bool(&entry->var, entry->var.init_value.boolean);
+				return true;
+			}
+			if (RZ_CONFIG_VAR_IS_TYPE(entry->var.flags, RZ_CONFIG_VAR_TYPE_INT)) {
+				rz_config_var_set_integer(&entry->var, entry->var.init_value.integer);
+				return true;
+			}
 		}
 		RZ_LOG_ERROR("config: e- <key> is not supported for variable '%s'.\n", name);
 		return false;

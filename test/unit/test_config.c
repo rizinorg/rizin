@@ -99,7 +99,7 @@ bool test_config_strings() {
 	mu_end;
 }
 
-bool test_config_intergers() {
+bool test_config_integers() {
 	RzConfig *cfg = rz_config_new(NULL);
 	bool ret = false;
 
@@ -140,6 +140,12 @@ bool test_config_intergers() {
 	char *s = rz_config_get_as_string(cfg, "universe.question");
 	mu_assert_streq(s, "2000", "get as string universe.question");
 	free(s);
+
+	ret = rz_config_reset(cfg, "universe.question");
+	mu_assert_true(ret, "reset universe.question");
+
+	answer = rz_config_get_integer(cfg, "universe.question");
+	mu_assert_eq(answer, 42, "universe.question reset to 42");
 
 	rz_config_free(cfg);
 	mu_end;
@@ -611,7 +617,7 @@ bool test_config_binds() {
 
 bool all_tests() {
 	mu_run_test(test_config_strings);
-	mu_run_test(test_config_intergers);
+	mu_run_test(test_config_integers);
 	mu_run_test(test_config_booleans);
 	mu_run_test(test_config_sets);
 	mu_run_test(test_config_itv);
