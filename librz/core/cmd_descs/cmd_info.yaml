@@ -164,6 +164,12 @@ commands:
             choices_cb: rz_cmd_info_demangle_lang_choices
           - name: symbol
             type: RZ_CMD_ARG_TYPE_STRING
+        details:
+          - name: Examples
+            entries:
+              - text: "iD"
+                arg_str: " c++ _Z3fooi"
+                comment: Demangle the C++ symbol _Z3fooi to foo(int)
       - name: iDl
         summary: Lists the available demanglers
         cname: cmd_info_demangle_list
@@ -296,6 +302,12 @@ commands:
       - name: plugin
         type: RZ_CMD_ARG_TYPE_STRING
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "iL"
+            arg_str: " elf"
+            comment: Show details of the ELF binary plugin
   - name: im
     cname: cmd_info_memory
     summary: Show info about predefined memory allocation
@@ -374,6 +386,15 @@ commands:
         type: RZ_CMD_ARG_TYPE_STRING
         flags: RZ_CMD_ARG_FLAG_ARRAY
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "iS"
+            arg_str: " sha256"
+            comment: List sections with SHA-256 hashes of their file contents
+          - text: "iS"
+            arg_str: " md5 sha256"
+            comment: List sections with both MD5 and SHA-256 hashes of their file contents
   - name: iS.
     cname: cmd_info_cur_section
     summary: Current section
@@ -400,6 +421,12 @@ commands:
         type: RZ_CMD_ARG_TYPE_STRING
         flags: RZ_CMD_ARG_FLAG_ARRAY
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "iSS"
+            arg_str: " sha256"
+            comment: List segments with SHA-256 hashes of their file contents
   - name: iSS.
     cname: cmd_info_cur_segment
     summary: Current segment
