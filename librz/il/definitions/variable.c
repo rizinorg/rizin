@@ -69,6 +69,7 @@ RZ_API void rz_il_var_set_fini(RzILVarSet *vs) {
 }
 
 RZ_API void rz_il_var_set_reset(RzILVarSet *vs) {
+	rz_return_if_fail(vs);
 	if (!vs->vars || !vs->contents) {
 		// a previous init failed, retry it from scratch
 		rz_il_var_set_fini(vs);
