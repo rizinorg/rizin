@@ -199,10 +199,17 @@ bool test_config_booleans() {
 	mu_assert_streq(s, "true", "get as string true.or.false");
 	free(s);
 
-	mu_assert_true(rz_config_set_bool(cfg, "true.or.false", false), "set bool true.or.false");
-	mu_assert_false(rz_config_get_bool(cfg, "true.or.false"), "true.or.false set to false");
-	mu_assert_true(rz_config_reset(cfg, "true.or.false"), "reset true.or.false");
-	mu_assert_true(rz_config_get_bool(cfg, "true.or.false"), "true.or.false reset to true");
+	ret = rz_config_set_bool(cfg, "true.or.false", false);
+	mu_assert_true(ret, "set bool true.or.false");
+
+	what = rz_config_get_bool(cfg, "true.or.false");
+	mu_assert_false(what, "true.or.false set to false");
+
+	ret = rz_config_reset(cfg, "true.or.false");
+	mu_assert_true(ret, "reset true.or.false");
+
+	what = rz_config_get_bool(cfg, "true.or.false");
+	mu_assert_true(what, "true.or.false reset to true");
 
 	rz_config_free(cfg);
 	mu_end;
