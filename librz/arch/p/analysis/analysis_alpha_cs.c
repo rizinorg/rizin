@@ -136,7 +136,38 @@ static inline void fill_from_alpha_op(RzReg *rz_reg, csh handle, RzAnalysisValue
 	}
 }
 
+static ut32 alpha_insn_word(const RzAsmAlphaContext *ctx) {
+	return rz_read_ble32(ctx->insn->bytes, ctx->mode == CS_MODE_BIG_ENDIAN);
+}
+
+static void alpha_fill_branch_values(RzAnalysis *a, RzAnalysisOp *op, ut32 word) {
+	// Capstone versions disagree on whether BR and BSR expose their link register.
+	RzAnalysisValue *target = rz_analysis_value_new();
+	if (target) {
+		target->type = RZ_ANALYSIS_VAL_IMM;
+		target->imm = op->jump;
+		target->access = RZ_ANALYSIS_ACC_R;
+		op->src[0] = target;
+	}
+	ut32 ra = rz_bits_extract(word, 21, 5);
+	if (ra == 31) {
+		return; // The zero register discards the link.
+	}
+	RzAnalysisValue *link = rz_analysis_value_new();
+	if (link) {
+		char name[8];
+		link->type = RZ_ANALYSIS_VAL_REG;
+		link->reg = rz_reg_get(a->reg, rz_strf(name, "r%u", ra), RZ_REG_TYPE_GPR);
+		link->access = RZ_ANALYSIS_ACC_W;
+		op->dst = link;
+	}
+}
+
 static void alpha_fillval(RzAsmAlphaContext *ctx, RzAnalysis *a, RzAnalysisOp *op) {
+	if (ctx->insn->id == RZ_ALPHA_INS(BR) || ctx->insn->id == RZ_ALPHA_INS(BSR)) {
+		alpha_fill_branch_values(a, op, alpha_insn_word(ctx));
+		return;
+	}
 	if (!ctx->insn->detail) {
 		return;
 	}
@@ -158,7 +189,7 @@ static void alpha_fillval(RzAsmAlphaContext *ctx, RzAnalysis *a, RzAnalysisOp *o
 			if (op->dst) {
 				rz_warn_if_reached();
 			}
-			if (av == op->src[srci - 1]) {
+			if (alphaop->access & CS_AC_READ) {
 				av = rz_mem_dup(av, sizeof(RzAnalysisValue));
 			}
 			op->dst = av;
@@ -205,17 +236,9 @@ static RzStructuredData *alpha_opex(RzAsmAlphaContext *ctx) {
 	return root;
 }
 
-static ut64 alpha_calc_64bit_jump(ut64 base, RzAsmAlphaContext *ctx, int idx) {
-	ut64 hi32 = base & UT64_32U;
-	ut64 jump = alpha_op_as_imm(ctx, idx);
-	if (!hi32) {
-		// does not need any fix since upper 32 bits are zero
-		return jump;
-	}
-
-	// keep only the lower 32 bits.
-	jump &= UT32_MAX;
-	return hi32 | jump;
+static ut64 alpha_branch_target(const RzAsmAlphaContext *ctx) {
+	st32 displacement = rz_bits_sign_ext32(alpha_insn_word(ctx), 21);
+	return ctx->insn->address + ctx->insn->size + displacement * 4;
 }
 
 static void alpha_op_set_type(RzAsmAlphaContext *ctx, RzAnalysisOp *op) {
@@ -233,16 +256,16 @@ static void alpha_op_set_type(RzAsmAlphaContext *ctx, RzAnalysisOp *op) {
 	case RZ_ALPHA_INS(BLT):
 	case RZ_ALPHA_INS(BNE):
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = alpha_calc_64bit_jump(op->addr, ctx, 1);
+		op->jump = alpha_branch_target(ctx);
 		op->fail = op->addr + op->size;
 		break;
 	case RZ_ALPHA_INS(BR):
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = alpha_calc_64bit_jump(op->addr, ctx, 0);
+		op->jump = alpha_branch_target(ctx);
 		break;
 	case RZ_ALPHA_INS(BSR):
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->jump = alpha_calc_64bit_jump(op->addr, ctx, 0);
+		op->jump = alpha_branch_target(ctx);
 		op->fail = op->addr + op->size;
 		break;
 	case RZ_ALPHA_INS(RET):

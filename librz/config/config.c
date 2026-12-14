@@ -138,7 +138,7 @@ RZ_API bool rz_config_set_readonly(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const ch
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 
@@ -161,7 +161,7 @@ RZ_API bool rz_config_is_readonly(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const cha
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 
@@ -1060,7 +1060,7 @@ RZ_IPI bool rz_config_toggle_var_bool(RzConfigVar *var) {
 RZ_API bool rz_config_toggle_bool(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name) {
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 
@@ -1081,7 +1081,7 @@ RZ_API bool rz_config_set_string(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1106,7 +1106,7 @@ RZ_API bool rz_config_set_integer(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const cha
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1131,7 +1131,7 @@ RZ_API bool rz_config_set_bool(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1156,7 +1156,7 @@ RZ_API bool rz_config_set_set(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *n
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1180,7 +1180,7 @@ RZ_API bool rz_config_set_set2(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1219,7 +1219,7 @@ RZ_API bool rz_config_set_set3(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1243,7 +1243,7 @@ RZ_API bool rz_config_set_interval(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const ch
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1268,7 +1268,7 @@ RZ_API bool rz_config_set_interval2(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const c
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1297,7 +1297,7 @@ RZ_API bool rz_config_set_interval3(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const c
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 	if (!entry->is_variable) {
@@ -1328,7 +1328,7 @@ RZ_API bool rz_config_set_any(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *n
 
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 
@@ -1352,7 +1352,7 @@ RZ_API bool rz_config_get_bool(RZ_NONNULL const RzConfig *cfg, RZ_NONNULL const 
 
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 
@@ -1376,7 +1376,7 @@ RZ_API ut64 rz_config_get_integer(RZ_NONNULL const RzConfig *cfg, RZ_NONNULL con
 
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return 0;
 	}
 
@@ -1400,7 +1400,7 @@ RZ_API const char *rz_config_get_string(RZ_NONNULL const RzConfig *cfg, RZ_NONNU
 
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return NULL;
 	}
 
@@ -1424,7 +1424,7 @@ RZ_API RZ_OWN RzSetS *rz_config_get_set(RZ_NONNULL const RzConfig *cfg, RZ_NONNU
 
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return NULL;
 	}
 
@@ -1450,7 +1450,7 @@ RZ_API RzInterval rz_config_get_interval(RZ_NONNULL const RzConfig *cfg, RZ_NONN
 
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return zero;
 	}
 
@@ -1474,7 +1474,7 @@ RZ_API RZ_OWN char *rz_config_get_as_string(RZ_NONNULL const RzConfig *cfg, RZ_N
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), NULL);
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return NULL;
 	}
 
@@ -1502,7 +1502,7 @@ RZ_API const RzSetS *rz_config_get_options(RZ_NONNULL const RzConfig *cfg, RZ_NO
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), NULL);
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return NULL;
 	}
 
@@ -1531,7 +1531,7 @@ RZ_API ut32 rz_config_get_flags(RZ_NONNULL const RzConfig *cfg, RZ_NONNULL const
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), 0);
 	const RzConfigEntry *entry = config_find_entry_ro(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return 0;
 	}
 
@@ -1574,7 +1574,7 @@ RZ_API bool rz_config_set_options(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const cha
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		rz_set_s_free(options);
 		return false;
 	}
@@ -1595,7 +1595,7 @@ RZ_API bool rz_config_set_options2(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const ch
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	}
 
@@ -1629,7 +1629,7 @@ RZ_API bool rz_config_set_validator(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const c
 	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
-		RZ_LOG_ERROR("config: variable '%s' does not exists.\n", name);
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
 	} else if (!entry->is_variable) {
 		RZ_LOG_ERROR("config: variable '%s' is not an RzConfigVar.\n", name);

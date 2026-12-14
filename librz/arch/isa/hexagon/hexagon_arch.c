@@ -237,8 +237,8 @@ static void hex_clear_pkt(RZ_NONNULL HexPkt *p) {
 	p->is_valid = false;
 	p->is_eob = false;
 	p->hw_loop = HEX_NO_LOOP;
-	p->hw_loop0_addr = 0;
-	p->hw_loop1_addr = 0;
+	p->hw_loop0_addr = UT64_MAX;
+	p->hw_loop1_addr = UT64_MAX;
 	p->pkt_addr = 0;
 	p->last_instr_present = false;
 	p->is_valid = false;
@@ -735,6 +735,9 @@ static HexInsnContainer *hex_add_to_pkt(HexState *state, const HexInsnContainer 
 	}
 	HexInsnContainer *hic = hexagon_alloc_instr_container();
 	hex_move_insn_container(hic, new_hic);
+	// The packet content changes. The cached IL ops point into the old
+	// instructions (which might get freed below) and describe the old packet.
+	rz_pvector_clear(pkt->il_ops);
 	rz_list_del_n(pkt->bin, k);
 	rz_list_insert(pkt->bin, k, hic);
 

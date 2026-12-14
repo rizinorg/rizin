@@ -52,7 +52,10 @@ RZ_API RZ_OWN RzCallable *rz_type_callable_clone(RZ_BORROW RZ_NONNULL const RzCa
  *
  * \param callable RzCallable type
  */
-RZ_API void rz_type_callable_free(RZ_NONNULL RzCallable *callable) {
+RZ_API void rz_type_callable_free(RZ_NULLABLE RzCallable *callable) {
+	if (!callable) {
+		return;
+	}
 	rz_type_free(callable->ret);
 	rz_pvector_free(callable->args);
 	free(callable->name);
@@ -157,8 +160,7 @@ RZ_API bool rz_type_func_save(RzTypeDB *typedb, RZ_NONNULL RzCallable *callable)
 	if (rz_type_func_exist(typedb, callable->name)) {
 		return false;
 	}
-	ht_sp_insert(typedb->callables, callable->name, callable);
-	return true;
+	return ht_sp_insert(typedb->callables, callable->name, callable);
 }
 
 /**
@@ -666,7 +668,10 @@ RZ_API bool rz_type_func_noreturn_add(RzTypeDB *typedb, RZ_NONNULL const char *n
 			return false;
 		}
 		callable->noret = true;
-		rz_type_func_save(typedb, callable);
+		if (!rz_type_func_save(typedb, callable)) {
+			rz_type_callable_free(callable);
+			return false;
+		}
 	}
 	return true;
 }

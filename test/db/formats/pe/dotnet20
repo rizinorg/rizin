@@ -10,3 +10,26 @@ EXPECT=<<EOF
 0x40205f
 EOF
 RUN
+
+NAME=PE: dotnet20.exe CLR #US user strings
+FILE=bins/pe/dotnet20.exe
+CMDS=<<EOF
+iz~NET 2.0
+EOF
+EXPECT=<<EOF
+0x0000046e 0x0040226e  16   32 .text   utf16le  * a .NET 2.0 PE
+EOF
+RUN
+
+NAME=PE: ch22.exe CLR ManifestResource and #US user strings
+FILE=bins/pe/ch22.exe
+CMDS=<<EOF
+iRt~CLR_MANIFEST
+iz~DotNetOP
+EOF
+EXPECT=<<EOF
+    9 CrackMe.Resources.resources CLR_MANIFEST 0x00402054 0x00000454   0xb4 PUBLIC       
+   10 CrackMe.Form1.resources     CLR_MANIFEST 0x0040210c 0x0000050c   0xb4 PUBLIC       
+0x00002ae6 0x004046e6   8   16 .text   utf16le DotNetOP
+EOF
+RUN

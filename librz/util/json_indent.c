@@ -162,6 +162,15 @@ RZ_API RZ_OWN char *rz_print_json_indent(RZ_NULLABLE const char *s, bool color, 
 		return NULL;
 	}
 	const char **colors = palette ? palette : default_colors;
+	// One input character can emit up to one color escape sequence plus
+	// (indent + 1) tabs and a few more characters. Reserve that much.
+	int max_esc = 0;
+	if (color) {
+		for (size_t i = 0; i <= JC_RESET; i++) {
+			int esc_len = colors[i] ? strlen(colors[i]) : 0;
+			max_esc = RZ_MAX(max_esc, esc_len);
+		}
+	}
 	int osz = (1 + strlen(s)) * 20;
 	if (osz < 1) {
 		return NULL;
@@ -173,9 +182,10 @@ RZ_API RZ_OWN char *rz_print_json_indent(RZ_NULLABLE const char *s, bool color, 
 	}
 	OE = O + osz;
 	for (o = O; *s; s++) {
-		if (o + (indent * indentSize) + 10 > OE) {
+		int reserve = ((indent + 1) * indentSize) + max_esc + 10;
+		if (o + reserve > OE) {
 			int delta = o - O;
-			osz += 0x1000 + (indent * indentSize);
+			osz += 0x1000 + reserve;
 			if (osz < 1) {
 				free(O);
 				return NULL;

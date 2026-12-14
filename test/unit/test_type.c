@@ -2151,6 +2151,46 @@ static bool test_type_format_to_c_declaration_registers_base_type(void) {
 	mu_end;
 }
 
+static bool test_typedef_parse_error_and_multi_declarator(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+
+	char *error_msg = NULL;
+	int r = rz_type_parse_string(typedb, "typedef int my_base_t;\ntypedef my_base_t my_dup_t;\n", &error_msg);
+	mu_assert_eq(r, 0, "initial typedefs parsed");
+	mu_assert_null(error_msg, "no error on initial typedefs");
+
+	// Duplicate typedef targeting an existing typedef (exercises c_parser_get_typedef + c_parser_new_typedef failure)
+	r = rz_type_parse_string(typedb, "typedef my_base_t my_dup_t;\n", &error_msg);
+	mu_assert_neq(r, 0, "duplicate typedef should fail");
+	free(error_msg);
+	error_msg = NULL;
+
+	// Multi-declarator typedef (exercises releasing previous ParserTypePair across iterations)
+	r = rz_type_parse_string(typedb, "typedef int my_multi_a, my_multi_b;\n", &error_msg);
+	mu_assert_eq(r, 0, "multi-declarator typedef parsed");
+	mu_assert_null(error_msg, "no error on multi-declarator typedef");
+	mu_assert_notnull(rz_type_db_get_base_type(typedb, "my_multi_a"), "first declarator registered");
+	mu_assert_notnull(rz_type_db_get_base_type(typedb, "my_multi_b"), "second declarator registered");
+
+	// Multi-declarator typedef failing on the second declarator (exercises cleanup of last_typedef on error)
+	r = rz_type_parse_string(typedb, "typedef int my_multi_c, my_multi_a;\n", &error_msg);
+	mu_assert_neq(r, 0, "multi-declarator duplicate typedef should fail");
+	free(error_msg);
+	error_msg = NULL;
+
+	// Malformed typedef declarator (exercises parse_type_declarator_node failure cleanup)
+	r = rz_type_parse_string(typedb, "typedef int my_bad_fn(int)(int);\n", &error_msg);
+	mu_assert_neq(r, 0, "malformed typedef declarator should fail");
+	free(error_msg);
+	error_msg = NULL;
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 static bool test_c_highlight(void) {
 	const char *source = "/* caf\xc3\xa9 */\n"
 			     "typedef unsigned long size_t;\n"
@@ -2214,14 +2254,202 @@ static bool test_c_highlight(void) {
 	mu_end;
 }
 
+static bool test_atomic_is_void_typedef(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "windows");
+
+	char *err = NULL;
+	RzType *t_void = rz_type_parse_string_single(typedb->parser, "void", &err);
+	RzType *t_win_void = rz_type_parse_string_single(typedb->parser, "VOID", &err);
+	RzType *t_void_ptr = rz_type_parse_string_single(typedb->parser, "void *", &err);
+	RzType *t_pvoid = rz_type_parse_string_single(typedb->parser, "PVOID", &err);
+	RzType *t_int = rz_type_parse_string_single(typedb->parser, "int", &err);
+	RzType *t_unknown = rz_type_parse_string_single(typedb->parser, "UnknownVoidAlias", &err);
+	mu_assert_notnull(t_void, "parse void");
+	mu_assert_notnull(t_win_void, "parse VOID");
+	mu_assert_notnull(t_void_ptr, "parse void *");
+	mu_assert_notnull(t_pvoid, "parse PVOID");
+	mu_assert_notnull(t_int, "parse int");
+	mu_assert_notnull(t_unknown, "parse UnknownVoidAlias");
+
+	// Direct void works with and without typedb
+	mu_assert_true(rz_type_atomic_is_void(typedb, t_void), "void is void");
+	mu_assert_true(rz_type_atomic_is_void(NULL, t_void), "void is void without typedb");
+	// Windows VOID typedef resolves to void when typedb is provided
+	mu_assert_true(rz_type_atomic_is_void(typedb, t_win_void), "VOID typedef is void");
+	mu_assert_false(rz_type_atomic_is_void(NULL, t_win_void), "VOID without typedb is not void");
+	// Pointers to void, non-void types, and unknown identifiers are not atomic void
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_void_ptr), "void * is not atomic void");
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_pvoid), "PVOID is not atomic void");
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_int), "int is not atomic void");
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_unknown), "unknown identifier is not void");
+
+	// Cyclic typedef does not infinite-loop and returns false
+	RzBaseType *cyc = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
+	cyc->name = rz_str_dup("VoidCycle");
+	cyc->type = RZ_NEW0(RzType);
+	cyc->type->kind = RZ_TYPE_KIND_IDENTIFIER;
+	cyc->type->identifier.name = rz_str_dup("VoidCycle");
+	rz_type_db_save_base_type(typedb, cyc);
+	RzType *t_cyc = rz_type_identifier_of_base_type(typedb, cyc, false);
+	mu_assert_false(rz_type_atomic_is_void(typedb, t_cyc), "cyclic typedef is not void");
+
+	rz_type_free(t_cyc);
+	rz_type_free(t_unknown);
+	rz_type_free(t_int);
+	rz_type_free(t_pvoid);
+	rz_type_free(t_void_ptr);
+	rz_type_free(t_win_void);
+	rz_type_free(t_void);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_leaks_and_errors(void) {
+	// 1. Standalone parser should release its private hash tables on free
+	RzTypeParser *standalone = rz_type_parser_new();
+	mu_assert_notnull(standalone, "standalone parser created");
+	char *errmsg = NULL;
+	RzType *standalone_type = rz_type_parse_string_single(standalone, "int *", &errmsg);
+	mu_assert_notnull(standalone_type, "standalone parser parses pointer type");
+	free(errmsg);
+	rz_type_free(standalone_type);
+	rz_type_parser_free(standalone);
+
+	// Parser initialized with NULL external tables allocates internal ones and frees them on purge
+	RzTypeParser *init_null = rz_type_parser_init(NULL, NULL);
+	mu_assert_notnull(init_null, "parser initialized with NULL tables");
+	rz_type_parser_free_purge(init_null);
+
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	// 2. rz_type_parse_reset should keep typedb tables bound instead of allocating orphaned ones
+	rz_type_parse_reset(typedb);
+	errmsg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct ResetS { int x; };", &errmsg), 0, "parse after reset");
+	free(errmsg);
+	mu_assert_notnull(rz_type_db_get_struct(typedb, "ResetS"), "parsed struct registered in typedb");
+
+	// 3. Function pointers inside structs, unions, and typedefs must not clone orphaned callables
+	errmsg = NULL;
+	const char *fp_defs =
+		"struct FpStruct { int (*cb)(int a, const char *b); };\n"
+		"union FpUnion { void (*ucb)(int x); };\n"
+		"typedef int (*FpTypedef)(int a, const char *b);\n"
+		"typedef struct MultiTdS { char *a; void *b; } MultiTd, *PMultiTd;\n";
+	mu_assert_eq(rz_type_parse_string(typedb, fp_defs, &errmsg), 0, "parse function pointer definitions");
+	free(errmsg);
+	RzBaseType *fp_struct = rz_type_db_get_struct(typedb, "FpStruct");
+	mu_assert_notnull(fp_struct, "FpStruct registered");
+	mu_assert_notnull(rz_type_db_get_union(typedb, "FpUnion"), "FpUnion registered");
+	mu_assert_notnull(rz_type_db_get_typedef(typedb, "FpTypedef"), "FpTypedef registered");
+	mu_assert_notnull(rz_type_db_get_typedef(typedb, "MultiTd"), "MultiTd registered");
+	mu_assert_notnull(rz_type_db_get_typedef(typedb, "PMultiTd"), "PMultiTd registered");
+
+	RzTypeStructMember *memb = rz_vector_index_ptr(&fp_struct->struct_data.members, 0);
+	char *pretty = rz_type_as_pretty_string(typedb, memb->type, memb->name, RZ_TYPE_PRINT_NO_OPTS, 0);
+	mu_assert_streq_free(pretty, "int (*cb)(int a, const char *b);", "struct function pointer member pretty print");
+
+	// 4. Multi-declarator typedef resolves each declarator and invalid abstract declarators fail cleanly
+	RzBaseType *pmulti = rz_type_db_get_typedef(typedb, "PMultiTd");
+	mu_assert_notnull(pmulti, "PMultiTd typedef exists");
+	mu_assert_eq(RZ_BASE_TYPE_KIND_TYPEDEF, pmulti->kind, "PMultiTd is typedef");
+	mu_assert_streq_free(rz_type_as_string(typedb, pmulti->type), "struct MultiTdS *", "PMultiTd points to MultiTdS");
+
+	// 5. Declaration single parser frees temporary pair/identifiers on both valid and failing paths
+	errmsg = NULL;
+	RzType *decl_ok = rz_type_parse_string_declaration_single(typedb->parser, "int decl_fn(int a, const char *b);", &errmsg);
+	mu_assert_notnull(decl_ok, "valid declaration parsed");
+	mu_assert_eq(decl_ok->kind, RZ_TYPE_KIND_CALLABLE, "declaration parsed as callable");
+	free(errmsg);
+	rz_type_free(decl_ok);
+
+	errmsg = NULL;
+	RzType *decl_dup = rz_type_parse_string_declaration_single(typedb->parser, "int decl_fn(int a);", &errmsg);
+	mu_assert_null(decl_dup, "duplicate callable declaration fails cleanly");
+	free(errmsg);
+
+	errmsg = NULL;
+	RzType *decl_bad = rz_type_parse_string_declaration_single(typedb->parser, "int (*decl_bad)(struct );", &errmsg);
+	mu_assert_null(decl_bad, "malformed function declarator fails cleanly");
+	free(errmsg);
+
+	// 6. Malformed definitions clean up partial parser pairs, identifiers, and base types
+	static const char *const bad_inputs[] = {
+		"struct BadS { int (*f)(struct ); };",
+		"struct BadBit { int (*f)(struct ) : 4; };",
+		"union BadU { int (*f)(struct ); };",
+		"union BadBit { int (*f)(struct ) : 4; };",
+		"union DupU { int a; }; union DupU { int b; };",
+		"enum BadE { OK_CASE = 1, 123 };",
+		"typedef struct { struct S a : 4; } BadTd;",
+		"typedef struct { int a; };",
+		"typedef int (*BadTypedef)(struct );",
+		"typedef int dup_td; typedef char dup_td;",
+		"int bad_decl(struct );",
+		"void fn_bad_param(int (*p)(struct ));",
+		"int (fn_err(struct ))(int);",
+		"int (*(*bad_ptr)(struct ))(int);",
+		"int (*bad_arr[2])(struct );",
+		"void (*my_signal(int sig))(int);",
+		"int (*(*fp)(int a))(int b);",
+		"int (*foo(int a))(struct );",
+		"void (*(*deep_fn(int a))(int b))(int c);",
+		"int fn_unclosed(;",
+		"int (__cdecl *bad_cc)(int);",
+		"void bad_abs_ptr(int * __unaligned);",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bad_inputs); i++) {
+		errmsg = NULL;
+		mu_assert_neq(rz_type_parse_string(typedb, bad_inputs[i], &errmsg), 0, "malformed definition fails");
+		free(errmsg);
+	}
+	mu_assert_false(rz_type_func_exist(typedb, "my_signal"), "failed nested callable does not leak my_signal");
+	mu_assert_false(rz_type_func_exist(typedb, "fp"), "failed nested callable does not leak fp");
+	mu_assert_false(rz_type_func_exist(typedb, "foo"), "failed nested callable does not leak foo");
+	mu_assert_false(rz_type_func_exist(typedb, "deep_fn"), "failed nested callable does not leak deep_fn");
+
+	// Failing nested function declarator must not remove a pre-existing callable with the same name
+	errmsg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "int keep_sig(int x);", &errmsg), 0, "register keep_sig");
+	free(errmsg);
+	RzCallable *keep_sig = rz_type_func_get(typedb, "keep_sig");
+	mu_assert_notnull(keep_sig, "keep_sig exists before nested failure");
+	errmsg = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "void (*keep_sig(int sig))(int);", &errmsg), 0,
+		"nested declarator colliding with existing callable fails");
+	free(errmsg);
+	mu_assert_ptreq(rz_type_func_get(typedb, "keep_sig"), keep_sig,
+		"pre-existing callable preserved after nested declarator failure");
+
+	errmsg = NULL;
+	RzType *partial_anon = rz_type_parse_string_single(typedb->parser, "int (*)(struct )", &errmsg);
+	rz_type_free(partial_anon);
+	free(errmsg);
+
+	errmsg = NULL;
+	RzType *bad_single = rz_type_parse_string_single(typedb->parser, "struct )", &errmsg);
+	mu_assert_null(bad_single, "malformed single type fails cleanly");
+	mu_assert_notnull(errmsg, "malformed single type sets error message");
+	free(errmsg);
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_c_highlight);
+	mu_run_test(test_atomic_is_void_typedef);
+	mu_run_test(test_type_parser_leaks_and_errors);
 	mu_run_test(test_type_format_to_c_declaration_struct);
 	mu_run_test(test_type_format_to_c_declaration_union);
 	mu_run_test(test_type_format_to_c_declaration_pointers_and_strings);
 	mu_run_test(test_type_format_to_c_declaration_array);
 	mu_run_test(test_type_format_to_c_declaration_invalid);
 	mu_run_test(test_type_format_to_c_declaration_registers_base_type);
+	mu_run_test(test_typedef_parse_error_and_multi_declarator);
 	mu_run_test(test_types_get_base_type_struct);
 	mu_run_test(test_types_get_base_type_union);
 	mu_run_test(test_types_get_base_type_enum);

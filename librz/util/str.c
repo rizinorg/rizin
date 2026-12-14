@@ -808,13 +808,15 @@ RZ_API const char *rz_str_case_nstr(RZ_NONNULL const char *s, RZ_NONNULL const c
 
 // Returns a new heap-allocated copy of str, sets str[len] to '\0'.
 // If the input str is longer than len, it will be truncated.
-RZ_API char *rz_str_newlen(const char *str, int len) {
-	if (len < 0) {
+RZ_API char *rz_str_newlen(RZ_NULLABLE const char *str, int len) {
+	if (len < 0 || (!str && len > 0)) {
 		return NULL;
 	}
 	char *buf = malloc(len + 1);
 	if (buf) {
-		memcpy(buf, str, len);
+		if (len > 0) {
+			memcpy(buf, str, len);
+		}
 		buf[len] = 0;
 	}
 	return buf;
@@ -976,7 +978,7 @@ RZ_API int rz_str_ccpy(char *dst, const char *src, int ch) {
  * \param[in] len Upper limit for new string size
  * \return New copy of string \p ptr with size limited by \p len or NULL if \p ptr is NULL
  */
-RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, int len) {
+RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, ssize_t len) {
 	if (!ptr || len < 0) {
 		return NULL;
 	}
@@ -1129,6 +1131,10 @@ RZ_API RZ_OWN char *rz_str_replace(RZ_OWN char *str, const char *key, const char
 	char *newstr, *key_ptr = str;
 	int key_len = strlen(key);
 	int val_len = strlen(val);
+	if (!key_len) {
+		// an empty key matches everywhere and would never stop
+		return str;
+	}
 	if (key_len == 1 && val_len < 2) {
 		rz_str_replace_char(str, *key, *val);
 		return str;
@@ -1260,6 +1266,10 @@ RZ_API char *rz_str_replace_icase(char *str, const char *key, const char *val, i
 	char *newstr, *p = str;
 	klen = strlen(key);
 	vlen = strlen(val);
+	if (!klen) {
+		// an empty key matches everywhere and would never stop
+		return str;
+	}
 
 	slen = strlen(str);
 	for (i = 0; i < slen;) {
@@ -2349,17 +2359,43 @@ RZ_API char *rz_str_ansi_crop(const char *str, ut32 x, ut32 y, ut32 x2, ut32 y2)
 	return ret;
 }
 
-RZ_API size_t rz_str_utf8_codepoint(const char *s, size_t left) {
-	if ((*s & 0x80) != 0x80) {
+/**
+ * \brief Decodes the UTF-8 sequence starting at \p s into a code point.
+ *
+ * Decoding stops at the first byte that is not a continuation byte
+ * (this includes the NUL terminator), so a truncated sequence at the
+ * end of a string never reads past the terminator.
+ *
+ * \param s Pointer to the first byte of the sequence.
+ * \param left Number of bytes available after \p s.
+ * \return The code point, or 0 for ASCII, invalid or truncated sequences.
+ */
+RZ_API size_t rz_str_utf8_codepoint(RZ_NONNULL const char *s, size_t left) {
+	rz_return_val_if_fail(s, 0);
+	const ut8 *u = (const ut8 *)s;
+	size_t len, cp;
+	if ((u[0] & 0xe0) == 0xc0) {
+		len = 2;
+		cp = u[0] & 0x1f;
+	} else if ((u[0] & 0xf0) == 0xe0) {
+		len = 3;
+		cp = u[0] & 0xf;
+	} else if ((u[0] & 0xf8) == 0xf0) {
+		len = 4;
+		cp = u[0] & 0x7;
+	} else {
 		return 0;
-	} else if ((*s & 0xe0) == 0xc0 && left >= 1) {
-		return ((*s & 0x1f) << 6) + (*(s + 1) & 0x3f);
-	} else if ((*s & 0xf0) == 0xe0 && left >= 2) {
-		return ((*s & 0xf) << 12) + ((*(s + 1) & 0x3f) << 6) + (*(s + 2) & 0x3f);
-	} else if ((*s & 0xf8) == 0xf0 && left >= 3) {
-		return ((*s & 0x7) << 18) + ((*(s + 1) & 0x3f) << 12) + ((*(s + 2) & 0x3f) << 6) + (*(s + 3) & 0x3f);
 	}
-	return 0;
+	if (left < len - 1) {
+		return 0;
+	}
+	for (size_t i = 1; i < len; i++) {
+		if ((u[i] & 0xc0) != 0x80) {
+			return 0;
+		}
+		cp = (cp << 6) | (u[i] & 0x3f);
+	}
+	return cp;
 }
 
 RZ_API bool rz_str_char_fullwidth(const char *s, size_t left) {

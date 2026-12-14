@@ -877,7 +877,7 @@ static bool cb_search_to(void *user, void *data) {
 	RzConfigNode *node = (RzConfigNode *)data;
 	ut64 from = rz_config_get_i(core->config, "search.from");
 	if (node->i_value < from) {
-		rz_cons_printf(core->cons, "search.to cannot be smaller than search.from.\n");
+		RZ_LOG_ERROR("core: search.to cannot be smaller than search.from.\n");
 		return false;
 	}
 	return true;
@@ -2242,6 +2242,10 @@ static bool cb_segoff(void *user, void *data) {
 static bool cb_seggrn(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
+	if (node->i_value > 63) {
+		RZ_LOG_ERROR("asm.seggrn must be between 0 and 63\n");
+		return false;
+	}
 	rz_asm_set_segment_granularity(core->rasm, node->i_value);
 	rz_analysis_set_segment_granularity(core->analysis, node->i_value);
 	core->print->seggrn = node->i_value;
@@ -2419,21 +2423,33 @@ static bool cb_binprefix(void *user, void *data) {
 	if (!core || !core->bin) {
 		return false;
 	}
-	if (node->value && *node->value) {
-		if (RZ_STR_EQ(node->value, "auto")) {
-			if (!core->bin->file) {
-				return false;
-			}
-			char *name = (char *)rz_file_basename(core->bin->file);
-			if (name) {
-				rz_name_filter(name, strlen(name), true);
-				rz_str_filter(name);
-				core->bin->prefix = rz_str_dup(name);
-				free(name);
-			}
-		} else {
-			core->bin->prefix = node->value;
+	if (RZ_STR_ISEMPTY(node->value)) {
+		RZ_FREE(core->bin->prefix);
+		return true;
+	}
+	if (RZ_STR_EQ(node->value, "auto")) {
+		if (!core->bin->file) {
+			return false;
 		}
+		const char *base = rz_file_basename(core->bin->file);
+		if (!base) {
+			return false;
+		}
+		char *name = rz_str_dup(base);
+		if (!name) {
+			return false;
+		}
+		rz_name_filter(name, strlen(name), true);
+		rz_str_filter(name);
+		free(core->bin->prefix);
+		core->bin->prefix = name;
+	} else {
+		char *prefix = rz_str_dup(node->value);
+		if (!prefix) {
+			return false;
+		}
+		free(core->bin->prefix);
+		core->bin->prefix = prefix;
 	}
 	return true;
 }
@@ -2915,6 +2931,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETICB("analysis.sleep", 0, &cb_analysis_sleep, "Sleep N usecs every so often during analysis. Avoid 100% CPU usage");
 	SETCB("analysis.ignbithints", "false", &cb_analysis_ignbithints, "Ignore the ahb hints (only obey asm.bits)");
 	SETBPREF("analysis.calls", "false", "Make basic af analysis walk into calls");
+	SETBPREF("analysis.golang.fcns", "true", "Analyze all recovered sym.go.* functions during Golang recovery");
 	SETBPREF("analysis.autoname", "false", "Speculatively set a name for the functions, may result in some false positives");
 	SETBPREF("analysis.hasnext", "false", "Continue analysis after each function");
 	SETICB("analysis.nonull", 0, &cb_analysis_nonull, "Do not analyze regions of N null bytes");
@@ -3579,7 +3596,9 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETPREF("scr.seek", "", "Seek to the specified address on startup");
 
 	rz_config_add_integer_bind(cfg, "scr.color", "Enable colors (0: none, 1: ansi, 2: 256 colors, 3: truecolor)", core_scr_color_get, core_scr_color_set, NULL, core);
-	rz_config_set_i(cfg, "scr.color", (core->print->flags & RZ_PRINT_FLAGS_COLOR) ? COLOR_MODE_16 : COLOR_MODE_DISABLED);
+	// Honor native RZ_COLOR (matching rz-bin, rz-diff, rz-find, and rz-test).
+	ut64 default_color = (core->print->flags & RZ_PRINT_FLAGS_COLOR) ? COLOR_MODE_16 : COLOR_MODE_DISABLED;
+	rz_config_set_i(cfg, "scr.color", rz_sys_getenv_as_unsigned("RZ_COLOR", default_color));
 
 	SETCB("scr.color.grep", "false", &cb_scr_color_grep, "Enable colors when using ~grep");
 	SETBPREF("scr.color.pipe", "false", "Enable colors when using pipes");
@@ -3737,6 +3756,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	n = NODECB("rzil.step.events.halt_on_exc", "div0,fp_invalid_op", &rzil_halt_on_exec);
 	SETDESC(n, "Enables/disable exceptions the VM should halt if reached.");
 	SETOPTIONS(n, "div0", "fp_div0", "fp_inexact", "fp_underflow", "fp_overflow", "fp_invalid_op", "none", "all", NULL);
+	SETI("rzil.step.max", 0, "Maximum number of steps for aezsu/aezsue (0 = unlimited)");
 
 	/* FLIRT config */
 	SETBPREF("flirt.sig.library", RZ_FLIRT_LIBRARY_NAME_DFL, "FLIRT library name for sig format");

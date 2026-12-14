@@ -14,7 +14,6 @@
 
 #include "../bin/dwarf/dwarf_private.h"
 #include "../bin/format/luac/luac_common.h"
-#include "omf/omf.h"
 #include "core_private.h"
 
 #define is_invalid_address_va(va, vaddr, paddr)  (((va) && (vaddr) == UT64_MAX) || (!(va) && (paddr) == UT64_MAX))
@@ -468,13 +467,94 @@ RZ_API bool rz_core_bin_print(RzCore *core, RZ_NONNULL RzBinFile *bf, ut32 mask,
 	return res;
 }
 
+/**
+ * \brief Check whether a sanitized flag suffix contains any meaningful character.
+ * \param s NUL-terminated string after `rz_name_filter()`.
+ * \return true if \p s contains at least one character other than `_`, `.`, or `:`, false otherwise.
+ */
+static bool has_meaningful_flag_chars(RZ_NONNULL const char *s) {
+	for (; *s; s++) {
+		if (*s != '_' && *s != '.' && *s != ':') {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Create or reuse a unique `str.*` flag for a string at \p addr.
+ *
+ * Filters \p string with `rz_name_filter()`, falling back to `str.%08<addr>` when
+ * the sanitized suffix has no meaningful characters (only `_`, `.`, `:`, or empty).
+ * Applies `core->bin->prefix` when set, filters the full flag name, and registers
+ * the flag via `rz_flag_set_next()` inside `RZ_FLAGS_FS_STRINGS`.
+ *
+ * \param core Core instance owning the flag database and optional binary prefix.
+ * \param string NUL-terminated string text used to derive the flag name.
+ * \param addr Address of the string.
+ * \param size Size in bytes of the string.
+ * \return Borrowed flag item on success, or NULL on allocation failure.
+ */
+RZ_IPI RZ_BORROW RzFlagItem *rz_core_bin_set_string_flag(RZ_NONNULL RzCore *core, RZ_NONNULL const char *string, ut64 addr, ut32 size) {
+	rz_return_val_if_fail(core && string, NULL);
+	char *f_name = rz_str_dup(string);
+	if (!f_name) {
+		return NULL;
+	}
+	rz_name_filter(f_name, size <= INT_MAX ? (int)size : 0, true);
+	bool has_prefix = core->bin && RZ_STR_ISNOTEMPTY(core->bin->prefix);
+	char *str;
+	if (has_meaningful_flag_chars(f_name)) {
+		str = has_prefix
+			? rz_str_newf("%s.str.%s", core->bin->prefix, f_name)
+			: rz_str_newf("str.%s", f_name);
+	} else {
+		str = has_prefix
+			? rz_str_newf("%s.str.%08" PFMT64x, core->bin->prefix, addr)
+			: rz_str_newf("str.%08" PFMT64x, addr);
+	}
+	free(f_name);
+	if (!str) {
+		return NULL;
+	}
+	rz_name_filter(str, 0, true);
+	const RzSpace *cur = rz_flag_space_cur(core->flags);
+	bool pushed = !cur || strcmp(cur->name, RZ_FLAGS_FS_STRINGS) != 0;
+	if (pushed) {
+		rz_flag_space_push(core->flags, RZ_FLAGS_FS_STRINGS);
+	}
+	RzFlagItem *fi = rz_flag_set_next(core->flags, str, addr, size);
+	if (pushed) {
+		rz_flag_space_pop(core->flags);
+	}
+	free(str);
+	return fi;
+}
+
+/**
+ * \brief Register string metadata and unique `str.*` flags for strings in \p binfile.
+ *
+ * Sectionless `RZ_BIN_TYPE_CORE` plugins without a dedicated `strings` callback skip
+ * automatic flagging when `str.search.mode` is `auto` (use `str.search.mode=raw` or `iz`).
+ *
+ * \param r Core instance owning the analysis database and flag space.
+ * \param binfile Loaded binary file whose filtered strings are applied.
+ * \return true on success (or break interruption), false if object or string list is missing.
+ */
 RZ_API bool rz_core_bin_apply_strings(RzCore *r, RzBinFile *binfile) {
 	rz_return_val_if_fail(r && binfile, false);
 	RzBinObject *o = binfile->o;
 	if (!o) {
 		return false;
 	}
-	const RzPVector *l = core_bin_strings(r, binfile);
+	RzBinPlugin *plugin = rz_bin_file_cur_plugin(binfile);
+	if (r->bin->str_search_cfg.mode == RZ_BIN_STRING_SEARCH_MODE_AUTO &&
+		rz_pvector_empty(o->sections) &&
+		plugin && !plugin->strings &&
+		plugin->file_type && plugin->file_type(binfile) == RZ_BIN_TYPE_CORE) {
+		return true;
+	}
+	const RzPVector /*<RzBinString *>*/ *l = core_bin_strings(r, binfile);
 	if (!l) {
 		return false;
 	}
@@ -495,18 +575,9 @@ RZ_API bool rz_core_bin_apply_strings(RzCore *r, RzBinFile *binfile) {
 		if (rz_interrupt_is_breaked(r->intr)) {
 			break;
 		}
-		rz_meta_set_with_subtype(r->analysis, RZ_META_TYPE_STRING, string->type, vaddr, string->size, string->string);
-		char *f_name = rz_str_dup(string->string);
-		rz_name_filter(f_name, string->size, true);
-		char *str;
-		if (r->bin->prefix) {
-			str = rz_str_newf("%s.str.%s", r->bin->prefix, f_name);
-		} else {
-			str = rz_str_newf("str.%s", f_name);
-		}
-		(void)rz_flag_set(r->flags, str, vaddr, string->size);
-		free(str);
-		free(f_name);
+		rz_meta_set_with_subtype(r->analysis, RZ_META_TYPE_STRING, string->type,
+			vaddr, string->size, string->string);
+		(void)rz_core_bin_set_string_flag(r, string->string, vaddr, string->size);
 	}
 	rz_flag_space_pop(r->flags);
 	rz_interrupt_break_pop(r->intr);
@@ -643,6 +714,7 @@ static inline RzBinDWARF *load_dwarf(RzCore *core, RzBinFile *binfile) {
 			debuginfod_urls = rz_sys_getenv("DEBUGINFOD_URLS");
 		}
 		RzList *urls = RZ_STR_ISNOTEMPTY(debuginfod_urls) ? rz_str_split_duplist(debuginfod_urls, " ", true) : NULL;
+		free(debuginfod_urls);
 		if (urls) {
 			RzBinDWARF *sep_dw = rz_bin_dwarf_from_debuginfod(binfile, urls);
 			rz_list_free(urls);
@@ -3560,6 +3632,10 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 		}
 		if (info->rclass && !strcmp(info->rclass, "pe")) {
 			pj_kb(pj, "overlay", info->pe_overlay);
+			if (info->pe_overlay) {
+				pj_kn(pj, "overlay_offset", sdb_num_get(obj->kv, "pe_overlay.offset"));
+				pj_kn(pj, "overlay_size", sdb_num_get(obj->kv, "pe_overlay.size"));
+			}
 		}
 		if (info->default_cc) {
 			pj_ks(pj, "cc", info->default_cc);
@@ -3703,6 +3779,10 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 		rz_table_add_rowf(t, "ss", "os", str2na(info->os));
 		if (info->rclass && !strcmp(info->rclass, "pe")) {
 			table_add_row_bool(t, "overlay", info->pe_overlay);
+			if (info->pe_overlay) {
+				rz_table_add_rowf(t, "sX", "overlay_offset", sdb_num_get(obj->kv, "pe_overlay.offset"));
+				rz_table_add_rowf(t, "sX", "overlay_size", sdb_num_get(obj->kv, "pe_overlay.size"));
+			}
 		}
 		rz_table_add_rowf(t, "ss", "cc", str2na(info->default_cc));
 		uv = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN);
@@ -4551,18 +4631,26 @@ RZ_API bool rz_core_bin_classes_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinF
 	return true;
 }
 
+/**
+ * \brief Prints the code signature of \p bf
+ *
+ * A file whose format has no code signature, or that has none, gives no line
+ * and a null "signature" in JSON.
+ *
+ * \return false on failure
+ */
 RZ_API bool rz_core_bin_signatures_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && state, false);
 
-	RzBinFile *cur = rz_bin_cur(core->bin);
-	RzBinPlugin *plg = rz_bin_file_cur_plugin(cur);
-	if (!plg || !plg->signature) {
-		return false;
-	}
-
-	char *signature = plg->signature(cur, state->mode == RZ_OUTPUT_MODE_JSON);
+	RzBinPlugin *plg = rz_bin_file_cur_plugin(bf);
+	char *signature = plg && plg->signature ? plg->signature(bf, state->mode == RZ_OUTPUT_MODE_JSON) : NULL;
 	if (!signature) {
-		return false;
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_o(state->d.pj);
+			pj_knull(state->d.pj, "signature");
+			pj_end(state->d.pj);
+		}
+		return true;
 	}
 
 	switch (state->mode) {

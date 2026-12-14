@@ -16,6 +16,7 @@ d "addx.b #0x1111:16, r1" 0c1111a1
 d "and.b @(4369:16, r0), r1" f0111151
 d "andc.b #0x11:8, ccr" 041159
 d "andc.b #0x1111:16, ccr" 0c111159
+d "bra -2" 20fe
 d "bra +17" 2011
 d "brn +17" 2111
 d "bhi +17" 2211
@@ -137,3 +138,4 @@ d "xorc.b #0x11:8, tp" 04116f
 d "xorc.b #0x1111:16, tp" 0c11116f
 d "mov:i #0x2000:16, r7" 5f2000
 d "dsub r1, r0" a100b0
+d "mov:l.b @0x63:8, r6" 0c66636e

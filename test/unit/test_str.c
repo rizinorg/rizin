@@ -40,6 +40,20 @@ bool test_rz_str_replace(void) {
 	str = rz_str_replace(strdup("hello horld"), "h", "hello", 0);
 	mu_assert_streq(str, "helloello horld", "error, replace char multi failed");
 	free(str);
+
+	// an empty key must not loop forever
+	str = rz_str_replace(strdup("hello"), "", "replacement", 1);
+	mu_assert_streq(str, "hello", "empty key, global");
+	free(str);
+	str = rz_str_replace(strdup(""), "", "replacement", 1);
+	mu_assert_streq(str, "", "empty key, empty string");
+	free(str);
+	str = rz_str_replace_icase(strdup("hello"), "", "", 1, false);
+	mu_assert_streq(str, "hello", "empty key and value, icase");
+	free(str);
+	str = rz_str_replace_icase(strdup("hello"), "", "x", 1, false);
+	mu_assert_streq(str, "hello", "empty key, icase");
+	free(str);
 	mu_end;
 }
 
@@ -408,6 +422,30 @@ bool test_rz_str_ansi_len(void) {
 			      "2");
 	mu_assert_eq(len, 10, "len(ascii + 4 byte utf-8 counted as 4 chars)");
 
+	mu_end;
+}
+
+bool test_rz_str_utf8_cols_truncated(void) {
+	// Valid fullwidth character: U+3000 IDEOGRAPHIC SPACE
+	mu_assert_eq(rz_str_utf8_codepoint("\xe3\x80\x80", 2), 0x3000, "3 byte codepoint");
+	mu_assert_eq(rz_str_utf8_codepoint("\xf0\xa0\x80\x80", 3), 0x20000, "4 byte codepoint");
+	mu_assert_eq(rz_str_utf8_cols("a\xe3\x80\x80"), 3, "fullwidth counted as 2 cols");
+	// Truncated sequences must not be decoded past the NUL terminator
+	mu_assert_eq(rz_str_utf8_codepoint("\xe3", 4), 0, "truncated 3 byte sequence");
+	mu_assert_eq(rz_str_utf8_codepoint("\xf0\xa0", 4), 0, "truncated 4 byte sequence");
+	// Heap strings sized exactly to their content (ASan catches over-reads)
+	char *s = rz_str_dup(".commen\xe3");
+	mu_assert_notnull(s, "dup");
+	mu_assert_eq(rz_str_utf8_cols(s), 8, "truncated 3 byte lead at end");
+	free(s);
+	s = rz_str_dup("mai\xf0");
+	mu_assert_notnull(s, "dup");
+	mu_assert_eq(rz_str_utf8_cols(s), 4, "truncated 4 byte lead at end");
+	free(s);
+	s = rz_str_dup("x\xf1\x80");
+	mu_assert_notnull(s, "dup");
+	mu_assert_eq(rz_str_utf8_cols(s), 2, "truncated 4 byte sequence at end");
+	free(s);
 	mu_end;
 }
 
@@ -1046,7 +1084,18 @@ bool test_rz_str_casecmp_null(void) {
 	mu_end;
 }
 
+bool test_rz_str_newlen_null(void) {
+	// An empty RzCons buffer is returned as NULL with length 0.
+	char *s = rz_str_newlen(NULL, 0);
+	mu_assert_streq_free(s, "", "NULL with len 0 gives an empty string");
+	mu_assert_null(rz_str_newlen(NULL, 4), "NULL with len > 0 fails");
+	s = rz_str_newlen("abcdef", 3);
+	mu_assert_streq_free(s, "abc", "truncated copy");
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_rz_str_newlen_null);
 	mu_run_test(test_rz_str_newf);
 	mu_run_test(test_rz_str_casecmp_null);
 	mu_run_test(test_rz_str_replace_char_once);
@@ -1074,6 +1123,7 @@ bool all_tests() {
 	mu_run_test(test_rz_sub_str_rchr);
 	mu_run_test(test_rz_str_rchr);
 	mu_run_test(test_rz_str_ansi_len);
+	mu_run_test(test_rz_str_utf8_cols_truncated);
 	mu_run_test(test_rz_str_utf8_ansi_cols);
 	mu_run_test(test_rz_str_utf8_charsize);
 	mu_run_test(test_rz_str_utf8_charsize_prev);

@@ -366,8 +366,7 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_cryptographic_material(
 		}
 	}
 
-	// minimal element size is always 2 (since 1 would be unaligned)
-	if (!rz_search_opt_set_chunk_size(user_opts, 2)) {
+	if (!rz_search_opt_set_chunk_size(user_opts, rz_search_cryptographic_get_element_size(collection))) {
 		RZ_LOG_ERROR("search: Failed to update chunk size in the search options.\n");
 		goto quit;
 	}

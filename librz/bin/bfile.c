@@ -127,12 +127,37 @@ RZ_API bool rz_bin_file_set_xtr_data_as_current_obj(
 	ut64 sz = data->size;
 
 	RzBinPlugin *plugin = get_plugin_from_buffer(bin, NULL, data->buf);
+	RzBinObject *old_o = bf->o;
+	RzBuffer *old_buf = bf->buf;
 	bf->buf = rz_buf_ref(data->buf);
 
 	RzBinObject *o = rz_bin_object_new(bf, plugin, opts, offset, sz);
 	if (!o) {
+		rz_buf_free(bf->buf);
+		bf->buf = old_buf;
 		return false;
 	}
+	// the new object replaces the previous one, which is owned by bf.
+	// the core vfile io plugin resolves the virtual files via bf->o on each access,
+	// but its io descs of the old object are closed on RZ_EVENT_BIN_OBJECT_REPLACED,
+	// otherwise they would silently read the virtual files of the new object with the same name.
+	if (old_o && old_o != o) {
+		// the plugin destroys the format data of bf->o, like in rz_bin_file_free
+		// the old object was loaded from old_buf, so it is destroyed with its own buffer
+		if (old_o->plugin && old_o->plugin->destroy) {
+			RzBuffer *new_buf = bf->buf;
+			bf->o = old_o;
+			bf->buf = old_buf;
+			old_o->plugin->destroy(bf);
+			bf->o = o;
+			bf->buf = new_buf;
+		}
+		rz_bin_object_free(old_o);
+		// the virtual files of the old object are gone with it: their users must drop them
+		RzEventBinObjectReplaced ev = { bf };
+		rz_event_send(bin->event, RZ_EVENT_BIN_OBJECT_REPLACED, &ev);
+	}
+	rz_buf_free(old_buf);
 	// size is set here because the reported size of the object depends on
 	// if loaded from xtr plugin or partially read
 	if (!o->size) {

@@ -210,7 +210,7 @@ aF
 echo
 EOF
 EXPECT=<<EOF
-[0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();                                            [0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();
+[0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();                                             [0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();
                                                                                
                                                                                
                                                                                
@@ -218,7 +218,7 @@ EXPECT=<<EOF
                           | [0x0]                     |                         
                           | fcn.00000000();           |                         
                           | add byte [rax], al        |                         
-                          `---------------------------'                                                                                                                                                                                                                                                                         [0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();                                            [0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();
+                          `---------------------------'                                                                                                                                                                                                                                                                         [0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();                                             [0m[2J[0;0H[0x00000000]> 0x0 # fcn.00000000();
                                                                                
                                                                                
                                                                                
@@ -239,4 +239,81 @@ EXPECT=<<EOF
 0x00000080  ffff ffff ffff ffff ffff ffff ffff ffff  ................           
 0x00000090  ffff ffff ffff ffff ffff ffff ffff ffff  ................           [?25h[0m[2J[0;0H
 EOF
+RUN
+
+NAME=Visual flag tracker: +/- shift the selected flag, + refuses an occupied offset
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+fs mytest
+f test1 @ 0x100
+f test2 @ 0x102
+fs *
+< bfj\n+qqqq; V
+fl@F:mytest
+< bfj\n+qqqq; V
+fl@F:mytest
+< bfj\n-qqqq; V
+< bfj\n-qqqq; V
+fl@F:mytest
+EOF
+REGEXP_FILTER_OUT=(0x[0-9a-f]{8} 1 test[12])
+EXPECT=<<EOF
+0x00000101 1 test1
+0x00000102 1 test2
+0x00000101 1 test1
+0x00000102 1 test2
+0x000000ff 1 test1
+0x00000102 1 test2
+EOF
+RUN
+
+NAME=Visual colors: editing fg and fg+bg applies to the palette
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.color=3
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+ec comment rgb:102030
+< Exrqq; V
+ec comment
+< Exfffqq; V
+ec comment
+EOF
+REGEXP_FILTER_OUT=(NOTHING)
+EXPECT=
+REGEXP_FILTER_ERR=(\(comment\)[^\n]*)
+EXPECT_ERR=<<EOF
+(comment)([38;2;17;32;48mCOLOR[0m)
+(comment)([48;2;0;3;0m[38;2;17;32;48mCOLOR[0m)
+EOF
+RUN
+
+NAME=Visual flag tracker: every preview format renders without errors
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.rows=30
+e asm.arch=x86
+e asm.bits=64
+w AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA @ 0x100
+fs mytest
+f test1 @ 0x100
+f test2 @ 0x200
+fs *
+< bfj\npppqqqq; V
+EOF
+REGEXP_FILTER_OUT=(;-- test1:|(?<!A)A{64}(?!A)|\|  test[12])
+EXPECT=<<EOF
+;-- test1:
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+|  test1
+|  test2
+EOF
+REGEXP_FILTER_ERR=(ERROR[^\n]*)
+EXPECT_ERR=
 RUN

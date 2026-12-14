@@ -19,7 +19,7 @@ d "exts #0x008d, #2" d7108d00 # right (Keil)
 d "exts #0x008d, #3" d7208d00 # right (Keil)
 d "exts #0x008d, #4" d7308d00 # right (Keil)
 
-dB "" 9AEF0260 # warning A111: ACCESS TO EXTENDED SFR OUTSIDE AN 'EXT' SEQUENCE
+dB "jnb 0xffde.6, 0x000008" 9AEF0260 # warning A111: ACCESS TO EXTENDED SFR OUTSIDE AN 'EXT' SEQUENCE
 d "extr #1;jnb 0xf1de.6, 0x00000a" d1809AEF0260 # as 9AEF0260 JNB 0xEF.6,0x000222
 d "jnb 0xfd02.3, 0x00000c" 9A010430
 

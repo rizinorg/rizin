@@ -327,7 +327,7 @@ Usage: %[j] <expr>   # Evaluate numerical expression <expr>
 | %j <expr>    # Evaluate numerical expression <expr> (JSON mode)
 
 Expression syntax and functions:
-| % <addr>:[le|be]?[s|f]?(8|16|32|64|128) # Read typed value from memory at <addr> (e.g. 0x400000:le32, sym.main:be16, 0x1000:lef32)
+| % <addr>:[le|be]?(s?(8|16|32|64|128)|f(16|32|64|128)) # Read typed value from memory at <addr> (e.g. 0x400000:le32, sym.main:be16, 0x1000:lef32)
 | % <num>u<width>                     # Construct bit-vector literal of explicit bit-width (e.g. 0xffu8, 42u128)
 | % entropy(<addr>, <len>)            # Compute Shannon entropy (0.0 to 8.0) of <len> bytes at <addr>
 | % temperature(<addr>, <len>)        # Compute byte temperature of <len> bytes at <addr>
@@ -377,5 +377,22 @@ RzTableQuery> colon-separated (e.g. <cmd>t:c/gt/0x800:c/sort/rev:*/head/10). 'c'
  :fancy            fancy table output with lines
  :simple           simple table output without lines
  :quiet            do not print column names header, implies :simple
+EOF
+RUN
+
+NAME=table query skipped when command fails
+FILE==
+CMDS=<<EOF
+afvlt:?
+aflj
+aflj:?
+aflt:quiet
+EOF
+EXPECT=<<EOF
+[]
+[]
+EOF
+EXPECT_ERR=<<EOF
+ERROR: No function found in 0x00000000.
 EOF
 RUN

@@ -616,6 +616,23 @@ static bool test_rz_big_rshift(void) {
 	mu_end;
 }
 
+static bool test_rz_big_shift_huge(void) {
+	RzNumBig *a = rz_big_new();
+	RzNumBig *c = rz_big_new();
+	const size_t counts[] = { 4096, 4097, (size_t)1 << 33, ((size_t)1 << 36) + 1, SIZE_MAX };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(counts); i++) {
+		rz_big_from_int(a, 0x1234);
+		rz_big_lshift(c, a, counts[i]);
+		mu_assert_true(rz_big_is_zero(c), "lshift past the width must be zero");
+		rz_big_from_int(a, 0x1234);
+		rz_big_rshift(c, a, counts[i]);
+		mu_assert_true(rz_big_is_zero(c), "rshift past the width must be zero");
+	}
+	rz_big_free(a);
+	rz_big_free(c);
+	mu_end;
+}
+
 static bool test_rz_big_powm(void) {
 	RzNumBig *a = rz_big_new();
 	RzNumBig *b = rz_big_new();
@@ -869,6 +886,7 @@ static int all_tests(void) {
 	mu_run_test(test_rz_big_is_zero);
 	mu_run_test(test_rz_big_lshift);
 	mu_run_test(test_rz_big_rshift);
+	mu_run_test(test_rz_big_shift_huge);
 	mu_run_test(test_rz_big_powm);
 	mu_run_test(test_rz_big_pow);
 	mu_run_test(test_rz_big_isqrt);

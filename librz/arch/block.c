@@ -790,7 +790,14 @@ RZ_API RzAnalysisBlock *rz_analysis_block_chop_noreturn(RzAnalysisBlock *block, 
 	rz_analysis_block_recurse(block, noreturn_successors_cb, succs);
 
 	// Chop the block. Resize and remove all destination addrs
-	rz_analysis_block_set_size(block, addr - block->addr);
+	if (addr - block->addr < block->size) {
+		block->ninstr = rz_analysis_block_get_op_index_in(block, addr - 1) + 1;
+		size_t ndeltas = rz_vector_len(&block->sp_delta);
+		if (ndeltas > (size_t)block->ninstr) {
+			rz_vector_remove_range(&block->sp_delta, block->ninstr, ndeltas - block->ninstr, NULL);
+		}
+		rz_analysis_block_set_size(block, addr - block->addr);
+	}
 	rz_analysis_block_update_hash(block);
 	block->jump = UT64_MAX;
 	block->fail = UT64_MAX;
@@ -1232,15 +1239,19 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 	size_t i = 0;
 
 	RzAnalysisOp op = { 0 };
+	RzAnalysisSpTrack sp_track = { 0 };
+	const RzAnalysisOpMask op_mask = analysis_is_x86_32_or_64(a)
+		? RZ_ANALYSIS_OP_MASK_VAL
+		: RZ_ANALYSIS_OP_MASK_BASIC;
 	while (addr < block->addr + block->size) {
 		rz_analysis_op_init(&op);
 		if (rz_analysis_op(block->analysis, &op, addr,
-			    buf + (addr - block->addr), block->addr + block->size - addr, 0) <= 0) {
+			    buf + (addr - block->addr), block->addr + block->size - addr, op_mask) <= 0) {
 			rz_analysis_op_fini(&op);
 			break;
 		}
 		block->ninstr = i + 1;
-		sp = rz_analysis_op_apply_sp_effect(&op, sp);
+		sp = rz_analysis_op_apply_sp_effect_tracked(a, &op, sp, &sp_track);
 		rz_analysis_block_set_op_sp_delta(block, i, sp - init_sp);
 		if (i > 0) {
 			ut64 off = addr - block->addr;

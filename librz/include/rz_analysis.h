@@ -342,6 +342,7 @@ typedef enum {
 	RZ_ANALYSIS_OP_TYPE_BCNT = 48, /* bit-counting operations like pop count */
 	RZ_ANALYSIS_OP_TYPE_REV = 49, /* byte-reversal and bit-reversal operations  */
 	RZ_ANALYSIS_OP_TYPE_REDUCE = 50, /* instructions that reduce a sequence, like string operations or vector sum */
+	RZ_ANALYSIS_OP_TYPE_LAST, ///< One past the last type without modifier bits
 // RZ_ANALYSIS_OP_TYPE_DEBUG = 43, // monitor/trace/breakpoint
 #if 0
 	RZ_ANALYSIS_OP_TYPE_PRIV = 40, /* privileged instruction */
@@ -358,6 +359,7 @@ typedef enum {
 	RZ_ANALYSIS_OP_MASK_DISASM = (1 << 4), ///< It fills RzAnalysisop->mnemonic // should be RzAnalysisOp->disasm // only from rz_core_analysis_op()
 	RZ_ANALYSIS_OP_MASK_IL = (1 << 5), ///< It fills RzAnalysisop->il_op
 	RZ_ANALYSIS_OP_MASK_INSN_PKT = (1 << 6), ///< Set op.size to the size of the instruction packet, not the single instruction.
+	RZ_ANALYSIS_OP_MASK_INPUT_SIZE = (1 << 7), ///< Allow a decoder to request more input through a negative return value.
 	RZ_ANALYSIS_OP_MASK_ALL = RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_OPEX | RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_IL
 } RzAnalysisOpMask;
 
@@ -1531,8 +1533,20 @@ RZ_API void rz_analysis_purge_imports(RzAnalysis *analysis);
 RZ_API int rz_analysis_get_address_bits(RzAnalysis *analysis);
 
 /* op.c */
+typedef struct rz_analysis_sp_track_t {
+	bool valid;
+	bool after_call;
+	ut64 val;
+	char reg[16];
+} RzAnalysisSpTrack;
+
 RZ_API const char *rz_analysis_stackop_tostring(int s);
 RZ_API RzStackAddr rz_analysis_op_apply_sp_effect(RzAnalysisOp *op, RzStackAddr sp);
+RZ_API RzStackAddr rz_analysis_op_apply_sp_effect_tracked(
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL RzAnalysisOp *op,
+	RzStackAddr sp,
+	RZ_NULLABLE RzAnalysisSpTrack *track);
 RZ_API RZ_NULLABLE RZ_OWN char *rz_analysis_op_describe_sp_effect(RzAnalysisOp *op);
 RZ_API RzAnalysisOp *rz_analysis_op_new(void);
 RZ_API void rz_analysis_op_free(void *op);
@@ -1883,6 +1897,9 @@ RZ_API bool rz_analysis_walkthrough_arm_thumb1_case_uqi_table(RZ_NONNULL RzAnaly
 
 /* reflines.c */
 RZ_API RZ_OWN RzPVector /*<RzAnalysisRefline *>*/ *rz_analysis_reflines_get(RZ_NONNULL RzAnalysis *analysis, ut64 addr, RZ_NONNULL const ut8 *buf, ut64 len, int nlines, int linesout, int linescall);
+/** Decodes one instruction for refline collection. Return its display size, or zero to stop. */
+typedef int (*RzAnalysisReflineDecode)(void *user, ut64 addr, RzAnalysisOp *op);
+RZ_API RZ_OWN RzPVector /*<RzAnalysisRefline *>*/ *rz_analysis_reflines_get_count(RZ_NONNULL RzAnalysis *analysis, ut64 addr, int nlines, bool linesout, bool linescall, RZ_NONNULL RzAnalysisReflineDecode decode, RZ_NULLABLE void *user);
 RZ_API bool rz_analysis_reflines_middle(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisRefline *>*/ *reflines, ut64 addr, int len);
 RZ_API RzAnalysisRefStr *rz_analysis_reflines_str(void *core, ut64 addr, int opts);
 RZ_API void rz_analysis_reflines_str_free(RzAnalysisRefStr *refstr);
@@ -2233,6 +2250,9 @@ RZ_API RzAnalysisClassErr rz_analysis_class_vtable_set(RzAnalysis *analysis, con
 RZ_API RzAnalysisClassErr rz_analysis_class_vtable_delete(RzAnalysis *analysis, const char *class_name, const char *vtable_id);
 
 RZ_API RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_analysis_class_get_inheritance_graph(RzAnalysis *analysis);
+RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *
+rz_analysis_class_get_inheritance_graph_by_name(
+	RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name);
 
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnalysis *a, RzAnalysisFunction *fcn);
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_vars(RZ_NONNULL RzAnalysis *a, RZ_NONNULL RzAnalysisFunction *fcn);

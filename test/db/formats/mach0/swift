@@ -1,6 +1,5 @@
 NAME=mach0 swift demangle methods
 FILE=bins/mach0/swift-main
-BROKEN=1
 CMDS=isq~main.
 EXPECT=<<EOF
 0x100001b70 0 main.moin() -> Swift.Int
@@ -36,6 +35,20 @@ EXPECT=<<EOF
 0x100005390 0 nominal type descriptor for main.Balance
 0x100005408 0 protocol descriptor for main.FoodClass
 0x1000052f0 0 value witness table for main.Balance
+0x1000047f0 0 witness table offset for main.Tost.__allocating_init() -> main.Tost
+0x1000047d8 0 witness table offset for main.Tost.msg.getter : Swift.String
+0x1000047e8 0 witness table offset for main.Tost.msg.materializeForSet : Swift.String
+0x1000047e0 0 witness table offset for main.Tost.msg.setter : Swift.String
+0x1000047b8 0 witness table offset for main.BarClass.sayHello() -> ()
+0x1000047c0 0 witness table offset for main.BarClass.__allocating_init() -> main.BarClass
+0x1000047b0 0 witness table offset for main.FooClass.sayHello() -> ()
+0x1000047a8 0 witness table offset for main.FooClass.__allocating_init() -> main.FooClass
+0x100004790 0 witness table offset for main.FooClass.bar.getter : Swift.String
+0x100004778 0 witness table offset for main.FooClass.foo.getter : Swift.Int
+0x1000047a0 0 witness table offset for main.FooClass.bar.materializeForSet : Swift.String
+0x100004788 0 witness table offset for main.FooClass.foo.materializeForSet : Swift.Int
+0x100004798 0 witness table offset for main.FooClass.bar.setter : Swift.String
+0x100004780 0 witness table offset for main.FooClass.foo.setter : Swift.Int
 0x1000047c8 0 direct field offset for main.Tost.msg : Swift.String
 0x100004760 0 direct field offset for main.FooClass.bar : Swift.String
 0x100004758 0 direct field offset for main.FooClass.foo : Swift.Int
@@ -72,25 +85,8 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=mach0 swift-x86-64 aav
-FILE=bins/mach0/swift-main
-BROKEN=1
-CMDS=<<EOF
-C*~^?Cd
-aav
-C*~^?Cd
-Cdl~?
-EOF
-EXPECT=<<EOF
-114
-130
-130
-EOF
-RUN
-
 NAME=swift-x86-64 calling convention
 FILE=bins/mach0/swift5.1-throwError
-BROKEN=1
 CMDS=<<EOF
 s sym.throwError.Thrower.throwError.Thrower.throwMyError___throws
 af
@@ -126,7 +122,6 @@ RUN
 
 NAME=swift-x86-64 calling convention json
 FILE=bins/mach0/swift5.1-throwError
-BROKEN=1
 CMDS=<<EOF
 s sym.throwError.Thrower.throwError.Thrower.throwMyError___throws
 af
@@ -143,7 +138,6 @@ RUN
 
 NAME=swift-x86-64 bin classes and methods
 FILE=bins/mach0/swift-main
-BROKEN=1
 CMDS=<<EOF
 ic
 icm

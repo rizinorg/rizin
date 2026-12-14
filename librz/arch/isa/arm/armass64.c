@@ -53,7 +53,7 @@ typedef struct operand_t {
 	OpType type;
 	union {
 		struct {
-			int reg;
+			ut32 reg;
 			RegType reg_type;
 			ut16 sp_val;
 		};
@@ -627,7 +627,7 @@ static ut32 bdot(ArmOp *op, ut64 addr, int k) {
 		if (n < 0) {
 			n *= -1;
 			a = (n << 3) - 1;
-			data |= (0xff - a) << 24;
+			data |= (ut32)(0xff - a) << 24;
 
 			a = calcNegOffset(n, 5);
 			data |= a << 16;
@@ -635,7 +635,7 @@ static ut32 bdot(ArmOp *op, ut64 addr, int k) {
 			a = calcNegOffset(n, 13);
 			data |= a << 8;
 		} else {
-			data |= (n & 31) << 27;
+			data |= (ut32)(n & 31) << 27;
 			data |= (0xff & (n >> 5)) << 16;
 			data |= (0xff & (n >> 13)) << 8;
 		}
@@ -886,9 +886,9 @@ static ut32 adr(ArmOp *op, int addr) {
 	}
 	data = 0x00000030;
 	data |= encode1reg(op);
-	ut8 b0 = at;
-	ut8 b1 = (at >> 3) & 0xff;
-	ut8 b2 = (at >> (8 + 7)) & 0xff;
+	ut32 b0 = at & 0xff;
+	ut32 b1 = (at >> 3) & 0xff;
+	ut32 b2 = (at >> (8 + 7)) & 0xff;
 	data += b0 << 29;
 	data += b1 << 16;
 	data += b2 << 24;
@@ -916,7 +916,7 @@ static ut32 exception(ArmOp *op, ut32 k) {
 	ut32 data = UT32_MAX;
 
 	if (op->operands[0].type == ARM_CONSTANT) {
-		int n = op->operands[0].immediate;
+		ut32 n = op->operands[0].immediate;
 		data = k;
 		data += (((n / 8) & 0xff) << 16);
 		data += n << 29; //((n >> 8) << 8);

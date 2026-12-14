@@ -10,6 +10,6 @@ NAME=PE: non strip check
 FILE=bins/pe/hello_world_not_stripped.exe
 CMDS=i~^strip
 EXPECT=<<EOF
-stripped false
+stripped       false
 EOF
 RUN

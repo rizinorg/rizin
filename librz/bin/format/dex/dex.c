@@ -146,7 +146,7 @@ static DexProtoId *dex_proto_id_new(RzBuffer *buf, ut64 offset) {
 	return proto_id;
 
 dex_proto_id_new_fail:
-	free(proto_id);
+	dex_proto_id_free(proto_id);
 	return NULL;
 }
 

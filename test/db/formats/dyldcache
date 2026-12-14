@@ -360,12 +360,12 @@ objc_arc true
 --
     address         min         max name                          super    
 ---------------------------------------------------------------------------
-0x182068040 0x1800189f8 0x180018b90 Test                          NSObject
-0x18206a028 0x18003aa78 0x18003aa94 Object                        Object
-0x18206a050 0x18206a050 0x18206a050 __IncompleteProtocol          NSObject
-0x18206a0a0 0x18003aa98 0x18003ab98 Protocol                      NSObject
-0x18206a140 0x18003e8dc 0x18003e8e4 __NSUnrecognizedTaggedPointer NSObject
 0x18206a0f0 0x18003cfc4 0x18003d788 NSObject                      NSObject
+0x18206a028 0x18003aa78 0x18003aa94 Object                        Object
+0x18206a0a0 0x18003aa98 0x18003ab98 Protocol                      NSObject
+0x182068040 0x1800189f8 0x180018b90 Test                          NSObject
+0x18206a050 0x18206a050 0x18206a050 __IncompleteProtocol          NSObject
+0x18206a140 0x18003e8dc 0x18003e8e4 __NSUnrecognizedTaggedPointer NSObject
     address index class flags name                  type                
 ------------------------------------------------------------------------
  ----------     0 Test        isa                   struct objc_class *
@@ -451,12 +451,12 @@ objc_arc true
 --
     address         min         max name                          super    
 ---------------------------------------------------------------------------
-0x184078000 0x180018a14 0x180018bbc Test                          NSObject
-0x184079098 0x18003e224 0x18003e240 Object                        Object
-0x1840790c0 0x1840790c0 0x1840790c0 __IncompleteProtocol          NSObject
-0x184079110 0x18003e244 0x18003e3b4 Protocol                      NSObject
-0x1840791b0 0x180042ac8 0x180042ad0 __NSUnrecognizedTaggedPointer NSObject
 0x184079160 0x180040eb8 0x180042ac4 NSObject                      NSObject
+0x184079098 0x18003e224 0x18003e240 Object                        Object
+0x184079110 0x18003e244 0x18003e3b4 Protocol                      NSObject
+0x184078000 0x180018a14 0x180018bbc Test                          NSObject
+0x1840790c0 0x1840790c0 0x1840790c0 __IncompleteProtocol          NSObject
+0x1840791b0 0x180042ac8 0x180042ad0 __NSUnrecognizedTaggedPointer NSObject
     address index class flags name                  type                
 ------------------------------------------------------------------------
  ----------     0 Test        isa                   struct objc_class *
@@ -746,5 +746,49 @@ dyldcache:
 
  1 fd: 3 +0x00000000 0x180000000 - 0x180013fff r-x fmap.cache_map.0
  2 fd: 3 +0x00014000 0x180014000 - 0x18001bfff r-- fmap.cache_map.1
+EOF
+RUN
+
+NAME=dyldcache v3 unaligned rebase read
+FILE=bins/dyldcache/dyld_shared_cache_arm64e-macOS-objc
+CMDS=<<EOF
+p8 8 @ 0x182068000
+p8 7 @ 0x182068000
+p8 4 @ 0x182068000
+p8 1 @ 0x182068006
+p8 8 @ 0x182068004
+p8 8 @ 0x18206cffe
+b 4100
+ph sha256 @ 0x18206c000
+EOF
+EXPECT=<<EOF
+2880078401000000
+28800784010000
+28800784
+00
+0100000000000000
+0000ac9305800100
+d37cd34b799c21d00429b333d7743fffec59ed2471760a566c75ac0b738c30a4
+EOF
+RUN
+
+NAME=dyldcache v2 unaligned and short rebase read
+FILE=bins/dyldcache/dyld_shared_cache_arm64-macOS-objc
+CMDS=<<EOF
+p8 8 @ 0x182064000
+p8 7 @ 0x182064000
+p8 4 @ 0x182064000
+p8 1 @ 0x182064005
+p8 8 @ 0x182064004
+b 4110
+ph sha256 @ 0x182064000
+EOF
+EXPECT=<<EOF
+b44f058001000000
+b44f0580010000
+b44f0580
+00
+0100000044fa0380
+50b046e84cf29673b886f9b3aa9c4cc11063b0c5096ca3a1b476bd07025af6b4
 EOF
 RUN

@@ -261,7 +261,9 @@ RZ_API RzCmdStatus rz_core_asm_plugins_print(RZ_NONNULL RZ_BORROW RzCore *core, 
 	RzAsmPlugin *ap;
 	RzCmdStatus status;
 
-	rz_cmd_state_output_array_start(state);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_o(state->d.pj);
+	}
 	rz_cmd_state_output_set_columnsf(state, "sssssss", "name", "bits", "features", "license", "version", "author", "description");
 	rz_list_foreach (plugin_list, it, ap) {
 		status = core_asm_plugin_print(core, ap, state, flags);
@@ -271,7 +273,9 @@ RZ_API RzCmdStatus rz_core_asm_plugins_print(RZ_NONNULL RZ_BORROW RzCore *core, 
 			return status;
 		}
 	}
-	rz_cmd_state_output_array_end(state);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_end(state->d.pj);
+	}
 
 	rz_list_free(plugin_list);
 	rz_iterator_fini(&iter);

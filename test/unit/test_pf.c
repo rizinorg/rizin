@@ -878,6 +878,43 @@ static bool test_pf_parse_deprecated_bare_X(void) {
 	mu_end;
 }
 
+static bool read_sleb(const ut8 *buf, int len, st64 *out) {
+	RzPfFormat *fmt = rz_pf_parse("L val");
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	if (!fmt || !ctx) {
+		rz_pf_format_free(fmt);
+		rz_pf_ctx_free(ctx);
+		return false;
+	}
+	rz_pf_ctx_setup(ctx, NULL, false, 32, NULL, NULL);
+	int count = 0;
+	RzPfValue *vals = rz_pf_read(fmt, buf, len, 0, ctx, &count);
+	bool ok = vals && count == 1 && vals[0].type == RZ_PF_SLEB128;
+	if (ok) {
+		*out = vals[0].scalars[0].v_s64;
+	}
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	rz_pf_ctx_free(ctx);
+	return ok;
+}
+
+static bool test_pf_read_sleb128_wide(void) {
+	st64 v = 0;
+	const ut8 minus_one[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f };
+	mu_assert_true(read_sleb(minus_one, sizeof(minus_one), &v), "read 10 byte sleb128");
+	mu_assert_eq(v, -1, "10 byte sleb128 -1");
+
+	const ut8 min[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01 };
+	mu_assert_true(read_sleb(min, sizeof(min), &v), "read 10 byte sleb128 min");
+	mu_assert_eq(v, ST64_MIN, "10 byte sleb128 ST64_MIN");
+
+	const ut8 sext63[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40 };
+	mu_assert_true(read_sleb(sext63, sizeof(sext63), &v), "read 9 byte sleb128");
+	mu_assert_eq(v, ST64_MIN / 2, "sign extension at bit 63");
+	mu_end;
+}
+
 /* --------------------------------------------------------------------
  *  34. rz_pf_read: unsigned 8-bit hex
  * -------------------------------------------------------------------- */
@@ -3036,6 +3073,7 @@ int all_tests(void) {
 	mu_run_test(test_pf_parse_many_fields);
 
 	/* Read: integers */
+	mu_run_test(test_pf_read_sleb128_wide);
 	mu_run_test(test_pf_read_hex8);
 	mu_run_test(test_pf_read_hex16_le);
 	mu_run_test(test_pf_read_hex16_be);

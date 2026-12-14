@@ -31,3 +31,20 @@ true
 0000:0000
 EOF
 RUN
+
+NAME=asm.seggrn out of range
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=16
+e asm.segoff=true
+e asm.seggrn=100
+e asm.seggrn
+s 0x10
+pd 1~[0]
+EOF
+EXPECT=<<EOF
+4
+0000:0010
+EOF
+RUN

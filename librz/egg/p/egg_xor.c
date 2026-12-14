@@ -17,15 +17,21 @@ static RzBuffer *build(RzEgg *egg) {
 		key = rz_str_dup(default_key);
 		eprintf("XOR key not provided. Using (%s) as the key\n", key);
 	}
-	nkey = rz_num_math(NULL, key);
+	ut64 raw_key = rz_num_math(NULL, key);
+	if (raw_key != (raw_key & 0xff)) {
+		raw_key &= 0xff;
+		RZ_LOG_WARN("xor key wrapped to (%u)\n", (unsigned int)raw_key);
+	}
+	nkey = (ut8)raw_key;
 	if (nkey == 0) {
 		eprintf("Invalid key (%s)\n", key);
 		free(key);
-		return false;
+		return NULL;
 	}
-	if (nkey != (nkey & 0xff)) {
-		nkey &= 0xff;
-		eprintf("xor key wrapped to (%d)\n", nkey);
+	if (egg->arch != RZ_SYS_ARCH_X86) {
+		RZ_LOG_ERROR("egg: xor encoder is only supported on x86\n");
+		free(key);
+		return NULL;
 	}
 	if (rz_buf_size(egg->bin) > 240) { // XXX
 		eprintf("shellcode is too long :(\n");
@@ -64,28 +70,39 @@ static RzBuffer *build(RzEgg *egg) {
 #define STUBLEN 18
 		ut8 stub[STUBLEN] =
 			"\xe8\xff\xff\xff\xff" // call $$+4
-			"\xc1" // ffc1 = inc ecx
+			"\xc0" // ffc0 = inc eax (preserves exact ecx length)
 			"\x5e" // pop esi
-			"\x48\x83\xc6\x0d" // add rsi, xx ... 64bit
+			"\x48\x83\xc6\x0d" // add rsi, 0x0d (dec eax; add esi, 0x0d on x86-32)
 			// loop0:
-			"\x30\x1e" // xor [esi], bl
-			"\x48\xff\xc6" // inc rsi
+			"\x30\x1e" // xor [rsi], bl / xor [esi], bl
+			"\x48\xff\xc6" // inc rsi (dec eax; inc esi on x86-32)
 			"\xe2\xf9"; // loop loop0
-		// ecx = length
-		aux[0] = 0x6a; // push length
-		aux[1] = rz_buf_size(sc);
-		aux[2] = 0x59; // pop ecx
-		// ebx = key
-		aux[3] = 0x6a; // push key
-		aux[4] = nkey;
-		aux[5] = 0x5b; // pop ebx
-		rz_buf_set_bytes(buf, aux, 6);
+		ut64 sc_sz = rz_buf_size(sc);
+		size_t aux_len = 0;
+		// ecx = length (avoid sign-extending imm8 >= 0x80 into rcx/ecx)
+		if (sc_sz <= 0x7f) {
+			aux[aux_len++] = 0x6a; // push imm8
+			aux[aux_len++] = (ut8)sc_sz;
+			aux[aux_len++] = 0x59; // pop ecx
+		} else {
+			aux[aux_len++] = 0x31; // xor ecx, ecx
+			aux[aux_len++] = 0xc9;
+			aux[aux_len++] = 0xb1; // mov cl, imm8
+			aux[aux_len++] = (ut8)sc_sz;
+		}
+		// bl = key
+		aux[aux_len++] = 0x6a; // push key
+		aux[aux_len++] = nkey;
+		aux[aux_len++] = 0x5b; // pop ebx
+		rz_buf_set_bytes(buf, aux, aux_len);
 
 		rz_buf_append_bytes(buf, stub, STUBLEN);
 
 		for (size_t i = 0; i < rz_buf_size(sc); i++) {
 			ut8 v;
 			if (!rz_buf_read8_at(sc, i, &v)) {
+				rz_buf_free(buf);
+				rz_buf_free(sc);
 				free(key);
 				return NULL;
 			}

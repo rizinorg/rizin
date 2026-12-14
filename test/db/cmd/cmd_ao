@@ -119,6 +119,22 @@ stackptr: 8
 EOF
 RUN
 
+NAME=aoj stackptr is signed
+FILE=malloc://16
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 5d
+ao 1~stackptr
+aoj 1~?18446744073709551608
+aoj 1~{[0].stackptr}
+EOF
+EXPECT=<<EOF
+stackptr: -8
+0
+-8
+EOF
+RUN
+
 NAME=pimm/cimm
 FILE==
 CMDS=<<EOF

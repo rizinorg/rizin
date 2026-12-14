@@ -399,6 +399,29 @@ bool test_rz_regex_match_all_native_utf32(void) {
 	mu_end;
 }
 
+bool test_rz_regex_invalid_utf8_pattern(void) {
+	// Truncated UTF-8 sequences at the end of the pattern must be rejected,
+	// not decoded past the terminating NUL.
+	const char *pats[] = { "a\xf7", "[\xfc", "\\\xf7", "a\xff" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(pats); i++) {
+		// Copy into an exactly sized heap buffer so ASan catches over-reads.
+		char *pat = rz_str_dup(pats[i]);
+		RzRegex *re = rz_regex_new(pat, RZ_REGEX_EXTENDED, 0, NULL);
+		mu_assert_null(re, "Invalid UTF-8 pattern must not compile");
+		RzRegex16 *re16 = rz_regex_new_16(pat, RZ_REGEX_EXTENDED, 0, NULL);
+		rz_regex_free_16(re16);
+		RzRegex32 *re32 = rz_regex_new_32(pat, RZ_REGEX_EXTENDED, 0, NULL);
+		rz_regex_free_32(re32);
+		free(pat);
+	}
+	// Valid multi-byte UTF-8 patterns still work.
+	RzRegex *re = rz_regex_new("\xc3\xa4+", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re, "Valid UTF-8 pattern must compile");
+	mu_assert_true(rz_regex_contains("\xc3\xa4+", "x\xc3\xa4\xc3\xa4", RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT), "Valid UTF-8 pattern must match");
+	rz_regex_free(re);
+	mu_end;
+}
+
 int main() {
 	mu_run_test(test_rz_regex_all_match);
 	mu_run_test(test_rz_regex_extend_space);
@@ -411,4 +434,5 @@ int main() {
 	mu_run_test(test_rz_regex_match_all_native_utf8);
 	mu_run_test(test_rz_regex_match_all_native_utf16);
 	mu_run_test(test_rz_regex_match_all_native_utf32);
+	mu_run_test(test_rz_regex_invalid_utf8_pattern);
 }

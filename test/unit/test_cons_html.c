@@ -157,8 +157,40 @@ bool test_cons_to_html() {
 	mu_end;
 }
 
+bool test_cons_to_html_truncated_escape() {
+	RzCons *cons = rz_cons_new();
+	// Each input ends inside an escape sequence. The filter must stop at the
+	// terminating NUL and not read past it.
+	char *html = rz_cons_html_filter(cons, "AAAA\x1b[2K", NULL);
+	mu_assert_streq_free(html, "AAAA", "Erase line at end of input");
+
+	html = rz_cons_html_filter(cons, "AAAA\x1b[2KBB", NULL);
+	mu_assert_streq_free(html, "AAAABB", "Erase line before text");
+
+	html = rz_cons_html_filter(cons, "AAAA\x1b[0J", NULL);
+	mu_assert_streq_free(html, "AAAA", "Clear to end at end of input");
+
+	html = rz_cons_html_filter(cons, "AAAA\x1b[0;0", NULL);
+	mu_assert_notnull(html, "Truncated cursor move");
+	free(html);
+
+	html = rz_cons_html_filter(cons, "AAAA\x1b[38;5;1", NULL);
+	mu_assert_streq_free(html, "AAAA", "Truncated 256 color foreground");
+
+	html = rz_cons_html_filter(cons, "AAAA\x1b[48;2;1;2", NULL);
+	mu_assert_streq_free(html, "AAAA", "Truncated rgb background");
+
+	html = rz_cons_html_filter(cons, "AAAA\x1b[3", NULL);
+	mu_assert_notnull(html, "Truncated color");
+	free(html);
+
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_cons_to_html);
+	mu_run_test(test_cons_to_html_truncated_escape);
 	return tests_passed != tests_run;
 }
 

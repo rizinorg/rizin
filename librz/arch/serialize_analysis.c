@@ -1496,7 +1496,7 @@ static bool xrefs_load_cb(void *user, const SdbKv *kv) {
 			}
 		}
 
-		rz_analysis_xrefs_set(analysis, from, to, type);
+		rz_analysis_xrefs_set_raw(analysis, from, to, type);
 	}
 
 	rz_json_free(json);

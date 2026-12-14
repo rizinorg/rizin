@@ -106,7 +106,7 @@ RZ_API size_t rz_str_utf8_charsize(const char *str);
 RZ_API size_t rz_str_utf8_charsize_prev(const char *str, int prev_len);
 RZ_API size_t rz_str_utf8_charsize_last(const char *str);
 RZ_API void rz_str_filter_zeroline(char *str, int len);
-RZ_API size_t rz_str_utf8_codepoint(const char *s, size_t left);
+RZ_API size_t rz_str_utf8_codepoint(RZ_NONNULL const char *s, size_t left);
 RZ_API bool rz_str_char_fullwidth(const char *s, size_t left);
 RZ_API int rz_str_write(int fd, const char *b);
 RZ_API size_t rz_str_ncpy(char *dst, const char *src, size_t n);
@@ -153,7 +153,7 @@ RZ_API bool rz_str_is_printable_limited(RZ_NONNULL const char *str, size_t size)
 RZ_API bool rz_str_is_printable_incl_newlines(const char *str);
 RZ_API char *rz_str_appendlen(char *ptr, const char *string, int slen);
 RZ_API char *rz_str_newf(const char *fmt, ...) RZ_PRINTF_CHECK(1, 2);
-RZ_API char *rz_str_newlen(const char *str, int len);
+RZ_API char *rz_str_newlen(RZ_NULLABLE const char *str, int len);
 RZ_API const char *rz_str_sysbits(const int v);
 RZ_API char *rz_str_trunc_ellipsis(const char *str, int len);
 RZ_API const char *rz_str_bool(int b);
@@ -210,7 +210,7 @@ static inline const char *rz_str_get(const char *str) {
 static inline const char *rz_str_get_null(const char *str) {
 	return str ? str : "(null)";
 }
-RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, int len);
+RZ_API char *rz_str_ndup(RZ_NULLABLE const char *ptr, ssize_t len);
 RZ_API RZ_OWN char *rz_str_dup(RZ_NULLABLE const char *str);
 RZ_API int rz_str_delta(char *p, char a, char b);
 RZ_API void rz_str_filter(char *str);

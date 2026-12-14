@@ -94,16 +94,16 @@ static int read_ShortInlineBrTarget(int *pos, CILOp *op, const ut8 *buf, int len
 }
 
 static int read_InlineSwitch(int *pos, CILOp *op, const ut8 *buf, int len) {
-	if (*pos + sizeof(ut32) > len) {
+	if (*pos + (int)sizeof(ut32) > len) {
 		return -1;
 	}
 
-	ut32 count = rz_read_le32(buf);
+	ut32 count = rz_read_at_le32(buf, *pos);
 	*pos += sizeof(ut32);
-	if (*pos + count * 4 > len) {
+	if (count > (ut32)(len - *pos) / sizeof(ut32)) {
 		return -1;
 	}
-	*pos += count * 4;
+	*pos += (int)(count * sizeof(ut32));
 	return 0;
 }
 
@@ -149,7 +149,7 @@ static const CILOpcodeReader opcode_readers_double[] = {
  */
 int cil_dis(CILOp *op, const ut8 *buf, int len) {
 	int pos = 0;
-	if (pos >= len) { // pos + 1 > len
+	if (!op || !buf || len <= 0) {
 		return -1;
 	}
 
@@ -157,6 +157,10 @@ int cil_dis(CILOp *op, const ut8 *buf, int len) {
 	rz_strbuf_init(&op->strbuf);
 
 start: // Taken after a prefix opcode has been consumed
+	if (pos >= len) { // pos + 1 > len
+		rz_strbuf_fini(&op->strbuf);
+		return -1;
+	}
 	byte = buf[pos++];
 
 	CILOpcodeReader opcode_reader;
@@ -165,6 +169,7 @@ start: // Taken after a prefix opcode has been consumed
 		opcode_reader = opcode_readers_single[byte];
 	} else { // Double-byte
 		if (pos >= len) { // pos + 1 > len
+			rz_strbuf_fini(&op->strbuf);
 			return -1; // OOB
 		}
 
@@ -174,21 +179,25 @@ start: // Taken after a prefix opcode has been consumed
 	}
 
 	if (!opcode_reader.str) {
+		rz_strbuf_fini(&op->strbuf);
 		return -1; // Invalid
 	}
 
 	// Mnemonic
 	if (!rz_strbuf_append(&op->strbuf, opcode_reader.str)) {
+		rz_strbuf_fini(&op->strbuf);
 		return -1;
 	}
 
 	// Dispatch based on opcode `param`
 	if (opcode_reader.read_param(&pos, op, buf, len)) {
+		rz_strbuf_fini(&op->strbuf);
 		return -1;
 	}
 
 	if (opcode_reader.prefix) {
 		if (!rz_strbuf_append(&op->strbuf, " ")) { // extra space
+			rz_strbuf_fini(&op->strbuf);
 			return -1;
 		}
 		goto start; // continue

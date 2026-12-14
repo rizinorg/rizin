@@ -36,12 +36,13 @@ RZ_API RZ_OWN RzSearchKeyword *rz_search_keyword_new(const ut8 *kw_buf, int kw_l
 	kw->type = RZ_SEARCH_KEYWORD_TYPE_BINARY;
 	kw->data = (void *)data;
 	kw->keyword_length = kw_len;
-	kw->bin_keyword = malloc(kw_len);
+	kw->bin_keyword = malloc(kw_len + 1);
 	if (!kw->bin_keyword) {
 		rz_search_keyword_free(kw);
 		return NULL;
 	}
 	memcpy(kw->bin_keyword, kw_buf, kw_len);
+	kw->bin_keyword[kw_len] = 0;
 	if (bm_buf && bm_buf_len > 0 && !ignoreMask(bm_buf, bm_buf_len)) {
 		kw->bin_binmask = malloc(bm_buf_len);
 		if (!kw->bin_binmask) {

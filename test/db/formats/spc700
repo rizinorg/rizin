@@ -6,6 +6,8 @@ echo ---
 iS
 echo ---
 oml
+echo ---
+iH
 EOF
 EXPECT=<<EOF
 SPC700
@@ -15,5 +17,12 @@ SPC700
 0x00000100 0x10000 0x00000000 0x10000   0x0 -r-- RAM       
 ---
  1 fd: 3 +0x00000100 0x00000000 * 0x0000ffff r-- fmap.RAM
+---
+spc700:
+  signature: "SNES-SPC700 Sound File Data v0.30"
+  signature2: "1a1a"
+  has_id666: true
+  version: 0x1e
+
 EOF
 RUN

@@ -2,6 +2,7 @@ name: New Leaks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Automatically cancel any previous workflow on new push.
 concurrency:
@@ -10,6 +11,7 @@ concurrency:
 
 jobs:
   real_pr_shas:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: rizinorg/rizin/.github/workflows/get_real_pr_shas.yml@dev
 
   build-and-check-leaks:

@@ -666,3 +666,69 @@ EXPECT=<<EOF
 [{"name":"fcn.00000000","addr":0,"stats":{"mov":2,"pop":1,"ret":1,"rpush":1}},{"name":"fcn.00000010","addr":16,"stats":{"ret":1,"xor":1}}]
 EOF
 RUN
+
+NAME=afl., afd and afii in JSON
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 5589e583ec088b45088945fc8b45fc85c07402c9c331c0c9c3
+wx 31c0c3 @ 0x20
+af
+af @ 0x20
+afl.j @ 0x21~{.[]\|{offset,name,size}}
+afl.j @ 0x100
+afdj @ 0x6
+afdj @ 0x20
+afiij
+afii imp1
+afiij imp2
+afii
+EOF
+EXPECT=<<EOF
+[{"offset":32,"name":"fcn.00000020","size":3}]
+[]
+[{"name":"fcn.00000000","addr":0,"delta":6}]
+[{"name":"fcn.00000020","addr":32,"delta":0}]
+[]
+["imp1","imp2"]
+imp1
+imp2
+EOF
+RUN
+
+NAME=afvn fails when the var is not renamed
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+af @ main
+afvn good var_80h @ main
+_s
+afvn var_68h good @ main
+_s
+afvn 1bad good @ main
+_s
+afvn new nosuchvar @ main
+_s
+afvn good good @ main
+_s
+afvn x var_68h @ 0
+_s
+afvl~good,var_68h @ main
+EOF
+EXPECT=<<EOF
+OK
+ERROR
+ERROR
+ERROR
+OK
+ERROR
+var int32_t good @ stack - 0x80
+var int32_t var_68h @ stack - 0x68
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: var name already in use (var_68h)
+ERROR: core: invalid var name (1bad)
+ERROR: core: cannot find var by name (nosuchvar)
+ERROR: core: cannot find function at 0x00000000
+EOF
+RUN

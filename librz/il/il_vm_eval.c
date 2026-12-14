@@ -458,7 +458,7 @@ RZ_API RZ_NULLABLE RZ_OWN void *rz_il_evaluate_pure(RZ_NONNULL RzILVM *vm, RZ_NO
 
 /**
  * Evaluate (execute) the given effect op
- * \return false if an error occured and the execution should be aborted
+ * \return false if an error occurred and the execution should be aborted
  */
 RZ_API bool rz_il_evaluate_effect(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpEffect *op) {
 	rz_return_val_if_fail(vm && op, false);
@@ -467,7 +467,7 @@ RZ_API bool rz_il_evaluate_effect(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpEffect
 
 /**
  * Evaluate the given pure op, return the float
- * \return NULL if an error occured
+ * \return NULL if an error occurred
  */
 RZ_API RZ_NULLABLE RZ_OWN RzFloat *rz_il_evaluate_float(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpPure *op) {
 	rz_return_val_if_fail(vm && op, NULL);

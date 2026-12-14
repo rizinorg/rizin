@@ -211,6 +211,11 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_new_from_str(RZ_NONNULL const char *s
 			return NULL;
 		}
 		while (*p >= '0' && *p <= '9') {
+			if (exp > (ST32_MAX - 9) / 10) {
+				// exponent does not fit: reject instead of overflowing
+				rz_strbuf_fini(&digits);
+				return NULL;
+			}
 			exp = exp * 10 + (*p - '0');
 			p++;
 		}
@@ -271,7 +276,12 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_new_from_str(RZ_NONNULL const char *s
 	}
 
 	// value = digits * 10^(exp) * 10^(-frac_len) = m * 10^(-(frac_len - exp))
-	st32 scale = frac_len - exp;
+	st64 wide_scale = (st64)frac_len - exp;
+	if (wide_scale > ST32_MAX || wide_scale < -ST32_MAX) {
+		rz_big_free(m);
+		return NULL;
+	}
+	st32 scale = (st32)wide_scale;
 	if (scale < 0) {
 		// Fold the negative scale into the mantissa to keep scale >= 0.
 		RzNumBig *up = big_scale_up(m, (ut32)(-scale));

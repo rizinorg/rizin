@@ -141,6 +141,13 @@ typedef struct {
 } Pe_image_metadata_typedef;
 
 typedef struct {
+	ut32 offset;
+	ut32 flags;
+	ut32 name;
+	ut32 implementation;
+} Pe_image_metadata_manifestresource;
+
+typedef struct {
 	ut16 flags;
 	ut16 maxstack;
 	ut32 size;
@@ -156,12 +163,15 @@ typedef struct {
 	Pe_image_metadata_stream *tilde_stream;
 	Pe_image_metadata_stream *strings_stream;
 	Pe_image_metadata_stream *blob_stream;
+	Pe_image_metadata_stream *us_stream;
 
 	// header data
 	Pe_image_metadata_tilde_header *tilde;
 	RzBuffer *strings;
+	RzBuffer *us;
 	RzPVector /*<Pe_image_metadata_methoddef *>*/ *methoddefs;
 	RzList /*<Pe_image_metadata_typedef *>*/ *typedefs;
+	RzPVector /*<Pe_image_metadata_manifestresource *>*/ *manifestresources;
 } Pe_image_clr;
 
 int bin_pe_dotnet_init_metadata(Pe_image_clr *clr, bool big_endian, RzBuffer *b, ut64 metadata_directory);

@@ -967,7 +967,7 @@ static bool type_decl_as_pretty_string(const RzTypeDB *typedb, const RzType *typ
 					rz_strbuf_appendf(phbuf.typename, "typedef %s", typestr);
 					free(typestr);
 				} else {
-					rz_strbuf_append(phbuf.typename, btype->name);
+					rz_strbuf_appendf(phbuf.typename, "%s%s", type->identifier.is_const ? "const " : "", btype->name);
 				}
 				break;
 			}

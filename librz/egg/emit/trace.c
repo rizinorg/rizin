@@ -90,7 +90,7 @@ static void emit_restore_stack(RzEgg *egg, int size) {
 }
 
 static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const char *label) {
-	rz_egg_printf(egg, "get_while_end (%s, %s, %s)\n", str, ctxpush, label);
+	snprintf(str, 256, "get_while_end (%s, %s)\n", ctxpush ? ctxpush : "", label);
 }
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
@@ -99,8 +99,9 @@ static void emit_while_end(RzEgg *egg, const char *labelback) {
 
 static void emit_get_var(RzEgg *egg, int type, char *out, int idx) {
 	switch (type) {
-	case 0: sprintf(out, "fp,$%d", -idx); break; /* variable */
-	case 1: sprintf(out, "sp,$%d", idx); break; /* argument */ // XXX: MUST BE r0, r1, r2, ..
+	case 0: snprintf(out, 32, "fp,$%d", -idx); break; /* variable */
+	case 1: snprintf(out, 32, "sp,$%d", idx); break; /* argument */ // XXX: MUST BE r0, r1, r2, ..
+	case 2: snprintf(out, 32, "fp,$%d", idx); break; /* frame argument */
 	}
 }
 

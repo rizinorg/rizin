@@ -138,14 +138,17 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 			continue;
 		} else if (esc == 2) {
 			// TODO: use dword comparison here
+			// The loop increments ptr once more after each sequence, so ptr must
+			// stay on the last char of the sequence and never move past the NUL.
 			if (ptr[0] == '0' && ptr[1] == 'J') { // RZ_CONS_CLEAR_FROM_CURSOR_TO_END
-				ptr += 2;
+				ptr++;
 				esc = 0;
-				str = ptr;
-			} else if (!memcmp(ptr, "2K", 2)) {
-				ptr += 2;
+				str = ptr + 1;
+				continue;
+			} else if (ptr[0] == '2' && ptr[1] == 'K') {
+				ptr++;
 				esc = 0;
-				str = ptr;
+				str = ptr + 1;
 				continue;
 			} else if (ptr[0] == '2' && ptr[1] == 'J') {
 				rz_strbuf_append(res, "<hr />");
@@ -155,6 +158,12 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				continue;
 			} else if (!strncmp(ptr, "48;5;", 5) || !strncmp(ptr, "48;2;", 5)) {
 				const char *end = strchr(ptr, 'm');
+				if (!end) {
+					// truncated sequence: drop it
+					ptr += strlen(ptr);
+					str = ptr;
+					break;
+				}
 				gethtmlrgb(cons, ptr, background_color);
 				need_to_set = true;
 				ptr = end;
@@ -162,16 +171,22 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				esc = 0;
 			} else if (!strncmp(ptr, "38;5;", 5) || !strncmp(ptr, "38;2;", 5)) {
 				const char *end = strchr(ptr, 'm');
+				if (!end) {
+					// truncated sequence: drop it
+					ptr += strlen(ptr);
+					str = ptr;
+					break;
+				}
 				gethtmlrgb(cons, ptr, text_color);
 				need_to_set = true;
 				ptr = end;
 				str = ptr + 1;
 				esc = 0;
-			} else if (ptr[0] == '0' && ptr[1] == ';' && ptr[2] == '0') {
+			} else if (ptr[0] == '0' && ptr[1] == ';' && ptr[2] == '0' && ptr[3]) {
 				rz_cons_gotoxy(cons, 0, 0);
-				ptr += 4;
+				ptr += 3;
 				esc = 0;
-				str = ptr;
+				str = ptr + 1;
 				continue;
 			} else if (ptr[0] == '0' && ptr[1] == 'm') {
 				str = (++ptr) + 1;
@@ -205,7 +220,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 				continue;
-			} else if (ptr[0] == '3' && ptr[2] == 'm') {
+			} else if (ptr[0] == '3' && ptr[1] && ptr[2] == 'm') {
 				const char *htmlColor = gethtmlcolor(ptr[1]);
 				if (htmlColor) {
 					rz_str_ncpy(text_color, htmlColor, sizeof(text_color));
@@ -223,7 +238,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 				continue;
-			} else if (ptr[0] == '4' && ptr[2] == 'm') {
+			} else if (ptr[0] == '4' && ptr[1] && ptr[2] == 'm') {
 				const char *htmlColor = gethtmlcolor(ptr[1]);
 				if (htmlColor) {
 					rz_str_ncpy(background_color, htmlColor, sizeof(background_color));
@@ -233,7 +248,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 				continue;
-			} else if (ptr[0] == '9' && ptr[2] == 'm') {
+			} else if (ptr[0] == '9' && ptr[1] && ptr[2] == 'm') {
 				const char *htmlColor = gethtmlbrightcolor(ptr[1]);
 				if (htmlColor) {
 					rz_str_ncpy(text_color, htmlColor, sizeof(text_color));
@@ -245,9 +260,9 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				continue;
 			} else if (ptr[0] == '1' &&
 				ptr[1] == '0' &&
-				ptr[3] == 'm' &&
 				ptr[2] >= '0' &&
-				ptr[2] <= '7') {
+				ptr[2] <= '7' &&
+				ptr[3] == 'm') {
 				const char *htmlColor = gethtmlbrightcolor(ptr[2]);
 				if (htmlColor) {
 					rz_str_ncpy(background_color, htmlColor,

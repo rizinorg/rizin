@@ -4816,32 +4816,34 @@ static Register parseReg(const RzAsm *a, const char *str, size_t *pos, ut32 *typ
 		}
 	}
 	// Extended registers
+	// *pos is an offset into str, the register name starts at token
+	const size_t token_pos = token - str;
 	if (is_st_register(token)) {
 		*type = (OT_FPUREG & ~OT_REGALL);
-		*pos = 2;
+		*pos = token_pos + 2;
 	}
 	if (is_mm_register(token)) {
 		*type = (OT_MMXREG & ~OT_REGALL);
-		*pos = 2;
+		*pos = token_pos + 2;
 	}
 	if (is_xmm_register(token)) {
 		*type = (OT_XMMREG & ~OT_REGALL);
-		*pos = 3;
+		*pos = token_pos + 3;
 	}
 	// Now read number, possibly with parentheses
 	if (*type & (OT_FPUREG | OT_MMXREG | OT_XMMREG) & ~OT_REGALL) {
 		Register reg = X86R_UNDEFINED;
 		// pass by '(',if there is one
-		if (getToken(token, pos, &nextpos) == TT_SPECIAL && token[*pos] == '(') {
+		if (getToken(str, pos, &nextpos) == TT_SPECIAL && str[*pos] == '(') {
 			*pos = nextpos;
 		}
 		// read number
 		// const int maxreg = (a->bits == 64) ? 15 : 7;
-		if (getToken(token, pos, &nextpos) != TT_NUMBER) {
+		if (getToken(str, pos, &nextpos) != TT_NUMBER) {
 			RZ_LOG_ERROR("assembler: x86.nz: expected register number but found '%s'\n", str + *pos);
 			return X86R_UNDEFINED;
 		}
-		reg = getnum(a, token + *pos);
+		reg = getnum(a, str + *pos);
 		// st and mm go up to 7, xmm up to 15
 		if ((reg > 15) || ((*type & (OT_FPUREG | OT_MMXREG) & ~OT_REGALL) && reg > 7)) {
 			RZ_LOG_ERROR("assembler: x86.nz: register index is too large\n");
@@ -4850,7 +4852,7 @@ static Register parseReg(const RzAsm *a, const char *str, size_t *pos, ut32 *typ
 		*pos = nextpos;
 
 		// pass by ')'
-		if (getToken(token, pos, &nextpos) == TT_SPECIAL && token[*pos] == ')') {
+		if (getToken(str, pos, &nextpos) == TT_SPECIAL && str[*pos] == ')') {
 			*pos = nextpos;
 		}
 		*type |= (OT_REG(reg) & ~OT_REGTYPE);

@@ -1059,6 +1059,17 @@ static char *get_osabi_name_from_ehdr(ELFOBJ *bin) {
 	case ELFOSABI_FREEBSD:
 		return rz_str_dup("freebsd");
 	case ELFOSABI_HPUX:
+		// PA-RISC linkers also use the HP-UX ABI byte for BSD binaries.
+		if (bin->ehdr.e_machine == EM_PARISC) {
+			char *name = get_osabi_name_from_shdr(bin);
+			if (name) {
+				return name;
+			}
+			RzBinElfSegment *segment = Elf_(rz_bin_elf_get_segment_with_type)(bin, PT_OPENBSD_RANDOMIZE);
+			if (segment && segment->is_valid) {
+				return rz_str_dup("openbsd");
+			}
+		}
 		return rz_str_dup("hpux");
 	}
 
@@ -1333,7 +1344,7 @@ static int get_modes_from_arm_aeabi_vendor_data(const char *data, ut32 size, boo
 			break;
 		}
 		ut32 subsubsection_size = rz_read_ble32(data + 1, big_endian);
-		if (subsubsection_size > size) {
+		if (subsubsection_size < 5 || subsubsection_size > size) {
 			RZ_LOG_WARN("ARM aeabi: sub-subsection size does not fit in subsection\n");
 			break;
 		}
@@ -1375,7 +1386,7 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 		free(buf);
 		return modes;
 	}
-	const char *buf_end = buf + section->size + 1;
+	const char *buf_end = buf + section->size;
 
 	// The current format-version is just 'A'.
 	if (buf[0] != 'A') {
@@ -1386,9 +1397,9 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 	bool big_endian = Elf_(rz_bin_elf_is_big_endian)(bin);
 
 	char *subsection_ptr = buf + 1;
-	while (buf_end > subsection_ptr + 4) {
+	while ((ut64)(buf_end - subsection_ptr) >= 4) {
 		const ut32 subsection_size = rz_read_ble32(subsection_ptr, big_endian);
-		if (subsection_size <= 4 || buf_end <= subsection_ptr + subsection_size) {
+		if (subsection_size <= 4 || subsection_size > (ut64)(buf_end - subsection_ptr)) {
 			RZ_LOG_WARN("ARM aeabi: subsection size\n");
 			break;
 		}
@@ -1396,7 +1407,7 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 
 		// We are only interested in public ("aeabi") attributes subsection
 		const char aeabi[] = "aeabi";
-		if (!rz_str_cmp(&subsection_ptr[i], aeabi, sizeof(aeabi))) {
+		if (subsection_size >= i + sizeof(aeabi) && !rz_str_cmp(&subsection_ptr[i], aeabi, sizeof(aeabi))) {
 			i += sizeof(aeabi);
 			modes |= get_modes_from_arm_aeabi_vendor_data(&subsection_ptr[i], subsection_size - i, big_endian);
 		}
@@ -1499,6 +1510,11 @@ static char *get_abi_mips(ELFOBJ *bin) {
 }
 
 static char *get_cpu_hppa(ELFOBJ *bin) {
+	if (bin->ehdr.e_flags & EF_PARISC_WIDE) {
+		// 64-bit code takes wider displacements from the same fields
+		return strdup("hppa2.0w");
+	}
+
 	Elf_(Word) hppa_arch = bin->ehdr.e_flags & EF_PARISC_ARCH;
 
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(cpu_hppa_translation_table); i++) {

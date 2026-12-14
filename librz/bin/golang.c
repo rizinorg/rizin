@@ -134,9 +134,10 @@ static st64 io_read_va_at(RzBinFile *bf, ut64 vaddr, ut8 *buffer, ut64 size) {
 
 static char *go_string_from_table(RzBinFile *bf, ut32 ptr_size, ut64 offset, bool big_endian, ut32 *str_size) {
 	ut8 buffer[16] = { 0 };
+	ut32 entry_size = ptr_size * 2;
 
 	// read table entry of max size 16 bytes
-	if (io_read_va_at(bf, offset, (ut8 *)buffer, sizeof(buffer)) < 1) {
+	if (io_read_va_at(bf, offset, buffer, entry_size) != (st64)entry_size) {
 		return NULL;
 	}
 
@@ -156,11 +157,11 @@ static char *go_string_from_table(RzBinFile *bf, ut32 ptr_size, ut64 offset, boo
 	char *str = malloc(psize + 1);
 	if (!str) {
 		return NULL;
-	} else if (io_read_va_at(bf, paddr, (ut8 *)str, psize) < 1) {
+	} else if (io_read_va_at(bf, paddr, (ut8 *)str, psize) != (st64)psize) {
 		free(str);
 		return NULL;
 	}
-	str[psize] = 0;
+	str[psize] = '\0';
 	if (str_size) {
 		*str_size = psize;
 	}
@@ -168,10 +169,10 @@ static char *go_string_from_table(RzBinFile *bf, ut32 ptr_size, ut64 offset, boo
 }
 
 static void parse_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 bi_paddr) {
-	ut8 tmp32[32];
+	ut8 tmp32[32] = { 0 };
 
 	// Read build info
-	if (rz_buf_read_at(bf->buf, bi_paddr, tmp32, sizeof(tmp32)) < 1) {
+	if (rz_buf_read_at(bf->buf, bi_paddr, tmp32, sizeof(tmp32)) != sizeof(tmp32)) {
 		RZ_LOG_ERROR("goinfo: Cannot read build info header at 0x%08" PFMT64x " (phy)\n", bi_paddr);
 		return;
 	}
@@ -183,18 +184,19 @@ static void parse_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 bi_pad
 
 	ut32 setting_sz = 0;
 	if (tmp32[15] & 2) {
-		ut8 *buffer = malloc(GOLANG_MAX_STRING_BUF);
+		ut8 *buffer = calloc(1, GOLANG_MAX_STRING_BUF);
 		if (!buffer) {
 			return;
 		}
 		// Read build info
-		if (rz_buf_read_at(bf->buf, bi_paddr + 32, buffer, GOLANG_MAX_STRING_BUF) < 1) {
+		st64 nread = rz_buf_read_at(bf->buf, bi_paddr + 32, buffer, GOLANG_MAX_STRING_BUF);
+		if (nread < 1) {
 			RZ_LOG_ERROR("goinfo: Cannot read build info header at 0x%08" PFMT64x " (phy)\n", bi_paddr);
 			free(buffer);
 			return;
 		}
 
-		ut64 read = go_string(buffer, GOLANG_MAX_STRING_BUF, &go_info->version);
+		ut64 read = go_string(buffer, (size_t)nread, &go_info->version);
 		if (!read) {
 			free(buffer);
 			RZ_LOG_ERROR("goinfo: Cannot read build info version\n");
@@ -202,7 +204,7 @@ static void parse_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 bi_pad
 		}
 
 		// settings can be NULL.
-		setting_sz = go_string(buffer + read, GOLANG_MAX_STRING_BUF - read, &go_info->settings);
+		setting_sz = go_string(buffer + read, (size_t)nread - read, &go_info->settings);
 		free(buffer);
 	} else {
 		bool big_endian = tmp32[15] != 0;
@@ -241,7 +243,7 @@ static bool is_go_build_info(const ut8 *magic) {
 struct scan_go_info_s {
 	RzBinFile *bf;
 	GoBuildInfo *go_info;
-	RzBinSection *section;
+	ut64 offset;
 };
 
 static ut64 scan_go_build_info(const ut8 *buf, ut64 len, void *user) {
@@ -252,15 +254,18 @@ static ut64 scan_go_build_info(const ut8 *buf, ut64 len, void *user) {
 	struct scan_go_info_s *ctx = user;
 	for (ut64 pos = 0; pos <= len - build_info_align; pos += build_info_align) {
 		if (is_go_build_info(buf + pos)) {
-			parse_go_build_info(ctx->bf, ctx->go_info, ctx->section->paddr + pos);
-			return 0;
+			parse_go_build_info(ctx->bf, ctx->go_info, ctx->offset + pos);
+			if (ctx->go_info->version) {
+				return 0;
+			}
 		}
 	}
+	ctx->offset += len;
 	return len;
 }
 
 static void find_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, RzBinSection *section) {
-	struct scan_go_info_s ctx = { bf, go_info, section };
+	struct scan_go_info_s ctx = { bf, go_info, section->paddr };
 	rz_buf_fwd_scan(bf->buf, section->paddr, section->size, scan_go_build_info, &ctx);
 }
 

@@ -10,6 +10,11 @@ typedef struct test_absint_t {
 	RzIO *io;
 	RzILCache *il_cache;
 	RzAbsIntInstance *inst;
+	/**
+	 * Served for its address in place of what the cache lifts. Every other address then fails
+	 * to lift, which leaves successors uninterpreted but still records the edges to them and their entry states.
+	 */
+	const RzILCacheBlock *handmade;
 } TestInterp;
 
 static RzAbsIntIOReadResult io_read(RzAbsIntIOReadRequest *req, void *user) {
@@ -18,6 +23,13 @@ static RzAbsIntIOReadResult io_read(RzAbsIntIOReadRequest *req, void *user) {
 
 static RzAbsIntLiftBlockResult lift_block(ut64 addr, const RzILCacheBlock **block_out, void *user) {
 	TestInterp *interp = user;
+	if (interp->handmade) {
+		if (addr != interp->handmade->addr) {
+			return RZ_ABSINT_LIFT_BLOCK_RESULT_FAILED;
+		}
+		*block_out = interp->handmade;
+		return RZ_ABSINT_LIFT_BLOCK_RESULT_OK;
+	}
 	const RzILCacheBlock *block = rz_il_cache_lift_il_block(interp->il_cache, addr);
 	if (block) {
 		*block_out = block;
@@ -29,7 +41,7 @@ static RzAbsIntLiftBlockResult lift_block(ut64 addr, const RzILCacheBlock **bloc
 static TestInterp *interp_new(const char *arch, int bits, ut64 baddr, const char *url) {
 	// for debugging, uncomment:
 	// eprintf("rz -a %s -b %d -m 0x%" PFMT64x " %s\n", arch, bits, baddr, url);
-	TestInterp *interp = RZ_NEW(TestInterp);
+	TestInterp *interp = RZ_NEW0(TestInterp);
 	interp->analysis = rz_analysis_new(NULL);
 	rz_analysis_use(interp->analysis, arch);
 	rz_analysis_set_bits(interp->analysis, bits);
@@ -127,6 +139,97 @@ static size_t blocks_count(RzAbsIntRunContext *ctx) {
 		r++;
 	}
 	return r;
+}
+
+typedef bool (*SingleEffectCheck)(RzAbsIntInstance *inst, RzAbsIntResult *res, void *user);
+
+/**
+ * Run the interpreter on a program consisting of a single instruction whose IL
+ * is \p effect, then run \p check on the result.
+ *
+ * The globals are the AArch64 registers, all top when \p effect is evaluated.
+ *
+ * \return true iff the interpreter succeeded and \p check returned true
+ */
+static bool run_single_effect_check(RZ_OWN RzILOpEffect *effect, SingleEffectCheck check, void *user) {
+	bool ret = false;
+	TestInterp *interp = interp_new("arm", 64, 0, "hex://1f2003d5");
+	if (!interp) {
+		rz_il_op_effect_free(effect);
+		return false;
+	}
+	RzILCacheInsnPkt pkt = { .effect = effect, .insn_pkt_size = 4 };
+	RzILCacheBlock block = { .il_ops = rz_pvector_new(NULL), .size = 4, .addr = 0 };
+	rz_pvector_push(block.il_ops, &pkt);
+	interp->handmade = &block;
+
+	RzAbsIntResult *res = NULL;
+	if (rz_absint_run(interp->inst, 0, RZ_ABSINT_RESULT_DIMEN_BASE, &res) == RZ_ABSINT_RESULT_OK && res) {
+		ret = check(interp->inst, res, user);
+	}
+	rz_absint_result_free(interp->inst, res);
+	rz_pvector_free(block.il_ops);
+	rz_il_op_effect_free(effect);
+	interp_free(interp);
+	return ret;
+}
+
+typedef struct {
+	const char *name; ///< name of the global variable (register) to inspect
+	bool top; ///< expect the variable to be top, value is ignored
+	ut64 value; ///< expect the variable to be exactly this constant
+} GlobalExpectation;
+
+static bool check_global(RzAbsIntInstance *inst, RzAbsIntResult *res, void *user) {
+	const GlobalExpectation *expect = user;
+	// The state after the effect is the entry state of the block it falls through to.
+	RzAbsIntBlock *entry = rz_interval_tree_at(&res->blocks, res->entry);
+	RzAbsIntBlock *next = entry ? rz_interval_tree_at(&res->blocks, block_end(entry)) : NULL;
+	if (!next) {
+		return false;
+	}
+	RzAbsIntVal *val = ht_up_find(next->entry_state->globals, rz_il_var_name_hash(expect->name), NULL);
+	if (!val) {
+		return false;
+	}
+	if (expect->top) {
+		return val_domain(inst)->is_top(val);
+	}
+	RzBitVector bv;
+	rz_bv_init(&bv, 64);
+	bool ret = val_domain(inst)->to_concrete_const(val, &bv) && rz_bv_len(&bv) <= 64 && rz_bv_to_ut64(&bv) == expect->value;
+	rz_bv_fini(&bv);
+	return ret;
+}
+
+/**
+ * Evaluate \p effect and check that the global variable \p name is exactly the constant \p value afterwards.
+ * \p effect must fall through, i.e. not jump.
+ */
+static bool single_effect_sets_global(RZ_OWN RzILOpEffect *effect, const char *name, ut64 value) {
+	return run_single_effect_check(effect, check_global, &(GlobalExpectation){ .name = name, .value = value });
+}
+
+/**
+ * Evaluate \p effect and check that the global variable \p name is top afterwards.
+ * \p effect must fall through, i.e. not jump.
+ */
+static bool single_effect_sets_global_top(RZ_OWN RzILOpEffect *effect, const char *name) {
+	return run_single_effect_check(effect, check_global, &(GlobalExpectation){ .name = name, .top = true });
+}
+
+bool check_jump_target(RzAbsIntInstance *inst, RzAbsIntResult *res, void *user) {
+	ut64 target = *(ut64 *)user;
+	RzAbsIntBlock *entry = rz_interval_tree_at(&res->blocks, res->entry);
+	return entry && !entry->is_fallthrough && rz_vector_len(&entry->jump_targets) == 1 &&
+		*(ut64 *)rz_vector_index_ptr(&entry->jump_targets, 0) == target;
+}
+
+/**
+ * Evaluate \p effect and check that the only control flow edge recorded for it is a jump to \p target.
+ */
+bool single_effect_jumps_to(RZ_OWN RzILOpEffect *effect, ut64 target) {
+	return run_single_effect_check(effect, check_jump_target, &target);
 }
 
 bool test_absint_block_resolve_bounds_single(void) {
@@ -776,6 +879,141 @@ bool test_absint_xrefs(void) {
 	mu_end;
 }
 
+#include <rz_il/rz_il_opbuilder_begin.h>
+
+static void handmade_pkt_free(void *p) {
+	RzILCacheInsnPkt *pkt = p;
+	if (pkt) {
+		rz_il_op_effect_free(pkt->effect);
+		free(pkt);
+	}
+}
+
+static bool handmade_push(RzPVector /*<RzILCacheInsnPkt *>*/ *ops, RzILOpEffect *effect) {
+	RzILCacheInsnPkt *pkt = RZ_NEW0(RzILCacheInsnPkt);
+	if (!pkt || !effect) {
+		rz_il_op_effect_free(effect);
+		free(pkt);
+		return false;
+	}
+	pkt->effect = effect;
+	pkt->insn_pkt_size = 4;
+	rz_pvector_push(ops, pkt);
+	return true;
+}
+
+/**
+ * A repeat whose condition is unknown may run any number of times, so every
+ * register its body writes is top after it, wherever in the body the write is:
+ * on its own, under a branch, in a repeat of its own or in a blk. Stores through
+ * such registers give no xref then, while one through a register the body
+ * leaves alone does.
+ */
+bool test_absint_repeat_unknown(void) {
+	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
+		"1f2003d5"  // 0x00  nop, each standing in for the IL below
+		"1f2003d5"  // 0x04
+		"1f2003d5"  // 0x08
+		"1f2003d5"  // 0x0c
+		// clang-format on
+	);
+	mu_assert_notnull(interp, "init");
+	RzIODesc *data_desc = rz_io_open_at(interp->io, "malloc://0x10000", RZ_PERM_RW, 0644, 0x20000, NULL);
+	mu_assert_notnull(data_desc, "load data");
+
+	RzPVector *ops = rz_pvector_new(handmade_pkt_free);
+	mu_assert_notnull(ops, "ops");
+	// 0x00: every register holds an address
+	mu_assert_true(handmade_push(ops, SEQ5(SETG("x0", U64(0x21000)), SETG("x1", U64(0x22000)), SETG("x2", U64(0x23000)), SETG("x3", U64(0x24000)), SETG("x4", U64(0x25000)))), "op 0");
+	// 0x04: the loop writes x0, x2, x3 and x4, stores through x5 and counts x6,
+	// which is unknown, down
+	RzILOpEffect *body = SEQ6(
+		SETG("x0", ADD(VARG("x0"), U64(8))),
+		BRANCH(IS_ZERO(VARG("x7")), SETG("x2", ADD(VARG("x2"), U64(8))), NOP()),
+		REPEAT(IS_ZERO(VARG("x7")), SETG("x3", ADD(VARG("x3"), U64(8)))),
+		rz_il_op_new_blk("l", SETG("x4", ADD(VARG("x4"), U64(8))), NOP()),
+		STOREW(VARG("x5"), VARG("x6")),
+		SETG("x6", SUB(VARG("x6"), U64(1))));
+	mu_assert_true(handmade_push(ops, REPEAT(NON_ZERO(VARG("x6")), body)), "op 1");
+	// 0x08: a store through each
+	mu_assert_true(handmade_push(ops, SEQ5(STOREW(VARG("x0"), U64(0)), STOREW(VARG("x1"), U64(0)), STOREW(VARG("x2"), U64(0)), STOREW(VARG("x3"), U64(0)), STOREW(VARG("x4"), U64(0)))), "op 2");
+	// 0x0c: return
+	mu_assert_true(handmade_push(ops, JMP(VARG("x30"))), "op 3");
+	RzILCacheBlock block = { .il_ops = ops, .size = 16, .addr = 0x10000 };
+	interp->handmade = &block;
+
+	RzAbsIntResult *res;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS, &res);
+	EXTRACT_RESULT(code, res, 1);
+	mu_assert_eq(res->entry, 0x10000, "result entry");
+	ASSERT_BLOCK(0, 0x10000, 0x10010, false, UT64_MAX);
+	mu_assert_eq(rz_vector_len(&res->xrefs), 1, "xrefs count");
+	ASSERT_XREF(0, 0x10008, 0x22000, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+
+	rz_absint_result_free(interp->inst, res);
+	interp->handmade = NULL;
+	rz_pvector_free(ops);
+	interp_free(interp);
+	mu_end;
+}
+
+/**
+ * A repeat whose condition is known runs its body until the condition is
+ * false, which may be at once. One whose condition stays true is given up on
+ * after a while, and what its body writes is top then.
+ */
+bool test_absint_repeat_known(void) {
+	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
+		"1f2003d5"  // 0x00  nop, each standing in for the IL below
+		"1f2003d5"  // 0x04
+		"1f2003d5"  // 0x08
+		"1f2003d5"  // 0x0c
+		"1f2003d5"  // 0x10
+		"1f2003d5"  // 0x14
+		// clang-format on
+	);
+	mu_assert_notnull(interp, "init");
+	RzIODesc *data_desc = rz_io_open_at(interp->io, "malloc://0x10000", RZ_PERM_RW, 0644, 0x20000, NULL);
+	mu_assert_notnull(data_desc, "load data");
+
+	RzPVector *ops = rz_pvector_new(handmade_pkt_free);
+	mu_assert_notnull(ops, "ops");
+	// 0x00: addresses in x0, x1 and x3, a count of 3 in x6
+	mu_assert_true(handmade_push(ops, SEQ4(SETG("x0", U64(0x21000)), SETG("x1", U64(0x22000)), SETG("x3", U64(0x24000)), SETG("x6", U64(3)))), "op 0");
+	// 0x04: three runs, each storing through x0 once it has moved on
+	mu_assert_true(handmade_push(ops, REPEAT(NON_ZERO(VARG("x6")), SEQ3(SETG("x0", ADD(VARG("x0"), U64(8))), STOREW(VARG("x0"), VARG("x6")), SETG("x6", SUB(VARG("x6"), U64(1)))))), "op 1");
+	// 0x08: no run
+	mu_assert_true(handmade_push(ops, REPEAT(IS_ZERO(VARG("x1")), SETG("x1", ADD(VARG("x1"), U64(8))))), "op 2");
+	// 0x0c: runs for ever
+	mu_assert_true(handmade_push(ops, REPEAT(IL_TRUE, SETG("x3", ADD(VARG("x3"), U64(8))))), "op 3");
+	// 0x10: a store through each
+	mu_assert_true(handmade_push(ops, SEQ3(STOREW(VARG("x0"), U64(0)), STOREW(VARG("x1"), U64(0)), STOREW(VARG("x3"), U64(0)))), "op 4");
+	// 0x14: return
+	mu_assert_true(handmade_push(ops, JMP(VARG("x30"))), "op 5");
+	RzILCacheBlock block = { .il_ops = ops, .size = 24, .addr = 0x10000 };
+	interp->handmade = &block;
+
+	RzAbsIntResult *res;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS, &res);
+	EXTRACT_RESULT(code, res, 1);
+	mu_assert_eq(res->entry, 0x10000, "result entry");
+	ASSERT_BLOCK(0, 0x10000, 0x10018, false, UT64_MAX);
+	mu_assert_eq(rz_vector_len(&res->xrefs), 5, "xrefs count");
+	ASSERT_XREF(0, 0x10004, 0x21008, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+	ASSERT_XREF(1, 0x10004, 0x21010, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+	ASSERT_XREF(2, 0x10004, 0x21018, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+	ASSERT_XREF(3, 0x10010, 0x21018, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+	ASSERT_XREF(4, 0x10010, 0x22000, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+
+	rz_absint_result_free(interp->inst, res);
+	interp->handmade = NULL;
+	rz_pvector_free(ops);
+	interp_free(interp);
+	mu_end;
+}
+
+#include <rz_il/rz_il_opbuilder_end.h>
+
 bool test_absint_comments(void) {
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
@@ -873,6 +1111,149 @@ bool test_absint_driver(size_t n_threads) {
 	mu_end;
 }
 
+#include <rz_il/rz_il_opbuilder_begin.h>
+
+/**
+ * With an unknown condition, both arms are evaluated and joined.
+ * Identical arms join to the same constant:
+ *   x1 := (ite (is_zero x0) 0x10 0x10)   ==> x1 = 0x10
+ */
+bool test_absint_ite_top_cond_identical_arms(void) {
+	RzILOpEffect *eff = SETG("x1", ITE(IS_ZERO(VARG("x0")), U64(0x10), U64(0x10)));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 0x10), "identical arms join to their common constant");
+	mu_end;
+}
+
+/**
+ * Arms that differ syntactically but evaluate to the same constant also join to it:
+ *   x1 := (ite (is_zero x0) 0x10 (0x8 + 0x8))   ==> x1 = 0x10
+ */
+bool test_absint_ite_top_cond_equal_valued_arms(void) {
+	RzILOpEffect *eff = SETG("x1", ITE(IS_ZERO(VARG("x0")), U64(0x10), ADD(U64(0x8), U64(0x8))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 0x10), "equal-valued arms join to their common constant");
+	mu_end;
+}
+
+/**
+ * Arms with different constants join to top:
+ *   x1 := (ite (is_zero x0) 0x10 0x20)   ==> x1 = top
+ */
+bool test_absint_ite_top_cond_different_arms(void) {
+	RzILOpEffect *eff = SETG("x1", ITE(IS_ZERO(VARG("x0")), U64(0x10), U64(0x20)));
+	mu_assert_true(single_effect_sets_global_top(eff, "x1"), "different arms join to top");
+	mu_end;
+}
+
+/**
+ * A constant condition selects exactly one arm:
+ *   x1 := (ite (is_zero 0) 0x10 0x20)   ==> x1 = 0x10
+ */
+bool test_absint_ite_const_cond(void) {
+	RzILOpEffect *eff = SETG("x1", ITE(IS_ZERO(U64(0)), U64(0x10), U64(0x20)));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 0x10), "constant condition selects the true arm");
+	mu_end;
+}
+
+/**
+ * Nested LETs with distinct names do not interfere:
+ *   x1 := (let a 1 (let b 2 (a + b)))   ==> x1 = 3
+ */
+bool test_absint_let_nested_distinct(void) {
+	RzILOpEffect *eff = SETG("x1", LET("a", U64(1), LET("b", U64(2), ADD(VARLP("a"), VARLP("b")))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 3), "nested LETs with distinct names");
+	mu_end;
+}
+
+/**
+ * An inner LET shadowing an outer one must not leak out of its body.
+ * The outer variable is read after the inner LET was evaluated:
+ *   x1 := (let a 1 ((let a 2 a) + a))   ==> x1 = 3
+ */
+bool test_absint_let_shadow_restored_after_body(void) {
+	RzILOpEffect *eff = SETG("x1", LET("a", U64(1), ADD(LET("a", U64(2), VARLP("a")), VARLP("a"))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 3), "outer binding is visible again after the shadowing LET");
+	mu_end;
+}
+
+/**
+ * Same, but the shadowing LET sits in the bound expression of another LET:
+ *   x1 := (let a 1 (let b (let a 2 a) (a + b)))   ==> x1 = 3
+ */
+bool test_absint_let_shadow_in_bound_exp(void) {
+	RzILOpEffect *eff = SETG("x1", LET("a", U64(1), LET("b", LET("a", U64(2), VARLP("a")), ADD(VARLP("a"), VARLP("b")))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 3), "shadowing LET in a bound expression does not leak");
+	mu_end;
+}
+
+/**
+ * Three levels of the same name, each level reads its own binding after the deeper one is done:
+ *   x1 := (let a 1 ((let a 2 ((let a 4 a) + a)) + a))   ==> x1 = 4 + 2 + 1 = 7
+ */
+bool test_absint_let_shadow_three_levels(void) {
+	RzILOpEffect *eff = SETG("x1",
+		LET("a", U64(1),
+			ADD(LET("a", U64(2),
+				    ADD(LET("a", U64(4), VARLP("a")), VARLP("a"))),
+				VARLP("a"))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 7), "every level sees its own binding again");
+	mu_end;
+}
+
+/**
+ * The shadowing LET binds a value of a different width, restoring must bring back the width too:
+ *   x1 := (let a 0x1122334455667700 ((cast 64 false (let a 0xff:8 a)) + a))   ==> x1 = 0x11223344556677ff
+ */
+bool test_absint_let_shadow_different_width(void) {
+	RzILOpEffect *eff = SETG("x1",
+		LET("a", U64(0x1122334455667700ULL),
+			ADD(UNSIGNED(64, LET("a", U8(0xff), VARLP("a"))), VARLP("a"))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 0x11223344556677ffULL), "outer binding is restored with its width");
+	mu_end;
+}
+
+/**
+ * With an unknown condition both arms are evaluated one after the other.
+ * A LET in the true arm must not be visible in the false arm.
+ * Here a leak would make both arms 0x20 and wrongly yield a constant:
+ *   x1 := (let a 0x10 (ite (is_zero x0) (let a 0x20 a) a))   ==> x1 = top (0x20 or 0x10)
+ */
+bool test_absint_let_ite_top_cond_no_leak_between_arms_top(void) {
+	RzILOpEffect *eff = SETG("x1",
+		LET("a", U64(0x10),
+			ITE(IS_ZERO(VARG("x0")), LET("a", U64(0x20), VARLP("a")), VARLP("a"))));
+	mu_assert_true(single_effect_sets_global_top(eff, "x1"), "arms differ, a leaked binding must not make them equal");
+	mu_end;
+}
+
+/**
+ * The other direction, a leak would make equal arms differ and lose the constant:
+ *   x1 := (let a 0x10 (ite (is_zero x0) ((let a 0x20 a) - 0x10) a))   ==> x1 = 0x10
+ */
+bool test_absint_let_ite_top_cond_no_leak_between_arms_const(void) {
+	RzILOpEffect *eff = SETG("x1",
+		LET("a", U64(0x10),
+			ITE(IS_ZERO(VARG("x0")), SUB(LET("a", U64(0x20), VARLP("a")), U64(0x10)), VARLP("a"))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 0x10), "arms are equal, a leaked binding must not make them differ");
+	mu_end;
+}
+
+/**
+ * Independent LETs of the same name in both arms of an ITE with unknown condition:
+ *   x1 := (ite (is_zero x0) (let a 0x10 a) (let a 0x8 (a + a)))   ==> x1 = 0x10
+ *   x1 := (ite (is_zero x0) (let a 0x10 a) (let a 0x20 a))        ==> x1 = top
+ */
+bool test_absint_let_ite_top_cond_same_name_in_arms(void) {
+	RzILOpEffect *eff = SETG("x1",
+		ITE(IS_ZERO(VARG("x0")), LET("a", U64(0x10), VARLP("a")), LET("a", U64(0x8), ADD(VARLP("a"), VARLP("a")))));
+	mu_assert_true(single_effect_sets_global(eff, "x1", 0x10), "equal-valued arms with their own LETs join to the constant");
+	eff = SETG("x1",
+		ITE(IS_ZERO(VARG("x0")), LET("a", U64(0x10), VARLP("a")), LET("a", U64(0x20), VARLP("a"))));
+	mu_assert_true(single_effect_sets_global_top(eff, "x1"), "different-valued arms with their own LETs join to top");
+	mu_end;
+}
+
+#include <rz_il/rz_il_opbuilder_end.h>
+
 bool all_tests() {
 	mu_run_test(test_absint_block_resolve_bounds_single);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, false);
@@ -897,7 +1278,21 @@ bool all_tests() {
 	mu_run_test(test_absint_cfg_call_ret_in_memory);
 	mu_run_test(test_absint_cfg_merge_multiple_consecutive);
 	mu_run_test(test_absint_xrefs);
+	mu_run_test(test_absint_repeat_unknown);
+	mu_run_test(test_absint_repeat_known);
 	mu_run_test(test_absint_comments);
+	mu_run_test(test_absint_ite_top_cond_identical_arms);
+	mu_run_test(test_absint_ite_top_cond_equal_valued_arms);
+	mu_run_test(test_absint_ite_top_cond_different_arms);
+	mu_run_test(test_absint_ite_const_cond);
+	mu_run_test(test_absint_let_nested_distinct);
+	mu_run_test(test_absint_let_shadow_restored_after_body);
+	mu_run_test(test_absint_let_shadow_in_bound_exp);
+	mu_run_test(test_absint_let_shadow_three_levels);
+	mu_run_test(test_absint_let_shadow_different_width);
+	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_top);
+	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_const);
+	mu_run_test(test_absint_let_ite_top_cond_same_name_in_arms);
 	mu_run_test(test_absint_driver, 1);
 	mu_run_test(test_absint_driver, 8);
 	return tests_passed != tests_run;

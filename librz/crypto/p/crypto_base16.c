@@ -34,13 +34,20 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 		free(encoded);
 
 	} else {
-		size_t outlen = (size_t)(len / 2 + 1);
+		// buf is NOT NULL-terminated: decode only its first len bytes.
+		char *str = rz_str_ndup((const char *)buf, len);
+		if (!str) {
+			return false;
+		}
+		size_t outlen = (size_t)((len + 1) / 2 + 1);
 		ut8 *decoded = malloc(outlen);
 		if (!decoded) {
+			free(str);
 			return false;
 		}
 
-		st64 decoded_len = rz_base16_decode(decoded, (const char *)buf);
+		st64 decoded_len = rz_base16_decode(decoded, str);
+		free(str);
 		if (decoded_len == 0) { // truly invalid
 			free(decoded);
 			return false;

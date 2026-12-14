@@ -165,11 +165,11 @@ static void calc_expr_print_ut64(RzCore *core, ut64 n, RZ_BORROW PJ *pj) {
 	if (pj) {
 		pj_o(pj);
 		if (n >> 32) {
-			pj_ks(pj, "int32", rz_strf(number, "%d", (st32)(n & UT32_MAX)));
-			pj_ks(pj, "uint32", rz_strf(number, "%u", (ut32)n));
-		} else {
 			pj_ks(pj, "int64", rz_strf(number, "%" PFMT64d, (st64)n));
 			pj_ks(pj, "uint64", rz_strf(number, "%" PFMT64u, (ut64)n));
+		} else {
+			pj_ks(pj, "int32", rz_strf(number, "%d", (st32)(n & UT32_MAX)));
+			pj_ks(pj, "uint32", rz_strf(number, "%u", (ut32)n));
 		}
 		pj_ks(pj, "hex", rz_strf(number, "0x%08" PFMT64x, n));
 		pj_ks(pj, "octal", rz_strf(number, "0%" PFMT64o, n));

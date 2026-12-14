@@ -68,7 +68,7 @@ CMDS=<<EOF
 EOF
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: msg digest: 'asdasd' does not exists.
+ERROR: msg digest: 'asdasd' does not exist.
 ERROR: search: invalid hash algorithm 'asdasd'.
 ERROR: Failed to perform search.
 ERROR: search: invalid digest size. Expected: 16, got: 6.

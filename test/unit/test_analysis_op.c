@@ -4,10 +4,13 @@
 #include <rz_analysis.h>
 #include <rz_core.h>
 #include "minunit.h"
+#include "test_config.h"
 
 #define SWITCH_TO_ARCH_BITS(arch, bits) \
-	rz_analysis_use(analysis, arch); \
-	rz_analysis_set_bits(analysis, bits);
+	do { \
+		mu_assert_true(rz_analysis_use(analysis, arch), "select " arch); \
+		mu_assert_true(rz_analysis_set_bits(analysis, bits), "set " arch " bits"); \
+	} while (0)
 
 bool test_rz_analysis_op_val() {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
@@ -78,6 +81,7 @@ bool test_rz_analysis_op_val() {
 	mu_assert_streq(op.src[0]->regdelta->name, "r3", "Source reg base should be r3");
 	rz_analysis_op_fini(&op);
 
+#if TEST_HAVE_RISCV_CS
 	SWITCH_TO_ARCH_BITS("riscv", 32);
 	rz_analysis_set_cpu(analysis, "rv32i2p0_c2p0");
 	// lw s10, 64(sp)
@@ -100,6 +104,7 @@ bool test_rz_analysis_op_val() {
 	mu_assert_eq(op.src[0]->type, RZ_ANALYSIS_VAL_REG, "Source should be reg");
 	mu_assert_streq(op.src[0]->reg->name, "s0", "Source reg base should be s0");
 	rz_analysis_op_fini(&op);
+#endif
 
 	rz_analysis_free(analysis);
 	mu_end;
@@ -271,6 +276,143 @@ bool test_rz_core_print_disasm() {
 
 	rz_core_free(core);
 	rz_pvector_free(vec);
+	mu_end;
+}
+
+static int decode_refline_op(void *user, ut64 addr, RzAnalysisOp *op) {
+	RzCore *core = user;
+	ut8 buf[4];
+	if (!rz_io_read_at_mapped(core->io, addr, buf, sizeof(buf))) {
+		return 0;
+	}
+	return rz_analysis_op(core->analysis, op, addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
+}
+
+static bool test_counted_refline_range(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	ut64 base = 0x100000000ULL;
+	mu_assert_notnull(rz_io_open_at(core->io, "malloc://256", RZ_PERM_RWX, 0644, base, NULL), "map");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "x86");
+	const ut8 code[] = { 0xeb, 1, 0x90, 0xeb, 0xfb };
+	mu_assert_true(rz_io_write_at(core->io, base + 128, code, sizeof(code)), "two short jumps");
+	mu_assert_true(rz_meta_set(core->analysis, RZ_META_TYPE_HIDE, base, 128, NULL), "hidden first row");
+	RzPVector *refs = rz_analysis_reflines_get_count(core->analysis, base, 3, false, false, decode_refline_op, core);
+	mu_assert_notnull(refs, "three-row listing");
+	mu_assert_eq(rz_pvector_len(refs), 0, "the jump destination is the first byte after the listing");
+	rz_pvector_free(refs);
+	refs = rz_analysis_reflines_get_count(core->analysis, base, 4, false, false, decode_refline_op, core);
+	mu_assert_notnull(refs, "four-row listing");
+	mu_assert_eq(rz_pvector_len(refs), 2, "both jump destinations are now visible");
+	RzAnalysisRefline *jump = rz_pvector_at(refs, 0);
+	mu_assert_eq(jump->from, base + 128, "first jump");
+	mu_assert_eq(jump->to, base + 131, "forward destination");
+	jump = rz_pvector_at(refs, 1);
+	mu_assert_eq(jump->to, base + 128, "backward destination");
+	rz_pvector_free(refs);
+
+	rz_analysis_set_max_reflines(core->analysis, 1);
+	const ut8 capped[] = { 0xeb, 0x7e, 0xeb, 0x7c, 0x90, 0xeb, 0xfb, 0x90 };
+	ut64 addr = base + 200;
+	mu_assert_true(rz_io_write_at(core->io, addr, capped, sizeof(capped)), "two external jumps before an internal jump");
+	refs = rz_analysis_reflines_get_count(core->analysis, addr, 5, false, false, decode_refline_op, core);
+	mu_assert_notnull(refs, "counted listing with a one-line budget");
+	mu_assert_eq(rz_pvector_len(refs), 1, "only visible targets consume the budget");
+	jump = rz_pvector_at(refs, 0);
+	mu_assert_eq(jump->from, addr + 5, "source after both external jumps");
+	mu_assert_eq(jump->to, addr + 2, "visible backward target");
+	rz_pvector_free(refs);
+	refs = rz_analysis_reflines_get(core->analysis, addr, capped, sizeof(capped), -1, false, false);
+	mu_assert_notnull(refs, "byte-bounded listing");
+	mu_assert_eq(rz_pvector_len(refs), 1, "same budget for a byte range");
+	jump = rz_pvector_at(refs, 0);
+	mu_assert_eq(jump->to, addr + 2, "same backward target");
+	rz_pvector_free(refs);
+	refs = rz_analysis_reflines_get_count(core->analysis, addr, 5, true, false, decode_refline_op, core);
+	mu_assert_notnull(refs, "external lines enabled");
+	mu_assert_eq(rz_pvector_len(refs), 1, "strict cap includes external lines");
+	jump = rz_pvector_at(refs, 0);
+	mu_assert_eq(jump->to, addr + 128, "first external target");
+	rz_pvector_free(refs);
+	refs = rz_analysis_reflines_get_count(core->analysis, base, 4, false, false, decode_refline_op, core);
+	mu_assert_notnull(refs, "forward jump after a metadata row");
+	mu_assert_eq(rz_pvector_len(refs), 1, "later visible edges respect the budget");
+	jump = rz_pvector_at(refs, 0);
+	mu_assert_eq(jump->to, base + 131, "first target lies on the last row");
+	rz_pvector_free(refs);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_disasm_borrowed_prefix(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_notnull(rz_io_open_at(core->io, "malloc://256", RZ_PERM_RWX, 0644, 0, NULL), "map");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "x86");
+	ut8 prefix[] = { 0x90, 0x48 };
+	const ut8 mapped[] = { 0xcc, 0xcc, 0x89, 0xe5, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0, mapped, sizeof(mapped)), "mapped tail");
+	RzPVector *rows = rz_pvector_new((RzPVectorFree)rz_analysis_disasm_text_free);
+	mu_assert_notnull(rows, "output");
+	RzCoreDisasmOptions options = { .vec = rows };
+	int consumed = rz_core_print_disasm(core, 0, prefix, sizeof(prefix), 3, NULL, &options);
+	mu_assert_eq(consumed, 5, "nop, mov and ret across the supplied prefix");
+	mu_assert_eq(rz_pvector_len(rows), 3, "instruction count");
+	RzAnalysisDisasmText *row = rz_pvector_at(rows, 2);
+	mu_assert_eq(row->offset, 4, "ret address");
+	rz_pvector_clear(rows);
+	options.cbytes = true;
+	consumed = rz_core_print_disasm(core, 0, prefix, 1, 3, NULL, &options);
+	mu_assert_eq(consumed, 1, "explicit byte limit");
+	mu_assert_eq(rz_pvector_len(rows), 1, "bounded row count");
+	rz_pvector_free(rows);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_avr_op_input_size(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_arch_configure(core, "avr", 8, NULL, NULL, NULL), "avr");
+	const ut8 code[] = { 0x00, 0x10, 0x0c, 0x94, 0x05, 0x00 }; // cpse r0, r0; jmp 0xa
+	RzAnalysisOp op;
+	int size = rz_analysis_op(core->analysis, &op, 0, code, 2, RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_ESIL);
+	mu_assert_eq(size, 2, "a skip is a complete two-byte instruction");
+	mu_assert_eq(op.fail, 2, "fallthrough is known without lookahead");
+	mu_assert_eq(op.jump, UT64_MAX, "the skipped instruction is unavailable");
+	mu_assert_null(op.il_op, "unknown skip target");
+	mu_assert_streq(rz_strbuf_get(&op.esil), "", "no fabricated ESIL jump");
+	rz_analysis_op_fini(&op);
+	size = rz_analysis_op(core->analysis, &op, 0, code, 3, RZ_ANALYSIS_OP_MASK_INPUT_SIZE);
+	mu_assert_eq(size, -4, "the following opcode word is incomplete");
+	rz_analysis_op_fini(&op);
+	size = rz_analysis_op(core->analysis, &op, 0, code, 4, RZ_ANALYSIS_OP_MASK_INPUT_SIZE);
+	mu_assert_eq(size, 2, "the skipped operand is unnecessary");
+	mu_assert_eq(op.jump, 6, "skip a four-byte jump");
+	rz_analysis_op_fini(&op);
+	size = rz_analysis_op(core->analysis, &op, 2, code + 2, 2, RZ_ANALYSIS_OP_MASK_INPUT_SIZE);
+	mu_assert_eq(size, -4, "decoding the jump itself needs its operand");
+	rz_analysis_op_fini(&op);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_wasm_op_input_size(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_arch_configure(core, "wasm", 32, NULL, NULL, NULL), "wasm");
+	const ut8 table[] = { 0x0e, 2, 0, 0x80, 1, 0 };
+	RzAnalysisOp op;
+	int size = rz_analysis_op(core->analysis, &op, 0, table, 2, RZ_ANALYSIS_OP_MASK_BASIC);
+	rz_analysis_op_fini(&op);
+	mu_assert_eq(size, -1, "legacy result for incomplete input");
+	size = rz_analysis_op(core->analysis, &op, 0, table, 2, RZ_ANALYSIS_OP_MASK_INPUT_SIZE);
+	rz_analysis_op_fini(&op);
+	mu_assert_eq(size, -5, "two labels and a default require at least three more bytes");
+	size = rz_analysis_op(core->analysis, &op, 0, table, sizeof(table), RZ_ANALYSIS_OP_MASK_INPUT_SIZE);
+	rz_analysis_op_fini(&op);
+	mu_assert_eq(size, sizeof(table), "complete table ends at the last input byte");
+	rz_core_free(core);
 	mu_end;
 }
 
@@ -599,17 +741,180 @@ static bool test_dalvik_switch_blocks() {
 	mu_end;
 }
 
+static bool test_alpha_branch_values(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	if (!rz_analysis_use(analysis, "alpha")) {
+		rz_analysis_free(analysis);
+		mu_ignore;
+	}
+	rz_analysis_set_bits(analysis, 64);
+
+	const struct {
+		ut8 bytes[4];
+		const char *link;
+	} cases[] = {
+		{ { 0xfe, 0xff, 0x5f, 0xd3 }, "r26" }, // bsr $26
+		{ { 0xfe, 0xff, 0x3f, 0xc0 }, "r1" }, // br $1
+		{ { 0xfe, 0xff, 0xff, 0xc3 }, NULL }, // br $31
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzAnalysisOp op;
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0x100000000, cases[i].bytes, sizeof(cases[i].bytes), RZ_ANALYSIS_OP_MASK_VAL), sizeof(cases[i].bytes), "branch size");
+		mu_assert_notnull(op.src[0], "branch target");
+		mu_assert_eq(op.src[0]->type, RZ_ANALYSIS_VAL_IMM, "immediate target");
+		mu_assert_eq(op.src[0]->imm, 0xfffffffc, "branch target address");
+		if (cases[i].link) {
+			mu_assert_notnull(op.dst, "link destination");
+			mu_assert_notnull(op.dst->reg, "link register");
+			mu_assert_streq(op.dst->reg->name, cases[i].link, "encoded link register");
+			mu_assert_eq(op.dst->access, RZ_ANALYSIS_ACC_W, "link register access");
+		} else {
+			mu_assert_null(op.dst, "r31 discards the link");
+		}
+		rz_analysis_op_fini(&op);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_dalvik_short_buffer_bounds(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "dalvik"), "dalvik asm");
+	rz_asm_set_bits(a, 32);
+
+	// 2-byte exact heap buffers for packed-switch (0x01), sparse-switch (0x02),
+	// and fill-array-data (0x03) pseudo-opcodes must not read past len.
+	const ut8 short_payloads[][2] = {
+		{ 0x00, 0x01 },
+		{ 0x00, 0x02 },
+		{ 0x00, 0x03 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(short_payloads); i++) {
+		ut8 *buf = malloc(2);
+		mu_assert_notnull(buf, "alloc 2-byte dalvik payload");
+		memcpy(buf, short_payloads[i], 2);
+		RzAsmOp aop = { 0 };
+		int ret = rz_asm_disassemble(a, &aop, buf, 2);
+		mu_assert_eq(ret, 0, "truncated dalvik payload must fail disassembly");
+		mu_assert_streq(rz_asm_op_get_asm(&aop), "invalid", "truncated dalvik payload mnemonic");
+		rz_asm_op_fini(&aop);
+		free(buf);
+	}
+
+	// Valid packed-switch-payload (8 bytes, high bit set in first_key) and sparse-switch-payload (4 bytes).
+	const ut8 valid_packed[8] = { 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x80 };
+	RzAsmOp aop = { 0 };
+	mu_assert_eq(rz_asm_disassemble(a, &aop, valid_packed, sizeof(valid_packed)), 8, "valid packed-switch-payload");
+	rz_asm_op_fini(&aop);
+
+	const ut8 valid_sparse[4] = { 0x00, 0x02, 0x02, 0x00 };
+	mu_assert_eq(rz_asm_disassemble(a, &aop, valid_sparse, sizeof(valid_sparse)), 4, "valid sparse-switch-payload");
+	rz_asm_op_fini(&aop);
+	rz_asm_free(a);
+
+	// 5-byte exact heap buffer on analysis_dalvik const ops (previously read data[2..5] when len > 4).
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	SWITCH_TO_ARCH_BITS("dalvik", 32);
+	const ut8 five_byte_ops[][5] = {
+		{ 0x12, 0x10, 0x00, 0x00, 0x00 }, // const/4 (sz=2)
+		{ 0x15, 0x00, 0x20, 0x41, 0x00 }, // const/high16 (sz=4)
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(five_byte_ops); i++) {
+		ut8 *buf = malloc(5);
+		mu_assert_notnull(buf, "alloc 5-byte dalvik op");
+		memcpy(buf, five_byte_ops[i], 5);
+		RzAnalysisOp op = { 0 };
+		int sz = rz_analysis_op(analysis, &op, 0, buf, 5, RZ_ANALYSIS_OP_MASK_BASIC);
+		mu_assert_true(sz > 0, "5-byte dalvik op decoded");
+		mu_assert_eq(op.val, 0x22, "short len < 6 must not read 4 bytes at data+2");
+		rz_analysis_op_fini(&op);
+		free(buf);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_8051_short_buffer_bounds(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	SWITCH_TO_ARCH_BITS("8051", 8);
+
+	// 1-byte exact heap buffers for 2-byte and 3-byte 8051 opcodes with RZ_ANALYSIS_OP_MASK_IL.
+	const ut8 truncated_1byte[] = {
+		0x01, // ajmp (2)
+		0x02, // ljmp (3)
+		0x05, // inc direct (2)
+		0x10, // jbc (3)
+		0x12, // lcall (3)
+		0x43, // orl direct, #imm (3)
+		0x75, // mov direct, #imm (3)
+		0x90, // mov dptr, #imm16 (3)
+		0xb4, // cjne a, #imm, rel (3)
+		0xc0, // push direct (2)
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(truncated_1byte); i++) {
+		ut8 *buf = malloc(1);
+		mu_assert_notnull(buf, "alloc 1-byte 8051 op");
+		buf[0] = truncated_1byte[i];
+		RzAnalysisOp op = { 0 };
+		int sz = rz_analysis_op(analysis, &op, 0, buf, 1, RZ_ANALYSIS_OP_MASK_ALL);
+		mu_assert_eq(sz, -1, "1-byte truncated 8051 op returns -1");
+		mu_assert_null(op.il_op, "truncated 8051 op must not lift IL");
+		rz_analysis_op_fini(&op);
+		free(buf);
+	}
+
+	// 2-byte exact heap buffer for a 3-byte 8051 opcode (ljmp).
+	ut8 *buf2 = malloc(2);
+	mu_assert_notnull(buf2, "alloc 2-byte 8051 op");
+	buf2[0] = 0x02;
+	buf2[1] = 0x12;
+	RzAnalysisOp op = { 0 };
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, buf2, 2, RZ_ANALYSIS_OP_MASK_IL), -1, "2-byte ljmp returns -1");
+	mu_assert_null(op.il_op, "2-byte ljmp has no IL");
+	rz_analysis_op_fini(&op);
+	free(buf2);
+
+	// Undefined opcode 0xa5 must not lift IL or warn.
+	ut8 *undef = malloc(1);
+	mu_assert_notnull(undef, "alloc 1-byte undefined 8051 op");
+	undef[0] = 0xa5;
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, undef, 1, RZ_ANALYSIS_OP_MASK_IL), 0, "undefined 8051 op size");
+	mu_assert_null(op.il_op, "undefined 8051 op has no IL");
+	rz_analysis_op_fini(&op);
+	free(undef);
+
+	// Valid 3-byte ljmp still lifts IL cleanly.
+	const ut8 valid_ljmp[3] = { 0x02, 0x12, 0x34 };
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, valid_ljmp, sizeof(valid_ljmp), RZ_ANALYSIS_OP_MASK_IL), 3, "valid ljmp size");
+	mu_assert_notnull(op.il_op, "valid ljmp lifts IL");
+	rz_analysis_op_fini(&op);
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);
 	mu_run_test(test_dalvik_switch_payload_bounds);
 	mu_run_test(test_dalvik_switch_blocks);
+	mu_run_test(test_dalvik_short_buffer_bounds);
+	mu_run_test(test_8051_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
+	mu_run_test(test_alpha_branch_values);
 	mu_run_test(test_rz_core_analysis_bytes);
 	mu_run_test(test_rz_core_analysis_bytes_respect_buffer_len);
 	mu_run_test(test_rz_core_analysis_bytes_short_tail);
 	mu_run_test(test_rz_core_analysis_bytes_from_io);
 	mu_run_test(test_rz_core_print_disasm);
+	mu_run_test(test_disasm_borrowed_prefix);
+	mu_run_test(test_counted_refline_range);
+	mu_run_test(test_wasm_op_input_size);
+	mu_run_test(test_avr_op_input_size);
 	mu_run_test(test_rz_core_print_disasm_resolve_aav_symbols);
 	mu_run_test(test_rz_core_il_print_rzil);
 	return tests_passed != tests_run;

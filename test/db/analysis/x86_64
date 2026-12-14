@@ -3215,19 +3215,19 @@ args: 0
 `----------------------------------'
 
 / fcn.00000003();
-|           0x00000003      0010           add   byte [rax], dl
-|           0x00000005      ebf9           jmp   0x0
+|       :   0x00000003      0010           add   byte [rax], dl
+|       `=< 0x00000005      ebf9           jmp   0x0
 
 |           ; CODE XREF from fcn.00000003 @ 0x5
 |           ;-- (0x00000003) fcn.00000003:
-|           0x00000000  ~   b821c10010     mov   eax, 0x1000c121
-|           0x00000005      ebf9           jmp   0x0
+|       .-> 0x00000000  ~   b821c10010     mov   eax, 0x1000c121
+|       `=< 0x00000005      ebf9           jmp   0x0
 
 |           ; CODE XREF from fcn.00000003 @ 0x5
-|           0x00000000  ~   b821c10010     mov   eax, 0x1000c121
+|       .-> 0x00000000  ~   b821c10010     mov   eax, 0x1000c121
 / fcn.00000003();
-|           0x00000003      0010           add   byte [rax], dl
-|           0x00000005      ebf9           jmp   0x0
+|       :   0x00000003      0010           add   byte [rax], dl
+|       `=< 0x00000005      ebf9           jmp   0x0
 EOF
 RUN
 
@@ -4673,5 +4673,25 @@ ret
 0x000000d8 0x000000d9 00:0000 1
 fcn.000000d0 0xd0 [DATA] lea eax, dword [0xd8]
 fcn.000000d0 0xd6 [CODE] jmp eax
+EOF
+RUN
+
+NAME=x86_64 __chkstk register-indirect stack allocation tracking
+FILE=malloc://128
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 57b800200000e8350000004829c4894c24404881c4002000005fc3 @ 0
+wx c3 @ 0x40
+af @ 0
+afvl @ 0
+s 0
+afva
+afvl @ 0
+EOF
+EXPECT=<<EOF
+var int32_t var_1fc8h @ stack - 0x1fc8
+arg int64_t arg1 @ rdi
+var int32_t var_1fc8h @ stack - 0x1fc8
+arg int64_t arg1 @ rdi
 EOF
 RUN

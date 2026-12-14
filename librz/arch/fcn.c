@@ -365,7 +365,7 @@ static bool is_delta_pointer_table(ReadAhead *ra, RzAnalysis *analysis, ut64 add
 	/* check if jump table contains valid deltas */
 	read_ahead(ra, analysis, *jmptbl_addr, (ut8 *)&jmptbl, 64);
 	for (i = 0; i < 3; i++) {
-		dst = lea_ptr + (st32)rz_read_le32(jmptbl);
+		dst = lea_ptr + (st32)rz_read_le32(jmptbl + i);
 		if (!analysis->iob.is_valid_offset(analysis->iob.io, dst, 0)) {
 			RZ_LOG_VERBOSE("Jump table target is not valid: 0x%" PFMT64x "\n", dst);
 			return false;
@@ -840,9 +840,11 @@ static inline bool is_x86_seh(RzAnalysis *analysis, bool is_x86, RzAnalysisOp *o
  *
  * \param item The task item with the parent function and start address to start analysing from.
  * \param tasks The task list to append the new task items to.
+ * \param keep_entry_nop A NOP at a call destination belongs to the callee.
  * \return RzAnalysisBBEndCause Cause a basic block ended.
  */
-static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, RzVector /*<RzAnalysisTaskItem>*/ *tasks) {
+static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
+	RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop) {
 	rz_return_val_if_fail(item && tasks, RZ_ANALYSIS_RET_ERROR);
 	RzAnalysis *analysis = item->fcn->analysis;
 	RzAnalysisFunction *fcn = item->fcn;
@@ -864,8 +866,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 		int cnt;
 		int idx;
 		int after;
-		int pending;
-		int adjust;
+		bool pending;
 		int un_idx; // delay.un_idx
 	} delay = {
 		0
@@ -882,6 +883,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 		is_hexagon = !strncmp(analysis->cur->arch, "hexagon", 7);
 	}
 	is_amd64 = is_x86 ? fcn->cc && !strcmp(fcn->cc, "amd64") : false;
+	bool is_hppa = analysis->cur->arch && !strcmp(analysis->cur->arch, "hppa");
 	bool can_jmpmid = analysis->opt.jmpmid && (is_dalvik || is_x86);
 
 	RzRegItem *variadic_reg = NULL;
@@ -950,6 +952,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 	bool last_is_mov_lr_pc = false;
 	bool last_is_add_lr_pc = false;
 	ut64 last_push_addr = UT64_MAX;
+	RzAnalysisSpTrack sp_track = { 0 };
 	if (rz_analysis_has_valid_limits(analysis) && addr + idx < rz_itv_begin(analysis->limit)) {
 		gotoBeach(RZ_ANALYSIS_RET_END);
 	}
@@ -1040,9 +1043,13 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 				}
 			}
 			switch (op.type & RZ_ANALYSIS_OP_TYPE_MASK) {
+			case RZ_ANALYSIS_OP_TYPE_NOP:
+				if (keep_entry_nop) {
+					break;
+				}
+				/* fall through */
 			case RZ_ANALYSIS_OP_TYPE_TRAP:
 			case RZ_ANALYSIS_OP_TYPE_ILL:
-			case RZ_ANALYSIS_OP_TYPE_NOP:
 				if (rz_analysis_block_relocate(bb, at + op.size, bb->size)) {
 					addr = at + op.size;
 					fcn->addr = addr;
@@ -1054,7 +1061,8 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 		if (op.hint.new_bits) {
 			rz_analysis_hint_set_bits(analysis, op.jump, op.hint.new_bits);
 		}
-		if (idx > 0 && !overlapped) {
+		bool revisiting_branch = delay.pending && !delay.cnt;
+		if (idx > 0 && !overlapped && !revisiting_branch) {
 			bbg = bbget(analysis, at, can_jmpmid);
 			if (bbg && bbg != bb) {
 				bb->jump = at;
@@ -1069,7 +1077,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 				RZ_LOG_DEBUG("Overlapped at 0x%08" PFMT64x "\n", at);
 			}
 		}
-		if (!overlapped) {
+		if (!overlapped && !revisiting_branch) {
 			ut64 newbbsize = bb->size + oplen;
 			if (fcn->ninstr >= analysis->opt.fcn_max_size) {
 				gotoBeach(RZ_ANALYSIS_RET_ERROR);
@@ -1094,7 +1102,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 			rz_analysis_block_set_size(bb, newbbsize);
 			fcn->ninstr++;
 		}
-		if (analysis->opt.trycatch && analysis->binb.get_trycatch) {
+		if (!revisiting_branch && analysis->opt.trycatch && analysis->binb.get_trycatch) {
 			RzPVector *tcs = analysis->binb.get_trycatch(analysis->binb.bin);
 			if (tcs) {
 				void **it;
@@ -1115,16 +1123,14 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 		idx += oplen;
 		delay.un_idx = idx;
 		if (analysis->opt.delay && op.delay > 0 && !delay.pending) {
-			// Handle first pass through a branch delay jump:
-			// Come back and handle the current instruction later.
-			// Save the location of it in `delay.idx`
-			// note, we have still increased size of basic block
-			// (and function)
-			RZ_LOG_DEBUG("Enter branch delay at 0x%08" PFMT64x ". bb->sz=%" PFMT64u "\n", at - oplen, bb->size);
+			// The transfer takes effect after its slots. Record the stack pointer on entry to the first slot.
+			if (!overlapped) {
+				rz_analysis_block_set_op_sp_delta(bb, bb->ninstr - 1, sp - bb->sp_entry);
+			}
+			RZ_LOG_DEBUG("Enter branch delay at 0x%08" PFMT64x ". bb->sz=%" PFMT64u "\n", at, bb->size);
 			delay.idx = idx - oplen;
 			delay.cnt = op.delay;
-			delay.pending = 1; // we need this in case the actual idx is zero...
-			delay.adjust = !overlapped; // adjustment is required later to avoid double count
+			delay.pending = true;
 			continue;
 		}
 
@@ -1142,21 +1148,12 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 				// at the original instruction that entered
 				// the branch delay.
 			}
-		} else if (op.delay > 0 && delay.pending) {
+		} else if (revisiting_branch) {
 			RZ_LOG_DEBUG("Revisit branch delay jump at 0x%08" PFMT64x ". bb->sz=%" PFMT64u "\n", addr + idx - oplen, bb->size);
-			// This is the second pass of the branch delaying opcode
-			// But we also already counted this instruction in the
-			// size of the current basic block, so we need to fix that
-			if (delay.adjust) {
-				rz_analysis_block_set_size(bb, (ut64)delay.after);
-				fcn->ninstr--;
-				RZ_LOG_DEBUG("Correct for branch delay @ 0x%08" PFMT64x " bb.addr=0x%08" PFMT64x " corrected.bb=%" PFMT64u " f.uncorr=%" PFMT64u "\n",
-					addr + idx - oplen, bb->addr, bb->size, rz_analysis_function_linear_size(fcn));
-			}
 			// Next time, we go to the opcode after the delay count
 			// Take care not to use this below, use delay.un_idx instead ...
 			idx = delay.after;
-			delay.pending = delay.after = delay.idx = delay.adjust = 0;
+			delay.pending = false;
 		}
 		// Note: if we got two branch delay instructions in a row due to an
 		// compiler bug or junk or something it wont get treated as a delay
@@ -1180,7 +1177,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 			// A call to the next instruction saves the PC without a return.
 			sp -= analysis->bits / 8;
 		}
-		sp = rz_analysis_op_apply_sp_effect(&op, sp);
+		sp = rz_analysis_op_apply_sp_effect_tracked(analysis, &op, sp, &sp_track);
 		fcn->stack = -sp;
 		if (-sp > fcn->maxstack) {
 			fcn->maxstack = -sp;
@@ -1208,6 +1205,15 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item, R
 		if (op_is_known_reg_jump(&op, last_is_reg_mov_lea, last_reg_mov_lea_name)) {
 			op.type = RZ_ANALYSIS_OP_TYPE_JMP;
 			op.jump = last_reg_mov_lea_val;
+		}
+
+		analysis_resolve_hppa_pc_link(analysis, &op);
+		if (is_hppa && op.type == RZ_ANALYSIS_OP_TYPE_RJMP && analysis->bits == 32 &&
+			analysis->opt.jmptbl && op.size == sizeof(ut32)) {
+			op.switch_op = rz_analysis_hppa_switch(analysis, op.addr, rz_read_ble32(buf, analysis->big_endian));
+			if (op.switch_op) {
+				op.type = RZ_ANALYSIS_OP_TYPE_SWITCH;
+			}
 		}
 
 		switch (op.type & RZ_ANALYSIS_OP_TYPE_MASK) {
@@ -1867,23 +1873,13 @@ RZ_API bool rz_analysis_task_item_new(RZ_NONNULL RzAnalysis *analysis, RZ_NONNUL
 	return rz_vector_push(tasks, &item);
 }
 
-/**
- * \brief Runs analysis on the task items.
- *
- * Runs control-flow and variable usage analysis on each of the task items until tasks vector becomes empty.
- * Items are removed from the tasks vector as they are processed.
- * Items are added to the tasks vector as new basic blocks are found to be analyzed.
- *
- * \param tasks Pointer to RzVector of RzAnalysisTaskItem to be performed analysis on.
- */
-RZ_API int rz_analysis_run_tasks(RZ_NONNULL RzVector /*<RzAnalysisTaskItem>*/ *tasks) {
-	rz_return_val_if_fail(tasks, RZ_ANALYSIS_RET_ERROR);
+static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop) {
 	int ret = RZ_ANALYSIS_RET_ERROR;
 	while (!rz_vector_empty(tasks)) {
 		RzAnalysisTaskItem item;
 		rz_vector_pop(tasks, &item);
 		RzAnalysis *analysis = item.fcn->analysis;
-		int r = run_basic_block_analysis(&item, tasks);
+		int r = run_basic_block_analysis(&item, tasks, keep_entry_nop);
 		switch (r) {
 		case RZ_ANALYSIS_RET_BRANCH:
 		case RZ_ANALYSIS_RET_COND:
@@ -1904,6 +1900,16 @@ RZ_API int rz_analysis_run_tasks(RZ_NONNULL RzVector /*<RzAnalysisTaskItem>*/ *t
 		}
 	}
 	return ret;
+}
+
+/**
+ * \brief Resume control-flow and variable analysis until all pending blocks have been visited.
+ *
+ * \param tasks Pending blocks. Branches can add successor blocks during analysis.
+ */
+RZ_API int rz_analysis_run_tasks(RZ_NONNULL RzVector /*<RzAnalysisTaskItem>*/ *tasks) {
+	rz_return_val_if_fail(tasks, RZ_ANALYSIS_RET_ERROR);
+	return run_analysis_tasks(tasks, false);
 }
 
 RZ_API bool rz_analysis_check_fcn(RzAnalysis *analysis, ut8 *buf, ut16 bufsz, ut64 addr, ut64 low, ut64 high) {
@@ -2016,7 +2022,7 @@ RZ_API int rz_analysis_fcn(RzAnalysis *analysis, RzAnalysisFunction *fcn, ut64 a
 	RzVector tasks;
 	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
 	rz_analysis_task_item_new(analysis, &tasks, fcn, NULL, addr, 0);
-	int ret = rz_analysis_run_tasks(&tasks);
+	int ret = run_analysis_tasks(&tasks, reftype == RZ_ANALYSIS_XREF_TYPE_CALL);
 	rz_vector_fini(&tasks);
 	return ret;
 }
@@ -2399,8 +2405,22 @@ RZ_API bool rz_analysis_function_set_type_str(RzAnalysis *a, RZ_NONNULL RzAnalys
 	char *error_msg = NULL;
 	// At first we should check if the type is already presented in the types database
 	// and remove it if exists
-	if (rz_type_func_exist(a->typedb, f->name)) {
+	if (f->name && rz_type_func_exist(a->typedb, f->name)) {
 		rz_type_func_delete(a->typedb, f->name);
+	}
+	// Tree-sitter C splits dotted function names (e.g. "sym.strlen") and stores
+	// only the trailing identifier in typedb->callables. Detach any pre-existing
+	// callable under that suffix before parsing so it neither collides nor gets overwritten.
+	const char *dot = f->name ? strrchr(f->name, '.') : NULL;
+	const char *dot_suffix = (dot && dot[1]) ? dot + 1 : NULL;
+	RzCallable *saved_callable = NULL;
+	if (dot_suffix) {
+		HtSPKv *kv = ht_sp_find_kv(a->typedb->callables, dot_suffix, NULL);
+		if (kv && kv->value) {
+			saved_callable = kv->value;
+			kv->value = NULL;
+			ht_sp_delete(a->typedb->callables, dot_suffix);
+		}
 	}
 	// Then we create a new one by parsing the string
 	RzType *result = rz_type_parse_string_declaration_single(a->typedb->parser, sig, &error_msg);
@@ -2410,19 +2430,38 @@ RZ_API bool rz_analysis_function_set_type_str(RzAnalysis *a, RZ_NONNULL RzAnalys
 			free(error_msg);
 		}
 		RZ_LOG_ERROR("Cannot parse callable type\n");
-		return false;
+		goto err;
 	}
+	free(error_msg);
 	// Parsed result should be RzCallable
 	if (result->kind != RZ_TYPE_KIND_CALLABLE) {
 		RZ_LOG_ERROR("Parsed function signature should be RzCallable\n");
-		return false;
+		goto err;
 	}
 	if (!result->callable) {
 		RZ_LOG_ERROR("Parsed function signature should not be NULL\n");
-		return false;
+		goto err;
 	}
 	rz_analysis_function_set_type(a, f, result->callable);
+	if (dot_suffix && RZ_STR_EQ(dot_suffix, result->callable->name)) {
+		// Drop the truncated callable artifact created for the dotted name.
+		rz_type_func_delete(a->typedb, dot_suffix);
+	}
+	if (saved_callable && !ht_sp_insert(a->typedb->callables, dot_suffix, saved_callable)) {
+		rz_type_callable_free(saved_callable);
+	}
+	rz_type_free(result);
 	return true;
+
+err:
+	if (dot_suffix) {
+		rz_type_func_delete(a->typedb, dot_suffix);
+	}
+	if (saved_callable && !ht_sp_insert(a->typedb->callables, dot_suffix, saved_callable)) {
+		rz_type_callable_free(saved_callable);
+	}
+	rz_type_free(result);
+	return false;
 }
 
 /**

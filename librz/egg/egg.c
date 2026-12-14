@@ -142,6 +142,8 @@ RZ_API void rz_egg_free(RzEgg *egg) {
 }
 
 RZ_API void rz_egg_reset(RzEgg *egg) {
+	rz_egg_lang_free(egg);
+	egg->context = 0;
 	rz_egg_lang_include_init(egg);
 	rz_buf_free(egg->src);
 	rz_buf_free(egg->buf);
@@ -355,12 +357,14 @@ static int rz_egg_append_bytes(RzEgg *egg, const ut8 *b, int len) {
 
 RZ_API void rz_egg_printf(RzEgg *egg, const char *fmt, ...) {
 	va_list ap;
-	int len;
-	char buf[1024];
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
 	va_start(ap, fmt);
-	len = vsnprintf(buf, sizeof(buf), fmt, ap);
-	rz_buf_append_bytes(egg->buf, (const ut8 *)buf, len);
+	if (rz_strbuf_vappendf(&sb, fmt, ap)) {
+		rz_buf_append_bytes(egg->buf, (const ut8 *)rz_strbuf_get(&sb), rz_strbuf_length(&sb));
+	}
 	va_end(ap);
+	rz_strbuf_fini(&sb);
 }
 
 RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
@@ -569,6 +573,7 @@ RZ_API int rz_egg_shellcode(RZ_NONNULL RZ_BORROW RzEgg *egg, const char *name) {
 			ut64 tmpsz;
 			const ut8 *tmp = rz_buf_data(b, &tmpsz);
 			rz_egg_raw(egg, tmp, tmpsz);
+			rz_buf_free(b);
 			rz_iterator_fini(&iter);
 			return true;
 		}

@@ -55,9 +55,22 @@ bool test_rz_run_profile(void) {
 	mu_end;
 }
 
+bool test_rz_run_blank_command(void) {
+	RzRunProfile *rp = rz_run_new(NULL);
+	mu_assert_notnull(rp, "create new run profile");
+	// a blank command substitution must fail cleanly
+	mu_assert_false(rz_run_parseline(rp, "arg1=!"), "blank ! command");
+	mu_assert_false(rz_run_parseline(rp, "arg1=!  "), "blank ! command with spaces");
+	mu_assert_false(rz_run_parseline(rp, "arg1=` `"), "blank backtick command");
+	mu_assert_false(rz_run_parseline(rp, "arg2=:! "), "blank :! command");
+	rz_run_free(rp);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_run_profile_parse);
 	mu_run_test(test_rz_run_profile);
+	mu_run_test(test_rz_run_blank_command);
 	return tests_passed != tests_run;
 }
 

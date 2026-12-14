@@ -228,7 +228,6 @@ static const CCRDescribe *get_ccr_describe(ut8 crr) {
 	}
 	return ccr;
 branch_fail:
-	rz_warn_if_reached();
 	return NULL;
 }
 
@@ -263,7 +262,7 @@ static bool pat_const_check(ut64 pat, ut32 b) {
 	return (pat & mask) == (b & mask);
 }
 
-static bool EA_parse(const ut8 *buf, size_t pat_index, ut8 len,
+static bool EA_parse(const ut8 *buf, size_t pat_index, int len,
 	const H8500EADescribe *ea_describe, H8500Instruction *ins) {
 	if (len < 1) {
 		return false;
@@ -462,7 +461,11 @@ static bool operand_parse(const ut8 *buf, size_t pat_index, int len,
 
 	if (pat & Crr) {
 		op->rn = b & MASK_Rrr;
-		ins->operand_size = get_ccr_describe(op->rn)->sz;
+		const CCRDescribe *ccr = get_ccr_describe(op->rn);
+		if (!ccr) {
+			return false;
+		}
+		ins->operand_size = ccr->sz;
 		op->flags = AddrREG | Crr;
 	}
 
@@ -523,7 +526,7 @@ static bool operand_parse(const ut8 *buf, size_t pat_index, int len,
 			op->ri_disp.disp = (st16)b;
 			op->flags = AddrRIDisp;
 		} else {
-			op->disp = (st16)b;
+			op->disp = (st8)b;
 			op->flags = AddrPCRel;
 		}
 	}

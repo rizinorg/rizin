@@ -7,7 +7,7 @@ Cd 4096
 pd 2~?
 EOF
 EXPECT=<<EOF
-18
+258
 EOF
 RUN
 
@@ -981,5 +981,23 @@ EXPECT=<<EOF
             ;-- _Exit:
             0x00001020      endbr64                                    ; [10] -r-x section size 16 named .plt.sec
             0x00001024      jmp   qword [reloc._Exit]                  ; [0x3ff8:8]=0x4008 reloc.target._Exit
+EOF
+RUN
+
+NAME=asm.var.summary skips empty variable list
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.lines=false
+e asm.bytes=false
+e asm.var.summary=2
+wx c3
+af fcn.empty
+pdf
+EOF
+EXPECT=<<EOF
+fcn.empty();
+0x00000000      ret
 EOF
 RUN

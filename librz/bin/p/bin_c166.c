@@ -52,7 +52,7 @@ rz_bin_c166_obj *rz_bin_format_c166_load(const ut8 *buf, ut64 size) {
 	}
 	ut16 i = 0;
 	while (i <= (1 << 9)) {
-		if (i > size) {
+		if (i >= size) {
 			break;
 		}
 		const ut8 cc = rz_read_le8(buf + i);
@@ -63,6 +63,9 @@ rz_bin_c166_obj *rz_bin_format_c166_load(const ut8 *buf, ut64 size) {
 			continue;
 		}
 		i += 4;
+		if (i >= size) {
+			break;
+		}
 		const ut8 cc2 = rz_read_le8(buf + i);
 		if (!cc2 || cc2 != 0xFA) {
 			if (cc2 == 0xFF || cc2 == 0x00) {
@@ -237,25 +240,6 @@ static RzPVector /*<RzBinString *>*/ *strings(RzBinFile *bf) {
 	return rz_bin_file_strings(bf, &opt);
 }
 
-static RzBinAddr *binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
-	if (!bf || !bf->o || !bf->o->bin_obj) {
-		return NULL;
-	}
-	const rz_bin_c166_obj *obj = bf->o->bin_obj;
-	if (type == RZ_BIN_SPECIAL_SYMBOL_ENTRY) {
-		// entrypoint is always RESET vector (0xC00000)
-		RzBinAddr *ptr = RZ_NEW0(RzBinAddr);
-		if (!ptr) {
-			RZ_FREE(ptr);
-			return NULL;
-		}
-		ptr->type = RZ_BIN_SPECIAL_SYMBOL_ENTRY;
-		ptr->vaddr = obj->base_addr;
-		return ptr;
-	}
-	return NULL;
-}
-
 static RzPVector /*<RzBinSymbol *>*/ *symbols(RzBinFile *bf) {
 	if (!bf || !bf->o) {
 		return NULL;
@@ -319,7 +303,6 @@ struct rz_bin_plugin_t rz_bin_plugin_c166 = {
 	.sections = &sections,
 	.bin_structure = &c166_structure,
 	.info = &info,
-	.binsym = &binsym,
 	.symbols = &symbols,
 	.strings = &strings,
 	.baddr = baddr

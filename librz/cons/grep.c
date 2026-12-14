@@ -95,14 +95,7 @@ static RZ_OWN char *json_path_array_projection(RZ_BORROW const RzJson *json, con
 		}
 		pj_o(pj);
 		rz_list_foreach (fields, it, field) {
-			const RzJson *value = NULL;
-			const RzJson *child;
-			for (child = item->children.first; child; child = child->next) {
-				if (child->key && RZ_STR_EQ(child->key, field)) {
-					value = child;
-					break;
-				}
-			}
+			const RzJson *value = rz_json_get(item, field);
 			if (value) {
 				char *value_json = rz_json_as_string(value, true);
 				if (!value_json) {
@@ -176,7 +169,7 @@ static const char *help_detail_tilde[] = {
 	" {}", "", "json indentation",
 	" {}..", "", "less json indentation",
 	" {}...", "", "hud json indentation",
-	" {path}", "", "json path grep",
+	" {path}", "", "json path grep (e.g. {[0].key} or {.[]\\|{k1,k2}})",
 	"endmodifier:", "", "",
 	" $", "", "words must be placed at the end of line",
 	"column:", "", "",
@@ -653,9 +646,14 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 				cons->context->buffer = out;
 				cons->context->buffer_len = strlen(out);
 				cons->context->buffer_sz = cons->context->buffer_len + 1;
-				grep->json = 0;
 				rz_cons_newline(cons);
+			} else {
+				cons->context->buffer_len = 0;
+				if (cons->context->buffer) {
+					cons->context->buffer[0] = '\0';
+				}
 			}
+			grep->json = 0;
 			RZ_FREE(grep->json_path);
 		} else {
 			const char *palette[] = {

@@ -280,7 +280,7 @@ static RzAnalysisValue *m68k_value_from_operand(RzAnalysis *a, csh handle, const
 		}
 		value->regdelta = m68k_reg_get(a, handle, operand->mem.index_reg);
 		value->mul = operand->mem.scale;
-		value->delta = operand->mem.disp + operand->mem.in_disp + operand->mem.out_disp;
+		value->delta = (st64)operand->mem.disp + (st64)operand->mem.in_disp + (st64)operand->mem.out_disp;
 		if (rz_m68k_op_is_absolute_mem(operand)) {
 			value->absolute = true;
 			value->base = rz_m68k_op_absolute_mem_address(operand);
@@ -1024,7 +1024,8 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
 	}
 	n = cs_disasm(ctx->handle, (ut8 *)buf, len, addr, 1, &insn);
-	if (n < 1 || !insn || insn->size < 1) {
+	bool pmmu_branch = insn && rz_m68k_insn_is_pmmu_branch(insn);
+	if (n < 1 || !insn || insn->size < 1 || (pmmu_branch && mode != CS_MODE_M68K_020)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		opsize = op->size = M68K_MIN_OP_SIZE;
 		goto beach;
@@ -1038,6 +1039,12 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = rz_m68k_cs_get_il_op(ctx->handle, mode, insn, addr);
+	}
+	if (pmmu_branch && insn->size >= 4 && m68k->op_count == 1 && m68k->operands[0].type == M68K_OP_BR_DISP) {
+		op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
+		handle_branch_instruction(op, addr, m68k, RZ_ANALYSIS_OP_TYPE_CJMP, 0);
+		m68k_set_opdir(op);
+		goto beach;
 	}
 	switch (insn->id) {
 	case M68K_INS_INVALID:
@@ -1691,7 +1698,9 @@ static char *m68k_get_reg_profile(RzAnalysis *analysis) {
 		"fpu	fp5		.80	294	0\n" // FPU data register 5, 80-bit extended precision
 		"fpu	fp6		.80	304	0\n" // FPU data register 6, 80-bit extended precision
 		"fpu	fp7		.80	314	0\n" // FPU data register 7, 80-bit extended precision
-		"gpr	cp_external_data	.32	324	0\n";
+		"gpr	cp_external_data	.32	324	0\n"
+		"gpr	fpu_state	.32	328	0\n"
+		"gpr	fpu_excp_frame	.96	332	0\n";
 	return rz_str_dup(p);
 }
 

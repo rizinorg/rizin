@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "pe.h"
+#include <rz_util/rz_set.h>
+#include <rz_util/rz_utf16.h>
 
 RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_pe_get_clr_symbols)(RzBinPEObj *bin) {
 	if (!bin || !bin->clr || !bin->clr->methoddefs) {
@@ -144,4 +146,143 @@ int PE_(bin_pe_init_clr)(RzBinPEObj *bin) {
 
 	bin->clr = clr;
 	return 0;
+}
+
+/**
+ * \brief Append embedded .NET CLR ManifestResource entries to \p out.
+ */
+void PE_(rz_bin_pe_get_clr_resources)(RzBinPEObj *bin, RzPVector /*<RzBinResource *>*/ *out, size_t *index) {
+	if (!bin->clr || !bin->clr->header || !bin->clr->manifestresources || !bin->clr->strings) {
+		return;
+	}
+	ut32 rsrc_rva = bin->clr->header->ResourcesDirectoryAddress;
+	ut32 rsrc_size = bin->clr->header->ResourcesDirectorySize;
+	if (!rsrc_rva || rsrc_size < 4) {
+		return;
+	}
+	ut64 image_base = PE_(rz_bin_pe_get_image_base)(bin);
+	void **it;
+	rz_pvector_foreach (bin->clr->manifestresources, it) {
+		Pe_image_metadata_manifestresource *mr = *it;
+		if (mr->implementation != 0 || mr->offset > rsrc_size || rsrc_size - mr->offset < 4 || UT32_ADD_OVFCHK(rsrc_rva, mr->offset)) {
+			continue;
+		}
+		ut32 entry_rva = rsrc_rva + mr->offset;
+		ut64 entry_paddr = PE_(bin_pe_rva_to_paddr)(bin, entry_rva);
+		ut32 res_len = 0;
+		if (!rz_buf_read_le32_at(bin->b, entry_paddr, &res_len) || res_len > rsrc_size - mr->offset - 4) {
+			continue;
+		}
+		char *name = rz_buf_get_string(bin->clr->strings, mr->name);
+		if (!name) {
+			continue;
+		}
+		RzBinResource *br = RZ_NEW0(RzBinResource);
+		if (!br) {
+			free(name);
+			return;
+		}
+		br->index = (*index)++;
+		br->name = name;
+		br->time = rz_str_dup("");
+		br->type = rz_str_dup("CLR_MANIFEST");
+		br->language = rz_str_dup((mr->flags & 0x07) == 1 ? "PUBLIC" : "PRIVATE");
+		br->paddr = entry_paddr + 4;
+		br->vaddr = image_base + (ut64)entry_rva + 4;
+		br->size = res_len;
+		if (!br->time || !br->type || !br->language) {
+			rz_bin_resource_free(br);
+			return;
+		}
+		rz_pvector_push(out, br);
+	}
+}
+
+static bool clr_read_compressed_u32(RzBuffer *b, ut64 off, ut32 *val_out, ut32 *hdr_len_out) {
+	ut8 buf[4] = { 0 };
+	st64 n = rz_buf_read_at(b, off, buf, sizeof(buf));
+	if (n < 1) {
+		return false;
+	}
+	if ((buf[0] & 0x80) == 0) {
+		*val_out = buf[0];
+		*hdr_len_out = 1;
+		return true;
+	}
+	if ((buf[0] & 0xC0) == 0x80 && n >= 2) {
+		*val_out = ((ut32)(buf[0] & 0x3F) << 8) | buf[1];
+		*hdr_len_out = 2;
+		return true;
+	}
+	if ((buf[0] & 0xE0) == 0xC0 && n >= 4) {
+		*val_out = ((ut32)(buf[0] & 0x1F) << 24) | ((ut32)buf[1] << 16) | ((ut32)buf[2] << 8) | buf[3];
+		*hdr_len_out = 4;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * \brief Append decoded UTF-16LE entries from the .NET CLR `#US` user-string heap to \p out.
+ */
+void PE_(rz_bin_pe_get_clr_user_strings)(RzBinPEObj *bin, RzPVector /*<RzBinString *>*/ *out) {
+	if (!bin->clr || !bin->clr->header || !bin->clr->us || !bin->clr->us_stream) {
+		return;
+	}
+	ut64 us_size = rz_buf_size(bin->clr->us);
+	ut64 md_paddr = PE_(bin_pe_rva_to_paddr)(bin, bin->clr->header->MetaDataDirectoryAddress);
+	ut64 us_paddr_base = md_paddr + bin->clr->us_stream->Offset;
+	ut64 us_vaddr_base = PE_(rz_bin_pe_get_image_base)(bin) +
+		(ut64)bin->clr->header->MetaDataDirectoryAddress + bin->clr->us_stream->Offset;
+
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (out, it) {
+		RzBinString *existing = *it;
+		rz_set_u_add(seen, existing->paddr);
+	}
+
+	ut64 off = 1;
+	while (off < us_size) {
+		ut32 blob_len = 0;
+		ut32 hdr_len = 0;
+		if (!clr_read_compressed_u32(bin->clr->us, off, &blob_len, &hdr_len) ||
+			hdr_len > us_size - off || blob_len > us_size - off - hdr_len) {
+			break;
+		}
+		ut32 str_bytes = blob_len & ~1u;
+		ut64 str_paddr = us_paddr_base + off + hdr_len;
+		if (str_bytes >= 2 && !rz_set_u_contains(seen, str_paddr)) {
+			ut8 *raw = malloc(str_bytes);
+			if (!raw) {
+				break;
+			}
+			if (rz_buf_read_at(bin->clr->us, off + hdr_len, raw, str_bytes) == (st64)str_bytes) {
+				ut8 *utf8 = rz_str_utf16_to_utf8(raw, str_bytes, false);
+				if (RZ_STR_ISNOTEMPTY(utf8)) {
+					RzBinString *bs = RZ_NEW0(RzBinString);
+					if (bs) {
+						bs->string = (char *)utf8;
+						bs->paddr = str_paddr;
+						bs->vaddr = us_vaddr_base + off + hdr_len;
+						bs->size = str_bytes;
+						bs->length = str_bytes / 2;
+						bs->type = RZ_STRING_ENC_UTF16LE;
+						rz_pvector_push(out, bs);
+						rz_set_u_add(seen, str_paddr);
+					} else {
+						free(utf8);
+					}
+				} else {
+					free(utf8);
+				}
+			}
+			free(raw);
+		}
+		off += (ut64)hdr_len + blob_len;
+	}
+	rz_set_u_free(seen);
 }

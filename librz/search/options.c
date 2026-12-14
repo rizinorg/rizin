@@ -50,12 +50,20 @@ static bool element_chunk_ratio_ok(ut64 element_size, ut64 chunk_size) {
 }
 
 /**
- * \brief Sets opt->element_size and the updates the chunk size dependent on `element_size`.
+ * \brief Sets opt->element_size and updates the chunk size dependent on `element_size`.
+ *
+ * If \p opt already has a larger `element_size` configured (e.g. via `search.chunk`),
+ * the existing `element_size` and `chunk_size` are preserved so caller-configured
+ * overlap windows are not shrunk.
+ *
  * \param opt The search options.
  * \param element_size The size in bytes of the element to search for.
  */
 RZ_API bool rz_search_opt_set_chunk_size(RZ_NONNULL RzSearchOpt *opt, ut64 element_size) {
-	rz_return_val_if_fail(opt, false);
+	rz_return_val_if_fail(opt && element_size, false);
+	if (element_size <= opt->element_size) {
+		return true;
+	}
 	if (!element_chunk_ratio_ok(element_size, opt->chunk_size)) {
 		if (!set_chunk_size(opt, element_size * RZ_SEARCH_MIN_ELEMENTS_PER_CHUNK)) {
 			RZ_LOG_ERROR("search: Element to search is too big.\n");
