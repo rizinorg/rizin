@@ -251,7 +251,7 @@ RZ_API RzBinFile *rz_bin_reload(RzBin *bin, RzBinFile *bf, ut64 baseaddr) {
 	opt.obj_opts.elf_checks_segments = elf_checks_segments;
 	opt.obj_opts.big_endian = big_endian;
 	opt.filename = bf->file;
-	rz_buf_seek(bf->buf, 0, RZ_BUF_SET);
+	rz_buf_seek(bf->buf, 0, RZ_BUF_SET, NULL);
 	RzBinFile *nbf = rz_bin_open_buf(bin, bf->buf, &opt);
 	rz_bin_file_delete(bin, bf);
 	return nbf;

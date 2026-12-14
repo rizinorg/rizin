@@ -26,7 +26,7 @@ static bool sparse_limits(SparsePriv *priv, ut64 *max) {
 		return false;
 	}
 	RzBufferSparseChunk *c = rz_vector_index_ptr(&priv->chunks, rz_vector_len(&priv->chunks) - 1);
-	*max = c->to + 1;
+	*max = c->to == UT64_MAX ? UT64_MAX : c->to + 1;
 	return true;
 }
 
@@ -204,51 +204,62 @@ static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		return 0;
 	}
 	SparsePriv *priv = get_priv_sparse(b);
-	ut64 max = priv->offset + len - 1;
-	if (max < priv->offset) {
+	ut64 cur = priv->offset;
+	ut64 max = cur + len - 1;
+	if (max < cur) {
 		max = UT64_MAX;
-		len = max - priv->offset + 1;
+		len = max - cur + 1;
 	}
+	ut64 rem = len;
 	// first inside-chunk is special because we might start inside of it
-	size_t r = 0;
-	size_t i = chunk_index_in(priv, priv->offset);
+	ut64 r = 0;
+	size_t i = chunk_index_in(priv, cur);
 	if (i) {
 		RzBufferSparseChunk *c = rz_vector_index_ptr(&priv->chunks, i - 1);
-		if (priv->offset <= c->to) {
+		if (cur <= c->to) {
 			ut64 to = RZ_MIN(c->to, max);
-			ut64 rsz = to - priv->offset + 1;
-			memcpy(buf, c->data + (priv->offset - c->from), rsz);
-			priv->offset += rsz;
+			ut64 rsz = to - cur + 1;
+			memcpy(buf, c->data + (cur - c->from), rsz);
 			buf += rsz;
 			r += rsz;
+			rem -= rsz;
+			cur = to == UT64_MAX ? UT64_MAX : to + 1;
 		}
 	}
 	// non-chunk/chunk alternating
-	while (priv->offset <= max) {
+	while (rem > 0) {
 		// in each iteration, write one part like [0xff, 0xff, 0xff][some chunk]
-		ut64 empty_to = max; // inclusive offset to which to fill with 0xff
-		ut64 next_off = empty_to + 1; // offset to start at in the next iteration
+		ut64 step_to = max; // inclusive end of this iteration
+		ut64 empty_len = rem;
+		RzBufferSparseChunk *chunk = NULL;
 		if (i < rz_vector_len(&priv->chunks)) {
 			RzBufferSparseChunk *c = rz_vector_index_ptr(&priv->chunks, i);
-			if (c->from <= empty_to) {
-				next_off = RZ_MIN(c->to + 1, next_off);
-				empty_to = c->from - 1;
-				memcpy(buf + empty_to - priv->offset + 1, c->data, next_off - empty_to - 1);
-				r += next_off - priv->offset;
+			if (c->from <= max) {
+				chunk = c;
+				step_to = RZ_MIN(c->to, max);
+				empty_len = c->from - cur;
 			}
 			i++;
 		}
-		if (empty_to >= priv->offset) {
+		if (empty_len > 0) {
 			// fill non-chunk part with 0xff or base file
 			if (priv->base) {
-				rz_buf_read_at(priv->base, priv->offset, buf, empty_to - priv->offset + 1);
+				rz_buf_read_at(priv->base, cur, buf, empty_len);
 			} else {
-				memset(buf, b->Oxff_priv, empty_to - priv->offset + 1);
+				memset(buf, b->Oxff_priv, empty_len);
 			}
 		}
-		buf += next_off - priv->offset;
-		priv->offset = next_off;
+		ut64 step_len = step_to - cur + 1;
+		if (chunk) {
+			ut64 chunk_len = step_to - chunk->from + 1;
+			memcpy(buf + empty_len, chunk->data, chunk_len);
+			r += step_len;
+		}
+		buf += step_len;
+		rem -= step_len;
+		cur = step_to == UT64_MAX ? UT64_MAX : step_to + 1;
 	}
+	priv->offset = cur;
 	return priv->base ? len : r; // if there is a base file, read always fills the entire buffer (to keep the 0xff of the base)
 }
 
@@ -267,36 +278,26 @@ static st64 buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 		break;
 	}
 	if (r >= 0) {
-		priv->offset += r;
+		priv->offset = UT64_ADD_OVFCHK(priv->offset, (ut64)r) ? UT64_MAX : priv->offset + (ut64)r;
 	}
 	return r;
 }
 
-static st64 buf_sparse_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_sparse_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_sparse_priv *priv = get_priv_sparse(b);
-	ut64 max;
-	if (addr < 0 && (-addr) > (st64)priv->offset) {
-		return -1;
+	ut64 max = 0;
+	if (whence == RZ_BUF_END && !sparse_limits(priv, &max)) {
+		max = 0;
 	}
-
-	switch (whence) {
-	case RZ_BUF_CUR:
-		priv->offset += addr;
-		break;
-	case RZ_BUF_SET:
-		priv->offset = addr;
-		break;
-	case RZ_BUF_END:
-		if (!sparse_limits(priv, &max)) {
-			max = 0;
-		}
-		priv->offset = max + addr;
-		break;
-	default:
-		rz_warn_if_reached();
-		return -1;
+	ut64 val = 0;
+	if (!rz_seek_offset(priv->offset, max, addr, whence, &val)) {
+		return false;
 	}
-	return priv->offset;
+	priv->offset = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static const RzBufferMethods buffer_sparse_methods = {

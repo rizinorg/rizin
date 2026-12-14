@@ -88,7 +88,7 @@ bool test_flirt_pat_unsorted_local_offsets_sig_roundtrip(void) {
 		.libname = "test_unsorted",
 	};
 	mu_assert_true(rz_sign_flirt_write_compressed_pattern_to_buffer(node, sig_buf, &opts), "write sig");
-	rz_buf_seek(sig_buf, 0, RZ_BUF_SET);
+	rz_buf_seek(sig_buf, 0, RZ_BUF_SET, NULL);
 
 	RzFlirtNode *sig_node = rz_sign_flirt_parse_compressed_pattern_from_buffer(sig_buf, RZ_FLIRT_SIG_ARCH_386, NULL);
 	mu_assert_notnull(sig_node, "parsed sig node");

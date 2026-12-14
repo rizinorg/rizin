@@ -130,8 +130,8 @@ static struct rz_bin_pe_export_t *parse_symbol_table(RzBinPEObj *bin, struct rz_
 }
 
 static int read_image_export_directory(RzBuffer *b, ut64 addr, PE_(image_export_directory) * export_dir) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut64 o_addr = 0;
+	if (!rz_buf_tell(b, &o_addr) || !rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 	ut8 buf[sizeof(PE_(image_export_directory))];
@@ -147,7 +147,7 @@ static int read_image_export_directory(RzBuffer *b, ut64 addr, PE_(image_export_
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfFunctions, 32);
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfNames, 32);
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfOrdinals, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 	return sizeof(PE_(image_export_directory));
 }
 

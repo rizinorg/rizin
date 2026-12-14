@@ -243,7 +243,7 @@ RZ_API bool rz_deflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 
 	ut8 *src_tmpbuf = malloc(block_size), *dst_tmpbuf = malloc(block_size);
 
-	dst_cursor = rz_buf_tell(dst);
+	rz_buf_tell(dst, &dst_cursor);
 	while ((src_readlen = rz_buf_read_at(src, src_cursor, src_tmpbuf, block_size)) > 0) {
 		src_cursor += src_readlen;
 		stream.avail_in = src_readlen;

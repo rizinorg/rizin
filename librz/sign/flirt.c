@@ -993,7 +993,7 @@ err_exit:
 }
 
 static bool parse_v5_header(RzBuffer *buf, idasig_v5_t *header) {
-	rz_buf_seek(buf, 0, RZ_BUF_SET);
+	rz_buf_seek(buf, 0, RZ_BUF_SET, NULL);
 	if (rz_buf_read(buf, header->magic, sizeof(header->magic)) != sizeof(header->magic)) {
 		return false;
 	}
@@ -1259,7 +1259,9 @@ RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_compressed_pattern_from_buffer(RZ
 
 	name[header->library_name_len] = '\0';
 
-	size = rz_buf_size(flirt_buf) - rz_buf_tell(flirt_buf);
+	ut64 pos = 0;
+	rz_buf_tell(flirt_buf, &pos);
+	size = rz_buf_size(flirt_buf) - pos;
 	buf = malloc(size);
 	if (!buf) {
 		RZ_LOG_ERROR("FLIRT: failed to allocate buffer for signature body\n");

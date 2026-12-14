@@ -144,15 +144,17 @@ RZ_IPI bool PDBSymbolIter_next(PDBSymbolIter *iter, PDBSymbol *symbol) {
 	}
 	RzBuffer *b = NULL;
 
-	while (rz_buf_tell(iter->b) < rz_buf_size(iter->b)) {
-		PDBSymbolIndex index = rz_buf_tell(iter->b);
+	ut64 pos = 0;
+	while (rz_buf_tell(iter->b, &pos) && pos < rz_buf_size(iter->b)) {
+		PDBSymbolIndex index = pos;
 		ut16 length = 0;
 		map_err(rz_buf_read_le16(iter->b, &length));
 		if (length < 2) {
 			return false;
 		}
-		const ut64 begin = rz_buf_tell(iter->b);
-		rz_buf_seek(iter->b, length, RZ_BUF_CUR);
+		ut64 begin = 0;
+		map_err(rz_buf_tell(iter->b, &begin));
+		rz_buf_seek(iter->b, length, RZ_BUF_CUR, NULL);
 		if (!symbol) {
 			goto loop_continue;
 		}
@@ -185,7 +187,7 @@ err:
 
 RZ_IPI bool PDBSymbolIter_seek(PDBSymbolIter *iter, PDBSymbolIndex index) {
 	map_err(iter);
-	rz_buf_seek(iter->b, index, RZ_BUF_SET);
+	rz_buf_seek(iter->b, index, RZ_BUF_SET, NULL);
 	return true;
 err:
 	return false;

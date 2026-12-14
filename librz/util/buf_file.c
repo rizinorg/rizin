@@ -47,12 +47,12 @@ static bool buf_file_fini(RzBuffer *b) {
 
 static ut64 buf_file_get_size(RzBuffer *b) {
 	struct buf_file_priv *priv = get_priv_file(b);
-	int pos = lseek(priv->fd, 0, SEEK_CUR);
-	int res = lseek(priv->fd, 0, SEEK_END);
+	off_t pos = lseek(priv->fd, 0, SEEK_CUR);
+	off_t res = lseek(priv->fd, 0, SEEK_END);
 	if (pos >= 0) {
-		lseek(priv->fd, (off_t)pos, SEEK_SET);
+		lseek(priv->fd, pos, SEEK_SET);
 	}
-	return (ut64)res;
+	return res < 0 ? 0 : (ut64)res;
 }
 
 static st64 buf_file_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
@@ -66,14 +66,35 @@ static st64 buf_file_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	return write(priv->fd, buf, len);
 }
 
-static st64 buf_file_seek(RzBuffer *b, st64 addr, int whence) {
+static bool buf_file_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	struct buf_file_priv *priv = get_priv_file(b);
+	int sys_whence;
 	switch (whence) {
-	case RZ_BUF_CUR: whence = SEEK_CUR; break;
-	case RZ_BUF_SET: whence = SEEK_SET; break;
-	case RZ_BUF_END: whence = SEEK_END; break;
+	case RZ_BUF_CUR:
+		sys_whence = SEEK_CUR;
+		break;
+	case RZ_BUF_SET:
+		sys_whence = SEEK_SET;
+		break;
+	case RZ_BUF_END:
+		sys_whence = SEEK_END;
+		break;
+	default:
+		rz_warn_if_reached();
+		return false;
 	}
-	return lseek(priv->fd, (off_t)addr, whence);
+	off_t off = (whence == RZ_BUF_SET) ? (off_t)addr : (off_t)(st64)addr;
+	if (whence == RZ_BUF_SET ? (off < 0 || (ut64)off != addr) : ((st64)off != (st64)addr)) {
+		return false;
+	}
+	off_t res = lseek(priv->fd, off, sys_whence);
+	if (res < 0) {
+		return false;
+	}
+	if (new_offset) {
+		*new_offset = (ut64)res;
+	}
+	return true;
 }
 
 static bool buf_file_resize(RzBuffer *b, ut64 newsize) {

@@ -59,12 +59,12 @@ static bool read_tls_directory_aux(RzBuffer *b, PE_(image_tls_directory) * tls_d
 }
 
 static int read_tls_directory(RzBuffer *b, ut64 addr, PE_(image_tls_directory) * tls_directory) {
-	st64 tmp = rz_buf_tell(b);
-	if (tmp < 0) {
+	ut64 tmp = 0;
+	if (!rz_buf_tell(b, &tmp)) {
 		return -1;
 	}
 
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
@@ -72,7 +72,7 @@ static int read_tls_directory(RzBuffer *b, ut64 addr, PE_(image_tls_directory) *
 		return -1;
 	}
 
-	if (rz_buf_seek(b, tmp, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(b, tmp, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
