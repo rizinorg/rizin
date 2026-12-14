@@ -85,7 +85,31 @@ static bool test_welford_geometric(void) {
 	mu_end;
 }
 
+static bool test_welford_geometric_replacement(void) {
+	RzMathWelfordSums wf;
+	rz_math_welford_init(&wf, 1.0);
+	// A measurement can take less than one timer tick.
+	rz_math_welford_push(&wf, 0.0);
+	rz_math_welford_push(&wf, 4.0);
+	mu_assert_eq(rz_math_welford_n(&wf), 2, "both samples count");
+	mu_assert_eqf(rz_math_welford_amean(&wf), 2.0, "zero contributes to arithmetic mean");
+	mu_assert_eqf(rz_math_welford_avar(&wf), 4.0, "variance uses original samples");
+	char value[32];
+	rz_strf(value, "%.6f", rz_math_welford_gmean(&wf));
+	mu_assert_streq(value, "2.000000", "geometric mean uses the replacement");
+
+	rz_math_welford_init(&wf, 1.0);
+	rz_math_welford_push(&wf, 4.0);
+	rz_math_welford_push(&wf, -2.0);
+	mu_assert_eqf(rz_math_welford_amean(&wf), 1.0, "negative samples retain their sign");
+	mu_assert_eqf(rz_math_welford_astddev(&wf), 3.0, "standard deviation uses original samples");
+	rz_strf(value, "%.6f", rz_math_welford_gmean(&wf));
+	mu_assert_streq(value, "2.000000", "later nonpositive samples also use the replacement");
+	mu_end;
+}
+
 static int all_tests(void) {
+	mu_run_test(test_welford_geometric_replacement);
 
 	mu_run_test(test_welford_arithmetic);
 	mu_run_test(test_welford_geometric);
