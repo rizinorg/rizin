@@ -205,7 +205,9 @@ static DexEncodedField *dex_new_encoded_field(RzBuffer *buf, ut64 base, ut64 *di
 	}
 	ut64 diff_value = 0;
 
-	encoded_field->offset = rz_buf_tell(buf) + base;
+	ut64 pos = 0;
+	rz_buf_tell(buf, &pos);
+	encoded_field->offset = pos + base;
 	rz_buf_uleb128(buf, &diff_value);
 	rz_buf_uleb128(buf, &encoded_field->access_flags);
 
@@ -227,7 +229,9 @@ static DexEncodedMethod *dex_new_encoded_method(RzBuffer *buf, ut64 base, ut64 *
 	ut64 diff_value = 0;
 	ut64 code_offset = 0;
 
-	encoded_method->offset = rz_buf_tell(buf) + base;
+	ut64 pos = 0;
+	rz_buf_tell(buf, &pos);
+	encoded_method->offset = pos + base;
 	rz_buf_uleb128(buf, &diff_value);
 	rz_buf_uleb128(buf, &encoded_method->access_flags);
 	rz_buf_uleb128(buf, &code_offset);
@@ -295,7 +299,7 @@ static DexClassDef *dex_class_def_new(RzBuffer *buf, ut64 offset, ut64 base, RzP
 	class_def->offset = offset;
 
 	if (class_def->interfaces_offset > 0) {
-		if (rz_buf_seek(buf, class_def->interfaces_offset, RZ_BUF_SET) < 0) {
+		if (!rz_buf_seek(buf, class_def->interfaces_offset, RZ_BUF_SET, NULL)) {
 			goto dex_class_def_new_fail;
 		}
 		read_le32_or_fail(buf, class_def->n_interfaces, dex_class_def_new_fail);
@@ -314,7 +318,7 @@ static DexClassDef *dex_class_def_new(RzBuffer *buf, ut64 offset, ut64 base, RzP
 		return class_def;
 	}
 
-	if (rz_buf_seek(buf, class_def->class_data_offset, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(buf, class_def->class_data_offset, RZ_BUF_SET, NULL)) {
 		goto dex_class_def_new_fail;
 	}
 
@@ -496,9 +500,12 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 	dex->relocs_offset = base + RZ_DEX_RELOC_ADDRESS;
 	rz_buf_read(buf, dex->magic, sizeof(dex->magic));
 	rz_buf_read(buf, dex->version, sizeof(dex->version));
-	dex->checksum_offset = rz_buf_tell(buf) + base;
+	ut64 pos = 0;
+	rz_buf_tell(buf, &pos);
+	dex->checksum_offset = pos + base;
 	read_le32_or_fail(buf, dex->checksum, dex_parse_bad);
-	dex->signature_offset = rz_buf_tell(buf) + base;
+	rz_buf_tell(buf, &pos);
+	dex->signature_offset = pos + base;
 	rz_buf_read(buf, dex->signature, sizeof(dex->signature));
 	read_le32_or_fail(buf, dex->file_size, dex_parse_bad);
 	read_le32_or_fail(buf, dex->header_size, dex_parse_bad);
@@ -545,7 +552,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 		ut32 string_offset = 0;
 		read_le32_at_or_fail(buf, string_offset, offset, dex_parse_bad);
 
-		if (rz_buf_seek(buf, string_offset, RZ_BUF_SET) < 0) {
+		if (!rz_buf_seek(buf, string_offset, RZ_BUF_SET, NULL)) {
 			goto dex_parse_bad;
 		}
 		DexString *string = dex_string_new(buf, base + string_offset, &read);
@@ -560,7 +567,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 	if (!dex->types) {
 		goto dex_parse_bad;
 	}
-	if (rz_buf_seek(buf, dex->type_ids_offset, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(buf, dex->type_ids_offset, RZ_BUF_SET, NULL)) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->type_ids_size; ++i) {
@@ -573,7 +580,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->proto_ids_size; ++i, offset += DEX_PROTO_ID_SIZE) {
-		if (rz_buf_seek(buf, offset, RZ_BUF_SET) < 0) {
+		if (!rz_buf_seek(buf, offset, RZ_BUF_SET, NULL)) {
 			goto dex_parse_bad;
 		}
 		DexProtoId *proto_id = dex_proto_id_new(buf, base + offset);
@@ -589,7 +596,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->field_ids_size; ++i, offset += DEX_FIELD_ID_SIZE) {
-		if (rz_buf_seek(buf, offset, RZ_BUF_SET) < 0) {
+		if (!rz_buf_seek(buf, offset, RZ_BUF_SET, NULL)) {
 			goto dex_parse_bad;
 		}
 		DexFieldId *field_id = dex_field_id_new(buf, base + offset);
@@ -605,7 +612,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->method_ids_size; ++i, offset += DEX_METHOD_ID_SIZE) {
-		if (rz_buf_seek(buf, offset, RZ_BUF_SET) < 0) {
+		if (!rz_buf_seek(buf, offset, RZ_BUF_SET, NULL)) {
 			goto dex_parse_bad;
 		}
 		DexMethodId *method_id = dex_method_id_new(buf, base + offset);
@@ -621,7 +628,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->class_defs_size; ++i, offset += DEX_CLASS_DEF_SIZE) {
-		if (rz_buf_seek(buf, offset, RZ_BUF_SET) < 0) {
+		if (!rz_buf_seek(buf, offset, RZ_BUF_SET, NULL)) {
 			goto dex_parse_bad;
 		}
 		DexClassDef *class_def = dex_class_def_new(buf, base + offset, base, dex->method_ids);

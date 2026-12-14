@@ -109,8 +109,8 @@ static ut32 parse_st_mode(const char *s_mode) {
 }
 
 static bool ar_read_entry(RzBuffer *buffer, char *e_name, ut64 *e_size, ut32 *e_mode) {
-	st64 cursor = rz_buf_tell(buffer);
-	if (cursor >= rz_buf_size(buffer)) {
+	ut64 cursor = 0;
+	if (!rz_buf_tell(buffer, &cursor) || cursor >= rz_buf_size(buffer)) {
 		return false;
 	}
 
@@ -120,33 +120,34 @@ static bool ar_read_entry(RzBuffer *buffer, char *e_name, ut64 *e_size, ut32 *e_
 	char s_delimiter[AR_ENTRY_DELIM_LEN] = { 0 };
 
 	if (rz_buf_read(buffer, (ut8 *)e_name, AR_ENTRY_NAME_LEN) != AR_ENTRY_NAME_LEN) {
-		cursor = rz_buf_tell(buffer);
+		rz_buf_tell(buffer, &cursor);
 		RZ_LOG_ERROR("ar: expected entry name at 0x%" PFMT64x " but couldn't read.\n", cursor);
 		return false;
 	}
 
-	cursor = rz_buf_tell(buffer);
-	if (rz_buf_seek(buffer, AR_ENTRY_MODE_OFF, RZ_BUF_CUR) <= cursor) {
+	ut64 next = 0;
+	rz_buf_tell(buffer, &cursor);
+	if (!rz_buf_seek(buffer, AR_ENTRY_MODE_OFF, RZ_BUF_CUR, &next) || next <= cursor) {
 		cursor += AR_ENTRY_MODE_OFF;
 		RZ_LOG_ERROR("ar: failed to seek at 0x%" PFMT64x ".\n", cursor);
 		return false;
 	}
 
 	if (rz_buf_read(buffer, (ut8 *)s_mode, AR_ENTRY_MODE_LEN) != AR_ENTRY_MODE_LEN) {
-		cursor = rz_buf_tell(buffer);
+		rz_buf_tell(buffer, &cursor);
 		RZ_LOG_ERROR("ar: expected entry mode at 0x%" PFMT64x " but couldn't read.\n", cursor);
 		return false;
 	}
 
 	if (rz_buf_read(buffer, (ut8 *)s_size, AR_ENTRY_SIZE_LEN) != AR_ENTRY_SIZE_LEN) {
-		cursor = rz_buf_tell(buffer);
+		rz_buf_tell(buffer, &cursor);
 		RZ_LOG_ERROR("ar: expected entry size at 0x%" PFMT64x " but couldn't read.\n", cursor);
 		return false;
 	}
 
 	if (rz_buf_read(buffer, (ut8 *)s_delimiter, sizeof(s_delimiter)) != sizeof(s_delimiter) ||
 		s_delimiter[0] != '`' || s_delimiter[1] != '\n') {
-		cursor = rz_buf_tell(buffer);
+		rz_buf_tell(buffer, &cursor);
 		RZ_LOG_ERROR("ar: expected entry delimiter at 0x%" PFMT64x " but it wasn't found.\n", cursor);
 		return false;
 	}
@@ -193,7 +194,10 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 	ut64 e_size = 0;
 	ut32 e_mode = 0;
 
-	ut64 e_offset = rz_buf_tell(b);
+	ut64 e_offset = 0;
+	if (!rz_buf_tell(b, &e_offset)) {
+		return -1;
+	}
 	if (e_offset % 2 == 1) {
 		// headers start at even offset
 		ut8 tmp[1];
@@ -212,7 +216,8 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 	 */
 	if (!strcmp(e_name, "/")) {
 		// skip over symbol table
-		if (rz_buf_seek(b, e_size, RZ_BUF_CUR) <= 0 || rz_buf_tell(b) > arsize) {
+		ut64 end_pos = 0;
+		if (!rz_buf_seek(b, e_size, RZ_BUF_CUR, &end_pos) || end_pos == 0 || end_pos > arsize) {
 			RZ_LOG_ERROR("ar: Malformed ar: too short\n");
 			return -1;
 		}
@@ -271,13 +276,14 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 		return -1;
 	}
 
-	arf->start = rz_buf_tell(b);
+	rz_buf_tell(b, &arf->start);
 	arf->end = arf->start + e_size;
 	arf->st_mode = e_mode;
 	ar_sanitize_name(arf);
 
 	// skip over file content and make sure it is all there
-	if (rz_buf_seek(b, e_size, RZ_BUF_CUR) <= 0 || rz_buf_tell(b) > arsize) {
+	ut64 end_pos = 0;
+	if (!rz_buf_seek(b, e_size, RZ_BUF_CUR, &end_pos) || end_pos == 0 || end_pos > arsize) {
 		RZ_LOG_ERROR("ar: Malformed ar: missing the end of %s (header offset: 0x%" PFMT64x ")\n", arf->name, e_offset);
 		arf_clean_name(arf);
 		return -1;

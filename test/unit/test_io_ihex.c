@@ -332,12 +332,32 @@ bool test_rz_io_ihex_resize_smaller(void) {
 	mu_end;
 }
 
+bool test_rz_io_ihex_seek_fail_preserves_off(void) {
+	char *filename = create_sample_file("ihex_seek");
+	char *uri = rz_str_newf("ihex://%s", filename);
+
+	RzIO *io = rz_io_new();
+	RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_R, 0);
+	mu_assert_notnull(desc, "open");
+	mu_assert_eq(rz_io_desc_seek(desc, 0x10100, RZ_IO_SEEK_SET), 0x10100, "valid seek");
+	mu_assert_eq(io->off, 0x10100, "io->off updated");
+	mu_assert_eq(rz_io_desc_seek(desc, UT64_MAX, RZ_IO_SEEK_SET), UT64_MAX, "UT64_MAX seek fails");
+	mu_assert_eq(io->off, 0x10100, "failed seek preserves io->off");
+	rz_io_free(io);
+
+	rz_file_rm(filename);
+	free(filename);
+	free(uri);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_ihex_read);
 	mu_run_test(test_rz_io_ihex_write);
 	mu_run_test(test_rz_io_ihex_write_large);
 	mu_run_test(test_rz_io_ihex_resize_bigger);
 	mu_run_test(test_rz_io_ihex_resize_smaller);
+	mu_run_test(test_rz_io_ihex_seek_fail_preserves_off);
 	return tests_passed != tests_run;
 }
 

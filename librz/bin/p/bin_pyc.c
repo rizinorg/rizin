@@ -54,7 +54,7 @@ static bool init_pyc_cache(RzBinPycObj *pyc, RzBuffer *buf) {
 	}
 	pyc->strings_cache = strings;
 
-	rz_buf_seek(buf, pyc->code_start_offset, RZ_BUF_SET);
+	rz_buf_seek(buf, pyc->code_start_offset, RZ_BUF_SET, NULL);
 	pyc_get_sections_symbols(pyc, sections, symbols, cobjs, buf, pyc->version.magic);
 	return true;
 }
@@ -81,7 +81,7 @@ static ut64 get_entrypoint(RzBinFile *arch) {
 		rz_buf_read_at(buf, addr, &b, sizeof(b));
 		if (pyc_is_code(b, pyc->version.magic)) {
 			pyc->code_start_offset = addr;
-			rz_buf_seek(buf, addr + 1, RZ_BUF_SET);
+			rz_buf_seek(buf, addr + 1, RZ_BUF_SET, NULL);
 			if ((result = get_code_object_addr(pyc, buf, pyc->version.magic)) == 0) {
 				return addr;
 			}
@@ -133,7 +133,7 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *arch) {
 	ut64 entrypoint = get_entrypoint(arch);
 	addr->paddr = entrypoint;
 	addr->vaddr = entrypoint;
-	rz_buf_seek(arch->buf, entrypoint, RZ_IO_SEEK_SET);
+	rz_buf_seek(arch->buf, entrypoint, RZ_IO_SEEK_SET, NULL);
 	rz_pvector_push(entries, addr);
 
 	if (!init_pyc_cache(pyc, arch->buf)) {

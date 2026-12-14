@@ -73,7 +73,7 @@ RZ_IPI RzCmdStatus rz_flirt_function_handler(RzCore *core, int argc, const char 
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	rz_buf_seek(buffer, 0, RZ_BUF_SET);
+	rz_buf_seek(buffer, 0, RZ_BUF_SET, NULL);
 	char *pat = rz_buf_to_string(buffer);
 	rz_buf_free(buffer);
 

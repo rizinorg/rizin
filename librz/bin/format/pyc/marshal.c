@@ -466,7 +466,8 @@ static pyc_object *get_unicode_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 	if (error) {
 		return NULL;
 	}
-	ut64 addr = rz_buf_tell(buffer);
+	ut64 addr = 0;
+	rz_buf_tell(buffer, &addr);
 	ret = RZ_NEW0(pyc_object);
 	ret->type = TYPE_UNICODE;
 	ret->data = get_bytes(buffer, n);
@@ -691,7 +692,8 @@ static pyc_object *get_ascii_object_generic(RzBinPycObj *pyc, RzBuffer *buffer, 
 		return NULL;
 	}
 
-	ut64 addr = rz_buf_tell(buffer);
+	ut64 addr = 0;
+	rz_buf_tell(buffer, &addr);
 	ret->type = TYPE_ASCII;
 	ret->data = get_bytes(buffer, size);
 	if (!ret->data) {
@@ -1058,13 +1060,16 @@ static pyc_object *get_code_object(RzBinPycObj *pyc, RzBuffer *buffer) {
 	}
 
 	// to help disassemble the code
-	cobj->start_offset = rz_buf_tell(buffer) + 5; // 1 from get_object() and 4 from get_string_object()
+	ut64 pos = 0;
+	rz_buf_tell(buffer, &pos);
+	cobj->start_offset = pos + 5; // 1 from get_object() and 4 from get_string_object()
 	if (!pyc->refs) {
 		return ret; // return for entried part to get the root object of this file
 	}
 
 	cobj->code = get_object(pyc, buffer);
-	cobj->end_offset = rz_buf_tell(buffer);
+	rz_buf_tell(buffer, &pos);
+	cobj->end_offset = pos;
 
 	cobj->consts = get_object(pyc, buffer);
 	cobj->names = get_object(pyc, buffer);

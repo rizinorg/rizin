@@ -15,7 +15,7 @@ static bool rz_bin_dmp64_init_triage(struct rz_bin_dmp64_obj_t *obj) {
 	if (!obj->triage64_header) {
 		return false;
 	}
-	rz_buf_seek(obj->b, sizeof(dmp64_header), SEEK_SET);
+	rz_buf_seek(obj->b, sizeof(dmp64_header), SEEK_SET, NULL);
 	rz_buf_read_le32(obj->b, &obj->triage64_header->ServicePackBuild);
 	rz_buf_read_le32(obj->b, &obj->triage64_header->SizeOfDump);
 	rz_buf_read_le32(obj->b, &obj->triage64_header->ValidOffset);
@@ -210,7 +210,7 @@ static bool rz_bin_dmp64_init_triage_drivers(struct rz_bin_dmp64_obj_t *obj) {
 		rz_buf_read_le32_at(obj->b, address + rz_offsetof(dmp_driver_entry64, DriverNameOffset), &name_offset);
 
 		dmp_string str = { 0 };
-		rz_buf_seek(obj->b, name_offset, SEEK_SET);
+		rz_buf_seek(obj->b, name_offset, SEEK_SET, NULL);
 		rz_buf_read_le32(obj->b, &str.count);
 		if (str.count > 1024) {
 			free(driver);
@@ -246,7 +246,7 @@ static bool rz_bin_dmp64_init_triage_datablocks(struct rz_bin_dmp64_obj_t *obj) 
 		return false;
 	}
 
-	rz_buf_seek(obj->b, obj->triage64_header->DataBlocksOffset, SEEK_SET);
+	rz_buf_seek(obj->b, obj->triage64_header->DataBlocksOffset, SEEK_SET, NULL);
 
 	ut32 i;
 	for (i = 0; i < obj->triage64_header->DataBlocksCount; i++) {

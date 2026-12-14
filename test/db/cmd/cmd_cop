@@ -1003,7 +1003,7 @@ Gadget 0x451458
 Stack change: 0x1d9
 Changed registers: x1 x0 x30 
 Register dependencies:
-Memory Read: x1 Value: 0x10
+Memory Read: x1 Value: 0x10f
 Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
 Var Read: x0
 
