@@ -1512,6 +1512,10 @@ bool test_histogram_interactive_horizontal_visible_span(void) {
 	rz_strbuf_free(rz_histogram_interactive_horizontal(hist, data));
 	mu_assert_eq(hist->visible_span, 100, "zoom 10");
 
+	hist->zoom = 15;
+	rz_strbuf_free(rz_histogram_interactive_horizontal(hist, data));
+	mu_assert_eq(hist->visible_span, 26, "zoom 15");
+
 	free_visual_hist(hist);
 	rz_cons_free(cons);
 	mu_end;
