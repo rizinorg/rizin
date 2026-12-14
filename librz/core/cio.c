@@ -265,11 +265,11 @@ RZ_API int rz_core_is_valid_offset(RZ_NONNULL RzCore *core, ut64 offset) {
 /**
  * Writes the hexadecimal string at the given offset
  *
- * Returns the length of the written data.
- *
  * \param core RzCore reference
  * \param addr Address to where to write
  * \param pairs Data as the hexadecimal string
+ * \return The number of bytes written, negative if \p pairs is not
+ * hexadecimal or if the bytes could not be written
  */
 RZ_API int rz_core_write_hexpair(RzCore *core, ut64 addr, const char *pairs) {
 	rz_return_val_if_fail(core && pairs, 0);
@@ -284,7 +284,7 @@ RZ_API int rz_core_write_hexpair(RzCore *core, ut64 addr, const char *pairs) {
 	}
 	if (!rz_core_write_at(core, addr, buf, len)) {
 		RZ_LOG_ERROR("Could not write hexpair '%s' at %" PFMT64x "\n", pairs, addr);
-		goto err;
+		len = -1;
 	}
 err:
 	free(buf);

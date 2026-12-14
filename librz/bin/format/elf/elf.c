@@ -367,14 +367,16 @@ static bool init(ELFOBJ *bin, RzBinObjectLoadOptions *options) {
 
 	bin->boffset = Elf_(rz_bin_elf_get_boffset)(bin);
 
-	bin->relocs = Elf_(rz_bin_elf_relocs_new)(bin);
-	bin->reloc_targets_map_base = Elf_(rz_bin_elf_get_targets_map_base)(bin);
+	if (!bin->is_gnu_debugdata) {
+		bin->relocs = Elf_(rz_bin_elf_relocs_new)(bin);
+		bin->reloc_targets_map_base = Elf_(rz_bin_elf_get_targets_map_base)(bin);
 
-	bin->notes = Elf_(rz_bin_elf_notes_new)(bin);
+		bin->notes = Elf_(rz_bin_elf_notes_new)(bin);
 
-	bin->symbols = Elf_(rz_bin_elf_symbols_new)(bin);
-	bin->bits = Elf_(rz_bin_elf_get_bits)(bin);
-	bin->imports = Elf_(rz_bin_elf_analyse_imports)(bin);
+		bin->symbols = Elf_(rz_bin_elf_symbols_new)(bin);
+		bin->bits = Elf_(rz_bin_elf_get_bits)(bin);
+		bin->imports = Elf_(rz_bin_elf_analyse_imports)(bin);
+	}
 
 	bin->got_sym_id_off = ht_uu_new();
 
@@ -383,7 +385,7 @@ static bool init(ELFOBJ *bin, RzBinObjectLoadOptions *options) {
 	return true;
 }
 
-RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options) {
+static ELFOBJ *elf_new_buf(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options, bool is_gnu_debugdata) {
 	rz_return_val_if_fail(buf && options, NULL);
 
 	ELFOBJ *bin = RZ_NEW0(ELFOBJ);
@@ -395,6 +397,7 @@ RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzB
 	bin->kv = sdb_new0();
 
 	bin->size = rz_buf_size(buf);
+	bin->is_gnu_debugdata = is_gnu_debugdata;
 
 	if (!init(bin, options)) {
 		Elf_(rz_bin_elf_free)(bin);
@@ -402,6 +405,22 @@ RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzB
 	}
 
 	return bin;
+}
+
+RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options) {
+	rz_return_val_if_fail(buf && options, NULL);
+	return elf_new_buf(buf, options, false);
+}
+
+/**
+ * \brief Create an ELF object for an embedded .gnu_debugdata MiniDebugInfo ELF.
+ * \param buf Buffer containing the decompressed .gnu_debugdata ELF image.
+ * \param options ELF load options.
+ * \return Owned ELFOBJ on success, NULL on failure.
+ */
+RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_gnu_debugdata_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options) {
+	rz_return_val_if_fail(buf && options, NULL);
+	return elf_new_buf(buf, options, true);
 }
 
 /**

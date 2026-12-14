@@ -142,6 +142,9 @@ static bool has_already_been_processed(ELFOBJ *bin, ut64 offset, HtUU *set) {
 }
 
 static bool get_relocs_entry(ELFOBJ *bin, RzBinElfSection *section, RzVector /*<RzBinElfReloc>*/ *relocs, struct relocs_segment *segment, HtUU *set) {
+	if (!segment->entry_size) {
+		return false;
+	}
 	for (ut64 entry_offset = 0; entry_offset < segment->size; entry_offset += segment->entry_size) {
 		if (has_already_been_processed(bin, segment->offset + entry_offset, set)) {
 			continue;
@@ -199,6 +202,10 @@ static bool get_relocs_entry_from_dt_dynamic(ELFOBJ *bin, RzVector /*<RzBinElfRe
 	}
 
 	if (Elf_(rz_bin_elf_get_dt_info)(bin, DT_RELENT, &entry_size)) {
+		if (!entry_size) {
+			return false;
+		}
+
 		if (!get_relocs_entry_from_dt_dynamic_aux(bin, relocs, DT_REL, DT_RELSZ, entry_size, DT_REL, set)) {
 			return false;
 		}

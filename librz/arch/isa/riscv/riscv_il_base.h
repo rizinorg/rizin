@@ -10,7 +10,7 @@
 
 #include <librz/arch/p/analysis/analysis_riscv_cs.h>
 
-#include "riscv_il_integer_reg_names.h"
+#include "riscv_il_reg_names.h"
 
 #include <rz_il/rz_il_opbuilder_begin.h>
 

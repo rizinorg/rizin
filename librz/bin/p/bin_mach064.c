@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 deroad <deroad@kumo.xn--q9jyb4c>
 // SPDX-FileCopyrightText: 2009-2019 nibble <nibble.ds@gmail.com>
 // SPDX-FileCopyrightText: 2009-2019 pancake <pancake@nopcode.org>
 // SPDX-FileCopyrightText: 2009-2019 alvaro_fe <alvaro.felipe91@gmail.com>
@@ -35,7 +36,7 @@ static RzBuffer *mach064_create(RzBin *bin, const ut8 *code, int codelen, const 
 	ut64 p_datafsz = 0, p_datava = 0, p_datasz = 0, p_datapa = 0;
 	ut64 p_cmdsize = 0, p_entry = 0, p_tmp = 0;
 	ut64 baddr = 0x100001000LL;
-	// TODO: baddr must be overriden with -b
+	// TODO: baddr must be overridden with -b
 	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
 
 #define B(x, y)    rz_buf_append_bytes(buf, (const ut8 *)(x), y)
@@ -276,10 +277,11 @@ static RzBinAddr *mach064_binsym(RzBinFile *bf, RzBinSpecialSymbol sym) {
 	switch (sym) {
 	case RZ_BIN_SPECIAL_SYMBOL_MAIN:
 		addr = MACH0_(get_main)(bf->o->bin_obj);
-		if (!addr || !(ret = RZ_NEW0(RzBinAddr))) {
+		if (!addr || addr == UT64_MAX || !(ret = RZ_NEW0(RzBinAddr))) {
 			return NULL;
 		}
-		ret->paddr = ret->vaddr = addr;
+		ret->vaddr = addr;
+		ret->paddr = mach0_vaddr_to_file_paddr(bf, addr);
 		break;
 	default:
 		break;
@@ -307,9 +309,9 @@ RzBinPlugin rz_bin_plugin_mach064 = {
 	.imports = &mach0_imports,
 	.info = &mach0_info,
 	.libs = &mach0_libs,
-	.bin_structure = MACH0_(mach_structure),
+	.bin_structure = &mach0_structure,
 	.relocs = &mach0_relocs,
-	.fields = MACH0_(mach_fields),
+	.fields = &mach0_fields,
 	.create = &mach064_create,
 	.classes = &mach0_classes,
 	.section_type_to_string = MACH0_(section_type_to_string),

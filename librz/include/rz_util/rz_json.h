@@ -57,6 +57,7 @@ typedef struct rz_json_t {
 } RzJson;
 
 RZ_API RzJson *rz_json_parse(char *text);
+RZ_API bool rz_json_validate_stream(RZ_NONNULL const char *text);
 
 RZ_API void rz_json_free(RzJson *js);
 

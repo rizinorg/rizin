@@ -741,7 +741,8 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	struct PE_(rz_bin_pe_obj_t) * bin;
 	SDebugInfo di = { { 0 } };
 	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
-	ut32 claimed_checksum, actual_checksum, pe_overlay;
+	ut32 claimed_checksum, actual_checksum;
+	ut64 pe_overlay;
 
 	if (!ret) {
 		return NULL;
@@ -774,7 +775,7 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	}
 	claimed_checksum = PE_(bin_pe_get_claimed_checksum)(bf->o->bin_obj);
 	actual_checksum = PE_(bin_pe_get_actual_checksum)(bf->o->bin_obj);
-	pe_overlay = sdb_num_get(bf->sdb, "pe_overlay.size");
+	pe_overlay = sdb_num_get(bin->kv, "pe_overlay.size");
 	ret->bits = PE_(rz_bin_pe_get_bits)(bf->o->bin_obj);
 	ret->big_endian = PE_(rz_bin_pe_is_big_endian)(bf->o->bin_obj);
 	ret->dbg_info = 0;

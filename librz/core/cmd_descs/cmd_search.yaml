@@ -755,6 +755,15 @@ commands:
 
   - name: "/r"
     summary: Reference search.
+    details:
+      - name: Examples
+        entries:
+          - text: "/rc sym.imp.malloc"
+            comment: "List the calls to malloc in the search range"
+          - text: "/rw obj.counter"
+            comment: "List the instructions writing to obj.counter"
+          - text: "/rxj"
+            comment: "List the jumps and calls in the search range as JSON"
     subcommands:
     - name: "/r"
       summary: Reference search.
@@ -768,23 +777,58 @@ commands:
     - name: "/ra"
       summary: Search all references.
       cname: cmd_search_reference_all
-      args: []
+      type: RZ_CMD_DESC_TYPE_ARGV_STATE
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
+      args:
+        - name: address
+          type: RZ_CMD_ARG_TYPE_RZNUM
+          optional: true
     - name: "/rc"
       summary: Search call references.
       cname: cmd_search_reference_call
-      args: []
+      type: RZ_CMD_DESC_TYPE_ARGV_STATE
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
+      args:
+        - name: address
+          type: RZ_CMD_ARG_TYPE_RZNUM
+          optional: true
     - name: "/rr"
-      summary: Search read references.
+      summary: Search memory read references.
       cname: cmd_search_reference_read
-      args: []
+      type: RZ_CMD_DESC_TYPE_ARGV_STATE
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
+      args:
+        - name: address
+          type: RZ_CMD_ARG_TYPE_RZNUM
+          optional: true
     - name: "/rw"
-      summary: Search write references.
+      summary: Search memory write references.
       cname: cmd_search_reference_write
-      args: []
+      type: RZ_CMD_DESC_TYPE_ARGV_STATE
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
+      args:
+        - name: address
+          type: RZ_CMD_ARG_TYPE_RZNUM
+          optional: true
     - name: "/rx"
-      summary: Search execute references.
+      summary: Search jump and call references.
       cname: cmd_search_reference_execute
-      args: []
+      type: RZ_CMD_DESC_TYPE_ARGV_STATE
+      modes:
+        - RZ_OUTPUT_MODE_STANDARD
+        - RZ_OUTPUT_MODE_JSON
+      args:
+        - name: address
+          type: RZ_CMD_ARG_TYPE_RZNUM
+          optional: true
 
   - name: "/R"
     summary: Search, List, Query for ROP Gadgets

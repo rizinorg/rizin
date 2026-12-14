@@ -13,8 +13,8 @@ FILE=bins/pe/a2.exe
 ARGS=-A
 CMDS=i~csum
 EXPECT=<<EOF
-cmp.csum 0x000079a3
-hdr.csum 0x000079a3
+cmp.csum       0x000079a3
+hdr.csum       0x000079a3
 EOF
 RUN
 
@@ -23,7 +23,7 @@ FILE=bins/pe/base.exe
 ARGS=-A
 CMDS=i~csum
 EXPECT=<<EOF
-cmp.csum 0x0003881f
-hdr.csum 0x0003881f
+cmp.csum       0x0003881f
+hdr.csum       0x0003881f
 EOF
 RUN

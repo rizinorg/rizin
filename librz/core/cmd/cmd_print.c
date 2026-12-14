@@ -3049,6 +3049,7 @@ RZ_IPI RzCmdStatus rz_print_current_block_json_handler(RzCore *core, int argc, c
 RZ_IPI RzCmdStatus rz_print_function_rzil_handler(RzCore *core, int argc, const char **argv) {
 	RzAnalysisFunction *f = rz_analysis_first_function_in(core->analysis, core->offset);
 	if (!f) {
+		RZ_LOG_ERROR("cannot find function at 0x%08" PFMT64x "\n", core->offset);
 		goto exit;
 	}
 
@@ -3071,6 +3072,7 @@ RZ_IPI RzCmdStatus rz_print_function_rzil_enriched_handler(RzCore *core, int arg
 	}
 	RzAnalysisFunction *f = rz_analysis_first_function_in(core->analysis, core->offset);
 	if (!f) {
+		RZ_LOG_ERROR("cannot find function at 0x%08" PFMT64x "\n", core->offset);
 		goto exit;
 	}
 
