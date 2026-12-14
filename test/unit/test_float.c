@@ -7,8 +7,7 @@
 #define is_equal_bv(x, y)    (!rz_bv_cmp(x, y))
 #define is_equal_float(x, y) (!rz_bv_cmp((x)->s, (y)->s))
 
-	void
-	print_float(RzFloat *f) {
+void print_float(RzFloat *f) {
 	char *str = rz_float_as_string(f);
 	puts(str);
 	free(str);

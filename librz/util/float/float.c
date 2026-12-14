@@ -2073,7 +2073,6 @@ static RZ_OWN RzFloat *convert_nan(RZ_NONNULL RzFloat *f, RzFloatFormat format, 
  * Binary80 pseudo-NaNs and pseudo-infinities become the default
  * NaN and raise RZ_FLOAT_E_INVALID_OP.
  */
-
 RZ_API RZ_OWN RzFloat *rz_float_convert(RZ_NONNULL RzFloat *f, RzFloatFormat format, RzFloatRMode mode) {
 	rz_return_val_if_fail(f, NULL);
 
