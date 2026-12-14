@@ -240,6 +240,55 @@ bool test_flirt_sig_truncated_multimodule_no_double_free(void) {
 	mu_end;
 }
 
+bool test_flirt_write_nondeflate_error_no_double_free(void) {
+#define TEST_FLIRT_OVERSIZED_NODE_LEN 65
+#define TEST_FLIRT_SIG_VERSION        10
+	// A node with length > 64 triggers flirt_write_node() failure; with deflate == false,
+	// body aliases the caller's buffer and must not be freed inside the writer, while
+	// deflate == true allocates an internal body buffer that must be freed on error.
+	RzFlirtNode *root = RZ_NEW0(RzFlirtNode);
+	RzFlirtNode *child = RZ_NEW0(RzFlirtNode);
+	mu_assert_notnull(root, "alloc root");
+	mu_assert_notnull(child, "alloc child");
+	root->child_list = rz_list_newf((RzListFree)rz_sign_flirt_node_free);
+	mu_assert_notnull(root->child_list, "alloc child_list");
+	child->length = TEST_FLIRT_OVERSIZED_NODE_LEN;
+	child->pattern_mask = RZ_NEWS0(ut8, child->length);
+	child->pattern_bytes = RZ_NEWS0(ut8, child->length);
+	mu_assert_notnull(child->pattern_mask, "alloc pattern_mask");
+	mu_assert_notnull(child->pattern_bytes, "alloc pattern_bytes");
+	rz_list_append(root->child_list, child);
+
+	RzBuffer *sig_buf = rz_buf_new_with_bytes(NULL, 0);
+	mu_assert_notnull(sig_buf, "sig_buf");
+	RzFlirtCompressedOptions opts = {
+		.version = TEST_FLIRT_SIG_VERSION,
+		.arch = RZ_FLIRT_SIG_ARCH_386,
+		.file = RZ_FLIRT_SIG_FILE_ALL,
+		.os = RZ_FLIRT_SIG_OS_ALL,
+		.app = RZ_FLIRT_SIG_APP_ALL,
+		.deflate = false,
+		.libname = "test_err",
+	};
+	mu_assert_false(rz_sign_flirt_write_compressed_pattern_to_buffer(root, sig_buf, &opts),
+		"oversized non-deflate node must fail cleanly");
+	// Caller still owns sig_buf and frees it once without UAF/double-free.
+	rz_buf_free(sig_buf);
+
+	// Also exercise deflate == true error path so internal body buffer is freed without leaking.
+	sig_buf = rz_buf_new_with_bytes(NULL, 0);
+	mu_assert_notnull(sig_buf, "sig_buf deflate");
+	opts.deflate = true;
+	mu_assert_false(rz_sign_flirt_write_compressed_pattern_to_buffer(root, sig_buf, &opts),
+		"oversized deflate node must fail cleanly");
+	rz_buf_free(sig_buf);
+
+	rz_sign_flirt_node_free(root);
+#undef TEST_FLIRT_OVERSIZED_NODE_LEN
+#undef TEST_FLIRT_SIG_VERSION
+	mu_end;
+}
+
 int all_tests() {
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
@@ -250,6 +299,7 @@ int all_tests() {
 	mu_run_test(test_flirt_pat_unsorted_local_offsets_sig_roundtrip);
 	mu_run_test(test_flirt_pat_unsorted_local_apply_no_delete);
 	mu_run_test(test_flirt_sig_truncated_multimodule_no_double_free);
+	mu_run_test(test_flirt_write_nondeflate_error_no_double_free);
 	return tests_passed != tests_run;
 }
 

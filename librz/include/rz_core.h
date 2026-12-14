@@ -399,6 +399,7 @@ struct rz_core_t {
 	int (*rz_main_rz_gg)(int argc, const char **argv);
 	int (*rz_main_rz_asm)(int argc, const char **argv);
 	int (*rz_main_rz_ax)(int argc, const char **argv);
+	char *offname_cache; ///< Scratch storage returned by the print offset-name callback
 };
 
 // maybe move into RzAnalysis
