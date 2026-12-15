@@ -24,3 +24,23 @@ rflags = 0x0000000000000000
 rflags = 0x0000000000000137
 EOF
 RUN
+
+NAME=dr assignments with spaces around the equal sign
+FILE==
+ARGS=-a x86 -b 32 -m 0x10000
+CMDS=<<EOF
+dr eip=1
+dr eip = 1
+dr eip =1
+dr eip= 1
+dr eip = 1 ebx = 2
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Failed to read registers.
+ERROR: Failed to read registers.
+ERROR: Failed to read registers.
+ERROR: Failed to read registers.
+ERROR: Failed to read registers.
+EOF
+RUN
