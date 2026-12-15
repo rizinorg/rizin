@@ -1506,6 +1506,13 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(help_stmt) {
 	TSNode args = ts_node_child_by_field_name(node, "args", strlen("args"));
 	RzCmdParsedArgs *pr_args = NULL;
 	RzCmdStatus res = RZ_CMD_STATUS_INVALID;
+	if (ts_node_is_null(args) && command_str[0] == '$' && (isalnum((ut8)command_str[1]) || command_str[1] == '_')) {
+		// `$alias?` shows the commands of the alias and it is not a request of help.
+		const char *argv[2] = { "$", command_str + 1 };
+		res = rz_alias_handler(state->core, 2, argv);
+		free(command_str);
+		return res;
+	}
 	if (!ts_node_is_null(args)) {
 		RzCmdDesc *cd = rz_cmd_get_desc(state->core->rcmd, command_str);
 		pr_args = ts_node_handle_arg_prargs(state, node, args, 1, false, cd, false);
