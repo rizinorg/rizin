@@ -1,4 +1,4 @@
-project('pcre2', 'c', version: '10.49')
+project('pcre2', 'c', version: '10.50')
 
 cc = meson.get_compiler('c')
 
