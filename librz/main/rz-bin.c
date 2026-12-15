@@ -136,7 +136,7 @@ static ut32 actions2mask(ut64 action) {
 
 static int rzbin_show_help(int v) {
 	printf("%s%s%s", Color_CYAN, "Usage: ", Color_RESET);
-	printf("rz-bin [-AcdeEghHiIjlLMqrRsSUvVxzZ] [-@ at] [-a arch] [-b bits] [-B addr]\n"
+	printf("rz-bin [-AcdeEghHiIjlLMqRsSUvVxzZ] [-@ at] [-a arch] [-b bits] [-B addr]\n"
 	       "              [-C F:C:D] [-f str] [-m addr] [-n str] [-N m:M] [-P pdb]\n"
 	       "              [-o str] [-O str] [-k query] [-D lang symname] file\n");
 	if (v) {
@@ -181,7 +181,6 @@ static int rzbin_show_help(int v) {
 			"-q",           "",             "Quiet mode, just show fewer data",
 			"-qq",          "",             "Show less info (no offset/size for -z for ex.)",
 			"-Q",           "",             "Show load address used by dlopen (non-aslr libs)",
-			"-r",           "",             "Show output in rizin format",
 			"-R",           "",             "Show relocations",
 			"-s",           "",             "Symbols",
 			"-S",           "",             "Sections",
@@ -788,7 +787,7 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 	}
 #define unset_action(x) action &= ~x
 	RzGetopt opt;
-	rz_getopt_init(&opt, argc, argv, "DjgAf:F:a:B:G:b:cC:k:K:dD:Mm:n:N:@:isSVIHeEUlRwO:o:pPqQrTvLhuxYzZ");
+	rz_getopt_init(&opt, argc, argv, "DjgAf:F:a:B:G:b:cC:k:K:dD:Mm:n:N:@:isSVIHeEUlRwO:o:pPqQTvLhuxYzZ");
 	while ((c = rz_getopt_next(&opt)) != -1) {
 		switch (c) {
 		case 'g':
