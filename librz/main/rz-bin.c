@@ -729,7 +729,9 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		free(plugindir);
 		free(extraplugindir);
 		free(path);
-		rz_lib_free(l);
+		// the plugins are unloaded when the library gets freed, so it is
+		// kept alive by the core (which frees it before the bin) until the end.
+		core.lib = l;
 	}
 
 	if ((tmp = rz_sys_getenv("RZ_CONFIG"))) {
