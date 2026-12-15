@@ -210,7 +210,7 @@ RZ_API int rz_main_rz_run(int argc, const char **argv) {
 		return 1;
 #endif
 	}
-	if (RZ_STR_ISNOTEMPTY(file) && !strchr(file, '=')) {
+	if (RZ_STR_ISNOTEMPTY(file) && strcmp(file, "--") && !strchr(file, '=')) {
 		p = rz_run_new(file);
 	} else {
 		p = rz_run_new_from_cmdline(*file ? 1 : 2, argc, argv);
