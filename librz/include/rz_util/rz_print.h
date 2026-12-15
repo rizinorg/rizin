@@ -182,12 +182,6 @@ typedef struct rz_print_t {
 
 #ifdef RZ_API
 
-/* RzInterruptBreak handlers */
-typedef bool (*RzPrintIsInterruptedCallback)();
-
-RZ_API bool rz_print_is_interrupted(void);
-RZ_API void rz_print_set_is_interrupted_cb(RzPrintIsInterruptedCallback cb);
-
 /* ... */
 RZ_API char *rz_print_hexpair(RzPrint *p, const char *str, int idx);
 RZ_API RzPrint *rz_print_new(void);
