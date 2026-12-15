@@ -129,11 +129,11 @@ RZ_API int rz_analysis_op(RZ_NONNULL RzAnalysis *analysis, RZ_OUT RzAnalysisOp *
 		}
 		bool do_il = (mask & RZ_ANALYSIS_OP_MASK_IL) && analysis->il_alloc;
 		if (do_il) {
-			RZ_ALLOC_SELECT_BEGIN(analysis->il_alloc);
+			rz_alloc_tla_select_begin(analysis->il_alloc);
 		}
 		ret = analysis->cur->op(analysis, op, addr, data, len, mask);
 		if (do_il) {
-			RZ_ALLOC_SELECT_END(analysis->il_alloc);
+			rz_alloc_tla_select_end(analysis->il_alloc);
 		}
 		if (ret < 1) {
 			op->type = RZ_ANALYSIS_OP_TYPE_ILL;

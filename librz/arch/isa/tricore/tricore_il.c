@@ -498,7 +498,7 @@ static RzAnalysisLiftedILOp ST_MB(RzILOpPure *dst, size_t n, ...) {
 	va_start(args, n);
 
 	RzILOpEffect *root = NULL;
-	RzILOpEffect *eff = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
+	RzILOpEffect *eff = rz_alloc_tla_new0(sizeof(RzILOpEffect));
 	if (!eff) {
 		goto err;
 	}
@@ -518,7 +518,7 @@ static RzAnalysisLiftedILOp ST_MB(RzILOpPure *dst, size_t n, ...) {
 			eff->op.seq.y = act;
 			break;
 		}
-		RzILOpEffect *seq = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
+		RzILOpEffect *seq = rz_alloc_tla_new0(sizeof(RzILOpEffect));
 		if (!seq) {
 			rz_il_op_effect_free(act);
 			goto err;
@@ -554,7 +554,7 @@ static RzAnalysisLiftedILOp SETG_MB(const char *fst, size_t n, ...) {
 	if (index + n >= RZ_ARRAY_SIZE(TriCoreREGs)) {
 		goto err;
 	}
-	eff = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
+	eff = rz_alloc_tla_new0(sizeof(RzILOpEffect));
 	if (!eff) {
 		goto err;
 	}
@@ -576,7 +576,7 @@ static RzAnalysisLiftedILOp SETG_MB(const char *fst, size_t n, ...) {
 			eff->op.seq.y = act;
 			break;
 		}
-		RzILOpEffect *seq = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
+		RzILOpEffect *seq = rz_alloc_tla_new0(sizeof(RzILOpEffect));
 		if (!seq) {
 			rz_il_op_effect_free(act);
 			goto err;
