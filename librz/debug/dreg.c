@@ -6,13 +6,37 @@
 #include <rz_cons.h>
 #include <rz_reg.h>
 
+/**
+ * \brief Apply named register values extracted from a binary/core object into \p reg.
+ *
+ * \param reg Target register state.
+ * \param regvalues Vector of RzBinRegValue entries to apply when matching in name and bit width.
+ */
+RZ_API void rz_debug_reg_apply_bin_regvalues(RZ_NONNULL RzReg *reg, RZ_BORROW RZ_NULLABLE const RzPVector /*<RzBinRegValue *>*/ *regvalues) {
+	rz_return_if_fail(reg);
+	if (!regvalues) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (regvalues, it) {
+		const RzBinRegValue *rv = *it;
+		if (!rv || RZ_STR_ISEMPTY(rv->name) || !rv->value) {
+			continue;
+		}
+		RzRegItem *ri = rz_reg_get(reg, rv->name, RZ_REG_TYPE_ANY);
+		if (ri && (ut32)ri->size == rz_bv_len(rv->value)) {
+			rz_reg_set_bv(reg, ri, rv->value);
+		}
+	}
+}
+
 static bool rz_debug_reg_sync_from_regstate(RzDebug *dbg) {
 	if (!dbg || !dbg->corebind.core) {
 		return false;
 	}
 	RzCore *core = (RzCore *)dbg->corebind.core;
 	RzBinFile *bf = rz_bin_cur(core->bin);
-	if (!bf || !bf->o || !bf->o->regstate) {
+	if (!bf || !bf->o || (!bf->o->regstate && !bf->o->regvalues)) {
 		return false;
 	}
 	RzReg *areg = core->analysis ? rz_analysis_get_reg(core->analysis) : NULL;
@@ -20,7 +44,14 @@ static bool rz_debug_reg_sync_from_regstate(RzDebug *dbg) {
 	if (!RZ_STR_ISEMPTY(profile)) {
 		rz_reg_set_profile_string(dbg->reg, profile);
 	}
-	return rz_reg_arena_set_bytes(dbg->reg, bf->o->regstate) == 0;
+	bool ok = true;
+	if (bf->o->regstate) {
+		ok = rz_reg_arena_set_bytes(dbg->reg, bf->o->regstate) == 0;
+	}
+	if (ok && bf->o->regvalues) {
+		rz_debug_reg_apply_bin_regvalues(dbg->reg, bf->o->regvalues);
+	}
+	return ok;
 }
 
 /**
