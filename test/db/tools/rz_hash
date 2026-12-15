@@ -1653,3 +1653,23 @@ ERROR: rz-hash: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=rz-hash -b accepts a size with a suffix
+TOOL=rz-hash
+ARGS=-b 4K -B -a md5 bins/elf/hello_world
+EXPECT=<<EOF
+bins/elf/hello_world: 0x00000000-0x00001000 md5: cf153e19da5737915977e77d5c9bec2e
+bins/elf/hello_world: 0x00001000-0x00002000 md5: 4044eceff4df7037caa5032e544e4fef
+bins/elf/hello_world: 0x00002000-0x00003000 md5: 38971d96669c055885eec9774c1080c1
+EOF
+RUN
+
+NAME=rz-hash -b rejects an invalid size
+TOOL=rz-hash
+ARGS=-b 4x -a md5 -s hi
+EXIT_STATUS=1
+REGEXP_FILTER_ERR=(ERROR: rz-hash:.+$)
+EXPECT_ERR=<<EOF
+ERROR: rz-hash: error, invalid number '4x'
+EOF
+RUN
