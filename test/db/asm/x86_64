@@ -59,6 +59,7 @@ a "lea rax,[rip-0]" 488d0500000000 0x0 (set rax (cast 64 false (bv 64 0x7)))
 a "lea rax,[rip-10]" 488d05f6ffffff 0x0 (set rax (cast 64 false (+ (bv 64 0x7) (bv 64 0xfffffffffffffff6))))
 a "lea rax,[rip]" 488d0500000000 0x0 (set rax (cast 64 false (bv 64 0x7)))
 a "lea rdi,[rip+0x1011]" 488d3d11100000 0x0 (set rdi (cast 64 false (+ (bv 64 0x7) (bv 64 0x1011))))
+a "lea r12, [rsp + 0x10]" 4c8d642410
 aB "lea rax, [0x803]" 488d042503080000
 aB "lea rax, 0x803" 488d042503080000
 a "mov [rsi], rbx" 48891e 0x0 (storew 0 (var rsi) (var rbx))
