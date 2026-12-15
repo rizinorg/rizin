@@ -80,7 +80,7 @@ RZ_API void rz_alloc_arena_free(RZ_NULLABLE RzAlloc *alloc);
 
 RZ_API RZ_OWN void *rz_alloc_new(RZ_NONNULL RzAlloc *alloc, size_t size);
 RZ_API RZ_OWN void *rz_alloc_new0(RZ_NONNULL RzAlloc *alloc, size_t size);
-RZ_API RZ_OWN void *rz_alloc_realloc(RZ_NONNULL RzAlloc *alloc, RZ_NONNULL void *ptr, size_t size);
+RZ_API RZ_OWN void *rz_alloc_realloc(RZ_NONNULL RzAlloc *alloc, RZ_NULLABLE void *ptr, size_t size);
 RZ_API void rz_alloc_free(RZ_NULLABLE void *ptr);
 
 RZ_API void rz_alloc_tla_select_begin(RZ_NONNULL RzAlloc *alloc);

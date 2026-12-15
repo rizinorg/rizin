@@ -5,7 +5,7 @@
 
 #define RZ_ALLOC_ARENA_ALIGN_SHIFT       4 // resulting RZ_ALLOC_ARENA_ALIGN should be multiple of 8
 #define RZ_ALLOC_ARENA_ALIGN             (1u << RZ_ALLOC_ARENA_ALIGN_SHIFT)
-#define RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS 16
+#define RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS 29 // fills the rest of the block header's first ut32, alongside its 3 flag bits
 #define RZ_ALLOC_ARENA_MAX_CHUNK_SIZE \
 	(((size_t)1 << RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS) << RZ_ALLOC_ARENA_ALIGN_SHIFT)
 
@@ -39,60 +39,25 @@ typedef struct rz_alloc_align_probe_t {
 	uintptr_t b;
 } RzAllocAlignProbe;
 
-// alignof(uintptr_t): malloc's returned pointer is at least this aligned, and
-// adding a multiple of it preserves that alignment for the payload pointer.
-#define RZ_ALLOC_BLOCK_HDR_SIZE (sizeof(RzAllocAlignProbe) - sizeof(uintptr_t))
+#define RZ_ALLOC_UINTPTR_ALIGN (sizeof(RzAllocAlignProbe) - sizeof(uintptr_t)) // alignof(uintptr_t)
 
 // Opaque header prepended to every block, right before the pointer returned
 // to the caller.
-typedef struct rz_arena_block_hdr_t {
+RZ_PACKED(struct rz_arena_block_hdr_t {
 	struct {
 		ut32 alloc_type : 1;
 		ut32 freed : 1;
-		ut32 gc : 1; ///< copied from the owning arena's mode at allocation time, so rz_alloc_free() can skip GC blocks without accessing chunk->arena
-		ut32 chunk_hdr_lookback : RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS; ///< (block - chunk->buffer) >> RZ_ALLOC_ARENA_ALIGN_SHIFT; chunk header size is added back separately since it's a compile-time constant
+		ut32 gc : 1; ///< copied from the owning arena's mode at allocation time.
+		ut32 size_m1 : RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS; ///< (block_size / RZ_ALLOC_ARENA_ALIGN) minus 1.
 	};
-} RzArenaBlockHdr;
+	ut32 chunk_hdr_lookback; ///< distance of the block relative to the chunk header (only low RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS bits are used).
+});
+typedef struct rz_arena_block_hdr_t RzArenaBlockHdr;
 
-static RZ_ALLOC_TH_LOCAL RzAlloc *rz_alloc_ambient_allocator = NULL;
-
-/**
- * \brief Select `alloc` as the thread-local (ambient) allocator.
- *
- * Nesting is not supported: warns if a selection is already active, or if
- * `alloc` is a NULL pointer. `rz_alloc_tla_select_end()` should be used to
- * clear a selection instead.
- *
- * \param alloc allocator to select as ambient for the call(s) that follow
- */
-RZ_API void rz_alloc_tla_select_begin(RzAlloc *alloc) {
-	if (RZ_UNLIKELY(!alloc)) {
-		RZ_LOG_WARN("rz_alloc_tla_select_begin: selecting NULL is not valid; use rz_alloc_tla_select_end() to clear a selection\n");
-		return;
-	}
-	if (RZ_UNLIKELY(rz_alloc_ambient_allocator)) {
-		RZ_LOG_WARN("rz_alloc_tla_select_begin: overwriting already-selected allocator %p with %p (missing rz_alloc_tla_select_end()?)\n",
-			rz_alloc_ambient_allocator, alloc);
-	}
-	rz_alloc_ambient_allocator = alloc;
-}
-
-/**
- * \brief End the selection started by the matching rz_alloc_tla_select_begin(alloc).
- *
- * \param alloc allocator passed to the matching rz_alloc_tla_select_begin() call
- */
-RZ_API void rz_alloc_tla_select_end(RzAlloc *alloc) {
-	if (RZ_UNLIKELY(rz_alloc_ambient_allocator != alloc)) {
-		RZ_LOG_WARN("rz_alloc_tla_select_end: expected selected allocator %p, got %p (mismatched rz_alloc_tla_select_begin()/_end()?)\n",
-			alloc, rz_alloc_ambient_allocator);
-	}
-	rz_alloc_ambient_allocator = NULL;
-}
-
-static RzAlloc *rz_alloc_tla_get(void) {
-	return rz_alloc_ambient_allocator ? rz_alloc_ambient_allocator : rz_alloc_stdlib_allocator();
-}
+// Round sizeof(RzArenaBlockHdr) up to a multiple of alignof(uintptr_t), so the
+// payload pointer returned to the caller stays uintptr_t-aligned.
+#define RZ_ALLOC_BLOCK_HDR_SIZE \
+	(((sizeof(RzArenaBlockHdr) + RZ_ALLOC_UINTPTR_ALIGN - 1) / RZ_ALLOC_UINTPTR_ALIGN) * RZ_ALLOC_UINTPTR_ALIGN)
 
 RZ_API RzAlloc *rz_alloc_stdlib_allocator(void) {
 	static const RzAlloc stdlib_allocator = { .type = RZ_ALLOC_TYPE_STDLIB };
@@ -124,7 +89,7 @@ static RzArenaChunk *rz_arena_chunk_new(RzArenaAlloc *arena, size_t capacity) {
 	}
 
 	RzArenaChunk *chunk = malloc(RZ_ALLOC_ARENA_CHUNK_HDR_SIZE + capacity);
-	if (!chunk) {
+	if (RZ_UNLIKELY(!chunk)) {
 		return NULL;
 	}
 
@@ -145,7 +110,7 @@ static RzArenaChunk *rz_arena_chunk_new(RzArenaAlloc *arena, size_t capacity) {
 
 RZ_API RzAlloc *rz_alloc_arena_new(RzArenaMode mode, size_t capacity) {
 	RzArenaAlloc *arena = RZ_NEW0(RzArenaAlloc);
-	if (!arena) {
+	if (RZ_UNLIKELY(!arena)) {
 		return NULL;
 	}
 	arena->base.type = RZ_ALLOC_TYPE_ARENA;
@@ -221,20 +186,31 @@ static void rz_arena_chunk_free(RzArenaChunk *chunk) {
 	rz_alloc_arena_free((RzAlloc *)arena);
 }
 
+/**
+ * \brief Round a payload size up to the arena alignment, including the block
+ * header, so the resulting block size is correctly aligned for the next
+ * allocation.
+ *
+ * \param size requested payload size in bytes
+ * \return total block size (header + payload), rounded up to RZ_ALLOC_ARENA_ALIGN
+ */
+static size_t rz_arena_block_size(size_t size) {
+	return ((RZ_ALLOC_BLOCK_HDR_SIZE + size + RZ_ALLOC_ARENA_ALIGN - 1) / RZ_ALLOC_ARENA_ALIGN) * RZ_ALLOC_ARENA_ALIGN;
+}
+
 // Allocate a memory block via a custom allocator `alloc`
 RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
 		RzArenaBlockHdr *block = malloc(RZ_ALLOC_BLOCK_HDR_SIZE + size); // todo: use RZ_NEW equivalent if needed
-		if (!block) {
+		if (RZ_UNLIKELY(!block)) {
 			return NULL;
 		}
 		block->alloc_type = RZ_ALLOC_TYPE_STDLIB;
 		return (ut8 *)block + RZ_ALLOC_BLOCK_HDR_SIZE;
 	}
 	case RZ_ALLOC_TYPE_ARENA: {
-		// Align block size up to the arena alignment so next allocation is correctly aligned as well
-		size_t block_size = ((RZ_ALLOC_BLOCK_HDR_SIZE + size + RZ_ALLOC_ARENA_ALIGN - 1) / RZ_ALLOC_ARENA_ALIGN) * RZ_ALLOC_ARENA_ALIGN;
+		size_t block_size = rz_arena_block_size(size);
 		if (RZ_UNLIKELY(block_size > RZ_ALLOC_ARENA_MAX_CHUNK_SIZE)) {
 			RZ_LOG_WARN("rz_alloc_new: requested size %" PFMT64u " exceeds max chunk size %" PFMT64u "\n",
 				(ut64)block_size, (ut64)RZ_ALLOC_ARENA_MAX_CHUNK_SIZE);
@@ -246,7 +222,7 @@ RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 		if (RZ_UNLIKELY(!chunk)) {
 			/* Lazy-initialize first chunk */
 			chunk = rz_arena_chunk_new(arena, RZ_MAX(arena->initial_capacity, block_size));
-			if (!chunk) {
+			if (RZ_UNLIKELY(!chunk)) {
 				return NULL;
 			}
 			arena->first_chunk = chunk;
@@ -258,7 +234,7 @@ RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 			}
 			new_chunk_capacity = RZ_MAX(new_chunk_capacity, block_size);
 			RzArenaChunk *new_chunk = rz_arena_chunk_new(arena, new_chunk_capacity);
-			if (!new_chunk) {
+			if (RZ_UNLIKELY(!new_chunk)) {
 				return NULL;
 			}
 			new_chunk->next = chunk;
@@ -271,6 +247,7 @@ RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 		block->freed = 0;
 		block->gc = (arena->mode == RZ_ARENA_MODE_GC);
 		block->chunk_hdr_lookback = (ut32)(((ut8 *)block - chunk->buffer) >> RZ_ALLOC_ARENA_ALIGN_SHIFT);
+		block->size_m1 = (ut32)((block_size >> RZ_ALLOC_ARENA_ALIGN_SHIFT) - 1);
 		rz_arena_chunk_add_ref(chunk);
 		if (chunk != chunk_ref) {
 			// Drop the chunk's initial reference, since only the allocated blocks should keep one
@@ -287,7 +264,7 @@ RZ_API void *rz_alloc_new0(RzAlloc *alloc, size_t size) {
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
 		RzArenaBlockHdr *block = calloc(1, size + RZ_ALLOC_BLOCK_HDR_SIZE); // todo: use RZ_NEWS0
-		if (!block) {
+		if (RZ_UNLIKELY(!block)) {
 			return NULL;
 		}
 		block->alloc_type = RZ_ALLOC_TYPE_STDLIB;
@@ -304,21 +281,43 @@ RZ_API void *rz_alloc_new0(RzAlloc *alloc, size_t size) {
 	return NULL;
 }
 
-// TODO
+/**
+ * \brief Resize a block previously allocated via `rz_alloc_new()`/`rz_alloc_new0()`.
+ *
+ * \param alloc allocator used to previously allocate `ptr`
+ * \param ptr block to resize
+ * \param size new size in bytes
+ * \return resized block (may differ from \p ptr), or NULL on failure
+ */
 RZ_API void *rz_alloc_realloc(RzAlloc *alloc, void *ptr, size_t size) {
+	if (RZ_UNLIKELY(!ptr)) {
+		return rz_alloc_new(alloc, size);
+	}
+	RzArenaBlockHdr *block = (RzArenaBlockHdr *)((ut8 *)ptr - RZ_ALLOC_BLOCK_HDR_SIZE);
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
-		RzArenaBlockHdr *block = (RzArenaBlockHdr *)((ut8 *)ptr - RZ_ALLOC_BLOCK_HDR_SIZE);
 		block = realloc(block, RZ_ALLOC_BLOCK_HDR_SIZE + size);
-		if (!block) {
+		if (RZ_UNLIKELY(!block)) {
 			return NULL;
 		}
 		return (ut8 *)block + RZ_ALLOC_BLOCK_HDR_SIZE;
 	}
-	case RZ_ALLOC_TYPE_ARENA:
-		// Not supported: no per-node size is tracked, so a safe copy-bound
-		// can't be determined, and no RzIL op node is ever resized anyway.
-		return NULL;
+	case RZ_ALLOC_TYPE_ARENA: {
+		size_t old_block_size = ((size_t)block->size_m1 + 1) << RZ_ALLOC_ARENA_ALIGN_SHIFT;
+		if (rz_arena_block_size(size) <= old_block_size) {
+			// In case of shrinking, no need to do anything
+			return ptr;
+		}
+		void *new_ptr = rz_alloc_new(alloc, size);
+		if (RZ_UNLIKELY(!new_ptr)) {
+			return NULL;
+		}
+		memcpy(new_ptr, ptr, RZ_MIN(old_block_size - RZ_ALLOC_BLOCK_HDR_SIZE, size));
+		if (!block->gc) {
+			rz_alloc_free(ptr);
+		}
+		return new_ptr;
+	}
 	}
 	return NULL;
 }
@@ -341,7 +340,7 @@ RZ_API void rz_alloc_free(void *ptr) {
 	}
 	case RZ_ALLOC_TYPE_ARENA: {
 		if (RZ_UNLIKELY(block->gc)) {
-			// Blocks are not supposed to be freed individually
+			// Blocks are not supposed to be freed individually in GC mode
 			RZ_LOG_WARN("rz_alloc_free: attempted free of a GC'd arena block %p\n", ptr);
 			return;
 		}
@@ -355,6 +354,46 @@ RZ_API void rz_alloc_free(void *ptr) {
 		return;
 	}
 	}
+}
+
+static RZ_ALLOC_TH_LOCAL RzAlloc *rz_alloc_ambient_allocator = NULL;
+
+static RzAlloc *rz_alloc_tla_get(void) {
+	return rz_alloc_ambient_allocator ? rz_alloc_ambient_allocator : rz_alloc_stdlib_allocator();
+}
+
+/**
+ * \brief Select `alloc` as the thread-local (ambient) allocator.
+ *
+ * Nesting is not supported: warns if a selection is already active, or if
+ * `alloc` is a NULL pointer. `rz_alloc_tla_select_end()` should be used to
+ * clear a selection instead.
+ *
+ * \param alloc allocator to select as ambient for the call(s) that follow
+ */
+RZ_API void rz_alloc_tla_select_begin(RzAlloc *alloc) {
+	if (RZ_UNLIKELY(!alloc)) {
+		RZ_LOG_WARN("rz_alloc_tla_select_begin: selecting NULL is not valid; use rz_alloc_tla_select_end() to clear a selection\n");
+		return;
+	}
+	if (RZ_UNLIKELY(rz_alloc_ambient_allocator)) {
+		RZ_LOG_WARN("rz_alloc_tla_select_begin: overwriting already-selected allocator %p with %p (missing rz_alloc_tla_select_end()?)\n",
+			rz_alloc_ambient_allocator, alloc);
+	}
+	rz_alloc_ambient_allocator = alloc;
+}
+
+/**
+ * \brief End the selection started by the matching rz_alloc_tla_select_begin(alloc).
+ *
+ * \param alloc allocator passed to the matching rz_alloc_tla_select_begin() call
+ */
+RZ_API void rz_alloc_tla_select_end(RzAlloc *alloc) {
+	if (RZ_UNLIKELY(rz_alloc_ambient_allocator != alloc)) {
+		RZ_LOG_WARN("rz_alloc_tla_select_end: expected selected allocator %p, got %p (mismatched rz_alloc_tla_select_begin()/_end()?)\n",
+			alloc, rz_alloc_ambient_allocator);
+	}
+	rz_alloc_ambient_allocator = NULL;
 }
 
 /**
