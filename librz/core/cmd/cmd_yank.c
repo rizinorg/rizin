@@ -29,7 +29,7 @@ RZ_IPI RzCmdStatus rz_yank_editor_handler(RzCore *core, int argc, const char **a
 		free(src);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (!rz_core_yank_hexpair(core, src)) {
+	if (!rz_core_yank_hexpair(core, new)) {
 		free(src);
 		free(new);
 		return RZ_CMD_STATUS_ERROR;

@@ -50,6 +50,19 @@ ok
 EOF
 RUN
 
+NAME=yank hexpair
+FILE==
+CMDS=<<EOF
+ywx 41424344
+y
+yp
+EOF
+EXPECT=<<EOF
+0x00000000 4 41424344
+ABCD
+EOF
+RUN
+
 NAME=yank-doublefree
 FILE==
 CMDS=<<EOF
