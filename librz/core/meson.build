@@ -81,6 +81,7 @@ rz_core_sources = [
   'cmd/cmd_alias.c',
   #'cmd/cmd_analysis.c',
   'cmd/cmd_api.c',
+  'cmd/serialize_cmd.c',
   'cmd/cmd_block.c',
   'cmd/cmd_mark.c',
   'cmd/cmd_cmp.c',
