@@ -390,6 +390,31 @@ rip = 0x0000000000000008
 EOF
 RUN
 
+NAME=dr assignments with spaces around the equal sign
+FILE=bins/elf/analysis/bigswitch_x86_64
+CMDS=<<EOF
+ood
+dr rax=0x1
+dr rax
+dr rax = 0x2
+dr rax
+dr rax =0x3
+dr rax
+dr rax= 0x4
+dr rax
+dr rax = 0x5 r13 = 0x6
+dr rax r13
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000001
+rax = 0x0000000000000002
+rax = 0x0000000000000003
+rax = 0x0000000000000004
+rax = 0x0000000000000005
+r13 = 0x0000000000000006
+EOF
+RUN
+
 NAME=dr assign flag registers
 FILE=bins/elf/analysis/bigswitch_x86_64
 CMDS=<<EOF
