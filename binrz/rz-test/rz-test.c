@@ -428,8 +428,8 @@ int rz_test_main(int argc, const char **argv) {
 					arg = alloc_arg = rz_str_newf("db/%s", arg);
 				}
 			}
-			if (!rz_test_test_database_load(state.db, arg)) {
-				char *tf = rz_file_abspath_rel(cwd, arg);
+			char *tf = rz_file_abspath_rel(cwd, arg);
+			if (!tf || !rz_test_test_database_load(state.db, tf)) {
 				eprintf("Failed to load tests from \"%s\"\n", tf ? tf : arg);
 				rz_test_test_database_free(state.db);
 				free(tf);
@@ -969,6 +969,7 @@ static void print_state(RzTestState *state, ut64 prev_completed) {
 
 static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_completed) {
 	print_new_results(state, prev_completed);
+	char *cwd = rz_sys_getdir();
 	ut64 paths_completed = rz_pvector_len(&state->completed_paths);
 	for (; prev_paths_completed < paths_completed; prev_paths_completed++) {
 		const char *name = (const char *)rz_pvector_at(&state->completed_paths, prev_paths_completed);
@@ -985,7 +986,8 @@ static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_c
 				state->fx_count += counts->fx;
 				total_elapsed = readable_elapsed_time(counts->total_elapsed);
 			}
-			printf("%s [**] %-60s ", rz_str_get(total_elapsed), name);
+			printf("%s [**] %-60s ", rz_str_get(total_elapsed),
+				rz_file_is_abspath(name) ? rz_file_relpath(cwd, name) : name);
 			free(total_elapsed);
 		} else {
 			printf("[**] %-60s ", name);
