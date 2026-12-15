@@ -262,7 +262,11 @@ static RzAbsIntIOReadResult handle_io_request(RzIO *io, const RzAnalysisILContex
 	return ok ? RZ_ABSINT_IO_READ_RESULT_OK : RZ_ABSINT_IO_READ_RESULT_TOP;
 }
 
-RZ_API bool rz_absint_add_control_flow_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNULL RzAbsIntResult *res) {
+RZ_API bool rz_absint_add_control_flow_to_icfg(
+	RZ_NONNULL RzICFG *icfg,
+	const RZ_NONNULL RzAbsIntResult *res,
+	RZ_NULLABLE RZ_OUT RzSetU *fcn_entry_points,
+	RZ_NULLABLE RZ_OUT RzThreadQueue /*<ut64 *>*/ *entry_points_ch) {
 	rz_return_val_if_fail(icfg && res, false);
 	bool success = true;
 	RzAbsIntBlock *block;
@@ -293,6 +297,16 @@ RZ_API bool rz_absint_add_control_flow_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ
 			rz_icfg_prepare_edge(icfg, start, *to, RZ_ICFG_EDGE_TYPE_JUMP);
 		}
 		rz_vector_foreach (&block->call_targets, to) {
+			if (fcn_entry_points && entry_points_ch && !rz_set_u_contains(fcn_entry_points, *to)) {
+				ut64 *tmp = RZ_NEW(ut64);
+				if (!tmp) {
+					rz_warn_if_reached();
+					break;
+				}
+				*tmp = *to;
+				rz_set_u_add(fcn_entry_points, *to);
+				rz_th_queue_push(entry_points_ch, tmp, true);
+			}
 			rz_icfg_prepare_edge(icfg, start, *to, RZ_ICFG_EDGE_TYPE_CALL);
 		}
 		if (block->is_fallthrough) {
@@ -469,9 +483,10 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		case DRIVER_MESSAGE_INTERP_RESULT: {
 			RzAbsIntResult *res = msg.payload.interp_result.res;
 			if (res) {
-				if (!rz_absint_add_control_flow_to_icfg(icfg, res)) {
+				if (!rz_absint_add_control_flow_to_icfg(icfg, res, config->fcn_entry_points, driver.entry_points_ch)) {
 					RZ_LOG_WARN("Failed to copy blocks to iCFG\n");
 				}
+				entries_pushed = rz_set_u_size(config->fcn_entry_points);
 				rz_absint_result_apply_to_analysis(config->analysis, res);
 				rz_absint_result_free(msg.sender->inst, res);
 			} else {

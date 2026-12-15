@@ -486,7 +486,8 @@ addr size jump fail
  0x0   12   -1   -1
 EOF
 EXPECT_ERR=<<EOF
-ERROR: icfg: Failed to set xref 0x4 -Call-> 0x11000
+ERROR: Failed to lift block at 0x11000
+ERROR: Failed to lift block at 0x11000
 EOF
 RUN
 
@@ -633,8 +634,10 @@ addr size jump fail
 0x20    4   -1   -1
 EOF
 EXPECT_ERR=<<EOF
-ERROR: icfg: Failed to set xref 0x10 -Call-> 0x2000
-ERROR: icfg: Failed to set xref 0x8 -Call-> 0x1000
+ERROR: Failed to lift block at 0x2000
+ERROR: Failed to lift block at 0x2000
+ERROR: Failed to lift block at 0x1000
+ERROR: Failed to lift block at 0x1000
 EOF
 RUN
 
@@ -881,4 +884,34 @@ addr size jump fail
 `------'
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=Call xrefs are added to entry points if new.
+FILE=bins/elf/sht_null_symbols
+CMDS=<<EOF
+aIa
+pd 4 @ 0x00000470
+pd 4 @ 0x00000460
+EOF
+EXPECT=<<EOF
+            ; CALL XREF from entry.fini0 @ 0x536
+/ inq.0x470();
+|           0x00000470      call  inq.0x58c
+|           0x00000475      add   edx, 0x1b8b
+|           0x0000047b      lea   ecx, dword [edx+0x1c]
+|           0x00000481      lea   eax, dword [edx+0x1f]
+            ; CALL XREF from entry.fini0 @ 0x504
+/ inq.0x460();
+|           0x00000460      mov   ebx, dword [esp]
+\           0x00000463      ret
+            0x00000464      nop
+            0x00000466      nop
+EOF
+EXPECT_ERR=<<EOF
+WARNING: Number of sections is 0.
+WARNING: ELF header e_shstrndx value (0) >= number of sections (0).
+WARNING: Failed to initialize section string table.
+WARNING: Unhandled effect 6
+WARNING: Unhandled effect 6
+EOF
 RUN

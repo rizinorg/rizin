@@ -260,7 +260,11 @@ typedef enum rz_absint_result_code_t {
 
 RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *inst, ut64 entry_point, RzAbsIntResultDimen dimen, RZ_NONNULL RZ_OUT RzAbsIntResult **res_out);
 RZ_API void rz_absint_result_free(RZ_NULLABLE RzAbsIntInstance *inst, RZ_OWN RZ_NULLABLE RzAbsIntResult *res);
-RZ_API bool rz_absint_add_control_flow_to_icfg(RZ_NONNULL RzICFG *icfg, const RZ_NONNULL RzAbsIntResult *res);
+RZ_API bool rz_absint_add_control_flow_to_icfg(
+	RZ_NONNULL RzICFG *icfg,
+	const RZ_NONNULL RzAbsIntResult *res,
+	RZ_OUT RzSetU *fcn_entry_points,
+	RZ_OUT RzThreadQueue /*<ut64 *>*/ *entry_points_ch);
 RZ_API bool rz_absint_apply_icfg_to_analysis(
 	RZ_NONNULL RzAnalysis *analysis,
 	RZ_NONNULL RzBin *bin,
