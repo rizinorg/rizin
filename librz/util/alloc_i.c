@@ -3,8 +3,8 @@
 
 #include <rz_util/rz_alloc_i.h>
 
-#define RZ_ALLOC_ARENA_ALIGN             16 // should be multiple of 8
-#define RZ_ALLOC_ARENA_ALIGN_SHIFT       4 // log2(RZ_ALLOC_ARENA_ALIGN) // todo: remove perhaps
+#define RZ_ALLOC_ARENA_ALIGN_SHIFT       4 // resulting RZ_ALLOC_ARENA_ALIGN should be multiple of 8
+#define RZ_ALLOC_ARENA_ALIGN             (1u << RZ_ALLOC_ARENA_ALIGN_SHIFT)
 #define RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS 16
 #define RZ_ALLOC_ARENA_MAX_CHUNK_SIZE \
 	(((size_t)1 << RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS) << RZ_ALLOC_ARENA_ALIGN_SHIFT)
@@ -49,7 +49,7 @@ typedef struct rz_arena_block_hdr_t {
 	struct {
 		ut32 alloc_type : 1;
 		ut32 freed : 1;
-		ut32 gc : 1; ///< copied from the owning arena's mode at allocation time, so rz_alloc_free() can skip GC blocks without chasing chunk->arena
+		ut32 gc : 1; ///< copied from the owning arena's mode at allocation time, so rz_alloc_free() can skip GC blocks without accessing chunk->arena
 		ut32 chunk_hdr_lookback : RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS; ///< (block - chunk->buffer) >> RZ_ALLOC_ARENA_ALIGN_SHIFT; chunk header size is added back separately since it's a compile-time constant
 	};
 } RzArenaBlockHdr;
@@ -57,10 +57,13 @@ typedef struct rz_arena_block_hdr_t {
 static RZ_ALLOC_TH_LOCAL RzAlloc *rz_alloc_ambient_allocator = NULL;
 
 /**
- * Selects `alloc` as the thread-local (ambient) allocator for the call(s)
- * that follow. Nesting is not supported: rz_alloc_tla_select_begin() warns
- * if a selection is already active, and rejects (with a warning) a NULL
- * allocator. Use rz_alloc_tla_select_end() to clear a selection instead.
+ * \brief Select `alloc` as the thread-local (ambient) allocator.
+ *
+ * Nesting is not supported: warns if a selection is already active, or if
+ * `alloc` is a NULL pointer. `rz_alloc_tla_select_end()` should be used to
+ * clear a selection instead.
+ *
+ * \param alloc allocator to select as ambient for the call(s) that follow
  */
 RZ_API void rz_alloc_tla_select_begin(RzAlloc *alloc) {
 	if (RZ_UNLIKELY(!alloc)) {
@@ -75,7 +78,9 @@ RZ_API void rz_alloc_tla_select_begin(RzAlloc *alloc) {
 }
 
 /**
- * End the selection started by the matching rz_alloc_tla_select_begin(alloc).
+ * \brief End the selection started by the matching rz_alloc_tla_select_begin(alloc).
+ *
+ * \param alloc allocator passed to the matching rz_alloc_tla_select_begin() call
  */
 RZ_API void rz_alloc_tla_select_end(RzAlloc *alloc) {
 	if (RZ_UNLIKELY(rz_alloc_ambient_allocator != alloc)) {
@@ -318,7 +323,11 @@ RZ_API void *rz_alloc_realloc(RzAlloc *alloc, void *ptr, size_t size) {
 	return NULL;
 }
 
-// Release a memory block allocated via custom allocator
+/**
+ * \brief Free a block allocated via `rz_alloc_new*()`/`rz_alloc_realloc()`.
+ *
+ * \param ptr block to free
+ */
 RZ_API void rz_alloc_free(void *ptr) {
 	if (!ptr) {
 		return;
@@ -348,10 +357,24 @@ RZ_API void rz_alloc_free(void *ptr) {
 	}
 }
 
+/**
+ * \brief Perform a rz_alloc_new() using the currently-selected thread-local
+ * (ambient) allocator.
+ *
+ * \param size size in bytes of the block to allocate
+ * \return newly-allocated block, or NULL on failure
+ */
 RZ_API void *rz_alloc_tla_new(size_t size) {
 	return rz_alloc_new(rz_alloc_tla_get(), size);
 }
 
+/**
+ * \brief Perform a rz_alloc_new0() using the currently-selected thread-local
+ * (ambient) allocator.
+ *
+ * \param size size in bytes of the block to allocate
+ * \return newly-allocated, zero-initialized block, or NULL on failure
+ */
 RZ_API void *rz_alloc_tla_new0(size_t size) {
 	return rz_alloc_new0(rz_alloc_tla_get(), size);
 }
