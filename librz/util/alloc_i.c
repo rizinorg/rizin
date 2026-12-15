@@ -9,10 +9,17 @@
 #define RZ_ALLOC_ARENA_MAX_CHUNK_SIZE \
 	(((size_t)1 << RZ_ALLOC_CHUNK_HDR_LOOKBACK_BITS) << RZ_ALLOC_ARENA_ALIGN_SHIFT)
 
+/**
+ * \brief Private definition backing the opaque RzAlloc struct.
+ */
 struct rz_alloc_t {
 	RzAllocType type;
 };
 
+/**
+ * \brief A single buffer chunk backing a memory arena; an arena may hold multiple
+ * chunks, linked together via `next`.
+ */
 typedef struct rz_arena_chunk_t {
 	void *arena; ///< pointer back to the arena
 	struct rz_arena_chunk_t *next; ///< chain of all currently-live chunks
@@ -22,6 +29,9 @@ typedef struct rz_arena_chunk_t {
 	size_t offset; ///< offset of the next free byte in buffer
 } RzArenaChunk;
 
+/**
+ * \brief Private definition backing a memory arena allocator (RZ_ALLOC_TYPE_ARENA).
+ */
 typedef struct rz_arena_alloc_t {
 	RzAlloc base;
 	ut32 ref_count;
@@ -41,8 +51,9 @@ typedef struct rz_alloc_align_probe_t {
 
 #define RZ_ALLOC_UINTPTR_ALIGN (sizeof(RzAllocAlignProbe) - sizeof(uintptr_t)) // alignof(uintptr_t)
 
-// Opaque header prepended to every block, right before the pointer returned
-// to the caller.
+/**
+ * \brief Opaque header prepended to every block.
+ */
 RZ_PACKED(struct rz_arena_block_hdr_t {
 	struct {
 		ut32 alloc_type : 1;
@@ -54,17 +65,28 @@ RZ_PACKED(struct rz_arena_block_hdr_t {
 });
 typedef struct rz_arena_block_hdr_t RzArenaBlockHdr;
 
-// Round sizeof(RzArenaBlockHdr) up to a multiple of alignof(uintptr_t), so the
-// payload pointer returned to the caller stays uintptr_t-aligned.
+/**
+ * \brief Size of the header reserved before every block's payload pointer.
+ *
+ * Rounds sizeof(RzArenaBlockHdr) up to a multiple of alignof(uintptr_t), so
+ * the payload pointer returned to the caller stays uintptr_t-aligned.
+ */
 #define RZ_ALLOC_BLOCK_HDR_SIZE \
 	(((sizeof(RzArenaBlockHdr) + RZ_ALLOC_UINTPTR_ALIGN - 1) / RZ_ALLOC_UINTPTR_ALIGN) * RZ_ALLOC_UINTPTR_ALIGN)
 
+/**
+ * \brief Get the shared passthrough allocator, backed directly by malloc()/free()/realloc().
+ *
+ * \return a borrowed, static RzAlloc singleton
+ */
 RZ_API RzAlloc *rz_alloc_stdlib_allocator(void) {
 	static const RzAlloc stdlib_allocator = { .type = RZ_ALLOC_TYPE_STDLIB };
 	return (RzAlloc *)&stdlib_allocator;
 }
 
-// Allocate buffer chunk for a memory arena
+/**
+ * Allocate buffer chunk for a memory arena
+ */
 static RzArenaChunk *rz_arena_chunk_new(RzArenaAlloc *arena, size_t capacity) {
 	if (capacity > RZ_ALLOC_ARENA_MAX_CHUNK_SIZE) {
 		RZ_LOG_WARN("rz_arena_chunk_new: requested capacity %" PFMT64u " exceeds max chunk size %" PFMT64u ", truncating\n",
@@ -108,6 +130,14 @@ static RzArenaChunk *rz_arena_chunk_new(RzArenaAlloc *arena, size_t capacity) {
 	return chunk;
 }
 
+/**
+ * \brief Create a new memory arena allocator.
+ *
+ * \param mode RZ_ARENA_MODE_MM (blocks freed individually) or RZ_ARENA_MODE_GC
+ * (blocks freed in bulk when the arena is freed)
+ * \param capacity capacity to reserve for the arena's first buffer chunk
+ * \return newly-created arena allocator, or NULL on failure
+ */
 RZ_API RzAlloc *rz_alloc_arena_new(RzArenaMode mode, size_t capacity) {
 	RzArenaAlloc *arena = RZ_NEW0(RzArenaAlloc);
 	if (RZ_UNLIKELY(!arena)) {
@@ -122,14 +152,23 @@ RZ_API RzAlloc *rz_alloc_arena_new(RzArenaMode mode, size_t capacity) {
 	return (RzAlloc *)arena;
 }
 
-// Add an arena reference, so the caller can share it with another owner
+/**
+ * \brief Add a reference to an arena allocator, so the caller can share it with another owner.
+ *
+ * \param alloc arena allocator to add a reference to
+ * \return \p alloc, with its reference count incremented
+ */
 RZ_API RzAlloc *rz_alloc_arena_add_ref(RzAlloc *alloc) {
 	RzArenaAlloc *arena = (RzArenaAlloc *)alloc;
 	arena->ref_count += 1; // todo: atomic
 	return alloc;
 }
 
-// Release an arena reference
+/**
+ * \brief Release a reference to an arena allocator.
+ *
+ * \param alloc arena allocator to release a reference to
+ */
 RZ_API void rz_alloc_arena_free(RzAlloc *alloc) {
 	if (!alloc) {
 		return;
@@ -155,12 +194,16 @@ RZ_API void rz_alloc_arena_free(RzAlloc *alloc) {
 	free(arena);
 }
 
-// Add a reference to a buffer chunk
+/**
+ * Add a reference to a buffer chunk
+ */
 static void rz_arena_chunk_add_ref(RzArenaChunk *chunk) {
 	chunk->ref_count += 1; // todo: atomic
 }
 
-// Release reference of a buffer chunk
+/**
+ * Release reference of a buffer chunk
+ */
 static void rz_arena_chunk_free(RzArenaChunk *chunk) {
 	if (chunk->ref_count-- != 1) { // todo: atomic
 		return;
@@ -198,7 +241,13 @@ static size_t rz_arena_block_size(size_t size) {
 	return ((RZ_ALLOC_BLOCK_HDR_SIZE + size + RZ_ALLOC_ARENA_ALIGN - 1) / RZ_ALLOC_ARENA_ALIGN) * RZ_ALLOC_ARENA_ALIGN;
 }
 
-// Allocate a memory block via a custom allocator `alloc`
+/**
+ * \brief Allocate a memory block via a custom allocator.
+ *
+ * \param alloc allocator to allocate from
+ * \param size size in bytes of the block to allocate
+ * \return newly-allocated block, or NULL on failure
+ */
 RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
@@ -259,7 +308,13 @@ RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 	return NULL;
 }
 
-// Allocate a zero-initialized memory block via a custom allocator `alloc`
+/**
+ * \brief Allocate a zero-initialized memory block via a custom allocator.
+ *
+ * \param alloc allocator to allocate from
+ * \param size size in bytes of the block to allocate
+ * \return newly-allocated, zero-initialized block, or NULL on failure
+ */
 RZ_API void *rz_alloc_new0(RzAlloc *alloc, size_t size) {
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
