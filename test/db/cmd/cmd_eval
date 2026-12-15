@@ -25,6 +25,7 @@ e cfg.seek.histsize=128
 .(teste- analysis.fcnprefix mtd)
 .(teste- analysis.resolve.pointers false)
 .(teste- elf.load.sections false)
+.(teste- pdb.server https://local.server/symbols)
 
 e cfg.seek.histsize
 EOF
@@ -36,6 +37,8 @@ false
 true
 false
 true
+https://local.server/symbols
+https://msdl.microsoft.com/download/symbols
 128
 EOF
 EXPECT_ERR=<<EOF

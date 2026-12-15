@@ -26,6 +26,7 @@ static void config_var_fini(RzConfigVar *var) {
 
 	if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_STR)) {
 		free(var->value.string);
+		free(var->init_value.string);
 	} else if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_SET)) {
 		rz_set_s_free(var->value.set);
 	}
@@ -214,15 +215,16 @@ static inline bool config_init_var_integer(RzConfigVar *var, const char *name, c
 
 static inline bool config_init_var_string(RzConfigVar *var, const char *name, const char *desc, RZ_NULLABLE const char *value) {
 	var->name = rz_str_dup(name);
-	var->value.string = rz_str_dup(value);
 	if (!var->name) {
 		return false;
 	}
-	var->desc = rz_str_dup(desc);
-	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_STR;
+	var->value.string = rz_str_dup(value);
 	if (!var->value.string && value) {
 		return false;
 	}
+	var->init_value.string = rz_str_dup(value);
+	var->desc = rz_str_dup(desc);
+	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_STR;
 	return true;
 }
 
@@ -1670,6 +1672,10 @@ RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *nam
 			}
 			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_INT)) {
 				rz_config_var_set_integer(&entry->var, entry->var.init_value.integer);
+				return true;
+			}
+			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_STR)) {
+				rz_config_var_set_string(&entry->var, entry->var.init_value.string);
 				return true;
 			}
 		}

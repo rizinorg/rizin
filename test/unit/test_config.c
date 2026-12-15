@@ -62,6 +62,12 @@ bool test_config_strings() {
 	bla = rz_config_get_string(cfg, "foo.bar");
 	mu_assert_streq(bla, "this is a string", "String variable 5");
 
+	ret = rz_config_reset(cfg, "foo.bar");
+	mu_assert_true(ret, "reset foo.bar");
+
+	bla = rz_config_get_string(cfg, "foo.bar");
+	mu_assert_streq(bla, "bla", "foo.bar reset to bla");
+
 	// options string
 
 	ret = rz_config_add_options(cfg, "foo.options", "is foo.options desc", "option1", "option2", "option3", "option4", NULL);
@@ -94,6 +100,12 @@ bool test_config_strings() {
 	char *s = rz_config_get_as_string(cfg, "foo.options");
 	mu_assert_streq(s, "option3", "get as string foo.options");
 	free(s);
+
+	ret = rz_config_reset(cfg, "foo.options");
+	mu_assert_true(ret, "reset foo.options");
+
+	bla = rz_config_get_string(cfg, "foo.options");
+	mu_assert_streq(bla, "option1", "foo.options reset to option1");
 
 	rz_config_free(cfg);
 	mu_end;
