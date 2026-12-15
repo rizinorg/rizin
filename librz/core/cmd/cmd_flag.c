@@ -934,17 +934,26 @@ RZ_IPI RzCmdStatus rz_flag_rename_handler(RzCore *core, int argc, const char **a
 }
 
 RZ_IPI RzCmdStatus rz_flag_hexdump_handler(RzCore *core, int argc, const char **argv) {
-	char cmd[128];
 	ut64 address = rz_num_math(core->num, argv[1]);
 	RzFlagItem *item = rz_flag_get_i(core->flags, address);
 	if (!item) {
 		RZ_LOG_ERROR("Cannot find flag '%s'\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
+	if (item->size > INT32_MAX) {
+		RZ_LOG_ERROR("The size of the flag '%s' is too big to be dumped\n", argv[1]);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", item->offset);
-	// FIXME: Use the API directly instead of calling the command
-	snprintf(cmd, sizeof(cmd), "px@%" PFMT64d ":%" PFMT64d, item->offset, item->size);
-	rz_core_cmd0(core, cmd);
+	if (!item->size) {
+		return RZ_CMD_STATUS_OK;
+	}
+	char *hexdump = rz_core_print_hexdump_or_hexdiff_str(core, RZ_OUTPUT_MODE_STANDARD, item->offset, (int)item->size, false);
+	if (!hexdump) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_cons_print(core->cons, hexdump);
+	free(hexdump);
 	return RZ_CMD_STATUS_OK;
 }
 
