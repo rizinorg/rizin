@@ -172,6 +172,7 @@ a "rep movsd" f3a5
 a "repnz stosd" f2ab
 a "repz monitor" f30f01c8
 a "repe vmcall" f30f01c1
+a "swapgs" 0f01f8
 a "repne sfence" f20faef8
 a "rep rdpmc" f30f33
 a "mov eax, 33" b821000000 0x0 (set rax (cast 64 false (bv 32 0x21)))
@@ -1118,6 +1119,7 @@ a "fnstsw ax" dfe0 0x0 (set rax (| (& (var rax) (~ (bv 64 0xffff))) (cast 64 fal
 a "fsave dword [rax]" 9bdd30
 a "fnsave dword [rax]" dd30
 aB "fnsave dword [rdi + rdi*8]" dd34ff
+d "swapgs" 0f01f8
 d "addsd xmm0, xmm1" f20f58c1 0x0 (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (+. rne (float 1 (cast 64 false (var xmm0)) ) (float 1 (cast 64 false (var xmm1)) ))))))
 d "addss xmm0, xmm1" f30f58c1 0x0 (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x20) false) (bv 8 0x20) false) (cast 128 false (fbits (+. rne (float 0 (cast 32 false (var xmm0)) ) (float 0 (cast 32 false (var xmm1)) ))))))
 d "subsd xmm0, xmm1" f20f5cc1 0x0 (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (-. rne (float 1 (cast 64 false (var xmm0)) ) (float 1 (cast 64 false (var xmm1)) ))))))
