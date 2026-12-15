@@ -183,11 +183,48 @@ RZ_API RzBinReloc *rz_bin_reloc_storage_get_reloc_to(RzBinRelocStorage *storage,
 	return r->target_vaddr == vaddr ? r : NULL;
 }
 
+/**
+ * \brief Create a named register value entry parsed from a binary or core dump.
+ * \param name Canonical register name (copied).
+ * \param value Register bitvector value (ownership transferred on success, freed on failure).
+ * \return Newly allocated RzBinRegValue or NULL on allocation failure.
+ */
+RZ_API RZ_OWN RzBinRegValue *rz_bin_reg_value_new(RZ_BORROW RZ_NONNULL const char *name, RZ_OWN RZ_NONNULL RzBitVector *value) {
+	rz_return_val_if_fail(name && value, NULL);
+	RzBinRegValue *regval = RZ_NEW0(RzBinRegValue);
+	if (!regval) {
+		rz_bv_free(value);
+		return NULL;
+	}
+	regval->name = rz_str_dup(name);
+	if (!regval->name) {
+		rz_bv_free(value);
+		free(regval);
+		return NULL;
+	}
+	regval->value = value;
+	return regval;
+}
+
+/**
+ * \brief Free a named register value entry.
+ * \param regval Entry to free, or NULL.
+ */
+RZ_API void rz_bin_reg_value_free(RZ_OWN RZ_NULLABLE RzBinRegValue *regval) {
+	if (!regval) {
+		return;
+	}
+	free(regval->name);
+	rz_bv_free(regval->value);
+	free(regval);
+}
+
 RZ_IPI void rz_bin_object_free(RzBinObject *o) {
 	if (!o) {
 		return;
 	}
 	free(o->regstate);
+	rz_pvector_free(o->regvalues);
 	ht_sp_free(o->glue_to_class_field);
 	ht_sp_free(o->glue_to_class_method);
 	ht_sp_free(o->name_to_class_object);

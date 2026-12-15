@@ -101,6 +101,10 @@ char *elf64_regstate(RzBinFile *bf) {
 	return regstate(bf);
 }
 
+RzPVector /*<RzBinRegValue *>*/ *elf64_regvalues(RzBinFile *bf) {
+	return regvalues(bf);
+}
+
 void elf64_destroy(RzBinFile *bf) {
 	return destroy(bf);
 }

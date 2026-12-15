@@ -328,6 +328,14 @@ typedef struct rz_bin_file_load_options_t {
 
 typedef struct rz_bin_string_database_t RzBinStrDb;
 
+/**
+ * \brief Named register value parsed from a binary or core dump file.
+ */
+typedef struct rz_bin_reg_value_t {
+	RZ_OWN char *name; ///< Canonical register name matching RzReg profile items
+	RZ_OWN RzBitVector *value; ///< Register value bitvector
+} RzBinRegValue;
+
 typedef struct rz_bin_object_t {
 	RzBinObjectLoadOptions opts;
 	st64 baddr_shift;
@@ -359,6 +367,7 @@ typedef struct rz_bin_object_t {
 	RzBinSourceLineInfo *lines;
 	RzPVector /*<RzBinMem *>*/ *mem;
 	char *regstate;
+	RzPVector /*<RzBinRegValue *>*/ *regvalues; ///< Named register values (e.g. architecture/OS-specific core FP registers)
 	RzBinInfo *info;
 	RzStructuredData *structured_data;
 	RzBinAddr *binsym[RZ_BIN_SPECIAL_SYMBOL_LAST];
@@ -565,6 +574,7 @@ typedef struct rz_bin_plugin_t {
 	RzBuffer *(*create)(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt);
 	char *(*demangle)(const char *str);
 	char *(*regstate)(RzBinFile *bf);
+	RzPVector /*<RzBinRegValue *>*/ *(*regvalues)(RzBinFile *bf); ///< Extract named register values from a core dump
 	int (*file_type)(RzBinFile *bf);
 	char strfilter;
 	void *user;
@@ -1129,6 +1139,8 @@ RZ_API RZ_BORROW RzBinSymbol *rz_bin_object_add_method(RZ_NONNULL RzBinObject *o
 RZ_API RZ_BORROW RzBinClassField *rz_bin_object_add_field(RZ_NONNULL RzBinObject *o, RZ_NONNULL const char *klass, RZ_NONNULL const char *field, ut64 paddr, ut64 vaddr);
 
 RZ_API void rz_bin_mem_free(RZ_NULLABLE void *data);
+RZ_API RZ_OWN RzBinRegValue *rz_bin_reg_value_new(RZ_BORROW RZ_NONNULL const char *name, RZ_OWN RZ_NONNULL RzBitVector *value);
+RZ_API void rz_bin_reg_value_free(RZ_OWN RZ_NULLABLE RzBinRegValue *regval);
 
 // demangle functions
 RZ_API void rz_bin_demangle_with_flags(RZ_NONNULL RzBin *bin, RzDemanglerFlag flags);
