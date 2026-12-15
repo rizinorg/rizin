@@ -635,7 +635,7 @@ static bool apply_fragments(
 
 	// Shink blocks or split of shared blocks.
 	rz_vector_foreach (fragments, frag) {
-		if (*new_from_addr) {
+		if (new_from_addr) {
 			edges_update_from_address(icfg->prepared_edges, frag->addr, *new_from_addr);
 		}
 		if (frag->is_new_shared) {
@@ -665,8 +665,12 @@ static bool apply_fragments(
 			}
 			icfg_proc_memberships_update(icfg_node_s, icfg_x_node);
 			icfg_proc_memberships_update(icfg_node_s, icfg_y_node);
-			edges_update_from_address(icfg->prepared_edges, icfg_x_node->addr, *new_from_addr);
-			edges_update_from_address(icfg->prepared_edges, icfg_y_node->addr, *new_from_addr);
+			if (new_from_addr) {
+				edges_update_from_address(icfg->prepared_edges, icfg_x_node->addr, *new_from_addr);
+				edges_update_from_address(icfg->prepared_edges, icfg_y_node->addr, *new_from_addr);
+			} else {
+				rz_warn_if_reached();
+			}
 			rz_icfg_prepare_edge(icfg, icfg_x_node->addr, icfg_x_node->addr + icfg_x_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			rz_icfg_prepare_edge(icfg, icfg_y_node->addr, icfg_y_node->addr + icfg_y_node->size, RZ_ICFG_EDGE_TYPE_FALLTHROUGH);
 			rz_vector_fini(&insn_offsets);
