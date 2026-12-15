@@ -93,3 +93,21 @@ EXPECT_ERR=<<EOF
 ERROR: core: unknown alias 'dis'
 EOF
 RUN
+
+NAME=show the command of an alias with $alias?
+FILE==
+CMDS=<<EOF
+$hello=pd 1
+$hello?
+$hello?n
+echo
+$missing?
+EOF
+EXPECT=<<EOF
+pd 1
+pd 1
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: unknown key '$missing'
+EOF
+RUN
