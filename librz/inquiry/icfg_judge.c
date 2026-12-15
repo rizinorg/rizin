@@ -116,8 +116,8 @@ static const HintScores hint_scores[] = {
 			{ CFG_CONFLICT_VERDICT_DROP, SCORE_RULED_OUT },
 			{ CFG_CONFLICT_VERDICT_N, SCORE_NEUTRAL } } },
 	{ "CFG_CONFLICT_OBSV_IS_CALLED",
-		{ { CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_STRONG_FAVOR },
-			{ CFG_CONFLICT_VERDICT_SHARED, SCORE_SLIGHTLY_AGAINST },
+		{ { CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_CERTAIN },
+			{ CFG_CONFLICT_VERDICT_SHARED, SCORE_STRONG_DISFAV },
 			{ CFG_CONFLICT_VERDICT_DROP, SCORE_STRONG_DISFAV },
 			{ CFG_CONFLICT_VERDICT_N, SCORE_NEUTRAL } } },
 	{ "CFG_CONFLICT_OBSV_SUCC_CROSS_SYMB",
@@ -163,7 +163,7 @@ static const HintScores hint_scores[] = {
 			{ CFG_CONFLICT_VERDICT_DROP, SCORE_NEUTRAL },
 			{ CFG_CONFLICT_VERDICT_N, SCORE_NEUTRAL } } },
 	{ "CFG_CONFLICT_OBSV_BEFORE_BIN_ENTRY",
-		{ { CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_VERY_UNLIKELY },
+		{ { CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_SLIGHTLY_AGAINST },
 			{ CFG_CONFLICT_VERDICT_DROP, SCORE_LIKELY },
 			{ CFG_CONFLICT_VERDICT_SHARED, SCORE_SLIGHT_HINT },
 			{ CFG_CONFLICT_VERDICT_N, SCORE_NEUTRAL } } },
@@ -173,8 +173,8 @@ static const HintScores hint_scores[] = {
 			{ CFG_CONFLICT_VERDICT_DROP, SCORE_SLIGHTLY_AGAINST },
 			{ CFG_CONFLICT_VERDICT_N, SCORE_NEUTRAL } } },
 	{ "CFG_CONFLICT_OBSV_UNCOND_RETURNS",
-		{ { CFG_CONFLICT_VERDICT_SHARED, SCORE_LIKELY },
-			{ CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_UNLIKELY },
+		{ { CFG_CONFLICT_VERDICT_SHARED, SCORE_SLIGHT_HINT },
+			{ CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_SLIGHTLY_AGAINST },
 			// The drop condition hint points depend on the architecture.
 			// Archs for which data bytes often decode to cond. returns,
 			// should give a higher score _pro_ dropping.
@@ -202,7 +202,7 @@ static const HintScores hint_scores[] = {
 			{ CFG_CONFLICT_VERDICT_N, SCORE_NEUTRAL } } },
 	{ "CFG_CONFLICT_OBSV_NO_SYMB",
 		{ { CFG_CONFLICT_VERDICT_SHARED, SCORE_STRONG_FAVOR },
-			{ CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_STRONG_DISFAV },
+			{ CFG_CONFLICT_VERDICT_FCN_ENTRY, SCORE_UNLIKELY },
 			{ CFG_CONFLICT_VERDICT_DROP, SCORE_NEUTRAL },
 			{ CFG_CONFLICT_VERDICT_N, SCORE_NEUTRAL } } },
 	{ "CFG_CONFLICT_OBSV_NOT_X_MAPPED",
@@ -390,7 +390,7 @@ static ICFGNodeVerdict rz_icfg_node_judge(
 verdict: {
 	double p;
 	ICFGNodeVerdict verdict = pick_verdict(&score, &p);
-	// REMOVE: printf("Node 0x%08lx: %s\n\n", node->addr, node_verdict_names[verdict]);
+	// printf("Node 0x%08lx: %s\n\n", node->addr, node_verdict_names[verdict]);
 	return verdict;
 }
 }
@@ -665,6 +665,7 @@ RZ_IPI bool rz_icfg_solve_conflicts(RZ_NONNULL RzICFG *icfg,
 		}
 
 		ut64 possible_fcn_addr = cf_icfg_node->addr;
+		// printf("0x%lx\n", possible_fcn_addr);
 		ICFGNodeVerdict verdict = rz_icfg_node_judge(icfg, bin, io, cf_icfg_node);
 		switch (verdict) {
 		case CFG_CONFLICT_VERDICT_DROP:
@@ -672,6 +673,9 @@ RZ_IPI bool rz_icfg_solve_conflicts(RZ_NONNULL RzICFG *icfg,
 			size_t idx = rz_vector_find_sorted(&icfg->known_entries, &possible_fcn_addr, (RzVectorComparator)uint_cmp, NULL);
 			if (idx != SZT_MAX) {
 				rz_vector_remove_at(&icfg->known_entries, idx, NULL);
+			}
+			if (rz_graph_del_node_by_id(icfg->graph, possible_fcn_addr) != RZ_GRAPH_STATUS_OK) {
+				rz_warn_if_reached();
 			}
 			break;
 		case CFG_CONFLICT_VERDICT_FCN_ENTRY: {
@@ -683,7 +687,24 @@ RZ_IPI bool rz_icfg_solve_conflicts(RZ_NONNULL RzICFG *icfg,
 			}
 			break;
 		}
-		case CFG_CONFLICT_VERDICT_SHARED:
+		case CFG_CONFLICT_VERDICT_SHARED: {
+			size_t idx = rz_vector_find_sorted(&icfg->known_entries, &possible_fcn_addr, (RzVectorComparator)uint_cmp, NULL);
+			if (idx != SZT_MAX) {
+				rz_vector_remove_at(&icfg->known_entries, idx, NULL);
+			}
+			RzIterator iter = { 0 };
+			if (!rz_graph_in_edges_by_id(icfg->graph, possible_fcn_addr, &iter)) {
+				rz_warn_if_reached();
+			}
+			ICFGEdge *e;
+			rz_iterator_foreach(&iter, e) {
+				if (e->type == RZ_ICFG_EDGE_TYPE_CALL) {
+					e->type = RZ_ICFG_EDGE_TYPE_JUMP;
+				}
+			}
+			rz_iterator_fini(&iter);
+			break;
+		}
 		case CFG_CONFLICT_VERDICT_SKIP:
 			break;
 		case CFG_CONFLICT_VERDICT_N:

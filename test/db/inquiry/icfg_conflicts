@@ -150,19 +150,19 @@ nth      paddr      vaddr bind   type   size lib name
 / sym.fcn_0();
 |           0x08000040      push  rbp                                  ; [02] -r-x section size 29 named .text
 |           0x08000041      mov   rbp, rsp
-|           0x08000044      call  loc.fcn_tc                           ; sym.fcn_1+0xc
+|           0x08000044      call  loc.fcn_tc
 \           0x08000049      ret
 / sym.fcn_1();
 |           0x0800004a      push  rbp
 |           0x0800004b      mov   rbp, rsp
-|       ,=< 0x0800004e      jmp   loc.fcn_tc
+\       ,=< 0x0800004e      jmp   loc.fcn_tc
 / sym.fcn_2();
 |       |   0x08000050      push  rbp
 |       |   0x08000051      mov   rbp, rsp
 |      ,==< 0x08000054      jmp   loc.shared_block
-|      ||   ; CALL XREF from sym.fcn_0 @ 0x8000044
-|      ||   ; CODE XREF from sym.fcn_1 @ 0x800004e
-|      ||   ;-- fcn_tc:
+       ||   ; CALL XREF from sym.fcn_0 @ 0x8000044
+       ||   ; CALL XREF from sym.fcn_1 @ 0x800004e
+/ loc.fcn_tc();
 |      |`-> 0x08000056      mov   eax, 0x01
 |      |    ; CODE XREF from sym.fcn_2 @ 0x8000054
 |      |    ;-- shared_block:
@@ -172,10 +172,10 @@ nth      paddr      vaddr bind   type   size lib name
      addr size traced ninstr jump       fail fcns                   calls       xrefs                  
 -------------------------------------------------------------------------------------------------------
 0x8000040   10      0      4                  0x08000040             0x08000056 
-0x800004a    6      0      3 0x08000056       0x0800004a                        
+0x800004a    6      0      3                  0x0800004a             0x08000056 
 0x8000050    6      0      3 0x0800005b       0x08000050                        
-0x8000056    5      0      1 0x0800005b       0x0800004a                         0x08000044 0x0800004e
-0x800005b    2      0      2                  0x0800004a 0x08000050              0x08000054
+0x8000056    5      0      1 0x0800005b       0x08000056                         0x08000044 0x0800004e
+0x800005b    2      0      2                  0x08000050 0x08000056              0x08000054
 EOF
 EXPECT_ERR=<<EOF
 WARNING: Failed to read chunk of size 0x101 at 0x8000040 from io.
@@ -886,26 +886,55 @@ EOF
 EXPECT_ERR=
 RUN
 
+# NOTE: This is a test with a few edge cases of block judgment.
+# If you change certain hints weights, it will also change the results here.
+# This is find, but it needs consideration what we want.
 NAME=Call xrefs are added to entry points if new.
 FILE=bins/elf/sht_null_symbols
 CMDS=<<EOF
 aIa
-pd 4 @ 0x00000470
+pd 4 @ 0x00000410
+pd 4 @ 0x00000452
 pd 4 @ 0x00000460
+pd 4 @ 0x00000470
+pd 4 @ 0x000004b0
+pd 4 @ 0x000005cc
 EOF
 EXPECT=<<EOF
-            ; CALL XREF from entry.fini0 @ 0x536
-/ inq.0x470();
-|           0x00000470      call  inq.0x58c
-|           0x00000475      add   edx, 0x1b8b
-|           0x0000047b      lea   ecx, dword [edx+0x1c]
-|           0x00000481      lea   eax, dword [edx+0x1f]
+            ; CALL XREF from entry.fini0 @ 0x52e
+/ inq.0x410();
+\           0x00000410      jmp   dword [ebx-0x14]
+            0x00000416      nop
+            0x00000418      jmp   dword [ebx-0x10]
+            0x0000041e      nop
+|           ; CODE XREF from entry0 @ 0x42b
+|           0x00000452      mov   ebx, dword [esp]
+\           0x00000455      ret
+            0x00000456      nop
+            0x00000458      nop
             ; CALL XREF from entry.fini0 @ 0x504
 / inq.0x460();
 |           0x00000460      mov   ebx, dword [esp]
 \           0x00000463      ret
             0x00000464      nop
             0x00000466      nop
+            ; CALL XREF from entry.fini0 @ 0x536
+/ inq.0x470();
+|           0x00000470      call  inq.0x58c
+|           0x00000475      add   edx, 0x1b8b
+|           0x0000047b      lea   ecx, dword [edx+0x1c]
+|           0x00000481      lea   eax, dword [edx+0x1f]
+|           ; CODE XREFS from entry.init0 @ 0x567, 0x587
+|           0x000004b0      call  inq.0x58c
+|           0x000004b5      add   edx, 0x1b4b
+|           0x000004bb      push  ebp
+|           0x000004bc      lea   ecx, dword [edx+0x1c]
+            ; CALL XREF from main @ 0x59f
+/ inq.0x5cc();
+|           0x000005cc      mov   eax, dword [esp]
+\           0x000005cf      ret
+            0x000005d0      push  ebp
+            0x000005d1      push  edi
 EOF
 EXPECT_ERR=<<EOF
 WARNING: Number of sections is 0.
