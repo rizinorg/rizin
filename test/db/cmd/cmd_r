@@ -61,3 +61,27 @@ EXPECT_ERR=<<EOF
 ERROR: Could not write 'ABC' at 0
 EOF
 RUN
+
+NAME=r with a negative size keeps the file mapped
+FILE=
+CMDS=<<EOF
+o+ .tmp_r_negative
+r 0x1000
+w ABCD
+r -10 @ 1
+r
+ps @! 4
+px 8 @ 0xff8
+o- `olt:uri/str/tmp_r_negative:fd:quiet`
+rm .tmp_r_negative
+EOF
+EXPECT=<<EOF
+4096
+ABCD
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00000ff8  0000 0000 0000 0000                      ........
+EOF
+EXPECT_ERR=<<EOF
+ERROR: rz_io_resize: cannot resize
+EOF
+RUN
