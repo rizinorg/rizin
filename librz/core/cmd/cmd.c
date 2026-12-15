@@ -2484,12 +2484,19 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_symbol_stmt) {
 	ut64 obs = core->blocksize;
 	RzBinObject *o = rz_bin_cur_object(core->bin);
 	RzPVector *symbols = o ? (RzPVector *)rz_bin_object_get_symbols(o) : NULL;
+	if (!symbols) {
+		return RZ_CMD_STATUS_OK;
+	}
 	RzListIter *iter;
 	void **it;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	RzList *lost = rz_list_newf(free);
 	rz_pvector_foreach (symbols, it) {
 		sym = *it;
+		if (sym->vaddr == UT64_MAX) {
+			// symbols without an address (e.g. imports) cannot be seeked to.
+			continue;
+		}
 		RzBinSymbol *bs = rz_mem_dup(sym, sizeof(RzBinSymbol));
 		rz_list_append(lost, bs);
 	}
