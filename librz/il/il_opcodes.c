@@ -6,7 +6,7 @@
 
 #define rz_il_op_new_0(sort, id) \
 	do { \
-		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
+		ret = rz_alloc_tla_new0(sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -15,7 +15,7 @@
 
 #define rz_il_op_new_1(sort, id, t, s, v0) \
 	do { \
-		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
+		ret = rz_alloc_tla_new0(sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -25,7 +25,7 @@
 
 #define rz_il_op_new_2(sort, id, t, s, v0, v1) \
 	do { \
-		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
+		ret = rz_alloc_tla_new0(sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -36,7 +36,7 @@
 
 #define rz_il_op_new_3(sort, id, t, s, v0, v1, v2) \
 	do { \
-		ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOp##sort)); \
+		ret = rz_alloc_tla_new0(sizeof(RzILOp##sort)); \
 		if (!ret) { \
 			return NULL; \
 		} \
@@ -209,7 +209,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv_from_ut64(ut32 length, ut64 num
 	if (!value) {
 		return NULL;
 	}
-	RzILOpBitVector *ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpBitVector));
+	RzILOpBitVector *ret = rz_alloc_tla_new0(sizeof(RzILOpBitVector));
 	if (!ret) {
 		rz_bv_free(value);
 		return NULL;
@@ -229,7 +229,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv_from_st64(ut32 length, st64 num
 	if (!value) {
 		return NULL;
 	}
-	RzILOpBitVector *ret = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpBitVector));
+	RzILOpBitVector *ret = rz_alloc_tla_new0(sizeof(RzILOpBitVector));
 	if (!ret) {
 		rz_bv_free(value);
 		return NULL;
@@ -684,7 +684,7 @@ RZ_API RZ_OWN RzILOpEffect *rz_il_op_new_seqn(ut32 n, ...) {
 			}
 			break;
 		}
-		RzILOpEffect *seq = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpEffect));
+		RzILOpEffect *seq = rz_alloc_tla_new0(sizeof(RzILOpEffect));
 		if (!seq) {
 			break;
 		}
@@ -1284,7 +1284,7 @@ static void float_rmode_fini(RzILOpArgFloatRMode *rmode) {
  */
 RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 	rz_return_val_if_fail(op, NULL);
-	RzILOpPure *r = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzILOpPure));
+	RzILOpPure *r = rz_alloc_tla_new0(sizeof(RzILOpPure));
 	if (!r) {
 		return NULL;
 	}

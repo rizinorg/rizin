@@ -27,7 +27,7 @@ RZ_API RZ_OWN RzFloat *rz_il_float_new(RZ_NONNULL RzFloatFormat format, RZ_NONNU
 		return NULL;
 	}
 
-	RzFloat *f = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzFloat));
+	RzFloat *f = rz_alloc_tla_new0(sizeof(RzFloat));
 	if (!f) {
 		return NULL;
 	}

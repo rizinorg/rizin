@@ -99,7 +99,7 @@ RZ_API void rz_bv_fini(RZ_NONNULL RzBitVector *bv) {
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_new(ut32 length) {
 	rz_return_val_if_fail(length, NULL);
-	RzBitVector *bv = rz_alloc_new0(RZ_ALLOC_GET_SELECTED(), sizeof(RzBitVector));
+	RzBitVector *bv = rz_alloc_tla_new0(sizeof(RzBitVector));
 	if (!bv || !rz_bv_init(bv, length)) {
 		rz_alloc_free(bv);
 		return NULL;
