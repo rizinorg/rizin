@@ -28,20 +28,18 @@ static void parse_symbol_record(SymbolRecord *record, const ut8 *buf, size_t ind
 	record->numaux = buf[index];
 }
 
-static struct rz_bin_pe_export_t *parse_symbol_table(RzBinPEObj *bin, struct rz_bin_pe_export_t *exports, int sz) {
+static struct rz_bin_pe_export_t *parse_symbol_table(RzBinPEObj *bin, struct rz_bin_pe_export_t *exports, size_t sz) {
 	ut64 sym_tbl_off, num = 0;
-	const int srsz = COFF_SYMBOL_SIZE; // symbol record size
+	const size_t srsz = COFF_SYMBOL_SIZE; // symbol record size
 	struct rz_bin_pe_section_t *sections = NULL;
 	struct rz_bin_pe_export_t *exp = NULL;
 	struct rz_bin_pe_export_t *new_exports = NULL;
 	const size_t export_t_sz = sizeof(struct rz_bin_pe_export_t);
-	int bufsz, i, shsz;
 	SymbolRecord sr;
 	ut64 text_off = 0LL;
 	ut64 text_rva = 0LL;
 	int textn = 0;
-	int exports_sz;
-	int symctr = 0;
+	size_t symctr = 0;
 	ut8 *buf = NULL;
 
 	if (!bin || !bin->nt_headers) {
@@ -50,48 +48,72 @@ static struct rz_bin_pe_export_t *parse_symbol_table(RzBinPEObj *bin, struct rz_
 
 	sym_tbl_off = bin->nt_headers->file_header.PointerToSymbolTable;
 	num = bin->nt_headers->file_header.NumberOfSymbols;
-	shsz = bufsz = num * srsz;
-	if (bufsz < 1 || bufsz > bin->size) {
+	if (!num || SZT_MUL_OVFCHK(num, srsz)) {
 		return NULL;
+	}
+	const size_t bufsz = (size_t)num * srsz;
+	if (sym_tbl_off > bin->size || bufsz > bin->size - sym_tbl_off) {
+		return NULL;
+	}
+	if (SZT_MUL_OVFCHK(export_t_sz, num)) {
+		return NULL;
+	}
+	const size_t exports_sz = export_t_sz * (size_t)num;
+	size_t total_sz;
+	if (exports) {
+		if (SZT_ADD_OVFCHK(sz, exports_sz) || SZT_ADD_OVFCHK(sz + exports_sz, export_t_sz)) {
+			return NULL;
+		}
+		total_sz = sz + exports_sz + export_t_sz;
+	} else {
+		if (SZT_ADD_OVFCHK(exports_sz, export_t_sz)) {
+			return NULL;
+		}
+		total_sz = exports_sz + export_t_sz;
 	}
 	buf = calloc(num, srsz);
 	if (!buf) {
 		return NULL;
 	}
-	exports_sz = export_t_sz * num;
 	if (exports) {
-		int osz = sz;
-		sz += exports_sz;
-		new_exports = realloc(exports, sz + export_t_sz);
+		size_t osz = sz;
+		new_exports = realloc(exports, total_sz);
 		if (!new_exports) {
 			free(buf);
 			return NULL;
 		}
 		exports = new_exports;
 		new_exports = NULL;
-		exp = (struct rz_bin_pe_export_t *)(((const ut8 *)exports) + osz);
+		exp = (struct rz_bin_pe_export_t *)(((ut8 *)exports) + osz);
 	} else {
-		sz = exports_sz;
-		exports = malloc(sz + export_t_sz);
+		exports = malloc(total_sz);
+		if (!exports) {
+			free(buf);
+			return NULL;
+		}
 		exp = exports;
 	}
 
 	sections = bin->sections;
-	for (i = 0; i < bin->num_sections; i++) {
-		// XXX search by section with +x permission since the section can be left blank
-		if (!strcmp((char *)sections[i].name, ".text")) {
-			text_rva = sections[i].vaddr;
-			text_off = sections[i].paddr;
-			textn = i + 1;
+	if (sections) {
+		for (int s = 0; s < bin->num_sections; s++) {
+			// XXX search by section with +x permission since the section can be left blank
+			if (RZ_STR_EQ((char *)sections[s].name, ".text")) {
+				text_rva = sections[s].vaddr;
+				text_off = sections[s].paddr;
+				textn = s + 1;
+			}
 		}
 	}
 	symctr = 0;
-	if (rz_buf_read_at(bin->b, sym_tbl_off, (ut8 *)buf, bufsz) > 0) {
-		for (i = 0; i < shsz; i += srsz) {
-			// sr = (SymbolRecord*) (buf + i);
-			if (i + sizeof(sr) >= bufsz) {
+	st64 nread = rz_buf_read_at(bin->b, sym_tbl_off, buf, bufsz);
+	if (nread > 0) {
+		const size_t read_sz = RZ_MIN((size_t)nread, bufsz);
+		for (size_t i = 0; i + srsz <= read_sz; i += srsz) {
+			if (symctr >= num) {
 				break;
 			}
+			// sr = (SymbolRecord*) (buf + i);
 			parse_symbol_record(&sr, buf, i);
 			// RZ_LOG_INFO("SECNUM %d\n", sr.secnum);
 			if (sr.secnum == textn) {
@@ -100,16 +122,20 @@ static struct rz_bin_pe_export_t *parse_symbol_table(RzBinPEObj *bin, struct rz_
 					memcpy(shortname, sr.shortname, 8);
 					shortname[8] = 0;
 					if (*shortname) {
-						strncpy((char *)exp[symctr].name, shortname, PE_NAME_LENGTH - 1);
+						rz_str_ncpy((char *)exp[symctr].name, shortname, sizeof(exp[symctr].name));
 					} else {
-						char *longname, name[128];
+						char name[128];
 						ut32 idx = rz_read_le32(buf + i + 4);
-						if (rz_buf_read_at(bin->b, sym_tbl_off + idx + shsz, (ut8 *)name, 128)) { // == 128) {
-							longname = name;
-							name[sizeof(name) - 1] = 0;
-							strncpy((char *)exp[symctr].name, longname, PE_NAME_LENGTH - 1);
+						st64 name_read = -1;
+						if (!UT64_ADD_OVFCHK(sym_tbl_off, bufsz) &&
+							!UT64_ADD_OVFCHK(sym_tbl_off + bufsz, idx)) {
+							name_read = rz_buf_read_at(bin->b, sym_tbl_off + bufsz + idx, (ut8 *)name, sizeof(name) - 1);
+						}
+						if (name_read > 0) {
+							name[RZ_MIN((size_t)name_read, sizeof(name) - 1)] = '\0';
+							rz_str_ncpy((char *)exp[symctr].name, name, sizeof(exp[symctr].name));
 						} else {
-							sprintf((char *)exp[symctr].name, "unk_%d", symctr);
+							snprintf((char *)exp[symctr].name, sizeof(exp[symctr].name), "unk_%" PFMTSZu, symctr);
 						}
 					}
 					exp[symctr].name[PE_NAME_LENGTH] = '\0';
@@ -183,7 +209,7 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 	PE_(image_data_directory) * data_dir_export;
 	PE_VWord export_dir_rva;
 	int n, i, export_dir_size;
-	st64 exports_sz = 0;
+	size_t exports_sz = 0;
 
 	if (!bin->data_directory) {
 		return NULL;
@@ -199,12 +225,12 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 			// avoid integer overflow
 			return NULL;
 		}
-		exports_sz = (bin->export_directory->NumberOfFunctions + 1) * sizeof(struct rz_bin_pe_export_t);
 		// we cant exit with export_sz > bin->size, us rz_bin_pe_export_t is 256+256+8+8+8+4 bytes is easy get over file size
 		// to avoid fuzzing we can abort on export_directory->NumberOfFunctions>0xffff
-		if (exports_sz < 0 || bin->export_directory->NumberOfFunctions + 1 > 0xffff) {
+		if (bin->export_directory->NumberOfFunctions + 1 > 0xffff) {
 			return NULL;
 		}
+		exports_sz = (size_t)(bin->export_directory->NumberOfFunctions + 1) * sizeof(struct rz_bin_pe_export_t);
 		if (!(exports = malloc(exports_sz))) {
 			return NULL;
 		}
@@ -298,7 +324,8 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 		free(ordinals);
 		free(func_rvas);
 	}
-	exp = parse_symbol_table(bin, exports, exports_sz - sizeof(struct rz_bin_pe_export_t));
+	size_t prev_exports_sz = exports ? exports_sz - sizeof(struct rz_bin_pe_export_t) : 0;
+	exp = parse_symbol_table(bin, exports, prev_exports_sz);
 	if (exp) {
 		exports = exp;
 	}
