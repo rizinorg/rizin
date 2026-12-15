@@ -1404,3 +1404,26 @@ jmp
 {"name":"mmap","swi":128,"num":90}
 EOF
 RUN
+
+NAME=/p lists the repeated patterns
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+/p 3
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+-- 0 12
+Searching patterns between 0x00000000 and 0x00000012
+
+bytes: 0: 414243
+found: 0: 0x00000000 0x00000004 0x00000008 
+count: 0: 3
+
+bytes: 1: 444142
+found: 1: 0x00000003 0x00000007 
+count: 1: 2
+
+EOF
+RUN
