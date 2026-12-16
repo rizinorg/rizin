@@ -19,7 +19,8 @@ crypto_plugins_list = [
   'rot',
   'serpent',
   'xor',
-  'sm4_ecb'
+  'sm4_ecb',
+  'xxtea'
 ]
 
 crypto_plugins = {
@@ -52,7 +53,8 @@ rz_crypto_sources = [
   'p/crypto_serpent.c',
   'p/crypto_serpent_algo.c',
   'p/crypto_xor.c',
-  'p/crypto_sm4_ecb.c'
+  'p/crypto_sm4_ecb.c',
+  'p/crypto_xxtea.c'
 ]
 
 nettle_proj = subproject('nettle')
