@@ -667,6 +667,8 @@ RZ_API bool rz_num_is_int_literal(RZ_NONNULL const char *str, RZ_NULLABLE RZ_OUT
 	return true;
 }
 
+static ut64 num_math_ut64(RzNum *num, const char *str, bool checked);
+
 /**
  * \brief Compute a numerical expression yielding a ut64.
  *
@@ -688,6 +690,46 @@ RZ_API bool rz_num_is_int_literal(RZ_NONNULL const char *str, RZ_NULLABLE RZ_OUT
  * rz_num_math_value() directly.
  */
 RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str) {
+	return num_math_ut64(num, str, false);
+}
+
+/**
+ * \brief Evaluate an integer expression without recovering a prefix or narrowing the result.
+ *
+ * Accept the same callback syntax as rz_num_math_ut64(), including bracket
+ * reads. Signed integers retain their two's complement representation.
+ * \return True on success. On failure, \p result and the previous integer
+ * and floating-point results in \p num are unchanged.
+ */
+RZ_API bool rz_num_math_ut64_checked(RZ_NONNULL RzNum *num, RZ_NONNULL const char *str,
+	RZ_OUT RZ_NONNULL ut64 *result) {
+	rz_return_val_if_fail(num && str && result, false);
+	if (!*str) {
+		return false;
+	}
+
+	// A callback can evaluate a subexpression before the outer expression fails.
+	ut64 value = num->value;
+	double fvalue = num->fvalue;
+	ut64 n = num_math_ut64(num, str, true);
+	if (num->nc.errors) {
+		num->value = value;
+		num->fvalue = fvalue;
+		return false;
+	}
+	*result = n;
+	return true;
+}
+
+static bool num_value_fits_ut64(const RzNumValue *v) {
+	if (v->kind == RZ_NUM_KIND_BITVECTOR) {
+		RzBitVector *bv = v->val.bv;
+		return rz_bv_len(bv) <= 64 || rz_bv_len(bv) - rz_bv_clz(bv) <= 64;
+	}
+	return v->kind == RZ_NUM_KIND_UT64;
+}
+
+static ut64 num_math_ut64(RzNum *num, const char *str, bool checked) {
 	ut64 ret;
 	if (!str || !*str) {
 		return 0LL;
@@ -711,11 +753,16 @@ RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str) {
 	ut64 plain = 0;
 	// Bare integer literals are the common input here and need no
 	// expression parser; see rz_num_is_int_literal().
-	if (rz_num_is_int_literal(str, &plain, NULL)) {
+	bool overflow = false;
+	if (rz_num_is_int_literal(str, &plain, &overflow)) {
 		if (num) {
 			num->value = plain;
 		}
 		return plain;
+	}
+	if (checked && overflow) {
+		num->nc.errors = 1;
+		return 0;
 	}
 
 	// Legacy `[addr]` dereference. The bracket read predates the typed
@@ -730,7 +777,7 @@ RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str) {
 	if (num && num->callback) {
 		char *subst = num_subst_derefs(num, str);
 		if (subst) {
-			ut64 dv = rz_num_math_ut64(num, subst);
+			ut64 dv = num_math_ut64(num, subst, checked);
 			free(subst);
 			// the recursive call pointed nc.calc_buf at the now-freed
 			// substituted buffer; restore the original
@@ -777,7 +824,14 @@ RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str) {
 	RzNumValue v;
 	rz_num_value_init(&v);
 	char *new_err = NULL;
-	bool ok = rz_num_math_value(num, str, &v, &new_err);
+	bool ok = rz_num_math_value(num, str, &v, checked ? NULL : &new_err);
+	// Colon-qualified flags and segment addresses are complete tokens that
+	// only the compatibility parser below understands.
+	if (checked && v.err != RZ_NUM_ERR_PARSE && (!ok || !num_value_fits_ut64(&v))) {
+		rz_num_value_fini(&v);
+		num->nc.errors = 1;
+		return 0;
+	}
 	if (ok) {
 		// Project to ut64; num->fvalue mirrors the result's floating
 		// value (signed for integers) as the legacy path did, so the
@@ -853,7 +907,7 @@ RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str) {
 				return segoff;
 			}
 			ut64 lead = 0;
-			if (num_leading_value(str, &lead)) {
+			if (!checked && num_leading_value(str, &lead)) {
 				free(new_err);
 				rz_num_value_fini(&v);
 				if (num) {
@@ -867,7 +921,7 @@ RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str) {
 			// below so seek-style callers still gate on it. Consumers that
 			// do not gate (e.g. `ar reg=val`) get the historical value.
 			ut64 partial;
-			if (num_partial_octal_value(str, &partial)) {
+			if (!checked && num_partial_octal_value(str, &partial)) {
 				free(new_err);
 				rz_num_value_fini(&v);
 				if (num) {
