@@ -347,6 +347,7 @@ ____h_ xor16          LGPL3      deroad                         XOR-16 checksum
 ____h_ xor8           LGPL3      deroad                         XOR-8 checksum
 ____h_ xxhash32       LGPL3      deroad                         xxHash32 non-cryptographic hash
 ____h_ xxhash64       LGPL3      cheese-cakee                   xxHash64 non-cryptographic hash
+ED____ rot            LGPL-3     pancake                        Caesar symmetric-key cipher
 _D____ ror            LGPL-3     pancake                        Rotate Right symmetric-key block cipher
 __ed__ base85         LGPL-3     Ahmed Ibrahim                  Base85 encoder/decoder
 E_____ rol            LGPL-3     pancake                        Rotate Left symmetric-key block cipher
@@ -356,6 +357,7 @@ ED____ des-ecb        LGPL-3     deroad                         DES symmetric-ke
 ED____ sm4-ecb        LGPL-3     0xSh4dy                        ShangMi 4 symmetric-key block cipher (ECB block mode)
 ED____ xor            LGPL-3     pancake                        XOR symmetric-key block cipher
 __ed__ punycode       LGPL-3     pancake                        Punycode encoder/decoder
+ED____ xchacha20      LGPL-3     doomedraven                    XChaCha20 extended-nonce stream cipher (draft-irtf-cfrg-xchacha)
 __ed__ base16         LGPL-3     Ahmed Ibrahim                  Base16 encoder/decoder
 ED____ rc4            LGPL-3     pancake                        RC4 symmetric-key block cipher
 __ed__ base91         LGPL-3     rakholiyajenish.07             Base91 encoder/decoder
@@ -365,8 +367,8 @@ ED____ rc6            LGPL-3     rakholiyajenish.07             RC6 symmetric-ke
 ED____ cps2           LGPL-3     pancake,esanfelix,pof          Capcom Play System 2 (CPS-2) symmetric-key block cipher
 ED____ rc2            LGPL-3     lionaneesh                     RC2 symmetric-key block cipher
 ED____ serpent-ecb    LGPL-3     NicsTr                         Serpent symmetric-key block cipher (ECB block mode)
+ED____ chacha20       LGPL-3     doomedraven                    ChaCha20 symmetric-key stream cipher (RFC 8439)
 ED____ aes-ecb        LGPL3      Nettle project,pancake         AES symmetric-key block cipher (ECB block mode)
-ED____ rot            LGPL-3     pancake                        Caesar symmetric-key cipher
 __ed__ base32         LGPL-3     Ahmed Ibrahim                  Base32 encoder/decoder
 
 flags legenda:
@@ -1349,6 +1351,46 @@ FILE==
 CMDS=!rz-hash  -qqD sm4-ecb -K eb54a02a277466043a8045838590d7f8 -x 5cfb54093f02dea448d0cf68117215a60587fa2786d0c30062b1fc974f07c51f | rz-ax -S
 EXPECT=<<EOF
 0f297f79fd109457bbd23ad98f8a6ee146055800000000000000000000000000
+EOF
+RUN
+
+NAME=rz-hash -jE chacha20 (RFC 8439 counter=1)
+FILE==
+CMDS=!rz-hash -jE chacha20 -K 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -I 01000000000000000000004a00000000 -s "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+EXPECT=<<EOF
+{"string":["from":0,"to":114,"name":"chacha20","value":"6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d"]}
+EOF
+RUN
+
+NAME=rz-hash -D chacha20 (RFC 8439 counter=1)
+FILE==
+CMDS=!rz-hash -D chacha20 -K 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -I 01000000000000000000004a00000000 -x 6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d
+EXPECT=<<EOF
+0x00000000-0x00000072 chacha20: Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.
+EOF
+RUN
+
+NAME=rz-hash -jE/-D chacha20 (12-byte nonce, counter=0)
+FILE==
+CMDS=<<EOF
+!rz-hash -jE chacha20 -K 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -I 000000000000004a00000000 -s "hello rizin chacha20!"
+!rz-hash -D chacha20 -K 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -I 000000000000004a00000000 -x c760722cd4804720fb5bf4a0097c6fccba39901a4c
+EOF
+EXPECT=<<EOF
+{"string":["from":0,"to":21,"name":"chacha20","value":"c760722cd4804720fb5bf4a0097c6fccba39901a4c"]}
+0x00000000-0x00000015 chacha20: hello rizin chacha20!
+EOF
+RUN
+
+NAME=rz-hash -jE/-D xchacha20 (draft-irtf-cfrg-xchacha counter=1)
+FILE==
+CMDS=<<EOF
+!rz-hash -jE xchacha20 -K 808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f -I 01000000404142434445464748494a4b4c4d4e4f5051525354555657 -s "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+!rz-hash -D xchacha20 -K 808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f -I 01000000404142434445464748494a4b4c4d4e4f5051525354555657 -x bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9768812f615c68b13b52e
+EOF
+EXPECT=<<EOF
+{"string":["from":0,"to":114,"name":"xchacha20","value":"bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9768812f615c68b13b52e"]}
+0x00000000-0x00000072 xchacha20: Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.
 EOF
 RUN
 
