@@ -1497,6 +1497,69 @@ bool test_histogram_interactive_horizontal_hex_preview(void) {
 	mu_end;
 }
 
+bool test_histogram_interactive_step_page_zoom(void) {
+	RzCons *cons = rz_cons_new();
+	RzHistogramOptions *opts = rz_histogram_options_new();
+	mu_assert_notnull(opts, "opts new");
+	opts->ruler = false;
+
+	// Case 1: Zoomed out (zoom=1) and moderately zoomed in (sizeofonebar==1).
+	// size=1000, w=80: zoom=1 -> span=1000, jump=100; zoom=10 -> span=100, jump=10.
+	RzHistogramInteractive *hist = make_visual_hist(1000, 80, 20, opts, cons);
+	mu_assert_notnull(hist, "hist new");
+	mu_assert_eq(rz_histogram_interactive_visible_span(hist), 1000, "zoom=1 full span");
+
+	rz_histogram_interactive_step_page(hist, true);
+	mu_assert_eq(hist->barnumber, 100, "zoom=1 forward step is 10% of total");
+	rz_histogram_interactive_step_page(hist, false);
+	mu_assert_eq(hist->barnumber, 0, "zoom=1 backward step returns to 0");
+	rz_histogram_interactive_step_page(hist, false);
+	mu_assert_eq(hist->barnumber, 900, "zoom=1 backward step wraps around");
+
+	hist->barnumber = 200;
+	hist->zoom = 10;
+	mu_assert_eq(rz_histogram_interactive_visible_span(hist), 100, "zoom=10 span is 100");
+	rz_histogram_interactive_step_page(hist, true);
+	mu_assert_eq(hist->barnumber, 210, "zoom=10 forward step is 10% of zoomed span");
+	rz_histogram_interactive_step_page(hist, false);
+	mu_assert_eq(hist->barnumber, 200, "zoom=10 backward step returns to 200");
+	free_visual_hist(hist);
+
+	// Case 2: Deeply zoomed in (sizeofonebar > 1) and ruler gutter reduction.
+	// opts->ruler=false, w=40, size=100: size/w=2, zoom=4 -> sizeofonebar=2 -> span=20 -> jump=2.
+	opts = rz_histogram_options_new();
+	mu_assert_notnull(opts, "opts2 new");
+	opts->ruler = false;
+	hist = make_visual_hist(100, 40, 20, opts, cons);
+	mu_assert_notnull(hist, "hist2 new");
+	hist->zoom = 4;
+	hist->barnumber = 50;
+	mu_assert_eq(rz_histogram_interactive_visible_span(hist), 20, "deep zoom span=20");
+	rz_histogram_interactive_step_page(hist, true);
+	mu_assert_eq(hist->barnumber, 52, "deep zoom forward step is 2");
+	rz_histogram_interactive_step_page(hist, false);
+	mu_assert_eq(hist->barnumber, 50, "deep zoom backward step returns to 50");
+	free_visual_hist(hist);
+
+	// Case 3: Small visible span (< 10) clamps step to at least 1 so cursor never stalls.
+	opts = rz_histogram_options_new();
+	mu_assert_notnull(opts, "opts3 new");
+	opts->ruler = false;
+	hist = make_visual_hist(8, 40, 20, opts, cons);
+	mu_assert_notnull(hist, "hist3 new");
+	mu_assert_eq(rz_histogram_interactive_visible_span(hist), 8, "small span=8");
+	rz_histogram_interactive_step_page(hist, true);
+	mu_assert_eq(hist->barnumber, 1, "small span clamps forward step to 1");
+	rz_histogram_interactive_step_page(hist, false);
+	mu_assert_eq(hist->barnumber, 0, "small span backward step returns to 0");
+	rz_histogram_interactive_step_page(hist, false);
+	mu_assert_eq(hist->barnumber, 7, "small span backward step wraps to 7");
+	free_visual_hist(hist);
+
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_histogram_horizontal);
 	mu_run_test(test_histogram_vertical);
@@ -1535,6 +1598,7 @@ bool all_tests() {
 	mu_run_test(test_histogram_interactive_horizontal_minimap_cursor);
 	mu_run_test(test_histogram_interactive_horizontal_status_value);
 	mu_run_test(test_histogram_interactive_horizontal_hex_preview);
+	mu_run_test(test_histogram_interactive_step_page_zoom);
 	return tests_passed != tests_run;
 }
 

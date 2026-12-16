@@ -1098,6 +1098,8 @@ RZ_API RzHistogramInteractive *rz_histogram_interactive_new(RzConsCanvas *can, R
 RZ_API void rz_histogram_interactive_free(RzHistogramInteractive *hist);
 RZ_API void rz_histogram_interactive_zoom_in(RzHistogramInteractive *hist);
 RZ_API void rz_histogram_interactive_zoom_out(RzHistogramInteractive *hist);
+RZ_API int rz_histogram_interactive_visible_span(RZ_NONNULL const RzHistogramInteractive *hist);
+RZ_API void rz_histogram_interactive_step_page(RZ_NONNULL RzHistogramInteractive *hist, bool forward);
 #endif
 
 /* Bars */

@@ -870,6 +870,144 @@ static void render_visual_chart_body(RzStrBuf *buf, const RzHistogramInteractive
 	}
 }
 
+typedef struct {
+	ut32 rows;
+	ut32 width;
+	int ruler_max;
+	int ruler_min;
+	const char *ruler_unit;
+	int gutter_w;
+	int sizeofonebar;
+	int adder;
+	int visible_span;
+} InteractiveViewLayout;
+
+static void compute_interactive_view(RZ_NONNULL const RzHistogramInteractive *hist, RZ_NONNULL InteractiveViewLayout *layout) {
+	RzHistogramOptions *opts = hist->opts;
+	ut32 width = hist->w > 0 ? (ut32)hist->w : 1;
+	ut32 height = hist->h;
+	ut32 rows = height > 0 ? height : 10;
+	rows--;
+	// Reserve 2 lines for the X-axis ruler (tick line + label line). The
+	// status line lives on the same final row as the prompt so it does not
+	// consume a chart row.
+	if (opts->ruler && rows > 4) {
+		rows -= 2;
+	}
+
+	// value_max=0 selects the legacy 0..255 byte scale.
+	int ruler_max = (opts->value_max > 0) ? opts->value_max : 255;
+	int ruler_min = (opts->value_max > 0) ? opts->value_min : 0;
+	if (ruler_max <= ruler_min) {
+		ruler_max = ruler_min + 1;
+	}
+	const char *ruler_unit = (opts->value_unit && *opts->value_unit) ? opts->value_unit : "";
+	int gutter_w = opts->ruler ? compute_ruler_gutter(opts, rows, ruler_unit) : 0;
+	if (gutter_w > 0 && (int)width <= gutter_w + 1) {
+		// Not enough room for both ruler and data: disable the gutter.
+		gutter_w = 0;
+	}
+	if (gutter_w > 0) {
+		width -= gutter_w;
+	}
+	if (width == 0) {
+		width = 1;
+	}
+
+	int zoom = hist->zoom;
+	int histogramwidth = hist->size;
+	int sizeofonebar = 1;
+	if (zoom > (histogramwidth / (int)width)) {
+		sizeofonebar = zoom - (histogramwidth / (int)width);
+	}
+	width /= sizeofonebar;
+
+	// adder = origin of the visible window. Clamp to [0, histogramwidth-span]
+	// so the rendering loop never reads `data[-N]` (fixes the #4431 segfault
+	// on `p==v` for files where the cursor is at offset 0).
+	int adder = 0;
+	int visible_span;
+	if (sizeofonebar > 1) {
+		// Zoomed in: one data index per bar.
+		adder = hist->barnumber + 1 - (int)width / 2;
+		if (adder + (int)width > histogramwidth) {
+			adder = histogramwidth - (int)width;
+		}
+		if (adder < 0) {
+			adder = 0;
+		}
+		visible_span = (int)width;
+	} else {
+		// Zoomed out: aggregate histogramwidth/zoom indices per column.
+		int span = (zoom > 0) ? (histogramwidth / zoom) : histogramwidth;
+		if (span <= 0) {
+			span = 1;
+		}
+		if (span >= histogramwidth) {
+			adder = 0;
+		} else {
+			adder = hist->barnumber - span / 2;
+			if (adder + span > histogramwidth) {
+				adder = histogramwidth - span;
+			}
+			if (adder < 0) {
+				adder = 0;
+			}
+		}
+		visible_span = span;
+	}
+	if (visible_span > histogramwidth) {
+		visible_span = histogramwidth;
+	}
+	if (visible_span <= 0) {
+		visible_span = 1;
+	}
+
+	layout->rows = rows;
+	layout->width = width;
+	layout->ruler_max = ruler_max;
+	layout->ruler_min = ruler_min;
+	layout->ruler_unit = ruler_unit;
+	layout->gutter_w = gutter_w;
+	layout->sizeofonebar = sizeofonebar;
+	layout->adder = adder;
+	layout->visible_span = visible_span;
+}
+
+/**
+ * \brief Return the number of data points currently visible in the horizontal interactive view.
+ * \param hist Interactive histogram state.
+ * \return Visible data span clamped to [1, hist->size], or 0 on invalid input.
+ */
+RZ_API int rz_histogram_interactive_visible_span(RZ_NONNULL const RzHistogramInteractive *hist) {
+	rz_return_val_if_fail(hist && hist->opts && hist->size > 0, 0);
+	InteractiveViewLayout layout;
+	compute_interactive_view(hist, &layout);
+	return layout.visible_span;
+}
+
+/**
+ * \brief Move the interactive histogram cursor by 1/10 of the currently visible width.
+ * \param hist Interactive histogram state.
+ * \param forward True to step forward (PgDn/J), false to step backward (PgUp/K).
+ */
+RZ_API void rz_histogram_interactive_step_page(RZ_NONNULL RzHistogramInteractive *hist, bool forward) {
+	rz_return_if_fail(hist && hist->opts && hist->size > 0);
+	int span = rz_histogram_interactive_visible_span(hist);
+	int jump = RZ_MAX(1, span / 10);
+	int size = hist->size;
+	int cur = hist->barnumber % size;
+	if (cur < 0) {
+		cur += size;
+	}
+	if (forward) {
+		hist->barnumber = (int)(((ut64)cur + (ut64)jump) % (ut64)size);
+	} else {
+		int step = jump % size;
+		hist->barnumber = (cur >= step) ? (cur - step) : (cur + (size - step));
+	}
+}
+
 /**
  * \brief Create the string buffer with the visual horizontal histogram
  *
@@ -912,47 +1050,25 @@ static void render_visual_chart_body(RzStrBuf *buf, const RzHistogramInteractive
  *             value (already quantised to [0..255] by the caller).
  */
 RZ_API RZ_OWN RzStrBuf *rz_histogram_interactive_horizontal(RZ_NONNULL RzHistogramInteractive *hist, RZ_NONNULL const ut8 *data) {
-	rz_return_val_if_fail(hist && data && hist->size > 0, NULL);
+	rz_return_val_if_fail(hist && hist->opts && data && hist->size > 0, NULL);
 	RzStrBuf *buf = rz_strbuf_new("");
 	if (!buf) {
 		return NULL;
 	}
 
 	RzHistogramOptions *opts = hist->opts;
-	ut32 width = hist->w;
-	ut32 height = hist->h;
-	ut32 rows = height > 0 ? height : 10;
-	rows--;
-	// Reserve 2 lines for the X-axis ruler (tick line + label line). The
-	// status line lives on the same final row as the prompt so it does not
-	// consume a chart row.
-	if (opts->ruler && rows > 4) {
-		rows -= 2;
-	}
-
-	// value_max=0 selects the legacy 0..255 byte scale.
-	int ruler_max = (opts->value_max > 0) ? opts->value_max : 255;
-	int ruler_min = (opts->value_max > 0) ? opts->value_min : 0;
-	if (ruler_max <= ruler_min) {
-		ruler_max = ruler_min + 1;
-	}
-	const char *ruler_unit = (opts->value_unit && *opts->value_unit) ? opts->value_unit : "";
-	int gutter_w = opts->ruler ? compute_ruler_gutter(opts, rows, ruler_unit) : 0;
-	if (gutter_w > 0 && (int)width <= gutter_w + 1) {
-		// Not enough room for both ruler and data: disable the gutter.
-		gutter_w = 0;
-	}
-	if (gutter_w > 0) {
-		width -= gutter_w;
-	}
-
-	int zoom = hist->zoom;
+	InteractiveViewLayout layout;
+	compute_interactive_view(hist, &layout);
+	ut32 rows = layout.rows;
+	ut32 width = layout.width;
+	int ruler_max = layout.ruler_max;
+	int ruler_min = layout.ruler_min;
+	const char *ruler_unit = layout.ruler_unit;
+	int gutter_w = layout.gutter_w;
+	int sizeofonebar = layout.sizeofonebar;
+	int adder = layout.adder;
+	int visible_span = layout.visible_span;
 	int histogramwidth = hist->size;
-	int sizeofonebar = 1;
-	if (zoom > (histogramwidth / (int)width)) {
-		sizeofonebar = zoom - (histogramwidth / (int)width);
-	}
-	width /= sizeofonebar;
 
 	// Colour palette: gradient for the chart, distinct colour for the cursor.
 	const char *kol[5];
@@ -974,44 +1090,6 @@ RZ_API RZ_OWN RzStrBuf *rz_histogram_interactive_horizontal(RZ_NONNULL RzHistogr
 		kol[3] = Color_BGGRAY;
 		kol[4] = Color_BGGRAY;
 		colofcurbar = Color_BGGRAY;
-	}
-
-	// adder = origin of the visible window. Clamp to [0, histogramwidth-span]
-	// so the rendering loop never reads `data[-N]` (fixes the #4431 segfault
-	// on `p==v` for files where the cursor is at offset 0).
-	int adder = 0;
-	int visible_span;
-	if (sizeofonebar > 1) {
-		// Zoomed in: one data index per bar.
-		adder = hist->barnumber + 1 - (int)width / 2;
-		if (adder + (int)width > histogramwidth) {
-			adder = histogramwidth - (int)width;
-		}
-		if (adder < 0) {
-			adder = 0;
-		}
-		visible_span = (int)width;
-	} else {
-		// Zoomed out: aggregate histogramwidth/zoom indices per column.
-		int span = (zoom > 0) ? (histogramwidth / zoom) : histogramwidth;
-		if (span <= 0) {
-			span = 1;
-		}
-		if (span >= histogramwidth) {
-			adder = 0;
-		} else {
-			adder = hist->barnumber - span / 2;
-			if (adder + span > histogramwidth) {
-				adder = histogramwidth - span;
-			}
-			if (adder < 0) {
-				adder = 0;
-			}
-		}
-		visible_span = span;
-	}
-	if (visible_span > histogramwidth) {
-		visible_span = histogramwidth;
 	}
 
 	// Show the minimap when opts->minimap is set and there are rows to spare.
