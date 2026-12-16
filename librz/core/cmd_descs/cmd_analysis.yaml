@@ -735,6 +735,14 @@ commands:
               - RZ_OUTPUT_MODE_JSON
               - RZ_OUTPUT_MODE_TABLE
             args: []
+          - name: afiS
+            summary: Show compact aggregate summary of function in current seek
+            cname: analysis_function_summary
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+            args: []
           - name: afii
             summary: Show/add/delete imports used in function in current seek
             subcommands:
