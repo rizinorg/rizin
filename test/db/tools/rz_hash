@@ -359,11 +359,13 @@ __ed__ punycode       LGPL-3     pancake                        Punycode encoder
 __ed__ base16         LGPL-3     Ahmed Ibrahim                  Base16 encoder/decoder
 ED____ rc4            LGPL-3     pancake                        RC4 symmetric-key block cipher
 __ed__ base91         LGPL-3     rakholiyajenish.07             Base91 encoder/decoder
+ED____ salsa20        LGPL-3     doomedraven                    Salsa20 symmetric-key stream cipher
 ED____ blowfish       LGPL3      kishorbhat                     Blowfish symmetric-key block cipher
 ED____ aes-cbc        LGPL-3     rakholiyajenish.07             AES symmetric-key block cipher (CBC block mode)
 ED____ rc6            LGPL-3     rakholiyajenish.07             RC6 symmetric-key block cipher
 ED____ cps2           LGPL-3     pancake,esanfelix,pof          Capcom Play System 2 (CPS-2) symmetric-key block cipher
 ED____ rc2            LGPL-3     lionaneesh                     RC2 symmetric-key block cipher
+ED____ xsalsa20       LGPL-3     doomedraven                    XSalsa20 extended-nonce stream cipher
 ED____ serpent-ecb    LGPL-3     NicsTr                         Serpent symmetric-key block cipher (ECB block mode)
 ED____ aes-ecb        LGPL3      Nettle project,pancake         AES symmetric-key block cipher (ECB block mode)
 ED____ rot            LGPL-3     pancake                        Caesar symmetric-key cipher
@@ -1652,4 +1654,28 @@ ERROR: winedbg: cannot find file '';id;''
 ERROR: rz-hash: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
+RUN
+
+NAME=rz-hash -qqE/-D salsa20
+FILE==
+CMDS=<<EOF
+!rz-hash -qqE salsa20 -K 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -I 0102030405060708 -s "Salsa20 stream cipher verification across 64-byte block boundary in rizin!" | rz-ax -S
+!rz-hash -D salsa20 -K 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -I 0102030405060708 -x 7ee74ad5ef162cb207e9b58ac6264e87d11f5f3bd7de83197f153b2a7f76a855b3e9482d916f8f401f643c7c7bfb7f2569154685ce731cee17ad464faa2b8ea529c3dae3a2583c13dc67
+EOF
+EXPECT=<<EOF
+7ee74ad5ef162cb207e9b58ac6264e87d11f5f3bd7de83197f153b2a7f76a855b3e9482d916f8f401f643c7c7bfb7f2569154685ce731cee17ad464faa2b8ea529c3dae3a2583c13dc67
+0x00000000-0x0000004a salsa20: Salsa20 stream cipher verification across 64-byte block boundary in rizin!
+EOF
+RUN
+
+NAME=rz-hash -qqE/-D xsalsa20
+FILE==
+CMDS=<<EOF
+!rz-hash -qqE xsalsa20 -K 1b27556473e985d462cd51197a9a46c76009549eac6474f206c4ee0844f68389 -I 69696ee955b62b73cd62bda875fc73d68219e0036b7a0b37 -s "Salsa20 stream cipher verification across 64-byte block boundary in rizin!" | rz-ax -S
+!rz-hash -D xsalsa20 -K 1b27556473e985d462cd51197a9a46c76009549eac6474f206c4ee0844f68389 -I 69696ee955b62b73cd62bda875fc73d68219e0036b7a0b37 -x bdc7cb567d2c42b11e65b0ae40201c464c497a78fc0338005f0c79cdabae8ce95ff0443b179b8fd57ea27598f47503c17f3b89e1354c36506e66493031e425ef055a15f3d908e7083941
+EOF
+EXPECT=<<EOF
+bdc7cb567d2c42b11e65b0ae40201c464c497a78fc0338005f0c79cdabae8ce95ff0443b179b8fd57ea27598f47503c17f3b89e1354c36506e66493031e425ef055a15f3d908e7083941
+0x00000000-0x0000004a xsalsa20: Salsa20 stream cipher verification across 64-byte block boundary in rizin!
+EOF
 RUN
