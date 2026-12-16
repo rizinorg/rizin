@@ -4,9 +4,11 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "bin_pe.inc"
+#include "rz_bin_plugins.h"
 
 static bool pe_check_buffer(RzBuffer *b) {
-	return pe_check_buffer_magic(b, PE_IMAGE_FILE_TYPE_PE32, true);
+	// The VB6 plugin presents P-code programs.
+	return pe_check_buffer_magic(b, PE_IMAGE_FILE_TYPE_PE32, true) && !rz_bin_plugin_vb6.check_buffer(b);
 }
 
 static char *pe_signature(RzBinFile *bf, bool json) {

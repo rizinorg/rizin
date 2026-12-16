@@ -38,15 +38,12 @@ PE_DWord PE_(bin_pe_va_to_rva)(RZ_NONNULL const PeObj *bin, PE_DWord va) {
 }
 
 /**
- * \brief Decodes the whole file into the object
+ * \brief Decodes the parts of the file that the rest of it is located through
  * \param bin The PE object
  * \param buf The buffer of the file, only read here
  * \return false when the file is not a PE file
- *
- * The parsers run in the order the plugin used to call them, since fixing the sections to
- * map the entry point changes the addresses of what is read after it.
  */
-static bool bin_pe_init(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+static bool bin_pe_init_headers(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	if (!PE_(bin_pe_init_hdr)(bin, buf)) {
 		RZ_LOG_ERROR("pe: the file is not a PE file\n");
 		return false;
@@ -58,6 +55,22 @@ static bool bin_pe_init(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *bu
 	bin->sections = PE_(bin_pe_parse_sections)(bin, buf);
 	PE_(bin_pe_init_imports)(bin);
 	PE_(bin_pe_init_exports)(bin, buf);
+	return true;
+}
+
+/**
+ * \brief Decodes the whole file into the object
+ * \param bin The PE object
+ * \param buf The buffer of the file, only read here
+ * \return false when the file is not a PE file
+ *
+ * The parsers run in the order the plugin used to call them, since fixing the sections to
+ * map the entry point changes the addresses of what is read after it.
+ */
+static bool bin_pe_init(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	if (!bin_pe_init_headers(bin, buf)) {
+		return false;
+	}
 	PE_(bin_pe_init_resource)(bin, buf);
 	PE_(bin_pe_init_security)(bin, buf);
 	PE_(bin_pe_init_relocs)(bin, buf);
@@ -94,6 +107,9 @@ void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	if (!bin) {
 		return;
 	}
+#ifndef RZ_BIN_PE64
+	vb6_free(bin->vb6);
+#endif
 	free(bin->dos_header);
 	free(bin->nt_headers);
 	free(bin->section_header);
@@ -146,5 +162,32 @@ RZ_OWN PeObj *PE_(bin_pe_new_buf)(RZ_BORROW RZ_NONNULL RzBuffer *buf, bool verbo
 		PE_(bin_pe_free)(bin);
 		return NULL;
 	}
+	return bin;
+}
+
+/**
+ * \brief Decodes only the headers, sections, imports, exports, libraries and entry point
+ * \param buf The buffer of the file: it is only read while decoding, and not kept
+ * \return The PE object, or NULL when the buffer is not a PE file
+ *
+ * They are the same as in a complete object, without the cost of the resources,
+ * relocations and signature. Nothing else changes them before the sections are
+ * fixed to map the entry point, so the sections are fixed here too.
+ */
+RZ_OWN PeObj *PE_(bin_pe_new_buf_headers)(RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_val_if_fail(buf, NULL);
+	PeObj *bin = RZ_NEW0(PeObj);
+	if (!bin) {
+		return NULL;
+	}
+	bin->kv = sdb_new0();
+	bin->size = rz_buf_size(buf);
+	if (!bin->kv || !bin_pe_init_headers(bin, buf)) {
+		PE_(bin_pe_free)(bin);
+		return NULL;
+	}
+	PE_(bin_pe_init_entrypoint)(bin, buf);
+	PE_(bin_pe_init_libs)(bin, buf);
+	PE_(bin_pe_check_sections)(bin);
 	return bin;
 }

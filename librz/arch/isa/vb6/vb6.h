@@ -33,9 +33,11 @@ typedef struct {
 	ut16 count; ///< Entries in the list
 	ut64 base; ///< Address that labels are relative to
 	ut32 extent; ///< Bytes that labels can address
+	ut64 ptr; ///< Constant pool entry, UT64_MAX if unknown
+	ut64 callee; ///< P-code procedure the constant pool entry calls, UT64_MAX if unknown
 } Vb6Instruction;
 
-RZ_IPI int vb6_decode(RZ_NONNULL RZ_OUT Vb6Instruction *insn, RZ_NONNULL const ut8 *buf, int len);
+RZ_IPI int vb6_decode(RZ_NONNULL RZ_OUT Vb6Instruction *insn, RZ_NULLABLE RzBin *bin, ut64 addr, RZ_NONNULL const ut8 *buf, int len);
 RZ_IPI ut64 vb6_branch_target(RZ_NONNULL const Vb6Instruction *insn, char kind, ut16 offset);
 RZ_IPI void vb6_format(RZ_NONNULL const Vb6Instruction *insn, RZ_NONNULL RZ_OUT RzStrBuf *out);
 

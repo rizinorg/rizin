@@ -208,6 +208,10 @@ static inline void pe_copy_name(RZ_NONNULL RZ_OUT ut8 *dst, RZ_NONNULL const cha
 RZ_IPI RZ_OWN RzBuffer *pe32_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
 RZ_IPI RZ_OWN RzBuffer *pe64_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
 
+// A PE32 object owns its VB6 project, which vb6.h describes.
+struct vb6_project_t;
+RZ_IPI void vb6_free(RZ_NULLABLE RZ_OWN struct vb6_project_t *vb);
+
 #endif
 
 #define PeObj struct PE_(obj_t)
@@ -224,6 +228,9 @@ struct PE_(obj_t) {
 	Pe_image_security_directory *security_directory;
 
 	RzBinDotnetObj *clr; ///< .NET metadata, NULL when the file has none
+#ifndef RZ_BIN_PE64
+	struct vb6_project_t *vb6; ///< Visual Basic 6 P-code project, NULL when the file has none
+#endif
 
 	/* store the section information for future use */
 	struct pe_section_t *sections;
@@ -377,3 +384,4 @@ PE_DWord PE_(bin_pe_rva_to_va)(RZ_NONNULL const PeObj *bin, PE_DWord rva);
 PE_DWord PE_(bin_pe_va_to_rva)(RZ_NONNULL const PeObj *bin, PE_DWord va);
 void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin);
 RZ_OWN PeObj *PE_(bin_pe_new_buf)(RZ_BORROW RZ_NONNULL RzBuffer *buf, bool verbose);
+RZ_OWN PeObj *PE_(bin_pe_new_buf_headers)(RZ_BORROW RZ_NONNULL RzBuffer *buf);
