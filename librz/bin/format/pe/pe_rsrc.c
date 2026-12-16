@@ -695,6 +695,12 @@ out_error:
 	return NULL;
 }
 
+/// The namespace takes its own reference to \p child.
+static void store_namespace(Sdb *sdb, const char *name, RZ_NULLABLE RZ_OWN Sdb *child) {
+	sdb_ns_set(sdb, name, child);
+	sdb_free(child);
+}
+
 static Sdb *Pe_r_bin_store_var(Var *var) {
 	unsigned int i = 0;
 	char key[20];
@@ -723,7 +729,7 @@ static Sdb *Pe_r_bin_store_var_file_info(VarFileInfo *varFileInfo) {
 	}
 	for (; i < varFileInfo->numOfChildren; i++) {
 		snprintf(key, 20, "var%d", i);
-		sdb_ns_set(sdb, key, Pe_r_bin_store_var(varFileInfo->Children[i]));
+		store_namespace(sdb, key, Pe_r_bin_store_var(varFileInfo->Children[i]));
 	}
 	return sdb;
 }
@@ -777,7 +783,7 @@ static Sdb *Pe_r_bin_store_string_table(StringTable *stringTable) {
 	free(encodedKey);
 	for (; i < stringTable->numOfChildren; i++) {
 		snprintf(key, 20, "string%d", i);
-		sdb_ns_set(sdb, key, Pe_r_bin_store_string(stringTable->Children[i]));
+		store_namespace(sdb, key, Pe_r_bin_store_string(stringTable->Children[i]));
 	}
 	return sdb;
 }
@@ -795,7 +801,7 @@ static Sdb *Pe_r_bin_store_string_file_info(StringFileInfo *stringFileInfo) {
 	}
 	for (; i < stringFileInfo->numOfChildren; i++) {
 		snprintf(key, 30, "stringtable%d", i);
-		sdb_ns_set(sdb, key, Pe_r_bin_store_string_table(stringFileInfo->Children[i]));
+		store_namespace(sdb, key, Pe_r_bin_store_string_table(stringFileInfo->Children[i]));
 	}
 	return sdb;
 }
@@ -835,13 +841,13 @@ static Sdb *Pe_r_bin_store_resource_version_info(PE_VS_VERSIONINFO *vs_VersionIn
 		return NULL;
 	}
 	if (vs_VersionInfo->Value) {
-		sdb_ns_set(sdb, "fixed_file_info", Pe_r_bin_store_fixed_file_info(vs_VersionInfo->Value));
+		store_namespace(sdb, "fixed_file_info", Pe_r_bin_store_fixed_file_info(vs_VersionInfo->Value));
 	}
 	if (vs_VersionInfo->varFileInfo) {
-		sdb_ns_set(sdb, "var_file_info", Pe_r_bin_store_var_file_info(vs_VersionInfo->varFileInfo));
+		store_namespace(sdb, "var_file_info", Pe_r_bin_store_var_file_info(vs_VersionInfo->varFileInfo));
 	}
 	if (vs_VersionInfo->stringFileInfo) {
-		sdb_ns_set(sdb, "string_file_info", Pe_r_bin_store_string_file_info(vs_VersionInfo->stringFileInfo));
+		store_namespace(sdb, "string_file_info", Pe_r_bin_store_string_file_info(vs_VersionInfo->stringFileInfo));
 	}
 	return sdb;
 }
@@ -1454,7 +1460,7 @@ static void _parse_resource_directory(RzBinPEObj *bin, Pe_image_resource_directo
 				PE_VS_VERSIONINFO *vs_VersionInfo = Pe_r_bin_pe_parse_version_info(bin, cur_paddr);
 				if (vs_VersionInfo) {
 					snprintf(key, 30, "VS_VERSIONINFO%d", counter++);
-					sdb_ns_set(sdb, key, Pe_r_bin_store_resource_version_info(vs_VersionInfo));
+					store_namespace(sdb, key, Pe_r_bin_store_resource_version_info(vs_VersionInfo));
 				} else {
 					break;
 				}
@@ -1466,7 +1472,7 @@ static void _parse_resource_directory(RzBinPEObj *bin, Pe_image_resource_directo
 				free_VS_VERSIONINFO(vs_VersionInfo);
 				align32(cur_paddr);
 			}
-			sdb_ns_set(bin->kv, "vs_version_info", sdb);
+			store_namespace(bin->kv, "vs_version_info", sdb);
 		}
 		rz_pe_resource *rs = RZ_NEW0(rz_pe_resource);
 		if (!rs) {
