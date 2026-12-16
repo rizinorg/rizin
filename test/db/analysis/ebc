@@ -1,0 +1,13 @@
+NAME=ebc truncated NOT immediate does not OOB read
+FILE=hex://8a00
+CMDS=<<EOF
+e asm.arch=ebc
+b 2
+ao~size
+ao~type
+EOF
+EXPECT=<<EOF
+size: -1
+type: ill
+EOF
+RUN
