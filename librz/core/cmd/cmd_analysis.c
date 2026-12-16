@@ -4660,6 +4660,99 @@ RZ_IPI RzCmdStatus rz_analysis_graph_callgraph_global_handler(RzCore *core, int 
 	return bool2status(rz_core_graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_FUNCALL, format));
 }
 
+RZ_IPI RzCmdStatus rz_analysis_graph_callgraph_path_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	ut64 src_addr = UT64_MAX;
+	ut64 dst_addr = UT64_MAX;
+	bool from_entry = false;
+
+	if (argc == 1) {
+		from_entry = true;
+		dst_addr = core->offset;
+	} else if (argc == 2) {
+		src_addr = core->offset;
+		dst_addr = rz_num_math_ut64(core->num, argv[1]);
+	} else if (argc == 3) {
+		src_addr = rz_num_math_ut64(core->num, argv[1]);
+		dst_addr = rz_num_math_ut64(core->num, argv[2]);
+	} else {
+		return RZ_CMD_STATUS_WRONG_ARGS;
+	}
+
+	RzList /*<RzAnalysisFunction *>*/ *dst_fcns = rz_analysis_get_functions_in(core->analysis, dst_addr);
+	RzAnalysisFunction *dst_fcn = dst_fcns ? rz_list_first_val(dst_fcns) : NULL;
+	rz_list_free(dst_fcns);
+	if (!dst_fcn) {
+		RZ_LOG_ERROR("core: No function found at destination 0x%" PFMT64x "\n", dst_addr);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzAnalysisFunction *src_fcn = NULL;
+	if (!from_entry) {
+		RzList /*<RzAnalysisFunction *>*/ *src_fcns = rz_analysis_get_functions_in(core->analysis, src_addr);
+		src_fcn = src_fcns ? rz_list_first_val(src_fcns) : NULL;
+		rz_list_free(src_fcns);
+		if (!src_fcn) {
+			RZ_LOG_ERROR("core: No function found at source 0x%" PFMT64x "\n", src_addr);
+			return RZ_CMD_STATUS_ERROR;
+		}
+	}
+
+	RzPVector *path = from_entry
+		? rz_core_analysis_callgraph_entry_path(core, dst_addr)
+		: rz_core_analysis_callgraph_shortest_path(core, src_addr, dst_addr);
+
+	if (path && !rz_pvector_empty(path)) {
+		src_fcn = rz_pvector_at(path, 0);
+	}
+
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		PJ *pj = state->d.pj;
+		pj_o(pj);
+		bool reachable = path != NULL && !rz_pvector_empty(path);
+		pj_kb(pj, "reachable", reachable);
+		if (src_fcn) {
+			pj_ko(pj, "source");
+			pj_kn(pj, "address", src_fcn->addr);
+			pj_ks(pj, "name", rz_str_get(src_fcn->name));
+			pj_end(pj);
+		}
+		pj_ko(pj, "target");
+		pj_kn(pj, "address", dst_fcn->addr);
+		pj_ks(pj, "name", rz_str_get(dst_fcn->name));
+		pj_end(pj);
+		pj_ki(pj, "hops", reachable ? (int)(rz_pvector_len(path) - 1) : -1);
+		pj_ka(pj, "path");
+		if (reachable) {
+			void **it;
+			rz_pvector_foreach (path, it) {
+				const RzAnalysisFunction *f = *it;
+				pj_o(pj);
+				pj_kn(pj, "address", f->addr);
+				pj_ks(pj, "name", rz_str_get(f->name));
+				pj_end(pj);
+			}
+		}
+		pj_end(pj);
+		pj_end(pj);
+	} else if (state->mode == RZ_OUTPUT_MODE_STANDARD) {
+		if (path && !rz_pvector_empty(path)) {
+			for (size_t i = 0; i < rz_pvector_len(path); i++) {
+				const RzAnalysisFunction *f = rz_pvector_at(path, i);
+				if (i > 0) {
+					rz_cons_print(core->cons, " -> ");
+				}
+				rz_cons_printf(core->cons, "0x%08" PFMT64x " %s", f->addr, rz_str_get(f->name));
+			}
+			rz_cons_newline(core->cons);
+		} else {
+			rz_cons_printf(core->cons, "No callgraph path found to 0x%08" PFMT64x " (%s)\n",
+				dst_fcn->addr, rz_str_get(dst_fcn->name));
+		}
+	}
+
+	rz_pvector_free(path);
+	return RZ_CMD_STATUS_OK;
+}
+
 RZ_IPI RzCmdStatus rz_analysis_graph_bb_function_handler(RzCore *core, int argc, const char **argv) {
 	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
 	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_BLOCK_FUN, format));

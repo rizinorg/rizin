@@ -837,6 +837,101 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+static bool test_callgraph_shortest_path(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "on malloc://0x1000"), RZ_CMD_STATUS_OK, "open malloc");
+
+	// Build a callgraph with two routes (entry0->f1->f2->target and entry0->short_hop->target),
+	// a cycle (f1<->f2), and an isolated unreachable function.
+	RzAnalysisFunction *entry = rz_analysis_create_function(core->analysis, "entry0", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f1 = rz_analysis_create_function(core->analysis, "f1", 0x200, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f2 = rz_analysis_create_function(core->analysis, "f2", 0x300, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *short_hop = rz_analysis_create_function(core->analysis, "short_hop", 0x400, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *target = rz_analysis_create_function(core->analysis, "target", 0x500, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *isolated = rz_analysis_create_function(core->analysis, "isolated", 0x600, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_true(entry && f1 && f2 && short_hop && target && isolated, "create functions");
+
+	RzAnalysisBlock *bbs[6] = {
+		rz_analysis_create_block(core->analysis, 0x100, 0x20),
+		rz_analysis_create_block(core->analysis, 0x200, 0x20),
+		rz_analysis_create_block(core->analysis, 0x300, 0x20),
+		rz_analysis_create_block(core->analysis, 0x400, 0x20),
+		rz_analysis_create_block(core->analysis, 0x500, 0x20),
+		rz_analysis_create_block(core->analysis, 0x600, 0x20),
+	};
+	RzAnalysisFunction *fcns[6] = { entry, f1, f2, short_hop, target, isolated };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bbs); i++) {
+		mu_assert_notnull(bbs[i], "create block");
+		rz_analysis_block_set_op_offset(bbs[i], 0, 0);
+		rz_analysis_block_set_op_offset(bbs[i], 1, 4);
+		rz_analysis_block_set_op_offset(bbs[i], 2, 8);
+		bbs[i]->ninstr = 3;
+		rz_analysis_function_add_block(fcns[i], bbs[i]);
+		rz_analysis_block_unref(bbs[i]);
+	}
+
+	rz_analysis_xrefs_set(core->analysis, 0x104, 0x200, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x204, 0x300, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x304, 0x200, RZ_ANALYSIS_XREF_TYPE_CALL); // cycle f2 -> f1
+	rz_analysis_xrefs_set(core->analysis, 0x308, 0x500, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x108, 0x400, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x404, 0x500, RZ_ANALYSIS_XREF_TYPE_CODE); // tail call
+
+	// Shortest path chooses 2-hop route (entry0 -> short_hop -> target) over 3-hop route
+	RzPVector *path = rz_core_analysis_callgraph_shortest_path(core, 0x100, 0x500);
+	mu_assert_notnull(path, "shortest path found");
+	mu_assert_eq(rz_pvector_len(path), 3, "shortest path has 3 nodes (2 hops)");
+	mu_assert_eq(((RzAnalysisFunction *)rz_pvector_at(path, 0))->addr, 0x100, "hop 0 is entry0");
+	mu_assert_eq(((RzAnalysisFunction *)rz_pvector_at(path, 1))->addr, 0x400, "hop 1 is short_hop");
+	mu_assert_eq(((RzAnalysisFunction *)rz_pvector_at(path, 2))->addr, 0x500, "hop 2 is target");
+	rz_pvector_free(path);
+
+	// Self path (0 hops)
+	path = rz_core_analysis_callgraph_shortest_path(core, 0x200, 0x200);
+	mu_assert_notnull(path, "self path found");
+	mu_assert_eq(rz_pvector_len(path), 1, "self path has 1 node");
+	rz_pvector_free(path);
+
+	// Unreachable function returns NULL even in presence of cycles
+	mu_assert_null(rz_core_analysis_callgraph_shortest_path(core, 0x100, 0x600), "isolated is unreachable");
+	mu_assert_null(rz_core_analysis_callgraph_shortest_path(core, 0x900, 0x500), "missing src returns NULL");
+
+	// Entry reachability (fallback entry0)
+	path = rz_core_analysis_callgraph_entry_path(core, 0x500);
+	mu_assert_notnull(path, "entry path found");
+	mu_assert_eq(rz_pvector_len(path), 3, "entry path len 3");
+	rz_pvector_free(path);
+
+	// CLI command JSON and standard outputs
+	char *out = rz_core_cmd_str(core, "agpj 0x100 0x500");
+	mu_assert_streq_free(out,
+		"{\"reachable\":true,\"source\":{\"address\":256,\"name\":\"entry0\"},\"target\":{\"address\":1280,\"name\":\"target\"},\"hops\":2,\"path\":[{\"address\":256,\"name\":\"entry0\"},{\"address\":1024,\"name\":\"short_hop\"},{\"address\":1280,\"name\":\"target\"}]}\n",
+		"agpj explicit src dst");
+
+	out = rz_core_cmd_str(core, "agp 0x100 0x500");
+	mu_assert_streq_free(out, "0x00000100 entry0 -> 0x00000400 short_hop -> 0x00000500 target\n", "agp standard output");
+
+	out = rz_core_cmd_str(core, "agpj @ 0x500");
+	mu_assert_streq_free(out,
+		"{\"reachable\":true,\"source\":{\"address\":256,\"name\":\"entry0\"},\"target\":{\"address\":1280,\"name\":\"target\"},\"hops\":2,\"path\":[{\"address\":256,\"name\":\"entry0\"},{\"address\":1024,\"name\":\"short_hop\"},{\"address\":1280,\"name\":\"target\"}]}\n",
+		"agpj entry reachability");
+
+	out = rz_core_cmd_str(core, "agpj 0x100 0x600");
+	mu_assert_streq_free(out,
+		"{\"reachable\":false,\"source\":{\"address\":256,\"name\":\"entry0\"},\"target\":{\"address\":1536,\"name\":\"isolated\"},\"hops\":-1,\"path\":[]}\n",
+		"agpj unreachable JSON");
+
+	out = rz_core_cmd_str(core, "agp 0x100 0x600");
+	mu_assert_streq_free(out, "No callgraph path found to 0x00000600 (isolated)\n", "agp unreachable text");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "agp 0x900 0x500"), RZ_CMD_STATUS_ERROR, "invalid src errors");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "agp 0x100 0x900"), RZ_CMD_STATUS_ERROR, "invalid dst errors");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -859,6 +954,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_callgraph_shortest_path);
 	return tests_passed != tests_run;
 }
 
