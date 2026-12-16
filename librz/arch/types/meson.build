@@ -17,6 +17,7 @@ sdb_types_files = [
   'cc-tms320-16',
   'cc-tms320-32',
   'cc-tricore-32',
+  'cc-vb6-32',
   'cc-x86-16',
   'cc-x86-32',
   'cc-x86-64',
