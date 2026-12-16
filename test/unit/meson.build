@@ -23,6 +23,7 @@ if get_option('enable_tests')
     'analysis_meta',
     'analysis_prelude',
     'analysis_var',
+    'analysis_vb6',
     'analysis_xrefs',
     'annotated_code',
     'base16',

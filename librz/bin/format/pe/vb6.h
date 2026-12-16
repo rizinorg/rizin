@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+#ifndef RZ_BIN_VB6_H
+#define RZ_BIN_VB6_H
+
+#include "pe.h"
+
+#define VB6_X86_MOV_EDX_IMM32 0xba
+#define VB6_X86_MOV_ECX_IMM32 0xb9
+#define VB6_X86_JMP_ECX       "\xff\xe1"
+
+/// `mov edx, <ProcDscInfo>; mov ecx, <ProcCallEngine>; jmp ecx`
+#define VB6_THUNK_SIZE 12
+
+typedef struct {
+	ut32 vaddr; ///< First byte of the P-code
+	ut32 class_va; ///< Public object descriptor of a class or form, 0 for a standard module
+	ut16 size; ///< P-code bytes up to the ProcDscInfo
+	ut16 constants; ///< Entries in the constant pool
+	ut64 paddr;
+	ut64 pool; ///< File offset of the constant pool
+	char *name;
+} Vb6Procedure;
+
+typedef struct rz_bin_vb6_t {
+	RzVector /*<Vb6Procedure>*/ procedures; ///< Sorted by address, without overlaps
+	ut32 header; ///< VBHeader
+	ut32 project; ///< ProjectInfo
+	ut32 table; ///< ObjectTable
+	ut16 objects;
+	ut16 build; ///< Runtime build
+	ut32 main_desc; ///< ProcDscInfo of Sub Main, 0 if the project starts with a form
+	char *name;
+} RzBinVB6;
+
+/**
+ * \brief Map a range of an absolute, unrelocated PE32 VA to its file offset.
+ *
+ * Pointers in the VB runtime structures are absolute VAs. Only file-backed
+ * ranges inside one section are accepted: the generic PE converter also
+ * takes unmapped RVAs as file offsets, which would make bad pointers valid.
+ */
+static inline ut64 vb6_paddr(RzBinPEObj *pe, ut64 va, ut64 size) {
+	ut64 base = pe->optional_header->ImageBase;
+	if (va < base || va > UT32_MAX || !size || size - 1 > UT32_MAX - va) {
+		return UT64_MAX;
+	}
+	ut64 rva = va - base;
+	for (const struct rz_bin_pe_section_t *s = pe->sections; !s->last; s++) {
+		ut64 span = RZ_MIN(s->vsize, s->size);
+		if (rva < s->vaddr || size > span || rva - s->vaddr > span - size) {
+			continue;
+		}
+		ut64 offset = s->paddr + (rva - s->vaddr);
+		if (offset <= pe->size && size <= pe->size - offset) {
+			return offset;
+		}
+	}
+	return UT64_MAX;
+}
+
+static inline bool vb6_read(RzBinPEObj *pe, ut64 va, ut8 *out, size_t size) {
+	ut64 offset = vb6_paddr(pe, va, size);
+	return offset != UT64_MAX && rz_buf_read_offset(pe->b, &offset, out, size);
+}
+
+/**
+ * \brief The ProcDscInfo a procedure thunk passes to ProcCallEngine, 0 for other code.
+ * \param stub VB6_THUNK_SIZE bytes of code
+ */
+static inline ut32 vb6_thunk_descriptor(const ut8 *stub) {
+	if (*stub++ != VB6_X86_MOV_EDX_IMM32) {
+		return 0;
+	}
+	ut32 desc = rz_read_le32(stub);
+	stub += sizeof(desc);
+	if (*stub++ != VB6_X86_MOV_ECX_IMM32) {
+		return 0;
+	}
+	stub += sizeof(ut32);
+	return memcmp(stub, VB6_X86_JMP_ECX, sizeof(VB6_X86_JMP_ECX) - 1) ? 0 : desc;
+}
+
+static inline int vb6_compare_address(ut64 address, const void *elem) {
+	const Vb6Procedure *proc = elem;
+	return RZ_NUM_CMP(address, proc->vaddr);
+}
+
+/** \brief Procedures are sorted at load time so seeks do not depend on prior instructions. */
+static inline const Vb6Procedure *vb6_find_procedure(const RzBinVB6 *vb, ut64 va) {
+	size_t i;
+	rz_vector_upper_bound(&vb->procedures, va, i, vb6_compare_address);
+	if (!i) {
+		return NULL;
+	}
+	const Vb6Procedure *proc = rz_vector_index_ptr(&vb->procedures, i - 1);
+	return va - proc->vaddr < proc->size ? proc : NULL;
+}
+
+RZ_IPI bool rz_bin_vb6_check_buffer(RZ_NONNULL RzBuffer *b);
+RZ_IPI RZ_OWN RzBinVB6 *rz_bin_vb6_new(RZ_NONNULL RzBinPEObj *pe);
+RZ_IPI void rz_bin_vb6_free(RZ_NULLABLE RzBinVB6 *vb);
+RZ_IPI RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_vb6_strings(RZ_NONNULL RzBinPEObj *pe);
+
+#endif
