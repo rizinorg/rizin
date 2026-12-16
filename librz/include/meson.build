@@ -182,6 +182,7 @@ install_headers(rz_esil_files, install_dir: join_paths(rizin_incdir, 'rz_esil'))
 rz_crypto_files = [
   'rz_crypto/rz_des.h',
   'rz_crypto/rz_aes.h',
+  'rz_crypto/rz_chacha20.h',
   'rz_crypto/rz_rc4.h',
   'rz_crypto/rz_sm4.h',
 ]

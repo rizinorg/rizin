@@ -87,22 +87,24 @@ RZ_API RZ_BORROW const char *rz_crypto_codec_name(const RzCryptoSelector bit);
 RZ_API RZ_BORROW const RzCryptoPlugin *rz_crypto_plugin_by_index(RZ_NONNULL RzCrypto *cry, size_t index);
 #endif
 
-#define RZ_CRYPTO_NONE     0ULL
-#define RZ_CRYPTO_RC2      1ULL
-#define RZ_CRYPTO_RC4      1ULL << 1
-#define RZ_CRYPTO_RC6      1ULL << 2
-#define RZ_CRYPTO_AES_ECB  1ULL << 3
-#define RZ_CRYPTO_AES_CBC  1ULL << 4
-#define RZ_CRYPTO_ROR      1ULL << 5
-#define RZ_CRYPTO_ROL      1ULL << 6
-#define RZ_CRYPTO_ROT      1ULL << 7
-#define RZ_CRYPTO_BLOWFISH 1ULL << 8
-#define RZ_CRYPTO_CPS2     1ULL << 9
-#define RZ_CRYPTO_DES_ECB  1ULL << 10
-#define RZ_CRYPTO_XOR      1ULL << 11
-#define RZ_CRYPTO_SERPENT  1ULL << 12
-#define RZ_CRYPTO_SM4_ECB  1ULL << 13
-#define RZ_CRYPTO_ALL      0xFFFF
+#define RZ_CRYPTO_NONE      0ULL
+#define RZ_CRYPTO_RC2       1ULL
+#define RZ_CRYPTO_RC4       1ULL << 1
+#define RZ_CRYPTO_RC6       1ULL << 2
+#define RZ_CRYPTO_AES_ECB   1ULL << 3
+#define RZ_CRYPTO_AES_CBC   1ULL << 4
+#define RZ_CRYPTO_ROR       1ULL << 5
+#define RZ_CRYPTO_ROL       1ULL << 6
+#define RZ_CRYPTO_ROT       1ULL << 7
+#define RZ_CRYPTO_BLOWFISH  1ULL << 8
+#define RZ_CRYPTO_CPS2      1ULL << 9
+#define RZ_CRYPTO_DES_ECB   1ULL << 10
+#define RZ_CRYPTO_XOR       1ULL << 11
+#define RZ_CRYPTO_SERPENT   1ULL << 12
+#define RZ_CRYPTO_SM4_ECB   1ULL << 13
+#define RZ_CRYPTO_CHACHA20  1ULL << 14
+#define RZ_CRYPTO_XCHACHA20 1ULL << 15
+#define RZ_CRYPTO_ALL       UT64_MAX
 
 #define RZ_CODEC_NONE     0ULL
 #define RZ_CODEC_B64      1ULL
