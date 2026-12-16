@@ -42,3 +42,4 @@ d "shr64 r7, r4" 5847
 d "storesp r7, FLAGS" 2a07
 d "xor32 r7, r4" 1647
 d "movqq r0(+0, +0), r0" a8000000000000000000
+d "invalid;invalid" 8a00
