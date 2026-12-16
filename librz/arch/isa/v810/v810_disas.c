@@ -314,6 +314,9 @@ int v810_decode_command(const ut8 *instr, int len, struct v810_cmd *cmd) {
 	ut16 word1 = 0;
 	ut16 word2 = 0;
 
+	if (len < 2) {
+		return -1;
+	}
 	word1 = rz_read_le16(instr);
 	if (len >= 4) {
 		word2 = rz_read_le16(instr + 2);
