@@ -841,9 +841,12 @@ RZ_API ut64 get_linux_tls_val(RZ_NONNULL RzDebug *dbg, int tid) {
 
 #if !__ANDROID__
 	int prev_tid = dbg->tid;
+	bool switched = prev_tid != tid;
 
-	if (dbg->tid != tid) {
-		linux_attach_single_pid(dbg, tid);
+	if (switched) {
+		if (!linux_attach_single_pid(dbg, tid)) {
+			return 0;
+		}
 		dbg->tid = tid;
 		rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
 	}
@@ -873,10 +876,11 @@ RZ_API ut64 get_linux_tls_val(RZ_NONNULL RzDebug *dbg, int tid) {
 	}
 #endif
 	// Must execute this block everytime
-	if (prev_tid != tid) {
-		linux_attach_single_pid(dbg, prev_tid);
+	if (switched) {
 		dbg->tid = prev_tid;
-		rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
+		if (prev_tid > 0) {
+			rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
+		}
 	}
 #endif
 
@@ -885,16 +889,20 @@ RZ_API ut64 get_linux_tls_val(RZ_NONNULL RzDebug *dbg, int tid) {
 
 static ut64 linux_get_pc_for_tid(RzDebug *dbg, int tid) {
 	int prev_tid = dbg->tid;
-	if (prev_tid != tid) {
-		linux_attach_single_pid(dbg, tid);
+	bool switched = prev_tid != tid;
+	if (switched) {
+		if (!linux_attach_single_pid(dbg, tid)) {
+			return 0;
+		}
 		dbg->tid = tid;
 	}
 	rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
 	ut64 pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
-	if (prev_tid != tid) {
-		linux_attach_single_pid(dbg, prev_tid);
+	if (switched) {
 		dbg->tid = prev_tid;
-		rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
+		if (prev_tid > 0) {
+			rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
+		}
 	}
 	return pc;
 }
