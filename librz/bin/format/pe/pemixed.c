@@ -105,7 +105,7 @@ RZ_OWN struct rz_bin_pemixed_obj_t *rz_bin_pemixed_from_bytes_new(RZ_NONNULL con
 	}
 	bin->pe = PE_(bin_pe_new_buf)(bin->b, true);
 	// a file with only .NET code is not mixed
-	if (!bin->pe || !bin->pe->clr || !bin->pe->clr->header || bin->pe->clr->header->Flags & CLR_FLAG_IL_ONLY) {
+	if (!bin->pe || !bin->pe->clr || bin->pe->clr->header.flags & CLR_FLAG_IL_ONLY) {
 		goto error;
 	}
 	bin->dos_buf = create_dos_buf(bin->pe, bin->b);

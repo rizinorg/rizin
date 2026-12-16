@@ -499,6 +499,13 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 		rz_structured_data_map_add(pe32, "Authenticode", pe_auth);
 	}
 
+	if (bin->clr) {
+		RzStructuredData *clr = rz_bin_dotnet_to_structure(bin->clr);
+		if (clr) {
+			rz_structured_data_map_add(pe32, "CLR", clr);
+		}
+	}
+
 	return info;
 }
 
@@ -526,6 +533,9 @@ RzBinPlugin rz_bin_plugin_pe = {
 	.relocs = &pe_relocs,
 	.create = &pe_create,
 	.get_offset = &pe_get_offset,
+	.get_name = &pe_get_name,
+	.classes = &pe_classes,
+	.trycatch = &pe_trycatch,
 	.get_vaddr = &pe_get_vaddr,
 	.hashes = &pe_compute_hashes,
 	.resources = &pe_resources,

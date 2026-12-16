@@ -919,6 +919,35 @@ static const char *known_product_id_name(ut16 id) {
 #define RICH_MAGIC 0x68636952 ///< "Rich", in clear text, followed by the mask
 #define DANS_MAGIC 0x536E6144 ///< "DanS", xored with the mask, at the start of the header
 #define RICH_MIN   0x80 ///< the rich header starts after the MS-DOS header and stub
+#define RICH_CHUNK 0x1000 ///< bytes read at once when searching "Rich", a multiple of 4
+
+/**
+ * \brief Searches the "Rich" word that ends the entries of the rich header
+ * \param buf The buffer
+ * \param pe_offset The offset of the PE header, a multiple of 4
+ * \return The offset of the last "Rich" before the PE header, or 0 when there is none
+ *
+ * The search goes backward in chunks: the rich header is right before the PE header, while
+ * e_lfanew can put the PE header megabytes away from the start of the file.
+ */
+static ut64 find_rich_offset(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 pe_offset) {
+	ut8 chunk[RICH_CHUNK];
+	for (ut64 end = pe_offset; end > 0;) {
+		const size_t size = RZ_MIN(end, sizeof(chunk));
+		const ut64 start = end - size;
+		ut64 offset = start;
+		if (!rz_buf_read_offset(buf, &offset, chunk, size)) {
+			return 0;
+		}
+		for (size_t pos = size; pos >= sizeof(ut32); pos -= sizeof(ut32)) {
+			if (rz_read_le32(chunk + pos - sizeof(ut32)) == RICH_MAGIC) {
+				return start + pos - sizeof(ut32);
+			}
+		}
+		end = start;
+	}
+	return 0;
+}
 
 /**
  * \brief Reads the rich header that the Microsoft linker writes before the PE header
@@ -940,24 +969,12 @@ RZ_IPI void PE_(bin_pe_init_rich_info)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNU
 		return;
 	}
 
-	// "Rich" is the last of the words before the PE header with this value
-	ut64 rich_offset = 0;
-	ut64 offset = 4;
-	while (offset + 4 <= pe_offset) {
-		ut64 word_offset = offset;
-		ut32 word = 0;
-		if (!rz_buf_read_le32_offset(buf, &offset, &word)) {
-			break;
-		}
-		if (word == RICH_MAGIC) {
-			rich_offset = word_offset;
-		}
-	}
+	const ut64 rich_offset = find_rich_offset(buf, pe_offset);
 	if (!rich_offset) {
 		return;
 	}
 	ut32 mask = 0;
-	offset = rich_offset + 4;
+	ut64 offset = rich_offset + 4;
 	if (!rz_buf_read_le32_offset(buf, &offset, &mask)) {
 		return;
 	}

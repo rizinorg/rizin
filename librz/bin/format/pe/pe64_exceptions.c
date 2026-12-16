@@ -77,7 +77,7 @@ static inline ut64 rva_to_paddr(const struct pe_section_t *section, ut64 rva) {
 }
 
 static inline const struct pe_section_t *get_section(RZ_NONNULL const PeObj *bin, const struct pe_section_t *unwind_data_section, PE_DWord rva) {
-	if (!unwind_data_section || (rva < unwind_data_section->vaddr || rva > unwind_data_section->vaddr + unwind_data_section->vsize)) {
+	if (!unwind_data_section || (rva < unwind_data_section->vaddr || rva >= unwind_data_section->vaddr + unwind_data_section->vsize)) {
 		const int section_idx = find_section(bin, rva);
 		if (section_idx == -1) {
 			return NULL;
@@ -106,6 +106,11 @@ static bool read_pe64_runtime_function(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_I
 
 /**
  * \brief Reads a runtime function at an offset, without moving a cursor
+ * \param buf The buffer
+ * \param offset The offset of the entry
+ * \param rfcn The entry to fill
+ * \param big_endian Whether the entry is big endian
+ * \return true on success, false when the buffer ends before the entry
  */
 static bool read_pe64_runtime_function_at(RZ_NONNULL RzBuffer *buf, ut64 offset, RZ_NONNULL RZ_OUT PE64_RUNTIME_FUNCTION *rfcn, bool big_endian) {
 	return read_pe64_runtime_function(buf, &offset, rfcn, big_endian);
@@ -127,6 +132,52 @@ static bool read_pe64_scope_record(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT
 }
 
 /**
+ * \brief Returns the offset of the end of a section in the file
+ * \param section The section
+ * \param buf The buffer, which can end before the section
+ */
+static ut64 section_end(RZ_NONNULL const struct pe_section_t *section, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	const ut64 size = rz_buf_size(buf);
+	return UT64_ADD_OVFCHK(section->paddr, section->size) ? size : RZ_MIN(size, section->paddr + section->size);
+}
+
+/**
+ * \brief Reads the header of the UNWIND_INFO of a runtime function
+ * \param bin The PE object
+ * \param buf The buffer
+ * \param section The section to look in first, or NULL
+ * \param rfcn The runtime function; when its UnwindData points to another runtime function,
+ *   it is replaced with that one
+ * \param info The header to fill
+ * \param data_offset The offset of the data after the unwind codes
+ * \return The section of the UNWIND_INFO, or NULL when it cannot be read
+ */
+static RZ_BORROW const struct pe_section_t *read_unwind_info(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf,
+	RZ_NULLABLE const struct pe_section_t *section, RZ_NONNULL RZ_INOUT PE64_RUNTIME_FUNCTION *rfcn,
+	RZ_NONNULL RZ_OUT WinUnwindInfo *info, RZ_NONNULL RZ_OUT ut64 *data_offset) {
+	// an odd UnwindData points to another RUNTIME_FUNCTION
+	for (size_t depth = 0; rfcn->UnwindData & 1; depth++) {
+		const ut32 rva = rfcn->UnwindData & ~1u;
+		section = get_section(bin, section, rva);
+		if (depth >= PE64_MAX_UNWIND_CHAIN || !section ||
+			!read_pe64_runtime_function_at(buf, rva_to_paddr(section, rva), rfcn, bin->big_endian)) {
+			return NULL;
+		}
+	}
+	section = get_section(bin, section, rfcn->UnwindData);
+	if (!section) {
+		return NULL;
+	}
+	ut64 offset = rva_to_paddr(section, rfcn->UnwindData);
+	if (offset >= section_end(section, buf) ||
+		!windows_unwind_info_read(info, buf, &offset) || info->Version != 1) {
+		return NULL;
+	}
+	*data_offset = windows_unwind_info_data_offset(offset, info);
+	return section;
+}
+
+/**
  * \brief Reads the scopes of the __C_specific_handler of the functions of the exception directory
  * \param bin The PE object
  * \param buf The buffer
@@ -136,7 +187,7 @@ static bool read_pe64_scope_record(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT
  * function; with an exception handler, the scope table follows its unwind codes.
  */
 static RZ_OWN RzVector /*<PeException>*/ *read_exceptions(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
-	if (bin->optional_header->NumberOfRvaAndSizes < PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION) {
+	if (bin->optional_header->NumberOfRvaAndSizes <= PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION) {
 		return NULL;
 	}
 	if (bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress == 0) {
@@ -159,98 +210,53 @@ static RZ_OWN RzVector /*<PeException>*/ *read_exceptions(RZ_NONNULL const PeObj
 	if (!exceptions) {
 		return NULL;
 	}
-	const struct pe_section_t *unwind_data_section = NULL;
+	// the section of the last UNWIND_INFO: the next one is often in the same
+	const struct pe_section_t *last_section = NULL;
 
-	const ut64 end = RZ_MIN(rz_buf_size(buf), pdata->paddr + pdata->size);
+	const ut64 end = section_end(pdata, buf);
 
 	for (ut64 offset = paddr; offset < end; offset += PE64_SIZEOF_RUNTIME_FUNCTION) {
 		PE64_RUNTIME_FUNCTION rfcn = { 0 };
-		bool suc = read_pe64_runtime_function_at(buf, offset, &rfcn, bin->big_endian);
-		if (!rfcn.BeginAddress) {
+		if (!read_pe64_runtime_function_at(buf, offset, &rfcn, bin->big_endian) || !rfcn.BeginAddress) {
 			break;
 		}
-		ut32 savedBeginOff = rfcn.BeginAddress;
-		ut32 savedEndOff = rfcn.EndAddress;
-		// an odd UnwindData points to another RUNTIME_FUNCTION
-		for (size_t depth = 0; suc && rfcn.UnwindData & 1; depth++) {
-			if (depth >= PE64_MAX_UNWIND_CHAIN) {
-				suc = false;
+		// the scopes are the ones of this function, also when its unwind info is of another one
+		const ut32 begin = rfcn.BeginAddress;
+		const ut32 func_end = rfcn.EndAddress;
+		WinUnwindInfo info;
+		ut64 data_offset = 0;
+		const struct pe_section_t *section = read_unwind_info(bin, buf, last_section, &rfcn, &info, &data_offset);
+		for (size_t depth = 0; section && info.Flags & PE64_UNW_FLAG_CHAININFO; depth++) {
+			// the chained RUNTIME_FUNCTION follows the unwind codes
+			if (depth >= PE64_MAX_UNWIND_CHAIN ||
+				!read_pe64_runtime_function_at(buf, data_offset, &rfcn, bin->big_endian)) {
+				section = NULL;
 				break;
 			}
-			ut64 paddr = rva_to_paddr(pdata, rfcn.UnwindData & ~1);
-			suc = read_pe64_runtime_function_at(buf, paddr, &rfcn, bin->big_endian);
+			section = read_unwind_info(bin, buf, section, &rfcn, &info, &data_offset);
 		}
-		rfcn.BeginAddress = savedBeginOff;
-		rfcn.EndAddress = savedEndOff;
-		if (!suc) {
+		if (!section) {
 			continue;
 		}
-		unwind_data_section = get_section(bin, unwind_data_section, rfcn.UnwindData);
-		if (!unwind_data_section) {
+		last_section = section;
+		if (!(info.Flags & PE64_UNW_FLAG_EHANDLER)) {
 			continue;
-		}
-		ut64 unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
-		if (unwind_data_paddr > unwind_data_section->paddr + unwind_data_section->size) {
-			continue;
-		}
-		WinUnwindInfo info;
-		ut64 codes_offset = unwind_data_paddr;
-		suc = windows_unwind_info_read(&info, buf, &codes_offset);
-		if (!suc || info.Version != 1 || (!(info.Flags & PE64_UNW_FLAG_EHANDLER) && !(info.Flags & PE64_UNW_FLAG_CHAININFO))) {
-			continue;
-		}
-		ut64 exceptionDataOff = windows_unwind_info_data_offset(codes_offset, &info);
-
-		if (info.Flags & PE64_UNW_FLAG_CHAININFO) {
-			savedBeginOff = rfcn.BeginAddress;
-			savedEndOff = rfcn.EndAddress;
-			size_t chain_depth = 0;
-			do {
-				if (++chain_depth > PE64_MAX_UNWIND_CHAIN ||
-					!read_pe64_runtime_function_at(buf, exceptionDataOff, &rfcn, bin->big_endian)) {
-					break;
-				}
-				unwind_data_section = get_section(bin, unwind_data_section, rfcn.UnwindData);
-				if (!unwind_data_section) {
-					break;
-				}
-				unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
-				codes_offset = unwind_data_paddr;
-				suc = windows_unwind_info_read(&info, buf, &codes_offset);
-				if (!suc || info.Version != 1) {
-					break;
-				}
-				for (size_t depth = 0; suc && (unwind_data_paddr & 1); depth++) {
-					if (depth >= PE64_MAX_UNWIND_CHAIN) {
-						suc = false;
-						break;
-					}
-					suc = read_pe64_runtime_function_at(buf, unwind_data_paddr & ~1, &rfcn, bin->big_endian);
-					unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
-				}
-				if (!suc || info.Version != 1) {
-					break;
-				}
-				exceptionDataOff = windows_unwind_info_data_offset(unwind_data_paddr + PE64_SIZEOF_UNWIND_INFO_HEADER, &info);
-			} while (info.Flags & PE64_UNW_FLAG_CHAININFO);
-			// the chain can end without the section of its last unwind info
-			if (!unwind_data_section || !(info.Flags & PE64_UNW_FLAG_EHANDLER)) {
-				continue;
-			}
-			rfcn.BeginAddress = savedBeginOff;
-			rfcn.EndAddress = savedEndOff;
 		}
 
 		// the exception handler, then the scope table of __C_specific_handler
 		ut32 handler = 0;
 		PE64_SCOPE_TABLE tbl;
-		if (!rz_buf_read_ble32_offset(buf, &exceptionDataOff, &handler, bin->big_endian) ||
-			!rz_buf_read_ble32_offset(buf, &exceptionDataOff, &tbl.Count, bin->big_endian)) {
+		if (!rz_buf_read_ble32_offset(buf, &data_offset, &handler, bin->big_endian) ||
+			!rz_buf_read_ble32_offset(buf, &data_offset, &tbl.Count, bin->big_endian)) {
 			continue;
 		}
-		const ut64 last_scope_addr = RZ_MIN(rz_buf_size(buf), unwind_data_section->paddr + unwind_data_section->size) - PE64_SIZEOF_SCOPE_RECORD;
+		const ut64 scopes_end = section_end(section, buf);
+		if (scopes_end < PE64_SIZEOF_SCOPE_RECORD) {
+			continue;
+		}
+		const ut64 last_scope_addr = scopes_end - PE64_SIZEOF_SCOPE_RECORD;
 		PE64_SCOPE_RECORD scope;
-		ut64 scopeRecOff = exceptionDataOff;
+		ut64 scopeRecOff = data_offset;
 		for (ut32 i = 0; i < tbl.Count && scopeRecOff <= last_scope_addr; i++) {
 			if (!read_pe64_scope_record(buf, &scopeRecOff, &scope, bin->big_endian)) {
 				break;
@@ -258,7 +264,7 @@ static RZ_OWN RzVector /*<PeException>*/ *read_exceptions(RZ_NONNULL const PeObj
 			if (scope.BeginAddress > scope.EndAddress || scope.BeginAddress == UT32_MAX || scope.EndAddress == UT32_MAX || !scope.BeginAddress || !scope.EndAddress) {
 				break;
 			}
-			if (!(scope.BeginAddress >= rfcn.BeginAddress - 1 && scope.BeginAddress < rfcn.EndAddress && scope.EndAddress <= rfcn.EndAddress + 1 && scope.EndAddress > rfcn.BeginAddress)) {
+			if (!(scope.BeginAddress >= begin - 1 && scope.BeginAddress < func_end && scope.EndAddress <= (ut64)func_end + 1 && scope.EndAddress > begin)) {
 				continue;
 			}
 			if (!scope.JumpTarget) {
@@ -267,7 +273,7 @@ static RZ_OWN RzVector /*<PeException>*/ *read_exceptions(RZ_NONNULL const PeObj
 				scope.HandlerAddress = 1;
 			}
 			PeException exception = {
-				.source = rfcn.BeginAddress,
+				.source = begin,
 				.from = scope.BeginAddress,
 				.to = scope.EndAddress,
 				.handler = scope.JumpTarget,

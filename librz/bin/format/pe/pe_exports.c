@@ -5,6 +5,8 @@
 
 #include "pe.h"
 
+#define PE_MAX_EXPORTS 0xffff ///< limit of the functions and of the names, whose ordinals have 16 bits
+
 #define COFF_LONG_NAME_LENGTH 127 ///< longest name of a symbol read from the string table
 
 typedef struct {
@@ -180,9 +182,10 @@ static RZ_OWN struct pe_export_t *read_exports(RZ_NONNULL const PeObj *bin, RZ_B
 	char *dll_name = NULL;
 	size_t nexports = 0;
 	if (dir) {
-		// pe_export_t is more than 768 bytes, so the number of functions is limited
-		// to avoid huge allocations on broken files
-		if (dir->NumberOfFunctions + 1 > 0xffff) {
+		// pe_export_t is more than 768 bytes, so the counts are limited to avoid huge
+		// allocations on broken files
+		if (dir->NumberOfFunctions >= PE_MAX_EXPORTS || dir->NumberOfNames > PE_MAX_EXPORTS) {
+			RZ_LOG_INFO("pe: too many exports\n");
 			return NULL;
 		}
 		exports = RZ_NEWS(struct pe_export_t, dir->NumberOfFunctions + 1);
@@ -237,7 +240,7 @@ static RZ_OWN struct pe_export_t *read_exports(RZ_NONNULL const PeObj *bin, RZ_B
 			}
 			// the RVA of a forwarder points to the name of the forwarded function, in the export directory
 			char *forwarder_name = NULL;
-			if (function_rva >= export_dir_rva && function_rva < export_dir_rva + export_dir_size) {
+			if (function_rva >= export_dir_rva && function_rva < (ut64)export_dir_rva + export_dir_size) {
 				ut64 forwarder_offset = PE_(bin_pe_rva_to_paddr)(bin, function_rva);
 				forwarder_name = forwarder_offset < bin->size ? rz_buf_get_nstring(buf, forwarder_offset, PE_NAME_LENGTH, false) : NULL;
 				if (!forwarder_name) {

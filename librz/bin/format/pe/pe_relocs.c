@@ -17,6 +17,8 @@ bool PE_(bin_pe_has_base_relocs)(RZ_NONNULL const PeObj *bin) {
  * \param offset The offset of the first entry, moved past the block
  * \param big_endian Whether the entries are big endian
  * \return true on success, false when the buffer ends before the block
+ *
+ * A block can have no entries: its size is then the one of its header.
  */
 static bool read_reloc_ent_from_block(RZ_NONNULL RzVector /*<PeRelocEnt>*/ *relocs,
 	RZ_NONNULL RzBuffer *b, RZ_NONNULL const PeRelocBlock *block, RZ_NONNULL RZ_INOUT ut64 *offset, bool big_endian) {
@@ -25,7 +27,7 @@ static bool read_reloc_ent_from_block(RZ_NONNULL RzVector /*<PeRelocEnt>*/ *relo
 		return false;
 	}
 	const ut64 reloc_block_end = *offset + block->block_size - 8;
-	do {
+	while (*offset < reloc_block_end) {
 		PeRelocEnt reloc = { 0 };
 		if (!rz_buf_read_ble16_offset(b, offset, &reloc.raw_val, big_endian)) {
 			return false;
@@ -33,29 +35,36 @@ static bool read_reloc_ent_from_block(RZ_NONNULL RzVector /*<PeRelocEnt>*/ *relo
 		reloc.page_rva = block->page_rva;
 
 		rz_vector_push(relocs, &reloc);
-
-	} while (*offset < reloc_block_end);
-
+	}
 	return true;
 }
 
+/**
+ * \brief Reads the blocks of the base relocation directory
+ * \param bin The PE object
+ * \param buf The buffer
+ * \param relocs The vector the entries are added to
+ * \return true on success, false when there is no directory or the buffer ends before its end
+ */
 static bool get_relocs_from_data_dir(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_BORROW RZ_NONNULL RzVector /*<PeRelocEnt>*/ *relocs) {
 	rz_return_val_if_fail(buf && bin->nt_headers && bin->optional_header, false);
-	RzBuffer *b = buf;
+	const PE_(image_data_directory) *dir = &bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC];
+	if (!dir->VirtualAddress || !dir->Size) {
+		return false;
+	}
 
 	// get offset in file of first reloc block
-	ut64 offset = PE_(bin_pe_rva_to_paddr)(bin, bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress);
-	const ut64 relocs_end_offset = offset + bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
+	ut64 offset = PE_(bin_pe_rva_to_paddr)(bin, dir->VirtualAddress);
+	const ut64 relocs_end_offset = offset + dir->Size;
 
-	do {
+	while (offset < relocs_end_offset) {
 		PeRelocBlock block = { 0 };
-		if (!rz_buf_read_ble32_offset(b, &offset, &block.page_rva, bin->big_endian) ||
-			!rz_buf_read_ble32_offset(b, &offset, &block.block_size, bin->big_endian) ||
-			!read_reloc_ent_from_block(relocs, b, &block, &offset, bin->big_endian)) {
+		if (!rz_buf_read_ble32_offset(buf, &offset, &block.page_rva, bin->big_endian) ||
+			!rz_buf_read_ble32_offset(buf, &offset, &block.block_size, bin->big_endian) ||
+			!read_reloc_ent_from_block(relocs, buf, &block, &offset, bin->big_endian)) {
 			return false;
 		}
-
-	} while (offset < relocs_end_offset);
+	}
 	return true;
 }
 

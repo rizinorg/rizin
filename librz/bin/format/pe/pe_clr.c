@@ -1,184 +1,271 @@
 // SPDX-FileCopyrightText: 2008-2019 nibble <nibble.ds@gmail.com>
 // SPDX-FileCopyrightText: 2008-2019 pancake <pancake@nopcode.org>
 // SPDX-FileCopyrightText: 2008-2019 inisider <inisider@gmail.com>
+// SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "pe.h"
+#include <rz_util/rz_set.h>
 #include <rz_util/rz_utf16.h>
 
-#define CLR_METHOD_IMPL_NATIVE       0x01 ///< MethodImplAttributes: the method is native code
-#define CLR_RESOURCE_PUBLIC          0x01 ///< ManifestResourceAttributes: the resource is public
-#define CLR_RESOURCE_VISIBILITY_MASK 0x07
-
-/**
- * \brief A heap of the metadata: its offset and size in the file
- */
-typedef struct {
-	ut64 base;
-	ut64 size;
-} ClrHeap;
-
-/**
- * \brief Returns the heap of a stream, clamped to the end of the file
- */
-static ClrHeap clr_heap(RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL const Pe_image_clr *clr, RZ_NULLABLE const Pe_image_metadata_stream *stream) {
-	ClrHeap heap = { 0 };
-	if (!stream) {
-		return heap;
-	}
-	ut64 buf_size = rz_buf_size(buf);
-	heap.base = RZ_MIN(clr->metadata_offset + stream->Offset, buf_size);
-	heap.size = RZ_MIN((ut64)stream->Size, buf_size - heap.base);
-	return heap;
+static ut64 clr_rva_to_paddr(RZ_NONNULL void *ctx, ut32 rva) {
+	return PE_(bin_pe_rva_to_paddr)((const PeObj *)ctx, rva);
 }
 
 /**
- * \brief Returns a string of the \#Strings heap
- * \param buf The buffer
- * \param heap The \#Strings heap
- * \param index The index of the string in the heap
- * \return The string, or NULL when it does not end in the heap
+ * \brief Returns the flags of a method symbol from its MethodAttributes and MethodImplAttributes
+ *
+ * \param flags MethodAttributes (ECMA-335 II.23.1.10)
+ * \param impl_flags MethodImplAttributes (ECMA-335 II.23.1.11)
+ * \param name Name of the method; can be NULL
+ * \return The RZ_BIN_METH_* flags
  */
-static RZ_OWN char *clr_heap_get_string(RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL const ClrHeap *heap, ut32 index) {
-	if (index >= heap->size) {
+static ut64 clr_method_flags(ut16 flags, ut16 impl_flags, RZ_NULLABLE const char *name) {
+	ut64 out = 0;
+	switch (flags & DOTNET_METHOD_ATTR_MEMBER_ACCESS_MASK) {
+	case DOTNET_METHOD_ATTR_PUBLIC:
+		out |= RZ_BIN_METH_PUBLIC;
+		break;
+	case DOTNET_METHOD_ATTR_PRIVATE:
+		out |= RZ_BIN_METH_PRIVATE;
+		break;
+	case DOTNET_METHOD_ATTR_FAMILY:
+	case DOTNET_METHOD_ATTR_FAM_OR_ASSEM:
+		out |= RZ_BIN_METH_PROTECTED;
+		break;
+	case DOTNET_METHOD_ATTR_ASSEM:
+	case DOTNET_METHOD_ATTR_FAM_AND_ASSEM:
+		out |= RZ_BIN_METH_INTERNAL;
+		break;
+	default:
+		break;
+	}
+	if (flags & DOTNET_METHOD_ATTR_STATIC) {
+		out |= RZ_BIN_METH_STATIC;
+	}
+	if (flags & DOTNET_METHOD_ATTR_FINAL) {
+		out |= RZ_BIN_METH_FINAL;
+	}
+	if (flags & DOTNET_METHOD_ATTR_VIRTUAL) {
+		out |= RZ_BIN_METH_VIRTUAL;
+	}
+	if (flags & DOTNET_METHOD_ATTR_ABSTRACT) {
+		out |= RZ_BIN_METH_ABSTRACT;
+	}
+	if ((flags & DOTNET_METHOD_ATTR_PINVOKE_IMPL) ||
+		(impl_flags & DOTNET_METHOD_IMPL_CODE_TYPE_MASK) == DOTNET_METHOD_IMPL_NATIVE) {
+		out |= RZ_BIN_METH_NATIVE;
+	}
+	if ((flags & DOTNET_METHOD_ATTR_SPECIAL_NAME) && name &&
+		(RZ_STR_EQ(name, ".ctor") || RZ_STR_EQ(name, ".cctor"))) {
+		out |= RZ_BIN_METH_CONSTRUCTOR;
+	}
+	return out;
+}
+
+/**
+ * \brief Returns the flags of a class field from its FieldAttributes
+ *
+ * \param flags FieldAttributes (ECMA-335 II.23.1.5)
+ * \return The RZ_BIN_METH_* flags
+ */
+static ut64 clr_field_flags(ut16 flags) {
+	ut64 out = 0;
+	switch (flags & DOTNET_FIELD_ATTR_ACCESS_MASK) {
+	case DOTNET_FIELD_ATTR_PUBLIC:
+		out |= RZ_BIN_METH_PUBLIC;
+		break;
+	case DOTNET_FIELD_ATTR_PRIVATE:
+		out |= RZ_BIN_METH_PRIVATE;
+		break;
+	case DOTNET_FIELD_ATTR_FAMILY:
+	case DOTNET_FIELD_ATTR_FAM_OR_ASSEM:
+		out |= RZ_BIN_METH_PROTECTED;
+		break;
+	case DOTNET_FIELD_ATTR_ASSEMBLY:
+	case DOTNET_FIELD_ATTR_FAM_AND_ASSEM:
+		out |= RZ_BIN_METH_INTERNAL;
+		break;
+	default:
+		break;
+	}
+	if (flags & DOTNET_FIELD_ATTR_STATIC) {
+		out |= RZ_BIN_METH_STATIC;
+	}
+	if (flags & (DOTNET_FIELD_ATTR_INIT_ONLY | DOTNET_FIELD_ATTR_LITERAL)) {
+		out |= RZ_BIN_METH_FINAL;
+	}
+	return out;
+}
+
+/**
+ * \brief Returns the visibility of a type, from its TypeAttributes (ECMA-335 II.23.1.15)
+ */
+static RZ_OWN char *clr_type_visibility(ut32 flags) {
+	const char *visibility = "private";
+	switch (flags & DOTNET_TYPE_ATTR_VISIBILITY_MASK) {
+	case DOTNET_TYPE_ATTR_PUBLIC:
+		visibility = "public";
+		break;
+	case DOTNET_TYPE_ATTR_NESTED_PUBLIC:
+		visibility = "nested public";
+		break;
+	case DOTNET_TYPE_ATTR_NESTED_PRIVATE:
+		visibility = "nested private";
+		break;
+	case DOTNET_TYPE_ATTR_NESTED_FAMILY:
+		visibility = "nested protected";
+		break;
+	case DOTNET_TYPE_ATTR_NESTED_ASSEMBLY:
+	case DOTNET_TYPE_ATTR_NESTED_FAM_AND_ASSEM:
+	case DOTNET_TYPE_ATTR_NESTED_FAM_OR_ASSEM:
+		visibility = "nested internal";
+		break;
+	default:
+		break;
+	}
+	if (flags & DOTNET_TYPE_ATTR_INTERFACE) {
+		return rz_str_newf("%s interface", visibility);
+	}
+	return rz_str_newf("%s%s%s", visibility,
+		(flags & DOTNET_TYPE_ATTR_ABSTRACT) ? " abstract" : "",
+		(flags & DOTNET_TYPE_ATTR_SEALED) ? " sealed" : "");
+}
+
+/**
+ * \brief Returns the code of a method, as resolved at load
+ *
+ * \param bin The PE object
+ * \param rid 1-based row of the MethodDef table
+ * \return The method, or NULL when there is none or its header cannot be read
+ */
+static RZ_BORROW const PeClrMethod *clr_method(RZ_NONNULL const PeObj *bin, ut32 rid) {
+	if (!bin->clr_methods || !rid || rid > rz_vector_len(bin->clr_methods)) {
 		return NULL;
 	}
-	ut64 left = heap->size - index;
-	char *string = rz_buf_get_nstring(buf, heap->base + index, left, true);
-	if (string && rz_str_nlen(string, left) >= left) {
-		// the terminator is after the end of the heap
-		RZ_FREE(string);
-	}
-	return string;
+	const PeClrMethod *method = rz_vector_index_ptr(bin->clr_methods, rid - 1);
+	return method->valid ? method : NULL;
 }
 
 /**
- * \brief Reads an unsigned integer compressed as in ECMA-335 II.23.2
- * \param b The buffer
- * \param offset The offset of the integer, moved past it
- * \param value The integer
- * \return true on success, false when the encoding is invalid or the buffer ends before it
+ * \brief Adds the exception handling clauses of a method to the object
  *
- * The high bits of the first byte give the size: 0 for 1 byte, 10 for 2 bytes, 110 for 4
- * bytes; the value is stored big endian in the other bits.
- */
-static bool clr_read_compressed_u32(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT ut32 *value) {
-	ut64 cursor = *offset;
-	ut8 first = 0;
-	if (!rz_buf_read8_offset(b, &cursor, &first)) {
-		return false;
-	}
-	if (!(first & 0x80)) {
-		*value = first;
-		*offset = cursor;
-		return true;
-	}
-	if ((first & 0xC0) == 0x80) {
-		ut8 low = 0;
-		if (!rz_buf_read8_offset(b, &cursor, &low)) {
-			return false;
-		}
-		*value = ((ut32)(first & 0x3F) << 8) | low;
-		*offset = cursor;
-		return true;
-	}
-	if ((first & 0xE0) == 0xC0) {
-		ut8 rest[3] = { 0 };
-		if (!rz_buf_read_offset(b, &cursor, rest, sizeof(rest))) {
-			return false;
-		}
-		*value = ((ut32)(first & 0x1F) << 24) | ((ut32)rest[0] << 16) | ((ut32)rest[1] << 8) | rest[2];
-		*offset = cursor;
-		return true;
-	}
-	return false;
-}
-
-/**
- * \brief Resolves the name, the address and the size of the code of a method
  * \param bin The PE object
  * \param buf The buffer
- * \param strings The \#Strings heap
- * \param methoddef The method
- * \param type_namespace The namespace of the type of the method; can be NULL
- * \param type_name The name of the type of the method; can be NULL
+ * \param rva RVA of the header of the method
+ * \param paddr Offset of the header of the method
+ * \param header The header
+ * \param max_clauses Number of clauses the object can have
  */
-static void resolve_method(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL const ClrHeap *strings,
-	RZ_NONNULL Pe_image_metadata_methoddef *methoddef, RZ_NULLABLE const char *type_namespace, RZ_NULLABLE const char *type_name) {
-	char *name = clr_heap_get_string(buf, strings, methoddef->name);
-	methoddef->full_name = rz_str_newf("%s%s%s::%s",
-		type_namespace ? type_namespace : "",
-		RZ_STR_ISNOTEMPTY(type_namespace) ? "::" : "",
-		type_name ? type_name : "",
-		name ? name : "");
-	free(name);
-
-	RzBinSymbol sym = { 0 };
-	sym.vaddr = PE_(bin_pe_rva_to_va)(bin, methoddef->rva);
-	sym.paddr = PE_(bin_pe_rva_to_paddr)(bin, methoddef->rva);
-	methoddef->has_header = true;
-	if (!(methoddef->implflags & CLR_METHOD_IMPL_NATIVE) && methoddef->rva) {
-		// the code of a managed method follows its header
-		methoddef->has_header = bin_pe_dotnet_read_method_header(bin->clr, buf, &sym);
+static void add_method_exceptions(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, ut32 rva, ut64 paddr,
+	RZ_NONNULL const RzBinDotnetMethodHeader *header, size_t max_clauses) {
+	size_t count = bin->clr_exceptions ? rz_vector_len(bin->clr_exceptions) : 0;
+	if (count >= max_clauses) {
+		return;
 	}
-	methoddef->vaddr = sym.vaddr;
-	methoddef->paddr = sym.paddr;
-	methoddef->size = sym.size;
+	RzVector /*<RzBinDotnetEhClause>*/ clauses;
+	rz_vector_init(&clauses, sizeof(RzBinDotnetEhClause), NULL, NULL);
+	if (!rz_bin_dotnet_read_method_eh(buf, paddr, header, max_clauses - count, &clauses)) {
+		rz_vector_fini(&clauses);
+		return;
+	}
+	if (!bin->clr_exceptions) {
+		bin->clr_exceptions = rz_vector_new(sizeof(PeException), NULL, NULL);
+	}
+	ut64 body = (ut64)rva + header->header_size;
+	const RzBinDotnetEhClause *clause;
+	rz_vector_foreach (&clauses, clause) {
+		PeException exception = {
+			.source = body,
+			.from = body + clause->try_offset,
+			.to = body + clause->try_offset + clause->try_length,
+			.handler = body + clause->handler_offset,
+			.has_filter = clause->flags == DOTNET_EH_CLAUSE_FILTER,
+		};
+		exception.filter = exception.has_filter ? body + clause->class_token_or_filter : 0;
+		if (!bin->clr_exceptions || !rz_vector_push(bin->clr_exceptions, &exception)) {
+			break;
+		}
+	}
+	rz_vector_fini(&clauses);
 }
 
 /**
- * \brief Resolves the methods of the MethodDef table, with the types they belong to
- * \param bin The PE object
- * \param buf The buffer
- * \param strings The \#Strings heap
+ * \brief Resolves the address, the size and the exception handlers of the methods
  *
- * Each TypeDef has the index of its first method in the MethodDef table: its methods go up
- * to the first method of the next TypeDef.
+ * \param bin The PE object, with its final sections
+ * \param buf The buffer
  */
-static void resolve_methods(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL const ClrHeap *strings) {
-	const Pe_image_clr *clr = bin->clr;
-	RzListIter *type_it = rz_list_iterator(clr->typedefs);
-	char *type_name = NULL;
-	char *type_namespace = NULL;
-	ut32 type_methods_start = rz_pvector_len(clr->methoddefs) + 1;
-	ut32 type_methods_end = type_methods_start;
-	if (type_it) {
-		Pe_image_metadata_typedef *typedef_ = rz_list_val(type_it);
-		type_name = clr_heap_get_string(buf, strings, typedef_->name);
-		type_namespace = clr_heap_get_string(buf, strings, typedef_->namespace);
-		type_methods_start = typedef_->methodlist;
-		type_methods_end = rz_pvector_len(clr->methoddefs) + 1;
-		type_it = rz_list_next(type_it);
-		if (type_it) {
-			Pe_image_metadata_typedef *next_typedef = rz_list_val(type_it);
-			type_methods_end = next_typedef->methodlist;
-		}
+static void resolve_methods(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	ut32 count = rz_bin_dotnet_table_row_count(bin->clr, DOTNET_TABLE_METHOD_DEF);
+	if (!count) {
+		return;
 	}
-
-	ut32 index = 1;
-	void **it;
-	rz_pvector_foreach (clr->methoddefs, it) {
-		Pe_image_metadata_methoddef *methoddef = *it;
-		if ((type_name || type_namespace) && index >= type_methods_start && index >= type_methods_end && type_it) {
-			// the method belongs to the next type
-			free(type_name);
-			free(type_namespace);
-			Pe_image_metadata_typedef *typedef_ = rz_list_val(type_it);
-			type_name = clr_heap_get_string(buf, strings, typedef_->name);
-			type_namespace = clr_heap_get_string(buf, strings, typedef_->namespace);
-			type_it = rz_list_next(type_it);
-			if (type_it) {
-				Pe_image_metadata_typedef *next_typedef = rz_list_val(type_it);
-				type_methods_end = next_typedef->methodlist;
+	bin->clr_methods = rz_vector_new(sizeof(PeClrMethod), NULL, NULL);
+	RzSetU *seen_bodies = rz_set_u_new();
+	if (!bin->clr_methods || !seen_bodies) {
+		rz_set_u_free(seen_bodies);
+		return;
+	}
+	// clauses that do not overlap cannot be more than this
+	size_t max_clauses = rz_buf_size(buf) / DOTNET_EH_CLAUSE_SMALL_SIZE;
+	for (ut32 rid = 1; rid <= count; rid++) {
+		RzBinDotnetMethodDefRow md;
+		if (!rz_bin_dotnet_read_methoddef(bin->clr, rid, &md)) {
+			break;
+		}
+		PeClrMethod method = {
+			.vaddr = PE_(bin_pe_rva_to_va)(bin, md.rva),
+			.paddr = PE_(bin_pe_rva_to_paddr)(bin, md.rva),
+			.valid = true,
+		};
+		if (md.rva && (md.impl_flags & DOTNET_METHOD_IMPL_CODE_TYPE_MASK) == DOTNET_METHOD_IMPL_IL) {
+			// the code of a managed method follows its header
+			RzBinDotnetMethodHeader header;
+			if (!method.paddr || !rz_bin_dotnet_read_method_header(buf, method.paddr, &header)) {
+				method.valid = false;
 			} else {
-				type_methods_end = rz_pvector_len(clr->methoddefs) + 1;
+				if (header.has_more_sects && !rz_set_u_contains(seen_bodies, method.paddr)) {
+					rz_set_u_add(seen_bodies, method.paddr);
+					add_method_exceptions(bin, buf, md.rva, method.paddr, &header, max_clauses);
+				}
+				method.vaddr += header.header_size;
+				method.paddr += header.header_size;
+				method.size = header.code_size;
 			}
 		}
-		resolve_method(bin, buf, strings, methoddef, type_namespace, type_name);
-		index++;
+		if (!rz_vector_push(bin->clr_methods, &method)) {
+			break;
+		}
 	}
-	free(type_name);
-	free(type_namespace);
+	rz_set_u_free(seen_bodies);
+}
+
+/**
+ * \brief Resolves the managed entry point of the CLI header
+ *
+ * \param bin The PE object, with its methods resolved
+ * \return The entry point, or NULL when there is none or it is native
+ */
+static RZ_OWN struct pe_addr_t *resolve_clr_entrypoint(RZ_NONNULL const PeObj *bin) {
+	const RzBinDotnetClrHeader *header = &bin->clr->header;
+	ut32 token = header->entry_point_token;
+	if ((header->flags & DOTNET_COMIMAGE_FLAGS_NATIVE_ENTRYPOINT) ||
+		DOTNET_TOKEN_TABLE(token) != DOTNET_TABLE_METHOD_DEF) {
+		return NULL;
+	}
+	RzBinDotnetMethodDefRow md;
+	const PeClrMethod *method = clr_method(bin, DOTNET_TOKEN_RID(token));
+	if (!method || !rz_bin_dotnet_read_methoddef(bin->clr, DOTNET_TOKEN_RID(token), &md) || !md.rva) {
+		return NULL;
+	}
+	struct pe_addr_t *addr = RZ_NEW0(struct pe_addr_t);
+	if (!addr) {
+		return NULL;
+	}
+	addr->vaddr = method->vaddr;
+	addr->paddr = method->paddr;
+	return addr;
 }
 
 static void clr_resource_fini(RZ_NULLABLE void *element, RZ_UNUSED void *user) {
@@ -193,19 +280,16 @@ static void clr_resource_fini(RZ_NULLABLE void *element, RZ_UNUSED void *user) {
  * \brief Reads the resources embedded in the CLR resources directory (ManifestResource table)
  * \param bin The PE object
  * \param buf The buffer
- * \param strings The \#Strings heap
  * \return The resources, or NULL when there are none
  *
  * Each embedded resource is a 4-byte length and the data.
  */
-static RZ_OWN RzVector /*<PeClrResource>*/ *read_clr_resources(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL const ClrHeap *strings) {
-	const Pe_image_clr *clr = bin->clr;
-	if (!clr->header || !clr->manifestresources || !clr->strings_stream) {
-		return NULL;
-	}
-	ut32 rsrc_rva = clr->header->ResourcesDirectoryAddress;
-	ut32 rsrc_size = clr->header->ResourcesDirectorySize;
-	if (!rsrc_rva || rsrc_size < 4) {
+static RZ_OWN RzVector /*<PeClrResource>*/ *read_clr_resources(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	const RzBinDotnetObj *clr = bin->clr;
+	ut32 rsrc_rva = clr->header.resources_rva;
+	ut32 rsrc_size = clr->header.resources_size;
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_MANIFEST_RESOURCE);
+	if (!count || !rsrc_rva || rsrc_size < DOTNET_RESOURCE_LEN_SIZE) {
 		return NULL;
 	}
 	RzVector *resources = rz_vector_new(sizeof(PeClrResource), clr_resource_fini, NULL);
@@ -213,30 +297,36 @@ static RZ_OWN RzVector /*<PeClrResource>*/ *read_clr_resources(RZ_NONNULL const 
 		return NULL;
 	}
 	ut64 image_base = PE_(bin_pe_get_image_base)(bin);
-	void **it;
-	rz_pvector_foreach (clr->manifestresources, it) {
-		Pe_image_metadata_manifestresource *mr = *it;
+	for (ut32 rid = 1; rid <= count; rid++) {
+		RzBinDotnetManifestResourceRow mr;
+		if (!rz_bin_dotnet_read_manifest_resource(clr, rid, &mr)) {
+			break;
+		}
 		// a resource with an implementation is in another file
-		if (mr->implementation || mr->offset > rsrc_size || rsrc_size - mr->offset < 4 || UT32_ADD_OVFCHK(rsrc_rva, mr->offset)) {
+		if (mr.implementation || mr.offset > rsrc_size || rsrc_size - mr.offset < DOTNET_RESOURCE_LEN_SIZE ||
+			UT32_ADD_OVFCHK(rsrc_rva, mr.offset)) {
 			continue;
 		}
-		ut32 entry_rva = rsrc_rva + mr->offset;
+		ut32 entry_rva = rsrc_rva + mr.offset;
 		ut64 entry_paddr = PE_(bin_pe_rva_to_paddr)(bin, entry_rva);
+		if (!entry_paddr) {
+			continue;
+		}
 		ut32 length = 0;
 		ut64 offset = entry_paddr;
-		if (!rz_buf_read_le32_offset(buf, &offset, &length) || length > rsrc_size - mr->offset - 4) {
+		if (!rz_buf_read_le32_offset(buf, &offset, &length) || length > rsrc_size - mr.offset - DOTNET_RESOURCE_LEN_SIZE) {
 			continue;
 		}
-		char *name = clr_heap_get_string(buf, strings, mr->name);
+		char *name = rz_bin_dotnet_get_string(clr, mr.name);
 		if (!name) {
 			continue;
 		}
 		PeClrResource resource = {
 			.name = name,
-			.paddr = entry_paddr + 4,
-			.vaddr = image_base + (ut64)entry_rva + 4,
+			.paddr = entry_paddr + DOTNET_RESOURCE_LEN_SIZE,
+			.vaddr = image_base + (ut64)entry_rva + DOTNET_RESOURCE_LEN_SIZE,
 			.size = length,
-			.is_public = (mr->flags & CLR_RESOURCE_VISIBILITY_MASK) == CLR_RESOURCE_PUBLIC,
+			.is_public = (mr.flags & DOTNET_MANIFEST_RESOURCE_VISIBILITY_MASK) == DOTNET_MANIFEST_RESOURCE_PUBLIC,
 		};
 		if (!rz_vector_push(resources, &resource)) {
 			free(name);
@@ -255,67 +345,100 @@ static void clr_string_fini(RZ_NULLABLE void *element, RZ_UNUSED void *user) {
 }
 
 /**
- * \brief Reads the strings of the \#US heap: blobs of UTF-16LE characters
- * \param bin The PE object
- * \param buf The buffer
- * \return The strings, or NULL when there are none
+ * \brief Converts a UTF-16LE string of a heap and appends it to the strings
+ *
+ * \param strings The strings
+ * \param data The UTF-16LE characters
+ * \param size Size of \p data in bytes
+ * \param paddr Offset of the string in the file
+ * \param vaddr Address of the string
  */
-static RZ_OWN RzVector /*<PeClrString>*/ *read_clr_user_strings(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
-	const Pe_image_clr *clr = bin->clr;
-	if (!clr->header || !clr->us_stream || clr->us_stream->Size <= 1) {
+static void add_clr_string(RZ_NONNULL RzVector /*<PeClrString>*/ *strings, RZ_NONNULL const ut8 *data, ut32 size, ut64 paddr, ut64 vaddr) {
+	if (size < DOTNET_UTF16_CHAR_SIZE) {
+		return;
+	}
+	char *utf8 = (char *)rz_str_utf16_to_utf8(data, size, false);
+	if (RZ_STR_ISEMPTY(utf8)) {
+		free(utf8);
+		return;
+	}
+	PeClrString string = {
+		.string = utf8,
+		.paddr = paddr,
+		.vaddr = vaddr,
+		.size = size,
+		.length = size / DOTNET_UTF16_CHAR_SIZE,
+	};
+	if (!rz_vector_push(strings, &string)) {
+		free(utf8);
+	}
+}
+
+/**
+ * \brief Reads the strings of the \#US heap and the string constants of the Constant table
+ * \param bin The PE object
+ * \return The strings, or NULL when there are none
+ *
+ * Both are blobs of UTF-16LE characters.
+ */
+static RZ_OWN RzVector /*<PeClrString>*/ *read_clr_strings(RZ_NONNULL const PeObj *bin) {
+	const RzBinDotnetObj *clr = bin->clr;
+	bool has_us = clr->us_heap.data && clr->us_stream;
+	bool has_constants = clr->blob_heap.data && clr->blob_stream && rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_CONSTANT);
+	if (!has_us && !has_constants) {
 		return NULL;
 	}
-	ClrHeap us = clr_heap(buf, clr, clr->us_stream);
 	RzVector *strings = rz_vector_new(sizeof(PeClrString), clr_string_fini, NULL);
 	if (!strings) {
 		return NULL;
 	}
-	ut64 md_paddr = PE_(bin_pe_rva_to_paddr)(bin, clr->header->MetaDataDirectoryAddress);
-	ut64 us_paddr_base = md_paddr + clr->us_stream->Offset;
-	ut64 us_vaddr_base = PE_(bin_pe_get_image_base)(bin) + (ut64)clr->header->MetaDataDirectoryAddress + clr->us_stream->Offset;
+	ut64 image_base = PE_(bin_pe_get_image_base)(bin);
 
-	// the first blob of the heap is always empty
-	ut64 off = 1;
-	while (off < us.size) {
-		ut32 blob_len = 0;
-		ut64 blob_offset = us.base + off;
-		if (!clr_read_compressed_u32(buf, &blob_offset, &blob_len)) {
-			break;
-		}
-		ut64 hdr_len = blob_offset - (us.base + off);
-		if (hdr_len > us.size - off || blob_len > us.size - off - hdr_len) {
+	// the first blob of the #US heap is always empty
+	for (ut64 off = DOTNET_US_HEAP_START_OFFSET; has_us && off < clr->us_heap.size;) {
+		ut64 data_off = 0;
+		ut32 length = 0;
+		if (!rz_bin_dotnet_get_us_blob(clr, (ut32)off, &data_off, &length)) {
 			break;
 		}
 		// the last byte of a blob is a flag, not a character
-		ut32 str_bytes = blob_len & ~1u;
-		if (str_bytes >= 2) {
-			ut8 *raw = malloc(str_bytes);
-			if (!raw) {
-				break;
-			}
-			char *utf8 = NULL;
-			if (rz_buf_read_offset(buf, &blob_offset, raw, str_bytes)) {
-				utf8 = (char *)rz_str_utf16_to_utf8(raw, str_bytes, false);
-			}
-			free(raw);
-			if (RZ_STR_ISNOTEMPTY(utf8)) {
-				PeClrString string = {
-					.string = utf8,
-					.paddr = us_paddr_base + off + hdr_len,
-					.vaddr = us_vaddr_base + off + hdr_len,
-					.size = str_bytes,
-					.length = str_bytes / 2,
-				};
-				if (!rz_vector_push(strings, &string)) {
-					free(utf8);
-					break;
-				}
-			} else {
-				free(utf8);
-			}
-		}
-		off += hdr_len + blob_len;
+		add_clr_string(strings, clr->us_heap.data + data_off, length & ~(DOTNET_UTF16_CHAR_SIZE - 1u),
+			clr->metadata_paddr + clr->us_stream->offset + data_off,
+			image_base + clr->header.metadata_rva + clr->us_stream->offset + data_off);
+		off = data_off + length;
 	}
+
+	if (!has_constants) {
+		return strings;
+	}
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
+		return strings;
+	}
+	// constants that do not overlap cannot be longer than the heap
+	ut64 left = clr->blob_heap.size;
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_CONSTANT);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		RzBinDotnetConstantRow row;
+		if (!rz_bin_dotnet_read_constant(clr, rid, &row)) {
+			break;
+		}
+		ut64 data_off = 0;
+		ut32 length = 0;
+		if (row.type != DOTNET_ELEMENT_TYPE_STRING || rz_set_u_contains(seen, row.value) ||
+			!rz_bin_dotnet_get_blob(clr, row.value, &data_off, &length)) {
+			continue;
+		}
+		rz_set_u_add(seen, row.value);
+		if (length > left) {
+			break;
+		}
+		left -= length;
+		add_clr_string(strings, clr->blob_heap.data + data_off, length & ~(DOTNET_UTF16_CHAR_SIZE - 1u),
+			clr->metadata_paddr + clr->blob_stream->offset + data_off,
+			image_base + clr->header.metadata_rva + clr->blob_stream->offset + data_off);
+	}
+	rz_set_u_free(seen);
 	return strings;
 }
 
@@ -328,22 +451,19 @@ static RZ_OWN RzVector /*<PeClrString>*/ *read_clr_user_strings(RZ_NONNULL const
 RZ_IPI bool PE_(bin_pe_init_clr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	rz_return_val_if_fail(bin && buf, false);
 	const PE_(image_data_directory) *clr_dir = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR];
-	ut64 image_clr_hdr_paddr = PE_(bin_pe_rva_to_paddr)(bin, clr_dir->VirtualAddress);
-	Pe_image_clr *clr = RZ_NEW0(Pe_image_clr);
-	if (!clr) {
+	if (!clr_dir->VirtualAddress) {
 		return false;
 	}
-	if (!bin_pe_dotnet_init_clr(clr, buf, image_clr_hdr_paddr)) {
+	ut64 clr_hdr_paddr = PE_(bin_pe_rva_to_paddr)(bin, clr_dir->VirtualAddress);
+	if (!clr_hdr_paddr || clr_hdr_paddr >= rz_buf_size(buf)) {
 		return false;
 	}
-	ut64 metadata_directory = PE_(bin_pe_rva_to_paddr)(bin, clr->header->MetaDataDirectoryAddress);
-	bin_pe_dotnet_init_metadata(clr, buf, metadata_directory);
-	bin->clr = clr;
-	return true;
+	bin->clr = rz_bin_dotnet_new(buf, clr_hdr_paddr, clr_rva_to_paddr, bin);
+	return bin->clr != NULL;
 }
 
 /**
- * \brief Resolves the methods, the resources and the user strings of the .NET metadata
+ * \brief Resolves the methods, the entry point, the resources and the strings of the .NET metadata
  * \param bin The PE object, with its final sections
  * \param buf The buffer
  */
@@ -352,62 +472,378 @@ RZ_IPI void PE_(bin_pe_init_clr_data)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 	if (!bin->clr) {
 		return;
 	}
-	ClrHeap strings = clr_heap(buf, bin->clr, bin->clr->strings_stream);
-	if (bin->clr->methoddefs) {
-		resolve_methods(bin, buf, &strings);
-	}
-	bin->clr_resources = read_clr_resources(bin, buf, &strings);
-	bin->clr_strings = read_clr_user_strings(bin, buf);
+	resolve_methods(bin, buf);
+	bin->clr_entrypoint = resolve_clr_entrypoint(bin);
+	bin->clr_resources = read_clr_resources(bin, buf);
+	bin->clr_strings = read_clr_strings(bin);
 }
 
 /**
  * \brief Returns the methods of the .NET metadata as symbols
  * \param bin The PE object
- * \return The symbols, or NULL when the file has no .NET metadata
+ * \return The symbols, or NULL when the file has no .NET methods
  *
- * The methods are listed up to the first one whose header cannot be read.
+ * The methods whose header cannot be read are not listed.
  */
 RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(bin_pe_get_clr_symbols)(RZ_NONNULL const PeObj *bin) {
 	rz_return_val_if_fail(bin, NULL);
-	if (!bin->clr || !bin->clr->methoddefs) {
+	if (!bin->clr || !bin->clr_methods) {
 		return NULL;
 	}
 	RzList /*<RzBinSymbol *>*/ *methods = rz_list_newf((RzListFree)rz_bin_symbol_free);
 	if (!methods) {
 		return NULL;
 	}
-	void **it;
-	rz_pvector_foreach (bin->clr->methoddefs, it) {
-		const Pe_image_metadata_methoddef *methoddef = *it;
-		if (!methoddef->has_header) {
-			break;
+	ut32 cached_owner = 0;
+	char *type_name = NULL;
+	ut32 count = rz_vector_len(bin->clr_methods);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		const PeClrMethod *method = clr_method(bin, rid);
+		RzBinDotnetMethodDefRow md;
+		if (!method || !rz_bin_dotnet_read_methoddef(bin->clr, rid, &md)) {
+			continue;
+		}
+		ut32 owner = rz_bin_dotnet_get_member_owner(bin->clr, DOTNET_TABLE_METHOD_DEF, rid);
+		if (owner != cached_owner) {
+			free(type_name);
+			type_name = owner ? rz_bin_dotnet_get_typedef_fullname(bin->clr, owner) : NULL;
+			cached_owner = owner;
 		}
 		RzBinSymbol *sym = RZ_NEW0(RzBinSymbol);
 		if (!sym) {
 			break;
 		}
-		sym->name = rz_str_dup(methoddef->full_name);
+		char *name = rz_bin_dotnet_get_string(bin->clr, md.name);
+		sym->method_flags = clr_method_flags(md.flags, md.impl_flags, name);
+		sym->name = RZ_STR_ISNOTEMPTY(type_name)
+			? rz_str_newf("%s::%s", type_name, rz_str_get(name))
+			: rz_str_dup(rz_str_get(name));
+		free(name);
 		sym->type = RZ_BIN_TYPE_FUNC_STR;
-		sym->vaddr = methoddef->vaddr;
-		sym->paddr = methoddef->paddr;
-		sym->size = methoddef->size;
-		rz_list_append(methods, sym);
+		sym->vaddr = method->vaddr;
+		sym->paddr = method->paddr;
+		sym->size = method->size;
+		sym->ordinal = rid;
+		if (!sym->name || !rz_list_append(methods, sym)) {
+			rz_bin_symbol_free(sym);
+			break;
+		}
 	}
+	free(type_name);
 	return methods;
+}
+
+/**
+ * \brief Adds the methods of the MethodDef table to their classes
+ *
+ * \param bin The PE object
+ * \param classes The classes, indexed by TypeDef RID - 1; an entry can be NULL
+ */
+static void add_class_methods(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzBinClass **classes) {
+	const RzBinDotnetObj *clr = bin->clr;
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_METHOD_DEF);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		ut32 owner = rz_bin_dotnet_get_member_owner(clr, DOTNET_TABLE_METHOD_DEF, rid);
+		RzBinClass *klass = owner ? classes[owner - 1] : NULL;
+		const PeClrMethod *method = clr_method(bin, rid);
+		RzBinDotnetMethodDefRow md;
+		if (!klass || !method || !rz_bin_dotnet_read_methoddef(clr, rid, &md)) {
+			continue;
+		}
+		char *name = rz_bin_dotnet_get_string(clr, md.name);
+		if (!name) {
+			continue;
+		}
+		RzBinSymbol *sym = RZ_NEW0(RzBinSymbol);
+		if (!sym) {
+			free(name);
+			break;
+		}
+		sym->name = name;
+		sym->dname = rz_bin_dotnet_decode_method_sig(clr, md.signature, name);
+		sym->classname = rz_str_dup(klass->name);
+		sym->type = RZ_BIN_TYPE_METH_STR;
+		sym->vaddr = method->vaddr;
+		sym->paddr = method->paddr;
+		sym->size = method->size;
+		sym->ordinal = rid;
+		sym->visibility = md.flags;
+		sym->method_flags = clr_method_flags(md.flags, md.impl_flags, name);
+		if (!klass->addr && md.rva) {
+			klass->addr = method->vaddr;
+		}
+		if (!rz_list_append(klass->methods, sym)) {
+			rz_bin_symbol_free(sym);
+			break;
+		}
+	}
+}
+
+/**
+ * \brief Adds the fields of the Field table to their classes, with the address of their data
+ *
+ * \param bin The PE object
+ * \param classes The classes, indexed by TypeDef RID - 1; an entry can be NULL
+ */
+static void add_class_fields(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzBinClass **classes) {
+	const RzBinDotnetObj *clr = bin->clr;
+	// the FieldRVA table has the address of the static fields which have initial data
+	HtUU *rvas = ht_uu_new();
+	if (!rvas) {
+		return;
+	}
+	ut32 rva_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_FIELD_RVA);
+	for (ut32 rid = 1; rid <= rva_count; rid++) {
+		RzBinDotnetFieldRvaRow row;
+		if (rz_bin_dotnet_read_field_rva(clr, rid, &row) && row.field && row.rva) {
+			ht_uu_update(rvas, row.field, row.rva);
+		}
+	}
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_FIELD);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		ut32 owner = rz_bin_dotnet_get_member_owner(clr, DOTNET_TABLE_FIELD, rid);
+		RzBinClass *klass = owner ? classes[owner - 1] : NULL;
+		RzBinDotnetFieldRow row;
+		if (!klass || !rz_bin_dotnet_read_field(clr, rid, &row)) {
+			continue;
+		}
+		char *name = rz_bin_dotnet_get_string(clr, row.name);
+		if (!name) {
+			continue;
+		}
+		RzBinClassField *field = RZ_NEW0(RzBinClassField);
+		if (!field) {
+			free(name);
+			break;
+		}
+		field->name = name;
+		field->classname = rz_str_dup(klass->name);
+		field->type = rz_bin_dotnet_decode_field_sig(clr, row.signature);
+		field->visibility = row.flags;
+		field->flags = clr_field_flags(row.flags);
+		bool found = false;
+		ut64 rva = ht_uu_find(rvas, rid, &found);
+		field->vaddr = found ? PE_(bin_pe_rva_to_va)(bin, rva) : UT64_MAX;
+		field->paddr = found ? PE_(bin_pe_rva_to_paddr)(bin, rva) : UT64_MAX;
+		if (!rz_list_append(klass->fields, field)) {
+			rz_bin_class_field_free(field);
+			break;
+		}
+	}
+	ht_uu_free(rvas);
+}
+
+/**
+ * \brief Builds the classes of the TypeDef table, with their methods and fields
+ * \param bin The PE object
+ * \return The classes, or NULL when the file has no .NET types
+ */
+RZ_OWN RzPVector /*<RzBinClass *>*/ *PE_(bin_pe_get_clr_classes)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	if (!bin->clr) {
+		return NULL;
+	}
+	const RzBinDotnetObj *clr = bin->clr;
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_TYPE_DEF);
+	if (!count) {
+		return NULL;
+	}
+	RzPVector *classes = rz_pvector_new((RzPVectorFree)rz_bin_class_free);
+	RzBinClass **by_typedef = RZ_NEWS0(RzBinClass *, count);
+	if (!classes || !by_typedef) {
+		rz_pvector_free(classes);
+		free(by_typedef);
+		return NULL;
+	}
+	for (ut32 rid = 1; rid <= count; rid++) {
+		RzBinDotnetTypeDefRow td;
+		if (!rz_bin_dotnet_read_typedef(clr, rid, &td)) {
+			break;
+		}
+		char *name = rz_bin_dotnet_get_typedef_fullname(clr, rid);
+		if (RZ_STR_ISEMPTY(name)) {
+			free(name);
+			continue;
+		}
+		RzBinClass *klass = RZ_NEW0(RzBinClass);
+		if (!klass) {
+			free(name);
+			break;
+		}
+		klass->name = name;
+		klass->super = td.extends ? rz_bin_dotnet_get_typedef_or_ref_name(clr, td.extends) : NULL;
+		klass->visibility = td.flags;
+		klass->visibility_str = clr_type_visibility(td.flags);
+		klass->methods = rz_list_newf((RzListFree)rz_bin_symbol_free);
+		klass->fields = rz_list_newf((RzListFree)rz_bin_class_field_free);
+		if (!klass->methods || !klass->fields || !rz_pvector_push(classes, klass)) {
+			rz_bin_class_free(klass);
+			break;
+		}
+		by_typedef[rid - 1] = klass;
+	}
+	add_class_methods(bin, by_typedef);
+	add_class_fields(bin, by_typedef);
+	free(by_typedef);
+	return classes;
+}
+
+/**
+ * \brief Appends the P/Invoke imports of the ImplMap table
+ * \param bin The PE object
+ * \param out The imports are appended here
+ */
+void PE_(bin_pe_get_clr_imports)(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzPVector /*<RzBinImport *>*/ *out) {
+	rz_return_if_fail(bin && out);
+	if (!bin->clr) {
+		return;
+	}
+	const RzBinDotnetObj *clr = bin->clr;
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_IMPL_MAP);
+	ut32 ordinal = rz_pvector_len(out);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		RzBinDotnetImplMapRow row;
+		if (!rz_bin_dotnet_read_implmap(clr, rid, &row)) {
+			break;
+		}
+		char *name = rz_bin_dotnet_get_string(clr, row.import_name);
+		if (RZ_STR_ISEMPTY(name)) {
+			free(name);
+			continue;
+		}
+		RzBinImport *import = RZ_NEW0(RzBinImport);
+		if (!import) {
+			free(name);
+			break;
+		}
+		ut32 module_name = 0;
+		import->name = name;
+		if (rz_bin_dotnet_read_module_ref(clr, row.import_scope, &module_name)) {
+			import->libname = rz_bin_dotnet_get_string(clr, module_name);
+		}
+		if (!import->libname) {
+			import->libname = rz_str_dup("");
+		}
+		import->bind = "NONE";
+		import->type = "FUNC";
+		import->ordinal = ++ordinal;
+
+		RzBinDotnetTableId table = DOTNET_TABLE_COUNT;
+		ut32 member = 0;
+		if (rz_bin_dotnet_decode_coded_index(DOTNET_CODED_MEMBER_FORWARDED, row.member_forwarded, &table, &member) &&
+			table == DOTNET_TABLE_METHOD_DEF) {
+			ut32 owner = rz_bin_dotnet_get_member_owner(clr, table, member);
+			import->classname = owner ? rz_bin_dotnet_get_typedef_fullname(clr, owner) : NULL;
+		}
+		if (!rz_pvector_push(out, import)) {
+			rz_bin_import_free(import);
+			break;
+		}
+	}
+}
+
+/**
+ * \brief Appends a library name, unless it is already listed
+ *
+ * \param seen Lowercase names of the libraries: Windows file names are case insensitive
+ * \param out The libraries
+ * \param name The name, owned by this function; can be NULL
+ */
+static void add_clr_lib(RZ_NONNULL RzSetS *seen, RZ_NONNULL RzPVector /*<char *>*/ *out, RZ_NULLABLE RZ_OWN char *name) {
+	if (RZ_STR_ISEMPTY(name)) {
+		free(name);
+		return;
+	}
+	char *key = rz_str_dup(name);
+	if (!key) {
+		free(name);
+		return;
+	}
+	rz_str_case(key, false);
+	if (rz_set_s_contains(seen, key) || !rz_pvector_push(out, name)) {
+		free(name);
+	} else {
+		rz_set_s_add(seen, key);
+	}
+	free(key);
+}
+
+/**
+ * \brief Appends the libraries of the ModuleRef (P/Invoke) and AssemblyRef tables
+ * \param bin The PE object
+ * \param out The names are appended here; the ones it already has are skipped
+ */
+void PE_(bin_pe_get_clr_libs)(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzPVector /*<char *>*/ *out) {
+	rz_return_if_fail(bin && out);
+	if (!bin->clr) {
+		return;
+	}
+	const RzBinDotnetObj *clr = bin->clr;
+	RzSetS *seen = rz_set_s_new(HT_STR_DUP);
+	if (!seen) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (out, it) {
+		char *key = rz_str_dup(*it);
+		if (key) {
+			rz_str_case(key, false);
+			rz_set_s_add(seen, key);
+			free(key);
+		}
+	}
+	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_MODULE_REF);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		ut32 name = 0;
+		if (rz_bin_dotnet_read_module_ref(clr, rid, &name)) {
+			add_clr_lib(seen, out, rz_bin_dotnet_get_string(clr, name));
+		}
+	}
+	count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_ASSEMBLY_REF);
+	for (ut32 rid = 1; rid <= count; rid++) {
+		RzBinDotnetAssemblyRefRow row;
+		if (rz_bin_dotnet_read_assembly_ref(clr, rid, &row)) {
+			add_clr_lib(seen, out, rz_bin_dotnet_get_string(clr, row.name));
+		}
+	}
+	rz_set_s_free(seen);
 }
 
 /**
  * \brief Returns the virtual address of the code of a method
  * \param bin The PE object
- * \param methoddef The method
- * \return The address, or UT64_MAX when the header of the method cannot be read
+ * \param method_rid 1-based row of the MethodDef table
+ * \return The address, or UT64_MAX when there is no such method or its header cannot be read
  */
-ut64 PE_(bin_pe_get_clr_methoddef_offset)(RZ_NONNULL const PeObj *bin, RZ_NULLABLE const Pe_image_metadata_methoddef *methoddef) {
+ut64 PE_(bin_pe_get_clr_methoddef_offset)(RZ_NONNULL const PeObj *bin, ut32 method_rid) {
 	rz_return_val_if_fail(bin, UT64_MAX);
-	if (!bin->clr || !methoddef || !methoddef->has_header) {
+	const PeClrMethod *method = clr_method(bin, method_rid);
+	return method ? method->vaddr : UT64_MAX;
+}
+
+/**
+ * \brief Returns the virtual address of the characters of a user string
+ * \param bin The PE object
+ * \param us_offset Offset of the string in the \#US heap
+ * \return The address, or UT64_MAX when there is no such string
+ */
+ut64 PE_(bin_pe_get_clr_us_offset)(RZ_NONNULL const PeObj *bin, ut32 us_offset) {
+	rz_return_val_if_fail(bin, UT64_MAX);
+	ut64 data_off = 0;
+	ut32 length = 0;
+	if (!bin->clr || !bin->clr->us_stream || !rz_bin_dotnet_get_us_blob(bin->clr, us_offset, &data_off, &length)) {
 		return UT64_MAX;
 	}
-	return methoddef->vaddr;
+	return PE_(bin_pe_get_image_base)(bin) + bin->clr->header.metadata_rva + bin->clr->us_stream->offset + data_off;
+}
+
+/**
+ * \brief Returns the managed entry point of the .NET metadata
+ * \return The entry point, or NULL when there is none or it is native
+ */
+RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_clr_entrypoint)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	return bin->clr_entrypoint;
 }
 
 /**
@@ -420,7 +856,7 @@ RZ_BORROW const RzVector /*<PeClrResource>*/ *PE_(bin_pe_get_clr_resources)(RZ_N
 }
 
 /**
- * \brief Returns the strings of the \#US heap
+ * \brief Returns the strings of the \#US heap and the string constants
  * \return The strings, or NULL when there are none
  */
 RZ_BORROW const RzVector /*<PeClrString>*/ *PE_(bin_pe_get_clr_user_strings)(RZ_NONNULL const PeObj *bin) {
