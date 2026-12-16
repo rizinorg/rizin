@@ -141,6 +141,54 @@ static RzBinInfo *info(RzBinFile *bf) {
 	return ret;
 }
 
+static RzStructuredData *te_structure(RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
+
+	struct rz_bin_te_obj_t *bin = (struct rz_bin_te_obj_t *)bf->o->bin_obj;
+	if (!bin->header) {
+		return NULL;
+	}
+
+	RzStructuredData *info = rz_structured_data_new_map();
+	if (!info) {
+		return NULL;
+	}
+
+	RzStructuredData *te = rz_structured_data_map_add_map(info, "te");
+	if (!te) {
+		rz_structured_data_free(info);
+		return NULL;
+	}
+
+	const TE_image_file_header *hdr = bin->header;
+	rz_structured_data_map_add_unsigned(te, "Signature", hdr->Signature, true);
+	rz_structured_data_map_add_unsigned(te, "Machine", hdr->Machine, true);
+	rz_structured_data_map_add_unsigned(te, "NumberOfSections", hdr->NumberOfSections, false);
+	rz_structured_data_map_add_unsigned(te, "Subsystem", hdr->Subsystem, true);
+	rz_structured_data_map_add_unsigned(te, "StrippedSize", hdr->StrippedSize, true);
+	rz_structured_data_map_add_unsigned(te, "AddressOfEntryPoint", hdr->AddressOfEntryPoint, true);
+	rz_structured_data_map_add_unsigned(te, "BaseOfCode", hdr->BaseOfCode, true);
+	rz_structured_data_map_add_unsigned(te, "ImageBase", hdr->ImageBase, true);
+
+	for (size_t i = 0; i < TE_IMAGE_DIRECTORY_ENTRIES; i++) {
+		if (hdr->DataDirectory[i].Size == 0 && hdr->DataDirectory[i].VirtualAddress == 0) {
+			continue;
+		}
+		const char *name = (i == TE_IMAGE_DIRECTORY_ENTRY_BASERELOC)
+			? "IMAGE_DIRECTORY_ENTRY_BASERELOC"
+			: "IMAGE_DIRECTORY_ENTRY_DEBUG";
+		RzStructuredData *dir = rz_structured_data_map_add_map(te, name);
+		if (!dir) {
+			rz_structured_data_free(info);
+			return NULL;
+		}
+		rz_structured_data_map_add_unsigned(dir, "VirtualAddress", hdr->DataDirectory[i].VirtualAddress, true);
+		rz_structured_data_map_add_unsigned(dir, "Size", hdr->DataDirectory[i].Size, false);
+	}
+
+	return info;
+}
+
 static bool check_buffer(RzBuffer *b) {
 	ut8 buf[2];
 	if (rz_buf_read_at(b, 0, buf, 2) == 2) {
@@ -164,6 +212,7 @@ RzBinPlugin rz_bin_plugin_te = {
 	.maps = &rz_bin_maps_of_file_sections,
 	.sections = &sections,
 	.info = &info,
+	.bin_structure = &te_structure,
 };
 
 #ifndef RZ_PLUGIN_INCORE
