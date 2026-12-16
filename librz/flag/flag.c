@@ -627,7 +627,7 @@ static bool flag_space_is_in_list(RzList /*<RzSpace *>*/ *spaces, RzFlagItem *it
  * \brief      Returns the last flag item close or at the specified offset within the given spaces.
  *
  * \param      f        RzFlag object to use
- * \param[in]  closest  When true returns the first flag found at the closest offset
+ * \param[in]  closest  When true returns the preferred flag found at the closest offset
  * \param[in]  off      Offset of the flag to search
  * \param[in]  ...      Spaces to search into (must contain a NULL value).
  *
@@ -655,29 +655,7 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 	RzFlagItem *nice = NULL;
 	RzListIter *iter;
 	const RzFlagsAtOffset *flags_at = rz_flag_get_nearest_list(f, off, -1);
-	if (!flags_at) {
-		return NULL;
-	}
-	if (flags_at->off == off) {
-		RzFlagItem *item;
-		rz_list_foreach (flags_at->flags, iter, item) {
-			if (!flag_space_is_in_list(spaces, item)) {
-				continue;
-			}
-			if (nice) {
-				if (isFunctionFlag(nice->name)) {
-					nice = item;
-				}
-			} else {
-				nice = item;
-			}
-		}
-		if (nice) {
-			return evalFlag(f, nice);
-		}
-	}
-
-	if (!closest) {
+	if (!flags_at || (!closest && flags_at->off != off)) {
 		rz_list_free(spaces);
 		return NULL;
 	}
@@ -687,13 +665,11 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 			if (!flag_space_is_in_list(spaces, item)) {
 				continue;
 			}
-			if (item->offset == off) {
-				return evalFlag(f, item);
+			if (!nice || isFunctionFlag(nice->name)) {
+				nice = item;
 			}
-			nice = item;
-			break;
 		}
-		if (!nice && flags_at->off) {
+		if (!nice && closest && flags_at->off) {
 			flags_at = rz_flag_get_nearest_list(f, flags_at->off - 1, -1);
 		} else {
 			flags_at = NULL;
