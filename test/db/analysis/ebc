@@ -1,0 +1,101 @@
+NAME=ebc truncated NOT immediate does not OOB read
+FILE=hex://8a00
+CMDS=<<EOF
+e asm.arch=ebc
+b 2
+ao~size
+ao~type
+EOF
+EXPECT=<<EOF
+size: -1
+type: ill
+EOF
+RUN
+
+NAME=ebc 2-byte register JMP does not OOB read or consume trailing bytes
+FILE=hex://0101
+CMDS=<<EOF
+e asm.arch=ebc
+b 2
+ao~size,type,jump,fail
+EOF
+EXPECT=<<EOF
+size: 2
+type: ujmp
+fail: 0x00000002
+EOF
+RUN
+
+NAME=ebc 2-byte register JMP ignores trailing bytes when len >= 6
+FILE=hex://010111223344
+CMDS=<<EOF
+e asm.arch=ebc
+b 6
+ao~size,type,jump,fail
+EOF
+EXPECT=<<EOF
+size: 2
+type: ujmp
+fail: 0x00000002
+EOF
+RUN
+
+NAME=ebc 6-byte relative JMP32 decodes target and fallthrough
+FILE=hex://81908a020000
+CMDS=<<EOF
+e asm.arch=ebc
+b 6
+ao~size,type,jump,fail
+EOF
+EXPECT=<<EOF
+size: 6
+type: cjmp
+jump: 0x00000290
+fail: 0x00000006
+EOF
+RUN
+
+NAME=ebc 6-byte relative CALL32 decodes target and fallthrough
+FILE=hex://83109a5dffff
+CMDS=<<EOF
+e asm.arch=ebc
+b 6
+ao~size,type,jump,fail
+EOF
+EXPECT=<<EOF
+size: 6
+type: call
+jump: 0xffffffffffff5da0
+fail: 0x00000006
+EOF
+RUN
+
+NAME=ebc JMP8 unconditional and conditional jumps
+FILE=hex://0203
+CMDS=<<EOF
+e asm.arch=ebc
+b 2
+ao~size,type,jump,fail
+EOF
+EXPECT=<<EOF
+size: 2
+type: jmp
+jump: 0x00000008
+fail: 0x00000002
+EOF
+RUN
+
+NAME=ebc JMP8 conditional negative offset
+FILE=hex://82df
+CMDS=<<EOF
+e asm.arch=ebc
+b 2
+ao~size,type,jump,fail
+EOF
+EXPECT=<<EOF
+size: 2
+type: cjmp
+jump: 0xffffffffffffffc0
+fail: 0x00000002
+EOF
+RUN
