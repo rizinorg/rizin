@@ -583,6 +583,10 @@ bool pic_highend_disasm_op(PicHighendOp *op, ut64 addr, const ut8 *buff, ut64 le
 		rz_strf(op->operands, "%d", op->s);
 		break;
 	case FK_T: {
+		if (op->f >= RZ_ARRAY_SIZE(fsr)) {
+			op->code = PIC_HIGHEND_OPCODE_INVALID;
+			return false;
+		}
 		rz_strf(op->operands, "%s, %d", fsr[op->f], op->k);
 		break;
 	}
