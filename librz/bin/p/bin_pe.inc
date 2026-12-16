@@ -45,7 +45,10 @@ static RzBinAddr *pe_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
 	if (bf && bf->o && bf->o->bin_obj) {
 		switch (type) {
 		case RZ_BIN_SPECIAL_SYMBOL_MAIN:
-			peaddr = PE_(bin_pe_get_main_vaddr)(bf->o->bin_obj);
+			peaddr = PE_(bin_pe_get_clr_entrypoint)(bf->o->bin_obj);
+			if (!peaddr) {
+				peaddr = PE_(bin_pe_get_main_vaddr)(bf->o->bin_obj);
+			}
 			break;
 		default:
 			break;
@@ -115,6 +118,15 @@ static RzPVector /*<RzBinAddr *>*/ *pe_entries(RzBinFile *bf) {
 	}
 	// get TLS callback addresses
 	add_tls_callbacks(bf, ret);
+
+	// the managed entry point of a .NET file
+	const struct pe_addr_t *clr_entry = PE_(bin_pe_get_clr_entrypoint)(bf->o->bin_obj);
+	if (clr_entry && clr_entry->vaddr && clr_entry->vaddr != entry->vaddr && (ptr = RZ_NEW0(RzBinAddr))) {
+		ptr->paddr = clr_entry->paddr;
+		ptr->vaddr = clr_entry->vaddr;
+		ptr->type = RZ_BIN_ENTRY_TYPE_MAIN;
+		rz_pvector_push(ret, ptr);
+	}
 
 	return ret;
 }
@@ -405,6 +417,7 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 	}
 
 	if (!(imports = PE_(bin_pe_get_imports)(bin))) {
+		PE_(bin_pe_get_clr_imports)(bin, ret);
 		return ret;
 	}
 	for (size_t i = 0; !imports[i].last; i++) {
@@ -422,6 +435,7 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 		// ptr->hint = imports[i].hint;
 		rz_pvector_push(ret, ptr);
 	}
+	PE_(bin_pe_get_clr_imports)(bin, ret);
 	return ret;
 }
 
@@ -556,8 +570,9 @@ static RzPVector /*<RzBinReloc *>*/ *pe_relocs(RzBinFile *bf) {
 }
 
 static RzPVector /*<char *>*/ *pe_libs(RzBinFile *bf) {
-	const RzPVector *libs = PE_(bin_pe_get_libs)(bf->o->bin_obj);
-	if (!libs) {
+	const PeObj *bin = bf->o->bin_obj;
+	const RzPVector *libs = PE_(bin_pe_get_libs)(bin);
+	if (!libs && !bin->clr) {
 		return NULL;
 	}
 	RzPVector *ret = rz_pvector_new(free);
@@ -565,13 +580,16 @@ static RzPVector /*<char *>*/ *pe_libs(RzBinFile *bf) {
 		return NULL;
 	}
 	void **it;
-	rz_pvector_foreach (libs, it) {
-		char *name = rz_str_dup(*it);
-		if (!name || !rz_pvector_push(ret, name)) {
-			free(name);
-			break;
+	if (libs) {
+		rz_pvector_foreach (libs, it) {
+			char *name = rz_str_dup(*it);
+			if (!name || !rz_pvector_push(ret, name)) {
+				free(name);
+				break;
+			}
 		}
 	}
+	PE_(bin_pe_get_clr_libs)(bin, ret);
 	return ret;
 }
 
@@ -680,7 +698,8 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	ret->compiler = PE_(bin_pe_get_compiler)(bf->o->bin_obj);
 
 	const RzPVector *libs = PE_(bin_pe_get_libs)(bf->o->bin_obj);
-	if (libs && rz_pvector_find((RzPVector *)libs, "mscoree.dll", compare_strings, NULL)) {
+	if ((bin->clr && bin->clr->has_metadata) ||
+		(libs && rz_pvector_find((RzPVector *)libs, "mscoree.dll", compare_strings, NULL))) {
 		ret->lang = "cil";
 	}
 	if (libs && rz_pvector_find((RzPVector *)libs, "msvbvm60.dll", compare_strings, NULL)) {
@@ -771,25 +790,118 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
 }
 
 /**
- * Currently only used by CIL plugin to resolve `call` and `jmp` targets
- * \returns offset on success, UT64_MAX on fail
+ * \brief Returns the address of an item of the .NET metadata, used to disassemble CIL
+ *
+ * \param bf The binary file
+ * \param type 'd' for the code of a MethodDef, 's' for a string of the \#US heap
+ * \param idx Row of the method, or offset of the string in the heap
+ * \return The address, or UT64_MAX when there is no such item
  */
 static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
-	const struct PE_(obj_t) * bin;
-	Pe_image_clr *clr;
-
-	if (!bf || !bf->o ||
-		!(bin = bf->o->bin_obj) ||
-		!(clr = bin->clr)) {
+	rz_return_val_if_fail(bf && bf->o, UT64_MAX);
+	const PeObj *bin = bf->o->bin_obj;
+	if (!bin || !bin->clr || idx <= 0 || (ut32)idx > DOTNET_TOKEN_RID_MASK) {
 		return UT64_MAX;
 	}
-
-	if (type == 'd') { // MethodDef index
-		Pe_image_metadata_methoddef *methoddef = rz_pvector_at(clr->methoddefs, idx - 1);
-		return PE_(bin_pe_get_clr_methoddef_offset)(bin, methoddef);
+	ut64 vaddr = UT64_MAX;
+	if (type == 'd') {
+		vaddr = PE_(bin_pe_get_clr_methoddef_offset)(bin, idx);
+	} else if (type == 's') {
+		vaddr = PE_(bin_pe_get_clr_us_offset)(bin, idx);
 	}
+	return vaddr == UT64_MAX ? UT64_MAX : rz_bin_object_addr_with_base(bf->o, vaddr);
+}
 
-	return UT64_MAX;
+/**
+ * \brief Returns the name of an item of the .NET metadata, used to disassemble CIL
+ *
+ * \param bf The binary file
+ * \param type 'c' TypeDef, 't' TypeRef, 'T' TypeSpec, 'd' MethodDef, 'M' MethodSpec,
+ *             'm' MemberRef, 'f' Field or 's' string of the \#US heap
+ * \param idx Row of the table, or offset of the string in the heap
+ * \return The name, or the quoted string; NULL when there is no such item
+ */
+static RZ_OWN char *pe_get_name(RzBinFile *bf, int type, int idx) {
+	rz_return_val_if_fail(bf && bf->o, NULL);
+	const PeObj *bin = bf->o->bin_obj;
+	if (!bin || !bin->clr || idx <= 0 || (ut32)idx > DOTNET_TOKEN_RID_MASK) {
+		return NULL;
+	}
+	ut32 table = 0;
+	switch (type) {
+	case 'c':
+		table = DOTNET_TABLE_TYPE_DEF;
+		break;
+	case 'd':
+		table = DOTNET_TABLE_METHOD_DEF;
+		break;
+	case 'm':
+		table = DOTNET_TABLE_MEMBER_REF;
+		break;
+	case 'f':
+		table = DOTNET_TABLE_FIELD;
+		break;
+	case 't':
+		table = DOTNET_TABLE_TYPE_REF;
+		break;
+	case 'T':
+		table = DOTNET_TABLE_TYPE_SPEC;
+		break;
+	case 'M':
+		table = DOTNET_TABLE_METHOD_SPEC;
+		break;
+	case 's':
+		table = DOTNET_TOKEN_USER_STRING;
+		break;
+	default:
+		return NULL;
+	}
+	return rz_bin_dotnet_resolve_token(bin->clr, DOTNET_TOKEN_MAKE(table, idx));
+}
+
+static RzPVector /*<RzBinClass *>*/ *pe_classes(RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
+	return PE_(bin_pe_get_clr_classes)(bf->o->bin_obj);
+}
+
+/**
+ * \brief Appends exception handlers to the try/catch of a file
+ *
+ * \param exceptions The handlers, with RVAs; can be NULL
+ * \param base Base address of the file
+ * \param out The try/catch entries are appended here
+ */
+static void add_trycatch(RZ_NULLABLE const RzVector /*<PeException>*/ *exceptions, ut64 base,
+	RZ_NONNULL RzPVector /*<RzBinTrycatch *>*/ *out) {
+	if (!exceptions) {
+		return;
+	}
+	const PeException *e;
+	rz_vector_foreach (exceptions, e) {
+		RzBinTrycatch *tc = rz_bin_trycatch_new(e->source + base, e->from + base, e->to + base, e->handler + base, e->has_filter ? e->filter + base : 0);
+		if (!tc || !rz_pvector_push(out, tc)) {
+			rz_bin_trycatch_free(tc);
+			break;
+		}
+	}
+}
+
+/**
+ * \brief Returns the handlers of the x64 exception data and of the .NET methods
+ */
+static RzPVector /*<RzBinTrycatch *>*/ *pe_trycatch(RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
+	const PeObj *bin = bf->o->bin_obj;
+	if (!bin->exceptions && !bin->clr_exceptions) {
+		return NULL;
+	}
+	RzPVector *tc_vec = rz_pvector_new((RzPVectorFree)rz_bin_trycatch_free);
+	if (!tc_vec) {
+		return NULL;
+	}
+	add_trycatch(bin->exceptions, bf->o->opts.baseaddr, tc_vec);
+	add_trycatch(bin->clr_exceptions, bf->o->opts.baseaddr, tc_vec);
+	return tc_vec;
 }
 
 /**

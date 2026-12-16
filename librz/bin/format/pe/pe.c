@@ -100,7 +100,7 @@ void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	free(bin->export_directory);
 	free(bin->resource_directory);
 	PE_(free_security_directory)(bin->security_directory);
-	bin_pe_dotnet_destroy_clr(bin->clr);
+	rz_bin_dotnet_free(bin->clr);
 	free(bin->tls_directory);
 	free(bin->sections);
 	free(bin->authentihash);
@@ -118,6 +118,9 @@ void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	free(bin->debug_info);
 	rz_vector_free(bin->clr_resources);
 	rz_vector_free(bin->clr_strings);
+	rz_vector_free(bin->clr_methods);
+	rz_vector_free(bin->clr_exceptions);
+	free(bin->clr_entrypoint);
 	rz_vector_free(bin->exceptions);
 	sdb_free(bin->kv);
 	free(bin);
