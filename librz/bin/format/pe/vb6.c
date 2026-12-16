@@ -22,6 +22,8 @@
 #define VB6_UUID_SIZE       16
 /// Bytes read for an identifier, its terminator included.
 #define VB6_NAME_SIZE 256
+/// Classes, forms and UserControls have a COM interface, standard modules do not.
+#define VB6_OBJECT_HAS_INTERFACE (1 << 1)
 
 /// VBHeader up to the project name offset
 typedef struct {
@@ -448,6 +450,11 @@ static bool read_methods(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 		proc.paddr = vb6_paddr(pe, proc.vaddr, proc.size);
 		if (proc.paddr == UT64_MAX) {
 			continue;
+		}
+		// Only objects with a COM interface have methods. Standard modules
+		// contribute free procedures to the symbol table.
+		if (object->type & VB6_OBJECT_HAS_INTERFACE) {
+			proc.class_va = object_va;
 		}
 		proc.constants = pool == UT64_MAX ? 0 : info->constants;
 		proc.pool = pool;

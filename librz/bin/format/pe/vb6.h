@@ -15,6 +15,7 @@
 
 typedef struct {
 	ut32 vaddr; ///< First byte of the P-code
+	ut32 class_va; ///< Public object descriptor of a class or form, 0 for a standard module
 	ut16 size; ///< P-code bytes up to the ProcDscInfo
 	ut16 constants; ///< Entries in the constant pool
 	ut64 paddr;
