@@ -387,32 +387,14 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 		rz_structured_data_map_add_unsigned(image, "Size", bin->nt_headers->optional_header.DataDirectory[i].Size, false);
 	}
 
-	return info;
-}
-
-/**
- * \brief Returns the try/catch blocks of the x64 exception data, decoded at load
- */
-static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
-	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
-	const struct PE_(obj_t) *bin = bf->o->bin_obj;
-	if (!bin->exceptions) {
-		return NULL;
-	}
-	RzPVector *tc_vec = rz_pvector_new((RzPVectorFree)rz_bin_trycatch_free);
-	if (!tc_vec) {
-		return NULL;
-	}
-	const ut64 base = bf->o->opts.baseaddr;
-	const PeException *e;
-	rz_vector_foreach (bin->exceptions, e) {
-		RzBinTrycatch *tc = rz_bin_trycatch_new(e->source + base, e->from + base, e->to + base, e->handler + base, e->has_filter ? e->filter + base : 0);
-		if (!tc || !rz_pvector_push(tc_vec, tc)) {
-			rz_bin_trycatch_free(tc);
-			break;
+	if (bin->clr) {
+		RzStructuredData *clr = rz_bin_dotnet_to_structure(bin->clr);
+		if (clr) {
+			rz_structured_data_map_add(pe64, "CLR", clr);
 		}
 	}
-	return tc_vec;
+
+	return info;
 }
 
 RzBinPlugin rz_bin_plugin_pe64 = {
@@ -437,8 +419,10 @@ RzBinPlugin rz_bin_plugin_pe64 = {
 	.libs = &pe_libs,
 	.relocs = &pe_relocs,
 	.get_offset = &pe_get_offset,
+	.get_name = &pe_get_name,
 	.get_vaddr = &pe_get_vaddr,
-	.trycatch = &pe64_trycatch,
+	.trycatch = &pe_trycatch,
+	.classes = &pe_classes,
 	.hashes = &pe_compute_hashes,
 	.resources = &pe_resources,
 	.strings = &pe_strings,

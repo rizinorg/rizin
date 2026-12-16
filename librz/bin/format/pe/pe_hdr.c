@@ -118,6 +118,31 @@ RZ_IPI bool PE_(read_nt_headers)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT u
 	return true;
 }
 
+/**
+ * \brief Clears the data directories that the file does not have
+ * \param headers The NT headers
+ *
+ * The 16 entries are always read, so the ones after the table are whatever follows it in the
+ * file, often the section headers. An entry is in the table when one of these covers it:
+ * - NumberOfRvaAndSizes: "The number of data-directory entries in the remainder of the
+ *   optional header. Each describes a location and size." (PE format documentation of
+ *   Microsoft). Tiny files have their directories here, with a SizeOfOptionalHeader of 0.
+ * - SizeOfOptionalHeader: the section headers start after it, so the entry is not one of
+ *   them. The .NET loader reads the CLR directory even when NumberOfRvaAndSizes does not
+ *   count it, which is used to hide that a file is a .NET one (bins/pe/tinynet.exe).
+ */
+static void clear_missing_data_directories(RZ_NONNULL RZ_INOUT PE_(image_nt_headers) * headers) {
+	PE_(image_optional_header) *optional_header = &headers->optional_header;
+	// the directories are the last field of the optional header
+	const size_t table_offset = sizeof(*optional_header) - sizeof(optional_header->DataDirectory);
+	const size_t header_size = headers->file_header.SizeOfOptionalHeader;
+	const size_t fitting = header_size > table_offset ? (header_size - table_offset) / sizeof(PE_(image_data_directory)) : 0;
+	for (size_t i = RZ_MAX(fitting, optional_header->NumberOfRvaAndSizes); i < PE_IMAGE_DIRECTORY_ENTRIES; i++) {
+		optional_header->DataDirectory[i].VirtualAddress = 0;
+		optional_header->DataDirectory[i].Size = 0;
+	}
+}
+
 RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	if (!(bin->dos_header = malloc(sizeof(PE_(image_dos_header))))) {
 		rz_sys_perror("malloc (dos header)");
@@ -147,21 +172,7 @@ RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzB
 		RZ_LOG_INFO("read (nt header)\n");
 		return false;
 	}
-	// The table of the data directories has NumberOfRvaAndSizes entries. From the PE format
-	// documentation of Microsoft:
-	// - NumberOfRvaAndSizes: "The number of data-directory entries in the remainder of the
-	//   optional header. Each describes a location and size."
-	// - Optional Header Data Directories: "Note that the number of directories is not fixed.
-	//   Before looking for a specific directory, check the NumberOfRvaAndSizes field in the
-	//   optional header."
-	// The 16 entries are always read, so the ones after the table are whatever follows it
-	// in the file, often the section headers: they are cleared, as the file does not have
-	// those directories.
-	PE_(image_optional_header) *optional_header = &bin->nt_headers->optional_header;
-	for (ut32 i = optional_header->NumberOfRvaAndSizes; i < PE_IMAGE_DIRECTORY_ENTRIES; i++) {
-		optional_header->DataDirectory[i].VirtualAddress = 0;
-		optional_header->DataDirectory[i].Size = 0;
-	}
+	clear_missing_data_directories(bin->nt_headers);
 	sdb_set(bin->kv, "pe_magic.cparse", "enum pe_magic { IMAGE_NT_OPTIONAL_HDR32_MAGIC=0x10b, IMAGE_NT_OPTIONAL_HDR64_MAGIC=0x20b, IMAGE_ROM_OPTIONAL_HDR_MAGIC=0x107 };");
 	sdb_set(bin->kv, "pe_subsystem.cparse", "enum pe_subsystem { IMAGE_SUBSYSTEM_UNKNOWN=0, IMAGE_SUBSYSTEM_NATIVE=1, IMAGE_SUBSYSTEM_WINDOWS_GUI=2, "
 						" IMAGE_SUBSYSTEM_WINDOWS_CUI=3, IMAGE_SUBSYSTEM_OS2_CUI=5, IMAGE_SUBSYSTEM_POSIX_CUI=7, IMAGE_SUBSYSTEM_WINDOWS_CE_GUI=9, "

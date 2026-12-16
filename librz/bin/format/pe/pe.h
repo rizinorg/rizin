@@ -8,7 +8,7 @@
 #include <rz_vector.h>
 
 #include "pe_specs.h"
-#include "dotnet.h"
+#include "../dotnet/dotnet.h"
 
 #ifndef PE_H
 #define PE_H
@@ -168,7 +168,18 @@ typedef struct {
 } PeClrString;
 
 /**
- * \brief A scope of the __C_specific_handler of the x64 exception data; the addresses are RVAs
+ * \brief The code of a method of the .NET metadata
+ */
+typedef struct {
+	ut64 vaddr; ///< virtual address of the code, after the method header
+	ut64 paddr; ///< physical address of the code, after the method header
+	ut32 size; ///< size of the code
+	bool valid; ///< false when the method header cannot be read
+} PeClrMethod;
+
+/**
+ * \brief A scope of the __C_specific_handler of the x64 exception data or a clause of a .NET
+ *        method; the addresses are RVAs
  */
 typedef struct {
 	ut64 source; ///< start of the function
@@ -208,7 +219,7 @@ struct PE_(obj_t) {
 	Pe_image_resource_directory *resource_directory;
 	Pe_image_security_directory *security_directory;
 
-	Pe_image_clr *clr; // dotnet information
+	RzBinDotnetObj *clr; ///< .NET metadata, NULL when the file has none
 
 	/* store the section information for future use */
 	struct pe_section_t *sections;
@@ -250,6 +261,9 @@ struct PE_(obj_t) {
 	bool has_canary; ///< the load config has a security cookie
 	RzVector /*<PeClrResource>*/ *clr_resources;
 	RzVector /*<PeClrString>*/ *clr_strings;
+	RzVector /*<PeClrMethod>*/ *clr_methods; ///< indexed by MethodDef RID - 1
+	RzVector /*<PeException>*/ *clr_exceptions; ///< exception handlers of the .NET methods
+	struct pe_addr_t *clr_entrypoint; ///< NULL when there is no managed one
 	RzVector /*<PeException>*/ *exceptions; ///< x64 exception data, only for PE32+
 	ut64 go_pclntab_paddr; ///< 0 when the file has no Go pclntab
 	ut64 go_pclntab_vaddr;
@@ -264,7 +278,12 @@ RZ_IPI void PE_(bin_pe_init_clr_data)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(bin_pe_get_clr_symbols)(RZ_NONNULL const PeObj *bin);
 RZ_BORROW const RzVector /*<PeClrResource>*/ *PE_(bin_pe_get_clr_resources)(RZ_NONNULL const PeObj *bin);
 RZ_BORROW const RzVector /*<PeClrString>*/ *PE_(bin_pe_get_clr_user_strings)(RZ_NONNULL const PeObj *bin);
-ut64 PE_(bin_pe_get_clr_methoddef_offset)(RZ_NONNULL const PeObj *bin, RZ_NULLABLE const Pe_image_metadata_methoddef *methoddef);
+RZ_OWN RzPVector /*<RzBinClass *>*/ *PE_(bin_pe_get_clr_classes)(RZ_NONNULL const PeObj *bin);
+void PE_(bin_pe_get_clr_imports)(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzPVector /*<RzBinImport *>*/ *out);
+void PE_(bin_pe_get_clr_libs)(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzPVector /*<char *>*/ *out);
+ut64 PE_(bin_pe_get_clr_methoddef_offset)(RZ_NONNULL const PeObj *bin, ut32 method_rid);
+ut64 PE_(bin_pe_get_clr_us_offset)(RZ_NONNULL const PeObj *bin, ut32 us_offset);
+RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_clr_entrypoint)(RZ_NONNULL const PeObj *bin);
 
 // pe_debug.c
 RZ_IPI void PE_(bin_pe_init_debug_data)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
