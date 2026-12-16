@@ -867,6 +867,213 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+#define NORET_IMG_BASE       0x1000
+#define NORET_IMG_SIZE       0x400
+#define NORET_NOP_BYTE       0x90
+#define NORET_RET_BYTE       0xc3
+#define NORET_JMP_REL32_OP   0xe9
+#define NORET_CALL_REL32_OP  0xe8
+#define NORET_REL32_INSN_SZ  5
+#define NORET_JE_REL32_SZ    6
+#define NORET_JMP_IND_SZ     6
+#define NORET_CHAIN_LEN      20
+#define NORET_CHAIN_STRIDE   0x10
+#define NORET_CHAIN_BASE_OFF 0x200
+
+static void write_rel32_insn(ut8 *img, size_t off, ut8 opcode, ut64 target) {
+	img[off] = opcode;
+	ut64 next_ip = NORET_IMG_BASE + off + NORET_REL32_INSN_SZ;
+	rz_write_at_le32(img, (ut32)(st32)(target - next_ip), off + 1);
+}
+
+static void write_je_rel32(ut8 *img, size_t off, ut64 target) {
+	img[off] = 0x0f;
+	img[off + 1] = 0x84;
+	ut64 next_ip = NORET_IMG_BASE + off + NORET_JE_REL32_SZ;
+	rz_write_at_le32(img, (ut32)(st32)(target - next_ip), off + 2);
+}
+
+bool test_noreturn_recurse_cycles_and_wrappers(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x400", RZ_PERM_RWX, NORET_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x400");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, NORET_IMG_BASE, NORET_IMG_SIZE);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+	rz_analysis_set_recursive_noreturn(core->analysis, true);
+
+	ut8 img[NORET_IMG_SIZE];
+	memset(img, NORET_NOP_BYTE, sizeof(img));
+
+	// 0x1000 <-> 0x1010: 2-node mutual jump cycle
+	write_rel32_insn(img, 0x00, NORET_JMP_REL32_OP, NORET_IMG_BASE + 0x10);
+	write_rel32_insn(img, 0x10, NORET_JMP_REL32_OP, NORET_IMG_BASE + 0x00);
+
+	// 0x1020: returning helper (ret)
+	img[0x20] = NORET_RET_BYTE;
+
+	// 0x1030: known noreturn target (int3)
+	img[0x30] = 0xcc;
+	rz_analysis_noreturn_add(core->analysis, NULL, NORET_IMG_BASE + 0x30);
+
+	// 0x1040: multi-instruction wrapper calling helper then noreturn
+	// push rbp; mov rbp, rsp; call 0x1020; mov edi, 1; call 0x1030
+	const ut8 wrap_prolog[] = { 0x55, 0x48, 0x89, 0xe5 };
+	memcpy(img + 0x40, wrap_prolog, sizeof(wrap_prolog));
+	write_rel32_insn(img, 0x44, NORET_CALL_REL32_OP, NORET_IMG_BASE + 0x20);
+	const ut8 mov_edi_1[] = { 0xbf, 0x01, 0x00, 0x00, 0x00 };
+	memcpy(img + 0x49, mov_edi_1, sizeof(mov_edi_1));
+	write_rel32_insn(img, 0x4e, NORET_CALL_REL32_OP, NORET_IMG_BASE + 0x30);
+
+	// 0x1060: CET thunk: endbr64; jmp 0x1030
+	const ut8 endbr64[] = { 0xf3, 0x0f, 0x1e, 0xfa };
+	memcpy(img + 0x60, endbr64, sizeof(endbr64));
+	write_rel32_insn(img, 0x64, NORET_JMP_REL32_OP, NORET_IMG_BASE + 0x30);
+
+	// 0x1070: indirect jump thunk: jmp qword ptr [rip + delta -> 0x1030]
+	img[0x70] = 0xff;
+	img[0x71] = 0x25;
+	rz_write_at_le32(img, (ut32)(st32)((NORET_IMG_BASE + 0x30) - (NORET_IMG_BASE + 0x70 + NORET_JMP_IND_SZ)), 0x72);
+
+	// 0x1080: conditional branch before noreturn -> must NOT be inferred noreturn
+	img[0x80] = 0x85;
+	img[0x81] = 0xff; // test edi, edi
+	write_je_rel32(img, 0x82, NORET_IMG_BASE + 0x30);
+	img[0x88] = NORET_RET_BYTE;
+
+	// 0x1200..: depth-exceeding jmp chain ending at noreturn target
+	for (ut32 i = 0; i < NORET_CHAIN_LEN; i++) {
+		size_t off = NORET_CHAIN_BASE_OFF + (size_t)i * NORET_CHAIN_STRIDE;
+		ut64 target = (i + 1 == NORET_CHAIN_LEN)
+			? (NORET_IMG_BASE + 0x30)
+			: (NORET_IMG_BASE + NORET_CHAIN_BASE_OFF + (ut64)(i + 1) * NORET_CHAIN_STRIDE);
+		write_rel32_insn(img, off, NORET_JMP_REL32_OP, target);
+	}
+
+	mu_assert_true(rz_io_write_at(core->io, NORET_IMG_BASE, img, sizeof(img)), "write image");
+
+	mu_assert_false(rz_analysis_noreturn_at(core->analysis, NORET_IMG_BASE + 0x00),
+		"2-node cycle must terminate and return false");
+	mu_assert_true(rz_analysis_noreturn_at(core->analysis, NORET_IMG_BASE + 0x40),
+		"multi-insn wrapper calling returning helper then noreturn must return true");
+	mu_assert_true(rz_analysis_noreturn_at(core->analysis, NORET_IMG_BASE + 0x60),
+		"endbr64 + jmp noreturn thunk must return true");
+	mu_assert_true(rz_analysis_noreturn_at(core->analysis, NORET_IMG_BASE + 0x70),
+		"indirect jmp to noreturn slot must return true");
+	mu_assert_false(rz_analysis_noreturn_at(core->analysis, NORET_IMG_BASE + 0x80),
+		"branching function must not be inferred noreturn");
+	mu_assert_false(rz_analysis_noreturn_at(core->analysis, NORET_IMG_BASE + NORET_CHAIN_BASE_OFF),
+		"chain exceeding max depth must terminate and return false");
+	mu_assert_false(rz_analysis_noreturn_at(core->analysis, 0x99990000),
+		"unmapped address must return false");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_noreturn_cfg_tailcall_propagation(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x400", RZ_PERM_RWX, NORET_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x400");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, NORET_IMG_BASE, NORET_IMG_SIZE);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	ut8 img[NORET_IMG_SIZE];
+	memset(img, NORET_NOP_BYTE, sizeof(img));
+
+	// 0x1000: base noreturn sink (infinite loop: jmp 0x1000)
+	img[0x00] = 0xeb;
+	img[0x01] = 0xfe;
+
+	// 0x1020: tail-call wrapper: mov edi, 1; jmp 0x1000
+	const ut8 mov_edi_1[] = { 0xbf, 0x01, 0x00, 0x00, 0x00 };
+	memcpy(img + 0x20, mov_edi_1, sizeof(mov_edi_1));
+	write_rel32_insn(img, 0x25, NORET_JMP_REL32_OP, NORET_IMG_BASE + 0x00);
+
+	// 0x1040: caller calling tail-call wrapper followed by dead ret:
+	// push rbp; call 0x1020; nop; ret
+	img[0x40] = 0x55;
+	write_rel32_insn(img, 0x41, NORET_CALL_REL32_OP, NORET_IMG_BASE + 0x20);
+	img[0x46] = NORET_NOP_BYTE;
+	img[0x47] = NORET_RET_BYTE;
+
+	// 0x1060: returning function: ret
+	img[0x60] = NORET_RET_BYTE;
+
+	// 0x1080: conditional jump to external returning function + noreturn fallthrough:
+	// test edi, edi; je 0x1060; call 0x1000; ret
+	img[0x80] = 0x85;
+	img[0x81] = 0xff;
+	write_je_rel32(img, 0x82, NORET_IMG_BASE + 0x60);
+	write_rel32_insn(img, 0x88, NORET_CALL_REL32_OP, NORET_IMG_BASE + 0x00);
+	img[0x8d] = NORET_RET_BYTE;
+
+	// 0x10a0: indirect tail-jump to noreturn slot 0x1000
+	img[0xa0] = 0xff;
+	img[0xa1] = 0x25;
+	rz_write_at_le32(img, (ut32)(st32)((NORET_IMG_BASE + 0x00) - (NORET_IMG_BASE + 0xa0 + NORET_JMP_IND_SZ)), 0xa2);
+
+	mu_assert_true(rz_io_write_at(core->io, NORET_IMG_BASE, img, sizeof(img)), "write image");
+
+	// Analyze all functions BEFORE marking 0x1000 noreturn so dead ret at 0x1047 is included
+	RzAnalysisFunction *f_sink = rz_analysis_create_function(core->analysis, "sink", NORET_IMG_BASE + 0x00, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_tail = rz_analysis_create_function(core->analysis, "tail_wrap", NORET_IMG_BASE + 0x20, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_caller = rz_analysis_create_function(core->analysis, "caller_wrap", NORET_IMG_BASE + 0x40, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_ret = rz_analysis_create_function(core->analysis, "ret_fcn", NORET_IMG_BASE + 0x60, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_cond = rz_analysis_create_function(core->analysis, "cond_ext", NORET_IMG_BASE + 0x80, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_ind = rz_analysis_create_function(core->analysis, "ind_tail", NORET_IMG_BASE + 0xa0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_empty = rz_analysis_create_function(core->analysis, "empty_fcn", NORET_IMG_BASE + 0xc0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_sink, "f_sink");
+	mu_assert_notnull(f_tail, "f_tail");
+	mu_assert_notnull(f_caller, "f_caller");
+	mu_assert_notnull(f_ret, "f_ret");
+	mu_assert_notnull(f_cond, "f_cond");
+	mu_assert_notnull(f_ind, "f_ind");
+	mu_assert_notnull(f_empty, "f_empty");
+
+	rz_analysis_fcn(core->analysis, f_sink, f_sink->addr, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_tail, f_tail->addr, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_caller, f_caller->addr, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_ret, f_ret->addr, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_cond, f_cond->addr, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_ind, f_ind->addr, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	// Register xrefs for tail jumps and calls (f_ind uses the natural DATA xref from rz_analysis_fcn)
+	rz_analysis_xrefs_set(core->analysis, NORET_IMG_BASE + 0x25, NORET_IMG_BASE + 0x00, RZ_ANALYSIS_XREF_TYPE_CODE);
+	rz_analysis_xrefs_set(core->analysis, NORET_IMG_BASE + 0x41, NORET_IMG_BASE + 0x20, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, NORET_IMG_BASE + 0x88, NORET_IMG_BASE + 0x00, RZ_ANALYSIS_XREF_TYPE_CALL);
+
+	rz_analysis_noreturn_add(core->analysis, NULL, f_sink->addr);
+	rz_core_analysis_propagate_noreturn(core, UT64_MAX);
+
+	mu_assert_true(f_sink->is_noreturn, "sink must be noreturn");
+	mu_assert_true(f_tail->is_noreturn, "tail-call wrapper must become noreturn");
+	mu_assert_true(f_caller->is_noreturn, "caller of tail-call wrapper must become noreturn");
+	mu_assert_true(f_ind->is_noreturn, "indirect tail-jump to noreturn must become noreturn");
+	mu_assert_false(f_ret->is_noreturn, "returning function must not be noreturn");
+	mu_assert_false(f_cond->is_noreturn, "conditional jump to returning external fcn must not be noreturn");
+	mu_assert_false(f_empty->is_noreturn, "empty function without BBs must not be noreturn");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+#undef NORET_IMG_BASE
+#undef NORET_IMG_SIZE
+#undef NORET_NOP_BYTE
+#undef NORET_RET_BYTE
+#undef NORET_JMP_REL32_OP
+#undef NORET_CALL_REL32_OP
+#undef NORET_REL32_INSN_SZ
+#undef NORET_JE_REL32_SZ
+#undef NORET_JMP_IND_SZ
+#undef NORET_CHAIN_LEN
+#undef NORET_CHAIN_STRIDE
+#undef NORET_CHAIN_BASE_OFF
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -883,6 +1090,8 @@ int all_tests() {
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
+	mu_run_test(test_noreturn_recurse_cycles_and_wrappers);
+	mu_run_test(test_noreturn_cfg_tailcall_propagation);
 	return tests_passed != tests_run;
 }
 

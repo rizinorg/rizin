@@ -3413,6 +3413,9 @@ RZ_API void rz_core_analysis_paths(RzCore *core, ut64 from, ut64 to, bool follow
 }
 
 static bool analyze_noreturn_function(RzCore *core, RzAnalysisFunction *f) {
+	if (!f || rz_pvector_empty(f->bbs)) {
+		return false;
+	}
 	void **iter;
 	RzAnalysisBlock *bb;
 
@@ -3426,6 +3429,7 @@ static bool analyze_noreturn_function(RzCore *core, RzAnalysisFunction *f) {
 		switch (op->type & RZ_ANALYSIS_OP_TYPE_MASK) {
 		case RZ_ANALYSIS_OP_TYPE_ILL:
 		case RZ_ANALYSIS_OP_TYPE_RET:
+		case RZ_ANALYSIS_OP_TYPE_CRET:
 			rz_analysis_op_free(op);
 			return false;
 		case RZ_ANALYSIS_OP_TYPE_UJMP:
@@ -3433,14 +3437,23 @@ static bool analyze_noreturn_function(RzCore *core, RzAnalysisFunction *f) {
 		case RZ_ANALYSIS_OP_TYPE_IJMP:
 		case RZ_ANALYSIS_OP_TYPE_IRJMP:
 		case RZ_ANALYSIS_OP_TYPE_MJMP:
-			if (!bb->switch_op) {
+			if (!bb->switch_op &&
+				(op->ptr == UT64_MAX || !rz_analysis_noreturn_at(core->analysis, op->ptr))) {
 				// the unknown targets may return
 				rz_analysis_op_free(op);
 				return false;
 			}
 			break;
 		case RZ_ANALYSIS_OP_TYPE_JMP:
-			if (!rz_analysis_function_contains(f, op->jump)) {
+			if (!rz_analysis_function_contains(f, op->jump) &&
+				!rz_analysis_noreturn_at(core->analysis, op->jump)) {
+				rz_analysis_op_free(op);
+				return false;
+			}
+			break;
+		case RZ_ANALYSIS_OP_TYPE_CJMP:
+			if (op->jump != UT64_MAX && !rz_analysis_function_contains(f, op->jump) &&
+				!rz_analysis_noreturn_at(core->analysis, op->jump)) {
 				rz_analysis_op_free(op);
 				return false;
 			}
@@ -3923,7 +3936,10 @@ RZ_API void rz_core_analysis_propagate_noreturn(RzCore *core, ut64 addr) {
 		}
 		if (f->is_noreturn) {
 			ut64 *n = ut64_new(f->addr);
-			rz_list_append(todo, n);
+			if (n) {
+				rz_list_append(todo, n);
+				ht_uu_insert(done, f->addr, 1);
+			}
 		}
 	}
 	while (!rz_list_empty(todo)) {
@@ -3936,7 +3952,10 @@ RZ_API void rz_core_analysis_propagate_noreturn(RzCore *core, ut64 addr) {
 		RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, noret_addr);
 		RzAnalysisXRef *xref;
 		rz_list_foreach (xrefs, iter, xref) {
-			if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
+			const bool is_call_xref = xref->type == RZ_ANALYSIS_XREF_TYPE_CALL;
+			const bool is_code_xref = xref->type == RZ_ANALYSIS_XREF_TYPE_CODE;
+			const bool is_data_xref = xref->type == RZ_ANALYSIS_XREF_TYPE_DATA;
+			if (!is_call_xref && !is_code_xref && !is_data_xref) {
 				continue;
 			}
 			RzAnalysisOp *xrefop = rz_core_op_analysis(core, xref->from, RZ_ANALYSIS_OP_MASK_HINT);
@@ -3944,8 +3963,15 @@ RZ_API void rz_core_analysis_propagate_noreturn(RzCore *core, ut64 addr) {
 				RZ_LOG_ERROR("core: cannot analyze opcode at 0x%08" PFMT64x "\n", xref->from);
 				continue;
 			}
+			const bool is_call = is_call_xref || (is_data_xref && rz_analysis_op_is_call(xrefop) && xrefop->ptr == noret_addr);
+			const bool is_tail_jmp = (is_code_xref && rz_analysis_op_is_eob(xrefop)) ||
+				(is_data_xref && rz_analysis_op_is_eob(xrefop) && xrefop->ptr == noret_addr);
+			if (!is_call && !is_tail_jmp) {
+				rz_analysis_op_free(xrefop);
+				continue;
+			}
 			ut64 call_addr = xref->from;
-			ut64 chop_addr = noreturn_call_end(core, xrefop);
+			ut64 chop_addr = is_call ? noreturn_call_end(core, xrefop) : UT64_MAX;
 			rz_analysis_op_free(xrefop);
 
 			// Find the block that has an instruction at exactly the xref addr
@@ -3960,7 +3986,7 @@ RZ_API void rz_core_analysis_propagate_noreturn(RzCore *core, ut64 addr) {
 				if (!rz_list_contains(block->fcns, request_fcn)) {
 					goto kontinue;
 				}
-			} else {
+			} else if (is_call) {
 				// rz_analysis_block_chop_noreturn() might free the block!
 				block = rz_analysis_block_chop_noreturn(block, chop_addr);
 			}
