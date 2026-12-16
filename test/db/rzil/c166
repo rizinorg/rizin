@@ -452,7 +452,7 @@ var_write(name: n, old: 0x0, new: 0x1)
 
 DPP1 = 0x1
 0x00000008 [f3f40040] movb rl2, 0xfe02:0x0000
-(seq (set dpp_val (+ (<< (& (cast 32 false (var DPP1)) (bv 32 0x3ff)) (bv 32 0xe) false) (bv 32 0x0))) (set val (loadw 0 8 (cast 32 false (var dpp_val)))) (set rw (var r2)) (set rh (& (var rw) (bv 16 0xff00))) (set r2 (| (var rh) (cast 16 false (var val)))) (set e (ite (== (var val) (bv 8 0x80)) true false)) (set z (ite (is_zero (var val)) true false)) (set n (msb (cast 16 false (var val)))))
+(seq (set dpp_val (+ (<< (& (cast 32 false (var DPP1)) (bv 32 0x3ff)) (bv 32 0xe) false) (bv 32 0x0))) (set val (loadw 0 8 (cast 32 false (var dpp_val)))) (set rw (var r2)) (set rh (& (var rw) (bv 16 0xff00))) (set r2 (| (var rh) (cast 16 false (var val)))) (set e (ite (== (var val) (bv 8 0x80)) true false)) (set z (ite (is_zero (var val)) true false)) (set n (msb (cast 8 false (var val)))))
 pc_write(old: 0x8, new: 0xc)
 var_read(name: DPP1, value: 0x1)
 mem_read(addr: 0x4000, value: 0xae)
@@ -460,7 +460,7 @@ var_read(name: r2, value: 0xabcd)
 var_write(name: r2, old: 0xabcd, new: 0xabae)
 var_write(name: e, old: 0x0, new: 0x0)
 var_write(name: z, old: 0x0, new: 0x0)
-var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x1)
 
 - offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
 0x00014000  3412                                     4.
@@ -572,80 +572,5 @@ var_write(name: n, old: 0x0, new: 0x1)
 - offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
 0x0000fd18  afcf                                     ..
  e: false
-EOF
-RUN
-
-NAME=Try testing real dump
-FILE=bins/c166/Lifan_X50_CVT_Bosch_M7.8.8_F01R00DP24_BSL_Combiloader.bin
-TIMEOUT=30
-BROKEN=1
-CMDS=<<EOF
-e asm.cpu=c166-generic
-e io.cache=1
-aaa
-aezi
-aezvt
-aezsu 0x00c0146e
-echo =======
-EOF
-EXPECT=<<EOF
-variable type value      
--------------------------
-PC       bitv 0x00000000
-BUSCON0  bitv 0x0680
-BUSCON1  bitv 0x0000
-BUSCON2  bitv 0x0000
-BUSCON3  bitv 0x0000
-BUSCON4  bitv 0x0000
-CP       bitv 0xfc00
-CPUCON1  bitv 0x0000
-CPUCON2  bitv 0x0000
-CPUCON3  bitv 0x0000
-CPUCON4  bitv 0x0000
-CSP      bitv 0x08
-DPP0     bitv 0x000
-DPP1     bitv 0x001
-DPP2     bitv 0x002
-DPP3     bitv 0x003
-FOCON    bitv 0x0000
-MDC      bitv 0x0000
-MDH      bitv 0x0000
-MDL      bitv 0x0000
-P8       bitv 0x0000
-PLLCON   bitv 0x0000
-PSW      bitv 0x0000
-SGTDIS   bool false
-SP       bitv 0xfc00
-STKOV    bitv 0xfa00
-STKUN    bitv 0xfc00
-SYSCON   bitv 0x0000
-SYSCON1  bitv 0x0000
-SYSCON3  bitv 0x0000
-XADRS5   bitv 0x0000
-c        bool false
-e        bool false
-n        bool false
-r0       bitv 0x0000
-r1       bitv 0x0000
-r10      bitv 0x0000
-r11      bitv 0x0000
-r12      bitv 0x0000
-r13      bitv 0x0000
-r14      bitv 0x0000
-r15      bitv 0x0000
-r2       bitv 0x0000
-r3       bitv 0x0000
-r4       bitv 0x0000
-r5       bitv 0x0000
-r6       bitv 0x0000
-r7       bitv 0x0000
-r8       bitv 0x0000
-r9       bitv 0x0000
-usr0     bool false
-usr1     bool false
-v        bool false
-z        bool false
-
-=======
 EOF
 RUN

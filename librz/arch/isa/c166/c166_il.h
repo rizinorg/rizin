@@ -57,18 +57,13 @@
 #define SET_BIT16(src_varl, bit) LOGOR(src_varl, U16(1 << bit))
 #define INV_BIT16(src_varl, bit) LOGXOR(src_varl, U16(1 << bit))
 
-#define SP_SET_VAL8  STORE(UNSIGNED(32, VARL("SP")), UNSIGNED(32, VARL("SP")))
-#define SP_SET_VAL16 STORE(UNSIGNED(32, VARL("SP")), UNSIGNED(32, VARL("SP")))
+#define SP_SET_VAL8(val8)   STORE(UNSIGNED(32, VARL("SP")), val8)
+#define SP_SET_VAL16(val16) STOREW(UNSIGNED(32, VARL("SP")), val16)
 
 #define SP_GET_VAL8  LOADW(8, UNSIGNED(32, VARL("SP")))
 #define SP_GET_VAL16 LOADW(16, UNSIGNED(32, VARL("SP")))
 #define SP_DEC       SUB(VARL("SP"), U16(2))
 #define SP_INC       ADD(VARL("SP"), U16(2))
-
-#define IL_UN(l, x) rz_il_value_new_bitv(rz_bv_new_from_ut64(l, x))
-#define IL_U8(x)    IL_UN(8, x)
-#define IL_U16(x)   IL_UN(16, x)
-#define IL_U32(x)   IL_UN(32, x)
 
 #define SET_C_ADD(b, x, y, f) \
 	SETG("c", UGT(ADD(UNSIGNED(b, x), UNSIGNED(b, y)), U##b(f)))
