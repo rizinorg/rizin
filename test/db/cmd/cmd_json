@@ -44,7 +44,8 @@ echo [{\"offset2\":5},{\"offset\":7,\"offset2\":8}]~{.[]\|{offset}}
 echo {\"key1\":1}~{.[]\|{key1}}
 echo {\"a{b\":7}~{.a{b}
 echo {\"a\":1}~{.missing}
-echo {\"ops\":[{\"offset\":1}]}~{.ops[]\|{offset}}
+echo {\"ops\":[{\"offset\":1,\"disasm\":\"nop\"},{\"offset\":2,\"disasm\":\"ret\"}]}~{.ops[]\|{offset}}
+echo [{\"k\":1}]~{.[]\|{a.b}}
 EOF
 EXPECT=<<EOF
 [{"s":"alpha","n":1,"b":true,"nil":null,"obj":{"x":1},"arr":[1,2]},{"s":"beta","n":2,"b":false,"obj":{"y":"z"}},{"s":"gamma","arr":[]}]
@@ -57,6 +58,7 @@ EXPECT=<<EOF
 [{},{"offset":7}]
 []
 7
+[{"offset":1},{"offset":2}]
 EOF
 RUN
 
@@ -122,5 +124,25 @@ FILE==
 CMDS=irj
 EXPECT=<<EOF
 []
+EOF
+RUN
+
+NAME=json path array slicing and nested projection on real ELF
+FILE=bins/elf/analysis/hello-arm32
+CMDS=<<EOF
+aa
+aflj~{[0..1]\|{name}}
+pdfj @ main~{.ops[0..1]\|{type}}
+echo [10,20,30,40]~{[1..2]}
+echo [10,20,30,40]~{[2..]}
+echo [10,20,30,40]~{[..1]}
+echo [10,20,30,40]~{[3..1]}
+EOF
+EXPECT=<<EOF
+[{"name":"sym.imp.puts"},{"name":"sym.imp.exit"}]
+[{"type":"call"},{"type":"nop"}]
+[20,30]
+[30,40]
+[10,20]
 EOF
 RUN
