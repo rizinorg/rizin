@@ -295,10 +295,15 @@ RZ_IPI ut32 rz_m68k_reg_stack_access_bytes(cs_mode mode, m68k_reg reg, ut32 bits
 
 RZ_IPI m68k_reg rz_m68k_op_base_reg(RZ_NONNULL const cs_m68k_op *op) {
 	rz_return_val_if_fail(op, M68K_REG_INVALID);
-	if (op->mem.base_reg != M68K_REG_INVALID) {
-		return op->mem.base_reg;
+	// Capstone 4 and 5 store An in the register/immediate union for these
+	// modes. Do not interpret an absolute address in that union as a register.
+	if (op->mem.base_reg == M68K_REG_INVALID &&
+		(op->address_mode == M68K_AM_REGI_ADDR || op->address_mode == M68K_AM_REGI_ADDR_POST_INC ||
+			op->address_mode == M68K_AM_REGI_ADDR_PRE_DEC) &&
+		rz_m68k_reg_is_areg(op->reg)) {
+		return op->reg;
 	}
-	return rz_m68k_reg_is_areg(op->reg) ? op->reg : M68K_REG_INVALID;
+	return op->mem.base_reg;
 }
 
 RZ_IPI ut32 rz_m68k_op_absolute_address(RZ_NONNULL const cs_m68k_op *op, bool short_addr) {
@@ -582,7 +587,7 @@ RZ_IPI bool rz_m68k_op_is_absolute_mem(RZ_NONNULL const cs_m68k_op *operand) {
 		break;
 	}
 	return !rz_m68k_address_mode_is_pc_relative(operand->address_mode) &&
-		operand->mem.base_reg == M68K_REG_INVALID &&
+		rz_m68k_op_base_reg(operand) == M68K_REG_INVALID &&
 		operand->mem.index_reg == M68K_REG_INVALID &&
 		operand->mem.in_base_reg == M68K_REG_INVALID;
 }

@@ -4,7 +4,7 @@ CMDS=<<EOF
 e asm.arch=m68k
 s 4
 wx 60fc
-ao | grep jump:
+ao~^jump
 EOF
 EXPECT=<<EOF
 jump: 0x00000002
@@ -17,7 +17,7 @@ CMDS=<<EOF
 e asm.arch=m68k
 s 0x200
 wx 6000fe10
-ao | grep jump:
+ao~^jump
 EOF
 EXPECT=<<EOF
 jump: 0x00000012
@@ -30,7 +30,7 @@ CMDS=<<EOF
 e asm.arch=m68k
 s 4
 wx 60fffffffffc
-ao | grep jump:
+ao~^jump
 EOF
 EXPECT=<<EOF
 jump: 0x00000002
@@ -72,7 +72,7 @@ e asm.arch=m68k
 e asm.bits=32
 wx 33fc010000a10000
 pi 1
-f foo.bar = 0xa10000
+f foo.bar @ 0xa10000
 pi 1
 EOF
 EXPECT=<<EOF
@@ -87,7 +87,7 @@ e asm.arch=m68k
 e asm.bits=32
 wx 33fc010000a10000
 pi 1
-f foo.bar = 0x100
+f foo.bar @ 0x100
 pi 1
 EOF
 EXPECT=<<EOF
@@ -151,16 +151,15 @@ NAME=backwards seek
 FILE=malloc://1024
 CMDS=<<EOF
 e asm.arch=m68k
-e scr.interactive=true
 wx 381869000010533912345678680000202049
 s 0x10
-Vpkq
+so -1
 s
-Vkq
+so -1
 s
-Vkq
+so -1
 s
-Vkq
+so -1
 s
 EOF
 EXPECT=<<EOF
