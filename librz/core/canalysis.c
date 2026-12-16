@@ -6937,11 +6937,12 @@ static char *choose_function_name_cb(ut64 addr, void *user) {
 }
 
 static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
-	RzICFG *icfg = rz_icfg_new();
+	RzICFG *icfg = core->icfg = core->icfg ? core->icfg : rz_icfg_new();
 	if (!icfg) {
+		rz_warn_if_reached();
 		return false;
 	}
-	rz_icfg_set_heuristics(icfg, rz_icfg_heuristics_from_core(core));
+	rz_icfg_set_heuristics(icfg, rz_icfg_get_heuristics(core->config, core->io, core->bin));
 	RzAbsIntDriverConfig config = {
 		.intr = core->intr,
 		.analysis = core->analysis,
@@ -6961,7 +6962,6 @@ static bool cinquiry_absint_run(RzCore *core, RzSetU *fcn_entry_points) {
 	if (!success) {
 		RZ_LOG_ERROR("Analysis failed.\n");
 	}
-	rz_icfg_free(icfg);
 	return success;
 }
 

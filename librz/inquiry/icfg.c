@@ -2,14 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_inquiry/rz_icfg.h>
-#include <sys/types.h>
 #include "icfg_priv.h"
-#include "rz_util/rz_assert.h"
-#include "rz_util/rz_graph.h"
-#include "rz_util/rz_intervaltree.h"
-#include "rz_util/rz_set.h"
-#include "rz_util/rz_strbuf.h"
-#include "rz_vector.h"
+#include "rz_config.h"
 
 static int cf_node_cmp(const ConflictNode *a, const ConflictNode *b, void *user) {
 	return (a->node_addr > b->node_addr) - (a->node_addr < b->node_addr);
@@ -1143,19 +1137,19 @@ RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL R
 	return n_errors == 0;
 }
 
-RZ_API RzICFGHeuristics rz_icfg_heuristics_from_core(RzCore *core) {
+RZ_API RzICFGHeuristics rz_icfg_get_heuristics(RzConfig *config, RzIO *io, RzBin *bin) {
 	RzICFGHeuristics h = RZ_ICFG_HEURISTIC_NONE;
-	RzSetS *heuristic_set = rz_config_get_set(core->config, "inquiry.heuristics");
+	RzSetS *heuristic_set = rz_config_get_set(config, "inquiry.heuristics");
 	if (!heuristic_set) {
 		return h;
 	}
 	if (rz_set_s_contains(heuristic_set, "auto")) {
 		// Determine the heuristics based on the binary characteristics.
 		RzIOMap *map;
-		if ((map = rz_io_map_get(core->io, 0)) && !(map->perm & RZ_PERM_X)) {
+		if ((map = rz_io_map_get(io, 0)) && !(map->perm & RZ_PERM_X)) {
 			h |= RZ_ICFG_HEURISTIC_DROP_BLOCK_AT_0;
 		}
-		if (!rz_pvector_empty(rz_bin_object_get_symbols(rz_bin_cur_object(core->bin)))) {
+		if (!rz_pvector_empty(rz_bin_object_get_symbols(rz_bin_cur_object(bin)))) {
 			h |= RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE;
 		}
 	} else if (!rz_set_s_contains(heuristic_set, "none")) {

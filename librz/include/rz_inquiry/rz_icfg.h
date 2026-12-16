@@ -69,7 +69,7 @@ typedef enum {
 	RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE = 1 << 1,
 } RzICFGHeuristics;
 
-RZ_API RzICFGHeuristics rz_icfg_heuristics_from_core(RzCore *core);
+RZ_API RzICFGHeuristics rz_icfg_get_heuristics(RzConfig *config, RzIO *io, RzBin *bin);
 
 RZ_API RZ_OWN RzICFG *rz_icfg_new();
 RZ_API void rz_icfg_free(RZ_NULLABLE RZ_OWN RzICFG *icfg);

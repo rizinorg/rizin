@@ -6,7 +6,6 @@
 
 #include "rz_inquiry/rz_icfg.h"
 #include <rz_analysis.h>
-#include <rz_core.h>
 #include <rz_util/ht_up.h>
 #include <rz_util/rz_set.h>
 

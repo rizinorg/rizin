@@ -33,6 +33,7 @@
 #include <rz_bind.h>
 #include <rz_util/rz_annotated_code.h>
 #include <rz_mark.h>
+#include <rz_inquiry/rz_icfg.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -294,6 +295,7 @@ struct rz_core_t {
 	ut8 ptr_alignment_III;
 	// NOTE: Do not change the order of fields above!
 	// They are used in pointer passing hacks in rz_types.h.
+	RzICFG /*RzICFG*/ *icfg; ///< The iCFG of the binary.
 	RzIO *io;
 	HtSP /*<RzCorePlugin *>*/ *plugins; ///< List of registered core plugins
 	HtSP /*<void *>*/ *plugin_contexts; ///< Per-core plugin state
