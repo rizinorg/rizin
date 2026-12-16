@@ -1,6 +1,7 @@
 crypto_plugins_list = [
   'aes',
   'aes_cbc',
+  'aes_ctr',
   'base16',
   'base32',
   'base36',
@@ -33,6 +34,7 @@ rz_crypto_sources = [
   'crypto.c',
   'p/crypto_aes.c',
   'p/crypto_aes_cbc.c',
+  'p/crypto_aes_ctr.c',
   'p/crypto_base16.c',
   'p/crypto_base32.c',
   'p/crypto_base36.c',

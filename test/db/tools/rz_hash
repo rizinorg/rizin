@@ -347,6 +347,7 @@ ____h_ xor16          LGPL3      deroad                         XOR-16 checksum
 ____h_ xor8           LGPL3      deroad                         XOR-8 checksum
 ____h_ xxhash32       LGPL3      deroad                         xxHash32 non-cryptographic hash
 ____h_ xxhash64       LGPL3      cheese-cakee                   xxHash64 non-cryptographic hash
+ED____ rot            LGPL-3     pancake                        Caesar symmetric-key cipher
 _D____ ror            LGPL-3     pancake                        Rotate Right symmetric-key block cipher
 __ed__ base85         LGPL-3     Ahmed Ibrahim                  Base85 encoder/decoder
 E_____ rol            LGPL-3     pancake                        Rotate Left symmetric-key block cipher
@@ -366,7 +367,7 @@ ED____ cps2           LGPL-3     pancake,esanfelix,pof          Capcom Play Syst
 ED____ rc2            LGPL-3     lionaneesh                     RC2 symmetric-key block cipher
 ED____ serpent-ecb    LGPL-3     NicsTr                         Serpent symmetric-key block cipher (ECB block mode)
 ED____ aes-ecb        LGPL3      Nettle project,pancake         AES symmetric-key block cipher (ECB block mode)
-ED____ rot            LGPL-3     pancake                        Caesar symmetric-key cipher
+ED____ aes-ctr        LGPL-3     doomedraven                    AES symmetric-key block cipher (CTR stream mode)
 __ed__ base32         LGPL-3     Ahmed Ibrahim                  Base32 encoder/decoder
 
 flags legenda:
@@ -1652,4 +1653,28 @@ ERROR: winedbg: cannot find file '';id;''
 ERROR: rz-hash: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
+RUN
+
+NAME=rz-hash -qqE/-D aes-ctr (NIST SP 800-38A AES-128-CTR)
+FILE==
+CMDS=<<EOF
+!rz-hash -qqE aes-ctr -K 2b7e151628aed2a6abf7158809cf4f3c -I f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff -x 6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710 | rz-ax -S
+!rz-hash -qqD aes-ctr -K 2b7e151628aed2a6abf7158809cf4f3c -I f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff -x 874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee | rz-ax -S
+EOF
+EXPECT=<<EOF
+874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee
+6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710
+EOF
+RUN
+
+NAME=rz-hash -qqE/-D aes-ctr (NIST SP 800-38A AES-256-CTR)
+FILE==
+CMDS=<<EOF
+!rz-hash -qqE aes-ctr -K 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4 -I f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff -x 6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710 | rz-ax -S
+!rz-hash -qqD aes-ctr -K 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4 -I f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff -x 601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6 | rz-ax -S
+EOF
+EXPECT=<<EOF
+601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6
+6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710
+EOF
 RUN
