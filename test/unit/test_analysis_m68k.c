@@ -106,6 +106,15 @@ static bool test_m68k_hidden_fpu_destination(void) {
 	mu_assert_null(op.dst, "comparison does not write a data register");
 	rz_analysis_op_fini(&op);
 
+#ifdef RZ_CAPSTONE_HAS_M68K_PC_OFFSET
+	/* FTST ignores the destination field, even when it differs from FPm. */
+	mu_assert_true(m68k_decode(core, &op, "f200053a"), "FTST FP1");
+	mu_assert_true(m68k_value_reg(op.src[0], "fp1", RZ_ANALYSIS_ACC_R), "FTST source");
+	mu_assert_null(op.src[1], "no second FTST input");
+	mu_assert_null(op.dst, "no FTST data destination");
+	rz_analysis_op_fini(&op);
+#endif
+
 	const char *unary[] = { "f2000018", "f200003a" }; /* fabs fp0, ftst fp0 */
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(unary); i++) {
 		mu_assert_true(m68k_decode(core, &op, unary[i]), "complete unary FPU instruction");
@@ -461,8 +470,8 @@ static bool test_m68k_data_transfers(void) {
 	mu_end;
 }
 
-#ifdef RZ_CAPSTONE_HAS_M68K_COLDFIRE
-static bool m68k_opex_field(const RzAnalysisOp *op, size_t index, const char *key, const char *expected) {
+static bool m68k_opex_field(const RzAnalysisOp *op, size_t index, const char *key,
+	const char *expected) {
 	rz_return_val_if_fail(op && key && expected, false);
 	mu_assert_notnull(op->opex, "operand metadata exists");
 	char *text = rz_structured_data_to_json(op->opex);
@@ -489,6 +498,7 @@ static bool m68k_opex_field(const RzAnalysisOp *op, size_t index, const char *ke
 	return matches;
 }
 
+#ifdef RZ_CAPSTONE_HAS_M68K_COLDFIRE
 static bool test_m68k_coldfire_profiles(void) {
 	RzCore *core = m68k_core_new("68020");
 	mu_assert_notnull(core, "M68K core");
@@ -636,6 +646,14 @@ static bool test_m68k_coldfire_values(void) {
 static bool test_m68k_address_metadata(void) {
 	RzCore *core = m68k_core_new("68020");
 	mu_assert_notnull(core, "M68K core");
+	RzAnalysisOp pcrel;
+	mu_assert_true(m68k_decode(core, &pcrel, "203a0004"), "MOVE.L (d16,PC),D0");
+	mu_assert_notnull(pcrel.src[0], "PC-relative memory source");
+	mu_assert_true(pcrel.src[0]->absolute, "resolved PC-relative address");
+	mu_assert_eq(pcrel.src[0]->base, 0x106, "displacement relative to the extension word");
+	mu_assert_eq(pcrel.src[0]->delta, 0, "displacement already included");
+	mu_assert_null(pcrel.src[0]->reg, "do not add PC twice");
+	rz_analysis_op_fini(&pcrel);
 	const char *hex[] = { "20380000", "20387fff", "20388000", "2038fffc", "203912345678" };
 	const ut32 address[] = { 0, 0x7fff, 0xffff8000, 0xfffffffc, 0x12345678 };
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(hex); i++) {
@@ -677,6 +695,96 @@ static bool test_m68k_address_metadata(void) {
 		rz_analysis_op_fini(&op);
 	}
 #endif
+	rz_core_free(core);
+	mu_end;
+}
+
+/* M68000PRM 2.2.11–15. The PC belongs to the EA extension, even when
+ * preceded by an immediate, register mask or instruction extension. */
+static bool test_m68k_pc_relative_ea(void) {
+	RzCore *core = m68k_core_new("68020");
+	mu_assert_notnull(core, "M68K core");
+	RzAnalysisOp op;
+	mu_assert_true(m68k_decode(core, &op, "0cba123456787ffc"), "CMPI.L immediate before EA");
+#ifdef RZ_CAPSTONE_HAS_M68K_PC_OFFSET
+	mu_assert_true(m68k_opex_field(&op, 1, "pc_offset", "6"), "EA follows long immediate");
+#endif
+	mu_assert_true(m68k_opex_field(&op, 1, "disp", "32764"), "unbiased displacement");
+	mu_assert_notnull(op.src[1], "CMPI memory source");
+	mu_assert_eq(op.src[1]->base, 0x8102, "positive displacement does not wrap at 16 bits");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "4cfa00037ffe"), "MOVEM.L register mask before EA");
+#ifdef RZ_CAPSTONE_HAS_M68K_PC_OFFSET
+	mu_assert_true(m68k_opex_field(&op, 0, "pc_offset", "4"), "EA follows register mask");
+#endif
+	mu_assert_notnull(op.src[0], "MOVEM memory source");
+	mu_assert_eq(op.src[0]->base, 0x8102, "MOVEM address");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "4cfa00040004"), "MOVEM.L equal mask and d16");
+	mu_assert_notnull(op.src[0], "MOVEM memory source");
+	mu_assert_eq(op.src[0]->base, 0x108, "register mask is not the extension word");
+	mu_assert_true(m68k_opex_field(&op, 0, "address", "264"), "MOVEM OPEX address");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "083a00057ffe"), "BTST after an immediate");
+	mu_assert_true(m68k_opex_field(&op, 1, "disp", "32766"), "BTST raw d16");
+	mu_assert_true(m68k_opex_field(&op, 1, "address", "33026"), "BTST OPEX address");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "4cfb00ff0000"), "MOVEM.L brief index, zero d8");
+	mu_assert_notnull(op.src[0], "MOVEM indexed source");
+	mu_assert_eq(op.src[0]->base, 0x104, "index word follows the register mask");
+	mu_assert_notnull(op.src[0]->regdelta, "MOVEM index");
+	mu_assert_streq(op.src[0]->regdelta->name, "d0", "MOVEM D0.W");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "0cbb1234567801e00010"), "CMPI.L with ZPC");
+	mu_assert_notnull(op.src[1], "suppressed PC operand");
+	mu_assert_eq(op.src[1]->base, 0x10, "no adjustment for the long immediate");
+	mu_assert_true(m68k_opex_field(&op, 1, "in_disp", "16"), "raw base displacement");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "47fb01a01234"), "LEA with suppressed PC");
+#ifdef RZ_CAPSTONE_HAS_M68K_PC_OFFSET
+	mu_assert_true(m68k_opex_field(&op, 0, "pc_offset", "0"), "ZPC contributes zero");
+#endif
+	mu_assert_notnull(op.src[0], "indexed source");
+	mu_assert_false(op.src[0]->absolute, "index register still needed");
+	mu_assert_eq(op.src[0]->base, 0x1234, "only the base displacement is constant");
+	mu_assert_notnull(op.src[0]->regdelta, "index register");
+	mu_assert_streq(op.src[0]->regdelta->name, "d0", "word index");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "4efb01600010"), "JMP with suppressed index");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_JMP, "known jump target");
+	mu_assert_eq(op.jump, 0x112, "jump relative to the first extension word");
+	rz_analysis_op_fini(&op);
+	mu_assert_true(m68k_decode(core, &op, "4efb01e10010"), "memory indirect JMP");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_IJMP, "dereference still needed");
+	mu_assert_eq(op.jump, UT64_MAX, "no invented direct jump");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "4ef001e01234"), "JMP without base or index");
+	mu_assert_eq(op.jump, 0x1234, "the base displacement is the jump target");
+	rz_analysis_op_fini(&op);
+	mu_assert_true(m68k_decode(core, &op, "4ef001e0fffc"), "negative suppressed EA");
+	mu_assert_eq(op.jump, 0xfffffffc, "word base displacement is sign-extended");
+	rz_analysis_op_fini(&op);
+
+	// Execute the equal-word and suppressed-PC cases through the IL VM too.
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	const ut8 data[] = { 0x12, 0x34, 0x56, 0x78 };
+	m68k_reset(core, 0, 0, 0x2000);
+	mu_assert_true(rz_io_write_at(core->io, 0x108, data, sizeof(data)), "MOVEM data");
+	mu_assert_true(m68k_step(core, "4cfa00040004"), "MOVEM.L (4,PC),D2");
+	mu_assert_eq(rz_reg_getv(reg, "d2"), 0x12345678, "MOVEM reads from the EA word + 4");
+	m68k_reset(core, 0, 0, 0x2000);
+	mu_assert_true(rz_io_write_at(core->io, 0x10, data, sizeof(data)), "CMPI data");
+	mu_assert_true(m68k_step(core, "0cbb1234567801e00010"), "CMPI.L with ZPC");
+	mu_assert_true(rz_reg_getv(reg, "sr") & 4, "ZPC reads the matching longword");
+
 	rz_core_free(core);
 	mu_end;
 }
@@ -753,11 +861,19 @@ static bool test_m68k_fpu_single_data_register(void) {
 		{ { 0xf2, 0x00, 0x74, 0x00 }, 4 }, /* FMOVE.D FP0,D0 */
 		{ { 0xf2, 0x08, 0x60, 0x00 }, 4 }, /* FMOVE.L FP0,A0 */
 		{ { 0xf2, 0x3a, 0x74, 0x00, 0x00, 0x3e }, 6 }, /* FMOVE.D FP0,disp(PC) */
+		{ { 0xf2, 0x3a, 0x6c, 0x11, 0x00, 0x3e }, 6 }, /* FMOVE.P FP0,disp(PC) */
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(invalid); i++) {
 		RzAnalysisOp op;
 		rz_analysis_op_init(&op);
-		mu_assert_eq(rz_analysis_op(core->analysis, &op, 0x100, invalid[i].bytes, invalid[i].size, RZ_ANALYSIS_OP_MASK_IL), invalid[i].size, "decode invalid FMOVE operand");
+		int size = rz_analysis_op(core->analysis, &op, 0x100, invalid[i].bytes,
+			invalid[i].size, RZ_ANALYSIS_OP_MASK_IL);
+#ifdef RZ_CAPSTONE_HAS_M68K_PC_OFFSET
+		mu_assert_eq(size, 2, "invalid FMOVE consumes one opcode word");
+		mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_ILL, "invalid FMOVE rejected by decoder");
+#else
+		mu_assert_eq(size, invalid[i].size, "decode invalid FMOVE operand");
+#endif
 		mu_assert_notnull(op.il_op, "illegal instruction effect");
 		RzStrBuf text;
 		rz_strbuf_init(&text);
@@ -767,6 +883,16 @@ static bool test_m68k_fpu_single_data_register(void) {
 		rz_analysis_op_fini(&op);
 		mu_assert_true(illegal, "reject illegal FMOVE addressing mode or operand size");
 	}
+#ifdef RZ_CAPSTONE_HAS_M68K_PC_OFFSET
+	// A missing extension is not an illegal operand.
+	const ut8 truncated[] = { 0xf2, 0x3c, 0x48, 0x00 };
+	RzAnalysisOp short_op;
+	rz_analysis_op_init(&short_op);
+	rz_analysis_op(core->analysis, &short_op, 0x100, truncated, sizeof(truncated),
+		RZ_ANALYSIS_OP_MASK_IL);
+	mu_assert_null(short_op.il_op, "no fabricated trap for a truncated FMOVE.X immediate");
+	rz_analysis_op_fini(&short_op);
+#endif
 	rz_core_free(core);
 	mu_end;
 }
@@ -928,6 +1054,7 @@ int all_tests(void) {
 	mu_run_test(test_m68k_coldfire_values);
 #endif
 	mu_run_test(test_m68k_address_metadata);
+	mu_run_test(test_m68k_pc_relative_ea);
 #ifdef RZ_CAPSTONE_HAS_M68K_FP_FORMATS
 	mu_run_test(test_m68k_fpu_single_data_register);
 	mu_run_test(test_m68k_fpu_binary_rounding);

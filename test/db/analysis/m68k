@@ -21,6 +21,99 @@ family: priv
 EOF
 RUN
 
+NAME=M68k asm.decode preserves the index and scale of PC-relative jumps
+FILE=malloc://32
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+e asm.decode=true
+wx 4efb08fe
+pi 1
+wx 4efb0802
+pi 1
+wx 4efb0c02
+pi 1
+EOF
+EXPECT=<<EOF
+goto d0
+goto d0+0x4
+goto 4*d0+0x4
+EOF
+RUN
+
+NAME=M68k early CPUs ignore brief index bits without consuming the next instruction
+FILE=malloc://32
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+wx 003000ff01004e71
+e asm.cpu=68000
+pi 2
+e asm.cpu=68010
+pi 2
+e asm.cpu=68020
+pi 1
+EOF
+EXPECT=<<EOF
+ori.b 0xff, 0x0(a0, d0.w)
+nop
+ori.b 0xff, 0x0(a0, d0.w)
+nop
+invalid
+EOF
+RUN
+
+NAME=M68k brief index handling preserves system command words
+FILE=malloc://32
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+wx 4e7227004e7407004e7b0100
+e asm.cpu=68000
+pi 1
+e asm.cpu=68010
+pi 3
+EOF
+EXPECT=<<EOF
+stop 0x2700
+stop 0x2700
+rtd 0x700
+invalid
+EOF
+RUN
+
+NAME=M68k reserved full extensions and invalid FMOVE operands stop at the opcode word
+FILE=malloc://32
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx 41fb0100
+aoj 1~{.[]\|{type,size}}
+wx 41fb01280010
+aoj 1~{.[]\|{type,size}}
+wx 41fb012400100000
+aoj 1~{.[]\|{type,size}}
+wx 41fb017f018001ff08000fff
+aoj 1~{.[]\|{type,size}}
+wx 41fb0175018001ff08000fff
+aoj 1~{.[]\|{type,size}}
+wx f2007fff
+aoj 1~{.[]\|{type,size}}
+wx f2084000
+aoj 1~{.[]\|{type,size}}
+wx f23a60006fff
+aoj 1~{.[]\|{type,size}}
+EOF
+EXPECT=<<EOF
+[{"type":"ill","size":2}]
+[{"type":"ill","size":2}]
+[{"type":"ill","size":2}]
+[{"type":"ill","size":2}]
+[{"type":"ill","size":2}]
+[{"type":"ill","size":2}]
+[{"type":"ill","size":2}]
+[{"type":"ill","size":2}]
+EOF
+RUN
+
 NAME=M68k analysis
 FILE=bins/smd/LiquidSpaceDodgerV3.bin
 CMDS=<<EOF
@@ -1028,7 +1121,7 @@ EXPECT=<<EOF
     "offset": 86,
     "bytes": "f200053a",
     "size": 4,
-    "opcode": "ftst fp1, fp2",
+    "opcode": "ftst fp1",
     "family": "fpu",
     "type": "cmp"
   },
@@ -1146,7 +1239,7 @@ EXPECT=<<EOF
   }
 ]
 -- fpu operand opex --
-[{"bytes":"f2004000","size":4,"opcode":"fmove.l d0, fp0","type":"mov","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"d0"},{"type":"reg","value":"fp0"}]}},{"bytes":"f23c44803f800000","size":8,"opcode":"fmove.s 1.000000, fp1","type":"mov","family":"fpu","refptr":0,"opex":{"operands":[{"type":"fp_single","value":1.0},{"type":"reg","value":"fp1"}]}},{"bytes":"f200053a","size":4,"opcode":"ftst fp1, fp2","type":"cmp","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000522","size":4,"opcode":"fadd fp1, fp2","type":"add","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000520","size":4,"opcode":"fdiv fp1, fp2","type":"div","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000521","size":4,"opcode":"fmod fp1, fp2","type":"mod","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000525","size":4,"opcode":"frem fp1, fp2","type":"mod","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000538","size":4,"opcode":"fcmp fp1, fp2","type":"cmp","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000518","size":4,"opcode":"fabs fp1, fp2","type":"undefined","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f200051a","size":4,"opcode":"fneg fp1, fp2","type":"sub","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f310","size":2,"opcode":"fsave (a0)","type":"store","family":"fpu","refptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"f350","size":2,"opcode":"frestore (a0)","type":"load","family":"fpu","refptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"f200051d","size":4,"opcode":"fcos fp1, fp2","type":"mov","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}}]
+[{"bytes":"f2004000","size":4,"opcode":"fmove.l d0, fp0","type":"mov","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"d0"},{"type":"reg","value":"fp0"}]}},{"bytes":"f23c44803f800000","size":8,"opcode":"fmove.s 1.000000, fp1","type":"mov","family":"fpu","refptr":0,"opex":{"operands":[{"type":"fp_single","value":1.0},{"type":"reg","value":"fp1"}]}},{"bytes":"f200053a","size":4,"opcode":"ftst fp1","type":"cmp","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"}]}},{"bytes":"f2000522","size":4,"opcode":"fadd fp1, fp2","type":"add","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000520","size":4,"opcode":"fdiv fp1, fp2","type":"div","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000521","size":4,"opcode":"fmod fp1, fp2","type":"mod","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000525","size":4,"opcode":"frem fp1, fp2","type":"mod","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000538","size":4,"opcode":"fcmp fp1, fp2","type":"cmp","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f2000518","size":4,"opcode":"fabs fp1, fp2","type":"undefined","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f200051a","size":4,"opcode":"fneg fp1, fp2","type":"sub","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}},{"bytes":"f310","size":2,"opcode":"fsave (a0)","type":"store","family":"fpu","refptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"f350","size":2,"opcode":"frestore (a0)","type":"load","family":"fpu","refptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"f200051d","size":4,"opcode":"fcos fp1, fp2","type":"mov","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp1"},{"type":"reg","value":"fp2"}]}}]
 EOF
 RUN
 
@@ -1157,11 +1250,11 @@ e asm.arch=m68k
 e asm.bits=32
 e asm.cpu=68020
 e asm.lines=false
-wx f2000025f2007fff
+wx f2000025f2107ff0
 aoj 2~{.[]\|{bytes,size,opcode,type,family,refptr,opex}}
 EOF
 EXPECT=<<EOF
-[{"bytes":"f2000025","size":4,"opcode":"frem fp0","type":"mod","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp0"},{"type":"reg","value":"fp0"}]}},{"bytes":"f2007fff","size":4,"opcode":"fmove.p fp7, d0{d7}","type":"mov","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp7"},{"type":"reg","value":"d0"},{"type":"reg","value":"d7"}]}}]
+[{"bytes":"f2000025","size":4,"opcode":"frem fp0","type":"mod","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp0"},{"type":"reg","value":"fp0"}]}},{"bytes":"f2107ff0","size":4,"opcode":"fmove.p fp7, (a0){d7}","type":"store","family":"fpu","refptr":0,"opex":{"operands":[{"type":"reg","value":"fp7"},{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0},{"type":"reg","value":"d7"}]}}]
 EOF
 RUN
 
@@ -1696,7 +1789,7 @@ EXPECT=<<EOF
   }
 ]
 -- 68000 aoj opex --
-[{"bytes":"4280","size":2,"opcode":"clr.l d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4480","size":2,"opcode":"neg.l d0","type":"sub","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"50c0","size":2,"opcode":"st.b d0","type":"cmov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4ed0","size":2,"opcode":"jmp (a0)","type":"ijmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4ebafffc","size":4,"opcode":"jsr 0x6(pc)","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":11,"address":0,"in_disp":0,"out_disp":0,"disp":-4,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":1}]}},{"bytes":"4eb900000010","size":6,"opcode":"jsr 0x10.l","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":17,"address":16,"in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4e500004","size":4,"opcode":"link.w a0, 0x4","type":"push","family":"cpu","stackptr":-4,"opex":{"operands":[{"type":"reg","value":"a0"},{"type":"imm","value":4}]}},{"bytes":"4e58","size":2,"opcode":"unlk a0","type":"pop","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"a0"}]}},{"bytes":"41d0","size":2,"opcode":"lea.l (a0), a0","type":"lea","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0},{"type":"reg","value":"a0"}]}},{"bytes":"48d00003","size":4,"opcode":"movem.l d0-d1, (a0)","type":"store","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg_bits","value":3},{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"7001","size":2,"opcode":"moveq 0x1, d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"imm","value":1},{"type":"reg","value":"d0"}]}},{"bytes":"6602","size":2,"opcode":"bne.b 0x24","type":"cjmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"br_disp","disp":2,"disp_size":1}]}},{"bytes":"4ac0","size":2,"opcode":"tas.b d0","type":"or","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}}]
+[{"bytes":"4280","size":2,"opcode":"clr.l d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4480","size":2,"opcode":"neg.l d0","type":"sub","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"50c0","size":2,"opcode":"st.b d0","type":"cmov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4ed0","size":2,"opcode":"jmp (a0)","type":"ijmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4ebafffc","size":4,"opcode":"jsr 0x6(pc)","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":11,"pc_offset":2,"address":6,"in_disp":0,"out_disp":0,"disp":-4,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":1}]}},{"bytes":"4eb900000010","size":6,"opcode":"jsr 0x10.l","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":17,"address":16,"in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4e500004","size":4,"opcode":"link.w a0, 0x4","type":"push","family":"cpu","stackptr":-4,"opex":{"operands":[{"type":"reg","value":"a0"},{"type":"imm","value":4}]}},{"bytes":"4e58","size":2,"opcode":"unlk a0","type":"pop","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"a0"}]}},{"bytes":"41d0","size":2,"opcode":"lea.l (a0), a0","type":"lea","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0},{"type":"reg","value":"a0"}]}},{"bytes":"48d00003","size":4,"opcode":"movem.l d0-d1, (a0)","type":"store","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg_bits","value":3},{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"7001","size":2,"opcode":"moveq 0x1, d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"imm","value":1},{"type":"reg","value":"d0"}]}},{"bytes":"6602","size":2,"opcode":"bne.b 0x24","type":"cjmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"br_disp","disp":2,"disp_size":1}]}},{"bytes":"4ac0","size":2,"opcode":"tas.b d0","type":"or","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}}]
 -- 68020 pd --
 0x00000000      callm 0x0, (a0)
 0x00000004      fmove.l d0, fp0
