@@ -95,6 +95,11 @@ RZ_IPI m68k_reg rz_m68k_op_base_reg(RZ_NONNULL const cs_m68k_op *op);
 RZ_IPI ut32 rz_m68k_op_absolute_address(RZ_NONNULL const cs_m68k_op *op, bool short_addr);
 RZ_IPI bool rz_m68k_op_is_mem_addr(RZ_NONNULL const cs_m68k_op *op);
 
+RZ_IPI size_t rz_m68k_cs_disasm(csh handle, cs_mode mode, RZ_NONNULL const ut8 *buf,
+	ut32 len, ut64 addr, RZ_NONNULL cs_insn **insn);
+RZ_IPI bool rz_m68k_address_mode_is_pc_relative(m68k_address_mode mode);
+RZ_IPI ut32 rz_m68k_pc_relative_base(RZ_NONNULL const cs_insn *insn,
+	RZ_NONNULL const cs_m68k_op *op);
 RZ_IPI ut64 rz_m68k_op_absolute_mem_address(RZ_NONNULL const cs_m68k_op *operand);
 RZ_IPI bool rz_m68k_op_is_absolute_mem(RZ_NONNULL const cs_m68k_op *operand);
 RZ_IPI bool rz_m68k_insn_cache_requires_address(ut32 insn_id);
