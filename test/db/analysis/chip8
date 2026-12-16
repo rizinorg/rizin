@@ -120,3 +120,24 @@ jump: 0x00000204
 fail: 0x00000202
 EOF
 RUN
+
+NAME=chip8 truncated 1-byte input does not OOB read
+FILE=hex://12
+CMDS=<<EOF
+e asm.arch=chip8
+b 1
+ao~size,type
+EOF
+EXPECT=<<EOF
+size: 0
+type: ill
+EOF
+RUN
+
+NAME=chip8 truncated 1-byte rz-asm disassembly returns invalid
+TOOL=rz-asm
+ARGS=-a chip8 -d 12
+EXPECT=<<EOF
+invalid
+EOF
+RUN
