@@ -516,6 +516,8 @@ typedef struct rz_cons_context_t {
 	char *lastOutput;
 	int lastLength;
 	bool lastEnabled;
+	int buffer_max; ///< Maximum output buffer size in bytes (0 = unlimited)
+	bool buffer_truncated; ///< True when output exceeded buffer_max since last reset
 	bool is_interactive;
 	bool last_interactive_option; ///< To be deprecated for a push/pop behavior
 	bool pageable;
@@ -989,6 +991,9 @@ RZ_API void rz_cons_chop(RZ_NONNULL RZ_BORROW RzCons *cons);
 RZ_API void rz_cons_set_raw(RZ_NONNULL RZ_BORROW RzCons *cons, bool b);
 RZ_API void rz_cons_set_interactive(RZ_NONNULL RZ_BORROW RzCons *cons, bool b);
 RZ_API void rz_cons_set_last_interactive(RZ_NONNULL RZ_BORROW RzCons *cons);
+RZ_API void rz_cons_set_max_buffer_size(RZ_NONNULL RZ_BORROW RzCons *cons, int max_size);
+RZ_API int rz_cons_get_max_buffer_size(RZ_NONNULL RZ_BORROW const RzCons *cons);
+RZ_API bool rz_cons_is_truncated(RZ_NONNULL RZ_BORROW const RzCons *cons);
 RZ_API void rz_cons_set_utf8(RZ_NONNULL RZ_BORROW RzCons *cons, bool b);
 RZ_API void rz_cons_grep(RZ_NONNULL RZ_BORROW RzCons *cons, const char *grep);
 
