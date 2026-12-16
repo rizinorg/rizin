@@ -165,3 +165,4 @@ dB "drr (x)" d3
 dB "ldi s, 1234h" aa1234
 dB "rol" d8
 dB "vmj 12h" cd12
+d "invalid" ef
