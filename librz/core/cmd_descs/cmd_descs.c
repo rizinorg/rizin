@@ -5358,6 +5358,14 @@ static const RzCmdDescHelp analysis_function_info_help = {
 	.args = analysis_function_info_args,
 };
 
+static const RzCmdDescArg analysis_function_summary_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_function_summary_help = {
+	.summary = "Show compact aggregate summary of function in current seek",
+	.args = analysis_function_summary_args,
+};
+
 static const RzCmdDescHelp afii_help = {
 	.summary = "Show/add/delete imports used in function in current seek",
 };
@@ -23474,6 +23482,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *afi_cd = rz_cmd_desc_group_state_new(core->rcmd, af_cd, "afi", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_TABLE, rz_analysis_function_info_handler, &analysis_function_info_help, &afi_help);
 	rz_warn_if_fail(afi_cd);
+	RzCmdDesc *analysis_function_summary_cd = rz_cmd_desc_argv_state_new(core->rcmd, afi_cd, "afiS", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_summary_handler, &analysis_function_summary_help);
+	rz_warn_if_fail(analysis_function_summary_cd);
+
 	RzCmdDesc *afii_cd = rz_cmd_desc_group_state_new(core->rcmd, afi_cd, "afii", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_import_list_handler, &analysis_function_import_list_help, &afii_help);
 	rz_warn_if_fail(afii_cd);
 	RzCmdDesc *analysis_function_import_list_del_cd = rz_cmd_desc_argv_new(core->rcmd, afii_cd, "afii-", rz_analysis_function_import_list_del_handler, &analysis_function_import_list_del_help);

@@ -524,6 +524,8 @@ RZ_IPI RzCmdStatus rz_analysis_function_list_calls_handler(RzCore *core, int arg
 RZ_IPI RzCmdStatus rz_analysis_function_list_ascii_handler(RzCore *core, int argc, const char **argv);
 // "afi"
 RZ_IPI RzCmdStatus rz_analysis_function_info_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "afiS"
+RZ_IPI RzCmdStatus rz_analysis_function_summary_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "afii"
 RZ_IPI RzCmdStatus rz_analysis_function_import_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "afii-"
