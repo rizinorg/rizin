@@ -1087,6 +1087,36 @@ bool test_rz_bin_pe_security_guards(void) {
 	mu_end;
 }
 
+bool test_rz_bin_pe_delay_import_truncated(void) {
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+
+	size_t pe_sz = 0;
+	ut8 *pe_data = (ut8 *)rz_file_slurp("bins/pe/delayimports.exe", &pe_sz);
+	mu_assert_notnull(pe_data, "slurp bins/pe/delayimports.exe");
+	mu_assert_true(pe_sz > 0x320, "delayimports.exe size covers delay table at 0x300");
+
+	// Truncate inside the first delay-import descriptor (0x300 + 8) and at the second (0x320)
+	const size_t trunc_sizes[] = { 0x308, 0x320 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(trunc_sizes); i++) {
+		RzBuffer *buf = rz_buf_new_with_bytes(pe_data, trunc_sizes[i]);
+		mu_assert_notnull(buf, "truncated pe buffer");
+		RzBinOptions opt = { 0 };
+		rz_bin_options_init(&opt, -1, 0, 0, false);
+		opt.filename = "bins/pe/delayimports.exe";
+		RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+		mu_assert_notnull(bf, "open truncated delay-import PE cleanly");
+		rz_bin_file_delete(bin, bf);
+		rz_buf_free(buf);
+	}
+	free(pe_data);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1103,6 +1133,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_elf_gnu_debugdata_no_recursion);
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
+	mu_run_test(test_rz_bin_pe_delay_import_truncated);
 	return tests_passed != tests_run;
 }
 
