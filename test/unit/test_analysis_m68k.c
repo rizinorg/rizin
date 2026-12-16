@@ -745,6 +745,21 @@ static bool test_m68k_conditional_and_packed_operands(void) {
 	mu_assert_true(m68k_value_mem(op.src[0], "a1", 1, RZ_ANALYSIS_ACC_R), "packed byte");
 	mu_assert_true(m68k_value_mem(op.dst, "a2", 2, RZ_ANALYSIS_ACC_W), "unpacked bytes");
 	rz_analysis_op_fini(&op);
+
+	// Each byte predecrements A7 by two, including the second operand.
+	mu_assert_true(m68k_decode(core, &op, "8f4f0000"), "PACK -(A7),-(A7),#0");
+	mu_assert_true(m68k_value_mem(op.src[0], "a7", 2, RZ_ANALYSIS_ACC_R), "two source bytes on the stack");
+	mu_assert_eq(op.src[0]->delta, -4, "two stack byte decrements");
+	mu_assert_true(m68k_value_mem(op.dst, "a7", 1, RZ_ANALYSIS_ACC_W), "packed stack byte");
+	mu_assert_eq(op.dst->delta, -6, "destination follows both source decrements");
+	rz_analysis_op_fini(&op);
+
+	mu_assert_true(m68k_decode(core, &op, "8f8f0000"), "UNPK -(A7),-(A7),#0");
+	mu_assert_true(m68k_value_mem(op.src[0], "a7", 1, RZ_ANALYSIS_ACC_R), "packed stack byte");
+	mu_assert_eq(op.src[0]->delta, -2, "one stack byte decrement");
+	mu_assert_true(m68k_value_mem(op.dst, "a7", 2, RZ_ANALYSIS_ACC_W), "unpacked stack bytes");
+	mu_assert_eq(op.dst->delta, -6, "destination follows the source decrement");
+	rz_analysis_op_fini(&op);
 	rz_core_free(core);
 	mu_end;
 }

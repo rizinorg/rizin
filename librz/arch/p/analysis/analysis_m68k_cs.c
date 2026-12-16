@@ -650,7 +650,7 @@ static RzAnalysisValue *m68k_pack_value(RzAnalysis *a, csh handle, const cs_insn
 	if (value && rz_m68k_op_is_predec_areg(operand)) {
 		value->type = RZ_ANALYSIS_VAL_MEM;
 		value->memref = size;
-		value->delta = -size * (operand->reg == M68K_REG_A7 ? 2 : 1);
+		value->delta = -(st64)size * (operand->reg == M68K_REG_A7 ? 2 : 1);
 	}
 	return value;
 }
