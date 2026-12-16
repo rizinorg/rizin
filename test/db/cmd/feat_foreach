@@ -25,7 +25,6 @@ NAME=@@c:/c/a fs:
 FILE=bins/mach0/mac-ls
 CMDS=<<EOF
 e search.in=bin.sections
-e search.asm.offset=aligned
 %v $$ @@c:/aoq fs:\[ra
 EOF
 EXPECT=<<EOF

@@ -1063,6 +1063,13 @@ RZ_API void rz_search_hit_detail_as_json(RZ_NONNULL const RzSearchHit *hit, RZ_N
 	}
 }
 
+/**
+ * \brief      Allocate and initialize a new string RzSearchHitDetail
+ *
+ * \param[in]  string  The string to store in the detail. It is duplicated.
+ *
+ * \return     On success returns a valid pointer, otherwise NULL (also when the string is NULL or empty)
+ */
 RZ_API RZ_OWN RzSearchHitDetail *rz_search_hit_detail_string_new(const char *string) {
 	if (RZ_STR_ISEMPTY(string)) {
 		return NULL;
