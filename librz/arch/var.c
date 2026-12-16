@@ -379,6 +379,8 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_set_var(
 			rz_type_free(var->type);
 			var->type = rz_type_clone_shallow(type);
 		}
+		var->guessed_width = false;
+		var->concrete_width = 0;
 	} else {
 		if (!var->type) {
 			var->type = var_type_default(fcn->analysis, size);
@@ -453,6 +455,8 @@ RZ_API void rz_analysis_var_set_type(RzAnalysisVar *var, RZ_OWN RzType *type, bo
 	rz_return_if_fail(var && type);
 	rz_type_free(var->type);
 	var->type = type;
+	var->guessed_width = false;
+	var->concrete_width = 0;
 	if (resolve_overlaps) {
 		rz_analysis_var_resolve_overlaps(var);
 	}
@@ -1181,6 +1185,95 @@ static inline bool is_not_read_nor_write(const RzAnalysisOpDirection direction) 
 	return direction != RZ_ANALYSIS_OP_DIR_READ && direction != RZ_ANALYSIS_OP_DIR_WRITE;
 }
 
+static int guessed_width_for_gap(ut64 gap) {
+	if (gap >= sizeof(int32_t)) {
+		return sizeof(int32_t);
+	}
+	if (gap >= sizeof(int16_t)) {
+		return sizeof(int16_t);
+	}
+	return sizeof(int8_t);
+}
+
+/**
+ * \brief Narrow a guessed-width stack local so it does not overlap a later stack variable.
+ */
+static void narrow_guessed_stack_var_to_neighbors(RzAnalysisFunction *fcn, RzAnalysisVar *var) {
+	if (!var || !var->guessed_width || var->storage.type != RZ_ANALYSIS_VAR_STORAGE_STACK ||
+		rz_analysis_var_is_arg(var) || var->origin.kind != RZ_ANALYSIS_VAR_ORIGIN_NONE || !var->type) {
+		return;
+	}
+	ut64 cur_bytes = rz_type_db_get_bitsize(fcn->analysis->typedb, var->type) / CHAR_BIT;
+	if (cur_bytes <= sizeof(int8_t)) {
+		return;
+	}
+	ut64 min_gap = cur_bytes;
+	void **it;
+	rz_pvector_foreach (&fcn->vars, it) {
+		RzAnalysisVar *other = *it;
+		if (!other || other == var || other->storage.type != RZ_ANALYSIS_VAR_STORAGE_STACK) {
+			continue;
+		}
+		if (other->storage.stack_off <= var->storage.stack_off) {
+			continue;
+		}
+		ut64 gap = (ut64)other->storage.stack_off - (ut64)var->storage.stack_off;
+		if (gap < min_gap) {
+			min_gap = gap;
+		}
+	}
+	if (min_gap >= cur_bytes) {
+		return;
+	}
+	int narrowed = guessed_width_for_gap(min_gap);
+	RzType *new_type = var_type_default(fcn->analysis, narrowed);
+	if (new_type) {
+		rz_type_free(var->type);
+		var->type = new_type;
+	}
+}
+
+/**
+ * \brief Narrow any earlier guessed-width stack locals that now overlap \p new_off.
+ */
+static void narrow_preceding_guessed_stack_vars(RzAnalysisFunction *fcn, RzStackAddr new_off) {
+	void **it;
+	rz_pvector_foreach (&fcn->vars, it) {
+		RzAnalysisVar *other = *it;
+		if (!other || !other->guessed_width || other->storage.type != RZ_ANALYSIS_VAR_STORAGE_STACK ||
+			other->storage.stack_off >= new_off) {
+			continue;
+		}
+		narrow_guessed_stack_var_to_neighbors(fcn, other);
+	}
+}
+
+/**
+ * \brief Refine a guessed-width stack variable once an actual memory access width is observed.
+ */
+static void refine_guessed_stack_var_width(RzAnalysis *analysis, RzAnalysisVar *var, int size) {
+	if (!var || var->origin.kind != RZ_ANALYSIS_VAR_ORIGIN_NONE) {
+		return;
+	}
+	if (!var->guessed_width && !var->concrete_width) {
+		return;
+	}
+	if (!var->guessed_width && (ut8)size <= var->concrete_width) {
+		return;
+	}
+	var->guessed_width = false;
+	var->concrete_width = (ut8)size;
+	ut64 cur_bytes = var->type ? rz_type_db_get_bitsize(analysis->typedb, var->type) / CHAR_BIT : 0;
+	if ((ut64)size == cur_bytes) {
+		return;
+	}
+	RzType *new_type = var_type_default(analysis, size);
+	if (new_type) {
+		rz_type_free(var->type);
+		var->type = new_type;
+	}
+}
+
 /**
  * \brief Recover a stack slot from a memory operand, falling back to ESIL.
  *
@@ -1192,6 +1285,8 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 	rz_return_if_fail(analysis && fcn && op && reg);
 	st64 addend = 0;
 	bool found_addend = false;
+	const bool is_lea = op->type == RZ_ANALYSIS_OP_TYPE_LEA;
+	bool has_mem_width = false;
 	int size = rz_analysis_guessed_mem_access_width(analysis);
 	size_t i;
 	for (i = 0; i <= RZ_ARRAY_SIZE(op->src); i++) {
@@ -1206,8 +1301,10 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 		if (value->regdelta) {
 			return;
 		}
-		if (value->memref == 1 || value->memref == 2 || value->memref == 4 || value->memref == 8) {
+		if (!is_lea && (value->memref == sizeof(int8_t) || value->memref == sizeof(int16_t) ||
+				       value->memref == sizeof(int32_t) || value->memref == sizeof(int64_t))) {
 			size = value->memref;
+			has_mem_width = true;
 		}
 		if (value == op->dst) {
 			continue;
@@ -1323,6 +1420,9 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 		const char *pfx = isarg ? ARGPREFIX : VARPREFIX;
 		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, stack_off);
 		if (var) {
+			if (has_mem_width) {
+				refine_guessed_stack_var_width(analysis, var, size);
+			}
 			rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
 			goto beach;
 		}
@@ -1372,6 +1472,11 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 			rz_analysis_var_storage_init_stack(&stor, stack_off);
 			RzAnalysisVar *var = rz_analysis_function_set_var(fcn, &stor, vartype, size, varname);
 			if (var) {
+				if (!vartype && !has_mem_width) {
+					var->guessed_width = true;
+					narrow_guessed_stack_var_to_neighbors(fcn, var);
+				}
+				narrow_preceding_guessed_stack_vars(fcn, stack_off);
 				rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
 			}
 			free(varname);
@@ -1381,6 +1486,9 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 		rz_analysis_var_storage_init_stack(&stor, stack_off);
 		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, stor.stack_off);
 		if (var) {
+			if (has_mem_width) {
+				refine_guessed_stack_var_width(analysis, var, size);
+			}
 			rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
 			goto beach;
 		}
@@ -1388,6 +1496,11 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 		if (varname) {
 			RzAnalysisVar *var = rz_analysis_function_set_var(fcn, &stor, NULL, size, varname);
 			if (var) {
+				if (!has_mem_width) {
+					var->guessed_width = true;
+					narrow_guessed_stack_var_to_neighbors(fcn, var);
+				}
+				narrow_preceding_guessed_stack_vars(fcn, stack_off);
 				rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
 			}
 			free(varname);
