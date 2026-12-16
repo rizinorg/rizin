@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "bin_pe.inc"
+#include "rz_bin_plugins.h"
 
 static bool pe_check_buffer(RzBuffer *b) {
 	ut64 length = rz_buf_size(b);
@@ -30,7 +31,8 @@ static bool pe_check_buffer(RzBuffer *b) {
 			}
 			if (!memcmp(buf, "PE", 2)) {
 				rz_buf_read_at(b, idx + 0x18, buf, sizeof(buf));
-				return !memcmp(buf, "\x0b\x01", 2);
+				// The VB6 plugin presents P-code programs.
+				return !memcmp(buf, "\x0b\x01", 2) && !rz_bin_plugin_vb6.check_buffer(b);
 			}
 		}
 	}

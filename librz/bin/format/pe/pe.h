@@ -147,6 +147,10 @@ typedef struct SDebugInfo {
 	char file_name[DBG_FILE_NAME_LEN];
 } SDebugInfo;
 
+// A PE32 object owns its VB6 project, which vb6.h describes.
+struct rz_bin_vb6_t;
+RZ_IPI void rz_bin_vb6_free(RZ_NULLABLE struct rz_bin_vb6_t *vb);
+
 #endif
 
 #define RzBinPEObj struct PE_(rz_bin_pe_obj_t)
@@ -165,6 +169,9 @@ struct PE_(rz_bin_pe_obj_t) {
 	Pe_image_security_directory *security_directory;
 
 	Pe_image_clr *clr; // dotnet information
+#ifndef RZ_BIN_PE64
+	struct rz_bin_vb6_t *vb6;
+#endif
 
 	/* store the section information for future use */
 	struct rz_bin_pe_section_t *sections;
@@ -289,3 +296,4 @@ PE_DWord PE_(bin_pe_va_to_rva)(RzBinPEObj *bin, PE_DWord va);
 void *PE_(rz_bin_pe_free)(RzBinPEObj *bin);
 RzBinPEObj *PE_(rz_bin_pe_new)(const char *file, bool verbose);
 RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose);
+RzBinPEObj *PE_(rz_bin_pe_new_buf_headers)(RzBuffer *buf);

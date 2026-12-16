@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "vb6.h"
+#include "../../../bin/format/pe/vb6.h"
 
 /// Entries of a counted list shown before eliding the rest.
 #define VB6_LIST_DISPLAY_MAX 16
@@ -103,16 +104,86 @@ static int decode_opcode(Vb6Instruction *insn, const ut8 *buf, int len) {
 	return insn->size = pos;
 }
 
+/** \brief Only follow a pool call into code when the thunk names a known descriptor. */
+static ut64 local_callee(RzBinObject *obj, RzBinPEObj *pe, ut32 thunk) {
+	// The sections of the image give the offset in pe->b, unlike the maps, which add the load address.
+	ut8 stub[VB6_THUNK_SIZE];
+	if (!vb6_read(pe, thunk, stub, sizeof(stub))) {
+		return UT64_MAX;
+	}
+	ut32 desc = vb6_thunk_descriptor(stub);
+	const Vb6Procedure *callee = desc ? vb6_find_procedure(pe->vb6, desc - 1) : NULL;
+	if (!callee || callee->vaddr + callee->size != desc) {
+		return UT64_MAX;
+	}
+	return rz_bin_object_addr_with_base(obj, callee->vaddr);
+}
+
+static void resolve_pool(Vb6Instruction *insn, RzBinObject *obj, RzBinPEObj *pe, const Vb6Procedure *proc) {
+	const char *fmt = insn->opcode->format;
+	if (*fmt == '*') {
+		fmt++;
+	}
+	for (size_t i = 0; fmt[i]; i++) {
+		if (fmt[i] != 'x' && fmt[i] != 'c' && fmt[i] != 's') {
+			continue;
+		}
+		ut64 index = insn->args[i];
+		ut32 value;
+		if (index >= proc->constants || !rz_buf_read_le32_at(pe->b, proc->pool + sizeof(value) * index, &value) || !value) {
+			return;
+		}
+		ut64 va = rz_bin_object_addr_with_base(obj, value);
+		if (!rz_bin_object_get_map_at(obj, va, true)) {
+			return;
+		}
+		insn->ptr = va;
+		if (fmt[i] == 'x') {
+			insn->callee = local_callee(obj, pe, value);
+		}
+		return;
+	}
+}
+
 /**
- * \brief Decode one instruction of a raw P-code stream.
+ * \brief Use the containing procedure for both relative labels and constant-pool indices.
+ *
+ * A raw stream has an implicit origin of zero. In a VB6 image a read may
+ * include a trailing descriptor, which is never part of the instruction.
  * \return Size on success, -1 for invalid data or the negated input size needed.
  */
-RZ_IPI int vb6_decode(RZ_OUT Vb6Instruction *insn, const ut8 *buf, int len) {
+RZ_IPI int vb6_decode(RZ_OUT Vb6Instruction *insn, RZ_NULLABLE RzBin *bin, ut64 addr, const ut8 *buf, int len) {
 	rz_return_val_if_fail(insn && buf, -1);
 	memset(insn, 0, sizeof(*insn));
-	// Labels are offsets from byte zero, and any 16-bit label is inside the stream.
-	insn->extent = UT16_MAX + 1;
-	return decode_opcode(insn, buf, len);
+	insn->ptr = UT64_MAX;
+	insn->callee = UT64_MAX;
+	RzBinObject *obj = bin ? rz_bin_cur_object(bin) : NULL;
+	if (!obj || !obj->plugin || !RZ_STR_EQ(obj->plugin->name, "vb6")) {
+		// Any 16-bit label is inside a raw stream.
+		insn->extent = UT16_MAX + 1;
+		return decode_opcode(insn, buf, len);
+	}
+	RzBinPEObj *pe = obj->bin_obj;
+	if (!pe || !pe->vb6) {
+		return -1;
+	}
+	ut64 va = addr - obj->baddr_shift;
+	const Vb6Procedure *proc = vb6_find_procedure(pe->vb6, va);
+	if (!proc) {
+		return -1;
+	}
+	insn->base = rz_bin_object_addr_with_base(obj, proc->vaddr);
+	insn->extent = proc->size;
+	if (insn->base > UT64_MAX - proc->size) {
+		return -1;
+	}
+	int left = proc->size - (va - proc->vaddr);
+	int size = decode_opcode(insn, buf, RZ_MIN(len, left));
+	if (size < 0) {
+		return size < -left ? -1 : size;
+	}
+	resolve_pool(insn, obj, pe, proc);
+	return size;
 }
 
 /** \brief Branches must stay inside the current procedure, before its descriptor. */
@@ -138,6 +209,10 @@ static void format_operand(const Vb6Instruction *insn, RzStrBuf *out, char kind,
 	case 's':
 	case 'c':
 	case 'x':
+		if (kind == 'x' && insn->callee != UT64_MAX) {
+			value = insn->callee;
+			break;
+		}
 		rz_strbuf_appendf(out, "pool[0x%" PFMT64x "]", value);
 		return;
 	case 'e':

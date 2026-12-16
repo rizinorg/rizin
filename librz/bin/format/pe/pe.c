@@ -37,7 +37,8 @@ PE_DWord PE_(bin_pe_va_to_rva)(RzBinPEObj *bin, PE_DWord va) {
 	return va - imageBase;
 }
 
-static int bin_pe_init(RzBinPEObj *bin) {
+/// The parts of the image the rest of it is located through.
+static bool bin_pe_init_headers(RzBinPEObj *bin) {
 	bin->dos_header = NULL;
 	bin->nt_headers = NULL;
 	bin->section_header = NULL;
@@ -62,6 +63,13 @@ static int bin_pe_init(RzBinPEObj *bin) {
 	bin->sections = PE_(rz_bin_pe_get_sections)(bin);
 	PE_(bin_pe_init_imports)(bin);
 	PE_(bin_pe_init_exports)(bin);
+	return true;
+}
+
+static int bin_pe_init(RzBinPEObj *bin) {
+	if (!bin_pe_init_headers(bin)) {
+		return false;
+	}
 	PE_(bin_pe_init_resource)(bin);
 	PE_(bin_pe_init_security)(bin);
 	PE_(bin_pe_init_relocs)(bin);
@@ -80,6 +88,9 @@ void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	if (!bin) {
 		return NULL;
 	}
+#ifndef RZ_BIN_PE64
+	rz_bin_vb6_free(bin->vb6);
+#endif
 	free(bin->dos_header);
 	free(bin->nt_headers);
 	free(bin->section_header);
@@ -103,6 +114,26 @@ void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	bin->b = NULL;
 	free(bin);
 	return NULL;
+}
+
+/**
+ * \brief Parse only the headers, sections, imports and exports of \p buf.
+ *
+ * They are the same as in a complete object, without the cost of the
+ * resources, relocations and signature.
+ */
+RzBinPEObj *PE_(rz_bin_pe_new_buf_headers)(RzBuffer *buf) {
+	RzBinPEObj *bin = RZ_NEW0(RzBinPEObj);
+	if (!bin) {
+		return NULL;
+	}
+	bin->kv = sdb_new0();
+	bin->b = rz_buf_ref(buf);
+	bin->size = rz_buf_size(buf);
+	if (!bin->kv || !bin_pe_init_headers(bin)) {
+		return PE_(rz_bin_pe_free)(bin);
+	}
+	return bin;
 }
 
 RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose) {
