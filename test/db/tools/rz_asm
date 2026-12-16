@@ -728,3 +728,21 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm propeller waitpeq opcode no NULL deref
+TOOL=rz-asm
+ARGS=-a propeller -d
+FILE=f03c0000
+EXPECT=<<EOF
+waitpeq 0x0, 0x0
+EOF
+RUN
+
+NAME=rz-asm propeller undecodable opcode returns invalid
+TOOL=rz-asm
+ARGS=-a propeller -d
+FILE=e83c0000
+EXPECT=<<EOF
+invalid
+EOF
+RUN
