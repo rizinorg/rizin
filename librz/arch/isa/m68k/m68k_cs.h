@@ -11,6 +11,13 @@
 #define M68K_MIN_OP_SIZE 2
 #define M68K_MAX_OP_SIZE 22
 
+// Capstone 4 and 5 do not expose the bitfield register encoding helpers.
+#ifndef M68K_BF_REG_FLAG
+#define M68K_BF_REG_FLAG   0x80
+#define M68K_BF_IS_REG(v)  ((v) & M68K_BF_REG_FLAG)
+#define M68K_BF_REG_NUM(v) ((v) & 7)
+#endif
+
 static inline cs_mode rz_m68k_cs_mode(RZ_NULLABLE const char *cpu) {
 	if (!cpu) {
 		return CS_MODE_M68K_040;

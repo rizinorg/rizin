@@ -897,7 +897,24 @@ static bool test_8051_short_buffer_bounds(void) {
 	mu_end;
 }
 
+static bool test_analysis_optype_names(void) {
+	const struct {
+		int type;
+		const char *name;
+	} cases[] = {
+		{ RZ_ANALYSIS_OP_TYPE_ABS, "abs" },
+		{ RZ_ANALYSIS_OP_TYPE_BCNT, "bcnt" },
+		{ RZ_ANALYSIS_OP_TYPE_REV, "rev" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_streq(rz_analysis_optype_to_string(cases[i].type), cases[i].name, "operation type name");
+		mu_assert_eq(rz_analysis_optype_from_string(cases[i].name), cases[i].type, "operation type round trip");
+	}
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);
 	mu_run_test(test_dalvik_switch_payload_bounds);
