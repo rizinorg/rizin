@@ -307,6 +307,92 @@ RZ_API void rz_analysis_il_vm_free(RZ_NULLABLE RzAnalysisILVM *vm) {
 	free(vm);
 }
 
+struct rz_analysis_il_vm_snapshot_t {
+	ut32 pc_len;
+	RzILVMSnapshot *vm_snap;
+	RzBufIOCacheSnapshot *io_snap;
+};
+
+static RzBuffer *analysis_il_vm_get_io_cache_buf(RzAnalysisILVM *vm) {
+	RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
+	if (!mem0 || rz_buf_type(mem0->buf) != RZ_BUFFER_IO_CACHE) {
+		return NULL;
+	}
+	return mem0->buf;
+}
+
+/**
+ * \brief Capture a checkpoint snapshot of \p vm's CPU state and isolated IO write cache.
+ *
+ * When \p vm was created with rz_analysis_il_vm_new_isolated(), both its RzILVM
+ * registers/PC and its RZ_BUFFER_IO_CACHE write overlay are snapshotted together.
+ * For non-isolated VMs, only the RzILVM state is snapshotted.
+ */
+RZ_API RZ_OWN RzAnalysisILVMSnapshot *rz_analysis_il_vm_snapshot_new(RZ_NONNULL RzAnalysisILVM *vm) {
+	rz_return_val_if_fail(vm && vm->vm, NULL);
+	RzAnalysisILVMSnapshot *snap = RZ_NEW0(RzAnalysisILVMSnapshot);
+	if (!snap) {
+		return NULL;
+	}
+	snap->pc_len = rz_il_vm_get_pc_len(vm->vm);
+	snap->vm_snap = rz_il_vm_snapshot_new(vm->vm);
+	RzBuffer *io_cache = analysis_il_vm_get_io_cache_buf(vm);
+	snap->io_snap = (snap->vm_snap && io_cache) ? rz_buf_io_cache_snapshot_new(io_cache) : NULL;
+	if (!snap->vm_snap || (io_cache && !snap->io_snap)) {
+		rz_analysis_il_vm_snapshot_free(snap);
+		return NULL;
+	}
+	return snap;
+}
+
+/**
+ * \brief Roll back \p vm's CPU state and isolated IO write cache to \p snap.
+ *
+ * Callers mirroring VM registers into an external RzReg should call
+ * rz_analysis_il_vm_sync_to_reg() after a successful restore.
+ */
+RZ_API bool rz_analysis_il_vm_snapshot_restore(RZ_NONNULL RzAnalysisILVM *vm, RZ_NONNULL const RzAnalysisILVMSnapshot *snap) {
+	rz_return_val_if_fail(vm && vm->vm && snap && snap->vm_snap, false);
+	if (rz_il_vm_get_pc_len(vm->vm) != snap->pc_len) {
+		return false;
+	}
+	RzBuffer *io_cache = analysis_il_vm_get_io_cache_buf(vm);
+	if ((io_cache != NULL) != (snap->io_snap != NULL)) {
+		return false;
+	}
+	if (io_cache && !rz_buf_io_cache_snapshot_restore(io_cache, snap->io_snap)) {
+		return false;
+	}
+	return rz_il_vm_snapshot_restore(vm->vm, snap->vm_snap);
+}
+
+/**
+ * \brief Free an RzAnalysisILVMSnapshot created by rz_analysis_il_vm_snapshot_new().
+ */
+RZ_API void rz_analysis_il_vm_snapshot_free(RZ_NULLABLE RzAnalysisILVMSnapshot *snap) {
+	if (!snap) {
+		return;
+	}
+	rz_il_vm_snapshot_free(snap->vm_snap);
+	rz_buf_io_cache_snapshot_free(snap->io_snap);
+	free(snap);
+}
+
+/**
+ * \brief Export coalesced dirty memory regions written by an isolated RzAnalysisILVM.
+ *
+ * Returns a sorted vector of RzBufIOCacheDirtyRegion entries for isolated VMs,
+ * or NULL if \p vm is not backed by an RZ_BUFFER_IO_CACHE buffer.
+ */
+RZ_API RZ_OWN RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *rz_analysis_il_vm_get_dirty_mem(RZ_NONNULL RzAnalysisILVM *vm) {
+	rz_return_val_if_fail(vm && vm->vm, NULL);
+	RzBuffer *io_cache = analysis_il_vm_get_io_cache_buf(vm);
+	if (!io_cache) {
+		return NULL;
+	}
+	return rz_buf_io_cache_get_dirty_regions(io_cache);
+}
+
 static void setup_vm_from_context(RzAnalysis *analysis, RzAnalysisILVM *vm, RZ_OWN RzAnalysisILContext *ctx) {
 	vm->vm = rz_il_vm_new(0, ctx->config->pc_size, ctx->config->big_endian, get_halt_exc_options(&analysis->coreb, analysis->core));
 	if (!vm->vm) {

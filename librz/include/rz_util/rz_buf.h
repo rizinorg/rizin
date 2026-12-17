@@ -3,6 +3,7 @@
 #include <rz_util/rz_mem.h>
 #include <rz_types.h>
 #include <rz_list.h>
+#include <rz_vector.h>
 #include <rz_util/rz_assert.h>
 
 #ifdef __cplusplus
@@ -432,6 +433,23 @@ static inline ut8 rz_buf_peek(RZ_NONNULL RzBuffer *b) {
 RZ_API const RzBufferSparseChunk *rz_buf_sparse_get_chunks(RzBuffer *b, RZ_NONNULL size_t *count);
 RZ_API void rz_buf_sparse_set_write_mode(RzBuffer *b, RzBufferSparseWriteMode mode);
 RZ_API bool rz_buf_sparse_populated_in(RzBuffer *b, ut64 from, ut64 to);
+
+// io_cache-specific
+
+typedef struct rz_buf_io_cache_dirty_region_t {
+	ut64 addr; ///< Start address of the contiguous dirty extent
+	ut64 size; ///< Size in bytes of \p data
+	ut8 *data; ///< Dirty bytes written to the isolated overlay
+} RzBufIOCacheDirtyRegion;
+
+typedef struct rz_buf_io_cache_snapshot_t RzBufIOCacheSnapshot;
+
+RZ_API void rz_buf_io_cache_dirty_region_free(RZ_NULLABLE RzBufIOCacheDirtyRegion *region);
+RZ_API RZ_OWN RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *rz_buf_io_cache_get_dirty_regions(RZ_NONNULL RzBuffer *b);
+RZ_API RZ_OWN RzBufIOCacheSnapshot *rz_buf_io_cache_snapshot_new(RZ_NONNULL RzBuffer *b);
+RZ_API bool rz_buf_io_cache_snapshot_restore(RZ_NONNULL RzBuffer *b, RZ_NONNULL const RzBufIOCacheSnapshot *snap);
+RZ_API void rz_buf_io_cache_snapshot_free(RZ_NULLABLE RzBufIOCacheSnapshot *snap);
+RZ_API bool rz_buf_io_cache_reset(RZ_NONNULL RzBuffer *b);
 
 RZ_API bool rz_deflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, ut64 block_size, ut8 *src_consumed, int wbits);
 RZ_API bool rz_deflate_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, ut64 block_size, ut8 *src_consumed);

@@ -318,7 +318,7 @@ RZ_API const RzBufferSparseChunk *rz_buf_sparse_get_chunks(RzBuffer *b, RZ_NONNU
 	}
 	SparsePriv *priv = get_priv_sparse(b);
 	*count = rz_vector_len(&priv->chunks);
-	return rz_vector_index_ptr(&priv->chunks, 0);
+	return *count ? rz_vector_index_ptr(&priv->chunks, 0) : NULL;
 }
 
 /// Only for sparse RzBuffers
