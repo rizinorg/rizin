@@ -86,6 +86,7 @@ RZ_API void rz_alloc_free(RZ_NULLABLE void *ptr);
 
 RZ_API void rz_alloc_tla_select_begin(RZ_NONNULL RzAlloc *alloc);
 RZ_API void rz_alloc_tla_select_end(RZ_NONNULL RzAlloc *alloc);
+RZ_API RZ_BORROW RzAlloc *rz_alloc_tla_get(void);
 RZ_API RZ_OWN void *rz_alloc_tla_new(size_t size);
 RZ_API RZ_OWN void *rz_alloc_tla_new0(size_t size);
 
