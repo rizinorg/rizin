@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/icj.schema.json",
+  "title": "Binary Classes (icj)",
+  "description": "Array of binary classes, methods, and fields returned by icj.",
+  "x-rizin-command": "icj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "classname",
+      "addr",
+      "methods",
+      "fields"
+    ],
+    "properties": {
+      "classname": {
+        "type": "string"
+      },
+      "addr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "index": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "visibility": {
+        "type": "string"
+      },
+      "super": {
+        "type": "string"
+      },
+      "methods": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "addr"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "addr": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "flags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "fields": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "addr": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string"
+            },
+            "flags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

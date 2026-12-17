@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/aflj.schema.json",
+  "title": "Function List (aflj)",
+  "description": "Array of analyzed functions returned by aflj.",
+  "x-rizin-command": "aflj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "offset",
+      "name",
+      "size",
+      "realsz",
+      "nbbs",
+      "edges"
+    ],
+    "properties": {
+      "offset": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "name": {
+        "type": "string"
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "realsz": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "is-pure": {
+        "type": [
+          "boolean",
+          "string"
+        ]
+      },
+      "noreturn": {
+        "type": "boolean"
+      },
+      "stackframe": {
+        "type": "integer"
+      },
+      "calltype": {
+        "type": "string"
+      },
+      "cost": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "cc": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "loops": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "bits": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "type": {
+        "type": "string"
+      },
+      "nbbs": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "edges": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "ebbs": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "signature": {
+        "type": "string"
+      },
+      "minbound": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "maxbound": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "indegree": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "outdegree": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "nlocals": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "nargs": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  }
+}

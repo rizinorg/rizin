@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iIj.schema.json",
+  "title": "Binary Info (iIj)",
+  "description": "Binary metadata object returned by iIj.",
+  "x-rizin-command": "iIj",
+  "type": "object",
+  "required": [
+    "arch",
+    "bits",
+    "endian",
+    "bintype"
+  ],
+  "properties": {
+    "arch": {
+      "type": "string"
+    },
+    "bits": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "endian": {
+      "type": "string"
+    },
+    "bintype": {
+      "type": "string"
+    },
+    "class": {
+      "type": "string"
+    },
+    "baddr": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "binsz": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "laddr": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lang": {
+      "type": "string"
+    },
+    "machine": {
+      "type": "string"
+    },
+    "os": {
+      "type": "string"
+    },
+    "subsys": {
+      "type": "string"
+    },
+    "stripped": {
+      "type": "boolean"
+    },
+    "havecode": {
+      "type": "boolean"
+    },
+    "va": {
+      "type": "boolean"
+    },
+    "static": {
+      "type": "boolean"
+    },
+    "pie": {
+      "type": "boolean"
+    },
+    "nx": {
+      "type": "boolean"
+    },
+    "canary": {
+      "type": "boolean"
+    },
+    "relocs": {
+      "type": "boolean"
+    }
+  }
+}

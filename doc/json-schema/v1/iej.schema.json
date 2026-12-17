@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iej.schema.json",
+  "title": "Binary Entrypoints (iej)",
+  "description": "Array of binary entrypoints returned by iej.",
+  "x-rizin-command": "iej",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "vaddr",
+      "paddr",
+      "type"
+    ],
+    "properties": {
+      "vaddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "paddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "baddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "laddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "hvaddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "haddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "type": {
+        "type": "string"
+      }
+    }
+  }
+}

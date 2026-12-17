@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/afbj.schema.json",
+  "title": "Function Basic Blocks (afbj)",
+  "description": "Array of function basic blocks returned by afbj.",
+  "x-rizin-command": "afbj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "addr",
+      "size",
+      "ninstr"
+    ],
+    "properties": {
+      "opaddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "addr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "jump": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "fail": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "inputs": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "outputs": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "ninstr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "traced": {
+        "type": "boolean"
+      }
+    }
+  }
+}
