@@ -454,7 +454,13 @@ RZ_API void rz_alloc_free(void *ptr) {
 
 static RZ_ALLOC_TH_LOCAL RzAlloc *rz_alloc_ambient_allocator = NULL;
 
-static RzAlloc *rz_alloc_tla_get(void) {
+/**
+ * \brief Returns the allocator currently selected via rz_alloc_tla_select_begin(),
+ * or the default allocator if none is selected.
+ *
+ * \return a borrowed RzAlloc
+ */
+RZ_API RZ_BORROW RzAlloc *rz_alloc_tla_get(void) {
 	return rz_alloc_ambient_allocator ? rz_alloc_ambient_allocator : rz_alloc_default_allocator();
 }
 
