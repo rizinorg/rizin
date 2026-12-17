@@ -78,7 +78,9 @@ static const RzCmdDescDetail analyze_n_ins_details[2];
 static const RzCmdDescDetail analyze_esil_insn_access_details[4];
 static const RzCmdDescDetail aI_details[2];
 static const RzCmdDescDetail basefind_compute_details[2];
+static const RzCmdDescDetail cmd_cmp_disasm_details[2];
 static const RzCmdDescDetail cmd_cmp_unified_details[2];
+static const RzCmdDescDetail cmd_cmp_unified_disasm_details[2];
 static const RzCmdDescDetail cw_details[2];
 static const RzCmdDescDetail cmd_debug_list_bp_details[2];
 static const RzCmdDescDetail cmd_debug_add_cond_bp_details[2];
@@ -8870,6 +8872,14 @@ static const RzCmdDescHelp cmd_cmp_hex_diff_lines_help = {
 	.args = cmd_cmp_hex_diff_lines_args,
 };
 
+static const RzCmdDescDetailEntry cmd_cmp_disasm_Examples_detail_entries[] = {
+	{ .text = "ccdj", .arg_str = " $$+16 @!16", .comment = "Compare two adjacent 16-byte blocks as pairs of instructions" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_cmp_disasm_details[] = {
+	{ .name = "Examples", .entries = cmd_cmp_disasm_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_cmp_disasm_args[] = {
 	{
 		.name = "addr",
@@ -8881,7 +8891,8 @@ static const RzCmdDescArg cmd_cmp_disasm_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_cmp_disasm_help = {
-	.summary = "Compare disassembly of block size at <addr> and at the current offset",
+	.summary = "Compare the current block's instructions with those at <addr> (default 0)",
+	.details = cmd_cmp_disasm_details,
 	.args = cmd_cmp_disasm_args,
 };
 
@@ -8980,6 +8991,14 @@ static const RzCmdDescHelp cmd_cmp_unified8_help = {
 	.args = cmd_cmp_unified8_args,
 };
 
+static const RzCmdDescDetailEntry cmd_cmp_unified_disasm_Examples_detail_entries[] = {
+	{ .text = "cudj", .arg_str = " sym.main @!16", .comment = "Compare 16 bytes with main using the same instruction pairs as ccdj" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_cmp_unified_disasm_details[] = {
+	{ .name = "Examples", .entries = cmd_cmp_unified_disasm_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_cmp_unified_disasm_args[] = {
 	{
 		.name = "offset",
@@ -8990,7 +9009,8 @@ static const RzCmdDescArg cmd_cmp_unified_disasm_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_cmp_unified_disasm_help = {
-	.summary = "Compare disassembly at <offset> with the current offset",
+	.summary = "Compare the current block's instructions with those at <offset>",
+	.details = cmd_cmp_unified_disasm_details,
 	.args = cmd_cmp_unified_disasm_args,
 };
 
@@ -24208,7 +24228,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_cmp_hex_diff_lines_cd = rz_cmd_desc_argv_new(core->rcmd, c_cd, "ccc", rz_cmd_cmp_hex_diff_lines_handler, &cmd_cmp_hex_diff_lines_help);
 	rz_warn_if_fail(cmd_cmp_hex_diff_lines_cd);
 
-	RzCmdDesc *cmd_cmp_disasm_cd = rz_cmd_desc_argv_new(core->rcmd, c_cd, "ccd", rz_cmd_cmp_disasm_handler, &cmd_cmp_disasm_help);
+	RzCmdDesc *cmd_cmp_disasm_cd = rz_cmd_desc_argv_state_new(core->rcmd, c_cd, "ccd", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_cmp_disasm_handler, &cmd_cmp_disasm_help);
 	rz_warn_if_fail(cmd_cmp_disasm_cd);
 
 	RzCmdDesc *cmd_cmp_file_cd = rz_cmd_desc_argv_state_new(core->rcmd, c_cd, "cf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_cmp_file_handler, &cmd_cmp_file_help);
@@ -24228,7 +24248,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_cmp_unified8_cd = rz_cmd_desc_argv_new(core->rcmd, cu_cd, "cu8", rz_cmd_cmp_unified8_handler, &cmd_cmp_unified8_help);
 	rz_warn_if_fail(cmd_cmp_unified8_cd);
 
-	RzCmdDesc *cmd_cmp_unified_disasm_cd = rz_cmd_desc_argv_new(core->rcmd, cu_cd, "cud", rz_cmd_cmp_unified_disasm_handler, &cmd_cmp_unified_disasm_help);
+	RzCmdDesc *cmd_cmp_unified_disasm_cd = rz_cmd_desc_argv_state_new(core->rcmd, cu_cd, "cud", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_cmp_unified_disasm_handler, &cmd_cmp_unified_disasm_help);
 	rz_warn_if_fail(cmd_cmp_unified_disasm_cd);
 
 	RzCmdDesc *cw_cd = rz_cmd_desc_group_new(core->rcmd, c_cd, "cw", rz_cmd_cmp_add_memory_watcher_handler, &cmd_cmp_add_memory_watcher_help, &cw_help);
