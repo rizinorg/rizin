@@ -84,6 +84,24 @@ RZ_API void rz_analysis_rtti_print_all(RzAnalysis *analysis, RzOutputMode mode, 
 	rz_interrupt_break_pop(analysis->intr);
 }
 
+static bool has_delphi_sections(RzAnalysis *analysis, RzBinObject *bin_obj) {
+	const RzPVector /*<RzBinSection *>*/ *sections = analysis->binb.get_sections(bin_obj);
+	if (!sections) {
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (sections, it) {
+		const RzBinSection *sec = *it;
+		if (!sec || sec->is_segment || RZ_STR_ISEMPTY(sec->name)) {
+			continue;
+		}
+		if (RZ_STR_EQ(sec->name, "CODE") || RZ_STR_EQ(sec->name, ".itext")) {
+			return true;
+		}
+	}
+	return false;
+}
+
 RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 	RzBinObject *bin_obj = rz_bin_cur_object(analysis->binb.bin);
 	if (!bin_obj) {
@@ -92,6 +110,9 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 	switch (bin_obj->lang) {
 	case RZ_BIN_LANGUAGE_DLANG:
 		rz_analysis_rtti_dlang(analysis);
+		break;
+	case RZ_BIN_LANGUAGE_PASCAL:
+		rz_analysis_rtti_delphi(analysis);
 		break;
 	case RZ_BIN_LANGUAGE_RUST:
 		rz_analysis_rtti_rust(analysis);
@@ -115,6 +136,8 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 				rz_analysis_rtti_itanium_recover_all(&context, vtables);
 			}
 			rz_analysis_no_rtti_analysis(&context, vtables);
+		} else if (has_delphi_sections(analysis, bin_obj)) {
+			rz_analysis_rtti_delphi(analysis);
 		}
 		rz_list_free(vtables);
 		rz_interrupt_break_pop(analysis->intr);
