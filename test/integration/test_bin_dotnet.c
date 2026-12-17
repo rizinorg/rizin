@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <rz_analysis.h>
 #include <rz_bin.h>
 #include <rz_util.h>
 #include "../unit/minunit.h"
@@ -504,12 +505,221 @@ static bool test_dotnet_cil_enrichment_and_imports(void) {
 	mu_end;
 }
 
+static bool test_dotnet_cil_switch_and_field_xrefs(void) {
+	// 1. Reborn_Stub-strings.exe: FieldRVA get_offset('f', ...) + CIL op analysis
+	size_t sz = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/pe/Reborn_Stub-strings.exe", &sz);
+	mu_assert_notnull(data, "slurp Reborn_Stub-strings.exe");
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_pe_bytes(bin, data, sz, "bins/pe/Reborn_Stub-strings.exe");
+	mu_assert_notnull(bf, "open Reborn_Stub-strings.exe");
+	ut32 rva_rids[3] = { 0 };
+	ut64 rva_vaddrs[3] = { 0 };
+	size_t rva_found = 0;
+	for (int rid = 1; rid <= 512 && rva_found < 3; rid++) {
+		ut64 va = bf->o->plugin->get_offset(bf, 'f', rid);
+		if (va != UT64_MAX) {
+			rva_rids[rva_found] = (ut32)rid;
+			rva_vaddrs[rva_found] = va;
+			rva_found++;
+		}
+	}
+	mu_assert_eq(rva_found, 3, "Reborn_Stub-strings.exe exposes 3 FieldRVA entries");
+	mu_assert_eq(rva_vaddrs[0], 0x00402050u, "FieldRVA 0 vaddr");
+	mu_assert_eq(rva_vaddrs[1], 0x00402b10u, "FieldRVA 1 vaddr");
+	mu_assert_eq(rva_vaddrs[2], 0x0043ac90u, "FieldRVA 2 vaddr");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 'f', 1), UT64_MAX, "non-FieldRVA field returns UT64_MAX");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 'f', 0), UT64_MAX, "FieldRVA RID 0 returns UT64_MAX");
+
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	rz_bin_bind(bin, (RzBinBind *)rz_analysis_get_bin_bind(analysis));
+	mu_assert_true(rz_analysis_use(analysis, "cil"), "use cil analysis plugin");
+
+	// CIL switch with 3 signed 32-bit relative targets (+4, +16, -2) at addr 0x1000 (size = 1 + 4 + 12 = 17)
+	const ut8 sw_bytes[] = {
+		0x45,
+		0x03,
+		0x00,
+		0x00,
+		0x00,
+		0x04,
+		0x00,
+		0x00,
+		0x00,
+		0x10,
+		0x00,
+		0x00,
+		0x00,
+		0xfe,
+		0xff,
+		0xff,
+		0xff,
+	};
+	RzAnalysisOp op = { 0 };
+	rz_analysis_op_init(&op);
+	int op_sz = rz_analysis_op(analysis, &op, 0x1000, sw_bytes, sizeof(sw_bytes), RZ_ANALYSIS_OP_MASK_BASIC);
+	mu_assert_eq(op_sz, (int)sizeof(sw_bytes), "switch op size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_SWITCH, "switch op type");
+	mu_assert_eq(op.fail, 0x1011u, "switch default fallthrough");
+	mu_assert_notnull(op.switch_op, "switch_op populated");
+	mu_assert_eq(rz_list_length(op.switch_op->cases), 3, "3 switch cases");
+	const ut64 exp_targets[] = { 0x1015u, 0x1021u, 0x100fu };
+	RzListIter *it;
+	RzAnalysisCaseOp *cop;
+	ut32 ci = 0;
+	rz_list_foreach (op.switch_op->cases, it, cop) {
+		mu_assert_eq(cop->value, ci, "switch case value");
+		mu_assert_eq(cop->jump, exp_targets[ci], "switch case jump target");
+		ci++;
+	}
+	rz_analysis_op_fini(&op);
+
+	// switch with count == 0 -> no switch_op allocated, fail == addr + 5
+	const ut8 sw_empty_bytes[] = { 0x45, 0x00, 0x00, 0x00, 0x00 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, sw_empty_bytes, sizeof(sw_empty_bytes), RZ_ANALYSIS_OP_MASK_BASIC),
+		(int)sizeof(sw_empty_bytes), "empty switch op size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_SWITCH, "empty switch op type");
+	mu_assert_eq(op.fail, 0x1005u, "empty switch default fallthrough");
+	mu_assert_null(op.switch_op, "empty switch allocates no switch_op");
+	rz_analysis_op_fini(&op);
+
+	// prefixed switch (volatile. switch) with 2 cases (+8, -4) at addr 0x1000 (size = 2 + 1 + 4 + 8 = 15)
+	const ut8 sw_prefixed_bytes[] = {
+		0xfe,
+		0x13,
+		0x45,
+		0x02,
+		0x00,
+		0x00,
+		0x00,
+		0x08,
+		0x00,
+		0x00,
+		0x00,
+		0xfc,
+		0xff,
+		0xff,
+		0xff,
+	};
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, sw_prefixed_bytes, sizeof(sw_prefixed_bytes), RZ_ANALYSIS_OP_MASK_BASIC),
+		(int)sizeof(sw_prefixed_bytes), "prefixed switch op size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_SWITCH, "prefixed switch op type");
+	mu_assert_eq(op.fail, 0x100fu, "prefixed switch default fallthrough");
+	mu_assert_notnull(op.switch_op, "prefixed switch_op populated");
+	mu_assert_eq(rz_list_length(op.switch_op->cases), 2, "2 prefixed switch cases");
+	const ut64 exp_prefixed_targets[] = { 0x1017u, 0x100bu };
+	ci = 0;
+	rz_list_foreach (op.switch_op->cases, it, cop) {
+		mu_assert_eq(cop->value, ci, "prefixed switch case value");
+		mu_assert_eq(cop->jump, exp_prefixed_targets[ci], "prefixed switch case jump target");
+		ci++;
+	}
+	rz_analysis_op_fini(&op);
+
+	// ldtoken Field (0x04000000 | rva_rids[0]) -> op.ptr == rva_vaddrs[0]
+	ut8 ldtoken_field[5] = { 0xd0 };
+	rz_write_le32(ldtoken_field + 1, 0x04000000u | rva_rids[0]);
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, ldtoken_field, sizeof(ldtoken_field), RZ_ANALYSIS_OP_MASK_BASIC), 5, "ldtoken field size");
+	mu_assert_eq(op.ptr, rva_vaddrs[0], "ldtoken Field resolves FieldRVA ptr");
+	rz_analysis_op_fini(&op);
+
+	// ldtoken TypeDef (0x02000001) -> op.ptr == UT64_MAX
+	const ut8 ldtoken_td[] = { 0xd0, 0x01, 0x00, 0x00, 0x02 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, ldtoken_td, sizeof(ldtoken_td), RZ_ANALYSIS_OP_MASK_BASIC), 5, "ldtoken typedef size");
+	mu_assert_eq(op.ptr, UT64_MAX, "ldtoken TypeDef leaves ptr UT64_MAX");
+	rz_analysis_op_fini(&op);
+
+	// ldfld / ldsfld Field -> op.ptr == FieldRVA vaddr
+	ut8 ldfld_bytes[5] = { 0x7b };
+	rz_write_le32(ldfld_bytes + 1, 0x04000000u | rva_rids[2]);
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, ldfld_bytes, sizeof(ldfld_bytes), RZ_ANALYSIS_OP_MASK_BASIC), 5, "ldfld size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_LOAD, "ldfld type");
+	mu_assert_eq(op.ptr, rva_vaddrs[2], "ldfld resolves FieldRVA ptr");
+	rz_analysis_op_fini(&op);
+
+	ut8 ldsfld_bytes[5] = { 0x7e };
+	rz_write_le32(ldsfld_bytes + 1, 0x04000000u | rva_rids[1]);
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, ldsfld_bytes, sizeof(ldsfld_bytes), RZ_ANALYSIS_OP_MASK_BASIC), 5, "ldsfld size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_LOAD, "ldsfld type");
+	mu_assert_eq(op.ptr, rva_vaddrs[1], "ldsfld resolves FieldRVA ptr");
+	rz_analysis_op_fini(&op);
+
+	// stfld / stsfld Field -> op.ptr == FieldRVA vaddr
+	ut8 stfld_bytes[5] = { 0x7d };
+	rz_write_le32(stfld_bytes + 1, 0x04000000u | rva_rids[1]);
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, stfld_bytes, sizeof(stfld_bytes), RZ_ANALYSIS_OP_MASK_BASIC), 5, "stfld size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_STORE, "stfld type");
+	mu_assert_eq(op.ptr, rva_vaddrs[1], "stfld resolves FieldRVA ptr");
+	rz_analysis_op_fini(&op);
+
+	ut8 stsfld_bytes[5] = { 0x80 };
+	rz_write_le32(stsfld_bytes + 1, 0x04000000u | rva_rids[0]);
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, stsfld_bytes, sizeof(stsfld_bytes), RZ_ANALYSIS_OP_MASK_BASIC), 5, "stsfld size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_STORE, "stsfld type");
+	mu_assert_eq(op.ptr, rva_vaddrs[0], "stsfld resolves FieldRVA ptr");
+	rz_analysis_op_fini(&op);
+
+	// Non-field stores (stloc.0, stind.i4, and prefixed stind.i4 carrying a Field token) must NOT set op.ptr
+	const ut8 stloc0_bytes[] = { 0x0a };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, stloc0_bytes, sizeof(stloc0_bytes), RZ_ANALYSIS_OP_MASK_BASIC), 1, "stloc.0 size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_STORE, "stloc.0 type");
+	mu_assert_eq(op.ptr, UT64_MAX, "stloc.0 does not set op.ptr");
+	rz_analysis_op_fini(&op);
+
+	const ut8 stind_i4_bytes[] = { 0x54 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, stind_i4_bytes, sizeof(stind_i4_bytes), RZ_ANALYSIS_OP_MASK_BASIC), 1, "stind.i4 size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_STORE, "stind.i4 type");
+	mu_assert_eq(op.ptr, UT64_MAX, "stind.i4 does not set op.ptr");
+	rz_analysis_op_fini(&op);
+
+	ut8 constrained_stind_bytes[7] = { 0xfe, 0x16, 0x00, 0x00, 0x00, 0x00, 0x54 };
+	rz_write_le32(constrained_stind_bytes + 2, 0x04000000u | rva_rids[0]);
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, constrained_stind_bytes, sizeof(constrained_stind_bytes), RZ_ANALYSIS_OP_MASK_BASIC),
+		(int)sizeof(constrained_stind_bytes), "constrained. stind.i4 size");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_STORE, "constrained. stind.i4 type");
+	mu_assert_eq(op.ptr, UT64_MAX, "constrained. stind.i4 does not fall through to InlineField");
+	rz_analysis_op_fini(&op);
+
+	// ldtoken MethodDef (0x06000001) & ldftn MethodDef (0x06000001) -> op.ptr == methoddef 1 vaddr
+	ut64 m1_vaddr = bf->o->plugin->get_offset(bf, 'd', 1);
+	mu_assert_neq(m1_vaddr, UT64_MAX, "MethodDef 1 has valid vaddr");
+	const ut8 ldtoken_md[] = { 0xd0, 0x01, 0x00, 0x00, 0x06 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, ldtoken_md, sizeof(ldtoken_md), RZ_ANALYSIS_OP_MASK_BASIC), 5, "ldtoken method size");
+	mu_assert_eq(op.ptr, m1_vaddr, "ldtoken MethodDef resolves method vaddr");
+	rz_analysis_op_fini(&op);
+
+	const ut8 ldftn_bytes[] = { 0xfe, 0x06, 0x01, 0x00, 0x00, 0x06 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, ldftn_bytes, sizeof(ldftn_bytes), RZ_ANALYSIS_OP_MASK_BASIC), 6, "ldftn size");
+	mu_assert_eq(op.ptr, m1_vaddr, "ldftn resolves method vaddr");
+	rz_analysis_op_fini(&op);
+
+	rz_analysis_free(analysis);
+	rz_bin_free(bin);
+	free(data);
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_dotnet_valid_binaries);
 	mu_run_test(test_dotnet_non_clr_pe);
 	mu_run_test(test_dotnet_uncompressed_and_extradata);
 	mu_run_test(test_dotnet_malformed_mutations);
 	mu_run_test(test_dotnet_cil_enrichment_and_imports);
+	mu_run_test(test_dotnet_cil_switch_and_field_xrefs);
 	return tests_passed != tests_run;
 }
 

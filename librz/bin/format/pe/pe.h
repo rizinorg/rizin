@@ -263,6 +263,7 @@ struct PE_(obj_t) {
 	RzVector /*<PeClrString>*/ *clr_strings;
 	RzVector /*<PeClrMethod>*/ *clr_methods; ///< indexed by MethodDef RID - 1
 	RzVector /*<PeException>*/ *clr_exceptions; ///< exception handlers of the .NET methods
+	HtUU *clr_field_rvas; ///< maps Field RID -> RVA from FieldRVA table
 	struct pe_addr_t *clr_entrypoint; ///< NULL when there is no managed one
 	RzVector /*<PeException>*/ *exceptions; ///< x64 exception data, only for PE32+
 	ut64 go_pclntab_paddr; ///< 0 when the file has no Go pclntab
@@ -283,6 +284,7 @@ void PE_(bin_pe_get_clr_imports)(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzPVect
 void PE_(bin_pe_get_clr_libs)(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzPVector /*<char *>*/ *out);
 ut64 PE_(bin_pe_get_clr_methoddef_offset)(RZ_NONNULL const PeObj *bin, ut32 method_rid);
 ut64 PE_(bin_pe_get_clr_us_offset)(RZ_NONNULL const PeObj *bin, ut32 us_offset);
+ut64 PE_(bin_pe_get_clr_field_offset)(RZ_NONNULL const PeObj *bin, ut32 field_rid);
 RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_clr_entrypoint)(RZ_NONNULL const PeObj *bin);
 
 // pe_debug.c
