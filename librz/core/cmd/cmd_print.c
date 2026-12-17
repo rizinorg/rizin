@@ -2980,6 +2980,85 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instructions_with_flow_handler(RzCore *c
 	return RZ_CMD_STATUS_OK;
 }
 
+#define PDF_DISCONT_GAP_LIMIT 4096
+
+static int pdf_bb_cmpaddr(const void *a, const void *b, void *user) {
+	const RzAnalysisBlock *ba = (const RzAnalysisBlock *)a;
+	const RzAnalysisBlock *bb = (const RzAnalysisBlock *)b;
+	if (ba->addr < bb->addr) {
+		return -1;
+	}
+	if (ba->addr > bb->addr) {
+		return 1;
+	}
+	return 0;
+}
+
+static RzCmdStatus print_discontinuous_function(RzCore *core, RzAnalysisFunction *function, RzCmdStateOutput *state) {
+	if (rz_pvector_empty(function->bbs)) {
+		RZ_LOG_ERROR("Cannot print function with no basic blocks\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzPVector /*<RzAnalysisBlock *>*/ *sorted = rz_pvector_clone(function->bbs);
+	if (!sorted) {
+		RZ_LOG_ERROR("Cannot allocate basic block list\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_pvector_sort(sorted, pdf_bb_cmpaddr, NULL);
+
+	RzCoreDisasmOptions disasm_options = {
+		.cbytes = 1,
+		.function = function,
+	};
+	ut64 total_insns = 0;
+	ut64 prev_end = UT64_MAX;
+	size_t n = rz_pvector_len(sorted);
+	size_t i = 0;
+	while (i < n) {
+		RzAnalysisBlock *first = rz_pvector_at(sorted, i);
+		i++;
+		if (!first->size) {
+			continue;
+		}
+		ut64 chunk_start = first->addr;
+		ut64 chunk_end = first->addr + first->size;
+		while (i < n) {
+			RzAnalysisBlock *next = rz_pvector_at(sorted, i);
+			if (!next->size) {
+				i++;
+				continue;
+			}
+			if (next->addr > chunk_end) {
+				break;
+			}
+			ut64 next_end = next->addr + next->size;
+			if (next_end > chunk_end) {
+				chunk_end = next_end;
+			}
+			i++;
+		}
+		ut64 chunk_size = chunk_end - chunk_start;
+		ut8 *bytes = malloc(chunk_size);
+		if (!bytes) {
+			RZ_LOG_ERROR("Cannot allocate buffer\n");
+			rz_pvector_free(sorted);
+			return RZ_CMD_STATUS_ERROR;
+		}
+		if (prev_end != UT64_MAX && chunk_start > prev_end) {
+			rz_cons_printf(core->cons, "; -- discontinuous chunk 0x%" PFMT64x " (gap 0x%" PFMT64x ") --\n",
+				chunk_start, chunk_start - prev_end);
+		}
+		(void)rz_io_read_at_mapped(core->io, chunk_start, bytes, chunk_size);
+		total_insns += (ut64)rz_core_print_disasm(core, chunk_start, bytes, chunk_size, chunk_size, state, &disasm_options);
+		free(bytes);
+		prev_end = chunk_end;
+	}
+
+	core->num->value = total_insns;
+	rz_pvector_free(sorted);
+	return RZ_CMD_STATUS_OK;
+}
+
 RZ_IPI RzCmdStatus rz_cmd_disassembly_function_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	core->num->value = 0;
 	ut32 old_blocksize = core->blocksize;
@@ -2999,10 +3078,11 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_function_handler(RzCore *core, int argc, c
 	}
 
 	ut64 linear_size = rz_analysis_function_linear_size(function);
-	ut64 max_real_size = rz_analysis_function_realsize(function) + 4096;
+	ut64 max_real_size = rz_analysis_function_realsize(function) + PDF_DISCONT_GAP_LIMIT;
 	if (max_real_size < linear_size) {
-		RZ_LOG_ERROR("Linear size differs too much from the bbsum, please use pdr instead.\n");
-		return RZ_CMD_STATUS_ERROR;
+		RzCmdStatus status = print_discontinuous_function(core, function, state);
+		rz_core_block_size(core, old_blocksize);
+		return status;
 	}
 
 	ut64 start = function->addr; // For pdf, start disassembling at the entrypoint
