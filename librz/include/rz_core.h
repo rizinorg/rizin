@@ -383,6 +383,7 @@ struct rz_core_t {
 	RzList /*<char *>*/ *ropchain;
 	RzCoreSeekHistory seek_history;
 	struct rz_core_analysis_undo_t *analysis_undo;
+	struct rz_core_snapshots_t *snapshots;
 	ut64 last_prj_save_hash;
 	char *last_prj_save_path;
 	RzHash *hash;
@@ -1483,6 +1484,29 @@ RZ_API size_t rz_core_analysis_undo_count(RZ_NONNULL const RzCore *core);
 RZ_API size_t rz_core_analysis_redo_count(RZ_NONNULL const RzCore *core);
 RZ_API void rz_core_analysis_undo_clear(RZ_NONNULL RzCore *core);
 RZ_API void rz_core_analysis_undo_free(RZ_NULLABLE RzCoreAnalysisUndo *undo);
+
+/* Named tree-structured database snapshots */
+typedef struct rz_core_snapshots_t RzCoreSnapshots;
+typedef struct rz_core_snapshot_info_t {
+	ut32 id;
+	ut32 parent_id;
+	ut64 timestamp;
+	ut64 offset;
+	ut64 digest;
+	size_t compressed_size;
+	char *desc;
+	bool is_current;
+} RzCoreSnapshotInfo;
+
+RZ_API ut32 rz_core_snapshot_create(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *desc);
+RZ_API bool rz_core_snapshot_restore(RZ_NONNULL RzCore *core, RZ_NONNULL const char *id_or_desc, bool auto_save_dirty);
+RZ_API bool rz_core_snapshot_delete(RZ_NONNULL RzCore *core, RZ_NONNULL const char *id_or_desc);
+RZ_API RZ_OWN RzPVector /*<RzCoreSnapshotInfo *>*/ *rz_core_snapshot_list(RZ_NONNULL RzCore *core);
+RZ_API void rz_core_snapshot_info_free(RZ_NULLABLE RzCoreSnapshotInfo *info);
+RZ_API ut32 rz_core_snapshot_current_id(RZ_NONNULL const RzCore *core);
+RZ_API bool rz_core_snapshots_save_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const char *dir);
+RZ_API bool rz_core_snapshots_load_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const char *dir);
+RZ_API void rz_core_snapshots_free(RZ_NULLABLE RzCoreSnapshots *snaps);
 
 #endif
 
