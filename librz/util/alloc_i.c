@@ -241,7 +241,7 @@ static void rz_arena_chunk_free(RzArenaChunk *chunk) {
  * header, so the resulting block size is correctly aligned for the next
  * allocation.
  *
- * \param size requested payload size in bytes
+ * \param size requested block payload size in bytes
  * \return total block size (header + payload), rounded up to RZ_ALLOC_ARENA_ALIGN
  */
 static size_t rz_arena_block_size(size_t size) {
