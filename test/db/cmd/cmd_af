@@ -741,13 +741,13 @@ afiSj @ entry0
 afiS @ entry0
 EOF
 EXPECT=<<EOF
-{"address":65984,"name":"entry0","signature":"void entry0();","calling_convention":"arm32","size":36,"realsize":36,"nbbs":1,"edges":0,"cyclomatic_complexity":1,"stackframe":8,"noreturn":false,"is_pure":false,"callers":[{"address":66032,"name":"main"}],"callees":[{"address":65948,"name":"sym.imp.puts"},{"address":65960,"name":"sym.imp.exit"}],"imports":[{"address":65948,"name":"sym.imp.puts"},{"address":65960,"name":"sym.imp.exit"}],"strings":[{"address":66048,"value":"Hello World"}],"vars":[{"name":"var_8h","type":"unknown_t","is_arg":false,"storage":"stack - 0x8"}]}
+{"address":65984,"name":"entry0","signature":"void entry0();","calling_convention":"arm32","size":32,"realsize":32,"nbbs":1,"edges":0,"cyclomatic_complexity":1,"stackframe":8,"noreturn":true,"is_pure":false,"callers":[{"address":66032,"name":"main"}],"callees":[{"address":65948,"name":"sym.imp.puts"},{"address":65960,"name":"sym.imp.exit"}],"imports":[{"address":65948,"name":"sym.imp.puts"},{"address":65960,"name":"sym.imp.exit"}],"strings":[{"address":66048,"value":"Hello World"}],"vars":[{"name":"var_8h","type":"int32_t","is_arg":false,"storage":"stack - 0x8"}]}
 address: 0x000101c0
 name: entry0
 signature: void entry0();
 calling_convention: arm32
-size: 36 (realsize: 36)
-cfg: 1 bbs, 0 edges, cc=1, stack=8, noreturn=false
+size: 32 (realsize: 32)
+cfg: 1 bbs, 0 edges, cc=1, stack=8, noreturn=true
 callers (1):
   0x000101f0 main
 callees (2):
@@ -759,6 +759,6 @@ imports (2):
 strings (1):
   0x00010200 Hello World
 vars (1):
-  var unknown_t var_8h (stack - 0x8)
+  var int32_t var_8h (stack - 0x8)
 EOF
 RUN
