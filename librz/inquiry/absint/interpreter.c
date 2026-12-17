@@ -125,7 +125,7 @@ RZ_API void rz_absint_instance_free(RZ_OWN RZ_NULLABLE RzAbsIntInstance *inst) {
  * \param as The abstract state to add. It will be joined with all other states at the same PC.
  * \param is_fallthrough True if the PC of \p as is the starting address of the neighboring block (block didn't branch to some other location in the code).
  */
-RZ_API void rz_absint_run_push(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *ctx, RZ_BORROW RZ_NONNULL RzAbsIntState *as, bool is_fallthrough) {
+RZ_IPI void rz_absint_run_push(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *ctx, RZ_BORROW RZ_NONNULL RzAbsIntState *as, bool is_fallthrough) {
 	rz_return_if_fail(interp_is_collecting_states(ctx));
 	if (as->pc_state == RZ_ABSINT_PC_ANY) {
 		RZ_LOG_DEBUG("Encountered state with unknown/top pc\n");
@@ -1017,7 +1017,7 @@ static EvalResult eval_block(RZ_NONNULL RzAbsIntRunContext *ctx, RZ_NONNULL RzAb
 	return EVAL_RESULT_OK;
 }
 
-RZ_API bool rz_absint_run_context_init(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *ctx, RZ_BORROW RZ_NONNULL RzAbsIntInstance *inst) {
+RZ_IPI bool rz_absint_run_context_init(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *ctx, RZ_BORROW RZ_NONNULL RzAbsIntInstance *inst) {
 	rz_return_val_if_fail(ctx && inst, false);
 	ctx->inst = inst;
 	ctx->astate = NULL;
@@ -1030,7 +1030,7 @@ RZ_API bool rz_absint_run_context_init(RZ_BORROW RZ_NONNULL RzAbsIntRunContext *
 	return true;
 }
 
-RZ_API void rz_absint_run_context_fini(RZ_NULLABLE RzAbsIntRunContext *ctx) {
+RZ_IPI void rz_absint_run_context_fini(RZ_NULLABLE RzAbsIntRunContext *ctx) {
 	if (!ctx) {
 		return;
 	}
