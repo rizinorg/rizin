@@ -9,6 +9,7 @@
 #ifndef RZ_FLOAT_H
 #define RZ_FLOAT_H
 #include <rz_types.h>
+#include <rz_util/rz_alloc_i.h>
 #include <rz_util/rz_bitvector.h>
 
 /**
@@ -139,10 +140,14 @@ RZ_API void rz_float_fini(RZ_NONNULL RzFloat *f);
 RZ_API void rz_float_free(RZ_NULLABLE RzFloat *f);
 RZ_API bool rz_float_init(RZ_NONNULL RzFloat *f, RzFloatFormat format);
 RZ_API RZ_OWN RzFloat *rz_float_new(RzFloatFormat format);
+RZ_API RZ_OWN RzFloat *rz_float_new_a(RzFloatFormat format, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzFloat *rz_float_dup(RZ_NONNULL RzFloat *f);
 RZ_API RZ_OWN RzFloat *rz_float_new_from_f32(float value);
+RZ_API RZ_OWN RzFloat *rz_float_new_from_f32_a(float value, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzFloat *rz_float_new_from_f64(double value);
+RZ_API RZ_OWN RzFloat *rz_float_new_from_f64_a(double value, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzFloat *rz_float_new_from_f80(long double value);
+RZ_API RZ_OWN RzFloat *rz_float_new_from_f80_a(long double value, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzFloat *rz_float_new_from_f128(long double value);
 RZ_API RZ_OWN RzFloat *rz_float_new_from_bv(RZ_NONNULL const RzBitVector *bv);
 RZ_API bool rz_float_set_from_f32(RZ_NONNULL RzFloat *f, float value);
@@ -204,9 +209,13 @@ RZ_API bool rz_float_set_from_zero(RZ_NONNULL RzFloat *f);
 RZ_API bool rz_float_set_from_qnan(RZ_NONNULL RzFloat *f);
 RZ_API bool rz_float_set_from_snan(RZ_NONNULL RzFloat *f);
 RZ_API RZ_OWN RzFloat *rz_float_new_inf(RzFloatFormat format, bool is_negative);
+RZ_API RZ_OWN RzFloat *rz_float_new_inf_a(RzFloatFormat format, bool is_negative, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzFloat *rz_float_new_zero(RzFloatFormat format, bool negative);
+RZ_API RZ_OWN RzFloat *rz_float_new_zero_a(RzFloatFormat format, bool negative, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzFloat *rz_float_new_qnan(RzFloatFormat format);
+RZ_API RZ_OWN RzFloat *rz_float_new_qnan_a(RzFloatFormat format, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzFloat *rz_float_new_snan(RzFloatFormat format);
+RZ_API RZ_OWN RzFloat *rz_float_new_snan_a(RzFloatFormat format, RZ_NONNULL RzAlloc *alloc);
 
 RZ_API RZ_OWN RzFloat *rz_float_cast_float(RZ_NONNULL RzBitVector *bv, RzFloatFormat format, RzFloatRMode mode);
 RZ_API RZ_OWN RzFloat *rz_float_cast_sfloat(RZ_NONNULL RzBitVector *bv, RzFloatFormat format, RzFloatRMode mode);

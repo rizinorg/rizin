@@ -98,8 +98,18 @@ RZ_API void rz_bv_fini(RZ_NONNULL RzBitVector *bv) {
  * \return bv RzBitVector, pointer to the new bitvector instance
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_new(ut32 length) {
-	rz_return_val_if_fail(length, NULL);
-	RzBitVector *bv = rz_alloc_tla_new0(sizeof(RzBitVector));
+	return rz_bv_new_a(length, rz_alloc_default_allocator());
+}
+
+/**
+ * Create a `length`-bits bitvector, allocated using \p alloc.
+ * \param length int, the length of bitvector
+ * \param alloc the allocator to use for the bitvector itself
+ * \return bv RzBitVector, pointer to the new bitvector instance
+ */
+RZ_API RZ_OWN RzBitVector *rz_bv_new_a(ut32 length, RZ_NONNULL RzAlloc *alloc) {
+	rz_return_val_if_fail(length && alloc, NULL);
+	RzBitVector *bv = rz_alloc_new0(alloc, sizeof(RzBitVector));
 	if (!bv || !rz_bv_init(bv, length)) {
 		rz_alloc_free(bv);
 		return NULL;
@@ -237,8 +247,19 @@ RZ_API RZ_OWN char *rz_bv_as_unicode_string(RZ_NONNULL const RzBitVector *bv, RZ
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_dup(const RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, NULL);
+	return rz_bv_dup_a(bv, rz_alloc_default_allocator());
+}
 
-	RzBitVector *new_bv = rz_bv_new(bv->len);
+/**
+ * Clone a bitvector, allocated using \p alloc.
+ * \param bv RzBitVector, pointer to the source bitvector
+ * \param alloc the allocator to use for the new bitvector
+ * \return dup RzBitVector, pointer to a new bitvector, which is a copy of source
+ */
+RZ_API RZ_OWN RzBitVector *rz_bv_dup_a(const RZ_NONNULL RzBitVector *bv, RZ_NONNULL RzAlloc *alloc) {
+	rz_return_val_if_fail(bv && alloc, NULL);
+
+	RzBitVector *new_bv = rz_bv_new_a(bv->len, alloc);
 	if (!new_bv || !rz_bv_copy(new_bv, bv)) {
 		rz_bv_free(new_bv);
 		return NULL;
@@ -1743,9 +1764,20 @@ RZ_API ut32 rz_bv_len_bytes(RZ_NONNULL const RzBitVector *bv) {
  * \return bv RzBitVector, pointer to new bitvector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_ut64(ut32 length, ut64 value) {
-	rz_return_val_if_fail(length > 0, NULL);
+	return rz_bv_new_from_ut64_a(length, value, rz_alloc_default_allocator());
+}
 
-	RzBitVector *bv = rz_bv_new(length);
+/**
+ * Convert ut64 to `length`-bits bitvector, allocated using \p alloc.
+ * \param length ut32, length of bitvector
+ * \param value ut64, the value to convert
+ * \param alloc the allocator to use for the bitvector
+ * \return bv RzBitVector, pointer to new bitvector
+ */
+RZ_API RZ_OWN RzBitVector *rz_bv_new_from_ut64_a(ut32 length, ut64 value, RZ_NONNULL RzAlloc *alloc) {
+	rz_return_val_if_fail(length > 0 && alloc, NULL);
+
+	RzBitVector *bv = rz_bv_new_a(length, alloc);
 	if (!bv) {
 		RZ_LOG_ERROR("RzIL: failed to allocate RzBitVector\n");
 		return NULL;
@@ -1761,9 +1793,20 @@ RZ_API RZ_OWN RzBitVector *rz_bv_new_from_ut64(ut32 length, ut64 value) {
  * \return bv RzBitVector, pointer to new bitvector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_st64(ut32 length, st64 value) {
-	rz_return_val_if_fail(length > 0, NULL);
+	return rz_bv_new_from_st64_a(length, value, rz_alloc_default_allocator());
+}
 
-	RzBitVector *bv = rz_bv_new(length);
+/**
+ * Convert st64 to `length`-bits bitvector, allocated using \p alloc.
+ * \param length ut32, length of bitvector
+ * \param value st64, the value to convert
+ * \param alloc the allocator to use for the bitvector
+ * \return bv RzBitVector, pointer to new bitvector
+ */
+RZ_API RZ_OWN RzBitVector *rz_bv_new_from_st64_a(ut32 length, st64 value, RZ_NONNULL RzAlloc *alloc) {
+	rz_return_val_if_fail(length > 0 && alloc, NULL);
+
+	RzBitVector *bv = rz_bv_new_a(length, alloc);
 	if (!bv) {
 		RZ_LOG_ERROR("RzIL: failed to allocate RzBitVector\n");
 		return NULL;
