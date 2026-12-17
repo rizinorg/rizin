@@ -22,3 +22,44 @@ commands:
     args:
       - name: project.rzdb
         type: RZ_CMD_ARG_TYPE_FILE
+  - name: PS
+    cname: project_snapshots
+    summary: Manage database snapshots and undo checkpoints
+    type: RZ_CMD_DESC_TYPE_GROUP
+    subcommands:
+      - name: PSc
+        cname: project_snapshot_create
+        summary: Create a named database snapshot
+        args:
+          - name: description
+            type: RZ_CMD_ARG_TYPE_STRING
+            optional: true
+      - name: PSl
+        cname: project_snapshot_list
+        summary: List database snapshots
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
+          - RZ_OUTPUT_MODE_TABLE
+        args: []
+      - name: PSr
+        cname: project_snapshot_restore
+        summary: Restore a database snapshot by ID or description
+        args:
+          - name: snapshot
+            type: RZ_CMD_ARG_TYPE_STRING
+      - name: PS-
+        cname: project_snapshot_delete
+        summary: Delete a database snapshot by ID or description
+        args:
+          - name: snapshot
+            type: RZ_CMD_ARG_TYPE_STRING
+      - name: PSu
+        cname: project_snapshot_undo
+        summary: Undo to the previous analysis checkpoint
+        args: []
+      - name: PSU
+        cname: project_snapshot_redo
+        summary: Redo the last undone analysis checkpoint
+        args: []
