@@ -123,8 +123,25 @@ static bool core_cmp_bits(RzCore *core, RzCompareData *cmp) {
 	return true;
 }
 
+/** \brief Keep both offsets even when unified text would collapse a matching pair. */
+static void compare_disasm_json(PJ *pj, const RzList /*<RzCompareData *>*/ *pairs) {
+	RzListIter *it;
+	const RzCompareData *pair;
+	pj_a(pj);
+	rz_list_foreach (pairs, it, pair) {
+		pj_o(pj);
+		pj_kn(pj, "offset1", pair->addr1);
+		pj_kn(pj, "offset2", pair->addr2);
+		pj_ks(pj, "opcode1", (const char *)pair->data1);
+		pj_ks(pj, "opcode2", (const char *)pair->data2);
+		pj_kb(pj, "equal", pair->same);
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
 /** \brief Distinguish an omitted ccd address (zero) from a malformed expression. */
-static RzCmdStatus compare_disasm(RzCore *core, const char *expr, bool unified) {
+static RzCmdStatus compare_disasm(RzCore *core, const char *expr, bool unified, RzCmdStateOutput *state) {
 	ut64 addr = 0;
 	if (expr && !cmp_parse_addr(core, expr, &addr)) {
 		return RZ_CMD_STATUS_ERROR;
@@ -133,7 +150,12 @@ static RzCmdStatus compare_disasm(RzCore *core, const char *expr, bool unified) 
 	if (!pairs) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	bool ok = rz_core_cmp_disasm_print(core, pairs, unified);
+	bool ok = true;
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		compare_disasm_json(state->d.pj, pairs);
+	} else {
+		ok = rz_core_cmp_disasm_print(core, pairs, unified);
+	}
 	rz_list_free(pairs);
 	return bool2status(ok);
 }
@@ -243,8 +265,8 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hex_diff_lines_handler(RzCore *core, int argc, con
 }
 
 // ccd
-RZ_IPI RzCmdStatus rz_cmd_cmp_disasm_handler(RzCore *core, int argc, const char **argv) {
-	return compare_disasm(core, argc > 1 ? argv[1] : NULL, false);
+RZ_IPI RzCmdStatus rz_cmd_cmp_disasm_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return compare_disasm(core, argc > 1 ? argv[1] : NULL, false, state);
 }
 
 // cf
@@ -310,8 +332,8 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_unified8_handler(RzCore *core, int argc, const cha
 }
 
 // cud
-RZ_IPI RzCmdStatus rz_cmd_cmp_unified_disasm_handler(RzCore *core, int argc, const char **argv) {
-	return compare_disasm(core, argv[1], true);
+RZ_IPI RzCmdStatus rz_cmd_cmp_unified_disasm_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return compare_disasm(core, argv[1], true, state);
 }
 
 // cw

@@ -215,9 +215,21 @@ wx 90eb0090 @ 0x10
 e hex.cols=48
 ccd @ 0x10~[0]
 cud 0x10
+ccdj 8+8
+cudj 0x10
+o malloc://8 0x100000000
+wx 90909090 @ 0x100000000
+b 2
+ccdj @ 0x100000000
+cudj 0x100000000
+b 4
 ccd bad_address
 _s
 cud 0x1f
+_s
+ccdj 1/0
+_s
+cudj 0x20
 _s
 EOF
 EXPECT=<<EOF
@@ -229,12 +241,20 @@ EXPECT=<<EOF
 -0x00000002  nop
 +0x00000011  jmp 0x13
  0x00000003  nop
+[{"offset1":0,"offset2":16,"opcode1":"xor eax, eax","opcode2":"nop","equal":false},{"offset1":2,"offset2":17,"opcode1":"nop","opcode2":"jmp 0x13","equal":false},{"offset1":3,"offset2":19,"opcode1":"nop","opcode2":"nop","equal":true}]
+[{"offset1":0,"offset2":16,"opcode1":"xor eax, eax","opcode2":"nop","equal":false},{"offset1":2,"offset2":17,"opcode1":"nop","opcode2":"jmp 0x13","equal":false},{"offset1":3,"offset2":19,"opcode1":"nop","opcode2":"nop","equal":true}]
+[{"offset1":4294967296,"offset2":0,"opcode1":"nop","opcode2":"xor eax, eax","equal":false}]
+[{"offset1":0,"offset2":4294967296,"opcode1":"xor eax, eax","opcode2":"nop","equal":false}]
+ERROR
+ERROR
 ERROR
 ERROR
 EOF
 EXPECT_ERR=<<EOF
 ERROR: Invalid comparison address 'bad_address'.
 ERROR: Cannot read 4 bytes at 0x1f.
+ERROR: Invalid comparison address '1/0'.
+ERROR: Cannot read 4 bytes at 0x20.
 EOF
 RUN
 
