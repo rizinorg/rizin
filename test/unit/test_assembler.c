@@ -4028,6 +4028,42 @@ bool test_assembler_symbol_lookup(void) {
 	mu_end;
 }
 
+bool test_assembler_instruction(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "rz_asm_new");
+	mu_assert_true(rz_asm_setup(a, "x86", 32, false), "x86 setup");
+	rz_strbuf_init(&logs);
+
+	RzAsmOp op = { 0 };
+	char *error = NULL;
+	RzAsmAssembleStatus status = rz_asm_assemble_instruction(a, &op, "MOV EAX, 1", &error);
+	mu_assert_eq(status, RZ_ASM_ASSEMBLE_OK, "mov is assembled");
+	mu_assert_null(error, "no error on success");
+	mu_assert_eq(op.size, 5, "mov size");
+	char *hex = rz_hex_bin2strdup((const ut8 *)rz_strbuf_get(&op.buf), op.size);
+	mu_assert_streq_free(hex, "b801000000", "mov bytes");
+	mu_assert_streq(rz_strbuf_get(&op.buf_asm), "mov eax, 1", "the assembly is lowercase");
+	rz_asm_op_fini(&op);
+
+	status = rz_asm_assemble_instruction(a, &op, "nop", NULL);
+	mu_assert_eq(status, RZ_ASM_ASSEMBLE_OK, "nop without error message");
+	mu_assert_eq(op.size, 1, "nop size");
+	rz_asm_op_fini(&op);
+
+	status = rz_asm_assemble_instruction(a, &op, "notaninstruction eax", &error);
+	mu_assert_neq(status, RZ_ASM_ASSEMBLE_OK, "invalid instruction fails");
+	mu_assert_eq(op.size, 0, "no bytes on failure");
+	mu_assert_eq(rz_strbuf_length(&op.buf), 0, "empty buffer on failure");
+	free(error);
+	error = NULL;
+	rz_asm_op_fini(&op);
+
+	char *log = rz_strbuf_drain_nofree(&logs);
+	mu_assert_streq_free(log, "", "rz_asm_assemble_instruction() does not log");
+	rz_asm_free(a);
+	mu_end;
+}
+
 int all_tests() {
 	rz_log_set_level(RZ_LOGLVL_WARN);
 	rz_log_add_callback((RzLogCallback)log_cb);
@@ -4047,6 +4083,7 @@ int all_tests() {
 	mu_run_test(test_assembler_round_trip_z80);
 	mu_run_test(test_assembler_z80);
 	mu_run_test(test_assembler_symbol_lookup);
+	mu_run_test(test_assembler_instruction);
 	return tests_passed != tests_run;
 }
 

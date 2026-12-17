@@ -100,14 +100,6 @@ typedef enum {
 } RzAsmAssembleStatus;
 
 /**
- * \brief Encodes one instruction.
- *
- * On RZ_ASM_ASSEMBLE_OK, op->buf holds the encoded bytes and op->size their number.
- * On failure, when \p error is not NULL, *error can be set to a message
- * describing the failure (owned by the caller; it can be left NULL).
- * See rz_asm_assemble_error().
- */
-/**
  * \brief Looks up the value of a name which is not defined in the assembly source.
  *
  * When an instruction cannot be encoded as written, every name known by the
@@ -121,6 +113,20 @@ typedef enum {
  */
 typedef bool (*RzAsmSymbolLookup)(RZ_NULLABLE void *user, RZ_NONNULL const char *name, RZ_NONNULL RZ_OUT ut64 *value);
 
+/**
+ * \brief Encodes one instruction (RzAsmPlugin.assemble).
+ *
+ * On RZ_ASM_ASSEMBLE_OK, op->buf holds the encoded bytes and op->size their number.
+ * On failure, when \p error is not NULL, *error can be set to a message
+ * describing the failure (owned by the caller; it can be left NULL).
+ * See rz_asm_assemble_error().
+ *
+ * \param a     The RzAsm in use (bits, cpu, endianness, syntax and pc)
+ * \param op    The output op
+ * \param buf   The instruction text
+ * \param error When not NULL, it can be set to a message describing the failure
+ * \return RZ_ASM_ASSEMBLE_OK on success, otherwise the reason of the failure.
+ */
 typedef RzAsmAssembleStatus (*RzAsmAssembleCallback)(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error);
 
 typedef struct rz_asm_plugin_t {
@@ -220,7 +226,7 @@ RZ_API int rz_asm_syntax_from_string(const char *name);
 RZ_API void rz_asm_set_pc(RZ_NONNULL RzAsm *a, ut64 pc);
 RZ_API ut64 rz_asm_get_pc(RZ_NONNULL const RzAsm *a);
 RZ_API int rz_asm_disassemble(RzAsm *a, RzAsmOp *op, const ut8 *buf, int len);
-RZ_API int rz_asm_assemble_instruction(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf);
+RZ_API RzAsmAssembleStatus rz_asm_assemble_instruction(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error);
 RZ_API RZ_NONNULL const char *rz_asm_assemble_status_str(RzAsmAssembleStatus status);
 RZ_API RzAsmAssembleStatus rz_asm_assemble_error(RZ_NULLABLE RZ_OUT char **error, RzAsmAssembleStatus status, RZ_NONNULL const char *fmt, ...) RZ_PRINTF_CHECK(3, 4);
 RZ_API bool rz_asm_software_breakpoint(RZ_NONNULL const RzAsm *a, ut64 addr, const RZ_NONNULL RzAsmOp *original, RZ_NONNULL RzAsmOp *breakpoint);

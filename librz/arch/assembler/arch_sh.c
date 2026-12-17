@@ -3,10 +3,15 @@
 
 /**
  * \file arch_sh.c
- * SuperH specific comments (included by assembler.c).
+ * SuperH specific comments.
  */
 
-static const AssemblerArch assembler_arch_sh = {
+#include "assembler_private.h"
+
+/**
+ * \brief Behavior of sh: `!` starts a comment, as in GNU as; no specific directives.
+ */
+RZ_IPI const AssemblerArch assembler_arch_sh = {
 	.arch = "sh",
 	.comments = "!",
 	.align_in_bytes = false,

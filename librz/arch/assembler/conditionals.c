@@ -6,29 +6,45 @@
  * Conditional assembly (.if family, .else, .elseif, .endif) and the
  * diagnostic directives (.err, .error, .warning), as in GNU as.
  *
- * They are handled while parsing (included by assembler.c): the statements
- * of a false conditional block are dropped, and the expressions can use only
- * the constants defined before them.
+ * They are handled while parsing: the statements of a false conditional
+ * block are dropped, and the expressions can use only the constants defined
+ * before them. A conditional block must end in the file or in the macro
+ * expansion where it starts.
  */
+
+#include "assembler_private.h"
 
 /**
  * \brief Returns true when the statements being parsed are assembled.
+ *
+ * \param as The assembler
+ * \return false within a false branch of a conditional block.
  */
-static bool assembler_cond_active(RZ_NONNULL Assembler *as) {
+RZ_IPI bool assembler_cond_active(RZ_NONNULL Assembler *as) {
 	const AsmCond *cond = rz_vector_tail(&as->conds);
 	return !cond || cond->active;
 }
 
 /**
  * \brief Returns the innermost conditional block opened in the file or macro expansion being parsed.
+ *
+ * \param as The assembler
+ * \return The block or NULL when none is open.
  */
 static AsmCond *assembler_cond_current(RZ_NONNULL Assembler *as) {
 	return rz_vector_len(&as->conds) > as->cond_base ? rz_vector_tail(&as->conds) : NULL;
 }
 
 /**
- * \brief Splits the arguments of .ifc/.ifnc: two strings separated by a comma,
- * each optionally quoted with single quotes (case sensitive comparison).
+ * \brief Splits the arguments of .ifc/.ifnc: two strings separated by a comma.
+ *
+ * Each string can be quoted with single quotes, otherwise it is trimmed.
+ *
+ * \param st     The directive (for the error messages)
+ * \param args   The arguments
+ * \param first  The first string is appended here
+ * \param second The second string is appended here
+ * \return false on failure (an error is logged).
  */
 static bool assembler_cond_strings(RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *args, RZ_NONNULL RzStrBuf *first, RZ_NONNULL RzStrBuf *second) {
 	const char *p = rz_str_trim_head_ro(args);
@@ -72,6 +88,14 @@ static bool assembler_cond_strings(RZ_NONNULL const AsmStmt *st, RZ_NONNULL cons
 
 /**
  * \brief Splits the arguments of .ifeqs/.ifnes: two double quoted strings separated by a comma.
+ *
+ * The escape sequences of the strings are decoded.
+ *
+ * \param st     The directive (for the error messages)
+ * \param args   The arguments
+ * \param first  The first string is appended here
+ * \param second The second string is appended here
+ * \return false on failure (an error is logged).
  */
 static bool assembler_cond_quoted_strings(RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *args, RZ_NONNULL RzStrBuf *first, RZ_NONNULL RzStrBuf *second) {
 	const char *p = rz_str_trim_head_ro(args);
@@ -171,16 +195,24 @@ static bool assembler_cond_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmSt
 }
 
 /**
- * \brief .if expr and its variants: opens a conditional block.
+ * \brief `.if` family: opens a conditional block, assembled when the condition is true.
  *
- * - .if expr, .ifne expr: assembles when expr is not zero
- * - .ifeq, .ifge, .ifgt, .ifle, .iflt expr: compares expr (signed) with zero
- * - .ifdef sym, .ifndef sym, .ifnotdef sym: assembles when sym is (not) defined before
- * - .ifb text, .ifnb text: assembles when the argument is (not) blank
- * - .ifc s1,s2, .ifnc s1,s2: compares two strings, optionally quoted with '
- * - .ifeqs "s1","s2", .ifnes "s1","s2": compares two double quoted strings
+ * - `.if expr`, `.ifne expr`: when expr is not zero
+ * - `.ifeq`, `.ifge`, `.ifgt`, `.ifle`, `.iflt expr`: compares expr (signed) with zero
+ * - `.ifdef sym`, `.ifndef sym`, `.ifnotdef sym`: when sym is (not) defined before
+ * - `.ifb text`, `.ifnb text`: when the argument is (not) blank
+ * - `.ifc s1,s2`, `.ifnc s1,s2`: compares two strings, optionally quoted with '
+ * - `.ifeqs "s1","s2"`, `.ifnes "s1","s2"`: compares two double quoted strings
+ *
+ * The expressions can use only the constants defined before the directive
+ * (see assembler_parse_eval()). Within a block which is not assembled the
+ * condition is not evaluated. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_if(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_if(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	AsmCond cond = {
 		.dir = st->dir->name,
 		.file = as->file,
@@ -199,9 +231,16 @@ static bool assembler_dir_if(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt 
 }
 
 /**
- * \brief .elseif expr: alternative branch of the current conditional block.
+ * \brief `.elseif expr`: alternative branch of the current conditional block.
+ *
+ * The branch is assembled when no previous branch was and expr is not zero.
+ * Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_elseif(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_elseif(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	AsmCond *cond = assembler_cond_current(as);
 	if (!cond) {
 		assembler_error(st, ".elseif without .if");
@@ -222,9 +261,15 @@ static bool assembler_dir_elseif(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmS
 }
 
 /**
- * \brief .else: last branch of the current conditional block.
+ * \brief `.else`: last branch of the current conditional block.
+ *
+ * The branch is assembled when no previous branch was. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_else(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_else(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	AsmCond *cond = assembler_cond_current(as);
 	if (!cond) {
 		assembler_error(st, ".else without .if");
@@ -242,9 +287,13 @@ static bool assembler_dir_else(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStm
 }
 
 /**
- * \brief .endif: closes the current conditional block.
+ * \brief `.endif`: closes the current conditional block. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_endif(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_endif(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	if (!assembler_cond_current(as)) {
 		assembler_error(st, ".endif without .if");
 		return false;
@@ -258,7 +307,9 @@ static bool assembler_dir_endif(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmSt
 /**
  * \brief Decodes the optional double quoted message of .error/.warning.
  *
- * \return The message or \p fallback when there is no argument; NULL on failure.
+ * \param st       The directive
+ * \param fallback The message used when there is no argument
+ * \return The message or NULL on failure (an error is logged).
  */
 static RZ_OWN char *assembler_diag_message(RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *fallback) {
 	if (!*st->text) {
@@ -277,9 +328,16 @@ static RZ_OWN char *assembler_diag_message(RZ_NONNULL const AsmStmt *st, RZ_NONN
 }
 
 /**
- * \brief .error ["message"]: stops the assembly with an error.
+ * \brief `.error ["message"]`: stops the assembly with an error.
+ *
+ * The message defaults to the one of GNU as. Handled while parsing, so it
+ * can be used within a conditional block to reject a configuration.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_error(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_error(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	char *message = assembler_diag_message(st, ".error directive invoked in source file");
 	if (message) {
 		assembler_error(st, "%s", message);
@@ -289,9 +347,15 @@ static bool assembler_dir_error(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStm
 }
 
 /**
- * \brief .err: stops the assembly with an error.
+ * \brief `.err`: stops the assembly with an error, like .error without message.
+ *
+ * Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_err(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_err(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	if (assembler_no_args(st, st->text)) {
 		assembler_error(st, ".err encountered");
 	}
@@ -299,14 +363,20 @@ static bool assembler_dir_err(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt 
 }
 
 /**
- * \brief .warning ["message"]: prints a warning and continues.
+ * \brief `.warning ["message"]`: prints a warning and continues.
+ *
+ * The message defaults to the one of GNU as. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_warning(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_warning(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	char *message = assembler_diag_message(st, ".warning directive invoked in source file");
 	if (!message) {
 		return false;
 	}
-	RZ_LOG_WARN("assembler: %s%sline %u: %s\n", st->file ? st->file : "", st->file ? ": " : "", st->line, message);
+	assembler_warn(st, "%s", message);
 	free(message);
 	return true;
 }

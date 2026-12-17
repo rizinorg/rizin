@@ -97,7 +97,7 @@ static bool is_not_unknown(const char *str, size_t prev, size_t next) {
 		(!*(str + next) || (is_operator(str + next) || is_separator(str + next)));
 }
 
-static void parseHeap(RzParse *p, RzStrBuf *s) {
+static void parse_heap(RzParse *p, RzStrBuf *s) {
 	char *op_buf_asm = rz_strbuf_get(s);
 	char *out = rz_parse_pseudocode(p, op_buf_asm);
 	if (out) {
@@ -729,27 +729,35 @@ RZ_API int rz_asm_disassemble(RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 		}
 	}
 	if (a->ofilter) {
-		parseHeap(a->ofilter, &op->buf_asm);
+		parse_heap(a->ofilter, &op->buf_asm);
 	}
 	int opsz = (op->size > 0) ? RZ_MAX(0, RZ_MIN(len, op->size)) : 1;
 	rz_asm_op_set_buf(op, buf, opsz);
 	return ret;
 }
 
-typedef RzAsmAssembleCallback Ase;
-
-static bool assemblerMatches(const RzAsm *a, RzAsmPlugin *h) {
-	if (!a || !h->arch || !h->assemble || !has_bits(h, a->bits)) {
+/**
+ * \brief Returns true when \p h can assemble for the architecture and bits of \p a.
+ */
+static bool assembler_matches(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmPlugin *h) {
+	if (!h->arch || !h->assemble || !has_bits(h, a->bits)) {
 		return false;
 	}
 	return (!strncmp(a->cur->arch, h->arch, strlen(a->cur->arch)));
 }
 
-static Ase findAssembler(const RzAsm *a, const char *kw) {
+/**
+ * \brief Finds the assemble() callback of a plugin of the current architecture.
+ *
+ * \param a  The RzAsm to use (a->cur must be set)
+ * \param kw When not NULL, only the plugins whose name contains \p kw are considered
+ * \return The callback or NULL when no plugin matches.
+ */
+static RzAsmAssembleCallback find_assembler(RZ_NONNULL const RzAsm *a, RZ_NULLABLE const char *kw) {
 	if (a->acur && a->acur->assemble) {
 		return a->acur->assemble;
 	}
-	Ase ase = NULL;
+	RzAsmAssembleCallback ase = NULL;
 	RzIterator iter = { 0 };
 	if (!ht_sp_as_iter(a->plugins, &iter)) {
 		return NULL;
@@ -757,7 +765,7 @@ static Ase findAssembler(const RzAsm *a, const char *kw) {
 	RzAsmPlugin **val;
 	rz_iterator_foreach(&iter, val) {
 		RzAsmPlugin *h = *val;
-		if (assemblerMatches(a, h)) {
+		if (assembler_matches(a, h)) {
 			if (kw) {
 				if (strstr(h->name, kw)) {
 					rz_iterator_fini(&iter);
@@ -770,6 +778,32 @@ static Ase findAssembler(const RzAsm *a, const char *kw) {
 	}
 	rz_iterator_fini(&iter);
 	return ase;
+}
+
+/**
+ * \brief Returns the assemble() callback to use with the selected plugin.
+ *
+ * When the selected plugin does not support assembling, another plugin of
+ * the same architecture is used: for the AT&T syntax the GNU as one, otherwise
+ * keystone first, then the nz one and at last any other plugin.
+ *
+ * \param a The RzAsm to use
+ * \return The callback or NULL when no plugin can assemble.
+ */
+RZ_IPI RzAsmAssembleCallback asm_get_assemble_callback(RZ_NONNULL const RzAsm *a) {
+	rz_return_val_if_fail(a, NULL);
+	if (!a->cur) {
+		return NULL;
+	} else if (a->cur->assemble) {
+		return a->cur->assemble;
+	} else if (a->syntax == RZ_ASM_SYNTAX_ATT) {
+		return find_assembler(a, ".as");
+	}
+	RzAsmAssembleCallback ase = find_assembler(a, ".ks");
+	if (!ase) {
+		ase = find_assembler(a, ".nz");
+	}
+	return ase ? ase : find_assembler(a, NULL);
 }
 
 /**
@@ -855,69 +889,61 @@ RZ_API RzAsmAssembleStatus rz_asm_assemble_error(RZ_NULLABLE RZ_OUT char **error
  * Use rz_asm_assemble_source() to assemble labels, directives or more instructions.
  *
  * When the current plugin cannot assemble, another plugin of the same
- * architecture is used. The failure reason, when the plugin gives one, is logged.
+ * architecture is used (see RzAsmPlugin.assemble). Nothing is logged: the
+ * caller reports the failure, using \p error or rz_asm_assemble_status_str().
  *
- * \param a   The RzAsm to use
- * \param op  The output op
- * \param buf The instruction
- * \return The size of the instruction, or a value smaller than 1 on failure.
+ * \param a     The RzAsm to use (the instruction is placed at its pc)
+ * \param op    The output op: on success its bytes, size and assembly are set
+ * \param buf   The instruction
+ * \param error When not NULL, it is set to a message describing the failure
+ *              (owned by the caller), or to NULL when there is none
+ * \return RZ_ASM_ASSEMBLE_OK on success, otherwise the reason of the failure.
  */
-RZ_API int rz_asm_assemble_instruction(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf) {
-	rz_return_val_if_fail(a && op && buf, 0);
-	int ret = 0;
-	char *b = rz_str_dup(buf);
-	if (!b) {
-		return 0;
+RZ_API RzAsmAssembleStatus rz_asm_assemble_instruction(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
+	rz_return_val_if_fail(a && op && buf, RZ_ASM_ASSEMBLE_INTERNAL_ERROR);
+	if (error) {
+		*error = NULL;
 	}
-	if (a->ifilter) {
-		char *tmp = rz_parse_pseudocode(a->ifilter, buf);
-		if (tmp) {
-			free(b);
-			b = tmp;
-		}
+	rz_asm_op_init(op);
+	if (!a->cur) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "no architecture is selected");
 	}
-	rz_str_case(b, 0); // to-lower
-	memset(op, 0, sizeof(RzAsmOp));
-	if (a->cur) {
-		Ase ase = NULL;
-		if (!a->cur->assemble) {
-			// Check if the syntax is GAS/AT&T.
-			if (a->syntax == RZ_ASM_SYNTAX_ATT) {
-				ase = findAssembler(a, ".as");
-			} else {
-				/* find callback if no assembler support in current plugin */
-				ase = findAssembler(a, ".ks");
-				if (!ase) {
-					ase = findAssembler(a, ".nz");
-				}
-				if (!ase) {
-					ase = findAssembler(a, NULL);
-				}
-			}
-		} else {
-			ase = a->cur->assemble;
-		}
-		char *error = NULL;
-		if (ase && ase(a, op, b, &error) == RZ_ASM_ASSEMBLE_OK) {
-			ret = op->size;
-		} else if (error) {
-			RZ_LOG_ERROR("assembler: %s\n", error);
-		}
-		free(error);
+	RzAsmAssembleCallback assemble = asm_get_assemble_callback(a);
+	if (!assemble) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "the architecture '%s' does not support assembling", a->cur->name);
 	}
-	if (ret > 0 && rz_strbuf_length(&op->buf) >= ret) {
-		rz_asm_op_set_asm(op, b);
-		// copy: the source cannot be the buffer being set
-		ut8 *opbuf = rz_mem_dup(rz_strbuf_get(&op->buf), ret);
-		if (opbuf) {
-			rz_asm_op_set_buf(op, opbuf, ret);
-			free(opbuf);
-		}
-	} else {
-		ret = 0;
+	char *text = a->ifilter ? rz_parse_pseudocode(a->ifilter, buf) : NULL;
+	if (!text && !(text = rz_str_dup(buf))) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "cannot allocate the instruction");
 	}
-	free(b);
-	return ret;
+	rz_str_case(text, false);
+
+	RzAsmAssembleStatus status = assemble(a, op, text, error);
+	const int size = op->size;
+	if (status == RZ_ASM_ASSEMBLE_OK && (size < 1 || rz_strbuf_length(&op->buf) < size)) {
+		status = rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "the plugin returned an invalid size (%d)", size);
+	}
+	if (status != RZ_ASM_ASSEMBLE_OK) {
+		rz_asm_op_fini(op);
+		rz_asm_op_init(op);
+		free(text);
+		return status;
+	}
+	rz_asm_op_set_asm(op, text);
+	free(text);
+	// copy: the source cannot be the buffer being set
+	ut8 *bytes = rz_mem_dup(rz_strbuf_get(&op->buf), size);
+	if (!bytes) {
+		rz_asm_op_fini(op);
+		rz_asm_op_init(op);
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "cannot allocate %d bytes", size);
+	}
+	rz_asm_op_set_buf(op, bytes, size);
+	free(bytes);
+	if (error) {
+		RZ_FREE(*error);
+	}
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 /**
@@ -945,7 +971,7 @@ RZ_API RZ_OWN char *rz_asm_mdisassemble(RZ_NONNULL RzAsm *a, RZ_NONNULL const ut
 		const int size = rz_asm_disassemble(a, &op, buf + idx, remaining);
 		ret = size < 1 ? 1 : (size_t)size;
 		if (a->ofilter) {
-			parseHeap(a->ofilter, &op.buf_asm);
+			parse_heap(a->ofilter, &op.buf_asm);
 		}
 		rz_strbuf_append(buf_asm, rz_strbuf_get(&op.buf_asm));
 		rz_strbuf_append(buf_asm, "\n");
@@ -984,8 +1010,6 @@ RZ_API RZ_OWN char *rz_asm_mdisassemble_hexstr(RZ_NONNULL RzAsm *a, RZ_NULLABLE 
 	}
 	return ret;
 }
-
-#include "assembler/assembler.c"
 
 RZ_API int rz_asm_get_offset(const RzAsm *a, int type, int idx) { // link to rbin
 	if (a && a->binb.bin && a->binb.get_offset) {
