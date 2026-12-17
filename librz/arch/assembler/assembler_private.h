@@ -227,7 +227,7 @@ RZ_IPI bool assembler_dir_else(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStm
 RZ_IPI bool assembler_dir_endif(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st);
 RZ_IPI bool assembler_dir_error(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st);
 RZ_IPI bool assembler_dir_err(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st);
-RZ_IPI bool assembler_dir_warning(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st);
+RZ_IPI bool assembler_dir_warning(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st);
 
 /* macros.c */
 RZ_IPI void assembler_macro_free(RZ_NULLABLE RZ_OWN void *e);
