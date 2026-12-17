@@ -9,7 +9,7 @@
 #include <rz_config.h>
 #include <rz_util/rz_bits.h>
 #include <rz_util/rz_str.h>
-#include <rz_util/rz_bits.h>
+#include <rz_inquiry/rz_absint.h>
 
 #include "core_private.h"
 
@@ -3780,6 +3780,8 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	rz_config_add_string(cfg, "inquiry.mem.ro_include", "Comma separated <from>-><to> inclusive ranges read from the image (used by inquiry.mem.ro=none|some). Quote the whole assignment, since > is a redirect: e \"inquiry.mem.ro_include=a->b, c->d\"", "");
 	rz_config_add_bool(cfg, "inquiry.mem.ro_bin", "Additionally add all read-only (r--, r-x) and full-RELRO segments of the loaded binaries to inquiry.mem.ro_include", true);
 	rz_config_add_string(cfg, "inquiry.mem.ro_exclude", "Comma separated <from>-><to> inclusive ranges never read from the image (used by inquiry.mem.ro=all|some). Quote the whole assignment, since > is a redirect: e \"inquiry.mem.ro_exclude=a->b, c->d\"", "");
+	rz_config_add_bool(cfg, "inquiry.mem.tracked", "Track concrete writable memory and stack stores during abstract interpretation", false);
+	rz_config_add_integer(cfg, "inquiry.mem.stack_base", "Initial concrete stack pointer when inquiry.mem.tracked is true (0 disables SP seeding)", RZ_ABSINT_DEFAULT_STACK_BASE);
 
 	return true;
 }
