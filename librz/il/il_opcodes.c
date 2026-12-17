@@ -205,7 +205,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv(RZ_NONNULL RzBitVector *value) 
  *  value is a bitvector constant.
  */
 RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv_from_ut64(ut32 length, ut64 number) {
-	RzBitVector *value = rz_bv_new_from_ut64(length, number);
+	RzBitVector *value = rz_bv_new_from_ut64_a(length, number, rz_alloc_tla_get());
 	if (!value) {
 		return NULL;
 	}
@@ -225,7 +225,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv_from_ut64(ut32 length, ut64 num
  *  value is a bitvector constant.
  */
 RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_bitv_from_st64(ut32 length, st64 number) {
-	RzBitVector *value = rz_bv_new_from_st64(length, number);
+	RzBitVector *value = rz_bv_new_from_st64_a(length, number, rz_alloc_tla_get());
 	if (!value) {
 		return NULL;
 	}
@@ -811,7 +811,7 @@ err:
 }
 
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f32(float f) {
-	RzFloat *value = rz_float_new_from_f32(f);
+	RzFloat *value = rz_float_new_from_f32_a(f, rz_alloc_tla_get());
 	if (!value) {
 		return NULL;
 	}
@@ -819,7 +819,7 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f32(float f) {
 }
 
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f64(double f) {
-	RzFloat *value = rz_float_new_from_f64(f);
+	RzFloat *value = rz_float_new_from_f64_a(f, rz_alloc_tla_get());
 	if (!value) {
 		return NULL;
 	}
@@ -827,7 +827,7 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f64(double f) {
 }
 
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f80(long double f) {
-	RzFloat *value = rz_float_new_from_f80(f);
+	RzFloat *value = rz_float_new_from_f80_a(f, rz_alloc_tla_get());
 	if (!value) {
 		return NULL;
 	}
@@ -1359,7 +1359,7 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		DUP_OP2(boolxor, x, y);
 		break;
 	case RZ_IL_OP_BITV:
-		r->op.bitv.value = rz_bv_dup(op->op.bitv.value);
+		r->op.bitv.value = rz_bv_dup_a(op->op.bitv.value, rz_alloc_tla_get());
 		break;
 	case RZ_IL_OP_MSB:
 		DUP_OP1(msb, bv);
