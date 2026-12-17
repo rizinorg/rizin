@@ -4172,6 +4172,40 @@ static char *ds_esc_str(RzDisasmState *ds, const char *str, int len, const char 
 	return escstr;
 }
 
+#define DS_STR_COMMENT_MAX_BYTES 128
+
+static size_t ds_utf8_prefix_len(RZ_NONNULL const char *s, size_t max_bytes) {
+	size_t len = strlen(s);
+	if (len <= max_bytes) {
+		return len;
+	}
+	size_t n = max_bytes;
+	while (n > 0 && (((ut8)s[n] & 0xc0) == 0x80)) {
+		n--;
+	}
+	return n;
+}
+
+static int ds_clamp_str_len(RZ_NONNULL RzDisasmState *ds, int len, ut64 refaddr) {
+	if (len <= 0) {
+		return 0;
+	}
+	ut64 known_size = 0;
+	ut64 meta_size = 0;
+	if (rz_meta_get_at(ds->core->analysis, refaddr, RZ_META_TYPE_STRING, &meta_size) && meta_size > 0) {
+		known_size = meta_size;
+	} else {
+		RzFlagItem *fi = rz_flag_get_i(ds->core->flags, refaddr);
+		if (fi && fi->size > 0 && fi->name && !strncmp(fi->name, "str.", 4)) {
+			known_size = fi->size;
+		}
+	}
+	if (known_size > 0 && known_size < (ut64)len) {
+		return (int)known_size;
+	}
+	return len;
+}
+
 static void ds_print_str(RzDisasmState *ds, const char *str, int len, ut64 refaddr) {
 	if (ds->core->flags->realnames || !rz_bin_string_filter(ds->core->bin, str, refaddr)) {
 		return;
@@ -4182,12 +4216,28 @@ static void ds_print_str(RzDisasmState *ds, const char *str, int len, ut64 refad
 			return;
 		}
 	}
+	int clamped_len = ds_clamp_str_len(ds, len, refaddr);
+	int esc_len = clamped_len;
+	char *bounded = NULL;
+	const char *input = str;
+	if (clamped_len < len) {
+		bounded = calloc((size_t)clamped_len + 4, 1);
+		if (bounded) {
+			memcpy(bounded, str, (size_t)clamped_len);
+			input = bounded;
+			esc_len = clamped_len + 4;
+		} else {
+			esc_len = len;
+		}
+	}
 	const char *prefix;
-	char *escstr = ds_esc_str(ds, str, len, &prefix, false);
+	char *escstr = ds_esc_str(ds, input, esc_len, &prefix, false);
+	free(bounded);
 	if (escstr && rz_str_is_printable_incl_newlines(escstr)) {
 		bool inv = ds->show_color && !ds->show_emu_strinv;
+		size_t out_len = ds_utf8_prefix_len(escstr, DS_STR_COMMENT_MAX_BYTES);
 		ds_begin_comment(ds);
-		ds_comment(ds, true, "; %s%s\"%.128s\"%s", inv ? Color_INVERT : "", prefix, escstr,
+		ds_comment(ds, true, "; %s%s\"%.*s\"%s", inv ? Color_INVERT : "", prefix, (int)out_len, escstr,
 			inv ? Color_INVERT_RESET : "");
 		ds->printed_str_addr = refaddr;
 		free(escstr);
