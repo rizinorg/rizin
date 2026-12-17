@@ -4324,23 +4324,23 @@ Gadget size: 2
 EOF
 RUN
 
-NAME=/Rt truncates gadget bytes with gadget.maxbytes
+NAME=/Rt truncates gadget bytes with gadget.table.maxbytes
 FILE=malloc://32
 CMDS=<<EOF
 e asm.arch=arm
 e asm.bits=32
 e cfg.bigendian=false
 wx 04e02de50000a0e10110a0e10080bd081eff2fe10220a0e100f020e3
-e gadget.maxbytes=4
+e gadget.table.maxbytes=4
 /Rt
-e gadget.maxbytes=12
+e gadget.table.maxbytes=12
 /Rt
-e gadget.maxbytes=32
+e gadget.table.maxbytes=32
 /Rt
-e gadget.maxbytes=0
-e gadget.maxbytes
-e gadget.maxbytes=32768
-e gadget.maxbytes
+e gadget.table.maxbytes=0
+e gadget.table.maxbytes
+e gadget.table.maxbytes=32768
+e gadget.table.maxbytes
 EOF
 EXPECT=<<EOF
       addr       bytes disasm                                                                      
