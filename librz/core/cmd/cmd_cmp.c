@@ -3,6 +3,7 @@
 
 #include <rz_cmp.h>
 #include "../core_private.h"
+#include <limits.h>
 
 static void rizin_compare_words(RzCore *core, ut64 of, ut64 od, int len, int ws) {
 	rz_return_if_fail(core && (ws == 1 || ws == 2 || ws == 4 || ws == 8));
@@ -69,6 +70,14 @@ static bool rizin_compare_unified(RzCore *core, RzCompareData *cmp) {
 		B_SET(core->print->flags, RZ_PRINT_FLAGS_HEADER);
 	}
 	return true;
+}
+
+static bool cmp_parse_addr(RzCore *core, const char *expr, ut64 *addr) {
+	if (rz_num_math_ut64_checked(core->num, expr, addr)) {
+		return true;
+	}
+	RZ_LOG_ERROR("Invalid comparison address '%s'.\n", expr);
+	return false;
 }
 
 static bool core_cmp_bits(RzCore *core, RzCompareData *cmp) {
@@ -145,7 +154,15 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_bits_handler(RzCore *core, int argc, const char **
 
 // ca
 RZ_IPI RzCmdStatus rz_cmd_cmp_addr_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzCompareData *cmp = rz_core_cmp_mem_mem(core, core->offset, rz_num_math(core->num, argv[1]), rz_num_math(core->num, argv[2]));
+	ut64 addr, len;
+	if (!cmp_parse_addr(core, argv[1], &addr)) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (!rz_num_math_ut64_checked(core->num, argv[2], &len) || len > INT_MAX) {
+		RZ_LOG_ERROR("Invalid comparison length '%s'.\n", argv[2]);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCompareData *cmp = rz_core_cmp_mem_mem(core, core->offset, addr, (ut32)len);
 	if (!cmp) {
 		return RZ_CMD_STATUS_ERROR;
 	}
