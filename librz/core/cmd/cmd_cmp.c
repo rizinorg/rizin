@@ -123,6 +123,21 @@ static bool core_cmp_bits(RzCore *core, RzCompareData *cmp) {
 	return true;
 }
 
+/** \brief Distinguish an omitted ccd address (zero) from a malformed expression. */
+static RzCmdStatus compare_disasm(RzCore *core, const char *expr, bool unified) {
+	ut64 addr = 0;
+	if (expr && !cmp_parse_addr(core, expr, &addr)) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzList /*<RzCompareData *>*/ *pairs = rz_core_cmp_disasm(core, core->offset, addr, core->blocksize);
+	if (!pairs) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	bool ok = rz_core_cmp_disasm_print(core, pairs, unified);
+	rz_list_free(pairs);
+	return bool2status(ok);
+}
+
 // c
 RZ_IPI RzCmdStatus rz_cmd_cmp_string_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzCmdStatus ret = RZ_CMD_STATUS_ERROR;
@@ -229,10 +244,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hex_diff_lines_handler(RzCore *core, int argc, con
 
 // ccd
 RZ_IPI RzCmdStatus rz_cmd_cmp_disasm_handler(RzCore *core, int argc, const char **argv) {
-	RzList *cmp = rz_core_cmp_disasm(core, core->offset, rz_num_math(core->num, argv[1]), core->blocksize);
-	bool ret = rz_core_cmp_disasm_print(core, cmp, false);
-	rz_list_free(cmp);
-	return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	return compare_disasm(core, argc > 1 ? argv[1] : NULL, false);
 }
 
 // cf
@@ -299,10 +311,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_unified8_handler(RzCore *core, int argc, const cha
 
 // cud
 RZ_IPI RzCmdStatus rz_cmd_cmp_unified_disasm_handler(RzCore *core, int argc, const char **argv) {
-	RzList *cmp = rz_core_cmp_disasm(core, core->offset, rz_num_math(core->num, argv[1]), core->blocksize);
-	bool ret = rz_core_cmp_disasm_print(core, cmp, true);
-	rz_list_free(cmp);
-	return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	return compare_disasm(core, argv[1], true);
 }
 
 // cw
