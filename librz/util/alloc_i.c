@@ -221,7 +221,7 @@ static void rz_arena_chunk_free(RzArenaChunk *chunk) {
 			prev->next = chunk->next;
 		}
 	}
-	if (!arena->first_chunk && !arena->spare_storage) {
+	if (!arena->spare_storage) {
 		arena->spare_storage = chunk;
 	} else {
 		free(chunk);
