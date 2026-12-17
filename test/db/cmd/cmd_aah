@@ -1,0 +1,172 @@
+NAME=aah list and single-hash lookup
+FILE=--
+CMDS=<<EOF
+echo --- aahlq ---
+aahlq
+echo --- aahlj ---
+aahlj
+echo --- aah ror13 ---
+aah 0xec0e4e8e ror13 kernel32
+echo --- aah ror13_msf ---
+aahj 0x0726774c ror13_msf kernel32
+echo --- aah fnv1a ---
+aahq 0x53b2070f fnv1a kernel32
+echo --- aah crc32 ---
+aah 0x3fc1bd8d crc32 kernel32
+echo --- aah djb2 ---
+aah 0x4f30c25d djb2 kernel32
+echo --- aah xor ---
+aah 0xff39f061 ror13 kernel32 0x1337beef
+echo --- aah all ---
+aahq 0x7c0dfcaa all kernel32
+echo --- aah murmur3 seeded ---
+aah 0x6f87a69a murmur3:0x12345678 kernel32
+echo --- aah windows types sdb ---
+aah 0x23a979e4 fnv1a windows
+echo --- aaht ---
+aaht 0xec0e4e8e ror13 kernel32
+EOF
+EXPECT=<<EOF
+--- aahlq ---
+ror13
+ror13_msf
+djb2
+fnv1a
+crc32
+crc32c
+murmur3-x86-32
+xxhash32
+adler32
+jenkins
+--- aahlj ---
+[{"name":"ror13","description":"ROR13 shellcode API hash"},{"name":"ror13_msf","description":"Metasploit ROR13 (UTF-16LE upper DLL + export)"},{"name":"djb2","description":"DJB2 hash (low 32 bits)"},{"name":"fnv1a","description":"FNV-1a 32-bit hash"},{"name":"crc32","description":"CRC-32 (IEEE 802.3)"},{"name":"crc32c","description":"CRC-32C (Castagnoli)"},{"name":"murmur3-x86-32","description":"MurmurHash3 x86 32-bit (supports murmur3[:<seed>])"},{"name":"xxhash32","description":"xxHash32 (supports xxhash32[:<seed>])"},{"name":"adler32","description":"Adler-32 checksum"},{"name":"jenkins","description":"Jenkins one-at-a-time 32-bit hash"}]
+--- aah ror13 ---
+0xec0e4e8e ror13 kernel32.dll!LoadLibraryA
+--- aah ror13_msf ---
+[{"hash":119961420,"algo":"ror13_msf","dll":"kernel32.dll","name":"LoadLibraryA"}]
+--- aah fnv1a ---
+kernel32.dll!LoadLibraryA
+--- aah crc32 ---
+0x3fc1bd8d crc32 kernel32.dll!LoadLibraryA
+--- aah djb2 ---
+0x4f30c25d djb2 kernel32.dll!LoadLibraryA
+--- aah xor ---
+0xff39f061 ror13 kernel32.dll!LoadLibraryA
+--- aah all ---
+kernel32.dll!GetProcAddress
+--- aah murmur3 seeded ---
+0x6f87a69a murmur3-x86-32:0x12345678 kernel32.dll!LoadLibraryA
+--- aah windows types sdb ---
+0x23a979e4 fnv1a windows!MessageBoxA
+--- aaht ---
+      hash algo  dll          name         
+-------------------------------------------
+0xec0e4e8e ror13 kernel32.dll LoadLibraryA
+EOF
+RUN
+
+NAME=aah range scan, rizin commands, and comment annotation on x86 shellcode
+FILE=hex://688e4e0eecb8aafc0d7c3d54caaf916898fe8a0ec3
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+echo --- aahr ---
+aahr 21 ror13 kernel32
+echo --- aahrj ---
+aahrj 21 ror13 kernel32
+echo --- aahrq ---
+aahrq 21 ror13 kernel32
+echo --- aah* ---
+aah* ror13 kernel32
+echo --- aaha ---
+aaha ror13 kernel32
+echo --- CCl ---
+CCl
+EOF
+EXPECT=<<EOF
+--- aahr ---
+0x00000000 0xec0e4e8e ror13 kernel32.dll!LoadLibraryA
+0x00000005 0x7c0dfcaa ror13 kernel32.dll!GetProcAddress
+0x0000000a 0x91afca54 ror13 kernel32.dll!VirtualAlloc
+0x0000000f 0x0e8afe98 ror13 kernel32.dll!WinExec
+--- aahrj ---
+[{"addr":0,"hash":3960360590,"algo":"ror13","dll":"kernel32.dll","name":"LoadLibraryA"},{"addr":5,"hash":2081291434,"algo":"ror13","dll":"kernel32.dll","name":"GetProcAddress"},{"addr":10,"hash":2444216916,"algo":"ror13","dll":"kernel32.dll","name":"VirtualAlloc"},{"addr":15,"hash":243990168,"algo":"ror13","dll":"kernel32.dll","name":"WinExec"}]
+--- aahrq ---
+0x00000000 kernel32.dll!LoadLibraryA
+0x00000005 kernel32.dll!GetProcAddress
+0x0000000a kernel32.dll!VirtualAlloc
+0x0000000f kernel32.dll!WinExec
+--- aah* ---
+CCu kernel32.dll!LoadLibraryA (ror13) @ 0x00000000
+CCu kernel32.dll!GetProcAddress (ror13) @ 0x00000005
+CCu kernel32.dll!VirtualAlloc (ror13) @ 0x0000000a
+CCu kernel32.dll!WinExec (ror13) @ 0x0000000f
+--- aaha ---
+0x00000000 0xec0e4e8e ror13 kernel32.dll!LoadLibraryA
+0x00000005 0x7c0dfcaa ror13 kernel32.dll!GetProcAddress
+0x0000000a 0x91afca54 ror13 kernel32.dll!VirtualAlloc
+0x0000000f 0x0e8afe98 ror13 kernel32.dll!WinExec
+--- CCl ---
+0x00000000 CCu "kernel32.dll!LoadLibraryA (ror13)"
+0x00000005 CCu "kernel32.dll!GetProcAddress (ror13)"
+0x0000000a CCu "kernel32.dll!VirtualAlloc (ror13)"
+0x0000000f CCu "kernel32.dll!WinExec (ror13)"
+EOF
+RUN
+
+NAME=aahf and aaha on real PE binary
+FILE=bins/pe/a.exe
+CMDS=<<EOF
+e io.cache=true
+s entry0
+wx 688e4e0eecb8aafc0d7c3d54caaf916898fe8a0ec3
+af
+echo --- aahfj ---
+aahfj ror13 kernel32
+echo --- aaha ---
+aaha ror13 kernel32
+echo --- CCf ---
+CCf
+EOF
+EXPECT=<<EOF
+--- aahfj ---
+[{"addr":4199040,"hash":3960360590,"algo":"ror13","dll":"kernel32.dll","name":"LoadLibraryA"},{"addr":4199045,"hash":2081291434,"algo":"ror13","dll":"kernel32.dll","name":"GetProcAddress"},{"addr":4199050,"hash":2444216916,"algo":"ror13","dll":"kernel32.dll","name":"VirtualAlloc"},{"addr":4199055,"hash":243990168,"algo":"ror13","dll":"kernel32.dll","name":"WinExec"}]
+--- aaha ---
+0x00401280 0xec0e4e8e ror13 kernel32.dll!LoadLibraryA
+0x00401285 0x7c0dfcaa ror13 kernel32.dll!GetProcAddress
+0x0040128a 0x91afca54 ror13 kernel32.dll!VirtualAlloc
+0x0040128f 0x0e8afe98 ror13 kernel32.dll!WinExec
+--- CCf ---
+0x00401280 CCu "kernel32.dll!LoadLibraryA (ror13)"
+0x00401285 CCu "kernel32.dll!GetProcAddress (ror13)"
+0x0040128a CCu "kernel32.dll!VirtualAlloc (ror13)"
+0x0040128f CCu "kernel32.dll!WinExec (ror13)"
+EOF
+RUN
+
+NAME=aah error paths and default args
+FILE=hex://90c3
+CMDS=<<EOF
+aah 0xec0e4e8e ror13 all 0
+aah 0xec0e4e8e nonexistent_algo
+aah 0x6f87a69a murmur3:badseed
+aah 0x53b2070f fnv1a:0x12345678
+aahf ror13
+aahr
+aahr 2 nonexistent_algo
+aaha nonexistent_algo
+aah* nonexistent_algo
+EOF
+EXPECT=<<EOF
+0xec0e4e8e ror13 kernel32.dll!LoadLibraryA
+EOF
+EXPECT_ERR=<<EOF
+ERROR: api_hash: unknown hash algorithm 'nonexistent_algo'
+ERROR: api_hash: invalid seed 'badseed'
+ERROR: api_hash: algorithm 'fnv1a' does not support custom seeds
+ERROR: core: cannot find function at 0x00000000
+ERROR: api_hash: unknown hash algorithm 'nonexistent_algo'
+ERROR: api_hash: unknown hash algorithm 'nonexistent_algo'
+ERROR: api_hash: unknown hash algorithm 'nonexistent_algo'
+EOF
+RUN
