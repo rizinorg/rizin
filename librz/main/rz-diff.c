@@ -46,6 +46,7 @@ typedef enum {
 	DIFF_TYPE_ENTRIES,
 	DIFF_TYPE_FIELDS,
 	DIFF_TYPE_FUNCTIONS,
+	DIFF_TYPE_FUNCTIONS_SEMANTIC,
 	DIFF_TYPE_IMPORTS,
 	DIFF_TYPE_LIBRARIES,
 	DIFF_TYPE_LINES,
@@ -237,6 +238,8 @@ static void rz_diff_show_help(bool usage_only) {
 		"-t",       "lines",        "Compare text files",
 		"-t",       "functions",    "Compare functions found in the files",
 		"",         "",             "optional -0 <fcn name|offset> to compare only one function",
+		"-t",       "semantic",     "Compare functions semantically (CFG/opcodes/calls/constants/strings) with symbol porting",
+		"",         "",             "optional -0 <fcn name|offset> to compare only one function",
 		"-t",       "classes",      "Compare classes found in the files",
 		"-t",       "command",      "Compare command output returned when executed in both files",
 		"",         "",             "requires -0 <cmd> and -1 <cmd> is optional",
@@ -370,6 +373,12 @@ static void rz_diff_parse_arguments(int argc, const char **argv, DiffContext *ct
 			}
 			ctx->option = DIFF_OPT_GRAPH;
 			rz_diff_ctx_set_type(ctx, DIFF_TYPE_FUNCTIONS);
+		} else if (!strcmp(type, "semantic")) {
+			if (ctx->input_b) {
+				rz_diff_error_opt(ctx, DIFF_OPT_ERROR, "option -t '%s' does not support -1.\n", type);
+			}
+			ctx->option = DIFF_OPT_GRAPH;
+			rz_diff_ctx_set_type(ctx, DIFF_TYPE_FUNCTIONS_SEMANTIC);
 		} else if (!strcmp(type, "classes")) {
 			rz_diff_ctx_set_type(ctx, DIFF_TYPE_CLASSES);
 		} else if (!strcmp(type, "command")) {
@@ -2072,12 +2081,21 @@ static void diff_function_as_json(const char *obj_name, RzAnalysisFunction *fcn,
 	pj_end(pj); // } -- <obj_name> object end
 }
 
-static void diff_similarity_as_json(RzAnalysisFunction *fcn_a, RzAnalysisFunction *fcn_b, double similarity, PJ *pj) {
+static void diff_similarity_as_json(RzAnalysisFunction *fcn_a, RzAnalysisFunction *fcn_b, double similarity, bool semantic, PJ *pj) {
 	pj_o(pj); // { -- match object begin
 	pj_kd(pj, "similarity", similarity);
 	pj_ks(pj, "type", RZ_ANALYSIS_SIMILARITY_TYPE_STR(similarity));
 	diff_function_as_json("original", fcn_a, pj);
 	diff_function_as_json("modified", fcn_b, pj);
+	if (semantic && fcn_a && fcn_b && similarity >= RZ_ANALYSIS_SIMILARITY_THRESHOLD &&
+		RZ_STR_ISNOTEMPTY(fcn_a->name) && !rz_str_startswith(fcn_a->name, "fcn.") &&
+		(RZ_STR_ISEMPTY(fcn_b->name) || rz_str_startswith(fcn_b->name, "fcn."))) {
+		char *port_cmd = rz_str_newf("afn %s @ 0x%" PFMT64x, fcn_a->name, fcn_b->addr);
+		if (port_cmd) {
+			pj_ks(pj, "port_cmd", port_cmd);
+			free(port_cmd);
+		}
+	}
 	pj_end(pj); // } -- match object end
 }
 
@@ -2163,7 +2181,7 @@ static const char *diff_table_color_selector(const char *value, const char *colu
  * Then the scores are shown in a table (when in quiet mode, the table
  * is headerless)
  * */
-static void core_diff_show(RzCore *core_a, RzCore *core_b, const char *addr_a, DiffMode mode, bool verbose) {
+static void core_diff_show(RzCore *core_a, RzCore *core_b, const char *addr_a, DiffMode mode, bool semantic, bool verbose) {
 	rz_return_if_fail(core_a && core_b);
 
 	char *output = NULL;
@@ -2209,7 +2227,9 @@ static void core_diff_show(RzCore *core_a, RzCore *core_b, const char *addr_a, D
 	opts.user = core_a;
 
 	// calculate all the matches between the functions of the 2 different core files.
-	result = rz_analysis_match_functions(fcns_a, fcns_b, &opts);
+	result = semantic
+		? rz_analysis_match_functions_semantic(fcns_a, fcns_b, &opts)
+		: rz_analysis_match_functions(fcns_a, fcns_b, &opts);
 	if (!result) {
 		RZ_LOG_ERROR("rz-diff: cannot perform matching functions search\n");
 		goto fail;
@@ -2251,7 +2271,7 @@ static void core_diff_show(RzCore *core_a, RzCore *core_b, const char *addr_a, D
 			continue;
 		}
 		if (mode == DIFF_MODE_JSON) {
-			diff_similarity_as_json(fcn_a, fcn_b, pair->similarity, pj);
+			diff_similarity_as_json(fcn_a, fcn_b, pair->similarity, semantic, pj);
 		} else {
 			diff_similarity_as_table(fcn_a, fcn_b, pair->similarity, no_name, table);
 		}
@@ -2263,7 +2283,7 @@ static void core_diff_show(RzCore *core_a, RzCore *core_b, const char *addr_a, D
 			continue;
 		}
 		if (mode == DIFF_MODE_JSON) {
-			diff_similarity_as_json(fcn_a, NULL, 0.0, pj);
+			diff_similarity_as_json(fcn_a, NULL, 0.0, semantic, pj);
 		} else {
 			diff_similarity_as_table(fcn_a, NULL, 0.0, no_name, table);
 		}
@@ -2275,7 +2295,7 @@ static void core_diff_show(RzCore *core_a, RzCore *core_b, const char *addr_a, D
 			continue;
 		}
 		if (mode == DIFF_MODE_JSON) {
-			diff_similarity_as_json(NULL, fcn_b, 0.0, pj);
+			diff_similarity_as_json(NULL, fcn_b, 0.0, semantic, pj);
 		} else {
 			diff_similarity_as_table(NULL, fcn_b, 0.0, no_name, table);
 		}
@@ -2416,7 +2436,7 @@ static bool rz_diff_graphs_files(DiffContext *ctx) {
 		if (ctx->colors) {
 			rz_core_theme_load(a->core, ctx->theme_name ? ctx->theme_name : "default");
 		}
-		core_diff_show(a->core, b->core, ctx->input_a, ctx->mode, ctx->verbose);
+		core_diff_show(a->core, b->core, ctx->input_a, ctx->mode, ctx->type == DIFF_TYPE_FUNCTIONS_SEMANTIC, ctx->verbose);
 	}
 
 	success = true;
