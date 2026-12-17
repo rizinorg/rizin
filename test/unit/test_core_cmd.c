@@ -837,6 +837,240 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+#define SS_IMG_BASE 0x1000
+#define SS_IMG_SIZE 0x400
+
+static bool stack_strings_contains(const RzPVector /*<RzCoreStackString *>*/ *items, const char *needle, bool expect_bp, RzStrEnc expect_enc) {
+	void **it;
+	rz_pvector_foreach (items, it) {
+		const RzCoreStackString *ss = (const RzCoreStackString *)*it;
+		if (RZ_STR_EQ(ss->string, needle) && ss->is_bp == expect_bp && ss->encoding == expect_enc) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool test_stack_strings_x86_64_and_wide(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x400", RZ_PERM_RWX, SS_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x400");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, SS_IMG_BASE, SS_IMG_SIZE);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	ut8 img[SS_IMG_SIZE];
+	memset(img, 0x90, sizeof(img));
+
+	// Function 1 at 0x1000:
+	// movabs rax, 0x32336c656e72656b ("kernel32")
+	// mov qword [rbp - 0x10], rax
+	// mov dword [rbp - 0x08], 0x6c6c642e (".dll")
+	// xor eax, eax
+	// mov byte [rbp - 0x04], al
+	// mov eax, 0x70617274 ^ 0x11111111 ("trap" ^ 0x11111111 = 0x61706365)
+	// xor eax, 0x11111111
+	// mov dword [rbp - 0x20], eax
+	// mov eax, 0x0065646f
+	// mov dword [rbp - 0x1c], eax
+	// ret
+	const ut8 fcn1_code[] = {
+		0x48, 0xb8, 'k', 'e', 'r', 'n', 'e', 'l', '3', '2',
+		0x48, 0x89, 0x45, 0xf0,
+		0xc7, 0x45, 0xf8, '.', 'd', 'l', 'l',
+		0x31, 0xc0,
+		0x88, 0x45, 0xfc,
+		0xb8, 't' ^ 0x11, 'r' ^ 0x11, 'a' ^ 0x11, 'p' ^ 0x11,
+		0x35, 0x11, 0x11, 0x11, 0x11,
+		0x89, 0x45, 0xe0,
+		0xb8, 'o', 'd', 'e', 0x00,
+		0x89, 0x45, 0xe4,
+		0xc3
+	};
+	memcpy(img + 0x00, fcn1_code, sizeof(fcn1_code));
+
+	// Function 2 at 0x1100: UTF-16LE wide stack string L"hello" via word stores
+	// + SP-relative string via sub rsp, 0x20; mov dword [rsp], "abcd"; mov dword [rsp+4], "efgh"; add rsp, 0x20; ret
+	const ut8 fcn2_code[] = {
+		0x66, 0xc7, 0x45, 0xe0, 'h', 0x00,
+		0x66, 0xc7, 0x45, 0xe2, 'e', 0x00,
+		0x66, 0xc7, 0x45, 0xe4, 'l', 0x00,
+		0x66, 0xc7, 0x45, 0xe6, 'l', 0x00,
+		0x66, 0xc7, 0x45, 0xe8, 'o', 0x00,
+		0x66, 0xc7, 0x45, 0xea, 0x00, 0x00,
+		0x48, 0x83, 0xec, 0x20,
+		0xc7, 0x04, 0x24, 'a', 'b', 'c', 'd',
+		0xc7, 0x44, 0x24, 0x04, 'e', 'f', 'g', 'h',
+		0x48, 0x83, 0xc4, 0x20,
+		0xc3
+	};
+	memcpy(img + 0x100, fcn2_code, sizeof(fcn2_code));
+
+	mu_assert_true(rz_io_write_at(core->io, SS_IMG_BASE, img, sizeof(img)), "write x64 image");
+
+	RzAnalysisFunction *f1 = rz_analysis_create_function(core->analysis, "fcn_ascii", SS_IMG_BASE + 0x00, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f2 = rz_analysis_create_function(core->analysis, "fcn_wide", SS_IMG_BASE + 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f1, "f1");
+	mu_assert_notnull(f2, "f2");
+	rz_analysis_fcn(core->analysis, f1, f1->addr, sizeof(fcn1_code), RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f2, f2->addr, sizeof(fcn2_code), RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzPVector /*<RzCoreStackString *>*/ *all = rz_core_analysis_stack_strings(core, NULL);
+	mu_assert_notnull(all, "all stack strings");
+	mu_assert_true(stack_strings_contains(all, "kernel32.dll", true, RZ_STRING_ENC_8BIT),
+		"recover movabs + dword + xor-nul kernel32.dll");
+	mu_assert_true(stack_strings_contains(all, "trapode", true, RZ_STRING_ENC_8BIT),
+		"recover xor-deobfuscated constant register string");
+	mu_assert_true(stack_strings_contains(all, "hello", true, RZ_STRING_ENC_UTF16LE),
+		"recover UTF-16LE wide stack string");
+	mu_assert_true(stack_strings_contains(all, "abcdefgh", false, RZ_STRING_ENC_8BIT),
+		"recover SP-relative stack string");
+	rz_pvector_free(all);
+
+	// Exercise single-function API and all print modes (JSON, TABLE, QUIET, QUIETEST)
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core);
+	mu_assert_true(rz_core_analysis_stack_strings_print(core, f1, &state), "print json");
+	const char *jout = pj_string(state.d.pj);
+	mu_assert_notnull(strstr(jout, "\"kernel32.dll\""), "json contains kernel32.dll");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core);
+	mu_assert_true(rz_core_analysis_stack_strings_print(core, f1, &state), "print table");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, core);
+	mu_assert_true(rz_core_analysis_stack_strings_print(core, f1, &state), "print quiet");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIETEST, core);
+	mu_assert_true(rz_core_analysis_stack_strings_print(core, f1, &state), "print quietest");
+	rz_cmd_state_output_fini(&state);
+
+	rz_core_stack_string_free(NULL);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_stack_strings_x86_32_push(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x200", RZ_PERM_RWX, SS_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x200");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, SS_IMG_BASE, 0x200);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 32);
+
+	// push 0x00657865 ("exe\0")
+	// mov eax, 0x2e646d63 ("cmd.")
+	// push eax
+	// call 0x1040 (flushes stack before clobber)
+	// pop eax
+	// pop eax
+	// ret
+	ut8 img[0x200];
+	memset(img, 0x90, sizeof(img));
+	const ut8 code[] = {
+		0x68, 'e', 'x', 'e', 0x00,
+		0xb8, 'c', 'm', 'd', '.',
+		0x50,
+		0xe8, 0x30, 0x00, 0x00, 0x00,
+		0x58,
+		0x58,
+		0xc3
+	};
+	memcpy(img, code, sizeof(code));
+	img[0x40] = 0xc3;
+	mu_assert_true(rz_io_write_at(core->io, SS_IMG_BASE, img, sizeof(img)), "write x32 image");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn_push", SS_IMG_BASE, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn");
+	rz_analysis_fcn(core->analysis, fcn, fcn->addr, sizeof(code), RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzPVector /*<RzCoreStackString *>*/ *items = rz_core_analysis_stack_strings(core, fcn);
+	mu_assert_notnull(items, "items");
+	mu_assert_true(stack_strings_contains(items, "cmd.exe", false, RZ_STRING_ENC_8BIT),
+		"recover x86-32 push imm + push reg cmd.exe");
+	rz_pvector_free(items);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_stack_strings_simd_and_inplace_xor(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x300", RZ_PERM_RWX, SS_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x300");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, SS_IMG_BASE, 0x300);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	ut8 img[0x300];
+	memset(img, 0x90, sizeof(img));
+
+	// 16-byte XOR-encrypted constant at 0x1100 and 16-byte key at 0x1110
+	const char *plain16 = "hxxp://test.bin";
+	const ut8 xor_key = 0x5a;
+	for (size_t i = 0; i < 16; i++) {
+		img[0x100 + i] = (ut8)plain16[i] ^ xor_key;
+		img[0x110 + i] = xor_key;
+	}
+
+	// 0x1000:
+	// 0x1000: movaps xmm0, xmmword [rip + 0xf9]   (0f 28 05 f9 00 00 00) -> 0x1100
+	// 0x1007: pxor   xmm0, xmmword [rip + 0x101]  (66 0f ef 05 01 01 00 00) -> 0x1110
+	// 0x100f: movups xmmword [rbp - 0x20], xmm0   (0f 11 45 e0)
+	// In-place stack XOR of "flag" ^ 0x33 at [rbp - 0x30]:
+	// 0x1013: mov dword [rbp - 0x30], 'flag'^0x33 (c7 45 d0 ...)
+	// 0x101a: xor dword [rbp - 0x30], 0x33333333  (81 75 d0 33 33 33 33)
+	// 0x1021: mov byte  [rbp - 0x2c], 0           (c6 45 d4 00)
+	// Push/pop wide string "PUSH" (UTF-16LE) at [rbp - 0x50]:
+	// push 'P'; pop rax; mov word [rbp - 0x50], ax (6a 50 58 66 89 45 b0)
+	// push 'U'; pop rax; mov word [rbp - 0x4e], ax (6a 55 58 66 89 45 b2)
+	// push 'S'; pop rax; mov word [rbp - 0x4c], ax (6a 53 58 66 89 45 b4)
+	// push 'H'; pop rax; mov word [rbp - 0x4a], ax (6a 48 58 66 89 45 b6)
+	// push 0;   pop rax; mov word [rbp - 0x48], ax (6a 00 58 66 89 45 b8)
+	// ret                                         (c3)
+	const ut8 code[] = {
+		0x0f, 0x28, 0x05, 0xf9, 0x00, 0x00, 0x00,
+		0x66, 0x0f, 0xef, 0x05, 0x01, 0x01, 0x00, 0x00,
+		0x0f, 0x11, 0x45, 0xe0,
+		0xc7, 0x45, 0xd0, 'f' ^ 0x33, 'l' ^ 0x33, 'a' ^ 0x33, 'g' ^ 0x33,
+		0x81, 0x75, 0xd0, 0x33, 0x33, 0x33, 0x33,
+		0xc6, 0x45, 0xd4, 0x00,
+		0x6a, 'P', 0x58, 0x66, 0x89, 0x45, 0xb0,
+		0x6a, 'U', 0x58, 0x66, 0x89, 0x45, 0xb2,
+		0x6a, 'S', 0x58, 0x66, 0x89, 0x45, 0xb4,
+		0x6a, 'H', 0x58, 0x66, 0x89, 0x45, 0xb6,
+		0x6a, 0x00, 0x58, 0x66, 0x89, 0x45, 0xb8,
+		0xc3
+	};
+	memcpy(img, code, sizeof(code));
+	mu_assert_true(rz_io_write_at(core->io, SS_IMG_BASE, img, sizeof(img)), "write simd img");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn_simd", SS_IMG_BASE, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn_simd");
+	rz_analysis_fcn(core->analysis, fcn, fcn->addr, sizeof(code), RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzPVector /*<RzCoreStackString *>*/ *items = rz_core_analysis_stack_strings(core, fcn);
+	mu_assert_notnull(items, "simd items");
+	mu_assert_true(stack_strings_contains(items, "hxxp://test.bin", true, RZ_STRING_ENC_8BIT),
+		"recover 16-byte SIMD movaps+pxor+movups stack string");
+	mu_assert_true(stack_strings_contains(items, "flag", true, RZ_STRING_ENC_8BIT),
+		"recover in-place stack dword XOR string");
+	mu_assert_true(stack_strings_contains(items, "PUSH", true, RZ_STRING_ENC_UTF16LE),
+		"recover push+pop UTF-16LE stack string");
+	rz_pvector_free(items);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+#undef SS_IMG_BASE
+#undef SS_IMG_SIZE
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -859,6 +1093,9 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_stack_strings_x86_64_and_wide);
+	mu_run_test(test_stack_strings_x86_32_push);
+	mu_run_test(test_stack_strings_simd_and_inplace_xor);
 	return tests_passed != tests_run;
 }
 

@@ -14379,6 +14379,14 @@ static const RzCmdDescHelp cmd_info_xrefs_strings_help = {
 	.args = cmd_info_xrefs_strings_args,
 };
 
+static const RzCmdDescArg cmd_info_stack_strings_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp cmd_info_stack_strings_help = {
+	.summary = "List stack strings constructed in analyzed functions",
+	.args = cmd_info_stack_strings_args,
+};
+
 static const RzCmdDescArg cmd_info_guess_size_args[] = {
 	{ 0 },
 };
@@ -25399,6 +25407,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_info_xrefs_strings_cd = rz_cmd_desc_argv_state_new(core->rcmd, iz_cd, "izx", RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_QUIETEST, rz_cmd_info_xrefs_strings_handler, &cmd_info_xrefs_strings_help);
 	rz_warn_if_fail(cmd_info_xrefs_strings_cd);
 	rz_cmd_desc_set_default_mode(cmd_info_xrefs_strings_cd, RZ_OUTPUT_MODE_TABLE);
+
+	RzCmdDesc *cmd_info_stack_strings_cd = rz_cmd_desc_argv_state_new(core->rcmd, iz_cd, "izk", RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_QUIETEST, rz_cmd_info_stack_strings_handler, &cmd_info_stack_strings_help);
+	rz_warn_if_fail(cmd_info_stack_strings_cd);
+	rz_cmd_desc_set_default_mode(cmd_info_stack_strings_cd, RZ_OUTPUT_MODE_TABLE);
 
 	RzCmdDesc *cmd_info_guess_size_cd = rz_cmd_desc_argv_state_new(core->rcmd, i_cd, "iZ", RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_STANDARD, rz_cmd_info_guess_size_handler, &cmd_info_guess_size_help);
 	rz_warn_if_fail(cmd_info_guess_size_cd);
