@@ -151,7 +151,7 @@ commands:
         - name: "opcode"
           type: RZ_CMD_ARG_TYPE_STRING
     - name: "/ao"
-      summary: "Search for instructions whose disassembly matches an extended regex at the instruction alignment of the arch"
+      summary: "Search for instructions whose disassembly matches an extended regex"
       cname: cmd_search_assemble_o
       type: RZ_CMD_DESC_TYPE_ARGV_STATE
       modes:

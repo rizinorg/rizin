@@ -1753,7 +1753,7 @@ static const RzCmdDescArg cmd_search_assemble_o_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_assemble_o_help = {
-	.summary = "Search for instructions whose disassembly matches an extended regex at the instruction alignment of the arch",
+	.summary = "Search for instructions whose disassembly matches an extended regex",
 	.args = cmd_search_assemble_o_args,
 };
 
