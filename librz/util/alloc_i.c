@@ -75,6 +75,13 @@ typedef struct rz_arena_block_hdr_t RzArenaBlockHdr;
 	(((sizeof(RzArenaBlockHdr) + RZ_ALLOC_UINTPTR_ALIGN - 1) / RZ_ALLOC_UINTPTR_ALIGN) * RZ_ALLOC_UINTPTR_ALIGN)
 
 /**
+ * \brief Largest payload size that can be passed to rz_arena_block_size() without
+ * overflowing the size_t arithmetic it performs internally.
+ */
+#define RZ_ALLOC_ARENA_MAX_PAYLOAD_SIZE \
+	(RZ_ALLOC_ARENA_MAX_CHUNK_SIZE - RZ_ALLOC_BLOCK_HDR_SIZE - (RZ_ALLOC_ARENA_ALIGN - 1))
+
+/**
  * \brief Get the shared passthrough allocator, backed directly by malloc()/free()/realloc().
  *
  * \return a borrowed, static RzAlloc singleton
@@ -251,6 +258,10 @@ static size_t rz_arena_block_size(size_t size) {
 RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
+		if (RZ_UNLIKELY(size > SIZE_MAX - RZ_ALLOC_BLOCK_HDR_SIZE)) {
+			RZ_LOG_WARN("rz_alloc_new: requested size %" PFMT64u " is too large\n", (ut64)size);
+			return NULL;
+		}
 		RzArenaBlockHdr *block = malloc(RZ_ALLOC_BLOCK_HDR_SIZE + size); // todo: use RZ_NEW equivalent if needed
 		if (RZ_UNLIKELY(!block)) {
 			return NULL;
@@ -259,12 +270,12 @@ RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 		return (ut8 *)block + RZ_ALLOC_BLOCK_HDR_SIZE;
 	}
 	case RZ_ALLOC_TYPE_ARENA: {
-		size_t block_size = rz_arena_block_size(size);
-		if (RZ_UNLIKELY(block_size > RZ_ALLOC_ARENA_MAX_CHUNK_SIZE)) {
+		if (RZ_UNLIKELY(size > RZ_ALLOC_ARENA_MAX_PAYLOAD_SIZE)) {
 			RZ_LOG_WARN("rz_alloc_new: requested size %" PFMT64u " exceeds max chunk size %" PFMT64u "\n",
-				(ut64)block_size, (ut64)RZ_ALLOC_ARENA_MAX_CHUNK_SIZE);
+				(ut64)size, (ut64)RZ_ALLOC_ARENA_MAX_CHUNK_SIZE);
 			return NULL;
 		}
+		size_t block_size = rz_arena_block_size(size);
 		RzArenaAlloc *arena = (RzArenaAlloc *)alloc;
 		RzArenaChunk *chunk_ref = arena->first_chunk;
 		RzArenaChunk *chunk = arena->first_chunk;
@@ -318,6 +329,10 @@ RZ_API void *rz_alloc_new(RzAlloc *alloc, size_t size) {
 RZ_API void *rz_alloc_new0(RzAlloc *alloc, size_t size) {
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
+		if (RZ_UNLIKELY(size > SIZE_MAX - RZ_ALLOC_BLOCK_HDR_SIZE)) {
+			RZ_LOG_WARN("rz_alloc_new0: requested size %" PFMT64u " is too large\n", (ut64)size);
+			return NULL;
+		}
 		RzArenaBlockHdr *block = calloc(1, size + RZ_ALLOC_BLOCK_HDR_SIZE); // todo: use RZ_NEWS0
 		if (RZ_UNLIKELY(!block)) {
 			return NULL;
@@ -351,6 +366,10 @@ RZ_API void *rz_alloc_realloc(RzAlloc *alloc, void *ptr, size_t size) {
 	RzArenaBlockHdr *block = (RzArenaBlockHdr *)((ut8 *)ptr - RZ_ALLOC_BLOCK_HDR_SIZE);
 	switch (alloc->type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
+		if (RZ_UNLIKELY(size > SIZE_MAX - RZ_ALLOC_BLOCK_HDR_SIZE)) {
+			RZ_LOG_WARN("rz_alloc_realloc: requested size %" PFMT64u " is too large\n", (ut64)size);
+			return NULL;
+		}
 		block = realloc(block, RZ_ALLOC_BLOCK_HDR_SIZE + size);
 		if (RZ_UNLIKELY(!block)) {
 			return NULL;
@@ -358,6 +377,11 @@ RZ_API void *rz_alloc_realloc(RzAlloc *alloc, void *ptr, size_t size) {
 		return (ut8 *)block + RZ_ALLOC_BLOCK_HDR_SIZE;
 	}
 	case RZ_ALLOC_TYPE_ARENA: {
+		if (RZ_UNLIKELY(size > RZ_ALLOC_ARENA_MAX_PAYLOAD_SIZE)) {
+			RZ_LOG_WARN("rz_alloc_realloc: requested size %" PFMT64u " exceeds max chunk size %" PFMT64u "\n",
+				(ut64)size, (ut64)RZ_ALLOC_ARENA_MAX_CHUNK_SIZE);
+			return NULL;
+		}
 		size_t old_block_size = ((size_t)block->size_m1 + 1) << RZ_ALLOC_ARENA_ALIGN_SHIFT;
 		if (rz_arena_block_size(size) <= old_block_size) {
 			// In case of shrinking, no need to do anything
