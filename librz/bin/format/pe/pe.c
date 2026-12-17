@@ -13,6 +13,9 @@
 #include <time.h>
 
 PE_DWord PE_(bin_pe_rva_to_paddr)(RZ_NONNULL const PeObj *bin, PE_DWord rva) {
+	if (bin->is_memdump) {
+		return rva;
+	}
 	PE_DWord section_base;
 	int i, section_size;
 	for (i = 0; i < bin->num_sections; i++) {
