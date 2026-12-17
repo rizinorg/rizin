@@ -4186,22 +4186,42 @@ static size_t ds_utf8_prefix_len(RZ_NONNULL const char *s, size_t max_bytes) {
 	return n;
 }
 
-static int ds_clamp_str_len(RZ_NONNULL RzDisasmState *ds, int len, ut64 refaddr) {
+static int ds_clamp_str_len(RZ_NONNULL RzDisasmState *ds, RZ_NONNULL const char *str, int len, ut64 refaddr) {
 	if (len <= 0) {
 		return 0;
 	}
-	ut64 known_size = 0;
 	ut64 meta_size = 0;
-	if (rz_meta_get_at(ds->core->analysis, refaddr, RZ_META_TYPE_STRING, &meta_size) && meta_size > 0) {
-		known_size = meta_size;
-	} else {
-		RzFlagItem *fi = rz_flag_get_i(ds->core->flags, refaddr);
-		if (fi && fi->size > 0 && fi->name && !strncmp(fi->name, "str.", 4)) {
-			known_size = fi->size;
-		}
+	RzAnalysisMetaItem *mi = rz_meta_get_at(ds->core->analysis, refaddr, RZ_META_TYPE_STRING, &meta_size);
+	if (!mi || meta_size == 0 || meta_size >= (ut64)len) {
+		return len;
 	}
-	if (known_size > 0 && known_size < (ut64)len) {
-		return (int)known_size;
+	// Do not clamp if the user explicitly selected a different string encoding than the metadata entry
+	const RzStrEnc cfg_enc = ds->strenc;
+	const RzStrEnc meta_enc = (RzStrEnc)mi->subtype;
+	if (cfg_enc != RZ_STRING_ENC_GUESS && meta_enc != RZ_STRING_ENC_GUESS && cfg_enc != meta_enc) {
+		return len;
+	}
+	// Clamp non-NUL-terminated wide strings (e.g. .NET #US UTF-16LE entries) when followed by
+	// another string metadata entry within 0..5 bytes, or by a 1-byte #US terminal flag (0x00/0x01) + non-NUL.
+	if ((meta_enc == RZ_STRING_ENC_UTF16LE || meta_enc == RZ_STRING_ENC_UTF16BE) &&
+		meta_size + 1 < (ut64)len && (str[meta_size] != '\0' || str[meta_size + 1] != '\0')) {
+		if (meta_enc == RZ_STRING_ENC_UTF16LE && ((ut8)str[meta_size] <= 1)) {
+			return (int)meta_size;
+		}
+		for (ut64 probe = 0; probe <= 5; probe++) {
+			ut64 next_sz = 0;
+			if (rz_meta_get_at(ds->core->analysis, refaddr + meta_size + probe, RZ_META_TYPE_STRING, &next_sz) && next_sz > 0) {
+				return (int)meta_size;
+			}
+		}
+		return len;
+	}
+	// Clamp concatenated non-wide strings (e.g. packed Go .rodata) when another string metadata entry
+	// begins immediately at meta_size with a printable byte (avoiding heuristic splits on control chars).
+	ut64 next_sz = 0;
+	if ((ut8)str[meta_size] >= 0x20 &&
+		rz_meta_get_at(ds->core->analysis, refaddr + meta_size, RZ_META_TYPE_STRING, &next_sz) && next_sz > 0) {
+		return (int)meta_size;
 	}
 	return len;
 }
@@ -4216,7 +4236,7 @@ static void ds_print_str(RzDisasmState *ds, const char *str, int len, ut64 refad
 			return;
 		}
 	}
-	int clamped_len = ds_clamp_str_len(ds, len, refaddr);
+	int clamped_len = ds_clamp_str_len(ds, str, len, refaddr);
 	int esc_len = clamped_len;
 	char *bounded = NULL;
 	const char *input = str;
