@@ -501,7 +501,7 @@ EXPECT=<<EOF
  [32m-t[0m[33m lines [0m    [0mCompare text files
  [32m-t[0m[33m functions [0m[0mCompare functions found in the files
  [32m[0m             [0moptional -0 <fcn name|offset> to compare only one function
- [32m-t[0m[33m semantic  [0m[0mCompare semantic  found in the files
+ [32m-t[0m[33m semantic [0m [0mCompare functions semantically (CFG/opcodes/calls/constants/strings) with symbol porting
  [32m[0m             [0moptional -0 <fcn name|offset> to compare only one function
  [32m-t[0m[33m classes [0m  [0mCompare classes found in the files
  [32m-t[0m[33m command [0m  [0mCompare command output returned when executed in both files
