@@ -435,6 +435,8 @@ static const RzCmdDescArg analyze_esil_emu_fcn_find_args_args[2];
 static const RzCmdDescArg analyze_esil_int_list_load_args[2];
 static const RzCmdDescArg analyze_esil_int_remove_args[2];
 static const RzCmdDescArg analyze_esil_insn_access_args[4];
+static const RzCmdDescArg inquiry_slice_backward_args[3];
+static const RzCmdDescArg inquiry_slice_forward_args[3];
 static const RzCmdDescArg block_args[2];
 static const RzCmdDescArg block_decrease_args[2];
 static const RzCmdDescArg block_increase_args[2];
@@ -8589,6 +8591,49 @@ static const RzCmdDescArg inquiry_analyze_all_args[] = {
 static const RzCmdDescHelp inquiry_analyze_all_help = {
 	.summary = "analyze all functions",
 	.args = inquiry_analyze_all_args,
+};
+
+static const RzCmdDescHelp aIs_help = {
+	.summary = "Compute RzIL abstract-interpretation def-use slices",
+};
+static const RzCmdDescArg inquiry_slice_backward_args[] = {
+	{
+		.name = "target",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+
+	},
+	{
+		.name = "entry_addr",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp inquiry_slice_backward_help = {
+	.summary = "Show backward def-use slice for a register or memory address at current seek",
+	.args = inquiry_slice_backward_args,
+};
+
+static const RzCmdDescArg inquiry_slice_forward_args[] = {
+	{
+		.name = "target",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+
+	},
+	{
+		.name = "entry_addr",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp inquiry_slice_forward_help = {
+	.summary = "Show forward def-use slice for a register or memory address at current seek",
+	.args = inquiry_slice_forward_args,
 };
 
 static const RzCmdDescHelp b_help = {
@@ -24078,6 +24123,14 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *inquiry_analyze_all_cd = rz_cmd_desc_argv_new(core->rcmd, aI_cd, "aIa", rz_inquiry_analyze_all_handler, &inquiry_analyze_all_help);
 	rz_warn_if_fail(inquiry_analyze_all_cd);
+
+	RzCmdDesc *aIs_cd = rz_cmd_desc_group_new(core->rcmd, aI_cd, "aIs", NULL, NULL, &aIs_help);
+	rz_warn_if_fail(aIs_cd);
+	RzCmdDesc *inquiry_slice_backward_cd = rz_cmd_desc_argv_state_new(core->rcmd, aIs_cd, "aIsb", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_inquiry_slice_backward_handler, &inquiry_slice_backward_help);
+	rz_warn_if_fail(inquiry_slice_backward_cd);
+
+	RzCmdDesc *inquiry_slice_forward_cd = rz_cmd_desc_argv_state_new(core->rcmd, aIs_cd, "aIsf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_inquiry_slice_forward_handler, &inquiry_slice_forward_help);
+	rz_warn_if_fail(inquiry_slice_forward_cd);
 
 	RzCmdDesc *b_cd = rz_cmd_desc_group_state_new(core->rcmd, root_cd, "b", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_block_handler, &block_help, &b_help);
 	rz_warn_if_fail(b_cd);

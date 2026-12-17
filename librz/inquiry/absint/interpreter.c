@@ -86,17 +86,36 @@ RZ_API RZ_OWN RzAbsIntInstance *rz_absint_instance_new(RzAnalysis *analysis, RZ_
 	if (!inst->var_name_hashes) {
 		goto err_il_ctx;
 	}
+	inst->var_bit_widths = ht_uu_new();
+	if (!inst->var_bit_widths) {
+		goto err_var_name_hashes;
+	}
 	for (size_t i = 0; i < il_ctx->reg_binding->regs_count; i++) {
 		const char *rname = il_ctx->reg_binding->regs[i].name;
 		ut64 reg_hash = rz_il_var_name_hash(rname);
 		if (!ht_up_insert(inst->var_name_hashes, reg_hash, rz_str_dup(rname))) {
 			RZ_LOG_ERROR("Hash collision of the register name %s. Hash = 0x%" PFMT64x "\n",
 				rname, reg_hash);
-			goto err_var_name_hashes;
+			goto err_var_bit_widths;
+		}
+		ht_uu_insert(inst->var_bit_widths, reg_hash, il_ctx->reg_binding->regs[i].size);
+	}
+
+	RzReg *reg = rz_analysis_get_reg(analysis);
+	const char *sp_name = reg ? rz_reg_get_name(reg, RZ_REG_NAME_SP) : NULL;
+	if (sp_name) {
+		ut64 sp_hash = rz_il_var_name_hash(sp_name);
+		bool found = false;
+		ut64 sp_bits = ht_uu_find(inst->var_bit_widths, sp_hash, &found);
+		if (found && sp_bits > 0) {
+			inst->sp_reg_hash = sp_hash;
+			inst->sp_reg_bits = (ut32)sp_bits;
 		}
 	}
 
 	return inst;
+err_var_bit_widths:
+	ht_uu_free(inst->var_bit_widths);
 err_var_name_hashes:
 	ht_up_free(inst->var_name_hashes);
 err_il_ctx:
@@ -110,6 +129,7 @@ RZ_API void rz_absint_instance_free(RZ_OWN RZ_NULLABLE RzAbsIntInstance *inst) {
 	if (!inst) {
 		return;
 	}
+	ht_uu_free(inst->var_bit_widths);
 	ht_up_free(inst->var_name_hashes);
 	rz_analysis_il_context_free(inst->il_ctx);
 	free(inst);
@@ -279,32 +299,55 @@ static bool read_var_from_state(RzAbsIntInstance *inst,
 	return true;
 }
 
+static bool addr_in_synthetic_stack(const RzAbsIntInstance *inst, ut64 addr) {
+	if (!inst->config.mem_policy || !inst->config.mem_policy->tracked || inst->config.mem_policy->stack_base == 0) {
+		return false;
+	}
+	ut64 base = inst->config.mem_policy->stack_base;
+	ut64 lo = base > RZ_ABSINT_STACK_XREF_WINDOW ? base - RZ_ABSINT_STACK_XREF_WINDOW : 0;
+	ut64 hi = UT64_ADD_OVFCHK(base, RZ_ABSINT_STACK_XREF_WINDOW) ? UT64_MAX : base + RZ_ABSINT_STACK_XREF_WINDOW;
+	return addr >= lo && addr <= hi;
+}
+
 static void store_abstr_data(
-	RzAbsIntInstance *iset,
+	RzAbsIntRunContext *ctx,
 	RzILMemIndex mem_idx,
-	const RzAbsIntVal *addr,
+	bool addr_is_const,
+	ut64 addr_u64,
+	ut32 n_bits,
 	const RzAbsIntVal *src) {
-	// TODO: handle with memory abstractions
-	// See: https://github.com/rizinorg/rizin/issues/6749
+	if (mem_idx > 0 || !absint_mem_is_tracked(ctx->inst)) {
+		return;
+	}
+	if (!addr_is_const) {
+		// Unknown store address: soundly invalidate all tracked writable slots.
+		absint_mem_clear(ctx->inst, ctx->astate->mem);
+		return;
+	}
+	absint_mem_store(ctx->inst, ctx->astate, addr_u64, n_bits, src);
 }
 
 static EvalResult load_abstr_data(
-	RzAbsIntInstance *inst,
+	RzAbsIntRunContext *ctx,
 	RzILMemIndex mem_idx,
 	const RzBitVector *addr,
 	size_t n_bits,
 	RZ_OUT RzAbsIntVal *out) {
+	RzAbsIntInstance *inst = ctx->inst;
 	if (mem_idx > 0) {
 		// Memories other than 0 are mostly unused and have unclear RO constraints.
 		val_domain(inst)->set_top(out);
+		return EVAL_RESULT_OK;
+	}
+	ut64 ld_addr = rz_bv_to_ut64(addr);
+	if (absint_mem_is_tracked(inst) && absint_mem_load(inst, ctx->astate, ld_addr, (ut32)n_bits, out)) {
 		return EVAL_RESULT_OK;
 	}
 	const RzAbsIntMemPolicy *policy = inst->config.mem_policy;
 	bool ro = true; // no policy: every load reads from the image
 	if (policy) {
 		const RzAbsIntROMem *ro_mem = &policy->ro_mem;
-		ut64 ld_addr = rz_bv_to_ut64(addr);
-		ut64 ld_size = (n_bits + 7) / 8;
+		ut64 ld_size = rz_absint_bits_to_bytes((ut32)n_bits);
 		switch (ro_mem->kind) {
 		case RZ_ABSINT_MEM_RO_ALL:
 			ro = rz_sorted_merged_range_set_disjoint(&ro_mem->all.exclude, ld_addr, ld_size);
@@ -335,9 +378,11 @@ static EvalResult load_abstr_data(
 	io_req.big_endian = inst->il_ctx->config->big_endian;
 	RzAbsIntIOReadResult read_res = inst->config.io_read(&io_req, inst->config.cb_user);
 	if (read_res == RZ_ABSINT_IO_READ_RESULT_BREAK) {
+		rz_bv_fini(&out_bv);
 		return EVAL_RESULT_BREAK;
 	}
 	if (read_res != RZ_ABSINT_IO_READ_RESULT_OK) {
+		rz_bv_fini(&out_bv);
 		val_domain(inst)->set_top(out);
 		return EVAL_RESULT_OK;
 	}
@@ -346,6 +391,7 @@ static EvalResult load_abstr_data(
 	char *bytes = rz_bv_as_hex_string(&out_bv, true);
 	RZ_LOG_DEBUG("prototype: READ @ mem:%" PFMT32d " 0x%" PFMT64x " : %s\n", mem_idx, rz_bv_to_ut64(io_req.addr), bytes);
 	free(bytes);
+	rz_bv_fini(&out_bv);
 	return EVAL_RESULT_OK;
 }
 
@@ -424,6 +470,13 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 				rz_il_var_kind_name(pure->op.var.kind),
 				pure->op.var.v);
 			return EVAL_RESULT_ERROR;
+		}
+		if (ctx->cur_defuse && pure->op.var.kind == RZ_IL_VAR_KIND_GLOBAL) {
+			RzAbsIntSliceLoc loc = {
+				.kind = RZ_ABSINT_SLICE_LOC_VAR,
+				.var = { .hash = pure->op.var.hash }
+			};
+			absint_defuse_record_use(ctx, &loc);
 		}
 		break;
 	}
@@ -618,6 +671,9 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 		RzBitVector ld_addr;
 		rz_bv_init(&ld_addr, 64);
 		if (!val_domain(ctx->inst)->to_concrete_const(out, &ld_addr)) {
+			if (ctx->cur_defuse && mem_idx == 0) {
+				ctx->cur_defuse->uses_unknown_mem = true;
+			}
 			rz_bv_fini(&ld_addr);
 			goto map_to_top;
 		}
@@ -631,9 +687,16 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 			rz_bv_and_inplace(&ld_addr, &mask);
 		}
 
-		report_yield_xref(ctx, 0, ctx->insn_addr, out, RZ_ANALYSIS_XREF_TYPE_MEM_READ);
-		size_t n_bits = pure->code == RZ_IL_OP_LOAD ? 8 : pure->op.loadw.n_bits;
-		EvalResult res = load_abstr_data(ctx->inst, mem_idx, &ld_addr, n_bits, out);
+		ut64 ld_addr_u64 = rz_bv_to_ut64(&ld_addr);
+		size_t n_bits = pure->code == RZ_IL_OP_LOAD ? CHAR_BIT : pure->op.loadw.n_bits;
+		if (ctx->cur_defuse && mem_idx == 0) {
+			RzAbsIntSliceLoc loc = rz_absint_slice_loc_mem(ld_addr_u64, (ut32)rz_absint_bits_to_bytes((ut32)n_bits));
+			absint_defuse_record_use(ctx, &loc);
+		}
+		if (!addr_in_synthetic_stack(ctx->inst, ld_addr_u64)) {
+			report_yield_xref(ctx, 0, ctx->insn_addr, out, RZ_ANALYSIS_XREF_TYPE_MEM_READ);
+		}
+		EvalResult res = load_abstr_data(ctx, mem_idx, &ld_addr, n_bits, out);
 		rz_bv_fini(&ld_addr);
 		if (res == EVAL_RESULT_BREAK) {
 			return EVAL_RESULT_BREAK;
@@ -697,19 +760,21 @@ static void eval_call(RzAbsIntRunContext *ctx) {
 	// But any data that may be modified by the callee must be set to top.
 	// TODO: this should depend on the ABI, some data may be preserved.
 	RzIterator it = (RzIterator){ 0 };
-	if (!ht_up_as_iter(ctx->astate->globals, &it)) {
-		return;
+	if (ht_up_as_iter(ctx->astate->globals, &it)) {
+		RzAbsIntVal **av;
+		rz_iterator_foreach(&it, av) {
+			val_domain(ctx->inst)->set_top(*av);
+		}
+		rz_iterator_fini(&it);
 	}
-	RzAbsIntVal **av;
-	rz_iterator_foreach(&it, av) {
-		val_domain(ctx->inst)->set_top(*av);
+	absint_mem_clear(ctx->inst, ctx->astate->mem);
+	if (ctx->cur_defuse) {
+		ctx->cur_defuse->is_call = true;
 	}
-	rz_iterator_fini(&it);
 }
 
 // Set every variable \p effect may write to top. Returns false when \p effect
-// holds a store: the memory it may write would need to be set to top as well,
-// which is not done as long as memory is not modelled.
+// holds a store and memory tracking is disabled.
 static bool set_written_vars_to_top(RzAbsIntRunContext *ctx, const RzILOpEffect *effect) {
 	if (!effect) {
 		return true;
@@ -724,6 +789,13 @@ static bool set_written_vars_to_top(RzAbsIntRunContext *ctx, const RzILOpEffect 
 		RzILVarKind kind = effect->op.set.is_local ? RZ_IL_VAR_KIND_LOCAL : RZ_IL_VAR_KIND_GLOBAL;
 		write_var_to_state(ctx->inst, ctx->astate, kind, effect->op.set.hash, top);
 		val_domain(ctx->inst)->val_free(top);
+		if (ctx->cur_defuse && !effect->op.set.is_local) {
+			RzAbsIntSliceLoc loc = {
+				.kind = RZ_ABSINT_SLICE_LOC_VAR,
+				.var = { .hash = effect->op.set.hash }
+			};
+			absint_defuse_record_def(ctx, &loc, false);
+		}
 		break;
 	}
 	case RZ_IL_OP_SEQ:
@@ -743,8 +815,13 @@ static bool set_written_vars_to_top(RzAbsIntRunContext *ctx, const RzILOpEffect 
 		break;
 	case RZ_IL_OP_STORE:
 	case RZ_IL_OP_STOREW:
-		// TODO: set what it may store to top, with memory abstractions.
-		// See: https://github.com/rizinorg/rizin/issues/6749
+		if (ctx->cur_defuse) {
+			ctx->cur_defuse->defs_unknown_mem = true;
+		}
+		if (absint_mem_is_tracked(ctx->inst)) {
+			absint_mem_clear(ctx->inst, ctx->astate->mem);
+			break;
+		}
 		all = false;
 		break;
 	default:
@@ -802,6 +879,13 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		EVAL_PURE_OR_RETURN(effect->op.set.x);
 		RzILVarKind kind = effect->op.set.is_local ? RZ_IL_VAR_KIND_LOCAL : RZ_IL_VAR_KIND_GLOBAL;
 		write_var_to_state(ctx->inst, ctx->astate, kind, vhash, eval_out);
+		if (ctx->cur_defuse && kind == RZ_IL_VAR_KIND_GLOBAL) {
+			RzAbsIntSliceLoc loc = {
+				.kind = RZ_ABSINT_SLICE_LOC_VAR,
+				.var = { .hash = vhash }
+			};
+			absint_defuse_record_def(ctx, &loc, true);
+		}
 		if (value_indicates_ret_addr_write(ctx, eval_out) &&
 			kind == RZ_IL_VAR_KIND_GLOBAL) {
 			// Hint: this ret-addr store detection currently only works across a single interp block.
@@ -870,10 +954,19 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		if (may_be_true && may_be_false) {
 			RzAbsIntState *true_state = rz_absint_state_clone(ctx->inst, ctx->astate);
 			RzAbsIntState *false_state = ctx->astate;
+			ctx->defuse_branch_depth++;
 			ctx->astate = true_state;
-			EVAL_SUB_OR_RETURN(effect->op.branch.true_eff);
+			EVAL_SUB_OR_RETURN_CLEANUP(effect->op.branch.true_eff, {
+				ctx->defuse_branch_depth--;
+				ctx->astate = false_state;
+				rz_absint_state_free(ctx->inst, true_state);
+			});
 			ctx->astate = false_state;
-			EVAL_SUB_OR_RETURN(effect->op.branch.false_eff);
+			EVAL_SUB_OR_RETURN_CLEANUP(effect->op.branch.false_eff, {
+				ctx->defuse_branch_depth--;
+				rz_absint_state_free(ctx->inst, true_state);
+			});
+			ctx->defuse_branch_depth--;
 			if (true_state->pc_state == false_state->pc_state && true_state->pc == false_state->pc) {
 				// identical target location, simply join the data and continue
 				join_state(ctx->inst, false_state, true_state);
@@ -900,10 +993,12 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		EVAL_PURE_OR_RETURN_CLEANUP(key, st_addr, {
 			val_domain(ctx->inst)->val_free(st_addr);
 		});
-		RzILMemIndex mem_idx = effect->code == RZ_IL_OP_STORE ? 0 : effect->op.storew.mem;
+		RzILMemIndex mem_idx = effect->code == RZ_IL_OP_STORE ? effect->op.store.mem : effect->op.storew.mem;
 		RzBitVector st_addr_bv;
 		rz_bv_init(&st_addr_bv, 64);
-		if (val_domain(ctx->inst)->to_concrete_const(st_addr, &st_addr_bv)) {
+		bool st_addr_is_const = val_domain(ctx->inst)->to_concrete_const(st_addr, &st_addr_bv);
+		ut64 st_addr_u64 = 0;
+		if (st_addr_is_const) {
 			if (rz_bv_len(&st_addr_bv) == 64) {
 				// TODO: Remove normalization.
 				// Unset bit 63 is required, because the RzBuffer API only supports
@@ -913,7 +1008,10 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 				rz_bv_set_from_ut64(&mask, 0x7fffffffffffffff);
 				rz_bv_and_inplace(&st_addr_bv, &mask);
 			}
-			report_yield_xref(ctx, insn_pkt_size, ctx->insn_addr, st_addr, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+			st_addr_u64 = rz_bv_to_ut64(&st_addr_bv);
+			if (!addr_in_synthetic_stack(ctx->inst, st_addr_u64)) {
+				report_yield_xref(ctx, insn_pkt_size, ctx->insn_addr, st_addr, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
+			}
 		}
 
 		RzILOpPure *pval = effect->code == RZ_IL_OP_STORE ? effect->op.store.value : effect->op.storew.value;
@@ -927,7 +1025,28 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 				RZ_LOG_INFO("  store/storew: value indicates ret addr write\n");
 			}
 		}
-		store_abstr_data(ctx->inst, mem_idx, st_addr, eval_out);
+		ut32 st_n_bits = 0;
+		if (effect->code == RZ_IL_OP_STORE) {
+			st_n_bits = CHAR_BIT;
+		} else {
+			RzBitVector val_bv;
+			rz_bv_init(&val_bv, 64);
+			if (val_domain(ctx->inst)->to_concrete_const(eval_out, &val_bv)) {
+				st_n_bits = rz_bv_len(&val_bv);
+			} else {
+				st_n_bits = absint_pure_bit_width(ctx->inst, pval);
+			}
+			rz_bv_fini(&val_bv);
+		}
+		store_abstr_data(ctx, mem_idx, st_addr_is_const, st_addr_u64, st_n_bits, eval_out);
+		if (ctx->cur_defuse && mem_idx == 0) {
+			if (st_addr_is_const && st_n_bits > 0) {
+				RzAbsIntSliceLoc loc = rz_absint_slice_loc_mem(st_addr_u64, (ut32)rz_absint_bits_to_bytes(st_n_bits));
+				absint_defuse_record_def(ctx, &loc, true);
+			} else {
+				ctx->cur_defuse->defs_unknown_mem = true;
+			}
+		}
 		val_domain(ctx->inst)->val_free(st_addr);
 		rz_bv_fini(&st_addr_bv);
 		break;
@@ -981,6 +1100,15 @@ static EvalResult eval_block(RZ_NONNULL RzAbsIntRunContext *ctx, RZ_NONNULL RzAb
 	}
 
 	// Now execute the actual effects of the BLOCK.
+	RzAbsIntBlockDefUse *bdu = NULL;
+	if (interp_is_analyzing(ctx) && (ctx->res_dimen & RZ_ABSINT_RESULT_DIMEN_DEFUSE) && ctx->res->defuse) {
+		ut64 bstart = rz_absint_block_get_start(interp_block);
+		bdu = absint_defuse_block_new(bstart);
+		if (bdu && !ht_up_update(ctx->res->defuse, bstart, bdu)) {
+			absint_defuse_block_free(bdu);
+			bdu = NULL;
+		}
+	}
 	RzAbsIntState *astate = ctx->astate;
 	void **it;
 	rz_pvector_foreach (il_block->il_ops, it) {
@@ -1012,7 +1140,11 @@ static EvalResult eval_block(RZ_NONNULL RzAbsIntRunContext *ctx, RZ_NONNULL RzAb
 			}
 		}
 
+		ctx->cur_defuse = bdu ? absint_defuse_block_push_insn(bdu, pc, (ut32)pkt->insn_pkt_size) : NULL;
+		ctx->defuse_branch_depth = 0;
 		EvalResult res = eval_effect(ctx, pkt->effect, pkt->insn_pkt_size);
+		ctx->cur_defuse = NULL;
+		ctx->defuse_branch_depth = 0;
 		if (RZ_UNLIKELY(res != EVAL_RESULT_OK)) {
 			if (res != EVAL_RESULT_BREAK) {
 				RZ_LOG_ERROR("Failed to evaluate op at 0x%" PFMT64x "\n", ctx->insn_addr);
@@ -1167,6 +1299,12 @@ RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *i
 				goto cleanup_res;
 			}
 		}
+		if (dimen & RZ_ABSINT_RESULT_DIMEN_DEFUSE) {
+			res->defuse = ht_up_new(NULL, absint_defuse_block_free);
+			if (!res->defuse) {
+				goto cleanup_res;
+			}
+		}
 		ctx.res = res;
 		ctx.res_dimen = dimen;
 		RzIntervalTreeIter it;
@@ -1214,6 +1352,7 @@ RZ_API void rz_absint_result_free(RZ_NULLABLE RzAbsIntInstance *inst, RZ_OWN RZ_
 	}
 	rz_vector_fini(&res->xrefs);
 	ht_up_free(res->comments);
+	ht_up_free(res->defuse);
 	if (inst) {
 		interp_blocks_fini(inst, &res->blocks);
 	}

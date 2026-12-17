@@ -412,17 +412,6 @@ err_entry_points_ch:
 err_il_cache:
 	rz_il_cache_free(il_cache);
 err_none:
-	switch (config->mem_policy.ro_mem.kind) {
-	case RZ_ABSINT_MEM_RO_ALL:
-		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.all.exclude);
-		break;
-	case RZ_ABSINT_MEM_RO_NONE:
-		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.none.include);
-		break;
-	case RZ_ABSINT_MEM_RO_SOME:
-		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.some.include);
-		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.some.exclude);
-		break;
-	}
+	rz_absint_mem_policy_fini(&config->mem_policy);
 	return return_code && !breaked;
 }

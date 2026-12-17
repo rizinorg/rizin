@@ -2731,3 +2731,34 @@ commands:
         summary: analyze all functions
         cname: inquiry_analyze_all
         args: []
+      - name: aIs
+        summary: Compute RzIL abstract-interpretation def-use slices
+        subcommands:
+          - name: aIsb
+            summary: Show backward def-use slice for a register or memory address at current seek
+            cname: inquiry_slice_backward
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+            args:
+              - name: target
+                type: RZ_CMD_ARG_TYPE_STRING
+              - name: entry_addr
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+          - name: aIsf
+            summary: Show forward def-use slice for a register or memory address at current seek
+            cname: inquiry_slice_forward
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+            args:
+              - name: target
+                type: RZ_CMD_ARG_TYPE_STRING
+              - name: entry_addr
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true

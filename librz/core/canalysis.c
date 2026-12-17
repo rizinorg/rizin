@@ -6815,9 +6815,13 @@ static bool absint_add_bin_ro_ranges(RzCore *core, RzVector /*<RzInterval>*/ *ra
 			return false;
 		}
 	}
+	RzBin *bin = rz_core_get_bin(core);
+	if (!bin) {
+		return true;
+	}
 	RzListIter *bf_it;
 	RzBinFile *bf;
-	rz_list_foreach (core->bin->binfiles, bf_it, bf) {
+	rz_list_foreach (bin->binfiles, bf_it, bf) {
 		RzBinObject *obj = bf->o;
 		if (!obj) {
 			continue;
@@ -6866,6 +6870,8 @@ static bool absint_init_mem_range_set(RzCore *core, const char *var, bool add_bi
 }
 
 static bool absint_mem_policy_init(RzCore *core, RzAbsIntMemPolicy *policy) {
+	policy->tracked = rz_config_get_bool(core->config, "inquiry.mem.tracked");
+	policy->stack_base = policy->tracked ? rz_config_get_integer(core->config, "inquiry.mem.stack_base") : 0;
 	RzAbsIntROMem *ro_mem = &policy->ro_mem;
 	const char *ro = rz_config_get_string(core->config, "inquiry.mem.ro");
 	bool ro_bin = rz_config_get_bool(core->config, "inquiry.mem.ro_bin");
@@ -6940,6 +6946,238 @@ RZ_API bool rz_core_inquiry_analyze_all(RZ_NONNULL RzCore *core) {
 	bool ret = cinquiry_absint_run(core, entry_points);
 	rz_set_u_free(entry_points);
 	return ret;
+}
+
+typedef struct cinquiry_slice_cb_ctx_t {
+	RzCore *core;
+	RzILCache *il_cache;
+	RzAbsIntInstance *inst;
+} CInquirySliceCbCtx;
+
+static RzAbsIntIOReadResult cinquiry_slice_io_read(RZ_NONNULL RzAbsIntIOReadRequest *req, void *user) {
+	CInquirySliceCbCtx *ctx = user;
+	if (rz_interrupt_is_breaked(ctx->core->intr)) {
+		return RZ_ABSINT_IO_READ_RESULT_BREAK;
+	}
+	const RzAnalysisILContext *il_ctx = ctx->inst->il_ctx;
+	if (req->mem_idx >= rz_vector_len(&il_ctx->memory) ||
+		(rz_bv_len(req->addr) == (sizeof(ut64) * CHAR_BIT) && rz_bv_msb(req->addr))) {
+		return RZ_ABSINT_IO_READ_RESULT_TOP;
+	}
+	RzAnalysisILMem *mem = rz_vector_index_ptr((RzVector *)&il_ctx->memory, req->mem_idx);
+	if (!mem->base_buf) {
+		return RZ_ABSINT_IO_READ_RESULT_TOP;
+	}
+	bool ok = rz_il_loadw_into(mem->base_buf, req->ld_data, req->addr, req->n_bits, req->big_endian);
+	return ok ? RZ_ABSINT_IO_READ_RESULT_OK : RZ_ABSINT_IO_READ_RESULT_TOP;
+}
+
+static RzAbsIntLiftBlockResult cinquiry_slice_lift_block(ut64 addr, RZ_OUT const RzILCacheBlock **block_out, void *user) {
+	CInquirySliceCbCtx *ctx = user;
+	if (rz_interrupt_is_breaked(ctx->core->intr)) {
+		return RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK;
+	}
+	const RzILCacheBlock *block = rz_il_cache_lift_il_block(ctx->il_cache, addr);
+	if (!block) {
+		return RZ_ABSINT_LIFT_BLOCK_RESULT_FAILED;
+	}
+	*block_out = block;
+	return RZ_ABSINT_LIFT_BLOCK_RESULT_OK;
+}
+
+static bool cinquiry_parse_slice_target(RzCore *core, const char *target, RzAbsIntSliceLoc *loc_out) {
+	if (RZ_STR_ISEMPTY(target)) {
+		return false;
+	}
+	bool is_mem = target[0] == '[' || rz_str_startswith(target, "0x") || rz_str_startswith(target, "0X");
+	if (!is_mem) {
+		*loc_out = rz_absint_slice_loc_var(target);
+		return true;
+	}
+	char *copy = rz_str_dup(target);
+	if (!copy) {
+		return false;
+	}
+	char *expr = copy;
+	if (expr[0] == '[') {
+		expr++;
+		size_t len = strlen(expr);
+		if (len > 0 && expr[len - 1] == ']') {
+			expr[len - 1] = '\0';
+		}
+	}
+	ut32 size = 0;
+	char *colon = strchr(expr, ':');
+	if (colon) {
+		*colon = '\0';
+		ut64 sz_val = 0;
+		if (!absint_parse_mem_range_end(core, colon + 1, "inquiry.slice", &sz_val) || sz_val > UT32_MAX) {
+			free(copy);
+			return false;
+		}
+		size = (ut32)sz_val;
+	}
+	ut64 addr = 0;
+	bool ok = absint_parse_mem_range_end(core, expr, "inquiry.slice", &addr);
+	free(copy);
+	if (!ok) {
+		return false;
+	}
+	*loc_out = rz_absint_slice_loc_mem(addr, size);
+	return true;
+}
+
+/**
+ * \brief Run abstract interpretation and print a backward or forward def-use slice.
+ *
+ * \param core RzCore context.
+ * \param entry_addr Function entry address, or UT64_MAX to resolve from the function enclosing \p seed_addr.
+ * \param seed_addr Seed instruction address.
+ * \param target Register/global name or concrete memory expression (`0x...`, `[0x...]`, `[0x...:size]`).
+ * \param backward True for backward slice, false for forward slice.
+ * \param state Output formatting state (standard, JSON, or quiet).
+ */
+RZ_API bool rz_core_inquiry_slice(
+	RZ_NONNULL RzCore *core,
+	ut64 entry_addr,
+	ut64 seed_addr,
+	RZ_NONNULL const char *target,
+	bool backward,
+	RZ_NONNULL RzCmdStateOutput *state) {
+	rz_return_val_if_fail(core && core->analysis && core->io && target && state, false);
+
+	RzAbsIntSliceLoc seed_loc = { 0 };
+	if (!cinquiry_parse_slice_target(core, target, &seed_loc)) {
+		RZ_LOG_ERROR("core: inquiry slice: invalid target '%s'\n", target);
+		return false;
+	}
+
+	if (entry_addr == UT64_MAX) {
+		RzList /*<RzAnalysisFunction *>*/ *fcns = rz_analysis_get_functions_in(core->analysis, seed_addr);
+		RzAnalysisFunction *fcn = fcns ? rz_list_first_val(fcns) : NULL;
+		rz_list_free(fcns);
+		entry_addr = fcn ? fcn->addr : seed_addr;
+	}
+
+	RzAbsIntMemPolicy policy = { 0 };
+	if (!absint_mem_policy_init(core, &policy)) {
+		return false;
+	}
+
+	RzAbsIntTraceOptions trace_opts = absint_trace_opts(core);
+	RzILCacheConfig il_cache_cfg = RZ_IL_CACHE_CONFIG_NOP_UNLIFTED;
+	if (trace_opts & RZ_ABSINT_TRACE_IL_BLOCK) {
+		il_cache_cfg |= RZ_IL_CACHE_CONFIG_TRACE;
+	}
+	RzILCache *il_cache = rz_il_cache_new(core->analysis, core->io, il_cache_cfg);
+	if (!il_cache) {
+		rz_absint_mem_policy_fini(&policy);
+		return false;
+	}
+
+	CInquirySliceCbCtx cb_ctx = {
+		.core = core,
+		.il_cache = il_cache,
+		.inst = NULL
+	};
+	RzAbsIntConfig cfg = {
+		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
+		.trace_opts = trace_opts,
+		.mem_policy = &policy,
+		.cb_user = &cb_ctx,
+		.io_read = cinquiry_slice_io_read,
+		.lift_block = cinquiry_slice_lift_block
+	};
+	RzAbsIntInstance *inst = rz_absint_instance_new(core->analysis, &cfg);
+	if (!inst) {
+		rz_il_cache_free(il_cache);
+		rz_absint_mem_policy_fini(&policy);
+		return false;
+	}
+	cb_ctx.inst = inst;
+
+	bool ok = false;
+	RzAbsIntResult *res = NULL;
+	RzAbsIntSlice *slice = NULL;
+	RzAbsIntResultCode code = rz_absint_run(inst, entry_addr, RZ_ABSINT_RESULT_DIMEN_DEFUSE, &res);
+	if (code != RZ_ABSINT_RESULT_OK || !res) {
+		RZ_LOG_ERROR("core: inquiry slice: abstract interpretation failed at 0x%" PFMT64x "\n", entry_addr);
+		goto cleanup;
+	}
+
+	slice = backward
+		? rz_absint_slice_backward(res, seed_addr, &seed_loc)
+		: rz_absint_slice_forward(res, seed_addr, &seed_loc);
+	if (!slice) {
+		RZ_LOG_ERROR("core: inquiry slice: seed 0x%" PFMT64x " not found in analyzed CFG from 0x%" PFMT64x "\n", seed_addr, entry_addr);
+		goto cleanup;
+	}
+
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		PJ *pj = state->d.pj;
+		pj_o(pj);
+		pj_ks(pj, "direction", backward ? "backward" : "forward");
+		pj_kn(pj, "entry", entry_addr);
+		pj_kn(pj, "seed", slice->seed_addr);
+		pj_kb(pj, "truncated", slice->truncated);
+		pj_ka(pj, "insns");
+		ut64 *addr_p;
+		rz_vector_foreach (&slice->insns, addr_p) {
+			pj_n(pj, *addr_p);
+		}
+		pj_end(pj);
+		pj_ka(pj, "edges");
+		RzAbsIntSliceEdge *edge;
+		rz_vector_foreach (&slice->edges, edge) {
+			pj_o(pj);
+			pj_kn(pj, "def", edge->def_addr);
+			pj_kn(pj, "use", edge->use_addr);
+			if (edge->loc.kind == RZ_ABSINT_SLICE_LOC_VAR) {
+				const char *vname = ht_up_find(inst->var_name_hashes, edge->loc.var.hash, NULL);
+				pj_ks(pj, "kind", "var");
+				pj_ks(pj, "var", vname ? vname : "?");
+			} else {
+				pj_ks(pj, "kind", "mem");
+				pj_kn(pj, "addr", edge->loc.mem.addr);
+				pj_kn(pj, "size", edge->loc.mem.size);
+			}
+			pj_end(pj);
+		}
+		pj_end(pj);
+		pj_end(pj);
+	} else if (state->mode == RZ_OUTPUT_MODE_QUIET) {
+		ut64 *addr_p;
+		rz_vector_foreach (&slice->insns, addr_p) {
+			rz_cons_printf(core->cons, "0x%" PFMT64x "\n", *addr_p);
+		}
+	} else {
+		ut64 *addr_p;
+		rz_vector_foreach (&slice->insns, addr_p) {
+			rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", *addr_p);
+		}
+		if (!rz_vector_empty(&slice->edges)) {
+			rz_cons_printf(core->cons, "edges:\n");
+			RzAbsIntSliceEdge *edge;
+			rz_vector_foreach (&slice->edges, edge) {
+				if (edge->loc.kind == RZ_ABSINT_SLICE_LOC_VAR) {
+					const char *vname = ht_up_find(inst->var_name_hashes, edge->loc.var.hash, NULL);
+					rz_cons_printf(core->cons, "  0x%08" PFMT64x " -> 0x%08" PFMT64x " (%s)\n", edge->def_addr, edge->use_addr, vname ? vname : "?");
+				} else {
+					rz_cons_printf(core->cons, "  0x%08" PFMT64x " -> 0x%08" PFMT64x " ([0x%" PFMT64x ":%" PFMT32u "])\n",
+						edge->def_addr, edge->use_addr, edge->loc.mem.addr, edge->loc.mem.size);
+				}
+			}
+		}
+	}
+	ok = true;
+
+cleanup:
+	rz_absint_slice_free(slice);
+	rz_absint_result_free(inst, res);
+	rz_absint_instance_free(inst);
+	rz_il_cache_free(il_cache);
+	rz_absint_mem_policy_fini(&policy);
+	return ok;
 }
 
 /// @}

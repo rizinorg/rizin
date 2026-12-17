@@ -975,6 +975,10 @@ RZ_IPI RzCmdStatus rz_analyze_esil_insn_access_handler(RzCore *core, int argc, c
 RZ_IPI RzCmdStatus rz_inquiry_analyze_function_handler(RzCore *core, int argc, const char **argv);
 // "aIa"
 RZ_IPI RzCmdStatus rz_inquiry_analyze_all_handler(RzCore *core, int argc, const char **argv);
+// "aIsb"
+RZ_IPI RzCmdStatus rz_inquiry_slice_backward_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aIsf"
+RZ_IPI RzCmdStatus rz_inquiry_slice_forward_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "b"
 RZ_IPI RzCmdStatus rz_block_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "b-"

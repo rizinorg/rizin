@@ -435,3 +435,170 @@ EOF
 EXPECT=<<EOF
 EOF
 RUN
+
+NAME=Inquiry tracked stack memory resolves stack-spilled indirect branch aarch64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=arm
+e analysis.arch=arm
+e asm.bits=64
+e io.cache=true
+s 0x0
+wx ff8300d1c0000010e08300f8000080d2e18340f820001fd61f2003d5c0035fd6
+e inquiry.mem.tracked=true
+e inquiry.mem.ro=none
+aIf
+afl
+axl
+ablt
+EOF
+EXPECT=<<EOF
+0x00000000    2 32   -> 28   inq.0x0
+                              inq.0x0+20 0x14 ->      CODE -> 0x1c inq.0x0+28
+addr size traced ninstr jump       fail fcns        calls xrefs       
+----------------------------------------------------------------------
+ 0x0   24      0      6 0x0000001c       0x00000000       
+0x1c    4      0      1                  0x00000000        0x00000014
+EOF
+RUN
+
+NAME=Inquiry backward and forward def-use slicing over stack spill and loop aarch64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=arm
+e analysis.arch=arm
+e asm.bits=64
+e io.cache=true
+s 0x0
+wx ff8300d1400880d2251380d2e08300f889000054e18340f82104009103000014e18340f821080091210400f1e1ffff54e20301aac0035fd6
+e inquiry.mem.tracked=true
+e inquiry.mem.ro=none
+aIf
+echo "--- backward std ---"
+s 0x30
+aIsb x2
+echo "--- backward quiet ---"
+aIsbq x2
+echo "--- backward json ---"
+aIsbj x2
+echo "--- forward std ---"
+s 0x4
+aIsf x0
+echo "--- forward quiet ---"
+aIsfq x0
+echo "--- forward json ---"
+aIsfj x0
+echo "--- mem seed with explicit entry ---"
+s 0x14
+aIsbq [0x7ffeffe8:8] 0x0
+echo "--- raw hex mem seed ---"
+aIsbq 0x7ffeffe8 0x0
+EOF
+EXPECT=<<EOF
+--- backward std ---
+0x00000000
+0x00000004
+0x0000000c
+0x00000014
+0x00000018
+0x00000020
+0x00000024
+0x00000028
+0x00000030
+edges:
+  0x00000028 -> 0x00000030 (x1)
+  0x00000028 -> 0x00000028 (x1)
+  0x00000024 -> 0x00000028 (x1)
+  0x00000020 -> 0x00000024 (x1)
+  0x0000000c -> 0x00000020 ([0x7ffeffe8:8])
+  0x00000004 -> 0x0000000c (x0)
+  0x00000000 -> 0x0000000c (sp)
+  0x00000000 -> 0x00000020 (sp)
+  0x00000018 -> 0x00000028 (x1)
+  0x00000014 -> 0x00000018 (x1)
+  0x0000000c -> 0x00000014 ([0x7ffeffe8:8])
+  0x00000000 -> 0x00000014 (sp)
+--- backward quiet ---
+0x0
+0x4
+0xc
+0x14
+0x18
+0x20
+0x24
+0x28
+0x30
+--- backward json ---
+{"direction":"backward","entry":0,"seed":48,"truncated":false,"insns":[0,4,12,20,24,32,36,40,48],"edges":[{"def":40,"use":48,"kind":"var","var":"x1"},{"def":40,"use":40,"kind":"var","var":"x1"},{"def":36,"use":40,"kind":"var","var":"x1"},{"def":32,"use":36,"kind":"var","var":"x1"},{"def":12,"use":32,"kind":"mem","addr":2147418088,"size":8},{"def":4,"use":12,"kind":"var","var":"x0"},{"def":0,"use":12,"kind":"var","var":"sp"},{"def":0,"use":32,"kind":"var","var":"sp"},{"def":24,"use":40,"kind":"var","var":"x1"},{"def":20,"use":24,"kind":"var","var":"x1"},{"def":12,"use":20,"kind":"mem","addr":2147418088,"size":8},{"def":0,"use":20,"kind":"var","var":"sp"}]}
+--- forward std ---
+0x00000004
+0x0000000c
+0x00000014
+0x00000018
+0x00000020
+0x00000024
+0x00000028
+0x0000002c
+0x00000030
+edges:
+  0x00000004 -> 0x0000000c (x0)
+  0x0000000c -> 0x00000014 ([0x7ffeffe8:8])
+  0x00000014 -> 0x00000018 (x1)
+  0x00000018 -> 0x00000028 (x1)
+  0x00000028 -> 0x0000002c (zf)
+  0x00000028 -> 0x00000030 (x1)
+  0x00000028 -> 0x00000028 (x1)
+  0x0000000c -> 0x00000020 ([0x7ffeffe8:8])
+  0x00000020 -> 0x00000024 (x1)
+  0x00000024 -> 0x00000028 (x1)
+--- forward quiet ---
+0x4
+0xc
+0x14
+0x18
+0x20
+0x24
+0x28
+0x2c
+0x30
+--- forward json ---
+{"direction":"forward","entry":0,"seed":4,"truncated":false,"insns":[4,12,20,24,32,36,40,44,48],"edges":[{"def":4,"use":12,"kind":"var","var":"x0"},{"def":12,"use":20,"kind":"mem","addr":2147418088,"size":8},{"def":20,"use":24,"kind":"var","var":"x1"},{"def":24,"use":40,"kind":"var","var":"x1"},{"def":40,"use":44,"kind":"var","var":"zf"},{"def":40,"use":48,"kind":"var","var":"x1"},{"def":40,"use":40,"kind":"var","var":"x1"},{"def":12,"use":32,"kind":"mem","addr":2147418088,"size":8},{"def":32,"use":36,"kind":"var","var":"x1"},{"def":36,"use":40,"kind":"var","var":"x1"}]}
+--- mem seed with explicit entry ---
+0x0
+0x4
+0xc
+0x14
+--- raw hex mem seed ---
+0x0
+0x4
+0xc
+0x14
+EOF
+RUN
+
+NAME=Inquiry backward slice on real x86_64 indirect call disambiguates stack from rodata
+FILE=bins/absint/x86_64_indirect_call.o
+CMDS=<<EOF
+e inquiry.mem.tracked=true
+s sym.indirect_call_single
+aIf
+s 0x800007c
+aIsb rax
+aIsbj rax
+s 0x8000000
+aIsb rax 0x800006c
+aIsb [0x1000:+] 0x800006c
+EOF
+EXPECT=<<EOF
+0x08000075
+0x0800007c
+edges:
+  0x08000075 -> 0x0800007c (rax)
+{"direction":"backward","entry":134217836,"seed":134217852,"truncated":false,"insns":[134217845,134217852],"edges":[{"def":134217845,"use":134217852,"kind":"var","var":"rax"}]}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: inquiry slice: seed 0x8000000 not found in analyzed CFG from 0x800006c
+ERROR: core: inquiry.slice: cannot evaluate '+': empty expression
+ERROR: core: inquiry slice: invalid target '[0x1000:+]'
+EOF
+RUN
