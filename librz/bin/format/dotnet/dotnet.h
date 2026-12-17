@@ -204,6 +204,12 @@ typedef struct rz_bin_dotnet_nested_class_row_t {
 	ut32 enclosing_class;
 } RzBinDotnetNestedClassRow;
 
+typedef struct rz_bin_dotnet_custom_attribute_row_t {
+	ut32 parent;
+	ut32 type;
+	ut32 value;
+} RzBinDotnetCustomAttributeRow;
+
 typedef struct rz_bin_dotnet_obj_t {
 	RzBinDotnetClrHeader header;
 	bool has_metadata;
@@ -278,6 +284,7 @@ RZ_IPI bool rz_bin_dotnet_read_assembly_ref(RZ_NONNULL const RzBinDotnetObj *clr
 RZ_IPI bool rz_bin_dotnet_read_module_ref(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RZ_OUT ut32 *name_out);
 RZ_IPI bool rz_bin_dotnet_read_manifest_resource(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RZ_OUT RzBinDotnetManifestResourceRow *out);
 RZ_IPI bool rz_bin_dotnet_read_nested_class(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RZ_OUT RzBinDotnetNestedClassRow *out);
+RZ_IPI bool rz_bin_dotnet_read_custom_attribute(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RZ_OUT RzBinDotnetCustomAttributeRow *out);
 RZ_IPI ut32 rz_bin_dotnet_resolve_field_rid(RZ_NONNULL const RzBinDotnetObj *clr, ut32 list_idx);
 RZ_IPI ut32 rz_bin_dotnet_resolve_method_rid(RZ_NONNULL const RzBinDotnetObj *clr, ut32 list_idx);
 
