@@ -284,6 +284,11 @@ static const RzCmdDescArg get_addr_references_args[2];
 static const RzCmdDescArg push_escaped_args[2];
 static const RzCmdDescArg analysis_all_esil_args[2];
 static const RzCmdDescArg analyze_all_consecutive_functions_in_section_args[2];
+static const RzCmdDescArg analyze_api_hash_lookup_args[5];
+static const RzCmdDescArg analyze_api_hash_annotate_args[4];
+static const RzCmdDescArg analyze_api_hash_function_args[4];
+static const RzCmdDescArg analyze_api_hash_range_args[5];
+static const RzCmdDescArg analyze_api_hash_commands_args[4];
 static const RzCmdDescArg analyze_xrefs_section_bytes_args[2];
 static const RzCmdDescArg analyze_function_linked_offsets_args[2];
 static const RzCmdDescArg print_commands_after_traps_args[2];
@@ -4307,6 +4312,163 @@ static const RzCmdDescArg analyze_recursively_all_function_types_args[] = {
 static const RzCmdDescHelp analyze_recursively_all_function_types_help = {
 	.summary = "Performs recursive type matching in all functions",
 	.args = analyze_recursively_all_function_types_args,
+};
+
+static const RzCmdDescHelp aah_help = {
+	.summary = "API hash resolution commands",
+};
+static const RzCmdDescArg analyze_api_hash_lookup_args[] = {
+	{
+		.name = "hash",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+
+	},
+	{
+		.name = "algo",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "dll",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "xor_key",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_api_hash_lookup_help = {
+	.summary = "Resolve a 32-bit API hash against DLL export databases",
+	.args = analyze_api_hash_lookup_args,
+};
+
+static const RzCmdDescArg analyze_api_hash_annotate_args[] = {
+	{
+		.name = "algo",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "dll",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "xor_key",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_api_hash_annotate_help = {
+	.summary = "Scan current function or block for API hashes and annotate with comments",
+	.args = analyze_api_hash_annotate_args,
+};
+
+static const RzCmdDescArg analyze_api_hash_function_args[] = {
+	{
+		.name = "algo",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "dll",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "xor_key",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_api_hash_function_help = {
+	.summary = "Scan current function immediates for API hashes",
+	.args = analyze_api_hash_function_args,
+};
+
+static const RzCmdDescArg analyze_api_hash_list_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_api_hash_list_help = {
+	.summary = "List supported API hash algorithms",
+	.args = analyze_api_hash_list_args,
+};
+
+static const RzCmdDescArg analyze_api_hash_range_args[] = {
+	{
+		.name = "size",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.optional = true,
+
+	},
+	{
+		.name = "algo",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "dll",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "xor_key",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_api_hash_range_help = {
+	.summary = "Scan address range immediates for API hashes",
+	.args = analyze_api_hash_range_args,
+};
+
+static const RzCmdDescArg analyze_api_hash_commands_args[] = {
+	{
+		.name = "algo",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "dll",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.optional = true,
+
+	},
+	{
+		.name = "xor_key",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_api_hash_commands_help = {
+	.summary = "Output Rizin comment commands for API hashes in current function or block",
+	.args = analyze_api_hash_commands_args,
 };
 
 static const RzCmdDescArg print_analysis_details_args[] = {
@@ -23420,6 +23582,23 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analyze_recursively_all_function_types_cd = rz_cmd_desc_argv_new(core->rcmd, aaf_cd, "aaft", rz_analyze_recursively_all_function_types_handler, &analyze_recursively_all_function_types_help);
 	rz_warn_if_fail(analyze_recursively_all_function_types_cd);
+
+	RzCmdDesc *aah_cd = rz_cmd_desc_group_state_new(core->rcmd, aa_cd, "aah", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_analyze_api_hash_lookup_handler, &analyze_api_hash_lookup_help, &aah_help);
+	rz_warn_if_fail(aah_cd);
+	RzCmdDesc *analyze_api_hash_annotate_cd = rz_cmd_desc_argv_state_new(core->rcmd, aah_cd, "aaha", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_analyze_api_hash_annotate_handler, &analyze_api_hash_annotate_help);
+	rz_warn_if_fail(analyze_api_hash_annotate_cd);
+
+	RzCmdDesc *analyze_api_hash_function_cd = rz_cmd_desc_argv_state_new(core->rcmd, aah_cd, "aahf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_analyze_api_hash_function_handler, &analyze_api_hash_function_help);
+	rz_warn_if_fail(analyze_api_hash_function_cd);
+
+	RzCmdDesc *analyze_api_hash_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, aah_cd, "aahl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_analyze_api_hash_list_handler, &analyze_api_hash_list_help);
+	rz_warn_if_fail(analyze_api_hash_list_cd);
+
+	RzCmdDesc *analyze_api_hash_range_cd = rz_cmd_desc_argv_state_new(core->rcmd, aah_cd, "aahr", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_analyze_api_hash_range_handler, &analyze_api_hash_range_help);
+	rz_warn_if_fail(analyze_api_hash_range_cd);
+
+	RzCmdDesc *analyze_api_hash_commands_cd = rz_cmd_desc_argv_new(core->rcmd, aah_cd, "aah*", rz_analyze_api_hash_commands_handler, &analyze_api_hash_commands_help);
+	rz_warn_if_fail(analyze_api_hash_commands_cd);
 
 	RzCmdDesc *print_analysis_details_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aai", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_print_analysis_details_handler, &print_analysis_details_help);
 	rz_warn_if_fail(print_analysis_details_cd);
