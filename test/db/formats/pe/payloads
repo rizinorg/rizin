@@ -1,0 +1,63 @@
+NAME=PE: embedded payload in .rsrc via iH and iHj
+FILE=malloc://7168
+CMDS=<<EOF
+e io.va=false
+wff bins/pe/resource_icon.exe @ 0
+wx 28b52ffd0458110000000000 @ 0x400
+e io.va=true
+oba 0 @ 0x400000
+iH~EMBEDDED_PAYLOADS,Source:,Format:,Offset:
+echo --- json ---
+iHj~{.pe32.EMBEDDED_PAYLOADS[0].Source}
+iHj~{.pe32.EMBEDDED_PAYLOADS[0].Format}
+iHj~{.pe32.EMBEDDED_PAYLOADS[0].Offset}
+iHj~{.pe32.EMBEDDED_PAYLOADS[0].Size}
+EOF
+EXPECT=<<EOF
+  EMBEDDED_PAYLOADS:
+    - Source: "resource:ICON/1576"
+      Format: "zstd"
+      Offset: 0x400
+--- json ---
+resource:ICON/1576
+zstd
+1024
+5672
+EOF
+RUN
+
+NAME=PE: embedded payload in overlay via iH
+FILE=malloc://1172
+CMDS=<<EOF
+e io.va=false
+wff bins/pe/appendeddata.exe @ 0
+wx 377abcaf271c0004000000000000000000000000000000000000000000000000 @ 0x400
+e io.va=true
+oba 0 @ 0x400000
+iH~EMBEDDED_PAYLOADS,Source:,Format:,Offset:
+EOF
+EXPECT=<<EOF
+  EMBEDDED_PAYLOADS:
+    - Source: "overlay"
+      Format: "7z"
+      Offset: 0x400
+EOF
+RUN
+
+NAME=PE: Authenticode PKCS#7 skipped and trailing post-cert payload detected via iH
+FILE=malloc://49552
+CMDS=<<EOF
+e io.va=false
+wff bins/pe/authentihash.exe @ 0
+wx 28b52ffd0458110000000000 @ 49504
+e io.va=true
+oba 0 @ 0x400000
+iH~EMBEDDED_PAYLOADS,Source:,Format:,Offset:
+EOF
+EXPECT=<<EOF
+  EMBEDDED_PAYLOADS:
+    - Source: "overlay:post_cert"
+      Format: "zstd"
+      Offset: 0xc160
+EOF
+RUN
