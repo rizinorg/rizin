@@ -40,51 +40,122 @@ RZ_API RzProjectErr rz_project_save(RzCore *core, RzProject *prj, const char *fi
 	return RZ_PROJECT_ERR_SUCCESS;
 }
 
-RZ_API RzProjectErr rz_project_save_file(RzCore *core, const char *file, bool compress) {
-	char *tmp_file = NULL;
+static ut64 project_file_fnv1a(RZ_NONNULL const char *path) {
+	size_t sz = 0;
+	char *data = rz_file_slurp(path, &sz);
+	if (!data) {
+		return 0;
+	}
+	ut64 h = 14695981039346656037ULL;
+	for (size_t i = 0; i < sz; i++) {
+		h ^= (ut8)data[i];
+		h *= 1099511628211ULL;
+	}
+	free(data);
+	return h ? h : 1;
+}
 
-	if (compress) {
-		int mkstemp_fd = rz_file_mkstemp("svprj", &tmp_file);
-		if (mkstemp_fd == -1 || !tmp_file) {
-			return RZ_PROJECT_ERR_FILE;
-		}
-		close(mkstemp_fd);
+/**
+ * \brief Atomically save a project file, skipping compression and replacement when
+ *        the serialized project state is identical to the previous save at \p file.
+ */
+RZ_API RzProjectErr rz_project_save_file_incremental(RZ_NONNULL RzCore *core, RZ_NONNULL const char *file, bool compress, RZ_NULLABLE RZ_OUT bool *skipped) {
+	rz_return_val_if_fail(core && file, RZ_PROJECT_ERR_UNKNOWN);
+	if (skipped) {
+		*skipped = false;
 	}
 
-	RzProjectErr err;
-	const char *save_file = compress ? tmp_file : file;
+	char *tmp_raw = NULL;
+	char *tmp_out = NULL;
+	int fd_raw = rz_file_mkstemp("svprj", &tmp_raw);
+	if (fd_raw == -1 || !tmp_raw) {
+		return RZ_PROJECT_ERR_FILE;
+	}
+	close(fd_raw);
+
+	RzProjectErr err = RZ_PROJECT_ERR_SUCCESS;
+	const char *prev_prj_file = rz_config_get_string(core->config, "prj.file");
+	char *saved_prev_prj_file = prev_prj_file ? rz_str_dup(prev_prj_file) : NULL;
+	rz_config_set_string(core->config, "prj.file", file);
+
 	RzProject *prj = sdb_new0();
 	if (!prj) {
 		err = RZ_PROJECT_ERR_UNKNOWN;
-		goto tmp_file_err;
+		goto cleanup;
 	}
 	err = rz_project_save(core, prj, file);
 	if (err != RZ_PROJECT_ERR_SUCCESS) {
 		sdb_free(prj);
-		goto tmp_file_err;
+		goto cleanup;
 	}
-	if (!sdb_text_save(prj, save_file, true)) {
+	if (!sdb_text_save(prj, tmp_raw, true)) {
 		err = RZ_PROJECT_ERR_FILE;
 	}
 	sdb_free(prj);
 
 	if (err != RZ_PROJECT_ERR_SUCCESS) {
-		goto tmp_file_err;
+		goto cleanup;
 	}
 
-	if (compress && !rz_file_deflate(tmp_file, file)) {
-		err = RZ_PROJECT_ERR_COMPRESSION_FAILED;
-		goto tmp_file_err;
+	ut64 digest = project_file_fnv1a(tmp_raw);
+	if (digest && core->last_prj_save_hash == digest &&
+		core->last_prj_save_path && RZ_STR_EQ(core->last_prj_save_path, file) &&
+		rz_file_exists(file)) {
+		if (skipped) {
+			*skipped = true;
+		}
+		goto cleanup;
 	}
 
-	rz_config_set(core->config, "prj.file", file);
+	const char *stage_path = tmp_raw;
+	if (compress) {
+		int fd_out = rz_file_mkstemp("svprjz", &tmp_out);
+		if (fd_out == -1 || !tmp_out) {
+			err = RZ_PROJECT_ERR_FILE;
+			goto cleanup;
+		}
+		close(fd_out);
+		if (!rz_file_deflate(tmp_raw, tmp_out)) {
+			err = RZ_PROJECT_ERR_COMPRESSION_FAILED;
+			goto cleanup;
+		}
+		stage_path = tmp_out;
+	}
 
-tmp_file_err:
-	if (tmp_file) {
-		rz_file_rm(tmp_file);
-		free(tmp_file);
+	if (!rz_file_move(stage_path, file)) {
+		err = RZ_PROJECT_ERR_FILE;
+		goto cleanup;
+	}
+
+	// Moved file no longer exists at stage_path
+	if (stage_path == tmp_out) {
+		RZ_FREE(tmp_out);
+	} else {
+		RZ_FREE(tmp_raw);
+	}
+
+	core->last_prj_save_hash = digest;
+	free(core->last_prj_save_path);
+	core->last_prj_save_path = rz_str_dup(file);
+
+cleanup:
+	if (err != RZ_PROJECT_ERR_SUCCESS) {
+		rz_config_set_string(core->config, "prj.file", saved_prev_prj_file ? saved_prev_prj_file : "");
+	}
+	free(saved_prev_prj_file);
+	if (tmp_raw) {
+		rz_file_rm(tmp_raw);
+		free(tmp_raw);
+	}
+	if (tmp_out) {
+		rz_file_rm(tmp_out);
+		free(tmp_out);
 	}
 	return err;
+}
+
+RZ_API RzProjectErr rz_project_save_file(RzCore *core, const char *file, bool compress) {
+	return rz_project_save_file_incremental(core, file, compress, NULL);
 }
 
 /// Load a file into an RzProject but don't actually migrate anything or load it into an RzCore
