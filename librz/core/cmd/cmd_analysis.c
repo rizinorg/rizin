@@ -4128,7 +4128,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_summary_handler(RzCore *core, int argc, 
 		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL && xref->type != RZ_ANALYSIS_XREF_TYPE_CODE) {
 			continue;
 		}
-		RzAnalysisFunction *caller = rz_analysis_get_fcn_in(core->analysis, xref->from, 0);
+		RzList /*<RzAnalysisFunction *>*/ *caller_fcns = rz_analysis_get_functions_in(core->analysis, xref->from);
+		RzAnalysisFunction *caller = caller_fcns ? rz_list_first_val(caller_fcns) : NULL;
+		rz_list_free(caller_fcns);
 		if (caller && caller->addr != fcn->addr) {
 			fcn_summary_ref_add(callers, seen_callers, caller->addr, caller->name);
 		}
