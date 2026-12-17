@@ -44,4 +44,6 @@ struct rz_asm_t {
 	bool pseudo;
 };
 
+RZ_IPI RzAsmAssembleCallback asm_get_assemble_callback(RZ_NONNULL const RzAsm *a);
+
 #endif // RZ_ASM_PRIVATE_H

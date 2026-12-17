@@ -4,7 +4,7 @@
 /**
  * \file macros.c
  * Macros (.macro, .endm, .exitm, .purgem) and repeated blocks (.rept, .irp,
- * .irpc, .endr), as in GNU as (included by assembler.c).
+ * .irpc, .endr), as in GNU as.
  *
  * ```
  * .macro name [param[=default][:req|:vararg] ...]
@@ -31,8 +31,13 @@
  * invocation (of the block for .rept, .irp and .irpc) in the error messages.
  */
 
+#include "assembler_private.h"
+
 #define ASSEMBLER_MAX_MACRO_DEPTH 100
 
+/**
+ * \brief A parameter of a macro (or the symbol of .irp and .irpc).
+ */
 typedef struct assembler_macro_param_t {
 	char *name; ///< parameter name
 	char *def; ///< default value (NULL when there is none)
@@ -40,26 +45,12 @@ typedef struct assembler_macro_param_t {
 	bool vararg; ///< `:vararg`, it takes all the remaining arguments
 } AsmMacroParam;
 
-typedef enum {
-	ASM_MACRO_DEFINITION = 0, ///< .macro ... .endm
-	ASM_MACRO_REPT, ///< .rept ... .endr
-	ASM_MACRO_IRP, ///< .irp ... .endr
-	ASM_MACRO_IRPC, ///< .irpc ... .endr
-} AsmMacroKind;
-
-struct assembler_macro_t {
-	AsmMacroKind kind; ///< macro or repeated block
-	char *name; ///< macro name (lowercase) or the directive of a repeated block
-	RzPVector /*<AsmMacroParam *>*/ params; ///< parameters (the symbol of .irp and .irpc)
-	RzPVector /*<char *>*/ values; ///< values of .irp (the characters of .irpc)
-	ut64 count; ///< repetitions of .rept
-	RzStrBuf body; ///< body, one statement per line
-	const char *file; ///< file of the definition (NULL for the main source)
-	ut32 line; ///< line of the definition
-	ut32 nesting; ///< nested .macro (or .rept, .irp and .irpc) being recorded in the body
-};
-
-static void assembler_macro_param_free(RZ_NULLABLE void *e) {
+/**
+ * \brief Frees a macro parameter.
+ *
+ * \param e The AsmMacroParam to free
+ */
+static void assembler_macro_param_free(RZ_NULLABLE RZ_OWN void *e) {
 	AsmMacroParam *param = e;
 	if (!param) {
 		return;
@@ -69,7 +60,12 @@ static void assembler_macro_param_free(RZ_NULLABLE void *e) {
 	free(param);
 }
 
-static void assembler_macro_free(RZ_NULLABLE RZ_OWN void *e) {
+/**
+ * \brief Frees a macro or a repeated block.
+ *
+ * \param e The AsmMacro to free
+ */
+RZ_IPI void assembler_macro_free(RZ_NULLABLE RZ_OWN void *e) {
 	AsmMacro *macro = e;
 	if (!macro) {
 		return;
@@ -106,6 +102,15 @@ static RZ_OWN AsmMacro *assembler_macro_new(RZ_NONNULL Assembler *as, RZ_NONNULL
 	return macro;
 }
 
+/**
+ * \brief Finds a parameter of a macro by name (case sensitive).
+ *
+ * \param macro The macro
+ * \param name  The name (not NUL terminated)
+ * \param size  The length of \p name
+ * \param index When not NULL, set to the index of the parameter
+ * \return The parameter or NULL when the macro has no parameter named \p name.
+ */
 static const AsmMacroParam *assembler_macro_param(RZ_NONNULL const AsmMacro *macro, RZ_NONNULL const char *name, size_t size, RZ_NULLABLE size_t *index) {
 	for (size_t i = 0; i < rz_pvector_len(&macro->params); ++i) {
 		const AsmMacroParam *param = rz_pvector_at(&macro->params, i);
@@ -121,6 +126,10 @@ static const AsmMacroParam *assembler_macro_param(RZ_NONNULL const AsmMacro *mac
 
 /**
  * \brief Returns the length of the first word of \p text, a symbol which can start with a dot.
+ *
+ * \param text The text
+ * \param size The length of \p text
+ * \return The length of the word, 0 when \p text does not start with a word followed by a space or its end.
  */
 static size_t assembler_macro_word(RZ_NONNULL const char *text, size_t size) {
 	size_t n = 0;
@@ -139,7 +148,7 @@ static size_t assembler_macro_word(RZ_NONNULL const char *text, size_t size) {
  * \param name  Set to the length of the macro name
  * \return The macro or NULL when the statement is not a macro invocation.
  */
-static AsmMacro *assembler_macro_find(RZ_NONNULL Assembler *as, RZ_NONNULL const char *text, size_t size, RZ_NONNULL RZ_OUT size_t *name) {
+RZ_IPI AsmMacro *assembler_macro_find(RZ_NONNULL Assembler *as, RZ_NONNULL const char *text, size_t size, RZ_NONNULL RZ_OUT size_t *name) {
 	const size_t n = assembler_macro_word(text, size);
 	if (!n || !ht_sp_size(as->macros)) {
 		return NULL;
@@ -156,9 +165,21 @@ static AsmMacro *assembler_macro_find(RZ_NONNULL Assembler *as, RZ_NONNULL const
 }
 
 /**
- * \brief .macro name [param[=default][:req|:vararg] ...]: starts recording a macro.
+ * \brief `.macro name [param[=default][:req|:vararg] ...]`: starts recording a macro.
+ *
+ * The following statements, up to the matching .endm, are recorded as the
+ * body; a statement starting with \p name then expands it, with `\param`
+ * replaced by the argument, `\@` by the number of macros expanded so far and
+ * `\()` by nothing. A parameter can have a default value, be required (`:req`)
+ * or take all the remaining arguments (`:vararg`, only the last one).
+ * The macro names are case insensitive and have precedence over the
+ * instructions and the directives. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_macro(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_macro(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	const char *p = st->text;
 	// the name can be followed by a space or a comma
 	const size_t len = assembler_symbol_length(p);
@@ -245,6 +266,9 @@ static bool assembler_dir_macro(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmSt
 
 static bool assembler_block_expand(RZ_NONNULL Assembler *as, RZ_NONNULL AsmMacro *block);
 
+/**
+ * \brief Returns true when the \p size characters of \p text are \p word (case insensitive).
+ */
 static inline bool assembler_macro_is_word(RZ_NONNULL const char *text, size_t size, RZ_NONNULL const char *word) {
 	return size == strlen(word) && !rz_str_ncasecmp(text, word, size);
 }
@@ -260,7 +284,7 @@ static inline bool assembler_macro_is_word(RZ_NONNULL const char *text, size_t s
  * \param size The length of the statement
  * \return false on failure.
  */
-static bool assembler_macro_record(RZ_NONNULL Assembler *as, RZ_NONNULL const char *text, size_t size) {
+RZ_IPI bool assembler_macro_record(RZ_NONNULL Assembler *as, RZ_NONNULL const char *text, size_t size) {
 	AsmMacro *macro = as->macro_def;
 	while (size && IS_WHITECHAR(*text)) {
 		text++;
@@ -315,17 +339,30 @@ static bool assembler_macro_record(RZ_NONNULL Assembler *as, RZ_NONNULL const ch
 }
 
 /**
- * \brief .endm outside of a macro definition.
+ * \brief `.endm` outside of a macro definition: always an error.
+ *
+ * Within a definition .endm is consumed by assembler_macro_record(). Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_endm(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_endm(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	assembler_error(st, ".endm without .macro");
 	return false;
 }
 
 /**
- * \brief .exitm: stops the expansion of the current macro.
+ * \brief `.exitm`: stops the expansion of the current macro.
+ *
+ * The rest of the expansion, and the repetitions of the blocks within it,
+ * are not parsed. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_exitm(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_exitm(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	if (!as->macro_depth) {
 		assembler_error(st, ".exitm outside of a macro");
 		return false;
@@ -337,9 +374,15 @@ static bool assembler_dir_exitm(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmSt
 }
 
 /**
- * \brief .purgem name: deletes a macro.
+ * \brief `.purgem name`: deletes the macro \p name, which can be defined again.
+ *
+ * Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_purgem(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_purgem(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	char *name = rz_str_dup(st->text);
 	if (!name) {
 		return false;
@@ -564,7 +607,7 @@ static bool assembler_macro_subst(RZ_NONNULL AsmMacro *macro, RZ_NONNULL const c
  * \param macro The macro
  * \return false on failure (an error is logged).
  */
-static bool assembler_macro_expand(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL AsmMacro *macro) {
+RZ_IPI bool assembler_macro_expand(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL AsmMacro *macro) {
 	if (as->macro_depth >= ASSEMBLER_MAX_MACRO_DEPTH) {
 		assembler_error(st, "%s: macros nested too deeply (max %d)", macro->name, ASSEMBLER_MAX_MACRO_DEPTH);
 		return false;
@@ -610,16 +653,23 @@ static bool assembler_macro_expand(RZ_NONNULL Assembler *as, RZ_NONNULL const As
 }
 
 /**
- * \brief .rept count: starts recording a block repeated \p count times.
+ * \brief `.rept count`: starts recording a block repeated \p count times.
  *
- * The count is at most UT16_MAX; a negative count is ignored with a warning, as in GNU as.
+ * The block ends with the matching .endr and is expanded right away, with
+ * `\+` replaced by the iteration number (from 0). The count is an expression
+ * of constants defined before and is at most UT16_MAX; a negative count is
+ * ignored with a warning, as in GNU as. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_rept(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_rept(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	ut64 count = 0;
 	if (!assembler_parse_eval(as, st, st->text, false, &count)) {
 		return false;
 	} else if ((st64)count < 0) {
-		RZ_LOG_WARN("assembler: %s%sline %u: negative count for .rept, the block is ignored\n", st->file ? st->file : "", st->file ? ": " : "", st->line);
+		assembler_warn(st, "negative count for .rept, the block is ignored");
 		count = 0;
 	} else if (count > UT16_MAX) {
 		assembler_error(st, ".rept: the count %" PFMT64u " is bigger than %u", count, UT16_MAX);
@@ -742,23 +792,47 @@ static bool assembler_irp_start(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmSt
 }
 
 /**
- * \brief .irp symbol, values...: starts recording a block repeated for each value.
+ * \brief `.irp symbol, values...`: starts recording a block repeated for each value.
+ *
+ * The block ends with the matching .endr and is expanded right away, with
+ * `\symbol` replaced by the value and `\+` by the iteration number (from 0).
+ * The values are separated by commas, or by spaces when there are no commas;
+ * without values the block is assembled once with an empty symbol.
+ * Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_irp(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_irp(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	return assembler_irp_start(as, st, ASM_MACRO_IRP);
 }
 
 /**
- * \brief .irpc symbol, characters: starts recording a block repeated for each character.
+ * \brief `.irpc symbol, characters`: starts recording a block repeated for each character.
+ *
+ * The block ends with the matching .endr and is expanded right away, with
+ * `\symbol` replaced by the character and `\+` by the iteration number (from 0).
+ * The characters are a word or a double quoted string. Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_irpc(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_irpc(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	return assembler_irp_start(as, st, ASM_MACRO_IRPC);
 }
 
 /**
- * \brief .endr outside of a repeated block.
+ * \brief `.endr` outside of a repeated block: always an error.
+ *
+ * Within a block .endr is consumed by assembler_macro_record(). Handled while parsing.
+ *
+ * \param as The assembler
+ * \param st The directive (AsmStmt.text holds its arguments)
+ * \return false on failure (an error is logged).
  */
-static bool assembler_dir_endr(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
+RZ_IPI bool assembler_dir_endr(RZ_UNUSED Assembler *as, RZ_NONNULL const AsmStmt *st) {
 	assembler_error(st, ".endr without .rept, .irp or .irpc");
 	return false;
 }

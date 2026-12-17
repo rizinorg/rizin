@@ -19,57 +19,20 @@
  *
  * Instructions are encoded by calling the assemble() callback of the
  * selected RzAsmPlugin directly, with the pc set to the instruction address.
- * This file is included by asm.c.
+ *
+ * The directives are defined in directives.c (generic ones), conditionals.c,
+ * macros.c and the arch_*.c files (architecture specific ones).
+ * See README.md in this directory for an overview.
  */
 
-#define ASSEMBLER_MAX_PASSES 16
-#define ASSEMBLER_MAX_SIZE   ST32_MAX
+#include "assembler_private.h"
 
-typedef enum {
-	ASM_STMT_LABEL = 0, ///< `name:`
-	ASM_STMT_DIRECTIVE, ///< `.directive args`
-	ASM_STMT_INSTRUCTION, ///< anything else, encoded by the plugin
-} AsmStmtType;
+#define ASSEMBLER_MAX_PASSES 16
 
 typedef enum {
 	ASM_SYM_LABEL = 0, ///< address of a label
 	ASM_SYM_CONSTANT, ///< value defined via .equ/.set
 } AsmSymbolType;
-
-typedef struct assembler_t Assembler;
-typedef struct assembler_macro_t AsmMacro;
-typedef struct assembler_stmt_t AsmStmt;
-
-/**
- * \brief Directive handler: it can change the state of the assembler or emit data.
- */
-typedef bool (*AsmDirHandler)(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *st, RZ_NONNULL const char *args);
-
-/**
- * \brief Directive handler called while parsing (i.e. .include, .if): the statement is not kept.
- */
-typedef bool (*AsmDirParse)(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st);
-
-typedef struct assembler_directive_t {
-	const char *name; ///< directive name, including the leading dot
-	AsmDirHandler handler; ///< handler called at every pass
-	bool defines_symbol; ///< true when the directive defines a constant (.equ/.set)
-	AsmDirParse parse; ///< handler called while parsing, instead of keeping the statement
-	bool conditional; ///< true for the conditional directives, parsed also within a false block
-} AssemblerDir;
-
-/**
- * \brief State of an open conditional block.
- */
-typedef struct assembler_cond_t {
-	const char *dir; ///< directive which opened the block (for the error messages)
-	const char *file; ///< file containing the directive (NULL for the main source)
-	ut32 line; ///< line of the directive
-	bool parent_active; ///< true when the enclosing block is assembled
-	bool active; ///< true when the current branch is assembled
-	bool taken; ///< true when a branch was already assembled
-	bool has_else; ///< true after .else
-} AsmCond;
 
 /**
  * \brief A symbol defined before the statement being parsed.
@@ -79,20 +42,9 @@ typedef struct assembler_parse_symbol_t {
 	ut64 value; ///< the value, when constant
 } AsmParseSymbol;
 
-struct assembler_stmt_t {
-	AsmStmtType type; ///< statement kind
-	ut32 line; ///< line number in the source, starting from 1
-	const char *file; ///< included file containing the statement (owned by Assembler.files), NULL for the main source
-	char *text; ///< label name, directive arguments or instruction text
-	char *symbol; ///< constant name for .equ/.set
-	char *expr; ///< constant expression for .equ/.set
-	const AssemblerDir *dir; ///< directive descriptor
-	ut32 section; ///< index of the section containing the statement
-	ut64 address; ///< absolute address of the statement
-	ut8 *bytes; ///< encoded bytes
-	size_t size; ///< number of encoded bytes
-};
-
+/**
+ * \brief A label or a constant, with the value of the last pass.
+ */
 typedef struct assembler_symbol_t {
 	AsmSymbolType type; ///< symbol kind
 	ut32 line; ///< line where the symbol is defined
@@ -101,6 +53,9 @@ typedef struct assembler_symbol_t {
 	bool defined; ///< true when the symbol was defined in the current pass
 } AsmSymbol;
 
+/**
+ * \brief A section of the output (.text and the ones created by .section).
+ */
 typedef struct assembler_section_t {
 	char *name; ///< section name
 	ut64 base; ///< offset of the section from the start of the output
@@ -111,74 +66,6 @@ typedef struct assembler_section_t {
 	bool pool_known; ///< true when pool_offset was computed by a previous pass
 	size_t pool_align; ///< alignment of the literal pool (size of its biggest slot)
 } AsmSection;
-
-/**
- * \brief Architecture specific behavior (see the arch_*.c files).
- *
- * Architectures without a descriptor use only the generic behavior.
- */
-typedef struct assembler_arch_t {
-	const char *arch; ///< RzAsmPlugin.arch value
-	const char *comments; ///< extra characters starting a comment (besides `;`, `#` and `//`)
-	bool align_in_bytes; ///< .align takes bytes instead of a power of 2 (as GNU as)
-	const AssemblerDir *directives; ///< architecture specific directives
-	size_t n_directives; ///< number of directives
-} AssemblerArch;
-
-static const AssemblerArch *assembler_arch_find(RZ_NULLABLE const char *arch);
-
-typedef struct assembler_state_t {
-	char *arch; ///< plugin name
-	char *cpu; ///< cpu name
-	int bits; ///< bits
-	bool big_endian; ///< endianness
-	int syntax; ///< syntax
-} AssemblerState;
-
-struct assembler_t {
-	RzAsm *a; ///< assembler in use
-	ut64 pc; ///< address of the first byte of the output
-	RzVector /*<AsmStmt>*/ stmts; ///< statements in source order
-	HtSP /*<AsmSymbol *>*/ *symbols; ///< symbols by name
-	RzPVector /*<AsmSection *>*/ sections; ///< sections in output order
-	AssemblerState initial; ///< state of the RzAsm before assembling
-	ut32 section; ///< current section during a pass
-	const AssemblerArch *parse_arch; ///< architecture used to parse the comments and the directives
-	RzPVector /*<char *>*/ files; ///< paths of the included files
-	const char *file; ///< file being parsed, NULL for the main source
-	ut32 include_depth; ///< number of nested .include being parsed
-	HtSP /*<AsmParseSymbol *>*/ *parse_symbols; ///< symbols defined before the statement being parsed
-	RzVector /*<AsmCond>*/ conds; ///< open conditional blocks (.if)
-	size_t cond_base; ///< first conditional block opened in the file or macro expansion being parsed
-	HtSP /*<AsmMacro *>*/ *macros; ///< macros by (lowercase) name
-	AsmMacro *macro_def; ///< macro (between .macro and .endm) or repeated block (between .rept, .irp or .irpc and .endr) being recorded
-	ut32 macro_depth; ///< number of nested macro expansions being parsed
-	ut64 macro_count; ///< number of expanded macros (\@)
-	bool macro_exit; ///< true after .exitm, until the end of the expansion
-	ut32 line_override; ///< line reported by the statements of a macro expansion (0 when none)
-	bool final; ///< true during the encode step
-	bool changed; ///< true when a pass changed a symbol or a section base
-};
-
-#define ASSEMBLER_MAX_INCLUDE_DEPTH 16
-
-#define assembler_log_error(file, line, fmt, ...) \
-	RZ_LOG_ERROR("assembler: %s%sline %u: " fmt "\n", (file) ? (file) : "", (file) ? ": " : "", (line), ##__VA_ARGS__)
-#define assembler_error(st, fmt, ...) assembler_log_error((st)->file, (st)->line, fmt, ##__VA_ARGS__)
-
-/**
- * \brief Returns true when the character can start a symbol name.
- */
-static inline bool assembler_is_symbol_start(char c) {
-	return IS_LOWER(c) || IS_UPPER(c) || c == '_' || c == '.' || c == '$';
-}
-
-/**
- * \brief Returns true when the character can be part of a symbol name.
- */
-static inline bool assembler_is_symbol_char(char c) {
-	return assembler_is_symbol_start(c) || IS_DIGIT(c);
-}
 
 /**
  * \brief Parses the character constant at the beginning of \p s, as in GNU as.
@@ -217,9 +104,8 @@ static size_t assembler_char_constant(RZ_NONNULL const char *s, RZ_NONNULL RZ_OU
 	case 'x':
 	case 'X':
 		*value = 0;
-		while (IS_HEXCHAR(s[n]) && n < 5) {
-			*value = (*value << 4) | (IS_DIGIT(s[n]) ? s[n] - '0' : (tolower((ut8)s[n]) - 'a' + 10));
-			n++;
+		for (; n < 5 && IS_HEXCHAR(s[n]); ++n) {
+			*value = (*value << 4) | rz_hex_digit_to_byte(s[n]);
 		}
 		if (n == 3) {
 			return 0;
@@ -243,9 +129,12 @@ static size_t assembler_char_constant(RZ_NONNULL const char *s, RZ_NONNULL RZ_OU
 }
 
 /**
- * \brief Returns the length of the symbol name at the beginning of \p s (0 when there is none).
+ * \brief Returns the length of the symbol name at the beginning of \p s.
+ *
+ * \param s The text
+ * \return The length of the name, 0 when \p s does not start with one.
  */
-static size_t assembler_symbol_length(RZ_NONNULL const char *s) {
+RZ_IPI size_t assembler_symbol_length(RZ_NONNULL const char *s) {
 	if (!assembler_is_symbol_start(*s)) {
 		return 0;
 	}
@@ -326,8 +215,6 @@ static void assembler_state_fini(RZ_NULLABLE AssemblerState *state) {
 	free(state->cpu);
 }
 
-static void assembler_macro_free(RZ_NULLABLE RZ_OWN void *e);
-
 /**
  * \brief Frees the assembler and restores the RzAsm state.
  */
@@ -367,9 +254,11 @@ static ut32 assembler_section_find(RZ_NONNULL const Assembler *as, RZ_NONNULL co
 /**
  * \brief Finds a section by name or creates it.
  *
+ * \param as   The assembler
+ * \param name The section name
  * \return The index of the section or UT32_MAX on failure.
  */
-static ut32 assembler_section_get(RZ_NONNULL Assembler *as, RZ_NONNULL const char *name) {
+RZ_IPI ut32 assembler_section_get(RZ_NONNULL Assembler *as, RZ_NONNULL const char *name) {
 	ut32 idx = assembler_section_find(as, name);
 	if (idx != UT32_MAX) {
 		return idx;
@@ -554,7 +443,7 @@ static bool assembler_eval_numbers(RZ_NONNULL const AsmStmt *st, RZ_NONNULL cons
  * \param value The result (64 bit two's complement)
  * \return true on success, false on failure (an error is logged).
  */
-static bool assembler_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *expr, RZ_NONNULL RZ_OUT ut64 *value) {
+RZ_IPI bool assembler_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *expr, RZ_NONNULL RZ_OUT ut64 *value) {
 	if (RZ_STR_ISEMPTY(expr)) {
 		assembler_error(st, "missing expression");
 		return false;
@@ -588,7 +477,7 @@ static bool assembler_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *s
  * \param value The result (64 bit two's complement)
  * \return false when the expression is not a constant.
  */
-static bool assembler_parse_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *expr, bool quiet, RZ_NONNULL RZ_OUT ut64 *value) {
+RZ_IPI bool assembler_parse_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st, RZ_NONNULL const char *expr, bool quiet, RZ_NONNULL RZ_OUT ut64 *value) {
 	if (RZ_STR_ISEMPTY(expr)) {
 		if (!quiet) {
 			assembler_error(st, "missing expression");
@@ -640,9 +529,14 @@ static bool assembler_parse_eval(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmS
 }
 
 /**
- * \brief Sets the bytes emitted by a statement (a copy is made).
+ * \brief Appends bytes to the ones emitted by a statement.
+ *
+ * \param st    The statement
+ * \param bytes The bytes to append (copied), NULL to append \p size zeros
+ * \param size  The number of bytes
+ * \return false when the statement would be too big or on allocation failure (an error is logged).
  */
-static bool assembler_emit(RZ_NONNULL AsmStmt *st, RZ_NULLABLE const ut8 *bytes, size_t size) {
+RZ_IPI bool assembler_emit(RZ_NONNULL AsmStmt *st, RZ_NULLABLE const ut8 *bytes, size_t size) {
 	if (!size) {
 		return true;
 	}
@@ -663,29 +557,6 @@ static bool assembler_emit(RZ_NONNULL AsmStmt *st, RZ_NULLABLE const ut8 *bytes,
 	st->bytes = tmp;
 	st->size += size;
 	return true;
-}
-
-/**
- * \brief Returns the assemble() callback of the selected plugin.
- *
- * When the current plugin does not support assembling, another plugin of the
- * same architecture is used (as rz_asm_assemble_instruction() does).
- */
-static Ase assembler_get_assemble(RZ_NONNULL const RzAsm *a) {
-	if (!a->cur) {
-		return NULL;
-	}
-	if (a->cur->assemble) {
-		return a->cur->assemble;
-	}
-	if (a->syntax == RZ_ASM_SYNTAX_ATT) {
-		return findAssembler(a, ".as");
-	}
-	Ase ase = findAssembler(a, ".ks");
-	if (!ase) {
-		ase = findAssembler(a, ".nz");
-	}
-	return ase ? ase : findAssembler(a, NULL);
 }
 
 /**
@@ -816,7 +687,7 @@ static bool assembler_literal(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *st, 
  */
 static bool assembler_instruction(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *st) {
 	RzAsm *a = as->a;
-	Ase assemble = assembler_get_assemble(a);
+	RzAsmAssembleCallback assemble = asm_get_assemble_callback(a);
 	if (!assemble) {
 		if (as->final) {
 			assembler_error(st, "the architecture '%s' does not support assembling", a->cur ? a->cur->name : "none");
@@ -872,8 +743,12 @@ static bool assembler_instruction(RZ_NONNULL Assembler *as, RZ_NONNULL AsmStmt *
 
 /**
  * \brief Updates the value of a symbol and tracks if it changed since the last pass.
+ *
+ * \param as    The assembler
+ * \param name  The symbol, which must have been registered by assembler_collect()
+ * \param value The new value
  */
-static void assembler_symbol_set(RZ_NONNULL Assembler *as, RZ_NONNULL const char *name, ut64 value) {
+RZ_IPI void assembler_symbol_set(RZ_NONNULL Assembler *as, RZ_NONNULL const char *name, ut64 value) {
 	AsmSymbol *sym = ht_sp_find(as->symbols, name, NULL);
 	if (!sym) {
 		rz_warn_if_reached();
@@ -896,14 +771,6 @@ static bool assembler_symbol_reset(RZ_UNUSED void *user, RZ_UNUSED const char *n
 	return true;
 }
 
-static bool assembler_include(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st);
-static bool assembler_parse(RZ_NONNULL Assembler *as, RZ_NONNULL const char *source);
-
-#include "directives.c"
-#include "arch_arm.c"
-#include "arch_sh.c"
-#include "arch_x86.c"
-
 /**
  * \brief Architectures with a specific behavior.
  *
@@ -918,6 +785,9 @@ static const AssemblerArch assembler_arch_sysz = { .arch = "sysz", .align_in_byt
 static const AssemblerArch assembler_arch_sparc = { .arch = "sparc", .align_in_bytes = true };
 static const AssemblerArch assembler_arch_xtensa = { .arch = "xtensa", .align_in_bytes = true };
 
+/**
+ * \brief Architectures with a specific behavior, see assembler_arch_find().
+ */
 static const AssemblerArch *assembler_archs[] = {
 	&assembler_arch_arc,
 	&assembler_arch_arm,
@@ -937,37 +807,13 @@ static const AssemblerArch *assembler_archs[] = {
  * \param arch The architecture name (RzAsmPlugin.arch)
  * \return The descriptor or NULL when the architecture uses only the generic behavior.
  */
-static const AssemblerArch *assembler_arch_find(RZ_NULLABLE const char *arch) {
+RZ_IPI const AssemblerArch *assembler_arch_find(RZ_NULLABLE const char *arch) {
 	for (size_t i = 0; arch && i < RZ_ARRAY_SIZE(assembler_archs); ++i) {
 		if (!strcmp(assembler_archs[i]->arch, arch)) {
 			return assembler_archs[i];
 		}
 	}
 	return NULL;
-}
-
-/**
- * \brief Finds a directive by name (case insensitive) in a table.
- */
-static const AssemblerDir *assembler_directive_find_in(RZ_NULLABLE const AssemblerDir *dirs, size_t n_dirs, RZ_NONNULL const char *name, size_t size) {
-	for (size_t i = 0; dirs && i < n_dirs; ++i) {
-		const AssemblerDir *dir = &dirs[i];
-		if (strlen(dir->name) == size && !rz_str_ncasecmp(dir->name, name, size)) {
-			return dir;
-		}
-	}
-	return NULL;
-}
-
-/**
- * \brief Finds a directive among the generic ones and the ones of the architecture being parsed.
- */
-static const AssemblerDir *assembler_directive_find(RZ_NONNULL const Assembler *as, RZ_NONNULL const char *name, size_t size) {
-	const AssemblerDir *dir = assembler_directive_find_in(assembler_generic_directives, RZ_ARRAY_SIZE(assembler_generic_directives), name, size);
-	if (!dir && as->parse_arch) {
-		dir = assembler_directive_find_in(as->parse_arch->directives, as->parse_arch->n_directives, name, size);
-	}
-	return dir;
 }
 
 /**
@@ -1018,64 +864,6 @@ static bool assembler_parse_symbol(RZ_NONNULL Assembler *as, RZ_NONNULL const As
 		return false;
 	}
 	return true;
-}
-
-/**
- * \brief Parses the file named by `.include "path"` in place of the statement.
- *
- * A relative path is searched in the directory of the file containing the
- * `.include` (when it is an included file) and then in the current directory.
- * The statements of the included file report its path in the error messages.
- *
- * \param as The assembler
- * \param st The .include statement
- * \return false when the file cannot be read or parsed.
- */
-static bool assembler_include(RZ_NONNULL Assembler *as, RZ_NONNULL const AsmStmt *st) {
-	const char *args = st->text;
-	const size_t len = strlen(args);
-	if (len < 3 || args[0] != '"' || args[len - 1] != '"' || memchr(args + 1, '"', len - 2)) {
-		assembler_error(st, "%s: expected a quoted file name but got '%s'", st->dir->name, args);
-		return false;
-	} else if (as->include_depth >= ASSEMBLER_MAX_INCLUDE_DEPTH) {
-		assembler_error(st, "%s: too many nested includes (max %d)", st->dir->name, ASSEMBLER_MAX_INCLUDE_DEPTH);
-		return false;
-	}
-	char *name = rz_str_ndup(args + 1, len - 2);
-	if (!name) {
-		return false;
-	}
-	char *path = NULL;
-	if (as->file && !rz_file_is_abspath(name)) {
-		char *dir = rz_file_dirname(as->file);
-		path = dir ? rz_file_path_join(dir, name) : NULL;
-		free(dir);
-		if (path && !rz_file_exists(path)) {
-			RZ_FREE(path);
-		}
-	}
-	if (!path) {
-		path = name;
-		name = NULL;
-	}
-	free(name);
-	if (!rz_pvector_push(&as->files, path)) {
-		free(path);
-		return false;
-	}
-	char *source = rz_file_is_directory(path) ? NULL : rz_file_slurp(path, NULL);
-	if (!source) {
-		assembler_error(st, "%s: cannot read '%s'", st->dir->name, path);
-		return false;
-	}
-	const char *parent = as->file;
-	as->file = path;
-	as->include_depth++;
-	const bool ok = assembler_parse(as, source);
-	as->include_depth--;
-	as->file = parent;
-	free(source);
-	return ok;
 }
 
 /**
@@ -1232,10 +1020,15 @@ static bool assembler_flush_stmt(RZ_NONNULL Assembler *as, RZ_NONNULL RzStrBuf *
  * Comment characters within quotes are not considered; a `'` right after a
  * name is not a quote but part of it (i.e. the `af'` register on z80).
  *
+ * Also used to parse the included files (.include) and the expansions of the
+ * macros and of the repeated blocks: the conditional blocks opened in
+ * \p source must be closed in it.
+ *
  * \param as     The assembler
  * \param source The source code
+ * \return false on failure (an error is logged).
  */
-static bool assembler_parse(RZ_NONNULL Assembler *as, RZ_NONNULL const char *source) {
+RZ_IPI bool assembler_parse(RZ_NONNULL Assembler *as, RZ_NONNULL const char *source) {
 	const size_t n_conds = rz_vector_len(&as->conds);
 	const size_t cond_base = as->cond_base;
 	as->cond_base = n_conds;
@@ -1590,8 +1383,10 @@ RZ_API RZ_OWN RzAssemblerOutput *rz_asm_assemble_source(RZ_NONNULL RzAsm *a, RZ_
  * The architecture specific ones are followed by the architecture name.
  */
 RZ_API void rz_asm_list_directives(void) {
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(assembler_generic_directives); ++i) {
-		printf("%s\n", assembler_generic_directives[i].name);
+	size_t count = 0;
+	const AssemblerDir *generic = assembler_generic_directives(&count);
+	for (size_t i = 0; i < count; ++i) {
+		printf("%s\n", generic[i].name);
 	}
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(assembler_archs); ++i) {
 		const AssemblerArch *arch = assembler_archs[i];
