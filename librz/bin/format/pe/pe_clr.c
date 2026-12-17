@@ -220,7 +220,8 @@ static void resolve_methods(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer
 			.valid = true,
 		};
 		if (md.rva && (md.impl_flags & DOTNET_METHOD_IMPL_CODE_TYPE_MASK) == DOTNET_METHOD_IMPL_IL) {
-			// the code of a managed method follows its header
+			// the code of a managed method follows its header; reject headers that are
+			// out of bounds or malformed so bogus/encrypted headers do not emit invalid sizes.
 			RzBinDotnetMethodHeader header;
 			if (!method.paddr || !rz_bin_dotnet_read_method_header(buf, method.paddr, &header)) {
 				method.valid = false;
@@ -245,9 +246,10 @@ static void resolve_methods(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer
  * \brief Resolves the managed entry point of the CLI header
  *
  * \param bin The PE object, with its methods resolved
+ * \param buf The buffer
  * \return The entry point, or NULL when there is none or it is native
  */
-static RZ_OWN struct pe_addr_t *resolve_clr_entrypoint(RZ_NONNULL const PeObj *bin) {
+static RZ_OWN struct pe_addr_t *resolve_clr_entrypoint(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	const RzBinDotnetClrHeader *header = &bin->clr->header;
 	ut32 token = header->entry_point_token;
 	if ((header->flags & DOTNET_COMIMAGE_FLAGS_NATIVE_ENTRYPOINT) ||
@@ -255,16 +257,29 @@ static RZ_OWN struct pe_addr_t *resolve_clr_entrypoint(RZ_NONNULL const PeObj *b
 		return NULL;
 	}
 	RzBinDotnetMethodDefRow md;
-	const PeClrMethod *method = clr_method(bin, DOTNET_TOKEN_RID(token));
-	if (!method || !rz_bin_dotnet_read_methoddef(bin->clr, DOTNET_TOKEN_RID(token), &md) || !md.rva) {
+	if (!rz_bin_dotnet_read_methoddef(bin->clr, DOTNET_TOKEN_RID(token), &md) || !md.rva) {
 		return NULL;
+	}
+	const PeClrMethod *method = clr_method(bin, DOTNET_TOKEN_RID(token));
+	ut64 vaddr = 0;
+	ut64 paddr = 0;
+	if (method) {
+		vaddr = method->vaddr;
+		paddr = method->paddr;
+	} else {
+		// Fallback to raw method RVA when the entrypoint header is encrypted/obfuscated.
+		paddr = PE_(bin_pe_rva_to_paddr)(bin, md.rva);
+		if (!paddr || paddr >= rz_buf_size(buf)) {
+			return NULL;
+		}
+		vaddr = PE_(bin_pe_rva_to_va)(bin, md.rva);
 	}
 	struct pe_addr_t *addr = RZ_NEW0(struct pe_addr_t);
 	if (!addr) {
 		return NULL;
 	}
-	addr->vaddr = method->vaddr;
-	addr->paddr = method->paddr;
+	addr->vaddr = vaddr;
+	addr->paddr = paddr;
 	return addr;
 }
 
@@ -473,7 +488,7 @@ RZ_IPI void PE_(bin_pe_init_clr_data)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 		return;
 	}
 	resolve_methods(bin, buf);
-	bin->clr_entrypoint = resolve_clr_entrypoint(bin);
+	bin->clr_entrypoint = resolve_clr_entrypoint(bin, buf);
 	bin->clr_resources = read_clr_resources(bin, buf);
 	bin->clr_strings = read_clr_strings(bin);
 }
