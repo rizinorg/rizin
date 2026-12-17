@@ -237,6 +237,13 @@ static void rz_arena_chunk_free(RzArenaChunk *chunk) {
 }
 
 /**
+ * Recover the owning chunk of an arena block from its header's chunk_hdr_lookback field.
+ */
+static RzArenaChunk *rz_arena_chunk_from_block(RzArenaBlockHdr *block) {
+	return (RzArenaChunk *)((ut8 *)block - RZ_ALLOC_ARENA_CHUNK_HDR_SIZE - ((size_t)block->chunk_hdr_lookback << RZ_ALLOC_ARENA_ALIGN_SHIFT));
+}
+
+/**
  * \brief Round a payload size up to the arena alignment, including the block
  * header, so the resulting block size is correctly aligned for the next
  * allocation.
@@ -354,17 +361,19 @@ RZ_API void *rz_alloc_new0(RzAlloc *alloc, size_t size) {
 /**
  * \brief Resize a block previously allocated via `rz_alloc_new()`/`rz_alloc_new0()`.
  *
- * \param alloc allocator used to previously allocate `ptr`
- * \param ptr block to resize
+ * \param ptr block to resize; if NULL, a new block is allocated using the default allocator
  * \param size new size in bytes
  * \return resized block (may differ from \p ptr), or NULL on failure
  */
-RZ_API void *rz_alloc_realloc(RzAlloc *alloc, void *ptr, size_t size) {
+RZ_API void *rz_alloc_realloc(void *ptr, size_t size) {
 	if (RZ_UNLIKELY(!ptr)) {
-		return rz_alloc_new(alloc, size);
+		// The `rz_alloc_new*()` APIs return a non-NULL pointer even for size of `0`.
+		// So if `ptr` is `NULL` here it means it hasn't been allocated via the
+		// `rz_alloc_new*()` functions.
+		return rz_alloc_new(rz_alloc_stdlib_allocator(), size);
 	}
 	RzArenaBlockHdr *block = (RzArenaBlockHdr *)((ut8 *)ptr - RZ_ALLOC_BLOCK_HDR_SIZE);
-	switch (alloc->type) {
+	switch (block->alloc_type) {
 	case RZ_ALLOC_TYPE_STDLIB: {
 		if (RZ_UNLIKELY(size > SIZE_MAX - RZ_ALLOC_BLOCK_HDR_SIZE)) {
 			RZ_LOG_WARN("rz_alloc_realloc: requested size %" PFMT64u " is too large\n", (ut64)size);
@@ -387,7 +396,7 @@ RZ_API void *rz_alloc_realloc(RzAlloc *alloc, void *ptr, size_t size) {
 			// In case of shrinking, no need to do anything
 			return ptr;
 		}
-		void *new_ptr = rz_alloc_new(alloc, size);
+		void *new_ptr = rz_alloc_new((RzAlloc *)rz_arena_chunk_from_block(block)->arena, size);
 		if (RZ_UNLIKELY(!new_ptr)) {
 			return NULL;
 		}
@@ -428,8 +437,7 @@ RZ_API void rz_alloc_free(void *ptr) {
 			return;
 		}
 		block->freed = 1;
-		RzArenaChunk *chunk = (RzArenaChunk *)((ut8 *)block - RZ_ALLOC_ARENA_CHUNK_HDR_SIZE - ((size_t)block->chunk_hdr_lookback << RZ_ALLOC_ARENA_ALIGN_SHIFT));
-		rz_arena_chunk_free(chunk);
+		rz_arena_chunk_free(rz_arena_chunk_from_block(block));
 		return;
 	}
 	}
