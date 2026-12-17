@@ -179,3 +179,5 @@ format_files = [
 install_data(format_files,
   install_dir: join_paths(rizin_sdb, 'format')
 )
+
+subdir('api_hash')
