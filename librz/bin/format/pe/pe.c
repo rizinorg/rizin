@@ -120,6 +120,7 @@ void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	rz_vector_free(bin->clr_strings);
 	rz_vector_free(bin->clr_methods);
 	rz_vector_free(bin->clr_exceptions);
+	ht_uu_free(bin->clr_field_rvas);
 	free(bin->clr_entrypoint);
 	rz_vector_free(bin->exceptions);
 	sdb_free(bin->kv);
