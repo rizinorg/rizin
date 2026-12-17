@@ -171,6 +171,7 @@ echo ---
 oml
 echo ---
 pd 4 @ 0
+pd 1 @ 0x3a
 pd 3 @ 0x40
 echo ---
 pxq 64 @ 0x8
@@ -237,6 +238,7 @@ zImage:
         |   0x00000002      unimp
         |   0x00000004      unimp
         |   0x00000006      nop
+            0x0000003a      fmadd.s fa0, ft0, ft0, ft0, rne
             ;-- section.kernel:
             0x00000040      csrw  sie, zero                            ; [02] -r-x section size 448 named kernel
             0x00000044      csrw  sip, zero

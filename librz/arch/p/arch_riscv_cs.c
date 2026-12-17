@@ -26,8 +26,11 @@ typedef struct riscv_match_s {
 
 static const riscv_match_t riscv_cpus[] = {
 	// clang-format off
-	{ "rv32", CS_MODE_RISCV32 },
-	{ "rv64", CS_MODE_RISCV64 },
+	// The generic names include the standard single/double float extension.
+	// Linux zImage selects "rv32"/"rv64", and fused ops such as fmadd.s must
+	// disassemble under those profiles (https://github.com/rizinorg/rizin/issues/6059).
+	{ "rv32", CS_MODE_RISCV32 | CS_MODE_RISCV_FD },
+	{ "rv64", CS_MODE_RISCV64 | CS_MODE_RISCV_FD },
 	{ "rv32e", (CS_MODE_RISCV32 | CS_MODE_RISCV_E) },
 	{ "mips-p8700", (RV64_AFDC | CS_MODE_RISCV_ZBA | CS_MODE_RISCV_ZBB) },
 	{ "sifive-e20", (CS_MODE_RISCV32 | CS_MODE_RISCV_C) },
