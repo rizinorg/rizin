@@ -383,6 +383,9 @@ struct rz_core_t {
 	bool log_events; // core.c:cb_event_handler : log actions from events if cfg.log.events is set
 	RzList /*<char *>*/ *ropchain;
 	RzCoreSeekHistory seek_history;
+	struct rz_core_analysis_undo_t *analysis_undo;
+	ut64 last_prj_save_hash;
+	char *last_prj_save_path;
 	RzHash *hash;
 	RzList /*<char *>*/ *warnings_after;
 	RzPath *sys_path; ///< pointer to RzPath, contains path prefix of the system
@@ -1471,6 +1474,16 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_cryptographic_material(
 RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_hash(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, RZ_NONNULL const char *algo_name, RZ_NONNULL const char *expected_digits, ut64 block_size);
 RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_entropy(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, bool fractional, double min_inclusive_limit, double max_inclusive_limit, ut64 block_size);
 RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_magic(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, RZ_NULLABLE const char *magic_dir);
+
+/* Analysis undo/redo checkpoints */
+typedef struct rz_core_analysis_undo_t RzCoreAnalysisUndo;
+RZ_API bool rz_core_analysis_undo_checkpoint(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *label);
+RZ_API bool rz_core_analysis_undo(RZ_NONNULL RzCore *core);
+RZ_API bool rz_core_analysis_redo(RZ_NONNULL RzCore *core);
+RZ_API size_t rz_core_analysis_undo_count(RZ_NONNULL const RzCore *core);
+RZ_API size_t rz_core_analysis_redo_count(RZ_NONNULL const RzCore *core);
+RZ_API void rz_core_analysis_undo_clear(RZ_NONNULL RzCore *core);
+RZ_API void rz_core_analysis_undo_free(RZ_NULLABLE RzCoreAnalysisUndo *undo);
 
 #endif
 
