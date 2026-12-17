@@ -84,6 +84,7 @@ static bool bin_pe_init(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *bu
 #if RZ_BIN_PE64
 	PE_(bin_pe_init_exceptions)(bin, buf);
 #endif
+	PE_(bin_pe_init_payloads)(bin, buf);
 	return true;
 }
 
@@ -122,6 +123,7 @@ void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	rz_vector_free(bin->clr_exceptions);
 	free(bin->clr_entrypoint);
 	rz_vector_free(bin->exceptions);
+	rz_vector_free(bin->payloads);
 	sdb_free(bin->kv);
 	free(bin);
 }
