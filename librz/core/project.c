@@ -100,7 +100,7 @@ RZ_API RzProjectErr rz_project_save_file_incremental(RZ_NONNULL RzCore *core, RZ
 	ut64 digest = project_file_fnv1a(tmp_raw);
 	if (digest && core->last_prj_save_hash == digest &&
 		core->last_prj_save_path && RZ_STR_EQ(core->last_prj_save_path, file) &&
-		rz_file_exists(file)) {
+		rz_file_exists(file) && rz_file_is_deflated(file) == compress) {
 		if (skipped) {
 			*skipped = true;
 		}
