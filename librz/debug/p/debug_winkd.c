@@ -156,13 +156,13 @@ static int rz_debug_winkd_attach(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 	RzIODesc *desc = dbg->iob.io->desc;
 
 	if (!desc || !desc->plugin || !desc->plugin->name || !desc->data) {
-		return false;
+		return -1;
 	}
 	if (strncmp(desc->plugin->name, "winkd", 6)) {
-		return false;
+		return -1;
 	}
 	if (dbg->arch && strcmp(dbg->arch, "x86")) {
-		return false;
+		return -1;
 	}
 	kdctx = (KdCtx *)desc->data;
 
@@ -170,13 +170,13 @@ static int rz_debug_winkd_attach(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 	int ret = winkd_sync(kdctx);
 	if (ret < 0) {
 		RZ_LOG_ERROR("Could not connect to winkd\n");
-		return false;
+		return -1;
 	} else if (!ret) {
 		RZ_LOG_VERBOSE("Already synced\n");
 		return true;
 	}
 	if (!winkd_read_ver(kdctx)) {
-		return false;
+		return -1;
 	}
 
 	// Load PDB for kernel
@@ -185,7 +185,7 @@ static int rz_debug_winkd_attach(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 	if (!mod->timestamp || !mod->size) {
 		if (!get_module_timestamp(kdctx->kernel_module.addr, &kdctx->kernel_module.timestamp, &kdctx->kernel_module.size)) {
 			RZ_LOG_ERROR("Could not get timestamp for kernel module\n");
-			return false;
+			return -1;
 		}
 	}
 	if (!mod->name) {
@@ -198,7 +198,7 @@ static int rz_debug_winkd_attach(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 		    &exepath, &pdbpath)) {
 		RZ_LOG_ERROR("Failed to download module and pdb\n");
 		rz_list_free(modules);
-		return false;
+		return -1;
 	}
 	dbg->corebind.cfgSetI(dbg->corebind.core, "bin.baddr", mod->addr);
 	// TODO: Convert to API call
@@ -219,6 +219,7 @@ static int rz_debug_winkd_attach(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 		O_(ET_ApcProcess) = rz_read_le16(buf);
 		get_current_process_and_thread(dbg, kdctx->windctx.target_thread.ethread);
 	}
+	winkd_register_target(dbg, &kdctx->windctx);
 
 	// Mapping from the vad is unreliable so just tell core that its ok to put breakpoints everywhere
 	dbg->corebind.cfgSetI(dbg->corebind.core, "dbg.bpinmaps", 0);
@@ -228,6 +229,7 @@ static int rz_debug_winkd_attach(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 static int rz_debug_winkd_detach(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 	eprintf("Detaching...\n");
 	kdctx->syncd = 0;
+	rz_debug_process_remove(dbg, dbg->pid);
 	return true;
 }
 
@@ -267,12 +269,12 @@ static bool rz_debug_winkd_init(RZ_BORROW RZ_NONNULL RzDebug *dbg, void **user) 
 	return true;
 }
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_winkd_pids(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
+static RzList /*<RzDebugProcess *>*/ *rz_debug_winkd_pids(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 	if (!kdctx || !kdctx->desc || !kdctx->syncd) {
 		return NULL;
 	}
 
-	RzList *ret = rz_list_newf((RzListFree)rz_debug_pid_free);
+	RzList *ret = rz_list_newf((RzListFree)rz_debug_process_free);
 	if (!ret) {
 		return NULL;
 	}
@@ -282,22 +284,20 @@ static RzList /*<RzDebugPid *>*/ *rz_debug_winkd_pids(RZ_BORROW RZ_NONNULL RzDeb
 		rz_list_free(ret);
 		return NULL;
 	}
+	kdctx->plist_cache = pids;
 	RzListIter *it;
 	WindProc *p;
 	rz_list_foreach (pids, it, p) {
-		RzDebugPid *newpid = RZ_NEW0(RzDebugPid);
+		RzDebugProcess *newpid = rz_debug_process_new(p->name, p->uniqueid, -1, RZ_DBG_PROC_STOP);
 		if (!newpid) {
 			rz_list_free(ret);
-			rz_list_free(pids);
 			return NULL;
 		}
-		newpid->path = rz_str_dup(p->name);
-		newpid->pid = p->uniqueid;
-		newpid->status = 's';
 		newpid->runnable = true;
-		rz_list_append(ret, newpid);
+		if (!rz_list_append(ret, newpid)) {
+			rz_debug_process_free(newpid);
+		}
 	}
-	kdctx->plist_cache = pids;
 	return ret;
 }
 
@@ -324,12 +324,12 @@ static int rz_debug_winkd_select(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid, int
 	return true;
 }
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_winkd_threads(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
+static RzList /*<RzDebugThread *>*/ *rz_debug_winkd_threads(RZ_BORROW RZ_NONNULL RzDebug *dbg, int pid) {
 	if (!kdctx || !kdctx->desc || !kdctx->syncd) {
 		return NULL;
 	}
 
-	RzList *ret = rz_list_newf(free);
+	RzList *ret = rz_list_newf((RzListFree)rz_debug_thread_free);
 	if (!ret) {
 		return NULL;
 	}
@@ -338,21 +338,19 @@ static RzList /*<RzDebugPid *>*/ *rz_debug_winkd_threads(RZ_BORROW RZ_NONNULL Rz
 		rz_list_free(ret);
 		return NULL;
 	}
+	kdctx->tlist_cache = threads;
 	RzListIter *it;
 	WindThread *t;
 	rz_list_foreach (threads, it, t) {
-		RzDebugPid *newpid = RZ_NEW0(RzDebugPid);
-		if (!newpid) {
+		RzDebugThread *newthread = rz_debug_thread_new(t->uniqueid, pid, winkd_thread_state(t->status), 0);
+		if (!newthread) {
 			rz_list_free(ret);
-			rz_list_free(threads);
 			return NULL;
 		}
-		newpid->pid = t->uniqueid;
-		newpid->status = t->status;
-		newpid->runnable = t->runnable;
-		rz_list_append(ret, newpid);
+		if (!rz_list_append(ret, newthread)) {
+			rz_debug_thread_free(newthread);
+		}
 	}
-	kdctx->tlist_cache = threads;
 	return ret;
 }
 

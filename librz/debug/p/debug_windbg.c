@@ -196,6 +196,7 @@ static RzDebugReasonType windbg_wait(RzDebug *dbg, int pid) {
 		break;
 	}
 	case DEBUG_EVENT_EXIT_PROCESS:
+		rz_debug_process_remove(dbg, dbg->pid);
 		ret = RZ_DEBUG_REASON_EXIT_PID;
 		break;
 	case DEBUG_EVENT_CREATE_PROCESS:
@@ -489,17 +490,38 @@ static RzList *windbg_map_get(RzDebug *dbg) {
 	return map_list;
 }
 
+static void windbg_register_process(RzDebug *dbg, int pid, int tid) {
+	if (pid <= 0 || rz_debug_process_find(dbg, pid)) {
+		return;
+	}
+	RzDebugProcess *proc = rz_debug_process_new(NULL, pid, -1, RZ_DBG_PROC_STOP);
+	if (!proc) {
+		return;
+	}
+	if (!rz_list_append(dbg->processes, proc)) {
+		rz_debug_process_free(proc);
+		return;
+	}
+	RzDebugThread *th = rz_debug_thread_new(tid > 0 ? tid : pid, pid, RZ_DBG_THREAD_STOP, 0);
+	if (th && !rz_debug_thread_add(dbg, proc, th)) {
+		rz_debug_thread_free(th);
+	}
+}
+
 static int windbg_attach(RzDebug *dbg, int pid) {
 	ULONG Id = 0;
 	DbgEngContext *idbg = dbg->plugin_data;
 	rz_return_val_if_fail(idbg && idbg->initialized, -1);
 	if (SUCCEEDED(ITHISCALL(dbgSysObj, GetCurrentProcessSystemId, &Id))) {
 		if (Id == pid && SUCCEEDED(ITHISCALL(dbgSysObj, GetCurrentThreadSystemId, &Id))) {
+			windbg_register_process(dbg, pid, Id);
 			return Id;
 		}
 	}
 	if (SUCCEEDED(ITHISCALL(dbgClient, AttachProcess, idbg->server, pid, DEBUG_ATTACH_DEFAULT))) {
-		return windbg_wait(dbg, pid);
+		int ret = windbg_wait(dbg, pid);
+		windbg_register_process(dbg, pid, dbg->tid);
+		return ret;
 	}
 	return -1;
 }
@@ -507,7 +529,11 @@ static int windbg_attach(RzDebug *dbg, int pid) {
 static int windbg_detach(RzDebug *dbg, int pid) {
 	DbgEngContext *idbg = dbg->plugin_data;
 	rz_return_val_if_fail(idbg && idbg->initialized, 0);
-	return SUCCEEDED(ITHISCALL(dbgClient, DetachProcesses));
+	if (FAILED(ITHISCALL(dbgClient, DetachProcesses))) {
+		return false;
+	}
+	rz_debug_process_remove(dbg, pid > 0 ? pid : dbg->pid);
+	return true;
 }
 
 static bool windbg_kill(RzDebug *dbg, int pid, int tid, int sig) {
@@ -534,7 +560,7 @@ static bool windbg_kill(RzDebug *dbg, int pid, int tid, int sig) {
 	return SUCCEEDED(hr);
 }
 
-static RzList *windbg_threads(RzDebug *dbg, int pid) {
+static RzList /*<RzDebugThread *>*/ *windbg_threads(RzDebug *dbg, int pid) {
 	DbgEngContext *idbg = dbg->plugin_data;
 	rz_return_val_if_fail(idbg && idbg->initialized, NULL);
 	ULONG thread_cnt = 0;
@@ -544,9 +570,9 @@ static RzList *windbg_threads(RzDebug *dbg, int pid) {
 	}
 	PULONG threads_ids = RZ_NEWS(ULONG, thread_cnt);
 	PULONG threads_sysids = RZ_NEWS(ULONG, thread_cnt);
-	RzList *list = rz_list_newf((RzListFree)rz_debug_pid_free);
+	RzList *list = rz_list_newf((RzListFree)rz_debug_thread_free);
 	if (!list || !threads_ids || !threads_sysids) {
-		free(list);
+		rz_list_free(list);
 		free(threads_ids);
 		free(threads_sysids);
 		return NULL;
@@ -557,7 +583,10 @@ static RzList *windbg_threads(RzDebug *dbg, int pid) {
 		ULONG64 pc;
 		ITHISCALL(dbgSysObj, SetCurrentThreadId, threads_ids[i]);
 		ITHISCALL(dbgReg, GetInstructionOffset, &pc);
-		rz_list_append(list, rz_debug_pid_new(NULL, threads_sysids[i], 0, 's', pc));
+		RzDebugThread *th = rz_debug_thread_new(threads_sysids[i], pid, RZ_DBG_THREAD_STOP, pc);
+		if (th && !rz_list_append(list, th)) {
+			rz_debug_thread_free(th);
+		}
 	}
 	windbg_select(dbg, dbg->pid, dbg->tid);
 	free(threads_ids);
@@ -602,10 +631,13 @@ static bool windbg_gcore(RzDebug *dbg, char *p, RzBuffer *dest) {
 	return true;
 }
 
-RzList *windbg_pids(RzDebug *dbg, int pid) {
+RzList /*<RzDebugProcess *>*/ *windbg_pids(RzDebug *dbg, int pid) {
 	DbgEngContext *idbg = dbg->plugin_data;
 	rz_return_val_if_fail(idbg && idbg->initialized, NULL);
-	RzList *list = rz_list_newf((RzListFree)rz_debug_pid_free);
+	RzList *list = rz_list_newf((RzListFree)rz_debug_process_free);
+	if (!list) {
+		return NULL;
+	}
 	ULONG ids[1000];
 	ULONG ids_cnt;
 	if (SUCCEEDED(ITHISCALL(dbgClient, GetRunningProcessSystemIds,
@@ -616,8 +648,10 @@ RzList *windbg_pids(RzDebug *dbg, int pid) {
 			if (SUCCEEDED(ITHISCALL(dbgClient, GetRunningProcessDescription,
 				    idbg->server, ids[i], DEBUG_PROC_DESC_DEFAULT,
 				    path, sizeof(path), NULL, NULL, 0, NULL))) {
-				RzDebugPid *pid = rz_debug_pid_new(path, ids[i], 0, 'r', 0);
-				rz_list_append(list, pid);
+				RzDebugProcess *proc = rz_debug_process_new(path, ids[i], -1, RZ_DBG_PROC_RUN);
+				if (proc && !rz_list_append(list, proc)) {
+					rz_debug_process_free(proc);
+				}
 			}
 		}
 	}

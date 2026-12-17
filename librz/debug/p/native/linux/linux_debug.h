@@ -177,11 +177,11 @@ RzDebugReasonType linux_ptrace_event(RzDebug *dbg, int pid, int status, bool dow
 int linux_attach(RzDebug *dbg, int pid);
 bool linux_attach_new_process(RzDebug *dbg, int pid);
 RzDebugInfo *linux_info(RzDebug *dbg, const char *arg);
-RzList /*<RzDebugPid *>*/ *linux_pid_list(int pid, RzList /*<RzDebugPid *>*/ *list);
-RzList /*<RzDebugPid *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<RzDebugPid *>*/ *list);
+RzList /*<RzDebugProcess *>*/ *linux_pid_list(int pid, RzList /*<RzDebugPid *>*/ *list);
+RzList /*<RzDebugThread *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<RzDebugPid *>*/ *list);
 bool linux_select(RzDebug *dbg, int pid, int tid);
 RZ_API ut64 get_linux_tls_val(RZ_NONNULL RzDebug *dbg, int tid);
-RzDebugPid *fill_pid_info(const char *info, const char *path, int tid);
+RzDebugProcess *fill_pid_info(const char *info, const char *path, int tid);
 int linux_reg_read(RzDebug *dbg, int type, ut8 *buf, int size);
 int linux_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size);
 RzList /*<RzDebugDesc *>*/ *linux_desc_list(int pid);
@@ -194,5 +194,6 @@ RzDebugMap *linux_map_alloc(RzDebug *dbg, ut64 addr, int size, bool thp);
 int linux_map_dealloc(RzDebug *dbg, ut64 addr, int size);
 RzList /*<RzDebugMap *>*/ *linux_map_get(RzDebug *dbg);
 int linux_map_protect(RzDebug *dbg, ut64 addr, int size, int perms);
+int linux_detach(RzDebug *dbg, int pid);
 
 #endif

@@ -44,7 +44,7 @@ static int rz_debug_native_attach(RzDebug *dbg, int pid) {
 }
 
 static int rz_debug_native_detach(RzDebug *dbg, int pid) {
-	return rz_debug_ptrace(dbg, PTRACE_DETACH, pid, NULL, (rz_ptrace_data_t)(size_t)0);
+	return linux_detach(dbg, pid);
 }
 
 static int rz_debug_native_select(RzDebug *dbg, int pid, int tid) {
@@ -77,13 +77,14 @@ static int rz_debug_native_continue(RzDebug *dbg, int pid, int tid, int sig) {
 		rz_interrupt_break_push(dbg->intr, (RzInterruptBreakCallback)interrupt_process, dbg);
 	}
 
-	if (dbg->continue_all_threads && dbg->n_threads && dbg->threads) {
-		RzDebugPid *th;
+	RzDebugProcess *proc = rz_debug_process_find(dbg, pid);
+	if (dbg->continue_all_threads && proc && !rz_list_empty(proc->threads)) {
+		RzDebugThread *th;
 		RzListIter *it;
-		rz_list_foreach (dbg->threads, it, th) {
-			ret = rz_debug_ptrace(dbg, PTRACE_CONT, th->pid, 0, 0);
+		rz_list_foreach (proc->threads, it, th) {
+			ret = rz_debug_ptrace(dbg, PTRACE_CONT, th->tid, 0, 0);
 			if (ret) {
-				RZ_LOG_ERROR("(%d) is running or dead.\n", th->pid);
+				RZ_LOG_ERROR("(%d) is running or dead.\n", th->tid);
 			}
 		}
 	} else {
@@ -115,16 +116,16 @@ static RzDebugReasonType rz_debug_native_wait(RzDebug *dbg, int pid) {
 #undef MAXPID
 #define MAXPID 99999
 
-static RzList /*<RzDebugPid *>*/ *rz_debug_native_pids(RzDebug *dbg, int pid) {
-	RzList *list = rz_list_new();
+static RzList /*<RzDebugProcess *>*/ *rz_debug_native_pids(RzDebug *dbg, int pid) {
+	RzList *list = rz_list_newf((RzListFree)rz_debug_process_free);
 	if (!list) {
 		return NULL;
 	}
 	return linux_pid_list(pid, list);
 }
 
-RZ_API RZ_OWN RzList /*<RzDebugPid *>*/ *rz_debug_native_threads(RzDebug *dbg, int pid) {
-	RzList *list = rz_list_new();
+RZ_API RZ_OWN RzList /*<RzDebugThread *>*/ *rz_debug_native_threads(RzDebug *dbg, int pid) {
+	RzList *list = rz_list_newf((RzListFree)rz_debug_thread_free);
 	if (!list) {
 		RZ_LOG_ERROR("Cannot create list\n");
 		return NULL;
@@ -217,21 +218,16 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_native_modules_get(RzDebug *dbg) {
 }
 
 static bool rz_debug_native_kill(RzDebug *dbg, int pid, int tid, int sig) {
-	bool ret = false;
 	if (pid == 0) {
 		pid = dbg->pid;
 	}
-	if (sig == SIGKILL && dbg->threads) {
-		rz_list_free(dbg->threads);
-		dbg->threads = NULL;
+	if (rz_sys_kill(pid, sig) == -1) {
+		return false;
 	}
-	if ((rz_sys_kill(pid, sig) != -1)) {
-		ret = true;
+	if (sig == SIGKILL) {
+		rz_debug_process_remove(dbg, pid);
 	}
-	if (errno == 1) {
-		ret = -true; // EPERM
-	}
-	return ret;
+	return true;
 }
 
 static void sync_drx_regs(RzDebug *dbg, drxt *regs, size_t num_regs) {
