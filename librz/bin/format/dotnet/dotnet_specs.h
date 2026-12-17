@@ -183,6 +183,8 @@
 // ECMA-335 II.23.2 Signature calling conventions
 #define DOTNET_SIG_CALL_CONV_MASK 0x0fu
 #define DOTNET_SIG_FIELD          0x06u
+#define DOTNET_SIG_LOCAL          0x07u
+#define DOTNET_SIG_PROPERTY       0x08u
 #define DOTNET_SIG_GENERIC        0x10u
 #define DOTNET_SIG_HASTHIS        0x20u
 #define DOTNET_SIG_EXPLICITTHIS   0x40u

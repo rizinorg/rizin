@@ -504,12 +504,124 @@ static bool test_dotnet_cil_enrichment_and_imports(void) {
 	mu_end;
 }
 
+static bool test_dotnet_custom_attrs_external_calls_and_obf_fallback(void) {
+#define DOTNET20_MAIN_PADDR    0x250u
+#define DOTNET20_MAIN_VADDR    0x00402050u
+#define DOTNET_FAT_HEADER_SIZE 12u
+	// 1. ch22.exe: CustomAttributes (with UTF-8 string args) + ExternalCalls emitted in bin_structure
+	size_t sz = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/pe/ch22.exe", &sz);
+	mu_assert_notnull(data, "slurp ch22.exe");
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_pe_bytes(bin, data, sz, "bins/pe/ch22.exe");
+	mu_assert_notnull(bf, "open ch22.exe");
+	RzStructuredData *sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "ch22 bin_structure");
+	char *yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(yaml, "ch22 yaml");
+	mu_assert_notnull(strstr(yaml, "CustomAttributes:"), "ch22 emits CustomAttributes");
+	mu_assert_notnull(strstr(yaml, "Name: \"System.Runtime.InteropServices.GuidAttribute\"\n        Value: \"17f66dfd-e74b-46a4-8d31-f97fd5814fe6\""),
+		"ch22 decodes GuidAttribute string");
+	mu_assert_notnull(strstr(yaml, "Name: \"System.Reflection.AssemblyProductAttribute\"\n        Value: \"CrackMe\""),
+		"ch22 decodes AssemblyProductAttribute string");
+	mu_assert_notnull(strstr(yaml, "Name: \"System.Reflection.AssemblyCopyrightAttribute\"\n        Value: \"Copyright \xc2\xa9  2014\""),
+		"ch22 decodes UTF-8 AssemblyCopyrightAttribute string");
+	mu_assert_notnull(strstr(yaml, "Name: \"System.Runtime.Versioning.TargetFrameworkAttribute\"\n        Value: \".NETFramework,Version=v4.5\""),
+		"ch22 decodes TargetFrameworkAttribute string");
+	mu_assert_null(strstr(yaml, "Name: \"System.Runtime.CompilerServices.RuntimeCompatibilityAttribute\""),
+		"ch22 skips non-string RuntimeCompatibilityAttribute");
+	mu_assert_notnull(strstr(yaml, "ExternalCalls:"), "ch22 emits ExternalCalls");
+	mu_assert_notnull(strstr(yaml, "Microsoft.VisualBasic.CompilerServices.Operators::CompareString"),
+		"ch22 ExternalCalls contains CompareString");
+	free(yaml);
+	rz_structured_data_free(sd);
+	rz_bin_free(bin);
+	free(data);
+
+	// 2. AStyleWhore.exe: CustomAttributes decoded and MemberRef fields excluded from ExternalCalls
+	data = (ut8 *)rz_file_slurp("bins/cil/AStyleWhore.exe", &sz);
+	mu_assert_notnull(data, "slurp AStyleWhore.exe");
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "bins/cil/AStyleWhore.exe");
+	mu_assert_notnull(bf, "open AStyleWhore.exe");
+	sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "AStyleWhore bin_structure");
+	yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(yaml, "AStyleWhore yaml");
+	mu_assert_notnull(strstr(yaml, "Name: \"System.Reflection.AssemblyTitleAttribute\"\n        Value: \"AStyleWhore\""),
+		"AStyleWhore decodes AssemblyTitleAttribute string");
+	mu_assert_notnull(strstr(yaml, "ExternalCalls:"), "AStyleWhore emits ExternalCalls");
+	mu_assert_notnull(strstr(yaml, "\"System.IDisposable::Dispose\""), "AStyleWhore ExternalCalls contains IDisposable::Dispose");
+	mu_assert_null(strstr(yaml, "System.String::Empty"), "MemberRef field System.String::Empty excluded from ExternalCalls");
+	mu_assert_null(strstr(yaml, "System.IntPtr::Zero"), "MemberRef field System.IntPtr::Zero excluded from ExternalCalls");
+	free(yaml);
+	rz_structured_data_free(sd);
+	rz_bin_free(bin);
+	free(data);
+
+	// 3. Mutated dotnet20.exe: overwrite Main method header (paddr 0x250) with OOB Fat code_size (0xe2e8cd33)
+	//    Verify header bounds check rejects OOB size, fallback preserves Main, and non-string attrs emit no garbage.
+	data = (ut8 *)rz_file_slurp("bins/pe/dotnet20.exe", &sz);
+	mu_assert_notnull(data, "slurp dotnet20.exe");
+	// In dotnet20.exe, HelloWorld::Main RVA = 0x2050 -> paddr = 0x250 (1-byte tiny header -> code at 0x251 / vaddr 0x402051)
+	mu_assert_true(sz > DOTNET20_MAIN_PADDR + DOTNET_FAT_HEADER_SIZE, "dotnet20.exe size");
+	const ut8 bogus_fat[DOTNET_FAT_HEADER_SIZE] = {
+		0x03,
+		0x30, // Fat header (fmt=3, size=3 dwords = 12 bytes)
+		0x08,
+		0x00, // max_stack
+		0x33,
+		0xcd,
+		0xe8,
+		0xe2, // bogus 3.8 GB code_size
+		0x00,
+		0x00,
+		0x00,
+		0x00, // local_var_sig_tok
+	};
+	memcpy(data + DOTNET20_MAIN_PADDR, bogus_fat, sizeof(bogus_fat));
+	bin = rz_bin_new();
+	bf = open_pe_bytes(bin, data, sz, "mutated_fat_oob.exe");
+	mu_assert_notnull(bf, "open mutated_fat_oob.exe");
+
+	// Entrypoint survives at raw RVA 0x402050 even when Fat header code_size is bogus (0xe2e8cd33)
+	const RzBinAddr *ep = rz_bin_object_get_special_symbol(bf->o, RZ_BIN_SPECIAL_SYMBOL_MAIN);
+	mu_assert_notnull(ep, "managed entrypoint survives encrypted/bogus Fat header");
+	mu_assert_eq(ep->vaddr, DOTNET20_MAIN_VADDR, "fallback entrypoint uses raw method RVA");
+
+	const RzPVector *syms = rz_bin_object_get_symbols(bf->o);
+	mu_assert_notnull(syms, "symbols");
+	void **it;
+	rz_pvector_foreach (syms, it) {
+		const RzBinSymbol *sym = (const RzBinSymbol *)*it;
+		mu_assert_true(sym->size <= sz, "no symbol size exceeds file size");
+	}
+
+	// Non-string CustomAttributes (CompilationRelaxationsAttribute, RuntimeCompatibilityAttribute) are not misparsed
+	sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "dotnet20 bin_structure");
+	yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(yaml, "dotnet20 yaml");
+	mu_assert_null(strstr(yaml, "CustomAttributes:"), "dotnet20 non-string CustomAttributes are not emitted as strings");
+	mu_assert_notnull(strstr(yaml, "System.Console::WriteLine"), "dotnet20 ExternalCalls contains Console::WriteLine");
+	free(yaml);
+	rz_structured_data_free(sd);
+	rz_bin_free(bin);
+	free(data);
+
+#undef DOTNET20_MAIN_PADDR
+#undef DOTNET20_MAIN_VADDR
+#undef DOTNET_FAT_HEADER_SIZE
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_dotnet_valid_binaries);
 	mu_run_test(test_dotnet_non_clr_pe);
 	mu_run_test(test_dotnet_uncompressed_and_extradata);
 	mu_run_test(test_dotnet_malformed_mutations);
 	mu_run_test(test_dotnet_cil_enrichment_and_imports);
+	mu_run_test(test_dotnet_custom_attrs_external_calls_and_obf_fallback);
 	return tests_passed != tests_run;
 }
 
