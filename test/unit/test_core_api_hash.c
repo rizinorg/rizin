@@ -716,8 +716,38 @@ static bool test_api_hash_winapi_export_sdb(void) {
 		"expected custommod.dll!MyCustomApi from ExportName=1 SDB");
 	rz_pvector_free(matches);
 
+	/* Auto-loading *.txt wordlists from api_hash_dir alongside *.sdb */
+	char *txt_path = rz_file_path_join(tmp_dir, "extra.txt");
+	mu_assert_notnull(txt_path, "rz_file_path_join txt failed");
+	const char *extra_wl = "# auto-loaded wordlist\nextradll.dll!MyCustomApi\n";
+	mu_assert_true(rz_file_dump(txt_path, (const ut8 *)extra_wl, (int)strlen(extra_wl), false),
+		"rz_file_dump extra.txt failed");
+
+	matches = rz_core_api_hash_lookup(core, HASH_ROR13_MYCUSTOMAPI, &custom_opts);
+	mu_assert_notnull(matches, "api_hash_dir txt auto-load lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "custommod.dll", "MyCustomApi"),
+		"expected custommod.dll!MyCustomApi from ExportName=1 SDB");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "extradll.dll", "MyCustomApi"),
+		"expected extradll.dll!MyCustomApi from auto-loaded *.txt wordlist");
+	rz_pvector_free(matches);
+
+	/* analysis.apihash.wordlist config var honored when options.wordlist_path is NULL */
+	rz_config_set_string(core->config, "analysis.apihash.wordlist", txt_path);
+	RzCoreApiHashOptions cfg_opts = {
+		.algo = "ror13",
+		.dll_dir = "/nonexistent/rizin/dll/sdb/dir",
+	};
+	matches = rz_core_api_hash_lookup(core, HASH_ROR13_MYCUSTOMAPI, &cfg_opts);
+	mu_assert_notnull(matches, "analysis.apihash.wordlist lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "extradll.dll", "MyCustomApi"),
+		"expected extradll.dll!MyCustomApi from analysis.apihash.wordlist");
+	rz_pvector_free(matches);
+	rz_config_set_string(core->config, "analysis.apihash.wordlist", "");
+
+	rz_file_rm(txt_path);
 	rz_file_rm(sdb_path);
 	rz_file_rm(tmp_dir);
+	free(txt_path);
 	free(sdb_path);
 	free(tmp_dir);
 
