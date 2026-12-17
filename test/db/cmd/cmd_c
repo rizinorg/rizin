@@ -204,6 +204,40 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Compare instructions of different sizes with ccd and cud
+FILE=malloc://32
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+b 4
+wx 31c09090
+wx 90eb0090 @ 0x10
+e hex.cols=48
+ccd @ 0x10~[0]
+cud 0x10
+ccd bad_address
+_s
+cud 0x1f
+_s
+EOF
+EXPECT=<<EOF
+0x00000010
+0x00000011
+0x00000013
+-0x00000000  xor eax, eax
++0x00000010  nop
+-0x00000002  nop
++0x00000011  jmp 0x13
+ 0x00000003  nop
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid comparison address 'bad_address'.
+ERROR: Cannot read 4 bytes at 0x1f.
+EOF
+RUN
+
 NAME=cmd_ccd
 FILE=bins/elf/ls
 CMDS=<<EOF
@@ -241,10 +275,10 @@ EXPECT=<<EOF
  0x00005b51  sar rsi, 0x03                    ! 0x00005b10  lea rdi, qword [rip+0x1c751]
  0x00005b55  mov rax, rsi                     ! 0x00005b17  lea rax, qword [rip+0x1c74a]
  0x00005b58  shr rax, 0x3f                    ! 0x00005b1e  cmp rax, rdi
- 0x00005b5c  add rsi, rax                     ! 0x00005b21  jz 0x5b20
+ 0x00005b5c  add rsi, rax                     ! 0x00005b21  jz 0x5b38
  0x00005b5f  sar rsi, 0x01                    ! 0x00005b23  mov rax, qword [rip+0x1c196]
  0x00005b62  jz 0x5b78                        ! 0x00005b2a  test rax, rax
- 0x00005b64  mov rax, qword [rip+0x1c43d]     ! 0x00005b2d  jz 0x5b1c
+ 0x00005b64  mov rax, qword [rip+0x1c43d]     ! 0x00005b2d  jz 0x5b38
  0x00005b6b  test rax, rax                    ! 0x00005b2f  jmp rax
  0x00005b6e  jz 0x5b78                        ! 0x00005b31  nop dword [rax], eax
  0x00005b70  jmp rax                          ! 0x00005b38  ret
@@ -257,17 +291,17 @@ EXPECT=<<EOF
  0x00005b8d  push rbp                         ! 0x00005b58  shr rax, 0x3f
  0x00005b8e  cmp qword [rip+0x1c432], 0x00    ! 0x00005b5c  add rsi, rax
  0x00005b96  mov rbp, rsp                     ! 0x00005b5f  sar rsi, 0x01
- 0x00005b99  jz 0x5ba8                        ! 0x00005b62  jz 0x5b5c
+ 0x00005b99  jz 0x5ba8                        ! 0x00005b62  jz 0x5b78
  0x00005b9b  mov rdi, qword [rip+0x1c466]     ! 0x00005b64  mov rax, qword [rip+0x1c43d]
  0x00005ba2  call qword [rip+0x1c420]         ! 0x00005b6b  test rax, rax
- 0x00005ba8  call 0x5b10                      ! 0x00005b6e  jz 0x5b5f
+ 0x00005ba8  call 0x5b10                      ! 0x00005b6e  jz 0x5b78
  0x00005bad  mov byte [rip+0x1c714], 0x01     ! 0x00005b70  jmp rax
  0x00005bb4  pop rbp                          ! 0x00005b72  nop word [rax+rax*1], ax
  0x00005bb5  ret                              = 0x00005b78  ret
  0x00005bb6  nop word [rax+rax*1], ax         ! 0x00005b79  nop dword [rax], eax
  0x00005bc0  ret                              ! 0x00005b80  endbr64
  0x00005bc1  nop word [rax+rax*1], ax         ! 0x00005b84  cmp byte [rip+0x1c73d], 0x00
- 0x00005bcc  nop dword [rax], eax             ! 0x00005b8b  jnz 0x5bae
+ 0x00005bcc  nop dword [rax], eax             ! 0x00005b8b  jnz 0x5bc0
 EOF
 RUN
 
@@ -1192,13 +1226,13 @@ EXPECT=<<EOF
 -0x00005b58  shr rax, 0x3f
 +0x00005b1e  cmp rax, rdi
 -0x00005b5c  add rsi, rax
-+0x00005b21  jz 0x5b20
++0x00005b21  jz 0x5b38
 -0x00005b5f  sar rsi, 0x01
 +0x00005b23  mov rax, qword [rip+0x1c196]
 -0x00005b62  jz 0x5b78
 +0x00005b2a  test rax, rax
 -0x00005b64  mov rax, qword [rip+0x1c43d]
-+0x00005b2d  jz 0x5b1c
++0x00005b2d  jz 0x5b38
 -0x00005b6b  test rax, rax
 +0x00005b2f  jmp rax
 -0x00005b6e  jz 0x5b78
@@ -1224,13 +1258,13 @@ EXPECT=<<EOF
 -0x00005b96  mov rbp, rsp
 +0x00005b5f  sar rsi, 0x01
 -0x00005b99  jz 0x5ba8
-+0x00005b62  jz 0x5b5c
++0x00005b62  jz 0x5b78
 -0x00005b9b  mov rdi, qword [rip+0x1c466]
 +0x00005b64  mov rax, qword [rip+0x1c43d]
 -0x00005ba2  call qword [rip+0x1c420]
 +0x00005b6b  test rax, rax
 -0x00005ba8  call 0x5b10
-+0x00005b6e  jz 0x5b5f
++0x00005b6e  jz 0x5b78
 -0x00005bad  mov byte [rip+0x1c714], 0x01
 +0x00005b70  jmp rax
 -0x00005bb4  pop rbp
@@ -1243,7 +1277,7 @@ EXPECT=<<EOF
 -0x00005bc1  nop word [rax+rax*1], ax
 +0x00005b84  cmp byte [rip+0x1c73d], 0x00
 -0x00005bcc  nop dword [rax], eax
-+0x00005b8b  jnz 0x5bae
++0x00005b8b  jnz 0x5bc0
 EOF
 RUN
 

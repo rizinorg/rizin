@@ -6,6 +6,32 @@
 #include <rz_list.h>
 #include <limits.h>
 
+/** \brief Keep a short read from turning I/O fill bytes into instructions. */
+static RZ_OWN ut8 *cmp_disasm_read(RzIO *io, ut64 addr, ut32 len) {
+	// The invalid-instruction formatter can read a word at the end of a block.
+	ut8 *buf = calloc((size_t)len + sizeof(ut32), 1);
+	if (!buf) {
+		return NULL;
+	}
+	if (rz_io_nread_at(io, addr, buf, len) != (int)len) {
+		RZ_LOG_ERROR("Cannot read %" PFMT32u " bytes at 0x%" PFMT64x ".\n", len, addr);
+		free(buf);
+		return NULL;
+	}
+	return buf;
+}
+
+/** \brief Decode at the instruction's own PC, even when the other block advanced further. */
+static RZ_OWN ut8 *cmp_disasm_at(RzAsm *rasm, ut64 addr, const ut8 *buf, int len, ut32 *size) {
+	RzAsmOp op = { 0 };
+	rz_asm_set_pc(rasm, addr);
+	rz_asm_disassemble(rasm, &op, buf, len);
+	*size = RZ_MAX(op.size, 1);
+	ut8 *text = (ut8 *)rz_strbuf_drain_nofree(&op.buf_asm);
+	rz_asm_op_fini(&op);
+	return text;
+}
+
 /**
  * \brief Compare memory at \p addr1 with the memory at \p addr2
  *
@@ -158,73 +184,58 @@ RZ_API int rz_core_cmp_print(RzCore *core, RZ_NONNULL const RzCompareData *cmp, 
 }
 
 /**
- * \brief Compare the instructions at \p addr1 and \p addr2
+ * \brief Compare instructions in order until either block ends.
  *
  * \param core Current RzCore instance
- * \param addr1 address to read instructions from
- * \param addr2 address to read instructions from
- * \param len number of bytes to read instructions from
- * \return RzList<RzCompareData>* List of comparison data
+ * \param addr1 Start of the first block
+ * \param addr2 Start of the second block
+ * \param len Number of bytes to read from each block
+ * \return Instruction pairs, an empty list for zero bytes, or NULL on failure.
  */
 RZ_API RZ_OWN RzList /*<RzCompareData *>*/ *rz_core_cmp_disasm(RzCore *core, ut64 addr1, ut64 addr2, ut32 len) {
 	rz_return_val_if_fail(core, NULL);
-
-	RzList *cmp_list = rz_list_new();
-	if (!cmp_list) {
-		goto error_goto;
+	if (len > INT_MAX || (len && RZ_MAX(addr1, addr2) > UT64_MAX - (len - 1))) {
+		RZ_LOG_ERROR("Invalid disassembly comparison range.\n");
+		return NULL;
 	}
-	cmp_list->free = (RzListFree)&rz_core_cmp_free;
-	RzAsmOp op = { 0 }, op2 = { 0 };
-	int i, j;
-	ut8 *buf = calloc(len + 32, 1);
-	if (!buf) {
-		goto error_goto;
+	RzList /*<RzCompareData *>*/ *pairs = rz_list_newf((RzListFree)rz_core_cmp_free);
+	if (!pairs || !len) {
+		return pairs;
 	}
-	rz_io_nread_at(core->io, addr2, buf, len + 32);
-	RzCompareData *comp;
-
-	for (i = j = 0; i < len && j < len;) {
-		comp = RZ_NEW0(RzCompareData);
-		if (!comp) {
-			continue;
-		}
-
-		// dis A
-		rz_asm_set_pc(core->rasm, addr1 + i);
-		(void)rz_asm_disassemble(core->rasm, &op,
-			core->block + i, len - i);
-
-		// dis B
-		rz_asm_set_pc(core->rasm, addr2 + i);
-		(void)rz_asm_disassemble(core->rasm, &op2,
-			buf + j, len - j);
-
-		comp->len = UT32_MAX;
-		comp->data1 = (ut8 *)rz_str_dup(rz_strbuf_get(&op.buf_asm));
-		comp->addr1 = addr1 + i;
-		comp->data2 = (ut8 *)rz_str_dup(rz_strbuf_get(&op2.buf_asm));
-		comp->addr2 = addr2 + j;
-		comp->same = !strcmp((char *)comp->data1, (char *)comp->data2); // we can assume that instructions can be represented as plain chars
-		rz_list_append(cmp_list, comp);
-
-		if (op.size < 1) {
-			op.size = 1;
-		}
-		i += op.size;
-		if (op2.size < 1) {
-			op2.size = 1;
-		}
-		j += op2.size;
-		rz_asm_op_fini(&op);
-		rz_asm_op_fini(&op2);
+	ut64 pc = rz_asm_get_pc(core->rasm);
+	ut8 *left = cmp_disasm_read(core->io, addr1, len);
+	ut8 *right = left ? cmp_disasm_read(core->io, addr2, len) : NULL;
+	if (!right) {
+		goto fail;
 	}
-
-	free(buf);
-	return cmp_list;
-
-error_goto:
-	rz_list_free(cmp_list);
-	return NULL;
+	for (ut32 i = 0, j = 0; i < len && j < len;) {
+		RzCompareData *pair = RZ_NEW0(RzCompareData);
+		if (!pair) {
+			goto fail;
+		}
+		ut32 size1, size2;
+		pair->len = UT32_MAX;
+		pair->addr1 = addr1 + i;
+		pair->addr2 = addr2 + j;
+		pair->data1 = cmp_disasm_at(core->rasm, pair->addr1, left + i, len - i, &size1);
+		pair->data2 = cmp_disasm_at(core->rasm, pair->addr2, right + j, len - j, &size2);
+		if (!pair->data1 || !pair->data2 || !rz_list_append(pairs, pair)) {
+			rz_core_cmp_free(pair);
+			goto fail;
+		}
+		pair->same = !strcmp((const char *)pair->data1, (const char *)pair->data2);
+		i += size1;
+		j += size2;
+	}
+	goto cleanup;
+fail:
+	rz_list_free(pairs);
+	pairs = NULL;
+cleanup:
+	rz_asm_set_pc(core->rasm, pc);
+	free(left);
+	free(right);
+	return pairs;
 }
 
 /**
@@ -248,13 +259,12 @@ RZ_API void rz_core_cmp_free(RzCompareData *cmp) {
  * \param core Current RzCore instance
  * \param compare list of RzCompareData of instructions
  * \param unified print in unified form
- * \return bool true if successfull
+ * \return True on success.
  */
 RZ_API bool rz_core_cmp_disasm_print(RzCore *core, const RzList /*<RzCompareData *>*/ *compare, bool unified) {
 	rz_return_val_if_fail(core && compare, false);
-	char colpad[80];
 	int hascolor = rz_config_get_i(core->config, "scr.color");
-	int cols = rz_config_get_i(core->config, "hex.cols") * 2;
+	int cols = core->print->cols * 2;
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
 	RzListIter *it;
 	RzCompareData *cmp;
@@ -282,15 +292,11 @@ RZ_API bool rz_core_cmp_disasm_print(RzCore *core, const RzList /*<RzCompareData
 		}
 	} else {
 		rz_list_foreach (compare, it, cmp) {
-			memset(colpad, ' ', sizeof(colpad));
-			int pos = strlen((char *)cmp->data1);
-			pos = (pos > cols) ? 0 : cols - pos;
-			colpad[pos] = 0;
 			if (hascolor) {
 				rz_cons_print(core->cons, cmp->same ? pal->graph_true : pal->graph_false);
 			}
-			rz_cons_printf(core->cons, " 0x%08" PFMT64x "  %s %s",
-				cmp->addr1, cmp->data1, colpad);
+			rz_cons_printf(core->cons, " 0x%08" PFMT64x "  %-*s ",
+				cmp->addr1, cols, cmp->data1);
 			rz_cons_printf(core->cons, "%c 0x%08" PFMT64x "  %s\n",
 				cmp->same ? '=' : '!', cmp->addr2, cmp->data2);
 			if (hascolor) {
