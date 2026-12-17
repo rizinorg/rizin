@@ -544,11 +544,11 @@ static void *search_cancel_th(void *user) {
 
 	while (true) {
 		rz_sys_usleep(RZ_SEARCH_CANCEL_CHECK_INTERVAL_USEC);
-		if (!rz_atomic_bool_get(ctx->loop)) {
+		if (!rz_atomic_bool_load(ctx->loop, RZ_ATOMIC_RELAXED)) {
 			break;
 		}
 		if (ctx->opt->max_hits && rz_th_queue_size(ctx->hits) >= ctx->opt->max_hits) {
-			rz_atomic_bool_set(ctx->loop, false);
+			rz_atomic_bool_store(ctx->loop, false, RZ_ATOMIC_RELAXED);
 			break;
 		}
 
@@ -557,7 +557,7 @@ static void *search_cancel_th(void *user) {
 			eprintf("Searching... hits: %" PFMTSZu "\r", rz_th_queue_size(ctx->hits));
 		}
 		if (opt->intr && rz_interrupt_is_breaked(opt->intr)) {
-			rz_atomic_bool_set(ctx->loop, false);
+			rz_atomic_bool_store(ctx->loop, false, RZ_ATOMIC_RELAXED);
 			break;
 		}
 	}
@@ -570,7 +570,7 @@ static bool search_iterator_io_map_cb(void *element, void *user) {
 	search_ctx_t *ctx = (search_ctx_t *)user;
 	RzInterval *window = (RzInterval *)element;
 	if (!window) {
-		return rz_atomic_bool_get(ctx->loop);
+		return rz_atomic_bool_load(ctx->loop, RZ_ATOMIC_RELAXED);
 	}
 	if (!ctx->opt) {
 		RZ_LOG_ERROR("No search options given.\n");
@@ -620,11 +620,11 @@ static bool search_iterator_io_map_cb(void *element, void *user) {
 	}
 
 	rz_buf_free(buffer);
-	return rz_atomic_bool_get(ctx->loop);
+	return rz_atomic_bool_load(ctx->loop, RZ_ATOMIC_RELAXED);
 
 failure:
 	rz_buf_free(buffer);
-	rz_atomic_bool_set(ctx->loop, false);
+	rz_atomic_bool_store(ctx->loop, false, RZ_ATOMIC_RELAXED);
 	return false;
 }
 
@@ -755,7 +755,7 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_search_on_io(
 
 	if (cancel_th) {
 		// stop & free cancel thread.
-		rz_atomic_bool_set(ctx.loop, false);
+		rz_atomic_bool_store(ctx.loop, false, RZ_ATOMIC_RELAXED);
 		rz_th_queue_close_when_empty(intervals);
 		rz_th_wait(cancel_th);
 		rz_th_free(cancel_th);
@@ -875,7 +875,7 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_search_on_buffer(
 
 	if (cancel_th) {
 		// stop & free cancel thread.
-		rz_atomic_bool_set(ctx.loop, false);
+		rz_atomic_bool_store(ctx.loop, false, RZ_ATOMIC_RELAXED);
 		rz_th_queue_close_when_empty(intervals);
 		rz_th_wait(cancel_th);
 		rz_th_free(cancel_th);

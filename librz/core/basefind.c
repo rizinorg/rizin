@@ -55,7 +55,7 @@ static void basefind_stop_all_search_threads(RzThreadPool *pool) {
 			continue;
 		}
 		BaseFindThreadData *bftd = rz_th_get_user(th);
-		rz_atomic_bool_set(bftd->loop, false);
+		rz_atomic_bool_store(bftd->loop, false, RZ_ATOMIC_RELAXED);
 	}
 }
 
@@ -189,7 +189,7 @@ static HtUU *basefind_create_pointer_map(RzCore *core, ut32 pointer_size) {
 }
 
 static bool basefind_pointer_map_iter(BaseFindData *bfd, const ut64 address, const ut64 hits) {
-	if (!rz_atomic_bool_get(bfd->loop)) {
+	if (!rz_atomic_bool_load(bfd->loop, RZ_ATOMIC_RELAXED)) {
 		return false;
 	}
 	if (address < bfd->start || address >= bfd->end) {
@@ -225,7 +225,7 @@ static void *basefind_thread_runner(BaseFindThreadData *bftd) {
 	bfd.array = bftd->array;
 	bfd.loop = loop;
 	for (base = bftd->base_start; base < bftd->base_end; base += bftd->alignment) {
-		if (!rz_atomic_bool_get(loop)) {
+		if (!rz_atomic_bool_load(loop, RZ_ATOMIC_RELAXED)) {
 			break;
 		}
 		bftd->current = base;
@@ -300,7 +300,7 @@ static void *basefind_thread_ui(BaseFindUIInfo *ui_info) {
 			}
 		}
 		rz_sys_usleep(100000);
-	} while (rz_atomic_bool_get(loop));
+	} while (rz_atomic_bool_load(loop, RZ_ATOMIC_RELAXED));
 end:
 	return NULL;
 }
@@ -459,7 +459,7 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 	rz_th_pool_wait(pool);
 
 	if (options->callback) {
-		rz_atomic_bool_set(ui_info.loop, false);
+		rz_atomic_bool_store(ui_info.loop, false, RZ_ATOMIC_RELAXED);
 		rz_th_wait(user_thread);
 		rz_th_free(user_thread);
 		rz_atomic_bool_free(ui_info.loop);

@@ -3,6 +3,7 @@
 
 #include <rz_util/rz_interrupt.h>
 #include <rz_util/rz_alloc.h>
+#include <rz_util/rz_atomic.h>
 #include <rz_util/rz_sys.h>
 #include <rz_util/rz_time.h>
 #include <rz_util/rz_assert.h>
@@ -21,23 +22,9 @@ typedef struct rz_interrupt_frame_t {
 #include <signal.h>
 #endif
 
-// <stdatomic.h> is only supported in GCC >= 4.9
-// https://gcc.gnu.org/gcc-4.9/changes.html#c
 #if __UNIX__ || __WINDOWS__
-#if defined(_MSC_VER)
-typedef volatile LONG atomic_int;
-#define atomic_fetch_add(p, v) InterlockedExchangeAdd((volatile LONG *)(p), (LONG)(v))
-#define atomic_fetch_sub(p, v) InterlockedExchangeAdd((volatile LONG *)(p), -(LONG)(v))
-#elif defined(__GNUC__) && (__GNUC__ < 4 || (__GNUC__ == 4 && __GNUC_MINOR__ < 9)) && !defined(__clang__)
-typedef volatile int atomic_int;
-#define atomic_fetch_add(p, v) __sync_fetch_and_add(p, v)
-#define atomic_fetch_sub(p, v) __sync_fetch_and_sub(p, v)
-#else
-#include <stdatomic.h>
-#endif
-
 static volatile sig_atomic_t g_sigint_flag = 0; ///< Process-wide SIGINT / Ctrl+C arrival flag
-static atomic_int g_hook_count = 0; ///< Active reference counter for hooked signal handlers
+static RzAtomicUt32 g_hook_count = RZ_ATOMIC_UT32_INIT(0); ///< Active reference counter for hooked signal handlers
 
 #if __WINDOWS__
 /**
@@ -52,14 +39,14 @@ static BOOL WINAPI rz_interrupt_w32_control(DWORD dwCtrlType) {
 }
 
 static void rz_interrupt_hook(void) {
-	if (atomic_fetch_add(&g_hook_count, 1) == 0) {
+	if (rz_atomic_ut32_fetch_add(&g_hook_count, 1, RZ_ATOMIC_SEQ_CST) == 0) {
 		g_sigint_flag = 0;
 		SetConsoleCtrlHandler((PHANDLER_ROUTINE)rz_interrupt_w32_control, TRUE);
 	}
 }
 
 static void rz_interrupt_unhook(void) {
-	if (atomic_fetch_sub(&g_hook_count, 1) == 1) {
+	if (rz_atomic_ut32_fetch_sub(&g_hook_count, 1, RZ_ATOMIC_SEQ_CST) == 1) {
 		SetConsoleCtrlHandler((PHANDLER_ROUTINE)rz_interrupt_w32_control, FALSE);
 		g_sigint_flag = 0;
 	}
@@ -74,14 +61,14 @@ static void interrupt_signal_handler(int sig) {
 }
 
 static void rz_interrupt_hook(void) {
-	if (atomic_fetch_add(&g_hook_count, 1) == 0) {
+	if (rz_atomic_ut32_fetch_add(&g_hook_count, 1, RZ_ATOMIC_SEQ_CST) == 0) {
 		g_sigint_flag = 0;
 		rz_sys_signal(SIGINT, interrupt_signal_handler);
 	}
 }
 
 static void rz_interrupt_unhook(void) {
-	if (atomic_fetch_sub(&g_hook_count, 1) == 1) {
+	if (rz_atomic_ut32_fetch_sub(&g_hook_count, 1, RZ_ATOMIC_SEQ_CST) == 1) {
 		rz_sys_signal(SIGINT, SIG_IGN);
 		g_sigint_flag = 0;
 	}
