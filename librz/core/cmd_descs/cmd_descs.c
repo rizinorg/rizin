@@ -328,6 +328,7 @@ static const RzCmdDescArg il_vm_step_with_events_args[2];
 static const RzCmdDescArg il_vm_step_until_addr_args[2];
 static const RzCmdDescArg il_vm_step_until_addr_with_events_args[2];
 static const RzCmdDescArg il_vm_status_args[3];
+static const RzCmdDescArg il_vm_run_snippet_args[3];
 static const RzCmdDescArg analysis_graph_dataref_args[2];
 static const RzCmdDescArg analysis_graph_dataref_global_args[2];
 static const RzCmdDescArg analysis_graph_callgraph_function_args[2];
@@ -5969,6 +5970,26 @@ static const RzCmdDescArg il_vm_status_args[] = {
 static const RzCmdDescHelp il_vm_status_help = {
 	.summary = "Print or modify the current status of the RzIL Virtual Machine",
 	.args = il_vm_status_args,
+};
+
+static const RzCmdDescArg il_vm_run_snippet_args[] = {
+	{
+		.name = "until_addr",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.optional = true,
+
+	},
+	{
+		.name = "max_steps",
+		.type = RZ_CMD_ARG_TYPE_NUM,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp il_vm_run_snippet_help = {
+	.summary = "Run bounded RzIL snippet in an isolated VM without mutating IO or registers",
+	.args = il_vm_run_snippet_args,
 };
 
 static const RzCmdDescDetailEntry ag_Formats_detail_entries[] = {
@@ -23612,6 +23633,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *il_vm_status_cd = rz_cmd_desc_argv_modes_new(core->rcmd, aez_cd, "aezv", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET, rz_il_vm_status_handler, &il_vm_status_help);
 	rz_warn_if_fail(il_vm_status_cd);
+
+	RzCmdDesc *il_vm_run_snippet_cd = rz_cmd_desc_argv_modes_new(core->rcmd, aez_cd, "aezr", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_il_vm_run_snippet_handler, &il_vm_run_snippet_help);
+	rz_warn_if_fail(il_vm_run_snippet_cd);
 
 	RzCmdDesc *ag_cd = rz_cmd_desc_group_new(core->rcmd, cmd_analysis_cd, "ag", NULL, NULL, &ag_help);
 	rz_warn_if_fail(ag_cd);

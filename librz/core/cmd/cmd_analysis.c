@@ -4624,6 +4624,19 @@ RZ_IPI RzCmdStatus rz_il_vm_status_handler(RzCore *core, int argc, const char **
 	return bool2status(rz_core_analysis_il_vm_status(core, argc == 2 ? argv[1] : NULL, mode));
 }
 
+RZ_IPI RzCmdStatus rz_il_vm_run_snippet_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
+	RzCoreILSnippetOptions opts = {
+		.start_addr = core->offset,
+		.until_addr = argc >= 2 ? rz_num_math_ut64(core->num, argv[1]) : UT64_MAX,
+		.max_steps = argc >= 3 ? rz_num_math_ut64(core->num, argv[2]) : 0,
+		.stop_on_ret = argc < 2,
+		.stop_on_call = false,
+		.vm = NULL,
+		.rollback = false,
+	};
+	return bool2status(rz_core_analysis_il_run_snippet(core, &opts, mode));
+}
+
 RZ_IPI char **rz_analysis_graph_format_choices(RzCore *core) {
 	static const char *formats[] = {
 		"ascii", "cmd", "dot", "gml", "json", "json_disasm", "sdb", "interactive", NULL

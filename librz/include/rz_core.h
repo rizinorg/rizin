@@ -791,6 +791,54 @@ RZ_API bool rz_core_il_step(RZ_NONNULL RzCore *core, ut64 n);
 RZ_API bool rz_core_il_step_until(RZ_NONNULL RzCore *core, ut64 until);
 RZ_API bool rz_core_il_step_until_with_events(RZ_NONNULL RzCore *core, ut64 until);
 
+#define RZ_CORE_IL_SNIPPET_DEFAULT_MAX_STEPS 1000
+
+typedef enum {
+	RZ_CORE_IL_SNIPPET_STOP_UNTIL_ADDR = 0,
+	RZ_CORE_IL_SNIPPET_STOP_MAX_STEPS,
+	RZ_CORE_IL_SNIPPET_STOP_RET,
+	RZ_CORE_IL_SNIPPET_STOP_CALL,
+	RZ_CORE_IL_SNIPPET_STOP_UNIMPLEMENTED,
+	RZ_CORE_IL_SNIPPET_STOP_FAULT,
+	RZ_CORE_IL_SNIPPET_STOP_INTERRUPTED,
+} RzCoreILSnippetStopReason;
+
+typedef struct rz_core_il_snippet_options_t {
+	ut64 start_addr; ///< Start PC (UT64_MAX = core->offset)
+	ut64 until_addr; ///< Optional stop PC (UT64_MAX = none)
+	ut64 max_steps; ///< Step cap (0 = rzil.step.max or RZ_CORE_IL_SNIPPET_DEFAULT_MAX_STEPS)
+	bool stop_on_ret; ///< Stop upon encountering a return instruction
+	bool stop_on_call; ///< Stop upon encountering a call instruction
+	RZ_NULLABLE RzAnalysisILVM *vm; ///< Optional pre-existing isolated VM to run on
+	bool rollback; ///< When \p vm is provided, roll it back to its pre-run checkpoint
+} RzCoreILSnippetOptions;
+
+typedef struct rz_core_il_snippet_reg_t {
+	char *name; ///< Global IL variable / register name
+	char *value; ///< Formatted value string (hex for bitv/float, true/false for bool)
+	bool changed; ///< True if the value changed relative to initial VM state
+} RzCoreILSnippetReg;
+
+typedef struct rz_core_il_snippet_call_t {
+	ut64 from; ///< Address of the call instruction
+	ut64 to; ///< Call target address (UT64_MAX if unresolved)
+	char *name; ///< Resolved function or flag name at \p to (nullable)
+} RzCoreILSnippetCall;
+
+typedef struct rz_core_il_snippet_result_t {
+	RzCoreILSnippetStopReason stop_reason;
+	ut64 start_addr;
+	ut64 end_addr;
+	ut64 steps;
+	RzPVector /*<RzCoreILSnippetReg *>*/ *regs; ///< Changed or non-zero registers sorted by name
+	RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *dirty_mem; ///< Coalesced dirty memory extents from isolated IO cache
+	RzPVector /*<RzCoreILSnippetCall *>*/ *calls_hit; ///< Calls encountered during execution
+} RzCoreILSnippetResult;
+
+RZ_API const char *rz_core_il_snippet_stop_reason_str(RzCoreILSnippetStopReason reason);
+RZ_API void rz_core_il_snippet_result_free(RZ_NULLABLE RzCoreILSnippetResult *res);
+RZ_API RZ_OWN RzCoreILSnippetResult *rz_core_il_run_snippet(RZ_NONNULL RzCore *core, RZ_NULLABLE const RzCoreILSnippetOptions *opts);
+
 /* canalysis.c */
 typedef enum rz_core_analysis_name_type {
 	RZ_CORE_ANALYSIS_NAME_TYPE_VAR = 0,

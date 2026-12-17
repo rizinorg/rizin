@@ -1096,6 +1096,20 @@ commands:
           - name: number
             type: RZ_CMD_ARG_TYPE_RZNUM
             optional: true
+      - name: aezr
+        summary: Run bounded RzIL snippet in an isolated VM without mutating IO or registers
+        cname: il_vm_run_snippet
+        type: RZ_CMD_DESC_TYPE_ARGV_MODES
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
+        args:
+          - name: until_addr
+            type: RZ_CMD_ARG_TYPE_RZNUM
+            optional: true
+          - name: max_steps
+            type: RZ_CMD_ARG_TYPE_NUM
+            optional: true
   - name: ag
     summary: Analysis graph commands
     details:
