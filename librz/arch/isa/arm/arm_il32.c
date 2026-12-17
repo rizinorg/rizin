@@ -3105,7 +3105,7 @@ static RzILOpEffect *write_reg_lane(arm_reg reg, ut32 lane, ut32 vec_size, RzILO
 
 /**
  * For Extend Instruction Set
- * TODO: Split to a seperate file and include before arm lifter
+ * TODO: Split to a separate file and include before arm lifter
  * VFP and NEON
  */
 

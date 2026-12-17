@@ -465,7 +465,7 @@ static bool step_cond_once(RzAnalysisILVM *vm, void *user) {
  * Then it disassembles an instruction at the program counter of the vm and executes it.
  * Finally the contents are optionally synced back to \p reg.
  *
- * \return and indicator for which error occured, if any
+ * \return an indicator for which error occurred, if any
  */
 RZ_API RzAnalysisILStepResult rz_analysis_il_vm_step(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisILVM *vm, RZ_NULLABLE RzReg *reg, RZ_NONNULL RZ_BORROW RzCons *cons) {
 	bool stepped = false;

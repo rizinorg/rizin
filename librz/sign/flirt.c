@@ -517,11 +517,6 @@ static int node_match_buffer(RzAnalysis *analysis, const RzFlirtNode *node, ut8 
  */
 static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_node) {
 	bool ret = true;
-
-	if (rz_analysis_function_list_size(analysis) < 1) {
-		RZ_LOG_ERROR("FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
-		return ret;
-	}
 	RzListIter *it_func = NULL;
 	RzAnalysisFunction *func = NULL;
 	RzList *fcns = rz_analysis_function_list(analysis);
@@ -624,6 +619,7 @@ static ut8 read_module_tail_bytes(RzFlirtModule *module, ParseStatus *b) {
 		}
 		rz_list_append(tail_bytes, tail_byte);
 		sig_dbg("dbg: read tail byte: %04X: %02X\n", tail_byte->offset, tail_byte->value);
+		tail_byte = NULL;
 	}
 
 	module->tail_bytes = tail_bytes;
@@ -716,6 +712,7 @@ static ut8 read_module_referenced_functions(RzFlirtModule *module, ParseStatus *
 		}
 		rz_list_append(module->referenced_functions, ref_function);
 		sig_dbg("dbg: (REF: %04X: %s)\n", ref_function->offset, ref_function->name);
+		ref_function = NULL;
 	}
 
 	return true;
@@ -737,6 +734,10 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 
 	do {
 		function = RZ_NEW0(RzFlirtFunction);
+		if (!function) {
+			RZ_LOG_ERROR("FLIRT: failed to allocate RzFlirtFunction.\n");
+			goto err_exit;
+		}
 		if (b->version >= 9) { // seems like version 9 introduced some larger offsets
 			offset += read_multiple_bytes(b); // offsets are dependent of the previous ones
 			if (is_status_err_or_eof(b)) {
@@ -791,6 +792,7 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 		sig_dbg("dbg: %04X: %s \n", function->offset, function->name);
 		*flags = current_byte;
 		rz_list_append(module->public_functions, function);
+		function = NULL;
 	} while (*flags & IDASIG_PARSE_MORE_PUBLIC_NAMES);
 
 	return true;
@@ -864,6 +866,7 @@ static ut8 parse_leaf(ParseStatus *b, RzFlirtNode *node) {
 			}
 
 			rz_list_append(node->module_list, module);
+			module = NULL;
 		} while (flags & IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC);
 	} while (flags & IDASIG_PARSE_MORE_MODULES); // same prefix but different crc
 
@@ -976,6 +979,7 @@ static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
 			goto err_exit; // parse child nodes
 		}
 		rz_list_append(root_node->child_list, node);
+		node = NULL;
 	}
 	return true;
 err_exit:
@@ -1323,9 +1327,11 @@ exit:
 /**
  * \brief Parses the FLIRT file and applies the signatures
  *
- * \param  analysis    The RzAnalysis structure
- * \param  flirt_file  The FLIRT file to parse
- * \return true if the signatures were sucessfully applied to the file
+ * \param  analysis       The RzAnalysis structure
+ * \param  flirt_file     The FLIRT file to parse
+ * \param  expected_arch  The architecture a .sig file must have, or RZ_FLIRT_SIG_ARCH_ANY
+ * \return true if the signatures were successfully applied to the file, false
+ *         on error or when no function is analyzed
  */
 RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *flirt_file, ut8 expected_arch) {
 	rz_return_val_if_fail(analysis && RZ_STR_ISNOTEMPTY(flirt_file), false);
@@ -1348,6 +1354,13 @@ RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL cons
 		return false;
 	}
 
+	// Without functions nothing can match, so the file is not parsed.
+	if (rz_analysis_function_list_size(analysis) < 1) {
+		RZ_LOG_ERROR("FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
+		rz_buf_free(flirt_buf);
+		return false;
+	}
+
 	if (!strcmp(extension, ".pat")) {
 		node = rz_sign_flirt_parse_string_pattern_from_buffer(flirt_buf, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
 	} else {
@@ -1356,11 +1369,12 @@ RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL cons
 
 	rz_buf_free(flirt_buf);
 	if (node) {
-		if (!node_match_functions(analysis, node)) {
+		bool matched = node_match_functions(analysis, node);
+		if (!matched) {
 			RZ_LOG_ERROR("FLIRT: Error while scanning the file %s\n", flirt_file);
 		}
 		rz_sign_flirt_node_free(node);
-		return true;
+		return matched;
 	}
 	RZ_LOG_ERROR("FLIRT: We encountered an error while parsing the file %s. Sorry.\n", flirt_file);
 	return false;
@@ -1711,7 +1725,9 @@ RZ_API bool rz_sign_flirt_write_compressed_pattern_to_buffer(RZ_NONNULL const Rz
 	rz_buf_append_string(buffer, options->libname);
 
 	if (!flirt_write_node(node, body, options->version)) {
-		rz_buf_free(body);
+		if (options->deflate) {
+			rz_buf_free(body);
+		}
 		return false;
 	}
 

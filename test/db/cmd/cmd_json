@@ -60,6 +60,48 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=json path to a key that starts another key
+FILE==
+CMDS=<<EOF
+echo {\"ab\":2,\"a\":1}~{.a}
+echo [{\"ab\":{\"x\":3},\"a\":{\"x\":4}}]~{[0].a.x}
+echo {\"ab\":2}~{.a}
+echo {\"ab\":2,\"\":3}~{.ab}
+EOF
+EXPECT=<<EOF
+1
+4
+2
+EOF
+RUN
+
+NAME=json path through a value without members
+FILE==
+CMDS=<<EOF
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.d.k}
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.n[0]}
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.s.k}
+echo {\"d\":1.5,\"n\":7,\"s\":\"str\"}~{.n}
+EOF
+EXPECT=<<EOF
+7
+EOF
+RUN
+
+NAME=json path to an integer above INT64_MAX
+FILE==
+CMDS=<<EOF
+echo {\"u\":18446744073709551615,\"s\":-1}~{.u}
+echo {\"u\":18446744073709551615,\"s\":-1}~{.s}
+echo [{\"u\":9223372036854775808}]~{.[]\|{u}}
+EOF
+EXPECT=<<EOF
+18446744073709551615
+-1
+[{"u":9223372036854775808}]
+EOF
+RUN
+
 NAME=/zj with backslash
 FILE=bins/pe/ConsoleApplication1.exe
 CMDS=/zj ConsoleApplication1.pdb~{}

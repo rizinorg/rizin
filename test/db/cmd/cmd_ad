@@ -88,3 +88,33 @@ EXPECT=<<EOF
 [{"addr":4,"type":"number","size":4,"bytes":"78563412","value":305419896},{"addr":8,"type":"pointer","size":4,"bytes":"50000000","value":80,"ref":{"addr":80,"type":"pointer","size":4,"bytes":"60000000","value":96}},{"addr":12,"type":"null","size":4,"bytes":"00000000"}]
 EOF
 RUN
+
+NAME=adk and adkj
+FILE=bins/arm/elf/hello_world
+CMDS=<<EOF
+s 0x0
+adk
+adkj
+s 0x434
+adk
+adkj
+b 12
+s 0x574
+adk
+adkj
+b 256
+s 0x5c4
+adk
+adkj
+EOF
+EXPECT=<<EOF
+data
+{"offset":0,"kind":"data"}
+code
+{"offset":1076,"kind":"code"}
+text
+{"offset":1396,"kind":"text"}
+invalid
+{"offset":1476,"kind":"invalid"}
+EOF
+RUN
