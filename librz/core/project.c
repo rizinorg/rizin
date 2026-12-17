@@ -137,6 +137,13 @@ RZ_API RzProjectErr rz_project_save_file_incremental(RZ_NONNULL RzCore *core, RZ
 	core->last_prj_save_hash = digest;
 	free(core->last_prj_save_path);
 	core->last_prj_save_path = rz_str_dup(file);
+	if (core->snapshots) {
+		char *snaps_dir = rz_str_newf("%s.snaps", file);
+		if (snaps_dir) {
+			rz_core_snapshots_save_dir(core, snaps_dir);
+			free(snaps_dir);
+		}
+	}
 
 cleanup:
 	if (err != RZ_PROJECT_ERR_SUCCESS) {
@@ -247,6 +254,13 @@ RZ_API RzProjectErr rz_project_load_file(RzCore *core, const char *file, bool lo
 	}
 	RzProjectErr ret = rz_project_load(core, prj, load_bin_io, file, res);
 	sdb_free(prj);
+	if (ret == RZ_PROJECT_ERR_SUCCESS) {
+		char *snaps_dir = rz_str_newf("%s.snaps", file);
+		if (snaps_dir) {
+			rz_core_snapshots_load_dir(core, snaps_dir);
+			free(snaps_dir);
+		}
+	}
 	return ret;
 }
 
