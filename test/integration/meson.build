@@ -17,6 +17,7 @@ if get_option('enable_tests') and cli_enabled
     'basefind',
     'bin',
     'bin_dotnet',
+    'bin_pe_payloads',
     'bin_symbols',
     'bin_vfiles',
     'cpu_platform_profiles',
