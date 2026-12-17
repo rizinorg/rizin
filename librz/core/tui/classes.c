@@ -611,3 +611,11 @@ cleanup:
 	rz_pvector_free(classes);
 	return true;
 }
+
+RZ_API void *rz_core_visual_classes_show(RzCore *core, int mode, int *idx, RzBinClass *_c, const char *grep, const RzPVector /*<RzBinClass *>*/ *vec) {
+	return show_class(core, (TuiClassMode)mode, idx, _c, grep, vec);
+}
+
+RZ_API const char *rz_core_visual_analysis_classes_show(RzCore *core, int mode, int *idx, RzPVector /*<SdbKv *>*/ *classes, const char *class_name) {
+	return show_analysis_classes(core, (TuiClassMode)mode, idx, classes, class_name);
+}
