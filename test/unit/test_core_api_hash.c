@@ -30,6 +30,12 @@
 #define HASH_MURMUR3_LOADLIBRARYA_SEED 0x6f87a69aU
 #define HASH_FNV1A_MESSAGEBOXA         0x23a979e4U
 #define HASH_FNV1A_WINHTTPOPEN         0xaebc83a5U
+#define HASH_FNV1A_NTALLOCATEVM        0xca67b978U
+#define HASH_FNV1A_INTERNETOPENA       0xe23b96e7U
+#define HASH_FNV1A_REGOPENKEYEXA       0x0df6a51cU
+#define HASH_FNV1A_PATHCCHCOMBINE      0x139fc815U
+#define HASH_FNV1A_OPENPRINTERA        0x9b9b3d96U
+#define HASH_FNV1A_COCREATEINSTANCE    0xa1f07e4cU
 #define HASH_ROR13_SMALL_OPERATOR      0x0000002aU
 
 #define SCAN_ADDR_PUSH_LOADLIBRARYA  0x00ULL
@@ -609,11 +615,122 @@ static bool test_api_hash_seeded_murmur3_xxhash_and_types_sdb(void) {
 	mu_end;
 }
 
+static bool test_api_hash_winapi_export_sdb(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new failed");
+
+	RzCoreApiHashOptions opts = {
+		.algo = "fnv1a",
+		.dll_dir = TEST_BUILD_DLL_DIR,
+		.api_hash_dir = TEST_BUILD_API_HASH_DIR,
+		.types_dir = TEST_BUILD_TYPES_DIR,
+	};
+
+	/* Core DLLs generated from mingw-w64 defs: ntdll, kernelbase, wininet, winhttp, user32, advapi32, combase, winspool */
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = rz_core_api_hash_lookup(core, HASH_FNV1A_NTALLOCATEVM, &opts);
+	mu_assert_notnull(matches, "NtAllocateVirtualMemory lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "ntdll.dll", "NtAllocateVirtualMemory"),
+		"expected ntdll.dll!NtAllocateVirtualMemory");
+	rz_pvector_free(matches);
+
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_INTERNETOPENA, &opts);
+	mu_assert_notnull(matches, "InternetOpenA lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "wininet.dll", "InternetOpenA"),
+		"expected wininet.dll!InternetOpenA");
+	rz_pvector_free(matches);
+
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_WINHTTPOPEN, &opts);
+	mu_assert_notnull(matches, "WinHttpOpen lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "winhttp.dll", "WinHttpOpen"),
+		"expected winhttp.dll!WinHttpOpen");
+	mu_assert_false(has_match(matches, UT64_MAX, "fnv1a", "windows", "WinHttpOpen"),
+		"winapi.sdb real DLL mapping must supersede generic windows fallback");
+	rz_pvector_free(matches);
+
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_MESSAGEBOXA, &opts);
+	mu_assert_notnull(matches, "MessageBoxA lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "user32.dll", "MessageBoxA"),
+		"expected user32.dll!MessageBoxA");
+	rz_pvector_free(matches);
+
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_REGOPENKEYEXA, &opts);
+	mu_assert_notnull(matches, "RegOpenKeyExA lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "advapi32.dll", "RegOpenKeyExA"),
+		"expected advapi32.dll!RegOpenKeyExA");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "kernelbase.dll", "RegOpenKeyExA"),
+		"expected kernelbase.dll!RegOpenKeyExA");
+	rz_pvector_free(matches);
+
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_PATHCCHCOMBINE, &opts);
+	mu_assert_notnull(matches, "PathCchCombine lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "kernelbase.dll", "PathCchCombine"),
+		"expected kernelbase.dll!PathCchCombine");
+	rz_pvector_free(matches);
+
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_COCREATEINSTANCE, &opts);
+	mu_assert_notnull(matches, "CoCreateInstance lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "combase.dll", "CoCreateInstance"),
+		"expected combase.dll!CoCreateInstance");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "ole32.dll", "CoCreateInstance"),
+		"expected ole32.dll!CoCreateInstance");
+	rz_pvector_free(matches);
+
+	/* .drv extension preserved and filterable with or without .drv */
+	opts.dll_filter = "winspool";
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_OPENPRINTERA, &opts);
+	mu_assert_notnull(matches, "OpenPrinterA lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "winspool.drv", "OpenPrinterA"),
+		"expected winspool.drv!OpenPrinterA");
+	rz_pvector_free(matches);
+
+	opts.dll_filter = "kernelbase.dll";
+	matches = rz_core_api_hash_lookup(core, HASH_FNV1A_LOADLIBRARYA, &opts);
+	mu_assert_notnull(matches, "kernelbase LoadLibraryA lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "fnv1a", "kernelbase.dll", "LoadLibraryA"),
+		"expected kernelbase.dll!LoadLibraryA");
+	mu_assert_false(has_match(matches, UT64_MAX, "fnv1a", "kernel32.dll", "LoadLibraryA"),
+		"dll_filter=kernelbase.dll must exclude kernel32.dll");
+	rz_pvector_free(matches);
+
+	/* Per-DLL SDB with ExportName=1 value format and missing api_hash_dir graceful fallback */
+	char *tmp_dir = rz_file_temp("rz_api_hash_sdb");
+	mu_assert_notnull(tmp_dir, "rz_file_temp failed");
+	mu_assert_true(rz_sys_mkdir(tmp_dir), "rz_sys_mkdir failed");
+	char *sdb_path = rz_file_path_join(tmp_dir, "custommod.sdb");
+	mu_assert_notnull(sdb_path, "rz_file_path_join failed");
+	Sdb *custom_db = sdb_new(NULL, sdb_path, 0);
+	mu_assert_notnull(custom_db, "sdb_new failed");
+	sdb_set(custom_db, "MyCustomApi", "1");
+	sdb_set(custom_db, "#ignored", "1");
+	sdb_sync(custom_db);
+	sdb_free(custom_db);
+
+	RzCoreApiHashOptions custom_opts = {
+		.algo = "ror13",
+		.dll_dir = "/nonexistent/rizin/dll/sdb/dir",
+		.api_hash_dir = tmp_dir,
+	};
+	matches = rz_core_api_hash_lookup(core, HASH_ROR13_MYCUSTOMAPI, &custom_opts);
+	mu_assert_notnull(matches, "per-DLL export SDB lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "custommod.dll", "MyCustomApi"),
+		"expected custommod.dll!MyCustomApi from ExportName=1 SDB");
+	rz_pvector_free(matches);
+
+	rz_file_rm(sdb_path);
+	rz_file_rm(tmp_dir);
+	free(sdb_path);
+	free(tmp_dir);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_api_hash_lookup_known_win32);
 	mu_run_test(test_api_hash_wordlist_and_db_index);
 	mu_run_test(test_api_hash_scan_and_annotate);
 	mu_run_test(test_api_hash_seeded_murmur3_xxhash_and_types_sdb);
+	mu_run_test(test_api_hash_winapi_export_sdb);
 	return tests_passed != tests_run;
 }
 
