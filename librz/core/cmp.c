@@ -4,6 +4,7 @@
 #include <rz_cmp.h>
 #include <rz_asm.h>
 #include <rz_list.h>
+#include <limits.h>
 
 /**
  * \brief Compare memory at \p addr1 with the memory at \p addr2
@@ -11,14 +12,18 @@
  * \param core Current RzCore instance
  * \param addr1 address to read data from
  * \param addr2 address to read data from
- * \param len Number of bytes to compare
+ * \param len Number of bytes to compare, limited to INT_MAX by rz_io_nread_at().
  * \return RzCompareData* A pointer to RzCompareData comparison
  */
 RZ_API RZ_OWN RzCompareData *rz_core_cmp_mem_mem(RzCore *core, ut64 addr1, ut64 addr2, ut32 len) {
 	rz_return_val_if_fail(core, NULL);
+	if (len > INT_MAX) {
+		return NULL;
+	}
 
-	ut8 *buf1 = malloc(len * sizeof(ut8));
-	ut8 *buf2 = malloc(len * sizeof(ut8));
+	// A zero-byte comparison is valid even where malloc(0) returns NULL.
+	ut8 *buf1 = malloc(RZ_MAX(len, 1));
+	ut8 *buf2 = malloc(RZ_MAX(len, 1));
 	if (!buf1 || !buf2) {
 		goto error_goto;
 	}
@@ -50,11 +55,14 @@ error_goto:
  * \param core Current RzCore instance
  * \param addr address to read data from
  * \param data Data to be compared
- * \param len Number of bytes to compare
- * \return RzCompareData* A pointer to RzCompareData comparison (the data1 corresponds to the data at addr (and addr1 = addr) and data2 is the str data (and addr2 = UT32_MAX))
+ * \param len Number of bytes to compare, limited to INT_MAX by rz_io_nread_at().
+ * \return RzCompareData* A pointer to RzCompareData comparison (the data1 corresponds to the data at addr (and addr1 = addr) and data2 is the str data (and addr2 = UT64_MAX))
  */
 RZ_API RZ_OWN RzCompareData *rz_core_cmp_mem_data(RzCore *core, ut64 addr, RZ_NONNULL const ut8 *data, ut32 len) {
 	rz_return_val_if_fail(core && data, NULL);
+	if (len > INT_MAX) {
+		return NULL;
+	}
 
 	ut8 *buf1 = malloc(len * sizeof(ut8));
 	if (!buf1) {
@@ -86,7 +94,7 @@ error_goto:
  * \brief Print a comparison \p cmp according to the print mode \p mode
  *
  * \param core Current RzCore instance
- * \param cmp RzCompareData instance to be printed
+ * \param cmp Byte comparison. Instruction pairs use rz_core_cmp_disasm_print().
  * \param state RzCmdStateOutput to be used (options: standard, json) (NULL means standard)
  * \return int Number of lines/diffs printed (-1 if failed)
  */
@@ -95,7 +103,7 @@ RZ_API int rz_core_cmp_print(RzCore *core, RZ_NONNULL const RzCompareData *cmp, 
 
 	int i, eq = 0;
 	bool data_str = cmp->addr2 == UT64_MAX;
-	if (cmp->len == UT8_MAX) {
+	if (cmp->len > INT_MAX) {
 		return -1;
 	}
 	RzOutputMode mode = RZ_OUTPUT_MODE_STANDARD;
@@ -138,13 +146,13 @@ RZ_API int rz_core_cmp_print(RzCore *core, RZ_NONNULL const RzCompareData *cmp, 
 		}
 	}
 	if (mode == RZ_OUTPUT_MODE_STANDARD) {
-		rz_cons_printf(core->cons, "Compare %d/%d equal bytes (%d%%)\n", eq, cmp->len, (int)(100.0 * eq / cmp->len));
+		int percent = cmp->len ? (int)((ut64)eq * 100 / cmp->len) : 0;
+		rz_cons_printf(core->cons, "Compare %d/%" PFMT32u " equal bytes (%d%%)\n", eq, cmp->len, percent);
 	} else if (mode == RZ_OUTPUT_MODE_JSON) {
 		pj_end(pj);
 		pj_ki(pj, "equal_bytes", eq);
 		pj_ki(pj, "total_bytes", cmp->len);
-		pj_end(pj); // End array
-		pj_end(pj); // End object
+		pj_end(pj);
 	}
 	return cmp->len - eq;
 }
@@ -191,7 +199,7 @@ RZ_API RZ_OWN RzList /*<RzCompareData *>*/ *rz_core_cmp_disasm(RzCore *core, ut6
 		(void)rz_asm_disassemble(core->rasm, &op2,
 			buf + j, len - j);
 
-		comp->len = UT8_MAX;
+		comp->len = UT32_MAX;
 		comp->data1 = (ut8 *)rz_str_dup(rz_strbuf_get(&op.buf_asm));
 		comp->addr1 = addr1 + i;
 		comp->data2 = (ut8 *)rz_str_dup(rz_strbuf_get(&op2.buf_asm));

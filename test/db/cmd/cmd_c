@@ -99,6 +99,13 @@ NAME=cmd_ca
 FILE=bins/elf/ls
 CMDS=<<EOF
 ca 0x5ae4 10
+ca $$ 255
+caj $$ 255
+caj $$ 256
+ca $$ 0
+caj $$ 0
+caj $$ 0x100000001
+_s
 EOF
 EXPECT=<<EOF
 0x00005ae0  ->  0x00005ae4 (byte=01)   f3 ' '  ->  31 '1'
@@ -111,6 +118,15 @@ EXPECT=<<EOF
 0x00005ae8  ->  0x00005aec (byte=09)   d1 ' '  ->  e2 ' '
 0x00005ae9  ->  0x00005aed (byte=10)   5e '^'  ->  48 'H'
 Compare 1/10 equal bytes (10%)
+Compare 255/255 equal bytes (100%)
+{"diff_bytes":[],"equal_bytes":255,"total_bytes":255}
+{"diff_bytes":[],"equal_bytes":256,"total_bytes":256}
+Compare 0/0 equal bytes (0%)
+{"diff_bytes":[],"equal_bytes":0,"total_bytes":0}
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid comparison length '0x100000001'.
 EOF
 RUN
 
