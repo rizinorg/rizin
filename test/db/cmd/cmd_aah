@@ -21,8 +21,13 @@ echo --- aah all ---
 aahq 0x7c0dfcaa all kernel32
 echo --- aah murmur3 seeded ---
 aah 0x6f87a69a murmur3:0x12345678 kernel32
-echo --- aah windows types sdb ---
-aah 0x23a979e4 fnv1a windows
+echo --- aah winapi sdb dlls ---
+aah 0x23a979e4 fnv1a user32
+aah 0xca67b978 fnv1a ntdll
+aah 0xe23b96e7 fnv1a wininet
+aah 0xaebc83a5 fnv1a winhttp
+aah 0x139fc815 fnv1a kernelbase
+aah 0x0df6a51c fnv1a advapi32
 echo --- aaht ---
 aaht 0xec0e4e8e ror13 kernel32
 EOF
@@ -56,8 +61,13 @@ kernel32.dll!LoadLibraryA
 kernel32.dll!GetProcAddress
 --- aah murmur3 seeded ---
 0x6f87a69a murmur3-x86-32:0x12345678 kernel32.dll!LoadLibraryA
---- aah windows types sdb ---
-0x23a979e4 fnv1a windows!MessageBoxA
+--- aah winapi sdb dlls ---
+0x23a979e4 fnv1a user32.dll!MessageBoxA
+0xca67b978 fnv1a ntdll.dll!NtAllocateVirtualMemory
+0xe23b96e7 fnv1a wininet.dll!InternetOpenA
+0xaebc83a5 fnv1a winhttp.dll!WinHttpOpen
+0x139fc815 fnv1a kernelbase.dll!PathCchCombine
+0x0df6a51c fnv1a advapi32.dll!RegOpenKeyExA
 --- aaht ---
       hash algo  dll          name         
 -------------------------------------------
@@ -159,6 +169,7 @@ aah* nonexistent_algo
 EOF
 EXPECT=<<EOF
 0xec0e4e8e ror13 kernel32.dll!LoadLibraryA
+0xec0e4e8e ror13 kernelbase.dll!LoadLibraryA
 EOF
 EXPECT_ERR=<<EOF
 ERROR: api_hash: unknown hash algorithm 'nonexistent_algo'

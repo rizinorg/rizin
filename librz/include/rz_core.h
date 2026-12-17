@@ -715,6 +715,7 @@ typedef struct rz_core_api_hash_options_t {
 	const char *algo; ///< Hash algorithm name (NULL or "all"; supports "<algo>:<seed>" for seeded hashes)
 	const char *dll_filter; ///< Optional DLL filter (e.g. "kernel32" or "kernel32.dll")
 	const char *dll_dir; ///< Optional DLL SDB directory override (NULL uses system/home RZ_SDB_FORMAT/dll)
+	const char *api_hash_dir; ///< Optional API hash export SDB directory override (NULL uses system/home RZ_SDB_FORMAT/api_hash when dll_dir is NULL)
 	const char *types_dir; ///< Optional types SDB directory override (NULL uses system/home RZ_SDB_TYPES when dll_dir is NULL)
 	const char *wordlist_path; ///< Optional path to newline-delimited extra export names
 	ut32 xor_key; ///< Optional 32-bit XOR key applied to computed hashes

@@ -19,8 +19,12 @@
 #define API_HASH_MIN_SCAN_IMM     0x10000U
 #define API_HASH_SIGNEXT32_SHIFT  32
 #define API_HASH_DLL_EXT          ".dll"
-#define API_HASH_DLL_EXT_UPPER    ".DLL"
+#define API_HASH_DRV_EXT          ".drv"
+#define API_HASH_EXE_EXT          ".exe"
+#define API_HASH_SYS_EXT          ".sys"
 #define API_HASH_SDB_EXT          ".sdb"
+#define API_HASH_DIR_NAME         "api_hash"
+#define API_HASH_DEFAULT_VAL      "1"
 #define API_HASH_WIN_TYPES_PREFIX "functions-windows"
 #define API_HASH_WIN_TYPES_VALUE  "func"
 #define API_HASH_WIN_GENERIC_DLL  "windows"
@@ -69,6 +73,7 @@ typedef struct {
 
 typedef struct {
 	RzPVector /*<ApiHashDll *>*/ *dlls;
+	HtSP /*<void *>*/ *dll_by_lower;
 	RzPVector /*<ApiHashExport *>*/ *exports;
 	HtSP /*<ApiHashExport *>*/ *export_by_name;
 } ApiHashDict;
@@ -120,6 +125,7 @@ static void api_hash_export_free(void *ptr) {
 static void api_hash_dict_free(ApiHashDict *dict) {
 	ht_sp_free(dict->export_by_name);
 	rz_pvector_free(dict->exports);
+	ht_sp_free(dict->dll_by_lower);
 	rz_pvector_free(dict->dlls);
 	free(dict);
 }
@@ -130,9 +136,10 @@ static ApiHashDict *api_hash_dict_new(void) {
 		return NULL;
 	}
 	dict->dlls = rz_pvector_new(api_hash_dll_free);
+	dict->dll_by_lower = ht_sp_new(HT_STR_DUP, NULL, NULL);
 	dict->exports = rz_pvector_new(api_hash_export_free);
 	dict->export_by_name = ht_sp_new(HT_STR_DUP, NULL, NULL);
-	if (!dict->dlls || !dict->exports || !dict->export_by_name) {
+	if (!dict->dlls || !dict->dll_by_lower || !dict->exports || !dict->export_by_name) {
 		api_hash_dict_free(dict);
 		return NULL;
 	}
@@ -235,13 +242,22 @@ static bool api_hash_compute_dll_utf16_ror13(const RzHashPlugin *plugin, void *c
 }
 
 static char *api_hash_strip_ext_lower(const char *name) {
+	static const char *exts[] = {
+		API_HASH_DLL_EXT,
+		API_HASH_DRV_EXT,
+		API_HASH_EXE_EXT,
+		API_HASH_SYS_EXT,
+	};
 	char *lower = rz_str_dup(name);
 	if (!lower) {
 		return NULL;
 	}
 	rz_str_case(lower, false);
-	if (rz_str_endswith(lower, API_HASH_DLL_EXT)) {
-		lower[strlen(lower) - strlen(API_HASH_DLL_EXT)] = '\0';
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(exts); i++) {
+		if (rz_str_endswith(lower, exts[i])) {
+			lower[strlen(lower) - strlen(exts[i])] = '\0';
+			break;
+		}
 	}
 	return lower;
 }
@@ -260,33 +276,46 @@ static bool api_hash_dll_matches_filter(const char *dll_name, RZ_NULLABLE const 
 }
 
 static char *api_hash_normalize_dll_name(const char *stem) {
-	if (rz_str_endswith_icase(stem, API_HASH_DLL_EXT)) {
+	if (rz_str_endswith_icase(stem, API_HASH_DLL_EXT) ||
+		rz_str_endswith_icase(stem, API_HASH_DRV_EXT) ||
+		rz_str_endswith_icase(stem, API_HASH_EXE_EXT) ||
+		rz_str_endswith_icase(stem, API_HASH_SYS_EXT)) {
 		return rz_str_dup(stem);
 	}
 	return rz_str_newf("%s%s", stem, API_HASH_DLL_EXT);
 }
 
 static ut32 api_hash_dict_add_dll(ApiHashDict *dict, const char *dll_name) {
-	for (size_t i = 0; i < rz_pvector_len(dict->dlls); i++) {
-		ApiHashDll *existing = rz_pvector_at(dict->dlls, i);
-		if (!rz_str_casecmp(existing->name, dll_name)) {
-			return (ut32)i;
-		}
+	char *lower = rz_str_dup(dll_name);
+	if (!lower) {
+		return UT32_MAX;
+	}
+	rz_str_case(lower, false);
+	bool found = false;
+	void *existing = ht_sp_find(dict->dll_by_lower, lower, &found);
+	if (found) {
+		free(lower);
+		return (ut32)((size_t)existing - 1);
 	}
 	ApiHashDll *dll = RZ_NEW0(ApiHashDll);
 	if (!dll) {
+		free(lower);
 		return UT32_MAX;
 	}
 	dll->name = rz_str_dup(dll_name);
 	if (!dll->name) {
+		free(lower);
 		free(dll);
 		return UT32_MAX;
 	}
 	ut32 idx = (ut32)rz_pvector_len(dict->dlls);
 	if (!rz_pvector_push(dict->dlls, dll)) {
+		free(lower);
 		api_hash_dll_free(dll);
 		return UT32_MAX;
 	}
+	ht_sp_insert(dict->dll_by_lower, lower, (void *)((size_t)idx + 1));
+	free(lower);
 	return idx;
 }
 
@@ -440,6 +469,108 @@ static bool api_hash_load_wordlist(ApiHashDict *dict, const char *wordlist_path,
 
 typedef struct {
 	ApiHashDict *dict;
+	const char *default_dll;
+	RZ_NULLABLE const char *filter_stem;
+} ExportMapLoadCtx;
+
+static void api_hash_add_filtered_export(ApiHashDict *dict, const char *raw_dll,
+	const char *export_name, RZ_NULLABLE const char *filter_stem) {
+	if (RZ_STR_ISEMPTY(raw_dll)) {
+		return;
+	}
+	char *dll_name = api_hash_normalize_dll_name(raw_dll);
+	if (!dll_name) {
+		return;
+	}
+	if (api_hash_dll_matches_filter(dll_name, filter_stem)) {
+		ut32 dll_idx = api_hash_dict_add_dll(dict, dll_name);
+		if (dll_idx != UT32_MAX) {
+			api_hash_dict_add_export(dict, dll_idx, export_name);
+		}
+	}
+	free(dll_name);
+}
+
+static bool sdb_load_export_map_cb(void *user, const SdbKv *kv) {
+	ExportMapLoadCtx *ctx = user;
+	const char *k = sdbkv_key(kv);
+	const char *v = sdbkv_value(kv);
+	if (RZ_STR_ISEMPTY(k) || k[0] == '#') {
+		return true;
+	}
+	if (RZ_STR_ISEMPTY(v) || RZ_STR_EQ(v, API_HASH_DEFAULT_VAL)) {
+		api_hash_add_filtered_export(ctx->dict, ctx->default_dll, k, ctx->filter_stem);
+		return true;
+	}
+	const char *cur = v;
+	while (*cur) {
+		const char *comma = strchr(cur, ',');
+		size_t tok_len = comma ? (size_t)(comma - cur) : strlen(cur);
+		while (tok_len > 0 && isspace((unsigned char)*cur)) {
+			cur++;
+			tok_len--;
+		}
+		while (tok_len > 0 && isspace((unsigned char)cur[tok_len - 1])) {
+			tok_len--;
+		}
+		if (tok_len > 0) {
+			char *tok = rz_str_ndup(cur, tok_len);
+			if (tok) {
+				api_hash_add_filtered_export(ctx->dict, tok, k, ctx->filter_stem);
+				free(tok);
+			}
+		}
+		cur = comma ? comma + 1 : cur + tok_len;
+	}
+	return true;
+}
+
+static bool api_hash_load_export_sdb_dir(ApiHashDict *dict, const char *dir_path,
+	RZ_NULLABLE const char *filter_stem) {
+	if (RZ_STR_ISEMPTY(dir_path) || !rz_file_is_directory(dir_path)) {
+		return false;
+	}
+	RzList /*<char *>*/ *files = rz_sys_dir(dir_path);
+	if (!files) {
+		return false;
+	}
+	rz_list_sort(files, str_cmp_cb, NULL);
+
+	bool loaded_any = false;
+	RzListIter *it;
+	char *fname;
+	rz_list_foreach (files, it, fname) {
+		if (!rz_str_endswith_icase(fname, API_HASH_SDB_EXT)) {
+			continue;
+		}
+		size_t stem_len = strlen(fname) - strlen(API_HASH_SDB_EXT);
+		char *stem = rz_str_ndup(fname, stem_len);
+		char *full_path = rz_file_path_join(dir_path, fname);
+		if (!stem || !full_path) {
+			free(stem);
+			free(full_path);
+			continue;
+		}
+		Sdb *db = sdb_new(NULL, full_path, 0);
+		if (db) {
+			ExportMapLoadCtx lctx = {
+				.dict = dict,
+				.default_dll = stem,
+				.filter_stem = filter_stem,
+			};
+			sdb_foreach(db, sdb_load_export_map_cb, &lctx);
+			loaded_any = true;
+			sdb_free(db);
+		}
+		free(stem);
+		free(full_path);
+	}
+	rz_list_free(files);
+	return loaded_any;
+}
+
+typedef struct {
+	ApiHashDict *dict;
 	ut32 dll_idx;
 } TypesLoadCtx;
 
@@ -519,6 +650,29 @@ static ApiHashDict *api_hash_dict_load(RzCore *core, RZ_NULLABLE const RzCoreApi
 			if (home_dll) {
 				loaded_sdb |= api_hash_load_sdb_dir(dict, home_dll, filter_stem);
 				free(home_dll);
+			}
+			free(home_fmt);
+		}
+	}
+
+	if (options && RZ_STR_ISNOTEMPTY(options->api_hash_dir)) {
+		loaded_sdb |= api_hash_load_export_sdb_dir(dict, options->api_hash_dir, filter_stem);
+	} else if (!options || RZ_STR_ISEMPTY(options->dll_dir)) {
+		char *sys_fmt = rz_path_system(core->sys_path, RZ_SDB_FORMAT);
+		if (sys_fmt) {
+			char *sys_api_hash = rz_file_path_join(sys_fmt, API_HASH_DIR_NAME);
+			if (sys_api_hash) {
+				loaded_sdb |= api_hash_load_export_sdb_dir(dict, sys_api_hash, filter_stem);
+				free(sys_api_hash);
+			}
+			free(sys_fmt);
+		}
+		char *home_fmt = rz_path_home_prefix(RZ_SDB_FORMAT);
+		if (home_fmt) {
+			char *home_api_hash = rz_file_path_join(home_fmt, API_HASH_DIR_NAME);
+			if (home_api_hash) {
+				loaded_sdb |= api_hash_load_export_sdb_dir(dict, home_api_hash, filter_stem);
+				free(home_api_hash);
 			}
 			free(home_fmt);
 		}
