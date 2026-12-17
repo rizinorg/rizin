@@ -437,6 +437,7 @@ int rz_test_main(int argc, const char **argv) {
 				ret = -1;
 				goto beach;
 			}
+			free(tf);
 			RZ_FREE(alloc_arg);
 		}
 	} else {
@@ -978,6 +979,7 @@ static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_c
 		}
 		if (state->path_left) {
 			char *total_elapsed = NULL;
+			char *relpath = NULL;
 			RzTestFileCounts *counts = ht_sp_find(state->path_left, name, NULL);
 			if (counts) {
 				state->ok_count += counts->ok;
@@ -986,9 +988,12 @@ static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_c
 				state->fx_count += counts->fx;
 				total_elapsed = readable_elapsed_time(counts->total_elapsed);
 			}
-			printf("%s [**] %-60s ", rz_str_get(total_elapsed),
-				rz_file_is_abspath(name) ? rz_file_relpath(cwd, name) : name);
+			if (rz_file_is_abspath(name)) {
+				relpath = rz_file_relpath(cwd, name);
+			}
+			printf("%s [**] %-60s ", rz_str_get(total_elapsed), relpath ? relpath : name);
 			free(total_elapsed);
+			free(relpath);
 		} else {
 			printf("[**] %-60s ", name);
 		}
@@ -996,6 +1001,7 @@ static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_c
 		printf("\n");
 		fflush(stdout);
 	}
+	free(cwd);
 }
 
 static void interact(RzTestState *state) {
