@@ -4673,6 +4673,29 @@ RZ_IPI RzCmdStatus rz_il_vm_status_handler(RzCore *core, int argc, const char **
 	return bool2status(rz_core_analysis_il_vm_status(core, argc == 2 ? argv[1] : NULL, mode));
 }
 
+RZ_IPI RzCmdStatus rz_il_vm_run_snippet_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
+	ut64 until_addr = UT64_MAX;
+	ut64 max_steps = 0;
+	if (argc >= 2 && !rz_num_math_ut64_checked(core->num, argv[1], &until_addr)) {
+		RZ_LOG_ERROR("RzIL: invalid until_addr '%s'\n", argv[1]);
+		return RZ_CMD_STATUS_INVALID;
+	}
+	if (argc >= 3 && !rz_num_math_ut64_checked(core->num, argv[2], &max_steps)) {
+		RZ_LOG_ERROR("RzIL: invalid max_steps '%s'\n", argv[2]);
+		return RZ_CMD_STATUS_INVALID;
+	}
+	RzCoreILSnippetOptions opts = {
+		.start_addr = core->offset,
+		.until_addr = until_addr,
+		.max_steps = max_steps,
+		.stop_on_ret = argc < 2,
+		.stop_on_call = false,
+		.vm = NULL,
+		.rollback = false,
+	};
+	return bool2status(rz_core_analysis_il_run_snippet(core, &opts, mode));
+}
+
 RZ_IPI char **rz_analysis_graph_format_choices(RzCore *core) {
 	static const char *formats[] = {
 		"ascii", "cmd", "dot", "gml", "json", "json_disasm", "sdb", "interactive", NULL
