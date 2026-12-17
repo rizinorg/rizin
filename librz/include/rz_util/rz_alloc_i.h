@@ -74,6 +74,7 @@ typedef enum rz_arena_mode_t {
 } RzArenaMode;
 
 RZ_API RZ_BORROW RzAlloc *rz_alloc_stdlib_allocator(void);
+RZ_API RZ_BORROW RzAlloc *rz_alloc_default_allocator(void);
 RZ_API RZ_OWN RzAlloc *rz_alloc_arena_new(RzArenaMode mode, size_t capacity);
 RZ_API RZ_OWN RzAlloc *rz_alloc_arena_add_ref(RZ_NONNULL RzAlloc *alloc);
 RZ_API void rz_alloc_arena_free(RZ_NULLABLE RzAlloc *alloc);

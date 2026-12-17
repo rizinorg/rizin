@@ -92,6 +92,15 @@ RZ_API RzAlloc *rz_alloc_stdlib_allocator(void) {
 }
 
 /**
+ * \brief Returns the default allocator.
+ *
+ * \return a borrowed RzAlloc
+ */
+RZ_API RzAlloc *rz_alloc_default_allocator(void) {
+	return rz_alloc_stdlib_allocator();
+}
+
+/**
  * Allocate buffer chunk for a memory arena
  */
 static RzArenaChunk *rz_arena_chunk_new(RzArenaAlloc *arena, size_t capacity) {
@@ -370,7 +379,7 @@ RZ_API void *rz_alloc_realloc(void *ptr, size_t size) {
 		// The `rz_alloc_new*()` APIs return a non-NULL pointer even for size of `0`.
 		// So if `ptr` is `NULL` here it means it hasn't been allocated via the
 		// `rz_alloc_new*()` functions.
-		return rz_alloc_new(rz_alloc_stdlib_allocator(), size);
+		return rz_alloc_new(rz_alloc_default_allocator(), size);
 	}
 	RzArenaBlockHdr *block = (RzArenaBlockHdr *)((ut8 *)ptr - RZ_ALLOC_BLOCK_HDR_SIZE);
 	switch (block->alloc_type) {
@@ -446,7 +455,7 @@ RZ_API void rz_alloc_free(void *ptr) {
 static RZ_ALLOC_TH_LOCAL RzAlloc *rz_alloc_ambient_allocator = NULL;
 
 static RzAlloc *rz_alloc_tla_get(void) {
-	return rz_alloc_ambient_allocator ? rz_alloc_ambient_allocator : rz_alloc_stdlib_allocator();
+	return rz_alloc_ambient_allocator ? rz_alloc_ambient_allocator : rz_alloc_default_allocator();
 }
 
 /**
