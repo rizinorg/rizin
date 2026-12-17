@@ -911,6 +911,14 @@ bool test_analysis_undo_and_incremental_rzdb(void) {
 	mu_assert_eq(rz_project_save_file_incremental(core, tmp_prj, true, &skipped), RZ_PROJECT_ERR_SUCCESS, "second compressed save");
 	mu_assert_true(skipped, "unchanged state skips rewrite");
 
+	// Switching compression mode (true -> false -> true) on unchanged state must NOT skip rewrite
+	mu_assert_eq(rz_project_save_file_incremental(core, tmp_prj, false, &skipped), RZ_PROJECT_ERR_SUCCESS, "switch to uncompressed save");
+	mu_assert_false(skipped, "compression flip to uncompressed must rewrite");
+	mu_assert_false(rz_file_is_deflated(tmp_prj), "file is now uncompressed");
+	mu_assert_eq(rz_project_save_file_incremental(core, tmp_prj, true, &skipped), RZ_PROJECT_ERR_SUCCESS, "switch back to compressed save");
+	mu_assert_false(skipped, "compression flip to compressed must rewrite");
+	mu_assert_true(rz_file_is_deflated(tmp_prj), "file is now compressed");
+
 	// Mutate comment -> next save rewrites
 	rz_meta_set_string(core->analysis, RZ_META_TYPE_COMMENT, cmt_addr, "updated_comment");
 	mu_assert_eq(rz_project_save_file_incremental(core, tmp_prj, false, &skipped), RZ_PROJECT_ERR_SUCCESS, "third uncompressed save");
