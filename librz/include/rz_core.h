@@ -953,6 +953,29 @@ RZ_API RZ_OWN char *rz_core_graph_to_sdb_str(RZ_NONNULL RzCore *core, RZ_NONNULL
 /*tp.c*/
 RZ_API void rz_core_analysis_type_match(RzCore *core, RzAnalysisFunction *fcn, HtUU *addr_loop_table);
 
+typedef struct rz_core_inferred_field_t {
+	ut64 offset; ///< Field offset in bytes
+	ut32 size; ///< Field size in bytes
+	ut32 reads; ///< Observed read count
+	ut32 writes; ///< Observed write count
+	char *name; ///< Synthesized field name
+	char *type_name; ///< Inferred C type name
+} RzCoreInferredField;
+
+typedef struct rz_core_inferred_struct_t {
+	char *name; ///< Struct name
+	char *reg_name; ///< Base pointer register name
+	ut64 total_size; ///< Total size in bytes
+	RzPVector /*<RzCoreInferredField *>*/ *fields; ///< Inferred fields sorted by offset
+	RzPVector /*<RzAnalysisFunction *>*/ *propagated_fcns; ///< Borrowed functions visited during propagation
+	bool saved; ///< True if struct was saved into RzTypeDB
+} RzCoreInferredStruct;
+
+RZ_API void rz_core_inferred_field_free(RZ_NULLABLE RzCoreInferredField *field);
+RZ_API void rz_core_inferred_struct_free(RZ_NULLABLE RzCoreInferredStruct *st);
+RZ_API RZ_OWN RzCoreInferredStruct *rz_core_analysis_infer_struct(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL const char *reg_name, RZ_NULLABLE const char *struct_name, bool apply_types);
+RZ_API bool rz_core_analysis_infer_struct_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL const char *reg_name, RZ_NULLABLE const char *struct_name, bool apply_types, RZ_NONNULL RzCmdStateOutput *state);
+
 /* cil.c */
 /**
  * \brief Options for printing RzIL instructions.
