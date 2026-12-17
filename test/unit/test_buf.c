@@ -482,6 +482,137 @@ bool test_rz_buf_io_cache(void) {
 	mu_end;
 }
 
+bool test_rz_buf_io_cache_snapshot_and_dirty(void) {
+#define CACHE_MAP_BASE    0x10
+#define CACHE_MAP2_BASE   0x20
+#define CACHE_MAP3_BASE   0x28
+#define CACHE_SEEK_CURSOR 0x12
+#define CACHE_WRITE1_LEN  4
+#define CACHE_WRITE2_LEN  3
+#define CACHE_WRITE3_LEN  2
+	// Non-IO_CACHE buffers must fail cleanly
+	const ut8 raw[] = { 0x01, 0x02, 0x03, 0x04 };
+	RzBuffer *bytes_buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	mu_assert_notnull(bytes_buf, "bytes buf");
+	mu_assert_null(rz_buf_io_cache_get_dirty_regions(bytes_buf), "dirty regions NULL for bytes buf");
+	mu_assert_null(rz_buf_io_cache_snapshot_new(bytes_buf), "snapshot NULL for bytes buf");
+	mu_assert_false(rz_buf_io_cache_reset(bytes_buf), "reset false for bytes buf");
+	rz_buf_io_cache_dirty_region_free(NULL);
+	rz_buf_io_cache_snapshot_free(NULL);
+
+	RzIO *io = rz_io_new();
+	io->ff = true;
+	io->Oxff = 0xff;
+	io->va = true;
+
+	RzIODesc *d1 = rz_io_open_at(io, "hex://0102030405060708", RZ_PERM_RW, 0644, CACHE_MAP_BASE, NULL);
+	mu_assert_notnull(d1, "open map 1");
+	RzIODesc *d2 = rz_io_open_at(io, "hex://1112131415161718191a1b1c", RZ_PERM_RW, 0644, CACHE_MAP2_BASE, NULL);
+	mu_assert_notnull(d2, "open map 2");
+
+	RzIOBind bnd;
+	rz_io_bind(io, &bnd);
+	RzBuffer *b = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b, "create io_cache buf");
+
+	// Empty overlay returns empty vector
+	RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *dirty = rz_buf_io_cache_get_dirty_regions(b);
+	mu_assert_notnull(dirty, "dirty vector non-NULL");
+	mu_assert_eq(rz_pvector_len(dirty), 0, "no dirty regions initially");
+	rz_pvector_free(dirty);
+
+	// Adjacent byte-by-byte writes coalesce into one contiguous extent
+	const ut8 seq1[CACHE_WRITE1_LEN] = { 0xa1, 0xa2, 0xa3, 0xa4 };
+	for (size_t i = 0; i < sizeof(seq1); i++) {
+		mu_assert_eq(rz_buf_write_at(b, CACHE_MAP_BASE + i, &seq1[i], 1), 1, "write adjacent byte");
+	}
+	const ut8 seq2[CACHE_WRITE2_LEN] = { 0xb1, 0xb2, 0xb3 };
+	mu_assert_eq(rz_buf_write_at(b, CACHE_MAP2_BASE, seq2, sizeof(seq2)), (st64)sizeof(seq2), "write second extent");
+
+	dirty = rz_buf_io_cache_get_dirty_regions(b);
+	mu_assert_notnull(dirty, "dirty regions after writes");
+	mu_assert_eq(rz_pvector_len(dirty), 2, "two coalesced dirty extents");
+	RzBufIOCacheDirtyRegion *r0 = rz_pvector_at(dirty, 0);
+	RzBufIOCacheDirtyRegion *r1 = rz_pvector_at(dirty, 1);
+	mu_assert_eq(r0->addr, CACHE_MAP_BASE, "extent 0 addr");
+	mu_assert_eq(r0->size, sizeof(seq1), "extent 0 coalesced size");
+	mu_assert_memeq(r0->data, seq1, sizeof(seq1), "extent 0 data");
+	mu_assert_eq(r1->addr, CACHE_MAP2_BASE, "extent 1 addr");
+	mu_assert_eq(r1->size, sizeof(seq2), "extent 1 size");
+	mu_assert_memeq(r1->data, seq2, sizeof(seq2), "extent 1 data");
+	rz_pvector_free(dirty);
+
+	// Snapshot at explicit cursor
+	mu_assert_eq(rz_buf_seek(b, CACHE_SEEK_CURSOR, RZ_BUF_SET), CACHE_SEEK_CURSOR, "seek before snapshot");
+	RzBufIOCacheSnapshot *snap = rz_buf_io_cache_snapshot_new(b);
+	mu_assert_notnull(snap, "create snapshot");
+	mu_assert_false(rz_buf_io_cache_snapshot_restore(bytes_buf, snap), "reject restore into non-io_cache buf");
+
+	// Mutate buffer after snapshot
+	const ut8 patch1[CACHE_WRITE3_LEN] = { 0xee, 0xff };
+	const ut8 patch2[CACHE_WRITE3_LEN] = { 0xcc, 0xdd };
+	mu_assert_eq(rz_buf_write_at(b, CACHE_MAP_BASE, patch1, sizeof(patch1)), (st64)sizeof(patch1), "overwrite extent 0");
+	mu_assert_eq(rz_buf_write_at(b, CACHE_MAP3_BASE, patch2, sizeof(patch2)), (st64)sizeof(patch2), "add extent 2");
+	mu_assert_eq(rz_buf_seek(b, CACHE_MAP3_BASE, RZ_BUF_SET), CACHE_MAP3_BASE, "move cursor");
+
+	dirty = rz_buf_io_cache_get_dirty_regions(b);
+	mu_assert_notnull(dirty, "dirty regions after mutation");
+	mu_assert_eq(rz_pvector_len(dirty), 3, "three dirty extents before rollback");
+	rz_pvector_free(dirty);
+
+	// Roll back to snapshot and verify repeatable restore
+	for (int iter = 0; iter < 2; iter++) {
+		mu_assert_true(rz_buf_io_cache_snapshot_restore(b, snap), "restore snapshot");
+		mu_assert_eq(rz_buf_tell(b), CACHE_SEEK_CURSOR, "cursor restored");
+		ut8 check1[CACHE_WRITE1_LEN] = { 0 };
+		ut8 check2[CACHE_WRITE2_LEN] = { 0 };
+		ut8 check3[CACHE_WRITE3_LEN] = { 0 };
+		const ut8 orig3[CACHE_WRITE3_LEN] = { 0x19, 0x1a };
+		mu_assert_eq(rz_buf_read_at(b, CACHE_MAP_BASE, check1, sizeof(check1)), (st64)sizeof(check1), "read restored extent 0");
+		mu_assert_memeq(check1, seq1, sizeof(seq1), "extent 0 reverted");
+		mu_assert_eq(rz_buf_read_at(b, CACHE_MAP2_BASE, check2, sizeof(check2)), (st64)sizeof(check2), "read restored extent 1");
+		mu_assert_memeq(check2, seq2, sizeof(seq2), "extent 1 preserved");
+		mu_assert_eq(rz_buf_read_at(b, CACHE_MAP3_BASE, check3, sizeof(check3)), (st64)sizeof(check3), "read reverted extent 2");
+		mu_assert_memeq(check3, orig3, sizeof(orig3), "extent 2 reverted to RzIO");
+
+		dirty = rz_buf_io_cache_get_dirty_regions(b);
+		mu_assert_notnull(dirty, "dirty regions after restore");
+		mu_assert_eq(rz_pvector_len(dirty), 2, "two dirty extents after restore");
+		rz_pvector_free(dirty);
+
+		// Mutate again before second restore iteration
+		mu_assert_eq(rz_buf_write_at(b, CACHE_MAP3_BASE, patch2, sizeof(patch2)), (st64)sizeof(patch2), "re-mutate");
+	}
+
+	// Reset clears all dirty extents and resets cursor
+	mu_assert_true(rz_buf_io_cache_reset(b), "reset io_cache");
+	mu_assert_eq(rz_buf_tell(b), 0, "cursor reset to 0");
+	dirty = rz_buf_io_cache_get_dirty_regions(b);
+	mu_assert_notnull(dirty, "dirty regions after reset");
+	mu_assert_eq(rz_pvector_len(dirty), 0, "zero dirty extents after reset");
+	rz_pvector_free(dirty);
+
+	ut8 check_orig[CACHE_WRITE1_LEN] = { 0 };
+	const ut8 orig1[CACHE_WRITE1_LEN] = { 0x01, 0x02, 0x03, 0x04 };
+	mu_assert_eq(rz_buf_read_at(b, CACHE_MAP_BASE, check_orig, sizeof(check_orig)), (st64)sizeof(check_orig), "read after reset");
+	mu_assert_memeq(check_orig, orig1, sizeof(orig1), "bytes match original RzIO after reset");
+	mu_assert_true(rz_io_read_at_mapped(io, CACHE_MAP_BASE, check_orig, sizeof(check_orig)), "read underlying RzIO");
+	mu_assert_memeq(check_orig, orig1, sizeof(orig1), "underlying RzIO untouched");
+
+	rz_buf_io_cache_snapshot_free(snap);
+	rz_buf_free(b);
+	rz_buf_free(bytes_buf);
+	rz_io_free(io);
+#undef CACHE_MAP_BASE
+#undef CACHE_MAP2_BASE
+#undef CACHE_MAP3_BASE
+#undef CACHE_SEEK_CURSOR
+#undef CACHE_WRITE1_LEN
+#undef CACHE_WRITE2_LEN
+#undef CACHE_WRITE3_LEN
+	mu_end;
+}
+
 bool test_rz_buf_sparse_common(void) {
 	RzBuffer *b;
 	const char *content = "Something To\nSay Here..";
@@ -1661,6 +1792,7 @@ int all_tests() {
 	mu_run_test(test_rz_buf_io_fd);
 	mu_run_test(test_rz_buf_io);
 	mu_run_test(test_rz_buf_io_cache);
+	mu_run_test(test_rz_buf_io_cache_snapshot_and_dirty);
 	mu_run_test(test_rz_buf_sparse_common);
 	mu_run_test(test_rz_buf_sparse_split);
 	mu_run_test(test_rz_buf_sparse_write_inside);
