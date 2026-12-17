@@ -669,7 +669,7 @@ static RZ_OWN struct pe_addr_t *compute_entrypoint(RZ_NONNULL const PeObj *bin) 
 	entry->vaddr = PE_(bin_pe_rva_to_va)(bin, pe_entry);
 	entry->paddr = PE_(bin_pe_rva_to_paddr)(bin, pe_entry);
 	// haddr is the address of AddressOfEntryPoint in header.
-	entry->haddr = bin->dos_header->e_lfanew + 4 + sizeof(PE_(image_file_header)) + 16;
+	entry->haddr = bin->nt_header_offset + PE_NT_SIGNATURE_FIELD_SIZE + sizeof(PE_(image_file_header)) + PE_OPT_HEADER_ENTRY_OFFSET;
 
 	if (entry->paddr >= bin->size) {
 		struct pe_section_t *sections = bin->sections;

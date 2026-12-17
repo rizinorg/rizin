@@ -273,8 +273,12 @@ static bool pe_check_buffer_magic(RZ_NONNULL RzBuffer *b, ut16 magic, bool accep
 	ut64 length = rz_buf_size(b);
 	ut8 mz[PE_SIGNATURE_SIZE] = { 0 };
 	ut64 offset = 0;
-	if (!rz_buf_read_offset(b, &offset, mz, sizeof(mz)) || memcmp(mz, PE_DOS_SIGNATURE, PE_SIGNATURE_SIZE)) {
+	if (!rz_buf_read_offset(b, &offset, mz, sizeof(mz))) {
 		return false;
+	}
+	if (memcmp(mz, PE_DOS_SIGNATURE, PE_SIGNATURE_SIZE)) {
+		ut64 nt_offset = 0;
+		return PE_(bin_pe_find_wiped_nt_header)(b, &nt_offset);
 	}
 	// the NT headers must have room for the signature, the file header and the magic of
 	// the optional header
@@ -741,6 +745,8 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	sdb_set(db, "claimed_checksum", ret->claimed_checksum);
 	sdb_set(db, "actual_checksum", ret->actual_checksum);
 	sdb_bool_set(db, "is_authhash_valid", PE_(bin_pe_is_authhash_valid)(bf->o->bin_obj));
+	sdb_bool_set(db, "memdump", bin->is_memdump);
+	sdb_bool_set(db, "wiped_dos_header", bin->wiped_dos_header);
 
 	ret->has_va = true;
 
@@ -772,6 +778,22 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 
 static ut64 pe_get_vaddr(RzBinFile *bf, ut64 baddr, ut64 paddr, ut64 vaddr) {
 	return baddr + vaddr;
+}
+
+/**
+ * \brief Appends memory-dump metadata to the PE header structure when memdump recovery is active
+ */
+static void pe_structure_add_memdump(RZ_NONNULL RzStructuredData *parent, RZ_NONNULL const PeObj *bin) {
+	if (!bin->is_memdump && !bin->wiped_dos_header) {
+		return;
+	}
+	RzStructuredData *memdump = rz_structured_data_map_add_map(parent, "MEMDUMP");
+	if (!memdump) {
+		return;
+	}
+	rz_structured_data_map_add_boolean(memdump, "VirtualLayout", bin->is_memdump);
+	rz_structured_data_map_add_boolean(memdump, "WipedDosHeader", bin->wiped_dos_header);
+	rz_structured_data_map_add_unsigned(memdump, "NtHeaderOffset", bin->nt_header_offset, true);
 }
 
 static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
