@@ -626,6 +626,28 @@ EOF
 RUN
 
 FILE=malloc://1024
+NAME=% xxhash digest
+CMDS=<<EOF
+w Wikipedia
+% xxhash(0, 9)
+EOF
+EXPECT=<<EOF
+int32   -165102792
+uint32  4129864504
+hex     0xf628bb38
+octal   036612135470
+unit    3.8G
+segment f628000:0b38
+string  "8\xbb(\xf6"
+fvalue  4129864504.0
+float   4129864448.000000f
+double  4129864504.000000
+binary  0b11110110001010001011101100111000
+trits   0t101122211001212001121
+EOF
+RUN
+
+FILE=malloc://1024
 NAME=% entropy uniform data
 CMDS=<<EOF
 w AAAABBBBCCCCDDDD
