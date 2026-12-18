@@ -3689,7 +3689,39 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"xmm@fpu    xmm7  .128 272  4\n"
 			"fpu    xmm7l .64 272  0\n"
 			"fpu    xmm7h .64 280  0\n"
-			"fpu    x64   .64 288  0\n");
+
+			"xmm@fpu    xmm8  .128 288  4\n"
+			"fpu    xmm8l .64 288  0\n"
+			"fpu    xmm8h .64 296  0\n"
+
+			"xmm@fpu    xmm9  .128 304  4\n"
+			"fpu    xmm9l .64 304  0\n"
+			"fpu    xmm9h .64 312  0\n"
+
+			"xmm@fpu    xmm10 .128 320  4\n"
+			"fpu    xmm10l .64 320  0\n"
+			"fpu    xmm10h .64 328  0\n"
+
+			"xmm@fpu    xmm11 .128 336  4\n"
+			"fpu    xmm11l .64 336  0\n"
+			"fpu    xmm11h .64 344  0\n"
+
+			"xmm@fpu    xmm12 .128 352  4\n"
+			"fpu    xmm12l .64 352  0\n"
+			"fpu    xmm12h .64 360  0\n"
+
+			"xmm@fpu    xmm13 .128 368  4\n"
+			"fpu    xmm13l .64 368  0\n"
+			"fpu    xmm13h .64 376  0\n"
+
+			"xmm@fpu    xmm14 .128 384  4\n"
+			"fpu    xmm14l .64 384  0\n"
+			"fpu    xmm14h .64 392  0\n"
+
+			"xmm@fpu    xmm15 .128 400  4\n"
+			"fpu    xmm15l .64 400  0\n"
+			"fpu    xmm15h .64 408  0\n"
+			"fpu    x64   .64 416  0\n");
 		return prof;
 	}
 #if 0
