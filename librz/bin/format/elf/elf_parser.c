@@ -182,6 +182,10 @@ char *elf_regstate(RzBinFile *bf) {
 	return regstate(bf);
 }
 
+RzPVector /*<RzBinRegValue *>*/ *elf_regvalues(RzBinFile *bf) {
+	return regvalues(bf);
+}
+
 void elf_destroy(RzBinFile *bf) {
 	return destroy(bf);
 }

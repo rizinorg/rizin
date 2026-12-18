@@ -3,6 +3,7 @@
 
 #include <rz_core.h>
 #include <rz_bin_dwarf.h>
+#include "../../librz/bin/format/elf/elf_specs.h"
 #include "minunit.h"
 
 // --------------------------
@@ -1206,6 +1207,276 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+static int mock_core_fpu_file_type(RzBinFile *bf) {
+	return RZ_BIN_TYPE_CORE;
+}
+
+static RzBinInfo *mock_core_fpu_info(RzBinFile *bf) {
+	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
+	if (!ret) {
+		return NULL;
+	}
+	ret->file = rz_str_dup(bf->file);
+	ret->arch = rz_str_dup("arm");
+	ret->bits = 64;
+	ret->has_va = 1;
+	return ret;
+}
+
+static RzPVector /*<RzBinRegValue *>*/ *mock_core_fpu_regvalues(RzBinFile *bf) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_reg_value_free);
+	if (!ret) {
+		return NULL;
+	}
+	// 1.5 in IEEE-754 binary64 = 0x3ff8000000000000
+	RzBinRegValue *d0 = rz_bin_reg_value_new("d0", rz_bv_new_from_ut64(64, 0x3ff8000000000000ULL));
+	rz_pvector_push(ret, d0);
+	// Size mismatch entry (should be safely ignored)
+	RzBinRegValue *bad = rz_bin_reg_value_new("d1", rz_bv_new_from_ut64(32, 0x3fc00000U));
+	rz_pvector_push(ret, bad);
+	return ret;
+}
+
+static RzBinPlugin mock_core_fpu_plugin = {
+	.name = "mock_core_fpu",
+	.desc = "Mock core plugin with regvalues only",
+	.license = "LGPL3",
+	.load_buffer = load_buffer,
+	.check_buffer = check_buffer,
+	.file_type = mock_core_fpu_file_type,
+	.info = mock_core_fpu_info,
+	.regvalues = mock_core_fpu_regvalues,
+};
+
+static size_t append_elf_note(ut8 *dst, bool big_endian, const char *name, ut32 n_type, const ut8 *desc, ut32 descsz) {
+	ut32 namesz = name ? (ut32)strlen(name) + 1 : 0;
+	rz_write_ble32(dst + 0, namesz, big_endian);
+	rz_write_ble32(dst + 4, descsz, big_endian);
+	rz_write_ble32(dst + 8, n_type, big_endian);
+	size_t off = 12;
+	if (namesz) {
+		memcpy(dst + off, name, namesz);
+		off += RZ_ROUND(namesz, 4);
+	}
+	if (descsz && desc) {
+		memcpy(dst + off, desc, descsz);
+	}
+	off += RZ_ROUND(descsz, 4);
+	return off;
+}
+
+static RzCoreFile *open_hex_buf(RzCore *core, const ut8 *buf, size_t len) {
+	char *hex = rz_hex_bin2strdup(buf, (int)len);
+	if (!hex) {
+		return NULL;
+	}
+	char *uri = rz_str_newf("hex://%s", hex);
+	free(hex);
+	if (!uri) {
+		return NULL;
+	}
+	RzCoreFile *cf = rz_core_file_open(core, uri, RZ_PERM_R, 0);
+	free(uri);
+	return cf;
+}
+
+static bool test_core_fpu_regvalues_and_arf_cmd(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_core_fpu_plugin);
+
+	RzCoreFile *cf = rz_core_file_open(core, "hex://00112233", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open mock core file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load mock core file");
+
+	rz_debug_reg_apply_bin_regvalues(rz_analysis_get_reg(core->analysis), NULL);
+
+	char *d0_str = rz_core_cmd_str(core, "arF d0");
+	mu_assert_notnull(d0_str, "arF d0 output");
+	rz_str_trim(d0_str);
+	mu_assert_streq(d0_str, "1.5", "d0 loaded from regvalues without regstate");
+	free(d0_str);
+
+	char *drf_str = rz_core_cmd_str(core, "drF");
+	mu_assert_notnull(drf_str, "drF output");
+	mu_assert_notnull(strstr(drf_str, "d0 = 1.5"), "drF synced from regvalues without regstate");
+	free(drf_str);
+
+	// Test 16-bit, 32-bit, 64-bit assignment and color output on changed register
+	rz_reg_arena_push(rz_analysis_get_reg(core->analysis));
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "arF h2=1.5"), RZ_CMD_STATUS_OK, "assign 16-bit h2");
+	char *h2_str = rz_core_cmd_str(core, "arF h2");
+	rz_str_trim(h2_str);
+	mu_assert_streq(h2_str, "1.5", "read back 16-bit h2");
+	free(h2_str);
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "arF s3=2.25"), RZ_CMD_STATUS_OK, "assign 32-bit s3");
+	char *s3_str = rz_core_cmd_str(core, "arF s3");
+	rz_str_trim(s3_str);
+	mu_assert_streq(s3_str, "2.25", "read back 32-bit s3");
+	free(s3_str);
+
+	rz_config_set_i(core->config, "scr.color", 1);
+	char *arf_color = rz_core_cmd_str(core, "arF");
+	mu_assert_notnull(arf_color, "colored arF output");
+	mu_assert_notnull(strstr(arf_color, "d0 = 1.5"), "d0 present in colored arF");
+	free(arf_color);
+	rz_config_set_i(core->config, "scr.color", 0);
+
+	// Test 80-bit (x86 st0), 128-bit (arm32 q0), and invalid register error status
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "arF st0=3.5"), RZ_CMD_STATUS_OK, "assign 80-bit st0");
+	char *st0_str = rz_core_cmd_str(core, "arF st0");
+	rz_str_trim(st0_str);
+	mu_assert_streq(st0_str, "3.5", "read back 80-bit st0");
+	free(st0_str);
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "arF nonexistent_reg"), RZ_CMD_STATUS_ERROR, "unknown reg returns error");
+
+	rz_config_set(core->config, "asm.arch", "arm");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "arF q0=4.5"), RZ_CMD_STATUS_OK, "assign 128-bit q0");
+	char *q0_str = rz_core_cmd_str(core, "arF q0");
+	rz_str_trim(q0_str);
+	mu_assert_streq(q0_str, "4.5", "read back 128-bit q0");
+	free(q0_str);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_elf_core_arch_fpu_notes(void) {
+	// 1. Big-endian ELF64 EM_AARCH64 ET_CORE with NT_FPREGSET (528 bytes)
+	{
+		ut8 elf64[1024] = { 0 };
+		memcpy(elf64, "\x7f"
+			      "ELF",
+			4);
+		elf64[4] = ELFCLASS64;
+		elf64[5] = ELFDATA2MSB;
+		elf64[6] = EV_CURRENT;
+		rz_write_be16(elf64 + 16, ET_CORE);
+		rz_write_be16(elf64 + 18, EM_AARCH64);
+		rz_write_be32(elf64 + 20, EV_CURRENT);
+		rz_write_be64(elf64 + 32, 64); // e_phoff
+		rz_write_be16(elf64 + 52, 64); // e_ehsize
+		rz_write_be16(elf64 + 54, 56); // e_phentsize
+		rz_write_be16(elf64 + 56, 1); // e_phnum
+
+		ut8 fpdesc[528] = { 0 };
+		// Big-endian 128-bit v0: low 64-bit lane d0 sits at bytes 8..15
+		rz_write_be64(fpdesc + 8, 0x4004000000000000ULL); // 2.5
+		// v31 / dsp at 31 * 16 + 8
+		rz_write_be64(fpdesc + 31 * 16 + 8, 0x3ff8000000000000ULL); // 1.5
+
+		size_t note_off = 128;
+		size_t notes_sz = 0;
+		// Include an empty NT_PRSTATUS (descsz = 0) and a truncated NT_FPREGSET (descsz = 16) before valid note
+		notes_sz += append_elf_note(elf64 + note_off + notes_sz, true, "CORE", NT_PRSTATUS, NULL, 0);
+		notes_sz += append_elf_note(elf64 + note_off + notes_sz, true, "CORE", NT_FPREGSET, fpdesc, 16);
+		notes_sz += append_elf_note(elf64 + note_off + notes_sz, true, "CORE", NT_FPREGSET, fpdesc, sizeof(fpdesc));
+
+		// PT_NOTE phdr at offset 64
+		rz_write_be32(elf64 + 64, PT_NOTE);
+		rz_write_be64(elf64 + 64 + 8, note_off);
+		rz_write_be64(elf64 + 64 + 32, notes_sz);
+
+		RzCore *core = rz_core_new();
+		RzCoreFile *cf = open_hex_buf(core, elf64, note_off + notes_sz);
+		mu_assert_notnull(cf, "open big-endian aarch64 core");
+		mu_assert_true(rz_core_bin_load(core, NULL, 0), "load big-endian aarch64 core");
+
+		char *out = rz_core_cmd_str(core, "arF d0; arF dsp");
+		mu_assert_streq(out, "2.5\n1.5\n", "big-endian aarch64 d0 and dsp");
+		free(out);
+		rz_core_free(core);
+	}
+
+	// 2. Little-endian ELF32 EM_ARM ET_CORE with NT_FPREGSET (116 B) + NT_ARM_VFP (0x400, 260 B)
+	{
+		ut8 elf32[1024] = { 0 };
+		memcpy(elf32, "\x7f"
+			      "ELF",
+			4);
+		elf32[4] = ELFCLASS32;
+		elf32[5] = ELFDATA2LSB;
+		elf32[6] = EV_CURRENT;
+		rz_write_le16(elf32 + 16, ET_CORE);
+		rz_write_le16(elf32 + 18, EM_ARM);
+		rz_write_le32(elf32 + 20, EV_CURRENT);
+		rz_write_le32(elf32 + 28, 52); // e_phoff
+		rz_write_le16(elf32 + 40, 52); // e_ehsize
+		rz_write_le16(elf32 + 42, 32); // e_phentsize
+		rz_write_le16(elf32 + 44, 1); // e_phnum
+
+		ut8 fpa_desc[116] = { 0 };
+		ut8 vfp_desc[260] = { 0 };
+		rz_write_le64(vfp_desc + 0, 0x4012000000000000ULL); // d0 = 4.5
+		rz_write_le32(vfp_desc + 256, 0x60000000U); // fpscr
+
+		size_t note_off = 96;
+		size_t notes_sz = 0;
+		notes_sz += append_elf_note(elf32 + note_off + notes_sz, false, "CORE", NT_FPREGSET, fpa_desc, sizeof(fpa_desc));
+		notes_sz += append_elf_note(elf32 + note_off + notes_sz, false, "LINUX", 0x400, vfp_desc, sizeof(vfp_desc));
+
+		rz_write_le32(elf32 + 52, PT_NOTE);
+		rz_write_le32(elf32 + 52 + 4, (ut32)note_off);
+		rz_write_le32(elf32 + 52 + 16, (ut32)notes_sz);
+
+		RzCore *core = rz_core_new();
+		RzCoreFile *cf = open_hex_buf(core, elf32, note_off + notes_sz);
+		mu_assert_notnull(cf, "open arm32 vfp core");
+		mu_assert_true(rz_core_bin_load(core, NULL, 0), "load arm32 vfp core");
+
+		char *out = rz_core_cmd_str(core, "arF d0; arq fpscr");
+		mu_assert_streq(out, "4.5\n0x60000000\n", "arm32 NT_ARM_VFP d0 and fpscr");
+		free(out);
+		rz_core_free(core);
+	}
+
+	// 3. Big-endian ELF32 EM_SPARC and EM_SPARC32PLUS ET_CORE with NT_FPREGSET (144 B)
+	const ut16 sparc_machines[2] = { EM_SPARC, EM_SPARC32PLUS };
+	for (size_t m = 0; m < 2; m++) {
+		ut8 elf32[512] = { 0 };
+		memcpy(elf32, "\x7f"
+			      "ELF",
+			4);
+		elf32[4] = ELFCLASS32;
+		elf32[5] = ELFDATA2MSB;
+		elf32[6] = EV_CURRENT;
+		rz_write_be16(elf32 + 16, ET_CORE);
+		rz_write_be16(elf32 + 18, sparc_machines[m]);
+		rz_write_be32(elf32 + 20, EV_CURRENT);
+		rz_write_be32(elf32 + 28, 52); // e_phoff
+		rz_write_be16(elf32 + 40, 52); // e_ehsize
+		rz_write_be16(elf32 + 42, 32); // e_phentsize
+		rz_write_be16(elf32 + 44, 1); // e_phnum
+
+		ut8 sparc_fp[144] = { 0 };
+		rz_write_be32(sparc_fp + 0, 0x3fc00000U); // f0 = 1.5
+		rz_write_be32(sparc_fp + 132, 0x00000020U); // fsr
+
+		size_t note_off = 96;
+		size_t notes_sz = append_elf_note(elf32 + note_off, true, "CORE", NT_FPREGSET, sparc_fp, sizeof(sparc_fp));
+
+		rz_write_be32(elf32 + 52, PT_NOTE);
+		rz_write_be32(elf32 + 52 + 4, (ut32)note_off);
+		rz_write_be32(elf32 + 52 + 16, (ut32)notes_sz);
+
+		RzCore *core = rz_core_new();
+		RzCoreFile *cf = open_hex_buf(core, elf32, note_off + notes_sz);
+		mu_assert_notnull(cf, "open sparc32 core");
+		mu_assert_true(rz_core_bin_load(core, NULL, 0), "load sparc32 core");
+
+		char *out = rz_core_cmd_str(core, "arF f0; arq fsr");
+		mu_assert_streq(out, "1.5\n0x00000020\n", "sparc32 NT_FPREGSET f0 and fsr");
+		free(out);
+		rz_core_free(core);
+	}
+
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1222,6 +1493,8 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_core_fpu_regvalues_and_arf_cmd);
+	mu_run_test(test_elf_core_arch_fpu_notes);
 	return tests_passed != tests_run;
 }
 

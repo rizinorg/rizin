@@ -20,11 +20,13 @@ RZ_IPI void rz_bin_set_and_process_file(RzBinFile *bf, RzBinObject *o) {
 
 	// set register state only if the plugin is RZ_BIN_TYPE_CORE
 	free(o->regstate);
-	if (!plugin->file_type ||
-		!plugin->regstate ||
-		plugin->file_type(bf) != RZ_BIN_TYPE_CORE ||
-		!(o->regstate = plugin->regstate(bf))) {
+	rz_pvector_free(o->regvalues);
+	o->regvalues = NULL;
+	if (!plugin->file_type || plugin->file_type(bf) != RZ_BIN_TYPE_CORE) {
 		o->regstate = NULL;
+	} else {
+		o->regstate = plugin->regstate ? plugin->regstate(bf) : NULL;
+		o->regvalues = plugin->regvalues ? plugin->regvalues(bf) : NULL;
 	}
 
 	// set the virtual files.

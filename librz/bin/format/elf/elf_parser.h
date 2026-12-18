@@ -33,6 +33,7 @@ RzPVector /*<char *>*/ *elf_libs(RzBinFile *bf);
 RzPVector /*<RzBinReloc *>*/ *elf_relocs(RzBinFile *bf);
 int elf_get_file_type(RzBinFile *bf);
 char *elf_regstate(RzBinFile *bf);
+RzPVector /*<RzBinRegValue *>*/ *elf_regvalues(RzBinFile *bf);
 void elf_destroy(RzBinFile *bf);
 int elf_check_buffer_aux(RzBuffer *buf);
 RzBuffer *elf_create_elf(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt);
