@@ -935,6 +935,42 @@ repeat:
 	return NULL;
 }
 
+/**
+ * \brief Releases the mapping and the file descriptor held by \p m, but not \p m itself.
+ *
+ * After this call \p m is a valid but empty mapping (no buffer, no length, no descriptor)
+ * which can be either freed with rz_file_mmap_free() or mapped again.
+ */
+static void file_munmap(RZ_NONNULL RZ_BORROW RzMmap *m) {
+#if __WINDOWS__
+	if (m->buf) {
+		UnmapViewOfFile(m->buf);
+	}
+	if (m->fm) {
+		CloseHandle(m->fm);
+	}
+	if (m->fd != -1) {
+		_close(m->fd);
+	}
+	m->fm = NULL;
+#elif __UNIX__
+	if (m->buf && m->len != 0) {
+		munmap(m->buf, m->len);
+	}
+	if (m->fd != -1) {
+		close(m->fd);
+	}
+#else
+	free(m->buf);
+	if (m->fd != -1) {
+		close(m->fd);
+	}
+#endif
+	m->buf = NULL;
+	m->len = 0;
+	m->fd = -1;
+}
+
 #if __WINDOWS__
 static RzMmap *file_mmap(RzMmap *m) {
 	bool is_write = (m->perm & O_WRONLY) || (m->perm & O_RDWR);
@@ -963,7 +999,7 @@ static RzMmap *file_mmap(RzMmap *m) {
 	}
 	return m;
 err:
-	rz_file_mmap_free(m);
+	file_munmap(m);
 	return NULL;
 }
 #elif __UNIX__
@@ -977,7 +1013,8 @@ static RzMmap *file_mmap(RzMmap *m) {
 			MAP_SHARED, m->fd, 0);
 		if (m->buf == MAP_FAILED) {
 			rz_sys_perror("mmap");
-			rz_file_mmap_free(m);
+			m->buf = NULL;
+			m->len = 0;
 			return NULL;
 		}
 	}
@@ -988,7 +1025,6 @@ static RzMmap *file_mmap(RzMmap *m) {
 	m->len = lseek(m->fd, (off_t)0, SEEK_END);
 	m->buf = malloc(m->len);
 	if (!m->buf) {
-		rz_file_mmap_free(m);
 		return NULL;
 	}
 	lseek(m->fd, (off_t)0, SEEK_SET);
@@ -1006,6 +1042,7 @@ RZ_API RzMmap *rz_file_mmap(const char *file, int perm, int mode, ut64 base) {
 	m->base = base;
 	m->perm = perm;
 	m->len = 0;
+	m->fd = -1;
 	m->filename = rz_str_dup(file);
 	m->mode = mode;
 	if (!m->filename) {
@@ -1017,62 +1054,56 @@ RZ_API RzMmap *rz_file_mmap(const char *file, int perm, int mode, ut64 base) {
 		rz_file_mmap_free(m);
 		return NULL;
 	}
-	return file_mmap(m);
+	if (!file_mmap(m)) {
+		rz_file_mmap_free(m);
+		return NULL;
+	}
+	return m;
 }
 
 RZ_API void rz_file_mmap_free(RzMmap *m) {
 	if (!m) {
 		return;
 	}
-#if __WINDOWS__
-	if (m->buf) {
-		UnmapViewOfFile(m->buf);
-	}
-	if (m->fm) {
-		CloseHandle(m->fm);
-	}
-	if (m->fd != -1) {
-		_close(m->fd);
-	}
-#elif __UNIX__
-	munmap(m->buf, m->len);
-	if (m->fd != -1) {
-		close(m->fd);
-	}
-#endif
+	file_munmap(m);
 	free(m->filename);
 	free(m);
 }
 
-RZ_API void *rz_file_mmap_resize(RzMmap *m, ut64 newsize) {
-#if __WINDOWS__
-	if (m->buf) {
-		UnmapViewOfFile(m->buf);
+/**
+ * \brief Resizes the file mapped by \p m to \p newsize bytes and maps it again.
+ *
+ * \param m The mapping to resize
+ * \param newsize The new size of the file in bytes
+ * \return True when the file was resized and mapped again (the mapped buffer is \p m->buf,
+ *         which is NULL when \p newsize is 0), false otherwise. When it fails, \p m is still
+ *         valid and can be freed with rz_file_mmap_free(). On Unix, if the file cannot
+ *         be truncated, the previous mapping is left untouched; if the file was truncated
+ *         but cannot be mapped again, \p m is left empty (no buffer and length 0).
+ */
+RZ_API bool rz_file_mmap_resize(RZ_NONNULL RzMmap *m, ut64 newsize) {
+	rz_return_val_if_fail(m, false);
+#if __UNIX__
+	// The file is truncated before touching the mapping, so that a failure
+	// leaves the current mapping (and the buffers pointing to it) valid.
+	if (!rz_sys_truncate(m->filename, newsize)) {
+		return false;
 	}
-	if (m->fm) {
-		CloseHandle(m->fm);
-	}
-	if (m->fd != -1) {
-		_close(m->fd);
-	}
-#elif __UNIX__
-	if (m->buf && m->len != 0 && munmap(m->buf, m->len) != 0) {
-		return NULL;
+	file_munmap(m);
+#else
+	file_munmap(m);
+	if (!rz_sys_truncate(m->filename, newsize)) {
+		return false;
 	}
 #endif
-	if (!rz_sys_truncate(m->filename, newsize)) {
-		return NULL;
-	}
 	m->fd = rz_sys_open(m->filename, m->perm, m->mode);
 	if (m->fd == -1) {
-		rz_file_mmap_free(m);
-		return NULL;
+		return false;
 	}
-	// In case of mmap failure it frees the RzMmap and return NULL
 	if (!file_mmap(m)) {
-		return NULL;
+		return false;
 	}
-	return m->buf;
+	return true;
 }
 
 RZ_API char *rz_file_temp(const char *prefix) {

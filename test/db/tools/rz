@@ -391,7 +391,7 @@ TOOL=rz-bin
 ARGS=-h
 EXIT_STATUS=1
 EXPECT=<<EOF
-[36mUsage: [0mrz-bin [-AcdeEghHiIjlLMqrRsSUvVxzZ] [-@ at] [-a arch] [-b bits] [-B addr]
+[36mUsage: [0mrz-bin [-AcdeEghHiIjlLMqRsSUvVxzZ] [-@ at] [-a arch] [-b bits] [-B addr]
               [-C F:C:D] [-f str] [-m addr] [-n str] [-N m:M] [-P pdb]
               [-o str] [-O str] [-k query] [-D lang symname] file
  [32m-@[0m[33m addr [0m     [0mShow section, symbol, or import at the given address
@@ -433,7 +433,6 @@ EXPECT=<<EOF
  [32m-q[0m           [0mQuiet mode, just show fewer data
  [32m-qq[0m          [0mShow less info (no offset/size for -z for ex.)
  [32m-Q[0m           [0mShow load address used by dlopen (non-aslr libs)
- [32m-r[0m           [0mShow output in rizin format
  [32m-R[0m           [0mShow relocations
  [32m-s[0m           [0mSymbols
  [32m-S[0m           [0mSections

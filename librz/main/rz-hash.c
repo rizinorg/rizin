@@ -209,7 +209,10 @@ static void rz_hash_show_algorithms(RzHashContext *ctx) {
 
 #define rz_hash_ctx_set_signed(x, k, i) \
 	do { \
-		(x)->k = strtoll((i), NULL, 0); \
+		if (!rz_num_is_valid_input(NULL, (i))) { \
+			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "invalid number '%s'\n", (i)); \
+		} \
+		(x)->k = (st64)rz_num_math(NULL, (i)); \
 		if ((x)->k < 1) { \
 			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "argument must be > 0\n"); \
 		} \
@@ -217,7 +220,10 @@ static void rz_hash_show_algorithms(RzHashContext *ctx) {
 
 #define rz_hash_ctx_set_unsigned(x, k, i) \
 	do { \
-		(x)->k = strtoull((i), NULL, 0); \
+		if (!rz_num_is_valid_input(NULL, (i))) { \
+			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "invalid number '%s'\n", (i)); \
+		} \
+		(x)->k = rz_num_math(NULL, (i)); \
 		if ((x)->k < 1) { \
 			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "argument must be > 0\n"); \
 		} \

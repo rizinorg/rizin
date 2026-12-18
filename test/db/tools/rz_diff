@@ -1093,3 +1093,14 @@ ERROR: rz-diff: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=rz-diff does not log errors while probing the bin plugins
+TOOL=rz-diff
+ARGS=-t sections bins/other/rz-diff/true bins/other/rz-diff/false
+EXPECT=<<EOF
+--- bins/other/rz-diff/true
++++ bins/other/rz-diff/false
+
+EOF
+EXPECT_ERR=
+RUN

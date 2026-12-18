@@ -210,7 +210,7 @@ RZ_API RzAsmCode *rz_asm_code_new(void);
 RZ_API void *rz_asm_code_free(RzAsmCode *acode);
 RZ_API void rz_asm_equ_item_free(RzAsmEqu *equ);
 RZ_API bool rz_asm_code_set_equ(RzAsmCode *code, const char *key, const char *value);
-RZ_API char *rz_asm_code_equ_replace(RzAsmCode *code, char *str);
+RZ_API RZ_OWN char *rz_asm_code_equ_replace(RZ_NONNULL RzAsmCode *code, RZ_OWN RZ_NONNULL char *str);
 RZ_API char *rz_asm_code_get_hex(RzAsmCode *acode);
 
 /* op.c */

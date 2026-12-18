@@ -34,19 +34,6 @@ static int libc_printf(void *user, const char *format, ...) {
 	return 0;
 }
 
-static RzPrintIsInterruptedCallback is_interrupted_cb = NULL;
-
-RZ_API bool rz_print_is_interrupted(void) {
-	if (is_interrupted_cb) {
-		return is_interrupted_cb();
-	}
-	return false;
-}
-
-RZ_API void rz_print_set_is_interrupted_cb(RzPrintIsInterruptedCallback cb) {
-	is_interrupted_cb = cb;
-}
-
 RZ_API RzPrint *rz_print_new(void) {
 	RzPrint *p = RZ_NEW0(RzPrint);
 	if (!p) {

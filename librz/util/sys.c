@@ -2001,7 +2001,7 @@ RZ_API int rz_sys_truncate_fd(int fd, ut64 length) {
 #endif
 }
 
-RZ_API int rz_sys_truncate(const char *file, int sz) {
+RZ_API int rz_sys_truncate(const char *file, ut64 sz) {
 #if __WINDOWS__
 	int fd = rz_sys_open(file, O_RDWR, 0644);
 	if (fd == -1) {
@@ -2016,7 +2016,11 @@ RZ_API int rz_sys_truncate(const char *file, int sz) {
 	close(fd);
 	return true;
 #else
-	return truncate(file, sz) == 0;
+	if (sz > (ut64)INT64_MAX) {
+		// the size does not fit in off_t.
+		return false;
+	}
+	return truncate(file, (off_t)sz) == 0;
 #endif
 }
 
