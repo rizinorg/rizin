@@ -52,7 +52,23 @@ typedef struct interp_driver_message_t {
 	} payload;
 } InterpDriverMessage;
 
-#define DRIVER_MAIN_CH_SIZE 16 ///< TODO: optimize this to be small but blocking any interpreters under practical circumstances
+#define DRIVER_MAIN_CH_MIN_SIZE 16
+
+/**
+ * \brief Compute the capacity of InterpDriver.main_ch for \p n_threads workers.
+ *
+ * Each worker can have at most one synchronous IO or block-lift request in flight
+ * (blocking on InterpThread.ch until answered) plus asynchronous
+ * DRIVER_MESSAGE_INTERP_RESULT messages queued ahead of its next request.
+ * Sizing the ring buffer to at least 2 * n_threads (minimum 16) prevents
+ * writer stalls on high-core-count runs while keeping the buffer compact.
+ */
+static size_t driver_main_ch_size(size_t n_threads) {
+	if (n_threads > SIZE_MAX / 2) {
+		return n_threads;
+	}
+	return RZ_MAX(DRIVER_MAIN_CH_MIN_SIZE, n_threads * 2);
+}
 
 typedef struct interp_driver_t {
 	/**
@@ -278,7 +294,7 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 	if (!driver.entry_points_ch) {
 		goto err_il_cache;
 	}
-	driver.main_ch = rz_th_ring_buf_new(DRIVER_MAIN_CH_SIZE, sizeof(InterpDriverMessage));
+	driver.main_ch = rz_th_ring_buf_new(driver_main_ch_size(config->n_threads), sizeof(InterpDriverMessage));
 	if (!driver.main_ch) {
 		goto err_entry_points_ch;
 	}
