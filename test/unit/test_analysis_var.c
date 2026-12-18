@@ -776,11 +776,146 @@ static bool test_x86_chkstk_stack_delta(void) {
 	mu_end;
 }
 
+static bool test_extract_rarg_synthetic_reg_item(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(
+		core->analysis, "fcn", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	fcn->cc = rz_str_constpool_get(&core->analysis->constpool, "amd64");
+
+	RzRegItem synth_edi = { .name = "edi", .size = 0 };
+	RzRegItem synth_eax = { .name = "eax", .size = 0 };
+	RzAnalysisValue src_val = { .type = RZ_ANALYSIS_VAL_REG, .reg = &synth_edi };
+	RzAnalysisValue dst_val = { .type = RZ_ANALYSIS_VAL_REG, .reg = &synth_eax };
+	RzAnalysisOp op = { 0 };
+	op.addr = 0x1000;
+	op.type = RZ_ANALYSIS_OP_TYPE_MOV;
+	op.src[0] = &src_val;
+	op.dst = &dst_val;
+
+	int reg_set[16] = { 0 };
+	int count = 0;
+	rz_analysis_extract_rarg(core->analysis, &op, fcn, reg_set, &count);
+	mu_assert_eq(count, 1, "synthetic size-0 edi promoted to rdi arg");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"), "rdi reg arg recovered");
+
+	RzRegItem known_esi = { .name = "esi", .size = 32 };
+	src_val.reg = &known_esi;
+	op.addr = 0x1002;
+	rz_analysis_extract_rarg(core->analysis, &op, fcn, reg_set, &count);
+	mu_assert_eq(count, 2, "known size-32 esi promoted to rsi arg");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rsi"), "rsi reg arg recovered");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_recover_vars_block_edge_cases(void) {
+	// Contiguous small (<32B), medium (40B), large (>4096B heap-buf), and partial-map blocks with io.ff=false.
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+	rz_config_set_bool(core->config, "io.ff", false);
+	mu_assert_true(rz_core_file_open_load(core, "malloc://4300", 0x1000, RZ_PERM_RWX, false),
+		"open map");
+
+	ut8 code[4300];
+	memset(code, 0x90, sizeof(code));
+	code[0] = 0x89; // mov eax, edi
+	code[1] = 0xf8;
+	code[14] = 0x89; // mov ecx, esi (inside <32B block trailing bytes)
+	code[15] = 0xf1;
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, code, sizeof(code)), "write code");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(
+		core->analysis, "fcn", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	fcn->cc = rz_str_constpool_get(&core->analysis->constpool, "amd64");
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0x1000, 16);
+	mu_assert_notnull(bb, "small block");
+	rz_analysis_function_add_block(fcn, bb);
+	rz_analysis_block_unref(bb);
+
+	// Small (<32B) block uses buffered fast path including trailing bytes.
+	rz_core_recover_vars(core, fcn, false);
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"),
+		"small block buffered fast path recovers rdi");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rsi"),
+		"small block buffered fast path recovers trailing rsi");
+
+	// Large (>4096B) block uses heap-allocated bb_buf fast path.
+	rz_analysis_function_delete_all_vars(fcn);
+	rz_analysis_block_set_size(bb, 4200);
+	rz_core_recover_vars(core, fcn, false);
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"),
+		"large (>4096B) heap-buffer fast path recovers rdi");
+
+	// Extend block past the 4300-byte map into an unmapped tail with io.ff=false.
+	rz_analysis_function_delete_all_vars(fcn);
+	rz_analysis_block_set_size(bb, 4400);
+	rz_core_recover_vars(core, fcn, false);
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"),
+		"partial map fallback recovers rdi");
+	rz_core_free(core);
+
+	// Block ending at UT64_MAX whose final instruction straddles UT64_MAX must not wrap to 0x0.
+	RzCore *core_hi = rz_core_new();
+	mu_assert_notnull(core_hi, "core_hi");
+	rz_config_set_string(core_hi->config, "asm.arch", "x86");
+	rz_config_set_integer(core_hi->config, "asm.bits", 64);
+	const ut64 hi_addr = UT64_MAX - 64;
+	mu_assert_true(rz_core_file_open_load(core_hi, "malloc://64", hi_addr, RZ_PERM_RWX, false),
+		"open hi map");
+	mu_assert_true(rz_core_file_open_load(core_hi, "malloc://32", 0x0, RZ_PERM_RWX, false),
+		"open low wrap-detection map at 0x0");
+
+	ut8 low_code[32];
+	memset(low_code, 0x90, sizeof(low_code));
+	low_code[7] = 0x89; // mov eax, esi at wrapped addr (UT64_MAX - 2) + 10 == 7
+	low_code[8] = 0xf0;
+	mu_assert_true(rz_io_write_at(core_hi->io, 0x0, low_code, sizeof(low_code)),
+		"write low_code");
+
+	ut8 hi_code[64];
+	memset(hi_code, 0x90, sizeof(hi_code));
+	hi_code[0] = 0x89; // mov eax, edi
+	hi_code[1] = 0xf8;
+	hi_code[62] = 0x48; // movabs rax, imm64 (10-byte op straddling UT64_MAX)
+	hi_code[63] = 0xb8;
+	mu_assert_true(rz_io_write_at(core_hi->io, hi_addr, hi_code, sizeof(hi_code)),
+		"write hi_code");
+
+	RzAnalysisFunction *hi_fcn = rz_analysis_create_function(
+		core_hi->analysis, "hi_fcn", hi_addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(hi_fcn, "hi_fcn");
+	hi_fcn->cc = rz_str_constpool_get(&core_hi->analysis->constpool, "amd64");
+	RzAnalysisBlock *hi_bb = rz_analysis_create_block(core_hi->analysis, hi_addr, 64);
+	mu_assert_notnull(hi_bb, "hi_bb");
+	rz_analysis_function_add_block(hi_fcn, hi_bb);
+	rz_analysis_block_unref(hi_bb);
+
+	rz_core_recover_vars(core_hi, hi_fcn, false);
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(hi_fcn, "rdi"),
+		"UT64_MAX block recovers rdi without OOB");
+	mu_assert_null(rz_analysis_function_get_reg_var_at(hi_fcn, "rsi"),
+		"UT64_MAX straddling op must not wrap to 0x7 and recover rsi");
+	rz_core_free(core_hi);
+
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
 	mu_run_test(test_x86_stack_var_recovery);
 	mu_run_test(test_x86_chkstk_stack_delta);
+	mu_run_test(test_extract_rarg_synthetic_reg_item);
+	mu_run_test(test_recover_vars_block_edge_cases);
 #if !ASAN
 	mu_run_test(test_rz_analysis_var);
 #endif
