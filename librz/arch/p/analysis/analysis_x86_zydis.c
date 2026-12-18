@@ -2048,6 +2048,12 @@ static void set_src_dst(RzReg *reg, RzAnalysisValue *val, X86ZYDISContext *zydx,
 	default:
 		break;
 	}
+	if (INSOP(x).actions & ZYDIS_OPERAND_ACTION_MASK_READ) {
+		val->access |= RZ_ANALYSIS_ACC_R;
+	}
+	if (INSOP(x).actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) {
+		val->access |= RZ_ANALYSIS_ACC_W;
+	}
 }
 
 static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, int mode, X86ZYDISContext *zydx) {
@@ -2482,6 +2488,9 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 	case X86_INS_MOVQ:
 	case X86_INS_MOVDQ2Q: {
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		if (zydx->zydecode->mnemonic == X86_INS_MOVSX || zydx->zydecode->mnemonic == X86_INS_MOVSXD) {
+			op->sign = true;
+		}
 		op0_memimmhandle(op, zydx, regsz, a->bits);
 		op1_memimmhandle(op, zydx, regsz, a->bits);
 	} break;

@@ -2401,6 +2401,7 @@ wint_t
 int8_t
 size_t *
 =
+fcn.0000f770
 fcn.00011b90
 fcn.0000e780
 fcn.0000c0f0
