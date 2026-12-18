@@ -1183,11 +1183,15 @@ Gadget 0x42f3a4
 Stack change: 0x2c730
 Changed registers: x2 x30 x29 sp 
 Register dependencies:
+Memory Write: x2 Initial Value: 0xffffffffffffffff New Value: 0x6200
+Memory Write: x2 Initial Value: 0xffffffffffffffff New Value: 0x6200
 
 Gadget 0x42f538
 Stack change: 0x2cd30
 Changed registers: x3 x30 x29 sp 
 Register dependencies:
+Memory Write: x3 Initial Value: 0xffffffffffffffff New Value: 0x6200
+Memory Write: x3 Initial Value: 0xffffffffffffffff New Value: 0x6200
 
 Gadget 0x434d0c
 Stack change: 0x870
@@ -1424,6 +1428,8 @@ Gadget 0x44bf40
 Stack change: 0x20
 Changed registers: sp 
 Register dependencies:
+Memory Write: x8 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
+Memory Write: x8 Initial Value: 0x0 New Value: 0xffffffffffffffff
 
 Gadget 0x44bf44
 Stack change: 0x20
@@ -2001,11 +2007,15 @@ Gadget 0x42f3a4
 Stack change: 0x2c730
 Changed registers: x2 x30 x29 sp 
 Register dependencies:
+Memory Write: x2 Initial Value: 0xffffffffffffffff New Value: 0x6200
+Memory Write: x2 Initial Value: 0xffffffffffffffff New Value: 0x6200
 
 Gadget 0x42f538
 Stack change: 0x2cd30
 Changed registers: x3 x30 x29 sp 
 Register dependencies:
+Memory Write: x3 Initial Value: 0xffffffffffffffff New Value: 0x6200
+Memory Write: x3 Initial Value: 0xffffffffffffffff New Value: 0x6200
 
 Gadget 0x434d0c
 Stack change: 0x870
@@ -2242,6 +2252,8 @@ Gadget 0x44bf40
 Stack change: 0x20
 Changed registers: sp 
 Register dependencies:
+Memory Write: x8 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
+Memory Write: x8 Initial Value: 0x0 New Value: 0xffffffffffffffff
 
 Gadget 0x44bf44
 Stack change: 0x20
