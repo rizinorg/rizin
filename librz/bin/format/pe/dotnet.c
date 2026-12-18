@@ -83,8 +83,8 @@ static ut8 *read_tilde_table_rows(RzBuffer *b, ut32 rowcount, ut32 rowsize) {
 static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr *clr) {
 	Pe_image_metadata_tilde_header *tilde = clr->tilde;
 
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut64 o_addr = 0;
+	if (!rz_buf_tell(b, &o_addr) || !rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
@@ -291,7 +291,7 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 		}
 
 #define TRY_SEEK(rowsize, rowcountname) \
-	if (rz_buf_seek(b, (rowsize) * (st64)rowcounts->rowcountname, RZ_BUF_CUR) < 0) { \
+	if (!rz_buf_seek(b, (ut64)((rowsize) * (st64)rowcounts->rowcountname), RZ_BUF_CUR, NULL)) { \
 		RZ_LOG_WARN("seeking #rowcountname (size %d)\n", rowsize); \
 		goto error; \
 	}
@@ -756,18 +756,18 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 	}
 
 	free(rowcounts);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 	return 0;
 
 error:
 	free(rowcounts);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 	return -1;
 }
 
 static int read_image_clr_header(RzBuffer *b, ut64 addr, Pe_image_clr_header *header) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut64 o_addr = 0;
+	if (!rz_buf_tell(b, &o_addr) || !rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 	ut8 buf[sizeof(Pe_image_clr_header)];
@@ -794,13 +794,13 @@ static int read_image_clr_header(RzBuffer *b, ut64 addr, Pe_image_clr_header *he
 	PE_READ_STRUCT_FIELD(header, Pe_image_clr_header, ExportAddressTableJumpsSize, 32);
 	PE_READ_STRUCT_FIELD(header, Pe_image_clr_header, ManagedNativeHeaderAddress, 32);
 	PE_READ_STRUCT_FIELD(header, Pe_image_clr_header, ManagedNativeHeaderSize, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 	return sizeof(Pe_image_clr_header);
 }
 
 int bin_pe_dotnet_read_method_header(Pe_image_clr *clr, RzBuffer *b, RzBinSymbol *sym) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, sym->paddr, RZ_BUF_SET) < 0) {
+	ut64 o_addr = 0;
+	if (!rz_buf_tell(b, &o_addr) || !rz_buf_seek(b, sym->paddr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
@@ -831,7 +831,7 @@ int bin_pe_dotnet_read_method_header(Pe_image_clr *clr, RzBuffer *b, RzBinSymbol
 		rz_warn_if_reached();
 	}
 
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 	return 0;
 }
 

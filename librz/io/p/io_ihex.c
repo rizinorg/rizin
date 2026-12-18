@@ -36,6 +36,7 @@ KK = 0 - (sum of all bytes)
 #include <sys/types.h>
 
 #include "rz_io_plugins.h"
+#include "../io_private.h"
 
 // struct Rihex : holds sparse buffer + its own fd, for internal management
 typedef struct {
@@ -55,7 +56,7 @@ static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 		eprintf("ihex:write(): sparse write failed\n");
 		return -1;
 	}
-	rz_buf_seek(rih->rbuf, count, RZ_BUF_CUR);
+	rz_buf_seek(rih->rbuf, count, RZ_BUF_CUR, NULL);
 	if (!ihex_write(fd, rih)) {
 		return -1;
 	}
@@ -131,7 +132,7 @@ static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	memset(buf, io->Oxff, count);
 	int r = rz_buf_read_at(rih->rbuf, io->off, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(rih->rbuf, r, RZ_BUF_CUR);
+		rz_buf_seek(rih->rbuf, r, RZ_BUF_CUR, NULL);
 	}
 	// sparse read return >= 0 but < count still means everything was read successfully,
 	// just maybe not entirely populated by chunks:
@@ -155,7 +156,7 @@ static ut64 __lseek(struct rz_io_t *io, RzIODesc *fd, ut64 offset, int whence) {
 		return -1;
 	}
 	rih = fd->data;
-	io->off = rz_buf_seek(rih->rbuf, offset, whence);
+	io->off = io_buf_seek(rih->rbuf, offset, whence);
 	return io->off;
 }
 

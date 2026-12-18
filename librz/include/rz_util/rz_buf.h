@@ -23,7 +23,7 @@ typedef st64 (*RzBufferRead)(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len);
 typedef st64 (*RzBufferWrite)(RzBuffer *b, const ut8 *buf, ut64 len);
 typedef ut64 (*RzBufferGetSize)(RzBuffer *b);
 typedef bool (*RzBufferResize)(RzBuffer *b, ut64 newsize);
-typedef st64 (*RzBufferSeek)(RzBuffer *b, st64 addr, int whence);
+typedef bool (*RzBufferSeek)(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset);
 typedef ut8 *(*RzBufferGetWholeBuf)(RzBuffer *b, ut64 *sz);
 typedef void (*RzBufferFreeWholeBuf)(RzBuffer *b);
 typedef RzList *(*RzBufferNonEmptyList)(RzBuffer *b);
@@ -76,29 +76,7 @@ typedef enum {
 
 /* utils */
 
-/// change cur according to addr and whence (RZ_BUF_SET/RZ_BUF_CUR/RZ_BUF_END)
-static inline st64 rz_seek_offset(ut64 cur, ut64 length, st64 addr, int whence) {
-	switch (whence) {
-	case RZ_BUF_CUR:
-		if (ST64_ADD_OVFCHK((st64)cur, addr)) {
-			return -1;
-		}
-		return cur + addr;
-	case RZ_BUF_SET:
-		if ((st64)addr < 0) {
-			return -1;
-		}
-		return addr;
-	case RZ_BUF_END:
-		if (ST64_ADD_OVFCHK((st64)length, addr)) {
-			return -1;
-		}
-		return length + addr;
-	default:
-		rz_warn_if_reached();
-		return -1;
-	}
-}
+RZ_API bool rz_seek_offset(ut64 cur, ut64 length, ut64 addr, int whence, RZ_NONNULL RZ_OUT ut64 *out);
 
 /* constructors */
 RZ_API RZ_OWN RzBuffer *rz_buf_new_empty(ut64 len);
@@ -148,11 +126,11 @@ RZ_API st64 rz_buf_fwrite_at(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL const
 RZ_API st64 rz_buf_insert_bytes(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL const ut8 *buf, ut64 len);
 RZ_API st64 rz_buf_read(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_OUT ut8 *buf, ut64 len);
 RZ_API st64 rz_buf_read_at(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL RZ_OUT ut8 *buf, ut64 len);
-RZ_API st64 rz_buf_seek(RZ_NONNULL RzBuffer *b, st64 addr, int whence);
+RZ_API bool rz_buf_seek(RZ_NONNULL RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset);
 RZ_API st64 rz_buf_write(RZ_NONNULL RzBuffer *b, RZ_NONNULL const ut8 *buf, ut64 len);
 RZ_API st64 rz_buf_write_at(RZ_NONNULL RzBuffer *b, ut64 addr, RZ_NONNULL const ut8 *buf, ut64 len);
 RZ_API ut64 rz_buf_size(RZ_NONNULL RzBuffer *b);
-RZ_API ut64 rz_buf_tell(RZ_NONNULL RzBuffer *b);
+RZ_API bool rz_buf_tell(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_OUT ut64 *offset);
 RZ_API void rz_buf_free(RzBuffer *b);
 RZ_API void rz_buf_set_overflow_byte(RZ_NONNULL RzBuffer *b, ut8 Oxff);
 RZ_API bool rz_buf_is_bytes_buf(const RzBuffer *b);
@@ -176,11 +154,15 @@ RZ_API st64 rz_buf_uleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL ut64 *value);
 RZ_API st64 rz_buf_sleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL st64 *value);
 
 static inline st64 rz_buf_uleb128_at(RzBuffer *b, ut64 addr, ut64 *v) {
-	rz_buf_seek(b, addr, RZ_BUF_SET);
+	if (!rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
+		return -1;
+	}
 	return rz_buf_uleb128(b, v);
 }
 static inline st64 rz_buf_sleb128_at(RzBuffer *b, ut64 addr, st64 *v) {
-	rz_buf_seek(b, addr, RZ_BUF_SET);
+	if (!rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
+		return -1;
+	}
 	return rz_buf_sleb128(b, v);
 }
 
@@ -421,7 +403,10 @@ DEFINE_RZ_BUF_WRITE_OFFSET_BLE(64)
  */
 static inline ut8 rz_buf_peek(RZ_NONNULL RzBuffer *b) {
 	ut8 x = 0;
-	rz_buf_read8_at(b, rz_buf_tell(b), &x);
+	ut64 pos = 0;
+	if (rz_buf_tell(b, &pos)) {
+		rz_buf_read8_at(b, pos, &x);
+	}
 	return x;
 }
 

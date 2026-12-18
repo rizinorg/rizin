@@ -21,11 +21,15 @@ static inline RzBuffer *buf_take(RzBuffer *b, ut32 len) {
 	if (!(b && len)) {
 		return NULL;
 	}
-	RzBuffer *type_buffer = rz_buf_new_slice(b, rz_buf_tell(b), len);
+	ut64 pos = 0;
+	if (!rz_buf_tell(b, &pos)) {
+		return NULL;
+	}
+	RzBuffer *type_buffer = rz_buf_new_slice(b, pos, len);
 	if (!type_buffer) {
 		return NULL;
 	}
-	rz_buf_seek(b, len, RZ_BUF_CUR);
+	rz_buf_seek(b, len, RZ_BUF_CUR, NULL);
 	return type_buffer;
 }
 
@@ -33,7 +37,8 @@ static inline bool buf_empty(RzBuffer *b) {
 	if (!b) {
 		return true;
 	}
-	return rz_buf_tell(b) >= rz_buf_size(b);
+	ut64 pos = 0;
+	return !rz_buf_tell(b, &pos) || pos >= rz_buf_size(b);
 }
 
 static inline void buf_read_padding(RzBuffer *b) {
@@ -46,7 +51,7 @@ static inline void buf_read_padding(RzBuffer *b) {
 			return;
 		}
 		if (padding > 0xf0) {
-			rz_buf_seek(b, (padding & 0x0f) - 1, RZ_BUF_CUR);
+			rz_buf_seek(b, (padding & 0x0f) - 1, RZ_BUF_CUR, NULL);
 		}
 	}
 }
@@ -57,20 +62,28 @@ static inline bool buf_read_u8_pascal_string(RzBuffer *b, char **result) {
 		return false;
 	}
 	const size_t size = 1 + (size_t)length;
-	*result = rz_buf_get_nstring(b, rz_buf_tell(b), size, false);
+	ut64 pos = 0;
+	if (!rz_buf_tell(b, &pos)) {
+		return false;
+	}
+	*result = rz_buf_get_nstring(b, pos, size, false);
 	return *result != NULL;
 }
 
 static inline bool buf_align(RzBuffer *b, ut64 alignment) {
-	const ut64 diff = rz_buf_tell(b) % alignment;
+	ut64 off = 0;
+	if (!rz_buf_tell(b, &off)) {
+		return false;
+	}
+	const ut64 diff = off % alignment;
 	if (diff <= 0) {
 		return true;
 	}
-	ut64 off = rz_buf_tell(b);
 	if (rz_buf_size(b) - off < alignment - diff) {
 		return false;
 	}
-	return rz_buf_seek(b, alignment - diff, RZ_BUF_CUR) == off + alignment - diff;
+	ut64 new_off = 0;
+	return rz_buf_seek(b, alignment - diff, RZ_BUF_CUR, &new_off) && new_off == off + alignment - diff;
 }
 
 RZ_IPI RzPdbMsfStream *pdb_raw_steam(const RzPdb *pdb, ut16 index);

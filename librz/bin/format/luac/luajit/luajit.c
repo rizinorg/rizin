@@ -392,7 +392,7 @@ static void parse_debug_info(RzBuffer *buf, LuaJITProto *proto, ut64 offset) {
 			break;
 		}
 		up_val->offset = curr;
-		rz_buf_seek(buf, curr, RZ_BUF_SET);
+		rz_buf_seek(buf, curr, RZ_BUF_SET, NULL);
 		char *str = NULL;
 		int len = rz_buf_read_string(buf, &str);
 		if (len < 0 && str == NULL) {
@@ -418,7 +418,7 @@ static void parse_debug_info(RzBuffer *buf, LuaJITProto *proto, ut64 offset) {
 			break;
 		}
 		local_var->offset = curr;
-		rz_buf_seek(buf, curr, RZ_BUF_SET);
+		rz_buf_seek(buf, curr, RZ_BUF_SET, NULL);
 		char *str = NULL;
 		int len = rz_buf_read_string(buf, &str);
 		if (len < 0 || str == NULL) {

@@ -578,7 +578,7 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 					}
 					printf("\"\n");
 				} else if (show_hex) {
-					rz_buf_seek(b, 0, RZ_BUF_SET);
+					rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 					for (i = 0; i < tmpsz; i++) {
 						printf("%02x", tmp[i]);
 					}

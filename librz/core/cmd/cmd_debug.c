@@ -2031,7 +2031,7 @@ static void consumeBuffer(RzCons *cons, RzBuffer *buf, const char *cmd, const ch
 		rz_cons_printf(cons, "%s", cmd);
 	}
 	int i;
-	rz_buf_seek(buf, 0, RZ_BUF_SET);
+	rz_buf_seek(buf, 0, RZ_BUF_SET, NULL);
 	for (i = 0; i < rz_buf_size(buf); i++) {
 		ut8 tmp;
 		if (!rz_buf_read8(buf, &tmp)) {

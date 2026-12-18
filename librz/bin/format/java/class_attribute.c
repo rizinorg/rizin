@@ -35,7 +35,7 @@ bool java_attribute_set_unknown(Attribute *attr, RzBuffer *buf) {
 		return true;
 	}
 	st64 size = (st64)attr->attribute_length;
-	rz_buf_seek(buf, size, RZ_BUF_CUR);
+	rz_buf_seek(buf, size, RZ_BUF_CUR, NULL);
 	return true;
 }
 
@@ -95,7 +95,7 @@ bool java_attribute_set_code(ConstPool **pool, ut32 poolsize, Attribute *attr, R
 	}
 
 	ac->code_offset = attr->offset + (is_oak ? 10 : 14); // 6 bytes for attribute + 8 as code
-	rz_buf_seek(buf, ac->code_length, RZ_BUF_CUR);
+	rz_buf_seek(buf, ac->code_length, RZ_BUF_CUR, NULL);
 	if (!rz_buf_read_be16(buf, &ac->exceptions_count)) {
 		free(ac);
 		return false;

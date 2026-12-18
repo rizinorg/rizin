@@ -27,12 +27,12 @@ static bool read_image_resource_directory_aux(RzBuffer *b, Pe_image_resource_dir
 }
 
 static int read_image_resource_directory(RzBuffer *b, ut64 addr, Pe_image_resource_directory *dir) {
-	st64 tmp = rz_buf_tell(b);
-	if (tmp < 0) {
+	ut64 tmp = 0;
+	if (!rz_buf_tell(b, &tmp)) {
 		return -1;
 	}
 
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
@@ -40,7 +40,7 @@ static int read_image_resource_directory(RzBuffer *b, ut64 addr, Pe_image_resour
 		return -1;
 	}
 
-	if (rz_buf_seek(b, tmp, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(b, tmp, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
@@ -1319,12 +1319,12 @@ static char *_resource_type_str(int type) {
 }
 
 static int read_image_resource_directory_entry(RzBuffer *b, ut64 addr, Pe_image_resource_directory_entry *entry) {
-	st64 tmp = rz_buf_tell(b);
-	if (tmp < 0) {
+	ut64 tmp = 0;
+	if (!rz_buf_tell(b, &tmp)) {
 		return -1;
 	}
 
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
@@ -1332,7 +1332,7 @@ static int read_image_resource_directory_entry(RzBuffer *b, ut64 addr, Pe_image_
 		return -1;
 	}
 
-	if (rz_buf_seek(b, tmp, RZ_BUF_SET) < 0) {
+	if (!rz_buf_seek(b, tmp, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 
@@ -1340,8 +1340,8 @@ static int read_image_resource_directory_entry(RzBuffer *b, ut64 addr, Pe_image_
 }
 
 static int read_image_resource_data_entry(RzBuffer *b, ut64 addr, Pe_image_resource_data_entry *entry) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut64 o_addr = 0;
+	if (!rz_buf_tell(b, &o_addr) || !rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 	ut8 buf[sizeof(Pe_image_resource_data_entry)];
@@ -1350,7 +1350,7 @@ static int read_image_resource_data_entry(RzBuffer *b, ut64 addr, Pe_image_resou
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, Size, 32);
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, CodePage, 32);
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, Reserved, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 	return sizeof(Pe_image_resource_data_entry);
 }
 

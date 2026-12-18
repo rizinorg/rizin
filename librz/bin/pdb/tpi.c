@@ -1148,7 +1148,7 @@ static Tpi_LF_Array *array_parse(RzBuffer *b, TpiLeafType leaf) {
 		rz_vector_push(&array->dimensions, &v);
 		rz_warn_if_fail(!buf_empty(b));
 		if (rz_buf_peek(b) == 0x00) {
-			rz_buf_seek(b, 1, RZ_BUF_CUR);
+			rz_buf_seek(b, 1, RZ_BUF_CUR, NULL);
 			break;
 		}
 	}

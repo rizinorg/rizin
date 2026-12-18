@@ -30,7 +30,10 @@ static bool read_reloc_ent_from_block(RZ_NONNULL RzVector /*<RzBinPeRelocEnt>*/ 
 static bool get_relocs_from_data_dir(RZ_NONNULL RzBinPEObj *bin, RZ_BORROW RZ_NONNULL RzVector /*<RzBinPeRelocEnt>*/ *relocs) {
 	rz_return_val_if_fail(bin->b && bin->nt_headers && bin->optional_header, false);
 	RzBuffer *b = bin->b;
-	const st64 o_addr = rz_buf_tell(b);
+	ut64 o_addr = 0;
+	if (!rz_buf_tell(b, &o_addr)) {
+		return false;
+	}
 
 	// get offset in file of first reloc block
 	ut64 offset = PE_(bin_pe_rva_to_paddr)(bin, bin->optional_header->DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress);
@@ -46,7 +49,7 @@ static bool get_relocs_from_data_dir(RZ_NONNULL RzBinPEObj *bin, RZ_BORROW RZ_NO
 
 	} while (offset < relocs_end_offset);
 
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 
 	return true;
 }

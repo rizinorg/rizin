@@ -113,8 +113,8 @@ static bool read_pe_debug_info(RzBinPEObj *bin, PE_(image_debug_directory_entry)
 }
 
 static int read_image_debug_directory_entry(RzBuffer *b, ut64 addr, PE_(image_debug_directory_entry) * entry) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut64 o_addr = 0;
+	if (!rz_buf_tell(b, &o_addr) || !rz_buf_seek(b, addr, RZ_BUF_SET, NULL)) {
 		return -1;
 	}
 	ut8 buf[sizeof(PE_(image_debug_directory_entry))];
@@ -127,7 +127,7 @@ static int read_image_debug_directory_entry(RzBuffer *b, ut64 addr, PE_(image_de
 	PE_READ_STRUCT_FIELD(entry, PE_(image_debug_directory_entry), SizeOfData, 32);
 	PE_READ_STRUCT_FIELD(entry, PE_(image_debug_directory_entry), AddressOfRawData, 32);
 	PE_READ_STRUCT_FIELD(entry, PE_(image_debug_directory_entry), PointerToRawData, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
+	rz_buf_seek(b, o_addr, RZ_BUF_SET, NULL);
 	return sizeof(PE_(image_debug_directory_entry));
 }
 
