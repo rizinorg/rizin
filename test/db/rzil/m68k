@@ -2681,6 +2681,73 @@ acc1 = 0x00000000
 EOF
 RUN
 
+NAME=m68k PC-relative BTST uses the EA word after the immediate without overflowing d16
+FILE=malloc://65536
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx 083a00057ffe @ 0x1000
+wx 20000000 @ 0x9000
+s 0x1000
+aezi
+aezv sr 0
+aezs
+ar sr
+ar pc
+wx 00002000 @ 0x9000
+s 0x1000
+aezi
+aezv sr 0
+aezs
+ar sr
+EOF
+EXPECT=<<EOF
+sr = 0x0
+sr = 0x0004
+pc = 0x00001006
+sr = 0x0
+sr = 0x0000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=m68k LEA distinguishes PC preindex, postindex and base suppression
+FILE=malloc://4096
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx 00000200 @ 0x112
+wx 00000300 @ 0x116
+wx 47fb012200100006 @ 0x100
+s 0x100
+aezi
+aezv d0 4
+aezs
+ar a3
+wx 47fb012600100006 @ 0x100
+s 0x100
+aezi
+aezv d0 4
+aezs
+ar a3
+wx 47fb01a01234 @ 0x100
+s 0x100
+aezi
+aezv d0 4
+aezs
+ar a3
+EOF
+EXPECT=<<EOF
+d0 = 0x4
+a3 = 0x00000306
+d0 = 0x4
+a3 = 0x0000020a
+d0 = 0x4
+a3 = 0x00001238
+EOF
+EXPECT_ERR=
+RUN
+
 NAME=m68k aez long MUL and DIV PC-relative bases skip instruction extensions
 FILE=malloc://4096
 ARGS=-a m68k -b 32 -E big
@@ -3643,11 +3710,19 @@ e asm.cpu=68040
 wx f23a6c11003e @ 0
 wx deadbeef0123456789abcdef @ 0x40
 s 0
+aoj 1~{[0].type}
+aoj 1~{[0].size}
+ao 1~^rzil
 aezi
 aezs
+ar pc
 p8 12 @ 0x40
 EOF
 EXPECT=<<EOF
+ill
+2
+rzil: (seq (set trap_op (bv 32 0x8)) (set trap_vector (bv 32 0x4)) (goto m68k_illegal))
+pc = 0x00000002
 deadbeef0123456789abcdef
 EOF
 RUN
@@ -7089,7 +7164,9 @@ aezi
 aezv sr 0x2000
 aezv a0 0x80
 aezs 2
+ar pc
 ar fpu_state
+ar pc=8
 aezs
 ar a0
 pxwj 4 @ 0x80
@@ -7105,6 +7182,7 @@ a0 = 0x00000068
 [521666560]
 sr = 0x2000
 a0 = 0x80
+pc = 0x00000004
 fpu_state = 0x00000001
 a0 = 0x00000080
 [0]
