@@ -193,7 +193,7 @@ RZ_API void rz_config_iterate_over(RZ_NONNULL const RzConfig *cfg, RZ_NONNULL Rz
 
 static inline bool config_init_var_bool(RzConfigVar *var, const char *name, const char *desc, bool value) {
 	var->name = rz_str_dup(name);
-	if (!name) {
+	if (!var->name) {
 		return false;
 	}
 	var->desc = rz_str_dup(desc);
@@ -204,7 +204,7 @@ static inline bool config_init_var_bool(RzConfigVar *var, const char *name, cons
 
 static inline bool config_init_var_integer(RzConfigVar *var, const char *name, const char *desc, ut64 value) {
 	var->name = rz_str_dup(name);
-	if (!name) {
+	if (!var->name) {
 		return false;
 	}
 	var->desc = rz_str_dup(desc);
@@ -246,7 +246,7 @@ static inline bool config_init_var_itv(RzConfigVar *var, const char *name, const
 		return false;
 	}
 	var->name = rz_str_dup(name);
-	if (!name) {
+	if (!var->name) {
 		return false;
 	}
 	var->desc = rz_str_dup(desc);
