@@ -1235,7 +1235,7 @@ static size_t ansi_byte_offset(const char *hl, size_t n) {
 static void __print_prompt(RzLine *line) {
 	RzCons *cons = line->cons;
 	int columns = rz_cons_get_size(line->cons, NULL) - 2;
-	int chars = RZ_MAX(1, strlen(line->buffer.data));
+	int chars = strlen(line->buffer.data);
 	int len, i, cols = RZ_MAX(1, columns - rz_str_ansi_len(line->prompt) - 2);
 	if (cons->line->prompt_type == RZ_LINE_PROMPT_OFFSET) {
 		rz_cons_gotoxy(line->cons, 0, cons->rows);
@@ -1268,6 +1268,7 @@ static void __print_prompt(RzLine *line) {
 	/* First pass: write a preview of the buffer to let the terminal know
 	 * the line width
 	 */
+	if (chars > 0)
 	fwrite(line->buffer.data, 1, RZ_MIN(cols, chars), stdout);
 	printf("\r%s", line->prompt);
 	if (i > 0) {
