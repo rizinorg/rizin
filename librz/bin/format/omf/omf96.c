@@ -354,33 +354,6 @@ const char *type_desc(const ut8 type) {
 	}
 }
 
-ut8 fixup_location_bits(const ut8 type) {
-	switch (type) {
-	case 0x00: // Low-order byte (8-bit displacement or low byte of 16-bit offset)
-		return RZ_BIN_RELOC_8;
-	case 0x01:
-	case 0x02:
-	case 0x04:
-	case 0x05:
-		return RZ_BIN_RELOC_16;
-	case 0x03:
-	case 0x09:
-	case 0x0D:
-		return RZ_BIN_RELOC_32;
-	case 0x06:
-	case 0x07:
-	case 0x08:
-	case 0x0A:
-	case 0x0C:
-		return 0;
-	case 0x0B:
-		return RZ_BIN_RELOC_64; ///< 48 bit
-	default:
-		rz_warn_if_reached();
-		return 0;
-	}
-}
-
 const char *fixup_location_desc(const ut8 type) {
 	/**
 	 * Location Is a 4-bit field that determines what type of LOCATION is
@@ -717,22 +690,6 @@ static bool is_extdef(const rz_bin_omf96_obj *obj, const char *name) {
 		}
 	}
 	return false;
-}
-
-OMF_symbol *find_sym_by_address(const rz_bin_omf96_obj *obj, const ut64 address) {
-	if (!(obj && obj->symbols_vec)) {
-		return NULL;
-	}
-
-	void **it;
-	rz_pvector_foreach (obj->symbols_vec, it) {
-		OMF_symbol *sym = (OMF_symbol *)*it;
-		const ut64 vaddr = rz_bin_omf_get_vaddr_sym(obj, sym);
-		if (vaddr == address) {
-			return sym;
-		}
-	}
-	return NULL;
 }
 
 static int load_omf_pubdef(const rz_bin_omf96_obj *obj, const OMF_record *record, const ut8 *buf, const ut64 buf_size) {
@@ -1313,27 +1270,6 @@ ut64 rz_bin_omf_get_vaddr_sym(const rz_bin_omf96_obj *obj, const OMF_symbol *sym
 	return section->vaddr + sym->offset;
 }
 
-const char *get_data_type(const ut8 data_type) {
-	switch (data_type) {
-	case 0: {
-		return "BIT";
-	}
-	case 1: {
-		return "DATA";
-	}
-	case 2: {
-		return "CODE";
-	}
-	case 3: {
-		return "CONST";
-	}
-	default: {
-		rz_warn_if_reached();
-		return NULL;
-	}
-	}
-}
-
 static void omf_structure_add_names(RzStructuredData *omf, const rz_bin_omf96_obj *obj) {
 	if (!rz_pvector_len(obj->lnames_vec)) {
 		return;
@@ -1718,37 +1654,6 @@ RzPVector /*<RzBinSection *>*/ *omf96_symbols(RZ_NONNULL const void *target_obj)
 	}
 	return ret;
 }
-
-ut64 get_target_vaddr(const rz_bin_omf96_obj *obj, ut8 target_type, ut32 target_datum) {
-	///< target_type == 0 -> SEGDEF index (1-based)
-	const size_t num_segments = rz_pvector_len(obj->sections_vec);
-	if (target_type == 0 && target_datum > 0 && target_datum <= num_segments) {
-		const OMF1_1_sections *section = (OMF1_1_sections *)rz_pvector_at(obj->sections_vec, target_datum - 1);
-		return section->vaddr;
-	}
-	return 0;
-}
-
-ut64 get_frame_vaddr(const rz_bin_omf96_obj *obj, ut8 frame_type, ut32 frame_datum, ut64 target_vaddr) {
-	switch (frame_type) {
-	case 1: ///< F1: GRPDEF index
-	{
-		const size_t num_groups = rz_pvector_len(obj->groups_vec);
-		if (frame_datum > 0 && frame_datum <= num_groups) {
-			const OMF_group *group = (OMF_group *)rz_pvector_at(obj->groups_vec, frame_datum - 1);
-			return group->vaddr;
-		}
-		break;
-	}
-	case 5: ///< F5: TARGET == FRAME
-		return target_vaddr;
-	default:
-		return 0;
-	}
-	return 0;
-}
-
-// OMF_symbol *find_sym_by_address(const rz_bin_omf96_obj *obj, const ut64 address);
 
 RzPVector /*<RzBinSection *>*/ *omf96_maps(RZ_NONNULL const void *target_obj) {
 	const rz_bin_omf96_obj *obj = (const rz_bin_omf96_obj *)target_obj;
