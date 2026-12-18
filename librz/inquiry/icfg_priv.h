@@ -34,10 +34,12 @@ struct rz_icfg_t {
 	 * symbol locations and/or all detected function prologues.
 	 * It gets extended with newly detected function entrypoints.
 	 *
-	 * If RZ_ICFG_HEURISTIC_FCN_SYMB_OVERWRITE is _not_ enabled,
-	 * the node classification will also remove elements from it.
+	 * TODO: For runtime it would be better to have a known_entry_set version.
+	 * There is only one case where we need the order of the entry points.
+	 * All other places just need to check if the vector contains an address.
+	 * For all these cases we should use a way faster set.
 	 */
-	RzVector /* ut64 */ known_entries;
+	RzVector /*<ut64>*/ known_entries;
 	/**
 	 * \brief Nodes which have to be judged to be a shared block or an entry point.
 	 */

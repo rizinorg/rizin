@@ -373,7 +373,7 @@ warn_fail:
  * It then spawns n interpreter threads, serving them IO requests, IL block lifting requests, collecting their results.
  */
 RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config, RZ_NONNULL RZ_BORROW RzICFG *icfg) {
-	rz_return_val_if_fail(config && config->analysis && config->io && config->bin && config->fcn_entry_points && config->n_threads > 0 && icfg, false);
+	rz_return_val_if_fail(config && config->analysis && config->io && config->bin && config->interp_entry_points && config->n_threads > 0 && icfg, false);
 	bool return_code = true;
 	bool breaked = false;
 
@@ -402,7 +402,7 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 	// Push all root entries
 	size_t entries_pushed = 0;
 	RzIterator it = (RzIterator){ 0 };
-	if (!rz_set_u_as_iter(config->fcn_entry_points, &it)) {
+	if (!rz_set_u_as_iter(config->interp_entry_points, &it)) {
 		goto err_main_ch;
 	}
 	ut64 *entry;
@@ -482,10 +482,10 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		case DRIVER_MESSAGE_INTERP_RESULT: {
 			RzAbsIntResult *res = msg.payload.interp_result.res;
 			if (res) {
-				if (!rz_absint_add_control_flow_to_icfg(icfg, res, config->fcn_entry_points, driver.entry_points_ch)) {
+				if (!rz_absint_add_control_flow_to_icfg(icfg, res, config->interp_entry_points, driver.entry_points_ch)) {
 					RZ_LOG_WARN("Failed to copy blocks to iCFG\n");
 				}
-				entries_pushed = rz_set_u_size(config->fcn_entry_points);
+				entries_pushed = rz_set_u_size(config->interp_entry_points);
 				rz_absint_result_apply_to_analysis(config->analysis, res);
 				rz_absint_result_free(msg.sender->inst, res);
 			} else {

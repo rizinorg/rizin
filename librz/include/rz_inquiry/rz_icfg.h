@@ -100,6 +100,11 @@ RZ_API bool rz_icfg_get_cfg(RZ_NONNULL RZ_BORROW RzICFG *icfg, ut64 entry_point,
 RZ_API void rz_cfg_fini(RZ_NULLABLE RZ_BORROW RzCFG *cfg);
 RZ_API const HtUP /*<ut64, RzVector<ut64>>*/ *rz_icfg_get_unaligned_overlaps(const RzICFG *icfg);
 
-RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE RzAnalysisFcnNameChooser chooser, void *chooser_priv);
+RZ_API bool rz_icfg_copy_to_analysis(
+	const RZ_NONNULL RzICFG *icfg,
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NULLABLE RzAnalysisFcnNameChooser chooser,
+	void *chooser_priv,
+	RzSetU *interp_entry_points);
 
 #endif // RZ_CFG

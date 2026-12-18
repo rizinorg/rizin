@@ -277,7 +277,11 @@ typedef struct rz_absint_driver_config_t {
 	RZ_BORROW RZ_NONNULL RzAnalysis *analysis;
 	RZ_BORROW RZ_NONNULL RzBin *bin;
 	RZ_BORROW RZ_NONNULL RzIO *io;
-	RZ_NONNULL RzSetU *fcn_entry_points; ///< Addresses considered function entry points.
+	/**
+	 * \brief Entry points for the interpreter.
+	 * This set includes initial ones as well as entry points discovered during analysis.
+	 */
+	RZ_NONNULL RzSetU *interp_entry_points;
 	RzAbsIntResultDimen dimens; ///< The results the interpreter can detect.
 	RzAbsIntTraceOptions trace_opts; ///< Trace options, to choose which logs to print.
 	size_t n_threads; ///< Number of interpreter threads spawned.

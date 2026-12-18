@@ -1074,8 +1074,13 @@ static void create_add_block_to_fcn(RzGraphNode *n, RzGraphVisitor *vis) {
 	}
 
 	RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, cfg_node->addr);
+	// TODO: Check block size. Resize or split if necessary.
 	if (ablock) {
 		// Already created.
+		if (cfg_node->size < ablock->size) {
+			// Block was already merged.
+			rz_set_u_add(bundle->merged_blocks, ablock->addr);
+		}
 		rz_analysis_function_add_block(bundle->fcn, ablock);
 		return;
 	}
@@ -1094,28 +1099,47 @@ static void create_add_block_to_fcn(RzGraphNode *n, RzGraphVisitor *vis) {
 	rz_analysis_function_add_block(bundle->fcn, ablock);
 }
 
-RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE RzAnalysisFcnNameChooser chooser, void *chooser_priv) {
+RZ_API bool rz_icfg_copy_to_analysis(
+	const RZ_NONNULL RzICFG *icfg,
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NULLABLE RzAnalysisFcnNameChooser chooser,
+	void *chooser_priv,
+	RzSetU *interp_entry_points) {
 	rz_return_val_if_fail(icfg && analysis, false);
 	size_t n_errors = 0;
 	RzSetU *merged_blocks = rz_set_u_new();
 	if (!merged_blocks) {
-		return false;
+		goto error;
+	}
+	RzIterator iter;
+	if (!rz_set_u_as_iter(interp_entry_points, &iter)) {
+		goto error;
 	}
 
 	ut64 *addr_it;
-	rz_vector_foreach (&icfg->known_entries, addr_it) {
+	rz_iterator_foreach(&iter, addr_it) {
 		ut64 addr = *addr_it;
+		if (rz_vector_find_sorted((RzVector *)&icfg->known_entries, &addr, (RzVectorComparator)uint_cmp, NULL) == SZT_MAX) {
+			// There was a try to interpret this entry point, but
+			// the iCFG doesn't have any nodes for it.
+			// => This address points to non-executable memory.
+			continue;
+		}
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, addr);
+		if (fcn) {
+			// Function already converted.
+			// If blocks of this function change, due to new functions, they are edited when new functions use them.
+			continue;
+		}
 		char name_alt[32] = { 0 };
 		char *fcn_name = chooser ? chooser(addr, chooser_priv) : rz_strf(name_alt, "inquiry.0x%" PFMT64x, addr);
-		RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, fcn_name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+		fcn = rz_analysis_create_function(analysis, fcn_name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
 		if (chooser) {
 			free(fcn_name);
 		}
 
 		if (!fcn) {
-			// TODO: handle better than skipping everything
-			// rz_analysis_create_function() already prints the more detailed reason if there is any
-			RZ_LOG_ERROR("Could not apply analysis result as function @ 0x%" PFMT64x ": func == NULL\n", addr);
+			rz_warn_if_reached();
 			continue;
 		}
 		RzGraphNode *fcn_entry = rz_graph_find_node(icfg->graph, addr);
@@ -1133,8 +1157,13 @@ RZ_API bool rz_icfg_copy_to_analysis(const RZ_NONNULL RzICFG *icfg, RZ_NONNULL R
 		rz_graph_dfs_from_node(icfg->graph, fcn_entry, &visitor);
 		n_errors += bundle.n_errors;
 	}
+	rz_iterator_fini(&iter);
 	rz_set_u_free(merged_blocks);
 	return n_errors == 0;
+
+error:
+	rz_warn_if_reached();
+	return false;
 }
 
 RZ_API RzICFGHeuristics rz_icfg_get_heuristics(RzConfig *config, RzIO *io, RzBin *bin) {

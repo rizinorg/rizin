@@ -24,12 +24,12 @@ static RzAbsIntDriverConfig *driver_new_all(const char *arch, int bits, ut64 bad
 	mu_assert_true(rz_core_file_open_load(core, url, 0644, baddr, false), "Load failed");
 
 	dconfig->dimens = RZ_ABSINT_RESULT_DIMEN_BASE | RZ_ABSINT_RESULT_DIMEN_XREFS;
-	dconfig->fcn_entry_points = rz_set_u_new();
+	dconfig->interp_entry_points = rz_set_u_new();
 	dconfig->io = core->io;
 	dconfig->bin = core->bin;
 	dconfig->analysis = core->analysis;
 	dconfig->n_threads = 1;
-	rz_core_inquiry_collect_entrypoints_all(core, dconfig->fcn_entry_points);
+	rz_core_inquiry_collect_entrypoints_all(core, dconfig->interp_entry_points);
 
 	return dconfig;
 }
@@ -49,7 +49,7 @@ bool test_absint_block_resolve_bounds_single(void) {
 	// mu_assert_eq(rz_pvector_len(fcn->bbs), 1, "analysis block count");
 	// ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x10008, UT64_MAX, UT64_MAX);
 
-	rz_set_u_free(dconf->fcn_entry_points);
+	rz_set_u_free(dconf->interp_entry_points);
 	free(dconf);
 	rz_icfg_free(icfg);
 	rz_core_free(core);
