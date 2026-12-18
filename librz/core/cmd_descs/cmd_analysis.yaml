@@ -2314,6 +2314,16 @@ commands:
           - name: acbl
             summary: List base classes
             cname: analysis_class_base_list
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+            details:
+              - name: Examples
+                entries:
+                  - text: acblj
+                    arg_str: " Derived"
+                    comment: List the base classes of Derived and their byte offsets
             args:
               - name: class_name
                 type: RZ_CMD_ARG_TYPE_STRING
@@ -2345,12 +2355,35 @@ commands:
           - name: acvl
             summary: List class vtables
             cname: analysis_class_vtable_list
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+            details:
+              - name: Examples
+                entries:
+                  - text: acvlj
+                    arg_str: " Derived"
+                    comment: List the vtables of Derived with their addresses, offsets and sizes in bytes
             args:
               - name: class_name
                 type: RZ_CMD_ARG_TYPE_STRING
           - name: acvf
-            summary: Lookup function address on vtable offset
+            summary: List function addresses at a byte offset in one class's vtables or all vtables
             cname: analysis_class_vtable_lookup
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+            details:
+              - name: Examples
+                entries:
+                  - text: acvfj
+                    arg_str: " 0"
+                    comment: List the first function in each readable vtable
+                  - text: acvfj
+                    arg_str: " 8 Derived"
+                    comment: List the functions at byte offset 8 in the vtables of Derived
             args:
               - name: offset
                 type: RZ_CMD_ARG_TYPE_RZNUM

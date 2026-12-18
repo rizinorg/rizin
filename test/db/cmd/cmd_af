@@ -667,7 +667,7 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=afl., afd and afii in JSON
+NAME=afl., afd, afii and afns in JSON
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
@@ -684,6 +684,17 @@ afiij
 afii imp1
 afiij imp2
 afii
+afnsj @ 0x20
+fs strings
+f str.one @ 0x40
+f str.two @ 0x50
+axs 0x40 @ 0x20
+afnsj @ 0x20
+axs 0x50 @ 0x22
+afnsj @ 0x20
+afns @ 0x20
+afnsj @ 0x100
+_s
 EOF
 EXPECT=<<EOF
 [{"offset":32,"name":"fcn.00000020","size":3}]
@@ -694,6 +705,15 @@ EXPECT=<<EOF
 ["imp1","imp2"]
 imp1
 imp2
+[]
+[{"addr":32,"ref":64,"flag":"str.one"}]
+[{"addr":32,"ref":64,"flag":"str.one"},{"addr":34,"ref":80,"flag":"str.two"}]
+0x00000020 0x00000040 str.one
+0x00000022 0x00000050 str.two
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: No function found in 0x00000100.
 EOF
 RUN
 

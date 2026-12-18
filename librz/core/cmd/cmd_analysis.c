@@ -4302,7 +4302,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_strings_handler(RzCore *core, int argc, 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	PJ *pj = state->mode == RZ_OUTPUT_MODE_JSON ? state->d.pj : NULL;
+	rz_cmd_state_output_array_start(state);
 	rz_core_analysis_function_strings_print(core, fcn, pj);
+	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -5051,41 +5053,50 @@ static void analysis_class_print(RzAnalysis *analysis, const char *class_name, b
 	}
 }
 
+/** \brief Share the base class records of `acij`, `aclj` and `acblj`. */
+static void class_bases_json(PJ *pj, const RzVector /*<RzAnalysisBaseClass>*/ *bases) {
+	pj_a(pj);
+	RzAnalysisBaseClass *base;
+	rz_vector_foreach (bases, base) {
+		pj_o(pj);
+		pj_ks(pj, "id", base->id);
+		pj_ks(pj, "name", base->class_name);
+		pj_kn(pj, "offset", base->offset);
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
+/** \brief Only `acvl` reports sizes. Keep the vtable records of `acij` and `aclj` unchanged. */
+static void class_vtables_json(PJ *pj, const RzVector /*<RzAnalysisVTable>*/ *vtables, bool with_size) {
+	pj_a(pj);
+	RzAnalysisVTable *vtable;
+	rz_vector_foreach (vtables, vtable) {
+		pj_o(pj);
+		pj_ks(pj, "id", vtable->id);
+		pj_kn(pj, "addr", vtable->addr);
+		pj_kn(pj, "offset", vtable->offset);
+		if (with_size) {
+			pj_kn(pj, "size", vtable->size);
+		}
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
 static void analysis_class_print_to_json(RzAnalysis *analysis, PJ *pj, const char *class_name) {
 	pj_o(pj);
 	pj_ks(pj, "name", class_name);
 
 	pj_k(pj, "bases");
-	pj_a(pj);
 	RzVector *bases = rz_analysis_class_base_get_all(analysis, class_name);
-	if (bases) {
-		RzAnalysisBaseClass *base;
-		rz_vector_foreach (bases, base) {
-			pj_o(pj);
-			pj_ks(pj, "id", base->id);
-			pj_ks(pj, "name", base->class_name);
-			pj_kn(pj, "offset", base->offset);
-			pj_end(pj);
-		}
-		rz_vector_free(bases);
-	}
-	pj_end(pj);
+	class_bases_json(pj, bases);
+	rz_vector_free(bases);
 
 	pj_k(pj, "vtables");
-	pj_a(pj);
 	RzVector *vtables = rz_analysis_class_vtable_get_all(analysis, class_name);
-	if (vtables) {
-		RzAnalysisVTable *vtable;
-		rz_vector_foreach (vtables, vtable) {
-			pj_o(pj);
-			pj_ks(pj, "id", vtable->id);
-			pj_kn(pj, "addr", vtable->addr);
-			pj_kn(pj, "offset", vtable->offset);
-			pj_end(pj);
-		}
-		rz_vector_free(vtables);
-	}
-	pj_end(pj);
+	class_vtables_json(pj, vtables, false);
+	rz_vector_free(vtables);
 
 	pj_k(pj, "methods");
 	pj_a(pj);
@@ -5311,23 +5322,40 @@ RZ_IPI RzCmdStatus rz_analysis_class_base_del_handler(RzCore *core, int argc, co
 	return class_base_error(err);
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_base_list_handler(RzCore *core, int argc, const char **argv) {
-	const char *class_name = argv[1];
+/** \brief Distinguish a missing class from an empty list. Only text lists have a heading. */
+static bool class_list_begin(RzCore *core, const char *class_name, RzOutputMode mode) {
 	if (!rz_analysis_class_exists(core->analysis, class_name)) {
 		log_err_nonexist_class();
-		return RZ_CMD_STATUS_ERROR;
+		return false;
 	}
-	char *class_name_sanitized = rz_str_sanitize_sdb_key(class_name);
-	if (!class_name_sanitized) {
-		return RZ_CMD_STATUS_ERROR;
+	if (mode == RZ_OUTPUT_MODE_STANDARD) {
+		char *name = rz_str_sanitize_sdb_key(class_name);
+		if (!name) {
+			return false;
+		}
+		rz_cons_printf(core->cons, "%s:\n", name);
+		free(name);
 	}
-	rz_cons_printf(core->cons, "%s:\n", class_name_sanitized);
-	free(class_name_sanitized);
+	return true;
+}
 
+RZ_IPI RzCmdStatus rz_analysis_class_base_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	const char *class_name = argv[1];
+	if (!class_list_begin(core, class_name, state->mode)) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	RzVector *bases = rz_analysis_class_base_get_all(core->analysis, class_name);
-	RzAnalysisBaseClass *base;
-	rz_vector_foreach (bases, base) {
-		rz_cons_printf(core->cons, "  %4s %s @ +0x%" PFMT64x "\n", base->id, base->class_name, base->offset);
+	if (!bases) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		class_bases_json(state->d.pj, bases);
+	} else {
+		RzAnalysisBaseClass *base;
+		rz_vector_foreach (bases, base) {
+			rz_cons_printf(core->cons, "  %4s %s @ +0x%" PFMT64x "\n",
+				base->id, base->class_name, base->offset);
+		}
 	}
 	rz_vector_free(bases);
 	return RZ_CMD_STATUS_OK;
@@ -5371,74 +5399,129 @@ RZ_IPI RzCmdStatus rz_analysis_class_vtable_del_handler(RzCore *core, int argc, 
 	return class_vtable_error(err);
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_vtable_list_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_analysis_class_vtable_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	const char *class_name = argv[1];
-	if (!rz_analysis_class_exists(core->analysis, class_name)) {
-		log_err_nonexist_class();
+	if (!class_list_begin(core, class_name, state->mode)) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	char *class_name_sanitized = rz_str_sanitize_sdb_key(class_name);
-	if (!class_name_sanitized) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-	rz_cons_printf(core->cons, "%s:\n", class_name_sanitized);
-	free(class_name_sanitized);
-
 	RzVector *vtables = rz_analysis_class_vtable_get_all(core->analysis, class_name);
-	if (vtables) {
+	if (!vtables) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		class_vtables_json(state->d.pj, vtables, true);
+	} else {
 		RzAnalysisVTable *vtable;
 		rz_vector_foreach (vtables, vtable) {
-			rz_cons_printf(core->cons, "  %4s vtable 0x%" PFMT64x " @ +0x%" PFMT64x " size:+0x%" PFMT64x "\n", vtable->id, vtable->addr, vtable->offset, vtable->size);
-		}
-		rz_vector_free(vtables);
-	}
-	return RZ_CMD_STATUS_OK;
-}
-
-static void list_all_functions_at_vtable_offset(RzCons *cons, RzAnalysis *analysis, const char *class_name, ut64 offset) {
-	RVTableContext vtableContext;
-	rz_analysis_vtable_begin(analysis, &vtableContext);
-	ut8 function_ptr_size = vtableContext.word_size;
-	RzVector *vtables = rz_analysis_class_vtable_get_all(analysis, class_name);
-
-	if (!vtables) {
-		return;
-	}
-
-	RzAnalysisVTable *vtable;
-	rz_vector_foreach (vtables, vtable) {
-		if (vtable->size < offset + function_ptr_size || offset % function_ptr_size) {
-			continue;
-		}
-		ut64 func_address;
-		if (vtableContext.read_addr(analysis, vtable->addr + offset, &func_address)) {
-			rz_cons_printf(cons, "Function address: 0x%08" PFMT64x ", in %s vtable %s\n", func_address, class_name, vtable->id);
+			rz_cons_printf(core->cons, "  %4s vtable 0x%" PFMT64x " @ +0x%" PFMT64x " size:+0x%" PFMT64x "\n", vtable->id, vtable->addr,
+				vtable->offset, vtable->size);
 		}
 	}
 	rz_vector_free(vtables);
+	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_vtable_lookup_handler(RzCore *core, int argc, const char **argv) {
-	ut64 offset = rz_num_math(core->num, argv[1]);
+/**
+ * \brief Read a complete function pointer within the bounds of one vtable.
+ *
+ * A mapped read can succeed with only part of the slot backed by data.
+ * Require every byte so padding cannot become part of a function address.
+ */
+static bool class_vtable_read(RzCore *core, const RzAnalysisVTable *vtable, ut64 offset,
+	ut8 word_size, RZ_OUT ut64 *addr) {
+	if (vtable->size < word_size || offset > vtable->size - word_size ||
+		UT64_ADD_OVFCHK(vtable->addr, offset + word_size - 1)) {
+		return false;
+	}
+	ut8 buf[sizeof(ut64)];
+	if (rz_io_nread_at(core->io, vtable->addr + offset, buf, word_size) != word_size) {
+		return false;
+	}
+	*addr = rz_read_ble(buf, rz_analysis_is_big_endian_set(core->analysis), word_size * 8);
+	return true;
+}
+
+/** \brief Keep a result for each matching vtable, even when several share a method. */
+static bool class_vtable_lookup(RzCore *core, const char *class_name, ut64 offset,
+	ut8 word_size, RzCmdStateOutput *state) {
+	RzVector *vtables = rz_analysis_class_vtable_get_all(core->analysis, class_name);
+	if (!vtables) {
+		return false;
+	}
+	RzAnalysisVTable *vtable;
+	rz_vector_foreach (vtables, vtable) {
+		ut64 addr;
+		if (!class_vtable_read(core, vtable, offset, word_size, &addr)) {
+			continue;
+		}
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			PJ *pj = state->d.pj;
+			pj_o(pj);
+			pj_ks(pj, "class", class_name);
+			pj_ks(pj, "vtable", vtable->id);
+			pj_kn(pj, "addr", addr);
+			pj_end(pj);
+		} else {
+			rz_cons_printf(core->cons, "Function address: 0x%08" PFMT64x ", in %s vtable %s\n",
+				addr, class_name, vtable->id);
+		}
+	}
+	rz_vector_free(vtables);
+	return true;
+}
+
+/** \brief Visit classes in the same order as `acl`. */
+static bool class_vtable_lookup_all(RzCore *core, ut64 offset, ut8 word_size, RzCmdStateOutput *state) {
+	RzPVector *classes = rz_analysis_class_get_all(core->analysis, true);
+	if (!classes) {
+		return false;
+	}
+	bool ok = true;
+	void **iter;
+	rz_pvector_foreach (classes, iter) {
+		SdbKv *kv = *iter;
+		if (!class_vtable_lookup(core, sdbkv_key(kv), offset, word_size, state)) {
+			ok = false;
+			break;
+		}
+	}
+	rz_pvector_free(classes);
+	return ok;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_vtable_lookup_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	const char *class_name = argc == 3 ? argv[2] : NULL;
 	if (class_name && !rz_analysis_class_exists(core->analysis, class_name)) {
 		log_err_nonexist_class();
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	if (class_name) {
-		list_all_functions_at_vtable_offset(core->cons, core->analysis, class_name, offset);
-		return RZ_CMD_STATUS_OK;
+	ut64 offset;
+	if (!rz_num_math_ut64_checked(core->num, argv[1], &offset)) {
+		RZ_LOG_ERROR("Invalid vtable offset '%s'.\n", argv[1]);
+		return RZ_CMD_STATUS_ERROR;
 	}
-	RzPVector *classes = rz_analysis_class_get_all(core->analysis, true);
-	void **iter;
-	rz_pvector_foreach (classes, iter) {
-		SdbKv *kv = *iter;
-		const char *name = sdbkv_key(kv);
-		list_all_functions_at_vtable_offset(core->cons, core->analysis, name, offset);
+
+	RVTableContext ctx;
+	if (!rz_analysis_vtable_begin(core->analysis, &ctx)) {
+		RZ_LOG_ERROR("Unsupported vtable pointer size.\n");
+		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_pvector_free(classes);
-	return RZ_CMD_STATUS_OK;
+
+	rz_cmd_state_output_array_start(state);
+	bool ok = true;
+	if (offset % ctx.word_size == 0) {
+		if (class_name) {
+			// Use the same name as the unfiltered listing, which reads the SDB key.
+			char *name = rz_str_sanitize_sdb_key(class_name);
+			ok = name && class_vtable_lookup(core, name, offset, ctx.word_size, state);
+			free(name);
+		} else {
+			ok = class_vtable_lookup_all(core, offset, ctx.word_size, state);
+		}
+	}
+	rz_cmd_state_output_array_end(state);
+	return bool2status(ok);
 }
 
 RZ_IPI RzCmdStatus rz_analyze_bytes_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {

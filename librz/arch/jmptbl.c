@@ -62,6 +62,30 @@ static inline bool jmptable_size_is_invalid(RzAnalysisJmpTableParams *params) {
 }
 
 /**
+ * \brief Return true if a speculative jump-table target \p jmpptr violates `jmptbl_maxoffset` or `jmpabove`.
+ */
+static bool jmptbl_target_too_far(const RzAnalysis *analysis, const RzAnalysisFunction *fcn, ut64 jmp_address, ut64 jmpptr) {
+	if (!analysis->opt.jmpabove && jmpptr < fcn->addr) {
+		RZ_LOG_VERBOSE("Jump table target is above function start: 0x%" PFMT64x "\n", jmpptr);
+		return true;
+	}
+	if (!analysis->opt.jmptbl_maxoffset) {
+		return false;
+	}
+	if (!UT64_ADD_OVFCHK(jmp_address, analysis->opt.jmptbl_maxoffset) &&
+		jmpptr > jmp_address + analysis->opt.jmptbl_maxoffset) {
+		RZ_LOG_VERBOSE("Jump table target is too far away: 0x%" PFMT64x "\n", jmpptr);
+		return true;
+	}
+	if (!UT64_SUB_OVFCHK(jmp_address, analysis->opt.jmptbl_maxoffset) &&
+		jmpptr < jmp_address - analysis->opt.jmptbl_maxoffset) {
+		RZ_LOG_VERBOSE("Jump table target is too far away: 0x%" PFMT64x "\n", jmpptr);
+		return true;
+	}
+	return false;
+}
+
+/**
  * \brief Marks for analysis jump table cases with a space optimization for multiple cases corresponding to the same address
  *
  * This function works similarly to `rz_analysis_walkthrough_jmptbl`,
@@ -75,7 +99,8 @@ static inline bool jmptable_size_is_invalid(RzAnalysisJmpTableParams *params) {
 RZ_API bool rz_analysis_walkthrough_casetbl(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL RzAnalysisBlock *block, RZ_NONNULL RzAnalysisJmpTableParams *params) {
 	rz_return_val_if_fail(analysis && fcn && block && params, false);
 	bool ret = true;
-	if (params->table_count == 0) {
+	bool table_count_unknown = params->table_count == 0;
+	if (table_count_unknown) {
 		params->table_count = analysis->opt.jmptbl_maxcount;
 	}
 	if (params->jmptbl_loc == UT64_MAX) {
@@ -139,6 +164,9 @@ RZ_API bool rz_analysis_walkthrough_casetbl(RZ_NONNULL RzAnalysis *analysis, RZ_
 		if (rz_analysis_is_beyond_limits(analysis, jmpptr)) {
 			break;
 		}
+		if (table_count_unknown && jmptbl_target_too_far(analysis, fcn, params->jmp_address, jmpptr)) {
+			break;
+		}
 
 		const ut64 jmpptr_idx_off = params->casetbl_loc + case_idx;
 		rz_meta_set_data_at(analysis, jmpptr_idx_off, 1);
@@ -176,8 +204,9 @@ RZ_API bool rz_analysis_walkthrough_casetbl(RZ_NONNULL RzAnalysis *analysis, RZ_
  */
 RZ_API bool rz_analysis_walkthrough_jmptbl(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL RzAnalysisBlock *block, RZ_NONNULL RzAnalysisJmpTableParams *params) {
 	rz_return_val_if_fail(analysis && fcn && block && params, false);
+	bool table_count_unknown = params->table_count == 0;
 	// table_count can not always be determined
-	if (params->table_count == 0) {
+	if (table_count_unknown) {
 		params->table_count = analysis->opt.jmptbl_maxcount;
 	}
 	if (params->jmptbl_loc == UT64_MAX) {
@@ -239,6 +268,9 @@ RZ_API bool rz_analysis_walkthrough_jmptbl(RZ_NONNULL RzAnalysis *analysis, RZ_N
 			}
 		}
 		if (rz_analysis_is_beyond_limits(analysis, jmpptr)) {
+			break;
+		}
+		if (table_count_unknown && jmptbl_target_too_far(analysis, fcn, params->jmp_address, jmpptr)) {
 			break;
 		}
 		apply_case(analysis, block, params->jmp_address, params->entry_size, jmpptr, (offs / params->entry_size) + params->case_shift, params->jmptbl_loc + offs);
