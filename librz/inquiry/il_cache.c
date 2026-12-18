@@ -114,11 +114,12 @@ static RZ_OWN RzILCacheBlock *lift_il_block(const RzILCache *cache, ut64 addr) {
 		// Although this is expected here. rz_io_nread_at() on the other hand just
 		// reads less bytes.
 		if (rz_io_nread_at(cache->io, addr, buf, max_read_size) == 0) {
+			RZ_LOG_WARN("Failed to read at 0x%" PFMT64x "\n", addr);
 			goto fail;
 		}
 		if (rz_analysis_op(cache->analysis, &op, addr, buf, max_read_size,
 			    RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_INSN_PKT) <= 0) {
-			RZ_LOG_DEBUG("Failed to decode IL op\n");
+			RZ_LOG_DEBUG("Failed to decode IL op at 0x%" PFMT64x "\n", addr);
 			goto fail;
 		}
 		bool lifted = true;
