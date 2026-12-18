@@ -279,7 +279,7 @@ bool test_highlight_visible_length(void) {
 		"!ls -la",
 		"?",
 		"pd?",
-		"\"hello world\"",
+		"echo \"hello world\"",
 		"pd @@f",
 		"pd @ 0x1234",
 		"# a comment",

@@ -34,14 +34,14 @@ static const RzHlCapMap hl_cap_map[] = {
 
 #define HL_CAP_MAP_SIZE (sizeof(hl_cap_map) / sizeof(hl_cap_map[0]))
 
-typedef struct rz_line_highlight_ctx_t {
+struct rz_line_highlight_ctx_t {
 	TSParser *parser;
 	TSQuery *query;
 	TSQueryCursor *cursor;
 	uint32_t capture_count;
 	ptrdiff_t *capture_off; ///< Palette field offset per capture (-1 = uncoloured).
-	const RzConsPrintablePalette *pal; ///< Read live; never cached (reallocated on theme change).
-} RzLineHighlightCtx;
+	const RzConsPrintablePalette *pal;
+};
 
 /* Embedded to avoid file I/O; keep in sync with rizin-shell-parser/queries/highlights.scm. */
 static const char rzcmd_highlights_scm[] =
