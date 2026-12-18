@@ -5283,11 +5283,15 @@ static RZ_OWN RzHistogramOptions *default_visual_opts(RzCore *core, ut64 offset)
 	return opts;
 }
 
+static size_t visual_hist_page_step(const RzHistogramInteractive *hist) {
+	return RZ_MAX(hist->visible_span / 10, 1);
+}
+
 static const char *help_msg_visual_hist[] = {
 	"?", "", "show this help",
 	"hl", "", "move cursor left / right one bar",
 	"+/-", "", "zoom in / out",
-	"PgUp/PgDn", "", "jump left/right by 1/10 of the histogram width",
+	"PgUp/PgDn", "", "jump left/right by 1/10 of the visible range",
 	":cmd", "", "run a rizin command",
 	"q", "", "back to Visual mode (or Q / Space)",
 	NULL
@@ -5388,16 +5392,12 @@ static RzCmdStatus print_visual_bytes(RzCore *core, RZ_OWN RZ_NONNULL RzHistogra
 		case 'h':
 			hist->barnumber = (hist->barnumber > 0) ? (hist->barnumber - 1) : (brange->nblocks - 1);
 			break;
-		case 'J': {
-			size_t jump = brange->nblocks / 10;
-			hist->barnumber = (hist->barnumber + jump) % brange->nblocks;
+		case 'J':
+			hist->barnumber = (hist->barnumber + visual_hist_page_step(hist)) % brange->nblocks;
 			break;
-		}
-		case 'K': {
-			size_t jump = brange->nblocks / 10;
-			hist->barnumber = (hist->barnumber - (jump % brange->nblocks) + brange->nblocks) % brange->nblocks;
+		case 'K':
+			hist->barnumber = (hist->barnumber - (visual_hist_page_step(hist) % brange->nblocks) + brange->nblocks) % brange->nblocks;
 			break;
-		}
 		case 'l':
 			hist->barnumber = (hist->barnumber == brange->nblocks - 1) ? (0) : (hist->barnumber + 1);
 			break;
