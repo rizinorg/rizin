@@ -39,7 +39,8 @@
 		"st6", /* X86_REG_ST6 */ \
 		"st7" /* X86_REG_ST6 */
 
-/* SSE registers (xmm0-xmm7 are the only ones present in the reg profile). */
+/* SSE registers: xmm0-xmm7 are present in both 32-bit and 64-bit reg profiles;
+ * xmm8-xmm15 are present in the 64-bit reg profile only. */
 #define XMM_REGS \
 	"xmm0", /* X86_REG_XMM0 */ \
 		"xmm1", /* X86_REG_XMM1 */ \
@@ -49,6 +50,16 @@
 		"xmm5", /* X86_REG_XMM5 */ \
 		"xmm6", /* X86_REG_XMM6 */ \
 		"xmm7" /* X86_REG_XMM7 */
+
+#define XMM_REGS_64 \
+	"xmm8", /* X86_REG_XMM8 */ \
+		"xmm9", /* X86_REG_XMM9 */ \
+		"xmm10", /* X86_REG_XMM10 */ \
+		"xmm11", /* X86_REG_XMM11 */ \
+		"xmm12", /* X86_REG_XMM12 */ \
+		"xmm13", /* X86_REG_XMM13 */ \
+		"xmm14", /* X86_REG_XMM14 */ \
+		"xmm15" /* X86_REG_XMM15 */
 
 /**
  * \brief All registers bound to IL variables for x86 16-bit
@@ -120,6 +131,7 @@ const char *x86_bound_regs_64[] = {
 	"dr0", /* X86_REG_DR0 */
 	FPU_REGS,
 	XMM_REGS,
+	XMM_REGS_64,
 	NULL
 };
 
@@ -342,6 +354,27 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_CVTTSS2SI] = x86_il_cvttss2si,
 	[X86_INS_CVTSD2SS] = x86_il_cvtsd2ss,
 	[X86_INS_CVTSS2SD] = x86_il_cvtss2sd,
+
+	/* SSE2/SSSE3 128-bit packed integer instructions */
+	[X86_INS_MOVDQA] = x86_il_sse_mov128,
+	[X86_INS_MOVDQU] = x86_il_sse_mov128,
+	[X86_INS_MOVAPS] = x86_il_sse_mov128,
+	[X86_INS_MOVUPS] = x86_il_sse_mov128,
+	[X86_INS_PXOR] = x86_il_pxor,
+	[X86_INS_PAND] = x86_il_pand,
+	[X86_INS_PANDN] = x86_il_pandn,
+	[X86_INS_POR] = x86_il_por,
+	[X86_INS_PADDB] = x86_il_paddb,
+	[X86_INS_PADDW] = x86_il_paddw,
+	[X86_INS_PADDD] = x86_il_paddd,
+	[X86_INS_PADDQ] = x86_il_paddq,
+	[X86_INS_PSUBB] = x86_il_psubb,
+	[X86_INS_PSUBW] = x86_il_psubw,
+	[X86_INS_PSUBD] = x86_il_psubd,
+	[X86_INS_PSUBQ] = x86_il_psubq,
+	[X86_INS_PCMPEQB] = x86_il_pcmpeqb,
+	[X86_INS_PSHUFD] = x86_il_pshufd,
+	[X86_INS_PSHUFB] = x86_il_pshufb,
 
 	/* unimplemented instructions */
 	[X86_INS_IRET] = x86_il_unimpl,
