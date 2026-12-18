@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util.h>
+#include <rz_cons.h>
 #include "minunit.h"
 #define BUF_LENGTH 100
 
@@ -484,6 +485,156 @@ bool test_rz_table_query_regressions(void) {
 	mu_end;
 }
 
+static const char *test_multiline_color_cb(const char *value, const char *column,
+	const size_t column_n, const RzTableColumnType type, void *user) {
+	return column_n == 0 ? Color_GREEN : NULL;
+}
+
+static bool test_rz_table_multiline_simple(void) {
+	RzTable *t = rz_table_new();
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "name");
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "title");
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_NUMBER, "num");
+	rz_table_align(t, 1, RZ_TABLE_ALIGN_CENTER);
+	rz_table_add_rowf(t, "sss", "a\nb\nc", "x", "1\n20");
+	rz_table_add_rowf(t, "sss", "d", "y1\n\ny3", "3");
+
+	char *s = rz_table_tosimplestring(t);
+	const char *expected =
+		"name title num \n"
+		"---------------\n"
+		"a      x     1\n"
+		"b           20\n"
+		"c          \n"
+		"d     y1     3\n"
+		"           \n"
+		"      y3   \n";
+	mu_assert_streq(s, expected, 
+		"multiline simple table with left/center/right align");
+	free(s);
+	rz_table_free(t);
+	mu_end;
+}
+
+static bool test_rz_table_multiline_fancy(void) {
+	RzTable *t = rz_table_new();
+	rz_table_set_char_mode(t, RZ_TABLE_CHAR_MODE_ASCII);
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "name");
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "desc");
+	rz_table_align(t, 1, RZ_TABLE_ALIGN_RIGHT);
+	rz_table_add_rowf(t, "ss", "a\r\nb\nc", "x");
+	rz_table_add_rowf(t, "ss", "d", "y1\n\ny3");
+
+	char *s = rz_table_tofancystring(t);
+	const char *expected_ascii =
+		".-------------.\n"
+		"| name | desc |\n"
+		")-------------(\n"
+		"| a    |    x |\n"
+		"| b    |      |\n"
+		"| c    |      |\n"
+		"| d    |   y1 |\n"
+		"|      |      |\n"
+		"|      |   y3 |\n"
+		"`-------------'\n";
+	mu_assert_streq(s, expected_ascii, "multiline fancy ascii table with crlf");
+	free(s);
+
+	rz_table_set_char_mode(t, RZ_TABLE_CHAR_MODE_UTF8);
+	s = rz_table_tofancystring(t);
+	mu_assert_notnull(strstr(s, RUNE_CORNER_TL), "utf8 top-left corner");
+	mu_assert_notnull(strstr(s, RUNE_LINE_VERT " b    " RUNE_LINE_VERT "      " RUNE_LINE_VERT),
+		"utf8 multiline row borders");
+	free(s);
+
+	rz_table_set_char_mode(t, RZ_TABLE_CHAR_MODE_UTF8_CURVY);
+	s = rz_table_tofancystring(t);
+	mu_assert_notnull(strstr(s, RUNE_CURVE_CORNER_TL), "utf8 curvy top-left corner");
+	mu_assert_notnull(strstr(s, RUNE_CURVE_CORNER_BR), "utf8 curvy bottom-right corner");
+	free(s);
+
+	rz_table_free(t);
+	mu_end;
+}
+
+static bool test_rz_table_multiline_ansi(void) {
+	RzTable *t = rz_table_new();
+	rz_table_set_char_mode(t, RZ_TABLE_CHAR_MODE_ASCII);
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "k");
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "v");
+	rz_table_add_rowf(t, "ss", "1", Color_RED "foo\nbar" Color_RESET);
+	rz_table_add_rowf(t, "ss", "2", "\x1b[1mhi\n\x1b[0;32mok\nend" Color_RESET);
+
+	char *s = rz_table_tofancystring(t);
+	const char *expected =
+		".---------.\n"
+		"| k | v   |\n"
+		")---------(\n"
+		"| 1 | " Color_RED "foo" Color_RESET " |\n"
+		"|   | " Color_RED "bar" Color_RESET " |\n"
+		"| 2 | \x1b[1mhi" Color_RESET "  |\n"
+		"|   | \x1b[1m\x1b[0;32mok" Color_RESET "  |\n"
+		"|   | \x1b[0;32mend" Color_RESET " |\n"
+		"`---------'\n";
+	mu_assert_streq(s, expected, "multiline inline ansi carry and reset");
+	free(s);
+	rz_table_free(t);
+	mu_end;
+}
+
+static bool test_rz_table_multiline_color_selector(void) {
+	RzTable *t = rz_table_new();
+	rz_table_set_char_mode(t, RZ_TABLE_CHAR_MODE_ASCII);
+	rz_table_set_color_selector(t, test_multiline_color_cb, NULL);
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "a");
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "b");
+	rz_table_add_rowf(t, "ss", "x", "1\n2");
+
+	char *s = rz_table_tofancystring(t);
+	const char *expected =
+		".-------.\n"
+		"| a | b |\n"
+		")-------(\n"
+		"| " Color_GREEN "x" Color_RESET " | 1 |\n"
+		"|   | 2 |\n"
+		"`-------'\n";
+	mu_assert_streq(s, expected, "multiline color selector skips empty padding");
+	free(s);
+	rz_table_free(t);
+	mu_end;
+}
+
+static bool test_rz_table_multiline_utf8_and_exports(void) {
+	RzTable *t = rz_table_new();
+	rz_table_set_char_mode(t, RZ_TABLE_CHAR_MODE_ASCII);
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "word");
+	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "tag");
+	rz_table_add_rowf(t, "ss", "caf\xc3\xa9\n\xc3\xbc""ber", "ok");
+
+	char *s = rz_table_tofancystring(t);
+	const char *expected_fancy =
+		".------------.\n"
+		"| word | tag |\n"
+		")------------(\n"
+		"| caf\xc3\xa9 | ok  |\n"
+		"| \xc3\xbc""ber |     |\n"
+		"`------------'\n";
+	mu_assert_streq(s, expected_fancy, "multiline utf8 display width alignment");
+	free(s);
+
+	char *csv = rz_table_tocsv(t);
+	mu_assert_streq(csv, "word,tag\ncaf\xc3\xa9\n\xc3\xbc""ber,ok\n", 
+		"csv keeps raw multiline text");
+	free(csv);
+
+	char *json = rz_table_tojson(t);
+	mu_assert_streq(json, "[{\"word\":\"caf\xc3\xa9\\n\xc3\xbc""ber\",\"tag\":\"ok\"}]",
+		"json escapes multiline text");
+	free(json);
+
+	rz_table_free(t);
+	mu_end;
+}
 bool all_tests() {
 	mu_run_test(test_rz_table);
 	mu_run_test(test_rz_table_tostring);
@@ -495,6 +646,11 @@ bool all_tests() {
 	mu_run_test(test_rz_table_add_row_columnsf);
 	mu_run_test(test_rz_table_query);
 	mu_run_test(test_rz_table_query_regressions);
+	mu_run_test(test_rz_table_multiline_simple);
+	mu_run_test(test_rz_table_multiline_fancy);
+	mu_run_test(test_rz_table_multiline_ansi);
+	mu_run_test(test_rz_table_multiline_color_selector);
+	mu_run_test(test_rz_table_multiline_utf8_and_exports);
 	return tests_passed != tests_run;
 }
 
