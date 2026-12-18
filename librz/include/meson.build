@@ -62,6 +62,8 @@ install_headers(include_files, install_dir: rizin_incdir)
 
 rz_util_files = [
   'rz_util/rz_alloc.h',
+  'rz_util/rz_alloc_i.h',
+  'rz_util/rz_alloc_tl_temp.h',
   'rz_util/rz_annotated_code.h',
   'rz_util/rz_ascii_table.h',
   'rz_util/rz_asn1.h',

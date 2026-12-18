@@ -42,7 +42,7 @@ static inline RzILOpFloat *q_real(ut32 x) {
 			y += b;
 		}
 	}
-	RzFloat *value = rz_float_new_from_f32(y);
+	RzFloat *value = rz_float_new_from_f32_a(y, rz_alloc_tla_get());
 	if (!value) {
 		return NULL;
 	}

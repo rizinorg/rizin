@@ -1175,7 +1175,7 @@ RZ_IPI ILPureEffectPair x86_il_floating_from_int_ctx(RZ_OWN RZ_NONNULL RzILOpBit
  */
 static RzILOpFloat *x86_il_float_power_of_two(
 	RzFloatFormat format, ut32 exponent, bool sign) {
-	RzBitVector *bv = rz_bv_new(exponent + 1);
+	RzBitVector *bv = rz_bv_new_a(exponent + 1, rz_alloc_tla_get());
 	if (!bv) {
 		return NULL;
 	}

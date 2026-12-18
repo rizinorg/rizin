@@ -629,7 +629,7 @@ static ut32 get_imm(cs_insn *insn, int n, RZ_NULLABLE RzILOpBool **carry_out) {
 	}
 	if (ISFPIMM(n)) {
 		float fpimm = FPIMM(n);
-		RzFloat *f = rz_float_new_from_f32(fpimm);
+		RzFloat *f = rz_float_new_from_f32_a(fpimm, rz_alloc_tla_get());
 		ut32 hex_imm = rz_bv_to_ut32(f->s);
 		rz_float_free(f);
 		return hex_imm;

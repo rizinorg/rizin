@@ -5,6 +5,7 @@
 #define RZ_BITVECTOR_H
 
 #include <rz_types.h>
+#include <rz_util/rz_alloc_i.h>
 #include <rz_util/rz_buf.h>
 
 #ifdef __cplusplus
@@ -39,7 +40,9 @@ typedef struct bitvector_t {
 // init
 RZ_API bool rz_bv_init(RZ_NONNULL RzBitVector *bv, ut32 length);
 RZ_API RZ_OWN RzBitVector *rz_bv_new(ut32 length);
+RZ_API RZ_OWN RzBitVector *rz_bv_new_a(ut32 length, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzBitVector *rz_bv_dup(const RZ_NONNULL RzBitVector *bv);
+RZ_API RZ_OWN RzBitVector *rz_bv_dup_a(const RZ_NONNULL RzBitVector *bv, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzBitVector *rz_bv_append(RZ_NONNULL const RzBitVector *low, RZ_NONNULL const RzBitVector *high);
 RZ_API void rz_bv_append_inplace(RZ_INOUT RZ_NONNULL RzBitVector *low, RZ_NONNULL const RzBitVector *high);
 RZ_API ut32 rz_bv_copy(RZ_NONNULL RzBitVector *dst, RZ_NONNULL const RzBitVector *src);
@@ -115,7 +118,9 @@ RZ_API ut64 rz_bv_to_ut64(RZ_NONNULL const RzBitVector *x);
 RZ_API bool rz_bv_is_zero_vector(RZ_NONNULL const RzBitVector *x);
 RZ_API bool rz_bv_is_all_one(RZ_NONNULL const RzBitVector *x);
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_ut64(ut32 length, ut64 value);
+RZ_API RZ_OWN RzBitVector *rz_bv_new_from_ut64_a(ut32 length, ut64 value, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_st64(ut32 length, st64 value);
+RZ_API RZ_OWN RzBitVector *rz_bv_new_from_st64_a(ut32 length, st64 value, RZ_NONNULL RzAlloc *alloc);
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_bytes_le(RZ_IN RZ_NONNULL const ut8 *buf, ut32 bit_offset, ut32 size);
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_bytes_be(RZ_IN RZ_NONNULL const ut8 *buf, ut32 bit_offset, ut32 size);
 RZ_API bool rz_bv_set_from_ut64(RZ_NONNULL RzBitVector *bv, ut64 value);
