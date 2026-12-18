@@ -11,8 +11,6 @@ pdsj 0x40
 af @ main; pdsbj @ main
 af @ main; pdsfj @ main
 pdrj
-pDj
-pdj
 pifj; piuj 4
 pifcj
 pfnj int
