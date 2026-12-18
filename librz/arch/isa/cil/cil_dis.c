@@ -162,6 +162,7 @@ start: // Taken after a prefix opcode has been consumed
 		rz_strbuf_fini(&op->strbuf);
 		return -1;
 	}
+	op->op_offset = pos;
 	byte = buf[pos++];
 
 	CILOpcodeReader opcode_reader;
