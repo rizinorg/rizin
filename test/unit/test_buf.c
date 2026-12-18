@@ -278,6 +278,210 @@ bool test_rz_buf_io(void) {
 	mu_end;
 }
 
+bool test_rz_buf_io_cache(void) {
+	RzIO *io = rz_io_new();
+	io->ff = true;
+	io->Oxff = 0xff;
+	io->va = true;
+
+	// [0x10, 0x18) RW, [0x18, 0x1c) RW, [0x1c, 0x20) R, plus higher-priority RO shadow [0x14, 0x16)
+	RzIODesc *desc_rw1 = rz_io_open_at(io, "hex://0102030405060708", RZ_PERM_RW, 0644, 0x10, NULL);
+	mu_assert_notnull(desc_rw1, "open rw1");
+	RzIODesc *desc_rw2 = rz_io_open_at(io, "hex://11121314", RZ_PERM_RW, 0644, 0x18, NULL);
+	mu_assert_notnull(desc_rw2, "open rw2");
+	RzIOMap *map_ro = NULL;
+	RzIODesc *desc_ro = rz_io_open_at(io, "hex://21222324", RZ_PERM_R, 0644, 0x1c, &map_ro);
+	mu_assert_notnull(desc_ro, "open ro");
+	mu_assert_notnull(map_ro, "map ro");
+	map_ro->perm = RZ_PERM_R;
+	RzIOMap *map_shadow_ro = NULL;
+	RzIODesc *desc_shadow_ro = rz_io_open_at(io, "hex://99aa", RZ_PERM_R, 0644, 0x14, &map_shadow_ro);
+	mu_assert_notnull(desc_shadow_ro, "open shadow ro");
+	mu_assert_notnull(map_shadow_ro, "map shadow ro");
+	map_shadow_ro->perm = RZ_PERM_R;
+
+	RzIOBind bnd;
+	rz_io_bind(io, &bnd);
+
+	RzBuffer *b1 = rz_buf_new_with_io_cache(&bnd);
+	RzBuffer *b2 = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b1, "rz_buf_new_with_io_cache b1");
+	mu_assert_notnull(b2, "rz_buf_new_with_io_cache b2");
+
+	// Initial read falls through to RzIO (including 0xff gaps and shadowed RO bytes)
+	ut8 data[0x14] = { 0 };
+	mu_assert_eq(rz_buf_read_at(b1, 0x0e, data, sizeof(data)), (st64)sizeof(data), "initial read b1");
+	const ut8 expect_init[0x14] = {
+		0xff, 0xff,
+		0x01, 0x02, 0x03, 0x04, 0x99, 0xaa, 0x07, 0x08,
+		0x11, 0x12, 0x13, 0x14,
+		0x21, 0x22, 0x23, 0x24,
+		0xff, 0xff
+	};
+	mu_assert_memeq(data, expect_init, sizeof(data), "initial bytes match RzIO");
+
+	// Isolated writes: b1 and b2 do not affect each other or RzIO
+	const ut8 w1[] = { 0xa1, 0xa2, 0xa3, 0xa4 };
+	const ut8 w2[] = { 0xb1, 0xb2, 0xb3, 0xb4 };
+	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, sizeof(w1)), (st64)sizeof(w1), "write b1");
+	mu_assert_eq(rz_buf_write_at(b2, 0x10, w2, sizeof(w2)), (st64)sizeof(w2), "write b2");
+
+	ut8 tmp[4] = { 0 };
+	mu_assert_eq(rz_buf_read_at(b1, 0x10, tmp, 4), 4, "read back b1");
+	mu_assert_memeq(tmp, w1, 4, "b1 keeps its own writes");
+	mu_assert_eq(rz_buf_read_at(b2, 0x10, tmp, 4), 4, "read back b2");
+	mu_assert_memeq(tmp, w2, 4, "b2 keeps its own writes");
+	mu_assert_true(rz_io_read_at_mapped(io, 0x10, tmp, 4), "read underlying io");
+	const ut8 orig_io[4] = { 0x01, 0x02, 0x03, 0x04 };
+	mu_assert_memeq(tmp, orig_io, 4, "underlying RzIO untouched");
+
+	// Write spanning two adjacent RW maps [0x17, 0x1a) succeeds
+	const ut8 span_rw[] = { 0xc1, 0xc2, 0xc3 };
+	mu_assert_eq(rz_buf_write_at(b1, 0x17, span_rw, sizeof(span_rw)), (st64)sizeof(span_rw), "span adjacent RW maps");
+	mu_assert_eq(rz_buf_read_at(b1, 0x17, tmp, 3), 3, "read span b1");
+	mu_assert_memeq(tmp, span_rw, 3, "span write visible in b1");
+	mu_assert_eq(rz_buf_read_at(b2, 0x17, tmp, 3), 3, "read span b2");
+	const ut8 orig_span[3] = { 0x08, 0x11, 0x12 };
+	mu_assert_memeq(tmp, orig_span, 3, "span write isolated from b2");
+
+	// Unmapped write fails
+	const ut8 bad[] = { 0xee, 0xee };
+	mu_assert_eq(rz_buf_write_at(b1, 0x00, bad, 2), -1, "reject unmapped write");
+	mu_assert_eq(rz_buf_write_at(b1, 0x20, bad, 2), -1, "reject post-map unmapped write");
+
+	// Read-only map and higher-priority RO shadow reject writes atomically
+	mu_assert_eq(rz_buf_write_at(b1, 0x1c, bad, 2), -1, "reject RO map write");
+	mu_assert_eq(rz_buf_write_at(b1, 0x14, bad, 2), -1, "reject RO shadow write");
+	mu_assert_eq(rz_buf_write_at(b1, 0x13, bad, 2), -1, "reject RW->RO shadow boundary write");
+	mu_assert_eq(rz_buf_write_at(b1, 0x1b, bad, 2), -1, "reject RW->RO adjacent boundary write");
+	mu_assert_eq(rz_buf_write_at(b1, 0x0f, bad, 2), -1, "reject unmapped->RW boundary write");
+
+	// Verify rejected boundary writes left adjacent writable bytes untouched
+	ut8 b_check = 0;
+	mu_assert_true(rz_buf_read8_at(b1, 0x13, &b_check), "read 0x13");
+	mu_assert_eq(b_check, 0xa4, "0x13 untouched after rejected boundary write");
+	mu_assert_true(rz_buf_read8_at(b1, 0x1b, &b_check), "read 0x1b");
+	mu_assert_eq(b_check, 0x14, "0x1b untouched after rejected boundary write");
+	mu_assert_true(rz_buf_read8_at(b1, 0x10, &b_check), "read 0x10");
+	mu_assert_eq(b_check, 0xa1, "0x10 untouched after rejected unmapped->RW write");
+
+	// Size tracking, zero-length read/write, and > ST64_MAX write rejection
+	mu_assert_eq(rz_buf_size(b1), 0x1a, "b1 size matches highest cached write end");
+	mu_assert_eq(rz_buf_size(b2), 0x14, "b2 size matches highest cached write end");
+	mu_assert_eq(rz_buf_read_at(b1, 0x10, tmp, 0), 0, "zero-length read returns 0");
+	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, 0), 0, "zero-length write returns 0");
+	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, (ut64)ST64_MAX + 1), -1, "reject write > ST64_MAX");
+
+	// Seek validation: reject ST64_MIN, negative RZ_BUF_SET/CUR/END, and overflow without corrupting cursor
+	mu_assert_eq(rz_buf_seek(b1, 0x10, RZ_BUF_SET), 0x10, "seek to 0x10");
+	mu_assert_eq(rz_buf_seek(b1, ST64_MIN, RZ_BUF_SET), -1, "reject ST64_MIN RZ_BUF_SET");
+	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after ST64_MIN SET");
+	mu_assert_eq(rz_buf_seek(b1, -5, RZ_BUF_SET), -1, "reject negative RZ_BUF_SET");
+	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after negative SET");
+	mu_assert_eq(rz_buf_seek(b1, ST64_MIN, RZ_BUF_CUR), -1, "reject ST64_MIN RZ_BUF_CUR");
+	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after ST64_MIN CUR");
+	mu_assert_eq(rz_buf_seek(b1, -0x20, RZ_BUF_CUR), -1, "reject negative underflow RZ_BUF_CUR");
+	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after negative CUR");
+	mu_assert_eq(rz_buf_seek(b1, ST64_MAX, RZ_BUF_CUR), -1, "reject overflow RZ_BUF_CUR");
+	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after overflow CUR");
+	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), 0x16, "valid negative RZ_BUF_END seek");
+	mu_assert_eq(rz_buf_seek(b1, ST64_MIN, RZ_BUF_END), -1, "reject ST64_MIN RZ_BUF_END");
+	mu_assert_eq(rz_buf_tell(b1), 0x16, "cursor preserved after ST64_MIN END");
+	mu_assert_eq(rz_buf_seek(b1, -0x20, RZ_BUF_END), -1, "reject negative underflow RZ_BUF_END");
+	mu_assert_eq(rz_buf_tell(b1), 0x16, "cursor preserved after underflow END");
+	mu_assert_eq(rz_buf_read_at(b1, 0xffffffffffff0000ULL, tmp, 4), -1, "reject high ut64 read_at");
+	mu_assert_eq(rz_buf_tell(b1), 0x16, "cursor preserved after high ut64 read_at");
+
+	// Unmapped reads must fail (not expose uninitialized bytes) for both io->ff == true and io->ff == false
+	ut8 sentinel[4] = { 0x5a, 0x5a, 0x5a, 0x5a };
+	io->ff = false;
+	mu_assert_eq(rz_buf_read_at(b1, 0x00, sentinel, sizeof(sentinel)), -1, "unmapped read fails with io->ff == false");
+	const ut8 expect_sentinel[4] = { 0x5a, 0x5a, 0x5a, 0x5a };
+	mu_assert_memeq(sentinel, expect_sentinel, sizeof(sentinel), "unmapped read with io->ff == false leaves buf untouched");
+	mu_assert_eq(rz_buf_read_at(b1, 0x10, tmp, 4), 4, "mapped cached read succeeds with io->ff == false");
+	mu_assert_memeq(tmp, w1, 4, "mapped cached bytes intact with io->ff == false");
+	// Read spanning cached chunks + uncached mapped middle [0x10, 0x1a)
+	ut8 combined[0x0a] = { 0 };
+	mu_assert_eq(rz_buf_read_at(b1, 0x10, combined, sizeof(combined)), (st64)sizeof(combined), "combined read across multiple chunks");
+	const ut8 expect_combined[0x0a] = {
+		0xa1, 0xa2, 0xa3, 0xa4, 0x99, 0xaa, 0x07, 0xc1, 0xc2, 0xc3
+	};
+	mu_assert_memeq(combined, expect_combined, sizeof(combined), "combined bytes overlay both sparse chunks");
+	io->ff = true;
+	mu_assert_eq(rz_buf_read_at(b1, 0x00, sentinel, sizeof(sentinel)), -1, "completely unmapped read fails with io->ff == true");
+
+	// Zero-size skyline items (including addr == 0) must not underflow comparator
+	RzSkylineItem zero_item = { { 0, 0 }, NULL };
+	mu_assert_notnull(rz_vector_insert(&io->map_skyline.v, 0, &zero_item), "insert zero-size skyline item at 0");
+	mu_assert_true(rz_skyline_add(&io->map_skyline, (RzInterval){ 0x05, 0 }, NULL), "add zero-size skyline item at 0x05");
+	mu_assert_eq(rz_buf_write_at(b1, 0x00, bad, 2), -1, "reject write at zero-size skyline item");
+	mu_assert_eq(rz_buf_write_at(b1, 0x02, bad, 2), -1, "reject write before non-zero zero-size skyline item");
+	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, 2), 2, "valid write succeeds with zero-size skyline items present");
+
+	// Physical mode (io->va = false): respects desc->perm and desc_size
+	rz_buf_free(b1);
+	rz_buf_free(b2);
+	rz_io_close_all(io);
+	b1 = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b1, "empty skyline cache buf");
+	mu_assert_eq(rz_buf_write_at(b1, 0, bad, 2), -1, "empty VA skyline rejects write");
+	io->va = false;
+	mu_assert_eq(rz_buf_write_at(b1, 0, bad, 2), -1, "physical mode with NULL desc rejects write");
+	rz_buf_free(b1);
+
+	RzIODesc *p_rw = rz_io_open_nomap(io, "hex://01020304", RZ_PERM_RW, 0644);
+	mu_assert_notnull(p_rw, "open physical rw");
+	b1 = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b1, "physical cache buf");
+	mu_assert_eq(rz_buf_size(b1), 0, "fresh cache buf has size 0");
+	mu_assert_eq(rz_buf_write_at(b1, 1, bad, 2), 2, "physical in-bounds RW write");
+	mu_assert_eq(rz_buf_size(b1), 3, "physical cache buf size after write");
+	mu_assert_eq(rz_buf_write_at(b1, 3, bad, 2), -1, "physical OOB write rejected");
+	mu_assert_eq(rz_buf_write_at(b1, 10, bad, 1), -1, "physical write past desc_size rejected");
+	mu_assert_eq(rz_io_desc_read_at(p_rw, 0, tmp, 4), 4, "read physical desc");
+	mu_assert_memeq(tmp, orig_io, 4, "physical desc untouched");
+	rz_buf_free(b1);
+
+	rz_io_close_all(io);
+	RzIODesc *p_ro = rz_io_open_nomap(io, "hex://01020304", RZ_PERM_R, 0644);
+	mu_assert_notnull(p_ro, "open physical ro");
+	p_ro->perm = RZ_PERM_R;
+	b1 = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b1, "physical ro cache buf");
+	mu_assert_eq(rz_buf_write_at(b1, 0, bad, 2), -1, "physical RO desc write rejected");
+	rz_buf_free(b1);
+
+	// Unbound RzIOBind returns NULL cleanly without aborting
+	RzIOBind unbound = { 0 };
+	mu_assert_null(rz_buf_new_with_io_cache(&unbound), "unbound RzIOBind returns NULL");
+
+	// Cursor/size at ST64_MAX boundary must not brick rz_buf_tell/_at or trigger UB
+	rz_io_close_all(io);
+	io->va = true;
+	const ut64 hi_base = 0x7ffffffffffffff0ULL;
+	RzIODesc *hi_rw = rz_io_open_at(io, "hex://00112233445566778899aabbccddeeff", RZ_PERM_RW, 0644, hi_base, NULL);
+	mu_assert_notnull(hi_rw, "open high RW map");
+	b1 = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b1, "high boundary cache buf");
+	const ut8 hi_write[8] = { 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe };
+	ut8 hi_read[8] = { 0 };
+	mu_assert_eq(rz_buf_seek(b1, (st64)(hi_base + 8), RZ_BUF_SET), (st64)(hi_base + 8), "seek to ST64_MAX-7");
+	mu_assert_eq(rz_buf_read(b1, hi_read, sizeof(hi_read)), 8, "sequential read up to ST64_MAX");
+	mu_assert_eq(rz_buf_tell(b1), (ut64)ST64_MAX, "cursor clamped at ST64_MAX after read");
+	mu_assert_eq(rz_buf_seek(b1, (st64)(hi_base + 8), RZ_BUF_SET), (st64)(hi_base + 8), "re-seek to ST64_MAX-7");
+	mu_assert_eq(rz_buf_write(b1, hi_write, sizeof(hi_write)), 8, "sequential write up to ST64_MAX");
+	mu_assert_eq(rz_buf_tell(b1), (ut64)ST64_MAX, "cursor clamped at ST64_MAX after write");
+	mu_assert_eq(rz_buf_read_at(b1, hi_base + 8, hi_read, sizeof(hi_read)), 8, "read_at works after ST64_MAX write");
+	mu_assert_memeq(hi_read, hi_write, sizeof(hi_write), "high boundary overlay data");
+	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), (st64)(hi_base + 12), "RZ_BUF_END negative seek when size == ST64_MAX+1");
+	mu_assert_eq(rz_buf_seek(b1, 0, RZ_BUF_END), -1, "RZ_BUF_END 0 fails cleanly when size > ST64_MAX");
+	mu_assert_eq(rz_buf_write_at(b1, (ut64)ST64_MAX, hi_write, 2), -1, "write crossing past ST64_MAX rejected");
+	rz_buf_free(b1);
+
+	rz_io_free(io);
+	mu_end;
+}
+
 bool test_rz_buf_sparse_common(void) {
 	RzBuffer *b;
 	const char *content = "Something To\nSay Here..";
@@ -1456,6 +1660,7 @@ int all_tests() {
 	mu_run_test(test_rz_buf_slice);
 	mu_run_test(test_rz_buf_io_fd);
 	mu_run_test(test_rz_buf_io);
+	mu_run_test(test_rz_buf_io_cache);
 	mu_run_test(test_rz_buf_sparse_common);
 	mu_run_test(test_rz_buf_sparse_split);
 	mu_run_test(test_rz_buf_sparse_write_inside);
