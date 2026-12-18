@@ -1,0 +1,74 @@
+NAME=CIL RzIL lifting and VM setup on real PE32 .NET binary
+FILE=bins/pe/dotnet20.exe
+CMDS=<<EOF
+e asm.arch=cil
+s main
+aoi 1
+aoi 1 @ sym.HelloWorld::.ctor
+aezi
+aezvt
+aezs 1
+aezv
+EOF
+EXPECT=<<EOF
+0x402051 nop
+0x40205f (seq (set sp (- (var sp) (bv 64 0x8))) (storew 0 (var sp) (loadw 0 64 (+ (var fp) (bv 64 0x80000)))))
+variable type value              
+---------------------------------
+PC       bitv 0x0000000000402051
+fp       bitv 0x0000000000000000
+sp       bitv 0x0000000000000000
+
+ PC: 0x0000000000402052 fp: 0x0000000000000000 sp: 0x0000000000000000
+EOF
+RUN
+
+NAME=CIL RzIL stepping: fp-backed local coherence and prefixed volatile. switch
+FILE=malloc://0x102000
+CMDS=<<EOF
+e asm.arch=cil
+e asm.bits=64
+wx 1f2a0a12004a1e580b2a @ 0x100
+s 0x100
+aoi 8
+aezi
+aezv sp 0x800
+aezv fp 0x1000
+aezs 8
+aezv
+pv8 @ 0x1000
+pv8 @ 0x1008
+echo "--- volatile. switch ---"
+wx 02fe1345020000000300000006000000160a2a1b0a2a1d0a2a @ 0x200
+aoi 1 @ 0x201
+wv8 1 @ 0x81000
+s 0x200
+aezi
+aezv sp 0x800
+aezv fp 0x1000
+aezs 4
+aezv
+pv8 @ 0x1000
+EOF
+EXPECT=<<EOF
+0x100 (seq (set sp (- (var sp) (bv 64 0x8))) (storew 0 (var sp) (bv 64 0x2a)))
+0x102 (seq (set v (loadw 0 64 (var sp))) (set sp (+ (var sp) (bv 64 0x8))) (storew 0 (+ (var fp) (bv 64 0x0)) (var v)))
+0x103 (seq (set sp (- (var sp) (bv 64 0x8))) (storew 0 (var sp) (+ (var fp) (bv 64 0x0))))
+0x105 (seq (set a (loadw 0 64 (var sp))) (storew 0 (var sp) (cast 64 (msb (loadw 0 32 (var a))) (loadw 0 32 (var a)))))
+0x106 (seq (set sp (- (var sp) (bv 64 0x8))) (storew 0 (var sp) (bv 64 0x8)))
+0x107 (seq (set b (loadw 0 64 (var sp))) (set a (loadw 0 64 (+ (var sp) (bv 64 0x8)))) (set sp (+ (var sp) (bv 64 0x8))) (storew 0 (var sp) (+ (var a) (var b))))
+0x108 (seq (set v (loadw 0 64 (var sp))) (set sp (+ (var sp) (bv 64 0x8))) (storew 0 (+ (var fp) (bv 64 0x8)) (var v)))
+0x109 nop
+sp = 0x800
+fp = 0x1000
+ PC: 0x000000000000010a fp: 0x0000000000001000 sp: 0x0000000000000800
+0x000000000000002a
+0x0000000000000032
+--- volatile. switch ---
+0x201 (seq (set idx (cast 32 false (loadw 0 64 (var sp)))) (set sp (+ (var sp) (bv 64 0x8))) (branch (== (var idx) (bv 32 0x0)) (jmp (bv 64 0x213)) (branch (== (var idx) (bv 32 0x1)) (jmp (bv 64 0x216)) empty)))
+sp = 0x800
+fp = 0x1000
+ PC: 0x0000000000000218 fp: 0x0000000000001000 sp: 0x0000000000000800
+0x0000000000000007
+EOF
+RUN
