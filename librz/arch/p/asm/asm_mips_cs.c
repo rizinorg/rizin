@@ -79,8 +79,22 @@ fin:
 	return op->size;
 }
 
-static int mips_assemble(const RzAsm *a, RzAsmOp *op, const char *str) {
-	return mips_assemble_opcode(str, a->pc, &op->buf, a->big_endian);
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus mips_assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
+	int len = mips_assemble_opcode(buf, a->pc, &op->buf, a->big_endian, a->bits == 64);
+	if (len < 1) {
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
+	}
+	op->size = len;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 static char **mips_cpu_descriptions() {

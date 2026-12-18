@@ -321,7 +321,6 @@ EXPECT=<<EOF
  [32m-m[0m[33m plugin [0m  [0mList supported CPUs for the chosen plugin
  [32m-o, -@[0m[33m addr [0m[0mSet start address for code (default 0)
  [32m-O[0m[33m file [0m    [0mOutput file name (rz-asm -Bf a.asm -O a)
- [32m-p[0m          [0mRun SPP over input for assembly
  [32m-q[0m          [0mQuiet mode
  [32m-s[0m[33m syntax [0m  [0mSelect syntax (intel, att)
  [32m-v[0m          [0mShow version information

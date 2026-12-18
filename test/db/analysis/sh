@@ -115,3 +115,37 @@ macl = 0x00000000
 pr = 0x00000000
 EOF
 RUN
+
+NAME=SuperH pc relative mov.l, mov.w and mova references
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e asm.bits=32
+wx 03d503d50291090001c70b000900 @ 0x100
+ao 1 @ 0x100~ptr,esil
+ao 1 @ 0x102~ptr,esil
+ao 1 @ 0x104~ptr
+ao 1 @ 0x108~ptr,esil
+af @ 0x100
+aar
+axt @ 0x110
+axt @ 0x10c
+EOF
+EXPECT=<<EOF
+ptr: 0x00000110
+refptr: 4
+esil: 0x110,[4],r5,=
+ptr: 0x00000110
+refptr: 4
+esil: 0x110,[4],r5,=
+ptr: 0x0000010c
+refptr: 2
+ptr: 0x00000110
+refptr: 0
+esil: 0x110,r0,=
+fcn.00000100 0x100 [DATA] mov.l @(0x00c,pc), r5
+fcn.00000100 0x102 [DATA] mov.l @(0x00c,pc), r5
+fcn.00000100 0x108 [DATA] mova @(0x004,pc), r0
+fcn.00000100 0x104 [DATA] mov.w @(0x004,pc), r1
+EOF
+RUN
