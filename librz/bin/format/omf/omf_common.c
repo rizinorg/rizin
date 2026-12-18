@@ -4,6 +4,26 @@
 #include "omf/omf_common.h"
 #include "omf_specs.h"
 
+RZ_IPI bool omf_read_string(RZ_NONNULL const ut8 *src, RZ_NONNULL RZ_INOUT size_t *offset, const size_t limit, RZ_NONNULL RZ_OUT char *str, RZ_NULLABLE RZ_OUT ut8 *out_len) {
+	if (!src || !str) {
+		return false;
+	}
+	if (limit - *offset < 1) {
+		RZ_LOG_WARN("File may be corrupted (Read string - truncated string length). [ offset: %" PFMTSZu ", limit: %" PFMTSZu " ]\n", *offset, limit);
+		return false;
+	}
+	const ut8 n = rz_read_le8_offset(src, offset);
+	if (limit - *offset < n) {
+		RZ_LOG_WARN("File may be corrupted (Read string - overflow detected). [ n: %u, limit: %" PFMTSZu " ]\n", n, limit);
+		return false;
+	}
+	rz_mem_copy(str, MAX_NAME_LEN, src + *offset, n);
+	if (out_len) {
+		*out_len = n;
+	}
+	return true;
+}
+
 RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
 	if (buf_size < 2) {
 		return 0;
@@ -130,11 +150,19 @@ static OMF_record *rz_bin_format_omf_load_record_omf(RZ_NONNULL rz_bin_omf_base_
 		max_record_size = base_obj->max_record_size();
 	}
 	// at least a record have a type a size and a checksum
-	if (tainted_value > max_record_size ||
-		tainted_value > buf_size - 3 || buf_size < 4) {
-		RZ_LOG_ERROR("Invalid record (too long)\n");
+	if (tainted_value > max_record_size || tainted_value > buf_size - 3) {
+		RZ_LOG_ERROR("Invalid record size (too long by OMF specification)\n");
 		RZ_FREE(new);
 		return NULL;
+	}
+
+	if (tainted_value > buf_size) {
+		RZ_LOG_ERROR("Invalid record size "
+			     "(record->size wrong or file buffer truncated: "
+			     "[%d > %" PFMTSZd "])\n",
+			new->size, buf_size);
+		RZ_FREE(new);
+		return false;
 	}
 	new->size = tainted_value;
 
@@ -146,7 +174,7 @@ static OMF_record *rz_bin_format_omf_load_record_omf(RZ_NONNULL rz_bin_omf_base_
 		RZ_FREE(new);
 		return NULL;
 	}
-	new->checksum = buf[offset + new->size];
+	new->checksum = buf[offset + new->size - 1];
 	return new;
 }
 
@@ -155,15 +183,17 @@ bool rz_bin_format_omf_load_all_records(RZ_NONNULL rz_bin_omf_base_obj *base_obj
 		return false;
 	}
 
-	size_t ct = 0;
-	OMF_record *new_rec = NULL;
-
 	if (base_obj->init_internal_storage) {
 		base_obj->init_internal_storage(base_obj->target_obj);
 	}
 
+	if (size < 4) {
+		RZ_LOG_WARN("File may be corrupted (Buffer truncated).\n");
+		return false;
+	}
+	size_t ct = 0;
 	while (ct < size) {
-		new_rec = rz_bin_format_omf_load_record_omf(base_obj, buf + ct, ct, size - ct);
+		OMF_record *new_rec = rz_bin_format_omf_load_record_omf(base_obj, buf + ct, ct, size - ct);
 		if (!new_rec) {
 			return false;
 		}
@@ -272,7 +302,7 @@ void omf_linnums_free(void *it) {
 int find_symbol_by_vaddr(const void *vaddr, const void *sym, void *user) {
 	(void)user;
 	const OMF_symbol *p = sym;
-	const ut64 offset = p->seg_idx << 16 | p->offset;
+	const ut64 offset = ((ut64)p->seg_idx << 16) | p->offset;
 	const ut32 addr = *(const ut32 *)vaddr;
 	if (addr > offset) {
 		return 1;
