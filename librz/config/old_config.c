@@ -211,6 +211,8 @@ RZ_IPI bool rz_config_node_set_bool(RzConfigNode *node, bool value, void *user) 
 			}
 			free(node->value);
 			node->value = rz_str_dup(ov ? ov : "");
+			free(ov);
+			return false;
 		}
 	}
 
@@ -223,6 +225,7 @@ RZ_IPI bool rz_config_node_set_integer(RzConfigNode *node, ut64 i, void *user) {
 	if (rz_config_node_is_ro(node)) {
 		return false;
 	}
+	ut64 oi = node->i_value;
 	if (node->value) {
 		ov = rz_str_dup(node->value);
 	}
@@ -236,7 +239,6 @@ RZ_IPI bool rz_config_node_set_integer(RzConfigNode *node, ut64 i, void *user) {
 	node->i_value = i;
 
 	if (node && node->setter) {
-		ut64 oi = node->i_value;
 		if (!node->setter(user, node)) {
 			node->i_value = oi;
 			free(node->value);
