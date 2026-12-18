@@ -316,14 +316,13 @@ RZ_API bool rz_absint_add_control_flow_to_icfg(
 	return success;
 }
 
-RZ_API bool rz_absint_apply_icfg_to_analysis(
-	RZ_NONNULL RzAnalysis *analysis,
-	RZ_NONNULL RzBin *bin,
-	RZ_NONNULL RzIO *io,
-	RZ_NONNULL RzICFG *icfg,
-	RZ_NULLABLE RzAnalysisFcnNameChooser fcn_name_chooser,
-	RZ_NULLABLE void *fcn_name_chooser_priv) {
-	rz_return_val_if_fail(analysis && icfg, false);
+RZ_API bool rz_absint_apply_icfg_to_analysis(RzAbsIntDriverConfig *config, RZ_NONNULL RzICFG *icfg) {
+	rz_return_val_if_fail(config && icfg, false);
+	RzAnalysis *analysis = config->analysis;
+	RzBin *bin = config->bin;
+	RzIO *io = config->io;
+	rz_return_val_if_fail(analysis && bin && io, false);
+
 	size_t missing_nodes = rz_icfg_apply(icfg);
 	if (missing_nodes > 0) {
 		RZ_LOG_WARN("The analysis didn't find nodes for all edges.\n");
@@ -332,7 +331,7 @@ RZ_API bool rz_absint_apply_icfg_to_analysis(
 		RZ_LOG_WARN("Some errors occurred during iCFG conflict solving.\n");
 	}
 
-	if (!rz_icfg_copy_to_analysis(icfg, analysis, fcn_name_chooser, fcn_name_chooser_priv)) {
+	if (!rz_icfg_copy_to_analysis(icfg, analysis, config->choose_fcn_name, config->choose_fcn_name_priv_data, config->interp_entry_points)) {
 		RZ_LOG_WARN("Some errors occurred during the RzInquiry -> RzAnalysis conversion.\n");
 	}
 	const HtUP *overlaps = rz_icfg_get_unaligned_overlaps(icfg);
@@ -501,13 +500,7 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		}
 	}
 
-	if (!rz_absint_apply_icfg_to_analysis(
-		    config->analysis,
-		    config->bin,
-		    config->io,
-		    icfg,
-		    config->choose_fcn_name,
-		    config->choose_fcn_name_priv_data)) {
+	if (!rz_absint_apply_icfg_to_analysis(config, icfg)) {
 		RZ_LOG_WARN("Failed to convert resolved icfg to analysis.\n");
 		return_code = false;
 	}
