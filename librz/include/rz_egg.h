@@ -225,6 +225,56 @@ RZ_API void rz_egg_finalize(RzEgg *egg);
 /* egg_c_compile.c */
 RZ_API RZ_OWN char *rz_egg_compile_c_source(RZ_NONNULL const char *source_file, RZ_NONNULL const char *arch, RZ_NONNULL const char *os, int bits, RZ_BORROW RZ_NONNULL RzPath *sys_path);
 
+/* egg_export.c */
+typedef struct rz_egg_export_chunk_t {
+	ut64 addr; ///< Virtual address of the exported instruction chunk
+	const ut8 *bytes; ///< Raw instruction bytes in target architecture byte order
+	size_t size; ///< Byte length of the chunk
+} RzEggExportChunk;
+
+typedef struct rz_egg_export_reg_t {
+	const char *name; ///< Architecture register name (e.g., "rdi", "x0", "r2")
+	ut64 value; ///< Initial value loaded into the register before calling the exported code
+} RzEggExportReg;
+
+typedef struct rz_egg_export_config_t {
+	const char *arch; ///< Target architecture ("x86", "arm", "sysz"/"s390x", "hexagon")
+	int bits; ///< Architecture bit width (16, 32, or 64)
+	bool big_endian; ///< True for big-endian targets (such as s390x)
+	const char *signature; ///< C function signature to export or bare symbol name
+	const RzEggExportChunk *chunks; ///< Ordered instruction chunks to export
+	size_t n_chunks; ///< Number of instruction chunks
+	bool has_entry; ///< When true, place the exported symbol at entry_addr instead of chunks[0].addr
+	ut64 entry_addr; ///< Virtual address of the exported symbol inside the exported chunks
+	bool preserve_offsets; ///< Sort chunks by address and zero-pad gaps to preserve relative offsets
+	bool writable; ///< Place exported code in a writable+executable section for self-modifying code
+	const char *abi; ///< Optional target calling convention ("ms"/"win64", "sysv", "cdecl", "stdcall", "fastcall")
+	const RzEggExportReg *regs; ///< Optional inline initial register assignments
+	size_t n_regs; ///< Number of inline register assignments
+	const char *reg_file; ///< Optional default register-state file path loaded by main()
+	const char *out_dir; ///< Destination directory for generated artifacts
+	const char *cc; ///< Compiler executable (NULL falls back to $CC or "cc")
+	const char *ar; ///< Static archiver executable (NULL falls back to $AR or "ar")
+	const char *cflags; ///< Optional whitespace-separated compiler flags
+	bool compile; ///< Assemble object, archive static library, and link runnable binary
+} RzEggExportConfig;
+
+typedef struct rz_egg_export_result_t {
+	char *symbol; ///< Exported C symbol name parsed from signature
+	const char *arch; ///< Resolved target architecture name
+	int bits; ///< Resolved target architecture bit width
+	char *asm_path; ///< Generated assembly wrapper path (`<symbol>_code.S`)
+	char *header_path; ///< Generated C header path (`<symbol>.h`)
+	char *main_path; ///< Generated harness source path (`<symbol>_main.c`)
+	char *object_path; ///< Compiled object path (`<symbol>_code.o`) when compile is true
+	char *library_path; ///< Static archive path (`lib<symbol>.a`) when compile is true
+	char *binary_path; ///< Runnable binary path when compile is true
+	size_t total_bytes; ///< Total instruction bytes written
+} RzEggExportResult;
+
+RZ_API void rz_egg_export_result_free(RZ_NULLABLE RzEggExportResult *res);
+RZ_API RZ_OWN RzEggExportResult *rz_egg_export_runnable(RZ_NONNULL const RzEggExportConfig *cfg);
+
 /* egg_lang.c */
 RZ_API void rz_egg_lang_init(RzEgg *egg);
 RZ_API void rz_egg_lang_free(RzEgg *egg);
