@@ -1269,7 +1269,7 @@ static void __print_prompt(RzLine *line) {
 	 * the line width
 	 */
 	if (chars > 0)
-	fwrite(line->buffer.data, 1, RZ_MIN(cols, chars), stdout);
+		fwrite(line->buffer.data, 1, RZ_MIN(cols, chars), stdout);
 	printf("\r%s", line->prompt);
 	if (i > 0) {
 		printf("< ");
