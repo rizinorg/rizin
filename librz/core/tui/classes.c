@@ -48,8 +48,8 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 				}
 			} else {
 				if (*idx > 10) {
-					skip--;
 					if (skip > 0) {
+						skip--;
 						i++;
 						continue;
 					}
@@ -94,8 +94,8 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 				}
 			} else {
 				if (*idx > 10) {
-					skip--;
 					if (skip > 0) {
+						skip--;
 						i++;
 						continue;
 					}
@@ -154,8 +154,8 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 				}
 			} else {
 				if (*idx > 10) {
-					skip--;
 					if (skip > 0) {
+						skip--;
 						i++;
 						continue;
 					}
@@ -466,8 +466,8 @@ static const char *show_analysis_classes(RzCore *core, TuiClassMode mode, int *i
 	rz_pvector_enumerate (classes, iter, i) {
 		SdbKv *kv = *iter;
 		if (*idx > 10) {
-			skip--;
 			if (skip > 0) {
+				skip--;
 				continue;
 			}
 		}
@@ -610,4 +610,12 @@ RZ_IPI int rz_core_visual_analysis_classes(RzCore *core) {
 cleanup:
 	rz_pvector_free(classes);
 	return true;
+}
+
+RZ_API void *rz_core_visual_classes_show(RzCore *core, int mode, int *idx, RzBinClass *_c, const char *grep, const RzPVector /*<RzBinClass *>*/ *vec) {
+	return show_class(core, (TuiClassMode)mode, idx, _c, grep, vec);
+}
+
+RZ_API const char *rz_core_visual_analysis_classes_show(RzCore *core, int mode, int *idx, RzPVector /*<SdbKv *>*/ *classes, const char *class_name) {
+	return show_analysis_classes(core, (TuiClassMode)mode, idx, classes, class_name);
 }

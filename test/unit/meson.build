@@ -16,6 +16,7 @@ if get_option('enable_tests')
     'analysis_block',
     'analysis_cc',
     'analysis_class_graph',
+    'tui_classes',
     'analysis_coverage',
     'analysis_function',
     'analysis_h8300',
