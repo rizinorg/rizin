@@ -1186,10 +1186,56 @@ static inline void delete_till_end(RzLine *line) {
 	line->buffer.index = line->buffer.index > 0 ? line->buffer.index - 1 : 0;
 }
 
+/**
+ * \brief Advance \p p past the ANSI escape sequence starting at \p p.
+ *
+ * Returns the pointer just after the sequence, or \p p unchanged if
+ * \p p does not point to an ESC byte.
+ */
+static const char *skip_ansi_escape(const char *p) {
+	if ((ut8)*p != 0x1b) {
+		return p;
+	}
+	p++; /* skip ESC */
+	if (*p == '[') { /* CSI sequence: ESC [ ... <letter> */
+		p++;
+		while (*p && !(*p >= 0x40 && *p <= 0x7e)) {
+			p++;
+		}
+		if (*p) {
+			p++;
+		}
+	} else if (*p) { /* two-byte escape: ESC <char> */
+		p++;
+	}
+	return p;
+}
+
+/**
+ * \brief Return the byte offset inside \p hl where the first \p n *visible*
+ *        (non-ANSI-escape) bytes of \p hl end.
+ *
+ * Example: if \p hl is "\x1b[32mfoo\x1b[0m" and \p n is 2, the result is
+ * the byte offset just after "fo" (5 + length-of-first-escape).
+ */
+static size_t ansi_byte_offset(const char *hl, size_t n) {
+	const char *p = hl;
+	size_t vis = 0;
+	while (*p && vis < n) {
+		if ((ut8)*p == 0x1b) {
+			p = skip_ansi_escape(p);
+		} else {
+			p++;
+			vis++;
+		}
+	}
+	return (size_t)(p - hl);
+}
+
 static void __print_prompt(RzLine *line) {
 	RzCons *cons = line->cons;
 	int columns = rz_cons_get_size(line->cons, NULL) - 2;
-	int chars = strlen(line->buffer.data);
+	int chars = RZ_MAX(1, strlen(line->buffer.data));
 	int len, i, cols = RZ_MAX(1, columns - rz_str_ansi_len(line->prompt) - 2);
 	if (cons->line->prompt_type == RZ_LINE_PROMPT_OFFSET) {
 		rz_cons_gotoxy(line->cons, 0, cons->rows);
@@ -1201,21 +1247,67 @@ static void __print_prompt(RzLine *line) {
 	} else {
 		printf("\r%s", line->prompt);
 	}
-	fwrite(line->buffer.data, 1, RZ_MIN(cols, chars), stdout);
-	printf("\r%s", line->prompt);
+
+	/* Compute the horizontal scroll window once. */
 	if (line->buffer.index > cols) {
-		printf("< ");
 		i = line->buffer.index - cols;
-		if (i > sizeof(line->buffer.data)) {
-			i = sizeof(line->buffer.data) - 1;
+		if (i > (int)sizeof(line->buffer.data)) {
+			i = (int)sizeof(line->buffer.data) - 1;
 		}
 	} else {
 		i = 0;
 	}
-	len = line->buffer.index - i;
-	if (len > 0 && (i + len) <= line->buffer.length) {
-		fwrite(line->buffer.data + i, 1, len, stdout);
+	int vis_end = RZ_MIN(line->buffer.length, i + cols);
+
+	/* Compute syntax-highlighted buffer once (if enabled). */
+	char *hl = NULL;
+	if (cons->context->color_mode > 0 && line->highlight) {
+		hl = line->highlight(&line->buffer, line->highlight_user);
 	}
+
+	/* First pass: write a preview of the buffer to let the terminal know
+	 * the line width
+	 */
+	fwrite(line->buffer.data, 1, RZ_MIN(cols, chars), stdout);
+	printf("\r%s", line->prompt);
+	if (i > 0) {
+		printf("< ");
+	}
+	len = line->buffer.index - i;
+
+	if (vis_end > i) {
+		if (hl) {
+			size_t hl_start = ansi_byte_offset(hl, (size_t)i);
+			size_t hl_end = ansi_byte_offset(hl, (size_t)vis_end);
+			if (hl_end >= hl_start) {
+				fwrite(hl + hl_start, 1, hl_end - hl_start, stdout);
+				fputs(Color_RESET, stdout);
+			}
+		} else {
+			fwrite(line->buffer.data + i, 1, vis_end - i, stdout);
+		}
+	}
+	if (line->buffer.index < vis_end) {
+		printf("\r%s", line->prompt);
+		if (i > 0) {
+			printf("< ");
+		}
+		len = line->buffer.index - i;
+		if (len > 0 && (i + len) <= line->buffer.length) {
+			if (hl) {
+				size_t hl_start = ansi_byte_offset(hl, (size_t)i);
+				size_t hl_end = ansi_byte_offset(hl, (size_t)(i + len));
+				if (hl_end >= hl_start) {
+					fwrite(hl + hl_start, 1, hl_end - hl_start, stdout);
+					fputs(Color_RESET, stdout);
+				}
+			} else {
+				fwrite(line->buffer.data + i, 1, len, stdout);
+			}
+		}
+	}
+
+	free(hl);
 	fflush(stdout);
 }
 
@@ -2248,7 +2340,16 @@ _end:
 	rz_cons_set_raw(line->cons, 0);
 	rz_cons_enable_mouse(line->cons, mouse_status);
 	if (line->echo) {
-		printf("\r%s%s\n", line->prompt, line->buffer.data);
+		char *hl = NULL;
+		if (line->cons->context->color_mode > 0 && line->highlight && line->buffer.length > 0) {
+			hl = line->highlight(&line->buffer, line->highlight_user);
+		}
+		if (hl) {
+			printf("\r%s%s%s\n", line->prompt, hl, Color_RESET);
+			free(hl);
+		} else {
+			printf("\r%s%s\n", line->prompt, line->buffer.data);
+		}
 		fflush(stdout);
 	}
 

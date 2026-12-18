@@ -668,28 +668,28 @@ typedef struct rz_cons_t {
  */
 #define Color_RESET_TERMINAL "\x1b" \
 			     "c\x1b(K\x1b[0m\x1b[J\x1b[?25h"
-#define Color_RESET      "\x1b[0m" /* reset all */
-#define Color_RESET_NOBG "\x1b[27;22;24;25;28;39m" /* Reset everything except background (order is important) */
-#define Color_RESET_BG   "\x1b[49m"
-#define Color_RESET_ALL  "\x1b[0m\x1b[49m"
-#define Color_BLACK      "\x1b[30m"
-#define Color_BGBLACK    "\x1b[40m"
-#define Color_RED        "\x1b[31m"
-#define Color_BGRED      "\x1b[41m"
-#define Color_WHITE      "\x1b[37m"
-#define Color_BGWHITE    "\x1b[47m"
-#define Color_GREEN      "\x1b[32m"
-#define Color_BGGREEN    "\x1b[42m"
-#define Color_MAGENTA    "\x1b[35m"
-#define Color_BGMAGENTA  "\x1b[45m"
-#define Color_YELLOW     "\x1b[33m"
-#define Color_BGYELLOW   "\x1b[43m"
-#define Color_CYAN       "\x1b[36m"
-#define Color_BGCYAN     "\x1b[46m"
-#define Color_BLUE       "\x1b[34m"
-#define Color_BGBLUE     "\x1b[44m"
-#define Color_GRAY       "\x1b[90m"
-#define Color_BGGRAY     "\x1b[100m"
+#define Color_RESET          "\x1b[0m" /* reset all */
+#define Color_RESET_NOBG     "\x1b[27;22;24;25;28;39m" /* Reset everything except background (order is important) */
+#define Color_RESET_BG       "\x1b[49m"
+#define Color_RESET_ALL      "\x1b[0m\x1b[49m"
+#define Color_BLACK          "\x1b[30m"
+#define Color_BGBLACK        "\x1b[40m"
+#define Color_RED            "\x1b[31m"
+#define Color_BGRED          "\x1b[41m"
+#define Color_WHITE          "\x1b[37m"
+#define Color_BGWHITE        "\x1b[47m"
+#define Color_GREEN          "\x1b[32m"
+#define Color_BGGREEN        "\x1b[42m"
+#define Color_MAGENTA        "\x1b[35m"
+#define Color_BGMAGENTA      "\x1b[45m"
+#define Color_YELLOW         "\x1b[33m"
+#define Color_BGYELLOW       "\x1b[43m"
+#define Color_CYAN           "\x1b[36m"
+#define Color_BGCYAN         "\x1b[46m"
+#define Color_BLUE           "\x1b[34m"
+#define Color_BGBLUE         "\x1b[44m"
+#define Color_GRAY           "\x1b[90m"
+#define Color_BGGRAY         "\x1b[100m"
 /* bright colors */
 #define Color_BBLACK     Color_GRAY
 #define Color_BBGBLACK   Color_BGGRAY
@@ -1193,6 +1193,23 @@ typedef struct rz_line_ns_completion_result_t {
 typedef RzLineNSCompletionResult *(*RzLineNSCompletionCb)(RzLineBuffer *buf, RzLinePromptType prompt_type, void *user);
 
 /**
+ * \brief Syntax-highlight callback for the interactive prompt.
+ *
+ * Called by __print_prompt() whenever the input line is redrawn.
+ * Receives the raw input string and must return a newly-allocated,
+ * NUL-terminated string containing ANSI escape codes that colour the
+ * same text.  The length of the visible (non-escape) content MUST be
+ * identical to \p input_len so cursor positioning stays correct.
+ * The caller frees the returned string.  Return NULL to fall back to
+ * the plain (uncoloured) render.
+ *
+ * \param buf     Current line buffer (read-only; do not modify).
+ * \param user    Opaque pointer registered alongside this callback.
+ * \return Heap-allocated ANSI-coloured replacement string, or NULL.
+ */
+typedef char *(*RzLineHighlightCb)(const RzLineBuffer *buf, void *user);
+
+/**
  * Autocompletion callback data.
  */
 struct rz_line_ns_completion_t {
@@ -1248,6 +1265,9 @@ struct rz_line_t {
 	RzList /*<char *>*/ *sdbshell_hist;
 	RzListIter /*<char *>*/ *sdbshell_hist_iter;
 	RzVirtTermMode vtmode;
+	/* syntax highlighting */
+	RzLineHighlightCb highlight; ///< Optional callback that returns an ANSI-coloured copy of the input buffer.
+	void *highlight_user; ///< Opaque pointer forwarded to \p highlight.
 }; /* RzLine */
 
 #ifdef RZ_API
@@ -1256,6 +1276,14 @@ RZ_API RZ_OWN RzLine *rz_line_new(RzCons *cons);
 RZ_API void rz_line_free(RZ_NULLABLE RzLine *line);
 RZ_API RZ_OWN char *rz_line_get_prompt(RZ_NONNULL RzLine *line);
 RZ_API void rz_line_set_prompt(RZ_NONNULL RzLine *line, RZ_NONNULL const char *prompt);
+RZ_API void rz_line_set_highlight(RZ_NONNULL RzLine *line, RZ_NULLABLE RzLineHighlightCb cb, RZ_NULLABLE void *user);
+
+/* Syntax-highlight context (highlight.c) */
+typedef struct rz_line_highlight_ctx_t RzLineHighlightCtx;
+RZ_API RZ_OWN RzLineHighlightCtx *rz_line_highlight_ctx_new(RZ_NULLABLE const RzConsPrintablePalette *pal);
+RZ_API void rz_line_highlight_ctx_free(RZ_NULLABLE RzLineHighlightCtx *ctx);
+RZ_API char *rz_line_highlight_rzshell(const RzLineBuffer *buf, void *user);
+
 RZ_API bool rz_line_dietline_init(RZ_NONNULL RzLine *line);
 RZ_API void rz_line_clipboard_push(RZ_NONNULL RzLine *line, RZ_NONNULL const char *str);
 RZ_API void rz_line_hist_free(RZ_NULLABLE RzLine *line);

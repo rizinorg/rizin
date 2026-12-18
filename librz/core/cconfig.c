@@ -523,6 +523,36 @@ static bool cb_scr_vi(void *user, void *data) {
 	return true;
 }
 
+/**
+ * \brief Toggle interactive-prompt syntax highlighting (scr.prompt.highlight).
+ *
+ * When set to true: allocate/reuse an RzLineHighlightCtx and register
+ * rz_line_highlight_rzshell() as the line highlight callback.
+ * When set to false: unregister the callback (the ctx is kept so it can be
+ * re-enabled cheaply without recompiling the TSQuery).
+ */
+static bool cb_scr_prompt_highlight(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	if (!core->cons || !core->cons->line) {
+		return true;
+	}
+	if (node->i_value) {
+		/* Enable: create ctx if it doesn't exist yet. */
+		if (!core->hl_ctx) {
+			core->hl_ctx = rz_line_highlight_ctx_new(&core->cons->context->pal);
+		}
+		if (core->hl_ctx) {
+			rz_line_set_highlight(core->cons->line,
+				rz_line_highlight_rzshell, core->hl_ctx);
+		}
+	} else {
+		/* Disable: clear the callback but keep the ctx alive. */
+		rz_line_set_highlight(core->cons->line, NULL, NULL);
+	}
+	return true;
+}
+
 static bool cb_scr_prompt_mode(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -3586,6 +3616,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETBPREF("scr.prompt.flag", "false", "Show flag name in the prompt");
 	SETBPREF("scr.prompt.flag.only", "false", "Show the flag name only in the prompt");
 	SETBPREF("scr.prompt.sect", "false", "Show section name in the prompt");
+	SETCB("scr.prompt.highlight", "true", &cb_scr_prompt_highlight, "Syntax-highlight the interactive prompt using Tree-Sitter (requires scr.color > 0)");
 	SETCB("scr.hist.block", "true", &cb_scr_histblock, "Use blocks for histogram");
 	SETBPREF("scr.hist.ruler", "true", "Show histogram ruler");
 	SETBPREF("scr.hist.minimap", "true", "Show top minimap on visual histogram (p==v); auto-hides when data fits the screen");

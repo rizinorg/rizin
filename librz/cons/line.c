@@ -70,6 +70,17 @@ RZ_API void rz_line_set_prompt(RZ_NONNULL RzLine *line, RZ_NONNULL const char *p
 	line->cb_fkey = line->cons->cb_fkey;
 }
 
+/**
+ * \brief Register (or clear) the syntax-highlight callback.
+ *
+ * Pass \p cb = NULL to disable highlighting.
+ */
+RZ_API void rz_line_set_highlight(RZ_NONNULL RzLine *line, RZ_NULLABLE RzLineHighlightCb cb, RZ_NULLABLE void *user) {
+	rz_return_if_fail(line);
+	line->highlight = cb;
+	line->highlight_user = user;
+}
+
 // handle const or dynamic prompts?
 RZ_API RZ_OWN char *rz_line_get_prompt(RZ_NONNULL RzLine *line) {
 	rz_return_val_if_fail(line, NULL);
