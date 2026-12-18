@@ -1,0 +1,24 @@
+NAME=gx - native x86-64 compile, static archive, and runnable binary from emulateme.x86
+FILE=bins/elf/emulateme.x86
+CMDS=<<EOF
+gx gx_out_linux_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)"
+gxj gx_out_linux_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)" ~{.library}
+gxj gx_out_linux_x64 0x00170ef0:28 "int fde_cmp(void *a, void *b, void *c)" ~{.binary}
+gx gx_out_linux_x64 0x00173f40:53 "uint64_t base_of_encoded_value(uint8_t enc, void *obj)" regs=rdi=0xff ~symbol
+! ./gx_out_linux_x64/base_of_encoded_value
+! rm -rf gx_out_linux_x64
+EOF
+EXPECT=<<EOF
+symbol: fde_cmp (28 bytes)
+asm: gx_out_linux_x64/fde_cmp_code.S
+header: gx_out_linux_x64/fde_cmp.h
+main: gx_out_linux_x64/fde_cmp_main.c
+object: gx_out_linux_x64/fde_cmp_code.o
+library: gx_out_linux_x64/libfde_cmp.a
+binary: gx_out_linux_x64/fde_cmp
+gx_out_linux_x64/libfde_cmp.a
+gx_out_linux_x64/fde_cmp
+symbol: base_of_encoded_value (53 bytes)
+0x0
+EOF
+RUN
