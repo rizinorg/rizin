@@ -4599,7 +4599,7 @@ LookupTable oplookup[] = {
 	{ "stosw", 0, &opstos, 0 },
 	{ "str", 0, &opstr, 0 },
 	{ "sub", 0, &opsub, 0 },
-	{ "swapgs", 0, NULL, 0x0f1ff8, 3 },
+	{ "swapgs", 0, NULL, 0x0f01f8, 3 },
 	{ "syscall", 0, NULL, 0x0f05, 2 },
 	{ "sysenter", 0, NULL, 0x0f34, 2 },
 	{ "sysexit", 0, NULL, 0x0f35, 2 },
