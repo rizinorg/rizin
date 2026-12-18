@@ -3765,8 +3765,12 @@ static bool is_mintty(RzCons *cons) {
 }
 
 static void flush_stdin(RzCons *cons) {
-	while (rz_cons_readchar_timeout(cons, 1) != -1)
-		;
+	(void)cons;
+	HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+	DWORD mode = 0;
+	if (GetConsoleMode(h, &mode)) {
+		FlushConsoleInputBuffer(h);
+	}
 }
 
 #else

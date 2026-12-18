@@ -316,6 +316,34 @@ beach:
 	mu_cleanup_end;
 }
 
+static bool test_class_vtable_lookup(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, "malloc://8", 0, RZ_PERM_RW, true), "file");
+	rz_config_set(core->config, "asm.arch", "mips");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	rz_core_cmd0(core, "ac C; acv C 0 0 8; wx 0102030400000000");
+
+	// The printer and the analysis target can differ when embedding Rizin.
+	rz_analysis_set_big_endian(core->analysis, true);
+	core->print->big_endian = false;
+	RzCmdStatus status;
+	char *out = rz_core_cmd_str_status(core, "acvfj 0 C", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "first slot");
+	mu_assert_streq_free(out, "[{\"class\":\"C\",\"vtable\":\"0\",\"addr\":16909060}]\n",
+		"use the target byte order");
+
+	core->num->value = 8;
+	core->num->fvalue = 4.5;
+	out = rz_core_cmd_str_status(core, "acvfj 0x10000000000000000+[2+2] C", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "oversized offset after a bracket read");
+	mu_assert_streq_free(out, "", "no slot on error");
+	mu_assert_eq(core->num->value, 8, "preserve the last integer result");
+	mu_assert_true(core->num->fvalue == 4.5, "preserve the last floating-point result");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_disasm_until_ret_json(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -344,6 +372,56 @@ static bool test_disasm_until_ret_json(void) {
 	mu_assert_false(rz_core_disasm_until_ret(core, UT64_MAX, 1, RZ_OUTPUT_MODE_JSON, true, &buf), "failed decode");
 	mu_assert_streq(rz_strbuf_get(&buf), "prefix[]", "failed requests append no JSON");
 	rz_strbuf_fini(&buf);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_class_disassembly_json(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, "malloc://64", 0, RZ_PERM_RW, true), "file");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	RzCmdStatus status;
+	char *out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "no class");
+	mu_assert_streq_free(out, "", "no output on error");
+
+	RzBinSymbol *first = rz_bin_object_add_method(obj, "A", "first", 8, 8);
+	RzBinSymbol *last = rz_bin_object_add_method(obj, "A", "last", 11, 11);
+	RzBinSymbol *other = rz_bin_object_add_method(obj, "B", "other", 20, 20);
+	mu_assert_notnull(first, "first method");
+	mu_assert_notnull(last, "last method");
+	mu_assert_notnull(other, "other class");
+	first->size = last->size = other->size = 1;
+	rz_core_cmd0(core, "wx 909090c3 @ 8");
+	rz_core_seek(core, 20, true);
+	rz_core_block_size(core, 2);
+	char *expected = rz_core_cmd_str(core, "pDj 4 @ 8");
+	mu_assert_notnull(expected, "reference disassembly");
+	mu_assert_true(rz_str_startswith(expected, "[{"), "non-empty instruction array");
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "disassemble class");
+	mu_assert_streq_free(out, expected, "first class, including the gap between methods");
+	free(expected);
+	mu_assert_eq(core->offset, 20, "preserve seek");
+	mu_assert_eq(core->blocksize, 2, "preserve block size");
+
+	last->vaddr = UT64_MAX - 1;
+	last->size = 4;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "wrapped method end");
+	mu_assert_streq_free(out, "", "no partial JSON");
+	last->vaddr = (ut64)INT_MAX + first->vaddr;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "range too large for the disassembler");
+	mu_assert_streq_free(out, "", "no truncated disassembly");
+	first->vaddr = last->vaddr = UT64_MAX;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "no concrete method addresses");
+	mu_assert_streq_free(out, "", "no instructions from a different class");
 	rz_core_free(core);
 	mu_end;
 }
@@ -797,6 +875,46 @@ static bool test_serialize_core_config_exclude_load(void) {
 	mu_end;
 }
 
+static bool test_rz_color_env(void) {
+	char *orig = rz_sys_getenv("RZ_COLOR");
+
+	rz_sys_setenv("RZ_COLOR", NULL);
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core unset RZ_COLOR");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_16, "unset RZ_COLOR enables color");
+	mu_assert_true((core->print->flags & RZ_PRINT_FLAGS_COLOR) != 0, "unset RZ_COLOR sets print color flag");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core empty RZ_COLOR");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_16, "empty RZ_COLOR leaves color enabled");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "0");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core RZ_COLOR=0");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_DISABLED, "RZ_COLOR=0 disables color");
+	mu_assert_true((core->print->flags & RZ_PRINT_FLAGS_COLOR) == 0, "RZ_COLOR=0 clears print color flag");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "2");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core RZ_COLOR=2");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_256, "RZ_COLOR=2 sets 256-color mode");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "3");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core RZ_COLOR=3");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_16M, "RZ_COLOR=3 sets truecolor mode");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", orig);
+	free(orig);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -808,7 +926,9 @@ int all_tests() {
 	mu_run_test(test_arg_cmd_last_opt);
 	mu_run_test(test_last_cmd_status);
 	mu_run_test(test_cmd_str_status);
+	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
+	mu_run_test(test_class_disassembly_json);
 	mu_run_test(test_hist_push);
 	mu_run_test(test_hist_push_seq);
 	mu_run_test(test_hist_push_load);
@@ -818,6 +938,7 @@ int all_tests() {
 	mu_run_test(test_bin_prefix_auto_and_ownership);
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
+	mu_run_test(test_rz_color_env);
 	return tests_passed != tests_run;
 }
 

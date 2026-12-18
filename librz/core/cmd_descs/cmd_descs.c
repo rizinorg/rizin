@@ -71,6 +71,9 @@ static const RzCmdDescDetail analysis_hint_set_val_details[2];
 static const RzCmdDescDetail analysis_hint_set_optype_details[2];
 static const RzCmdDescDetail analysis_hint_set_immbase_details[3];
 static const RzCmdDescDetail analysis_hint_set_offset_details[2];
+static const RzCmdDescDetail analysis_class_base_list_details[2];
+static const RzCmdDescDetail analysis_class_vtable_list_details[2];
+static const RzCmdDescDetail analysis_class_vtable_lookup_details[2];
 static const RzCmdDescDetail analyze_n_ins_details[2];
 static const RzCmdDescDetail analyze_esil_insn_access_details[4];
 static const RzCmdDescDetail aI_details[2];
@@ -97,6 +100,7 @@ static const RzCmdDescDetail query_sdb_get_set_details[2];
 static const RzCmdDescDetail plugins_asm_print_details[2];
 static const RzCmdDescDetail open_binary_select_details[2];
 static const RzCmdDescDetail cmd_print_byte_array_details[3];
+static const RzCmdDescDetail cmd_disassembly_all_methods_class_details[2];
 static const RzCmdDescDetail pf_details[10];
 static const RzCmdDescDetail print_function_rzil_enriched_details[6];
 static const RzCmdDescDetail print_string_details[2];
@@ -783,8 +787,8 @@ static const RzCmdDescArg print_pattern2_args[2];
 static const RzCmdDescArg print_pattern4_args[2];
 static const RzCmdDescArg print_pattern8_args[2];
 static const RzCmdDescArg print_pattern_latin_alphabet_args[2];
-static const RzCmdDescArg print_pattern_debrujin_args[2];
-static const RzCmdDescArg print_pattern_debrujin_find_args[2];
+static const RzCmdDescArg print_pattern_debruijn_args[2];
+static const RzCmdDescArg print_pattern_debruijn_find_args[2];
 static const RzCmdDescArg print_pattern_oxff_args[2];
 static const RzCmdDescArg print_pattern_num_args[2];
 static const RzCmdDescArg print_key_randomart_args[2];
@@ -7949,6 +7953,14 @@ static const RzCmdDescHelp analysis_class_base_del_help = {
 	.args = analysis_class_base_del_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_base_list_Examples_detail_entries[] = {
+	{ .text = "acblj", .arg_str = " Derived", .comment = "List the base classes of Derived and their byte offsets" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_base_list_details[] = {
+	{ .name = "Examples", .entries = analysis_class_base_list_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_base_list_args[] = {
 	{
 		.name = "class_name",
@@ -7960,6 +7972,7 @@ static const RzCmdDescArg analysis_class_base_list_args[] = {
 };
 static const RzCmdDescHelp analysis_class_base_list_help = {
 	.summary = "List base classes",
+	.details = analysis_class_base_list_details,
 	.args = analysis_class_base_list_args,
 };
 
@@ -8016,6 +8029,14 @@ static const RzCmdDescHelp analysis_class_vtable_del_help = {
 	.args = analysis_class_vtable_del_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_vtable_list_Examples_detail_entries[] = {
+	{ .text = "acvlj", .arg_str = " Derived", .comment = "List the vtables of Derived with their addresses, offsets and sizes in bytes" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_vtable_list_details[] = {
+	{ .name = "Examples", .entries = analysis_class_vtable_list_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_vtable_list_args[] = {
 	{
 		.name = "class_name",
@@ -8027,9 +8048,19 @@ static const RzCmdDescArg analysis_class_vtable_list_args[] = {
 };
 static const RzCmdDescHelp analysis_class_vtable_list_help = {
 	.summary = "List class vtables",
+	.details = analysis_class_vtable_list_details,
 	.args = analysis_class_vtable_list_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_vtable_lookup_Examples_detail_entries[] = {
+	{ .text = "acvfj", .arg_str = " 0", .comment = "List the first function in each readable vtable" },
+	{ .text = "acvfj", .arg_str = " 8 Derived", .comment = "List the functions at byte offset 8 in the vtables of Derived" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_vtable_lookup_details[] = {
+	{ .name = "Examples", .entries = analysis_class_vtable_lookup_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_vtable_lookup_args[] = {
 	{
 		.name = "offset",
@@ -8046,7 +8077,8 @@ static const RzCmdDescArg analysis_class_vtable_lookup_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp analysis_class_vtable_lookup_help = {
-	.summary = "Lookup function address on vtable offset",
+	.summary = "List function addresses at a byte offset in one class's vtables or all vtables",
+	.details = analysis_class_vtable_lookup_details,
 	.args = analysis_class_vtable_lookup_args,
 };
 
@@ -16196,11 +16228,20 @@ static const RzCmdDescHelp cmd_disassembly_n_instrs_as_text_json_help = {
 	.args = cmd_disassembly_n_instrs_as_text_json_args,
 };
 
+static const RzCmdDescDetailEntry cmd_disassembly_all_methods_class_Examples_detail_entries[] = {
+	{ .text = "pdkj", .arg_str = NULL, .comment = "List instructions as in pDj, including the bytes between methods" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_disassembly_all_methods_class_details[] = {
+	{ .name = "Examples", .entries = cmd_disassembly_all_methods_class_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_disassembly_all_methods_class_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_disassembly_all_methods_class_help = {
-	.summary = "Disassemble all methods of a class",
+	.summary = "Disassemble the method range of the first named class in the binary",
+	.details = cmd_disassembly_all_methods_class_details,
 	.args = cmd_disassembly_all_methods_class_args,
 };
 
@@ -17045,7 +17086,7 @@ static const RzCmdDescHelp print_pattern_latin_alphabet_help = {
 	.args = print_pattern_latin_alphabet_args,
 };
 
-static const RzCmdDescArg print_pattern_debrujin_args[] = {
+static const RzCmdDescArg print_pattern_debruijn_args[] = {
 	{
 		.name = "len",
 		.type = RZ_CMD_ARG_TYPE_RZNUM,
@@ -17055,12 +17096,12 @@ static const RzCmdDescArg print_pattern_debrujin_args[] = {
 	},
 	{ 0 },
 };
-static const RzCmdDescHelp print_pattern_debrujin_help = {
-	.summary = "Print De Brujin pattern",
-	.args = print_pattern_debrujin_args,
+static const RzCmdDescHelp print_pattern_debruijn_help = {
+	.summary = "Print De Bruijn pattern",
+	.args = print_pattern_debruijn_args,
 };
 
-static const RzCmdDescArg print_pattern_debrujin_find_args[] = {
+static const RzCmdDescArg print_pattern_debruijn_find_args[] = {
 	{
 		.name = "value",
 		.type = RZ_CMD_ARG_TYPE_RZNUM,
@@ -17069,10 +17110,10 @@ static const RzCmdDescArg print_pattern_debrujin_find_args[] = {
 	},
 	{ 0 },
 };
-static const RzCmdDescHelp print_pattern_debrujin_find_help = {
+static const RzCmdDescHelp print_pattern_debruijn_find_help = {
 	.summary = "Return the offset where <value> appears in the default De Bruijn pattern",
 	.description = "Honors cfg.bigendian to interpret <value> before searching through the ppd pattern",
-	.args = print_pattern_debrujin_find_args,
+	.args = print_pattern_debruijn_find_args,
 };
 
 static const RzCmdDescArg print_pattern_oxff_args[] = {
@@ -23997,7 +24038,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_base_del_cd = rz_cmd_desc_argv_new(core->rcmd, acb_cd, "acb-", rz_analysis_class_base_del_handler, &analysis_class_base_del_help);
 	rz_warn_if_fail(analysis_class_base_del_cd);
 
-	RzCmdDesc *analysis_class_base_list_cd = rz_cmd_desc_argv_new(core->rcmd, acb_cd, "acbl", rz_analysis_class_base_list_handler, &analysis_class_base_list_help);
+	RzCmdDesc *analysis_class_base_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, acb_cd, "acbl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_base_list_handler, &analysis_class_base_list_help);
 	rz_warn_if_fail(analysis_class_base_list_cd);
 
 	RzCmdDesc *acv_cd = rz_cmd_desc_group_new(core->rcmd, ac_cd, "acv", rz_analysis_class_vtable_add_handler, &analysis_class_vtable_add_help, &acv_help);
@@ -24005,10 +24046,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_vtable_del_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acv-", rz_analysis_class_vtable_del_handler, &analysis_class_vtable_del_help);
 	rz_warn_if_fail(analysis_class_vtable_del_cd);
 
-	RzCmdDesc *analysis_class_vtable_list_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acvl", rz_analysis_class_vtable_list_handler, &analysis_class_vtable_list_help);
+	RzCmdDesc *analysis_class_vtable_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, acv_cd, "acvl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_vtable_list_handler, &analysis_class_vtable_list_help);
 	rz_warn_if_fail(analysis_class_vtable_list_cd);
 
-	RzCmdDesc *analysis_class_vtable_lookup_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acvf", rz_analysis_class_vtable_lookup_handler, &analysis_class_vtable_lookup_help);
+	RzCmdDesc *analysis_class_vtable_lookup_cd = rz_cmd_desc_argv_state_new(core->rcmd, acv_cd, "acvf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_vtable_lookup_handler, &analysis_class_vtable_lookup_help);
 	rz_warn_if_fail(analysis_class_vtable_lookup_cd);
 
 	RzCmdDesc *analyze_bytes_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_analysis_cd, "a8", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analyze_bytes_handler, &analyze_bytes_help);
@@ -25764,7 +25805,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_disassembly_n_instrs_as_text_json_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdJ", RZ_OUTPUT_MODE_STANDARD, rz_cmd_disassembly_n_instrs_as_text_json_handler, &cmd_disassembly_n_instrs_as_text_json_help);
 	rz_warn_if_fail(cmd_disassembly_n_instrs_as_text_json_cd);
 
-	RzCmdDesc *cmd_disassembly_all_methods_class_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_print_disassembly_cd, "pdk", rz_cmd_disassembly_all_methods_class_handler, &cmd_disassembly_all_methods_class_help);
+	RzCmdDesc *cmd_disassembly_all_methods_class_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdk", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassembly_all_methods_class_handler, &cmd_disassembly_all_methods_class_help);
 	rz_warn_if_fail(cmd_disassembly_all_methods_class_cd);
 
 	RzCmdDesc *cmd_sizes_of_n_instructions_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_sizes_of_n_instructions_handler, &cmd_sizes_of_n_instructions_help);
@@ -25918,11 +25959,11 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *print_pattern_latin_alphabet_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppa", rz_print_pattern_latin_alphabet_handler, &print_pattern_latin_alphabet_help);
 	rz_warn_if_fail(print_pattern_latin_alphabet_cd);
 
-	RzCmdDesc *print_pattern_debrujin_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd", rz_print_pattern_debrujin_handler, &print_pattern_debrujin_help);
-	rz_warn_if_fail(print_pattern_debrujin_cd);
+	RzCmdDesc *print_pattern_debruijn_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd", rz_print_pattern_debruijn_handler, &print_pattern_debruijn_help);
+	rz_warn_if_fail(print_pattern_debruijn_cd);
 
-	RzCmdDesc *print_pattern_debrujin_find_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd/", rz_print_pattern_debrujin_find_handler, &print_pattern_debrujin_find_help);
-	rz_warn_if_fail(print_pattern_debrujin_find_cd);
+	RzCmdDesc *print_pattern_debruijn_find_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd/", rz_print_pattern_debruijn_find_handler, &print_pattern_debruijn_find_help);
+	rz_warn_if_fail(print_pattern_debruijn_find_cd);
 
 	RzCmdDesc *print_pattern_oxff_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppf", rz_print_pattern_oxff_handler, &print_pattern_oxff_help);
 	rz_warn_if_fail(print_pattern_oxff_cd);

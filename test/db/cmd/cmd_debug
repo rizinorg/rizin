@@ -1,0 +1,21 @@
+NAME=debug commands log that debugging is not enabled
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+dmj
+_s
+dm=
+_s
+dc
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Debugging is not enabled. Run 'ood' first.
+ERROR: core: Debugging is not enabled. Run 'ood' first.
+ERROR: core: Debugging is not enabled. Run 'ood' first.
+EOF
+RUN
