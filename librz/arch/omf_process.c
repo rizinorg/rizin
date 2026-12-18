@@ -163,29 +163,25 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 		}
 		newtype->kind = RZ_TYPE_KIND_CALLABLE;
 
-		RzCallable *cal = RZ_NEW0(RzCallable);
+		RzCallable *cal = rz_type_callable_new("function");
 		if (!cal) {
 			rz_type_base_type_free(bt);
 			free(newtype);
 			return false;
 		}
 
-		cal->name = rz_str_dup("function");
 		newtype->callable = cal;
 		cal->ret = TYPE_TI(omf_obj, type->descriptor.function.rtype_ti);
-		cal->args = rz_pvector_new((RzPVectorFree)rz_type_callable_arg_free);
 		if (!cal->args) {
 			rz_type_base_type_free(bt);
-			free(newtype);
-			rz_type_callable_free(cal);
+			rz_type_free(newtype);
 			return false;
 		}
 
 		const OMF_components *components = get_component_by_ti(omf_obj, type->descriptor.function.parmlist_ti);
 		if (!components) {
 			rz_type_base_type_free(bt);
-			free(newtype);
-			rz_type_callable_free(cal);
+			rz_type_free(newtype);
 			return false;
 		}
 		for (ut16 i = 0; i < components->count; i++) {
@@ -193,8 +189,7 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 			RzCallableArg *cargs = RZ_NEW0(RzCallableArg);
 			if (!cargs) {
 				rz_type_base_type_free(bt);
-				free(newtype);
-				rz_type_callable_free(cal);
+				rz_type_free(newtype);
 				return false;
 			}
 
@@ -203,8 +198,8 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 			rz_pvector_push(cal->args, cargs);
 		}
 		bt->type = newtype;
+		type->rz_type = (void *)rz_type_callable_ref(cal);
 		rz_type_db_save_base_type(omf_obj->typedb, bt);
-		type->rz_type = (void *)cal;
 	} break;
 	default:;
 	}
