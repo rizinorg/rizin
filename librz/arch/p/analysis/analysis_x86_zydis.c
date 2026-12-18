@@ -3444,37 +3444,45 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"ctr	cr5	.32	20	0\n"
 			"ctr	cr6	.32	24	0\n"
 			"ctr	cr7	.32	28	0\n"
-			"xmm@fpu    xmm0  .128 160  4\n"
-			"fpu    xmm0l .64 160  0\n"
-			"fpu    xmm0h .64 168  0\n"
+			"ymm        ymm0  .256 0    32\n"
+			"xmm@ymm    xmm0  .128 0    4\n"
+			"xmm@ymm    xmm0l .64  0    0\n"
+			"xmm@ymm    xmm0h .64  8    0\n"
 
-			"xmm@fpu    xmm1  .128 176  4\n"
-			"fpu    xmm1l .64 176  0\n"
-			"fpu    xmm1h .64 184  0\n"
+			"ymm        ymm1  .256 32   32\n"
+			"xmm@ymm    xmm1  .128 32   4\n"
+			"xmm@ymm    xmm1l .64  32   0\n"
+			"xmm@ymm    xmm1h .64  40   0\n"
 
-			"xmm@fpu    xmm2  .128 192  4\n"
-			"fpu    xmm2l .64 192  0\n"
-			"fpu    xmm2h .64 200  0\n"
+			"ymm        ymm2  .256 64   32\n"
+			"xmm@ymm    xmm2  .128 64   4\n"
+			"xmm@ymm    xmm2l .64  64   0\n"
+			"xmm@ymm    xmm2h .64  72   0\n"
 
-			"xmm@fpu    xmm3  .128 208  4\n"
-			"fpu    xmm3l .64 208  0\n"
-			"fpu    xmm3h .64 216  0\n"
+			"ymm        ymm3  .256 96   32\n"
+			"xmm@ymm    xmm3  .128 96   4\n"
+			"xmm@ymm    xmm3l .64  96   0\n"
+			"xmm@ymm    xmm3h .64  104  0\n"
 
-			"xmm@fpu    xmm4  .128 224  4\n"
-			"fpu    xmm4l .64 224  0\n"
-			"fpu    xmm4h .64 232  0\n"
+			"ymm        ymm4  .256 128  32\n"
+			"xmm@ymm    xmm4  .128 128  4\n"
+			"xmm@ymm    xmm4l .64  128  0\n"
+			"xmm@ymm    xmm4h .64  136  0\n"
 
-			"xmm@fpu    xmm5  .128 240  4\n"
-			"fpu    xmm5l .64 240  0\n"
-			"fpu    xmm5h .64 248  0\n"
+			"ymm        ymm5  .256 160  32\n"
+			"xmm@ymm    xmm5  .128 160  4\n"
+			"xmm@ymm    xmm5l .64  160  0\n"
+			"xmm@ymm    xmm5h .64  168  0\n"
 
-			"xmm@fpu    xmm6  .128 256  4\n"
-			"fpu    xmm6l .64 256  0\n"
-			"fpu    xmm6h .64 264  0\n"
+			"ymm        ymm6  .256 192  32\n"
+			"xmm@ymm    xmm6  .128 192  4\n"
+			"xmm@ymm    xmm6l .64  192  0\n"
+			"xmm@ymm    xmm6h .64  200  0\n"
 
-			"xmm@fpu    xmm7  .128 272  4\n"
-			"fpu    xmm7l .64 272  0\n"
-			"fpu    xmm7h .64 280  0\n";
+			"ymm        ymm7  .256 224  32\n"
+			"xmm@ymm    xmm7  .128 224  4\n"
+			"xmm@ymm    xmm7l .64  224  0\n"
+			"xmm@ymm    xmm7h .64  232  0\n";
 
 		break;
 	case 64: {
@@ -3658,38 +3666,87 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"fpu    st6 .80 128  0\n"
 			"fpu    st7 .80 144  0\n"
 
-			"xmm@fpu    xmm0  .128 160  4\n"
-			"fpu    xmm0l .64 160  0\n"
-			"fpu    xmm0h .64 168  0\n"
+			"fpu    x64   .64 416  0\n"
 
-			"xmm@fpu    xmm1  .128 176  4\n"
-			"fpu    xmm1l .64 176  0\n"
-			"fpu    xmm1h .64 184  0\n"
+			"ymm        ymm0  .256 0    32\n"
+			"xmm@ymm    xmm0  .128 0    4\n"
+			"xmm@ymm    xmm0l .64  0    0\n"
+			"xmm@ymm    xmm0h .64  8    0\n"
 
-			"xmm@fpu    xmm2  .128 192  4\n"
-			"fpu    xmm2l .64 192  0\n"
-			"fpu    xmm2h .64 200  0\n"
+			"ymm        ymm1  .256 32   32\n"
+			"xmm@ymm    xmm1  .128 32   4\n"
+			"xmm@ymm    xmm1l .64  32   0\n"
+			"xmm@ymm    xmm1h .64  40   0\n"
 
-			"xmm@fpu    xmm3  .128 208  4\n"
-			"fpu    xmm3l .64 208  0\n"
-			"fpu    xmm3h .64 216  0\n"
+			"ymm        ymm2  .256 64   32\n"
+			"xmm@ymm    xmm2  .128 64   4\n"
+			"xmm@ymm    xmm2l .64  64   0\n"
+			"xmm@ymm    xmm2h .64  72   0\n"
 
-			"xmm@fpu    xmm4  .128 224  4\n"
-			"fpu    xmm4l .64 224  0\n"
-			"fpu    xmm4h .64 232  0\n"
+			"ymm        ymm3  .256 96   32\n"
+			"xmm@ymm    xmm3  .128 96   4\n"
+			"xmm@ymm    xmm3l .64  96   0\n"
+			"xmm@ymm    xmm3h .64  104  0\n"
 
-			"xmm@fpu    xmm5  .128 240  4\n"
-			"fpu    xmm5l .64 240  0\n"
-			"fpu    xmm5h .64 248  0\n"
+			"ymm        ymm4  .256 128  32\n"
+			"xmm@ymm    xmm4  .128 128  4\n"
+			"xmm@ymm    xmm4l .64  128  0\n"
+			"xmm@ymm    xmm4h .64  136  0\n"
 
-			"xmm@fpu    xmm6  .128 256  4\n"
-			"fpu    xmm6l .64 256  0\n"
-			"fpu    xmm6h .64 264  0\n"
+			"ymm        ymm5  .256 160  32\n"
+			"xmm@ymm    xmm5  .128 160  4\n"
+			"xmm@ymm    xmm5l .64  160  0\n"
+			"xmm@ymm    xmm5h .64  168  0\n"
 
-			"xmm@fpu    xmm7  .128 272  4\n"
-			"fpu    xmm7l .64 272  0\n"
-			"fpu    xmm7h .64 280  0\n"
-			"fpu    x64   .64 288  0\n");
+			"ymm        ymm6  .256 192  32\n"
+			"xmm@ymm    xmm6  .128 192  4\n"
+			"xmm@ymm    xmm6l .64  192  0\n"
+			"xmm@ymm    xmm6h .64  200  0\n"
+
+			"ymm        ymm7  .256 224  32\n"
+			"xmm@ymm    xmm7  .128 224  4\n"
+			"xmm@ymm    xmm7l .64  224  0\n"
+			"xmm@ymm    xmm7h .64  232  0\n"
+
+			"ymm        ymm8  .256 256  32\n"
+			"xmm@ymm    xmm8  .128 256  4\n"
+			"xmm@ymm    xmm8l .64  256  0\n"
+			"xmm@ymm    xmm8h .64  264  0\n"
+
+			"ymm        ymm9  .256 288  32\n"
+			"xmm@ymm    xmm9  .128 288  4\n"
+			"xmm@ymm    xmm9l .64  288  0\n"
+			"xmm@ymm    xmm9h .64  296  0\n"
+
+			"ymm        ymm10 .256 320  32\n"
+			"xmm@ymm    xmm10 .128 320  4\n"
+			"xmm@ymm    xmm10l .64 320  0\n"
+			"xmm@ymm    xmm10h .64 328  0\n"
+
+			"ymm        ymm11 .256 352  32\n"
+			"xmm@ymm    xmm11 .128 352  4\n"
+			"xmm@ymm    xmm11l .64 352  0\n"
+			"xmm@ymm    xmm11h .64 360  0\n"
+
+			"ymm        ymm12 .256 384  32\n"
+			"xmm@ymm    xmm12 .128 384  4\n"
+			"xmm@ymm    xmm12l .64 384  0\n"
+			"xmm@ymm    xmm12h .64 392  0\n"
+
+			"ymm        ymm13 .256 416  32\n"
+			"xmm@ymm    xmm13 .128 416  4\n"
+			"xmm@ymm    xmm13l .64 416  0\n"
+			"xmm@ymm    xmm13h .64 424  0\n"
+
+			"ymm        ymm14 .256 448  32\n"
+			"xmm@ymm    xmm14 .128 448  4\n"
+			"xmm@ymm    xmm14l .64 448  0\n"
+			"xmm@ymm    xmm14h .64 456  0\n"
+
+			"ymm        ymm15 .256 480  32\n"
+			"xmm@ymm    xmm15 .128 480  4\n"
+			"xmm@ymm    xmm15l .64 480  0\n"
+			"xmm@ymm    xmm15h .64 488  0\n");
 		return prof;
 	}
 #if 0
