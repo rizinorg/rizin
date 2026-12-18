@@ -12,6 +12,7 @@
 #include "cryptographic_search_sm4.c"
 #include "cryptographic_search_pki.c"
 #include "cryptographic_search_x509.c"
+#include "cryptographic_search_pgp.c"
 #include "cryptographic_search_constants.c"
 
 typedef RzSearchHit *(*CryptographicCallback)(ut64 address, const ut8 *buffer, size_t size);
@@ -38,6 +39,7 @@ static CryptographicMethod cryptographic_methods[RZ_SEARCH_COLLECTION_CRYPTOGRAP
 	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ECC] = { "ecc", ecc_find, PKI_ECC_MAX_LENGTH },
 	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_PKCS8_PRIVKEY] = { "pkcs8_pkey", pkcs8_privkey_find, PKI_PKCS8_MAX_LENGTH },
 	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_X509] = { "x509", x509_find, X509_SEARCH_MAX_LENGTH },
+	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_PGP] = { "pgp", pgp_find, PGP_SEARCH_MAX_LENGTH },
 	[RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS] = { "constants", NULL, 0 },
 };
 
