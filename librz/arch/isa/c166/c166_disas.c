@@ -420,9 +420,9 @@ static ut8 c166_instr_rw_rw(C166_Inst *instr) {
 static ut8 c166_instr_rw_x(C166_Inst *instr) {
 	const ut8 reg = get_operand(instr, 1);
 	const ut8 op = L_NIB(reg);
-	if ((op & 0b1100) == 0b1100) {
+	if (bitmask(op, C166_X_POSTINC)) { ///< 0b1100
 		OPERANDS("r%i, [r%i+]", H_NIB(reg), op & 0b11); // [Rw+]
-	} else if ((op & 0b1000) == 0b1000) {
+	} else if (bitmask(op, C166_X_INDIRECT)) { ///< 0b1000
 		OPERANDS("r%i, [r%i]", H_NIB(reg), op & 0b11); // [Rw]
 	} else {
 		OPERANDS("r%i, #%i", H_NIB(reg), op); // #data3
@@ -592,10 +592,10 @@ static ut8 c166_instr_rb_x(C166_Inst *instr) {
 	const ut8 op = L_NIB(reg);
 	const char *r = c166_rb[H_NIB(reg)];
 
-	if ((op & 0b1100) == 0b1100) {
+	if (bitmask(op, C166_X_POSTINC)) { ///< 0b1100
 		///< [Rw+]
 		OPERANDS(FMT1, r, c166_rw[op & 0b11]);
-	} else if ((op & 0b1000) == 0b1000) {
+	} else if (bitmask(op, C166_X_INDIRECT)) { ///< 0b1000
 		///< [Rw]
 		OPERANDS(FMT0, r, c166_rw[op & 0b11]);
 	} else {
@@ -819,7 +819,7 @@ static ut8 c166_instr_seg_or_pag_irang2(C166State *state, C166_Inst *instr) {
 	 * Modes EXTR   #irang2 D1 :10##-0 2
 	 */
 	if (instr->id == C166_ATOMIC_or_EXTR_irang2) { // D1
-		if (sub_op == 0b00) {
+		if (sub_op == C166_EXT_SUBOP_ATOMIC) { ///< 0b00
 			const C166ExtState ex = (C166ExtState){
 				.esfr = false,
 				.mode = C166_EXT_MODE_ATOMIC,
@@ -828,7 +828,7 @@ static ut8 c166_instr_seg_or_pag_irang2(C166State *state, C166_Inst *instr) {
 			};
 			c166_activate_ext(state, instr->addr, ex);
 			INSTR("%s", "atomic");
-		} else if (sub_op == 0b10) {
+		} else if (sub_op == C166_EXT_SUBOP_EXTR) { ///< 0b10
 			const C166ExtState ex = (C166ExtState){
 				.esfr = true,
 				.mode = C166_EXT_MODE_NONE,
@@ -1181,32 +1181,32 @@ static const char *idx_formatter(char *buf, const ut8 nm) {
 	const char *format = NULL;
 
 	switch (idx_op) {
-	case 0b010: { ///< IDX +2
+	case C166_CO_MODE_INC2: { ///< IDX +2
 		format = "[0x%04x+]";
 		break;
 	}
-	case 0b011: { ///< IDX -2
+	case C166_CO_MODE_DEC2: { ///< IDX -2
 		format = "[0x%04x-]";
 		break;
 	}
-	case 0b100: { ///< IDX + QX0
+	case C166_CO_MODE_ADD_Q0: { ///< IDX + QX0
 		format = "[0x%04x+QX0]";
 		break;
 	}
-	case 0b101: { ///< IDX - QX0
+	case C166_CO_MODE_SUB_Q0: { ///< IDX - QX0
 		format = "[0x%04x-QX0]";
 		break;
 	}
-	case 0b110: { ///< IDX + QX1
+	case C166_CO_MODE_ADD_Q1: { ///< IDX + QX1
 		format = "[0x%04x+QX1]";
 		break;
 	}
-	case 0b111: { ///< IDX - QX1
+	case C166_CO_MODE_SUB_Q1: { ///< IDX - QX1
 		format = "[0x%04x-QX1]";
 		break;
 	}
-	case 0b000: ///< RESERVED
-	case 0b001: ///< no-operation
+	case C166_CO_MODE_RESERVED: ///< RESERVED
+	case C166_CO_MODE_NONE: ///< no-operation
 	default:
 		format = "[0x%04x]";
 		break;
@@ -1256,16 +1256,16 @@ static const char *qqq_formatter(char *buf, const ut8 op, const ut8 n) {
 static const char *repeat_control(const ut8 opt) {
 	const ut8 rrr = opt >> 5;
 	switch (rrr) {
-	case 0b010: { // 0x40
+	case C166_CO_REPEAT_USR0: { ///< 0x40 - 0b010
 		return "- USR0 "; ///< ‘- USR0 CoXXX’ instruction, decrements repeat counter.
 	}
-	case 0b011: { // 0x60
+	case C166_CO_REPEAT_USR1: { ///< 0x60 - 0b011
 		return "- USR1 "; ///< ‘- USR1 CoXXX’ instruction, decrements repeat counter.
 	}
 	default:
-		///< 0b000: regular CoXXX instruction
-		///< 0b001: RESERVED
-		///< 0b1xx: RESERVED
+		///< 0x0 - 0b000: regular CoXXX instruction
+		///< 0x1 - 0b001: RESERVED
+		///< 0x4 - 0x7 - 0b1xx: RESERVED
 		return NULL;
 	}
 }

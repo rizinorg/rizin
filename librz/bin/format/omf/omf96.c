@@ -457,7 +457,7 @@ static int load_omf_segdef(rz_bin_omf96_obj *obj, OMF_record *record, const ut8 
 	}
 
 	const size_t len = rz_pvector_len(obj->sections_vec);
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 	OMF1_1_sections *section = RZ_NEW0(OMF1_1_sections);
 	if (!section) {
 		return false;
@@ -556,7 +556,7 @@ static int load_comment_data(const rz_bin_omf96_obj *obj, const ut8 *buf, const 
 		return false;
 	}
 
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 	const ut8 comment_type = rz_read_le8_offset(buf, &ct);
 	const ut8 comment_class = rz_read_le8_offset(buf, &ct);
 
@@ -596,7 +596,7 @@ static int load_comment_data(const rz_bin_omf96_obj *obj, const ut8 *buf, const 
 			rz_localtime_r(&raw_time, &time_info);
 			strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &time_info);
 
-			char name[MAX_NAME_LEN] = { 0 };
+			char name[MAX_NAME_LEN_TERM] = RZ_EMPTY;
 			const ut8 n = rz_read_le8_offset(buf, &ct);
 			if (ct + n + 1 > buf_size) {
 				RZ_LOG_ERROR("Invalid record (overflow)\n");
@@ -620,7 +620,7 @@ static int load_comment_data(const rz_bin_omf96_obj *obj, const ut8 *buf, const 
 		rz_localtime_r(&raw_time, &time_info);
 		strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &time_info);
 
-		RZ_UNUSED char name[MAX_NAME_LEN] = { 0 };
+		RZ_UNUSED char name[MAX_NAME_LEN_TERM] = RZ_EMPTY;
 		const ut8 unknown = rz_read_le8_offset(buf, &ct);
 		if (ct + unknown + 1 > buf_size) {
 			RZ_LOG_ERROR("Invalid record (overflow)\n");
@@ -642,7 +642,7 @@ static int load_comment_data(const rz_bin_omf96_obj *obj, const ut8 *buf, const 
 
 static int load_linnum_data(const rz_bin_omf96_obj *obj, const ut8 *buf, const size_t buf_size, const OMF_record *record) {
 	OMF_linnums *linnum = NULL;
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 
 	const ut16 GroupIndex = omf_get_idx_offset(buf, buf_size, &ct); // ct = 3
 	const ut16 SectionIndex = omf_get_idx_offset(buf, buf_size, &ct); // ct = 4
@@ -694,11 +694,11 @@ static bool is_extdef(const rz_bin_omf96_obj *obj, const char *name) {
 
 static int load_omf_pubdef(const rz_bin_omf96_obj *obj, const OMF_record *record, const ut8 *buf, const ut64 buf_size) {
 	OMF_symbol *sym = NULL;
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 	ut16 base_grp = 0;
 	ut16 seg_idx = 0;
 
-	if (record->size <= 3) {
+	if (record->size <= OMF_RECORD_HDR_SIZE) {
 		return false;
 	}
 	if (record->type == OMF_PUBDEF || record->type == OMF_PUBDEF32 || record->type == OMF_LPUBDEF || record->type == OMF_LPUBDEF32) {
@@ -757,7 +757,7 @@ static int load_omf_pubdef(const rz_bin_omf96_obj *obj, const OMF_record *record
 }
 
 static int load_omf_data(const rz_bin_omf96_obj *obj, const ut8 *buf, const ut64 buf_size, const OMF_record *record, const ut64 global_ct) {
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 	RZ_LOG_DEBUG("\t\trecord type: OMF_LEDATA(32) (0x%02x) size: %d [%" PFMTSZd "]\n",
 		record->type, record->size, global_ct);
 
@@ -804,7 +804,7 @@ static int load_omf_data(const rz_bin_omf96_obj *obj, const ut8 *buf, const ut64
 }
 
 static int load_omf_fixup(const rz_bin_omf96_obj *obj, const ut8 *buf, const OMF_record *record) {
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 	while (ct < record->size + 2) {
 		const ut8 ff_l = rz_read_le8_offset(buf, &ct);
 		/**
@@ -981,7 +981,7 @@ static int load_omf_fixup(const rz_bin_omf96_obj *obj, const ut8 *buf, const OMF
 }
 
 static int load_omf_grpdef(const rz_bin_omf96_obj *obj, const ut8 *buf, const OMF_record *record) {
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 
 	OMF_group *group = RZ_NEW0(OMF_group);
 	if (!group) {
@@ -1022,7 +1022,7 @@ static int load_omf_grpdef(const rz_bin_omf96_obj *obj, const ut8 *buf, const OM
 }
 
 static int load_omf_lextdef(rz_bin_omf96_obj *obj, const ut8 *buf, ut64 buf_size, const OMF_record *record, const ut64 global_ct) {
-	size_t ct = 3;
+	size_t ct = OMF_RECORD_HDR_SIZE;
 	RZ_LOG_DEBUG("Implemented record type: OMF_EXTDEF (0x%02x) size: %d [%" PFMT64d "]\n",
 		record->type, record->size, global_ct);
 
@@ -1082,7 +1082,7 @@ bool rz_bin_format_omf96_load_omf_content(RZ_NONNULL void *target_obj, OMF_recor
 	case OMF_THEADR:
 		RZ_LOG_DEBUG("Implemented record type: OMF_THEADR (0x%02x) size: %d [%" PFMT64d "]\n",
 			record->type, record->size, global_ct);
-		size_t ct = 3;
+		size_t ct = OMF_RECORD_HDR_SIZE;
 		const ut8 n = rz_read_le8_offset(buf, &ct);
 		if (ct + n + 1 > buf_size) {
 			RZ_LOG_ERROR("Invalid record (overflow)\n");

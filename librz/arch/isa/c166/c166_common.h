@@ -74,6 +74,47 @@
 #define SFR_B_ADDR(reg)     baddr(BASE_SFR_B_ADDR, reg)
 #define ESFR_B_ADDR(reg)    baddr(BASE_ESFR_B_ADDR, reg)
 
+#define C166_EXT_SUBOP_ATOMIC 0x00 ///< ATOMIC (D1)
+#define C166_EXT_SUBOP_EXTR   0x02 ///< EXTR (D1)
+
+/**
+ * The x operand of Rn, x (i.e. ADD Rwn, [Rwi+]): the low nibble of the second byte is
+ * 11ii for [Rwi+], 10ii for [Rwi] and 0### for #data3.
+ */
+#define C166_X_POSTINC    0x0C ///< 0b1100 - Bits of [Rwi+]
+#define C166_X_INDIRECT   0x08 ///< 0b1000 - Bit of [Rwi] (and of [Rwi+])
+#define C166_X_RWI_MASK   0x03 ///< Index of Rwi
+#define C166_X_DATA3_MASK 0x07 ///< Value of #data3
+
+/**
+ * The 3 bits addressing modes of the CoXXX instructions: qqq of [Rw] and of [IDXi].
+ */
+#define C166_CO_MODE_RESERVED 0x00 ///< 0b000 - RESERVED
+#define C166_CO_MODE_NONE     0x01 ///< 0b001 - No operation
+#define C166_CO_MODE_INC2     0x02 ///< 0b010 - Post-increment by 2
+#define C166_CO_MODE_DEC2     0x03 ///< 0b011 - Post-decrement by 2
+#define C166_CO_MODE_ADD_Q0   0x04 ///< 0b100 - Post-increment by QR0 (QX0 for IDXi)
+#define C166_CO_MODE_SUB_Q0   0x05 ///< 0b101 - Post-decrement by QR0 (QX0 for IDXi)
+#define C166_CO_MODE_ADD_Q1   0x06 ///< 0b110 - Post-increment by QR1 (QX1 for IDXi)
+#define C166_CO_MODE_SUB_Q1   0x07 ///< 0b111 - Post-decrement by QR1 (QX1 for IDXi)
+
+/**
+ * The 3 bits repeat control rrr of the CoXXX instructions (0x00 is a regular instruction,
+ * the others are reserved).
+ */
+#define C166_CO_REPEAT_USR0 0x02 ///< `- USR0 CoXXX`, decrements the repeat counter
+#define C166_CO_REPEAT_USR1 0x03 ///< `- USR1 CoXXX`, decrements the repeat counter
+
+/**
+ * The 5 bits word addresses (wwwww) of the CoREG registers.
+ */
+#define C166_COREG_MSW 0x00 ///< 0b00000 - MAC-Unit Status Word
+#define C166_COREG_MAH 0x01 ///< 0b00001 - MAC-Unit Accumulator High Word
+#define C166_COREG_MAS 0x02 ///< 0b00010 - Limited MAC-Unit Accumulator High Word
+#define C166_COREG_MAL 0x04 ///< 0b00100 - MAC-Unit Accumulator Low Word
+#define C166_COREG_MCW 0x05 ///< 0b00101 - MAC-Unit Control Word
+#define C166_COREG_MRW 0x06 ///< 0b00110 - MAC-Unit Repeat Word
+
 /**
  * C166 Operation Types
  * Defines all instruction types supported by the C166 architecture
