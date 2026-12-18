@@ -289,6 +289,8 @@ RZ_API ut64 rz_num_tail_base(RzNum *num, ut64 addr, ut64 off);
 RZ_API void rz_num_minmax_swap(ut64 *a, ut64 *b);
 RZ_API void rz_num_minmax_swap_i(int *a, int *b); // XXX this can be a cpp macro :??
 RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str);
+RZ_API bool rz_num_math_ut64_checked(RZ_NONNULL RzNum *num, RZ_NONNULL const char *str,
+	RZ_OUT RZ_NONNULL ut64 *result);
 
 /**
  * \brief Backwards-compatible wrapper around rz_num_math_ut64().
