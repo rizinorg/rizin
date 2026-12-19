@@ -164,6 +164,3 @@ ut8 get_lua51_opcode_shuffled_index_by_id(const int opcode, const int version) {
 	return OP_VARARG + 1; // invalid
 }
 
-char *get_lua51_opcode_name(const int opcode) {
-	return (char *)op_names[opcode];
-}

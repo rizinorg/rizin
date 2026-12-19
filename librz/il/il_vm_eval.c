@@ -81,23 +81,16 @@ void *rz_il_handler_fpred(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_forder(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fround(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_frsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fadd(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fsub(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fdiv(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fmul(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fmod(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fhypot(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fpow(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_frootn(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fpown(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fcompound(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 
 // TODO: remove me when all the handlers are implemented
 void *rz_il_handler_pure_unimplemented(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-bool rz_il_handler_effect_unimplemented(RzILVM *vm, RzILOpEffect *op);
 
 RZ_IPI RzILOpPureHandler rz_il_op_handler_pure_table_default[RZ_IL_OP_PURE_MAX] = {
 	[RZ_IL_OP_VAR] = rz_il_handler_var,

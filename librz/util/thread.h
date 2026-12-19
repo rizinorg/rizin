@@ -89,6 +89,4 @@ struct rz_th_t {
 	bool terminated; ///< Set to true if the thread exited.
 };
 
-RZ_IPI RZ_TH_TID rz_th_self(void);
-
 #endif /* RZ_THREAD_INTERNAL_H */

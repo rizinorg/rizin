@@ -703,34 +703,6 @@ beach:
 	return NULL;
 }
 
-static void *parse_element_entry(RzBuffer *b, ut64 max) {
-	RzBinWasmElementEntry *ptr = RZ_NEW0(RzBinWasmElementEntry);
-	if (!ptr) {
-		return NULL;
-	}
-	if (!(consume_u32_r(b, max, &ptr->index))) {
-		goto beach;
-	}
-	if (!(consume_init_expr_r(b, max, RZ_BIN_WASM_END_OF_CODE, NULL))) {
-		goto beach;
-	}
-	if (!(consume_u32_r(b, max, &ptr->num_elem))) {
-		goto beach;
-	}
-	ut32 j = 0;
-	while (rz_buf_tell(b) <= max && j < ptr->num_elem) {
-		// TODO: allocate space and fill entry
-		if (!(consume_u32_r(b, max, NULL))) {
-			goto beach;
-		}
-	}
-	return ptr;
-
-beach:
-	free(ptr);
-	return NULL;
-}
-
 static RzList /*<RzBinWasmTypeEntry *>*/ *rz_bin_wasm_get_type_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
 	return get_entries_from_section(bin, sec, parse_type_entry, (RzListFree)rz_bin_wasm_free_types);
 }
@@ -784,10 +756,6 @@ static RzList /*<RzBinWasmTableEntry *>*/ *rz_bin_wasm_get_table_entries(RzBinWa
 
 static RzList /*<RzBinWasmGlobalEntry *>*/ *rz_bin_wasm_get_global_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
 	return get_entries_from_section(bin, sec, parse_global_entry, (RzListFree)free);
-}
-
-static RzList /*<RzBinWasmElementEntry *>*/ *rz_bin_wasm_get_element_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
-	return get_entries_from_section(bin, sec, parse_element_entry, (RzListFree)free);
 }
 
 static RzList /*<RzBinWasmCustomNameEntry *>*/ *rz_bin_wasm_get_custom_name_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
@@ -1174,29 +1142,6 @@ RzList /*<RzBinWasmGlobalEntry *>*/ *rz_bin_wasm_get_globals(RzBinWasmObj *bin) 
 	bin->g_globals = rz_bin_wasm_get_global_entries(bin, global);
 	rz_list_free(globals);
 	return bin->g_globals;
-}
-
-RzList /*<RzBinWasmElementEntry *>*/ *rz_bin_wasm_get_elements(RzBinWasmObj *bin) {
-	RzBinWasmSection *element = NULL;
-	RzList *elements = NULL;
-
-	if (!bin || !bin->g_sections) {
-		return NULL;
-	}
-	if (bin->g_elements) {
-		return bin->g_elements;
-	}
-	if (!(elements = rz_bin_wasm_get_sections_by_id(bin->g_sections, RZ_BIN_WASM_SECTION_ELEMENT))) {
-		return rz_list_new();
-	}
-	// support for multiple export sections against spec
-	if (!(element = (RzBinWasmSection *)rz_list_first_val(elements))) {
-		rz_list_free(elements);
-		return rz_list_new();
-	}
-	bin->g_elements = rz_bin_wasm_get_element_entries(bin, element);
-	rz_list_free(elements);
-	return bin->g_elements;
 }
 
 RzList /*<RzBinWasmCodeEntry *>*/ *rz_bin_wasm_get_codes(RzBinWasmObj *bin) {

@@ -514,12 +514,6 @@ void *rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	return ret;
 }
 
-void *rz_il_handler_frsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
-}
-
 static void float_merge_operand_exceptions(RzFloat *ret, const RzFloat *x, const RzFloat *y, const RzFloat *z) {
 	if (!ret) {
 		return;
@@ -584,18 +578,6 @@ void *rz_il_handler_fmod(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	return handle_float_binop(vm, op, type, &op->op.binop_float_alg, rz_float_mod);
 }
 
-void *rz_il_handler_fhypot(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
-}
-
-void *rz_il_handler_fpow(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
-}
-
 void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	rz_return_val_if_fail(vm && op && type, NULL);
 	RzILOpArgsFmad fmad = op->op.fmad;
@@ -629,20 +611,3 @@ void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	return ret;
 }
 
-void *rz_il_handler_frootn(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
-}
-
-void *rz_il_handler_fpown(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
-}
-
-void *rz_il_handler_fcompound(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
-}

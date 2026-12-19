@@ -5,14 +5,6 @@
 
 #include "crca.h"
 
-void crc_init_custom(RzCrc *ctx, utcrc crc, ut32 size, int reflect, utcrc poly, utcrc xout) {
-	ctx->crc = crc;
-	ctx->size = size;
-	ctx->reflect = reflect;
-	ctx->poly = poly;
-	ctx->xout = xout;
-}
-
 void crc_update(RzCrc *ctx, const ut8 *data, ut32 sz) {
 	utcrc crc, d;
 	int i, j;
@@ -119,14 +111,3 @@ void crc_init_preset(RzCrc *ctx, RzCrcPresets preset) {
 	ctx->xout = crc_presets[preset].xout;
 }
 
-utcrc rz_hash_crc_preset(const ut8 *data, ut32 size, RzCrcPresets preset) {
-	if (!data || !size || preset >= CRC_PRESET_SIZE) {
-		return 0;
-	}
-	utcrc r;
-	RzCrc crcctx;
-	crc_init_preset(&crcctx, preset);
-	crc_update(&crcctx, data, size);
-	crc_final(&crcctx, &r);
-	return r;
-}

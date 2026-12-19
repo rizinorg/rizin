@@ -235,8 +235,6 @@ RzPVector /*<RzBinSection *>*/ *omf96_sections(RZ_NONNULL const void *target_obj
 RzPVector /*<RzBinSection *>*/ *omf96_maps(RZ_NONNULL const void *target_obj);
 RzPVector /*<RzBinSection *>*/ *omf96_symbols(RZ_NONNULL const void *target_obj);
 
-const char *get_data_type(const ut8 data_type);
-ut8 fixup_location_bits(const ut8 type);
 ut64 omf_align_to_bytes(const ut8 seg_alignment);
 
 ut64 rz_bin_omf96_get_paddr_sym(RZ_NONNULL const void *target_obj, const ut16 symbol_seg_idx, const ut32 symbol_offset);

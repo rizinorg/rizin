@@ -24,17 +24,6 @@ static RZ_TH_RET_T thread_main_function(void *_th) {
 	return (RZ_TH_RET_T)0;
 }
 
-RZ_IPI RZ_TH_TID rz_th_self(void) {
-#if HAVE_PTHREAD
-	return pthread_self();
-#elif __WINDOWS__
-	return GetCurrentThread();
-#else
-#pragma message("Not implemented on this platform")
-	return (RZ_TH_TID)-1;
-#endif
-}
-
 /**
  * \brief Sets the name of the thread
  *

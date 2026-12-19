@@ -1552,11 +1552,6 @@ RZ_IPI ILPureEffectPair x86_il_st_pop_with_val() {
 	return ret;
 }
 
-RZ_IPI RzILOpBool *x86_il_get_fpu_flag(X86FPUFlags flag) {
-	RzILOpPure *shifted_fpsw = SHIFTR0(x86_il_get_reg_bits(X86_REG_X87STATUS, 0, 0), UN(8, flag));
-	return NON_ZERO(UNSIGNED(1, shifted_fpsw));
-}
-
 RZ_IPI RzILOpEffect *x86_il_set_fpu_flag(X86FPUFlags flag, RZ_OWN RZ_NONNULL RzILOpBool *value) {
 	rz_return_val_if_fail(value, NULL);
 

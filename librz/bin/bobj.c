@@ -7,35 +7,6 @@
 #include <rz_util.h>
 #include "i/private.h"
 
-/**
- * \brief  Tries to decode the base64 string hold by RzBinString and overwrites it
- *
- * \param  bstr  The RzBinString to decode
- */
-RZ_IPI void rz_bin_string_decode_base64(RZ_NONNULL RzBinString *bstr) {
-	rz_return_if_fail(bstr);
-
-	char *decoded = bstr->string;
-	do {
-		// ensure to decode base64 strings encoded multiple times.
-		char *tmp = (char *)rz_base64_decode_dyn(decoded, -1);
-		if (!tmp || !rz_str_is_printable(tmp)) {
-			free(tmp);
-			break;
-		}
-		free(decoded);
-		decoded = tmp;
-	} while (1);
-
-	if (decoded == bstr->string) {
-		return;
-	}
-	free(bstr->string);
-	bstr->string = decoded;
-	bstr->length = strlen(decoded);
-	bstr->type = RZ_STRING_ENC_UTF8;
-}
-
 RZ_API void rz_bin_mem_free(RZ_NULLABLE void *data) {
 	if (!data) {
 		return;
@@ -599,11 +570,6 @@ RZ_API RzBinVirtualFile *rz_bin_object_get_virtual_file(RzBinObject *o, const ch
 		}
 	}
 	return NULL;
-}
-
-RZ_IPI RzBinObject *rz_bin_object_get_cur(RzBin *bin) {
-	rz_return_val_if_fail(bin && bin->cur, NULL);
-	return bin->cur->o;
 }
 
 RZ_IPI RzBinObject *rz_bin_object_find_by_arch_bits(RzBinFile *bf, RZ_NONNULL const char *arch, int bits, RZ_NULLABLE const char *machine, RZ_NULLABLE const char *filename) {

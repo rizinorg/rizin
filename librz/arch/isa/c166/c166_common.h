@@ -476,8 +476,6 @@ extern const char *const c166_extx_names[];
 
 const char *conds(ut8 cc);
 const char *conds_extended(ut8 cc);
-const char *c166_get_word_reg_name(const ut8 rb_index);
-ut8 c166_get_byte_offset(const ut8 rb_index);
 ut16 c166_CoREG(const ut8 bits);
 bool check_unused_opcode(const ut8 opcode);
 

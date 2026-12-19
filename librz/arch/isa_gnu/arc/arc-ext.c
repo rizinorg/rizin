@@ -122,18 +122,6 @@ static struct arcExtMap arc_extension_map;
 
 
 
-static const char* ExtReadWrite_image(enum ExtReadWrite val)
-{
-    switch (val)
-    {
-        case REG_INVALID  : return "INVALID";
-        case REG_READ     : return "RO";
-        case REG_WRITE    : return "WO";
-        case REG_READWRITE: return "R/W";
-        default           : return "???";
-    }
-}
-
 
 /* -------------------------------------------------------------------------- */
 /*                               externally visible functions                 */
@@ -253,16 +241,6 @@ arcExtMap_coreRegName (int regnum)
 }
 
 
-/* get the access mode of an extension core register */
-enum ExtReadWrite
-arcExtMap_coreReadWrite (int regnum)
-{
-	if (regnum < FIRST_EXTENSION_CORE_REGISTER || regnum > LAST_EXTENSION_CORE_REGISTER) {
-		return REG_INVALID;
-	}
-	return arc_extension_map.coreRegisters[regnum - FIRST_EXTENSION_CORE_REGISTER].rw;
-}
-
 
 /* get the name of an extension condition code */
 const char *
@@ -292,50 +270,5 @@ arcExtMap_auxRegName (long address)
 }
 
 
-/* Load extensions described in .arcextmap and .gnu.linkonce.arcextmap.* ELF
-   section.  */
-void
-build_ARC_extmap (void *text_bfd)
-{
-}
-
-
-void dump_ARC_extmap (void)
-{
-    struct ExtAuxRegister* r;
-    int                    i;
-
-    r = arc_extension_map.auxRegisters;
-
-    while (r)
-    {
-        printf("AUX : %s %ld\n", r->name, r->address);
-        r = r->next;
-    }
-
-    for (i = 0; i < INST_HASH_SIZE; i++)
-    {
-        struct ExtInstruction *insn;
-
-	for (insn = arc_extension_map.instructions[i]; insn != NULL; insn = insn->next) {
-		printf ("INST: %d %d %x %s\n", insn->major, insn->minor, insn->flags, insn->name);
-	}
-    }
-
-    for (i = 0; i < NUM_EXT_CORE; i++)
-    {
-        struct ExtCoreRegister reg = arc_extension_map.coreRegisters[i];
-
-	if (reg.name) {
-		printf ("CORE: %s %d %s\n", reg.name, reg.number, ExtReadWrite_image (reg.rw));
-	}
-    }
-
-    for (i = 0; i < NUM_EXT_COND; i++) {
-	    if (arc_extension_map.condCodes[i]) {
-		    printf ("COND: %s\n", arc_extension_map.condCodes[i]);
-	    }
-    }
-}
 
 /******************************************************************************/

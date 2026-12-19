@@ -21,8 +21,6 @@ typedef struct {
 typedef RzBinDwarfValue Value;
 typedef RzBinDwarfLocation Location;
 
-RZ_IPI bool ListsHdr_parse(RzBinDwarfListsHdr *hdr, RzBinEndianReader *R);
-
 RZ_IPI RzBinSection *rz_bin_dwarf_section_by_name(RzBinFile *binfile, const char *sn);
 
 RZ_IPI bool RzBinDwarfAttr_parse(RzBinEndianReader *R, RzBinDwarfAttr *attr, AttrOption *opt);
