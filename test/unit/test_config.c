@@ -286,6 +286,18 @@ bool test_config_sets() {
 	mu_assert_eq(rz_set_s_size(set), 0, "Set is empty");
 	rz_set_s_free(set);
 
+	ret = rz_config_reset(cfg, "thy.set");
+	mu_assert_true(ret, "reset thy.set");
+
+	set = rz_config_get_set(cfg, "thy.set");
+	mu_assert_notnull(set, "Set is not null variable after reset");
+	mu_assert_eq(rz_set_s_size(set), 3, "Set size is 3 after reset");
+
+	mu_assert_true(rz_set_s_contains(set, "r1"), "set contains r1 after reset");
+	mu_assert_true(rz_set_s_contains(set, "r2"), "set contains r2 after reset");
+	mu_assert_true(rz_set_s_contains(set, "r3"), "set contains r3 after reset");
+	rz_set_s_free(set);
+
 	rz_config_free(cfg);
 	mu_end;
 }
