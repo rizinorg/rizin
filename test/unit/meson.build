@@ -2,6 +2,7 @@ if get_option('enable_tests')
   test_conf_data = configuration_data()
   test_conf_data.set10('TEST_HAVE_RISCV_CS', 'riscv_cs' in arch_plugins.get('list'))
   test_conf_data.set_quoted('TEST_BUILD_TYPES_DIR', fs.as_posix(types_build_dir))
+  test_conf_data.set_quoted('TEST_BUILD_DLL_DIR', fs.as_posix(dll_build_dir))
   test_config_h = configure_file(
     input: 'test_config.h.in',
     output: 'test_config.h',
@@ -58,6 +59,7 @@ if get_option('enable_tests')
     'contrbtree',
     'core_addr',
     'core_analysis_stats',
+    'core_api_hash',
     'core_bin',
     'core_cmd',
     'core_plugin',
@@ -207,6 +209,6 @@ if get_option('enable_tests')
       install_rpath: rpath_exe,
       implicit_include_directories: false,
     )
-    test(test, exe, workdir: join_paths(meson.current_source_dir(), '..'), env: unit_test_env, depends: [auxiliaries, types_files], suite: 'unit')
+    test(test, exe, workdir: join_paths(meson.current_source_dir(), '..'), env: unit_test_env, depends: [auxiliaries, types_files] + (test == 'core_api_hash' ? dll_sdb_files : []), suite: 'unit')
   endforeach
 endif

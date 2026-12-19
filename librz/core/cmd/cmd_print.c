@@ -1126,14 +1126,12 @@ static bool print_operation_transform(RzCore *core, RzCoreWriteOp op, RZ_NULLABL
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_hash_cfg_handler(RzCore *core, int argc, const char **argv) {
-	const RzHashPlugin *plugin = rz_hash_plugin_by_name(core->hash, argv[1]);
-
-	if (!plugin) {
+	if (!strchr(argv[1], ':') && !rz_hash_plugin_by_name(core->hash, argv[1])) {
 		RZ_LOG_ERROR("algorithm '%s' does not exist\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	char *result = rz_hash_cfg_calculate_small_block_string(core->hash, plugin->name, core->block, core->blocksize, NULL, false);
+	char *result = rz_hash_cfg_calculate_small_block_string(core->hash, argv[1], core->block, core->blocksize, NULL, false);
 	if (!result) {
 		return RZ_CMD_STATUS_ERROR;
 	}

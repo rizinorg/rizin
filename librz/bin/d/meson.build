@@ -151,9 +151,12 @@ sdb_files = [
   'WSASRV',
 ]
 
+dll_build_dir = meson.current_build_dir()
+dll_sdb_files = []
+
 foreach file : sdb_files
   outfile = '@0@.sdb'.format(file)
-  custom_target(outfile,
+  dll_sdb_files += custom_target(outfile,
     input: 'dll/@0@.sdb.txt'.format(file),
     output: outfile,
     command: sdb_gen_cmd,
