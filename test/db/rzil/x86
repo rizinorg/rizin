@@ -1349,3 +1349,436 @@ cwd = 0x37f
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86 SETcc RzIL execution (all 16 conditions and memory operand)
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# All 16 setcc al (seto..setnle) followed by seto byte [rdi]
+wx 0f90c00f91c00f92c00f93c00f94c00f95c00f96c00f97c00f98c00f99c00f9ac00f9bc00f9cc00f9dc00f9ec00f9fc00f9007 @ 0
+s 0
+aezi
+ar of=1
+ar sf=0
+ar zf=0
+ar cf=1
+ar pf=1
+ar rdi=0x80
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+ar rax=0x11223344556677aa; aezs; ar rax
+aezs
+p8 1 @ 0x80
+EOF
+EXPECT=<<EOF
+rax = 0x1122334455667701
+rax = 0x1122334455667700
+rax = 0x1122334455667701
+rax = 0x1122334455667700
+rax = 0x1122334455667700
+rax = 0x1122334455667701
+rax = 0x1122334455667701
+rax = 0x1122334455667700
+rax = 0x1122334455667700
+rax = 0x1122334455667701
+rax = 0x1122334455667701
+rax = 0x1122334455667700
+rax = 0x1122334455667701
+rax = 0x1122334455667700
+rax = 0x1122334455667701
+rax = 0x1122334455667700
+01
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 sign-extension RzIL execution (cbw, cwde, cdqe, cwd, cdq, cqo)
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# cbw (negative and positive, upper bits preserved)
+wx 6698 @ 0; s 0; aezi; ar rax=0x123456789abc0080; aezs; ar rax
+wx 6698 @ 0; s 0; aezi; ar rax=0x123456789abcff7f; aezs; ar rax
+# cwde (sign-extend AX->EAX, zero-extend to RAX)
+wx 98 @ 0; s 0; aezi; ar rax=0xdeadbeef00008001; aezs; ar rax
+wx 98 @ 0; s 0; aezi; ar rax=0xdeadbeef00007fff; aezs; ar rax
+# cdqe (sign-extend EAX->RAX)
+wx 4898 @ 0; s 0; aezi; ar rax=0x0000000080000001; aezs; ar rax
+wx 4898 @ 0; s 0; aezi; ar rax=0xffffffff7fffffff; aezs; ar rax
+# cwd (sign-extend AX->DX:AX, upper bits of RDX preserved)
+wx 6699 @ 0; s 0; aezi; ar rax=0x8000; ar rdx=0x1122334455660000; aezs; ar rdx
+wx 6699 @ 0; s 0; aezi; ar rax=0x7fff; ar rdx=0x112233445566ffff; aezs; ar rdx
+# cdq (sign-extend EAX->EDX:EAX, zero-extend to RDX)
+wx 99 @ 0; s 0; aezi; ar rax=0x80000000; ar rdx=0x1122334455667788; aezs; ar rdx
+wx 99 @ 0; s 0; aezi; ar rax=0x7fffffff; ar rdx=0x1122334455667788; aezs; ar rdx
+# cqo (sign-extend RAX->RDX:RAX)
+wx 4899 @ 0; s 0; aezi; ar rax=0x8000000000000000; ar rdx=0x1234; aezs; ar rdx
+wx 4899 @ 0; s 0; aezi; ar rax=0x7fffffffffffffff; ar rdx=0x1234; aezs; ar rdx
+# 32-bit mode (cbw, cwde, cwd, cdq)
+e asm.bits=32
+e analysis.bits=32
+wx 6698 @ 0; s 0; aezi; ar eax=0x12340080; aezs; ar eax
+wx 98 @ 0; s 0; aezi; ar eax=0x00008001; aezs; ar eax
+wx 6699 @ 0; s 0; aezi; ar eax=0x00008000; ar edx=0x11220000; aezs; ar edx
+wx 99 @ 0; s 0; aezi; ar eax=0x80000000; ar edx=0x12345678; aezs; ar edx
+EOF
+EXPECT=<<EOF
+rax = 0x123456789abcff80
+rax = 0x123456789abc007f
+rax = 0x00000000ffff8001
+rax = 0x0000000000007fff
+rax = 0xffffffff80000001
+rax = 0x000000007fffffff
+rdx = 0x112233445566ffff
+rdx = 0x1122334455660000
+rdx = 0x00000000ffffffff
+rdx = 0x0000000000000000
+rdx = 0xffffffffffffffff
+rdx = 0x0000000000000000
+eax = 0x1234ff80
+eax = 0xffff8001
+edx = 0x1122ffff
+edx = 0xffffffff
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 bit and byte manipulation RzIL execution
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# bswap: 32-bit, 64-bit, and 16-bit (undefined -> no IL)
+wx 0fc8 @ 0; s 0; aezi; ar rax=0xdeadbeef12345678; aezs; ar rax
+wx 480fc8 @ 0; s 0; aezi; ar rax=0x0123456789abcdef; aezs; ar rax
+wx 660fc8 @ 0; ao 1 @ 0~rzil
+# bsr: zero, bit 0, bit 31, bit 63
+wx 0fbdc3 @ 0; s 0; aezi; ar rax=0xdead; ar rbx=0; aezs; ar rax; ar zf
+wx 0fbdc3 @ 0; s 0; aezi; ar rax=0xdead; ar rbx=1; aezs; ar rax; ar zf
+wx 0fbdc3 @ 0; s 0; aezi; ar rax=0xdead; ar rbx=0x80000000; aezs; ar rax; ar zf
+wx 480fbdc3 @ 0; s 0; aezi; ar rax=0; ar rbx=0x8000000000000000; aezs; ar rax; ar zf
+# bt/bts/btr/btc: reg+imm (mod width), reg+reg, mem+imm, mem+reg (signed negative & positive)
+wx 0fbae025 @ 0; s 0; aezi; ar rax=0x20; aezs; ar cf
+wx 0fbae803 @ 0; s 0; aezi; ar rax=0x0; aezs; ar rax; ar cf
+wx 0fbaf003 @ 0; s 0; aezi; ar rax=0xf; aezs; ar rax; ar cf
+wx 0fbaf803 @ 0; s 0; aezi; ar rax=0x0; aezs; ar rax; ar cf
+wx 0fa3d8 @ 0; s 0; aezi; ar rax=0x10; ar rbx=4; aezs; ar cf
+wx 00000000 @ 0x80; wx 0fba2705 @ 0; s 0; aezi; ar rdi=0x80; aezs; ar cf
+wx 00000000 @ 0x80; wx 0fba2f05 @ 0; s 0; aezi; ar rdi=0x80; aezs; ar cf; p8 4 @ 0x80
+wx 00000080 @ 0x80; wx 0fa31f @ 0; s 0; aezi; ar rdi=0x84; ar rbx=0xffffffff; aezs; ar cf
+wx 00000000 @ 0x80; wx 0fab1f @ 0; s 0; aezi; ar rdi=0x84; ar rbx=0xffffffe0; aezs; ar cf; p8 4 @ 0x80
+wx 0000000000000080 @ 0x80; wx 480fb31f @ 0; s 0; aezi; ar rdi=0x88; ar rbx=0xffffffffffffffff; aezs; ar cf; p8 8 @ 0x80
+wx 00000000 @ 0x80; wx 660fbb1f @ 0; s 0; aezi; ar rdi=0x80; ar rbx=17; aezs; ar cf; p8 4 @ 0x80
+# shld / shrd: imm8, cl, count==0 (masked), count==1 (OF sign change), mem dst, 64-bit
+wx 0fa4d804 @ 0; s 0; aezi; ar rax=0x80000001; ar rbx=0xabcdef01; aezs; ar rax; ar cf; ar zf; ar sf
+wx 0fa4d801 @ 0; s 0; aezi; ar rax=0x80000001; ar rbx=0x80000000; aezs; ar rax; ar cf; ar of
+wx 0fa5d8 @ 0; s 0; aezi; ar rax=0xdeadbeef12345678; ar rbx=0xffffffff; ar rcx=32; ar cf=1; ar zf=1; aezs; ar rax; ar cf; ar zf
+wx 480fa5d8 @ 0; s 0; aezi; ar rax=0x8000000000000001; ar rbx=0xfedcba9876543210; ar rcx=8; aezs; ar rax; ar cf
+wx 78563412 @ 0x80; wx 0fac1f04 @ 0; s 0; aezi; ar rdi=0x80; ar rbx=0xabcdef01; aezs; p8 4 @ 0x80; ar cf
+wx 480fadd8 @ 0; s 0; aezi; ar rax=3; ar rbx=1; ar rcx=1; aezs; ar rax; ar cf; ar of; ar sf
+# popcnt: 16/32/64-bit, zero and all-ones
+wx 66f30fb8c3 @ 0; s 0; aezi; ar rax=0x1122334455660000; ar rbx=0xa5a5; ar cf=1; ar of=1; ar sf=1; ar af=1; ar pf=1; aezs; ar rax; ar zf; ar cf; ar of; ar sf; ar af; ar pf
+wx f30fb8c3 @ 0; s 0; aezi; ar rax=0xdeadbeef00000000; ar rbx=0; aezs; ar rax; ar zf
+wx f3480fb8c3 @ 0; s 0; aezi; ar rbx=0xffffffffffffffff; aezs; ar rax; ar zf
+# tzcnt and lzcnt: zero, bit-0/MSB, middle bit
+wx f30fbcc3 @ 0; s 0; aezi; ar rbx=0; aezs; ar rax; ar cf; ar zf
+wx f30fbcc3 @ 0; s 0; aezi; ar rbx=1; aezs; ar rax; ar cf; ar zf
+wx f30fbcc3 @ 0; s 0; aezi; ar rbx=0x80; aezs; ar rax; ar cf; ar zf
+wx f3480fbdc3 @ 0; s 0; aezi; ar rbx=0; aezs; ar rax; ar cf; ar zf
+wx f3480fbdc3 @ 0; s 0; aezi; ar rbx=0x8000000000000000; aezs; ar rax; ar cf; ar zf
+wx f3480fbdc3 @ 0; s 0; aezi; ar rbx=1; aezs; ar rax; ar cf; ar zf
+# movbe: 16/32/64-bit load and 64-bit store
+wx 0102030405060708 @ 0x80; wx 660f38f006 @ 0; s 0; aezi; ar rax=0x1122334455660000; ar rsi=0x80; aezs; ar rax
+wx 0102030405060708 @ 0x80; wx 0f38f006 @ 0; s 0; aezi; ar rax=0xdeadbeef00000000; ar rsi=0x80; aezs; ar rax
+wx 0102030405060708 @ 0x80; wx 480f38f006 @ 0; s 0; aezi; ar rsi=0x80; aezs; ar rax
+wx 480f38f107 @ 0; s 0; aezi; ar rax=0x0123456789abcdef; ar rdi=0x90; aezs; p8 8 @ 0x90
+# crc32: Castagnoli CRC32C of "123456789" -> ~0x1cf96d7c = 0xe3069283 (64-bit & 32-bit paths)
+wx f2480f38f1c3f2480f38f0c3 @ 0; s 0; aezi; ar rax=0xdeadbeefffffffff; ar rbx=0x3837363534333231; aezs; ar rbx=0x39; aezs; ar rax
+wx f20f38f1c366f20f38f1c366f20f38f1c3f20f38f0c3 @ 0; s 0; aezi; ar rax=0xffffffff; ar rbx=0x34333231; aezs; ar rbx=0x3635; aezs; ar rbx=0x3837; aezs; ar rbx=0x39; aezs; ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x0000000078563412
+rax = 0xefcdab8967452301
+rax = 0x000000000000dead
+zf = 0x1
+rax = 0x0000000000000000
+zf = 0x0
+rax = 0x000000000000001f
+zf = 0x0
+rax = 0x000000000000003f
+zf = 0x0
+cf = 0x1
+rax = 0x0000000000000008
+cf = 0x0
+rax = 0x0000000000000007
+cf = 0x1
+rax = 0x0000000000000008
+cf = 0x0
+cf = 0x1
+cf = 0x0
+cf = 0x0
+20000000
+cf = 0x1
+cf = 0x0
+01000000
+cf = 0x1
+0000000000000000
+cf = 0x0
+00000200
+rax = 0x000000000000001a
+cf = 0x0
+zf = 0x0
+sf = 0x0
+rax = 0x0000000000000003
+cf = 0x1
+of = 0x1
+rax = 0x0000000012345678
+cf = 0x1
+zf = 0x1
+rax = 0x00000000000001fe
+cf = 0x0
+67452311
+cf = 0x1
+rax = 0x8000000000000001
+cf = 0x1
+of = 0x1
+sf = 0x1
+rax = 0x1122334455660008
+zf = 0x0
+cf = 0x0
+of = 0x0
+sf = 0x0
+af = 0x0
+pf = 0x0
+rax = 0x0000000000000000
+zf = 0x1
+rax = 0x0000000000000040
+zf = 0x0
+rax = 0x0000000000000020
+cf = 0x1
+zf = 0x0
+rax = 0x0000000000000000
+cf = 0x0
+zf = 0x1
+rax = 0x0000000000000007
+cf = 0x0
+zf = 0x0
+rax = 0x0000000000000040
+cf = 0x1
+zf = 0x0
+rax = 0x0000000000000000
+cf = 0x0
+zf = 0x1
+rax = 0x000000000000003f
+cf = 0x0
+zf = 0x0
+rax = 0x1122334455660102
+rax = 0x0000000001020304
+rax = 0x0102030405060708
+0123456789abcdef
+rax = 0x000000001cf96d7c
+rax = 0x000000001cf96d7c
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 BMI1 and BMI2 RzIL execution
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# andn (32-bit negative result, 64-bit zero result)
+wx c4e260f2c1 @ 0; s 0; aezi; ar rbx=0x00ff00ff; ar rcx=0x81234567; ar cf=1; ar of=1; aezs; ar rax; ar sf; ar zf; ar cf; ar of
+wx c4e2e0f2c1 @ 0; s 0; aezi; ar rbx=0xff; ar rcx=0xff; aezs; ar rax; ar zf; ar sf
+# bextr (normal, len=0, start>=width)
+wx c4e270f7c3 @ 0; s 0; aezi; ar rbx=0x12345678; ar rcx=0x0804; ar cf=1; ar of=1; aezs; ar rax; ar zf; ar cf; ar of
+wx c4e270f7c3 @ 0; s 0; aezi; ar rbx=0xffffffff; ar rcx=0x0004; aezs; ar rax; ar zf
+wx c4e270f7c3 @ 0; s 0; aezi; ar rbx=0xffffffff; ar rcx=0x0820; aezs; ar rax; ar zf
+# blsi (non-zero and zero)
+wx c4e278f3db @ 0; s 0; aezi; ar rbx=0x18; ar of=1; aezs; ar rax; ar cf; ar zf; ar sf; ar of
+wx c4e278f3db @ 0; s 0; aezi; ar rbx=0; ar cf=1; aezs; ar rax; ar cf; ar zf
+# blsmsk (non-zero and zero)
+wx c4e278f3d3 @ 0; s 0; aezi; ar rbx=0x18; ar zf=1; ar cf=1; aezs; ar rax; ar cf; ar zf; ar sf
+wx c4e278f3d3 @ 0; s 0; aezi; ar rbx=0; ar zf=1; aezs; ar rax; ar cf; ar zf; ar sf
+# blsr (multi-bit, single-bit, zero)
+wx c4e278f3cb @ 0; s 0; aezi; ar rbx=0x18; aezs; ar rax; ar cf; ar zf
+wx c4e278f3cb @ 0; s 0; aezi; ar rbx=0x08; aezs; ar rax; ar cf; ar zf
+wx c4e278f3cb @ 0; s 0; aezi; ar rbx=0; aezs; ar rax; ar cf; ar zf
+# bzhi (in-range, >=width, 0)
+wx c4e270f5c3 @ 0; s 0; aezi; ar rbx=0x12345678; ar rcx=8; aezs; ar rax; ar cf; ar zf
+wx c4e270f5c3 @ 0; s 0; aezi; ar rbx=0x12345678; ar rcx=32; aezs; ar rax; ar cf; ar zf
+wx c4e270f5c3 @ 0; s 0; aezi; ar rbx=0x12345678; ar rcx=0; aezs; ar rax; ar cf; ar zf
+# mulx (32-bit, op0==op1 high-half wins, 64-bit, flags untouched)
+wx c4e263f6c1 @ 0; s 0; aezi; ar rdx=0x80000001; ar rcx=4; ar cf=1; ar zf=1; aezs; ar rax; ar rbx; ar cf; ar zf
+wx c4e27bf6c1 @ 0; s 0; aezi; ar rdx=0x80000001; ar rcx=4; aezs; ar rax
+wx c4e2e3f6c1 @ 0; s 0; aezi; ar rdx=0x8000000000000001; ar rcx=4; aezs; ar rax; ar rbx
+# rorx (32-bit imm=4, 64-bit imm=0, flags untouched)
+wx c4e37bf0c304 @ 0; s 0; aezi; ar rbx=0x12345678; ar cf=1; aezs; ar rax; ar cf
+wx c4e3fbf0c300 @ 0; s 0; aezi; ar rbx=0x0123456789abcdef; aezs; ar rax
+# shlx, shrx, sarx (32-bit and 64-bit, count masked, flags untouched)
+wx c4e271f7c3 @ 0; s 0; aezi; ar rbx=0x12345678; ar rcx=36; ar cf=1; aezs; ar rax; ar cf
+wx c4e273f7c3 @ 0; s 0; aezi; ar rbx=0x80000010; ar rcx=4; aezs; ar rax
+wx c4e272f7c3 @ 0; s 0; aezi; ar rbx=0x80000010; ar rcx=4; aezs; ar rax
+wx c4e2f2f7c3 @ 0; s 0; aezi; ar rbx=0x8000000000000010; ar rcx=4; aezs; ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x0000000081004500
+sf = 0x1
+zf = 0x0
+cf = 0x0
+of = 0x0
+rax = 0x0000000000000000
+zf = 0x1
+sf = 0x0
+rax = 0x0000000000000067
+zf = 0x0
+cf = 0x0
+of = 0x0
+rax = 0x0000000000000000
+zf = 0x1
+rax = 0x0000000000000000
+zf = 0x1
+rax = 0x0000000000000008
+cf = 0x1
+zf = 0x0
+sf = 0x0
+of = 0x0
+rax = 0x0000000000000000
+cf = 0x0
+zf = 0x1
+rax = 0x000000000000000f
+cf = 0x0
+zf = 0x0
+sf = 0x0
+rax = 0x00000000ffffffff
+cf = 0x1
+zf = 0x0
+sf = 0x1
+rax = 0x0000000000000010
+cf = 0x0
+zf = 0x0
+rax = 0x0000000000000000
+cf = 0x0
+zf = 0x1
+rax = 0x0000000000000000
+cf = 0x1
+zf = 0x1
+rax = 0x0000000000000078
+cf = 0x0
+zf = 0x0
+rax = 0x0000000012345678
+cf = 0x1
+zf = 0x0
+rax = 0x0000000000000000
+cf = 0x0
+zf = 0x1
+rax = 0x0000000000000002
+rbx = 0x0000000000000004
+cf = 0x1
+zf = 0x1
+rax = 0x0000000000000002
+rax = 0x0000000000000002
+rbx = 0x0000000000000004
+rax = 0x0000000081234567
+cf = 0x1
+rax = 0x0123456789abcdef
+rax = 0x0000000023456780
+cf = 0x1
+rax = 0x0000000008000001
+rax = 0x00000000f8000001
+rax = 0xf800000000000001
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 XADD and CMPXCHG RzIL execution
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# xadd: reg+reg, same-reg, lock mem+reg with carry/zero wrap
+wx 0fc1d8 @ 0; s 0; aezi; ar rax=10; ar rbx=20; aezs; ar rax; ar rbx; ar cf; ar zf
+wx 0fc1c0 @ 0; s 0; aezi; ar rax=5; aezs; ar rax
+wx ffffffff @ 0x80; wx f00fc11f @ 0; s 0; aezi; ar rdi=0x80; ar rbx=1; aezs; p8 4 @ 0x80; ar rbx; ar zf; ar cf
+# cmpxchg: 8-bit eq/ne, 16-bit eq, 32-bit ne (zero-ext rax), 64-bit lock mem eq/ne
+wx 0fb0cb @ 0; s 0; aezi; ar rax=0x1122334455667742; ar rbx=0x42; ar rcx=0x99; aezs; ar rax; ar rbx; ar zf; ar cf
+wx 0fb0cb @ 0; s 0; aezi; ar rax=0x1122334455667710; ar rbx=0x42; ar rcx=0x99; aezs; ar rax; ar rbx; ar zf; ar cf
+wx 660fb1cb @ 0; s 0; aezi; ar rax=0x1234; ar rbx=0x1234; ar rcx=0x5678; aezs; ar rbx; ar zf
+wx 0fb1cb @ 0; s 0; aezi; ar rax=0xdeadbeef00000010; ar rbx=0x20; ar rcx=0x30; aezs; ar rax; ar rbx; ar zf; ar cf
+wx 4433221100000000 @ 0x80; wx f0480fb11f @ 0; s 0; aezi; ar rdi=0x80; ar rax=0x11223344; ar rbx=0xdeadbeefcafebabe; aezs; p8 8 @ 0x80; ar zf; ar cf
+wx 4433221100000000 @ 0x80; wx f0480fb11f @ 0; s 0; aezi; ar rdi=0x80; ar rax=0x99999999; ar rbx=0xdeadbeefcafebabe; aezs; p8 8 @ 0x80; ar rax; ar zf; ar cf
+EOF
+EXPECT=<<EOF
+rax = 0x000000000000001e
+rbx = 0x000000000000000a
+cf = 0x0
+zf = 0x0
+rax = 0x000000000000000a
+00000000
+rbx = 0x00000000ffffffff
+zf = 0x1
+cf = 0x1
+rax = 0x1122334455667742
+rbx = 0x0000000000000099
+zf = 0x1
+cf = 0x0
+rax = 0x1122334455667742
+rbx = 0x0000000000000042
+zf = 0x0
+cf = 0x1
+rbx = 0x0000000000005678
+zf = 0x1
+rax = 0x0000000000000020
+rbx = 0x0000000000000020
+zf = 0x0
+cf = 0x1
+bebafecaefbeadde
+zf = 0x1
+cf = 0x0
+4433221100000000
+rax = 0x0000000011223344
+zf = 0x0
+cf = 0x0
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86 real binary RzIL lifting for SETcc
+FILE=bins/elf/arch-x86_64-ls
+CMDS=<<EOF
+ao @ 0x4229~mnemonic,rzil
+ao @ 0x43b5~mnemonic,rzil
+EOF
+EXPECT=<<EOF
+mnemonic: setnz
+rzil: (set rax (| (& (var rax) (~ (bv 64 0xff))) (cast 64 false (ite (! (var zf)) (bv 8 0x1) (bv 8 0x0)))))
+mnemonic: setz
+rzil: (set rcx (| (& (var rcx) (~ (bv 64 0xff))) (cast 64 false (ite (var zf) (bv 8 0x1) (bv 8 0x0)))))
+EOF
+EXPECT_ERR=
+RUN
