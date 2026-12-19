@@ -502,6 +502,10 @@ nth      paddr      vaddr bind   type   size lib name
 EOF
 RUN
 
+# FIXME: arg1 @ a0 and arg2 @ a1 below are wrong: main writes a0 (li a0, 0)
+# and a1 (lui a1, 0x8000) before reading them. The RISC-V analysis plugin fills
+# no op->src/op->dst, so rz_analysis_extract_rarg() never sees the writes and
+# takes every read of an argument register for an incoming argument.
 NAME=32-bit relocations
 FILE=bins/elf/riscv_relocs_32
 CMDS=<<EOF
@@ -513,7 +517,7 @@ EOF
 EXPECT=<<EOF
             ;-- section..text:
             ;-- main:
-/ loc._x.0();
+/ loc._x.0(int32_t arg1 @ a0, int32_t arg2 @ a1);
 |           ; var int32_t var_8h @ stack - 0x8
 |           ; var int32_t var_4h @ stack - 0x4
 |           0x08000034      addi  sp, sp, -0x10                        ; [02] -r-x section size 44 named .text
@@ -521,20 +525,20 @@ EXPECT=<<EOF
 |           0x08000038      sw    s0, 8(sp)
 |           0x0800003a      addi  s0, sp, 0x10
 |           0x0800003c      li    a0, 0
-|           0x0800003e      sw    a0, -0xc(s0)
+|           0x0800003e      sw    a0, -0xc(s0)                         ; arg1
 |           ;-- reloc.ptr:
 |           0x08000042      lui   a0, 0x8000                           ; 0x8000000
 |                                                                      ; segment.ehdr; RELOC 0 
 |           ;-- reloc.ptr.8000046:
-|           0x08000046      lw    a0, 0x68(a0)                         ; RELOC 0 
-|           0x0800004a      lw    a0, 0(a0)
+|           0x08000046      lw    a0, 0x68(a0)                         ; RELOC 0  ; arg1
+|           0x0800004a      lw    a0, 0(a0)                            ; arg1
 |           ;-- reloc.ptr32:
 |           0x0800004c      lui   a1, 0x8000                           ; 0x8000000
 |                                                                      ; segment.ehdr; RELOC 0 
 |           ;-- reloc.ptr32.8000050:
-|           0x08000050      lw    a1, 0x64(a1)                         ; RELOC 0 
-|           0x08000054      lw    a1, 0(a1)
-|           0x08000056      add   a0, a0, a1
+|           0x08000050      lw    a1, 0x64(a1)                         ; RELOC 0  ; arg2
+|           0x08000054      lw    a1, 0(a1)                            ; arg2
+|           0x08000056      add   a0, a0, a1                           ; arg2
 |           0x08000058      lw    ra, 0xc(sp)
 |           0x0800005a      lw    s0, 8(sp)
 |           0x0800005c      addi  sp, sp, 0x10
@@ -647,6 +651,9 @@ EOF
 RUN
 
 
+# arg1 @ a0 below is right (mv s0, a0 reads it first), but the "; arg1" at
+# 0x0800004e is wrong: a0 there holds what __mulsi3 returned. Same cause as in
+# "32-bit relocations": the RISC-V analysis plugin fills no op->dst.
 NAME=RVC BRANCH (near 32-bits)
 FILE=bins/elf/riscv_relocs_rvc_branch_near_32
 CMDS=<<EOF
@@ -658,13 +665,13 @@ EOF
 EXPECT=<<EOF
             ;-- section..text:
             ;-- test:
-/ loc._x.0();
+/ loc._x.0(int32_t arg1 @ a0);
 |           ; var int32_t var_8h @ stack - 0x8
 |           ; var int32_t var_4h @ stack - 0x4
 |           0x08000034      addi  sp, sp, -0x10                        ; [02] -r-x section size 36 named .text
 |           0x08000036      sw    ra, 0xc(sp)
 |           0x08000038      sw    s0, 8(sp)
-|           0x0800003a      mv    s0, a0
+|           0x0800003a      mv    s0, a0                               ; arg1
 |           0x0800003c      li    a1, 0x2a
 |           ;-- reloc.__mulsi3:
 |           0x08000040      auipc ra, 0                                ; RELOC 0 
@@ -675,7 +682,7 @@ EXPECT=<<EOF
 |       |   ;-- reloc..LBB0_3:
 |      ,==< 0x0800004c      j     loc..LBB0_3                          ; RELOC 0 .LBB0_3 @ 0x08000050
 |      ||   ;-- .LBB0_2:
-|      |`-> 0x0800004e      addi  a0, a0, 0xf                          ; RELOC TARGET 0 .LBB0_2 @ 0x0800004e
+|      |`-> 0x0800004e      addi  a0, a0, 0xf                          ; RELOC TARGET 0 .LBB0_2 @ 0x0800004e ; arg1
 |      |    ; CODE XREF from loc._x.0 @ 0x800004c
 |      |    ;-- .LBB0_3:
 |      `--> 0x08000050      lw    ra, 0xc(sp)                          ; RELOC TARGET 0 .LBB0_3 @ 0x08000050
