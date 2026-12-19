@@ -776,11 +776,111 @@ static bool test_x86_chkstk_stack_delta(void) {
 	mu_end;
 }
 
+static bool test_refine_lea_stack_var_width(void) {
+	enum {
+		LEA_TEST_BUF_SIZE = 128,
+		LEA_TEST_BITS_64 = 64,
+		LEA_TEST_BITS_32 = 32,
+		LEA_TEST_BITS_16 = 16,
+		LEA_TEST_BITS_8 = 8,
+	};
+	// 1. LEA followed by concrete 32-bit access refines int64_t -> int32_t (no overlap with +4 neighbor);
+	//    LEA + 32-bit + 64-bit widens back to int64_t (traversal-order independent).
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set_string(core->config, "asm.arch", "x86");
+		rz_config_set_integer(core->config, "asm.bits", LEA_TEST_BITS_64);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://128", 0, RZ_PERM_RWX, true), "file");
+		// sub rsp, 0x40;
+		// lea rcx, [rsp+0x10]; mov dword [rsp+0x10], 1; mov dword [rsp+0x14], 2;
+		// lea rdx, [rsp+0x20]; mov eax, dword [rsp+0x20]; xor rax, qword [rsp+0x20];
+		// add rsp, 0x40; ret
+		static const ut8 code[] = {
+			0x48, 0x83, 0xec, 0x40,
+			0x48, 0x8d, 0x4c, 0x24, 0x10,
+			0xc7, 0x44, 0x24, 0x10, 0x01, 0x00, 0x00, 0x00,
+			0xc7, 0x44, 0x24, 0x14, 0x02, 0x00, 0x00, 0x00,
+			0x48, 0x8d, 0x54, 0x24, 0x20,
+			0x8b, 0x44, 0x24, 0x20,
+			0x48, 0x33, 0x44, 0x24, 0x20,
+			0x48, 0x83, 0xc4, 0x40,
+			0xc3
+		};
+		mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write code");
+		rz_core_analysis_fcn(core, 0, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(fcn, "fcn");
+
+		RzAnalysisVar *v30 = rz_analysis_function_get_stack_var_at(fcn, -0x30);
+		RzAnalysisVar *v2c = rz_analysis_function_get_stack_var_at(fcn, -0x2c);
+		RzAnalysisVar *v20 = rz_analysis_function_get_stack_var_at(fcn, -0x20);
+		mu_assert_notnull(v30, "var at -0x30");
+		mu_assert_notnull(v2c, "var at -0x2c");
+		mu_assert_notnull(v20, "var at -0x20");
+		mu_assert_eq(rz_analysis_var_size(core->analysis, v30), LEA_TEST_BITS_32, "LEA + dword refines to int32_t");
+		mu_assert_eq(rz_analysis_var_size(core->analysis, v2c), LEA_TEST_BITS_32, "adjacent dword is int32_t");
+		mu_assert_eq(rz_analysis_var_size(core->analysis, v20), LEA_TEST_BITS_64, "LEA + dword + qword widens to int64_t");
+		mu_assert_false(v30->guessed_width, "v30 concrete width clears guessed_width");
+		rz_core_free(core);
+	}
+
+	// 2. LEA-only locals narrow to non-overlapping gaps (1, 2, 4, >=8) in both forward and reverse order.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set_string(core->config, "asm.arch", "x86");
+		rz_config_set_integer(core->config, "asm.bits", LEA_TEST_BITS_64);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://128", 0, RZ_PERM_RWX, true), "file");
+		// push rbp; mov rbp, rsp; sub rsp, 0x40;
+		// lea rax, [rbp-0x20]; mov dword [rbp-0x1c], 1;  (gap 4 -> int32_t, forward)
+		// mov byte [rbp-0x17], 1; lea rcx, [rbp-0x18];   (gap 1 -> int8_t, reverse)
+		// lea rdx, [rbp-0x14]; mov word [rbp-0x12], ax;  (gap 2 -> int16_t, forward)
+		// lea rsi, [rbp-0x30];                           (gap 16 -> stays int64_t)
+		// leave; ret
+		static const ut8 code[] = {
+			0x55,
+			0x48, 0x89, 0xe5,
+			0x48, 0x83, 0xec, 0x40,
+			0x48, 0x8d, 0x45, 0xe0,
+			0xc7, 0x45, 0xe4, 0x01, 0x00, 0x00, 0x00,
+			0xc6, 0x45, 0xe9, 0x01,
+			0x48, 0x8d, 0x4d, 0xe8,
+			0x48, 0x8d, 0x55, 0xec,
+			0x66, 0x89, 0x45, 0xee,
+			0x48, 0x8d, 0x75, 0xd0,
+			0xc9,
+			0xc3
+		};
+		mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write bp code");
+		rz_core_analysis_fcn(core, 0, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(fcn, "bp fcn");
+
+		RzAnalysisVar *v28 = rz_analysis_function_get_stack_var_at(fcn, -0x28);
+		RzAnalysisVar *v20 = rz_analysis_function_get_stack_var_at(fcn, -0x20);
+		RzAnalysisVar *v1c = rz_analysis_function_get_stack_var_at(fcn, -0x1c);
+		RzAnalysisVar *v38 = rz_analysis_function_get_stack_var_at(fcn, -0x38);
+		mu_assert_notnull(v28, "var -0x28 (rbp-0x20)");
+		mu_assert_notnull(v20, "var -0x20 (rbp-0x18)");
+		mu_assert_notnull(v1c, "var -0x1c (rbp-0x14)");
+		mu_assert_notnull(v38, "var -0x38 (rbp-0x30)");
+		mu_assert_eq(rz_analysis_var_size(core->analysis, v28), LEA_TEST_BITS_32, "gap 4 narrows to int32_t");
+		mu_assert_eq(rz_analysis_var_size(core->analysis, v20), LEA_TEST_BITS_8, "gap 1 narrows to int8_t");
+		mu_assert_eq(rz_analysis_var_size(core->analysis, v1c), LEA_TEST_BITS_16, "gap 2 narrows to int16_t");
+		mu_assert_eq(rz_analysis_var_size(core->analysis, v38), LEA_TEST_BITS_64, "gap >= 8 stays int64_t");
+		rz_core_free(core);
+	}
+	(void)LEA_TEST_BUF_SIZE;
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
 	mu_run_test(test_x86_stack_var_recovery);
 	mu_run_test(test_x86_chkstk_stack_delta);
+	mu_run_test(test_refine_lea_stack_var_width);
 #if !ASAN
 	mu_run_test(test_rz_analysis_var);
 #endif
