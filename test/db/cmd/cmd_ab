@@ -379,3 +379,70 @@ EXPECT=<<EOF
 `----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------'
 EOF
 RUN
+
+NAME=abl preserves jump edge matching recursive call
+FILE=malloc://16
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx e8fbffffff4875f8c3
+af @ 0
+abl
+ablj
+ablt:addr/cols/jump/fail/calls:simple
+EOF
+EXPECT=<<EOF
+0x00000000 .j 0x00000000 .f 0x00000008 .c 0x00000000 .u 0x0 .s 8
+0x00000008 .c .u 0x0 .s 1
+[{"addr":0,"traced":false,"ninstr":3,"size":8,"jump":0,"fail":8,"xrefs":[],"calls":[0],"fcns":[0]},{"addr":8,"traced":false,"ninstr":1,"size":1,"xrefs":[],"calls":[],"fcns":[0]}]
+addr jump       fail       calls       
+---------------------------------------
+ 0x0 0x00000000 0x00000008  0x00000000
+ 0x8                       
+EOF
+RUN
+
+NAME=abl preserves fail edge matching regular call
+FILE=malloc://16
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx e80400000085c074f7c3
+af @ 0
+abl
+ablj
+ablt:addr/cols/jump/fail/calls:simple
+EOF
+EXPECT=<<EOF
+0x00000000 .j 0x00000000 .f 0x00000009 .c 0x00000009 .u 0x0 .s 9
+0x00000009 0x00000000 .c .u 0x0 .s 1
+[{"addr":0,"traced":false,"ninstr":3,"size":9,"jump":0,"fail":9,"xrefs":[],"calls":[9],"fcns":[0]},{"addr":9,"traced":false,"ninstr":1,"size":1,"xrefs":[0],"calls":[],"fcns":[0]}]
+addr jump       fail       calls       
+---------------------------------------
+ 0x0 0x00000000 0x00000009  0x00000009
+ 0x9                       
+EOF
+RUN
+
+NAME=abl filters tail-call jump edge
+FILE=malloc://32
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx e90b000000 @ 0
+wx 5589e55dc3 @ 0x10
+af @ 0
+abl
+ablj
+ablt:addr/cols/jump/fail/calls:simple
+EOF
+EXPECT=<<EOF
+0x00000000 .c 0x00000010 .u 0x0 .s 5
+0x00000010 0x00000000 .c .u 0x10 .s 5
+[{"addr":0,"traced":false,"ninstr":1,"size":5,"xrefs":[],"calls":[16],"fcns":[0]},{"addr":16,"traced":false,"ninstr":4,"size":5,"xrefs":[0],"calls":[],"fcns":[16]}]
+addr jump fail calls       
+---------------------------
+ 0x0            0x00000010
+0x10           
+EOF
+RUN
