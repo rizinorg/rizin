@@ -307,7 +307,7 @@ static int fork_and_ptraceme_for_unix(RzIO *io, int bits, const char *cmd) {
 #endif
 		(void)posix_spawnattr_setflags(&attr, ps_flags);
 		posix_spawnattr_setbinpref_np(&attr, 1, &cpu, &copied);
-		ret = posix_spawnp(&p, rp->_args[0], &fileActions, &attr, rp->_args, NULL);
+		ret = posix_spawnp(&p, rp->_args[0], &fileActions, &attr, rp->_args, rz_sys_get_environ());
 		handle_posix_error(ret);
 	}
 	rz_str_argv_free(argv);
