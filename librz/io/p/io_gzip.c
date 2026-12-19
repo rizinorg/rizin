@@ -3,6 +3,7 @@
 
 #include <rz_io.h>
 #include <rz_lib.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -165,16 +166,23 @@ static RzIODesc *__open(RzIO *io, const char *pathname, int rw, int mode) {
 		if (!mal) {
 			return NULL;
 		}
-		size_t len;
+		size_t len = 0;
 		ut8 *data = (ut8 *)rz_file_slurp(pathname + 7, &len);
-		int *size = (int *)&mal->size;
-		mal->buf = rz_inflate(data, (int)len, NULL, size);
-		if (mal->buf) {
+		if (data) {
+			if (len > 0 && len <= (size_t)INT_MAX) {
+				int *size = (int *)&mal->size;
+				mal->buf = rz_inflate(data, (int)len, NULL, size);
+			}
 			free(data);
-			return rz_io_desc_new(io, &rz_io_plugin_gzip, pathname, rw, mal);
+			if (mal->buf) {
+				RzIODesc *desc = rz_io_desc_new(io, &rz_io_plugin_gzip, pathname, rw, mal);
+				if (desc) {
+					return desc;
+				}
+				free(mal->buf);
+			}
 		}
-		free(data);
-		eprintf("Cannot allocate (%s) %d byte(s)\n", pathname + 9, mal->size);
+		RZ_LOG_ERROR("Cannot allocate (%s) %u byte(s)\n", pathname + 7, mal->size);
 		free(mal);
 	}
 	return NULL;
