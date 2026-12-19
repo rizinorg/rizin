@@ -2475,6 +2475,18 @@ RZ_IPI RzCmdStatus rz_project_save_handler(RzCore *core, int argc, const char **
 RZ_IPI RzCmdStatus rz_project_open_handler(RzCore *core, int argc, const char **argv);
 // "Poo"
 RZ_IPI RzCmdStatus rz_project_open_no_bin_io_handler(RzCore *core, int argc, const char **argv);
+// "PSc"
+RZ_IPI RzCmdStatus rz_project_snapshot_create_handler(RzCore *core, int argc, const char **argv);
+// "PSl"
+RZ_IPI RzCmdStatus rz_project_snapshot_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "PSr"
+RZ_IPI RzCmdStatus rz_project_snapshot_restore_handler(RzCore *core, int argc, const char **argv);
+// "PS-"
+RZ_IPI RzCmdStatus rz_project_snapshot_delete_handler(RzCore *core, int argc, const char **argv);
+// "PSu"
+RZ_IPI RzCmdStatus rz_project_snapshot_undo_handler(RzCore *core, int argc, const char **argv);
+// "PSU"
+RZ_IPI RzCmdStatus rz_project_snapshot_redo_handler(RzCore *core, int argc, const char **argv);
 // "q"
 RZ_IPI RzCmdStatus rz_cmd_quit_handler(RzCore *core, int argc, const char **argv);
 // "q!"

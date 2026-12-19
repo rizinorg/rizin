@@ -901,6 +901,9 @@ static const RzCmdDescArg print_equal_equal_z_args[4];
 static const RzCmdDescArg project_save_args[2];
 static const RzCmdDescArg project_open_args[2];
 static const RzCmdDescArg project_open_no_bin_io_args[2];
+static const RzCmdDescArg project_snapshot_create_args[2];
+static const RzCmdDescArg project_snapshot_restore_args[2];
+static const RzCmdDescArg project_snapshot_delete_args[2];
 static const RzCmdDescArg resize_args[2];
 static const RzCmdDescArg resize_remove_args[2];
 static const RzCmdDescArg resize_insert_args[2];
@@ -19635,6 +19638,76 @@ static const RzCmdDescHelp project_open_no_bin_io_help = {
 	.args = project_open_no_bin_io_args,
 };
 
+static const RzCmdDescHelp project_snapshots_help = {
+	.summary = "Manage database snapshots and undo checkpoints",
+};
+static const RzCmdDescArg project_snapshot_create_args[] = {
+	{
+		.name = "description",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp project_snapshot_create_help = {
+	.summary = "Create a named database snapshot",
+	.args = project_snapshot_create_args,
+};
+
+static const RzCmdDescArg project_snapshot_list_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp project_snapshot_list_help = {
+	.summary = "List database snapshots",
+	.args = project_snapshot_list_args,
+};
+
+static const RzCmdDescArg project_snapshot_restore_args[] = {
+	{
+		.name = "snapshot",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp project_snapshot_restore_help = {
+	.summary = "Restore a database snapshot by ID or description",
+	.args = project_snapshot_restore_args,
+};
+
+static const RzCmdDescArg project_snapshot_delete_args[] = {
+	{
+		.name = "snapshot",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp project_snapshot_delete_help = {
+	.summary = "Delete a database snapshot by ID or description",
+	.args = project_snapshot_delete_args,
+};
+
+static const RzCmdDescArg project_snapshot_undo_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp project_snapshot_undo_help = {
+	.summary = "Undo to the previous analysis checkpoint",
+	.args = project_snapshot_undo_args,
+};
+
+static const RzCmdDescArg project_snapshot_redo_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp project_snapshot_redo_help = {
+	.summary = "Redo the last undone analysis checkpoint",
+	.args = project_snapshot_redo_args,
+};
+
 static const RzCmdDescHelp q_help = {
 	.summary = "Quit rizin",
 };
@@ -26511,6 +26584,26 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *project_open_no_bin_io_cd = rz_cmd_desc_argv_new(core->rcmd, P_cd, "Poo", rz_project_open_no_bin_io_handler, &project_open_no_bin_io_help);
 	rz_warn_if_fail(project_open_no_bin_io_cd);
+
+	RzCmdDesc *project_snapshots_cd = rz_cmd_desc_group_new(core->rcmd, P_cd, "PS", NULL, NULL, &project_snapshots_help);
+	rz_warn_if_fail(project_snapshots_cd);
+	RzCmdDesc *project_snapshot_create_cd = rz_cmd_desc_argv_new(core->rcmd, project_snapshots_cd, "PSc", rz_project_snapshot_create_handler, &project_snapshot_create_help);
+	rz_warn_if_fail(project_snapshot_create_cd);
+
+	RzCmdDesc *project_snapshot_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, project_snapshots_cd, "PSl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_TABLE, rz_project_snapshot_list_handler, &project_snapshot_list_help);
+	rz_warn_if_fail(project_snapshot_list_cd);
+
+	RzCmdDesc *project_snapshot_restore_cd = rz_cmd_desc_argv_new(core->rcmd, project_snapshots_cd, "PSr", rz_project_snapshot_restore_handler, &project_snapshot_restore_help);
+	rz_warn_if_fail(project_snapshot_restore_cd);
+
+	RzCmdDesc *project_snapshot_delete_cd = rz_cmd_desc_argv_new(core->rcmd, project_snapshots_cd, "PS-", rz_project_snapshot_delete_handler, &project_snapshot_delete_help);
+	rz_warn_if_fail(project_snapshot_delete_cd);
+
+	RzCmdDesc *project_snapshot_undo_cd = rz_cmd_desc_argv_new(core->rcmd, project_snapshots_cd, "PSu", rz_project_snapshot_undo_handler, &project_snapshot_undo_help);
+	rz_warn_if_fail(project_snapshot_undo_cd);
+
+	RzCmdDesc *project_snapshot_redo_cd = rz_cmd_desc_argv_new(core->rcmd, project_snapshots_cd, "PSU", rz_project_snapshot_redo_handler, &project_snapshot_redo_help);
+	rz_warn_if_fail(project_snapshot_redo_cd);
 
 	RzCmdDesc *q_cd = rz_cmd_desc_group_new(core->rcmd, root_cd, "q", rz_cmd_quit_handler, &cmd_quit_help, &q_help);
 	rz_warn_if_fail(q_cd);
