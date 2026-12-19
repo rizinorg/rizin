@@ -1252,6 +1252,632 @@ bool test_absint_let_ite_top_cond_same_name_in_arms(void) {
 	mu_end;
 }
 
+#define TEST_ABSINT_BASE_ADDR       0x10000ULL
+#define TEST_ABSINT_STACK_BASE      RZ_ABSINT_DEFAULT_STACK_BASE
+#define TEST_ABSINT_STACK_FRAME_SZ  0x20ULL
+#define TEST_ABSINT_STACK_SLOT_OFF  0x08ULL
+#define TEST_ABSINT_WRITABLE_BASE   0x20000ULL
+#define TEST_ABSINT_WRITABLE_SLOT_A 0x20008ULL
+#define TEST_ABSINT_WRITABLE_SLOT_B 0x20010ULL
+#define TEST_ABSINT_WRITABLE_SLOT_C 0x20018ULL
+#define TEST_ABSINT_RO_BASE         0x30000ULL
+#define TEST_ABSINT_RO_SIZE         0x10ULL
+#define TEST_ABSINT_RO_MAGIC        0xdeadbeefULL
+#define TEST_ABSINT_VAL_A           0x42ULL
+#define TEST_ABSINT_VAL_B           0x1122334455667788ULL
+#define TEST_ABSINT_VAL_C           0x99ULL
+#define TEST_ABSINT_VAL_D           0x77ULL
+#define TEST_ABSINT_VAL_BYTE        0xaaU
+#define TEST_ABSINT_BITS_8          8U
+#define TEST_ABSINT_BITS_32         32U
+#define TEST_ABSINT_BITS_64         64U
+#define TEST_ABSINT_BYTES_8         8U
+#define TEST_ABSINT_INSN_SZ         4ULL
+#define TEST_ABSINT_CAP_EXTRA       8U
+#define TEST_ABSINT_STRIDE_8        8ULL
+
+static bool absint_val_is_u64(const RzAbsIntInstance *inst, const RzAbsIntVal *val, ut64 expected) {
+	if (!val) {
+		return false;
+	}
+	RzBitVector bv;
+	rz_bv_init(&bv, TEST_ABSINT_BITS_64);
+	bool ok = val_domain(inst)->to_concrete_const(val, &bv) &&
+		rz_bv_len(&bv) <= TEST_ABSINT_BITS_64 &&
+		rz_bv_to_ut64(&bv) == expected;
+	rz_bv_fini(&bv);
+	return ok;
+}
+
+static bool slice_has_insn(const RzAbsIntSlice *slice, ut64 addr) {
+	return rz_vector_contains((RzVector *)&slice->insns, &addr);
+}
+
+static bool slice_has_var_edge(const RzAbsIntSlice *slice, ut64 def_addr, ut64 use_addr, const char *var_name) {
+	ut64 hash = rz_il_var_name_hash(var_name);
+	RzAbsIntSliceEdge *edge;
+	rz_vector_foreach ((RzVector *)&slice->edges, edge) {
+		if (edge->def_addr == def_addr && edge->use_addr == use_addr &&
+			edge->loc.kind == RZ_ABSINT_SLICE_LOC_VAR && edge->loc.var.hash == hash) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool slice_has_mem_edge(const RzAbsIntSlice *slice, ut64 def_addr, ut64 use_addr, ut64 mem_addr, ut32 mem_size) {
+	RzAbsIntSliceEdge *edge;
+	rz_vector_foreach ((RzVector *)&slice->edges, edge) {
+		if (edge->def_addr == def_addr && edge->use_addr == use_addr &&
+			edge->loc.kind == RZ_ABSINT_SLICE_LOC_MEM &&
+			edge->loc.mem.addr == mem_addr && edge->loc.mem.size == mem_size) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static RzAbsIntIOReadResult io_read_ro_magic(RzAbsIntIOReadRequest *req, void *user) {
+	(void)user;
+	if (req->mem_idx == 0 && rz_bv_to_ut64(req->addr) == TEST_ABSINT_RO_BASE) {
+		rz_bv_set_from_ut64(req->ld_data, TEST_ABSINT_RO_MAGIC);
+		return RZ_ABSINT_IO_READ_RESULT_OK;
+	}
+	return RZ_ABSINT_IO_READ_RESULT_TOP;
+}
+
+static TestInterp *interp_new_with_policy(const char *arch, int bits, ut64 baddr, const char *url,
+	const RzAbsIntMemPolicy *policy,
+	RzAbsIntIOReadResult (*io_read_cb)(RzAbsIntIOReadRequest *, void *)) {
+	TestInterp *interp = RZ_NEW0(TestInterp);
+	interp->analysis = rz_analysis_new(NULL);
+	rz_analysis_use(interp->analysis, arch);
+	rz_analysis_set_bits(interp->analysis, bits);
+	interp->io = rz_io_new();
+	interp->io->va = 1;
+	interp->il_cache = rz_il_cache_new(interp->analysis, interp->io, RZ_IL_CACHE_CONFIG_NOP_UNLIFTED);
+	RzAbsIntConfig config = {
+		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
+		.mem_policy = policy,
+		.cb_user = interp,
+		.io_read = io_read_cb ? io_read_cb : io_read,
+		.lift_block = lift_block
+	};
+	interp->inst = rz_absint_instance_new(interp->analysis, &config);
+	if (!rz_io_open_at(interp->io, url, RZ_PERM_RX, 0644, baddr, NULL)) {
+		interp_free(interp);
+		return NULL;
+	}
+	return interp;
+}
+
+/**
+ * Stack-slot store -> load round-trip resolves an indirect branch whose target
+ * was spilled to the stack and reloaded after clobbering the source register.
+ */
+bool test_absint_mem_stack_spill_reload_indirect_jmp(void) {
+	const char *code_hex = "hex://" // clang-format off
+		"ff8300d1"  // 0x00  sub   sp, sp, 0x20
+		"c0000010"  // 0x04  adr   x0, 0x1001c
+		"e08300f8"  // 0x08  stur  x0, [sp, 8]
+		"000080d2"  // 0x0c  mov   x0, 0
+		"e18340f8"  // 0x10  ldur  x1, [sp, 8]
+		"20001fd6"  // 0x14  br    x1
+		"1f2003d5"  // 0x18  nop
+		"c0035fd6"; // 0x1c  ret
+	// clang-format on
+
+	// Without store tracking, br x1 cannot be resolved (only 1 block).
+	RzAbsIntMemPolicy untracked = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = false,
+		.stack_base = 0
+	};
+	TestInterp *interp_off = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, code_hex, &untracked, NULL);
+	mu_assert_notnull(interp_off, "init untracked");
+	RzAbsIntResult *res_off = NULL;
+	RzAbsIntResultCode code_off = rz_absint_run(interp_off->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_BASE, &res_off);
+	EXTRACT_RESULT(code_off, res_off, 1);
+	ASSERT_BLOCK(0, TEST_ABSINT_BASE_ADDR, TEST_ABSINT_BASE_ADDR + 0x18, false, UT64_MAX);
+	rz_absint_result_free(interp_off->inst, res_off);
+	interp_free(interp_off);
+
+	// With store tracking + stack_base, br x1 resolves to 0x1001c and xrefs do not include synthetic stack writes.
+	RzAbsIntMemPolicy tracked = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = true,
+		.stack_base = TEST_ABSINT_STACK_BASE
+	};
+	TestInterp *interp_on = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, code_hex, &tracked, NULL);
+	mu_assert_notnull(interp_on, "init tracked");
+	RzAbsIntResult *res_on = NULL;
+	RzAbsIntResultCode code_on = rz_absint_run(interp_on->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_XREFS, &res_on);
+	mu_assert_eq(code_on, RZ_ABSINT_RESULT_OK, "tracked result ok");
+	mu_assert_notnull(res_on, "tracked result");
+	RzAbsIntBlock *on_blocks[2] = { 0 };
+	mu_assert_eq(do_extract_blocks(res_on, on_blocks, RZ_ARRAY_SIZE(on_blocks)), RZ_ARRAY_SIZE(on_blocks), "tracked block count");
+	mu_assert_eq(block_start(on_blocks[0]), TEST_ABSINT_BASE_ADDR, "block 0 start");
+	mu_assert_eq(block_end(on_blocks[0]), TEST_ABSINT_BASE_ADDR + 0x18, "block 0 end");
+	mu_assert_eq(rz_vector_len(&on_blocks[0]->jump_targets), 1, "resolved indirect jump target count");
+	mu_assert_eq(*(ut64 *)rz_vector_index_ptr(&on_blocks[0]->jump_targets, 0), TEST_ABSINT_BASE_ADDR + 0x1c, "resolved indirect jump target");
+	mu_assert_eq(block_start(on_blocks[1]), TEST_ABSINT_BASE_ADDR + 0x1c, "block 1 start");
+	// Only the CODE xref from br x1 -> 0x1001c; no bogus MEM_READ/MEM_WRITE xrefs into synthetic stack window.
+	mu_assert_eq(rz_vector_len(&res_on->xrefs), 1, "no synthetic stack xrefs");
+	RzAnalysisXRef *xref = rz_vector_index_ptr(&res_on->xrefs, 0);
+	mu_assert_eq(xref->from, TEST_ABSINT_BASE_ADDR + 0x14, "code xref from");
+	mu_assert_eq(xref->to, TEST_ABSINT_BASE_ADDR + 0x1c, "code xref to");
+	mu_assert_eq(xref->type, RZ_ANALYSIS_XREF_TYPE_CODE, "code xref type");
+
+	// Verify the stack slot persists in block 1 entry state.
+	ut64 slot_addr = TEST_ABSINT_STACK_BASE - TEST_ABSINT_STACK_FRAME_SZ + TEST_ABSINT_STACK_SLOT_OFF;
+	ut32 slot_bits = 0;
+	const RzAbsIntVal *slot_val = rz_absint_state_mem_get(on_blocks[1]->entry_state, slot_addr, &slot_bits);
+	mu_assert_eq(slot_bits, TEST_ABSINT_BITS_64, "slot width");
+	mu_assert_true(absint_val_is_u64(interp_on->inst, slot_val, TEST_ABSINT_BASE_ADDR + 0x1c), "slot value");
+
+	rz_absint_result_free(interp_on->inst, res_on);
+	interp_free(interp_on);
+	mu_end;
+}
+
+/**
+ * CFG diamond branch join over stack/memory slots:
+ * - Matching constant values in both arms are preserved.
+ * - Different constant values in the two arms widen to top.
+ * - A slot written in only one arm widens to top.
+ * - A slot written before the branch and untouched in both arms is preserved.
+ * - A slot written with mismatched widths widens to top.
+ */
+bool test_absint_mem_branch_join(void) {
+	RzAbsIntMemPolicy policy = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = true,
+		.stack_base = 0
+	};
+	TestInterp *interp = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, "hex://1f2003d5", &policy, NULL);
+	mu_assert_notnull(interp, "init");
+
+	ut64 slot_same = TEST_ABSINT_WRITABLE_BASE + 0x00;
+	ut64 slot_diff = TEST_ABSINT_WRITABLE_BASE + 0x08;
+	ut64 slot_one = TEST_ABSINT_WRITABLE_BASE + 0x10;
+	ut64 slot_pre = TEST_ABSINT_WRITABLE_BASE + 0x18;
+	ut64 slot_width = TEST_ABSINT_WRITABLE_BASE + 0x20;
+
+	RzILOpEffect *true_arm = SEQ4(
+		STOREW(U64(slot_same), U64(TEST_ABSINT_VAL_A)),
+		STOREW(U64(slot_diff), U64(TEST_ABSINT_VAL_A)),
+		STOREW(U64(slot_one), U64(TEST_ABSINT_VAL_C)),
+		STOREW(U64(slot_width), U64(TEST_ABSINT_VAL_D)));
+	RzILOpEffect *false_arm = SEQ3(
+		STOREW(U64(slot_same), U64(TEST_ABSINT_VAL_A)),
+		STOREW(U64(slot_diff), U64(TEST_ABSINT_VAL_C)),
+		STOREW(U64(slot_width), U32((ut32)TEST_ABSINT_VAL_D)));
+
+	RzILOpEffect *eff = SEQ2(
+		STOREW(U64(slot_pre), U64(TEST_ABSINT_VAL_D)),
+		BRANCH(IS_ZERO(VARG("x0")), true_arm, false_arm));
+
+	RzILCacheInsnPkt pkt = { .effect = eff, .insn_pkt_size = TEST_ABSINT_INSN_SZ };
+	RzILCacheBlock block = { .il_ops = rz_pvector_new(NULL), .size = TEST_ABSINT_INSN_SZ, .addr = TEST_ABSINT_BASE_ADDR };
+	rz_pvector_push(block.il_ops, &pkt);
+	interp->handmade = &block;
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "result ok");
+	RzAbsIntBlock *after = rz_interval_tree_at(&res->blocks, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ);
+	mu_assert_notnull(after, "post-branch fallthrough state");
+
+	ut32 bits = 0;
+	mu_assert_true(absint_val_is_u64(interp->inst, rz_absint_state_mem_get(after->entry_state, slot_same, &bits), TEST_ABSINT_VAL_A), "matching slot preserved");
+	mu_assert_eq(bits, TEST_ABSINT_BITS_64, "matching slot width");
+	mu_assert_true(absint_val_is_u64(interp->inst, rz_absint_state_mem_get(after->entry_state, slot_pre, NULL), TEST_ABSINT_VAL_D), "pre-branch slot preserved");
+	mu_assert_null(rz_absint_state_mem_get(after->entry_state, slot_diff, NULL), "differing slot widened to top");
+	mu_assert_null(rz_absint_state_mem_get(after->entry_state, slot_one, NULL), "single-branch slot widened to top");
+	mu_assert_null(rz_absint_state_mem_get(after->entry_state, slot_width, NULL), "mismatched-width slot widened to top");
+
+	rz_absint_result_free(interp->inst, res);
+	rz_pvector_free(block.il_ops);
+	rz_il_op_effect_free(eff);
+	interp_free(interp);
+	mu_end;
+}
+
+/**
+ * Unknown-address store soundly invalidates all tracked writable slots while
+ * leaving #7300 read-only memory ranges untouched.
+ */
+bool test_absint_mem_unknown_store_preserves_ro(void) {
+	RzAbsIntMemPolicy policy = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = true,
+		.stack_base = 0
+	};
+	RzVector /*<RzInterval>*/ *ro_ranges = rz_vector_new(sizeof(RzInterval), NULL, NULL);
+	RzInterval ro_itv = { .addr = TEST_ABSINT_RO_BASE, .size = TEST_ABSINT_RO_SIZE };
+	rz_vector_push(ro_ranges, &ro_itv);
+	mu_assert_true(rz_sorted_merged_range_set_init(&policy.ro_mem.none.include, ro_ranges), "init ro range");
+
+	TestInterp *interp = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, "hex://1f2003d5", &policy, io_read_ro_magic);
+	mu_assert_notnull(interp, "init");
+
+	RzILOpEffect *eff = SEQ5(
+		STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_A), U64(TEST_ABSINT_VAL_A)),
+		SETG("x1", LOADW(TEST_ABSINT_BITS_64, U64(TEST_ABSINT_WRITABLE_SLOT_A))),
+		STOREW(VARG("x7"), U64(TEST_ABSINT_VAL_C)),
+		SETG("x2", LOADW(TEST_ABSINT_BITS_64, U64(TEST_ABSINT_WRITABLE_SLOT_A))),
+		SETG("x3", LOADW(TEST_ABSINT_BITS_64, U64(TEST_ABSINT_RO_BASE))));
+
+	RzILCacheInsnPkt pkt = { .effect = eff, .insn_pkt_size = TEST_ABSINT_INSN_SZ };
+	RzILCacheBlock block = { .il_ops = rz_pvector_new(NULL), .size = TEST_ABSINT_INSN_SZ, .addr = TEST_ABSINT_BASE_ADDR };
+	rz_pvector_push(block.il_ops, &pkt);
+	interp->handmade = &block;
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "result ok");
+	RzAbsIntBlock *after = rz_interval_tree_at(&res->blocks, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ);
+	mu_assert_notnull(after, "post-effect state");
+
+	RzAbsIntVal *x1 = ht_up_find(after->entry_state->globals, rz_il_var_name_hash("x1"), NULL);
+	RzAbsIntVal *x2 = ht_up_find(after->entry_state->globals, rz_il_var_name_hash("x2"), NULL);
+	RzAbsIntVal *x3 = ht_up_find(after->entry_state->globals, rz_il_var_name_hash("x3"), NULL);
+	mu_assert_true(absint_val_is_u64(interp->inst, x1, TEST_ABSINT_VAL_A), "load before unknown store sees stored value");
+	mu_assert_true(val_domain(interp->inst)->is_top(x2), "load after unknown store invalidated to top");
+	mu_assert_true(absint_val_is_u64(interp->inst, x3, TEST_ABSINT_RO_MAGIC), "RO memory unaffected by unknown store");
+
+	rz_absint_result_free(interp->inst, res);
+	rz_pvector_free(block.il_ops);
+	rz_il_op_effect_free(eff);
+	interp_free(interp);
+	rz_absint_mem_policy_fini(&policy);
+	mu_end;
+}
+
+/**
+ * Overlapping stores, known-width TOP stores preserving neighbors, unknown-count
+ * REPEAT invalidation, slot budget cap, and state clone/eq/str.
+ */
+bool test_absint_mem_overlap_cap_repeat_and_state_eq(void) {
+	RzAbsIntMemPolicy policy = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = true,
+		.stack_base = 0
+	};
+	TestInterp *interp = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, "hex://1f2003d5", &policy, NULL);
+	mu_assert_notnull(interp, "init");
+
+	// 1. Overlapping byte store invalidates 64-bit slot; known-width TOP stores (VAR, CAST, LOAD, LOADW, ADD, ITE) preserve neighbor C.
+	RzILOpEffect *eff = SEQ6(
+		STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_A), U64(TEST_ABSINT_VAL_B)),
+		STORE(U64(TEST_ABSINT_WRITABLE_SLOT_A + TEST_ABSINT_INSN_SZ), U8(TEST_ABSINT_VAL_BYTE)),
+		STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), U64(TEST_ABSINT_VAL_A)),
+		STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_C), U64(TEST_ABSINT_VAL_D)),
+		SEQ5(
+			STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), VARG("x7")),
+			STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), UNSIGNED(TEST_ABSINT_BITS_32, VARG("x7"))),
+			STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), LOAD(VARG("x7"))),
+			STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), LOADW(TEST_ABSINT_BITS_32, VARG("x7"))),
+			STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), ITE(IS_ZERO(VARG("x7")), ADD(VARG("x7"), U64(1)), U64(0)))),
+		SETG("x4", LOAD(U64(TEST_ABSINT_WRITABLE_SLOT_A + TEST_ABSINT_INSN_SZ))));
+
+	RzILCacheInsnPkt pkt = { .effect = eff, .insn_pkt_size = TEST_ABSINT_INSN_SZ };
+	RzILCacheBlock block = { .il_ops = rz_pvector_new(NULL), .size = TEST_ABSINT_INSN_SZ, .addr = TEST_ABSINT_BASE_ADDR };
+	rz_pvector_push(block.il_ops, &pkt);
+	interp->handmade = &block;
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "overlap run ok");
+	RzAbsIntBlock *after = rz_interval_tree_at(&res->blocks, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ);
+	mu_assert_notnull(after, "after state");
+	mu_assert_null(rz_absint_state_mem_get(after->entry_state, TEST_ABSINT_WRITABLE_SLOT_A, NULL), "overlapped 64-bit slot invalidated");
+	ut32 byte_bits = 0;
+	mu_assert_true(absint_val_is_u64(interp->inst, rz_absint_state_mem_get(after->entry_state, TEST_ABSINT_WRITABLE_SLOT_A + TEST_ABSINT_INSN_SZ, &byte_bits), TEST_ABSINT_VAL_BYTE), "overlapping byte slot stored");
+	mu_assert_eq(byte_bits, TEST_ABSINT_BITS_8, "byte slot width");
+	mu_assert_null(rz_absint_state_mem_get(after->entry_state, TEST_ABSINT_WRITABLE_SLOT_B, NULL), "TOP-value store invalidated slot B");
+	mu_assert_true(absint_val_is_u64(interp->inst, rz_absint_state_mem_get(after->entry_state, TEST_ABSINT_WRITABLE_SLOT_C, NULL), TEST_ABSINT_VAL_D), "neighbor slot C preserved");
+	RzAbsIntVal *x4 = ht_up_find(after->entry_state->globals, rz_il_var_name_hash("x4"), NULL);
+	mu_assert_true(absint_val_is_u64(interp->inst, x4, TEST_ABSINT_VAL_BYTE), "LOAD reads 8-bit tracked slot");
+
+	// Verify clone, equality, and string formatting of memory slots.
+	RzAbsIntBlock *entry_blk = rz_interval_tree_at(&res->blocks, TEST_ABSINT_BASE_ADDR);
+	mu_assert_notnull(entry_blk, "entry block");
+	RzAbsIntState *cloned = rz_absint_state_clone(interp->inst, after->entry_state);
+	mu_assert_notnull(cloned, "clone state");
+	mu_assert_true(rz_absint_state_eq(interp->inst, after->entry_state, cloned), "cloned state equals original");
+	mu_assert_true(rz_absint_state_eq(interp->inst, entry_blk->entry_state, entry_blk->entry_state), "empty mem state equals itself");
+	mu_assert_false(rz_absint_state_eq(interp->inst, after->entry_state, entry_blk->entry_state), "different states are not equal");
+	// Check PC mismatch, pc_state mismatch, and same-size different-value memory mismatch.
+	cloned->pc = TEST_ABSINT_BASE_ADDR;
+	mu_assert_false(rz_absint_state_eq(interp->inst, after->entry_state, cloned), "pc mismatch");
+	cloned->pc_state = RZ_ABSINT_PC_ANY;
+	mu_assert_false(rz_absint_state_eq(interp->inst, after->entry_state, cloned), "pc_state mismatch");
+	cloned->pc_state = after->entry_state->pc_state;
+	cloned->pc = after->entry_state->pc;
+	RzAbsIntMemSlot *slot_c = ht_up_find(cloned->mem, TEST_ABSINT_WRITABLE_SLOT_C, NULL);
+	mu_assert_notnull(slot_c, "slot C present in clone");
+	RzBitVector diff_bv;
+	rz_bv_init(&diff_bv, TEST_ABSINT_BITS_64);
+	rz_bv_set_from_ut64(&diff_bv, TEST_ABSINT_VAL_C);
+	val_domain(interp->inst)->set_const_bv(slot_c->val, &diff_bv);
+	mu_assert_false(rz_absint_state_eq(interp->inst, after->entry_state, cloned), "same-size different slot value");
+	rz_bv_fini(&diff_bv);
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	mu_assert_true(rz_absint_state_as_str(interp->inst, cloned, &sb), "state_as_str ok");
+	mu_assert_notnull(strstr(rz_strbuf_get(&sb), "Memory"), "state_as_str prints Memory section");
+	rz_strbuf_fini(&sb);
+	rz_strbuf_init(&sb);
+	mu_assert_true(rz_absint_state_as_str(interp->inst, entry_blk->entry_state, &sb), "empty mem state_as_str ok");
+	mu_assert_null(strstr(rz_strbuf_get(&sb), "Memory"), "empty mem omits Memory section");
+	rz_strbuf_fini(&sb);
+	rz_absint_state_free(interp->inst, cloned);
+
+	rz_absint_result_free(interp->inst, res);
+	rz_il_op_effect_free(eff);
+
+	// 2. Verify RZ_ABSINT_MEM_MAX_SLOTS cap drops excess writes soundly.
+	RzILOpEffect *cap_eff = NOP();
+	for (ut32 i = 0; i < RZ_ABSINT_MEM_MAX_SLOTS + TEST_ABSINT_CAP_EXTRA; i++) {
+		RzILOpEffect *st = STOREW(U64(TEST_ABSINT_WRITABLE_BASE + (ut64)i * TEST_ABSINT_STRIDE_8), U64(TEST_ABSINT_VAL_A));
+		cap_eff = SEQ2(cap_eff, st);
+	}
+	pkt.effect = cap_eff;
+	res = NULL;
+	code = rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "cap run ok");
+	after = rz_interval_tree_at(&res->blocks, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ);
+	mu_assert_notnull(after, "after cap");
+	mu_assert_eq(ht_up_size(after->entry_state->mem), RZ_ABSINT_MEM_MAX_SLOTS, "memory capped at RZ_ABSINT_MEM_MAX_SLOTS");
+	mu_assert_null(rz_absint_state_mem_get(after->entry_state, TEST_ABSINT_WRITABLE_BASE + (ut64)RZ_ABSINT_MEM_MAX_SLOTS * TEST_ABSINT_STRIDE_8, NULL), "excess slot dropped to top");
+	rz_absint_result_free(interp->inst, res);
+	rz_il_op_effect_free(cap_eff);
+
+	// 3. Unknown-width TOP store (local var holding TOP) clears all tracked slots soundly.
+	RzILOpEffect *unk_w_eff = SEQ3(
+		STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_A), U64(TEST_ABSINT_VAL_A)),
+		SETL("unk", ITE(IS_ZERO(VARG("x0")), U64(TEST_ABSINT_VAL_A), U64(TEST_ABSINT_VAL_C))),
+		STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), VARL("unk")));
+	pkt.effect = unk_w_eff;
+	res = NULL;
+	code = rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "unknown-width run ok");
+	after = rz_interval_tree_at(&res->blocks, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ);
+	mu_assert_notnull(after, "after unknown-width store");
+	mu_assert_eq(ht_up_size(after->entry_state->mem), 0, "unknown-width TOP store clears mem");
+	rz_absint_result_free(interp->inst, res);
+	rz_il_op_effect_free(unk_w_eff);
+
+	// 4. Unknown-count REPEAT with STOREW & SETG soundly clears tracked memory and records def-use.
+	RzILOpEffect *rep_eff = SEQ3(
+		STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_A), U64(TEST_ABSINT_VAL_A)),
+		REPEAT(NON_ZERO(VARG("x6")), SEQ2(SETG("x2", ADD(VARG("x2"), U64(1))), STOREW(VARG("x5"), U64(0)))),
+		SETG("x1", LOADW(TEST_ABSINT_BITS_64, U64(TEST_ABSINT_WRITABLE_SLOT_A))));
+	pkt.effect = rep_eff;
+	res = NULL;
+	code = rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_DEFUSE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "repeat run ok");
+	after = rz_interval_tree_at(&res->blocks, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ);
+	mu_assert_notnull(after, "after repeat");
+	RzAbsIntVal *x1 = ht_up_find(after->entry_state->globals, rz_il_var_name_hash("x1"), NULL);
+	mu_assert_true(val_domain(interp->inst)->is_top(x1), "repeat with store invalidates tracked memory");
+	rz_absint_result_free(interp->inst, res);
+	rz_il_op_effect_free(rep_eff);
+	rz_pvector_free(block.il_ops);
+	interp_free(interp);
+	mu_end;
+}
+
+/**
+ * Multi-block backward and forward def-use slicing across diamond branches,
+ * loop back-edges (cycle safety), stack-slot spill/reload chains, and call barriers.
+ */
+bool test_absint_slice_multi_block_loop_and_stack(void) {
+	const char *code_hex = "hex://" // clang-format off
+		"ff8300d1"  // 0x00  sub   sp, sp, 0x20
+		"400880d2"  // 0x04  mov   x0, 0x42
+		"251380d2"  // 0x08  mov   x5, 0x99      (unrelated)
+		"e08300f8"  // 0x0c  stur  x0, [sp, 8]
+		"89000054"  // 0x10  b.ls  0x10020
+		"e18340f8"  // 0x14  ldur  x1, [sp, 8]
+		"21040091"  // 0x18  add   x1, x1, 1
+		"03000014"  // 0x1c  b     0x10028
+		"e18340f8"  // 0x20  ldur  x1, [sp, 8]
+		"21080091"  // 0x24  add   x1, x1, 2
+		"210400f1"  // 0x28  subs  x1, x1, 1     (loop header)
+		"e1ffff54"  // 0x2c  b.ne  0x10028
+		"e20301aa"  // 0x30  mov   x2, x1
+		"c0035fd6"; // 0x34  ret
+	// clang-format on
+
+	RzAbsIntMemPolicy policy = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = true,
+		.stack_base = TEST_ABSINT_STACK_BASE
+	};
+	TestInterp *interp = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, code_hex, &policy, NULL);
+	mu_assert_notnull(interp, "init");
+
+	// Without DIMEN_DEFUSE, slicing returns NULL.
+	RzAbsIntResult *res_no_du = NULL;
+	mu_assert_eq(rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_BASE, &res_no_du), RZ_ABSINT_RESULT_OK, "run without defuse");
+	RzAbsIntSliceLoc loc_x2 = rz_absint_slice_loc_var("x2");
+	mu_assert_null(rz_absint_slice_backward(res_no_du, TEST_ABSINT_BASE_ADDR + 0x30, &loc_x2), "backward slice NULL without defuse");
+	mu_assert_null(rz_absint_slice_forward(res_no_du, TEST_ABSINT_BASE_ADDR + 0x04, &loc_x2), "forward slice NULL without defuse");
+	rz_absint_result_free(interp->inst, res_no_du);
+
+	// Run with DIMEN_DEFUSE.
+	RzAbsIntResult *res = NULL;
+	mu_assert_eq(rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_DEFUSE, &res), RZ_ABSINT_RESULT_OK, "run with defuse");
+	mu_assert_notnull(res->defuse, "defuse table populated");
+
+	ut64 slot_addr = TEST_ABSINT_STACK_BASE - TEST_ABSINT_STACK_FRAME_SZ + TEST_ABSINT_STACK_SLOT_OFF;
+
+	// Backward slice from (0x10030 mov x2, x1, x2).
+	RzAbsIntSlice *bwd = rz_absint_slice_backward(res, TEST_ABSINT_BASE_ADDR + 0x30, &loc_x2);
+	mu_assert_notnull(bwd, "backward slice");
+	mu_assert_false(bwd->truncated, "backward slice not truncated");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x00), "bwd has sub sp");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x04), "bwd has mov x0");
+	mu_assert_false(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x08), "bwd excludes unrelated mov x5");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x0c), "bwd has stur");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x14), "bwd has left ldur");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x18), "bwd has left add");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x20), "bwd has right ldur");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x24), "bwd has right add");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x28), "bwd has loop subs");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x30), "bwd has seed mov x2");
+	mu_assert_true(slice_has_mem_edge(bwd, TEST_ABSINT_BASE_ADDR + 0x0c, TEST_ABSINT_BASE_ADDR + 0x14, slot_addr, TEST_ABSINT_BYTES_8), "bwd mem edge left");
+	mu_assert_true(slice_has_mem_edge(bwd, TEST_ABSINT_BASE_ADDR + 0x0c, TEST_ABSINT_BASE_ADDR + 0x20, slot_addr, TEST_ABSINT_BYTES_8), "bwd mem edge right");
+	mu_assert_true(slice_has_var_edge(bwd, TEST_ABSINT_BASE_ADDR + 0x28, TEST_ABSINT_BASE_ADDR + 0x28, "x1"), "bwd loop-carried edge");
+	rz_absint_slice_free(bwd);
+
+	// Forward slice from (0x10004 mov x0, 0x42, x0).
+	RzAbsIntSliceLoc loc_x0 = rz_absint_slice_loc_var("x0");
+	RzAbsIntSlice *fwd = rz_absint_slice_forward(res, TEST_ABSINT_BASE_ADDR + 0x04, &loc_x0);
+	mu_assert_notnull(fwd, "forward slice");
+	mu_assert_false(fwd->truncated, "forward slice not truncated");
+	mu_assert_false(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x08), "fwd excludes unrelated mov x5");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x0c), "fwd reaches stur");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x14), "fwd crosses stack slot left");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x20), "fwd crosses stack slot right");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x28), "fwd reaches loop subs");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x2c), "fwd reaches loop branch via flags");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x30), "fwd reaches mov x2, x1");
+	mu_assert_true(slice_has_mem_edge(fwd, TEST_ABSINT_BASE_ADDR + 0x0c, TEST_ABSINT_BASE_ADDR + 0x14, slot_addr, TEST_ABSINT_BYTES_8), "fwd mem edge left");
+	mu_assert_true(slice_has_var_edge(fwd, TEST_ABSINT_BASE_ADDR + 0x28, TEST_ABSINT_BASE_ADDR + 0x30, "x1"), "fwd loop-to-exit edge");
+	rz_absint_slice_free(fwd);
+
+	// Memory-location seed backward and forward slice on [sp+8] (size 0 = wildcard width).
+	RzAbsIntSliceLoc loc_mem = rz_absint_slice_loc_mem(slot_addr, 0);
+	RzAbsIntSlice *mem_bwd = rz_absint_slice_backward(res, TEST_ABSINT_BASE_ADDR + 0x14, &loc_mem);
+	mu_assert_notnull(mem_bwd, "mem backward slice");
+	mu_assert_true(slice_has_insn(mem_bwd, TEST_ABSINT_BASE_ADDR + 0x0c), "mem bwd reaches stur");
+	mu_assert_true(slice_has_insn(mem_bwd, TEST_ABSINT_BASE_ADDR + 0x04), "mem bwd reaches mov x0");
+	rz_absint_slice_free(mem_bwd);
+
+	RzAbsIntSlice *mem_fwd = rz_absint_slice_forward(res, TEST_ABSINT_BASE_ADDR + 0x0c, &loc_mem);
+	mu_assert_notnull(mem_fwd, "mem forward slice");
+	mu_assert_true(slice_has_insn(mem_fwd, TEST_ABSINT_BASE_ADDR + 0x14), "mem fwd reaches left ldur");
+	mu_assert_true(slice_has_insn(mem_fwd, TEST_ABSINT_BASE_ADDR + 0x20), "mem fwd reaches right ldur");
+	rz_absint_slice_free(mem_fwd);
+
+	// Forward slice seeding on an instruction that uses seed_loc (0x10018: add x1, x1, 1).
+	RzAbsIntSliceLoc loc_x1_seed = rz_absint_slice_loc_var("x1");
+	RzAbsIntSlice *use_fwd = rz_absint_slice_forward(res, TEST_ABSINT_BASE_ADDR + 0x18, &loc_x1_seed);
+	mu_assert_notnull(use_fwd, "use-seeded forward slice");
+	mu_assert_true(slice_has_insn(use_fwd, TEST_ABSINT_BASE_ADDR + 0x28), "use-seeded fwd reaches loop");
+	rz_absint_slice_free(use_fwd);
+
+	// Backward slice seeding on an instruction that does not define seed_loc (0x10034: ret, seed x2).
+	RzAbsIntSlice *nondef_bwd = rz_absint_slice_backward(res, TEST_ABSINT_BASE_ADDR + 0x34, &loc_x2);
+	mu_assert_notnull(nondef_bwd, "non-def backward slice");
+	mu_assert_true(slice_has_insn(nondef_bwd, TEST_ABSINT_BASE_ADDR + 0x30), "non-def bwd reaches mov x2, x1");
+	rz_absint_slice_free(nondef_bwd);
+
+	// Invalid seed address returns NULL; rz_absint_slice_free(NULL) is a safe no-op.
+	mu_assert_null(rz_absint_slice_backward(res, TEST_ABSINT_BASE_ADDR + 0x100, &loc_x2), "missing seed returns NULL");
+	mu_assert_null(rz_absint_slice_forward(res, TEST_ABSINT_BASE_ADDR + 0x100, &loc_x0), "missing seed fwd returns NULL");
+	rz_absint_slice_free(NULL);
+
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+	mu_end;
+}
+
+/**
+ * Call instructions act as def-use barriers (matching eval_call), and
+ * unknown-address stores act as conservative may-defs for memory slices.
+ */
+bool test_absint_slice_call_barrier_and_unknown_mem(void) {
+	// 1. Call barrier: bl stops backward/forward propagation of clobbered registers.
+	const char *call_hex = "hex://" // clang-format off
+		"400880d2"  // 0x00  mov x0, 0x42
+		"ff430094"  // 0x04  bl  0x11000
+		"e10300aa"  // 0x08  mov x1, x0
+		"c0035fd6"; // 0x0c  ret
+	// clang-format on
+	TestInterp *interp = interp_new("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, call_hex);
+	mu_assert_notnull(interp, "init call test");
+	RzAbsIntResult *res = NULL;
+	mu_assert_eq(rz_absint_run(interp->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_DEFUSE, &res), RZ_ABSINT_RESULT_OK, "run call");
+	RzAbsIntSliceLoc loc_x1 = rz_absint_slice_loc_var("x1");
+	RzAbsIntSlice *bwd = rz_absint_slice_backward(res, TEST_ABSINT_BASE_ADDR + 0x08, &loc_x1);
+	mu_assert_notnull(bwd, "call bwd slice");
+	mu_assert_false(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + 0x00), "call barrier blocks pre-call mov x0");
+	rz_absint_slice_free(bwd);
+
+	RzAbsIntSliceLoc loc_x0 = rz_absint_slice_loc_var("x0");
+	RzAbsIntSlice *fwd = rz_absint_slice_forward(res, TEST_ABSINT_BASE_ADDR + 0x00, &loc_x0);
+	mu_assert_notnull(fwd, "call fwd slice");
+	mu_assert_false(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + 0x08), "call barrier blocks post-call mov x1, x0");
+	rz_absint_slice_free(fwd);
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+
+	// 2. Unknown-address store is treated as a may-def (included without killing prior concrete store).
+	RzAbsIntMemPolicy policy = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = true,
+		.stack_base = 0
+	};
+	TestInterp *interp2 = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, TEST_ABSINT_BASE_ADDR, "hex://1f2003d51f2003d51f2003d51f2003d5", &policy, NULL);
+	mu_assert_notnull(interp2, "init unknown mem slice");
+	RzPVector /*<RzILCacheInsnPkt *>*/ *ops = rz_pvector_new(handmade_pkt_free);
+	mu_assert_true(handmade_push(ops, STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_A), U64(TEST_ABSINT_VAL_A))), "op0 concrete store");
+	mu_assert_true(handmade_push(ops, STOREW(VARG("x7"), VARG("x8"))), "op1 unknown store");
+	mu_assert_true(handmade_push(ops, SETG("x1", LOADW(TEST_ABSINT_BITS_64, U64(TEST_ABSINT_WRITABLE_SLOT_A)))), "op2 concrete load");
+	mu_assert_true(handmade_push(ops, SETG("x2", LOADW(TEST_ABSINT_BITS_64, VARG("x9")))), "op3 unknown load");
+	RzILCacheBlock hblock = { .il_ops = ops, .size = TEST_ABSINT_INSN_SZ * 4, .addr = TEST_ABSINT_BASE_ADDR };
+	interp2->handmade = &hblock;
+
+	res = NULL;
+	mu_assert_eq(rz_absint_run(interp2->inst, TEST_ABSINT_BASE_ADDR, RZ_ABSINT_RESULT_DIMEN_DEFUSE, &res), RZ_ABSINT_RESULT_OK, "run unknown mem");
+	bwd = rz_absint_slice_backward(res, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ * 2, &loc_x1);
+	mu_assert_notnull(bwd, "unknown mem bwd");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR), "concrete store still reached through may-def");
+	mu_assert_true(slice_has_insn(bwd, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ), "unknown store included as may-def");
+	rz_absint_slice_free(bwd);
+
+	RzAbsIntSliceLoc loc_mem = rz_absint_slice_loc_mem(TEST_ABSINT_WRITABLE_SLOT_A, TEST_ABSINT_BYTES_8);
+	fwd = rz_absint_slice_forward(res, TEST_ABSINT_BASE_ADDR, &loc_mem);
+	mu_assert_notnull(fwd, "unknown mem fwd");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ * 2), "fwd reaches concrete load");
+	mu_assert_true(slice_has_insn(fwd, TEST_ABSINT_BASE_ADDR + TEST_ABSINT_INSN_SZ * 3), "fwd reaches unknown load");
+	rz_absint_slice_free(fwd);
+
+	rz_absint_result_free(interp2->inst, res);
+	interp2->handmade = NULL;
+	rz_pvector_free(ops);
+	interp_free(interp2);
+	mu_end;
+}
+
+#undef TEST_ABSINT_BASE_ADDR
+#undef TEST_ABSINT_STACK_BASE
+#undef TEST_ABSINT_STACK_FRAME_SZ
+#undef TEST_ABSINT_STACK_SLOT_OFF
+#undef TEST_ABSINT_WRITABLE_BASE
+#undef TEST_ABSINT_WRITABLE_SLOT_A
+#undef TEST_ABSINT_WRITABLE_SLOT_B
+#undef TEST_ABSINT_WRITABLE_SLOT_C
+#undef TEST_ABSINT_RO_BASE
+#undef TEST_ABSINT_RO_SIZE
+#undef TEST_ABSINT_RO_MAGIC
+#undef TEST_ABSINT_VAL_A
+#undef TEST_ABSINT_VAL_B
+#undef TEST_ABSINT_VAL_C
+#undef TEST_ABSINT_VAL_D
+#undef TEST_ABSINT_VAL_BYTE
+#undef TEST_ABSINT_BITS_8
+#undef TEST_ABSINT_BITS_32
+#undef TEST_ABSINT_BITS_64
+#undef TEST_ABSINT_BYTES_8
+#undef TEST_ABSINT_INSN_SZ
+#undef TEST_ABSINT_CAP_EXTRA
+#undef TEST_ABSINT_STRIDE_8
+
 #include <rz_il/rz_il_opbuilder_end.h>
 
 bool all_tests() {
@@ -1293,6 +1919,12 @@ bool all_tests() {
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_top);
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_const);
 	mu_run_test(test_absint_let_ite_top_cond_same_name_in_arms);
+	mu_run_test(test_absint_mem_stack_spill_reload_indirect_jmp);
+	mu_run_test(test_absint_mem_branch_join);
+	mu_run_test(test_absint_mem_unknown_store_preserves_ro);
+	mu_run_test(test_absint_mem_overlap_cap_repeat_and_state_eq);
+	mu_run_test(test_absint_slice_multi_block_loop_and_stack);
+	mu_run_test(test_absint_slice_call_barrier_and_unknown_mem);
 	mu_run_test(test_absint_driver, 1);
 	mu_run_test(test_absint_driver, 8);
 	return tests_passed != tests_run;
