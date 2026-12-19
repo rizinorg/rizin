@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_core.h>
+#include <rz_analysis.h>
 #include "minunit.h"
 
 bool test_stats_bounds(void) {
@@ -51,8 +52,143 @@ bool test_stats_bounds(void) {
 	mu_end;
 }
 
+static ut64 g_observed_timeout = 0;
+static size_t g_fcn_new_calls = 0;
+static int (*g_orig_on_fcn_new)(RzAnalysis *, void *, RzAnalysisFunction *) = NULL;
+
+static int resolve_jumps_on_fcn_new(RzAnalysis *analysis, void *user, RzAnalysisFunction *fcn) {
+	RzCore *core = user;
+	if (core && core->intr) {
+		g_observed_timeout = core->intr->timeout;
+		g_fcn_new_calls++;
+	}
+	return g_orig_on_fcn_new ? g_orig_on_fcn_new(analysis, user, fcn) : 0;
+}
+
+bool test_resolve_jumps_interrupt_and_dedup(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	// Map 64 bytes of x86-64 `ret` (0xc3) instructions.
+	RzCoreFile *fh = rz_core_file_open(core, "malloc://64", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(fh, "malloc file");
+	rz_io_map_new(core->io, fh->fd, RZ_PERM_RWX, 0, 0x1000, 64);
+	ut8 code[64];
+	memset(code, 0xc3, sizeof(code));
+	rz_io_write_at(core->io, 0x1000, code, sizeof(code));
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	// Pre-create a function at 0x1030 and clear its flag to prove interrupted aaj exits
+	// before calling rz_core_analysis_function_add() (which re-flags all functions).
+	RzAnalysisFunction *existing = rz_analysis_create_function(
+		core->analysis, "fcn_existing", 0x1030, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(existing, "existing fcn");
+	rz_flag_unset_all_off(core->flags, 0x1030);
+	mu_assert_null(rz_flag_get_at(core->flags, 0x1030, false), "existing flag cleared");
+
+	// Duplicate CALL xrefs from 0x1000 plus a DATA xref and a second CALL at 0x1010.
+	rz_analysis_xrefs_set(core->analysis, 0x1000, 0x1020, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x1000, 0x1024, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x1008, 0x1028, RZ_ANALYSIS_XREF_TYPE_DATA);
+	rz_analysis_xrefs_set(core->analysis, 0x1010, 0x102c, RZ_ANALYSIS_XREF_TYPE_CALL);
+
+	// When already interrupted, resolve_jumps exits before invoking rz_core_analysis_function_add().
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_interrupt_set_breaked(core->intr, true);
+	rz_core_analysis_resolve_jumps(core);
+	rz_interrupt_break_pop(core->intr);
+	mu_assert_eq(rz_list_length(rz_analysis_function_list(core->analysis)), 1, "interrupted aaj creates no new functions");
+	mu_assert_null(rz_flag_get_at(core->flags, 0x1030, false), "interrupted aaj skipped function_add re-flagging");
+
+	// Observe core->intr->timeout while resolve_jumps is actively creating functions.
+	g_observed_timeout = 0;
+	g_fcn_new_calls = 0;
+	RzAnalysisCallbacks *cb = rz_analysis_get_callbacks(core->analysis);
+	g_orig_on_fcn_new = cb->on_fcn_new;
+	cb->on_fcn_new = resolve_jumps_on_fcn_new;
+
+	rz_config_set_integer(core->config, "analysis.timeout", 5);
+	rz_core_analysis_resolve_jumps(core);
+	cb->on_fcn_new = g_orig_on_fcn_new;
+	mu_assert_true(g_fcn_new_calls >= 2, "on_fcn_new observed during resolve_jumps");
+	mu_assert_neq(g_observed_timeout, 0, "timeout deadline was set during resolve_jumps");
+	mu_assert_eq(core->intr->timeout, 0, "locally set timeout is cleared on exit");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x1000), "fcn at 0x1000");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x1010), "fcn at 0x1010");
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x1008), "DATA xref ignored");
+
+	// An outer caller's timeout must neither be clobbered nor cleared on exit.
+	rz_interrupt_break_timeout(core->intr, (int)rz_time_sec_to_msec(60));
+	ut64 outer_timeout = core->intr->timeout;
+	mu_assert_neq(outer_timeout, 0, "outer timeout set");
+	rz_core_analysis_resolve_jumps(core);
+	mu_assert_eq(core->intr->timeout, outer_timeout, "outer timeout preserved");
+	rz_interrupt_break_timeout(core->intr, 0);
+
+	// Second pass hits the existing-function fast path cleanly.
+	size_t fcns_after_first = rz_list_length(rz_analysis_function_list(core->analysis));
+	rz_core_analysis_resolve_jumps(core);
+	mu_assert_eq(rz_list_length(rz_analysis_function_list(core->analysis)), fcns_after_first, "idempotent aaj");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_resolve_jumps_timeout_zero_and_expiry(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	// Map 64 bytes of x86-64 `ret` (0xc3) instructions.
+	RzCoreFile *fh = rz_core_file_open(core, "malloc://64", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(fh, "malloc file");
+	rz_io_map_new(core->io, fh->fd, RZ_PERM_RWX, 0, 0x1000, 64);
+	ut8 code[64];
+	memset(code, 0xc3, sizeof(code));
+	rz_io_write_at(core->io, 0x1000, code, sizeof(code));
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	g_observed_timeout = UT64_MAX;
+	g_fcn_new_calls = 0;
+	RzAnalysisCallbacks *cb = rz_analysis_get_callbacks(core->analysis);
+	g_orig_on_fcn_new = cb->on_fcn_new;
+	cb->on_fcn_new = resolve_jumps_on_fcn_new;
+
+	// With analysis.timeout=0, resolve_jumps resolves CALL xrefs without setting a deadline.
+	rz_analysis_xrefs_set(core->analysis, 0x1000, 0x1020, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_config_set_integer(core->config, "analysis.timeout", 0);
+	rz_core_analysis_resolve_jumps(core);
+	mu_assert_eq(g_observed_timeout, 0, "timeout=0 leaves deadline unset during resolve_jumps");
+	mu_assert_eq(core->intr->timeout, 0, "timeout=0 leaves deadline unset on exit");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x1000), "fcn at 0x1000 resolved with timeout=0");
+
+	// Oversized analysis.timeout clamps cleanly to ST32_MAX while active and is cleared on exit.
+	g_observed_timeout = 0;
+	rz_analysis_xrefs_set(core->analysis, 0x1008, 0x1022, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_config_set_integer(core->config, "analysis.timeout", UT64_MAX);
+	rz_core_analysis_resolve_jumps(core);
+	cb->on_fcn_new = g_orig_on_fcn_new;
+	mu_assert_neq(g_observed_timeout, 0, "clamped UT64_MAX timeout is active during resolve_jumps");
+	mu_assert_eq(core->intr->timeout, 0, "clamped timeout is cleared on exit");
+
+	// An expired short timeout interrupts resolve_jumps before analyzing new CALL xrefs.
+	rz_analysis_xrefs_set(core->analysis, 0x1010, 0x1024, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_config_set_integer(core->config, "analysis.timeout", 0);
+	rz_interrupt_break_timeout(core->intr, 10);
+	rz_sys_usleep(50000);
+	rz_core_analysis_resolve_jumps(core);
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x1010), "expired timeout stops aaj before 0x1010");
+	mu_assert_eq(core->intr->timeout, 0, "expired timeout deadline cleared");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_stats_bounds);
+	mu_run_test(test_resolve_jumps_interrupt_and_dedup);
+	mu_run_test(test_resolve_jumps_timeout_zero_and_expiry);
 	return tests_passed != tests_run;
 }
 
