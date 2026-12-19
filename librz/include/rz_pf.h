@@ -338,8 +338,8 @@ typedef struct rz_pf_value_t {
 	/* GUID metadata */
 	RzPfGuidLayout guid_layout;
 
-	/* Inline bitfield flag list (borrowed from the parsed field) */
-	const RzPfBitflag *bitflags;
+	/* Inline bitfield flag list (owned deep copy from the parsed field) */
+	RzPfBitflag *bitflags;
 	int bitflag_count;
 
 	/* TLV metadata */
