@@ -49,6 +49,7 @@ rz_core_sources = [
   'creg.c',
   'csearch.c',
   'csign.c',
+  'cstruct_infer.c',
   'csyscall.c',
   'ctypes.c',
   'cvfile.c',

@@ -4321,6 +4321,16 @@ RZ_IPI RzCmdStatus rz_analysis_function_type_matching_handler(RzCore *core, int 
 	return RZ_CMD_STATUS_OK;
 }
 
+RZ_IPI RzCmdStatus rz_analysis_function_struct_infer_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzAnalysisFunction *fcn = analysis_get_function_in(core->analysis, core->offset);
+	if (!fcn) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	const char *reg_name = argv[1];
+	const char *struct_name = argc > 2 ? argv[2] : NULL;
+	return bool2status(rz_core_analysis_infer_struct_print(core, fcn, reg_name, struct_name, true, state));
+}
+
 RZ_IPI RzCmdStatus rz_analysis_functions_map_handler(RzCore *core, int argc, const char **argv) {
 	int show_color = rz_config_get_i(core->config, "scr.color");
 	int cols = rz_config_get_i(core->config, "hex.cols") * 4;
