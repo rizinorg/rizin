@@ -24,12 +24,10 @@ int PE_(read_image_import_directory)(RzBuffer *b, ut64 addr, PE_(image_import_di
 }
 
 int PE_(read_image_delay_import_directory)(RzBuffer *b, ut64 addr, PE_(image_delay_import_directory) * directory) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut8 buf[sizeof(PE_(image_delay_import_directory))];
+	if (rz_buf_read_at(b, addr, buf, sizeof(buf)) != (st64)sizeof(buf)) {
 		return -1;
 	}
-	ut8 buf[sizeof(PE_(image_delay_import_directory))];
-	rz_buf_read(b, buf, sizeof(buf));
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), Attributes, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), Name, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), ModulePlugin, 32);
@@ -38,7 +36,6 @@ int PE_(read_image_delay_import_directory)(RzBuffer *b, ut64 addr, PE_(image_del
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), BoundDelayImportTable, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), UnloadDelayImportTable, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), TimeStamp, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
 	return sizeof(PE_(image_delay_import_directory));
 }
 
