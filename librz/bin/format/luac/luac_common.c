@@ -6,11 +6,6 @@
 
 #include "luac_common.h"
 
-LuaDbgUpvalueEntry *lua_new_dbg_upvalue_entry() {
-	LuaDbgUpvalueEntry *entry = RZ_NEW0(LuaDbgUpvalueEntry);
-	return entry;
-}
-
 LuaLocalVarEntry *lua_new_local_var_entry() {
 	LuaLocalVarEntry *entry = RZ_NEW0(LuaLocalVarEntry);
 	return entry;
