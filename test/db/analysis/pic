@@ -658,3 +658,15 @@ EXPECT=<<EOF
 `--------------------------------------------------------'
 EOF
 RUN
+
+NAME=pic highend lfsr invalid fsr index 3 does not OOB read
+FILE=hex://30ee00f0
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=highend
+pi 1
+EOF
+EXPECT=<<EOF
+invalid
+EOF
+RUN
