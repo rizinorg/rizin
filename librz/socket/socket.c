@@ -780,7 +780,7 @@ RZ_API char *rz_socket_to_string(RzSocket *s) {
 	}
 	return str;
 #else
-	return NULL;
+				return NULL;
 #endif
 }
 
