@@ -350,12 +350,99 @@ bool test_shake_edge_cases() {
 	mu_end;
 }
 
+static bool test_seeded_hashes(void) {
+	const ut8 *input = (const ut8 *)"LoadLibraryA";
+	size_t input_len = strlen("LoadLibraryA");
+
+	/* Direct convenience helpers */
+	mu_assert_eq(rz_hash_murmur3_x86_32(input, input_len, 0), 0x808f342fU, "murmur3 seed 0 mismatch");
+	mu_assert_eq(rz_hash_murmur3_x86_32(input, input_len, 0x12345678U), 0x6f87a69aU, "murmur3 custom seed mismatch");
+	ut32 xxh32_0 = rz_hash_xxhash_seeded(input, input_len, 0);
+	ut32 xxh32_s = rz_hash_xxhash_seeded(input, input_len, 0x12345678U);
+	mu_assert_eq(xxh32_0, rz_hash_xxhash(input, input_len), "xxhash32 seed 0 must match rz_hash_xxhash");
+	mu_assert_neq(xxh32_s, xxh32_0, "xxhash32 custom seed must differ from seed 0");
+
+	ut64 xxh64_0 = rz_hash_xxhash64_seeded(input, input_len, 0);
+	ut64 xxh64_s = rz_hash_xxhash64_seeded(input, input_len, 0x123456789abcdef0ULL);
+	mu_assert_eq(xxh64_0, rz_hash_xxhash64(input, input_len), "xxhash64 seed 0 must match rz_hash_xxhash64");
+	mu_assert_neq(xxh64_s, xxh64_0, "xxhash64 custom seed must differ from seed 0");
+
+	RzHash *rh = rz_hash_new();
+	mu_assert_notnull(rh, "rz_hash_new failed");
+
+	/* RzHashCfg "<algo>:<seed>" across murmur3-x86-32, murmur3-x86-128, murmur3-x64-128, xxhash32, xxhash64 */
+	RzHashCfg *md = rz_hash_cfg_new(rh);
+	mu_assert_notnull(md, "rz_hash_cfg_new failed");
+	mu_assert_true(rz_hash_cfg_configure(md, "murmur3-x86-32:0x12345678"), "configure murmur3-x86-32 seeded");
+	mu_assert_true(rz_hash_cfg_configure(md, "murmur3-x86-32:0"), "configure murmur3-x86-32 seed 0 alongside");
+	mu_assert_true(rz_hash_cfg_configure(md, "murmur3-x86-128:0x12345678"), "configure murmur3-x86-128 seeded");
+	mu_assert_true(rz_hash_cfg_configure(md, "murmur3-x64-128:0x12345678"), "configure murmur3-x64-128 seeded");
+	mu_assert_true(rz_hash_cfg_configure(md, "xxhash32:0x12345678"), "configure xxhash32 seeded");
+	mu_assert_true(rz_hash_cfg_configure(md, "xxhash64:0x123456789abcdef0"), "configure xxhash64 seeded");
+	mu_assert_true(rz_hash_cfg_init(md), "rz_hash_cfg_init failed");
+	mu_assert_true(rz_hash_cfg_update(md, input, input_len), "rz_hash_cfg_update failed");
+	mu_assert_true(rz_hash_cfg_final(md), "rz_hash_cfg_final failed");
+
+	char *m3_seed = rz_hash_cfg_get_result_string(md, "murmur3-x86-32:0x12345678", NULL, false);
+	mu_assert_streq_free(m3_seed, "6f87a69a", "murmur3-x86-32 seeded cfg mismatch");
+	char *m3_zero = rz_hash_cfg_get_result_string(md, "murmur3-x86-32:0", NULL, false);
+	mu_assert_streq_free(m3_zero, "808f342f", "murmur3-x86-32 seed 0 cfg mismatch");
+
+	RzHashSize x32_sz = 0;
+	const ut8 *x32_raw = rz_hash_cfg_get_result(md, "xxhash32:0x12345678", &x32_sz);
+	mu_assert_notnull(x32_raw, "xxhash32 seeded result null");
+	mu_assert_eq(x32_sz, 4, "xxhash32 digest size");
+	mu_assert_eq(rz_read_le32(x32_raw), xxh32_s, "xxhash32 seeded cfg must match helper");
+
+	RzHashSize x64_sz = 0;
+	const ut8 *x64_raw = rz_hash_cfg_get_result(md, "xxhash64:0x123456789abcdef0", &x64_sz);
+	mu_assert_notnull(x64_raw, "xxhash64 seeded result null");
+	mu_assert_eq(x64_sz, 8, "xxhash64 digest size");
+	mu_assert_eq(rz_read_be64(x64_raw), xxh64_s, "xxhash64 seeded cfg must match helper");
+
+	char *m3_x86_128 = rz_hash_cfg_get_result_string(md, "murmur3-x86-128:0x12345678", NULL, false);
+	char *m3_x86_128_0 = rz_hash_cfg_calculate_small_block_string(rh, "murmur3-x86-128", input, input_len, NULL, false);
+	mu_assert_notnull(m3_x86_128, "murmur3-x86-128 seeded null");
+	mu_assert_true(strcmp(m3_x86_128, m3_x86_128_0) != 0, "murmur3-x86-128 seeded must differ from seed 0");
+	free(m3_x86_128);
+	free(m3_x86_128_0);
+
+	char *m3_x64_128 = rz_hash_cfg_get_result_string(md, "murmur3-x64-128:0x12345678", NULL, false);
+	char *m3_x64_128_0 = rz_hash_cfg_calculate_small_block_string(rh, "murmur3-x64-128", input, input_len, NULL, false);
+	mu_assert_notnull(m3_x64_128, "murmur3-x64-128 seeded null");
+	mu_assert_true(strcmp(m3_x64_128, m3_x64_128_0) != 0, "murmur3-x64-128 seeded must differ from seed 0");
+	free(m3_x64_128);
+	free(m3_x64_128_0);
+
+	/* Iterate preserves custom seed */
+	mu_assert_true(rz_hash_cfg_iterate(md, 1), "rz_hash_cfg_iterate failed");
+	rz_hash_cfg_free(md);
+
+	/* Small-block string API with "<algo>:<seed>" */
+	char *sb = rz_hash_cfg_calculate_small_block_string(rh, "murmur3-x86-32:0x12345678", input, input_len, NULL, false);
+	mu_assert_streq_free(sb, "6f87a69a", "small_block seeded murmur3 mismatch");
+
+	/* Error paths: invalid seed, negative seed, overflow, >UT32_MAX on 32-bit plugin, unseeded plugin */
+	mu_assert_null(rz_hash_cfg_new_with_algo(rh, "murmur3-x86-32:notanumber", NULL, 0), "invalid seed must fail");
+	mu_assert_null(rz_hash_cfg_new_with_algo(rh, "murmur3-x86-32:", NULL, 0), "empty seed must fail");
+	mu_assert_null(rz_hash_cfg_new_with_algo(rh, "murmur3-x86-32:-1", NULL, 0), "negative seed must fail");
+	mu_assert_null(rz_hash_cfg_new_with_algo(rh, "murmur3-x86-32:0x100000000", NULL, 0), ">32-bit seed on murmur3 must fail");
+	mu_assert_null(rz_hash_cfg_new_with_algo(rh, "xxhash32:0x100000000", NULL, 0), ">32-bit seed on xxhash32 must fail");
+	mu_assert_null(rz_hash_cfg_new_with_algo(rh, "sha256:0x1234", NULL, 0), "seed on sha256 must fail");
+	mu_assert_null(rz_hash_cfg_calculate_small_block_string(rh, "sha256:0x1234", input, input_len, NULL, false),
+		"small_block seeded sha256 must fail");
+
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
+	mu_run_test(test_seeded_hashes);
 	return tests_passed != tests_run;
 }
 

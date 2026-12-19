@@ -1653,3 +1653,30 @@ ERROR: rz-hash: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=rz-hash seeded murmur3-x86-32
+TOOL=rz-hash
+ARGS=-a murmur3-x86-32:0x12345678 -s LoadLibraryA
+EXPECT=<<EOF
+string: 0x00000000-0x0000000c murmur3-x86-32:0x12345678: 6f87a69a
+EOF
+RUN
+
+NAME=rz-hash seeded multiple seeds in one call
+TOOL=rz-hash
+ARGS=-a murmur3-x86-32:0,murmur3-x86-32:0x12345678 -s LoadLibraryA
+EXPECT=<<EOF
+string: 0x00000000-0x0000000c murmur3-x86-32:0: 808f342f
+string: 0x00000000-0x0000000c murmur3-x86-32:0x12345678: 6f87a69a
+EOF
+RUN
+
+NAME=rz-hash seeded unsupported algorithm error
+TOOL=rz-hash
+ARGS=-a sha256:0x1234 -s LoadLibraryA
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: msg digest: 'sha256' does not support numeric seeds.
+EOF
+RUN
