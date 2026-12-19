@@ -262,7 +262,7 @@ static inline void len_fixup(RzCore *core, ut64 *addr, int *len) {
 	bool is_positive = *len > 0;
 	if (RZ_ABS(*len) > core->blocksize_max) {
 		RZ_LOG_ERROR("this <len> is too big (0x%" PFMT32x
-			     " < 0x%" PFMT32x ").",
+			     " > 0x%" PFMT32x ").\n",
 			*len, core->blocksize_max);
 		*len = (int)core->blocksize_max;
 	}
