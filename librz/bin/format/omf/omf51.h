@@ -57,10 +57,10 @@
 
 typedef struct {
 	ut16 index;
-	ut8 path_n; ///< n max 255, so name array len is 255
-	char path[MAX_NAME_LEN];
-	ut8 name_n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN];
+	ut8 path_n; ///< n max 255, so name array len is 255 + NUL
+	char path[MAX_NAME_LEN + 1];
+	ut8 name_n; ///< n max 255, so name array len is 255 + NUL
+	char name[MAX_NAME_LEN + 1];
 } OMF_groupdef;
 
 typedef struct {
@@ -72,8 +72,8 @@ typedef struct {
 	ut16 unk4;
 	ut16 unk5;
 	ut16 unk6;
-	ut8 n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN];
+	ut8 n; ///< n max 255, so name array len is 255 + NUL
+	char name[MAX_NAME_LEN + 1];
 } OMF_regs;
 
 typedef struct {
