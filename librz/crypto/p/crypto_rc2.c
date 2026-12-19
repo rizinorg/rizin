@@ -182,7 +182,7 @@ static void rc2_crypt(struct rc2_state *state, const ut8 *inbuf, ut8 *outbuf, in
 		idx += 1;
 		if (idx % BLOCK_SIZE == 0) {
 			rc2_crypt8(state, (const ut8 *)data_block, (ut8 *)crypted_block);
-			strncpy(ptr, crypted_block, BLOCK_SIZE);
+			memcpy(ptr, crypted_block, BLOCK_SIZE);
 			ptr += BLOCK_SIZE;
 			idx = 0;
 		}
@@ -193,7 +193,7 @@ static void rc2_crypt(struct rc2_state *state, const ut8 *inbuf, ut8 *outbuf, in
 			data_block[idx++] = 0;
 		}
 		rc2_crypt8(state, (const ut8 *)data_block, (ut8 *)crypted_block);
-		strncpy(ptr, crypted_block, 8);
+		memcpy(ptr, crypted_block, BLOCK_SIZE);
 	}
 }
 
@@ -220,9 +220,22 @@ static bool rc2_use(const char *algo) {
 
 static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, false);
+	if (!buf || len < 1) {
+		return false;
+	}
 	struct rc2_state *state = (struct rc2_state *)cry->user;
 
-	ut8 *obuf = calloc(1, len);
+	int olen = len;
+	if (cry->dir == RZ_CRYPTO_DIR_ENCRYPT) {
+		int rem = len % BLOCK_SIZE;
+		if (rem) {
+			if (len > INT_MAX - (BLOCK_SIZE - rem)) {
+				return false;
+			}
+			olen = len + (BLOCK_SIZE - rem);
+		}
+	}
+	ut8 *obuf = calloc(1, olen);
 	if (!obuf) {
 		return false;
 	}
@@ -231,7 +244,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	} else {
 		rc2_dcrypt(state, buf, obuf, len);
 	}
-	rz_crypto_append(cry, obuf, len);
+	rz_crypto_append(cry, obuf, olen);
 	free(obuf);
 	return true;
 }

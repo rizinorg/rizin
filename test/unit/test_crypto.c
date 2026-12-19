@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_crypto.h>
+#include <rz_util/rz_punycode.h>
 #include "minunit.h"
 
 bool test_use(void) {
@@ -61,11 +62,120 @@ bool test_base16_decrypt_odd(void) {
 	mu_end;
 }
 
+bool test_base91_rc2_aes_cbc_punycode_bounds(void) {
+	// 1. base91 encode with > 32768 input must not overflow fixed INSIZE buffer.
+	const int big_len = 32768;
+	ut8 *big_in = calloc(1, big_len);
+	mu_assert_notnull(big_in, "alloc base91 input");
+	RzCrypto *cry = rz_crypto_new();
+	mu_assert_true(rz_crypto_use(cry, "base91"), "use base91");
+	mu_assert_true(rz_crypto_set_key(cry, NULL, 0, 0, RZ_CRYPTO_DIR_ENCRYPT), "set base91 key");
+	mu_assert_true(rz_crypto_final(cry, big_in, big_len), "base91 encode 32 KiB");
+	int b91_len = 0;
+	const ut8 *b91_out = rz_crypto_get_output(cry, &b91_len);
+	mu_assert_notnull(b91_out, "base91 output");
+	mu_assert_true(b91_len > big_len, "base91 output larger than 32 KiB");
+	free(big_in);
+
+	// 2. rc2 encrypt on non-multiple-of-8 input pads output and preserves embedded NUL ciphertext bytes.
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "rc2"), "use rc2");
+	mu_assert_true(rz_crypto_set_key(cry, (const ut8 *)"12345678", 8, 0, RZ_CRYPTO_DIR_ENCRYPT), "set rc2 key");
+	mu_assert_true(rz_crypto_final(cry, (const ut8 *)"A", 1), "rc2 encrypt 1 byte");
+	int rc2_len = 0;
+	const ut8 *rc2_out = rz_crypto_get_output(cry, &rc2_len);
+	mu_assert_notnull(rc2_out, "rc2 output");
+	mu_assert_eq(rc2_len, 8, "rc2 output padded to 8-byte block");
+
+	// Multi-block RC2 round-trip exercising ciphertext containing embedded 0x00 bytes (memcpy vs strncpy).
+	ut8 rc2_plain[512];
+	for (size_t i = 0; i < sizeof(rc2_plain); i++) {
+		rc2_plain[i] = (ut8)(i ^ 0x5a);
+	}
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "rc2"), "use rc2 round-trip enc");
+	mu_assert_true(rz_crypto_set_key(cry, (const ut8 *)"12345678", 8, 0, RZ_CRYPTO_DIR_ENCRYPT), "set rc2 enc key");
+	mu_assert_true(rz_crypto_final(cry, rc2_plain, sizeof(rc2_plain)), "rc2 encrypt 512 bytes");
+	int rc2_ct_len = 0;
+	const ut8 *rc2_ct = rz_crypto_get_output(cry, &rc2_ct_len);
+	mu_assert_notnull(rc2_ct, "rc2 ct");
+	mu_assert_eq(rc2_ct_len, (int)sizeof(rc2_plain), "rc2 ct len");
+	mu_assert_notnull(memchr(rc2_ct, 0, (size_t)rc2_ct_len), "rc2 ciphertext contains embedded NUL byte");
+	ut8 rc2_ct_copy[512];
+	memcpy(rc2_ct_copy, rc2_ct, sizeof(rc2_ct_copy));
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "rc2"), "use rc2 round-trip dec");
+	mu_assert_true(rz_crypto_set_key(cry, (const ut8 *)"12345678", 8, 0, RZ_CRYPTO_DIR_DECRYPT), "set rc2 dec key");
+	mu_assert_true(rz_crypto_final(cry, rc2_ct_copy, sizeof(rc2_ct_copy)), "rc2 decrypt 512 bytes");
+	int rc2_pt_len = 0;
+	const ut8 *rc2_pt = rz_crypto_get_output(cry, &rc2_pt_len);
+	mu_assert_notnull(rc2_pt, "rc2 pt");
+	mu_assert_eq(rc2_pt_len, (int)sizeof(rc2_plain), "rc2 pt len");
+	mu_assert_memeq(rc2_pt, rc2_plain, sizeof(rc2_plain), "rc2 round-trip matches plaintext across NUL bytes");
+
+	// 3. aes-cbc decrypt on short (< 16 bytes) input must read IV from padded ibuf, not OOB buf.
+	static const ut8 key16[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "aes-cbc"), "use aes-cbc");
+	mu_assert_true(rz_crypto_set_key(cry, key16, sizeof(key16), 0, RZ_CRYPTO_DIR_DECRYPT), "set aes-cbc key");
+	mu_assert_true(rz_crypto_set_iv(cry, key16, sizeof(key16)), "set aes-cbc iv");
+	mu_assert_true(rz_crypto_final(cry, (const ut8 *)"A", 1), "aes-cbc decrypt 1 byte");
+	rz_crypto_free(cry);
+
+	// 4. punycode decode on truncated varint ("za" with len=1 and 1-byte heap buf) and encode on 6 high codepoints.
+	int dstlen = 0;
+	mu_assert_null(rz_punycode_decode("za", 1, &dstlen), "truncated punycode prefix rejected");
+	char *one_byte = malloc(1);
+	mu_assert_notnull(one_byte, "alloc 1-byte punycode buf");
+	one_byte[0] = 'z';
+	mu_assert_null(rz_punycode_decode(one_byte, 1, &dstlen), "1-byte heap truncated punycode rejected");
+	free(one_byte);
+	static const ut8 high_utf8[] = {
+		0xf4,
+		0x8f,
+		0xbf,
+		0xbf,
+		0xf3,
+		0xbf,
+		0xbf,
+		0xbf,
+		0xf2,
+		0xbf,
+		0xbf,
+		0xbf,
+		0xf1,
+		0xbf,
+		0xbf,
+		0xbf,
+		0xf1,
+		0x80,
+		0x80,
+		0x80,
+		0xf0,
+		0x90,
+		0x80,
+		0x80,
+	};
+	char *enc = rz_punycode_encode(high_utf8, sizeof(high_utf8), &dstlen);
+	mu_assert_notnull(enc, "punycode encode high codepoints");
+	mu_assert_true(dstlen > 22, "punycode encode exceeds legacy 2*len+10 sizing");
+	mu_assert_eq(enc[dstlen], '\0', "punycode encode NUL-terminated");
+	int dec_len = 0;
+	char *dec = rz_punycode_decode(enc, dstlen, &dec_len);
+	mu_assert_notnull(dec, "punycode round-trip decode");
+	mu_assert_eq(dec_len, (int)sizeof(high_utf8), "punycode round-trip length");
+	mu_assert_memeq((const ut8 *)dec, high_utf8, sizeof(high_utf8), "punycode round-trip matches");
+	free(dec);
+	free(enc);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_use);
 	mu_run_test(test_multi_use);
 	mu_run_test(test_base16_decrypt_unterminated);
 	mu_run_test(test_base16_decrypt_odd);
+	mu_run_test(test_base91_rc2_aes_cbc_punycode_bounds);
 	return tests_passed != tests_run;
 }
 
