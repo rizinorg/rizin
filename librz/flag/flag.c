@@ -656,6 +656,7 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 	RzListIter *iter;
 	const RzFlagsAtOffset *flags_at = rz_flag_get_nearest_list(f, off, -1);
 	if (!flags_at) {
+		rz_list_free(spaces);
 		return NULL;
 	}
 	if (flags_at->off == off) {
@@ -673,6 +674,7 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 			}
 		}
 		if (nice) {
+			rz_list_free(spaces);
 			return evalFlag(f, nice);
 		}
 	}
@@ -686,9 +688,6 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 		rz_list_foreach (flags_at->flags, iter, item) {
 			if (!flag_space_is_in_list(spaces, item)) {
 				continue;
-			}
-			if (item->offset == off) {
-				return evalFlag(f, item);
 			}
 			nice = item;
 			break;
