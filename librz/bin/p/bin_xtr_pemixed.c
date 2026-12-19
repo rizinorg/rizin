@@ -91,16 +91,19 @@ static RzBinXtrData *oneshot(RzBin *bin, const ut8 *buf, ut64 size, int sub_bin_
 
 	struct rz_bin_pemixed_obj_t *fb = bin->cur->xtr_obj;
 	// this function is prolly not nessescary
-	struct PE_(rz_bin_pe_obj_t) *pe = rz_bin_pemixed_extract(fb, sub_bin_type);
-	if (!pe) {
+	if (!fb) {
+		return NULL;
+	}
+	RzBuffer *part = rz_bin_pemixed_extract(fb, sub_bin_type);
+	if (!part) {
 		return NULL;
 	}
 	RzBinXtrMetadata *metadata = RZ_NEW0(RzBinXtrMetadata);
 	if (!metadata) {
 		return NULL;
 	}
-	fill_metadata_info_from_hdr(metadata, pe);
-	return rz_bin_xtrdata_new(pe->b, 0, pe->size, 3, metadata);
+	fill_metadata_info_from_hdr(metadata, fb->pe);
+	return rz_bin_xtrdata_new(part, 0, rz_buf_size(part), 3, metadata);
 }
 
 RzBinXtrPlugin rz_bin_xtr_plugin_pemixed = {
