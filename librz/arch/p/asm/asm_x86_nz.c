@@ -42,7 +42,7 @@ static ut64 getnum(const RzAsm *a, const char *s);
 #define OT_REGTYPE ((OT_GPREG | OT_SEGMENTREG | OT_FPUREG | OT_MMXREG | OT_XMMREG | OT_CONTROLREG | OT_DEBUGREG) & ~OT_REGALL)
 
 // Register mask
-#define OT_REG(num) ((1 << (REGMASK_SHIFT + (num))) | OT_REGTYPE)
+#define OT_REG(num) ((1U << (REGMASK_SHIFT + (num))) | OT_REGTYPE)
 
 #define OT_UNKNOWN (0 << OPSIZE_SHIFT)
 #define OT_BYTE    (1 << OPSIZE_SHIFT)
@@ -4843,19 +4843,20 @@ static Register parseReg(const RzAsm *a, const char *str, size_t *pos, ut32 *typ
 			RZ_LOG_ERROR("assembler: x86.nz: expected register number but found '%s'\n", str + *pos);
 			return X86R_UNDEFINED;
 		}
-		reg = getnum(a, str + *pos);
+		ut64 reg_num = getnum(a, str + *pos);
 		// st and mm go up to 7, xmm up to 15
-		if ((reg > 15) || ((*type & (OT_FPUREG | OT_MMXREG) & ~OT_REGALL) && reg > 7)) {
+		if ((reg_num > 15) || ((*type & (OT_FPUREG | OT_MMXREG) & ~OT_REGALL) && reg_num > 7)) {
 			RZ_LOG_ERROR("assembler: x86.nz: register index is too large\n");
 			return X86R_UNDEFINED;
 		}
+		reg = (Register)reg_num;
 		*pos = nextpos;
 
 		// pass by ')'
 		if (getToken(str, pos, &nextpos) == TT_SPECIAL && str[*pos] == ')') {
 			*pos = nextpos;
 		}
-		*type |= (OT_REG(reg) & ~OT_REGTYPE);
+		*type |= (OT_REG(reg & 7) & ~OT_REGTYPE);
 		return reg;
 	}
 	return X86R_UNDEFINED;

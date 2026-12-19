@@ -3417,7 +3417,7 @@ static void patch_reloc_avr(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 	case R_AVR_LDS_STS_16:
 		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
 		offset = (val - 0x40) & 0x7F;
-		offset = (val & 0x0f) | ((val & 0x30) << 5) | ((val & 0x40) << 2);
+		offset = (offset & 0x0f) | ((offset & 0x30) << 5) | ((offset & 0x40) << 2);
 		opcode = rz_read_ble16(buf, big_endian) | offset;
 		rz_write_ble16(buf, opcode, big_endian);
 		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);

@@ -1268,9 +1268,14 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 		char **wc_array = rz_str_argv(wcdata, &argc);
 		for (i = 0; i < argc; i++) {
 			bgcolor = strchr(wc_array[i], '\x1b');
+			if (!bgcolor) {
+				continue;
+			}
 			word = rz_str_newlen(wc_array[i], bgcolor - wc_array[i]);
 			ds_highlight_word(ds, word, bgcolor);
+			free(word);
 		}
+		rz_str_argv_free(wc_array);
 	}
 }
 

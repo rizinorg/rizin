@@ -30,8 +30,8 @@ static st64 calculate_src_length(const char *src, st64 len) {
 	}
 
 	size_t real_len = strlen(src);
-	if (real_len > (size_t)SSZT_MAX) {
-		return SSZT_MAX;
+	if (real_len > (size_t)INT_MAX) {
+		return -1;
 	}
 	return (st64)real_len;
 }
@@ -73,6 +73,7 @@ RZ_API RZ_OWN char *rz_base16_encode_dyn(RZ_NONNULL const ut8 *src, size_t n) {
 		return NULL;
 	}
 	if (rz_base16_encode(out, src, n) == 0) {
+		free(out);
 		return NULL;
 	}
 	return out;
@@ -120,7 +121,7 @@ RZ_API RZ_OWN ut8 *rz_base16_decode_dyn(RZ_NONNULL const char *src, st64 len) {
 	rz_return_val_if_fail(src, NULL);
 
 	len = calculate_src_length(src, len);
-	if (len < 0 || len > SSZT_MAX) {
+	if (len < 0 || len > INT_MAX) {
 		return NULL;
 	}
 

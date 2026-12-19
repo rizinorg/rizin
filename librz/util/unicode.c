@@ -148,6 +148,27 @@ RZ_API bool rz_unicode_code_point_is_printable(const RzCodePoint c) {
 		!rz_unicode_code_point_is_private(c);
 }
 
+/**
+ * \brief Returns true if \p c is a fullwidth (2-column) Unicode code point.
+ *
+ * \param c RzCodePoint value to test.
+ * \return true if the code point occupies 2 terminal columns, otherwise false.
+ */
+RZ_API bool rz_unicode_code_point_is_fullwidth(const RzCodePoint c) {
+	return (c >= 0x1100 &&
+		(c <= 0x115f || /* Hangul Jamo init. consonants */
+			c == 0x2329 || c == 0x232a ||
+			(RZ_BETWEEN(0x2e80, c, 0xa4cf) && c != 0x303f) || /* CJK ... Yi */
+			RZ_BETWEEN(0xac00, c, 0xd7a3) || /* Hangul Syllables */
+			RZ_BETWEEN(0xf900, c, 0xfaff) || /* CJK Compatibility Ideographs */
+			RZ_BETWEEN(0xfe10, c, 0xfe19) || /* Vertical forms */
+			RZ_BETWEEN(0xfe30, c, 0xfe6f) || /* CJK Compatibility Forms */
+			RZ_BETWEEN(0xff00, c, 0xff60) || /* Fullwidth Forms */
+			RZ_BETWEEN(0xffe0, c, 0xffe6) ||
+			RZ_BETWEEN(0x20000, c, 0x2fffd) ||
+			RZ_BETWEEN(0x30000, c, 0x3fffd)));
+}
+
 static RzUnicodeCaseMapping bin_search_case_mapping(const RzUnicodeCaseMap map, size_t n, RzCodePoint key) {
 	size_t lo = 0, hi = n;
 	while (lo < hi) {
