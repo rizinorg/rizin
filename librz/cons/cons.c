@@ -6,6 +6,7 @@
 #include <rz_util.h>
 #include <rz_util/rz_print.h>
 #include <rz_windows.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -1416,6 +1417,36 @@ static bool __pty_get_size(RzCons *cons) {
 
 #endif
 
+#define RZ_CONS_DEFAULT_COLUMNS 80
+#define RZ_CONS_DEFAULT_ROWS    23
+
+#if !__WINDOWS__ && !EMSCRIPTEN
+/**
+ * \brief Parse positive terminal width from the \c COLUMNS environment variable.
+ *
+ * Logs a warning and falls back to \c RZ_CONS_DEFAULT_COLUMNS if \c COLUMNS is
+ * set to a non-positive, invalid, or out-of-range value.
+ *
+ * \return Positive column count to use for console width.
+ */
+static ut32 cons_env_columns(void) {
+	char *str = rz_sys_getenv("COLUMNS");
+	if (!str) {
+		return RZ_CONS_DEFAULT_COLUMNS;
+	}
+	char *end = NULL;
+	errno = 0;
+	long cols = strtol(str, &end, 10);
+	if (errno != 0 || end == str || *end != '\0' || cols <= 0 || cols > INT_MAX) {
+		RZ_LOG_WARN("Invalid COLUMNS environment variable '%s', falling back to %u\n", str, RZ_CONS_DEFAULT_COLUMNS);
+		free(str);
+		return RZ_CONS_DEFAULT_COLUMNS;
+	}
+	free(str);
+	return (ut32)cols;
+}
+#endif
+
 // XXX: if this function returns <0 in rows or cols expect MAYHEM
 RZ_API int rz_cons_get_size(RZ_NONNULL RZ_BORROW RzCons *cons, int *rows) {
 #if __WINDOWS__
@@ -1430,13 +1461,13 @@ RZ_API int rz_cons_get_size(RZ_NONNULL RZ_BORROW RzCons *cons, int *rows) {
 		}
 		if (!ret || (cons->columns == -1 && cons->rows == 0)) {
 			// Stdout is probably redirected so we set default values
-			cons->columns = 80;
-			cons->rows = 23;
+			cons->columns = RZ_CONS_DEFAULT_COLUMNS;
+			cons->rows = RZ_CONS_DEFAULT_ROWS;
 		}
 	}
 #elif EMSCRIPTEN
-	cons->columns = 80;
-	cons->rows = 23;
+	cons->columns = RZ_CONS_DEFAULT_COLUMNS;
+	cons->rows = RZ_CONS_DEFAULT_ROWS;
 #elif __UNIX__
 	struct winsize win = { 0 };
 	if (isatty(0) && !ioctl(0, TIOCGWINSZ, &win)) {
@@ -1446,8 +1477,8 @@ RZ_API int rz_cons_get_size(RZ_NONNULL RZ_BORROW RzCons *cons, int *rows) {
 			if (fd != -1) {
 				int ret = ioctl(fd, TIOCGWINSZ, &win);
 				if (ret || !win.ws_col || !win.ws_row) {
-					win.ws_col = 80;
-					win.ws_row = 23;
+					win.ws_col = RZ_CONS_DEFAULT_COLUMNS;
+					win.ws_row = RZ_CONS_DEFAULT_ROWS;
 				}
 				close(fd);
 			}
@@ -1455,19 +1486,12 @@ RZ_API int rz_cons_get_size(RZ_NONNULL RZ_BORROW RzCons *cons, int *rows) {
 		cons->columns = win.ws_col;
 		cons->rows = win.ws_row;
 	} else {
-		cons->columns = 80;
-		cons->rows = 23;
+		cons->columns = (int)cons_env_columns();
+		cons->rows = RZ_CONS_DEFAULT_ROWS;
 	}
 #else
-	char *str = rz_sys_getenv("COLUMNS");
-	if (str) {
-		cons->columns = atoi(str);
-		cons->rows = 23; // XXX. windows must get console size
-		free(str);
-	} else {
-		cons->columns = 80;
-		cons->rows = 23;
-	}
+	cons->columns = (int)cons_env_columns();
+	cons->rows = RZ_CONS_DEFAULT_ROWS; // XXX. windows must get console size
 #endif
 #if SIMULATE_ADB_SHELL
 	cons->rows = 0;
