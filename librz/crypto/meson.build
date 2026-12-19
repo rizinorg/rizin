@@ -17,8 +17,10 @@ crypto_plugins_list = [
   'rol',
   'ror',
   'rot',
+  'salsa20',
   'serpent',
   'xor',
+  'xsalsa20',
   'sm4_ecb'
 ]
 
@@ -49,9 +51,11 @@ rz_crypto_sources = [
   'p/crypto_rol.c',
   'p/crypto_ror.c',
   'p/crypto_rot.c',
+  'p/crypto_salsa20.c',
   'p/crypto_serpent.c',
   'p/crypto_serpent_algo.c',
   'p/crypto_xor.c',
+  'p/crypto_xsalsa20.c',
   'p/crypto_sm4_ecb.c'
 ]
 
