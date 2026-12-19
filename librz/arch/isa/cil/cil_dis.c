@@ -49,10 +49,10 @@ static int read_InlineNone(int *pos, CILOp *op, const ut8 *buf, int len) {
 
 #define read_InlineI      read_generic32
 #define read_InlineSig    read_generic32
-#define read_InlineType   read_generic32
-#define read_InlineField  read_generic32
-#define read_InlineString read_generic32
-#define read_InlineTok    read_generic32
+#define read_InlineType   read_InlineMethod
+#define read_InlineField  read_InlineMethod
+#define read_InlineString read_InlineMethod
+#define read_InlineTok    read_InlineMethod
 
 #define read_InlineI8 read_generic64
 
@@ -67,6 +67,7 @@ static int read_InlineMethod(int *pos, CILOp *op, const ut8 *buf, int len) {
 	ut32 tok = rz_read_at_le32(buf, *pos);
 	rz_strbuf_appendf(&op->strbuf, " 0x%X", tok);
 	op->tok = tok;
+	op->has_tok = true;
 	*pos += sizeof(ut32);
 	return 0;
 }
@@ -103,6 +104,8 @@ static int read_InlineSwitch(int *pos, CILOp *op, const ut8 *buf, int len) {
 	if (count > (ut32)(len - *pos) / sizeof(ut32)) {
 		return -1;
 	}
+	op->switch_count = count;
+	op->switch_off = (ut32)*pos;
 	*pos += (int)(count * sizeof(ut32));
 	return 0;
 }
