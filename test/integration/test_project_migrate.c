@@ -1201,6 +1201,35 @@ static bool test_load_v22_gadget_config() {
 	mu_end;
 }
 
+static bool test_migrate_v13_v14_json_handling(void) {
+	// Valid function JSON migrates cleanly
+	RzProject *prj = sdb_new0();
+	mu_assert_notnull(prj, "create project sdb");
+	Sdb *core_db = sdb_ns(prj, "core", true);
+	Sdb *analysis_db = sdb_ns(core_db, "analysis", true);
+	Sdb *fn_db = sdb_ns(analysis_db, "functions", true);
+	sdb_set(fn_db, "0x1000", "{\"name\":\"f\",\"bits\":64,\"type\":1}");
+	RzSerializeResultInfo *res = rz_serialize_result_info_new();
+	mu_assert_true(rz_project_migrate_v13_v14(prj, res), "valid v13->v14 migration succeeds");
+	rz_serialize_result_info_free(res);
+	rz_project_free(prj);
+
+	// Malformed / non-object JSON fails cleanly without crashing or leaking
+	prj = sdb_new0();
+	mu_assert_notnull(prj, "create malformed project sdb");
+	core_db = sdb_ns(prj, "core", true);
+	analysis_db = sdb_ns(core_db, "analysis", true);
+	fn_db = sdb_ns(analysis_db, "functions", true);
+	sdb_set(fn_db, "0x1000", "[1,2,3]");
+	res = rz_serialize_result_info_new();
+	mu_assert_false(rz_project_migrate_v13_v14(prj, res), "non-object json fails v13->v14 migration");
+	sdb_set(fn_db, "0x1000", "{broken");
+	mu_assert_false(rz_project_migrate_v13_v14(prj, res), "unparseable json fails v13->v14 migration");
+	rz_serialize_result_info_free(res);
+	rz_project_free(prj);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_migrate_v1_v2_noreturn);
 	mu_run_test(test_migrate_v1_v2_noreturn_empty);
@@ -1218,6 +1247,7 @@ int all_tests() {
 	mu_run_test(test_migrate_v9_v10_v11_stack_vars_bp);
 	mu_run_test(test_migrate_v9_v10_v11_stack_vars_sp);
 	mu_run_test(test_migrate_v2_v12);
+	mu_run_test(test_migrate_v13_v14_json_handling);
 	mu_run_test(test_migrate_v14_v15);
 	mu_run_test(test_migrate_v15_v16_str_config);
 	mu_run_test(test_migrate_v16_v17_flags_base);

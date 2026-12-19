@@ -573,8 +573,16 @@ bool v13_v14_foreach_cb(void *user, const SdbKv *kv) {
 	static const char *types[] = { "stack", "reg" };
 	Sdb *fn_db = user;
 	if (rz_str_startswith(k, "0x")) {
-		RzJson *fn_j = rz_json_parse((char *)v);
-		rz_return_val_if_fail(fn_j->type == RZ_JSON_OBJECT, false);
+		char *v_copy = rz_str_dup(v);
+		if (!v_copy) {
+			return false;
+		}
+		RzJson *fn_j = rz_json_parse(v_copy);
+		if (!fn_j || fn_j->type != RZ_JSON_OBJECT) {
+			rz_json_free(fn_j);
+			free(v_copy);
+			return false;
+		}
 
 		PJ *j = pj_new();
 		pj_o(j);
@@ -610,6 +618,7 @@ bool v13_v14_foreach_cb(void *user, const SdbKv *kv) {
 		sdb_set(fn_db, k, pj_string(j));
 		pj_free(j);
 		rz_json_free(fn_j);
+		free(v_copy);
 	}
 	return true;
 }
@@ -620,8 +629,7 @@ RZ_API bool rz_project_migrate_v13_v14(RzProject *prj, RzSerializeResultInfo *re
 	Sdb *analysis_db;
 	RZ_SERIALIZE_SUB(core_db, analysis_db, res, "analysis", return false;);
 	Sdb *fn_db = sdb_ns(analysis_db, "functions", true);
-	sdb_foreach(fn_db, v13_v14_foreach_cb, fn_db);
-	return true;
+	return sdb_foreach(fn_db, v13_v14_foreach_cb, fn_db);
 }
 
 // --
