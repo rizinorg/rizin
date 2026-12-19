@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/axlj.schema.json",
+  "title": "All Cross-References (axlj)",
+  "description": "Array of all analysis cross-references returned by axlj.",
+  "x-rizin-command": "axlj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "from",
+      "to",
+      "type"
+    ],
+    "properties": {
+      "from": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "to": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "type": {
+        "type": "string"
+      },
+      "opcode": {
+        "type": "string"
+      },
+      "fcn_id": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "fcn_name": {
+        "type": "string"
+      }
+    }
+  }
+}

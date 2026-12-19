@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iHj.schema.json",
+  "title": "Structured Binary Headers (iHj)",
+  "description": "Format-specific structured binary headers object returned by iHj.",
+  "x-rizin-command": "iHj",
+  "type": "object"
+}
