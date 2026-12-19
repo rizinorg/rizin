@@ -38,3 +38,17 @@ EXPECT=<<EOF
         |   0x0000003a      1800           ld    X, #0x0000
 EOF
 RUN
+
+NAME=xap truncated 1-byte input does not OOB read
+FILE=hex://00
+CMDS=<<EOF
+e asm.arch=xap
+b 1
+ao~size
+!rz-asm -a xap -d 00
+EOF
+EXPECT=<<EOF
+size: 0
+invalid
+EOF
+RUN

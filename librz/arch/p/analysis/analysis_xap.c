@@ -43,6 +43,9 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 	if (!analysis || !op) {
 		return 2;
 	}
+	if (!buf || len < 2) {
+		return -1;
+	}
 
 	rz_strbuf_init(&sb);
 
