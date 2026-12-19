@@ -24,11 +24,19 @@ enum {
 #undef OPCODE_DOUBLE
 #undef OPCODE_PREFIX
 
+// metadata tokens (ECMA-335 III.1.9): the table in the high byte, the row in the others
+#define CIL_TOKEN_TABLE_SHIFT  24
+#define CIL_TOKEN_RID_MASK     0x00ffffffu
+#define CIL_TOKEN_USER_STRING  0x70u ///< the other bytes are an offset in the #US heap
+#define CIL_OP_TWO_BYTE_PREFIX 0xFEu ///< escape byte for two-byte and prefix opcodes
+
 typedef struct {
 	RzStrBuf strbuf;
 	int size;
+	int op_offset; ///< byte offset of the primary opcode after any prefix bytes
 	ut8 byte1;
 	ut8 byte2;
+	bool has_tok; ///< tok is a metadata token
 	union {
 		ut32 tok;
 		st32 target;

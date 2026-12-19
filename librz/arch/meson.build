@@ -157,6 +157,7 @@ arch_isa_sources = [
   'isa/avr/avr_il.c',
   'isa/avr/disassembler.c',
   'isa/cil/cil_dis.c',
+  'isa/cil/cil_il.c',
   'isa/cr16/cr16_disas.c',
   'isa/c166/c166_common.c',
   'isa/c166/c166_il.c',

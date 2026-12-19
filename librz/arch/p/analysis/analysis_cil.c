@@ -3,6 +3,7 @@
 
 #include <rz_analysis.h>
 #include <cil/cil_dis.h>
+#include <cil/cil_il.h>
 
 /**
  * Resolves InlineMethod token to paddr
@@ -22,6 +23,32 @@ static ut64 analyze_InlineMethod(RzAnalysis *analysis, CILOp *cilop) {
 	ut32 table = tok >> 24;
 	if (table == 0x06) { // MethodDef index
 		return get_offset(bin, 'd', tok & 0xffffff);
+	}
+
+	return UT64_MAX;
+}
+
+/**
+ * \brief Resolves the \#US token of an InlineString operand
+ *
+ * \param analysis The analysis
+ * \param cilop The instruction
+ * \return The address of the string, or UT64_MAX when it cannot be resolved
+ */
+static ut64 analyze_InlineString(RZ_NULLABLE RzAnalysis *analysis, RZ_NONNULL const CILOp *cilop) {
+	RzBinGetOffset get_offset;
+	RzBin *bin;
+
+	if (!analysis ||
+		!(bin = analysis->binb.bin) ||
+		!(get_offset = analysis->binb.get_offset)) {
+		return UT64_MAX;
+	}
+
+	ut32 tok = cilop->tok;
+	ut32 table = tok >> CIL_TOKEN_TABLE_SHIFT;
+	if (table == CIL_TOKEN_USER_STRING) { // #US user-string offset
+		return get_offset(bin, 's', tok & CIL_TOKEN_RID_MASK);
 	}
 
 	return UT64_MAX;
@@ -77,7 +104,6 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	case CIL_OP_LDIND_R8:
 	case CIL_OP_LDIND_REF:
 	case CIL_OP_LDOBJ:
-	case CIL_OP_LDSTR:
 	case CIL_OP_LDFLD:
 	case CIL_OP_LDFLDA:
 	case CIL_OP_LDSFLD:
@@ -98,6 +124,10 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	case CIL_OP_LDELEM:
 	case CIL_OP_LDTOKEN:
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		break;
+	case CIL_OP_LDSTR:
+		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		op->ptr = analyze_InlineString(analysis, &cilop);
 		break;
 	case CIL_OP_STLOC_0:
 	case CIL_OP_STLOC_1:
@@ -306,6 +336,10 @@ static int cil_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 		op->type = RZ_ANALYSIS_OP_TYPE_NULL;
 	}
 
+	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+		op->il_op = rz_cil_il_lift(&cilop, addr, buf, len);
+	}
+
 	return op->size = cilop.size;
 }
 
@@ -316,4 +350,6 @@ RzAnalysisPlugin rz_analysis_plugin_cil = {
 	.arch = "cil",
 	.bits = 16 | 32 | 64,
 	.op = &cil_analyze_op,
+	.il_config = &rz_cil_il_config,
+	.get_reg_profile = &rz_cil_get_reg_profile,
 };

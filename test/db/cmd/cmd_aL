@@ -15,7 +15,7 @@ _dA__ 64         bpf         LGPL3   eBPF disassembler (by Jagath-P)
 _dA_I 16         c166        LGPL3   Siemens/Infineon C166 microcontroller disassembler
 _dA__ 32         cbpf        LGPL3   cBPF disassembler (by Jagath-P)
 _dA__ 32         chip8       LGPL3   Chip8 disassembler
-_dA__ 16 32 64   cil         LGPL3   .NET CIL/MSIL (Common Intermediate Language) bytecode disassembler
+_dA_I 16 32 64   cil         LGPL3   .NET CIL/MSIL (Common Intermediate Language) bytecode disassembler
 _dA__ 16         cr16        LGPL3   CompactRISC CR16 disassembler
 _dA__ 32         cris        GPL3    Axis Communications 32-bit embedded processor disassembler (by pancake)
 adA__ 32 64      dalvik      LGPL3   Dalvik (Android VM) bytecode disassembler

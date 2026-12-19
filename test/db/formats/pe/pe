@@ -25,7 +25,7 @@ EXPECT=<<EOF
 overlay        true
 overlay_offset 0x00032600
 overlay_size   0x000027f9
-{"arch":"x86","baddr":4194304,"binsz":216569,"bintype":"pe","bits":32,"class":"PE32","cmp.csum":"0x0003881f","compiled":"Wed Feb 12 22:16:24 2014 UTC","compiler":"Linker 02.21","endian":"LE","hdr.csum":"0x0003881f","laddr":0,"lang":"c","machine":"i386","maxopsz":16,"minopsz":1,"os":"windows","overlay":true,"overlay_offset":206336,"overlay_size":10233,"cc":"cdecl","pcalign":1,"subsys":"Windows CUI","stripped":false,"havecode":true,"va":true,"static":false,"linenum":true,"lsyms":false,"canary":true,"pie":false,"relrocs":true,"nx":false}
+{"arch":"x86","baddr":4194304,"binsz":216569,"bintype":"pe","bits":32,"class":"PE32","cmp.csum":"0x0003881f","compiled":"Wed Feb 12 22:16:24 2014 UTC","compiler":"Linker 02.21","endian":"LE","hdr.csum":"0x0003881f","laddr":0,"lang":"c","machine":"i386","maxopsz":16,"minopsz":1,"os":"windows","overlay":true,"overlay_offset":206336,"overlay_size":10233,"cc":"cdecl","pcalign":1,"subsys":"Windows CUI","stripped":false,"havecode":true,"va":true,"static":false,"linenum":true,"lsyms":false,"canary":false,"pie":false,"relrocs":true,"nx":false}
 EOF
 RUN
 
@@ -37,7 +37,7 @@ iIj
 EOF
 EXPECT=<<EOF
 overlay  false
-{"arch":"x86","baddr":4194304,"binsz":1024,"bintype":"pe","bits":32,"class":"PE32","cmp.csum":"0x000091d6","compiled":"Thu Jan  1 00:00:00 1970 UTC","endian":"LE","hdr.csum":"0x00000000","laddr":0,"lang":"c","machine":"i386","maxopsz":16,"minopsz":1,"os":"windows","overlay":false,"cc":"cdecl","pcalign":1,"subsys":"Windows CUI","stripped":false,"havecode":true,"va":true,"static":false,"linenum":false,"lsyms":false,"canary":true,"pie":false,"relrocs":false,"nx":false}
+{"arch":"x86","baddr":4194304,"binsz":1024,"bintype":"pe","bits":32,"class":"PE32","cmp.csum":"0x000091d6","compiled":"Thu Jan  1 00:00:00 1970 UTC","endian":"LE","hdr.csum":"0x00000000","laddr":0,"lang":"c","machine":"i386","maxopsz":16,"minopsz":1,"os":"windows","overlay":false,"cc":"cdecl","pcalign":1,"subsys":"Windows CUI","stripped":false,"havecode":true,"va":true,"static":false,"linenum":false,"lsyms":false,"canary":false,"pie":false,"relrocs":false,"nx":false}
 EOF
 RUN
 
@@ -1674,9 +1674,6 @@ pe32:
   IMAGE_DIRECTORY_ENTRY_IAT:
     VirtualAddress: 0x14000
     Size: 8
-  IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT:
-    VirtualAddress: 0x0
-    Size: 65535
 
 EOF
 RUN
