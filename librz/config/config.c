@@ -26,8 +26,10 @@ static void config_var_fini(RzConfigVar *var) {
 
 	if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_STR)) {
 		free(var->value.string);
+		free(var->init_value.string);
 	} else if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_SET)) {
 		rz_set_s_free(var->value.set);
+		rz_set_s_free(var->init_value.set);
 	}
 }
 
@@ -192,46 +194,52 @@ RZ_API void rz_config_iterate_over(RZ_NONNULL const RzConfig *cfg, RZ_NONNULL Rz
 
 static inline bool config_init_var_bool(RzConfigVar *var, const char *name, const char *desc, bool value) {
 	var->name = rz_str_dup(name);
-	if (!name) {
+	if (!var->name) {
 		return false;
 	}
 	var->desc = rz_str_dup(desc);
 	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_BOOL;
-	var->value.boolean = value;
+	var->init_value.boolean = var->value.boolean = value;
 	return true;
 }
 
 static inline bool config_init_var_integer(RzConfigVar *var, const char *name, const char *desc, ut64 value) {
 	var->name = rz_str_dup(name);
-	if (!name) {
+	if (!var->name) {
 		return false;
 	}
 	var->desc = rz_str_dup(desc);
 	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_INT;
-	var->value.integer = value;
+	var->init_value.integer = var->value.integer = value;
 	return true;
 }
 
 static inline bool config_init_var_string(RzConfigVar *var, const char *name, const char *desc, RZ_NULLABLE const char *value) {
 	var->name = rz_str_dup(name);
-	var->value.string = rz_str_dup(value);
 	if (!var->name) {
 		return false;
 	}
-	var->desc = rz_str_dup(desc);
-	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_STR;
+	var->value.string = rz_str_dup(value);
 	if (!var->value.string && value) {
+		free(var->name);
 		return false;
 	}
+	var->init_value.string = rz_str_dup(value);
+	var->desc = rz_str_dup(desc);
+	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_STR;
 	return true;
 }
 
 static inline bool config_init_var_set(RzConfigVar *var, const char *name, const char *desc, RZ_OWN RzSetS *value) {
-	var->name = rz_str_dup(name);
-	var->value.set = value;
-	if (!var->name || !var->value.set) {
+	if (!value) {
 		return false;
 	}
+	var->name = rz_str_dup(name);
+	if (!var->name) {
+		return false;
+	}
+	var->value.set = value;
+	var->init_value.set = rz_config_dup_set(value);
 	var->desc = rz_str_dup(desc);
 	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_SET;
 	return true;
@@ -243,7 +251,7 @@ static inline bool config_init_var_itv(RzConfigVar *var, const char *name, const
 		return false;
 	}
 	var->name = rz_str_dup(name);
-	if (!name) {
+	if (!var->name) {
 		return false;
 	}
 	var->desc = rz_str_dup(desc);
@@ -1645,6 +1653,54 @@ RZ_API bool rz_config_set_validator(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const c
 	entry->var.value.validator = validator;
 	entry->var.value.validator_user = user;
 	return true;
+}
+
+/**
+ * \brief      Resets a variable back to its initial value.
+ *
+ * \param[in]  cfg        The RzConfig to use
+ * \param[in]  name       The name of the variable to reset
+ *
+ * \return     On success returns true, otherwise false.
+ */
+RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name) {
+	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
+	RzConfigEntry *entry = config_find_entry(cfg, name);
+	if (!entry) {
+		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
+		return false;
+	}
+	if (entry->is_variable) {
+		if (!RZ_CONFIG_VAR_HAS_FLAG(entry->var.flags, RZ_CONFIG_VAR_FLAG_BIND)) {
+			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_BOOL)) {
+				rz_config_var_set_bool(&entry->var, entry->var.init_value.boolean);
+				return true;
+			}
+			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_INT)) {
+				rz_config_var_set_integer(&entry->var, entry->var.init_value.integer);
+				return true;
+			}
+			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_STR)) {
+				rz_config_var_set_string(&entry->var, entry->var.init_value.string);
+				return true;
+			}
+			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_SET)) {
+				rz_config_var_set_set(&entry->var, entry->var.init_value.set);
+				return true;
+			}
+		}
+		RZ_LOG_ERROR("config: e- <key> is not supported for variable '%s'.\n", name);
+		return false;
+	} else {
+		if (rz_config_node_is_bool(&entry->node)) {
+			rz_config_set_b(cfg, name, entry->node.init_i_value);
+		} else if (rz_config_node_is_int(&entry->node)) {
+			rz_config_set_i(cfg, name, entry->node.init_i_value);
+		} else {
+			rz_config_set(cfg, name, entry->node.init_value);
+		}
+		return true;
+	}
 }
 
 /**

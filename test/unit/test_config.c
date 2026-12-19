@@ -62,6 +62,12 @@ bool test_config_strings() {
 	bla = rz_config_get_string(cfg, "foo.bar");
 	mu_assert_streq(bla, "this is a string", "String variable 5");
 
+	ret = rz_config_reset(cfg, "foo.bar");
+	mu_assert_true(ret, "reset foo.bar");
+
+	bla = rz_config_get_string(cfg, "foo.bar");
+	mu_assert_streq(bla, "bla", "foo.bar reset to bla");
+
 	// options string
 
 	ret = rz_config_add_options(cfg, "foo.options", "is foo.options desc", "option1", "option2", "option3", "option4", NULL);
@@ -95,11 +101,17 @@ bool test_config_strings() {
 	mu_assert_streq(s, "option3", "get as string foo.options");
 	free(s);
 
+	ret = rz_config_reset(cfg, "foo.options");
+	mu_assert_true(ret, "reset foo.options");
+
+	bla = rz_config_get_string(cfg, "foo.options");
+	mu_assert_streq(bla, "option1", "foo.options reset to option1");
+
 	rz_config_free(cfg);
 	mu_end;
 }
 
-bool test_config_intergers() {
+bool test_config_integers() {
 	RzConfig *cfg = rz_config_new(NULL);
 	bool ret = false;
 
@@ -140,6 +152,12 @@ bool test_config_intergers() {
 	char *s = rz_config_get_as_string(cfg, "universe.question");
 	mu_assert_streq(s, "2000", "get as string universe.question");
 	free(s);
+
+	ret = rz_config_reset(cfg, "universe.question");
+	mu_assert_true(ret, "reset universe.question");
+
+	answer = rz_config_get_integer(cfg, "universe.question");
+	mu_assert_eq(answer, 42, "universe.question reset to 42");
 
 	rz_config_free(cfg);
 	mu_end;
@@ -199,6 +217,18 @@ bool test_config_booleans() {
 	mu_assert_streq(s, "true", "get as string true.or.false");
 	free(s);
 
+	ret = rz_config_set_bool(cfg, "true.or.false", false);
+	mu_assert_true(ret, "set bool true.or.false");
+
+	what = rz_config_get_bool(cfg, "true.or.false");
+	mu_assert_false(what, "true.or.false set to false");
+
+	ret = rz_config_reset(cfg, "true.or.false");
+	mu_assert_true(ret, "reset true.or.false");
+
+	what = rz_config_get_bool(cfg, "true.or.false");
+	mu_assert_true(what, "true.or.false reset to true");
+
 	rz_config_free(cfg);
 	mu_end;
 }
@@ -254,6 +284,18 @@ bool test_config_sets() {
 	set = rz_config_get_set(cfg, "thy.set");
 	mu_assert_notnull(set, "Set is not null variable");
 	mu_assert_eq(rz_set_s_size(set), 0, "Set is empty");
+	rz_set_s_free(set);
+
+	ret = rz_config_reset(cfg, "thy.set");
+	mu_assert_true(ret, "reset thy.set");
+
+	set = rz_config_get_set(cfg, "thy.set");
+	mu_assert_notnull(set, "Set is not null variable after reset");
+	mu_assert_eq(rz_set_s_size(set), 3, "Set size is 3 after reset");
+
+	mu_assert_true(rz_set_s_contains(set, "r1"), "set contains r1 after reset");
+	mu_assert_true(rz_set_s_contains(set, "r2"), "set contains r2 after reset");
+	mu_assert_true(rz_set_s_contains(set, "r3"), "set contains r3 after reset");
 	rz_set_s_free(set);
 
 	rz_config_free(cfg);
@@ -623,7 +665,7 @@ bool test_old_config_setter_rollback(void) {
 
 bool all_tests() {
 	mu_run_test(test_config_strings);
-	mu_run_test(test_config_intergers);
+	mu_run_test(test_config_integers);
 	mu_run_test(test_config_booleans);
 	mu_run_test(test_config_sets);
 	mu_run_test(test_config_itv);
