@@ -31,6 +31,8 @@ static const struct {
 	{ "xor", RZ_CRYPTO_XOR },
 	{ "serpent-ecb", RZ_CRYPTO_SERPENT },
 	{ "sm4-ecb", RZ_CRYPTO_SM4_ECB },
+	{ "chacha20", RZ_CRYPTO_CHACHA20 },
+	{ "xchacha20", RZ_CRYPTO_XCHACHA20 },
 };
 
 static const struct {

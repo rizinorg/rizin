@@ -8,6 +8,7 @@ crypto_plugins_list = [
   'base85',
   'base91',
   'blowfish',
+  'chacha20',
   'cps2',
   'des',
   'punycode',
@@ -18,6 +19,7 @@ crypto_plugins_list = [
   'ror',
   'rot',
   'serpent',
+  'xchacha20',
   'xor',
   'sm4_ecb'
 ]
@@ -40,6 +42,7 @@ rz_crypto_sources = [
   'p/crypto_base85.c',
   'p/crypto_base91.c',
   'p/crypto_blowfish.c',
+  'p/crypto_chacha20.c',
   'p/crypto_cps2.c',
   'p/crypto_des.c',
   'p/crypto_punycode.c',
@@ -51,6 +54,7 @@ rz_crypto_sources = [
   'p/crypto_rot.c',
   'p/crypto_serpent.c',
   'p/crypto_serpent_algo.c',
+  'p/crypto_xchacha20.c',
   'p/crypto_xor.c',
   'p/crypto_sm4_ecb.c'
 ]
