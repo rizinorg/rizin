@@ -10,7 +10,10 @@
 
 #include <ebc/ebc_disas.h>
 
-static void ebc_analysis_jmp8(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
+static void ebc_analysis_jmp8(RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len) {
+	if (len < 2) {
+		return;
+	}
 	int jmpadr = (int8_t)buf[1];
 	op->jump = addr + 2 + (jmpadr * 2);
 	op->addr = addr;
@@ -23,11 +26,16 @@ static void ebc_analysis_jmp8(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 	}
 }
 
-static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
+static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len) {
+	if (len < 2) {
+		return;
+	}
 	op->fail = addr + 6;
-	op->jump = (ut64) * (int32_t *)(buf + 2);
-	if (TEST_BIT(buf[1], 4)) {
-		op->jump += addr + 6;
+	if (len >= 6) {
+		op->jump = (ut64)(st32)rz_read_at_le32(buf, 2);
+		if (TEST_BIT(buf[1], 4)) {
+			op->jump += addr + 6;
+		}
 	}
 	if (buf[1] & 0x7) {
 		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
@@ -40,12 +48,15 @@ static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 	}
 }
 
-static void ebc_analysis_call(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
+static void ebc_analysis_call(RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len) {
+	if (len < 2) {
+		return;
+	}
 	int32_t addr_call;
 
 	op->fail = addr + 6;
-	if ((buf[1] & 0x7) == 0 && TEST_BIT(buf[0], 6) == 0 && TEST_BIT(buf[0], 7)) {
-		addr_call = *(int32_t *)(buf + 2);
+	if ((buf[1] & 0x7) == 0 && TEST_BIT(buf[0], 6) == 0 && TEST_BIT(buf[0], 7) && len >= 6) {
+		addr_call = (int32_t)rz_read_at_le32(buf, 2);
 
 		if (TEST_BIT(buf[1], 4)) {
 			op->jump = (addr + 6 + addr_call);
@@ -61,11 +72,14 @@ static void ebc_analysis_call(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 static int ebc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	int ret;
 	ebc_command_t cmd;
-	ut8 opcode = buf[0] & EBC_OPCODE_MASK;
 
 	if (!op) {
 		return 2;
 	}
+	if (!buf || len < 1) {
+		return -1;
+	}
+	ut8 opcode = buf[0] & EBC_OPCODE_MASK;
 
 	op->addr = addr;
 
@@ -77,10 +91,10 @@ static int ebc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 
 	switch (opcode) {
 	case EBC_JMP8:
-		ebc_analysis_jmp8(op, addr, buf);
+		ebc_analysis_jmp8(op, addr, buf, len);
 		break;
 	case EBC_JMP:
-		ebc_analysis_jmp(op, addr, buf);
+		ebc_analysis_jmp(op, addr, buf, len);
 		break;
 	case EBC_MOVBW:
 	case EBC_MOVWW:
@@ -149,7 +163,7 @@ static int ebc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
 		break;
 	case EBC_CALL:
-		ebc_analysis_call(op, addr, buf);
+		ebc_analysis_call(op, addr, buf, len);
 		break;
 	case EBC_BREAK:
 		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
