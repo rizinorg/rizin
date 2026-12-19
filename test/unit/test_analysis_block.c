@@ -1011,6 +1011,77 @@ bool test_rz_analysis_block_analyze_ops_sp(void) {
 	mu_end;
 }
 
+static bool io_fail_read_at(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
+	return false;
+}
+
+bool test_rz_analysis_block_hash_and_ops_buffers(void) {
+#define SMALL_BLK_SIZE 16
+#define LARGE_BLK_SIZE 600
+#define BLK_BASE_ADDR  0x1000
+#define UNMAPPED_ADDR  0x9000
+	ut8 code[LARGE_BLK_SIZE];
+	memset(code, 0x90, sizeof(code));
+
+	RzAnalysis *a = rz_analysis_new(NULL);
+	rz_analysis_use(a, "x86");
+	rz_analysis_set_bits(a, 64);
+	IOMock io;
+	RzIOBind *iob = rz_analysis_get_io_bind(a);
+	io_mock_init(&io, BLK_BASE_ADDR, code, sizeof(code));
+	io_mock_bind(&io, iob);
+
+	// Small block exercises stack buffer path
+	RzAnalysisBlock *small_bb = rz_analysis_create_block(a, BLK_BASE_ADDR, SMALL_BLK_SIZE);
+	mu_assert_notnull(small_bb, "small block created");
+	mu_assert_false(rz_analysis_block_was_modified(small_bb), "small block unmodified");
+	io.data[0] = 0xc3;
+	mu_assert_true(rz_analysis_block_was_modified(small_bb), "small block modified");
+	rz_analysis_block_update_hash(small_bb);
+	mu_assert_false(rz_analysis_block_was_modified(small_bb), "small block hash updated");
+	rz_analysis_block_analyze_ops(small_bb);
+	mu_assert_eq(small_bb->ninstr, SMALL_BLK_SIZE, "small block ops analyzed");
+	rz_analysis_block_unref(small_bb);
+
+	// Large block (> 512 bytes) exercises heap fallback path
+	RzAnalysisBlock *large_bb = rz_analysis_create_block(a, BLK_BASE_ADDR, LARGE_BLK_SIZE);
+	mu_assert_notnull(large_bb, "large block created");
+	mu_assert_false(rz_analysis_block_was_modified(large_bb), "large block unmodified");
+	io.data[LARGE_BLK_SIZE - 1] = 0xc3;
+	mu_assert_true(rz_analysis_block_was_modified(large_bb), "large block modified");
+	rz_analysis_block_update_hash(large_bb);
+	mu_assert_false(rz_analysis_block_was_modified(large_bb), "large block hash updated");
+	rz_analysis_block_analyze_ops(large_bb);
+	mu_assert_eq(large_bb->ninstr, LARGE_BLK_SIZE, "large block ops analyzed");
+	rz_analysis_block_unref(large_bb);
+
+	// Failing read_at exercises error cleanup on both stack and heap paths
+	iob->read_at = io_fail_read_at;
+	RzAnalysisBlock *bad_small = rz_analysis_create_block(a, UNMAPPED_ADDR, SMALL_BLK_SIZE);
+	mu_assert_notnull(bad_small, "unmapped small block created");
+	mu_assert_false(rz_analysis_block_was_modified(bad_small), "unmapped small read fails safely");
+	rz_analysis_block_analyze_ops(bad_small);
+	mu_assert_eq(bad_small->ninstr, 0, "unmapped small block has no ops");
+	rz_analysis_block_unref(bad_small);
+
+	RzAnalysisBlock *bad_large = rz_analysis_create_block(a, UNMAPPED_ADDR + LARGE_BLK_SIZE, LARGE_BLK_SIZE);
+	mu_assert_notnull(bad_large, "unmapped large block created");
+	mu_assert_false(rz_analysis_block_was_modified(bad_large), "unmapped large read fails safely");
+	rz_analysis_block_analyze_ops(bad_large);
+	mu_assert_eq(bad_large->ninstr, 0, "unmapped large block has no ops");
+	rz_analysis_block_unref(bad_large);
+
+	assert_block_invariants(a);
+	assert_block_leaks(a);
+	rz_analysis_free(a);
+	io_mock_fini(&io);
+#undef SMALL_BLK_SIZE
+#undef LARGE_BLK_SIZE
+#undef BLK_BASE_ADDR
+#undef UNMAPPED_ADDR
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_block_chop_noreturn);
 	mu_run_test(test_rz_analysis_block_chop_noreturn_last_instr);
@@ -1029,6 +1100,7 @@ int all_tests() {
 	mu_run_test(test_rz_analysis_block_automerge);
 	mu_run_test(test_rz_analysis_block_analyze_ops);
 	mu_run_test(test_rz_analysis_block_analyze_ops_sp);
+	mu_run_test(test_rz_analysis_block_hash_and_ops_buffers);
 	return tests_passed != tests_run;
 }
 
