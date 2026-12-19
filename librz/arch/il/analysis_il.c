@@ -167,10 +167,7 @@ static void analysis_il_mem_free(void *e, void *user) {
 	rz_buf_free(mem->base_buf);
 }
 
-/**
- * \brief Resolve a concrete IL context from the current plugin's IL config
- */
-RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a) {
+static RzAnalysisILContext *analysis_il_context_resolve(RzAnalysis *a, bool isolated_io_cache) {
 	rz_return_val_if_fail(a && a->cur && a->cur->il_config, NULL);
 	RzAnalysisILContext *ctx = RZ_NEW0(RzAnalysisILContext);
 	if (!ctx) {
@@ -194,7 +191,7 @@ RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a)
 	}
 	io_mem->type = RZ_ANALYSIS_IL_MEM_TYPE_IO;
 	io_mem->key_size = ctx->config->mem_key_size;
-	io_mem->base_buf = rz_buf_new_with_io(&a->iob);
+	io_mem->base_buf = isolated_io_cache ? rz_buf_new_with_io_cache(&a->iob) : rz_buf_new_with_io(&a->iob);
 	if (!io_mem->base_buf) {
 		goto err_memory;
 	}
@@ -208,6 +205,23 @@ err_config:
 err_ctx:
 	free(ctx);
 	return NULL;
+}
+
+/**
+ * \brief Resolve a concrete IL context from the current plugin's IL config
+ */
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a) {
+	return analysis_il_context_resolve(a, false);
+}
+
+/**
+ * \brief Resolve a concrete IL context backed by an isolated per-VM IO write cache
+ *
+ * Writes made through this context stay local to its memory buffer, respect IO
+ * map boundaries and RZ_PERM_W permissions, and do not modify RzIO or other VMs.
+ */
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve_isolated(RzAnalysis *a) {
+	return analysis_il_context_resolve(a, true);
 }
 
 RZ_API void rz_analysis_il_context_free(RzAnalysisILContext *ctx) {
@@ -231,16 +245,11 @@ RZ_API void rz_analysis_il_context_free(RzAnalysisILContext *ctx) {
 static void setup_vm_from_context(RzAnalysis *analysis, RzAnalysisILVM *vm, RZ_OWN RzAnalysisILContext *ctx);
 static void setup_vm_init_state(RzAnalysisILVM *vm, RZ_NULLABLE RzAnalysisILInitState *is, RZ_NULLABLE RzReg *reg);
 
-/**
- * Create and initialize an RzAnalysisILVM with the current arch/cpu/bits configuration and plugin
- * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
- * \return RzAnalysisRzil* a pointer to RzAnalysisILVM instance
- */
-RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+static RzAnalysisILVM *analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg, bool isolated_io_cache) {
 	rz_return_val_if_fail(a && a->cur && a->cur->il_config, NULL);
-	RzAnalysisILContext *context = rz_analysis_il_context_resolve(a);
+	RzAnalysisILContext *context = analysis_il_context_resolve(a, isolated_io_cache);
 	if (!context) {
-		return false;
+		return NULL;
 	}
 	RzAnalysisILVM *r = RZ_NEW0(RzAnalysisILVM);
 	if (!r) {
@@ -260,6 +269,28 @@ ruby_pool:
 }
 
 /**
+ * Create and initialize an RzAnalysisILVM with the current arch/cpu/bits configuration and plugin
+ * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
+ * \return RzAnalysisILVM* a pointer to RzAnalysisILVM instance
+ */
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+	return analysis_il_vm_new(a, init_state_reg, false);
+}
+
+/**
+ * Create and initialize an RzAnalysisILVM with an isolated per-VM IO write cache.
+ *
+ * Multiple isolated VMs can execute over the same RzIO without enabling global
+ * io.cache or interfering with each other's memory writes. Writes to unmapped
+ * addresses or maps without RZ_PERM_W fail without altering the cache or RzIO.
+ * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
+ * \return RzAnalysisILVM* a pointer to RzAnalysisILVM instance
+ */
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new_isolated(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+	return analysis_il_vm_new(a, init_state_reg, true);
+}
+
+/**
  * Frees an RzAnalysisILVM instance
  */
 RZ_API void rz_analysis_il_vm_free(RZ_NULLABLE RzAnalysisILVM *vm) {
@@ -269,6 +300,92 @@ RZ_API void rz_analysis_il_vm_free(RZ_NULLABLE RzAnalysisILVM *vm) {
 	rz_il_vm_free(vm->vm);
 	rz_analysis_il_context_free(vm->ctx);
 	free(vm);
+}
+
+struct rz_analysis_il_vm_snapshot_t {
+	ut32 pc_len;
+	RzILVMSnapshot *vm_snap;
+	RzBufIOCacheSnapshot *io_snap;
+};
+
+static RzBuffer *analysis_il_vm_get_io_cache_buf(RzAnalysisILVM *vm) {
+	RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
+	if (!mem0 || rz_buf_type(mem0->buf) != RZ_BUFFER_IO_CACHE) {
+		return NULL;
+	}
+	return mem0->buf;
+}
+
+/**
+ * \brief Capture a checkpoint snapshot of \p vm's CPU state and isolated IO write cache.
+ *
+ * When \p vm was created with rz_analysis_il_vm_new_isolated(), both its RzILVM
+ * registers/PC and its RZ_BUFFER_IO_CACHE write overlay are snapshotted together.
+ * For non-isolated VMs, only the RzILVM state is snapshotted.
+ */
+RZ_API RZ_OWN RzAnalysisILVMSnapshot *rz_analysis_il_vm_snapshot_new(RZ_NONNULL RzAnalysisILVM *vm) {
+	rz_return_val_if_fail(vm && vm->vm, NULL);
+	RzAnalysisILVMSnapshot *snap = RZ_NEW0(RzAnalysisILVMSnapshot);
+	if (!snap) {
+		return NULL;
+	}
+	snap->pc_len = rz_il_vm_get_pc_len(vm->vm);
+	snap->vm_snap = rz_il_vm_snapshot_new(vm->vm);
+	RzBuffer *io_cache = analysis_il_vm_get_io_cache_buf(vm);
+	snap->io_snap = (snap->vm_snap && io_cache) ? rz_buf_io_cache_snapshot_new(io_cache) : NULL;
+	if (!snap->vm_snap || (io_cache && !snap->io_snap)) {
+		rz_analysis_il_vm_snapshot_free(snap);
+		return NULL;
+	}
+	return snap;
+}
+
+/**
+ * \brief Roll back \p vm's CPU state and isolated IO write cache to \p snap.
+ *
+ * Callers mirroring VM registers into an external RzReg should call
+ * rz_analysis_il_vm_sync_to_reg() after a successful restore.
+ */
+RZ_API bool rz_analysis_il_vm_snapshot_restore(RZ_NONNULL RzAnalysisILVM *vm, RZ_NONNULL const RzAnalysisILVMSnapshot *snap) {
+	rz_return_val_if_fail(vm && vm->vm && snap && snap->vm_snap, false);
+	if (rz_il_vm_get_pc_len(vm->vm) != snap->pc_len) {
+		return false;
+	}
+	RzBuffer *io_cache = analysis_il_vm_get_io_cache_buf(vm);
+	if ((io_cache != NULL) != (snap->io_snap != NULL)) {
+		return false;
+	}
+	if (io_cache && !rz_buf_io_cache_snapshot_restore(io_cache, snap->io_snap)) {
+		return false;
+	}
+	return rz_il_vm_snapshot_restore(vm->vm, snap->vm_snap);
+}
+
+/**
+ * \brief Free an RzAnalysisILVMSnapshot created by rz_analysis_il_vm_snapshot_new().
+ */
+RZ_API void rz_analysis_il_vm_snapshot_free(RZ_NULLABLE RzAnalysisILVMSnapshot *snap) {
+	if (!snap) {
+		return;
+	}
+	rz_il_vm_snapshot_free(snap->vm_snap);
+	rz_buf_io_cache_snapshot_free(snap->io_snap);
+	free(snap);
+}
+
+/**
+ * \brief Export coalesced dirty memory regions written by an isolated RzAnalysisILVM.
+ *
+ * Returns a sorted vector of RzBufIOCacheDirtyRegion entries for isolated VMs,
+ * or NULL if \p vm is not backed by an RZ_BUFFER_IO_CACHE buffer.
+ */
+RZ_API RZ_OWN RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *rz_analysis_il_vm_get_dirty_mem(RZ_NONNULL RzAnalysisILVM *vm) {
+	rz_return_val_if_fail(vm && vm->vm, NULL);
+	RzBuffer *io_cache = analysis_il_vm_get_io_cache_buf(vm);
+	if (!io_cache) {
+		return NULL;
+	}
+	return rz_buf_io_cache_get_dirty_regions(io_cache);
 }
 
 static void setup_vm_from_context(RzAnalysis *analysis, RzAnalysisILVM *vm, RZ_OWN RzAnalysisILContext *ctx) {
@@ -361,7 +478,14 @@ static RzAnalysisILStepResult analysis_il_vm_step_while(
 	while (cond(vm, user)) {
 		ut64 addr = rz_bv_to_ut64(vm->vm->pc);
 		ut8 code[32] = { 0 };
-		analysis->cb.read_at(analysis, addr, code, sizeof(code));
+		RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
+		if (mem0 && mem0->buf && rz_buf_type(mem0->buf) == RZ_BUFFER_IO_CACHE) {
+			if (rz_buf_read_at(mem0->buf, addr, code, sizeof(code)) < 0) {
+				analysis->cb.read_at(analysis, addr, code, sizeof(code));
+			}
+		} else {
+			analysis->cb.read_at(analysis, addr, code, sizeof(code));
+		}
 		int r = rz_analysis_op(analysis, &op, addr, code, sizeof(code), RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_DISASM);
 
 		if (r < 0) {
