@@ -72,70 +72,7 @@ typedef struct buf_io_cache_priv {
 	ut64 offset;
 } BufIOCachePriv;
 
-static int skyline_item_cmp_end(ut64 addr, const void *p) {
-	const RzSkylineItem *part = p;
-	if (!rz_itv_size(part->itv)) {
-		return addr < part->itv.addr ? -1 : 1;
-	}
-	ut64 last = part->itv.addr + (part->itv.size - 1);
-	return RZ_NUM_CMP(addr, last);
-}
-
-static bool buf_io_cache_range_writable(RzIOBind *iob, ut64 addr, ut64 len) {
-	if (len - 1 > UT64_MAX - addr) {
-		return false;
-	}
-	RzIO *io = iob->io;
-	if (!io) {
-		return false;
-	}
-	if (io->va) {
-		RzVector /*<RzSkylineItem>*/ *skyline = &io->map_skyline.v;
-		size_t n = rz_vector_len(skyline);
-		if (!n) {
-			return false;
-		}
-		size_t i;
-		rz_vector_lower_bound(skyline, addr, i, skyline_item_cmp_end);
-		ut64 cur = addr;
-		ut64 req_last = addr + (len - 1);
-		while (i < n) {
-			const RzSkylineItem *part = rz_vector_index_ptr(skyline, i);
-			if (!part->itv.size) {
-				i++;
-				continue;
-			}
-			ut64 part_last = part->itv.addr + (part->itv.size - 1);
-			if (cur < part->itv.addr) {
-				// Gap between maps -> unmapped bytes
-				return false;
-			}
-			RzIOMap *map = part->user;
-			if (!map || (map->perm & RZ_PERM_W) != RZ_PERM_W) {
-				return false;
-			}
-			if (req_last <= part_last) {
-				return true;
-			}
-			cur = part_last + 1;
-			i++;
-		}
-		return false;
-	}
-	if (!io->desc || (io->desc->perm & RZ_PERM_W) != RZ_PERM_W) {
-		return false;
-	}
-	ut64 desc_sz = iob->desc_size ? iob->desc_size(io->desc) : 0;
-	if (addr >= desc_sz || len > desc_sz - addr) {
-		return false;
-	}
-	return true;
-}
-
 static void buf_io_cache_overlay_read(RzBuffer *overlay, ut64 addr, ut8 *buf, ut64 len) {
-	if (!len) {
-		return;
-	}
 	ut64 last = (len - 1 > UT64_MAX - addr) ? UT64_MAX : addr + (len - 1);
 	if (!rz_buf_sparse_populated_in(overlay, addr, last)) {
 		return;
@@ -163,7 +100,7 @@ static void buf_io_cache_overlay_read(RzBuffer *overlay, ut64 addr, ut8 *buf, ut
 static bool buf_io_cache_init(RzBuffer *b, const void *user) {
 	BufIOUser u = (void *)user;
 	rz_return_val_if_fail(u, false);
-	if (!u->io || !u->read_at) {
+	if (!u->io || !u->read_at || !u->is_range_writable) {
 		return false;
 	}
 	BufIOCachePriv *priv = RZ_NEW0(BufIOCachePriv);
@@ -249,7 +186,7 @@ static st64 buf_io_cache_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	if (len > (ut64)ST64_MAX || priv->offset > (ut64)ST64_MAX || len - 1 > (ut64)ST64_MAX - priv->offset) {
 		return -1;
 	}
-	if (!buf_io_cache_range_writable(priv->iob, priv->offset, len)) {
+	if (!priv->iob->is_range_writable(priv->iob->io, priv->offset, len)) {
 		return -1;
 	}
 	st64 written = rz_buf_write_at(priv->overlay, priv->offset, buf, len);

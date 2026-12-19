@@ -219,8 +219,11 @@ RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a)
  *
  * Writes made through this context stay local to its memory buffer, respect IO
  * map boundaries and RZ_PERM_W permissions, and do not modify RzIO or other VMs.
+ *
+ * \param a Pointer to the RzAnalysis instance
+ * \return Newly allocated isolated IL context, or NULL on error
  */
-RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve_isolated(RzAnalysis *a) {
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve_isolated(RZ_NONNULL RzAnalysis *a) {
 	return analysis_il_context_resolve(a, true);
 }
 
@@ -278,15 +281,17 @@ RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE R
 }
 
 /**
- * Create and initialize an RzAnalysisILVM with an isolated per-VM IO write cache.
+ * \brief Create and initialize an RzAnalysisILVM with an isolated per-VM IO write cache.
  *
  * Multiple isolated VMs can execute over the same RzIO without enabling global
  * io.cache or interfering with each other's memory writes. Writes to unmapped
  * addresses or maps without RZ_PERM_W fail without altering the cache or RzIO.
- * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
- * \return RzAnalysisILVM* a pointer to RzAnalysisILVM instance
+ *
+ * \param a Pointer to the RzAnalysis instance
+ * \param init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
+ * \return Pointer to the new RzAnalysisILVM instance, or NULL on error
  */
-RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new_isolated(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new_isolated(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
 	return analysis_il_vm_new(a, init_state_reg, true);
 }
 
@@ -394,9 +399,7 @@ static RzAnalysisILStepResult analysis_il_vm_step_while(
 		ut8 code[32] = { 0 };
 		RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
 		if (mem0 && mem0->buf && rz_buf_type(mem0->buf) == RZ_BUFFER_IO_CACHE) {
-			if (rz_buf_read_at(mem0->buf, addr, code, sizeof(code)) < 0) {
-				analysis->cb.read_at(analysis, addr, code, sizeof(code));
-			}
+			rz_buf_read_at(mem0->buf, addr, code, sizeof(code));
 		} else {
 			analysis->cb.read_at(analysis, addr, code, sizeof(code));
 		}
