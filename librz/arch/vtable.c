@@ -85,15 +85,37 @@ static bool vtable_is_value_in_text_section(RVTableContext *context, ut64 curAdd
 	return ret;
 }
 
-static bool vtable_section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
+static bool vtable_section_is_metadata(const RzBinSection *section) {
+	if (RZ_STR_ISEMPTY(section->name)) {
 		return false;
 	}
-	return !strcmp(section->name, ".rodata") ||
-		!strcmp(section->name, ".rdata") ||
-		!strcmp(section->name, ".data.rel.ro") ||
-		!strcmp(section->name, ".data.rel.ro.local") ||
-		rz_str_endswith(section->name, "__const");
+	return RZ_STR_EQ(section->name, ".rsrc") ||
+		RZ_STR_EQ(section->name, ".reloc") ||
+		RZ_STR_EQ(section->name, ".idata") ||
+		RZ_STR_EQ(section->name, ".pdata") ||
+		rz_str_startswith(section->name, ".debug");
+}
+
+static bool vtable_section_can_contain_vtables(const RVTableContext *context, const RzBinSection *section) {
+	if (section->is_segment || vtable_section_is_metadata(section)) {
+		return false;
+	}
+	if (RZ_STR_EQ(section->name, ".rodata") ||
+		RZ_STR_EQ(section->name, ".rdata") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro.local") ||
+		rz_str_endswith(section->name, "__const")) {
+		return true;
+	}
+	// Allow custom/renamed read-only sections (e.g. .const, CONST, packer sections)
+	if ((section->perm & RZ_PERM_R) && !(section->perm & RZ_PERM_W) && !(section->perm & RZ_PERM_X)) {
+		return true;
+	}
+	// MSVC vtable detection requires incoming MOV/LEA code xrefs, so readable data sections are safe
+	if (context->abi == RZ_ANALYSIS_CPP_ABI_MSVC && section->is_data && (section->perm & RZ_PERM_R)) {
+		return true;
+	}
+	return false;
 }
 
 static bool section_can_contain_rtti(RzBinSection *section) {
@@ -244,7 +266,7 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 			break;
 		}
 
-		if (!vtable_section_can_contain_vtables(section)) {
+		if (!vtable_section_can_contain_vtables(context, section) || section->vsize < context->word_size) {
 			continue;
 		}
 
