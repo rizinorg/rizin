@@ -264,9 +264,9 @@ static ut64 scan_go_build_info(const ut8 *buf, ut64 len, void *user) {
 	return len;
 }
 
-static void find_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, RzBinSection *section) {
-	struct scan_go_info_s ctx = { bf, go_info, section->paddr };
-	rz_buf_fwd_scan(bf->buf, section->paddr, section->size, scan_go_build_info, &ctx);
+static void find_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 buf_off, ut64 size) {
+	struct scan_go_info_s ctx = { bf, go_info, buf_off };
+	rz_buf_fwd_scan(bf->buf, buf_off, size, scan_go_build_info, &ctx);
 }
 
 /**
@@ -283,13 +283,13 @@ RZ_IPI RZ_OWN char *rz_bin_file_golang_compiler(RZ_NONNULL RzBinFile *bf) {
 	GoBuildInfo go_info = { 0 };
 	RzBinSection *section = NULL;
 	void **it = NULL;
-	RzPVector *sections = NULL;
+	RzPVector /*<RzBinSection *>*/ *sections = NULL;
 	const char *plugname = bf->o->plugin->name;
 
-	if (!strcmp(plugname, "pe") || !strcmp(plugname, "pe64")) {
+	if (RZ_STR_EQ(plugname, "pe") || RZ_STR_EQ(plugname, "pe64")) {
 		is_pe = true;
-	} else if (strcmp(plugname, "elf") && strcmp(plugname, "elf64") &&
-		strcmp(plugname, "mach0") && strcmp(plugname, "mach064")) {
+	} else if (RZ_STR_NE(plugname, "elf") && RZ_STR_NE(plugname, "elf64") &&
+		RZ_STR_NE(plugname, "mach0") && RZ_STR_NE(plugname, "mach064")) {
 		RZ_LOG_INFO("goinfo: unsupported bin format '%s'\n", plugname);
 		return NULL;
 	}
@@ -299,12 +299,17 @@ RZ_IPI RZ_OWN char *rz_bin_file_golang_compiler(RZ_NONNULL RzBinFile *bf) {
 		return NULL;
 	}
 
+	ut64 loadaddr = bf->o->opts.loadaddr;
 	rz_pvector_foreach (sections, it) {
 		section = *it;
+		if (section->paddr < loadaddr) {
+			continue;
+		}
+		ut64 buf_off = section->paddr - loadaddr;
 		if (is_pe && strstr(section->name, "data") && section->size > 16) {
-			find_go_build_info(bf, &go_info, section);
+			find_go_build_info(bf, &go_info, buf_off, section->size);
 		} else if (!is_pe && (strstr(section->name, "go_buildinfo") || strstr(section->name, "go.buildinfo"))) {
-			parse_go_build_info(bf, &go_info, section->paddr);
+			parse_go_build_info(bf, &go_info, buf_off);
 		}
 		if (go_info.version) {
 			break;
