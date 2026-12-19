@@ -142,10 +142,10 @@ static RzBinInfo *info(RzBinFile *bf) {
 }
 
 static RzStructuredData *te_structure(RzBinFile *bf) {
-	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
+	rz_return_val_if_fail(bf && bf->o, NULL);
 
 	struct rz_bin_te_obj_t *bin = (struct rz_bin_te_obj_t *)bf->o->bin_obj;
-	if (!bin->header) {
+	if (!bin || !bin->header) {
 		return NULL;
 	}
 

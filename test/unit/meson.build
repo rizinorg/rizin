@@ -36,7 +36,6 @@ if get_option('enable_tests')
     'bin_lines',
     'bin_cf_dict',
     'bin_mach0',
-    'bin_te',
     'bitvector',
     'bits',
     'marks',
