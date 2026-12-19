@@ -578,7 +578,14 @@ RZ_API bool rz_socket_listen(RzSocket *s, const char *port, const char *certfile
 		return false;
 	}
 	s->sa.sin_port = htons(s->port); // TODO honor etc/services
-	if (bind(s->fd, (struct sockaddr *)&s->sa, sizeof(s->sa)) < 0) {
+	do {
+		ret = bind(s->fd, (struct sockaddr *)&s->sa, sizeof(s->sa));
+#if __WINDOWS__
+	} while (false);
+#else
+	} while (ret < 0 && errno == EINTR);
+#endif
+	if (ret < 0) {
 		rz_sys_perror("bind");
 #ifdef _MSC_VER
 		closesocket(s->fd);
@@ -591,7 +598,14 @@ RZ_API bool rz_socket_listen(RzSocket *s, const char *port, const char *certfile
 	rz_sys_signal(SIGPIPE, SIG_IGN);
 #endif
 	if (s->proto == RZ_SOCKET_PROTO_TCP) {
-		if (listen(s->fd, 32) < 0) {
+		do {
+			ret = listen(s->fd, 32);
+#if __WINDOWS__
+		} while (false);
+#else
+		} while (ret < 0 && errno == EINTR);
+#endif
+		if (ret < 0) {
 			rz_sys_perror("listen");
 #ifdef _MSC_VER
 			closesocket(s->fd);
