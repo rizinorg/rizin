@@ -328,10 +328,51 @@ bool test_types_load_enum_underlying_forward() {
 	mu_end;
 }
 
+bool test_types_merge_sdb_preserves_existing(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "typedb");
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	// Pre-populate a custom runtime._type (simulating DWARF type loaded before SDB).
+	RzBaseType *custom = rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	mu_assert_notnull(custom, "custom base type");
+	custom->name = rz_str_dup("runtime._type");
+	RzTypeStructMember memb = {
+		.name = rz_str_dup("dwarf_marker"),
+		.type = rz_type_identifier_of_base_type_str(typedb, "uint32_t"),
+		.offset = 0,
+	};
+	rz_vector_push(&custom->struct_data.members, &memb);
+	rz_type_db_save_base_type(typedb, custom);
+
+	char *go64_path = rz_file_path_join(TEST_BUILD_TYPES_DIR, "types-golang-64.sdb");
+	mu_assert_true(rz_type_db_merge_sdb(typedb, go64_path), "merge types-golang-64.sdb");
+	free(go64_path);
+
+	// Existing runtime._type must NOT be overwritten.
+	RzBaseType *kept = rz_type_db_get_base_type(typedb, "runtime._type");
+	mu_assert_notnull(kept, "runtime._type exists");
+	mu_assert_eq(kept->struct_data.members.len, 1, "existing runtime._type preserved");
+	RzTypeStructMember *m0 = rz_vector_index_ptr(&kept->struct_data.members, 0);
+	mu_assert_streq(m0->name, "dwarf_marker", "existing member preserved");
+
+	// Missing Go base types must be loaded.
+	mu_assert_notnull(rz_type_db_get_base_type(typedb, "abi.Type"), "abi.Type merged");
+	mu_assert_notnull(rz_type_db_get_base_type(typedb, "funcval"), "funcval merged");
+	mu_assert_null(rz_type_db_get_base_type(typedb, "error"), "global error typedef not injected");
+
+	// Missing path returns false cleanly.
+	mu_assert_false(rz_type_db_merge_sdb(typedb, "/nonexistent/types-golang-missing.sdb"), "missing path returns false");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_types_save);
 	mu_run_test(test_types_load);
 	mu_run_test(test_types_load_enum_underlying_forward);
+	mu_run_test(test_types_merge_sdb_preserves_existing);
 	return tests_passed != tests_run;
 }
 
