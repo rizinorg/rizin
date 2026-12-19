@@ -915,6 +915,132 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+static bool is_valid_utf8_str(const char *s) {
+	const ut8 *p = (const ut8 *)s;
+	while (*p) {
+		if (*p < 0x80) {
+			p++;
+		} else if ((*p & 0xe0) == 0xc0) {
+			if ((p[1] & 0xc0) != 0x80) {
+				return false;
+			}
+			p += 2;
+		} else if ((*p & 0xf0) == 0xe0) {
+			if ((p[1] & 0xc0) != 0x80 || (p[2] & 0xc0) != 0x80) {
+				return false;
+			}
+			p += 3;
+		} else if ((*p & 0xf8) == 0xf0) {
+			if ((p[1] & 0xc0) != 0x80 || (p[2] & 0xc0) != 0x80 || (p[3] & 0xc0) != 0x80) {
+				return false;
+			}
+			p += 4;
+		} else {
+			return false;
+		}
+	}
+	return true;
+}
+
+#define DISASM_STR_BASE 0x1000
+#define DISASM_STR_SIZE 0x400
+
+bool test_disasm_str_comment_clamp_and_utf8_truncation(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x400", RZ_PERM_RWX, DISASM_STR_BASE);
+	mu_assert_notnull(cf, "open malloc://0x400");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, DISASM_STR_BASE, DISASM_STR_SIZE);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+	rz_config_set_integer(core->config, "scr.color", 0);
+
+	ut8 img[DISASM_STR_SIZE];
+	memset(img, 0x90, sizeof(img));
+
+	// 1) Non-NUL-terminated UTF-16LE string "HELLO=" (12 bytes) at 0x1100 followed immediately
+	//    by non-NUL UTF-16LE garbage (0x00, 0x80 = U+8000, 'X', 0x00) as in .NET #US heaps.
+	//    0x1000: lea rax, [rip + 0xf9] (48 8d 05 f9 00 00 00) -> 0x1100
+	const ut8 insn1[] = { 0x48, 0x8d, 0x05, 0xf9, 0x00, 0x00, 0x00 };
+	memcpy(img + 0x00, insn1, sizeof(insn1));
+	const ut8 utf16_non_nul[] = {
+		'H', 0, 'E', 0, 'L', 0, 'L', 0, 'O', 0, '=', 0,
+		0x00, 0x80, 'X', 0x00, 'Y', 0x00, 0x00, 0x00
+	};
+	memcpy(img + 0x100, utf16_non_nul, sizeof(utf16_non_nul));
+
+	// 2) Long UTF-8 string (>128 bytes) with 3-byte UTF-8 runes straddling byte 128 at 0x1200.
+	//    0x1010: lea rbx, [rip + 0x1e9] (48 8d 1d e9 01 00 00) -> 0x1200
+	const ut8 insn2[] = { 0x48, 0x8d, 0x1d, 0xe9, 0x01, 0x00, 0x00 };
+	memcpy(img + 0x10, insn2, sizeof(insn2));
+	memset(img + 0x200, 'A', 127);
+	// 3-byte UTF-8 U+4E2D (0xe4 0xb8 0xad) starting at offset 127 (straddles 128)
+	img[0x200 + 127] = 0xe4;
+	img[0x200 + 128] = 0xb8;
+	img[0x200 + 129] = 0xad;
+	img[0x200 + 130] = 'Z';
+	img[0x200 + 131] = 0x00;
+
+	// 3) Concatenated non-NUL-terminated UTF-8 strings ("TEST" + "QW") with adjacent meta entries at 0x1300/0x1304
+	//    0x1020: lea rcx, [rip + 0x2d9] (48 8d 0d d9 02 00 00) -> 0x1300
+	const ut8 insn3[] = { 0x48, 0x8d, 0x0d, 0xd9, 0x02, 0x00, 0x00 };
+	memcpy(img + 0x20, insn3, sizeof(insn3));
+	const ut8 concat_utf8[] = { 'T', 'E', 'S', 'T', 'Q', 'W', 0 };
+	memcpy(img + 0x300, concat_utf8, sizeof(concat_utf8));
+
+	// 4) Scanner-shortened NUL-terminated C string with control byte ("Ctrl:\x0bEnd\0") at 0x1340
+	//    0x1030: lea rdx, [rip + 0x309] (48 8d 15 09 03 00 00) -> 0x1340
+	const ut8 insn4[] = { 0x48, 0x8d, 0x15, 0x09, 0x03, 0x00, 0x00 };
+	memcpy(img + 0x30, insn4, sizeof(insn4));
+	const ut8 ctrl_cstr[] = { 'C', 't', 'r', 'l', ':', '\v', 'E', 'n', 'd', 0 };
+	memcpy(img + 0x340, ctrl_cstr, sizeof(ctrl_cstr));
+
+	mu_assert_true(rz_io_write_at(core->io, DISASM_STR_BASE, img, sizeof(img)), "write test img");
+
+	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF16LE,
+		DISASM_STR_BASE + 0x100, 12, "HELLO=");
+	rz_flag_set(core->flags, "str.HELLO", DISASM_STR_BASE + 0x100, 12);
+	rz_flag_set(core->flags, "str.LONGUTF8", DISASM_STR_BASE + 0x200, 132);
+	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF8,
+		DISASM_STR_BASE + 0x300, 4, "TEST");
+	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF8,
+		DISASM_STR_BASE + 0x304, 2, "QW");
+	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_8BIT,
+		DISASM_STR_BASE + 0x340, 5, "Ctrl:");
+	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_8BIT,
+		DISASM_STR_BASE + 0x345, 4, "\vEnd");
+	rz_flag_set(core->flags, "str.Ctrl", DISASM_STR_BASE + 0x340, 5);
+
+	char *out1 = rz_core_cmd_str(core, "pd 1 @ 0x1000");
+	mu_assert_notnull(out1, "pd 1 @ 0x1000");
+	mu_assert_notnull(strstr(out1, "u\"HELLO=\""), "meta-clamped UTF-16LE stops at exact 12-byte boundary");
+	mu_assert_null(strstr(out1, "XY"), "meta-clamped UTF-16LE does not overrun into trailing bytes");
+	free(out1);
+
+	char *out2 = rz_core_cmd_str(core, "pd 1 @ 0x1010");
+	mu_assert_notnull(out2, "pd 1 @ 0x1010");
+	mu_assert_true(is_valid_utf8_str(out2), "128-byte truncated string comment remains valid UTF-8");
+	mu_assert_null(strstr(out2, "Z"), "long string truncated before trailing Z");
+	free(out2);
+
+	char *out3 = rz_core_cmd_str(core, "pd 1 @ 0x1020");
+	mu_assert_notnull(out3, "pd 1 @ 0x1020");
+	mu_assert_notnull(strstr(out3, "\"TEST\""), "adjacent-meta UTF-8 stops at 4-byte boundary");
+	mu_assert_null(strstr(out3, "QW"), "adjacent-meta UTF-8 does not overrun into next string");
+	free(out3);
+
+	char *out4 = rz_core_cmd_str(core, "pd 1 @ 0x1030");
+	mu_assert_notnull(out4, "pd 1 @ 0x1030");
+	mu_assert_notnull(strstr(out4, "Ctrl:\\vEnd"), "NUL-terminated C string with control byte is not prematurely clamped");
+	free(out4);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+#undef DISASM_STR_BASE
+#undef DISASM_STR_SIZE
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1065,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_disasm_str_comment_clamp_and_utf8_truncation);
 	return tests_passed != tests_run;
 }
 
