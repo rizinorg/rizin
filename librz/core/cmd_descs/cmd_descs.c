@@ -350,6 +350,7 @@ static const RzCmdDescArg analysis_graph_dataref_args[2];
 static const RzCmdDescArg analysis_graph_dataref_global_args[2];
 static const RzCmdDescArg analysis_graph_callgraph_function_args[2];
 static const RzCmdDescArg analysis_graph_callgraph_global_args[2];
+static const RzCmdDescArg analysis_graph_callgraph_path_args[3];
 static const RzCmdDescArg analysis_graph_icfg_args[2];
 static const RzCmdDescArg analysis_graph_cfg_args[2];
 static const RzCmdDescArg analysis_graph_bb_function_args[2];
@@ -6066,6 +6067,27 @@ static const RzCmdDescArg analysis_graph_callgraph_global_args[] = {
 static const RzCmdDescHelp analysis_graph_callgraph_global_help = {
 	.summary = "Global callgraph",
 	.args = analysis_graph_callgraph_global_args,
+};
+
+static const RzCmdDescArg analysis_graph_callgraph_path_args[] = {
+	{
+		.name = "addr1",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.optional = true,
+
+	},
+	{
+		.name = "addr2",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_graph_callgraph_path_help = {
+	.summary = "Shortest callgraph path between functions or from entry point",
+	.args = analysis_graph_callgraph_path_args,
 };
 
 static const RzCmdDescArg analysis_graph_icfg_args[] = {
@@ -23809,6 +23831,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analysis_graph_callgraph_global_cd = rz_cmd_desc_argv_new(core->rcmd, ag_cd, "agC", rz_analysis_graph_callgraph_global_handler, &analysis_graph_callgraph_global_help);
 	rz_warn_if_fail(analysis_graph_callgraph_global_cd);
+
+	RzCmdDesc *analysis_graph_callgraph_path_cd = rz_cmd_desc_argv_state_new(core->rcmd, ag_cd, "agp", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_graph_callgraph_path_handler, &analysis_graph_callgraph_path_help);
+	rz_warn_if_fail(analysis_graph_callgraph_path_cd);
 
 	RzCmdDesc *analysis_graph_icfg_cd = rz_cmd_desc_argv_new(core->rcmd, ag_cd, "agCi", rz_analysis_graph_icfg_handler, &analysis_graph_icfg_help);
 	rz_warn_if_fail(analysis_graph_icfg_cd);

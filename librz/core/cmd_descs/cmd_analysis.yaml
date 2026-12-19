@@ -1150,6 +1150,20 @@ commands:
             type: RZ_CMD_ARG_TYPE_CHOICES
             default_value: "ascii"
             choices_cb: rz_analysis_graph_format_choices
+      - name: agp
+        summary: Shortest callgraph path between functions or from entry point
+        cname: analysis_graph_callgraph_path
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
+        args:
+          - name: addr1
+            type: RZ_CMD_ARG_TYPE_RZNUM
+            optional: true
+          - name: addr2
+            type: RZ_CMD_ARG_TYPE_RZNUM
+            optional: true
       - name: agCi
         summary: Inter-procedual control flow graph
         cname: analysis_graph_icfg
