@@ -1193,6 +1193,23 @@ typedef struct rz_line_ns_completion_result_t {
 typedef RzLineNSCompletionResult *(*RzLineNSCompletionCb)(RzLineBuffer *buf, RzLinePromptType prompt_type, void *user);
 
 /**
+ * \brief Syntax-highlight callback for the interactive prompt.
+ *
+ * Called by __print_prompt() whenever the input line is redrawn.
+ * Receives the raw input string and must return a newly-allocated,
+ * NUL-terminated string containing ANSI escape codes that colour the
+ * same text.  The length of the visible (non-escape) content MUST be
+ * identical to \p input_len so cursor positioning stays correct.
+ * The caller frees the returned string.  Return NULL to fall back to
+ * the plain (uncoloured) render.
+ *
+ * \param buf     Current line buffer (read-only; do not modify).
+ * \param user    Opaque pointer registered alongside this callback.
+ * \return Heap-allocated ANSI-coloured replacement string, or NULL.
+ */
+typedef char *(*RzLineHighlightCb)(const RzLineBuffer *buf, void *user);
+
+/**
  * Autocompletion callback data.
  */
 struct rz_line_ns_completion_t {
@@ -1248,6 +1265,9 @@ struct rz_line_t {
 	RzList /*<char *>*/ *sdbshell_hist;
 	RzListIter /*<char *>*/ *sdbshell_hist_iter;
 	RzVirtTermMode vtmode;
+	/* syntax highlighting */
+	RzLineHighlightCb highlight; ///< Optional callback that returns an ANSI-coloured copy of the input buffer.
+	void *highlight_user; ///< Opaque pointer forwarded to \p highlight.
 }; /* RzLine */
 
 #ifdef RZ_API
@@ -1256,6 +1276,14 @@ RZ_API RZ_OWN RzLine *rz_line_new(RzCons *cons);
 RZ_API void rz_line_free(RZ_NULLABLE RzLine *line);
 RZ_API RZ_OWN char *rz_line_get_prompt(RZ_NONNULL RzLine *line);
 RZ_API void rz_line_set_prompt(RZ_NONNULL RzLine *line, RZ_NONNULL const char *prompt);
+RZ_API void rz_line_set_highlight(RZ_NONNULL RzLine *line, RZ_NULLABLE RzLineHighlightCb cb, RZ_NULLABLE void *user);
+
+/* Syntax-highlight context (highlight.c) */
+typedef struct rz_line_highlight_ctx_t RzLineHighlightCtx;
+RZ_API RZ_OWN RzLineHighlightCtx *rz_line_highlight_ctx_new(RZ_NULLABLE const RzConsPrintablePalette *pal);
+RZ_API void rz_line_highlight_ctx_free(RZ_NULLABLE RzLineHighlightCtx *ctx);
+RZ_API char *rz_line_highlight_rzshell(const RzLineBuffer *buf, void *user);
+
 RZ_API bool rz_line_dietline_init(RZ_NONNULL RzLine *line);
 RZ_API void rz_line_clipboard_push(RZ_NONNULL RzLine *line, RZ_NONNULL const char *str);
 RZ_API void rz_line_hist_free(RZ_NULLABLE RzLine *line);

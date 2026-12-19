@@ -317,6 +317,7 @@ struct rz_core_t {
 	ut64 rc; // command's return code .. related to num->value;
 	RzLib *lib;
 	RzCmd *rcmd;
+	RzLineHighlightCtx *hl_ctx; ///< Syntax-highlight context for the interactive prompt. Freed in rz_core_free().
 	RzCmdDescriptor root_cmd_descriptor;
 	RzList /*<RzCmdDescriptor *>*/ *cmd_descriptors;
 	/* ^^ */
