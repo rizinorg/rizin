@@ -36,6 +36,7 @@ typedef struct rz_hash_plugin_t {
 	RzHashSize (*digest_size)(void *context);
 	RzHashSize (*block_size)(void *context);
 	bool (*init)(void *context);
+	bool (*set_seed)(void *context, ut64 seed);
 	bool (*update)(void *context, const ut8 *data, ut64 size);
 	bool (*final)(void *context, ut8 *digest);
 	bool (*small_block)(const ut8 *data, ut64 size, ut8 **digest, RzHashSize *digest_size);
@@ -94,7 +95,10 @@ RZ_API RZ_OWN char *rz_hash_cfg_randomart(RZ_NONNULL const ut8 *buffer, ut32 len
 RZ_API double rz_hash_ssdeep_compare(RZ_NONNULL const char *hash1, RZ_NONNULL const char *hash2);
 RZ_API RZ_OWN char *rz_hash_ssdeep(RZ_NONNULL const ut8 *input, size_t size);
 RZ_API ut32 rz_hash_xxhash(RZ_NONNULL const ut8 *input, size_t size);
+RZ_API ut32 rz_hash_xxhash_seeded(RZ_NONNULL const ut8 *input, size_t size, ut32 seed);
 RZ_API ut64 rz_hash_xxhash64(RZ_NONNULL const ut8 *input, size_t size);
+RZ_API ut64 rz_hash_xxhash64_seeded(RZ_NONNULL const ut8 *input, size_t size, ut64 seed);
+RZ_API ut32 rz_hash_murmur3_x86_32(RZ_NONNULL const ut8 *input, size_t size, ut32 seed);
 RZ_API double rz_hash_temperature(RZ_NONNULL const ut8 *data, ut64 len);
 RZ_API double rz_hash_entropy(RZ_NONNULL const ut8 *data, ut64 len);
 RZ_API double rz_hash_entropy_fraction(RZ_NONNULL const ut8 *data, ut64 len);
