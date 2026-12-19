@@ -45,10 +45,13 @@ static ut8 get_register_id(char reg) {
 	return p ? (int)(size_t)(p - regs) : 0;
 }
 
-static void clean_line(char *oline, const char *line) {
-	int cn = 0, n = 0;
+static void clean_line(char *oline, size_t oline_sz, const char *line) {
+	size_t cn = 0, n = 0;
 
-	while (line[cn] != 0 && line[cn] != '\n' && line[cn] != ';') {
+	if (!oline_sz) {
+		return;
+	}
+	while (line[cn] != 0 && line[cn] != '\n' && line[cn] != ';' && n + 1 < oline_sz) {
 		if (line[cn] >= '!' && line[cn] <= '~') {
 			char current_char = line[cn];
 
@@ -76,9 +79,13 @@ static ut8 decode_parameter(char *param, int *extra_word_needed, ut16 *extra_wor
 		first_sqbracket = 1;
 		param++;
 	}
-	if (param[strlen(param) - 1] == ']') {
+	size_t plen = strlen(param);
+	if (!plen) {
+		return 0;
+	}
+	if (param[plen - 1] == ']') {
 		last_sqbracket = 1;
-		param[strlen(param) - 1] = 0;
+		param[plen - 1] = 0;
 	}
 
 	/* Check for errors */
@@ -219,8 +226,7 @@ int dcpu16_assemble(ut8 *out, const char *unoline) {
 	int non_basic_opcode = 0;
 	char line[256] = { 0 }, *param;
 	int off = 0;
-	// uberflow!
-	clean_line(line, unoline);
+	clean_line(line, sizeof(line), unoline);
 
 	if (!(*line))
 		return 0;
@@ -276,8 +282,8 @@ int dcpu16_assemble(ut8 *out, const char *unoline) {
 		ut8 paramA = 0, paramB = 0;
 
 		/* Find comma */
-		int cn = 0;
-		while (cn < 256 && param[cn] != ',' && param[cn] != '\n' && param[cn] != 0)
+		size_t cn = 0;
+		while (param[cn] != ',' && param[cn] != '\n' && param[cn] != 0)
 			cn++;
 
 		if (param[cn] == ',') {
