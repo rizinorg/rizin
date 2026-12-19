@@ -1180,3 +1180,19 @@ EXPECT=<<EOF
 AAA
 EOF
 RUN
+
+NAME=rz-ax -I rejects incomplete IPv4 address
+TOOL=rz-ax
+ARGS=-I 1.2.3
+EXIT_STATUS=1
+EXPECT=
+RUN
+
+NAME=rz-ax -i empty string no underflow
+FILE==
+CMDS=!rz-ax -i ""
+EXPECT=<<EOF
+unsigned char buf[] = {};
+unsigned int buf_len = 0;
+EOF
+RUN
