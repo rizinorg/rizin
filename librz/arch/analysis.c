@@ -1172,13 +1172,84 @@ RZ_API void rz_analysis_noreturn_drop(RzAnalysis *analysis, const char *expr) {
 	sdb_noret_func_unset(NDB, fcnname);
 }
 
+static bool is_golang_noreturn_symbol(const char *name) {
+	if (RZ_STR_ISEMPTY(name)) {
+		return false;
+	}
+	if (rz_str_startswith(name, "sym.go.")) {
+		name += strlen("sym.go.");
+	} else if (rz_str_startswith(name, "sym.")) {
+		name += strlen("sym.");
+	}
+	if (name[0] != 'r' && name[0] != 'o' && name[0] != 's') {
+		return false;
+	}
+	if (strstr(name, ".func") || strstr(name, ".deferwrap")) {
+		return false;
+	}
+	static const char *const noreturn_prefixes[] = {
+		"runtime.goPanic",
+		"runtime.panicIndex",
+		"runtime.panicSlice",
+		"runtime.panicBounds",
+		"runtime.panicExtend",
+		"runtime.panicunsafe",
+		"runtime.panicMakeslice",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(noreturn_prefixes); i++) {
+		if (rz_str_startswith(name, noreturn_prefixes[i])) {
+			return true;
+		}
+	}
+	static const char *const noreturn_syms[] = {
+		"runtime.gopanic",
+		"runtime.panicdottypeE",
+		"runtime.panicdottypeI",
+		"runtime.panicmem",
+		"runtime.panicmemAddr",
+		"runtime.panicshift",
+		"runtime.panicdivide",
+		"runtime.panicoverflow",
+		"runtime.panicfloat",
+		"runtime.panicwrap",
+		"runtime.panicnildottype",
+		"runtime.panicrangestate",
+		"runtime.throw",
+		"runtime.fatalthrow",
+		"runtime.fatal",
+		"runtime.fatalpanic",
+		"runtime.exit",
+		"os.Exit",
+		"syscall.Exit",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(noreturn_syms); i++) {
+		size_t len = strlen(noreturn_syms[i]);
+		if (!strncmp(name, noreturn_syms[i], len) &&
+			(name[len] == '\0' || RZ_STR_EQ(name + len, ".abi0") || RZ_STR_EQ(name + len, ".abiinternal"))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static bool rz_analysis_is_noreturn(RzAnalysis *analysis, const char *name) {
 	return rz_type_func_is_noreturn(analysis->typedb, name) ||
 		sdb_noret_func_get(analysis->sdb_noret, name);
 }
 
-static bool rz_analysis_noreturn_at_name(RzAnalysis *analysis, const char *name) {
-	if (rz_analysis_is_noreturn(analysis, name)) {
+/**
+ * \brief Check whether a function or symbol \p name is known to never return.
+ *
+ * Checks the type DB, noreturn SDB, guessed C names, `reloc.` prefixes, and
+ * Go runtime/stdlib noreturn symbols.
+ *
+ * \param analysis RzAnalysis instance
+ * \param name     Function or symbol name to inspect
+ * \return true if \p name is known to never return
+ */
+RZ_API bool rz_analysis_noreturn_at_name(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *name) {
+	rz_return_val_if_fail(analysis && name, false);
+	if (rz_analysis_is_noreturn(analysis, name) || is_golang_noreturn_symbol(name)) {
 		return true;
 	}
 	char *tmp = rz_analysis_function_name_guess(analysis->typedb, (char *)name);

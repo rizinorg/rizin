@@ -867,6 +867,28 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+bool test_noreturn_golang_symbols(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+
+	mu_assert_true(rz_analysis_noreturn_at_name(analysis, "runtime.gopanic"), "runtime.gopanic");
+	mu_assert_true(rz_analysis_noreturn_at_name(analysis, "sym.go.runtime.throw"), "sym.go.runtime.throw");
+	mu_assert_true(rz_analysis_noreturn_at_name(analysis, "sym.runtime.panicIndexU"), "sym.runtime.panicIndexU");
+	mu_assert_true(rz_analysis_noreturn_at_name(analysis, "runtime.goPanicSlice3Alen"), "runtime.goPanicSlice3Alen");
+	mu_assert_true(rz_analysis_noreturn_at_name(analysis, "runtime.fatalthrow.abi0"), "runtime.fatalthrow.abi0");
+	mu_assert_true(rz_analysis_noreturn_at_name(analysis, "os.Exit.abiinternal"), "os.Exit.abiinternal");
+	mu_assert_true(rz_analysis_noreturn_at_name(analysis, "syscall.Exit"), "syscall.Exit");
+
+	mu_assert_false(rz_analysis_noreturn_at_name(analysis, ""), "empty");
+	mu_assert_false(rz_analysis_noreturn_at_name(analysis, "runtime.panicCheck1"), "panicCheck1 returns");
+	mu_assert_false(rz_analysis_noreturn_at_name(analysis, "runtime.gopanic.func1"), "closure returns");
+	mu_assert_false(rz_analysis_noreturn_at_name(analysis, "runtime.throw.deferwrap1"), "deferwrap returns");
+	mu_assert_false(rz_analysis_noreturn_at_name(analysis, "main.main"), "main.main returns");
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -879,6 +901,7 @@ int all_tests() {
 	mu_run_test(test_rz_analysis_function_set_type_str);
 	mu_run_test(test_rz_analysis_function_set_cc);
 	mu_run_test(test_noreturn_functions_list);
+	mu_run_test(test_noreturn_golang_symbols);
 	mu_run_test(test_analysis_function_rename);
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
