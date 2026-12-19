@@ -13,6 +13,7 @@
 #include <rz_inquiry/rz_il_cache.h>
 #include <rz_arch.h>
 #include <rz_io.h>
+#include <rz_sorted_merged_range_set.h>
 
 #define RZ_ABSINT_STR_TOP    "⊤"
 #define RZ_ABSINT_STR_BOTTOM "⊥"
@@ -177,9 +178,54 @@ typedef enum rz_absint_lift_block_result_t {
 	RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK ///< interpreter is signaled to stop
 } RzAbsIntLiftBlockResult;
 
+/**
+ * \brief The set of addresses whose loads take their value from the image (read-only memory).
+ * Loads from any other address are top.
+ */
+typedef struct rz_absint_ro_mem_t {
+	/**
+	 * \brief Which member of the union is active.
+	 */
+	enum {
+		RZ_ABSINT_MEM_RO_ALL, ///< read-only unless in all.exclude
+		RZ_ABSINT_MEM_RO_NONE, ///< read-only only if in none.include
+		RZ_ABSINT_MEM_RO_SOME, ///< read-only if in some.include and not in some.exclude (exclude wins)
+	} kind;
+	union {
+		/**
+		 * \brief Active if kind == RZ_ABSINT_MEM_RO_ALL.
+		 */
+		struct {
+			RzSortedMergedRangeSet exclude; ///< Addresses that are not read-only.
+		} all;
+		/**
+		 * \brief Active if kind == RZ_ABSINT_MEM_RO_NONE.
+		 */
+		struct {
+			RzSortedMergedRangeSet include; ///< The only addresses that are read-only.
+		} none;
+		/**
+		 * \brief Active if kind == RZ_ABSINT_MEM_RO_SOME.
+		 */
+		struct {
+			RzSortedMergedRangeSet include; ///< Addresses that are read-only unless also in exclude.
+			RzSortedMergedRangeSet exclude; ///< Addresses that are not read-only, even if in include.
+		} some;
+	};
+} RzAbsIntROMem;
+
+/**
+ * \brief How the interpreter treats memory loads and stores.
+ */
+typedef struct rz_absint_mem_policy_t {
+	RzAbsIntROMem ro_mem; ///< Which loads read from the image.
+	bool tracked; ///< Reserved for remembering stores outside of ro_mem (#6749), always false until store tracking lands.
+} RzAbsIntMemPolicy;
+
 typedef struct rz_absint_config_t {
 	const RzAbsIntValueDomain *val_domain;
 	RzAbsIntTraceOptions trace_opts;
+	RZ_NULLABLE const RzAbsIntMemPolicy *mem_policy; ///< Points to RzAbsIntDriverConfig.mem_policy. NULL means every load from memory 0 reads from the image.
 
 	void *cb_user;
 	RzAbsIntIOReadResult (*io_read)(RZ_NONNULL RZ_BORROW RzAbsIntIOReadRequest *req, void *user);
@@ -270,6 +316,13 @@ typedef struct rz_absint_driver_config_t {
 	size_t n_threads; ///< Number of interpreter threads spawned.
 	char *(*choose_fcn_name)(ut64 addr, void *priv_data); ///< Callback to generate a function name for the given address.
 	void *choose_fcn_name_priv_data; ///< Private data for the function name chooser.
+	/**
+	 * \brief Policy for which loads read from the image.
+	 * Only ever applies to IL memory 0: loads from any other memory are top,
+	 * since extra memories are mostly unused and have unclear RO constraints.
+	 * Ownership of its range sets passes to rz_absint_driver_run, which finalizes them.
+	 */
+	RZ_OWN RzAbsIntMemPolicy mem_policy;
 } RzAbsIntDriverConfig;
 
 RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config);
