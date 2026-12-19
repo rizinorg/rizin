@@ -254,6 +254,8 @@ RZ_API RzAnalysisClassErr rz_analysis_class_rename(RzAnalysis *analysis, const c
 			if (key && new_key) {
 				rename_key(analysis->sdb_classes_attrs, key, new_key);
 			}
+			free(key);
+			free(new_key);
 			sdb_aforeach_next(attr_type_cur);
 		}
 		free(attr_types);
@@ -392,7 +394,11 @@ static RzAnalysisClassErr rz_analysis_class_delete_attr_raw(RzAnalysis *analysis
 	if (key) {
 		sdb_array_remove(analysis->sdb_classes_attrs, key, attr_id);
 		if (!sdb_exists(analysis->sdb_classes_attrs, key)) {
-			sdb_array_remove(analysis->sdb_classes_attrs, key_attr_types(class_name), attr_type_str);
+			char *types_key = key_attr_types(class_name);
+			if (types_key) {
+				sdb_array_remove(analysis->sdb_classes_attrs, types_key, attr_type_str);
+				free(types_key);
+			}
 		}
 		free(key);
 	}
@@ -453,8 +459,11 @@ static RzAnalysisClassErr rz_analysis_class_rename_attr_raw(RzAnalysis *analysis
 		char *content = sdb_get(analysis->sdb_classes_attrs, key);
 		if (content) {
 			sdb_remove(analysis->sdb_classes_attrs, key);
+			free(key);
 			key = key_attr_content(class_name, attr_type_str, attr_id_new);
-			sdb_set(analysis->sdb_classes_attrs, key, content);
+			if (key) {
+				sdb_set(analysis->sdb_classes_attrs, key, content);
+			}
 			free(content);
 		}
 		free(key);
@@ -465,8 +474,11 @@ static RzAnalysisClassErr rz_analysis_class_rename_attr_raw(RzAnalysis *analysis
 		char *content = sdb_get(analysis->sdb_classes_attrs, key);
 		if (content) {
 			sdb_remove(analysis->sdb_classes_attrs, key);
+			free(key);
 			key = key_attr_content_specific(class_name, attr_type_str, attr_id_new);
-			sdb_set(analysis->sdb_classes_attrs, key, content);
+			if (key) {
+				sdb_set(analysis->sdb_classes_attrs, key, content);
+			}
 			free(content);
 		}
 		free(key);
