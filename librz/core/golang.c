@@ -4,8 +4,12 @@
 #include <rz_core.h>
 #include "core_private.h"
 
-#define GO_MAX_STRING_SIZE 0x4000
-#define GO_MAX_TABLE_SIZE  0x10000
+#define GO_MAX_STRING_SIZE      0x4000
+#define GO_MAX_TABLE_SIZE       0x10000
+#define GO_STR_MIN_BUF_CAP      256
+#define GO_STR_MIN_FLAG_LEN     5
+#define GO_STR_MIN_CODEPOINTS   2
+#define GO_STR_UNSET_BATCH_SIZE 16
 
 #define GO_1_2  (12)
 #define GO_1_16 (116)
@@ -1004,9 +1008,77 @@ static bool add_new_bin_string(RzCore *core, const char *string, ut64 vaddr, ut3
 	return true;
 }
 
+static bool is_valid_go_utf8_string(const char *buf, size_t len) {
+	size_t pos = 0;
+	size_t n_codepoints = 0;
+	bool has_printable = false;
+	while (pos < len) {
+		if (buf[pos] == '\0') {
+			return false;
+		}
+		RzCodePoint cp = 0;
+		size_t step = rz_utf8_decode((const ut8 *)buf + pos, len - pos, &cp, true);
+		if (!step) {
+			return false;
+		}
+		if (cp == '\t' || cp == '\n' || cp == '\r') {
+			n_codepoints++;
+			pos += step;
+			continue;
+		}
+		if (!rz_unicode_code_point_is_printable(cp)) {
+			return false;
+		}
+		if (cp != ' ') {
+			has_printable = true;
+		}
+		n_codepoints++;
+		pos += step;
+	}
+	return has_printable && n_codepoints >= GO_STR_MIN_CODEPOINTS;
+}
+
+static void unset_string_flags_at(RzFlag *flags, ut64 addr) {
+	const RzSpace *strings_space = rz_flag_space_get(flags, RZ_FLAGS_FS_STRINGS);
+	if (!strings_space) {
+		return;
+	}
+	RzFlagItem *batch[GO_STR_UNSET_BATCH_SIZE];
+	for (;;) {
+		const RzList /*<RzFlagItem *>*/ *list = rz_flag_get_list(flags, addr);
+		if (!list) {
+			return;
+		}
+		size_t count = 0;
+		RzListIter *it;
+		RzFlagItem *item;
+		rz_list_foreach (list, it, item) {
+			if (item->space != strings_space) {
+				continue;
+			}
+			batch[count++] = item;
+			if (count == RZ_ARRAY_SIZE(batch)) {
+				break;
+			}
+		}
+		if (!count) {
+			return;
+		}
+		bool removed_any = false;
+		for (size_t i = 0; i < count; i++) {
+			if (rz_flag_unset(flags, batch[i])) {
+				removed_any = true;
+			}
+		}
+		if (!removed_any || count < RZ_ARRAY_SIZE(batch)) {
+			return;
+		}
+	}
+}
+
 static bool recover_string_at(GoStrRecover *ctx, ut64 str_addr, ut64 str_size) {
 	// check that the values are acceptable.
-	if (str_size < 2 || str_size > GO_MAX_STRING_SIZE || str_addr < 1 || str_addr == UT64_MAX) {
+	if (str_size < GO_STR_MIN_CODEPOINTS || str_size > GO_MAX_STRING_SIZE || str_addr < 1 || str_addr == UT64_MAX) {
 		return false;
 	}
 
@@ -1025,7 +1097,7 @@ static bool recover_string_at(GoStrRecover *ctx, ut64 str_addr, ut64 str_size) {
 	const size_t n_prefix = strlen("str.");
 	size_t req_cap = (size_t)str_size + n_prefix + 1;
 	if (req_cap > ctx->buf_cap) {
-		size_t new_cap = RZ_MAX(req_cap, 256);
+		size_t new_cap = RZ_MAX(req_cap, GO_STR_MIN_BUF_CAP);
 		char *new_raw = realloc(ctx->raw_buf, new_cap);
 		if (!new_raw) {
 			return false;
@@ -1049,7 +1121,7 @@ static bool recover_string_at(GoStrRecover *ctx, ut64 str_addr, ut64 str_size) {
 		return false;
 	}
 	raw[str_size] = 0;
-	if (rz_str_utf8_ansi_cols(raw) != str_size) {
+	if (!is_valid_go_utf8_string(raw, (size_t)str_size)) {
 		return false;
 	}
 
@@ -1062,7 +1134,7 @@ static bool recover_string_at(GoStrRecover *ctx, ut64 str_addr, ut64 str_size) {
 	rz_name_filter(flag + n_prefix, str_size, true);
 
 	// verify is a valid flag.
-	if (rz_str_utf8_ansi_cols(flag) < 5) {
+	if (rz_str_utf8_ansi_cols(flag) < GO_STR_MIN_FLAG_LEN) {
 		return false;
 	}
 
@@ -1071,8 +1143,8 @@ static bool recover_string_at(GoStrRecover *ctx, ut64 str_addr, ut64 str_size) {
 		return false;
 	}
 
-	// remove any flag already set at this address
-	rz_flag_unset_all_off(ctx->core->flags, str_addr);
+	// remove existing string flags at this address without touching other flagspaces
+	unset_string_flags_at(ctx->core->flags, str_addr);
 
 	// add string to string flag space.
 	rz_flag_space_push(ctx->core->flags, RZ_FLAGS_FS_STRINGS);
@@ -1270,14 +1342,14 @@ static bool decode_disp_set_addr(RzCore *core, GoStrInfo *info, ut64 pc, const u
 }
 // 0x004881da      48c7401003000000       mov   qword [rax + 0x10], 3
 // 0x004881e2      488d0d8d8c0100         lea   rcx, [0x004a0e76]
-go_asm_pattern_define(x86, 64, lea, "\x48\x00\x00\x00\x00\x00\x00", "\xff\x00\x00\x00\x00\x00\x00", true);
-go_asm_pattern_define(x86, 64, mov_imm0, "\xb9\x00\x00\x00\x00", "\xff\x00\x00\x00\x00", false);
+// 0x004881ea      4c8d05858c0100         lea   r8,  [0x004a0e76]
+go_asm_pattern_define(x86, 64, lea, "\x48\x8d\x05\x00\x00\x00\x00", "\xfb\xff\xc7\x00\x00\x00\x00", true);
+go_asm_pattern_define(x86, 64, mov_imm0, "\xb8\x00\x00\x00\x00", "\xfc\x00\x00\x00\x00", false);
 go_asm_pattern_define(x86, 64, mov_imm1, "\x48\xc7\x00\x00\x00\x00\x00\x00", "\xff\xff\x00\x00\x00\x00\x00\x00", false);
-go_asm_pattern_define(x86, 64, mov_imm2, "\x41\x00\x00\x00\x00\x00", "\xff\x00\x00\x00\x00\x00", false);
-go_asm_pattern_define(x86, 64, mov_imm3, "\xbb\x00\x00\x00\x00", "\xff\x00\x00\x00\x00", false);
-go_asm_pattern_define(x86, 64, mov_imm4, "\xbf\x00\x00\x00\x00", "\xff\x00\x00\x00\x00", false);
-go_asm_pattern_define(x86, 64, mov_reg0, "\x48\x00\x00\x00", "\xff\x00\x00\x00", false);
-go_asm_pattern_define(x86, 64, mov_reg1, "\x48\x00\x00\x00\x00", "\xff\x00\x00\x00\x00", false);
+go_asm_pattern_define(x86, 64, mov_imm2, "\x41\xb8\x00\x00\x00\x00", "\xff\xf8\x00\x00\x00\x00", false);
+go_asm_pattern_define(x86, 64, mov_imm3, "\xbe\x00\x00\x00\x00", "\xfe\x00\x00\x00\x00", false);
+go_asm_pattern_define(x86, 64, mov_reg0, "\x48\x89\x00\x00", "\xf8\xfd\x00\x00", false);
+go_asm_pattern_define(x86, 64, mov_reg1, "\x48\x89\x00\x00\x00", "\xf8\xfd\x00\x00\x00", false);
 
 static const GoSignature go_x64_lea_mov0_mov_signature[] = {
 	// lea   reg, [string_offset]
@@ -1300,55 +1372,48 @@ static const GoSignature go_x64_lea_mov1_mov_signature[] = {
 static const GoSignature go_x64_lea_mov0_signature[] = {
 	// lea   reg, [string_offset]
 	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
-	// mov   reg, string_size
+	// mov   r32, string_size (eax..ebx)
 	{ &go_asm_pattern_name(x86, 64, mov_imm0), &decode_val_set_size },
 };
 
 static const GoSignature go_x64_lea_mov1_signature[] = {
 	// lea   reg, [string_offset]
 	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
-	// mov   reg, string_size
+	// mov   r8d..r15d, string_size
 	{ &go_asm_pattern_name(x86, 64, mov_imm2), &decode_val_set_size },
 };
 
 static const GoSignature go_x64_lea_mov2_signature[] = {
 	// lea   reg, [string_offset]
 	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
-	// mov   reg, string_size
+	// mov   esi/edi, string_size
 	{ &go_asm_pattern_name(x86, 64, mov_imm3), &decode_val_set_size },
 };
 
-static const GoSignature go_x64_lea_mov3_signature[] = {
-	// lea   reg, [string_offset]
-	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
-	// mov   reg, string_size
-	{ &go_asm_pattern_name(x86, 64, mov_imm4), &decode_val_set_size },
-};
-
 static const GoSignature go_x64_mov0_lea_signature[] = {
-	// mov   reg, string_size
+	// mov   r32, string_size (eax..ebx)
 	{ &go_asm_pattern_name(x86, 64, mov_imm0), &decode_val_set_size },
 	// lea   reg, [string_offset]
 	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
 };
 
 static const GoSignature go_x64_mov1_lea_signature[] = {
-	// mov   reg, string_size
+	// mov   qword [reg + disp], string_size
 	{ &go_asm_pattern_name(x86, 64, mov_imm1), &decode_val_set_size },
 	// lea   reg, [string_offset]
 	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
 };
 
 static const GoSignature go_x64_mov2_lea_signature[] = {
-	// mov   reg, string_size
-	{ &go_asm_pattern_name(x86, 64, mov_imm3), &decode_val_set_size },
+	// mov   r8d..r15d, string_size
+	{ &go_asm_pattern_name(x86, 64, mov_imm2), &decode_val_set_size },
 	// lea   reg, [string_offset]
 	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
 };
 
 static const GoSignature go_x64_mov3_lea_signature[] = {
-	// mov   reg, string_size
-	{ &go_asm_pattern_name(x86, 64, mov_imm4), &decode_val_set_size },
+	// mov   esi/edi, string_size
+	{ &go_asm_pattern_name(x86, 64, mov_imm3), &decode_val_set_size },
 	// lea   reg, [string_offset]
 	{ &go_asm_pattern_name(x86, 64, lea), &decode_ptr_set_addr },
 };
@@ -1373,7 +1438,6 @@ static const GoSignatureTable go_x64_signatures[] = {
 	GO_SIG_TABLE_ENTRY(go_x64_lea_mov0_signature),
 	GO_SIG_TABLE_ENTRY(go_x64_lea_mov1_signature),
 	GO_SIG_TABLE_ENTRY(go_x64_lea_mov2_signature),
-	GO_SIG_TABLE_ENTRY(go_x64_lea_mov3_signature),
 	GO_SIG_TABLE_ENTRY(go_x64_mov0_lea_signature),
 	GO_SIG_TABLE_ENTRY(go_x64_mov1_lea_signature),
 	GO_SIG_TABLE_ENTRY(go_x64_mov2_lea_signature),
