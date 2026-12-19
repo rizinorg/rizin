@@ -798,6 +798,72 @@ bool test_rz_io_srec_malformed(void) {
 	mu_end;
 }
 
+static bool test_rz_io_ar_malformed_sizes(void) {
+	// Malformed ar archives covering negative sizes, repeated "/" headers, out-of-bounds positive
+	// sizes, and boundary/missing "//" filename lookup tables must fail cleanly.
+	static const char ar_neg_table[] =
+		"!<arch>\n"
+		"//              0           0     0     644     -1        `\n"
+		"0123456789abcdef";
+	static const char ar_neg_symtab[] =
+		"!<arch>\n"
+		"/               0           0     0     644     -60       `\n";
+	static const char ar_repeated_symtabs[] =
+		"!<arch>\n"
+		"/               0           0     0     644     0         `\n"
+		"/               0           0     0     644     0         `\n"
+		"/               0           0     0     644     0         `\n";
+	static const char ar_oob_size[] =
+		"!<arch>\n"
+		"foo.o/          0           0     0     644     999999    `\n"
+		"short";
+	static const char ar_missing_nametab[] =
+		"!<arch>\n"
+		"/0              0           0     0     644     0         `\n";
+	static const char ar_oob_nametab[] =
+		"!<arch>\n"
+		"//              0           0     0     644     4         `\n"
+		"a/\n\n"
+		"/4              0           0     0     644     0         `\n";
+
+	const char *cases[] = {
+		ar_neg_table,
+		ar_neg_symtab,
+		ar_repeated_symtabs,
+		ar_oob_size,
+		ar_missing_nametab,
+		ar_oob_nametab,
+	};
+	const size_t sizes[] = {
+		sizeof(ar_neg_table) - 1,
+		sizeof(ar_neg_symtab) - 1,
+		sizeof(ar_repeated_symtabs) - 1,
+		sizeof(ar_oob_size) - 1,
+		sizeof(ar_missing_nametab) - 1,
+		sizeof(ar_oob_nametab) - 1,
+	};
+
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		char *fname = rz_file_temp("rzar_test");
+		mu_assert_notnull(fname, "temp ar name");
+		mu_assert_true(rz_file_dump(fname, (const ut8 *)cases[i], sizes[i], false), "write ar fixture");
+
+		// Collapse any duplicate slashes (e.g. macOS TMPDIR) before forming ar://<path>//<entry>.
+		char *norm = rz_str_replace(rz_str_dup(fname), "//", "/", true);
+		char *uri = rz_str_newf("ar://%s//x", norm);
+		RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_R, 0);
+		mu_assert_null(desc, "malformed ar entry size must be rejected");
+		free(uri);
+		free(norm);
+		rz_file_rm(fname);
+		free(fname);
+	}
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -819,6 +885,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
 	mu_run_test(test_rz_io_srec_malformed);
+	mu_run_test(test_rz_io_ar_malformed_sizes);
 	return tests_passed != tests_run;
 }
 
