@@ -5042,7 +5042,11 @@ static int parseOperand(const RzAsm *a, const char *str, Operand *op, bool isrep
 				char *tmp;
 				tmp = malloc(strlen(str + pos) + 1);
 				strcpy(tmp, str + pos);
-				strtok(tmp, "+-");
+				char *tok = tmp + strspn(tmp, "+-");
+				char *delim = strpbrk(tok, "+-");
+				if (delim) {
+					*delim = '\0';
+				}
 				st64 read = getnum(a, tmp);
 				free(tmp);
 				temp *= read;
