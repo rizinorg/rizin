@@ -2733,27 +2733,38 @@ RZ_API RZ_OWN RzCoreAnalysisStats *rz_core_analysis_get_stats(RZ_NONNULL RzCore 
 	// iter all flags
 	struct block_flags_stat_t u = { .step = step, .from = from, .blocks = blocks };
 	rz_flag_foreach_range(core->flags, from, to, block_flags_stat, &u);
+	// count function once per block, even when several of its basic blocks are in it
+	RzAnalysisFunction **counted = RZ_NEWS0(RzAnalysisFunction *, count);
+	if (!counted) {
+		rz_core_analysis_stats_free(as);
+		return NULL;
+	}
 	// iter all functions
 	rz_list_foreach (fcns, iter, F) {
-		if (F->addr < from || F->addr > to) {
-			continue;
+		if (F->addr >= from && F->addr <= to) {
+			blocks[(F->addr - from) / step].functions++;
 		}
-		size_t piece = (F->addr - from) / step;
-		blocks[piece].functions++;
-		ut64 last_piece = RZ_MIN((F->addr + rz_analysis_function_linear_size(F) - 1) / step, count - 1);
-		for (; piece <= last_piece; piece++) {
-			blocks[piece].in_functions++;
-		}
-		// iter all basic blocks
+		// iter all basic blocks, in_functions counts only the pieces a basic block is in,
+		// not the function's linear size, as it also covers the gaps between far apart blocks
 		rz_pvector_foreach (F->bbs, it) {
 			B = (RzAnalysisBlock *)*it;
-			if (B->addr < from || B->addr > to) {
+			if (!B->size || B->addr > to || B->addr + (B->size - 1) < from) {
 				continue;
 			}
-			piece = (B->addr - from) / step;
-			blocks[piece].blocks++;
+			if (B->addr >= from) {
+				blocks[(B->addr - from) / step].blocks++;
+			}
+			size_t piece = (RZ_MAX(B->addr, from) - from) / step;
+			size_t last_piece = (RZ_MIN(B->addr + (B->size - 1), to) - from) / step;
+			for (; piece <= last_piece; piece++) {
+				if (counted[piece] != F) {
+					counted[piece] = F;
+					blocks[piece].in_functions++;
+				}
+			}
 		}
 	}
+	free(counted);
 	// iter all symbols
 	RzBinObject *o = rz_bin_cur_object(core->bin);
 	RzPVector *symbols = o ? (RzPVector *)rz_bin_object_get_symbols(o) : NULL;
