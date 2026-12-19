@@ -186,9 +186,6 @@ pe32:
   IMAGE_DIRECTORY_ENTRY_IAT:
     VirtualAddress: 0x2000
     Size: 168
-  IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT:
-    VirtualAddress: 0x0
-    Size: 65535
 
 EOF
 RUN

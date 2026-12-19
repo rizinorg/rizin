@@ -7,30 +7,33 @@
 #undef PE_Word
 #undef PE_DWord
 #undef PE_VWord
-#undef RZ_BUF_READ_PE_DWORD
-#undef RZ_BUF_READ_PE_DWORD_AT
+#undef RZ_BUF_READ_PE_DWORD_OFFSET
 #undef PE_DWORD_MAX
+#undef PE_IMAGE_OPTIONAL_HEADER_DIRECTORIES_OFFSET
+#undef PE_EXPECTED_OPTIONAL_MAGIC
 
 #ifdef RZ_BIN_PE64
-#define PE_(name)               Pe64_##name
-#define ILT_MASK1               0x8000000000000000LL
-#define ILT_MASK2               0x7fffffffffffffffLL
-#define PE_Word                 ut16
-#define PE_DWord                ut64
-#define PE_VWord                ut32
-#define RZ_BUF_READ_PE_DWORD    rz_buf_read_le64
-#define RZ_BUF_READ_PE_DWORD_AT rz_buf_read_le64_at
-#define PE_DWORD_MAX            UT64_MAX
+#define PE_(name)                                   Pe64_##name
+#define ILT_MASK1                                   0x8000000000000000LL
+#define ILT_MASK2                                   0x7fffffffffffffffLL
+#define PE_Word                                     ut16
+#define PE_DWord                                    ut64
+#define PE_VWord                                    ut32
+#define RZ_BUF_READ_PE_DWORD_OFFSET                 rz_buf_read_le64_offset
+#define PE_DWORD_MAX                                UT64_MAX
+#define PE_IMAGE_OPTIONAL_HEADER_DIRECTORIES_OFFSET 112 ///< offset of the data directories in the optional header
+#define PE_EXPECTED_OPTIONAL_MAGIC                  PE_IMAGE_FILE_TYPE_PE32PLUS
 #else
-#define PE_(name)               Pe32_##name
-#define ILT_MASK1               0x80000000
-#define ILT_MASK2               0x7fffffff
-#define PE_Word                 ut16
-#define PE_DWord                ut32
-#define PE_VWord                ut32
-#define RZ_BUF_READ_PE_DWORD    rz_buf_read_le32
-#define RZ_BUF_READ_PE_DWORD_AT rz_buf_read_le32_at
-#define PE_DWORD_MAX            UT32_MAX
+#define PE_(name)                                   Pe32_##name
+#define ILT_MASK1                                   0x80000000
+#define ILT_MASK2                                   0x7fffffff
+#define PE_Word                                     ut16
+#define PE_DWord                                    ut32
+#define PE_VWord                                    ut32
+#define RZ_BUF_READ_PE_DWORD_OFFSET                 rz_buf_read_le32_offset
+#define PE_DWORD_MAX                                UT32_MAX
+#define PE_IMAGE_OPTIONAL_HEADER_DIRECTORIES_OFFSET 96 ///< offset of the data directories in the optional header
+#define PE_EXPECTED_OPTIONAL_MAGIC                  PE_IMAGE_FILE_TYPE_PE32
 #endif
 
 #ifndef _INCLUDE_RZ_BIN_PE_SPECS_H_
@@ -38,6 +41,49 @@
 
 #define PE_NAME_LENGTH   256
 #define PE_STRING_LENGTH 256
+
+// signatures and offsets used to detect the format
+#define PE_DOS_SIGNATURE              "MZ"
+#define PE_NT_SIGNATURE               "PE" ///< followed by two null bytes
+#define PE_PHARLAP_SIGNATURE          "PL" ///< Phar Lap TNT DOS extender
+#define PE_DOS_MAGIC_LE               0x5a4d ///< "MZ" in little-endian
+#define PE_NT_SIGNATURE_LE            0x00004550 ///< "PE\0\0" in little-endian
+#define PE_PHARLAP_SIGNATURE_LE       0x00004c50 ///< "PL\0\0" in little-endian
+#define PE_SIGNATURE_SIZE             2 ///< bytes of the signatures that are checked
+#define PE_NT_SIGNATURE_FIELD_SIZE    4 ///< size of the Signature field of the NT headers
+#define PE_DOS_HEADER_SIZE            64 ///< size of the MS-DOS header
+#define PE_DOS_HEADER_LFANEW_OFFSET   0x3c ///< offset of e_lfanew in the MS-DOS header
+#define PE_OPT_HEADER_ENTRY_OFFSET    16 ///< offset of AddressOfEntryPoint in the optional header
+#define PE_CHECKSUM_FIELD_SIZE        4 ///< size of the CheckSum field in the optional header
+#define PE_OPT_HEADER_CHECKSUM_OFFSET 0x40 ///< offset of the CheckSum field in the optional header (the same for PE32 and PE32+)
+
+// wiped-DOS-header NT header recovery and virtual-mapped memory dump constants
+#define PE_WIPED_NT_MIN_OFFSET       PE_DOS_HEADER_SIZE ///< earliest NT header offset after DOS header
+#define PE_WIPED_NT_MAX_OFFSET       0x400 ///< maximum scan offset for wiped-DOS NT header recovery
+#define PE_NT_HEADER_ALIGNMENT       4 ///< alignment step when scanning for PE\0\0
+#define PE_WIPED_MAX_SECTIONS        96 ///< Windows PE loader section count cap
+#define PE_WIPED_MAX_OPT_HEADER_SIZE 0x400 ///< upper bound on SizeOfOptionalHeader for wiped-DOS recovery
+#define PE_OPT_HEADER_MAGIC_OFFSET   (PE_NT_SIGNATURE_FIELD_SIZE + PE_IMAGE_SIZEOF_FILE_HEADER)
+#define PE_DEFAULT_PAGE_SIZE         0x1000 ///< standard Windows virtual memory page size
+#define PE_PAGE_OFFSET_MASK          (PE_DEFAULT_PAGE_SIZE - 1)
+#define PE_RELOC_BLOCK_HDR_SIZE      8 ///< size of IMAGE_BASE_RELOCATION header (PageRVA + BlockSize)
+#define PE_CLR_COR20_MIN_SIZE        0x48 ///< minimum size of IMAGE_COR20_HEADER
+#define PE_CLR_COR20_MAX_SIZE        0x100 ///< upper sanity bound on IMAGE_COR20_HEADER.cb
+#define PE_CLR_METADATA_MAGIC        0x424a5342 ///< "BSJB" CLR metadata signature
+#define PE_CV_RSDS_MAGIC             0x53445352 ///< "RSDS" CodeView PDB 7.0 signature
+#define PE_CV_NB10_MAGIC             0x3031424e ///< "NB10" CodeView PDB 2.0 signature
+
+// sizes of the structures in the file
+#define PE_IMAGE_SIZEOF_FILE_HEADER              20
+#define PE_IMAGE_SIZEOF_SECTION_HEADER           40
+#define PE_IMAGE_SIZEOF_DATA_DIRECTORY           8
+#define PE_IMAGE_SIZEOF_IMPORT_DIRECTORY         20
+#define PE_IMAGE_SIZEOF_EXPORT_DIRECTORY         40
+#define PE_IMAGE_SIZEOF_DEBUG_DIRECTORY          28
+#define PE_IMAGE_SIZEOF_DELAY_IMPORT_DIRECTORY   32
+#define PE_IMAGE_SIZEOF_RESOURCE_DIRECTORY       16
+#define PE_IMAGE_SIZEOF_RESOURCE_DIRECTORY_ENTRY 8
+#define PE_IMAGE_SIZEOF_RESOURCE_DATA_ENTRY      16
 
 typedef struct {
 	ut16 e_magic; /* 00: MZ Header signature */
@@ -352,7 +398,7 @@ typedef struct {
 	ut16 productId;
 	ut16 minVersion;
 	ut32 timesUsed;
-	char *productName;
+	const char *productName;
 } Pe_image_rich_entry;
 
 #define PE_IMAGE_SIZEOF_SHORT_NAME 8
@@ -806,6 +852,8 @@ typedef struct {
 	ut32 dwFileDateLS;
 } PE_VS_FIXEDFILEINFO;
 
+#define PE_VS_FIXEDFILEINFO_SIZE 52 ///< size of VS_FIXEDFILEINFO in the file
+
 typedef struct {
 	ut16 wLength; // whole structure size (padding not included (in case of multiply version info structures))
 	ut16 wValueLength; // if 0 there is no Value
@@ -886,14 +934,20 @@ typedef struct {
 	PE64_SCOPE_RECORD ScopeRecord[];
 } PE64_SCOPE_TABLE;
 
-bool Pe32_read_dos_header(RzBuffer *buf, Pe32_image_dos_header *header);
-bool Pe32_read_nt_headers(RzBuffer *buf, ut64 addr, Pe32_image_nt_headers *headers);
-bool Pe32_read_image_section_header(RzBuffer *b, ut64 addr, Pe32_image_section_header *section_header);
-void Pe32_write_image_section_header(RzBuffer *b, ut64 addr, Pe32_image_section_header *section_header);
+// sizes of the x64 exception structures in the file
+#define PE64_SIZEOF_RUNTIME_FUNCTION   12
+#define PE64_SIZEOF_UNWIND_INFO_HEADER 4 ///< the fields before UnwindCode
+#define PE64_SIZEOF_UNWIND_CODE        2
+#define PE64_SIZEOF_SCOPE_RECORD       16
 
-bool Pe64_read_dos_header(RzBuffer *buf, Pe64_image_dos_header *header);
-bool Pe64_read_nt_headers(RzBuffer *buf, ut64 addr, Pe64_image_nt_headers *headers);
-bool Pe64_read_image_section_header(RzBuffer *b, ut64 addr, Pe64_image_section_header *section_header);
-void Pe64_write_image_section_header(RzBuffer *b, ut64 addr, Pe64_image_section_header *section_header);
+RZ_IPI bool Pe32_read_dos_header(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT Pe32_image_dos_header *header);
+RZ_IPI bool Pe32_read_nt_headers(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT Pe32_image_nt_headers *headers);
+RZ_IPI bool Pe32_read_image_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT Pe32_image_section_header *section_header);
+RZ_IPI bool Pe32_write_image_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const Pe32_image_section_header *section_header);
+
+RZ_IPI bool Pe64_read_dos_header(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT Pe64_image_dos_header *header);
+RZ_IPI bool Pe64_read_nt_headers(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT Pe64_image_nt_headers *headers);
+RZ_IPI bool Pe64_read_image_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT Pe64_image_section_header *section_header);
+RZ_IPI bool Pe64_write_image_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const Pe64_image_section_header *section_header);
 
 #endif
