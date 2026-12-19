@@ -407,6 +407,9 @@ echo ---
 pi 2 @ 0x00125e; pi 3 @ 0x0012da
 echo ---
 pi 3 @ 0x00112c
+echo ---
+pi 1 @ 0x00107c; pi 1 @ 0x001010; pi 1 @ 0x00100c; pi 1 @ 0x0010f4
+e io.cache=true; wx fb03 @ 0x00125e; pi 1 @ 0x00125e
 EOF
 EXPECT=<<EOF
       vaddr      paddr     hvaddr      haddr type    
@@ -424,6 +427,12 @@ return-object v0
 invoke-custom {v0, v1}, call_site+0
 move-result-object v0
 return-object v0
+---
+const-class v0, Lcom/android/jack/annotations/MethodHandleKind;
+sget-object v1, Lcom/android/jack/annotations/MethodHandleKind;->PUT_STATIC Lcom/android/jack/annotations/MethodHandleKind;
+new-array v0, v0, [Lcom/android/jack/annotations/MethodHandleKind;
+iput v1, v0, Lorg/radare/androido/Main$1;->val$a I
+invoke-polymorphic/range {v801..v803}, Ljava/lang/invoke/MethodHandle;->invoke([Ljava/lang/Object;)Ljava/lang/Object;, (II)Ljava/lang/Object;
 EOF
 RUN
 
@@ -929,6 +938,8 @@ ii~getProper
 echo ---
 icf 'com.stericson.RootTools.Installer'
 icm 'com.stericson.RootTools.Installer'
+echo ---
+pi 1 @ 0x10000ce64
 EOF
 EXPECT=<<EOF
 402 ---------- WEAK FUNC  java.lang.System                                 String getProperty(String)
@@ -945,6 +956,8 @@ EXPECT=<<EOF
 0x100011410     0 com.stericson.RootTools.Installer pC    void <init>(android.content.Context)
 0x100011440     1 com.stericson.RootTools.Installer r     boolean installBinary(int, String, String)
 0x100011814     2 com.stericson.RootTools.Installer r     boolean isBinaryInstalled(String)
+---
+invoke-virtual/range {v27..v27}, Lcom/ice/tar/TarEntry;->getName()Ljava/lang/String;
 EOF
 RUN
 
