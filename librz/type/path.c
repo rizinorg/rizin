@@ -55,6 +55,11 @@ static RZ_BORROW RzType *path_walker_parse_bracket(const RzTypeDB *typedb, RZ_BO
 	while (typd->kind == RZ_TYPE_KIND_ARRAY) {
 		++nd;
 
+		if (typd->array.count == 0) {
+			RZ_LOG_ERROR("Array element count is zero\n");
+			*offset = -1;
+			return NULL;
+		}
 		if (!ST64_MUL_OVFCHK(cur_dim_off, typd->array.count)) { // check for overflow
 			cur_dim_off *= typd->array.count;
 		} else {
@@ -65,7 +70,13 @@ static RZ_BORROW RzType *path_walker_parse_bracket(const RzTypeDB *typedb, RZ_BO
 
 		typd = typd->array.type;
 	}
-	cur_dim_off *= rz_type_get_base_type(typedb, typd)->size; // elem size in bits
+	RzBaseType *elem_btype = rz_type_get_base_type(typedb, typd);
+	if (!elem_btype) {
+		RZ_LOG_ERROR("Could not find base type for array element\n");
+		*offset = -1;
+		return NULL;
+	}
+	cur_dim_off *= elem_btype->size; // elem size in bits
 
 	typd = arr_type;
 	for (size_t id = 0; id < nd; ++id) {
@@ -131,15 +142,25 @@ static RZ_BORROW RzType *path_walker_parse_dot(RZ_NONNULL const RzTypeDB *typedb
 		return NULL;
 	}
 
-	RzTypeStructMember *memb_it = NULL;
 	RzType *cur_type = NULL;
-	size_t cur_offset = -1;
-	rz_vector_foreach (&parent_btype->struct_data.members, memb_it) {
-		if (!strcmp(memb_it->name, tok)) {
-			cur_type = memb_it->type;
-			cur_offset = memb_it->offset; // in bytes
-			cur_offset *= 8; // in bits
-			break;
+	size_t cur_offset = 0;
+	if (parent_btype->kind == RZ_BASE_TYPE_KIND_STRUCT) {
+		RzTypeStructMember *memb_it = NULL;
+		rz_vector_foreach (&parent_btype->struct_data.members, memb_it) {
+			if (RZ_STR_EQ(memb_it->name, tok)) {
+				cur_type = memb_it->type;
+				cur_offset = memb_it->offset * 8; // in bits
+				break;
+			}
+		}
+	} else if (parent_btype->kind == RZ_BASE_TYPE_KIND_UNION) {
+		RzTypeUnionMember *memb_it = NULL;
+		rz_vector_foreach (&parent_btype->union_data.members, memb_it) {
+			if (RZ_STR_EQ(memb_it->name, tok)) {
+				cur_type = memb_it->type;
+				cur_offset = 0;
+				break;
+			}
 		}
 	}
 
@@ -190,6 +211,9 @@ static st64 path_walker(RZ_NONNULL const RzTypeDB *typedb, RZ_NONNULL const char
 	char *parent_name = rz_str_ndup(path, i);
 	RzType *struct_type = rz_type_identifier_of_base_type_str(typedb, parent_name);
 	free(parent_name);
+	if (!struct_type) {
+		return -1;
+	}
 
 	st64 offset = 0;
 	RzType *parent = struct_type;
