@@ -184,6 +184,7 @@ rz_crypto_files = [
   'rz_crypto/rz_aes.h',
   'rz_crypto/rz_rc4.h',
   'rz_crypto/rz_sm4.h',
+  'rz_crypto/rz_xxtea.h',
 ]
 install_headers(rz_crypto_files, install_dir: join_paths(rizin_incdir, 'rz_crypto'))
 
