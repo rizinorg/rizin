@@ -4,8 +4,21 @@
 #include <rz_core.h>
 #include "core_private.h"
 
-#define GO_MAX_STRING_SIZE 0x4000
-#define GO_MAX_TABLE_SIZE  0x10000
+#define GO_MAX_STRING_SIZE             0x4000
+#define GO_MAX_TABLE_SIZE              0x10000
+#define GO_PCLNTAB_HDR_PREFIX_SIZE     8
+#define GO_PCLNTAB_HDR_MIN_SIZE        16
+#define GO_PCLNTAB_MAX_NFUNC           0x100000
+#define GO_PCLNTAB_FULL_BUF_MAX        (1024 * 1024)
+#define GO_PCLNTAB_WIN_CAP             (256 * 1024)
+#define GO_PCLNTAB_NAME_MAX            256
+#define GO_PCLNTAB_FLAG_MAX            280
+#define GO_MODULEDATA_SCAN_CHUNK       0x10000
+#define GO_MODULEDATA_PREFIX_WORDS     24
+#define GO_MODULEDATA_WORD_FUNCNAMETAB 1
+#define GO_MODULEDATA_WORD_FTAB        16
+#define GO_MODULEDATA_WORD_FTAB_LEN    17
+#define GO_MODULEDATA_WORD_TEXT        22
 
 #define GO_1_2  (12)
 #define GO_1_16 (116)
@@ -21,20 +34,35 @@
 #define IS_GOPCLNTAB_1_20_LE(x) (x[0] == 0xf1 && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff)
 #define IS_GOPCLNTAB_1_20_BE(x) (x[3] == 0xf1 && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff)
 
+typedef struct go_pcln_window_t {
+	ut8 *buf;
+	ut64 base;
+	ut64 size;
+	ut32 cap;
+} GoPclnWindow;
+
 typedef struct go_pc_line_table_t {
 	RzIO *io;
+	GoPclnWindow full_win;
+	GoPclnWindow ftab_win;
+	GoPclnWindow fdata_win;
+	GoPclnWindow name_win;
+	ut64 file_vaddr;
 	ut64 vaddr;
-	ut32 size;
+	ut64 size;
 	ut16 version;
 	bool big_endian;
+	ut64 file_text_start;
 	ut64 text_start;
+	ut64 text_size;
+	st64 baddr_shift;
 	// quantum is the min instruction size for the program counter.
 	// i386: 1, amd64: 1, wasm: 1, s390x: 2, arm: 4, arm64: 4, mips: 4, mips: 4, ppc: 4, riscv: 4
 	ut32 quantum;
 	ut32 ptrsize;
 	ut32 nfunctab;
 	ut32 nfiletab;
-	ut32 functabsize;
+	ut64 functabsize;
 	// data offsets
 	ut64 funcnametab;
 	ut64 cutab;
@@ -85,38 +113,146 @@ typedef struct go_signature_table_t {
 
 typedef ut32 (*GoStrRecoverCb)(GoStrRecover *ctx);
 
-ut32 go_func_tab_field_size(GoPcLnTab *pclntab) {
+static ut32 go_func_tab_field_size(const GoPcLnTab *pclntab) {
 	if (pclntab->version >= GO_1_18) {
-		return 4;
+		return sizeof(ut32);
 	}
 	return pclntab->ptrsize;
 }
 
-ut64 go_uintptr(GoPcLnTab *pclntab, ut8 *bytes) {
-	if (pclntab->ptrsize == 4) {
+static void pclntab_fini(GoPcLnTab *pclntab) {
+	RZ_FREE(pclntab->full_win.buf);
+	RZ_FREE(pclntab->ftab_win.buf);
+	RZ_FREE(pclntab->fdata_win.buf);
+	RZ_FREE(pclntab->name_win.buf);
+}
+
+static bool pclntab_window_fill(const GoPcLnTab *pclntab, GoPclnWindow *win, ut64 addr, size_t min_len) {
+	if (UT64_ADD_OVFCHK(pclntab->vaddr, pclntab->size)) {
+		return false;
+	}
+	ut64 end = pclntab->vaddr + pclntab->size;
+	if (addr < pclntab->vaddr || addr >= end || min_len > GO_PCLNTAB_WIN_CAP) {
+		return false;
+	}
+	if (win->buf && addr >= win->base) {
+		ut64 rel = addr - win->base;
+		if (rel <= win->size && min_len <= win->size - rel) {
+			return true;
+		}
+	}
+	if (!win->buf) {
+		win->cap = GO_PCLNTAB_WIN_CAP;
+		win->buf = malloc(win->cap);
+		if (!win->buf) {
+			win->cap = 0;
+			return false;
+		}
+	}
+	ut64 avail = end - addr;
+	ut32 to_read = (ut32)RZ_MIN((ut64)win->cap, avail);
+	if (to_read < min_len) {
+		return false;
+	}
+	int nread = rz_io_nread_at(pclntab->io, addr, win->buf, (int)to_read);
+	if (nread < (int)min_len) {
+		win->size = 0;
+		return false;
+	}
+	win->base = addr;
+	win->size = (ut64)nread;
+	return true;
+}
+
+static bool pclntab_read_win(const GoPcLnTab *pclntab, RZ_NULLABLE GoPclnWindow *win, ut64 addr, ut8 *out, size_t len) {
+	if (pclntab->full_win.buf && addr >= pclntab->full_win.base) {
+		ut64 rel = addr - pclntab->full_win.base;
+		if (rel <= pclntab->full_win.size && len <= pclntab->full_win.size - rel) {
+			memcpy(out, pclntab->full_win.buf + rel, len);
+			return true;
+		}
+	}
+	if (win && pclntab_window_fill(pclntab, win, addr, len)) {
+		memcpy(out, win->buf + (addr - win->base), len);
+		return true;
+	}
+	return rz_io_nread_at(pclntab->io, addr, out, len) >= 0;
+}
+
+static bool pclntab_read_at(const GoPcLnTab *pclntab, ut64 addr, ut8 *out, size_t len) {
+	return pclntab_read_win(pclntab, NULL, addr, out, len);
+}
+
+static void pclntab_read_cstr(GoPcLnTab *pclntab, ut64 addr, char *out, size_t out_size) {
+	if (!out_size) {
+		return;
+	}
+	memset(out, 0, out_size);
+	const GoPclnWindow *src_win = NULL;
+	if (pclntab->full_win.buf && addr >= pclntab->full_win.base &&
+		addr - pclntab->full_win.base < pclntab->full_win.size) {
+		src_win = &pclntab->full_win;
+	} else if (pclntab_window_fill(pclntab, &pclntab->name_win, addr, 1)) {
+		src_win = &pclntab->name_win;
+	}
+	if (src_win) {
+		ut64 rel = addr - src_win->base;
+		size_t avail = (size_t)RZ_MIN((ut64)(out_size - 1), src_win->size - rel);
+		const ut8 *src = src_win->buf + rel;
+		if (src_win == &pclntab->full_win || avail == out_size - 1 ||
+			src_win->base + src_win->size >= pclntab->vaddr + pclntab->size ||
+			memchr(src, 0, avail)) {
+			memcpy(out, src, avail);
+			return;
+		}
+		// Name crossed the tail of the sliding window: refill starting at addr.
+		pclntab->name_win.size = 0;
+		if (pclntab_window_fill(pclntab, &pclntab->name_win, addr, 1)) {
+			avail = (size_t)RZ_MIN((ut64)(out_size - 1), pclntab->name_win.size);
+			memcpy(out, pclntab->name_win.buf, avail);
+			return;
+		}
+	}
+	(void)rz_io_nread_at(pclntab->io, addr, (ut8 *)out, out_size - 1);
+}
+
+static ut64 go_uintptr_width(const GoPcLnTab *pclntab, const ut8 *bytes, ut32 width) {
+	if (width == sizeof(ut32)) {
 		return rz_read_ble32(bytes, pclntab->big_endian);
 	}
 	return rz_read_ble64(bytes, pclntab->big_endian);
 }
 
-ut64 go_offset(GoPcLnTab *pclntab, ut32 n_word) {
-	ut8 bytes[8];
-	ut64 location = pclntab->vaddr + 8 + (n_word * pclntab->ptrsize);
-	if (0 > rz_io_nread_at(pclntab->io, location, bytes, sizeof(bytes))) {
-		return UT64_MAX;
-	}
-	return go_uintptr(pclntab, bytes);
+static ut64 go_uintptr(const GoPcLnTab *pclntab, const ut8 *bytes) {
+	return go_uintptr_width(pclntab, bytes, pclntab->ptrsize);
 }
 
-ut64 go_data(GoPcLnTab *pclntab, ut32 n_word) {
+static ut64 go_offset(const GoPcLnTab *pclntab, ut32 n_word) {
+	ut32 ptrsize = pclntab->ptrsize;
+	if (ptrsize != sizeof(ut32) && ptrsize != sizeof(ut64)) {
+		return UT64_MAX;
+	}
+	ut8 bytes[sizeof(ut64)] = { 0 };
+	ut64 byte_off = (ut64)GO_PCLNTAB_HDR_PREFIX_SIZE + ((ut64)n_word * ptrsize);
+	if (UT64_ADD_OVFCHK(pclntab->vaddr, byte_off)) {
+		return UT64_MAX;
+	}
+	ut64 location = pclntab->vaddr + byte_off;
+	if (!pclntab_read_at(pclntab, location, bytes, ptrsize)) {
+		return UT64_MAX;
+	}
+	return go_uintptr_width(pclntab, bytes, ptrsize);
+}
+
+static ut64 go_data(const GoPcLnTab *pclntab, ut32 n_word) {
 	ut64 offset = go_offset(pclntab, n_word);
-	if (offset == UT64_MAX) {
+	if (offset == UT64_MAX || UT64_ADD_OVFCHK(pclntab->vaddr, offset)) {
 		return UT64_MAX;
 	}
 	return pclntab->vaddr + offset;
 }
 
-static const char *pclntab_version_str(GoPcLnTab *pclntab) {
+static const char *pclntab_version_str(const GoPcLnTab *pclntab) {
 	switch (pclntab->version) {
 	case GO_1_2:
 		return "go 1.2";
@@ -132,8 +268,15 @@ static const char *pclntab_version_str(GoPcLnTab *pclntab) {
 }
 
 #define is_addr_outside(x) ((x) <= begin || (x) >= end)
-static bool is_pclntab_valid(GoPcLnTab *pclntab) {
-	ut64 begin = pclntab->vaddr + 8;
+static bool is_pclntab_valid(const GoPcLnTab *pclntab) {
+	if (pclntab->size <= GO_PCLNTAB_HDR_PREFIX_SIZE ||
+		UT64_ADD_OVFCHK(pclntab->vaddr, pclntab->size)) {
+		return false;
+	}
+	if (!pclntab->nfunctab || pclntab->nfunctab > GO_PCLNTAB_MAX_NFUNC) {
+		return false;
+	}
+	ut64 begin = pclntab->vaddr + GO_PCLNTAB_HDR_PREFIX_SIZE;
 	ut64 end = pclntab->vaddr + pclntab->size;
 
 	if (pclntab->version > GO_1_2) {
@@ -156,7 +299,7 @@ static bool is_pclntab_valid(GoPcLnTab *pclntab) {
 		return false;
 	} else if (is_addr_outside(pclntab->functab)) {
 		return false;
-	} else if (pclntab->functabsize >= (pclntab->size - 8)) {
+	} else if (pclntab->functabsize > (end - pclntab->functab)) {
 		return false;
 	}
 
@@ -203,13 +346,13 @@ static bool rz_golang_is_noreturn_symbol(const char *name) {
 	return false;
 }
 
-static void add_new_func_symbol(RzCore *core, const char *name, ut64 vaddr) {
+static void add_new_func_symbol(RzCore *core, const char *name, ut64 io_vaddr, ut64 file_vaddr) {
 	RzBinFile *bf = rz_bin_cur(core->bin);
 	if (!bf || !bf->o || !bf->o->symbols) {
 		return;
 	}
-	ut64 paddr = rz_io_v2p(core->io, vaddr);
-	RzBinSymbol *symbol = rz_bin_symbol_new(name, paddr, vaddr);
+	ut64 paddr = rz_io_v2p(core->io, io_vaddr);
+	RzBinSymbol *symbol = rz_bin_symbol_new(name, paddr, file_vaddr);
 	if (!symbol) {
 		RZ_LOG_ERROR("Failed allocate new go symbol\n");
 		return;
@@ -220,13 +363,14 @@ static void add_new_func_symbol(RzCore *core, const char *name, ut64 vaddr) {
 	if (!rz_pvector_push(bf->o->symbols, symbol)) {
 		RZ_LOG_ERROR("Failed append new go symbol to symbols list\n");
 		rz_bin_symbol_free(symbol);
+		return;
 	}
 
-	if (!strcmp(name, "main.main")) {
-		rz_flag_set(core->flags, "main", vaddr, 1);
+	if (RZ_STR_EQ(name, "main.main")) {
+		rz_flag_set(core->flags, "main", io_vaddr, 1);
 	}
 	if (rz_golang_is_noreturn_symbol(name)) {
-		rz_analysis_noreturn_add(core->analysis, NULL, vaddr);
+		rz_analysis_noreturn_add(core->analysis, NULL, io_vaddr);
 	}
 }
 
@@ -294,7 +438,7 @@ static int compare_string(const char *s1, const char *s2, void *user) {
 	return strcmp(s1, s2);
 }
 
-static void add_new_library_from_name(RzCore *core, const char *name) {
+static void add_new_library_from_name(RzCore *core, const char *name, RZ_NULLABLE RzSetS *seen_libs) {
 	char *libname = detect_go_package_from_name(name);
 	if (!libname) {
 		return;
@@ -308,9 +452,18 @@ static void add_new_library_from_name(RzCore *core, const char *name) {
 
 	if (!bf->o->libs) {
 		bf->o->libs = rz_pvector_new(free);
+		if (!bf->o->libs) {
+			free(libname);
+			return;
+		}
 	}
 
-	if (rz_pvector_find(bf->o->libs, libname, (RzPVectorComparator)compare_string, NULL)) {
+	if (seen_libs) {
+		if (rz_set_s_contains(seen_libs, libname)) {
+			free(libname);
+			return;
+		}
+	} else if (rz_pvector_find(bf->o->libs, libname, (RzPVectorComparator)compare_string, NULL)) {
 		free(libname);
 		return;
 	}
@@ -318,190 +471,392 @@ static void add_new_library_from_name(RzCore *core, const char *name) {
 	if (!rz_pvector_push(bf->o->libs, libname)) {
 		RZ_LOG_ERROR("Failed append new go libname to libs list\n");
 		free(libname);
+		return;
 	}
+	if (seen_libs) {
+		rz_set_s_add(seen_libs, libname);
+	}
+}
+
+static RZ_OWN RzSetS *init_seen_libs_set(RzCore *core) {
+	RzSetS *seen = rz_set_s_new(HT_STR_DUP);
+	if (!seen) {
+		return NULL;
+	}
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (bf && bf->o && bf->o->libs) {
+		void **it;
+		rz_pvector_foreach (bf->o->libs, it) {
+			if (*it) {
+				rz_set_s_add(seen, (const char *)*it);
+			}
+		}
+	}
+	return seen;
+}
+
+static ut32 core_recover_golang_functab_entries(RzCore *core, GoPcLnTab *pclntab,
+	ut64 entry_base, ut64 funcdata_base, ut64 name_base) {
+	ut8 tmp8[sizeof(ut64)] = { 0 };
+	char name[GO_PCLNTAB_NAME_MAX];
+	char flag[GO_PCLNTAB_FLAG_MAX];
+	ut32 num_syms = 0;
+	ut32 field_size = go_func_tab_field_size(pclntab);
+	if (field_size != sizeof(ut32) && field_size != sizeof(ut64)) {
+		return 0;
+	}
+	ut64 entry_stride = (ut64)field_size * 2;
+	RzSetS *seen_libs = init_seen_libs_set(core);
+
+	rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
+	for (ut32 i = 0; i < pclntab->nfunctab; ++i) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		ut64 ptr = (ut64)i * entry_stride;
+		if (UT64_ADD_OVFCHK(pclntab->functab, ptr)) {
+			break;
+		}
+		ut64 offset = pclntab->functab + ptr;
+
+		// reads the value of the function pointer
+		if (!pclntab_read_win(pclntab, &pclntab->ftab_win, offset, tmp8, field_size)) {
+			RZ_LOG_ERROR("Failed to read go function address at 0x%08" PFMT64x "\n", offset);
+			break;
+		}
+		ut64 file_func_ptr = entry_base + go_uintptr_width(pclntab, tmp8, field_size);
+		ut64 io_func_ptr = file_func_ptr + pclntab->baddr_shift;
+
+		// reads the value of the function data offset
+		if (!pclntab_read_win(pclntab, &pclntab->ftab_win, offset + field_size, tmp8, field_size)) {
+			RZ_LOG_ERROR("Failed to read go function data address at 0x%08" PFMT64x "\n", offset);
+			break;
+		}
+		ut64 func_off = go_uintptr_width(pclntab, tmp8, field_size);
+
+		if (UT64_ADD_OVFCHK(funcdata_base, func_off) ||
+			UT64_ADD_OVFCHK(funcdata_base + func_off, field_size)) {
+			RZ_LOG_ERROR("Invalid go function data offset at 0x%08" PFMT64x "\n", offset);
+			break;
+		}
+		ut64 name_ptr = funcdata_base + func_off + field_size;
+		// reads the location of the function name within funcnametab
+		if (!pclntab_read_win(pclntab, &pclntab->fdata_win, name_ptr, tmp8, sizeof(ut32))) {
+			RZ_LOG_ERROR("Failed to read go function name address at 0x%08" PFMT64x "\n", offset);
+			break;
+		}
+		ut32 name_rel = rz_read_ble32(tmp8, pclntab->big_endian);
+		if (UT64_ADD_OVFCHK(name_base, name_rel)) {
+			continue;
+		}
+		ut64 name_off = name_base + name_rel;
+
+		// ignore failures, we can always create a new name.
+		pclntab_read_cstr(pclntab, name_off, name, sizeof(name));
+		RZ_LOG_INFO("Recovered symbol at 0x%08" PFMT64x " with name '%s'\n", io_func_ptr, name);
+
+		add_new_library_from_name(core, name, seen_libs);
+		if (rz_str_utf8_ansi_cols(name) > 0) {
+			// always add it before filtering the name.
+			add_new_func_symbol(core, name, io_func_ptr, file_func_ptr);
+			rz_name_filter(name, 0, true);
+		} else {
+			rz_strf(name, "fcn.pclntab.unknown.%08" PFMT64x, io_func_ptr);
+			add_new_func_symbol(core, name, io_func_ptr, file_func_ptr);
+		}
+
+		rz_strf(flag, "sym.go.%s", name);
+		rz_flag_set(core->flags, flag, io_func_ptr, 1);
+		num_syms++;
+	}
+	rz_flag_space_pop(core->flags);
+	rz_set_s_free(seen_libs);
+	return num_syms;
+}
+
+static bool pclntab_addr_in_text(const GoPcLnTab *pclntab, ut64 addr) {
+	if (!addr || addr == UT64_MAX) {
+		return false;
+	}
+	if (pclntab->quantum && (addr % pclntab->quantum) != 0) {
+		return false;
+	}
+	if (!pclntab->file_text_start) {
+		return true;
+	}
+	if (pclntab->text_size && !UT64_ADD_OVFCHK(pclntab->file_text_start, pclntab->text_size)) {
+		return addr >= pclntab->file_text_start &&
+			addr < pclntab->file_text_start + pclntab->text_size;
+	}
+	return addr == pclntab->file_text_start;
+}
+
+static ut64 pclntab_word_or_reloc(RZ_NULLABLE const RzBinObject *o, ut64 file_slot_addr,
+	ut64 raw_val, ut32 ptrsize) {
+	if (raw_val || !o || !o->relocs) {
+		return raw_val;
+	}
+	RzBinReloc *rel = rz_bin_reloc_storage_get_reloc_in(o->relocs, file_slot_addr, ptrsize);
+	if (rel && rel->addend > 0) {
+		return (ut64)rel->addend;
+	}
+	return 0;
+}
+
+static bool pclntab_read_moduledata_text(const RzCore *core, RZ_NULLABLE const RzBinObject *o,
+	const GoPcLnTab *pclntab, ut64 mod_file_addr, ut64 *text_out) {
+	ut32 ps = pclntab->ptrsize;
+	ut8 raw[GO_MODULEDATA_PREFIX_WORDS * sizeof(ut64)] = { 0 };
+	ut32 need = GO_MODULEDATA_PREFIX_WORDS * ps;
+	ut64 mod_io_addr = mod_file_addr + pclntab->baddr_shift;
+	if (rz_io_nread_at(core->io, mod_io_addr, raw, (int)need) < (int)need) {
+		return false;
+	}
+	ut64 w0 = pclntab_word_or_reloc(o, mod_file_addr, go_uintptr(pclntab, raw), ps);
+	st64 ptr_shift = 0;
+	if (w0 == pclntab->file_vaddr) {
+		ptr_shift = 0;
+	} else if (pclntab->baddr_shift && w0 == pclntab->vaddr) {
+		ptr_shift = pclntab->baddr_shift;
+	} else {
+		return false;
+	}
+	ut64 exp_funcname = pclntab->file_vaddr + (pclntab->funcnametab - pclntab->vaddr) + ptr_shift;
+	ut64 exp_ftab = pclntab->file_vaddr + (pclntab->functab - pclntab->vaddr) + ptr_shift;
+	ut64 w_funcname = pclntab_word_or_reloc(o, mod_file_addr + (ut64)GO_MODULEDATA_WORD_FUNCNAMETAB * ps,
+		go_uintptr(pclntab, raw + (size_t)GO_MODULEDATA_WORD_FUNCNAMETAB * ps), ps);
+	ut64 w_ftab = pclntab_word_or_reloc(o, mod_file_addr + (ut64)GO_MODULEDATA_WORD_FTAB * ps,
+		go_uintptr(pclntab, raw + (size_t)GO_MODULEDATA_WORD_FTAB * ps), ps);
+	ut64 w_ftab_len = go_uintptr(pclntab, raw + (size_t)GO_MODULEDATA_WORD_FTAB_LEN * ps);
+	if (w_funcname != exp_funcname || w_ftab != exp_ftab || w_ftab_len != (ut64)pclntab->nfunctab + 1) {
+		return false;
+	}
+	ut64 w_text = pclntab_word_or_reloc(o, mod_file_addr + (ut64)GO_MODULEDATA_WORD_TEXT * ps,
+		go_uintptr(pclntab, raw + (size_t)GO_MODULEDATA_WORD_TEXT * ps), ps);
+	ut64 file_text = w_text - ptr_shift;
+	if (!pclntab_addr_in_text(pclntab, file_text)) {
+		return false;
+	}
+	*text_out = file_text;
+	return true;
+}
+
+static bool pclntab_section_is_moduledata_candidate(const RzBinSection *sec, ut32 min_size, bool module_only) {
+	if (!sec || sec->is_segment || !sec->name || sec->vsize < min_size) {
+		return false;
+	}
+	bool is_module = strstr(sec->name, "go.module") != NULL || strstr(sec->name, "go_module") != NULL;
+	if (module_only) {
+		return is_module;
+	}
+	if (is_module) {
+		return false;
+	}
+	return strstr(sec->name, "data") != NULL &&
+		RZ_STR_NE(sec->name, ".idata") && RZ_STR_NE(sec->name, ".edata") &&
+		RZ_STR_NE(sec->name, ".pdata") && RZ_STR_NE(sec->name, ".xdata");
+}
+
+static bool pclntab_find_moduledata_text(const RzCore *core, RZ_NULLABLE RzBinObject *o,
+	const GoPcLnTab *pclntab, ut64 *text_out) {
+	if (!o) {
+		return false;
+	}
+	const RzPVector /*<RzBinSymbol *>*/ *syms = rz_bin_object_get_symbols(o);
+	if (syms) {
+		void **it;
+		rz_pvector_foreach (syms, it) {
+			const RzBinSymbol *sym = *it;
+			if (sym && sym->name && RZ_STR_EQ(sym->name, "runtime.firstmoduledata") &&
+				pclntab_read_moduledata_text(core, o, pclntab, sym->vaddr, text_out)) {
+				return true;
+			}
+		}
+	}
+
+	const RzPVector /*<RzBinSection *>*/ *sections = rz_bin_object_get_sections_all(o);
+	if (!sections) {
+		return false;
+	}
+	ut32 ps = pclntab->ptrsize;
+	ut32 need = GO_MODULEDATA_PREFIX_WORDS * ps;
+	ut8 *chunk = malloc(GO_MODULEDATA_SCAN_CHUNK + ps);
+	if (!chunk) {
+		return false;
+	}
+
+	bool found = false;
+	for (int pass = 0; pass < 2 && !found; pass++) {
+		bool module_only = (pass == 0);
+		void **it;
+		rz_pvector_foreach (sections, it) {
+			const RzBinSection *sec = *it;
+			if (!pclntab_section_is_moduledata_candidate(sec, need, module_only)) {
+				continue;
+			}
+			for (ut64 base = 0; base < sec->vsize; base += GO_MODULEDATA_SCAN_CHUNK) {
+				ut64 rem = sec->vsize - base;
+				ut32 read_len = (ut32)RZ_MIN(rem, (ut64)GO_MODULEDATA_SCAN_CHUNK + ps);
+				int got = rz_io_nread_at(core->io, sec->vaddr + pclntab->baddr_shift + base, chunk, (int)read_len);
+				if (got < (int)ps) {
+					break;
+				}
+				ut32 limit = (ut32)RZ_MIN((ut64)GO_MODULEDATA_SCAN_CHUNK, (ut64)got - ps + 1);
+				for (ut32 rel = 0; rel < limit; rel += ps) {
+					ut64 word = go_uintptr(pclntab, chunk + rel);
+					if (word != pclntab->file_vaddr && word != pclntab->vaddr) {
+						continue;
+					}
+					if (pclntab_read_moduledata_text(core, o, pclntab, sec->vaddr + base + rel, text_out)) {
+						found = true;
+						break;
+					}
+				}
+				if (found || (ut32)got < read_len) {
+					break;
+				}
+			}
+			if (found) {
+				break;
+			}
+		}
+	}
+	free(chunk);
+	return found;
+}
+
+static ut64 pclntab_resolve_text_start(const RzCore *core, const GoPcLnTab *pclntab) {
+	RzBinObject *o = rz_bin_cur_object(core->bin);
+	// Tier 1: pcHeader.textStart (word 2, Go 1.18-1.25), checking reloc addend if zeroed on PIE.
+	ut64 hdr_text_start = go_offset(pclntab, 2);
+	if (hdr_text_start == 0 && o) {
+		ut64 word2_file = pclntab->file_vaddr + GO_PCLNTAB_HDR_PREFIX_SIZE + 2 * (ut64)pclntab->ptrsize;
+		hdr_text_start = pclntab_word_or_reloc(o, word2_file, 0, pclntab->ptrsize);
+	}
+	if (pclntab_addr_in_text(pclntab, hdr_text_start)) {
+		return hdr_text_start;
+	}
+	if (pclntab->baddr_shift && hdr_text_start &&
+		pclntab_addr_in_text(pclntab, hdr_text_start - pclntab->baddr_shift)) {
+		return hdr_text_start - pclntab->baddr_shift;
+	}
+
+	// Tier 2 (Go 1.26+ where pcHeader word 2 is 0): explicit runtime.text symbol.
+	const RzPVector /*<RzBinSymbol *>*/ *syms = o ? rz_bin_object_get_symbols(o) : NULL;
+	if (syms) {
+		void **it;
+		rz_pvector_foreach (syms, it) {
+			const RzBinSymbol *sym = *it;
+			if (sym && sym->name && RZ_STR_EQ(sym->name, "runtime.text") &&
+				pclntab_addr_in_text(pclntab, sym->vaddr)) {
+				return sym->vaddr;
+			}
+		}
+	}
+
+	// Tier 3 (stripped Go 1.26+ CGO/PIE): moduledata.text.
+	ut64 mod_text = 0;
+	if (pclntab_find_moduledata_text(core, o, pclntab, &mod_text)) {
+		return mod_text;
+	}
+
+	// Tier 4: .text / __text section start.
+	return pclntab->file_text_start;
 }
 
 static ut32 core_recover_golang_functions_go_1_18_plus(RzCore *core, GoPcLnTab *pclntab) {
 	const char *go_ver = pclntab_version_str(pclntab);
 	rz_core_notify_done(core, "Found %s pclntab data.", go_ver);
-	ut8 tmp8[8];
-	char name[256];
-	char *flag = NULL;
-	ut32 num_syms = 0;
-	ut64 func_ptr = 0, func_off = 0, name_ptr = 0, name_off = 0;
 
-	pclntab->nfunctab = (ut32)go_offset(pclntab, 0);
-	pclntab->nfiletab = (ut32)go_offset(pclntab, 1);
+	ut64 nfunc = go_offset(pclntab, 0);
+	ut64 nfile = go_offset(pclntab, 1);
+	if (nfunc == UT64_MAX || nfunc > GO_PCLNTAB_MAX_NFUNC || nfile == UT64_MAX) {
+		rz_core_notify_error(core, "Invalid %s pclntab (invalid table).", go_ver);
+		return 0;
+	}
+	pclntab->nfunctab = (ut32)nfunc;
+	pclntab->nfiletab = (ut32)nfile;
 	pclntab->funcnametab = go_data(pclntab, 3);
 	pclntab->cutab = go_data(pclntab, 4);
 	pclntab->filetab = go_data(pclntab, 5);
 	pclntab->pctab = go_data(pclntab, 6);
 	pclntab->funcdata = go_data(pclntab, 7);
 	pclntab->functab = go_data(pclntab, 7);
-	pclntab->functabsize = ((pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
-	pclntab->ptrsize = 4; // GO 1.18+ uses ut32 words.
+	pclntab->functabsize = ((nfunc * 2) + 1) * go_func_tab_field_size(pclntab);
+	pclntab->file_text_start = pclntab_resolve_text_start(core, pclntab);
+	pclntab->text_start = pclntab->file_text_start + pclntab->baddr_shift;
 
 	if (!is_pclntab_valid(pclntab)) {
 		rz_core_notify_error(core, "Invalid %s pclntab (invalid table).", go_ver);
 		return 0;
 	}
 
-	rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
-	for (ut32 i = 0, ptr = 0; i < pclntab->nfunctab; ++i, ptr += (pclntab->ptrsize * 2)) {
-		ut64 offset = pclntab->functab + ptr;
-
-		// reads the value of the function pointer
-		if (0 > rz_io_nread_at(pclntab->io, offset, tmp8, sizeof(tmp8))) {
-			RZ_LOG_ERROR("Failed to read go function address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-		func_ptr = pclntab->text_start + go_uintptr(pclntab, tmp8);
-
-		// reads the value of the function data offset
-		if (0 > rz_io_nread_at(pclntab->io, offset + pclntab->ptrsize, tmp8, sizeof(tmp8))) {
-			RZ_LOG_ERROR("Failed to read go function data address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-		func_off = go_uintptr(pclntab, tmp8);
-
-		name_ptr = pclntab->functab + func_off + pclntab->ptrsize;
-		// reads the location of the function name within funcnametab
-		if (0 > rz_io_nread_at(pclntab->io, name_ptr, tmp8, sizeof(ut32))) {
-			RZ_LOG_ERROR("Failed to read go function name address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-		name_off = pclntab->funcnametab + rz_read_ble32(tmp8, pclntab->big_endian);
-
-		// ignore failures, we can always create a new name.
-		memset(name, 0, sizeof(name));
-		(void)rz_io_nread_at(pclntab->io, name_off, (ut8 *)name, sizeof(name));
-		name[sizeof(name) - 1] = 0;
-		RZ_LOG_INFO("Recovered symbol at 0x%08" PFMT64x " with name '%s'\n", func_ptr, name);
-
-		add_new_library_from_name(core, name);
-		if (rz_str_utf8_ansi_cols(name) > 0) {
-			// always add it before filtering the name.
-			add_new_func_symbol(core, name, func_ptr);
-			rz_name_filter(name, 0, true);
-		} else {
-			rz_strf(name, "fcn.pclntab.unknown.%08" PFMT64x, func_ptr);
-			add_new_func_symbol(core, name, func_ptr);
-		}
-
-		flag = rz_str_newf("sym.go.%s", name);
-		rz_flag_set(core->flags, flag, func_ptr, 1);
-		free(flag);
-
-		num_syms++;
-	}
-	rz_flag_space_pop(core->flags);
-
-	return num_syms;
+	return core_recover_golang_functab_entries(core, pclntab, pclntab->file_text_start, pclntab->functab, pclntab->funcnametab);
 }
 
 static ut32 core_recover_golang_functions_go_1_16(RzCore *core, GoPcLnTab *pclntab) {
 	const char *go_ver = pclntab_version_str(pclntab);
 	rz_core_notify_done(core, "Found %s pclntab data.", go_ver);
-	ut8 tmp8[8];
-	char name[256];
-	char *flag = NULL;
-	ut32 num_syms = 0;
-	ut64 func_ptr = 0, func_off = 0, name_ptr = 0, name_off = 0;
 
-	pclntab->nfunctab = (ut32)go_offset(pclntab, 0);
-	pclntab->nfiletab = (ut32)go_offset(pclntab, 1);
+	ut64 nfunc = go_offset(pclntab, 0);
+	ut64 nfile = go_offset(pclntab, 1);
+	if (nfunc == UT64_MAX || nfunc > GO_PCLNTAB_MAX_NFUNC || nfile == UT64_MAX) {
+		rz_core_notify_error(core, "Invalid %s pclntab (invalid table).", go_ver);
+		return 0;
+	}
+	pclntab->nfunctab = (ut32)nfunc;
+	pclntab->nfiletab = (ut32)nfile;
 	pclntab->funcnametab = go_data(pclntab, 2);
 	pclntab->cutab = go_data(pclntab, 3);
 	pclntab->filetab = go_data(pclntab, 4);
 	pclntab->pctab = go_data(pclntab, 5);
 	pclntab->funcdata = go_data(pclntab, 6);
 	pclntab->functab = go_data(pclntab, 6);
-	pclntab->functabsize = ((pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
+	pclntab->functabsize = ((nfunc * 2) + 1) * go_func_tab_field_size(pclntab);
 
 	if (!is_pclntab_valid(pclntab)) {
 		rz_core_notify_error(core, "Invalid %s pclntab (invalid table).", go_ver);
 		return 0;
 	}
 
-	rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
-	for (ut32 i = 0, ptr = 0; i < pclntab->nfunctab; ++i, ptr += (pclntab->ptrsize * 2)) {
-		ut64 offset = pclntab->functab + ptr;
-
-		// reads the value of the function pointer
-		if (0 > rz_io_nread_at(pclntab->io, offset, tmp8, sizeof(tmp8))) {
-			RZ_LOG_ERROR("Failed to read go function address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-		func_ptr = go_uintptr(pclntab, tmp8);
-
-		// reads the value of the function data offset
-		if (0 > rz_io_nread_at(pclntab->io, offset + pclntab->ptrsize, tmp8, sizeof(tmp8))) {
-			RZ_LOG_ERROR("Failed to read go function data address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-		func_off = go_uintptr(pclntab, tmp8);
-
-		name_ptr = pclntab->functab + func_off + pclntab->ptrsize;
-		// reads the location of the function name within funcnametab
-		if (0 > rz_io_nread_at(pclntab->io, name_ptr, tmp8, sizeof(ut32))) {
-			RZ_LOG_ERROR("Failed to read go function name address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-
-		name_off = pclntab->funcnametab + rz_read_ble32(tmp8, pclntab->big_endian);
-
-		// ignore failures, we can always create a new name.
-		memset(name, 0, sizeof(name));
-		(void)rz_io_nread_at(pclntab->io, name_off, (ut8 *)name, sizeof(name));
-		name[sizeof(name) - 1] = 0;
-		RZ_LOG_INFO("Recovered symbol at 0x%08" PFMT64x " with name '%s'\n", func_ptr, name);
-
-		add_new_library_from_name(core, name);
-		if (rz_str_utf8_ansi_cols(name) > 0) {
-			// always add it before filtering the name.
-			add_new_func_symbol(core, name, func_ptr);
-			rz_name_filter(name, 0, true);
-		} else {
-			rz_strf(name, "fcn.pclntab.unknown.%08" PFMT64x, func_ptr);
-			add_new_func_symbol(core, name, func_ptr);
-		}
-
-		flag = rz_str_newf("sym.go.%s", name);
-		rz_flag_set(core->flags, flag, func_ptr, 1);
-		free(flag);
-
-		num_syms++;
-	}
-	rz_flag_space_pop(core->flags);
-
-	return num_syms;
+	return core_recover_golang_functab_entries(core, pclntab, 0, pclntab->functab, pclntab->funcnametab);
 }
 
 // Valid for golang 1.2 -> 1.15
 static ut32 core_recover_golang_functions_go_1_2(RzCore *core, GoPcLnTab *pclntab) {
 	const char *go_ver = pclntab_version_str(pclntab);
 	rz_core_notify_done(core, "Found %s pclntab data.", go_ver);
-	ut8 tmp8[8];
-	char name[256];
-	char *flag = NULL;
-	ut32 num_syms = 0;
-	ut64 func_ptr = 0, func_off = 0, name_ptr = 0, name_off = 0;
-
-	if (0 > rz_io_nread_at(pclntab->io, pclntab->vaddr + 8, tmp8, sizeof(tmp8))) {
+	ut8 tmp8[sizeof(ut64)] = { 0 };
+	ut32 ptrsize = pclntab->ptrsize;
+	if (ptrsize != sizeof(ut32) && ptrsize != sizeof(ut64)) {
 		return 0;
 	}
 
-	pclntab->nfunctab = (ut32)go_uintptr(pclntab, tmp8);
-	pclntab->functab = pclntab->vaddr + 8 + pclntab->ptrsize;
-	pclntab->functabsize = ((pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
+	if (!pclntab_read_at(pclntab, pclntab->vaddr + GO_PCLNTAB_HDR_PREFIX_SIZE, tmp8, ptrsize)) {
+		return 0;
+	}
 
-	if (0 > rz_io_nread_at(pclntab->io, pclntab->functab + pclntab->functabsize, tmp8, sizeof(ut32))) {
+	ut64 nfunc = go_uintptr_width(pclntab, tmp8, ptrsize);
+	if (!nfunc || nfunc > GO_PCLNTAB_MAX_NFUNC) {
+		rz_core_notify_error(core, "Invalid %s pclntab (invalid table).", go_ver);
+		return 0;
+	}
+	pclntab->nfunctab = (ut32)nfunc;
+	pclntab->functab = pclntab->vaddr + GO_PCLNTAB_HDR_PREFIX_SIZE + pclntab->ptrsize;
+	pclntab->functabsize = ((nfunc * 2) + 1) * go_func_tab_field_size(pclntab);
+
+	if (UT64_ADD_OVFCHK(pclntab->functab, pclntab->functabsize) ||
+		!pclntab_read_at(pclntab, pclntab->functab + pclntab->functabsize, tmp8, sizeof(ut32))) {
 		RZ_LOG_ERROR("Failed to read go functab at 0x%08" PFMT64x "\n", pclntab->functab);
 		return 0;
 	}
 
-	pclntab->filetab = pclntab->vaddr + rz_read_ble32(tmp8, pclntab->big_endian);
-	if (0 > rz_io_nread_at(pclntab->io, pclntab->filetab, tmp8, sizeof(ut32))) {
+	ut32 filetab_rel = rz_read_ble32(tmp8, pclntab->big_endian);
+	if (UT64_ADD_OVFCHK(pclntab->vaddr, filetab_rel)) {
+		return 0;
+	}
+	pclntab->filetab = pclntab->vaddr + filetab_rel;
+	if (!pclntab_read_at(pclntab, pclntab->filetab, tmp8, sizeof(ut32))) {
 		RZ_LOG_ERROR("Failed to read go filetab at 0x%08" PFMT64x "\n", pclntab->filetab);
 		return 0;
 	}
@@ -512,58 +867,7 @@ static ut32 core_recover_golang_functions_go_1_2(RzCore *core, GoPcLnTab *pclnta
 		return 0;
 	}
 
-	rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
-	for (ut32 i = 0, ptr = 0; i < pclntab->nfunctab; ++i, ptr += (pclntab->ptrsize * 2)) {
-		ut64 offset = pclntab->functab + ptr;
-
-		// reads the value of the function pointer
-		if (0 > rz_io_nread_at(pclntab->io, offset, tmp8, sizeof(tmp8))) {
-			RZ_LOG_ERROR("Failed to read go function address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-		func_ptr = go_uintptr(pclntab, tmp8);
-
-		// reads the value of the function data offset
-		if (0 > rz_io_nread_at(pclntab->io, offset + pclntab->ptrsize, tmp8, sizeof(tmp8))) {
-			RZ_LOG_ERROR("Failed to read go function address data at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-		func_off = go_uintptr(pclntab, tmp8);
-
-		name_ptr = pclntab->vaddr + func_off + pclntab->ptrsize;
-		// reads the location of the function name within funcnametab
-		if (0 > rz_io_nread_at(pclntab->io, name_ptr, tmp8, sizeof(ut32))) {
-			RZ_LOG_ERROR("Failed to read go function name address at 0x%08" PFMT64x "\n", offset);
-			break;
-		}
-
-		name_off = pclntab->vaddr + rz_read_ble32(tmp8, pclntab->big_endian);
-
-		// ignore failures, we can always create a new name.
-		memset(name, 0, sizeof(name));
-		(void)rz_io_nread_at(pclntab->io, name_off, (ut8 *)name, sizeof(name));
-		name[sizeof(name) - 1] = 0;
-		RZ_LOG_INFO("Recovered symbol at 0x%08" PFMT64x " with name '%s'\n", func_ptr, name);
-
-		add_new_library_from_name(core, name);
-		if (rz_str_utf8_ansi_cols(name) > 0) {
-			// always add it before filtering the name.
-			add_new_func_symbol(core, name, func_ptr);
-			rz_name_filter(name, 0, true);
-		} else {
-			rz_strf(name, "fcn.pclntab.unknown.%08" PFMT64x, func_ptr);
-			add_new_func_symbol(core, name, func_ptr);
-		}
-
-		flag = rz_str_newf("sym.go.%s", name);
-		rz_flag_set(core->flags, flag, func_ptr, 1);
-		free(flag);
-
-		num_syms++;
-	}
-	rz_flag_space_pop(core->flags);
-
-	return num_syms;
+	return core_recover_golang_functab_entries(core, pclntab, 0, pclntab->vaddr, pclntab->vaddr);
 }
 
 #define GO_ABI_PROLOGUE_WINDOW 24
@@ -820,15 +1124,36 @@ static ut32 sort_recovered_library(RzCore *core) {
 	return rz_pvector_len(bf->o->libs);
 }
 
-static bool pclntab_offsets_valid(GoPcLnTab *pclntab, ut32 hdr_size, ut32 base_word, ut64 nfunc, ut64 ftab_field_sz) {
+static bool pclntab_offsets_valid(const GoPcLnTab *pclntab, ut32 hdr_size, ut32 base_word, ut64 nfunc, ut64 ftab_field_sz) {
 	ut64 offs[5];
-	for (ut32 i = 0; i < 5; i++) {
+	for (ut32 i = 0; i < RZ_ARRAY_SIZE(offs); i++) {
 		offs[i] = go_offset(pclntab, base_word + i);
 		if (offs[i] < (i == 0 ? hdr_size : offs[i - 1]) || offs[i] >= pclntab->size) {
 			return false;
 		}
 	}
-	return ((nfunc * 2) + 1) * ftab_field_sz <= (ut64)pclntab->size - offs[4];
+	return ((nfunc * 2) + 1) * ftab_field_sz <= pclntab->size - offs[4];
+}
+
+static bool pclntab_verify_1_18_ftab_bounds(const GoPcLnTab *pclntab, ut64 pcln_off, ut64 nfunc) {
+	if (!pclntab->text_size || UT64_ADD_OVFCHK(pclntab->vaddr, pcln_off)) {
+		return false;
+	}
+	ut64 ftab = pclntab->vaddr + pcln_off;
+	ut8 raw[sizeof(ut32)] = { 0 };
+	if (!pclntab_read_at(pclntab, ftab, raw, sizeof(raw))) {
+		return false;
+	}
+	ut32 first_pc = rz_read_ble32(raw, pclntab->big_endian);
+	if (first_pc >= pclntab->text_size || (pclntab->quantum && (first_pc % pclntab->quantum) != 0)) {
+		return false;
+	}
+	ut64 end_off = nfunc * 2 * sizeof(ut32);
+	if (UT64_ADD_OVFCHK(ftab, end_off) || !pclntab_read_at(pclntab, ftab + end_off, raw, sizeof(raw))) {
+		return false;
+	}
+	ut32 end_pc = rz_read_ble32(raw, pclntab->big_endian);
+	return end_pc > first_pc && end_pc <= pclntab->text_size;
 }
 
 /**
@@ -838,24 +1163,25 @@ static bool pclntab_offsets_valid(GoPcLnTab *pclntab, ut32 hdr_size, ut32 base_w
  * keeping the pcHeader fields and monotonic subtable offsets intact.
  */
 static bool pclntab_infer_obfuscated_version(RzCore *core, GoPcLnTab *pclntab) {
-	pclntab->big_endian = rz_config_get_b(core->config, "cfg.bigendian");
+	pclntab->big_endian = rz_config_get_bool(core->config, "cfg.bigendian");
 	ut64 nfunc = go_offset(pclntab, 0);
-	if (nfunc == 0 || nfunc > 0x100000) {
+	if (nfunc == 0 || nfunc > GO_PCLNTAB_MAX_NFUNC) {
 		return false;
 	}
 
-	ut32 hdr_118 = 8 + 8 * pclntab->ptrsize;
-	if (pclntab->size >= hdr_118) {
+	ut32 hdr_118 = GO_PCLNTAB_HDR_PREFIX_SIZE + 8 * pclntab->ptrsize;
+	if (pclntab->size >= hdr_118 && pclntab_offsets_valid(pclntab, hdr_118, 3, nfunc, sizeof(ut32))) {
 		ut64 text_start = go_offset(pclntab, 2);
-		bool text_ok = text_start != 0 && (!pclntab->text_start || text_start == pclntab->text_start);
-		if (text_ok && pclntab_offsets_valid(pclntab, hdr_118, 3, nfunc, 4)) {
-			pclntab->text_start = text_start;
+		bool text_ok = text_start == 0
+			? pclntab_verify_1_18_ftab_bounds(pclntab, go_offset(pclntab, 7), nfunc)
+			: pclntab_addr_in_text(pclntab, text_start);
+		if (text_ok) {
 			pclntab->version = GO_1_20;
 			return true;
 		}
 	}
 
-	ut32 hdr_116 = 8 + 7 * pclntab->ptrsize;
+	ut32 hdr_116 = GO_PCLNTAB_HDR_PREFIX_SIZE + 7 * pclntab->ptrsize;
 	if (pclntab->size >= hdr_116 && pclntab_offsets_valid(pclntab, hdr_116, 2, nfunc, pclntab->ptrsize)) {
 		pclntab->version = GO_1_16;
 		return true;
@@ -875,43 +1201,50 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	rz_return_val_if_fail(core && core->bin && core->io, false);
 
 	RzBinObject *o = rz_bin_cur_object(core->bin);
-	const RzPVector *sections = o ? rz_bin_object_get_sections_all(o) : NULL;
-	RzPVector *symbols_vec = o ? (RzPVector *)rz_bin_object_get_symbols(o) : NULL;
+	const RzPVector /*<RzBinSection *>*/ *sections = o ? rz_bin_object_get_sections_all(o) : NULL;
+	RzPVector /*<RzBinSymbol *>*/ *symbols_vec = o ? (RzPVector *)rz_bin_object_get_symbols(o) : NULL;
 	void **iter;
 	RzBinSection *section;
 	ut32 num_syms = 0;
 	GoPcLnTab pclntab = { 0 };
-	ut8 header[8] = { 0 };
+	ut8 header[GO_PCLNTAB_HDR_PREFIX_SIZE] = { 0 };
+
+	pclntab.baddr_shift = o ? o->baddr_shift : 0;
 
 	rz_pvector_foreach (sections, iter) {
 		section = *iter;
 		// on ELF files the pclntab sections is named .gopclntab, but on macho is __gopclntab
-		if (section->vsize >= 16 && strstr(section->name, "gopclntab")) {
-			pclntab.vaddr = section->vaddr;
+		if (section->vsize >= GO_PCLNTAB_HDR_MIN_SIZE && strstr(section->name, "gopclntab")) {
+			pclntab.file_vaddr = section->vaddr;
 			pclntab.size = section->vsize;
-		} else if (!pclntab.text_start &&
-			(!strcmp(section->name, ".text") || strstr(section->name, "__text"))) {
-			pclntab.text_start = section->vaddr;
+		} else if (!pclntab.file_text_start &&
+			(RZ_STR_EQ(section->name, ".text") || strstr(section->name, "__text"))) {
+			pclntab.file_text_start = section->vaddr;
+			pclntab.text_size = section->vsize;
 		}
 	}
 
-	if (!pclntab.vaddr) {
+	if (!pclntab.file_vaddr) {
 		RzBinSymbol *symbol;
 		rz_pvector_foreach (symbols_vec, iter) {
 			symbol = *iter;
 			// on PE files the pclntab sections is inside .rdata, so rizin creates a symbol for it
-			if (symbol->size >= 16 && !strcmp(symbol->name, "gopclntab")) {
-				pclntab.vaddr = symbol->vaddr;
+			if (symbol->size >= GO_PCLNTAB_HDR_MIN_SIZE && RZ_STR_EQ(symbol->name, "gopclntab")) {
+				pclntab.file_vaddr = symbol->vaddr;
 				pclntab.size = symbol->size;
 				break;
 			}
 		}
 	}
 
-	if (!pclntab.vaddr) {
+	if (!pclntab.file_vaddr) {
 		rz_core_notify_done(core, "Could not find go pclntab section");
 		return false;
-	} else if (0 > rz_io_nread_at(core->io, pclntab.vaddr, header, sizeof(header))) {
+	}
+	pclntab.vaddr = pclntab.file_vaddr + pclntab.baddr_shift;
+	pclntab.text_start = pclntab.file_text_start ? (pclntab.file_text_start + pclntab.baddr_shift) : 0;
+
+	if (0 > rz_io_nread_at(core->io, pclntab.vaddr, header, sizeof(header))) {
 		RZ_LOG_ERROR("Failed to read gopclntab at address %" PFMT64x "\n", pclntab.vaddr);
 		return false;
 	} else if (header[4] != 0 || header[5] != 0 ||
@@ -924,6 +1257,21 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	pclntab.io = core->io;
 	pclntab.quantum = header[6];
 	pclntab.ptrsize = header[7];
+
+	if (pclntab.size <= GO_PCLNTAB_FULL_BUF_MAX) {
+		ut8 *buf = malloc((size_t)pclntab.size);
+		if (buf) {
+			int nread = rz_io_nread_at(core->io, pclntab.vaddr, buf, (int)pclntab.size);
+			if (nread >= (int)GO_PCLNTAB_HDR_MIN_SIZE) {
+				pclntab.full_win.buf = buf;
+				pclntab.full_win.base = pclntab.vaddr;
+				pclntab.full_win.size = (ut64)nread;
+				pclntab.full_win.cap = (ut32)pclntab.size;
+			} else {
+				free(buf);
+			}
+		}
+	}
 
 	if (IS_GOPCLNTAB_1_20_BE(header) || IS_GOPCLNTAB_1_20_LE(header)) {
 		pclntab.version = GO_1_20;
@@ -947,9 +1295,11 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 			: core_recover_golang_functions_go_1_16(core, &pclntab);
 	} else {
 		ut32 magic = rz_read_be32(header);
+		pclntab_fini(&pclntab);
 		rz_core_notify_error(core, "Invalid go pclntab (unknown version: 0x%x). Please open an issue.", magic);
 		return false;
 	}
+	pclntab_fini(&pclntab);
 
 	if (num_syms) {
 		ut32 num_libs = sort_recovered_library(core);

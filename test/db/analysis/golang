@@ -1147,3 +1147,83 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=Golang 64-bit types, CGO/Go 1.26/obfuscated textStart, and nfunctab overflow
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e analysis.golang.fcns=false
+aalg
+tl stringStruct
+e io.cache=true
+wv8 0x00401100 @ 0x004c5bd8
+f- sym.go.*
+aalg
+fl~sym.go.~?
+fl~sym.go.main.main
+wx 57d72005 @ 0x004c5bc0
+f- sym.go.*
+aalg
+fl~sym.go.~?
+fl~sym.go.main.main
+wv8 0 @ 0x004c5bd8
+f- sym.go.*
+aalg
+fl~sym.go.~?
+fl~sym.go.main.main
+wc-*
+wx ffffffff00000000 @ 0x004c5bc8
+f- sym.go.*
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+struct stringStruct (0x80) "zx8 str len"
+1587
+0x00487680 1 sym.go.main.main
+1587
+0x00487680 1 sym.go.main.main
+1587
+0x00487580 1 sym.go.main.main
+0
+EOF
+RUN
+
+NAME=Golang BuildInfo compiler detection with non-zero loadaddr (-m)
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+ARGS=-m 0x100000
+CMDS=<<EOF
+iI~compiler
+EOF
+EXPECT=<<EOF
+compiler go1.21.3 (path github.com/rizinorg/go-re-sample mod github.com/rizinorg/go-re-sample (devel)  -buildmode=exe -compiler=gc CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOAMD64=v1 vcs=git vcs.revision=555c5dcde48ecb6007a3a6b3a7710ec66823c538 vcs.time=2023-11-02T01:03:02Z vcs.modified=false)
+EOF
+RUN
+
+NAME=Recover Go 1.21 symbols with custom base address (-B)
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+ARGS=-B 0x10000000
+CMDS=<<EOF
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.~?
+fl~sym.go.main.main
+EOF
+EXPECT=<<EOF
+1587
+0x10087580 1 sym.go.main.main
+EOF
+RUN
+
+NAME=Recover stripped Go 1.18 symbols via moduledata fallback when textStart is zero
+FILE=bins/golang/GoReSym_118_tip_stripped
+CMDS=<<EOF
+e io.cache=true
+wv8 0 @ 0x005a6d18
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.main.main$
+EOF
+EXPECT=<<EOF
+0x005201c0 1 sym.go.main.main
+EOF
+RUN
