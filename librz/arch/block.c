@@ -249,6 +249,97 @@ RZ_API bool rz_analysis_block_relocate(RzAnalysisBlock *block, ut64 addr, ut64 s
 	return true;
 }
 
+/**
+ * \brief Rebase a set of basic blocks by \p diff without colliding on overlapping ranges.
+ *
+ * Deduplicates \p blocks, verifies that no destination address collides with a non-rebased
+ * block in \c analysis->bb_tree, removes all blocks from \c analysis->bb_tree, shifts their
+ * \c addr, \c jump, \c fail, and \c switch_op addresses by \p diff, invalidates cached bounds
+ * on owning functions, and re-inserts them into \c analysis->bb_tree.
+ *
+ * \param analysis The RzAnalysis instance owning \p blocks.
+ * \param blocks Basic blocks to rebase.
+ * \param diff Signed-wraparound delta added to each block's addresses.
+ * \return true on success, false on destination collision or allocation failure.
+ */
+RZ_API bool rz_analysis_blocks_rebase(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisBlock *>*/ *blocks, ut64 diff) {
+	rz_return_val_if_fail(analysis && blocks, false);
+	if (!diff || rz_pvector_empty(blocks)) {
+		return true;
+	}
+	RzPVector /*<RzAnalysisBlock *>*/ *unique = rz_pvector_new(NULL);
+	HtPPOptions opt = { 0 };
+	HtPP /*<RzAnalysisBlock *, RzAnalysisBlock *>*/ *rebased = ht_pp_new_opt(&opt);
+	if (!unique || !rebased) {
+		rz_pvector_free(unique);
+		ht_pp_free(rebased);
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (blocks, it) {
+		RzAnalysisBlock *bb = *it;
+		if (!bb) {
+			continue;
+		}
+		if (bb->analysis != analysis) {
+			rz_pvector_free(unique);
+			ht_pp_free(rebased);
+			return false;
+		}
+		if (!ht_pp_insert(rebased, bb, bb)) {
+			continue;
+		}
+		rz_pvector_push(unique, bb);
+	}
+	rz_pvector_foreach (unique, it) {
+		RzAnalysisBlock *bb = *it;
+		ut64 new_addr = bb->addr + diff;
+		if (new_addr == UT64_MAX || UT64_ADD_OVFCHK(new_addr, bb->size)) {
+			rz_pvector_free(unique);
+			ht_pp_free(rebased);
+			return false;
+		}
+		RzAnalysisBlock *existing = rz_analysis_get_block_at(analysis, new_addr);
+		if (existing && !ht_pp_find(rebased, existing, NULL)) {
+			rz_pvector_free(unique);
+			ht_pp_free(rebased);
+			return false;
+		}
+	}
+	rz_pvector_foreach (unique, it) {
+		RzAnalysisBlock *bb = *it;
+		RzAnalysisFunction *fcn;
+		RzListIter *fiter;
+		rz_list_foreach (bb->fcns, fiter, fcn) {
+			fcn->meta._min = UT64_MAX;
+		}
+		rz_rbtree_aug_delete(&analysis->bb_tree, &bb->addr, __bb_addr_cmp, NULL, NULL, NULL, __max_end);
+	}
+	rz_pvector_foreach (unique, it) {
+		RzAnalysisBlock *bb = *it;
+		bb->addr += diff;
+		if (bb->jump != UT64_MAX) {
+			bb->jump += diff;
+		}
+		if (bb->fail != UT64_MAX) {
+			bb->fail += diff;
+		}
+		if (bb->switch_op) {
+			bb->switch_op->addr += diff;
+			RzListIter *cit;
+			RzAnalysisCaseOp *cop;
+			rz_list_foreach (bb->switch_op->cases, cit, cop) {
+				cop->addr += diff;
+				cop->jump += diff;
+			}
+		}
+		rz_rbtree_aug_insert(&analysis->bb_tree, &bb->addr, &bb->_rb, __bb_addr_cmp, NULL, __max_end);
+	}
+	rz_pvector_free(unique);
+	ht_pp_free(rebased);
+	return true;
+}
+
 RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bbi, ut64 addr) {
 	RzAnalysis *analysis = bbi->analysis;
 	rz_return_val_if_fail(bbi && addr >= bbi->addr && addr < bbi->addr + bbi->size && addr != UT64_MAX, 0);

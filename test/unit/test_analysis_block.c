@@ -1011,6 +1011,80 @@ bool test_rz_analysis_block_analyze_ops_sp(void) {
 	mu_end;
 }
 
+bool test_rz_analysis_blocks_rebase() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	assert_block_invariants(analysis);
+
+	RzAnalysisBlock *b1 = rz_analysis_create_block(analysis, 0x1000, 0x20);
+	RzAnalysisBlock *b2 = rz_analysis_create_block(analysis, 0x1100, 0x20);
+	RzAnalysisBlock *b3 = rz_analysis_create_block(analysis, 0x1200, 0x20);
+	mu_assert_notnull(b1, "create b1");
+	mu_assert_notnull(b2, "create b2");
+	mu_assert_notnull(b3, "create b3");
+	b1->jump = 0x1100;
+	b1->fail = 0x1020;
+
+	// Include duplicate b1 and a NULL entry to test deduplication and NULL skipping
+	RzPVector *bbs = rz_pvector_new(NULL);
+	rz_pvector_push(bbs, NULL);
+	rz_pvector_push(bbs, b1);
+	rz_pvector_push(bbs, b1);
+	rz_pvector_push(bbs, b2);
+
+	// Rebase by +0x100 would collide b2 onto non-rebased b3 at 0x1200
+	mu_assert_false(rz_analysis_blocks_rebase(analysis, bbs, 0x100), "collision with non-rebased block fails");
+	assert_block_invariants(analysis);
+	mu_assert_eq(b1->addr, 0x1000, "b1 addr unchanged on collision");
+	mu_assert_eq(b2->addr, 0x1100, "b2 addr unchanged on collision");
+	mu_assert_eq(b3->addr, 0x1200, "b3 addr unchanged on collision");
+	mu_assert_eq(b1->jump, 0x1100, "b1 jump unchanged on collision");
+	mu_assert_eq(b1->fail, 0x1020, "b1 fail unchanged on collision");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1000), b1, "lookup b1 after collision");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1100), b2, "lookup b2 after collision");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1200), b3, "lookup b3 after collision");
+
+	// Rebase that would land on UT64_MAX or wrap addr + size must fail without mutating bb_tree
+	mu_assert_false(rz_analysis_blocks_rebase(analysis, bbs, UT64_MAX - 0x1000), "rebase to UT64_MAX fails");
+	mu_assert_false(rz_analysis_blocks_rebase(analysis, bbs, UT64_MAX - 0x1010), "rebase wrapping addr+size fails");
+	assert_block_invariants(analysis);
+	mu_assert_eq(b1->addr, 0x1000, "b1 addr unchanged after wrap rejection");
+
+	// Reject a block owned by a different RzAnalysis instance
+	RzAnalysis *other = rz_analysis_new(NULL);
+	RzAnalysisBlock *foreign = rz_analysis_create_block(other, 0x2000, 0x10);
+	mu_assert_notnull(foreign, "create foreign block");
+	RzPVector *bad = rz_pvector_new(NULL);
+	rz_pvector_push(bad, foreign);
+	mu_assert_false(rz_analysis_blocks_rebase(analysis, bad, 0x100), "foreign block rejected");
+	mu_assert_eq(foreign->addr, 0x2000, "foreign block unchanged");
+	rz_pvector_free(bad);
+	rz_analysis_block_unref(foreign);
+	rz_analysis_free(other);
+
+	// Non-colliding rebase with duplicate b1 shifts b1 exactly once
+	mu_assert_true(rz_analysis_blocks_rebase(analysis, bbs, 0x300), "deduplicated rebase succeeds");
+	assert_block_invariants(analysis);
+	mu_assert_eq(b1->addr, 0x1300, "b1 shifted once");
+	mu_assert_eq(b2->addr, 0x1400, "b2 shifted once");
+	mu_assert_eq(b3->addr, 0x1200, "b3 untouched");
+	mu_assert_eq(b1->jump, 0x1400, "b1 jump shifted once");
+	mu_assert_eq(b1->fail, 0x1320, "b1 fail shifted once");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1300), b1, "lookup rebased b1");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1400), b2, "lookup rebased b2");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1200), b3, "lookup untouched b3");
+	mu_assert_null(rz_analysis_get_block_at(analysis, 0x1000), "old b1 addr gone");
+	mu_assert_null(rz_analysis_get_block_at(analysis, 0x1100), "old b2 addr gone");
+
+	rz_pvector_free(bbs);
+	rz_analysis_block_unref(b1);
+	rz_analysis_block_unref(b2);
+	rz_analysis_block_unref(b3);
+
+	assert_block_leaks(analysis);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_block_chop_noreturn);
 	mu_run_test(test_rz_analysis_block_chop_noreturn_last_instr);
@@ -1024,6 +1098,7 @@ int all_tests() {
 	mu_run_test(test_rz_analysis_block_delete);
 	mu_run_test(test_rz_analysis_block_set_size);
 	mu_run_test(test_rz_analysis_block_relocate);
+	mu_run_test(test_rz_analysis_blocks_rebase);
 	mu_run_test(test_rz_analysis_block_query);
 	mu_run_test(test_rz_analysis_block_successors);
 	mu_run_test(test_rz_analysis_block_automerge);
