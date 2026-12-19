@@ -516,6 +516,35 @@ static bool cb_scrlast(void *user, void *data) {
 	return true;
 }
 
+static bool cb_scr_maxbuf(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	if (node->i_value > (ut64)INT_MAX) {
+		RZ_LOG_ERROR("scr.maxbuf: value exceeds INT_MAX\n");
+		return false;
+	}
+	rz_cons_set_max_buffer_size(core->cons, (int)node->i_value);
+	return true;
+}
+
+static bool cb_cfg_headless(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	if (node->i_value) {
+		rz_config_set_bool(core->config, "scr.interactive", false);
+		rz_config_set_integer(core->config, "scr.color", COLOR_MODE_DISABLED);
+		rz_config_set_bool(core->config, "scr.utf8", false);
+		rz_config_set_bool(core->config, "scr.prompt", false);
+		rz_config_set_string(core->config, "scr.pager", "");
+		rz_config_set_bool(core->config, "scr.last", false);
+		rz_config_set_bool(core->config, "scr.histsave", false);
+		rz_config_set_bool(core->config, "cfg.fortunes", false);
+		rz_config_set_bool(core->config, "log.colors", false);
+		rz_config_set_string(core->config, "search.show_progress", "false");
+	}
+	return true;
+}
+
 static bool cb_scr_vi(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -3127,6 +3156,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETCB("scr.prompt.mode", "false", &cb_scr_prompt_mode, "Set prompt color based on vi mode");
 	SETCB("scr.wideoff", "false", &cb_scr_wideoff, "Adjust offsets to match asm.bits");
 	SETCB("scr.last", "true", &cb_scrlast, "Cache last output after flush to make _ command work (disable for performance)");
+	SETICB("scr.maxbuf", 0, &cb_scr_maxbuf, "Maximum console output buffer size in bytes (0 = unlimited)");
 	SETBPREF("asm.reloff", "false", "Show relative offsets instead of absolute address in disasm");
 	SETBPREF("asm.reloff.flags", "false", "Show relative offsets to flags (not only functions)");
 	SETBPREF("asm.section", "false", "Show section name before offset");
@@ -3263,6 +3293,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETPREF("cfg.prefixdump", "dump", "Filename prefix for automated dumps");
 	SETBPREF("cfg.wseek", "false", "Seek after write");
 	SETBPREF("cfg.exit.errorcode", "false", "Exit with code 1 in batch mode (-q) if a -c command or an -i/-I script failed");
+	SETCB("cfg.headless", "false", &cb_cfg_headless, "Enable strict headless mode (disables interactive prompts, ANSI colors, UTF-8 art, pager, and output cache)");
 	SETBPREF("cfg.json.status", "false", "Print a status line (see _sj) after the JSON output of each command, unless it is captured, redirected, piped or grepped");
 	SETICB("cfg.seek.histsize", 63, NULL, "Maximum size of the seek history");
 	SETCB("cfg.seek.silent", "false", NULL, "When true, seek movements are not logged in seek history");
