@@ -55,10 +55,10 @@ pe64:
     NumberOfRvaAndSizes: 16
   IMAGE_DIRECTORY_ENTRY_IMPORT:
     VirtualAddress: 0x1070
-    Size: 65535
-  IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT:
-    VirtualAddress: 0x0
-    Size: 65535
+    Size: 0
+  IMAGE_DIRECTORY_ENTRY_TLS:
+    VirtualAddress: 0x1140
+    Size: 0
 
 EOF
 RUN
