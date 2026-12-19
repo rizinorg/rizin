@@ -30,6 +30,180 @@ static RzTableColumnTypeComparator table_type_to_comparator(const RzTableColumnT
 	}
 }
 
+/**
+ * \brief Compute the maximum display column width across lines in a cell.
+ *
+ * \param str Cell string, possibly containing newline characters.
+ * \return Maximum UTF-8 ANSI display width of any single line in \p str.
+ */
+static int table_cell_max_cols(RZ_NULLABLE const char *str) {
+	if (RZ_STR_ISEMPTY(str)) {
+		return 0;
+	}
+	int max_cols = 0;
+	const char *cur = str;
+	while (true) {
+		const char *nl = strchr(cur, '\n');
+		size_t line_len = nl ? (size_t)(nl - cur) : strlen(cur);
+		if (line_len > 0 && cur[line_len - 1] == '\r') {
+			line_len--;
+		}
+		if (line_len > 0) {
+			char *line = rz_str_ndup(cur, (ssize_t)line_len);
+			if (line) {
+				int cols = (int)rz_str_utf8_ansi_cols(line);
+				if (cols > max_cols) {
+					max_cols = cols;
+				}
+				free(line);
+			}
+		}
+		if (!nl) {
+			break;
+		}
+		cur = nl + 1;
+	}
+	return max_cols;
+}
+
+/**
+ * \brief Append \p count space characters to a string buffer.
+ *
+ * \param sb Target string buffer.
+ * \param count Number of spaces to append (no-op if <= 0).
+ */
+static void table_append_spaces(RzStrBuf *sb, int count) {
+	static const char spaces[] = "                                ";
+	const int step = (int)(sizeof(spaces) - 1);
+	while (count > 0) {
+		int chunk = count > step ? step : count;
+		rz_strbuf_append_n(sb, spaces, (size_t)chunk);
+		count -= chunk;
+	}
+}
+
+#define TABLE_CSI_FINAL_MIN 0x40
+#define TABLE_CSI_FINAL_MAX 0x7e
+#define TABLE_SGR_RESET_MIN 3
+#define TABLE_SGR_RESET_LEN 4
+#define TABLE_SGR_COMPOUND  5
+
+/**
+ * \brief Update active ANSI SGR escape state by scanning a single line slice.
+ *
+ * \param active_sgr Buffer holding currently open SGR sequences.
+ * \param line Raw line bytes to scan.
+ * \param line_len Length of \p line in bytes.
+ */
+static void table_update_sgr_state(RzStrBuf *active_sgr, const char *line, size_t line_len) {
+	size_t i = 0;
+	while (i < line_len) {
+		if (line[i] != '\x1b' || i + 1 >= line_len || line[i + 1] != '[') {
+			i++;
+			continue;
+		}
+		size_t start = i;
+		i += 2;
+		while (i < line_len) {
+			ut8 ch = (ut8)line[i];
+			if (ch >= TABLE_CSI_FINAL_MIN && ch <= TABLE_CSI_FINAL_MAX) {
+				break;
+			}
+			i++;
+		}
+		if (i >= line_len) {
+			break;
+		}
+		char final_byte = line[i++];
+		if (final_byte != 'm') {
+			continue;
+		}
+		size_t seq_len = i - start;
+		bool is_reset = seq_len == TABLE_SGR_RESET_MIN ||
+			(seq_len == TABLE_SGR_RESET_LEN && line[start + 2] == '0');
+		if (is_reset) {
+			rz_strbuf_fini(active_sgr);
+			rz_strbuf_init(active_sgr);
+			continue;
+		}
+		if (seq_len >= TABLE_SGR_COMPOUND &&
+			line[start + 2] == '0' && line[start + 3] == ';') {
+			rz_strbuf_fini(active_sgr);
+			rz_strbuf_init(active_sgr);
+		}
+		rz_strbuf_append_n(active_sgr, line + start, seq_len);
+	}
+}
+
+#undef TABLE_CSI_FINAL_MIN
+#undef TABLE_CSI_FINAL_MAX
+#undef TABLE_SGR_RESET_MIN
+#undef TABLE_SGR_RESET_LEN
+#undef TABLE_SGR_COMPOUND
+
+/**
+ * \brief Split a cell string on newlines while preserving ANSI SGR state per line.
+ *
+ * \param str Cell string to split.
+ * \return Owned vector of at least one line string, or NULL on allocation failure.
+ */
+static RZ_OWN RzPVector /*<char *>*/ *table_split_cell_lines(RZ_NULLABLE const char *str) {
+	RzPVector *lines = rz_pvector_new(free);
+	if (!lines) {
+		return NULL;
+	}
+	if (RZ_STR_ISEMPTY(str)) {
+		char *empty = rz_str_dup("");
+		if (!empty || !rz_pvector_push(lines, empty)) {
+			free(empty);
+			rz_pvector_free(lines);
+			return NULL;
+		}
+		return lines;
+	}
+
+	RzStrBuf active_sgr;
+	rz_strbuf_init(&active_sgr);
+
+	const char *cur = str;
+	while (true) {
+		const char *nl = strchr(cur, '\n');
+		size_t line_len = nl ? (size_t)(nl - cur) : strlen(cur);
+		if (line_len > 0 && cur[line_len - 1] == '\r') {
+			line_len--;
+		}
+
+		RzStrBuf line_sb;
+		rz_strbuf_init(&line_sb);
+		if (line_len > 0) {
+			if (rz_strbuf_length(&active_sgr) > 0) {
+				rz_strbuf_append(&line_sb, rz_strbuf_get(&active_sgr));
+			}
+			rz_strbuf_append_n(&line_sb, cur, line_len);
+			table_update_sgr_state(&active_sgr, cur, line_len);
+			if (rz_strbuf_length(&active_sgr) > 0) {
+				rz_strbuf_append(&line_sb, Color_RESET);
+			}
+		}
+
+		char *line = rz_strbuf_drain_nofree(&line_sb);
+		if (!line || !rz_pvector_push(lines, line)) {
+			free(line);
+			rz_strbuf_fini(&active_sgr);
+			rz_pvector_free(lines);
+			return NULL;
+		}
+
+		if (!nl) {
+			break;
+		}
+		cur = nl + 1;
+	}
+
+	rz_strbuf_fini(&active_sgr);
+	return lines;
+}
+
 static void table_adjust(RzTable *t) {
 	RzTableColumn *col;
 	RzTableRow *row;
@@ -46,7 +220,7 @@ static void table_adjust(RzTable *t) {
 		int ncol = 0;
 		rz_pvector_foreach (row->items, pitem) {
 			item = *pitem;
-			length = rz_str_utf8_ansi_cols(item) + 1;
+			length = table_cell_max_cols(item) + 1;
 			col = rz_vector_index_ptr(t->cols, ncol);
 			if (col) {
 				col->width = RZ_MAX(col->width, length);
@@ -349,7 +523,7 @@ RZ_API void rz_table_add_column(RZ_NONNULL RzTable *t, const RzTableColumnType t
 }
 
 static bool table_add_row(RzTable *t, RzPVector /*<char *>*/ *items, const char *arg, int col) {
-	int itemLength = rz_str_utf8_ansi_cols(arg);
+	int itemLength = table_cell_max_cols(arg);
 	RzTableColumn *c = rz_vector_index_ptr(t->cols, col);
 	if (c) {
 		char *str = rz_str_dup(arg);
@@ -606,47 +780,176 @@ static const char *table_get_color(RzTable *t, const char *value, const RzTableC
 	return t->color(value, col->name, n_col, col->type, t->color_user);
 }
 
-static int table_strbuf_append_col_aligned_fancy(RzTable *t, RzStrBuf *sb, RzTableColumn *col, char *str, const char *color) {
+static int table_strbuf_append_col_aligned_fancy(RzTable *t, RzStrBuf *sb,
+	RzTableColumn *col, const char *str, const char *color) {
 	const char *v_line = t->char_mode != RZ_TABLE_CHAR_MODE_ASCII ? RUNE_LINE_VERT : "|";
 	int ll = rz_strbuf_length(sb);
-	int pad = 0;
-	int len = rz_str_utf8_ansi_cols(str);
-	if (len < rz_str_utf8_cols(str) && len < col->width) {
-		pad = col->width - len;
+	int len = (int)rz_str_utf8_ansi_cols(str);
+
+	switch (col->align) {
+	default:
+		/* fall-thru */
+	case RZ_TABLE_ALIGN_LEFT:
+		rz_strbuf_appendf(sb, "%s ", v_line);
+		if (color) {
+			rz_strbuf_appendf(sb, "%s%s" Color_RESET, color, str);
+		} else {
+			rz_strbuf_append(sb, str);
+		}
+		table_append_spaces(sb, col->width - len);
+		break;
+	case RZ_TABLE_ALIGN_RIGHT:
+		rz_strbuf_append(sb, v_line);
+		table_append_spaces(sb, col->width - len);
+		if (color) {
+			rz_strbuf_appendf(sb, "%s%s" Color_RESET " ", color, str);
+		} else {
+			rz_strbuf_appendf(sb, "%s ", str);
+		}
+		break;
+	case RZ_TABLE_ALIGN_CENTER: {
+		int total_pad = RZ_MAX(0, col->width - len);
+		int left = total_pad / 2;
+		int right = total_pad - left;
+		rz_strbuf_appendf(sb, "%s ", v_line);
+		table_append_spaces(sb, left);
+		if (color) {
+			rz_strbuf_appendf(sb, "%s%s" Color_RESET, color, str);
+		} else {
+			rz_strbuf_append(sb, str);
+		}
+		table_append_spaces(sb, right);
+		break;
 	}
+	}
+	return rz_strbuf_length(sb) - ll;
+}
+
+static int table_strbuf_append_col_aligned(RzStrBuf *sb, RzTableColumn *col,
+	const char *str, bool nopad, const char *color) {
+	int ll = rz_strbuf_length(sb);
+	int len = (int)rz_str_utf8_ansi_cols(str);
 
 	switch (col->align) {
 	default:
 		/* fall-thru */
 	case RZ_TABLE_ALIGN_LEFT:
 		if (color) {
-			rz_strbuf_appendf(sb, "%s %s%-*s" Color_RESET, v_line, color, col->width, str);
+			rz_strbuf_appendf(sb, "%s%s" Color_RESET, color, str);
 		} else {
-			rz_strbuf_appendf(sb, "%s %-*s", v_line, col->width, str);
+			rz_strbuf_append(sb, str);
 		}
-		rz_strbuf_appendf(sb, "%*s", pad, "");
+		if (!nopad) {
+			table_append_spaces(sb, col->width - len);
+		}
 		break;
-	case RZ_TABLE_ALIGN_RIGHT:
+	case RZ_TABLE_ALIGN_RIGHT: {
+		int target = col->width > 0 ? col->width - 1 : 0;
+		if (nopad && !*str) {
+			break;
+		}
+		table_append_spaces(sb, target - len);
 		if (color) {
-			rz_strbuf_appendf(sb, "%s%s%*s" Color_RESET " ", v_line, color, col->width, str);
+			rz_strbuf_appendf(sb, "%s%s" Color_RESET, color, str);
 		} else {
-			rz_strbuf_appendf(sb, "%s%*s ", v_line, col->width, str);
+			rz_strbuf_append(sb, str);
 		}
-		rz_strbuf_appendf(sb, "%*s", pad, "");
+		if (!nopad) {
+			rz_strbuf_append(sb, " ");
+		}
 		break;
+	}
 	case RZ_TABLE_ALIGN_CENTER: {
-		pad = (col->width - len) / 2;
-		int left = col->width - (pad * 2 + len);
-		rz_strbuf_appendf(sb, "%s %-*s", v_line, pad, " ");
+		int target = col->width > 0 ? col->width - 1 : 0;
+		if (nopad && !*str) {
+			break;
+		}
+		int total_pad = RZ_MAX(0, target - len);
+		int left = total_pad / 2;
+		int right = total_pad - left;
+		table_append_spaces(sb, left);
 		if (color) {
-			rz_strbuf_appendf(sb, "%s%-*s" Color_RESET, color, pad + left, str);
+			rz_strbuf_appendf(sb, "%s%s" Color_RESET, color, str);
 		} else {
-			rz_strbuf_appendf(sb, "%-*s", pad + left, str);
+			rz_strbuf_append(sb, str);
+		}
+		if (!nopad) {
+			table_append_spaces(sb, right + 1);
 		}
 		break;
 	}
 	}
 	return rz_strbuf_length(sb) - ll;
+}
+
+/**
+ * \brief Render a table row across one or more visual lines.
+ *
+ * \param t Table being rendered.
+ * \param sb Output string buffer.
+ * \param items Cell strings for the current row.
+ * \param fancy When true, render with fancy box borders; otherwise simple mode.
+ */
+static void table_append_row_lines(RzTable *t, RzStrBuf *sb,
+	RzPVector /*<char *>*/ *items, bool fancy) {
+	const char *v_line = t->char_mode != RZ_TABLE_CHAR_MODE_ASCII ? RUNE_LINE_VERT : "|";
+	size_t n_cols = RZ_MIN(rz_pvector_len(items), rz_vector_len(t->cols));
+	if (n_cols == 0) {
+		if (fancy) {
+			rz_strbuf_appendf(sb, "%s\n", v_line);
+		} else {
+			rz_strbuf_append(sb, "\n");
+		}
+		return;
+	}
+
+	RzPVector **cell_lines = RZ_NEWS0(RzPVector *, n_cols);
+	const char **cell_colors = RZ_NEWS0(const char *, n_cols);
+	if (!cell_lines || !cell_colors) {
+		free(cell_lines);
+		free(cell_colors);
+		return;
+	}
+
+	size_t max_lines = 1;
+	for (size_t ci = 0; ci < n_cols; ci++) {
+		char *item = rz_pvector_at(items, ci);
+		RzTableColumn *col = rz_vector_index_ptr(t->cols, ci);
+		cell_colors[ci] = table_get_color(t, item, col, ci);
+		cell_lines[ci] = table_split_cell_lines(item);
+		if (cell_lines[ci]) {
+			size_t count = rz_pvector_len(cell_lines[ci]);
+			if (count > max_lines) {
+				max_lines = count;
+			}
+		}
+	}
+
+	for (size_t li = 0; li < max_lines; li++) {
+		for (size_t ci = 0; ci < n_cols; ci++) {
+			RzTableColumn *col = rz_vector_index_ptr(t->cols, ci);
+			bool has_line = cell_lines[ci] && li < rz_pvector_len(cell_lines[ci]);
+			const char *sub = has_line ? rz_pvector_at(cell_lines[ci], li) : "";
+			const char *sub_color = (has_line && *sub) ? cell_colors[ci] : NULL;
+			if (fancy) {
+				table_strbuf_append_col_aligned_fancy(t, sb, col, sub, sub_color);
+			} else {
+				bool nopad = (ci + 1 == n_cols);
+				table_strbuf_append_col_aligned(sb, col, sub, nopad, sub_color);
+			}
+		}
+		if (fancy) {
+			rz_strbuf_appendf(sb, "%s\n", v_line);
+		} else {
+			rz_strbuf_append(sb, "\n");
+		}
+	}
+
+	for (size_t ci = 0; ci < n_cols; ci++) {
+		rz_pvector_free(cell_lines[ci]);
+	}
+	free(cell_lines);
+	free(cell_colors);
 }
 
 static void table_compute_total(RzTable *t) {
@@ -710,20 +1013,7 @@ RZ_API RZ_OWN char *rz_table_tofancystring(RZ_NONNULL RzTable *t) {
 
 	rz_strbuf_appendf(sb, "%s\n%s%s%s\n", v_line, l_intersect, h_line_str, rz_intersect);
 	rz_vector_foreach (t->rows, row) {
-		void **pitem;
-		char *item;
-		size_t n_col = 0;
-		rz_pvector_foreach (row->items, pitem) {
-			item = *pitem;
-			if (n_col >= rz_vector_len(t->cols)) {
-				break;
-			}
-			RzTableColumn *col = rz_vector_index_ptr(t->cols, n_col);
-			const char *color = table_get_color(t, item, col, n_col);
-			(void)table_strbuf_append_col_aligned_fancy(t, sb, col, item, color);
-			n_col++;
-		}
-		rz_strbuf_appendf(sb, "%s\n", v_line);
+		table_append_row_lines(t, sb, row->items, true);
 	}
 
 	if (t->showSum) {
@@ -739,66 +1029,6 @@ RZ_API RZ_OWN char *rz_table_tofancystring(RZ_NONNULL RzTable *t) {
 	rz_strbuf_appendf(sb, "%s%s%s\n", bl_corner, h_line_str, br_corner);
 	free(h_line_str);
 	return rz_strbuf_drain(sb);
-}
-
-static int table_strbuf_append_col_aligned(RzStrBuf *sb, RzTableColumn *col, const char *str, bool nopad, const char *color) {
-	int ll = rz_strbuf_length(sb);
-	char *pad = "";
-	int padlen = 0;
-	int len1 = rz_str_utf8_cols(str);
-	int len2 = rz_str_utf8_ansi_cols(str);
-	if (!nopad) {
-		if (len1 > len2) {
-			if (len2 < col->width) {
-				padlen = col->width - len2;
-			}
-		}
-	}
-	switch (col->align) {
-	default:
-		/* fall-thru */
-	case RZ_TABLE_ALIGN_LEFT:
-		if (nopad) {
-			if (color) {
-				rz_strbuf_appendf(sb, "%s%s" Color_RESET, color, str);
-			} else {
-				rz_strbuf_appendf(sb, "%s", str);
-			}
-		} else {
-			pad = rz_str_repeat(" ", padlen);
-			if (color) {
-				rz_strbuf_appendf(sb, "%s%-*s" Color_RESET "%s", color, col->width, str, pad);
-			} else {
-				rz_strbuf_appendf(sb, "%-*s%s", col->width, str, pad);
-			}
-			free(pad);
-		}
-		break;
-	case RZ_TABLE_ALIGN_RIGHT:
-		if (!nopad) {
-			padlen++;
-		}
-		pad = rz_str_repeat(" ", padlen);
-		if (color) {
-			rz_strbuf_appendf(sb, "%s%*s" Color_RESET "%s", color, col->width - 1, str, pad);
-		} else {
-			rz_strbuf_appendf(sb, "%*s%s", col->width - 1, str, pad);
-		}
-		free(pad);
-		break;
-	case RZ_TABLE_ALIGN_CENTER: {
-		int pad = (col->width - len2) / 2;
-		int left = col->width - (pad * 2 + len2);
-		rz_strbuf_appendf(sb, "%-*s", pad, " ");
-		if (color) {
-			rz_strbuf_appendf(sb, "%s%-*s" Color_RESET " ", color, pad + left, str);
-		} else {
-			rz_strbuf_appendf(sb, "%-*s ", pad + left, str);
-		}
-		break;
-	}
-	}
-	return rz_strbuf_length(sb) - ll;
 }
 
 /**
@@ -859,21 +1089,7 @@ RZ_API RZ_OWN char *rz_table_tosimplestring(RZ_NONNULL RzTable *t) {
 		}
 	}
 	rz_vector_foreach (t->rows, row) {
-		void **pitem;
-		char *item;
-		size_t n_col = 0;
-		rz_pvector_foreach (row->items, pitem) {
-			item = *pitem;
-			if (n_col >= rz_vector_len(t->cols)) {
-				break;
-			}
-			RzTableColumn *col = rz_vector_index_ptr(t->cols, n_col);
-			bool nopad = (item == rz_pvector_tail(row->items));
-			const char *color = table_get_color(t, item, col, n_col);
-			(void)table_strbuf_append_col_aligned(sb, col, item, nopad, color);
-			n_col++;
-		}
-		rz_strbuf_append(sb, "\n");
+		table_append_row_lines(t, sb, row->items, false);
 	}
 	if (t->showSum) {
 		char tmp[64];
