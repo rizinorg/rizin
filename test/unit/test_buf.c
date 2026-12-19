@@ -385,6 +385,8 @@ bool test_rz_buf_io_cache(void) {
 	mu_assert_eq(rz_buf_seek(b1, ST64_MAX, RZ_BUF_CUR), -1, "reject overflow RZ_BUF_CUR");
 	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after overflow CUR");
 	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), 0x16, "valid negative RZ_BUF_END seek");
+	mu_assert_eq(rz_buf_seek(b1, 4, RZ_BUF_END), 0x1e, "valid positive RZ_BUF_END seek");
+	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), 0x16, "restore cursor via RZ_BUF_END");
 	mu_assert_eq(rz_buf_seek(b1, ST64_MIN, RZ_BUF_END), -1, "reject ST64_MIN RZ_BUF_END");
 	mu_assert_eq(rz_buf_tell(b1), 0x16, "cursor preserved after ST64_MIN END");
 	mu_assert_eq(rz_buf_seek(b1, -0x20, RZ_BUF_END), -1, "reject negative underflow RZ_BUF_END");
@@ -476,6 +478,8 @@ bool test_rz_buf_io_cache(void) {
 	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), (st64)(hi_base + 12), "RZ_BUF_END negative seek when size == ST64_MAX+1");
 	mu_assert_eq(rz_buf_seek(b1, 0, RZ_BUF_END), -1, "RZ_BUF_END 0 fails cleanly when size > ST64_MAX");
 	mu_assert_eq(rz_buf_write_at(b1, (ut64)ST64_MAX, hi_write, 2), -1, "write crossing past ST64_MAX rejected");
+	mu_assert_true(rz_io_is_range_writable(io, 0, 0), "zero-length range is trivially writable");
+	mu_assert_false(rz_io_is_range_writable(io, UT64_MAX, 2), "overflowing ut64 range rejected");
 	rz_buf_free(b1);
 
 	rz_io_free(io);
