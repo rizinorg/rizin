@@ -67,7 +67,44 @@ bool test_rz_run_blank_command(void) {
 	mu_end;
 }
 
+bool test_rz_run_environ_profile(void) {
+	char *env[] = {
+		"RZ_TEST_NORMAL=hello world",
+		"RZ_TEST_PATH=C:\\tools\\bin",
+		"RZ_TEST_BSLASH=trailing\\",
+		"RZ_TEST_UTF8=/home/Jos\xc3\xa9",
+		"RZ_TEST_TAB=a\tb",
+		"RZ_TEST_SQUOTE=it's",
+		"RZ_TEST_DQUOTE=say \"hi\"",
+		"RZ_TEST_BANG=!false",
+		"RZ_TEST_DOLLAR=$HOME",
+		"RZ_TEST_NL=a\nb\r\nc",
+		"RZ_TEST_EMPTY=",
+		NULL
+	};
+	char *profile = rz_run_get_environ_profile(env);
+	mu_assert_notnull(profile, "environ profile");
+	RzRunProfile *rp = rz_run_new(NULL);
+	mu_assert_notnull(rp, "create new run profile");
+	mu_assert_true(rz_run_parse(rp, profile), "parse environ profile");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_NORMAL"), "hello world", "normal value");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_PATH"), "C:\\tools\\bin", "backslashes");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_BSLASH"), "trailing\\", "trailing backslash");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_UTF8"), "/home/Jos\xc3\xa9", "non-ASCII bytes");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_TAB"), "a\tb", "tab");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_SQUOTE"), "it's", "single quote");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_DQUOTE"), "say \"hi\"", "double quotes");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_BANG"), "!false", "no command substitution");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_DOLLAR"), "$HOME", "no variable expansion");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_NL"), "a\nb\r\nc", "newline and carriage return");
+	mu_assert_streq_free(rz_sys_getenv("RZ_TEST_EMPTY"), "", "empty value");
+	rz_run_free(rp);
+	free(profile);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_rz_run_environ_profile);
 	mu_run_test(test_rz_run_profile_parse);
 	mu_run_test(test_rz_run_profile);
 	mu_run_test(test_rz_run_blank_command);
