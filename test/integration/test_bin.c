@@ -1087,6 +1087,81 @@ bool test_rz_bin_pe_security_guards(void) {
 	mu_end;
 }
 
+static RzBinFile *open_patched_pe(RzBin *bin, const ut8 *data, size_t size, size_t offset, const ut32 *words, size_t count) {
+	ut8 *copy = rz_mem_dup(data, size);
+	if (!copy) {
+		return NULL;
+	}
+	for (size_t i = 0; i < count; i++) {
+		rz_write_le32(copy + offset + i * sizeof(ut32), words[i]);
+	}
+	RzBuffer *buf = rz_buf_new_with_bytes(copy, size);
+	free(copy);
+	if (!buf) {
+		return NULL;
+	}
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "patched.dll";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	rz_buf_free(buf);
+	return bf;
+}
+
+bool test_rz_bin_pe_malformed_exports_relocs(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	size_t size = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/pe/Lab05-01.dll", &size);
+	mu_assert_notnull(data, "slurp Lab05-01.dll");
+	mu_assert_eq(size, 134085, "Lab05-01.dll size");
+	const size_t export_functions = 0x16750 + 20; // NumberOfFunctions, then NumberOfNames
+	const size_t reloc_block = 0x1e600;
+	const size_t reloc_directory = 0x1b0;
+
+	RzBinFile *bf = open_patched_pe(bin, data, size, 0, NULL, 0);
+	mu_assert_notnull(bf, "open Lab05-01.dll");
+	mu_assert_notnull(bf->o->relocs, "relocs");
+	const size_t relocs_count = bf->o->relocs->relocs_count;
+	mu_assert_true(relocs_count > 1000, "number of relocs");
+	const size_t symbols_count = rz_pvector_len(rz_bin_object_get_symbols(bf->o));
+	rz_bin_file_delete(bin, bf);
+
+	// the counts must neither wrap nor be allocated before checking them
+	const ut32 counts[][2] = {
+		{ UT32_MAX, 9 },
+		{ 9, UT32_MAX },
+		{ 0xffff, 9 },
+		{ 9, 0x10000 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(counts); i++) {
+		bf = open_patched_pe(bin, data, size, export_functions, counts[i], 2);
+		mu_assert_notnull(bf, "open PE with too many exports");
+		mu_assert_eq(rz_pvector_len(rz_bin_object_get_symbols(bf->o)), symbols_count - 9, "no exports");
+		rz_bin_file_delete(bin, bf);
+	}
+
+	// an empty block, then the rest of the first block: its first 4 entries are now a header
+	mu_assert_eq(rz_read_le32(data + reloc_block + 4), 0x174, "size of the first block");
+	const ut32 blocks[] = { 0x1000, 8, 0x1000, 0x174 - 8 };
+	bf = open_patched_pe(bin, data, size, reloc_block, blocks, RZ_ARRAY_SIZE(blocks));
+	mu_assert_notnull(bf, "open PE with an empty reloc block");
+	mu_assert_notnull(bf->o->relocs, "relocs after an empty block");
+	mu_assert_eq(bf->o->relocs->relocs_count, relocs_count - 4, "relocs after an empty block");
+	rz_bin_file_delete(bin, bf);
+
+	// a directory without an address is not one at the offset 0
+	const ut32 no_address[] = { 0, 0x1850 };
+	bf = open_patched_pe(bin, data, size, reloc_directory, no_address, RZ_ARRAY_SIZE(no_address));
+	mu_assert_notnull(bf, "open PE without relocs");
+	mu_assert_true(!bf->o->relocs || !bf->o->relocs->relocs_count, "no relocs");
+	rz_bin_file_delete(bin, bf);
+
+	free(data);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1103,6 +1178,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_elf_gnu_debugdata_no_recursion);
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
+	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
 	return tests_passed != tests_run;
 }
 
