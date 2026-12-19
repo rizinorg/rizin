@@ -4007,6 +4007,268 @@ RZ_IPI RzCmdStatus rz_analysis_function_info_handler(RzCore *core, int argc, con
 	return res;
 }
 
+#define RZ_ANALYSIS_SUMMARY_MAX_STRLEN 256
+
+typedef struct fcn_summary_ref_t {
+	ut64 addr;
+	char *name;
+} FcnSummaryRef;
+
+static void fcn_summary_ref_free(void *p) {
+	if (!p) {
+		return;
+	}
+	FcnSummaryRef *r = (FcnSummaryRef *)p;
+	free(r->name);
+	free(r);
+}
+
+static bool fcn_summary_ref_add(RzPVector /*<FcnSummaryRef *>*/ *vec, RzSetU *seen, ut64 addr, const char *name) {
+	if (rz_set_u_contains(seen, addr)) {
+		return false;
+	}
+	FcnSummaryRef *ref = RZ_NEW0(FcnSummaryRef);
+	if (!ref) {
+		return false;
+	}
+	ref->addr = addr;
+	ref->name = rz_str_dup(rz_str_get(name));
+	if (!ref->name) {
+		free(ref);
+		return false;
+	}
+	rz_set_u_add(seen, addr);
+	rz_pvector_push(vec, ref);
+	return true;
+}
+
+static bool fcn_summary_is_import(const RzAnalysisFunction *callee, const char *name) {
+	if (callee && callee->type == RZ_ANALYSIS_FCN_TYPE_IMP) {
+		return true;
+	}
+	return name && (rz_str_startswith(name, "sym.imp.") || rz_str_startswith(name, "reloc."));
+}
+
+static RZ_OWN char *fcn_summary_resolve_string(RzCore *core, ut64 addr) {
+	RzAnalysisMetaItem *mi = rz_meta_get_at(core->analysis, addr, RZ_META_TYPE_STRING, NULL);
+	if (mi && RZ_STR_ISNOTEMPTY(mi->str)) {
+		return rz_str_ndup(mi->str, RZ_ANALYSIS_SUMMARY_MAX_STRLEN);
+	}
+	RzFlagItem *fi = core->flags ? rz_flag_get_i(core->flags, addr) : NULL;
+	if (!fi || !fi->name || !rz_str_startswith(fi->name, "str.")) {
+		return NULL;
+	}
+	ut8 buf[RZ_ANALYSIS_SUMMARY_MAX_STRLEN + 1];
+	memset(buf, 0, sizeof(buf));
+	if (core->io && rz_io_read_at_mapped(core->io, addr, buf, RZ_ANALYSIS_SUMMARY_MAX_STRLEN)) {
+		size_t slen = strnlen((const char *)buf, RZ_ANALYSIS_SUMMARY_MAX_STRLEN);
+		if (slen > 0 && rz_str_is_printable_limited((const char *)buf, (int)slen)) {
+			return rz_str_ndup((const char *)buf, slen);
+		}
+	}
+	return rz_str_dup(fi->realname ? fi->realname : fi->name);
+}
+
+static void fcn_summary_print_refs_json(PJ *pj, const char *key, const RzPVector /*<FcnSummaryRef *>*/ *refs, const char *val_key) {
+	pj_ka(pj, key);
+	void **it;
+	rz_pvector_foreach (refs, it) {
+		const FcnSummaryRef *r = *it;
+		pj_o(pj);
+		pj_kn(pj, "address", r->addr);
+		pj_ks(pj, val_key, rz_str_get(r->name));
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
+static void fcn_summary_print_refs_std(RzCons *cons, const char *label, const RzPVector /*<FcnSummaryRef *>*/ *refs) {
+	if (rz_pvector_empty(refs)) {
+		return;
+	}
+	rz_cons_printf(cons, "%s (%" PFMTSZu "):\n", label, rz_pvector_len(refs));
+	void **it;
+	rz_pvector_foreach (refs, it) {
+		const FcnSummaryRef *r = *it;
+		rz_cons_printf(cons, "  0x%08" PFMT64x " %s\n", r->addr, rz_str_get(r->name));
+	}
+}
+
+RZ_IPI RzCmdStatus rz_analysis_function_summary_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzAnalysisFunction *fcn = analysis_get_function_in(core->analysis, core->offset);
+	if (!fcn) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+
+	RzPVector *callers = rz_pvector_new(fcn_summary_ref_free);
+	RzPVector *callees = rz_pvector_new(fcn_summary_ref_free);
+	RzPVector *imports = rz_pvector_new(fcn_summary_ref_free);
+	RzPVector *strings = rz_pvector_new(fcn_summary_ref_free);
+	RzSetU *seen_callers = rz_set_u_new();
+	RzSetU *seen_callees = rz_set_u_new();
+	RzSetU *seen_imports = rz_set_u_new();
+	RzSetU *seen_strings = rz_set_u_new();
+	if (!callers || !callees || !imports || !strings || !seen_callers || !seen_callees || !seen_imports || !seen_strings) {
+		rz_pvector_free(callers);
+		rz_pvector_free(callees);
+		rz_pvector_free(imports);
+		rz_pvector_free(strings);
+		rz_set_u_free(seen_callers);
+		rz_set_u_free(seen_callees);
+		rz_set_u_free(seen_imports);
+		rz_set_u_free(seen_strings);
+		return RZ_CMD_STATUS_ERROR;
+	}
+
+	RzListIter *iter;
+	RzAnalysisXRef *xref;
+
+	RzList *xrefs_to = rz_analysis_function_get_xrefs_to(fcn);
+	rz_list_foreach (xrefs_to, iter, xref) {
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL && xref->type != RZ_ANALYSIS_XREF_TYPE_CODE) {
+			continue;
+		}
+		RzList /*<RzAnalysisFunction *>*/ *caller_fcns = rz_analysis_get_functions_in(core->analysis, xref->from);
+		RzAnalysisFunction *caller = caller_fcns ? rz_list_first_val(caller_fcns) : NULL;
+		rz_list_free(caller_fcns);
+		if (caller && caller->addr != fcn->addr) {
+			fcn_summary_ref_add(callers, seen_callers, caller->addr, caller->name);
+		}
+	}
+	rz_list_free(xrefs_to);
+
+	RzList *xrefs_from = rz_analysis_function_get_xrefs_from(fcn);
+	rz_list_foreach (xrefs_from, iter, xref) {
+		if (xref->type == RZ_ANALYSIS_XREF_TYPE_CALL || xref->type == RZ_ANALYSIS_XREF_TYPE_CODE) {
+			RzAnalysisFunction *callee = rz_analysis_get_function_at(core->analysis, xref->to);
+			if (xref->type == RZ_ANALYSIS_XREF_TYPE_CODE && (!callee || callee->addr == fcn->addr)) {
+				continue;
+			}
+			const char *cname = callee ? callee->name : NULL;
+			RzFlagItem *fi = (!cname && core->flags) ? rz_flag_get_i(core->flags, xref->to) : NULL;
+			if (fi) {
+				cname = fi->name;
+			}
+			char *fallback = NULL;
+			if (!cname) {
+				fallback = rz_str_newf("0x%08" PFMT64x, xref->to);
+				cname = fallback;
+			}
+			fcn_summary_ref_add(callees, seen_callees, xref->to, cname);
+			if (fcn_summary_is_import(callee, cname)) {
+				fcn_summary_ref_add(imports, seen_imports, xref->to, cname);
+			}
+			free(fallback);
+		} else if (xref->type == RZ_ANALYSIS_XREF_TYPE_DATA || xref->type == RZ_ANALYSIS_XREF_TYPE_STRING) {
+			if (!rz_set_u_contains(seen_strings, xref->to)) {
+				char *str = fcn_summary_resolve_string(core, xref->to);
+				if (str) {
+					fcn_summary_ref_add(strings, seen_strings, xref->to, str);
+					free(str);
+				}
+			}
+		}
+	}
+	rz_list_free(xrefs_from);
+
+	char *sig = rz_analysis_function_get_signature(fcn);
+	ut64 linear_size = rz_analysis_function_linear_size(fcn);
+	ut64 realsize = rz_analysis_function_realsize(fcn);
+	ut32 cc_score = rz_analysis_function_complexity(fcn);
+	int edges = rz_analysis_function_count_edges(fcn, NULL);
+	bool is_pure = rz_analysis_function_purity(fcn);
+	const RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		PJ *pj = state->d.pj;
+		pj_o(pj);
+		pj_kn(pj, "address", fcn->addr);
+		pj_ks(pj, "name", rz_str_get(fcn->name));
+		if (sig) {
+			pj_ks(pj, "signature", sig);
+		}
+		if (fcn->cc) {
+			pj_ks(pj, "calling_convention", fcn->cc);
+		}
+		pj_kn(pj, "size", linear_size);
+		pj_kn(pj, "realsize", realsize);
+		pj_kn(pj, "nbbs", rz_pvector_len(fcn->bbs));
+		pj_ki(pj, "edges", edges);
+		pj_kn(pj, "cyclomatic_complexity", cc_score);
+		pj_ki(pj, "stackframe", fcn->maxstack);
+		pj_kb(pj, "noreturn", fcn->is_noreturn);
+		pj_kb(pj, "is_pure", is_pure);
+		fcn_summary_print_refs_json(pj, "callers", callers, "name");
+		fcn_summary_print_refs_json(pj, "callees", callees, "name");
+		fcn_summary_print_refs_json(pj, "imports", imports, "name");
+		fcn_summary_print_refs_json(pj, "strings", strings, "value");
+		pj_ka(pj, "vars");
+		void **vit;
+		rz_pvector_foreach (&fcn->vars, vit) {
+			RzAnalysisVar *var = *vit;
+			if (!var) {
+				continue;
+			}
+			char *tstr = var->type ? rz_type_as_string(typedb, var->type) : NULL;
+			char *sstr = rz_analysis_var_storage_to_string(core->analysis, var, &var->storage);
+			pj_o(pj);
+			pj_ks(pj, "name", rz_str_get(var->name));
+			pj_ks(pj, "type", rz_str_get(tstr));
+			pj_kb(pj, "is_arg", rz_analysis_var_is_arg(var));
+			pj_ks(pj, "storage", rz_str_get(sstr));
+			pj_end(pj);
+			free(tstr);
+			free(sstr);
+		}
+		pj_end(pj);
+		pj_end(pj);
+	} else if (state->mode == RZ_OUTPUT_MODE_STANDARD) {
+		rz_cons_printf(core->cons, "address: 0x%08" PFMT64x "\n", fcn->addr);
+		rz_cons_printf(core->cons, "name: %s\n", rz_str_get(fcn->name));
+		if (sig) {
+			rz_cons_printf(core->cons, "signature: %s\n", sig);
+		}
+		if (fcn->cc) {
+			rz_cons_printf(core->cons, "calling_convention: %s\n", fcn->cc);
+		}
+		rz_cons_printf(core->cons, "size: %" PFMT64u " (realsize: %" PFMT64u ")\n", linear_size, realsize);
+		rz_cons_printf(core->cons, "cfg: %" PFMTSZu " bbs, %d edges, cc=%u, stack=%d, noreturn=%s\n",
+			rz_pvector_len(fcn->bbs), edges, cc_score, fcn->maxstack, rz_str_bool(fcn->is_noreturn));
+		fcn_summary_print_refs_std(core->cons, "callers", callers);
+		fcn_summary_print_refs_std(core->cons, "callees", callees);
+		fcn_summary_print_refs_std(core->cons, "imports", imports);
+		fcn_summary_print_refs_std(core->cons, "strings", strings);
+		if (!rz_pvector_empty(&fcn->vars)) {
+			rz_cons_printf(core->cons, "vars (%" PFMTSZu "):\n", rz_pvector_len(&fcn->vars));
+			void **vit;
+			rz_pvector_foreach (&fcn->vars, vit) {
+				RzAnalysisVar *var = *vit;
+				if (!var) {
+					continue;
+				}
+				char *tstr = var->type ? rz_type_as_string(typedb, var->type) : NULL;
+				char *sstr = rz_analysis_var_storage_to_string(core->analysis, var, &var->storage);
+				rz_cons_printf(core->cons, "  %s %s %s (%s)\n",
+					rz_analysis_var_is_arg(var) ? "arg" : "var",
+					rz_str_get(tstr), rz_str_get(var->name), rz_str_get(sstr));
+				free(tstr);
+				free(sstr);
+			}
+		}
+	}
+
+	free(sig);
+	rz_pvector_free(callers);
+	rz_pvector_free(callees);
+	rz_pvector_free(imports);
+	rz_pvector_free(strings);
+	rz_set_u_free(seen_callers);
+	rz_set_u_free(seen_callees);
+	rz_set_u_free(seen_imports);
+	rz_set_u_free(seen_strings);
+	return RZ_CMD_STATUS_OK;
+}
+
 RZ_IPI RzCmdStatus rz_analysis_function_import_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzAnalysisFunction *fcn = analysis_get_function_in(core->analysis, core->offset);
 	if (!fcn) {
