@@ -915,6 +915,89 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+bool test_core_rpc_dispatch_and_framing(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	// 1. ping
+	bool should_exit = true;
+	char *resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", &should_exit);
+	mu_assert_notnull(resp, "ping resp");
+	mu_assert_false(should_exit, "ping does not exit");
+	mu_assert_notnull(strstr(resp, "\"pong\":true"), "ping pong");
+	mu_assert_notnull(strstr(resp, "\"id\":1"), "ping id 1");
+	free(resp);
+
+	// 2. cmd with string params and max_bytes truncation
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":\"req-2\",\"method\":\"cmd\",\"params\":{\"cmd\":\"echo hello_world_12345\",\"max_bytes\":5}}", &should_exit);
+	mu_assert_notnull(resp, "cmd resp");
+	mu_assert_notnull(strstr(resp, "\"id\":\"req-2\""), "string id mirrored");
+	mu_assert_notnull(strstr(resp, "\"output\":\"hello\""), "truncated to 5 bytes");
+	mu_assert_notnull(strstr(resp, "\"truncated\":true"), "truncated flag true");
+	free(resp);
+
+	// 3. cmdj with valid JSON output (native embedded data) and non-JSON fallback
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"cmdj\",\"params\":\"omlj\"}", &should_exit);
+	mu_assert_notnull(resp, "cmdj resp");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "cmdj json_valid true");
+	mu_assert_notnull(strstr(resp, "\"data\":["), "cmdj embeds native json array");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"cmdj\",\"params\":\"echo not_json\"}", &should_exit);
+	mu_assert_notnull(resp, "cmdj fallback resp");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":false"), "cmdj fallback json_valid false");
+	free(resp);
+
+	// 4. JSON-RPC error codes (-32700, -32600, -32601, -32602) and notification (no id)
+	resp = rz_core_rpc_dispatch(core, "{not valid json", NULL);
+	mu_assert_notnull(resp, "parse error resp");
+	mu_assert_notnull(strstr(resp, "-32700"), "parse error code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "[1,2,3]", NULL);
+	mu_assert_notnull(resp, "invalid request resp");
+	mu_assert_notnull(strstr(resp, "-32600"), "invalid request code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"unknown_op\"}", NULL);
+	mu_assert_notnull(resp, "method not found resp");
+	mu_assert_notnull(strstr(resp, "-32601"), "method not found code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"cmd\",\"params\":123}", NULL);
+	mu_assert_notnull(resp, "invalid params resp");
+	mu_assert_notnull(strstr(resp, "-32602"), "invalid params code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}", NULL);
+	mu_assert_null(resp, "notification returns NULL");
+
+	// 5. rz_core_rpc_loop with both NDJSON and Content-Length framing + quit
+	FILE *fin = tmpfile();
+	FILE *fout = tmpfile();
+	mu_assert_notnull(fin, "tmpfile in");
+	mu_assert_notnull(fout, "tmpfile out");
+	const char *ndjson_req = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}\n";
+	const char *framed_body = "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"quit\"}";
+	fputs(ndjson_req, fin);
+	fprintf(fin, "Content-Length: %zu\r\n\r\n%s", strlen(framed_body), framed_body);
+	rewind(fin);
+
+	mu_assert_eq(rz_core_rpc_loop(core, fin, fout), 0, "rpc loop returns 0");
+	rewind(fout);
+	char outbuf[1024] = { 0 };
+	size_t nread = fread(outbuf, 1, sizeof(outbuf) - 1, fout);
+	mu_assert_true(nread > 0, "rpc loop wrote responses");
+	mu_assert_notnull(strstr(outbuf, "\"id\":10"), "NDJSON ping response");
+	mu_assert_notnull(strstr(outbuf, "Content-Length:"), "framed response header");
+	mu_assert_notnull(strstr(outbuf, "\"id\":11"), "framed quit response");
+	fclose(fin);
+	fclose(fout);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1022,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_core_rpc_dispatch_and_framing);
 	return tests_passed != tests_run;
 }
 

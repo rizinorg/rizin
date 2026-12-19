@@ -260,6 +260,7 @@ EXPECT=<<EOF
  [32m-c[0m[33m 'cmd..' [0m          [0mExecute rizin command
  [32m-C[0m                   [0mFile is host:port (alias for -cR+http://%%s/cmd/)
  [32m--cmd-catalog[0m[33m [json] [0m[0mPrint command tree catalog and exit
+ [32m--rpc[0m                [0mRun framed/NDJSON JSON-RPC 2.0 loop on stdin/stdout
  [32m-d[0m                   [0mDebug the executable 'file' or running process 'pid'
  [32m-D[0m[33m backend [0m          [0mEnable debug mode (e cfg.debug=true)
  [32m-e[0m[33m k=v [0m              [0mEvaluate config var

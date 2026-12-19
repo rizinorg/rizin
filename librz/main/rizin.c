@@ -12,6 +12,7 @@
 
 enum {
 	RZ_MAIN_LONG_CMD_CATALOG = RZ_GETOPT_LONG_BASE,
+	RZ_MAIN_LONG_RPC,
 };
 
 static bool is_valid_gdb_file(RzCoreFile *fh) {
@@ -131,6 +132,7 @@ static int main_help(RZ_BORROW RZ_NONNULL RzCore *core, int line) {
 			"-c",          "'cmd..'",   "Execute rizin command",
 			"-C",          "",          "File is host:port (alias for -cR+http://%%s/cmd/)",
 			"--cmd-catalog", "[json]",  "Print command tree catalog and exit",
+			"--rpc", "", "Run framed/NDJSON JSON-RPC 2.0 loop on stdin/stdout",
 			"-d",          "",          "Debug the executable 'file' or running process 'pid'",
 			"-D",          "backend",   "Enable debug mode (e cfg.debug=true)",
 			"-e",          "k=v",       "Evaluate config var",
@@ -486,6 +488,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 	ut64 seek = UT64_MAX;
 	bool do_list_io_plugins = false;
 	bool do_print_cmd_tree_json = false;
+	bool do_rpc = false;
 	char *file = NULL;
 	char *pfile = NULL;
 	char *gdb_downloaded_exe = NULL;
@@ -579,9 +582,13 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 	RzGetoptLong cmd_catalog = {
 		"cmd-catalog", RZ_MAIN_LONG_CMD_CATALOG, &cmd_catalog_values, "json"
 	};
+	RzGetoptLong rpc_opt = {
+		"rpc", RZ_MAIN_LONG_RPC, NULL, NULL
+	};
 	RzVector rizin_longopts;
 	rz_vector_init(&rizin_longopts, sizeof(RzGetoptLong), NULL, NULL);
 	rz_vector_push(&rizin_longopts, &cmd_catalog);
+	rz_vector_push(&rizin_longopts, &rpc_opt);
 
 	RzGetopt opt;
 	rz_getopt_init_long(&opt, argc, argv, "=012AMCwxfF:H:hm:E:e:nk:NdqQs:p:b:B:a:Lui:I:l:R:r:c:D:vVSTzuXt", &rizin_longopts);
@@ -594,6 +601,12 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			break;
 		case RZ_MAIN_LONG_CMD_CATALOG:
 			do_print_cmd_tree_json = true;
+			break;
+		case RZ_MAIN_LONG_RPC:
+			do_rpc = true;
+			rz_config_set_bool(r->config, "scr.interactive", false);
+			rz_config_set_bool(r->config, "scr.prompt", false);
+			rz_config_set_integer(r->config, "scr.color", COLOR_MODE_DISABLED);
 			break;
 		case '?':
 			if (opt.opt == '-') {
@@ -1635,6 +1648,10 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 
 	// no flagspace selected by default the beginning
 	rz_flag_space_set(r->flags, NULL);
+	if (do_rpc) {
+		ret = rz_core_rpc_loop(r, stdin, stdout);
+		goto beach;
+	}
 	for (;;) {
 		rz_core_prompt_loop(r);
 		ret = r->num->value;
