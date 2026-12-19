@@ -78,9 +78,15 @@ static bool test_magic_search_bounds_and_not(void) {
 	mu_assert_strcontains(res, "FOUND XYZ", "search near end result");
 	free(res);
 
-	// Negated search non-match (`test_not == 1`, `found == NULL`): must not NULL-deref.
+	// Negated search non-match (`test_not == 1`, `found == NULL`): must preserve description without NULL-deref.
 	const ut8 no_match[] = "hello world";
+	res = load_and_match_buf("0\tsearch/16\t!ZZZ\tNOTFOUND\n", no_match, sizeof(no_match) - 1);
+	mu_assert_notnull(res, "negated search matched");
+	mu_assert_strcontains(res, "NOTFOUND", "negated search description preserved");
+	free(res);
 	res = load_and_match_buf("0\tsearch/16\t!ZZZ\tNOTFOUND %s\n", no_match, sizeof(no_match) - 1);
+	mu_assert_notnull(res, "negated search with format matched");
+	mu_assert_strcontains(res, "NOTFOUND", "negated search format description preserved");
 	free(res);
 	mu_end;
 }
