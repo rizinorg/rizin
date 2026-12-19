@@ -1147,3 +1147,17 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=Golang compiler-version ABI fallback when fewer than 8 prologue votes exist
+FILE=bins/golang/example-server-1.16-stripped
+CMDS=<<EOF
+e io.cache=true
+wx 0200000000000000 @ 0x007533a8
+e analysis.golang.fcns=false
+aalg
+e analysis.cc
+EOF
+EXPECT=<<EOF
+golang_abi0
+EOF
+RUN

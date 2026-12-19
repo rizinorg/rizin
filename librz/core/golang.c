@@ -164,45 +164,6 @@ static bool is_pclntab_valid(GoPcLnTab *pclntab) {
 }
 #undef is_addr_outside
 
-/**
- * \brief Checks whether a Go runtime or stdlib symbol is known to never return.
- *
- * \param name Unfiltered Go symbol name from pclntab
- * \return true if the symbol terminates execution without returning to its caller
- */
-static bool rz_golang_is_noreturn_symbol(const char *name) {
-	if (name[0] != 'r' && name[0] != 'o' && name[0] != 's') {
-		return false;
-	}
-	if (strstr(name, ".func") || strstr(name, ".deferwrap")) {
-		return false;
-	}
-	if (!strncmp(name, "runtime.panic", 13)) {
-		return strncmp(name + 13, "Check", 5) != 0;
-	}
-	if (!strncmp(name, "runtime.goPanic", 15)) {
-		return true;
-	}
-	const char *noreturn_syms[] = {
-		"runtime.gopanic",
-		"runtime.throw",
-		"runtime.fatalthrow",
-		"runtime.fatal",
-		"runtime.fatalpanic",
-		"runtime.exit",
-		"os.Exit",
-		"syscall.Exit",
-	};
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(noreturn_syms); i++) {
-		size_t len = strlen(noreturn_syms[i]);
-		if (!strncmp(name, noreturn_syms[i], len) &&
-			(name[len] == '\0' || !strcmp(name + len, ".abi0") || !strcmp(name + len, ".abiinternal"))) {
-			return true;
-		}
-	}
-	return false;
-}
-
 static void add_new_func_symbol(RzCore *core, const char *name, ut64 vaddr) {
 	RzBinFile *bf = rz_bin_cur(core->bin);
 	if (!bf || !bf->o || !bf->o->symbols) {
@@ -225,7 +186,7 @@ static void add_new_func_symbol(RzCore *core, const char *name, ut64 vaddr) {
 	if (!strcmp(name, "main.main")) {
 		rz_flag_set(core->flags, "main", vaddr, 1);
 	}
-	if (rz_golang_is_noreturn_symbol(name)) {
+	if (rz_analysis_noreturn_at_name(core->analysis, name)) {
 		rz_analysis_noreturn_add(core->analysis, NULL, vaddr);
 	}
 }
@@ -568,6 +529,11 @@ static ut32 core_recover_golang_functions_go_1_2(RzCore *core, GoPcLnTab *pclnta
 
 #define GO_ABI_PROLOGUE_WINDOW 24
 #define GO_ABI_MAX_SAMPLES     512
+#define GO_ABI_MIN_VOTES       8
+#define GO_ABI_VOTE_NUM        9
+#define GO_ABI_VOTE_DEN        10
+#define GO_REGABI_MINOR_X64    17
+#define GO_REGABI_MINOR_ARM64  18
 
 /**
  * \brief Checks if a Go symbol is compiler boilerplate (ABI wrappers, closures, inittasks).
@@ -705,6 +671,28 @@ static bool analyse_golang_symgo_function(RzFlagItem *fi, void *user) {
 	return true;
 }
 
+static bool golang_compiler_minor_version(const RzCore *core, ut32 *minor_out) {
+	RzBinObject *o = rz_bin_cur_object(core->bin);
+	if (!o || !o->info || RZ_STR_ISEMPTY(o->info->compiler)) {
+		return false;
+	}
+	const char *p = strstr(o->info->compiler, "go1.");
+	if (!p) {
+		return false;
+	}
+	p += strlen("go1.");
+	if (!IS_DIGIT(*p)) {
+		return false;
+	}
+	char *end = NULL;
+	unsigned long val = strtoul(p, &end, 10);
+	if (end == p || val > UT32_MAX) {
+		return false;
+	}
+	*minor_out = (ut32)val;
+	return true;
+}
+
 static const char *golang_detect_cc(RzCore *core, const RzSpace *symbols) {
 	const char *asm_arch = rz_config_get(core->config, "asm.arch");
 	ut32 asm_bits = rz_config_get_i(core->config, "asm.bits");
@@ -728,15 +716,23 @@ static const char *golang_detect_cc(RzCore *core, const RzSpace *symbols) {
 	rz_flag_foreach_space_glob(core->flags, "sym.go.*", symbols, rz_golang_sample_flag_for_abi, &vote_ctx);
 
 	ut32 total_votes = vote_ctx.reg_votes + vote_ctx.stack_votes;
-	if (total_votes >= 8 && vote_ctx.stack_votes * 10 >= total_votes * 9) {
+	if (total_votes >= GO_ABI_MIN_VOTES && vote_ctx.stack_votes * GO_ABI_VOTE_DEN >= total_votes * GO_ABI_VOTE_NUM) {
 		RZ_LOG_INFO("Golang ABI prologue vote: Stack ABI (votes: %u reg, %u stack)\n",
 			vote_ctx.reg_votes, vote_ctx.stack_votes);
 		return "golang_abi0";
 	}
 
-	if (total_votes >= 8 && vote_ctx.reg_votes * 10 >= total_votes * 9) {
+	if (total_votes >= GO_ABI_MIN_VOTES && vote_ctx.reg_votes * GO_ABI_VOTE_DEN >= total_votes * GO_ABI_VOTE_NUM) {
 		RZ_LOG_INFO("Golang ABI prologue vote: Register ABI (votes: %u reg, %u stack)\n",
 			vote_ctx.reg_votes, vote_ctx.stack_votes);
+		return "golang";
+	}
+
+	ut32 minor = 0;
+	ut32 regabi_min = is_arm64 ? GO_REGABI_MINOR_ARM64 : GO_REGABI_MINOR_X64;
+	if (golang_compiler_minor_version(core, &minor) && minor < regabi_min) {
+		RZ_LOG_INFO("Golang ABI compiler fallback: go1.%u -> Stack ABI\n", minor);
+		return "golang_abi0";
 	}
 	return "golang";
 }
