@@ -120,10 +120,7 @@ static const char *skip_comment_py(const char *code) {
 		return code;
 	}
 	const char *end = (const char *)strchr(code, '\n');
-	if (end) {
-		code = end;
-	}
-	return code + 1;
+	return end ? end + 1 : code + strlen(code);
 }
 
 RZ_API char *rz_hex_from_py_array(char *out, const char *code) {
@@ -164,7 +161,7 @@ RZ_API char *rz_hex_from_py(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = malloc(strlen(code) * 3);
+	char *const ret = malloc(strlen(code) * 3 + 1);
 	if (!ret) {
 		return NULL;
 	}
@@ -174,8 +171,13 @@ RZ_API char *rz_hex_from_py(const char *code) {
 	if (tmp_code) {
 		code = tmp_code;
 	}
-	for (; *code && *code != '[' && *code != '\'' && *code != '"'; code++) {
-		code = skip_comment_py(code);
+	while (*code && *code != '[' && *code != '\'' && *code != '"') {
+		const char *next = skip_comment_py(code);
+		if (next != code) {
+			code = next;
+			continue;
+		}
+		code++;
 	}
 	if (*code == '[') {
 		out = rz_hex_from_py_array(out, code);
@@ -248,17 +250,16 @@ RZ_API char *rz_hex_from_c_str(char *out, const char **code) {
 
 const char *skip_comment_c(const char *code) {
 	if (!strncmp(code, "/*", 2)) {
-		const char *end = (const char *)strstr(code, "*/");
+		const char *end = (const char *)strstr(code + 2, "*/");
 		if (end) {
 			code = end + 2;
 		} else {
 			RZ_LOG_ERROR("hex: missing closing comment\n");
+			code += strlen(code);
 		}
 	} else if (!strncmp(code, "//", 2)) {
 		const char *end = (const char *)strchr(code, '\n');
-		if (end) {
-			code = end + 2;
-		}
+		code = end ? end + 1 : code + strlen(code);
 	}
 	return code;
 }
@@ -307,7 +308,7 @@ RZ_API char *rz_hex_from_c(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = malloc(strlen(code) * 3);
+	char *const ret = malloc(strlen(code) * 3 + 1);
 	if (!ret) {
 		return NULL;
 	}
@@ -317,8 +318,13 @@ RZ_API char *rz_hex_from_c(const char *code) {
 	if (tmp_code) {
 		code = tmp_code;
 	}
-	for (; *code != '\0' && *code != '{' && *code != '"'; code++) {
-		code = skip_comment_c(code);
+	while (*code != '\0' && *code != '{' && *code != '"') {
+		const char *next = skip_comment_c(code);
+		if (next != code) {
+			code = next;
+			continue;
+		}
+		code++;
 	}
 	if (*code == '{') {
 		out = rz_hex_from_c_array(out, code);
@@ -328,7 +334,7 @@ RZ_API char *rz_hex_from_c(const char *code) {
 		do {
 			code = s1;
 			out = rz_hex_from_c_str(out, &code);
-			if (!out) {
+			if (!out || !*code) {
 				break;
 			}
 			s1 = (const char *)strchr(code + 1, '"');
@@ -353,22 +359,25 @@ RZ_API char *rz_hex_no_code(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = calloc(1, strlen(code) * 3);
+	char *const ret = calloc(1, strlen(code) * 3 + 1);
 	if (!ret) {
 		return NULL;
 	}
 	*ret = '\0';
 	char *out = ret;
 	out = rz_hex_from_c_str(out, &code);
-	code = (const char *)strchr(code + 1, '"');
 	if (!out) {
 		free(ret);
 		return NULL;
 	}
 	*out = '\0';
+	code = *code ? (const char *)strchr(code + 1, '"') : NULL;
 	while (out && code) {
 		*out = '\0';
 		out = rz_hex_from_c_str(out, &code);
+		if (!out || !*code) {
+			break;
+		}
 		code = (const char *)strchr(code + 1, '"');
 	}
 	return ret;
@@ -574,7 +583,7 @@ RZ_API int rz_hex_str2bin(RZ_NONNULL const char *in, RZ_NONNULL RZ_OUT ut8 *out)
 			}
 			continue;
 		} else if (*in == '/' && in[1] == '*') {
-			if ((in = strstr(in, "*/"))) {
+			if ((in = strstr(in + 2, "*/"))) {
 				in += 2;
 			}
 			continue;
