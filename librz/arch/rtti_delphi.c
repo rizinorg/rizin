@@ -5,6 +5,7 @@
 #include <rz_endian.h>
 
 #define DELPHI_VMT_SLOT_SELF_PTR      0
+#define DELPHI_VMT_SLOT_INTF_TABLE    1
 #define DELPHI_VMT_SLOT_TYPE_INFO     4
 #define DELPHI_VMT_SLOT_FIELD_TABLE   5
 #define DELPHI_VMT_SLOT_METHOD_TABLE  6
@@ -20,6 +21,8 @@
 #define DELPHI_MAX_INSTANCE_SIZE      0x1000000
 #define DELPHI_MAX_PUBLISHED_METHODS  4096
 #define DELPHI_MAX_PUBLISHED_FIELDS   4096
+#define DELPHI_MAX_PUBLISHED_PROPS    512
+#define DELPHI_MAX_INTERFACES         128
 #define DELPHI_MAX_DYNAMIC_METHODS    4096
 #define DELPHI_MAX_VTABLE_METHODS     256
 #define DELPHI_MAX_CLASSES            8192
@@ -29,6 +32,8 @@
 typedef struct delphi_class_info_t {
 	ut64 self_ptr_addr;
 	ut64 vmt_addr;
+	ut64 intf_table_addr;
+	ut64 type_info_addr;
 	ut64 field_table_addr;
 	ut64 method_table_addr;
 	ut64 dynamic_table_addr;
@@ -125,6 +130,7 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 		return NULL;
 	}
 
+	ut64 intf_table = 0;
 	ut64 type_info = 0;
 	ut64 field_table = 0;
 	ut64 method_table = 0;
@@ -132,7 +138,8 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 	ut64 class_name_ptr = 0;
 	ut64 inst_size = 0;
 	ut64 parent_ptr = 0;
-	if (!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_TYPE_INFO, &type_info) ||
+	if (!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_INTF_TABLE, &intf_table) ||
+		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_TYPE_INFO, &type_info) ||
 		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_FIELD_TABLE, &field_table) ||
 		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_METHOD_TABLE, &method_table) ||
 		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_DYNAMIC_TABLE, &dynamic_table) ||
@@ -190,6 +197,8 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 	}
 	info->self_ptr_addr = self_ptr_addr;
 	info->vmt_addr = self_ptr;
+	info->intf_table_addr = intf_table;
+	info->type_info_addr = type_info;
 	info->field_table_addr = field_table;
 	info->method_table_addr = method_table;
 	info->dynamic_table_addr = dynamic_table;
@@ -464,6 +473,160 @@ static void delphi_register_published_fields(RVTableContext *context, const Delp
 	}
 }
 
+static bool delphi_is_prop_code_ptr(ut64 proc, ut8 word_size) {
+	if (!proc || !word_size) {
+		return false;
+	}
+	const ut8 top_byte = (ut8)(proc >> ((word_size - 1) * 8));
+	// 0xFF... encodes a direct field offset; 0xFE... encodes a virtual method slot index.
+	return top_byte < 0xfe;
+}
+
+static void delphi_register_prop_accessor(RVTableContext *context, const char *cls_name, const char *prefix, const char *prop_name, ut64 proc) {
+	if (!delphi_is_prop_code_ptr(proc, context->word_size) ||
+		!delphi_addr_has_perm(context->analysis, proc, RZ_PERM_X) ||
+		rz_analysis_class_method_exists_by_addr(context->analysis, cls_name, proc)) {
+		return;
+	}
+	char *mname = rz_str_newf("%s_%s", prefix, prop_name);
+	if (!mname) {
+		return;
+	}
+	RzAnalysisMethod method = {
+		.name = mname,
+		.real_name = rz_str_dup(mname),
+		.addr = proc,
+		.vtable_offset = -1,
+		.method_type = RZ_ANALYSIS_CLASS_METHOD_DEFAULT,
+	};
+	rz_analysis_class_method_set(context->analysis, cls_name, &method);
+	rz_analysis_class_method_fini(&method);
+}
+
+static void delphi_register_published_properties(RVTableContext *context, const DelphiClassInfo *info) {
+	if (!info->type_info_addr || !info->unit_name) {
+		return;
+	}
+	const ut8 w = context->word_size;
+	const ut64 prop_data_off = 1 + 1 + strlen(info->name) + (ut64)2 * w + sizeof(ut16) + 1 + strlen(info->unit_name);
+	if (UT64_ADD_OVFCHK(info->type_info_addr, prop_data_off)) {
+		return;
+	}
+	const ut64 prop_data_addr = info->type_info_addr + prop_data_off;
+	if (!delphi_addr_has_perm(context->analysis, prop_data_addr, RZ_PERM_R)) {
+		return;
+	}
+	ut8 cnt_buf[sizeof(ut16)] = { 0 };
+	if (!context->analysis->iob.read_at(context->analysis->iob.io, prop_data_addr, cnt_buf, sizeof(cnt_buf))) {
+		return;
+	}
+	const bool be = context->analysis->big_endian;
+	ut16 count = be ? rz_read_be16(cnt_buf) : rz_read_le16(cnt_buf);
+	if (!count) {
+		return;
+	}
+	if (count > DELPHI_MAX_PUBLISHED_PROPS) {
+		count = DELPHI_MAX_PUBLISHED_PROPS;
+	}
+
+	// TPropInfo: PropType(w) + GetProc(w) + SetProc(w) + StoredProc(w) + Index(4) + Default(4) + NameIndex(2) + ShortString Name
+	const ut64 fixed_hdr = (ut64)4 * w + sizeof(ut32) + sizeof(ut32) + sizeof(ut16);
+	ut64 cur = prop_data_addr + sizeof(ut16);
+	for (ut16 i = 0; i < count; i++) {
+		ut64 get_proc = 0;
+		ut64 set_proc = 0;
+		if (UT64_ADD_OVFCHK(cur, fixed_hdr) ||
+			!context->read_addr(context->analysis, cur + w, &get_proc) ||
+			!context->read_addr(context->analysis, cur + (ut64)2 * w, &set_proc)) {
+			break;
+		}
+		char *pname = delphi_read_short_string(context->analysis, cur + fixed_hdr);
+		if (!pname) {
+			break;
+		}
+		const size_t step = (size_t)fixed_hdr + 1 + strlen(pname);
+		delphi_register_prop_accessor(context, info->name, "get", pname, get_proc);
+		delphi_register_prop_accessor(context, info->name, "set", pname, set_proc);
+		free(pname);
+		if (UT64_ADD_OVFCHK(cur, step)) {
+			break;
+		}
+		cur += step;
+	}
+}
+
+static void delphi_register_interfaces(RVTableContext *context, const DelphiClassInfo *info) {
+	if (!info->intf_table_addr || !delphi_addr_has_perm(context->analysis, info->intf_table_addr, RZ_PERM_R)) {
+		return;
+	}
+	const ut8 w = context->word_size;
+	ut64 count = 0;
+	if (!context->read_addr(context->analysis, info->intf_table_addr, &count) || !count) {
+		return;
+	}
+	if (count > DELPHI_MAX_INTERFACES) {
+		count = DELPHI_MAX_INTERFACES;
+	}
+
+	// TInterfaceEntry: GUID(16) + VTable(w) + IOffset(w) + ImplGetter(w)
+	const ut64 entry_size = 16 + (ut64)3 * w;
+	ut64 cur = info->intf_table_addr + w;
+	for (ut64 i = 0; i < count; i++) {
+		ut8 guid[16] = { 0 };
+		if (UT64_ADD_OVFCHK(cur, entry_size) ||
+			!context->analysis->iob.read_at(context->analysis->iob.io, cur, guid, sizeof(guid))) {
+			break;
+		}
+		ut64 vtable_addr = 0;
+		ut64 ioffset = 0;
+		ut64 impl_getter = 0;
+		if (!context->read_addr(context->analysis, cur + 16, &vtable_addr) ||
+			!context->read_addr(context->analysis, cur + 16 + w, &ioffset) ||
+			!context->read_addr(context->analysis, cur + 16 + (ut64)2 * w, &impl_getter)) {
+			break;
+		}
+		const ut32 d1 = rz_read_le32(guid);
+		const ut16 d2 = rz_read_le16(guid + 4);
+		const ut16 d3 = rz_read_le16(guid + 6);
+		if (vtable_addr && delphi_addr_has_perm(context->analysis, vtable_addr, RZ_PERM_R)) {
+			RzAnalysisVTable vtable = {
+				.addr = vtable_addr,
+				.offset = ioffset,
+				.size = 0,
+			};
+			rz_analysis_class_vtable_set(context->analysis, info->name, &vtable);
+			rz_analysis_class_vtable_fini(&vtable);
+			if (!rz_meta_get_string(context->analysis, RZ_META_TYPE_COMMENT, vtable_addr)) {
+				char *cmt = rz_str_newf(
+					"Delphi interface %s {%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+					info->name, d1, d2, d3,
+					guid[8], guid[9], guid[10], guid[11], guid[12], guid[13], guid[14], guid[15]);
+				if (cmt) {
+					rz_meta_set_string(context->analysis, RZ_META_TYPE_COMMENT, vtable_addr, cmt);
+					free(cmt);
+				}
+			}
+		}
+		if (delphi_is_prop_code_ptr(impl_getter, w) &&
+			delphi_addr_has_perm(context->analysis, impl_getter, RZ_PERM_X) &&
+			!rz_analysis_class_method_exists_by_addr(context->analysis, info->name, impl_getter)) {
+			char *mname = rz_str_newf("intf_%" PFMT64u, i);
+			if (mname) {
+				RzAnalysisMethod method = {
+					.name = mname,
+					.real_name = rz_str_dup(mname),
+					.addr = impl_getter,
+					.vtable_offset = -1,
+					.method_type = RZ_ANALYSIS_CLASS_METHOD_DEFAULT,
+				};
+				rz_analysis_class_method_set(context->analysis, info->name, &method);
+				rz_analysis_class_method_fini(&method);
+			}
+		}
+		cur += entry_size;
+	}
+}
+
 static void delphi_register_tobject_methods(RVTableContext *context, const DelphiClassInfo *info, RZ_NULLABLE const DelphiClassInfo *parent) {
 	// Standard TObject virtual slots start at slot 11 right after vmtParent (slot 10):
 	// - Delphi 2-2007 (19 header slots): slots 11..18 = SafeCallException..Destroy
@@ -666,6 +829,8 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 		rz_analysis_class_create(analysis, info->name);
 		delphi_register_vtable(&context, info);
 		delphi_register_published_methods(&context, info);
+		delphi_register_published_properties(&context, info);
+		delphi_register_interfaces(&context, info);
 		delphi_register_dynamic_methods(&context, info);
 		delphi_register_published_fields(&context, info, by_vmt);
 	}
