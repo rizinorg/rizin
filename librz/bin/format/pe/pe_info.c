@@ -6,9 +6,13 @@
 #include <rz_util/rz_set.h>
 #include "pe.h"
 
+#define PE_MAX_LOAD_CONFIG_ENTRIES 65536
+
 #ifdef RZ_BIN_PE64
+#define PE_PTR_SIZE                         8
 #define pe_buf_read_pointer_offset(b, o, p) rz_buf_read_le64_offset(b, o, p)
 #else
+#define PE_PTR_SIZE                         4
 #define pe_buf_read_pointer_offset(b, o, p) rz_buf_read_le32_offset(b, o, p)
 #endif
 
@@ -27,81 +31,302 @@ static inline int is_arm(const PeObj *bin) {
 	return 0;
 }
 
-static bool read_image_load_config_code_integrity(RzBuffer *b, ut64 *offset, PE_(image_load_config_code_integrity) * code_integrity) {
-	return rz_buf_read_le16_offset(b, offset, &code_integrity->Flags) &&
-		rz_buf_read_le16_offset(b, offset, &code_integrity->Catalog) &&
-		rz_buf_read_le32_offset(b, offset, &code_integrity->CatalogOffset) &&
-		rz_buf_read_le32_offset(b, offset, &code_integrity->Reserved);
-}
+#define LC_READ_U16(dst) \
+	do { \
+		if (offset + 2 > end) { \
+			return true; \
+		} \
+		if (!rz_buf_read_le16_offset(b, &offset, &(dst))) { \
+			return false; \
+		} \
+	} while (0)
+
+#define LC_READ_U32(dst) \
+	do { \
+		if (offset + 4 > end) { \
+			return true; \
+		} \
+		if (!rz_buf_read_le32_offset(b, &offset, &(dst))) { \
+			return false; \
+		} \
+	} while (0)
+
+#define LC_READ_PTR(dst) \
+	do { \
+		if (offset + PE_PTR_SIZE > end) { \
+			return true; \
+		} \
+		if (!pe_buf_read_pointer_offset(b, &offset, &(dst))) { \
+			return false; \
+		} \
+	} while (0)
 
 static bool read_image_load_config_directory(RzBuffer *b, ut64 offset, PE_(image_load_config_directory) * config_dir) {
-	return rz_buf_read_le32_offset(b, &offset, &config_dir->Size) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->TimeDateStamp) &&
-		rz_buf_read_le16_offset(b, &offset, &config_dir->MajorVersion) &&
-		rz_buf_read_le16_offset(b, &offset, &config_dir->MinorVersion) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->GlobalFlagsClear) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->GlobalFlagsSet) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->CriticalSectionDefaultTimeout) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->DeCommitFreeBlockThreshold) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->DeCommitTotalFreeThreshold) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->LockPrefixTable) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->MaximumAllocationSize) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->VirtualMemoryThreshold) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->ProcessAffinityMask) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->ProcessHeapFlags) &&
-		rz_buf_read_le16_offset(b, &offset, &config_dir->CSDVersion) &&
-		rz_buf_read_le16_offset(b, &offset, &config_dir->DependentLoadFlags) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->EditList) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->SecurityCookie) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->SEHandlerTable) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->SEHandlerCount) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardCFCheckFunction) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardCFCheckDispatch) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardCFFunctionTable) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardCFFunctionCount) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->GuardFlags) &&
-		read_image_load_config_code_integrity(b, &offset, &config_dir->CodeIntegrity) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardAddressTakenIatEntryTable) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardAddressTakenIatEntryCount) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardLongJumpTargetTable) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardLongJumpTargetCount) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->DynamicValueRelocTable) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->CHPEMetadataPointer) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardRFFailureRoutine) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardRFFailureRoutineFunctionPointer) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->DynamicValueRelocTableOffset) &&
-		rz_buf_read_le16_offset(b, &offset, &config_dir->DynamicValueRelocTableSection) &&
-		rz_buf_read_le16_offset(b, &offset, &config_dir->Reserved2) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardRFVerifyStackPointerFunctionPointer) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->HotPatchTableOffset) &&
-		rz_buf_read_le32_offset(b, &offset, &config_dir->Reserved3) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->EnclaveConfigurationPointer) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->VolatileMetadataPointer) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardEHContinuationTable) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardEHContinuationCount) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardXFGCheckFunctionPointer) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardXFGDispatchFunctionPointer) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->GuardXFGTableDispatchFunctionPointer) &&
-		pe_buf_read_pointer_offset(b, &offset, &config_dir->CastGuardOsDeterminedFailureMode);
+	const ut64 start = offset;
+	if (!rz_buf_read_le32_offset(b, &offset, &config_dir->Size) || config_dir->Size < 4) {
+		return false;
+	}
+	if (config_dir->Size > UT64_MAX - start) {
+		return false;
+	}
+	const ut64 end = start + config_dir->Size;
+
+	LC_READ_U32(config_dir->TimeDateStamp);
+	LC_READ_U16(config_dir->MajorVersion);
+	LC_READ_U16(config_dir->MinorVersion);
+	LC_READ_U32(config_dir->GlobalFlagsClear);
+	LC_READ_U32(config_dir->GlobalFlagsSet);
+	LC_READ_U32(config_dir->CriticalSectionDefaultTimeout);
+	LC_READ_PTR(config_dir->DeCommitFreeBlockThreshold);
+	LC_READ_PTR(config_dir->DeCommitTotalFreeThreshold);
+	LC_READ_PTR(config_dir->LockPrefixTable);
+	LC_READ_PTR(config_dir->MaximumAllocationSize);
+	LC_READ_PTR(config_dir->VirtualMemoryThreshold);
+	LC_READ_PTR(config_dir->ProcessAffinityMask);
+	LC_READ_U32(config_dir->ProcessHeapFlags);
+	LC_READ_U16(config_dir->CSDVersion);
+	LC_READ_U16(config_dir->DependentLoadFlags);
+	LC_READ_PTR(config_dir->EditList);
+	LC_READ_PTR(config_dir->SecurityCookie);
+	LC_READ_PTR(config_dir->SEHandlerTable);
+	LC_READ_PTR(config_dir->SEHandlerCount);
+	LC_READ_PTR(config_dir->GuardCFCheckFunction);
+	LC_READ_PTR(config_dir->GuardCFCheckDispatch);
+	LC_READ_PTR(config_dir->GuardCFFunctionTable);
+	LC_READ_PTR(config_dir->GuardCFFunctionCount);
+	LC_READ_U32(config_dir->GuardFlags);
+	LC_READ_U16(config_dir->CodeIntegrity.Flags);
+	LC_READ_U16(config_dir->CodeIntegrity.Catalog);
+	LC_READ_U32(config_dir->CodeIntegrity.CatalogOffset);
+	LC_READ_U32(config_dir->CodeIntegrity.Reserved);
+	LC_READ_PTR(config_dir->GuardAddressTakenIatEntryTable);
+	LC_READ_PTR(config_dir->GuardAddressTakenIatEntryCount);
+	LC_READ_PTR(config_dir->GuardLongJumpTargetTable);
+	LC_READ_PTR(config_dir->GuardLongJumpTargetCount);
+	LC_READ_PTR(config_dir->DynamicValueRelocTable);
+	LC_READ_PTR(config_dir->CHPEMetadataPointer);
+	LC_READ_PTR(config_dir->GuardRFFailureRoutine);
+	LC_READ_PTR(config_dir->GuardRFFailureRoutineFunctionPointer);
+	LC_READ_U32(config_dir->DynamicValueRelocTableOffset);
+	LC_READ_U16(config_dir->DynamicValueRelocTableSection);
+	LC_READ_U16(config_dir->Reserved2);
+	LC_READ_PTR(config_dir->GuardRFVerifyStackPointerFunctionPointer);
+	LC_READ_U32(config_dir->HotPatchTableOffset);
+	LC_READ_U32(config_dir->Reserved3);
+	LC_READ_PTR(config_dir->EnclaveConfigurationPointer);
+	LC_READ_PTR(config_dir->VolatileMetadataPointer);
+	LC_READ_PTR(config_dir->GuardEHContinuationTable);
+	LC_READ_PTR(config_dir->GuardEHContinuationCount);
+	LC_READ_PTR(config_dir->GuardXFGCheckFunctionPointer);
+	LC_READ_PTR(config_dir->GuardXFGDispatchFunctionPointer);
+	LC_READ_PTR(config_dir->GuardXFGTableDispatchFunctionPointer);
+	LC_READ_PTR(config_dir->CastGuardOsDeterminedFailureMode);
+	return true;
+}
+
+#undef LC_READ_U16
+#undef LC_READ_U32
+#undef LC_READ_PTR
+
+static bool pe_rva_to_mapped_paddr(const PeObj *bin, ut64 rva, ut64 *out_paddr, ut64 *out_avail) {
+	if (!bin->sections) {
+		return false;
+	}
+	for (int i = 0; i < bin->num_sections; i++) {
+		const struct pe_section_t *sec = &bin->sections[i];
+		ut64 span = RZ_MAX(sec->vsize, sec->size);
+		if (rva >= sec->vaddr && rva - sec->vaddr < span) {
+			ut64 rel = rva - sec->vaddr;
+			if (rel >= sec->size || sec->paddr > bin->size || rel > bin->size - sec->paddr) {
+				return false;
+			}
+			*out_paddr = sec->paddr + rel;
+			*out_avail = RZ_MIN(sec->size - rel, bin->size - *out_paddr);
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool pe_rva_in_exec_section(const PeObj *bin, ut32 rva) {
+	if (!bin->sections) {
+		return false;
+	}
+	for (int i = 0; i < bin->num_sections; i++) {
+		const struct pe_section_t *sec = &bin->sections[i];
+		if (!(sec->flags & PE_IMAGE_SCN_MEM_EXECUTE)) {
+			continue;
+		}
+		ut64 span = RZ_MAX(sec->vsize, sec->size);
+		if (rva >= sec->vaddr && (ut64)rva - sec->vaddr < span) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static RZ_OWN RzVector /*<ut64>*/ *pe_read_load_config_rva_table(const PeObj *bin, RzBuffer *buf, ut64 table_va, ut64 count, ut32 stride) {
+	if (!table_va || !count || stride < 4) {
+		return NULL;
+	}
+	const ut64 image_base = PE_(bin_pe_get_image_base)(bin);
+	if (table_va < image_base) {
+		return NULL;
+	}
+	ut64 table_paddr = 0;
+	ut64 avail = 0;
+	if (!pe_rva_to_mapped_paddr(bin, table_va - image_base, &table_paddr, &avail)) {
+		return NULL;
+	}
+	const ut64 max_entries = RZ_MIN(count, RZ_MIN((ut64)PE_MAX_LOAD_CONFIG_ENTRIES, avail / stride));
+	if (!max_entries) {
+		return NULL;
+	}
+	RzVector *out = rz_vector_new(sizeof(ut64), NULL, NULL);
+	RzSetU *seen = rz_set_u_new();
+	if (!out || !seen) {
+		rz_vector_free(out);
+		rz_set_u_free(seen);
+		return NULL;
+	}
+	for (ut64 i = 0; i < max_entries; i++) {
+		ut32 rva = 0;
+		if (!rz_buf_read_le32_at(buf, table_paddr + i * stride, &rva)) {
+			break;
+		}
+		if (!rva || !pe_rva_in_exec_section(bin, rva)) {
+			continue;
+		}
+		const ut64 va = image_base + rva;
+		if (rz_set_u_contains(seen, va)) {
+			continue;
+		}
+		rz_set_u_add(seen, va);
+		rz_vector_push(out, &va);
+	}
+	rz_set_u_free(seen);
+	if (rz_vector_empty(out)) {
+		rz_vector_free(out);
+		return NULL;
+	}
+	return out;
 }
 
 /**
- * \brief Reads whether the file uses a stack canary: its load config has a security cookie
+ * \brief Frees a decoded PeLoadConfig structure
+ */
+void PE_(bin_pe_free_load_config)(RZ_NULLABLE PeLoadConfig *lc) {
+	if (!lc) {
+		return;
+	}
+	rz_vector_free(lc->seh_handlers);
+	rz_vector_free(lc->guard_cf_functions);
+	rz_vector_free(lc->guard_eh_continuations);
+	rz_vector_free(lc->guard_longjmp_targets);
+	free(lc);
+}
+
+/**
+ * \brief Decodes IMAGE_LOAD_CONFIG_DIRECTORY, canary status, and control-flow/SEH target tables
  * \param bin The PE object
  * \param buf The buffer
  */
-RZ_IPI void PE_(bin_pe_init_canary)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+RZ_IPI void PE_(bin_pe_init_load_config)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	rz_return_if_fail(bin && buf);
-	// the canary is the security cookie of the load config, when the file has one
+	bin->has_canary = false;
 	ut64 load_cfg_va = bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
 	if (!load_cfg_va) {
-		bin->has_canary = false;
 		return;
+	}
+	ut64 load_cfg_pa = 0;
+	ut64 avail = 0;
+	if (!pe_rva_to_mapped_paddr(bin, load_cfg_va, &load_cfg_pa, &avail) || avail < 4) {
+		load_cfg_pa = PE_(bin_pe_rva_to_paddr)(bin, load_cfg_va);
 	}
 	PE_(image_load_config_directory)
 	config_dir = { 0 };
-	ut64 load_cfg_pa = PE_(bin_pe_rva_to_paddr)(bin, load_cfg_va);
-	bin->has_canary = read_image_load_config_directory(buf, load_cfg_pa, &config_dir) && config_dir.SecurityCookie;
+	if (!read_image_load_config_directory(buf, load_cfg_pa, &config_dir)) {
+		return;
+	}
+	bin->has_canary = config_dir.SecurityCookie != 0;
+
+	PeLoadConfig *lc = RZ_NEW0(PeLoadConfig);
+	if (!lc) {
+		return;
+	}
+	lc->size = config_dir.Size;
+	lc->security_cookie = config_dir.SecurityCookie;
+	lc->guard_flags = config_dir.GuardFlags;
+	lc->guard_cf_check_function = config_dir.GuardCFCheckFunction;
+	lc->guard_cf_dispatch_function = config_dir.GuardCFCheckDispatch;
+
+	const ut32 extra = (config_dir.GuardFlags & PE_IMAGE_GUARD_CF_FUNCTION_TABLE_SIZE_MASK) >>
+		PE_IMAGE_GUARD_CF_FUNCTION_TABLE_SIZE_SHIFT;
+	const ut32 cf_stride = 4 + extra;
+
+	lc->seh_handlers = pe_read_load_config_rva_table(bin, buf, config_dir.SEHandlerTable, config_dir.SEHandlerCount, 4);
+	lc->guard_cf_functions = pe_read_load_config_rva_table(bin, buf, config_dir.GuardCFFunctionTable, config_dir.GuardCFFunctionCount, cf_stride);
+	const ut32 eh_stride = (config_dir.GuardFlags & PE_IMAGE_GUARD_EH_CONTINUATION_TABLE_PRESENT) ? cf_stride : 4;
+	lc->guard_eh_continuations = pe_read_load_config_rva_table(bin, buf, config_dir.GuardEHContinuationTable, config_dir.GuardEHContinuationCount, eh_stride);
+	lc->guard_longjmp_targets = pe_read_load_config_rva_table(bin, buf, config_dir.GuardLongJumpTargetTable, config_dir.GuardLongJumpTargetCount, 4);
+
+	bin->load_config = lc;
+}
+
+/**
+ * \brief Returns the decoded load config metadata, or NULL when absent
+ */
+const PeLoadConfig *PE_(bin_pe_get_load_config)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	return bin->load_config;
+}
+
+static void pe_add_va_array(RzStructuredData *parent, const char *key, RZ_NULLABLE const RzVector /*<ut64>*/ *vec) {
+	if (!vec || rz_vector_empty(vec)) {
+		return;
+	}
+	RzStructuredData *arr = rz_structured_data_map_add_array(parent, key);
+	if (!arr) {
+		return;
+	}
+	ut64 *va;
+	rz_vector_foreach (vec, va) {
+		rz_structured_data_array_add_unsigned(arr, *va, true);
+	}
+}
+
+/**
+ * \brief Serializes decoded LoadConfig target tables into RzStructuredData for iH/iHj
+ * \return Owned RzStructuredData map when at least one target table is present, or NULL
+ */
+RZ_OWN RzStructuredData *PE_(bin_pe_load_config_to_structure)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	const PeLoadConfig *lc = bin->load_config;
+	if (!lc || (!lc->seh_handlers && !lc->guard_cf_functions && !lc->guard_eh_continuations && !lc->guard_longjmp_targets)) {
+		return NULL;
+	}
+	RzStructuredData *map = rz_structured_data_new_map();
+	if (!map) {
+		return NULL;
+	}
+	rz_structured_data_map_add_unsigned(map, "Size", lc->size, false);
+	if (lc->security_cookie) {
+		rz_structured_data_map_add_unsigned(map, "SecurityCookie", lc->security_cookie, true);
+	}
+	if (lc->guard_flags) {
+		rz_structured_data_map_add_unsigned(map, "GuardFlags", lc->guard_flags, true);
+	}
+	if (lc->guard_cf_check_function) {
+		rz_structured_data_map_add_unsigned(map, "GuardCFCheckFunction", lc->guard_cf_check_function, true);
+	}
+	if (lc->guard_cf_dispatch_function) {
+		rz_structured_data_map_add_unsigned(map, "GuardCFCheckDispatch", lc->guard_cf_dispatch_function, true);
+	}
+	pe_add_va_array(map, "SEHandlers", lc->seh_handlers);
+	pe_add_va_array(map, "GuardCFFunctions", lc->guard_cf_functions);
+	pe_add_va_array(map, "GuardEHContinuations", lc->guard_eh_continuations);
+	pe_add_va_array(map, "GuardLongJumpTargets", lc->guard_longjmp_targets);
+	return map;
 }
 
 /**

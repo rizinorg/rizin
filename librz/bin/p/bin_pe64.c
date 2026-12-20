@@ -394,6 +394,11 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 		}
 	}
 
+	RzStructuredData *load_cfg = PE_(bin_pe_load_config_to_structure)(bin);
+	if (load_cfg) {
+		rz_structured_data_map_add(pe64, "LOAD_CONFIG", load_cfg);
+	}
+
 	return info;
 }
 

@@ -1383,6 +1383,11 @@ pe32:
       digest: |
         8e 29 f3 50 b6 eb 22 9f 16 23 cd de a9 ea d7 95 .).P.."..#......
         e9 b8 2e 84                                     ....
+  LOAD_CONFIG:
+    Size: 92
+    SecurityCookie: 0x402f7c
+    SEHandlers:
+      - 0x402b44
 
 EOF
 RUN

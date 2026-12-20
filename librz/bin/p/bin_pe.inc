@@ -5,6 +5,7 @@
 
 #include <rz_types.h>
 #include <rz_util.h>
+#include <rz_util/rz_set.h>
 #include <rz_lib.h>
 #include <rz_bin.h>
 #include "../i/private.h"
@@ -302,6 +303,67 @@ static bool pe_check_buffer_magic(RZ_NONNULL RzBuffer *b, ut16 magic, bool accep
 	return rz_buf_read_le16_offset(b, &offset, &optional_magic) && optional_magic == magic;
 }
 
+static void add_load_config_table_symbols(const struct PE_(obj_t) * bin, int file_bits, RzPVector *ret, RzSetU *seen_vaddr,
+	RZ_NULLABLE const RzVector /*<ut64>*/ *targets, const char *prefix) {
+	if (!targets || rz_vector_empty(targets)) {
+		return;
+	}
+	ut64 *va_ptr;
+	rz_vector_foreach (targets, va_ptr) {
+		ut64 va = *va_ptr;
+		if (!va || rz_set_u_contains(seen_vaddr, va)) {
+			continue;
+		}
+		RzBinSymbol *ptr = RZ_NEW0(RzBinSymbol);
+		if (!ptr) {
+			break;
+		}
+		ptr->name = rz_str_newf("%s.0x%" PFMT64x, prefix, va);
+		if (!ptr->name) {
+			rz_bin_symbol_free(ptr);
+			break;
+		}
+		ptr->bind = RZ_BIN_BIND_LOCAL_STR;
+		ptr->type = RZ_BIN_TYPE_FUNC_STR;
+		ptr->size = 0;
+		ut64 paddr = PE_(bin_pe_rva_to_paddr)(bin, PE_(bin_pe_va_to_rva)(bin, va));
+		if (is_thumb(bin, va)) {
+			ptr->bits = 16;
+			ptr->vaddr = va - 1;
+			ptr->paddr = paddr ? paddr - 1 : 0;
+		} else {
+			ptr->bits = file_bits;
+			ptr->vaddr = va;
+			ptr->paddr = paddr;
+		}
+		rz_set_u_add(seen_vaddr, va);
+		rz_pvector_push(ret, ptr);
+	}
+}
+
+static void add_load_config_symbols(const struct PE_(obj_t) * bin, int file_bits, RzPVector *ret) {
+	const PeLoadConfig *lc = PE_(bin_pe_get_load_config)(bin);
+	if (!lc || (!lc->seh_handlers && !lc->guard_cf_functions && !lc->guard_eh_continuations && !lc->guard_longjmp_targets)) {
+		return;
+	}
+	RzSetU *seen_vaddr = rz_set_u_new();
+	if (!seen_vaddr) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (ret, it) {
+		const RzBinSymbol *s = *it;
+		if (s && s->vaddr) {
+			rz_set_u_add(seen_vaddr, s->vaddr);
+		}
+	}
+	add_load_config_table_symbols(bin, file_bits, ret, seen_vaddr, lc->seh_handlers, "seh");
+	add_load_config_table_symbols(bin, file_bits, ret, seen_vaddr, lc->guard_cf_functions, "guardcf");
+	add_load_config_table_symbols(bin, file_bits, ret, seen_vaddr, lc->guard_eh_continuations, "guardeh");
+	add_load_config_table_symbols(bin, file_bits, ret, seen_vaddr, lc->guard_longjmp_targets, "guardlj");
+	rz_set_u_free(seen_vaddr);
+}
+
 static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 	RzPVector *ret = NULL;
 	RzBinSymbol *ptr = NULL;
@@ -385,6 +447,8 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 		clr_symbols->free = NULL;
 		rz_list_free(clr_symbols);
 	}
+
+	add_load_config_symbols(bin, file_bits, ret);
 
 	find_pe_overlay(bf);
 	return ret;

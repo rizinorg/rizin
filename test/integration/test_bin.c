@@ -1162,6 +1162,79 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+static size_t count_prefixed_symbols(const RzPVector /*<RzBinSymbol *>*/ *syms, const char *prefix) {
+	size_t n = 0;
+	void **it;
+	rz_pvector_foreach (syms, it) {
+		const RzBinSymbol *sym = *it;
+		if (sym && sym->name && rz_str_startswith(sym->name, prefix)) {
+			n++;
+		}
+	}
+	return n;
+}
+
+bool test_rz_bin_pe_load_config_tables(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	RzBinOptions opt;
+	// 1. PE64 kernel32.dll: GuardCFFunctionTable with 5-byte stride (GuardFlags = 0x10013500)
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	RzBinFile *bf = rz_bin_open(bin, "bins/pe/kernel32.dll", &opt);
+	mu_assert_notnull(bf, "open kernel32.dll");
+	const RzPVector *syms = rz_bin_object_get_symbols(bf->o);
+	mu_assert_notnull(syms, "kernel32 symbols");
+	mu_assert_eq(count_prefixed_symbols(syms, "guardcf."), 86, "kernel32 GuardCF non-export symbols");
+	RzStructuredData *sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "kernel32 structure");
+	char *json = rz_structured_data_to_json(sd);
+	mu_assert_notnull(json, "kernel32 structure json");
+	mu_assert_notnull(strstr(json, "\"LOAD_CONFIG\""), "kernel32 LOAD_CONFIG key");
+	mu_assert_notnull(strstr(json, "\"GuardCFFunctions\""), "kernel32 GuardCFFunctions key");
+	mu_assert_notnull(strstr(json, "6442455696"), "kernel32 first GuardCF VA (0x180001290)");
+	free(json);
+	rz_structured_data_free(sd);
+	rz_bin_file_delete(bin, bf);
+
+	// 2. PE32 libzmq: older lc_sz=72 SafeSEH table (103 entries) without reading past Size
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	bf = rz_bin_open(bin, "bins/pe/libzmq-v100-mt-4_0_4.dll", &opt);
+	mu_assert_notnull(bf, "open libzmq");
+	mu_assert_true(bf->o->info && bf->o->info->has_canary, "libzmq has_canary");
+	mu_assert_eq(count_prefixed_symbols(rz_bin_object_get_symbols(bf->o), "seh."), 103, "libzmq SafeSEH symbols");
+	rz_bin_file_delete(bin, bf);
+
+	// 3. PE32 safeseh.exe: filters bogus 0xdeadbeef, keeps valid 0x401000
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	bf = rz_bin_open(bin, "bins/pe/safeseh.exe", &opt);
+	mu_assert_notnull(bf, "open safeseh.exe");
+	mu_assert_eq(count_prefixed_symbols(rz_bin_object_get_symbols(bf->o), "seh."), 1, "safeseh valid handler count");
+	rz_bin_file_delete(bin, bf);
+
+	// 4. PE32 cfgbogus.exe: filters out-of-section RVAs (0xfff, 0x7fffffff)
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	bf = rz_bin_open(bin, "bins/pe/cfgbogus.exe", &opt);
+	mu_assert_notnull(bf, "open cfgbogus.exe");
+	size_t bogus_cf = count_prefixed_symbols(rz_bin_object_get_symbols(bf->o), "guardcf.");
+	mu_assert_true(bogus_cf > 0 && bogus_cf < 6, "cfgbogus filters invalid RVAs");
+	rz_bin_file_delete(bin, bf);
+
+	// 5. PE32 dllcfgdup.dll: deduplicates repeated 0x1000 RVA
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	bf = rz_bin_open(bin, "bins/pe/dllcfgdup.dll", &opt);
+	mu_assert_notnull(bf, "open dllcfgdup.dll");
+	mu_assert_eq(count_prefixed_symbols(rz_bin_object_get_symbols(bf->o), "guardcf."), 1, "dllcfgdup deduplicated");
+	rz_bin_file_delete(bin, bf);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1252,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_pe_load_config_tables);
 	return tests_passed != tests_run;
 }
 
