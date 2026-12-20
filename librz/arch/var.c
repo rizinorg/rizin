@@ -1433,7 +1433,8 @@ static inline bool arch_destroys_dst(const char *arch) {
 	return rz_str_startswith(arch, "arm") ||
 		rz_str_startswith(arch, "mips") ||
 		rz_str_startswith(arch, "ppc") ||
-		rz_str_startswith(arch, "riscv");
+		rz_str_startswith(arch, "riscv") ||
+		rz_str_startswith(arch, "xtensa");
 }
 
 static bool is_used_like_arg(const char *regname, const char *opsreg, const char *opdreg, RzAnalysisOp *op, RzAnalysis *analysis) {
