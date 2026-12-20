@@ -7,8 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
-static ut64 asn1_ber_indefinite(const ut8 *buffer, ut64 length) {
-	if (!buffer || length < 3) {
+static ut64 asn1_ber_indefinite(const ut8 *buffer, ut64 length, ut32 depth, ut32 max_depth) {
+	if (!buffer || length < 3 || depth >= max_depth) {
 		return 0;
 	}
 	const ut8 *next = buffer + 2;
@@ -19,7 +19,7 @@ static ut64 asn1_ber_indefinite(const ut8 *buffer, ut64 length) {
 		}
 		if (next[0] == 0x80 && (next[-1] & RZ_ASN1_FORM) == RZ_ASN1_FORM_CONSTRUCTED) {
 			next--;
-			st64 sz = (st64)asn1_ber_indefinite(next, end - next);
+			st64 sz = (st64)asn1_ber_indefinite(next, end - next, depth + 1, max_depth);
 			if (sz < (st64)1) {
 				break;
 			}
@@ -30,7 +30,7 @@ static ut64 asn1_ber_indefinite(const ut8 *buffer, ut64 length) {
 	return (next - buffer) + 2;
 }
 
-static RzASN1Object *asn1_parse_header(const ut8 *buffer, ut64 length, const ut8 *start_pointer) {
+static RzASN1Object *asn1_parse_header(const ut8 *buffer, ut64 length, const ut8 *start_pointer, ut32 depth, ut32 max_depth) {
 	ut8 head, length8, byte;
 	ut64 length64, remaining;
 	if (!buffer || length < 2) {
@@ -66,7 +66,7 @@ static RzASN1Object *asn1_parse_header(const ut8 *buffer, ut64 length, const ut8
 			}
 			object->sector += length8;
 		} else {
-			length64 = asn1_ber_indefinite(object->sector, remaining);
+			length64 = asn1_ber_indefinite(object->sector, remaining, depth, max_depth);
 			if (length64 > remaining) {
 				// Malformed object - overflow from data ptr
 				goto out_error;
@@ -101,17 +101,21 @@ out_error:
 /**
  * \brief      Parse only the ASN1 DER/BER encoded header
  *
- * \param[in]  buffer  The buffer to decode
- * \param[in]  length  The length of the buffer
+ * \param[in]  buffer     The buffer to decode
+ * \param[in]  length     The length of the buffer
+ * \param[in]  max_depth  Maximum BER indefinite-length nesting depth (0 uses RZ_ASN1_DEFAULT_MAX_DEPTH)
  *
  * \return     On success returns a valid pointer, otherwise NULL
  */
-RZ_API RZ_OWN RzASN1Object *rz_asn1_object_parse_header(RZ_NONNULL const ut8 *buffer, ut32 length) {
+RZ_API RZ_OWN RzASN1Object *rz_asn1_object_parse_header(RZ_NONNULL const ut8 *buffer, ut32 length, ut32 max_depth) {
 	rz_return_val_if_fail(buffer && length > 0, NULL);
-	return asn1_parse_header(buffer, length, buffer);
+	if (!max_depth) {
+		max_depth = RZ_ASN1_DEFAULT_MAX_DEPTH;
+	}
+	return asn1_parse_header(buffer, length, buffer, 0, max_depth);
 }
 
-static ut32 asn1_count_objects(RzASN1Object *object) {
+static ut32 asn1_count_objects(RzASN1Object *object, ut32 depth, ut32 max_depth) {
 	if (!object) {
 		return 0;
 	}
@@ -123,7 +127,7 @@ static ut32 asn1_count_objects(RzASN1Object *object) {
 	const ut8 *end = buffer + length;
 	while (next >= buffer && next < end) {
 		// i do not care about the offset now.
-		tmp = asn1_parse_header(next, end - next, buffer);
+		tmp = asn1_parse_header(next, end - next, buffer, depth, max_depth);
 		if (!tmp || next == tmp->sector) {
 			RZ_FREE(tmp);
 			break;
@@ -136,31 +140,36 @@ static ut32 asn1_count_objects(RzASN1Object *object) {
 	return counter;
 }
 
-static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut8 *start_pointer) {
-	RzASN1Object *object = asn1_parse_header(buffer, length, start_pointer);
-	if (object && (object->form == RZ_ASN1_FORM_CONSTRUCTED || object->tag == RZ_ASN1_TAG_BITSTRING || object->tag == RZ_ASN1_TAG_OCTETSTRING)) {
+static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut8 *start_pointer, ut32 depth, ut32 max_depth) {
+	RzASN1Object *object = asn1_parse_header(buffer, length, start_pointer, depth, max_depth);
+	if (object && depth < max_depth - 1 &&
+		(object->form == RZ_ASN1_FORM_CONSTRUCTED || object->tag == RZ_ASN1_TAG_BITSTRING || object->tag == RZ_ASN1_TAG_OCTETSTRING)) {
 		const ut8 *next = object->sector;
 		const ut8 *end = next + object->length;
 		if (end > buffer + length) {
 			free(object);
 			return NULL;
 		}
-		ut64 count = asn1_count_objects(object);
+		ut64 count = asn1_count_objects(object, depth + 1, max_depth);
 		if (count > 0) {
-			object->list.length = count;
 			object->list.objects = RZ_NEWS0(RzASN1Object *, count);
 			if (!object->list.objects) {
 				rz_asn1_object_free(object);
 				return NULL;
 			}
+			ut32 parsed = 0;
 			for (ut32 i = 0; next >= buffer && next < end && i < count; i++) {
-				RzASN1Object *inner = asn1_create_object(next, end - next, start_pointer);
+				RzASN1Object *inner = asn1_create_object(next, end - next, start_pointer, depth + 1, max_depth);
 				if (!inner || next == inner->sector) {
 					rz_asn1_object_free(inner);
 					break;
 				}
 				next = inner->sector + inner->length;
-				object->list.objects[i] = inner;
+				object->list.objects[parsed++] = inner;
+			}
+			object->list.length = parsed;
+			if (!parsed) {
+				RZ_FREE(object->list.objects);
 			}
 		}
 	}
@@ -170,14 +179,18 @@ static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut
 /**
  * \brief      Parse the ASN1 DER encoded buffer
  *
- * \param[in]  buffer  The buffer to decode
- * \param[in]  length  The length of the buffer
+ * \param[in]  buffer     The buffer to decode
+ * \param[in]  length     The length of the buffer
+ * \param[in]  max_depth  Maximum nesting depth (0 uses RZ_ASN1_DEFAULT_MAX_DEPTH)
  *
  * \return     On success returns a valid pointer, otherwise NULL
  */
-RZ_API RZ_OWN RzASN1Object *rz_asn1_object_parse(RZ_NONNULL const ut8 *buffer, ut32 length) {
+RZ_API RZ_OWN RzASN1Object *rz_asn1_object_parse(RZ_NONNULL const ut8 *buffer, ut32 length, ut32 max_depth) {
 	rz_return_val_if_fail(buffer && length > 0, NULL);
-	return asn1_create_object(buffer, length, buffer);
+	if (!max_depth) {
+		max_depth = RZ_ASN1_DEFAULT_MAX_DEPTH;
+	}
+	return asn1_create_object(buffer, length, buffer, 0, max_depth);
 }
 
 /**
@@ -258,13 +271,13 @@ static RzASN1String *asn1_print_hexdump_padded(RzASN1Object *object, ut32 depth)
 	return asn1str;
 }
 
-static void asn1_to_strbuf(RzASN1Object *object, ut32 depth, RzStrBuf *sb) {
-	if (!object) {
+static void asn1_to_strbuf(RzASN1Object *object, ut32 depth, ut32 max_depth, RzStrBuf *sb) {
+	if (!object || depth >= max_depth) {
 		return;
 	}
 	// this shall not be freed. it's a pointer into the buffer.
 	RzASN1String *asn1str = NULL;
-	char temp_name[4096] = { 0 };
+	char temp_name[64] = { 0 };
 	const char *name = "";
 	const char *string = "";
 
@@ -417,40 +430,44 @@ static void asn1_to_strbuf(RzASN1Object *object, ut32 depth, RzStrBuf *sb) {
 	rz_strbuf_appendf(sb, "%4u:%2d: %s %-20s: %s\n", object->length,
 		depth, object->form ? "cons" : "prim", name, string);
 	rz_asn1_string_free(asn1str);
-	if (object->list.objects) {
+	if (object->list.objects && depth < max_depth - 1) {
 		for (ut32 i = 0; i < object->list.length; i++) {
-			asn1_to_strbuf(object->list.objects[i], depth + 1, sb);
+			asn1_to_strbuf(object->list.objects[i], depth + 1, max_depth, sb);
 		}
 	}
 }
 
 /**
- * \brief      Converts an the ASN1 structure to a human readable string
+ * \brief      Converts an ASN1 structure to a human readable string
  *
- * \param      object      The ASN1 object
+ * \param[in]  object     The ASN1 object
+ * \param[in]  max_depth  Maximum traversal depth (0 uses RZ_ASN1_DEFAULT_MAX_DEPTH)
  *
  * \return     On success returns a valid pointer, otherwise NULL
  */
-RZ_API RZ_OWN char *rz_asn1_to_string(RZ_NULLABLE RzASN1Object *object) {
+RZ_API RZ_OWN char *rz_asn1_to_string(RZ_NULLABLE RzASN1Object *object, ut32 max_depth) {
 	if (!object) {
 		return NULL;
+	}
+	if (!max_depth) {
+		max_depth = RZ_ASN1_DEFAULT_MAX_DEPTH;
 	}
 	RzStrBuf *sb = rz_strbuf_new("");
 	if (!sb) {
 		return NULL;
 	}
-	asn1_to_strbuf(object, 0, sb);
+	asn1_to_strbuf(object, 0, max_depth, sb);
 	return rz_strbuf_drain(sb);
 }
 
-static void asn1_to_structure(RzASN1Object *object, RzStructuredData *parent, bool simplified) {
-	if (!object || !parent) {
+static void asn1_to_structure(RzASN1Object *object, RzStructuredData *parent, bool simplified, ut32 depth, ut32 max_depth) {
+	if (!object || !parent || depth >= max_depth) {
 		return;
 	}
 
 	// this shall not be freed. it's a pointer into the buffer.
 	RzASN1String *asn1str = NULL;
-	char temp_name[4096] = { 0 };
+	char temp_name[64] = { 0 };
 	const char *name = "";
 	const char *string = "";
 
@@ -604,7 +621,7 @@ static void asn1_to_structure(RzASN1Object *object, RzStructuredData *parent, bo
 	}
 	rz_structured_data_map_add_string(parent, "type", name);
 
-	if (!object->list.objects) {
+	if (!object->list.objects || depth >= max_depth - 1) {
 		if (RZ_STR_ISNOTEMPTY(string)) {
 			rz_structured_data_map_add_string(parent, "value", string);
 		}
@@ -615,20 +632,35 @@ static void asn1_to_structure(RzASN1Object *object, RzStructuredData *parent, bo
 
 	RzStructuredData *children = rz_structured_data_map_add_array(parent, "value");
 	for (ut32 i = 0; i < object->list.length; i++) {
+		if (!object->list.objects[i]) {
+			continue;
+		}
 		RzStructuredData *child = rz_structured_data_array_add_map(children);
-		asn1_to_structure(object->list.objects[i], child, simplified);
+		asn1_to_structure(object->list.objects[i], child, simplified, depth + 1, max_depth);
 	}
 }
 
-RZ_API RZ_OWN RzStructuredData *rz_asn1_to_structure(RZ_NULLABLE RzASN1Object *object, bool simplified) {
+/**
+ * \brief      Converts an ASN1 object to an RzStructuredData representation
+ *
+ * \param[in]  object      The ASN1 object
+ * \param[in]  simplified  When true, omit offset, length, and form metadata
+ * \param[in]  max_depth   Maximum traversal depth (0 uses RZ_ASN1_DEFAULT_MAX_DEPTH)
+ *
+ * \return     On success returns a valid pointer, otherwise NULL
+ */
+RZ_API RZ_OWN RzStructuredData *rz_asn1_to_structure(RZ_NULLABLE RzASN1Object *object, bool simplified, ut32 max_depth) {
 	if (!object) {
 		return NULL;
+	}
+	if (!max_depth) {
+		max_depth = RZ_ASN1_DEFAULT_MAX_DEPTH;
 	}
 	RzStructuredData *root = rz_structured_data_new_map();
 	if (!root) {
 		return NULL;
 	}
-	asn1_to_structure(object, root, simplified);
+	asn1_to_structure(object, root, simplified, 0, max_depth);
 	return root;
 }
 

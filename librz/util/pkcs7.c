@@ -314,7 +314,7 @@ RZ_API RZ_OWN RzCMS *rz_pkcs7_cms_parse(RZ_NULLABLE const ut8 *buffer, ut32 leng
 	if (!container) {
 		return NULL;
 	}
-	object = rz_asn1_object_parse(buffer, length);
+	object = rz_asn1_object_parse(buffer, length, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (!object || object->list.length < 2 || !object->list.objects ||
 		!object->list.objects[0] || !object->list.objects[1] ||
 		object->list.objects[1]->list.length < 1) {
@@ -585,7 +585,7 @@ RZ_API RZ_OWN RzSpcIndirectDataContent *rz_pkcs7_spcinfo_parse(RZ_NONNULL RzCMS 
 		free(spcinfo);
 		return NULL;
 	}
-	RzASN1Object *object = rz_asn1_object_parse(content->binary, content->length);
+	RzASN1Object *object = rz_asn1_object_parse(content->binary, content->length, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (!object || object->list.length < 2 || !object->list.objects ||
 		!object->list.objects[0] || !object->list.objects[1]) {
 		RZ_FREE_CUSTOM(spcinfo, rz_pkcs7_spcinfo_free);

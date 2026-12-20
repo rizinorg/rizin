@@ -287,7 +287,7 @@ RZ_API RZ_OWN RzX509Certificate *rz_x509_certificate_parse2(RZ_NULLABLE const ut
 	if (!buffer || !length) {
 		return NULL;
 	}
-	object = rz_asn1_object_parse(buffer, length);
+	object = rz_asn1_object_parse(buffer, length, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	certificate = rz_x509_certificate_parse(object);
 	// object freed by rz_x509_certificate_parse
 	return certificate;
@@ -494,9 +494,9 @@ RZ_IPI void rz_x509_algorithmidentifier_to_structure(RZ_NONNULL RzStructuredData
 	if (!ai->parameters) {
 		return;
 	}
-	RzASN1Object *object = rz_asn1_object_parse(ai->parameters->binary, ai->parameters->length);
+	RzASN1Object *object = rz_asn1_object_parse(ai->parameters->binary, ai->parameters->length, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (object) {
-		RzStructuredData *params = rz_asn1_to_structure(object, true);
+		RzStructuredData *params = rz_asn1_to_structure(object, true, RZ_ASN1_DEFAULT_MAX_DEPTH);
 		rz_asn1_object_free(object);
 		if (params) {
 			rz_structured_data_map_add(parent, "parameters", params);
@@ -646,9 +646,9 @@ static void x509_extensions_to_structure(RzStructuredData *parent, RzX509Extensi
 		if (rz_str_is_printable_limited((const char *)val->binary, val->length)) {
 			m = rz_asn1_stringify_string(val->binary, val->length);
 		} else if (val->length > 3) {
-			RzASN1Object *obj = rz_asn1_object_parse(val->binary, val->length);
+			RzASN1Object *obj = rz_asn1_object_parse(val->binary, val->length, RZ_ASN1_DEFAULT_MAX_DEPTH);
 			if (obj) {
-				RzStructuredData *sd = rz_asn1_to_structure(obj, true);
+				RzStructuredData *sd = rz_asn1_to_structure(obj, true, RZ_ASN1_DEFAULT_MAX_DEPTH);
 				rz_asn1_object_free(obj);
 				if (sd) {
 					rz_structured_data_map_add(extension, "extnValue", sd);

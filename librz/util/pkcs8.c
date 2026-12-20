@@ -48,7 +48,7 @@ RZ_API RZ_OWN RzPrivateKeyInfo *rz_pkcs8_private_key_info_parse(RZ_NULLABLE cons
 		return NULL;
 	}
 
-	object = rz_asn1_object_parse(buffer, length);
+	object = rz_asn1_object_parse(buffer, length, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (!object ||
 		object->klass != RZ_ASN1_CLASS_UNIVERSAL ||
 		object->form != RZ_ASN1_FORM_CONSTRUCTED ||

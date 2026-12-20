@@ -46,7 +46,7 @@ static RzSearchHit *rsa_find(ut64 address, const ut8 *bytes, size_t n_bytes) {
 		return NULL;
 	}
 
-	RzASN1Object *asn1 = rz_asn1_object_parse_header(bytes, n_bytes);
+	RzASN1Object *asn1 = rz_asn1_object_parse_header(bytes, n_bytes, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (!asn1) {
 		return NULL;
 	}
@@ -62,7 +62,7 @@ static RzSearchHit *ecc_find(ut64 address, const ut8 *bytes, size_t n_bytes) {
 		return NULL;
 	}
 
-	RzASN1Object *asn1 = rz_asn1_object_parse_header(bytes, n_bytes);
+	RzASN1Object *asn1 = rz_asn1_object_parse_header(bytes, n_bytes, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (!asn1) {
 		return NULL;
 	}
@@ -81,7 +81,7 @@ static RzSearchHit *pkcs8_privkey_find(ut64 address, const ut8 *bytes, size_t n_
 	RzSearchHitDetail *detail = NULL;
 	char *algo_name = NULL;
 	RzPrivateKeyInfo *pki = rz_pkcs8_private_key_info_parse(bytes, n_bytes);
-	RzASN1Object *asn1 = rz_asn1_object_parse_header(bytes, n_bytes);
+	RzASN1Object *asn1 = rz_asn1_object_parse_header(bytes, n_bytes, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (!pki || !asn1) {
 		rz_pkcs8_private_key_info_free(pki);
 		rz_asn1_object_free(asn1);

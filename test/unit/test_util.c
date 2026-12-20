@@ -359,6 +359,119 @@ bool test_asn1_stringify_string_and_x509_params(void) {
 	mu_end;
 }
 
+static ut32 asn1_max_tree_depth(const RzASN1Object *obj) {
+	if (!obj) {
+		return 0;
+	}
+	ut32 max_child = 0;
+	for (ut32 i = 0; i < obj->list.length; i++) {
+		ut32 d = asn1_max_tree_depth(obj->list.objects[i]);
+		if (d > max_child) {
+			max_child = d;
+		}
+	}
+	return 1 + max_child;
+}
+
+bool test_asn1_deep_nesting(void) {
+	// Deeply nested ASN.1 DER SEQUENCE (2000 levels) must terminate cleanly without stack overflow.
+	const ut32 depth = 2000;
+	const ut32 der_len = depth * 4;
+	ut8 *der = malloc(der_len);
+	mu_assert_notnull(der, "alloc nested der");
+	for (ut32 i = 0; i < depth; i++) {
+		ut32 rem = (depth - 1 - i) * 4;
+		der[i * 4 + 0] = 0x30;
+		der[i * 4 + 1] = 0x82;
+		der[i * 4 + 2] = (ut8)((rem >> 8) & 0xff);
+		der[i * 4 + 3] = (ut8)(rem & 0xff);
+	}
+	RzASN1Object *obj = rz_asn1_object_parse(der, der_len, 0);
+	mu_assert_notnull(obj, "nested ASN.1 DER parsed up to default depth limit");
+	mu_assert_eq(asn1_max_tree_depth(obj), RZ_ASN1_DEFAULT_MAX_DEPTH, "nested DER tree capped at RZ_ASN1_DEFAULT_MAX_DEPTH");
+	char *s = rz_asn1_to_string(obj, 0);
+	mu_assert_notnull(s, "nested ASN.1 DER to_string");
+	free(s);
+	RzStructuredData *sd = rz_asn1_to_structure(obj, false, 0);
+	mu_assert_notnull(sd, "nested ASN.1 DER to_structure");
+	rz_structured_data_free(sd);
+	rz_asn1_object_free(obj);
+
+	// Configurable lower depth (16 and 1) and render-time depth capping.
+	obj = rz_asn1_object_parse(der, der_len, 16);
+	mu_assert_notnull(obj, "nested ASN.1 DER parsed with custom lower depth");
+	mu_assert_eq(asn1_max_tree_depth(obj), 16, "nested DER tree capped at custom depth 16");
+	s = rz_asn1_to_string(obj, 3);
+	mu_assert_notnull(s, "nested ASN.1 DER to_string with depth 3");
+	mu_assert_notnull(strstr(s, ": 2: cons"), "to_string includes depth 2");
+	mu_assert_null(strstr(s, ": 3: cons"), "to_string stops before depth 3");
+	free(s);
+	sd = rz_asn1_to_structure(obj, true, 3);
+	mu_assert_notnull(sd, "nested ASN.1 DER to_structure with depth 3");
+	rz_structured_data_free(sd);
+	rz_asn1_object_free(obj);
+
+	obj = rz_asn1_object_parse(der, der_len, 1);
+	mu_assert_notnull(obj, "nested ASN.1 DER parsed with depth 1");
+	mu_assert_eq(asn1_max_tree_depth(obj), 1, "depth 1 parses root object only");
+	mu_assert_null(obj->list.objects, "depth 1 does not allocate children");
+	rz_asn1_object_free(obj);
+
+	// Configurable higher depth (> default 128) parses and renders past default.
+	obj = rz_asn1_object_parse(der, der_len, 200);
+	mu_assert_notnull(obj, "nested ASN.1 DER parsed with custom higher depth");
+	mu_assert_eq(asn1_max_tree_depth(obj), 200, "nested DER tree expands to custom depth 200");
+	s = rz_asn1_to_string(obj, 200);
+	mu_assert_notnull(s, "nested ASN.1 DER to_string with depth 200");
+	mu_assert_notnull(strstr(s, ":199: cons"), "to_string renders up to depth 199");
+	free(s);
+	sd = rz_asn1_to_structure(obj, true, 200);
+	mu_assert_notnull(sd, "nested ASN.1 DER to_structure with depth 200");
+	rz_structured_data_free(sd);
+	rz_asn1_object_free(obj);
+	free(der);
+
+	// Deeply nested BER indefinite-length SEQUENCE (2000 levels) must not stack-overflow asn1_ber_indefinite.
+	const ut32 ber_len = depth * 4;
+	ut8 *ber = calloc(1, ber_len);
+	mu_assert_notnull(ber, "alloc nested ber");
+	for (ut32 i = 0; i < depth; i++) {
+		ber[i * 2 + 0] = 0x30;
+		ber[i * 2 + 1] = 0x80;
+	}
+	RzASN1Object *ber_hdr = rz_asn1_object_parse_header(ber, ber_len, 0);
+	mu_assert_notnull(ber_hdr, "nested ASN.1 BER header parsed with default depth");
+	rz_asn1_object_free(ber_hdr);
+	ber_hdr = rz_asn1_object_parse_header(ber, ber_len, 16);
+	mu_assert_notnull(ber_hdr, "nested ASN.1 BER header parsed with custom depth");
+	rz_asn1_object_free(ber_hdr);
+
+	RzASN1Object *ber_obj = rz_asn1_object_parse(ber, ber_len, 0);
+	mu_assert_notnull(ber_obj, "nested ASN.1 BER parsed up to default depth limit");
+	mu_assert_true(asn1_max_tree_depth(ber_obj) <= RZ_ASN1_DEFAULT_MAX_DEPTH, "nested BER tree capped at RZ_ASN1_DEFAULT_MAX_DEPTH");
+	s = rz_asn1_to_string(ber_obj, 0);
+	mu_assert_notnull(s, "nested ASN.1 BER to_string");
+	free(s);
+	sd = rz_asn1_to_structure(ber_obj, false, 0);
+	mu_assert_notnull(sd, "nested ASN.1 BER to_structure");
+	rz_structured_data_free(sd);
+	rz_asn1_object_free(ber_obj);
+
+	ber_obj = rz_asn1_object_parse(ber, ber_len, 16);
+	mu_assert_notnull(ber_obj, "nested ASN.1 BER parsed with custom depth");
+	mu_assert_true(asn1_max_tree_depth(ber_obj) <= 16, "nested BER tree capped at custom depth 16");
+	rz_asn1_object_free(ber_obj);
+	free(ber);
+
+	// 1-level BER indefinite-length SEQUENCE with max_depth=1 still computes root length.
+	const ut8 ber_single[] = { 0x30, 0x80, 0x05, 0x00, 0x00, 0x00 };
+	ber_hdr = rz_asn1_object_parse_header(ber_single, sizeof(ber_single), 1);
+	mu_assert_notnull(ber_hdr, "single BER indefinite header with depth 1");
+	mu_assert_eq(ber_hdr->length, 4, "single BER indefinite header length");
+	rz_asn1_object_free(ber_hdr);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_file_slurp);
 	mu_run_test(test_leading_zeros);
@@ -369,6 +482,7 @@ int all_tests() {
 	mu_run_test(test_protobuf_decode_malformed);
 	mu_run_test(test_asn1_stringify_bits);
 	mu_run_test(test_asn1_stringify_string_and_x509_params);
+	mu_run_test(test_asn1_deep_nesting);
 	return tests_passed != tests_run;
 }
 
