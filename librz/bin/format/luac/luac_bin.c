@@ -137,12 +137,16 @@ LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 	ret->line_nums_vec = rz_pvector_new((RzPVectorFree)free_line_nums);
 	ret->string_list = rz_list_newf((RzListFree)free_rz_string);
 
-	if (!(ret->entry_vec && ret->symbol_list && ret->section_vec && ret->string_list)) {
+	if (!(ret->protos_vec && ret->all_const_vec && ret->entry_vec && ret->symbol_list && ret->section_vec && ret->line_nums_vec && ret->string_list)) {
+		rz_pvector_free(ret->protos_vec);
+		rz_pvector_free(ret->all_const_vec);
 		rz_pvector_free(ret->entry_vec);
 		rz_list_free(ret->symbol_list);
 		rz_pvector_free(ret->section_vec);
 		rz_pvector_free(ret->line_nums_vec);
 		rz_list_free(ret->string_list);
+		free(ret);
+		return NULL;
 	}
 
 	_luac_build_info(proto, ret);
@@ -152,12 +156,25 @@ LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 	rz_pvector_foreach (ret->all_const_vec, it) {
 		const_entry = *it;
 		if (const_entry->tag == LUA_VSTRING_IDX) {
-			const LuaConstEntry *tmp_const = rz_pvector_at(ret->all_const_vec, *(ut8 *)const_entry->data);
-			rz_warn_if_fail(tmp_const);
-			RZ_FREE(const_entry->data);
-			const int new_len = tmp_const->data_len + 1;
-			const_entry->data = RZ_NEWS(ut8, new_len);
-			rz_mem_copy(const_entry->data, new_len, tmp_const->data, new_len);
+			const LuaConstEntry *tmp_const = const_entry->data
+				? rz_pvector_at(ret->all_const_vec, *(ut8 *)const_entry->data)
+				: NULL;
+			if (!tmp_const || tmp_const == const_entry || !tmp_const->data || tmp_const->data_len < 0 ||
+				(tmp_const->tag != LUA_VSHRSTR && tmp_const->tag != LUA_VLNGSTR)) {
+				RZ_FREE(const_entry->data);
+				const_entry->data_len = 0;
+				continue;
+			}
+			const size_t data_len = (size_t)tmp_const->data_len;
+			ut8 *copy = RZ_NEWS0(ut8, data_len + 1);
+			if (!copy) {
+				RZ_FREE(const_entry->data);
+				const_entry->data_len = 0;
+				continue;
+			}
+			rz_mem_copy(copy, data_len, tmp_const->data, data_len);
+			free(const_entry->data);
+			const_entry->data = copy;
 			const_entry->data_len = tmp_const->data_len;
 			const_entry->tag = tmp_const->tag;
 			const_entry->offset = tmp_const->offset;
