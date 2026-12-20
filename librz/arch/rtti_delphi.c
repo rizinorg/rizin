@@ -19,6 +19,9 @@
 #define DELPHI_MAX_PUBLISHED_METHODS  4096
 #define DELPHI_MAX_VTABLE_METHODS     256
 #define DELPHI_MAX_CLASSES            8192
+#define DELPHI_MAX_PKG_UNITS          4096
+#define DELPHI_MAX_PKG_BYTES          (256 * 1024)
+#define DELPHI_MAX_INIT_UNITS         4096
 #define DELPHI_SCAN_CHUNK_SIZE        (64 * 1024)
 
 typedef struct delphi_class_info_t {
@@ -375,6 +378,186 @@ static void delphi_scan_range(RVTableContext *context, ut64 start, ut64 end, RzP
 	free(chunk);
 }
 
+static void delphi_parse_packageinfo(RzAnalysis *analysis, RzBinObject *obj) {
+	if (!obj->resources) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (obj->resources, it) {
+		const RzBinResource *res = *it;
+		if (!res || RZ_STR_ISEMPTY(res->name) || !RZ_STR_EQ(res->name, "PACKAGEINFO") ||
+			res->size < 12 || res->size > DELPHI_MAX_PKG_BYTES || !res->vaddr ||
+			!delphi_addr_has_perm(analysis, res->vaddr, RZ_PERM_R)) {
+			continue;
+		}
+		ut8 *buf = malloc(res->size);
+		if (!buf) {
+			return;
+		}
+		if (!analysis->iob.read_at(analysis->iob.io, res->vaddr, buf, (int)res->size)) {
+			free(buf);
+			return;
+		}
+		const size_t sz = res->size;
+		const ut32 req_cnt = rz_read_le32(buf + 4);
+		size_t pos = 8;
+		bool ok = req_cnt <= DELPHI_MAX_PKG_UNITS;
+		for (ut32 i = 0; ok && i < req_cnt; i++) {
+			const ut8 *nul = pos < sz ? memchr(buf + pos, 0, sz - pos) : NULL;
+			if (!nul) {
+				ok = false;
+				break;
+			}
+			pos = (size_t)(nul - buf) + 1;
+		}
+		if (!ok || pos + sizeof(ut32) > sz) {
+			free(buf);
+			return;
+		}
+		ut32 unit_cnt = rz_read_le32(buf + pos);
+		pos += sizeof(ut32);
+		if (!unit_cnt || unit_cnt > DELPHI_MAX_PKG_UNITS) {
+			free(buf);
+			return;
+		}
+		RzStrBuf sb;
+		rz_strbuf_init(&sb);
+		const char *main_unit = NULL;
+		ut32 parsed = 0;
+		for (ut32 i = 0; i < unit_cnt && pos + 2 < sz; i++) {
+			const ut8 uflags = buf[pos];
+			pos += 2; // unit flags + hash code
+			const ut8 *nul = memchr(buf + pos, 0, sz - pos);
+			if (!nul) {
+				break;
+			}
+			const char *uname = (const char *)(buf + pos);
+			if (RZ_STR_ISNOTEMPTY(uname)) {
+				if ((uflags & 0x01) && !main_unit) {
+					main_unit = uname;
+				}
+				if (parsed > 0) {
+					rz_strbuf_append(&sb, ", ");
+				}
+				rz_strbuf_append(&sb, uname);
+				parsed++;
+			}
+			pos = (size_t)(nul - buf) + 1;
+		}
+		if (parsed > 0 && !rz_meta_get_string(analysis, RZ_META_TYPE_COMMENT, res->vaddr)) {
+			char *cmt = main_unit
+				? rz_str_newf("Delphi PACKAGEINFO (project %s, %u units): %s", main_unit, parsed, rz_strbuf_get(&sb))
+				: rz_str_newf("Delphi PACKAGEINFO (%u units): %s", parsed, rz_strbuf_get(&sb));
+			if (cmt) {
+				rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, res->vaddr, cmt);
+				free(cmt);
+			}
+		}
+		rz_strbuf_fini(&sb);
+		free(buf);
+		break;
+	}
+}
+
+static ut64 delphi_find_init_table_at_entry(RVTableContext *context, ut64 entry_va) {
+	if (!entry_va || !delphi_addr_has_perm(context->analysis, entry_va, RZ_PERM_X)) {
+		return 0;
+	}
+	ut8 code[64] = { 0 };
+	if (!context->analysis->iob.read_at(context->analysis->iob.io, entry_va, code, sizeof(code))) {
+		return 0;
+	}
+	const ut8 w = context->word_size;
+	if (w == 4) {
+		// 32-bit Delphi entry0: mov eax, <InitTable> (b8 <imm32>); call @InitExe (e8 <rel32>)
+		for (size_t i = 0; i + 10 <= sizeof(code); i++) {
+			if (code[i] == 0xb8 && code[i + 5] == 0xe8) {
+				ut64 cand = rz_read_le32(code + i + 1);
+				if (cand && delphi_addr_has_perm(context->analysis, cand, RZ_PERM_R)) {
+					return cand;
+				}
+			}
+		}
+	} else if (w == 8) {
+		// 64-bit Delphi entry0: lea rcx, [rip + disp32] (48 8d 0d <disp32>); call @InitExe (e8 <rel32>)
+		for (size_t i = 0; i + 12 <= sizeof(code); i++) {
+			if (code[i] == 0x48 && code[i + 1] == 0x8d && code[i + 2] == 0x0d && code[i + 7] == 0xe8) {
+				st32 disp = (st32)rz_read_le32(code + i + 3);
+				ut64 next_rip = entry_va + i + 7;
+				ut64 cand = (ut64)((st64)next_rip + disp);
+				if (cand && delphi_addr_has_perm(context->analysis, cand, RZ_PERM_R)) {
+					return cand;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+static void delphi_recover_init_table(RVTableContext *context, RzBinObject *obj) {
+	if (!obj->entries || rz_pvector_empty(obj->entries)) {
+		return;
+	}
+	const RzBinAddr *entry = rz_pvector_at(obj->entries, 0);
+	if (!entry) {
+		return;
+	}
+	const ut64 init_table_va = delphi_find_init_table_at_entry(context, entry->vaddr);
+	if (!init_table_va) {
+		return;
+	}
+	const ut8 w = context->word_size;
+	ut64 unit_count = 0;
+	ut64 unit_info_ptr = 0;
+	if (!context->read_addr(context->analysis, init_table_va, &unit_count) ||
+		!context->read_addr(context->analysis, init_table_va + w, &unit_info_ptr) ||
+		!unit_count || unit_count > DELPHI_MAX_INIT_UNITS ||
+		!unit_info_ptr || !delphi_addr_has_perm(context->analysis, unit_info_ptr, RZ_PERM_R)) {
+		return;
+	}
+
+	ut64 valid_funcs = 0;
+	ut64 cur = unit_info_ptr;
+	for (ut64 i = 0; i < unit_count; i++) {
+		ut64 init_fn = 0;
+		ut64 fini_fn = 0;
+		if (UT64_ADD_OVFCHK(cur, (ut64)2 * w) ||
+			!context->read_addr(context->analysis, cur, &init_fn) ||
+			!context->read_addr(context->analysis, cur + w, &fini_fn)) {
+			break;
+		}
+		if (init_fn && delphi_addr_has_perm(context->analysis, init_fn, RZ_PERM_X)) {
+			valid_funcs++;
+			if (context->analysis->flb.set && context->analysis->flb.f) {
+				char *fname = rz_str_newf("delphi.init.%" PFMT64u, i);
+				if (fname) {
+					context->analysis->flb.set(context->analysis->flb.f, fname, init_fn, 0);
+					free(fname);
+				}
+			}
+		}
+		if (fini_fn && delphi_addr_has_perm(context->analysis, fini_fn, RZ_PERM_X)) {
+			valid_funcs++;
+			if (context->analysis->flb.set && context->analysis->flb.f) {
+				char *fname = rz_str_newf("delphi.fini.%" PFMT64u, i);
+				if (fname) {
+					context->analysis->flb.set(context->analysis->flb.f, fname, fini_fn, 0);
+					free(fname);
+				}
+			}
+		}
+		cur += (ut64)2 * w;
+	}
+
+	if (valid_funcs > 0 && !rz_meta_get_string(context->analysis, RZ_META_TYPE_COMMENT, init_table_va)) {
+		char *cmt = rz_str_newf("Delphi InitTable (%" PFMT64u " units, %" PFMT64u " init/fini handlers)", unit_count, valid_funcs);
+		if (cmt) {
+			rz_meta_set_string(context->analysis, RZ_META_TYPE_COMMENT, init_table_va, cmt);
+			free(cmt);
+		}
+	}
+}
+
 /**
  * \brief Recover Delphi / Borland VMT classes, inheritance links, and published methods.
  *
@@ -455,6 +638,9 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 		}
 		delphi_register_tobject_methods(&context, info, parent);
 	}
+
+	delphi_parse_packageinfo(analysis, obj);
+	delphi_recover_init_table(&context, obj);
 
 	rz_interrupt_break_pop(analysis->intr);
 	ht_up_free(by_vmt);
