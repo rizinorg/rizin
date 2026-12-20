@@ -12,7 +12,7 @@ machine  i386
   108 * functions
    38 * imports
     0 * platform.ports
-   64 * pointers
+   63 * pointers
     0 * registers
     0 * registers.extended
     0 * registers.mmio
@@ -20,7 +20,7 @@ machine  i386
     4 * sections
     0 * segments
   186 * strings
-    1 * symbols
+    2 * symbols
 EOF
 RUN
 

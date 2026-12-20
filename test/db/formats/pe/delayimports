@@ -87,63 +87,64 @@ nth      vaddr bind type lib                               name
   2 0x00404034 NONE FUNC wlanapi.dll                       WFDCancelOpenSession
   3 0x00404038 NONE FUNC wlanapi.dll                       WFDCloseSession
   1 0x00404028 NONE FUNC winbio.dll                        WinBioAcquireFocus
-nth      paddr      vaddr bind type size lib                               name                                           
---------------------------------------------------------------------------------------------------------------------------
-  1 0x00001854 0x00403054 NONE FUNC    0 VCRUNTIME140.dll                  imp.__current_exception_context
-  2 0x00001858 0x00403058 NONE FUNC    0 VCRUNTIME140.dll                  imp.__current_exception
-  3 0x0000185c 0x0040305c NONE FUNC    0 VCRUNTIME140.dll                  imp.memset
-  4 0x00001860 0x00403060 NONE FUNC    0 VCRUNTIME140.dll                  imp._except_handler4_common
-  1 0x00001880 0x00403080 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.terminate
-  2 0x00001884 0x00403084 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._seh_filter_exe
-  3 0x00001888 0x00403088 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._controlfp_s
-  4 0x0000188c 0x0040308c NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initialize_onexit_table
-  5 0x00001890 0x00403090 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._set_app_type
-  6 0x00001894 0x00403094 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._crt_atexit
-  7 0x00001898 0x00403098 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._register_thread_local_exe_atexit_callback
-  8 0x0000189c 0x0040309c NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._c_exit
-  9 0x000018a0 0x004030a0 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._cexit
- 10 0x000018a4 0x004030a4 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.__p___argv
- 11 0x000018a8 0x004030a8 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.__p___argc
- 12 0x000018ac 0x004030ac NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._register_onexit_function
- 13 0x000018b0 0x004030b0 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._exit
- 14 0x000018b4 0x004030b4 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.exit
- 15 0x000018b8 0x004030b8 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initterm_e
- 16 0x000018bc 0x004030bc NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initterm
- 17 0x000018c0 0x004030c0 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._get_initial_narrow_environment
- 18 0x000018c4 0x004030c4 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initialize_narrow_environment
- 19 0x000018c8 0x004030c8 NONE FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._configure_narrow_argv
-  1 0x00001878 0x00403078 NONE FUNC    0 api-ms-win-crt-math-l1-1-0.dll    imp.__setusermatherr
-  1 0x000018d0 0x004030d0 NONE FUNC    0 api-ms-win-crt-stdio-l1-1-0.dll   imp.__p__commode
-  2 0x000018d4 0x004030d4 NONE FUNC    0 api-ms-win-crt-stdio-l1-1-0.dll   imp._set_fmode
-  1 0x00001870 0x00403070 NONE FUNC    0 api-ms-win-crt-locale-l1-1-0.dll  imp._configthreadlocale
-  1 0x00001868 0x00403068 NONE FUNC    0 api-ms-win-crt-heap-l1-1-0.dll    imp._set_new_mode
-  1 0x00001800 0x00403000 NONE FUNC    0 KERNEL32.dll                      imp.TerminateProcess
-  2 0x00001804 0x00403004 NONE FUNC    0 KERNEL32.dll                      imp.GetLastError
-  3 0x00001808 0x00403008 NONE FUNC    0 KERNEL32.dll                      imp.GetSystemInfo
-  4 0x0000180c 0x0040300c NONE FUNC    0 KERNEL32.dll                      imp.VirtualProtect
-  5 0x00001810 0x00403010 NONE FUNC    0 KERNEL32.dll                      imp.VirtualQuery
-  6 0x00001814 0x00403014 NONE FUNC    0 KERNEL32.dll                      imp.IsDebuggerPresent
-  7 0x00001818 0x00403018 NONE FUNC    0 KERNEL32.dll                      imp.InitializeSListHead
-  8 0x0000181c 0x0040301c NONE FUNC    0 KERNEL32.dll                      imp.GetSystemTimeAsFileTime
-  9 0x00001820 0x00403020 NONE FUNC    0 KERNEL32.dll                      imp.GetCurrentThreadId
- 10 0x00001824 0x00403024 NONE FUNC    0 KERNEL32.dll                      imp.GetCurrentProcessId
- 11 0x00001828 0x00403028 NONE FUNC    0 KERNEL32.dll                      imp.QueryPerformanceCounter
- 12 0x0000182c 0x0040302c NONE FUNC    0 KERNEL32.dll                      imp.IsProcessorFeaturePresent
- 13 0x00001830 0x00403030 NONE FUNC    0 KERNEL32.dll                      imp.RaiseException
- 14 0x00001834 0x00403034 NONE FUNC    0 KERNEL32.dll                      imp.GetCurrentProcess
- 15 0x00001838 0x00403038 NONE FUNC    0 KERNEL32.dll                      imp.SetUnhandledExceptionFilter
- 16 0x0000183c 0x0040303c NONE FUNC    0 KERNEL32.dll                      imp.UnhandledExceptionFilter
- 17 0x00001840 0x00403040 NONE FUNC    0 KERNEL32.dll                      imp.LoadLibraryExA
- 18 0x00001844 0x00403044 NONE FUNC    0 KERNEL32.dll                      imp.GetProcAddress
- 19 0x00001848 0x00403048 NONE FUNC    0 KERNEL32.dll                      imp.GetModuleHandleW
- 20 0x0000184c 0x0040304c NONE FUNC    0 KERNEL32.dll                      imp.FreeLibrary
-  1 0x00002618 0x00404018 NONE FUNC    0 HID.DLL                           imp.HidD_FlushQueue
-  2 0x0000261c 0x0040401c NONE FUNC    0 HID.DLL                           imp.HidD_FreePreparsedData
-  3 0x00002620 0x00404020 NONE FUNC    0 HID.DLL                           imp.HidD_GetHidGuid
-  1 0x00002630 0x00404030 NONE FUNC    0 wlanapi.dll                       imp.WFDCloseHandle
-  2 0x00002634 0x00404034 NONE FUNC    0 wlanapi.dll                       imp.WFDCancelOpenSession
-  3 0x00002638 0x00404038 NONE FUNC    0 wlanapi.dll                       imp.WFDCloseSession
-  1 0x00002628 0x00404028 NONE FUNC    0 winbio.dll                        imp.WinBioAcquireFocus
+nth      paddr      vaddr bind  type size lib                               name                                           
+---------------------------------------------------------------------------------------------------------------------------
+  1 0x00001854 0x00403054 NONE  FUNC    0 VCRUNTIME140.dll                  imp.__current_exception_context
+  2 0x00001858 0x00403058 NONE  FUNC    0 VCRUNTIME140.dll                  imp.__current_exception
+  3 0x0000185c 0x0040305c NONE  FUNC    0 VCRUNTIME140.dll                  imp.memset
+  4 0x00001860 0x00403060 NONE  FUNC    0 VCRUNTIME140.dll                  imp._except_handler4_common
+  1 0x00001880 0x00403080 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.terminate
+  2 0x00001884 0x00403084 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._seh_filter_exe
+  3 0x00001888 0x00403088 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._controlfp_s
+  4 0x0000188c 0x0040308c NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initialize_onexit_table
+  5 0x00001890 0x00403090 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._set_app_type
+  6 0x00001894 0x00403094 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._crt_atexit
+  7 0x00001898 0x00403098 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._register_thread_local_exe_atexit_callback
+  8 0x0000189c 0x0040309c NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._c_exit
+  9 0x000018a0 0x004030a0 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._cexit
+ 10 0x000018a4 0x004030a4 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.__p___argv
+ 11 0x000018a8 0x004030a8 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.__p___argc
+ 12 0x000018ac 0x004030ac NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._register_onexit_function
+ 13 0x000018b0 0x004030b0 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._exit
+ 14 0x000018b4 0x004030b4 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp.exit
+ 15 0x000018b8 0x004030b8 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initterm_e
+ 16 0x000018bc 0x004030bc NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initterm
+ 17 0x000018c0 0x004030c0 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._get_initial_narrow_environment
+ 18 0x000018c4 0x004030c4 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._initialize_narrow_environment
+ 19 0x000018c8 0x004030c8 NONE  FUNC    0 api-ms-win-crt-runtime-l1-1-0.dll imp._configure_narrow_argv
+  1 0x00001878 0x00403078 NONE  FUNC    0 api-ms-win-crt-math-l1-1-0.dll    imp.__setusermatherr
+  1 0x000018d0 0x004030d0 NONE  FUNC    0 api-ms-win-crt-stdio-l1-1-0.dll   imp.__p__commode
+  2 0x000018d4 0x004030d4 NONE  FUNC    0 api-ms-win-crt-stdio-l1-1-0.dll   imp._set_fmode
+  1 0x00001870 0x00403070 NONE  FUNC    0 api-ms-win-crt-locale-l1-1-0.dll  imp._configthreadlocale
+  1 0x00001868 0x00403068 NONE  FUNC    0 api-ms-win-crt-heap-l1-1-0.dll    imp._set_new_mode
+  1 0x00001800 0x00403000 NONE  FUNC    0 KERNEL32.dll                      imp.TerminateProcess
+  2 0x00001804 0x00403004 NONE  FUNC    0 KERNEL32.dll                      imp.GetLastError
+  3 0x00001808 0x00403008 NONE  FUNC    0 KERNEL32.dll                      imp.GetSystemInfo
+  4 0x0000180c 0x0040300c NONE  FUNC    0 KERNEL32.dll                      imp.VirtualProtect
+  5 0x00001810 0x00403010 NONE  FUNC    0 KERNEL32.dll                      imp.VirtualQuery
+  6 0x00001814 0x00403014 NONE  FUNC    0 KERNEL32.dll                      imp.IsDebuggerPresent
+  7 0x00001818 0x00403018 NONE  FUNC    0 KERNEL32.dll                      imp.InitializeSListHead
+  8 0x0000181c 0x0040301c NONE  FUNC    0 KERNEL32.dll                      imp.GetSystemTimeAsFileTime
+  9 0x00001820 0x00403020 NONE  FUNC    0 KERNEL32.dll                      imp.GetCurrentThreadId
+ 10 0x00001824 0x00403024 NONE  FUNC    0 KERNEL32.dll                      imp.GetCurrentProcessId
+ 11 0x00001828 0x00403028 NONE  FUNC    0 KERNEL32.dll                      imp.QueryPerformanceCounter
+ 12 0x0000182c 0x0040302c NONE  FUNC    0 KERNEL32.dll                      imp.IsProcessorFeaturePresent
+ 13 0x00001830 0x00403030 NONE  FUNC    0 KERNEL32.dll                      imp.RaiseException
+ 14 0x00001834 0x00403034 NONE  FUNC    0 KERNEL32.dll                      imp.GetCurrentProcess
+ 15 0x00001838 0x00403038 NONE  FUNC    0 KERNEL32.dll                      imp.SetUnhandledExceptionFilter
+ 16 0x0000183c 0x0040303c NONE  FUNC    0 KERNEL32.dll                      imp.UnhandledExceptionFilter
+ 17 0x00001840 0x00403040 NONE  FUNC    0 KERNEL32.dll                      imp.LoadLibraryExA
+ 18 0x00001844 0x00403044 NONE  FUNC    0 KERNEL32.dll                      imp.GetProcAddress
+ 19 0x00001848 0x00403048 NONE  FUNC    0 KERNEL32.dll                      imp.GetModuleHandleW
+ 20 0x0000184c 0x0040304c NONE  FUNC    0 KERNEL32.dll                      imp.FreeLibrary
+  1 0x00002618 0x00404018 NONE  FUNC    0 HID.DLL                           imp.HidD_FlushQueue
+  2 0x0000261c 0x0040401c NONE  FUNC    0 HID.DLL                           imp.HidD_FreePreparsedData
+  3 0x00002620 0x00404020 NONE  FUNC    0 HID.DLL                           imp.HidD_GetHidGuid
+  1 0x00002630 0x00404030 NONE  FUNC    0 wlanapi.dll                       imp.WFDCloseHandle
+  2 0x00002634 0x00404034 NONE  FUNC    0 wlanapi.dll                       imp.WFDCancelOpenSession
+  3 0x00002638 0x00404038 NONE  FUNC    0 wlanapi.dll                       imp.WFDCloseSession
+  1 0x00002628 0x00404028 NONE  FUNC    0 winbio.dll                        imp.WinBioAcquireFocus
+  0 0x00001348 0x00401f48 LOCAL FUNC    0                                   seh.0x401f48
 EOF
 RUN
 
