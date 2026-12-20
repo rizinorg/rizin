@@ -932,6 +932,9 @@ static void ds_free(RzDisasmState *ds) {
 			rz_io_fd_close(ds->core->io, ds->stackFd);
 		}
 	}
+	if (ds->core && ds->core->parser) {
+		ds->core->parser->subrel_addr = 0;
+	}
 	free(ds->window);
 	rz_asm_op_fini(&ds->asmop);
 	rz_analysis_op_fini(&ds->analysis_op);
@@ -6448,11 +6451,102 @@ RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 	return count;
 }
 
+typedef struct {
+	bool subnames;
+	bool subvar;
+	bool subrel;
+	bool subreg;
+	bool subvaronly;
+	bool asm_ucase;
+	bool asm_immtrim;
+	bool show_color;
+} PdiSubOpts;
+
+static inline bool pdi_can_reuse_asm_toks(const RzAsmTokenString *toks, const char *asm_str) {
+	return toks && toks->str && RZ_STR_EQ(asm_str, rz_strbuf_get(toks->str));
+}
+
+/**
+ * \brief Apply `pdq`/`pdi` text substitutions (case, subvar, subrel, immtrim, subnames/subreg).
+ *
+ * Sets \p *has_aop to \c true whenever \p aop is initialized; the caller must
+ * call rz_analysis_op_fini(aop) iff \p *has_aop is \c true.
+ *
+ * \return Borrowed pointer to one of \p orig_asm, \p strsub, or \p opstr.
+ */
+static char *disasm_pdi_substitute(
+	RzCore *core,
+	ut64 at,
+	const ut8 *buf,
+	size_t buf_len,
+	char *orig_asm,
+	const PdiSubOpts *opts,
+	char *strsub,
+	size_t strsub_sz,
+	char *opstr,
+	size_t opstr_sz,
+	RzAnalysisOp *aop,
+	bool *has_aop) {
+	char *asm_str = orig_asm;
+	if (opts->asm_ucase) {
+		rz_str_case(asm_str, true);
+	}
+	if (opts->show_color || (opts->subnames && opts->subrel) || (opts->subvar && !opts->asm_immtrim)) {
+		rz_analysis_op_init(aop);
+		rz_analysis_op(core->analysis, aop, at, buf, buf_len, RZ_ANALYSIS_OP_MASK_BASIC);
+		*has_aop = true;
+	}
+	core->parser->subrel = opts->subrel;
+	core->parser->subreg = opts->subreg;
+	core->parser->localvar_only = opts->subvaronly;
+	if (opts->subnames && *has_aop) {
+		rz_core_calc_subrel_addr(core, aop);
+	} else {
+		core->parser->subrel_addr = 0;
+	}
+	if (opts->subvar && !opts->asm_immtrim) {
+		RzList /*<RzAnalysisFunction *>*/ *fcns = rz_analysis_get_functions_in(core->analysis, at);
+		RzAnalysisFunction *f = fcns ? rz_list_first_val(fcns) : NULL;
+		rz_list_free(fcns);
+		if (rz_parse_subvar(core->parser, f, aop, asm_str, strsub, strsub_sz) && *strsub) {
+			asm_str = strsub;
+		}
+		if (opts->subnames && opts->subrel && aop->type == RZ_ANALYSIS_OP_TYPE_LEA) {
+			RzList /*<RzAnalysisXRef *>*/ *list = rz_analysis_xrefs_get_from(core->analysis, at);
+			RzListIter *iter;
+			RzAnalysisXRef *xref;
+			rz_list_foreach (list, iter, xref) {
+				if (xref->type == RZ_ANALYSIS_XREF_TYPE_DATA || xref->type == RZ_ANALYSIS_XREF_TYPE_STRING) {
+					core->parser->subrel_addr = xref->to;
+					break;
+				}
+			}
+			rz_list_free(list);
+		}
+	}
+	if (opts->asm_immtrim) {
+		rz_parse_immtrim(asm_str);
+	}
+	if (opts->subnames) {
+		RzAnalysisHint *hint = rz_analysis_hint_get(core->analysis, at);
+		rz_parse_filter(core->parser, at, core->flags, hint,
+			asm_str, opstr, opstr_sz - 1, core->print->big_endian);
+		rz_analysis_hint_free(hint);
+		asm_str = opstr;
+	}
+	core->parser->subrel_addr = 0;
+	return asm_str;
+}
+
 static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut32 nb_bytes, int fmt, RZ_NULLABLE RzCmdStateOutput *state) {
 	bool show_offset = rz_config_get_b(core->config, "asm.offset");
 	bool show_bytes = rz_config_get_b(core->config, "asm.bytes");
 	bool decode = rz_config_get_b(core->config, "asm.decode");
 	bool subnames = rz_config_get_b(core->config, "asm.sub.names");
+	bool subvar = rz_config_get_bool(core->config, "asm.sub.var");
+	bool subrel = rz_config_get_bool(core->config, "asm.sub.rel");
+	bool subreg = rz_config_get_bool(core->config, "asm.sub.reg");
+	bool subvaronly = rz_config_get_bool(core->config, "asm.sub.varonly");
 	int show_color = rz_config_get_i(core->config, "scr.color");
 	bool asm_ucase = rz_config_get_b(core->config, "asm.ucase");
 	bool asm_instr = rz_config_get_b(core->config, "asm.instr");
@@ -6662,41 +6756,43 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 				rz_analysis_op_fini(&analysis_op);
 				rz_asm_op_fini(&asmop);
 			} else {
-				char opstr[128] = {
-					0
+#define PDI_ASM_BUF_SIZE 512
+				char opstr[PDI_ASM_BUF_SIZE] = { 0 };
+				char strsub[PDI_ASM_BUF_SIZE] = { 0 };
+#undef PDI_ASM_BUF_SIZE
+				char *orig_asm = rz_asm_op_get_asm(&asmop);
+				const PdiSubOpts sub_opts = {
+					.subnames = subnames,
+					.subvar = subvar,
+					.subrel = subrel,
+					.subreg = subreg,
+					.subvaronly = subvaronly,
+					.asm_ucase = asm_ucase,
+					.asm_immtrim = asm_immtrim,
+					.show_color = show_color != 0,
 				};
-				char *asm_str = rz_asm_op_get_asm(&asmop);
-				if (asm_ucase) {
-					rz_str_case(asm_str, 1);
-				}
-				if (asm_immtrim) {
-					rz_parse_immtrim(asm_str);
-				}
-				if (subnames) {
-					RzAnalysisHint *hint = rz_analysis_hint_get(core->analysis, at);
-					rz_parse_filter(core->parser, at, core->flags, hint,
-						asm_str, opstr, sizeof(opstr) - 1, core->print->big_endian);
-					rz_analysis_hint_free(hint);
-					asm_str = (char *)&opstr;
-				}
+				RzAnalysisOp aop = { 0 };
+				bool has_aop = false;
+				char *asm_str = disasm_pdi_substitute(
+					core, at, buf + i, nb_bytes - i, orig_asm, &sub_opts,
+					strsub, sizeof(strsub), opstr, sizeof(opstr), &aop, &has_aop);
 				if (show_color) {
-					RzAnalysisOp aop = { 0 };
-					rz_analysis_op_init(&aop);
-					rz_analysis_op(core->analysis, &aop, address + i,
-						buf + i, nb_bytes - i, RZ_ANALYSIS_OP_MASK_BASIC);
 					RzStrBuf *colored_asm, *bw_str = rz_strbuf_new(asm_str);
 					RzReg *rreg = rz_analysis_get_reg(core->analysis);
 					RzAsmParseParam *param = rz_asm_get_parse_param(rreg, aop.type);
-					colored_asm = rz_asm_colorize_asm_str(bw_str, core->print, param, asmop.asm_toks);
+					const RzAsmTokenString *toks = pdi_can_reuse_asm_toks(asmop.asm_toks, asm_str) ? asmop.asm_toks : NULL;
+					colored_asm = rz_asm_colorize_asm_str(bw_str, core->print, param, toks);
+					rz_strbuf_free(bw_str);
 					rz_asm_parse_param_free(param);
 					rz_cons_printf(core->cons, "%s" Color_RESET "\n", colored_asm ? rz_strbuf_get(colored_asm) : "");
 					rz_strbuf_free(colored_asm);
-					rz_analysis_op_fini(&aop);
-					rz_asm_op_fini(&asmop);
 				} else {
 					rz_cons_println(core->cons, asm_str);
-					rz_asm_op_fini(&asmop);
 				}
+				if (has_aop) {
+					rz_analysis_op_fini(&aop);
+				}
+				rz_asm_op_fini(&asmop);
 			}
 		}
 		i += ret;
@@ -6946,9 +7042,7 @@ RZ_API RZ_OWN char *rz_core_disasm_instruction(RzCore *core, ut64 addr, ut64 rel
 	core->parser->subrel = rz_config_get_i(core->config, "asm.sub.rel");
 	core->parser->localvar_only = rz_config_get_i(core->config, "asm.sub.varonly");
 
-	if (core->parser->subrel) {
-		core->parser->subrel_addr = reladdr;
-	}
+	core->parser->subrel_addr = core->parser->subrel ? reladdr : 0;
 	rz_io_read_at_mapped(core->io, addr, buf, size);
 	rz_asm_set_pc(core->rasm, addr);
 	// use core binding to set asm.bits correctly based on the addr
@@ -6962,21 +7056,23 @@ RZ_API RZ_OWN char *rz_core_disasm_instruction(RzCore *core, ut64 addr, ut64 rel
 	RzAnalysisOp op = { 0 };
 	rz_analysis_op_init(&op);
 	rz_analysis_op(core->analysis, &op, addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
+	ut32 op_type = op.type;
 	if (asm_subvar) {
 		rz_parse_subvar(core->parser, fcn, &op,
 			ba, ba, sizeof(asmop.buf_asm));
-		rz_analysis_op_fini(&op);
 	}
+	rz_analysis_op_fini(&op);
 	RzAnalysisHint *hint = rz_analysis_hint_get(core->analysis, addr);
 	rz_parse_filter(core->parser, addr, core->flags, hint,
 		ba, str, sizeof(str), core->print->big_endian);
+	core->parser->subrel_addr = 0;
 	rz_analysis_hint_free(hint);
 	rz_asm_op_set_asm(&asmop, ba);
 	free(ba);
 	if (color && has_color) {
 		RzStrBuf *colored_asm, *bw_str = rz_strbuf_new(str);
 		RzReg *rreg = rz_analysis_get_reg(core->analysis);
-		RzAsmParseParam *param = rz_asm_get_parse_param(rreg, op.type);
+		RzAsmParseParam *param = rz_asm_get_parse_param(rreg, op_type);
 		colored_asm = rz_asm_colorize_asm_str(bw_str, core->print, param, asmop.asm_toks);
 		rz_strbuf_free(bw_str);
 		rz_asm_parse_param_free(param);
