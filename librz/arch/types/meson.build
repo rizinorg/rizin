@@ -4,6 +4,7 @@ sdb_types_files = [
   'cc-arm-64',
   'cc-avr-8',
   'cc-c166-16',
+  'cc-h8300-16',
   'cc-hexagon-32',
   'cc-hppa-32',
   'cc-m68k-32',

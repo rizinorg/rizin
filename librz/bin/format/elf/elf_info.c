@@ -1562,8 +1562,8 @@ static char *get_cpu_h8xx(ELFOBJ *bin) {
 		// H8S
 		return rz_str_dup("h8300s");
 	} else if (bin->ehdr.e_flags == 0x830000) {
-		// cannot find this anywhere but is not H8300
-		return rz_str_dup("h8300h");
+		// E_H8_MACH_H8300HN of binutils: H8/300H in normal mode
+		return rz_str_dup("h8300hn");
 	}
 	return rz_str_dup("h8300");
 }
