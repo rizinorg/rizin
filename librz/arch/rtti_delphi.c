@@ -230,42 +230,43 @@ static void delphi_register_published_methods(RVTableContext *context, const Del
 }
 
 static void delphi_register_tobject_methods(RVTableContext *context, const DelphiClassInfo *info, RZ_NULLABLE const DelphiClassInfo *parent) {
-	// Standard TObject virtual slots at negative offsets before vmt_addr:
-	// index 0 = -1*w (Destroy), ..., index 7 = -8*w (SafeCallException),
-	// plus Delphi 2009+/XE2+ slots index 8..10 = -9*w..-11*w (ToString, GetHashCode, Equals).
-	static const char *const tobject_slots[] = {
-		"Destroy",
-		"FreeInstance",
-		"NewInstance",
-		"DefaultHandler",
-		"Dispatch",
-		"BeforeDestruction",
-		"AfterConstruction",
-		"SafeCallException",
-		"ToString",
-		"GetHashCode",
+	// Standard TObject virtual slots start at slot 11 right after vmtParent (slot 10):
+	// - Delphi 2-2007 (19 header slots): slots 11..18 = SafeCallException..Destroy
+	// - Delphi 2009+/XE2+/64-bit (22 or 25 header slots): slots 11..21 = Equals..Destroy
+	//   (25-slot 64-bit VMTs append 3 trailing slots after Destroy at slots 22..24).
+	static const char *const tobject_slots_d2009[] = {
 		"Equals",
+		"GetHashCode",
+		"ToString",
+		"SafeCallException",
+		"AfterConstruction",
+		"BeforeDestruction",
+		"Dispatch",
+		"DefaultHandler",
+		"NewInstance",
+		"FreeInstance",
+		"Destroy",
 	};
-	const size_t d2_slot_count = 8;
-	const size_t slot_count = info->header_slots >= DELPHI_VMT_D2009_HEADER_SLOTS
-		? RZ_ARRAY_SIZE(tobject_slots)
-		: d2_slot_count;
+	const bool has_d2009_slots = info->header_slots >= DELPHI_VMT_D2009_HEADER_SLOTS;
+	const size_t start_name_idx = has_d2009_slots ? 0 : 3;
+	const size_t slot_count = RZ_ARRAY_SIZE(tobject_slots_d2009) - start_name_idx;
 	const ut8 w = context->word_size;
 
-	for (size_t i = 0; i < slot_count; i++) {
-		const ut64 back_off = (ut64)(i + 1) * w;
-		if (info->vmt_addr < back_off) {
+	for (size_t k = slot_count; k > 0; k--) {
+		const size_t i = k - 1;
+		const size_t slot_idx = DELPHI_VMT_SLOT_PARENT + 1 + i;
+		if (slot_idx >= info->header_slots) {
 			continue;
 		}
 		ut64 target = 0;
-		if (!context->read_addr(context->analysis, info->vmt_addr - back_off, &target) || !target ||
+		if (!delphi_read_slot(context, info->self_ptr_addr, (ut32)slot_idx, &target) || !target ||
 			!delphi_addr_has_perm(context->analysis, target, RZ_PERM_X)) {
 			continue;
 		}
 		// On subclasses, only register slots that override the parent's implementation
-		if (parent && parent->vmt_addr >= back_off) {
+		if (parent && slot_idx < parent->header_slots) {
 			ut64 parent_target = 0;
-			if (context->read_addr(context->analysis, parent->vmt_addr - back_off, &parent_target) &&
+			if (delphi_read_slot(context, parent->self_ptr_addr, (ut32)slot_idx, &parent_target) &&
 				parent_target == target) {
 				continue;
 			}
@@ -273,12 +274,15 @@ static void delphi_register_tobject_methods(RVTableContext *context, const Delph
 		if (rz_analysis_class_method_exists_by_addr(context->analysis, info->name, target)) {
 			continue;
 		}
+		const char *mname = tobject_slots_d2009[start_name_idx + i];
+		const bool is_destroy = (k == slot_count);
+		const st64 vtoff = -((st64)(info->header_slots - slot_idx) * (st64)w);
 		RzAnalysisMethod method = {
-			.name = rz_str_dup(tobject_slots[i]),
-			.real_name = rz_str_dup(tobject_slots[i]),
+			.name = rz_str_dup(mname),
+			.real_name = rz_str_dup(mname),
 			.addr = target,
-			.vtable_offset = -(st64)back_off,
-			.method_type = i == 0 ? RZ_ANALYSIS_CLASS_METHOD_DESTRUCTOR : RZ_ANALYSIS_CLASS_METHOD_VIRTUAL,
+			.vtable_offset = vtoff,
+			.method_type = is_destroy ? RZ_ANALYSIS_CLASS_METHOD_DESTRUCTOR : RZ_ANALYSIS_CLASS_METHOD_VIRTUAL,
 		};
 		rz_analysis_class_method_set(context->analysis, info->name, &method);
 		rz_analysis_class_method_fini(&method);

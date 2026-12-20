@@ -84,7 +84,16 @@ RZ_API void rz_analysis_rtti_print_all(RzAnalysis *analysis, RzOutputMode mode, 
 	rz_interrupt_break_pop(analysis->intr);
 }
 
-static bool has_delphi_sections(RzAnalysis *analysis, RzBinObject *bin_obj) {
+static bool is_delphi_binary(RzAnalysis *analysis, RzBinObject *bin_obj) {
+	if (bin_obj->resources) {
+		void **it;
+		rz_pvector_foreach (bin_obj->resources, it) {
+			const RzBinResource *res = *it;
+			if (res && RZ_STR_ISNOTEMPTY(res->name) && RZ_STR_EQ(res->name, "PACKAGEINFO")) {
+				return true;
+			}
+		}
+	}
 	const RzPVector /*<RzBinSection *>*/ *sections = analysis->binb.get_sections(bin_obj);
 	if (!sections) {
 		return false;
@@ -136,7 +145,7 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 				rz_analysis_rtti_itanium_recover_all(&context, vtables);
 			}
 			rz_analysis_no_rtti_analysis(&context, vtables);
-		} else if (has_delphi_sections(analysis, bin_obj)) {
+		} else if (is_delphi_binary(analysis, bin_obj)) {
 			rz_analysis_rtti_delphi(analysis);
 		}
 		rz_list_free(vtables);
