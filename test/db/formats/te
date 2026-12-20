@@ -1,11 +1,11 @@
 NAME=TE iH with data directories
-FILE=hex://565a6486010bc001001000000010000000000010000000000020000040000000003000001c0000002e746578740000000002000000100000000200000002000000000000000000000000000020000060
+FILE=bins/te/sample_amd64.te
 CMDS=iH
 EXPECT=<<EOF
 te:
   Signature: 0x5a56
   Machine: 0x8664
-  NumberOfSections: 1
+  NumberOfSections: 2
   Subsystem: 0xb
   StrippedSize: 0x1c0
   AddressOfEntryPoint: 0x1000
@@ -13,33 +13,33 @@ te:
   ImageBase: 0x10000000
   IMAGE_DIRECTORY_ENTRY_BASERELOC:
     VirtualAddress: 0x2000
-    Size: 64
+    Size: 12
   IMAGE_DIRECTORY_ENTRY_DEBUG:
-    VirtualAddress: 0x3000
+    VirtualAddress: 0x1020
     Size: 28
 
 EOF
 RUN
 
 NAME=TE iH without data directories
-FILE=hex://565a4c01000a80000004000000020000000040000000000000000000000000000000000000000000
+FILE=bins/te/minimal_i386.te
 CMDS=iH
 EXPECT=<<EOF
 te:
   Signature: 0x5a56
   Machine: 0x14c
-  NumberOfSections: 0
+  NumberOfSections: 1
   Subsystem: 0xa
-  StrippedSize: 0x80
-  AddressOfEntryPoint: 0x400
-  BaseOfCode: 0x200
+  StrippedSize: 0x100
+  AddressOfEntryPoint: 0x1000
+  BaseOfCode: 0x1000
   ImageBase: 0x400000
 
 EOF
 RUN
 
 NAME=TE iH truncated header
-FILE=hex://565a6486
+FILE=bins/fuzzed/hang_1.dms
 CMDS=iH
 EXPECT=<<EOF
 EOF
