@@ -300,6 +300,18 @@ commands:
             summary: Reload current theme
             cname: cmd_eval_color_list_reload_current
             args: []
+          - name: ecoi
+            summary: Show author and license of a theme (current theme by default)
+            cname: cmd_eval_color_theme_info
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            args:
+              - name: theme
+                type: RZ_CMD_ARG_TYPE_CHOICES
+                choices_cb: rz_core_autocomplete_rotate_theme
+                optional: true
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
       - name: ecp
         summary: Load previuos color theme
         cname: cmd_eval_color_load_previous_theme

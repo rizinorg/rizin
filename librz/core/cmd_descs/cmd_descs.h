@@ -1566,6 +1566,8 @@ RZ_IPI char **rz_core_autocomplete_rotate_theme(RzCore *core);
 RZ_IPI RzCmdStatus rz_cmd_eval_color_list_current_theme_handler(RzCore *core, int argc, const char **argv);
 // "ecoo"
 RZ_IPI RzCmdStatus rz_cmd_eval_color_list_reload_current_handler(RzCore *core, int argc, const char **argv);
+// "ecoi"
+RZ_IPI RzCmdStatus rz_cmd_eval_color_theme_info_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "ecp"
 RZ_IPI RzCmdStatus rz_cmd_eval_color_load_previous_theme_handler(RzCore *core, int argc, const char **argv);
 // "ecn"
