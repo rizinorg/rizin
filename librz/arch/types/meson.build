@@ -10,6 +10,7 @@ sdb_types_files = [
   'cc-m68k-32',
   'cc-mips-32',
   'cc-mips-64',
+  'cc-msp430-16',
   'cc-ppc-32',
   'cc-ppc-64',
   'cc-riscv-64',
