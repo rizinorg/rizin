@@ -4172,6 +4172,64 @@ static char *ds_esc_str(RzDisasmState *ds, const char *str, int len, const char 
 	return escstr;
 }
 
+#define DS_STR_COMMENT_MAX_BYTES      128
+#define DS_WIDE_STR_NEXT_META_MAX_GAP 5
+#define DS_STR_NUL_SENTINEL_BYTES     4
+
+static size_t ds_utf8_prefix_len(RZ_NONNULL const char *s, size_t max_bytes) {
+	rz_return_val_if_fail(s, 0);
+	size_t len = strlen(s);
+	if (len <= max_bytes) {
+		return len;
+	}
+	size_t n = max_bytes;
+	while (n > 0 && (((ut8)s[n] & 0xc0) == 0x80)) {
+		n--;
+	}
+	return n;
+}
+
+static int ds_clamp_str_len(RZ_NONNULL RzDisasmState *ds, RZ_NONNULL const char *str, int len, ut64 refaddr) {
+	rz_return_val_if_fail(ds && str, 0);
+	if (len <= 0) {
+		return 0;
+	}
+	ut64 meta_size = 0;
+	RzAnalysisMetaItem *mi = rz_meta_get_at(ds->core->analysis, refaddr, RZ_META_TYPE_STRING, &meta_size);
+	if (!mi || meta_size == 0 || meta_size >= (ut64)len) {
+		return len;
+	}
+	// Do not clamp if the user explicitly selected a different string encoding than the metadata entry
+	const RzStrEnc cfg_enc = ds->strenc;
+	const RzStrEnc meta_enc = (RzStrEnc)mi->subtype;
+	if (cfg_enc != RZ_STRING_ENC_GUESS && meta_enc != RZ_STRING_ENC_GUESS && cfg_enc != meta_enc) {
+		return len;
+	}
+	// Clamp non-NUL-terminated wide strings (e.g. .NET #US UTF-16LE entries) when followed by
+	// another string metadata entry within 0..5 bytes, or by a 1-byte #US terminal flag (0x00/0x01) + non-NUL.
+	if ((meta_enc == RZ_STRING_ENC_UTF16LE || meta_enc == RZ_STRING_ENC_UTF16BE) &&
+		meta_size + 1 < (ut64)len && (str[meta_size] != '\0' || str[meta_size + 1] != '\0')) {
+		if (meta_enc == RZ_STRING_ENC_UTF16LE && ((ut8)str[meta_size] <= 1) && str[meta_size + 1] != '\0') {
+			return (int)meta_size;
+		}
+		for (ut64 probe = 0; probe <= DS_WIDE_STR_NEXT_META_MAX_GAP; probe++) {
+			ut64 next_sz = 0;
+			if (rz_meta_get_at(ds->core->analysis, refaddr + meta_size + probe, RZ_META_TYPE_STRING, &next_sz) && next_sz > 0) {
+				return (int)meta_size;
+			}
+		}
+		return len;
+	}
+	// Clamp concatenated non-wide strings (e.g. packed Go .rodata) when another string metadata entry
+	// begins immediately at meta_size with a printable byte (avoiding heuristic splits on control chars).
+	ut64 next_sz = 0;
+	if ((ut8)str[meta_size] >= ' ' &&
+		rz_meta_get_at(ds->core->analysis, refaddr + meta_size, RZ_META_TYPE_STRING, &next_sz) && next_sz > 0) {
+		return (int)meta_size;
+	}
+	return len;
+}
+
 static void ds_print_str(RzDisasmState *ds, const char *str, int len, ut64 refaddr) {
 	if (ds->core->flags->realnames || !rz_bin_string_filter(ds->core->bin, str, refaddr)) {
 		return;
@@ -4182,17 +4240,37 @@ static void ds_print_str(RzDisasmState *ds, const char *str, int len, ut64 refad
 			return;
 		}
 	}
+	int clamped_len = ds_clamp_str_len(ds, str, len, refaddr);
+	int esc_len = clamped_len;
+	char *bounded = NULL;
+	const char *input = str;
+	if (clamped_len < len) {
+		bounded = calloc((size_t)clamped_len + DS_STR_NUL_SENTINEL_BYTES, 1);
+		if (bounded) {
+			memcpy(bounded, str, (size_t)clamped_len);
+			input = bounded;
+			esc_len = clamped_len + DS_STR_NUL_SENTINEL_BYTES;
+		} else {
+			esc_len = len;
+		}
+	}
 	const char *prefix;
-	char *escstr = ds_esc_str(ds, str, len, &prefix, false);
+	char *escstr = ds_esc_str(ds, input, esc_len, &prefix, false);
+	free(bounded);
 	if (escstr && rz_str_is_printable_incl_newlines(escstr)) {
 		bool inv = ds->show_color && !ds->show_emu_strinv;
+		size_t out_len = ds_utf8_prefix_len(escstr, DS_STR_COMMENT_MAX_BYTES);
 		ds_begin_comment(ds);
-		ds_comment(ds, true, "; %s%s\"%.128s\"%s", inv ? Color_INVERT : "", prefix, escstr,
+		ds_comment(ds, true, "; %s%s\"%.*s\"%s", inv ? Color_INVERT : "", prefix, (int)out_len, escstr,
 			inv ? Color_INVERT_RESET : "");
 		ds->printed_str_addr = refaddr;
 		free(escstr);
 	}
 }
+
+#undef DS_STR_COMMENT_MAX_BYTES
+#undef DS_WIDE_STR_NEXT_META_MAX_GAP
+#undef DS_STR_NUL_SENTINEL_BYTES
 
 static inline bool is_filtered_flag(RzDisasmState *ds, const char *name) {
 	if (ds->show_noisy_comments || strncmp(name, "str.", 4)) {
