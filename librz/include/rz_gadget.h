@@ -146,6 +146,7 @@ typedef struct rz_gadget_constraint_t {
 typedef struct rz_gadget_search_context_t {
 	RzGadgetType type; ///< Type of gadget to search for.
 	size_t max_instr; ///< Gadget search max length.
+	ut16 max_bytes; ///< Maximum number of gadget bytes shown in table mode. Set from `gadget.table.maxbytes` (1 to ST16_MAX). 0 means no limit.
 	bool subchains; ///< Display every length gadget from gadget.len=X to 2.
 	bool allow_conditional; ///< Include conditional jump, calls and returns in gadget search.
 	bool comments; ///< Display comments in gadget search output.
