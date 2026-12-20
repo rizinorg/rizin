@@ -1,0 +1,57 @@
+NAME=Delphi 2-2007 PE language and borland calling convention detection (bdc1.ex)
+FILE=bins/pe/bdc1.ex
+CMDS=<<EOF
+iI~lang,cc
+e analysis.cc
+s 0x403730
+af
+afc
+EOF
+EXPECT=<<EOF
+lang           pascal
+cc             borland
+borland
+borland
+EOF
+RUN
+
+NAME=Delphi 2009+ PE language and borland calling convention detection (keygen.exe)
+FILE=bins/pe/keygen.exe
+CMDS=<<EOF
+iI~lang,cc
+e analysis.cc
+s 0x404eb0
+af
+afc
+EOF
+EXPECT=<<EOF
+lang     pascal
+cc       borland
+borland
+borland
+EOF
+RUN
+
+NAME=Non-Delphi 32-bit PE keeps cdecl calling convention (cpp-msvc-x86.exe)
+FILE=bins/pe/cpp-msvc-x86.exe
+CMDS=<<EOF
+iI~lang
+e analysis.cc
+EOF
+EXPECT=<<EOF
+lang     c
+cdecl
+EOF
+RUN
+
+NAME=Borland C++Builder PE with DVCLAL only keeps cdecl calling convention (bcc1.ex)
+FILE=bins/pe/bcc1.ex
+CMDS=<<EOF
+iI~lang
+e analysis.cc
+EOF
+EXPECT=<<EOF
+lang     c
+cdecl
+EOF
+RUN

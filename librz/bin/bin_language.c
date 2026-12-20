@@ -68,6 +68,22 @@ static inline bool check_nim(RzBinSymbol *sym) {
 	return rz_str_endswith(sym->name, ".nim.c");
 }
 
+static bool check_delphi_resources(const RzBinObject *o) {
+	if (!o->resources) {
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (o->resources, it) {
+		const RzBinResource *res = *it;
+		// PACKAGEINFO is emitted by Delphi's linker; DVCLAL alone is also
+		// embedded by Borland C++Builder binaries whose default ABI is cdecl.
+		if (res && RZ_STR_ISNOTEMPTY(res->name) && RZ_STR_EQ(res->name, "PACKAGEINFO")) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /**
  * \brief Tries to detect which language is used in the binary based on symbols and libraries
  *
@@ -201,6 +217,10 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 				return RZ_BIN_LANGUAGE_GO;
 			}
 		}
+	}
+	if (is_pe && check_delphi_resources(o)) {
+		info->lang = "pascal";
+		return RZ_BIN_LANGUAGE_PASCAL;
 	}
 	if (is_cpp) {
 		info->lang = "c++";
