@@ -877,7 +877,7 @@ static bool cb_search_to(void *user, void *data) {
 	RzConfigNode *node = (RzConfigNode *)data;
 	ut64 from = rz_config_get_i(core->config, "search.from");
 	if (node->i_value < from) {
-		rz_cons_printf(core->cons, "search.to cannot be smaller than search.from.\n");
+		RZ_LOG_ERROR("core: search.to cannot be smaller than search.from.\n");
 		return false;
 	}
 	return true;
@@ -2423,21 +2423,33 @@ static bool cb_binprefix(void *user, void *data) {
 	if (!core || !core->bin) {
 		return false;
 	}
-	if (node->value && *node->value) {
-		if (RZ_STR_EQ(node->value, "auto")) {
-			if (!core->bin->file) {
-				return false;
-			}
-			char *name = (char *)rz_file_basename(core->bin->file);
-			if (name) {
-				rz_name_filter(name, strlen(name), true);
-				rz_str_filter(name);
-				core->bin->prefix = rz_str_dup(name);
-				free(name);
-			}
-		} else {
-			core->bin->prefix = node->value;
+	if (RZ_STR_ISEMPTY(node->value)) {
+		RZ_FREE(core->bin->prefix);
+		return true;
+	}
+	if (RZ_STR_EQ(node->value, "auto")) {
+		if (!core->bin->file) {
+			return false;
 		}
+		const char *base = rz_file_basename(core->bin->file);
+		if (!base) {
+			return false;
+		}
+		char *name = rz_str_dup(base);
+		if (!name) {
+			return false;
+		}
+		rz_name_filter(name, strlen(name), true);
+		rz_str_filter(name);
+		free(core->bin->prefix);
+		core->bin->prefix = name;
+	} else {
+		char *prefix = rz_str_dup(node->value);
+		if (!prefix) {
+			return false;
+		}
+		free(core->bin->prefix);
+		core->bin->prefix = prefix;
 	}
 	return true;
 }
@@ -3584,7 +3596,9 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETPREF("scr.seek", "", "Seek to the specified address on startup");
 
 	rz_config_add_integer_bind(cfg, "scr.color", "Enable colors (0: none, 1: ansi, 2: 256 colors, 3: truecolor)", core_scr_color_get, core_scr_color_set, NULL, core);
-	rz_config_set_i(cfg, "scr.color", (core->print->flags & RZ_PRINT_FLAGS_COLOR) ? COLOR_MODE_16 : COLOR_MODE_DISABLED);
+	// Honor native RZ_COLOR (matching rz-bin, rz-diff, rz-find, and rz-test).
+	ut64 default_color = (core->print->flags & RZ_PRINT_FLAGS_COLOR) ? COLOR_MODE_16 : COLOR_MODE_DISABLED;
+	rz_config_set_i(cfg, "scr.color", rz_sys_getenv_as_unsigned("RZ_COLOR", default_color));
 
 	SETCB("scr.color.grep", "false", &cb_scr_color_grep, "Enable colors when using ~grep");
 	SETBPREF("scr.color.pipe", "false", "Enable colors when using pipes");

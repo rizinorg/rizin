@@ -860,6 +860,23 @@ err:
 	return NULL;
 }
 
+/**
+ * \brief Create a flag named \p name at \p off, unless another flag already exists at \p off.
+ *
+ * Only flags visible in the current flagspace are considered when checking \p off.
+ * If a flag named \p name already exists elsewhere, it is moved to \p off.
+ *
+ * \return An item borrowed from \p f, or NULL if \p off is already flagged or on failure.
+ * No reference is added for the caller; use rz_flag_item_add_ref() to retain the item.
+ */
+RZ_API RZ_BORROW RzFlagItem *rz_flag_set_if_free(RZ_BORROW RZ_NONNULL RzFlag *f, RZ_NONNULL const char *name, ut64 off, ut32 size) {
+	rz_return_val_if_fail(f && name && *name, NULL);
+	if (rz_flag_get_at(f, off, false)) {
+		return NULL;
+	}
+	return rz_flag_set(f, name, off, size);
+}
+
 /* add/replace/remove the alias of a flag item */
 RZ_API void rz_flag_item_set_alias(RzFlagItem *item, const char *alias) {
 	rz_return_if_fail(item);

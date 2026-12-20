@@ -820,6 +820,50 @@ static ut32 sort_recovered_library(RzCore *core) {
 	return rz_pvector_len(bf->o->libs);
 }
 
+static bool pclntab_offsets_valid(GoPcLnTab *pclntab, ut32 hdr_size, ut32 base_word, ut64 nfunc, ut64 ftab_field_sz) {
+	ut64 offs[5];
+	for (ut32 i = 0; i < 5; i++) {
+		offs[i] = go_offset(pclntab, base_word + i);
+		if (offs[i] < (i == 0 ? hdr_size : offs[i - 1]) || offs[i] >= pclntab->size) {
+			return false;
+		}
+	}
+	return ((nfunc * 2) + 1) * ftab_field_sz <= (ut64)pclntab->size - offs[4];
+}
+
+/**
+ * \brief Infer Go 1.16/1.18+ pclntab version when the 4-byte magic is randomized.
+ *
+ * Obfuscators such as garble (>= v0.9.0) randomize the pclntab magic while
+ * keeping the pcHeader fields and monotonic subtable offsets intact.
+ */
+static bool pclntab_infer_obfuscated_version(RzCore *core, GoPcLnTab *pclntab) {
+	pclntab->big_endian = rz_config_get_b(core->config, "cfg.bigendian");
+	ut64 nfunc = go_offset(pclntab, 0);
+	if (nfunc == 0 || nfunc > 0x100000) {
+		return false;
+	}
+
+	ut32 hdr_118 = 8 + 8 * pclntab->ptrsize;
+	if (pclntab->size >= hdr_118) {
+		ut64 text_start = go_offset(pclntab, 2);
+		bool text_ok = text_start != 0 && (!pclntab->text_start || text_start == pclntab->text_start);
+		if (text_ok && pclntab_offsets_valid(pclntab, hdr_118, 3, nfunc, 4)) {
+			pclntab->text_start = text_start;
+			pclntab->version = GO_1_20;
+			return true;
+		}
+	}
+
+	ut32 hdr_116 = 8 + 7 * pclntab->ptrsize;
+	if (pclntab->size >= hdr_116 && pclntab_offsets_valid(pclntab, hdr_116, 2, nfunc, pclntab->ptrsize)) {
+		pclntab->version = GO_1_16;
+		return true;
+	}
+
+	return false;
+}
+
 /**
  * \brief      reads pclntab table in go binaries and recovers functions.
  * Follows the code https://github.com/golang/go/blob/master/src/debug/gosym/pclntab.go#L188
@@ -897,6 +941,10 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		pclntab.version = GO_1_2;
 		pclntab.big_endian = IS_GOPCLNTAB_1_2_BE(header);
 		num_syms = core_recover_golang_functions_go_1_2(core, &pclntab);
+	} else if (pclntab_infer_obfuscated_version(core, &pclntab)) {
+		num_syms = (pclntab.version >= GO_1_18)
+			? core_recover_golang_functions_go_1_18_plus(core, &pclntab)
+			: core_recover_golang_functions_go_1_16(core, &pclntab);
 	} else {
 		ut32 magic = rz_read_be32(header);
 		rz_core_notify_error(core, "Invalid go pclntab (unknown version: 0x%x). Please open an issue.", magic);

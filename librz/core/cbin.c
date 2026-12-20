@@ -3510,6 +3510,13 @@ static bool map_as_table_row_cb(void *user, const char *k, const char *v) {
 	return true;
 }
 
+/**
+ * \brief Print general binary info for \p bf using \p state.
+ * \param core The RzCore instance.
+ * \param bf The binary file to inspect.
+ * \param state The command output state.
+ * \return true on success, false if \p bf, its loaded object, or binary info is missing.
+ */
 RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
 	rz_return_val_if_fail(core && state, false);
 
@@ -3517,7 +3524,7 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 	RzBinInfo *info = o ? (RzBinInfo *)rz_bin_object_get_info(o) : NULL;
 	RzBinPlugin *plugin = rz_bin_file_cur_plugin(bf);
 	ut64 laddr = rz_bin_get_laddr(core->bin);
-	if (!bf) {
+	if (!bf || !bf->o || !info) {
 		return false;
 	}
 	RzBinObject *obj = bf->o;
@@ -3632,6 +3639,10 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 		}
 		if (info->rclass && !strcmp(info->rclass, "pe")) {
 			pj_kb(pj, "overlay", info->pe_overlay);
+			if (info->pe_overlay) {
+				pj_kn(pj, "overlay_offset", sdb_num_get(obj->kv, "pe_overlay.offset"));
+				pj_kn(pj, "overlay_size", sdb_num_get(obj->kv, "pe_overlay.size"));
+			}
 		}
 		if (info->default_cc) {
 			pj_ks(pj, "cc", info->default_cc);
@@ -3775,6 +3786,10 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 		rz_table_add_rowf(t, "ss", "os", str2na(info->os));
 		if (info->rclass && !strcmp(info->rclass, "pe")) {
 			table_add_row_bool(t, "overlay", info->pe_overlay);
+			if (info->pe_overlay) {
+				rz_table_add_rowf(t, "sX", "overlay_offset", sdb_num_get(obj->kv, "pe_overlay.offset"));
+				rz_table_add_rowf(t, "sX", "overlay_size", sdb_num_get(obj->kv, "pe_overlay.size"));
+			}
 		}
 		rz_table_add_rowf(t, "ss", "cc", str2na(info->default_cc));
 		uv = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN);
@@ -4623,18 +4638,26 @@ RZ_API bool rz_core_bin_classes_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinF
 	return true;
 }
 
+/**
+ * \brief Prints the code signature of \p bf
+ *
+ * A file whose format has no code signature, or that has none, gives no line
+ * and a null "signature" in JSON.
+ *
+ * \return false on failure
+ */
 RZ_API bool rz_core_bin_signatures_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && state, false);
 
-	RzBinFile *cur = rz_bin_cur(core->bin);
-	RzBinPlugin *plg = rz_bin_file_cur_plugin(cur);
-	if (!plg || !plg->signature) {
-		return false;
-	}
-
-	char *signature = plg->signature(cur, state->mode == RZ_OUTPUT_MODE_JSON);
+	RzBinPlugin *plg = rz_bin_file_cur_plugin(bf);
+	char *signature = plg && plg->signature ? plg->signature(bf, state->mode == RZ_OUTPUT_MODE_JSON) : NULL;
 	if (!signature) {
-		return false;
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_o(state->d.pj);
+			pj_knull(state->d.pj, "signature");
+			pj_end(state->d.pj);
+		}
+		return true;
 	}
 
 	switch (state->mode) {

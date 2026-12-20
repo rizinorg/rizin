@@ -12,6 +12,7 @@ on:
   schedule:
     - cron: "0 18 * * 1,3,5" # Three-weekly at 18:00 UTC on Monday, Wednesday, and Friday
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - master
       - dev
@@ -28,6 +29,7 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
       edited: ${{ steps.filter.outputs.edited }}
     steps:
@@ -368,7 +370,7 @@ jobs:
   build-centos7:
     name: Build on CentOS 7
     runs-on: ubuntu-24.04
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'centos') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: (contains(github.head_ref, 'dist') || contains(github.head_ref, 'centos') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     container: centos:7
     steps:
       - name: Fix mirrors list
@@ -406,7 +408,7 @@ jobs:
 
   build-debian:
     name: Build on old Debian ${{ matrix.container }}
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'debian') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: (contains(github.head_ref, 'dist') || contains(github.head_ref, 'debian') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       matrix:
         container:
@@ -495,7 +497,7 @@ jobs:
 
   build-static:
     name: Build static
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'static') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: (contains(github.head_ref, 'dist') || contains(github.head_ref, 'static') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.19
@@ -546,7 +548,7 @@ jobs:
 
   create-tarball:
     name: Create source tarball
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable'
+    if: (contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.extract_version.outputs.version }}
@@ -574,7 +576,7 @@ jobs:
 
   test-tarball:
     name: Test source tarball
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable'
+    if: (contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     needs: [ create-tarball ]
     steps:
@@ -923,6 +925,7 @@ jobs:
   test-riscv-inside-qemu:
     name: Test Rizin on RISC-V 64-bit inside QEMU
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -954,6 +957,7 @@ jobs:
   test-riscv32-in-qemu:
     name: Test Rizin on RISC-V 32-bit inside QEMU
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies

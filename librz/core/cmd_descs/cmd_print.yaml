@@ -403,8 +403,17 @@ commands:
             type: RZ_CMD_ARG_TYPE_RZNUM
             optional: true
       - name: pdk
-        summary: Disassemble all methods of a class
+        summary: Disassemble the method range of the first named class in the binary
         cname: cmd_disassembly_all_methods_class
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
+        details:
+          - name: Examples
+            entries:
+              - text: pdkj
+                comment: List instructions as in pDj, including the bytes between methods
         args: []
       - name: pdl
         summary: Disassemble N instructions and prints its sizes
@@ -1216,8 +1225,8 @@ commands:
             type: RZ_CMD_ARG_TYPE_RZNUM
             optional: true
       - name: ppd
-        summary: Print De Brujin pattern
-        cname: print_pattern_debrujin
+        summary: Print De Bruijn pattern
+        cname: print_pattern_debruijn
         args:
           - name: len
             type: RZ_CMD_ARG_TYPE_RZNUM
@@ -1225,7 +1234,7 @@ commands:
       - name: "ppd/"
         summary: Return the offset where <value> appears in the default De Bruijn pattern
         description: Honors cfg.bigendian to interpret <value> before searching through the ppd pattern
-        cname: print_pattern_debrujin_find
+        cname: print_pattern_debruijn_find
         args:
           - name: value
             type: RZ_CMD_ARG_TYPE_RZNUM

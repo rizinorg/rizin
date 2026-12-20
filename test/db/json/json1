@@ -10,6 +10,11 @@
 /oj
 /Rj
 /rj sym.main
+/raj
+/rcj sym.imp.puts
+/rrj
+/rwj
+/rxj
 /wj
 %j 0x10
 verj
@@ -17,30 +22,34 @@ aaij
 ablj
 abij
 abtj
+ac Base; ac Derived; acb Derived Base; acblj Derived
+ac Base; acv Base 0x1000 0 16; acvlj Base
+acvfj 0
 adj 8
 aeafj
 aeaj
+adkj
 arj
 afbij
 afbj
-afbrj @ sym.main
+af @ sym.main; afbrj @ sym.main
 afcrj
-afdj @ sym.main
+af @ sym.main; afdj @ sym.main
 afij
-afiij @ sym.main
+af @ sym.main; afiij @ sym.main
 afisaj
 aflj
-afl.j @ sym.main
+af @ sym.main; afl.j @ sym.main
 aflmj
-afnsj @ sym.main
-afv=j @ sym.main
-afvfj @ sym.main
-afvlj @ sym.main
-afvRj @ sym.main
-afvrj @ sym.main
-afvsj @ sym.main
-afvxj @ sym.main
-afvWj @ sym.main
+af @ sym.main; afnsj @ sym.main
+af @ sym.main; afv=j @ sym.main
+af @ sym.main; afvfj @ sym.main
+af @ sym.main; afvlj @ sym.main
+af @ sym.main; afvRj @ sym.main
+af @ sym.main; afvrj @ sym.main
+af @ sym.main; afvsj @ sym.main
+af @ sym.main; afvxj @ sym.main
+af @ sym.main; afvWj @ sym.main
 agc j @ sym.main
 agg j
 ag J

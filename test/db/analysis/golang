@@ -1075,3 +1075,75 @@ EXPECT=<<EOF
 n32
 EOF
 RUN
+
+NAME=Recover Go 1.21 symbols with obfuscated pclntab magic
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e io.cache=true
+wx 57d72005 @ 0x004c5bc0
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+1587
+EOF
+RUN
+
+NAME=Recover Go 1.16 symbols with obfuscated pclntab magic
+FILE=bins/golang/example-server-1.16-stripped
+CMDS=<<EOF
+e io.cache=true
+wx deadbeef @ 0x007533a0
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+4657
+EOF
+RUN
+
+NAME=Reject corrupt pclntab with unknown magic and zero nfunc
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e io.cache=true
+wx deadbeef000001080000000000000000 @ 0x004c5bc0
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+0
+EOF
+RUN
+
+NAME=Reject corrupt pclntab with unknown magic and out-of-range offsets
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e io.cache=true
+wx deadbeef @ 0x004c5bc0
+wx ffffffffffffffff @ 0x004c5be0
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+0
+EOF
+RUN
+
+NAME=Reject corrupt pclntab with unknown magic and undersized offsets
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e io.cache=true
+wx deadbeef @ 0x004c5bc0
+wx 0100000000000000 @ 0x004c5be0
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+0
+EOF
+RUN

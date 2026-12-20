@@ -164,9 +164,9 @@ EXPECT=<<EOF
 0x004014e0 0x000008e0 ---------- 0x000000a8 program
 0x004017f0 0x00000bf0 ---------- 0x00002c20 tls
 0x004017a0 0x00000ba0 ---------- 0x00002c24 tls
-arch     x86
-bits     32
-machine  i386
+arch           x86
+bits           32
+machine        i386
 EOF
 RUN
 
@@ -182,8 +182,8 @@ EXPECT=<<EOF
 0x004014d0 0x00000ad0 ---------- 0x000000a8 program
 0x004017e0 0x00000de0 ---------- 0x00004240 tls
 0x004017b0 0x00000db0 ---------- 0x00004248 tls
-arch     x86
-bits     64
-machine  AMD 64
+arch           x86
+bits           64
+machine        AMD 64
 EOF
 RUN

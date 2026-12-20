@@ -239,7 +239,7 @@ static int match(struct cdb *c, const char *key, ut32 len, ut32 pos) {
 }
 
 /**
- * \brief Find the next occurence of \p key in the \ref cdb structure.
+ * \brief Find the next occurrence of \p key in the \ref cdb structure.
  * \param u The hash of the \p key to search for.
  * \param key The key, a NUL-terminated string.
  * \param len The string length of \p key.

@@ -248,7 +248,7 @@ static bool step_cond_n(RzAnalysisILVM *vm, void *user) {
 
 /**
  * Perform \p n steps starting at the PC given by analysis->reg in RzIL
- * \return false if an error occured (e.g. invalid op)
+ * \return false if an error occurred (e.g. invalid op)
  */
 RZ_API bool rz_core_il_step(RZ_NONNULL RzCore *core, ut64 n) {
 	rz_return_val_if_fail(core && n, false);
@@ -354,7 +354,7 @@ RZ_API bool rz_core_il_step_until_with_events(RZ_NONNULL RzCore *core, ut64 unti
 
 /**
  * Perform a single step at the PC given by analysis->reg in RzIL and print any events that happened
- * \return false if an error occured (e.g. invalid op)
+ * \return false if an error occurred (e.g. invalid op)
  */
 RZ_IPI bool rz_core_analysis_il_step_with_events(RzCore *core, PJ *pj) {
 	if (!step_assert_vm(core)) {

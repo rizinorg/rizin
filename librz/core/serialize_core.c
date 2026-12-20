@@ -39,6 +39,13 @@ static const char *config_exclude_save[] = {
 };
 
 static const char *config_exclude_load[] = {
+	// Exclude command hooks, external programs, symbol/library loaders, and HTTP server
+	// settings from project loading to prevent arbitrary execution and unintended I/O.
+	"bin.dbginfo.debug_file_directory",
+	"bin.dbginfo.debuginfod",
+	"bin.dbginfo.debuginfod_urls",
+	"bin.dbginfo.dwo_path",
+	"bin.libs",
 	"cfg.cpuaffinity", // host/session preference
 	"cfg.editor", // host/session preference
 	"cfg.exit.errorcode", // session-level batch exit code setting
@@ -47,6 +54,31 @@ static const char *config_exclude_load[] = {
 	"cfg.fortunes.file",
 	"cfg.json.status", // session-level JSON status envelope for rzpipe/batch consumers
 	"cfg.user", // host/session preference
+	"cmd.bp",
+	"cmd.cprompt",
+	"cmd.esil.intr",
+	"cmd.esil.ioer",
+	"cmd.esil.mdev",
+	"cmd.esil.step",
+	"cmd.esil.stepout",
+	"cmd.esil.todo",
+	"cmd.esil.trap",
+	"cmd.fcn.delete",
+	"cmd.fcn.new",
+	"cmd.fcn.rename",
+	"cmd.gprompt",
+	"cmd.hexcursor",
+	"cmd.hit",
+	"cmd.load",
+	"cmd.onsyscall",
+	"cmd.open",
+	"cmd.prompt",
+	"cmd.repeat",
+	"cmd.stack",
+	"cmd.times",
+	"cmd.visual",
+	"cmd.vprompt",
+	"dbg.profile",
 	"dir.home",
 	"dir.libs",
 	"dir.magic",
@@ -56,13 +88,28 @@ static const char *config_exclude_load[] = {
 	"dir.source",
 	"dir.tmp",
 	"dir.types",
+	"http.allow",
+	"http.auth",
+	"http.authfile",
+	"http.bind",
+	"http.browser",
+	"http.cors",
+	"http.dirlist",
+	"http.homeroot",
+	"http.logfile",
+	"http.port",
 	"http.root",
+	"http.upget",
+	"http.upload",
+	"http.uri",
 	"log.abortlevel", // host/session logging config
 	"log.colors",
 	"log.events",
 	"log.file", // loading log.file from an external project would redirect host log writes
 	"log.level",
 	"log.show.sources",
+	"pdb.autoload",
+	"pdb.server",
 	"pdb.symstore",
 	"prj.compress", // user save-compression preference
 	"scr.color",
@@ -74,8 +121,10 @@ static const char *config_exclude_load[] = {
 	"scr.html", // session output format; loading true would corrupt plain/pipe output
 	"scr.interactive", // especially relevant for Cutter since it needs this to be false
 	"scr.null", // loading true would silently suppress all subsequent output
+	"scr.pager",
 	"scr.prompt", // especially relevant for rzpipe, otherwise loading a project might break the pipe
 	"scr.rainbow",
+	"scr.tee",
 	"scr.utf8",
 	"scr.utf8.curvy",
 	"ghidra.sleighhome", // also important for Cutter
@@ -215,6 +264,9 @@ static void file_save(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, RZ_NULLABLE c
 	sdb_set(db, "raw", filename);
 	char baddr_str[32];
 	sdb_set(db, "baddr", rz_strf(baddr_str, "0x%" PFMT64x, rz_bin_get_baddr(core->bin)));
+	// the address the file is mapped at (rizin -m), needed to map it at the same place on load
+	char laddr_str[32];
+	sdb_set(db, "laddr", rz_strf(laddr_str, "0x%" PFMT64x, core->file->loadaddr));
 	char *abs = rz_file_abspath(filename);
 	if (!abs) {
 		return;
@@ -243,12 +295,12 @@ typedef enum {
 	FILE_LOAD_FAIL
 } FileRet;
 
-static FileRet try_load_file(RZ_NONNULL RzCore *core, const char *file, ut64 baddr, RZ_NULLABLE RzSerializeResultInfo *res) {
+static FileRet try_load_file(RZ_NONNULL RzCore *core, const char *file, ut64 baddr, ut64 laddr, RZ_NULLABLE RzSerializeResultInfo *res) {
 	if (!rz_file_is_regular(file)) {
 		return FILE_DOES_NOT_EXIST;
 	}
 
-	RzCoreFile *fh = rz_core_file_open(core, file, RZ_PERM_RX, 0);
+	RzCoreFile *fh = rz_core_file_open(core, file, RZ_PERM_RX, laddr);
 	if (!fh) {
 		RZ_SERIALIZE_ERR(res, "failed re-open file \"%s\" referenced by project", file);
 		return FILE_LOAD_FAIL;
@@ -267,13 +319,15 @@ static bool file_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, RZ_NULLABLE c
 	FileRet r = FILE_DOES_NOT_EXIST;
 	const char *baddr_str = sdb_const_get(db, "baddr");
 	ut64 baddr = baddr_str ? strtoull(baddr_str, NULL, 0) : UT64_MAX;
+	const char *laddr_str = sdb_const_get(db, "laddr");
+	ut64 laddr = laddr_str ? strtoull(laddr_str, NULL, 0) : 0;
 	const char *rel = sdb_const_get(db, "relative");
 	if (rel && prj_file) {
 		char *prj_dir = prj_dir_abs(prj_file);
 		if (prj_dir) {
 			char *file = prj_relative_restore(prj_dir, rel);
 			if (file) {
-				r = try_load_file(core, file, baddr, res);
+				r = try_load_file(core, file, baddr, laddr, res);
 				free(file);
 			}
 			free(prj_dir);
@@ -285,7 +339,7 @@ static bool file_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, RZ_NULLABLE c
 
 	const char *file = sdb_const_get(db, "absolute");
 	if (file) {
-		r = try_load_file(core, file, baddr, res);
+		r = try_load_file(core, file, baddr, laddr, res);
 	}
 	if (r != FILE_DOES_NOT_EXIST) {
 		return r == FILE_SUCCESS;
@@ -293,7 +347,7 @@ static bool file_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, RZ_NULLABLE c
 
 	file = sdb_const_get(db, "raw");
 	if (file) {
-		r = try_load_file(core, file, baddr, res);
+		r = try_load_file(core, file, baddr, laddr, res);
 	}
 	if (r != FILE_DOES_NOT_EXIST) {
 		return r == FILE_SUCCESS;

@@ -27,6 +27,7 @@ static const RzCmdDescDetail cmd_query_jop_gadget_details[5];
 static const RzCmdDescDetail cmd_jop_search_stack_details[2];
 static const RzCmdDescDetail cmd_jop_gadget_search_size_details[2];
 static const RzCmdDescDetail slash_J_details[2];
+static const RzCmdDescDetail slash_r_details[2];
 static const RzCmdDescDetail cmd_query_rop_gadget_details[5];
 static const RzCmdDescDetail cmd_rop_search_stack_details[2];
 static const RzCmdDescDetail cmd_rop_gadget_search_size_details[2];
@@ -70,6 +71,9 @@ static const RzCmdDescDetail analysis_hint_set_val_details[2];
 static const RzCmdDescDetail analysis_hint_set_optype_details[2];
 static const RzCmdDescDetail analysis_hint_set_immbase_details[3];
 static const RzCmdDescDetail analysis_hint_set_offset_details[2];
+static const RzCmdDescDetail analysis_class_base_list_details[2];
+static const RzCmdDescDetail analysis_class_vtable_list_details[2];
+static const RzCmdDescDetail analysis_class_vtable_lookup_details[2];
 static const RzCmdDescDetail analyze_n_ins_details[2];
 static const RzCmdDescDetail analyze_esil_insn_access_details[4];
 static const RzCmdDescDetail aI_details[2];
@@ -94,8 +98,23 @@ static const RzCmdDescDetail history_list_or_exec_details[2];
 static const RzCmdDescDetail cmd_info_query_details[2];
 static const RzCmdDescDetail query_sdb_get_set_details[2];
 static const RzCmdDescDetail plugins_asm_print_details[2];
+static const RzCmdDescDetail open_details[2];
+static const RzCmdDescDetail open_write_details[2];
+static const RzCmdDescDetail open_core_file_details[2];
+static const RzCmdDescDetail open_malloc_details[2];
+static const RzCmdDescDetail open_nobin_details[2];
+static const RzCmdDescDetail reopen_details[2];
+static const RzCmdDescDetail reopen_write_details[2];
+static const RzCmdDescDetail reopen_debug_rzrun_details[2];
+static const RzCmdDescDetail open_arch_bits_details[2];
 static const RzCmdDescDetail open_binary_select_details[2];
+static const RzCmdDescDetail open_maps_map_details[2];
+static const RzCmdDescDetail open_maps_relocate_details[2];
+static const RzCmdDescDetail open_maps_flags_details[2];
+static const RzCmdDescDetail open_maps_flags_global_details[2];
+static const RzCmdDescDetail open_maps_resize_details[2];
 static const RzCmdDescDetail cmd_print_byte_array_details[3];
+static const RzCmdDescDetail cmd_disassembly_all_methods_class_details[2];
 static const RzCmdDescDetail pf_details[10];
 static const RzCmdDescDetail print_function_rzil_enriched_details[6];
 static const RzCmdDescDetail print_string_details[2];
@@ -186,6 +205,11 @@ static const RzCmdDescArg cmd_search_graph_path_args[3];
 static const RzCmdDescArg cmd_search_graph_path_follow_calls_args[3];
 static const RzCmdDescArg cmd_search_magic_const_args[2];
 static const RzCmdDescArg cmd_search_reference_args[2];
+static const RzCmdDescArg cmd_search_reference_all_args[2];
+static const RzCmdDescArg cmd_search_reference_call_args[2];
+static const RzCmdDescArg cmd_search_reference_read_args[2];
+static const RzCmdDescArg cmd_search_reference_write_args[2];
+static const RzCmdDescArg cmd_search_reference_execute_args[2];
 static const RzCmdDescArg cmd_info_rop_gadget_args[2];
 static const RzCmdDescArg cmd_search_rop_gadget_args[2];
 static const RzCmdDescArg cmd_query_rop_gadget_args[2];
@@ -780,8 +804,8 @@ static const RzCmdDescArg print_pattern2_args[2];
 static const RzCmdDescArg print_pattern4_args[2];
 static const RzCmdDescArg print_pattern8_args[2];
 static const RzCmdDescArg print_pattern_latin_alphabet_args[2];
-static const RzCmdDescArg print_pattern_debrujin_args[2];
-static const RzCmdDescArg print_pattern_debrujin_find_args[2];
+static const RzCmdDescArg print_pattern_debruijn_args[2];
+static const RzCmdDescArg print_pattern_debruijn_find_args[2];
 static const RzCmdDescArg print_pattern_oxff_args[2];
 static const RzCmdDescArg print_pattern_num_args[2];
 static const RzCmdDescArg print_key_randomart_args[2];
@@ -2482,8 +2506,19 @@ static const RzCmdDescHelp cmd_search_magic_bin_headers_help = {
 	.args = cmd_search_magic_bin_headers_args,
 };
 
+static const RzCmdDescDetailEntry slash_r_Examples_detail_entries[] = {
+	{ .text = "/rc sym.imp.malloc", .arg_str = NULL, .comment = "List the calls to malloc in the search range" },
+	{ .text = "/rw obj.counter", .arg_str = NULL, .comment = "List the instructions writing to obj.counter" },
+	{ .text = "/rxj", .arg_str = NULL, .comment = "List the jumps and calls in the search range as JSON" },
+	{ 0 },
+};
+static const RzCmdDescDetail slash_r_details[] = {
+	{ .name = "Examples", .entries = slash_r_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescHelp slash_r_help = {
 	.summary = "Reference search.",
+	.details = slash_r_details,
 };
 static const RzCmdDescArg cmd_search_reference_args[] = {
 	{
@@ -2500,6 +2535,13 @@ static const RzCmdDescHelp cmd_search_reference_help = {
 };
 
 static const RzCmdDescArg cmd_search_reference_all_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_all_help = {
@@ -2508,6 +2550,13 @@ static const RzCmdDescHelp cmd_search_reference_all_help = {
 };
 
 static const RzCmdDescArg cmd_search_reference_call_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_call_help = {
@@ -2516,26 +2565,47 @@ static const RzCmdDescHelp cmd_search_reference_call_help = {
 };
 
 static const RzCmdDescArg cmd_search_reference_read_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_read_help = {
-	.summary = "Search read references.",
+	.summary = "Search memory read references.",
 	.args = cmd_search_reference_read_args,
 };
 
 static const RzCmdDescArg cmd_search_reference_write_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_write_help = {
-	.summary = "Search write references.",
+	.summary = "Search memory write references.",
 	.args = cmd_search_reference_write_args,
 };
 
 static const RzCmdDescArg cmd_search_reference_execute_args[] = {
+	{
+		.name = "address",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_reference_execute_help = {
-	.summary = "Search execute references.",
+	.summary = "Search jump and call references.",
 	.args = cmd_search_reference_execute_args,
 };
 
@@ -7900,6 +7970,14 @@ static const RzCmdDescHelp analysis_class_base_del_help = {
 	.args = analysis_class_base_del_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_base_list_Examples_detail_entries[] = {
+	{ .text = "acblj", .arg_str = " Derived", .comment = "List the base classes of Derived and their byte offsets" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_base_list_details[] = {
+	{ .name = "Examples", .entries = analysis_class_base_list_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_base_list_args[] = {
 	{
 		.name = "class_name",
@@ -7911,6 +7989,7 @@ static const RzCmdDescArg analysis_class_base_list_args[] = {
 };
 static const RzCmdDescHelp analysis_class_base_list_help = {
 	.summary = "List base classes",
+	.details = analysis_class_base_list_details,
 	.args = analysis_class_base_list_args,
 };
 
@@ -7967,6 +8046,14 @@ static const RzCmdDescHelp analysis_class_vtable_del_help = {
 	.args = analysis_class_vtable_del_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_vtable_list_Examples_detail_entries[] = {
+	{ .text = "acvlj", .arg_str = " Derived", .comment = "List the vtables of Derived with their addresses, offsets and sizes in bytes" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_vtable_list_details[] = {
+	{ .name = "Examples", .entries = analysis_class_vtable_list_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_vtable_list_args[] = {
 	{
 		.name = "class_name",
@@ -7978,9 +8065,19 @@ static const RzCmdDescArg analysis_class_vtable_list_args[] = {
 };
 static const RzCmdDescHelp analysis_class_vtable_list_help = {
 	.summary = "List class vtables",
+	.details = analysis_class_vtable_list_details,
 	.args = analysis_class_vtable_list_args,
 };
 
+static const RzCmdDescDetailEntry analysis_class_vtable_lookup_Examples_detail_entries[] = {
+	{ .text = "acvfj", .arg_str = " 0", .comment = "List the first function in each readable vtable" },
+	{ .text = "acvfj", .arg_str = " 8 Derived", .comment = "List the functions at byte offset 8 in the vtables of Derived" },
+	{ 0 },
+};
+static const RzCmdDescDetail analysis_class_vtable_lookup_details[] = {
+	{ .name = "Examples", .entries = analysis_class_vtable_lookup_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg analysis_class_vtable_lookup_args[] = {
 	{
 		.name = "offset",
@@ -7997,7 +8094,8 @@ static const RzCmdDescArg analysis_class_vtable_lookup_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp analysis_class_vtable_lookup_help = {
-	.summary = "Lookup function address on vtable offset",
+	.summary = "List function addresses at a byte offset in one class's vtables or all vtables",
+	.details = analysis_class_vtable_lookup_details,
 	.args = analysis_class_vtable_lookup_args,
 };
 
@@ -14594,6 +14692,14 @@ static const RzCmdDescHelp plugins_demanglers_print_help = {
 static const RzCmdDescHelp o_help = {
 	.summary = "Open files and handle opened files",
 };
+static const RzCmdDescDetailEntry open_Examples_detail_entries[] = {
+	{ .text = "o", .arg_str = " myfile.exe", .comment = "Open myfile.exe in read-only mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_details[] = {
+	{ .name = "Examples", .entries = open_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_args[] = {
 	{
 		.name = "file",
@@ -14617,9 +14723,18 @@ static const RzCmdDescArg open_args[] = {
 };
 static const RzCmdDescHelp open_help = {
 	.summary = "Open <file>",
+	.details = open_details,
 	.args = open_args,
 };
 
+static const RzCmdDescDetailEntry open_write_Examples_detail_entries[] = {
+	{ .text = "o+", .arg_str = " myfile.exe", .comment = "Open myfile.exe in read-write mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_write_details[] = {
+	{ .name = "Examples", .entries = open_write_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_write_args[] = {
 	{
 		.name = "file",
@@ -14643,6 +14758,7 @@ static const RzCmdDescArg open_write_args[] = {
 };
 static const RzCmdDescHelp open_write_help = {
 	.summary = "Open <file> in write mode",
+	.details = open_write_details,
 	.args = open_write_args,
 };
 
@@ -14683,6 +14799,14 @@ static const RzCmdDescHelp open_close_all_help = {
 	.args = open_close_all_args,
 };
 
+static const RzCmdDescDetailEntry open_core_file_Examples_detail_entries[] = {
+	{ .text = "oc", .arg_str = " myfile.exe", .comment = "Close all opened files and open myfile.exe in read-only mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_core_file_details[] = {
+	{ .name = "Examples", .entries = open_core_file_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_core_file_args[] = {
 	{
 		.name = "file",
@@ -14693,9 +14817,18 @@ static const RzCmdDescArg open_core_file_args[] = {
 };
 static const RzCmdDescHelp open_core_file_help = {
 	.summary = "Close all opened files and open <file>, like relaunching rizin",
+	.details = open_core_file_details,
 	.args = open_core_file_args,
 };
 
+static const RzCmdDescDetailEntry open_malloc_Examples_detail_entries[] = {
+	{ .text = "oC", .arg_str = " 100", .comment = "Open malloc://100 with a copy of 100 bytes from the current offset" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_malloc_details[] = {
+	{ .name = "Examples", .entries = open_malloc_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_malloc_args[] = {
 	{
 		.name = "len",
@@ -14707,11 +14840,20 @@ static const RzCmdDescArg open_malloc_args[] = {
 };
 static const RzCmdDescHelp open_malloc_help = {
 	.summary = "Open a 'malloc://<len>' file, copying the bytes from current offset",
+	.details = open_malloc_details,
 	.args = open_malloc_args,
 };
 
 static const RzCmdDescHelp on_help = {
 	.summary = "Open files without parsing binary info",
+};
+static const RzCmdDescDetailEntry open_nobin_Examples_detail_entries[] = {
+	{ .text = "on", .arg_str = " firmware.bin 0x1000 r--", .comment = "Map firmware.bin read-only at 0x1000 without parsing binary info" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_nobin_details[] = {
+	{ .name = "Examples", .entries = open_nobin_Examples_detail_entries },
+	{ 0 },
 };
 static const RzCmdDescArg open_nobin_args[] = {
 	{
@@ -14736,6 +14878,7 @@ static const RzCmdDescArg open_nobin_args[] = {
 };
 static const RzCmdDescHelp open_nobin_help = {
 	.summary = "Open <file> without parsing binary info",
+	.details = open_nobin_details,
 	.args = open_nobin_args,
 };
 
@@ -14768,6 +14911,14 @@ static const RzCmdDescHelp open_nobin_write_help = {
 static const RzCmdDescHelp oo_help = {
 	.summary = "Reopen current file",
 };
+static const RzCmdDescDetailEntry reopen_Examples_detail_entries[] = {
+	{ .text = "oo", .arg_str = " 3", .comment = "Reopen the file with file descriptor 3" },
+	{ 0 },
+};
+static const RzCmdDescDetail reopen_details[] = {
+	{ .name = "Examples", .entries = reopen_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg reopen_args[] = {
 	{
 		.name = "fd",
@@ -14779,9 +14930,18 @@ static const RzCmdDescArg reopen_args[] = {
 };
 static const RzCmdDescHelp reopen_help = {
 	.summary = "Reopen current file or file <fd>",
+	.details = reopen_details,
 	.args = reopen_args,
 };
 
+static const RzCmdDescDetailEntry reopen_write_Examples_detail_entries[] = {
+	{ .text = "oo+", .arg_str = " 3", .comment = "Reopen the file with file descriptor 3 in read-write mode" },
+	{ 0 },
+};
+static const RzCmdDescDetail reopen_write_details[] = {
+	{ .name = "Examples", .entries = reopen_write_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg reopen_write_args[] = {
 	{
 		.name = "fd",
@@ -14793,6 +14953,7 @@ static const RzCmdDescArg reopen_write_args[] = {
 };
 static const RzCmdDescHelp reopen_write_help = {
 	.summary = "Reopen current file or file <fd> in write mode",
+	.details = reopen_write_details,
 	.args = reopen_write_args,
 };
 
@@ -14857,6 +15018,14 @@ static const RzCmdDescHelp reopen_debug_file_help = {
 	.args = reopen_debug_file_args,
 };
 
+static const RzCmdDescDetailEntry reopen_debug_rzrun_Examples_detail_entries[] = {
+	{ .text = "oodr", .arg_str = " stdin=myfile.txt", .comment = "Reopen in debug mode with standard input redirected from myfile.txt" },
+	{ 0 },
+};
+static const RzCmdDescDetail reopen_debug_rzrun_details[] = {
+	{ .name = "Examples", .entries = reopen_debug_rzrun_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg reopen_debug_rzrun_args[] = {
 	{
 		.name = "rz-run-directives",
@@ -14868,6 +15037,7 @@ static const RzCmdDescArg reopen_debug_rzrun_args[] = {
 };
 static const RzCmdDescHelp reopen_debug_rzrun_help = {
 	.summary = "Reopen current file in debug mode with given rz-run directives",
+	.details = reopen_debug_rzrun_details,
 	.args = reopen_debug_rzrun_args,
 };
 
@@ -14933,6 +15103,14 @@ static const RzCmdDescHelp open_list_ascii_help = {
 	.args = open_list_ascii_args,
 };
 
+static const RzCmdDescDetailEntry open_arch_bits_Examples_detail_entries[] = {
+	{ .text = "oa", .arg_str = " arm 64", .comment = "Select the 64-bit ARM architecture for the current file" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_arch_bits_details[] = {
+	{ .name = "Examples", .entries = open_arch_bits_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_arch_bits_args[] = {
 	{
 		.name = "arch",
@@ -14954,6 +15132,7 @@ static const RzCmdDescArg open_arch_bits_args[] = {
 };
 static const RzCmdDescHelp open_arch_bits_help = {
 	.summary = "Specify <arch> and <bits> for the file <filename> or the current one if none is specified",
+	.details = open_arch_bits_details,
 	.args = open_arch_bits_args,
 };
 
@@ -15156,6 +15335,14 @@ static const RzCmdDescHelp open_prioritize_next_rotate_help = {
 static const RzCmdDescHelp om_help = {
 	.summary = "Handle IO maps",
 };
+static const RzCmdDescDetailEntry open_maps_map_Examples_detail_entries[] = {
+	{ .text = "om", .arg_str = " 3 0x75000000 0x200 0x200 r--", .comment = "Create a map for file descriptor 3 with vaddr=0x75000000, size=0x200, paddr=0x200 and read-only permissions" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_map_details[] = {
+	{ .name = "Examples", .entries = open_maps_map_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_map_args[] = {
 	{
 		.name = "fd",
@@ -15196,6 +15383,7 @@ static const RzCmdDescArg open_maps_map_args[] = {
 };
 static const RzCmdDescHelp open_maps_map_help = {
 	.summary = "Create a new map",
+	.details = open_maps_map_details,
 	.args = open_maps_map_args,
 };
 
@@ -15209,7 +15397,7 @@ static const RzCmdDescArg open_maps_list_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp open_maps_list_help = {
-	.summary = "List maps of all file descriptor or only the specified <fd>",
+	.summary = "List maps of all file descriptors or only the specified <fd>",
 	.args = open_maps_list_args,
 };
 
@@ -15264,6 +15452,14 @@ static const RzCmdDescHelp open_maps_all_fd_help = {
 	.args = open_maps_all_fd_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_relocate_Examples_detail_entries[] = {
+	{ .text = "omb", .arg_str = " 4 0x200400000", .comment = "Relocate map 4 to virtual address 0x200400000" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_relocate_details[] = {
+	{ .name = "Examples", .entries = open_maps_relocate_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_relocate_args[] = {
 	{
 		.name = "id",
@@ -15280,6 +15476,7 @@ static const RzCmdDescArg open_maps_relocate_args[] = {
 };
 static const RzCmdDescHelp open_maps_relocate_help = {
 	.summary = "Relocate map with corresponding <id> to <addr>",
+	.details = open_maps_relocate_details,
 	.args = open_maps_relocate_args,
 };
 
@@ -15297,6 +15494,14 @@ static const RzCmdDescHelp open_maps_relocate_current_help = {
 	.args = open_maps_relocate_current_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_flags_Examples_detail_entries[] = {
+	{ .text = "omf", .arg_str = " rw 1", .comment = "Set map 1 permissions to read-write, clearing execute permission" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_flags_details[] = {
+	{ .name = "Examples", .entries = open_maps_flags_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_flags_args[] = {
 	{
 		.name = "flags",
@@ -15313,9 +15518,20 @@ static const RzCmdDescArg open_maps_flags_args[] = {
 };
 static const RzCmdDescHelp open_maps_flags_help = {
 	.summary = "Change flags/perms for map with given <id> or current one",
+	.details = open_maps_flags_details,
 	.args = open_maps_flags_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_flags_global_Examples_detail_entries[] = {
+	{ .text = "omfg", .arg_str = " +w", .comment = "Add write permission to all maps, preserving other permissions" },
+	{ .text = "omfg", .arg_str = " -w", .comment = "Remove write permission from all maps, preserving other permissions" },
+	{ .text = "omfg", .arg_str = " r--", .comment = "Set all maps to read-only permissions" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_flags_global_details[] = {
+	{ .name = "Examples", .entries = open_maps_flags_global_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_flags_global_args[] = {
 	{
 		.name = "flags",
@@ -15328,6 +15544,7 @@ static const RzCmdDescArg open_maps_flags_global_args[] = {
 static const RzCmdDescHelp open_maps_flags_global_help = {
 	.summary = "Change flags/perms for all maps",
 	.description = "Update flags of all maps. If <flags> starts with a +, the specified flags are added to the maps. If <flags> starts with a -, the specified flags are removed from the maps. Otherwise, the exact <flags> are set for each map.",
+	.details = open_maps_flags_global_details,
 	.args = open_maps_flags_global_args,
 };
 
@@ -15402,6 +15619,14 @@ static const RzCmdDescHelp open_maps_name_id_del_help = {
 	.args = open_maps_name_id_del_args,
 };
 
+static const RzCmdDescDetailEntry open_maps_resize_Examples_detail_entries[] = {
+	{ .text = "omr", .arg_str = " 4 0x1000", .comment = "Resize map 4 to 0x1000 bytes (4096 bytes)" },
+	{ 0 },
+};
+static const RzCmdDescDetail open_maps_resize_details[] = {
+	{ .name = "Examples", .entries = open_maps_resize_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg open_maps_resize_args[] = {
 	{
 		.name = "id",
@@ -15418,6 +15643,7 @@ static const RzCmdDescArg open_maps_resize_args[] = {
 };
 static const RzCmdDescHelp open_maps_resize_help = {
 	.summary = "Resize map with corresponding <id>",
+	.details = open_maps_resize_details,
 	.args = open_maps_resize_args,
 };
 
@@ -16168,11 +16394,20 @@ static const RzCmdDescHelp cmd_disassembly_n_instrs_as_text_json_help = {
 	.args = cmd_disassembly_n_instrs_as_text_json_args,
 };
 
+static const RzCmdDescDetailEntry cmd_disassembly_all_methods_class_Examples_detail_entries[] = {
+	{ .text = "pdkj", .arg_str = NULL, .comment = "List instructions as in pDj, including the bytes between methods" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_disassembly_all_methods_class_details[] = {
+	{ .name = "Examples", .entries = cmd_disassembly_all_methods_class_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_disassembly_all_methods_class_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_disassembly_all_methods_class_help = {
-	.summary = "Disassemble all methods of a class",
+	.summary = "Disassemble the method range of the first named class in the binary",
+	.details = cmd_disassembly_all_methods_class_details,
 	.args = cmd_disassembly_all_methods_class_args,
 };
 
@@ -17017,7 +17252,7 @@ static const RzCmdDescHelp print_pattern_latin_alphabet_help = {
 	.args = print_pattern_latin_alphabet_args,
 };
 
-static const RzCmdDescArg print_pattern_debrujin_args[] = {
+static const RzCmdDescArg print_pattern_debruijn_args[] = {
 	{
 		.name = "len",
 		.type = RZ_CMD_ARG_TYPE_RZNUM,
@@ -17027,12 +17262,12 @@ static const RzCmdDescArg print_pattern_debrujin_args[] = {
 	},
 	{ 0 },
 };
-static const RzCmdDescHelp print_pattern_debrujin_help = {
-	.summary = "Print De Brujin pattern",
-	.args = print_pattern_debrujin_args,
+static const RzCmdDescHelp print_pattern_debruijn_help = {
+	.summary = "Print De Bruijn pattern",
+	.args = print_pattern_debruijn_args,
 };
 
-static const RzCmdDescArg print_pattern_debrujin_find_args[] = {
+static const RzCmdDescArg print_pattern_debruijn_find_args[] = {
 	{
 		.name = "value",
 		.type = RZ_CMD_ARG_TYPE_RZNUM,
@@ -17041,10 +17276,10 @@ static const RzCmdDescArg print_pattern_debrujin_find_args[] = {
 	},
 	{ 0 },
 };
-static const RzCmdDescHelp print_pattern_debrujin_find_help = {
+static const RzCmdDescHelp print_pattern_debruijn_find_help = {
 	.summary = "Return the offset where <value> appears in the default De Bruijn pattern",
 	.description = "Honors cfg.bigendian to interpret <value> before searching through the ppd pattern",
-	.args = print_pattern_debrujin_find_args,
+	.args = print_pattern_debruijn_find_args,
 };
 
 static const RzCmdDescArg print_pattern_oxff_args[] = {
@@ -22917,19 +23152,19 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *slash_r_cd = rz_cmd_desc_group_modes_new(core->rcmd, slash__cd, "/r", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_handler, &cmd_search_reference_help, &slash_r_help);
 	rz_warn_if_fail(slash_r_cd);
-	RzCmdDesc *cmd_search_reference_all_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/ra", rz_cmd_search_reference_all_handler, &cmd_search_reference_all_help);
+	RzCmdDesc *cmd_search_reference_all_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/ra", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_all_handler, &cmd_search_reference_all_help);
 	rz_warn_if_fail(cmd_search_reference_all_cd);
 
-	RzCmdDesc *cmd_search_reference_call_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rc", rz_cmd_search_reference_call_handler, &cmd_search_reference_call_help);
+	RzCmdDesc *cmd_search_reference_call_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rc", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_call_handler, &cmd_search_reference_call_help);
 	rz_warn_if_fail(cmd_search_reference_call_cd);
 
-	RzCmdDesc *cmd_search_reference_read_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rr", rz_cmd_search_reference_read_handler, &cmd_search_reference_read_help);
+	RzCmdDesc *cmd_search_reference_read_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rr", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_read_handler, &cmd_search_reference_read_help);
 	rz_warn_if_fail(cmd_search_reference_read_cd);
 
-	RzCmdDesc *cmd_search_reference_write_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rw", rz_cmd_search_reference_write_handler, &cmd_search_reference_write_help);
+	RzCmdDesc *cmd_search_reference_write_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rw", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_write_handler, &cmd_search_reference_write_help);
 	rz_warn_if_fail(cmd_search_reference_write_cd);
 
-	RzCmdDesc *cmd_search_reference_execute_cd = rz_cmd_desc_argv_new(core->rcmd, slash_r_cd, "/rx", rz_cmd_search_reference_execute_handler, &cmd_search_reference_execute_help);
+	RzCmdDesc *cmd_search_reference_execute_cd = rz_cmd_desc_argv_state_new(core->rcmd, slash_r_cd, "/rx", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_search_reference_execute_handler, &cmd_search_reference_execute_help);
 	rz_warn_if_fail(cmd_search_reference_execute_cd);
 
 	RzCmdDesc *slash_R_cd = rz_cmd_desc_group_state_new(core->rcmd, slash__cd, "/R", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_cmd_info_rop_gadget_handler, &cmd_info_rop_gadget_help, &slash_R_help);
@@ -23264,7 +23499,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_data_function_gaps_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adfg", rz_analysis_data_function_gaps_handler, &analysis_data_function_gaps_help);
 	rz_warn_if_fail(analysis_data_function_gaps_cd);
 
-	RzCmdDesc *analysis_data_kind_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adk", rz_analysis_data_kind_handler, &analysis_data_kind_help);
+	RzCmdDesc *analysis_data_kind_cd = rz_cmd_desc_argv_state_new(core->rcmd, ad_cd, "adk", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_data_kind_handler, &analysis_data_kind_help);
 	rz_warn_if_fail(analysis_data_kind_cd);
 
 	RzCmdDesc *analysis_data_trampoline_cd = rz_cmd_desc_argv_new(core->rcmd, ad_cd, "adt", rz_analysis_data_trampoline_handler, &analysis_data_trampoline_help);
@@ -23969,7 +24204,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_base_del_cd = rz_cmd_desc_argv_new(core->rcmd, acb_cd, "acb-", rz_analysis_class_base_del_handler, &analysis_class_base_del_help);
 	rz_warn_if_fail(analysis_class_base_del_cd);
 
-	RzCmdDesc *analysis_class_base_list_cd = rz_cmd_desc_argv_new(core->rcmd, acb_cd, "acbl", rz_analysis_class_base_list_handler, &analysis_class_base_list_help);
+	RzCmdDesc *analysis_class_base_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, acb_cd, "acbl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_base_list_handler, &analysis_class_base_list_help);
 	rz_warn_if_fail(analysis_class_base_list_cd);
 
 	RzCmdDesc *acv_cd = rz_cmd_desc_group_new(core->rcmd, ac_cd, "acv", rz_analysis_class_vtable_add_handler, &analysis_class_vtable_add_help, &acv_help);
@@ -23977,10 +24212,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_vtable_del_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acv-", rz_analysis_class_vtable_del_handler, &analysis_class_vtable_del_help);
 	rz_warn_if_fail(analysis_class_vtable_del_cd);
 
-	RzCmdDesc *analysis_class_vtable_list_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acvl", rz_analysis_class_vtable_list_handler, &analysis_class_vtable_list_help);
+	RzCmdDesc *analysis_class_vtable_list_cd = rz_cmd_desc_argv_state_new(core->rcmd, acv_cd, "acvl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_vtable_list_handler, &analysis_class_vtable_list_help);
 	rz_warn_if_fail(analysis_class_vtable_list_cd);
 
-	RzCmdDesc *analysis_class_vtable_lookup_cd = rz_cmd_desc_argv_new(core->rcmd, acv_cd, "acvf", rz_analysis_class_vtable_lookup_handler, &analysis_class_vtable_lookup_help);
+	RzCmdDesc *analysis_class_vtable_lookup_cd = rz_cmd_desc_argv_state_new(core->rcmd, acv_cd, "acvf", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_vtable_lookup_handler, &analysis_class_vtable_lookup_help);
 	rz_warn_if_fail(analysis_class_vtable_lookup_cd);
 
 	RzCmdDesc *analyze_bytes_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_analysis_cd, "a8", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analyze_bytes_handler, &analyze_bytes_help);
@@ -25736,7 +25971,7 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *cmd_disassembly_n_instrs_as_text_json_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdJ", RZ_OUTPUT_MODE_STANDARD, rz_cmd_disassembly_n_instrs_as_text_json_handler, &cmd_disassembly_n_instrs_as_text_json_help);
 	rz_warn_if_fail(cmd_disassembly_n_instrs_as_text_json_cd);
 
-	RzCmdDesc *cmd_disassembly_all_methods_class_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_print_disassembly_cd, "pdk", rz_cmd_disassembly_all_methods_class_handler, &cmd_disassembly_all_methods_class_help);
+	RzCmdDesc *cmd_disassembly_all_methods_class_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdk", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_disassembly_all_methods_class_handler, &cmd_disassembly_all_methods_class_help);
 	rz_warn_if_fail(cmd_disassembly_all_methods_class_cd);
 
 	RzCmdDesc *cmd_sizes_of_n_instructions_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_print_disassembly_cd, "pdl", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_sizes_of_n_instructions_handler, &cmd_sizes_of_n_instructions_help);
@@ -25890,11 +26125,11 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *print_pattern_latin_alphabet_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppa", rz_print_pattern_latin_alphabet_handler, &print_pattern_latin_alphabet_help);
 	rz_warn_if_fail(print_pattern_latin_alphabet_cd);
 
-	RzCmdDesc *print_pattern_debrujin_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd", rz_print_pattern_debrujin_handler, &print_pattern_debrujin_help);
-	rz_warn_if_fail(print_pattern_debrujin_cd);
+	RzCmdDesc *print_pattern_debruijn_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd", rz_print_pattern_debruijn_handler, &print_pattern_debruijn_help);
+	rz_warn_if_fail(print_pattern_debruijn_cd);
 
-	RzCmdDesc *print_pattern_debrujin_find_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd/", rz_print_pattern_debrujin_find_handler, &print_pattern_debrujin_find_help);
-	rz_warn_if_fail(print_pattern_debrujin_find_cd);
+	RzCmdDesc *print_pattern_debruijn_find_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppd/", rz_print_pattern_debruijn_find_handler, &print_pattern_debruijn_find_help);
+	rz_warn_if_fail(print_pattern_debruijn_find_cd);
 
 	RzCmdDesc *print_pattern_oxff_cd = rz_cmd_desc_argv_new(core->rcmd, pp_cd, "ppf", rz_print_pattern_oxff_handler, &print_pattern_oxff_help);
 	rz_warn_if_fail(print_pattern_oxff_cd);

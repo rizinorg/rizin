@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 deroad <deroad@kumo.xn--q9jyb4c>
 // SPDX-FileCopyrightText: 2021 Florian Märkl <info@florianmaerkl.de>
 // SPDX-FileCopyrightText: 2010-2020 nibble <nibble.ds@gmail.com>
 // SPDX-FileCopyrightText: 2010-2020 pancake <pancake@nopcode.org>
@@ -6,9 +7,18 @@
 static inline ut64 read_uleb128(ut8 **p, ut8 *end) {
 	const char *error = NULL;
 	ut64 v;
-	*p = (ut8 *)rz_uleb128(*p, end - *p, &v, &error);
+	if (*p >= end) {
+		RZ_LOG_ERROR("mach0: uleb128 out of bounds\n");
+		return UT64_MAX;
+	}
+	// rz_uleb128() takes an int length (and treats ST32_MAX as unknown), clamp it
+	const ptrdiff_t len = RZ_MIN(end - *p, (ptrdiff_t)ST32_MAX - 1);
+	const ut8 *next = rz_uleb128(*p, (int)len, &v, &error);
+	if (next) {
+		*p = (ut8 *)next;
+	}
 	if (error) {
-		RZ_LOG_ERROR("%s", error);
+		RZ_LOG_ERROR("mach0: %s", error);
 		RZ_FREE(error);
 		return UT64_MAX;
 	}

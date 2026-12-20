@@ -428,8 +428,8 @@ int rz_test_main(int argc, const char **argv) {
 					arg = alloc_arg = rz_str_newf("db/%s", arg);
 				}
 			}
-			if (!rz_test_test_database_load(state.db, arg)) {
-				char *tf = rz_file_abspath_rel(cwd, arg);
+			char *tf = rz_file_abspath_rel(cwd, arg);
+			if (!tf || !rz_test_test_database_load(state.db, tf)) {
 				eprintf("Failed to load tests from \"%s\"\n", tf ? tf : arg);
 				rz_test_test_database_free(state.db);
 				free(tf);
@@ -437,6 +437,7 @@ int rz_test_main(int argc, const char **argv) {
 				ret = -1;
 				goto beach;
 			}
+			free(tf);
 			RZ_FREE(alloc_arg);
 		}
 	} else {
@@ -486,21 +487,6 @@ int rz_test_main(int argc, const char **argv) {
 	printf("Loaded %u tests.\n", loaded_tests);
 	if (nothing) {
 		goto coast;
-	}
-
-	bool jq_available = rz_test_check_jq_available();
-	if (!jq_available) {
-		eprintf("Skipping json tests because jq is not available.\n");
-		size_t i;
-		for (i = 0; i < rz_pvector_len(&state.db->tests);) {
-			RzTest *test = rz_pvector_at(&state.db->tests, i);
-			if (test->type == RZ_TEST_TYPE_JSON) {
-				rz_test_test_free(test);
-				rz_pvector_remove_at(&state.db->tests, i);
-				continue;
-			}
-			i++;
-		}
 	}
 
 	if (rz_pvector_len(&state.db->tests) != 0) {
@@ -984,6 +970,7 @@ static void print_state(RzTestState *state, ut64 prev_completed) {
 
 static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_completed) {
 	print_new_results(state, prev_completed);
+	char *cwd = rz_sys_getdir();
 	ut64 paths_completed = rz_pvector_len(&state->completed_paths);
 	for (; prev_paths_completed < paths_completed; prev_paths_completed++) {
 		const char *name = (const char *)rz_pvector_at(&state->completed_paths, prev_paths_completed);
@@ -992,6 +979,7 @@ static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_c
 		}
 		if (state->path_left) {
 			char *total_elapsed = NULL;
+			char *relpath = NULL;
 			RzTestFileCounts *counts = ht_sp_find(state->path_left, name, NULL);
 			if (counts) {
 				state->ok_count += counts->ok;
@@ -1000,8 +988,12 @@ static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_c
 				state->fx_count += counts->fx;
 				total_elapsed = readable_elapsed_time(counts->total_elapsed);
 			}
-			printf("%s [**] %-60s ", rz_str_get(total_elapsed), name);
+			if (rz_file_is_abspath(name)) {
+				relpath = rz_file_relpath(cwd, name);
+			}
+			printf("%s [**] %-60s ", rz_str_get(total_elapsed), relpath ? relpath : name);
 			free(total_elapsed);
+			free(relpath);
 		} else {
 			printf("[**] %-60s ", name);
 		}
@@ -1009,6 +1001,7 @@ static void print_log(RzTestState *state, ut64 prev_completed, ut64 prev_paths_c
 		printf("\n");
 		fflush(stdout);
 	}
+	free(cwd);
 }
 
 static void interact(RzTestState *state) {
