@@ -1162,6 +1162,12 @@ static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, csh handle, cs_insn *ins
 		m68k_fill_all_srcs(a, op, handle, insn);
 		m68k_set_dst_value(op, m68k_value_from_reg(a, handle, M68K_REG_MMUSR, RZ_ANALYSIS_ACC_W));
 		return;
+	case M68K_INS_LINK:
+		// the register becomes the frame pointer: an = a7 (after the push)
+		m68k_add_src_value(op, m68k_value_from_reg(a, handle, M68K_REG_A7, RZ_ANALYSIS_ACC_R));
+		m68k_add_src_operand(a, op, handle, insn, 1);
+		m68k_set_dst_operand(a, op, handle, insn, 0, RZ_ANALYSIS_ACC_W);
+		return;
 	case M68K_INS_CLR:
 		m68k_fill_clear(a, op, handle, insn);
 		return;
@@ -1718,7 +1724,8 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	case M68K_INS_LINK:
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -(st16)IMM(1);
+		// the old frame pointer is pushed, then the stack frame is reserved.
+		op->stackptr = 4 - (st16)IMM(1);
 		break;
 	case M68K_INS_LSR:
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR;

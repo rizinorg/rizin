@@ -1344,7 +1344,8 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 					to = rz_type_func_args_count(analysis->typedb, fname);
 				}
 				const int bytes = (fcn->bits ? fcn->bits : analysis->bits) / 8;
-				if (!strcmp(analysis->cur->arch, "x86")) {
+				if (!strcmp(analysis->cur->arch, "x86") ||
+					!strcmp(analysis->cur->arch, "m68k")) {
 					sum_sz += bytes; // move past the return address
 				}
 				for (i = from; stack_rev ? i >= to : i < to; stack_rev ? i-- : i++) {
