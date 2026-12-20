@@ -4982,14 +4982,13 @@ static void mipsTweak(RzDisasmState *ds) {
 	}
 }
 
-typedef int (*MemWriteFn)(RzAnalysisEsil *esil, ut64 addr, const ut8 *buf, int len);
-
 // modifies analysis register state
 static void ds_print_esil_analysis(RzDisasmState *ds) {
 	RzCore *core = ds->core;
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	const char *pc;
-	MemWriteFn hook_mem_write = NULL;
+	bool restore_callbacks = false;
+	RzAnalysisEsilCallbacks callbacks = { 0 };
 	int i, nargs;
 	ut64 at = rz_core_pava(core, ds->at);
 	RzConfigHold *hc = rz_config_hold_new(core->config);
@@ -5010,13 +5009,15 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 	}
 	theme_print_color(core->cons, comment);
 
+	// the user pointer and the hooks can belong to the analysis plugin, which frees them
+	callbacks = esil->cb;
+	restore_callbacks = true;
 	pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	if (pc) {
 		rz_reg_setv(rreg, pc, at + ds->analysis_op.size);
 		esil->cb.user = ds;
 		esil->cb.hook_reg_write = myregwrite;
 		esil->cb.hook_reg_read = myregread;
-		hook_mem_write = esil->cb.hook_mem_write;
 	}
 	if (ds->show_emu_stack) {
 		esil->cb.hook_mem_write = mymemwrite2;
@@ -5185,8 +5186,8 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 	}
 	ds_print_color_reset(ds);
 beach:
-	if (esil) {
-		esil->cb.hook_mem_write = hook_mem_write;
+	if (restore_callbacks) {
+		esil->cb = callbacks;
 	}
 	rz_config_hold_restore(hc);
 	rz_config_hold_free(hc);
