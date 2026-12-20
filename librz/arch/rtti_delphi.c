@@ -6,7 +6,9 @@
 
 #define DELPHI_VMT_SLOT_SELF_PTR      0
 #define DELPHI_VMT_SLOT_TYPE_INFO     4
+#define DELPHI_VMT_SLOT_FIELD_TABLE   5
 #define DELPHI_VMT_SLOT_METHOD_TABLE  6
+#define DELPHI_VMT_SLOT_DYNAMIC_TABLE 7
 #define DELPHI_VMT_SLOT_CLASS_NAME    8
 #define DELPHI_VMT_SLOT_INST_SIZE     9
 #define DELPHI_VMT_SLOT_PARENT        10
@@ -17,18 +19,24 @@
 #define DELPHI_MAX_NAME_LEN           128
 #define DELPHI_MAX_INSTANCE_SIZE      0x1000000
 #define DELPHI_MAX_PUBLISHED_METHODS  4096
+#define DELPHI_MAX_PUBLISHED_FIELDS   4096
+#define DELPHI_MAX_DYNAMIC_METHODS    4096
 #define DELPHI_MAX_VTABLE_METHODS     256
 #define DELPHI_MAX_CLASSES            8192
 #define DELPHI_SCAN_CHUNK_SIZE        (64 * 1024)
+#define DELPHI_DYN_METHOD_MIN_INDEX   0x8000
 
 typedef struct delphi_class_info_t {
 	ut64 self_ptr_addr;
 	ut64 vmt_addr;
+	ut64 field_table_addr;
 	ut64 method_table_addr;
+	ut64 dynamic_table_addr;
 	ut64 parent_ptr_addr;
 	ut64 instance_size;
 	ut8 header_slots;
 	char *name;
+	char *unit_name;
 } DelphiClassInfo;
 
 static void delphi_class_info_free(void *ptr) {
@@ -37,6 +45,7 @@ static void delphi_class_info_free(void *ptr) {
 	}
 	DelphiClassInfo *info = ptr;
 	free(info->name);
+	free(info->unit_name);
 	free(info);
 }
 
@@ -117,12 +126,16 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 	}
 
 	ut64 type_info = 0;
+	ut64 field_table = 0;
 	ut64 method_table = 0;
+	ut64 dynamic_table = 0;
 	ut64 class_name_ptr = 0;
 	ut64 inst_size = 0;
 	ut64 parent_ptr = 0;
 	if (!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_TYPE_INFO, &type_info) ||
+		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_FIELD_TABLE, &field_table) ||
 		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_METHOD_TABLE, &method_table) ||
+		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_DYNAMIC_TABLE, &dynamic_table) ||
 		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_CLASS_NAME, &class_name_ptr) ||
 		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_INST_SIZE, &inst_size) ||
 		!delphi_read_slot(context, self_ptr_addr, DELPHI_VMT_SLOT_PARENT, &parent_ptr)) {
@@ -138,6 +151,7 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 		return NULL;
 	}
 
+	char *unit_name = NULL;
 	if (type_info) {
 		ut8 kind = 0;
 		if (!delphi_addr_has_perm(context->analysis, type_info, RZ_PERM_R) ||
@@ -152,6 +166,11 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 			free(class_name);
 			return NULL;
 		}
+		// TTypeData for tkClass: ClassType (w) + ParentInfo (w) + PropCount (u16) + ShortString UnitName
+		const ut64 unit_off = 1 + 1 + strlen(ti_name) + (ut64)2 * context->word_size + sizeof(ut16);
+		if (!UT64_ADD_OVFCHK(type_info, unit_off)) {
+			unit_name = delphi_read_short_string(context->analysis, type_info + unit_off);
+		}
 		free(ti_name);
 	} else {
 		// Without TTypeInfo, require vmtDestroy (slot immediately preceding vmt_addr) to be executable
@@ -165,16 +184,20 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 
 	DelphiClassInfo *info = RZ_NEW0(DelphiClassInfo);
 	if (!info) {
+		free(unit_name);
 		free(class_name);
 		return NULL;
 	}
 	info->self_ptr_addr = self_ptr_addr;
 	info->vmt_addr = self_ptr;
+	info->field_table_addr = field_table;
 	info->method_table_addr = method_table;
+	info->dynamic_table_addr = dynamic_table;
 	info->parent_ptr_addr = parent_ptr;
 	info->instance_size = inst_size;
 	info->header_slots = (ut8)((self_ptr - self_ptr_addr) / context->word_size);
 	info->name = class_name;
+	info->unit_name = unit_name;
 	return info;
 }
 
@@ -226,6 +249,218 @@ static void delphi_register_published_methods(RVTableContext *context, const Del
 			break;
 		}
 		cur += entry_size;
+	}
+}
+
+static void delphi_register_dynamic_methods(RVTableContext *context, const DelphiClassInfo *info) {
+	if (!info->dynamic_table_addr || !delphi_addr_has_perm(context->analysis, info->dynamic_table_addr, RZ_PERM_R)) {
+		return;
+	}
+	ut8 cnt_buf[sizeof(ut16)] = { 0 };
+	if (!context->analysis->iob.read_at(context->analysis->iob.io, info->dynamic_table_addr, cnt_buf, sizeof(cnt_buf))) {
+		return;
+	}
+	const bool be = context->analysis->big_endian;
+	ut16 count = be ? rz_read_be16(cnt_buf) : rz_read_le16(cnt_buf);
+	if (!count) {
+		return;
+	}
+	if (count > DELPHI_MAX_DYNAMIC_METHODS) {
+		count = DELPHI_MAX_DYNAMIC_METHODS;
+	}
+
+	const ut64 idx_base = info->dynamic_table_addr + sizeof(ut16);
+	const ut64 idx_bytes = (ut64)count * sizeof(ut16);
+	if (UT64_ADD_OVFCHK(idx_base, idx_bytes)) {
+		return;
+	}
+	const ut64 ptr_base = idx_base + idx_bytes;
+
+	for (ut16 i = 0; i < count; i++) {
+		ut8 idx_buf[sizeof(ut16)] = { 0 };
+		if (!context->analysis->iob.read_at(context->analysis->iob.io, idx_base + (ut64)i * sizeof(ut16), idx_buf, sizeof(idx_buf))) {
+			break;
+		}
+		ut16 dyn_idx = be ? rz_read_be16(idx_buf) : rz_read_le16(idx_buf);
+		ut64 target = 0;
+		const ut64 ptr_off = (ut64)i * context->word_size;
+		if (UT64_ADD_OVFCHK(ptr_base, ptr_off) ||
+			!context->read_addr(context->analysis, ptr_base + ptr_off, &target)) {
+			break;
+		}
+		if (!target || !delphi_addr_has_perm(context->analysis, target, RZ_PERM_X) ||
+			rz_analysis_class_method_exists_by_addr(context->analysis, info->name, target)) {
+			continue;
+		}
+		char *mname = dyn_idx < DELPHI_DYN_METHOD_MIN_INDEX
+			? rz_str_newf("msg_0x%04x", dyn_idx)
+			: rz_str_newf("dyn_0x%04x", dyn_idx);
+		if (!mname) {
+			continue;
+		}
+		RzAnalysisMethod method = {
+			.name = mname,
+			.real_name = rz_str_dup(mname),
+			.addr = target,
+			.vtable_offset = -1,
+			.method_type = RZ_ANALYSIS_CLASS_METHOD_DEFAULT,
+		};
+		rz_analysis_class_method_set(context->analysis, info->name, &method);
+		rz_analysis_class_method_fini(&method);
+	}
+}
+
+static const DelphiClassInfo *delphi_resolve_class_tab_entry(RVTableContext *context, ut64 class_tab_addr, ut16 class_count, ut16 class_idx, HtUP /*<DelphiClassInfo *>*/ *by_vmt) {
+	if (!class_tab_addr || class_idx >= class_count) {
+		return NULL;
+	}
+	const ut64 slot_off = sizeof(ut16) + (ut64)class_idx * context->word_size;
+	if (UT64_ADD_OVFCHK(class_tab_addr, slot_off)) {
+		return NULL;
+	}
+	ut64 pclass_ptr = 0;
+	if (!context->read_addr(context->analysis, class_tab_addr + slot_off, &pclass_ptr) ||
+		!pclass_ptr || !delphi_addr_has_perm(context->analysis, pclass_ptr, RZ_PERM_R)) {
+		return NULL;
+	}
+	ut64 vmt_addr = 0;
+	if (!context->read_addr(context->analysis, pclass_ptr, &vmt_addr)) {
+		return NULL;
+	}
+	return ht_up_find(by_vmt, vmt_addr, NULL);
+}
+
+static bool delphi_ensure_class_struct(RzTypeDB *typedb, const DelphiClassInfo *cls) {
+	if (rz_type_db_get_base_type(typedb, cls->name)) {
+		return true;
+	}
+	RzBaseType *stub = rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	if (!stub) {
+		return false;
+	}
+	stub->name = rz_str_dup(cls->name);
+	stub->size = cls->instance_size * CHAR_BIT;
+	if (!stub->name || !rz_type_db_save_base_type(typedb, stub)) {
+		rz_type_base_type_free(stub);
+		return false;
+	}
+	return true;
+}
+
+static RzType *delphi_make_field_ptr_type(RzTypeDB *typedb, RZ_NULLABLE const DelphiClassInfo *cls) {
+	if (cls && delphi_ensure_class_struct(typedb, cls)) {
+		RzType *ptr = rz_type_pointer_of_base_type_str(typedb, cls->name, false);
+		if (ptr) {
+			return ptr;
+		}
+	}
+	RzType *target = RZ_NEW0(RzType);
+	if (!target) {
+		return NULL;
+	}
+	target->kind = RZ_TYPE_KIND_IDENTIFIER;
+	target->identifier.name = rz_str_dup("void");
+	if (!target->identifier.name) {
+		rz_type_free(target);
+		return NULL;
+	}
+	target->identifier.kind = RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED;
+	RzType *ptr = rz_type_pointer_of_type(typedb, target, false);
+	if (!ptr) {
+		rz_type_free(target);
+		return NULL;
+	}
+	return ptr;
+}
+
+static void delphi_register_published_fields(RVTableContext *context, const DelphiClassInfo *info, HtUP /*<DelphiClassInfo *>*/ *by_vmt) {
+	RzTypeDB *typedb = rz_analysis_get_type_db(context->analysis);
+	if (!typedb || !info->field_table_addr ||
+		!delphi_addr_has_perm(context->analysis, info->field_table_addr, RZ_PERM_R)) {
+		return;
+	}
+	RzBaseType *existing = rz_type_db_get_base_type(typedb, info->name);
+	if (existing && (existing->kind != RZ_BASE_TYPE_KIND_STRUCT || !rz_vector_empty(&existing->struct_data.members))) {
+		return;
+	}
+
+	ut8 cnt_buf[sizeof(ut16)] = { 0 };
+	if (!context->analysis->iob.read_at(context->analysis->iob.io, info->field_table_addr, cnt_buf, sizeof(cnt_buf))) {
+		return;
+	}
+	const bool be = context->analysis->big_endian;
+	ut16 count = be ? rz_read_be16(cnt_buf) : rz_read_le16(cnt_buf);
+	if (!count) {
+		return;
+	}
+	if (count > DELPHI_MAX_PUBLISHED_FIELDS) {
+		count = DELPHI_MAX_PUBLISHED_FIELDS;
+	}
+
+	ut64 class_tab_addr = 0;
+	if (!context->read_addr(context->analysis, info->field_table_addr + sizeof(ut16), &class_tab_addr)) {
+		return;
+	}
+	ut16 class_count = 0;
+	if (class_tab_addr && delphi_addr_has_perm(context->analysis, class_tab_addr, RZ_PERM_R)) {
+		ut8 ct_buf[sizeof(ut16)] = { 0 };
+		if (context->analysis->iob.read_at(context->analysis->iob.io, class_tab_addr, ct_buf, sizeof(ct_buf))) {
+			class_count = be ? rz_read_be16(ct_buf) : rz_read_le16(ct_buf);
+		}
+	}
+
+	RzBaseType *bt = existing ? existing : rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	if (!bt) {
+		return;
+	}
+	if (!existing) {
+		bt->name = rz_str_dup(info->name);
+		bt->size = info->instance_size * CHAR_BIT;
+		if (!bt->name) {
+			rz_type_base_type_free(bt);
+			return;
+		}
+	}
+
+	const ut32 entry_hdr = (ut32)sizeof(ut32) + (ut32)sizeof(ut16);
+	ut64 cur = info->field_table_addr + sizeof(ut16) + context->word_size;
+	for (ut16 i = 0; i < count; i++) {
+		ut8 hdr[sizeof(ut32) + sizeof(ut16)] = { 0 };
+		if (!context->analysis->iob.read_at(context->analysis->iob.io, cur, hdr, sizeof(hdr))) {
+			break;
+		}
+		ut32 field_off = be ? rz_read_be32(hdr) : rz_read_le32(hdr);
+		ut16 class_idx = be ? rz_read_be16(hdr + sizeof(ut32)) : rz_read_le16(hdr + sizeof(ut32));
+		char *fname = delphi_read_short_string(context->analysis, cur + entry_hdr);
+		if (!fname) {
+			break;
+		}
+		const size_t step = (size_t)entry_hdr + 1 + strlen(fname);
+		const DelphiClassInfo *fcls = delphi_resolve_class_tab_entry(context, class_tab_addr, class_count, class_idx, by_vmt);
+		RzType *ftype = delphi_make_field_ptr_type(typedb, fcls);
+		if (ftype) {
+			RzTypeStructMember member = {
+				.name = fname,
+				.type = ftype,
+				.offset = field_off,
+				.size = 0,
+			};
+			if (!rz_vector_push(&bt->struct_data.members, &member)) {
+				free(fname);
+				rz_type_free(ftype);
+				break;
+			}
+		} else {
+			free(fname);
+		}
+		if (UT64_ADD_OVFCHK(cur, step)) {
+			break;
+		}
+		cur += step;
+	}
+
+	if (!existing && (rz_vector_empty(&bt->struct_data.members) || !rz_type_db_save_base_type(typedb, bt))) {
+		rz_type_base_type_free(bt);
 	}
 }
 
@@ -431,6 +666,8 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 		rz_analysis_class_create(analysis, info->name);
 		delphi_register_vtable(&context, info);
 		delphi_register_published_methods(&context, info);
+		delphi_register_dynamic_methods(&context, info);
+		delphi_register_published_fields(&context, info, by_vmt);
 	}
 
 	rz_pvector_foreach (classes, iter) {
@@ -454,6 +691,15 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 			rz_analysis_class_base_fini(&base);
 		}
 		delphi_register_tobject_methods(&context, info, parent);
+		if (info->unit_name && !rz_meta_get_string(analysis, RZ_META_TYPE_COMMENT, info->vmt_addr)) {
+			char *cmt = parent
+				? rz_str_newf("Delphi unit %s: class %s : %s", info->unit_name, info->name, parent->name)
+				: rz_str_newf("Delphi unit %s: class %s", info->unit_name, info->name);
+			if (cmt) {
+				rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, info->vmt_addr, cmt);
+				free(cmt);
+			}
+		}
 	}
 
 	rz_interrupt_break_pop(analysis->intr);
