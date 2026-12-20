@@ -286,13 +286,13 @@ RZ_IPI RzILOpPure *rz_sparc_freg_to_fpure(const csh handle, sparc_reg base_reg, 
 	return NULL;
 }
 
-static RzILOpPure *get_reg_as_varg(RZ_BORROW csh handle, sparc_reg reg) {
+static RzILOpPure *get_reg_as_varg(RZ_BORROW csh handle, cs_mode mode, sparc_reg reg) {
 	const char *reg_name = cs_reg_name(handle, reg);
 	if (!reg_name) {
 		RZ_LOG_ERROR("Getting register name failed.\n");
 		return NULL;
 	}
-	return VARG(reg_name);
+	return SVARG(reg_name);
 }
 
 /**
@@ -327,19 +327,19 @@ RZ_IPI RzILOpPure *rz_sparc_cs_get_operand(RZ_BORROW csh handle, const cs_insn *
 			// PC
 			return UA(insn->address);
 		} else if (!is_float_reg(op->reg) || float_width == 0) {
-			return get_reg_as_varg(handle, op->reg);
+			return get_reg_as_varg(handle, mode, op->reg);
 		}
 		return rz_sparc_freg_to_fpure(handle, op->reg, float_width);
 	case SPARC_OP_IMM:
 		return S64(op->imm);
 	case SPARC_OP_MEM: {
-		RzILOpPure *base = get_reg_as_varg(handle, op->mem.base);
+		RzILOpPure *base = get_reg_as_varg(handle, mode, op->mem.base);
 		if (!base || (op->mem.disp == 0 && op->mem.index == SPARC_REG_INVALID)) {
 			return base;
 		} else if (op->mem.disp != 0) {
 			return ADD(base, SA(op->mem.disp));
 		} else if (op->mem.index != SPARC_REG_INVALID) {
-			RzILOpPure *index = get_reg_as_varg(handle, op->mem.index);
+			RzILOpPure *index = get_reg_as_varg(handle, mode, op->mem.index);
 			return ADD(base, index);
 		}
 		return base;
@@ -428,9 +428,27 @@ RZ_IPI RZ_OWN RzILOpBool *sub_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpB
 }
 
 /**
+ * \brief Returns the 32 bits result of a division, saturated when the quotient does not fit.
+ * The unsigned one is at most 0xffffffff, the signed one is between -0x80000000 and 0x7fffffff.
+ *
+ * \param quotient The name of the local variable with the quotient (128 bits).
+ * \param is_signed True for the signed division.
+ *
+ * \return The saturated quotient (128 bits).
+ */
+RZ_IPI RZ_OWN RzILOpBitVector *rz_sparc_saturate_quotient(RZ_NONNULL const char *quotient, bool is_signed) {
+	rz_return_val_if_fail(quotient, NULL);
+	if (!is_signed) {
+		return ITE(UGT(VARL(quotient), UN(128, 0xffffffffull)), UN(128, 0xffffffffull), VARL(quotient));
+	}
+	return ITE(SGT(VARL(quotient), SN(128, 0x7fffffff)), SN(128, 0x7fffffff),
+		ITE(SLT(VARL(quotient), SN(128, -0x80000000ll)), SN(128, -0x80000000ll), VARL(quotient)));
+}
+
+/**
  * \brief Builds a Pure operation which performs `il_op(arg0, arg1)` and sets the CCR flags
  * in %icc and $xcc.
- * It will write the result into the local variable `res128`.
+ * It will write the result into the local variable `res128` (saturated to 32 bits for the divisions).
  *
  * \param arg0 The first argument passed to \p il_op.
  * \param arg1 The second argument passed to \p il_op.
@@ -496,12 +514,12 @@ RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILO
 		break;
 	case RZ_SPARC_CCR_OP_UDIV:
 		il_op = rz_il_op_new_div;
-		ov32 = SETL("overflow32", UGE(VARL("res128"), UN(128, 0x100000000ull)));
+		ov32 = SETL("overflow32", UGT(VARL("res128_mid"), UN(128, 0xffffffffull)));
 		ov64 = EMPTY();
 		break;
 	case RZ_SPARC_CCR_OP_SDIV:
 		il_op = rz_il_op_new_sdiv;
-		ov32 = SETL("overflow32", OR(SGE(VARL("res128"), SN(128, 0x80000000)), SLE(VARL("res128"), SN(128, -0x7fffffff))));
+		ov32 = SETL("overflow32", OR(SGT(VARL("res128_mid"), SN(128, 0x7fffffff)), SLT(VARL("res128_mid"), SN(128, -0x80000000ll))));
 		ov64 = EMPTY();
 		break;
 	}
@@ -509,6 +527,8 @@ RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILO
 	res128 = SETL("res128_mid", il_op(VARL("arg0"), VARL("arg1")));
 	if (carry_bit) {
 		res128 = SEQ2(res128, SETL("res128", il_op(VARL("res128_mid"), VARL("carry_bit"))));
+	} else if (op == RZ_SPARC_CCR_OP_UDIV || op == RZ_SPARC_CCR_OP_SDIV) {
+		res128 = SEQ2(res128, SETL("res128", rz_sparc_saturate_quotient("res128_mid", op == RZ_SPARC_CCR_OP_SDIV)));
 	} else {
 		res128 = SEQ2(res128, SETL("res128", VARL("res128_mid")));
 	}
@@ -541,6 +561,19 @@ RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILO
 	}
 
 	return SEQ3(set_args, res128, update_ccr);
+}
+
+/**
+ * \brief Reads the global variable \p gname. G0 is always 0.
+ *
+ * \param gname The global variable name.
+ * \param mode The current Capstone mode.
+ *
+ * \return The constant 0 if gname == "g0", otherwise VARG(gname).
+ */
+RZ_IPI RZ_OWN RzILOpPure *rz_sparc_get_g(RZ_NONNULL const char *gname, cs_mode mode) {
+	rz_return_val_if_fail(gname, NULL);
+	return RZ_STR_EQ(gname, "g0") ? UA(0) : VARG(gname);
 }
 
 /**
