@@ -830,6 +830,9 @@ acbl EFCreateError
 acvl EFCreateError
 acl~EAccessViolation,EFCreateError
 acll~0x00403730,0x00403988
+CC. @ 0x465264
+fl~delphi.init.0,delphi.fini.0
+CCl~PACKAGEINFO~?
 EOF
 EXPECT=<<EOF
 188
@@ -841,6 +844,10 @@ EFCreateError:
 [EFCreateError: EStreamError]
   1 0x00403730 ---------- DESTRUCTOR Destroy
   8 0x00403988 ---------- VIRTUAL    SafeCallException
+Delphi InitTable (72 units, 143 init/fini handlers)
+0x0040692c 0 delphi.fini.0
+0x0040695c 0 delphi.init.0
+1
 EOF
 RUN
 
@@ -852,6 +859,9 @@ acl~?
 acbl TForm3
 acvl TForm3
 acll~Button1Click,Image1Click,Button2Click,0x00404eb0,0x00404f7c
+CC. @ 0x4c0280
+fl~delphi.init.,delphi.fini.~?
+CCl~PACKAGEINFO~?
 EOF
 EXPECT=<<EOF
 243
@@ -864,5 +874,8 @@ TForm3:
  74 0x004bfc80 ---------- DEFAULT Button2Click
   1 0x00404eb0 ---------- DESTRUCTOR Destroy
  11 0x00404f7c ---------- VIRTUAL    Equals
+Delphi InitTable (87 units, 69 init/fini handlers)
+69
+1
 EOF
 RUN
