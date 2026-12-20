@@ -6,12 +6,14 @@ e analysis.cc
 s 0x403730
 af
 afc
+iz~0x0040cf4c
 EOF
 EXPECT=<<EOF
 lang           pascal
 cc             borland
 borland
 borland
+0x0000c34c 0x0040cf4c  12   13 CODE    ascii   mmmm d, yyyy
 EOF
 RUN
 
@@ -23,12 +25,16 @@ e analysis.cc
 s 0x404eb0
 af
 afc
+iz~0x00402770,0x0041ffa0,0x004885b0
 EOF
 EXPECT=<<EOF
 lang     pascal
 cc       borland
 borland
 borland
+0x00001b70 0x00402770  90   91 .text   ascii   FastMM Borland Edition (c) 2004 - 2008 Pierre le Riche / Professional Software Development
+0x0001f3a0 0x0041ffa0  12   26 .text   utf16le mmmm d, yyyy
+0x000879b0 0x004885b0  38   78 .text   utf16le Theme manager © 2001-2006 Mike Lischke blocks=Basic Latin,Latin-1 Supplement
 EOF
 RUN
 
