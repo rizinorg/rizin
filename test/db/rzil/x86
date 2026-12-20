@@ -1349,3 +1349,121 @@ cwd = 0x37f
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=Results of divisions and rotates
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+echo -- div ecx
+wx f7f1 @ 0
+aezi
+aezv rax 0x123456789
+aezv rdx 0x0
+aezv rcx 0x1000
+aezs
+aezv rax
+aezv rdx
+echo -- div rcx
+wx 48f7f1 @ 0
+aezi
+aezv rax 0x123456789abcdef0
+aezv rdx 0x1
+aezv rcx 0x1000
+aezs
+aezv rax
+aezv rdx
+echo -- idiv ecx, 7 / -2
+wx f7f9 @ 0
+aezi
+aezv rax 0x7
+aezv rdx 0x0
+aezv rcx 0xfffffffe
+aezs
+aezv rax
+aezv rdx
+echo -- idiv ecx, -7 / 2
+wx f7f9 @ 0
+aezi
+aezv rax 0xfffffff9
+aezv rdx 0xffffffff
+aezv rcx 0x2
+aezs
+aezv rax
+aezv rdx
+echo -- idiv rcx, -7 / 2
+wx 48f7f9 @ 0
+aezi
+aezv rax 0xfffffffffffffff9
+aezv rdx 0xffffffffffffffff
+aezv rcx 0x2
+aezs
+aezv rax
+aezv rdx
+echo -- rcl eax, 1 with cf
+wx f9d1d0 @ 0
+aezi
+aezv rax 0x80000000
+aezs 2
+aezv rax
+aezv cf
+echo -- rcr rax, 1 with cf
+wx f948d1d8 @ 0
+aezi
+aezv rax 0x2
+aezs 2
+aezv rax
+aezv cf
+echo -- rol al, 8
+wx f8c0c008 @ 0
+aezi
+aezv rax 0x81
+aezs 2
+aezv rax
+aezv cf
+EOF
+EXPECT=<<EOF
+-- div ecx
+rax = 0x123456789
+rdx = 0x0
+rcx = 0x1000
+ rax: 0x0000000000023456
+ rdx: 0x0000000000000789
+-- div rcx
+rax = 0x123456789abcdef0
+rdx = 0x1
+rcx = 0x1000
+ rax: 0x001123456789abcd
+ rdx: 0x0000000000000ef0
+-- idiv ecx, 7 / -2
+rax = 0x7
+rdx = 0x0
+rcx = 0xfffffffe
+ rax: 0x00000000fffffffd
+ rdx: 0x0000000000000001
+-- idiv ecx, -7 / 2
+rax = 0xfffffff9
+rdx = 0xffffffff
+rcx = 0x2
+ rax: 0x00000000fffffffd
+ rdx: 0x00000000ffffffff
+-- idiv rcx, -7 / 2
+rax = 0xfffffffffffffff9
+rdx = 0xffffffffffffffff
+rcx = 0x2
+ rax: 0xfffffffffffffffd
+ rdx: 0xffffffffffffffff
+-- rcl eax, 1 with cf
+rax = 0x80000000
+ rax: 0x0000000000000001
+ cf: true
+-- rcr rax, 1 with cf
+rax = 0x2
+ rax: 0x8000000000000001
+ cf: false
+-- rol al, 8
+rax = 0x81
+ rax: 0x0000000000000081
+ cf: true
+EOF
+RUN
