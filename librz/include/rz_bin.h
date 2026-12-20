@@ -1149,6 +1149,20 @@ RZ_API void rz_bin_string_database_free(RZ_NULLABLE RzBinStrDb *db);
 RZ_API bool rz_bin_string_database_add(RZ_NONNULL RzBinStrDb *db, RZ_NONNULL RzBinString *bstr);
 RZ_API bool rz_bin_string_database_remove(RZ_NONNULL RzBinStrDb *db, ut64 address, bool is_va);
 
+/**
+ * \brief Rust crate dependency extracted from a `cargo-auditable` `.dep-v0` section.
+ */
+typedef struct rz_bin_rust_crate_t {
+	char *name; ///< Crate name (e.g. `serde`)
+	char *version; ///< SemVer string (e.g. `1.0.219`), or NULL
+	char *source; ///< Dependency source (e.g. `crates.io`, `local`), or NULL
+	char *kind; ///< Dependency kind (`runtime` or `build`), or NULL
+} RzBinRustCrate;
+
+RZ_API void rz_bin_rust_crate_free(RZ_NULLABLE RzBinRustCrate *crate);
+RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_rust_parse_auditable_json(RZ_NONNULL const char *json_str);
+RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(RZ_NONNULL RzBinFile *bf);
+
 #ifdef __cplusplus
 }
 #endif

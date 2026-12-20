@@ -41,6 +41,8 @@ sdb_types_files = [
   'types-atomic',
   'types-golang-32',
   'types-golang-64',
+  'types-rust-32',
+  'types-rust-64',
   'types-libc',
   'types-linux',
   'types-macos',
