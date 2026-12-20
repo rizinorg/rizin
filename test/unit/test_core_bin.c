@@ -1206,6 +1206,23 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+bool test_core_bin_info_print_null_object(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzBinFile bf = { 0 };
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, NULL);
+	mu_assert_false(rz_core_bin_info_print(core, &bf, &state), "NULL bf->o returns false safely");
+
+	RzBinObject obj = { 0 };
+	bf.o = &obj;
+	mu_assert_false(rz_core_bin_info_print(core, &bf, &state), "non-NULL bf->o with NULL info returns false safely");
+
+	rz_cmd_state_output_fini(&state);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1222,6 +1239,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_core_bin_info_print_null_object);
 	return tests_passed != tests_run;
 }
 
