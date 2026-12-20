@@ -1267,6 +1267,8 @@ static inline bool rz_analysis_block_contains(RzAnalysisBlock *bb, ut64 addr) {
 // Split the block at the given address into two blocks.
 // bb will stay the first block, the second block will be returned (or NULL on failure)
 // The returned block will always be refd, i.e. it is necessary to always call rz_analysis_block_unref() on the return value!
+// If a block starts at the given address already, it is used as the second block
+// (bb is only truncated) and it keeps its own size, instructions and targets.
 RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bb, ut64 addr);
 
 static inline bool rz_analysis_block_is_contiguous(RzAnalysisBlock *a, RzAnalysisBlock *b) {

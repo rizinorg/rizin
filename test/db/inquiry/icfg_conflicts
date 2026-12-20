@@ -456,6 +456,81 @@ WARNING: Failed to read chunk of size 0x101 at 0x8000040 from io.
 EOF
 RUN
 
+NAME=Tail calls into circular functions - Each aIf run should solve the conflicts and mark shared blocks as such.
+FILE==
+CMDS=<<EOF
+wx eb04eb09eb0eb801000000eb00b801000000eb00b801000000ebeb
+e asm.comments=false
+aIf @ 0x0
+ablt
+pd 9
+echo "++++++++++++++++"
+aIf @ 0x2
+ablt
+pd 9
+echo "++++++++++++++++"
+aIf @ 0x4
+ablt
+pd 9
+EOF
+EXPECT=<<EOF
+addr size traced ninstr jump       fail fcns        calls xrefs                  
+---------------------------------------------------------------------------------
+ 0x0    2      0      1 0x00000006       0x00000000       
+ 0x6   21      0      6 0x00000006       0x00000000        0x00000000 0x00000019
+/ inq.0x0();
+|       ,=< 0x00000000      jmp   0x6
+       ,==< 0x00000002      jmp   0xd
+      ,===< 0x00000004      jmp   0x14
+|    .--`-> 0x00000006      mov   eax, 0x01
+|    :||,=< 0x0000000b      jmp   0xd
+|    :|``-> 0x0000000d      mov   eax, 0x01
+|    :| ,=< 0x00000012      jmp   0x14
+|    :`-`-> 0x00000014      mov   eax, 0x01
+\    `====< 0x00000019      jmp   0x6
+++++++++++++++++
+addr size traced ninstr jump       fail       fcns                   calls xrefs                             
+-------------------------------------------------------------------------------------------------------------
+ 0x0    2      0      1 0x00000006             0x00000000                  
+ 0x2    2      0      1 0x0000000d             0x00000002                  
+ 0x6    7      0      6 0x00000006 0x0000000d  0x00000000 0x00000002        0x00000002 0x00000000 0x00000019
+ 0xd   14      0      4 0x00000006             0x00000002 0x00000000        0x00000002
+/ inq.0x0();
+|       ,=< 0x00000000      jmp   0x6
+/ inq.0x2();
+|      ,==< 0x00000002      jmp   0xd
+      ,===< 0x00000004      jmp   0x14
+|    .--`-> 0x00000006      mov   eax, 0x01
+|    :||,=< 0x0000000b      jmp   0xd
+|    :|``-> 0x0000000d      mov   eax, 0x01
+|    :| ,=< 0x00000012      jmp   0x14
+|    :`-`-> 0x00000014      mov   eax, 0x01
+\    `====< 0x00000019      jmp   0x6
+++++++++++++++++
+addr size traced ninstr jump       fail       fcns                              calls xrefs                                        
+-----------------------------------------------------------------------------------------------------------------------------------
+ 0x0    2      0      1 0x00000006             0x00000000                             
+ 0x2    2      0      1 0x0000000d             0x00000002                             
+ 0x4    2      0      1 0x00000014             0x00000004                             
+ 0x6    7      0      6 0x00000006 0x0000000d  0x00000000 0x00000002 0x00000004        0x00000002 0x00000004 0x00000000 0x00000019
+ 0xd    7      0      4 0x00000006 0x00000014  0x00000002 0x00000000 0x00000004        0x00000004 0x00000002
+0x14    7      0      2 0x00000006             0x00000004 0x00000002 0x00000000        0x00000004
+/ inq.0x0();
+|       ,=< 0x00000000      jmp   0x6
+/ inq.0x2();
+|      ,==< 0x00000002      jmp   0xd
+/ inq.0x4();
+|     ,===< 0x00000004      jmp   0x14
+|    .--`-> 0x00000006      mov   eax, 0x01
+|    :||,=< 0x0000000b      jmp   0xd
+|    :|``-> 0x0000000d      mov   eax, 0x01
+|    :| ,=< 0x00000012      jmp   0x14
+|    :`-`-> 0x00000014      mov   eax, 0x01
+\    `====< 0x00000019      jmp   0x6
+EOF
+EXPECT_ERR=
+RUN
+
 # The result should be a single block.
 # Because legacy RzAnalysis doesn't treat calls as block ending instructions.
 NAME=Merge of an call and fallthrough blocks.

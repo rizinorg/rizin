@@ -249,72 +249,120 @@ RZ_API bool rz_analysis_block_relocate(RzAnalysisBlock *block, ut64 addr, ut64 s
 	return true;
 }
 
+/**
+ * \brief Truncate \p bbi at \p addr and hand over the control flow targets of
+ * the truncated part to \p second.
+ *
+ * \param second The block taking over the instructions of the truncated part,
+ * or NULL if a block at the split address exists already and keeps its own
+ * size, instructions and targets (it was modified independently of \p bbi,
+ * e.g. by a previous merge).
+ */
+static void block_split_truncate_first(RzAnalysisBlock *bbi, ut64 addr, RzAnalysisBlock *second) {
+	if (second) {
+		second->jump = bbi->jump;
+		second->fail = bbi->fail;
+		// the sp at the split address must be calculated before the resize
+		second->sp_entry = rz_analysis_block_get_sp_at(bbi, addr);
+		second->switch_op = bbi->switch_op;
+	}
+
+	// resize the first block
+	rz_analysis_block_set_size(bbi, addr - bbi->addr);
+	if (second) {
+		bbi->jump = addr;
+		bbi->fail = UT64_MAX;
+		bbi->switch_op = NULL;
+	}
+	rz_analysis_block_update_hash(bbi);
+}
+
+/**
+ * \brief Add \p second and all blocks following it (up to \p end) to the
+ * functions of \p first.
+ *
+ * \p first may be the result of merging several blocks together (see
+ * rz_analysis_block_merge()). If its truncated tail consists of a chain of such
+ * blocks, all of them belong to its functions.
+ */
+static void block_split_add_second_to_fcns(RzAnalysisBlock *first, RzAnalysisBlock *second, ut64 end) {
+	RzAnalysisBlock *tail = second;
+	while (tail) {
+		RzListIter *iter;
+		RzAnalysisFunction *fcn;
+		rz_list_foreach (first->fcns, iter, fcn) {
+			rz_analysis_function_add_block(fcn, tail);
+		}
+		ut64 next_addr = tail->addr + tail->size;
+		if (next_addr >= end || next_addr <= tail->addr) {
+			break;
+		}
+		tail = rz_analysis_get_block_at(first->analysis, next_addr);
+	}
+}
+
 RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bbi, ut64 addr) {
-	RzAnalysis *analysis = bbi->analysis;
-	rz_return_val_if_fail(bbi && addr >= bbi->addr && addr < bbi->addr + bbi->size && addr != UT64_MAX, 0);
+	rz_return_val_if_fail(bbi && addr >= bbi->addr && addr < bbi->addr + bbi->size && addr != UT64_MAX, NULL);
 	if (addr == bbi->addr) {
 		rz_analysis_block_ref(bbi); // ref to be consistent with splitted return refcount
 		return bbi;
 	}
 
-	if (rz_analysis_get_block_at(bbi->analysis, addr)) {
-		// can't have two bbs at the same addr
-		return NULL;
+	RzAnalysis *analysis = bbi->analysis;
+	ut64 former_end = bbi->addr + bbi->size;
+
+	// If a block starts at the split address already, it becomes the second part.
+	RzAnalysisBlock *bb = rz_analysis_get_block_at(analysis, addr);
+	bool created = !bb;
+	if (created) {
+		// create the second block
+		bb = block_new(analysis, addr, former_end - addr);
+		if (!bb) {
+			rz_warn_if_reached();
+			return NULL;
+		}
+	} else {
+		rz_analysis_block_ref(bb); // ref to be consistent with splitted return refcount
 	}
 
-	// create the second block
-	RzAnalysisBlock *bb = block_new(analysis, addr, bbi->addr + bbi->size - addr);
-	if (!bb) {
-		return NULL;
+	block_split_truncate_first(bbi, addr, created ? bb : NULL);
+
+	if (created) {
+		// insert the second block into the tree
+		rz_rbtree_aug_insert(&analysis->bb_tree, &bb->addr, &bb->_rb, __bb_addr_cmp, NULL, __max_end);
 	}
-	bb->jump = bbi->jump;
-	bb->fail = bbi->fail;
-	bb->sp_entry = rz_analysis_block_get_sp_at(bbi, addr);
-	bb->switch_op = bbi->switch_op;
-
-	// resize the first block
-	rz_analysis_block_set_size(bbi, addr - bbi->addr);
-	bbi->jump = addr;
-	bbi->fail = UT64_MAX;
-	bbi->switch_op = NULL;
-	rz_analysis_block_update_hash(bbi);
-
-	// insert the second block into the tree
-	rz_rbtree_aug_insert(&analysis->bb_tree, &bb->addr, &bb->_rb, __bb_addr_cmp, NULL, __max_end);
 
 	// insert the second block into all functions of the first
-	RzListIter *iter;
-	RzAnalysisFunction *fcn;
-	rz_list_foreach (bbi->fcns, iter, fcn) {
-		rz_analysis_function_add_block(fcn, bb);
-	}
+	block_split_add_second_to_fcns(bbi, bb, former_end);
 
-	// recalculate offsets and sp deltas of instructions in both bb and bbi
-	int i;
-	i = 0;
-	while (i < bbi->ninstr && rz_analysis_block_get_op_offset(bbi, i) < bbi->size) {
-		i++;
-	}
-	int new_bbi_instr = i;
-	st16 sp_delta_base = i > 0 ? rz_analysis_block_get_op_sp_delta(bbi, i - 1) : 0;
-	if (bb->addr - bbi->addr == rz_analysis_block_get_op_offset(bbi, i)) {
-		// setting instructions of the second block only makes sense if the split happened on an instruction boundary
-		bb->ninstr = 0;
-		while (i < bbi->ninstr) {
-			ut16 off_op = rz_analysis_block_get_op_offset(bbi, i);
-			if (off_op >= bbi->size + bb->size) {
-				break;
-			}
-			bb->ninstr++;
-			rz_analysis_block_set_op_offset(bb, bb->ninstr - 1, off_op - bbi->size);
-			st16 sp_delta = rz_analysis_block_get_op_sp_delta(bbi, i);
-			if (sp_delta_base != ST16_MAX && sp_delta != ST16_MAX) {
-				rz_analysis_block_set_op_sp_delta(bb, bb->ninstr - 1, sp_delta - sp_delta_base);
-			}
+	if (created) {
+		// recalculate offsets and sp deltas of instructions in both bb and bbi
+		int i;
+		i = 0;
+		while (i < bbi->ninstr && rz_analysis_block_get_op_offset(bbi, i) < bbi->size) {
 			i++;
 		}
+		int new_bbi_instr = i;
+		st16 sp_delta_base = i > 0 ? rz_analysis_block_get_op_sp_delta(bbi, i - 1) : 0;
+		if (bb->addr - bbi->addr == rz_analysis_block_get_op_offset(bbi, i)) {
+			// setting instructions of the second block only makes sense if the split happened on an instruction boundary
+			bb->ninstr = 0;
+			while (i < bbi->ninstr) {
+				ut16 off_op = rz_analysis_block_get_op_offset(bbi, i);
+				if (off_op >= bbi->size + bb->size) {
+					break;
+				}
+				bb->ninstr++;
+				rz_analysis_block_set_op_offset(bb, bb->ninstr - 1, off_op - bbi->size);
+				st16 sp_delta = rz_analysis_block_get_op_sp_delta(bbi, i);
+				if (sp_delta_base != ST16_MAX && sp_delta != ST16_MAX) {
+					rz_analysis_block_set_op_sp_delta(bb, bb->ninstr - 1, sp_delta - sp_delta_base);
+				}
+				i++;
+			}
+		}
+		bbi->ninstr = new_bbi_instr;
 	}
-	bbi->ninstr = new_bbi_instr;
 	return bb;
 }
 

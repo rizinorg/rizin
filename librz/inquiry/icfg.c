@@ -1003,19 +1003,31 @@ static bool handle_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
 	return false;
 }
 
-static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
-	ConvertBundle *bundle = vis->visitor_data;
+/**
+ * \brief Checks if the node \p n has exactly one incoming/or outgoing fall-through edge (ignoring any call edge).
+ * If \p in_edge is true, all incoming edges are checked.
+ * Otherwise outgoing edges are checked.
+ * It returns the node on the other side of the edge if there is only a single one.
+ */
+static const RzGraphNode *node_has_one_ft_edge(RzGraph *graph, RzGraphNode *node, bool in_edge) {
+	RzIterator edge_iter;
+	if (in_edge) {
+		if (!rz_graph_in_edges(graph, node, &edge_iter)) {
+			// Has no in edges.
+			return false;
+		}
+	} else {
+		if (!rz_graph_out_edges(graph, node, &edge_iter)) {
+			// Has no out edges.
+			return false;
+		}
+	}
 	size_t n_falltrhu = 0;
 	size_t n_calls = 0;
 	size_t n_total = 0;
-	const RzICFGNode *calling_node = rz_graph_node_get_data(n);
-	RzIterator out_iter;
-	if (!rz_graph_out_edges(bundle->icfg->graph, n, &out_iter)) {
-		return;
-	}
-	const RzGraphNode *to_ft_node = NULL;
+	const RzGraphNode *neighbor = NULL;
 	RzGraphEdge *e;
-	rz_iterator_foreach(&out_iter, e) {
+	rz_iterator_foreach(&edge_iter, e) {
 		n_total++;
 		RzICFGEdgeType type = (utptr)rz_graph_edge_get_data(e);
 		switch (type) {
@@ -1024,16 +1036,24 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 			break;
 		case RZ_ICFG_EDGE_TYPE_FALLTHROUGH:
 			n_falltrhu++;
-			to_ft_node = rz_graph_edge_get_to(e);
+			neighbor = rz_graph_edge_get_to(e);
 			break;
 		default:
 			break;
 		}
 	}
-	rz_iterator_fini(&out_iter);
-	if (!to_ft_node || n_total - n_calls != 1 || n_falltrhu != 1) {
-		// This node doesn't have exactly one outgoing fallthrough edge and one call edge.
-		// The RzAnalysisBlocks cannot be merged together.
+	rz_iterator_fini(&edge_iter);
+	if (n_total - n_calls != 1 || n_falltrhu != 1) {
+		return NULL;
+	}
+	return neighbor;
+}
+
+static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
+	ConvertBundle *bundle = vis->visitor_data;
+	const RzICFGNode *calling_node = rz_graph_node_get_data(n);
+	const RzGraphNode *to_ft_node = node_has_one_ft_edge(bundle->icfg->graph, n, false);
+	if (!to_ft_node) {
 		return;
 	}
 	// Check the fall_through node for any other incoming edge.
@@ -1067,23 +1087,38 @@ static void merge_call_fallthru_blocks(RzGraphNode *n, RzGraphVisitor *vis) {
 static void create_add_block_to_fcn(RzGraphNode *n, RzGraphVisitor *vis) {
 	ConvertBundle *bundle = vis->visitor_data;
 	const RzICFGNode *cfg_node = rz_graph_node_get_data(n);
-	if (rz_set_u_contains(bundle->merged_blocks, cfg_node->addr)) {
-		// Block had a single incoming fall through edge and was merged into its
-		// predecessor. It is ignored.
-		return;
-	}
 
 	RzAnalysisBlock *ablock = rz_analysis_get_block_at(bundle->analysis, cfg_node->addr);
 	// TODO: Check block size. Resize or split if necessary.
 	if (ablock) {
 		// Already created.
 		if (cfg_node->size < ablock->size) {
-			// Block was already merged.
-			rz_set_u_add(bundle->merged_blocks, ablock->addr);
+			// The block was merged before, but
+			ut64 split_addr = cfg_node->addr + cfg_node->size;
+			RzGraphNode *split_node = rz_graph_find_node(bundle->icfg->graph, split_addr);
+			if (split_node) {
+				// Block was merged, but a new function was analyzed and found
+				// a JUMP edge to one of its merge points.
+				// Split it again.
+				if (!rz_analysis_block_split(ablock, cfg_node->addr + cfg_node->size)) {
+					// Invalid state from here on.
+					rz_warn_if_reached();
+				}
+				rz_set_u_delete(bundle->merged_blocks, ablock->addr);
+			} else {
+				// Block was already merged.
+				rz_set_u_add(bundle->merged_blocks, ablock->addr);
+			}
 		}
 		rz_analysis_function_add_block(bundle->fcn, ablock);
 		return;
 	}
+	if (rz_set_u_contains(bundle->merged_blocks, cfg_node->addr)) {
+		// Block had a single incoming fall through edge and was merged into its
+		// predecessor. It is ignored.
+		return;
+	}
+
 	ablock = rz_analysis_create_block(bundle->analysis, cfg_node->addr, cfg_node->size);
 	if (!ablock) {
 		RZ_LOG_ERROR("Failed to create analysis block at 0x%" PFMT64x "\n", cfg_node->addr);
