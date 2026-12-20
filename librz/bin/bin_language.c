@@ -84,6 +84,79 @@ static bool check_delphi_resources(const RzBinObject *o) {
 	return false;
 }
 
+static bool check_delphi_tobject_vmt(RzBinFile *bf, const RzBinObject *o) {
+	if (!bf || !bf->buf || !o->sections || !o->info) {
+		return false;
+	}
+	const ut8 w = o->info->bits == 64 ? 8 : (o->info->bits == 32 ? 4 : 0);
+	if (!w) {
+		return false;
+	}
+	static const ut8 needle_name[8] = "\x07TObject";
+	const size_t scan_limit = 64 * 1024;
+	ut8 *buf = NULL;
+	bool found = false;
+
+	void **it;
+	rz_pvector_foreach (o->sections, it) {
+		const RzBinSection *sec = *it;
+		if (!sec || sec->is_segment || RZ_STR_ISEMPTY(sec->name) || sec->size < (ut64)20 * w) {
+			continue;
+		}
+		if (!RZ_STR_EQ(sec->name, "CODE") && !RZ_STR_EQ(sec->name, ".text")) {
+			continue;
+		}
+		const size_t to_read = (size_t)RZ_MIN(sec->size, (ut64)scan_limit);
+		if (!buf) {
+			buf = malloc(scan_limit);
+			if (!buf) {
+				return false;
+			}
+		}
+		st64 got = rz_buf_read_at(bf->buf, sec->paddr, buf, to_read);
+		if (got < (st64)(20 * w)) {
+			continue;
+		}
+		const size_t len = (size_t)got;
+		const ut64 sec_va = sec->vaddr;
+		for (size_t idx = 0; idx + sizeof(needle_name) <= len; idx++) {
+			if (memcmp(buf + idx, needle_name, sizeof(needle_name)) != 0) {
+				continue;
+			}
+			const ut64 cn_va = sec_va + idx;
+			const size_t min_i2 = (size_t)8 * w;
+			for (size_t i2 = min_i2; i2 + (size_t)3 * w <= len; i2 += w) {
+				const ut64 ptr = w == 8 ? rz_read_at_le64(buf, i2) : (ut64)rz_read_at_le32(buf, i2);
+				if (ptr != cn_va) {
+					continue;
+				}
+				const size_t s0 = i2 - min_i2;
+				const ut64 self_va = w == 8 ? rz_read_at_le64(buf, s0) : (ut64)rz_read_at_le32(buf, s0);
+				const ut64 s0_va = sec_va + s0;
+				if (self_va > s0_va) {
+					const ut64 delta = self_va - s0_va;
+					if (delta == (ut64)19 * w || delta == (ut64)22 * w || delta == (ut64)25 * w) {
+						found = true;
+						break;
+					}
+				}
+			}
+			if (found) {
+				break;
+			}
+		}
+		if (found) {
+			break;
+		}
+	}
+	free(buf);
+	return found;
+}
+
+static bool check_delphi_pe(RzBinFile *bf, const RzBinObject *o) {
+	return check_delphi_resources(o) || check_delphi_tobject_vmt(bf, o);
+}
+
 /**
  * \brief Tries to detect which language is used in the binary based on symbols and libraries
  *
@@ -218,7 +291,7 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 			}
 		}
 	}
-	if (is_pe && check_delphi_resources(o)) {
+	if (is_pe && check_delphi_pe(binfile, o)) {
 		info->lang = "pascal";
 		return RZ_BIN_LANGUAGE_PASCAL;
 	}
