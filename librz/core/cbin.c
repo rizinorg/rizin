@@ -3510,6 +3510,13 @@ static bool map_as_table_row_cb(void *user, const char *k, const char *v) {
 	return true;
 }
 
+/**
+ * \brief Print general binary info for \p bf using \p state.
+ * \param core The RzCore instance.
+ * \param bf The binary file to inspect.
+ * \param state The command output state.
+ * \return true on success, false if \p bf, its loaded object, or binary info is missing.
+ */
 RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
 	rz_return_val_if_fail(core && state, false);
 
@@ -3517,7 +3524,7 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 	RzBinInfo *info = o ? (RzBinInfo *)rz_bin_object_get_info(o) : NULL;
 	RzBinPlugin *plugin = rz_bin_file_cur_plugin(bf);
 	ut64 laddr = rz_bin_get_laddr(core->bin);
-	if (!bf) {
+	if (!bf || !bf->o || !info) {
 		return false;
 	}
 	RzBinObject *obj = bf->o;
