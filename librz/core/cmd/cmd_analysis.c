@@ -6283,6 +6283,56 @@ RZ_IPI RzCmdStatus rz_print_analysis_details_handler(RzCore *core, int argc, con
 	return RZ_CMD_STATUS_OK;
 }
 
+RZ_IPI RzCmdStatus rz_analyze_com_guids_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	const bool annotate = state->mode == RZ_OUTPUT_MODE_STANDARD;
+	RzPVector *hits = rz_core_com_guid_scan(core, annotate);
+	if (!hits) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	void **it;
+	switch (state->mode) {
+	case RZ_OUTPUT_MODE_STANDARD:
+		rz_pvector_foreach (hits, it) {
+			const RzCoreComGuidHit *hit = *it;
+			rz_cons_printf(core->cons, "0x%08" PFMT64x " %-10s {%s} %s\n",
+				hit->vaddr, hit->section, hit->guid, hit->name);
+		}
+		break;
+	case RZ_OUTPUT_MODE_JSON:
+		pj_a(state->d.pj);
+		rz_pvector_foreach (hits, it) {
+			const RzCoreComGuidHit *hit = *it;
+			pj_o(state->d.pj);
+			pj_kn(state->d.pj, "vaddr", hit->vaddr);
+			pj_ks(state->d.pj, "section", hit->section);
+			pj_ks(state->d.pj, "guid", hit->guid);
+			pj_ks(state->d.pj, "name", hit->name);
+			pj_end(state->d.pj);
+		}
+		pj_end(state->d.pj);
+		break;
+	case RZ_OUTPUT_MODE_QUIET:
+		rz_pvector_foreach (hits, it) {
+			const RzCoreComGuidHit *hit = *it;
+			rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", hit->vaddr, hit->name);
+		}
+		break;
+	case RZ_OUTPUT_MODE_TABLE:
+		rz_cmd_state_output_set_columnsf(state, "Xsss", "vaddr", "section", "guid", "name");
+		rz_pvector_foreach (hits, it) {
+			const RzCoreComGuidHit *hit = *it;
+			rz_table_add_rowf(state->d.t, "Xsss", hit->vaddr, hit->section, hit->guid, hit->name);
+		}
+		break;
+	default:
+		rz_pvector_free(hits);
+		rz_warn_if_reached();
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_pvector_free(hits);
+	return RZ_CMD_STATUS_OK;
+}
+
 RZ_IPI RzCmdStatus rz_analyze_all_unresolved_jumps_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_analysis_resolve_jumps(core);
 	return RZ_CMD_STATUS_OK;

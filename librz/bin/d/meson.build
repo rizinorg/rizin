@@ -176,3 +176,13 @@ format_files = [
 install_data(format_files,
   install_dir: join_paths(rizin_sdb, 'format')
 )
+
+custom_target('com_guids.sdb',
+  input: 'com_guids.sdb.txt',
+  output: 'com_guids.sdb',
+  command: sdb_gen_cmd,
+  depends: sdb_exe,
+  build_by_default: true,
+  install: true,
+  install_dir: join_paths(rizin_sdb, 'format')
+)

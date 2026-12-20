@@ -4309,6 +4309,14 @@ static const RzCmdDescHelp analyze_recursively_all_function_types_help = {
 	.args = analyze_recursively_all_function_types_args,
 };
 
+static const RzCmdDescArg analyze_com_guids_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_com_guids_help = {
+	.summary = "Scan and annotate well-known Windows COM CLSID/IID GUIDs",
+	.args = analyze_com_guids_args,
+};
+
 static const RzCmdDescArg print_analysis_details_args[] = {
 	{ 0 },
 };
@@ -23420,6 +23428,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analyze_recursively_all_function_types_cd = rz_cmd_desc_argv_new(core->rcmd, aaf_cd, "aaft", rz_analyze_recursively_all_function_types_handler, &analyze_recursively_all_function_types_help);
 	rz_warn_if_fail(analyze_recursively_all_function_types_cd);
+
+	RzCmdDesc *analyze_com_guids_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aag", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_analyze_com_guids_handler, &analyze_com_guids_help);
+	rz_warn_if_fail(analyze_com_guids_cd);
 
 	RzCmdDesc *print_analysis_details_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aai", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_print_analysis_details_handler, &print_analysis_details_help);
 	rz_warn_if_fail(print_analysis_details_cd);

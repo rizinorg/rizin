@@ -350,3 +350,16 @@ path = "cross-compile/**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 RizinOrg <info@rizin.re>"
 SPDX-License-Identifier = "LGPL-3.0-only"
+
+# Extracted from mingw-w64 public Windows headers (mingw-w64-common 14.0.0-1,
+# https://www.mingw-w64.org/, including Wine/CodeWeavers IDL headers bundled in
+# mingw-w64-headers) plus curated Microsoft Docs COM CLSIDs/IIDs.
+[[annotations]]
+path = "librz/bin/d/com_guids.sdb.txt"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2009-2016 the mingw-w64 project",
+  "the Wine project",
+  "2026 RizinOrg <info@rizin.re>",
+]
+SPDX-License-Identifier = "ZPL-2.1 AND LGPL-2.1-or-later AND LGPL-2.0-or-later AND LGPL-3.0-only"
