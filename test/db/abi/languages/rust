@@ -27,3 +27,33 @@ lea rcx, qword sym.__libc_csu_init
 lea rdi, qword main
 EOF
 RUN
+
+NAME=LANGUAGES : stripped ELF rust compiler version and auto-loaded core types
+FILE=bins/elf/rust_stripped
+CMDS=<<EOF
+iI~compiler,lang
+ts rust_str
+ts rust_panic_location
+EOF
+EXPECT=<<EOF
+compiler rustc version 1.91.0 (f8297e351 2025-10-28) Linker: LLD 21.1.2 (/checkout/src/llvm-project/llvm 8c30b9c5098bdff1d3d9a2d460ee091cd1171e60)
+lang     rust
+pf "zx8 ptr len"
+pf "zx8d4d4 file_ptr file_len line col"
+EOF
+RUN
+
+NAME=LANGUAGES : stripped PE rust commit hash and auto-loaded core types
+FILE=bins/pe/rust_stripped.exe
+CMDS=<<EOF
+iI~compiler,lang
+ts rust_str
+ts rust_slice
+EOF
+EXPECT=<<EOF
+compiler rustc (commit f8297e351a40c1439a467bbbb6879088047f50b3) Linker 02.46
+lang     rust
+pf "zx8 ptr len"
+pf "px8 ptr len"
+EOF
+RUN
