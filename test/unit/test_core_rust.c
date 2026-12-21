@@ -500,6 +500,517 @@ static bool test_rust_arm64_main_adr_str_sp_and_clobber(void) {
 	mu_end;
 }
 
+static bool test_rust_x86_32_strings_and_main(void) {
+	ut8 *mem = calloc(1, RUST_TEST_MEM_SIZE);
+	mu_assert_notnull(mem, "calloc mem");
+
+	static const char s_pic[] = "rust_x86_32_pic_str";
+	static const char s_push[] = "rust_x86_32_push_str";
+	memcpy(mem + RUST_TEST_RODATA_VA, s_pic, sizeof(s_pic) - 1);
+	memcpy(mem + RUST_TEST_RODATA_VA + RUST_TEST_STR2_OFF, s_push, sizeof(s_push) - 1);
+
+	/*
+	 * main @ 0x1000: PIC lang_start_internal wrapper + code &str literals:
+	 *   call $+5; pop ebx; add ebx, 0x1000  -> ebx = 0x2005 (GOT)
+	 *   lea edx, [ebx - 0x1005 + 0x40]      -> edx = 0x1040 (user_main)
+	 *   mov [ebp - 0xc], edx
+	 *   lea edx, [ebx - 5]                  -> edx = 0x2000 (vtable in .rodata)
+	 *   lea esi, [ebp - 0xc]
+	 *   push edx; push esi; call 0x1080     -> lang_start_internal
+	 *   ret
+	 */
+	ut8 *p = mem + RUST_TEST_TEXT_VA;
+	// call $+5 (0x1005)
+	*p++ = 0xe8;
+	rz_write_le32(p, 0);
+	p += 4;
+	// pop ebx (ebx = 0x1005)
+	*p++ = 0x5b;
+	// add ebx, 0x1000 (ebx = 0x2005)
+	*p++ = 0x81;
+	*p++ = 0xc3;
+	rz_write_le32(p, 0x1000);
+	p += 4;
+	// lea edx, [ebx + (0x1040 - 0x2005)]
+	*p++ = 0x8d;
+	*p++ = 0x93;
+	rz_write_le32(p, (ut32)(RUST_TEST_USER_MAIN_VA - 0x2005));
+	p += 4;
+	// mov [ebp - 0xc], edx
+	*p++ = 0x89;
+	*p++ = 0x55;
+	*p++ = 0xf4;
+	// lea edx, [ebx - 5] -> 0x2000 (.rodata vtable)
+	*p++ = 0x8d;
+	*p++ = 0x93;
+	rz_write_le32(p, (ut32)(RUST_TEST_RODATA_VA - 0x2005));
+	p += 4;
+	// lea esi, [ebp - 0xc]
+	*p++ = 0x8d;
+	*p++ = 0x75;
+	*p++ = 0xf4;
+	// push edx; push esi; call 0x1080; ret
+	*p++ = 0x52;
+	*p++ = 0x56;
+	ut64 call_pc = (ut64)(p - mem);
+	*p++ = 0xe8;
+	rz_write_le32(p, (ut32)(RUST_TEST_LANG_START_VA - (call_pc + 5)));
+	p += 4;
+	*p++ = 0xc3;
+
+	/* user_main @ 0x1040: PIC LEA + MOV imm32 &str, and cdecl PUSH len; PUSH ptr &str */
+	p = mem + RUST_TEST_USER_MAIN_VA;
+	// call $+5 (0x1045); pop ebx; add ebx, 0xfbb -> ebx = 0x2000
+	*p++ = 0xe8;
+	rz_write_le32(p, 0);
+	p += 4;
+	*p++ = 0x5b;
+	*p++ = 0x81;
+	*p++ = 0xc3;
+	rz_write_le32(p, 0x2000 - 0x1045);
+	p += 4;
+	// lea eax, [ebx + 0] (0x2000); mov edx, len(s_pic)
+	*p++ = 0x8d;
+	*p++ = 0x83;
+	rz_write_le32(p, 0);
+	p += 4;
+	*p++ = 0xba;
+	rz_write_le32(p, (ut32)(sizeof(s_pic) - 1));
+	p += 4;
+	// push imm8 len(s_push); push imm32 (0x2040)
+	*p++ = 0x6a;
+	*p++ = (ut8)(sizeof(s_push) - 1);
+	*p++ = 0x68;
+	rz_write_le32(p, RUST_TEST_RODATA_VA + RUST_TEST_STR2_OFF);
+	p += 4;
+	*p++ = 0xc3;
+
+	RzCore *core = rust_test_core_new("x86", mem, RUST_TEST_MEM_SIZE);
+	free(mem);
+	mu_assert_notnull(core, "rust_test_core_new x86-32");
+	rz_config_set_integer(core->config, "asm.bits", RUST_TEST_ARCH_BITS_32);
+	rz_flag_set(core->flags, "main", RUST_TEST_TEXT_VA, 1);
+
+	RzCoreRustInfo *info = rz_core_analysis_recover_rust_metadata(core);
+	mu_assert_notnull(info, "recover x86-32 rust metadata");
+	mu_assert_eq(info->main_addr, RUST_TEST_USER_MAIN_VA, "x86-32 PIC user main recovered");
+	mu_assert_eq(info->lang_start_addr, RUST_TEST_LANG_START_VA, "x86-32 PIC lang_start recovered");
+	mu_assert_true(info->code_strings_recovered >= 2, "x86-32 PIC + push code strings recovered");
+	mu_assert_notnull(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, RUST_TEST_RODATA_VA),
+		"x86-32 PIC string registered");
+	mu_assert_notnull(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, RUST_TEST_RODATA_VA + RUST_TEST_STR2_OFF),
+		"x86-32 push string registered");
+	rz_core_rust_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_rust_arm32_strings_and_main(void) {
+	ut8 *mem = calloc(1, RUST_TEST_MEM_SIZE);
+	mu_assert_notnull(mem, "calloc mem");
+
+	static const char s_arm[] = "rust_arm32_literal";
+	memcpy(mem + RUST_TEST_RODATA_VA, s_arm, sizeof(s_arm) - 1);
+
+	/*
+	 * main @ 0x1000: ARM32 PIC literal-pool lang_start_internal wrapper:
+	 *   0x1000: ldr r0, [pc, #0x24]   ; lit @ 0x102c = 0x1040 - 0x1010 = 0x30
+	 *   0x1004: ldr r1, [pc, #0x24]   ; lit @ 0x1030 = 0x2000 - 0x1018 = 0xfe8
+	 *   0x1008: add r0, pc, r0        ; pc+8 = 0x1010 -> r0 = 0x1040
+	 *   0x100c: str r0, [sp, #4]
+	 *   0x1010: add r1, pc, r1        ; pc+8 = 0x1018 -> r1 = 0x2000 (.rodata vtable)
+	 *   0x1014: add r0, sp, #4
+	 *   0x1018: bl  0x1080            ; lang_start_internal
+	 *   0x101c: bx  lr
+	 */
+	ut8 *p = mem + RUST_TEST_TEXT_VA;
+	rz_write_le32(p + 0x00, 0xe59f0024U); // ldr r0, [pc, #0x24]
+	rz_write_le32(p + 0x04, 0xe59f1024U); // ldr r1, [pc, #0x24]
+	rz_write_le32(p + 0x08, 0xe08f0000U); // add r0, pc, r0
+	rz_write_le32(p + 0x0c, 0xe58d0004U); // str r0, [sp, #4]
+	rz_write_le32(p + 0x10, 0xe08f1001U); // add r1, pc, r1
+	rz_write_le32(p + 0x14, 0xe28d0004U); // add r0, sp, #4
+	// bl 0x1080 from 0x1018: (0x1080 - (0x1018 + 8)) >> 2 = 0x60 >> 2 = 0x18
+	rz_write_le32(p + 0x18, 0xeb000018U);
+	rz_write_le32(p + 0x1c, 0xe12fff1eU); // bx lr
+	rz_write_le32(p + 0x2c, RUST_TEST_USER_MAIN_VA - 0x1010);
+	rz_write_le32(p + 0x30, RUST_TEST_RODATA_VA - 0x1018);
+
+	/* user_main @ 0x1040: MOVW/MOVT r0, 0x2000; MOV r1, #len; BX LR */
+	p = mem + RUST_TEST_USER_MAIN_VA;
+	// movw r0, #0x2000: cond=e, 00110000, imm4=2, rd=0, imm12=0 -> 0xe3020000
+	rz_write_le32(p + 0x00, 0xe3020000U);
+	// movt r0, #0x0000: 0xe3400000
+	rz_write_le32(p + 0x04, 0xe3400000U);
+	// mov r1, #(sizeof(s_arm) - 1)
+	rz_write_le32(p + 0x08, 0xe3a01000U | (ut32)(sizeof(s_arm) - 1));
+	rz_write_le32(p + 0x0c, 0xe12fff1eU); // bx lr
+
+	RzCore *core = rust_test_core_new("arm", mem, RUST_TEST_MEM_SIZE);
+	free(mem);
+	mu_assert_notnull(core, "rust_test_core_new arm32");
+	rz_config_set_integer(core->config, "asm.bits", RUST_TEST_ARCH_BITS_32);
+	rz_flag_set(core->flags, "main", RUST_TEST_TEXT_VA, 1);
+
+	RzCoreRustInfo *info = rz_core_analysis_recover_rust_metadata(core);
+	mu_assert_notnull(info, "recover arm32 rust metadata");
+	mu_assert_eq(info->main_addr, RUST_TEST_USER_MAIN_VA, "arm32 PIC user main recovered");
+	mu_assert_eq(info->lang_start_addr, RUST_TEST_LANG_START_VA, "arm32 PIC lang_start recovered");
+	mu_assert_true(info->code_strings_recovered >= 1, "arm32 code string recovered");
+	mu_assert_notnull(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, RUST_TEST_RODATA_VA),
+		"arm32 string registered");
+	rz_core_rust_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_rust_stripped_panic_noreturn_propagation(void) {
+	ut8 *mem = calloc(1, RUST_TEST_MEM_SIZE);
+	mu_assert_notnull(mem, "calloc mem");
+
+	/* Place a core::panic::Location at 0x2000 pointing to "src/app.rs" at 0x2020 */
+	static const char path[] = "src/app.rs";
+	const ut64 loc_va = RUST_TEST_RODATA_VA;
+	const ut64 path_va = RUST_TEST_RODATA_VA + 0x20;
+	memcpy(mem + path_va, path, sizeof(path) - 1);
+	rz_write_le64(mem + loc_va, path_va);
+	rz_write_le64(mem + loc_va + 8, sizeof(path) - 1);
+	rz_write_le32(mem + loc_va + 16, 42);
+	rz_write_le32(mem + loc_va + 20, 5);
+
+	/*
+	 * Two panic sites calling stripped diverging panic fn @ 0x1060 (no RET, ends in ud2),
+	 * and two sites calling a returning #[track_caller] fn @ 0x1080 (contains RET).
+	 */
+	const ut64 panic_fn_va = 0x1060;
+	const ut64 track_caller_va = 0x1080;
+	ut8 *p = mem + RUST_TEST_TEXT_VA;
+
+	// Site 1 @ 0x1000: lea rdi, [rip + disp -> 0x2000]; call 0x1060
+	ut64 pc = (ut64)(p - mem);
+	*p++ = 0x48;
+	*p++ = 0x8d;
+	*p++ = 0x3d;
+	rz_write_le32(p, (ut32)(loc_va - (pc + 7)));
+	p += 4;
+	pc = (ut64)(p - mem);
+	*p++ = 0xe8;
+	rz_write_le32(p, (ut32)(panic_fn_va - (pc + 5)));
+	p += 4;
+
+	// Site 2 @ 0x100c: lea rdi, [rip + disp -> 0x2000]; call 0x1060
+	pc = (ut64)(p - mem);
+	*p++ = 0x48;
+	*p++ = 0x8d;
+	*p++ = 0x3d;
+	rz_write_le32(p, (ut32)(loc_va - (pc + 7)));
+	p += 4;
+	pc = (ut64)(p - mem);
+	*p++ = 0xe8;
+	rz_write_le32(p, (ut32)(panic_fn_va - (pc + 5)));
+	p += 4;
+
+	// Track-caller site 1 @ 0x1018: lea rdi, [rip + disp -> 0x2000]; call 0x1080
+	pc = (ut64)(p - mem);
+	*p++ = 0x48;
+	*p++ = 0x8d;
+	*p++ = 0x3d;
+	rz_write_le32(p, (ut32)(loc_va - (pc + 7)));
+	p += 4;
+	pc = (ut64)(p - mem);
+	*p++ = 0xe8;
+	rz_write_le32(p, (ut32)(track_caller_va - (pc + 5)));
+	p += 4;
+
+	// Track-caller site 2 @ 0x1024: lea rdi, [rip + disp -> 0x2000]; call 0x1080
+	pc = (ut64)(p - mem);
+	*p++ = 0x48;
+	*p++ = 0x8d;
+	*p++ = 0x3d;
+	rz_write_le32(p, (ut32)(loc_va - (pc + 7)));
+	p += 4;
+	pc = (ut64)(p - mem);
+	*p++ = 0xe8;
+	rz_write_le32(p, (ut32)(track_caller_va - (pc + 5)));
+	p += 4;
+	*p++ = 0xc3;
+
+	// Stripped diverging panic callee @ 0x1060: ud2 (0f 0b)
+	mem[panic_fn_va] = 0x0f;
+	mem[panic_fn_va + 1] = 0x0b;
+
+	// Returning #[track_caller] callee @ 0x1080: xor eax, eax; ret
+	mem[track_caller_va] = 0x31;
+	mem[track_caller_va + 1] = 0xc0;
+	mem[track_caller_va + 2] = 0xc3;
+
+	RzCore *core = rust_test_core_new("x86", mem, RUST_TEST_MEM_SIZE);
+	free(mem);
+	mu_assert_notnull(core, "rust_test_core_new noreturn");
+
+	RzCoreRustInfo *info = rz_core_analysis_recover_rust_metadata(core);
+	mu_assert_notnull(info, "recover noreturn metadata");
+	mu_assert_eq(info->noreturn_panics_marked, 1, "exactly 1 diverging panic callee marked noreturn");
+	mu_assert_true(rz_analysis_noreturn_at_addr(core->analysis, panic_fn_va),
+		"diverging panic callee marked noreturn");
+	mu_assert_false(rz_analysis_noreturn_at_addr(core->analysis, track_caller_va),
+		"returning #[track_caller] callee must NOT be marked noreturn");
+	rz_core_rust_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_rust_noreturn_false_positive_guards(void) {
+	ut8 *mem = calloc(1, RUST_TEST_MEM_SIZE);
+	mu_assert_notnull(mem, "calloc mem");
+
+	static const char path[] = "src/guard.rs";
+	const ut64 loc_va = RUST_TEST_RODATA_VA;
+	const ut64 path_va = RUST_TEST_RODATA_VA + 0x20;
+	memcpy(mem + path_va, path, sizeof(path) - 1);
+	rz_write_le64(mem + loc_va, path_va);
+	rz_write_le64(mem + loc_va + 8, sizeof(path) - 1);
+	rz_write_le32(mem + loc_va + 16, 10);
+	rz_write_le32(mem + loc_va + 20, 1);
+
+	const ut64 helper_va = 0x1050;
+	const ut64 long_ret_va = 0x1060; // >48 NOPs + call helper + ret (must NOT be noreturn)
+	const ut64 ujmp_va = 0x10b0; // jmp rax (must NOT be noreturn)
+	const ut64 jmp_ret_va = 0x10b8; // jmp helper (must NOT be noreturn)
+	const ut64 data_only_target_va = 0x10c0; // ud2, only referenced from non-exec .rodata
+	const ut64 trap_va = 0x10c8; // ud2 (noreturn)
+	const ut64 tail_trap_va = 0x10d0; // jmp trap_va (fixed-point noreturn)
+
+	// helper @ 0x1050: ret
+	mem[helper_va] = 0xc3;
+	// long_ret @ 0x1060: call helper; 50x nop; ret
+	mem[long_ret_va] = 0xe8;
+	rz_write_le32(mem + long_ret_va + 1, (ut32)(helper_va - (long_ret_va + 5)));
+	memset(mem + long_ret_va + 5, 0x90, 50);
+	mem[long_ret_va + 55] = 0xc3;
+	// ujmp @ 0x10b0: jmp rax (ff e0)
+	mem[ujmp_va] = 0xff;
+	mem[ujmp_va + 1] = 0xe0;
+	// jmp_ret @ 0x10b8: jmp helper
+	mem[jmp_ret_va] = 0xe9;
+	rz_write_le32(mem + jmp_ret_va + 1, (ut32)(helper_va - (jmp_ret_va + 5)));
+	// data_only_target @ 0x10c0: ud2
+	mem[data_only_target_va] = 0x0f;
+	mem[data_only_target_va + 1] = 0x0b;
+	// trap @ 0x10c8: ud2
+	mem[trap_va] = 0x0f;
+	mem[trap_va + 1] = 0x0b;
+	// tail_trap @ 0x10d0: jmp trap_va
+	mem[tail_trap_va] = 0xe9;
+	rz_write_le32(mem + tail_trap_va + 1, (ut32)(trap_va - (tail_trap_va + 5)));
+
+	// Call sites in .text (each with trailing ud2 so call_count >= 1 suffices)
+	const ut64 targets[] = { long_ret_va, ujmp_va, jmp_ret_va, trap_va, tail_trap_va };
+	ut8 *p = mem + RUST_TEST_TEXT_VA;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(targets); i++) {
+		ut64 pc = (ut64)(p - mem);
+		*p++ = 0x48;
+		*p++ = 0x8d;
+		*p++ = 0x3d;
+		rz_write_le32(p, (ut32)(loc_va - (pc + 7)));
+		p += 4;
+		pc = (ut64)(p - mem);
+		*p++ = 0xe8;
+		rz_write_le32(p, (ut32)(targets[i] - (pc + 5)));
+		p += 4;
+		*p++ = 0x0f;
+		*p++ = 0x0b;
+	}
+
+	// Non-executable bytes in .rodata @ 0x2080 decoding as: call data_only_target_va; ud2
+	const ut64 data_xref_pc = RUST_TEST_RODATA_VA + 0x80;
+	mem[data_xref_pc] = 0xe8;
+	rz_write_le32(mem + data_xref_pc + 1, (ut32)(data_only_target_va - (data_xref_pc + 5)));
+	mem[data_xref_pc + 5] = 0x0f;
+	mem[data_xref_pc + 6] = 0x0b;
+
+	RzCore *core = rust_test_core_new("x86", mem, RUST_TEST_MEM_SIZE);
+	free(mem);
+	mu_assert_notnull(core, "rust_test_core_new noreturn guards");
+	rz_analysis_xrefs_set(core->analysis, data_xref_pc, loc_va, RZ_ANALYSIS_XREF_TYPE_DATA);
+
+	// Tier 1 symbol checks: payload/drop_in_place rejected, real panic & v0 rust_begin_unwind accepted
+	const ut64 sym_payload_va = 0x10d8;
+	const ut64 sym_drop_va = 0x10dc;
+	const ut64 sym_real_va = 0x10e0;
+	const ut64 sym_v0_va = 0x10e4;
+	rz_analysis_create_function(core->analysis,
+		"<std::panicking::begin_panic::PanicPayload<A> as core::panic::PanicPayload>::take_box",
+		sym_payload_va, RZ_ANALYSIS_FCN_TYPE_FCN);
+	rz_analysis_create_function(core->analysis,
+		"core::ptr::drop_in_place<std::panicking::begin_panic_handler::FormatStringPayload>",
+		sym_drop_va, RZ_ANALYSIS_FCN_TYPE_FCN);
+	rz_analysis_create_function(core->analysis,
+		"std::panicking::begin_panic::h1234", sym_real_va, RZ_ANALYSIS_FCN_TYPE_FCN);
+	rz_analysis_create_function(core->analysis,
+		"__rustc[8068f81614cfe5c]::rust_begin_unwind", sym_v0_va, RZ_ANALYSIS_FCN_TYPE_FCN);
+
+	RzCoreRustInfo *info = rz_core_analysis_recover_rust_metadata(core);
+	mu_assert_notnull(info, "recover noreturn guards metadata");
+	mu_assert_false(rz_analysis_noreturn_at_addr(core->analysis, long_ret_va),
+		"long returning callee with call must NOT be noreturn");
+	mu_assert_false(rz_analysis_noreturn_at_addr(core->analysis, ujmp_va),
+		"indirect-jmp thunk must NOT be noreturn");
+	mu_assert_false(rz_analysis_noreturn_at_addr(core->analysis, jmp_ret_va),
+		"tail-jmp to returning helper must NOT be noreturn");
+	mu_assert_false(rz_analysis_noreturn_at_addr(core->analysis, data_only_target_va),
+		"non-exec xref source must NOT propagate noreturn");
+	mu_assert_true(rz_analysis_noreturn_at_addr(core->analysis, trap_va),
+		"trap callee marked noreturn");
+	mu_assert_true(rz_analysis_noreturn_at_addr(core->analysis, tail_trap_va),
+		"tail-jmp to known noreturn callee marked noreturn");
+	mu_assert_false(rz_analysis_noreturn_at_addr(core->analysis, sym_payload_va),
+		"PanicPayload::take_box must NOT be noreturn");
+	mu_assert_false(rz_analysis_noreturn_at_addr(core->analysis, sym_drop_va),
+		"drop_in_place<FormatStringPayload> must NOT be noreturn");
+	mu_assert_true(rz_analysis_noreturn_at_addr(core->analysis, sym_real_va),
+		"std::panicking::begin_panic marked noreturn");
+	mu_assert_true(rz_analysis_noreturn_at_addr(core->analysis, sym_v0_va),
+		"v0 __rustc::rust_begin_unwind marked noreturn");
+
+	rz_core_rust_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_rust_arm_thumb_skip_and_cret(void) {
+	ut8 *mem = calloc(1, RUST_TEST_MEM_SIZE);
+	mu_assert_notnull(mem, "calloc mem");
+
+	static const char s_arm[] = "rust_thumb_guard";
+	memcpy(mem + RUST_TEST_RODATA_VA, s_arm, sizeof(s_arm) - 1);
+
+	// Valid ARM32 MOVW/MOVT + MOV r1, #len @ 0x1000
+	ut8 *p = mem + RUST_TEST_TEXT_VA;
+	rz_write_le32(p + 0x00, 0xe3020000U); // movw r0, #0x2000
+	rz_write_le32(p + 0x04, 0xe3400000U); // movt r0, #0x0000
+	rz_write_le32(p + 0x08, 0xe3a01000U | (ut32)(sizeof(s_arm) - 1));
+	rz_write_le32(p + 0x0c, 0xe12fff1eU); // bx lr
+
+	// Thumb mode (asm.bits == 16): ARM32 decoder must NOT run
+	RzCore *thumb = rust_test_core_new("arm", mem, RUST_TEST_MEM_SIZE);
+	mu_assert_notnull(thumb, "rust_test_core_new arm thumb");
+	rz_config_set_integer(thumb->config, "asm.bits", 16);
+	RzCoreRustInfo *tinfo = rz_core_analysis_recover_rust_metadata(thumb);
+	mu_assert_notnull(tinfo, "recover thumb metadata");
+	mu_assert_eq(tinfo->code_strings_recovered, 0, "ARM32 decoder must not run in Thumb mode");
+	rz_core_rust_info_free(tinfo);
+	rz_core_free(thumb);
+
+	// ARM32 analyzed callee with conditional return popeq {r4, pc} (0x08bd8010)
+	memset(mem, 0, RUST_TEST_MEM_SIZE);
+	static const char path[] = "src/arm.rs";
+	const ut64 loc_va = RUST_TEST_RODATA_VA;
+	const ut64 path_va = RUST_TEST_RODATA_VA + 0x10;
+	memcpy(mem + path_va, path, sizeof(path) - 1);
+	rz_write_le32(mem + loc_va, (ut32)path_va);
+	rz_write_le32(mem + loc_va + 4, (ut32)(sizeof(path) - 1));
+	rz_write_le32(mem + loc_va + 8, 7);
+	rz_write_le32(mem + loc_va + 12, 2);
+
+	const ut64 cret_fn_va = 0x1040;
+	rz_write_le32(mem + cret_fn_va, 0x08bd8010U); // popeq {r4, pc}
+	rz_write_le32(mem + cret_fn_va + 4, 0xe7f000f0U); // udf (trap)
+	// Call site @ 0x1000: bl 0x1040; bl 0x1040 (via two xrefs)
+	rz_write_le32(mem + RUST_TEST_TEXT_VA, 0xeb00000eU); // bl 0x1040
+	rz_write_le32(mem + RUST_TEST_TEXT_VA + 4, 0xe7f000f0U); // udf
+
+	RzCore *arm = rust_test_core_new("arm", mem, RUST_TEST_MEM_SIZE);
+	free(mem);
+	mu_assert_notnull(arm, "rust_test_core_new arm32 cret");
+	rz_config_set_integer(arm->config, "asm.bits", RUST_TEST_ARCH_BITS_32);
+	RzAnalysisFunction *fcn = rz_analysis_create_function(arm->analysis, "sym.cret_fn",
+		cret_fn_va, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb = rz_analysis_create_block(arm->analysis, cret_fn_va, 8);
+	rz_analysis_function_add_block(fcn, bb);
+	rz_analysis_block_unref(bb);
+	rz_analysis_xrefs_set(arm->analysis, RUST_TEST_TEXT_VA, loc_va, RZ_ANALYSIS_XREF_TYPE_DATA);
+
+	RzCoreRustInfo *ainfo = rz_core_analysis_recover_rust_metadata(arm);
+	mu_assert_notnull(ainfo, "recover arm32 cret metadata");
+	mu_assert_false(rz_analysis_noreturn_at_addr(arm->analysis, cret_fn_va),
+		"ARM32 function with conditional return (CRET) must NOT be noreturn");
+	rz_core_rust_info_free(ainfo);
+	rz_core_free(arm);
+	mu_end;
+}
+
+static bool test_rust_x86_32_got_eax_and_clobbers(void) {
+	ut8 *mem = calloc(1, RUST_TEST_MEM_SIZE);
+	mu_assert_notnull(mem, "calloc mem");
+
+	static const char s_stale[] = "stale_got_str";
+	memcpy(mem + RUST_TEST_RODATA_VA, s_stale, sizeof(s_stale) - 1);
+
+	/*
+	 * main @ 0x1000 using 5-byte ADD eax, imm32 (0x05):
+	 *   call $+5 (0x1005); pop eax; add eax, 0x0ffb -> eax = 0x2000
+	 *   lea edx, [eax - 0xfc0] -> 0x1040 (user_main)
+	 *   push edx; call 0x1080; ret
+	 */
+	ut8 *p = mem + RUST_TEST_TEXT_VA;
+	*p++ = 0xe8;
+	rz_write_le32(p, 0);
+	p += 4;
+	*p++ = 0x58; // pop eax
+	*p++ = 0x05; // add eax, imm32
+	rz_write_le32(p, 0x2000 - 0x1005);
+	p += 4;
+	*p++ = 0x8d; // lea edx, [eax + disp32]
+	*p++ = 0x90;
+	rz_write_le32(p, (ut32)(RUST_TEST_USER_MAIN_VA - 0x2000));
+	p += 4;
+	*p++ = 0x52; // push edx
+	ut64 call_pc = (ut64)(p - mem);
+	*p++ = 0xe8;
+	rz_write_le32(p, (ut32)(RUST_TEST_LANG_START_VA - (call_pc + 5)));
+	p += 4;
+	*p++ = 0xc3;
+
+	/* user_main @ 0x1040: lea ebx, [ebx + 0x100] must NOT keep old GOT base */
+	p = mem + RUST_TEST_USER_MAIN_VA;
+	*p++ = 0xe8;
+	rz_write_le32(p, 0);
+	p += 4;
+	*p++ = 0x5b; // pop ebx (0x1045)
+	*p++ = 0x81;
+	*p++ = 0xc3;
+	rz_write_le32(p, 0x2000 - 0x1045); // ebx = 0x2000
+	p += 4;
+	*p++ = 0x8d;
+	*p++ = 0x9b; // lea ebx, [ebx + 0x100] -> overwrites ebx (outside .rodata)
+	rz_write_le32(p, 0x100);
+	p += 4;
+	*p++ = 0x8d;
+	*p++ = 0x83; // lea eax, [ebx + 0] -> must NOT resolve to 0x2000
+	rz_write_le32(p, 0);
+	p += 4;
+	*p++ = 0xba;
+	rz_write_le32(p, (ut32)(sizeof(s_stale) - 1));
+	p += 4;
+	*p++ = 0xc3;
+
+	RzCore *core = rust_test_core_new("x86", mem, RUST_TEST_MEM_SIZE);
+	free(mem);
+	mu_assert_notnull(core, "rust_test_core_new x86-32 got");
+	rz_config_set_integer(core->config, "asm.bits", RUST_TEST_ARCH_BITS_32);
+	rz_flag_set(core->flags, "main", RUST_TEST_TEXT_VA, 1);
+
+	RzCoreRustInfo *info = rz_core_analysis_recover_rust_metadata(core);
+	mu_assert_notnull(info, "recover x86-32 got metadata");
+	mu_assert_eq(info->main_addr, RUST_TEST_USER_MAIN_VA, "x86-32 ADD eax, imm32 wrapper recovered");
+	mu_assert_eq(info->lang_start_addr, RUST_TEST_LANG_START_VA, "x86-32 ADD eax, imm32 lang_start recovered");
+	mu_assert_eq(info->code_strings_recovered, 0, "stale GOT base after self-LEA must not emit string");
+	rz_core_rust_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rust_metadata_api_edge_cases);
 	mu_run_test(test_rust_x64_indirect_jmp_resets_stack_slots);
@@ -507,6 +1018,12 @@ bool all_tests() {
 	mu_run_test(test_rust_x64_main_jmp_rel8_and_clobber);
 	mu_run_test(test_rust_x64_main_stack_fat_ptr_and_clobber);
 	mu_run_test(test_rust_arm64_main_adr_str_sp_and_clobber);
+	mu_run_test(test_rust_x86_32_strings_and_main);
+	mu_run_test(test_rust_arm32_strings_and_main);
+	mu_run_test(test_rust_stripped_panic_noreturn_propagation);
+	mu_run_test(test_rust_noreturn_false_positive_guards);
+	mu_run_test(test_rust_arm_thumb_skip_and_cret);
+	mu_run_test(test_rust_x86_32_got_eax_and_clobbers);
 	return tests_passed != tests_run;
 }
 

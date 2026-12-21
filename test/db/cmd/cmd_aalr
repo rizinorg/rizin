@@ -12,6 +12,7 @@ EOF
 EXPECT=<<EOF
 strings: 222 (data: 132, code: 90)
 panic_locations: 230 (source_files: 62, user_files: 1, crates: 4)
+noreturn_panics: 19
 user_files:
   src/rust_stripped.rs
 crates:
@@ -41,6 +42,7 @@ EOF
 EXPECT=<<EOF
 strings: 177 (data: 122, code: 55)
 panic_locations: 190 (source_files: 59, user_files: 1, crates: 4)
+noreturn_panics: 15
 user_files:
   src/rust_stripped.rs
 crates:
@@ -67,6 +69,7 @@ EXPECT=<<EOF
 strings: 145 (data: 54, code: 91)
 panic_locations: 207 (source_files: 49, user_files: 0, crates: 4)
 main: 0x81e4 (sym.rust.main)
+noreturn_panics: 20
 crates:
   addr2line-0.25.1
   gimli-0.32.3
@@ -109,6 +112,7 @@ EXPECT=<<EOF
 strings: 164 (data: 53, code: 111)
 panic_locations: 211 (source_files: 48, user_files: 0, crates: 4)
 main: 0x13ad0 (sym.rust.main)
+noreturn_panics: 7
 crates:
   addr2line-0.25.1
   gimli-0.32.3
@@ -199,6 +203,7 @@ EXPECT=<<EOF
 strings: 707 (data: 157, code: 550)
 panic_locations: 418 (source_files: 110, user_files: 0, crates: 5)
 main: 0x140001550 (sym.rust.main)
+noreturn_panics: 28
 crates:
   addr2line-0.25.1
   gimli-0.32.3
@@ -219,7 +224,7 @@ EOF
 EXPECT=<<EOF
 strings: 0 (data: 0, code: 0)
 panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
-{"main":null,"lang_start":null,"strings_recovered":0,"data_strings_recovered":0,"code_strings_recovered":0,"panic_locations":0,"crates":[],"user_files":[],"source_files":[],"locations":[]}
+{"main":null,"lang_start":null,"strings_recovered":0,"data_strings_recovered":0,"code_strings_recovered":0,"noreturn_panics_marked":0,"panic_locations":0,"crates":[],"user_files":[],"source_files":[],"locations":[]}
 EOF
 RUN
 

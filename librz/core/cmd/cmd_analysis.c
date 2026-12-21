@@ -6333,6 +6333,7 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 		pj_kn(pj, "strings_recovered", info->strings_recovered);
 		pj_kn(pj, "data_strings_recovered", info->data_strings_recovered);
 		pj_kn(pj, "code_strings_recovered", info->code_strings_recovered);
+		pj_kn(pj, "noreturn_panics_marked", info->noreturn_panics_marked);
 		pj_kn(pj, "panic_locations", rz_pvector_len(info->panic_locs));
 		pj_ka(pj, "crates");
 		rz_pvector_foreach (info->crates, it) {
@@ -6378,6 +6379,9 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 			rz_pvector_len(info->user_files), rz_pvector_len(info->crates));
 		if (info->main_addr != UT64_MAX) {
 			rz_cons_printf(core->cons, "main: 0x%" PFMT64x " (sym.rust.main)\n", info->main_addr);
+		}
+		if (info->noreturn_panics_marked > 0) {
+			rz_cons_printf(core->cons, "noreturn_panics: %u\n", info->noreturn_panics_marked);
 		}
 		if (!rz_pvector_empty(info->user_files)) {
 			rz_cons_println(core->cons, "user_files:");
