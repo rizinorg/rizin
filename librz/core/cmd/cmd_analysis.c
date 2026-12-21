@@ -6722,14 +6722,16 @@ RZ_IPI RzCmdStatus rz_analysis_devirtualize_handler(RzCore *core, int argc, cons
 		rz_core_analysis_devirtualize_dlang_methods(core);
 		break;
 	case RZ_BIN_LANGUAGE_OBJC:
-	case RZ_BIN_LANGUAGE_SWIFT:
 		rz_core_analysis_devirtualize_objc_methods(core);
+		break;
+	case RZ_BIN_LANGUAGE_SWIFT:
+		rz_core_analysis_devirtualize_swift_methods(core);
 		break;
 	case RZ_BIN_LANGUAGE_RUST:
 		rz_core_analysis_devirtualize_rust_methods(core);
 		break;
 	default:
-		RZ_LOG_ERROR("Devirtualization is only supported for C++, D, Objective-C, and Rust binaries.\n");
+		RZ_LOG_ERROR("Devirtualization is only supported for C++, D, Objective-C, Swift, and Rust binaries.\n");
 		break;
 	}
 	return RZ_CMD_STATUS_OK;
