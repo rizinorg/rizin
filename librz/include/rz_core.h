@@ -564,6 +564,22 @@ RZ_API char *rz_core_analysis_hasrefs_to_depth(RzCore *core, ut64 value, PJ *pj,
 RZ_API void rz_core_global_vars_propagate_types(RzCore *core, RzAnalysisFunction *fcn);
 RZ_API bool rz_core_analysis_objc_refs(RzCore *core, bool auto_analysis);
 RZ_API void rz_core_analysis_objc_stubs(RzCore *core);
+
+typedef struct rz_core_objc_block_t {
+	ut64 addr;
+	ut64 invoke_addr;
+	ut64 descriptor_addr;
+	ut64 copy_helper;
+	ut64 dispose_helper;
+	ut64 block_size;
+	ut32 flags;
+	bool is_global;
+	char *signature;
+} RzCoreObjcBlock;
+
+RZ_API void rz_core_objc_block_free(RZ_NULLABLE RzCoreObjcBlock *blk);
+RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blocks(RZ_NONNULL RzCore *core);
+RZ_API bool rz_core_analysis_objc_blocks(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state);
 RZ_API void rz_core_analysis_cc_init_by_path(RzCore *core, RZ_NULLABLE const char *path, RZ_NULLABLE const char *homepath);
 RZ_API void rz_core_analysis_cc_init(RzCore *core);
 RZ_API void rz_core_analysis_paths(RzCore *core, ut64 from, ut64 to, bool followCalls, int followDepth, bool is_json);

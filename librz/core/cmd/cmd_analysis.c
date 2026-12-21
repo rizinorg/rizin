@@ -6317,6 +6317,10 @@ RZ_IPI RzCmdStatus rz_analyze_all_objc_stubs_handler(RzCore *core, int argc, con
 	return RZ_CMD_STATUS_OK;
 }
 
+RZ_IPI RzCmdStatus rz_analyze_all_objc_blocks_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return bool2status(rz_core_analysis_objc_blocks(core, state));
+}
+
 RZ_IPI RzCmdStatus rz_autoname_all_functions_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_analysis_autoname_all_fcns(core);
 	return RZ_CMD_STATUS_OK;
