@@ -23,5 +23,5 @@ cc.swift.arg3=r3
 cc.swift.argn=stack
 cc.swift.maxargs=4
 cc.swift.self=r10
-cc.swift.self=r8
+cc.swift.error=r8
 cc.swift.ret=r0

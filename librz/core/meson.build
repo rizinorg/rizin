@@ -59,6 +59,7 @@ rz_core_sources = [
   'disasm.c',
   'fortune.c',
   'golang.c',
+  'cswift.c',
   'hack.c',
   'heap_glibc.c',
   'heap_jemalloc.c',

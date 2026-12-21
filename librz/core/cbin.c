@@ -638,6 +638,9 @@ RZ_API bool rz_core_bin_apply_config(RzCore *r, RzBinFile *binfile) {
 	rz_core_analysis_cc_init(r);
 	if (info->default_cc && rz_analysis_cc_exist(r->analysis, info->default_cc)) {
 		rz_config_set(r->config, "analysis.cc", info->default_cc);
+	} else if (RZ_BIN_LANGUAGE_MASK(obj->lang) == RZ_BIN_LANGUAGE_SWIFT &&
+		rz_analysis_cc_exist(r->analysis, "swift")) {
+		rz_config_set(r->config, "analysis.cc", "swift");
 	}
 
 	char *types_dir = rz_path_system(r->sys_path, RZ_SDB_TYPES);

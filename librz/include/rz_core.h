@@ -841,6 +841,19 @@ RZ_API void rz_core_analysis_autoname_all_fcns(RzCore *core);
 RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_strings(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_fcn_strings(RzCore *core, RzAnalysisFunction *fcn);
+
+typedef struct rz_core_swift_string_t {
+	ut64 call_addr;
+	ut64 str_addr;
+	size_t length;
+	bool is_small;
+	char *value;
+} RzCoreSwiftString;
+
+RZ_API void rz_core_swift_string_free(RZ_NULLABLE RzCoreSwiftString *s);
+RZ_API bool rz_core_swift_decode_small_string(ut64 word0, ut64 word1, RZ_OUT char out[16], RZ_OUT size_t *len_out);
+RZ_API RZ_OWN RzPVector /*<RzCoreSwiftString *>*/ *rz_core_analysis_parse_swift_strings(RZ_NONNULL RzCore *core);
+RZ_API bool rz_core_analysis_recover_swift_strings(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state);
 RZ_API int rz_core_analysis_fcn_clean(RzCore *core, ut64 addr);
 RZ_API RzList /*<RzAnalysisBlock *>*/ *rz_core_analysis_graph_to(RzCore *core, ut64 addr, int n);
 RZ_API int rz_core_analysis_all(RzCore *core);
