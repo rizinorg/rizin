@@ -4,11 +4,20 @@ CMDS=<<EOF
 iI~os
 echo ---
 oml
+echo ---
+iH
 EOF
 EXPECT=<<EOF
 os       C64
 ---
  1 fd: 3 +0x00000084 0x00000000 * 0x0000ffff r-x fmap.RAM
+---
+vsf:
+  id: "VICE Snapshot File"
+  major: 1
+  minor: 1
+  machine: "C64"
+
 EOF
 RUN
 

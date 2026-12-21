@@ -531,6 +531,33 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 	return ret;
 }
 
+static RzStructuredData *vsf_structure(RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->buf, NULL);
+
+	struct vsf_hdr hdr;
+	if (rz_buf_read_at(bf->buf, 0, (ut8 *)&hdr, sizeof(hdr)) != (st64)sizeof(hdr)) {
+		return NULL;
+	}
+
+	RzStructuredData *info = rz_structured_data_new_map();
+	if (!info) {
+		return NULL;
+	}
+
+	RzStructuredData *vsf = rz_structured_data_map_add_map(info, "vsf");
+	if (!vsf) {
+		rz_structured_data_free(info);
+		return NULL;
+	}
+
+	rz_structured_data_map_add_string_n(vsf, "id", hdr.id, sizeof(hdr.id) - 1);
+	rz_structured_data_map_add_unsigned(vsf, "major", hdr.major, false);
+	rz_structured_data_map_add_unsigned(vsf, "minor", hdr.minor, false);
+	rz_structured_data_map_add_string_n(vsf, "machine", hdr.machine, sizeof(hdr.machine));
+
+	return info;
+}
+
 RzBinPlugin rz_bin_plugin_vsf = {
 	.name = "vsf",
 	.desc = "VICE snapshot file",
@@ -544,6 +571,7 @@ RzBinPlugin rz_bin_plugin_vsf = {
 	.sections = sections,
 	.symbols = &symbols,
 	.info = &info,
+	.bin_structure = &vsf_structure,
 	.destroy = &destroy,
 	.mem = &mem,
 };
