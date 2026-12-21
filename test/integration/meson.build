@@ -18,6 +18,7 @@ if get_option('enable_tests') and cli_enabled
     'bin',
     'bin_symbols',
     'bin_vfiles',
+    'core_dart',
     'cpu_platform_profiles',
     'dwarf',
     'dwarf_info',
