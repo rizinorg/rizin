@@ -1802,3 +1802,96 @@ EXPECT=<<EOF
 \      `==< 0x00028984      jmp   0x287fa
 EOF
 RUN
+
+NAME=swift devirtualization (Swift 5+ arm64 multi-inherit)
+FILE=bins/mach0/swift-bin-multi-inherit
+CMDS=<<EOF
+aaa
+avD @ 0x10000310c
+CCl~Virtual
+axf @ 0x1000031ac
+axf @ 0x1000031c0
+axf @ 0x1000031d4
+axf @ 0x1000031e8
+EOF
+EXPECT=<<EOF
+0x1000031ac CCu "Virtual call: method.main.Human.speak"
+0x1000031c0 CCu "Virtual call: method.main.Cat.speak"
+0x1000031d4 CCu "Virtual call: method.main.Dog.speak"
+0x1000031e8 CCu "Virtual call: method.main.Shepherd.speak"
+C 0x100003598 method.main.Human.speak
+C 0x10000371c method.main.Cat.speak
+C 0x1000038a0 method.main.Dog.speak
+C 0x100003a24 method.main.Shepherd.speak
+EOF
+RUN
+
+NAME=swift devirtualization (Swift 4 x86-64 metadata table)
+FILE=bins/mach0/swift-main
+CMDS=<<EOF
+aaa
+avD @ 0x100001b70
+CCl~Virtual
+axf @ 0x100001b9a
+EOF
+EXPECT=<<EOF
+0x100001b9a CCu "Virtual call: method.main.FooClass.sayHello"
+C 0x1000015e0 method.main.FooClass.sayHello
+EOF
+RUN
+
+NAME=swift devirtualization (Swift 5+ arm64 rebased)
+FILE=bins/mach0/swift-bin-multi-inherit
+ARGS=-B 0x200000000
+CMDS=<<EOF
+aaa
+avD @ 0x20000310c
+CCl~Virtual
+EOF
+EXPECT=<<EOF
+0x2000031ac CCu "Virtual call: sym.main.Human.main.Human.speak"
+0x2000031c0 CCu "Virtual call: sym.main.Cat.main.Cat.speak"
+0x2000031d4 CCu "Virtual call: sym.main.Dog.main.Dog.speak"
+0x2000031e8 CCu "Virtual call: sym.main.Shepherd.main.Shepherd.speak"
+EOF
+RUN
+
+NAME=swift devirtualization (Swift 5+ arm64 allocObject, stp/ldp, guards)
+FILE=bins/mach0/swift-bin-multi-inherit
+CMDS=<<EOF
+e io.cache=true
+wa "bl 0x10000325c;mov x20, x0;bl 0x100003314;bl 0x100003c14;mov x1, xzr" @ 0x10000310c
+wx e00701a9 @ 0x100003120
+wa "ldr x8, [x0];ldr x8, [x8, 0x50];blr x8;mov x0, xzr" @ 0x100003124
+wx e00741a9 @ 0x100003134
+wa "ldr x8, [x0];ldr x8, [x8, 0x50];blr x8" @ 0x100003138
+wx 087869f8 @ 0x100003144
+wa "ldr x8, [x8, 0x50];blr x8" @ 0x100003148
+wx e10b41a9 e17c00c8 @ 0x100003150
+wa "ldr x8, [x0];ldr x8, [x8, 0x50];blr x8" @ 0x100003158
+wx ff4300d1 @ 0x100003164
+wa "ldr x0, [sp, 0x10];ldr x8, [x0];ldr x8, [x8, 0x50];blr x8;ret" @ 0x100003168
+wa "ldr x8, [x20, 0x50];blr x8;ret" @ 0x10000317c
+af+ 0x10000310c test_fn
+afb+ 0x10000310c 0x10000310c 0x70
+afb+ 0x10000310c 0x10000317c 0xc
+avD @ 0x10000310c
+CCl~Virtual
+EOF
+EXPECT=<<EOF
+0x10000312c CCu "Virtual call: method.main.Shepherd.speak"
+0x100003140 CCu "Virtual call: method.main.Shepherd.speak"
+EOF
+RUN
+
+NAME=swift devirtualization (Swift 4 x86-64 imm store invalidation)
+FILE=bins/mach0/swift-main
+CMDS=<<EOF
+e io.cache=true
+wx 48c745f000000000 488b4df0 ff9188000000 c3 @ 0x100001b8f
+af @ 0x100001b70
+avD @ 0x100001b70
+CCl~Virtual
+EOF
+EXPECT=
+RUN

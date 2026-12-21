@@ -130,3 +130,38 @@ ERROR: Cannot find virtual xrefs to function foo
 ERROR: Cannot find virtual xrefs to function foo
 EOF
 RUN
+
+NAME=swift virtual xrefs (arm64 multi-inherit)
+FILE=bins/mach0/swift-bin-multi-inherit
+CMDS=<<EOF
+aaa
+avD @ 0x10000310c
+avx method.main.Human.speak
+avx method.main.Cat.speak
+avx method.main.Dog.speak
+avx method.main.Shepherd.speak
+EOF
+EXPECT=<<EOF
+Virtual xrefs to method.main.Human.speak
+C 0x1000031ac blr x8
+Virtual xrefs to method.main.Cat.speak
+C 0x1000031c0 blr x8
+Virtual xrefs to method.main.Dog.speak
+C 0x1000031d4 blr x8
+Virtual xrefs to method.main.Shepherd.speak
+C 0x1000031e8 blr x8
+EOF
+RUN
+
+NAME=swift virtual xrefs (x86-64 swift 4)
+FILE=bins/mach0/swift-main
+CMDS=<<EOF
+aaa
+avD @ 0x100001b70
+avx method.main.FooClass.sayHello
+EOF
+EXPECT=<<EOF
+Virtual xrefs to method.main.FooClass.sayHello
+C 0x100001b9a call qword [rcx+0x88]
+EOF
+RUN
