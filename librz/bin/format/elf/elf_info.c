@@ -1545,6 +1545,41 @@ static char *get_cpu_c2000(ELFOBJ *bin) {
 	return rz_str_dup("c28x");
 }
 
+#define PIC_FAMILY_BASELINE 0x20
+#define PIC_FAMILY_MIDRANGE 0x40
+#define PIC_FAMILY_HIGHEND  0x80
+
+/**
+ * \brief Read the PIC family of an object built by Microchip XC8.
+ *
+ * XC8 does not use EI_OSABI for an OS ABI: its high nibble holds the family
+ * (0x20 baseline, 0x40/0x41/0x42 midrange and enhanced midrange, 0x80/0x82 PIC18),
+ * while e_flags is the same for every family.
+ * \param bin The ELF object
+ * \return One of the PIC_FAMILY_* values, or another value for an unknown family
+ */
+static ut8 pic_family(RZ_NONNULL ELFOBJ *bin) {
+	return bin->ehdr.e_ident[EI_OSABI] & 0xf0;
+}
+
+/**
+ * \brief Get the asm.cpu of a Microchip PIC object.
+ * \param bin The ELF object
+ * \return The CPU name, or NULL for an unknown family
+ */
+static RZ_OWN char *get_cpu_pic(RZ_NONNULL ELFOBJ *bin) {
+	switch (pic_family(bin)) {
+	case PIC_FAMILY_BASELINE:
+		return rz_str_dup("baseline");
+	case PIC_FAMILY_MIDRANGE:
+		return rz_str_dup("midrange");
+	case PIC_FAMILY_HIGHEND:
+		return rz_str_dup("highend");
+	default:
+		return NULL;
+	}
+}
+
 static char *get_cpu_h8xx(ELFOBJ *bin) {
 	if (bin->ehdr.e_machine == EM_H8_300H) {
 		return rz_str_dup("h8300h");
@@ -2182,6 +2217,8 @@ RZ_OWN char *Elf_(rz_bin_elf_get_cpu)(RZ_NONNULL ELFOBJ *bin) {
 		return get_cpu_h8xx(bin);
 	} else if (arch_is_riscv(bin)) {
 		return get_cpu_riscv(bin);
+	} else if (bin->ehdr.e_machine == EM_MCHP_PIC) {
+		return get_cpu_pic(bin);
 	}
 	return NULL;
 }
@@ -2429,6 +2466,31 @@ bool Elf_(rz_bin_elf_is_relocatable)(RZ_NONNULL ELFOBJ *bin) {
 RZ_IPI ut32 Elf_(rz_bin_elf_addr_scale)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, 1);
 	return bin->ehdr.e_machine == EM_TI_C2000 ? 2 : 1;
+}
+
+/**
+ * \brief How many bytes one unit of the object's program memory addresses covers.
+ *
+ * The Microchip PIC baseline and midrange families address the program memory in
+ * instruction words and the data memory in bytes, so XC8 writes the addresses of the
+ * program memory (sh_addr of SHT_PROGBITS sections, p_vaddr of their segments and
+ * st_value of their symbols) in words, and every size in bytes.
+ *
+ * \param bin The ELF object
+ * \return 2 for the PIC baseline and midrange families, otherwise rz_bin_elf_addr_scale()
+ */
+RZ_IPI ut32 Elf_(rz_bin_elf_program_addr_scale)(RZ_NONNULL ELFOBJ *bin) {
+	rz_return_val_if_fail(bin, 1);
+	if (bin->ehdr.e_machine != EM_MCHP_PIC) {
+		return Elf_(rz_bin_elf_addr_scale)(bin);
+	}
+	switch (pic_family(bin)) {
+	case PIC_FAMILY_BASELINE:
+	case PIC_FAMILY_MIDRANGE:
+		return 2;
+	default:
+		return 1;
+	}
 }
 
 /**

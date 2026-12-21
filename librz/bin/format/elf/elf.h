@@ -134,6 +134,7 @@ typedef struct rz_bin_elf_section_t {
 typedef struct Elf_(rz_bin_elf_segment_t) {
 	Elf_(Phdr) data;
 	bool is_valid;
+	bool is_program; ///< True if the segment is in the program memory of a Harvard machine (Microchip PIC).
 } RzBinElfSegment;
 
 typedef struct rz_bin_elf_symbol_t {
@@ -331,6 +332,7 @@ bool Elf_(rz_bin_elf_is_big_endian)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_executable)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_relocatable)(RZ_NONNULL ELFOBJ *bin);
 RZ_IPI ut32 Elf_(rz_bin_elf_addr_scale)(RZ_NONNULL ELFOBJ *bin);
+RZ_IPI ut32 Elf_(rz_bin_elf_program_addr_scale)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_static)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_stripped)(RZ_NONNULL ELFOBJ *bin);
 int Elf_(rz_bin_elf_get_bits)(RZ_NONNULL ELFOBJ *bin);
