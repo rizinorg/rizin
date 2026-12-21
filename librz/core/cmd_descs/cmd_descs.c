@@ -423,6 +423,10 @@ static const RzCmdDescArg analysis_class_del_args[2];
 static const RzCmdDescArg analysis_class_rename_args[3];
 static const RzCmdDescArg analysis_class_info_args[2];
 static const RzCmdDescArg analysis_class_graph_args[2];
+static const RzCmdDescArg analysis_class_graph_dot_args[2];
+static const RzCmdDescArg analysis_class_graph_gml_args[2];
+static const RzCmdDescArg analysis_class_graph_visual_args[2];
+static const RzCmdDescArg analysis_class_graph_cmd_args[2];
 static const RzCmdDescArg analysis_class_method_add_args[5];
 static const RzCmdDescArg analysis_class_method_del_args[3];
 static const RzCmdDescArg analysis_class_method_rename_args[4];
@@ -7831,6 +7835,9 @@ static const RzCmdDescHelp analysis_class_info_help = {
 	.args = analysis_class_info_args,
 };
 
+static const RzCmdDescHelp acg_help = {
+	.summary = "Print class inheritance graph",
+};
 static const RzCmdDescArg analysis_class_graph_args[] = {
 	{
 		.name = "class_name",
@@ -7842,8 +7849,68 @@ static const RzCmdDescArg analysis_class_graph_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp analysis_class_graph_help = {
-	.summary = "Print inheritance ascii graph",
+	.summary = "Print inheritance graph",
 	.args = analysis_class_graph_args,
+};
+
+static const RzCmdDescArg analysis_class_graph_dot_args[] = {
+	{
+		.name = "class_name",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_class_graph_dot_help = {
+	.summary = "Print inheritance graph in Graphviz DOT format",
+	.args = analysis_class_graph_dot_args,
+};
+
+static const RzCmdDescArg analysis_class_graph_gml_args[] = {
+	{
+		.name = "class_name",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_class_graph_gml_help = {
+	.summary = "Print inheritance graph in GML format",
+	.args = analysis_class_graph_gml_args,
+};
+
+static const RzCmdDescArg analysis_class_graph_visual_args[] = {
+	{
+		.name = "class_name",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_class_graph_visual_help = {
+	.summary = "Show interactive inheritance ASCII graph",
+	.args = analysis_class_graph_visual_args,
+};
+
+static const RzCmdDescArg analysis_class_graph_cmd_args[] = {
+	{
+		.name = "class_name",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_class_graph_cmd_help = {
+	.summary = "Print inheritance graph as Rizin graph commands",
+	.args = analysis_class_graph_cmd_args,
 };
 
 static const RzCmdDescHelp acm_help = {
@@ -24164,8 +24231,19 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_class_info_cd = rz_cmd_desc_argv_state_new(core->rcmd, ac_cd, "aci", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_LONG | RZ_OUTPUT_MODE_JSON, rz_analysis_class_info_handler, &analysis_class_info_help);
 	rz_warn_if_fail(analysis_class_info_cd);
 
-	RzCmdDesc *analysis_class_graph_cd = rz_cmd_desc_argv_new(core->rcmd, ac_cd, "acg", rz_analysis_class_graph_handler, &analysis_class_graph_help);
-	rz_warn_if_fail(analysis_class_graph_cd);
+	RzCmdDesc *acg_cd = rz_cmd_desc_group_modes_new(core->rcmd, ac_cd, "acg", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_SDB, rz_analysis_class_graph_handler, &analysis_class_graph_help, &acg_help);
+	rz_warn_if_fail(acg_cd);
+	RzCmdDesc *analysis_class_graph_dot_cd = rz_cmd_desc_argv_new(core->rcmd, acg_cd, "acgd", rz_analysis_class_graph_dot_handler, &analysis_class_graph_dot_help);
+	rz_warn_if_fail(analysis_class_graph_dot_cd);
+
+	RzCmdDesc *analysis_class_graph_gml_cd = rz_cmd_desc_argv_new(core->rcmd, acg_cd, "acgg", rz_analysis_class_graph_gml_handler, &analysis_class_graph_gml_help);
+	rz_warn_if_fail(analysis_class_graph_gml_cd);
+
+	RzCmdDesc *analysis_class_graph_visual_cd = rz_cmd_desc_argv_new(core->rcmd, acg_cd, "acgv", rz_analysis_class_graph_visual_handler, &analysis_class_graph_visual_help);
+	rz_warn_if_fail(analysis_class_graph_visual_cd);
+
+	RzCmdDesc *analysis_class_graph_cmd_cd = rz_cmd_desc_argv_new(core->rcmd, acg_cd, "acg*", rz_analysis_class_graph_cmd_handler, &analysis_class_graph_cmd_help);
+	rz_warn_if_fail(analysis_class_graph_cmd_cd);
 
 	RzCmdDesc *acm_cd = rz_cmd_desc_group_new(core->rcmd, ac_cd, "acm", rz_analysis_class_method_add_handler, &analysis_class_method_add_help, &acm_help);
 	rz_warn_if_fail(acm_cd);

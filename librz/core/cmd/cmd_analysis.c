@@ -5227,7 +5227,7 @@ RZ_IPI RzCmdStatus rz_analysis_class_rename_handler(RzCore *core, int argc, cons
 	return class_error(err);
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const char **argv) {
+static RzCmdStatus analysis_class_graph_print(RzCore *core, int argc, const char **argv, RzCoreGraphFormat format) {
 	RzGraph *graph = NULL;
 	if (argc > 1) {
 		if (!rz_analysis_class_exists(core->analysis, argv[1])) {
@@ -5241,10 +5241,45 @@ RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const
 		RZ_LOG_ERROR("Couldn't create graph.\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	core->graph->is_callgraph = false;
-	rz_core_graph_print_graph(core, graph, RZ_CORE_GRAPH_FORMAT_ASCII_ART, false);
+	if (format == RZ_CORE_GRAPH_FORMAT_ASCII_ART ||
+		format == RZ_CORE_GRAPH_FORMAT_VISUAL ||
+		format == RZ_CORE_GRAPH_FORMAT_SDB) {
+		core->graph->is_callgraph = false;
+		core->graph->is_il = false;
+	}
+	rz_core_graph_print_graph(core, graph, format, false);
 	rz_graph_free(graph);
 	return RZ_CMD_STATUS_OK;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
+	switch (mode) {
+	case RZ_OUTPUT_MODE_STANDARD:
+		return analysis_class_graph_print(core, argc, argv, RZ_CORE_GRAPH_FORMAT_ASCII_ART);
+	case RZ_OUTPUT_MODE_JSON:
+		return analysis_class_graph_print(core, argc, argv, RZ_CORE_GRAPH_FORMAT_JSON);
+	case RZ_OUTPUT_MODE_SDB:
+		return analysis_class_graph_print(core, argc, argv, RZ_CORE_GRAPH_FORMAT_SDB);
+	default:
+		rz_warn_if_reached();
+		return RZ_CMD_STATUS_WRONG_ARGS;
+	}
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_graph_dot_handler(RzCore *core, int argc, const char **argv) {
+	return analysis_class_graph_print(core, argc, argv, RZ_CORE_GRAPH_FORMAT_DOT);
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_graph_gml_handler(RzCore *core, int argc, const char **argv) {
+	return analysis_class_graph_print(core, argc, argv, RZ_CORE_GRAPH_FORMAT_GML);
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_graph_visual_handler(RzCore *core, int argc, const char **argv) {
+	return analysis_class_graph_print(core, argc, argv, RZ_CORE_GRAPH_FORMAT_VISUAL);
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_graph_cmd_handler(RzCore *core, int argc, const char **argv) {
+	return analysis_class_graph_print(core, argc, argv, RZ_CORE_GRAPH_FORMAT_CMD);
 }
 
 static RzCmdStatus class_method_error(RzAnalysisClassErr err) {

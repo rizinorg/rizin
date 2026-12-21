@@ -2249,12 +2249,47 @@ commands:
           - name: class_name
             type: RZ_CMD_ARG_TYPE_STRING
       - name: acg
-        summary: Print inheritance ascii graph
-        cname: analysis_class_graph
-        args:
-          - name: class_name
-            type: RZ_CMD_ARG_TYPE_STRING
-            optional: true
+        summary: Print class inheritance graph
+        subcommands:
+          - name: acg
+            summary: Print inheritance graph
+            cname: analysis_class_graph
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_SDB
+            args:
+              - name: class_name
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+          - name: acgd
+            summary: Print inheritance graph in Graphviz DOT format
+            cname: analysis_class_graph_dot
+            args:
+              - name: class_name
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+          - name: acgg
+            summary: Print inheritance graph in GML format
+            cname: analysis_class_graph_gml
+            args:
+              - name: class_name
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+          - name: acgv
+            summary: Show interactive inheritance ASCII graph
+            cname: analysis_class_graph_visual
+            args:
+              - name: class_name
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+          - name: acg*
+            summary: Print inheritance graph as Rizin graph commands
+            cname: analysis_class_graph_cmd
+            args:
+              - name: class_name
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
       - name: acm
         summary: Class methods
         subcommands:
