@@ -13,6 +13,7 @@ sdb_types_files = [
   'cc-msp430-16',
   'cc-ppc-32',
   'cc-ppc-64',
+  'cc-riscv-32',
   'cc-riscv-64',
   'cc-rx-32',
   'cc-sh-32',

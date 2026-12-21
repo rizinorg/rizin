@@ -1437,9 +1437,36 @@ static inline bool arch_destroys_dst(const char *arch) {
 		rz_str_startswith(arch, "xtensa");
 }
 
+/**
+ * \brief Tells if the operation clears a register (i.e. xor eax, eax or sub r2, r2).
+ *
+ * x ^ x and x - x are 0 for any x, so the register is only written.
+ *
+ * \param analysis The current RzAnalysis.
+ * \param op The operation, a xor or a sub.
+ * \param opsreg The register of the first source, or NULL.
+ * \param opdreg The register of the destination, or NULL.
+ *
+ * \return true when the result is always 0.
+ */
+static bool is_zero_idiom(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisOp *op, RZ_NULLABLE const char *opsreg, RZ_NULLABLE const char *opdreg) {
+	RzAnalysisValue *src = op->src[0];
+	RzAnalysisValue *other = op->src[1];
+	if (!src || !op->dst || src->memref || op->dst->memref) {
+		return false;
+	}
+	// some plugins allocate the operands which the instruction does not have
+	bool has_other = other && (other->type != RZ_ANALYSIS_VAL_UNK || other->reg || other->imm || other->memref);
+	if (has_other) {
+		// three operands: d = s ^ s
+		return other->reg && !other->memref && STR_EQUAL(opsreg, get_regname(analysis, other));
+	}
+	// two operands: d = d ^ d
+	return STR_EQUAL(opsreg, opdreg);
+}
+
 static bool is_used_like_arg(const char *regname, const char *opsreg, const char *opdreg, RzAnalysisOp *op, RzAnalysis *analysis) {
 	RzAnalysisValue *dst = op->dst;
-	RzAnalysisValue *src = op->src[0];
 	switch (op->type) {
 	case RZ_ANALYSIS_OP_TYPE_POP:
 		return false;
@@ -1462,8 +1489,9 @@ static bool is_used_like_arg(const char *regname, const char *opsreg, const char
 			return false;
 		}
 		return false;
+	case RZ_ANALYSIS_OP_TYPE_SUB:
 	case RZ_ANALYSIS_OP_TYPE_XOR:
-		if (STR_EQUAL(opsreg, opdreg) && !src->memref && !dst->memref) {
+		if (is_zero_idiom(analysis, op, opsreg, opdreg)) {
 			return false;
 		}
 		// fallthrough
