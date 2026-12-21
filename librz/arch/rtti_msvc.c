@@ -755,14 +755,14 @@ RecoveryCompleteObjectLocator *recovery_analysis_complete_object_locator(RRTTIMS
 	rz_list_foreach (col->bcd, bcdIter, bcd) {
 		ut64 base_td_addr = rtti_msvc_addr(context->vt_context, col->addr, col->col.object_base, bcd->type_descriptor_addr);
 		RecoveryTypeDescriptor *td = recovery_analysis_type_descriptor(context, base_td_addr, NULL);
-		if (td == col->td) {
-			continue;
-		}
-		if (!td->valid) {
+		if (!td || !td->valid) {
 			RZ_LOG_DEBUG("Type descriptor of base is invalid.\n");
-			continue;
 		}
+		// Keep all entries so num_contained_bases subtree indices remain aligned
 		RecoveryBaseDescriptor *base_desc = rz_vector_push(&col->base_td, NULL);
+		if (!base_desc) {
+			break;
+		}
 		base_desc->bcd = bcd;
 		base_desc->td = td;
 	}
@@ -815,7 +815,7 @@ static char *unique_class_name(RzAnalysis *analysis, const char *original_name) 
 	return name;
 }
 
-static void recovery_apply_vtable(RVTableContext *context, const char *class_name, RVTableInfo *vtable_info) {
+static void recovery_apply_vtable(RVTableContext *context, const char *class_name, RVTableInfo *vtable_info, ut64 vtable_offset) {
 	if (!vtable_info) {
 		return;
 	}
@@ -825,7 +825,7 @@ static void recovery_apply_vtable(RVTableContext *context, const char *class_nam
 	RzAnalysisVTable vtable;
 	vtable.size = size;
 	vtable.id = NULL;
-	vtable.offset = 0;
+	vtable.offset = vtable_offset;
 	vtable.addr = vtable_info->saddr;
 	rz_analysis_class_vtable_set(context->analysis, class_name, &vtable);
 	rz_analysis_class_vtable_fini(&vtable);
@@ -860,12 +860,29 @@ static void recovery_apply_vtable(RVTableContext *context, const char *class_nam
 static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *context, RecoveryCompleteObjectLocator *col);
 static const char *recovery_apply_type_descriptor(RRTTIMSVCAnalContext *context, RecoveryTypeDescriptor *td);
 
-static void recovery_apply_bases(RRTTIMSVCAnalContext *context, const char *class_name, RzVector /*<RecoveryBaseDescriptor>*/ *base_descs) {
-	RecoveryBaseDescriptor *base_desc;
-	rz_vector_foreach (base_descs, base_desc) {
+static void recovery_apply_bases_range(RRTTIMSVCAnalContext *context, const char *class_name, RecoveryTypeDescriptor *self_td, RzVector /*<RecoveryBaseDescriptor>*/ *base_descs, size_t start_idx, size_t end_idx, st32 parent_offset) {
+	size_t total = rz_vector_len(base_descs);
+	if (end_idx > total) {
+		end_idx = total;
+	}
+	for (size_t i = start_idx; i < end_idx;) {
+		RecoveryBaseDescriptor *base_desc = rz_vector_index_ptr(base_descs, i);
+		ut32 contained = base_desc->bcd->num_contained_bases;
+		size_t subtree_end = i + 1;
+		if (contained <= end_idx - subtree_end) {
+			subtree_end += contained;
+		} else {
+			subtree_end = end_idx;
+		}
+
 		RecoveryTypeDescriptor *base_td = base_desc->td;
-		if (!base_td->valid) {
+		if (!base_td || !base_td->valid) {
 			RZ_LOG_WARN("Base td is invalid!\n");
+			i = subtree_end;
+			continue;
+		}
+		if (base_td == self_td) {
+			i = subtree_end;
 			continue;
 		}
 
@@ -879,16 +896,41 @@ static void recovery_apply_bases(RRTTIMSVCAnalContext *context, const char *clas
 
 		if (!base_class_name) {
 			RZ_LOG_DEBUG("Failed to convert !base td->col or td to a class\n");
+			i = subtree_end;
 			continue;
 		}
 
 		RzAnalysisBaseClass base;
 		base.id = NULL;
-		base.offset = (ut64)base_desc->bcd->where.mdisp;
+		// When pdisp >= 0, base is virtual and mdisp is an offset inside the vbtable, not a direct struct offset
+		bool is_non_virtual = base_desc->bcd->where.pdisp < 0;
+		bool has_valid_rel = is_non_virtual && base_desc->bcd->where.mdisp >= parent_offset;
+		base.offset = has_valid_rel
+			? (ut64)((st64)base_desc->bcd->where.mdisp - (st64)parent_offset)
+			: 0;
 		base.class_name = rz_str_dup(base_class_name);
 		rz_analysis_class_base_set(context->vt_context->analysis, class_name, &base);
 		rz_analysis_class_base_fini(&base);
+
+		// If this base has no COL of its own, attach its direct bases from our pre-order subtree
+		if (!base_td->col && subtree_end > i + 1) {
+			st32 child_parent_offset = has_valid_rel ? base_desc->bcd->where.mdisp : parent_offset;
+			recovery_apply_bases_range(context, base_class_name, self_td, base_descs, i + 1, subtree_end, child_parent_offset);
+		}
+		i = subtree_end;
 	}
+}
+
+static void recovery_apply_bases(RRTTIMSVCAnalContext *context, const char *class_name, RecoveryTypeDescriptor *self_td, RzVector /*<RecoveryBaseDescriptor>*/ *base_descs) {
+	size_t total = rz_vector_len(base_descs);
+	size_t start_idx = 0;
+	if (total > 0) {
+		RecoveryBaseDescriptor *first = rz_vector_index_ptr(base_descs, 0);
+		if (first->td == self_td) {
+			start_idx = 1;
+		}
+	}
+	recovery_apply_bases_range(context, class_name, self_td, base_descs, start_idx, total, 0);
 }
 
 static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *context, RecoveryCompleteObjectLocator *col) {
@@ -903,8 +945,10 @@ static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *
 
 	RzAnalysis *analysis = context->vt_context->analysis;
 
-	const char *existing = ht_up_find(context->col_td_classes, col->addr, NULL);
+	// Key by TypeDescriptor address so primary and secondary COLs of the same class merge instead of creating Class.1
+	const char *existing = ht_up_find(context->col_td_classes, col->td->addr, NULL);
 	if (existing != NULL) {
+		recovery_apply_vtable(context->vt_context, existing, col->vtable, col->col.vtable_offset);
 		return existing;
 	}
 
@@ -925,10 +969,10 @@ static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *
 	}
 
 	rz_analysis_class_create(analysis, name);
-	ht_up_insert(context->col_td_classes, col->addr, name);
+	ht_up_insert(context->col_td_classes, col->td->addr, name);
 
-	recovery_apply_vtable(context->vt_context, name, col->vtable);
-	recovery_apply_bases(context, name, &col->base_td);
+	recovery_apply_vtable(context->vt_context, name, col->vtable, col->col.vtable_offset);
+	recovery_apply_bases(context, name, col->td, &col->base_td);
 
 	return name;
 }
@@ -961,8 +1005,8 @@ static const char *recovery_apply_type_descriptor(RRTTIMSVCAnalContext *context,
 		return name;
 	}
 
-	recovery_apply_vtable(context->vt_context, name, td->col->vtable);
-	recovery_apply_bases(context, name, &td->col->base_td);
+	recovery_apply_vtable(context->vt_context, name, td->col->vtable, td->col->col.vtable_offset);
+	recovery_apply_bases(context, name, td->col->td, &td->col->base_td);
 
 	return name;
 }
