@@ -41,6 +41,7 @@ rz_core_sources = [
   'cmath.c',
   'cmeta.c',
   'cmp.c',
+  'cnim.c',
   'core.c',
   'cparser.c',
   'cpdb.c',

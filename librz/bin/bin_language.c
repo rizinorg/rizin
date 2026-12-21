@@ -68,6 +68,72 @@ static inline bool check_nim(RzBinSymbol *sym) {
 	return rz_str_endswith(sym->name, ".nim.c");
 }
 
+static bool check_nim_stripped_rodata(RzBinFile *binfile, RzBinObject *o) {
+	if (!binfile || !binfile->buf || !o || !o->sections) {
+		return false;
+	}
+	ut64 buf_sz = rz_buf_size(binfile->buf);
+	if (buf_sz <= 16 || buf_sz == UT64_MAX) {
+		return false;
+	}
+	static const char *const markers[] = {
+		"/system/fatal.nim",
+		"system/iterators.nim",
+		"nimInErrorMode",
+		"NimMainModule",
+		"@psystem.nim.c",
+	};
+	const ut64 max_sec_scan = 4 * 1024 * 1024;
+	const ut64 max_total_scan = 16 * 1024 * 1024;
+	ut64 total_scanned = 0;
+	ut32 matched_mask = 0;
+	size_t hits = 0;
+	void **iter;
+	rz_pvector_foreach (o->sections, iter) {
+		RzBinSection *sec = *iter;
+		if (!sec || sec->is_segment || !sec->name || sec->paddr == UT64_MAX ||
+			sec->paddr >= buf_sz || sec->size == 0 || sec->size > max_sec_scan) {
+			continue;
+		}
+		if (!strstr(sec->name, "rodata") && !strstr(sec->name, "rdata") &&
+			!strstr(sec->name, "__cstring") && !strstr(sec->name, "__const")) {
+			continue;
+		}
+		if (total_scanned >= max_total_scan) {
+			break;
+		}
+		ut64 to_read = RZ_MIN(sec->size, buf_sz - sec->paddr);
+		to_read = RZ_MIN(to_read, max_total_scan - total_scanned);
+		if (to_read <= 16) {
+			continue;
+		}
+		ut8 *buf = malloc((size_t)to_read);
+		if (!buf) {
+			continue;
+		}
+		st64 rd = rz_buf_read_at(binfile->buf, sec->paddr, buf, (size_t)to_read);
+		if (rd > 16) {
+			total_scanned += (ut64)rd;
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(markers); i++) {
+				if (matched_mask & (1U << i)) {
+					continue;
+				}
+				size_t mlen = strlen(markers[i]);
+				if (rz_mem_mem(buf, (size_t)rd, (const ut8 *)markers[i], mlen)) {
+					matched_mask |= (1U << i);
+					hits++;
+					if (hits >= 2) {
+						free(buf);
+						return true;
+					}
+				}
+			}
+		}
+		free(buf);
+	}
+	return false;
+}
+
 /**
  * \brief Tries to detect which language is used in the binary based on symbols and libraries
  *
@@ -201,6 +267,11 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 				return RZ_BIN_LANGUAGE_GO;
 			}
 		}
+	}
+	if ((is_elf || is_pe || is_macho) && !is_dyldc && !is_xnu_kernelcache &&
+		check_nim_stripped_rodata(binfile, o)) {
+		info->lang = "nim";
+		return RZ_BIN_LANGUAGE_NIM;
 	}
 	if (is_cpp) {
 		info->lang = "c++";
