@@ -1059,4 +1059,6 @@ RZ_API void rz_analysis_rtti_msvc_recover_all(RVTableContext *vt_context, RzList
 	rz_pvector_clear(&context.type_descriptors);
 	ht_up_free(context.addr_td);
 	ht_up_free(context.col_td_classes);
+
+	rz_analysis_rtti_link_symbols_and_ctors(vt_context->analysis, RZ_ANALYSIS_CPP_ABI_MSVC);
 }

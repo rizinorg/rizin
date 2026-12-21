@@ -104,6 +104,43 @@ struct rz_analysis_t {
 RZ_IPI RZ_BORROW RzAnalysisVar *rz_analysis_fcn_sig_arg_var(RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE const char *name, RZ_NULLABLE const RzType *type);
 RZ_IPI RZ_OWN char *rz_analysis_fcn_callable_with_location(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn,
 	RZ_NONNULL const RzCallable *callable, RZ_NONNULL RZ_OUT RzPVector /*<RzAnalysisVar *>*/ *shown);
+RZ_IPI void rz_analysis_rtti_link_symbols_and_ctors(RZ_NONNULL RzAnalysis *analysis, RzAnalysisCPPABI abi);
+
+/** Return the unqualified tail after the last "::" outside "<...>". */
+static inline RZ_NONNULL const char *analysis_cpp_unqualified_tail(RZ_NONNULL const char *name) {
+	int angle = 0;
+	const char *tail = name;
+	for (const char *p = name; *p; p++) {
+		if (*p == '<') {
+			angle++;
+		} else if (*p == '>' && angle > 0) {
+			angle--;
+		} else if (angle == 0 && p[0] == ':' && p[1] == ':') {
+			tail = p + 2;
+			p++;
+		}
+	}
+	return tail;
+}
+
+/** Store a class method while escaping commas in real_name for SDB encoding. */
+static inline RzAnalysisClassErr analysis_class_method_set_escaped(RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL const char *class_name, RZ_NONNULL RzAnalysisMethod *meth) {
+	char *saved = meth->real_name;
+	char *escaped = NULL;
+	if (saved) {
+		char *dup = rz_str_dup(saved);
+		escaped = dup ? rz_str_replace(dup, ",", "#_#", 1) : NULL;
+		if (!escaped) {
+			return RZ_ANALYSIS_CLASS_ERR_OTHER;
+		}
+		meth->real_name = escaped;
+	}
+	RzAnalysisClassErr err = rz_analysis_class_method_set(analysis, class_name, meth);
+	free(escaped);
+	meth->real_name = saved;
+	return err;
+}
 
 /** A PA-RISC branch linking to its own return address saves the PC for PIC code. */
 static inline void analysis_resolve_hppa_pc_link(const RzAnalysis *analysis, RzAnalysisOp *op) {
