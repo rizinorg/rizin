@@ -72,13 +72,19 @@ static int compare_string(const char *s1, const char *s2, void *user) {
 
 static bool print_source_info(RzCore *core, PrintSourceInfoType type, RzCmdStateOutput *state) {
 	RzBinFile *binfile = core->bin->cur;
+	bool json = state->mode == RZ_OUTPUT_MODE_JSON;
 	if (!binfile || !binfile->o) {
 		rz_cons_printf(core->cons, "No file loaded.\n");
 		return false;
 	}
 	RzBinSourceLineInfo *li = binfile->o->lines;
 	if (!li) {
-		rz_cons_printf(core->cons, "No source info available.\n");
+		if (json) {
+			rz_cmd_state_output_array_start(state);
+			rz_cmd_state_output_array_end(state);
+		} else {
+			rz_cons_printf(core->cons, "No source info available.\n");
+		}
 		return true;
 	}
 	switch (type) {
