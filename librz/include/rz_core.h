@@ -841,6 +841,45 @@ RZ_API void rz_core_analysis_autoname_all_fcns(RzCore *core);
 RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_strings(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_fcn_strings(RzCore *core, RzAnalysisFunction *fcn);
+
+typedef struct rz_core_nativeaot_section_t {
+	st32 section_id;
+	ut32 flags;
+	ut64 start;
+	ut64 end;
+	const char *name;
+} RzCoreNativeAotSection;
+
+typedef struct rz_core_nativeaot_string_t {
+	ut64 vaddr;
+	ut64 mt_addr;
+	ut32 length;
+	char *value;
+} RzCoreNativeAotString;
+
+typedef struct rz_core_nativeaot_info_t {
+	ut64 rtr_header_addr;
+	ut16 major_version;
+	ut16 minor_version;
+	ut32 flags;
+	ut8 entry_size;
+	ut8 entry_type;
+	ut64 hydrated_addr;
+	ut64 hydrated_size;
+	ut64 metadata_addr;
+	ut64 metadata_size;
+	bool has_native_format_metadata;
+	RzPVector /*<RzCoreNativeAotSection *>*/ *sections;
+	RzVector /*<ut64>*/ eager_cctors;
+	RzPVector /*<RzCoreNativeAotString *>*/ *strings;
+} RzCoreNativeAotInfo;
+
+RZ_API void rz_core_nativeaot_info_free(RZ_NULLABLE RzCoreNativeAotInfo *info);
+RZ_API RZ_OWN ut8 *rz_core_nativeaot_hydrate(RZ_NONNULL const ut8 *src, size_t src_len, ut64 src_va,
+	ut32 word_size, RZ_NULLABLE const ut64 *fixups, size_t n_fixups, size_t max_out,
+	RZ_OUT ut64 *dest_va_out, RZ_OUT size_t *out_len);
+RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *core);
+RZ_API bool rz_core_analysis_recover_nativeaot(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state);
 RZ_API int rz_core_analysis_fcn_clean(RzCore *core, ut64 addr);
 RZ_API RzList /*<RzAnalysisBlock *>*/ *rz_core_analysis_graph_to(RzCore *core, ut64 addr, int n);
 RZ_API int rz_core_analysis_all(RzCore *core);
