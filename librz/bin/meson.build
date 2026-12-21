@@ -65,6 +65,7 @@ bin_plugins_list = [
 
 bin_xtr_plugins_list = [
   'cart',
+  'dotnet_apphost',
   'fatmach0',
   'sep64',
   # this was never built.
@@ -168,6 +169,7 @@ rz_bin_sources = [
   'p/bin_xbe.c',
   'p/bin_xnu_kernelcache.c',
   'p/bin_xtr_cart.c',
+  'p/bin_xtr_dotnet_apphost.c',
   'p/bin_xtr_fatmach0.c',
   # this was never built.
   # 'p/bin_xtr_pemixed.c',
@@ -317,6 +319,7 @@ rz_bin_sources = [
   'format/pyc/pyc.c',
   'format/pyc/pyc_magic.c',
   'format/cart/cart.c',
+  'format/dotnet_apphost/apphost.c',
   'format/te/te.c',
   'format/wasm/wasm.c',
   'format/wasm/wasm_create.c',

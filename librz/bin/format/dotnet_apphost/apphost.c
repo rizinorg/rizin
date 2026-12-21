@@ -1,0 +1,372 @@
+// SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+#include "apphost.h"
+
+// Official .NET Single-File Bundle signature: SHA-256(".net core bundle")
+static const ut8 DOTNET_BUNDLE_SIGNATURE[32] = {
+	0x8b, 0x12, 0x02, 0xb9, 0x6a, 0x61, 0x20, 0x38,
+	0x72, 0x7b, 0x93, 0x02, 0x14, 0xd7, 0xa0, 0x32,
+	0x13, 0xf5, 0xb9, 0xe6, 0xef, 0xae, 0x33, 0x18,
+	0xee, 0x3b, 0x2d, 0xce, 0x24, 0xb3, 0x6a, 0xae
+};
+
+#define DOTNET_APPHOST_CHUNK_SIZE (256U * 1024U)
+
+RZ_IPI const char *rz_bin_dotnet_apphost_file_type_str(ut8 type) {
+	switch (type) {
+	case DOTNET_BUNDLE_FILE_ASSEMBLY: return "Assembly";
+	case DOTNET_BUNDLE_FILE_NATIVE_BINARY: return "NativeBinary";
+	case DOTNET_BUNDLE_FILE_DEPS_JSON: return "DepsJson";
+	case DOTNET_BUNDLE_FILE_RUNTIME_CONFIG_JSON: return "RuntimeConfigJson";
+	case DOTNET_BUNDLE_FILE_SYMBOLS: return "Symbols";
+	default: return "Unknown";
+	}
+}
+
+static void bundle_entry_free(DotNetBundleEntry *e) {
+	if (!e) {
+		return;
+	}
+	free(e->relative_path);
+	free(e);
+}
+
+RZ_IPI void rz_bin_dotnet_apphost_free(RZ_NULLABLE DotNetAppHostBundle *bundle) {
+	if (!bundle) {
+		return;
+	}
+	free(bundle->bundle_id);
+	rz_pvector_free(bundle->entries);
+	free(bundle);
+}
+
+static bool read_7bit_uint(RzBuffer *buf, ut64 *off, ut64 file_sz, ut32 *out) {
+	if (*off > file_sz) {
+		return false;
+	}
+	ut32 val = 0;
+	unsigned int shift = 0;
+	for (unsigned int i = 0; i < 5; i++) {
+		if (*off >= file_sz) {
+			return false;
+		}
+		ut8 b = 0;
+		if (!rz_buf_read8_at(buf, *off, &b)) {
+			return false;
+		}
+		(*off)++;
+		if (i == 4 && (b & 0xf0U) != 0) {
+			return false;
+		}
+		val |= (ut32)(b & 0x7fU) << shift;
+		if (!(b & 0x80U)) {
+			*out = val;
+			return true;
+		}
+		shift += 7;
+	}
+	return false;
+}
+
+static char *read_7bit_string(RzBuffer *buf, ut64 *off, ut64 file_sz, ut32 max_len) {
+	ut32 slen = 0;
+	if (!read_7bit_uint(buf, off, file_sz, &slen) || slen > max_len || slen > file_sz - *off) {
+		return NULL;
+	}
+	char *s = malloc((size_t)slen + 1);
+	if (!s) {
+		return NULL;
+	}
+	if (slen > 0 && rz_buf_read_at(buf, *off, (ut8 *)s, slen) != (st64)slen) {
+		free(s);
+		return NULL;
+	}
+	if (slen > 0 && memchr(s, '\0', slen)) {
+		free(s);
+		return NULL;
+	}
+	s[slen] = '\0';
+	*off += slen;
+	return s;
+}
+
+static bool skip_7bit_string(RzBuffer *buf, ut64 *off, ut64 file_sz, ut32 max_len) {
+	ut32 slen = 0;
+	if (!read_7bit_uint(buf, off, file_sz, &slen) || slen > max_len || slen > file_sz - *off) {
+		return false;
+	}
+	ut8 tmp[DOTNET_APPHOST_MAX_PATH_LEN];
+	if (slen > sizeof(tmp)) {
+		return false;
+	}
+	if (slen > 0) {
+		if (rz_buf_read_at(buf, *off, tmp, slen) != (st64)slen) {
+			return false;
+		}
+		if (memchr(tmp, '\0', slen)) {
+			return false;
+		}
+	}
+	*off += slen;
+	return true;
+}
+
+static bool parse_bundle_at(RzBuffer *buf, ut64 hdr_off, ut64 file_sz, DotNetAppHostBundle **out) {
+	if (out) {
+		*out = NULL;
+	}
+	if (file_sz == UT64_MAX || hdr_off == 0 || hdr_off > file_sz || file_sz - hdr_off < 13) {
+		return false;
+	}
+	ut32 maj = 0, minv = 0;
+	st32 fcount = 0;
+	if (!rz_buf_read_le32_at(buf, hdr_off, &maj) ||
+		!rz_buf_read_le32_at(buf, hdr_off + 4, &minv) ||
+		!rz_buf_read_le32_at(buf, hdr_off + 8, (ut32 *)&fcount)) {
+		return false;
+	}
+	if (maj < 1 || maj > 6 || minv != 0 || fcount < 1 || (ut32)fcount > DOTNET_APPHOST_MAX_FILES) {
+		return false;
+	}
+	ut64 cur = hdr_off + 12;
+	char *bundle_id = NULL;
+	if (out) {
+		bundle_id = read_7bit_string(buf, &cur, file_sz, 256);
+		if (!bundle_id) {
+			return false;
+		}
+	} else {
+		if (!skip_7bit_string(buf, &cur, file_sz, 256)) {
+			return false;
+		}
+	}
+
+	ut64 deps_off = 0, deps_sz = 0, rc_off = 0, rc_sz = 0, flags = 0;
+	// Bundle v2+ includes 40 bytes of deps.json/runtimeconfig.json locations + flags
+	if (maj >= 2) {
+		if (file_sz - cur < 40 ||
+			!rz_buf_read_le64_at(buf, cur, &deps_off) ||
+			!rz_buf_read_le64_at(buf, cur + 8, &deps_sz) ||
+			!rz_buf_read_le64_at(buf, cur + 16, &rc_off) ||
+			!rz_buf_read_le64_at(buf, cur + 24, &rc_sz) ||
+			!rz_buf_read_le64_at(buf, cur + 32, &flags)) {
+			free(bundle_id);
+			return false;
+		}
+		cur += 40;
+	}
+
+	DotNetAppHostBundle *bundle = NULL;
+	if (out) {
+		bundle = RZ_NEW0(DotNetAppHostBundle);
+		if (!bundle) {
+			free(bundle_id);
+			return false;
+		}
+		bundle->entries = rz_pvector_new((RzPVectorFree)bundle_entry_free);
+		if (!bundle->entries) {
+			free(bundle_id);
+			rz_bin_dotnet_apphost_free(bundle);
+			return false;
+		}
+		bundle->header_offset = hdr_off;
+		bundle->major_version = maj;
+		bundle->minor_version = minv;
+		bundle->file_count = (ut32)fcount;
+		bundle->deps_json_offset = deps_off;
+		bundle->deps_json_size = deps_sz;
+		bundle->runtimeconfig_offset = rc_off;
+		bundle->runtimeconfig_size = rc_sz;
+		bundle->flags = flags;
+		bundle->bundle_id = bundle_id;
+	}
+
+	for (ut32 i = 0; i < (ut32)fcount; i++) {
+		st64 e_off = 0, e_sz = 0, e_csz = 0;
+		ut8 e_type = 0;
+		if (file_sz - cur < 16 ||
+			!rz_buf_read_le64_at(buf, cur, (ut64 *)&e_off) ||
+			!rz_buf_read_le64_at(buf, cur + 8, (ut64 *)&e_sz)) {
+			break;
+		}
+		cur += 16;
+		if (maj >= 6) {
+			if (file_sz - cur < 8 || !rz_buf_read_le64_at(buf, cur, (ut64 *)&e_csz)) {
+				break;
+			}
+			cur += 8;
+		}
+		if (cur >= file_sz || !rz_buf_read8_at(buf, cur, &e_type)) {
+			break;
+		}
+		cur++;
+		char *rel_path = NULL;
+		if (out) {
+			rel_path = read_7bit_string(buf, &cur, file_sz, DOTNET_APPHOST_MAX_PATH_LEN);
+			if (!rel_path) {
+				break;
+			}
+		} else {
+			if (!skip_7bit_string(buf, &cur, file_sz, DOTNET_APPHOST_MAX_PATH_LEN)) {
+				break;
+			}
+		}
+		if (e_off < 0 || e_sz < 0 || e_csz < 0) {
+			free(rel_path);
+			continue;
+		}
+		ut64 stored_sz = e_csz > 0 ? (ut64)e_csz : (ut64)e_sz;
+		if ((ut64)e_off > file_sz || stored_sz > file_sz - (ut64)e_off) {
+			free(rel_path);
+			continue;
+		}
+		if (!out) {
+			return true;
+		}
+
+		DotNetBundleEntry *ent = RZ_NEW0(DotNetBundleEntry);
+		if (!ent) {
+			free(rel_path);
+			break;
+		}
+		ent->offset = (ut64)e_off;
+		ent->size = (ut64)e_sz;
+		ent->compressed_size = (ut64)e_csz;
+		ent->type = e_type;
+		ent->relative_path = rel_path;
+		if (!rz_pvector_push(bundle->entries, ent)) {
+			bundle_entry_free(ent);
+			break;
+		}
+	}
+
+	if (!out) {
+		return false;
+	}
+	if (rz_pvector_empty(bundle->entries)) {
+		rz_bin_dotnet_apphost_free(bundle);
+		return false;
+	}
+	*out = bundle;
+	return true;
+}
+
+static bool scan_bundle(RzBuffer *buf, DotNetAppHostBundle **out) {
+	if (out) {
+		*out = NULL;
+	}
+	ut64 file_sz = rz_buf_size(buf);
+	if (file_sz == UT64_MAX || file_sz < 40) {
+		return false;
+	}
+	ut8 *chunk = malloc(DOTNET_APPHOST_CHUNK_SIZE + 40);
+	if (!chunk) {
+		return false;
+	}
+
+	bool found = false;
+	ut64 pos = 0;
+	while (pos < file_sz) {
+		size_t to_read = (size_t)RZ_MIN(file_sz - pos, (ut64)(DOTNET_APPHOST_CHUNK_SIZE + 39));
+		st64 nr = rz_buf_read_at(buf, pos, chunk, to_read);
+		if (nr < 40) {
+			break;
+		}
+		for (size_t i = 8; i + 32 <= (size_t)nr; i++) {
+			if (chunk[i] == DOTNET_BUNDLE_SIGNATURE[0] &&
+				!memcmp(chunk + i, DOTNET_BUNDLE_SIGNATURE, 32)) {
+				ut64 candidate = rz_read_le64(chunk + i - 8);
+				if (parse_bundle_at(buf, candidate, file_sz, out)) {
+					found = true;
+					break;
+				}
+			}
+		}
+		if (found || (ut64)nr == file_sz - pos) {
+			break;
+		}
+		ut64 step = (ut64)nr - 39;
+		if (file_sz - pos <= step) {
+			break;
+		}
+		pos += step;
+	}
+	free(chunk);
+	return found;
+}
+
+RZ_IPI bool rz_bin_dotnet_apphost_check_buffer(RZ_NONNULL RzBuffer *buf) {
+	rz_return_val_if_fail(buf, false);
+	return scan_bundle(buf, NULL);
+}
+
+RZ_IPI RZ_OWN DotNetAppHostBundle *rz_bin_dotnet_apphost_new_from_buffer(RZ_NONNULL RzBuffer *buf) {
+	rz_return_val_if_fail(buf, NULL);
+	DotNetAppHostBundle *bundle = NULL;
+	if (!scan_bundle(buf, &bundle)) {
+		return NULL;
+	}
+	return bundle;
+}
+
+RZ_IPI RZ_OWN RzBuffer *rz_bin_dotnet_apphost_extract_entry(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const DotNetBundleEntry *entry) {
+	rz_return_val_if_fail(buf && entry, NULL);
+	ut64 file_sz = rz_buf_size(buf);
+	if (file_sz == UT64_MAX) {
+		return NULL;
+	}
+	if (entry->compressed_size == 0) {
+		if (entry->offset > file_sz || entry->size > file_sz - entry->offset) {
+			return NULL;
+		}
+		return rz_buf_new_slice(buf, entry->offset, entry->size);
+	}
+
+	if (entry->compressed_size > DOTNET_APPHOST_MAX_EXTRACT_BYTES ||
+		entry->size > DOTNET_APPHOST_MAX_EXTRACT_BYTES ||
+		entry->offset > file_sz ||
+		entry->compressed_size > file_sz - entry->offset) {
+		return NULL;
+	}
+
+	ut8 *comp = malloc((size_t)entry->compressed_size);
+	if (!comp) {
+		return NULL;
+	}
+	if (rz_buf_read_at(buf, entry->offset, comp, entry->compressed_size) != (st64)entry->compressed_size) {
+		free(comp);
+		return NULL;
+	}
+
+	int dst_len = 0;
+	ut8 *plain = NULL;
+	bool looks_wrapped = entry->compressed_size >= 2 &&
+		((comp[0] == 0x1fU && comp[1] == 0x8bU) ||
+			((comp[0] & 0x0fU) == 8U && ((((ut16)comp[0] << 8) | comp[1]) % 31U) == 0U));
+	if (looks_wrapped) {
+		plain = rz_inflate(comp, (int)entry->compressed_size, NULL, &dst_len);
+	}
+	if (!plain) {
+		// .NET 6+ single-file compression uses raw deflate (RFC 1951)
+		plain = rz_inflatew(comp, (int)entry->compressed_size, NULL, &dst_len, -15);
+	}
+	if (!plain && !looks_wrapped) {
+		plain = rz_inflate(comp, (int)entry->compressed_size, NULL, &dst_len);
+	}
+	free(comp);
+	if (!plain || dst_len < 0 || (ut64)dst_len != entry->size) {
+		free(plain);
+		return NULL;
+	}
+	if (dst_len == 0) {
+		free(plain);
+		return rz_buf_new_with_bytes(NULL, 0);
+	}
+	RzBuffer *out = rz_buf_new_with_pointers(plain, (ut64)dst_len, true);
+	if (!out) {
+		free(plain);
+		return NULL;
+	}
+	return out;
+}
