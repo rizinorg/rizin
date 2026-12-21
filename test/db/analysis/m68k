@@ -193,23 +193,6 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=M68k uses a named destination before a coincidental section address
-FILE=malloc://1024
-CMDS=<<EOF
-e asm.arch=m68k
-e asm.bits=32
-wx 33fc010000a10000
-f section.header @ 0x100
-pi 1
-f sym.port @ 0xa10000
-pi 1
-EOF
-EXPECT=<<EOF
-move.w section.header, 0xa10000.l
-move.w 0x100, sym.port
-EOF
-RUN
-
 NAME=M68k analysis
 FILE=bins/smd/LiquidSpaceDodgerV3.bin
 CMDS=<<EOF

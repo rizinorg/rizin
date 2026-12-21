@@ -215,29 +215,12 @@ static bool is_lea(const char *asm_str) {
 	return res;
 }
 
-// The filter substitutes one number. On M68k a source immediate can happen
-// to equal a section start while the destination has a more specific name.
-static bool m68k_has_named_destination(RzParse *p, RzFlag *f, char *tail) {
-	char *comma = strchr(tail, ',');
-	char *number = comma ? find_next_number(comma + 1) : NULL;
-	if (!number) {
-		return false;
-	}
-	ut64 addr = strtoull(number, NULL, 0);
-	RzFlagItem *flag = addr >= p->minval ? p->flag_get(f, addr) : NULL;
-	if (!isvalidflag(flag) || rz_str_startswith(flag->name, "section.")) {
-		return false;
-	}
-	return p->notin_flagspace ? p->flagspace != flag->space : !p->flagspace || p->flagspace == flag->space;
-}
-
 static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char *data, char *str, int len, bool big_endian) {
 	char *ptr = data, *ptr2, *ptr_backup;
 	RzAnalysisFunction *fcn;
 	RzFlagItem *flag;
 	ut64 off;
 	bool x86 = false;
-	bool m68k = false;
 	bool arm = false;
 	bool c16x = false;
 	if (p && p->analb.analysis) {
@@ -250,7 +233,6 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 			x86 = true;
 		}
 		if (strstr(p->cur->name, "m68k")) {
-			m68k = true;
 			x86 = true;
 		}
 		if (strstr(p->cur->name, "arm")) {
@@ -344,10 +326,6 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 					flag = rz_flag_get_i(f, off);
 				}
 				const char *label = fcn ? p->label_get(fcn, off) : NULL;
-				if (m68k && !label && flag && rz_str_startswith(flag->name, "section.") && m68k_has_named_destination(p, f, ptr2)) {
-					ptr = ptr2;
-					continue;
-				}
 				if (label || isvalidflag(flag)) {
 					if (p->notin_flagspace) {
 						if (p->flagspace == flag->space) {
