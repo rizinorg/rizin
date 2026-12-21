@@ -873,6 +873,8 @@ RZ_IPI RzCmdStatus rz_analysis_class_list_handler(RzCore *core, int argc, const 
 RZ_IPI RzCmdStatus rz_analysis_class_info_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "acg"
 RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const char **argv);
+// "act"
+RZ_IPI RzCmdStatus rz_analysis_class_types_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "acm"
 RZ_IPI RzCmdStatus rz_analysis_class_method_add_handler(RzCore *core, int argc, const char **argv);
 // "acm-"

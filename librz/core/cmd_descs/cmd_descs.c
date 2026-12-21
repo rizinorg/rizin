@@ -423,6 +423,7 @@ static const RzCmdDescArg analysis_class_del_args[2];
 static const RzCmdDescArg analysis_class_rename_args[3];
 static const RzCmdDescArg analysis_class_info_args[2];
 static const RzCmdDescArg analysis_class_graph_args[2];
+static const RzCmdDescArg analysis_class_types_args[2];
 static const RzCmdDescArg analysis_class_method_add_args[5];
 static const RzCmdDescArg analysis_class_method_del_args[3];
 static const RzCmdDescArg analysis_class_method_rename_args[4];
@@ -7844,6 +7845,21 @@ static const RzCmdDescArg analysis_class_graph_args[] = {
 static const RzCmdDescHelp analysis_class_graph_help = {
 	.summary = "Print inheritance ascii graph",
 	.args = analysis_class_graph_args,
+};
+
+static const RzCmdDescArg analysis_class_types_args[] = {
+	{
+		.name = "class_name",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_class_types_help = {
+	.summary = "Synthesize class/vtable structs into RzTypeDB and type method this/self arguments",
+	.args = analysis_class_types_args,
 };
 
 static const RzCmdDescHelp acm_help = {
@@ -24166,6 +24182,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analysis_class_graph_cd = rz_cmd_desc_argv_new(core->rcmd, ac_cd, "acg", rz_analysis_class_graph_handler, &analysis_class_graph_help);
 	rz_warn_if_fail(analysis_class_graph_cd);
+
+	RzCmdDesc *analysis_class_types_cd = rz_cmd_desc_argv_state_new(core->rcmd, ac_cd, "act", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_class_types_handler, &analysis_class_types_help);
+	rz_warn_if_fail(analysis_class_types_cd);
 
 	RzCmdDesc *acm_cd = rz_cmd_desc_group_new(core->rcmd, ac_cd, "acm", rz_analysis_class_method_add_handler, &analysis_class_method_add_help, &acm_help);
 	rz_warn_if_fail(acm_cd);

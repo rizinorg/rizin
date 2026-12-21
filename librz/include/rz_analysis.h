@@ -2253,6 +2253,8 @@ RZ_API RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_analysis_class_get_inheritanc
 RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *
 rz_analysis_class_get_inheritance_graph_by_name(
 	RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name);
+RZ_API bool rz_analysis_class_to_type(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name);
+RZ_API ut64 rz_analysis_class_apply_method_types(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name);
 
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnalysis *a, RzAnalysisFunction *fcn);
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_vars(RZ_NONNULL RzAnalysis *a, RZ_NONNULL RzAnalysisFunction *fcn);
