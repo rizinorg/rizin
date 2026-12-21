@@ -389,19 +389,27 @@ RZ_API bool rz_bin_file_set_cur_by_name(RzBin *bin, const char *name) {
 RZ_IPI RzBinFile *rz_bin_file_xtr_load_buffer(RzBin *bin, RzBinXtrPlugin *xtr, const char *filename, RzBuffer *buf, RzBinObjectLoadOptions *obj_opts, int idx, int fd) {
 	rz_return_val_if_fail(bin && xtr && buf, NULL);
 
+	bool created = false;
 	RzBinFile *bf = rz_bin_file_find_by_name(bin, filename);
+	RzBinXtrPlugin *prev_xtr = bf ? bf->curxtr : NULL;
 	if (!bf) {
 		bf = rz_bin_file_new(bin, filename, rz_buf_size(buf), fd, xtr->name, false);
 		if (!bf) {
 			return NULL;
 		}
 		rz_list_append(bin->binfiles, bf);
-		if (!bin->cur) {
-			bin->cur = bf;
+		created = true;
+	} else if (bf->curxtr != xtr) {
+		if (bf->curxtr && bf->curxtr->free_xtr && bf->xtr_obj) {
+			bf->curxtr->free_xtr(bf->xtr_obj);
+			bf->xtr_obj = NULL;
 		}
+		bf->curxtr = xtr;
 	}
 	rz_list_free(bf->xtr_data);
 	bf->xtr_data = NULL;
+	RzBinFile *prev_cur = bin->cur;
+	bin->cur = bf;
 	if (xtr->extractall_from_buffer) {
 		bf->xtr_data = xtr->extractall_from_buffer(bin, buf);
 	} else if (xtr->extractall_from_bytes) {
@@ -410,14 +418,27 @@ RZ_IPI RzBinFile *rz_bin_file_xtr_load_buffer(RzBin *bin, RzBinXtrPlugin *xtr, c
 		RZ_LOG_INFO("TODO: Implement extractall_from_buffer in '%s' xtr.bin plugin\n", xtr->name);
 		bf->xtr_data = xtr->extractall_from_bytes(bin, bytes, sz);
 	}
-	if (bf->xtr_data) {
-		RzListIter *iter;
-		RzBinXtrData *x;
-		// populate xtr_data with baddr and laddr that will be used later on
-		// rz_bin_file_object_new_from_xtr_data
-		rz_list_foreach (bf->xtr_data, iter, x) {
-			x->obj_opts = *obj_opts;
+	bin->cur = prev_cur;
+	if (!bf->xtr_data || rz_list_empty(bf->xtr_data)) {
+		rz_list_free(bf->xtr_data);
+		bf->xtr_data = NULL;
+		if (created) {
+			rz_bin_file_delete(bin, bf);
+		} else if (bf->curxtr != prev_xtr) {
+			if (xtr->free_xtr && bf->xtr_obj) {
+				xtr->free_xtr(bf->xtr_obj);
+				bf->xtr_obj = NULL;
+			}
+			bf->curxtr = prev_xtr;
 		}
+		return NULL;
+	}
+	RzListIter *iter;
+	RzBinXtrData *x;
+	// populate xtr_data with baddr and laddr that will be used later on
+	// rz_bin_file_object_new_from_xtr_data
+	rz_list_foreach (bf->xtr_data, iter, x) {
+		x->obj_opts = *obj_opts;
 	}
 	bf->loadaddr = obj_opts->loadaddr;
 	return bf;
