@@ -63,3 +63,22 @@ EXPECT=<<EOF
 []
 EOF
 RUN
+
+NAME=aagc recovers COM interface vtable struct, class hierarchy, and vcalls on PE binary
+FILE=bins/pe/kaputty.exe
+CMDS=<<EOF
+aa
+aar
+aagc
+acl
+ts IShellLinkAVtbl
+aagcj
+EOF
+EXPECT=<<EOF
+0x00498b84 IShellLinkA            (21 slots, 8 vcalls) : IUnknown
+[IShellLinkA: IUnknown]
+[IUnknown]
+pf "ppppppppppppppppppppp QueryInterface AddRef Release GetPath GetIDList SetIDList GetDescription SetDescription GetWorkingDirectory SetWorkingDirectory GetArguments SetArguments GetHotkey SetHotkey GetShowCmd SetShowCmd GetIconLocation SetIconLocation SetRelativePath Resolve SetPath"
+[{"name":"IShellLinkA","parent":"IUnknown","guid_vaddr":4819844,"slots":21,"calls_annotated":8}]
+EOF
+RUN

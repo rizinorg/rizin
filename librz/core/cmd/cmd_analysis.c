@@ -6333,6 +6333,47 @@ RZ_IPI RzCmdStatus rz_analyze_com_guids_handler(RzCore *core, int argc, const ch
 	return RZ_CMD_STATUS_OK;
 }
 
+RZ_IPI RzCmdStatus rz_analyze_com_interfaces_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	const char *filter = argc > 1 ? argv[1] : NULL;
+	RzPVector *hits = rz_core_com_interface_recover(core, filter);
+	if (!hits) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	void **it;
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_a(state->d.pj);
+		rz_pvector_foreach (hits, it) {
+			const RzCoreComIfaceHit *h = *it;
+			pj_o(state->d.pj);
+			pj_ks(state->d.pj, "name", h->name);
+			if (h->parent) {
+				pj_ks(state->d.pj, "parent", h->parent);
+			}
+			if (h->guid_vaddr != UT64_MAX) {
+				pj_kn(state->d.pj, "guid_vaddr", h->guid_vaddr);
+			}
+			pj_kn(state->d.pj, "slots", h->slot_count);
+			pj_kn(state->d.pj, "calls_annotated", h->calls_annotated);
+			pj_end(state->d.pj);
+		}
+		pj_end(state->d.pj);
+	} else {
+		rz_pvector_foreach (hits, it) {
+			const RzCoreComIfaceHit *h = *it;
+			if (h->guid_vaddr != UT64_MAX) {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x " %-22s (%u slots, %u vcalls) : %s\n",
+					h->guid_vaddr, h->name, h->slot_count, h->calls_annotated,
+					h->parent ? h->parent : "root");
+			} else {
+				rz_cons_printf(core->cons, "%-22s (%u slots) : %s\n",
+					h->name, h->slot_count, h->parent ? h->parent : "root");
+			}
+		}
+	}
+	rz_pvector_free(hits);
+	return RZ_CMD_STATUS_OK;
+}
+
 RZ_IPI RzCmdStatus rz_analyze_all_unresolved_jumps_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_analysis_resolve_jumps(core);
 	return RZ_CMD_STATUS_OK;

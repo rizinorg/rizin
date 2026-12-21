@@ -987,6 +987,184 @@ static bool test_com_guid_lookup_and_scan(void) {
 	mu_end;
 }
 
+static bool test_com_interface_vtables_and_vcalls(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+
+	// 1. Explicit define of IShellLinkW (64-bit) -> IUnknown + IShellLinkWVtbl (21 slots) + IShellLinkW + RzAnalysisClass
+	mu_assert_true(rz_core_com_interface_define(core, "IShellLinkW"), "define IShellLinkW");
+	mu_assert_false(rz_core_com_interface_define(core, "INonExistentComIface"), "unknown iface returns false");
+
+	RzTypeDB *tdb = rz_analysis_get_type_db(core->analysis);
+	RzBaseType *vt = rz_type_db_get_struct(tdb, "IShellLinkWVtbl");
+	mu_assert_notnull(vt, "IShellLinkWVtbl defined");
+	mu_assert_eq(rz_vector_len(&vt->struct_data.members), 21, "IShellLinkW has 3 IUnknown + 18 methods");
+	RzTypeStructMember *m3 = rz_vector_index_ptr(&vt->struct_data.members, 3);
+	mu_assert_streq(m3->name, "GetPath", "slot 3 is GetPath");
+	mu_assert_eq(m3->offset, 24, "slot 3 offset is 0x18 on 64-bit");
+	mu_assert_notnull(rz_type_db_get_struct(tdb, "IShellLinkW"), "IShellLinkW struct defined");
+	mu_assert_true(rz_analysis_class_exists(core->analysis, "IShellLinkW"), "IShellLinkW class created");
+	mu_assert_true(rz_analysis_class_exists(core->analysis, "IUnknown"), "IUnknown base class created");
+
+	// 2. Define all interfaces via aagc all
+	RzPVector *all = rz_core_com_interface_recover(core, "all");
+	mu_assert_notnull(all, "recover all COM specs");
+	mu_assert_true(rz_pvector_len(all) >= 20, "at least 20 COM interfaces defined");
+	rz_pvector_free(all);
+
+	// 3. Scan in-memory binary with IID_IShellLinkW + function calling [rax + 0x18] (GetPath)
+	RzCoreFile *fh = rz_core_file_open(core, "malloc://256", RZ_PERM_RWX, 0);
+	mu_assert_notnull(fh, "open malloc buffer");
+	rz_core_bin_load(core, NULL, 0);
+	// x86-64 function at 0x00:
+	//   0x00: 48 8d 05 79 00 00 00  lea rax, [rip + 0x79]  (-> 0x80 = IID_IShellLinkW)
+	//   0x07: ff 50 18              call qword [rax + 0x18] (slot 3 = GetPath)
+	//   0x0a: c3                    ret
+	const ut8 code[] = { 0x48, 0x8d, 0x05, 0x79, 0x00, 0x00, 0x00, 0xff, 0x50, 0x18, 0xc3 };
+	// IID_IShellLinkW {000214f9-0000-0000-c000-000000000046} at 0x80
+	const ut8 iid_shelllinkw[16] = {
+		0xf9, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0x0, code, sizeof(code)), "write x86-64 code");
+	mu_assert_true(rz_io_write_at(core->io, 0x80, iid_shelllinkw, sizeof(iid_shelllinkw)), "write IID_IShellLinkW");
+	rz_core_analysis_fcn(core, 0x0, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	rz_analysis_xrefs_set(core->analysis, 0x0, 0x80, RZ_ANALYSIS_XREF_TYPE_DATA);
+
+	RzPVector *hits = rz_core_com_interface_recover(core, NULL);
+	mu_assert_notnull(hits, "scan & recover COM interfaces");
+	mu_assert_eq(rz_pvector_len(hits), 1, "1 COM interface recovered from IID_IShellLinkW");
+	RzCoreComIfaceHit *h0 = rz_pvector_at(hits, 0);
+	mu_assert_streq(h0->name, "IShellLinkW", "matched IShellLinkW");
+	mu_assert_eq(h0->calls_annotated, 1, "annotated 1 COM vcall");
+	rz_pvector_free(hits);
+
+	const char *vcmt = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x7);
+	mu_assert_notnull(vcmt, "vcall comment set at 0x7");
+	mu_assert_streq(vcmt, "COM vcall: IShellLinkW::GetPath (+0x18)", "resolved IShellLinkW::GetPath");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aagc"), RZ_CMD_STATUS_OK, "aagc succeeds");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aagcj"), RZ_CMD_STATUS_OK, "aagcj succeeds");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aagc IWbemLocator"), RZ_CMD_STATUS_OK, "aagc IWbemLocator succeeds");
+	rz_core_com_iface_hit_free(NULL);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_com_interface_edge_cases(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+
+	// 1. INetFwPolicy2Vtbl: 7 IDispatch + 22 own methods = 29 slots matching Windows netfw.h
+	mu_assert_true(rz_core_com_interface_define(core, "INetFwPolicy2"), "define INetFwPolicy2");
+	RzTypeDB *tdb = rz_analysis_get_type_db(core->analysis);
+	RzBaseType *fw = rz_type_db_get_struct(tdb, "INetFwPolicy2Vtbl");
+	mu_assert_notnull(fw, "INetFwPolicy2Vtbl defined");
+	mu_assert_eq(rz_vector_len(&fw->struct_data.members), 29, "INetFwPolicy2 has 29 slots");
+	RzTypeStructMember *m14 = rz_vector_index_ptr(&fw->struct_data.members, 14);
+	RzTypeStructMember *m15 = rz_vector_index_ptr(&fw->struct_data.members, 15);
+	RzTypeStructMember *m16 = rz_vector_index_ptr(&fw->struct_data.members, 16);
+	RzTypeStructMember *m17 = rz_vector_index_ptr(&fw->struct_data.members, 17);
+	RzTypeStructMember *m18 = rz_vector_index_ptr(&fw->struct_data.members, 18);
+	RzTypeStructMember *m22 = rz_vector_index_ptr(&fw->struct_data.members, 22);
+	RzTypeStructMember *m23 = rz_vector_index_ptr(&fw->struct_data.members, 23);
+	RzTypeStructMember *m27 = rz_vector_index_ptr(&fw->struct_data.members, 27);
+	RzTypeStructMember *m28 = rz_vector_index_ptr(&fw->struct_data.members, 28);
+	mu_assert_streq(m14->name, "get_NotificationsDisabled", "slot 14");
+	mu_assert_streq(m15->name, "put_NotificationsDisabled", "slot 15");
+	mu_assert_streq(m16->name, "get_UnicastResponsesToMulticastBroadcastDisabled", "slot 16");
+	mu_assert_streq(m17->name, "put_UnicastResponsesToMulticastBroadcastDisabled", "slot 17");
+	mu_assert_streq(m18->name, "get_Rules", "slot 18");
+	mu_assert_eq(m18->offset, 0x90, "slot 18 offset on 64-bit");
+	mu_assert_streq(m22->name, "RestoreLocalFirewallDefaults", "slot 22");
+	mu_assert_streq(m23->name, "get_DefaultInboundAction", "slot 23");
+	mu_assert_streq(m27->name, "get_IsRuleGroupCurrentlyEnabled", "slot 27");
+	mu_assert_streq(m28->name, "get_LocalPolicyModifyState", "slot 28");
+
+	// 2. Duplicate IIDs, repeated xrefs in one function, base-reg filtering, io.ff=false, oversized bb
+	RzCoreFile *fh = rz_core_file_open(core, "malloc://256", RZ_PERM_RWX, 0);
+	mu_assert_notnull(fh, "open malloc buffer");
+	rz_core_bin_load(core, NULL, 0);
+	rz_config_set_b(core->config, "io.ff", false);
+
+	// 0x00: 48 8d 05 89 00 00 00  lea rax, [rip + 0x89]  (-> 0x90 = 2nd IID copy)
+	// 0x07: ff 54 24 18           call qword [rsp + 0x18] (must NOT annotate)
+	// 0x0b: ff 55 18              call qword [rbp + 0x18] (must NOT annotate)
+	// 0x0e: ff 15 18 00 00 00     call qword [rip + 0x18] (must NOT annotate)
+	// 0x14: ff 50 18              call qword [rax + 0x18] (slot 3 = GetPath)
+	// 0x17: 48 8d 05 72 00 00 00  lea rax, [rip + 0x72]  (-> 0x90, 2nd xref in same fcn)
+	// 0x1e: ff 50 20              call qword [rax + 0x20] (slot 4 = GetIDList)
+	// 0x21: c3                    ret
+	const ut8 code[] = {
+		0x48, 0x8d, 0x05, 0x89, 0x00, 0x00, 0x00,
+		0xff, 0x54, 0x24, 0x18,
+		0xff, 0x55, 0x18,
+		0xff, 0x15, 0x18, 0x00, 0x00, 0x00,
+		0xff, 0x50, 0x18,
+		0x48, 0x8d, 0x05, 0x72, 0x00, 0x00, 0x00,
+		0xff, 0x50, 0x20,
+		0xc3
+	};
+	// IID_IShellLinkW {000214f9-0000-0000-c000-000000000046} at 0x80 (unreferenced) and 0x90 (referenced)
+	const ut8 iid_shelllinkw[16] = {
+		0xf9, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46
+	};
+	// Unanalyzed xref near end of mapped region (0xf8 -> 0x100 boundary) with io.ff=false
+	const ut8 tail_code[] = { 0x90, 0xff, 0x50, 0x28, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x0, code, sizeof(code)), "write code");
+	mu_assert_true(rz_io_write_at(core->io, 0x80, iid_shelllinkw, sizeof(iid_shelllinkw)), "write unref IID");
+	mu_assert_true(rz_io_write_at(core->io, 0x90, iid_shelllinkw, sizeof(iid_shelllinkw)), "write ref IID");
+	mu_assert_true(rz_io_write_at(core->io, 0xf8, tail_code, sizeof(tail_code)), "write tail code");
+
+	rz_core_analysis_fcn(core, 0x0, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	rz_analysis_xrefs_set(core->analysis, 0x0, 0x90, RZ_ANALYSIS_XREF_TYPE_DATA);
+	rz_analysis_xrefs_set(core->analysis, 0x17, 0x90, RZ_ANALYSIS_XREF_TYPE_DATA);
+	rz_analysis_xrefs_set(core->analysis, 0xf8, 0x90, RZ_ANALYSIS_XREF_TYPE_DATA);
+	rz_analysis_xrefs_set(core->analysis, UT64_MAX, 0x90, RZ_ANALYSIS_XREF_TYPE_DATA);
+
+	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, 0x0, 0);
+	mu_assert_notnull(fcn, "function created");
+	RzAnalysisBlock *bb = rz_pvector_at(fcn->bbs, 0);
+	mu_assert_notnull(bb, "basic block exists");
+
+	// First pass: normal bb->size so 0xf8 exercises the unanalyzed tail window with io.ff=false
+	RzPVector *hits = rz_core_com_interface_recover(core, NULL);
+	mu_assert_notnull(hits, "recover hits");
+	mu_assert_eq(rz_pvector_len(hits), 1, "1 deduplicated IShellLinkW hit");
+	RzCoreComIfaceHit *h0 = rz_pvector_at(hits, 0);
+	mu_assert_streq(h0->name, "IShellLinkW", "matched IShellLinkW");
+	mu_assert_eq(h0->calls_annotated, 3, "annotated 2 in fcn + 1 in tail window");
+	rz_pvector_free(hits);
+
+	// Second pass: oversized bb->size (bit 31 set) is safely clamped without OOB/hang
+	const ut64 orig_bb_size = bb->size;
+	bb->size = 0x80000000ULL;
+	hits = rz_core_com_interface_recover(core, NULL);
+	bb->size = orig_bb_size;
+	mu_assert_notnull(hits, "recover hits with oversized bb");
+	mu_assert_eq(rz_pvector_len(hits), 1, "1 hit with oversized bb");
+	rz_pvector_free(hits);
+
+	mu_assert_null(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x07), "rsp call ignored");
+	mu_assert_null(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x0b), "rbp call ignored");
+	mu_assert_null(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x0e), "rip call ignored");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x14),
+		"COM vcall: IShellLinkW::GetPath (+0x18)", "first vcall annotated");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x1e),
+		"COM vcall: IShellLinkW::GetIDList (+0x20)", "second vcall after repeated xref annotated");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0xf9),
+		"COM vcall: IShellLinkW::SetIDList (+0x28)", "tail vcall annotated");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -1012,6 +1190,8 @@ int all_tests() {
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
 	mu_run_test(test_com_guid_lookup_and_scan);
+	mu_run_test(test_com_interface_vtables_and_vcalls);
+	mu_run_test(test_com_interface_edge_cases);
 	return tests_passed != tests_run;
 }
 

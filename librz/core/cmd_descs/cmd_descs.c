@@ -284,6 +284,7 @@ static const RzCmdDescArg get_addr_references_args[2];
 static const RzCmdDescArg push_escaped_args[2];
 static const RzCmdDescArg analysis_all_esil_args[2];
 static const RzCmdDescArg analyze_all_consecutive_functions_in_section_args[2];
+static const RzCmdDescArg analyze_com_interfaces_args[2];
 static const RzCmdDescArg analyze_xrefs_section_bytes_args[2];
 static const RzCmdDescArg analyze_function_linked_offsets_args[2];
 static const RzCmdDescArg print_commands_after_traps_args[2];
@@ -4309,12 +4310,30 @@ static const RzCmdDescHelp analyze_recursively_all_function_types_help = {
 	.args = analyze_recursively_all_function_types_args,
 };
 
+static const RzCmdDescHelp aag_help = {
+	.summary = "Scan Windows COM GUIDs and recover COM interface vtables",
+};
 static const RzCmdDescArg analyze_com_guids_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp analyze_com_guids_help = {
 	.summary = "Scan and annotate well-known Windows COM CLSID/IID GUIDs",
 	.args = analyze_com_guids_args,
+};
+
+static const RzCmdDescArg analyze_com_interfaces_args[] = {
+	{
+		.name = "iface_name",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_com_interfaces_help = {
+	.summary = "Recover Windows COM interface vtable structs, class hierarchy, and call-site annotations",
+	.args = analyze_com_interfaces_args,
 };
 
 static const RzCmdDescArg print_analysis_details_args[] = {
@@ -23429,8 +23448,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analyze_recursively_all_function_types_cd = rz_cmd_desc_argv_new(core->rcmd, aaf_cd, "aaft", rz_analyze_recursively_all_function_types_handler, &analyze_recursively_all_function_types_help);
 	rz_warn_if_fail(analyze_recursively_all_function_types_cd);
 
-	RzCmdDesc *analyze_com_guids_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aag", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_analyze_com_guids_handler, &analyze_com_guids_help);
-	rz_warn_if_fail(analyze_com_guids_cd);
+	RzCmdDesc *aag_cd = rz_cmd_desc_group_state_new(core->rcmd, aa_cd, "aag", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_analyze_com_guids_handler, &analyze_com_guids_help, &aag_help);
+	rz_warn_if_fail(aag_cd);
+	RzCmdDesc *analyze_com_interfaces_cd = rz_cmd_desc_argv_state_new(core->rcmd, aag_cd, "aagc", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analyze_com_interfaces_handler, &analyze_com_interfaces_help);
+	rz_warn_if_fail(analyze_com_interfaces_cd);
 
 	RzCmdDesc *print_analysis_details_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aai", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_print_analysis_details_handler, &print_analysis_details_help);
 	rz_warn_if_fail(print_analysis_details_cd);

@@ -267,3 +267,589 @@ RZ_API RZ_OWN RzPVector /*<RzCoreComGuidHit *>*/ *rz_core_com_guid_scan(RZ_NONNU
 	sdb_free(db);
 	return hits;
 }
+
+#define COM_VCALL_MAX_SCAN_SIZE     (1024 * 1024)
+#define COM_VCALL_UNANALYZED_WINDOW 512
+
+typedef struct {
+	const char *name;
+	const char *parent;
+	const char *const *methods;
+	size_t method_count;
+} ComInterfaceSpec;
+
+static const char *const com_iunknown_methods[] = { "QueryInterface", "AddRef", "Release" };
+static const char *const com_idispatch_methods[] = { "GetTypeInfoCount", "GetTypeInfo", "GetIDsOfNames", "Invoke" };
+static const char *const com_iclassfactory_methods[] = { "CreateInstance", "LockServer" };
+static const char *const com_iseqstream_methods[] = { "Read", "Write" };
+static const char *const com_istream_methods[] = { "Seek", "SetSize", "CopyTo", "Commit", "Revert", "LockRegion", "UnlockRegion", "Stat", "Clone" };
+static const char *const com_ipersist_methods[] = { "GetClassID" };
+static const char *const com_ipersistfile_methods[] = { "IsDirty", "Load", "Save", "SaveCompleted", "GetCurFile" };
+static const char *const com_ishelllink_methods[] = {
+	"GetPath", "GetIDList", "SetIDList", "GetDescription", "SetDescription",
+	"GetWorkingDirectory", "SetWorkingDirectory", "GetArguments", "SetArguments",
+	"GetHotkey", "SetHotkey", "GetShowCmd", "SetShowCmd", "GetIconLocation",
+	"SetIconLocation", "SetRelativePath", "Resolve", "SetPath"
+};
+static const char *const com_iwbemlocator_methods[] = { "ConnectServer" };
+static const char *const com_iwbemservices_methods[] = {
+	"OpenNamespace", "CancelAsyncCall", "QueryObjectSink", "GetObject", "GetObjectAsync",
+	"PutClass", "PutClassAsync", "DeleteClass", "DeleteClassAsync", "CreateClassEnum",
+	"CreateClassEnumAsync", "PutInstance", "PutInstanceAsync", "DeleteInstance",
+	"DeleteInstanceAsync", "CreateInstanceEnum", "CreateInstanceEnumAsync",
+	"ExecQuery", "ExecQueryAsync", "ExecNotificationQuery", "ExecNotificationQueryAsync",
+	"ExecMethod", "ExecMethodAsync"
+};
+static const char *const com_ienumwbem_methods[] = { "Reset", "Next", "NextAsync", "Clone", "Skip" };
+static const char *const com_iwbemclassobj_methods[] = {
+	"GetQualifierSet", "Get", "Put", "Delete", "GetNames", "BeginEnumeration", "Next",
+	"EndEnumeration", "GetPropertyQualifierSet", "Clone", "GetObjectText",
+	"SpawnDerivedClass", "SpawnInstance", "CompareTo", "GetPropertyOrigin",
+	"InheritsFrom", "GetMethod", "PutMethod", "DeleteMethod", "BeginMethodEnumeration",
+	"NextMethod", "EndMethodEnumeration", "GetMethodQualifierSet", "GetMethodOrigin"
+};
+static const char *const com_itaskservice_methods[] = {
+	"GetFolder", "GetRunningTasks", "NewTask", "Connect", "get_Connected",
+	"get_TargetServer", "get_ConnectedUser", "get_ConnectedDomain", "get_HighestVersion"
+};
+static const char *const com_itaskfolder_methods[] = {
+	"get_Name", "get_Path", "GetFolder", "GetFolders", "CreateFolder", "DeleteFolder",
+	"GetTask", "GetTasks", "DeleteTask", "RegisterTask", "RegisterTaskDefinition",
+	"GetSecurityDescriptor", "SetSecurityDescriptor"
+};
+static const char *const com_itaskdefinition_methods[] = {
+	"get_RegistrationInfo", "put_RegistrationInfo", "get_Triggers", "put_Triggers",
+	"get_Settings", "put_Settings", "get_Data", "put_Data", "get_Principal",
+	"put_Principal", "get_Actions", "put_Actions", "get_XmlText", "put_XmlText"
+};
+static const char *const com_ixmlhttprequest_methods[] = {
+	"open", "setRequestHeader", "getResponseHeader", "getAllResponseHeaders", "send",
+	"abort", "get_status", "get_statusText", "get_responseXML", "get_responseText",
+	"get_responseBody", "get_responseStream", "get_readyState", "put_onreadystatechange"
+};
+static const char *const com_ibindstatuscallback_methods[] = {
+	"OnStartBinding", "GetPriority", "OnLowResource", "OnProgress", "OnStopBinding",
+	"GetBindInfo", "OnDataAvailable", "OnObjectAvailable"
+};
+static const char *const com_imalloc_methods[] = { "Alloc", "Realloc", "Free", "GetSize", "DidAlloc", "HeapMinimize" };
+static const char *const com_iolewindow_methods[] = { "GetWindow", "ContextSensitiveHelp" };
+static const char *const com_iaccessible_methods[] = {
+	"get_accParent", "get_accChildCount", "get_accChild", "get_accName", "get_accValue",
+	"get_accDescription", "get_accRole", "get_accState", "get_accHelp", "get_accHelpTopic",
+	"get_accKeyboardShortcut", "get_accFocus", "get_accSelection", "get_accDefaultAction",
+	"accSelect", "accLocation", "accNavigate", "accHitTest", "accDoDefaultAction",
+	"put_accName", "put_accValue"
+};
+static const char *const com_iserviceprovider_methods[] = { "QueryService" };
+static const char *const com_iglobaloptions_methods[] = { "Set", "Query" };
+static const char *const com_inetfwpolicy2_methods[] = {
+	"get_CurrentProfileTypes", "get_FirewallEnabled", "put_FirewallEnabled",
+	"get_ExcludedInterfaces", "put_ExcludedInterfaces", "get_BlockAllInboundTraffic",
+	"put_BlockAllInboundTraffic", "get_NotificationsDisabled", "put_NotificationsDisabled",
+	"get_UnicastResponsesToMulticastBroadcastDisabled",
+	"put_UnicastResponsesToMulticastBroadcastDisabled", "get_Rules", "get_ServiceRestriction",
+	"EnableRuleGroup", "IsRuleGroupEnabled", "RestoreLocalFirewallDefaults",
+	"get_DefaultInboundAction", "put_DefaultInboundAction", "get_DefaultOutboundAction",
+	"put_DefaultOutboundAction", "get_IsRuleGroupCurrentlyEnabled",
+	"get_LocalPolicyModifyState"
+};
+static const char *const com_ifileoperation_methods[] = {
+	"Advise", "Unadvise", "SetOperationFlags", "SetProgressMessage", "SetProgressDialog",
+	"SetProperties", "SetOwnerWindow", "ApplyPropertiesToItem", "ApplyPropertiesToItems",
+	"RenameItem", "RenameItems", "MoveItem", "MoveItems", "CopyItem", "CopyItems",
+	"DeleteItem", "DeleteItems", "NewItem", "PerformOperations", "GetAnyOperationsAborted"
+};
+
+#define COM_SPEC(n, p, arr) { n, p, arr, RZ_ARRAY_SIZE(arr) }
+
+static const ComInterfaceSpec com_interfaces[] = {
+	COM_SPEC("IUnknown", NULL, com_iunknown_methods),
+	COM_SPEC("IDispatch", "IUnknown", com_idispatch_methods),
+	COM_SPEC("IClassFactory", "IUnknown", com_iclassfactory_methods),
+	COM_SPEC("ISequentialStream", "IUnknown", com_iseqstream_methods),
+	COM_SPEC("IStream", "ISequentialStream", com_istream_methods),
+	COM_SPEC("IPersist", "IUnknown", com_ipersist_methods),
+	COM_SPEC("IPersistFile", "IPersist", com_ipersistfile_methods),
+	COM_SPEC("IShellLinkA", "IUnknown", com_ishelllink_methods),
+	COM_SPEC("IShellLinkW", "IUnknown", com_ishelllink_methods),
+	COM_SPEC("IWbemLocator", "IUnknown", com_iwbemlocator_methods),
+	COM_SPEC("IWbemServices", "IUnknown", com_iwbemservices_methods),
+	COM_SPEC("IEnumWbemClassObject", "IUnknown", com_ienumwbem_methods),
+	COM_SPEC("IWbemClassObject", "IUnknown", com_iwbemclassobj_methods),
+	COM_SPEC("ITaskService", "IDispatch", com_itaskservice_methods),
+	COM_SPEC("ITaskFolder", "IDispatch", com_itaskfolder_methods),
+	COM_SPEC("ITaskDefinition", "IDispatch", com_itaskdefinition_methods),
+	COM_SPEC("IXMLHTTPRequest", "IDispatch", com_ixmlhttprequest_methods),
+	COM_SPEC("IBindStatusCallback", "IUnknown", com_ibindstatuscallback_methods),
+	COM_SPEC("IMalloc", "IUnknown", com_imalloc_methods),
+	COM_SPEC("IOleWindow", "IUnknown", com_iolewindow_methods),
+	COM_SPEC("IAccessible", "IDispatch", com_iaccessible_methods),
+	COM_SPEC("IServiceProvider", "IUnknown", com_iserviceprovider_methods),
+	COM_SPEC("IGlobalOptions", "IUnknown", com_iglobaloptions_methods),
+	COM_SPEC("INetFwPolicy2", "IDispatch", com_inetfwpolicy2_methods),
+	COM_SPEC("IFileOperation", "IUnknown", com_ifileoperation_methods),
+};
+
+#undef COM_SPEC
+
+static const ComInterfaceSpec *com_interface_find(const char *name) {
+	if (RZ_STR_ISEMPTY(name)) {
+		return NULL;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(com_interfaces); i++) {
+		if (RZ_STR_EQ(com_interfaces[i].name, name)) {
+			return &com_interfaces[i];
+		}
+	}
+	return NULL;
+}
+
+static size_t com_interface_slot_count(const ComInterfaceSpec *spec, int depth) {
+	if (!spec || depth > 8) {
+		return 0;
+	}
+	size_t count = spec->method_count;
+	if (spec->parent) {
+		count += com_interface_slot_count(com_interface_find(spec->parent), depth + 1);
+	}
+	return count;
+}
+
+static void com_interface_collect_slots(const ComInterfaceSpec *spec, RzPVector /*<const char *>*/ *slots, int depth) {
+	if (!spec || !slots || depth > 8) {
+		return;
+	}
+	if (spec->parent) {
+		com_interface_collect_slots(com_interface_find(spec->parent), slots, depth + 1);
+	}
+	for (size_t i = 0; i < spec->method_count; i++) {
+		rz_pvector_push(slots, (void *)spec->methods[i]);
+	}
+}
+
+static RZ_OWN RzType *com_make_void_ptr(void) {
+	RzType *vt = RZ_NEW0(RzType);
+	if (!vt) {
+		return NULL;
+	}
+	vt->kind = RZ_TYPE_KIND_IDENTIFIER;
+	vt->identifier.kind = RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED;
+	vt->identifier.name = rz_str_dup("void");
+	if (!vt->identifier.name) {
+		rz_type_free(vt);
+		return NULL;
+	}
+	RzType *pt = RZ_NEW0(RzType);
+	if (!pt) {
+		rz_type_free(vt);
+		return NULL;
+	}
+	pt->kind = RZ_TYPE_KIND_POINTER;
+	pt->pointer.type = vt;
+	return pt;
+}
+
+/**
+ * \brief Free a recovered COM interface hit.
+ */
+RZ_API void rz_core_com_iface_hit_free(RZ_NULLABLE RzCoreComIfaceHit *hit) {
+	if (!hit) {
+		return;
+	}
+	free(hit->name);
+	free(hit->parent);
+	free(hit);
+}
+
+/**
+ * \brief Define a Windows COM interface vtable struct (`<IFace>Vtbl`), interface struct (`<IFace>`),
+ *        and `RzAnalysisClass` hierarchy in RzTypeDB / RzAnalysis sized for the active binary's pointer width.
+ */
+RZ_API bool rz_core_com_interface_define(RZ_NONNULL RzCore *core, RZ_NONNULL const char *iface_name) {
+	rz_return_val_if_fail(core && core->analysis && iface_name, false);
+	const ComInterfaceSpec *spec = com_interface_find(iface_name);
+	if (!spec) {
+		return false;
+	}
+	if (spec->parent) {
+		rz_core_com_interface_define(core, spec->parent);
+	}
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	if (!typedb) {
+		return false;
+	}
+	const ut64 ptr_sz = rz_analysis_get_bits(core->analysis) == 32 ? 4 : 8;
+
+	RzPVector *slots = rz_pvector_new(NULL);
+	if (!slots) {
+		return false;
+	}
+	com_interface_collect_slots(spec, slots, 0);
+
+	char *vtbl_name = rz_str_newf("%sVtbl", spec->name);
+	if (!vtbl_name) {
+		rz_pvector_free(slots);
+		return false;
+	}
+	RzBaseType *vbt = rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	if (!vbt) {
+		free(vtbl_name);
+		rz_pvector_free(slots);
+		return false;
+	}
+	vbt->name = rz_str_dup(vtbl_name);
+	if (!vbt->name) {
+		rz_type_base_type_free(vbt);
+		free(vtbl_name);
+		rz_pvector_free(slots);
+		return false;
+	}
+	for (size_t i = 0; i < rz_pvector_len(slots); i++) {
+		const char *mname = rz_pvector_at(slots, i);
+		RzTypeStructMember m = {
+			.name = rz_str_dup(mname),
+			.type = com_make_void_ptr(),
+			.offset = i * (size_t)ptr_sz,
+			.size = 0,
+		};
+		if (!m.name || !m.type || !rz_vector_push(&vbt->struct_data.members, &m)) {
+			free(m.name);
+			rz_type_free(m.type);
+			rz_type_base_type_free(vbt);
+			free(vtbl_name);
+			rz_pvector_free(slots);
+			return false;
+		}
+	}
+	vbt->size = (ut64)rz_pvector_len(slots) * ptr_sz * 8;
+	if (!rz_type_db_update_base_type(typedb, vbt)) {
+		free(vtbl_name);
+		rz_pvector_free(slots);
+		return false;
+	}
+	rz_pvector_free(slots);
+
+	RzBaseType *ibt = rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	if (!ibt) {
+		free(vtbl_name);
+		return false;
+	}
+	ibt->name = rz_str_dup(spec->name);
+	if (!ibt->name) {
+		rz_type_base_type_free(ibt);
+		free(vtbl_name);
+		return false;
+	}
+	RzBaseType *saved_vbt = rz_type_db_get_struct(typedb, vtbl_name);
+	RzTypeStructMember lpvtbl = {
+		.name = rz_str_dup("lpVtbl"),
+		.type = saved_vbt ? rz_type_pointer_of_base_type(typedb, saved_vbt, false) : com_make_void_ptr(),
+		.offset = 0,
+		.size = 0,
+	};
+	if (!lpvtbl.name || !lpvtbl.type || !rz_vector_push(&ibt->struct_data.members, &lpvtbl)) {
+		free(lpvtbl.name);
+		rz_type_free(lpvtbl.type);
+		rz_type_base_type_free(ibt);
+		free(vtbl_name);
+		return false;
+	}
+	ibt->size = ptr_sz * 8;
+	if (!rz_type_db_update_base_type(typedb, ibt)) {
+		free(vtbl_name);
+		return false;
+	}
+	free(vtbl_name);
+
+	// Register COM interface hierarchy in RzAnalysisClass
+	if (!rz_analysis_class_exists(core->analysis, spec->name)) {
+		rz_analysis_class_create(core->analysis, spec->name);
+	}
+	if (spec->parent && rz_analysis_class_exists(core->analysis, spec->parent)) {
+		RzAnalysisBaseClass base = {
+			.id = NULL,
+			.offset = 0,
+			.class_name = rz_str_dup(spec->parent),
+		};
+		if (base.class_name) {
+			rz_analysis_class_base_set(core->analysis, spec->name, &base);
+		}
+		rz_analysis_class_base_fini(&base);
+	}
+	return true;
+}
+
+static bool com_is_vcall_base_reg(RZ_NULLABLE const char *reg) {
+	if (RZ_STR_ISEMPTY(reg)) {
+		return false;
+	}
+	return !(rz_str_casecmp(reg, "rip") == 0 || rz_str_casecmp(reg, "eip") == 0 ||
+		rz_str_casecmp(reg, "rsp") == 0 || rz_str_casecmp(reg, "esp") == 0 ||
+		rz_str_casecmp(reg, "rbp") == 0 || rz_str_casecmp(reg, "ebp") == 0);
+}
+
+static ut32 com_scan_vcall_range(RzCore *core, ut64 start_addr, ut64 max_size, ut64 after_addr,
+	const ComInterfaceSpec *spec, RzPVector /*<const char *>*/ *slots,
+	ut64 ptr_sz, RzSetU *all_iid_xrefs, bool stop_on_ret) {
+	if (!core || !core->io || !core->analysis || !max_size) {
+		return 0;
+	}
+	if (max_size > COM_VCALL_MAX_SCAN_SIZE) {
+		max_size = COM_VCALL_MAX_SCAN_SIZE;
+	}
+	if (UT64_ADD_OVFCHK(start_addr, max_size)) {
+		max_size = UT64_MAX - start_addr;
+	}
+	if (!max_size) {
+		return 0;
+	}
+	const size_t scan_len = (size_t)max_size;
+	ut8 *buf = calloc(1, scan_len);
+	if (!buf) {
+		return 0;
+	}
+	ut32 annotated = 0;
+	const size_t nslots = rz_pvector_len(slots);
+	const size_t min_idx = RZ_STR_EQ(spec->name, "IUnknown") ? 0 : 3;
+	int nread = rz_io_nread_at(core->io, start_addr, buf, scan_len);
+	if (nread > 0) {
+		const size_t read_len = RZ_MIN((size_t)nread, scan_len);
+		size_t off = 0;
+		while (off < read_len) {
+			ut64 cur = start_addr + (ut64)off;
+			if (cur > after_addr && all_iid_xrefs && rz_set_u_contains(all_iid_xrefs, cur)) {
+				break;
+			}
+			RzAnalysisOp op = { 0 };
+			rz_analysis_op_init(&op);
+			int sz = rz_analysis_op(core->analysis, &op, cur, buf + off, (ut64)(read_len - off), RZ_ANALYSIS_OP_MASK_BASIC);
+			if (sz <= 0 || (size_t)sz > read_len - off) {
+				rz_analysis_op_fini(&op);
+				break;
+			}
+			if (cur > after_addr) {
+				if (stop_on_ret && (op.type == RZ_ANALYSIS_OP_TYPE_RET || op.type == RZ_ANALYSIS_OP_TYPE_TRAP || op.type == RZ_ANALYSIS_OP_TYPE_ILL)) {
+					rz_analysis_op_fini(&op);
+					break;
+				}
+				if ((op.type == RZ_ANALYSIS_OP_TYPE_UCALL || op.type == RZ_ANALYSIS_OP_TYPE_ICALL ||
+					    op.type == RZ_ANALYSIS_OP_TYPE_IRCALL) &&
+					com_is_vcall_base_reg(op.reg) &&
+					op.disp != UT64_MAX && (op.disp % ptr_sz) == 0) {
+					ut64 idx = op.disp / ptr_sz;
+					if (idx >= min_idx && idx < nslots) {
+						const char *mname = rz_pvector_at(slots, (size_t)idx);
+						char *cmt = rz_str_newf("COM vcall: %s::%s (+0x%" PFMT64x ")", spec->name, mname, op.disp);
+						if (cmt) {
+							rz_meta_set_string(core->analysis, RZ_META_TYPE_COMMENT, cur, cmt);
+							free(cmt);
+							annotated++;
+						}
+					}
+				}
+			}
+			rz_analysis_op_fini(&op);
+			off += (size_t)sz;
+		}
+	}
+	free(buf);
+	return annotated;
+}
+
+static ut32 com_annotate_vcalls_from_guid(RzCore *core, ut64 guid_vaddr, const ComInterfaceSpec *spec, RzSetU *all_iid_xrefs) {
+	if (!core || !core->analysis || !core->io || !spec || guid_vaddr == UT64_MAX) {
+		return 0;
+	}
+	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, guid_vaddr);
+	if (!xrefs || rz_list_empty(xrefs)) {
+		rz_list_free(xrefs);
+		return 0;
+	}
+	RzPVector *slots = rz_pvector_new(NULL);
+	if (!slots) {
+		rz_list_free(xrefs);
+		return 0;
+	}
+	com_interface_collect_slots(spec, slots, 0);
+	const ut64 ptr_sz = rz_analysis_get_bits(core->analysis) == 32 ? 4 : 8;
+	RzSetU *visited_starts = rz_set_u_new();
+	if (!visited_starts) {
+		rz_pvector_free(slots);
+		rz_list_free(xrefs);
+		return 0;
+	}
+	ut32 annotated = 0;
+
+	RzListIter *it;
+	RzAnalysisXRef *xref;
+	rz_list_foreach (xrefs, it, xref) {
+		if (xref->from == UT64_MAX || rz_set_u_contains(visited_starts, xref->from)) {
+			continue;
+		}
+		rz_set_u_add(visited_starts, xref->from);
+		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, xref->from, 0);
+		if (!fcn) {
+			annotated += com_scan_vcall_range(core, xref->from, COM_VCALL_UNANALYZED_WINDOW, xref->from, spec, slots, ptr_sz, all_iid_xrefs, true);
+			continue;
+		}
+		// Find earliest subsequent IID xref inside this function to bound vcall attribution
+		ut64 stop_addr = UT64_MAX;
+		void **bbit;
+		if (all_iid_xrefs) {
+			RzIterator sit = { 0 };
+			if (rz_set_u_as_iter(all_iid_xrefs, &sit)) {
+				const ut64 *cand;
+				rz_iterator_foreach(&sit, cand) {
+					if (*cand <= xref->from || *cand >= stop_addr) {
+						continue;
+					}
+					rz_pvector_foreach (fcn->bbs, bbit) {
+						RzAnalysisBlock *bb = *bbit;
+						if (bb && bb->size && *cand >= bb->addr && (*cand - bb->addr) < bb->size) {
+							stop_addr = *cand;
+							break;
+						}
+					}
+				}
+				rz_iterator_fini(&sit);
+			}
+		}
+		rz_pvector_foreach (fcn->bbs, bbit) {
+			RzAnalysisBlock *bb = *bbit;
+			if (!bb || !bb->size) {
+				continue;
+			}
+			ut64 bb_end = UT64_ADD_OVFCHK(bb->addr, bb->size) ? UT64_MAX : bb->addr + bb->size;
+			if (bb_end <= xref->from || bb->addr >= stop_addr) {
+				continue;
+			}
+			ut64 scan_start = RZ_MAX(bb->addr, xref->from);
+			ut64 scan_end = RZ_MIN(bb_end, stop_addr);
+			if (scan_start >= scan_end) {
+				continue;
+			}
+			annotated += com_scan_vcall_range(core, scan_start, scan_end - scan_start, xref->from, spec, slots, ptr_sz, all_iid_xrefs, false);
+		}
+	}
+
+	rz_set_u_free(visited_starts);
+	rz_pvector_free(slots);
+	rz_list_free(xrefs);
+	return annotated;
+}
+
+static const char *com_iface_name_from_guid_symbol(const char *sym_name) {
+	if (RZ_STR_ISEMPTY(sym_name)) {
+		return NULL;
+	}
+	if (rz_str_startswith(sym_name, "IID_")) {
+		return sym_name + 4;
+	}
+	if (rz_str_startswith(sym_name, "DIID_")) {
+		return sym_name + 5;
+	}
+	return NULL;
+}
+
+static RZ_BORROW RzCoreComIfaceHit *com_iface_hit_push(RzPVector /*<RzCoreComIfaceHit *>*/ *out,
+	const ComInterfaceSpec *sp, ut64 guid_vaddr, ut32 calls) {
+	RzCoreComIfaceHit *h = RZ_NEW0(RzCoreComIfaceHit);
+	if (!h) {
+		return NULL;
+	}
+	h->name = rz_str_dup(sp->name);
+	h->parent = sp->parent ? rz_str_dup(sp->parent) : NULL;
+	h->guid_vaddr = guid_vaddr;
+	h->slot_count = (ut32)com_interface_slot_count(sp, 0);
+	h->calls_annotated = calls;
+	if (!h->name || (sp->parent && !h->parent) || !rz_pvector_push(out, h)) {
+		rz_core_com_iface_hit_free(h);
+		return NULL;
+	}
+	return h;
+}
+
+/**
+ * \brief Recover Windows COM interfaces from scanned GUIDs (reusing `rz_core_com_guid_scan()`),
+ *        define their vtable/interface structs and class hierarchy, and annotate COM vtable calls.
+ * \param core RzCore instance
+ * \param iface_filter Optional interface name (or `"all"`) to define explicitly; NULL scans the binary
+ */
+RZ_API RZ_OWN RzPVector /*<RzCoreComIfaceHit *>*/ *rz_core_com_interface_recover(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *iface_filter) {
+	rz_return_val_if_fail(core && core->analysis, NULL);
+	RzPVector *out = rz_pvector_new((RzPVectorFree)rz_core_com_iface_hit_free);
+	if (!out) {
+		return NULL;
+	}
+	if (RZ_STR_ISNOTEMPTY(iface_filter)) {
+		if (RZ_STR_EQ(iface_filter, "all")) {
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(com_interfaces); i++) {
+				const ComInterfaceSpec *sp = &com_interfaces[i];
+				if (!rz_core_com_interface_define(core, sp->name)) {
+					continue;
+				}
+				com_iface_hit_push(out, sp, UT64_MAX, 0);
+			}
+			return out;
+		}
+		const ComInterfaceSpec *sp = com_interface_find(iface_filter);
+		if (sp && rz_core_com_interface_define(core, sp->name)) {
+			com_iface_hit_push(out, sp, UT64_MAX, 0);
+		}
+		return out;
+	}
+
+	RzPVector *guids = rz_core_com_guid_scan(core, true);
+	if (!guids) {
+		return out;
+	}
+	RzSetU *all_iid_xrefs = rz_set_u_new();
+	HtSP *seen = ht_sp_new(HT_STR_CONST, NULL, NULL);
+	if (!all_iid_xrefs || !seen) {
+		ht_sp_free(seen);
+		rz_set_u_free(all_iid_xrefs);
+		rz_pvector_free(guids);
+		return out;
+	}
+	void **it;
+	rz_pvector_foreach (guids, it) {
+		const RzCoreComGuidHit *gh = *it;
+		if (!com_iface_name_from_guid_symbol(gh->name)) {
+			continue;
+		}
+		RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, gh->vaddr);
+		if (xrefs) {
+			RzListIter *xit;
+			RzAnalysisXRef *xr;
+			rz_list_foreach (xrefs, xit, xr) {
+				rz_set_u_add(all_iid_xrefs, xr->from);
+			}
+			rz_list_free(xrefs);
+		}
+	}
+	rz_pvector_foreach (guids, it) {
+		const RzCoreComGuidHit *gh = *it;
+		const char *iname = com_iface_name_from_guid_symbol(gh->name);
+		const ComInterfaceSpec *sp = com_interface_find(iname);
+		if (!sp) {
+			continue;
+		}
+		RzCoreComIfaceHit *existing = ht_sp_find(seen, sp->name, NULL);
+		if (existing) {
+			existing->calls_annotated += com_annotate_vcalls_from_guid(core, gh->vaddr, sp, all_iid_xrefs);
+			continue;
+		}
+		if (!rz_core_com_interface_define(core, sp->name)) {
+			continue;
+		}
+		ut32 calls = com_annotate_vcalls_from_guid(core, gh->vaddr, sp, all_iid_xrefs);
+		RzCoreComIfaceHit *h = com_iface_hit_push(out, sp, gh->vaddr, calls);
+		if (h) {
+			ht_sp_insert(seen, sp->name, h);
+		}
+	}
+	ht_sp_free(seen);
+	rz_set_u_free(all_iid_xrefs);
+	rz_pvector_free(guids);
+	return out;
+}
