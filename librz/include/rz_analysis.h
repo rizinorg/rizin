@@ -2155,6 +2155,85 @@ RZ_API bool rz_analysis_rtti_msvc_print_at_vtable(RVTableContext *context, ut64 
 RZ_API void rz_analysis_rtti_msvc_recover_all(RVTableContext *vt_context, RzList /*<RVTableInfo *>*/ *vtables);
 RZ_API void rz_analysis_rtti_dlang(RZ_NONNULL RzAnalysis *analysis);
 RZ_API void rz_analysis_rtti_swift(RZ_NONNULL RzAnalysis *analysis);
+
+/**
+ * \brief Swift 5+ nominal context descriptor kind.
+ */
+typedef enum rz_analysis_swift_kind_t {
+	RZ_ANALYSIS_SWIFT_KIND_CLASS = 16,
+	RZ_ANALYSIS_SWIFT_KIND_STRUCT = 17,
+	RZ_ANALYSIS_SWIFT_KIND_ENUM = 18,
+	RZ_ANALYSIS_SWIFT_KIND_PROTOCOL = 3,
+} RzAnalysisSwiftKind;
+
+/**
+ * \brief Field record parsed from a Swift 5+ `__swift5_fieldmd` / `swift5_fieldmd` / `.sw5flmd` descriptor.
+ */
+typedef struct rz_analysis_swift_field_t {
+	char *name; ///< Field or enum case name
+	char *type_ref; ///< Mangled Swift type reference string (or NULL)
+	bool is_var; ///< Mutable `var` property (or enum case payload)
+	bool is_indirect_case; ///< Indirect enum case flag
+} RzAnalysisSwiftField;
+
+/**
+ * \brief VTable or override-table method entry parsed from a Swift 5+ class descriptor.
+ */
+typedef struct rz_analysis_swift_method_t {
+	ut32 slot_index; ///< 0-based index within the class's VTableDescriptorHeader (or override index)
+	ut64 vtable_offset; ///< Byte offset within the runtime class metadata vtable (UT64_MAX if override-only)
+	ut32 flags; ///< Raw Swift MethodDescriptorFlags
+	const char *kind; ///< Method kind string (`method`, `init`, `getter`, `setter`, `modify`, `read`)
+	bool is_async; ///< Swift concurrency async method flag
+	bool is_override; ///< True if parsed from TargetOverrideTableHeader
+	ut64 desc_addr; ///< Virtual address of the method descriptor
+	ut64 impl_addr; ///< Virtual address of the method implementation (0 if abstract/external)
+	ut64 base_class_addr; ///< Base class descriptor address (for override entries, else 0)
+} RzAnalysisSwiftMethod;
+
+/**
+ * \brief Nominal type or protocol descriptor parsed from Swift 5+ reflection sections.
+ */
+typedef struct rz_analysis_swift_type_t {
+	ut64 addr; ///< Virtual address of the context descriptor
+	RzAnalysisSwiftKind kind; ///< Class, Struct, Enum, or Protocol
+	ut32 flags; ///< Raw ContextDescriptorFlags
+	char *name; ///< Unqualified type/protocol name
+	char *full_name; ///< Qualified `Module.Outer.Name`
+	char *superclass_name; ///< Mangled superclass type ref (classes only, or NULL)
+	ut64 access_fn; ///< Metadata accessor function address (0 if absent)
+	ut64 field_desc_addr; ///< FieldDescriptor address (0 if absent)
+	ut64 vtable_desc_addr; ///< TargetVTableDescriptorHeader address (0 if absent)
+	ut32 vtable_offset; ///< Base vtable word offset in metadata
+	ut32 num_requirements; ///< Protocol requirement count (protocols only)
+	RzPVector /*<RzAnalysisSwiftField *>*/ *fields; ///< Parsed fields / enum cases
+	RzPVector /*<RzAnalysisSwiftMethod *>*/ *methods; ///< Parsed vtable and override methods
+} RzAnalysisSwiftType;
+
+/**
+ * \brief Protocol conformance descriptor parsed from `__swift5_proto` / `swift5_proto` / `.sw5cfty`.
+ */
+typedef struct rz_analysis_swift_conformance_t {
+	ut64 addr; ///< Virtual address of the conformance descriptor
+	ut64 protocol_addr; ///< Protocol descriptor address (0 if external/unresolved)
+	char *protocol_name; ///< Resolved protocol name (or NULL)
+	ut64 type_addr; ///< Conforming type descriptor address (0 if external/unresolved)
+	char *type_name; ///< Resolved conforming type name (or NULL)
+	ut64 witness_table_addr; ///< Witness table pattern address (0 if absent)
+} RzAnalysisSwiftConformance;
+
+/**
+ * \brief Aggregated Swift 5+ reflection metadata parsed from a binary.
+ */
+typedef struct rz_analysis_swift_metadata_t {
+	ut64 entry_addr; ///< Swift 5+ `@main` entry address from `__swift5_entry` (UT64_MAX if absent)
+	RzPVector /*<RzAnalysisSwiftType *>*/ *types; ///< Classes, structs, enums from `__swift5_types`
+	RzPVector /*<RzAnalysisSwiftType *>*/ *protocols; ///< Protocols from `__swift5_protos`
+	RzPVector /*<RzAnalysisSwiftConformance *>*/ *conformances; ///< Conformances from `__swift5_proto`
+} RzAnalysisSwiftMetadata;
+
+RZ_API void rz_analysis_swift_metadata_free(RZ_NULLABLE RzAnalysisSwiftMetadata *meta);
+RZ_API RZ_OWN RzAnalysisSwiftMetadata *rz_analysis_swift_parse_metadata(RZ_NONNULL RzAnalysis *analysis);
 RZ_API void rz_analysis_rtti_objc(RZ_NONNULL RzAnalysis *analysis);
 RZ_API void rz_analysis_rtti_rust(RZ_NONNULL RzAnalysis *analysis);
 
