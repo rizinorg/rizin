@@ -284,6 +284,14 @@ if has_capstone_m68k_fp_formats
   add_project_arguments(['-DRZ_CAPSTONE_HAS_M68K_FP_FORMATS'], language: 'c')
 endif
 
+if cc.has_member('m68k_op_mem', 'pc_offset',
+  prefix: '#include <capstone/capstone.h>',
+  dependencies: capstone_headers,
+  include_directories: capstone_check_includes,
+)
+  add_project_arguments(['-DRZ_CAPSTONE_HAS_M68K_PC_OFFSET'], language: 'c')
+endif
+
 # Handle PCRE2
 cpu_jit_supported = [ 'aarch64', 'arm', 'mips', 'mips64', 'ppc', 'ppc64', 'riscv32', 'riscv64', 's390x', 'x86', 'x86_64' ]
 pcre2_jit_supported = target_machine.cpu_family() in cpu_jit_supported and cc.get_id() != 'tcc' and target_machine.system() not in ['darwin', 'serenity']
