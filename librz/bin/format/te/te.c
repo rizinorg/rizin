@@ -88,35 +88,37 @@ static int rz_bin_te_init_hdr(struct rz_bin_te_obj_t *bin) {
 }
 
 ut64 rz_bin_te_get_main_paddr(struct rz_bin_te_obj_t *bin) {
-	RzBinAddr *entry = rz_bin_te_get_entrypoint(bin);
-	ut64 addr = 0LL;
-	ut8 buf[512];
-	if (!bin) {
+	if (!bin || !bin->header) {
 		return 0LL;
 	}
-	if (rz_buf_read_at(bin->b, entry->paddr, buf, sizeof(buf)) == -1) {
+	RzBinAddr *entry = rz_bin_te_get_entrypoint(bin);
+	if (!entry) {
+		return 0LL;
+	}
+	ut64 addr = 0LL;
+	ut8 buf[512];
+	st64 read_sz = rz_buf_read_at(bin->b, entry->paddr, buf, sizeof(buf));
+	if (read_sz < 0) {
 		RZ_LOG_ERROR("Failed to read TE entry\n");
-	} else {
-		if (buf[367] == 0xe8) {
-			int delta = rz_read_at_le32(buf, 368);
-			delta += 367 + 5;
-			addr = entry->vaddr;
-			if (delta >= (UT64_MAX - addr)) {
-				free(entry);
-				return UT64_MAX;
-			}
-			addr += delta;
+	} else if (read_sz >= 372 && buf[367] == 0xe8) {
+		st64 delta = (st32)rz_read_at_le32(buf, 368);
+		delta += 367 + 5;
+		addr = entry->vaddr;
+		if (delta > 0 && (ut64)delta >= (UT64_MAX - addr)) {
+			free(entry);
+			return UT64_MAX;
 		}
+		addr += delta;
 	}
 	free(entry);
 	return addr;
 }
 
 static TE_DWord rz_bin_te_vaddr_to_paddr(struct rz_bin_te_obj_t *bin, TE_DWord vaddr) {
-	TE_DWord section_base;
-	int i, section_size;
+	ut64 section_base;
+	ut64 section_size;
 
-	for (i = 0; i < bin->header->NumberOfSections; i++) {
+	for (int i = 0; i < bin->header->NumberOfSections; i++) {
 		section_base = bin->section_header[i].VirtualAddress;
 		section_size = bin->section_header[i].VirtualSize;
 		if (vaddr >= section_base && vaddr < section_base + section_size) {
@@ -127,8 +129,11 @@ static TE_DWord rz_bin_te_vaddr_to_paddr(struct rz_bin_te_obj_t *bin, TE_DWord v
 }
 
 static int rz_bin_te_init_sections(struct rz_bin_te_obj_t *bin) {
-	int sections_size = sizeof(TE_image_section_header) * bin->header->NumberOfSections;
-	if (sections_size > bin->size) {
+	if (!bin->header->NumberOfSections) {
+		return true;
+	}
+	ut64 sections_size = (ut64)sizeof(TE_image_section_header) * bin->header->NumberOfSections;
+	if (sizeof(TE_image_file_header) + sections_size > bin->size) {
 		RZ_LOG_ERROR("Invalid TE NumberOfSections value\n");
 		return false;
 	}
@@ -137,7 +142,7 @@ static int rz_bin_te_init_sections(struct rz_bin_te_obj_t *bin) {
 		return false;
 	}
 	if (rz_buf_read_at(bin->b, sizeof(TE_image_file_header),
-		    (ut8 *)bin->section_header, sections_size) == -1) {
+		    (ut8 *)bin->section_header, sections_size) != (st64)sections_size) {
 		RZ_LOG_ERROR("Failed to read TE sections headers\n");
 		return false;
 	}
