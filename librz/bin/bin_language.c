@@ -55,10 +55,12 @@ static inline bool check_dart(RzBinSymbol *sym) {
 }
 
 static inline bool check_pascal(RzBinSymbol *sym) {
-	if (strstr(sym->name, "$_$")) {
+	if (strstr(sym->name, "$_$") || strstr(sym->name, "_$$_")) {
 		return true;
 	}
-	return strstr(sym->name, "_$$_");
+	return rz_str_startswith(sym->name, "VMT_$") ||
+		rz_str_startswith(sym->name, "RTTI_$") ||
+		rz_str_startswith(sym->name, "FPC_INITIALIZEUNITS");
 }
 
 static inline bool check_nim(RzBinSymbol *sym) {
@@ -188,17 +190,23 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 		}
 	}
 
-	if (is_macho || is_elf) {
+	if (is_macho || is_elf || is_pe) {
 		rz_pvector_foreach (o->sections, iter) {
 			section = *iter;
 			if (!section->name) {
 				continue;
 			}
-			if (strstr(section->name, "note.go.buildid") ||
-				strstr(section->name, "gopclntab") ||
-				strstr(section->name, "go_export")) {
+			if ((is_macho || is_elf) &&
+				(strstr(section->name, "note.go.buildid") ||
+					strstr(section->name, "gopclntab") ||
+					strstr(section->name, "go_export"))) {
 				info->lang = "go";
 				return RZ_BIN_LANGUAGE_GO;
+			}
+			if (!strcmp(section->name, ".fpcdata") ||
+				!strcmp(section->name, ".fpc.resources")) {
+				info->lang = "pascal";
+				return RZ_BIN_LANGUAGE_PASCAL;
 			}
 		}
 	}
