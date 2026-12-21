@@ -91,6 +91,21 @@ static inline void m68k_opex_add_reg(csh handle, RzStructuredData *operand, m68k
 	rz_structured_data_map_add_string(operand, "value", cs_reg_name(handle, reg));
 }
 
+static void m68k_opex_bitfield(csh handle, RzStructuredData *operand, const cs_m68k_op *op) {
+	rz_structured_data_map_add_signed(operand, "bitfield", op->mem.bitfield);
+	rz_structured_data_map_add_signed(operand, "width", op->mem.width);
+	rz_structured_data_map_add_signed(operand, "offset", op->mem.offset);
+	if (!op->mem.bitfield) {
+		return;
+	}
+	if (M68K_BF_IS_REG(op->mem.offset)) {
+		rz_structured_data_map_add_string(operand, "offset_reg", cs_reg_name(handle, M68K_REG_D0 + M68K_BF_REG_NUM(op->mem.offset)));
+	}
+	if (M68K_BF_IS_REG(op->mem.width)) {
+		rz_structured_data_map_add_string(operand, "width_reg", cs_reg_name(handle, M68K_REG_D0 + M68K_BF_REG_NUM(op->mem.width)));
+	}
+}
+
 static RzStructuredData *mk68_opex(csh handle, cs_insn *insn) {
 	if (!insn->detail) {
 		return NULL;
@@ -117,7 +132,10 @@ static RzStructuredData *mk68_opex(csh handle, cs_insn *insn) {
 			rz_structured_data_map_add_unsigned(operand, "flags", op->flags, false);
 		}
 #endif
-		switch (op->type) {
+		// PACK and UNPK use a predecrement address register for each
+		// memory operand, even when the decoder labels it as a register.
+		bool packed_mem = (insn->id == M68K_INS_PACK || insn->id == M68K_INS_UNPK) && rz_m68k_op_is_predec_areg(op);
+		switch (packed_mem ? M68K_OP_MEM : op->type) {
 		case M68K_OP_INVALID:
 			rz_structured_data_map_add_string(operand, "type", "invalid");
 			break;
@@ -126,6 +144,9 @@ static RzStructuredData *mk68_opex(csh handle, cs_insn *insn) {
 				rz_structured_data_map_add_string(operand, "type", "invalid");
 			} else {
 				m68k_opex_add_reg(handle, operand, op->reg);
+				if (op->mem.bitfield) {
+					m68k_opex_bitfield(handle, operand, op);
+				}
 			}
 			break;
 		case M68K_OP_REG_PAIR:
@@ -176,8 +197,9 @@ static RzStructuredData *mk68_opex(csh handle, cs_insn *insn) {
 			ut32 address;
 			rz_structured_data_map_add_string(operand, "type", "mem");
 			rz_structured_data_map_add_unsigned(operand, "address_mode", op->address_mode, false);
-			if (op->mem.base_reg != M68K_REG_INVALID) {
-				rz_structured_data_map_add_string(operand, "base_reg", cs_reg_name(handle, op->mem.base_reg));
+			m68k_reg base_reg = rz_m68k_op_base_reg(op);
+			if (base_reg != M68K_REG_INVALID) {
+				rz_structured_data_map_add_string(operand, "base_reg", cs_reg_name(handle, base_reg));
 			}
 #ifdef RZ_CAPSTONE_HAS_M68K_PC_OFFSET
 			if (rz_m68k_address_mode_is_pc_relative(op->address_mode)) {
@@ -205,9 +227,7 @@ static RzStructuredData *mk68_opex(csh handle, cs_insn *insn) {
 			rz_structured_data_map_add_signed(operand, "out_disp", op->mem.out_disp);
 			rz_structured_data_map_add_signed(operand, "disp", op->mem.disp);
 			rz_structured_data_map_add_signed(operand, "scale", op->mem.scale);
-			rz_structured_data_map_add_signed(operand, "bitfield", op->mem.bitfield);
-			rz_structured_data_map_add_signed(operand, "width", op->mem.width);
-			rz_structured_data_map_add_signed(operand, "offset", op->mem.offset);
+			m68k_opex_bitfield(handle, operand, op);
 			rz_structured_data_map_add_signed(operand, "index_size", op->mem.index_size);
 #ifdef RZ_CAPSTONE_HAS_M68K_COLDFIRE
 			rz_structured_data_map_add_signed(operand, "in_disp_size", op->mem.in_disp_size);
@@ -273,8 +293,40 @@ static inline RzRegItem *m68k_reg_get(RzAnalysis *a, csh handle, m68k_reg reg) {
 	return RZ_STR_ISNOTEMPTY(name) ? rz_reg_get(a->reg, name, RZ_REG_TYPE_ANY) : NULL;
 }
 
+static int m68k_operand_memref(const cs_insn *insn, const cs_m68k_op *operand) {
+	// Older Capstone versions report the register size for memory bit ops.
+	switch (insn->id) {
+	case M68K_INS_BTST:
+	case M68K_INS_BCHG:
+	case M68K_INS_BCLR:
+	case M68K_INS_BSET:
+		return 1;
+	case M68K_INS_ROXL:
+	case M68K_INS_ROXR:
+		return 2;
+	default:
+		break;
+	}
+	if (operand->mem.bitfield) {
+		// A memory bitfield can cross byte boundaries and span five bytes.
+		ut8 offset = operand->mem.offset;
+		ut8 width = operand->mem.width;
+		if (M68K_BF_IS_REG(offset) || M68K_BF_IS_REG(width)) {
+			return 0;
+		}
+		return (offset % 8 + (width ? width : 32) + 7) / 8;
+	}
+	int size = m68k_op_memref(&insn->detail->m68k);
+	// CHK2 and CMP2 read consecutive lower and upper bounds.
+	return insn->id == M68K_INS_CHK2 || insn->id == M68K_INS_CMP2 ? size * 2 : size;
+}
+
+static ut32 m68k_bitfield_byte_offset(const cs_m68k_op *operand) {
+	return operand->mem.bitfield && !M68K_BF_IS_REG(operand->mem.offset) ? operand->mem.offset / 8 : 0;
+}
+
 static RzAnalysisValue *m68k_value_from_operand(RzAnalysis *a, csh handle, const cs_insn *insn,
-	const cs_m68k_op *operand, int memref, RzAnalysisValueAccess access) {
+	const cs_m68k_op *operand, RzAnalysisValueAccess access) {
 	if (!operand) {
 		return NULL;
 	}
@@ -308,8 +360,8 @@ static RzAnalysisValue *m68k_value_from_operand(RzAnalysis *a, csh handle, const
 	case M68K_OP_MEM: {
 		ut32 address;
 		value->type = RZ_ANALYSIS_VAL_MEM;
-		value->memref = memref;
-		value->reg = m68k_reg_get(a, handle, operand->mem.base_reg);
+		value->memref = m68k_operand_memref(insn, operand);
+		value->reg = m68k_reg_get(a, handle, rz_m68k_op_base_reg(operand));
 		if (!value->reg) {
 			value->reg = m68k_reg_get(a, handle, operand->mem.in_base_reg);
 		}
@@ -325,6 +377,11 @@ static RzAnalysisValue *m68k_value_from_operand(RzAnalysis *a, csh handle, const
 			value->absolute = true;
 			value->base = rz_m68k_op_absolute_mem_address(operand);
 			value->delta = 0;
+		}
+		if (value->absolute) {
+			value->base = (ut32)(value->base + m68k_bitfield_byte_offset(operand));
+		} else {
+			value->delta += m68k_bitfield_byte_offset(operand);
 		}
 		break;
 	}
@@ -399,7 +456,7 @@ static void m68k_add_src_operand(RzAnalysis *a, RzAnalysisOp *op, csh handle,
 		return;
 	}
 	RzAnalysisValue *value = m68k_value_from_operand(a, handle, insn,
-		&m68k->operands[operand_index], m68k_op_memref(m68k), RZ_ANALYSIS_ACC_R);
+		&m68k->operands[operand_index], RZ_ANALYSIS_ACC_R);
 	m68k_add_src_value(op, value);
 }
 
@@ -411,7 +468,7 @@ static void m68k_set_dst_operand(RzAnalysis *a, RzAnalysisOp *op, csh handle,
 		return;
 	}
 	RzAnalysisValue *value = m68k_value_from_operand(a, handle, insn,
-		&m68k->operands[operand_index], m68k_op_memref(m68k), access);
+		&m68k->operands[operand_index], access);
 	m68k_set_dst_value(op, value);
 }
 
@@ -519,6 +576,100 @@ static void m68k_fill_unary_rw(RzAnalysis *a, RzAnalysisOp *op, csh handle, cons
 			m68k_add_src_value(op, src);
 		}
 	}
+}
+
+static void m68k_fill_bitfield(RzAnalysis *a, RzAnalysisOp *op, csh handle, const cs_insn *insn) {
+	const cs_m68k *m68k = &insn->detail->m68k;
+	int index = insn->id == M68K_INS_BFINS ? 1 : 0;
+	if (index >= m68k->op_count) {
+		return;
+	}
+	switch (insn->id) {
+	case M68K_INS_BFTST:
+		m68k_add_src_operand(a, op, handle, insn, 0);
+		break;
+	case M68K_INS_BFCHG:
+	case M68K_INS_BFCLR:
+	case M68K_INS_BFSET:
+		m68k_fill_unary_rw(a, op, handle, insn);
+		break;
+	default:
+		m68k_fill_srcs_before_dst(a, op, handle, insn, insn->id == M68K_INS_BFINS);
+		break;
+	}
+	const cs_m68k_op *field = &m68k->operands[index];
+	if (M68K_BF_IS_REG(field->mem.offset)) {
+		m68k_add_src_value(op, m68k_value_from_reg(a, handle, M68K_REG_D0 + M68K_BF_REG_NUM(field->mem.offset), RZ_ANALYSIS_ACC_R));
+	}
+	if (M68K_BF_IS_REG(field->mem.width)) {
+		m68k_add_src_value(op, m68k_value_from_reg(a, handle, M68K_REG_D0 + M68K_BF_REG_NUM(field->mem.width), RZ_ANALYSIS_ACC_R));
+	}
+}
+
+static void m68k_fill_cas2(RzAnalysis *a, RzAnalysisOp *op, csh handle, const cs_m68k *m68k) {
+	if (m68k->op_count != 3 || !rz_m68k_op_is_data_reg_pair(&m68k->operands[0]) ||
+		!rz_m68k_op_is_data_reg_pair(&m68k->operands[1]) || !rz_m68k_op_is_gpr_reg_pair(&m68k->operands[2])) {
+		return;
+	}
+	// CAS2 has two conditional memory destinations. Keep the first compare,
+	// update and destination in src/dst and both triples in the access list.
+	op->access = rz_list_newf((RzListFree)rz_analysis_value_free);
+	if (!op->access) {
+		return;
+	}
+	for (int i = 0; i < 3; i++) {
+		const cs_m68k_op *pair = &m68k->operands[i];
+		RzAnalysisValueAccess access = i == 1 ? RZ_ANALYSIS_ACC_R : RZ_ANALYSIS_ACC_R | RZ_ANALYSIS_ACC_W;
+		for (int j = 0; j < 2; j++) {
+			m68k_reg reg = j ? pair->reg_pair.reg_1 : pair->reg_pair.reg_0;
+			RzAnalysisValue *value = m68k_value_from_reg(a, handle, reg, access);
+			if (!value || !rz_list_append(op->access, value)) {
+				rz_analysis_value_free(value);
+				return;
+			}
+			if (i == 2) {
+				// (Rn1):(Rn2) are two memory operands addressed by Rn.
+				value->type = RZ_ANALYSIS_VAL_MEM;
+				value->memref = m68k_op_memref(m68k);
+			}
+			if (!j) {
+				if (i == 2) {
+					m68k_set_dst_value(op, rz_analysis_value_copy(value));
+				} else {
+					m68k_add_src_value(op, rz_analysis_value_copy(value));
+				}
+			}
+		}
+	}
+}
+
+static RzAnalysisValue *m68k_pack_value(RzAnalysis *a, csh handle, const cs_insn *insn,
+	const cs_m68k_op *operand, int size, RzAnalysisValueAccess access) {
+	RzAnalysisValue *value = m68k_value_from_operand(a, handle, insn, operand, access);
+	// Capstone represents the two predecrement operands as address registers.
+	if (value && rz_m68k_op_is_predec_areg(operand)) {
+		value->type = RZ_ANALYSIS_VAL_MEM;
+		value->memref = size;
+		value->delta = -(st64)size * (operand->reg == M68K_REG_A7 ? 2 : 1);
+	}
+	return value;
+}
+
+static void m68k_fill_pack(RzAnalysis *a, RzAnalysisOp *op, csh handle, const cs_insn *insn) {
+	const cs_m68k *m68k = &insn->detail->m68k;
+	if (m68k->op_count < 2) {
+		return;
+	}
+	bool unpack = insn->id == M68K_INS_UNPK;
+	RzAnalysisValue *src = m68k_pack_value(a, handle, insn, &m68k->operands[0], unpack ? 1 : 2, RZ_ANALYSIS_ACC_R);
+	RzAnalysisValue *dst = m68k_pack_value(a, handle, insn, &m68k->operands[1], unpack ? 2 : 1, RZ_ANALYSIS_ACC_W);
+	if (src && dst && src->type == RZ_ANALYSIS_VAL_MEM && src->reg == dst->reg) {
+		dst->delta += src->delta;
+	}
+	m68k_add_src_value(op, src);
+	// A zero adjustment can be omitted by the decoder.
+	m68k_add_src_operand(a, op, handle, insn, 2);
+	m68k_set_dst_value(op, dst);
 }
 
 static void m68k_fill_clear(RzAnalysis *a, RzAnalysisOp *op, csh handle, const cs_insn *insn) {
@@ -658,6 +809,31 @@ static RZ_UNUSED void m68k_set_cast_type(RzAnalysisOp *op, const cs_m68k *m68k) 
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 	} else {
 		op->type = RZ_ANALYSIS_OP_TYPE_CAST;
+	}
+}
+
+// BASIC analysis also needs access metadata when no values were requested.
+static void m68k_set_memdir(RzAnalysisOp *op, const cs_insn *insn, RzAnalysisOpDirection direction) {
+	const cs_m68k *m68k = &insn->detail->m68k;
+	for (int i = 0; i < m68k->op_count; i++) {
+		const cs_m68k_op *operand = &m68k->operands[i];
+		if (operand->type != M68K_OP_MEM) {
+			continue;
+		}
+		op->direction = direction;
+		if (direction != RZ_ANALYSIS_OP_DIR_REF) {
+			op->refptr = m68k_operand_memref(insn, operand);
+		}
+		if (operand->mem.bitfield && M68K_BF_IS_REG(operand->mem.offset)) {
+			return;
+		}
+		ut32 address;
+		if (m68k_pc_address(insn, operand, &address) && operand->mem.index_reg == M68K_REG_INVALID) {
+			op->ptr = (ut32)(address + m68k_bitfield_byte_offset(operand));
+		} else if (rz_m68k_op_is_absolute_mem(operand)) {
+			op->ptr = (ut32)(rz_m68k_op_absolute_mem_address(operand) + m68k_bitfield_byte_offset(operand));
+		}
+		return;
 	}
 }
 
@@ -935,6 +1111,57 @@ static bool m68k_init(void **user) {
 static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, csh handle, cs_insn *insn) {
 	cs_m68k *m68k = &insn->detail->m68k;
 	switch (insn->id) {
+	case M68K_INS_BFCHG:
+	case M68K_INS_BFCLR:
+	case M68K_INS_BFEXTS:
+	case M68K_INS_BFEXTU:
+	case M68K_INS_BFFFO:
+	case M68K_INS_BFINS:
+	case M68K_INS_BFSET:
+	case M68K_INS_BFTST:
+		m68k_fill_bitfield(a, op, handle, insn);
+		return;
+	case M68K_INS_CAS:
+		m68k_fill_srcs_before_dst(a, op, handle, insn, true);
+		if (op->src[0]) {
+			// A failed comparison copies the memory value into Dc.
+			op->src[0]->access |= RZ_ANALYSIS_ACC_W;
+		}
+		return;
+	case M68K_INS_CAS2:
+		m68k_fill_cas2(a, op, handle, m68k);
+		return;
+	case M68K_INS_PACK:
+	case M68K_INS_UNPK:
+		m68k_fill_pack(a, op, handle, insn);
+		return;
+	case M68K_INS_ROXL:
+	case M68K_INS_ROXR:
+		if (m68k->op_count == 1) {
+			m68k_fill_unary_rw(a, op, handle, insn);
+		} else {
+			m68k_fill_srcs_before_dst(a, op, handle, insn, true);
+		}
+		m68k_add_src_value(op, m68k_value_from_reg(a, handle, M68K_REG_CCR, RZ_ANALYSIS_ACC_R));
+		return;
+	case M68K_INS_LPSTOP:
+	case M68K_INS_STOP:
+		m68k_add_src_operand(a, op, handle, insn, 0);
+		m68k_set_dst_value(op, m68k_value_from_reg(a, handle, M68K_REG_SR, RZ_ANALYSIS_ACC_W));
+		return;
+	case M68K_INS_PLPAR:
+	case M68K_INS_PLPAW:
+		if (m68k->op_count) {
+			m68k_reg reg = rz_m68k_op_base_reg(&m68k->operands[0]);
+			m68k_add_src_value(op, m68k_value_from_reg(a, handle, reg, RZ_ANALYSIS_ACC_R));
+			m68k_set_dst_value(op, m68k_value_from_reg(a, handle, reg, RZ_ANALYSIS_ACC_R | RZ_ANALYSIS_ACC_W));
+		}
+		return;
+	case M68K_INS_PTESTR:
+	case M68K_INS_PTESTW:
+		m68k_fill_all_srcs(a, op, handle, insn);
+		m68k_set_dst_value(op, m68k_value_from_reg(a, handle, M68K_REG_MMUSR, RZ_ANALYSIS_ACC_W));
+		return;
 	case M68K_INS_CLR:
 		m68k_fill_clear(a, op, handle, insn);
 		return;
@@ -1046,9 +1273,9 @@ static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, csh handle, cs_insn *ins
 	case RZ_ANALYSIS_OP_TYPE_REV:
 		m68k_fill_srcs_before_dst(a, op, handle, insn, true);
 		break;
+	case RZ_ANALYSIS_OP_TYPE_ACMP:
 	case RZ_ANALYSIS_OP_TYPE_CMP:
-		m68k_fill_all_srcs(a, op, handle, insn);
-		break;
+	case RZ_ANALYSIS_OP_TYPE_SYNC:
 	case RZ_ANALYSIS_OP_TYPE_TRAP:
 		m68k_fill_all_srcs(a, op, handle, insn);
 		break;
@@ -1170,22 +1397,56 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 		handle_branch_instruction(op, addr, m68k, RZ_ANALYSIS_OP_TYPE_CALL, 0);
 		break;
 	case M68K_INS_BCHG:
-	case M68K_INS_BCLR:
-	case M68K_INS_BSET:
-	case M68K_INS_BTST:
 	case M68K_INS_BFCHG:
+		op->type = RZ_ANALYSIS_OP_TYPE_XOR;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE);
+		break;
+	case M68K_INS_BCLR:
 	case M68K_INS_BFCLR:
+		op->type = RZ_ANALYSIS_OP_TYPE_AND;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE);
+		break;
+	case M68K_INS_BSET:
+	case M68K_INS_BFSET:
+		op->type = RZ_ANALYSIS_OP_TYPE_OR;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE);
+		break;
+	case M68K_INS_BTST:
+	case M68K_INS_BFTST:
+		op->type = RZ_ANALYSIS_OP_TYPE_ACMP;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ);
+		break;
 	case M68K_INS_BFEXTS:
 	case M68K_INS_BFEXTU:
+		op->type = RZ_ANALYSIS_OP_TYPE_CAST;
+		op->sign = insn->id == M68K_INS_BFEXTS;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ);
+		break;
 	case M68K_INS_BFFFO:
+		op->type = RZ_ANALYSIS_OP_TYPE_BCNT;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ);
+		break;
 	case M68K_INS_BFINS:
-	case M68K_INS_BFSET:
-	case M68K_INS_BFTST:
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE);
+		break;
 	case M68K_INS_CAS:
 	case M68K_INS_CAS2:
+		op->type = RZ_ANALYSIS_OP_TYPE_XCHG;
+		op->family = RZ_ANALYSIS_OP_FAMILY_THREAD;
+		if (insn->id == M68K_INS_CAS2) {
+			op->direction = RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE;
+			op->refptr = m68k_op_memref(m68k);
+		} else {
+			m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE);
+		}
+		break;
 	case M68K_INS_CHK:
 	case M68K_INS_CHK2:
-		// TODO:
+	case M68K_INS_CMP2:
+		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
+		op->sign = true;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ);
 		break;
 	case M68K_INS_CALLM:
 		if (m68k->op_count > 1) {
@@ -1202,18 +1463,20 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	case M68K_INS_CMPA:
 	case M68K_INS_CMPI:
 	case M68K_INS_CMPM:
-	case M68K_INS_CMP2:
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
 		break;
 	case M68K_INS_CINVL:
 	case M68K_INS_CINVP:
 	case M68K_INS_CINVA:
-		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
-		break;
+#ifdef RZ_CAPSTONE_HAS_M68K_COLDFIRE
+	case M68K_INS_INTOUCH:
+#endif
 	case M68K_INS_CPUSHL:
 	case M68K_INS_CPUSHP:
 	case M68K_INS_CPUSHA:
 		op->type = RZ_ANALYSIS_OP_TYPE_SYNC;
+		op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_REF);
 		break;
 	case M68K_INS_DBT:
 	case M68K_INS_DBF:
@@ -1510,9 +1773,6 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	case M68K_INS_FF1:
 		op->type = RZ_ANALYSIS_OP_TYPE_BCNT;
 		break;
-	case M68K_INS_INTOUCH:
-		op->type = RZ_ANALYSIS_OP_TYPE_SYNC;
-		break;
 	case M68K_INS_STRLDSR:
 		op->stackop = RZ_ANALYSIS_STACK_INC;
 		op->stackptr = -4;
@@ -1574,33 +1834,48 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	case M68K_INS_ORI:
 		op->type = RZ_ANALYSIS_OP_TYPE_OR;
 		break;
-	case M68K_INS_PACK:
 	case M68K_INS_PFLUSH:
 	case M68K_INS_PFLUSHA:
 	case M68K_INS_PFLUSHAN:
 	case M68K_INS_PFLUSHN:
 	case M68K_INS_PLOADR:
 	case M68K_INS_PLOADW:
+	case M68K_INS_RESET:
+		op->type = RZ_ANALYSIS_OP_TYPE_SYNC;
+		op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_REF);
+		break;
 	case M68K_INS_PLPAR:
 	case M68K_INS_PLPAW:
+		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
+		op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
+		break;
 	case M68K_INS_PTESTR:
 	case M68K_INS_PTESTW:
-	case M68K_INS_HALT:
+		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
+		op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_REF);
+		break;
 	case M68K_INS_PULSE:
-	case M68K_INS_RESET:
+		// ColdFire exposes PULSE in user mode (CFPRM 4-69).
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		if (!rz_m68k_mode_is_coldfire(mode)) {
+			op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
+		}
 		break;
 	case M68K_INS_REMS:
 	case M68K_INS_REMU:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOD;
 		break;
 	case M68K_INS_ROL:
+	case M68K_INS_ROXL:
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE);
 		break;
 	case M68K_INS_ROR:
-		op->type = RZ_ANALYSIS_OP_TYPE_ROR;
-		break;
-	case M68K_INS_ROXL:
 	case M68K_INS_ROXR:
+		op->type = RZ_ANALYSIS_OP_TYPE_ROR;
+		m68k_set_memdir(op, insn, RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE);
 		break;
 	case M68K_INS_RTD:
 	case M68K_INS_RTE:
@@ -1632,8 +1907,12 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	case M68K_INS_SLE:
 		op->type = RZ_ANALYSIS_OP_TYPE_CMOV;
 		break;
+	case M68K_INS_HALT:
 	case M68K_INS_LPSTOP:
 	case M68K_INS_STOP:
+		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
+		op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
+		op->eob = true;
 		break;
 	case M68K_INS_SUB:
 	case M68K_INS_SUBA:
@@ -1673,8 +1952,13 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	case M68K_INS_TST:
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
 		break;
-	case M68K_INS_UNPK: // unpack BCD
+	case M68K_INS_PACK:
+	case M68K_INS_UNPK:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		if (m68k->op_count && rz_m68k_op_is_predec_areg(&m68k->operands[0])) {
+			op->direction = RZ_ANALYSIS_OP_DIR_READ | RZ_ANALYSIS_OP_DIR_WRITE;
+			op->refptr = insn->id == M68K_INS_PACK ? 1 : 2;
+		}
 		break;
 	case M68K_INS_UNLK:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
