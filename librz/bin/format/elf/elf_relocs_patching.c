@@ -3509,6 +3509,30 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	ut64 B = (bits == 32) ? ((ut32)fs->B) : fs->B;
 	ut64 P = (bits == 32) ? ((ut32)fs->P) : fs->P;
 
+	/* Branch and jump immediates are signed and omit the low bit. */
+	unsigned int offset_bits = 0;
+	switch (rel_type) {
+	case R_RISCV_BRANCH: offset_bits = 13; break;
+	case R_RISCV_JAL: offset_bits = 21; break;
+	case R_RISCV_RVC_BRANCH: offset_bits = 9; break;
+	case R_RISCV_RVC_JUMP: offset_bits = 12; break;
+	default: break;
+	}
+	if (offset_bits) {
+		ut64 offset = S + A - P;
+		if (bits == 32) {
+			offset &= 0xffffffffULL;
+			if (offset & 0x80000000ULL) {
+				offset |= ~0xffffffffULL;
+			}
+		}
+		const ut64 limit = 1ULL << (offset_bits - 1);
+		if ((offset & 1) || offset + limit >= 2 * limit) {
+			RZ_LOG_ERROR("RISC-V relocation %d at %" PFMT64x " has an invalid offset", rel_type, patch_addr);
+			return;
+		}
+	}
+
 	switch (rel_type) {
 	case R_RISCV_NONE:
 		return;
