@@ -908,19 +908,32 @@ static void add_class_bases_recursive(RVTableContext *context, const class_type_
 
 static void detect_constructor_destructor(RzAnalysis *analysis, class_type_info *cti) {
 	RzVector *vec = rz_analysis_class_method_get_all(analysis, cti->name);
+	const char *short_cls = analysis_cpp_unqualified_tail(cti->name);
+	size_t cls_len = strlen(cti->name);
 	RzAnalysisMethod *meth;
 	rz_vector_foreach (vec, meth) {
-		if (!rz_str_cmp(meth->real_name, cti->name, -1)) {
-			meth->method_type = RZ_ANALYSIS_CLASS_METHOD_CONSTRUCTOR;
-			rz_analysis_class_method_set(analysis, cti->name, meth);
+		if (!meth->real_name) {
 			continue;
-		} else if (rz_str_startswith(meth->real_name, "~") && !rz_str_cmp(meth->real_name + 1, cti->name, -1)) {
-			if (meth->method_type == RZ_ANALYSIS_CLASS_METHOD_VIRTUAL) {
+		}
+		const char *mname = analysis_cpp_unqualified_tail(meth->real_name);
+		bool qualifier_ok = true;
+		if (mname > meth->real_name) {
+			size_t qual_len = (size_t)(mname - 2 - meth->real_name);
+			qualifier_ok = qual_len == cls_len && !strncmp(meth->real_name, cti->name, cls_len);
+		}
+		bool is_virtual = meth->method_type == RZ_ANALYSIS_CLASS_METHOD_VIRTUAL || meth->vtable_offset >= 0;
+		if (!is_virtual && (!rz_str_cmp(meth->real_name, cti->name, -1) || (qualifier_ok && !rz_str_cmp(mname, short_cls, -1)))) {
+			meth->method_type = RZ_ANALYSIS_CLASS_METHOD_CONSTRUCTOR;
+			analysis_class_method_set_escaped(analysis, cti->name, meth);
+			continue;
+		} else if ((rz_str_startswith(meth->real_name, "~") && !rz_str_cmp(meth->real_name + 1, cti->name, -1)) ||
+			(qualifier_ok && rz_str_startswith(mname, "~") && !rz_str_cmp(mname + 1, short_cls, -1))) {
+			if (is_virtual) {
 				meth->method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL_DESTRUCTOR;
 			} else {
 				meth->method_type = RZ_ANALYSIS_CLASS_METHOD_DESTRUCTOR;
 			}
-			rz_analysis_class_method_set(analysis, cti->name, meth);
+			analysis_class_method_set_escaped(analysis, cti->name, meth);
 			continue;
 		}
 	}
@@ -966,6 +979,7 @@ RZ_API void rz_analysis_rtti_itanium_recover_all(RVTableContext *context, RzList
 	}
 
 	rz_set_u_free(rel_rttis);
+	rz_analysis_rtti_link_symbols_and_ctors(context->analysis, RZ_ANALYSIS_CPP_ABI_ITANIUM);
 	rz_set_u_free(unique_rttis);
 	rz_list_free(rtti_list);
 }
