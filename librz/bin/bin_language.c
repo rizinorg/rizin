@@ -68,6 +68,63 @@ static inline bool check_nim(RzBinSymbol *sym) {
 	return rz_str_endswith(sym->name, ".nim.c");
 }
 
+static inline bool check_zig(RzBinSymbol *sym) {
+	return strstr(sym->name, "__zig_probe_stack") ||
+		!strncmp(sym->name, "__zig_tag_name_", 15) ||
+		strstr(sym->name, "start.posixCallMainAndExit") ||
+		strstr(sym->name, "debug.FullPanic(");
+}
+
+static bool check_zig_stripped_rodata(RzBinFile *binfile, RzBinObject *o) {
+	if (!binfile || !binfile->buf || !o || !o->sections) {
+		return false;
+	}
+	static const char *const markers[] = {
+		"reached unreachable code",
+		"index out of bounds",
+		"cast causes pointer to be null",
+		"attempt to unwrap error",
+		"switch on corrupt value",
+		"incorrect alignment",
+		"memcpy arguments alias",
+		"integer overflow",
+	};
+	ut32 matched_mask = 0;
+	ut32 hits = 0;
+	void **iter;
+	rz_pvector_foreach (o->sections, iter) {
+		RzBinSection *sec = *iter;
+		if (!sec || !sec->name || sec->size == 0 || sec->size > 4 * 1024 * 1024) {
+			continue;
+		}
+		if (!strstr(sec->name, "rodata") && !strstr(sec->name, "rdata") &&
+			!strstr(sec->name, "__cstring") && !strstr(sec->name, "__const")) {
+			continue;
+		}
+		ut8 *buf = malloc(sec->size);
+		if (!buf) {
+			continue;
+		}
+		st64 rd = rz_buf_read_at(binfile->buf, sec->paddr, buf, sec->size);
+		if (rd > 16) {
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(markers); i++) {
+				if (matched_mask & (1U << i)) {
+					continue;
+				}
+				if (rz_mem_mem(buf, (size_t)rd, (const ut8 *)markers[i], strlen(markers[i]))) {
+					matched_mask |= (1U << i);
+					hits++;
+				}
+			}
+		}
+		free(buf);
+		if (hits >= 3) {
+			return true;
+		}
+	}
+	return hits >= 3;
+}
+
 /**
  * \brief Tries to detect which language is used in the binary based on symbols and libraries
  *
@@ -185,6 +242,9 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 		} else if (check_nim(sym)) {
 			info->lang = "nim";
 			return RZ_BIN_LANGUAGE_NIM;
+		} else if (check_zig(sym)) {
+			info->lang = "zig";
+			return RZ_BIN_LANGUAGE_ZIG;
 		}
 	}
 
@@ -205,7 +265,12 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 	if (is_cpp) {
 		info->lang = "c++";
 		return language_apply_blocks_mask(RZ_BIN_LANGUAGE_CXX, is_blocks);
-	} else if (!info->lang) {
+	}
+	if (check_zig_stripped_rodata(binfile, o)) {
+		info->lang = "zig";
+		return RZ_BIN_LANGUAGE_ZIG;
+	}
+	if (!info->lang) {
 		info->lang = "c";
 	} else if (strstr(info->lang, "java")) {
 		return RZ_BIN_LANGUAGE_JAVA;
@@ -249,6 +314,8 @@ RZ_API RzBinLanguage rz_bin_language_to_id(const char *language) {
 		return RZ_BIN_LANGUAGE_PASCAL;
 	} else if (!strcmp(language, "nim")) {
 		return RZ_BIN_LANGUAGE_NIM;
+	} else if (!strcmp(language, "zig")) {
+		return RZ_BIN_LANGUAGE_ZIG;
 	}
 	return RZ_BIN_LANGUAGE_UNKNOWN;
 }
@@ -286,6 +353,8 @@ RZ_API const char *rz_bin_language_to_string(RzBinLanguage language) {
 		return "pascal";
 	case RZ_BIN_LANGUAGE_NIM:
 		return "nim";
+	case RZ_BIN_LANGUAGE_ZIG:
+		return "zig";
 	default:
 		return NULL;
 	}

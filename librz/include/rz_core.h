@@ -564,6 +564,39 @@ RZ_API char *rz_core_analysis_hasrefs_to_depth(RzCore *core, ut64 value, PJ *pj,
 RZ_API void rz_core_global_vars_propagate_types(RzCore *core, RzAnalysisFunction *fcn);
 RZ_API bool rz_core_analysis_objc_refs(RzCore *core, bool auto_analysis);
 RZ_API void rz_core_analysis_objc_stubs(RzCore *core);
+
+/**
+ * \brief Recovered Zig []const u8 slice string literal.
+ */
+typedef struct rz_core_zig_string_t {
+	ut64 pc; ///< Code address referencing the slice (or str_vaddr for table entries)
+	ut64 str_vaddr; ///< Virtual address of the UTF-8 byte data
+	ut32 len; ///< Byte length of the Zig slice
+	char *value; ///< NUL-terminated UTF-8 string value
+} RzCoreZigString;
+
+/**
+ * \brief Recovered Zig noreturn panic handler function.
+ */
+typedef struct rz_core_zig_panic_t {
+	ut64 vaddr; ///< Function virtual address
+	char *name; ///< Panic handler name
+} RzCoreZigPanic;
+
+/**
+ * \brief Summary of Zig metadata recovered from a binary.
+ */
+typedef struct rz_core_zig_info_t {
+	ut64 zig_main; ///< Address of main.main (UT64_MAX if not found)
+	ut64 zig_start; ///< Address of start.posixCallMainAndExit / start._start (UT64_MAX if not found)
+	RzPVector /*<RzCoreZigString *>*/ *strings; ///< Recovered []const u8 slice strings
+	RzPVector /*<RzCoreZigPanic *>*/ *panics; ///< Recovered noreturn panic helpers
+	RzPVector /*<char *>*/ *error_names; ///< Recovered Zig error-name entries
+} RzCoreZigInfo;
+
+RZ_API void rz_core_zig_info_free(RZ_NULLABLE RzCoreZigInfo *info);
+RZ_API RZ_OWN RzCoreZigInfo *rz_core_zig_parse(RZ_NONNULL RzCore *core);
+RZ_API bool rz_core_analysis_recover_zig(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state);
 RZ_API void rz_core_analysis_cc_init_by_path(RzCore *core, RZ_NULLABLE const char *path, RZ_NULLABLE const char *homepath);
 RZ_API void rz_core_analysis_cc_init(RzCore *core);
 RZ_API void rz_core_analysis_paths(RzCore *core, ut64 from, ut64 to, bool followCalls, int followDepth, bool is_json);
