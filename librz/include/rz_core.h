@@ -1485,6 +1485,21 @@ RZ_API void rz_core_com_guid_hit_free(RZ_NULLABLE RzCoreComGuidHit *hit);
 RZ_API RZ_OWN char *rz_core_com_guid_lookup(RZ_NONNULL RzCore *core, RZ_NONNULL const char *guid);
 RZ_API RZ_OWN RzPVector /*<RzCoreComGuidHit *>*/ *rz_core_com_guid_scan(RZ_NONNULL RzCore *core, bool annotate);
 
+/**
+ * \brief A recovered Windows COM interface vtable mapping and annotated call count.
+ */
+typedef struct rz_core_com_iface_hit_t {
+	char *name; ///< COM interface name (e.g. IShellLinkW)
+	char *parent; ///< Parent COM interface name (e.g. IUnknown), or NULL for root
+	ut64 guid_vaddr; ///< Address of matched IID/CLSID GUID (UT64_MAX if manually defined)
+	ut32 slot_count; ///< Total vtable slots (including inherited slots)
+	ut32 calls_annotated; ///< Number of indirect vtable call sites annotated
+} RzCoreComIfaceHit;
+
+RZ_API void rz_core_com_iface_hit_free(RZ_NULLABLE RzCoreComIfaceHit *hit);
+RZ_API bool rz_core_com_interface_define(RZ_NONNULL RzCore *core, RZ_NONNULL const char *iface_name);
+RZ_API RZ_OWN RzPVector /*<RzCoreComIfaceHit *>*/ *rz_core_com_interface_recover(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *iface_filter);
+
 #endif
 
 #ifdef __cplusplus

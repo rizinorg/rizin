@@ -84,15 +84,29 @@ commands:
             cname: analyze_recursively_all_function_types
             args: []
       - name: aag
-        summary: Scan and annotate well-known Windows COM CLSID/IID GUIDs
-        cname: analyze_com_guids
-        type: RZ_CMD_DESC_TYPE_ARGV_STATE
-        modes:
-          - RZ_OUTPUT_MODE_STANDARD
-          - RZ_OUTPUT_MODE_JSON
-          - RZ_OUTPUT_MODE_QUIET
-          - RZ_OUTPUT_MODE_TABLE
-        args: []
+        summary: Scan Windows COM GUIDs and recover COM interface vtables
+        subcommands:
+          - name: aag
+            summary: Scan and annotate well-known Windows COM CLSID/IID GUIDs
+            cname: analyze_com_guids
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+              - RZ_OUTPUT_MODE_TABLE
+            args: []
+          - name: aagc
+            summary: Recover Windows COM interface vtable structs, class hierarchy, and call-site annotations
+            cname: analyze_com_interfaces
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+            args:
+              - name: iface_name
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
       - name: aai
         summary: Print preformed analysis details
         cname: print_analysis_details

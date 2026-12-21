@@ -368,6 +368,8 @@ RZ_IPI RzCmdStatus rz_analyze_all_consecutive_functions_in_section_handler(RzCor
 RZ_IPI RzCmdStatus rz_analyze_recursively_all_function_types_handler(RzCore *core, int argc, const char **argv);
 // "aag"
 RZ_IPI RzCmdStatus rz_analyze_com_guids_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aagc"
+RZ_IPI RzCmdStatus rz_analyze_com_interfaces_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "aai"
 RZ_IPI RzCmdStatus rz_print_analysis_details_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "aaj"
