@@ -62,7 +62,7 @@ static void rzfind_options_init(RzfindOptions *ro) {
 	ro->mode = RZ_SEARCH_STRING;
 	ro->bsize = 4096;
 	ro->to = UT64_MAX;
-	ro->keywords = rz_list_newf(NULL);
+	ro->keywords = rz_list_newf(free);
 	ro->exec_command = NULL;
 	ro->rizin_command = NULL;
 	ro->use_colors = rz_sys_getenv_as_unsigned("RZ_COLOR", 1);
@@ -847,7 +847,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 		case 'e':
 			ro.mode = RZ_SEARCH_REGEXP;
 			ro.hexstr = 0;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'E':
 			ro.quiet = true;
@@ -861,21 +861,21 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = false;
 			ro.widestr = false;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'w':
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = false;
 			ro.widestr = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'I':
 			ro.import = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'S':
 			ro.symbol = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'b':
 			ro.bsize = rz_num_math(NULL, opt.arg);
@@ -912,7 +912,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = 1;
 			ro.widestr = 0;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'X':
 			rz_print_free(ro.pr);
