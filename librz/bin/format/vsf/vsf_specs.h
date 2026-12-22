@@ -18,13 +18,12 @@ RZ_PACKED(
 		char machine[16]; /* "C64" or "C128" or... */
 	});
 
-RZ_PACKED(
-	struct vsf_module {
-		char module_name[16]; /* looking for "C64MEM", ... */
-		char major;
-		char minor;
-		ut32 length; /* little endian */
-	});
+struct vsf_module {
+	char module_name[16]; /* looking for "C64MEM", ... */
+	ut8 major;
+	ut8 minor;
+	ut32 length; /* little endian */
+};
 
 struct vsf_maincpu {
 	ut32 clk; /* CPU clock value */
