@@ -42,6 +42,7 @@ RZ_API RzAnalysisCaseOp *rz_analysis_case_op_new(ut64 addr, ut64 val, ut64 jump)
 RZ_API void rz_analysis_switch_op_free(RzAnalysisSwitchOp *swop) {
 	if (swop) {
 		rz_list_free(swop->cases);
+		rz_type_free(swop->enum_type);
 		free(swop);
 	}
 }

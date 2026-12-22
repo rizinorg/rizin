@@ -634,6 +634,9 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 static bool m680x_analysis_fini(void *user) {
 	M680XContext *ctx = (M680XContext *)user;
 	if (ctx) {
+		if (ctx->handle) {
+			cs_close(&ctx->handle);
+		}
 		RZ_FREE(ctx);
 	}
 	return true;

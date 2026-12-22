@@ -3240,13 +3240,15 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		return 0;
 	}
 	change_size(a, zydx);
-	op->mnemonic = calloc(256, sizeof(char));
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
-		ZydisFormatter formatter;
-		ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
-		ZydisFormatterFormatInstruction(&formatter, zydx->zydecode, zydx->zydeop,
-			zydx->zydecode->operand_count, op->mnemonic, 256, addr, NULL);
-		ZydisFormatterSetProperty(&formatter, ZYDIS_FORMATTER_PROP_FORCE_SIZE, ZYAN_TRUE);
+		op->mnemonic = calloc(256, sizeof(char));
+		if (op->mnemonic) {
+			ZydisFormatter formatter;
+			ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
+			ZydisFormatterFormatInstruction(&formatter, zydx->zydecode, zydx->zydeop,
+				zydx->zydecode->operand_count, op->mnemonic, 256, addr, NULL);
+			ZydisFormatterSetProperty(&formatter, ZYDIS_FORMATTER_PROP_FORCE_SIZE, ZYAN_TRUE);
+		}
 	}
 	op->cycles = 1;
 	op->nopcode = zydx->zydecode->raw.prefix_count + zydx->zydecode->opcode_map;
