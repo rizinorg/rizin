@@ -258,6 +258,7 @@ static inline bool config_init_var_itv(RzConfigVar *var, const char *name, const
 	var->flags = RZ_CONFIG_VAR_FLAG_WRITABLE | RZ_CONFIG_VAR_TYPE_ITV;
 	var->value.interval.addr = from;
 	var->value.interval.size = to - from;
+	var->init_value.interval = var->value.interval;
 	return true;
 }
 
@@ -1686,6 +1687,10 @@ RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *nam
 			}
 			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_SET)) {
 				rz_config_var_set_set(&entry->var, entry->var.init_value.set);
+				return true;
+			}
+			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_ITV)) {
+				rz_config_var_set_interval(&entry->var, entry->var.init_value.interval);
 				return true;
 			}
 		}

@@ -381,6 +381,14 @@ bool test_config_itv() {
 	mu_assert_streq(s, "0x00011111,0x00022222", "get as string this.limit");
 	free(s);
 
+	ret = rz_config_reset(cfg, "this.limit");
+	mu_assert_true(ret, "reset this.limit");
+
+	itv = rz_config_get_interval(cfg, "this.limit");
+	mu_assert_eq(rz_itv_begin(itv), 0x230, "interval starts at 0x230 (inclusive) after reset");
+	mu_assert_eq(rz_itv_end(itv), 0x4fff, "interval ends at 0x4fff (inclusive) after reset");
+	mu_assert_eq(rz_itv_size(itv), 0x4dcf, "interval size at 0x4dcf after reset");
+
 	rz_config_free(cfg);
 	mu_end;
 }
