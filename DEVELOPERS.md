@@ -2,6 +2,38 @@
 
 This file is aimed at developers who want to work on the Rizin code base.
 
+## Modules
+
+The libraries live in [librz/](librz/) and the command-line programs in
+[binrz/](binrz/). Keep reusable operations in the library that owns the data.
+This lets other callers use the same code without running a command and
+parsing its output.
+
+Before adding a helper, look in the module and in
+[librz/include/rz_util/](librz/include/rz_util/). Check the module's
+`meson.build` for libraries it already uses, such as `yxml` for XML in
+[`librz/bin`](librz/bin/meson.build).
+
+For example, search the headers for UTF-16 helpers, then locate the
+declaration and definition of `rz_utf16_decode()`. The second command
+skips indented calls. Add `-W` for function context.
+
+```sh
+git grep -ni utf16 -- librz/include/
+git grep -nG '^[^[:blank:]].*rz_utf16_decode(' -- librz/
+```
+
+Search for the name alone to see how callers and tests use the function.
+
+```sh
+git grep -nw rz_utf16_decode -- librz/util/ test/unit/
+```
+
+Check the units and error returns before reusing a function.
+`rz_utf16_decode()` returns the number of bytes consumed for one code point.
+It returns zero on failure, so a loop that simply adds the result to its
+offset can get stuck. Avoid APIs marked `RZ_DEPRECATE` in new code.
+
 ## Documentation
 
 There is support for Doxygen document generation in this repo.
@@ -28,23 +60,26 @@ doxygen C-style comments to improve documentation and comments in code.
 See the [Doxygen Manual](http://www.doxygen.nl/manual/index.html)
 for more info. Example usage can be found [here](http://www.doxygen.nl/manual/docblocks.html).
 
-Documentation goes into the source files (not the header files).
+Document functions in their `.c` files. Explain what callers need to know
+about units, failure cases and object lifetimes. For example, callers of
+[`rz_buf_new_with_bytes()`](librz/util/buf.c) need to know when they can
+release the input.
 
 ```c
 /**
- * \brief Find the min and max addresses in an RzList of maps.
- * \param maps RzList of maps that will be searched through
- * \param min Pointer to a ut64 that the min will be stored in
- * \param max Pointer to a ut64 that the max will be stored in
- * \param skip How many maps to skip at the start of an iteration
- * \param width Divisor for the return value
- * \return (max-min)/width
+ * \brief Create a buffer with a copy of the input.
+ * \param bytes Input data. May be NULL only if \p len is zero.
+ * \param len Number of bytes to copy.
+ * \return A buffer to release with rz_buf_free(), or NULL on failure.
  *
- * Used to determine the min & max addresses of maps and
- * scale the ascii bar to the width of the terminal
+ * The caller may reuse or free \p bytes as soon as the function returns.
  */
-static int find_min_max(RzList *maps, ut64 *min, ut64 *max, int skip, int width) { /* ... */ }
 ```
+
+Annotate pointer parameters in the function signature. Use `const` for
+read-only data and `RZ_OUT` for output-only parameters. Use `RZ_OWN` when
+the function takes ownership and `RZ_BORROW` when the caller retains it.
+See [Custom Pointer Modifiers](#custom-pointer-modifiers) for details.
 
 In order to improve the documentation and help newcomers, documenting code is mandatory.
 
@@ -211,9 +246,16 @@ rz_core_wrap.cxx:32103:61: error: assigning to 'RzDebugReasonType' from incompat
 * Function names should be explicit enough to not require a comment
   explaining what it does when seen elsewhere in code.
 
-* Use `RZ_API` define to mark exportable (public) methods only for module APIs.
+* Use `static` for functions local to a file, `RZ_IPI` for functions shared
+  within a library and `RZ_API` for its public API.
 
-* The rest of functions must be static, to avoid polluting the global space.
+* The bindings need the element type of each generic container in a
+  struct field, parameter or return type. Put it after the container
+  type, as in `RzVector /*<ut64>*/` for values or `RzPVector /*<char *>*/`
+  for pointers. The [bindings linter](.github/workflows/linter.yml) also
+  checks `static` functions. Keep type comments and
+  [pointer modifiers](#custom-pointer-modifiers) consistent between
+  declarations and definitions.
 
 * Avoid using global variables, they are evil.
 
@@ -231,6 +273,10 @@ rz_core_wrap.cxx:32103:61: error: assigning to 'RzDebugReasonType' from incompat
 * Never use `offsetof()` macros - it's not supported by some compilers. Use `rz_offsetof()` instead.
 
 * Add a single space after the `//` when writing inline comments:
+
+* When a macro uses `sizeof` to determine a buffer's capacity, pass an
+  array. For example, [`rz_strf()`](librz/include/rz_util/rz_str.h) would
+  use the size of the pointer if you passed a `char *`.
 
 * Don't overuse macros!
   Moving syntactically repetitive code patterns up to 3 lines into a macro is fine.
@@ -321,68 +367,44 @@ int sum = 0; // set sum to 0
 
 * Code must run under Python 3.6 (for [Debian "wheezy" compatibility](https://github.com/rizinorg/rizin/pull/2870#issuecomment-1205338140)).
 
-# Manage Endianness
+## Manage Endianness
 
-As hackers, we need to be aware of endianness.
+Use the byte order specified by the data format. Dereferencing a byte
+buffer as a `ut32 *` assumes the host's byte order and may violate alignment
+and aliasing rules.
 
-Endianness can become a problem when you try to process buffers or streams
-of bytes and store intermediate values as integers with width larger than
-a single byte.
+### Endian helper functions
 
-It can seem very easy to write the following code:
+For bytes already in memory, check that the entire field is available
+before using the helpers in [rz_endian.h](librz/include/rz_endian.h).
+They take a pointer without a length.
+
 ```c
-ut8 opcode[4] = { 0x10, 0x20, 0x30, 0x40 };
-ut32 value = *(ut32*)opcode;
+const ut8 bytes[] = { 0x10, 0x20, 0x30, 0x40 };
+ut32 le = rz_read_le32(bytes); // 0x40302010
+ut32 be = rz_read_be32(bytes); // 0x10203040
 ```
-... and then continue to use "value" in the code to represent the opcode.
 
-This needs to be avoided!
+For an [RzBuffer](librz/include/rz_util/rz_buf.h), use a typed read and
+check its result. When the file header determines the byte order, pass
+that information to the reader.
 
-Why? What is actually happening?
-
-When you cast the opcode stream to a unsigned int, the compiler uses the endianness
-of the host to interpret the bytes and stores it in host endianness.  This leads to
-very unportable code, because if you compile on a different endian machine, the
-value stored in "value" might be 0x40302010 instead of 0x10203040.
-
-## Solution
-
-Use bitshifts and OR instructions to interpret bytes in a known endian.
-Instead of casting streams of bytes to larger width integers, do the following:
 ```c
-ut8 opcode[4] = { 0x10, 0x20, 0x30, 0x40 };
-ut32 value = opcode[0] | opcode[1] << 8 | opcode[2] << 16 | opcode[3] << 24;
+ut32 count;
+if (!rz_buf_read_ble32_at(buf, offset, &count, big_endian)) {
+	return false;
+}
 ```
-or if you prefer the other endian:
-```c
-ut32 value = opcode[3] | opcode[2] << 8 | opcode[1] << 16 | opcode[0] << 24;
-```
-This is much better because you actually know which endian your bytes are stored in
-within the integer value, REGARDLESS of the host endian of the machine.
 
-## Endian helper functions
+When reading a fixed-size record with `rz_buf_read_at()`, compare the byte
+count with the full record size. A short read can still return a positive
+count.
 
-Rizin now uses helper functions to interpret all byte streams in a known endian.
-
-Please use these at all times, eg:
-```c
-  	val32 = rz_read_be32(buffer)		// reads 4 bytes from a stream in BE
-  	val32 = rz_read_le32(buffer)		// reads 4 bytes from a stream in LE
-  	val32 = rz_read_ble32(buffer, isbig)	// reads 4 bytes from a stream:
-  						//   if isbig is true, reads in BE
-  						//   otherwise reads in LE
-```
-There are a number of helper functions for 64, 32, 16, and 8 bit reads and writes.
-
-(Note that 8 bit reads are equivalent to casting a single byte of the buffer
-to a `ut8` value, ie endian is irrelevant).
-
-In case of the access to the `RzBuffer *buffer` type, there are also helpers like
-`rz_buf_read_bleXX()`/`rz_buf_write_bleXX()`, `rz_buf_read_bleXX_at()`/`rz_buf_write_bleXX_at()`,
-and `rz_buf_read_bleXX_offset()`/`rz_buf_write_bleXX_offset()`. In
-addition to them there are corresponding little-endian or big-endian-only functions
-like `rz_buf_read_leXX()`/`rz_buf_read_beXX()`, `rz_buf_read_leXX_at()`/`rz_buf_read_beXX()`,
-`rz_buf_read_leXX_offset()`/`rz_buf_read_beXX_offset()`, and corresponding writing functions.
+Validate counts and lengths against the remaining input and the destination
+capacity before allocating or copying. Check for
+[arithmetic overflow](librz/include/rz_types_overflow.h) before computing
+sizes. A valid 64-bit length may still be too large for `size_t` on a
+32-bit host.
 
 ## Packed structures
 
@@ -404,53 +426,37 @@ RZ_PACKED(typedef structmystruct {
 })
 ```
 
-## Modules
+## Commands
 
-The Rizin code base is modularized into different libraries that are
-found in `librz/` directory. The `binrz/` directory contains the programs
-which use the libraries.
-
-Hint: To find both the declaration and definition of a function named
-*func_name*, you can use the following `git grep` command:
-
-```bash
-git grep -nWG "^[^[:blank:]].*func_name("
-```
+Edit the YAML files in [librz/core/cmd_descs/](librz/core/cmd_descs/).
+Configure Meson with PyYAML installed and rebuild. Include any changes to
+the generated `cmd_descs.c` and `cmd_descs.h` in the same commit, since
+builds without PyYAML use the checked-in files. See the
+[command guide](doc/rzshell.md) for handlers and output modes.
 
 ## JSON
 
-Since many places in Rizin output JSON the special API was created, **PJ** which means "Print Json".
-It allows to create nested JSON structs with a simple and short API. Full API reference is
-available in `librz/include/rz_util/rz_pj.h`.
+Use [PJ](librz/include/rz_util/rz_pj.h) to write JSON so that strings are
+escaped correctly. In a command handler that receives an `RzCmdStateOutput`,
+the command framework owns the writer and prints the result.
 
-Here is the short example of how we usually use **PJ**:
 ```c
-PJ *pj = NULL;
-if (mode == RZ_OUTPUT_MODE_JSON) {
-	pj = pj_new(); // creates a new instance of the API
-	if (!pj) {
-		return false;
-	}
-}
-// ... some other logic
-// Creating the JSON structure
-if (mode == RZ_OUTPUT_MODE_JSON) {
-	pj_o(pj); // creates a JSON list
-	pj_ki(pj, "id", some->id); // creates an element like "id": 6
-	pj_ks(pj, "name", some->name); // creates an element like "name": "bla"
-	pj_end(pj); // closes a JSON list
-}
-// ... some other logic
-// Printing the JSON on the screen
-if (mode == RZ_OUTPUT_MODE_JSON) {
-	rz_cons_println(pj_string(pj));
-	pj_free(pj); // free the instance of the API
+if (state->mode == RZ_OUTPUT_MODE_JSON) {
+	PJ *pj = state->d.pj;
+	pj_o(pj);
+	pj_ki(pj, "id", id);
+	pj_ks(pj, "name", name);
+	pj_end(pj);
 }
 ```
-It will produce the following output:
-```json
-{"id":6,"name":"bla"}
-```
+
+If you create your own writer with `pj_new()`, use `pj_string()` to borrow
+its output and `pj_free()` when done. To keep the output, `pj_drain()`
+frees the writer and returns a string for the caller to free.
+
+To read JSON, pass a writable string to
+[`rz_json_parse()`](librz/include/rz_util/rz_json.h). It parses in place.
+Keep the string alive until you free the tree with `rz_json_free()`.
 
 ## Licenses
 
@@ -470,7 +476,7 @@ In particular, the SPDX header may look like:
 You can use the [REUSE Software](https://reuse.software/) to check the
 compliance of the project and get the licenses/copyright of each file.
 
-# Custom Pointer Modifiers
+## Custom Pointer Modifiers
 
 In Rizin code, there are some conventions to help developers use pointers more safely, which are defined in `librz/include/rz_types.h`:
 
