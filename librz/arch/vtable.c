@@ -391,6 +391,9 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 			if (rz_interrupt_is_breaked(analysis->intr)) {
 				break;
 			}
+			if (!analysis->iob.is_valid_offset || !analysis->iob.is_valid_offset(analysis->iob.io, startAddress, 0)) {
+				break;
+			}
 			if (check_backing || startAddress > backed_end) {
 				if (!vtable_is_addr_backed(analysis, startAddress, context->word_size, &backed_end)) {
 					break;
