@@ -1823,12 +1823,14 @@ RZ_IPI RzCmdStatus rz_analysis_function_blocks_switch_type_handler(RzCore *core,
 	RzAnalysisBlock *b = rz_list_first_val(blocks);
 	if (!b->switch_op) {
 		RZ_LOG_ERROR("Block does not have a switch case\n");
+		rz_list_free(blocks);
 		return RZ_CMD_STATUS_INVALID;
 	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	RzBaseType *e = rz_type_db_get_enum(typedb, argv[2]);
 	if (!e) {
 		RZ_LOG_ERROR("Enum '%s' does not exist\n", argv[2]);
+		rz_list_free(blocks);
 		return RZ_CMD_STATUS_INVALID;
 	}
 	rz_type_free(b->switch_op->enum_type);

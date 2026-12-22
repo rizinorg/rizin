@@ -80,6 +80,7 @@ RZ_IPI RzCmdStatus rz_flirt_function_handler(RzCore *core, int argc, const char 
 	if (pat) {
 		rz_cons_print(core->cons, pat);
 		rz_cons_flush(core->cons);
+		free(pat);
 	}
 
 	rz_sign_flirt_node_free(node);
