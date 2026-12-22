@@ -1557,6 +1557,7 @@ RZ_API int rz_asm_mnemonics_byname(const RzAsm *a, const char *name) {
 		for (i = 0; i < 1024; i++) {
 			char *n = a->cur->mnemonics(a, i, false);
 			if (n && !strcmp(n, name)) {
+				free(n);
 				return i;
 			}
 			free(n);
