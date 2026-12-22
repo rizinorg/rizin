@@ -1307,6 +1307,9 @@ static bool test_rzil_vm_float_rmode_arguments() {
 	mu_end;
 }
 
+/* Every mu_assert has its own message buffer and MSVC does not share their
+ * stack slots in a large function. So the checks are split over several test
+ * functions, to not overflow the 1 MiB stack on Windows. */
 static bool test_rzil_vm_all_float_rmode_payloads() {
 	RzILValidateGlobalContext *validate_ctx = rz_il_validate_global_context_new_empty(32);
 	RzILSortPure sort;
@@ -1383,6 +1386,15 @@ static bool test_rzil_vm_all_float_rmode_payloads() {
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fcompound_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f), rz_il_op_new_bitv_from_ut64(32, 2)),
 		RZ_IL_OP_FCOMPOUND, fcompound);
+
+	rz_il_validate_global_context_free(validate_ctx);
+	mu_end;
+}
+
+static bool test_rzil_vm_exp_log_rmode_payloads() {
+	RzILValidateGlobalContext *validate_ctx = rz_il_validate_global_context_new_empty(32);
+	RzILSortPure sort;
+
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fexp_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
 		RZ_IL_OP_FEXP, fexp);
@@ -1419,6 +1431,15 @@ static bool test_rzil_vm_all_float_rmode_payloads() {
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_flog10p1_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
 		RZ_IL_OP_FLOG10P1, flog10p1);
+
+	rz_il_validate_global_context_free(validate_ctx);
+	mu_end;
+}
+
+static bool test_rzil_vm_trig_rmode_payloads() {
+	RzILValidateGlobalContext *validate_ctx = rz_il_validate_global_context_new_empty(32);
+	RzILSortPure sort;
+
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fsin_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
 		RZ_IL_OP_FSIN, fsin);
@@ -1455,6 +1476,15 @@ static bool test_rzil_vm_all_float_rmode_payloads() {
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fatanpi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
 		RZ_IL_OP_FATANPI, fatanpi);
+
+	rz_il_validate_global_context_free(validate_ctx);
+	mu_end;
+}
+
+static bool test_rzil_vm_hyp_rmode_payloads() {
+	RzILValidateGlobalContext *validate_ctx = rz_il_validate_global_context_new_empty(32);
+	RzILSortPure sort;
+
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fsinh_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
 		RZ_IL_OP_FSINH, fsinh);
@@ -1483,11 +1513,11 @@ static bool test_rzil_vm_all_float_rmode_payloads() {
 		rz_il_op_new_fpowr_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float_from_f32(2.0f)),
 		RZ_IL_OP_FPOWR, fpowr);
 
-#undef CHECK_DYNAMIC_RMODE_OP
-
 	rz_il_validate_global_context_free(validate_ctx);
 	mu_end;
 }
+
+#undef CHECK_DYNAMIC_RMODE_OP
 
 static bool test_rzil_vm_runtime_rmode_helpers() {
 	RzILVM *vm = rz_il_vm_new(0, 32, false, RZ_IL_EVENT_EXC_NONE);
@@ -2095,6 +2125,9 @@ bool all_tests() {
 	mu_run_test(test_rzil_vm_binary80_full_precision);
 	mu_run_test(test_rzil_vm_float_rmode_arguments);
 	mu_run_test(test_rzil_vm_all_float_rmode_payloads);
+	mu_run_test(test_rzil_vm_exp_log_rmode_payloads);
+	mu_run_test(test_rzil_vm_trig_rmode_payloads);
+	mu_run_test(test_rzil_vm_hyp_rmode_payloads);
 	mu_run_test(test_rzil_vm_runtime_rmode_helpers);
 	mu_run_test(test_rzil_opbuilder_float_rmode_aliases);
 	mu_run_test(test_rzil_vm_runtime_rmode_avoids_let_capture);
