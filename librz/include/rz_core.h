@@ -718,6 +718,7 @@ typedef struct rz_core_api_hash_options_t {
 	const char *api_hash_dir; ///< Optional API hash export SDB directory override (NULL uses system/home RZ_SDB_FORMAT/api_hash when dll_dir is NULL)
 	const char *types_dir; ///< Optional types SDB directory override (NULL uses system/home RZ_SDB_TYPES when dll_dir is NULL)
 	const char *wordlist_path; ///< Optional path to newline-delimited extra export names
+	const char *db_path; ///< Optional RZ_SYS_ENVSEP-separated paths to precomputed .rzah files or directories
 	ut64 xor_key; ///< Optional XOR key applied to hashes (low 32 bits for 32-bit algorithms)
 	ut32 seed; ///< Optional 32-bit seed for seeded hash algorithms (e.g. murmur3-x86-32, xxhash32)
 	bool lowercase; ///< Also compute hashes for lowercased export names
