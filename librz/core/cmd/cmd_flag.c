@@ -684,6 +684,7 @@ RZ_IPI RzCmdStatus rz_flag_tag_search_handler(RzCore *core, int argc, const char
 	rz_list_foreach (flags, iter, flag) {
 		rz_cons_printf(core->cons, "0x%08" PFMT64x "  %s\n", flag->offset, flag->name);
 	}
+	rz_list_free(flags);
 	return RZ_CMD_STATUS_OK;
 }
 

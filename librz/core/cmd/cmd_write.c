@@ -406,6 +406,7 @@ RZ_IPI RzCmdStatus rz_write_unified_patch_handler(RzCore *core, int argc, const 
 					if (buf) {
 						int len = rz_hex_str2bin(data + hexa, buf);
 						rz_core_write_at(core, dst, buf, len);
+						free(buf);
 					}
 				}
 				offs = 0;

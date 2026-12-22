@@ -1822,12 +1822,14 @@ RZ_IPI RzCmdStatus rz_analysis_function_blocks_switch_type_handler(RzCore *core,
 	RzAnalysisBlock *b = rz_list_first_val(blocks);
 	if (!b->switch_op) {
 		RZ_LOG_ERROR("Block does not have a switch case\n");
+		rz_list_free(blocks);
 		return RZ_CMD_STATUS_INVALID;
 	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	RzBaseType *e = rz_type_db_get_enum(typedb, argv[2]);
 	if (!e) {
 		RZ_LOG_ERROR("Enum '%s' does not exist\n", argv[2]);
+		rz_list_free(blocks);
 		return RZ_CMD_STATUS_INVALID;
 	}
 	rz_type_free(b->switch_op->enum_type);
@@ -2383,10 +2385,12 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_handler(RzCore *core, int argc, con
 		for (int i = 0; i <= RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING; ++i) {
 			RzList *list = rz_analysis_var_list(fcn, i);
 			if (!(list && !rz_list_empty(list))) {
+				rz_list_free(list);
 				continue;
 			}
 			pj_k(state->d.pj, rz_analysis_var_storage_type_to_string(i));
 			var_list_show(core, fcn, state, list);
+			rz_list_free(list);
 		};
 		pj_end(state->d.pj);
 		break;
