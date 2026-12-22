@@ -210,6 +210,7 @@ static TAG_CALLBACK(spp_include) {
 static TAG_CALLBACK(spp_if) {
 	char *var = spp_var_get(buf);
 	state->echo[state->ifl + 1] = (var && *var != '0' && *var != '\0') ? 1 : 0;
+	free(var);
 	return 1;
 }
 
