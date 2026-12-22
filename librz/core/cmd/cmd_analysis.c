@@ -6294,7 +6294,7 @@ static void parse_api_hash_opts(RzCore *core, int argc, const char **argv, int f
 		opts->dll_filter = argv[first_opt + 1];
 	}
 	if (argc > first_opt + 2) {
-		opts->xor_key = (ut32)rz_num_math_ut64(core->num, argv[first_opt + 2]);
+		opts->xor_key = rz_num_math_ut64(core->num, argv[first_opt + 2]);
 	}
 }
 
@@ -6315,7 +6315,7 @@ static RzPVector /*<RzCoreApiHashMatch *>*/ *scan_current_fcn_or_block(RzCore *c
 }
 
 RZ_IPI RzCmdStatus rz_analyze_api_hash_lookup_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	ut32 hash = (ut32)rz_num_math_ut64(core->num, argv[1]);
+	ut64 hash = rz_num_math_ut64(core->num, argv[1]);
 	RzCoreApiHashOptions opts;
 	parse_api_hash_opts(core, argc, argv, 2, &opts);
 
