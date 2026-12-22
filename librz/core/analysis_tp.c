@@ -141,7 +141,7 @@ static void var_type_set(RzAnalysis *analysis, RzAnalysisVar *var, RZ_BORROW RzT
 		return;
 	}
 	// Since the type could be used by something else we should clone it
-	RzType *cloned = rz_type_clone(type);
+	RzType *cloned = rz_type_clone_shallow(type);
 	if (!cloned) {
 		RZ_LOG_ERROR("core: cannot clone the type for the variable \"%s.%s\"\n", var->fcn->name, var->name);
 		return;
@@ -341,7 +341,7 @@ bool function_argument_type_derive(RZ_NULLABLE const RzCallable *callable, int a
 	if (!arg) {
 		return false;
 	}
-	*type = rz_type_clone(arg->type);
+	*type = rz_type_clone_shallow(arg->type);
 	*name = rz_str_dup(arg->name);
 	return true;
 }
