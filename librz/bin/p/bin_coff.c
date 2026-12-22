@@ -50,6 +50,16 @@ static bool is_imported_symbol(struct coff_symbol *s) {
 	return s->n_scnum == COFF_SYM_SCNUM_UNDEF && s->n_sclass == COFF_SYM_CLASS_EXTERNAL;
 }
 
+static bool coff_is_section_symbol(struct rz_bin_coff_obj *bin, const struct coff_scn_hdr *hdr, const char *name) {
+	if (!hdr) {
+		return false;
+	}
+	char *section = rz_coff_section_name(bin, hdr);
+	bool res = RZ_STR_EQ(section, name);
+	free(section);
+	return res;
+}
+
 static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_t idx, RzBinSymbol **sym) {
 	RzBinSymbol *ptr = *sym;
 	struct coff_scn_hdr *sc_hdr = NULL;
@@ -158,7 +168,7 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 				free(ptr->name);
 				ptr->name = newname;
 			}
-		} else if (sc_hdr && !memcmp(sc_hdr->s_name, s->n_name, 8)) {
+		} else if (coff_is_section_symbol(bin, sc_hdr, coffname)) {
 			ptr->type = RZ_BIN_TYPE_SECTION_STR;
 		} else {
 			ptr->type = DTYPE_IS_FUNCTION(s->n_type)
@@ -302,7 +312,7 @@ static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
 		if (!ptr) {
 			return ret;
 		}
-		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)hdr->s_name);
+		ptr->name = rz_coff_section_name(obj, hdr);
 		// Only loadable sections are counted in target address units; debug
 		// sections are byte streams even on a word-addressed target.
 		const ut32 scale = (hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
@@ -357,7 +367,7 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 		if (!ptr) {
 			return ret;
 		}
-		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)scn_hdr->s_name);
+		ptr->name = rz_coff_section_name(obj, scn_hdr);
 		if (strstr(ptr->name, "data")) {
 			ptr->is_data = true;
 		}

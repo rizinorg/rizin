@@ -189,7 +189,7 @@ RZ_API RZ_OWN char *rz_coff_symbol_name(RZ_NONNULL struct rz_bin_coff_obj *obj, 
 	if (zero) {
 		return rz_str_ndup((const char *)ptr, 8);
 	}
-	ut32 addr = obj->hdr.f_symptr + (obj->hdr.f_nsyms * COFF_SYMBOL_SIZE) + offset;
+	ut64 addr = obj->hdr.f_symptr + (ut64)obj->hdr.f_nsyms * COFF_SYMBOL_SIZE + offset;
 	if (addr > obj->size) {
 		return rz_str_dup("");
 	}
@@ -199,6 +199,30 @@ RZ_API RZ_OWN char *rz_coff_symbol_name(RZ_NONNULL struct rz_bin_coff_obj *obj, 
 		return rz_str_dup("");
 	}
 	return rz_str_dup(n);
+}
+
+/**
+ * \brief      Resolve a coff section name to a C string.
+ *
+ * A name longer than 8 bytes is stored as "/<offset>",
+ * where <offset> is a decimal offset in the string table.
+ *
+ * \param      obj   The object
+ * \param[in]  hdr   The section header
+ *
+ * \return     Returns always a valid pointer.
+ */
+RZ_IPI RZ_OWN char *rz_coff_section_name(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr) {
+	rz_return_val_if_fail(obj && hdr, NULL);
+	if (hdr->s_name[0] != '/' || !IS_DIGIT(hdr->s_name[1]) || !obj->hdr.f_symptr) {
+		return rz_coff_symbol_name(obj, (const ut8 *)hdr->s_name);
+	}
+	char digits[sizeof(hdr->s_name)] = { 0 };
+	memcpy(digits, hdr->s_name + 1, sizeof(hdr->s_name) - 1);
+	// same form as a long symbol name: 4 zero bytes, then the offset
+	ut8 ref[8] = { 0 };
+	rz_write_ble32(ref + 4, strtoul(digits, NULL, 10), obj->big_endian);
+	return rz_coff_symbol_name(obj, ref);
 }
 
 static bool coff_rebase_sym(struct rz_bin_coff_obj *obj, RzBinAddr *addr, struct coff_symbol *sym) {
