@@ -717,7 +717,7 @@ typedef struct rz_core_api_hash_options_t {
 	const char *dll_dir; ///< Optional DLL SDB directory override (NULL uses system/home RZ_SDB_FORMAT/dll)
 	const char *types_dir; ///< Optional types SDB directory override (NULL uses system/home RZ_SDB_TYPES when dll_dir is NULL)
 	const char *wordlist_path; ///< Optional path to newline-delimited extra export names
-	ut32 xor_key; ///< Optional 32-bit XOR key applied to computed hashes
+	ut64 xor_key; ///< Optional XOR key applied to hashes (low 32 bits for 32-bit algorithms)
 	ut32 seed; ///< Optional 32-bit seed for seeded hash algorithms (e.g. murmur3-x86-32, xxhash32)
 	bool lowercase; ///< Also compute hashes for lowercased export names
 	bool include_dll_prefix; ///< Also compute hashes for "<dll>!<export>" strings
@@ -725,7 +725,8 @@ typedef struct rz_core_api_hash_options_t {
 
 typedef struct rz_core_api_hash_match_t {
 	ut64 addr; ///< Call-site address (UT64_MAX for standalone single-hash lookups)
-	ut32 hash; ///< Matched 32-bit hash value
+	ut64 hash; ///< Matched hash value (32-bit or 64-bit)
+	ut8 bits; ///< Hash width in bits (32 or 64)
 	char *algo; ///< Algorithm name (e.g. "ror13", "ror13_msf", "djb2", "fnv1a", "crc32")
 	char *dll; ///< DLL name (e.g. "kernel32.dll")
 	char *name; ///< Export name (e.g. "LoadLibraryA")
@@ -736,8 +737,8 @@ typedef struct rz_core_api_hash_db_t RzCoreApiHashDb;
 RZ_API void rz_core_api_hash_match_free(RZ_NULLABLE RzCoreApiHashMatch *match);
 RZ_API RZ_OWN RzCoreApiHashDb *rz_core_api_hash_db_new(RZ_NONNULL RzCore *core, RZ_NULLABLE const RzCoreApiHashOptions *options);
 RZ_API void rz_core_api_hash_db_free(RZ_NULLABLE RzCoreApiHashDb *db);
-RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_db_lookup(RZ_NONNULL const RzCoreApiHashDb *db, ut32 hash);
-RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_lookup(RZ_NONNULL RzCore *core, ut32 hash, RZ_NULLABLE const RzCoreApiHashOptions *options);
+RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_db_lookup(RZ_NONNULL const RzCoreApiHashDb *db, ut64 hash);
+RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_lookup(RZ_NONNULL RzCore *core, ut64 hash, RZ_NULLABLE const RzCoreApiHashOptions *options);
 RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_scan_range(RZ_NONNULL RzCore *core, ut64 addr, ut64 size, RZ_NULLABLE const RzCoreApiHashOptions *options);
 RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_scan_function(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE const RzCoreApiHashOptions *options);
 RZ_API size_t rz_core_api_hash_annotate(RZ_NONNULL RzCore *core, RZ_NONNULL const RzPVector /*<RzCoreApiHashMatch *>*/ *matches);
