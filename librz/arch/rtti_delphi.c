@@ -49,7 +49,7 @@ static bool delphi_addr_has_perm(RzAnalysis *analysis, ut64 addr, int perm) {
 }
 
 static bool delphi_section_scannable(const RzBinSection *section) {
-	if (!section || section->is_segment || !(section->perm & RZ_PERM_R) || !section->vsize) {
+	if (!section || section->is_segment || !(section->perm & RZ_PERM_R) || !RZ_MIN(section->vsize, section->size)) {
 		return false;
 	}
 	if (RZ_STR_ISNOTEMPTY(section->name) &&
@@ -419,10 +419,11 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 			continue;
 		}
 		const ut64 min_vmt = (ut64)DELPHI_VMT_D2_HEADER_SLOTS * context.word_size;
-		if (section->vsize < min_vmt || UT64_ADD_OVFCHK(section->vaddr, section->vsize)) {
+		const ut64 scan_size = RZ_MIN(section->vsize, section->size);
+		if (scan_size < min_vmt || UT64_ADD_OVFCHK(section->vaddr, scan_size)) {
 			continue;
 		}
-		delphi_scan_range(&context, section->vaddr, section->vaddr + section->vsize, classes, by_vmt);
+		delphi_scan_range(&context, section->vaddr, section->vaddr + scan_size, classes, by_vmt);
 	}
 
 	rz_pvector_foreach (classes, iter) {
