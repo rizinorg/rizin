@@ -1078,6 +1078,8 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		char *p2, *p = strchr(create, ':');
 		if (!p) {
 			eprintf("Invalid format for -C flag. Use 'format:codehexpair:datahexpair'\n");
+			free(create);
+			free(machine);
 			rz_core_fini(&core);
 			return 1;
 		}
@@ -1097,6 +1099,9 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		}
 		code = malloc(strlen(p) + 1);
 		if (!code) {
+			free(data);
+			free(create);
+			free(machine);
 			rz_core_fini(&core);
 			return 1;
 		}
@@ -1118,6 +1123,10 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		} else {
 			eprintf("Cannot create binary for this format '%s'.\n", create);
 		}
+		free(data);
+		free(code);
+		free(create);
+		free(machine);
 		rz_core_fini(&core);
 		return 0;
 	}
