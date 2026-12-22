@@ -394,6 +394,22 @@ static void unix_word_rubout(RzLine *line) {
 	line->buffer.index = i;
 }
 
+/* Kill from the beginning of the line up to (not including) the cursor,
+ * like bash's Ctrl-U (readline's unix-line-discard). */
+static void unix_line_discard(RzLine *line) {
+	int i = line->buffer.index;
+	if (i <= 0) {
+		return;
+	}
+	free(line->clipboard);
+	line->clipboard = rz_str_ndup(line->buffer.data, i);
+	rz_line_clipboard_push(line, line->clipboard);
+	undo_add_entry(line, 0, rz_str_ndup(line->clipboard, i), NULL);
+	memmove(line->buffer.data, line->buffer.data + i, line->buffer.length - i + 1);
+	line->buffer.length -= i;
+	line->buffer.index = 0;
+}
+
 static int inithist(RzLine *line) {
 	ZERO_FILL(line->history);
 	if ((line->history.size + 1024) * sizeof(char *) < line->history.size) {
@@ -1728,16 +1744,8 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 				__move_cursor_left(line);
 			}
 			break;
-		case 21: // ^U - cut
-			free(line->clipboard);
-			line->clipboard = rz_str_dup(line->buffer.data);
-			rz_line_clipboard_push(line, line->clipboard);
-			if (line->buffer.length) {
-				undo_add_entry(line, 0, rz_str_dup(line->clipboard), NULL);
-			}
-			line->buffer.data[0] = '\0';
-			line->buffer.length = 0;
-			line->buffer.index = 0;
+		case 21: // ^U - kill from cursor to beginning of line (like bash)
+			unix_line_discard(line);
 			break;
 #if __WINDOWS__
 		case 22: // ^V - Paste from windows clipboard

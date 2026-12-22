@@ -156,6 +156,36 @@ bool test_line_kill_word(void) {
 	mu_end;
 }
 
+bool test_line_unix_line_discard(void) {
+	RzCons *cons = rz_cons_new();
+	cons->force_columns = 80;
+	cons->force_rows = 23;
+	RzLine *line = cons->line;
+	line->cons = cons;
+
+	// type, Meta-b (cursor to start of "world"), ^U kills "hello "
+	const char in1[] = "hello world\x1b\x62\x15\n";
+	rz_cons_readpush(cons, in1, sizeof(in1));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "world", "text before cursor was killed");
+	mu_assert_eq(line->buffer.index, 0, "cursor at start of line");
+
+	// same, then ^Y yanks the killed text back
+	const char in2[] = "hello world\x1b\x62\x15\x19\n";
+	rz_cons_readpush(cons, in2, sizeof(in2));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "hello world", "^Y restores killed text");
+
+	// ^U at end of line kills the whole line
+	const char in3[] = "hello world\x15\n";
+	rz_cons_readpush(cons, in3, sizeof(in3));
+	rz_line_readline(line);
+	mu_assert_streq(line->buffer.data, "", "^U at end kills whole line");
+
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool test_line_undo(void) {
 	RzCons *cons = rz_cons_new();
 	// Make test reproducible everywhere
@@ -240,6 +270,7 @@ bool all_tests() {
 	mu_run_test(test_line_onecompletion);
 	mu_run_test(test_line_multicompletion);
 	mu_run_test(test_line_kill_word);
+	mu_run_test(test_line_unix_line_discard);
 	mu_run_test(test_line_undo);
 	mu_run_test(test_line_misc);
 	mu_run_test(test_line_ns_completion);
