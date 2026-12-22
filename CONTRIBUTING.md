@@ -69,8 +69,9 @@ requests.
 
 Every so often, your PR will lag behind `dev` and get conflicts.
 
-To "update" your branch `my-awesome-feature`, you *rebase* it onto
-the latest `rizinorg/dev`, and *force-push* the result into your fork.
+Rebase your topic branch onto the latest `dev` and push it to your fork.
+The example assumes that `origin` points to your fork and that your pull
+request uses the branch `my-awesome-feature`.
 
 #### Step 1: Switch to `dev` branch.
 ```sh
@@ -78,7 +79,7 @@ $ git checkout dev
 ```
 #### Step 2: Pull new commits published to rizinorg repo.
 ```sh
-$ git pull https://github.com/rizinorg/rizin
+$ git pull --ff-only https://github.com/rizinorg/rizin dev
 ```
 #### Step 3: Switch back to `my-awesome-feature` branch.
 ```sh
@@ -97,15 +98,12 @@ Follow git instructions when conflicts arise.
 
 #### Step 5: Publish your updated local branch.
 ```sh
-$ git push -f
+$ git push --force-with-lease origin my-awesome-feature
 ```
-This `-f` *force-flag* is needed because git commits are immutable: rebasing
-creates newer versions of them. git needs to confirm the destruction of
-previous incarnations.
-
-When afraid to touch force and risk losing your work (do backups!..),
-try *merging dev into your branch* instead of rebasing onto it.
-This is discouraged, as it produces ugly hard-to-maintain commit history.
+Rebasing rewrites commits. `--force-with-lease` lets you publish the new
+history if the remote branch still matches `origin/my-awesome-feature` in
+your checkout. If Git rejects the push, inspect the remote changes and
+reconcile them with your work before retrying.
 
 ## Commit message rules
 
