@@ -755,12 +755,234 @@ static bool test_api_hash_winapi_export_sdb(void) {
 	mu_end;
 }
 
+static bool write_test_rzah(const char *path) {
+	/* Minimal RZAH v1:
+	 * algos: [0] "my_custom32" (32-bit, sym), [1] "my_dll32" (32-bit, dll_sym), [2] "my_custom64" (64-bit, sym)
+	 * libs:  [0] "kernel32.dll", [1] "ntdll.dll"
+	 * syms:  [0] "VirtualAlloc" (libs=[0]), [1] "NtClose" (libs=[1]), [2] "BareStr" (libs=[])
+	 * entries:
+	 *   sym32: (0x12345678, algo=0, sym=0), (0x87654321, algo=0, sym=2)
+	 *   dll32: (0xCAFEBABE, algo=1, sym=0, lib=0)
+	 *   sym64: (0x1122334455667788, algo=2, sym=1)
+	 */
+	const char strings[] =
+		"my_custom32\0" /* 0 */
+		"Custom 32-bit\0" /* 12 */
+		"my_dll32\0" /* 26 */
+		"Custom DLL 32\0" /* 35 */
+		"my_custom64\0" /* 49 */
+		"Custom 64-bit\0" /* 61 */
+		"kernel32.dll\0" /* 75 */
+		"ntdll.dll\0" /* 88 */
+		"VirtualAlloc\0" /* 98 */
+		"NtClose\0" /* 111 */
+		"BareStr\0"; /* 119 */
+	const size_t str_sz = sizeof(strings); /* includes trailing NUL */
+	const size_t hdr_sz = 168;
+	const size_t algos_off = hdr_sz;
+	const size_t libs_off = algos_off + 3 * 24;
+	const size_t syms_off = libs_off + 2 * 4;
+	const size_t ll_off = syms_off + 3 * 12;
+	const size_t b_sz = 65537 * 4;
+	const size_t sym32_b_off = ll_off + 2 * 4;
+	const size_t sym32_e_off = sym32_b_off + b_sz;
+	const size_t dll32_b_off = sym32_e_off + 2 * 12;
+	const size_t dll32_e_off = dll32_b_off + b_sz;
+	const size_t sym64_b_off = dll32_e_off + 1 * 16;
+	const size_t sym64_e_off = sym64_b_off + b_sz;
+	const size_t str_off = sym64_e_off + 1 * 16;
+	const size_t total = str_off + str_sz;
+
+	ut8 *buf = calloc(1, total);
+	if (!buf) {
+		return false;
+	}
+	memcpy(buf, "RZAH", 4);
+	rz_write_le16(buf + 4, 1);
+	rz_write_le32(buf + 8, 3);
+	rz_write_le32(buf + 12, 2);
+	rz_write_le32(buf + 16, 3);
+	rz_write_le32(buf + 20, 2);
+	rz_write_le64(buf + 24, 2);
+	rz_write_le64(buf + 32, 1);
+	rz_write_le64(buf + 40, 1);
+	rz_write_le64(buf + 48, 0);
+	rz_write_le64(buf + 56, algos_off);
+	rz_write_le64(buf + 64, libs_off);
+	rz_write_le64(buf + 72, syms_off);
+	rz_write_le64(buf + 80, ll_off);
+	rz_write_le64(buf + 88, sym32_b_off);
+	rz_write_le64(buf + 96, sym32_e_off);
+	rz_write_le64(buf + 104, dll32_b_off);
+	rz_write_le64(buf + 112, dll32_e_off);
+	rz_write_le64(buf + 120, sym64_b_off);
+	rz_write_le64(buf + 128, sym64_e_off);
+	rz_write_le64(buf + 152, str_off);
+	rz_write_le64(buf + 160, str_sz);
+
+	/* algos */
+	rz_write_le32(buf + algos_off + 0, 0);
+	rz_write_le32(buf + algos_off + 4, 12);
+	buf[algos_off + 8] = 32;
+	rz_write_le32(buf + algos_off + 24 + 0, 26);
+	rz_write_le32(buf + algos_off + 24 + 4, 35);
+	buf[algos_off + 24 + 8] = 32;
+	buf[algos_off + 24 + 9] = 1;
+	rz_write_le32(buf + algos_off + 48 + 0, 49);
+	rz_write_le32(buf + algos_off + 48 + 4, 61);
+	buf[algos_off + 48 + 8] = 64;
+
+	/* libs */
+	rz_write_le32(buf + libs_off + 0, 75);
+	rz_write_le32(buf + libs_off + 4, 88);
+
+	/* syms */
+	rz_write_le32(buf + syms_off + 0, 98);
+	rz_write_le32(buf + syms_off + 4, 0);
+	rz_write_le16(buf + syms_off + 8, 1);
+	rz_write_le32(buf + syms_off + 12 + 0, 111);
+	rz_write_le32(buf + syms_off + 12 + 4, 1);
+	rz_write_le16(buf + syms_off + 12 + 8, 1);
+	rz_write_le32(buf + syms_off + 24 + 0, 119);
+	rz_write_le32(buf + syms_off + 24 + 4, 0);
+	rz_write_le16(buf + syms_off + 24 + 8, 0);
+
+	/* lib_lists */
+	rz_write_le32(buf + ll_off + 0, 0);
+	rz_write_le32(buf + ll_off + 4, 1);
+
+	/* sym32 entries + buckets */
+	rz_write_le32(buf + sym32_e_off + 0, 0x12345678U);
+	rz_write_le16(buf + sym32_e_off + 4, 0);
+	rz_write_le32(buf + sym32_e_off + 8, 0);
+	rz_write_le32(buf + sym32_e_off + 12 + 0, 0x87654321U);
+	rz_write_le16(buf + sym32_e_off + 12 + 4, 0);
+	rz_write_le32(buf + sym32_e_off + 12 + 8, 2);
+	for (ut32 b = 0x1235; b <= 0x8765; b++) {
+		rz_write_le32(buf + sym32_b_off + (size_t)b * 4, 1);
+	}
+	for (ut32 b = 0x8766; b < 65537; b++) {
+		rz_write_le32(buf + sym32_b_off + (size_t)b * 4, 2);
+	}
+
+	/* dll32 entries + buckets */
+	rz_write_le32(buf + dll32_e_off + 0, 0xCAFEBABEU);
+	rz_write_le16(buf + dll32_e_off + 4, 1);
+	rz_write_le32(buf + dll32_e_off + 8, 0);
+	rz_write_le32(buf + dll32_e_off + 12, 0);
+	for (ut32 b = 0xCAFF; b < 65537; b++) {
+		rz_write_le32(buf + dll32_b_off + (size_t)b * 4, 1);
+	}
+
+	/* sym64 entries + buckets */
+	rz_write_le64(buf + sym64_e_off + 0, 0x1122334455667788ULL);
+	rz_write_le16(buf + sym64_e_off + 8, 2);
+	rz_write_le32(buf + sym64_e_off + 12, 1);
+	for (ut32 b = 0x1123; b < 65537; b++) {
+		rz_write_le32(buf + sym64_b_off + (size_t)b * 4, 1);
+	}
+
+	memcpy(buf + str_off, strings, str_sz);
+	bool ok = rz_file_dump(path, buf, (int)total, false);
+	free(buf);
+	return ok;
+}
+
+static bool test_api_hash_rzah_db(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new failed");
+
+	char *tmp_dir = rz_file_temp("rz_test_rzah");
+	mu_assert_notnull(tmp_dir, "rz_file_temp failed");
+	mu_assert_true(rz_sys_mkdir(tmp_dir), "rz_sys_mkdir failed");
+	char *db_path = rz_file_path_join(tmp_dir, "sample.rzah");
+	char *bad_path = rz_file_path_join(tmp_dir, "corrupt.rzah");
+	mu_assert_true(write_test_rzah(db_path), "write_test_rzah failed");
+	const ut8 bad_hdr[16] = { 'R', 'Z', 'A', 'H', 2, 0, 0, 0, 'b', 'a', 'd', '!' };
+	mu_assert_true(rz_file_dump(bad_path, bad_hdr, sizeof(bad_hdr), false), "write bad rzah failed");
+
+	/* 32-bit symbol lookup via explicit db_path */
+	RzCoreApiHashOptions opts = {
+		.algo = "my_custom32",
+		.db_path = db_path,
+		.dll_dir = "/nonexistent",
+	};
+	RzPVector *m = rz_core_api_hash_lookup(core, 0x12345678ULL, &opts);
+	mu_assert_notnull(m, "rzah sym32 lookup failed");
+	mu_assert_true(has_match(m, UT64_MAX, "my_custom32", "kernel32.dll", "VirtualAlloc"),
+		"expected kernel32.dll!VirtualAlloc from rzah sym32");
+	rz_pvector_free(m);
+
+	/* Bare string (lib_count == 0) + xor_key */
+	opts.xor_key = 0x11111111ULL;
+	m = rz_core_api_hash_lookup(core, 0x87654321ULL ^ 0x11111111ULL, &opts);
+	mu_assert_notnull(m, "rzah bare string lookup failed");
+	mu_assert_true(has_match(m, UT64_MAX, "my_custom32", "custom", "BareStr"),
+		"expected custom!BareStr with xor_key");
+	rz_pvector_free(m);
+
+	/* 32-bit DLL-dependent lookup + dll_filter */
+	RzCoreApiHashOptions dll_opts = {
+		.algo = "my_dll32",
+		.db_path = tmp_dir,
+		.dll_filter = "ntdll",
+		.dll_dir = "/nonexistent",
+	};
+	m = rz_core_api_hash_lookup(core, 0xCAFEBABEULL, &dll_opts);
+	mu_assert_notnull(m, "rzah dll32 filtered lookup failed");
+	mu_assert_eq(rz_pvector_len(m), 0, "ntdll filter must exclude kernel32.dll match");
+	rz_pvector_free(m);
+	dll_opts.dll_filter = "kernel32";
+	m = rz_core_api_hash_lookup(core, 0xCAFEBABEULL, &dll_opts);
+	mu_assert_notnull(m, "rzah dll32 kernel32 lookup failed");
+	mu_assert_true(has_match(m, UT64_MAX, "my_dll32", "kernel32.dll", "VirtualAlloc"),
+		"expected kernel32.dll!VirtualAlloc from rzah dll32");
+	rz_pvector_free(m);
+
+	/* 64-bit lookup via analysis.apihash.db config + RzCoreApiHashDb */
+	rz_config_set_string(core->config, "analysis.apihash.db", db_path);
+	RzCoreApiHashOptions opts64 = {
+		.algo = "my_custom64",
+		.dll_dir = "/nonexistent",
+	};
+	RzCoreApiHashDb *db = rz_core_api_hash_db_new(core, &opts64);
+	mu_assert_notnull(db, "rz_core_api_hash_db_new failed for rzah64");
+	m = rz_core_api_hash_db_lookup(db, 0x1122334455667788ULL);
+	mu_assert_notnull(m, "rzah64 db_lookup failed");
+	mu_assert_true(has_match(m, UT64_MAX, "my_custom64", "ntdll.dll", "NtClose"),
+		"expected ntdll.dll!NtClose from rzah64");
+	RzCoreApiHashMatch *first = rz_pvector_at(m, 0);
+	mu_assert_eq(first->bits, 64, "expected 64-bit width on rzah64 match");
+	rz_pvector_free(m);
+	rz_core_api_hash_db_free(db);
+	rz_config_set_string(core->config, "analysis.apihash.db", "");
+
+	/* Corrupt/truncated file alone is safely ignored; unknown algo returns NULL */
+	RzCoreApiHashOptions bad_opts = {
+		.algo = "my_custom32",
+		.db_path = bad_path,
+		.dll_dir = "/nonexistent",
+	};
+	mu_assert_null(rz_core_api_hash_lookup(core, 0x12345678ULL, &bad_opts),
+		"corrupt rzah must not resolve unknown algo");
+
+	rz_file_rm(bad_path);
+	rz_file_rm(db_path);
+	rz_file_rm(tmp_dir);
+	free(bad_path);
+	free(db_path);
+	free(tmp_dir);
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_api_hash_lookup_known_win32);
 	mu_run_test(test_api_hash_wordlist_and_db_index);
 	mu_run_test(test_api_hash_scan_and_annotate);
 	mu_run_test(test_api_hash_seeded_murmur3_xxhash_and_types_sdb);
 	mu_run_test(test_api_hash_winapi_export_sdb);
+	mu_run_test(test_api_hash_rzah_db);
 	return tests_passed != tests_run;
 }
 

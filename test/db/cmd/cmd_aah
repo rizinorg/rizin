@@ -193,3 +193,15 @@ analysis.apihash.wordlist: Path to custom API hash wordlist file ('<dll>!<export
 
 EOF
 RUN
+
+NAME=aah analysis.apihash.db config variable
+FILE=--
+CMDS=<<EOF
+el analysis.apihash.db
+e analysis.apihash.db
+EOF
+EXPECT=<<EOF
+ analysis.apihash.db: Path or list of paths to precomputed .rzah API hash databases or directories
+
+EOF
+RUN
