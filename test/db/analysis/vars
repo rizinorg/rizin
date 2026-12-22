@@ -935,6 +935,7 @@ var int32_t arg6 @ a5
 var int32_t arg7 @ a6
 var int a_normal_exp @ d15
 var int b_normal_exp @ d2
+var int32_t arg4 @ d7
 var fractype a_fraction @ COMPOSITE
 var intfrac tfraction @ COMPOSITE
 var fractype b_fraction @ COMPOSITE
@@ -948,6 +949,7 @@ false  arg6         int32_t                      rizin  a5
 false  arg7         int32_t                      rizin  a6
 false  a_normal_exp int                          DWARF  loclist: [(0x80003cbc, 144): d15,	(0x80003d4c, 6): a4+8,	(0x80003d52, 54): d15,	(0x80003d88, 16): a15+8,	(0x80003dc6, 10): d15,	(0x80003dd0, 6): a15+8]
 false  b_normal_exp int                          DWARF  loclist: [(0x80003cc0, 32): d2,	(0x80003ce0, 9): <evaluation waiting>,	(0x80003d10, 13): d2,	(0x80003d46, 16): d2]
+false  arg4         int32_t                      rizin  d7
 false  a_fraction   fractype                     DWARF  loclist: [(0x80003cd4, 104): composite: [(.0, 32): d10,	(.0, 32): d11],	(0x80003d44, 12): composite: [(.0, 32): d10,	(.0, 32): d11],	(0x80003d50, 2): a4+12,	(0x80003d52, 176): composite: [(.0, 32): d10,	(.0, 32): d11]]
 false  tfraction    intfrac                      DWARF  composite: [(.0, 32): d2,	(.0, 32): d3]
 false  b_fraction   fractype                     DWARF  loclist: [(0x80003cd8, 48): composite: [(.0, 32): d8,	(.0, 32): d9],	(0x80003d0e, 244): composite: [(.0, 32): d8,	(.0, 32): d9]]
@@ -958,6 +960,7 @@ const fp_number_type * _fpadd_parts(fp_number_type *a @ a13, fp_number_type *b @
 |           ; var int32_t arg5 @ a4
 |           ; var int32_t arg6 @ a5
 |           ; var int32_t arg7 @ a6
+|           ; var int32_t arg4 @ d7
 |           ; var intfrac tfraction @ COMPOSITE
 |           ; var int a_normal_exp @ d15
 |           ; var int b_normal_exp @ d2
@@ -1028,19 +1031,16 @@ int feraiseexcept(int except @ d4);
 / int feraiseexcept(int except @ d4)
 |           0x800037d8      mov   d2, #0                               ; feraiseexcept.c:173
 ---------
-var size_t size_arg @ a0
 var Ppvoidfn newfuns @ a12
 var size_t inc @ d15
-is_arg name     type     constraints origin addr                                                    
-----------------------------------------------------------------------------------------------------
-false  size_arg size_t               rizin  a0
-false  newfuns  Ppvoidfn             DWARF  loclist: [(0x800019aa, 14): a2,	(0x800019b8, 100): a12]
-false  inc      size_t               DWARF  d15
+is_arg name    type     constraints origin addr                                                    
+---------------------------------------------------------------------------------------------------
+false  newfuns Ppvoidfn             DWARF  loclist: [(0x800019aa, 14): a2,	(0x800019b8, 100): a12]
+false  inc     size_t               DWARF  d15
 int _Atrealloc();
             ; CALL XREF from dbg.atexit @ 0x80001a4c
             ; CALL XREF from dbg._Atexit @ 0x800033b8
 / int _Atrealloc()
-|           ; var size_t size_arg @ a0
 |           ; var size_t inc @ d15
 |           ; var Ppvoidfn newfuns @ a12
 |           0x80001994      movh.a a15, #0xd000                        ; exit.c:22
@@ -1050,28 +1050,28 @@ arg struct Some *gg @ stack - 0x14
 arg double q @ stack - 0x10
 arg char *g @ stack - 0x8
 arg int a @ stack - 0x4
-var size_t size_arg @ a0
 var int32_t arg5 @ a4
 var int32_t arg6 @ a5
 var int32_t arg7 @ a6
-is_arg name     type          constraints origin addr   
---------------------------------------------------------
-true   out      some_t **                 DWARF  a14-24
-true   gg       struct Some *             DWARF  a14-20
-true   q        double                    DWARF  a14-16
-true   g        char *                    DWARF  a14-8
-true   a        int                       DWARF  a14-4
-false  size_arg size_t                    rizin  a0
-false  arg5     int32_t                   rizin  a4
-false  arg6     int32_t                   rizin  a5
-false  arg7     int32_t                   rizin  a6
+var int32_t arg1 @ d4
+is_arg name type          constraints origin addr   
+----------------------------------------------------
+true   out  some_t **                 DWARF  a14-24
+true   gg   struct Some *             DWARF  a14-20
+true   q    double                    DWARF  a14-16
+true   g    char *                    DWARF  a14-8
+true   a    int                       DWARF  a14-4
+false  arg5 int32_t                   rizin  a4
+false  arg6 int32_t                   rizin  a5
+false  arg7 int32_t                   rizin  a6
+false  arg1 int32_t                   rizin  d4
 void dbg.fn1(int a @ stack - 0x4, char *g @ stack - 0x8, double q @ stack - 0x10, struct Some *gg @ stack - 0x14, some_t **out @ stack - 0x18);
             ; CALL XREF from dbg.main @ 0x8000059e
 / _Bool fn1(int a @ stack - 0x4, char *g @ stack - 0x8, double q @ stack - 0x10, struct Some *gg @ stack - 0x14, some_t **out @ stack - 0x18)
+|           ; var int32_t arg1 @ d4
 |           ; var int32_t arg5 @ a4
 |           ; var int32_t arg6 @ a5
 |           ; var int32_t arg7 @ a6
-|           ; var size_t size_arg @ a0
 |           0x8000041c      mov.aa a14, sp                             ; float_ex1.c:15
 ---------
 EOF
@@ -1086,7 +1086,7 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.fn1(size_t nbytes @ a0, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
+/ sym.fn1(int32_t arg1 @ d4, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
 |           0x800004ce      mov.aa a14, sp
 |           0x800004d0      sub.a sp, #0x18
 |           0x800004d2      st.w  [a14]#-4, d4

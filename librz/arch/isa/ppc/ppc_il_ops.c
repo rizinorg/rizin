@@ -9,6 +9,156 @@
 #include <capstone/capstone.h>
 #include <rz_il/rz_il_opbuilder_begin.h>
 
+/**
+ * \brief Returns the value of the operand (RA|0): the instructions which use it
+ * read the constant 0, and not the register r0, when the field RA is 0.
+ *
+ * \param reg_name name of the register from capstone: NULL or "0" when the field is 0
+ * \return the content of the register, or NULL when the operand is 0
+ */
+static RZ_OWN RZ_NULLABLE RzILOpPure *ra_or_zero(RZ_NULLABLE RZ_BORROW const char *reg_name) {
+	if (!reg_name || !strcmp(reg_name, "0")) {
+		return NULL;
+	}
+	return VARG(reg_name);
+}
+
+/**
+ * \brief Returns the number of a general purpose register.
+ *
+ * \param handle The capstone handle.
+ * \param reg The capstone id of the register.
+ * \return The number, or PPC_GPR_COUNT if it is not a general purpose register.
+ */
+static ut32 gpr_number(csh handle, ut32 reg) {
+	const char *name = cs_reg_name(handle, reg);
+	if (!name || name[0] != 'r') {
+		return PPC_GPR_COUNT;
+	}
+	return RZ_MIN((ut32)strtoul(name + 1, NULL, 10), PPC_GPR_COUNT);
+}
+
+/**
+ * \brief Loads consecutive words into the registers from \p first to r31.
+ *
+ * \param handle The capstone handle.
+ * \param first The capstone id of the first register (RT).
+ * \param ea The address of the first word.
+ * \param mode The capstone mode.
+ * \return The effect which loads the registers, or NULL if \p first is not a general purpose register.
+ */
+static RZ_OWN RZ_NULLABLE RzILOpEffect *load_multiple(csh handle, ut32 first, RZ_NONNULL RZ_OWN RzILOpPure *ea, const cs_mode mode) {
+	ut32 index = gpr_number(handle, first);
+	if (index >= PPC_GPR_COUNT) {
+		rz_il_op_pure_free(ea);
+		return NULL;
+	}
+	// The sequence is built from the last register to the first one.
+	RzILOpEffect *loads = NULL;
+	for (ut32 i = PPC_GPR_COUNT - index; i > 0; i--) {
+		ut32 n = i - 1;
+		RzILOpPure *addr = n ? ADD(VARL("ea"), UA(n * 4)) : VARL("ea");
+		RzILOpPure *word = LOADW(PPC_WORD, addr);
+		RzILOpEffect *load = SETG(cs_reg_name(handle, first + n), IN_64BIT_MODE ? EXTZ(word) : word);
+		loads = loads ? SEQ2(load, loads) : load;
+	}
+	return SEQ2(SETL("ea", ea), loads);
+}
+
+/**
+ * \brief Returns the address of a byte of a string, relative to the local variable "ea".
+ *
+ * \param offset The offset of the byte.
+ * \param mode The capstone mode.
+ * \return The address.
+ */
+static RZ_OWN RzILOpPure *string_addr(ut32 offset, const cs_mode mode) {
+	return offset ? ADD(VARL("ea"), UA(offset)) : VARL("ea");
+}
+
+/**
+ * \brief Loads up to 4 bytes of a string into a word; the first byte is always the most
+ * significant one and the missing ones are 0.
+ *
+ * \param offset The offset of the first byte.
+ * \param count The number of bytes, from 1 to 4.
+ * \param mode The capstone mode.
+ * \return The word (32 bits).
+ */
+static RZ_OWN RzILOpPure *load_string_word(ut32 offset, ut32 count, const cs_mode mode) {
+	if (count == 4 && IN_BE_MODE) {
+		return LOADW(PPC_WORD, string_addr(offset, mode));
+	}
+	RzILOpPure *word = LOADW(PPC_BYTE, string_addr(offset, mode));
+	for (ut32 i = 1; i < count; i++) {
+		word = APPEND(word, LOADW(PPC_BYTE, string_addr(offset + i, mode)));
+	}
+	return count < 4 ? APPEND(word, UN(PPC_WORD - count * PPC_BYTE, 0)) : word;
+}
+
+/**
+ * \brief Stores the first bytes of the low word of a register, from the most significant one.
+ *
+ * \param reg The name of the register.
+ * \param offset The offset of the first byte.
+ * \param count The number of bytes, from 1 to 4.
+ * \param mode The capstone mode.
+ * \return The effect which stores the bytes.
+ */
+static RZ_OWN RzILOpEffect *store_string_word(RZ_NONNULL RZ_BORROW const char *reg, ut32 offset, ut32 count, const cs_mode mode) {
+	if (count == 4 && IN_BE_MODE) {
+		return STOREW(string_addr(offset, mode), UNSIGNED(PPC_WORD, VARG(reg)));
+	}
+	// The sequence is built from the last byte to the first one.
+	RzILOpEffect *stores = NULL;
+	for (ut32 i = count; i > 0; i--) {
+		ut32 n = i - 1;
+		RzILOpPure *byte = UNSIGNED(PPC_BYTE, SHIFTR0(VARG(reg), U8(24 - n * 8)));
+		RzILOpEffect *store = STOREW(string_addr(offset + n, mode), byte);
+		stores = stores ? SEQ2(store, stores) : store;
+	}
+	return stores;
+}
+
+/**
+ * \brief Lifts lswi and stswi: they move NB bytes (32 when NB is 0) between the memory
+ * at (RA|0) and the low words of consecutive registers; r0 follows r31.
+ *
+ * \param handle The capstone handle.
+ * \param insn The capstone instruction.
+ * \param mode The capstone mode.
+ * \return The effect, or NULL if the operands are not valid.
+ */
+static RZ_OWN RZ_NULLABLE RzILOpEffect *string_word_op(csh handle, RZ_NONNULL RZ_BORROW cs_insn *insn, const cs_mode mode) {
+	const bool is_load = insn->id == PPC_INS_LSWI;
+	const ut32 first = INSOP(0).reg;
+	const ut32 index = gpr_number(handle, first);
+	const ut32 bytes = INSOP(2).imm ? INSOP(2).imm : 32;
+	if (index >= PPC_GPR_COUNT || bytes > 32) {
+		return NULL;
+	}
+	// Capstone calls the operand r0 also when it is the constant 0.
+	const ut32 base = gpr_number(handle, INSOP(1).reg);
+	RzILOpPure *ea = base > 0 && base < PPC_GPR_COUNT ? VARG(cs_reg_name(handle, INSOP(1).reg)) : UA(0);
+
+	// The sequence is built from the last register to the first one.
+	RzILOpEffect *moves = NULL;
+	for (ut32 i = (bytes + 3) / 4; i > 0; i--) {
+		ut32 offset = (i - 1) * 4;
+		ut32 count = RZ_MIN(bytes - offset, 4);
+		const char *reg = cs_reg_name(handle, first - index + (index + i - 1) % PPC_GPR_COUNT);
+		RzILOpEffect *move;
+		if (is_load) {
+			RzILOpPure *word = load_string_word(offset, count, mode);
+			move = SETG(reg, IN_64BIT_MODE ? EXTZ(word) : word);
+		} else {
+			move = store_string_word(reg, offset, count, mode);
+		}
+		moves = moves ? SEQ2(move, moves) : move;
+	}
+	return SEQ2(SETL("ea", ea), moves);
+}
+
 static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(handle && insn, EMPTY());
 	ut32 id = insn->id;
@@ -84,11 +234,7 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 	case PPC_INS_LHZCIX:
 	case PPC_INS_LWZCIX:
 	case PPC_INS_LDCIX:
-#if CS_NEXT_VERSION >= 6
-		base = VARG(rA);
-#else
-		base = rA ? VARG(rA) : NULL;
-#endif
+		base = ra_or_zero(rA);
 		if (ppc_is_x_form(id)) {
 			disp = VARG(rB);
 		} else {
@@ -97,14 +243,23 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 			disp = EXTEND(PPC_ARCH_BITS, imm);
 		}
 		ea = base ? ADD(base, disp) : disp;
-		RzILOpPure *loadw = LOADW(mem_acc_size, VARLP("ea"));
+		RzILOpPure *loadw = LOADW(mem_acc_size, update_ra ? VARL("ea") : VARLP("ea"));
 		if (ppc_is_algebraic(id)) {
 			into_rt = EXTEND(PPC_ARCH_BITS, VARLP("loadw"));
 		} else {
 			into_rt = EXTZ(VARLP("loadw"));
 		}
-		into_rt = LET("ea", ea, LET("loadw", loadw, into_rt));
+		into_rt = LET("loadw", loadw, into_rt);
+		if (!update_ra) {
+			into_rt = LET("ea", ea, into_rt);
+		}
 		break;
+	// Multiple word
+	case PPC_INS_LMW:
+		base = ra_or_zero(rA);
+		disp = EXTEND(PPC_ARCH_BITS, S16(d));
+		ea = base ? ADD(base, disp) : disp;
+		return load_multiple(handle, INSOP(0).reg, ea, mode);
 	case PPC_INS_LWARX:
 	case PPC_INS_LDARX:
 		NOT_IMPLEMENTED;
@@ -112,16 +267,13 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 	case PPC_INS_LHBRX:
 	case PPC_INS_LWBRX:
 	case PPC_INS_LDBRX:
-#if CS_NEXT_VERSION >= 6
-		base = VARG(rA);
-#else
-		base = rA ? VARG(rA) : NULL;
-#endif
+		base = ra_or_zero(rA);
 		disp = VARG(rB);
 		ea = base ? ADD(base, disp) : disp;
 
 #define LB(i) LOADW(8, ADD(VARLP("ea"), UA(i)))
-		if (IN_BE_MODE) {
+		// The bytes are in the opposite order of the endianness.
+		if (!IN_BE_MODE) {
 			if (id == PPC_INS_LHBRX) {
 				into_rt = LET("ea", ea, APPEND(LB(0), LB(1)));
 			} else if (id == PPC_INS_LWBRX) {
@@ -163,7 +315,7 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 		NOT_IMPLEMENTED;
 	// String word
 	case PPC_INS_LSWI:
-		NOT_IMPLEMENTED;
+		return string_word_op(handle, insn, mode);
 	// VSX Scalar
 	case PPC_INS_LXSDX:
 	// VSX Vector
@@ -174,9 +326,11 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 	}
 
 	rz_return_val_if_fail(into_rt, NULL);
-	RzILOpEffect *res = SETG(rT, into_rt);
-	RzILOpEffect *update = update_ra ? SETG(rA, DUP(ea)) : EMPTY();
-	return SEQ2(res, update);
+	if (update_ra) {
+		// RT can be the same register as RB, so RA is set from the saved address.
+		return SEQ3(SETL("ea", ea), SETG(rT, into_rt), SETG(rA, VARL("ea")));
+	}
+	return SEQ2(SETG(rT, into_rt), EMPTY());
 }
 
 /**
@@ -195,6 +349,32 @@ static inline ut32 ppc_log_2(const ut32 v) {
 	r |= ((v & b[2]) != 0) << 2;
 	r |= ((v & b[1]) != 0) << 1;
 	return r;
+}
+
+/**
+ * \brief Stores the low words of the registers from \p first to r31 in consecutive words.
+ *
+ * \param handle The capstone handle.
+ * \param first The capstone id of the first register (RS).
+ * \param ea The address of the first word.
+ * \param mode The capstone mode.
+ * \return The effect which stores the registers, or NULL if \p first is not a general purpose register.
+ */
+static RZ_OWN RZ_NULLABLE RzILOpEffect *store_multiple(csh handle, ut32 first, RZ_NONNULL RZ_OWN RzILOpPure *ea, const cs_mode mode) {
+	ut32 index = gpr_number(handle, first);
+	if (index >= PPC_GPR_COUNT) {
+		rz_il_op_pure_free(ea);
+		return NULL;
+	}
+	// The sequence is built from the last register to the first one.
+	RzILOpEffect *stores = NULL;
+	for (ut32 i = PPC_GPR_COUNT - index; i > 0; i--) {
+		ut32 n = i - 1;
+		RzILOpPure *addr = n ? ADD(VARL("ea"), UA(n * 4)) : VARL("ea");
+		RzILOpEffect *store = STOREW(addr, UNSIGNED(PPC_WORD, VARG(cs_reg_name(handle, first + n))));
+		stores = stores ? SEQ2(store, stores) : store;
+	}
+	return SEQ2(SETL("ea", ea), stores);
 }
 
 static RzILOpEffect *store_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode) {
@@ -239,13 +419,11 @@ static RzILOpEffect *store_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, con
 #if CS_NEXT_VERSION >= 6
 		rA = cs_reg_name(handle, INSOP(0).mem.base);
 		rB = cs_reg_name(handle, INSOP(0).mem.offset);
-		base = VARG(rA);
 #else
 		rA = cs_reg_name(handle, INSOP(0).reg);
 		rB = cs_reg_name(handle, INSOP(1).reg);
-		base = rA ? VARG(rA) : NULL;
 #endif
-
+		base = ra_or_zero(rA);
 		ea = base ? ADD(base, VARG(rB)) : VARG(rB);
 		// Align EA
 		ea = LOGAND(ea, SHIFTL0(UA(-1), U8(r)));
@@ -273,11 +451,7 @@ static RzILOpEffect *store_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, con
 	case PPC_INS_STHCIX:
 	case PPC_INS_STWCIX:
 	case PPC_INS_STDCIX:
-#if CS_NEXT_VERSION >= 6
-		base = VARG(rA);
-#else
-		base = rA ? VARG(rA) : NULL;
-#endif
+		base = ra_or_zero(rA);
 		if (ppc_is_x_form(id)) {
 			disp = VARG(rB);
 		} else {
@@ -306,10 +480,14 @@ static RzILOpEffect *store_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, con
 		NOT_IMPLEMENTED;
 	// Multiple word
 	case PPC_INS_STMW:
-		NOT_IMPLEMENTED;
+		base = ra_or_zero(rA);
+		disp = EXTEND(PPC_ARCH_BITS, S16(d));
+		ea = base ? ADD(base, disp) : disp;
+		store = store_multiple(handle, INSOP(0).reg, ea, mode);
+		break;
 	// String word
 	case PPC_INS_STSWI:
-		NOT_IMPLEMENTED;
+		return string_word_op(handle, insn, mode);
 	// Vector
 	case PPC_INS_STVEBX:
 	case PPC_INS_STVEHX:
@@ -863,24 +1041,329 @@ static RzILOpEffect *div_mul_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 	return SEQ2(SETG(rT, CAST(PPC_ARCH_BITS, IL_FALSE, prod)), cr0);
 }
 
-static RzILOpEffect *move_from_to_spr_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode) {
+/**
+ * \brief Special purpose register accessed by mfspr and mtspr.
+ */
+typedef struct {
+	ut32 number; ///< Number of the register in the instruction.
+	const char *name; ///< Name in the register profile.
+	ut32 bits; ///< Size in the register profile.
+	bool read_only; ///< True if mtspr cannot write it with this number.
+} PPCSpr;
+
+/**
+ * Registers of the 64bit CPUs (Power ISA).
+ * The ones with side effects (i.e. BESCRS) or which show only some bits to the
+ * user mode (i.e. 779, MMCR0) are missing.
+ *
+ * Besides HID0 and HID1, the implementation dependent registers (i.e. the other
+ * HIDs) are different on each CPU: they are called spr_<number>.
+ */
+static const PPCSpr ppc_sprs_64[] = {
+	{ 3, "dscr", 64, false },
+	{ 8, "lr", 64, false },
+	{ 9, "ctr", 64, false },
+	{ 13, "amr", 64, false },
+	{ 17, "dscr", 64, false },
+	{ 18, "dsisr", 32, false },
+	{ 19, "dar", 64, false },
+	{ 22, "dec", 64, false },
+	{ 26, "srr0", 64, false },
+	{ 27, "srr1", 64, false },
+	{ 28, "cfar", 64, false },
+	{ 29, "amr", 64, false },
+	{ 48, "pidr", 32, false },
+	{ 61, "iamr", 64, false },
+	{ 136, "ctrl", 32, true },
+	{ 152, "ctrl", 32, false },
+	{ 153, "fscr", 64, false },
+	{ 157, "uamor", 64, false },
+	{ 159, "pspb", 32, false },
+	{ 176, "dpdes", 64, false },
+	{ 186, "rpr", 64, false },
+	{ 190, "hfscr", 64, false },
+	{ 256, "vrsave", 32, false },
+	{ 259, "sprg3", 64, true },
+	{ 269, "tbu", 32, true },
+	{ 272, "sprg0", 64, false },
+	{ 273, "sprg1", 64, false },
+	{ 274, "sprg2", 64, false },
+	{ 275, "sprg3", 64, false },
+	{ 284, "tbl", 32, false },
+	{ 285, "tbu", 32, false },
+	{ 287, "pvr", 32, true },
+	{ 304, "hsprg0", 64, false },
+	{ 305, "hsprg1", 64, false },
+	{ 306, "hdsisr", 32, false },
+	{ 307, "hdar", 64, false },
+	{ 308, "spurr", 64, false },
+	{ 309, "purr", 64, false },
+	{ 310, "hdec", 64, false },
+	{ 313, "hrmor", 64, false },
+	{ 314, "hsrr0", 64, false },
+	{ 315, "hsrr1", 64, false },
+	{ 318, "lpcr", 64, false },
+	{ 319, "lpidr", 32, false },
+	{ 337, "hmeer", 64, false },
+	{ 338, "pcr", 64, false },
+	{ 339, "heir", 64, false },
+	{ 446, "tir", 64, true },
+	{ 771, "pmc1", 32, false },
+	{ 772, "pmc2", 32, false },
+	{ 773, "pmc3", 32, false },
+	{ 774, "pmc4", 32, false },
+	{ 775, "pmc5", 32, false },
+	{ 776, "pmc6", 32, false },
+	{ 784, "sier", 64, false },
+	{ 785, "mmcr2", 64, false },
+	{ 786, "mmcra", 64, false },
+	{ 787, "pmc1", 32, false },
+	{ 788, "pmc2", 32, false },
+	{ 789, "pmc3", 32, false },
+	{ 790, "pmc4", 32, false },
+	{ 791, "pmc5", 32, false },
+	{ 792, "pmc6", 32, false },
+	{ 795, "mmcr0", 64, false },
+	{ 796, "siar", 64, false },
+	{ 797, "sdar", 64, false },
+	{ 798, "mmcr1", 64, false },
+	{ 804, "ebbhr", 64, false },
+	{ 805, "ebbrr", 64, false },
+	{ 806, "bescr", 64, false },
+	{ 815, "tar", 64, false },
+	{ 816, "asdr", 64, false },
+	{ 896, "ppr", 64, false },
+	{ 1008, "hid0", 64, false },
+	{ 1009, "hid1", 64, false },
+	{ 1011, "spr_1011", 64, false },
+	{ 1012, "spr_1012", 64, false },
+	{ 1013, "spr_1013", 64, false },
+	{ 1014, "spr_1014", 64, false },
+	{ 1017, "spr_1017", 64, false },
+	{ 1023, "pir", 32, true },
+};
+
+/**
+ * Registers available on all the 32bit CPUs (Book E included).
+ */
+static const PPCSpr ppc_sprs_32[] = {
+	{ 8, "lr", 32, false },
+	{ 9, "ctr", 32, false },
+	{ 22, "dec", 32, false },
+	{ 26, "srr0", 64, false },
+	{ 27, "srr1", 64, false },
+	{ 268, "tbl", 32, true },
+	{ 269, "tbu", 32, true },
+	{ 272, "sprg0", 64, false },
+	{ 273, "sprg1", 64, false },
+	{ 274, "sprg2", 64, false },
+	{ 275, "sprg3", 64, false },
+	{ 284, "tbl", 32, false },
+	{ 285, "tbu", 32, false },
+	{ 287, "pvr", 32, true },
+	{ 1008, "hid0", 32, false },
+	{ 1009, "hid1", 32, false },
+};
+
+/**
+ * Registers of the classic 32bit CPUs: on the Book E ones (i.e. e200, which is the
+ * vle cpu) these numbers are missing or are other registers.
+ */
+static const PPCSpr ppc_sprs_32_classic[] = {
+	{ 18, "dsisr", 32, false },
+	{ 19, "dar", 64, false },
+	{ 25, "sdr1", 32, false },
+	{ 256, "vrsave", 32, false },
+	{ 282, "ear", 32, false },
+	{ 528, "ibat0u", 32, false },
+	{ 529, "ibat0l", 32, false },
+	{ 530, "ibat1u", 32, false },
+	{ 531, "ibat1l", 32, false },
+	{ 532, "ibat2u", 32, false },
+	{ 533, "ibat2l", 32, false },
+	{ 534, "ibat3u", 32, false },
+	{ 535, "ibat3l", 32, false },
+	{ 536, "dbat0u", 32, false },
+	{ 537, "dbat0l", 32, false },
+	{ 538, "dbat1u", 32, false },
+	{ 539, "dbat1l", 32, false },
+	{ 540, "dbat2u", 32, false },
+	{ 541, "dbat2l", 32, false },
+	{ 542, "dbat3u", 32, false },
+	{ 543, "dbat3l", 32, false },
+	{ 952, "mmcr0", 64, false },
+	{ 953, "pmc1", 32, false },
+	{ 954, "pmc2", 32, false },
+	{ 955, "siar", 64, false },
+	{ 956, "mmcr1", 64, false },
+	{ 957, "pmc3", 32, false },
+	{ 958, "pmc4", 32, false },
+	{ 1023, "pir", 32, false },
+};
+
+/**
+ * Registers of the CPUs with paired singles (Gekko and Broadway).
+ */
+static const PPCSpr ppc_sprs_32_ps[] = {
+	{ 912, "gqr0", 32, false },
+	{ 913, "gqr1", 32, false },
+	{ 914, "gqr2", 32, false },
+	{ 915, "gqr3", 32, false },
+	{ 916, "gqr4", 32, false },
+	{ 917, "gqr5", 32, false },
+	{ 918, "gqr6", 32, false },
+	{ 919, "gqr7", 32, false },
+	{ 920, "hid2", 32, false },
+	{ 921, "wpar", 32, false },
+	{ 922, "dmau", 32, false },
+	{ 923, "dmal", 32, false },
+	{ 1010, "iabr", 32, false },
+	{ 1011, "hid4", 32, false },
+	{ 1013, "dabr", 32, false },
+	{ 1017, "l2cr", 32, false },
+};
+
+/**
+ * Implementation dependent registers of the 32bit CPUs, i.e. 1017 is L2CR on the 750
+ * but not on the others; the name is only the number, because the CPU is not known.
+ */
+static const PPCSpr ppc_sprs_32_unknown[] = {
+	{ 912, "spr_912", 32, false },
+	{ 913, "spr_913", 32, false },
+	{ 914, "spr_914", 32, false },
+	{ 915, "spr_915", 32, false },
+	{ 916, "spr_916", 32, false },
+	{ 917, "spr_917", 32, false },
+	{ 918, "spr_918", 32, false },
+	{ 919, "spr_919", 32, false },
+	{ 920, "spr_920", 32, false },
+	{ 921, "spr_921", 32, false },
+	{ 922, "spr_922", 32, false },
+	{ 923, "spr_923", 32, false },
+	{ 1010, "spr_1010", 32, false },
+	{ 1011, "spr_1011", 32, false },
+	{ 1012, "spr_1012", 32, false },
+	{ 1013, "spr_1013", 32, false },
+	{ 1014, "spr_1014", 32, false },
+	{ 1017, "spr_1017", 32, false },
+};
+
+static RZ_BORROW RZ_NULLABLE const PPCSpr *find_spr_in(RZ_NONNULL RZ_BORROW const PPCSpr *sprs, size_t count, ut32 number) {
+	for (size_t i = 0; i < count; i++) {
+		if (sprs[i].number == number) {
+			return &sprs[i];
+		}
+	}
+	return NULL;
+}
+
+/**
+ * \brief Finds a special purpose register; many numbers depend on the CPU.
+ *
+ * \param number The number of the register in the instruction.
+ * \param mode The capstone mode.
+ * \param cpu The name of the CPU (asm.cpu), NULL for the generic one.
+ * \return The register, or NULL if it is not known.
+ */
+static RZ_BORROW RZ_NULLABLE const PPCSpr *ppc_find_spr(ut32 number, const cs_mode mode, RZ_NULLABLE RZ_BORROW const char *cpu) {
+#define FIND_IN(sprs) find_spr_in(sprs, RZ_ARRAY_SIZE(sprs), number)
+	if (IN_64BIT_MODE) {
+		return FIND_IN(ppc_sprs_64);
+	}
+	const PPCSpr *spr = FIND_IN(ppc_sprs_32);
+	if (!spr && cpu && !strcmp(cpu, "ps")) {
+		spr = FIND_IN(ppc_sprs_32_ps);
+	}
+	if (!spr && (!cpu || strncmp(cpu, "vle", 3))) {
+		spr = FIND_IN(ppc_sprs_32_classic);
+	}
+	return spr ? spr : FIND_IN(ppc_sprs_32_unknown);
+#undef FIND_IN
+}
+
+/**
+ * \brief Lifts mfspr: RT = SPR.
+ *
+ * \param handle The capstone handle.
+ * \param insn The capstone instruction.
+ * \param mode The capstone mode.
+ * \param cpu The name of the CPU (asm.cpu), NULL for the generic one.
+ * \return The effect, or NULL if the register is not known.
+ */
+static RZ_OWN RZ_NULLABLE RzILOpEffect *mfspr_op(csh handle, RZ_NONNULL RZ_BORROW cs_insn *insn, const cs_mode mode, RZ_NULLABLE RZ_BORROW const char *cpu) {
+	const char *rT = cs_reg_name(handle, INSOP(0).reg);
+	ut32 number = INSOP(1).imm;
+	if (number == PPC_SPR_XER) {
+		return SEQ2(SETL("val", ppc_get_xer(mode)), SETG(rT, EXTZ(VARL("val"))));
+	} else if (number == PPC_SPR_TB && IN_64BIT_MODE) {
+		return SETG(rT, APPEND(VARG("tbu"), VARG("tbl")));
+	} else if (number == PPC_SPR_PPR32 && IN_64BIT_MODE) {
+		return SETG(rT, SHIFTR0(VARG("ppr"), U8(32)));
+	}
+	const PPCSpr *spr = ppc_find_spr(number, mode, cpu);
+	if (!spr) {
+		NOT_IMPLEMENTED;
+	}
+	return SETG(rT, spr->bits == PPC_ARCH_BITS ? VARG(spr->name) : EXTZ(VARG(spr->name)));
+}
+
+/**
+ * \brief Lifts mtspr: SPR = RS.
+ *
+ * \param handle The capstone handle.
+ * \param insn The capstone instruction.
+ * \param mode The capstone mode.
+ * \param cpu The name of the CPU (asm.cpu), NULL for the generic one.
+ * \return The effect, or NULL if the register is not known or it cannot be written.
+ */
+static RZ_OWN RZ_NULLABLE RzILOpEffect *mtspr_op(csh handle, RZ_NONNULL RZ_BORROW cs_insn *insn, const cs_mode mode, RZ_NULLABLE RZ_BORROW const char *cpu) {
+	ut32 number = INSOP(0).imm;
+	const char *rS = cs_reg_name(handle, INSOP(1).reg);
+	if (number == PPC_SPR_XER) {
+		return ppc_set_xer(VARG(rS), mode);
+	} else if (number == PPC_SPR_PPR32 && IN_64BIT_MODE) {
+		return SETG("ppr", APPEND(UNSIGNED(32, VARG(rS)), UNSIGNED(32, VARG("ppr"))));
+	}
+	const PPCSpr *spr = ppc_find_spr(number, mode, cpu);
+	if (!spr || spr->read_only) {
+		NOT_IMPLEMENTED;
+	}
+	return SETG(spr->name, spr->bits == PPC_ARCH_BITS ? VARG(rS) : UNSIGNED(spr->bits, VARG(rS)));
+}
+
+/**
+ * \brief Lifts mtmsr. The 32bit CPUs copy RS to the MSR; the 64bit ones keep the high
+ * word, S, ME and LE, and set also EE, IR and DR when PR is set.
+ * With L = 1 only the EE and RI bits are changed.
+ *
+ * NOTE: the MSR does not exist in user mode, where this instruction raises an exception.
+ *
+ * \param handle The capstone handle.
+ * \param insn The capstone instruction.
+ * \param mode The capstone mode.
+ * \return The effect.
+ */
+static RZ_OWN RzILOpEffect *mtmsr_op(csh handle, RZ_NONNULL RZ_BORROW cs_insn *insn, const cs_mode mode) {
+	const char *rS = cs_reg_name(handle, INSOP(0).reg);
+	bool only_ee_ri = insn->detail->ppc.op_count > 1 && INSOP(1).imm == 1;
+	if (!only_ee_ri && !IN_64BIT_MODE) {
+		return SETG("msr", UNSIGNED(64, VARG(rS)));
+	}
+	const ut64 changed = only_ee_ri ? PPC_MSR_EE | PPC_MSR_RI : UT32_MAX & ~(PPC_MSR_S | PPC_MSR_ME | PPC_MSR_LE);
+	RzILOpPure *value = LOGAND(UNSIGNED(64, VARG(rS)), U64(changed));
+	if (!only_ee_ri) {
+		RzILOpPure *user = NON_ZERO(LOGAND(VARG(rS), U64(PPC_MSR_PR)));
+		value = LOGOR(value, ITE(user, U64(PPC_MSR_EE | PPC_MSR_IR | PPC_MSR_DR), U64(0)));
+	}
+	return SETG("msr", LOGOR(LOGAND(VARG("msr"), U64(~changed)), value));
+}
+
+static RzILOpEffect *move_from_to_spr_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode, RZ_NULLABLE RZ_BORROW const char *cpu) {
 	rz_return_val_if_fail(handle && insn, EMPTY());
 	ut32 id = insn->id;
 
-#if CS_NEXT_VERSION >= 6
-	const char *rS;
-	const char *rT;
-	if (insn->id == PPC_INS_MFSPR || insn->id == PPC_INS_MTSPR) {
-		rT = cs_reg_name(handle, INSOP(0).reg);
-		rS = cs_reg_name(handle, INSOP(1).reg);
-	} else {
-		rS = cs_reg_name(handle, INSOP(0).reg);
-		rT = cs_reg_name(handle, INSOP(0).reg);
-	}
-#else
 	const char *rS = cs_reg_name(handle, INSOP(0).reg);
 	const char *rT = cs_reg_name(handle, INSOP(0).reg);
-#endif
 	const char *spr_name = "";
 	// Some registers need to assemble the value before it is read or written (e.g. XER with all its bits).
 	// Leave it NULL if the value of the SPR or RS should be used.
@@ -902,6 +1385,7 @@ static RzILOpEffect *move_from_to_spr_op(RZ_BORROW csh handle, RZ_BORROW cs_insn
 		spr_name = "msr";
 		break;
 	case PPC_INS_MTMSR:
+		return mtmsr_op(handle, insn, mode);
 	case PPC_INS_MTMSRD:
 		NOT_IMPLEMENTED;
 	case PPC_INS_MTCRF: {
@@ -957,56 +1441,9 @@ static RzILOpEffect *move_from_to_spr_op(RZ_BORROW csh handle, RZ_BORROW cs_insn
 		break;
 #endif
 	case PPC_INS_MFSPR:
-	case PPC_INS_MTSPR: {
-#if CS_NEXT_VERSION >= 6
-		if (insn->alias_id == PPC_INS_ALIAS_MTXER) {
-			return ppc_set_xer(VARG(rS), mode);
-		} else if (insn->alias_id == PPC_INS_ALIAS_MFXER) {
-			set_val = SETL("val", ppc_get_xer(mode));
-			break;
-		}
-#endif
-		ut32 spr = INSOP(1).imm;
-		switch (spr) {
-		default:
-			// TODO Invoke different exception handlers. But they are not implemented yet.
-			NOT_IMPLEMENTED;
-		case 808:
-		case 809:
-		case 810:
-		case 811:
-			// Reserved. Treated as No-ops
-			RZ_LOG_WARN("Reserved SPR instruction encountered at 0x%" PFMT64x "\n", (ut64)insn->address);
-			return EMPTY();
-		case 1:
-		case 3:
-		case 8:
-		case 9:
-		case 13:
-		case 256:
-		case 769:
-		case 770:
-		case 771:
-		case 772:
-		case 773:
-		case 774:
-		case 775:
-		case 776:
-		case 779:
-		case 800:
-		case 801:
-		case 802:
-		case 803:
-		case 804:
-		case 805:
-		case 806:
-		case 898:
-		case 815:
-		case 896:
-			NOT_IMPLEMENTED;
-		}
-		break;
-	}
+		return mfspr_op(handle, insn, mode, cpu);
+	case PPC_INS_MTSPR:
+		return mtspr_op(handle, insn, mode, cpu);
 	// WRITE/READ only
 	case PPC_INS_MTFSB0:
 	case PPC_INS_MTFSB1:
@@ -1409,6 +1846,83 @@ static RzILOpEffect *sys(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs
 	}
 }
 
+/**
+ * \brief Lifts the logical operations between two bits of the CR: BT = BA op BB.
+ *
+ * \param id The capstone id of the instruction.
+ * \param word The encoded instruction: capstone does not name the bits in the same way in all its versions.
+ * \return The effect, or NULL if the instruction is not one of these operations.
+ */
+static RZ_OWN RZ_NULLABLE RzILOpEffect *cr_bits_op(ut32 id, ut32 word) {
+	static const char *fields[] = { "cr0", "cr1", "cr2", "cr3", "cr4", "cr5", "cr6", "cr7" };
+	const ut8 bt = (word >> 21) & 0x1f;
+	const ut8 ba = (word >> 16) & 0x1f;
+	const ut8 bb = (word >> 11) & 0x1f;
+	const char *field = fields[bt / 4];
+	const ut8 mask = 0x8 >> (bt % 4);
+
+	if (ba == bb) {
+		// The result of some operations does not depend on the bit, i.e. crclr and crset.
+		switch (id) {
+		default:
+			break;
+		case PPC_INS_CRXOR:
+		case PPC_INS_CRANDC:
+#if CS_NEXT_VERSION < 6
+		case PPC_INS_CRCLR:
+#endif
+			return SETG(field, LOGAND(VARG(field), UN(4, ~mask & 0xf)));
+		case PPC_INS_CREQV:
+		case PPC_INS_CRORC:
+#if CS_NEXT_VERSION < 6
+		case PPC_INS_CRSET:
+#endif
+			return SETG(field, LOGOR(VARG(field), UN(4, mask)));
+		}
+	}
+
+	RzILOpBool *a = ppc_get_cr_bit(ba + 32);
+	RzILOpBool *b = ppc_get_cr_bit(bb + 32);
+	RzILOpBool *bit = NULL;
+	switch (id) {
+	default:
+		rz_il_op_pure_free(a);
+		rz_il_op_pure_free(b);
+		NOT_IMPLEMENTED;
+	case PPC_INS_CRAND:
+		bit = AND(a, b);
+		break;
+	case PPC_INS_CRANDC:
+		bit = AND(a, INV(b));
+		break;
+	case PPC_INS_CRNAND:
+		bit = INV(AND(a, b));
+		break;
+	case PPC_INS_CROR:
+#if CS_NEXT_VERSION < 6
+	case PPC_INS_CRMOVE:
+#endif
+		bit = OR(a, b);
+		break;
+	case PPC_INS_CRORC:
+		bit = OR(a, INV(b));
+		break;
+	case PPC_INS_CRNOR:
+#if CS_NEXT_VERSION < 6
+	case PPC_INS_CRNOT:
+#endif
+		bit = INV(OR(a, b));
+		break;
+	case PPC_INS_CRXOR:
+		bit = XOR(a, b);
+		break;
+	case PPC_INS_CREQV:
+		bit = INV(XOR(a, b));
+		break;
+	}
+	return SETG(field, LOGOR(LOGAND(VARG(field), UN(4, ~mask & 0xf)), ITE(bit, UN(4, mask), UN(4, 0))));
+}
+
 static RzILOpEffect *cr_logical(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(handle && insn, EMPTY());
 	ut32 id = insn->id;
@@ -1416,19 +1930,19 @@ static RzILOpEffect *cr_logical(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 	if (id == PPC_INS_MCRF) {
 		return SETG(cs_reg_name(handle, INSOP(0).reg), VARG(cs_reg_name(handle, INSOP(1).reg)));
 	}
-	NOT_IMPLEMENTED;
+	return cr_bits_op(id, rz_read_ble32(insn->bytes, IN_BE_MODE));
 }
 
 /**
- * \brief Returns the RZIL implementation of a given capstone instruction.
- * Or NULL if the instruction is not yet implemented.
+ * \brief Lifts an instruction.
  *
  * \param handle The capstone handle.
  * \param insn The capstone instruction.
  * \param mode The capstone mode.
- * \return RzILOpEffect* Sequence of effects which emulate the instruction.
+ * \param cpu The name of the CPU (asm.cpu), NULL for the generic one.
+ * \return The effect, or NULL if the instruction is not supported.
  */
-RZ_IPI RzILOpEffect *rz_ppc_cs_get_il_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode) {
+RZ_IPI RZ_OWN RZ_NULLABLE RzILOpEffect *rz_ppc_cs_get_il_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode, RZ_NULLABLE RZ_BORROW const char *cpu) {
 	rz_return_val_if_fail(handle && insn, EMPTY());
 	rz_return_val_if_fail(insn->detail, EMPTY());
 	RzILOpEffect *lop;
@@ -1517,6 +2031,8 @@ RZ_IPI RzILOpEffect *rz_ppc_cs_get_il_op(RZ_BORROW csh handle, RZ_BORROW cs_insn
 	case PPC_INS_LWBRX:
 	case PPC_INS_LWZ:
 	case PPC_INS_LWZU:
+	case PPC_INS_LSWI:
+	case PPC_INS_LMW:
 	case PPC_INS_LWZUX:
 	case PPC_INS_LWZX:
 	case PPC_INS_LBZCIX:
@@ -1910,7 +2426,7 @@ RZ_IPI RzILOpEffect *rz_ppc_cs_get_il_op(RZ_BORROW csh handle, RZ_BORROW cs_insn
 	case PPC_INS_MTSPEFSCR:
 	case PPC_INS_MTTCR:
 #endif
-		lop = move_from_to_spr_op(handle, insn, mode);
+		lop = move_from_to_spr_op(handle, insn, mode, cpu);
 		break;
 	case PPC_INS_ISEL:
 		NOT_IMPLEMENTED;
@@ -1929,7 +2445,6 @@ RZ_IPI RzILOpEffect *rz_ppc_cs_get_il_op(RZ_BORROW csh handle, RZ_BORROW cs_insn
 	case PPC_INS_CRMOVE:
 	case PPC_INS_CRCLR:
 #endif
-		NOT_IMPLEMENTED;
 	case PPC_INS_MCRF:
 		lop = cr_logical(handle, insn, mode);
 		break;

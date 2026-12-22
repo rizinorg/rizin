@@ -11,7 +11,7 @@ ie
 EOF
 EXPECT=<<EOF
 arch     ppc
-cpu      N/A
+cpu      ps
 features N/A
 baddr    0x80004000
 binsz    0x000fcc80

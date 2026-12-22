@@ -16,12 +16,12 @@ adE "shad r1, r2" 421c 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (set shif
 adE "shld r3, r4" 443d 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (set shift_ (cast 5 false (ite (var _priv) (var r3b) (var r3)))) (branch (|| (! (sle (ite (var _priv) (var r3b) (var r3)) (bv 32 0x0))) (== (ite (var _priv) (var r3b) (var r3)) (bv 32 0x0))) (seq (set _regv (<< (ite (var _priv) (var r4b) (var r4)) (var shift_) false)) (branch (var _priv) (set r4b (var _regv)) (set r4 (var _regv)))) (seq (set _regv (>> (ite (var _priv) (var r4b) (var r4)) (~- (var shift_)) false)) (branch (var _priv) (set r4b (var _regv)) (set r4 (var _regv))))))
 adE "clrs" 0048 0x0 (set sr_s false)
 adE "sets" 0058 0x0 (set sr_s true)
-adE "ldc r6, ssr" 463e 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var _priv) (set ssr (var r6)) empty))
-adE "stc ssr, r7" 0732 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var _priv) (set r7 (var ssr)) empty))
-adE "ldc r8, spc" 484e 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var _priv) (set spc (var r8)) empty))
-adE "stc spc, r9" 0942 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var _priv) (set r9 (var spc)) empty))
-adE "ldc r10, r0b" 4a8e 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var _priv) (set r0b (var r10)) empty))
-adE "ldc.l @r10+, r0b" 4a87 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var _priv) (seq (set r0b (loadw 0 32 (var r10))) (set r10 (+ (var r10) (bv 32 0x4)))) empty))
+adE "ldc r6, ssr" 463e 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var sr_d) (set ssr (ite (var _priv) (var r6b) (var r6))) empty))
+adE "stc ssr, r7" 0732 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var sr_d) (seq (set _regv (var ssr)) (branch (var _priv) (set r7b (var _regv)) (set r7 (var _regv)))) empty))
+adE "ldc r8, spc" 484e 0x0 (branch (var sr_d) (set spc (var r8)) empty)
+adE "stc spc, r9" 0942 0x0 (branch (var sr_d) (set r9 (var spc)) empty)
+adE "ldc r10, r0b" 4a8e 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var sr_d) (seq (set _regv (var r10)) (branch (var _priv) (set r0 (var _regv)) (set r0b (var _regv)))) empty))
+adE "ldc.l @r10+, r0b" 4a87 0x0 (seq (set _priv (&& (var sr_d) (var sr_r))) (branch (var sr_d) (seq (set _regv (loadw 0 32 (var r10))) (branch (var _priv) (set r0 (var _regv)) (set r0b (var _regv))) (set r10 (+ (var r10) (bv 32 0x4)))) empty))
 adE "pref @r5" 0583 0x0
 adE "ldtlb" 0038 0x0
 

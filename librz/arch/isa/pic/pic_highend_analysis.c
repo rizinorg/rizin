@@ -20,6 +20,7 @@ typedef struct {
 	const PicHighendOp *op;
 	const HtSU *mm;
 	RzVector /*<ILOpEff>*/ effs;
+	ut64 skip_target; ///< Address after the instruction that a skip instruction skips
 } PicHighendILContext;
 
 #include "pic_highend_il.inc"
@@ -29,6 +30,48 @@ static void pic_highend_cond_branch(RzAnalysisOp *aop, PicHighendOp *op) {
 	aop->jump = op->addr + 2 + 2 * op->n;
 	aop->fail = op->addr + aop->size;
 	aop->cycles = 2;
+}
+
+static bool is_skip(PicHighendOpcode code) {
+	switch (code) {
+	case PIC_HIGHEND_OPCODE_BTFSC:
+	case PIC_HIGHEND_OPCODE_BTFSS:
+	case PIC_HIGHEND_OPCODE_CPFSEQ:
+	case PIC_HIGHEND_OPCODE_CPFSGT:
+	case PIC_HIGHEND_OPCODE_CPFSLT:
+	case PIC_HIGHEND_OPCODE_DECFSZ:
+	case PIC_HIGHEND_OPCODE_DCFSNZ:
+	case PIC_HIGHEND_OPCODE_INCFSZ:
+	case PIC_HIGHEND_OPCODE_INFSNZ:
+	case PIC_HIGHEND_OPCODE_TSTFSZ:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * \brief Get the size of the instruction that a skip instruction skips.
+ *
+ * MOVFF, LFSR, CALL, GOTO and the other two-word instructions are skipped whole.
+ * \param analysis The analysis, to read the instruction when it is past the buffer
+ * \param at The address of the skipped instruction
+ * \param buf The bytes from the address of the skipped instruction
+ * \param len The number of bytes in buf
+ * \return The size, 2 if the instruction cannot be read
+ */
+static ut8 skipped_size(RZ_NONNULL RzAnalysis *analysis, ut64 at, RZ_NULLABLE const ut8 *buf, size_t len) {
+	ut8 word[4];
+	if (!buf || len < sizeof(word)) {
+		// the skipped instruction is after the buffer (the caller reads only the basic block)
+		if (!analysis->iob.nread_at || analysis->iob.nread_at(analysis->iob.io, at, word, sizeof(word)) != sizeof(word)) {
+			return 2;
+		}
+		buf = word;
+		len = sizeof(word);
+	}
+	PicHighendOp op = { 0 };
+	return pic_highend_disasm_op(&op, at, buf, len) ? op.size : 2;
 }
 
 int pic_highend_op(
@@ -258,6 +301,13 @@ int pic_highend_op(
 		goto err;
 	}
 
+	if (is_skip(op.code)) {
+		aop->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		aop->fail = addr + op.size;
+		const size_t rest = len > op.size ? (size_t)len - op.size : 0;
+		aop->jump = aop->fail + skipped_size(analysis, aop->fail, rest ? buf + op.size : NULL, rest);
+	}
+
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 		pic_highend_esil(aop, &op, addr, buf);
 	}
@@ -266,6 +316,7 @@ int pic_highend_op(
 		PicHighendILContext ctx = {
 			.op = &op,
 			.mm = ((PicContext *)analysis->plugin_data)->pic_highend_mm,
+			.skip_target = aop->jump,
 		};
 		rz_vector_init(&ctx.effs, sizeof(ILOpEff), NULL, NULL);
 		aop->il_op = pic_highend_il_op_finally(&ctx);
@@ -398,8 +449,7 @@ char *pic_highend_get_reg_profile(RzAnalysis *esil) {
 		"gpr	stkptr	.8	96	0\n"
 		"gpr	tblat	.8	14	0\n"
 		"gpr	_sram	.8	98	0\n"
-		"gpr	_stack	.8	99	0\n"
-		"gpr	_skip	.8	100	0\n"
+
 		"gpr wregs .8 101 0\n"
 		"gpr statuss .8 102 0\n"
 		"gpr bsrs .8 103 0\n";

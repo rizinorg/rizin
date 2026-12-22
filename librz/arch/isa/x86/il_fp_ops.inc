@@ -628,16 +628,27 @@ IL_LIFTER(ficomp) {
 	return SEQ2(float_val.eff, SEQ2(fcom_helper(ins, pc, analysis, float_val.val), x86_il_st_pop()));
 }
 
-RzILOpEffect *fcomi_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis) {
-	RzILOpPure *st0 = x86_il_get_st_reg(X86_REG_ST0);
-	RzILOpPure *sti = x86_il_get_floating_op(0);
+/**
+ * \brief Compare ST(0) with ST(i) and set ZF, PF and CF (all of them when one of the values is a NaN).
+ *
+ * \param ins The instruction to lift, its operands are ST(0) and ST(i).
+ * \param pc The address of the instruction.
+ * \param analysis The current RzAnalysis.
+ *
+ * \return The effect which sets the flags.
+ */
+static RZ_OWN RzILOpEffect *fcomi_helper(RZ_NONNULL const X86ILIns *ins, ut64 pc, RZ_NONNULL RzAnalysis *analysis) {
+	RzILOpFloat *st0 = x86_il_get_floating_op(0);
+	RzILOpFloat *sti = x86_il_get_floating_op(1);
+	RzILOpBool *less = FORDER(st0, sti);
+	RzILOpBool *greater = FORDER(DUP(sti), DUP(st0));
 
-	// TODO: Set the ZF, PF, CF depending on invalid arithmetic operand exception (#IA).
-	return SEQ4(
+	return SEQ5(
 		x86_il_set_fpu_flag(X86_FPU_C1, IL_FALSE),
-		SETG(EFLAGS(ZF), FEQ(st0, sti)),
-		SETG(EFLAGS(PF), IL_FALSE),
-		SETG(EFLAGS(CF), FLT(DUP(st0), DUP(sti))));
+		SETL("_unordered", OR(IS_FNAN(DUP(st0)), IS_FNAN(DUP(sti)))),
+		SETG(EFLAGS(ZF), OR(VARL("_unordered"), INV(OR(less, greater)))),
+		SETG(EFLAGS(PF), VARL("_unordered")),
+		SETG(EFLAGS(CF), OR(VARL("_unordered"), DUP(less))));
 }
 
 /**

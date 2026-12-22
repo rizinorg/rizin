@@ -161,6 +161,32 @@ static void set_src_dst_3_reg_or_imm(RzAnalysis *analysis, RzAnalysisOp *op, csh
 	}
 }
 
+/**
+ * \brief Fills the operands of a move: rd = rs, rd = imm (li, lui) or the 3 operands alias (addi rd, rs, imm).
+ *
+ * \param analysis The current RzAnalysis.
+ * \param op The operation to fill.
+ * \param handle The capstone handle.
+ * \param insn The decoded instruction.
+ */
+static void set_src_dst_mov(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, csh handle, RZ_NONNULL cs_insn *insn) {
+	if (!riscv_operand_is(insn, 0, RISCV_OP_REG)) {
+		return;
+	}
+	if (riscv_operand_is(insn, 1, RISCV_OP_IMM)) {
+		create_src_dst_2(op);
+		op->dst->reg = riscv_reg_get(analysis->reg, riscv_reg_name(handle, insn, 0), RZ_REG_TYPE_GPR);
+		op->src[0]->type = RZ_ANALYSIS_VAL_IMM;
+		op->src[0]->imm = riscv_imm(insn, 1);
+		return;
+	}
+	if (riscv_operand_count(insn) == 2 && riscv_operand_is(insn, 1, RISCV_OP_REG)) {
+		set_src_dst_2_regs(analysis, op, handle, insn);
+		return;
+	}
+	set_src_dst_3_reg_or_imm(analysis, op, handle, insn);
+}
+
 static RzStructuredData *riscv_opex(csh handle, cs_insn *insn) {
 	if (!insn->detail) {
 		return NULL;
@@ -267,7 +293,7 @@ static void op_fillval(RzAnalysis *analysis, RzAnalysisOp *op, csh *handle, cs_i
 		set_src_dst_3_reg_or_imm(analysis, op, *handle, insn);
 		break;
 	case RZ_ANALYSIS_OP_TYPE_MOV:
-		set_src_dst_3_reg_or_imm(analysis, op, *handle, insn);
+		set_src_dst_mov(analysis, op, *handle, insn);
 		break;
 	case RZ_ANALYSIS_OP_TYPE_DIV: // UDIV
 		if (riscv_operand_is(insn, 0, RISCV_OP_REG) && riscv_operand_is(insn, 1, RISCV_OP_REG) && riscv_operand_is(insn, 2, RISCV_OP_REG)) {
@@ -1016,7 +1042,9 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 
 	case RISCV_INS_C_MV:
 	case RISCV_INS_LUI:
+	case RISCV_INS_C_LUI:
 	case RISCV_INS_LI:
+	case RISCV_INS_C_LI:
 	case RISCV_INS_LA:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		break;

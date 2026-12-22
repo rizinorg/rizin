@@ -421,6 +421,11 @@ static unsigned reg_bits(const char *name) {
 	return is_pair_register(name) ? 64 : 32;
 }
 
+/// \brief Zero extends the lower \p n bits of the constant \p x (capstone sign extends all the constants)
+static RzILOpPure *zero_ext32_bv(ut32 x, unsigned n) {
+	return U32(extract32(x, 0, n));
+}
+
 static const char *REG_SUB(const char *name, bool ms) {
 	rz_return_val_if_fail(name && strlen(name) >= 2, NULL);
 	if (is_pair_register(name)) {
@@ -488,8 +493,6 @@ static RzILOpPure *VARG_wrap(const char *name) {
 #define SETG(n, x) SETG_wrap(n, x)
 #undef VARG
 #define VARG(n) VARG_wrap(n)
-
-static RzAnalysisLiftedILOp status_conditional(RzILOpPure *cnd);
 
 static RzAnalysisLiftedILOp ST_MB(RzILOpPure *dst, size_t n, ...) {
 	rz_return_val_if_fail(dst && n > 0, rz_il_op_new_nop());
@@ -714,7 +717,7 @@ static inline RzILOpEffect *set_PSW_CDC_COUNT(RzILOpPure *val, RzILOpEffect *ove
  */
 static inline RzILOpEffect *cdc_decrement(RzILOpEffect *eff_true) {
 	RzILOpEffect *dec = set_PSW_CDC_COUNT(SUB(PSW_CDC_COUNT(), U32(1)), NULL, eff_true);
-	return BRANCH(EQ(PSW_CDC(), U32(0x7F)), dec, NOP());
+	return BRANCH(NE(PSW_CDC(), U32(0x7F)), dec, NOP());
 }
 
 /**
@@ -726,7 +729,7 @@ static inline RzILOpEffect *cdc_increment(RzILOpEffect *eff_true) {
 	RzILOpEffect *inc = set_PSW_CDC_COUNT(ADD(VARL("_psw_cdc"), U32(1)), eff_true, NULL);
 	return SEQ2(
 		SETL("_psw_cdc", PSW_CDC()),
-		BRANCH(EQ(VARL("_psw_cdc"), U32(0x7F)), inc, NOP()));
+		BRANCH(NE(VARL("_psw_cdc"), U32(0x7F)), inc, NOP()));
 }
 
 /**
@@ -754,15 +757,15 @@ static RzAnalysisLiftedILOp abs_call(RzAsmTriCoreContext *ctx, RzILOpPure *targe
 	switch (ctx->mode) {
 	case CS_MODE_TRICORE_162: {
 		pcxi = SEQ4(set_PCXI_PCPN_v162(ICR_CCPN()),
-			set_PCXI_PCPN_v162(ICR_IE()),
-			set_PCXI_PCPN_v162(U32(1)),
+			set_PCXI_PIE_v162(ICR_IE()),
+			set_PCXI_UL_v162(U32(1)),
 			SETG("PCXI", BITS32_U(VARG("PCXI"), 0, 20, BITS32(VARG("FCX"), 0, 20))));
 		break;
 	}
 	case CS_MODE_TRICORE_160: {
 		pcxi = SEQ4(set_PCXI_PCPN_v160(ICR_CCPN()),
-			set_PCXI_PCPN_v160(ICR_IE()),
-			set_PCXI_PCPN_v160(U32(1)),
+			set_PCXI_PIE_v160(ICR_IE()),
+			set_PCXI_UL_v160(U32(1)),
 			SETG("PCXI", BITS32_U(VARG("PCXI"), 0, 20, BITS32(VARG("FCX"), 0, 20))));
 		break;
 	}
@@ -781,10 +784,10 @@ static RzAnalysisLiftedILOp abs_call(RzAsmTriCoreContext *ctx, RzILOpPure *targe
 	RzILOpEffect *new_FCX = SETL("new_FCX", LOADW(32, VARL("EA")));
 
 	RzILOpEffect *M = ST_MB(VARL("EA"), 16,
-		VARG("d15"), VARG("d14"), VARG("d13"), VARG("d12"),
-		VARG("a15"), VARG("a14"), VARG("a13"), VARG("a12"),
-		VARG("d11"), VARG("d10"), VARG("d9"), VARG("d8"),
-		VARG("a11"), VARG("a10"), VARG("PSW"), VARG("PCXI"));
+		VARG("PCXI"), VARG("PSW"), VARG("a10"), VARG("a11"),
+		VARG("d8"), VARG("d9"), VARG("d10"), VARG("d11"),
+		VARG("a12"), VARG("a13"), VARG("a14"), VARG("a15"),
+		VARG("d12"), VARG("d13"), VARG("d14"), VARG("d15"));
 
 	RzILOpEffect *fcx = SETG("FCX", BITS32_U(VARG("FCX"), 0, 20, BITS32(VARL("new_FCX"), 0, 20)));
 
@@ -808,10 +811,6 @@ static RzAnalysisLiftedILOp fret() {
 	return SEQ5(SETL("a11_tmp", VARG("a11")), EA, A11, A10, PC);
 }
 
-static RzILOpPure *sign_32bit(RzILOpPure *val) {
-	return MSB(val);
-}
-
 #define Byte_b       8
 #define HalfWord_b   16
 #define Word_b       32
@@ -821,12 +820,21 @@ static RzILOpPure *sign_32bit(RzILOpPure *val) {
 #define Word_B       4
 #define DoubleWord_B 8
 
-static RzILOpPure *EA_disp24(ut32 x) {
-	return U32(((x & 0xfffff) << 1) | ((x & 0xf0000) << 28));
-}
-
 static RzILOpPure *EA_off18(ut32 x) {
 	return U32((x & (0xfU << 28)) | (x & 0x3fffU));
+}
+
+/// \brief Places a Q format halfword in the upper half of a word (load conversion of LD.Q)
+static RzILOpPure *Q16(RZ_NONNULL RZ_OWN RzILOpPure *value, ut32 length) {
+	return SHL0(UNSIGNED(32, value), length);
+}
+
+/// \brief Selects the \p B bits to be stored by ST.* from the register \p reg, starting from the bit \p L
+static RzILOpPure *store_value(RZ_NONNULL const char *reg, ut8 L, ut8 B) {
+	if (B >= Word_b) {
+		return VARG(reg);
+	}
+	return UNSIGNED(B, L ? SHR0(VARG(reg), L) : VARG(reg));
 }
 
 static RzILOpEffect *SETG_EA(const char *x, ut8 B, RzILOpPure *(*f)(RzILOpPure *, ut32)) {
@@ -839,20 +847,16 @@ static RzILOpEffect *SETG_EA(const char *x, ut8 B, RzILOpPure *(*f)(RzILOpPure *
 	return SETG(x, v);
 }
 
-/// reverse the n-bit binary value
+/// reverse the lower n bits of the 32-bit value x
 static RzILOpPure *reflect(RzILOpPure *x, ut8 n) {
 	if (n <= 1) {
 		return x;
 	}
-	ut8 m = n / 2;
-	if (n % 2 == 0) {
-		return LET("tmp", x,
-			LOGOR(reflect(BITS32(VARLP("tmp"), 0, m), m), SHL0(reflect(BITS32(VARLP("tmp"), m, m), m), m)));
-	}
+	const ut8 low = n / 2;
+	const ut8 high = n - low;
 	return LET("tmp", x,
-		LOGOR(LOGOR(reflect(BITS32(VARLP("tmp"), 0, m), m),
-			      SHL0(reflect(BITS32(VARLP("tmp"), m, m), m), m)),
-			BITS32(VARLP("tmp"), m * 2, 1)));
+		LOGOR(SHL0(reflect(BITS32(VARLP("tmp"), 0, low), low), high),
+			reflect(BITS32(VARLP("tmp"), low, high), high)));
 }
 
 /// reverse the 16-bit binary value
@@ -941,7 +945,7 @@ static RzAnalysisLiftedILOp st_base_short_offset(RzAsmTriCoreContext *ctx, ut8 L
 	const char *b = m.reg;
 	const char *a = R(1);
 	unsigned off10 = m.disp;
-	return STOREW(ADD(VARG(b), sign_ext32_bv(off10, 10)), B >= Word_b ? VARG(a) : BITS32(VARG(a), L, B));
+	return STOREW(ADD(VARG(b), sign_ext32_bv(off10, 10)), store_value(a, L, B));
 }
 
 static RzAnalysisLiftedILOp ld_base_long_offset(RzAsmTriCoreContext *ctx, ut8 B, RzILOpPure *(*f)(RzILOpPure *, ut32)) {
@@ -971,7 +975,7 @@ static RzAnalysisLiftedILOp st_post_increment(RzAsmTriCoreContext *ctx, ut8 L, u
 	unsigned off10 = m.disp;
 	return SEQ3(
 		SETL("EA", VARG(b)),
-		STOREW(VARL("EA"), B >= Word_b ? VARG(a) : BITS32(VARG(a), L, B)),
+		STOREW(VARL("EA"), store_value(a, L, B)),
 		SETG(b, ADD(VARL("EA"), sign_ext32_bv(off10, 10))));
 }
 
@@ -989,18 +993,18 @@ static RzAnalysisLiftedILOp st_pre_increment(RzAsmTriCoreContext *ctx, ut8 L, ut
 	unsigned off10 = m.disp;
 	return SEQ3(
 		SETL("EA", ADD(VARG(b), sign_ext32_bv(off10, 10))),
-		STOREW(VARL("EA"), B >= Word_b ? VARG(a) : BITS32(VARG(a), L, B)),
+		STOREW(VARL("EA"), store_value(a, L, B)),
 		SETG(b, VARL("EA")));
 }
 
 static RzAnalysisLiftedILOp addr_bit_reverse(RzAsmTriCoreContext *ctx, const char *reg, RzILOpEffect *eff) {
 	return SEQ6(
-		SETL("index", BITS32(VARG_SUB(reg, false), 0, 16)),
-		SETL("incr", BITS32(VARG_SUB(reg, false), 16, 16)),
-		SETL("EA", ADD(VARG_SUB(reg, true), VARL("index"))),
+		SETL("index", BITS32(VARG_SUB(reg, true), 0, 16)),
+		SETL("incr", BITS32(VARG_SUB(reg, true), 16, 16)),
+		SETL("EA", ADD(VARG_SUB(reg, false), VARL("index"))),
 		eff,
 		SETL("new_index", reverse16(ADD(reverse16(VARL("index")), reverse16(VARL("incr"))))),
-		SETG(REG_SUB(reg, false), LOGOR(SHL0(VARL("incr"), 16), VARL("new_index"))));
+		SETG(REG_SUB(reg, true), LOGOR(SHL0(VARL("incr"), 16), VARL("new_index"))));
 }
 static RzAnalysisLiftedILOp ld_bit_reverse(RzAsmTriCoreContext *ctx, ut8 B, RzILOpPure *(*f)(RzILOpPure *, ut32)) {
 	return addr_bit_reverse(ctx, R(1), SETG_EA(R(0), B, f));
@@ -1019,20 +1023,20 @@ static RzAnalysisLiftedILOp st_bit_reverse(RzAsmTriCoreContext *ctx, ut8 L, ut8 
 }
 
 static RzAnalysisLiftedILOp addr_circular(RzAsmTriCoreContext *ctx, TriCoreMem m, RzILOpEffect *eff) {
-	const char *b1 = REG_SUB(m.reg, false);
+	const char *b1 = REG_SUB(m.reg, true);
 	return SEQ6(
 		SETL("index", BITS32(VARG(b1), 0, 16)),
 		SETL("length", BITS32(VARG(b1), 16, 16)),
 		eff,
 		SETL("new_index", ADD(VARL("index"), sign_ext32_bv(m.disp, 10))),
-		SETL("new_index", ITE(SLE(VARL("new_index"), U32(0)), ADD(VARL("new_index"), VARL("length")), MOD(VARL("new_index"), VARL("length")))),
+		SETL("new_index", ITE(SLT(VARL("new_index"), S32(0)), ADD(VARL("new_index"), VARL("length")), MOD(VARL("new_index"), VARL("length")))),
 		SETG(b1, APPEND(UNSIGNED(16, VARL("length")), UNSIGNED(16, VARL("new_index")))));
 }
 static RzAnalysisLiftedILOp ld_circular(RzAsmTriCoreContext *ctx, ut8 B,
 	RzILOpPure *(*g)(RzILOpPure *, ut32),
 	RzAnalysisLiftedILOp (*f)(ut8, RzILOpPure *(*)(RzILOpPure *, ut32), const char *, const char *)) {
 	TriCoreMem m = M(1);
-	return addr_circular(ctx, m, f(B, g, REG_SUB(m.reg, true), R(0)));
+	return addr_circular(ctx, m, f(B, g, REG_SUB(m.reg, false), R(0)));
 }
 
 typedef enum {
@@ -1092,7 +1096,7 @@ static RzAnalysisLiftedILOp st_circular(RzAsmTriCoreContext *ctx, ST_MODE mode) 
 		f_cons(e, STOREW(VARL("EA6"), UNSIGNED(16, BITS32(VARG(a1), 16, 16))));
 	}
 	f_cons(e, SETL("new_index", ADD(VARL("index"), sign_ext32_bv(off10, 10))));
-	f_cons(e, SETL("new_index", ITE(SLE(VARL("new_index"), S32(0)), ADD(VARL("new_index"), VARL("length")), MOD(VARL("new_index"), VARL("length")))));
+	f_cons(e, SETL("new_index", ITE(SLT(VARL("new_index"), S32(0)), ADD(VARL("new_index"), VARL("length")), MOD(VARL("new_index"), VARL("length")))));
 	f_cons(e, SETG(b1, APPEND(UNSIGNED(16, VARL("length")), UNSIGNED(16, VARL("new_index")))));
 	return e;
 }
@@ -1120,12 +1124,12 @@ static RzAnalysisLiftedILOp addr_circular_2(ut8 B, RzILOpPure *(*g)(RzILOpPure *
 static RzAnalysisLiftedILOp ld_sc(RzAsmTriCoreContext *ctx, ut8 B, RzILOpPure *(*f)(RzILOpPure *, ut32)) {
 	TriCoreMem m = M(1);
 	return SEQ2(
-		SETL("EA", ADD(VARG(m.reg), U32(m.disp * 4))),
+		SETL("EA", ADD(VARG(m.reg), U32(m.disp))),
 		SETG_EA(R(0), B, f));
 }
 static RzAnalysisLiftedILOp st_sc(RzAsmTriCoreContext *ctx, ut8 B) {
 	TriCoreMem m = M(0);
-	return STOREW(ADD(VARG(m.reg), U32((ut64)B / 8 * m.disp)), UNSIGNED(B, VARG(R(1))));
+	return STOREW(ADD(VARG(m.reg), U32(m.disp)), UNSIGNED(B, VARG(R(1))));
 }
 
 static RzAnalysisLiftedILOp ld_slr(RzAsmTriCoreContext *ctx, ut8 B, RzILOpPure *(*f)(RzILOpPure *, ut32)) {
@@ -1144,21 +1148,19 @@ static RzAnalysisLiftedILOp ld_slr_post_increment(RzAsmTriCoreContext *ctx, ut8 
 static RzAnalysisLiftedILOp ld_slro(RzAsmTriCoreContext *ctx, ut8 B, RzILOpPure *(*f)(RzILOpPure *, ut32)) {
 	TriCoreMem m = M(1);
 	return SEQ2(
-		SETL("EA", ADD(VARG(m.reg), U32(4 * m.disp))),
+		SETL("EA", ADD(VARG(m.reg), U32(m.disp))),
 		SETG_EA(R(0), B, f));
 }
 
 static RzAnalysisLiftedILOp ld_sro(RzAsmTriCoreContext *ctx, ut8 B, RzILOpPure *(*f)(RzILOpPure *, ut32)) {
 	TriCoreMem m = M(1);
 	return SEQ2(
-		SETL("EA", ADD(VARG(m.reg), U32(4 * m.disp))),
+		SETL("EA", ADD(VARG(m.reg), U32(m.disp))),
 		SETG_EA(R(0), B, f));
 }
 static RzAnalysisLiftedILOp st_sro(RzAsmTriCoreContext *ctx, ut8 B) {
 	TriCoreMem m = M(0);
-	const char *b = m.reg;
-	unsigned const4 = m.disp;
-	return STOREW(ADD(VARG(b), U32((ut64)B / 8 * const4)), UNSIGNED(B, VARG("a15")));
+	return STOREW(ADD(VARG(m.reg), U32(m.disp)), store_value(R(1), 0, B));
 }
 
 static RzAnalysisLiftedILOp st_ssr(RzAsmTriCoreContext *ctx, ut8 B) {
@@ -1175,40 +1177,43 @@ static RzAnalysisLiftedILOp st_ssr_post_incr(RzAsmTriCoreContext *ctx, ut8 B) {
 }
 static RzAnalysisLiftedILOp st_ssro(RzAsmTriCoreContext *ctx, ut8 B) {
 	TriCoreMem m = M(0);
-	return STOREW(ADD(VARG(m.reg), U32((ut64)B / 8 * m.disp)), UNSIGNED(B, VARG(R(1))));
+	return STOREW(ADD(VARG(m.reg), U32(m.disp)), UNSIGNED(B, VARG(R(1))));
 }
 
+/// \brief Loads the lower context from the variable EA (the words of PCXI and A11 are skipped)
 static RzAnalysisLiftedILOp load_lower_context() {
-	return SEQ4(SETG_MB("d4", 4, LOADW(Word_b, VARL("EA")), LOADW(Word_b, ADD(VARL("EA"), U32(4))), LOADW(Word_b, ADD(VARL("EA"), U32(8))), LOADW(Word_b, ADD(VARL("EA"), U32(12)))),
-		SETG_MB("a4", 4, LOADW(Word_b, ADD(VARL("EA"), U32(16))), LOADW(Word_b, ADD(VARL("EA"), U32(20))), LOADW(Word_b, ADD(VARL("EA"), U32(24))), LOADW(Word_b, ADD(VARL("EA"), U32(28)))),
-		SETG_MB("d0", 4, LOADW(Word_b, ADD(VARL("EA"), U32(32))), LOADW(Word_b, ADD(VARL("EA"), U32(36))), LOADW(Word_b, ADD(VARL("EA"), U32(40))), LOADW(Word_b, ADD(VARL("EA"), U32(44)))),
-		SETG_MB("a2", 2, LOADW(Word_b, ADD(VARL("EA"), U32(48))), LOADW(Word_b, ADD(VARL("EA"), U32(52)))));
+	return SEQ4(SETG_MB("a2", 2, LOADW(Word_b, ADD(VARL("EA"), U32(8))), LOADW(Word_b, ADD(VARL("EA"), U32(12)))),
+		SETG_MB("d0", 4, LOADW(Word_b, ADD(VARL("EA"), U32(16))), LOADW(Word_b, ADD(VARL("EA"), U32(20))), LOADW(Word_b, ADD(VARL("EA"), U32(24))), LOADW(Word_b, ADD(VARL("EA"), U32(28)))),
+		SETG_MB("a4", 4, LOADW(Word_b, ADD(VARL("EA"), U32(32))), LOADW(Word_b, ADD(VARL("EA"), U32(36))), LOADW(Word_b, ADD(VARL("EA"), U32(40))), LOADW(Word_b, ADD(VARL("EA"), U32(44)))),
+		SETG_MB("d4", 4, LOADW(Word_b, ADD(VARL("EA"), U32(48))), LOADW(Word_b, ADD(VARL("EA"), U32(52))), LOADW(Word_b, ADD(VARL("EA"), U32(56))), LOADW(Word_b, ADD(VARL("EA"), U32(60)))));
 }
 
+/// \brief Loads the upper context from the variable EA (the words of PCXI and PSW are skipped)
 static RzAnalysisLiftedILOp load_upper_context() {
-	return SEQ4(SETG_MB("d12", 4, LOADW(Word_b, VARL("EA")), LOADW(Word_b, ADD(VARL("EA"), U32(4))), LOADW(Word_b, ADD(VARL("EA"), U32(8))), LOADW(Word_b, ADD(VARL("EA"), U32(12)))),
-		SETG_MB("a12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(16))), LOADW(Word_b, ADD(VARL("EA"), U32(20))), LOADW(Word_b, ADD(VARL("EA"), U32(24))), LOADW(Word_b, ADD(VARL("EA"), U32(28)))),
-		SETG_MB("d8", 4, LOADW(Word_b, ADD(VARL("EA"), U32(32))), LOADW(Word_b, ADD(VARL("EA"), U32(36))), LOADW(Word_b, ADD(VARL("EA"), U32(40))), LOADW(Word_b, ADD(VARL("EA"), U32(44)))),
-		SETG_MB("a10", 2, LOADW(Word_b, ADD(VARL("EA"), U32(48))), LOADW(Word_b, ADD(VARL("EA"), U32(52)))));
+	return SEQ4(SETG_MB("a10", 2, LOADW(Word_b, ADD(VARL("EA"), U32(8))), LOADW(Word_b, ADD(VARL("EA"), U32(12)))),
+		SETG_MB("d8", 4, LOADW(Word_b, ADD(VARL("EA"), U32(16))), LOADW(Word_b, ADD(VARL("EA"), U32(20))), LOADW(Word_b, ADD(VARL("EA"), U32(24))), LOADW(Word_b, ADD(VARL("EA"), U32(28)))),
+		SETG_MB("a12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(32))), LOADW(Word_b, ADD(VARL("EA"), U32(36))), LOADW(Word_b, ADD(VARL("EA"), U32(40))), LOADW(Word_b, ADD(VARL("EA"), U32(44)))),
+		SETG_MB("d12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(48))), LOADW(Word_b, ADD(VARL("EA"), U32(52))), LOADW(Word_b, ADD(VARL("EA"), U32(56))), LOADW(Word_b, ADD(VARL("EA"), U32(60)))));
 }
 
-static RzAnalysisLiftedILOp st_lower_context(RzILOpPure *ea) {
-	return SEQ6(
+/// \brief Stores the lower context at \p ea
+static RzAnalysisLiftedILOp st_lower_context(RZ_NONNULL RZ_OWN RzILOpPure *ea) {
+	return SEQ5(
 		SETL("EA", ea),
-		ST_MB(VARL("EA"), 4, VARG("d12"), VARG("d13"), VARG("d14"), VARG("d15")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 4)), 4, VARG("a12"), VARG("a13"), VARG("a14"), VARG("a15")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 8)), 4, VARG("d8"), VARG("d9"), VARG("d10"), VARG("d11")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 12)), 2, VARG("a10"), VARG("a11")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 14)), 2, VARG("PSW"), VARG("PCXI")));
+		ST_MB(VARL("EA"), 4, VARG("PCXI"), VARG("a11"), VARG("a2"), VARG("a3")),
+		ST_MB(ADD(VARL("EA"), U32(16)), 4, VARG("d0"), VARG("d1"), VARG("d2"), VARG("d3")),
+		ST_MB(ADD(VARL("EA"), U32(32)), 4, VARG("a4"), VARG("a5"), VARG("a6"), VARG("a7")),
+		ST_MB(ADD(VARL("EA"), U32(48)), 4, VARG("d4"), VARG("d5"), VARG("d6"), VARG("d7")));
 }
-static RzAnalysisLiftedILOp st_upper_context(RzILOpPure *ea) {
-	return SEQ6(
+
+/// \brief Stores the upper context at \p ea
+static RzAnalysisLiftedILOp st_upper_context(RZ_NONNULL RZ_OWN RzILOpPure *ea) {
+	return SEQ5(
 		SETL("EA", ea),
-		ST_MB(VARL("EA"), 4, VARG("d4"), VARG("d5"), VARG("d6"), VARG("d7")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 4)), 4, VARG("a4"), VARG("a5"), VARG("a6"), VARG("a7")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 8)), 4, VARG("d0"), VARG("d1"), VARG("d2"), VARG("d3")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 12)), 2, VARG("a2"), VARG("a3")),
-		ST_MB(ADD(VARL("EA"), U32(Word_b / 8 * 14)), 2, VARG("a11"), VARG("PCXI")));
+		ST_MB(VARL("EA"), 4, VARG("PCXI"), VARG("PSW"), VARG("a10"), VARG("a11")),
+		ST_MB(ADD(VARL("EA"), U32(16)), 4, VARG("d8"), VARG("d9"), VARG("d10"), VARG("d11")),
+		ST_MB(ADD(VARL("EA"), U32(32)), 4, VARG("a12"), VARG("a13"), VARG("a14"), VARG("a15")),
+		ST_MB(ADD(VARL("EA"), U32(48)), 4, VARG("d12"), VARG("d13"), VARG("d14"), VARG("d15")));
 }
 
 static RzAnalysisLiftedILOp
@@ -1242,7 +1247,7 @@ lift_ld_op(RzAsmTriCoreContext *ctx) {
 		}
 		break;
 	}
-	case /*LD.Q ABS*/ 0x45: return ld_addr_abs(ctx, HalfWord_b, SHL0);
+	case /*LD.Q ABS*/ 0x45: return ld_addr_abs(ctx, HalfWord_b, Q16);
 	case /*LDLCX|LDUCX ABS*/ 0x15: {
 		ut8 s26_27 = extract32(ctx->word, 26, 2);
 		switch (s26_27) {
@@ -1287,8 +1292,8 @@ lift_ld_op(RzAsmTriCoreContext *ctx) {
 		case 0x12: return ld_circular(ctx, HalfWord_b, SEXT32, addr_circular_single);
 		case 0x03: return ld_bit_reverse(ctx, HalfWord_b, ZEXT32);
 		case 0x13: return ld_circular(ctx, HalfWord_b, ZEXT32, addr_circular_single);
-		case 0x08: return ld_bit_reverse(ctx, HalfWord_b, SHL0);
-		case 0x18: return ld_circular(ctx, HalfWord_b, SHL0, addr_circular_single);
+		case 0x08: return ld_bit_reverse(ctx, HalfWord_b, Q16);
+		case 0x18: return ld_circular(ctx, HalfWord_b, Q16, addr_circular_single);
 		case 0x04: return ld_bit_reverse(ctx, Word_b, NULL);
 		case 0x14: return ld_circular(ctx, HalfWord_b, NULL, addr_circular_2);
 		default: rz_warn_if_reached();
@@ -1348,10 +1353,10 @@ lift_ld_op(RzAsmTriCoreContext *ctx) {
 		case 0x13: return ld_pre_increment(ctx, HalfWord_b, ZEXT32);
 		case 0x28: {
 			// LD.Q D[a], A[b], off10 (BO)(Base + Short Offset Addressing Mode)
-			return ld_base_short_offset(ctx, HalfWord_b, SHL0);
+			return ld_base_short_offset(ctx, HalfWord_b, Q16);
 		}
-		case 0x08: return ld_post_increment(ctx, HalfWord_b, SHL0);
-		case 0x18: return ld_pre_increment(ctx, HalfWord_b, SHL0);
+		case 0x08: return ld_post_increment(ctx, HalfWord_b, Q16);
+		case 0x18: return ld_pre_increment(ctx, HalfWord_b, Q16);
 		case 0x24: {
 			// LD.W D[a], A[b], off10 (BO)(Base + Short Offset Addressing Mode)
 			return ld_base_short_offset(ctx, Word_b, NULL);
@@ -1478,7 +1483,7 @@ lift_st_op(RzAsmTriCoreContext *ctx) {
 		case 0x00: return st_bit_reverse(ctx, 0, Byte_b);
 		case 0x10: return st_circular(ctx, ST_8);
 		// ST.D
-		case 0x05: return st_bit_reverse(ctx, 0, Byte_b);
+		case 0x05: return st_bit_reverse(ctx, 0, DoubleWord_b);
 		case 0x15: return st_circular(ctx, ST_16x4);
 		// ST.DA
 		case 0x07: return st_bit_reverse(ctx, 0, DoubleWord_b);
@@ -1510,10 +1515,10 @@ lift_st_op(RzAsmTriCoreContext *ctx) {
 	case /*ST.B SSRO*/ 0x28: return st_ssro(ctx, Byte_b);
 
 	case /*ST.H BOL*/ 0xf9: return st_base_long_offset(ctx, HalfWord_b);
-	case /*ST.H SRO*/ 0xac: return st_sro(ctx, Word_b);
-	case /*ST.H SSR*/ 0xb4: return st_ssr(ctx, Word_b);
-	case /*ST.H SSR(post)*/ 0xa4: return st_ssr_post_incr(ctx, Word_b);
-	case /*ST.H SSRO*/ 0xa8: return st_ssro(ctx, Word_b);
+	case /*ST.H SRO*/ 0xac: return st_sro(ctx, HalfWord_b);
+	case /*ST.H SSR*/ 0xb4: return st_ssr(ctx, HalfWord_b);
+	case /*ST.H SSR(post)*/ 0xa4: return st_ssr_post_incr(ctx, HalfWord_b);
+	case /*ST.H SSRO*/ 0xa8: return st_ssro(ctx, HalfWord_b);
 
 	case /*ST.W BOL*/ 0x59: return st_base_long_offset(ctx, Word_b);
 	case /*ST.W SC*/ 0x78: return st_sc(ctx, Word_b);
@@ -1528,7 +1533,7 @@ lift_st_op(RzAsmTriCoreContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp load_MST(const char *reg) {
-	return STOREW(VARL("EA"), LOGOR(LOGAND(LOADW(Word_b, VARL("EA")), NEG(VARG_SUB(reg, 1))), LOGAND(VARG_SUB(reg, 0), VARG_SUB(reg, 1))));
+	return STOREW(VARL("EA"), LOGOR(LOGAND(LOADW(Word_b, VARL("EA")), LOGNOT(VARG_SUB(reg, 1))), LOGAND(VARG_SUB(reg, 0), VARG_SUB(reg, 1))));
 }
 
 static RzAnalysisLiftedILOp e_SWAP_W_ea(RzILOpPure *ea, const char *reg, RzILOpEffect *delay) {
@@ -1578,40 +1583,15 @@ static RzILOpPure *LIKE(RzILOpPure *x, ut32 y) {
 	return SN(x->op.bitv.value->len, y);
 }
 
-static RzILOpPure *f_ABS(RzILOpPure *a, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	RzILOpPure *val = NULL;
-	if (n || l) {
-		a = SIGNED(l, BITS32(a, n, l));
-	}
-	l = l ? l : 32;
-	val = LET("tmp", a,
-		ITE(SGE(VARLP("tmp"), SN(l, 0)), VARLP("tmp"), SUB(SN(l, 0), VARLP("tmp"))));
-	val = f ? f(val, UN(l, l)) : val;
-	return val;
-}
-static RzILOpPure *f_ABSDIF(RzILOpPure *a, RzILOpPure *b, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	RzILOpPure *val = NULL;
-	if (n || l) {
-		a = SIGNED(l, BITS32(a, n, l));
-		b = SIGNED(l, BITS32(b, n, l));
-	}
-	val = LET("a", a,
-		LET("b", b,
-			ITE(SGT(VARLP("a"), VARLP("b")), SUB(VARLP("a"), VARLP("b")), SUB(VARLP("b"), VARLP("a")))));
-	l = l ? l : 32;
-	val = f ? f(val, UN(l, l)) : val;
-	return val;
-}
-
 static RzILOpPure *packed_4byte(RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, RzILOpPure *d) {
-	return LOGOR(UNSIGNED(32, SHL0(a, 8 * 3)), LOGOR(UNSIGNED(32, SHL0(b, 8 * 2)), LOGOR(UNSIGNED(32, SHL0(c, 8 * 1)), UNSIGNED(32, d))));
+	return LOGOR(SHL0(UNSIGNED(32, a), 8 * 3), LOGOR(SHL0(UNSIGNED(32, b), 8 * 2), LOGOR(SHL0(UNSIGNED(32, c), 8 * 1), UNSIGNED(32, d))));
 }
 static RzILOpPure *packed_2halfword(RzILOpPure *a, RzILOpPure *b) {
-	return LOGOR(UNSIGNED(32, SHL0(a, 16 * 1)), UNSIGNED(32, b));
+	return LOGOR(SHL0(UNSIGNED(32, a), 16 * 1), UNSIGNED(32, b));
 }
 static RzILOpPure *packed_2word(
 	RzILOpPure *a, RzILOpPure *b) {
-	return LOGOR(UNSIGNED(64, SHL0(a, 32)), b ? UNSIGNED(64, b) : U64(0));
+	return LOGOR(SHL0(UNSIGNED(64, a), 32), b ? UNSIGNED(64, b) : U64(0));
 }
 static RzILOpPure *ssov(RzILOpPure *x, RzILOpPure *y) {
 	return LET(
@@ -1645,66 +1625,179 @@ static RzILOpPure *append_ssov(
 			APPEND(VARLP("_a"), VARLP("_b"))));
 }
 
-static RzILOpEffect *e_ABS(const char *r, RzILOpPure *a, unsigned n, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	RzILOpPure *val = NULL;
-	if (n == Word_b) {
-		val = f_ABS(a, 0, 0, f);
-	} else if (n == HalfWord_b) {
-		RzILOpPure *h1 = f_ABS(a, 16, 16, f);
-		RzILOpPure *h0 = f_ABS(DUP(a), 0, 16, f);
-		val = packed_2halfword(h1, h0);
-	} else if (n == Byte_b) {
-		RzILOpPure *b3 = f_ABS(a, 24, 8, f);
-		RzILOpPure *b2 = f_ABS(DUP(a), 16, 8, f);
-		RzILOpPure *b1 = f_ABS(DUP(a), 8, 8, f);
-		RzILOpPure *b0 = f_ABS(DUP(a), 0, 8, f);
-		val = packed_4byte(b3, b2, b1, b0);
+typedef RzILOpPure *(*FUNC_OP2)(RzILOpPure *x, RzILOpPure *y);
+
+/// \brief Appends the effect \p y to \p x, which can be missing or a single effect
+static RzILOpEffect *e_append(RZ_NULLABLE RZ_OWN RzILOpEffect *x, RZ_NONNULL RZ_OWN RzILOpEffect *y) {
+	if (!x) {
+		return y;
 	}
-	return SETG(r, val);
-}
-static RzILOpEffect *e_ABSDIF(const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	RzILOpPure *val = NULL;
-	if (n == Word_b) {
-		val = f_ABSDIF(a, b, 0, 0, f);
-	} else if (n == HalfWord_b) {
-		RzILOpPure *h1 = f_ABSDIF(a, b, 16, 16, f);
-		RzILOpPure *h0 = f_ABSDIF(DUP(a), DUP(b), 0, 16, f);
-		val = packed_2halfword(h1, h0);
-	} else if (n == Byte_b) {
-		RzILOpPure *b3 = f_ABSDIF(a, b, 24, 8, f);
-		RzILOpPure *b2 = f_ABSDIF(DUP(a), DUP(b), 16, 8, f);
-		RzILOpPure *b1 = f_ABSDIF(DUP(a), DUP(b), 8, 8, f);
-		RzILOpPure *b0 = f_ABSDIF(DUP(a), DUP(b), 0, 8, f);
-		val = packed_4byte(b3, b2, b1, b0);
-	}
-	return SETG(r, val);
+	return x->code == RZ_IL_OP_SEQ ? f_cons_(x, y) : SEQ2(x, y);
 }
 
-static RzILOpPure *f_ADDU(RzILOpPure *a, RzILOpPure *b, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	RzILOpPure *val = NULL;
-	if (n || l) {
-		a = UNSIGNED(l, BITS32(a, n, l));
-		b = UNSIGNED(l, BITS32(b, n, l));
-	}
-	l = l ? l : 32;
-	val = ADD(a, b);
-	val = f ? f(val, UN(l, l)) : val;
-	return val;
+/// \brief Extends \p x to \p n bits
+static RzILOpPure *f_extend(RZ_NONNULL RZ_OWN RzILOpPure *x, unsigned n, bool is_unsigned) {
+	return is_unsigned ? UNSIGNED(n, x) : SIGNED(n, x);
 }
-static RzILOpPure *f_ADDC(RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	RzILOpPure *val = NULL;
-	if (n || l) {
-		a = SIGNED(l, BITS32(a, n, l));
-		b = SIGNED(l, BITS32(b, n, l));
-	}
-	l = l ? l : 32;
-	val = ADD(a, ADD(b, c));
-	val = f ? f(val, UN(l, l)) : val;
-	return val;
+
+/// \brief Is the bit \p i of \p x set, for values of \p size bits
+static RzILOpPure *wide_bit(RZ_NONNULL RZ_OWN RzILOpPure *x, unsigned size, unsigned i) {
+	return NON_ZERO(LOGAND(SHR0(x, i), UN(size, 1)));
 }
-static RzILOpPure *carry(RzILOpPure *a, RzILOpPure *b, RzILOpPure *c) {
-	RzILOpPure *val = ADD(ADD(a, b), c);
-	return BITS32(val, 0, 1);
+
+/// \brief Does the exact result stored in the variable \p name of \p size bits not fit in \p n bits
+static RzILOpPure *wide_overflow(RZ_NONNULL const char *name, unsigned size, unsigned n, bool is_unsigned) {
+	return NE(VARL(name), f_extend(UNSIGNED(n, VARL(name)), size, is_unsigned));
+}
+
+/// \brief Advanced overflow of the exact result stored in the variable \p name: its upper two bits of \p n differ
+static RzILOpPure *wide_advanced_overflow(RZ_NONNULL const char *name, unsigned size, unsigned n) {
+	return XOR(wide_bit(VARL(name), size, n - 1), wide_bit(VARL(name), size, n - 2));
+}
+
+/**
+ * \brief Saturates to \p n bits the exact result stored in the variable \p name of \p size bits
+ * \param decreasing an unsigned result can only be out of range because it is negative
+ */
+static RzILOpPure *wide_saturate(RZ_NONNULL const char *name, unsigned size, unsigned n, bool is_unsigned, bool decreasing) {
+	const ut64 ones = n == 64 ? UT64_MAX : (1ULL << n) - 1;
+	RzILOpPure *limit = NULL;
+	if (is_unsigned) {
+		limit = UN(n, decreasing ? 0 : ones);
+	} else {
+		limit = ITE(MSB(VARL(name)), UN(n, (ones >> 1) + 1), UN(n, ones >> 1));
+	}
+	return ITE(wide_overflow(name, size, n, is_unsigned), limit, UNSIGNED(n, VARL(name)));
+}
+
+/// \brief Updates the PSW bits V, SV, AV and SAV
+static RzILOpEffect *e_status(RZ_NONNULL RZ_OWN RzILOpPure *overflow, RZ_NONNULL RZ_OWN RzILOpPure *advanced_overflow) {
+	return SEQ6(
+		SETL("overflow", overflow),
+		SETL("advanced_overflow", advanced_overflow),
+		set_PSW_V(BOOL_TO_BV32(VARL("overflow"))),
+		set_PSW_AV(BOOL_TO_BV32(VARL("advanced_overflow"))),
+		BRANCH(VARL("overflow"), set_PSW_SV(U32(1)), NOP()),
+		BRANCH(VARL("advanced_overflow"), set_PSW_SAV(U32(1)), NOP()));
+}
+
+/**
+ * \brief Arithmetic operation on words or on packed halfwords or bytes, which updates the status bits
+ *
+ * The operation is computed on extended operands, so its result is exact and the overflow
+ * and the saturation can be derived from it.
+ *
+ * \param r the destination register
+ * \param a the first 32-bit operand
+ * \param b the second 32-bit operand
+ * \param op the operation to be executed on the (extended) operands
+ * \param n the size in bits of the elements
+ * \param is_unsigned the operands and the result are unsigned
+ * \param saturate the result is saturated
+ */
+static RzILOpEffect *e_arith(RZ_NONNULL const char *r, RZ_NONNULL RZ_OWN RzILOpPure *a, RZ_NONNULL RZ_OWN RzILOpPure *b,
+	RZ_NONNULL FUNC_OP2 op, unsigned n, bool is_unsigned, bool saturate) {
+	static const char *const names[] = { "wide0", "wide1", "wide2", "wide3" };
+	const bool decreasing = op == rz_il_op_new_sub;
+	if (n == Word_b) {
+		RzILOpPure *value = saturate ? wide_saturate(names[0], 64, n, is_unsigned, decreasing) : op(DUP(a), DUP(b));
+		return f_cons_(
+			SEQ2(SETL(names[0], op(f_extend(a, 64, is_unsigned), f_extend(b, 64, is_unsigned))),
+				SETG(r, value)),
+			e_status(wide_overflow(names[0], 64, n, is_unsigned), wide_advanced_overflow(names[0], 64, n)));
+	}
+	RzILOpEffect *e = NULL;
+	RzILOpPure *value = NULL;
+	RzILOpPure *ov = NULL;
+	RzILOpPure *av = NULL;
+	for (unsigned i = 0; i < Word_b / n; ++i) {
+		RzILOpPure *x = f_extend(UNSIGNED(n, SHR0(i ? DUP(a) : a, i * n)), 32, is_unsigned);
+		RzILOpPure *y = f_extend(UNSIGNED(n, SHR0(i ? DUP(b) : b, i * n)), 32, is_unsigned);
+		e = e_append(e, SETL(names[i], op(x, y)));
+		RzILOpPure *part = saturate ? wide_saturate(names[i], 32, n, is_unsigned, decreasing) : UNSIGNED(n, VARL(names[i]));
+		value = value ? APPEND(part, value) : part;
+		RzILOpPure *lane_ov = wide_overflow(names[i], 32, n, is_unsigned);
+		ov = ov ? OR(ov, lane_ov) : lane_ov;
+		RzILOpPure *lane_av = wide_advanced_overflow(names[i], 32, n);
+		av = av ? OR(av, lane_av) : lane_av;
+	}
+	return f_cons_(e_append(e, SETG(r, value)), e_status(ov, av));
+}
+
+/// \brief Absolute value of the difference of two signed values
+static RzILOpPure *f_absdif(RZ_NONNULL RZ_OWN RzILOpPure *x, RZ_NONNULL RZ_OWN RzILOpPure *y) {
+	return ITE(SLT(x, y), SUB(DUP(y), DUP(x)), SUB(DUP(x), DUP(y)));
+}
+
+/// \brief Absolute value of \p x, the second operand is unused and always 0
+static RzILOpPure *f_abs0(RZ_NONNULL RZ_OWN RzILOpPure *x, RZ_NONNULL RZ_OWN RzILOpPure *y) {
+	return ITE(SLT(x, y), NEG(DUP(x)), DUP(x));
+}
+
+/// \brief ADD/SUB of words executed only when the condition is true, otherwise \p a is moved to \p r
+static RzILOpEffect *e_arith_cond(RZ_NONNULL const char *r, RZ_NONNULL RZ_OWN RzILOpPure *cond,
+	RZ_NONNULL RZ_OWN RzILOpPure *a, RZ_NONNULL RZ_OWN RzILOpPure *b, RZ_NONNULL FUNC_OP2 op) {
+	return SEQ4(
+		SETL("condition", cond),
+		SETL("wide0", op(SIGNED(64, a), SIGNED(64, b))),
+		SETG(r, ITE(VARL("condition"), op(DUP(a), DUP(b)), DUP(a))),
+		BRANCH(VARL("condition"), e_status(wide_overflow("wide0", 64, 32, false), wide_advanced_overflow("wide0", 64, 32)), NOP()));
+}
+
+/**
+ * \brief Addition or subtraction which also updates the carry bit (ADDC, ADDX, SUBC and SUBX)
+ * \param extended use the PSW carry as input
+ */
+static RzILOpEffect *e_arith_carry(RZ_NONNULL const char *r, RZ_NONNULL RZ_OWN RzILOpPure *a, RZ_NONNULL RZ_OWN RzILOpPure *b,
+	bool subtract, bool extended) {
+	RzILOpPure *value = subtract ? SUB(a, b) : ADD(a, b);
+	RzILOpPure *carry_in = extended ? PSW_C() : U32(subtract ? 1 : 0);
+	if (extended) {
+		value = ADD(value, subtract ? SUB(VARL("carry_in"), U32(1)) : VARL("carry_in"));
+	}
+	// a - b is a + ~b + 1
+	RzILOpPure *y = subtract ? LOGNOT(DUP(b)) : DUP(b);
+	return f_cons_(
+		SEQ5(
+			SETL("carry_in", carry_in),
+			SETL("wide0", ADD(ADD(SIGNED(64, DUP(a)), SIGNED(64, y)), UNSIGNED(64, VARL("carry_in")))),
+			SETL("carry_out", wide_bit(ADD(ADD(UNSIGNED(64, DUP(a)), UNSIGNED(64, DUP(y))), UNSIGNED(64, VARL("carry_in"))), 64, 32)),
+			SETG(r, value),
+			set_PSW_C(BOOL_TO_BV32(VARL("carry_out")))),
+		e_status(wide_overflow("wide0", 64, 32, false), wide_advanced_overflow("wide0", 64, 32)));
+}
+
+/// \brief Multiplication of two words with a 64-bit result, which cannot overflow
+static RzILOpEffect *e_mul64(RZ_NONNULL const char *r, RZ_NONNULL RZ_OWN RzILOpPure *a, RZ_NONNULL RZ_OWN RzILOpPure *b, bool is_unsigned) {
+	return f_cons_(
+		SEQ2(SETL("wide0", MUL(f_extend(a, 64, is_unsigned), f_extend(b, 64, is_unsigned))),
+			SETG(r, VARL("wide0"))),
+		e_status(IL_FALSE, wide_advanced_overflow("wide0", 64, 64)));
+}
+
+/**
+ * \brief Multiply-add and multiply-subtract of words
+ * \param r the destination register, an extended one when the accumulator has 64 bits
+ * \param acc the accumulator, of \p n bits
+ * \param x the first 32-bit factor
+ * \param y the second 32-bit factor
+ * \param op the operation between the accumulator and the product
+ */
+static RzILOpEffect *e_mac(RZ_NONNULL const char *r, RZ_NONNULL RZ_OWN RzILOpPure *acc, RZ_NONNULL RZ_OWN RzILOpPure *x, RZ_NONNULL RZ_OWN RzILOpPure *y,
+	RZ_NONNULL FUNC_OP2 op, unsigned n, bool is_unsigned, bool saturate) {
+	// any result fits in 72 bits; a signed product plus a word still fits in 64 bits
+	const unsigned size = n == 32 && !is_unsigned ? 64 : 72;
+	RzILOpPure *product = MUL(f_extend(x, 64, is_unsigned), f_extend(y, 64, is_unsigned));
+	RzILOpPure *value = NULL;
+	if (saturate) {
+		value = wide_saturate("wide0", size, n, is_unsigned, op == rz_il_op_new_sub);
+	} else {
+		value = op(DUP(acc), n == 32 ? MUL(DUP(x), DUP(y)) : DUP(product));
+	}
+	return f_cons_(
+		SEQ2(SETL("wide0", op(f_extend(acc, size, is_unsigned), size == 64 ? product : f_extend(product, size, is_unsigned))),
+			SETG(r, value)),
+		e_status(wide_overflow("wide0", size, n, is_unsigned), wide_advanced_overflow("wide0", size, n)));
 }
 
 static RzAnalysisLiftedILOp f_overflow32(
@@ -1716,11 +1809,6 @@ static RzAnalysisLiftedILOp f_overflow32(
 	f_cons(e, BRANCH(VARL("overflow"), set_PSW_SV(U32(1)), NOP()));
 	f_cons(e, BRANCH(VARL("advanced_overflow"), set_PSW_SAV(U32(1)), NOP()));
 	return e;
-}
-static RzAnalysisLiftedILOp f_overflow32_carry(
-	RzAnalysisLiftedILOp e) {
-	f_cons(e, set_PSW_C(BOOL_TO_BV32(VARL("carry_out"))));
-	return f_overflow32(e);
 }
 static RzAnalysisLiftedILOp f_overflow64(
 	RzAnalysisLiftedILOp e) {
@@ -1744,87 +1832,27 @@ static RzAnalysisLiftedILOp f_overflow32x2(
 	f_cons(e, BRANCH(VARL("overflow"), set_PSW_SV(U32(1)), NOP()));
 	return f_cons_(e, BRANCH(VARL("advanced_overflow"), set_PSW_SAV(U32(1)), NOP()));
 }
-static RzAnalysisLiftedILOp f_overflow16x2(
-	RzAnalysisLiftedILOp e, const char *n1, const char *n0) {
-	f_cons(e, SETL("ov1", OR(UGT(VARL(n1), S16(0x7FFF)), SLT(VARL(n1), S16(-0x8000)))));
-	f_cons(e, SETL("ov0", OR(UGT(VARL(n0), S16(0x7FFF)), SLT(VARL(n0), S16(-0x8000)))));
-	f_cons(e, SETL("overflow", OR(VARL("ov1"), VARL("ov0"))));
-	f_cons(e, SETL("aov1", XOR(BIT16(VARL(n1), 15), BIT16(VARL(n1), 14))));
-	f_cons(e, SETL("aov0", XOR(BIT16(VARL(n0), 15), BIT16(VARL(n0), 14))));
-	f_cons(e, SETL("advanced_overflow", OR(VARL("aov1"), VARL("aov0"))));
-	f_cons(e, set_PSW_V(BOOL_TO_BV32(VARL("overflow"))));
-	f_cons(e, set_PSW_AV(BOOL_TO_BV32(VARL("advanced_overflow"))));
-	f_cons(e, BRANCH(VARL("overflow"), set_PSW_SV(U32(1)), NOP()));
-	return f_cons_(e, BRANCH(VARL("advanced_overflow"), set_PSW_SAV(U32(1)), NOP()));
-}
-static RzAnalysisLiftedILOp f_overflow8x4(
-	RzAnalysisLiftedILOp e, const char *n3, const char *n2, const char *n1, const char *n0) {
-	f_cons(e, SETL("ov3", OR(UGT(VARL(n3), U8(0x7F)), SLT(VARL(n3), S8(-0x80)))));
-	f_cons(e, SETL("ov2", OR(UGT(VARL(n2), U8(0x7F)), SLT(VARL(n2), S8(-0x80)))));
-	f_cons(e, SETL("ov1", OR(UGT(VARL(n1), U8(0x7F)), SLT(VARL(n1), S8(-0x80)))));
-	f_cons(e, SETL("ov0", OR(UGT(VARL(n0), U8(0x7F)), SLT(VARL(n0), S8(-0x80)))));
-	f_cons(e, SETL("overflow", OR(OR(VARL("ov1"), VARL("ov0")), OR(VARL("ov3"), VARL("ov2")))));
-	f_cons(e, SETL("aov3", XOR(BIT8(VARL(n3), 7), BIT8(VARL(n3), 6))));
-	f_cons(e, SETL("aov2", XOR(BIT8(VARL(n2), 7), BIT8(VARL(n2), 6))));
-	f_cons(e, SETL("aov1", XOR(BIT8(VARL(n1), 7), BIT8(VARL(n1), 6))));
-	f_cons(e, SETL("aov0", XOR(BIT8(VARL(n0), 7), BIT8(VARL(n0), 6))));
-	f_cons(e, SETL("advanced_overflow", OR(OR(VARL("aov1"), VARL("aov0")), OR(VARL("aov3"), VARL("aov2")))));
-	f_cons(e, set_PSW_V(BOOL_TO_BV32(VARL("overflow"))));
-	f_cons(e, set_PSW_AV(BOOL_TO_BV32(VARL("advanced_overflow"))));
-	f_cons(e, BRANCH(VARL("overflow"), set_PSW_SV(U32(1)), NOP()));
-	return f_cons_(e, BRANCH(VARL("advanced_overflow"), set_PSW_SAV(U32(1)), NOP()));
-}
-
-static RzILOpEffect *packed_op2_(
-	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *a, RzILOpPure *b, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)),
-	RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y),
-	bool status_overflow) {
-
-	RzILOpEffect *e = NULL;
-	if (n == Word_b) {
-		e = SEQ2(SETL("result", op(a, b, 0, 0, f)),
-			SETG(r, VARL("result")));
-		if (status_overflow) {
-			return f_overflow32(e);
-		}
-	} else if (n == HalfWord_b) {
-		e = SEQ4(SETL("result_hw1", op(a, b, 16, 16, f)),
-			SETL("result_hw0", op(DUP(a), DUP(b), 0, 16, f)),
-			SETL("result", packed_2halfword(VARL("result_hw1"), VARL("result_hw0"))),
-			SETG(r, VARL("result")));
-		if (status_overflow) {
-			return f_overflow16x2(e, "result_hw1", "result_hw0");
-		}
-	} else if (n == Byte_b) {
-		e = SEQ6(SETL("result_byte3", op(a, b, 24, 8, f)),
-			SETL("result_byte2", op(DUP(a), DUP(b), 16, 8, f)),
-			SETL("result_byte1", op(DUP(a), DUP(b), 8, 8, f)),
-			SETL("result_byte0", op(DUP(a), DUP(b), 0, 8, f)),
-			SETL("result", packed_4byte(VARL("result_byte3"), VARL("result_byte2"), VARL("result_byte1"), VARL("result_byte0"))),
-			SETG(r, VARL("result")));
-		if (status_overflow) {
-			return f_overflow8x4(e, "result_byte3", "result_byte2", "result_byte1", "result_byte0");
-		}
-	}
-	return e;
-}
-
 static RzILOpEffect *packed_op2(
 	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
 	RzILOpPure *(*op)(RzILOpPure *a, RzILOpPure *b, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)),
 	RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	return packed_op2_(r, a, b, n, op, f, false);
-}
-static RzILOpEffect *packed_op2_ov(
-	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *a, RzILOpPure *b, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)),
-	RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	return packed_op2_(r, a, b, n, op, f, true);
+	if (n == Word_b) {
+		return SETG(r, op(a, b, 0, 0, f));
+	} else if (n == HalfWord_b) {
+		return SEQ3(SETL("result_hw1", op(a, b, 16, 16, f)),
+			SETL("result_hw0", op(DUP(a), DUP(b), 0, 16, f)),
+			SETG(r, packed_2halfword(VARL("result_hw1"), VARL("result_hw0"))));
+	} else if (n == Byte_b) {
+		return SEQ5(SETL("result_byte3", op(a, b, 24, 8, f)),
+			SETL("result_byte2", op(DUP(a), DUP(b), 16, 8, f)),
+			SETL("result_byte1", op(DUP(a), DUP(b), 8, 8, f)),
+			SETL("result_byte0", op(DUP(a), DUP(b), 0, 8, f)),
+			SETG(r, packed_4byte(VARL("result_byte3"), VARL("result_byte2"), VARL("result_byte1"), VARL("result_byte0"))));
+	}
+	rz_warn_if_reached();
+	return NULL;
 }
 
-typedef RzILOpPure *(*FUNC_OP2)(RzILOpPure *x, RzILOpPure *y);
-typedef RzILOpPure *(*FUNC_OP3)(RzILOpPure *x, RzILOpPure *y, RzILOpPure *z);
 #define ONES32(l) U32((1ULL << l) - 1ULL)
 #define ONES64(l) U64((1ULL << l) - 1ULL)
 static RzILOpPure *f_op2_raw(
@@ -1839,7 +1867,7 @@ static RzILOpPure *f_op2_raw(
 static RzILOpPure *f_op2_cmp(
 	RzILOpPure *a, RzILOpPure *b, unsigned i, unsigned l,
 	FUNC_OP2 op) {
-	return ITE(f_op2_raw(a, b, i, l, op), ONES32(l), U32(0));
+	return ITE(f_op2_raw(a, b, i, l, op), ONES32((l ? l : 32)), U32(0));
 }
 static RzILOpEffect *packed_op2_cmp(
 	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
@@ -1851,8 +1879,8 @@ static RzILOpPure *f_op2_minmax(
 	RzILOpPure *a, RzILOpPure *b, unsigned i, unsigned l,
 	FUNC_OP2 op) {
 	if (i || (l && l != 32)) {
-		a = BITS32(a, i, l);
-		b = BITS32(b, i, l);
+		a = UNSIGNED(l, SHR0(a, i));
+		b = UNSIGNED(l, SHR0(b, i));
 	}
 	return LET("a", a, LET("b", b, ITE(op(VARLP("a"), VARLP("b")), VARLP("a"), VARLP("b"))));
 }
@@ -1860,127 +1888,6 @@ static RzILOpEffect *packed_op2_minmax(
 	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
 	FUNC_OP2 op) {
 	return packed_op2(r, a, b, n, f_op2_minmax, op);
-}
-
-static RzILOpEffect *packed_op2_raw(
-	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *x, RzILOpPure *y)) {
-	return packed_op2(r, a, b, n, f_op2_raw, op);
-}
-
-static RzILOpEffect *packed_op2_s(
-	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *x, RzILOpPure *y),
-	RzILOpPure *(*fini)(RzILOpPure *x, RzILOpPure *y),
-	bool ov) {
-
-	RzILOpEffect *e = NULL;
-	if (n == Word_b || n == DoubleWord_b) {
-		e = SEQ2(SETL("result", !fini ? op(a, b) : fini(op(a, b), UN(n, n))),
-			SETG(r, VARL("result")));
-		if (ov) {
-			if (n == Word_b) {
-				return f_overflow32(e);
-			} else {
-				return f_overflow64(e);
-			}
-		}
-	} else if (n == HalfWord_b) {
-		e = SEQ4(SETL("result_hw1", !fini ? f_op2_raw(a, b, 16, 16, op) : fini(f_op2_raw(a, b, 16, 16, op), U16(16))),
-			SETL("result_hw0", !fini ? f_op2_raw(DUP(a), DUP(b), 0, 16, op) : fini(f_op2_raw(DUP(a), DUP(b), 0, 16, op), U16(16))),
-			SETL("result", packed_2halfword(VARL("result_hw1"), VARL("result_hw0"))),
-			SETG(r, VARL("result")));
-		if (ov) {
-			return f_overflow16x2(e, "result_hw1", "result_hw0");
-		}
-	} else if (n == Byte_b) {
-		e = SEQ6(SETL("result_byte3", !fini ? f_op2_raw(a, b, 24, 8, op) : fini(f_op2_raw(a, b, 24, 8, op), U8(8))),
-			SETL("result_byte2", !fini ? f_op2_raw(DUP(a), DUP(b), 16, 8, op) : fini(f_op2_raw(DUP(a), DUP(b), 16, 8, op), U8(8))),
-			SETL("result_byte1", !fini ? f_op2_raw(DUP(a), DUP(b), 8, 8, op) : fini(f_op2_raw(DUP(a), DUP(b), 8, 8, op), U8(8))),
-			SETL("result_byte0", !fini ? f_op2_raw(DUP(a), DUP(b), 0, 8, op) : fini(f_op2_raw(DUP(a), DUP(b), 0, 8, op), U8(8))),
-			SETL("result", packed_4byte(VARL("result_byte3"), VARL("result_byte2"), VARL("result_byte1"), VARL("result_byte0"))),
-			SETG(r, VARL("result")));
-		if (ov) {
-			return f_overflow8x4(e, "result_byte3", "result_byte2", "result_byte1", "result_byte0");
-		}
-	}
-	return e;
-}
-
-static RzILOpEffect *e_op2_cond(
-	const char *r, RzILOpPure *a, RzILOpPure *b, RzILOpPure *cond,
-	RzILOpPure *(*op)(RzILOpPure *x, RzILOpPure *y)) {
-
-	return SEQ4(
-		SETL("condition", cond),
-		SETL("result", ITE(VARL("condition"), op(a, b), DUP(a))),
-		SETG(r, VARL("result")),
-		status_conditional(VARL("condition")));
-}
-
-static RzILOpEffect *packed_op2_sov(
-	const char *r, RzILOpPure *a, RzILOpPure *b, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *x, RzILOpPure *y),
-	RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	return packed_op2_s(r, a, b, n, op, f, true);
-}
-
-static RzILOpEffect *packed_op3_(
-	const char *r, RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)),
-	RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y), bool ov) {
-
-	RzILOpEffect *e = NULL;
-	if (n == Word_b) {
-		e = SEQ2(SETL("result", op(a, b, c, 0, 0, f)),
-			SETG(r, VARL("result")));
-		if (ov) {
-			return f_overflow32(e);
-		}
-	} else if (n == HalfWord_b) {
-		e = SEQ4(SETL("result_hw1", op(a, b, c, 16, 16, f)),
-			SETL("result_hw0", op(DUP(a), DUP(b), DUP(c), 0, 16, f)),
-			SETL("result", packed_2halfword(VARL("result_hw1"), VARL("result_hw0"))),
-			SETG(r, VARL("result")));
-		if (ov) {
-			return f_overflow16x2(e, "result_hw1", "result_hw0");
-		}
-	} else if (n == Byte_b) {
-		e = SEQ6(SETL("result_byte3", op(a, b, c, 24, 8, f)),
-			SETL("result_byte2", op(DUP(a), DUP(b), DUP(c), 16, 8, f)),
-			SETL("result_byte1", op(DUP(a), DUP(b), DUP(c), 8, 8, f)),
-			SETL("result_byte0", op(DUP(a), DUP(b), DUP(c), 0, 8, f)),
-			SETL("result", packed_4byte(VARL("result_byte3"), VARL("result_byte2"), VARL("result_byte1"), VARL("result_byte0"))),
-			SETG(r, VARL("result")));
-		if (ov) {
-			return f_overflow8x4(e, "result_byte3", "result_byte2", "result_byte1", "result_byte0");
-		}
-	}
-	return e;
-}
-static RzILOpEffect *packed_op3(
-	const char *r, RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)),
-	RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	return packed_op3_(r, a, b, c, n, op, f, false);
-}
-static RzILOpEffect *packed_op3_ov(
-	const char *r, RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, unsigned n,
-	RzILOpPure *(*op)(RzILOpPure *a, RzILOpPure *b, RzILOpPure *c, unsigned n, unsigned l, RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)),
-	RzILOpPure *(*f)(RzILOpPure *x, RzILOpPure *y)) {
-	return packed_op3_(r, a, b, c, n, op, f, true);
-}
-
-static RzILOpPure *suov(RzILOpPure *x, RzILOpPure *y) {
-	return LET(
-		"x", x,
-		LET("y", y,
-			LET("max_pos", SUB(SHIFTL0(LIKE(y, 1), VARLP("y")), LIKE(y, 1)),
-				ITE(SGT(VARLP("x"), VARLP("max_pos")), VARLP("max_pos"),
-					ITE(SLT(VARLP("x"), LIKE(y, 0)), LIKE(y, 0), VARLP("x"))))));
-}
-static RzILOpPure *suov_n(RzILOpPure *x, unsigned n) {
-	return suov(x, UN(n, n));
 }
 
 static RzILOpPure *EA_ret() {
@@ -1992,16 +1899,16 @@ static RzILOpPure *EA_ret() {
 static RzAnalysisLiftedILOp lift_ret(const RzAsmTriCoreContext *ctx) {
 	RzILOpEffect *e4 = SETL("PC", LOGAND(VARG("a11"), U32(~0U - 1)));
 	RzILOpEffect *e5 = SETL("EA", EA_ret());
-	RzILOpEffect *e61 = SETL("new_PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 15))));
-	RzILOpEffect *e62 = SETL("new_PSW", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 14))));
-	RzILOpEffect *e63 = SETG_MB("a10", 2, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 13))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 12))));
-	RzILOpEffect *e64 = SETG_MB("d8", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 11))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 10))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 9))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 8))));
-	RzILOpEffect *e65 = SETG_MB("a12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 7))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 6))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 5))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 4))));
-	RzILOpEffect *e66 = SETG_MB("d12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 3))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 2))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 1))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 0))));
+	RzILOpEffect *e61 = SETL("new_PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 0))));
+	RzILOpEffect *e62 = SETL("new_PSW", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 1))));
+	RzILOpEffect *e63 = SETG_MB("a10", 2, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 2))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 3))));
+	RzILOpEffect *e64 = SETG_MB("d8", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 4))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 5))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 6))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 7))));
+	RzILOpEffect *e65 = SETG_MB("a12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 8))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 9))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 10))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 11))));
+	RzILOpEffect *e66 = SETG_MB("d12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 12))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 13))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 14))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 15))));
 	RzILOpEffect *e7 = STOREW(VARL("EA"), VARG("FCX"));
 	RzILOpEffect *e8 = SETG("FCX", BITS32_U(VARG("FCX"), 0, 20, BITS32(VARG("PCXI"), 0, 20)));
 	RzILOpEffect *e9 = SETG("PCXI", VARL("new_PCXI"));
-	RzILOpEffect *e10 = SETG("PSW", LOGOR(BITS32(VARL("new_PSW"), 26, 6), LOGOR(BITS32(VARL("new_PSW"), 0, 24), BITS32(VARG("PSW"), 24, 2))));
+	RzILOpEffect *e10 = SETG("PSW", LOGOR(LOGAND(VARL("new_PSW"), U32(0xfcffffff)), LOGAND(VARG("PSW"), U32(0x03000000))));
 	RzILOpEffect *e11 = JMP(VARL("PC"));
 	RzILOpEffect *e = SEQN(13, e4, e5, e61, e62, e63, e64, e65, e66, e7, e8, e9, e10, e11);
 	return SEQ4(
@@ -2016,12 +1923,12 @@ static RzAnalysisLiftedILOp lift_rfe(const RzAsmTriCoreContext *ctx) {
 	RzILOpEffect *e3 = set_ICR_IE(PCXI_PIE(ctx->mode));
 	RzILOpEffect *e4 = set_ICR_CCPN(PCXI_PCPN(ctx->mode));
 	RzILOpEffect *e5 = SETL("EA", EA_ret());
-	RzILOpEffect *e61 = SETL("new_PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 15))));
-	RzILOpEffect *e62 = SETG("PSW", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 14))));
-	RzILOpEffect *e63 = SETG_MB("a10", 2, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 13))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 12))));
-	RzILOpEffect *e64 = SETG_MB("d8", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 11))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 10))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 9))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 8))));
-	RzILOpEffect *e65 = SETG_MB("a12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 7))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 6))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 5))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 4))));
-	RzILOpEffect *e66 = SETG_MB("d12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 3))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 2))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 1))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 0))));
+	RzILOpEffect *e61 = SETL("new_PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 0))));
+	RzILOpEffect *e62 = SETG("PSW", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 1))));
+	RzILOpEffect *e63 = SETG_MB("a10", 2, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 2))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 3))));
+	RzILOpEffect *e64 = SETG_MB("d8", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 4))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 5))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 6))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 7))));
+	RzILOpEffect *e65 = SETG_MB("a12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 8))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 9))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 10))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 11))));
+	RzILOpEffect *e66 = SETG_MB("d12", 4, LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 12))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 13))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 14))), LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 15))));
 	RzILOpEffect *e7 = STOREW(VARL("EA"), VARG("FCX"));
 	RzILOpEffect *e8 = SETG("FCX", BITS32_U(VARG("FCX"), 0, 20, BITS32(VARG("PCXI"), 0, 20)));
 	RzILOpEffect *e9 = SETG("PCXI", VARL("new_PCXI"));
@@ -2040,10 +1947,10 @@ static RzAnalysisLiftedILOp lift_rfm(const RzAsmTriCoreContext *ctx) {
 		set_ICR_IE(PCXI_PIE(ctx->mode)),
 		set_ICR_CCPN(PCXI_PCPN(ctx->mode)),
 		SETL("EA", VARG("DCX")),
-		SETG("PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(3)))),
-		SETG("PSW", LOADW(Word_b, ADD(VARL("EA"), U32(2)))),
-		SETG("a10", LOADW(Word_b, ADD(VARL("EA"), U32(1)))),
-		SETG("a11", LOADW(Word_b, ADD(VARL("EA"), U32(0)))),
+		SETG("PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 3)))),
+		SETG("PSW", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 2)))),
+		SETG("a10", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 1)))),
+		SETG("a11", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 0)))),
 		set_DBGTCR_DTA(U32(0)));
 	return SEQ2(
 		BRANCH(NE(PSW_IO(), U32(0b10)), trap(PRIV), NOP()),
@@ -2054,89 +1961,63 @@ static RzAnalysisLiftedILOp lift_add(RzAsmTriCoreContext *ctx) {
 	switch (OPC1) {
 	case 0x8b: {
 		switch (extract32(ctx->word, 21, 7)) {
-		case 0x00: return packed_op2_sov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Word_b, rz_il_op_new_add, NULL);
-		case 0x05: return SEQ2(
-			packed_op3_ov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), PSW_C(), Word_b, f_ADDC, NULL),
-			set_PSW_C(carry(VARG(R(1)), sign_ext32_bv(I(2), 9), PSW_C())));
-		case 0x02: return packed_op2_sov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Word_b, rz_il_op_new_add, ssov);
-		case /*ADDS.U RC*/ 0x03: return packed_op2_sov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Word_b, rz_il_op_new_add, suov);
-		case /*ADDX RC*/ 0x04: return SEQ2(
-			packed_op3_ov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), S32(0), Word_b, f_ADDC, NULL),
-			set_PSW_C(carry(VARG(R(1)), sign_ext32_bv(I(2), 9), S32(0))));
+		case 0x00: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_add, Word_b, false, false);
+		case 0x05: return e_arith_carry(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), false, true);
+		case 0x02: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_add, Word_b, false, true);
+		case /*ADDS.U RC*/ 0x03: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_add, Word_b, true, true);
+		case /*ADDX RC*/ 0x04: return e_arith_carry(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), false, false);
 		default: break;
 		}
 		break;
 	}
 	case 0x0b: {
 		switch (extract32(ctx->word, 20, 8)) {
-		case 0x00: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_add, NULL);
-		case 0x40: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Byte_b, rz_il_op_new_add, NULL);
-		case 0x60: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, rz_il_op_new_add, NULL);
-		case 0x05: return SEQ2(
-			packed_op3(R(0), VARG(R(1)), VARG(R(2)), PSW_C(), Word_b, f_ADDC, NULL),
-			set_PSW_C(carry(VARG(R(1)), VARG(R(2)), PSW_C())));
-		case /*ADDS RR*/ 0x02: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_add, ssov);
-		case /*ADDS.U RR*/ 0x03: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_add, suov);
-		case /*ADDS.H RR*/ 0x62: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, rz_il_op_new_add, suov);
-		case /*ADDS.HU RR*/ 0x63: return packed_op2_ov(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, f_ADDU, suov);
-		case /*ADDX RR*/ 0x04: return SEQ2(
-			packed_op3(R(0), VARG(R(1)), VARG(R(2)), S32(0), Word_b, f_ADDC, NULL),
-			set_PSW_C(carry(VARG(R(1)), VARG(R(2)), S32(0))));
+		case 0x00: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, Word_b, false, false);
+		case 0x40: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, Byte_b, false, false);
+		case 0x60: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, HalfWord_b, false, false);
+		case 0x05: return e_arith_carry(R(0), VARG(R(1)), VARG(R(2)), false, true);
+		case /*ADDS RR*/ 0x02: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, Word_b, false, true);
+		case /*ADDS.U RR*/ 0x03: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, Word_b, true, true);
+		case /*ADDS.H RR*/ 0x62: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, HalfWord_b, false, true);
+		case /*ADDS.HU RR*/ 0x63: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, HalfWord_b, true, true);
+		case /*ADDX RR*/ 0x04: return e_arith_carry(R(0), VARG(R(1)), VARG(R(2)), false, false);
 		default: break;
 		}
 		break;
 	}
-	case 0xc2: return packed_op2_sov(R(0), VARG(R(0)), sign_ext32_bv(I(1), 4), Word_b, rz_il_op_new_add, NULL);
+	case 0xc2: return e_arith(R(0), VARG(R(0)), sign_ext32_bv(I(1), 4), rz_il_op_new_add, Word_b, false, false);
 	case 0x92:
-	case 0x9a: return packed_op2_sov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 4), Word_b, rz_il_op_new_add, NULL);
-	case 0x42: return packed_op2_sov(R(0), VARG(R(0)), VARG(R(1)), Word_b, rz_il_op_new_add, NULL);
+	case 0x9a: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 4), rz_il_op_new_add, Word_b, false, false);
+	case 0x42: return e_arith(R(0), VARG(R(0)), VARG(R(1)), rz_il_op_new_add, Word_b, false, false);
 	case 0x12:
-	case 0x1a: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_add, NULL);
-	case 0x22: return packed_op2_sov(R(0), VARG(R(0)), VARG(R(1)), Word_b, rz_il_op_new_add, ssov);
+	case 0x1a: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_add, Word_b, false, false);
+	case 0x22: return e_arith(R(0), VARG(R(0)), VARG(R(1)), rz_il_op_new_add, Word_b, false, true);
 	default: break;
 	}
 	rz_warn_if_reached();
 	return NULL;
 }
 
-static RzAnalysisLiftedILOp status_conditional(RzILOpPure *cnd) {
-	return SEQ6(
-		SETL("overflow", OR(SGT(VARL("result"), S32(0x7FFFFFFF)), SLT(VARL("result"), S32(-80000000)))),
-		BRANCH(cnd, set_PSW_V(BOOL_TO_BV32(VARL("overflow"))), NOP()),
-		BRANCH(AND(DUP(cnd), VARL("overflow")), set_PSW_SV(U32(1)), NOP()),
-		SETL("advanced_overflow", XOR(NON_ZERO(BITS32(VARL("result"), 30, 1)), NON_ZERO(BITS32(VARL("result"), 31, 1)))),
-		BRANCH(DUP(cnd), set_PSW_AV(BOOL_TO_BV32(VARL("advanced_overflow"))), NOP()),
-		BRANCH(AND(DUP(cnd), VARL("advanced_overflow")), set_PSW_SAV(U32(1)), NOP()));
-}
-
-static RzAnalysisLiftedILOp e_cadd(const char *dst, RzILOpPure *cnd, RzILOpPure *a, RzILOpPure *b) {
-	return SEQ4(
-		SETL("condition", cnd),
-		SETL("result", ITE(VARL("condition"), ADD(a, b), DUP(a))),
-		SETG(dst, VARL("result")),
-		status_conditional(VARL("condition")));
-}
-
 static RzAnalysisLiftedILOp lift_cadd(RzAsmTriCoreContext *ctx) {
 	switch (OPC1) {
 	case /*RCR*/ 0xab: {
 		switch (extract32(ctx->word, 21, 3)) {
-		case /*CADD (RCR)*/ 0x00: return e_cadd(R(0), NON_ZERO(VARG(R(1))), VARG(R(2)), sign_ext32_bv(I(3), 9));
-		case /*CADDN (RCR)*/ 0x01: return e_cadd(R(0), IS_ZERO(VARG(R(1))), VARG(R(2)), sign_ext32_bv(I(3), 9));
+		case /*CADD (RCR)*/ 0x00: return e_arith_cond(R(0), NON_ZERO(VARG(R(1))), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_add);
+		case /*CADDN (RCR)*/ 0x01: return e_arith_cond(R(0), IS_ZERO(VARG(R(1))), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_add);
 		default: break;
 		}
 		break;
 	}
 	case /*RRR*/ 0x2b: {
-		switch (extract32(ctx->word, 21, 3)) {
-		case /*CADD (RRR)*/ 0x00: return e_cadd(R(0), NON_ZERO(VARG(R(1))), VARG(R(2)), VARG(R(3)));
-		case /*CADDN (RRR)*/ 0x01: return e_cadd(R(0), IS_ZERO(VARG(R(1))), VARG(R(2)), VARG(R(3)));
+		switch (extract32(ctx->word, 20, 4)) {
+		case /*CADD (RRR)*/ 0x00: return e_arith_cond(R(0), NON_ZERO(VARG(R(1))), VARG(R(2)), VARG(R(3)), rz_il_op_new_add);
+		case /*CADDN (RRR)*/ 0x01: return e_arith_cond(R(0), IS_ZERO(VARG(R(1))), VARG(R(2)), VARG(R(3)), rz_il_op_new_add);
 		default: break;
 		}
 		break;
 	}
-	case /*CADD (SRC)*/ 0x8a: return e_cadd(R(0), NON_ZERO(VARG(R(1))), VARG(R(0)), sign_ext32_bv(I(2), 4));
-	case /*CADDN (SRC)*/ 0xca: return e_cadd(R(0), IS_ZERO(VARG(R(1))), VARG(R(0)), sign_ext32_bv(I(2), 4));
+	case /*CADD (SRC)*/ 0x8a: return e_arith_cond(R(0), NON_ZERO(VARG(R(1))), VARG(R(0)), sign_ext32_bv(I(2), 4), rz_il_op_new_add);
+	case /*CADDN (SRC)*/ 0xca: return e_arith_cond(R(0), IS_ZERO(VARG(R(1))), VARG(R(0)), sign_ext32_bv(I(2), 4), rz_il_op_new_add);
 	default: break;
 	}
 	rz_warn_if_reached();
@@ -2223,7 +2104,7 @@ static RzILOpEffect *e_op_op(
 }
 static RzILOpEffect *e_sh_op(
 	const char *r, RzILOpPure *a, RzILOpPure *b, FUNC_OP2 op1) {
-	return SETG(r, LOGOR(SHL0(BITS32(VARG(r), 0, 30), 1), BOOL_TO_BV32(op1(a, b))));
+	return SETG(r, LOGOR(SHL0(VARG(r), 1), BOOL_TO_BV32(op1(a, b))));
 }
 
 static RzILOpEffect *e_op_bit(
@@ -2236,17 +2117,15 @@ static RzILOpEffect *e_op_op_bit(
 }
 static RzILOpEffect *e_sh_op_bit(
 	RzAsmTriCoreContext *ctx, FUNC_OP2 op1) {
-	return SETG(R(0), LOGOR(SHL0(BITS32(VARG(R(0)), 0, 30), 1), BOOL_TO_BV32(op1(NON_ZERO(BITS32(VARG(R(1)), I(2), 1)), NON_ZERO(BITS32(VARG(R(3)), I(4), 1))))));
+	return SETG(R(0), LOGOR(SHL0(VARG(R(0)), 1), BOOL_TO_BV32(op1(NON_ZERO(BITS32(VARG(R(1)), I(2), 1)), NON_ZERO(BITS32(VARG(R(3)), I(4), 1))))));
 }
 static RzILOpEffect *e_ins_bit(
 	RzAsmTriCoreContext *ctx, bool inv) {
 	unsigned pos1 = I(2);
 	unsigned pos2 = I(4);
-	RzILOpPure *b = SHL0(BITS32(VARG(R(3)), pos2, 1), pos1);
-	b = inv ? LOGNOT(b) : b;
-	return SETG(R(0),
-		LOGOR(SHL0(BITS32(VARG(R(0)), pos1 + 1, 32 - pos1 - 1), pos1 + 1),
-			LOGOR(BITS32(VARG(R(1)), 0, pos1), b)));
+	RzILOpPure *b = BITS32(VARG(R(3)), pos2, 1);
+	b = inv ? LOGXOR(b, U32(1)) : b;
+	return SETG(R(0), LOGOR(LOGAND(VARG(R(1)), U32(~(1U << pos1))), SHL0(b, pos1)));
 }
 
 static RzILOpEffect *e_op2(
@@ -2317,34 +2196,32 @@ static RzILOpEffect *e_sha(
 	const char *tgt, RzILOpPure *c, RzILOpPure *x, unsigned B) {
 	switch (B) {
 	case Word_b: {
-		RzILOpEffect *e = SEQ3(
-			SETL("carry_out",
-				LET("shift_count", c,
-					ITE(SGE(VARLP("shift_count"), S32(0)),
-						AND(NON_ZERO(VARLP("shift_count")),
-							NON_ZERO(EXTRACT32(DUP(x), SUB(U32(32), VARLP("shift_count")), ADD(VARLP("shift_count"), U32(1))))),
-						NON_ZERO(EXTRACT32(DUP(x), U32(0), NEG(VARLP("shift_count"))))))),
-			SETL("result", f_sha(DUP(c), x)),
-			SETG(tgt, VARL("result")));
-		f_overflow32_carry(e);
-		return e;
+		RzILOpPure *lost_left = NON_ZERO(SHR0(SHIFTL0(UNSIGNED(64, DUP(x)), DUP(c)), 32));
+		RzILOpPure *lost_right = NE(DUP(x), SHIFTL0(SHIFTR0(DUP(x), NEG(DUP(c))), NEG(DUP(c))));
+		return f_cons_(
+			SEQ4(
+				SETL("carry_out", ITE(SGE(DUP(c), S32(0)), lost_left, lost_right)),
+				SETL("wide0", f_sha(DUP(c), SIGNED(64, DUP(x)))),
+				SETG(tgt, f_sha(c, x)),
+				set_PSW_C(BOOL_TO_BV32(VARL("carry_out")))),
+			e_status(wide_overflow("wide0", 64, 32, false), wide_advanced_overflow("wide0", 64, 32)));
 	}
 	case HalfWord_b: {
 		return SETG(tgt,
 			LET("shift_count", c,
 				APPEND(
-					UNSIGNED(16, f_sha(VARLP("shift_count"), BITS32(x, 16, 16))),
-					UNSIGNED(16, f_sha(VARLP("shift_count"), BITS32(DUP(x), 0, 16))))));
+					UNSIGNED(16, f_sha(VARLP("shift_count"), SIGNED(32, UNSIGNED(16, SHR0(x, 16))))),
+					UNSIGNED(16, f_sha(VARLP("shift_count"), SIGNED(32, UNSIGNED(16, SHR0(DUP(x), 0))))))));
 	}
 	case Byte_b:
 		return SETG(tgt,
 			LET("shift_count", c,
 				APPEND(APPEND(
-					       UNSIGNED(8, f_sha(VARLP("shift_count"), BITS32(x, 24, 8))),
-					       UNSIGNED(8, f_sha(VARLP("shift_count"), BITS32(DUP(x), 16, 8)))),
+					       UNSIGNED(8, f_sha(VARLP("shift_count"), SIGNED(32, UNSIGNED(8, SHR0(x, 24))))),
+					       UNSIGNED(8, f_sha(VARLP("shift_count"), SIGNED(32, UNSIGNED(8, SHR0(DUP(x), 16)))))),
 					APPEND(
-						UNSIGNED(8, f_sha(VARLP("shift_count"), BITS32(DUP(x), 8, 8))),
-						UNSIGNED(8, f_sha(VARLP("shift_count"), BITS32(DUP(x), 0, 8)))))));
+						UNSIGNED(8, f_sha(VARLP("shift_count"), SIGNED(32, UNSIGNED(8, SHR0(DUP(x), 8))))),
+						UNSIGNED(8, f_sha(VARLP("shift_count"), SIGNED(32, UNSIGNED(8, SHR0(DUP(x), 0)))))))));
 	}
 	rz_warn_if_reached();
 	return NULL;
@@ -2352,26 +2229,27 @@ static RzILOpEffect *e_sha(
 
 static RzILOpEffect *e_shas(
 	const char *tgt, RzILOpPure *c, RzILOpPure *x) {
-	RzILOpEffect *e = SEQ2(
-		SETL("result", ssov_n(f_sha(c, x), 32)),
-		SETG(tgt, VARL("result")));
-	return f_overflow32(e);
+	return f_cons_(
+		SEQ2(
+			SETL("wide0", f_sha(c, SIGNED(64, x))),
+			SETG(tgt, wide_saturate("wide0", 64, 32, false, false))),
+		e_status(wide_overflow("wide0", 64, 32, false), wide_advanced_overflow("wide0", 64, 32)));
 }
 
 static RzILOpEffect *lift_div(RzAsmTriCoreContext *ctx) {
 	RzILOpEffect *_1 = SETL("dividend", VARG(R(1)));
 	RzILOpEffect *_2 = SETL("divisor", VARG(R(2)));
-	RzILOpEffect *_3 = SETL("remainder",
-		ITE(EQ(VARL("divisor"), U32(0)),
-			U32(0x00000000),
-			ITE(AND(EQ(VARL("divisor"), U32(0xffffffff)), EQ(VARL("dividend"), U32(0x80000000))),
-				U32(0x00000000), MOD(VARL("dividend"), VARL("divisor")))));
-	RzILOpEffect *_4 = SETL("quotient",
+	RzILOpEffect *_3 = SETL("quotient",
 		ITE(EQ(VARL("divisor"), U32(0)),
 			ITE(SGE(VARL("dividend"), S32(0)),
 				U32(0x7fffffff), U32(0x80000000)),
 			ITE(AND(EQ(VARL("divisor"), U32(0xffffffff)), EQ(VARL("dividend"), U32(0x80000000))),
-				U32(0x7fffffff), DIV(SUB(VARL("dividend"), VARL("remainder")), VARL("divisor")))));
+				U32(0x7fffffff), SDIV(VARL("dividend"), VARL("divisor")))));
+	RzILOpEffect *_4 = SETL("remainder",
+		ITE(OR(EQ(VARL("divisor"), U32(0)),
+			    AND(EQ(VARL("divisor"), U32(0xffffffff)), EQ(VARL("dividend"), U32(0x80000000)))),
+			U32(0x00000000),
+			SUB(VARL("dividend"), MUL(VARL("quotient"), VARL("divisor")))));
 	RzILOpEffect *_5 = SETG(R(0), APPEND(VARL("remainder"), VARL("quotient")));
 	return SEQ5(_1, _2, _3, _4, _5);
 }
@@ -2417,7 +2295,7 @@ static RzILOpEffect *lift_dvinit(RzAsmTriCoreContext *ctx) {
 			BRANCH(VARL("overflow"), set_PSW_SV(U32(1)), NOP()),
 			set_PSW_AV(U32(0)));
 		return SEQ2(
-			SETG(R(0), SEXT64(VARG(R(1)), 32)),
+			SETG(R(0), SIGNED(64, VARG(R(1)))),
 			e);
 	case TRICORE_INS_DVINIT_B: {
 		e = SEQ4(
@@ -2428,7 +2306,7 @@ static RzILOpEffect *lift_dvinit(RzAsmTriCoreContext *ctx) {
 		const unsigned sz = 24;
 		return SEQ3(
 			SETL("quotient_sign", NE(BITS32(VARG(R(1)), 31, 1), BITS32(VARG(R(2)), 31, 1))),
-			SETG(R(0), LOGOR(ITE(VARL("quotient_sign"), ONES64(sz), U64(0)), SHL0(BITS64(SEXT64(VARG(R(1)), 32), 0, 64 - sz), sz))),
+			SETG(R(0), LOGOR(ITE(VARL("quotient_sign"), ONES64(sz), U64(0)), SHL0(BITS64(SIGNED(64, VARG(R(1))), 0, 64 - sz), sz))),
 			e);
 	}
 	case TRICORE_INS_DVINIT_H: {
@@ -2440,7 +2318,7 @@ static RzILOpEffect *lift_dvinit(RzAsmTriCoreContext *ctx) {
 		const unsigned sz = 16;
 		return SEQ3(
 			SETL("quotient_sign", NE(BITS32(VARG(R(1)), 31, 1), BITS32(VARG(R(2)), 31, 1))),
-			SETG(R(0), LOGOR(ITE(VARL("quotient_sign"), ONES64(sz), U64(0)), SHL0(BITS64(SEXT64(VARG(R(1)), 32), 0, 64 - sz), sz))),
+			SETG(R(0), LOGOR(ITE(VARL("quotient_sign"), ONES64(sz), U64(0)), SHL0(BITS64(SIGNED(64, VARG(R(1))), 0, 64 - sz), sz))),
 			e);
 	}
 	case TRICORE_INS_DVINIT_U:
@@ -2451,8 +2329,12 @@ static RzILOpEffect *lift_dvinit(RzAsmTriCoreContext *ctx) {
 			set_PSW_V(BOOL_TO_BV32(VARL("overflow"))),
 			BRANCH(VARL("overflow"), set_PSW_SV(U32(1)), NOP()),
 			set_PSW_AV(U32(0)));
+		// the dividend is aligned for the number of DVSTEP.U required by its size
+		const ut32 align = id == TRICORE_INS_DVINIT_BU ? 24 : id == TRICORE_INS_DVINIT_HU ? 16
+												  : 0;
+		RzILOpPure *dividend = UNSIGNED(64, VARG(R(1)));
 		return SEQ2(
-			SETG(R(0), UNSIGNED(64, VARG(R(1)))),
+			SETG(R(0), align ? SHL0(dividend, align) : dividend),
 			e);
 	default: break;
 	}
@@ -2471,7 +2353,7 @@ static RzILOpEffect *lift_dvadj(RzAsmTriCoreContext *ctx) {
 	RzILOpEffect *_4 = SETL("eq_neg", AND(VARL("x_sign"), EQ(VARG_SUB(R(1), 1), NEG(VARG(R(2))))));
 	RzILOpEffect *_5 = SETL("quotient", ITE(OR(AND(VARL("q_sign"), INV(VARL("eq_neg"))), VARL("eq_pos")), ADD(U32(1), VARG_SUB(R(1), 0)), VARG_SUB(R(1), 0)));
 	RzILOpEffect *_6 = SETL("remainder", ITE(OR(VARL("eq_pos"), VARL("eq_neg")), U32(0), VARG_SUB(R(1), 1)));
-	RzILOpEffect *_7 = SETL("gt", SGT(f_abs(VARG_SUB(R(1), 1)), f_abs(VARG(R(2)))));
+	RzILOpEffect *_7 = SETL("gt", UGT(f_abs(VARG_SUB(R(1), 1)), f_abs(VARG(R(2)))));
 	RzILOpEffect *_8 = SETL("eq", AND(INV(BIT32(VARG_SUB(R(1), 1), 31)), EQ(f_abs(VARG_SUB(R(1), 1)), f_abs(VARG(R(2))))));
 	RzILOpEffect *_9 = SETL("overflow", OR(VARL("eq"), VARL("gt")));
 	RzILOpEffect *_10 = SETG(R(0), ITE(VARL("overflow"), U64(64), APPEND(VARL("remainder"), VARL("quotient"))));
@@ -2513,23 +2395,23 @@ static RzILOpEffect *lift_dvstep_u(RzAsmTriCoreContext *ctx) {
 	for (ut32 i = 0; i < 8; ++i) {
 		f_cons(e, SETL("remainder", LOGOR(SHL0(VARL("remainder"), 1), BITS32(VARL("dividend_quotient"), 31, 1))));
 		f_cons(e, SETL("dividend_quotient", SHL0(VARL("dividend_quotient"), 1)));
-		f_cons(e, SETL("_temp", ADD(VARL("remainder"), VARL("divisor"))));
-		f_cons(e, SETL("remainder", ITE(SLT(VARL("_temp"), S32(0)), VARL("remainder"), VARL("_temp"))));
-		f_cons(e, SETL("dividend_quotient", LOGOR(VARL("dividend_quotient"), BOOL_TO_BV32(INV(SLT(VARL("_temp"), S32(0)))))));
+		f_cons(e, SETL("_fits", UGE(VARL("remainder"), VARL("divisor"))));
+		f_cons(e, SETL("remainder", ITE(VARL("_fits"), SUB(VARL("remainder"), VARL("divisor")), VARL("remainder"))));
+		f_cons(e, SETL("dividend_quotient", LOGOR(VARL("dividend_quotient"), BOOL_TO_BV32(VARL("_fits")))));
 	}
 	return f_cons_(e, SETG(R(0), APPEND(VARL("remainder"), VARL("dividend_quotient"))));
 }
 
-static RzILOpPure *EA_PCXI() {
-	return LOGOR(SHL0(FCX_FCXO(), 6), SHL0(FCX_FCXS(), 27));
+static RzILOpPure *EA_FCX() {
+	return LOGOR(SHL0(FCX_FCXO(), 6), SHL0(FCX_FCXS(), 28));
 }
 
 static RzILOpEffect *e_bisr(RzAsmTriCoreContext *ctx) {
 	RzILOpEffect *e = SEQN(12,
 		SETL("tmp_FCX", VARG("FCX")),
-		SETL("EA", EA_PCXI()),
+		SETL("EA", EA_FCX()),
 		SETL("new_FCX", LOADW(Word_b, VARL("EA"))),
-		ST_MB(VARL("EA"), 16, VARG("d7"), VARG("d6"), VARG("d5"), VARG("d4"), VARG("a7"), VARG("a6"), VARG("a5"), VARG("a4"), VARG("d3"), VARG("d2"), VARG("d1"), VARG("d0"), VARG("a3"), VARG("a2"), VARG("a11"), VARG("PCXI")),
+		ST_MB(VARL("EA"), 16, VARG("PCXI"), VARG("a11"), VARG("a2"), VARG("a3"), VARG("d0"), VARG("d1"), VARG("d2"), VARG("d3"), VARG("a4"), VARG("a5"), VARG("a6"), VARG("a7"), VARG("d4"), VARG("d5"), VARG("d6"), VARG("d7")),
 		set_PCXI_PCPN(ctx->mode, ICR_CCPN()),
 		set_PCXI_PIE(ctx->mode, ICR_IE()),
 		set_PCXI_UL(ctx->mode, U32(0)),
@@ -2542,25 +2424,25 @@ static RzILOpEffect *e_bisr(RzAsmTriCoreContext *ctx) {
 		e);
 }
 
-// n start with 31
+/// \brief Bit of \p x (a value of \p N bits) which is \p name positions after the bit \p first
+static RzILOpPure *leading_bit(RZ_NONNULL const char *name, RZ_NONNULL RZ_OWN RzILOpPure *x, ut32 first) {
+	return LOGAND(SHIFTR0(x, SUB(U32(first), VARL(name))), U32(1));
+}
+/// \brief Counts in the variable \p name the positions below \p max for which \p cond is true
+static RzILOpEffect *count_leading(RZ_NULLABLE RZ_OWN RzILOpEffect *xs, RZ_NONNULL const char *name, RZ_NONNULL RZ_OWN RzILOpPure *cond, ut32 max) {
+	RzILOpEffect *loop = REPEAT(AND(ULT(VARL(name), U32(max)), cond), SETL(name, ADD(VARL(name), U32(1))));
+	return e_append(e_append(xs, SETL(name, U32(0))), loop);
+}
 static RzILOpEffect *leading_ones(RzAnalysisLiftedILOp xs, const char *name, RzILOpPure *x, const unsigned N) {
-	RzILOpEffect *y =
-		REPEAT(AND(AND(ULT(VARL(name), U32(N)), UGE(VARL(name), U32(0))), NON_ZERO(EXTRACT32(x, VARL(name), U32(1)))), SETL(name, ADD(VARL(name), U32(1))));
-	return xs ? f_cons_(f_cons_(xs, SETL(name, U32(N - 1))), y) : SEQ2(SETL(name, U32(N - 1)), y);
+	return count_leading(xs, name, NON_ZERO(leading_bit(name, x, N - 1)), N);
 }
-// n start with 30
+/// \brief Counts the bits after the sign which are equal to it, i.e. the leading signs minus 1
 static RzILOpEffect *leading_signs(RzAnalysisLiftedILOp xs, const char *name, RzILOpPure *x, const unsigned N) {
-	RzILOpEffect *y =
-		REPEAT(
-			AND(AND(ULT(VARL(name), U32(N)), UGE(VARL(name), U32(0))),
-				EQ(EXTRACT32(x, VARL(name), U32(1)), EXTRACT32(DUP(x), U32(N - 1), U32(1)))),
-			SETL(name, ADD(VARL(name), U32(1))));
-	return xs ? f_cons_(f_cons_(xs, SETL(name, U32(N - 2))), y) : SEQ2(SETL(name, U32(N - 2)), y);
+	RzILOpPure *sign = LOGAND(SHR0(DUP(x), N - 1), U32(1));
+	return count_leading(xs, name, EQ(leading_bit(name, x, N - 2), sign), N - 1);
 }
-// n start with 31
 static RzILOpEffect *leading_zeros(RzAnalysisLiftedILOp xs, const char *name, RzILOpPure *x, const unsigned N) {
-	RzILOpEffect *y = REPEAT(AND(AND(ULT(VARL(name), U32(N)), UGE(VARL(name), U32(0))), IS_ZERO(EXTRACT32(x, VARL(name), U32(1)))), SETL(name, ADD(VARL(name), U32(1))));
-	return xs ? f_cons_(f_cons_(xs, SETL(name, U32(N - 1))), y) : SEQ2(SETL(name, U32(N - 1)), y);
+	return count_leading(xs, name, IS_ZERO(leading_bit(name, x, N - 1)), N);
 }
 
 typedef RzILOpEffect *(*FUNC_BS)(RzAnalysisLiftedILOp xs, const char *name, RzILOpPure *x, const unsigned N);
@@ -2891,25 +2773,22 @@ static RzILOpPure *f_bsplit8(
 			SHL0(BITS32(DUP(a), low, 1), 0)));
 }
 
+/// \brief Selects the byte \p s of \p x, optionally with its bits reversed
 static RzILOpPure *byte_select(
-	RzILOpPure *x, unsigned s) {
-	return UNSIGNED(8, BITS32(x, 8 * s, 8));
+	RzILOpPure *x, unsigned s, bool reversed) {
+	RzILOpPure *byte = BITS32(x, 8 * s, 8);
+	return UNSIGNED(8, reversed ? reflect(byte, 8) : byte);
 }
 
-static RzAnalysisLiftedILOp population_count(
-	RzAnalysisLiftedILOp xs, const char *name, RzILOpPure *a) {
-	if (xs) {
-		f_cons(xs, SETL(name, U32(0)));
-		f_cons(xs, SETL("_index", U32(0)));
-		f_cons(xs, REPEAT(ULT(VARL("_index"), U32(32)), SETL("name", ITE(NON_ZERO(EXTRACT32(a, VARL("_index"), U32(1))), ADD(VARL(name), U32(1)), VARL(name)))));
-
-	} else {
-		return SEQ3(
-			SETL(name, U32(0)),
-			SETL("_index", U32(0)),
-			REPEAT(ULT(VARL("_index"), U32(32)), SETL("name", ITE(NON_ZERO(EXTRACT32(a, VARL("_index"), U32(1))), ADD(VARL(name), U32(1)), VARL(name)))));
-	}
-	return xs;
+/// \brief Counts in the variable \p name the bits of \p a which are set
+static RzAnalysisLiftedILOp population_count(RZ_NONNULL const char *name, RZ_NONNULL RZ_OWN RzILOpPure *a) {
+	return SEQ3(
+		SETL(name, U32(0)),
+		SETL("_index", U32(0)),
+		REPEAT(ULT(VARL("_index"), U32(32)),
+			SEQ2(
+				SETL(name, ADD(VARL(name), LOGAND(SHIFTR0(a, VARL("_index")), U32(1)))),
+				SETL("_index", ADD(VARL("_index"), U32(1))))));
 }
 
 #include "tricore_il_fp.inc"
@@ -2953,31 +2832,31 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_PACK: return lift_pack(ctx);
 	case TRICORE_INS_ABSDIFS: {
 		switch (OPC1) {
-		case 0x8b: return e_ABSDIF(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Word_b, ssov);
-		case 0x0b: return e_ABSDIF(R(0), VARG(R(1)), VARG(R(2)), Word_b, ssov);
+		case 0x8b: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), f_absdif, Word_b, false, true);
+		case 0x0b: return e_arith(R(0), VARG(R(1)), VARG(R(2)), f_absdif, Word_b, false, true);
 		default: break;
 		}
 		break;
 	}
-	case TRICORE_INS_ABSDIFS_B: return e_ABSDIF(R(0), VARG(R(1)), VARG(R(2)), Byte_b, ssov);
-	case TRICORE_INS_ABSDIFS_H: return e_ABSDIF(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, ssov);
+	case TRICORE_INS_ABSDIFS_B: return e_arith(R(0), VARG(R(1)), VARG(R(2)), f_absdif, Byte_b, false, true);
+	case TRICORE_INS_ABSDIFS_H: return e_arith(R(0), VARG(R(1)), VARG(R(2)), f_absdif, HalfWord_b, false, true);
 	case TRICORE_INS_ABSDIF: {
 		switch (OPC1) {
-		case 0x8b: return e_ABSDIF(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Word_b, NULL);
-		case 0x0b: return e_ABSDIF(R(0), VARG(R(1)), VARG(R(2)), Word_b, NULL);
+		case 0x8b: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), f_absdif, Word_b, false, false);
+		case 0x0b: return e_arith(R(0), VARG(R(1)), VARG(R(2)), f_absdif, Word_b, false, false);
 		default: break;
 		}
 		break;
 	}
-	case TRICORE_INS_ABSDIF_B: return e_ABSDIF(R(0), VARG(R(1)), VARG(R(2)), Byte_b, NULL);
-	case TRICORE_INS_ABSDIF_H: return e_ABSDIF(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, NULL);
-	case TRICORE_INS_ABSS: return e_ABS(R(0), VARG(R(1)), Word_b, ssov);
-	case TRICORE_INS_ABSS_B: return e_ABS(R(0), VARG(R(1)), Byte_b, ssov);
-	case TRICORE_INS_ABSS_H: return e_ABS(R(0), VARG(R(1)), HalfWord_b, ssov);
-	case TRICORE_INS_ABS: return e_ABS(R(0), VARG(R(1)), Word_b, NULL);
-	case TRICORE_INS_ABS_B: return e_ABS(R(0), VARG(R(1)), Byte_b, NULL);
-	case TRICORE_INS_ABS_H: return e_ABS(R(0), VARG(R(1)), HalfWord_b, NULL);
-	case TRICORE_INS_ADDI: return SETG(R(0), ADD(VARG(R(1)), sign_ext32_bv(I(2), 16)));
+	case TRICORE_INS_ABSDIF_B: return e_arith(R(0), VARG(R(1)), VARG(R(2)), f_absdif, Byte_b, false, false);
+	case TRICORE_INS_ABSDIF_H: return e_arith(R(0), VARG(R(1)), VARG(R(2)), f_absdif, HalfWord_b, false, false);
+	case TRICORE_INS_ABSS: return e_arith(R(0), VARG(R(1)), U32(0), f_abs0, Word_b, false, true);
+	case TRICORE_INS_ABSS_B: return e_arith(R(0), VARG(R(1)), U32(0), f_abs0, Byte_b, false, true);
+	case TRICORE_INS_ABSS_H: return e_arith(R(0), VARG(R(1)), U32(0), f_abs0, HalfWord_b, false, true);
+	case TRICORE_INS_ABS: return e_arith(R(0), VARG(R(1)), U32(0), f_abs0, Word_b, false, false);
+	case TRICORE_INS_ABS_B: return e_arith(R(0), VARG(R(1)), U32(0), f_abs0, Byte_b, false, false);
+	case TRICORE_INS_ABS_H: return e_arith(R(0), VARG(R(1)), U32(0), f_abs0, HalfWord_b, false, false);
+	case TRICORE_INS_ADDI: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 16), rz_il_op_new_add, Word_b, false, false);
 	case TRICORE_INS_ADDIH_A:
 	case TRICORE_INS_ADDIH: return SETG(R(0), ADD(VARG(R(1)), SHL0(U32(I(2)), 16)));
 	case TRICORE_INS_ADDC:
@@ -3022,23 +2901,23 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 			BRANCH(IS_ZERO(BITS32(VARG("PCXI"), 0, 20)), trap(CSU), NOP()),
 			BRANCH(EQ(PCXI_UL(ctx->mode), U32(1)), trap(CTYP), NOP()),
 			SEQN(20,
-				SETL("EA", EA_PCXI()),
-				SETG("d7", LOADW(Word_b, VARL("EA"))),
-				SETG("d6", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B)))),
-				SETG("d5", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 2)))),
-				SETG("d4", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 3)))),
-				SETG("a7", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 4)))),
-				SETG("a6", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 5)))),
-				SETG("a5", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 6)))),
-				SETG("a4", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 7)))),
-				SETG("d3", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 8)))),
-				SETG("d2", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 9)))),
-				SETG("d1", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 10)))),
-				SETG("d0", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 11)))),
-				SETG("a3", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 12)))),
-				SETG("a2", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 13)))),
-				SETG("a11", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 14)))),
-				SETL("new_PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 15)))),
+				SETL("EA", EA_ret()),
+				SETG("d7", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 15)))),
+				SETG("d6", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 14)))),
+				SETG("d5", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 13)))),
+				SETG("d4", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 12)))),
+				SETG("a7", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 11)))),
+				SETG("a6", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 10)))),
+				SETG("a5", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 9)))),
+				SETG("a4", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 8)))),
+				SETG("d3", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 7)))),
+				SETG("d2", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 6)))),
+				SETG("d1", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 5)))),
+				SETG("d0", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 4)))),
+				SETG("a3", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 3)))),
+				SETG("a2", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 2)))),
+				SETG("a11", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 1)))),
+				SETL("new_PCXI", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 0)))),
 				STOREW(VARL("EA"), VARG("FCX")),
 				SETG("FCX", BITS32_U(VARG("FCX"), 0, 20, BITS32(VARG("PCXI"), 0, 20))),
 				SETG("PCXI", VARL("new_PCXI"))));
@@ -3048,10 +2927,10 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 			BRANCH(IS_ZERO(VARG("FCX")), trap(FCU), NOP()),
 			SEQN(10,
 				SETL("tmp_FCX", VARG("FCX")),
-				SETL("EA", EA_PCXI()),
+				SETL("EA", EA_FCX()),
 				SETL("new_FCX", LOADW(Word_b, VARL("EA"))),
 				ST_MB(VARL("EA"), 16,
-					VARG("d7"), VARG("d6"), VARG("d5"), VARG("d4"), VARG("a7"), VARG("a6"), VARG("a5"), VARG("a4"), VARG("d3"), VARG("d2"), VARG("d1"), VARG("d0"), VARG("a3"), VARG("a2"), VARG("a11"), VARG("PCXI")),
+					VARG("PCXI"), VARG("a11"), VARG("a2"), VARG("a3"), VARG("d0"), VARG("d1"), VARG("d2"), VARG("d3"), VARG("a4"), VARG("a5"), VARG("a6"), VARG("a7"), VARG("d4"), VARG("d5"), VARG("d6"), VARG("d7")),
 				set_PCXI_PCPN(ctx->mode, ICR_CCPN()),
 				set_PCXI_PIE(ctx->mode, ICR_IE()),
 				set_PCXI_UL(ctx->mode, U32(0)),
@@ -3121,8 +3000,8 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_EXTR: {
 		switch (OPC1) {
 		case 0x77: {
-			switch (extract32(ctx->word, 21, 3)) {
-			case /*DEXTR(RRPW)*/ 0x00: return SETG(R(0), UNSIGNED(32, SHR0(APPEND(VARG(R(1)), SHL0(VARG(R(2)), I(3))), 32)));
+			switch (extract32(ctx->word, 21, 2)) {
+			case /*DEXTR(RRPW)*/ 0x00: return SETG(R(0), UNSIGNED(32, SHR0(SHL0(APPEND(VARG(R(1)), VARG(R(2))), I(3)), 32)));
 			default: break;
 			}
 			break;
@@ -3137,7 +3016,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		}
 		case 0x17: {
 			switch (extract32(ctx->word, 21, 3)) {
-			case /*DEXTR(RRRR)*/ 0x04: return SETG(R(0), UNSIGNED(32, SHR0(APPEND(VARG(R(1)), SHIFTL0(VARG(R(2)), BITS32(VARG(R(3)), 0, 5))), 32)));
+			case /*DEXTR(RRRR)*/ 0x04: return SETG(R(0), UNSIGNED(32, SHR0(SHIFTL0(APPEND(VARG(R(1)), VARG(R(2))), BITS32(VARG(R(3)), 0, 5)), 32)));
 			case /*EXTR(RRRR)*/ 0x02:
 				return SETG(R(0),
 					LET("width", BITS32(VARG_SUB(R(2), 1), 0, 5),
@@ -3291,7 +3170,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		return e;
 	}
 
-	case TRICORE_INS_JA: return JMP(EA_disp24(I(0)));
+	case TRICORE_INS_JA: return JMP(U32(I(0)));
 	case TRICORE_INS_J:
 		switch (OPC1) {
 		case 0x1d:
@@ -3307,7 +3186,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_JLA:
 		return SEQ2(
 			SETG("a11", U32(PC_NEXT)),
-			JMP(EA_disp24(I(0))));
+			JMP(U32(I(0))));
 	case TRICORE_INS_JLEZ: return BRANCH(SLE(VARG(R(0)), S32(0)), JMP(U32(I(1))), NOP());
 	case TRICORE_INS_JLI:
 		return SEQ2(
@@ -3316,14 +3195,14 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_JLT:
 		switch (OPC1) {
 		case 0xbf: return BRANCH(SLT(VARG(R(0)), sign_ext32_bv(I(1), 4)), JMP(U32(I(2))), NOP());
-		case 0x3f: return BRANCH(SLE(VARG(R(0)), VARG(R(1))), JMP(U32(I(2))), NOP());
+		case 0x3f: return BRANCH(SLT(VARG(R(0)), VARG(R(1))), JMP(U32(I(2))), NOP());
 		default: break;
 		}
 		break;
 	case TRICORE_INS_JLT_U:
 		switch (OPC1) {
 		case 0xbf: return BRANCH(ULT(VARG(R(0)), U32(I(1))), JMP(U32(I(2))), NOP());
-		case 0x3f: return BRANCH(ULE(VARG(R(0)), VARG(R(1))), JMP(U32(I(2))), NOP());
+		case 0x3f: return BRANCH(ULT(VARG(R(0)), VARG(R(1))), JMP(U32(I(2))), NOP());
 		default: break;
 		}
 		break;
@@ -3405,8 +3284,8 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		default: break;
 		}
 		break;
-	case TRICORE_INS_JGEZ: return BRANCH(UGE(VARG(R(0)), U32(0)), JMP(U32(I(1))), NOP());
-	case TRICORE_INS_JGTZ: return BRANCH(UGT(VARG(R(0)), U32(0)), JMP(U32(I(1))), NOP());
+	case TRICORE_INS_JGEZ: return BRANCH(SGE(VARG(R(0)), S32(0)), JMP(U32(I(1))), NOP());
+	case TRICORE_INS_JGTZ: return BRANCH(SGT(VARG(R(0)), S32(0)), JMP(U32(I(1))), NOP());
 	case TRICORE_INS_JZ:
 		switch (OPC1) {
 		case 0x6e: return BRANCH(EQ(VARG(R(0)), U32(0)), JMP(U32(I(1))), NOP());
@@ -3473,7 +3352,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 			case /*ADD.A RR*/ 0x01: return SETG(R(0), ADD(VARG(R(1)), VARG(R(2))));
 			case /*SUB.A RR*/ 0x02: return SETG(R(0), SUB(VARG(R(1)), VARG(R(2))));
 			case /*ADDSC.A RR*/ 0x60: return SETG(R(0), ADD(VARG(R(1)), SHL0(VARG(R(2)), I(3))));
-			case /*ADDSC.AT RR*/ 0x62: return SETG(R(0), LOGAND(ADD(VARG(R(1)), SHIFTR0(VARG(R(2)), U32(3))), U32(0xfffffffc)));
+			case /*ADDSC.AT RR*/ 0x62: return SETG(R(0), LOGAND(ADD(VARG(R(1)), SHIFTRA(VARG(R(2)), U32(3))), U32(0xfffffffc)));
 			default: break;
 			}
 			break;
@@ -3502,7 +3381,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		case 0x0b: {
 			switch (extract32(ctx->word, 20, 8)) {
 			case 0x1f: return SETG(R(0), VARG(R(1)));
-			case 0x80: return SETG(R(0), SEXT64(UNSIGNED(64, VARG(R(1))), 32));
+			case 0x80: return SETG(R(0), SIGNED(64, VARG(R(1))));
 			case 0x81: return SETG(R(0), APPEND(VARG(R(1)), VARG(R(2))));
 			}
 			break;
@@ -3583,48 +3462,48 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 			case /*EQ(RC)*/ 0x10: return SETG(R(0), BOOL_TO_BV32(EQ(VARG(R(1)), sign_ext32_bv(I(2), 9))));
 			case /*NE(RC)*/ 0x11: return SETG(R(0), BOOL_TO_BV32(NE(VARG(R(1)), sign_ext32_bv(I(2), 9))));
 			case /*LT(RC)*/ 0x12: return SETG(R(0), BOOL_TO_BV32(SLT(VARG(R(1)), sign_ext32_bv(I(2), 9))));
-			case /*LT.U(RC)*/ 0x13: return SETG(R(0), BOOL_TO_BV32(ULT(VARG(R(1)), U32(I(2)))));
+			case /*LT.U(RC)*/ 0x13: return SETG(R(0), BOOL_TO_BV32(ULT(VARG(R(1)), zero_ext32_bv(I(2), 9))));
 			case /*GE(RC)*/ 0x14: return SETG(R(0), BOOL_TO_BV32(SGE(VARG(R(1)), sign_ext32_bv(I(2), 9))));
-			case /*GE.U(RC)*/ 0x15: return SETG(R(0), BOOL_TO_BV32(UGE(VARG(R(1)), sign_ext32_bv(I(2), 9))));
+			case /*GE.U(RC)*/ 0x15: return SETG(R(0), BOOL_TO_BV32(UGE(VARG(R(1)), zero_ext32_bv(I(2), 9))));
 			case /*EQANY.B(RC)*/ 0x56: return e_eqany(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Byte_b);
 			case /*EQANY.H(RC)*/ 0x76: return e_eqany(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), HalfWord_b);
 
-			case /*RSUB(RC)*/ 0x08: return SETG(R(0), SUB(sign_ext32_bv(I(2), 9), VARG(R(1))));
-			case /*RSUBS(RC)*/ 0xa: return SETG(R(0), ssov(SUB(sign_ext32_bv(I(2), 9), VARG(R(1))), U32(32)));
-			case /*RSUBS.U(RC)*/ 0x0b: return SETG(R(0), suov(SUB(sign_ext32_bv(I(2), 9), VARG(R(1))), U32(32)));
+			case /*RSUB(RC)*/ 0x08: return e_arith(R(0), sign_ext32_bv(I(2), 9), VARG(R(1)), rz_il_op_new_sub, Word_b, false, false);
+			case /*RSUBS(RC)*/ 0xa: return e_arith(R(0), sign_ext32_bv(I(2), 9), VARG(R(1)), rz_il_op_new_sub, Word_b, false, true);
+			case /*RSUBS.U(RC)*/ 0x0b: return e_arith(R(0), sign_ext32_bv(I(2), 9), VARG(R(1)), rz_il_op_new_sub, Word_b, true, true);
 
 			case /*MAX(RC)*/ 0x1a: return SETG(R(0), ITE(SGT(VARG(R(1)), sign_ext32_bv(I(2), 9)), VARG(R(1)), sign_ext32_bv(I(2), 9)));
-			case /*MAX.U(RC)*/ 0x1b: return SETG(R(0), ITE(UGT(VARG(R(1)), U32(I(2))), VARG(R(1)), U32(I(2))));
+			case /*MAX.U(RC)*/ 0x1b: return SETG(R(0), ITE(UGT(VARG(R(1)), zero_ext32_bv(I(2), 9)), VARG(R(1)), zero_ext32_bv(I(2), 9)));
 			case /*MIN(RC)*/ 0x18: return SETG(R(0), ITE(SLT(VARG(R(1)), sign_ext32_bv(I(2), 9)), VARG(R(1)), sign_ext32_bv(I(2), 9)));
-			case /*MIN.U(RC)*/ 0x19: return SETG(R(0), ITE(ULT(VARG(R(1)), U32(I(2))), VARG(R(1)), U32(I(2))));
+			case /*MIN.U(RC)*/ 0x19: return SETG(R(0), ITE(ULT(VARG(R(1)), zero_ext32_bv(I(2), 9)), VARG(R(1)), zero_ext32_bv(I(2), 9)));
 
 			case /*AND.EQ(RC)*/ 0x20: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_eq);
 			case /*AND.NE(RC)*/ 0x21: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_ne);
 			case /*AND.GE(RC)*/ 0x24: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_sge);
-			case /*AND.GE.U(RC)*/ 0x25: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_uge);
+			case /*AND.GE.U(RC)*/ 0x25: return e_op_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_uge);
 			case /*AND.LT(RC)*/ 0x22: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_slt);
-			case /*AND.LT.U(RC)*/ 0x23: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_ult);
+			case /*AND.LT.U(RC)*/ 0x23: return e_op_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_bool_and, rz_il_op_new_ult);
 
 			case /*XOR.EQ(RC)*/ 0x2f: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_eq);
 			case /*XOR.NE(RC)*/ 0x30: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_ne);
 			case /*XOR.GE(RC)*/ 0x33: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_sge);
-			case /*XOR.GE.U(RC)*/ 0x34: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_uge);
+			case /*XOR.GE.U(RC)*/ 0x34: return e_op_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_uge);
 			case /*XOR.LT(RC)*/ 0x31: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_slt);
-			case /*XOR.LT.U(RC)*/ 0x32: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_ult);
+			case /*XOR.LT.U(RC)*/ 0x32: return e_op_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_bool_xor, rz_il_op_new_ult);
 
 			case /*OR.EQ(RC)*/ 0x27: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_eq);
 			case /*OR.NE(RC)*/ 0x28: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_ne);
 			case /*OR.GE(RC)*/ 0x2b: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_sge);
-			case /*OR.GE.U(RC)*/ 0x2c: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_uge);
+			case /*OR.GE.U(RC)*/ 0x2c: return e_op_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_uge);
 			case /*OR.LT(RC)*/ 0x29: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_slt);
-			case /*OR.LT.U(RC)*/ 0x2a: return e_op_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_ult);
+			case /*OR.LT.U(RC)*/ 0x2a: return e_op_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_bool_or, rz_il_op_new_ult);
 
 			case /*SH.EQ(RC)*/ 0x37: return e_sh_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_eq);
 			case /*SH.NE(RC)*/ 0x38: return e_sh_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_ne);
 			case /*SH.GE(RC)*/ 0x3b: return e_sh_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_sge);
-			case /*SH.GE.U(RC)*/ 0x3c: return e_sh_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_uge);
+			case /*SH.GE.U(RC)*/ 0x3c: return e_sh_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_uge);
 			case /*SH.LT(RC)*/ 0x39: return e_sh_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_slt);
-			case /*SH.LT.U(RC)*/ 0x3a: return e_sh_op(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_ult);
+			case /*SH.LT.U(RC)*/ 0x3a: return e_sh_op(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_ult);
 
 			default: break;
 			}
@@ -3689,7 +3568,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		case /*LT(SRR)*/ 0x7a: return SETG(R(0), BOOL_TO_BV32(SLT(VARG(R(1)), VARG(R(2)))));
 		case /*EQ(SRC)*/ 0xba: return SETG(R(0), BOOL_TO_BV32(EQ(VARG(R(1)), sign_ext32_bv(I(2), 4))));
 		case /*EQ(SRR)*/ 0x3a: return SETG(R(0), BOOL_TO_BV32(EQ(VARG(R(1)), VARG(R(2)))));
-		case /*RSUB(SR)*/ 0x08: SETG(R(0), SUB(S32(0), VARG(R(1))));
+		case /*RSUB(SR)*/ 0x32: return e_arith(R(0), U32(0), VARG(R(0)), rz_il_op_new_sub, Word_b, false, false);
 		default: break;
 		}
 		break;
@@ -3711,7 +3590,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 					SETL("tmp", LOADW(Word_b, VARL("EA"))),
 					STOREW(VARL("EA"), ITE(EQ(VARL("tmp"), VARG_SUB(R(1), 1)), VARG_SUB(R(1), 0), VARL("tmp"))),
 					SETG(REG_SUB(R(1), 0), VARL("tmp")),
-					SETG(M(0).reg, VARL("EA")));
+					SETG(M(0).reg, ADD(VARL("EA"), sign_ext32_bv(M(0).disp, 10))));
 			}
 			case /*CMPSWAP.W A[b], off10, E[a] (BO)(Pre-increment Addressing Mode)*/ 0x13: {
 				return SEQ5(
@@ -3791,48 +3670,26 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		switch (OPC1) {
 		case 0x13: {
 			switch (extract32(ctx->word, 21, 3)) {
-			case /*MADD D[c], D[d], D[a], const9 (RCR)*/ 0x01:
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), MUL(VARG(R(2)), sign_ext32_bv(I(3), 9)))),
-					SETG(R(0), VARL("result")));
-				break;
-			case /*MADD E[c], E[d], D[a], const9 (RCR)*/ 0x03:
-				is_32bit_result = false;
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), UNSIGNED(64, MUL(VARG(R(2)), sign_ext32_bv(I(3), 9))))),
-					SETG(R(0), VARL("result")));
-				break;
-			case /*MADDS D[c], D[d], D[a], const9 (RCR)*/ 0x05:
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), MUL(VARG(R(2)), sign_ext32_bv(I(3), 9)))),
-					SETG(R(0), ssov(VARL("result"), U32(32))));
-				break;
-			case /*MADDS E[c], E[d], D[a], const9 (RCR)*/ 0x07:
-				is_32bit_result = false;
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), UNSIGNED(64, MUL(VARG(R(2)), sign_ext32_bv(I(3), 9))))),
-					SETG(R(0), ssov(VARL("result"), U64(64))));
-				break;
+			case /*MADD D[c], D[d], D[a], const9 (RCR)*/ 0x01: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_add, 32, false, false);
+			case /*MADD E[c], E[d], D[a], const9 (RCR)*/ 0x03: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_add, 64, false, false);
+			case /*MADDS D[c], D[d], D[a], const9 (RCR)*/ 0x05: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_add, 32, false, true);
+			case /*MADDS E[c], E[d], D[a], const9 (RCR)*/ 0x07: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_add, 64, false, true);
+			case /*MADD.U E[c], E[d], D[a], const9 (RCR)*/ 0x02: return e_mac(R(0), VARG(R(1)), VARG(R(2)), zero_ext32_bv(I(3), 9), rz_il_op_new_add, 64, true, false);
+			case /*MADDS.U D[c], D[d], D[a], const9 (RCR)*/ 0x04: return e_mac(R(0), VARG(R(1)), VARG(R(2)), zero_ext32_bv(I(3), 9), rz_il_op_new_add, 32, true, true);
+			case /*MADDS.U E[c], E[d], D[a], const9 (RCR)*/ 0x06: return e_mac(R(0), VARG(R(1)), VARG(R(2)), zero_ext32_bv(I(3), 9), rz_il_op_new_add, 64, true, true);
 			default: break;
 			}
 			break;
 		}
 		case 0x03: {
 			switch (extract32(ctx->word, 16, 8)) {
-			case /*MADD D[c], D[d], D[a], D[b] (RRR2)*/ 0x0a:
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), MUL(VARG(R(2)), VARG(R(3))))),
-					SETG(R(0), VARL("result")));
-				break;
-			case /*MADD E[c], E[d], D[a], D[b] (RRR2)*/ 0x6a:
-				is_32bit_result = false;
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), UNSIGNED(64, MUL(VARG(R(2)), VARG(R(3)))))),
-					SETG(R(0), VARL("result")));
-				break;
-			case /*MADDS D[c], D[d], D[a], D[b] (RRR2)*/ 0x8a:
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), MUL(VARG(R(2)), VARG(R(3))))),
-					SETG(R(0), ssov(VARL("result"), U32(32))));
-				break;
-			case /*MADDS E[c], E[d], D[a], D[b] (RRR2)*/ 0xea:
-				is_32bit_result = false;
-				e = SEQ2(SETL("result", ADD(VARG(R(1)), UNSIGNED(64, MUL(VARG(R(2)), VARG(R(3)))))),
-					SETG(R(0), ssov(VARL("result"), U64(64))));
-				break;
+			case /*MADD D[c], D[d], D[a], D[b] (RRR2)*/ 0x0a: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_add, 32, false, false);
+			case /*MADD E[c], E[d], D[a], D[b] (RRR2)*/ 0x6a: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_add, 64, false, false);
+			case /*MADDS D[c], D[d], D[a], D[b] (RRR2)*/ 0x8a: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_add, 32, false, true);
+			case /*MADDS E[c], E[d], D[a], D[b] (RRR2)*/ 0xea: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_add, 64, false, true);
+			case /*MADD.U E[c], E[d], D[a], D[b] (RRR2)*/ 0x68: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_add, 64, true, false);
+			case /*MADDS.U D[c], D[d], D[a], D[b] (RRR2)*/ 0x88: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_add, 32, true, true);
+			case /*MADDS.U E[c], E[d], D[a], D[b] (RRR2)*/ 0xe8: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_add, 64, true, true);
 			default: break;
 			}
 			break;
@@ -3966,16 +3823,13 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 				SHL0(UNSIGNED(64, APPEND(f_bsplit8(VARG(R(1)), 17), f_bsplit8(VARG(R(1)), 1))), 32),
 				UNSIGNED(64, APPEND(f_bsplit8(VARG(R(1)), 16), f_bsplit8(VARG(R(1)), 0)))));
 	case TRICORE_INS_SHUFFLE: {
+		const bool reversed = extract32(I(2), 8, 1);
 		return SETG(R(0),
-			LET("A", byte_select(VARG(R(1)), extract32(I(2), 0, 2)),
-				LET("B", byte_select(VARG(R(1)), extract32(I(2), 2, 2)),
-					LET("C", byte_select(VARG(R(1)), extract32(I(2), 4, 2)),
-						LET("D", byte_select(VARG(R(1)), extract32(I(2), 6, 2)),
-							f_op2_chain4(rz_il_op_new_append,
-								extract32(I(2), 8, 1) ? reflect(VARLP("A"), 8) : VARLP("A"),
-								extract32(I(2), 8, 1) ? reflect(VARLP("B"), 8) : VARLP("B"),
-								extract32(I(2), 8, 1) ? reflect(VARLP("C"), 8) : VARLP("C"),
-								extract32(I(2), 8, 1) ? reflect(VARLP("D"), 8) : VARLP("D")))))));
+			f_op2_chain4(rz_il_op_new_append,
+				byte_select(VARG(R(1)), extract32(I(2), 6, 2), reversed),
+				byte_select(VARG(R(1)), extract32(I(2), 4, 2), reversed),
+				byte_select(VARG(R(1)), extract32(I(2), 2, 2), reversed),
+				byte_select(VARG(R(1)), extract32(I(2), 0, 2), reversed)));
 	}
 	case TRICORE_INS_MSUBADMS_H:
 	case TRICORE_INS_MSUBADM_H:
@@ -4003,34 +3857,32 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_MSUB_U:
 	case TRICORE_INS_MSUB: {
 		switch (OPC1) {
-		case 0x33:
+		case 0x33: {
 			switch (extract32(ctx->word, 21, 3)) {
-			// MSUB, MSUBS
-			case 0x01: return f_overflow32(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(VARG(R(2)), sign_ext32_bv(I(3), 9)))), SETG(R(0), VARL("result"))));
-			case 0x03: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(SIGNED(64, VARG(R(2))), sign_ext64_bv(I(3), 9)))), SETG(R(0), VARL("result"))));
-			case 0x05: return f_overflow32(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(VARG(R(2)), sign_ext32_bv(I(3), 9)))), SETG(R(0), ssov(VARL("result"), U32(32)))));
-			case 0x07: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(SIGNED(64, VARG(R(2))), sign_ext64_bv(I(3), 9)))), SETG(R(0), ssov(VARL("result"), U64(64)))));
-
-			// MSUB.U, MSUBS.U
-			case 0x02: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(UNSIGNED(64, VARG(R(2))), U64(I(3))))), SETG(R(0), VARL("result"))));
-			case 0x04: return f_overflow32(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(VARG(R(2)), U32(I(3))))), SETG(R(0), suov_n(VARL("result"), 32))));
-			case 0x06: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(UNSIGNED(64, VARG(R(2))), U64(I(3))))), SETG(R(0), suov_n(VARL("result"), 64))));
+			case /*MSUB D[c], D[d], D[a], const9 (RCR)*/ 0x01: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_sub, 32, false, false);
+			case /*MSUB E[c], E[d], D[a], const9 (RCR)*/ 0x03: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_sub, 64, false, false);
+			case /*MSUBS D[c], D[d], D[a], const9 (RCR)*/ 0x05: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_sub, 32, false, true);
+			case /*MSUBS E[c], E[d], D[a], const9 (RCR)*/ 0x07: return e_mac(R(0), VARG(R(1)), VARG(R(2)), sign_ext32_bv(I(3), 9), rz_il_op_new_sub, 64, false, true);
+			case /*MSUB.U E[c], E[d], D[a], const9 (RCR)*/ 0x02: return e_mac(R(0), VARG(R(1)), VARG(R(2)), zero_ext32_bv(I(3), 9), rz_il_op_new_sub, 64, true, false);
+			case /*MSUBS.U D[c], D[d], D[a], const9 (RCR)*/ 0x04: return e_mac(R(0), VARG(R(1)), VARG(R(2)), zero_ext32_bv(I(3), 9), rz_il_op_new_sub, 32, true, true);
+			case /*MSUBS.U E[c], E[d], D[a], const9 (RCR)*/ 0x06: return e_mac(R(0), VARG(R(1)), VARG(R(2)), zero_ext32_bv(I(3), 9), rz_il_op_new_sub, 64, true, true);
+			default: break;
 			}
 			break;
-		case 0x23:
+		}
+		case 0x23: {
 			switch (extract32(ctx->word, 16, 8)) {
-			// MSUB, MSUBS
-			case 0x0a: return f_overflow32(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(VARG(R(2)), VARG(R(3))))), SETG(R(0), VARL("result"))));
-			case 0x6a: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(SIGNED(64, VARG(R(2))), SIGNED(64, VARG(R(3)))))), SETG(R(0), VARL("result"))));
-			case 0x8a: return f_overflow32(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(VARG(R(2)), VARG(R(3))))), SETG(R(0), ssov(VARL("result"), U32(32)))));
-			case 0xea: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(SIGNED(64, VARG(R(2))), SIGNED(64, VARG(R(3)))))), SETG(R(0), ssov(VARL("result"), U64(64)))));
-
-			// MSUB.H, MSUBS.H
-			case 0x68: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(UNSIGNED(64, VARG(R(2))), UNSIGNED(64, VARG(R(3)))))), SETG(R(0), VARL("result"))));
-			case 0x88: return f_overflow32(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(VARG(R(2)), VARG(R(3))))), SETG(R(0), suov_n(VARL("result"), 32))));
-			case 0xe8: return f_overflow64(SEQ2(SETL("result", SUB(VARG(R(1)), MUL(UNSIGNED(64, VARG(R(2))), UNSIGNED(64, VARG(R(3)))))), SETG(R(0), suov_n(VARL("result"), 64))));
+			case /*MSUB D[c], D[d], D[a], D[b] (RRR2)*/ 0x0a: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub, 32, false, false);
+			case /*MSUB E[c], E[d], D[a], D[b] (RRR2)*/ 0x6a: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub, 64, false, false);
+			case /*MSUBS D[c], D[d], D[a], D[b] (RRR2)*/ 0x8a: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub, 32, false, true);
+			case /*MSUBS E[c], E[d], D[a], D[b] (RRR2)*/ 0xea: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub, 64, false, true);
+			case /*MSUB.U E[c], E[d], D[a], D[b] (RRR2)*/ 0x68: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub, 64, true, false);
+			case /*MSUBS.U D[c], D[d], D[a], D[b] (RRR2)*/ 0x88: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub, 32, true, true);
+			case /*MSUBS.U E[c], E[d], D[a], D[b] (RRR2)*/ 0xe8: return e_mac(R(0), VARG(R(1)), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub, 64, true, true);
+			default: break;
 			}
 			break;
+		}
 		case 0xa3:
 		case 0xe3:
 			switch (extract32(ctx->word, 18, 6)) {
@@ -4208,21 +4060,11 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		break;
 	}
 	case TRICORE_INS_CSUBN_A: break;
-	case TRICORE_INS_CSUBN: return e_op2_cond(R(0), VARG(R(1)), VARG(R(2)), IS_ZERO(VARG(R(3))), rz_il_op_new_sub);
+	case TRICORE_INS_CSUBN: return e_arith_cond(R(0), IS_ZERO(VARG(R(1))), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub);
 	case TRICORE_INS_CSUB_A: break;
-	case TRICORE_INS_CSUB: return e_op2_cond(R(0), VARG(R(1)), VARG(R(2)), NON_ZERO(VARG(R(3))), rz_il_op_new_sub);
-	case TRICORE_INS_SUBC: {
-		RzILOpEffect *e = packed_op2_raw(R(0), ADD(VARG(R(1)), PSW_C()), ADD(VARG(R(2)), U32(1)), Word_b, rz_il_op_new_sub);
-		f_cons(e, SETL("carry_out", carry(VARG(R(1)), NEG(VARG(R(2))), PSW_C())));
-		f_cons(e, set_PSW_C(VARL("carry_out")));
-		return e;
-	}
-	case TRICORE_INS_SUBX: {
-		RzILOpEffect *e = packed_op2_raw(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_sub);
-		f_cons(e, SETL("carry_out", carry(VARG(R(1)), NEG(VARG(R(2))), U32(1))));
-		f_cons(e, set_PSW_C(VARL("carry_out")));
-		return e;
-	}
+	case TRICORE_INS_CSUB: return e_arith_cond(R(0), NON_ZERO(VARG(R(1))), VARG(R(2)), VARG(R(3)), rz_il_op_new_sub);
+	case TRICORE_INS_SUBC: return e_arith_carry(R(0), VARG(R(1)), VARG(R(2)), true, true);
+	case TRICORE_INS_SUBX: return e_arith_carry(R(0), VARG(R(1)), VARG(R(2)), true, false);
 	case TRICORE_INS_SUBSC_A: break;
 	case TRICORE_INS_SUBS_BU:
 	case TRICORE_INS_SUBS_B:
@@ -4235,38 +4077,38 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		case 0x0b:
 			switch (extract32(ctx->word, 20, 8)) {
 			// SUB
-			case 0x08: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_sub, NULL);
+			case 0x08: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, Word_b, false, false);
 			// SUBS
-			case 0x0a: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_sub, ssov);
-			case 0x0b: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_sub, suov);
+			case 0x0a: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, Word_b, false, true);
+			case 0x0b: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, Word_b, true, true);
 			// SUBS.H
-			case 0x6a: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, rz_il_op_new_sub, ssov);
+			case 0x6a: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, HalfWord_b, false, true);
 			// SUBS.HU
-			case 0x6b: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, rz_il_op_new_sub, suov);
+			case 0x6b: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, HalfWord_b, true, true);
 			default: break;
 			}
 			break;
 		// SUB
-		case 0xa2: return packed_op2_sov(R(0), VARG(R(0)), VARG(R(1)), Word_b, rz_il_op_new_sub, NULL);
+		case 0xa2: return e_arith(R(0), VARG(R(0)), VARG(R(1)), rz_il_op_new_sub, Word_b, false, false);
 		case 0x52:
-		case 0x5a: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_sub, NULL);
+		case 0x5a: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, Word_b, false, false);
 		case 0x01:
 			switch (extract32(ctx->word, 20, 8)) {
 			// SUB.A
-			case 0x02: return packed_op2_s(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_sub, NULL, false);
+			case 0x02: return SETG(R(0), SUB(VARG(R(1)), VARG(R(2))));
 			default: break;
 			}
 			break;
 		// SUB.A
-		case 0x20: return packed_op2_s(R(0), VARG(R(0)), VARG(R(1)), Word_b, rz_il_op_new_sub, NULL, false);
+		case 0x20: return SETG(R(0), SUB(VARG(R(0)), VARG(R(1))));
 		// SUBS
-		case 0x62: return packed_op2_sov(R(0), VARG(R(0)), VARG(R(1)), Word_b, rz_il_op_new_sub, ssov);
+		case 0x62: return e_arith(R(0), VARG(R(0)), VARG(R(1)), rz_il_op_new_sub, Word_b, false, true);
 		default: break;
 		}
 		break;
 	}
-	case TRICORE_INS_SUB_B: return packed_op2_s(R(0), VARG(R(1)), VARG(R(2)), Byte_b, rz_il_op_new_sub, NULL, true);
-	case TRICORE_INS_SUB_H: return packed_op2_s(R(0), VARG(R(1)), VARG(R(2)), HalfWord_b, rz_il_op_new_sub, NULL, true);
+	case TRICORE_INS_SUB_B: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, Byte_b, false, false);
+	case TRICORE_INS_SUB_H: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_sub, HalfWord_b, false, false);
 	case TRICORE_INS_MULMS_H:
 	case TRICORE_INS_MULM_H:
 	case TRICORE_INS_MULM_U:
@@ -4345,30 +4187,30 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		case 0x53:
 			switch (extract32(ctx->word, 21, 7)) {
 			// MUL
-			case 0x01: return packed_op2_sov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Word_b, rz_il_op_new_mul, NULL);
-			case 0x03: return packed_op2_sov(R(0), SIGNED(64, VARG(R(1))), sign_ext64_bv(I(2), 9), DoubleWord_b, rz_il_op_new_mul, NULL);
+			case 0x01: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_mul, Word_b, false, false);
+			case 0x03: return e_mul64(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), false);
 			// MULS
-			case 0x05: return packed_op2_sov(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), Word_b, rz_il_op_new_mul, ssov);
+			case 0x05: return e_arith(R(0), VARG(R(1)), sign_ext32_bv(I(2), 9), rz_il_op_new_mul, Word_b, false, true);
 			// MUL.U
-			case 0x02: return packed_op2_sov(R(0), UNSIGNED(64, VARG(R(1))), U64(I(2)), DoubleWord_b, rz_il_op_new_mul, NULL);
+			case 0x02: return e_mul64(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), true);
 			// MULS.U
-			case 0x04: return packed_op2_sov(R(0), VARG(R(1)), U32(I(2)), Word_b, rz_il_op_new_mul, suov);
+			case 0x04: return e_arith(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_mul, Word_b, true, true);
 			}
 			break;
 		case 0x73:
 			switch (extract32(ctx->word, 16, 12)) {
 			// MUL
-			case 0x0a: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_mul, NULL);
-			case 0x6a: return packed_op2_sov(R(0), SIGNED(64, VARG(R(1))), SIGNED(64, VARG(R(2))), DoubleWord_b, rz_il_op_new_mul, NULL);
+			case 0x0a: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_mul, Word_b, false, false);
+			case 0x6a: return e_mul64(R(0), VARG(R(1)), VARG(R(2)), false);
 			// MULS
-			case 0x8a: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_mul, ssov);
+			case 0x8a: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_mul, Word_b, false, true);
 			// MUL.U
-			case 0x68: return packed_op2_sov(R(0), UNSIGNED(64, VARG(R(1))), UNSIGNED(64, VARG(R(2))), DoubleWord_b, rz_il_op_new_mul, NULL);
+			case 0x68: return e_mul64(R(0), VARG(R(1)), VARG(R(2)), true);
 			// MULS.U
-			case 0x88: return packed_op2_sov(R(0), VARG(R(1)), VARG(R(2)), Word_b, rz_il_op_new_mul, suov);
+			case 0x88: return e_arith(R(0), VARG(R(1)), VARG(R(2)), rz_il_op_new_mul, Word_b, true, true);
 			}
 			break;
-		case 0xe2: return packed_op2_sov(R(0), VARG(R(0)), VARG(R(1)), Word_b, rz_il_op_new_mul, NULL);
+		case 0xe2: return e_arith(R(0), VARG(R(0)), VARG(R(1)), rz_il_op_new_mul, Word_b, false, false);
 		}
 		break;
 	}
@@ -4412,7 +4254,7 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 							APPEND(APPEND(VARLP("_31_24"), VARLP("_23_16")),
 								APPEND(VARLP("_15_8"), VARLP("_7_0"))))))));
 	case TRICORE_INS_POPCNT_W: {
-		RzAnalysisLiftedILOp e = population_count(NULL, "cnt", VARG(R(1)));
+		RzAnalysisLiftedILOp e = population_count("cnt", VARG(R(1)));
 		return f_cons_(e, SETG(R(0), VARL("cnt")));
 	}
 	case TRICORE_INS_RET: return lift_ret(ctx);
@@ -4421,9 +4263,9 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_SAT_BU:
 		switch (OPC1) {
 		case 0x0b:
-			return SETG(R(0), ITE(SGT(VARG(R(1)), U32(0xff)), U32(0xff), VARG(R(1))));
+			return SETG(R(0), ITE(UGT(VARG(R(1)), U32(0xff)), U32(0xff), VARG(R(1))));
 		case 0x32:
-			return SETG(R(0), ITE(SGT(VARG(R(0)), U32(0xff)), U32(0xff), VARG(R(0))));
+			return SETG(R(0), ITE(UGT(VARG(R(0)), U32(0xff)), U32(0xff), VARG(R(0))));
 		}
 		break;
 	case TRICORE_INS_SAT_B:
@@ -4441,9 +4283,9 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_SAT_HU: {
 		switch (OPC1) {
 		case 0x0b:
-			return SETG(R(0), ITE(SGT(VARG(R(1)), U32(0xffff)), U32(0xffff), VARG(R(1))));
+			return SETG(R(0), ITE(UGT(VARG(R(1)), U32(0xffff)), U32(0xffff), VARG(R(1))));
 		case 0x32:
-			return SETG(R(0), ITE(SGT(VARG(R(0)), U32(0xffff)), U32(0xffff), VARG(R(0))));
+			return SETG(R(0), ITE(UGT(VARG(R(0)), U32(0xffff)), U32(0xffff), VARG(R(0))));
 		}
 		break;
 	}
@@ -4482,14 +4324,14 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		break;
 	case TRICORE_INS_SHA_B:
 		switch (OPC1) {
-		case 0x8f: return e_sha(R(0), sign_ext32_bv(I(2), 6), VARG(R(1)), Byte_b);
-		case 0x0f: return e_sha(R(0), SEXT32(VARG(R(2)), 6), VARG(R(1)), Byte_b);
+		case 0x8f: return e_sha(R(0), sign_ext32_bv(I(2), 4), VARG(R(1)), Byte_b);
+		case 0x0f: return e_sha(R(0), SEXT32(VARG(R(2)), 4), VARG(R(1)), Byte_b);
 		}
 		break;
 	case TRICORE_INS_SHA_H:
 		switch (OPC1) {
-		case 0x8f: return e_sha(R(0), sign_ext32_bv(I(2), 6), VARG(R(1)), HalfWord_b);
-		case 0x0f: return e_sha(R(0), SEXT32(VARG(R(2)), 6), VARG(R(1)), HalfWord_b);
+		case 0x8f: return e_sha(R(0), sign_ext32_bv(I(2), 5), VARG(R(1)), HalfWord_b);
+		case 0x0f: return e_sha(R(0), SEXT32(VARG(R(2)), 5), VARG(R(1)), HalfWord_b);
 		}
 		break;
 	case TRICORE_INS_SHA:
@@ -4501,14 +4343,14 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		break;
 	case TRICORE_INS_SH_B:
 		switch (OPC1) {
-		case 0x8f: return e_sh(R(0), sign_ext32_bv(I(2), 6), VARG(R(1)), Byte_b);
-		case 0x0f: return e_sh(R(0), SEXT32(VARG(R(2)), 6), VARG(R(1)), Byte_b);
+		case 0x8f: return e_sh(R(0), sign_ext32_bv(I(2), 4), VARG(R(1)), Byte_b);
+		case 0x0f: return e_sh(R(0), SEXT32(VARG(R(2)), 4), VARG(R(1)), Byte_b);
 		}
 		break;
 	case TRICORE_INS_SH_H:
 		switch (OPC1) {
-		case 0x8f: return e_sh(R(0), sign_ext32_bv(I(2), 6), VARG(R(1)), HalfWord_b);
-		case 0x0f: return e_sh(R(0), SEXT32(VARG(R(2)), 6), VARG(R(1)), HalfWord_b);
+		case 0x8f: return e_sh(R(0), sign_ext32_bv(I(2), 5), VARG(R(1)), HalfWord_b);
+		case 0x0f: return e_sh(R(0), SEXT32(VARG(R(2)), 5), VARG(R(1)), HalfWord_b);
 		}
 		break;
 	case TRICORE_INS_SH: {
@@ -4619,14 +4461,14 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 		switch (OPC1) {
 		case 0x8f: {
 			switch (extract32(ctx->word, 21, 6)) {
-			case /*AND(RC)*/ 0x08: return e_op2(R(0), VARG(R(1)), U32(I(2)), rz_il_op_new_log_and);
-			case /*ANDN(RC)*/ 0x0e: return e_op2(R(0), VARG(R(1)), LOGNOT(U32(I(2))), rz_il_op_new_log_and);
-			case /*NOR(RC)*/ 0x0b: return SETG(R(0), LOGNOT(LOGOR(VARG(R(1)), U32(I(2)))));
-			case /*NAND(RC)*/ 0x09: return SETG(R(0), LOGNOT(LOGAND(VARG(R(1)), U32(I(2)))));
-			case /*OR(RC)*/ 0x0a: return e_op2(R(0), VARG(R(1)), U32(I(2)), rz_il_op_new_log_or);
-			case /*ORN(RC)*/ 0x0f: return e_op2(R(0), VARG(R(1)), LOGNOT(U32(I(2))), rz_il_op_new_log_or);
-			case /*XNOR(RC)*/ 0x0d: return SETG(R(0), LOGNOT(LOGXOR(VARG(R(1)), U32(I(2)))));
-			case /*XOR(RC)*/ 0x0c: return e_op2(R(0), VARG(R(1)), U32(I(2)), rz_il_op_new_log_xor);
+			case /*AND(RC)*/ 0x08: return e_op2(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_log_and);
+			case /*ANDN(RC)*/ 0x0e: return e_op2(R(0), VARG(R(1)), LOGNOT(zero_ext32_bv(I(2), 9)), rz_il_op_new_log_and);
+			case /*NOR(RC)*/ 0x0b: return SETG(R(0), LOGNOT(LOGOR(VARG(R(1)), zero_ext32_bv(I(2), 9))));
+			case /*NAND(RC)*/ 0x09: return SETG(R(0), LOGNOT(LOGAND(VARG(R(1)), zero_ext32_bv(I(2), 9))));
+			case /*OR(RC)*/ 0x0a: return e_op2(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_log_or);
+			case /*ORN(RC)*/ 0x0f: return e_op2(R(0), VARG(R(1)), LOGNOT(zero_ext32_bv(I(2), 9)), rz_il_op_new_log_or);
+			case /*XNOR(RC)*/ 0x0d: return SETG(R(0), LOGNOT(LOGXOR(VARG(R(1)), zero_ext32_bv(I(2), 9))));
+			case /*XOR(RC)*/ 0x0c: return e_op2(R(0), VARG(R(1)), zero_ext32_bv(I(2), 9), rz_il_op_new_log_xor);
 			default: break;
 			}
 			break;

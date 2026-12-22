@@ -86,13 +86,28 @@ static RzILOpEffect *set_bank() {
 	return SETG("_bank", LOGAND(register_i(BSR), U8(0x1f)));
 }
 
+/**
+ * \brief Address of a file register in the data memory.
+ *
+ * The core registers (0x00 - 0x0b) and the common RAM (0x70 - 0x7f) are the same
+ * in every bank, the other addresses are in the bank selected by BSR.
+ * \param i The address in the bank
+ * \return The address in the data memory
+ */
+static RzILOpPure *register_addr(ut16 i) {
+	if (i <= INTCON || i >= 0x70) {
+		return U16(i);
+	}
+	return ADD(U16(i), UNSIGNED(16, MUL(val_bank(), U8(0x80))));
+}
+
 static RzILOpPure *register_i(ut16 i) {
 	rz_warn_if_fail(i < 0x80);
 	if (i == INDF0 || i == INDF1) {
 		return LOAD(val_fsrn(i - INDF0));
 	}
 
-	return LOAD(ADD(U16(i), UNSIGNED(16, MUL(val_bank(), U8(0x80)))));
+	return LOAD(register_addr(i));
 }
 static RzILOpEffect *set_register_i(ut16 i, RzILOpPure *x) {
 	rz_warn_if_fail(i < 0x80);
@@ -100,7 +115,7 @@ static RzILOpEffect *set_register_i(ut16 i, RzILOpPure *x) {
 		return STORE(val_fsrn(i - INDF0), x);
 	}
 
-	RzILOpEffect *eff = STORE(ADD(U16(i), UNSIGNED(16, MUL(val_bank(), U8(0x80)))), x);
+	RzILOpEffect *eff = STORE(register_addr(i), x);
 	if (i == BSR) {
 		return SEQ2(eff, set_bank());
 	}
@@ -170,8 +185,8 @@ RzILOpEffect *pic_midrange_il_set_arithmetic_flags(PicMidrangeILContext *ctx,
 		cf = CHECK_CARRY(VARL("status_x"), VARL("status_y"), VARL("status_res"));
 		dcf = CHECK_DIGIT_CARRY(VARL("status_x"), VARL("status_y"), VARL("status_res"));
 	} else { // sub
-		cf = CHECK_CARRY(VARL("status_x"), NEG(VARL("status_y")), VARL("status_res"));
-		dcf = CHECK_DIGIT_CARRY(VARL("status_x"), NEG(VARL("status_y")), VARL("status_res"));
+		cf = CHECK_NO_BORROW(VARL("status_x"), VARL("status_y"), VARL("status_res"));
+		dcf = CHECK_NO_DIGIT_BORROW(VARL("status_x"), VARL("status_y"), VARL("status_res"));
 	}
 
 	// get zero flag
@@ -270,10 +285,41 @@ IL_LIFTER_IMPL(BTFSS) {
 	return BRANCH(bit_get(VRF, B), JMP(U16(PC + INS_LEN * 2)), NOP());
 }
 
+/**
+ * \brief Jump to a program memory address in words.
+ *
+ * The program counter counts instruction words, while rizin addresses bytes:
+ * the return addresses on the stack are in words, like on the hardware,
+ * and the jumps convert the words into bytes.
+ * \param word The target address, in words
+ * \return The jump effect
+ */
+static RzILOpEffect *jmp_word(RZ_OWN RZ_NONNULL RzILOpPure *word) {
+	return JMP(SHIFTL0(word, U16(1)));
+}
+
+/**
+ * \brief Address of the next instruction, in words, to be saved on the stack.
+ * \param ctx The lifter context
+ * \return The 16-bit address
+ */
+static RzILOpPure *return_word(RZ_NONNULL PicMidrangeILContext *ctx) {
+	return U16((PC + INS_LEN) >> 1);
+}
+
+/**
+ * \brief Target of GOTO and CALL, in words: k gives PC<10:0>, PCLATH<6:3> gives PC<14:11>.
+ * \param ctx The lifter context
+ * \return The 16-bit address
+ */
+static RzILOpPure *page_target(RZ_NONNULL PicMidrangeILContext *ctx) {
+	return LOGOR(U16(K), SHIFTL0(UNSIGNED(16, pure_slice(register_i(PCLATH), 3, 7)), U16(11)));
+}
+
 IL_LIFTER_IMPL(CALL) {
 	return SEQ2(
-		SET_TOS(U16(PC + INS_LEN)),
-		JMP(LOGOR(U16(K), SHIFTL0(UNSIGNED(16, pure_slice(register_i(PCLATH), 3, 4)), U16(11)))));
+		SET_TOS(return_word(ctx)),
+		jmp_word(page_target(ctx)));
 }
 
 IL_LIFTER_IMPL(CLRF) {
@@ -313,7 +359,7 @@ IL_LIFTER_IMPL(DECFSZ) {
 }
 
 IL_LIFTER_IMPL(GOTO) {
-	return JMP(LOGOR(U16(K), SHIFTL0(UNSIGNED(16, pure_slice(register_i(PCLATH), 3, 5)), U16(11))));
+	return jmp_word(page_target(ctx));
 }
 
 IL_LIFTER_IMPL(INCF) {
@@ -361,18 +407,18 @@ IL_LIFTER_IMPL(OPTION) {
 
 IL_LIFTER_IMPL(RETFIE) {
 	return SEQ2(
-		SET_TOS(VPC),
-		SETGb(INTCON, GIE, IL_TRUE));
+		SETGb(INTCON, GIE, IL_TRUE),
+		jmp_word(VTOS));
 }
 
 IL_LIFTER_IMPL(RETLW) {
 	return SEQ2(
 		SET_W(U8(K)),
-		JMP(VTOS));
+		jmp_word(VTOS));
 }
 
 IL_LIFTER_IMPL(RETURN) {
-	return JMP(VTOS);
+	return jmp_word(VTOS);
 }
 
 IL_LIFTER_IMPL(RLF) {
@@ -450,12 +496,13 @@ IL_LIFTER_IMPL(RESET) {
 		JMP(U16(0)));
 }
 IL_LIFTER_IMPL(CALLW) {
+	// W gives PC<7:0>, PCLATH<6:0> gives PC<14:8>
 	return SEQ2(
-		SET_TOS(U16(PC + INS_LEN)),
-		JMP(LOGOR(U16(K), UNSIGNED(16, VRW))));
+		SET_TOS(return_word(ctx)),
+		jmp_word(UNSIGNED(16, APPEND(pure_slice(register_i(PCLATH), 0, 7), VRW))));
 }
 IL_LIFTER_IMPL(BRW) {
-	return JMP(ADD(UNSIGNED(16, VRW), SHIFTR0(U16(PC + INS_LEN), U16(1))));
+	return JMP(ADD(U16(PC + INS_LEN), SHIFTL0(UNSIGNED(16, VRW), U16(1))));
 }
 IL_LIFTER_IMPL(MOVIW_1) {
 	switch (ctx->x->instr & 0b11) {
@@ -535,7 +582,7 @@ IL_LIFTER_IMPL(ADDFSR) {
 	return set_fsrn(N, ADD(val_fsrn(N), S16(K)));
 }
 IL_LIFTER_IMPL(BRA) {
-	return JMP(U16(PC + K));
+	return JMP(U16(PC + INS_LEN + 2 * K));
 }
 
 #undef K

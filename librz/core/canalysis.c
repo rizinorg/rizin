@@ -6470,6 +6470,22 @@ RZ_API RZ_OWN RzCoreAnalysisName *rz_core_analysis_name(RZ_NONNULL RzCore *core,
 	return p;
 }
 
+static bool is_call_from_data(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisOp *op) {
+	if (op->size != 1 || rz_analysis_get_block_at(analysis, op->jump)) {
+		return false;
+	}
+	RzList *blocks = rz_analysis_get_blocks_in(analysis, op->addr);
+	bool is_code = !rz_list_empty(blocks);
+	rz_list_free(blocks);
+	if (is_code) {
+		return false;
+	}
+	blocks = rz_analysis_get_blocks_in(analysis, op->jump);
+	bool is_inside = !rz_list_empty(blocks);
+	rz_list_free(blocks);
+	return is_inside;
+}
+
 static void _analysis_calls(RzCore *core, ut64 addr, ut64 addr_end, bool imports_only) {
 	RzAnalysisOp op = { 0 };
 	int depth = rz_config_get_i(core->config, "analysis.depth");
@@ -6541,7 +6557,7 @@ static void _analysis_calls(RzCore *core, ut64 addr, ut64 addr_end, bool imports
 					rz_io_read_at_mapped(core->io, op.jump, buf, 4);
 					isValidCall = memcmp(buf, "\x00\x00\x00\x00", 4);
 				}
-				if (isValidCall) {
+				if (isValidCall && !is_call_from_data(core->analysis, &op)) {
 					// add xref here
 					rz_analysis_xrefs_set(core->analysis, addr, op.jump, RZ_ANALYSIS_XREF_TYPE_CALL);
 					if (rz_io_is_valid_offset(core->io, op.jump, 1)) {

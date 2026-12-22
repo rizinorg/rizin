@@ -8,6 +8,29 @@
 
 CAPSTONE_DEFINE_PLUGIN_FUNCTIONS(sparc_asm);
 
+/**
+ * \brief Prints the negative displacements with their sign (fp+0x1ff8 => fp-8).
+ * Capstone prints the simm13 field of the memory operands as an unsigned value.
+ * \param op The operation which contains the text to fix.
+ */
+static void print_negative_displacement(RZ_NONNULL RZ_INOUT RzAsmOp *op) {
+	const char *text = rz_asm_op_get_asm(op);
+	const char *plus = text ? strstr(text, "+0x1") : NULL;
+	if (!plus) {
+		return;
+	}
+	char *end = NULL;
+	ut64 value = strtoull(plus + 1, &end, 16);
+	if (value < 0x1000 || value > 0x1fff) {
+		return;
+	}
+	ut32 disp = 0x2000 - (ut32)value;
+	// capstone limits the mnemonic to 32 bytes and the operands to 160 bytes.
+	char fixed[256];
+	rz_strf(fixed, disp > 9 ? "%.*s-0x%" PFMT32x "%s" : "%.*s-%" PFMT32u "%s", (int)(plus - text), text, disp, end);
+	rz_asm_op_set_asm(op, fixed);
+}
+
 static int sparc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	CapstoneContext *ctx = (CapstoneContext *)a->plugin_data;
 
@@ -69,6 +92,7 @@ static int sparc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		rz_str_replace_char(buf_asm, '%', 0);
 		// TODO: remove the '$'<registername> in the string
 	}
+	print_negative_displacement(op);
 	cs_free(insn, n);
 fin:
 	return ret;

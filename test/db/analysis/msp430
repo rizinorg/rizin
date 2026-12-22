@@ -34,6 +34,7 @@ size: 62
 is-pure: true
 realsz: 62
 stackframe: 0
+call-convention: msp430
 cyclomatic-cost: 0
 cyclomatic-complexity: 1
 loops: 0
@@ -91,6 +92,7 @@ size: 62
 is-pure: true
 realsz: 62
 stackframe: 0
+call-convention: msp430
 cyclomatic-cost: 0
 cyclomatic-complexity: 1
 loops: 0

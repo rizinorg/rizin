@@ -529,7 +529,7 @@ static inline ut8 get_reg3(const V850_Inst *i) {
 }
 
 static inline ut8 xi_reg3(const V850_Inst *i) {
-	return ((i->d >> 12) & 0xf) << 1;
+	return ((i->d >> 28) & 0xf) << 1;
 }
 
 static inline ut8 xi_reg4(const V850_Inst *i) {

@@ -50,7 +50,15 @@ arch     tricore
 ---
 =PC	pc
 =SP	a10
-=A0	a0
+=A0	d4
+=A1	d5
+=A2	d6
+=A3	d7
+=A4	a4
+=A5	a5
+=A6	a6
+=A7	a7
+=R0	d2
 gpr	p0	.64	0	0
 gpr	a0	.32	0	0
 gpr	a1	.32	4	0
@@ -829,23 +837,24 @@ EXPECT=<<EOF
 .-----------.
 |  sym.fn1  |
 `-----------'
-                     .---------------------------------------------------------------------------------------.
-                     |  0x800004ce                                                                           |
-                     |   ; CALL XREF from main @ 0x80000642                                                  |
-                     | sym.fn1(size_t nbytes @ a0, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6); |
-                     | mov.aa a14, sp                                                                        |
-                     | sub.a sp, #0x18                                                                       |
-                     | st.w [a14]#-4, d4                                                                     |
-                     | ; arg5                                                                                |
-                     | st.a [a14]#-8, a4                                                                     |
-                     | st.d [a14]#-0x10, e6                                                                  |
-                     | ; arg6                                                                                |
-                     | st.a [a14]#-0x14, a5                                                                  |
-                     | ; arg7                                                                                |
-                     | st.a [a14]#-0x18, a6                                                                  |
-                     | ld.w d15, [a14]#-0x14                                                                 |
-                     | jz d15, 0x800004f2                                                                    |
-                     `---------------------------------------------------------------------------------------'
+                     .--------------------------------------------------------------------------------------.
+                     |  0x800004ce                                                                          |
+                     |   ; CALL XREF from main @ 0x80000642                                                 |
+                     | sym.fn1(int32_t arg1 @ d4, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6); |
+                     | mov.aa a14, sp                                                                       |
+                     | sub.a sp, #0x18                                                                      |
+                     | ; arg1                                                                               |
+                     | st.w [a14]#-4, d4                                                                    |
+                     | ; arg5                                                                               |
+                     | st.a [a14]#-8, a4                                                                    |
+                     | st.d [a14]#-0x10, e6                                                                 |
+                     | ; arg6                                                                               |
+                     | st.a [a14]#-0x14, a5                                                                 |
+                     | ; arg7                                                                               |
+                     | st.a [a14]#-0x18, a6                                                                 |
+                     | ld.w d15, [a14]#-0x14                                                                |
+                     | jz d15, 0x800004f2                                                                   |
+                     `--------------------------------------------------------------------------------------'
                              f t
                              | |
                              | '----------------------------------------------.
@@ -911,10 +920,10 @@ EXPECT=<<EOF
                                 `---------------------------------------'
 ---
   ; CALL XREF from main @ 0x80000642
-/ sym.fn1(size_t nbytes @ a0, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
+/ sym.fn1(int32_t arg1 @ d4, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
 | 0x800004ce      mov.aa a14, sp
 | 0x800004d0      sub.a sp, #0x18
-| 0x800004d2      st.w  [a14]#-4, d4
+| 0x800004d2      st.w  [a14]#-4, d4                                   ; arg1
 | 0x800004d6      st.a  [a14]#-8, a4                                   ; arg5
 | 0x800004da      st.d  [a14]#-0x10, e6
 | 0x800004de      st.a  [a14]#-0x14, a5                                ; arg6
@@ -964,10 +973,10 @@ EXPECT=<<EOF
 \ 0x8000054e      ret
 
             ; CALL XREF from main @ 0x80000642
-/ sym.fn1(size_t nbytes @ a0, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
+/ sym.fn1(int32_t arg1 @ d4, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
 |           0x800004ce      mov.aa a14, sp
 |           0x800004d0      sub.a sp, #0x18
-|           0x800004d2      st.w  [a14]#-4, d4
+|           0x800004d2      st.w  [a14]#-4, d4                         ; arg1
 |           0x800004d6      st.a  [a14]#-8, a4                         ; arg5
 |           0x800004da      st.d  [a14]#-0x10, e6
 |           0x800004de      st.a  [a14]#-0x14, a5                      ; arg6
@@ -982,6 +991,7 @@ EXPECT=<<EOF
 |           0x8000054c      mov   d2, d15
 \           0x8000054e      ret
 0x800004d0 sub.a sp, #0x18 sub.a
+0x800004d2 arg1
 0x800004d6 arg5
 0x800004de arg6
 0x800004e2 arg7
@@ -1009,9 +1019,9 @@ out-degree: 3
 data-xrefs:
 locals: 0
 args: 4
-arg size_t nbytes @ a0
 arg int32_t arg5 @ a4
 arg int32_t arg6 @ a5
 arg int32_t arg7 @ a6
+arg int32_t arg1 @ d4
 EOF
 RUN

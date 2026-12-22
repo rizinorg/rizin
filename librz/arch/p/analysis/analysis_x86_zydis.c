@@ -751,11 +751,15 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				dst, width, src, width, dst);
 		}
 		break;
-	// comiss
+	// comiss, comisd
 	case X86_INS_COMISS:
 	case X86_INS_UCOMISS:
 	case X86_INS_VCOMISS:
 	case X86_INS_VUCOMISS:
+	case X86_INS_COMISD:
+	case X86_INS_UCOMISD:
+	case X86_INS_VCOMISD:
+	case X86_INS_VUCOMISD:
 		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
 		break;
 	// mov

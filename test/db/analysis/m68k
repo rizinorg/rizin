@@ -1868,7 +1868,7 @@ EXPECT=<<EOF
   }
 ]
 -- 68000 aoj opex --
-[{"bytes":"4280","size":2,"opcode":"clr.l d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4480","size":2,"opcode":"neg.l d0","type":"sub","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"50c0","size":2,"opcode":"st.b d0","type":"cmov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4ed0","size":2,"opcode":"jmp (a0)","type":"ijmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4ebafffc","size":4,"opcode":"jsr 0x6(pc)","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":11,"pc_offset":2,"address":6,"in_disp":0,"out_disp":0,"disp":-4,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":1}]}},{"bytes":"4eb900000010","size":6,"opcode":"jsr 0x10.l","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":17,"address":16,"in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4e500004","size":4,"opcode":"link.w a0, 0x4","type":"push","family":"cpu","stackptr":-4,"opex":{"operands":[{"type":"reg","value":"a0"},{"type":"imm","value":4}]}},{"bytes":"4e58","size":2,"opcode":"unlk a0","type":"pop","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"a0"}]}},{"bytes":"41d0","size":2,"opcode":"lea.l (a0), a0","type":"lea","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0},{"type":"reg","value":"a0"}]}},{"bytes":"48d00003","size":4,"opcode":"movem.l d0-d1, (a0)","type":"store","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg_bits","value":3},{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"7001","size":2,"opcode":"moveq 0x1, d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"imm","value":1},{"type":"reg","value":"d0"}]}},{"bytes":"6602","size":2,"opcode":"bne.b 0x24","type":"cjmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"br_disp","disp":2,"disp_size":1}]}},{"bytes":"4ac0","size":2,"opcode":"tas.b d0","type":"or","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}}]
+[{"bytes":"4280","size":2,"opcode":"clr.l d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4480","size":2,"opcode":"neg.l d0","type":"sub","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"50c0","size":2,"opcode":"st.b d0","type":"cmov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}},{"bytes":"4ed0","size":2,"opcode":"jmp (a0)","type":"ijmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4ebafffc","size":4,"opcode":"jsr 0x6(pc)","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":11,"pc_offset":2,"address":6,"in_disp":0,"out_disp":0,"disp":-4,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":1}]}},{"bytes":"4eb900000010","size":6,"opcode":"jsr 0x10.l","type":"call","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":17,"address":16,"in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"4e500004","size":4,"opcode":"link.w a0, 0x4","type":"push","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"a0"},{"type":"imm","value":4}]}},{"bytes":"4e58","size":2,"opcode":"unlk a0","type":"pop","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"a0"}]}},{"bytes":"41d0","size":2,"opcode":"lea.l (a0), a0","type":"lea","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0},{"type":"reg","value":"a0"}]}},{"bytes":"48d00003","size":4,"opcode":"movem.l d0-d1, (a0)","type":"store","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg_bits","value":3},{"type":"mem","address_mode":3,"base_reg":"a0","in_disp":0,"out_disp":0,"disp":0,"scale":0,"bitfield":0,"width":0,"offset":0,"index_size":0,"in_disp_size":0,"out_disp_size":0,"disp_size":0}]}},{"bytes":"7001","size":2,"opcode":"moveq 0x1, d0","type":"mov","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"imm","value":1},{"type":"reg","value":"d0"}]}},{"bytes":"6602","size":2,"opcode":"bne.b 0x24","type":"cjmp","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"br_disp","disp":2,"disp_size":1}]}},{"bytes":"4ac0","size":2,"opcode":"tas.b d0","type":"or","family":"cpu","stackptr":0,"opex":{"operands":[{"type":"reg","value":"d0"}]}}]
 -- 68020 pd --
 0x00000000      callm 0x0, (a0)
 0x00000004      fmove.l d0, fp0
@@ -2087,5 +2087,26 @@ EOF
 EXPECT=<<EOF
 {"operands":[{"type":"fp_single","value":0.1},{"type":"reg","value":"fp1"}]}
       value: 0.1
+EOF
+RUN
+
+NAME=M68k link frame, stack arguments and calling convention
+FILE=bins/elf/m68k/emulateme-m68060
+CMDS=<<EOF
+aaa
+afcr @ main
+afvs @ main
+afvs @ sym.decrypt
+EOF
+EXPECT=<<EOF
+name: m68k
+ret: d0
+var int32_t var_8h @ stack - 0x8
+arg int argc @ stack + 0x4
+arg char **argv @ stack + 0x8
+var int8_t var_dh @ stack - 0xd
+var int32_t var_ch @ stack - 0xc
+var int32_t var_8h @ stack - 0x8
+arg int32_t arg_4h @ stack + 0x4
 EOF
 RUN
