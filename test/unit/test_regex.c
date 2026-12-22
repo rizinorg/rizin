@@ -333,6 +333,7 @@ bool test_rz_regex_match_all_native_utf16(void) {
 	rz_pvector_free(matches);
 
 	rz_regex_free(re);
+	free(utf16_he);
 	mu_end;
 }
 
@@ -396,6 +397,7 @@ bool test_rz_regex_match_all_native_utf32(void) {
 	rz_pvector_free(matches);
 
 	rz_regex_free(re);
+	free(utf32_he);
 	mu_end;
 }
 
