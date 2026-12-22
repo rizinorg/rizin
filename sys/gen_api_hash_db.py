@@ -16,10 +16,13 @@ and user `~/.local/share/rizin/format/api_hash/*.txt` auto-loading.
 """
 
 import argparse
+import os
 from pathlib import Path
 import re
 import struct
 import sys
+
+RZAH_SUBCOMMANDS = frozenset({"build", "export-corpus", "stats"})
 
 SKIP_INCLUDES = frozenset({"func.def.in", "crt-aliases.def.in"})
 SKIP_KEYWORDS = frozenset(
@@ -362,7 +365,161 @@ def format_output(export_map, fmt):
     return "\n".join(lines) + ("\n" if lines else "")
 
 
+def _import_rzah():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import api_hash_rzah  # pylint: disable=import-outside-toplevel
+
+    return api_hash_rzah
+
+
+def _build_rzah_parser():
+    parser = argparse.ArgumentParser(
+        description="Manage incremental API hash SQLite state and RZAH v1 databases."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_build = sub.add_parser(
+        "build", help="Ingest corpus, incrementally hash algorithms, and emit RZAH v1."
+    )
+    p_build.add_argument(
+        "--state", type=Path, required=True, help="SQLite state database path"
+    )
+    p_build.add_argument("-o", "--output", type=Path, help="Output .rzah binary path")
+    p_build.add_argument(
+        "--algo-dir",
+        type=Path,
+        action="append",
+        default=[],
+        help="Directory of Python algorithm .py modules (repeatable)",
+    )
+    p_build.add_argument(
+        "--mingw-def-dir", type=Path, help="mingw-w64 .def/.def.in directory"
+    )
+    p_build.add_argument(
+        "--all-defs", action="store_true", help="Parse all .def/.def.in files"
+    )
+    p_build.add_argument(
+        "--pe-dir", type=Path, action="append", default=[], help="PE file/directory"
+    )
+    p_build.add_argument(
+        "--dll", action="append", default=[], help="Restrict DLLs (repeatable)"
+    )
+    p_build.add_argument(
+        "--corpus",
+        type=Path,
+        action="append",
+        default=[],
+        help="SDB text or wordlist file to ingest (repeatable)",
+    )
+    p_build.add_argument(
+        "--no-selftest", action="store_true", help="Skip TEST_1 algorithm self-checks"
+    )
+    p_build.add_argument(
+        "--strict", action="store_true", help="Fail on any invalid algorithm module"
+    )
+    p_build.add_argument(
+        "--jobs",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="Parallel worker processes (default: CPU count)",
+    )
+
+    p_exp = sub.add_parser(
+        "export-corpus", help="Export stored symbols as SDB text or wordlist."
+    )
+    p_exp.add_argument(
+        "--state", type=Path, required=True, help="SQLite state database path"
+    )
+    p_exp.add_argument(
+        "--format",
+        choices=("sdb", "wordlist"),
+        default="sdb",
+        help="Output format (default: sdb)",
+    )
+    p_exp.add_argument("-o", "--output", type=Path, help="Output file path")
+
+    p_stats = sub.add_parser("stats", help="Print state database row counts.")
+    p_stats.add_argument(
+        "--state", type=Path, required=True, help="SQLite state database path"
+    )
+    return parser
+
+
+def _collect_build_inputs(parser, args, rzah):
+    filter_stems = {_dll_stem(d) for d in args.dll} if args.dll else None
+    export_map = {}
+    bare_strings = set()
+    if args.mingw_def_dir:
+        if not args.mingw_def_dir.is_dir():
+            parser.error(f"--mingw-def-dir is not a directory: {args.mingw_def_dir}")
+        collect_mingw_exports(
+            args.mingw_def_dir, export_map, filter_stems, all_defs=args.all_defs
+        )
+    for pe_path in args.pe_dir:
+        if not pe_path.exists():
+            parser.error(f"--pe-dir path does not exist: {pe_path}")
+    if args.pe_dir:
+        collect_pe_exports(args.pe_dir, export_map, filter_stems)
+    for cpath in args.corpus:
+        if not cpath.is_file():
+            parser.error(f"--corpus file not found: {cpath}")
+        rzah.load_corpus_file(cpath, export_map, bare_strings)
+    return export_map, bare_strings
+
+
+def _cmd_rzah_build(parser, args, rzah, con):
+    export_map, bare_strings = _collect_build_inputs(parser, args, rzah)
+    if export_map or bare_strings:
+        rzah.ingest_export_map(con, export_map, bare_strings)
+    if args.algo_dir:
+        algos = rzah.discover_algorithms(
+            args.algo_dir, run_selftest=not args.no_selftest, strict=args.strict
+        )
+        inserted = rzah.update_hashes(con, algos, jobs=args.jobs)
+        print(f"updated {len(algos)} algorithms, {inserted} hashes")
+    if args.output:
+        info = rzah.export_rzah(con, args.output)
+        print(
+            f"wrote {args.output} ({info['bytes']} bytes, "
+            f"algos={info['algos']}, syms={info['syms']}, "
+            f"sym32={info['sym32']}, dll32={info['dll32']}, "
+            f"sym64={info['sym64']}, dll64={info['dll64']})"
+        )
+
+
+def _run_rzah_subcommand(argv):
+    rzah = _import_rzah()
+    parser = _build_rzah_parser()
+    args = parser.parse_args(argv)
+    con = rzah.open_state_db(args.state)
+    try:
+        if args.command == "export-corpus":
+            export_map, bare = rzah.export_corpus_data(con)
+            rendered = format_output(export_map, args.format)
+            if args.format == "wordlist" and bare:
+                rendered += "\n".join(bare) + "\n"
+            if args.output:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(rendered, encoding="utf-8")
+            else:
+                sys.stdout.write(rendered)
+        elif args.command == "stats":
+            for key, val in rzah.get_stats(con).items():
+                print(f"{key}: {val}")
+        else:
+            _cmd_rzah_build(parser, args, rzah, con)
+        return 0
+    finally:
+        con.close()
+
+
 def main(argv=None):
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] in RZAH_SUBCOMMANDS:
+        return _run_rzah_subcommand(raw_argv)
+
     parser = argparse.ArgumentParser(
         description="Generate Win32 API export SDB or wordlist databases for Rizin `aah`."
     )
@@ -401,7 +558,7 @@ def main(argv=None):
         type=Path,
         help="Output file path (writes to stdout if omitted)",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
 
     if not args.mingw_def_dir and not args.pe_dir:
         parser.error("at least one of --mingw-def-dir or --pe-dir is required")
