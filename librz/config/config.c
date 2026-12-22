@@ -221,7 +221,6 @@ static inline bool config_init_var_string(RzConfigVar *var, const char *name, co
 	}
 	var->value.string = rz_str_dup(value);
 	if (!var->value.string && value) {
-		free(var->name);
 		return false;
 	}
 	var->init_value.string = rz_str_dup(value);
