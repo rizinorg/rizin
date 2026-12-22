@@ -458,6 +458,33 @@ To read JSON, pass a writable string to
 [`rz_json_parse()`](librz/include/rz_util/rz_json.h). It parses in place.
 Keep the string alive until you free the tree with `rz_json_free()`.
 
+## Choosing a test
+
+Test the interface whose behavior changed.
+
+* For a self-contained C API test, call the function directly in
+  [test/unit/](test/unit/). The [CI build](.github/workflows/ci.yml)
+  runs these tests before fetching `test/bins/`.
+* For interactions between modules or an API test that needs a sample
+  binary from `test/bins/`, use [test/integration/](test/integration/).
+* For command output or diagnostics, add an `rz-test` case in [test/db/](test/db/).
+  See [test/db/cmd/](test/db/cmd/) for commands and [test/db/asm/](test/db/asm/)
+  for assembly and disassembly.
+
+For a regression, check that the test fails for the expected reason before
+the fix and passes afterwards. When updating expected output, check that
+each difference follows from the intended change.
+
+Look for an existing input in
+[rizin-testbins](https://github.com/rizinorg/rizin-testbins) before adding
+a binary. To test how a parser handles truncation, first check that the
+original loads, then truncate a copy and check the result. This rules out
+a test that passes just because the file was missing.
+
+See [test/README.md](test/README.md) for test formats and how to run tests.
+When reporting a speedup, run the [benchmark](test/README.md#benchmarks)
+before and after the change with the same input and build options.
+
 ## Licenses
 
 Rizin is trying to comply with the Software Package Data Exchange® (SPDX®),

@@ -21,10 +21,17 @@ try to keep the codebase consistent and clean.
 * Make sure you have a GitHub account and solid ability to use `git`.
 * Fork the repository on GitHub.
 * Create a topic branch from `dev`. Please avoid working directly on the `dev` branch.
-* Make commits of logical units.
-* Be sure to follow the CODINGSTYLE (more on this in [DEVELOPERS.md][]).
-* Submit the Pull Request(PR) on Github.
-* When relevant, write a test in [test/](test).
+* Group related changes into logical commits. Send unrelated fixes in
+  separate pull requests.
+* Follow the [coding style](DEVELOPERS.md#code-style).
+* [Choose a test](DEVELOPERS.md#choosing-a-test) for the behavior you
+  change and [run the relevant tests](test/README.md).
+* Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
+  Explain what changes and why. Give reviewers the input, commands and
+  results they need to reproduce your tests. Mention anything you could
+  not verify.
+* Link the relevant issue. Use `Part of #123` for a partial fix and
+  `Closes #123` when the change resolves the issue.
 
 > [!IMPORTANT]
 > AI tools must not be used to fix issues labelled `good first issue`.
@@ -42,17 +49,10 @@ New contributors must ensure their code changes are fully covered by tests
 
 Local testing is _not_ sufficient!
 
-Rizin has different kind of tests in the `test/` subdirectory. Notable ones are:
-- `test/db/asm/`: Assembly and disassembly tests.
-- `test/db/cmd/`: Command tests.
-- `test/unit/`: Unit tests for single functions and modules.
-- `test/integration/`: Integration tests of the API.
-
-To get more help about testing please see [test/README.md](test/README.md).
-
-To test your changes against the CI, you can open a PR as a
-[Draft](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/changing-the-stage-of-a-pull-request)
-and mark it "Ready for review" once it meets the requirement.
+You can open a [draft pull request][draft] while you work. The main
+[build and test jobs](.github/workflows/ci.yml) and
+[linters](.github/workflows/linter.yml) skip drafts. Mark the pull request
+"Ready for review" to run the applicable checks. Address any failures.
 
 > [!IMPORTANT]
 > If this requirement is not met, we won't review the PR and will close it
@@ -148,6 +148,7 @@ and a drain on limited team resources.
 
 [README.md]: https://github.com/rizinorg/rizin/blob/dev/README.md
 [DEVELOPERS.md]: https://github.com/rizinorg/rizin/blob/dev/DEVELOPERS.md
+[draft]: https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/changing-the-stage-of-a-pull-request
 
 If you need more confidence in your git skills, check out this quick guide:
 <https://learnxinyminutes.com/docs/git/>
