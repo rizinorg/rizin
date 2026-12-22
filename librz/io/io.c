@@ -781,6 +781,7 @@ RZ_API int rz_io_fini(RzIO *io) {
 	}
 	rz_event_free(io->event);
 	free(io->envprofile);
+	RZ_FREE(io->write_mask);
 #if RZ_IO_USE_PTRACE_WRAP
 	if (io->ptrace_wrap) {
 		ptrace_wrap_instance_stop(io->ptrace_wrap);
