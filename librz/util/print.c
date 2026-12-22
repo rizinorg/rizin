@@ -498,11 +498,9 @@ static inline void print_section(RzStrBuf *sb, RzPrint *p, ut64 at) {
 	if (!use_section) {
 		return;
 	}
-	const char *s = p->get_section_name(p->user, at);
-	if (!s) {
-		s = "";
-	}
-	rz_strbuf_appendf(sb, "%20s ", s);
+	char *s = p->get_section_name(p->user, at);
+	rz_strbuf_appendf(sb, "%20s ", s ? s : "");
+	free(s);
 }
 
 RZ_API char *rz_print_section_str(RzPrint *p, ut64 at) {

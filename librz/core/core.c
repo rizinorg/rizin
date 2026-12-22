@@ -1492,7 +1492,7 @@ static char *hasrefs_cb(void *user, ut64 addr, RzOutputMode mode) {
 	return rz_core_analysis_hasrefs((RzCore *)user, addr, mode);
 }
 
-static const char *get_section_name(void *user, ut64 addr) {
+static RZ_OWN char *get_section_name(void *user, ut64 addr) {
 	return rz_core_get_section_name((RzCore *)user, addr);
 }
 
