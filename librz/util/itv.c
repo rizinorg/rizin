@@ -46,9 +46,12 @@ RZ_API bool rz_itv_str_to_bounded_itv_ut64(RZ_NONNULL const char *itv_str, RZ_OU
 		ut64 num = rz_num_get(NULL, itv_str);
 		if (num == 0 && itv_str[0] != '0') {
 			RZ_LOG_ERROR("Failed to parse: '%s'.\n", itv_str);
+			rz_regex_free(re_interval);
 			rz_pvector_free(matches);
 			return false;
 		}
+		rz_regex_free(re_interval);
+		rz_pvector_free(matches);
 		out_itv->a = num;
 		out_itv->b = num;
 		out_itv->bound = RZ_INTERVAL_BOUND_CLOSED;
