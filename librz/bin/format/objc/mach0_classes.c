@@ -1160,10 +1160,12 @@ RZ_API void MACH0_(get_class_t)(mach0_ut p, RzBinFile *bf, RzBuffer *buf, RzBinC
 			char *target_class_name = (char *)((struct reloc_t *)found->data)->name;
 			if (rz_str_startswith(target_class_name, _objc_class)) {
 				target_class_name += _objc_class_len;
+				free(klass->super);
 				klass->super = rz_str_dup(target_class_name);
 			}
 		}
 	} else if (c.superclass) {
+		free(klass->super);
 		klass->super = get_class_name(c.superclass, bf, buf);
 	}
 	get_class_ro_t(RO_DATA_PTR(c.data), bf, buf, &is_meta_class, klass, oi);
