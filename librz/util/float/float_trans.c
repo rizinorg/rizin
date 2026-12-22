@@ -8,6 +8,9 @@
  * See float_trans.h.
  */
 
+/* MSVC only declares M_LN2 and M_LN10 in math.h with this macro */
+#define _USE_MATH_DEFINES
+
 #include "float_trans.h"
 #include <rz_util/rz_assert.h>
 #include <math.h>
