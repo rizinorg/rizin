@@ -6,6 +6,10 @@ echo ---
 oml
 echo ---
 iH
+echo ---
+k bin/cur/info/vsf.reg_pc
+k bin/cur/info/vsf.reg_st
+k bin/cur/info/vsf.clock
 EOF
 EXPECT=<<EOF
 os       C64
@@ -18,6 +22,10 @@ vsf:
   minor: 1
   machine: "C64"
 
+---
+0x17d3
+0x20
+0x1aa3bc11
 EOF
 RUN
 

@@ -13,8 +13,8 @@
 RZ_PACKED(
 	struct vsf_hdr {
 		char id[19]; /* "VICE Snapshot File" */
-		char major;
-		char minor;
+		ut8 major;
+		ut8 minor;
 		char machine[16]; /* "C64" or "C128" or... */
 	});
 
@@ -26,18 +26,17 @@ RZ_PACKED(
 		ut32 length; /* little endian */
 	});
 
-RZ_PACKED(
-	struct vsf_maincpu {
-		ut32 clk; /* CPU clock value */
-		ut8 ac; /* A */
-		ut8 xr; /* X */
-		ut8 yr; /* Y */
-		ut8 sp; /* stack pointer */
-		ut16 pc; /* program counter */
-		ut8 st; /* Status register */
-		ut32 lastopcode; /* ? */
-		ut32 ba_low_flags; /* ? */
-	});
+struct vsf_maincpu {
+	ut32 clk; /* CPU clock value */
+	ut8 ac; /* A */
+	ut8 xr; /* X */
+	ut8 yr; /* Y */
+	ut8 sp; /* stack pointer */
+	ut16 pc; /* program counter */
+	ut8 st; /* Status register */
+	ut32 lastopcode; /* ? */
+	ut32 ba_low_flags; /* ? */
+};
 
 RZ_PACKED(
 	struct vsf_c64mem {
@@ -75,6 +74,7 @@ struct rz_bin_vsf_obj {
 	ut64 rom; /* ptr to C64/C128 rom */
 	ut64 mem; /* ptr to C64/C128 ram */
 	struct vsf_maincpu *maincpu;
+	struct vsf_hdr hdr;
 	Sdb *kv;
 };
 

@@ -39,6 +39,29 @@ static bool check_buffer(RzBuffer *b) {
 	return false;
 }
 
+static bool vsf_parse_header(RzBuffer *b, struct vsf_hdr *hdr) {
+	rz_return_val_if_fail(b && hdr, false);
+	ut64 off = 0;
+	return rz_buf_read_offset(b, &off, (ut8 *)hdr->id, sizeof(hdr->id)) &&
+		rz_buf_read8_offset(b, &off, &hdr->major) &&
+		rz_buf_read8_offset(b, &off, &hdr->minor) &&
+		rz_buf_read_offset(b, &off, (ut8 *)hdr->machine, sizeof(hdr->machine));
+}
+
+static bool vsf_parse_maincpu(RzBuffer *b, ut64 offset, struct vsf_maincpu *maincpu) {
+	rz_return_val_if_fail(b && maincpu, false);
+	ut64 off = offset;
+	return rz_buf_read_le32_offset(b, &off, &maincpu->clk) &&
+		rz_buf_read8_offset(b, &off, &maincpu->ac) &&
+		rz_buf_read8_offset(b, &off, &maincpu->xr) &&
+		rz_buf_read8_offset(b, &off, &maincpu->yr) &&
+		rz_buf_read8_offset(b, &off, &maincpu->sp) &&
+		rz_buf_read_le16_offset(b, &off, &maincpu->pc) &&
+		rz_buf_read8_offset(b, &off, &maincpu->st) &&
+		rz_buf_read_le32_offset(b, &off, &maincpu->lastopcode) &&
+		rz_buf_read_le32_offset(b, &off, &maincpu->ba_low_flags);
+}
+
 // XXX b vs bf->buf
 static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {
 	ut64 offset = 0;
@@ -48,23 +71,12 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) 
 		if (!(res = RZ_NEW0(struct rz_bin_vsf_obj))) {
 			return false;
 		}
-		offset = rz_offsetof(struct vsf_hdr, machine);
-		if (offset > bf->size) {
-			free(res);
-			return false;
-		}
-		char machine[20];
-		int l = rz_buf_read_at(bf->buf, offset, (ut8 *)machine, sizeof(machine));
-		if (l < 0) {
+		if (!vsf_parse_header(bf->buf, &res->hdr)) {
 			free(res);
 			return false;
 		}
 		for (; i < MACHINES_MAX; i++) {
-			if (offset + strlen(_machines[i].name) > bf->size) {
-				free(res);
-				return false;
-			}
-			if (!strncmp(machine, _machines[i].name, strlen(_machines[i].name))) {
+			if (!strncmp(res->hdr.machine, _machines[i].name, strlen(_machines[i].name))) {
 				res->machine_idx = i;
 				break;
 			}
@@ -96,7 +108,9 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) 
 				res->rom = offset + read;
 			} else if (!CMP_MODULE(VICE_MAINCPU) && module.major == 1) {
 				res->maincpu = RZ_NEW(struct vsf_maincpu);
-				rz_buf_read_at(bf->buf, offset + read, (ut8 *)res->maincpu, sizeof(*res->maincpu));
+				if (!vsf_parse_maincpu(bf->buf, offset + read, res->maincpu)) {
+					RZ_FREE(res->maincpu);
+				}
 			}
 #undef CMP_MODULE
 			offset += module.length;
@@ -294,13 +308,6 @@ static RzBinInfo *info(RzBinFile *bf) {
 	const int m_idx = vsf_obj->machine_idx;
 
 	RzBinInfo *ret = NULL;
-	struct vsf_hdr hdr;
-	memset(&hdr, 0, sizeof(hdr));
-	int read = rz_buf_read_at(bf->buf, 0, (ut8 *)&hdr, sizeof(hdr));
-	if (read != sizeof(hdr)) {
-		eprintf("Truncated Header\n");
-		return NULL;
-	}
 	if (!(ret = RZ_NEW0(RzBinInfo))) {
 		return NULL;
 	}
@@ -532,12 +539,9 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 }
 
 static RzStructuredData *vsf_structure(RzBinFile *bf) {
-	rz_return_val_if_fail(bf && bf->buf, NULL);
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 
-	struct vsf_hdr hdr;
-	if (rz_buf_read_at(bf->buf, 0, (ut8 *)&hdr, sizeof(hdr)) != (st64)sizeof(hdr)) {
-		return NULL;
-	}
+	struct rz_bin_vsf_obj *vsf_obj = (struct rz_bin_vsf_obj *)bf->o->bin_obj;
 
 	RzStructuredData *info = rz_structured_data_new_map();
 	if (!info) {
@@ -550,10 +554,10 @@ static RzStructuredData *vsf_structure(RzBinFile *bf) {
 		return NULL;
 	}
 
-	rz_structured_data_map_add_string_n(vsf, "id", hdr.id, sizeof(hdr.id) - 1);
-	rz_structured_data_map_add_unsigned(vsf, "major", hdr.major, false);
-	rz_structured_data_map_add_unsigned(vsf, "minor", hdr.minor, false);
-	rz_structured_data_map_add_string_n(vsf, "machine", hdr.machine, sizeof(hdr.machine));
+	rz_structured_data_map_add_string_n(vsf, "id", vsf_obj->hdr.id, sizeof(vsf_obj->hdr.id) - 1);
+	rz_structured_data_map_add_unsigned(vsf, "major", vsf_obj->hdr.major, false);
+	rz_structured_data_map_add_unsigned(vsf, "minor", vsf_obj->hdr.minor, false);
+	rz_structured_data_map_add_string_n(vsf, "machine", vsf_obj->hdr.machine, sizeof(vsf_obj->hdr.machine));
 
 	return info;
 }
