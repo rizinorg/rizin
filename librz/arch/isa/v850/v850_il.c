@@ -311,12 +311,9 @@ typedef RzILOpPure *(*F_OP2)(RzILOpPure *, RzILOpPure *);
 	}
 
 static RzILOpEffect *new_seq2(RzILOpEffect *x, RzILOpEffect *y) {
-	RzILOpEffect *seq = RZ_NEW0(RzILOpEffect);
+	RzILOpEffect *seq = rz_il_op_new_seq(x, y);
 	rz_warn_if_fail(seq);
 	merr(seq);
-	seq->code = RZ_IL_OP_SEQ;
-	seq->op.seq.x = x;
-	seq->op.seq.y = y;
 	return seq;
 err:
 	rz_il_op_effect_free(x);
