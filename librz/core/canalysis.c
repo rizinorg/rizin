@@ -857,6 +857,7 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 	ut64 next = UT64_MAX;
 	int fcnlen;
 	RzAnalysisFunction *fcn = rz_analysis_function_new(core->analysis);
+	bool added = false;
 	const char *fcnpfx = rz_config_get(core->config, "analysis.fcnprefix");
 	if (!fcnpfx) {
 		fcnpfx = "fcn";
@@ -966,7 +967,12 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 				rz_analysis_xrefs_set(core->analysis, from, fcn->addr, reftype);
 			}
 			// XXX: this is wrong. See CID 1134565
-			rz_analysis_add_function(core->analysis, fcn);
+			added = rz_analysis_add_function(core->analysis, fcn);
+			if (!added) {
+				rz_analysis_function_free(fcn);
+				fcn = NULL;
+				goto error;
+			}
 			if (has_next) {
 				ut64 addr = rz_analysis_function_max_addr(fcn);
 				RzIOMap *map = rz_io_map_get(core->io, addr);
@@ -1027,8 +1033,13 @@ error:
 				rz_flag_set(core->flags, fcn->name, at, rz_analysis_function_linear_size(fcn));
 				rz_flag_space_pop(core->flags);
 			}
-			rz_analysis_add_function(core->analysis, fcn);
-			if (has_next) {
+			if (!added && !rz_analysis_add_function(core->analysis, fcn)) {
+				rz_analysis_function_free(fcn);
+				fcn = NULL;
+			} else {
+				added = true;
+			}
+			if (fcn && has_next) {
 				ut64 newaddr = rz_analysis_function_max_addr(fcn);
 				RzIOMap *map = rz_io_map_get(core->io, newaddr);
 				if (!map || (map && (map->perm & RZ_PERM_X))) {
@@ -1036,8 +1047,7 @@ error:
 					rz_core_analysis_fcn(core, next, next, 0, depth - 1);
 				}
 			}
-			if (rz_analysis_plugin_is_arch(core->analysis, "x86") ||
-				(rz_analysis_plugin_is_arch(core->analysis, "arm") && fcn->bits <= 32)) {
+			if (fcn && (rz_analysis_plugin_is_arch(core->analysis, "x86") || (rz_analysis_plugin_is_arch(core->analysis, "arm") && fcn->bits <= 32))) {
 				rz_analysis_function_check_bp_use(fcn);
 			}
 		}
