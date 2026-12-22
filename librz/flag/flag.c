@@ -627,7 +627,7 @@ static bool flag_space_is_in_list(RzList /*<RzSpace *>*/ *spaces, RzFlagItem *it
  * \brief      Returns the last flag item close or at the specified offset within the given spaces.
  *
  * \param      f        RzFlag object to use
- * \param[in]  closest  When true returns the first flag found at the closest offset
+ * \param[in]  closest  When true returns the preferred flag found at the closest offset
  * \param[in]  off      Offset of the flag to search
  * \param[in]  ...      Spaces to search into (must contain a NULL value).
  *
@@ -690,8 +690,13 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 			if (item->offset == off) {
 				return evalFlag(f, item);
 			}
-			nice = item;
-			break;
+			if (nice) {
+				if (isFunctionFlag(nice->name)) {
+					nice = item;
+				}
+			} else {
+				nice = item;
+			}
 		}
 		if (!nice && flags_at->off) {
 			flags_at = rz_flag_get_nearest_list(f, flags_at->off - 1, -1);
