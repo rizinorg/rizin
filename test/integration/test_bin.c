@@ -1087,6 +1087,49 @@ bool test_rz_bin_pe_security_guards(void) {
 	mu_end;
 }
 
+bool test_rz_bin_te_bounds_and_short_entry(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	// 1. Truncated TE file: 40-byte header with NumberOfSections=1 and only 5 trailing bytes
+	ut8 trunc_te[45] = { 'V', 'Z' };
+	trunc_te[4] = 1; // NumberOfSections = 1
+	RzBuffer *trunc_buf = rz_buf_new_with_bytes(trunc_te, sizeof(trunc_te));
+	mu_assert_notnull(trunc_buf, "trunc_buf");
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "trunc.te";
+	RzBinFile *bf = rz_bin_open_buf(bin, trunc_buf, &opt);
+	mu_assert_notnull(bf, "bf");
+	mu_assert_notnull(bf->o, "bf->o");
+	mu_assert_null(bf->o->bin_obj, "truncated TE section headers must be rejected");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(trunc_buf);
+
+	// 2. Valid 40-byte TE header with NumberOfSections=0 (< 372 bytes for main_paddr scan)
+	ut8 zero_sec_te[40] = { 'V', 'Z' };
+	zero_sec_te[4] = 0; // NumberOfSections = 0
+	RzBuffer *zero_buf = rz_buf_new_with_bytes(zero_sec_te, sizeof(zero_sec_te));
+	mu_assert_notnull(zero_buf, "zero_buf");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "zero_sec.te";
+	bf = rz_bin_open_buf(bin, zero_buf, &opt);
+	mu_assert_notnull(bf, "zero-section TE should open cleanly");
+	mu_assert_notnull(bf->o, "bf->o");
+	mu_assert_notnull(bf->o->bin_obj, "zero-section TE bin_obj");
+	const RzPVector *entries = rz_bin_object_get_entries(bf->o);
+	mu_assert_notnull(entries, "entries");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(zero_buf);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1103,6 +1146,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_elf_gnu_debugdata_no_recursion);
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
+	mu_run_test(test_rz_bin_te_bounds_and_short_entry);
 	return tests_passed != tests_run;
 }
 
