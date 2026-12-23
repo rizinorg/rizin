@@ -1363,11 +1363,11 @@ static void init_grep_context(const RzGadgetSearchContext *context, char **grep_
 }
 
 static bool process_instruction(const RzGadgetType type, const RzCore *core, RzAnalysisOp *aop, const int addr, const ut8 *buf, const int buf_len, ut32 *end_gadget_cnt) {
-	const int error = rz_analysis_op(core->analysis, aop, addr, buf, buf_len, RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_IL);
 	if (!aop) {
 		return false;
 	}
-	if (error < 0 || (aop->type == RZ_ANALYSIS_OP_TYPE_NOP && aop->size == 0)) {
+	const int error = rz_analysis_op(core->analysis, aop, addr, buf, buf_len, RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_IL);
+	if (error < 0 || aop->size <= 0) {
 		return false;
 	}
 	if (gadget_is_valid_end_gadget(type, aop, 0)) {
@@ -1377,7 +1377,9 @@ static bool process_instruction(const RzGadgetType type, const RzCore *core, RzA
 }
 
 static bool is_invalid_instruction(const char *opst, const int end_gadget_cnt) {
-	rz_return_val_if_fail(opst, false);
+	if (!opst) {
+		return true;
+	}
 	return !rz_str_ncasecmp(opst, "invalid", strlen("invalid")) ||
 		!rz_str_ncasecmp(opst, ".byte", strlen(".byte")) ||
 		end_gadget_cnt > 1;
@@ -1502,20 +1504,22 @@ static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut
 		}
 
 		char *opst = aop.mnemonic;
-		RzAsmOp asmop = RZ_EMPTY;
-		int ret = rz_asm_disassemble(core->rasm, &asmop, buf + idx, delta - idx);
-		if (ret < 0) {
+		if (is_invalid_instruction(opst, end_gadget_cnt)) {
 			valid = false;
 			goto cleanup;
 		}
 
-		if (is_invalid_instruction(opst, end_gadget_cnt)) {
+		RzAsmOp asmop = RZ_EMPTY;
+		int ret = rz_asm_disassemble(core->rasm, &asmop, buf + idx, delta - idx);
+		if (ret < 0) {
+			rz_asm_op_fini(&asmop);
 			valid = false;
 			goto cleanup;
 		}
 
 		RzCoreAsmHit *hit = rz_core_asm_hit_new();
 		if (!hit) {
+			rz_asm_op_fini(&asmop);
 			valid = false;
 			goto cleanup;
 		}

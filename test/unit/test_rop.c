@@ -247,10 +247,165 @@ bool test_rz_gadget_cache_mips() {
 	return run_gadget_cache_test("mips", 32, true, mips_buf_str, RZ_ARRAY_SIZE(mips_buf_str));
 }
 
+static int mock_gadget_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
+	if (!data || len < 1) {
+		return -1;
+	}
+	switch (data[0]) {
+	case 0x01:
+		// Zero-size non-NOP op with non-negative return must not loop or pass.
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		op->size = 0;
+		return 0;
+	case 0x02:
+		// Error return from analysis plugin.
+		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+		op->size = 1;
+		return -1;
+	case 0x03:
+		// Valid size with NULL mnemonic even when DISASM mask is set.
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		op->size = 1;
+		op->mnemonic = NULL;
+		return 1;
+	case 0x04:
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		op->size = 1;
+		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
+			op->mnemonic = rz_str_dup("nop");
+		}
+		return 1;
+	case 0x05:
+		op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		op->size = 1;
+		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
+			op->mnemonic = rz_str_dup("ret");
+		}
+		return 1;
+	default:
+		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+		op->size = 1;
+		return -1;
+	}
+}
+
+static int mock_gadget_asm_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
+	if (!buf || len < 1) {
+		return 0;
+	}
+	op->size = 1;
+	rz_asm_op_set_asm(op, buf[0] == 0x05 ? "ret" : "nop");
+	return 1;
+}
+
+static RzAnalysisPlugin mock_gadget_analysis_plugin = {
+	.name = "mock_gadget",
+	.arch = "mock_gadget",
+	.license = "LGPL3",
+	.bits = 32,
+	.op = mock_gadget_analysis_op,
+};
+
+static RzAsmPlugin mock_gadget_asm_plugin = {
+	.name = "mock_gadget",
+	.arch = "mock_gadget",
+	.license = "LGPL3",
+	.bits = 32,
+	.endian = RZ_SYS_ENDIAN_LITTLE,
+	.disassemble = mock_gadget_asm_disassemble,
+};
+
+static RzCore *setup_mock_gadget_core(const ut8 *code, size_t len) {
+	RzCore *core = rz_core_new();
+	if (!core) {
+		return NULL;
+	}
+	rz_io_open_at(core->io, "malloc://0x100", RZ_PERM_RX, 0644, 0, NULL);
+	rz_analysis_plugin_add(core->analysis, &mock_gadget_analysis_plugin);
+	rz_asm_plugin_add(core->rasm, &mock_gadget_asm_plugin);
+	if (!rz_analysis_use(core->analysis, "mock_gadget") || !rz_asm_use(core->rasm, "mock_gadget")) {
+		rz_core_free(core);
+		return NULL;
+	}
+	rz_analysis_set_bits(core->analysis, 32);
+	rz_asm_set_bits(core->rasm, 32);
+	rz_config_set_i(core->config, "scr.color", 0);
+	rz_config_set_b(core->config, "asm.lines", false);
+	rz_io_write_at(core->io, 0, code, len);
+	return core;
+}
+
+static bool test_rz_gadget_zero_size_and_null_mnemonic(void) {
+	// 0x01: zero-size, 0x02: analysis error, 0x03: NULL mnemonic, 0x04: nop, 0x05: ret
+	const ut8 code[] = { 0x01, 0x02, 0x03, 0x04, 0x05 };
+	RzCore *core = setup_mock_gadget_core(code, sizeof(code));
+	mu_assert_notnull(core, "setup_mock_gadget_core failed");
+
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, core);
+	RzGadgetSearchContext *context = rz_core_gadget_search_context_new(
+		core, RZ_GADGET_TYPE_ROP, NULL, false, RZ_GADGET_PRINT, RZ_GADGET_DETAIL_SEARCH_NON,
+		&state);
+	mu_assert_notnull(context, "rz_core_gadget_search_context_new failed");
+	context->from = 0;
+	context->to = sizeof(code);
+	context->ret_val = true;
+
+	RzCmdStatus status = rz_core_gadget_search(core, context);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "ROP gadget search failed");
+	char *output = rz_strbuf_drain(context->buf);
+	context->buf = NULL;
+	mu_assert_notnull(output, "search output is NULL");
+	mu_assert_streq(output, "0x00000003: nop; ret;\n0x00000004: ret;\n",
+		"only valid gadgets after zero-size/error/NULL-mnemonic ops should be emitted");
+
+	free(output);
+	rz_cmd_state_output_fini(&state);
+	rz_core_gadget_search_context_free(context);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_rz_gadget_unaligned_disasm_fail(void) {
+	// Two ret ops at 0x0 (aligned) and 0x1 (unaligned when rasm pcalign=4).
+	const ut8 code[] = { 0x05, 0x05 };
+	RzCore *core = setup_mock_gadget_core(code, sizeof(code));
+	mu_assert_notnull(core, "setup_mock_gadget_core failed");
+	// Keep analysis pcalign at 1 so process_instruction succeeds at 0x1 while
+	// rz_asm_disassemble returns -1 in build_gadget_hitlist_raw.
+	rz_asm_set_pc_align(core->rasm, 4);
+
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, core);
+	RzGadgetSearchContext *context = rz_core_gadget_search_context_new(
+		core, RZ_GADGET_TYPE_ROP, NULL, false, RZ_GADGET_PRINT, RZ_GADGET_DETAIL_SEARCH_NON,
+		&state);
+	mu_assert_notnull(context, "rz_core_gadget_search_context_new failed");
+	context->from = 0;
+	context->to = sizeof(code);
+	context->ret_val = true;
+
+	RzCmdStatus status = rz_core_gadget_search(core, context);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "ROP gadget search failed");
+	char *output = rz_strbuf_drain(context->buf);
+	context->buf = NULL;
+	mu_assert_notnull(output, "search output is NULL");
+	mu_assert_streq(output, "0x00000000: ret;\n",
+		"unaligned ret where rz_asm_disassemble returns < 0 should be skipped");
+
+	free(output);
+	rz_cmd_state_output_fini(&state);
+	rz_core_gadget_search_context_free(context);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_direct_solver);
 	mu_run_test(test_rz_gadget_cache_x86_64);
 	mu_run_test(test_rz_gadget_cache_mips);
+	mu_run_test(test_rz_gadget_zero_size_and_null_mnemonic);
+	mu_run_test(test_rz_gadget_unaligned_disasm_fail);
 	return tests_passed != tests_run;
 }
 
