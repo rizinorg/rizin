@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-/* Generated with mpmath at 24000-bit precision by gen_tables.py: each table
- * holds the leading bits of the constant's significand, big endian, so
- * constant = 0.table * 2^EXP. MP_TWO_OVER_PI holds floor(2/pi * 2^N). */
+/* Generated with mpmath at 24000-bit precision: each table holds the leading
+ * bits of the constant's significand, big endian, so constant =
+ * 0.table * 2^EXP. mp_two_over_pi_bits holds floor(2/pi * 2^N) for
+ * N = MP_TWO_OVER_PI_BITS. */
 
 // clang-format off
 

@@ -12,6 +12,9 @@
  * refined until it determines the correctly rounded result (Ziv's strategy).
  * Operands whose exact result is representable, or lies on a rounding
  * boundary, are recognized before the loop and computed exactly.
+ *
+ * A binary80 result is rounded to the full 64-bit significand: the rounding
+ * precision of rz_float_ext80_set_rounding_precision() does not apply.
  */
 
 #ifndef RZ_FLOAT_TRANS_H
@@ -21,6 +24,19 @@
 
 /** Precision of the exact operand copies in TransCtx. */
 #define TRANS_OPERAND_PREC 128
+/**
+ * Largest working precision of Ziv's loop (rz_float_trans_round). An
+ * evaluation at working precision w uses MpFloats of at most w + 138 bits
+ * (the logarithm of pow_log_arg), which stays below MP_MAX_PREC.
+ */
+#define TRANS_MAX_WORK_PREC (MP_MAX_PREC - 256)
+/**
+ * Guard bits of the exponential, logarithmic and hyperbolic evaluations above
+ * the working precision of Ziv's loop.
+ */
+#define EVAL_GUARD_BITS 16
+/** Guard bits of a constant or an intermediate value that one more operation rounds. */
+#define SMALL_GUARD_BITS 8
 
 typedef struct {
 	RzFloatFormat format; ///< format of the operands and the result
@@ -29,7 +45,10 @@ typedef struct {
 	st64 emax; ///< the largest finite number is below 2^(emax + 1)
 	MpFloat x; ///< first operand, exact
 	MpFloat y; ///< second floating-point operand, exact (binary operations)
-	st64 n; ///< integer operand (pown, rootn, compound)
+	st64 n; ///< small integer of an evaluation (trig: the quadrant or the multiple of pi / 4)
+	int fn; ///< function of a family that shares one evaluation (e.g. the base of an exponential)
+	bool variant; ///< variant of that function (e.g. its "minus 1" form, or units of pi)
+	bool failed; ///< set by an evaluation in a state its analysis excludes: the operation fails
 } TransCtx;
 
 /**
@@ -38,15 +57,15 @@ typedef struct {
  * exactly like it in every mode and format (a proxy for results that
  * overflow, underflow or sit next to a representable number), or r is an
  * approximation with |r - f| <= 2^(r.exp - w). r has precision >= w.
+ * A zero is only returned as an exact result: as an approximation it never
+ * decides the rounding. An evaluation that cannot go on sets ctx->failed
+ * instead.
  */
 typedef void (*TransEval)(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact);
 
 RZ_IPI void rz_float_trans_ctx_init(TransCtx *ctx, RzFloatFormat format);
 RZ_IPI RZ_OWN RzFloat *rz_float_trans_round(TransCtx *ctx, TransEval eval, RzFloatRMode mode);
-RZ_IPI RZ_OWN RzFloat *rz_float_trans_from_mp(TransCtx *ctx, const MpFloat *v, RzFloatRMode mode);
 RZ_IPI RZ_OWN RzFloat *rz_float_trans_si(RzFloatFormat format, st64 v);
-RZ_IPI RZ_OWN RzFloat *rz_float_trans_zero(RzFloatFormat format, bool sign);
-RZ_IPI RZ_OWN RzFloat *rz_float_trans_inf(RzFloatFormat format, bool sign);
 RZ_IPI RZ_OWN RzFloat *rz_float_trans_invalid(RzFloatFormat format);
 RZ_IPI RZ_OWN RzFloat *rz_float_trans_div_zero(RzFloatFormat format, bool sign);
 RZ_IPI RZ_OWN RzFloat *rz_float_trans_nan(const RzFloat *a, const RzFloat *b);
@@ -54,22 +73,23 @@ RZ_IPI bool rz_float_trans_is_nan(const RzFloat *f);
 RZ_IPI bool rz_float_trans_is_inf(const RzFloat *f);
 RZ_IPI bool rz_float_trans_is_zero(const RzFloat *f);
 RZ_IPI bool rz_float_trans_is_snan(const RzFloat *f);
-RZ_IPI RZ_OWN RzFloat *rz_float_trans_unary(RzFloat *x, RzFloatRMode mode, TransEval eval);
+RZ_IPI int rz_float_trans_cmp_abs_one(const RzFloat *x);
+RZ_IPI RZ_OWN RzFloat *rz_float_trans_unary(RzFloat *x, RzFloatRMode mode, TransEval eval, int fn, bool variant);
 
 /* Proxies (see float_trans.c): values that round like the exact result in
  * every mode, for results that overflow, underflow below half of the
  * smallest subnormal, or lie within |v| 2^-(p + 4) of a representable v
  * (nudge moves v by |v| 2^-(p + 3) towards +inf when up, else -inf). */
-RZ_IPI void rz_float_trans_proxy_overflow(MpFloat *r, TransCtx *ctx, bool sign);
-RZ_IPI void rz_float_trans_proxy_underflow(MpFloat *r, TransCtx *ctx, bool sign);
+RZ_IPI void rz_float_trans_proxy_overflow(MpFloat *r, TransCtx *ctx);
+RZ_IPI void rz_float_trans_proxy_underflow(MpFloat *r, TransCtx *ctx);
 RZ_IPI void rz_float_trans_proxy_nudge(MpFloat *r, TransCtx *ctx, const MpFloat *v, bool up);
 
 /* Cores shared between the families, at working precision w. */
-RZ_IPI void rz_float_trans_expm1_small(MpFloat *r, const MpFloat *t, ut32 w);
+RZ_IPI ut32 rz_float_trans_isqrt(ut32 v);
+RZ_IPI bool rz_float_trans_term_negligible(const MpFloat *term, const MpFloat *sum, ut32 wp);
 RZ_IPI void rz_float_trans_exp(MpFloat *r, const MpFloat *x, ut32 w);
 RZ_IPI void rz_float_trans_expm1(MpFloat *r, const MpFloat *x, ut32 w);
 RZ_IPI void rz_float_trans_log(MpFloat *r, const MpFloat *x, ut32 w);
 RZ_IPI void rz_float_trans_log1p(MpFloat *r, const MpFloat *x, ut32 w);
-RZ_IPI void rz_float_trans_atan(MpFloat *r, const MpFloat *x, ut32 w);
 
 #endif

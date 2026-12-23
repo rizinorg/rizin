@@ -21,41 +21,16 @@
  * \{
  */
 
-static bool float_sign(const RzFloat *f) {
-	return rz_float_is_negative((RzFloat *)f);
-}
-
 /* |f| or f itself as an exact result (no exception flags), re-encoded so
  * that a non-canonical binary80 operand comes out canonical */
 static RzFloat *float_exact_copy(const RzFloat *f, bool abs) {
 	MpFloat t;
 	rz_mp_init(&t, TRANS_OPERAND_PREC);
-	if (!rz_mp_set_float(&t, f)) {
-		return NULL;
-	}
+	rz_mp_set_float(&t, f);
 	if (abs) {
 		rz_mp_abs(&t);
 	}
 	return rz_mp_get_float(&t, f->r, RZ_FLOAT_RMODE_RNE);
-}
-
-/* Weight 2^k of the lowest set bit of a nonzero a, so a = m 2^k with m odd. */
-static st64 mp_low_exp(const MpFloat *a) {
-	ut64 total = (ut64)mp_nlimbs(a->prec) * MP_LIMB_BITS;
-	return a->exp - (st64)total + (st64)rz_mp_trailing_zeros(a);
-}
-
-/* Bit length of the odd part m of a nonzero a = m 2^k. */
-static st64 mp_odd_bits(const MpFloat *a) {
-	return a->exp - mp_low_exp(a);
-}
-
-static bool mp_is_odd_integer(const MpFloat *a) {
-	return !a->zero && mp_low_exp(a) == 0;
-}
-
-static bool mp_is_one_abs(const MpFloat *a) {
-	return !a->zero && a->exp == 1 && mp_odd_bits(a) == 1;
 }
 
 /**
@@ -65,7 +40,8 @@ static bool mp_is_one_abs(const MpFloat *a) {
  * keeping the sign; the callers take the parity from the bitvector. Such an
  * |n| >= 2^2048 fixes pown and rootn by its sign and parity alone (overflow,
  * underflow or 1 + tiny), and compound too unless |x| < 2^-2000, where only
- * a result within a relative 2^-2030 of a rounding boundary could differ.
+ * a result within a relative 2^-2030 of a rounding boundary could differ:
+ * one that close is undecided at TRANS_MAX_WORK_PREC, so the operation fails.
  */
 static bool mp_set_bv(MpFloat *r, RzBitVector *bv) {
 	ut32 len = rz_bv_len(bv);
@@ -75,8 +51,8 @@ static bool mp_set_bv(MpFloat *r, RzBitVector *bv) {
 		return false;
 	}
 	MpFloat chunk;
-	rz_mp_init(r, RZ_MAX(64, RZ_MIN(len, MP_MAX_PREC)));
-	rz_mp_init(&chunk, 64);
+	rz_mp_init(r, RZ_MAX(MP_SI_PREC, RZ_MIN(len, MP_MAX_PREC)));
+	rz_mp_init(&chunk, MP_SI_PREC);
 	/* the magnitude, 32 bits at a time from the most significant end */
 	for (ut32 hi = len; hi > 0;) {
 		ut32 lo = hi > MP_LIMB_BITS ? hi - MP_LIMB_BITS : 0;
@@ -96,25 +72,6 @@ static bool mp_set_bv(MpFloat *r, RzBitVector *bv) {
 	return true;
 }
 
-/* r = c^j exactly for j >= 1 when every power fits in MP_MAX_PREC bits. */
-static bool mp_pow_exact(MpFloat *r, const MpFloat *c, ut64 j) {
-	MpFloat b, acc;
-	rz_mp_init(&b, MP_MAX_PREC);
-	rz_mp_init(&acc, MP_MAX_PREC);
-	rz_mp_set(&b, c, RZ_FLOAT_RMODE_RNE);
-	rz_mp_set_si(&acc, 1, RZ_FLOAT_RMODE_RNE);
-	for (; j; j >>= 1) {
-		if ((j & 1) && rz_mp_mul(&acc, &acc, &b, RZ_FLOAT_RMODE_RNE)) {
-			return false;
-		}
-		if (j > 1 && rz_mp_mul(&b, &b, &b, RZ_FLOAT_RMODE_RNE)) {
-			return false;
-		}
-	}
-	*r = acc;
-	return true;
-}
-
 /** \} */
 
 /**
@@ -122,34 +79,44 @@ static bool mp_pow_exact(MpFloat *r, const MpFloat *c, ut64 j) {
  * \{
  */
 
+/**
+ * The power that eval_pow evaluates, TransCtx.fn. In the context x is the
+ * base b = |x| (x itself for compound), y the exact exponent y or n, and
+ * the variant stands for the result -|b^y|.
+ */
 typedef enum {
 	POW_POW, ///< b^y
 	POW_ROOT, ///< b^(1/y)
 	POW_COMPOUND, ///< (1 + x)^y
 } PowKind;
 
-/* Context of the power evaluations. TransCtx must stay the first member. */
-typedef struct {
-	TransCtx t; ///< t.x: the base b = |x|, or x for compound; t.y: the exact exponent y or n
-	PowKind kind;
-	bool neg; ///< the result is -|b^y|
-} PowCtx;
+/** Precision of the estimate of log2|b^y| that selects the proxies. */
+#define POW_BOUND_PREC 64
+/** Guard bits of ln|b^y| above the working precision of Ziv's loop. */
+#define POW_LOG_GUARD_BITS 40
+/** Guard bits of the exponential of ln|b^y| above that working precision. */
+#define POW_EXP_GUARD_BITS 4
+/** Precision of the approximation of an integer root that gives the candidate of root_exact. */
+#define ROOT_CANDIDATE_PREC 128
+/** A root of index |n| >= 2^ROOT_MAX_INDEX_BITS is never exact: the index exceeds every exponent. */
+#define ROOT_MAX_INDEX_BITS 20
+/** Precision at which compound_exact forms 1 + x, exactly or not at all. */
+#define COMPOUND_BASE_PREC (MP_MAX_PREC - 64)
 
-/* t = ln|b^y| with relative error below 2^-prec, prec <= MP_MAX_PREC - 64
- * (the log cores need room for their own guard bits) */
-static void pow_log_arg(MpFloat *t, const PowCtx *ctx, ut32 prec) {
+/* t = ln|b^y| with relative error below 2^-prec */
+static void pow_log_arg(MpFloat *t, const TransCtx *ctx, ut32 prec) {
 	MpFloat l;
-	rz_mp_init(&l, prec + 8);
-	if (ctx->kind == POW_COMPOUND) {
-		rz_float_trans_log1p(&l, &ctx->t.x, prec + 2);
+	rz_mp_init(&l, prec + SMALL_GUARD_BITS);
+	if (ctx->fn == POW_COMPOUND) {
+		rz_float_trans_log1p(&l, &ctx->x, prec + 2);
 	} else {
-		rz_float_trans_log(&l, &ctx->t.x, prec + 2);
+		rz_float_trans_log(&l, &ctx->x, prec + 2);
 	}
-	rz_mp_init(t, prec + 8);
-	if (ctx->kind == POW_ROOT) {
-		rz_mp_div(t, &l, &ctx->t.y, RZ_FLOAT_RMODE_RNE);
+	rz_mp_init(t, prec + SMALL_GUARD_BITS);
+	if (ctx->fn == POW_ROOT) {
+		rz_mp_div(t, &l, &ctx->y, RZ_FLOAT_RMODE_RNE);
 	} else {
-		rz_mp_mul(t, &l, &ctx->t.y, RZ_FLOAT_RMODE_RNE);
+		rz_mp_mul(t, &l, &ctx->y, RZ_FLOAT_RMODE_RNE);
 	}
 }
 
@@ -161,30 +128,34 @@ static void pow_log_arg(MpFloat *t, const PowCtx *ctx, ut32 prec) {
  * b^y = e^t = 1 + d with 0 < |d| < 2^-(p + 6) of the sign of t.
  * Otherwise |t| < 2^14. b != 1 and y != 0, so t != 0.
  */
-static bool pow_bounds(MpFloat *r, const PowCtx *ctx) {
-	const TransCtx *tc = &ctx->t;
+static bool pow_bounds(MpFloat *r, TransCtx *ctx) {
 	MpFloat t, ln2, e;
-	pow_log_arg(&t, ctx, 64);
-	rz_mp_init(&ln2, 80);
+	pow_log_arg(&t, ctx, POW_BOUND_PREC);
+	rz_mp_init(&ln2, POW_BOUND_PREC + 2 * SMALL_GUARD_BITS);
 	rz_mp_const_ln2(&ln2);
-	rz_mp_init(&e, 72);
+	rz_mp_init(&e, POW_BOUND_PREC + SMALL_GUARD_BITS);
 	rz_mp_div(&e, &t, &ln2, RZ_FLOAT_RMODE_RNE);
-	if (rz_mp_cmp_si(&e, tc->emax + 2) > 0) {
-		rz_float_trans_proxy_overflow(r, (TransCtx *)tc, false);
+	if (rz_mp_cmp_si(&e, ctx->emax + 2) > 0) {
+		rz_float_trans_proxy_overflow(r, ctx);
 		return true;
 	}
-	if (rz_mp_cmp_si(&e, tc->emin - (st64)tc->p - 3) < 0) {
-		rz_float_trans_proxy_underflow(r, (TransCtx *)tc, false);
+	if (rz_mp_cmp_si(&e, ctx->emin - (st64)ctx->p - 3) < 0) {
+		rz_float_trans_proxy_underflow(r, ctx);
 		return true;
 	}
-	if (e.exp <= -(st64)tc->p - 7) {
+	if (e.exp <= -(st64)ctx->p - 7) {
 		MpFloat one;
-		rz_mp_init(&one, 8);
-		rz_mp_set_si(&one, 1, RZ_FLOAT_RMODE_RNE);
-		rz_float_trans_proxy_nudge(r, (TransCtx *)tc, &one, !e.sign);
+		rz_mp_init_set_si(&one, 1);
+		rz_float_trans_proxy_nudge(r, ctx, &one, !e.sign);
 		return true;
 	}
 	return false;
+}
+
+/* r = 2^e */
+static void mp_pow2(MpFloat *r, st64 e) {
+	rz_mp_init_set_si(r, 1);
+	rz_mp_mul_2si(r, e);
 }
 
 /**
@@ -194,53 +165,43 @@ static bool pow_bounds(MpFloat *r, const PowCtx *ctx) {
  * significant bits: never representable nor a midpoint.
  */
 static bool pow_exact(MpFloat *r, const MpFloat *b, const MpFloat *y) {
-	st64 lb = mp_low_exp(b);
-	st64 ly = mp_low_exp(y);
-	st64 bits = mp_odd_bits(b);
+	st64 lb = rz_mp_low_exp(b);
+	st64 ly = rz_mp_low_exp(y);
+	st64 bits = rz_mp_odd_bits(b);
 	if (bits == 1) {
 		/* b = 2^lb: 2^(lb y) is irrational unless lb y is an integer
 		 * (2^q = u / v for a rational q = s / k gives 2^s = (u / v)^k,
-		 * forcing u / v to be a power of two and k | s) */
+		 * forcing u / v to be a power of two and k | s). The product
+		 * lb y = log2(b^y) is exact and below 2^15. */
 		MpFloat e;
-		rz_mp_init(&e, 256);
-		if (y->exp > 32 || rz_mp_mul_si(&e, y, lb, RZ_FLOAT_RMODE_RNE) || !rz_mp_is_integer(&e)) {
+		rz_mp_init(&e, TRANS_OPERAND_PREC + MP_SI_PREC);
+		rz_mp_mul_si(&e, y, lb, RZ_FLOAT_RMODE_RNE);
+		if (!rz_mp_is_integer(&e)) {
 			return false;
 		}
-		rz_mp_init(r, 8);
-		rz_mp_set_2exp(r, 1, rz_mp_get_si(&e), RZ_FLOAT_RMODE_RNE);
+		mp_pow2(r, rz_mp_get_si(&e));
 		return true;
 	}
 	MpFloat c, j;
-	ut64 k = ly < 0 ? (ut64)-ly : 0;
-	/* b and its exact square roots fit in bits + 1 bits */
-	rz_mp_init(&c, RZ_MIN(RZ_MAX(bits + 1, 64), MP_MAX_PREC));
-	rz_mp_set(&c, b, RZ_FLOAT_RMODE_RNE);
-	if (k) {
-		/* y = j / 2^k with odd j: b^y rational makes b^(1/2^k) rational
-		 * (Bezout on j and 2^k), so b = c^(2^k) for a dyadic c and the
-		 * odd part of b, at least 3^(2^k), has more than 2^k bits */
-		if (k >= 32 || (1ull << k) >= (ut64)bits) {
+	st64 k = ly < 0 ? -ly : 0;
+	rz_mp_copy(&c, b, b->prec);
+	/* y = j / 2^k with odd j: b^y rational makes b^(1/2^k) rational
+	 * (Bezout on j and 2^k), so b = c^(2^k) for a dyadic c. The odd part
+	 * of b is then at least 3^(2^k) and has more than 2^k bits, so for a
+	 * large k one of the first square roots is not exact. */
+	for (st64 i = 0; i < k; i++) {
+		if (rz_mp_sqrt(&c, &c, RZ_FLOAT_RMODE_RNE)) {
 			return false;
-		}
-		for (ut64 i = 0; i < k; i++) {
-			if (rz_mp_sqrt(&c, &c, RZ_FLOAT_RMODE_RNE)) {
-				return false;
-			}
 		}
 	}
 	/* b^y = c^j: 1 / c^j is not dyadic as the odd part of c is >= 3, and
-	 * j >= 2^12 or j (bits(c) - 1) > MP_MAX_PREC makes c^j too long */
-	if (y->sign || y->exp + (st64)k > 12) {
+	 * c^j has more than j bits */
+	rz_mp_copy(&j, y, y->prec);
+	rz_mp_mul_2si(&j, k);
+	if (y->sign || rz_mp_cmp_si(&j, MP_MAX_PREC) > 0) {
 		return false;
 	}
-	rz_mp_init(&j, RZ_MAX(y->prec, 64));
-	rz_mp_set(&j, y, RZ_FLOAT_RMODE_RNE);
-	rz_mp_mul_2si(&j, (st64)k);
-	st64 jj = rz_mp_get_si(&j);
-	if (jj * (mp_odd_bits(&c) - 1) > MP_MAX_PREC) {
-		return false;
-	}
-	return mp_pow_exact(r, &c, jj);
+	return rz_mp_pow_exact(r, &c, (ut64)rz_mp_get_si(&j));
 }
 
 /**
@@ -251,10 +212,10 @@ static bool pow_exact(MpFloat *r, const MpFloat *b, const MpFloat *y) {
  * c = 1.
  */
 static bool root_exact(MpFloat *r, const MpFloat *b, const MpFloat *n) {
-	st64 e = mp_low_exp(b);
-	st64 bits = mp_odd_bits(b);
+	st64 e = rz_mp_low_exp(b);
+	st64 bits = rz_mp_odd_bits(b);
 	/* |n| >= 2^20 > |e| needs e = 0 and then m = c^n >= 3^|n| */
-	if (n->exp > 20) {
+	if (n->exp > ROOT_MAX_INDEX_BITS) {
 		return false;
 	}
 	st64 k = rz_mp_get_si(n);
@@ -262,31 +223,34 @@ static bool root_exact(MpFloat *r, const MpFloat *b, const MpFloat *n) {
 		return false;
 	}
 	if (bits == 1) {
-		rz_mp_init(r, 8);
-		rz_mp_set_2exp(r, 1, e / k, RZ_FLOAT_RMODE_RNE);
+		mp_pow2(r, e / k);
 		return true;
 	}
 	/* m = c^k >= 3^k */
 	if (k < 0 || k >= bits) {
 		return false;
 	}
-	/* the candidate c = round(m^(1/k)) < 2^57, from a 128-bit approximation */
+	/* the candidate c = round(m^(1/k)) < 2^57, from an approximation */
 	MpFloat m, l, a, c, ck;
-	rz_mp_init(&m, b->prec);
-	rz_mp_set(&m, b, RZ_FLOAT_RMODE_RNE);
+	rz_mp_copy(&m, b, b->prec);
 	rz_mp_mul_2si(&m, -e);
-	rz_mp_init(&l, 136);
-	rz_float_trans_log(&l, &m, 128);
+	rz_mp_init(&l, ROOT_CANDIDATE_PREC + SMALL_GUARD_BITS);
+	rz_float_trans_log(&l, &m, ROOT_CANDIDATE_PREC);
 	rz_mp_div_si(&l, &l, k, RZ_FLOAT_RMODE_RNE);
-	rz_mp_init(&a, 136);
-	rz_float_trans_exp(&a, &l, 128);
-	rz_mp_init(&c, 136);
+	rz_mp_init(&a, ROOT_CANDIDATE_PREC + SMALL_GUARD_BITS);
+	rz_float_trans_exp(&a, &l, ROOT_CANDIDATE_PREC);
+	rz_mp_init(&c, ROOT_CANDIDATE_PREC + SMALL_GUARD_BITS);
 	rz_mp_round_int(&c, &a, RZ_FLOAT_RMODE_RNE);
-	if (!mp_pow_exact(&ck, &c, k) || rz_mp_cmp(&ck, &m)) {
+	/* m^(1/k) >= 2, so c^k < m (3/2)^k has less than 2 bits bits: no
+	 * power on the way is too long */
+	if (!rz_mp_pow_exact(&ck, &c, k)) {
+		rz_warn_if_reached();
 		return false;
 	}
-	rz_mp_init(r, 136);
-	rz_mp_set(r, &c, RZ_FLOAT_RMODE_RNE);
+	if (rz_mp_cmp(&ck, &m)) {
+		return false;
+	}
+	*r = c;
 	rz_mp_mul_2si(r, e / k);
 	return true;
 }
@@ -299,107 +263,149 @@ static bool root_exact(MpFloat *r, const MpFloat *b, const MpFloat *n) {
  * of at most p + 1 bits) other than X is at a relative distance above
  * 2^-(p + 2) from X when B <= p + 1, and above 2^-B from a non-boundary X.
  * Otherwise 1 + x is computed exactly and raised to n; if it needs more than
- * 1984 bits, |x| < 2^-1800 (the odd part of 1 + x is too long for a
- * representable power) or x >= 2^1984 with n < 0 and X not dyadic.
+ * COMPOUND_BASE_PREC = 1984 bits, |x| < 2^-1800 (the odd part of 1 + x is too
+ * long for a representable power) or x >= 2^1984 with n < 0 and X not dyadic.
  */
-static bool compound_exact(MpFloat *r, const PowCtx *ctx) {
-	const TransCtx *tc = &ctx->t;
-	const MpFloat *x = &tc->x;
-	const MpFloat *n = &tc->y;
+static bool compound_exact(MpFloat *r, TransCtx *ctx) {
+	const MpFloat *x = &ctx->x;
+	const MpFloat *n = &ctx->y;
+	st64 p = ctx->p;
 	MpFloat v, b;
-	if (!x->sign && x->exp >= (st64)tc->p + 6 && pow_exact(&v, x, n)) {
-		st64 bits = mp_odd_bits(&v);
-		if (x->exp >= RZ_MAX(bits, (st64)tc->p + 4) + n->exp + 2) {
-			if (bits <= (st64)tc->p + 1) {
-				rz_float_trans_proxy_nudge(r, (TransCtx *)tc, &v, !n->sign);
+	if (!x->sign && x->exp >= p + 6 && pow_exact(&v, x, n)) {
+		st64 bits = rz_mp_odd_bits(&v);
+		if (x->exp >= RZ_MAX(bits, p + 4) + n->exp + 2) {
+			if (bits <= p + 1) {
+				rz_float_trans_proxy_nudge(r, ctx, &v, !n->sign);
 			} else {
 				*r = v;
 			}
 			return true;
 		}
 	}
-	rz_mp_init(&b, MP_MAX_PREC - 64);
+	rz_mp_init(&b, COMPOUND_BASE_PREC);
 	if (rz_mp_add_si(&b, x, 1, RZ_FLOAT_RMODE_RNE)) {
 		return false;
 	}
 	return pow_exact(r, &b, n);
 }
 
-static void eval_pow(MpFloat *r, TransCtx *tc, ut32 w, bool *exact) {
-	PowCtx *ctx = (PowCtx *)tc;
-	ut32 prec = r->prec;
-	bool done = pow_bounds(r, ctx);
-	if (!done) {
-		switch (ctx->kind) {
-		case POW_ROOT:
-			done = root_exact(r, &tc->x, &tc->y);
-			break;
-		case POW_COMPOUND:
-			done = compound_exact(r, ctx);
-			break;
-		default:
-			done = pow_exact(r, &tc->x, &tc->y);
-			break;
-		}
+/* The dyadic rational results, exactly or as a proxy. Returns false if there is none. */
+static bool pow_exact_kind(MpFloat *r, TransCtx *ctx) {
+	switch ((PowKind)ctx->fn) {
+	case POW_ROOT:
+		return root_exact(r, &ctx->x, &ctx->y);
+	case POW_COMPOUND:
+		return compound_exact(r, ctx);
+	default:
+		return pow_exact(r, &ctx->x, &ctx->y);
 	}
-	if (done) {
-		*exact = true;
-	} else {
+}
+
+/* +-b^y for the PowKind ctx->fn: a proxy or the exact value where there is one, else e^t */
+static void eval_pow(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
+	*exact = pow_bounds(r, ctx) || pow_exact_kind(r, ctx);
+	if (!*exact) {
 		/* |t| < 2^14 with relative error below 2^-(w + 40) adds a
 		 * relative error below 2^-(w + 25) to e^t, the exp core and the
 		 * rounding to w + 8 bits stay below 2^-(w + 4) */
 		MpFloat t;
-		pow_log_arg(&t, ctx, RZ_MIN(w + 40, MP_MAX_PREC - 64));
-		rz_mp_init(r, prec);
-		rz_float_trans_exp(r, &t, w + 4);
+		pow_log_arg(&t, ctx, w + POW_LOG_GUARD_BITS);
+		rz_float_trans_exp(r, &t, w + POW_EXP_GUARD_BITS);
 	}
-	if (ctx->neg) {
+	if (ctx->variant) {
 		rz_mp_neg(r);
 	}
 }
 
-/* base |x| (x itself for compound) and an empty exponent */
-static void pow_ctx_init(PowCtx *ctx, RzFloat *x, PowKind kind, bool neg) {
-	rz_float_trans_ctx_init(&ctx->t, x->r);
-	rz_mp_set_float(&ctx->t.x, x);
+/* base |x| (x itself for compound) of the finite x != 0 and an empty exponent */
+static void pow_ctx_init(TransCtx *ctx, RzFloat *x, PowKind kind, bool neg) {
+	rz_float_trans_ctx_init(ctx, x->r);
+	rz_mp_set_float(&ctx->x, x);
 	if (kind != POW_COMPOUND) {
-		rz_mp_abs(&ctx->t.x);
+		rz_mp_abs(&ctx->x);
 	}
-	ctx->kind = kind;
-	ctx->neg = neg;
+	ctx->fn = kind;
+	ctx->variant = neg;
 }
 
-/* exponent from the integer operand; t.n is a saturated copy (+-2^62) */
-static bool pow_ctx_set_n(PowCtx *ctx, RzBitVector *n) {
-	if (!mp_set_bv(&ctx->t.y, n)) {
-		return false;
-	}
-	ctx->t.n = rz_mp_get_si(&ctx->t.y);
-	return true;
-}
-
-static RzFloat *pow_round(PowCtx *ctx, RzFloatRMode mode) {
-	if (mp_is_one_abs(&ctx->t.x) && ctx->kind != POW_COMPOUND) {
+/* the rounded power of a context from pow_ctx_init whose exponent ctx->y != 0 is set */
+static RzFloat *pow_round(TransCtx *ctx, RzFloatRMode mode) {
+	if (ctx->fn != POW_COMPOUND && !rz_mp_cmp_si(&ctx->x, 1)) {
 		/* 1^y = 1 */
-		return rz_float_trans_si(ctx->t.format, ctx->neg ? -1 : 1);
+		return rz_float_trans_si(ctx->format, ctx->variant ? -1 : 1);
 	}
-	return rz_float_trans_round(&ctx->t, eval_pow, mode);
+	return rz_float_trans_round(ctx, eval_pow, mode);
 }
 
-/* -1 if |x| < 1, 0 if |x| = 1, 1 if |x| > 1 (x not a NaN) */
-static int float_cmp_abs_one(RzFloat *x) {
-	if (rz_float_trans_is_inf(x)) {
-		return 1;
+/**
+ * b^e for a base that is zero (\p zero) or else infinite and an exponent
+ * e != 0 of the sign \p eneg: a zero or an infinity of the sign \p sign,
+ * with divide by zero for a negative power of zero.
+ */
+static RzFloat *pow_zero_inf(RzFloatFormat format, bool zero, bool eneg, bool sign) {
+	if (zero != eneg) {
+		return rz_float_new_zero(format, sign);
 	}
-	if (rz_float_trans_is_zero(x)) {
-		return -1;
+	return zero ? rz_float_trans_div_zero(format, sign) : rz_float_new_inf(format, sign);
+}
+
+/**
+ * x^y for operands that are not NaN: what pow and powr share. \p xneg tells
+ * whether x counts as negative, which -0 does not for powr.
+ */
+static RzFloat *pow_float(RzFloat *x, RzFloat *y, bool xneg, RzFloatRMode mode) {
+	RzFloatFormat format = x->r;
+	bool yneg = rz_float_is_negative(y);
+	int c = rz_float_trans_cmp_abs_one(x);
+	if (rz_float_trans_is_zero(y) || (!c && (!xneg || rz_float_trans_is_inf(y)))) {
+		/* x^0, 1^y and (-1)^(+-inf) */
+		return rz_float_trans_si(format, 1);
 	}
-	MpFloat v, one;
-	rz_mp_init(&v, TRANS_OPERAND_PREC);
-	rz_mp_init(&one, 8);
-	rz_mp_set_float(&v, x);
-	rz_mp_set_si(&one, 1, RZ_FLOAT_RMODE_RNE);
-	return rz_mp_cmp_abs(&v, &one);
+	if (rz_float_trans_is_inf(y)) {
+		return (c < 0) == yneg ? rz_float_new_inf(format, false) : rz_float_new_zero(format, false);
+	}
+	MpFloat my;
+	rz_mp_init(&my, TRANS_OPERAND_PREC);
+	rz_mp_set_float(&my, y);
+	/* y = m 2^low with an odd m: an integer for low >= 0, an odd one for low = 0 */
+	st64 low = rz_mp_low_exp(&my);
+	bool sign = xneg && !low;
+	bool zero = rz_float_trans_is_zero(x);
+	if (zero || rz_float_trans_is_inf(x)) {
+		return pow_zero_inf(format, zero, yneg, sign);
+	}
+	if (xneg && low < 0) {
+		return rz_float_trans_invalid(format);
+	}
+	TransCtx ctx;
+	pow_ctx_init(&ctx, x, POW_POW, sign);
+	ctx.y = my;
+	return pow_round(&ctx, mode);
+}
+
+/**
+ * x^n, x^(1/n) or (1 + x)^n (\p kind) with the sign \p sign for an integer
+ * n != 0 and an x of the domain that is not a NaN: what pown, rootn and
+ * compound share.
+ */
+static RzFloat *pow_int(RzFloat *x, RzBitVector *n, PowKind kind, bool sign, RzFloatRMode mode) {
+	bool zero = rz_float_trans_is_zero(x);
+	if (kind == POW_COMPOUND) {
+		/* the base 1 + x is zero for x = -1 */
+		zero = rz_float_is_negative(x) && !rz_float_trans_cmp_abs_one(x);
+	}
+	if (zero || rz_float_trans_is_inf(x)) {
+		return pow_zero_inf(x->r, zero, rz_bv_msb(n), sign);
+	}
+	TransCtx ctx;
+	pow_ctx_init(&ctx, x, kind, sign);
+	if (!mp_set_bv(&ctx.y, n)) {
+		return NULL;
+	}
+	if (kind == POW_ROOT && !rz_mp_cmp_si(&ctx.y, 1)) {
+		return float_exact_copy(x, false);
+	}
+	return pow_round(&ctx, mode);
 }
 
 /**
@@ -415,41 +421,15 @@ static int float_cmp_abs_one(RzFloat *x) {
  */
 RZ_API RZ_OWN RzFloat *rz_float_pow(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && y && x->r == y->r, NULL);
-	RzFloatFormat format = x->r;
 	bool snan = rz_float_trans_is_snan(x) || rz_float_trans_is_snan(y);
-	if (!snan && (rz_float_trans_is_zero(y) || (!rz_float_trans_is_nan(x) && !float_sign(x) && !float_cmp_abs_one(x)))) {
-		return rz_float_trans_si(format, 1);
+	bool one = !rz_float_trans_is_nan(x) && !rz_float_is_negative(x) && !rz_float_trans_cmp_abs_one(x);
+	if (!snan && (rz_float_trans_is_zero(y) || one)) {
+		return rz_float_trans_si(x->r, 1);
 	}
 	if (rz_float_trans_is_nan(x) || rz_float_trans_is_nan(y)) {
 		return rz_float_trans_nan(x, y);
 	}
-	bool xneg = float_sign(x);
-	bool yneg = float_sign(y);
-	if (rz_float_trans_is_inf(y)) {
-		int c = float_cmp_abs_one(x);
-		if (!c) {
-			/* x = -1 */
-			return rz_float_trans_si(format, 1);
-		}
-		return (c < 0) == yneg ? rz_float_trans_inf(format, false) : rz_float_trans_zero(format, false);
-	}
-	PowCtx ctx;
-	pow_ctx_init(&ctx, x, POW_POW, false);
-	rz_mp_set_float(&ctx.t.y, y);
-	bool yint = rz_mp_is_integer(&ctx.t.y);
-	bool odd = mp_is_odd_integer(&ctx.t.y);
-	bool sign = xneg && odd;
-	if (rz_float_trans_is_zero(x)) {
-		return yneg ? rz_float_trans_div_zero(format, sign) : rz_float_trans_zero(format, sign);
-	}
-	if (rz_float_trans_is_inf(x)) {
-		return yneg ? rz_float_trans_zero(format, sign) : rz_float_trans_inf(format, sign);
-	}
-	if (xneg && !yint) {
-		return rz_float_trans_invalid(format);
-	}
-	ctx.neg = sign;
-	return pow_round(&ctx, mode);
+	return pow_float(x, y, rz_float_is_negative(x), mode);
 }
 
 /**
@@ -460,48 +440,25 @@ RZ_API RZ_OWN RzFloat *rz_float_pow(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y
  */
 RZ_API RZ_OWN RzFloat *rz_float_powr(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && y && x->r == y->r, NULL);
-	RzFloatFormat format = x->r;
 	/* NaNs propagate except for x < 0, which is invalid for every y:
 	 * 9.2.1 lists powr(x, qNaN) = qNaN only for x >= 0 */
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, y);
 	}
-	if (float_sign(x) && !rz_float_trans_is_zero(x)) {
-		return rz_float_trans_invalid(format);
+	if (rz_float_is_negative(x) && !rz_float_trans_is_zero(x)) {
+		return rz_float_trans_invalid(x->r);
 	}
 	if (rz_float_trans_is_nan(y)) {
 		return rz_float_trans_nan(x, y);
 	}
-	bool yneg = float_sign(y);
-	if (rz_float_trans_is_zero(x)) {
-		if (rz_float_trans_is_zero(y)) {
-			return rz_float_trans_invalid(format);
-		}
-		if (yneg) {
-			return rz_float_trans_is_inf(y) ? rz_float_trans_inf(format, false) : rz_float_trans_div_zero(format, false);
-		}
-		return rz_float_trans_zero(format, false);
-	}
-	if (rz_float_trans_is_inf(x)) {
-		if (rz_float_trans_is_zero(y)) {
-			return rz_float_trans_invalid(format);
-		}
-		return yneg ? rz_float_trans_zero(format, false) : rz_float_trans_inf(format, false);
-	}
+	bool invalid = rz_float_trans_is_inf(y) && !rz_float_trans_cmp_abs_one(x);
 	if (rz_float_trans_is_zero(y)) {
-		return rz_float_trans_si(format, 1);
+		invalid = rz_float_trans_is_zero(x) || rz_float_trans_is_inf(x);
 	}
-	int c = float_cmp_abs_one(x);
-	if (!c) {
-		return rz_float_trans_is_inf(y) ? rz_float_trans_invalid(format) : rz_float_trans_si(format, 1);
+	if (invalid) {
+		return rz_float_trans_invalid(x->r);
 	}
-	if (rz_float_trans_is_inf(y)) {
-		return (c < 0) == yneg ? rz_float_trans_inf(format, false) : rz_float_trans_zero(format, false);
-	}
-	PowCtx ctx;
-	pow_ctx_init(&ctx, x, POW_POW, false);
-	rz_mp_set_float(&ctx.t.y, y);
-	return pow_round(&ctx, mode);
+	return pow_float(x, y, false, mode);
 }
 
 /**
@@ -516,27 +473,13 @@ RZ_API RZ_OWN RzFloat *rz_float_powr(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *
  */
 RZ_API RZ_OWN RzFloat *rz_float_pown(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVector *n, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && n, NULL);
-	RzFloatFormat format = x->r;
-	bool nneg = rz_bv_msb(n);
 	if (rz_bv_is_zero_vector(n) && !rz_float_trans_is_snan(x)) {
-		return rz_float_trans_si(format, 1);
+		return rz_float_trans_si(x->r, 1);
 	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}
-	bool sign = float_sign(x) && rz_bv_lsb(n);
-	if (rz_float_trans_is_zero(x)) {
-		return nneg ? rz_float_trans_div_zero(format, sign) : rz_float_trans_zero(format, sign);
-	}
-	if (rz_float_trans_is_inf(x)) {
-		return nneg ? rz_float_trans_zero(format, sign) : rz_float_trans_inf(format, sign);
-	}
-	PowCtx ctx;
-	pow_ctx_init(&ctx, x, POW_POW, sign);
-	if (!pow_ctx_set_n(&ctx, n)) {
-		return NULL;
-	}
-	return pow_round(&ctx, mode);
+	return pow_int(x, n, POW_POW, rz_float_is_negative(x) && rz_bv_lsb(n), mode);
 }
 
 /**
@@ -547,34 +490,19 @@ RZ_API RZ_OWN RzFloat *rz_float_pown(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVect
  */
 RZ_API RZ_OWN RzFloat *rz_float_rootn(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVector *n, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && n, NULL);
-	RzFloatFormat format = x->r;
 	if (rz_bv_is_zero_vector(n)) {
-		return rz_float_trans_invalid(format);
+		return rz_float_trans_invalid(x->r);
 	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}
-	bool nneg = rz_bv_msb(n);
+	/* the root of -0 is a zero for every n, negative only for an odd n */
+	bool xneg = rz_float_is_negative(x);
 	bool odd = rz_bv_lsb(n);
-	bool xneg = float_sign(x);
-	if (rz_float_trans_is_zero(x)) {
-		return nneg ? rz_float_trans_div_zero(format, xneg && odd) : rz_float_trans_zero(format, xneg && odd);
+	if (xneg && !odd && !rz_float_trans_is_zero(x)) {
+		return rz_float_trans_invalid(x->r);
 	}
-	if (xneg && !odd) {
-		return rz_float_trans_invalid(format);
-	}
-	if (rz_float_trans_is_inf(x)) {
-		return nneg ? rz_float_trans_zero(format, xneg) : rz_float_trans_inf(format, xneg);
-	}
-	PowCtx ctx;
-	pow_ctx_init(&ctx, x, POW_ROOT, xneg);
-	if (!pow_ctx_set_n(&ctx, n)) {
-		return NULL;
-	}
-	if (!rz_mp_cmp_si(&ctx.t.y, 1)) {
-		return float_exact_copy(x, false);
-	}
-	return pow_round(&ctx, mode);
+	return pow_int(x, n, POW_ROOT, xneg && odd, mode);
 }
 
 /**
@@ -584,34 +512,25 @@ RZ_API RZ_OWN RzFloat *rz_float_rootn(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVec
  * Special cases follow IEEE 754-2019 9.2.1 (ISO C F.10.4.2): compound(x, 0)
  * is 1 for x >= -1 and quiet NaNs, x < -1 is invalid, compound(-1, n) is +inf
  * (divide by zero) for n < 0 and +0 for n > 0.
+ *
+ * \return NULL if the result lies closer to a rounding boundary than the
+ * working precision resolves (a relative 2^-1790): the width of n bounds how
+ * close it gets, so this needs an |x| below 2^-1700 and an n of about as many
+ * bits as its exponent.
  */
 RZ_API RZ_OWN RzFloat *rz_float_compound(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVector *n, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && n, NULL);
-	RzFloatFormat format = x->r;
 	bool nzero = rz_bv_is_zero_vector(n);
-	bool nneg = rz_bv_msb(n);
 	if (rz_float_trans_is_nan(x)) {
-		return nzero && !rz_float_trans_is_snan(x) ? rz_float_trans_si(format, 1) : rz_float_trans_nan(x, NULL);
+		return nzero && !rz_float_trans_is_snan(x) ? rz_float_trans_si(x->r, 1) : rz_float_trans_nan(x, NULL);
 	}
-	int c = float_cmp_abs_one(x);
-	if (float_sign(x) && c > 0) {
-		return rz_float_trans_invalid(format);
+	if (rz_float_is_negative(x) && rz_float_trans_cmp_abs_one(x) > 0) {
+		return rz_float_trans_invalid(x->r);
 	}
 	if (nzero || rz_float_trans_is_zero(x)) {
-		return rz_float_trans_si(format, 1);
+		return rz_float_trans_si(x->r, 1);
 	}
-	if (float_sign(x) && !c) {
-		return nneg ? rz_float_trans_div_zero(format, false) : rz_float_trans_zero(format, false);
-	}
-	if (rz_float_trans_is_inf(x)) {
-		return nneg ? rz_float_trans_zero(format, false) : rz_float_trans_inf(format, false);
-	}
-	PowCtx ctx;
-	pow_ctx_init(&ctx, x, POW_COMPOUND, false);
-	if (!pow_ctx_set_n(&ctx, n)) {
-		return NULL;
-	}
-	return pow_round(&ctx, mode);
+	return pow_int(x, n, POW_COMPOUND, false, mode);
 }
 
 /** \} */
@@ -625,17 +544,16 @@ RZ_API RZ_OWN RzFloat *rz_float_compound(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBit
  * dyadic c 2^f, whose reciprocal is dyadic only for c = 1. */
 static void eval_rsqrt(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
 	const MpFloat *x = &ctx->x;
-	st64 e = mp_low_exp(x);
-	if (mp_odd_bits(x) == 1 && !(e & 1)) {
+	st64 e = rz_mp_low_exp(x);
+	if (rz_mp_odd_bits(x) == 1 && !(e & 1)) {
 		rz_mp_set_2exp(r, 1, -e / 2, RZ_FLOAT_RMODE_RNE);
 		*exact = true;
 		return;
 	}
 	MpFloat s, one;
-	rz_mp_init(&s, w + 16);
-	rz_mp_init(&one, 8);
+	rz_mp_init(&s, w + EVAL_GUARD_BITS);
 	rz_mp_sqrt(&s, x, RZ_FLOAT_RMODE_RNE);
-	rz_mp_set_si(&one, 1, RZ_FLOAT_RMODE_RNE);
+	rz_mp_init_set_si(&one, 1);
 	rz_mp_div(r, &one, &s, RZ_FLOAT_RMODE_RNE);
 }
 
@@ -649,7 +567,7 @@ RZ_API RZ_OWN RzFloat *rz_float_rsqrt(RZ_NONNULL RzFloat *x, RzFloatRMode mode) 
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}
-	bool neg = float_sign(x);
+	bool neg = rz_float_is_negative(x);
 	if (rz_float_trans_is_zero(x)) {
 		return rz_float_trans_div_zero(x->r, neg);
 	}
@@ -657,10 +575,13 @@ RZ_API RZ_OWN RzFloat *rz_float_rsqrt(RZ_NONNULL RzFloat *x, RzFloatRMode mode) 
 		return rz_float_trans_invalid(x->r);
 	}
 	if (rz_float_trans_is_inf(x)) {
-		return rz_float_trans_zero(x->r, false);
+		return rz_float_new_zero(x->r, false);
 	}
-	return rz_float_trans_unary(x, mode, eval_rsqrt);
+	return rz_float_trans_unary(x, mode, eval_rsqrt, 0, false);
 }
+
+/** Precision that holds a^2 + b^2 of eval_hypot exactly: it spans less than 3p + 8 bits. */
+#define HYPOT_SUM_PREC 512
 
 /**
  * sqrt(a^2 + b^2) for a >= b > 0 (ctx x and y). If b is below a 2^-(p/2 + 2)
@@ -679,8 +600,8 @@ static void eval_hypot(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
 		return;
 	}
 	MpFloat s, t, q;
-	rz_mp_init(&s, 512);
-	rz_mp_init(&t, 512);
+	rz_mp_init(&s, HYPOT_SUM_PREC);
+	rz_mp_init(&t, HYPOT_SUM_PREC);
 	rz_mp_mul(&s, a, a, RZ_FLOAT_RMODE_RNE);
 	rz_mp_mul(&t, b, b, RZ_FLOAT_RMODE_RNE);
 	rz_mp_add(&s, &s, &t, RZ_FLOAT_RMODE_RNE);
@@ -701,7 +622,7 @@ static void eval_hypot(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
 RZ_API RZ_OWN RzFloat *rz_float_hypot(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && y && x->r == y->r, NULL);
 	if ((rz_float_trans_is_inf(x) && !rz_float_trans_is_snan(y)) || (rz_float_trans_is_inf(y) && !rz_float_trans_is_snan(x))) {
-		return rz_float_trans_inf(x->r, false);
+		return rz_float_new_inf(x->r, false);
 	}
 	if (rz_float_trans_is_nan(x) || rz_float_trans_is_nan(y)) {
 		return rz_float_trans_nan(x, y);
