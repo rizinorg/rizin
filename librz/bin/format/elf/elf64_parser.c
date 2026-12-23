@@ -93,6 +93,10 @@ RzPVector /*<RzBinReloc *>*/ *elf64_relocs(RzBinFile *bf) {
 	return relocs(bf);
 }
 
+RzVector /*<RzInterval>*/ *elf64_function_ranges(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RZ_OUT bool *is_vaddr) {
+	return Elf_(rz_bin_elf_get_function_ranges)(bf, is_vaddr);
+}
+
 int elf64_get_file_type(RzBinFile *bf) {
 	return get_file_type(bf);
 }
