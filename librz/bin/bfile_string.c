@@ -362,13 +362,56 @@ static bool create_string_search_thread(RzThreadPool *pool, RzThreadQueue /*<Sea
 	return true;
 }
 
-static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results, const RzBinSection *section) {
+#define CFSTRING_FLAG_CONST_MASK 0x07c0
+#define CFSTRING_FLAG_IS_UNICODE 0x0010
+#define CFSTRING_MAX_INLINE_LEN  4096
+
+/**
+ * \brief Create a \c cstr.-prefixed \p RzBinString for a CFString entry and record it.
+ *
+ * \param o          The \p RzBinObject used to translate \p vaddr to a physical offset.
+ * \param strings_db Hash table mapping virtual addresses to discovered \p RzBinString items.
+ * \param results    Output vector receiving ownership of the allocated \p RzBinString.
+ * \param text       Decoded string text without the \c cstr. prefix.
+ * \param type       String encoding.
+ * \param length     String length in code units.
+ * \param size       String size in bytes.
+ * \param vaddr      Virtual address of the CFString entry.
+ * \return true on success, false on allocation failure.
+ */
+static bool cfstring_add(RzBinObject *o, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results,
+	const char *text, RzStrEnc type, ut32 length, ut32 size, ut64 vaddr) {
+	RzBinString *bs = RZ_NEW0(RzBinString);
+	if (!bs) {
+		RZ_LOG_ERROR("bin_file_strings: cannot allocate RzBinString\n");
+		return false;
+	}
+	bs->string = rz_str_newf("cstr.%s", text);
+	if (!bs->string) {
+		free(bs);
+		return false;
+	}
+	bs->type = type;
+	bs->length = length;
+	bs->size = size;
+	bs->vaddr = vaddr;
+	bs->paddr = rz_bin_object_v2p(o, vaddr);
+	rz_pvector_push(results, bs);
+	ht_up_insert(strings_db, bs->vaddr, bs);
+	return true;
+}
+
+static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results, const RzBinSection *section, size_t min_length) {
 	// load objc/swift strings from CFstring table section
 
 	RzBinObject *o = bf->o;
 	const int bits = o->info ? o->info->bits : 32;
-	const int cfstr_size = (bits == 64) ? 32 : 16;
-	const int cfstr_offs = (bits == 64) ? 16 : 8;
+	const bool be = o->info && o->info->big_endian;
+	const ut64 cfstr_size = (bits == 64) ? 32 : 16;
+	const ut64 word_size = (bits == 64) ? 8 : 4;
+	if (section->size < cfstr_size) {
+		return;
+	}
 
 	ut8 *sbuf = calloc(section->size, 1);
 	if (!sbuf) {
@@ -376,39 +419,73 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 		return;
 	}
 
-	rz_buf_read_at(bf->buf, section->paddr + cfstr_offs, sbuf, section->size);
-	for (ut64 i = 0; i < section->size; i += cfstr_size) {
-		ut8 *buf = sbuf;
-		ut8 *p = buf + i;
-		if ((i + ((bits == 64) ? 8 : 4)) >= section->size) {
-			break;
-		}
-
-		ut64 cfstr_vaddr = section->vaddr + i;
-		ut64 cstr_vaddr = (bits == 64) ? rz_read_le64(p) : rz_read_le32(p);
+	st64 nread = rz_buf_read_at(bf->buf, section->paddr, sbuf, section->size);
+	if (nread < (st64)cfstr_size) {
+		free(sbuf);
+		return;
+	}
+	const ut64 avail = (ut64)nread;
+	for (ut64 i = 0; i <= avail - cfstr_size; i += cfstr_size) {
+		const ut8 *entry = sbuf + i;
+		const ut64 cfstr_vaddr = section->vaddr + i;
+		const ut64 flags = (bits == 64) ? rz_read_ble64(entry + word_size, be) : rz_read_ble32(entry + word_size, be);
+		const ut64 cstr_vaddr = (bits == 64) ? rz_read_ble64(entry + word_size * 2, be) : rz_read_ble32(entry + word_size * 2, be);
+		const ut64 str_len = (bits == 64) ? rz_read_ble64(entry + word_size * 3, be) : rz_read_ble32(entry + word_size * 3, be);
 		if (!cstr_vaddr || cstr_vaddr == UT64_MAX) {
 			continue;
 		}
 
+		const char *text = NULL;
+		char *decoded = NULL;
+		RzStrEnc enc = RZ_STRING_ENC_UTF8;
+		ut32 str_length = 0;
+		ut32 str_size = 0;
 		RzBinString *s = ht_up_find(strings_db, cstr_vaddr, NULL);
-		if (!s) {
-			continue;
+		if (s) {
+			text = s->string;
+			enc = s->type;
+			str_length = s->length;
+			str_size = s->size;
+		} else {
+			if ((flags & CFSTRING_FLAG_CONST_MASK) != CFSTRING_FLAG_CONST_MASK || !str_len || str_len < min_length || str_len > CFSTRING_MAX_INLINE_LEN) {
+				continue;
+			}
+			const ut64 cstr_paddr = rz_bin_object_v2p(o, cstr_vaddr);
+			if (cstr_paddr == UT64_MAX || cstr_paddr >= bf->size) {
+				continue;
+			}
+			const bool is_utf16 = (flags & CFSTRING_FLAG_IS_UNICODE) != 0;
+			const ut64 byte_len = is_utf16 ? str_len * 2 : str_len;
+			if (byte_len > bf->size - cstr_paddr) {
+				continue;
+			}
+			ut8 *raw = malloc(byte_len);
+			if (!raw) {
+				break;
+			}
+			if (rz_buf_read_at(bf->buf, cstr_paddr, raw, byte_len) != (st64)byte_len) {
+				free(raw);
+				continue;
+			}
+			// rz_str_utf16_to_utf8() takes big_endian in utf16.c despite its header parameter name.
+			decoded = is_utf16
+				? (char *)rz_str_utf16_to_utf8(raw, byte_len, be)
+				: rz_str_ndup((const char *)raw, byte_len);
+			free(raw);
+			if (RZ_STR_ISEMPTY(decoded)) {
+				free(decoded);
+				continue;
+			}
+			text = decoded;
+			enc = is_utf16 ? (be ? RZ_STRING_ENC_UTF16BE : RZ_STRING_ENC_UTF16LE) : RZ_STRING_ENC_UTF8;
+			str_length = (ut32)str_len;
+			str_size = (ut32)byte_len;
 		}
-
-		RzBinString *bs = RZ_NEW0(RzBinString);
-		if (!bs) {
-			RZ_LOG_ERROR("bin_file_strings: cannot allocate RzBinString\n");
+		bool added = cfstring_add(o, strings_db, results, text, enc, str_length, str_size, cfstr_vaddr);
+		free(decoded);
+		if (!added) {
 			break;
 		}
-
-		bs->type = s->type;
-		bs->length = s->length;
-		bs->size = s->size;
-		bs->vaddr = cfstr_vaddr;
-		bs->paddr = rz_bin_object_v2p(o, bs->vaddr);
-		bs->string = rz_str_newf("cstr.%s", s->string);
-		rz_pvector_push(results, bs);
-		ht_up_insert(strings_db, bs->vaddr, bs);
 	}
 	free(sbuf);
 }
@@ -426,7 +503,7 @@ static int string_compare_sort(const RzBinString *a, const RzBinString *b, void 
 	return 0;
 }
 
-static void scan_cfstring_table(RzBinFile *bf, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results, ut64 max_region_size) {
+static void scan_cfstring_table(RzBinFile *bf, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results, ut64 max_region_size, size_t min_length) {
 	void **iter = NULL;
 	RzBinSection *section = NULL;
 	RzBinObject *o = bf->o;
@@ -445,7 +522,7 @@ static void scan_cfstring_table(RzBinFile *bf, HtUP *strings_db, RzPVector /*<Rz
 		}
 
 		if (strstr(section->name, "__cfstring")) {
-			string_scan_range_cfstring(bf, strings_db, results, section);
+			string_scan_range_cfstring(bf, strings_db, results, section, min_length);
 		}
 	}
 }
@@ -696,7 +773,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 	}
 
 	if (opt->mode != RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY) {
-		scan_cfstring_table(bf, strings_db, results, opt->max_region_size);
+		scan_cfstring_table(bf, strings_db, results, opt->max_region_size, opt->min_length);
 	}
 	rz_pvector_sort(results, (RzPVectorComparator)string_compare_sort, NULL);
 
