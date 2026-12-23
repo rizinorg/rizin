@@ -359,6 +359,8 @@ bool test_rz_parse_filter_m68k_float_plain(void) {
 		"fmove.x 0e-inf, fp0",
 		"fmove.x 0enan, fp0",
 		"fmove.p 0e-1.5000000000000000e-999, fp0",
+		"fmove.p :32768e000000000000000000, fp0",
+		"FMOVE.P :32768E000000000000000000, FP0",
 		"FMOVE.X 0E-4096, FP0",
 		"ftst.x 0e-4096",
 	};
@@ -400,6 +402,7 @@ bool test_rz_parse_filter_ansi_float(void) {
 	} tests[] = {
 		{ "m68k.pseudo", { "0e", "-", "32768" } },
 		{ "m68k.pseudo", { "0e", "-", "1", ".", "5000000000000000e", "+", "32768" } },
+		{ "m68k.pseudo", { ":", "32768e000000000000000000" } },
 		{ "m68k.pseudo", { "32768", ".", "000000" } },
 		{ "x86.pseudo", { "-", "32768", ".", "000000" } },
 	};
