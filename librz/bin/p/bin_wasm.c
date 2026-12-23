@@ -11,6 +11,7 @@
 
 #include "wasm/wasm.h"
 #include "../format/wasm/wasm.h"
+#include "../format/wasm/wasm_structs.h"
 
 static bool check_buffer(RzBuffer *rbuf) {
 	ut8 buf[4] = { 0 };
@@ -299,22 +300,8 @@ static RzBinInfo *info(RzBinFile *bf) {
 }
 
 static ut64 size(RzBinFile *bf) {
-	if (!bf || !bf->buf) {
-		return 0;
-	}
-	return rz_buf_size(bf->buf);
-}
-
-/* inspired in http://www.phreedom.org/solar/code/tinype/tiny.97/tiny.asm */
-static RzBuffer *create(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
-#define B(x, y) rz_buf_append_bytes(buf, (const ut8 *)(x), y)
-#define D(x)    rz_buf_append_ut32(buf, x)
-	B("\x00"
-	  "asm",
-		4);
-	B("\x01\x00\x00\x00", 4);
-	return buf;
+	RzBinWasmObj *bin = bf && bf->o ? bf->o->bin_obj : NULL;
+	return bin ? bin->size : 0;
 }
 
 static RzPVector /*<RzBinString *>*/ *strings(RzBinFile *bf) {
@@ -516,6 +503,11 @@ static RzStructuredData *wasm_memories_structure(RzBinFile *bf) {
 		if (!m) {
 			rz_structured_data_free(arr);
 			return NULL;
+		}
+		rz_structured_data_map_add_unsigned(m, "flags", memory->limits.flags, false);
+		rz_structured_data_map_add_unsigned(m, "initial", memory->limits.initial, false);
+		if (memory->limits.flags) {
+			rz_structured_data_map_add_unsigned(m, "maximum", memory->limits.maximum, false);
 		}
 
 		rz_structured_data_array_add(arr, m);
@@ -811,7 +803,7 @@ RzBinPlugin rz_bin_plugin_wasm = {
 	.imports = &imports,
 	.info = &info,
 	.libs = &libs,
-	.create = &create,
+	.create = &wasm_create,
 	.strings = &strings,
 	.bin_structure = &wasm_structure
 };

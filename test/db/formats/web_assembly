@@ -135,3 +135,201 @@ EXPECT=<<EOF
 bool std::__2::__cxx_atomic_compare_exchange_strong<icu::numparse::impl::NumberParserImpl*>(std::__2::__cxx_atomic_base_impl<icu::numparse::impl::NumberParserImpl*>*, icu::numparse::impl::NumberParserImpl**, icu::numparse::impl::NumberParserImpl*, std::__2::memory_order, std::__2::memory_order)
 EOF
 RUN
+
+NAME=WASM: create wasm-32
+FILE==
+CMDS=<<EOF
+!rz-bin -C wasm:41011a -a wasm -b 32 ./create-wasm-32.wasm__
+o ./create-wasm-32.wasm__
+iI~^arch
+iI~^bits
+iH
+iS
+ie
+pi 3 @ entry0
+rm ./create-wasm-32.wasm__
+EOF
+EXPECT=<<EOF
+arch     wasm
+bits     32
+wasm:
+  size: 30
+  entrypoint: 0x1a
+  sections:
+    - id: 1
+      size: 4
+      name_len: 4
+      offset: 0xa
+      payload_data: 0xb
+      payload_len: 3
+      count: 1
+    - id: 3
+      size: 2
+      name_len: 8
+      offset: 0x10
+      payload_data: 0x11
+      payload_len: 1
+      count: 1
+    - id: 8
+      size: 1
+      name_len: 5
+      offset: 0x14
+      payload_data: 0x14
+      payload_len: 1
+      count: 0
+    - id: 10
+      size: 7
+      name_len: 4
+      offset: 0x17
+      payload_data: 0x18
+      payload_len: 6
+      count: 1
+  types:
+    - form: 96
+      param_count: 0
+      return_count: 0
+      return_type: 0
+  imports: []
+  tables: []
+  memories: []
+  globals: []
+  exports: []
+  codes:
+    - body_size: 5
+      local_count: 0
+      code: 0x1a
+      len: 4
+  datas: []
+
+     paddr size      vaddr vsize align perm name     type flags 
+----------------------------------------------------------------
+0x0000000a  0x3 0x0000000a   0x3   0x0 ---- type          
+0x00000010  0x1 0x00000010   0x1   0x0 ---- function      
+0x00000014  0x1 0x00000014   0x1   0x0 ---- start         
+0x00000017  0x6 0x00000017   0x6   0x0 ---- code          
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x0000001a 0x0000001a ---------- ---------- program
+i32.const 1
+drop
+end
+EOF
+RUN
+
+NAME=WASM: create wasm-32 with data
+FILE==
+CMDS=<<EOF
+!rz-bin -C wasm:41011a:41424344 -a wasm -b 32 ./create-wasm-32-data.wasm__
+o ./create-wasm-32-data.wasm__
+iI~^arch
+iI~^bits
+iH
+iS
+ie
+pi 3 @ entry0
+px 4 @ 0x2b
+rm ./create-wasm-32-data.wasm__
+EOF
+EXPECT=<<EOF
+arch     wasm
+bits     32
+wasm:
+  size: 47
+  entrypoint: 0x1f
+  sections:
+    - id: 1
+      size: 4
+      name_len: 4
+      offset: 0xa
+      payload_data: 0xb
+      payload_len: 3
+      count: 1
+    - id: 3
+      size: 2
+      name_len: 8
+      offset: 0x10
+      payload_data: 0x11
+      payload_len: 1
+      count: 1
+    - id: 5
+      size: 3
+      name_len: 6
+      offset: 0x14
+      payload_data: 0x15
+      payload_len: 2
+      count: 1
+    - id: 8
+      size: 1
+      name_len: 5
+      offset: 0x19
+      payload_data: 0x19
+      payload_len: 1
+      count: 0
+    - id: 10
+      size: 7
+      name_len: 4
+      offset: 0x1c
+      payload_data: 0x1d
+      payload_len: 6
+      count: 1
+    - id: 11
+      size: 10
+      name_len: 4
+      offset: 0x25
+      payload_data: 0x26
+      payload_len: 9
+      count: 1
+  types:
+    - form: 96
+      param_count: 0
+      return_count: 0
+      return_type: 0
+  imports: []
+  tables: []
+  memories:
+    - flags: 0
+      initial: 1
+  globals: []
+  exports: []
+  codes:
+    - body_size: 5
+      local_count: 0
+      code: 0x1f
+      len: 4
+  datas:
+    - index: 0
+      size: 4
+      data: 0x2b
+
+     paddr size      vaddr vsize align perm name     type flags 
+----------------------------------------------------------------
+0x0000000a  0x3 0x0000000a   0x3   0x0 ---- type          
+0x00000010  0x1 0x00000010   0x1   0x0 ---- function      
+0x00000014  0x2 0x00000014   0x2   0x0 ---- memory        
+0x00000019  0x1 0x00000019   0x1   0x0 ---- start         
+0x0000001c  0x6 0x0000001c   0x6   0x0 ---- code          
+0x00000025  0x9 0x00000025   0x9   0x0 ---- data          
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x0000001f 0x0000001f ---------- ---------- program
+i32.const 1
+drop
+end
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x0000002b  4142 4344                                ABCD
+EOF
+RUN
+
+NAME=WASM: create unsupported architectures
+FILE==
+CMDS=<<EOF
+!rz-bin -C wasm:01 -a wasm -b 64 ./create-wasm-64.wasm__
+!rz-bin -C wasm:01 -a x86 -b 32 ./create-wasm-x86-32.wasm__
+EOF
+EXPECT_ERR=<<EOF
+ERROR: wasm: cannot create a binary for wasm with 64 bits
+Cannot create binary for this format 'wasm'.
+ERROR: wasm: cannot create a binary for x86 with 32 bits
+Cannot create binary for this format 'wasm'.
+EOF
+RUN
