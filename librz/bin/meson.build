@@ -271,6 +271,8 @@ rz_bin_sources = [
   'format/omf/omf166.c',
   'format/omf/omf51.c',
   'format/omf/omf96.c',
+  'format/p9/p9_create.c',
+  'format/p9/p9_structs.c',
   'format/p9/p9bin.c',
   'format/pe/pe.c',
   'format/pe/pe64.c',
