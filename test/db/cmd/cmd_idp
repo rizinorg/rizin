@@ -6,7 +6,7 @@ fi 1 @ 0x00401000
 fi 1 @ 0x00401010
 EOF
 EXPECT=<<EOF
-0x00401000 4096 section..text
+0x00401000 2116 section..text
 0x00401000 13 pdb.SimplePDB.void___cdecl_SomeCoolFunction_void
 0x00401010 8 pdb.SimplePDB._main
 EOF

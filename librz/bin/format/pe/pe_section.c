@@ -272,6 +272,7 @@ RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *
 		} else {
 			sections[j].vsize = shdr[i].SizeOfRawData;
 		}
+		sections[j].raw_vsize = sections[j].vsize;
 		sections[j].paddr = shdr[i].PointerToRawData;
 		sections[j].flags = shdr[i].Characteristics;
 		if (bin->optional_header) {

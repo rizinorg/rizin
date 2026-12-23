@@ -529,13 +529,13 @@ ascii[19] "\tANSI\\esc: \e[33m\r\n"
 0x140016000 ascii[19] "\tANSI\\esc: \e[33m\r\n"
             ;-- str.ANSI_esc:___33m:
             ;-- section..data:
-            0x140016000     .string "\tANSI\\esc: \e[33m\r\n" ; len=19 ; [02] -rw- section size 8192 named .data
+            0x140016000     .string "\tANSI\\esc: \e[33m\r\n" ; len=19 ; [02] -rw- section size 7168 named .data
 "\tANSI\esc: \e[33m\r\n"
 ascii[19] "\tANSI\esc: \e[33m\r\n"
 0x140016000 ascii[19] "\tANSI\esc: \e[33m\r\n"
             ;-- str.ANSI_esc:___33m:
             ;-- section..data:
-            0x140016000     .string "\tANSI\esc: \e[33m\r\n" ; len=19  ; [02] -rw- section size 8192 named .data
+            0x140016000     .string "\tANSI\esc: \e[33m\r\n" ; len=19  ; [02] -rw- section size 7168 named .data
 EOF
 RUN
 
