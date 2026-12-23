@@ -140,6 +140,7 @@ bool test_rz_file_rm_and_move(void) {
 	mu_assert_true(rz_file_rm(dir), "rm existing directory returns true");
 	mu_assert_false(rz_file_is_directory(dir), "dir removed");
 	mu_assert_false(rz_file_rm(dir), "rm missing directory returns false");
+	mu_assert_false(rz_file_rm(dir), "rm missing directory returns false");
 
 	free(src);
 	free(dst);
