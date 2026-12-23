@@ -13,6 +13,7 @@ if get_option('enable_tests')
   tests = [
     'addr_interval',
     'agraph',
+    'analysis_avr',
     'analysis_block',
     'analysis_cc',
     'analysis_class_graph',

@@ -111,6 +111,42 @@ bool test_rz_file_mmap(void) {
 	mu_end;
 }
 
+bool test_rz_file_rm_and_move(void) {
+	mu_assert_false(rz_file_rm(""), "rm empty path returns false");
+
+	char *src = rz_file_temp("rz_mv_src");
+	char *dst = rz_file_temp("rz_mv_dst");
+	mu_assert_notnull(src, "src temp path");
+	mu_assert_notnull(dst, "dst temp path");
+	mu_assert_true(rz_file_dump(src, (const ut8 *)"new", 3, false), "write src");
+	mu_assert_true(rz_file_dump(dst, (const ut8 *)"old", 3, false), "write dst");
+
+	mu_assert_true(rz_file_move(src, dst), "move overwrites existing dst");
+	mu_assert_false(rz_file_exists(src), "src removed after move");
+	size_t len = 0;
+	char *content = rz_file_slurp(dst, &len);
+	mu_assert_notnull(content, "slurp moved dst");
+	mu_assert_eq(len, 3, "moved dst length");
+	mu_assert_memeq((const ut8 *)content, (const ut8 *)"new", 3, "moved dst content");
+	free(content);
+
+	mu_assert_true(rz_file_rm(dst), "rm existing file returns true");
+	mu_assert_false(rz_file_exists(dst), "dst removed");
+	mu_assert_false(rz_file_rm(dst), "rm missing file returns false");
+
+	char *dir = rz_file_temp("rz_rm_dir");
+	mu_assert_notnull(dir, "dir temp path");
+	mu_assert_true(rz_sys_mkdir(dir), "mkdir");
+	mu_assert_true(rz_file_rm(dir), "rm existing directory returns true");
+	mu_assert_false(rz_file_is_directory(dir), "dir removed");
+	mu_assert_false(rz_file_rm(dir), "rm missing directory returns false");
+
+	free(src);
+	free(dst);
+	free(dir);
+	mu_end;
+}
+
 int all_tests() {
 	size_t i;
 	for (i = 0; i < RELPATH_CASES_COUNT; i++) {
@@ -120,6 +156,7 @@ int all_tests() {
 	mu_run_test(test_rz_file_basename);
 	mu_run_test(test_rz_file_dos_basename);
 	mu_run_test(test_rz_file_mmap);
+	mu_run_test(test_rz_file_rm_and_move);
 	return tests_passed != tests_run;
 }
 

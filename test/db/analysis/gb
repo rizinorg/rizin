@@ -15,3 +15,23 @@ mbcram = 0x0000
 ime = 0x0
 EOF
 RUN
+
+NAME=gb emulateme aaa and pdfs
+FILE=bins/gb/emulateme.gb
+CMDS=<<EOF
+aaa
+afl
+s main
+pdfs~?
+s 0x59
+pdfs~?
+EOF
+EXPECT=<<EOF
+0x00000000    5 71           main
+0x00000047    5 18           fcn.00000047
+0x00000059    5 33           fcn.00000059
+0x00000100    1 4            entry0
+42
+11
+EOF
+RUN

@@ -15,21 +15,21 @@
 
 #define INS_OP(I) (cmd.ops[(I)])
 
-/* The CPU names currently select a 16-bit H8/300 or an advanced-mode H8/300H.
- * Do not use analysis->bits here: the plugin advertises 16 for both CPUs. */
+/* Only the advanced mode of the H8/300H has 24-bit addresses.
+ * Do not use analysis->bits here: the plugin advertises 16 for every CPU. */
 static ut64 h8300_address(const H8300Instruction *cmd, ut64 address) {
 	rz_return_val_if_fail(cmd, address);
-	return address & (cmd->cpu_type == CPU_H8300H ? 0xffffff : 0xffff);
+	return address & h8300_cpu_address_mask(cmd->cpu_type);
 }
 
 static H8300Register h8300_sp(const H8300Instruction *cmd) {
 	rz_return_val_if_fail(cmd, H8300_REG_INVALID);
-	return cmd->cpu_type == CPU_H8300H ? H8300H_SP : H8300_SP;
+	return h8300_cpu_has_er(cmd->cpu_type) ? H8300H_SP : H8300_SP;
 }
 
 static int h8300_return_size(const H8300Instruction *cmd) {
 	rz_return_val_if_fail(cmd, 0);
-	return cmd->cpu_type == CPU_H8300H ? 4 : 2;
+	return h8300_cpu_pc_size(cmd->cpu_type);
 }
 
 static bool h8300_control_target(const H8300Instruction *cmd) {
@@ -380,8 +380,8 @@ static void h8300_analyze_val(RzAnalysis *analysis, RzAnalysisOp *op, const H830
 		/* The count is dynamic. Describe the byte transfers and register updates,
 		 * rather than pretending the instruction transfers a fixed-size block. */
 		const char *count = cmd->id == H8300_INSN_EEPMOV_B ? "r4l" : "r4";
-		const char *src = cmd->cpu_type == CPU_H8300H ? "er5" : "r5";
-		const char *dst = cmd->cpu_type == CPU_H8300H ? "er6" : "r6";
+		const char *src = h8300_cpu_has_er(cmd->cpu_type) ? "er5" : "r5";
+		const char *dst = h8300_cpu_has_er(cmd->cpu_type) ? "er6" : "r6";
 		if (!h8300_add_reg_access(analysis, op, count, RZ_ANALYSIS_ACC_R | RZ_ANALYSIS_ACC_W) ||
 			!h8300_add_reg_access(analysis, op, src, RZ_ANALYSIS_ACC_R | RZ_ANALYSIS_ACC_W) ||
 			!h8300_add_reg_access(analysis, op, dst, RZ_ANALYSIS_ACC_R | RZ_ANALYSIS_ACC_W)) {
@@ -447,7 +447,7 @@ static void h8300_stack_effect(RzAnalysisOp *op, const H8300Instruction *cmd) {
 				case H8300_INSN_INC_L:
 				case H8300_INSN_DEC_W:
 				case H8300_INSN_DEC_L:
-					delta = cmd->cpu_type == CPU_H8300H ? (st32)cmd->ops[0].imm : (st16)cmd->ops[0].imm;
+					delta = h8300_cpu_has_er(cmd->cpu_type) ? (st32)cmd->ops[0].imm : (st16)cmd->ops[0].imm;
 					if (op->type == RZ_ANALYSIS_OP_TYPE_SUB) {
 						delta = -delta;
 					}
@@ -921,12 +921,15 @@ static int h8300_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 }
 
 static char *get_reg_profile(RzAnalysis *analysis) {
-	if (h8300_cpu_type(rz_analysis_get_cpu(analysis)) == CPU_H8300H) {
+	if (h8300_cpu_has_er(h8300_cpu_type(rz_analysis_get_cpu(analysis)))) {
 		char *p =
 			"=PC	pc\n"
 			"=SP	er7\n"
 			"=BP	er6\n"
 			"=A0	r0\n"
+			"=A1	r1\n"
+			"=A2	r2\n"
+			"=R0	r0\n"
 			"gpr	er0	.32	0	0\n"
 			"gpr	r0	.16	0	0\n"
 			"gpr	r0h	.8	0	0\n"
@@ -992,6 +995,9 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"=SP	r7\n"
 		"=BP	r6\n"
 		"=A0	r0\n"
+		"=A1	r1\n"
+		"=A2	r2\n"
+		"=R0	r0\n"
 		"gpr	r0	.16	0	0\n"
 		"gpr	r0h	.8	0	0\n"
 		"gpr	r0l	.8	1	0\n"

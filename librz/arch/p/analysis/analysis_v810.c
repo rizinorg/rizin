@@ -320,9 +320,12 @@ static int v810_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 
 	memset(&cmd, 0, sizeof(cmd));
 
+	if (len < 2) {
+		return -1;
+	}
 	ret = op->size = v810_decode_command(buf, len, &cmd);
-	if (ret <= 0) {
-		return ret;
+	if (ret <= 0 || ret > len) {
+		return -1;
 	}
 
 	word1 = rz_read_ble16(buf, analysis->big_endian);
@@ -477,7 +480,11 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 	const char *p =
 		"=PC	pc\n"
 		"=SP	r3\n"
-		"=A0	r0\n"
+		"=A0	r6\n"
+		"=A1	r7\n"
+		"=A2	r8\n"
+		"=A3	r9\n"
+		"=R0	r10\n"
 		"=ZF	z\n"
 		"=SF	s\n"
 		"=OF	ov\n"

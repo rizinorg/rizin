@@ -123,6 +123,7 @@
 #define GET_FCC_UN(n) EQ(UA(3), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), UA(3)))
 
 #define SSETG(gname, gval) rz_sparc_set_g(gname, gval)
+#define SVARG(gname)       rz_sparc_get_g(gname, mode)
 
 typedef enum {
 	RZ_SPARC_CCR_OP_ADD,
@@ -227,11 +228,13 @@ RZ_IPI RzAnalysisILConfig *rz_sparc_cs_32_il_config(bool big_endian);
 RZ_IPI RzILOpEffect *rz_sparc_cs_get_il_op(const csh handle, const cs_insn *insn, const cs_mode mode, RZ_NULLABLE RzAnalysisValueSPARC *state);
 RZ_IPI RzILOpPure *rz_sparc_cs_get_operand(RZ_BORROW csh handle, const cs_insn *insn, cs_mode mode, size_t i, size_t float_width);
 RZ_IPI RzILOpEffect *rz_sparc_set_ccr_flags(RzILOpBool *icc_c, RzILOpBool *icc_v, RzILOpBool *icc_z, RzILOpBool *icc_n, RzILOpBool *xcc_c, RzILOpBool *xcc_v, RzILOpBool *xcc_z, RzILOpBool *xcc_n);
+RZ_IPI RZ_OWN RzILOpBitVector *rz_sparc_saturate_quotient(RZ_NONNULL const char *quotient, bool is_signed);
 RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILOpPure *arg1, RZ_NULLABLE RzILOpBool *carry_bit, RzSparcCCRBits *bits);
 RZ_IPI const char *rz_sparc_get_next_reg_name(const csh handle, sparc_reg base_reg, size_t offset);
 RZ_IPI RzILOpPure *rz_sparc_freg_to_fpure(const csh handle, sparc_reg base_reg, size_t width);
 RZ_IPI RzILOpEffect *rz_sparc_fpure_to_freg(const csh handle, cs_mode mode, sparc_reg dst_reg, RzILOpFloat *src, size_t width);
 RZ_IPI RzILOpEffect *rz_sparc_bv_to_consec_regs(const csh handle, cs_mode mode, sparc_reg dst_reg, RzILOpBitVector *bv, size_t width);
+RZ_IPI RZ_OWN RzILOpPure *rz_sparc_get_g(RZ_NONNULL const char *gname, cs_mode mode);
 RZ_IPI RzILOpEffect *rz_sparc_set_g(const char *gname, RzILOpPure *gval);
 RZ_IPI RZ_OWN RzILOpBool *add_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res);
 RZ_IPI RZ_OWN RzILOpBool *sub_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res);

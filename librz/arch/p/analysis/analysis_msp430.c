@@ -98,8 +98,11 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 	const char *prof =
 		"=PC pc\n"
 		"=SP sp\n"
-		"=A0 r4\n"
-		"=A1 r5\n"
+		"=A0 r12\n"
+		"=A1 r13\n"
+		"=A2 r14\n"
+		"=A3 r15\n"
+		"=R0 r12\n"
 		"gpr pc  .16  0     0\n"
 		"gpr sp  .16  2     0\n"
 		"gpr sr  .16  4     0\n"

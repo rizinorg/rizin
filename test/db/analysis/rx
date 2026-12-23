@@ -86,7 +86,7 @@ pdf @ sym._morse_to_text
 pdf @ sym._exit
 EOF
 EXPECT=<<EOF
-/ int sym._main(int argc, char **argv, char **envp);
+/ int sym._main(int argc @ r1, char **argv, char **envp);
 |           0xfff40257      push.L r10, 
 |           0xfff40259      add   #0xc8, r0, r10
 |           0xfff4025c      mov.L r10, r0, 
@@ -113,7 +113,7 @@ EXPECT=<<EOF
 |           0xfff4029c      mov.L r5, r1, 
 \           0xfff4029e      rtsd  #0xf, r10, 
             ; CALL XREF from sym._main @ 0xfff40279
-/ sym._text_to_morse();
+/ sym._text_to_morse(const char *format @ r1);
 |           0xfff40148      push.L r10, 
 |           0xfff4014a      add   #0xfc, r0, r10
 |           0xfff4014d      add   #0xf8, r10, r0
@@ -170,7 +170,7 @@ EXPECT=<<EOF
 |      :    0xfff401d2      cmp   #0x0, r5, 
 \      `==< 0xfff401d4      bne.B  #0x80, 
             ; CALL XREF from sym._main @ 0xfff40296
-/ sym._morse_to_text();
+/ sym._morse_to_text(char *s1 @ r1, const char *s2 @ r2);
 |           0xfff401e0      push.L r10, 
 |           0xfff401e2      add   #0xf4, r0, r10
 |           0xfff401e5      mov.L r10, r0, 

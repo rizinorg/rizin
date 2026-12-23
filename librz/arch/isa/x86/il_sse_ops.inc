@@ -231,4 +231,59 @@ IL_LIFTER(cvtss2sd) {
 	SSE_CVT_F2F(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_IEEE754_BIN_64);
 }
 
+/* Scalar comparisons: COMISD, COMISS, UCOMISD, UCOMISS and their VEX versions */
+
+/**
+ * \brief Compare the low scalar floats of the two operands and set the EFLAGS.
+ *
+ * | result        | ZF | PF | CF |
+ * | unordered     |  1 |  1 |  1 |
+ * | first greater |  0 |  0 |  0 |
+ * | first smaller |  0 |  0 |  1 |
+ * | equal         |  1 |  0 |  0 |
+ *
+ * OF, SF and AF are cleared. The operands are unordered when one of them is a NaN.
+ *
+ * \param ins The instruction to lift.
+ * \param pc The address of the instruction.
+ * \param analysis The current RzAnalysis.
+ * \param fmt The format of the operands.
+ *
+ * \return The effect which sets the flags.
+ */
+static RZ_OWN RzILOpEffect *x86_il_scalar_compare(RZ_NONNULL const X86ILIns *ins, ut64 pc, RZ_NONNULL RzAnalysis *analysis, RzFloatFormat fmt) {
+	/* The operands are saved, so the memory is read only once. */
+	RzILOpEffect *op1 = SETL("_op1", x86_il_get_scalar_floating_op(ins->operands[0], fmt, analysis->bits, pc));
+	RzILOpEffect *op2 = SETL("_op2", x86_il_get_scalar_floating_op(ins->operands[1], fmt, analysis->bits, pc));
+	RzILOpEffect *unordered = SETL("_unordered", OR(IS_FNAN(VARL("_op1")), IS_FNAN(VARL("_op2"))));
+
+	RzILOpBool *equal = INV(OR(FORDER(VARL("_op1"), VARL("_op2")), FORDER(VARL("_op2"), VARL("_op1"))));
+	RzILOpEffect *set_flags = SEQ3(
+		SETG(EFLAGS(ZF), OR(VARL("_unordered"), equal)),
+		SETG(EFLAGS(PF), VARL("_unordered")),
+		SETG(EFLAGS(CF), OR(VARL("_unordered"), FORDER(VARL("_op1"), VARL("_op2")))));
+	RzILOpEffect *clear_flags = SEQ3(
+		SETG(EFLAGS(OF), IL_FALSE),
+		SETG(EFLAGS(SF), IL_FALSE),
+		SETG(EFLAGS(AF), IL_FALSE));
+
+	return SEQ5(op1, op2, unordered, set_flags, clear_flags);
+}
+
+/**
+ * COMISD, UCOMISD, VCOMISD, VUCOMISD
+ * Compare the low double precision floating point values and set the EFLAGS
+ */
+IL_LIFTER(comisd) {
+	return x86_il_scalar_compare(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_64);
+}
+
+/**
+ * COMISS, UCOMISS, VCOMISS, VUCOMISS
+ * Compare the low single precision floating point values and set the EFLAGS
+ */
+IL_LIFTER(comiss) {
+	return x86_il_scalar_compare(ins, pc, analysis, RZ_FLOAT_IEEE754_BIN_32);
+}
+
 #include <rz_il/rz_il_opbuilder_end.h>

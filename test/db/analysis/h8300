@@ -97,6 +97,7 @@ size: 260
 is-pure: false
 realsz: 260
 stackframe: 12
+call-convention: h8300
 cyclomatic-cost: 0
 cyclomatic-complexity: 2
 loops: 3
@@ -371,6 +372,7 @@ size: 260
 is-pure: false
 realsz: 260
 stackframe: 12
+call-convention: h8300
 cyclomatic-cost: 0
 cyclomatic-complexity: 2
 loops: 3

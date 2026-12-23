@@ -331,6 +331,8 @@ static void xtensa_analyze_op(RzAnalysis *a, RzAnalysisOp *op, XtensaContext *ct
 		break;
 	case XTENSA_INS_MOVI:
 	case XTENSA_INS_MOVI_N:
+	case XTENSA_INS_MOV_N:
+	case XTENSA_INS_MOVSP:
 	case XTENSA_INS_MOV_S:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		break;
@@ -362,6 +364,7 @@ static void xtensa_analyze_op(RzAnalysis *a, RzAnalysisOp *op, XtensaContext *ct
 	}
 	case XTENSA_INS_RET: /* ret */
 	case XTENSA_INS_RET_N:
+	case XTENSA_INS_RETW:
 	case XTENSA_INS_RETW_N:
 		op->eob = true;
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;

@@ -723,7 +723,7 @@ EXPECT_ERR=
 RUN
 
 NAME=pdq honors asm.sub.reg with color enabled on tokenized arch
-FILE=hex://01120000
+FILE=hex://01120040
 ARGS=-a tricore -b 32
 CMDS=<<EOF
 e asm.bytes=false
@@ -731,10 +731,10 @@ e asm.sub.reg=true
 e scr.color=0
 pdq 1
 e scr.color=1
-pdq 1~A0~?
+pdq 1~A4~?
 EOF
 EXPECT=<<EOF
-0x00000000 mov.aa A0, a1
+0x00000000 mov.aa A4, a1
 1
 EOF
 EXPECT_ERR=
