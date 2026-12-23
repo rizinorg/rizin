@@ -1728,3 +1728,14 @@ EXPECT=<<EOF
 machine        AMD 64
 EOF
 RUN
+
+NAME=PE64 base relocation DATA xrefs (aar)
+FILE=bins/abi_bins/pe/compilers/echo_64_pelleC.exe
+CMDS=<<EOF
+aar
+axt @ 0x14000229f
+EOF
+EXPECT=<<EOF
+(nofunc) 0x140009550 [DATA] lahf
+EOF
+RUN

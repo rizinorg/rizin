@@ -174,6 +174,7 @@ global void * __guard_xfg_dispatch_icall_fptr @ 0x140015030
 global void * __guard_xfg_table_dispatch_icall_fptr @ 0x140015040
 ---
 pdb.exceptions_test._guard_icall_checks_enforced 0x140007344 [DATA] lea rcx, qword pdb.exceptions_test.__guard_check_icall_fptr
+(nofunc) 0x14000e340 [DATA] add byte [rax+0x01], dl
 |           0x140007344      lea   rcx, qword pdb.exceptions_test.__guard_check_icall_fptr ; 0x140015000 ; int64_t arg1
 |           0x14000734b      call  fcn.1400011db
 |           0x140007350      lea   rcx, qword data.14000101e           ; 0x14000101e
