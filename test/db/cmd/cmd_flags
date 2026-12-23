@@ -770,3 +770,25 @@ EXPECT_ERR=<<EOF
 ERROR: Cannot create flag "bar" at 0x0 because there is already "foo" flag (use 'f+' to add another flag at the same offset)
 EOF
 RUN
+
+NAME=fx dumps the bytes of a flag
+FILE=malloc://64
+CMDS=<<EOF
+wx 0102030405060708090a0b0c0d0e0f1011121314
+f foo 20 @ 0
+fx foo
+f empty 0 @ 4
+fx empty
+fx 0x100
+EOF
+EXPECT=<<EOF
+0x00000000
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00000000  0102 0304 0506 0708 090a 0b0c 0d0e 0f10  ................
+0x00000010  1112 1314                                ....
+0x00000004
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot find flag '0x100'
+EOF
+RUN

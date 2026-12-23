@@ -728,3 +728,23 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm a label named like a mnemonic keeps the instructions
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=add: ; add eax, 1; jmp add
+EXPECT=<<EOF
+83c001ebfb
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm labels are replaced only as whole words
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=.equ VAL 42; mov eax, VAL; mov ebx, VAL2; VAL2:
+EXPECT=<<EOF
+b82a000000bb0a000000
+EOF
+EXPECT_ERR=
+RUN

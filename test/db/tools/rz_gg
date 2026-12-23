@@ -670,3 +670,22 @@ EXPECT=<<EOF
 ???
 EOF
 RUN
+NAME=rz-gg a variable alone is loaded in the return register
+FILE==
+CMDS=!printf 'addx@global(4) {\n\t.var0 = .arg0 + .arg1;\n\t.var0;\n}\n' | rz-gg -a x86 -b 32 -s - | grep -v '^$'
+EXPECT=<<EOF
+.global addx
+addx:
+  push ebp
+  mov ebp, esp
+  sub esp, 4
+  mov ebx, 0
+  mov ebx, [ebp+8]
+  add ebx, [ebp+9]
+  mov [ebp+4], ebx
+  mov eax, [ebp+4]
+  add esp, 4
+  pop ebp
+  ret
+EOF
+RUN

@@ -247,7 +247,24 @@ CMDS=<<EOF
 s @@is~?
 EOF
 EXPECT=<<EOF
-67
+63
+EOF
+RUN
+
+NAME=iter symbols skips the ones without an address
+FILE=bins/elf/add
+CMDS=<<EOF
+e io.cache=true
+wx 90 @@is
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+EXPECT_ERR=<<EOF
+WARNING: Neither hash nor gnu_hash exist. Falling back to heuristics for deducing the number of dynamic symbols...
+WARNING: Neither hash nor gnu_hash exist. Falling back to heuristics for deducing the number of dynamic symbols...
+WARNING: Neither hash nor gnu_hash exist. Falling back to heuristics for deducing the number of dynamic symbols...
 EOF
 RUN
 

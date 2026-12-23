@@ -1209,6 +1209,15 @@ static void rcc_next(RzEgg *egg) {
 				if (!strcmp(ptr, "break")) { // handle 'break;'
 					e->trap(egg);
 					rcc_reset_callname(egg);
+				} else if (is_var(ptr)) {
+					// a variable name alone loads its value in the return register
+					char *var = rz_egg_lang_mkvar(egg, buf, ptr, 0);
+					if (!var) {
+						eprintf("Cannot resolve variable '%s'\n", ptr);
+					} else {
+						e->mathop(egg, '=', egg->lang.varsize, ' ', var, NULL);
+						free(var);
+					}
 				} else {
 					e->mathop(egg, '=', vs, '$', ptr, NULL);
 				}
