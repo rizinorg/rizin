@@ -3,6 +3,20 @@
 
 #include <rz_bin_dwarf.h>
 #include "dwarf_private.h"
+static bool attr_read_block(RzBinEndianReader *R, RzBinDwarfAttrValue *value, ut64 length) {
+	RzBinDwarfBlock *blk = RZ_NEW0(RzBinDwarfBlock);
+	if (!blk) {
+		return false;
+	}
+	blk->length = length;
+	if (!R_read_block(R, blk)) {
+		free(blk);
+		return false;
+	}
+	value->block = blk;
+	return true;
+}
+
 /**
  * \brief Parses attribute value based on its definition
  *        and stores it into `value`
@@ -57,26 +71,34 @@ RZ_IPI bool RzBinDwarfAttr_parse(
 		value->kind = RzBinDwarfAttr_String;
 		RET_FALSE_IF_FAIL(R_read_cstring(R, &value->string));
 		break;
-	case DW_FORM_block1:
+	case DW_FORM_block1: {
+		ut64 len = 0;
 		value->kind = RzBinDwarfAttr_Block;
-		U8_OR_RET_FALSE(value->block.length);
-		RET_FALSE_IF_FAIL(R_read_block(R, &value->block));
+		U8_OR_RET_FALSE(len);
+		RET_FALSE_IF_FAIL(attr_read_block(R, value, len));
 		break;
-	case DW_FORM_block2:
+	}
+	case DW_FORM_block2: {
+		ut64 len = 0;
 		value->kind = RzBinDwarfAttr_Block;
-		U_OR_RET_FALSE(16, value->block.length);
-		RET_FALSE_IF_FAIL(R_read_block(R, &value->block));
+		U_OR_RET_FALSE(16, len);
+		RET_FALSE_IF_FAIL(attr_read_block(R, value, len));
 		break;
-	case DW_FORM_block4:
+	}
+	case DW_FORM_block4: {
+		ut64 len = 0;
 		value->kind = RzBinDwarfAttr_Block;
-		U_OR_RET_FALSE(32, value->block.length);
-		RET_FALSE_IF_FAIL(R_read_block(R, &value->block));
+		U_OR_RET_FALSE(32, len);
+		RET_FALSE_IF_FAIL(attr_read_block(R, value, len));
 		break;
-	case DW_FORM_block: // variable length ULEB128
+	}
+	case DW_FORM_block: { // variable length ULEB128
+		ut64 len = 0;
 		value->kind = RzBinDwarfAttr_Block;
-		ULE128_OR_RET_FALSE(value->block.length);
-		RET_FALSE_IF_FAIL(R_read_block(R, &value->block));
+		ULE128_OR_RET_FALSE(len);
+		RET_FALSE_IF_FAIL(attr_read_block(R, value, len));
 		break;
+	}
 	case DW_FORM_flag:
 		value->kind = RzBinDwarfAttr_Flag;
 		U8_OR_RET_FALSE(value->flag);
@@ -117,11 +139,13 @@ RZ_IPI bool RzBinDwarfAttr_parse(
 		value->kind = RzBinDwarfAttr_SecOffset;
 		RET_FALSE_IF_FAIL(R_read_offset(R, &value->u64, is_64bit));
 		break;
-	case DW_FORM_exprloc:
+	case DW_FORM_exprloc: {
+		ut64 len = 0;
 		value->kind = RzBinDwarfAttr_Block;
-		ULE128_OR_RET_FALSE(value->block.length);
-		RET_FALSE_IF_FAIL(R_read_block(R, &value->block));
+		ULE128_OR_RET_FALSE(len);
+		RET_FALSE_IF_FAIL(attr_read_block(R, value, len));
 		break;
+	}
 		// this means that the flag is present, nothing is read
 	case DW_FORM_flag_present:
 		value->kind = RzBinDwarfAttr_Flag;

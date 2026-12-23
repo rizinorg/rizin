@@ -15,6 +15,10 @@ static void Die_fini(RzBinDwarfDie *die) {
 	if (!die) {
 		return;
 	}
+	RzBinDwarfAttr *attr;
+	rz_vector_foreach (&die->attrs, attr) {
+		RzBinDwarfAttr_fini(attr);
+	}
 	rz_vector_fini(&die->attrs);
 }
 
@@ -221,7 +225,10 @@ static bool CU_dies_parse(
 			if (die.has_children) {
 				depth++;
 			}
-			GOTO_IF_FAIL(CU_attrs_parse(ctx, &die, unit, abbrev_decl), err);
+			if (!CU_attrs_parse(ctx, &die, unit, abbrev_decl)) {
+				Die_fini(&die);
+				goto err;
+			}
 		}
 		rz_vector_push(&unit->dies, &die);
 	}
@@ -311,10 +318,12 @@ static bool CU_parse_all(DebugInfoContext *ctx) {
 		RZ_LOG_DEBUG("0x%" PFMT64x ":\tcompile unit length = 0x%" PFMT64x ", abbr_offset: 0x%" PFMT64x "\n",
 			unit.offset, unit.hdr.length, unit.hdr.abbrev_offset);
 		CU_dies_parse(ctx, &unit, tbl);
+		rz_vector_shrink(&unit.dies);
 		ctx->info->die_count += rz_vector_len(&unit.dies);
 		unit.index = index++;
 		rz_vector_push(&ctx->info->units, &unit);
 	}
+	rz_vector_shrink(&ctx->info->units);
 	return true;
 cleanup:
 	return false;
