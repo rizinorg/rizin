@@ -15,6 +15,9 @@
 	(x) == ',' || (x) == ';' || (x) == '[' || (x) == ']' || \
 	(x) == '(' || (x) == ')' || (x) == '{' || (x) == '}' || (x) == '\x1b')
 
+// GNU syntax prefix of a floating-point immediate, e.g. "0e-4096" for -4096.0.
+#define M68K_FLOAT_PREFIX "0e"
+
 static bool isvalidflag(RzFlagItem *flag) {
 	if (flag) {
 		if (strstr(flag->name, "main") || strstr(flag->name, "entry")) {
@@ -171,6 +174,52 @@ static char *find_next_number(char *str) {
 	return number_ptr;
 }
 
+static char *skip_digits(RZ_NONNULL char *str) {
+	while (IS_DIGIT(*str)) {
+		str++;
+	}
+	return str;
+}
+
+static char *skip_ansi_codes(RZ_NONNULL char *str) {
+	while (*str == '\x1b') {
+		str += strcspn(str, "m");
+		if (*str) {
+			str++;
+		}
+	}
+	return str;
+}
+
+/**
+ * \brief Skips a floating-point literal, so that no part of it is read as an address.
+ *
+ * Colorizing splits a literal like "4096.000000" into "4096", "." and "000000",
+ * therefore the escape codes inside of it are skipped too.
+ *
+ * M68k additionally has literals like "0e-4096", "0e1.5e+10" or "0enan".
+ * RzNum would read the first one in scientific notation as 0 * 10^-4096.
+ *
+ * \param str The string starting with a number. It can contain ANSI escape codes.
+ * \param m68k Set if the string is M68k assembly.
+ * \return Pointer to the end of the literal, or \p str if it does not start with one.
+ */
+static char *skip_float(RZ_NONNULL char *str, bool m68k) {
+	if (m68k && rz_str_startswith_icase(str, M68K_FLOAT_PREFIX)) {
+		char *end = skip_ansi_codes(str + strlen(M68K_FLOAT_PREFIX));
+		while (*end && !isx86separator(*end)) {
+			end = skip_ansi_codes(end + 1);
+		}
+		return end;
+	}
+	char *point = skip_ansi_codes(skip_digits(str));
+	if (*point != '.') {
+		return str;
+	}
+	char *fraction = skip_ansi_codes(point + 1);
+	return IS_DIGIT(*fraction) ? skip_digits(fraction) : str;
+}
+
 static void __replaceRegisters(RzReg *reg, char *s, bool x86) {
 	int i;
 	for (i = 0; i < 64; i++) {
@@ -221,6 +270,7 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 	RzFlagItem *flag;
 	ut64 off;
 	bool x86 = false;
+	bool m68k = false;
 	bool arm = false;
 	bool c16x = false;
 	if (p && p->analb.analysis) {
@@ -233,6 +283,7 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 			x86 = true;
 		}
 		if (strstr(p->cur->name, "m68k")) {
+			m68k = true;
 			x86 = true;
 		}
 		if (strstr(p->cur->name, "arm")) {
@@ -259,14 +310,8 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 	for (count = 0; (nptr = find_next_number(ptr)); count++) {
 		ptr = nptr;
 
-		// Skip floats
-		for (ptr2 = ptr; IS_DIGIT(*ptr2); ptr2++) { // before .
-			;
-		}
-		if (*ptr2 == '.' && IS_DIGIT(ptr2[1])) { // .
-			while (++ptr2, IS_DIGIT(*ptr2)) { // after .
-				;
-			}
+		ptr2 = skip_float(ptr, m68k);
+		if (ptr2 != ptr) {
 			ptr = ptr2;
 			continue;
 		}
