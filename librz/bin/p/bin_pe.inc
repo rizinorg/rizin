@@ -303,7 +303,7 @@ static bool pe_check_buffer_magic(RZ_NONNULL RzBuffer *b, ut16 magic, bool accep
 	return rz_buf_read_le16_offset(b, &offset, &optional_magic) && optional_magic == magic;
 }
 
-static void add_load_config_table_symbols(const struct PE_(obj_t) * bin, int file_bits, RzPVector *ret, RzSetU *seen_vaddr,
+static void add_load_config_table_symbols(const struct PE_(obj_t) * bin, int file_bits, RzPVector /*<RzBinSymbol *>*/ *ret, RzSetU *seen_vaddr,
 	RZ_NULLABLE const RzVector /*<ut64>*/ *targets, const char *prefix) {
 	if (!targets || rz_vector_empty(targets)) {
 		return;
@@ -341,7 +341,7 @@ static void add_load_config_table_symbols(const struct PE_(obj_t) * bin, int fil
 	}
 }
 
-static void add_load_config_symbols(const struct PE_(obj_t) * bin, int file_bits, RzPVector *ret) {
+static void add_load_config_symbols(const struct PE_(obj_t) * bin, int file_bits, RzPVector /*<RzBinSymbol *>*/ *ret) {
 	const PeLoadConfig *lc = PE_(bin_pe_get_load_config)(bin);
 	if (!lc || (!lc->seh_handlers && !lc->guard_cf_functions && !lc->guard_eh_continuations && !lc->guard_longjmp_targets)) {
 		return;
