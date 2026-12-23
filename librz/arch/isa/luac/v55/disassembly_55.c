@@ -10,6 +10,8 @@ bool get_asm_string55(const LuaOpCode55 opcode, const ut32 instruction, RzStrBuf
 	const int a = GETARG_A4(instruction);
 	const int b = GETARG_B4(instruction);
 	const int c = GETARG_C4(instruction);
+	const int vb = GETARG_vB(instruction);
+	const int vc = GETARG_vC(instruction);
 	const int ax = GETARG_Ax4(instruction);
 	const int bx = GETARG_Bx4(instruction);
 	const int sb = GETARG_sB(instruction);
@@ -65,10 +67,13 @@ bool get_asm_string55(const LuaOpCode55 opcode, const ut32 instruction, RzStrBuf
 		rz_strf(tmp_asm_string, "%s %" PFMT32d " %" PFMT32d " %" PFMT32d "%s", opnames[opcode], a, b, c, print_isk);
 		break;
 	case OP_RETURN: /*	A B C k	return R[A], ... ,R[A+B-2]	(see note)	*/
-	case OP_NEWTABLE: /*	A B C k	R[A] := {}					*/
-	case OP_SETLIST: /*	A B C k	R[A][C+i] := R[A+i], 1 <= i <= B		*/
 	case OP_MMBINK: /*	A B C k		call C metamethod over R[A] and K[B]	*/
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d " %" PFMT32d "%s", opnames[opcode], a, b, c, print_isk);
+		break;
+		/* ivABC - k instructions */
+	case OP_NEWTABLE: /*	A vB vC k	R[A] := {}					*/
+	case OP_SETLIST: /*	A vB vC k	R[A][vC+i] := R[A+i], 1 <= i <= vB		*/
+		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d " %" PFMT32d "%s", opnames[opcode], a, vb, vc, print_isk);
 		break;
 	case OP_SETTABUP: /*	A B C	UpValue[A][K[B]:string] := RK(C)		*/
 		rz_strf(tmp_asm_string, "%s %" PFMT32d " %" PFMT32d " %s", opnames[opcode], a, b, RKC4);

@@ -62,12 +62,61 @@ static ut32 lua_load_int(RzBuffer *buffer, ut64 offset) {
 	return x;
 }
 
+typedef struct {
+	ut8 *data;
+	int len;
+} LuaSavedString;
+
+static void lua_saved_string_free(void *ptr) {
+	LuaSavedString *s = ptr;
+	if (!s) {
+		return;
+	}
+	free(s->data);
+	free(s);
+}
+
+static ut64 lua_parse_varint_u64(RzBuffer *buffer, ut64 *out, ut64 offset, ut64 data_size, ut64 limit) {
+	if (offset >= data_size) {
+		return 0;
+	}
+	const ut64 avail = data_size - offset;
+	const ut64 max_before_shift = limit >> 7;
+	ut64 result = 0;
+	ut64 i = 0;
+	while (i < avail) {
+		ut8 b = 0;
+		if (!rz_buf_read8_at(buffer, offset + i, &b)) {
+			return 0;
+		}
+		i++;
+		if (result > max_before_shift) {
+			RZ_LOG_ERROR("Lua 5.5 varint overflow at offset 0x%" PFMT64x "\n", offset);
+			return 0;
+		}
+		result = (result << 7) | (b & 0x7f);
+		if (!(b & 0x80)) {
+			*out = result;
+			return i;
+		}
+	}
+	return 0;
+}
+
 // return an offset to skip string, return 1 if no string (0x80)
 static ut64 lua_parse_szint(RzBuffer *buffer, st32 *size, ut64 offset, ut64 data_size, ut8 minor) {
+	if (minor == 5) {
+		ut64 val = 0;
+		const ut64 consumed = lua_parse_varint_u64(buffer, &val, offset, data_size, (ut64)ST32_MAX);
+		if (consumed == 0) {
+			return 0;
+		}
+		*size = (st32)val;
+		return consumed;
+	}
 	st32 result = 0;
 	st32 i = 0;
 	ut8 b;
-	st32 shift = 0;
 	while (offset + i < data_size) {
 		if (!rz_buf_read8_at(buffer, offset + i, &b)) {
 			return 0;
@@ -79,15 +128,6 @@ static ut64 lua_parse_szint(RzBuffer *buffer, st32 *size, ut64 offset, ut64 data
 				*size = result;
 				return i;
 			}
-		} else if (minor == 5) {
-			result |= (b & 0x7f) << shift;
-			if (!(b & 0x80)) {
-				*size = result;
-				return i;
-			}
-			shift += 7;
-			if (shift >= 64)
-				break;
 		}
 	}
 	return i;
@@ -132,13 +172,82 @@ static ut64 lua_parse_line_defined(LuaProto *proto, RzBuffer *buffer, ut64 offse
 	return size_offset;
 }
 
-static ut64 lua_parse_string(RzBuffer *buffer, ut8 **dest, int *str_len, ut64 offset, ut64 data_size, ut8 minor, ut8 num_size) {
+static ut64 lua_parse_string(RzBuffer *buffer, ut8 **dest, int *str_len, ut64 offset, ut64 data_size, ut8 minor, ut8 num_size, RzPVector /*<LuaSavedString *>*/ *saved_strings) {
 	ut64 size_offset = 0;
 	int ret_buf_size = 0;
 	int string_len = 0;
 	ut8 *ret = 0x00;
 
 	const ut64 base_offset = offset;
+
+	if (minor == 5) {
+		size_offset = lua_parse_szint(buffer, &ret_buf_size, offset, data_size, minor);
+		lua_check_error_offset(size_offset);
+		offset += size_offset;
+		if (ret_buf_size == 0) {
+			ut64 idx = 0;
+			const ut64 idx_offset = lua_parse_varint_u64(buffer, &idx, offset, data_size, UT64_MAX);
+			lua_check_error_offset(idx_offset);
+			offset += idx_offset;
+			if (idx > 0 && saved_strings) {
+				if (idx - 1 >= rz_pvector_len(saved_strings)) {
+					RZ_LOG_ERROR("Invalid Lua 5.5 string index %" PFMT64u "\n", idx);
+					return 0;
+				}
+				const LuaSavedString *saved = rz_pvector_at(saved_strings, idx - 1);
+				if (saved && saved->data) {
+					ret = RZ_NEWS(ut8, saved->len + 1);
+					if (!ret) {
+						return 0;
+					}
+					if (saved->len > 0) {
+						rz_mem_copy(ret, saved->len, saved->data, saved->len);
+					}
+					ret[saved->len] = 0x00;
+					string_len = saved->len;
+				}
+			}
+		} else {
+			if (ret_buf_size < 0 || UT64_ADD_OVFCHK(offset, (ut64)ret_buf_size) || offset + (ut64)ret_buf_size > data_size) {
+				RZ_LOG_ERROR("Truncated Lua 5.5 string at offset 0x%" PFMT64x "\n", offset);
+				return 0;
+			}
+			string_len = ret_buf_size - 1;
+			ret = RZ_NEWS(ut8, ret_buf_size);
+			if (!ret) {
+				return 0;
+			}
+			if (string_len > 0) {
+				rz_buf_read_at(buffer, offset, ret, string_len);
+			}
+			ret[string_len] = 0x00;
+			offset += (ut64)ret_buf_size;
+			if (saved_strings) {
+				LuaSavedString *entry = RZ_NEW0(LuaSavedString);
+				if (!entry) {
+					free(ret);
+					return 0;
+				}
+				entry->data = RZ_NEWS(ut8, ret_buf_size);
+				if (!entry->data) {
+					free(entry);
+					free(ret);
+					return 0;
+				}
+				rz_mem_copy(entry->data, ret_buf_size, ret, ret_buf_size);
+				entry->len = string_len;
+				rz_pvector_push(saved_strings, entry);
+			}
+		}
+		if (dest && str_len) {
+			*dest = ret;
+			*str_len = string_len;
+		} else {
+			free(ret);
+			RZ_LOG_ERROR("Cannot store string\n");
+		}
+		return offset - base_offset;
+	}
 
 	if (minor <= 2) {
 		ut16 tmp16 = 0;
@@ -196,13 +305,13 @@ static ut64 lua_parse_string(RzBuffer *buffer, ut8 **dest, int *str_len, ut64 of
 		RZ_LOG_ERROR("Cannot store string\n");
 	}
 
-	if (((minor == 0) && (ret_buf_size > 0)) || (minor == 2) || (minor == 5))
+	if (((minor == 0) && (ret_buf_size > 0)) || (minor == 2))
 		offset++;
 	return offset - base_offset;
 }
 
-static ut64 lua_parse_name(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 data_size, ut8 minor) {
-	return lua_parse_string(buffer, &proto->proto_name, &proto->name_size, offset, data_size, minor, proto->num_size);
+static ut64 lua_parse_name(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 data_size, ut8 minor, RzPVector /*<LuaSavedString *>*/ *saved_strings) {
+	return lua_parse_string(buffer, &proto->proto_name, &proto->name_size, offset, data_size, minor, proto->num_size, saved_strings);
 }
 
 static ut64 lua_parse_code(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 data_size, ut8 minor) {
@@ -213,12 +322,12 @@ static ut64 lua_parse_code(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 
 	lua_check_error_offset(size_offset);
 
 	if (minor == 5) {
-		const ut64 aligned_size = (offset + size_offset + 3) & ~3;
+		const ut64 aligned_size = (offset + size_offset + 3) & ~(ut64)3;
 		size_offset = aligned_size - offset;
 	}
 	const ut8 instruction_size = (minor == 0) ? 8 : 4;
-	const ut64 total_size = code_size * instruction_size + size_offset;
-	if (total_size + offset > data_size) {
+	const ut64 total_size = (ut64)code_size * instruction_size + size_offset;
+	if (code_size < 0 || UT64_ADD_OVFCHK(offset, total_size) || total_size + offset > data_size) {
 		RZ_LOG_ERROR("Truncated Code at [0x%" PFMT64x "]\n", offset);
 		return 0;
 	}
@@ -229,7 +338,7 @@ static ut64 lua_parse_code(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 
 	return total_size;
 }
 
-static ut64 lua_parse_const_entry(const LuaProto *proto, RzBuffer *buffer, int index, ut64 offset, ut64 prev_offset, ut64 data_size, ut8 minor) {
+static ut64 lua_parse_const_entry(const LuaProto *proto, RzBuffer *buffer, int index, ut64 offset, ut64 prev_offset, ut64 data_size, ut8 minor, RzPVector /*<LuaSavedString *>*/ *saved_strings) {
 	ut8 *recv_data = NULL;
 	int data_len = 0;
 
@@ -257,6 +366,22 @@ static ut64 lua_parse_const_entry(const LuaProto *proto, RzBuffer *buffer, int i
 	case LUA_VNUMINT:
 		data_len = sizeof(LUA_NUMBER);
 		recv_data = RZ_NEWS(ut8, data_len);
+		if (!recv_data) {
+			free(current_entry);
+			return 0;
+		}
+		if (minor == 5) {
+			ut64 cx = 0;
+			delta_offset = lua_parse_varint_u64(buffer, &cx, offset, data_size, UT64_MAX);
+			if (delta_offset == 0) {
+				free(recv_data);
+				free(current_entry);
+				return 0;
+			}
+			const ut64 decoded = (cx & 1) ? ~(cx >> 1) : (cx >> 1);
+			rz_mem_copy(recv_data, data_len, &decoded, sizeof(decoded));
+			break;
+		}
 		rz_buf_read_le64_at(buffer, offset, (ut64 *)recv_data);
 		if (offset + data_len > data_size) {
 			RZ_FREE(recv_data);
@@ -302,15 +427,24 @@ static ut64 lua_parse_const_entry(const LuaProto *proto, RzBuffer *buffer, int i
 			return 0;
 		}
 		delta_offset = data_len;
-		current_entry->tag = LUA_VNUMINT; // keep the same with 5.4 tag
+		if (minor != 5) {
+			current_entry->tag = LUA_VNUMINT; // keep the same with 5.4 tag
+		}
 		break;
 	case LUA_VSHRSTR:
 	case LUA_VLNGSTR:
-		delta_offset = lua_parse_string(buffer, &recv_data, &data_len, offset, data_size, minor, proto->num_size);
-		lua_check_error_offset(delta_offset);
+		delta_offset = lua_parse_string(buffer, &recv_data, &data_len, offset, data_size, minor, proto->num_size, saved_strings);
+		if (delta_offset == 0) {
+			free(current_entry);
+			return 0;
+		}
 		if (minor == 1)
 			delta_offset++;
 		if (!recv_data) {
+			if (minor == 5) {
+				free(current_entry);
+				return 0;
+			}
 			if (!rz_buf_read8_at(buffer, offset + 1, &tmp)) {
 				return 0;
 			}
@@ -362,7 +496,7 @@ static ut64 lua_parse_const_entry(const LuaProto *proto, RzBuffer *buffer, int i
 	return offset - base_offset;
 }
 
-static ut64 lua_parse_consts(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 data_size, ut8 minor) {
+static ut64 lua_parse_consts(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 data_size, ut8 minor, RzPVector /*<LuaSavedString *>*/ *saved_strings) {
 	int consts_cnt = 0;
 	ut64 delta_offset = 0;
 
@@ -375,7 +509,7 @@ static ut64 lua_parse_consts(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut6
 	offset += delta_offset;
 	ut64 prev_offset = 0;
 	for (int i = 0; i < consts_cnt; ++i) {
-		delta_offset = lua_parse_const_entry(proto, buffer, i, offset, prev_offset, data_size, minor);
+		delta_offset = lua_parse_const_entry(proto, buffer, i, offset, prev_offset, data_size, minor, saved_strings);
 		lua_check_error_offset(delta_offset);
 		offset += delta_offset;
 		prev_offset += delta_offset;
@@ -441,7 +575,7 @@ static ut64 lua_parse_upvalues(LuaProto *proto, RzBuffer *buffer, ut64 offset, u
 	return offset - base_offset;
 }
 
-static ut64 lua_parse_debug(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 data_size, ut8 minor) {
+static ut64 lua_parse_debug(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64 data_size, ut8 minor, RzPVector /*<LuaSavedString *>*/ *saved_strings) {
 	int entries_cnt = 0;
 	ut64 delta_offset = 0;
 	ut64 base_offset = offset;
@@ -473,17 +607,40 @@ static ut64 lua_parse_debug(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64
 		lua_check_error_offset(delta_offset);
 		RZ_LOG_DEBUG("abs_info_entry entries_cnt: %d (offset: 0x%" PFMT64x ")\n", entries_cnt, offset);
 		offset += delta_offset;
+		if (minor == 5 && entries_cnt > 0) {
+			if (UT64_ADD_OVFCHK(offset, 3)) {
+				return 0;
+			}
+			offset = (offset + 3) & ~(ut64)3;
+			if (offset > data_size || (ut64)entries_cnt > (data_size - offset) / 8) {
+				RZ_LOG_ERROR("Truncated Lua 5.5 abslineinfo at offset 0x%" PFMT64x "\n", offset);
+				return 0;
+			}
+		}
 		for (int i = 0; i < entries_cnt; ++i) {
 			LuaAbsLineinfoEntry *abs_info_entry = lua_new_abs_lineinfo_entry();
 			abs_info_entry->offset = offset;
 
-			delta_offset = lua_parse_szint(buffer, &abs_info_entry->pc, offset, data_size, minor);
-			lua_check_error_offset(delta_offset);
-			offset += delta_offset;
+			if (minor == 5) {
+				ut32 pc = 0;
+				ut32 line = 0;
+				if (!rz_buf_read_le32_at(buffer, offset, &pc) ||
+					!rz_buf_read_le32_at(buffer, offset + 4, &line)) {
+					free(abs_info_entry);
+					return 0;
+				}
+				abs_info_entry->pc = (st32)pc;
+				abs_info_entry->line = (st32)line;
+				offset += 8;
+			} else {
+				delta_offset = lua_parse_szint(buffer, &abs_info_entry->pc, offset, data_size, minor);
+				lua_check_error_offset(delta_offset);
+				offset += delta_offset;
 
-			delta_offset = lua_parse_szint(buffer, &abs_info_entry->line, offset, data_size, minor);
-			lua_check_error_offset(delta_offset);
-			offset += delta_offset;
+				delta_offset = lua_parse_szint(buffer, &abs_info_entry->line, offset, data_size, minor);
+				lua_check_error_offset(delta_offset);
+				offset += delta_offset;
+			}
 
 			rz_list_append(proto->abs_line_info_entries, abs_info_entry);
 		}
@@ -507,8 +664,11 @@ static ut64 lua_parse_debug(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64
 		delta_offset = lua_parse_string(
 			buffer,
 			&var_entry->varname, &var_entry->varname_len,
-			offset, data_size, minor, proto->num_size);
-		lua_check_error_offset(delta_offset);
+			offset, data_size, minor, proto->num_size, saved_strings);
+		if (delta_offset == 0) {
+			free(var_entry);
+			return 0;
+		}
 		if (minor == 1)
 			delta_offset++;
 		offset += delta_offset;
@@ -545,7 +705,7 @@ static ut64 lua_parse_debug(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64
 			buffer,
 			&up->upvalue_name,
 			&up->name_len,
-			offset, data_size, minor, proto->num_size);
+			offset, data_size, minor, proto->num_size, saved_strings);
 		lua_check_error_offset(delta_offset);
 		offset += delta_offset;
 	}
@@ -554,7 +714,9 @@ static ut64 lua_parse_debug(LuaProto *proto, RzBuffer *buffer, ut64 offset, ut64
 	return offset - base_offset;
 }
 
-static ut64 lua_parse_protos(LuaProto *proto, RzBuffer *buffer, LuaHeaderInfo *header, ut64 offset, ut64 data_size) {
+static LuaProto *lua_parse_body_internal(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offset, ut64 data_size, RzPVector /*<LuaSavedString *>*/ *saved_strings);
+
+static ut64 lua_parse_protos(LuaProto *proto, RzBuffer *buffer, LuaHeaderInfo *header, ut64 offset, ut64 data_size, RzPVector /*<LuaSavedString *>*/ *saved_strings) {
 	rz_return_val_if_fail(proto, 0);
 	int proto_cnt = 0;
 	ut64 delta_offset = 0;
@@ -565,7 +727,7 @@ static ut64 lua_parse_protos(LuaProto *proto, RzBuffer *buffer, LuaHeaderInfo *h
 	lua_check_error_offset(delta_offset);
 	offset += delta_offset;
 	for (int i = 0; i < proto_cnt; ++i) {
-		LuaProto *current_proto = lua_parse_body(buffer, header, offset, data_size);
+		LuaProto *current_proto = lua_parse_body_internal(buffer, header, offset, data_size, saved_strings);
 		lua_return_if_null(current_proto);
 		rz_list_append(proto->proto_entries, current_proto);
 		offset += current_proto->size - 1; // update offset
@@ -574,7 +736,7 @@ static ut64 lua_parse_protos(LuaProto *proto, RzBuffer *buffer, LuaHeaderInfo *h
 	return offset - base_offset;
 }
 
-LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offset, ut64 data_size) {
+static LuaProto *lua_parse_body_internal(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offset, ut64 data_size, RzPVector /*<LuaSavedString *>*/ *saved_strings) {
 	LuaProto *ret_proto = lua_new_proto_entry(); /* constructed proto for return */
 	rz_return_val_if_fail(ret_proto, NULL);
 	ret_proto->index = header->proto_count;
@@ -592,7 +754,7 @@ LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offs
 
 	if ((minor == 0) || (minor == 1) || (minor == 3) || (minor == 4)) {
 		/* parse proto name of main proto */
-		delta_offset = lua_parse_name(ret_proto, buffer, offset, data_size, minor);
+		delta_offset = lua_parse_name(ret_proto, buffer, offset, data_size, minor, saved_strings);
 		if (minor == 1) {
 			if (delta_offset > sizeof(LUA_NUMBER)) {
 				delta_offset += 2;
@@ -639,19 +801,19 @@ LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offs
 	if (minor == 0) {
 		/* parse debug */
 		ret_proto->debug_offset = offset;
-		delta_offset = lua_parse_debug(ret_proto, buffer, offset, data_size, minor);
+		delta_offset = lua_parse_debug(ret_proto, buffer, offset, data_size, minor, saved_strings);
 		lua_check_error_offset_proto(delta_offset, ret_proto);
 		offset += delta_offset;
 
 		/* parse constants */
 		ret_proto->const_offset = offset;
-		delta_offset = lua_parse_consts(ret_proto, buffer, offset, data_size, minor);
+		delta_offset = lua_parse_consts(ret_proto, buffer, offset, data_size, minor, saved_strings);
 		lua_check_error_offset_proto(delta_offset, ret_proto);
 		offset += delta_offset;
 
 		/* parse inner protos */
 		ret_proto->inner_proto_offset = offset;
-		delta_offset = lua_parse_protos(ret_proto, buffer, header, offset, data_size);
+		delta_offset = lua_parse_protos(ret_proto, buffer, header, offset, data_size, saved_strings);
 		lua_check_error_offset_proto(delta_offset, ret_proto);
 		offset += delta_offset;
 
@@ -672,14 +834,14 @@ LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offs
 
 	/* parse constants */
 	ret_proto->const_offset = offset + 1;
-	delta_offset = lua_parse_consts(ret_proto, buffer, offset, data_size, minor);
+	delta_offset = lua_parse_consts(ret_proto, buffer, offset, data_size, minor, saved_strings);
 	lua_check_error_offset_proto(delta_offset, ret_proto);
 	offset += delta_offset;
 
 	if ((minor == 1) || (minor == 2)) {
 		/* parse inner protos */
 		ret_proto->inner_proto_offset = offset;
-		delta_offset = lua_parse_protos(ret_proto, buffer, header, offset, data_size);
+		delta_offset = lua_parse_protos(ret_proto, buffer, header, offset, data_size, saved_strings);
 		lua_check_error_offset_proto(delta_offset, ret_proto);
 		offset += delta_offset;
 
@@ -696,7 +858,7 @@ LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offs
 
 		/* parse inner protos */
 		ret_proto->inner_proto_offset = offset;
-		delta_offset = lua_parse_protos(ret_proto, buffer, header, offset, data_size);
+		delta_offset = lua_parse_protos(ret_proto, buffer, header, offset, data_size, saved_strings);
 		lua_check_error_offset_proto(delta_offset, ret_proto);
 		offset += delta_offset;
 
@@ -706,10 +868,11 @@ LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offs
 
 	if (minor == 5) {
 		/* parse proto name of main proto */
-		delta_offset = lua_parse_name(ret_proto, buffer, offset, data_size, minor);
+		delta_offset = lua_parse_name(ret_proto, buffer, offset, data_size, minor, saved_strings);
 		lua_check_error_offset_proto(delta_offset, ret_proto);
 
 		if (ret_proto->proto_name) {
+			free(header->src_file_name);
 			header->src_file_name = rz_str_dup((char *)ret_proto->proto_name);
 		}
 
@@ -724,18 +887,26 @@ LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offs
 		offset += delta_offset;
 
 		/* parse proto name of main proto */
-		delta_offset = lua_parse_name(ret_proto, buffer, offset, data_size, minor);
+		delta_offset = lua_parse_name(ret_proto, buffer, offset, data_size, minor, saved_strings);
 		lua_check_error_offset_proto(delta_offset, ret_proto);
 		offset += delta_offset;
 	}
 	/* parse debug */
 	ret_proto->debug_offset = offset;
-	delta_offset = lua_parse_debug(ret_proto, buffer, offset, data_size, minor);
+	delta_offset = lua_parse_debug(ret_proto, buffer, offset, data_size, minor, saved_strings);
 	lua_check_error_offset_proto(delta_offset, ret_proto);
 	offset += delta_offset;
 
 	ret_proto->size = offset - base_offset + 1;
 	return ret_proto;
+}
+
+LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offset, ut64 data_size) {
+	rz_return_val_if_fail(header, NULL);
+	RzPVector *saved_strings = (header->minor == 5) ? rz_pvector_new(lua_saved_string_free) : NULL;
+	LuaProto *ret = lua_parse_body_internal(buffer, header, base_offset, data_size, saved_strings);
+	rz_pvector_free(saved_strings);
+	return ret;
 }
 
 size_t parse_header(const RzBinFile *bf, LuaHeaderInfo *header) {
@@ -932,7 +1103,7 @@ size_t parse_header(const RzBinFile *bf, LuaHeaderInfo *header) {
 		return offset;
 
 	int name_len;
-	lua_parse_string(buffer, ((ut8 **)&(header->src_file_name)), &name_len, offset, bf->size, header->minor, header->is_openwrt ? 4 : sizeof(LUA_NUMBER));
+	lua_parse_string(buffer, ((ut8 **)&(header->src_file_name)), &name_len, offset, bf->size, header->minor, header->is_openwrt ? 4 : sizeof(LUA_NUMBER), NULL);
 	(void)name_len;
 
 	return offset;

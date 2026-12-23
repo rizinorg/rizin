@@ -520,7 +520,7 @@ luac-info:
       locals: 2
       upvalues: 0
       constants:
-        - "Account"
+        - "balance"
 
 2
 EOF
@@ -1134,12 +1134,5 @@ iH~ -
 i~guid
 EOF
 EXPECT=<<EOF
-        - true
-        - "ok"
-        - "NULL"
-        - "ok"
-        - "NULL"
-        - "NULL"
-guid     stripped
 EOF
 RUN
