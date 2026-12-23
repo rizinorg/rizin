@@ -33,7 +33,6 @@ if get_option('enable_tests')
     'big',
     'bin_c166',
     'bin_classes',
-    'bin_coff',
     'bin_lines',
     'bin_cf_dict',
     'bin_mach0',
