@@ -452,6 +452,23 @@ RZ_API void rz_alloc_free(void *ptr) {
 	}
 }
 
+/**
+ * \brief Recover the allocator a block was allocated with.
+ *
+ * \param ptr block previously allocated with rz_alloc_new()/rz_alloc_new0()
+ * \return a borrowed RzAlloc
+ */
+RZ_API RZ_BORROW RzAlloc *rz_alloc_allocator_of(RZ_NONNULL void *ptr) {
+	RzArenaBlockHdr *block = (RzArenaBlockHdr *)((ut8 *)ptr - RZ_ALLOC_BLOCK_HDR_SIZE);
+	switch (block->alloc_type) {
+	case RZ_ALLOC_TYPE_STDLIB:
+		return rz_alloc_stdlib_allocator();
+	case RZ_ALLOC_TYPE_ARENA:
+		return (RzAlloc *)rz_arena_chunk_from_block(block)->arena;
+	}
+	return NULL;
+}
+
 static RZ_ALLOC_TH_LOCAL RzAlloc *rz_alloc_ambient_allocator = NULL;
 
 /**
