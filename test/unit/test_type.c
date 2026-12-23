@@ -2439,7 +2439,75 @@ static bool test_type_parser_leaks_and_errors(void) {
 	mu_end;
 }
 
+static bool test_abstract_function_declarator(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+
+	// Abstract function pointer as single type
+	char *errmsg = NULL;
+	RzType *fp1 = rz_type_parse_string_single(typedb->parser, "int (*)(int, const char *)", &errmsg);
+	mu_assert_notnull(fp1, "parsed abstract function pointer");
+	free(errmsg);
+	mu_assert_eq(fp1->kind, RZ_TYPE_KIND_POINTER, "outer type is pointer");
+	mu_assert_eq(fp1->pointer.type->kind, RZ_TYPE_KIND_CALLABLE, "pointee is callable");
+	mu_assert_eq(rz_pvector_len(fp1->pointer.type->callable->args), 2, "two parameters parsed");
+	mu_assert_streq(fp1->pointer.type->callable->name, "anonymous function 0", "first anonymous callable name");
+	rz_type_free(fp1);
+
+	// Second abstract function pointer in the same parser gets a distinct name (anon.callables increments)
+	errmsg = NULL;
+	RzType *fp2 = rz_type_parse_string_single(typedb->parser, "void (*)(int)", &errmsg);
+	mu_assert_notnull(fp2, "parsed second abstract function pointer");
+	free(errmsg);
+	mu_assert_eq(fp2->kind, RZ_TYPE_KIND_POINTER, "second outer type is pointer");
+	mu_assert_eq(fp2->pointer.type->kind, RZ_TYPE_KIND_CALLABLE, "second pointee is callable");
+	mu_assert_streq(fp2->pointer.type->callable->name, "anonymous function 1", "second anonymous callable name");
+	rz_type_free(fp2);
+
+	// Anonymous callable parameter parsed via rz_type_parse_string (fresh CParserState) skips existing names
+	errmsg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "int take_cb(int (*)(int));", &errmsg), 0,
+		"parsed function taking unnamed function pointer");
+	free(errmsg);
+	RzCallable *take_cb = rz_type_func_get(typedb, "take_cb");
+	mu_assert_notnull(take_cb, "take_cb registered");
+	mu_assert_eq(rz_pvector_len(take_cb->args), 1, "take_cb has 1 arg");
+	RzCallableArg *arg0 = rz_pvector_at(take_cb->args, 0);
+	mu_assert_eq(arg0->type->kind, RZ_TYPE_KIND_POINTER, "take_cb arg0 is pointer");
+	mu_assert_eq(arg0->type->pointer.type->kind, RZ_TYPE_KIND_CALLABLE, "take_cb arg0 pointee is callable");
+	mu_assert_streq(arg0->type->pointer.type->callable->name, "anonymous function 2",
+		"third anonymous callable skips existing names");
+
+	// Bare abstract function declarator (no inner declarator)
+	errmsg = NULL;
+	RzType *bare = rz_type_parse_string_single(typedb->parser, "int (int)", &errmsg);
+	mu_assert_notnull(bare, "parsed bare abstract function declarator");
+	free(errmsg);
+	mu_assert_eq(bare->kind, RZ_TYPE_KIND_CALLABLE, "bare type is callable");
+	mu_assert_eq(rz_pvector_len(bare->callable->args), 1, "bare callable has 1 arg");
+	rz_type_free(bare);
+
+	// Malformed abstract function declarator unwinds without storing a partial callable or leaking
+	errmsg = NULL;
+	RzType *bad = rz_type_parse_string_single(typedb->parser, "int (*)(struct )", &errmsg);
+	rz_type_free(bad);
+	free(errmsg);
+	mu_assert_false(rz_type_func_exist(typedb, "anonymous function 4"), "failed single abstract callable not stored");
+
+	errmsg = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "int bad_cb(int (*)(struct ));", &errmsg), 0,
+		"malformed abstract callable parameter fails");
+	free(errmsg);
+	mu_assert_false(rz_type_func_exist(typedb, "bad_cb"), "failed enclosing function not stored");
+	mu_assert_false(rz_type_func_exist(typedb, "anonymous function 4"), "failed param abstract callable not stored");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_abstract_function_declarator);
 	mu_run_test(test_c_highlight);
 	mu_run_test(test_atomic_is_void_typedef);
 	mu_run_test(test_type_parser_leaks_and_errors);
