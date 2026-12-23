@@ -575,8 +575,17 @@ RZ_API bool rz_core_bin_apply_strings(RzCore *r, RzBinFile *binfile) {
 		if (rz_interrupt_is_breaked(r->intr)) {
 			break;
 		}
-		rz_meta_set_with_subtype(r->analysis, RZ_META_TYPE_STRING, string->type,
-			vaddr, string->size, string->string);
+		RzBinSection *sec = rz_bin_get_section_at(o, va ? vaddr : string->paddr, (bool)va);
+		if (sec && sec->name && strstr(sec->name, "__cfstring") && rz_str_startswith(string->string, "cstr.")) {
+			const ut64 word = (o->info && o->info->bits == 64) ? 8 : 4;
+			for (ut64 k = 0; k < 4; k++) {
+				rz_meta_set(r->analysis, RZ_META_TYPE_DATA, vaddr + k * word, word, NULL);
+			}
+			rz_meta_set_string(r->analysis, RZ_META_TYPE_COMMENT, vaddr, string->string);
+		} else {
+			rz_meta_set_with_subtype(r->analysis, RZ_META_TYPE_STRING, string->type,
+				vaddr, string->size, string->string);
+		}
 		(void)rz_core_bin_set_string_flag(r, string->string, vaddr, string->size);
 	}
 	rz_flag_space_pop(r->flags);
