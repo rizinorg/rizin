@@ -30,7 +30,7 @@ RZ_IPI void rz_bin_bun_free(RZ_NULLABLE BunBundle *bundle) {
 }
 
 static bool bun_try_parse_table(RzBuffer *buf, ut64 base, ut64 byte_cnt, ut32 mod_off, ut32 mod_len,
-	size_t stride, RzPVector *entries) {
+	size_t stride, RzPVector /*<BunModuleEntry *>*/ *entries) {
 	if (stride < 36 || mod_len % stride != 0) {
 		return false;
 	}
