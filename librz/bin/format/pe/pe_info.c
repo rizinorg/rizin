@@ -197,7 +197,7 @@ static RZ_OWN RzVector /*<ut64>*/ *pe_read_load_config_rva_table(const PeObj *bi
 		if (!rva || !pe_rva_in_exec_section(bin, rva)) {
 			continue;
 		}
-		const ut64 va = image_base + rva;
+		ut64 va = image_base + rva;
 		if (rz_set_u_contains(seen, va)) {
 			continue;
 		}
