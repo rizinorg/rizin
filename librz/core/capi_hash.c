@@ -236,17 +236,17 @@ static void api_hash_matches_sort_dedup(RzPVector /*<RzCoreApiHashMatch *>*/ *ma
 static int str_cmp_cb(const void *a, const void *b, void *user);
 static bool api_hash_dll_matches_filter(const char *dll_name, RZ_NULLABLE const char *filter_stem);
 
-#define RZAH_MAGIC            "RZAH"
-#define RZAH_VERSION          1
-#define RZAH_HEADER_SIZE      168
-#define RZAH_BUCKET_COUNT     65537U
-#define RZAH_ALGO_SIZE        24U
-#define RZAH_LIB_SIZE         4U
-#define RZAH_SYM_SIZE         12U
-#define RZAH_LIB_LIST_SIZE    4U
-#define RZAH_SYM32_ENTRY_SIZE 12U
-#define RZAH_DLL32_ENTRY_SIZE 16U
-#define RZAH_SYM64_ENTRY_SIZE 16U
+#define RZAH_MAGIC                 "RZAH"
+#define RZAH_VERSION               1
+#define RZAH_HEADER_SIZE           168
+#define RZAH_BUCKET_COUNT          65537U
+#define RZAH_ALGO_SIZE             24U
+#define RZAH_LIB_SIZE              4U
+#define RZAH_SYM_SIZE              12U
+#define RZAH_LIB_LIST_SIZE         4U
+#define RZAH_SYM32_ENTRY_SIZE      12U
+#define RZAH_DLL32_ENTRY_SIZE      16U
+#define RZAH_SYM64_ENTRY_SIZE      16U
 #define RZAH_DLL64_ENTRY_SIZE      24U
 #define RZAH_ALGO_FLAG_LOW_ENTROPY 1U
 
