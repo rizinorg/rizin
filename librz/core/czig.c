@@ -74,7 +74,7 @@ static bool zig_is_valid_utf8_printable(const ut8 *bytes, size_t len) {
 	return has_printable;
 }
 
-static bool zig_addr_in_rodata(const RzPVector *sections, ut64 addr, ut64 len) {
+static bool zig_addr_in_rodata(const RzPVector /*<RzBinSection *>*/ *sections, ut64 addr, ut64 len) {
 	if (!sections || addr == 0 || addr == UT64_MAX || len == 0) {
 		return false;
 	}
@@ -130,7 +130,7 @@ static void zig_collect_symbols(RzCore *core, RzBinObject *obj, RzCoreZigInfo *i
 	(void)core;
 }
 
-static void zig_collect_error_names(RzCore *core, const RzPVector *sections, RzCoreZigInfo *info) {
+static void zig_collect_error_names(RzCore *core, const RzPVector /*<RzBinSection *>*/ *sections, RzCoreZigInfo *info) {
 	static const char *const known_errors[] = {
 		"OutOfMemory",
 		"FileNotFound",
@@ -192,7 +192,7 @@ static void zig_collect_error_names(RzCore *core, const RzPVector *sections, RzC
 	}
 }
 
-static void zig_scan_code_slices(RzCore *core, ut64 start, ut64 size, const RzPVector *sections,
+static void zig_scan_code_slices(RzCore *core, ut64 start, ut64 size, const RzPVector /*<RzBinSection *>*/ *sections,
 	RzCoreZigInfo *info, HtUP *seen_strs) {
 	if (!core || !core->analysis || size == 0 || size > ZIG_MAX_FUNC_SCAN_SIZE) {
 		return;
