@@ -66,14 +66,17 @@ typedef struct {
 	RzFloatFormat format;
 	RzFloatRMode mode;
 	const char *x; ///< operand bits, hex
-	const char *y; ///< second operand bits (hex), or the integer operand (decimal, 64-bit)
-	const char *expect; ///< result bits, hex
+	const char *y; ///< second operand bits (hex), or the integer operand (see int_from_str)
+	const char *expect; ///< result bits (hex), or NULL for an operation that fails
 	ut32 exceptions;
 } TransVector;
 
 /* Expected results are the correctly rounded values, computed with mpmath at
  * 2400-bit precision or with exact rational arithmetic for exact results.
- * Special operands follow IEEE 754-2019 9.2.1 (ISO/IEC 9899:2024 F.10). */
+ * Special operands follow IEEE 754-2019 9.2.1 (ISO/IEC 9899:2024 F.10).
+ * The bits of a NaN result, which the standard leaves open (6.2.3), are the
+ * first NaN operand quieted, or for an invalid operation the default NaN of
+ * the other RzFloat operations (sign and quiet bit set). */
 static const TransVector trans_vectors[] = {
 	{ "exp", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "bb1d", NULL, "3693", RZ_FLOAT_E_INEXACT },
 	{ "exp", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNA, "854b", NULL, "3c00", RZ_FLOAT_E_INEXACT },
@@ -783,23 +786,183 @@ static const TransVector trans_vectors[] = {
 	{ "log2p1", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "bed2770654a05b50c6dbb181100b2cb1", NULL, "bed30e85edb2808c8df0668a6d3b574d", RZ_FLOAT_E_INEXACT },
 	{ "log2p1", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTP, "59f00000000000000000000000000000", NULL, "400b9f10000000000000000000000001", RZ_FLOAT_E_INEXACT },
 	{ "log2p1", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTN, "59f00000000000000000000000000000", NULL, "400b9f10000000000000000000000000", RZ_FLOAT_E_INEXACT },
+	/* exponentials of -inf, -0 and +inf */
+	{ "exp", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTP, "ff800000", NULL, "00000000", 0 },
+	{ "expm1", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTN, "fff0000000000000", NULL, "bff0000000000000", 0 },
+	/* overflow of the exponentials in every rounding direction */
+	{ "exp2m1", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RNE, "400d8002000000000000", NULL, "7fff8000000000000000", RZ_FLOAT_E_OVERFLOW | RZ_FLOAT_E_INEXACT },
+	/* exact powers of two and ten, and where they stop being exact */
+	{ "exp10", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, "4008f400000000000000000000000000", NULL, "4cf8e71b63f3ba7b580af1a52d2a7379", RZ_FLOAT_E_INEXACT }, // 5^1000 has more bits than an MpFloat holds
+	{ "exp10m1", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTP, "40085e00000000000000000000000000", NULL, "491446364b39f4a0931ee8f14797748a", RZ_FLOAT_E_INEXACT }, // 10^700 - 1 is not computed exactly
+	/* logarithms: NaN operands */
+	{ "log", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RNE, "ffffc000000000000009", NULL, "ffffc000000000000009", 0 },
+	/* logarithms of infinities, zeros and one; the plus-one variants shift the domain */
+	{ "log", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNA, "fc00", NULL, "fe00", RZ_FLOAT_E_INVALID_OP }, // invalid
+	{ "logp1", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTP, "bff0000000000000", NULL, "fff0000000000000", RZ_FLOAT_E_DIV_ZERO }, // divide by zero
+	/* plus-one variants of large and tiny operands */
+	{ "log2p1", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTZ, "4c88000000000000", NULL, "406932b803473f7a", RZ_FLOAT_E_INEXACT }, // 1 + x is not formed above 2^128
+	/* trigonometric functions: NaN operands, infinities are invalid, zeros */
+	{ "sin", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "7e06", NULL, "7e06", 0 },
+	{ "sin", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTP, "7f800000", NULL, "ffc00000", RZ_FLOAT_E_INVALID_OP },
+	/* huge operands: the reduction by pi/2 takes the bits of 2/pi that matter */
+	{ "sin", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNA, "406d0664bcb66b35d73546139a414e58", NULL, "3fff0000000000000000000000000000", RZ_FLOAT_E_INEXACT }, // needs a second, longer window of 2/pi
+	/* sinPi, cosPi and tanPi are exact at the multiples of 1/2 (1/4 for tanPi) */
+	{ "sinpi", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "bfff8000000000000000000000000000", NULL, "3fff0000000000000000000000000000", 0 },
+	{ "tanpi", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTN, "be800000", NULL, "bf800000", 0 },
+	/* inverse trigonometric functions: NaN operands */
+	{ "asin", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "7fc00004", NULL, "7fc00004", 0 },
+	/* inverse trigonometric functions of infinities, zeros and +-1 */
+	{ "asin", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTP, "3fff8000000000000000", NULL, "3fffc90fdaa22168c235", RZ_FLOAT_E_INEXACT },
+	{ "acos", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTN, "3fff0000000000000000000000000000", NULL, "00000000000000000000000000000000", 0 },
+	{ "atan", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTP, "7ff0000000000000", NULL, "3ff921fb54442d19", RZ_FLOAT_E_INEXACT },
+	{ "atan", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTN, "ffff8000000000000000", NULL, "bfffc90fdaa22168c235", RZ_FLOAT_E_INEXACT },
+	{ "atanpi", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTP, "3fff8000000000000000", NULL, "3ffd8000000000000000", 0 },
+	/* atan and atanPi of huge operands */
+	{ "atanpi", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNA, "ff7fffff", NULL, "bf000000", RZ_FLOAT_E_INEXACT },
+	{ "atanpi", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "7ffeffffffffffffffffffffffffffff", NULL, "3ffdffffffffffffffffffffffffffff", RZ_FLOAT_E_INEXACT },
+	/* atan2(y, x) and atan2Pi(y, x): NaN operands */
+	{ "atan2", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNA, "bf800000", "7fc00002", "7fc00002", 0 },
+	/* atan2 of zeros and infinities: multiples of pi/4 with the sign of y, exact in units of pi */
+	{ "atan2", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTZ, "00000000000000000000", "80000000000000000000", "4000c90fdaa22168c234", RZ_FLOAT_E_INEXACT },
+	{ "atan2pi", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "8000", "8000", "bc00", 0 },
+	{ "atan2", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTN, "3fff0000000000000000000000000000", "00000000000000000000000000000000", "3fff921fb54442d18469898cc51701b8", RZ_FLOAT_E_INEXACT },
+	{ "atan2pi", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTN, "bf800000", "00000000", "bf000000", 0 },
+	{ "atan2", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTP, "7ff0000000000000", "7ff0000000000000", "3fe921fb54442d19", RZ_FLOAT_E_INEXACT },
+	{ "atan2", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTP, "7fff8000000000000000", "ffff8000000000000000", "400096cbe3f9990e91a8", RZ_FLOAT_E_INEXACT },
+	/* atan2Pi on the diagonals is exact */
+	{ "atan2pi", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNA, "3f800000", "3f800000", "3e800000", 0 },
+	{ "atan2pi", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "bfff0000000000000000000000000000", "bfff0000000000000000000000000000", "bffe8000000000000000000000000000", 0 },
+	/* atan2 of operands of very different size: next to 0, +-pi/2 and +-pi */
+	{ "atan2pi", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTN, "8000000000000001", "ffefffffffffffff", "bff0000000000000", RZ_FLOAT_E_INEXACT },
+	/* hyperbolic functions of infinities and zeros */
+	{ "sinh", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "7c00", NULL, "7c00", 0 },
+	{ "sinh", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNA, "ff800000", NULL, "ff800000", 0 },
+	{ "cosh", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTP, "fff0000000000000", NULL, "7ff0000000000000", 0 },
+	{ "tanh", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTP, "7ff0000000000000", NULL, "3ff0000000000000", 0 },
+	{ "tanh", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTN, "ffff8000000000000000", NULL, "bfff8000000000000000", 0 },
+	/* acosh at and below 1, atanh at and above 1 */
+	{ "acosh", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "3c00", NULL, "0000", 0 }, // +0 in every rounding mode
+	{ "atanh", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "3c00", NULL, "7c00", RZ_FLOAT_E_DIV_ZERO }, // divide by zero
+	/* overflow of sinh and cosh in every rounding direction and with both signs */
+	{ "sinh", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTP, "fffeffffffffffffffff", NULL, "fffeffffffffffffffff", RZ_FLOAT_E_OVERFLOW | RZ_FLOAT_E_INEXACT },
+	{ "sinh", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTN, "fffeffffffffffffffffffffffffffff", NULL, "ffff0000000000000000000000000000", RZ_FLOAT_E_OVERFLOW | RZ_FLOAT_E_INEXACT },
+	/* rSqrt: NaN operands, zeros give an infinity with divide by zero, negative operands are invalid */
+	{ "rsqrt", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "7e03", NULL, "7e03", 0 },
+	{ "rsqrt", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTP, "7f800000", NULL, "00000000", 0 },
+	/* hypot: an infinity wins over a quiet NaN, a signaling NaN is invalid */
+	{ "hypot", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "ff800000", "3f800000", "7f800000", 0 },
+	{ "hypot", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTN, "fff0000000000005", "fff0000000000000", "fff8000000000005", RZ_FLOAT_E_INVALID_OP },
+	{ "hypot", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTZ, "7fffc000000000000002", "3fff8000000000000000", "7fffc000000000000002", 0 },
+	/* hypot(x, +-0) = |x| */
+	{ "hypot", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTN, "00000000", "00000000", "00000000", 0 },
+	/* hypot of operands of very different size: |x| + tiny */
+	{ "hypot", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "3ff0000000000000", "3d70000000000000", "3ff0000000000000", RZ_FLOAT_E_INEXACT },
+	/* pow: NaN operands; pow(x, +-0) and pow(+1, y) are 1 even for a quiet NaN */
+	{ "pow", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "7fc00002", "00000000", "3f800000", 0 },
+	{ "pow", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNA, "7ff0000000000005", "0000000000000000", "7ff8000000000005", RZ_FLOAT_E_INVALID_OP },
+	{ "pow", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RNA, "3fff8000000000000000", "7fffc000000000000002", "3fff8000000000000000", 0 },
+	{ "pow", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTP, "3fff0000000000000000000000000000", "ffff0000000000000000000000000005", "ffff8000000000000000000000000005", RZ_FLOAT_E_INVALID_OP },
+	/* pow with an infinite exponent, pow(-1, +-inf) = 1 */
+	{ "pow", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "bf800000", "7f800000", "3f800000", 0 },
+	/* pow of a negative base: the sign of an odd integer exponent, invalid for a non-integer one */
+	{ "pow", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTN, "bff0000000000000", "4008000000000000", "bff0000000000000", 0 },
+	{ "pow", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTZ, "bfff8000000000000000", "c0018000000000000000", "3fff8000000000000000", 0 },
+	/* pow: exact results and near misses */
+	{ "pow", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4000000000000000", "3fe0000000000000", "3ff6a09e667f3bcd", RZ_FLOAT_E_INEXACT }, // sqrt(2)
+	{ "pow", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTP, "4054400000000000", "3fc0000000000000", "3ffbb67ae8584cab", RZ_FLOAT_E_INEXACT }, // the second square root is not exact
+	{ "pow", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "3ff0000000000001", "c090000000000000", "3feffffffffff800", RZ_FLOAT_E_INEXACT }, // the bounds of the first approximation raise different exceptions
+	/* powr: a negative base is invalid for every exponent, as are 0^0, inf^0 and 1^inf */
+	{ "powr", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RTP, "7e02", "0000", "7e02", 0 },
+	{ "powr", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTN, "4000000000000000", "7ff8000000000002", "7ff8000000000002", 0 },
+	{ "powr", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "80000000", "00000000", "ffc00000", RZ_FLOAT_E_INVALID_OP },
+	{ "powr", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTP, "7fff0000000000000000000000000000", "00000000000000000000000000000000", "ffff8000000000000000000000000000", RZ_FLOAT_E_INVALID_OP },
+	{ "powr", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTN, "3f800000", "7f800000", "ffc00000", RZ_FLOAT_E_INVALID_OP },
+	/* powr(x, +-0) = 1 and powr(1, y) = 1 for finite operands, -0 counts as +0 */
+	{ "powr", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RTZ, "40008000000000000000", "00000000000000000000", "3fff8000000000000000", 0 },
+	{ "powr", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "3f800000", "40000000", "3f800000", 0 },
+	/* pown: pown(x, 0) = 1 for every x but a signaling NaN */
+	{ "pown", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "7e01", "0", "3c00", 0 },
+	{ "pown", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "7ff0000000000001", "0", "7ff8000000000001", RZ_FLOAT_E_INVALID_OP },
+	/* rootn: rootn(x, 0) is invalid for every x, an even root of a negative number is invalid */
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "3c00", "0", "fe00", RZ_FLOAT_E_INVALID_OP },
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "fc01", "3", "fe01", RZ_FLOAT_E_INVALID_OP },
+	/* rootn of a zero or an infinity */
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNA, "8000000000000000", "2", "0000000000000000", 0 },
+	/* rootn: exact roots and near misses */
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4010000000000000", "-1", "3fd0000000000000", 0 }, // 1/x
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4000000000000000", "3", "3ff428a2f98d728b", RZ_FLOAT_E_INEXACT }, // the exponent of 2 is no multiple of 3
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4014000000000000", "2", "4001e3779b97f4a8", RZ_FLOAT_E_INEXACT }, // 2^2 is not 5
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4008000000000000", "5", "3ff3ee8390d43956", RZ_FLOAT_E_INEXACT }, // more roots than bits
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4008000000000000", "2097152", "3ff000008c9f563f", RZ_FLOAT_E_INEXACT }, // no exact root for an n above 2^20
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4020000000000000", "2:1", "4020000000000000", 0 },
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTP, "4008000000000000", "4096:1<<4000", "3ff0000000000001", RZ_FLOAT_E_INEXACT }, // 1 + tiny
+	/* compound: compound(x, 0) = 1 for x >= -1 and a quiet NaN, x < -1 is invalid for every n */
+	{ "compound", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "7e01", "0", "3c00", 0 },
+	{ "compound", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RTP, "7f800000", "0", "3f800000", 0 },
+	{ "compound", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "7ff0000000000001", "0", "7ff8000000000001", RZ_FLOAT_E_INVALID_OP },
+	{ "compound", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "fc01", "3", "fe01", RZ_FLOAT_E_INVALID_OP },
+	/* compound of -1, +-0 and +inf */
+	{ "compound", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "00000000", "2", "3f800000", 0 },
+	/* compound: exact powers of 1 + x */
+	{ "compound", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "7fefffffffffffff", "1", "7fefffffffffffff", RZ_FLOAT_E_INEXACT },
+	/* compound of a large x: x^n decides unless 1 + x is formed exactly */
+	{ "compound", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "4e800000", "2", "5d800000", RZ_FLOAT_E_INEXACT }, // (1 + 2^30)^2 exactly
+	{ "compound", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "5f7fffff", "2", "7f7ffffe", RZ_FLOAT_E_INEXACT }, // x^2 is no rounding boundary
+	{ "compound", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, "47d08000000000000000000000000000", "-1", "382d5555555555555555555555555555", RZ_FLOAT_E_INEXACT }, // 1 + x is not formed: it has more bits than an MpFloat holds
+	/* compound next to a rounding boundary: with x = 2^-k and n = ln(3/2) 2^k rounded to an integer, the result is 3/2 (1 + d), |d| < 2^-k */
+	{ "compound", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTP, "3b4f0000000000000000000000000000", "1201:67cc8fb2fe612fcada35d9bd014886067d20ffb34547d7c2b38ad78ec59e3b60c2df0cb19edaebb7fadca437b8a073c4752d66d15d6f9b5da7e09dc7febb0e3f4839cacbfc29e7e02d139480cb153ccc65209360074ba0ac0411cd963de66d195dc9b912dc8b1c82ef7d19914073acd08f0c598bd4efb504ef96d5c32c999bdcf6afcfa98591e5cdcc34a61b315c88ffbb8290bfcc95", "3fff8000000000000000000000000001", RZ_FLOAT_E_INEXACT }, // k = 1200: decided by the last working precision
+	{ "compound", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, "38f70000000000000000000000000000", "1801:67cc8fb2fe612fcada35d9bd014886067d20ffb34547d7c2b38ad78ec59e3b60c2df0cb19edaebb7fadca437b8a073c4752d66d15d6f9b5da7e09dc7febb0e3f4839cacbfc29e7e02d139480cb153ccc65209360074ba0ac0411cd963de66d195dc9b912dc8b1c82ef7d19914073acd08f0c598bd4efb504ef96d5c32c999bdcf6afcfa98591e5cdcc34a61b315c88ffbb8290bfcc948b5d2febf7fbc77295347ebd6e9d479185984f3f354a7e1f05d4fc602887b011b9857dea97517cbb3aed3e63e7907b24a1a22af51a01034e4eb426bb2f4901d97ddad67c644efd52f66fc5", "3fff8000000000000000000000000000", RZ_FLOAT_E_INEXACT }, // k = 1800: no midpoint is near
+	{ "compound", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "38f70000000000000000000000000000", "1801:67cc8fb2fe612fcada35d9bd014886067d20ffb34547d7c2b38ad78ec59e3b60c2df0cb19edaebb7fadca437b8a073c4752d66d15d6f9b5da7e09dc7febb0e3f4839cacbfc29e7e02d139480cb153ccc65209360074ba0ac0411cd963de66d195dc9b912dc8b1c82ef7d19914073acd08f0c598bd4efb504ef96d5c32c999bdcf6afcfa98591e5cdcc34a61b315c88ffbb8290bfcc948b5d2febf7fbc77295347ebd6e9d479185984f3f354a7e1f05d4fc602887b011b9857dea97517cbb3aed3e63e7907b24a1a22af51a01034e4eb426bb2f4901d97ddad67c644efd52f66fc5", NULL, 0 }, // but the side of 3/2 is not decided: no result
 };
 
-static RzFloat *float_from_hex(RzFloatFormat format, const char *hex) {
-	RzFloat *f = rz_float_new(format);
-	if (!f) {
-		return NULL;
-	}
-	ut32 total = rz_float_get_format_info(format, RZ_FLOAT_INFO_TOTAL_LEN);
-	size_t n = strlen(hex);
+/* Sets bv to the number that the n hex digits at hex spell. */
+static void bv_set_hex(RzBitVector *bv, const char *hex, size_t n) {
 	for (size_t i = 0; i < n; i++) {
 		char c = hex[n - 1 - i];
 		ut32 v = (c >= '0' && c <= '9') ? (ut32)(c - '0') : (ut32)((c | 0x20) - 'a' + 10);
-		for (ut32 b = 0; b < 4 && i * 4 + b < total; b++) {
-			rz_bv_set(f->s, i * 4 + b, (v >> b) & 1);
+		for (ut32 b = 0; b < 4 && i * 4 + b < rz_bv_len(bv); b++) {
+			rz_bv_set(bv, i * 4 + b, (v >> b) & 1);
 		}
 	}
+}
+
+static RzFloat *float_from_hex(RzFloatFormat format, const char *hex) {
+	RzFloat *f = rz_float_new(format);
+	if (f) {
+		bv_set_hex(f->s, hex, strlen(hex));
+	}
 	return f;
+}
+
+/**
+ * The integer operand of a vector: a decimal number stands for a 64-bit
+ * integer, and "<len>:<hex>", "<len>:<hex><<<shift>" or
+ * "<len>:<hex><<<shift>|<hex>" for the two's complement bit pattern
+ * (hex << shift) | hex of len bits.
+ */
+static RzBitVector *int_from_str(const char *s) {
+	const char *colon = strchr(s, ':');
+	if (!colon) {
+		return rz_bv_new_from_st64(64, strtoll(s, NULL, 10));
+	}
+	size_t digits = strspn(colon + 1, "0123456789abcdef");
+	char *end = (char *)colon + 1 + digits;
+	RzBitVector *n = rz_bv_new((ut32)strtoul(s, NULL, 10));
+	if (!n) {
+		return NULL;
+	}
+	bv_set_hex(n, colon + 1, digits);
+	if (*end != '<') {
+		return n;
+	}
+	rz_bv_lshift(n, (ut32)strtoul(end + 2, &end, 10));
+	ut64 low = *end == '|' ? strtoull(end + 1, NULL, 16) : 0;
+	for (ut32 i = 0; low; i++, low >>= 1) {
+		if (low & 1) {
+			rz_bv_set(n, i, true);
+		}
+	}
+	return n;
 }
 
 static const TransOp *trans_op_find(const char *name) {
@@ -827,16 +990,20 @@ static bool test_float_trans_vectors(void) {
 			y = float_from_hex(v->format, v->y);
 			r = op->binop(x, y, v->mode);
 		} else {
-			n = rz_bv_new_from_st64(64, strtoll(v->y, NULL, 10));
+			n = int_from_str(v->y);
 			r = op->intop(x, n, v->mode);
 		}
-		RzFloat *expect = float_from_hex(v->format, v->expect);
-		snprintf(msg, sizeof(msg), "vector %zu: %s(%s%s%s) mode %d", i, v->fn, v->x, v->y ? ", " : "", v->y ? v->y : "", (int)v->mode);
-		mu_assert_notnull(r, msg);
-		mu_assert(msg, !rz_bv_cmp(r->s, expect->s));
-		mu_assert_eq(r->exception, v->exceptions, msg);
+		snprintf(msg, sizeof(msg), "vector %zu: %s(%s%s%.40s) mode %d", i, v->fn, v->x, v->y ? ", " : "", v->y ? v->y : "", (int)v->mode);
+		if (v->expect) {
+			RzFloat *expect = float_from_hex(v->format, v->expect);
+			mu_assert_notnull(r, msg);
+			mu_assert(msg, !rz_bv_cmp(r->s, expect->s));
+			mu_assert_eq(r->exception, v->exceptions, msg);
+			rz_float_free(expect);
+		} else {
+			mu_assert_null(r, msg);
+		}
 		rz_float_free(r);
-		rz_float_free(expect);
 		rz_float_free(x);
 		rz_float_free(y);
 		rz_bv_free(n);

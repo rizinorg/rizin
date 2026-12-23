@@ -1886,10 +1886,7 @@ static bool test_rzil_vm_op_exp_log() {
 #undef CHECK_FLOAT_RESULT
 
 static bool float_results_agree(RzFloat *a, RzFloat *b) {
-	if (!a || !b) {
-		return !a && !b;
-	}
-	return a->r == b->r && rz_bv_eq(a->s, b->s) && a->exception == b->exception;
+	return a && b && a->r == b->r && rz_bv_eq(a->s, b->s) && a->exception == b->exception;
 }
 
 /* Every handler must call its own rz_float_* function with the operands in
@@ -2093,6 +2090,480 @@ static bool test_rzil_float_math_export() {
 	mu_end;
 }
 
+/**
+ * Every text export of \p op, one after the other: the string, the pretty
+ * string, the Unicode string, the JSON and the graph.
+ */
+static char *pure_exports(RzILOpPure *op) {
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_il_op_pure_stringify(op, &sb, false);
+	rz_strbuf_append(&sb, "\n");
+	rz_il_op_pure_stringify(op, &sb, true);
+	rz_strbuf_append(&sb, "\n");
+	RzILStringifyCtx stringify_ctx = { .indent = 0, .indent_inc = 2 };
+	if (!rz_il_op_pure_stringify_unicode(&stringify_ctx, op, &sb)) {
+		rz_strbuf_append(&sb, "no Unicode export");
+	}
+	rz_strbuf_append(&sb, "\n");
+	PJ *pj = pj_new();
+	rz_il_op_pure_json(op, pj);
+	char *json = pj_drain(pj);
+	rz_strbuf_append(&sb, json ? json : "no JSON export");
+	free(json);
+	rz_strbuf_append(&sb, "\n");
+	RzGraph *graph = rz_il_op_pure_graph(op, "op");
+	char *graph_json = graph ? rz_graph_drawable_to_json_str(graph, false) : NULL;
+	rz_strbuf_append(&sb, graph_json ? graph_json : "no graph export");
+	free(graph_json);
+	rz_graph_free(graph);
+	return rz_strbuf_drain_nofree(&sb);
+}
+
+/**
+ * What pure_exports() gives for an operation with a rounding mode and the
+ * float operand a. The rounding mode is rtz, or the variable m if \p dynamic.
+ * \param name name of the operation in the string, JSON and graph exports
+ * \param symbol symbol of the operation in the Unicode export
+ */
+static char *float_alg_unop_exports(const char *name, const char *symbol, bool dynamic) {
+	if (dynamic) {
+		return rz_str_newf(
+			"(%s (var m) (var a))\n"
+			"(%s\n"
+			"  (var m)\n"
+			"  (var a))\n"
+			"(m %s a)\n"
+			"{\"opcode\":\"%s\",\"rmode\":{\"opcode\":\"var\",\"value\":\"m\"},"
+			"\"f\":{\"opcode\":\"var\",\"value\":\"a\"}}\n"
+			"{\"nodes\":[{\"id\":0,\"title\":\"op\",\"out_nodes\":[1]},"
+			"{\"id\":1,\"title\":\"%s\",\"out_nodes\":[2,3]},"
+			"{\"id\":2,\"title\":\"var: m\",\"out_nodes\":[]},"
+			"{\"id\":3,\"title\":\"var: a\",\"out_nodes\":[]}]}\n",
+			name, name, symbol, name, name);
+	}
+	return rz_str_newf(
+		"(%s rtz (var a))\n"
+		"(%s rtz\n"
+		"  (var a))\n"
+		"(rtz %s a)\n"
+		"{\"opcode\":\"%s\",\"rmode\":\"rtz\","
+		"\"f\":{\"opcode\":\"var\",\"value\":\"a\"}}\n"
+		"{\"nodes\":[{\"id\":0,\"title\":\"op\",\"out_nodes\":[1]},"
+		"{\"id\":1,\"title\":\"%s rtz\",\"out_nodes\":[2]},"
+		"{\"id\":2,\"title\":\"var: a\",\"out_nodes\":[]}]}\n",
+		name, name, symbol, name, name);
+}
+
+/**
+ * What pure_exports() gives for an operation with a rounding mode and the
+ * float operands a and b, which the JSON export names \p key_a and \p key_b.
+ * The rounding mode is rtz, or the variable m if \p dynamic.
+ * \param name name of the operation in the string, JSON and graph exports
+ * \param symbol symbol of the operation in the Unicode export
+ */
+static char *float_alg_binop_exports(const char *name, const char *symbol, const char *key_a,
+	const char *key_b, bool dynamic) {
+	if (dynamic) {
+		return rz_str_newf(
+			"(%s (var m) (var a) (var b))\n"
+			"(%s\n"
+			"  (var m)\n"
+			"  (var a)\n"
+			"  (var b))\n"
+			"(m a %s b)\n"
+			"{\"opcode\":\"%s\",\"rmode\":{\"opcode\":\"var\",\"value\":\"m\"},"
+			"\"%s\":{\"opcode\":\"var\",\"value\":\"a\"},"
+			"\"%s\":{\"opcode\":\"var\",\"value\":\"b\"}}\n"
+			"{\"nodes\":[{\"id\":0,\"title\":\"op\",\"out_nodes\":[1]},"
+			"{\"id\":1,\"title\":\"%s\",\"out_nodes\":[2,3,4]},"
+			"{\"id\":2,\"title\":\"var: m\",\"out_nodes\":[]},"
+			"{\"id\":3,\"title\":\"var: a\",\"out_nodes\":[]},"
+			"{\"id\":4,\"title\":\"var: b\",\"out_nodes\":[]}]}\n",
+			name, name, symbol, name, key_a, key_b, name);
+	}
+	// the pretty string has an empty line after a static rounding mode
+	return rz_str_newf(
+		"(%s rtz (var a) (var b))\n"
+		"(%s rtz\n"
+		"\n"
+		"  (var a)\n"
+		"  (var b))\n"
+		"(rtz a %s b)\n"
+		"{\"opcode\":\"%s\",\"rmode\":\"rtz\","
+		"\"%s\":{\"opcode\":\"var\",\"value\":\"a\"},"
+		"\"%s\":{\"opcode\":\"var\",\"value\":\"b\"}}\n"
+		"{\"nodes\":[{\"id\":0,\"title\":\"op\",\"out_nodes\":[1]},"
+		"{\"id\":1,\"title\":\"%s rtz\",\"out_nodes\":[2,3]},"
+		"{\"id\":2,\"title\":\"var: a\",\"out_nodes\":[]},"
+		"{\"id\":3,\"title\":\"var: b\",\"out_nodes\":[]}]}\n",
+		name, name, symbol, name, key_a, key_b, name);
+}
+
+/* Every operation is exported under its own name and symbol, with a static
+ * and with a dynamic rounding mode, by each exporter. */
+static bool test_rzil_float_alg_exports() {
+	const struct {
+		const char *name;
+		const char *symbol;
+		RzILOpFloat *(*ctor)(RzFloatRMode, RzILOpFloat *);
+		RzILOpFloat *(*ctor_dyn)(RzILOpBitVector *, RzILOpFloat *);
+	} unops[] = {
+		{ "fexp", "eˣ", rz_il_op_new_fexp, rz_il_op_new_fexp_dyn_rmode },
+		{ "fexpm1", "eˣ−1", rz_il_op_new_fexpm1, rz_il_op_new_fexpm1_dyn_rmode },
+		{ "fexp2", "2ˣ", rz_il_op_new_fexp2, rz_il_op_new_fexp2_dyn_rmode },
+		{ "fexp2m1", "2ˣ−1", rz_il_op_new_fexp2m1, rz_il_op_new_fexp2m1_dyn_rmode },
+		{ "fexp10", "10ˣ", rz_il_op_new_fexp10, rz_il_op_new_fexp10_dyn_rmode },
+		{ "fexp10m1", "10ˣ−1", rz_il_op_new_fexp10m1, rz_il_op_new_fexp10m1_dyn_rmode },
+		{ "flog", "ln", rz_il_op_new_flog, rz_il_op_new_flog_dyn_rmode },
+		{ "flog2", "log₂", rz_il_op_new_flog2, rz_il_op_new_flog2_dyn_rmode },
+		{ "flog10", "log₁₀", rz_il_op_new_flog10, rz_il_op_new_flog10_dyn_rmode },
+		{ "flogp1", "ln1+", rz_il_op_new_flogp1, rz_il_op_new_flogp1_dyn_rmode },
+		{ "flog2p1", "log₂1+", rz_il_op_new_flog2p1, rz_il_op_new_flog2p1_dyn_rmode },
+		{ "flog10p1", "log₁₀1+", rz_il_op_new_flog10p1, rz_il_op_new_flog10p1_dyn_rmode },
+		{ "fsin", "sin", rz_il_op_new_fsin, rz_il_op_new_fsin_dyn_rmode },
+		{ "fcos", "cos", rz_il_op_new_fcos, rz_il_op_new_fcos_dyn_rmode },
+		{ "ftan", "tan", rz_il_op_new_ftan, rz_il_op_new_ftan_dyn_rmode },
+		{ "fsinpi", "sinπ", rz_il_op_new_fsinpi, rz_il_op_new_fsinpi_dyn_rmode },
+		{ "fcospi", "cosπ", rz_il_op_new_fcospi, rz_il_op_new_fcospi_dyn_rmode },
+		{ "ftanpi", "tanπ", rz_il_op_new_ftanpi, rz_il_op_new_ftanpi_dyn_rmode },
+		{ "fasin", "sin⁻¹", rz_il_op_new_fasin, rz_il_op_new_fasin_dyn_rmode },
+		{ "facos", "cos⁻¹", rz_il_op_new_facos, rz_il_op_new_facos_dyn_rmode },
+		{ "fatan", "tan⁻¹", rz_il_op_new_fatan, rz_il_op_new_fatan_dyn_rmode },
+		{ "fasinpi", "sin⁻¹/π", rz_il_op_new_fasinpi, rz_il_op_new_fasinpi_dyn_rmode },
+		{ "facospi", "cos⁻¹/π", rz_il_op_new_facospi, rz_il_op_new_facospi_dyn_rmode },
+		{ "fatanpi", "tan⁻¹/π", rz_il_op_new_fatanpi, rz_il_op_new_fatanpi_dyn_rmode },
+		{ "fsinh", "sinh", rz_il_op_new_fsinh, rz_il_op_new_fsinh_dyn_rmode },
+		{ "fcosh", "cosh", rz_il_op_new_fcosh, rz_il_op_new_fcosh_dyn_rmode },
+		{ "ftanh", "tanh", rz_il_op_new_ftanh, rz_il_op_new_ftanh_dyn_rmode },
+		{ "fasinh", "sinh⁻¹", rz_il_op_new_fasinh, rz_il_op_new_fasinh_dyn_rmode },
+		{ "facosh", "cosh⁻¹", rz_il_op_new_facosh, rz_il_op_new_facosh_dyn_rmode },
+		{ "fatanh", "tanh⁻¹", rz_il_op_new_fatanh, rz_il_op_new_fatanh_dyn_rmode },
+	};
+	// the first operand of fatan2 and fatan2pi is the ordinate y
+	const struct {
+		const char *name;
+		const char *symbol;
+		const char *key_a;
+		const char *key_b;
+		RzILOpFloat *(*ctor)(RzFloatRMode, RzILOpFloat *, RzILOpFloat *);
+		RzILOpFloat *(*ctor_dyn)(RzILOpBitVector *, RzILOpFloat *, RzILOpFloat *);
+	} binops[] = {
+		{ "fatan2", "∡", "y", "x", rz_il_op_new_fatan2, rz_il_op_new_fatan2_dyn_rmode },
+		{ "fatan2pi", "∡/π", "y", "x", rz_il_op_new_fatan2pi,
+			rz_il_op_new_fatan2pi_dyn_rmode },
+		{ "fpowr", "˰ʳ", "x", "y", rz_il_op_new_fpowr, rz_il_op_new_fpowr_dyn_rmode },
+	};
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(unops); i++) {
+		for (int dynamic = 0; dynamic < 2; dynamic++) {
+			RzILOpFloat *a = rz_il_op_new_var("a", RZ_IL_VAR_KIND_GLOBAL);
+			RzILOpFloat *op;
+			if (dynamic) {
+				RzILOpBitVector *m = rz_il_op_new_var("m", RZ_IL_VAR_KIND_GLOBAL);
+				op = unops[i].ctor_dyn(m, a);
+			} else {
+				op = unops[i].ctor(RZ_FLOAT_RMODE_RTZ, a);
+			}
+			char *actual = pure_exports(op);
+			char *expected = float_alg_unop_exports(unops[i].name, unops[i].symbol,
+				dynamic);
+			mu_assert_streq(actual, expected, unops[i].name);
+			free(actual);
+			free(expected);
+			rz_il_op_pure_free(op);
+		}
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(binops); i++) {
+		for (int dynamic = 0; dynamic < 2; dynamic++) {
+			RzILOpFloat *a = rz_il_op_new_var("a", RZ_IL_VAR_KIND_GLOBAL);
+			RzILOpFloat *b = rz_il_op_new_var("b", RZ_IL_VAR_KIND_GLOBAL);
+			RzILOpFloat *op;
+			if (dynamic) {
+				RzILOpBitVector *m = rz_il_op_new_var("m", RZ_IL_VAR_KIND_GLOBAL);
+				op = binops[i].ctor_dyn(m, a, b);
+			} else {
+				op = binops[i].ctor(RZ_FLOAT_RMODE_RTZ, a, b);
+			}
+			char *actual = pure_exports(op);
+			char *expected = float_alg_binop_exports(binops[i].name, binops[i].symbol,
+				binops[i].key_a, binops[i].key_b, dynamic);
+			mu_assert_streq(actual, expected, binops[i].name);
+			free(actual);
+			free(expected);
+			rz_il_op_pure_free(op);
+		}
+	}
+	mu_end;
+}
+
+static bool test_rzil_fexcept_exports() {
+	const struct {
+		RzFloatException exception;
+		const char *name;
+	} exceptions[] = {
+		{ RZ_FLOAT_E_INVALID_OP, "e_invalid_op" },
+		{ RZ_FLOAT_E_DIV_ZERO, "e_div_zero" },
+		{ RZ_FLOAT_E_OVERFLOW, "e_overflow" },
+		{ RZ_FLOAT_E_UNDERFLOW, "e_underflow" },
+		{ RZ_FLOAT_E_INEXACT, "e_inexact" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(exceptions); i++) {
+		const char *name = exceptions[i].name;
+		RzILOpBool *op = rz_il_op_new_fexcept(exceptions[i].exception,
+			rz_il_op_new_var("a", RZ_IL_VAR_KIND_GLOBAL));
+		char *actual = pure_exports(op);
+		char *expected = rz_str_newf(
+			"(fexcept %s (var a))\n"
+			"(fexcept %s\n"
+			"  (var a))\n"
+			"(%s ᴇ a)\n"
+			"{\"opcode\":\"fexcept\",\"exception\":\"%s\","
+			"\"x\":{\"opcode\":\"var\",\"value\":\"a\"}}\n"
+			"{\"nodes\":[{\"id\":0,\"title\":\"op\",\"out_nodes\":[1]},"
+			"{\"id\":1,\"title\":\"fexcept %s\",\"out_nodes\":[2]},"
+			"{\"id\":2,\"title\":\"var: a\",\"out_nodes\":[]}]}\n",
+			name, name, name, name, name);
+		mu_assert_streq(actual, expected, name);
+		free(actual);
+		free(expected);
+		rz_il_op_pure_free(op);
+	}
+	mu_end;
+}
+
+#include <rz_il/rz_il_opbuilder_begin.h>
+
+/* Every opbuilder alias the operations got builds the operation of its name,
+ * with the rounding mode and the operands in the order of its arguments. */
+static bool test_rzil_opbuilder_float_alg_aliases() {
+	const struct {
+		RzILOpFloat *op;
+		const char *expected;
+	} cases[] = {
+		// one float operand
+		{ FEXP(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fexp rtz (var a))" },
+		{ FEXP_DYN_RMODE(VARG("m"), VARG("a")), "(fexp (var m) (var a))" },
+		{ FEXPM1(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fexpm1 rtz (var a))" },
+		{ FEXPM1_DYN_RMODE(VARG("m"), VARG("a")), "(fexpm1 (var m) (var a))" },
+		{ FEXP2(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fexp2 rtz (var a))" },
+		{ FEXP2_DYN_RMODE(VARG("m"), VARG("a")), "(fexp2 (var m) (var a))" },
+		{ FEXP2M1(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fexp2m1 rtz (var a))" },
+		{ FEXP2M1_DYN_RMODE(VARG("m"), VARG("a")), "(fexp2m1 (var m) (var a))" },
+		{ FEXP10(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fexp10 rtz (var a))" },
+		{ FEXP10_DYN_RMODE(VARG("m"), VARG("a")), "(fexp10 (var m) (var a))" },
+		{ FEXP10M1(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fexp10m1 rtz (var a))" },
+		{ FEXP10M1_DYN_RMODE(VARG("m"), VARG("a")), "(fexp10m1 (var m) (var a))" },
+		{ FLOG(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(flog rtz (var a))" },
+		{ FLOG_DYN_RMODE(VARG("m"), VARG("a")), "(flog (var m) (var a))" },
+		{ FLOG2(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(flog2 rtz (var a))" },
+		{ FLOG2_DYN_RMODE(VARG("m"), VARG("a")), "(flog2 (var m) (var a))" },
+		{ FLOG10(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(flog10 rtz (var a))" },
+		{ FLOG10_DYN_RMODE(VARG("m"), VARG("a")), "(flog10 (var m) (var a))" },
+		{ FLOGP1(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(flogp1 rtz (var a))" },
+		{ FLOGP1_DYN_RMODE(VARG("m"), VARG("a")), "(flogp1 (var m) (var a))" },
+		{ FLOG2P1(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(flog2p1 rtz (var a))" },
+		{ FLOG2P1_DYN_RMODE(VARG("m"), VARG("a")), "(flog2p1 (var m) (var a))" },
+		{ FLOG10P1(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(flog10p1 rtz (var a))" },
+		{ FLOG10P1_DYN_RMODE(VARG("m"), VARG("a")), "(flog10p1 (var m) (var a))" },
+		{ FSIN(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fsin rtz (var a))" },
+		{ FSIN_DYN_RMODE(VARG("m"), VARG("a")), "(fsin (var m) (var a))" },
+		{ FCOS(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fcos rtz (var a))" },
+		{ FCOS_DYN_RMODE(VARG("m"), VARG("a")), "(fcos (var m) (var a))" },
+		{ FTAN(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(ftan rtz (var a))" },
+		{ FTAN_DYN_RMODE(VARG("m"), VARG("a")), "(ftan (var m) (var a))" },
+		{ FSINPI(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fsinpi rtz (var a))" },
+		{ FSINPI_DYN_RMODE(VARG("m"), VARG("a")), "(fsinpi (var m) (var a))" },
+		{ FCOSPI(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fcospi rtz (var a))" },
+		{ FCOSPI_DYN_RMODE(VARG("m"), VARG("a")), "(fcospi (var m) (var a))" },
+		{ FTANPI(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(ftanpi rtz (var a))" },
+		{ FTANPI_DYN_RMODE(VARG("m"), VARG("a")), "(ftanpi (var m) (var a))" },
+		{ FASIN(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fasin rtz (var a))" },
+		{ FASIN_DYN_RMODE(VARG("m"), VARG("a")), "(fasin (var m) (var a))" },
+		{ FACOS(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(facos rtz (var a))" },
+		{ FACOS_DYN_RMODE(VARG("m"), VARG("a")), "(facos (var m) (var a))" },
+		{ FATAN(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fatan rtz (var a))" },
+		{ FATAN_DYN_RMODE(VARG("m"), VARG("a")), "(fatan (var m) (var a))" },
+		{ FASINPI(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fasinpi rtz (var a))" },
+		{ FASINPI_DYN_RMODE(VARG("m"), VARG("a")), "(fasinpi (var m) (var a))" },
+		{ FACOSPI(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(facospi rtz (var a))" },
+		{ FACOSPI_DYN_RMODE(VARG("m"), VARG("a")), "(facospi (var m) (var a))" },
+		{ FATANPI(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fatanpi rtz (var a))" },
+		{ FATANPI_DYN_RMODE(VARG("m"), VARG("a")), "(fatanpi (var m) (var a))" },
+		{ FSINH(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fsinh rtz (var a))" },
+		{ FSINH_DYN_RMODE(VARG("m"), VARG("a")), "(fsinh (var m) (var a))" },
+		{ FCOSH(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fcosh rtz (var a))" },
+		{ FCOSH_DYN_RMODE(VARG("m"), VARG("a")), "(fcosh (var m) (var a))" },
+		{ FTANH(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(ftanh rtz (var a))" },
+		{ FTANH_DYN_RMODE(VARG("m"), VARG("a")), "(ftanh (var m) (var a))" },
+		{ FASINH(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fasinh rtz (var a))" },
+		{ FASINH_DYN_RMODE(VARG("m"), VARG("a")), "(fasinh (var m) (var a))" },
+		{ FACOSH(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(facosh rtz (var a))" },
+		{ FACOSH_DYN_RMODE(VARG("m"), VARG("a")), "(facosh (var m) (var a))" },
+		{ FATANH(RZ_FLOAT_RMODE_RTZ, VARG("a")), "(fatanh rtz (var a))" },
+		{ FATANH_DYN_RMODE(VARG("m"), VARG("a")), "(fatanh (var m) (var a))" },
+		// two operands, the string export calls fhypot hypot
+		{ FHYPOT(RZ_FLOAT_RMODE_RTZ, VARG("a"), VARG("b")), "(hypot rtz (var a) (var b))" },
+		{ FHYPOT_DYN_RMODE(VARG("m"), VARG("a"), VARG("b")),
+			"(hypot (var m) (var a) (var b))" },
+		{ FROOTN(RZ_FLOAT_RMODE_RTZ, VARG("a"), VARG("b")),
+			"(frootn rtz (var a) (var b))" },
+		{ FROOTN_DYN_RMODE(VARG("m"), VARG("a"), VARG("b")),
+			"(frootn (var m) (var a) (var b))" },
+		{ FPOWN(RZ_FLOAT_RMODE_RTZ, VARG("a"), VARG("b")), "(fpown rtz (var a) (var b))" },
+		{ FPOWN_DYN_RMODE(VARG("m"), VARG("a"), VARG("b")),
+			"(fpown (var m) (var a) (var b))" },
+		{ FCOMPOUND(RZ_FLOAT_RMODE_RTZ, VARG("a"), VARG("b")),
+			"(fcompound rtz (var a) (var b))" },
+		{ FCOMPOUND_DYN_RMODE(VARG("m"), VARG("a"), VARG("b")),
+			"(fcompound (var m) (var a) (var b))" },
+		{ FATAN2(RZ_FLOAT_RMODE_RTZ, VARG("a"), VARG("b")),
+			"(fatan2 rtz (var a) (var b))" },
+		{ FATAN2_DYN_RMODE(VARG("m"), VARG("a"), VARG("b")),
+			"(fatan2 (var m) (var a) (var b))" },
+		{ FATAN2PI(RZ_FLOAT_RMODE_RTZ, VARG("a"), VARG("b")),
+			"(fatan2pi rtz (var a) (var b))" },
+		{ FATAN2PI_DYN_RMODE(VARG("m"), VARG("a"), VARG("b")),
+			"(fatan2pi (var m) (var a) (var b))" },
+		{ FPOWR(RZ_FLOAT_RMODE_RTZ, VARG("a"), VARG("b")), "(fpowr rtz (var a) (var b))" },
+		{ FPOWR_DYN_RMODE(VARG("m"), VARG("a"), VARG("b")),
+			"(fpowr (var m) (var a) (var b))" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzStrBuf sb;
+		rz_strbuf_init(&sb);
+		rz_il_op_pure_stringify(cases[i].op, &sb, false);
+		mu_assert_streq(rz_strbuf_get(&sb), cases[i].expected, "opbuilder alias");
+		rz_strbuf_fini(&sb);
+		rz_il_op_pure_free(cases[i].op);
+	}
+	mu_end;
+}
+
+/* The handlers of the IEEE 754 recommended operations round as a dynamic
+ * rounding mode says. Operands and results are vectors of test_float_trans.c. */
+static bool test_rzil_vm_float_alg_dynamic_rmode() {
+	const struct {
+		const char *what;
+		RzILOpFloat *op;
+		const char *expected;
+		ut32 exception; ///< RzFloatException flags
+	} cases[] = {
+		// one float operand
+		{ "fexp rtp", FEXP_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTP), F64(1.0)),
+			"0x4005bf0a8b14576a", RZ_FLOAT_E_INEXACT },
+		{ "fexp rtn", FEXP_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTN), F64(8.0)),
+			"0x40a749ea7d470c6d", RZ_FLOAT_E_INEXACT },
+		{ "frsqrt rtn", FRSQRT_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTN), F64(8.0)),
+			"0x3fd6a09e667f3bcc", RZ_FLOAT_E_INEXACT },
+		{ "fsin rtp", FSIN_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTP), F64(-1.0)),
+			"0xbfeaed548f090cee", RZ_FLOAT_E_INEXACT },
+		// a value that is no rounding mode stands for rne
+		{ "fexp invalid mode", FEXP_DYN_RMODE(U32(RZ_FLOAT_RMODE_UNK), F64(99.0)),
+			"0x48dc614fe2531841", RZ_FLOAT_E_INEXACT },
+		// two float operands
+		{ "fhypot rna", FHYPOT_DYN_RMODE(U32(RZ_FLOAT_RMODE_RNA), F64(1.0), F64(1.0)),
+			"0x3ff6a09e667f3bcd", RZ_FLOAT_E_INEXACT },
+		{ "fatan2 rtz", FATAN2_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTZ), F64(1.0), F64(0x1p-1022)),
+			"0x3ff921fb54442d18", RZ_FLOAT_E_INEXACT },
+		{ "fatan2pi rtz",
+			FATAN2PI_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTZ), F64(1.0), F64(0x1p-1022)),
+			"0x3fdfffffffffffff", RZ_FLOAT_E_INEXACT },
+		{ "fpowr rtz", FPOWR_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTZ), F64(94906267.0), F64(2.0)),
+			"0x4340000007c84bec", RZ_FLOAT_E_INEXACT },
+		// a float and an integer operand, 5559060566555523 is 3 to the power 33
+		{ "frootn rtz",
+			FROOTN_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTZ), F64(5559060566555523.0), S32(33)),
+			"0x4008000000000000", 0 },
+		{ "fpown rtn", FPOWN_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTN), F64(-1.5), S32(-5)),
+			"0xbfc0db20a88f4696", RZ_FLOAT_E_INEXACT },
+		{ "fcompound rtp", FCOMPOUND_DYN_RMODE(U32(RZ_FLOAT_RMODE_RTP), F64(0.5), S32(-64)),
+			"0x3d97a0a91194ed94", RZ_FLOAT_E_INEXACT },
+	};
+	RzILVM *vm = rz_il_vm_new(0, 32, false, RZ_IL_EVENT_EXC_NONE);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		const char *what = cases[i].what;
+		RzFloat *res = eval_float_op(vm, cases[i].op);
+		mu_assert_notnull(res, what);
+		mu_assert_streq_free(rz_float_as_hex_string(res, true), cases[i].expected, what);
+		mu_assert_eq(res->exception, cases[i].exception, what);
+		rz_float_free(res);
+	}
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
+/* The handlers give no value when the rounding mode or an operand has none:
+ * the rounding mode is not 32 bits wide, or a variable does not exist. */
+static bool test_rzil_vm_float_alg_no_value() {
+	const struct {
+		const char *what;
+		RzILOpFloat *op;
+	} cases[] = {
+		{ "fexp, rounding mode of 8 bits",
+			FEXP_DYN_RMODE(U8(RZ_FLOAT_RMODE_RNE), F64(1.0)) },
+		{ "fexp, no rounding mode", FEXP_DYN_RMODE(VARG("none"), F64(1.0)) },
+		{ "fexp, no operand", FEXP(RZ_FLOAT_RMODE_RNE, VARG("none")) },
+		{ "fatan2, rounding mode of 8 bits",
+			FATAN2_DYN_RMODE(U8(RZ_FLOAT_RMODE_RNE), F64(1.0), F64(2.0)) },
+		{ "fatan2, no first operand", FATAN2(RZ_FLOAT_RMODE_RNE, VARG("none"), F64(2.0)) },
+		{ "fatan2, no second operand", FATAN2(RZ_FLOAT_RMODE_RNE, F64(1.0), VARG("none")) },
+		{ "fpown, rounding mode of 8 bits",
+			FPOWN_DYN_RMODE(U8(RZ_FLOAT_RMODE_RNE), F64(2.0), S32(3)) },
+		{ "fpown, no float operand", FPOWN(RZ_FLOAT_RMODE_RNE, VARG("none"), S32(3)) },
+		{ "fpown, no integer operand", FPOWN(RZ_FLOAT_RMODE_RNE, F64(2.0), VARG("none")) },
+	};
+	RzILVM *vm = rz_il_vm_new(0, 32, false, RZ_IL_EVENT_EXC_NONE);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_null(eval_float_op(vm, cases[i].op), cases[i].what);
+	}
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
+/* The operations with an integer operand take binary80 operands, give the
+ * same result whatever the binary80 rounding precision of the caller is, and
+ * leave that precision as it was. Operands and results are vectors of
+ * test_float_trans.c, the results take all 64 bits of the significand. */
+static bool test_rzil_vm_float_alg_hybrid_binary80() {
+	const struct {
+		RzILOpFloat *(*ctor)(RzFloatRMode, RzILOpFloat *, RzILOpBitVector *);
+		ut16 sign_exponent; ///< upper 16 bits of the float operand
+		ut64 significand; ///< lower 64 bits of the float operand
+		st32 n;
+		const char *expected;
+		ut32 exception; ///< RzFloatException flags
+	} cases[] = {
+		{ rz_il_op_new_frootn, 0x403e, 0xa8b8b452291fe821, 40,
+			"0x4000c000000000000000", 0 },
+		{ rz_il_op_new_fpown, 0x401f, 0x8000000080000000, 2,
+			"0x403f8000000100000001", RZ_FLOAT_E_INEXACT },
+		{ rz_il_op_new_fcompound, 0x401f, 0x8000000000000000, 2,
+			"0x403f8000000100000001", RZ_FLOAT_E_INEXACT },
+	};
+	RzILVM *vm = rz_il_vm_new(0, 32, false, RZ_IL_EVENT_EXC_NONE);
+	const RzFloatRPrecision original = rz_float_ext80_get_rounding_precision();
+	const RzFloatRPrecision reduced = RZ_FLOAT_RPREC_32;
+	mu_assert_true(rz_float_ext80_set_rounding_precision(reduced), "set reduced precision");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzILOpFloat *x = BV2F(RZ_FLOAT_IEEE754_BIN_80,
+			APPEND(U16(cases[i].sign_exponent), U64(cases[i].significand)));
+		RzILOpFloat *op = cases[i].ctor(RZ_FLOAT_RMODE_RNA, x, S32(cases[i].n));
+		const char *name = rz_il_op_pure_code_stringify(op->code);
+		RzFloat *res = eval_float_op(vm, op);
+		mu_assert_notnull(res, name);
+		mu_assert_streq_free(rz_float_as_hex_string(res, true), cases[i].expected, name);
+		mu_assert_eq(res->exception, cases[i].exception, name);
+		mu_assert_eq(rz_float_ext80_get_rounding_precision(), reduced, name);
+		rz_float_free(res);
+	}
+	mu_assert_true(rz_float_ext80_set_rounding_precision(original), "restore precision");
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
+#include <rz_il/rz_il_opbuilder_end.h>
+
 bool all_tests() {
 	mu_run_test(test_rzil_vm_init);
 	mu_run_test(test_rzil_vm_global_vars);
@@ -2135,6 +2606,12 @@ bool all_tests() {
 	mu_run_test(test_rzil_vm_op_exp_log);
 	mu_run_test(test_rzil_vm_float_math_dispatch);
 	mu_run_test(test_rzil_float_math_export);
+	mu_run_test(test_rzil_float_alg_exports);
+	mu_run_test(test_rzil_fexcept_exports);
+	mu_run_test(test_rzil_opbuilder_float_alg_aliases);
+	mu_run_test(test_rzil_vm_float_alg_dynamic_rmode);
+	mu_run_test(test_rzil_vm_float_alg_no_value);
+	mu_run_test(test_rzil_vm_float_alg_hybrid_binary80);
 	mu_run_test(test_rzil_vm_halt_on_exc);
 	return tests_passed != tests_run;
 }
