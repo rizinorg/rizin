@@ -479,7 +479,7 @@ static bool swift_section_matches(const char *sec_name, const char *macho_suffix
 		RZ_STR_EQ(sec_name, pe_name);
 }
 
-static const RzBinSection *swift_find_section(const RzPVector *sections, const char *macho_suffix,
+static const RzBinSection *swift_find_section(const RzPVector /*<RzBinSection *>*/ *sections, const char *macho_suffix,
 	const char *elf_name, const char *pe_name) {
 	if (!sections) {
 		return NULL;
