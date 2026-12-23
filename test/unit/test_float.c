@@ -1703,10 +1703,10 @@ bool f32_ieee_cast_test(void) {
 
 	// round to -1 in 2's complement
 	fval = rz_float_new_from_f32(-0.119823f);
-	expect_bv = rz_bv_new_zero(16);
-	rz_bv_toggle_all(expect_bv);
+	expect_bv = rz_bv_new_from_st64(16, -1);
 	cast_bv = rz_float_cast_sint(fval, 16, RZ_FLOAT_RMODE_RTN);
 	mu_assert_true(rz_bv_eq(expect_bv, cast_bv), "test (cast-sint -0.119823f)");
+	mu_assert_eq(rz_bv_to_ut64(cast_bv), UT16_MAX, "test (cast-sint -0.119823f) value");
 	rz_float_free(fval);
 	rz_bv_free(cast_bv);
 	rz_bv_free(expect_bv);
