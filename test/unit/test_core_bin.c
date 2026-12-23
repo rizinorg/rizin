@@ -632,6 +632,181 @@ bool test_bin_set_export_info(void) {
 	mu_end;
 }
 
+bool test_bin_function_ranges_print(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *f = rz_core_file_open(core, "malloc://64", RZ_PERM_RW, 0);
+	mu_assert_notnull(f, "open malloc file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load raw bin");
+
+	RzBin *bin = rz_core_get_bin(core);
+	RzBinFile *bf = rz_bin_cur(bin);
+	mu_assert_notnull(bf, "cur binfile");
+	mu_assert_notnull(bf->o, "cur bin object");
+	if (bf->o->info) {
+		bf->o->info->has_va = true;
+	}
+
+	/* 1. bf->o == NULL returns false */
+	RzBinFile bf_no_obj = { 0 };
+	RzCmdStateOutput state;
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core), "init table");
+	mu_assert_false(rz_core_bin_function_ranges_print(core, &bf_no_obj, &state), "bf->o == NULL fails");
+	rz_cmd_state_output_fini(&state);
+
+	/* 2. Populate maps and edge-case virtual function ranges */
+	if (!bf->o->maps) {
+		bf->o->maps = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
+		mu_assert_notnull(bf->o->maps, "alloc maps");
+	}
+	RzBinMap *m0 = RZ_NEW0(RzBinMap);
+	RzBinMap *m1 = RZ_NEW0(RzBinMap);
+	if (!m0 || !m1) {
+		rz_bin_map_free(m0);
+		rz_bin_map_free(m1);
+		rz_core_free(core);
+		mu_fail("alloc maps");
+		return false;
+	}
+	m0->vaddr = 0x1000;
+	m0->vsize = 0x200;
+	m0->paddr = 0x10;
+	m0->psize = 0x200;
+	m0->perm = RZ_PERM_RX;
+	rz_pvector_push(bf->o->maps, m0);
+
+	m1->vaddr = 0x2000;
+	m1->vsize = 0x200;
+	m1->paddr = UT64_MAX - 0x10;
+	m1->psize = 0x200;
+	m1->perm = RZ_PERM_RX;
+	rz_pvector_push(bf->o->maps, m1);
+
+	bool range_is_vaddr = false;
+	mu_assert_notnull(rz_bin_file_get_function_ranges(bf, &range_is_vaddr), "function ranges vector");
+	bf->o->function_ranges_is_vaddr = true;
+	const RzInterval va_entries[] = {
+		{ .addr = UT64_MAX, .size = 0x50 },
+		{ .addr = 0x1000, .size = 0x40 },
+		{ .addr = 0x1080, .size = 0 },
+		{ .addr = 0x10c0, .size = 0 },
+		{ .addr = 0x2000, .size = 0x100 },
+		{ .addr = 0x9000, .size = 0x20 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(va_entries); i++) {
+		rz_vector_push(bf->o->function_ranges, (void *)&va_entries[i]);
+	}
+
+	/* 3. rz_core_bin_print() dispatch: mask=0, unsupported mode, standard, table, quiet, JSON */
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core), "init mask=0");
+	mu_assert_true(rz_core_bin_print(core, bf, 0, NULL, &state, NULL), "mask=0 succeeds");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cons_reset(core->cons);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIETEST, core), "init quietest");
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"unsupported QUIETEST mode ignored");
+	rz_cmd_state_output_fini(&state);
+	mu_assert_true(RZ_STR_ISEMPTY(rz_cons_get_buffer(core->cons)), "unsupported QUIETEST emits nothing");
+
+	rz_cons_reset(core->cons);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, core), "init standard");
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"STANDARD mode renders table");
+	rz_cmd_state_output_fini(&state);
+	const char *buf = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(strstr(buf, "[Function_ranges]"), "standard mode emits table header");
+	mu_assert_notnull(strstr(buf, "0x00001000"), "standard mode contains valid range");
+
+	rz_cons_reset(core->cons);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core), "init table dispatch");
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"table dispatch succeeds");
+	rz_cmd_state_output_fini(&state);
+	buf = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(strstr(buf, "[Function_ranges]"), "table header emitted");
+	mu_assert_notnull(strstr(buf, "0x00001000"), "table contains valid range");
+	rz_cons_reset(core->cons);
+
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, core), "init quiet dispatch");
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"quiet dispatch succeeds");
+	rz_cmd_state_output_fini(&state);
+	buf = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(strstr(buf, "0x00001000 64\n"), "quiet contains valid range");
+	mu_assert_notnull(strstr(buf, "0x00001080 0\n"), "quiet emits 0 size for unbounded range");
+	rz_cons_reset(core->cons);
+
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core), "init json dispatch");
+	pj_o(state.d.pj);
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"json dispatch succeeds");
+	pj_end(state.d.pj);
+	const char *exp_va_json =
+		"{\"function_ranges\":["
+		"{\"start\":4096,\"end\":4160,\"size\":64},"
+		"{\"start\":4224,\"size\":0},"
+		"{\"start\":4288,\"size\":0},"
+		"{\"start\":8192,\"end\":8448,\"size\":256},"
+		"{\"start\":36864,\"end\":36896,\"size\":32}]}";
+	mu_assert_streq(pj_string(state.d.pj), exp_va_json, "va json output matches");
+	rz_cmd_state_output_fini(&state);
+
+	/* 4. io.va=false: unmapped v2p skipped, paddr+size overflow omits end */
+	rz_config_set_bool(core->config, "io.va", false);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core), "init pa json");
+	mu_assert_true(rz_core_bin_function_ranges_print(core, bf, &state), "pa json succeeds");
+	const char *exp_pa_json =
+		"["
+		"{\"start\":16,\"end\":80,\"size\":64},"
+		"{\"start\":144,\"size\":0},"
+		"{\"start\":208,\"size\":0},"
+		"{\"start\":18446744073709551599,\"size\":256}]";
+	mu_assert_streq(pj_string(state.d.pj), exp_pa_json, "pa json skips unmapped and handles overflow");
+	rz_cmd_state_output_fini(&state);
+
+	/* 5. Debugger mode (io.va=false, is_debugger=true) still emits virtual addresses */
+	bin->is_debugger = true;
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core), "init debugger json");
+	pj_o(state.d.pj);
+	mu_assert_true(rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_FUNCTION_RANGES, NULL, &state, NULL),
+		"debugger json succeeds");
+	pj_end(state.d.pj);
+	mu_assert_streq(pj_string(state.d.pj), exp_va_json, "debugger mode prints virtual addresses");
+	rz_cmd_state_output_fini(&state);
+	bin->is_debugger = false;
+
+	/* 6. Physical ranges (range_is_vaddr=false): p2v+base under io.va=true, raw paddr under io.va=false */
+	rz_vector_clear(bf->o->function_ranges);
+	bf->o->function_ranges_is_vaddr = false;
+	const RzInterval pa_entries[] = {
+		{ .addr = 0x10, .size = 0x40 },
+		{ .addr = 0x9999, .size = 0x20 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(pa_entries); i++) {
+		rz_vector_push(bf->o->function_ranges, (void *)&pa_entries[i]);
+	}
+
+	rz_config_set_bool(core->config, "io.va", true);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core), "init p2v json");
+	mu_assert_true(rz_core_bin_function_ranges_print(core, bf, &state), "p2v json succeeds");
+	mu_assert_streq(pj_string(state.d.pj),
+		"[{\"start\":4096,\"end\":4160,\"size\":64}]",
+		"physical ranges map to virtual addresses and skip unmapped under io.va=true");
+	rz_cmd_state_output_fini(&state);
+
+	rz_config_set_bool(core->config, "io.va", false);
+	mu_assert_true(rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core), "init raw pa json");
+	mu_assert_true(rz_core_bin_function_ranges_print(core, bf, &state), "raw pa json succeeds");
+	mu_assert_streq(pj_string(state.d.pj),
+		"[{\"start\":16,\"end\":80,\"size\":64},{\"start\":39321,\"end\":39353,\"size\":32}]",
+		"physical ranges pass through directly under io.va=false");
+	rz_cmd_state_output_fini(&state);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 static void emit_x64_go_lea_mov(ut8 *code, ut64 pc, ut64 str_addr, ut32 str_len) {
 	st32 disp = (st32)((st64)str_addr - (st64)(pc + 7));
 	code[0] = 0x48;
@@ -1233,6 +1408,7 @@ bool all_tests() {
 	mu_run_test(test_cfile_close_manual_vfile_map);
 	mu_run_test(test_cfile_close_manual_cfile_map_multiple);
 	mu_run_test(test_bin_set_export_info);
+	mu_run_test(test_bin_function_ranges_print);
 	mu_run_test(test_golang_oversized_bb_strings);
 	mu_run_test(test_dwarf_rnglists_startx);
 	mu_run_test(test_bin_apply_strings_duplicates_and_fallbacks);
