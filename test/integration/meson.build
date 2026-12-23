@@ -19,6 +19,7 @@ if get_option('enable_tests') and cli_enabled
     'bin_symbols',
     'bin_vfiles',
     'cpu_platform_profiles',
+    'diff_semantic',
     'dwarf',
     'dwarf_info',
     'dwarf_integration',
