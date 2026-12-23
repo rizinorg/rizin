@@ -26,6 +26,9 @@ e cfg.seek.histsize=128
 .(teste- analysis.resolve.pointers false)
 .(teste- elf.load.sections false)
 .(teste- pdb.server https://local.server/symbols)
+.(teste- esil.verbose 2)
+.(teste- esil.fillstack r)
+.(teste- esil.breakoninvalid true)
 
 e cfg.seek.histsize
 EOF
@@ -39,6 +42,12 @@ false
 true
 https://local.server/symbols
 https://msdl.microsoft.com/download/symbols
+2
+0
+random
+
+true
+false
 128
 EOF
 EXPECT_ERR=<<EOF

@@ -275,6 +275,14 @@ static inline bool config_var_bind_set_options(RzConfigVar *var) {
 	return true;
 }
 
+static inline bool config_var_bind_get_value(const RzConfigVar *var, void *value) {
+	return var->bind.get_value(var->bind.user, value);
+}
+
+static inline bool config_var_bind_set_value(const RzConfigVar *var, const void *value) {
+	return var->bind.set_value(var->bind.user, value);
+}
+
 static inline bool config_init_var_bind(RzConfigVar *var, const char *name, const char *desc, ut32 flags, RzConfigBindGet get, RzConfigBindSet set, RzConfigBindOpts opts, void *user) {
 	var->name = rz_str_dup(name);
 	if (!var->name) {
@@ -286,6 +294,19 @@ static inline bool config_init_var_bind(RzConfigVar *var, const char *name, cons
 	var->bind.get_value = get;
 	var->bind.set_value = set;
 	var->bind.get_options = opts;
+	if (RZ_CONFIG_VAR_IS_TYPE(flags, RZ_CONFIG_VAR_TYPE_BOOL)) {
+		var->init_value.boolean = rz_config_var_get_bool(var);
+	} else if (RZ_CONFIG_VAR_IS_TYPE(flags, RZ_CONFIG_VAR_TYPE_INT)) {
+		var->init_value.integer = rz_config_var_get_integer(var);
+	} else if (RZ_CONFIG_VAR_IS_TYPE(flags, RZ_CONFIG_VAR_TYPE_STR)) {
+		var->init_value.string = strdup(rz_config_var_get_string(var));
+	} else if (RZ_CONFIG_VAR_IS_TYPE(flags, RZ_CONFIG_VAR_TYPE_SET)) {
+		var->init_value.set = rz_config_var_get_set(var);
+	} else if (RZ_CONFIG_VAR_IS_TYPE(flags, RZ_CONFIG_VAR_TYPE_ITV)) {
+		var->init_value.interval = rz_config_var_get_interval(var);
+	} else {
+		rz_return_val_if_reached(false);
+	}
 	return config_var_bind_set_options(var);
 }
 
@@ -618,14 +639,6 @@ RZ_API bool rz_config_var_is_readonly(RZ_NONNULL const RzConfigVar *var) {
 		return true;
 	}
 	return !RZ_CONFIG_VAR_HAS_FLAG(var->flags, RZ_CONFIG_VAR_FLAG_WRITABLE);
-}
-
-static inline bool config_var_bind_get_value(const RzConfigVar *var, void *value) {
-	return var->bind.get_value(var->bind.user, value);
-}
-
-static inline bool config_var_bind_set_value(const RzConfigVar *var, const void *value) {
-	return var->bind.set_value(var->bind.user, value);
 }
 
 /**
@@ -1671,27 +1684,25 @@ RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *nam
 		return false;
 	}
 	if (entry->is_variable) {
-		if (!RZ_CONFIG_VAR_HAS_FLAG(entry->var.flags, RZ_CONFIG_VAR_FLAG_BIND)) {
-			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_BOOL)) {
-				rz_config_var_set_bool(&entry->var, entry->var.init_value.boolean);
-				return true;
-			}
-			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_INT)) {
-				rz_config_var_set_integer(&entry->var, entry->var.init_value.integer);
-				return true;
-			}
-			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_STR)) {
-				rz_config_var_set_string(&entry->var, entry->var.init_value.string);
-				return true;
-			}
-			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_SET)) {
-				rz_config_var_set_set(&entry->var, entry->var.init_value.set);
-				return true;
-			}
-			if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_ITV)) {
-				rz_config_var_set_interval(&entry->var, entry->var.init_value.interval);
-				return true;
-			}
+		if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_BOOL)) {
+			rz_config_var_set_bool(&entry->var, entry->var.init_value.boolean);
+			return true;
+		}
+		if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_INT)) {
+			rz_config_var_set_integer(&entry->var, entry->var.init_value.integer);
+			return true;
+		}
+		if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_STR)) {
+			rz_config_var_set_string(&entry->var, entry->var.init_value.string);
+			return true;
+		}
+		if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_SET)) {
+			rz_config_var_set_set(&entry->var, entry->var.init_value.set);
+			return true;
+		}
+		if (rz_config_var_has_type(&entry->var, RZ_CONFIG_VAR_TYPE_ITV)) {
+			rz_config_var_set_interval(&entry->var, entry->var.init_value.interval);
+			return true;
 		}
 		RZ_LOG_ERROR("config: e- <key> is not supported for variable '%s'.\n", name);
 		return false;
