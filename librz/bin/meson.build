@@ -183,6 +183,7 @@ rz_bin_sources = [
   'format/dotnet/dotnet_sig.c',
   'format/ecoff/ecoff.c',
   'format/elf/elf.c',
+  'format/elf/cgc_create.c',
   'format/elf/elf_create.c',
   'format/elf/elf64_create.c',
   'format/elf/elf_structs.c',

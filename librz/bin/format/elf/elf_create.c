@@ -24,6 +24,11 @@
  *
  * The data segment starts on the page after the code, at an address with the same
  * offset in the page as its offset in the file, as the program header requires.
+ *
+ * cgc_create.c builds the same file as a DECREE executable of the Cyber Grand
+ * Challenge: an i386 ELF32 with the CGCMAG magic, the CGC OS ABI, and a PT_PHDR
+ * segment before the PT_LOAD ones instead of PT_GNU_STACK, since the DECREE loader
+ * accepts only PT_NULL, PT_LOAD, PT_PHDR and PT_CGCPOV2 segments.
  */
 
 #include "elf.h"
@@ -41,7 +46,15 @@
 #define create_write_phdr_s elf_write_elf64_phdr
 #define create_write_shdr_s elf_write_elf64_shdr
 #else
-#define CREATE_FUNCTION     elf32_create
+#if RZ_BIN_CGC
+#define CREATE_FUNCTION   cgc_create
+#define CREATE_MODULE     "cgc"
+#define CREATE_MAGIC      CGCMAG
+#define CREATE_OSABI      ELFOSABI_CGCOS
+#define CREATE_ABIVERSION CGC_ABIVERSION
+#else
+#define CREATE_FUNCTION elf32_create
+#endif
 #define CREATE_CLASS        ELFCLASS32
 #define CREATE_WORD_ALIGN   4
 #define CREATE_MAX_ADDRESS  UT32_MAX
@@ -51,6 +64,13 @@
 #define create_write_ehdr_s elf_write_elf32_ehdr
 #define create_write_phdr_s elf_write_elf32_phdr
 #define create_write_shdr_s elf_write_elf32_shdr
+#endif
+
+#ifndef CREATE_MODULE
+#define CREATE_MODULE     "elf"
+#define CREATE_MAGIC      ELFMAG
+#define CREATE_OSABI      ELFOSABI_NONE
+#define CREATE_ABIVERSION 0
 #endif
 
 #define CREATE_CODE_ALIGN  16
@@ -94,7 +114,7 @@ static inline ut64 align_up(ut64 value, ut64 alignment) {
  * \brief Sets the machine of the file, its base address and its page size from the
  *        requested architecture, with the defaults of the GNU linker
  * \param layout The layout to fill
- * \param arch The architecture name, x86 or arm
+ * \param arch The architecture name, x86 or arm (only x86 for cgc)
  * \param bits The bits of the architecture
  * \return false when the architecture cannot be created
  */
@@ -116,6 +136,13 @@ static bool create_set_machine(RZ_NONNULL RZ_OUT CreateLayout *layout, RZ_NONNUL
 		layout->page_size = 0x10000;
 		return true;
 	}
+#elif RZ_BIN_CGC
+	if (!strcmp(arch, "x86") && bits == 32) {
+		layout->machine = EM_386;
+		layout->base = 0x8048000;
+		layout->page_size = 0x1000;
+		return true;
+	}
 #else
 	if (bits == 64) {
 		RZ_LOG_ERROR("elf: cannot create a 64-bit binary with elf, use elf64\n");
@@ -135,7 +162,7 @@ static bool create_set_machine(RZ_NONNULL RZ_OUT CreateLayout *layout, RZ_NONNUL
 		return true;
 	}
 #endif
-	RZ_LOG_ERROR("elf: cannot create a binary for %s with %" PFMT32d " bits\n", arch, bits);
+	RZ_LOG_ERROR(CREATE_MODULE ": cannot create a binary for %s with %" PFMT32d " bits\n", arch, bits);
 	return false;
 }
 
@@ -148,7 +175,8 @@ static bool create_set_machine(RZ_NONNULL RZ_OUT CreateLayout *layout, RZ_NONNUL
  */
 static bool create_compute_layout(RZ_NONNULL RZ_INOUT CreateLayout *layout, ut64 code_size, ut64 data_size) {
 	layout->has_data = data_size > 0;
-	layout->phnum = layout->has_data ? 3 : 2; // PT_LOAD r-x, [PT_LOAD rw-], PT_GNU_STACK
+	// PT_LOAD r-x, [PT_LOAD rw-], PT_GNU_STACK; cgc: PT_PHDR, PT_LOAD r-x, [PT_LOAD rw-]
+	layout->phnum = layout->has_data ? 3 : 2;
 	layout->shnum = layout->has_data ? 4 : 3; // null, .text, [.data], .shstrtab
 
 	layout->code_offset = align_up(CREATE_SIZEOF_EHDR + layout->phnum * CREATE_SIZEOF_PHDR, CREATE_CODE_ALIGN);
@@ -175,7 +203,7 @@ static bool create_compute_layout(RZ_NONNULL RZ_INOUT CreateLayout *layout, ut64
 
 	ut64 last_address = layout->has_data ? layout->data_vaddr + data_size : layout->base + code_end;
 	if (layout->file_size > CREATE_MAX_ADDRESS || last_address > CREATE_MAX_ADDRESS) {
-		RZ_LOG_ERROR("elf: the code and the data do not fit the address space\n");
+		RZ_LOG_ERROR(CREATE_MODULE ": the code and the data do not fit the address space\n");
 		return false;
 	}
 	return true;
@@ -204,11 +232,12 @@ static bool create_write_ehdr(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *
 		.e_shnum = layout->shnum,
 		.e_shstrndx = layout->shnum - 1,
 	};
-	memcpy(ehdr.e_ident, ELFMAG, SELFMAG);
+	memcpy(ehdr.e_ident, CREATE_MAGIC, SELFMAG);
 	ehdr.e_ident[EI_CLASS] = CREATE_CLASS;
 	ehdr.e_ident[EI_DATA] = ELFDATA2LSB;
 	ehdr.e_ident[EI_VERSION] = EV_CURRENT;
-	ehdr.e_ident[EI_OSABI] = ELFOSABI_NONE;
+	ehdr.e_ident[EI_OSABI] = CREATE_OSABI;
+	ehdr.e_ident[EI_ABIVERSION] = CREATE_ABIVERSION;
 	return create_write_ehdr_s(b, offset, &ehdr, false);
 }
 
@@ -290,12 +319,24 @@ static bool create_write_shstrtab(RZ_NONNULL RzBuffer *b, RZ_NONNULL const Creat
 static bool create_write_headers(RZ_NONNULL RzBuffer *b, RZ_NONNULL const CreateLayout *layout) {
 	ut64 offset = 0;
 	const ut64 code_end = layout->code_offset + layout->code_size;
-	if (!create_write_ehdr(b, &offset, layout) ||
-		!create_write_phdr(b, &offset, PT_LOAD, PF_R | PF_X, 0, layout->base, code_end, layout->page_size) ||
-		(layout->has_data && !create_write_phdr(b, &offset, PT_LOAD, PF_R | PF_W, layout->data_offset, layout->data_vaddr, layout->data_size, layout->page_size)) ||
-		!create_write_phdr(b, &offset, PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, CREATE_STACK_ALIGN)) {
+	if (!create_write_ehdr(b, &offset, layout)) {
 		return false;
 	}
+#if RZ_BIN_CGC
+	const ut64 phdrs_size = layout->phnum * CREATE_SIZEOF_PHDR;
+	if (!create_write_phdr(b, &offset, PT_PHDR, PF_R, CREATE_SIZEOF_EHDR, layout->base + CREATE_SIZEOF_EHDR, phdrs_size, CREATE_WORD_ALIGN)) {
+		return false;
+	}
+#endif
+	if (!create_write_phdr(b, &offset, PT_LOAD, PF_R | PF_X, 0, layout->base, code_end, layout->page_size) ||
+		(layout->has_data && !create_write_phdr(b, &offset, PT_LOAD, PF_R | PF_W, layout->data_offset, layout->data_vaddr, layout->data_size, layout->page_size))) {
+		return false;
+	}
+#if !RZ_BIN_CGC
+	if (!create_write_phdr(b, &offset, PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, CREATE_STACK_ALIGN)) {
+		return false;
+	}
+#endif
 
 	offset = layout->shoff;
 	if (!create_write_shstrtab(b, layout) ||
@@ -307,21 +348,21 @@ static bool create_write_headers(RZ_NONNULL RzBuffer *b, RZ_NONNULL const Create
 		return false;
 	}
 	if (offset != layout->file_size) {
-		RZ_LOG_ERROR("elf: the section headers end at 0x%" PFMT64x " instead of 0x%" PFMT64x "\n", offset, layout->file_size);
+		RZ_LOG_ERROR(CREATE_MODULE ": the section headers end at 0x%" PFMT64x " instead of 0x%" PFMT64x "\n", offset, layout->file_size);
 		return false;
 	}
 	return true;
 }
 
 /**
- * \brief Creates a minimal ELF executable that runs the given code
+ * \brief Creates a minimal ELF executable (cgc: DECREE executable) that runs the given code
  * \param bin The RzBin instance, unused
  * \param code The code, at the entry point in the .text section
  * \param codelen The size of the code
  * \param data The data, in the .data section; can be NULL
  * \param datalen The size of the data
  * \param opt The architecture and bits of the executable: x86 or arm, with 32 bits for
- *        elf (16 is accepted for arm) and 64 bits for elf64
+ *        elf (16 is accepted for arm) and 64 bits for elf64; only x86 with 32 bits for cgc
  * \return The file, or NULL on failure
  *
  * See the head of this file for the layout of the executable.
@@ -347,7 +388,7 @@ RZ_IPI RZ_OWN RzBuffer *CREATE_FUNCTION(RZ_NULLABLE RzBin *bin, RZ_NULLABLE cons
 	if (!create_write_headers(b, &layout) ||
 		(codelen && !rz_buf_write_offset(b, &code_offset, (ut8 *)code, codelen)) ||
 		(datalen && !rz_buf_write_offset(b, &data_offset, (ut8 *)data, datalen))) {
-		RZ_LOG_ERROR("elf: cannot write the binary\n");
+		RZ_LOG_ERROR(CREATE_MODULE ": cannot write the binary\n");
 		rz_buf_free(b);
 		return NULL;
 	}
