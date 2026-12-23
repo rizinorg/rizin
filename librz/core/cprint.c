@@ -254,24 +254,23 @@ static inline void fix_size_from_format(const RzCorePrintFormatType format, ut8 
 	*size = sizes[*size];
 }
 
-static inline void len_fixup(RzCore *core, ut64 *addr, int *len) {
-	if (!len) {
-		return;
-	}
+static inline bool len_fixup(RzCore *core, ut64 *addr, RZ_NONNULL int *len) {
 	bool is_positive = *len > 0;
-	if (RZ_ABS(*len) > core->blocksize_max) {
-		RZ_LOG_ERROR("this <len> is too big (0x%" PFMT32x
-			     " < 0x%" PFMT32x ").",
-			*len, core->blocksize_max);
-		*len = (int)core->blocksize_max;
+	ut64 abs_len = *len < 0 ? (ut64)(-(st64)*len) : (ut64)*len;
+	if (abs_len > core->blocksize_max || abs_len > ST32_MAX) {
+		RZ_LOG_ERROR("this <len> is too big (0x%" PFMT64x
+			     " > 0x%" PFMT32x ").\n",
+			abs_len, core->blocksize_max);
+		return false;
 	}
 	if (is_positive) {
-		return;
+		return true;
 	}
-	*len = RZ_ABS(*len);
+	*len = (int)abs_len;
 	if (addr) {
 		*addr = *addr - *len;
 	}
+	return true;
 }
 
 /**
@@ -290,7 +289,9 @@ RZ_API RZ_OWN char *rz_core_print_dump_str(RZ_NONNULL RzCore *core, RzOutputMode
 	if (!base) {
 		return NULL;
 	}
-	len_fixup(core, &addr, &len);
+	if (!len_fixup(core, &addr, &len)) {
+		return NULL;
+	}
 	ut8 *buffer = malloc(len);
 	if (!buffer) {
 		return NULL;
@@ -351,7 +352,10 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_or_hexdiff_str(RZ_NONNULL RzCore *core
 	ut64 from = rz_config_get_i(core->config, "diff.from");
 	ut64 to = rz_config_get_i(core->config, "diff.to");
 	if (from == to && !from) {
-		len_fixup(core, &addr, &len);
+		if (!len_fixup(core, &addr, &len)) {
+			print->use_comments = old_use_comments;
+			return NULL;
+		}
 		ut8 *buffer = malloc(len);
 		if (!buffer) {
 			return NULL;
@@ -422,7 +426,9 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_byline_str(RZ_NONNULL RzCore *core, bo
 	if (!len) {
 		return NULL;
 	}
-	len_fixup(core, &addr, &len);
+	if (!len_fixup(core, &addr, &len)) {
+		return NULL;
+	}
 	ut8 *buffer = malloc(len);
 	if (!buffer) {
 		return NULL;
