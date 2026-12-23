@@ -257,6 +257,24 @@ static void __replaceRegisters(RzReg *reg, char *s, bool x86) {
 }
 
 /**
+ * \brief Checks if the number in [\p start, \p end) has a suffix that RzNum reads as a unit.
+ *
+ * In Lua assembly "2k" is the constant with the index 2 and not 2048.
+ */
+static bool has_unit_suffix(RZ_NONNULL const char *start, RZ_NONNULL const char *end) {
+	return end > start && strchr("kKmMgG", end[-1]);
+}
+
+/**
+ * \brief Checks if \p hint changes how the number at the index \p idx is shown.
+ *
+ * In functions with 16 or 32 bits every instruction has a hint, but most of them only set the bits.
+ */
+static bool has_number_hint(RZ_NULLABLE const RzAnalysisHint *hint, int idx) {
+	return hint && hint->nword == idx && (hint->offset || hint->enum_name || hint->immbase);
+}
+
+/**
  * \brief Checks if the given asm string is an x86 "lea" instruction.
  *
  * \param asm_str The asm string.
@@ -338,6 +356,10 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 			for (ptr2 = ptr; *ptr2 && (*ptr2 != ']' && (*ptr2 != '\x1b') && !IS_SEPARATOR(*ptr2)); ptr2++) {
 				;
 			}
+		}
+		if (has_unit_suffix(ptr, ptr2)) {
+			ptr = ptr2;
+			continue;
 		}
 		// Evaluate only the number token, not the trailing operand
 		// syntax (']', separators, comments) that follows it. ptr2 is
@@ -533,14 +555,9 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				}
 			}
 		}
-		if (hint && !c16x) {
+		if (!c16x && has_number_hint(hint, count)) {
 			char *num_start = ptr;
 			char *num_end = ptr2;
-			const int nw = hint->nword;
-			if (count != nw) {
-				ptr = ptr2;
-				continue;
-			}
 			int pnumleft, immbase = hint->immbase;
 			char num[256] = { 0 }, *pnum, *tmp;
 			int tmp_count;
@@ -556,8 +573,9 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 			*pnum = 0;
 			switch (immbase) {
 			case 0:
-				// do nothing
-				break;
+				// The enum has no such member
+				ptr = ptr2;
+				continue;
 			case 1: // hack for ascii
 				tmp_count = 0;
 				for (tmp = data; tmp < num_start; tmp++) {

@@ -454,6 +454,61 @@ bool test_rz_parse_filter_x86_no_float_prefix(void) {
 	mu_end;
 }
 
+// Like check_filter(), but with an analysis hint.
+static bool check_filter_hint(FilterSubstCtx *ctx, const char *parser, RzAnalysisHint *hint, const char *data, const char *expected) {
+	mu_assert_true(rz_parse_use(ctx->p, parser), "select parser");
+	char str[1024];
+	memset(str, 0xff, sizeof(str));
+	char *in = rz_str_dup(data);
+	rz_parse_filter(ctx->p, 0x1000, ctx->flags, hint, in, str, sizeof(str), false);
+	free(in);
+	mu_assert_streq(str, expected, data);
+	return true;
+}
+
+// Functions with 16 or 32 bits have a hint for each instruction that only
+// contains the bits. It used to cut off the text after the first number and to
+// end the search for addresses there.
+bool test_rz_parse_filter_hint_without_number(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+
+	static const struct {
+		const char *parser;
+		const char *in;
+		const char *out;
+	} tests[] = {
+		{ "x86.pseudo", "call far 0x0033:0x7efd1a98", "call far 0x0033:0x7efd1a98" },
+		{ "m68k.pseudo", "move.l 0x100.w, d0", "move.l 0x100.w, d0" },
+		{ "luac.pseudo", "return r2, ... ,r[1+1-2]", "return r2, ... ,r[1+1-2]" },
+		{ "x86.pseudo", "mov dword [esp + 4], 0x8000", "mov dword [esp + 4], loc.sub_8000" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzAnalysisHint hint = { .bits = 32 };
+		if (!check_filter_hint(&ctx, tests[i].parser, &hint, tests[i].in, tests[i].out)) {
+			return false;
+		}
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// "2k" is a constant in Lua assembly. RzNum reads it as 2048.
+bool test_rz_parse_filter_unit_suffix(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	mu_assert_notnull(rz_flag_set(ctx.flags, "loc.sub_800", 2048, 1), "set flag at 2048");
+	RzAnalysisHint hint = { .immbase = 16 };
+	const char *in = "r0 := r0 (self), 2k := r0[2k]";
+	if (!check_filter(&ctx, "luac.pseudo", in, in) ||
+		!check_filter_hint(&ctx, "luac.pseudo", &hint, in, in) ||
+		!check_filter(&ctx, "luac.pseudo", "r0 := 2048", "r0 := loc.sub_800")) {
+		return false;
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_parse_filter_ansi_truncation_no_partial_escape);
 	mu_run_test(test_rz_parse_filter_ansi_truncation_realistic_symbol);
@@ -466,6 +521,8 @@ int all_tests() {
 	mu_run_test(test_rz_parse_filter_m68k_float_plain);
 	mu_run_test(test_rz_parse_filter_ansi_float);
 	mu_run_test(test_rz_parse_filter_x86_no_float_prefix);
+	mu_run_test(test_rz_parse_filter_hint_without_number);
+	mu_run_test(test_rz_parse_filter_unit_suffix);
 	return tests_passed != tests_run;
 }
 
