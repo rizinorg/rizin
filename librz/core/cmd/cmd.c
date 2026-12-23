@@ -564,7 +564,7 @@ RZ_IPI void rz_core_cmd_set_diagnostics(RZ_NONNULL RzCore *core, bool enabled) {
 	}
 }
 
-static bool cmd_capture_is_owner(const RzCore *core, const struct rz_core_cmd_capture_t *cap) {
+static bool cmd_capture_is_owner(RzCore *core, const struct rz_core_cmd_capture_t *cap) {
 	return cap && cap->owner_task == rz_core_task_self(&core->tasks);
 }
 
