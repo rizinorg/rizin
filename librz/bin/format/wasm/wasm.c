@@ -831,7 +831,7 @@ RzBinWasmObj *rz_bin_wasm_init(RzBinFile *bf, RzBuffer *buf) {
 		return NULL;
 	}
 	bin->buf = rz_buf_ref(buf);
-	bin->size = (ut32)rz_buf_size(bf->buf);
+	bin->size = rz_buf_size(buf);
 	bin->g_sections = rz_bin_wasm_get_sections(bin);
 	// TODO: recursive invocation more natural with streamed parsing
 	// but dependency problems when sections are disordered (against spec)

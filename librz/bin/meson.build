@@ -314,6 +314,8 @@ rz_bin_sources = [
   'format/cart/cart.c',
   'format/te/te.c',
   'format/wasm/wasm.c',
+  'format/wasm/wasm_create.c',
+  'format/wasm/wasm_structs.c',
 
   'pdb/cab_extract.c',
   'pdb/dbi.c',
