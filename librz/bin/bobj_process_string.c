@@ -44,7 +44,7 @@ static bool delphi_is_valid_utf16(const ut8 *buf, ut32 slen) {
 	return true;
 }
 
-static bool delphi_push_string(RzPVector *strings, RzSetU *seen_paddr, ut64 paddr, ut64 vaddr, ut32 size, ut32 length, RzStrEnc type, RZ_OWN char *text) {
+static bool delphi_push_string(RzPVector /*<RzBinString *>*/ *strings, RzSetU *seen_paddr, ut64 paddr, ut64 vaddr, ut32 size, ut32 length, RzStrEnc type, RZ_OWN char *text) {
 	if (!text) {
 		return false;
 	}
@@ -67,7 +67,7 @@ static bool delphi_push_string(RzPVector *strings, RzSetU *seen_paddr, ut64 padd
 	return true;
 }
 
-static void delphi_collect_literal_strings(RzBinFile *bf, RzBinObject *o, RzPVector *strings, size_t min_len) {
+static void delphi_collect_literal_strings(RzBinFile *bf, RzBinObject *o, RzPVector /*<RzBinString *>*/ *strings, size_t min_len) {
 	if (!bf || !bf->buf || !o->sections || !strings) {
 		return;
 	}
