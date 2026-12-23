@@ -45,3 +45,326 @@ d2 = 0x489d1884
 EOF
 RUN
 
+NAME=ftoq31 exact results, saturation and special operands
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+wx 4b8511d1
+aezi; aezv d5 0x3f000000; aezv d8 0x0; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0xbf800000; aezv d8 0x0; aezv PSW 0x84000000; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x3f800000; aezv d8 0xfffffe01; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x30000000; aezv d8 0x1f1; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x3f800000; aezv d8 0x0; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0xff800000; aezv d8 0x0; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x7fc00000; aezv d8 0x0; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x7fffff; aezv d8 0x100; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+EOF
+EXPECT=<<EOF
+d5 = 0x3f000000
+d8 = 0x0
+PSW = 0x0
+ d13: 0x40000000
+ PSW: 0x00000000
+d5 = 0xbf800000
+d8 = 0x0
+PSW = 0x84000000
+ d13: 0x80000000
+ PSW: 0x04000000
+d5 = 0x3f800000
+d8 = 0xfffffe01
+PSW = 0x0
+ d13: 0x40000000
+ PSW: 0x00000000
+d5 = 0x30000000
+d8 = 0x1f1
+PSW = 0x0
+ d13: 0x00008000
+ PSW: 0x00000000
+d5 = 0x3f800000
+d8 = 0x0
+PSW = 0x0
+ d13: 0x7fffffff
+ PSW: 0xc0000000
+d5 = 0xff800000
+d8 = 0x0
+PSW = 0x0
+ d13: 0x80000000
+ PSW: 0xc0000000
+d5 = 0x7fc00000
+d8 = 0x0
+PSW = 0x0
+ d13: 0x00000000
+ PSW: 0xc0000000
+d5 = 0x7fffff
+d8 = 0x100
+PSW = 0x0
+ d13: 0x00000000
+ PSW: 0x00000000
+EOF
+RUN
+
+NAME=ftoq31 rounds with PSW.RM
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+wx 4b8511d1
+aezi; aezv d5 0xb0400000; aezv d8 0x0; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0xb0400000; aezv d8 0x0; aezv PSW 0x1000000; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0xb0400000; aezv d8 0x0; aezv PSW 0x2000000; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0xb0400000; aezv d8 0x0; aezv PSW 0x3000000; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x30a00000; aezv d8 0x0; aezv PSW 0x0; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x30a00000; aezv d8 0x0; aezv PSW 0x1000000; aezs; aezv d13; aezv PSW
+aezi; aezv d5 0x30a00000; aezv d8 0x0; aezv PSW 0x40000000; aezs; aezv d13; aezv PSW
+EOF
+EXPECT=<<EOF
+d5 = 0xb0400000
+d8 = 0x0
+PSW = 0x0
+ d13: 0xfffffffe
+ PSW: 0x84000000
+d5 = 0xb0400000
+d8 = 0x0
+PSW = 0x1000000
+ d13: 0xffffffff
+ PSW: 0x85000000
+d5 = 0xb0400000
+d8 = 0x0
+PSW = 0x2000000
+ d13: 0xfffffffe
+ PSW: 0x86000000
+d5 = 0xb0400000
+d8 = 0x0
+PSW = 0x3000000
+ d13: 0xffffffff
+ PSW: 0x87000000
+d5 = 0x30a00000
+d8 = 0x0
+PSW = 0x0
+ d13: 0x00000002
+ PSW: 0x84000000
+d5 = 0x30a00000
+d8 = 0x0
+PSW = 0x1000000
+ d13: 0x00000003
+ PSW: 0x85000000
+d5 = 0x30a00000
+d8 = 0x0
+PSW = 0x40000000
+ d13: 0x00000002
+ PSW: 0xc4000000
+EOF
+RUN
+
+NAME=ftoq31z rounds toward zero
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+wx 4bc28191
+aezi; aezv d2 0xb0400000; aezv d12 0x0; aezv PSW 0x2000000; aezs; aezv d9; aezv PSW
+aezi; aezv d2 0x30a00000; aezv d12 0x0; aezv PSW 0x1000000; aezs; aezv d9; aezv PSW
+aezi; aezv d2 0xbf000000; aezv d12 0x1ff; aezv PSW 0x0; aezs; aezv d9; aezv PSW
+aezi; aezv d2 0xbf800001; aezv d12 0x0; aezv PSW 0x0; aezs; aezv d9; aezv PSW
+aezi; aezv d2 0x3f800000; aezv d12 0x0; aezv PSW 0x0; aezs; aezv d9; aezv PSW
+aezi; aezv d2 0x7fc00000; aezv d12 0x0; aezv PSW 0x0; aezs; aezv d9; aezv PSW
+EOF
+EXPECT=<<EOF
+d2 = 0xb0400000
+d12 = 0x0
+PSW = 0x2000000
+ d9: 0xffffffff
+ PSW: 0x86000000
+d2 = 0x30a00000
+d12 = 0x0
+PSW = 0x1000000
+ d9: 0x00000002
+ PSW: 0x85000000
+d2 = 0xbf000000
+d12 = 0x1ff
+PSW = 0x0
+ d9: 0x80000000
+ PSW: 0x00000000
+d2 = 0xbf800001
+d12 = 0x0
+PSW = 0x0
+ d9: 0x80000000
+ PSW: 0xc0000000
+d2 = 0x3f800000
+d12 = 0x0
+PSW = 0x0
+ d9: 0x7fffffff
+ PSW: 0xc0000000
+d2 = 0x7fc00000
+d12 = 0x0
+PSW = 0x0
+ d9: 0x00000000
+ PSW: 0xc0000000
+EOF
+RUN
+
+NAME=q31tof exact results, underflow and overflow
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+wx 4ba451c1
+aezi; aezv d4 0x40000000; aezv d10 0x0; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x80000000; aezv d10 0xfffffe01; aezv PSW 0x84000000; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x1; aezv d10 0x1f; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x0; aezv d10 0x100; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x80000000; aezv d10 0x182; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x80000000; aezv d10 0x181; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x40000000; aezv d10 0xff; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x7fffffff; aezv d10 0x182; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+EOF
+EXPECT=<<EOF
+d4 = 0x40000000
+d10 = 0x0
+PSW = 0x0
+ d12: 0x3f000000
+ PSW: 0x00000000
+d4 = 0x80000000
+d10 = 0xfffffe01
+PSW = 0x84000000
+ d12: 0xc0000000
+ PSW: 0x04000000
+d4 = 0x1
+d10 = 0x1f
+PSW = 0x0
+ d12: 0x3f800000
+ PSW: 0x00000000
+d4 = 0x0
+d10 = 0x100
+PSW = 0x0
+ d12: 0x00000000
+ PSW: 0x00000000
+d4 = 0x80000000
+d10 = 0x182
+PSW = 0x0
+ d12: 0x80800000
+ PSW: 0x00000000
+d4 = 0x80000000
+d10 = 0x181
+PSW = 0x0
+ d12: 0x80000000
+ PSW: 0x8c000000
+d4 = 0x40000000
+d10 = 0xff
+PSW = 0x0
+ d12: 0x7f800000
+ PSW: 0x84000000
+d4 = 0x7fffffff
+d10 = 0x182
+PSW = 0x0
+ d12: 0x00800000
+ PSW: 0x8c000000
+EOF
+RUN
+
+NAME=q31tof rounds with PSW.RM
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+wx 4ba451c1
+aezi; aezv d4 0x7fffffff; aezv d10 0x0; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x7fffffff; aezv d10 0x0; aezv PSW 0x1000000; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x7fffffff; aezv d10 0x0; aezv PSW 0x2000000; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x7fffffff; aezv d10 0x0; aezv PSW 0x3000000; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x80000001; aezv d10 0x0; aezv PSW 0x2000000; aezs; aezv d12; aezv PSW
+aezi; aezv d4 0x80000001; aezv d10 0x0; aezv PSW 0x1000000; aezs; aezv d12; aezv PSW
+EOF
+EXPECT=<<EOF
+d4 = 0x7fffffff
+d10 = 0x0
+PSW = 0x0
+ d12: 0x3f800000
+ PSW: 0x84000000
+d4 = 0x7fffffff
+d10 = 0x0
+PSW = 0x1000000
+ d12: 0x3f800000
+ PSW: 0x85000000
+d4 = 0x7fffffff
+d10 = 0x0
+PSW = 0x2000000
+ d12: 0x3f7fffff
+ PSW: 0x86000000
+d4 = 0x7fffffff
+d10 = 0x0
+PSW = 0x3000000
+ d12: 0x3f7fffff
+ PSW: 0x87000000
+d4 = 0x80000001
+d10 = 0x0
+PSW = 0x2000000
+ d12: 0xbf800000
+ PSW: 0x86000000
+d4 = 0x80000001
+d10 = 0x0
+PSW = 0x1000000
+ d12: 0xbf7fffff
+ PSW: 0x85000000
+EOF
+RUN
+
+NAME=ftoi, ftoiz, ftou and ftouz results and flags
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+wx 4b0301c1 # ftoi d12, d3
+aezi; aezv d3 0xbf800000; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+aezi; aezv d3 0xbfc00000; aezv PSW 0x1000000; aezs; aezv d12; aezv PSW
+aezi; aezv d3 0x4f000000; aezv PSW 0x0; aezs; aezv d12; aezv PSW
+wx 4b0831a1 # ftoiz d10, d8
+aezi; aezv d8 0xbfc00000; aezv PSW 0x2000000; aezs; aezv d10; aezv PSW
+aezi; aezv d8 0x7fc00000; aezv PSW 0x0; aezs; aezv d10; aezv PSW
+wx 4b082111 # ftou d1, d8
+aezi; aezv d8 0x3fc00000; aezv PSW 0x0; aezs; aezv d1; aezv PSW
+aezi; aezv d8 0xbf800000; aezv PSW 0x0; aezs; aezv d1; aezv PSW
+wx 4b0371b1 # ftouz d11, d3
+aezi; aezv d3 0x3fc00000; aezv PSW 0x0; aezs; aezv d11; aezv PSW
+aezi; aezv d3 0x4f800000; aezv PSW 0x0; aezs; aezv d11; aezv PSW
+EOF
+EXPECT=<<EOF
+d3 = 0xbf800000
+PSW = 0x0
+ d12: 0xffffffff
+ PSW: 0x00000000
+d3 = 0xbfc00000
+PSW = 0x1000000
+ d12: 0xffffffff
+ PSW: 0x85000000
+d3 = 0x4f000000
+PSW = 0x0
+ d12: 0x7fffffff
+ PSW: 0xc0000000
+d8 = 0xbfc00000
+PSW = 0x2000000
+ d10: 0xffffffff
+ PSW: 0x86000000
+d8 = 0x7fc00000
+PSW = 0x0
+ d10: 0x00000000
+ PSW: 0xc0000000
+d8 = 0x3fc00000
+PSW = 0x0
+ d1: 0x00000002
+ PSW: 0x84000000
+d8 = 0xbf800000
+PSW = 0x0
+ d1: 0x00000000
+ PSW: 0xc0000000
+d3 = 0x3fc00000
+PSW = 0x0
+ d11: 0x00000001
+ PSW: 0x84000000
+d3 = 0x4f800000
+PSW = 0x0
+ d11: 0xffffffff
+ PSW: 0xc0000000
+EOF
+RUN

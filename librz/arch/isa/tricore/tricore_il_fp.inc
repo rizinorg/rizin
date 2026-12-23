@@ -96,6 +96,17 @@ static RzILOpBool *not_in(RZ_NONNULL const char *k, st64 min, st64 max) {
 #define set_FS_or_FI_FV_FU_FX set_PSW_FSb(f_op2_chain4(rz_il_op_new_bool_or, VARG("set_FI"), VARG("set_FV"), VARG("set_FU"), VARG("set_FX")))
 
 /**
+ * \brief Updates the PSW after the conversion of the 64 bit float variable \p k to an integer in the range \p min - \p max
+ *
+ * \p result is the converted value as a 64 bit float. The result of an invalid conversion is not reported as inexact.
+ */
+static RzILOpEffect *set_status_f2i(RZ_NONNULL const char *k, st64 min, st64 max, RZ_NONNULL RZ_OWN RzILOpFloat *result) {
+	return SEQ3(set_FPU(FI, not_in(k, min, max)),
+		set_FPU(FX, AND(INV(VARG("set_FI")), FNE(VARL(k), result))),
+		set_PSW_FSb(OR(VARG("set_FX"), VARG("set_FI"))));
+}
+
+/**
  * \brief Convert single precision to a half precision
  *
  * Convert the contents of data register D[a] from IEEE-754-2008 32-bit single precision floating point to IEEE-754-2008
@@ -180,9 +191,7 @@ static RzAnalysisLiftedILOp ftoi(RzAsmTriCoreContext *ctx) {
 		SETL("_fa", _32F64(VARG(R(1)))),
 		SETL("_result_i", minmax("_fa", ST32_MIN, ST32_MAX, round_to_integer(VARL("_fa"), PSW_RM()))),
 		SETG(R(0), VARL("_result_i")),
-		SEQ3(set_FPU(FI, not_in("_fa", ST32_MIN, ST32_MAX)),
-			set_FPU(FX, FNE(VARL("_fa"), SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i")))),
-			set_PSW_FSb(OR(VARG("set_FX"), VARG("set_FI")))));
+		set_status_f2i("_fa", ST32_MIN, ST32_MAX, SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i"))));
 }
 
 /**
@@ -198,9 +207,7 @@ static RzAnalysisLiftedILOp ftoiz(RzAsmTriCoreContext *ctx) {
 		SETL("_fa", _32F64(VARG(R(1)))),
 		SETL("_result_i", minmax("_fa", ST32_MIN, ST32_MAX, F2SINT32(VARL("_fa"), RZ_FLOAT_RMODE_RTZ))),
 		SETG(R(0), VARL("_result_i")),
-		SEQ3(set_FPU(FI, not_in("_fa", ST32_MIN, ST32_MAX)),
-			set_FPU(FX, FNE(VARL("_fa"), SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i")))),
-			set_PSW_FSb(OR(VARG("set_FX"), VARG("set_FI")))));
+		set_status_f2i("_fa", ST32_MIN, ST32_MAX, SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i"))));
 }
 
 /**
@@ -224,9 +231,7 @@ static RzAnalysisLiftedILOp ftou(RzAsmTriCoreContext *ctx) {
 		SETL("_fa", _32F64(VARG(R(1)))),
 		SETL("_result_i", minmax("_fa", 0, UT32_MAX, round_to_unsigned(VARL("_fa"), PSW_RM()))),
 		SETG(R(0), VARL("_result_i")),
-		SEQ3(set_FPU(FI, not_in("_fa", 0, UT32_MAX)),
-			set_FPU(FX, FNE(VARL("_fa"), INT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i")))),
-			set_PSW_FSb(OR(VARG("set_FX"), VARG("set_FI")))));
+		set_status_f2i("_fa", 0, UT32_MAX, INT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i"))));
 }
 
 static RzAnalysisLiftedILOp ftouz(RzAsmTriCoreContext *ctx) {
@@ -234,9 +239,7 @@ static RzAnalysisLiftedILOp ftouz(RzAsmTriCoreContext *ctx) {
 		SETL("_fa", _32F64(VARG(R(1)))),
 		SETL("_result_i", minmax("_fa", 0, UT32_MAX, F2UINT32(VARL("_fa"), RZ_FLOAT_RMODE_RTZ))),
 		SETG(R(0), VARL("_result_i")),
-		SEQ3(set_FPU(FI, not_in("_fa", 0, UT32_MAX)),
-			set_FPU(FX, FNE(VARL("_fa"), INT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i")))),
-			set_PSW_FSb(OR(VARG("set_FX"), VARG("set_FI")))));
+		set_status_f2i("_fa", 0, UT32_MAX, INT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i"))));
 }
 
 static RzAnalysisLiftedILOp utof(RzAsmTriCoreContext *ctx) {
@@ -265,9 +268,7 @@ static RzAnalysisLiftedILOp ftoq31(RzAsmTriCoreContext *ctx) {
 		SETL("_scaled", FMUL(0, denorm_to_zere64(_32F64(VARG(R(1)))), power_of_2(VARG(R(2)), 31, true))),
 		SETL("_result_i", minmax("_scaled", ST32_MIN, ST32_MAX, round_to_integer(VARL("_scaled"), PSW_RM()))),
 		SETG(R(0), VARL("_result_i")),
-		SEQ3(set_FPU(FI, not_in("_scaled", ST32_MIN, ST32_MAX)),
-			set_FPU(FX, FNE(VARL("_scaled"), SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i")))),
-			set_PSW_FSb(OR(VARG("set_FX"), VARG("set_FI")))));
+		set_status_f2i("_scaled", ST32_MIN, ST32_MAX, SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i"))));
 }
 
 static RzAnalysisLiftedILOp ftoq31z(RzAsmTriCoreContext *ctx) {
@@ -275,9 +276,7 @@ static RzAnalysisLiftedILOp ftoq31z(RzAsmTriCoreContext *ctx) {
 		SETL("_scaled", FMUL(0, denorm_to_zere64(_32F64(VARG(R(1)))), power_of_2(VARG(R(2)), 31, true))),
 		SETL("_result_i", minmax("_scaled", ST32_MIN, ST32_MAX, F2SINT32(VARL("_scaled"), RZ_FLOAT_RMODE_RTZ))),
 		SETG(R(0), VARL("_result_i")),
-		SEQ3(set_FPU(FI, not_in("_scaled", ST32_MIN, ST32_MAX)),
-			set_FPU(FX, FNE(VARL("_scaled"), SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i")))),
-			set_PSW_FSb(OR(VARG("set_FX"), VARG("set_FI")))));
+		set_status_f2i("_scaled", ST32_MIN, ST32_MAX, SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARL("_result_i"))));
 }
 
 /**
@@ -287,11 +286,14 @@ static RzAnalysisLiftedILOp ftoq31z(RzAsmTriCoreContext *ctx) {
  * rounded_result = ieee754_round(precise_result, PSW.RM);
  * result = ieee754_32bit_format(rounded_result);
  * D[c] = result[31:0];
+ *
+ * A subnormal result is replaced with a zero of the same sign.
  */
 static RzAnalysisLiftedILOp q31tof(RzAsmTriCoreContext *ctx) {
-	return SEQ4(
+	return SEQ5(
 		SETL("_precise_result", FMUL(0, SINT2F(RZ_FLOAT_IEEE754_BIN_64, 0, VARG(R(1))), power_of_2(VARG(R(2)), -31, false))),
-		SETL("_result", FCAST32(FCONVERT, RZ_FLOAT_IEEE754_BIN_32, VARL("_precise_result"), PSW_RM())),
+		SETL("_rounded_result", FCAST32(FCONVERT, RZ_FLOAT_IEEE754_BIN_32, VARL("_precise_result"), PSW_RM())),
+		SETL("_result", denorm_to_zere_(F32, VARL("_rounded_result"))),
 		SETG(R(0), F2BV(VARL("_result"))),
 		SEQ3(set_FPU(FX, FNE(VARL("_precise_result"), F3264(VARL("_result")))),
 			set_FPU(FU, AND(INV(IS_FZERO(VARL("_precise_result"))), FLT(FABS(VARL("_precise_result")), F64(0x1p-126)))),
