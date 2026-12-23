@@ -509,6 +509,276 @@ bool test_rz_parse_filter_unit_suffix(void) {
 	mu_end;
 }
 
+// Set up a second address, so that instructions can have two of them.
+static bool filter_two_addresses_ctx_init(FilterSubstCtx *ctx) {
+	if (!filter_subst_ctx_init(ctx)) {
+		return false;
+	}
+	ctx->p->label_get = rz_analysis_function_get_label_at;
+	return rz_flag_set(ctx->flags, "loc.sub_9000", 0x9000, 1) != NULL;
+}
+
+// Only the leftmost address used to be replaced.
+bool test_rz_parse_filter_all_flags(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+
+	static const struct {
+		const char *in;
+		const char *out;
+	} tests[] = {
+		{ "mov dword [0x8000], 0x9000", "mov dword [loc.sub_8000], loc.sub_9000" },
+		{ "mov dword [0x8000], 0x8000", "mov dword [loc.sub_8000], loc.sub_8000" },
+		// Numbers that are no addresses do not end the search
+		{ "enter 0x10, 0x7777, 0x8000, 0x7777, 0x9000", "enter 0x10, 0x7777, loc.sub_8000, 0x7777, loc.sub_9000" },
+		{ "mov dword [0x8000], 0x10", "mov dword [loc.sub_8000], 0x10" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		if (!check_filter(&ctx, "x86.pseudo", tests[i].in, tests[i].out)) {
+			return false;
+		}
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+bool test_rz_parse_filter_all_flags_ansi(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+
+	static const char *in_toks[] = { "mov", " ", "dword", " [", "0x8000", "], ", "0x9000" };
+	static const char *out_toks[] = { "mov", " ", "dword", " [", "loc.sub_8000", "], ", "loc.sub_9000" };
+	RzStrBuf in, out;
+	rz_strbuf_init(&in);
+	rz_strbuf_init(&out);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(in_toks); i++) {
+		append_colored_token(&in, in_toks[i]);
+		append_colored_token(&out, out_toks[i]);
+	}
+	if (!check_filter(&ctx, "x86.pseudo", rz_strbuf_get(&in), rz_strbuf_get(&out))) {
+		return false;
+	}
+	rz_strbuf_fini(&in);
+	rz_strbuf_fini(&out);
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// Without flags the parser still knows the functions.
+static bool check_filter_no_flags(FilterSubstCtx *ctx, const char *data, const char *expected) {
+	char str[64];
+	char *in = rz_str_dup(data);
+	rz_parse_filter(ctx->p, 0x1000, NULL, NULL, in, str, sizeof(str), false);
+	free(in);
+	mu_assert_streq(str, expected, data);
+	return true;
+}
+
+bool test_rz_parse_filter_all_functions_and_labels(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(ctx.analysis, "fcn.a000", 0xa000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	RzAnalysisBlock *block = rz_analysis_create_block(ctx.analysis, 0xa000, 0x100);
+	mu_assert_notnull(block, "create block");
+	rz_analysis_function_add_block(fcn, block);
+	rz_analysis_block_unref(block);
+	mu_assert_true(rz_analysis_function_set_label(fcn, "again", 0xa010), "set label");
+
+	if (!check_filter(&ctx, "x86.pseudo", "mov dword [0xa000], 0x8000", "mov dword [fcn.a000], loc.sub_8000") ||
+		!check_filter(&ctx, "x86.pseudo", "mov dword [0x8000], 0xa000", "mov dword [loc.sub_8000], fcn.a000") ||
+		!check_filter(&ctx, "x86.pseudo", "mov dword [0xa010], 0x8000", "mov dword [.again], loc.sub_8000") ||
+		!check_filter_no_flags(&ctx, "mov dword [0x8000], 0xa000", "mov dword [0x8000], fcn.a000")) {
+		return false;
+	}
+
+	// Labels have no flagspace that could exclude them.
+	ctx.p->flagspace = rz_flag_space_set(ctx.flags, "ports");
+	mu_assert_notnull(ctx.p->flagspace, "flagspace");
+	if (!check_filter(&ctx, "x86.pseudo", "jmp 0xa010", "jmp .again")) {
+		return false;
+	}
+	ctx.p->notin_flagspace = ctx.p->flagspace;
+	if (!check_filter(&ctx, "x86.pseudo", "jmp 0xa010", "jmp .again")) {
+		return false;
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// The names can contain numbers, which are not operands.
+bool test_rz_parse_filter_numbers_in_names(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+	RzFlagItem *item = rz_flag_set(ctx.flags, "sym.array", 0xa000, 1);
+	mu_assert_notnull(item, "set flag at 0xa000");
+	rz_flag_item_set_realname(ctx.flags, item, "array<int, 0x9000>");
+	ctx.flags->realnames = true;
+
+	if (!check_filter(&ctx, "x86.pseudo", "mov dword [0xa000], 0x8000", "mov dword [array<int, 0x9000>], loc.sub_8000")) {
+		return false;
+	}
+	// They are not counted for the hints either.
+	RzAnalysisHint hint = { .immbase = 10, .nword = 1 };
+	if (!check_filter_hint(&ctx, "x86.pseudo", &hint, "mov dword [0xa000], 0x10", "mov dword [array<int, 0x9000>], 16")) {
+		return false;
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// A flag in front of the number with the hint used to disable the hint, and
+// the hint used to disable the flags after it.
+bool test_rz_parse_filter_hints_and_flags(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+	mu_assert_notnull(rz_flag_set(ctx.flags, "sym.response", 0xa000, 1), "set flag at 0xa000");
+	RzBaseType *mode = rz_type_base_type_new(RZ_BASE_TYPE_KIND_ENUM);
+	mu_assert_notnull(mode, "enum");
+	mode->name = rz_str_dup("mode");
+	RzTypeEnumCase member = { .name = rz_str_dup("READ"), .val = 4 };
+	rz_vector_push(&mode->enum_data.cases, &member);
+	mu_assert_true(rz_type_db_save_base_type(rz_analysis_get_type_db(ctx.analysis), mode), "save enum");
+
+	static const struct {
+		RzAnalysisHint hint;
+		const char *in;
+		const char *out;
+	} tests[] = {
+		{ { .immbase = 10, .nword = 1 }, "mov dword [0x8000], 0x10", "mov dword [loc.sub_8000], 16" },
+		{ { .immbase = 10 }, "mov dword [rax + 0x10], 0x8000", "mov dword [rax + 16], loc.sub_8000" },
+		{ { .offset = "st.field", .nword = 1 }, "mov dword [0x8000], 0x10", "mov dword [loc.sub_8000], st.field" },
+		{ { .offset = "st.field" }, "mov dword [rax + 0x10], 0x8000", "mov dword [rax + st.field], loc.sub_8000" },
+		{ { .enum_name = "mode", .nword = 1 }, "mov dword [0x8000], 4", "mov dword [loc.sub_8000], mode.READ" },
+		{ { .enum_name = "mode" }, "mov dword [rax + 4], 0x8000", "mov dword [rax + mode.READ], loc.sub_8000" },
+		// No such member
+		{ { .enum_name = "mode" }, "mov dword [rax + 3], 0x8000", "mov dword [rax + 3], loc.sub_8000" },
+		// The register esp is not an operand here, so the number has 64 bits
+		{ { .immbase = 10, .nword = 1 }, "mov qword [0xa000], 0xffffffff", "mov qword [sym.response], 4294967295" },
+		// The characters are only shown outside of the brackets
+		{ { .immbase = 1 }, "mov dword [0x41], 0x8000", "mov dword [0x41], loc.sub_8000" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzAnalysisHint hint = tests[i].hint;
+		if (!check_filter_hint(&ctx, "x86.pseudo", &hint, tests[i].in, tests[i].out)) {
+			return false;
+		}
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// Only one of the numbers can stand for the address of the relative operand.
+bool test_rz_parse_filter_subrel_once(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+	ctx.p->subrel = true;
+	ctx.p->subrel_addr = 0x8000;
+
+	static const struct {
+		const char *parser;
+		const char *in;
+		const char *out;
+	} tests[] = {
+		{ "x86.pseudo", "mov dword [rip + 0x200], 0x300", "mov dword [rip + loc.sub_8000], 0x300" },
+		{ "x86.pseudo", "mov dword [rip + 0x200], 0x9000", "mov dword [rip + loc.sub_8000], loc.sub_9000" },
+		{ "x86.pseudo", "mov dword [0x8000], 0x300", "mov dword [loc.sub_8000], 0x300" },
+		{ "x86.pseudo", "mov dword [0x9000], 0x300", "mov dword [loc.sub_9000], 0x300" },
+		// It is the second number and not an offset to the first one
+		{ "x86.pseudo", "mov dword [0x7777], 0x8000", "mov dword [0x7777], loc.sub_8000" },
+		{ "x86.pseudo", "mov dword [eax + 0x200], 0x8000", "mov dword [eax + 0x200], loc.sub_8000" },
+		{ "arm.pseudo", "ldr x0, [0x200], 0x300", "ldr x0, loc.sub_8000, 0x300" },
+		{ "arm.pseudo", "ldr x0, [0x200], 0x9000", "ldr x0, loc.sub_8000, loc.sub_9000" },
+		{ "x86.pseudo", "lea rax, [rip + 0x200]", "lea rax, loc.sub_8000" },
+		{ "x86.pseudo", "lea rax, [0x8000], 0x9000", "lea rax, loc.sub_8000, loc.sub_9000" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		if (!check_filter(&ctx, tests[i].parser, tests[i].in, tests[i].out)) {
+			return false;
+		}
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+bool test_rz_parse_filter_subtail(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+	ctx.p->subtail = true;
+
+	static const struct {
+		RzAnalysisHint hint;
+		const char *in;
+		const char *out;
+	} tests[] = {
+		{ { 0 }, "mov dword [0x1000], 0x1230", "mov dword [$$], ..230" },
+		{ { 0 }, "mov dword [0x1230], 0x8000", "mov dword [..230], loc.sub_8000" },
+		// The replacement is longer than the number
+		{ { 0 }, "mov eax, 4656", "mov eax, ..230" },
+		{ { 0 }, "move.w 0x1230.l, d0", "move.w ..230.l, d0" },
+		{ { 0 }, "mov eax, 0xf000000000001230", "mov eax, 0xf000000000001230" },
+		// The address used to be cut off in functions with 32 bits
+		{ { .bits = 32 }, "mov eax, 0x1230", "mov eax, ..230" },
+		{ { .immbase = 10 }, "mov eax, 0x1230", "mov eax, 4656" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzAnalysisHint hint = tests[i].hint;
+		if (!check_filter_hint(&ctx, "x86.pseudo", &hint, tests[i].in, tests[i].out)) {
+			return false;
+		}
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// A flag in the excluded flagspace used to cause an endless loop.
+bool test_rz_parse_filter_flagspaces(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_two_addresses_ctx_init(&ctx), "ctx init");
+	RzSpace *ports = rz_flag_space_set(ctx.flags, "ports");
+	mu_assert_notnull(ports, "flagspace");
+	mu_assert_notnull(rz_flag_set(ctx.flags, "port.a000", 0xa000, 1), "set flag at 0xa000");
+	rz_flag_space_set(ctx.flags, NULL);
+
+	const char *in = "mov dword [0xa000], 0x8000";
+	ctx.p->flagspace = ports;
+	if (!check_filter(&ctx, "x86.pseudo", in, "mov dword [port.a000], 0x8000")) {
+		return false;
+	}
+	ctx.p->notin_flagspace = ports;
+	if (!check_filter(&ctx, "x86.pseudo", in, "mov dword [0xa000], loc.sub_8000")) {
+		return false;
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// The role "A1" is longer than the register "x", so the string grows. The
+// length of the input leaves no spare bytes in a heap chunk.
+bool test_rz_parse_filter_subreg(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	ctx.p->subreg = true;
+	RzReg *reg = rz_analysis_get_reg(ctx.analysis);
+
+	mu_assert_true(rz_reg_set_profile_string(reg,
+			       "=PC pc\n=A1 x\n=A2 y\ngpr x .8 0 0\ngpr y .8 1 0\ngpr pc .16 2 0\n"),
+		"8-bit profile");
+	if (!check_filter(&ctx, "6502.pseudo", "or (x), (y); cmp x, (y)", "or (A1), (A2); cmp A1, (A2)")) {
+		return false;
+	}
+
+	mu_assert_true(rz_reg_set_profile_string(reg,
+			       "=PC rip\n=A0 rdi\n=A1 rsi\ngpr rdi .64 0 0\ngpr rsi .64 8 0\ngpr rip .64 16 0\n"),
+		"x86 profile");
+	if (!check_filter(&ctx, "x86.pseudo", "mov dword [rdi+rsi], 0x8000", "mov dword [A0+A1], loc.sub_8000") ||
+		!check_filter(&ctx, "x86.pseudo", "mov esi, edi", "mov A1, A0")) {
+		return false;
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_parse_filter_ansi_truncation_no_partial_escape);
 	mu_run_test(test_rz_parse_filter_ansi_truncation_realistic_symbol);
@@ -523,6 +793,15 @@ int all_tests() {
 	mu_run_test(test_rz_parse_filter_x86_no_float_prefix);
 	mu_run_test(test_rz_parse_filter_hint_without_number);
 	mu_run_test(test_rz_parse_filter_unit_suffix);
+	mu_run_test(test_rz_parse_filter_all_flags);
+	mu_run_test(test_rz_parse_filter_all_flags_ansi);
+	mu_run_test(test_rz_parse_filter_all_functions_and_labels);
+	mu_run_test(test_rz_parse_filter_numbers_in_names);
+	mu_run_test(test_rz_parse_filter_hints_and_flags);
+	mu_run_test(test_rz_parse_filter_subrel_once);
+	mu_run_test(test_rz_parse_filter_subtail);
+	mu_run_test(test_rz_parse_filter_flagspaces);
+	mu_run_test(test_rz_parse_filter_subreg);
 	return tests_passed != tests_run;
 }
 
