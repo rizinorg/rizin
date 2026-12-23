@@ -311,6 +311,7 @@ commands:
             - "ecc"
             - "safecurves"
             - "x509"
+            - "pgp"
             - "constants"
       details:
         - name: Types
@@ -333,6 +334,8 @@ commands:
               comment: "Searches for DER/BER encoded SafeCurves keys (see RFC 8410)."
             - text: x509
               comment: "Searches for DER/BER encoded X.509 certificates."
+            - text: pgp
+              comment: "Searches for PGP public and secret keys and subkeys, binary or ASCII armored (see RFC 9580)."
             - text: constants
               comment: "Searches for known cryptographic constants (elliptic curve orders, S-boxes, hash tables)."
   - name: "/C"
