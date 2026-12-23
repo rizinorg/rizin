@@ -307,6 +307,7 @@ size_t Elf_(rz_bin_elf_get_number_of_symbols_from_hash_table)(RZ_NONNULL ELFOBJ 
 // elf_imports.c
 RZ_BORROW RzBinElfSymbol *Elf_(rz_bin_elf_get_import)(RZ_NONNULL ELFOBJ *bin, ut32 ordinal);
 RZ_OWN RzVector /*<RzBinElfSymbol>*/ *Elf_(rz_bin_elf_analyse_imports)(RZ_NONNULL ELFOBJ *bin);
+void Elf_(rz_bin_elf_append_interposed_plt_symbols)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzPVector /*<RzBinSymbol *>*/ *ret);
 bool Elf_(rz_bin_elf_has_imports)(RZ_NONNULL ELFOBJ *bin);
 
 // elf_map.c
