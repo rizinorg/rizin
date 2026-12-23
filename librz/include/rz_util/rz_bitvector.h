@@ -29,6 +29,10 @@ typedef struct bitvector_t {
 	 */
 	bool stack_alloc;
 	/**
+	 * \brief Indicates if the bitvector was allocated using a custom allocator (RzAlloc).
+	 */
+	bool custom_alloc;
+	/**
 	 * \brief length of ut8 array (bits.large_a) -- real / physical
 	 * NOTE: It is possible that a bits.large_a is larger than required for the
 	 * bit vector length.

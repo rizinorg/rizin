@@ -107,6 +107,7 @@ typedef struct rz_float_t {
 	RzFloatFormat r; ///< An interpretation of bitvector
 	RzBitVector *s; ///< The bitvector of float
 	RzFloatException exception; ///< exception of float operations
+	bool custom_alloc; ///< True if allocated using a custom allocator (RzAlloc).
 } RzFloat;
 
 static inline bool rz_float_is_neg_zero_f32(float zero) {

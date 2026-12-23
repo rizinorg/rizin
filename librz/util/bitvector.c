@@ -43,18 +43,47 @@ static bool resize_large_a(RzBitVector *bv, size_t n_bytes) {
 		bv->bits.large_a = tmp;
 		bv->stack_alloc = false;
 	} else if (!bv->bits.large_a) {
-		bv->bits.large_a = RZ_NEWS0(ut8, n_bytes);
+		bv->bits.large_a = !bv->custom_alloc
+			? RZ_NEWS0(ut8, n_bytes)
+			: rz_alloc_new0(rz_alloc_allocator_of(bv), n_bytes);
 		if (!bv->bits.large_a) {
 			return false;
 		}
-	} else {
+	} else if (!bv->custom_alloc) {
 		ut8 *tmp = realloc(bv->bits.large_a, n_bytes);
+		if (!tmp) {
+			return false;
+		}
+		bv->bits.large_a = tmp;
+	} else {
+		ut8 *tmp = rz_alloc_realloc(bv->bits.large_a, n_bytes);
 		if (!tmp) {
 			return false;
 		}
 		bv->bits.large_a = tmp;
 	}
 	bv->_elem_len = n_bytes;
+	return true;
+}
+
+/**
+ * \brief Initialize a RzBitVector structure, allocating large_a (if needed)
+ * via \p alloc, or directly via malloc() if \p alloc is NULL.
+ */
+static bool rz_bv_init_storage(RzBitVector *bv, ut32 length, RzAlloc *alloc) {
+	memset(bv, 0, sizeof(RzBitVector));
+	if (length > 64) {
+		// how much ut8 do we need to represent `length` bits ?
+		size_t real_elem_cnt = NELEM(length, BV_ELEM_SIZE);
+		ut8 *tmp = alloc ? rz_alloc_new0(alloc, real_elem_cnt) : RZ_NEWS0(ut8, real_elem_cnt);
+		if (!tmp) {
+			return false;
+		}
+		bv->bits.large_a = tmp;
+		bv->_elem_len = real_elem_cnt;
+	}
+	bv->len = length;
+	bv->custom_alloc = !!alloc;
 	return true;
 }
 
@@ -66,19 +95,7 @@ static bool resize_large_a(RzBitVector *bv, size_t n_bytes) {
  */
 RZ_API bool rz_bv_init(RZ_NONNULL RzBitVector *bv, ut32 length) {
 	rz_return_val_if_fail(bv && length, false);
-	memset(bv, 0, sizeof(RzBitVector));
-	if (length > 64) {
-		// how much ut8 do we need to represent `length` bits ?
-		size_t real_elem_cnt = NELEM(length, BV_ELEM_SIZE);
-		ut8 *tmp = RZ_NEWS0(ut8, real_elem_cnt);
-		if (!tmp) {
-			return false;
-		}
-		bv->bits.large_a = tmp;
-		bv->_elem_len = real_elem_cnt;
-	}
-	bv->len = length;
-	return true;
+	return rz_bv_init_storage(bv, length, NULL);
 }
 
 /**
@@ -87,7 +104,11 @@ RZ_API bool rz_bv_init(RZ_NONNULL RzBitVector *bv, ut32 length) {
 RZ_API void rz_bv_fini(RZ_NONNULL RzBitVector *bv) {
 	rz_return_if_fail(bv);
 	if (bv->bits.large_a && !bv->stack_alloc) {
-		free(bv->bits.large_a);
+		if (!bv->custom_alloc) {
+			free(bv->bits.large_a);
+		} else {
+			rz_alloc_free(bv->bits.large_a);
+		}
 	}
 	memset(bv, 0, sizeof(RzBitVector));
 }
@@ -98,7 +119,16 @@ RZ_API void rz_bv_fini(RZ_NONNULL RzBitVector *bv) {
  * \return bv RzBitVector, pointer to the new bitvector instance
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_new(ut32 length) {
-	return rz_bv_new_a(length, rz_alloc_default_allocator());
+	rz_return_val_if_fail(length, NULL);
+	RzBitVector *bv = RZ_NEW0(RzBitVector);
+	if (!bv) {
+		return NULL;
+	}
+	if (!rz_bv_init_storage(bv, length, NULL)) {
+		free(bv);
+		return NULL;
+	}
+	return bv;
 }
 
 /**
@@ -110,7 +140,7 @@ RZ_API RZ_OWN RzBitVector *rz_bv_new(ut32 length) {
 RZ_API RZ_OWN RzBitVector *rz_bv_new_a(ut32 length, RZ_NONNULL RzAlloc *alloc) {
 	rz_return_val_if_fail(length && alloc, NULL);
 	RzBitVector *bv = rz_alloc_new0(alloc, sizeof(RzBitVector));
-	if (!bv || !rz_bv_init(bv, length)) {
+	if (!bv || !rz_bv_init_storage(bv, length, alloc)) {
 		rz_alloc_free(bv);
 		return NULL;
 	}
@@ -125,8 +155,13 @@ RZ_API void rz_bv_free(RZ_NULLABLE RzBitVector *bv) {
 	if (!bv) {
 		return;
 	}
+	bool custom_alloc = bv->custom_alloc;
 	rz_bv_fini(bv);
-	rz_alloc_free(bv);
+	if (!custom_alloc) {
+		free(bv);
+	} else {
+		rz_alloc_free(bv);
+	}
 }
 
 /**
@@ -247,7 +282,12 @@ RZ_API RZ_OWN char *rz_bv_as_unicode_string(RZ_NONNULL const RzBitVector *bv, RZ
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_dup(const RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, NULL);
-	return rz_bv_dup_a(bv, rz_alloc_default_allocator());
+	RzBitVector *new_bv = rz_bv_new(bv->len);
+	if (!new_bv || !rz_bv_copy(new_bv, bv)) {
+		rz_bv_free(new_bv);
+		return NULL;
+	}
+	return new_bv;
 }
 
 /**
@@ -1764,7 +1804,14 @@ RZ_API ut32 rz_bv_len_bytes(RZ_NONNULL const RzBitVector *bv) {
  * \return bv RzBitVector, pointer to new bitvector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_ut64(ut32 length, ut64 value) {
-	return rz_bv_new_from_ut64_a(length, value, rz_alloc_default_allocator());
+	rz_return_val_if_fail(length > 0, NULL);
+	RzBitVector *bv = rz_bv_new(length);
+	if (!bv) {
+		RZ_LOG_ERROR("RzIL: failed to allocate RzBitVector\n");
+		return NULL;
+	}
+	rz_bv_set_from_ut64(bv, value);
+	return bv;
 }
 
 /**
@@ -1793,7 +1840,14 @@ RZ_API RZ_OWN RzBitVector *rz_bv_new_from_ut64_a(ut32 length, ut64 value, RZ_NON
  * \return bv RzBitVector, pointer to new bitvector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_new_from_st64(ut32 length, st64 value) {
-	return rz_bv_new_from_st64_a(length, value, rz_alloc_default_allocator());
+	rz_return_val_if_fail(length > 0, NULL);
+	RzBitVector *bv = rz_bv_new(length);
+	if (!bv) {
+		RZ_LOG_ERROR("RzIL: failed to allocate RzBitVector\n");
+		return NULL;
+	}
+	rz_bv_set_from_st64(bv, value);
+	return bv;
 }
 
 /**

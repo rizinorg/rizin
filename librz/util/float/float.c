@@ -487,8 +487,30 @@ RZ_API void rz_float_free(RZ_NULLABLE RzFloat *f) {
 	if (!f) {
 		return;
 	}
+	bool custom_alloc = f->custom_alloc;
 	rz_float_fini(f);
-	rz_alloc_free(f);
+	if (!custom_alloc) {
+		free(f);
+	} else {
+		rz_alloc_free(f);
+	}
+}
+
+/**
+ * Init the bitvector inside float, allocated using \p alloc, or directly via
+ * rz_bv_new() if \p alloc is NULL.
+ */
+static bool rz_float_init_storage(RzFloat *f, RzFloatFormat format, RzAlloc *alloc) {
+	rz_float_fini(f);
+
+	ut32 total = rz_float_get_format_info(format, RZ_FLOAT_INFO_TOTAL_LEN);
+	f->s = !alloc ? rz_bv_new(total) : rz_bv_new_a(total, alloc);
+	if (!f->s) {
+		return false;
+	}
+	f->custom_alloc = !!alloc;
+
+	return true;
 }
 
 /**
@@ -496,15 +518,7 @@ RZ_API void rz_float_free(RZ_NULLABLE RzFloat *f) {
  */
 static bool rz_float_init_a(RzFloat *f, RzFloatFormat format, RZ_NONNULL RzAlloc *alloc) {
 	rz_return_val_if_fail(f && alloc, false);
-	rz_float_fini(f);
-
-	ut32 total = rz_float_get_format_info(format, RZ_FLOAT_INFO_TOTAL_LEN);
-	f->s = rz_bv_new_a(total, alloc);
-	if (!f->s) {
-		return false;
-	}
-
-	return true;
+	return rz_float_init_storage(f, format, alloc);
 }
 
 /**
@@ -514,7 +528,8 @@ static bool rz_float_init_a(RzFloat *f, RzFloatFormat format, RZ_NONNULL RzAlloc
  * \return return true if init success else return false
  */
 RZ_API bool rz_float_init(RZ_NONNULL RzFloat *f, RzFloatFormat format) {
-	return rz_float_init_a(f, format, rz_alloc_default_allocator());
+	rz_return_val_if_fail(f, false);
+	return rz_float_init_storage(f, format, NULL);
 }
 
 /**
@@ -523,11 +538,20 @@ RZ_API bool rz_float_init(RZ_NONNULL RzFloat *f, RzFloatFormat format) {
  * \return return an RzFloat instance with zero value
  */
 RZ_API RZ_OWN RzFloat *rz_float_new(RzFloatFormat format) {
-	return rz_float_new_a(format, rz_alloc_default_allocator());
+	RzFloat *f = RZ_NEW0(RzFloat);
+	if (!f) {
+		return NULL;
+	}
+	if (!rz_float_init_storage(f, format, NULL)) {
+		free(f);
+		return NULL;
+	}
+	f->r = format;
+	return f;
 }
 
 /**
- * Create float and init it, allocating both the float and its internal
+ * \brief Create float and init it, allocating both the float and its internal
  * bitvector using \p alloc.
  * \param format float format
  * \param alloc the allocator to use for the float and its bitvector
@@ -558,7 +582,7 @@ RZ_API RZ_OWN RzFloat *rz_float_new_a(RzFloatFormat format, RZ_NONNULL RzAlloc *
  */
 RZ_API RZ_OWN RzFloat *rz_float_dup(RZ_NONNULL RzFloat *f) {
 	rz_return_val_if_fail(f, NULL);
-	RzFloat *cp = rz_alloc_new0(rz_alloc_default_allocator(), sizeof(RzFloat));
+	RzFloat *cp = RZ_NEW0(RzFloat);
 	if (!cp) {
 		RZ_LOG_ERROR("float: dup: Cannot allocate RzFloat\n");
 		return NULL;
@@ -905,7 +929,7 @@ static RZ_OWN RzFloat *float_new_from_ut64(ut64 value, RzFloatFormat format) {
 	case RZ_FLOAT_IEEE754_BIN_32:
 		/* fall-thru */
 	case RZ_FLOAT_IEEE754_BIN_64:
-		ret = rz_alloc_new0(rz_alloc_default_allocator(), sizeof(RzFloat));
+		ret = RZ_NEW0(RzFloat);
 		if (!ret) {
 			RZ_LOG_ERROR("float: Cannot allocate RzFloat\n");
 			break;
@@ -1294,11 +1318,17 @@ RZ_API bool rz_float_set_from_snan(RZ_NONNULL RzFloat *f) {
  * \return             An infinity float
  */
 RZ_API RZ_OWN RzFloat *rz_float_new_inf(RzFloatFormat format, bool is_negative) {
-	return rz_float_new_inf_a(format, is_negative, rz_alloc_default_allocator());
+	// gen an Infinite num for return
+	RzFloat *ret = rz_float_new(format);
+	if (!ret || !set_inf(ret, is_negative)) {
+		rz_float_free(ret);
+		return NULL;
+	}
+	return ret;
 }
 
 /**
- * Generate a infinity float and specify the sign bit, allocated using \p alloc.
+ * \brief Generate a infinity float and specify the sign bit, allocated using \p alloc.
  * \param format       Format of float to generate
  * \param is_negative  Sign bit of infinity, negative flag
  * \param alloc        the allocator to use for the float
@@ -1322,11 +1352,15 @@ RZ_API RZ_OWN RzFloat *rz_float_new_inf_a(RzFloatFormat format, bool is_negative
  * \return zero float
  */
 RZ_API RZ_OWN RzFloat *rz_float_new_zero(RzFloatFormat format, bool negative) {
-	return rz_float_new_zero_a(format, negative, rz_alloc_default_allocator());
+	RzFloat *zero = rz_float_new(format);
+	if (negative && zero) {
+		rz_bv_toggle(zero->s, rz_bv_len(zero->s) - 1);
+	}
+	return zero;
 }
 
 /**
- * Generate a negative zero, allocated using \p alloc.
+ * \brief Generate a negative zero, allocated using \p alloc.
  * \param format float format
  * \param negative If true, the zero is a negative zero.
  * \param alloc the allocator to use for the float
@@ -1347,11 +1381,18 @@ RZ_API RZ_OWN RzFloat *rz_float_new_zero_a(RzFloatFormat format, bool negative, 
  * \return Quiet NaN float
  */
 RZ_API RZ_OWN RzFloat *rz_float_new_qnan(RzFloatFormat format) {
-	return rz_float_new_qnan_a(format, rz_alloc_default_allocator());
+	// gen a quiet NaN for return
+	RzFloat *ret = rz_float_new(format);
+	if (!ret || !ret->s) {
+		rz_float_free(ret);
+		return NULL;
+	}
+	set_qnan(ret);
+	return ret;
 }
 
 /**
- * Generate a quiet NaN, allocated using \p alloc.
+ * \brief Generate a quiet NaN, allocated using \p alloc.
  * \param format float format
  * \param alloc the allocator to use for the float
  * \return Quiet NaN float
@@ -1374,11 +1415,18 @@ RZ_API RZ_OWN RzFloat *rz_float_new_qnan_a(RzFloatFormat format, RZ_NONNULL RzAl
  * \return Signal NaN float
  */
 RZ_API RZ_OWN RzFloat *rz_float_new_snan(RzFloatFormat format) {
-	return rz_float_new_snan_a(format, rz_alloc_default_allocator());
+	// gen a signal NaN for return
+	RzFloat *ret = rz_float_new(format);
+	if (!ret || !ret->s) {
+		rz_float_free(ret);
+		return NULL;
+	}
+	set_snan(ret);
+	return ret;
 }
 
 /**
- * Generate a signal NaN, allocated using \p alloc.
+ * \brief Generate a signal NaN, allocated using \p alloc.
  * \param format float format
  * \param alloc the allocator to use for the float
  * \return Signal NaN float
