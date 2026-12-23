@@ -1,39 +1,42 @@
-NAME=TE iH with data directories
-FILE=bins/te/sample_amd64.te
+NAME=TE iH with data directories (EDK2 CpuPei)
+FILE=bins/te/edk2_cpupei_arm.te
 CMDS=iH
 EXPECT=<<EOF
 te:
   Signature: 0x5a56
-  Machine: 0x8664
-  NumberOfSections: 2
+  Machine: 0x1c2
+  NumberOfSections: 3
   Subsystem: 0xb
-  StrippedSize: 0x1c0
-  AddressOfEntryPoint: 0x1000
-  BaseOfCode: 0x1000
-  ImageBase: 0x10000000
+  StrippedSize: 0x178
+  AddressOfEntryPoint: 0x2d5
+  BaseOfCode: 0x220
+  ImageBase: 0xe000
   IMAGE_DIRECTORY_ENTRY_BASERELOC:
-    VirtualAddress: 0x2000
-    Size: 12
+    VirtualAddress: 0xd40
+    Size: 32
   IMAGE_DIRECTORY_ENTRY_DEBUG:
-    VirtualAddress: 0x1020
+    VirtualAddress: 0xc80
     Size: 28
 
 EOF
 RUN
 
-NAME=TE iH without data directories
-FILE=bins/te/minimal_i386.te
+NAME=TE iH with empty basereloc directory (EDK2 PrePeiCore)
+FILE=bins/te/edk2_prepeicore_arm.te
 CMDS=iH
 EXPECT=<<EOF
 te:
   Signature: 0x5a56
-  Machine: 0x14c
-  NumberOfSections: 1
-  Subsystem: 0xa
-  StrippedSize: 0x100
-  AddressOfEntryPoint: 0x1000
-  BaseOfCode: 0x1000
-  ImageBase: 0x400000
+  Machine: 0x1c2
+  NumberOfSections: 3
+  Subsystem: 0xb
+  StrippedSize: 0x178
+  AddressOfEntryPoint: 0x1854
+  BaseOfCode: 0x220
+  ImageBase: 0x1000
+  IMAGE_DIRECTORY_ENTRY_DEBUG:
+    VirtualAddress: 0x2a34
+    Size: 28
 
 EOF
 RUN
