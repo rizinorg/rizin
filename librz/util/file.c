@@ -897,20 +897,20 @@ RZ_API bool rz_file_rm(const char *file) {
 	if (rz_file_is_directory(file)) {
 #if __WINDOWS__
 		LPWSTR wfile = rz_utf8_to_utf16(file);
-		bool ret = RemoveDirectoryW(wfile);
+		bool ret = wfile && RemoveDirectoryW(wfile);
 
 		free(wfile);
-		return !ret;
+		return ret;
 #else
 		return !rmdir(file);
 #endif
 	} else {
 #if __WINDOWS__
 		LPWSTR wfile = rz_utf8_to_utf16(file);
-		bool ret = DeleteFileW(wfile);
+		bool ret = wfile && DeleteFileW(wfile);
 
 		free(wfile);
-		return !ret;
+		return ret;
 #else
 		return !unlink(file);
 #endif
