@@ -498,36 +498,6 @@ typedef struct rz_il_op_args_float_alg_unop_t {
 typedef RzILOpArgsFloatAlgUnop RzILOpArgsFround;
 typedef RzILOpArgsFloatAlgUnop RzILOpArgsFsqrt;
 typedef RzILOpArgsFloatAlgUnop RzILOpArgsFrsqrt;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFexp;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFexpm1;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFexp2;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFexp2m1;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFexp10;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFexp10m1;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFlog;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFlog2;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFlog10;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFlogp1;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFlog2p1;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFlog10p1;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFsin;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFcos;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFtan;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFsinpi;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFcospi;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFtanpi;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFasin;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFacos;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFatan;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFasinpi;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFacospi;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFatanpi;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFsinh;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFcosh;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFtanh;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFasinh;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFacosh;
-typedef RzILOpArgsFloatAlgUnop RzILOpArgsFatanh;
 
 typedef struct rz_il_op_args_float_expect_t {
 	RzFloatException e;
@@ -560,7 +530,6 @@ typedef RzILOpArgsFloatAlgBinop RzILOpArgsFdiv;
 typedef RzILOpArgsFloatAlgBinop RzILOpArgsFmod;
 typedef RzILOpArgsFloatAlgBinop RzILOpArgsFhypot;
 typedef RzILOpArgsFloatAlgBinop RzILOpArgsFpow;
-typedef RzILOpArgsFloatAlgBinop RzILOpArgsFpowr;
 
 /**
  * \brief op structure for atan2 and atan2pi (binary op with rmode)
@@ -577,8 +546,6 @@ typedef struct rz_il_op_args_float_atan2_t {
 	RzILOpFloat *y; ///< ordinate, first operand
 	RzILOpFloat *x; ///< abscissa, second operand
 } RzILOpArgsFatan2;
-
-typedef RzILOpArgsFatan2 RzILOpArgsFatan2pi;
 
 /**
  * \brief op structure of ternary op in float
@@ -839,39 +806,20 @@ struct rz_il_op_pure_t {
 		RzILOpArgsFrequal frequal; ///< RZ_IL_OP_FREQUAL
 		RzILOpArgsForder forder; ///< RZ_IL_OP_FORDER
 
+		/**
+		 * RZ_IL_OP_FROUND, RZ_IL_OP_FSQRT, RZ_IL_OP_FRSQRT, RZ_IL_OP_FEXP, RZ_IL_OP_FEXPM1,
+		 * RZ_IL_OP_FEXP2, RZ_IL_OP_FEXP2M1, RZ_IL_OP_FEXP10, RZ_IL_OP_FEXP10M1,
+		 * RZ_IL_OP_FLOG, RZ_IL_OP_FLOG2, RZ_IL_OP_FLOG10, RZ_IL_OP_FLOGP1,
+		 * RZ_IL_OP_FLOG2P1, RZ_IL_OP_FLOG10P1, RZ_IL_OP_FSIN, RZ_IL_OP_FCOS, RZ_IL_OP_FTAN,
+		 * RZ_IL_OP_FSINPI, RZ_IL_OP_FCOSPI, RZ_IL_OP_FTANPI, RZ_IL_OP_FASIN,
+		 * RZ_IL_OP_FACOS, RZ_IL_OP_FATAN, RZ_IL_OP_FASINPI, RZ_IL_OP_FACOSPI,
+		 * RZ_IL_OP_FATANPI, RZ_IL_OP_FSINH, RZ_IL_OP_FCOSH, RZ_IL_OP_FTANH,
+		 * RZ_IL_OP_FASINH, RZ_IL_OP_FACOSH, RZ_IL_OP_FATANH
+		 */
+		RzILOpArgsFloatAlgUnop unop_float_alg;
 		RzILOpArgsFround fround; ///< RZ_IL_OP_FROUND
 		RzILOpArgsFsqrt fsqrt; ///< RZ_IL_OP_FSQRT
 		RzILOpArgsFrsqrt frsqrt; ///< RZ_IL_OP_FRSQRT
-		RzILOpArgsFexp fexp; ///< RZ_IL_OP_FEXP
-		RzILOpArgsFexpm1 fexpm1; ///< RZ_IL_OP_FEXPM1
-		RzILOpArgsFexp2 fexp2; ///< RZ_IL_OP_FEXP2
-		RzILOpArgsFexp2m1 fexp2m1; ///< RZ_IL_OP_FEXP2M1
-		RzILOpArgsFexp10 fexp10; ///< RZ_IL_OP_FEXP10
-		RzILOpArgsFexp10m1 fexp10m1; ///< RZ_IL_OP_FEXP10M1
-		RzILOpArgsFlog flog; ///< RZ_IL_OP_FLOG
-		RzILOpArgsFlog2 flog2; ///< RZ_IL_OP_FLOG2
-		RzILOpArgsFlog10 flog10; ///< RZ_IL_OP_FLOG10
-		RzILOpArgsFlogp1 flogp1; ///< RZ_IL_OP_FLOGP1
-		RzILOpArgsFlog2p1 flog2p1; ///< RZ_IL_OP_FLOG2P1
-		RzILOpArgsFlog10p1 flog10p1; ///< RZ_IL_OP_FLOG10P1
-		RzILOpArgsFsin fsin; ///< RZ_IL_OP_FSIN
-		RzILOpArgsFcos fcos; ///< RZ_IL_OP_FCOS
-		RzILOpArgsFtan ftan; ///< RZ_IL_OP_FTAN
-		RzILOpArgsFsinpi fsinpi; ///< RZ_IL_OP_FSINPI
-		RzILOpArgsFcospi fcospi; ///< RZ_IL_OP_FCOSPI
-		RzILOpArgsFtanpi ftanpi; ///< RZ_IL_OP_FTANPI
-		RzILOpArgsFasin fasin; ///< RZ_IL_OP_FASIN
-		RzILOpArgsFacos facos; ///< RZ_IL_OP_FACOS
-		RzILOpArgsFatan fatan; ///< RZ_IL_OP_FATAN
-		RzILOpArgsFasinpi fasinpi; ///< RZ_IL_OP_FASINPI
-		RzILOpArgsFacospi facospi; ///< RZ_IL_OP_FACOSPI
-		RzILOpArgsFatanpi fatanpi; ///< RZ_IL_OP_FATANPI
-		RzILOpArgsFsinh fsinh; ///< RZ_IL_OP_FSINH
-		RzILOpArgsFcosh fcosh; ///< RZ_IL_OP_FCOSH
-		RzILOpArgsFtanh ftanh; ///< RZ_IL_OP_FTANH
-		RzILOpArgsFasinh fasinh; ///< RZ_IL_OP_FASINH
-		RzILOpArgsFacosh facosh; ///< RZ_IL_OP_FACOSH
-		RzILOpArgsFatanh fatanh; ///< RZ_IL_OP_FATANH
 
 		/**
 		 * RZ_IL_OP_FADD, RZ_IL_OP_FSUB, RZ_IL_OP_FMUL, RZ_IL_OP_FDIV, RZ_IL_OP_FMOD,
@@ -885,9 +833,7 @@ struct rz_il_op_pure_t {
 		RzILOpArgsFmod fmod; ///< RZ_IL_OP_FMOD
 		RzILOpArgsFhypot fhypot; ///< RZ_IL_OP_FHYPOT
 		RzILOpArgsFpow fpow; ///< RZ_IL_OP_FPOW
-		RzILOpArgsFatan2 fatan2; ///< RZ_IL_OP_FATAN2
-		RzILOpArgsFatan2pi fatan2pi; ///< RZ_IL_OP_FATAN2PI
-		RzILOpArgsFpowr fpowr; ///< RZ_IL_OP_FPOWR
+		RzILOpArgsFatan2 fatan2; ///< RZ_IL_OP_FATAN2, RZ_IL_OP_FATAN2PI
 
 		RzILOpArgsFmad fmad; ///< RZ_IL_OP_FMAD
 

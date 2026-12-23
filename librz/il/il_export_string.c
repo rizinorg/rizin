@@ -108,7 +108,7 @@ static void il_op_float_rmode_string_resolve(const RzILOpArgFloatRMode *rmode, R
 #define il_op_param_1_with_rmode_arg(name, opx, v0, vr) \
 	do { \
 		if (pad < 0) { \
-			rz_strbuf_append(sb, "(" name " "); \
+			rz_strbuf_appendf(sb, "(%s ", name); \
 			il_op_float_rmode_string_resolve(&(opx).vr, sb, pad); \
 			rz_strbuf_append(sb, " "); \
 			il_op_pure_string_resolve((opx).v0, sb, pad); \
@@ -131,7 +131,7 @@ static void il_op_float_rmode_string_resolve(const RzILOpArgFloatRMode *rmode, R
 #define il_op_param_2_with_rmode_arg(name, opx, sort0, v0, sort1, v1, vr) \
 	do { \
 		if (pad < 0) { \
-			rz_strbuf_append(sb, "(" name " "); \
+			rz_strbuf_appendf(sb, "(%s ", name); \
 			il_op_float_rmode_string_resolve(&(opx).vr, sb, pad); \
 			rz_strbuf_append(sb, " "); \
 			il_op_##sort0##_string_resolve((opx).v0, sb, pad); \
@@ -648,136 +648,16 @@ static void il_opdmp_fcompound(RzILOpPure *op, RzStrBuf *sb, int pad) {
 	il_op_param_2_with_rmode_arg("fcompound", op->op.fcompound, pure, f, pure, n, rmode);
 }
 
-static void il_opdmp_fexp(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fexp", op->op.fexp, f, rmode);
+/// Dumps an operation with a rounding mode and one float operand under the name of its opcode
+static void il_opdmp_float_alg_unop(RzILOpPure *op, RzStrBuf *sb, int pad) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_1_with_rmode_arg(name, op->op.unop_float_alg, f, rmode);
 }
 
-static void il_opdmp_fexpm1(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fexpm1", op->op.fexpm1, f, rmode);
-}
-
-static void il_opdmp_fexp2(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fexp2", op->op.fexp2, f, rmode);
-}
-
-static void il_opdmp_fexp2m1(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fexp2m1", op->op.fexp2m1, f, rmode);
-}
-
-static void il_opdmp_fexp10(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fexp10", op->op.fexp10, f, rmode);
-}
-
-static void il_opdmp_fexp10m1(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fexp10m1", op->op.fexp10m1, f, rmode);
-}
-
-static void il_opdmp_flog(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("flog", op->op.flog, f, rmode);
-}
-
-static void il_opdmp_flog2(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("flog2", op->op.flog2, f, rmode);
-}
-
-static void il_opdmp_flog10(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("flog10", op->op.flog10, f, rmode);
-}
-
-static void il_opdmp_flogp1(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("flogp1", op->op.flogp1, f, rmode);
-}
-
-static void il_opdmp_flog2p1(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("flog2p1", op->op.flog2p1, f, rmode);
-}
-
-static void il_opdmp_flog10p1(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("flog10p1", op->op.flog10p1, f, rmode);
-}
-
-static void il_opdmp_fsin(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fsin", op->op.fsin, f, rmode);
-}
-
-static void il_opdmp_fcos(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fcos", op->op.fcos, f, rmode);
-}
-
-static void il_opdmp_ftan(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("ftan", op->op.ftan, f, rmode);
-}
-
-static void il_opdmp_fsinpi(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fsinpi", op->op.fsinpi, f, rmode);
-}
-
-static void il_opdmp_fcospi(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fcospi", op->op.fcospi, f, rmode);
-}
-
-static void il_opdmp_ftanpi(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("ftanpi", op->op.ftanpi, f, rmode);
-}
-
-static void il_opdmp_fasin(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fasin", op->op.fasin, f, rmode);
-}
-
-static void il_opdmp_facos(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("facos", op->op.facos, f, rmode);
-}
-
-static void il_opdmp_fatan(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fatan", op->op.fatan, f, rmode);
-}
-
-static void il_opdmp_fasinpi(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fasinpi", op->op.fasinpi, f, rmode);
-}
-
-static void il_opdmp_facospi(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("facospi", op->op.facospi, f, rmode);
-}
-
-static void il_opdmp_fatanpi(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fatanpi", op->op.fatanpi, f, rmode);
-}
-
-static void il_opdmp_fsinh(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fsinh", op->op.fsinh, f, rmode);
-}
-
-static void il_opdmp_fcosh(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fcosh", op->op.fcosh, f, rmode);
-}
-
-static void il_opdmp_ftanh(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("ftanh", op->op.ftanh, f, rmode);
-}
-
-static void il_opdmp_fasinh(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fasinh", op->op.fasinh, f, rmode);
-}
-
-static void il_opdmp_facosh(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("facosh", op->op.facosh, f, rmode);
-}
-
-static void il_opdmp_fatanh(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_1_with_rmode_arg("fatanh", op->op.fatanh, f, rmode);
-}
-
-static void il_opdmp_fatan2(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_2_with_rmode_arg("fatan2", op->op.fatan2, pure, y, pure, x, rmode);
-}
-
-static void il_opdmp_fatan2pi(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_2_with_rmode_arg("fatan2pi", op->op.fatan2pi, pure, y, pure, x, rmode);
-}
-
-static void il_opdmp_fpowr(RzILOpPure *op, RzStrBuf *sb, int pad) {
-	il_op_param_2_with_rmode_arg("fpowr", op->op.fpowr, pure, x, pure, y, rmode);
+/// Dumps an operation with a rounding mode and two float operands under the name of its opcode
+static void il_opdmp_float_alg_binop(RzILOpPure *op, RzStrBuf *sb, int pad) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_2_with_rmode_arg(name, op->op.binop_float_alg, pure, x, pure, y, rmode);
 }
 
 static void il_opdmp_load(RzILOpPure *op, RzStrBuf *sb, int pad) {
@@ -1147,103 +1027,41 @@ static void il_op_pure_string_resolve(RzILOpPure *op, RzStrBuf *sb, int pad) {
 		il_opdmp_fcompound(op, sb, pad);
 		return;
 	case RZ_IL_OP_FEXP:
-		il_opdmp_fexp(op, sb, pad);
-		return;
 	case RZ_IL_OP_FEXPM1:
-		il_opdmp_fexpm1(op, sb, pad);
-		return;
 	case RZ_IL_OP_FEXP2:
-		il_opdmp_fexp2(op, sb, pad);
-		return;
 	case RZ_IL_OP_FEXP2M1:
-		il_opdmp_fexp2m1(op, sb, pad);
-		return;
 	case RZ_IL_OP_FEXP10:
-		il_opdmp_fexp10(op, sb, pad);
-		return;
 	case RZ_IL_OP_FEXP10M1:
-		il_opdmp_fexp10m1(op, sb, pad);
-		return;
 	case RZ_IL_OP_FLOG:
-		il_opdmp_flog(op, sb, pad);
-		return;
 	case RZ_IL_OP_FLOG2:
-		il_opdmp_flog2(op, sb, pad);
-		return;
 	case RZ_IL_OP_FLOG10:
-		il_opdmp_flog10(op, sb, pad);
-		return;
 	case RZ_IL_OP_FLOGP1:
-		il_opdmp_flogp1(op, sb, pad);
-		return;
 	case RZ_IL_OP_FLOG2P1:
-		il_opdmp_flog2p1(op, sb, pad);
-		return;
 	case RZ_IL_OP_FLOG10P1:
-		il_opdmp_flog10p1(op, sb, pad);
-		return;
 	case RZ_IL_OP_FSIN:
-		il_opdmp_fsin(op, sb, pad);
-		return;
 	case RZ_IL_OP_FCOS:
-		il_opdmp_fcos(op, sb, pad);
-		return;
 	case RZ_IL_OP_FTAN:
-		il_opdmp_ftan(op, sb, pad);
-		return;
 	case RZ_IL_OP_FSINPI:
-		il_opdmp_fsinpi(op, sb, pad);
-		return;
 	case RZ_IL_OP_FCOSPI:
-		il_opdmp_fcospi(op, sb, pad);
-		return;
 	case RZ_IL_OP_FTANPI:
-		il_opdmp_ftanpi(op, sb, pad);
-		return;
 	case RZ_IL_OP_FASIN:
-		il_opdmp_fasin(op, sb, pad);
-		return;
 	case RZ_IL_OP_FACOS:
-		il_opdmp_facos(op, sb, pad);
-		return;
 	case RZ_IL_OP_FATAN:
-		il_opdmp_fatan(op, sb, pad);
-		return;
 	case RZ_IL_OP_FASINPI:
-		il_opdmp_fasinpi(op, sb, pad);
-		return;
 	case RZ_IL_OP_FACOSPI:
-		il_opdmp_facospi(op, sb, pad);
-		return;
 	case RZ_IL_OP_FATANPI:
-		il_opdmp_fatanpi(op, sb, pad);
-		return;
 	case RZ_IL_OP_FSINH:
-		il_opdmp_fsinh(op, sb, pad);
-		return;
 	case RZ_IL_OP_FCOSH:
-		il_opdmp_fcosh(op, sb, pad);
-		return;
 	case RZ_IL_OP_FTANH:
-		il_opdmp_ftanh(op, sb, pad);
-		return;
 	case RZ_IL_OP_FASINH:
-		il_opdmp_fasinh(op, sb, pad);
-		return;
 	case RZ_IL_OP_FACOSH:
-		il_opdmp_facosh(op, sb, pad);
-		return;
 	case RZ_IL_OP_FATANH:
-		il_opdmp_fatanh(op, sb, pad);
+		il_opdmp_float_alg_unop(op, sb, pad);
 		return;
 	case RZ_IL_OP_FATAN2:
-		il_opdmp_fatan2(op, sb, pad);
-		return;
 	case RZ_IL_OP_FATAN2PI:
-		il_opdmp_fatan2pi(op, sb, pad);
-		return;
 	case RZ_IL_OP_FPOWR:
-		il_opdmp_fpowr(op, sb, pad);
+		il_opdmp_float_alg_binop(op, sb, pad);
 		return;
 
 	default:

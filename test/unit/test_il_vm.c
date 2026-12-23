@@ -1397,40 +1397,40 @@ static bool test_rzil_vm_exp_log_rmode_payloads() {
 
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fexp_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FEXP, fexp);
+		RZ_IL_OP_FEXP, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fexpm1_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FEXPM1, fexpm1);
+		RZ_IL_OP_FEXPM1, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fexp2_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FEXP2, fexp2);
+		RZ_IL_OP_FEXP2, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fexp2m1_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FEXP2M1, fexp2m1);
+		RZ_IL_OP_FEXP2M1, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fexp10_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FEXP10, fexp10);
+		RZ_IL_OP_FEXP10, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fexp10m1_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FEXP10M1, fexp10m1);
+		RZ_IL_OP_FEXP10M1, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_flog_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FLOG, flog);
+		RZ_IL_OP_FLOG, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_flog2_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FLOG2, flog2);
+		RZ_IL_OP_FLOG2, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_flog10_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FLOG10, flog10);
+		RZ_IL_OP_FLOG10, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_flogp1_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FLOGP1, flogp1);
+		RZ_IL_OP_FLOGP1, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_flog2p1_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FLOG2P1, flog2p1);
+		RZ_IL_OP_FLOG2P1, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_flog10p1_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FLOG10P1, flog10p1);
+		RZ_IL_OP_FLOG10P1, unop_float_alg);
 
 	rz_il_validate_global_context_free(validate_ctx);
 	mu_end;
@@ -1442,40 +1442,40 @@ static bool test_rzil_vm_trig_rmode_payloads() {
 
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fsin_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FSIN, fsin);
+		RZ_IL_OP_FSIN, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fcos_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FCOS, fcos);
+		RZ_IL_OP_FCOS, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_ftan_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FTAN, ftan);
+		RZ_IL_OP_FTAN, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fsinpi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FSINPI, fsinpi);
+		RZ_IL_OP_FSINPI, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fcospi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FCOSPI, fcospi);
+		RZ_IL_OP_FCOSPI, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_ftanpi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FTANPI, ftanpi);
+		RZ_IL_OP_FTANPI, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fasin_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FASIN, fasin);
+		RZ_IL_OP_FASIN, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_facos_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FACOS, facos);
+		RZ_IL_OP_FACOS, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fatan_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FATAN, fatan);
+		RZ_IL_OP_FATAN, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fasinpi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FASINPI, fasinpi);
+		RZ_IL_OP_FASINPI, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_facospi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FACOSPI, facospi);
+		RZ_IL_OP_FACOSPI, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fatanpi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FATANPI, fatanpi);
+		RZ_IL_OP_FATANPI, unop_float_alg);
 
 	rz_il_validate_global_context_free(validate_ctx);
 	mu_end;
@@ -1487,31 +1487,31 @@ static bool test_rzil_vm_hyp_rmode_payloads() {
 
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fsinh_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FSINH, fsinh);
+		RZ_IL_OP_FSINH, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fcosh_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FCOSH, fcosh);
+		RZ_IL_OP_FCOSH, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_ftanh_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FTANH, ftanh);
+		RZ_IL_OP_FTANH, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fasinh_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FASINH, fasinh);
+		RZ_IL_OP_FASINH, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_facosh_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FACOSH, facosh);
+		RZ_IL_OP_FACOSH, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fatanh_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(0.5f)),
-		RZ_IL_OP_FATANH, fatanh);
+		RZ_IL_OP_FATANH, unop_float_alg);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fatan2_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float_from_f32(2.0f)),
 		RZ_IL_OP_FATAN2, fatan2);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fatan2pi_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float_from_f32(2.0f)),
-		RZ_IL_OP_FATAN2PI, fatan2pi);
+		RZ_IL_OP_FATAN2PI, fatan2);
 	CHECK_DYNAMIC_RMODE_OP(
 		rz_il_op_new_fpowr_dyn_rmode(rz_il_op_new_bitv_from_ut64(32, RZ_FLOAT_RMODE_RNE), rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float_from_f32(2.0f)),
-		RZ_IL_OP_FPOWR, fpowr);
+		RZ_IL_OP_FPOWR, binop_float_alg);
 
 	rz_il_validate_global_context_free(validate_ctx);
 	mu_end;

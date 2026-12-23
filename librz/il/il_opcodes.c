@@ -1061,544 +1061,339 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_frsqrt_dyn_rmode(RZ_NONNULL RzILOpBitVec
 	return ret;
 }
 
+/**
+ * \brief Creates an op with a rounding mode and one float operand (RzILOpArgsFloatAlgUnop)
+ * \param code opcode, one of those listed at the union member unop_float_alg
+ * \param rmode rounding mode, from float_rmode_static() or float_rmode_dynamic()
+ * \param f operand
+ */
+static RzILOpFloat *float_alg_unop_new(RzILOpPureCode code, RzILOpArgFloatRMode rmode,
+	RzILOpFloat *f) {
+	rz_return_val_if_fail(f, NULL);
+	if (rmode.kind == RZ_IL_OP_ARG_FLOAT_RMODE_DYNAMIC) {
+		rz_return_val_if_fail(rmode.value.dynamic_mode, NULL);
+	}
+	RzILOpFloat *ret;
+	rz_il_op_new_2(Float, code, RzILOpArgsFloatAlgUnop, unop_float_alg, rmode, f);
+	return ret;
+}
+
+/**
+ * \brief Creates an op with a rounding mode and two float operands (RzILOpArgsFloatAlgBinop)
+ * \param code opcode, one of those listed at the union member binop_float_alg
+ * \param rmode rounding mode, from float_rmode_static() or float_rmode_dynamic()
+ * \param x first operand, for FATAN2 and FATAN2PI the ordinate y
+ * \param y second operand, for FATAN2 and FATAN2PI the abscissa x
+ */
+static RzILOpFloat *float_alg_binop_new(RzILOpPureCode code, RzILOpArgFloatRMode rmode,
+	RzILOpFloat *x, RzILOpFloat *y) {
+	rz_return_val_if_fail(x && y, NULL);
+	if (rmode.kind == RZ_IL_OP_ARG_FLOAT_RMODE_DYNAMIC) {
+		rz_return_val_if_fail(rmode.value.dynamic_mode, NULL);
+	}
+	RzILOpFloat *ret;
+	rz_il_op_new_3(Float, code, RzILOpArgsFloatAlgBinop, binop_float_alg, rmode, x, y);
+	return ret;
+}
+
 /** \brief [FEXP] exp m x is the closest floating-point number to e^x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP, RzILOpArgsFexp, fexp, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP, float_rmode_static(mode), f);
 }
 
 /** \brief [FEXP] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP, RzILOpArgsFexp, fexp, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FEXPM1] expm1 m x is the closest floating-point number to e^x - 1. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexpm1(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXPM1, RzILOpArgsFexpm1, fexpm1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXPM1, float_rmode_static(mode), f);
 }
 
 /** \brief [FEXPM1] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexpm1_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXPM1, RzILOpArgsFexpm1, fexpm1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXPM1, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FEXP2] exp2 m x is the closest floating-point number to 2^x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp2(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP2, RzILOpArgsFexp2, fexp2, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP2, float_rmode_static(mode), f);
 }
 
 /** \brief [FEXP2] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp2_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP2, RzILOpArgsFexp2, fexp2, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP2, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FEXP2M1] exp2m1 m x is the closest floating-point number to 2^x - 1. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp2m1(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP2M1, RzILOpArgsFexp2m1, fexp2m1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP2M1, float_rmode_static(mode), f);
 }
 
 /** \brief [FEXP2M1] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp2m1_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP2M1, RzILOpArgsFexp2m1, fexp2m1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP2M1, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FEXP10] exp10 m x is the closest floating-point number to 10^x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp10(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP10, RzILOpArgsFexp10, fexp10, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP10, float_rmode_static(mode), f);
 }
 
 /** \brief [FEXP10] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp10_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP10, RzILOpArgsFexp10, fexp10, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP10, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FEXP10M1] exp10m1 m x is the closest floating-point number to 10^x - 1. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp10m1(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP10M1, RzILOpArgsFexp10m1, fexp10m1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP10M1, float_rmode_static(mode), f);
 }
 
 /** \brief [FEXP10M1] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fexp10m1_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FEXP10M1, RzILOpArgsFexp10m1, fexp10m1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FEXP10M1, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FLOG] log m x is the closest floating-point number to the natural logarithm of x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG, RzILOpArgsFlog, flog, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG, float_rmode_static(mode), f);
 }
 
 /** \brief [FLOG] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG, RzILOpArgsFlog, flog, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FLOG2] log2 m x is the closest floating-point number to log2 x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog2(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG2, RzILOpArgsFlog2, flog2, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG2, float_rmode_static(mode), f);
 }
 
 /** \brief [FLOG2] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog2_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG2, RzILOpArgsFlog2, flog2, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG2, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FLOG10] log10 m x is the closest floating-point number to log10 x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog10(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG10, RzILOpArgsFlog10, flog10, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG10, float_rmode_static(mode), f);
 }
 
 /** \brief [FLOG10] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog10_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG10, RzILOpArgsFlog10, flog10, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG10, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FLOGP1] logp1 m x is the closest floating-point number to log (1 + x). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flogp1(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOGP1, RzILOpArgsFlogp1, flogp1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOGP1, float_rmode_static(mode), f);
 }
 
 /** \brief [FLOGP1] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flogp1_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOGP1, RzILOpArgsFlogp1, flogp1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOGP1, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FLOG2P1] log2p1 m x is the closest floating-point number to log2 (1 + x). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog2p1(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG2P1, RzILOpArgsFlog2p1, flog2p1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG2P1, float_rmode_static(mode), f);
 }
 
 /** \brief [FLOG2P1] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog2p1_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG2P1, RzILOpArgsFlog2p1, flog2p1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG2P1, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FLOG10P1] log10p1 m x is the closest floating-point number to log10 (1 + x). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog10p1(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG10P1, RzILOpArgsFlog10p1, flog10p1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG10P1, float_rmode_static(mode), f);
 }
 
 /** \brief [FLOG10P1] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_flog10p1_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FLOG10P1, RzILOpArgsFlog10p1, flog10p1, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FLOG10P1, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FSIN] sin m x is the closest floating-point number to sin x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fsin(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FSIN, RzILOpArgsFsin, fsin, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FSIN, float_rmode_static(mode), f);
 }
 
 /** \brief [FSIN] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fsin_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FSIN, RzILOpArgsFsin, fsin, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FSIN, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FCOS] cos m x is the closest floating-point number to cos x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcos(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FCOS, RzILOpArgsFcos, fcos, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FCOS, float_rmode_static(mode), f);
 }
 
 /** \brief [FCOS] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcos_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FCOS, RzILOpArgsFcos, fcos, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FCOS, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FTAN] tan m x is the closest floating-point number to tan x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_ftan(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FTAN, RzILOpArgsFtan, ftan, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FTAN, float_rmode_static(mode), f);
 }
 
 /** \brief [FTAN] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_ftan_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FTAN, RzILOpArgsFtan, ftan, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FTAN, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FSINPI] sinpi m x is the closest floating-point number to sin (pi * x). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fsinpi(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FSINPI, RzILOpArgsFsinpi, fsinpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FSINPI, float_rmode_static(mode), f);
 }
 
 /** \brief [FSINPI] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fsinpi_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FSINPI, RzILOpArgsFsinpi, fsinpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FSINPI, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FCOSPI] cospi m x is the closest floating-point number to cos (pi * x). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcospi(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FCOSPI, RzILOpArgsFcospi, fcospi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FCOSPI, float_rmode_static(mode), f);
 }
 
 /** \brief [FCOSPI] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcospi_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FCOSPI, RzILOpArgsFcospi, fcospi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FCOSPI, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FTANPI] tanpi m x is the closest floating-point number to tan (pi * x). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_ftanpi(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FTANPI, RzILOpArgsFtanpi, ftanpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FTANPI, float_rmode_static(mode), f);
 }
 
 /** \brief [FTANPI] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_ftanpi_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FTANPI, RzILOpArgsFtanpi, ftanpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FTANPI, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FASIN] asin m x is the closest floating-point number to asin x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fasin(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FASIN, RzILOpArgsFasin, fasin, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FASIN, float_rmode_static(mode), f);
 }
 
 /** \brief [FASIN] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fasin_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FASIN, RzILOpArgsFasin, fasin, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FASIN, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FACOS] acos m x is the closest floating-point number to acos x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_facos(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FACOS, RzILOpArgsFacos, facos, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FACOS, float_rmode_static(mode), f);
 }
 
 /** \brief [FACOS] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_facos_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FACOS, RzILOpArgsFacos, facos, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FACOS, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FATAN] atan m x is the closest floating-point number to atan x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatan(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FATAN, RzILOpArgsFatan, fatan, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FATAN, float_rmode_static(mode), f);
 }
 
 /** \brief [FATAN] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatan_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FATAN, RzILOpArgsFatan, fatan, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FATAN, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FASINPI] asinpi m x is the closest floating-point number to asin x / pi. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fasinpi(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FASINPI, RzILOpArgsFasinpi, fasinpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FASINPI, float_rmode_static(mode), f);
 }
 
 /** \brief [FASINPI] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fasinpi_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FASINPI, RzILOpArgsFasinpi, fasinpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FASINPI, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FACOSPI] acospi m x is the closest floating-point number to acos x / pi. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_facospi(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FACOSPI, RzILOpArgsFacospi, facospi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FACOSPI, float_rmode_static(mode), f);
 }
 
 /** \brief [FACOSPI] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_facospi_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FACOSPI, RzILOpArgsFacospi, facospi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FACOSPI, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FATANPI] atanpi m x is the closest floating-point number to atan x / pi. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatanpi(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FATANPI, RzILOpArgsFatanpi, fatanpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FATANPI, float_rmode_static(mode), f);
 }
 
 /** \brief [FATANPI] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatanpi_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FATANPI, RzILOpArgsFatanpi, fatanpi, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FATANPI, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FSINH] sinh m x is the closest floating-point number to sinh x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fsinh(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FSINH, RzILOpArgsFsinh, fsinh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FSINH, float_rmode_static(mode), f);
 }
 
 /** \brief [FSINH] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fsinh_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FSINH, RzILOpArgsFsinh, fsinh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FSINH, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FCOSH] cosh m x is the closest floating-point number to cosh x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcosh(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FCOSH, RzILOpArgsFcosh, fcosh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FCOSH, float_rmode_static(mode), f);
 }
 
 /** \brief [FCOSH] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcosh_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FCOSH, RzILOpArgsFcosh, fcosh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FCOSH, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FTANH] tanh m x is the closest floating-point number to tanh x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_ftanh(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FTANH, RzILOpArgsFtanh, ftanh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FTANH, float_rmode_static(mode), f);
 }
 
 /** \brief [FTANH] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_ftanh_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FTANH, RzILOpArgsFtanh, ftanh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FTANH, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FASINH] asinh m x is the closest floating-point number to asinh x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fasinh(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FASINH, RzILOpArgsFasinh, fasinh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FASINH, float_rmode_static(mode), f);
 }
 
 /** \brief [FASINH] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fasinh_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FASINH, RzILOpArgsFasinh, fasinh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FASINH, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FACOSH] acosh m x is the closest floating-point number to acosh x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_facosh(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FACOSH, RzILOpArgsFacosh, facosh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FACOSH, float_rmode_static(mode), f);
 }
 
 /** \brief [FACOSH] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_facosh_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FACOSH, RzILOpArgsFacosh, facosh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FACOSH, float_rmode_dynamic(mode), f);
 }
 
 /** \brief [FATANH] atanh m x is the closest floating-point number to atanh x. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatanh(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FATANH, RzILOpArgsFatanh, fatanh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FATANH, float_rmode_static(mode), f);
 }
 
 /** \brief [FATANH] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatanh_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *f) {
-	rz_return_val_if_fail(mode && f, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_2(Float, RZ_IL_OP_FATANH, RzILOpArgsFatanh, fatanh, rmode, f);
-	return ret;
+	return float_alg_unop_new(RZ_IL_OP_FATANH, float_rmode_dynamic(mode), f);
 }
 
 RZ_API RZ_OWN RzILOpBool *rz_il_op_new_fexcept(RzFloatException e, RZ_NONNULL RzILOpFloat *x) {
@@ -1722,72 +1517,32 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fpow_dyn_rmode(RZ_NONNULL RzILOpBitVecto
 
 /** \brief [FATAN2] atan2 m y x is the closest floating-point number to the angle of the point (x, y). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatan2(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *y, RZ_NONNULL RzILOpFloat *x) {
-	rz_return_val_if_fail(y && x, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_0(Float, RZ_IL_OP_FATAN2);
-	ret->op.fatan2.rmode = rmode;
-	// operands are positional: the first one (member x) is the ordinate y
-	ret->op.fatan2.y = y;
-	ret->op.fatan2.x = x;
-	return ret;
+	return float_alg_binop_new(RZ_IL_OP_FATAN2, float_rmode_static(mode), y, x);
 }
 
 /** \brief [FATAN2] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatan2_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *y, RZ_NONNULL RzILOpFloat *x) {
-	rz_return_val_if_fail(mode && y && x, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_0(Float, RZ_IL_OP_FATAN2);
-	ret->op.fatan2.rmode = rmode;
-	// operands are positional: the first one (member x) is the ordinate y
-	ret->op.fatan2.y = y;
-	ret->op.fatan2.x = x;
-	return ret;
+	return float_alg_binop_new(RZ_IL_OP_FATAN2, float_rmode_dynamic(mode), y, x);
 }
 
 /** \brief [FATAN2PI] atan2pi m y x is the closest floating-point number to atan2 (y, x) / pi. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatan2pi(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *y, RZ_NONNULL RzILOpFloat *x) {
-	rz_return_val_if_fail(y && x, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_0(Float, RZ_IL_OP_FATAN2PI);
-	ret->op.fatan2pi.rmode = rmode;
-	// operands are positional: the first one (member x) is the ordinate y
-	ret->op.fatan2pi.y = y;
-	ret->op.fatan2pi.x = x;
-	return ret;
+	return float_alg_binop_new(RZ_IL_OP_FATAN2PI, float_rmode_static(mode), y, x);
 }
 
 /** \brief [FATAN2PI] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fatan2pi_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *y, RZ_NONNULL RzILOpFloat *x) {
-	rz_return_val_if_fail(mode && y && x, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_0(Float, RZ_IL_OP_FATAN2PI);
-	ret->op.fatan2pi.rmode = rmode;
-	// operands are positional: the first one (member x) is the ordinate y
-	ret->op.fatan2pi.y = y;
-	ret->op.fatan2pi.x = x;
-	return ret;
+	return float_alg_binop_new(RZ_IL_OP_FATAN2PI, float_rmode_dynamic(mode), y, x);
 }
 
 /** \brief [FPOWR] powr m x y is the closest floating-point number to e^(y * log x). */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fpowr(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *x, RZ_NONNULL RzILOpFloat *y) {
-	rz_return_val_if_fail(x && y, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_static(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_3(Float, RZ_IL_OP_FPOWR, RzILOpArgsFpowr, fpowr, rmode, x, y);
-	return ret;
+	return float_alg_binop_new(RZ_IL_OP_FPOWR, float_rmode_static(mode), x, y);
 }
 
 /** \brief [FPOWR] with a rounding mode \p mode evaluated at run time. */
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fpowr_dyn_rmode(RZ_NONNULL RzILOpBitVector *mode, RZ_NONNULL RzILOpFloat *x, RZ_NONNULL RzILOpFloat *y) {
-	rz_return_val_if_fail(mode && x && y, NULL);
-	RzILOpArgFloatRMode rmode = float_rmode_dynamic(mode);
-	RzILOpFloat *ret;
-	rz_il_op_new_3(Float, RZ_IL_OP_FPOWR, RzILOpArgsFpowr, fpowr, rmode, x, y);
-	return ret;
+	return float_alg_binop_new(RZ_IL_OP_FPOWR, float_rmode_dynamic(mode), x, y);
 }
 
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fmad(RzFloatRMode mode, RZ_NONNULL RzILOpFloat *x, RZ_NONNULL RzILOpFloat *y, RZ_NONNULL RzILOpFloat *z) {
