@@ -435,6 +435,7 @@ void Elf_(rz_bin_elf_relocs_read_addends)(RZ_NONNULL ELFOBJ *bin);
 
 // elf_create.c
 RZ_IPI RZ_OWN RzBuffer *elf32_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
+RZ_IPI RZ_OWN RzBuffer *cgc_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
 RZ_IPI RZ_OWN RzBuffer *elf64_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
 
 #endif
