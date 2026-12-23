@@ -161,7 +161,7 @@ static bool is_swift_builtin_string_init(RzCore *core, ut64 target) {
 	return false;
 }
 
-static void push_swift_string(RzPVector *out, HtUP *seen, ut64 call_addr, ut64 str_addr, const char *val, size_t len, bool is_small) {
+static void push_swift_string(RzPVector /*<RzCoreSwiftString *>*/ *out, HtUP *seen, ut64 call_addr, ut64 str_addr, const char *val, size_t len, bool is_small) {
 	if (!out || !val || !len) {
 		return;
 	}
@@ -362,7 +362,7 @@ static Arm64MovWideStatus decode_arm64_mov_wide(const ut8 *bytes, int sz, bool h
 	return ARM64_MOV_WIDE_INVALID;
 }
 
-static void try_pair_swift_small_string(SwiftRegImm regs[32], int reg_idx, ut64 pc, RzPVector *out, HtUP *seen) {
+static void try_pair_swift_small_string(SwiftRegImm regs[32], int reg_idx, ut64 pc, RzPVector /*<RzCoreSwiftString *>*/ *out, HtUP *seen) {
 	ut64 imm = regs[reg_idx].val;
 	int best_r = -1;
 	ut64 best_dist = UT64_MAX;
@@ -404,7 +404,7 @@ static void try_pair_swift_small_string(SwiftRegImm regs[32], int reg_idx, ut64 
 }
 
 static void scan_range_for_swift_strings(RzCore *core, ut64 start, ut64 size, bool is_arm,
-	RzPVector *out, HtUP *seen) {
+	RzPVector /*<RzCoreSwiftString *>*/ *out, HtUP *seen) {
 	if (!size || size > SWIFT_STR_MAX_SCAN_BB) {
 		return;
 	}
