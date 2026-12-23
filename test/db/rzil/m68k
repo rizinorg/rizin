@@ -8272,3 +8272,184 @@ fp2 = 0x3ffed76aa47848677021
 fpsr = 0x00000208
 EOF
 RUN
+
+NAME=m68k aez remaining transcendental instructions are correctly rounded within the UM 4.3.2 bound
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx f23c490f3ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c490a3ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c491c3ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c490d3ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49023ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49093ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49083ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49113ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49123ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49063ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49153ffe00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c491640000000c000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+EOF
+EXPECT=<<EOF
+ftan.x 0e0.5, fp2
+fp2 = 0x3ffe8bda7adf9a3a5219
+fpsr = 0x00000208
+fatan.x 0e0.5, fp2
+fp2 = 0x3ffded63382b0dda7b45
+fpsr = 0x00000208
+facos.x 0e0.5, fp2
+fp2 = 0x3fff860a91c16b9b2c23
+fpsr = 0x00000208
+fatanh.x 0e0.5, fp2
+fp2 = 0x3ffe8c9f53d5681854bb
+fpsr = 0x00000208
+fsinh.x 0e0.5, fp2
+fp2 = 0x3ffe8566807f31dcb652
+fpsr = 0x00000208
+ftanh.x 0e0.5, fp2
+fp2 = 0x3ffdec9a9ebab4579b29
+fpsr = 0x00000208
+fetoxm1.x 0e0.5, fp2
+fp2 = 0x3ffea61298e1e069bc97
+fpsr = 0x00000208
+ftwotox.x 0e0.5, fp2
+fp2 = 0x3fffb504f333f9de6484
+fpsr = 0x00000208
+ftentox.x 0e0.5, fp2
+fp2 = 0x4000ca62c1d6d2da9490
+fpsr = 0x00000208
+flognp1.x 0e0.5, fp2
+fp2 = 0x3ffdcf991f65fcc25f96
+fpsr = 0x00000208
+flog10.x 0e0.5, fp2
+fp2 = 0xbffd9a209a84fbcff799
+fpsr = 0x08000208
+flog2.x 0e3, fp2
+fp2 = 0x3fffcae00d1cfdeb43d0
+fpsr = 0x00000208
+EOF
+RUN
+
+NAME=m68k aez transcendental instructions keep INEX2 clear for exact results (UM 6.1.7)
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx f23c491c3fff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49163ffc00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c491540080000fa00000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4911c0000000c000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c491240000000c000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+EOF
+EXPECT=<<EOF
+facos.x 0e1, fp2
+fp2 = 0x00000000000000000000
+fpsr = 0x04000000
+flog2.x 0e0.125, fp2
+fp2 = 0xc000c000000000000000
+fpsr = 0x08000000
+flog10.x 0e1000, fp2
+fp2 = 0x4000c000000000000000
+fpsr = 0x00000000
+ftwotox.x 0e-3, fp2
+fp2 = 0x3ffc8000000000000000
+fpsr = 0x00000000
+ftentox.x 0e3, fp2
+fp2 = 0x4008fa00000000000000
+fpsr = 0x00000000
+EOF
+RUN
+
+NAME=m68k aez transcendental instructions with zero and infinite operands (PRM operation tables)
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx f23c4919000000000000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4919ffff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4909800000000000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4909ffff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4908ffff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49087fff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4911000000000000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49127fff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c490affff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49067fff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4906ffff00008000000000000000;s 0;pi 1;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+EOF
+EXPECT=<<EOF
+fcosh.x 0e0, fp2
+fp2 = 0x3fff8000000000000000
+fpsr = 0x00000000
+fcosh.x 0e-inf, fp2
+fp2 = 0x7fff8000000000000000
+fpsr = 0x02000000
+ftanh.x 0e-0, fp2
+fp2 = 0x80000000000000000000
+fpsr = 0x0c000000
+ftanh.x 0e-inf, fp2
+fp2 = 0xbfff8000000000000000
+fpsr = 0x08000000
+fetoxm1.x 0e-inf, fp2
+fp2 = 0xbfff8000000000000000
+fpsr = 0x08000000
+fetoxm1.x 0einf, fp2
+fp2 = 0x7fff8000000000000000
+fpsr = 0x02000000
+ftwotox.x 0e0, fp2
+fp2 = 0x3fff8000000000000000
+fpsr = 0x00000000
+ftentox.x 0einf, fp2
+fp2 = 0x7fff8000000000000000
+fpsr = 0x02000000
+fatan.x 0e-inf, fp2
+fp2 = 0xbfffc90fdaa22168c235
+fpsr = 0x08000208
+flognp1.x 0einf, fp2
+fp2 = 0x7fff8000000000000000
+fpsr = 0x02000000
+flognp1.x 0e-inf, fp2
+fp2 = 0x7fffffffffffffffffff
+fpsr = 0x01002080
+EOF
+RUN
+
+NAME=m68k aez transcendental instructions quiet a NAN operand and set SNAN only for a signaling NAN (UM 4.5.4)
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx f23c490effff00008123456789abcdef;s 0;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c49147fff0000d234567812345678;s 0;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4933ffff00008123456789abcdef;s 0;ar fpcr=0;ar fpsr=0;aezi;aezs;ar fp2;ar fp3;ar fpsr
+EOF
+EXPECT=<<EOF
+fp2 = 0xffffc123456789abcdef
+fpsr = 0x09004080
+fp2 = 0x7fffd234567812345678
+fpsr = 0x01000000
+fp2 = 0xffffc123456789abcdef
+fp3 = 0xffffc123456789abcdef
+fpsr = 0x09004080
+EOF
+RUN
+
+NAME=m68k aez transcendental instructions set UNFL for tiny results and accrue it only if inexact (UM 6.1.5)
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=68020
+wx f23c490e3bf900008000000000000000;s 0;ar fpcr=0x80;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4910c00c0000bb80000000000000;s 0;ar fpcr=0x30;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+wx f23c4911c00600008200000000000000;s 0;ar fpcr=0x40;ar fpsr=0;aezi;aezs;ar fp2;ar fpsr
+EOF
+EXPECT=<<EOF
+fp2 = 0x3bf98000000000000000
+fpsr = 0x00000a28
+fp2 = 0x00000000000000000001
+fpsr = 0x00000a28
+fp2 = 0x3f7d8000000000000000
+fpsr = 0x00000800
+EOF
+RUN
