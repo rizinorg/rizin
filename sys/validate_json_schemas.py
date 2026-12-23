@@ -15,108 +15,136 @@ DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema"
 VALID_JSON_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
 
 
+TYPE_CHECKS = {
+    "object": lambda v: isinstance(v, dict),
+    "array": lambda v: isinstance(v, list),
+    "string": lambda v: isinstance(v, str),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "boolean": lambda v: isinstance(v, bool),
+    "null": lambda v: v is None,
+}
+
+
 def _check_type(value, expected):
     if isinstance(expected, list):
         return any(_check_type(value, t) for t in expected)
-    if expected == "object":
-        return isinstance(value, dict)
-    if expected == "array":
-        return isinstance(value, list)
-    if expected == "string":
-        return isinstance(value, str)
-    if expected == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if expected == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if expected == "boolean":
-        return isinstance(value, bool)
-    if expected == "null":
-        return value is None
-    return False
+    checker = TYPE_CHECKS.get(expected)
+    return checker(value) if checker else False
+
+
+def _validate_object(value, schema, root, path):
+    errors = []
+    for req in schema.get("required", []):
+        if req not in value:
+            errors.append(f"{path}: missing required property {req!r}")
+    props = schema.get("properties", {})
+    addl = schema.get("additionalProperties", True)
+    for k, v in value.items():
+        if k in props:
+            errors.extend(validate_instance(v, props[k], root, f"{path}.{k}"))
+        elif addl is False:
+            errors.append(f"{path}: unexpected additional property {k!r}")
+        elif isinstance(addl, dict):
+            errors.extend(validate_instance(v, addl, root, f"{path}.{k}"))
+    return errors
+
+
+def _validate_array(value, schema, root, path):
+    errors = []
+    if "minItems" in schema and len(value) < schema["minItems"]:
+        errors.append(
+            f"{path}: array length {len(value)} < minItems {schema['minItems']}"
+        )
+    if "items" in schema:
+        item_schema = schema["items"]
+        for idx, item in enumerate(value):
+            errors.extend(validate_instance(item, item_schema, root, f"{path}[{idx}]"))
+    return errors
+
+
+def _resolve_ref(ref, root, path):
+    if not ref.startswith("#/$defs/"):
+        return None, [f"{path}: unsupported $ref {ref!r}"]
+    def_name = ref[len("#/$defs/") :]
+    defs = root.get("$defs", {})
+    if def_name not in defs:
+        return None, [f"{path}: missing $defs entry {def_name!r}"]
+    return defs[def_name], None
 
 
 def validate_instance(value, schema, root=None, path="$"):
     """Validate a JSON instance against a Draft 2020-12 schema subset."""
     if root is None:
         root = schema
-    errors = []
-
     if "$ref" in schema:
-        ref = schema["$ref"]
-        if not ref.startswith("#/$defs/"):
-            return [f"{path}: unsupported $ref {ref!r}"]
-        def_name = ref[len("#/$defs/"):]
-        defs = root.get("$defs", {})
-        if def_name not in defs:
-            return [f"{path}: missing $defs entry {def_name!r}"]
-        return validate_instance(value, defs[def_name], root, path)
-
-    if "anyOf" in schema:
-        if not any(not validate_instance(value, sub, root, path) for sub in schema["anyOf"]):
-            errors.append(f"{path}: value did not match anyOf branches")
-            return errors
-
+        target, ref_errs = _resolve_ref(schema["$ref"], root, path)
+        return (
+            ref_errs
+            if ref_errs is not None
+            else validate_instance(value, target, root, path)
+        )
+    if "anyOf" in schema and not any(
+        not validate_instance(value, sub, root, path) for sub in schema["anyOf"]
+    ):
+        return [f"{path}: value did not match anyOf branches"]
     if "type" in schema and not _check_type(value, schema["type"]):
-        errors.append(f"{path}: expected type {schema['type']!r}, got {type(value).__name__}")
-        return errors
+        return [f"{path}: expected type {schema['type']!r}, got {type(value).__name__}"]
 
+    errors = []
     if "enum" in schema and value not in schema["enum"]:
         errors.append(f"{path}: value {value!r} not in enum {schema['enum']!r}")
-
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        if "minimum" in schema and value < schema["minimum"]:
-            errors.append(f"{path}: value {value} < minimum {schema['minimum']}")
-
-    if isinstance(value, str):
-        if "minLength" in schema and len(value) < schema["minLength"]:
-            errors.append(f"{path}: string length {len(value)} < minLength {schema['minLength']}")
-
+    if (
+        _check_type(value, "number")
+        and "minimum" in schema
+        and value < schema["minimum"]
+    ):
+        errors.append(f"{path}: value {value} < minimum {schema['minimum']}")
+    if (
+        isinstance(value, str)
+        and "minLength" in schema
+        and len(value) < schema["minLength"]
+    ):
+        errors.append(
+            f"{path}: string length {len(value)} < minLength {schema['minLength']}"
+        )
     if isinstance(value, dict):
-        for req in schema.get("required", []):
-            if req not in value:
-                errors.append(f"{path}: missing required property {req!r}")
-        props = schema.get("properties", {})
-        addl = schema.get("additionalProperties", True)
-        for k, v in value.items():
-            if k in props:
-                errors.extend(validate_instance(v, props[k], root, f"{path}.{k}"))
-            elif addl is False:
-                errors.append(f"{path}: unexpected additional property {k!r}")
-            elif isinstance(addl, dict):
-                errors.extend(validate_instance(v, addl, root, f"{path}.{k}"))
-
-    if isinstance(value, list):
-        if "minItems" in schema and len(value) < schema["minItems"]:
-            errors.append(f"{path}: array length {len(value)} < minItems {schema['minItems']}")
-        if "items" in schema:
-            item_schema = schema["items"]
-            for idx, item in enumerate(value):
-                errors.extend(validate_instance(item, item_schema, root, f"{path}[{idx}]"))
-
+        errors.extend(_validate_object(value, schema, root, path))
+    elif isinstance(value, list):
+        errors.extend(_validate_array(value, schema, root, path))
     return errors
 
 
+def _validate_type_field(type_val, path):
+    if isinstance(type_val, str):
+        return (
+            []
+            if type_val in VALID_JSON_TYPES
+            else [f"{path}: invalid type {type_val!r}"]
+        )
+    if isinstance(type_val, list):
+        return [
+            f"{path}: invalid union type {entry!r}"
+            for entry in type_val
+            if entry not in VALID_JSON_TYPES
+        ]
+    return [f"{path}: type must be string or array"]
+
+
 def _validate_schema_node(node, path="$"):
-    errors = []
     if not isinstance(node, dict):
         return [f"{path}: schema node must be an object"]
-    if "type" in node:
-        t = node["type"]
-        if isinstance(t, str):
-            if t not in VALID_JSON_TYPES:
-                errors.append(f"{path}: invalid type {t!r}")
-        elif isinstance(t, list):
-            for entry in t:
-                if entry not in VALID_JSON_TYPES:
-                    errors.append(f"{path}: invalid union type {entry!r}")
-        else:
-            errors.append(f"{path}: type must be string or array")
+    errors = _validate_type_field(node["type"], path) if "type" in node else []
     for k, sub in node.get("properties", {}).items():
         errors.extend(_validate_schema_node(sub, f"{path}.properties.{k}"))
     if "items" in node:
         errors.extend(_validate_schema_node(node["items"], f"{path}.items"))
     if isinstance(node.get("additionalProperties"), dict):
-        errors.extend(_validate_schema_node(node["additionalProperties"], f"{path}.additionalProperties"))
+        errors.extend(
+            _validate_schema_node(
+                node["additionalProperties"], f"{path}.additionalProperties"
+            )
+        )
     for idx, sub in enumerate(node.get("anyOf", [])):
         errors.extend(_validate_schema_node(sub, f"{path}.anyOf[{idx}]"))
     for k, sub in node.get("$defs", {}).items():
@@ -169,11 +197,11 @@ def check_schemas(repo_root):
     ok = True
     for fp in files:
         fname = os.path.basename(fp)
-        cmd_name = fname[:-len(".schema.json")]
+        cmd_name = fname[: -len(".schema.json")]
         try:
             with open(fp, encoding="utf-8") as f:
                 schema = json.load(f)
-        except Exception as e:
+        except (OSError, json.JSONDecodeError) as e:
             print(f"ERROR: {fname}: invalid JSON: {e}", file=sys.stderr)
             ok = False
             continue
@@ -188,9 +216,13 @@ def check_schemas(repo_root):
             errs.append("missing title")
         x_cmd = schema.get("x-rizin-command")
         if x_cmd != cmd_name:
-            errs.append(f"x-rizin-command {x_cmd!r} must match filename command {cmd_name!r}")
+            errs.append(
+                f"x-rizin-command {x_cmd!r} must match filename command {cmd_name!r}"
+            )
         if yaml_cmds and cmd_name not in yaml_cmds:
-            errs.append(f"command {cmd_name!r} not registered with JSON mode in cmd_*.yaml")
+            errs.append(
+                f"command {cmd_name!r} not registered with JSON mode in cmd_*.yaml"
+            )
         errs.extend(_validate_schema_node(schema))
 
         if errs:
@@ -201,6 +233,55 @@ def check_schemas(repo_root):
     if ok:
         print(f"OK: validated {len(files)} JSON schema files in doc/json-schema/v1/")
     return ok
+
+
+def _run_live_case(schema_dir, rizin_bin, env, case):
+    name, target, cmd = case
+    with open(os.path.join(schema_dir, f"{name}.schema.json"), encoding="utf-8") as f:
+        schema = json.load(f)
+    proc = subprocess.run(
+        [
+            rizin_bin,
+            "-N",
+            "-e",
+            "scr.color=0",
+            "-e",
+            "scr.utf8=0",
+            "-q",
+            "-c",
+            cmd,
+            target,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+        check=False,
+    )
+    if proc.returncode != 0:
+        print(
+            f"ERROR: live run failed for {name} (rc={proc.returncode}): {proc.stderr[:200]}",
+            file=sys.stderr,
+        )
+        return False
+    try:
+        instance = json.loads(proc.stdout.strip())
+    except json.JSONDecodeError as e:
+        print(
+            f"ERROR: {name}: invalid JSON output: {e} (raw={proc.stdout.strip()[:120]!r})",
+            file=sys.stderr,
+        )
+        return False
+    errs = validate_instance(instance, schema)
+    if errs:
+        print(
+            f"ERROR: {name}: schema validation failed ({len(errs)} errors):",
+            file=sys.stderr,
+        )
+        for err in errs[:5]:
+            print(f"  - {err}", file=sys.stderr)
+        return False
+    return True
 
 
 def validate_live(repo_root, rizin_bin, bins_dir):
@@ -246,37 +327,12 @@ def validate_live(repo_root, rizin_bin, bins_dir):
     ]
 
     schema_dir = os.path.join(repo_root, "doc", "json-schema", "v1")
+    env = os.environ.copy()
+    env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
     ok = True
-    for name, target, cmd in cases:
-        schema_path = os.path.join(schema_dir, f"{name}.schema.json")
-        with open(schema_path, encoding="utf-8") as f:
-            schema = json.load(f)
-        env = os.environ.copy()
-        env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
-        proc = subprocess.run(
-            [rizin_bin, "-N", "-e", "scr.color=0", "-e", "scr.utf8=0", "-q", "-c", cmd, target],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        if proc.returncode != 0:
-            print(f"ERROR: live run failed for {name} (rc={proc.returncode}): {proc.stderr[:200]}", file=sys.stderr)
+    for case in cases:
+        if not _run_live_case(schema_dir, rizin_bin, env, case):
             ok = False
-            continue
-        raw = proc.stdout.strip()
-        try:
-            instance = json.loads(raw)
-        except json.JSONDecodeError as e:
-            print(f"ERROR: {name}: invalid JSON output: {e} (raw={raw[:120]!r})", file=sys.stderr)
-            ok = False
-            continue
-        errs = validate_instance(instance, schema)
-        if errs:
-            ok = False
-            print(f"ERROR: {name}: schema validation failed ({len(errs)} errors):", file=sys.stderr)
-            for err in errs[:5]:
-                print(f"  - {err}", file=sys.stderr)
 
     if ok:
         print(f"OK: validated live rizin output against all {len(cases)} v1 schemas")
@@ -306,11 +362,23 @@ def run_self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    parser.add_argument("--check-schemas", action="store_true", help="Validate all schema files and YAML registrations")
-    parser.add_argument("--self-test", action="store_true", help="Run validator unit self-tests")
-    parser.add_argument("--rizin", help="Path to rizin binary for live output validation")
-    parser.add_argument("--bins", help="Path to test/bins directory for live output validation")
+    parser.add_argument(
+        "--repo", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
+    parser.add_argument(
+        "--check-schemas",
+        action="store_true",
+        help="Validate all schema files and YAML registrations",
+    )
+    parser.add_argument(
+        "--self-test", action="store_true", help="Run validator unit self-tests"
+    )
+    parser.add_argument(
+        "--rizin", help="Path to rizin binary for live output validation"
+    )
+    parser.add_argument(
+        "--bins", help="Path to test/bins directory for live output validation"
+    )
     args = parser.parse_args()
 
     if not (args.check_schemas or args.self_test or args.rizin):
