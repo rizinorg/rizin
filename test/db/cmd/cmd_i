@@ -4571,7 +4571,7 @@ EXPECT=<<EOF
   {
     "name": ".text",
     "size": 2560,
-    "vsize": 4096,
+    "vsize": 2196,
     "perm": "-r-x",
     "flags": [
       "CNT_CODE",
@@ -4584,7 +4584,7 @@ EXPECT=<<EOF
   {
     "name": ".data",
     "size": 512,
-    "vsize": 4096,
+    "vsize": 12,
     "perm": "-rw-",
     "flags": [
       "CNT_INITIALIZED_DATA",
@@ -4596,7 +4596,7 @@ EXPECT=<<EOF
   {
     "name": ".rdata",
     "size": 512,
-    "vsize": 4096,
+    "vsize": 332,
     "perm": "-r--",
     "flags": [
       "CNT_INITIALIZED_DATA",
@@ -4608,7 +4608,7 @@ EXPECT=<<EOF
   {
     "name": ".bss",
     "size": 0,
-    "vsize": 4096,
+    "vsize": 152,
     "perm": "-rw-",
     "flags": [
       "CNT_UNINITIALIZED_DATA",
@@ -4620,7 +4620,7 @@ EXPECT=<<EOF
   {
     "name": ".idata",
     "size": 1024,
-    "vsize": 4096,
+    "vsize": 616,
     "perm": "-rw-",
     "flags": [
       "CNT_INITIALIZED_DATA",

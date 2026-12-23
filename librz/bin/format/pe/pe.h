@@ -95,6 +95,7 @@ struct rz_bin_pe_section_t {
 	ut8 name[PE_IMAGE_SIZEOF_SHORT_NAME * 3];
 	ut64 size;
 	ut64 vsize;
+	ut64 raw_vsize;
 	ut64 vaddr;
 	ut64 paddr;
 	ut64 flags;
