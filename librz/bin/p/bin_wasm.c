@@ -29,7 +29,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 
 	if (check_buffer(buf)) {
 		obj->bin_obj = rz_bin_wasm_init(bf, buf);
-		return true;
+		return obj->bin_obj != NULL;
 	}
 	return false;
 }

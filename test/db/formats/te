@@ -1,0 +1,26 @@
+NAME=TE: forced plugin rejects non-TE file
+FILE=hex://41414141
+ARGS=-F te
+CMDS=iI
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Failed to read TE_image_file_header.NumberOfSections
+WARNING: File is not TE
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=TE: minimal valid TE header loads
+FILE=hex://565a4c01010a280000000000000000000000000000000000000000000000000000000000000000002e746578740000000400000028000000000000005000000000000000000000000000000020000060
+ARGS=-F te
+CMDS=<<EOF
+iI~arch
+iI~bintype
+iI~bits
+EOF
+EXPECT=<<EOF
+arch     x86
+bintype  te
+bits     32
+EOF
+RUN
