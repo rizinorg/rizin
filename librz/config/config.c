@@ -19,6 +19,11 @@ static void config_var_fini(RzConfigVar *var) {
 	free(var->name);
 	free(var->desc);
 	rz_set_s_free(var->options);
+	if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_STR)) {
+		free(var->init_value.string);
+	} else if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_SET)) {
+		rz_set_s_free(var->init_value.set);
+	}
 	if (RZ_CONFIG_VAR_HAS_FLAG(var->flags, RZ_CONFIG_VAR_FLAG_BIND)) {
 		// if is bind, we do not own the value.
 		return;
@@ -26,10 +31,8 @@ static void config_var_fini(RzConfigVar *var) {
 
 	if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_STR)) {
 		free(var->value.string);
-		free(var->init_value.string);
 	} else if (RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_SET)) {
 		rz_set_s_free(var->value.set);
-		rz_set_s_free(var->init_value.set);
 	}
 }
 

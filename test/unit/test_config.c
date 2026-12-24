@@ -666,6 +666,7 @@ bool test_config_binds() {
 	mu_assert_true(rz_set_s_contains(bt.set_val, "fini"), "bt.set_val contains fini after reset");
 
 	bt.bind = RZ_CONFIG_VAR_TYPE_ITV;
+	bt.set_val = &itv;
 	ret = rz_config_reset(cfg, "bind.interval");
 	mu_assert_true(ret, "reset bind.interval");
 	const RzInterval *v = bt.set_val;
