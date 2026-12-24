@@ -1157,6 +1157,22 @@ RZ_API bool rz_core_bin_strings_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinF
 RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_core_bin_whole_strings(RZ_NONNULL RzCore *core, RZ_NULLABLE RzBinFile *bf);
 RZ_API bool rz_core_bin_whole_strings_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state);
 RZ_API bool rz_core_bin_xrefs_strings_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state);
+
+typedef struct rz_core_stack_string_t {
+	ut64 addr; ///< Address of first instruction writing this stack string
+	ut64 fcn_addr; ///< Address of containing function
+	st64 stack_off; ///< Byte offset relative to stack/frame base register
+	ut32 size; ///< Size of string bytes on stack
+	ut32 length; ///< Character length
+	RzStrEnc encoding; ///< Detected string encoding
+	char *string; ///< UTF-8 decoded string
+	char *fcn_name; ///< Containing function name
+	bool is_bp; ///< true if frame-pointer relative, false if stack-pointer relative
+} RzCoreStackString;
+
+RZ_API void rz_core_stack_string_free(RZ_NULLABLE RzCoreStackString *ss);
+RZ_API RZ_OWN RzPVector /*<RzCoreStackString *>*/ *rz_core_analysis_stack_strings(RZ_NONNULL RzCore *core, RZ_NULLABLE RzAnalysisFunction *fcn);
+RZ_API bool rz_core_analysis_stack_strings_print(RZ_NONNULL RzCore *core, RZ_NULLABLE RzAnalysisFunction *fcn, RZ_NONNULL RzCmdStateOutput *state);
 RZ_API bool rz_core_file_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state);
 RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state);
 RZ_API bool rz_core_bin_classes_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state);
