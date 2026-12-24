@@ -12,9 +12,6 @@
 #include <rz_vector.h>
 #include "asm_private.h"
 
-#define USE_RZ_UTIL 1
-#include <spp.h>
-
 /**
  * \brief Checks if the first character of \p c is a digit character
  * OR if the first two chars are a hex prefix.
@@ -100,169 +97,13 @@ static bool is_not_unknown(const char *str, size_t prev, size_t next) {
 		(!*(str + next) || (is_operator(str + next) || is_separator(str + next)));
 }
 
-static char *directives[] = {
-	".include", ".error", ".warning",
-	".echo", ".if", ".ifeq", ".endif",
-	".else", ".set", ".get", NULL
-};
-
-static void parseHeap(RzParse *p, RzStrBuf *s) {
+static void parse_heap(RzParse *p, RzStrBuf *s) {
 	char *op_buf_asm = rz_strbuf_get(s);
 	char *out = rz_parse_pseudocode(p, op_buf_asm);
 	if (out) {
 		rz_strbuf_set(s, out);
 		free(out);
 	}
-}
-
-/* pseudo.c - private api */
-static int rz_asm_pseudo_align(RzAsmCode *acode, RzAsmOp *op, char *input) {
-	acode->code_align = rz_num_math(NULL, input);
-	return 0;
-}
-
-static int rz_asm_pseudo_string(RzAsmOp *op, char *input, int zero) {
-	int len = strlen(input) - 1;
-	if (len < 1) {
-		return 0;
-	}
-	// TODO: if not starting with '"'.. give up
-	if (input[len] == '"') {
-		input[len] = 0;
-	}
-	if (*input == '"') {
-		input++;
-	}
-	len = rz_str_unescape(input) + zero;
-	rz_strbuf_set(&op->buf, input); // uh?
-	return len;
-}
-
-static inline int rz_asm_pseudo_arch(RzAsm *a, char *input) {
-	if (!rz_asm_use(a, input)) {
-		RZ_LOG_ERROR("Unknown asm plugin name '%s'\n", input);
-		return -1;
-	}
-	return 0;
-}
-
-static inline int rz_asm_pseudo_bits(RzAsm *a, char *input) {
-	if (!(rz_asm_set_bits(a, rz_num_math(NULL, input)))) {
-		RZ_LOG_ERROR("Unsupported bits (%s) value for the selected asm plugin.\n", input);
-		return -1;
-	}
-	return 0;
-}
-
-static inline int rz_asm_pseudo_org(RzAsm *a, char *input) {
-	rz_asm_set_pc(a, rz_num_math(NULL, input));
-	return 0;
-}
-
-static inline int rz_asm_pseudo_intN(const RzAsm *a, RzAsmOp *op, char *input, int n) {
-	ut16 s;
-	ut32 i;
-	ut64 s64 = rz_num_math(NULL, input);
-	if (n != 8 && s64 >> (n * 8)) {
-		RZ_LOG_ERROR("Cannot write a number that does not fit within a int%d type.\n", (n * 8));
-		return 0;
-	}
-	// XXX honor endian here
-	ut8 *buf = (ut8 *)rz_strbuf_get(&op->buf);
-	if (!buf) {
-		return 0;
-	}
-	if (n == 2) {
-		s = (ut16)(st16)s64;
-		rz_write_ble16(buf, s, a->big_endian);
-	} else if (n == 4) {
-		i = (ut32)(st32)s64;
-		rz_write_ble32(buf, i, a->big_endian);
-	} else if (n == 8) {
-		rz_write_ble64(buf, (ut64)s64, a->big_endian);
-	} else {
-		return 0;
-	}
-	return n;
-}
-
-static inline int rz_asm_pseudo_int16(const RzAsm *a, RzAsmOp *op, char *input) {
-	return rz_asm_pseudo_intN(a, op, input, 2);
-}
-
-static inline int rz_asm_pseudo_int32(const RzAsm *a, RzAsmOp *op, char *input) {
-	return rz_asm_pseudo_intN(a, op, input, 4);
-}
-
-static inline int rz_asm_pseudo_int64(const RzAsm *a, RzAsmOp *op, char *input) {
-	return rz_asm_pseudo_intN(a, op, input, 8);
-}
-
-static inline int rz_asm_pseudo_byte(RzAsmOp *op, char *input) {
-	int i, len = 0;
-	rz_str_replace_char(input, ',', ' ');
-	len = rz_str_word_count(input);
-	rz_str_word_set0(input);
-	ut8 *buf = malloc(len);
-	if (!buf) {
-		return 0;
-	}
-	for (i = 0; i < len; i++) {
-		const char *word = rz_str_word_get0(input, i);
-		int num = (int)rz_num_math(NULL, word);
-		buf[i] = num;
-	}
-	rz_asm_op_set_buf(op, buf, len);
-	free(buf);
-	return len;
-}
-
-static inline int rz_asm_pseudo_fill(RzAsmOp *op, char *input) {
-	int i, repeat = 0, size = 0, value = 0;
-	sscanf(input, "%d,%d,%d", &repeat, &size, &value); // use rz_num?
-	size *= (sizeof(value) * repeat);
-	if (size > 0) {
-		ut8 *buf = malloc(size);
-		if (buf) {
-			for (i = 0; i < size; i += sizeof(value)) {
-				memcpy(&buf[i], &value, sizeof(value));
-			}
-			rz_asm_op_set_buf(op, buf, size);
-			free(buf);
-		}
-	} else {
-		size = 0;
-	}
-	return size;
-}
-
-static inline int rz_asm_pseudo_incbin(RzAsmOp *op, char *input) {
-	size_t bytes_read = 0;
-	rz_str_replace_char(input, ',', ' ');
-	// int len = rz_str_word_count (input);
-	rz_str_word_set0(input);
-	// const char *filename = rz_str_word_get0 (input, 0);
-	size_t skip = (size_t)rz_num_math(NULL, rz_str_word_get0(input, 1));
-	size_t count = (size_t)rz_num_math(NULL, rz_str_word_get0(input, 2));
-	char *content = rz_file_slurp(input, &bytes_read);
-	if (!content) {
-		RZ_LOG_ERROR("Could not open '%s'.\n", input);
-		return -1;
-	}
-	if (skip > 0) {
-		skip = skip > bytes_read ? bytes_read : skip;
-	}
-	if (count > 0) {
-		count = count > bytes_read ? 0 : count;
-	} else {
-		count = bytes_read;
-	}
-	// Need to handle arbitrary amount of data
-	rz_buf_free(op->buf_inc);
-	op->buf_inc = rz_buf_new_with_string(content + skip);
-	// Terminate the original buffer
-	free(content);
-	return count;
 }
 
 static void plugin_fini(RzAsm *a) {
@@ -303,10 +144,25 @@ RZ_API RzAsm *rz_asm_new(void) {
 	return a;
 }
 
-RZ_API bool rz_asm_setup(RzAsm *a, const char *arch, int bits, int big_endian) {
+/**
+ * \brief Selects the plugin, the bits and the endianness to use.
+ *
+ * The endianness is applied only when the plugin supports it, otherwise the
+ * one of the plugin is used (see rz_asm_set_big_endian()).
+ *
+ * \param a          The RzAsm to configure
+ * \param arch       The name of the plugin to use
+ * \param bits       The bits to use
+ * \param big_endian true to use big endian
+ * \return true on success, false when the plugin does not exist or does not support \p bits.
+ */
+RZ_API bool rz_asm_setup(RZ_NONNULL RzAsm *a, RZ_NONNULL const char *arch, int bits, bool big_endian) {
 	rz_return_val_if_fail(a && arch, false);
-	bool ret = !rz_asm_use(a, arch);
-	return ret | !rz_asm_set_bits(a, bits);
+	if (!rz_asm_use(a, arch) || !rz_asm_set_bits(a, bits)) {
+		return false;
+	}
+	rz_asm_set_big_endian(a, big_endian);
+	return true;
 }
 
 // TODO: spagueti
@@ -348,7 +204,6 @@ RZ_API void rz_asm_free(RzAsm *a) {
 	free(a->cpu);
 	free(a->features);
 	sdb_free(a->pair);
-	ht_ss_free(a->flags);
 	rz_path_free(a->sdb_opcodes_path);
 	a->pair = NULL;
 	free(a);
@@ -678,6 +533,24 @@ RZ_DEPRECATE RZ_API void rz_asm_set_core(RZ_NONNULL RzAsm *a, RZ_NULLABLE void *
 	a->core = core;
 }
 
+/**
+ * \brief Sets the lookup of the names which are not defined in the assembly source.
+ *
+ * rz_asm_assemble_source() uses it for the names which are neither labels
+ * nor constants of the source. An instruction is encoded as written first,
+ * and the names are replaced only when that fails: then every name known by
+ * \p lookup is replaced, so it must not know the names of the registers.
+ *
+ * \param a      The RzAsm
+ * \param lookup The lookup (NULL to remove it)
+ * \param user   The user data given to \p lookup
+ */
+RZ_API void rz_asm_set_symbol_lookup(RZ_NONNULL RzAsm *a, RZ_NULLABLE RzAsmSymbolLookup lookup, RZ_NULLABLE void *user) {
+	rz_return_if_fail(a);
+	a->symbol_lookup = lookup;
+	a->symbol_lookup_user = lookup ? user : NULL;
+}
+
 RZ_DEPRECATE RZ_API RZ_BORROW const RzBinBind *rz_asm_get_bin_bind(const RzAsm *a) {
 	rz_return_val_if_fail(a, NULL);
 	return &a->binb;
@@ -856,27 +729,35 @@ RZ_API int rz_asm_disassemble(RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 		}
 	}
 	if (a->ofilter) {
-		parseHeap(a->ofilter, &op->buf_asm);
+		parse_heap(a->ofilter, &op->buf_asm);
 	}
 	int opsz = (op->size > 0) ? RZ_MAX(0, RZ_MIN(len, op->size)) : 1;
 	rz_asm_op_set_buf(op, buf, opsz);
 	return ret;
 }
 
-typedef int (*Ase)(const RzAsm *a, RzAsmOp *op, const char *buf);
-
-static bool assemblerMatches(const RzAsm *a, RzAsmPlugin *h) {
-	if (!a || !h->arch || !h->assemble || !has_bits(h, a->bits)) {
+/**
+ * \brief Returns true when \p h can assemble for the architecture and bits of \p a.
+ */
+static bool assembler_matches(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmPlugin *h) {
+	if (!h->arch || !h->assemble || !has_bits(h, a->bits)) {
 		return false;
 	}
 	return (!strncmp(a->cur->arch, h->arch, strlen(a->cur->arch)));
 }
 
-static Ase findAssembler(const RzAsm *a, const char *kw) {
+/**
+ * \brief Finds the assemble() callback of a plugin of the current architecture.
+ *
+ * \param a  The RzAsm to use (a->cur must be set)
+ * \param kw When not NULL, only the plugins whose name contains \p kw are considered
+ * \return The callback or NULL when no plugin matches.
+ */
+static RzAsmAssembleCallback find_assembler(RZ_NONNULL const RzAsm *a, RZ_NULLABLE const char *kw) {
 	if (a->acur && a->acur->assemble) {
 		return a->acur->assemble;
 	}
-	Ase ase = NULL;
+	RzAsmAssembleCallback ase = NULL;
 	RzIterator iter = { 0 };
 	if (!ht_sp_as_iter(a->plugins, &iter)) {
 		return NULL;
@@ -884,7 +765,7 @@ static Ase findAssembler(const RzAsm *a, const char *kw) {
 	RzAsmPlugin **val;
 	rz_iterator_foreach(&iter, val) {
 		RzAsmPlugin *h = *val;
-		if (assemblerMatches(a, h)) {
+		if (assembler_matches(a, h)) {
 			if (kw) {
 				if (strstr(h->name, kw)) {
 					rz_iterator_fini(&iter);
@@ -899,60 +780,30 @@ static Ase findAssembler(const RzAsm *a, const char *kw) {
 	return ase;
 }
 
-static char *replace_directives_for(char *str, char *token) {
-	RzStrBuf *sb = rz_strbuf_new("");
-	char *p = NULL;
-	char *q = str;
-	bool changes = false;
-	for (;;) {
-		if (q) {
-			p = strstr(q, token);
-		}
-		if (p) {
-			char *nl = strchr(p, '\n');
-			if (nl) {
-				*nl++ = 0;
-			}
-			char _ = *p;
-			*p = 0;
-			rz_strbuf_append(sb, q);
-			*p = _;
-			rz_strbuf_appendf(sb, "<{%s}>\n", p + 1);
-			q = nl;
-			changes = true;
-		} else {
-			if (q) {
-				rz_strbuf_append(sb, q);
-			}
-			break;
-		}
+/**
+ * \brief Returns the assemble() callback to use with the selected plugin.
+ *
+ * When the selected plugin does not support assembling, another plugin of
+ * the same architecture is used: for the AT&T syntax the GNU as one, otherwise
+ * keystone first, then the nz one and at last any other plugin.
+ *
+ * \param a The RzAsm to use
+ * \return The callback or NULL when no plugin can assemble.
+ */
+RZ_IPI RzAsmAssembleCallback asm_get_assemble_callback(RZ_NONNULL const RzAsm *a) {
+	rz_return_val_if_fail(a, NULL);
+	if (!a->cur) {
+		return NULL;
+	} else if (a->cur->assemble) {
+		return a->cur->assemble;
+	} else if (a->syntax == RZ_ASM_SYNTAX_ATT) {
+		return find_assembler(a, ".as");
 	}
-	if (changes) {
-		free(str);
-		return rz_strbuf_drain(sb);
+	RzAsmAssembleCallback ase = find_assembler(a, ".ks");
+	if (!ase) {
+		ase = find_assembler(a, ".nz");
 	}
-	rz_strbuf_free(sb);
-	return str;
-}
-
-static char *replace_directives(char *str) {
-	int i = 0;
-	char *dir = directives[i++];
-	char *o = replace_directives_for(str, dir);
-	while (dir) {
-		o = replace_directives_for(o, dir);
-		dir = directives[i++];
-	}
-	return o;
-}
-
-RZ_API void rz_asm_list_directives(void) {
-	int i = 0;
-	char *dir = directives[i++];
-	while (dir) {
-		printf("%s\n", dir);
-		dir = directives[i++];
-	}
+	return ase ? ase : find_assembler(a, NULL);
 }
 
 /**
@@ -976,98 +827,169 @@ RZ_API bool rz_asm_software_breakpoint(RZ_NONNULL const RzAsm *a, ut64 addr, con
 	return false;
 }
 
-// returns instruction size
-RZ_API int rz_asm_assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
-	rz_return_val_if_fail(a && op && buf, 0);
-	int ret = 0;
-	char *b = rz_str_dup(buf);
-	if (!b) {
-		return 0;
+/**
+ * \brief Returns a description of an RzAsmPlugin.assemble() result.
+ *
+ * \param status The status
+ * \return A static string.
+ */
+RZ_API RZ_NONNULL const char *rz_asm_assemble_status_str(RzAsmAssembleStatus status) {
+	switch (status) {
+	case RZ_ASM_ASSEMBLE_OK:
+		return "success";
+	case RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION:
+		return "invalid instruction";
+	case RZ_ASM_ASSEMBLE_INVALID_OPERANDS:
+		return "invalid operands";
+	case RZ_ASM_ASSEMBLE_OUT_OF_RANGE:
+		return "value out of range";
+	case RZ_ASM_ASSEMBLE_UNSUPPORTED:
+		return "not supported";
+	case RZ_ASM_ASSEMBLE_EXTERNAL_FAILURE:
+		return "the external assembler failed";
+	case RZ_ASM_ASSEMBLE_INTERNAL_ERROR:
+		return "internal error";
+	default:
+		return "unknown error";
 	}
-	if (a->ifilter) {
-		char *tmp = rz_parse_pseudocode(a->ifilter, buf);
-		if (tmp) {
-			free(b);
-			b = tmp;
-		}
-	}
-	rz_str_case(b, 0); // to-lower
-	memset(op, 0, sizeof(RzAsmOp));
-	if (a->cur) {
-		Ase ase = NULL;
-		if (!a->cur->assemble) {
-			// Check if the syntax is GAS/AT&T.
-			if (a->syntax == RZ_ASM_SYNTAX_ATT) {
-				ase = findAssembler(a, ".as");
-			} else {
-				/* find callback if no assembler support in current plugin */
-				ase = findAssembler(a, ".ks");
-				if (!ase) {
-					ase = findAssembler(a, ".nz");
-				}
-				if (!ase) {
-					ase = findAssembler(a, NULL);
-				}
-			}
-		} else {
-			ase = a->cur->assemble;
-		}
-		if (ase) {
-			ret = ase(a, op, b);
-		}
-	}
-	// XXX delete this block, the ase thing should be setting asm, buf and hex
-	if (op && ret > 0) {
-		op->size = ret; // XXX shouldn't be necessary
-		rz_asm_op_set_asm(op, b); // XXX ase should be updating this already, isn't?
-		ut8 *opbuf = (ut8 *)rz_strbuf_get(&op->buf);
-		rz_asm_op_set_buf(op, opbuf, ret);
-	}
-	free(b);
-	return ret;
 }
 
-// TODO: Use RzStrBuf api here pls
-RZ_API RzAsmCode *rz_asm_mdisassemble(RzAsm *a, const ut8 *buf, int len) {
-	rz_return_val_if_fail(a && buf && len >= 0, NULL);
+/**
+ * \brief Sets the error message of an RzAsmPlugin.assemble() call and returns the status.
+ *
+ * Meant to be used by the plugins as `return rz_asm_assemble_error(error, status, "...");`.
+ *
+ * \param error  Where the message is stored, when not NULL (any previous message is freed)
+ * \param status The status to return
+ * \param fmt    printf-like format of the message
+ * \return The value of \p status.
+ */
+RZ_API RzAsmAssembleStatus rz_asm_assemble_error(RZ_NULLABLE RZ_OUT char **error, RzAsmAssembleStatus status, RZ_NONNULL const char *fmt, ...) {
+	rz_return_val_if_fail(fmt, status);
+	if (!error) {
+		return status;
+	}
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	va_list ap;
+	va_start(ap, fmt);
+	bool ok = rz_strbuf_vappendf(&sb, fmt, ap);
+	va_end(ap);
+	free(*error);
+	*error = ok ? rz_strbuf_drain_nofree(&sb) : NULL;
+	if (!ok) {
+		rz_strbuf_fini(&sb);
+	}
+	return status;
+}
 
-	RzStrBuf *buf_asm;
-	RzAsmCode *acode;
-	ut64 pc = a->pc;
-	ssize_t ret = 0;
-	ut64 idx = 0;
+/**
+ * \brief Assembles one instruction with the selected plugin.
+ *
+ * Use rz_asm_assemble_source() to assemble labels, directives or more instructions.
+ *
+ * When the current plugin cannot assemble, another plugin of the same
+ * architecture is used (see RzAsmPlugin.assemble). Nothing is logged: the
+ * caller reports the failure, using \p error or rz_asm_assemble_status_str().
+ *
+ * \param a     The RzAsm to use (the instruction is placed at its pc)
+ * \param op    The output op: on success its bytes, size and assembly are set
+ * \param buf   The instruction
+ * \param error When not NULL, it is set to a message describing the failure
+ *              (owned by the caller), or to NULL when there is none
+ * \return RZ_ASM_ASSEMBLE_OK on success, otherwise the reason of the failure.
+ */
+RZ_API RzAsmAssembleStatus rz_asm_assemble_instruction(RZ_NONNULL const RzAsm *a, RZ_NONNULL RZ_OUT RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
+	rz_return_val_if_fail(a && op && buf, RZ_ASM_ASSEMBLE_INTERNAL_ERROR);
+	if (error) {
+		*error = NULL;
+	}
+	rz_asm_op_init(op);
+	if (!a->cur) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "no architecture is selected");
+	}
+	RzAsmAssembleCallback assemble = asm_get_assemble_callback(a);
+	if (!assemble) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "the architecture '%s' does not support assembling", a->cur->name);
+	}
+	char *text = a->ifilter ? rz_parse_pseudocode(a->ifilter, buf) : NULL;
+	if (!text && !(text = rz_str_dup(buf))) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "cannot allocate the instruction");
+	}
+	rz_str_case(text, false);
 
-	if (!(acode = rz_asm_code_new())) {
+	RzAsmAssembleStatus status = assemble(a, op, text, error);
+	const int size = op->size;
+	if (status == RZ_ASM_ASSEMBLE_OK && (size < 1 || rz_strbuf_length(&op->buf) < size)) {
+		status = rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "the plugin returned an invalid size (%d)", size);
+	}
+	if (status != RZ_ASM_ASSEMBLE_OK) {
+		rz_asm_op_fini(op);
+		rz_asm_op_init(op);
+		free(text);
+		return status;
+	}
+	rz_asm_op_set_asm(op, text);
+	free(text);
+	// copy: the source cannot be the buffer being set
+	ut8 *bytes = rz_mem_dup(rz_strbuf_get(&op->buf), size);
+	if (!bytes) {
+		rz_asm_op_fini(op);
+		rz_asm_op_init(op);
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INTERNAL_ERROR, "cannot allocate %d bytes", size);
+	}
+	rz_asm_op_set_buf(op, bytes, size);
+	free(bytes);
+	if (error) {
+		RZ_FREE(*error);
+	}
+	return RZ_ASM_ASSEMBLE_OK;
+}
+
+/**
+ * \brief Disassembles a buffer, one instruction per line.
+ *
+ * Invalid bytes are disassembled as 1 byte instructions.
+ *
+ * \param a   The RzAsm to use (disassembly starts at its pc)
+ * \param buf The bytes to disassemble
+ * \param len The number of bytes
+ * \return The disassembly or NULL on failure.
+ */
+RZ_API RZ_OWN char *rz_asm_mdisassemble(RZ_NONNULL RzAsm *a, RZ_NONNULL const ut8 *buf, size_t len) {
+	rz_return_val_if_fail(a && buf, NULL);
+	RzStrBuf *buf_asm = rz_strbuf_new(NULL);
+	if (!buf_asm) {
 		return NULL;
 	}
-	if (!(acode->bytes = malloc(1 + len))) {
-		return rz_asm_code_free(acode);
-	}
-	memcpy(acode->bytes, buf, len);
-	if (!(buf_asm = rz_strbuf_new(NULL))) {
-		return rz_asm_code_free(acode);
-	}
+	const ut64 pc = a->pc;
 	RzAsmOp op = { 0 };
-	for (idx = 0; idx < len; idx += ret) {
+	for (size_t idx = 0, ret = 0; idx < len; idx += ret) {
 		rz_asm_set_pc(a, pc + idx);
 		rz_asm_op_init(&op);
-		ret = rz_asm_disassemble(a, &op, buf + idx, len - idx);
-		if (ret < 1) {
-			ret = 1;
-		}
+		const int remaining = (int)RZ_MIN(len - idx, (size_t)INT_MAX);
+		const int size = rz_asm_disassemble(a, &op, buf + idx, remaining);
+		ret = size < 1 ? 1 : (size_t)size;
 		if (a->ofilter) {
-			parseHeap(a->ofilter, &op.buf_asm);
+			parse_heap(a->ofilter, &op.buf_asm);
 		}
 		rz_strbuf_append(buf_asm, rz_strbuf_get(&op.buf_asm));
 		rz_strbuf_append(buf_asm, "\n");
 		rz_asm_op_fini(&op);
 	}
-	acode->assembly = rz_strbuf_drain(buf_asm);
-	acode->len = idx;
-	return acode;
+	return rz_strbuf_drain(buf_asm);
 }
 
-RZ_API RzAsmCode *rz_asm_mdisassemble_hexstr(RzAsm *a, RzParse *p, const char *hexstr) {
+/**
+ * \brief Disassembles an hexadecimal string, one instruction per line.
+ *
+ * \param a      The RzAsm to use (disassembly starts at its pc)
+ * \param p      When not NULL, the disassembly is converted to pseudocode
+ * \param hexstr The bytes as hexadecimal string
+ * \return The disassembly or NULL on failure.
+ */
+RZ_API RZ_OWN char *rz_asm_mdisassemble_hexstr(RZ_NONNULL RzAsm *a, RZ_NULLABLE RzParse *p, RZ_NONNULL const char *hexstr) {
+	rz_return_val_if_fail(a && hexstr, NULL);
 	ut8 *buf = malloc(strlen(hexstr) + 1);
 	if (!buf) {
 		return NULL;
@@ -1077,386 +999,16 @@ RZ_API RzAsmCode *rz_asm_mdisassemble_hexstr(RzAsm *a, RzParse *p, const char *h
 		free(buf);
 		return NULL;
 	}
-	RzAsmCode *ret = rz_asm_mdisassemble(a, buf, (ut64)len);
-	if (ret && p) {
-		char *tmp = rz_parse_pseudocode(p, ret->assembly);
-		if (tmp) {
-			free(ret->assembly);
-			ret->assembly = tmp;
-		}
-	}
+	char *ret = rz_asm_mdisassemble(a, buf, len);
 	free(buf);
+	if (ret && p) {
+		char *tmp = rz_parse_pseudocode(p, ret);
+		if (tmp) {
+			free(ret);
+			ret = tmp;
+		}
+	}
 	return ret;
-}
-
-RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
-	int num, stage, ret, idx, ctr, i, linenum = 0;
-	char *lbuf = NULL, *ptr2, *ptr = NULL, *ptr_start = NULL;
-	const char *asmcpu = NULL;
-	RzAsmCode *acode = NULL;
-	RzAsmOp op = { 0 };
-	ut64 off, pc;
-
-	char *buf_token = NULL;
-	size_t tokens_size = 32;
-	char **tokens = calloc(sizeof(char *), tokens_size);
-	if (!tokens) {
-		return NULL;
-	}
-	if (!assembly) {
-		free(tokens);
-		return NULL;
-	}
-	ht_ss_free(a->flags);
-	if (!(a->flags = ht_ss_new(HT_STR_DUP, HT_STR_DUP))) {
-		free(tokens);
-		return NULL;
-	}
-	if (!(acode = rz_asm_code_new())) {
-		free(tokens);
-		return NULL;
-	}
-	if (!(acode->assembly = malloc(strlen(assembly) + 16))) {
-		free(tokens);
-		return rz_asm_code_free(acode);
-	}
-	rz_str_ncpy(acode->assembly, assembly, sizeof(acode->assembly) - 1);
-	if (!(acode->bytes = calloc(1, 64))) {
-		free(tokens);
-		return rz_asm_code_free(acode);
-	}
-	lbuf = rz_str_dup(assembly);
-	acode->code_align = 1;
-
-	/* consider ,, an alias for a newline */
-	lbuf = rz_str_replace(lbuf, ",,", "\n", true);
-	/* accept ';' as comments when input is multiline */
-	{
-		char *nl = strchr(lbuf, '\n');
-		if (nl) {
-			if (strchr(nl + 1, '\n')) {
-				rz_str_replace_char(lbuf, ';', '#');
-			}
-		}
-	}
-	// XXX: ops like mov eax, $pc+33 fail coz '+' is not a valid number!!!
-	// XXX: must be handled here to be global.. and not arch-specific
-	{
-		char val[32];
-		snprintf(val, sizeof(val), "0x%" PFMT64x, a->pc);
-		lbuf = rz_str_replace(lbuf, "$$", val, 1);
-	}
-	if (a->syscall) {
-		char val[32];
-		char *aa, *p = strstr(lbuf, "$sys.");
-		while (p) {
-			char *sp = (char *)rz_str_closer_chr(p, " \n\r#");
-			if (sp) {
-				char osp = *sp;
-				*sp = 0;
-				aa = rz_str_dup(p);
-				*sp = osp;
-				if (!rz_syscall_get_num(a->syscall, aa + 5, &num)) {
-					goto fail;
-				}
-				snprintf(val, sizeof(val), "%d", num);
-				lbuf = rz_str_replace(lbuf, aa, val, 1);
-				free(aa);
-			}
-			p = strstr(p + 5, "$sys.");
-		}
-	}
-	bool labels = !!strchr(lbuf, ':');
-
-	/* Tokenize */
-	for (tokens[0] = lbuf, ctr = 0;
-		((ptr = strchr(tokens[ctr], ';')) ||
-			(ptr = strchr(tokens[ctr], '\n')) ||
-			(ptr = strchr(tokens[ctr], '\r')));) {
-		if (ctr + 1 >= tokens_size) {
-			const size_t new_tokens_size = tokens_size * 2;
-			if (sizeof(char *) * new_tokens_size <= sizeof(char *) * tokens_size) {
-				// overflow
-				RZ_LOG_ERROR("Too many tokens while assembling (overflow).\n");
-				goto fail;
-			}
-			char **new_tokens = realloc(tokens, sizeof(char *) * new_tokens_size);
-			if (!new_tokens) {
-				RZ_LOG_ERROR("Cannot reallocate meory for tokens while assembling.\n");
-				goto fail;
-			}
-			tokens_size = new_tokens_size;
-			tokens = new_tokens;
-		}
-		ctr++;
-		*ptr = '\0';
-		tokens[ctr] = ptr + 1;
-	}
-
-#define isavrseparator(x) ((x) == ' ' || (x) == '\t' || (x) == '\n' || (x) == '\r' || (x) == ' ' || \
-	(x) == ',' || (x) == ';' || (x) == '[' || (x) == ']' || \
-	(x) == '(' || (x) == ')' || (x) == '{' || (x) == '}')
-
-	/* Stage 0-2: Parse labels*/
-	/* Stage 3: Assemble */
-// XXX: stages must be dynamic. until all equs have been resolved
-#define STAGES 5
-	pc = a->pc;
-	bool inComment = false;
-	for (stage = 0; stage < STAGES; stage++) {
-		if (stage < 2 && !labels) {
-			continue;
-		}
-		inComment = false;
-		rz_asm_set_pc(a, pc);
-		for (idx = ret = i = 0; i <= ctr; i++, idx += ret) {
-			buf_token = tokens[i];
-			if (!buf_token) {
-				continue;
-			}
-			if (inComment) {
-				if (!strncmp(ptr_start, "*/", 2)) {
-					inComment = false;
-				}
-				continue;
-			}
-			// XXX TODO remove arch-specific hacks
-			if (!strncmp(a->cur->arch, "avr", 3)) {
-				for (ptr_start = buf_token; *ptr_start && isavrseparator(*ptr_start); ptr_start++)
-					;
-			} else {
-				for (ptr_start = buf_token; *ptr_start && IS_SEPARATOR(*ptr_start); ptr_start++)
-					;
-			}
-			if (!strncmp(ptr_start, "/*", 2)) {
-				if (!strstr(ptr_start + 2, "*/")) {
-					inComment = true;
-				}
-				continue;
-			}
-			/* Comments */ {
-				bool likely_comment = true;
-				char *cptr = strchr(ptr_start, ',');
-				ptr = strchr(ptr_start, '#');
-				// a comma is probably not followed by a comment
-				// 8051 often uses #symbol notation as 2nd arg
-				if (cptr && ptr && cptr < ptr) {
-					likely_comment = false;
-					for (cptr += 1; cptr < ptr; cptr += 1) {
-						if (!isspace(*cptr)) {
-							likely_comment = true;
-							break;
-						}
-					}
-				}
-				// # followed by number literal also
-				// isn't likely to be a comment
-				likely_comment = likely_comment && ptr && !RZ_BETWEEN('0', ptr[1], '9') && ptr[1] != '-';
-				if (likely_comment) {
-					*ptr = '\0';
-				}
-			}
-			rz_asm_set_pc(a, a->pc + ret);
-			off = a->pc;
-			ret = 0;
-			if (!*ptr_start) {
-				continue;
-			}
-			linenum++;
-			/* labels */
-			if (labels && (ptr = strchr(ptr_start, ':'))) {
-				bool is_a_label = true;
-				char *q = ptr_start;
-				while (*q) {
-					if (*q == ' ') {
-						is_a_label = false;
-						break;
-					}
-					q++;
-				}
-				if (is_a_label) {
-					// if (stage != 2) {
-					if (ptr_start[1] && ptr_start[1] != ' ') {
-						*ptr = 0;
-						char *p = rz_str_dup(ptr_start);
-						*ptr = ':';
-						if (acode->code_align > 1) {
-							off += (acode->code_align - (off % acode->code_align));
-						}
-						char *food = rz_str_newf("0x%" PFMT64x, off);
-						ht_ss_insert(a->flags, ptr_start, food);
-						rz_asm_code_set_equ(acode, p, food);
-						free(p);
-						free(food);
-					}
-					//}
-					ptr_start = ptr + 1;
-				}
-			}
-			if (!*ptr_start) {
-				ret = 0;
-				continue;
-			}
-			if (*ptr_start == '.') { /* pseudo */
-				/* TODO: move into a separate function */
-				ptr = ptr_start;
-				rz_str_trim(ptr);
-				if (!strncmp(ptr, ".intel_syntax", 13)) {
-					a->syntax = RZ_ASM_SYNTAX_INTEL;
-				} else if (!strncmp(ptr, ".att_syntax", 11)) {
-					a->syntax = RZ_ASM_SYNTAX_ATT;
-				} else if (!strncmp(ptr, ".endian", 7)) {
-					rz_asm_set_big_endian(a, atoi(ptr + 7));
-				} else if (!strncmp(ptr, ".big_endian", 7 + 4)) {
-					rz_asm_set_big_endian(a, true);
-				} else if (!strncmp(ptr, ".lil_endian", 7 + 4) || !strncmp(ptr, "little_endian", 7 + 6)) {
-					rz_asm_set_big_endian(a, false);
-				} else if (!strncmp(ptr, ".asciz", 6)) {
-					rz_str_trim(ptr + 8);
-					ret = rz_asm_pseudo_string(&op, ptr + 8, 1);
-				} else if (!strncmp(ptr, ".string ", 8)) {
-					rz_str_trim(ptr + 8);
-					char *str = rz_str_dup(ptr + 8);
-					ret = rz_asm_pseudo_string(&op, str, 1);
-					free(str);
-				} else if (!strncmp(ptr, ".ascii", 6)) {
-					ret = rz_asm_pseudo_string(&op, ptr + 7, 0);
-				} else if (!strncmp(ptr, ".align", 6)) {
-					ret = rz_asm_pseudo_align(acode, &op, ptr + 7);
-				} else if (!strncmp(ptr, ".arm", 4)) {
-					rz_asm_use(a, "arm");
-					rz_asm_set_bits(a, 32);
-					ret = 0;
-				} else if (!strncmp(ptr, ".thumb", 6)) {
-					rz_asm_use(a, "arm");
-					rz_asm_set_bits(a, 16);
-					ret = 0;
-				} else if (!strncmp(ptr, ".arch ", 6)) {
-					ret = rz_asm_pseudo_arch(a, ptr + 6);
-				} else if (!strncmp(ptr, ".bits ", 6)) {
-					ret = rz_asm_pseudo_bits(a, ptr + 6);
-				} else if (!strncmp(ptr, ".fill ", 6)) {
-					ret = rz_asm_pseudo_fill(&op, ptr + 6);
-				} else if (!strncmp(ptr, ".kernel ", 8)) {
-					rz_syscall_setup(a->syscall, a->sdb_opcodes_path, a->cur->arch, a->bits, asmcpu, ptr + 8);
-				} else if (!strncmp(ptr, ".cpu ", 5)) {
-					rz_asm_set_cpu(a, ptr + 5);
-				} else if (!strncmp(ptr, ".os ", 4)) {
-					rz_syscall_setup(a->syscall, a->sdb_opcodes_path, a->cur->arch, a->bits, asmcpu, ptr + 4);
-				} else if (!strncmp(ptr, ".hex ", 5)) {
-					ret = rz_asm_op_set_hex(&op, ptr + 5);
-				} else if ((!strncmp(ptr, ".int16 ", 7)) || !strncmp(ptr, ".short ", 7)) {
-					ret = rz_asm_pseudo_int16(a, &op, ptr + 7);
-				} else if (!strncmp(ptr, ".int32 ", 7)) {
-					ret = rz_asm_pseudo_int32(a, &op, ptr + 7);
-				} else if (!strncmp(ptr, ".int64 ", 7)) {
-					ret = rz_asm_pseudo_int64(a, &op, ptr + 7);
-				} else if (!strncmp(ptr, ".size", 5)) {
-					ret = true; // do nothing, ignored
-				} else if (!strncmp(ptr, ".section", 8)) {
-					ret = true; // do nothing, ignored
-				} else if ((!strncmp(ptr, ".byte ", 6)) || (!strncmp(ptr, ".int8 ", 6))) {
-					ret = rz_asm_pseudo_byte(&op, ptr + 6);
-				} else if (!strncmp(ptr, ".glob", 5)) { // .global .globl
-					RZ_LOG_DEBUG(".global directive not yet implemented\n");
-					ret = 0;
-					continue;
-				} else if (!strncmp(ptr, ".equ ", 5)) {
-					ptr2 = strchr(ptr + 5, ',');
-					if (!ptr2) {
-						ptr2 = strchr(ptr + 5, '=');
-					}
-					if (!ptr2) {
-						ptr2 = strchr(ptr + 5, ' ');
-					}
-					if (ptr2) {
-						char sep = *ptr2;
-						*ptr2 = '\0';
-						rz_asm_code_set_equ(acode, ptr + 5, ptr2 + 1);
-						*ptr2 = sep;
-					} else {
-						RZ_LOG_ERROR("Invalid syntax for '.equ': Use '.equ <word> <word>'\n");
-					}
-				} else if (!strncmp(ptr, ".org ", 5)) {
-					ret = rz_asm_pseudo_org(a, ptr + 5);
-				} else if (rz_str_startswith(ptr, ".offset ")) {
-					RZ_LOG_ERROR("Invalid use of the .offset directory. This directive is only supported in rizin -c 'waf'.\n");
-				} else if (!strncmp(ptr, ".text", 5)) {
-					acode->code_offset = a->pc;
-				} else if (!strncmp(ptr, ".data", 5)) {
-					acode->data_offset = a->pc;
-				} else if (!strncmp(ptr, ".incbin", 7)) {
-					if (ptr[7] != ' ') {
-						RZ_LOG_ERROR("Invalid syntax for '.incbin': Use '.incbin <filename>'\n");
-						continue;
-					}
-					ret = rz_asm_pseudo_incbin(&op, ptr + 8);
-				} else {
-					RZ_LOG_ERROR("Unknown directive named '%s'\n", ptr);
-					goto fail;
-				}
-				if (!ret) {
-					continue;
-				}
-				if (ret < 0) {
-					RZ_LOG_ERROR("Something went wrong when handling the directive '%s'.\n", ptr);
-					goto fail;
-				}
-			} else { /* Instruction */
-				char *str = ptr_start;
-				rz_str_trim(str);
-				if (acode->equs) {
-					if (!*ptr_start) {
-						continue;
-					}
-					str = rz_asm_code_equ_replace(acode, rz_str_dup(ptr_start));
-					rz_asm_op_fini(&op);
-					rz_asm_op_init(&op);
-					ret = rz_asm_assemble(a, &op, str);
-					free(str);
-				} else {
-					if (!*ptr_start) {
-						continue;
-					}
-					rz_asm_op_fini(&op);
-					rz_asm_op_init(&op);
-					ret = rz_asm_assemble(a, &op, ptr_start);
-				}
-			}
-			if (stage == STAGES - 1) {
-				if (ret < 1) {
-					RZ_LOG_ERROR("Cannot assemble '%s' at line %d\n", ptr_start, linenum);
-					goto fail;
-				}
-				acode->len = idx + ret;
-				char *newbuf = realloc(acode->bytes, (idx + ret) * 2);
-				if (!newbuf) {
-					goto fail;
-				}
-				acode->bytes = (ut8 *)newbuf;
-				memcpy(acode->bytes + idx, rz_strbuf_get(&op.buf), rz_strbuf_length(&op.buf));
-				memset(acode->bytes + idx + ret, 0, idx + ret);
-				if (op.buf_inc && rz_buf_size(op.buf_inc) > 1) {
-					char *inc = rz_buf_to_string(op.buf_inc);
-					rz_buf_free(op.buf_inc);
-					op.buf_inc = NULL;
-					if (inc) {
-						ret += rz_hex_str2bin(inc, acode->bytes + idx + ret);
-						free(inc);
-					}
-				}
-			}
-		}
-	}
-	rz_asm_op_fini(&op);
-	free(lbuf);
-	free(tokens);
-	return acode;
-fail:
-	rz_asm_op_fini(&op);
-	free(lbuf);
-	free(tokens);
-	return rz_asm_code_free(acode);
 }
 
 RZ_API int rz_asm_get_offset(const RzAsm *a, int type, int idx) { // link to rbin
@@ -1494,32 +1046,19 @@ RZ_API bool rz_asm_is_arch(RZ_NONNULL const RzAsm *a, RZ_NONNULL const char *nam
 	return a->cur && RZ_STR_EQ(a->cur->name, name);
 }
 
-/* to ease the use of the native bindings (not used in rizin) */
-RZ_API char *rz_asm_to_string(RzAsm *a, ut64 addr, const ut8 *b, int l) {
-	rz_return_val_if_fail(a && b && l >= 0, NULL);
+/**
+ * \brief Disassembles a buffer at the given address, one instruction per line.
+ *
+ * \param a    The RzAsm to use (its pc is set to \p addr)
+ * \param addr The address of the first byte
+ * \param b    The bytes to disassemble
+ * \param l    The number of bytes
+ * \return The disassembly or NULL on failure.
+ */
+RZ_API RZ_OWN char *rz_asm_to_string(RZ_NONNULL RzAsm *a, ut64 addr, RZ_NONNULL const ut8 *b, size_t l) {
+	rz_return_val_if_fail(a && b, NULL);
 	rz_asm_set_pc(a, addr);
-	RzAsmCode *code = rz_asm_mdisassemble(a, b, l);
-	if (code) {
-		char *buf_asm = code->assembly;
-		code->assembly = NULL;
-		rz_asm_code_free(code);
-		return buf_asm;
-	}
-	return NULL;
-}
-
-RZ_API ut8 *rz_asm_from_string(RzAsm *a, ut64 addr, const char *b, int *l) {
-	rz_asm_set_pc(a, addr);
-	RzAsmCode *code = rz_asm_massemble(a, b);
-	if (code) {
-		ut8 *buf = code->bytes;
-		if (l) {
-			*l = code->len;
-		}
-		rz_asm_code_free(code);
-		return buf;
-	}
-	return NULL;
+	return rz_asm_mdisassemble(a, b, l);
 }
 
 RZ_API int rz_asm_syntax_from_string(const char *name) {
@@ -1563,32 +1102,6 @@ RZ_API int rz_asm_mnemonics_byname(const RzAsm *a, const char *name) {
 		}
 	}
 	return 0;
-}
-
-RZ_API RzAsmCode *rz_asm_rasm_assemble(RzAsm *a, const char *buf, bool use_spp) {
-	rz_return_val_if_fail(a && buf, NULL);
-	char *lbuf = rz_str_dup(buf);
-	if (!lbuf) {
-		return NULL;
-	}
-	RzAsmCode *acode;
-	if (use_spp) {
-		Output out;
-		out.fout = NULL;
-		out.cout = rz_strbuf_new("");
-		rz_strbuf_init(out.cout);
-		struct Proc proc;
-		spp_proc_set(&proc, "spp", 1);
-
-		lbuf = replace_directives(lbuf);
-		spp_eval(lbuf, &out);
-		free(lbuf);
-		lbuf = rz_str_dup(rz_strbuf_get(out.cout));
-		rz_strbuf_free(out.cout);
-	}
-	acode = rz_asm_massemble(a, lbuf);
-	free(lbuf);
-	return acode;
 }
 
 RZ_API RZ_OWN RzAsmTokenString *rz_asm_token_string_new(const char *asm_str) {

@@ -50,12 +50,12 @@ a "add x15, x15, 1" ef050091
 a "cmp x15, x16" ff0110eb
 a "eor x15, x15, 3" ef0540d2
 a "eor x15, x15, x16" ef0110ca
-a "str x15, [x15, 8]" ef8100f8
+ad "str x15, [x15, 8]" ef0500f9
 a "b 0x3e0" f8000014
 a "blr x15" e0013fd6
 a "b.lt -0x10" 8bffff54
 a "b.lt 0x10" 8b000054
-a "adr x15, 0x10" 8f000030
+ad "adr x15, 0x10" 8f000010
 a "svc 0x80" 011000d4
 a "b 0x0" 00000014
 a "b ." 00000014
@@ -65,11 +65,11 @@ a "b 0x8" 02000014
 a "b 0xff4" fd030014
 a "b 0x100005fcc" f9010014 0x1000057e8
 a "b 0x100005004" 07feff17 0x1000057e8
-a "b.eq -0x100024" e0fe7f54
+ad "b.eq 0xfffdc" e0fe7f54
 a "b.eq -0x24" e0feff54
 a "b.eq 0x1000378d4" a0c61b54 0x100000000
 a "b.eq 0x324" 20190054
-a "b.hs -0x100024" e2fe7f54
+ad "b.hs 0xfffdc" e2fe7f54
 a "b.hs -0x24" e2feff54
 a "b.hs 0x1000378d4" a2c61b54 0x100000000
 a "b.hs 0x324" 22190054
@@ -107,6 +107,9 @@ a "dsb oshst" 9f3203d5
 a "dsb st" 9f3e03d5
 a "dsb sy" 9f3f03d5
 a "isb sy" df3f03d5
+ad "ldr x1, 0x1020" 01010058 0x1000
+ad "ldr w1, 0x1020" 01010018 0x1000
+ad "ldr x1, 0xff0" 81ffff58 0x1000
 a "ldr w2, [x7, -10]" e2605fb8
 a "ldr w2, [x7, -133]" e2b057b8
 a "ldr w2, [x7, -256]" e20050b8
@@ -334,8 +337,8 @@ a "mrs x3, SP_EL0" 034138d5
 a "msr 0xc208, x3" 034118d5
 a "msr SP_EL0, x3" 034118d5
 a "msr sp_el0, x3" 034118d5
-a "cbnz w3, 0x1fffd4" a3feff35
-a "cbz x3, 0x1fffe8" 43ffffb4
+ad "cbnz w3, 0xffffffffffffffd4" a3feff35
+ad "cbz x3, 0xffffffffffffffe8" 43ffffb4
 d "addg x0, sp, 0x80, 4" e0138891
 dE "addg x12, x8, 0x200, 2" 91a0090c
 d "subg x0, sp, 0x20, 0xf" e03f82d1

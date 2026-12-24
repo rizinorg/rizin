@@ -38,9 +38,12 @@ struct rz_asm_t {
 	bool immsign; // Print signed immediates as negative values, not their unsigned representation.
 	bool immdisp; // Display immediates with # symbol (for arm architectures). false = show hashs
 	bool utf8; // Flag for plugins: Use utf-8 characters.
-	HtSS *flags;
+	RzAsmSymbolLookup symbol_lookup; ///< values of the names not defined in the source (NULL for none)
+	void *symbol_lookup_user; ///< user data of symbol_lookup
 	int seggrn;
 	bool pseudo;
 };
+
+RZ_IPI RzAsmAssembleCallback asm_get_assemble_callback(RZ_NONNULL const RzAsm *a);
 
 #endif // RZ_ASM_PRIVATE_H

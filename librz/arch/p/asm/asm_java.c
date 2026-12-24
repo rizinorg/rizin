@@ -140,17 +140,24 @@ static bool java_asm_fini(void *user) {
 	return true;
 }
 
-static int java_assemble(const RzAsm *a, RzAsmOp *ao, const char *str) {
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus java_assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 	ut8 buffer[128];
 	st32 written = 0;
-	st32 slen = strlen(str);
-
-	if (!java_assembler(str, slen, buffer, sizeof(buffer), a->pc, &written)) {
-		return -1;
+	if (!java_assembler(buf, strlen(buf), buffer, sizeof(buffer), a->pc, &written) || written < 1) {
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 	}
-
-	rz_strbuf_setbin(&ao->buf, (const ut8 *)&buffer, written);
-	return written;
+	rz_strbuf_setbin(&op->buf, buffer, written);
+	op->size = written;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 RzAsmPlugin rz_asm_plugin_java = {
