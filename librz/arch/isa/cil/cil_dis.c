@@ -162,10 +162,11 @@ start: // Taken after a prefix opcode has been consumed
 		rz_strbuf_fini(&op->strbuf);
 		return -1;
 	}
+	op->op_offset = pos;
 	byte = buf[pos++];
 
 	CILOpcodeReader opcode_reader;
-	if (byte != 0xFE) { // Single-byte
+	if (byte != CIL_OP_TWO_BYTE_PREFIX) { // Single-byte
 		op->byte1 = byte;
 		opcode_reader = opcode_readers_single[byte];
 	} else { // Double-byte

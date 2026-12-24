@@ -2,8 +2,47 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_bin.h>
+#include <rz_core.h>
+#include <rz_il/rz_il_validate.h>
 #include <rz_util.h>
 #include "../unit/minunit.h"
+
+#define CIL_TEST_SLOT_BYTES       8u
+#define CIL_TEST_ARG_FRAME_OFFSET 0x80000u
+#define CIL_TEST_STACK_TOP        0x800u
+#define CIL_TEST_FRAME_BASE       0x1000u
+
+static RzCore *cil_test_new_mem_core(void) {
+	RzCore *core = rz_core_new();
+	if (!core) {
+		return NULL;
+	}
+	if (!rz_core_file_open(core, "malloc://0x102000", RZ_PERM_RWX, 0)) {
+		rz_core_free(core);
+		return NULL;
+	}
+	rz_core_bin_load(core, NULL, 0);
+	rz_config_set_string(core->config, "asm.arch", "cil");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+	return core;
+}
+
+static bool cil_test_write_slot(RzIO *io, ut64 fp, ut16 idx, bool is_arg, ut64 val) {
+	ut8 raw[CIL_TEST_SLOT_BYTES];
+	rz_write_le64(raw, val);
+	ut64 addr = fp + (is_arg ? CIL_TEST_ARG_FRAME_OFFSET : 0) + (ut64)idx * CIL_TEST_SLOT_BYTES;
+	return rz_io_write_at(io, addr, raw, sizeof(raw));
+}
+
+static bool cil_test_read_slot(RzIO *io, ut64 fp, ut16 idx, bool is_arg, ut64 *out) {
+	ut8 raw[CIL_TEST_SLOT_BYTES] = { 0 };
+	ut64 addr = fp + (is_arg ? CIL_TEST_ARG_FRAME_OFFSET : 0) + (ut64)idx * CIL_TEST_SLOT_BYTES;
+	if (!rz_io_read_at_mapped(io, addr, raw, sizeof(raw))) {
+		return false;
+	}
+	*out = rz_read_le64(raw);
+	return true;
+}
 
 static RzBinFile *open_pe_bytes_baddr(RzBin *bin, const ut8 *data, size_t len, const char *name, ut64 baddr) {
 	RzBuffer *buf = rz_buf_new_with_bytes(data, len);
@@ -504,12 +543,471 @@ static bool test_dotnet_cil_enrichment_and_imports(void) {
 	mu_end;
 }
 
+static bool test_cil_rzil_dotnet20_validate(void) {
+	// Real .NET PE32 binary (dotnet20.exe): verify CIL IL config, default asm.bits=32,
+	// and RzIL lifting + validation on real managed method instructions.
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/pe/dotnet20.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open dotnet20.exe");
+	rz_core_bin_load(core, NULL, UT64_MAX);
+	rz_config_set_string(core->config, "asm.arch", "cil");
+	mu_assert_eq(rz_config_get_integer(core->config, "asm.bits"), 32, "dotnet20.exe defaults to PE32 asm.bits=32");
+
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "cil il vm setup on PE32 dotnet20.exe");
+	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_notnull(il_vm, "cil il_vm non-null on PE32");
+	RzILValidateGlobalContext *vctx = rz_il_validate_global_context_new_from_vm(il_vm->vm);
+	mu_assert_notnull(vctx, "cil validate context on dotnet20.exe");
+
+	RzBinObject *bo = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(bo, "dotnet20.exe bin object");
+	const RzPVector *syms = rz_bin_object_get_symbols(bo);
+	mu_assert_notnull(syms, "dotnet20.exe symbols");
+	size_t real_lifted = 0;
+	void **sit;
+	rz_pvector_foreach (syms, sit) {
+		RzBinSymbol *sym = *sit;
+		if (!sym->vaddr || !sym->size) {
+			continue;
+		}
+		ut8 *mbytes = RZ_NEWS0(ut8, sym->size);
+		mu_assert_notnull(mbytes, "alloc method bytes");
+		if (rz_io_read_at_mapped(core->io, sym->vaddr, mbytes, sym->size)) {
+			size_t moff = 0;
+			while (moff < sym->size) {
+				RzAnalysisOp aop = { 0 };
+				int step = rz_analysis_op(core->analysis, &aop, sym->vaddr + moff,
+					mbytes + moff, sym->size - moff,
+					RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL);
+				if (step <= 0) {
+					rz_analysis_op_fini(&aop);
+					break;
+				}
+				if (aop.il_op) {
+					RzILValidateReport report = NULL;
+					bool valid = rz_il_validate_effect(aop.il_op, vctx, NULL, NULL, &report);
+					mu_assert_true(valid, report ? report : "dotnet20.exe RzIL effect validates");
+					free(report);
+					real_lifted++;
+				}
+				rz_analysis_op_fini(&aop);
+				moff += (size_t)step;
+			}
+		}
+		free(mbytes);
+	}
+	mu_assert_true(real_lifted >= 4, "lifted and validated real CIL instructions from dotnet20.exe");
+	rz_il_validate_global_context_free(vctx);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cil_rzil_xor_loops(void) {
+	RzCore *core = cil_test_new_mem_core();
+	mu_assert_notnull(core, "core xor");
+
+	// 1. Pointer-based XOR-decryptor loop:
+	//    for (loc0 = 0; loc0 < arg1; loc0++) *(uint8_t *)(arg0 + loc0) ^= (uint8_t)arg2;
+	const ut64 code_addr = 0x100;
+	const ut64 data_addr = 0x200;
+	// clang-format off
+	const ut8 xor_loop[] = {
+		0x16,       // +0:  ldc.i4.0
+		0x0a,       // +1:  stloc.0
+		0x06,       // +2:  ldloc.0
+		0x03,       // +3:  ldarg.1
+		0x2f, 0x0e, // +4:  bge.s +14 -> +20 (ret)
+		0x02,       // +6:  ldarg.0
+		0x06,       // +7:  ldloc.0
+		0x58,       // +8:  add
+		0x25,       // +9:  dup
+		0x47,       // +10: ldind.u1
+		0x04,       // +11: ldarg.2
+		0x61,       // +12: xor
+		0x52,       // +13: stind.i1
+		0x06,       // +14: ldloc.0
+		0x17,       // +15: ldc.i4.1
+		0x58,       // +16: add
+		0x0a,       // +17: stloc.0
+		0x2b, 0xee, // +18: br.s -18 -> +2
+		0x2a,       // +20: ret
+	};
+	// clang-format on
+	const ut8 enc[] = { 'H' ^ 0x5a, 'E' ^ 0x5a, 'L' ^ 0x5a, 'L' ^ 0x5a, 'O' ^ 0x5a };
+	mu_assert_true(rz_io_write_at(core->io, code_addr, xor_loop, sizeof(xor_loop)), "write xor loop");
+	mu_assert_true(rz_io_write_at(core->io, data_addr, enc, sizeof(enc)), "write encrypted payload");
+
+	rz_core_seek(core, code_addr, true);
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	mu_assert_notnull(reg, "cil reg profile loaded");
+	rz_reg_setv(reg, "pc", code_addr);
+	rz_reg_setv(reg, "sp", CIL_TEST_STACK_TOP);
+	rz_reg_setv(reg, "fp", CIL_TEST_FRAME_BASE);
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, true, data_addr), "set arg0");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 1, true, sizeof(enc)), "set arg1");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 2, true, 0x5a), "set arg2");
+
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup");
+	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_notnull(il_vm, "cil il_vm");
+	for (int step = 0; step < 200; step++) {
+		if (rz_bv_to_ut64(il_vm->vm->pc) == code_addr + 20) {
+			break;
+		}
+		RzAnalysisILStepResult sr = rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons);
+		mu_assert_eq(sr, RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "cil il step succeeds");
+	}
+	mu_assert_eq(rz_bv_to_ut64(il_vm->vm->pc), code_addr + 20, "reached ret");
+
+	ut8 dec[6] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, data_addr, dec, 5), "read decrypted bytes");
+	mu_assert_streq((const char *)dec, "HELLO", "CIL RzIL loop decrypted XOR payload");
+
+	// 2. byte[] XOR-decryptor using ldelem.u1 + stelem.i1 + extended local (loc 20)
+	const ut64 arr_code = 0x500;
+	const ut64 arr_data = 0x600;
+	// clang-format off
+	const ut8 arr_xor_loop[] = {
+		0x16,       // +0:  ldc.i4.0
+		0x13, 0x14, // +1:  stloc.s 20
+		0x11, 0x14, // +3:  ldloc.s 20
+		0x03,       // +5:  ldarg.1
+		0x2f, 0x12, // +6:  bge.s +18 -> +26 (ret)
+		0x02,       // +8:  ldarg.0
+		0x11, 0x14, // +9:  ldloc.s 20
+		0x02,       // +11: ldarg.0
+		0x11, 0x14, // +12: ldloc.s 20
+		0x91,       // +14: ldelem.u1
+		0x04,       // +15: ldarg.2
+		0x61,       // +16: xor
+		0x9c,       // +17: stelem.i1
+		0x11, 0x14, // +18: ldloc.s 20
+		0x17,       // +20: ldc.i4.1
+		0x58,       // +21: add
+		0x13, 0x14, // +22: stloc.s 20
+		0x2b, 0xe9, // +24: br.s -23 -> +3
+		0x2a,       // +26: ret
+	};
+	// clang-format on
+	const ut8 enc2[] = { 'W' ^ 0x33, 'O' ^ 0x33, 'R' ^ 0x33, 'L' ^ 0x33, 'D' ^ 0x33 };
+	mu_assert_true(rz_io_write_at(core->io, arr_code, arr_xor_loop, sizeof(arr_xor_loop)), "write ldelem/stelem xor loop");
+	mu_assert_true(rz_io_write_at(core->io, arr_data, enc2, sizeof(enc2)), "write enc2 payload");
+
+	rz_reg_setv(reg, "pc", arr_code);
+	rz_reg_setv(reg, "sp", CIL_TEST_STACK_TOP);
+	rz_reg_setv(reg, "fp", CIL_TEST_FRAME_BASE);
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, true, arr_data), "set array arg0");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 1, true, sizeof(enc2)), "set array arg1");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 2, true, 0x33), "set array arg2");
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup for array xor");
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	for (int step = 0; step < 300; step++) {
+		if (rz_bv_to_ut64(il_vm->vm->pc) == arr_code + 26) {
+			break;
+		}
+		RzAnalysisILStepResult sr = rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons);
+		mu_assert_eq(sr, RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "cil array il step succeeds");
+	}
+	mu_assert_eq(rz_bv_to_ut64(il_vm->vm->pc), arr_code + 26, "array xor loop reached ret");
+	ut8 dec2[6] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, arr_data, dec2, 5), "read dec2 bytes");
+	mu_assert_streq((const char *)dec2, "WORLD", "ldelem.u1/stelem.i1 + extended local decrypted payload");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cil_rzil_op_validation(void) {
+	RzCore *core = cil_test_new_mem_core();
+	mu_assert_notnull(core, "core ops");
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup ops");
+	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_notnull(il_vm, "cil il_vm");
+	RzILValidateGlobalContext *vctx = rz_il_validate_global_context_new_from_vm(il_vm->vm);
+	mu_assert_notnull(vctx, "cil validate context");
+
+	// clang-format off
+	const ut8 ops_seq[] = {
+		0x18, 0x19, 0x59, 0x26,                                     // ldc.i4.2, ldc.i4.3, sub, pop
+		0x1a, 0x1b, 0x5a, 0x26,                                     // ldc.i4.4, ldc.i4.5, mul, pop
+		0x1c, 0x18, 0x5b, 0x26,                                     // ldc.i4.6, ldc.i4.2, div, pop
+		0x1d, 0x18, 0x5c, 0x26,                                     // ldc.i4.7, ldc.i4.2, div.un, pop
+		0x1e, 0x19, 0x5d, 0x26,                                     // ldc.i4.8, ldc.i4.3, rem, pop
+		0x15, 0x18, 0x5e, 0x26,                                     // ldc.i4.m1, ldc.i4.2, rem.un, pop
+		0x1f, 0x10, 0x20, 0x05, 0x00, 0x00, 0x00, 0x5f, 0x26,       // ldc.i4.s 16, ldc.i4 5, and, pop
+		0x21, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x60, 0x26, // ldc.i8, or, pop
+		0x17, 0x18, 0x62, 0x17, 0x63, 0x17, 0x64, 0x65, 0x66,       // shl, shr, shr.un, neg, not
+		0x67, 0xd2, 0x68, 0xd1, 0x69, 0x6d, 0x6a,                   // conv.{i1,u1,i2,u2,i4,u4,i8}
+		0x0b, 0x07, 0x0c, 0x08, 0x0d, 0x09,                         // stloc.{1..3}, ldloc.{1..3}
+		0x13, 0x04, 0x11, 0x04, 0x10, 0x03, 0x0e, 0x03, 0x05,       // stloc.s 4, ldloc.s 4, starg.s 3, ldarg.s 3, ldarg.3
+		0xfe, 0x01, 0xfe, 0x02, 0xfe, 0x03, 0xfe, 0x04, 0xfe, 0x05, // ceq, cgt, cgt.un, clt, clt.un
+		0xfe, 0x09, 0x00, 0x00, 0xfe, 0x0b, 0x00, 0x00,             // ldarg 0, starg 0
+		0xfe, 0x0c, 0x00, 0x00, 0xfe, 0x0e, 0x00, 0x00,             // ldloc 0, stloc 0
+		0x46, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4e, 0x4f,             // ldind.{i1,i2,u2,i4,u4,i8,r4,r8}
+		0x53, 0x54, 0x55, 0x56, 0x57,                               // stind.{i2,i4,i8,r4,r8}
+		0x2c, 0x00, 0x2d, 0x00, 0x2e, 0x00, 0x30, 0x00, 0x31, 0x00, // brfalse.s, brtrue.s, beq.s, bgt.s, ble.s
+		0x32, 0x00, 0x33, 0x00, 0x34, 0x00, 0x35, 0x00, 0x36, 0x00, 0x37, 0x00, // blt.s, bne.un.s, bge.un.s, bgt.un.s, ble.un.s, blt.un.s
+		0x00,                                                       // nop
+		0x01,                                                       // break
+		0xdc,                                                       // endfinally
+		0xfe, 0x11,                                                 // endfilter
+		0x22, 0x00, 0x00, 0x80, 0x3f,                               // ldc.r4 1.0f
+		0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x3f,       // ldc.r8 1.0
+		0x0f, 0x02,                                                 // ldarga.s 2
+		0x12, 0x02,                                                 // ldloca.s 2
+		0x10, 0x0a,                                                 // starg.s 10
+		0x0e, 0x0a,                                                 // ldarg.s 10
+		0x13, 0x14,                                                 // stloc.s 20
+		0x11, 0x14,                                                 // ldloc.s 20
+		0xfe, 0x0a, 0x02, 0x00,                                     // ldarga 2
+		0xfe, 0x0d, 0x02, 0x00,                                     // ldloca 2
+		0xfe, 0x0b, 0x0a, 0x00,                                     // starg 10
+		0xfe, 0x09, 0x0a, 0x00,                                     // ldarg 10
+		0xfe, 0x0e, 0x14, 0x00,                                     // stloc 20
+		0xfe, 0x0c, 0x14, 0x00,                                     // ldloc 20
+		0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, // ldelem.{i1,u1,i2,u2,i4,u4,i8,i,r4,r8,ref}
+		0x9b, 0x9c, 0x9d, 0x9e, 0x9f, 0xa0, 0xa1, 0xa2,                   // stelem.{i,i1,i2,i4,i8,r4,r8,ref}
+	};
+	// clang-format on
+	size_t off = 0;
+	while (off < sizeof(ops_seq)) {
+		RzAnalysisOp aop = { 0 };
+		int step = rz_analysis_op(core->analysis, &aop, 0x400 + off, ops_seq + off, sizeof(ops_seq) - off, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL);
+		mu_assert_true(step > 0, "cil op decoded");
+		mu_assert_notnull(aop.il_op, "cil op lifted to RzIL");
+		RzILValidateReport report = NULL;
+		bool valid = rz_il_validate_effect(aop.il_op, vctx, NULL, NULL, &report);
+		mu_assert_true(valid, report ? report : "cil ops_seq RzIL effect validates");
+		free(report);
+		rz_analysis_op_fini(&aop);
+		off += (size_t)step;
+	}
+
+	rz_il_validate_global_context_free(vctx);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cil_rzil_frame_coherence(void) {
+	// Regression: stloc.0 / ldloca.s 0 / ldind.i4 storage coherence, plus no collision
+	// between ldloc 256 (fp + 0x800) and ldarg 0 (fp + 0x80000).
+	RzCore *core = cil_test_new_mem_core();
+	mu_assert_notnull(core, "core coherence");
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	mu_assert_notnull(reg, "cil reg profile");
+
+	const ut64 coh_code = 0x540;
+	// clang-format off
+	const ut8 coh_prog[] = {
+		0x20, 0x78, 0x56, 0x34, 0x12, // ldc.i4 0x12345678
+		0x0a,                         // stloc.0
+		0x12, 0x00,                   // ldloca.s 0
+		0x4a,                         // ldind.i4
+		0x0b,                         // stloc.1
+		0xfe, 0x0c, 0x00, 0x01,       // ldloc 256
+		0xfe, 0x09, 0x00, 0x00,       // ldarg 0
+		0x59,                         // sub
+		0x0c,                         // stloc.2
+		0x2a,                         // ret
+	};
+	// clang-format on
+	mu_assert_true(rz_io_write_at(core->io, coh_code, coh_prog, sizeof(coh_prog)), "write coherence prog");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 256, false, 0x5000), "set loc256");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, true, 0x1000), "set arg0 for non-collision");
+	rz_reg_setv(reg, "pc", coh_code);
+	rz_reg_setv(reg, "sp", CIL_TEST_STACK_TOP);
+	rz_reg_setv(reg, "fp", CIL_TEST_FRAME_BASE);
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup coherence");
+	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_notnull(il_vm, "cil il_vm");
+	for (int step = 0; step < 9; step++) {
+		RzAnalysisILStepResult sr = rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons);
+		mu_assert_eq(sr, RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "coherence step");
+	}
+	ut64 loc1_val = 0;
+	ut64 loc2_val = 0;
+	mu_assert_true(cil_test_read_slot(core->io, CIL_TEST_FRAME_BASE, 1, false, &loc1_val), "read loc1");
+	mu_assert_true(cil_test_read_slot(core->io, CIL_TEST_FRAME_BASE, 2, false, &loc2_val), "read loc2");
+	mu_assert_eq(loc1_val, 0x12345678u, "stloc.0 -> ldloca.s 0 -> ldind.i4 coherent");
+	mu_assert_eq(loc2_val, 0x4000u, "ldloc 256 and ldarg 0 do not collide");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cil_rzil_switch_and_rem(void) {
+	RzCore *core = cil_test_new_mem_core();
+	mu_assert_notnull(core, "core switch");
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	mu_assert_notnull(reg, "cil reg profile");
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup");
+	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_notnull(il_vm, "cil il_vm");
+	RzILValidateGlobalContext *vctx = rz_il_validate_global_context_new_from_vm(il_vm->vm);
+	mu_assert_notnull(vctx, "cil validate context");
+
+	// 1. CIL switch dispatch (matched case, default fallthrough, and prefixed volatile. switch)
+	const ut64 sw_code = 0x580;
+	// clang-format off
+	const ut8 sw_prog[] = {
+		0x02,                         // +0:  ldarg.0
+		0x45, 0x02, 0x00, 0x00, 0x00, // +1:  switch count=2
+		0x03, 0x00, 0x00, 0x00,       //      case 0 -> +14 + 3 = +17
+		0x06, 0x00, 0x00, 0x00,       //      case 1 -> +14 + 6 = +20
+		0x16,                         // +14: default: ldc.i4.0
+		0x0a,                         // +15: stloc.0
+		0x2a,                         // +16: ret
+		0x1b,                         // +17: case 0: ldc.i4.5
+		0x0a,                         // +18: stloc.0
+		0x2a,                         // +19: ret
+		0x1d,                         // +20: case 1: ldc.i4.7
+		0x0a,                         // +21: stloc.0
+		0x2a,                         // +22: ret
+	};
+	// clang-format on
+	mu_assert_true(rz_io_write_at(core->io, sw_code, sw_prog, sizeof(sw_prog)), "write switch prog");
+
+	RzAnalysisOp sw_op = { 0 };
+	mu_assert_eq(rz_analysis_op(core->analysis, &sw_op, sw_code + 1, sw_prog + 1, sizeof(sw_prog) - 1, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL), 13, "decode switch");
+	mu_assert_notnull(sw_op.il_op, "switch lifted");
+	RzILValidateReport sw_report = NULL;
+	mu_assert_true(rz_il_validate_effect(sw_op.il_op, vctx, NULL, NULL, &sw_report), sw_report ? sw_report : "switch validates");
+	free(sw_report);
+	rz_analysis_op_fini(&sw_op);
+
+	// Case 1 -> loc0 == 7
+	rz_reg_setv(reg, "pc", sw_code);
+	rz_reg_setv(reg, "sp", CIL_TEST_STACK_TOP);
+	rz_reg_setv(reg, "fp", CIL_TEST_FRAME_BASE);
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, true, 1), "set switch arg0=1");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, false, 0), "clear switch loc0");
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup switch case 1");
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	for (int step = 0; step < 4; step++) {
+		RzAnalysisILStepResult sr = rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons);
+		mu_assert_eq(sr, RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "switch case 1 step");
+	}
+	ut64 sw_loc0 = 0;
+	mu_assert_true(cil_test_read_slot(core->io, CIL_TEST_FRAME_BASE, 0, false, &sw_loc0), "read switch loc0");
+	mu_assert_eq(sw_loc0, 7, "switch case 1 dispatched to ldc.i4.7");
+
+	// Default (arg0 = 99) -> loc0 == 0
+	rz_reg_setv(reg, "pc", sw_code);
+	rz_reg_setv(reg, "sp", CIL_TEST_STACK_TOP);
+	rz_reg_setv(reg, "fp", CIL_TEST_FRAME_BASE);
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, true, 99), "set switch arg0=99");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, false, 9), "seed switch loc0=9");
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup switch default");
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	for (int step = 0; step < 4; step++) {
+		RzAnalysisILStepResult sr = rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons);
+		mu_assert_eq(sr, RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "switch default step");
+	}
+	mu_assert_true(cil_test_read_slot(core->io, CIL_TEST_FRAME_BASE, 0, false, &sw_loc0), "read default loc0");
+	mu_assert_eq(sw_loc0, 0, "switch out-of-range fell through to default");
+
+	// Prefixed `volatile. switch` (0xFE 0x13 0x45 ...) lifts, validates, and dispatches cleanly
+	const ut64 psw_code = 0x5c0;
+	// clang-format off
+	const ut8 psw_prog[] = {
+		0x02,                         // +0:  ldarg.0
+		0xfe, 0x13,                   // +1:  volatile. prefix
+		0x45, 0x02, 0x00, 0x00, 0x00, // +3:  switch count=2 (total size = 15, ends at +16)
+		0x03, 0x00, 0x00, 0x00,       //      case 0 -> +16 + 3 = +19
+		0x06, 0x00, 0x00, 0x00,       //      case 1 -> +16 + 6 = +22
+		0x16,                         // +16: default: ldc.i4.0
+		0x0a,                         // +17: stloc.0
+		0x2a,                         // +18: ret
+		0x1b,                         // +19: case 0: ldc.i4.5
+		0x0a,                         // +20: stloc.0
+		0x2a,                         // +21: ret
+		0x1d,                         // +22: case 1: ldc.i4.7
+		0x0a,                         // +23: stloc.0
+		0x2a,                         // +24: ret
+	};
+	// clang-format on
+	mu_assert_true(rz_io_write_at(core->io, psw_code, psw_prog, sizeof(psw_prog)), "write prefixed switch prog");
+	RzAnalysisOp psw_op = { 0 };
+	mu_assert_eq(rz_analysis_op(core->analysis, &psw_op, psw_code + 1, psw_prog + 1, sizeof(psw_prog) - 1, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL), 15, "decode volatile. switch");
+	mu_assert_notnull(psw_op.il_op, "prefixed volatile. switch lifted");
+	RzILValidateReport psw_report = NULL;
+	mu_assert_true(rz_il_validate_effect(psw_op.il_op, vctx, NULL, NULL, &psw_report), psw_report ? psw_report : "prefixed switch validates");
+	free(psw_report);
+	rz_analysis_op_fini(&psw_op);
+
+	rz_reg_setv(reg, "pc", psw_code);
+	rz_reg_setv(reg, "sp", CIL_TEST_STACK_TOP);
+	rz_reg_setv(reg, "fp", CIL_TEST_FRAME_BASE);
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, true, 1), "set prefixed switch arg0=1");
+	mu_assert_true(cil_test_write_slot(core->io, CIL_TEST_FRAME_BASE, 0, false, 0), "clear prefixed switch loc0");
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup prefixed switch");
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	for (int step = 0; step < 4; step++) {
+		RzAnalysisILStepResult sr = rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons);
+		mu_assert_eq(sr, RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "prefixed switch step");
+	}
+	mu_assert_true(cil_test_read_slot(core->io, CIL_TEST_FRAME_BASE, 0, false, &sw_loc0), "read prefixed switch loc0");
+	mu_assert_eq(sw_loc0, 7, "prefixed volatile. switch case 1 dispatched to ldc.i4.7");
+
+	// Oversized switch (count == 257 > CIL_IL_MAX_SWITCH_CASES) decodes without lifting
+	ut8 big_sw[1 + 4 + 257 * 4] = { 0 };
+	big_sw[0] = 0x45;
+	rz_write_le32(big_sw + 1, 257);
+	RzAnalysisOp big_op = { 0 };
+	int big_step = rz_analysis_op(core->analysis, &big_op, 0x700, big_sw, sizeof(big_sw), RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL);
+	mu_assert_eq(big_step, (int)sizeof(big_sw), "oversized switch decodes");
+	mu_assert_null(big_op.il_op, "oversized switch (> 256 cases) leaves il_op NULL");
+	rz_analysis_op_fini(&big_op);
+
+	// 2. ECMA-335 III.3.55 signed remainder semantics (truncated division, sign matches dividend)
+	const ut64 rem_code = 0x640;
+	// clang-format off
+	const ut8 rem_prog[] = {
+		0x1d, 0x1f, 0xfd, 0x5d, 0x0a,       // +7 rem -3 -> loc0 (+1)
+		0x1f, 0xf9, 0x19, 0x5d, 0x0b,       // -7 rem +3 -> loc1 (-1)
+		0x1f, 0xf9, 0x1f, 0xfd, 0x5d, 0x0c, // -7 rem -3 -> loc2 (-1)
+		0x1f, 0xf9, 0x19, 0x5b, 0x0d,       // -7 div +3 -> loc3 (-2)
+		0x1d, 0x19, 0x5e, 0x13, 0x04,       // 7 rem.un 3 -> loc4 (1)
+		0x2a,                               // ret
+	};
+	// clang-format on
+	mu_assert_true(rz_io_write_at(core->io, rem_code, rem_prog, sizeof(rem_prog)), "write rem prog");
+	rz_reg_setv(reg, "pc", rem_code);
+	rz_reg_setv(reg, "sp", CIL_TEST_STACK_TOP);
+	rz_reg_setv(reg, "fp", CIL_TEST_FRAME_BASE);
+	mu_assert_true(rz_analysis_il_vm_setup(core->analysis), "il vm setup rem");
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	for (int step = 0; step < 20; step++) {
+		RzAnalysisILStepResult sr = rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons);
+		mu_assert_eq(sr, RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "rem step");
+	}
+	ut64 got[5] = { 0 };
+	for (ut16 i = 0; i < 5; i++) {
+		mu_assert_true(cil_test_read_slot(core->io, CIL_TEST_FRAME_BASE, i, false, &got[i]), "read rem slot");
+	}
+	mu_assert_eq(got[0], 1u, "+7 rem -3 == +1");
+	mu_assert_eq((st64)got[1], -1, "-7 rem +3 == -1");
+	mu_assert_eq((st64)got[2], -1, "-7 rem -3 == -1");
+	mu_assert_eq((st64)got[3], -2, "-7 div +3 == -2");
+	mu_assert_eq(got[4], 1u, "7 rem.un 3 == 1");
+
+	rz_il_validate_global_context_free(vctx);
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_dotnet_valid_binaries);
 	mu_run_test(test_dotnet_non_clr_pe);
 	mu_run_test(test_dotnet_uncompressed_and_extradata);
 	mu_run_test(test_dotnet_malformed_mutations);
 	mu_run_test(test_dotnet_cil_enrichment_and_imports);
+	mu_run_test(test_cil_rzil_dotnet20_validate);
+	mu_run_test(test_cil_rzil_xor_loops);
+	mu_run_test(test_cil_rzil_op_validation);
+	mu_run_test(test_cil_rzil_frame_coherence);
+	mu_run_test(test_cil_rzil_switch_and_rem);
 	return tests_passed != tests_run;
 }
 
