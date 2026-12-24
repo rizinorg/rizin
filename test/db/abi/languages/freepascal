@@ -211,3 +211,23 @@ EXPECT=<<EOF
 2937 0x00036990 0x00436990 GLOBAL OBJ        1     unit tc.system filenamecasepreserving()
 EOF
 RUN
+
+NAME=LANGUAGES : stripped freepascal detection and VMT/interface recovery
+FILE=bins/elf/analysis/class_pascal
+CMDS=<<EOF
+iI~lang
+avrr
+acl
+EOF
+EXPECT=<<EOF
+lang     pascal
+[IUnknown]
+[Polygon: TObject]
+[Rectangle: Polygon]
+[TAggregatedObject: TObject]
+[TContainedObject: TAggregatedObject, IUnknown]
+[TInterfacedObject: TObject, IUnknown]
+[TObject]
+[Triangle: Polygon]
+EOF
+RUN

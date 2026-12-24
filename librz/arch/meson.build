@@ -518,6 +518,7 @@ arch_common_sources = [
   'rtti_dlang.c',
   'rtti_itanium.c',
   'rtti_msvc.c',
+  'rtti_pascal.c',
   'serialize_analysis.c',
   'similarity.c',
   'rtti_rust.c',

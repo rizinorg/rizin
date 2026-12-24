@@ -93,6 +93,9 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 	case RZ_BIN_LANGUAGE_DLANG:
 		rz_analysis_rtti_dlang(analysis);
 		break;
+	case RZ_BIN_LANGUAGE_PASCAL:
+		rz_analysis_rtti_pascal(analysis);
+		break;
 	case RZ_BIN_LANGUAGE_RUST:
 		rz_analysis_rtti_rust(analysis);
 		break;
