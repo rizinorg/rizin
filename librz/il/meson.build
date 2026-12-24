@@ -1,5 +1,4 @@
 rz_il_sources = [
-   'definitions/bool.c',
    'definitions/float.c',
    'definitions/label.c',
    'definitions/mem.c',

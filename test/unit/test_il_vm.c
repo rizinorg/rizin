@@ -41,18 +41,18 @@ static bool test_rzil_vm_global_vars() {
 	// initial contents
 	RzILVal *val_r1 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r1");
 	mu_assert_eq(val_r1->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_false(val_r1->data.b->b, "val content");
+	mu_assert_false(val_r1->data.b, "val content");
 	RzILVal *val_r2 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r2");
 	mu_assert_eq(val_r2->type, RZ_IL_TYPE_PURE_BITVECTOR, "val type");
 	mu_assert_eq(rz_bv_len(val_r2->data.bv), 32, "val bv len");
 	mu_assert_eq(rz_bv_to_ut64(val_r2->data.bv), 0, "val bv content");
 
 	// bind value to var
-	rz_il_vm_set_global_var(vm, "r1", rz_il_value_new_bool(rz_il_bool_new(true)));
+	rz_il_vm_set_global_var(vm, "r1", rz_il_value_new_bool(true));
 	rz_il_vm_set_global_var(vm, "r2", rz_il_value_new_bitv(rz_bv_new_from_ut64(32, 123)));
 	val_r1 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r1");
 	mu_assert_eq(val_r1->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_true(val_r1->data.b->b, "val content");
+	mu_assert_true(val_r1->data.b, "val content");
 	val_r2 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r2");
 	mu_assert_eq(val_r2->type, RZ_IL_TYPE_PURE_BITVECTOR, "val type");
 	mu_assert_eq(rz_bv_len(val_r2->data.bv), 32, "val bv len");
@@ -118,15 +118,14 @@ static bool test_rzil_vm_root_evaluation() {
 	RzILOpBitVector *ite_root = rz_il_op_new_ite(condition, true_val, false_val);
 
 	// Partially evaluate `condition` only
-	RzILBool *condition_res = rz_il_evaluate_bool(vm, ite_root->op.ite.condition);
-	mu_assert_notnull(condition_res, "boolean eval success");
-	mu_assert_eq(condition_res->b, true, "Evaluate boolean condition");
-	rz_il_bool_free(condition_res);
+	RzILBool condition_res;
+	mu_assert_true(rz_il_evaluate_bool(vm, ite_root->op.ite.condition, &condition_res), "bool eval");
+	mu_assert_eq(condition_res, true, "Evaluate boolean condition");
 
 	// Evaluate the whole ite expression
 	RzILVal *ite_val = rz_il_evaluate_val(vm, ite_root);
 	mu_assert_eq(ite_val->type, RZ_IL_TYPE_PURE_BOOL, "Return a Bool Val");
-	mu_assert_eq(ite_val->data.b->b, true, "Return a True");
+	mu_assert_eq(ite_val->data.b, true, "Return a True");
 	rz_il_value_free(ite_val);
 
 	rz_il_op_pure_free(ite_root);
@@ -860,11 +859,10 @@ static bool test_rzil_vm_op_compare() {
 #define TEST_COMPARE(sign, name, lv, rv, expect) \
 	do { \
 		RzILOpBool *op = rz_il_op_new_##sign##name(rz_il_op_new_bitv_from_##sign##t64(32, lv), rz_il_op_new_bitv_from_##sign##t64(32, rv)); \
-		RzILBool *r = rz_il_evaluate_bool(vm, op); \
+		RzILBool r; \
+		mu_assert_true(rz_il_evaluate_bool(vm, op, &r), "bool eval"); \
 		rz_il_op_pure_free(op); \
-		mu_assert_notnull(r, "eval"); \
-		mu_assert_##expect(r->b, "eval val"); \
-		rz_il_bool_free(r); \
+		mu_assert_##expect(r, "eval val"); \
 	} while (0);
 
 	TEST_COMPARE(u, le, 100, 100, true);
@@ -981,10 +979,10 @@ static bool test_rzil_vm_op_float() {
 			rz_il_op_new_is_nan(rz_il_op_new_var("nan", RZ_IL_VAR_KIND_GLOBAL))),
 		rz_il_op_new_is_fzero(rz_il_op_new_var("zero", RZ_IL_VAR_KIND_GLOBAL)));
 
-	RzILBool *bool_ = rz_il_evaluate_bool(vm, bop);
+	RzILBool bool_;
+	mu_assert_true(rz_il_evaluate_bool(vm, bop, &bool_), "bool eval");
 	rz_il_op_pure_free(bop);
-	mu_assert_true(bool_->b, "test fbasic bool operations");
-	rz_il_bool_free(bool_);
+	mu_assert_true(bool_, "test fbasic bool operations");
 
 	rz_il_vm_free(vm);
 	mu_end;
@@ -1076,7 +1074,7 @@ static bool test_rzil_vm_op_fexcept() {
 
 	RzILVM *vm = rz_il_vm_new(0, 32, false, RZ_IL_EVENT_EXC_NONE);
 	RzFloat *result;
-	RzILBool *e;
+	RzILBool e;
 	RzILOpFloat *op;
 	RzILOpBool *eop;
 
@@ -1087,14 +1085,13 @@ static bool test_rzil_vm_op_fexcept() {
 	result = rz_il_evaluate_float(vm, op);
 
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_DIV_ZERO, op);
-	e = rz_il_evaluate_bool(vm, eop);
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
 
 	mu_assert_true(rz_float_is_inf(result), "div by zero should result in infinity");
-	mu_assert_true(e->b, "div by zero exception should be set");
+	mu_assert_true(e, "div by zero exception should be set");
 	mu_assert_eq(rz_pvector_len(vm->events), 1, "div by zero exception event");
 	rz_float_free(result);
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 	rz_il_vm_clear_events(vm);
 
 	// 2. Test overflow
@@ -1103,14 +1100,13 @@ static bool test_rzil_vm_op_fexcept() {
 		rz_il_op_new_float_from_f64(1e308));
 	result = rz_il_evaluate_float(vm, op);
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_OVERFLOW, op);
-	e = rz_il_evaluate_bool(vm, eop);
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
 
 	mu_assert_true(rz_float_is_inf(result), "overflow should result in infinity");
-	mu_assert_true(e->b, "overflow exception should be set");
+	mu_assert_true(e, "overflow exception should be set");
 	mu_assert_eq(rz_pvector_len(vm->events), 1, "overflow exception event");
 	rz_float_free(result);
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 	rz_il_vm_clear_events(vm);
 
 	// 3. Test underflow
@@ -1118,11 +1114,10 @@ static bool test_rzil_vm_op_fexcept() {
 		rz_il_op_new_float_from_f64(1e-308),
 		rz_il_op_new_float_from_f64(1e-308));
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_UNDERFLOW, op);
-	e = rz_il_evaluate_bool(vm, eop);
-	mu_assert_true(e->b, "underflow exception should be set");
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
+	mu_assert_true(e, "underflow exception should be set");
 	mu_assert_eq(rz_pvector_len(vm->events), 1, "underflow exception event");
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 	rz_il_vm_clear_events(vm);
 
 	// 4. Test inexact result
@@ -1130,11 +1125,10 @@ static bool test_rzil_vm_op_fexcept() {
 		rz_il_op_new_float_from_f64(1.0),
 		rz_il_op_new_float_from_f64(3.0));
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_INEXACT, op);
-	e = rz_il_evaluate_bool(vm, eop);
-	mu_assert_true(e->b, "inexact exception should be set");
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
+	mu_assert_true(e, "inexact exception should be set");
 	mu_assert_eq(rz_pvector_len(vm->events), 1, "inexact exception event");
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 	rz_il_vm_clear_events(vm);
 
 	// Querying an exception that is not present must not emit an event.
@@ -1142,21 +1136,19 @@ static bool test_rzil_vm_op_fexcept() {
 		rz_il_op_new_float_from_f64(1.0),
 		rz_il_op_new_float_from_f64(1.0));
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_INVALID_OP, op);
-	e = rz_il_evaluate_bool(vm, eop);
-	mu_assert_false(e->b, "invalid-operation exception should be clear");
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
+	mu_assert_false(e, "invalid-operation exception should be clear");
 	mu_assert_eq(rz_pvector_len(vm->events), 0, "absent float exception emits no event");
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 
 	// Float conversions must preserve exceptions from nested operations.
 	op = rz_il_op_new_fconvert(RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE,
 		rz_il_op_new_fconvert(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE,
 			rz_il_op_new_float_from_f64(1.0 + 0x1p-30)));
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_INEXACT, op);
-	e = rz_il_evaluate_bool(vm, eop);
-	mu_assert_true(e->b, "float conversion preserves nested inexact exception");
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
+	mu_assert_true(e, "float conversion preserves nested inexact exception");
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 	rz_il_vm_clear_events(vm);
 
 	// Arithmetic composition must preserve exceptions raised by child operations.
@@ -1166,10 +1158,9 @@ static bool test_rzil_vm_op_fexcept() {
 			rz_il_op_new_float_from_f32(1e38f),
 			rz_il_op_new_float_from_f32(1e38f)));
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_OVERFLOW, op);
-	e = rz_il_evaluate_bool(vm, eop);
-	mu_assert_true(e->b, "float arithmetic preserves nested overflow exception");
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
+	mu_assert_true(e, "float arithmetic preserves nested overflow exception");
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 	rz_il_vm_clear_events(vm);
 
 	op = rz_il_op_new_fconvert(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE,
@@ -1177,10 +1168,9 @@ static bool test_rzil_vm_op_fexcept() {
 			rz_il_op_new_float_from_f64(F64_PINF),
 			rz_il_op_new_float_from_f64(F64_PINF)));
 	eop = rz_il_op_new_fexcept(RZ_FLOAT_E_INVALID_OP, op);
-	e = rz_il_evaluate_bool(vm, eop);
-	mu_assert_true(e->b, "float conversion preserves nested invalid-operation exception");
+	mu_assert_true(rz_il_evaluate_bool(vm, eop, &e), "bool eval");
+	mu_assert_true(e, "float conversion preserves nested invalid-operation exception");
 	rz_il_op_pure_free(eop);
-	rz_il_bool_free(e);
 
 	rz_il_vm_free(vm);
 	mu_end;

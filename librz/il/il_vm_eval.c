@@ -9,41 +9,41 @@
 #include <rz_il/rz_il_vm.h>
 
 // Handler for core theory opcodes
-void *rz_il_handler_ite(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_var(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_let(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_ite(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_var(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_let(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 
-void *rz_il_handler_bitv(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_msb(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_lsb(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_is_zero(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_eq(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_ule(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_sle(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_neg(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_logical_not(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_add(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_sub(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_mul(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_div(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_sdiv(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_mod(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_smod(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_shiftl(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_shiftr(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_logical_and(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_logical_or(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_logical_xor(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_bitv(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_msb(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_lsb(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_is_zero(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_eq(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_ule(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_sle(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_neg(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_logical_not(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_add(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_sub(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_mul(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_div(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_sdiv(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_mod(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_smod(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_shiftl(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_shiftr(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_logical_and(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_logical_or(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_logical_xor(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 
-void *rz_il_handler_bool_false(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_bool_true(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_bool_and(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_bool_or(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_bool_xor(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_bool_inv(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_bool_false(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_bool_true(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_bool_and(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_bool_or(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_bool_xor(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_bool_inv(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 
-void *rz_il_handler_cast(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_append(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_cast(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_append(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 
 bool rz_il_handler_empty(RzILVM *vm, RzILOpEffect *op);
 bool rz_il_handler_nop(RzILVM *vm, RzILOpEffect *op);
@@ -55,48 +55,48 @@ bool rz_il_handler_blk(RzILVM *vm, RzILOpEffect *op);
 bool rz_il_handler_repeat(RzILVM *vm, RzILOpEffect *op);
 bool rz_il_handler_branch(RzILVM *vm, RzILOpEffect *op);
 
-void *rz_il_handler_load(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_load(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 bool rz_il_handler_store(RzILVM *vm, RzILOpEffect *op);
-void *rz_il_handler_loadw(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_loadw(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 bool rz_il_handler_storew(RzILVM *vm, RzILOpEffect *op);
 
-void *rz_il_handler_float(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fbits(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_is_finite(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_is_nan(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_is_inf(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_is_fzero(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_is_fneg(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_is_fpos(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fneg(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fabs(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fcast_int(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fcast_sint(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fcast_float(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fcast_sfloat(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fconvert(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_frequal(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fsucc(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fpred(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_forder(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fround(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_frsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fadd(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fsub(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fdiv(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fmul(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fmod(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fhypot(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fpow(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_frootn(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fpown(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fcompound(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_float(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fbits(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_is_finite(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_is_nan(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_is_inf(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_is_fzero(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_is_fneg(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_is_fpos(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fneg(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fabs(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fcast_int(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fcast_sint(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fcast_float(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fcast_sfloat(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fconvert(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_frequal(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fsucc(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fpred(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_forder(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fround(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fsqrt(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_frsqrt(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fadd(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fsub(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fdiv(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fmul(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fmod(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fhypot(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fpow(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_frootn(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fpown(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
+bool rz_il_handler_fcompound(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 
 // TODO: remove me when all the handlers are implemented
-void *rz_il_handler_pure_unimplemented(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+bool rz_il_handler_pure_unimplemented(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out);
 bool rz_il_handler_effect_unimplemented(RzILVM *vm, RzILOpEffect *op);
 
 RZ_IPI RzILOpPureHandler rz_il_op_handler_pure_table_default[RZ_IL_OP_PURE_MAX] = {
@@ -336,11 +336,11 @@ RZ_API bool rz_il_vm_step(RzILVM *vm, RzILOpEffect *op, ut64 fallthrough_addr) {
 	return succ;
 }
 
-static void *eval_pure(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpPure *op, RZ_NONNULL RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+static bool eval_pure(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpPure *op, RZ_NONNULL RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpPureHandler handler = vm->op_handler_pure_table[op->code];
-	rz_return_val_if_fail(handler, NULL);
-	return handler(vm, op, type);
+	rz_return_val_if_fail(handler, false);
+	return handler(vm, op, out);
 }
 
 static bool eval_effect(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpEffect *op) {
@@ -363,19 +363,20 @@ static const char *pure_type_name(RzILTypePure type) {
 	}
 }
 
-static void pure_result_free(void *res, RzILTypePure type) {
-	switch (type) {
+/**
+ * Free the data owned by a pure result written by eval_pure(), but not \p res itself.
+ */
+static void pure_result_fini(RzILVal *res) {
+	switch (res->type) {
 	case RZ_IL_TYPE_PURE_BITVECTOR:
-		rz_bv_free(res);
+		rz_bv_free(res->data.bv);
 		break;
 	case RZ_IL_TYPE_PURE_BOOL:
-		rz_il_bool_free(res);
 		break;
 	case RZ_IL_TYPE_PURE_FLOAT:
-		rz_float_free(res);
+		rz_float_free(res->data.f);
 		break;
 	default:
-		free(res);
 		break;
 	}
 }
@@ -387,39 +388,41 @@ static void pure_result_free(void *res, RzILTypePure type) {
 RZ_API RZ_NULLABLE RZ_OWN RzBitVector *rz_il_evaluate_bitv(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpBitVector *op) {
 	rz_return_val_if_fail(vm && op, NULL);
 	// check type and auto convertion between bitv/bool/val
-	RzILTypePure type = -1;
-	void *res = eval_pure(vm, op, &type);
-	if (!res) {
+	RzILVal res;
+	if (!eval_pure(vm, op, &res)) {
 		// propagate error
 		return NULL;
 	}
-	if (type != RZ_IL_TYPE_PURE_BITVECTOR) {
-		RZ_LOG_ERROR("RzIL: type error: expected bitvector, got %s\n", pure_type_name(type));
-		pure_result_free(res, type);
+	if (res.type != RZ_IL_TYPE_PURE_BITVECTOR) {
+		RZ_LOG_ERROR("RzIL: type error: expected bitvector, got %s\n", pure_type_name(res.type));
+		pure_result_fini(&res);
 		return NULL;
 	}
-	return res;
+	return res.data.bv;
 }
 
 /**
  * Evaluate the given pure op, asserting it returns a bool.
- * \return value in bool, or NULL if an error occurred (e.g. the op returned some other type)
+ * \param vm the VM to evaluate in
+ * \param op the op to evaluate
+ * \param result where the resulting bool is written on success
+ * \return true on success, false if an error occurred (e.g. the op returned some other type)
  */
-RZ_API RZ_NULLABLE RZ_OWN RzILBool *rz_il_evaluate_bool(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpBool *op) {
-	rz_return_val_if_fail(vm && op, NULL);
+RZ_API bool rz_il_evaluate_bool(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpBool *op, RZ_NONNULL RZ_OUT RzILBool *result) {
+	rz_return_val_if_fail(vm && op && result, false);
 	// check type and auto convertion between bitv/bool/val
-	RzILTypePure type = -1;
-	void *res = eval_pure(vm, op, &type);
-	if (!res) {
+	RzILVal res;
+	if (!eval_pure(vm, op, &res)) {
 		// propagate error
-		return NULL;
+		return false;
 	}
-	if (type != RZ_IL_TYPE_PURE_BOOL) {
-		RZ_LOG_ERROR("RzIL: type error: expected bool, got %s\n", pure_type_name(type));
-		pure_result_free(res, type);
-		return NULL;
+	if (res.type != RZ_IL_TYPE_PURE_BOOL) {
+		RZ_LOG_ERROR("RzIL: type error: expected bool, got %s\n", pure_type_name(res.type));
+		pure_result_fini(&res);
+		return false;
 	}
-	return res;
+	*result = res.data.b;
+	return true;
 }
 
 /**
@@ -429,31 +432,35 @@ RZ_API RZ_NULLABLE RZ_OWN RzILBool *rz_il_evaluate_bool(RZ_NONNULL RzILVM *vm, R
 RZ_API RZ_NULLABLE RZ_OWN RzILVal *rz_il_evaluate_val(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpPure *op) {
 	rz_return_val_if_fail(vm && op, NULL);
 	// check type and auto convertion between bitv/bool/val
-	RzILTypePure type = -1;
-	void *res = eval_pure(vm, op, &type);
-	if (!res) {
+	RzILVal res;
+	if (!eval_pure(vm, op, &res)) {
 		// propagate error
 		return NULL;
 	}
-	switch (type) {
+	switch (res.type) {
 	case RZ_IL_TYPE_PURE_BOOL:
-		return rz_il_value_new_bool(res);
+		return rz_il_value_new_bool(res.data.b);
 	case RZ_IL_TYPE_PURE_BITVECTOR:
-		return rz_il_value_new_bitv(res);
+		return rz_il_value_new_bitv(res.data.bv);
 	case RZ_IL_TYPE_PURE_FLOAT:
-		return rz_il_value_new_float(res);
+		return rz_il_value_new_float(res.data.f);
 	default:
-		RZ_LOG_ERROR("RzIL: type error: got %s\n", pure_type_name(type));
+		RZ_LOG_ERROR("RzIL: type error: got %s\n", pure_type_name(res.type));
 		return NULL;
 	}
 }
 
 /**
- * Evaluate the given pure op, returning the resulting value and its type.
+ * Evaluate the given pure op, writing the resulting value and its type into \p out.
+ * \param vm the VM to evaluate in
+ * \param op the op to evaluate
+ * \param out on success, holds the result; the caller owns `out->data.bv` or `out->data.f`
+ *            for bitvector and float results. Must not be used on failure.
+ * \return true on success, false if an error occurred
  */
-RZ_API RZ_NULLABLE RZ_OWN void *rz_il_evaluate_pure(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpPure *op, RZ_NONNULL RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op, NULL);
-	return eval_pure(vm, op, type);
+RZ_API bool rz_il_evaluate_pure(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpPure *op, RZ_NONNULL RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
+	return eval_pure(vm, op, out);
 }
 
 /**
@@ -473,16 +480,15 @@ RZ_API RZ_NULLABLE RZ_OWN RzFloat *rz_il_evaluate_float(RZ_NONNULL RzILVM *vm, R
 	rz_return_val_if_fail(vm && op, NULL);
 
 	// check type and auto convertion between bitv/bool/val
-	RzILTypePure type = -1;
-	void *res = eval_pure(vm, op, &type);
-	if (!res) {
+	RzILVal res;
+	if (!eval_pure(vm, op, &res)) {
 		// propagate error
 		return NULL;
 	}
-	if (type != RZ_IL_TYPE_PURE_FLOAT) {
-		RZ_LOG_ERROR("RzIL: type error: expected float, got %s\n", pure_type_name(type));
-		pure_result_free(res, type);
+	if (res.type != RZ_IL_TYPE_PURE_FLOAT) {
+		RZ_LOG_ERROR("RzIL: type error: expected float, got %s\n", pure_type_name(res.type));
+		pure_result_fini(&res);
 		return NULL;
 	}
-	return res;
+	return res.data.f;
 }

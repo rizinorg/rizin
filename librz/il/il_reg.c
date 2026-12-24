@@ -295,7 +295,7 @@ RZ_API bool rz_il_vm_sync_to_reg(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILRegBindin
 				bv = dupped;
 			}
 		} else { // RZ_IL_VAR_TYPE_BOOL
-			bv = dupped = val->data.b->b ? rz_bv_new_one(ri->size) : rz_bv_new_zero(ri->size);
+			bv = dupped = val->data.b ? rz_bv_new_one(ri->size) : rz_bv_new_zero(ri->size);
 			if (!dupped) {
 				break;
 			}
@@ -331,7 +331,7 @@ RZ_API void rz_il_vm_sync_from_reg(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILRegBind
 		RzRegItem *ri = rz_reg_get(reg, item->name, RZ_REG_TYPE_ANY);
 		if (item->size == 1) {
 			bool b = ri ? rz_reg_get_value(reg, ri) != 0 : false;
-			rz_il_vm_set_global_var(vm, var->name, rz_il_value_new_bool(rz_il_bool_new(b)));
+			rz_il_vm_set_global_var(vm, var->name, rz_il_value_new_bool(b));
 		} else {
 			RzBitVector *bv = ri ? rz_reg_get_bv(reg, ri) : rz_bv_new_zero(item->size);
 			if (!bv) {
