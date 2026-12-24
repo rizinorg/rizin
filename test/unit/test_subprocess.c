@@ -5,7 +5,9 @@
 #include <rz_cons.h>
 #include "minunit.h"
 
-#define UT_TIMEOUT 100000000
+#define UT_TIMEOUT       100000000
+#define SHORT_TIMEOUT_MS 500
+#define SLEEP_SEC_ARG    "10"
 
 static char tmp_path[1000];
 
@@ -396,6 +398,25 @@ bool test_interactive_not_raw_pty(void) {
 }
 #endif // PTY functions
 
+bool test_timeout_kill_drain(void) {
+	rz_subprocess_init();
+	const char *exe_path = get_auxiliary_path("subprocess-sleep");
+	const char *args[] = { SLEEP_SEC_ARG };
+	RzSubprocess *sp = rz_subprocess_start(exe_path, args, RZ_ARRAY_SIZE(args), NULL, NULL, 0);
+	mu_assert_notnull(sp, "the subprocess should be created");
+	RzSubprocessWaitReason reason = rz_subprocess_wait(sp, SHORT_TIMEOUT_MS);
+	rz_subprocess_kill(sp);
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_assert_eq(reason, RZ_SUBPROCESS_TIMEDOUT, "wait should time out");
+	mu_assert_notnull(spo, "drain after kill should return output without deadlocking");
+	mu_assert_notnull(spo->out, "captured stdout buffer should be non-null");
+	mu_assert_notnull(spo->err, "captured stderr buffer should be non-null");
+	rz_subprocess_output_free(spo);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_noargs_noinput_outerr);
 	mu_run_test(test_args);
@@ -412,6 +433,7 @@ bool all_tests() {
 	mu_run_test(test_interactive_pty);
 	mu_run_test(test_interactive_custom_pty);
 	mu_run_test(test_interactive_not_raw_pty);
+	mu_run_test(test_timeout_kill_drain);
 	return tests_passed != tests_run;
 }
 
