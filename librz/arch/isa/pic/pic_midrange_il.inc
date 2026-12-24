@@ -46,7 +46,6 @@ enum {
 	IRP
 } STAUTS_Register;
 
-static const ut16 STKPTR = 0xfed;
 static const ut16 TOSL = 0xfee;
 static const ut16 TOSH = 0xfef;
 

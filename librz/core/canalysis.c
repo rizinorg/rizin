@@ -38,11 +38,6 @@ RZ_IPI int bb_cmpaddr(const void *_a, const void *_b, void *user) {
 	return (a->addr > b->addr) - (a->addr < b->addr);
 }
 
-RZ_IPI int fcn_cmpaddr(const void *_a, const void *_b, void *user) {
-	const RzAnalysisFunction *a = _a, *b = _b;
-	return (a->addr > b->addr) - (a->addr < b->addr);
-}
-
 static char *getFunctionName(RzCore *core, ut64 addr) {
 	RzBinFile *bf = rz_bin_cur(core->bin);
 

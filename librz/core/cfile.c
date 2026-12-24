@@ -48,11 +48,6 @@ RZ_IPI const char *rz_core_io_map_strip_prefix(const RzIOMap *map) {
 	return NULL;
 }
 
-RZ_IPI const char *rz_core_io_map_file_path(const RzIOMap *map) {
-	const char *name = rz_core_io_map_strip_prefix(map);
-	return (name && *name == '/') ? name : NULL;
-}
-
 RZ_IPI const char *rz_core_io_map_file_path_or_relative(const RzIOMap *map) {
 	const char *name = rz_core_io_map_strip_prefix(map);
 	// Both "/abs/path" and "rel/path" contain a '/'; LOAD0, [stack] etc. do not.

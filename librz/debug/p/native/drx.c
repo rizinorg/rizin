@@ -148,16 +148,6 @@ ut64 drx_get(drxt *drx, int n, int *rwx, int *len, int *global, int *enabled) {
 	return (ut64)drx[n];
 }
 
-int drx_next(drxt *drx) {
-	int i;
-	for (i = 0; i < 4; i++) {
-		if (!drx[i]) {
-			return i;
-		}
-	}
-	return -1;
-}
-
 int drx_get_at(drxt *drx, ut64 at_addr) {
 	ut64 addr;
 	int i, rwx, len, g, en;
@@ -196,14 +186,6 @@ void drx_list(drxt *drx) {
 
 void drx_init(drxt *r) {
 	memset(r, 0, sizeof(drxt) * (DRXN + 1));
-}
-
-void drx_enable(drxt *r, int n, int enabled) {
-	if (enabled) {
-		I386_DR_ENABLE(r[DR_CONTROL], n);
-	} else {
-		I386_DR_DISABLE(r[DR_CONTROL], n);
-	}
 }
 
 bool drx_add(RzDebug *dbg, RzBreakpoint *bp, RzBreakpointItem *b) {

@@ -22,8 +22,6 @@
 #define ARCOMPACT_DIS_H
 
 
-void arc_print_disassembler_options (FILE *stream);
-
 int ARCompact_decodeInstr (bfd_vma address, disassemble_info* info, void *data);
 
 
