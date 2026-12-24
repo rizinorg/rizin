@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/isj.schema.json",
+  "title": "Binary Symbols (isj)",
+  "description": "Array of binary symbols returned by isj.",
+  "x-rizin-command": "isj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "name",
+      "vaddr",
+      "size",
+      "type"
+    ],
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "flagname": {
+        "type": "string"
+      },
+      "realname": {
+        "type": "string"
+      },
+      "ordinal": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "bind": {
+        "type": "string"
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "type": {
+        "type": "string"
+      },
+      "vaddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "paddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "is_imported": {
+        "type": "boolean"
+      },
+      "lib": {
+        "type": "string"
+      }
+    }
+  }
+}

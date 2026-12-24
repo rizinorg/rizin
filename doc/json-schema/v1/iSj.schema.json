@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iSj.schema.json",
+  "title": "Binary Sections (iSj)",
+  "description": "Array of binary sections returned by iSj.",
+  "x-rizin-command": "iSj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "name",
+      "size",
+      "vsize",
+      "perm",
+      "paddr",
+      "vaddr"
+    ],
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "vsize": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "perm": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "paddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "vaddr": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  }
+}
