@@ -9,47 +9,67 @@
 
 #include "wasm.h"
 
-typedef size_t (*ConsumeFcn)(const ut8 *p, const ut8 *max, ut32 *out_value);
 typedef void *(*ParseEntryFcn)(RzBuffer *b, ut64 max);
 
 // RzBuffer consume functions
-static ut32 consume_r(RzBuffer *b, ut64 max, size_t *n_out, ConsumeFcn consume_fcn) {
-	rz_return_val_if_fail(b && n_out && consume_fcn, 0);
 
-	size_t n;
-	ut32 tmp;
-	ut64 cur = rz_buf_tell(b);
-	if (max >= rz_buf_size(b) || cur > max) {
+/**
+ * \brief Reads an unsigned LEB128 value at the position of the buffer
+ * \param b The buffer, moved past the value on success
+ * \param max The offset of the last byte the value can use
+ * \param limit The largest value allowed
+ * \param out The value
+ * \return The number of bytes read, 0 on failure
+ */
+static size_t consume_uleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, ut64 limit, RZ_NONNULL RZ_OUT ut64 *out) {
+	st64 cur = rz_buf_tell(b);
+	if (cur < 0 || max >= rz_buf_size(b) || (ut64)cur > max) {
 		return 0;
 	}
-	// 16 bytes are enough to store 128bits values
-	ut8 *buf = RZ_NEWS(ut8, 16);
-	if (!buf) {
+	ut64 offset = cur;
+	ut64 value;
+	if (!rz_buf_read_uleb128_offset(b, &offset, &value) || offset - 1 > max || value > limit) {
 		return 0;
 	}
-	rz_buf_read(b, buf, 16);
-	if (!(n = consume_fcn(buf, buf + max + 1, &tmp))) {
-		free(buf);
+	rz_buf_seek(b, offset, RZ_BUF_SET);
+	*out = value;
+	return offset - cur;
+}
+
+/**
+ * \brief Reads a signed LEB128 value at the position of the buffer
+ * \param b The buffer, moved past the value on success
+ * \param max The offset of the last byte the value can use
+ * \param out The value, which must fit 32 bits
+ * \return The number of bytes read, 0 on failure
+ */
+static size_t consume_sleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, RZ_NONNULL RZ_OUT st64 *out) {
+	st64 cur = rz_buf_tell(b);
+	if (cur < 0 || max >= rz_buf_size(b) || (ut64)cur > max) {
 		return 0;
 	}
-	rz_buf_seek(b, cur + n, RZ_BUF_SET);
-	*n_out = n;
-	free(buf);
-	return tmp;
+	ut64 offset = cur;
+	st64 value;
+	if (!rz_buf_read_sleb128_offset(b, &offset, &value) || offset - 1 > max || value < ST32_MIN || value > ST32_MAX) {
+		return 0;
+	}
+	rz_buf_seek(b, offset, RZ_BUF_SET);
+	*out = value;
+	return offset - cur;
 }
 
 static size_t consume_u32_r(RzBuffer *b, ut64 max, ut32 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, read_u32_leb128);
+	ut64 tmp = 0;
+	size_t n = consume_uleb128_r(b, max, UT32_MAX, &tmp);
 	if (out) {
-		*out = tmp;
+		*out = (ut32)tmp;
 	}
 	return n;
 }
 
 static size_t consume_u7_r(RzBuffer *b, ut64 max, ut8 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, read_u32_leb128);
+	ut64 tmp = 0;
+	size_t n = consume_uleb128_r(b, max, UT32_MAX, &tmp);
 	if (out) {
 		*out = (ut8)(tmp & 0x7f);
 	}
@@ -57,17 +77,17 @@ static size_t consume_u7_r(RzBuffer *b, ut64 max, ut8 *out) {
 }
 
 static size_t consume_s7_r(RzBuffer *b, ut64 max, st8 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, (ConsumeFcn)read_i32_leb128);
+	st64 tmp = 0;
+	size_t n = consume_sleb128_r(b, max, &tmp);
 	if (out) {
-		*out = (st8)(((tmp & 0x10000000) << 7) | (tmp & 0x7f));
+		*out = (st8)(tmp & 0x7f);
 	}
 	return n;
 }
 
 static size_t consume_u1_r(RzBuffer *b, ut64 max, ut8 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, read_u32_leb128);
+	ut64 tmp = 0;
+	size_t n = consume_uleb128_r(b, max, UT32_MAX, &tmp);
 	if (out) {
 		*out = (ut8)(tmp & 0x1);
 	}

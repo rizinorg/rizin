@@ -27,28 +27,6 @@ RZ_IPI ut64 wasm_uleb128_size(ut64 value) {
 }
 
 /**
- * \brief Writes an unsigned LEB128 value
- * \param b The buffer to write to
- * \param offset The offset where the value is written, moved past it
- * \param value The value
- * \return true on success, false when a write fails
- */
-RZ_IPI bool wasm_write_uleb128(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, ut64 value) {
-	rz_return_val_if_fail(b && offset, false);
-	do {
-		ut8 byte = value & 0x7f;
-		value >>= 7;
-		if (value) {
-			byte |= 0x80;
-		}
-		if (!rz_buf_write8_offset(b, offset, byte)) {
-			return false;
-		}
-	} while (value);
-	return true;
-}
-
-/**
  * \brief Writes the module header: the "\0asm" magic and the version
  * \param b The buffer to write to
  * \param offset The offset where the header is written, moved past it
@@ -73,13 +51,13 @@ RZ_IPI bool wasm_write_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *
 RZ_IPI bool wasm_write_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmSection *s) {
 	rz_return_val_if_fail(b && offset && s, false);
 	if (!rz_buf_write8_offset(b, offset, s->id) ||
-		!wasm_write_uleb128(b, offset, s->size)) {
+		!rz_buf_write_uleb128_offset(b, offset, s->size)) {
 		return false;
 	}
 	if (s->id == RZ_BIN_WASM_SECTION_START || s->id == RZ_BIN_WASM_SECTION_CUSTOM) {
 		return true;
 	}
-	return wasm_write_uleb128(b, offset, s->count);
+	return rz_buf_write_uleb128_offset(b, offset, s->count);
 }
 
 /**
@@ -93,7 +71,7 @@ RZ_IPI bool wasm_write_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOU
 RZ_IPI bool wasm_write_type_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmTypeEntry *s) {
 	rz_return_val_if_fail(b && offset && s && (s->param_types || !s->param_count), false);
 	if (!rz_buf_write8_offset(b, offset, s->form) ||
-		!wasm_write_uleb128(b, offset, s->param_count)) {
+		!rz_buf_write_uleb128_offset(b, offset, s->param_count)) {
 		return false;
 	}
 	for (ut32 i = 0; i < s->param_count; i++) {
@@ -101,7 +79,7 @@ RZ_IPI bool wasm_write_type_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut
 			return false;
 		}
 	}
-	if (!wasm_write_uleb128(b, offset, s->return_count)) {
+	if (!rz_buf_write_uleb128_offset(b, offset, s->return_count)) {
 		return false;
 	}
 	return !s->return_count || rz_buf_write8_offset(b, offset, s->return_type & 0x7f);
@@ -117,8 +95,8 @@ RZ_IPI bool wasm_write_type_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut
 RZ_IPI bool wasm_write_limits(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmResizableLimits *s) {
 	rz_return_val_if_fail(b && offset && s, false);
 	return rz_buf_write8_offset(b, offset, s->flags) &&
-		wasm_write_uleb128(b, offset, s->initial) &&
-		(!s->flags || wasm_write_uleb128(b, offset, s->maximum));
+		rz_buf_write_uleb128_offset(b, offset, s->initial) &&
+		(!s->flags || rz_buf_write_uleb128_offset(b, offset, s->maximum));
 }
 
 /**
@@ -133,12 +111,12 @@ RZ_IPI bool wasm_write_limits(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *
  */
 RZ_IPI bool wasm_write_code_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmCodeEntry *s, RZ_NULLABLE const ut8 *code) {
 	rz_return_val_if_fail(b && offset && s && s->len && (code || s->len == 1) && (s->locals || !s->local_count), false);
-	if (!wasm_write_uleb128(b, offset, s->body_size) ||
-		!wasm_write_uleb128(b, offset, s->local_count)) {
+	if (!rz_buf_write_uleb128_offset(b, offset, s->body_size) ||
+		!rz_buf_write_uleb128_offset(b, offset, s->local_count)) {
 		return false;
 	}
 	for (ut32 i = 0; i < s->local_count; i++) {
-		if (!wasm_write_uleb128(b, offset, s->locals[i].count) ||
+		if (!rz_buf_write_uleb128_offset(b, offset, s->locals[i].count) ||
 			!rz_buf_write8_offset(b, offset, s->locals[i].type & 0x7f)) {
 			return false;
 		}
@@ -159,8 +137,8 @@ RZ_IPI bool wasm_write_code_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut
  */
 RZ_IPI bool wasm_write_data_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmDataEntry *s, RZ_NONNULL const ut8 *init_expr, RZ_NULLABLE const ut8 *data) {
 	rz_return_val_if_fail(b && offset && s && init_expr && s->offset.len && (data || !s->size), false);
-	return wasm_write_uleb128(b, offset, s->index) &&
+	return rz_buf_write_uleb128_offset(b, offset, s->index) &&
 		rz_buf_write_offset(b, offset, (ut8 *)init_expr, s->offset.len) &&
-		wasm_write_uleb128(b, offset, s->size) &&
+		rz_buf_write_uleb128_offset(b, offset, s->size) &&
 		(!s->size || rz_buf_write_offset(b, offset, (ut8 *)data, s->size));
 }

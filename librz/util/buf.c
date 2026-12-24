@@ -1517,61 +1517,57 @@ RZ_API RZ_BORROW const ut8 *rz_buf_get_whole_hot_paths(RZ_NONNULL RzBuffer *b, R
 }
 
 /**
- * \brief  Decodes ULEB128 from RzBuffer
- *
- * \param  buffer Buffer used to decode the ULEB128.
- * \param  value  Decoded value.
- * \return The number of bytes used.
+ * \brief Decodes an unsigned LEB128 value
+ * \param b The buffer
+ * \param cursor The offset of the value, moved past every byte read, also on failure
+ * \param value The decoded value, set only on success
+ * \return true on success, false when the buffer ends inside the value or the value
+ *         does not fit 64 bits
  */
-RZ_API st64 rz_buf_uleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL ut64 *value) {
-	rz_return_val_if_fail(buffer && value, -1);
-
-	ut64 sum = 0, used = 0, slice;
+static bool buf_decode_uleb128(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *cursor, RZ_NONNULL RZ_OUT ut64 *value) {
+	ut64 sum = 0, slice;
 	ut32 shift = 0;
 	ut8 byte = 0;
 	do {
-		if (rz_buf_read(buffer, &byte, sizeof(byte)) < 1) {
+		if (!rz_buf_read8_offset(b, cursor, &byte)) {
 			// malformed uleb128 due end of buffer
-			return -1;
+			return false;
 		}
-		used++;
 		slice = byte & 0x7f;
 		if (shift >= 64 || (shift == 63 && slice > 1ULL) || ((slice << shift) >> shift) != slice) {
 			// uleb128 too big for ut64
-			return -1;
+			return false;
 		}
 		sum += slice << shift;
 		shift += 7;
 	} while (byte >= 128);
 	*value = sum;
-	return used;
+	return true;
 }
 
 /**
- * \brief  Decodes SLEB128 from RzBuffer
- *
- * \param  buffer Buffer used to decode the SLEB128.
- * \param  value  Decoded value.
- * \return The number of bytes used.
+ * \brief Decodes a signed LEB128 value
+ * \param b The buffer
+ * \param cursor The offset of the value, moved past every byte read, also on failure
+ * \param value The decoded value, set only on success
+ * \return true on success, false when the buffer ends inside the value or the value
+ *         does not fit 64 bits
  */
-RZ_API st64 rz_buf_sleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL st64 *value) {
-	rz_return_val_if_fail(buffer && value, -1);
-
-	ut64 used = 0, slice;
+static bool buf_decode_sleb128(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *cursor, RZ_NONNULL RZ_OUT st64 *value) {
+	ut64 slice;
 	st64 sum = 0;
 	ut32 shift = 0;
 	ut8 byte = 0;
 	do {
-		if (rz_buf_read(buffer, &byte, sizeof(byte)) < 1) {
+		if (!rz_buf_read8_offset(b, cursor, &byte)) {
 			// malformed sleb128 due end of buffer
-			return -1;
+			return false;
 		}
-		used++;
 		slice = byte & 0x7f;
 		if ((shift >= 64 && slice != (sum < 0 ? 0x7f : 0x00)) ||
 			(shift == 63 && slice != 0 && slice != 0x7f)) {
 			// sleb128 too big for st64
-			return -1;
+			return false;
 		}
 		sum |= slice << shift;
 		shift += 7;
@@ -1582,7 +1578,142 @@ RZ_API st64 rz_buf_sleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL st64 *value) 
 		sum |= (-1ull) << shift;
 	}
 	*value = sum;
-	return used;
+	return true;
+}
+
+/**
+ * \brief  Decodes ULEB128 from RzBuffer
+ *
+ * \param  buffer Buffer used to decode the ULEB128, read at its current position.
+ * \param  value  Decoded value.
+ * \return The number of bytes used, or -1 on failure.
+ *
+ * The position of the buffer is moved past the bytes read, also on failure.
+ */
+RZ_API st64 rz_buf_uleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL ut64 *value) {
+	rz_return_val_if_fail(buffer && value, -1);
+	st64 start = rz_buf_tell(buffer);
+	if (start < 0) {
+		return -1;
+	}
+	ut64 cursor = start;
+	bool ok = buf_decode_uleb128(buffer, &cursor, value);
+	rz_buf_seek(buffer, cursor, RZ_BUF_SET);
+	return ok ? (st64)(cursor - start) : -1;
+}
+
+/**
+ * \brief  Decodes SLEB128 from RzBuffer
+ *
+ * \param  buffer Buffer used to decode the SLEB128, read at its current position.
+ * \param  value  Decoded value.
+ * \return The number of bytes used, or -1 on failure.
+ *
+ * The position of the buffer is moved past the bytes read, also on failure.
+ */
+RZ_API st64 rz_buf_sleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL st64 *value) {
+	rz_return_val_if_fail(buffer && value, -1);
+	st64 start = rz_buf_tell(buffer);
+	if (start < 0) {
+		return -1;
+	}
+	ut64 cursor = start;
+	bool ok = buf_decode_sleb128(buffer, &cursor, value);
+	rz_buf_seek(buffer, cursor, RZ_BUF_SET);
+	return ok ? (st64)(cursor - start) : -1;
+}
+
+/**
+ * \brief Reads an unsigned LEB128 value at the offset and moves the offset past it
+ * \param b The buffer
+ * \param offset The offset of the value; not modified on failure
+ * \param value The decoded value
+ * \return true on success, false when the buffer ends inside the value or the value
+ *         does not fit 64 bits
+ *
+ * The position of the buffer is not used and not changed.
+ */
+RZ_API bool rz_buf_read_uleb128_offset(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT ut64 *value) {
+	rz_return_val_if_fail(b && offset && value, false);
+	ut64 cursor = *offset;
+	if (!buf_decode_uleb128(b, &cursor, value)) {
+		return false;
+	}
+	*offset = cursor;
+	return true;
+}
+
+/**
+ * \brief Reads a signed LEB128 value at the offset and moves the offset past it
+ * \param b The buffer
+ * \param offset The offset of the value; not modified on failure
+ * \param value The decoded value
+ * \return true on success, false when the buffer ends inside the value or the value
+ *         does not fit 64 bits
+ *
+ * The position of the buffer is not used and not changed.
+ */
+RZ_API bool rz_buf_read_sleb128_offset(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT st64 *value) {
+	rz_return_val_if_fail(b && offset && value, false);
+	ut64 cursor = *offset;
+	if (!buf_decode_sleb128(b, &cursor, value)) {
+		return false;
+	}
+	*offset = cursor;
+	return true;
+}
+
+/**
+ * \brief Writes an unsigned LEB128 value at the offset and moves the offset past it
+ * \param b The buffer
+ * \param offset The offset where the value is written
+ * \param value The value, written in the shortest encoding
+ * \return true on success, false when a write fails (the offset is then not modified,
+ *         but some bytes may have been written)
+ */
+RZ_API bool rz_buf_write_uleb128_offset(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, ut64 value) {
+	rz_return_val_if_fail(b && offset, false);
+	ut64 cursor = *offset;
+	do {
+		ut8 byte = value & 0x7f;
+		value >>= 7;
+		if (value) {
+			byte |= 0x80;
+		}
+		if (!rz_buf_write8_offset(b, &cursor, byte)) {
+			return false;
+		}
+	} while (value);
+	*offset = cursor;
+	return true;
+}
+
+/**
+ * \brief Writes a signed LEB128 value at the offset and moves the offset past it
+ * \param b The buffer
+ * \param offset The offset where the value is written
+ * \param value The value, written in the shortest encoding
+ * \return true on success, false when a write fails (the offset is then not modified,
+ *         but some bytes may have been written)
+ */
+RZ_API bool rz_buf_write_sleb128_offset(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, st64 value) {
+	rz_return_val_if_fail(b && offset, false);
+	ut64 cursor = *offset;
+	bool more = true;
+	while (more) {
+		ut8 byte = value & 0x7f;
+		// arithmetic shift: the sign is kept
+		value = value < 0 ? ~(~value >> 7) : value >> 7;
+		more = !((value == 0 && !(byte & 0x40)) || (value == -1 && (byte & 0x40)));
+		if (more) {
+			byte |= 0x80;
+		}
+		if (!rz_buf_write8_offset(b, &cursor, byte)) {
+			return false;
+		}
+	}
+	*offset = cursor;
+	return true;
 }
 
 RZ_API RzBufferType rz_buf_type(RZ_NONNULL const RzBuffer *b) {
