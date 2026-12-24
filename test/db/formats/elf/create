@@ -163,6 +163,61 @@ bx lr
 EOF
 RUN
 
+NAME=create elf arm-16 thumb
+FILE==
+CMDS=<<EOF
+!rz-bin -C elf:7047 -a arm -b 16 ./create-elf-arm-16.elf__
+o ./create-elf-arm-16.elf__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-elf-arm-16.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 40
+  e_version: 1
+  e_entry: 0x10081
+  e_phoff: 0x34
+  e_shoff: 0x94
+  e_flags: 0x5000200
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     arm
+bits     16
+     paddr size      vaddr vsize   align perm name      
+--------------------------------------------------------
+0x00000000 0x82 0x00010000  0x82 0x10000 -r-x LOAD0
+0x00000000  0x0 0x00000000   0x0    0x10 -rw- GNU_STACK
+0x00000000 0x34 0x00010000  0x34     0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x00000080  0x2 0x00010080   0x2   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000082 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00010080 0x00000080 0x00010018 0x00000018 program
+bx lr
+EOF
+RUN
+
 NAME=create elf arm-64
 FILE==
 CMDS=<<EOF

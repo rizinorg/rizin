@@ -399,6 +399,139 @@ bx lr
 EOF
 RUN
 
+NAME=create mach0 arm-16 thumb
+FILE==
+CMDS=<<EOF
+!rz-bin -C mach0:7047 -a arm -b 16 ./create-mach0-arm-16.mach0__
+o ./create-mach0-arm-16.mach0__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-mach0-arm-16.mach0__
+EOF
+EXPECT=<<EOF
+mach0:
+  Magic: 0xfeedface
+  CpuType: "arm"
+  CpuSubType: 0x9
+  FileType: 0x2
+  nCmds: 8
+  sizeOfCmds: 444
+  Flags: 0x85
+  LoadCommands:
+    - LcType: "LC_SEGMENT"
+      Offset: 0x1c
+      CmdSize: 56
+      Name: "__PAGEZERO"
+      VmAddr: 0x0
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x0
+      MaxProt: 0x0
+      InitProt: 0x0
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x54
+      CmdSize: 124
+      Name: "__TEXT"
+      VmAddr: 0x1000
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x1000
+      MaxProt: 0x5
+      InitProt: 0x5
+      nSects: 1
+      Flags: 0x0
+      Sections:
+        - SectName: "__text"
+          SegName: "__TEXT"
+          Addr: 0x11e0
+          Size: 0x2
+          Offset: 0x1e0
+          Align: 4
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+    - LcType: "LC_SEGMENT"
+      Offset: 0xd0
+      CmdSize: 56
+      Name: "__LINKEDIT"
+      VmAddr: 0x2000
+      VmSize: 0x1000
+      FileOff: 0x1000
+      FileSize: 0x0
+      MaxProt: 0x1
+      InitProt: 0x1
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SYMTAB"
+      Offset: 0x108
+      CmdSize: 24
+      SymOff: 0x1000
+      nSyms: 0
+      StrOff: 0x1000
+      StrSize: 0
+    - LcType: "LC_DYSYMTAB"
+      Offset: 0x120
+      CmdSize: 80
+      iLocalSym: 0
+      nLocalSym: 0
+      iExtDefSym: 0
+      nExtDefSym: 0
+      iUndefSym: 0
+      nUndefSym: 0
+      TocOff: 0x0
+      nToc: 0
+      ModTabOff: 0x0
+      nModTab: 0
+      ExtRefSymOff: 0x0
+      nExtRefSyms: 0
+      IndirectSymOff: 0x0
+      nIndirectSyms: 0
+      ExtRelOff: 0x0
+      nExtRel: 0
+      LocRelOff: 0x0
+      nLocRel: 0
+    - LcType: "LC_LOAD_DYLINKER"
+      Offset: 0x170
+      CmdSize: 28
+      Name: "/usr/lib/dyld"
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x18c
+      CmdSize: 52
+      LoadDyLib: "/usr/lib/libSystem.B.dylib"
+      Timestamp: 2
+      Current: "1.0.0"
+      Compat: "1.0.0"
+    - LcType: "LC_MAIN"
+      Offset: 0x1c0
+      CmdSize: 24
+      Entry: 0x1e1
+      StackSize: 0
+
+arch     arm
+bits     16
+     paddr   size      vaddr  vsize align perm name     
+--------------------------------------------------------
+0x00000000 0x1000 0x00001000 0x1000   0x0 -r-x TEXT
+0x00001000 0x1000 0x00002000 0x1000   0x0 -r-- LINKEDIT
+     paddr size      vaddr vsize align perm name            type    flags                               
+--------------------------------------------------------------------------------------------------------
+0x000001e0  0x2 0x000011e0   0x2  0x10 -r-x 0.__TEXT.__text REGULAR PURE_INSTRUCTIONS,SOME_INSTRUCTIONS
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x000011e0 0x000001e0 ---------- 0x000001c8 program
+bx lr
+EOF
+RUN
+
 NAME=create mach0 arm-64
 FILE==
 CMDS=<<EOF

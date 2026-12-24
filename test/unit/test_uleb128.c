@@ -145,6 +145,26 @@ bool test_buf_sleb128_offset(void) {
 	mu_end;
 }
 
+bool test_buf_sleb128_overlong(void) {
+	// 11 bytes: the last one would be shifted by 70 bits
+	RzBuffer *b = rz_buf_new_with_bytes((ut8 *)"\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x00", 11);
+	ut64 offset = 0;
+	st64 val = 0;
+	mu_assert_false(rz_buf_read_sleb128_offset(b, &offset, &val), "overlong sleb128 rejected");
+	mu_assert_eq(offset, 0, "offset unchanged on failure");
+	rz_buf_free(b);
+	b = rz_buf_new_with_bytes((ut8 *)"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f", 11);
+	mu_assert_false(rz_buf_read_sleb128_offset(b, &offset, &val), "overlong negative sleb128 rejected");
+	rz_buf_free(b);
+	// 10 bytes is the longest valid encoding
+	b = rz_buf_new_with_bytes((ut8 *)"\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f", 10);
+	mu_assert_true(rz_buf_read_sleb128_offset(b, &offset, &val), "10-byte sleb128 read");
+	mu_assert_eq(val, -1, "sleb128 value");
+	mu_assert_eq(offset, 10, "offset moved past the value");
+	rz_buf_free(b);
+	mu_end;
+}
+
 bool test_buf_write_uleb128_offset(void) {
 	const ut64 values[] = { 0, 1, 0x7f, 0x80, 0xbeef, 9019283812387, UT64_MAX };
 	const ut64 sizes[] = { 1, 1, 1, 2, 3, 7, 10 };
@@ -215,6 +235,7 @@ int all_tests() {
 	mu_run_test(test_leb128_correctness);
 	mu_run_test(test_buf_uleb128_offset);
 	mu_run_test(test_buf_sleb128_offset);
+	mu_run_test(test_buf_sleb128_overlong);
 	mu_run_test(test_buf_write_uleb128_offset);
 	mu_run_test(test_buf_write_sleb128_offset);
 	mu_run_test(test_buf_uleb128_stream);

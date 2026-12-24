@@ -131,6 +131,12 @@ RZ_IPI RZ_OWN P9Obj *p9_new_buf(RZ_NONNULL RZ_BORROW RzBuffer *b) {
 
 	obj->boot_image = obj->entry & arch->kernel_mask;
 	if (obj->boot_image) {
+		// the entry comes from the file: the text and the aligned data after it must not wrap
+		if (UT64_ADD_OVFCHK(obj->entry, (ut64)hdr->text + arch->boot_data_align)) {
+			RZ_LOG_ERROR("p9: the boot image at 0x%" PFMT64x " does not fit the address space\n", obj->entry);
+			p9_free(obj);
+			return NULL;
+		}
 		// the header is stripped when the image is loaded
 		obj->text_vaddr = obj->entry;
 		obj->text_segment_offset = obj->text_offset;

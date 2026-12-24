@@ -69,7 +69,8 @@ RZ_IPI bool wasm_write_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOU
  * \return true on success, false when a write fails
  */
 RZ_IPI bool wasm_write_type_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmTypeEntry *s) {
-	rz_return_val_if_fail(b && offset && s && (s->param_types || !s->param_count), false);
+	// RzBinWasmTypeEntry holds a single return type
+	rz_return_val_if_fail(b && offset && s && (s->param_types || !s->param_count) && s->return_count <= 1, false);
 	if (!rz_buf_write8_offset(b, offset, s->form) ||
 		!rz_buf_write_uleb128_offset(b, offset, s->param_count)) {
 		return false;
