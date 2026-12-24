@@ -73,6 +73,7 @@ typedef enum {
 	A64_MSR, ///< msr
 	A64_ADDG, ///< addg, subg
 	A64_SUBP, ///< subp, subps
+	A64_CMPP, ///< cmpp: subps xzr, Xn|SP, Xm|SP
 	A64_IRG, ///< irg
 	A64_GMI, ///< gmi
 	A64_LDG, ///< ldg
@@ -274,6 +275,7 @@ static const A64Op a64_ops[] = {
 	{ "subg", A64_ADDG, 0xd1800000, 0 },
 	{ "subp", A64_SUBP, 0x9ac00000, 0 },
 	{ "subps", A64_SUBP, 0xbac00000, 0 },
+	{ "cmpp", A64_CMPP, 0xbac0001f, 0 },
 	{ "irg", A64_IRG, 0x9ac01000, 0 },
 	{ "gmi", A64_GMI, 0x9ac01400, 0 },
 	{ "ldg", A64_LDG, 0xd9600000, 0 },
@@ -1470,6 +1472,13 @@ static bool a64_encode(RZ_NONNULL A64Insn *in) {
 			return false;
 		}
 		in->code |= (ut32)(a / 16) << 16 | (ut32)b << 10 | rn.num << 5 | rd.num;
+		return true;
+	case A64_CMPP:
+		// cmpp Xn|SP, Xm|SP is subps xzr, Xn|SP, Xm|SP
+		if (argc != 2 || !a64_reg_in(argv[0], false, true, &rn) || !rn.x || !a64_reg_in(argv[1], false, true, &rm) || !rm.x) {
+			return false;
+		}
+		in->code |= rm.num << 16 | rn.num << 5;
 		return true;
 	case A64_SUBP:
 	case A64_GMI:
