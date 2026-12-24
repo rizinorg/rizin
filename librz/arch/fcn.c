@@ -3022,6 +3022,7 @@ RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnaly
 		rz_pvector_free(tmp);
 		return NULL;
 	}
+	fcn->argnum = 0;
 	rz_pvector_foreach (tmp, it) {
 		var = *it;
 		if (rz_analysis_var_is_arg(var)) {
@@ -3033,7 +3034,7 @@ RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnaly
 					continue;
 				}
 			} else {
-				argnum = fcn->argnum;
+				argnum = (int)rz_pvector_len(args);
 			}
 			// pvector api is a bit ugly here, essentially we make a (possibly sparse) array
 			// where each var is assigned at its argnum
@@ -3098,12 +3099,15 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_get_arg_idx(RZ_NONNULL RzAn
 		RZ_LOG_VERBOSE("Function %s has no arguments\n", f->name);
 		return NULL;
 	}
-	if (rz_pvector_len(args) < index) {
+	if (index >= rz_pvector_len(args)) {
 		RZ_LOG_VERBOSE("Function %s has less arguments (%zu) than requested (%zu)\n",
 			f->name, rz_pvector_len(args), index);
+		rz_pvector_free(args);
 		return NULL;
 	}
-	return rz_pvector_at(args, index);
+	RzAnalysisVar *ret = rz_pvector_at(args, index);
+	rz_pvector_free(args);
+	return ret;
 }
 
 static int typecmp(const void *a, const void *b, void *user) {
