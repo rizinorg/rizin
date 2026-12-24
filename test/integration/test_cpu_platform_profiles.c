@@ -18,10 +18,12 @@ bool test_cpu_profiles() {
 	mu_assert_notnull(file, "opening the firmware");
 	rz_core_bin_load(core, fpath, loadaddr);
 
-	const char *tempfile = rz_file_temp(".sdb");
+	char *tempfile = rz_file_temp(".sdb");
 	rz_file_dump(tempfile, cpu_buffer, sizeof(cpu_buffer), false);
 	RzPlatformTarget *arch_target = rz_analysis_get_arch_target(core->analysis);
 	rz_platform_load_profile_sdb(arch_target, tempfile);
+	rz_file_rm(tempfile);
+	free(tempfile);
 
 	// 2. Analyse the file
 	rz_platform_profile_add_flag_every_io(arch_target->profile, core->flags);
@@ -76,11 +78,13 @@ bool test_platform_profiles() {
 	mu_assert_notnull(file, "opening the binary");
 	rz_core_bin_load(core, fpath, loadaddr);
 
-	const char *tempfile = rz_file_temp(".sdb");
+	char *tempfile = rz_file_temp(".sdb");
 	rz_file_dump(tempfile, platform_buffer, sizeof(platform_buffer), false);
 
 	RzPlatformTargetIndex *platform_target = rz_analysis_get_platform_target(core->analysis);
 	rz_platform_target_index_load_sdb(platform_target, tempfile);
+	rz_file_rm(tempfile);
+	free(tempfile);
 
 	// 2. Analyse the file
 	rz_platform_index_add_flags_comments(core);
