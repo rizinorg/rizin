@@ -2022,6 +2022,9 @@ RZ_API void rz_core_fini(RzCore *c) {
 	RZ_FREE_CUSTOM(c->parser, rz_parse_free);
 	RZ_FREE(c->times);
 	rz_core_seek_free(c);
+	RZ_FREE_CUSTOM(c->analysis_undo, rz_core_analysis_undo_free);
+	RZ_FREE_CUSTOM(c->snapshots, rz_core_snapshots_free);
+	RZ_FREE(c->last_prj_save_path);
 	RZ_FREE(c->rtr_host);
 	RZ_FREE(c->curtheme);
 	RZ_FREE_CUSTOM(c->visual, rz_core_visual_free);
