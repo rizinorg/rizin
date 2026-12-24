@@ -490,6 +490,16 @@ RZ_API RzConfig *rz_core_get_config(RzCore *core);
 RZ_API bool rz_core_init(RzCore *core);
 RZ_API void rz_core_bind_cons(RzCore *core); // to restore pointers in cons
 RZ_API RzCore *rz_core_new(void);
+
+/**
+ * \brief Render a visual class browser view for binary classes, fields, or methods.
+ */
+RZ_API void *rz_core_visual_classes_show(RzCore *core, int mode, int *idx, RzBinClass *_c, const char *grep, const RzPVector /*<RzBinClass *>*/ *vec);
+
+/**
+ * \brief Render a visual class browser view for analysis classes.
+ */
+RZ_API const char *rz_core_visual_analysis_classes_show(RzCore *core, int mode, int *idx, RzPVector /*<SdbKv *>*/ *classes, const char *class_name);
 RZ_API void rz_core_free(RzCore *core);
 RZ_API void rz_core_fini(RzCore *c);
 RZ_API void rz_core_wait(RzCore *core);
