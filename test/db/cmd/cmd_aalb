@@ -1,0 +1,17 @@
+NAME=aalb eBPF BTF type and CO-RE relocation recovery
+FILE=bins/bpf/xdp_flowtable.bpf.o
+CMDS=<<EOF
+aalb~BTF types:
+aalb~BTF.ext:
+aalb~xdp_flowtable_do_lookup
+ts xdp_md
+aalbj~?
+EOF
+EXPECT=<<EOF
+BTF types: 65 (structs: 15, unions: 8, enums: 0, typedefs: 9, funcs: 2)
+BTF.ext: func_info: 1, line_info: 82, core_relos: 47
+  func  0x8000040 [xdp.frags+0x0] xdp_flowtable_do_lookup (type_id=15)
+pf "d4d4d4d4d4d4 data data_end data_meta ingress_ifindex rx_queue_index egress_ifindex"
+1
+EOF
+RUN

@@ -842,6 +842,51 @@ RZ_API void rz_core_analysis_autoname_all_fcns(RzCore *core);
 RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_strings(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_fcn_strings(RzCore *core, RzAnalysisFunction *fcn);
+
+typedef struct rz_core_btf_func_info_t {
+	char *section;
+	ut64 addr;
+	ut32 insn_off;
+	ut32 type_id;
+	char *func_name;
+} RzCoreBtfFuncInfo;
+
+typedef struct rz_core_btf_line_info_t {
+	char *section;
+	ut64 addr;
+	ut32 insn_off;
+	ut32 line;
+	ut32 col;
+	char *file_name;
+	char *source_line;
+} RzCoreBtfLineInfo;
+
+typedef struct rz_core_btf_core_relo_t {
+	char *section;
+	ut64 addr;
+	ut32 insn_off;
+	ut32 type_id;
+	ut32 kind;
+	const char *kind_name;
+	char *type_name;
+	char *access_str;
+} RzCoreBtfCoreRelo;
+
+typedef struct rz_core_btf_info_t {
+	ut32 total_types;
+	ut32 structs_loaded;
+	ut32 unions_loaded;
+	ut32 enums_loaded;
+	ut32 typedefs_loaded;
+	ut32 funcs_loaded;
+	RzPVector /*<RzCoreBtfFuncInfo *>*/ *func_infos;
+	RzPVector /*<RzCoreBtfLineInfo *>*/ *line_infos;
+	RzPVector /*<RzCoreBtfCoreRelo *>*/ *core_relos;
+} RzCoreBtfInfo;
+
+RZ_API void rz_core_btf_info_free(RZ_NULLABLE RzCoreBtfInfo *info);
+RZ_API RZ_OWN RzCoreBtfInfo *rz_core_btf_parse_and_load(RZ_NONNULL RzCore *core, bool load_types);
+RZ_API bool rz_core_analysis_recover_btf(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state);
 RZ_API int rz_core_analysis_fcn_clean(RzCore *core, ut64 addr);
 RZ_API RzList /*<RzAnalysisBlock *>*/ *rz_core_analysis_graph_to(RzCore *core, ut64 addr, int n);
 RZ_API int rz_core_analysis_all(RzCore *core);
