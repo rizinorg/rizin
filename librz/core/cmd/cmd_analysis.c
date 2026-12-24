@@ -6317,6 +6317,189 @@ RZ_IPI RzCmdStatus rz_analyze_all_objc_stubs_handler(RzCore *core, int argc, con
 	return RZ_CMD_STATUS_OK;
 }
 
+static const char *swift_kind_to_str(RzAnalysisSwiftKind kind) {
+	switch (kind) {
+	case RZ_ANALYSIS_SWIFT_KIND_CLASS: return "class";
+	case RZ_ANALYSIS_SWIFT_KIND_STRUCT: return "struct";
+	case RZ_ANALYSIS_SWIFT_KIND_ENUM: return "enum";
+	case RZ_ANALYSIS_SWIFT_KIND_PROTOCOL: return "protocol";
+	default: return "unknown";
+	}
+}
+
+RZ_IPI RzCmdStatus rz_recover_all_swift_metadata_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzAnalysisSwiftMetadata *meta = rz_analysis_swift_parse_metadata(core->analysis);
+	if (!meta) {
+		RZ_LOG_ERROR("Cannot parse Swift 5+ metadata.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_STANDARD) {
+		rz_analysis_rtti_swift(core->analysis);
+		if (meta->entry_addr != UT64_MAX) {
+			rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
+			if (!rz_flag_get(core->flags, "sym.swift.main")) {
+				rz_flag_set(core->flags, "sym.swift.main", meta->entry_addr, 1);
+			}
+			rz_flag_space_pop(core->flags);
+		}
+	}
+
+	void **it;
+	switch (state->mode) {
+	case RZ_OUTPUT_MODE_STANDARD:
+		if (meta->entry_addr != UT64_MAX) {
+			rz_cons_printf(core->cons, "entry: 0x%" PFMT64x " (sym.swift.main)\n", meta->entry_addr);
+		}
+		rz_cons_printf(core->cons, "types: %" PFMTSZu ", protocols: %" PFMTSZu ", conformances: %" PFMTSZu "\n",
+			rz_pvector_len(meta->types), rz_pvector_len(meta->protocols), rz_pvector_len(meta->conformances));
+		rz_pvector_foreach (meta->types, it) {
+			const RzAnalysisSwiftType *t = *it;
+			rz_cons_printf(core->cons, "0x%08" PFMT64x " %-6s %s", t->addr, swift_kind_to_str(t->kind), t->full_name);
+			if (RZ_STR_ISNOTEMPTY(t->superclass_name)) {
+				rz_cons_printf(core->cons, " : %s", t->superclass_name);
+			}
+			rz_cons_printf(core->cons, " (fields: %" PFMTSZu ", methods: %" PFMTSZu ")\n",
+				rz_pvector_len(t->fields), rz_pvector_len(t->methods));
+			void **fit;
+			rz_pvector_foreach (t->fields, fit) {
+				const RzAnalysisSwiftField *f = *fit;
+				rz_cons_printf(core->cons, "  field %s %s", f->is_var ? "var" : "let", f->name);
+				if (RZ_STR_ISNOTEMPTY(f->type_ref)) {
+					rz_cons_printf(core->cons, ": %s", f->type_ref);
+				}
+				rz_cons_newline(core->cons);
+			}
+			void **mit;
+			rz_pvector_foreach (t->methods, mit) {
+				const RzAnalysisSwiftMethod *m = *mit;
+				if (m->is_override) {
+					rz_cons_printf(core->cons, "  override[%u] impl=0x%" PFMT64x " base=0x%" PFMT64x "\n",
+						m->slot_index, m->impl_addr, m->base_class_addr);
+				} else {
+					rz_cons_printf(core->cons, "  vtable[+0x%" PFMT64x "] %s%s impl=0x%" PFMT64x "\n",
+						m->vtable_offset, m->is_async ? "async " : "", m->kind, m->impl_addr);
+				}
+			}
+		}
+		rz_pvector_foreach (meta->protocols, it) {
+			const RzAnalysisSwiftType *p = *it;
+			rz_cons_printf(core->cons, "0x%08" PFMT64x " protocol %s (requirements: %u)\n",
+				p->addr, p->full_name, p->num_requirements);
+		}
+		rz_pvector_foreach (meta->conformances, it) {
+			const RzAnalysisSwiftConformance *c = *it;
+			rz_cons_printf(core->cons, "0x%08" PFMT64x " conformance %s : %s (witness=0x%" PFMT64x ")\n",
+				c->addr,
+				c->type_name ? c->type_name : "(external)",
+				c->protocol_name ? c->protocol_name : "(external)",
+				c->witness_table_addr);
+		}
+		break;
+	case RZ_OUTPUT_MODE_JSON: {
+		PJ *pj = state->d.pj;
+		pj_o(pj);
+		if (meta->entry_addr != UT64_MAX) {
+			pj_kn(pj, "entry", meta->entry_addr);
+		} else {
+			pj_knull(pj, "entry");
+		}
+		pj_ka(pj, "types");
+		rz_pvector_foreach (meta->types, it) {
+			const RzAnalysisSwiftType *t = *it;
+			pj_o(pj);
+			pj_kn(pj, "addr", t->addr);
+			pj_ks(pj, "kind", swift_kind_to_str(t->kind));
+			pj_ks(pj, "name", t->name);
+			pj_ks(pj, "full_name", t->full_name);
+			if (t->superclass_name) {
+				pj_ks(pj, "superclass", t->superclass_name);
+			} else {
+				pj_knull(pj, "superclass");
+			}
+			pj_kn(pj, "access_fn", t->access_fn);
+			pj_kn(pj, "vtable_offset", t->vtable_offset);
+			pj_ka(pj, "fields");
+			void **fit;
+			rz_pvector_foreach (t->fields, fit) {
+				const RzAnalysisSwiftField *f = *fit;
+				pj_o(pj);
+				pj_ks(pj, "name", f->name);
+				if (f->type_ref) {
+					pj_ks(pj, "type_ref", f->type_ref);
+				} else {
+					pj_knull(pj, "type_ref");
+				}
+				pj_kb(pj, "is_var", f->is_var);
+				pj_kb(pj, "is_indirect_case", f->is_indirect_case);
+				pj_end(pj);
+			}
+			pj_end(pj);
+			pj_ka(pj, "methods");
+			void **mit;
+			rz_pvector_foreach (t->methods, mit) {
+				const RzAnalysisSwiftMethod *m = *mit;
+				pj_o(pj);
+				pj_kn(pj, "slot_index", m->slot_index);
+				if (m->vtable_offset != UT64_MAX) {
+					pj_kn(pj, "vtable_offset", m->vtable_offset);
+				} else {
+					pj_knull(pj, "vtable_offset");
+				}
+				pj_ks(pj, "kind", m->kind);
+				pj_kb(pj, "is_async", m->is_async);
+				pj_kb(pj, "is_override", m->is_override);
+				pj_kn(pj, "impl", m->impl_addr);
+				pj_kn(pj, "base_class", m->base_class_addr);
+				pj_end(pj);
+			}
+			pj_end(pj);
+			pj_end(pj);
+		}
+		pj_end(pj);
+		pj_ka(pj, "protocols");
+		rz_pvector_foreach (meta->protocols, it) {
+			const RzAnalysisSwiftType *p = *it;
+			pj_o(pj);
+			pj_kn(pj, "addr", p->addr);
+			pj_ks(pj, "name", p->name);
+			pj_ks(pj, "full_name", p->full_name);
+			pj_kn(pj, "num_requirements", p->num_requirements);
+			pj_end(pj);
+		}
+		pj_end(pj);
+		pj_ka(pj, "conformances");
+		rz_pvector_foreach (meta->conformances, it) {
+			const RzAnalysisSwiftConformance *c = *it;
+			pj_o(pj);
+			pj_kn(pj, "addr", c->addr);
+			pj_kn(pj, "protocol_addr", c->protocol_addr);
+			if (c->protocol_name) {
+				pj_ks(pj, "protocol", c->protocol_name);
+			} else {
+				pj_knull(pj, "protocol");
+			}
+			pj_kn(pj, "type_addr", c->type_addr);
+			if (c->type_name) {
+				pj_ks(pj, "type", c->type_name);
+			} else {
+				pj_knull(pj, "type");
+			}
+			pj_kn(pj, "witness_table", c->witness_table_addr);
+			pj_end(pj);
+		}
+		pj_end(pj);
+		pj_end(pj);
+		break;
+	}
+	default:
+		rz_analysis_swift_metadata_free(meta);
+		rz_warn_if_reached();
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_analysis_swift_metadata_free(meta);
+	return RZ_CMD_STATUS_OK;
+}
+
 RZ_IPI RzCmdStatus rz_autoname_all_functions_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_analysis_autoname_all_fcns(core);
 	return RZ_CMD_STATUS_OK;
@@ -6539,14 +6722,16 @@ RZ_IPI RzCmdStatus rz_analysis_devirtualize_handler(RzCore *core, int argc, cons
 		rz_core_analysis_devirtualize_dlang_methods(core);
 		break;
 	case RZ_BIN_LANGUAGE_OBJC:
-	case RZ_BIN_LANGUAGE_SWIFT:
 		rz_core_analysis_devirtualize_objc_methods(core);
+		break;
+	case RZ_BIN_LANGUAGE_SWIFT:
+		rz_core_analysis_devirtualize_swift_methods(core);
 		break;
 	case RZ_BIN_LANGUAGE_RUST:
 		rz_core_analysis_devirtualize_rust_methods(core);
 		break;
 	default:
-		RZ_LOG_ERROR("Devirtualization is only supported for C++, D, Objective-C, and Rust binaries.\n");
+		RZ_LOG_ERROR("Devirtualization is only supported for C++, D, Objective-C, Swift, and Rust binaries.\n");
 		break;
 	}
 	return RZ_CMD_STATUS_OK;

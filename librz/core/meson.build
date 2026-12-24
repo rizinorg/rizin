@@ -56,6 +56,7 @@ rz_core_sources = [
   'devirtualize_dlang.c',
   'devirtualize_objc.c',
   'devirtualize_rust.c',
+  'devirtualize_swift.c',
   'disasm.c',
   'fortune.c',
   'golang.c',
