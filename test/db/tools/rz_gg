@@ -671,3 +671,1113 @@ EXPECT=<<EOF
 ???
 EOF
 RUN
+
+NAME=rz-gg -f p9 x86-32
+FILE==
+CMDS=<<EOF
+!rz-gg -a x86 -b 32 -k plan9 -f p9 -B 90c3 -o ./rz-gg-p9-x86-32.p9__
+o ./rz-gg-p9-x86-32.p9__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 2 @ entry0
+rm ./rz-gg-p9-x86-32.p9__
+EOF
+EXPECT=<<EOF
+p9:
+  magic: 0x1eb
+  text: 0x2
+  data: 0x0
+  bss: 0x0
+  syms: 0x0
+  entry: 0x1020
+  spsz: 0x0
+  pcsz: 0x0
+
+arch     x86
+bits     32
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x20 0x00001000  0x20   0x0 -r-- header      
+0x00000020  0x2 0x00001020   0x2   0x0 -r-x text        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00001020 0x00000020 ---------- ---------- program
+nop
+ret
+EOF
+RUN
+
+NAME=rz-gg -f p9 arm-64
+FILE==
+CMDS=<<EOF
+!rz-gg -a arm -b 64 -k plan9 -f p9 -B c0035fd6 -o ./rz-gg-p9-arm-64.p9__
+o ./rz-gg-p9-arm-64.p9__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 1 @ entry0
+rm ./rz-gg-p9-arm-64.p9__
+EOF
+EXPECT=<<EOF
+p9:
+  magic: 0x8c47
+  text: 0x4
+  data: 0x0
+  bss: 0x0
+  syms: 0x0
+  entry: 0x10028
+  spsz: 0x0
+  pcsz: 0x0
+  entry64: 0x10028
+
+arch     arm
+bits     64
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x28 0x00010000  0x28   0x0 -r-- header      
+0x00000028  0x4 0x00010028   0x4   0x0 -r-x text        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00010028 0x00000028 ---------- ---------- program
+ret
+EOF
+RUN
+
+NAME=rz-gg -f wasm
+FILE==
+CMDS=<<EOF
+!rz-gg -a wasm -b 32 -f wasm -B 41011a -o ./rz-gg-wasm.wasm__
+o ./rz-gg-wasm.wasm__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 3 @ entry0
+rm ./rz-gg-wasm.wasm__
+EOF
+EXPECT=<<EOF
+wasm:
+  size: 30
+  entrypoint: 0x1a
+  sections:
+    - id: 1
+      size: 4
+      name_len: 4
+      offset: 0xa
+      payload_data: 0xb
+      payload_len: 3
+      count: 1
+    - id: 3
+      size: 2
+      name_len: 8
+      offset: 0x10
+      payload_data: 0x11
+      payload_len: 1
+      count: 1
+    - id: 8
+      size: 1
+      name_len: 5
+      offset: 0x14
+      payload_data: 0x14
+      payload_len: 1
+      count: 0
+    - id: 10
+      size: 7
+      name_len: 4
+      offset: 0x17
+      payload_data: 0x18
+      payload_len: 6
+      count: 1
+  types:
+    - form: 96
+      param_count: 0
+      return_count: 0
+      return_type: 0
+  imports: []
+  tables: []
+  memories: []
+  globals: []
+  exports: []
+  codes:
+    - body_size: 5
+      local_count: 0
+      code: 0x1a
+      len: 4
+  datas: []
+
+arch     wasm
+bits     32
+     paddr size      vaddr vsize align perm name     type flags 
+----------------------------------------------------------------
+0x0000000a  0x3 0x0000000a   0x3   0x0 ---- type          
+0x00000010  0x1 0x00000010   0x1   0x0 ---- function      
+0x00000014  0x1 0x00000014   0x1   0x0 ---- start         
+0x00000017  0x6 0x00000017   0x6   0x0 ---- code          
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x0000001a 0x0000001a ---------- ---------- program
+i32.const 1
+drop
+end
+EOF
+RUN
+
+NAME=rz-gg -f p9 without plan9
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -k linux -f p9 -B 90c3
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: the p9 format does not support the linux operating system (use -k)
+EOF
+RUN
+
+NAME=rz-gg -f wasm with x86
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -f wasm -B 90c3
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: the wasm format does not support the x86 architecture
+EOF
+RUN
+
+NAME=rz-gg -f elf x86-32
+FILE==
+CMDS=<<EOF
+!rz-gg -a x86 -b 32 -k linux -f elf -B 90c3 -o ./rz-gg-elf-x86-32.elf__
+o ./rz-gg-elf-x86-32.elf__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 2 @ entry0
+rm ./rz-gg-elf-x86-32.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 3
+  e_version: 1
+  e_entry: 0x8048080
+  e_phoff: 0x34
+  e_shoff: 0x94
+  e_flags: 0x0
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     x86
+bits     32
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x00000080  0x2 0x08048080   0x2   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000082 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x08048080 0x00000080 0x08048018 0x00000018 program
+nop
+ret
+EOF
+RUN
+
+NAME=rz-gg -f elf arm-64
+FILE==
+CMDS=<<EOF
+!rz-gg -a arm -b 64 -k linux -f elf -B c0035fd6 -o ./rz-gg-elf-arm-64.elf__
+o ./rz-gg-elf-arm-64.elf__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 1 @ entry0
+rm ./rz-gg-elf-arm-64.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 2
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 183
+  e_version: 1
+  e_entry: 0x4000b0
+  e_phoff: 0x40
+  e_shoff: 0xc8
+  e_flags: 0x0
+  e_ehsize: 64
+  e_phentsize: 56
+  e_phnum: 2
+  e_shentsize: 64
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     arm
+bits     64
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x000000b0  0x4 0x004000b0   0x4   0x0 -r-x .text     PROGBITS alloc,execute
+0x000000b4 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x004000b0 0x000000b0 0x00400018 0x00000018 program
+ret
+EOF
+RUN
+
+NAME=rz-gg -f mach0 x86-32
+FILE==
+CMDS=<<EOF
+!rz-gg -a x86 -b 32 -k darwin -f mach0 -B 90c3 -o ./rz-gg-mach0-x86-32.mach0__
+o ./rz-gg-mach0-x86-32.mach0__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 2 @ entry0
+rm ./rz-gg-mach0-x86-32.mach0__
+EOF
+EXPECT=<<EOF
+mach0:
+  Magic: 0xfeedface
+  CpuType: "x86"
+  CpuSubType: 0x3
+  FileType: 0x2
+  nCmds: 8
+  sizeOfCmds: 444
+  Flags: 0x85
+  LoadCommands:
+    - LcType: "LC_SEGMENT"
+      Offset: 0x1c
+      CmdSize: 56
+      Name: "__PAGEZERO"
+      VmAddr: 0x0
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x0
+      MaxProt: 0x0
+      InitProt: 0x0
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SEGMENT"
+      Offset: 0x54
+      CmdSize: 124
+      Name: "__TEXT"
+      VmAddr: 0x1000
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x1000
+      MaxProt: 0x5
+      InitProt: 0x5
+      nSects: 1
+      Flags: 0x0
+      Sections:
+        - SectName: "__text"
+          SegName: "__TEXT"
+          Addr: 0x11e0
+          Size: 0x2
+          Offset: 0x1e0
+          Align: 4
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+    - LcType: "LC_SEGMENT"
+      Offset: 0xd0
+      CmdSize: 56
+      Name: "__LINKEDIT"
+      VmAddr: 0x2000
+      VmSize: 0x1000
+      FileOff: 0x1000
+      FileSize: 0x0
+      MaxProt: 0x1
+      InitProt: 0x1
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SYMTAB"
+      Offset: 0x108
+      CmdSize: 24
+      SymOff: 0x1000
+      nSyms: 0
+      StrOff: 0x1000
+      StrSize: 0
+    - LcType: "LC_DYSYMTAB"
+      Offset: 0x120
+      CmdSize: 80
+      iLocalSym: 0
+      nLocalSym: 0
+      iExtDefSym: 0
+      nExtDefSym: 0
+      iUndefSym: 0
+      nUndefSym: 0
+      TocOff: 0x0
+      nToc: 0
+      ModTabOff: 0x0
+      nModTab: 0
+      ExtRefSymOff: 0x0
+      nExtRefSyms: 0
+      IndirectSymOff: 0x0
+      nIndirectSyms: 0
+      ExtRelOff: 0x0
+      nExtRel: 0
+      LocRelOff: 0x0
+      nLocRel: 0
+    - LcType: "LC_LOAD_DYLINKER"
+      Offset: 0x170
+      CmdSize: 28
+      Name: "/usr/lib/dyld"
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x18c
+      CmdSize: 52
+      LoadDyLib: "/usr/lib/libSystem.B.dylib"
+      Timestamp: 2
+      Current: "1.0.0"
+      Compat: "1.0.0"
+    - LcType: "LC_MAIN"
+      Offset: 0x1c0
+      CmdSize: 24
+      Entry: 0x1e0
+      StackSize: 0
+
+arch     x86
+bits     32
+     paddr size      vaddr vsize align perm name            type    flags                               
+--------------------------------------------------------------------------------------------------------
+0x000001e0  0x2 0x000011e0   0x2  0x10 -r-x 0.__TEXT.__text REGULAR PURE_INSTRUCTIONS,SOME_INSTRUCTIONS
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x000011e0 0x000001e0 ---------- 0x000001c8 program
+nop
+ret
+EOF
+RUN
+
+NAME=rz-gg -f mach0 arm-64
+FILE==
+CMDS=<<EOF
+!rz-gg -a arm -b 64 -k darwin -f mach0 -B c0035fd6 -o ./rz-gg-mach0-arm-64.mach0__
+o ./rz-gg-mach0-arm-64.mach0__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 1 @ entry0
+rm ./rz-gg-mach0-arm-64.mach0__
+EOF
+EXPECT=<<EOF
+mach0_64:
+  Magic: 0xfeedfacf
+  CpuType: "arm64"
+  CpuSubType: 0x0
+  FileType: 0x2
+  nCmds: 8
+  sizeOfCmds: 512
+  Flags: 0x200085
+  Reserved: 0x0
+  LoadCommands:
+    - LcType: "LC_SEGMENT_64"
+      Offset: 0x20
+      CmdSize: 72
+      Name: "__PAGEZERO"
+      VmAddr: 0x0
+      VmSize: 0x100000000
+      FileOff: 0x0
+      FileSize: 0x0
+      MaxProt: 0x0
+      InitProt: 0x0
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SEGMENT_64"
+      Offset: 0x68
+      CmdSize: 152
+      Name: "__TEXT"
+      VmAddr: 0x100000000
+      VmSize: 0x4000
+      FileOff: 0x0
+      FileSize: 0x4000
+      MaxProt: 0x5
+      InitProt: 0x5
+      nSects: 1
+      Flags: 0x0
+      Sections:
+        - SectName: "__text"
+          SegName: "__TEXT"
+          Addr: 0x100000220
+          Size: 0x4
+          Offset: 0x220
+          Align: 4
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+          Reserved3: 0
+    - LcType: "LC_SEGMENT_64"
+      Offset: 0x100
+      CmdSize: 72
+      Name: "__LINKEDIT"
+      VmAddr: 0x100004000
+      VmSize: 0x4000
+      FileOff: 0x4000
+      FileSize: 0x0
+      MaxProt: 0x1
+      InitProt: 0x1
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SYMTAB"
+      Offset: 0x148
+      CmdSize: 24
+      SymOff: 0x4000
+      nSyms: 0
+      StrOff: 0x4000
+      StrSize: 0
+    - LcType: "LC_DYSYMTAB"
+      Offset: 0x160
+      CmdSize: 80
+      iLocalSym: 0
+      nLocalSym: 0
+      iExtDefSym: 0
+      nExtDefSym: 0
+      iUndefSym: 0
+      nUndefSym: 0
+      TocOff: 0x0
+      nToc: 0
+      ModTabOff: 0x0
+      nModTab: 0
+      ExtRefSymOff: 0x0
+      nExtRefSyms: 0
+      IndirectSymOff: 0x0
+      nIndirectSyms: 0
+      ExtRelOff: 0x0
+      nExtRel: 0
+      LocRelOff: 0x0
+      nLocRel: 0
+    - LcType: "LC_LOAD_DYLINKER"
+      Offset: 0x1b0
+      CmdSize: 32
+      Name: "/usr/lib/dyld"
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x1d0
+      CmdSize: 56
+      LoadDyLib: "/usr/lib/libSystem.B.dylib"
+      Timestamp: 2
+      Current: "1.0.0"
+      Compat: "1.0.0"
+    - LcType: "LC_MAIN"
+      Offset: 0x208
+      CmdSize: 24
+      Entry: 0x220
+      StackSize: 0
+
+arch     arm
+bits     64
+     paddr size       vaddr vsize align perm name            type    flags                               
+---------------------------------------------------------------------------------------------------------
+0x00000220  0x4 0x100000220   0x4  0x10 -r-x 0.__TEXT.__text REGULAR PURE_INSTRUCTIONS,SOME_INSTRUCTIONS
+      vaddr      paddr     hvaddr      haddr type    
+-----------------------------------------------------
+0x100000220 0x00000220 ---------- 0x00000210 program
+ret
+EOF
+RUN
+
+NAME=rz-gg -f pe x86-32
+FILE==
+CMDS=<<EOF
+!rz-gg -a x86 -b 32 -k windows -f pe -B 90c3 -o ./rz-gg-pe-x86-32.exe__
+o ./rz-gg-pe-x86-32.exe__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 2 @ entry0
+rm ./rz-gg-pe-x86-32.exe__
+EOF
+EXPECT=<<EOF
+pe32:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0x14c
+    NumberOfSections: 1
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 224
+    Characteristics: 0x103
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x10b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    BaseOfData: 0x0
+    ImageBase: 0x400000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x0
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x0
+    Win32VersionValue: 0x0
+    SizeOfImage: 8192
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     x86
+bits     32
+     paddr  size      vaddr  vsize align perm name  type flags    
+------------------------------------------------------------------
+0x00000200 0x200 0x00401000 0x1000   0x0 -r-x .text      CNT_CODE
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00401000 0x00000200 ---------- 0x000000a8 program
+nop
+ret
+EOF
+RUN
+
+NAME=rz-gg -f pe arm-64
+FILE==
+CMDS=<<EOF
+!rz-gg -a arm -b 64 -k windows -f pe -B c0035fd6 -o ./rz-gg-pe-arm-64.exe__
+o ./rz-gg-pe-arm-64.exe__
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 1 @ entry0
+rm ./rz-gg-pe-arm-64.exe__
+EOF
+EXPECT=<<EOF
+pe64:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0xaa64
+    NumberOfSections: 1
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 240
+    Characteristics: 0x23
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x20b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    ImageBase: 0x140000000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x2
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x2
+    Win32VersionValue: 0x0
+    SizeOfImage: 8192
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     arm
+bits     64
+     paddr  size       vaddr  vsize align perm name  type flags    
+-------------------------------------------------------------------
+0x00000200 0x200 0x140001000 0x1000   0x0 -r-x .text      CNT_CODE
+      vaddr      paddr     hvaddr      haddr type    
+-----------------------------------------------------
+0x140001000 0x00000200 ---------- 0x000000a8 program
+ret
+EOF
+RUN
+
+NAME=rz-gg -f elf with windows
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -k windows -f elf -B 90c3
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: the elf format does not support the windows operating system (use -k)
+EOF
+RUN
+
+NAME=rz-gg -f mach0 with mips
+TOOL=rz-gg
+ARGS=-a mips -b 32 -k darwin -f mach0 -B 00000000
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: the mach0 format does not support the mips architecture
+EOF
+RUN
+
+NAME=rz-gg -f pe with linux
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -k linux -f pe -B 90c3
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: rz-gg: the pe format does not support the linux operating system (use -k)
+EOF
+RUN
+
+NAME=rz-gg -f c
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -B 90c3 -f c
+EXPECT=<<EOF
+#define ARRAY_SIZE 2
+const uint8_t array[ARRAY_SIZE] = {
+  0x90, 0xc3
+};
+EOF
+RUN
+
+NAME=rz-gg -f json
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -B 90c3 -f json
+EXPECT=<<EOF
+[144,195]
+EOF
+RUN
+
+NAME=rz-gg -f python
+TOOL=rz-gg
+ARGS=-a x86 -b 32 -B 90c3 -f python
+EXPECT=<<EOF
+byteArray = b'\x90\xc3'
+EOF
+RUN
+
+NAME=rz-gg .S to elf x86-32
+FILE==
+CMDS=<<EOF
+!printf 'mov eax, 1\nxor ebx, ebx\nint 0x80\n' > ./rz-gg-asm-elf__.S
+!rz-gg -a x86 -b 32 -k linux -f elf -o ./rz-gg-asm-elf__.bin ./rz-gg-asm-elf__.S
+o ./rz-gg-asm-elf__.bin
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 3 @ entry0
+rm ./rz-gg-asm-elf__.S
+rm ./rz-gg-asm-elf__.bin
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 3
+  e_version: 1
+  e_entry: 0x8048080
+  e_phoff: 0x34
+  e_shoff: 0x9c
+  e_flags: 0x0
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     x86
+bits     32
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x00000080  0x9 0x08048080   0x9   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000089 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x08048080 0x00000080 0x08048018 0x00000018 program
+mov eax, 0x01
+xor ebx, ebx
+int 0x80
+EOF
+RUN
+
+NAME=rz-gg .S to mach0 x86-64
+FILE==
+CMDS=<<EOF
+!printf 'mov eax, 0x2000001\nxor edi, edi\nsyscall\n' > ./rz-gg-asm-mach0__.S
+!rz-gg -a x86 -b 64 -k darwin -f mach0 -o ./rz-gg-asm-mach0__.bin ./rz-gg-asm-mach0__.S
+o ./rz-gg-asm-mach0__.bin
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 3 @ entry0
+rm ./rz-gg-asm-mach0__.S
+rm ./rz-gg-asm-mach0__.bin
+EOF
+EXPECT=<<EOF
+mach0_64:
+  Magic: 0xfeedfacf
+  CpuType: "x86_64"
+  CpuSubType: 0x3
+  FileType: 0x2
+  nCmds: 8
+  sizeOfCmds: 512
+  Flags: 0x85
+  Reserved: 0x0
+  LoadCommands:
+    - LcType: "LC_SEGMENT_64"
+      Offset: 0x20
+      CmdSize: 72
+      Name: "__PAGEZERO"
+      VmAddr: 0x0
+      VmSize: 0x100000000
+      FileOff: 0x0
+      FileSize: 0x0
+      MaxProt: 0x0
+      InitProt: 0x0
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SEGMENT_64"
+      Offset: 0x68
+      CmdSize: 152
+      Name: "__TEXT"
+      VmAddr: 0x100000000
+      VmSize: 0x1000
+      FileOff: 0x0
+      FileSize: 0x1000
+      MaxProt: 0x5
+      InitProt: 0x5
+      nSects: 1
+      Flags: 0x0
+      Sections:
+        - SectName: "__text"
+          SegName: "__TEXT"
+          Addr: 0x100000220
+          Size: 0x9
+          Offset: 0x220
+          Align: 4
+          RelOff: 0x0
+          nReloc: 0
+          Flags: 0x80000400
+          Reserved1: 0
+          Reserved2: 0
+          Reserved3: 0
+    - LcType: "LC_SEGMENT_64"
+      Offset: 0x100
+      CmdSize: 72
+      Name: "__LINKEDIT"
+      VmAddr: 0x100001000
+      VmSize: 0x1000
+      FileOff: 0x1000
+      FileSize: 0x0
+      MaxProt: 0x1
+      InitProt: 0x1
+      nSects: 0
+      Flags: 0x0
+    - LcType: "LC_SYMTAB"
+      Offset: 0x148
+      CmdSize: 24
+      SymOff: 0x1000
+      nSyms: 0
+      StrOff: 0x1000
+      StrSize: 0
+    - LcType: "LC_DYSYMTAB"
+      Offset: 0x160
+      CmdSize: 80
+      iLocalSym: 0
+      nLocalSym: 0
+      iExtDefSym: 0
+      nExtDefSym: 0
+      iUndefSym: 0
+      nUndefSym: 0
+      TocOff: 0x0
+      nToc: 0
+      ModTabOff: 0x0
+      nModTab: 0
+      ExtRefSymOff: 0x0
+      nExtRefSyms: 0
+      IndirectSymOff: 0x0
+      nIndirectSyms: 0
+      ExtRelOff: 0x0
+      nExtRel: 0
+      LocRelOff: 0x0
+      nLocRel: 0
+    - LcType: "LC_LOAD_DYLINKER"
+      Offset: 0x1b0
+      CmdSize: 32
+      Name: "/usr/lib/dyld"
+    - LcType: "LC_LOAD_DYLIB"
+      Offset: 0x1d0
+      CmdSize: 56
+      LoadDyLib: "/usr/lib/libSystem.B.dylib"
+      Timestamp: 2
+      Current: "1.0.0"
+      Compat: "1.0.0"
+    - LcType: "LC_MAIN"
+      Offset: 0x208
+      CmdSize: 24
+      Entry: 0x220
+      StackSize: 0
+
+arch     x86
+bits     64
+     paddr size       vaddr vsize align perm name            type    flags                               
+---------------------------------------------------------------------------------------------------------
+0x00000220  0x9 0x100000220   0x9  0x10 -r-x 0.__TEXT.__text REGULAR PURE_INSTRUCTIONS,SOME_INSTRUCTIONS
+      vaddr      paddr     hvaddr      haddr type    
+-----------------------------------------------------
+0x100000220 0x00000220 ---------- 0x00000210 program
+mov eax, 0x2000001
+xor edi, edi
+syscall
+EOF
+RUN
+
+NAME=rz-gg .S to pe x86-32
+FILE==
+CMDS=<<EOF
+!printf 'xor eax, eax\nret\n' > ./rz-gg-asm-pe__.S
+!rz-gg -a x86 -b 32 -k windows -f pe -o ./rz-gg-asm-pe__.bin ./rz-gg-asm-pe__.S
+o ./rz-gg-asm-pe__.bin
+iH
+iI~^arch
+iI~^bits
+iS
+ie
+pi 2 @ entry0
+rm ./rz-gg-asm-pe__.S
+rm ./rz-gg-asm-pe__.bin
+EOF
+EXPECT=<<EOF
+pe32:
+  IMAGE_NT_HEADERS:
+    Signature: 0x4550
+  IMAGE_FILE_HEADERS:
+    Machine: 0x14c
+    NumberOfSections: 1
+    TimeDateStamp: 0
+    PointerToSymbolTable: 0x0
+    NumberOfSymbols: 0
+    SizeOfOptionalHeader: 224
+    Characteristics: 0x103
+  IMAGE_OPTIONAL_HEADERS:
+    Magic: 0x10b
+    MajorLinkerVersion: 14
+    MinorLinkerVersion: 0
+    SizeOfCode: 512
+    SizeOfInitializedData: 0
+    SizeOfUninitializedData: 0
+    AddressOfEntryPoint: 0x1000
+    BaseOfCode: 0x1000
+    BaseOfData: 0x0
+    ImageBase: 0x400000
+    SectionAlignment: 0x1000
+    FileAlignment: 0x200
+    MajorOperatingSystemVersion: 0x6
+    MinorOperatingSystemVersion: 0x0
+    MajorImageVersion: 0x0
+    MinorImageVersion: 0x0
+    MajorSubsystemVersion: 0x6
+    MinorSubsystemVersion: 0x0
+    Win32VersionValue: 0x0
+    SizeOfImage: 8192
+    SizeOfHeaders: 512
+    CheckSum: 0x0
+    Subsystem: 0x3
+    DllCharacteristics: 0x8100
+    SizeOfStackReserve: 1048576
+    SizeOfStackCommit: 4096
+    SizeOfHeapReserve: 1048576
+    SizeOfHeapCommit: 4096
+    LoaderFlags: 0x0
+    NumberOfRvaAndSizes: 16
+
+arch     x86
+bits     32
+     paddr  size      vaddr  vsize align perm name  type flags    
+------------------------------------------------------------------
+0x00000200 0x200 0x00401000 0x1000   0x0 -r-x .text      CNT_CODE
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00401000 0x00000200 ---------- 0x000000a8 program
+xor eax, eax
+ret
+EOF
+RUN
+
+NAME=rz-gg .s .S and .asm
+FILE==
+CMDS=<<EOF
+!printf 'mov eax, 1\nxor ebx, ebx\nint 0x80\n' > ./rz-gg-asm-ext__.s
+!rz-gg -a x86 -b 32 -k linux ./rz-gg-asm-ext__.s
+rm ./rz-gg-asm-ext__.s
+!printf 'mov eax, 1\nxor ebx, ebx\nint 0x80\n' > ./rz-gg-asm-ext__.S
+!rz-gg -a x86 -b 32 -k linux ./rz-gg-asm-ext__.S
+rm ./rz-gg-asm-ext__.S
+!printf 'mov eax, 1\nxor ebx, ebx\nint 0x80\n' > ./rz-gg-asm-ext__.asm
+!rz-gg -a x86 -b 32 -k linux ./rz-gg-asm-ext__.asm
+rm ./rz-gg-asm-ext__.asm
+EOF
+EXPECT=<<EOF
+b80100000031dbcd80
+b80100000031dbcd80
+b80100000031dbcd80
+EOF
+RUN
+
+# needs a host C compiler for linux x86 (gcc or clang) and objcopy; the code depends on
+# the compiler, so only what does not depend on its size is checked
+NAME=rz-gg .c to elf x86-32
+FILE==
+CMDS=<<EOF
+!printf 'int main() {\n  write(1, "Hello!\\n", 7);\n  exit(0);\n}\n' > ./rz-gg-c-elf-x86-32__.c
+!rz-gg -a x86 -b 32 -k linux -f elf -o ./rz-gg-c-elf-x86-32__.elf ./rz-gg-c-elf-x86-32__.c
+o ./rz-gg-c-elf-x86-32__.elf
+iH~!e_shoff
+iI~^arch
+iI~^bits
+iS~[5,6]
+ie
+e str.encoding=ascii
+/z Hello!~?
+rm ./rz-gg-c-elf-x86-32__.c
+rm ./rz-gg-c-elf-x86-32__.elf
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 3
+  e_version: 1
+  e_entry: 0x8048080
+  e_phoff: 0x34
+  e_flags: 0x0
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+arch     x86
+bits     32
+perm name
+---- NULL
+-r-x .text
+---- .shstrtab
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x08048080 0x00000080 0x08048018 0x00000018 program
+1
+EOF
+RUN
+
+# needs a host C compiler for linux x86 (gcc or clang) and objcopy; the code depends on
+# the compiler, so only what does not depend on its size is checked
+NAME=rz-gg .c to elf x86-64
+FILE==
+CMDS=<<EOF
+!printf 'int main() {\n  write(1, "Hello!\\n", 7);\n  exit(0);\n}\n' > ./rz-gg-c-elf-x86-64__.c
+!rz-gg -a x86 -b 64 -k linux -f elf -o ./rz-gg-c-elf-x86-64__.elf ./rz-gg-c-elf-x86-64__.c
+o ./rz-gg-c-elf-x86-64__.elf
+iH~!e_shoff
+iI~^arch
+iI~^bits
+iS~[5,6]
+ie
+e str.encoding=ascii
+/z Hello!~?
+rm ./rz-gg-c-elf-x86-64__.c
+rm ./rz-gg-c-elf-x86-64__.elf
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 2
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 62
+  e_version: 1
+  e_entry: 0x4000b0
+  e_phoff: 0x40
+  e_flags: 0x0
+  e_ehsize: 64
+  e_phentsize: 56
+  e_phnum: 2
+  e_shentsize: 64
+  e_shnum: 3
+  e_shstrndx: 2
+arch     x86
+bits     64
+perm name
+---- NULL
+-r-x .text
+---- .shstrtab
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x004000b0 0x000000b0 0x00400018 0x00000018 program
+1
+EOF
+RUN

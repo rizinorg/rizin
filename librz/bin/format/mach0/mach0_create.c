@@ -71,6 +71,7 @@ typedef struct {
 	ut64 data_size;
 	ut64 data_filesize; ///< page aligned
 	ut64 linkedit_offset; ///< end of the file
+	bool thumb; ///< the entry point is Thumb code
 } CreateLayout;
 
 static inline ut64 align_up(ut64 value, ut64 alignment) {
@@ -118,6 +119,7 @@ static bool create_set_cpu(RZ_NONNULL RZ_OUT CreateLayout *layout, RZ_NONNULL co
 	if (!strcmp(arch, "arm") && (bits == 32 || bits == 16)) {
 		layout->cputype = CPU_TYPE_ARM;
 		layout->cpusubtype = CPU_SUBTYPE_ARM_V7;
+		layout->thumb = bits == 16;
 		return true;
 	}
 #endif
@@ -171,6 +173,11 @@ static bool create_compute_layout(RZ_NONNULL RZ_INOUT CreateLayout *layout, ut64
 	ut64 end = layout->text_vmaddr + layout->linkedit_offset + layout->page_size;
 	if (end > CREATE_MAX_ADDRESS) {
 		RZ_LOG_ERROR("mach0: the code and the data do not fit the address space\n");
+		return false;
+	}
+	// the file offsets of section, symoff and stroff are 32 bits also in mach064
+	if (layout->linkedit_offset > UT32_MAX) {
+		RZ_LOG_ERROR("mach0: the code and the data do not fit 32-bit file offsets\n");
 		return false;
 	}
 	return true;
@@ -333,7 +340,8 @@ static bool create_write_load_commands(RZ_NONNULL RzBuffer *b, RZ_NONNULL const 
 	struct entry_point_command entry = {
 		.cmd = LC_MAIN,
 		.cmdsize = MACH0_SIZEOF_ENTRY_POINT_COMMAND,
-		.entryoff = layout->code_offset, // offset from the start of __TEXT, which is the start of the file
+		// offset from the start of __TEXT, which is the start of the file; bit 0 selects Thumb
+		.entryoff = layout->code_offset | (layout->thumb ? 1 : 0),
 		.stacksize = 0,
 	};
 	if (!mach0_write_entry_point_command(b, &offset, &entry, false)) {

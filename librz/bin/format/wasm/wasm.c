@@ -11,6 +11,9 @@
 
 typedef void *(*ParseEntryFcn)(RzBuffer *b, ut64 max);
 
+// a 32-bit LEB128 value takes at most ceil(32 / 7) bytes
+#define WASM_LEB128_MAX_SIZE 5
+
 // RzBuffer consume functions
 
 /**
@@ -28,7 +31,7 @@ static size_t consume_uleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, ut64 limit, RZ
 	}
 	ut64 offset = cur;
 	ut64 value;
-	if (!rz_buf_read_uleb128_offset(b, &offset, &value) || offset - 1 > max || value > limit) {
+	if (!rz_buf_read_uleb128_offset(b, &offset, &value) || offset - 1 > max || offset - cur > WASM_LEB128_MAX_SIZE || value > limit) {
 		return 0;
 	}
 	rz_buf_seek(b, offset, RZ_BUF_SET);
@@ -50,7 +53,7 @@ static size_t consume_sleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, RZ_NONNULL RZ_
 	}
 	ut64 offset = cur;
 	st64 value;
-	if (!rz_buf_read_sleb128_offset(b, &offset, &value) || offset - 1 > max || value < ST32_MIN || value > ST32_MAX) {
+	if (!rz_buf_read_sleb128_offset(b, &offset, &value) || offset - 1 > max || offset - cur > WASM_LEB128_MAX_SIZE || value < ST32_MIN || value > ST32_MAX) {
 		return 0;
 	}
 	rz_buf_seek(b, offset, RZ_BUF_SET);

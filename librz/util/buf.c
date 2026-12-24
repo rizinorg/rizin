@@ -1564,8 +1564,7 @@ static bool buf_decode_sleb128(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 
 			return false;
 		}
 		slice = byte & 0x7f;
-		if ((shift >= 64 && slice != (sum < 0 ? 0x7f : 0x00)) ||
-			(shift == 63 && slice != 0 && slice != 0x7f)) {
+		if (shift >= 64 || (shift == 63 && slice != 0 && slice != 0x7f)) {
 			// sleb128 too big for st64
 			return false;
 		}

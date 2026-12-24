@@ -104,6 +104,7 @@ typedef struct {
 	ut32 name_shstrtab; ///< offset of ".shstrtab" in .shstrtab
 	ut64 shoff;
 	ut64 file_size;
+	bool thumb; ///< the entry point is Thumb code
 } CreateLayout;
 
 static inline ut64 align_up(ut64 value, ut64 alignment) {
@@ -157,6 +158,7 @@ static bool create_set_machine(RZ_NONNULL RZ_OUT CreateLayout *layout, RZ_NONNUL
 	if (!strcmp(arch, "arm") && (bits == 32 || bits == 16)) {
 		layout->machine = EM_ARM;
 		layout->flags = EF_ARM_EABI_VER5 | EF_ARM_ABI_FLOAT_SOFT;
+		layout->thumb = bits == 16;
 		layout->base = 0x10000;
 		layout->page_size = 0x10000;
 		return true;
@@ -221,7 +223,8 @@ static bool create_write_ehdr(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *
 		.e_type = ET_EXEC,
 		.e_machine = layout->machine,
 		.e_version = EV_CURRENT,
-		.e_entry = layout->base + layout->code_offset,
+		// bit 0 of the entry point selects Thumb
+		.e_entry = (layout->base + layout->code_offset) | (layout->thumb ? 1 : 0),
 		.e_phoff = CREATE_SIZEOF_EHDR,
 		.e_shoff = layout->shoff,
 		.e_flags = layout->flags,
