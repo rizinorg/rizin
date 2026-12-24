@@ -677,15 +677,11 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-            ;-- fn1:
-/ dbg.fn1 (int a, char *g, double q, struct Some *gg, some_t **out);
-|           ; var int16_t var_20h @ stack - 0x20
-|           ; arg some_t **out @ stack - 0x1e
-|           ; arg struct Some *gg @ stack - 0x1a
-|           ; arg double q @ stack - 0x16
-|           ; arg char *g @ stack - 0xe
-|           ; arg int a @ stack - 0xa
-|           0x000005e0      push  {r7, lr}
+/ _Bool fn1(int a @ stack - 0xa, char *g @ stack - 0xe, double q @ stack - 0x16, struct Some *gg @ stack - 0x1a, some_t **out @ stack - 0x1e)
+|           ; var int16_t arg1 @ r0
+|           ; var int16_t arg2 @ r1
+|           ; var int16_t arg3 @ r2
+|           0x000005e0      push  {r7, lr}                             ; float_ex1.c:15
 |           0x000005e2      sub   sp, 0x18
 |           0x000005e4      add   r7, sp, 0
 |           0x000005e6      str   r0, [r7, 0x14]
@@ -693,52 +689,51 @@ EXPECT=<<EOF
 |           0x000005ea      vstr  d0, [r7, 8]
 |           0x000005ee      str   r2, [r7, 4]
 |           0x000005f0      str   r3, [r7]
-|           0x000005f2      ldr   r3, [r7, 4]
+|           0x000005f2      ldr   r3, [r7, 4]                          ; float_ex1.c:16
 |           0x000005f4      cmp   r3, 0
 |       ,=< 0x000005f6      beq   0x5fe
 |       |   0x000005f8      ldr   r3, [r7]
 |       |   0x000005fa      cmp   r3, 0
 |      ,==< 0x000005fc      bne   0x602
-|      |`-> 0x000005fe      movs  r3, 0
+|      |`-> 0x000005fe      movs  r3, 0                                ; float_ex1.c:17
 |      |,=< 0x00000600      b     0x642
-|      `--> 0x00000602      movs  r0, 0x14
+|      `--> 0x00000602      movs  r0, 0x14                             ; float_ex1.c:19
 |       |   0x00000604      blx   sym.imp.malloc
 |       |   0x00000608      mov   r3, r0
 |       |   0x0000060a      mov   r2, r3
 |       |   0x0000060c      ldr   r3, [r7]
 |       |   0x0000060e      str   r2, [r3]
-|       |   0x00000610      ldr   r3, [r7]
+|       |   0x00000610      ldr   r3, [r7]                             ; float_ex1.c:20
 |       |   0x00000612      ldr   r3, [r3]
 |       |   0x00000614      ldr   r2, [r7, 0x14]
+|       |   ;-- aav.0x00000616:
 |       |   0x00000616      str   r2, [r3]
-|       |   0x00000618      ldr   r3, [r7]
+|       |   0x00000618      ldr   r3, [r7]                             ; float_ex1.c:21
 |       |   0x0000061a      ldr   r3, [r3]
 |       |   0x0000061c      adds  r3, 4
 |       |   0x0000061e      movs  r2, 5
 |       |   0x00000620      ldr   r1, [r7, 0x10]
 |       |   0x00000622      mov   r0, r3
 |       |   0x00000624      blx   sym.imp.strncpy
-|       |   0x00000628      ldr   r3, [r7]
+|       |   0x00000628      ldr   r3, [r7]                             ; float_ex1.c:22
 |       |   0x0000062a      ldr   r3, [r3]
 |       |   0x0000062c      vldr  d7, [r7, 8]
 |       |   0x00000630      vcvt.f32.f64 s15, d7
 |       |   0x00000634      vstr  s15, [r3, 0xc]
-|       |   0x00000638      ldr   r3, [r7]
+|       |   0x00000638      ldr   r3, [r7]                             ; float_ex1.c:23
 |       |   0x0000063a      ldr   r3, [r3]
 |       |   0x0000063c      ldr   r2, [r7, 4]
 |       |   0x0000063e      str   r2, [r3, 0x10]
-|       |   0x00000640      movs  r3, 1
-|       `-> 0x00000642      mov   r0, r3
+|       |   0x00000640      movs  r3, 1                                ; float_ex1.c:24
+|       `-> 0x00000642      mov   r0, r3                               ; float_ex1.c:25
 |           0x00000644      adds  r7, 0x18
 |           0x00000646      mov   sp, r7
 \           0x00000648      pop   {r7, pc}
 EOF
-BROKEN=1
 RUN
 
 NAME=Function arguments from DWARF (arm_nodebug)
 FILE=bins/elf/float_ex1/float_ex1_arm_nodebug
-BROKEN=1
 CMDS=<<EOF
 aaa
 s sym.fn1
@@ -746,12 +741,7 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.fn1 (int16_t arg1, int16_t arg2, int16_t arg3, int16_t arg4);
-|           ; arg int16_t arg1 @ r0
-|           ; arg int16_t arg2 @ r1
-|           ; arg int16_t arg3 @ r2
-|           ; arg int16_t arg4 @ r3
-|           ; var int16_t var_20h @ stack - 0x20
+/ sym.fn1(int16_t arg1 @ r0, int16_t arg2 @ r1, int16_t arg3 @ r2);
 |           0x000005e0      push  {r7, lr}
 |           0x000005e2      sub   sp, 0x18
 |           0x000005e4      add   r7, sp, 0
@@ -777,6 +767,7 @@ EXPECT=<<EOF
 |       |   0x00000610      ldr   r3, [r7]
 |       |   0x00000612      ldr   r3, [r3]
 |       |   0x00000614      ldr   r2, [r7, 0x14]
+|       |   ;-- aav.0x00000616:
 |       |   0x00000616      str   r2, [r3]
 |       |   0x00000618      ldr   r3, [r7]
 |       |   0x0000061a      ldr   r3, [r3]
@@ -804,7 +795,6 @@ RUN
 
 NAME=Function arguments from DWARF (arm_stripped)
 FILE=bins/elf/float_ex1/float_ex1_arm_stripped
-BROKEN=1
 CMDS=<<EOF
 aaa
 s 0x5e0
@@ -812,12 +802,7 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-/ fcn.000005e0 (int16_t arg1, int16_t arg2, int16_t arg3, int16_t arg4);
-|           ; arg int16_t arg1 @ r0
-|           ; arg int16_t arg2 @ r1
-|           ; arg int16_t arg3 @ r2
-|           ; arg int16_t arg4 @ r3
-|           ; var int16_t var_20h @ stack - 0x20
+/ fcn.000005e0(int16_t arg1 @ r0, int16_t arg2 @ r1, int16_t arg3 @ r2);
 |           0x000005e0      push  {r7, lr}
 |           0x000005e2      sub   sp, 0x18
 |           0x000005e4      add   r7, sp, 0
