@@ -4353,6 +4353,14 @@ static const RzCmdDescHelp analyze_all_objc_stubs_help = {
 	.args = analyze_all_objc_stubs_args,
 };
 
+static const RzCmdDescArg recover_all_zig_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp recover_all_zig_help = {
+	.summary = "Recover Zig main entry, noreturn panics, slice strings, and error names",
+	.args = recover_all_zig_args,
+};
+
 static const RzCmdDescHelp aan_help = {
 	.summary = "Automatic rename functions commands",
 };
@@ -23438,6 +23446,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analyze_all_objc_stubs_cd = rz_cmd_desc_argv_new(core->rcmd, aal_cd, "aalos", rz_analyze_all_objc_stubs_handler, &analyze_all_objc_stubs_help);
 	rz_warn_if_fail(analyze_all_objc_stubs_cd);
+
+	RzCmdDesc *recover_all_zig_cd = rz_cmd_desc_argv_state_new(core->rcmd, aal_cd, "aalz", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_recover_all_zig_handler, &recover_all_zig_help);
+	rz_warn_if_fail(recover_all_zig_cd);
 
 	RzCmdDesc *aan_cd = rz_cmd_desc_group_new(core->rcmd, aa_cd, "aan", rz_autoname_all_functions_handler, &autoname_all_functions_help, &aan_help);
 	rz_warn_if_fail(aan_cd);
