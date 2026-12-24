@@ -156,12 +156,10 @@ static struct rz_bin_pe_export_t *parse_symbol_table(RzBinPEObj *bin, struct rz_
 }
 
 static int read_image_export_directory(RzBuffer *b, ut64 addr, PE_(image_export_directory) * export_dir) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut8 buf[sizeof(PE_(image_export_directory))];
+	if (rz_buf_read_at(b, addr, buf, sizeof(buf)) != (st64)sizeof(buf)) {
 		return -1;
 	}
-	ut8 buf[sizeof(PE_(image_export_directory))];
-	rz_buf_read(b, buf, sizeof(buf));
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), Characteristics, 32);
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), TimeDateStamp, 32);
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), MajorVersion, 16);
@@ -173,7 +171,6 @@ static int read_image_export_directory(RzBuffer *b, ut64 addr, PE_(image_export_
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfFunctions, 32);
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfNames, 32);
 	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfOrdinals, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
 	return sizeof(PE_(image_export_directory));
 }
 
@@ -227,7 +224,8 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 		}
 		// we cant exit with export_sz > bin->size, us rz_bin_pe_export_t is 256+256+8+8+8+4 bytes is easy get over file size
 		// to avoid fuzzing we can abort on export_directory->NumberOfFunctions>0xffff
-		if (bin->export_directory->NumberOfFunctions + 1 > 0xffff) {
+		if (bin->export_directory->NumberOfFunctions + 1 > 0xffff ||
+			bin->export_directory->NumberOfNames > 0xffff) {
 			return NULL;
 		}
 		exports_sz = (size_t)(bin->export_directory->NumberOfFunctions + 1) * sizeof(struct rz_bin_pe_export_t);
@@ -250,12 +248,12 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 		if (!ordinals || !func_rvas) {
 			goto beach;
 		}
-		int r = rz_buf_read_at(bin->b, ordinals_paddr, (ut8 *)ordinals, names_sz);
-		if (r != names_sz) {
+		st64 r = rz_buf_read_at(bin->b, ordinals_paddr, (ut8 *)ordinals, names_sz);
+		if (r != (st64)names_sz) {
 			goto beach;
 		}
 		r = rz_buf_read_at(bin->b, functions_paddr, (ut8 *)func_rvas, funcs_sz);
-		if (r != funcs_sz) {
+		if (r != (st64)funcs_sz) {
 			goto beach;
 		}
 		for (i = 0; i < bin->export_directory->NumberOfFunctions; i++) {

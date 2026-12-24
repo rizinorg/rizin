@@ -1340,17 +1340,14 @@ static int read_image_resource_directory_entry(RzBuffer *b, ut64 addr, Pe_image_
 }
 
 static int read_image_resource_data_entry(RzBuffer *b, ut64 addr, Pe_image_resource_data_entry *entry) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
+	ut8 buf[sizeof(Pe_image_resource_data_entry)];
+	if (rz_buf_read_at(b, addr, buf, sizeof(buf)) != (st64)sizeof(buf)) {
 		return -1;
 	}
-	ut8 buf[sizeof(Pe_image_resource_data_entry)];
-	rz_buf_read(b, buf, sizeof(Pe_image_resource_data_entry));
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, OffsetToData, 32);
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, Size, 32);
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, CodePage, 32);
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, Reserved, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
 	return sizeof(Pe_image_resource_data_entry);
 }
 
