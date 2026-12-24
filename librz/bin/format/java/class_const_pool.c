@@ -70,7 +70,7 @@ ConstPool *java_constant_pool_new(RzBuffer *buf, ut64 offset) {
 		RZ_LOG_ERROR("java bin: invalid constant pool tag: %u at 0x%" PFMT64x "\n", cpool->tag, offset);
 		break;
 	}
-	rz_buf_seek(buf, offset, SEEK_SET);
+	rz_buf_seek(buf, offset, SEEK_SET, NULL);
 	free(cpool);
 	return NULL;
 }

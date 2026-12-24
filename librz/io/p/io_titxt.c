@@ -25,6 +25,7 @@
 #include <rz_util.h>
 
 #include "rz_io_plugins.h"
+#include "../io_private.h"
 
 #define TITXT_PATH_PREFIX     "titxt://"
 #define TITXT_PATH_PREFIX_LEN (sizeof(TITXT_PATH_PREFIX) - 1)
@@ -77,7 +78,7 @@ static st32 __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 		return -1;
 	}
 
-	rz_buf_seek(ctx->buf, count, RZ_BUF_CUR);
+	rz_buf_seek(ctx->buf, count, RZ_BUF_CUR, NULL);
 	chunks = rz_buf_sparse_get_chunks(ctx->buf, &chunks_count);
 
 	for (size_t i = 0; i < chunks_count; i++) {
@@ -98,7 +99,7 @@ static st32 __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	memset(buf, io->Oxff, count);
 	st32 r = rz_buf_read_at(ctx->buf, io->off, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(ctx->buf, r, RZ_BUF_CUR);
+		rz_buf_seek(ctx->buf, r, RZ_BUF_CUR, NULL);
 	}
 	// sparse read return >= 0 but < count still means everything was read successfully,
 	// just maybe not entirely populated by chunks:
@@ -118,7 +119,7 @@ static st32 __close(RzIODesc *fd) {
 static ut64 __lseek(struct rz_io_t *io, RzIODesc *fd, ut64 offset, st32 whence) {
 	rz_return_val_if_fail(fd && fd->data, 0);
 	TITxt *ctx = (TITxt *)fd->data;
-	io->off = rz_buf_seek(ctx->buf, offset, whence);
+	io->off = io_buf_seek(ctx->buf, offset, whence);
 	return io->off;
 }
 

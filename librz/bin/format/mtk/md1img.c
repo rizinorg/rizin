@@ -42,7 +42,7 @@ static void mtk_dbg_symbol_free(MtkDbgSymbol *sym) {
  */
 static bool md1img_parse_cati_debug(RzBuffer *b, RzPVector /*<MtkDbgSymbol *>*/ *symbols) {
 	// Skip unk3
-	rz_buf_seek(b, 4, RZ_BUF_CUR);
+	rz_buf_seek(b, 4, RZ_BUF_CUR, NULL);
 
 	// Skip 4 strz fields (unk_str1, unk_str2, unk_str3, date_str)
 	for (int i = 0; i < 4; i++) {
@@ -53,7 +53,7 @@ static bool md1img_parse_cati_debug(RzBuffer *b, RzPVector /*<MtkDbgSymbol *>*/ 
 	}
 
 	// Skip symbols_start and files_start
-	rz_buf_seek(b, 8, RZ_BUF_CUR);
+	rz_buf_seek(b, 8, RZ_BUF_CUR, NULL);
 
 	// Parse symbol entries (limit guards against corrupted/missing terminator)
 	int count = 0;
@@ -108,7 +108,9 @@ static bool md1img_parse_cati_container(RzBuffer *b, RzPVector /*<MtkDbgSymbol *
 	}
 
 	// The nested entries are within (container_size - 0x10) bytes
-	ut64 entries_end = rz_buf_tell(b) + (container_size - 0x10);
+	ut64 pos = 0;
+	rz_buf_tell(b, &pos);
+	ut64 entries_end = pos + (container_size - 0x10);
 	ut64 buf_size = rz_buf_size(b);
 	// Clamp to actual buffer size in case container_size is corrupted
 	if (entries_end > buf_size) {
@@ -116,7 +118,7 @@ static bool md1img_parse_cati_container(RzBuffer *b, RzPVector /*<MtkDbgSymbol *
 	}
 
 	// Parse nested CATI headers
-	while (rz_buf_tell(b) + 8 <= entries_end) {
+	while (rz_buf_tell(b, &pos) && pos + 8 <= entries_end) {
 		ut8 magic[MTK_CATI_MAGIC_SIZE];
 		if (rz_buf_read(b, magic, MTK_CATI_MAGIC_SIZE) != MTK_CATI_MAGIC_SIZE ||
 			memcmp(magic, MTK_CATI_MAGIC, MTK_CATI_MAGIC_SIZE) != 0) {
@@ -151,7 +153,7 @@ static RzPVector /*<MtkDbgSymbol *>*/ *md1img_parse_dbginfo(RzBuffer *b) {
 		return NULL;
 	}
 
-	rz_buf_seek(b, 0 + MTK_CATI_MAGIC_SIZE, RZ_BUF_SET);
+	rz_buf_seek(b, 0 + MTK_CATI_MAGIC_SIZE, RZ_BUF_SET, NULL);
 
 	ut32 cati_type = 0;
 	if (!rz_buf_read_le32(b, &cati_type)) {

@@ -92,14 +92,15 @@ static bool java_class_is_oak(RzBinJavaClass *bin) {
 }
 
 static bool is_eob(RzBuffer *buf) {
-	st64 size = rz_buf_size(buf);
-	st64 position = rz_buf_tell(buf);
-	return position >= size;
+	ut64 size = rz_buf_size(buf);
+	ut64 position = 0;
+	return !rz_buf_tell(buf, &position) || position >= size;
 }
 
 static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *buf, ut64 *size) {
 	// https://docs.oracle.com/javase/specs/jvms/se15/html/jvms-4.html#jvms-4.1
 	ut64 offset = 0;
+	ut64 pos = 0;
 	st64 buffer_size = rz_buf_size(buf);
 	if (buffer_size < 1) {
 		RZ_LOG_ERROR("java bin: invalid buffer size (size < 1)\n");
@@ -117,8 +118,9 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 	// which uses a different file structure.
 	bool is_oak = java_class_is_oak(bin);
 
-	bin->constant_pool_count = sanitize_size(buffer_size - rz_buf_tell(buf), bin->constant_pool_count, 3);
-	bin->constant_pool_offset = base + rz_buf_tell(buf);
+	rz_buf_tell(buf, &pos);
+	bin->constant_pool_count = sanitize_size(buffer_size - pos, bin->constant_pool_count, 3);
+	bin->constant_pool_offset = base + pos;
 
 	if (bin->constant_pool_count > 0) {
 		bin->constant_pool = RZ_NEWS0(ConstPool *, bin->constant_pool_count);
@@ -126,7 +128,8 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 			goto java_class_parse_bad;
 		}
 		for (ut32 i = 1; i < bin->constant_pool_count; ++i) {
-			offset = rz_buf_tell(buf) + base;
+			rz_buf_tell(buf, &pos);
+			offset = pos + base;
 			ConstPool *cpool = java_constant_pool_new(buf, offset);
 			if (!cpool) {
 				RZ_LOG_ERROR("java bin: could not parse the constant pool value at offset %" PFMT64x "\n", offset);
@@ -154,8 +157,9 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 		goto java_class_parse_bad;
 	}
 
-	bin->interfaces_count = sanitize_size(buffer_size - rz_buf_tell(buf), bin->interfaces_count, 2);
-	bin->interfaces_offset = base + rz_buf_tell(buf);
+	rz_buf_tell(buf, &pos);
+	bin->interfaces_count = sanitize_size(buffer_size - pos, bin->interfaces_count, 2);
+	bin->interfaces_offset = base + pos;
 
 	if (bin->interfaces_count > 0) {
 		bin->interfaces = RZ_NEWS0(Interface *, bin->interfaces_count);
@@ -163,7 +167,8 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 			goto java_class_parse_bad;
 		}
 		for (ut32 i = 0; i < bin->interfaces_count; ++i) {
-			offset = rz_buf_tell(buf) + base;
+			rz_buf_tell(buf, &pos);
+			offset = pos + base;
 			bin->interfaces[i] = java_interface_new(buf, offset);
 		}
 		if (is_eob(buf)) {
@@ -176,8 +181,9 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 		goto java_class_parse_bad;
 	}
 
-	bin->fields_count = sanitize_size(buffer_size - rz_buf_tell(buf), bin->fields_count, 8);
-	bin->fields_offset = base + rz_buf_tell(buf);
+	rz_buf_tell(buf, &pos);
+	bin->fields_count = sanitize_size(buffer_size - pos, bin->fields_count, 8);
+	bin->fields_offset = base + pos;
 
 	if (bin->fields_count > 0) {
 		bin->fields = RZ_NEWS0(Field *, bin->fields_count);
@@ -185,7 +191,8 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 			goto java_class_parse_bad;
 		}
 		for (ut32 i = 0; i < bin->fields_count; ++i) {
-			offset = rz_buf_tell(buf) + base;
+			rz_buf_tell(buf, &pos);
+			offset = pos + base;
 			bin->fields[i] = java_field_new(bin->constant_pool,
 				bin->constant_pool_count, buf, offset);
 		}
@@ -198,8 +205,9 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 	if (!rz_buf_read_be16(buf, &bin->methods_count)) {
 		goto java_class_parse_bad;
 	}
-	bin->methods_count = sanitize_size(buffer_size - rz_buf_tell(buf), bin->methods_count, 8);
-	bin->methods_offset = base + rz_buf_tell(buf);
+	rz_buf_tell(buf, &pos);
+	bin->methods_count = sanitize_size(buffer_size - pos, bin->methods_count, 8);
+	bin->methods_offset = base + pos;
 
 	if (bin->methods_count > 0) {
 		bin->methods = RZ_NEWS0(Method *, bin->methods_count);
@@ -210,7 +218,8 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 			if (is_eob(buf)) {
 				goto java_class_parse_bad;
 			}
-			offset = rz_buf_tell(buf) + base;
+			rz_buf_tell(buf, &pos);
+			offset = pos + base;
 			bin->methods[i] = java_method_new(bin->constant_pool,
 				bin->constant_pool_count, buf, offset, is_oak);
 			if (!bin->methods[i]) {
@@ -223,8 +232,9 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 		goto java_class_parse_bad;
 	}
 
-	bin->attributes_count = sanitize_size(buffer_size - rz_buf_tell(buf), bin->attributes_count, 6);
-	bin->attributes_offset = base + rz_buf_tell(buf);
+	rz_buf_tell(buf, &pos);
+	bin->attributes_count = sanitize_size(buffer_size - pos, bin->attributes_count, 6);
+	bin->attributes_offset = base + pos;
 
 	if (bin->attributes_count > 0) {
 		bin->attributes = RZ_NEWS0(Attribute *, bin->attributes_count);
@@ -232,7 +242,8 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 			goto java_class_parse_bad;
 		}
 		for (ut32 i = 0; i < bin->attributes_count; ++i) {
-			offset = rz_buf_tell(buf) + base;
+			rz_buf_tell(buf, &pos);
+			offset = pos + base;
 			Attribute *attr = java_attribute_new(buf, offset);
 			if (attr && java_attribute_resolve(bin->constant_pool, bin->constant_pool_count, attr, buf, false)) {
 				bin->attributes[i] = attr;
@@ -242,9 +253,10 @@ static bool java_class_parse(RzBinJavaClass *bin, ut64 base, Sdb *kv, RzBuffer *
 			}
 		}
 	}
-	bin->class_end_offset = base + rz_buf_tell(buf);
+	rz_buf_tell(buf, &pos);
+	bin->class_end_offset = base + pos;
 	if (size) {
-		*size = rz_buf_tell(buf);
+		*size = pos;
 	}
 	return true;
 

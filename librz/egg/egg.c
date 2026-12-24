@@ -415,7 +415,7 @@ RZ_API bool rz_egg_assemble(RzEgg *egg) {
 }
 
 RZ_API int rz_egg_compile(RzEgg *egg) {
-	rz_buf_seek(egg->src, 0, RZ_BUF_SET);
+	rz_buf_seek(egg->src, 0, RZ_BUF_SET, NULL);
 	char b;
 	int r = rz_buf_read(egg->src, (ut8 *)&b, sizeof(b));
 	if (r != sizeof(b) || !egg->remit) {

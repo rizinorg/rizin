@@ -34,7 +34,7 @@ static void egg_option(RzCons *cons, RzEgg *egg, const char *key, const char *in
 static void showBuffer(RzCons *cons, RzBuffer *b) {
 	int i;
 	if (b && rz_buf_size(b) > 0) {
-		rz_buf_seek(b, 0, RZ_BUF_SET);
+		rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 		for (i = 0; i < rz_buf_size(b); i++) {
 			ut8 tmp;
 			if (!rz_buf_read8(b, &tmp)) {
