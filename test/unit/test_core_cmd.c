@@ -915,6 +915,78 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+static bool test_com_guid_lookup_and_scan(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core should be created");
+
+	char *name = rz_core_com_guid_lookup(core, "00021401-0000-0000-c000-000000000046");
+	mu_assert_streq_free(name, "CLSID_ShellLink", "lowercase lookup");
+
+	name = rz_core_com_guid_lookup(core, "{00021401-0000-0000-C000-000000000046}");
+	mu_assert_streq_free(name, "CLSID_ShellLink", "braced uppercase lookup");
+
+	name = rz_core_com_guid_lookup(core, "00000000-0000-0000-c000-000000000046");
+	mu_assert_streq_free(name, "IID_IUnknown", "IID_IUnknown lookup");
+
+	mu_assert_null(rz_core_com_guid_lookup(core, "deadbeef-dead-beef-dead-beefdeadbeef"), "unknown guid");
+	mu_assert_null(rz_core_com_guid_lookup(core, "not-a-guid"), "malformed guid");
+	mu_assert_null(rz_core_com_guid_lookup(core, ""), "empty guid");
+	mu_assert_null(rz_core_com_guid_lookup(core, "00021401-0000-0000-c000-000000000046x"), "trailing char");
+	mu_assert_null(rz_core_com_guid_lookup(core, "00021401x0000-0000-c000-000000000046"), "bad hyphen");
+	mu_assert_null(rz_core_com_guid_lookup(core, "zzzzzzzz-0000-0000-c000-000000000046"), "bad hex");
+	rz_core_com_guid_hit_free(NULL);
+
+	RzCoreFile *fh = rz_core_file_open(core, "malloc://64", RZ_PERM_RW, 0);
+	mu_assert_notnull(fh, "open malloc buffer");
+	rz_core_bin_load(core, NULL, 0);
+
+	// Two copies of CLSID_ShellLink + one IID_IUnknown at offsets 0, 16, 32
+	const ut8 raw[64] = {
+		// 0x00: CLSID_ShellLink {00021401-0000-0000-c000-000000000046}
+		0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+		// 0x10: duplicate CLSID_ShellLink
+		0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+		// 0x20: IID_IUnknown {00000000-0000-0000-c000-000000000046}
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+		// 0x30: zero padding (must not match)
+		0x00
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0, raw, sizeof(raw)), "write GUID bytes");
+
+	RzPVector *hits = rz_core_com_guid_scan(core, false);
+	mu_assert_notnull(hits, "scan without annotate");
+	mu_assert_eq(rz_pvector_len(hits), 3, "3 GUID hits expected");
+	mu_assert_null(rz_flag_get(core->flags, "guid.CLSID_ShellLink"), "annotate=false must not set flags");
+	rz_pvector_free(hits);
+
+	hits = rz_core_com_guid_scan(core, true);
+	mu_assert_notnull(hits, "scan with annotate");
+	mu_assert_eq(rz_pvector_len(hits), 3, "3 GUID hits with annotate");
+	RzFlagItem *f0 = rz_flag_get(core->flags, "guid.CLSID_ShellLink");
+	mu_assert_notnull(f0, "first CLSID_ShellLink flag");
+	mu_assert_eq(f0->offset, 0x0, "first flag offset");
+	RzFlagItem *f1 = rz_flag_get(core->flags, "guid.CLSID_ShellLink.0x10");
+	mu_assert_notnull(f1, "duplicate CLSID_ShellLink suffixed flag");
+	mu_assert_eq(f1->offset, 0x10, "duplicate flag offset");
+	RzFlagItem *f2 = rz_flag_get(core->flags, "guid.IID_IUnknown");
+	mu_assert_notnull(f2, "IID_IUnknown flag");
+	mu_assert_eq(f2->offset, 0x20, "IID_IUnknown offset");
+	const char *cmt = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x0);
+	mu_assert_streq(cmt, "COM GUID: CLSID_ShellLink ({00021401-0000-0000-c000-000000000046})", "comment set");
+	rz_pvector_free(hits);
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aag"), RZ_CMD_STATUS_OK, "aag succeeds");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aagq"), RZ_CMD_STATUS_OK, "aagq succeeds");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aagj"), RZ_CMD_STATUS_OK, "aagj succeeds");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "aagt"), RZ_CMD_STATUS_OK, "aagt succeeds");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1011,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_com_guid_lookup_and_scan);
 	return tests_passed != tests_run;
 }
 
