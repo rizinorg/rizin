@@ -384,10 +384,12 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 #else
 			if (errno == EINPROGRESS) {
 #endif
-				fd_set wfds;
+				fd_set wfds, efds;
 				FD_ZERO(&wfds);
+				FD_ZERO(&efds);
 				FD_SET(s->fd, &wfds);
-				if (select_no_eintr(s->fd + 1, NULL, &wfds, NULL, timeout ? timeout * 1000000 : UT64_MAX) != -1) {
+				FD_SET(s->fd, &efds);
+				if (select_no_eintr(s->fd + 1, NULL, &wfds, &efds, timeout ? timeout * 1000000 : UT64_MAX) != -1) {
 					if (rz_socket_is_connected(s)) {
 						// reset to blocking since that is the usually expected default for new sockets
 						rz_socket_block_time(s, true, 0, 0);
