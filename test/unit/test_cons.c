@@ -385,6 +385,47 @@ static bool test_cons_visual_write_carriage_return(void) {
 	mu_end;
 }
 
+static bool test_cons_push_pop_cleanup(void) {
+	RzCons *cons = rz_cons_new();
+	mu_assert_notnull(cons, "create console");
+
+	// Popping an empty stack must be a safe no-op.
+	rz_cons_pop(cons);
+
+	// Matched push/pop must restore the outer buffer.
+	rz_cons_strcat(cons, "outer-matched");
+	rz_cons_push(cons);
+	rz_cons_strcat(cons, "inner-matched");
+	rz_cons_pop(cons);
+	mu_assert_notnull(cons->context->buffer, "restored buffer non-NULL");
+	mu_assert_streq(cons->context->buffer, "outer-matched", "matched pop restores outer buffer");
+
+	// Pushing without a matching pop with active grep.str and grep.json_path must tear down cleanly.
+	rz_cons_reset(cons);
+	rz_cons_strcat(cons, "outer");
+	cons->context->grep.str = rz_str_dup("needle");
+	cons->context->grep.json_path = rz_str_dup("key.sub");
+	rz_cons_push(cons);
+	rz_cons_strcat(cons, "inner");
+	rz_cons_free(cons);
+
+	// Standalone RzConsContext outliving RzCons with unpopped stack entries and active grep fields must not UAF.
+	cons = rz_cons_new();
+	mu_assert_notnull(cons, "recreate console");
+	RzConsContext *ctx = rz_cons_context_new(cons->context);
+	mu_assert_notnull(ctx, "create standalone context");
+	rz_cons_context_load(cons, ctx);
+	rz_cons_strcat(cons, "ctx-outer");
+	ctx->grep.str = rz_str_dup("ctx-needle");
+	ctx->grep.json_path = rz_str_dup("ctx.path");
+	rz_cons_push(cons);
+	rz_cons_strcat(cons, "ctx-inner");
+	rz_cons_context_reset(cons);
+	rz_cons_free(cons);
+	rz_cons_context_free(ctx);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_cons);
 	mu_run_test(test_cons_justify);
@@ -395,6 +436,7 @@ bool all_tests() {
 	mu_run_test(test_cons_last_capture);
 	mu_run_test(test_cons_last_sizes);
 	mu_run_test(test_cons_visual_write_carriage_return);
+	mu_run_test(test_cons_push_pop_cleanup);
 	return tests_passed != tests_run;
 }
 
