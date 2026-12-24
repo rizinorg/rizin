@@ -25,8 +25,23 @@ typedef struct {
 const size_t objc2ClassSize = 0x28;
 const size_t objc2ClassInfoOffs = 0x20;
 const size_t objc2ClassMethSize = 0x18;
+const size_t objc2ClassSmallMethSize = 0x0c;
 const size_t objc2ClassBaseMethsOffs = 0x20;
 const size_t objc2ClassMethImpOffs = 0x10;
+
+#define OBJC_METHOD_LIST_FLAG_IS_SMALL   0x80000000U
+#define OBJC_METHOD_LIST_FLAG_DIRECT_SEL 0x40000000U
+
+#define OBJC_BLOCK_SMALL_DESCRIPTOR (1U << 22)
+#define OBJC_BLOCK_HAS_COPY_DISPOSE (1U << 25)
+#define OBJC_BLOCK_IS_GLOBAL        (1U << 28)
+#define OBJC_BLOCK_HAS_SIGNATURE    (1U << 30)
+
+#define OBJC_BLOCK_SMALL_DESC_BASE_SIZE      12
+#define OBJC_BLOCK_SMALL_DESC_COPY_DISP_SIZE 20
+#define OBJC_BLOCK_SMALL_DESC_SIZE_MASK      0x7fffffffU
+
+#define OBJC_STUB_MAX_IMPS 1
 
 static void array_add(RzCoreObjc *o, ut64 va, ut64 xrefs_to) {
 	bool found = false;
@@ -143,6 +158,7 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 	const size_t word_size = objc->word_size; // assuming 8 because of the read_le64
 	if (!rz_io_read_at_mapped(objc->core->io, objc->_const->vaddr, buf, ss_const)) {
 		RZ_LOG_ERROR("aao: Cannot read the whole const section %zu\n", ss_const);
+		free(buf);
 		return false;
 	}
 	for (off = 0; off + word_size < ss_const && (off + 8) < maxsize; off += word_size) {
@@ -154,6 +170,7 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 	}
 	if (!rz_io_read_at_mapped(objc->core->io, va_selrefs, buf, ss_selrefs)) {
 		RZ_LOG_ERROR("aao: Cannot read the whole selrefs section\n");
+		free(buf);
 		return false;
 	}
 	for (off = 0; off + word_size < ss_selrefs && (off + 8) < maxsize; off += word_size) {
@@ -234,7 +251,7 @@ static bool objc_find_refs(RzCore *core) {
 
 		ut64 va = objc->_data->vaddr + off;
 		// XXX do a single rz_io_read_at_mapped() and just rz_read_le64() here
-		ut64 classRoVA = readQword(objc, va + objc2ClassInfoOffs, &readSuccess);
+		ut64 classRoVA = readQword(objc, va + objc2ClassInfoOffs, &readSuccess) & ~7ULL;
 		if (!readSuccess || isInvalid(classRoVA)) {
 			continue;
 		}
@@ -243,30 +260,85 @@ static bool objc_find_refs(RzCore *core) {
 			continue;
 		}
 
+		ut32 entsize_flags = readDword(objc, classMethodsVA, &readSuccess);
+		if (!readSuccess) {
+			continue;
+		}
 		ut32 count = readDword(objc, classMethodsVA + 4, &readSuccess);
 		if (!readSuccess || ((ut32)count == UT32_MAX)) {
 			continue;
 		}
 
+		const bool is_small = (entsize_flags & OBJC_METHOD_LIST_FLAG_IS_SMALL) != 0;
+		const bool is_direct_sel = (entsize_flags & OBJC_METHOD_LIST_FLAG_DIRECT_SEL) != 0;
+		const size_t meth_stride = is_small ? objc2ClassSmallMethSize : objc2ClassMethSize;
 		classMethodsVA += 8; // advance to start of class methods array
-		ut64 to = classMethodsVA + (objc2ClassMethSize * count);
-		if (classMethodsVA > to || classMethodsVA + 0xfffff < to) {
+		ut64 span = (ut64)meth_stride * count;
+		if (span > 0xfffff || classMethodsVA > UT64_MAX - span) {
 			RZ_LOG_WARN("objc: the input binary might be malformed or this could be a bug.\n");
 			continue;
 		}
-		for (va = classMethodsVA; va < to; va += objc2ClassMethSize) {
+		ut64 to = classMethodsVA + span;
+		for (va = classMethodsVA; va < to; va += meth_stride) {
 			if (rz_interrupt_is_breaked(core->intr)) {
 				break;
 			}
 			bool found = false;
-			ut64 selRefVA = getRefPtr(objc, va, &found);
-			if (!found) {
-				continue;
+			ut64 selRefVA = UT64_MAX;
+			ut64 funcVA = UT64_MAX;
+			if (is_small) {
+				bool ok_name = false, ok_imp = false;
+				st32 name_rel = (st32)readDword(objc, va, &ok_name);
+				st32 imp_rel = (st32)readDword(objc, va + 8, &ok_imp);
+				if (!ok_name || !ok_imp) {
+					break;
+				}
+				ut64 name_ptr = va + (ut64)(st64)name_rel;
+				funcVA = (va + 8) + (ut64)(st64)imp_rel;
+				if (is_direct_sel) {
+					RzVector *vec = ht_up_find(objc->up, name_ptr, &found);
+					if (found && vec) {
+						ut64 *addr_it;
+						rz_vector_foreach (vec, addr_it) {
+							if (inBetween(objc->_selrefs, *addr_it)) {
+								selRefVA = *addr_it;
+								break;
+							}
+						}
+					}
+					found = isValid(selRefVA);
+				} else if (inBetween(objc->_selrefs, name_ptr)) {
+					selRefVA = name_ptr;
+					found = true;
+				} else {
+					bool ok_sel = false;
+					ut64 sel_str = readQword(objc, name_ptr, &ok_sel);
+					if (ok_sel && isValid(sel_str)) {
+						RzVector *vec = ht_up_find(objc->up, sel_str, &found);
+						if (found && vec) {
+							ut64 *addr_it;
+							rz_vector_foreach (vec, addr_it) {
+								if (inBetween(objc->_selrefs, *addr_it)) {
+									selRefVA = *addr_it;
+									break;
+								}
+							}
+						}
+						found = isValid(selRefVA);
+					}
+				}
+			} else {
+				selRefVA = getRefPtr(objc, va, &found);
+				if (found) {
+					bool succ = false;
+					funcVA = readQword(objc, va + objc2ClassMethImpOffs, &succ);
+					if (!succ) {
+						break;
+					}
+				}
 			}
-			bool succ = false;
-			ut64 funcVA = readQword(objc, va + objc2ClassMethImpOffs, &succ);
-			if (!succ) {
-				break;
+			if (!found || isInvalid(funcVA)) {
+				continue;
 			}
 
 			RzList *list = rz_analysis_xrefs_get_to(core->analysis, selRefVA);
@@ -298,12 +370,149 @@ static bool objc_find_refs(RzCore *core) {
 	return true;
 }
 
+typedef struct {
+	RzCore *core;
+	HtSP /*<const char *, RzVector<ut64> *>*/ *sel_to_imps;
+	RzSetU *seen_stubs;
+	size_t linked;
+} ObjcStubLinkCtx;
+
+static bool link_objc_stub_flag_cb(RzFlagItem *fi, void *user) {
+	ObjcStubLinkCtx *ctx = user;
+	if (rz_interrupt_is_breaked(ctx->core->intr)) {
+		return false;
+	}
+	if (!fi) {
+		return true;
+	}
+	const char *sel = NULL;
+	const char *candidates[2] = { fi->realname, fi->name };
+	for (size_t i = 0; i < 2 && !sel; i++) {
+		if (RZ_STR_ISEMPTY(candidates[i])) {
+			continue;
+		}
+		const char *needle = strstr(candidates[i], "objc_msgSend$");
+		if (needle) {
+			sel = needle + strlen("objc_msgSend$");
+			break;
+		}
+		needle = strstr(candidates[i], "stub.objc_msgSend_");
+		if (needle) {
+			sel = needle + strlen("stub.objc_msgSend_");
+			break;
+		}
+	}
+	if (RZ_STR_ISEMPTY(sel)) {
+		return true;
+	}
+	RzVector *imps = ht_sp_find(ctx->sel_to_imps, sel, NULL);
+	if (!imps || rz_vector_empty(imps) || rz_vector_len(imps) > OBJC_STUB_MAX_IMPS) {
+		return true;
+	}
+	if (rz_set_u_contains(ctx->seen_stubs, fi->offset)) {
+		return true;
+	}
+	rz_set_u_add(ctx->seen_stubs, fi->offset);
+	RzList *callers = rz_analysis_xrefs_get_to(ctx->core->analysis, fi->offset);
+	if (!callers) {
+		return true;
+	}
+	RzListIter *it;
+	RzAnalysisXRef *xref;
+	rz_list_foreach (callers, it, xref) {
+		if (!xref || (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL && xref->type != RZ_ANALYSIS_XREF_TYPE_CODE)) {
+			continue;
+		}
+		ut64 *imp;
+		rz_vector_foreach (imps, imp) {
+			rz_analysis_xrefs_set(ctx->core->analysis, xref->from, *imp, RZ_ANALYSIS_XREF_TYPE_CALL);
+			ctx->linked++;
+		}
+	}
+	rz_list_free(callers);
+	return true;
+}
+
+static size_t objc_link_msg_send_stubs(RzCore *core) {
+	if (!core || !core->bin || !core->flags || !core->analysis) {
+		return 0;
+	}
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	const RzPVector *classes = obj ? rz_bin_object_get_classes(obj) : NULL;
+	if (!classes || rz_pvector_empty(classes)) {
+		return 0;
+	}
+	HtSP *sel_to_imps = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_vector_free);
+	if (!sel_to_imps) {
+		return 0;
+	}
+	void **cit;
+	rz_pvector_foreach (classes, cit) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		const RzBinClass *cls = *cit;
+		if (!cls || !cls->methods) {
+			continue;
+		}
+		RzListIter *mit;
+		const RzBinSymbol *m;
+		rz_list_foreach (cls->methods, mit, m) {
+			if (!m || RZ_STR_ISEMPTY(m->name) || isInvalid(m->vaddr)) {
+				continue;
+			}
+			RzVector *vec = ht_sp_find(sel_to_imps, m->name, NULL);
+			if (!vec) {
+				vec = rz_vector_new(sizeof(ut64), NULL, NULL);
+				if (!vec || !ht_sp_insert(sel_to_imps, m->name, vec)) {
+					rz_vector_free(vec);
+					continue;
+				}
+			}
+			if (rz_vector_len(vec) > OBJC_STUB_MAX_IMPS) {
+				continue;
+			}
+			bool dup = false;
+			ut64 *existing;
+			rz_vector_foreach (vec, existing) {
+				if (*existing == m->vaddr) {
+					dup = true;
+					break;
+				}
+			}
+			if (!dup) {
+				ut64 va = m->vaddr;
+				rz_vector_push(vec, &va);
+			}
+		}
+	}
+	size_t linked = 0;
+	if (!rz_interrupt_is_breaked(core->intr)) {
+		RzSetU *seen_stubs = rz_set_u_new();
+		if (seen_stubs) {
+			ObjcStubLinkCtx ctx = {
+				.core = core,
+				.sel_to_imps = sel_to_imps,
+				.seen_stubs = seen_stubs,
+				.linked = 0,
+			};
+			rz_flag_foreach(core->flags, link_objc_stub_flag_cb, &ctx);
+			linked = ctx.linked;
+			rz_set_u_free(seen_stubs);
+		}
+	}
+	ht_sp_free(sel_to_imps);
+	return linked;
+}
+
 RZ_API bool rz_core_analysis_objc_refs(RzCore *core, bool auto_analysis) {
 	rz_return_val_if_fail(core, 0);
 	if (!auto_analysis) {
 		objc_analyze(core);
 	}
-	return objc_find_refs(core);
+	bool ok = objc_find_refs(core);
+	size_t stub_links = objc_link_msg_send_stubs(core);
+	return ok || stub_links > 0;
 }
 
 static const ut8 objc_stubs_pattern_x86_64[] = {
@@ -366,9 +575,18 @@ static const ut8 objc_stubs_pattern_arm64_small[] = {
 	0x00, 0x00, 0x00, 0x14 // b    <sym.imp.objc_msgSend>
 };
 static const ut8 objc_stubs_mask_arm64_small[] = {
-	0x1f, 0x00, 0x00, 0x9f, // adrp  x1, <section.__DATA.__objc_const>
-	0xff, 0x03, 0xc0, 0xff, // ldr   x1, [x1, <selector string ptr offset>]
-	0x00, 0x00, 0x00, 0xfc, // b    <sym.imp.objc_msgSend>
+	0x1f,
+	0x00,
+	0x00,
+	0x9f, // adrp  x1, <section.__DATA.__objc_const>
+	0xff,
+	0x03,
+	0xc0,
+	0xff, // ldr   x1, [x1, <selector string ptr offset>]
+	0x00,
+	0x00,
+	0x00,
+	0xfc, // b    <sym.imp.objc_msgSend>
 };
 
 static const ut8 objc_stubs_pattern_arm64_32[] = {
@@ -398,9 +616,18 @@ static const ut8 objc_stubs_pattern_arm64_32_small[] = {
 	0x00, 0x00, 0x00, 0x14 // b    <sym.imp.objc_msgSend>
 };
 static const ut8 objc_stubs_mask_arm64_32_small[] = {
-	0x1f, 0x00, 0x00, 0x9f, // adrp  x1, <section.__DATA.__objc_const>
-	0xff, 0x03, 0xc0, 0xff, // ldr   w1, [x1, <selector string ptr offset>]
-	0x00, 0x00, 0x00, 0xfc, // b    <sym.imp.objc_msgSend>
+	0x1f,
+	0x00,
+	0x00,
+	0x9f, // adrp  x1, <section.__DATA.__objc_const>
+	0xff,
+	0x03,
+	0xc0,
+	0xff, // ldr   w1, [x1, <selector string ptr offset>]
+	0x00,
+	0x00,
+	0x00,
+	0xfc, // b    <sym.imp.objc_msgSend>
 };
 
 static ut64 arm64_adrp_get_addr(ut64 pc, ut32 op) {
@@ -610,4 +837,311 @@ RZ_API void rz_core_analysis_objc_stubs(RzCore *core) {
 	return;
 found:
 	analyze_objc_stubs(core, stubs_section->vaddr, stubs_section->vsize);
+}
+
+/**
+ * \brief Frees an RzCoreObjcBlock entry.
+ * \param blk Block entry (may be NULL)
+ */
+RZ_API void rz_core_objc_block_free(RZ_NULLABLE RzCoreObjcBlock *blk) {
+	if (!blk) {
+		return;
+	}
+	free(blk->signature);
+	free(blk);
+}
+
+static bool is_exec_section_addr(RzBinObject *obj, ut64 addr) {
+	if (isInvalid(addr)) {
+		return false;
+	}
+	RzBinSection *sec = rz_bin_get_section_at(obj, addr, true);
+	return sec && (sec->perm & RZ_PERM_X);
+}
+
+static bool is_got_or_ptr_table_section(RzBin *bin, const RzBinSection *sec) {
+	if (!sec) {
+		return false;
+	}
+	if (RZ_STR_ISNOTEMPTY(sec->name) &&
+		(rz_str_endswith(sec->name, ".__got") ||
+			rz_str_endswith(sec->name, ".__auth_got") ||
+			rz_str_endswith(sec->name, ".__nl_symbol_ptr") ||
+			rz_str_endswith(sec->name, ".__la_symbol_ptr") ||
+			rz_str_endswith(sec->name, ".__auth_ptr") ||
+			!strcmp(sec->name, ".got") ||
+			!strcmp(sec->name, ".got.plt"))) {
+		return true;
+	}
+	if (bin) {
+		char *stype = rz_bin_section_type_to_string(bin, sec->type);
+		if (stype) {
+			bool is_ptr_table = !strcmp(stype, "NON_LAZY_SYMBOL_POINTERS") ||
+				!strcmp(stype, "LAZY_SYMBOL_POINTERS");
+			free(stype);
+			return is_ptr_table;
+		}
+	}
+	return false;
+}
+
+static char *read_objc_block_signature(RzCore *core, ut64 sig_va) {
+	if (isInvalid(sig_va)) {
+		return NULL;
+	}
+	char buf[256] = { 0 };
+	int n = rz_io_nread_at(core->io, sig_va, (ut8 *)buf, sizeof(buf) - 1);
+	if (n <= 0) {
+		return NULL;
+	}
+	if ((size_t)n < sizeof(buf) - 1 && !memchr(buf, '\0', (size_t)n)) {
+		return NULL;
+	}
+	buf[n] = '\0';
+	if (!buf[0]) {
+		return NULL;
+	}
+	for (size_t i = 0; buf[i]; i++) {
+		if (!IS_PRINTABLE(buf[i])) {
+			return NULL;
+		}
+	}
+	return rz_str_dup(buf);
+}
+
+/**
+ * \brief Parses Objective-C Block_literal_1 and Block_descriptor_1 structures referenced by
+ *        `_NSConcreteGlobalBlock` / `_NSConcreteStackBlock` relocations.
+ * \param core RzCore instance
+ * \return Owned RzPVector of RzCoreObjcBlock entries
+ */
+RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blocks(RZ_NONNULL RzCore *core) {
+	rz_return_val_if_fail(core && core->io, NULL);
+	RzPVector *blocks = rz_pvector_new((RzPVectorFree)rz_core_objc_block_free);
+	if (!blocks) {
+		return NULL;
+	}
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
+	RzBinRelocStorage *relocs = obj ? obj->relocs : NULL;
+	if (!relocs || !relocs->relocs_count) {
+		return blocks;
+	}
+
+	const ut32 ptr_sz = rz_asm_is_bits(core->rasm, 32) ? 4 : 8;
+	const bool be = rz_asm_is_big_endian_set(core->rasm);
+	const size_t lit_sz = ptr_sz == 8 ? 32 : 20;
+	HtUP *seen = ht_up_new(NULL, NULL);
+	if (!seen) {
+		return blocks;
+	}
+
+	for (size_t i = 0; i < relocs->relocs_count; i++) {
+		const RzBinReloc *rel = relocs->relocs[i];
+		if (!rel || isInvalid(rel->vaddr)) {
+			continue;
+		}
+		const char *rname = NULL;
+		if (rel->import && RZ_STR_ISNOTEMPTY(rel->import->name)) {
+			rname = rel->import->name;
+		} else if (rel->symbol && RZ_STR_ISNOTEMPTY(rel->symbol->name)) {
+			rname = rel->symbol->name;
+		}
+		if (!rname) {
+			continue;
+		}
+		const bool is_global = strstr(rname, "NSConcreteGlobalBlock") != NULL;
+		const bool is_stack = !is_global && strstr(rname, "NSConcreteStackBlock") != NULL;
+		if (!is_global && !is_stack) {
+			continue;
+		}
+		RzBinSection *rel_sec = rz_bin_get_section_at(obj, rel->vaddr, true);
+		if (!rel_sec || is_got_or_ptr_table_section(core->bin, rel_sec)) {
+			continue;
+		}
+		bool dup = false;
+		ht_up_find(seen, rel->vaddr, &dup);
+		if (dup) {
+			continue;
+		}
+		ht_up_insert(seen, rel->vaddr, (void *)1);
+
+		ut8 lbuf[32] = { 0 };
+		if (rz_io_nread_at(core->io, rel->vaddr, lbuf, lit_sz) != (int)lit_sz) {
+			continue;
+		}
+		ut32 flags = rz_read_ble32(lbuf + ptr_sz, be);
+		ut64 invoke = rz_read_ble(lbuf + ptr_sz + 8, be, (int)(ptr_sz * 8));
+		ut64 desc = rz_read_ble(lbuf + ptr_sz + 8 + ptr_sz, be, (int)(ptr_sz * 8));
+		if (!is_exec_section_addr(obj, invoke) || isInvalid(desc)) {
+			continue;
+		}
+
+		ut8 dbuf[48] = { 0 };
+		const bool is_small_desc = (flags & OBJC_BLOCK_SMALL_DESCRIPTOR) != 0;
+		size_t desc_need;
+		if (is_small_desc) {
+			desc_need = (flags & OBJC_BLOCK_HAS_COPY_DISPOSE)
+				? OBJC_BLOCK_SMALL_DESC_COPY_DISP_SIZE
+				: OBJC_BLOCK_SMALL_DESC_BASE_SIZE;
+		} else {
+			desc_need = (size_t)ptr_sz * 2;
+			if (flags & OBJC_BLOCK_HAS_COPY_DISPOSE) {
+				desc_need += (size_t)ptr_sz * 2;
+			}
+			if (flags & OBJC_BLOCK_HAS_SIGNATURE) {
+				desc_need += (size_t)ptr_sz;
+			}
+		}
+		if (desc_need > sizeof(dbuf) || rz_io_nread_at(core->io, desc, dbuf, desc_need) != (int)desc_need) {
+			continue;
+		}
+
+		ut64 block_size = 0;
+		ut64 copy_helper = 0;
+		ut64 dispose_helper = 0;
+		char *signature = NULL;
+		if (is_small_desc) {
+			block_size = rz_read_ble32(dbuf, be) & OBJC_BLOCK_SMALL_DESC_SIZE_MASK;
+			if (flags & OBJC_BLOCK_HAS_SIGNATURE) {
+				st32 sig_rel = (st32)rz_read_ble32(dbuf + 4, be);
+				if (sig_rel != 0) {
+					ut64 sig_va = (desc + 4) + (ut64)(st64)sig_rel;
+					signature = read_objc_block_signature(core, sig_va);
+				}
+			}
+			if (flags & OBJC_BLOCK_HAS_COPY_DISPOSE) {
+				st32 copy_rel = (st32)rz_read_ble32(dbuf + 12, be);
+				st32 dispose_rel = (st32)rz_read_ble32(dbuf + 16, be);
+				if (copy_rel != 0) {
+					ut64 va = (desc + 12) + (ut64)(st64)copy_rel;
+					if (is_exec_section_addr(obj, va)) {
+						copy_helper = va;
+					}
+				}
+				if (dispose_rel != 0) {
+					ut64 va = (desc + 16) + (ut64)(st64)dispose_rel;
+					if (is_exec_section_addr(obj, va)) {
+						dispose_helper = va;
+					}
+				}
+			}
+		} else {
+			block_size = rz_read_ble(dbuf + ptr_sz, be, (int)(ptr_sz * 8));
+			size_t off = (size_t)ptr_sz * 2;
+			if (flags & OBJC_BLOCK_HAS_COPY_DISPOSE) {
+				ut64 copy_va = rz_read_ble(dbuf + off, be, (int)(ptr_sz * 8));
+				ut64 dispose_va = rz_read_ble(dbuf + off + ptr_sz, be, (int)(ptr_sz * 8));
+				if (is_exec_section_addr(obj, copy_va)) {
+					copy_helper = copy_va;
+				}
+				if (is_exec_section_addr(obj, dispose_va)) {
+					dispose_helper = dispose_va;
+				}
+				off += (size_t)ptr_sz * 2;
+			}
+			if (flags & OBJC_BLOCK_HAS_SIGNATURE) {
+				ut64 sig_va = rz_read_ble(dbuf + off, be, (int)(ptr_sz * 8));
+				signature = read_objc_block_signature(core, sig_va);
+			}
+		}
+
+		RzCoreObjcBlock *blk = RZ_NEW0(RzCoreObjcBlock);
+		if (!blk) {
+			free(signature);
+			break;
+		}
+		blk->addr = rel->vaddr;
+		blk->flags = flags;
+		blk->invoke_addr = invoke;
+		blk->descriptor_addr = desc;
+		blk->block_size = block_size;
+		blk->copy_helper = copy_helper;
+		blk->dispose_helper = dispose_helper;
+		blk->signature = signature;
+		blk->is_global = is_global || ((flags & OBJC_BLOCK_IS_GLOBAL) != 0);
+
+		if (!rz_pvector_push(blocks, blk)) {
+			rz_core_objc_block_free(blk);
+			break;
+		}
+	}
+
+	ht_up_free(seen);
+	return blocks;
+}
+
+/**
+ * \brief Recovers and annotates Objective-C block literals and their invoke/helper functions (`aalob`/`aalobj`).
+ * \param core RzCore instance
+ * \param state Optional command output state (standard or JSON)
+ * \return true on success
+ */
+RZ_API bool rz_core_analysis_objc_blocks(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state) {
+	rz_return_val_if_fail(core && core->analysis, false);
+	RzPVector *blocks = rz_core_analysis_parse_objc_blocks(core);
+	if (!blocks) {
+		return false;
+	}
+
+	void **it;
+	rz_pvector_foreach (blocks, it) {
+		const RzCoreObjcBlock *b = *it;
+		if (!b || isInvalid(b->invoke_addr)) {
+			continue;
+		}
+		rz_analysis_xrefs_set(core->analysis, b->addr, b->invoke_addr, RZ_ANALYSIS_XREF_TYPE_CODE);
+		if (core->flags) {
+			char fname[96];
+			rz_strf(fname, "objc.block.%" PFMT64x, b->addr);
+			rz_flag_set(core->flags, fname, b->addr, (ut32)(b->block_size ? b->block_size : 32));
+			rz_strf(fname, "objc.block.invoke.%" PFMT64x, b->invoke_addr);
+			rz_flag_set(core->flags, fname, b->invoke_addr, 1);
+			if (isValid(b->copy_helper)) {
+				rz_strf(fname, "objc.block.copy.%" PFMT64x, b->copy_helper);
+				rz_flag_set(core->flags, fname, b->copy_helper, 1);
+			}
+			if (isValid(b->dispose_helper)) {
+				rz_strf(fname, "objc.block.dispose.%" PFMT64x, b->dispose_helper);
+				rz_flag_set(core->flags, fname, b->dispose_helper, 1);
+			}
+		}
+		char *cmt = RZ_STR_ISNOTEMPTY(b->signature)
+			? rz_str_newf("ObjC block invoke (%s)", b->signature)
+			: rz_str_dup("ObjC block invoke");
+		if (cmt) {
+			rz_core_meta_comment_add(core, cmt, b->invoke_addr);
+			free(cmt);
+		}
+	}
+
+	if (state && state->mode == RZ_OUTPUT_MODE_JSON) {
+		PJ *pj = state->d.pj;
+		pj_a(pj);
+		rz_pvector_foreach (blocks, it) {
+			const RzCoreObjcBlock *b = *it;
+			pj_o(pj);
+			pj_kn(pj, "addr", b->addr);
+			pj_kn(pj, "invoke", b->invoke_addr);
+			pj_kn(pj, "descriptor", b->descriptor_addr);
+			pj_kn(pj, "copy_helper", b->copy_helper);
+			pj_kn(pj, "dispose_helper", b->dispose_helper);
+			pj_kn(pj, "size", b->block_size);
+			pj_kn(pj, "flags", b->flags);
+			pj_kb(pj, "is_global", b->is_global);
+			pj_ks(pj, "signature", RZ_STR_ISNOTEMPTY(b->signature) ? b->signature : "");
+			pj_end(pj);
+		}
+		pj_end(pj);
+	} else if (!state || state->mode == RZ_OUTPUT_MODE_STANDARD) {
+		rz_pvector_foreach (blocks, it) {
+			const RzCoreObjcBlock *b = *it;
+			rz_cons_printf(core->cons, "0x%" PFMT64x " %s invoke=0x%" PFMT64x " desc=0x%" PFMT64x " size=0x%" PFMT64x " flags=0x%x%s%s\n",
+				b->addr, b->is_global ? "global" : "stack", b->invoke_addr, b->descriptor_addr,
+				b->block_size, b->flags, RZ_STR_ISNOTEMPTY(b->signature) ? " sig=" : "",
+				RZ_STR_ISNOTEMPTY(b->signature) ? b->signature : "");
+		}
+	}
+
+	rz_pvector_free(blocks);
+	return true;
 }

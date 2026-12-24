@@ -4353,6 +4353,14 @@ static const RzCmdDescHelp analyze_all_objc_stubs_help = {
 	.args = analyze_all_objc_stubs_args,
 };
 
+static const RzCmdDescArg analyze_all_objc_blocks_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_all_objc_blocks_help = {
+	.summary = "Recover Objective-C block literals and invoke/helper functions",
+	.args = analyze_all_objc_blocks_args,
+};
+
 static const RzCmdDescHelp aan_help = {
 	.summary = "Automatic rename functions commands",
 };
@@ -23438,6 +23446,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analyze_all_objc_stubs_cd = rz_cmd_desc_argv_new(core->rcmd, aal_cd, "aalos", rz_analyze_all_objc_stubs_handler, &analyze_all_objc_stubs_help);
 	rz_warn_if_fail(analyze_all_objc_stubs_cd);
+
+	RzCmdDesc *analyze_all_objc_blocks_cd = rz_cmd_desc_argv_state_new(core->rcmd, aal_cd, "aalob", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analyze_all_objc_blocks_handler, &analyze_all_objc_blocks_help);
+	rz_warn_if_fail(analyze_all_objc_blocks_cd);
 
 	RzCmdDesc *aan_cd = rz_cmd_desc_group_new(core->rcmd, aa_cd, "aan", rz_autoname_all_functions_handler, &autoname_all_functions_help, &aan_help);
 	rz_warn_if_fail(aan_cd);
