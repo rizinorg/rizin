@@ -44,6 +44,16 @@ static bool plugin_murmur3_x64_128_init(void *context) {
 	return true;
 }
 
+static bool plugin_murmur3_x64_128_set_seed(void *context, ut64 seed) {
+	rz_return_val_if_fail(context, false);
+	if (seed > UT32_MAX) {
+		return false;
+	}
+	Murmur3x64_128Context *ctx = (Murmur3x64_128Context *)context;
+	ctx->seed = (uint32_t)seed;
+	return true;
+}
+
 static bool plugin_murmur3_x64_128_update(void *context, const ut8 *data, ut64 size) {
 	rz_return_val_if_fail(context && data, false);
 	Murmur3x64_128Context *ctx = (Murmur3x64_128Context *)context;
@@ -105,6 +115,7 @@ RzHashPlugin rz_hash_plugin_murmur3_x64_128 = {
 	.digest_size = plugin_murmur3_x64_128_digest_size,
 	.block_size = plugin_murmur3_x64_128_block_size,
 	.init = plugin_murmur3_x64_128_init,
+	.set_seed = plugin_murmur3_x64_128_set_seed,
 	.update = plugin_murmur3_x64_128_update,
 	.final = plugin_murmur3_x64_128_final,
 	.small_block = plugin_murmur3_x64_128_small_block,

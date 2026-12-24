@@ -711,6 +711,44 @@ RZ_API RZ_OWN RzILOpPure *rz_core_il_lift(RZ_NONNULL RzCore *core, RZ_NONNULL co
 /* chash.c */
 RZ_API RzCmdStatus rz_core_hash_plugins_print(RZ_NONNULL RZ_BORROW RzHash *hash, RZ_OUT RzCmdStateOutput *state, RZ_NONNULL RZ_BORROW RzCons *cons);
 
+/* capi_hash.c */
+typedef struct rz_core_api_hash_options_t {
+	const char *algo; ///< Hash algorithm name (NULL or "all"; supports "<algo>:<seed>" for seeded hashes)
+	const char *dll_filter; ///< Optional DLL filter (e.g. "kernel32" or "kernel32.dll")
+	const char *dll_dir; ///< Optional DLL SDB directory override (NULL uses system/home RZ_SDB_FORMAT/dll)
+	const char *api_hash_dir; ///< Optional API hash export SDB directory override (NULL uses system/home RZ_SDB_FORMAT/api_hash when dll_dir is NULL)
+	const char *types_dir; ///< Optional types SDB directory override (NULL uses system/home RZ_SDB_TYPES when dll_dir is NULL)
+	const char *wordlist_path; ///< Optional path to newline-delimited extra export names
+	const char *db_path; ///< Optional RZ_SYS_ENVSEP-separated paths to precomputed .rzah files or directories
+	ut64 xor_key; ///< Optional XOR key applied to hashes (low 32 bits for 32-bit algorithms)
+	ut32 seed; ///< Optional 32-bit seed for seeded hash algorithms (e.g. murmur3-x86-32, xxhash32)
+	bool lowercase; ///< Also compute hashes for lowercased export names
+	bool include_dll_prefix; ///< Also compute hashes for "<dll>!<export>" strings
+} RzCoreApiHashOptions;
+
+typedef struct rz_core_api_hash_match_t {
+	ut64 addr; ///< Call-site address (UT64_MAX for standalone single-hash lookups)
+	ut64 hash; ///< Matched hash value (32-bit or 64-bit)
+	ut8 bits; ///< Hash width in bits (32 or 64)
+	char *algo; ///< Algorithm name (e.g. "ror13", "ror13_msf", "djb2", "fnv1a", "crc32")
+	char *dll; ///< DLL name (e.g. "kernel32.dll")
+	char *name; ///< Export name (e.g. "LoadLibraryA")
+} RzCoreApiHashMatch;
+
+typedef struct rz_core_api_hash_db_t RzCoreApiHashDb;
+
+RZ_API void rz_core_api_hash_match_free(RZ_NULLABLE RzCoreApiHashMatch *match);
+RZ_API RZ_OWN RzCoreApiHashDb *rz_core_api_hash_db_new(RZ_NONNULL RzCore *core, RZ_NULLABLE const RzCoreApiHashOptions *options);
+RZ_API void rz_core_api_hash_db_free(RZ_NULLABLE RzCoreApiHashDb *db);
+RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_db_lookup(RZ_NONNULL const RzCoreApiHashDb *db, ut64 hash);
+RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_lookup(RZ_NONNULL RzCore *core, ut64 hash, RZ_NULLABLE const RzCoreApiHashOptions *options);
+RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_scan_range(RZ_NONNULL RzCore *core, ut64 addr, ut64 size, RZ_NULLABLE const RzCoreApiHashOptions *options);
+RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_scan_function(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE const RzCoreApiHashOptions *options);
+RZ_API size_t rz_core_api_hash_annotate(RZ_NONNULL RzCore *core, RZ_NONNULL const RzPVector /*<RzCoreApiHashMatch *>*/ *matches);
+RZ_API RzCmdStatus rz_core_api_hash_matches_print(RZ_NONNULL RzCore *core, RZ_NONNULL const RzPVector /*<RzCoreApiHashMatch *>*/ *matches, bool include_addr, RZ_NONNULL RZ_OUT RzCmdStateOutput *state);
+RZ_API void rz_core_api_hash_commands_print(RZ_NONNULL RzCore *core, RZ_NONNULL const RzPVector /*<RzCoreApiHashMatch *>*/ *matches);
+RZ_API RzCmdStatus rz_core_api_hash_algos_print(RZ_NONNULL RzCore *core, RZ_NONNULL RZ_OUT RzCmdStateOutput *state);
+
 /* ccrypto.c */
 RZ_API RzCmdStatus rz_core_crypto_plugins_print(RzCrypto *cry, RzCmdStateOutput *state, RZ_NONNULL RZ_BORROW RzCons *cons);
 
