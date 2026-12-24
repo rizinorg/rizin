@@ -139,6 +139,7 @@ if get_option('enable_tests')
     'skiplist',
     'skyline',
     'socket',
+    'sorted_merged_range_set',
     'spaces',
     'sparse',
     'stack',

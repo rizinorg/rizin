@@ -46,6 +46,7 @@ include_files = [
   'rz_sign.h',
   'rz_skiplist.h',
   'rz_skyline.h',
+  'rz_sorted_merged_range_set.h',
   'rz_socket.h',
   'rz_syscall.h',
   'rz_th.h',

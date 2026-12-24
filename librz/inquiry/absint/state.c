@@ -32,6 +32,11 @@ RZ_API RZ_OWN RzAbsIntState *rz_absint_state_new(
 	}
 	state->locals = ht_up_new(NULL, NULL);
 	state->lets = ht_up_new(NULL, NULL);
+	state->mem = ht_up_new(NULL, NULL);
+	if (!state->locals || !state->lets || !state->mem) {
+		rz_absint_state_free(inst, state);
+		return NULL;
+	}
 	return state;
 	RzIterator it = (RzIterator){ 0 };
 	RzAbsIntVal **v;
@@ -72,6 +77,7 @@ RZ_API void rz_absint_state_free(RZ_BORROW RzAbsIntInstance *inst, RZ_OWN RZ_NUL
 	var_set_free(inst, state->globals);
 	var_set_free(inst, state->locals);
 	var_set_free(inst, state->lets);
+	absint_mem_free(inst, state->mem);
 	free(state);
 }
 
@@ -104,6 +110,22 @@ RZ_IPI bool reset_state(RzAbsIntInstance *inst, RZ_BORROW RzAbsIntState *state, 
 		}
 	}
 	rz_iterator_fini(&it);
+	absint_mem_clear(inst, state->mem);
+	if (absint_mem_is_tracked(inst) && inst->config.mem_policy &&
+		inst->config.mem_policy->stack_base != 0 && inst->sp_reg_bits > 0) {
+		ut64 sp_base = inst->config.mem_policy->stack_base;
+		ut32 max_bits = (ut32)(sizeof(ut64) * CHAR_BIT);
+		if (inst->sp_reg_bits >= max_bits || sp_base < (1ULL << inst->sp_reg_bits)) {
+			RzAbsIntVal *sp_val = ht_up_find(state->globals, inst->sp_reg_hash, NULL);
+			if (sp_val) {
+				RzBitVector sp_bv;
+				rz_bv_init(&sp_bv, inst->sp_reg_bits);
+				rz_bv_set_from_ut64(&sp_bv, sp_base);
+				val_domain(inst)->set_const_bv(sp_val, &sp_bv);
+				rz_bv_fini(&sp_bv);
+			}
+		}
+	}
 	return true;
 }
 
@@ -141,7 +163,7 @@ RZ_API bool rz_absint_state_as_str(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL
 		rz_strbuf_append(sb, "\n");
 	}
 	rz_iterator_fini(&it);
-	return true;
+	return absint_mem_as_str(inst, state->mem, sb);
 }
 
 /**
@@ -212,7 +234,7 @@ RZ_API RZ_OWN RzAbsIntState *rz_absint_state_clone(RZ_NONNULL RzAbsIntInstance *
 	rz_return_val_if_fail(iset && state, NULL);
 
 	RzAbsIntState *r = RZ_NEW0(RzAbsIntState);
-	if (!state) {
+	if (!r) {
 		return NULL;
 	}
 	r->pc = state->pc;
@@ -220,6 +242,11 @@ RZ_API RZ_OWN RzAbsIntState *rz_absint_state_clone(RZ_NONNULL RzAbsIntInstance *
 	r->globals = var_set_clone(iset, state->globals);
 	r->locals = var_set_clone(iset, state->locals);
 	r->lets = var_set_clone(iset, state->lets);
+	r->mem = absint_mem_clone(iset, state->mem);
+	if (!r->globals || !r->locals || !r->lets || !r->mem) {
+		rz_absint_state_free(iset, r);
+		return NULL;
+	}
 	return r;
 }
 
@@ -251,6 +278,45 @@ static bool join_vars(RzAbsIntInstance *inst, RZ_BORROW RZ_INOUT HtUP *a, RZ_BOR
 RZ_IPI bool join_state(RzAbsIntInstance *inst, RZ_BORROW RZ_INOUT RzAbsIntState *a, RZ_BORROW RZ_IN const RzAbsIntState *b) {
 	bool global_change = join_vars(inst, a->globals, b->globals);
 	bool local_change = join_vars(inst, a->locals, b->locals);
-	// lets are not be relevant here since they are immutable within their scope
-	return global_change || local_change;
+	bool mem_change = (a->mem && b->mem) ? absint_mem_join(inst, a->mem, b->mem) : false;
+	// lets are not relevant here since they are immutable within their scope
+	return global_change || local_change || mem_change;
+}
+
+static bool var_set_eq(const RzAbsIntInstance *inst, const HtUP /*<RzAbsIntVal *>*/ *a, const HtUP /*<RzAbsIntVal *>*/ *b) {
+	if (ht_up_size(a) != ht_up_size(b)) {
+		return false;
+	}
+	RzIterator it = (RzIterator){ 0 };
+	if (!ht_up_as_iter_keys(a, &it)) {
+		return false;
+	}
+	const ut64 *k;
+	bool eq = true;
+	rz_iterator_foreach(&it, k) {
+		const RzAbsIntVal *av = ht_up_find((HtUP *)a, *k, NULL);
+		const RzAbsIntVal *bv = ht_up_find((HtUP *)b, *k, NULL);
+		if (!av || !bv || !absint_val_eq(inst, av, bv)) {
+			eq = false;
+			break;
+		}
+	}
+	rz_iterator_fini(&it);
+	return eq;
+}
+
+/**
+ * \brief Check lattice equality of two abstract states (PC, globals, locals, and memory).
+ */
+RZ_API bool rz_absint_state_eq(RZ_NONNULL const RzAbsIntInstance *inst, RZ_NONNULL const RzAbsIntState *a, RZ_NONNULL const RzAbsIntState *b) {
+	rz_return_val_if_fail(inst && a && b, false);
+	if (a->pc_state != b->pc_state) {
+		return false;
+	}
+	if (a->pc_state == RZ_ABSINT_PC_CONST && a->pc != b->pc) {
+		return false;
+	}
+	return var_set_eq(inst, a->globals, b->globals) &&
+		var_set_eq(inst, a->locals, b->locals) &&
+		absint_mem_eq(inst, a->mem, b->mem);
 }
