@@ -5247,6 +5247,51 @@ RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const
 	return RZ_CMD_STATUS_OK;
 }
 
+static void analysis_class_types_emit_one(RzCore *core, const char *class_name, RzCmdStateOutput *state) {
+	ut64 typed = rz_analysis_class_apply_method_types(core->analysis, class_name);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_o(state->d.pj);
+		pj_ks(state->d.pj, "class", class_name);
+		pj_kn(state->d.pj, "methods_typed", typed);
+		pj_end(state->d.pj);
+	} else {
+		rz_cons_printf(core->cons, "class %s: struct synced, %" PFMT64u " method(s) typed\n", class_name, typed);
+	}
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_types_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	if (argc > 1) {
+		if (!rz_analysis_class_exists(core->analysis, argv[1])) {
+			return class_error(RZ_ANALYSIS_CLASS_ERR_NONEXISTENT_CLASS);
+		}
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_a(state->d.pj);
+		}
+		analysis_class_types_emit_one(core, argv[1], state);
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_end(state->d.pj);
+		}
+		return RZ_CMD_STATUS_OK;
+	}
+	RzPVector *classes = rz_analysis_class_get_all(core->analysis, true);
+	if (!classes) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_a(state->d.pj);
+	}
+	void **it;
+	rz_pvector_foreach (classes, it) {
+		SdbKv *kv = *it;
+		analysis_class_types_emit_one(core, sdbkv_key(kv), state);
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_end(state->d.pj);
+	}
+	rz_pvector_free(classes);
+	return RZ_CMD_STATUS_OK;
+}
+
 static RzCmdStatus class_method_error(RzAnalysisClassErr err) {
 	RzCmdStatus status = RZ_CMD_STATUS_ERROR;
 	switch (err) {
