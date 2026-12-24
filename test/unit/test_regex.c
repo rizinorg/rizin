@@ -68,7 +68,7 @@ bool test_rz_regex_extended_skips_space_utf16_utf32(void) {
 	mu_assert_notnull(matches, "matches was NULL");
 	mu_assert_eq(rz_pvector_len(matches), 1, "Spaces in the pattern were not skipped");
 	rz_pvector_free(matches);
-	rz_regex_free(re16);
+	rz_regex_free_16(re16);
 	free(utf16);
 
 	ut32 *utf32 = rz_str_utf8_to_utf32("abc", RZ_HOST_IS_BIG_ENDIAN);
@@ -78,7 +78,7 @@ bool test_rz_regex_extended_skips_space_utf16_utf32(void) {
 	mu_assert_notnull(matches, "matches was NULL");
 	mu_assert_eq(rz_pvector_len(matches), 1, "Spaces in the pattern were not skipped");
 	rz_pvector_free(matches);
-	rz_regex_free(re32);
+	rz_regex_free_32(re32);
 	free(utf32);
 	mu_end;
 }
