@@ -284,6 +284,13 @@ RZ_IPI bool rz_bin_object_process_plugin_data(RZ_NONNULL RzBinFile *bf, RZ_NONNU
 	if (RZ_BIN_LANGUAGE_MASK(o->lang) == RZ_BIN_LANGUAGE_UNKNOWN) {
 		o->lang = rz_bin_language_detect(bf);
 	}
+	if (o->info && RZ_BIN_LANGUAGE_MASK(o->lang) == RZ_BIN_LANGUAGE_PASCAL &&
+		o->info->bits == 32 && RZ_STR_EQ(o->info->arch, "x86") &&
+		o->info->rclass && strstr(o->info->rclass, "pe") &&
+		(RZ_STR_ISEMPTY(o->info->default_cc) || RZ_STR_EQ(o->info->default_cc, "cdecl"))) {
+		free(o->info->default_cc);
+		o->info->default_cc = rz_str_dup("borland");
+	}
 	// Process strings after the language was set,
 	// because some languages imply a specific encoding.
 	rz_bin_set_and_process_strings(bf, o);
