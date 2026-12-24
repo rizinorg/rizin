@@ -238,6 +238,8 @@ struct PE_(obj_t) {
 	int num_sections;
 	bool verbose;
 	bool big_endian;
+	bool is_memdump; ///< true when the buffer uses virtual-mapped memory layout (RVA == paddr)
+	bool wiped_dos_header; ///< true when the DOS header was wiped and NT header was recovered by scan
 	RzList /*<Pe_image_rich_entry *>*/ *rich_entries;
 	RzList /*<PeResource *>*/ *resources;
 	RzVector /*<PeRelocEnt>*/ *relocs;
@@ -295,6 +297,7 @@ RZ_IPI void PE_(bin_pe_parse_exports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 RZ_BORROW const struct pe_export_t *PE_(bin_pe_get_exports)(RZ_NONNULL const PeObj *bin);
 
 // pe_hdr.c
+RZ_IPI bool PE_(bin_pe_find_wiped_nt_header)(RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_OUT ut64 *nt_offset);
 RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 
 // pe_imports.c

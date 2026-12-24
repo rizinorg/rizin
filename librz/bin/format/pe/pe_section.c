@@ -5,6 +5,21 @@
 
 #include "pe.h"
 
+#define PE_MEMDUMP_PROBE_LEN            64
+#define PE_MEMDUMP_ENTRY_PROBE_LEN      16
+#define PE_MEMDUMP_MIN_DLL_NAME_LEN     3
+#define PE_MEMDUMP_MIN_SYM_NAME_LEN     1
+#define PE_MEMDUMP_MAX_EXPORTS          0xffff
+#define PE_EXPORT_DIR_NAME_OFFSET       12
+#define PE_EXPORT_DIR_NUM_FUNCS_OFFSET  20
+#define PE_EXPORT_DIR_NUM_NAMES_OFFSET  24
+#define PE_EXPORT_DIR_ADDR_FUNCS_OFFSET 28
+#define PE_CLR_HDR_METADATA_RVA_OFFSET  8
+#define PE_CLR_HDR_PROBE_SIZE           12
+#define PE_DEBUG_DIR_TYPE_OFFSET        12
+#define PE_DEBUG_DIR_ADDR_RAW_OFFSET    20
+#define PE_DEBUG_DIR_PTR_RAW_OFFSET     24
+
 /**
  * \brief Fixes the sections so that one maps the entry point
  * \param bin The PE object, with its sections and its entry point
@@ -219,6 +234,346 @@ RZ_IPI bool PE_(write_image_section_header)(RZ_NONNULL RzBuffer *b, RZ_NONNULL R
 		rz_buf_write_le32_offset(b, offset, section_header->Characteristics);
 }
 
+/**
+ * \brief Translates an RVA to a raw file offset using the parsed section table
+ */
+static ut64 section_rva_to_raw_paddr(RZ_NONNULL const struct pe_section_t *sections, int num_sections, ut32 rva) {
+	for (int i = 0; i < num_sections && !sections[i].last; i++) {
+		ut64 base = sections[i].vaddr;
+		ut64 vsize = sections[i].vsize;
+		if (rva >= base && rva < base + vsize) {
+			return sections[i].paddr + (rva - base);
+		}
+	}
+	return rva;
+}
+
+/**
+ * \brief Translates an RVA using either virtual (1:1) or raw section mapping
+ */
+static inline ut64 probe_map_rva(RZ_NONNULL const struct pe_section_t *sections, int num_sections, ut32 rva, bool virt) {
+	return virt ? (ut64)rva : section_rva_to_raw_paddr(sections, num_sections, rva);
+}
+
+/**
+ * \brief Returns true if at least one non-zero byte exists in [offset, offset + len)
+ */
+static bool has_nonzero_bytes(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 offset, size_t len) {
+	ut8 tmp[PE_MEMDUMP_PROBE_LEN];
+	size_t probe = RZ_MIN(len, sizeof(tmp));
+	st64 n = rz_buf_read_at(buf, offset, tmp, probe);
+	for (st64 i = 0; i < n; i++) {
+		if (tmp[i] != 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Checks whether offset points to a NUL-terminated printable ASCII PE name
+ */
+static bool is_valid_pe_ascii_name(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 buf_size, ut64 offset, size_t min_len, bool require_dot) {
+	if (offset >= buf_size) {
+		return false;
+	}
+	char *str = rz_buf_get_nstring(buf, offset, PE_NAME_LENGTH, false);
+	if (!str) {
+		return false;
+	}
+	size_t len = 0;
+	bool has_dot = false;
+	bool ok = true;
+	for (; str[len]; len++) {
+		if (!IS_PRINTABLE(str[len])) {
+			ok = false;
+			break;
+		}
+		if (str[len] == '.') {
+			has_dot = true;
+		}
+	}
+	free(str);
+	return ok && len >= min_len && (!require_dot || has_dot);
+}
+
+/**
+ * \brief Probes whether the Import Directory resolves cleanly under raw or virtual mapping
+ */
+static bool probe_import_dir(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf,
+	RZ_NONNULL const struct pe_section_t *sections, ut32 rva, bool virt) {
+	ut64 off = probe_map_rva(sections, bin->num_sections, rva, virt);
+	PE_(image_import_directory)
+	dir = { 0 };
+	if (!PE_(read_image_import_directory)(buf, &off, &dir) ||
+		!dir.Name || (!dir.FirstThunk && !dir.Characteristics)) {
+		return false;
+	}
+	ut64 name_off = probe_map_rva(sections, bin->num_sections, dir.Name, virt);
+	if (!is_valid_pe_ascii_name(buf, bin->size, name_off, PE_MEMDUMP_MIN_DLL_NAME_LEN, true)) {
+		return false;
+	}
+	ut32 thunk_rva = dir.Characteristics ? dir.Characteristics : dir.FirstThunk;
+	ut64 thunk_off = probe_map_rva(sections, bin->num_sections, thunk_rva, virt);
+	PE_DWord thunk = 0;
+	if (!RZ_BUF_READ_PE_DWORD_OFFSET(buf, &thunk_off, &thunk) || !thunk) {
+		return false;
+	}
+	if (dir.Characteristics) {
+		if (thunk & ILT_MASK1) {
+			return (thunk & ILT_MASK2) <= UT16_MAX;
+		}
+		ut64 hint_off = probe_map_rva(sections, bin->num_sections, (ut32)thunk, virt);
+		return hint_off + sizeof(PE_Word) < bin->size &&
+			is_valid_pe_ascii_name(buf, bin->size, hint_off + sizeof(PE_Word), PE_MEMDUMP_MIN_SYM_NAME_LEN, false);
+	}
+	return true;
+}
+
+/**
+ * \brief Probes whether the Export Directory resolves cleanly under raw or virtual mapping
+ */
+static bool probe_export_dir(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf,
+	RZ_NONNULL const struct pe_section_t *sections, ut32 rva, bool virt) {
+	ut64 off = probe_map_rva(sections, bin->num_sections, rva, virt);
+	ut8 hdr[PE_IMAGE_SIZEOF_EXPORT_DIRECTORY];
+	if (rz_buf_read_at(buf, off, hdr, sizeof(hdr)) != (st64)sizeof(hdr)) {
+		return false;
+	}
+	ut32 name_rva = rz_read_le32(hdr + PE_EXPORT_DIR_NAME_OFFSET);
+	ut32 num_funcs = rz_read_le32(hdr + PE_EXPORT_DIR_NUM_FUNCS_OFFSET);
+	ut32 num_names = rz_read_le32(hdr + PE_EXPORT_DIR_NUM_NAMES_OFFSET);
+	ut32 addr_funcs = rz_read_le32(hdr + PE_EXPORT_DIR_ADDR_FUNCS_OFFSET);
+	if (!name_rva || !num_funcs || num_funcs > PE_MEMDUMP_MAX_EXPORTS ||
+		num_names > num_funcs || !addr_funcs) {
+		return false;
+	}
+	ut64 func_off = probe_map_rva(sections, bin->num_sections, addr_funcs, virt);
+	if (func_off + (ut64)num_funcs * sizeof(ut32) > bin->size) {
+		return false;
+	}
+	ut64 name_off = probe_map_rva(sections, bin->num_sections, name_rva, virt);
+	return is_valid_pe_ascii_name(buf, bin->size, name_off, PE_MEMDUMP_MIN_DLL_NAME_LEN, false);
+}
+
+/**
+ * \brief Probes whether the CLR (.NET) Directory resolves to a BSJB metadata header
+ */
+static bool probe_clr_dir(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf,
+	RZ_NONNULL const struct pe_section_t *sections, ut32 rva, bool virt) {
+	ut64 off = probe_map_rva(sections, bin->num_sections, rva, virt);
+	ut8 hdr[PE_CLR_HDR_PROBE_SIZE];
+	if (rz_buf_read_at(buf, off, hdr, sizeof(hdr)) != (st64)sizeof(hdr)) {
+		return false;
+	}
+	ut32 cb = rz_read_le32(hdr);
+	ut32 meta_rva = rz_read_le32(hdr + PE_CLR_HDR_METADATA_RVA_OFFSET);
+	if (cb < PE_CLR_COR20_MIN_SIZE || cb > PE_CLR_COR20_MAX_SIZE || !meta_rva) {
+		return false;
+	}
+	ut64 meta_off = probe_map_rva(sections, bin->num_sections, meta_rva, virt);
+	ut32 sig = 0;
+	return rz_buf_read_le32_offset(buf, &meta_off, &sig) && sig == PE_CLR_METADATA_MAGIC;
+}
+
+/**
+ * \brief Probes whether the Debug Directory resolves to a CodeView RSDS/NB10 record
+ */
+static bool probe_debug_dir(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf,
+	RZ_NONNULL const struct pe_section_t *sections, ut32 rva, ut32 size, bool virt) {
+	if (size < PE_IMAGE_SIZEOF_DEBUG_DIRECTORY) {
+		return false;
+	}
+	ut64 off = probe_map_rva(sections, bin->num_sections, rva, virt);
+	ut8 hdr[PE_IMAGE_SIZEOF_DEBUG_DIRECTORY];
+	if (rz_buf_read_at(buf, off, hdr, sizeof(hdr)) != (st64)sizeof(hdr)) {
+		return false;
+	}
+	ut32 type = rz_read_le32(hdr + PE_DEBUG_DIR_TYPE_OFFSET);
+	ut32 addr_raw = rz_read_le32(hdr + PE_DEBUG_DIR_ADDR_RAW_OFFSET);
+	ut32 ptr_raw = rz_read_le32(hdr + PE_DEBUG_DIR_PTR_RAW_OFFSET);
+	ut64 cv_off = virt ? (ut64)addr_raw : (ut64)ptr_raw;
+	if (type != IMAGE_DEBUG_TYPE_CODEVIEW || !cv_off) {
+		return false;
+	}
+	ut32 sig = 0;
+	return rz_buf_read_le32_offset(buf, &cv_off, &sig) &&
+		(sig == PE_CV_RSDS_MAGIC || sig == PE_CV_NB10_MAGIC);
+}
+
+/**
+ * \brief Probes whether the Base Relocation Directory resolves to a valid page-aligned block
+ */
+static bool probe_reloc_dir(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf,
+	RZ_NONNULL const struct pe_section_t *sections, ut32 rva, ut32 size, bool virt) {
+	if (size < PE_RELOC_BLOCK_HDR_SIZE) {
+		return false;
+	}
+	ut64 off = probe_map_rva(sections, bin->num_sections, rva, virt);
+	ut8 hdr[PE_RELOC_BLOCK_HDR_SIZE];
+	if (rz_buf_read_at(buf, off, hdr, sizeof(hdr)) != (st64)sizeof(hdr)) {
+		return false;
+	}
+	ut32 page_rva = rz_read_le32(hdr);
+	ut32 block_size = rz_read_le32(hdr + sizeof(ut32));
+	ut32 img_size = bin->optional_header->SizeOfImage;
+	return block_size >= PE_RELOC_BLOCK_HDR_SIZE &&
+		(block_size & 1) == 0 &&
+		block_size <= size &&
+		off + block_size <= bin->size &&
+		page_rva > 0 &&
+		page_rva < img_size &&
+		(page_rva & PE_PAGE_OFFSET_MASK) == 0;
+}
+
+/**
+ * \brief Detects whether a PE buffer is laid out in virtual (memory-mapped) layout
+ * \param bin The PE object with parsed headers and section headers
+ * \param buf The input buffer
+ * \param sections The initially parsed raw-layout section array
+ * \return true when the buffer contains a virtual-mapped PE memory dump
+ */
+static bool pe_is_memdump_layout(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf,
+	RZ_NONNULL const struct pe_section_t *sections) {
+	if (!bin->optional_header || !bin->data_directory || bin->num_sections < 1) {
+		return false;
+	}
+	const PE_(image_section_header) *shdr = bin->section_header;
+	bool has_layout_diff = false;
+	for (int i = 0; i < bin->num_sections; i++) {
+		if (!shdr[i].VirtualAddress) {
+			continue;
+		}
+		if (shdr[i].PointerToRawData != shdr[i].VirtualAddress ||
+			(shdr[i].SizeOfRawData == 0 && shdr[i].Misc.VirtualSize > 0 && shdr[i].VirtualAddress < bin->size)) {
+			has_layout_diff = true;
+			break;
+		}
+	}
+	if (!has_layout_diff) {
+		return false;
+	}
+
+	// Phase 1: probe distinguishing data directories under raw vs virtual mapping
+	int raw_score = 0;
+	int virt_score = 0;
+	const PE_(image_data_directory) *dd = bin->data_directory;
+
+	if (dd[PE_IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress) {
+		ut32 rva = dd[PE_IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+		if (section_rva_to_raw_paddr(sections, bin->num_sections, rva) != rva) {
+			raw_score += probe_import_dir(bin, buf, sections, rva, false) ? 1 : 0;
+			virt_score += probe_import_dir(bin, buf, sections, rva, true) ? 1 : 0;
+		}
+	}
+	if (dd[PE_IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress) {
+		ut32 rva = dd[PE_IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
+		if (section_rva_to_raw_paddr(sections, bin->num_sections, rva) != rva) {
+			raw_score += probe_export_dir(bin, buf, sections, rva, false) ? 1 : 0;
+			virt_score += probe_export_dir(bin, buf, sections, rva, true) ? 1 : 0;
+		}
+	}
+	if (dd[PE_IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR].VirtualAddress) {
+		ut32 rva = dd[PE_IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR].VirtualAddress;
+		if (section_rva_to_raw_paddr(sections, bin->num_sections, rva) != rva) {
+			raw_score += probe_clr_dir(bin, buf, sections, rva, false) ? 1 : 0;
+			virt_score += probe_clr_dir(bin, buf, sections, rva, true) ? 1 : 0;
+		}
+	}
+	if (dd[PE_IMAGE_DIRECTORY_ENTRY_DEBUG].VirtualAddress) {
+		ut32 rva = dd[PE_IMAGE_DIRECTORY_ENTRY_DEBUG].VirtualAddress;
+		ut32 sz = dd[PE_IMAGE_DIRECTORY_ENTRY_DEBUG].Size;
+		if (section_rva_to_raw_paddr(sections, bin->num_sections, rva) != rva) {
+			raw_score += probe_debug_dir(bin, buf, sections, rva, sz, false) ? 1 : 0;
+			virt_score += probe_debug_dir(bin, buf, sections, rva, sz, true) ? 1 : 0;
+		}
+	}
+	if (dd[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress) {
+		ut32 rva = dd[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress;
+		ut32 sz = dd[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
+		if (section_rva_to_raw_paddr(sections, bin->num_sections, rva) != rva) {
+			raw_score += probe_reloc_dir(bin, buf, sections, rva, sz, false) ? 1 : 0;
+			virt_score += probe_reloc_dir(bin, buf, sections, rva, sz, true) ? 1 : 0;
+		}
+	}
+	if (virt_score > raw_score) {
+		return true;
+	}
+	if (raw_score > 0) {
+		return false;
+	}
+
+	// Phase 2a: all virtual sections have zeroed/out-of-bounds raw pointers while VA bytes exist
+	ut64 hdr_end = RZ_MAX((ut64)bin->optional_header->SizeOfHeaders,
+		bin->section_header_offset + (ut64)bin->num_sections * PE_IMAGE_SIZEOF_SECTION_HEADER);
+	int total_virt_secs = 0;
+	int broken_raw_secs = 0;
+	int populated_virt_secs = 0;
+	for (int i = 0; i < bin->num_sections; i++) {
+		if (!shdr[i].VirtualAddress || (!shdr[i].Misc.VirtualSize && !shdr[i].SizeOfRawData)) {
+			continue;
+		}
+		total_virt_secs++;
+		if (shdr[i].PointerToRawData == 0 || shdr[i].SizeOfRawData == 0 || shdr[i].PointerToRawData >= bin->size) {
+			broken_raw_secs++;
+		}
+		if (shdr[i].VirtualAddress >= hdr_end && shdr[i].VirtualAddress < bin->size &&
+			has_nonzero_bytes(buf, shdr[i].VirtualAddress, bin->size - shdr[i].VirtualAddress)) {
+			populated_virt_secs++;
+		}
+	}
+	if (total_virt_secs > 0 && broken_raw_secs == total_virt_secs && populated_virt_secs > 0) {
+		return true;
+	}
+
+	// Phase 2b: directory-less mapped image matching SizeOfImage with zeroed header gap
+	ut32 sa = bin->optional_header->SectionAlignment;
+	ut32 fa = bin->optional_header->FileAlignment;
+	ut32 img_size = bin->optional_header->SizeOfImage;
+	if (sa >= PE_DEFAULT_PAGE_SIZE && fa < sa && img_size > 0 &&
+		(bin->size == img_size || (bin->size > img_size && (bin->size % PE_DEFAULT_PAGE_SIZE) == 0))) {
+		for (int i = 0; i < bin->num_sections; i++) {
+			if (shdr[i].PointerToRawData > 0 && shdr[i].VirtualAddress > shdr[i].PointerToRawData &&
+				shdr[i].VirtualAddress < bin->size) {
+				ut64 gap_len = RZ_MIN((ut64)PE_MEMDUMP_PROBE_LEN, (ut64)shdr[i].VirtualAddress - shdr[i].PointerToRawData);
+				if (has_nonzero_bytes(buf, shdr[i].PointerToRawData, gap_len) ||
+					!has_nonzero_bytes(buf, shdr[i].VirtualAddress, bin->size - shdr[i].VirtualAddress)) {
+					return false;
+				}
+				ut32 ep_rva = bin->optional_header->AddressOfEntryPoint;
+				if (ep_rva && ep_rva < bin->size) {
+					ut64 ep_raw = section_rva_to_raw_paddr(sections, bin->num_sections, ep_rva);
+					if (ep_raw != ep_rva && ep_raw < bin->size) {
+						size_t ep_len = RZ_MIN((size_t)PE_MEMDUMP_ENTRY_PROBE_LEN, (size_t)(bin->size - ep_rva));
+						size_t raw_len = RZ_MIN((size_t)PE_MEMDUMP_ENTRY_PROBE_LEN, (size_t)(bin->size - ep_raw));
+						if (!has_nonzero_bytes(buf, ep_rva, ep_len) || has_nonzero_bytes(buf, ep_raw, raw_len)) {
+							return false;
+						}
+					}
+				}
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Rewrites parsed sections to 1:1 virtual-mapped offsets for memory dumps
+ */
+static void pe_apply_memdump_sections(RZ_NONNULL const PeObj *bin, RZ_NONNULL struct pe_section_t *sections) {
+	for (int i = 0; !sections[i].last; i++) {
+		ut64 vaddr = sections[i].vaddr;
+		ut64 vsize = sections[i].vsize;
+		if (!sections[i + 1].last && sections[i + 1].vaddr > vaddr && vaddr + vsize > sections[i + 1].vaddr) {
+			vsize = sections[i + 1].vaddr - vaddr;
+		}
+		sections[i].vsize = vsize;
+		sections[i].paddr = vaddr;
+		sections[i].size = vaddr < bin->size ? RZ_MIN(vsize, bin->size - vaddr) : 0;
+	}
+}
+
 RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	struct pe_section_t *sections = NULL;
 	PE_(image_section_header) * shdr;
@@ -301,6 +656,11 @@ RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *
 		j++;
 	}
 	sections[j].last = 1;
+	if (pe_is_memdump_layout(bin, buf, sections)) {
+		bin->is_memdump = true;
+		pe_apply_memdump_sections(bin, sections);
+		RZ_LOG_INFO("pe: detected virtual-mapped memory dump layout\n");
+	}
 	return sections;
 }
 
@@ -314,7 +674,7 @@ RZ_IPI bool PE_(bin_pe_init_sections)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 		rz_sys_perror("malloc (section header)");
 		goto out_error;
 	}
-	bin->section_header_offset = bin->dos_header->e_lfanew + 4 + PE_IMAGE_SIZEOF_FILE_HEADER +
+	bin->section_header_offset = bin->nt_header_offset + PE_NT_SIGNATURE_FIELD_SIZE + PE_IMAGE_SIZEOF_FILE_HEADER +
 		bin->nt_headers->file_header.SizeOfOptionalHeader;
 	int valid_sections = 0;
 	for (size_t i = 0; i < bin->num_sections; i++) {
