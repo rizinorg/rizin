@@ -103,6 +103,7 @@ rz_bin_sources = [
   'dbginfo.c',
   'filter.c',
   'golang.c',
+  'rust.c',
   'relocs_patch.c',
   'stabs.c',
   'p/bin_any.c',

@@ -277,6 +277,23 @@ RZ_IPI bool rz_bin_object_process_plugin_data(RZ_NONNULL RzBinFile *bf, RZ_NONNU
 				free(o->info->compiler);
 				o->info->compiler = go_compiler;
 			}
+		} else {
+			char *rust_compiler = rz_bin_file_rust_compiler(bf);
+			if (rust_compiler) {
+				o->info->lang = "rust";
+				o->lang = RZ_BIN_LANGUAGE_RUST;
+				if (RZ_STR_ISNOTEMPTY(o->info->compiler) && !strstr(o->info->compiler, "rustc")) {
+					char *merge = rz_str_newf("%s %s", rust_compiler, o->info->compiler);
+					free(o->info->compiler);
+					free(rust_compiler);
+					o->info->compiler = merge;
+				} else if (RZ_STR_ISEMPTY(o->info->compiler)) {
+					free(o->info->compiler);
+					o->info->compiler = rust_compiler;
+				} else {
+					free(rust_compiler);
+				}
+			}
 		}
 	}
 

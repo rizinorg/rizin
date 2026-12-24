@@ -5539,6 +5539,15 @@ RZ_API void rz_core_analysis_type_init(RzCore *core) {
 	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	rz_type_db_init(typedb, types_dir, analysis_arch, bits, os);
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
+	if (obj && RZ_BIN_LANGUAGE_MASK(obj->lang) == RZ_BIN_LANGUAGE_RUST && (bits == 32 || bits == 64)) {
+		char tmp[64];
+		char *dbpath = rz_file_path_join(types_dir, rz_strf(tmp, "types-rust-%d.sdb", bits));
+		if (dbpath) {
+			rz_type_db_load_sdb(typedb, dbpath);
+			free(dbpath);
+		}
+	}
 	free(types_dir);
 }
 

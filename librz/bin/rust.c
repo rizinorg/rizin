@@ -1,0 +1,319 @@
+// SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+#include <rz_bin.h>
+#include <rz_util/rz_json.h>
+#include "i/private.h"
+
+#define RUST_SCAN_CHUNK_SZ           65536
+#define RUST_SCAN_OVERLAP            64
+#define RUST_MAX_COMMENT_SIZE        (256 * 1024)
+#define RUST_MAX_RODATA_SCAN_SIZE    (16 * 1024 * 1024)
+#define RUST_COMMIT_HASH_LEN         40
+#define RUST_MAX_VERSION_LEN         128
+#define RUST_AUDITABLE_MAX_RAW_SIZE  (4 * 1024 * 1024)
+#define RUST_AUDITABLE_MAX_JSON_SIZE (16 * 1024 * 1024)
+
+/**
+ * \brief Frees an \ref RzBinRustCrate entry.
+ * \param crate Entry to free (NULL-safe)
+ */
+RZ_API void rz_bin_rust_crate_free(RZ_NULLABLE RzBinRustCrate *crate) {
+	if (!crate) {
+		return;
+	}
+	free(crate->name);
+	free(crate->version);
+	free(crate->source);
+	free(crate->kind);
+	free(crate);
+}
+
+static int compare_rust_crate(const RzBinRustCrate *a, const RzBinRustCrate *b, void *user) {
+	(void)user;
+	int c = strcmp(a->name ? a->name : "", b->name ? b->name : "");
+	if (c != 0) {
+		return c;
+	}
+	return strcmp(a->version ? a->version : "", b->version ? b->version : "");
+}
+
+static bool is_lower_hex_str(const ut8 *p, size_t len) {
+	for (size_t i = 0; i < len; i++) {
+		ut8 c = p[i];
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool is_rust_auditable_section_name(const char *name) {
+	if (RZ_STR_ISEMPTY(name)) {
+		return false;
+	}
+	return RZ_STR_EQ(name, ".dep-v0") || rz_str_endswith(name, ".__dep_v0") || RZ_STR_EQ(name, "__dep_v0");
+}
+
+static bool is_rust_rodata_section_name(const char *name) {
+	if (RZ_STR_ISEMPTY(name)) {
+		return false;
+	}
+	return RZ_STR_EQ(name, ".rdata") || RZ_STR_EQ(name, ".rodata") ||
+		rz_str_endswith(name, ".__const") || rz_str_endswith(name, ".__cstring") ||
+		RZ_STR_EQ(name, "__const") || RZ_STR_EQ(name, "__cstring");
+}
+
+static RZ_OWN char *scan_buf_for_rustc_version(const ut8 *buf, size_t len) {
+	static const char marker[] = "rustc version ";
+	const size_t mlen = sizeof(marker) - 1;
+	if (len < mlen + 3) {
+		return NULL;
+	}
+	for (size_t i = 0; i + mlen < len; i++) {
+		if (memcmp(buf + i, marker, mlen) != 0) {
+			continue;
+		}
+		size_t end = i + mlen;
+		while (end < len && end - i < RUST_MAX_VERSION_LEN &&
+			buf[end] >= 0x20 && buf[end] < 0x7f) {
+			end++;
+		}
+		if (end > i + mlen && buf[i + mlen] >= '0' && buf[i + mlen] <= '9') {
+			return rz_str_ndup((const char *)(buf + i), end - i);
+		}
+	}
+	return NULL;
+}
+
+static RZ_OWN char *scan_section_for_rustc_commit(RzBinFile *bf, const RzBinSection *sec) {
+	if (!sec || sec->size < 7 + RUST_COMMIT_HASH_LEN + 1 || sec->size > RUST_MAX_RODATA_SCAN_SIZE) {
+		return NULL;
+	}
+	ut8 *buf = malloc(RUST_SCAN_CHUNK_SZ);
+	if (!buf) {
+		return NULL;
+	}
+	ut64 cur = sec->paddr;
+	ut64 end = sec->paddr + sec->size;
+	char *result = NULL;
+	while (cur < end && !result) {
+		size_t to_read = (size_t)RZ_MIN(end - cur, (ut64)RUST_SCAN_CHUNK_SZ);
+		st64 nr = rz_buf_read_at(bf->buf, cur, buf, to_read);
+		if (nr < 7 + RUST_COMMIT_HASH_LEN + 1) {
+			break;
+		}
+		size_t avail = (size_t)nr;
+		for (size_t i = 0; i + 7 + RUST_COMMIT_HASH_LEN + 1 <= avail; i++) {
+			bool is_unix = buf[i] == '/' && memcmp(buf + i, "/rustc/", 7) == 0;
+			bool is_win = !is_unix && buf[i] == '\\' && memcmp(buf + i, "\\rustc\\", 7) == 0;
+			if (!is_unix && !is_win) {
+				continue;
+			}
+			const ut8 *hash = buf + i + 7;
+			ut8 term = hash[RUST_COMMIT_HASH_LEN];
+			if ((term == '/' || term == '\\') && is_lower_hex_str(hash, RUST_COMMIT_HASH_LEN)) {
+				char hex[RUST_COMMIT_HASH_LEN + 1];
+				memcpy(hex, hash, RUST_COMMIT_HASH_LEN);
+				hex[RUST_COMMIT_HASH_LEN] = '\0';
+				result = rz_str_newf("rustc (commit %s)", hex);
+				break;
+			}
+		}
+		if (cur + avail >= end) {
+			break;
+		}
+		cur += avail > RUST_SCAN_OVERLAP ? avail - RUST_SCAN_OVERLAP : avail;
+	}
+	free(buf);
+	return result;
+}
+
+/**
+ * \brief Detects the `rustc` compiler version, commit hash, or `cargo-auditable` marker for a binary.
+ * \param bf RzBinFile to inspect
+ * \return Owned compiler string (e.g. `rustc version 1.91.0 (...)` or `rustc (commit <sha1>)`), or NULL
+ */
+RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o && bf->buf, NULL);
+	const char *plugname = bf->o->plugin ? bf->o->plugin->name : NULL;
+	if (!plugname || (strcmp(plugname, "pe") && strcmp(plugname, "pe64") && strcmp(plugname, "elf") && strcmp(plugname, "elf64") && strcmp(plugname, "mach0") && strcmp(plugname, "mach064"))) {
+		return NULL;
+	}
+
+	RzPVector *sections = rz_bin_object_get_sections(bf->o);
+	if (!sections) {
+		return NULL;
+	}
+
+	char *compiler = NULL;
+	bool has_auditable = false;
+	void **it;
+
+	// 1. Prefer exact `rustc version ...` from ELF `.comment`.
+	rz_pvector_foreach (sections, it) {
+		const RzBinSection *sec = *it;
+		if (!sec || !sec->name) {
+			continue;
+		}
+		if (is_rust_auditable_section_name(sec->name)) {
+			has_auditable = true;
+		}
+		if (!compiler && RZ_STR_EQ(sec->name, ".comment") && sec->size > 0 && sec->size <= RUST_MAX_COMMENT_SIZE) {
+			ut8 *buf = malloc((size_t)sec->size);
+			if (buf) {
+				st64 nr = rz_buf_read_at(bf->buf, sec->paddr, buf, (size_t)sec->size);
+				if (nr > 0) {
+					compiler = scan_buf_for_rustc_version(buf, (size_t)nr);
+				}
+				free(buf);
+			}
+		}
+	}
+
+	// 2. Fallback to `/rustc/<40-hex-commit>/` embedded in read-only data sections.
+	if (!compiler) {
+		rz_pvector_foreach (sections, it) {
+			const RzBinSection *sec = *it;
+			if (!sec || sec->is_segment || !is_rust_rodata_section_name(sec->name)) {
+				continue;
+			}
+			compiler = scan_section_for_rustc_commit(bf, sec);
+			if (compiler) {
+				break;
+			}
+		}
+	}
+
+	if (!compiler && has_auditable) {
+		compiler = rz_str_dup("rustc (cargo-auditable)");
+	}
+
+	rz_pvector_free(sections);
+	return compiler;
+}
+
+/**
+ * \brief Parses a decompressed `cargo-auditable` `.dep-v0` JSON manifest into crate entries.
+ * \param json_str NUL-terminated JSON string with a top-level `"packages"` array
+ * \return Owned sorted RzPVector of \ref RzBinRustCrate*, or NULL on parse failure
+ */
+RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_rust_parse_auditable_json(RZ_NONNULL const char *json_str) {
+	rz_return_val_if_fail(json_str, NULL);
+	char *mut = rz_str_dup(json_str);
+	if (!mut) {
+		return NULL;
+	}
+	RzJson *root = rz_json_parse(mut);
+	if (!root || root->type != RZ_JSON_OBJECT) {
+		rz_json_free(root);
+		free(mut);
+		return NULL;
+	}
+	const RzJson *packages = rz_json_get(root, "packages");
+	if (!packages || packages->type != RZ_JSON_ARRAY) {
+		rz_json_free(root);
+		free(mut);
+		return NULL;
+	}
+	RzPVector *crates = rz_pvector_new((RzPVectorFree)rz_bin_rust_crate_free);
+	if (!crates) {
+		rz_json_free(root);
+		free(mut);
+		return NULL;
+	}
+	for (const RzJson *pkg = packages->children.first; pkg; pkg = pkg->next) {
+		if (pkg->type != RZ_JSON_OBJECT) {
+			continue;
+		}
+		const RzJson *jname = rz_json_get(pkg, "name");
+		const RzJson *jver = rz_json_get(pkg, "version");
+		if (!jname || jname->type != RZ_JSON_STRING || RZ_STR_ISEMPTY(jname->str_value)) {
+			continue;
+		}
+		RzBinRustCrate *crate = RZ_NEW0(RzBinRustCrate);
+		if (!crate) {
+			break;
+		}
+		crate->name = rz_str_dup(jname->str_value);
+		if (jver && jver->type == RZ_JSON_STRING && RZ_STR_ISNOTEMPTY(jver->str_value)) {
+			crate->version = rz_str_dup(jver->str_value);
+		}
+		const RzJson *jsrc = rz_json_get(pkg, "source");
+		if (jsrc && jsrc->type == RZ_JSON_STRING && RZ_STR_ISNOTEMPTY(jsrc->str_value)) {
+			crate->source = rz_str_dup(jsrc->str_value);
+		}
+		const RzJson *jkind = rz_json_get(pkg, "kind");
+		if (jkind && jkind->type == RZ_JSON_STRING && RZ_STR_ISNOTEMPTY(jkind->str_value)) {
+			crate->kind = rz_str_dup(jkind->str_value);
+		}
+		if (!crate->name || !rz_pvector_push(crates, crate)) {
+			rz_bin_rust_crate_free(crate);
+			break;
+		}
+	}
+	rz_json_free(root);
+	free(mut);
+	rz_pvector_sort(crates, (RzPVectorComparator)compare_rust_crate, NULL);
+	return crates;
+}
+
+/**
+ * \brief Extracts and parses the zlib-compressed `cargo-auditable` `.dep-v0` crate manifest from a binary.
+ * \param bf RzBinFile containing a `.dep-v0` (ELF/PE) or `__DATA,__dep_v0` (Mach-O) section
+ * \return Owned sorted RzPVector of \ref RzBinRustCrate*, or NULL if no valid `.dep-v0` section exists
+ */
+RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(RZ_NONNULL RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o && bf->buf, NULL);
+	RzPVector *sections = rz_bin_object_get_sections(bf->o);
+	if (!sections) {
+		return NULL;
+	}
+	ut64 paddr = UT64_MAX;
+	ut64 raw_sz = 0;
+	void **it;
+	rz_pvector_foreach (sections, it) {
+		const RzBinSection *sec = *it;
+		if (!sec || sec->is_segment || !is_rust_auditable_section_name(sec->name)) {
+			continue;
+		}
+		if (sec->size > 0 && sec->size <= RUST_AUDITABLE_MAX_RAW_SIZE) {
+			paddr = sec->paddr;
+			raw_sz = sec->vsize > 0 ? RZ_MIN(sec->size, sec->vsize) : sec->size;
+			break;
+		}
+	}
+	rz_pvector_free(sections);
+	if (paddr == UT64_MAX || raw_sz < 2) {
+		return NULL;
+	}
+
+	ut8 *compressed = malloc((size_t)raw_sz);
+	if (!compressed) {
+		return NULL;
+	}
+	st64 nr = rz_buf_read_at(bf->buf, paddr, compressed, (size_t)raw_sz);
+	if (nr < 2) {
+		free(compressed);
+		return NULL;
+	}
+	int dst_len = 0;
+	ut8 *decompressed = rz_inflate(compressed, (int)nr, NULL, &dst_len);
+	free(compressed);
+	if (!decompressed || dst_len <= 0 || dst_len > RUST_AUDITABLE_MAX_JSON_SIZE) {
+		free(decompressed);
+		return NULL;
+	}
+	char *json_str = malloc((size_t)dst_len + 1);
+	if (!json_str) {
+		free(decompressed);
+		return NULL;
+	}
+	memcpy(json_str, decompressed, (size_t)dst_len);
+	json_str[dst_len] = '\0';
+	free(decompressed);
+
+	RzPVector *crates = rz_bin_rust_parse_auditable_json(json_str);
+	free(json_str);
+	return crates;
+}
