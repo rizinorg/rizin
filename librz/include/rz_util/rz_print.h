@@ -104,6 +104,7 @@ typedef struct rz_print_zoom_t {
 	ut64 to;
 	int size;
 	int mode;
+	char *in;
 } RzPrintZoom;
 
 typedef struct rz_print_t {
