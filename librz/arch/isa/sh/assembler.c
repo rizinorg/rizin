@@ -25,9 +25,12 @@ static SHAddrMode sh_pb_get_addrmode(SHParamBuilder pb) {
  */
 static char *sh_op_space_params(const char *buffer) {
 	char *spaced = rz_str_dup(buffer);
+	if (!spaced) {
+		return NULL;
+	}
 	bool inside_paren = false;
 
-	for (ut8 i = 0; spaced[i] != '\0'; i++) {
+	for (size_t i = 0; spaced[i] != '\0'; i++) {
 		switch (spaced[i]) {
 		// there won't be nested parens so the logic is trivial
 		case '(':

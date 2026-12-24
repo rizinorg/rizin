@@ -712,3 +712,12 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm sh overlong line does not loop infinitely
+TOOL=rz-asm
+ARGS=-a sh
+FILE=mov r0,                                                                                                                                                                                                                                                                         r1
+EXPECT=<<EOF
+0361
+EOF
+RUN
