@@ -37,7 +37,7 @@ struct rz_bin_te_string_t {
 struct rz_bin_te_obj_t {
 	TE_image_file_header *header;
 	TE_image_section_header *section_header;
-	int size;
+	ut64 size;
 	int endian;
 	const char *file;
 	RzBuffer *b;

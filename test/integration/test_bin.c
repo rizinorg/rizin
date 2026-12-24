@@ -361,7 +361,6 @@ bool test_rz_bin_plugin_destroy_and_sections(void) {
 		{ "bins/pebble/pebble-app.bin", "pebble", false, false },
 		{ "bins/nro/appstore.nro", "nro", false, false },
 		{ "bins/fuzzed/CVE-2022-0139", "te", false, false },
-		{ "bins/fuzzed/hang_1.dms", "te", false, false },
 		{ "bins/dol/sqrxz4-gc.dol", "dol", false, false },
 		{ "bins/pef/Test1", "pef", false, false },
 		{ "bins/snes/speed_test_v51.sfc", "sfc", false, false },
@@ -401,6 +400,20 @@ bool test_rz_bin_plugin_destroy_and_sections(void) {
 		}
 		rz_bin_file_delete(bin, bf);
 	}
+
+	// bins/fuzzed/hang_1.dms is a 4-byte "VZ\x10\x00" file shorter than
+	// sizeof(TE_image_file_header): auto-detect must fall back to "any",
+	// while forcing "te" must fail cleanly without a NULL bin_obj.
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	RzBinFile *te_any = rz_bin_open(bin, "bins/fuzzed/hang_1.dms", &opt);
+	mu_assert_notnull(te_any, "hang_1.dms auto-detect");
+	mu_assert_notnull(te_any->o, "hang_1.dms bin object");
+	mu_assert_streq(te_any->o->plugin->name, "any", "truncated VZ falls back to any");
+	rz_bin_file_delete(bin, te_any);
+
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.pluginname = "te";
+	mu_assert_null(rz_bin_open(bin, "bins/fuzzed/hang_1.dms", &opt), "forced te rejects truncated VZ");
 
 	// Patch NRO mod_memoffset on a copy of bins/nro/appstore.nro to trigger
 	// ut32 wraparound on mod0 + 8 < bufsz and verify mod0sz error-path cleanup.
@@ -1162,6 +1175,184 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+bool test_rz_bin_te_section_stripped_delta_underflow(void) {
+	ut8 te_data[40 + 2 * 40] = { 0 };
+	te_data[0] = 'V';
+	te_data[1] = 'Z';
+	rz_write_le16(te_data + 2, 0x014c); // I386
+	te_data[4] = 2; // NumberOfSections
+	te_data[5] = 0x0b; // EFI_BOOT_SERVICE_DRIVER
+	rz_write_le16(te_data + 6, 0x0108); // StrippedSize (delta = 0x108 - 0x28 = 0xe0)
+	rz_write_le32(te_data + 8, 0x01e0); // AddressOfEntryPoint
+	rz_write_le32(te_data + 12, 0x01e0); // BaseOfCode
+
+	// Section 0: VirtualAddress and PointerToRawData below delta must clamp to 0
+	memcpy(te_data + 40, ".bad", 4);
+	rz_write_le32(te_data + 48, 0x10); // VirtualSize
+	rz_write_le32(te_data + 52, 0x20); // VirtualAddress < delta
+	rz_write_le32(te_data + 56, 0x10); // SizeOfRawData
+	rz_write_le32(te_data + 60, 0x10); // PointerToRawData < delta
+	rz_write_le32(te_data + 76, 0x60000020); // Characteristics
+
+	// Section 1: VirtualAddress and PointerToRawData >= delta subtract delta normally
+	memcpy(te_data + 80, ".text", 5);
+	rz_write_le32(te_data + 88, 0x10); // VirtualSize
+	rz_write_le32(te_data + 92, 0x01e0); // VirtualAddress
+	rz_write_le32(te_data + 96, 0x10); // SizeOfRawData
+	rz_write_le32(te_data + 100, 0x0130); // PointerToRawData
+	rz_write_le32(te_data + 116, 0x60000020); // Characteristics
+
+	RzBuffer *buf = rz_buf_new_with_bytes(te_data, sizeof(te_data));
+	mu_assert_notnull(buf, "te buffer");
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "te_underflow.efi";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open te buffer");
+	mu_assert_notnull(bf->o, "te bin object");
+	mu_assert_streq(bf->o->plugin->name, "te", "te plugin selected");
+
+	RzPVector /*<RzBinSection *>*/ *secs = bf->o->plugin->sections(bf);
+	mu_assert_notnull(secs, "te sections");
+	mu_assert_eq(rz_pvector_len(secs), 2, "two sections");
+	RzBinSection *s0 = rz_pvector_at(secs, 0);
+	RzBinSection *s1 = rz_pvector_at(secs, 1);
+	mu_assert_streq(s0->name, ".bad", "first section name");
+	mu_assert_eq(s0->vaddr, 0, "underflowing vaddr clamped to 0");
+	mu_assert_eq(s0->paddr, 0, "underflowing paddr clamped to 0");
+	mu_assert_streq(s1->name, ".text", "second section name");
+	mu_assert_eq(s1->vaddr, 0x100, "valid vaddr minus delta");
+	mu_assert_eq(s1->paddr, 0x50, "valid paddr minus delta");
+
+	rz_pvector_free(secs);
+	rz_bin_file_delete(bin, bf);
+	rz_bin_free(bin);
+	rz_buf_free(buf);
+	mu_end;
+}
+
+bool test_rz_bin_te_stripped_delta_and_main_paddr(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+
+	// 1. StrippedSize < sizeof(TE_image_file_header) (0x10 < 0x28): delta clamps to 0.
+	ut8 te_small[40 + 40] = { 0 };
+	te_small[0] = 'V';
+	te_small[1] = 'Z';
+	rz_write_le16(te_small + 2, 0x014c); // I386
+	te_small[4] = 1; // NumberOfSections
+	te_small[5] = 0x0b; // EFI_BOOT_SERVICE_DRIVER
+	rz_write_le16(te_small + 6, 0x10); // StrippedSize < sizeof(TE_image_file_header)
+	rz_write_le32(te_small + 8, 0x100); // AddressOfEntryPoint
+	rz_write_le32(te_small + 12, 0x100); // BaseOfCode
+	memcpy(te_small + 40, ".text", 5);
+	rz_write_le32(te_small + 48, 0x20); // VirtualSize
+	rz_write_le32(te_small + 52, 0x100); // VirtualAddress
+	rz_write_le32(te_small + 56, 0x20); // SizeOfRawData
+	rz_write_le32(te_small + 60, 0x50); // PointerToRawData
+	rz_write_le32(te_small + 76, 0x60000020); // Characteristics
+
+	RzBuffer *buf = rz_buf_new_with_bytes(te_small, sizeof(te_small));
+	mu_assert_notnull(buf, "te_small buffer");
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "te_small_stripped.efi";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open te_small");
+	RzPVector /*<RzBinAddr *>*/ *entries = bf->o->plugin->entries(bf);
+	mu_assert_notnull(entries, "te_small entries");
+	mu_assert_eq(rz_pvector_len(entries), 1, "one entry");
+	RzBinAddr *ep = rz_pvector_at(entries, 0);
+	mu_assert_eq(ep->vaddr, 0x100, "delta clamped to 0 preserves entry vaddr");
+	mu_assert_eq(ep->paddr, 0x50, "delta clamped to 0 preserves entry paddr");
+	rz_pvector_free(entries);
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	// 2. AddressOfEntryPoint < stripped delta: entry vaddr clamps to 0 and falls back to ImageBase.
+	ut8 te_ep_under[40 + 40] = { 0 };
+	te_ep_under[0] = 'V';
+	te_ep_under[1] = 'Z';
+	rz_write_le16(te_ep_under + 2, 0x014c);
+	te_ep_under[4] = 1;
+	te_ep_under[5] = 0x0b;
+	rz_write_le16(te_ep_under + 6, 0x0108); // delta = 0xe0
+	rz_write_le32(te_ep_under + 8, 0x20); // AddressOfEntryPoint < delta
+	rz_write_le32(te_ep_under + 12, 0x100);
+	rz_write_le64(te_ep_under + 16, 0x400000); // ImageBase fallback
+	memcpy(te_ep_under + 40, ".text", 5);
+	rz_write_le32(te_ep_under + 48, 0x20);
+	rz_write_le32(te_ep_under + 52, 0x01e0);
+	rz_write_le32(te_ep_under + 56, 0x20);
+	rz_write_le32(te_ep_under + 60, 0x0130);
+	rz_write_le32(te_ep_under + 76, 0x60000020);
+
+	buf = rz_buf_new_with_bytes(te_ep_under, sizeof(te_ep_under));
+	mu_assert_notnull(buf, "te_ep_under buffer");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "te_ep_underflow.efi";
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open te_ep_under");
+	entries = bf->o->plugin->entries(bf);
+	mu_assert_notnull(entries, "te_ep_under entries");
+	mu_assert_eq(rz_pvector_len(entries), 1, "one entry");
+	ep = rz_pvector_at(entries, 0);
+	mu_assert_eq(ep->vaddr, 0x400000, "underflowing entry falls back to ImageBase");
+	rz_pvector_free(entries);
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	// 3. Full entry buffer (>= 372 bytes): verify main detection both without and with CALL rel32 at +367.
+	ut8 te_full[40 + 40 + 560] = { 0 };
+	te_full[0] = 'V';
+	te_full[1] = 'Z';
+	rz_write_le16(te_full + 2, 0x014c);
+	te_full[4] = 1;
+	te_full[5] = 0x0b;
+	rz_write_le16(te_full + 6, 40); // delta = 0
+	rz_write_le32(te_full + 8, 0x1000); // AddressOfEntryPoint
+	rz_write_le32(te_full + 12, 0x1000);
+	memcpy(te_full + 40, ".text", 5);
+	rz_write_le32(te_full + 48, 560);
+	rz_write_le32(te_full + 52, 0x1000);
+	rz_write_le32(te_full + 56, 560);
+	rz_write_le32(te_full + 60, 80); // code starts immediately after headers
+	rz_write_le32(te_full + 76, 0x60000020);
+
+	buf = rz_buf_new_with_bytes(te_full, sizeof(te_full));
+	mu_assert_notnull(buf, "te_full_nocall buffer");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "te_full_nocall.efi";
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open te_full_nocall");
+	RzBinAddr *main_sym = bf->o->plugin->binsym(bf, RZ_BIN_SPECIAL_SYMBOL_MAIN);
+	mu_assert_notnull(main_sym, "te_full_nocall main_sym");
+	mu_assert_eq(main_sym->vaddr, 0, "no CALL opcode at +367 returns 0");
+	free(main_sym);
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	te_full[80 + 367] = 0xe8;
+	rz_write_le32(te_full + 80 + 368, 0x10);
+	buf = rz_buf_new_with_bytes(te_full, sizeof(te_full));
+	mu_assert_notnull(buf, "te_full_call buffer");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "te_full_call.efi";
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open te_full_call");
+	main_sym = bf->o->plugin->binsym(bf, RZ_BIN_SPECIAL_SYMBOL_MAIN);
+	mu_assert_notnull(main_sym, "te_full_call main_sym");
+	mu_assert_eq(main_sym->vaddr, 0x1000 + 367 + 5 + 0x10, "CALL rel32 at +367 resolves main");
+	free(main_sym);
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	rz_bin_free(bin);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1370,8 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_te_section_stripped_delta_underflow);
+	mu_run_test(test_rz_bin_te_stripped_delta_and_main_paddr);
 	return tests_passed != tests_run;
 }
 

@@ -47,3 +47,33 @@ CMDS=iH
 EXPECT=<<EOF
 EOF
 RUN
+
+NAME=TE: forced plugin rejects non-TE file
+FILE=hex://41414141
+ARGS=-F te
+CMDS=iI
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Failed to read TE_image_file_header.NumberOfSections
+WARNING: File is not TE
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=TE: minimal valid TE header loads with stripped-delta entrypoint
+FILE=hex://565a4c01010b0801e0010000e00100000000000000000000000000000000000000000000000000002e7465787400000010000000e0010000100000003001000000000000000000000000000020000060
+CMDS=<<EOF
+iI~arch
+iI~bintype
+iI~bits
+iI~endian
+ie~program
+EOF
+EXPECT=<<EOF
+arch     x86
+bintype  te
+bits     32
+endian   LE
+0x00000100 0x00000050 ---------- ---------- program
+EOF
+RUN
