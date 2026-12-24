@@ -6283,6 +6283,117 @@ RZ_IPI RzCmdStatus rz_print_analysis_details_handler(RzCore *core, int argc, con
 	return RZ_CMD_STATUS_OK;
 }
 
+static void parse_api_hash_opts(RzCore *core, int argc, const char **argv, int first_opt,
+	RzCoreApiHashOptions *opts) {
+	memset(opts, 0, sizeof(*opts));
+	if (argc > first_opt && RZ_STR_ISNOTEMPTY(argv[first_opt])) {
+		opts->algo = argv[first_opt];
+	}
+	if (argc > first_opt + 1 && RZ_STR_ISNOTEMPTY(argv[first_opt + 1]) &&
+		!RZ_STR_EQ(argv[first_opt + 1], "all") && !RZ_STR_EQ(argv[first_opt + 1], "*")) {
+		opts->dll_filter = argv[first_opt + 1];
+	}
+	if (argc > first_opt + 2) {
+		opts->xor_key = rz_num_math_ut64(core->num, argv[first_opt + 2]);
+	}
+}
+
+static RzAnalysisFunction *api_hash_fcn_in(RzAnalysis *analysis, ut64 addr) {
+	RzList /*<RzAnalysisFunction *>*/ *fcns = rz_analysis_get_functions_in(analysis, addr);
+	RzAnalysisFunction *fcn = fcns ? rz_list_first_val(fcns) : NULL;
+	rz_list_free(fcns);
+	return fcn;
+}
+
+static RzPVector /*<RzCoreApiHashMatch *>*/ *scan_current_fcn_or_block(RzCore *core,
+	const RzCoreApiHashOptions *opts) {
+	RzAnalysisFunction *fcn = api_hash_fcn_in(core->analysis, core->offset);
+	if (fcn) {
+		return rz_core_api_hash_scan_function(core, fcn, opts);
+	}
+	return rz_core_api_hash_scan_range(core, core->offset, core->blocksize, opts);
+}
+
+RZ_IPI RzCmdStatus rz_analyze_api_hash_lookup_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	ut64 hash = rz_num_math_ut64(core->num, argv[1]);
+	RzCoreApiHashOptions opts;
+	parse_api_hash_opts(core, argc, argv, 2, &opts);
+
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = rz_core_api_hash_lookup(core, hash, &opts);
+	if (!matches) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCmdStatus status = rz_core_api_hash_matches_print(core, matches, false, state);
+	rz_pvector_free(matches);
+	return status;
+}
+
+RZ_IPI RzCmdStatus rz_analyze_api_hash_function_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzAnalysisFunction *fcn = api_hash_fcn_in(core->analysis, core->offset);
+	if (!fcn) {
+		RZ_LOG_ERROR("core: cannot find function at 0x%08" PFMT64x "\n", core->offset);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCoreApiHashOptions opts;
+	parse_api_hash_opts(core, argc, argv, 1, &opts);
+
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = rz_core_api_hash_scan_function(core, fcn, &opts);
+	if (!matches) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCmdStatus status = rz_core_api_hash_matches_print(core, matches, true, state);
+	rz_pvector_free(matches);
+	return status;
+}
+
+RZ_IPI RzCmdStatus rz_analyze_api_hash_range_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	ut64 size = core->blocksize;
+	if (argc > 1) {
+		size = rz_num_math_ut64(core->num, argv[1]);
+	}
+	RzCoreApiHashOptions opts;
+	parse_api_hash_opts(core, argc, argv, 2, &opts);
+
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = rz_core_api_hash_scan_range(core, core->offset, size, &opts);
+	if (!matches) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCmdStatus status = rz_core_api_hash_matches_print(core, matches, true, state);
+	rz_pvector_free(matches);
+	return status;
+}
+
+RZ_IPI RzCmdStatus rz_analyze_api_hash_annotate_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzCoreApiHashOptions opts;
+	parse_api_hash_opts(core, argc, argv, 1, &opts);
+
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = scan_current_fcn_or_block(core, &opts);
+	if (!matches) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_core_api_hash_annotate(core, matches);
+	RzCmdStatus status = rz_core_api_hash_matches_print(core, matches, true, state);
+	rz_pvector_free(matches);
+	return status;
+}
+
+RZ_IPI RzCmdStatus rz_analyze_api_hash_commands_handler(RzCore *core, int argc, const char **argv) {
+	RzCoreApiHashOptions opts;
+	parse_api_hash_opts(core, argc, argv, 1, &opts);
+
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = scan_current_fcn_or_block(core, &opts);
+	if (!matches) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_core_api_hash_commands_print(core, matches);
+	rz_pvector_free(matches);
+	return RZ_CMD_STATUS_OK;
+}
+
+RZ_IPI RzCmdStatus rz_analyze_api_hash_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return rz_core_api_hash_algos_print(core, state);
+}
+
 RZ_IPI RzCmdStatus rz_analyze_all_unresolved_jumps_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_analysis_resolve_jumps(core);
 	return RZ_CMD_STATUS_OK;

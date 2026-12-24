@@ -131,8 +131,8 @@ echo
 EOF
 EXPECT=<<EOF
 [?25l[0m[2J[0;0H0> |                                                                                                                    [0m[2J[0;0H0> |
- - analysis.apply.signature:       bool - enables/disables auto-applying signatures to the loaded binary (see also flirt[0J[0m
-          analysis.arch: string,bind - Select the architecture to use                                                   [?25h
+ -  analysis.apihash.db:     string - Path or list of paths to precomputed .rzah API hash databases or directories      
+   analysis.apihash.wordlist:     string - Path to custom API hash wordlist file ('<dll>!<export>' or '<export>' per lin[0J[0m[?25h
 EOF
 RUN
 
