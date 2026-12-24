@@ -820,3 +820,92 @@ ERROR: Class does not exist.
 ERROR: Class does not exist.
 EOF
 RUN
+
+NAME=Delphi 2-2007 VMT/RTTI recovery on real PE (bdc1.ex)
+FILE=bins/pe/bdc1.ex
+CMDS=<<EOF
+avrr
+acl~?
+acbl EFCreateError
+acvl EFCreateError
+acl~EAccessViolation,EFCreateError
+acll~0x00403730,0x00403988,0x0041f748,0x004227e4,0x004227ec
+acvl TInterfacedObject
+CC. @ 0x4011a8
+CC. @ 0x461f10
+tsc TForm1
+EOF
+EXPECT=<<EOF
+188
+EFCreateError:
+     0 EStreamError @ +0x0
+EFCreateError:
+     0 vtable 0x414960 @ +0x0 size:+0x0
+[EAccessViolation: EExternal]
+[EFCreateError: EStreamError]
+ 19 0x0041f748 ---------- DEFAULT    dyn_0xffef
+  4 0x004227e4 ---------- DEFAULT    get_Color
+  5 0x004227ec ---------- DEFAULT    set_Color
+  1 0x00403730 ---------- DESTRUCTOR Destroy
+  8 0x00403988 ---------- VIRTUAL    SafeCallException
+TInterfacedObject:
+     0 vtable 0x401220 @ +0x0 size:+0x0
+     1 vtable 0x4011a8 @ +0x8 size:+0x0
+Delphi interface TInterfacedObject {00000000-0000-0000-C000-000000000046}
+Delphi unit installer_new: class TForm1 : TForm
+struct TForm1 {
+	struct TComboBox *ComboBox1;
+	struct TButton *Button1;
+	struct TMemo *Memo1;
+	struct TImage *Image1;
+	struct TListBox *ListBox1;
+};
+EOF
+RUN
+
+NAME=Delphi 2009+ VMT/RTTI recovery and published methods on real PE (keygen.exe)
+FILE=bins/pe/keygen.exe
+CMDS=<<EOF
+avrr
+acl~?
+acbl TForm3
+acvl TForm3
+acll~Button1Click,Image1Click,Button2Click,0x00404eb0,0x00404f7c,0x004a7210,0x004a7318,0x00457674,0x0045767c
+acvl TMultiReadExclusiveWriteSynchronizer
+CC. @ 0x4183ec
+CC. @ 0x4bf7f8
+tsc TForm3
+EOF
+EXPECT=<<EOF
+243
+TForm3:
+     0 TForm @ +0x0
+TForm3:
+     0 vtable 0x4bf7f8 @ +0x0 size:+0x11c
+  5 0x00457674 ---------- DEFAULT    get_Color
+  6 0x0045767c ---------- DEFAULT    set_Color
+ 20 0x004a7210 ---------- DEFAULT    msg_0x0002
+ 23 0x004a7318 ---------- DEFAULT    dyn_0xfff0
+ 72 0x004bfb7c ---------- DEFAULT Button1Click
+ 73 0x004bffc0 ---------- DEFAULT Image1Click
+ 74 0x004bfc80 ---------- DEFAULT Button2Click
+  1 0x00404eb0 ---------- DESTRUCTOR Destroy
+ 11 0x00404f7c ---------- VIRTUAL    Equals
+TMultiReadExclusiveWriteSynchronizer:
+     0 vtable 0x418484 @ +0x0 size:+0x0
+     1 vtable 0x4183ec @ +0x2c size:+0x0
+Delphi interface TMultiReadExclusiveWriteSynchronizer {7B108C52-1D8F-4CDB-9CDF-57E071193D3F}
+Delphi unit KEYGENME: class TForm3 : TForm
+struct TForm3 {
+	struct TEdit *Edit1;
+	struct TEdit *Edit2;
+	struct TEdit *Edit3;
+	struct TButton *Button1;
+	struct TButton *Button2;
+	struct TLabel *Label1;
+	struct TLabel *Label2;
+	struct TLabel *Label3;
+	struct TImage *Image1;
+};
+EOF
+RUN
