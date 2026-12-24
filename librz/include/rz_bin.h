@@ -439,7 +439,10 @@ struct rz_bin_t {
 	RzHash *hash;
 	RzList /*<char *>*/ *default_hashes; // bin.hashes.default
 	RzBinStringSearchOpt str_search_cfg;
+	ut64 lang_scan_limit; ///< max bytes to scan in read-only sections during language detection (0 disables)
 };
+
+#define RZ_BIN_LANG_SCAN_LIMIT_DEFAULT (8 * 1024 * 1024)
 
 typedef struct rz_bin_xtr_metadata_t {
 	char *arch;
@@ -942,6 +945,7 @@ RZ_API RzPVector /*<RzBinSection *>*/ *rz_bin_sections_of_maps(RzPVector /*<RzBi
 RZ_API RzBinSection *rz_bin_section_new(const char *name);
 RZ_API void rz_bin_section_free(RZ_NULLABLE RzBinSection *bs);
 RZ_API bool rz_bin_section_is_data(RZ_NONNULL const RzBinSection *section);
+RZ_API bool rz_bin_section_is_rodata(RZ_NONNULL const RzBinSection *section);
 RZ_API RZ_OWN char *rz_bin_section_type_to_string(RzBin *bin, ut64 type);
 RZ_API RZ_OWN RzList /*<char *>*/ *rz_bin_section_flag_to_list(RzBin *bin, ut64 flag);
 RZ_API void rz_bin_info_free(RZ_NULLABLE RzBinInfo *rb);
@@ -1062,7 +1066,7 @@ RZ_API ut64 rz_bin_object_p2v(RZ_NONNULL RzBinObject *obj, ut64 paddr);
 RZ_API RzVector /*<ut64>*/ *rz_bin_object_p2v_all(RZ_NONNULL RzBinObject *obj, ut64 paddr);
 RZ_API ut64 rz_bin_object_v2p(RZ_NONNULL RzBinObject *obj, ut64 vaddr);
 
-RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile);
+RZ_API RzBinLanguage rz_bin_language_detect(RZ_NONNULL RzBinFile *binfile);
 RZ_API RzBinLanguage rz_bin_language_to_id(const char *language);
 RZ_API const char *rz_bin_language_to_string(RzBinLanguage language);
 
