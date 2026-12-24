@@ -584,7 +584,7 @@ aaa
 acll
 EOF
 EXPECT=<<EOF
-[Animal]
+[Animal: NSObject]
 nth        addr  vt_offset type    name  
 -----------------------------------------
   1 0x100003e1c ---------- DEFAULT speak
@@ -594,6 +594,7 @@ nth        addr  vt_offset type    name
 -----------------------------------------
   1 0x100003e48 ---------- DEFAULT speak
 
+[NSObject]
 EOF
 RUN
 

@@ -626,21 +626,35 @@ static class_type_info *raw_rtti_parse(RVTableContext *context, ut64 vtable_addr
 	return (class_type_info *)create_vmi_class_type(rtti_vptr, type_name, name_addr, name_unique, vmi_flags, vmi_base_count, vmi_bases, rtti_addr, vtable_addr);
 }
 
-static class_type_info *rtti_itanium_type_info_new(RVTableContext *context, ut64 vtable_addr) {
-	/*
-		vpointer - 2 words | offset to top |
-				   |---------------|
-		vpointer - word    | RTTI pointer  |
-				   |---------------|
-		vpointer   ----->  |  virt_func_0  |
-	*/
-	ut64 rtti_ptr = vtable_addr - VT_WORD_SIZE(context); // RTTI pointer
-	ut64 rtti_addr; // RTTI address
+static bool rtti_itanium_read_rtti_addr(RVTableContext *context, ut64 vtable_addr, bool is_relative, ut64 *out_rtti_addr) {
+	if (!is_relative) {
+		ut64 rtti_ptr = vtable_addr - VT_WORD_SIZE(context);
+		return context->read_addr(context->analysis, rtti_ptr, out_rtti_addr);
+	}
+	if (vtable_addr < 4) {
+		return false;
+	}
+	ut8 tmp[4];
+	if (!context->analysis->iob.read_at(context->analysis->iob.io, vtable_addr - 4, tmp, sizeof(tmp))) {
+		return false;
+	}
+	st32 rel = (st32)(context->analysis->big_endian ? rz_read_be32(tmp) : rz_read_le32(tmp));
+	if (!rel) {
+		return false;
+	}
+	ut64 proxy = vtable_addr + (st64)rel;
+	RzBinSection *sec = context->analysis->binb.get_vsect_at(context->analysis->binb.bin, proxy);
+	if (sec && (!strcmp(sec->name, ".got") || !strcmp(sec->name, ".got.plt"))) {
+		return context->read_addr(context->analysis, proxy, out_rtti_addr);
+	}
+	*out_rtti_addr = proxy;
+	return true;
+}
 
-	if (!context->read_addr(context->analysis, rtti_ptr, &rtti_addr)) {
+static class_type_info *rtti_itanium_parse_at(RVTableContext *context, ut64 rtti_addr, ut64 vtable_addr, bool is_relative) {
+	if (!rtti_addr || rtti_addr == UT64_MAX) {
 		return NULL;
 	}
-
 	RTypeInfoType type = rtti_itanium_type_info_type_from_flag(context, rtti_addr);
 	// If there isn't flag telling us the type of TypeInfo
 	// try to find the flag in it's vtable
@@ -649,8 +663,10 @@ static class_type_info *rtti_itanium_type_info_new(RVTableContext *context, ut64
 		if (!context->read_addr(context->analysis, rtti_addr, &follow)) {
 			return NULL;
 		}
-		follow -= 2 * context->word_size;
-		type = rtti_itanium_type_info_type_from_flag(context, follow);
+		ut64 header_size = is_relative ? (2 * sizeof(ut32)) : (2 * (ut64)context->word_size);
+		if (follow >= header_size) {
+			type = rtti_itanium_type_info_type_from_flag(context, follow - header_size);
+		}
 	}
 
 	if (type == RZ_TYPEINFO_TYPE_UNKNOWN) {
@@ -666,6 +682,33 @@ static class_type_info *rtti_itanium_type_info_new(RVTableContext *context, ut64
 	default:
 		rz_return_val_if_reached(NULL);
 	}
+}
+
+static class_type_info *rtti_itanium_type_info_new_ex(RVTableContext *context, ut64 vtable_addr, bool is_relative) {
+	/*
+		Standard Itanium vtable:
+		vpointer - 2 words | offset to top |
+		vpointer - word    | RTTI pointer  |
+		vpointer   ----->  |  virt_func_0  |
+
+		Clang/LLVM relative C++ ABI vtable:
+		vpointer - 8       | int32 offset_to_top |
+		vpointer - 4       | int32 rtti_proxy_rel|
+		vpointer   ----->  | int32 virt_func_0   |
+	*/
+	ut64 rtti_addr = 0;
+	if (!rtti_itanium_read_rtti_addr(context, vtable_addr, is_relative, &rtti_addr) || !rtti_addr) {
+		return NULL;
+	}
+	return rtti_itanium_parse_at(context, rtti_addr, vtable_addr, is_relative);
+}
+
+static class_type_info *rtti_itanium_type_info_new(RVTableContext *context, ut64 vtable_addr) {
+	class_type_info *cti = rtti_itanium_type_info_new_ex(context, vtable_addr, false);
+	if (!cti) {
+		cti = rtti_itanium_type_info_new_ex(context, vtable_addr, true);
+	}
+	return cti;
 }
 
 static void rtti_itanium_type_info_free(void *info) {
@@ -756,8 +799,12 @@ static void recovery_apply_vtable(RVTableContext *context, const char *class_nam
 	}
 
 	ut64 size = rz_analysis_vtable_info_get_size(context, vtable_info);
+	st64 signed_off = (context->word_size == 4 || vtable_info->is_relative)
+		? (st64)(st32)vtable_info->offset_to_top
+		: (st64)vtable_info->offset_to_top;
+	ut64 vtable_offset = signed_off < 0 ? (0ULL - (ut64)signed_off) : 0;
 
-	RzAnalysisVTable vtable = { .id = NULL, .offset = 0, .size = size, .addr = vtable_info->saddr };
+	RzAnalysisVTable vtable = { .id = NULL, .offset = vtable_offset, .size = size, .addr = vtable_info->saddr };
 	rz_analysis_class_vtable_set(context->analysis, class_name, &vtable);
 	rz_analysis_class_vtable_fini(&vtable);
 
@@ -794,32 +841,63 @@ static void recovery_apply_vtable(RVTableContext *context, const char *class_nam
  * \param context
  * \param cti
  */
-static void add_class_bases(RVTableContext *context, const class_type_info *cti) {
+static void add_class_bases_recursive(RVTableContext *context, const class_type_info *cti, RzSetU *visited_bases, bool is_relative, ut32 depth) {
+	if (!cti || depth > 32) {
+		return;
+	}
 	class_type_info base_info;
 	int i;
 
 	switch (cti->type) {
 	case RZ_TYPEINFO_TYPE_SI_CLASS: {
 		si_class_type_info *si_class = (void *)cti;
-		ut64 base_addr = si_class->base_class_addr;
-		base_addr += VT_WORD_SIZE(context); // offset to name
+		ut64 base_ti_addr = si_class->base_class_addr;
+		ut64 base_addr = base_ti_addr + VT_WORD_SIZE(context); // offset to name
 		if (rtti_itanium_read_type_name(context, base_addr, &base_info)) {
-			// TODO in future, store the RTTI offset from vtable and use it
+			if (!rz_analysis_class_exists(context->analysis, base_info.name)) {
+				rz_analysis_class_create(context->analysis, base_info.name);
+			}
 			RzAnalysisBaseClass base = { .class_name = base_info.name, .offset = 0 };
 			rz_analysis_class_base_set(context->analysis, cti->name, &base);
 			rz_analysis_class_base_fini(&base);
+			if (visited_bases && !rz_set_u_contains(visited_bases, base_ti_addr)) {
+				rz_set_u_add(visited_bases, base_ti_addr);
+				class_type_info *parent_cti = rtti_itanium_parse_at(context, base_ti_addr, 0, is_relative);
+				if (parent_cti) {
+					add_class_bases_recursive(context, parent_cti, visited_bases, is_relative, depth + 1);
+					rtti_itanium_type_info_free(parent_cti);
+				}
+			}
 		}
 	} break;
 	case RZ_TYPEINFO_TYPE_VMI_CLASS: {
 		vmi_class_type_info *vmi_class = (void *)cti;
 		for (i = 0; i < vmi_class->vmi_base_count; i++) {
 			base_class_type_info *base_class_info = vmi_class->vmi_bases + i;
-			ut64 base_addr = base_class_info->base_class_addr + VT_WORD_SIZE(context); // offset to name
+			ut64 base_ti_addr = base_class_info->base_class_addr;
+			ut64 base_addr = base_ti_addr + VT_WORD_SIZE(context); // offset to name
 			if (rtti_itanium_read_type_name(context, base_addr, &base_info)) {
-				// TODO in future, store the RTTI offset from vtable and use it
-				RzAnalysisBaseClass base = { .class_name = base_info.name, .offset = 0 };
+				if (!rz_analysis_class_exists(context->analysis, base_info.name)) {
+					rz_analysis_class_create(context->analysis, base_info.name);
+				}
+				// Itanium ABI __offset_flags: bit 0 = virtual, upper bits (>> 8) = signed offset (or vbase offset if virtual)
+				bool is_virtual = (base_class_info->flags & 0x1) != 0;
+				st64 signed_flags = (context->word_size == 4)
+					? (st64)(st32)base_class_info->flags
+					: (st64)base_class_info->flags;
+				st64 base_offset = signed_flags >> 8;
+				ut64 resolved_offset = (!is_virtual && base_offset > 0) ? (ut64)base_offset : 0;
+				RzAnalysisBaseClass base = { .class_name = base_info.name, .offset = resolved_offset };
 				rz_analysis_class_base_set(context->analysis, cti->name, &base);
 				rz_analysis_class_base_fini(&base);
+				if (visited_bases && !rz_set_u_contains(visited_bases, base_ti_addr)) {
+					rz_set_u_add(visited_bases, base_ti_addr);
+					class_type_info *parent_cti = rtti_itanium_parse_at(context, base_ti_addr, 0, is_relative);
+					if (parent_cti) {
+						add_class_bases_recursive(context, parent_cti, visited_bases, is_relative, depth + 1);
+						rtti_itanium_type_info_free(parent_cti);
+					}
+				}
 			}
 		}
 	} break;
@@ -830,19 +908,32 @@ static void add_class_bases(RVTableContext *context, const class_type_info *cti)
 
 static void detect_constructor_destructor(RzAnalysis *analysis, class_type_info *cti) {
 	RzVector *vec = rz_analysis_class_method_get_all(analysis, cti->name);
+	const char *short_cls = analysis_cpp_unqualified_tail(cti->name);
+	size_t cls_len = strlen(cti->name);
 	RzAnalysisMethod *meth;
 	rz_vector_foreach (vec, meth) {
-		if (!rz_str_cmp(meth->real_name, cti->name, -1)) {
-			meth->method_type = RZ_ANALYSIS_CLASS_METHOD_CONSTRUCTOR;
-			rz_analysis_class_method_set(analysis, cti->name, meth);
+		if (!meth->real_name) {
 			continue;
-		} else if (rz_str_startswith(meth->real_name, "~") && !rz_str_cmp(meth->real_name + 1, cti->name, -1)) {
-			if (meth->method_type == RZ_ANALYSIS_CLASS_METHOD_VIRTUAL) {
+		}
+		const char *mname = analysis_cpp_unqualified_tail(meth->real_name);
+		bool qualifier_ok = true;
+		if (mname > meth->real_name) {
+			size_t qual_len = (size_t)(mname - 2 - meth->real_name);
+			qualifier_ok = qual_len == cls_len && !strncmp(meth->real_name, cti->name, cls_len);
+		}
+		bool is_virtual = meth->method_type == RZ_ANALYSIS_CLASS_METHOD_VIRTUAL || meth->vtable_offset >= 0;
+		if (!is_virtual && (!rz_str_cmp(meth->real_name, cti->name, -1) || (qualifier_ok && !rz_str_cmp(mname, short_cls, -1)))) {
+			meth->method_type = RZ_ANALYSIS_CLASS_METHOD_CONSTRUCTOR;
+			analysis_class_method_set_escaped(analysis, cti->name, meth);
+			continue;
+		} else if ((rz_str_startswith(meth->real_name, "~") && !rz_str_cmp(meth->real_name + 1, cti->name, -1)) ||
+			(qualifier_ok && rz_str_startswith(mname, "~") && !rz_str_cmp(mname + 1, short_cls, -1))) {
+			if (is_virtual) {
 				meth->method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL_DESTRUCTOR;
 			} else {
 				meth->method_type = RZ_ANALYSIS_CLASS_METHOD_DESTRUCTOR;
 			}
-			rz_analysis_class_method_set(analysis, cti->name, meth);
+			analysis_class_method_set_escaped(analysis, cti->name, meth);
 			continue;
 		}
 	}
@@ -854,11 +945,12 @@ RZ_API void rz_analysis_rtti_itanium_recover_all(RVTableContext *context, RzList
 	rtti_list->free = rtti_itanium_type_info_free;
 	// to escape multiple same infos from multiple inheritance
 	RzSetU *unique_rttis = rz_set_u_new();
+	RzSetU *rel_rttis = rz_set_u_new();
 
 	RzListIter *iter;
 	RVTableInfo *vtable;
 	rz_list_foreach (vtables, iter, vtable) {
-		class_type_info *cti = rtti_itanium_type_info_new(context, vtable->saddr);
+		class_type_info *cti = rtti_itanium_type_info_new_ex(context, vtable->saddr, vtable->is_relative);
 		if (!cti) {
 			continue;
 		}
@@ -874,15 +966,20 @@ RZ_API void rz_analysis_rtti_itanium_recover_all(RVTableContext *context, RzList
 			rtti_itanium_type_info_free(cti);
 		} else {
 			rz_set_u_add(unique_rttis, cti->typeinfo_addr);
+			if (vtable->is_relative) {
+				rz_set_u_add(rel_rttis, cti->typeinfo_addr);
+			}
 			rz_list_append(rtti_list, cti);
 		}
 	}
 
 	class_type_info *cti;
 	rz_list_foreach (rtti_list, iter, cti) {
-		add_class_bases(context, cti);
+		add_class_bases_recursive(context, cti, unique_rttis, rz_set_u_contains(rel_rttis, cti->typeinfo_addr), 0);
 	}
 
+	rz_set_u_free(rel_rttis);
+	rz_analysis_rtti_link_symbols_and_ctors(context->analysis, RZ_ANALYSIS_CPP_ABI_ITANIUM);
 	rz_set_u_free(unique_rttis);
 	rz_list_free(rtti_list);
 }

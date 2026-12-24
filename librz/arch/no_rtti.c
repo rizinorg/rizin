@@ -145,6 +145,313 @@ static void xrefs_to_vtables_recursive(RzAnalysis *analysis, RVTableInfo *vtable
 	rz_vector_free(new_addr_vect);
 }
 
+static bool func_calls_delete_or_free(RzAnalysis *analysis, RzAnalysisFunction *fcn) {
+	if (!analysis || !fcn) {
+		return false;
+	}
+	RzList *xrefs = rz_analysis_function_get_xrefs_from(fcn);
+	if (!xrefs) {
+		return false;
+	}
+	bool is_del = false;
+	RzListIter *it;
+	RzAnalysisXRef *xref;
+	rz_list_foreach (xrefs, it, xref) {
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
+			continue;
+		}
+		RzAnalysisFunction *callee = rz_analysis_get_function_at(analysis, xref->to);
+		const char *cname = callee ? callee->name : NULL;
+		if (!cname && analysis->flb.get_at) {
+			RzFlagItem *fi = analysis->flb.get_at(analysis->flb.f, xref->to, false);
+			cname = fi ? fi->name : NULL;
+		}
+		if (cname && (strstr(cname, "operator_delete") || strstr(cname, "operator delete") || strstr(cname, "_Zdl") || strstr(cname, "_Zda") || strstr(cname, "??3@") || strstr(cname, "??_V@") || rz_str_endswith(cname, ".free") || RZ_STR_EQ(cname, "free"))) {
+			is_del = true;
+			break;
+		}
+	}
+	rz_list_free(xrefs);
+	return is_del;
+}
+
+static bool vtable_contains_addr(const RVTableInfo *vtable_info, ut64 addr) {
+	RVTableMethodInfo *vm;
+	rz_vector_foreach (&vtable_info->methods, vm) {
+		if (vm->addr == addr) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool vtable_entries_inside_fcn(const RVTableInfo *vtable_info, RzAnalysisFunction *fcn) {
+	RVTableMethodInfo *vm;
+	rz_vector_foreach (&vtable_info->methods, vm) {
+		if (vm->addr != fcn->addr && rz_analysis_function_contains(fcn, vm->addr)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool op_is_indirect_jmp(ut32 op_type) {
+	ut32 base = op_type & RZ_ANALYSIS_OP_TYPE_MASK;
+	return base == RZ_ANALYSIS_OP_TYPE_UJMP || base == RZ_ANALYSIS_OP_TYPE_MJMP;
+}
+
+static bool op_is_ctrl_flow_end(ut32 op_type) {
+	ut32 base = op_type & RZ_ANALYSIS_OP_TYPE_MASK;
+	return base == RZ_ANALYSIS_OP_TYPE_JMP || base == RZ_ANALYSIS_OP_TYPE_CJMP ||
+		base == RZ_ANALYSIS_OP_TYPE_CALL || base == RZ_ANALYSIS_OP_TYPE_UCALL ||
+		base == RZ_ANALYSIS_OP_TYPE_RET || base == RZ_ANALYSIS_OP_TYPE_TRAP ||
+		base == RZ_ANALYSIS_OP_TYPE_ILL || base == RZ_ANALYSIS_OP_TYPE_UNK;
+}
+
+/**
+ * \brief Check whether a data xref at \p from stores the address \p saddr into an object slot
+ *        (distinguishing vtable pointer writes from jump tables and global pointer loads/compares).
+ */
+static bool xref_stores_vtable_ptr(RzAnalysis *analysis, ut64 from, ut64 saddr) {
+	if (!analysis->iob.read_at || from == UT64_MAX) {
+		return false;
+	}
+	ut8 buf[16];
+	if (!analysis->iob.read_at(analysis->iob.io, from, buf, sizeof(buf))) {
+		return false;
+	}
+	RzAnalysisOp op;
+	rz_analysis_op_init(&op);
+	int len = rz_analysis_op(analysis, &op, from, buf, sizeof(buf),
+		RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+	if (len <= 0) {
+		rz_analysis_op_fini(&op);
+		return false;
+	}
+	ut32 base = op.type & RZ_ANALYSIS_OP_TYPE_MASK;
+	bool direct_imm = (base == RZ_ANALYSIS_OP_TYPE_MOV || base == RZ_ANALYSIS_OP_TYPE_STORE) &&
+		op.val == saddr && op.disp != saddr;
+	if (direct_imm && (base == RZ_ANALYSIS_OP_TYPE_STORE || (op.dst && op.dst->type == RZ_ANALYSIS_VAL_MEM && op.dst->reg))) {
+		rz_analysis_op_fini(&op);
+		return true;
+	}
+	bool addr_load = direct_imm || base == RZ_ANALYSIS_OP_TYPE_LEA || base == RZ_ANALYSIS_OP_TYPE_ADD;
+	char *target_reg = NULL;
+	if (addr_load && op.dst && op.dst->type == RZ_ANALYSIS_VAL_REG && op.dst->reg && op.dst->reg->name) {
+		target_reg = rz_str_dup(op.dst->reg->name);
+	}
+	rz_analysis_op_fini(&op);
+	if (!addr_load) {
+		return false;
+	}
+
+	// Scan a short straight-line window for a store of the computed vtable address.
+	ut64 cur = from + (ut64)len;
+	bool stored = false;
+	for (int i = 0; i < 8; i++) {
+		if (UT64_ADD_OVFCHK(cur, sizeof(buf)) ||
+			!analysis->iob.read_at(analysis->iob.io, cur, buf, sizeof(buf))) {
+			break;
+		}
+		rz_analysis_op_init(&op);
+		int nlen = rz_analysis_op(analysis, &op, cur, buf, sizeof(buf),
+			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+		if (nlen <= 0) {
+			rz_analysis_op_fini(&op);
+			break;
+		}
+		ut32 nbase = op.type & RZ_ANALYSIS_OP_TYPE_MASK;
+		if (op_is_indirect_jmp(op.type)) {
+			rz_analysis_op_fini(&op);
+			free(target_reg);
+			return false;
+		}
+		if (op_is_ctrl_flow_end(op.type)) {
+			rz_analysis_op_fini(&op);
+			break;
+		}
+		bool writes_mem = (nbase == RZ_ANALYSIS_OP_TYPE_STORE) ||
+			(nbase == RZ_ANALYSIS_OP_TYPE_MOV && op.dst &&
+				op.dst->type == RZ_ANALYSIS_VAL_MEM && op.dst->reg);
+		if (writes_mem && (!target_reg || (op.src[0] && op.src[0]->type == RZ_ANALYSIS_VAL_REG && op.src[0]->reg && op.src[0]->reg->name && RZ_STR_EQ(op.src[0]->reg->name, target_reg)))) {
+			stored = true;
+			rz_analysis_op_fini(&op);
+			break;
+		}
+		if (target_reg && op.dst && op.dst->type == RZ_ANALYSIS_VAL_REG &&
+			op.dst->reg && op.dst->reg->name && RZ_STR_EQ(op.dst->reg->name, target_reg) &&
+			nbase != RZ_ANALYSIS_OP_TYPE_ADD) {
+			rz_analysis_op_fini(&op);
+			break;
+		}
+		cur += (ut64)nlen;
+		rz_analysis_op_fini(&op);
+	}
+	free(target_reg);
+	return stored;
+}
+
+/**
+ * \brief Synthesize anonymous classes (class_0x<vtable>), constructors, destructors,
+ *        and constructor-chained base class links for stripped / -fno-rtti binaries.
+ */
+static void no_rtti_synthesize_stripped_classes(RVTableContext *context, RzList /*<RVTableInfo *>*/ *vtables) {
+	RzAnalysis *analysis = context->analysis;
+	HtUP *ctor_to_class = ht_up_new(NULL, free);
+	RzList /*<RzAnalysisFunction *>*/ *ctor_fcns = rz_list_new();
+	if (!ctor_to_class || !ctor_fcns) {
+		ht_up_free(ctor_to_class);
+		rz_list_free(ctor_fcns);
+		return;
+	}
+
+	RzListIter *it;
+	RVTableInfo *vtable_info;
+	rz_list_foreach (vtables, it, vtable_info) {
+		if (rz_vector_empty(&vtable_info->methods)) {
+			continue;
+		}
+		RzList *xrefs = rz_analysis_xrefs_get_to(analysis, vtable_info->saddr);
+		if (!xrefs || rz_list_empty(xrefs)) {
+			rz_list_free(xrefs);
+			continue;
+		}
+		RzList /*<RzAnalysisFunction *>*/ *valid_fcns = rz_list_new();
+		if (!valid_fcns) {
+			rz_list_free(xrefs);
+			continue;
+		}
+		bool is_jmptbl = false;
+		RzListIter *xit;
+		RzAnalysisXRef *xref;
+		rz_list_foreach (xrefs, xit, xref) {
+			if (xref->type != RZ_ANALYSIS_XREF_TYPE_DATA) {
+				continue;
+			}
+			RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(analysis, xref->from, 0);
+			if (!fcn) {
+				continue;
+			}
+			if (vtable_entries_inside_fcn(vtable_info, fcn)) {
+				is_jmptbl = true;
+				break;
+			}
+			if (xref_stores_vtable_ptr(analysis, xref->from, vtable_info->saddr)) {
+				rz_list_append(valid_fcns, fcn);
+			}
+		}
+		rz_list_free(xrefs);
+		if (is_jmptbl || rz_list_empty(valid_fcns)) {
+			rz_list_free(valid_fcns);
+			continue;
+		}
+
+		char *cls_name = rz_str_newf("class_0x%" PFMT64x, vtable_info->saddr);
+		if (!cls_name) {
+			rz_list_free(valid_fcns);
+			continue;
+		}
+		rz_analysis_class_create(analysis, cls_name);
+
+		RzAnalysisVTable vt = {
+			.id = NULL,
+			.offset = 0,
+			.addr = vtable_info->saddr,
+			.size = rz_analysis_vtable_info_get_size(context, vtable_info),
+		};
+		rz_analysis_class_vtable_set(analysis, cls_name, &vt);
+		rz_analysis_class_vtable_fini(&vt);
+
+		RVTableMethodInfo *vmeth;
+		rz_vector_foreach (&vtable_info->methods, vmeth) {
+			RzAnalysisMethod m = get_class_method(analysis, vmeth, cls_name);
+			analysis_class_method_set_escaped(analysis, cls_name, &m);
+			rz_analysis_class_method_fini(&m);
+		}
+
+		RzAnalysisFunction *fcn;
+		rz_list_foreach (valid_fcns, xit, fcn) {
+			bool in_vt = vtable_contains_addr(vtable_info, fcn->addr);
+			bool calls_del = func_calls_delete_or_free(analysis, fcn);
+			RzAnalysisMethodType mtype = RZ_ANALYSIS_CLASS_METHOD_CONSTRUCTOR;
+			if (in_vt && calls_del) {
+				mtype = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL_DESTRUCTOR;
+			} else if (calls_del) {
+				mtype = RZ_ANALYSIS_CLASS_METHOD_DESTRUCTOR;
+			} else if (in_vt) {
+				continue;
+			}
+
+			RzAnalysisMethod existing = { 0 };
+			if (rz_analysis_class_method_get_by_addr(analysis, cls_name, fcn->addr, &existing) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+				existing.method_type = mtype;
+				analysis_class_method_set_escaped(analysis, cls_name, &existing);
+				rz_analysis_class_method_fini(&existing);
+			} else {
+				RzAnalysisMethod m = {
+					.name = rz_str_dup(fcn->name),
+					.real_name = rz_str_dup(fcn->name),
+					.addr = fcn->addr,
+					.vtable_offset = -1,
+					.method_type = mtype,
+				};
+				if (m.name && m.real_name) {
+					analysis_class_method_set_escaped(analysis, cls_name, &m);
+				}
+				rz_analysis_class_method_fini(&m);
+			}
+			if (mtype == RZ_ANALYSIS_CLASS_METHOD_CONSTRUCTOR) {
+				bool found = false;
+				ht_up_find(ctor_to_class, fcn->addr, &found);
+				if (!found) {
+					char *ctor_cls = rz_str_dup(cls_name);
+					if (ctor_cls && ht_up_insert(ctor_to_class, fcn->addr, ctor_cls)) {
+						rz_list_append(ctor_fcns, fcn);
+					} else {
+						free(ctor_cls);
+					}
+				}
+			}
+		}
+		free(cls_name);
+		rz_list_free(valid_fcns);
+	}
+
+	// Infer base-class links when a derived constructor calls a base constructor
+	RzAnalysisFunction *ctor;
+	rz_list_foreach (ctor_fcns, it, ctor) {
+		const char *derived_cls = ht_up_find(ctor_to_class, ctor->addr, NULL);
+		if (!derived_cls) {
+			continue;
+		}
+		RzList *out_xrefs = rz_analysis_function_get_xrefs_from(ctor);
+		if (!out_xrefs) {
+			continue;
+		}
+		RzListIter *xit;
+		RzAnalysisXRef *xref;
+		rz_list_foreach (out_xrefs, xit, xref) {
+			if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
+				continue;
+			}
+			const char *base_cls = ht_up_find(ctor_to_class, xref->to, NULL);
+			if (base_cls && !RZ_STR_EQ(base_cls, derived_cls)) {
+				RzAnalysisBaseClass base = {
+					.id = NULL,
+					.offset = 0,
+					.class_name = rz_str_dup(base_cls),
+				};
+				rz_analysis_class_base_set(analysis, derived_cls, &base);
+				rz_analysis_class_base_fini(&base);
+			}
+		}
+		rz_list_free(out_xrefs);
+	}
+
+	rz_list_free(ctor_fcns);
+	ht_up_free(ctor_to_class);
+}
+
 /**
  * \brief Runs non-rtti required analysis on binaries : connecting vtables to classes using recursive data xrefs
  * \param context Vtble context object
@@ -153,6 +460,20 @@ static void xrefs_to_vtables_recursive(RzAnalysis *analysis, RVTableInfo *vtable
 RZ_API void rz_analysis_no_rtti_analysis(RZ_NONNULL RVTableContext *context, RZ_NONNULL RzList /*<RVTableInfo *>*/ *vtables) {
 	RzAnalysis *analysis = context->analysis;
 	RzCore *core = analysis->core;
+
+	RzPVector *existing_classes = rz_analysis_class_get_all(analysis, false);
+	bool had_classes = existing_classes && !rz_pvector_empty(existing_classes);
+	rz_pvector_free(existing_classes);
+
+	if (!had_classes) {
+		RzBinObject *bin_obj = analysis->binb.bin ? rz_bin_cur_object(analysis->binb.bin) : NULL;
+		RzBinLanguage lang = bin_obj ? RZ_BIN_LANGUAGE_MASK(bin_obj->lang) : RZ_BIN_LANGUAGE_UNKNOWN;
+		if (lang == RZ_BIN_LANGUAGE_CXX || lang == RZ_BIN_LANGUAGE_MSVC ||
+			lang == RZ_BIN_LANGUAGE_C || lang == RZ_BIN_LANGUAGE_UNKNOWN) {
+			no_rtti_synthesize_stripped_classes(context, vtables);
+		}
+		return;
+	}
 
 	HtSS *method_class_map = ht_ss_new(HT_STR_DUP, HT_STR_DUP);
 	get_method_class_map(core, method_class_map);
