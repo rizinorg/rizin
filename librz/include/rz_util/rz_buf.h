@@ -45,7 +45,7 @@ typedef enum {
 	RZ_BUFFER_FILE,
 	RZ_BUFFER_IO_FD,
 	RZ_BUFFER_IO, ///< A buffer over RzIO.
-	RZ_BUFFER_IO_CACHE, ///< A buffer over RzIO with a per-buffer write overlay respecting IO map permissions and bounds.
+	RZ_BUFFER_IO_CACHE, ///< A buffer over RzIO with a per-buffer write overlay restricted to mapped IO ranges.
 	RZ_BUFFER_BYTES, ///< A buffer over raw bytes.
 	RZ_BUFFER_MMAP,
 	RZ_BUFFER_SPARSE,

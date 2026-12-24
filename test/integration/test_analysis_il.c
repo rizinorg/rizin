@@ -164,10 +164,21 @@ static bool stop_at_addr(RzAnalysisILVM *vm, void *user) {
 	return rz_bv_to_ut64(vm->vm->pc) != target;
 }
 
+static bool vm_has_mem_write_event(RzILVM *vm) {
+	void **it;
+	rz_pvector_foreach (vm->events, it) {
+		const RzILEvent *evt = *it;
+		if (evt->type == RZ_IL_EVENT_MEM_WRITE) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /**
  * Test running multiple isolated RzAnalysisILVM instances over a shared read-only
- * RzIO without enabling global io.cache, verifying memory isolation and map
- * permission enforcement.
+ * RzIO without enabling global io.cache, verifying memory isolation, default
+ * read-only open writes, and rejected unmapped stores.
  */
 static bool test_analysis_il_vm_isolated() {
 	RzCore *core = rz_core_new();
@@ -221,15 +232,12 @@ static bool test_analysis_il_vm_isolated() {
 	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x50000, (const ut8 *)"AnyColourYouLike", 16), 16, "write vm1 key");
 	mu_assert_eq(rz_buf_write_at(mem2->buf, 0x50000, (const ut8 *)"WrongKey12345678", 16), 16, "write vm2 key");
 
-	// Attempting to write to non-writable .text and RO data must fail without modifying memory
+	// Unmapped writes are rejected; mapped .data stays read-only on RzIO while accepting overlay writes
 	const ut8 patch[4] = { 0xde, 0xad, 0xbe, 0xef };
-	mu_assert_eq(rz_buf_write_at(mem1->buf, f->addr, patch, sizeof(patch)), -1, "reject write to RX .text");
-	mu_assert_eq(rz_buf_write_at(mem1->buf, obj_seckrit, patch, sizeof(patch)), -1, "reject write to RO map before enabling W perm");
-
-	// Mark the .data map writable (underlying ELF fd stays RZ_PERM_R and io.cache stays false)
+	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x90000, patch, sizeof(patch)), -1, "reject write to unmapped address");
 	RzIOMap *data_map = rz_io_map_get(core->io, obj_seckrit);
 	mu_assert_notnull(data_map, "data map");
-	data_map->perm |= RZ_PERM_W;
+	mu_assert_eq(data_map->perm & RZ_PERM_W, 0, "data map remains read-only in shared RzIO");
 
 	// Execute both VMs through sym.decrypt -> 0x914
 	ut64 stop_pc = 0x914;
@@ -254,7 +262,9 @@ static bool test_analysis_il_vm_isolated() {
 	mu_assert_true(rz_io_read_at_mapped(core->io, 0x50000, io_key, sizeof(io_key)), "read RzIO key");
 	mu_assert_memeq(io_key, zero_key, sizeof(zero_key), "RzIO key buffer untouched");
 
-	// Verify instruction fetch reads patched/self-modified code from the isolated VM overlay
+	// Verify instruction fetch reads patched/self-modified code from the isolated VM overlay.
+	// Note: seeing overlay-written instructions depends on the arch plugin decoding from the
+	// passed `code` buffer (plugins such as Hexagon that read directly from RzIO bypass it).
 	rz_core_file_open_load(core, "malloc://0x10", 0x60000, RZ_PERM_RWX, false);
 	const ut8 mov_x0_1337[4] = { 0xe0, 0x66, 0x82, 0xd2 }; // movz x0, #0x1337
 	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x60000, mov_x0_1337, sizeof(mov_x0_1337)), 4, "patch code in vm1 overlay");
@@ -265,6 +275,30 @@ static bool test_analysis_il_vm_isolated() {
 	ut8 io_code[4] = { 0 };
 	mu_assert_true(rz_io_read_at_mapped(core->io, 0x60000, io_code, sizeof(io_code)), "read RzIO code page");
 	mu_assert_memeq(io_code, zero_key, sizeof(io_code), "RzIO code page untouched");
+
+	// Rejected stores to unmapped addresses (byte store and word store): step still returns
+	// SUCCESS, no mem_write event is emitted, and the overlay remains unchanged.
+	const ut8 strb_w1_x0[4] = { 0x01, 0x00, 0x00, 0x39 }; // strb w1, [x0]
+	const ut8 str_x1_x0[4] = { 0x01, 0x00, 0x00, 0xf9 }; // str x1, [x0]
+	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x60004, strb_w1_x0, sizeof(strb_w1_x0)), 4, "write strb into vm1 overlay");
+	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x60008, str_x1_x0, sizeof(str_x1_x0)), 4, "write str into vm1 overlay");
+	rz_reg_set_value_by_role(reg1, RZ_REG_NAME_PC, 0x60004);
+	rz_reg_setv(reg1, "x0", 0x90000);
+	rz_reg_setv(reg1, "x1", 0x1122334455667788ULL);
+	mu_assert_eq(rz_analysis_il_vm_step(core->analysis, vm1, reg1, core->cons), RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "strb to unmapped returns SUCCESS");
+	mu_assert_false(vm_has_mem_write_event(vm1->vm), "rejected strb emits no mem_write event");
+	ut8 unmapped_byte = 0xaa;
+	mu_assert_eq(rz_buf_read_at(mem1->buf, 0x90000, &unmapped_byte, 1), -1, "unmapped byte stays unmapped after strb");
+	mu_assert_eq(rz_analysis_il_vm_step(core->analysis, vm1, reg1, core->cons), RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "str to unmapped returns SUCCESS");
+	mu_assert_false(vm_has_mem_write_event(vm1->vm), "rejected str emits no mem_write event");
+	// Straddling mapped->unmapped word store leaves the mapped prefix untouched
+	rz_reg_set_value_by_role(reg1, RZ_REG_NAME_PC, 0x60008);
+	rz_reg_setv(reg1, "x0", 0x6000c);
+	mu_assert_eq(rz_analysis_il_vm_step(core->analysis, vm1, reg1, core->cons), RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "straddling str returns SUCCESS");
+	mu_assert_false(vm_has_mem_write_event(vm1->vm), "rejected straddling str emits no mem_write event");
+	ut8 tail_bytes[4] = { 0 };
+	mu_assert_eq(rz_buf_read_at(mem1->buf, 0x6000c, tail_bytes, sizeof(tail_bytes)), 4, "read mapped prefix after straddling str");
+	mu_assert_memeq(tail_bytes, zero_key, sizeof(tail_bytes), "mapped prefix untouched after rejected straddling str");
 
 	// Directly verify rz_analysis_il_context_resolve_isolated() vs rz_analysis_il_context_resolve()
 	RzAnalysisILContext *std_ctx = rz_analysis_il_context_resolve(core->analysis);
