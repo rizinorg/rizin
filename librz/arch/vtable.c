@@ -85,27 +85,107 @@ static bool vtable_is_value_in_text_section(RVTableContext *context, ut64 curAdd
 	return ret;
 }
 
-static bool vtable_section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
+/**
+ * \brief Check if a section has a standard read-only vtable section name.
+ */
+static bool vtable_section_is_named(const RzBinSection *section) {
+	if (section->is_segment || RZ_STR_ISEMPTY(section->name)) {
 		return false;
 	}
-	return !strcmp(section->name, ".rodata") ||
-		!strcmp(section->name, ".rdata") ||
-		!strcmp(section->name, ".data.rel.ro") ||
-		!strcmp(section->name, ".data.rel.ro.local") ||
+	return RZ_STR_EQ(section->name, ".rodata") ||
+		RZ_STR_EQ(section->name, ".rdata") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro.local") ||
 		rz_str_endswith(section->name, "__const");
 }
 
-static bool section_can_contain_rtti(RzBinSection *section) {
-	if (!section) {
+/**
+ * \brief Check if a section holds non-vtable binary metadata (resources, unwind, relocs, symtabs).
+ */
+static bool vtable_section_is_metadata(const RzBinSection *section) {
+	static const char *const excluded[] = {
+		".rsrc",
+		".reloc",
+		".idata",
+		".pdata",
+		".tls",
+		".eh_frame",
+		".eh_frame_hdr",
+		".got",
+		".got.plt",
+		".dynamic",
+		".init_array",
+		".fini_array",
+		".preinit_array",
+		".dynsym",
+		".dynstr",
+		".symtab",
+		".strtab",
+		".shstrtab",
+		".hash",
+		".gnu.hash",
+		".interp",
+		".comment",
+		".bss",
+	};
+	if (RZ_STR_ISEMPTY(section->name)) {
 		return false;
 	}
-	if (section->is_data) {
+	if (rz_str_startswith(section->name, ".debug") ||
+		rz_str_startswith(section->name, ".note.") ||
+		rz_str_startswith(section->name, ".rela.") ||
+		rz_str_startswith(section->name, ".rel.") ||
+		rz_str_startswith(section->name, ".gnu.version")) {
 		return true;
 	}
-	return !strcmp(section->name, ".data.rel.ro") ||
-		!strcmp(section->name, ".data.rel.ro.local") ||
-		rz_str_endswith(section->name, "__const");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded); i++) {
+		if (RZ_STR_EQ(section->name, excluded[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Return true if any scannable section matches a standard named vtable section.
+ */
+static bool vtable_has_named_sections(const RzPVector /*<RzBinSection *>*/ *sections, ut8 word_size) {
+	void **iter;
+	rz_pvector_foreach (sections, iter) {
+		const RzBinSection *section = *iter;
+		if (section->vsize >= word_size && vtable_section_is_named(section)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool vtable_section_can_contain_vtables(const RVTableContext *context, const RzBinSection *section, bool allow_fallback) {
+	if (section->is_segment || section->vsize < context->word_size || vtable_section_is_metadata(section)) {
+		return false;
+	}
+	if (vtable_section_is_named(section)) {
+		return true;
+	}
+	if (!(section->perm & RZ_PERM_R) || (section->perm & RZ_PERM_X)) {
+		return false;
+	}
+	// MSVC vtable detection requires incoming MOV/LEA code xrefs, so custom read-only and readable data sections are safe
+	if (context->abi == RZ_ANALYSIS_CPP_ABI_MSVC) {
+		return !(section->perm & RZ_PERM_W) || section->is_data;
+	}
+	// For non-MSVC ABIs, only fall back to custom read-only sections when no standard vtable sections exist
+	return allow_fallback && !(section->perm & RZ_PERM_W);
+}
+
+static bool section_can_contain_rtti(const RzBinSection *section) {
+	if (!section || section->is_segment || vtable_section_is_metadata(section)) {
+		return false;
+	}
+	if (section->is_data || vtable_section_is_named(section)) {
+		return true;
+	}
+	return (section->perm & RZ_PERM_R) && !(section->perm & RZ_PERM_X);
 }
 
 static bool vtable_is_addr_vtable_start_itanium(RVTableContext *context, RzBinSection *section, ut64 curAddress) {
@@ -234,6 +314,7 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 		return NULL;
 	}
 
+	const bool allow_fallback = !vtable_has_named_sections(sections, context->word_size);
 	rz_interrupt_break_push(analysis->intr, NULL, NULL);
 
 	void **iter;
@@ -244,7 +325,7 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 			break;
 		}
 
-		if (!vtable_section_can_contain_vtables(section)) {
+		if (!vtable_section_can_contain_vtables(context, section, allow_fallback)) {
 			continue;
 		}
 
