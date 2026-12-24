@@ -2041,15 +2041,31 @@ static bool core_search_for_xrefs_in_boundaries(RzCore *core, ut64 from, ut64 to
  * \param[in]  core  The RzCore to use
  */
 RZ_API void rz_core_analysis_resolve_jumps(RZ_NONNULL RzCore *core) {
+	rz_return_if_fail(core);
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
 	RzList *xrefs = rz_analysis_xrefs_list(core->analysis);
+	RzSetU *visited = rz_set_u_new();
+	if (!xrefs || !visited) {
+		goto beach;
+	}
 	bool analyze_recursively = rz_config_get_b(core->config, "analysis.calls");
+	ut64 timeout = rz_config_get_integer(core->config, "analysis.timeout");
+
+	bool timeout_set = false;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	if (timeout > 0 && core->intr && !core->intr->timeout) {
+		ut64 timeout_ms = rz_time_sec_to_msec(timeout);
+		rz_interrupt_break_timeout(core->intr, (int)RZ_MIN(timeout_ms, (ut64)ST32_MAX));
+		timeout_set = true;
+	}
 
 	rz_list_foreach (xrefs, iter, xref) {
-		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, break);
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL || rz_set_u_contains(visited, xref->from)) {
 			continue;
 		}
+		rz_set_u_add(visited, xref->from);
 
 		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, xref->from, -1);
 		if (fcn) {
@@ -2059,6 +2075,12 @@ RZ_API void rz_core_analysis_resolve_jumps(RZ_NONNULL RzCore *core) {
 		rz_core_analysis_function_add(core, NULL, xref->from, analyze_recursively);
 	}
 
+	if (timeout_set) {
+		rz_interrupt_break_timeout(core->intr, 0);
+	}
+	rz_interrupt_break_pop(core->intr);
+beach:
+	rz_set_u_free(visited);
 	rz_list_free(xrefs);
 }
 
@@ -4656,6 +4678,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		!rz_asm_is_arch(core->rasm, "hexagon")) {
 		rz_core_analysis_value_pointers(core, RZ_OUTPUT_MODE_STANDARD);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 		bool pcache = rz_config_get_b(core->config, "io.pcache");
 		rz_config_set_b(core->config, "io.pcache", false);
 		notify = "Emulate functions to find computed references";
@@ -4678,6 +4701,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_autoname_all_fcns(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (aopts->vars) {
@@ -4686,6 +4710,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		core_analysis_analyze_local_var_and_arg(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (plugin_supports_esil) {
@@ -4694,6 +4719,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_types_propagation(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	if (rz_config_get_b(core->config, "analysis.apply.signature")) {
@@ -4703,6 +4729,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		sigdb_apply(core, &n_applied, NULL, RZ_LOGLVL_INFO);
 		rz_core_notify_done(core, "Applied %d FLIRT signatures via sigdb", n_applied);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Propagate noreturn information";
@@ -4710,6 +4737,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	rz_core_analysis_propagate_noreturn(core, UT64_MAX);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	if (didAap) {
 		// functions which ran past noreturn calls before covered these
@@ -4720,6 +4748,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		code_ranges_end(core, "search.in", old_search_in);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Check for classes";
@@ -4727,6 +4756,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	rz_analysis_class_recover_all(core->analysis);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
+	RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 
 	// Apply DWARF function information
 	if (rz_analysis_get_debug_info(core->analysis)) {
@@ -4734,6 +4764,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_notify_begin(core, "%s", notify);
 		rz_analysis_dwarf_integrate_functions(core->analysis, core->flags);
 		rz_core_notify_done(core, "%s", notify);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Recover global variables from symbols";
@@ -4751,6 +4782,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 		rz_core_analysis_resolve_pointers_to_data(core);
 		rz_core_notify_done(core, "%s", notify);
 		rz_core_task_yield(&core->tasks);
+		RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 	}
 
 	notify = "Mark data-referenced bytes outside functions";
@@ -4769,6 +4801,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 			(void)rz_core_search_preludes(core, false); // "aap"
 			rz_core_notify_done(core, "%s", notify);
 			rz_core_task_yield(&core->tasks);
+			RZ_CHECK_INTERRUPT(core->intr, (void)0, return false);
 		}
 		notify = "Enable constraint types analysis for variables";
 		rz_core_notify_begin(core, "%s", notify);
@@ -6758,8 +6791,13 @@ RZ_API void rz_core_perform_auto_analysis(RZ_NONNULL RzCore *core, RzCoreAnalysi
 	const char *notify = "Analyze all flags starting with sym. and entry0 (aa)";
 	rz_core_notify_begin(core, "%s", notify);
 	rz_interrupt_break_push(core->intr, NULL, NULL);
-	ut64 timeout = rz_config_get_i(core->config, "analysis.timeout");
-	rz_interrupt_break_timeout(core->intr, timeout);
+	ut64 timeout = rz_config_get_integer(core->config, "analysis.timeout");
+	bool timeout_set = false;
+	if (timeout > 0 && !core->intr->timeout) {
+		ut64 timeout_ms = rz_time_sec_to_msec(timeout);
+		rz_interrupt_break_timeout(core->intr, (int)RZ_MIN(timeout_ms, (ut64)ST32_MAX));
+		timeout_set = true;
+	}
 	rz_core_analysis_all(core);
 	rz_core_notify_done(core, "%s", notify);
 	rz_core_task_yield(&core->tasks);
@@ -6782,6 +6820,9 @@ RZ_API void rz_core_perform_auto_analysis(RZ_NONNULL RzCore *core, RzCoreAnalysi
 	// Usefull when running commands with ";" or via rizin -c,-i
 	rz_core_analysis_everything(core, type == RZ_CORE_ANALYSIS_EXPERIMENTAL, debugger);
 finish:
+	if (timeout_set) {
+		rz_interrupt_break_timeout(core->intr, 0);
+	}
 	rz_core_seek(core, old_offset, true);
 	// XXX this shouldnt be called. flags muts be created wheen the function is registered
 	rz_core_analysis_flag_every_function(core);
