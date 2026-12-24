@@ -4,6 +4,7 @@
 #include <rz_asm.h>
 #include <rz_util.h>
 #include "minunit.h"
+#include "test_config.h"
 
 /**
  * \brief A source to assemble, for x86 32 bits little endian unless set otherwise.
@@ -484,7 +485,9 @@ static const AssemblerTest char_tests[] = {
 	{ "char constant too long", ".byte 'ab'", NULL, "ERROR: assembler: line 1: invalid expression ''ab'': syntax error at line 1 column 1" },
 	{ "char octal escape out of range", ".byte '\\777'", NULL, "ERROR: assembler: line 1: invalid expression ''\\777'': syntax error at line 1 column 1" },
 	{ "char constant unterminated", ".byte 'a", NULL, "ERROR: assembler: line 1: missing closing '" },
+#if WITH_GPL
 	{ "quote after a name is a prime", "ex af, af'; nop", "0800", NULL, "z80", 8 },
+#endif
 };
 
 static const AssemblerTest address_tests[] = {
@@ -498,6 +501,7 @@ bool test_assembler_address_space(void) {
 	mu_end;
 }
 
+#if WITH_GPL
 static const char program_z80[] = ""
 				  "start:\n"
 				  "\tld hl, msg\n"
@@ -513,6 +517,7 @@ static const char program_z80[] = ""
 				  "msg:\n"
 				  "\tdb \"hi\", 0\n"
 				  "\tdw start\n";
+#endif
 
 static const AssemblerTest program_tests[] = {
 	{ .name = "simple.x86.32.S", .source = simple_x86_32, .bytes = "b801000000bb00000000cd80", .arch = "x86", .bits = 32 },
@@ -525,7 +530,9 @@ static const AssemblerTest program_tests[] = {
 	{ .name = "hello_world.mips.64.S big endian", .source = hello_world_mips_64, .bytes = "24040001240500202406000e240217710000000c24040000240217aa0000000c48656c6c6f2c20576f726c64210a", .arch = "mips", .bits = 64, .big_endian = true },
 	{ .name = "hello_world.mips32r2.32.S", .source = hello_world_mips32r2_32, .bytes = "01000424200005240e000624891302240c00000000000424c21302240c00000048656c6c6f2c20576f726c64210a", .arch = "mips", .bits = 32 },
 	{ .name = "hello_world.mips32r2.32.S big endian", .source = hello_world_mips32r2_32, .bytes = "24040001240500202406000e240213890000000c24040000240213c20000000c48656c6c6f2c20576f726c64210a", .arch = "mips", .bits = 32, .big_endian = true },
+#if WITH_GPL
 	{ .name = "program.z80.asm", .source = program_z80, .bytes = "2112000602cd0b00c300007ed3102310fac96869000000", .arch = "z80", .bits = 8 },
+#endif
 	{ .name = "hello_world.sh4.32.S", .source = hello_world_sh4_32, .bytes = "01e403d50ee604e313c300e401e311c31400000048656c6c6f2c20576f726c64210a", .arch = "sh", .bits = 32 },
 	{ .name = "multiline_prefix.asm", .source = multiline_prefix, .bytes = "9090e8fbffffff" },
 	{ .name = "nest.asm", .source = nest, .bytes = "83c10283e90583c301b90200000090", .log = "WARNING: assembler: line 17: WARN" },
@@ -1339,7 +1346,10 @@ static const RoundTripTest round_trip_arm_64[] = {
 	{ "a3feff35", 0 }, // cbnz w3, 0xffffffffffffffd4
 	{ "43ffffb4", 0 }, // cbz x3, 0xffffffffffffffe8
 	{ "e0138891", 0 }, // addg x0, sp, 0x80, 4
+#if !TEST_CAPSTONE_V4
+	// capstone v4 prints the offset as 0x0
 	{ "0c09a091", 0 }, // addg x12, x8, 0x200, 2
+#endif
 	{ "e03f82d1", 0 }, // subg x0, sp, 0x20, 0xf
 	{ "1f10df9a", 0 }, // irg sp, x0
 	{ "6d10c79a", 0 }, // irg x13, x3, x7
@@ -2785,6 +2795,7 @@ bool test_assembler_round_trip_x86_64(void) {
 	return check_round_trip("x86", 64, false, round_trip_x86_64, RZ_ARRAY_SIZE(round_trip_x86_64));
 }
 
+#if WITH_GPL
 /**
  * The encodings of the disassembly tests of test/db/asm/z80.
  */
@@ -3954,6 +3965,7 @@ bool test_assembler_z80(void) {
 	mu_assert_true(check_assembler_tests(z80_tests, RZ_ARRAY_SIZE(z80_tests)), "z80");
 	mu_end;
 }
+#endif
 
 /**
  * \brief Symbol lookup of the tests: knows `sym` and a symbol named like the keyword `dword`.
@@ -4080,8 +4092,10 @@ int all_tests() {
 	mu_run_test(test_assembler_round_trip_x86_16);
 	mu_run_test(test_assembler_round_trip_x86_32);
 	mu_run_test(test_assembler_round_trip_x86_64);
+#if WITH_GPL
 	mu_run_test(test_assembler_round_trip_z80);
 	mu_run_test(test_assembler_z80);
+#endif
 	mu_run_test(test_assembler_symbol_lookup);
 	mu_run_test(test_assembler_instruction);
 	return tests_passed != tests_run;

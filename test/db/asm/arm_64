@@ -348,6 +348,8 @@ d "subp x13, x7, sp" ed00df9a
 d "gmi x13, x3, x7" 6d14c79a
 d "subps x13, x3, x7" 6d00c7ba
 d "subps xzr, sp, x13" ff03cdba
+a "cmpp sp, x13" ff03cdba
+a "cmpp x3, x7" 7f00c7ba
 d "stg x13, [x3], 0" 6d0420d9
 d "stg x13, [x3, 0x10]" 6d1820d9
 d "stg x13, [x3, 0x10]!" 6d1c20d9
