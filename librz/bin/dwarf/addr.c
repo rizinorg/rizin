@@ -11,6 +11,11 @@ RZ_API bool rz_bin_dwarf_addr_get(
 	rz_return_val_if_fail(self && self->R && address, false);
 	RzBinEndianReader *R = self->R;
 	RET_FALSE_IF_FAIL(R);
+	// Use division so a huge index can't overflow
+	if (!address_size || base > R_size(R) ||
+		index >= (R_size(R) - base) / address_size) {
+		return false;
+	}
 	R_seek(R, (st64)(base + (index * address_size)), RZ_BUF_SET);
 	RET_FALSE_IF_FAIL(R_read_address(self->R, address, address_size));
 	return true;
