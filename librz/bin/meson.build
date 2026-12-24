@@ -63,8 +63,11 @@ bin_plugins_list = [
 ]
 
 bin_xtr_plugins_list = [
+  'autoit',
+  'bun',
   'cart',
   'fatmach0',
+  'nodesea',
   'sep64',
   # this was never built.
   # 'pemixed',
@@ -165,15 +168,20 @@ rz_bin_sources = [
   'p/bin_wasm.c',
   'p/bin_xbe.c',
   'p/bin_xnu_kernelcache.c',
+  'p/bin_xtr_autoit.c',
+  'p/bin_xtr_bun.c',
   'p/bin_xtr_cart.c',
   'p/bin_xtr_fatmach0.c',
+  'p/bin_xtr_nodesea.c',
   # this was never built.
   # 'p/bin_xtr_pemixed.c',
   'p/bin_xtr_sep64.c',
   'p/bin_zimg.c',
 
 
+  'format/autoit/autoit.c',
   'format/bflt/bflt.c',
+  'format/bun/bun.c',
   'format/c166/c166_raw.c',
   'format/coff/coff.c',
   'format/coff/coff_reloc.c',
@@ -257,6 +265,7 @@ rz_bin_sources = [
   'format/luac/luajit/luajit.c',
   'format/ne/ne.c',
   'format/mz/mz.c',
+  'format/nodesea/nodesea.c',
   'format/nxo/nxo.c',
   'format/objc/mach064_classes.c',
   'format/objc/mach0_classes.c',
