@@ -204,6 +204,23 @@ static inline void pe_copy_name(RZ_NONNULL RZ_OUT ut8 *dst, RZ_NONNULL const cha
 	dst[length] = '\0';
 }
 
+/**
+ * \brief An embedded payload detected in a PE resource or overlay
+ */
+typedef struct {
+	char *source; ///< Origin: "resource:<type>/<name>", "clr_resource:<name>", "overlay", or "overlay:post_cert"
+	const char *format; ///< Detected format tag ("pe32", "pe64", "elf", "macho", "zip", ...)
+	ut64 offset; ///< File offset (paddr) of the detected payload
+	ut64 size; ///< Payload size in bytes within its enclosing region
+	double entropy; ///< Shannon entropy of the payload [0.0, 8.0]
+} PeEmbeddedPayload;
+
+// pe_payloads.c
+RZ_IPI void pe_embedded_payload_fini(void *e, void *user);
+RZ_IPI void pe_scan_embedded_payloads(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 offset, ut64 size,
+	RZ_NONNULL const char *source, RZ_NONNULL RzVector /*<PeEmbeddedPayload>*/ *out);
+RZ_IPI RZ_OWN RzStructuredData *pe_payloads_to_structure(RZ_NULLABLE const RzVector /*<PeEmbeddedPayload>*/ *payloads);
+
 #endif
 
 #define PeObj struct PE_(obj_t)
@@ -268,6 +285,9 @@ struct PE_(obj_t) {
 	ut64 go_pclntab_paddr; ///< 0 when the file has no Go pclntab
 	ut64 go_pclntab_vaddr;
 	ut32 go_pclntab_size;
+	ut64 overlay_offset; ///< File offset of the PE overlay, 0 when none
+	ut64 overlay_size; ///< Size of the PE overlay in bytes, 0 when none
+	RzVector /*<PeEmbeddedPayload>*/ *payloads; ///< Embedded payloads detected in resources and overlay
 };
 
 #define COFF_SYMBOL_SIZE 18
@@ -342,6 +362,7 @@ RZ_IPI void PE_(bin_pe_init_go_pclntab)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONN
 // pe_overlay.c
 ut64 PE_(bin_pe_get_overlay)(const PeObj *bin, ut64 *size);
 RZ_IPI void PE_(bin_pe_init_overlay)(RZ_NONNULL PeObj *bin);
+RZ_IPI void PE_(bin_pe_init_payloads)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 
 // pe_rsrc.c
 RZ_IPI void PE_(bin_pe_parse_resource)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);

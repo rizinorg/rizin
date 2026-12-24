@@ -272,6 +272,7 @@ rz_bin_sources = [
   'format/pe/pe64_info.c',
   'format/pe/pe_overlay.c',
   'format/pe/pe64_overlay.c',
+  'format/pe/pe_payloads.c',
   'format/pe/pe_hdr.c',
   'format/pe/pe64_hdr.c',
   'format/pe/pe_imports.c',
