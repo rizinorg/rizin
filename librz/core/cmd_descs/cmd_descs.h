@@ -629,6 +629,8 @@ RZ_IPI RzCmdStatus rz_analysis_graph_dataref_global_handler(RzCore *core, int ar
 RZ_IPI RzCmdStatus rz_analysis_graph_callgraph_function_handler(RzCore *core, int argc, const char **argv);
 // "agC"
 RZ_IPI RzCmdStatus rz_analysis_graph_callgraph_global_handler(RzCore *core, int argc, const char **argv);
+// "agp"
+RZ_IPI RzCmdStatus rz_analysis_graph_callgraph_path_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "agCi"
 RZ_IPI RzCmdStatus rz_analysis_graph_icfg_handler(RzCore *core, int argc, const char **argv);
 // "agF"
