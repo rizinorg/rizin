@@ -1647,6 +1647,112 @@ static bool test_rzil_vm_runtime_rmode_compact_composition() {
 	mu_end;
 }
 
+static bool test_rzil_vm_snapshot() {
+#define SNAP_ADDR_BITS_16 16
+#define SNAP_ADDR_BITS_32 32
+#define SNAP_REG_BITS     32
+#define SNAP_PC_INIT      0x100
+#define SNAP_PC_MUTATED   0x200
+#define SNAP_PC_RESUMED   0x300
+#define SNAP_VAL_R1_INIT  42
+#define SNAP_VAL_R1_MUT   99
+#define SNAP_VAL_R1_NEXT  77
+	rz_il_vm_snapshot_free(NULL);
+
+	RzILVM *vm = rz_il_vm_new(0, SNAP_ADDR_BITS_16, false, RZ_IL_EVENT_EXC_DIV_ZERO);
+	mu_assert_notnull(vm, "create vm");
+
+	// Empty VM snapshot + restore
+	RzILVMSnapshot *empty_snap = rz_il_vm_snapshot_new(vm);
+	mu_assert_notnull(empty_snap, "empty vm snapshot");
+	mu_assert_true(rz_il_vm_snapshot_restore(vm, empty_snap), "restore empty vm snapshot");
+	rz_il_vm_snapshot_free(empty_snap);
+
+	rz_il_vm_create_global_var(vm, "r1", rz_il_sort_pure_bv(SNAP_REG_BITS));
+	rz_il_vm_create_global_var(vm, "r2", rz_il_sort_pure_bv(SNAP_REG_BITS));
+	rz_il_vm_create_global_var(vm, "flag", rz_il_sort_pure_bool());
+	rz_il_vm_create_global_var(vm, "f1", rz_il_sort_pure_float(RZ_FLOAT_IEEE754_BIN_32));
+	rz_il_var_set_create_var(&vm->global_vars, "unbound", rz_il_sort_pure_bv(SNAP_REG_BITS));
+
+	rz_il_vm_set_global_var(vm, "flag", rz_il_value_new_bool(rz_il_bool_new(true)));
+	rz_il_vm_set_global_var(vm, "f1", rz_il_value_new_float(rz_float_new_from_f32(3.5f)));
+
+	RzILOpEffect *init_step = rz_il_op_new_set("r1", false, rz_il_op_new_bitv_from_ut64(SNAP_REG_BITS, SNAP_VAL_R1_INIT));
+	mu_assert_true(rz_il_vm_step(vm, init_step, SNAP_PC_INIT), "initial step");
+	rz_il_op_effect_free(init_step);
+
+	RzILVMSnapshot *snap = rz_il_vm_snapshot_new(vm);
+	mu_assert_notnull(snap, "capture snapshot");
+
+	// Mismatched address size restore must fail without mutating target VM
+	RzILVM *vm32 = rz_il_vm_new(SNAP_PC_RESUMED, SNAP_ADDR_BITS_32, false, RZ_IL_EVENT_EXC_NONE);
+	mu_assert_notnull(vm32, "create 32-bit vm");
+	mu_assert_false(rz_il_vm_snapshot_restore(vm32, snap), "reject mismatched addr_size restore");
+	mu_assert_eq(rz_bv_to_ut64(vm32->pc), SNAP_PC_RESUMED, "target vm pc untouched");
+	rz_il_vm_free(vm32);
+
+	// Mutate globals, add extra global + local var, and trigger div-by-zero halt
+	rz_il_vm_create_global_var(vm, "extra", rz_il_sort_pure_bv(SNAP_REG_BITS));
+	rz_il_vm_set_global_var(vm, "flag", rz_il_value_new_bool(rz_il_bool_new(false)));
+	rz_il_vm_set_local_var(vm, "tmp_local", rz_il_value_new_bitv(rz_bv_new_from_ut64(SNAP_REG_BITS, 1)));
+
+	RzILOpEffect *mut_step = rz_il_op_new_set("r1", false, rz_il_op_new_bitv_from_ut64(SNAP_REG_BITS, SNAP_VAL_R1_MUT));
+	mu_assert_true(rz_il_vm_step(vm, mut_step, SNAP_PC_MUTATED), "mutated step");
+	rz_il_op_effect_free(mut_step);
+
+	RzILOpEffect *div0_step = rz_il_op_new_set("r2", false,
+		rz_il_op_new_div(
+			rz_il_op_new_var("r1", RZ_IL_VAR_KIND_GLOBAL),
+			rz_il_op_new_var("r2", RZ_IL_VAR_KIND_GLOBAL)));
+	mu_assert_false(rz_il_vm_step(vm, div0_step, SNAP_PC_RESUMED), "div0 halts vm");
+	rz_il_op_effect_free(div0_step);
+	mu_assert_true(vm->halt, "vm halted");
+
+	// Roll back to snapshot (twice to verify repeatable restore)
+	for (int iter = 0; iter < 2; iter++) {
+		mu_assert_true(rz_il_vm_snapshot_restore(vm, snap), "restore snapshot");
+		mu_assert_false(vm->halt, "halt cleared");
+		mu_assert_eq(rz_bv_to_ut64(vm->pc), SNAP_PC_INIT, "pc restored");
+		mu_assert_eq(rz_pvector_len(vm->events), 0, "events cleared");
+
+		RzILVal *v_r1 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r1");
+		mu_assert_notnull(v_r1, "r1 exists");
+		mu_assert_eq(rz_bv_to_ut64(v_r1->data.bv), SNAP_VAL_R1_INIT, "r1 restored");
+
+		RzILVal *v_flag = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "flag");
+		mu_assert_notnull(v_flag, "flag exists");
+		mu_assert_true(v_flag->data.b->b, "flag restored");
+
+		RzILVal *v_f1 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "f1");
+		mu_assert_notnull(v_f1, "f1 exists");
+		mu_assert_eq(v_f1->type, RZ_IL_TYPE_PURE_FLOAT, "f1 sort restored");
+
+		mu_assert_notnull(rz_il_vm_get_var(vm, RZ_IL_VAR_KIND_GLOBAL, "unbound"), "unbound var definition restored");
+		mu_assert_null(rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "unbound"), "unbound var remains unbound");
+		mu_assert_null(rz_il_vm_get_var(vm, RZ_IL_VAR_KIND_GLOBAL, "extra"), "post-snapshot extra var removed");
+		mu_assert_null(rz_il_vm_get_var(vm, RZ_IL_VAR_KIND_LOCAL, "tmp_local"), "local vars cleared");
+
+		// Step again from restored checkpoint to verify VM is runnable
+		RzILOpEffect *next_step = rz_il_op_new_set("r1", false, rz_il_op_new_bitv_from_ut64(SNAP_REG_BITS, SNAP_VAL_R1_NEXT));
+		mu_assert_true(rz_il_vm_step(vm, next_step, SNAP_PC_RESUMED), "step after restore");
+		rz_il_op_effect_free(next_step);
+		mu_assert_eq(rz_bv_to_ut64(rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r1")->data.bv), SNAP_VAL_R1_NEXT, "step updated r1");
+	}
+
+	rz_il_vm_snapshot_free(snap);
+	rz_il_vm_free(vm);
+#undef SNAP_ADDR_BITS_16
+#undef SNAP_ADDR_BITS_32
+#undef SNAP_REG_BITS
+#undef SNAP_PC_INIT
+#undef SNAP_PC_MUTATED
+#undef SNAP_PC_RESUMED
+#undef SNAP_VAL_R1_INIT
+#undef SNAP_VAL_R1_MUT
+#undef SNAP_VAL_R1_NEXT
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rzil_vm_init);
 	mu_run_test(test_rzil_vm_global_vars);
@@ -1684,6 +1790,7 @@ bool all_tests() {
 	mu_run_test(test_rzil_vm_runtime_rmode_avoids_let_capture);
 	mu_run_test(test_rzil_vm_runtime_rmode_compact_composition);
 	mu_run_test(test_rzil_vm_halt_on_exc);
+	mu_run_test(test_rzil_vm_snapshot);
 	return tests_passed != tests_run;
 }
 

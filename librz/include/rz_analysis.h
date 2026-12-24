@@ -475,6 +475,7 @@ typedef struct rz_analysis_hint_cb_t {
 } RHintCb;
 
 typedef struct rz_analysis_il_vm_t RzAnalysisILVM;
+typedef struct rz_analysis_il_vm_snapshot_t RzAnalysisILVMSnapshot;
 
 typedef struct {
 	HtUP /*<ut64, RzAnalysisDwarfFunction *>*/ *function_by_offset; ///< Store all functions parsed from DWARF by DIE offset
@@ -1579,12 +1580,18 @@ RZ_API RZ_OWN RzAnalysisILConfig *rz_analysis_il_config_new(ut32 pc_size, bool b
 RZ_API void rz_analysis_il_config_free(RzAnalysisILConfig *cfg);
 RZ_API void rz_analysis_il_config_add_label(RZ_NONNULL RzAnalysisILConfig *cfg, RZ_NONNULL RZ_OWN RzILEffectLabel *label);
 RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a);
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve_isolated(RZ_NONNULL RzAnalysis *a);
 RZ_API void rz_analysis_il_context_free(RzAnalysisILContext *ctx);
 
 typedef bool (*RzAnalysisILVMCondCallback)(RzAnalysisILVM *vm, void *user);
 
 RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg);
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new_isolated(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg);
 RZ_API void rz_analysis_il_vm_free(RZ_NULLABLE RzAnalysisILVM *vm);
+RZ_API RZ_OWN RzAnalysisILVMSnapshot *rz_analysis_il_vm_snapshot_new(RZ_NONNULL RzAnalysisILVM *vm);
+RZ_API bool rz_analysis_il_vm_snapshot_restore(RZ_NONNULL RzAnalysisILVM *vm, RZ_NONNULL const RzAnalysisILVMSnapshot *snap);
+RZ_API void rz_analysis_il_vm_snapshot_free(RZ_NULLABLE RzAnalysisILVMSnapshot *snap);
+RZ_API RZ_OWN RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *rz_analysis_il_vm_get_dirty_mem(RZ_NONNULL RzAnalysisILVM *vm);
 RZ_API void rz_analysis_il_vm_sync_from_reg(RzAnalysisILVM *vm, RZ_NONNULL RzReg *reg);
 RZ_API bool rz_analysis_il_vm_sync_to_reg(RzAnalysisILVM *vm, RZ_NONNULL RzReg *reg);
 RZ_API RzAnalysisILStepResult rz_analysis_il_vm_step(
