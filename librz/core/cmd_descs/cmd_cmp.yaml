@@ -56,8 +56,18 @@ commands:
       - name: addr
         type: RZ_CMD_ARG_TYPE_RZNUM
   - name: ccd
-    summary: Compare disassembly of block size at <addr> and at the current offset
+    summary: Compare the current block's instructions with those at <addr> (default 0)
     cname: cmd_cmp_disasm
+    type: RZ_CMD_DESC_TYPE_ARGV_STATE
+    modes:
+      - RZ_OUTPUT_MODE_STANDARD
+      - RZ_OUTPUT_MODE_JSON
+    details:
+      - name: Examples
+        entries:
+          - text: ccdj
+            arg_str: " $$+16 @!16"
+            comment: Compare two adjacent 16-byte blocks as pairs of instructions
     args:
       - name: addr
         type: RZ_CMD_ARG_TYPE_RZNUM
@@ -111,8 +121,18 @@ commands:
           - name: offset
             type: RZ_CMD_ARG_TYPE_RZNUM
       - name: cud
-        summary: Compare disassembly at <offset> with the current offset
+        summary: Compare the current block's instructions with those at <offset>
         cname: cmd_cmp_unified_disasm
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        modes:
+          - RZ_OUTPUT_MODE_STANDARD
+          - RZ_OUTPUT_MODE_JSON
+        details:
+          - name: Examples
+            entries:
+              - text: cudj
+                arg_str: " sym.main @!16"
+                comment: Compare 16 bytes with main using the same instruction pairs as ccdj
         args:
           - name: offset
             type: RZ_CMD_ARG_TYPE_RZNUM

@@ -11,6 +11,8 @@ axtj @ sym.main
 bj
 CCfj
 CCj
+ccdj $$+16 @!16
+cudj sym.main @!16
 cwlj
 dblj
 dbtj
