@@ -3070,6 +3070,16 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=DWARF big-endian global variable address
+FILE=bins/elf/ppc64_sudoku_dwarf
+CMDS=<<EOF
+avgl~__ioinit[5]
+EOF
+EXPECT=<<EOF
+0x100200d0
+EOF
+RUN
+
 NAME="big endian variable info"
 BROKEN=1
 FILE=bins/elf/ppc64_sudoku_dwarf 
