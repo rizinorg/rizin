@@ -354,6 +354,7 @@ __ed__ base36         LGPL-3     abcSup                         Base36 encoder/d
 __ed__ base64         LGPL-3     rakholiyajenish.07             Base64 encoder/decoder
 ED____ des-ecb        LGPL-3     deroad                         DES symmetric-key block cipher (ECB block mode)
 ED____ sm4-ecb        LGPL-3     0xSh4dy                        ShangMi 4 symmetric-key block cipher (ECB block mode)
+ED____ xxtea          LGPL-3     doomedraven                    XXTEA (Corrected Block TEA) symmetric-key block cipher
 ED____ xor            LGPL-3     pancake                        XOR symmetric-key block cipher
 __ed__ punycode       LGPL-3     pancake                        Punycode encoder/decoder
 __ed__ base16         LGPL-3     Ahmed Ibrahim                  Base16 encoder/decoder
@@ -1652,4 +1653,16 @@ ERROR: winedbg: cannot find file '';id;''
 ERROR: rz-hash: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
+RUN
+
+NAME=rz-hash -jE/-D xxtea
+FILE==
+CMDS=<<EOF
+!rz-hash -jE xxtea -K 000102030405060708090a0b0c0d0e0f -s "Hello XXTEA Rizin!!!"
+!rz-hash -D xxtea -K 000102030405060708090a0b0c0d0e0f -x 3e7b0fb83631fc3a54c3060726141d32071aca88
+EOF
+EXPECT=<<EOF
+{"string":["from":0,"to":20,"name":"xxtea","value":"3e7b0fb83631fc3a54c3060726141d32071aca88"]}
+0x00000000-0x00000014 xxtea: Hello XXTEA Rizin!!!
+EOF
 RUN
