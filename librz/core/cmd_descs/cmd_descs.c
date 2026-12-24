@@ -4353,6 +4353,14 @@ static const RzCmdDescHelp analyze_all_objc_stubs_help = {
 	.args = analyze_all_objc_stubs_args,
 };
 
+static const RzCmdDescArg recover_all_swift_metadata_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp recover_all_swift_metadata_help = {
+	.summary = "Recover Swift 5+ reflection metadata (types, fields, vtables, protocols, conformances)",
+	.args = recover_all_swift_metadata_args,
+};
+
 static const RzCmdDescHelp aan_help = {
 	.summary = "Automatic rename functions commands",
 };
@@ -23438,6 +23446,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analyze_all_objc_stubs_cd = rz_cmd_desc_argv_new(core->rcmd, aal_cd, "aalos", rz_analyze_all_objc_stubs_handler, &analyze_all_objc_stubs_help);
 	rz_warn_if_fail(analyze_all_objc_stubs_cd);
+
+	RzCmdDesc *recover_all_swift_metadata_cd = rz_cmd_desc_argv_state_new(core->rcmd, aal_cd, "aals", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_recover_all_swift_metadata_handler, &recover_all_swift_metadata_help);
+	rz_warn_if_fail(recover_all_swift_metadata_cd);
 
 	RzCmdDesc *aan_cd = rz_cmd_desc_group_new(core->rcmd, aa_cd, "aan", rz_autoname_all_functions_handler, &autoname_all_functions_help, &aan_help);
 	rz_warn_if_fail(aan_cd);
