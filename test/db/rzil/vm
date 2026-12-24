@@ -76,3 +76,93 @@ pc_write(old: 0xc, new: 0x10)
 EOF
 RUN
 
+NAME=RzIL bounded snippet runner (aezr / aezrj) on arm64 binary
+FILE=bins/elf/emulateme.arm64
+CMDS=<<EOF
+aa
+o malloc://0x1000 0x40000 rw
+o malloc://0x10 0x50000 rw
+w AnyColourYouLike @ 0x50000
+wv8 0x50000 @ 0x40ff8
+omf rw @ obj.seckrit
+ar sp=0x41000
+ar x0=0x50000
+echo "--- aezr until ret ---"
+s sym.decrypt
+aezr
+echo "--- RzIO untouched ---"
+ps @ obj.seckrit
+echo "--- aezr across bl sym.decrypt ---"
+ar sp=0x40fd0
+ar x29=0x41000
+s 0x984
+aezr 0x98c
+echo "--- aezrj across bl sym.decrypt ---"
+aezrj 0x98c
+echo "--- aezrj max_steps ---"
+aezrj 0x98c 3
+echo "--- aezr unnamed call ---"
+o malloc://0x10 0x60000 rwx
+wx 02000094c0035fd6c0035fd6 @ 0x60000
+ar sp=0x41000
+ar x0=0
+ar x29=0
+s 0x60000
+aezr 0x60004
+EOF
+EXPECT=<<EOF
+--- aezr until ret ---
+stop_reason: ret
+start_addr: 0x00000804
+end_addr: 0x00000914
+steps: 837
+regs:
+  cf = true
+  sp = 0x0000000000041000
+  x0 = 0x0000000000000001
+  x1 = 0x0000000000000021
+  x2 = 0x0000000000000021
+dirty_mem:
+  0x00011050 (16 bytes): 48656c6c6f2066726f6d20527a494c21 | Hello from RzIL!
+  0x00040fd8 (8 bytes): 0000050000000000 | ........
+  0x00040fe8 (16 bytes): 10000000000000001000000000000000 | ................
+  0x00040fff (1 bytes): 58 | X
+--- RzIO untouched ---
+QSMwX\x14Q_El\x17\x7fnx\x7f\x1c
+--- aezr across bl sym.decrypt ---
+stop_reason: until_addr
+start_addr: 0x00000984
+end_addr: 0x0000098c
+steps: 840
+regs:
+  cf = true
+  sp = 0x0000000000040fd0
+  x0 = 0x0000000000000001
+  x1 = 0x0000000000000021
+  x2 = 0x0000000000000021
+  x29 = 0x0000000000041000
+  x30 = 0x000000000000098c
+dirty_mem:
+  0x00011050 (16 bytes): 48656c6c6f2066726f6d20527a494c21 | Hello from RzIL!
+  0x00040fa8 (8 bytes): 0000050000000000 | ........
+  0x00040fb8 (16 bytes): 10000000000000001000000000000000 | ................
+  0x00040fcf (1 bytes): 58 | X
+calls_hit:
+  0x00000988 -> 0x00000804 (sym.decrypt)
+--- aezrj across bl sym.decrypt ---
+{"stop_reason":"until_addr","start_addr":2436,"end_addr":2444,"steps":840,"regs":{"cf":"true","sp":"0x0000000000040fd0","x0":"0x0000000000000001","x1":"0x0000000000000021","x2":"0x0000000000000021","x29":"0x0000000000041000","x30":"0x000000000000098c"},"dirty_mem":[{"addr":69712,"size":16,"hex":"48656c6c6f2066726f6d20527a494c21","ascii":"Hello from RzIL!"},{"addr":266152,"size":8,"hex":"0000050000000000","ascii":"........"},{"addr":266168,"size":16,"hex":"10000000000000001000000000000000","ascii":"................"},{"addr":266191,"size":1,"hex":"58","ascii":"X"}],"calls_hit":[{"from":2440,"to":2052,"name":"sym.decrypt"}]}
+--- aezrj max_steps ---
+{"stop_reason":"max_steps","start_addr":2436,"end_addr":2056,"steps":3,"regs":{"sp":"0x0000000000040fa0","x0":"0x0000000000050000","x29":"0x0000000000041000","x30":"0x000000000000098c"},"dirty_mem":[],"calls_hit":[{"from":2440,"to":2052,"name":"sym.decrypt"}]}
+--- aezr unnamed call ---
+stop_reason: until_addr
+start_addr: 0x00060000
+end_addr: 0x00060004
+steps: 2
+regs:
+  sp = 0x0000000000041000
+  x30 = 0x0000000000060004
+calls_hit:
+  0x00060000 -> 0x00060008
+EOF
+RUN
+

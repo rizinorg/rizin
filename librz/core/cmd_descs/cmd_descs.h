@@ -620,6 +620,8 @@ RZ_IPI RzCmdStatus rz_il_vm_step_until_addr_handler(RzCore *core, int argc, cons
 RZ_IPI RzCmdStatus rz_il_vm_step_until_addr_with_events_handler(RzCore *core, int argc, const char **argv);
 // "aezv"
 RZ_IPI RzCmdStatus rz_il_vm_status_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode);
+// "aezr"
+RZ_IPI RzCmdStatus rz_il_vm_run_snippet_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode);
 // "aga"
 RZ_IPI RzCmdStatus rz_analysis_graph_dataref_handler(RzCore *core, int argc, const char **argv);
 RZ_IPI char **rz_analysis_graph_format_choices(RzCore *core);

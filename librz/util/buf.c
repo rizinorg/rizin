@@ -337,6 +337,9 @@ static RzBuffer *new_buffer(RzBufferType type, void *user) {
 	case RZ_BUFFER_IO:
 		methods = &buffer_io_methods;
 		break;
+	case RZ_BUFFER_IO_CACHE:
+		methods = &buffer_io_cache_methods;
+		break;
 	case RZ_BUFFER_REF:
 		methods = &buffer_ref_methods;
 		break;
@@ -608,6 +611,21 @@ RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io_fd(RZ_NONNULL void *iob, int fd) {
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io(RZ_NONNULL void *iob) {
 	rz_return_val_if_fail(iob, NULL);
 	return new_buffer(RZ_BUFFER_IO, iob);
+}
+
+/**
+ * \brief Creates a new buffer over RzIO with an isolated per-buffer write overlay.
+ * \param iob Pointer to RzIOBind structure.
+ * \return Return the new allocated buffer.
+ *
+ * Reads fall through to RzIO for unwritten bytes and return cached bytes from
+ * this buffer's own sparse overlay for written ranges. Writes never mutate RzIO
+ * or other buffers sharing the same RzIO, and are rejected with -1 if any byte
+ * in the target range is unmapped or lacks RZ_PERM_W.
+ */
+RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io_cache(RZ_NONNULL void *iob) {
+	rz_return_val_if_fail(iob, NULL);
+	return new_buffer(RZ_BUFFER_IO_CACHE, iob);
 }
 
 /**

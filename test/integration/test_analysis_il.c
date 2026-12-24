@@ -159,9 +159,580 @@ static bool test_analysis_il() {
 	mu_end;
 }
 
+static bool stop_at_addr(RzAnalysisILVM *vm, void *user) {
+	ut64 target = *(ut64 *)user;
+	return rz_bv_to_ut64(vm->vm->pc) != target;
+}
+
+/**
+ * Test running multiple isolated RzAnalysisILVM instances over a shared read-only
+ * RzIO without enabling global io.cache, verifying memory isolation and map
+ * permission enforcement.
+ */
+static bool test_analysis_il_vm_isolated() {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "init core");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/elf/emulateme.arm64", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open file read-only");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load file");
+	rz_core_perform_auto_analysis(core, RZ_CORE_ANALYSIS_DEEP);
+
+	// Global io.cache stays disabled throughout
+	mu_assert_false(rz_config_get_bool(core->config, "io.cache"), "io.cache disabled");
+
+	RzAnalysisFunction *f = rz_analysis_get_function_byname(core->analysis, "sym.decrypt");
+	mu_assert_notnull(f, "get sym.decrypt");
+
+	// Map writable stack and key buffer (not relying on io.cache)
+	rz_core_file_open_load(core, "malloc://0x1000", 0x40000, RZ_PERM_RW, false);
+	rz_core_file_open_load(core, "malloc://0x10", 0x50000, RZ_PERM_RW, false);
+
+	ut64 obj_seckrit = rz_num_get(core->num, "obj.seckrit");
+	ut8 orig_seckrit[0x11] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, orig_seckrit, sizeof(orig_seckrit)), "read orig seckrit");
+
+	// Create two coexisting isolated VMs over the same RzIO
+	char *profile = rz_analysis_get_reg_profile(core->analysis);
+	mu_assert_notnull(profile, "reg profile");
+	RzReg *reg1 = rz_reg_new();
+	RzReg *reg2 = rz_reg_new();
+	mu_assert_true(rz_reg_set_profile_string(reg1, profile), "apply profile reg1");
+	mu_assert_true(rz_reg_set_profile_string(reg2, profile), "apply profile reg2");
+	free(profile);
+
+	rz_reg_set_value_by_role(reg1, RZ_REG_NAME_PC, f->addr);
+	rz_reg_setv(reg1, "sp", 0x41000);
+	rz_reg_setv(reg1, "x0", 0x50000);
+
+	rz_reg_set_value_by_role(reg2, RZ_REG_NAME_PC, f->addr);
+	rz_reg_setv(reg2, "sp", 0x41000);
+	rz_reg_setv(reg2, "x0", 0x50000);
+
+	RzAnalysisILVM *vm1 = rz_analysis_il_vm_new_isolated(core->analysis, reg1);
+	RzAnalysisILVM *vm2 = rz_analysis_il_vm_new_isolated(core->analysis, reg2);
+	mu_assert_notnull(vm1, "create isolated vm1");
+	mu_assert_notnull(vm2, "create isolated vm2");
+
+	// Write distinct decryption keys into each VM's isolated memory overlay
+	RzILMem *mem1 = rz_il_vm_get_mem(vm1->vm, 0);
+	RzILMem *mem2 = rz_il_vm_get_mem(vm2->vm, 0);
+	mu_assert_notnull(mem1, "vm1 mem 0");
+	mu_assert_notnull(mem2, "vm2 mem 0");
+	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x50000, (const ut8 *)"AnyColourYouLike", 16), 16, "write vm1 key");
+	mu_assert_eq(rz_buf_write_at(mem2->buf, 0x50000, (const ut8 *)"WrongKey12345678", 16), 16, "write vm2 key");
+
+	// Attempting to write to non-writable .text and RO data must fail without modifying memory
+	const ut8 patch[4] = { 0xde, 0xad, 0xbe, 0xef };
+	mu_assert_eq(rz_buf_write_at(mem1->buf, f->addr, patch, sizeof(patch)), -1, "reject write to RX .text");
+	mu_assert_eq(rz_buf_write_at(mem1->buf, obj_seckrit, patch, sizeof(patch)), -1, "reject write to RO map before enabling W perm");
+
+	// Mark the .data map writable (underlying ELF fd stays RZ_PERM_R and io.cache stays false)
+	RzIOMap *data_map = rz_io_map_get(core->io, obj_seckrit);
+	mu_assert_notnull(data_map, "data map");
+	data_map->perm |= RZ_PERM_W;
+
+	// Execute both VMs through sym.decrypt -> 0x914
+	ut64 stop_pc = 0x914;
+	mu_assert_eq(rz_analysis_il_vm_step_while(core->analysis, vm1, reg1, core->cons, stop_at_addr, &stop_pc),
+		RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step vm1");
+	mu_assert_eq(rz_analysis_il_vm_step_while(core->analysis, vm2, reg2, core->cons, stop_at_addr, &stop_pc),
+		RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step vm2");
+
+	// Check vm1 decrypted the message, vm2 produced different output, and RzIO is untouched
+	char out1[0x11] = { 0 };
+	char out2[0x11] = { 0 };
+	ut8 io_after[0x11] = { 0 };
+	ut8 io_key[16] = { 0 };
+	ut8 zero_key[16] = { 0 };
+	mu_assert_eq(rz_buf_read_at(mem1->buf, obj_seckrit, (ut8 *)out1, 16), 16, "read vm1 seckrit");
+	mu_assert_eq(rz_buf_read_at(mem2->buf, obj_seckrit, (ut8 *)out2, 16), 16, "read vm2 seckrit");
+	mu_assert_streq(out1, "Hello from RzIL!", "vm1 decrypted in isolated cache");
+	mu_assert("vm2 memory isolated from vm1", RZ_STR_NE(out2, "Hello from RzIL!"));
+
+	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, io_after, sizeof(io_after)), "read RzIO seckrit");
+	mu_assert_memeq(io_after, orig_seckrit, sizeof(orig_seckrit), "RzIO seckrit untouched");
+	mu_assert_true(rz_io_read_at_mapped(core->io, 0x50000, io_key, sizeof(io_key)), "read RzIO key");
+	mu_assert_memeq(io_key, zero_key, sizeof(zero_key), "RzIO key buffer untouched");
+
+	// Verify instruction fetch reads patched/self-modified code from the isolated VM overlay
+	rz_core_file_open_load(core, "malloc://0x10", 0x60000, RZ_PERM_RWX, false);
+	const ut8 mov_x0_1337[4] = { 0xe0, 0x66, 0x82, 0xd2 }; // movz x0, #0x1337
+	mu_assert_eq(rz_buf_write_at(mem1->buf, 0x60000, mov_x0_1337, sizeof(mov_x0_1337)), 4, "patch code in vm1 overlay");
+	rz_reg_set_value_by_role(reg1, RZ_REG_NAME_PC, 0x60000);
+	rz_reg_setv(reg1, "x0", 0);
+	mu_assert_eq(rz_analysis_il_vm_step(core->analysis, vm1, reg1, core->cons), RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step patched code in vm1");
+	mu_assert_eq(rz_reg_getv(reg1, "x0"), 0x1337, "vm1 executed instruction from isolated overlay");
+	ut8 io_code[4] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, 0x60000, io_code, sizeof(io_code)), "read RzIO code page");
+	mu_assert_memeq(io_code, zero_key, sizeof(io_code), "RzIO code page untouched");
+
+	// Directly verify rz_analysis_il_context_resolve_isolated() vs rz_analysis_il_context_resolve()
+	RzAnalysisILContext *std_ctx = rz_analysis_il_context_resolve(core->analysis);
+	mu_assert_notnull(std_ctx, "resolve standard IL context");
+	mu_assert_true(rz_vector_len(&std_ctx->memory) >= 1, "standard context has IO memory");
+	RzAnalysisILMem *std_io_mem = rz_vector_index_ptr(&std_ctx->memory, 0);
+	mu_assert_notnull(std_io_mem->base_buf, "standard IO mem base_buf");
+	mu_assert_eq(rz_buf_type(std_io_mem->base_buf), RZ_BUFFER_IO, "standard context uses RZ_BUFFER_IO");
+	rz_analysis_il_context_free(std_ctx);
+
+	RzAnalysisILContext *iso_ctx = rz_analysis_il_context_resolve_isolated(core->analysis);
+	mu_assert_notnull(iso_ctx, "resolve isolated IL context");
+	mu_assert_true(rz_vector_len(&iso_ctx->memory) >= 1, "isolated context has IO memory");
+	RzAnalysisILMem *iso_io_mem = rz_vector_index_ptr(&iso_ctx->memory, 0);
+	mu_assert_notnull(iso_io_mem->base_buf, "isolated IO mem base_buf");
+	mu_assert_eq(rz_buf_type(iso_io_mem->base_buf), RZ_BUFFER_IO_CACHE, "isolated context uses RZ_BUFFER_IO_CACHE");
+	mu_assert_eq(rz_buf_write_at(iso_io_mem->base_buf, 0x50000, patch, sizeof(patch)), (st64)sizeof(patch), "write to isolated context buf");
+	ut8 ctx_check[4] = { 0 };
+	mu_assert_eq(rz_buf_read_at(iso_io_mem->base_buf, 0x50000, ctx_check, sizeof(ctx_check)), (st64)sizeof(ctx_check), "read back isolated context buf");
+	mu_assert_memeq(ctx_check, patch, sizeof(patch), "isolated context retains write");
+	mu_assert_true(rz_io_read_at_mapped(core->io, 0x50000, ctx_check, sizeof(ctx_check)), "read RzIO after isolated context write");
+	mu_assert_memeq(ctx_check, zero_key, sizeof(ctx_check), "RzIO untouched by isolated context write");
+	rz_analysis_il_context_free(iso_ctx);
+
+	rz_analysis_il_vm_free(vm2);
+	rz_analysis_il_vm_free(vm1);
+	rz_reg_free(reg2);
+	rz_reg_free(reg1);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_analysis_il_vm_snapshot_and_dirty() {
+#define SNAP_STACK_BASE   0x40000
+#define SNAP_STACK_TOP    0x41000
+#define SNAP_KEY_ADDR     0x50000
+#define SNAP_STOP_PC      0x914
+#define SNAP_SECKRIT_SIZE 16
+	rz_analysis_il_vm_snapshot_free(NULL);
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "init core");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/elf/emulateme.arm64", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open file read-only");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load file");
+	rz_core_perform_auto_analysis(core, RZ_CORE_ANALYSIS_DEEP);
+
+	RzAnalysisFunction *f = rz_analysis_get_function_byname(core->analysis, "sym.decrypt");
+	mu_assert_notnull(f, "get sym.decrypt");
+
+	rz_core_file_open_load(core, "malloc://0x1000", SNAP_STACK_BASE, RZ_PERM_RW, false);
+	rz_core_file_open_load(core, "malloc://0x10", SNAP_KEY_ADDR, RZ_PERM_RW, false);
+
+	ut64 obj_seckrit = rz_num_get(core->num, "obj.seckrit");
+	ut8 orig_seckrit[SNAP_SECKRIT_SIZE] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, orig_seckrit, sizeof(orig_seckrit)), "read orig seckrit");
+
+	RzIOMap *data_map = rz_io_map_get(core->io, obj_seckrit);
+	mu_assert_notnull(data_map, "data map");
+	data_map->perm |= RZ_PERM_W;
+
+	char *profile = rz_analysis_get_reg_profile(core->analysis);
+	mu_assert_notnull(profile, "reg profile");
+	RzReg *reg = rz_reg_new();
+	mu_assert_true(rz_reg_set_profile_string(reg, profile), "apply profile");
+	free(profile);
+
+	rz_reg_set_value_by_role(reg, RZ_REG_NAME_PC, f->addr);
+	rz_reg_setv(reg, "sp", SNAP_STACK_TOP);
+	rz_reg_setv(reg, "x0", SNAP_KEY_ADDR);
+
+	RzAnalysisILVM *vm = rz_analysis_il_vm_new_isolated(core->analysis, reg);
+	mu_assert_notnull(vm, "create isolated vm");
+
+	const char *good_key = "AnyColourYouLike";
+	const char *alt_key = "WrongKey12345678";
+	RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
+	mu_assert_notnull(mem0, "vm mem 0");
+	mu_assert_eq(rz_buf_write_at(mem0->buf, SNAP_KEY_ADDR, (const ut8 *)good_key, SNAP_SECKRIT_SIZE), SNAP_SECKRIT_SIZE, "write good key");
+
+	// Checkpoint before executing sym.decrypt
+	RzAnalysisILVMSnapshot *snap_before = rz_analysis_il_vm_snapshot_new(vm);
+	mu_assert_notnull(snap_before, "create isolated snapshot");
+
+	RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *dirty = rz_analysis_il_vm_get_dirty_mem(vm);
+	mu_assert_notnull(dirty, "dirty regions before run");
+	mu_assert_eq(rz_pvector_len(dirty), 1, "only key buffer dirty before run");
+	RzBufIOCacheDirtyRegion *key_reg = rz_pvector_at(dirty, 0);
+	mu_assert_eq(key_reg->addr, SNAP_KEY_ADDR, "dirty key addr");
+	mu_assert_eq(key_reg->size, SNAP_SECKRIT_SIZE, "dirty key size");
+	rz_pvector_free(dirty);
+
+	// Run sym.decrypt and verify coalesced dirty memory contains decrypted secret
+	ut64 stop_pc = SNAP_STOP_PC;
+	mu_assert_eq(rz_analysis_il_vm_step_while(core->analysis, vm, reg, core->cons, stop_at_addr, &stop_pc),
+		RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step sym.decrypt");
+
+	dirty = rz_analysis_il_vm_get_dirty_mem(vm);
+	mu_assert_notnull(dirty, "dirty regions after run");
+	mu_assert_true(rz_pvector_len(dirty) >= 3, "stack + seckrit + key dirty");
+	bool found_seckrit = false;
+	ut64 prev_end = 0;
+	void **it;
+	rz_pvector_foreach (dirty, it) {
+		RzBufIOCacheDirtyRegion *r = *it;
+		mu_assert_true(r->addr >= prev_end, "dirty regions sorted ascending");
+		prev_end = r->addr + r->size;
+		if (r->addr == obj_seckrit) {
+			mu_assert_eq(r->size, SNAP_SECKRIT_SIZE, "coalesced seckrit dirty size");
+			mu_assert_memeq(r->data, (const ut8 *)"Hello from RzIL!", SNAP_SECKRIT_SIZE, "dirty region contains decrypted string");
+			found_seckrit = true;
+		}
+	}
+	mu_assert_true(found_seckrit, "found obj.seckrit in dirty memory");
+	rz_pvector_free(dirty);
+
+	// Roll back to snap_before: both CPU regs/PC and isolated memory revert
+	mu_assert_true(rz_analysis_il_vm_snapshot_restore(vm, snap_before), "restore isolated snapshot");
+	mu_assert_true(rz_analysis_il_vm_sync_to_reg(vm, reg), "sync restored regs");
+	mu_assert_eq(rz_reg_get_value_by_role(reg, RZ_REG_NAME_PC), f->addr, "pc rolled back");
+	mu_assert_eq(rz_reg_getv(reg, "sp"), SNAP_STACK_TOP, "sp rolled back");
+	mu_assert_eq(rz_reg_getv(reg, "x0"), SNAP_KEY_ADDR, "x0 rolled back");
+
+	ut8 reverted_seckrit[SNAP_SECKRIT_SIZE] = { 0 };
+	mu_assert_eq(rz_buf_read_at(mem0->buf, obj_seckrit, reverted_seckrit, sizeof(reverted_seckrit)), SNAP_SECKRIT_SIZE, "read reverted seckrit");
+	mu_assert_memeq(reverted_seckrit, orig_seckrit, sizeof(orig_seckrit), "seckrit reverted to encrypted bytes");
+
+	dirty = rz_analysis_il_vm_get_dirty_mem(vm);
+	mu_assert_notnull(dirty, "dirty regions after rollback");
+	mu_assert_eq(rz_pvector_len(dirty), 1, "only key buffer dirty after rollback");
+	rz_pvector_free(dirty);
+
+	// Re-run from restored checkpoint with alternate key
+	mu_assert_eq(rz_buf_write_at(mem0->buf, SNAP_KEY_ADDR, (const ut8 *)alt_key, SNAP_SECKRIT_SIZE), SNAP_SECKRIT_SIZE, "write alt key");
+	mu_assert_eq(rz_analysis_il_vm_step_while(core->analysis, vm, reg, core->cons, stop_at_addr, &stop_pc),
+		RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "re-step with alt key");
+	char alt_out[SNAP_SECKRIT_SIZE + 1] = { 0 };
+	mu_assert_eq(rz_buf_read_at(mem0->buf, obj_seckrit, (ut8 *)alt_out, SNAP_SECKRIT_SIZE), SNAP_SECKRIT_SIZE, "read alt output");
+	mu_assert("alt key produces different plaintext", RZ_STR_NE(alt_out, "Hello from RzIL!"));
+
+	// Non-isolated VM: dirty mem is NULL, CPU-only snapshot works, cross-mode restore rejected
+	RzAnalysisILVM *std_vm = rz_analysis_il_vm_new(core->analysis, reg);
+	mu_assert_notnull(std_vm, "create non-isolated vm");
+	mu_assert_null(rz_analysis_il_vm_get_dirty_mem(std_vm), "dirty mem NULL on non-isolated vm");
+	RzAnalysisILVMSnapshot *std_snap = rz_analysis_il_vm_snapshot_new(std_vm);
+	mu_assert_notnull(std_snap, "create non-isolated snapshot");
+	mu_assert_false(rz_analysis_il_vm_snapshot_restore(std_vm, snap_before), "reject isolated snap on non-isolated vm");
+	mu_assert_false(rz_analysis_il_vm_snapshot_restore(vm, std_snap), "reject non-isolated snap on isolated vm");
+	rz_bv_set_from_ut64(std_vm->vm->pc, f->addr);
+	mu_assert_true(rz_analysis_il_vm_snapshot_restore(std_vm, std_snap), "restore non-isolated snapshot");
+	mu_assert_eq(rz_bv_to_ut64(std_vm->vm->pc), SNAP_STOP_PC, "non-isolated pc restored");
+
+	// Cross-arch pc_len mismatch rejected cleanly
+	RzCore *core_6502 = rz_core_new();
+	mu_assert_notnull(core_6502, "init 6502 core");
+	mu_assert_notnull(rz_core_file_open(core_6502, "hex://a975", RZ_PERM_RWX, 0), "open 6502 hex");
+	rz_config_set_string(core_6502->config, "asm.arch", "6502");
+	RzAnalysisILVM *vm_6502 = rz_analysis_il_vm_new_isolated(core_6502->analysis, NULL);
+	mu_assert_notnull(vm_6502, "create 6502 isolated vm");
+	mu_assert_false(rz_analysis_il_vm_snapshot_restore(vm_6502, snap_before), "reject pc_len mismatch restore");
+	rz_analysis_il_vm_free(vm_6502);
+	rz_core_free(core_6502);
+
+	rz_analysis_il_vm_snapshot_free(std_snap);
+	rz_analysis_il_vm_free(std_vm);
+	rz_analysis_il_vm_snapshot_free(snap_before);
+	rz_analysis_il_vm_free(vm);
+	rz_reg_free(reg);
+	rz_core_free(core);
+#undef SNAP_STACK_BASE
+#undef SNAP_STACK_TOP
+#undef SNAP_KEY_ADDR
+#undef SNAP_STOP_PC
+#undef SNAP_SECKRIT_SIZE
+	mu_end;
+}
+
+static bool test_core_il_run_snippet() {
+#define SNIP_STACK_BASE   0x40000
+#define SNIP_STACK_TOP    0x41000
+#define SNIP_STACK_SP_2   0x40fd0
+#define SNIP_STACK_ARG    0x40ff8
+#define SNIP_KEY_ADDR     0x50000
+#define SNIP_PATCH_ADDR   0x60000
+#define SNIP_UNMAPPED_PC  0xdead0000
+#define SNIP_CALL_START   0x984
+#define SNIP_CALL_INSN    0x988
+#define SNIP_CALL_AFTER   0x98c
+#define SNIP_RET_ADDR     0x914
+#define SNIP_SECKRIT_SIZE 16
+#define SNIP_MAX_STEPS_3  3
+	// Verify canonical stop_reason strings and NULL free safety
+	mu_assert_streq(rz_core_il_snippet_stop_reason_str(RZ_CORE_IL_SNIPPET_STOP_UNTIL_ADDR), "until_addr", "until_addr str");
+	mu_assert_streq(rz_core_il_snippet_stop_reason_str(RZ_CORE_IL_SNIPPET_STOP_MAX_STEPS), "max_steps", "max_steps str");
+	mu_assert_streq(rz_core_il_snippet_stop_reason_str(RZ_CORE_IL_SNIPPET_STOP_RET), "ret", "ret str");
+	mu_assert_streq(rz_core_il_snippet_stop_reason_str(RZ_CORE_IL_SNIPPET_STOP_CALL), "call", "call str");
+	mu_assert_streq(rz_core_il_snippet_stop_reason_str(RZ_CORE_IL_SNIPPET_STOP_UNIMPLEMENTED), "unimplemented", "unimplemented str");
+	mu_assert_streq(rz_core_il_snippet_stop_reason_str(RZ_CORE_IL_SNIPPET_STOP_FAULT), "fault", "fault str");
+	mu_assert_streq(rz_core_il_snippet_stop_reason_str(RZ_CORE_IL_SNIPPET_STOP_INTERRUPTED), "interrupted", "interrupted str");
+	rz_core_il_snippet_result_free(NULL);
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "init core");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/elf/emulateme.arm64", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open emulateme.arm64");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load binary");
+	rz_core_perform_auto_analysis(core, RZ_CORE_ANALYSIS_DEEP);
+
+	RzAnalysisFunction *f = rz_analysis_get_function_byname(core->analysis, "sym.decrypt");
+	mu_assert_notnull(f, "get sym.decrypt");
+
+	rz_core_file_open_load(core, "malloc://0x1000", SNIP_STACK_BASE, RZ_PERM_RW, false);
+	rz_core_file_open_load(core, "malloc://0x10", SNIP_KEY_ADDR, RZ_PERM_RW, false);
+	rz_core_file_open_load(core, "malloc://0x10", SNIP_PATCH_ADDR, RZ_PERM_RWX, false);
+
+	const char *good_key = "AnyColourYouLike";
+	mu_assert_true(rz_io_write_at(core->io, SNIP_KEY_ADDR, (const ut8 *)good_key, SNIP_SECKRIT_SIZE), "write key");
+	ut8 ptr_buf[sizeof(ut64)] = { 0 };
+	rz_write_le64(ptr_buf, SNIP_KEY_ADDR);
+	mu_assert_true(rz_io_write_at(core->io, SNIP_STACK_ARG, ptr_buf, sizeof(ptr_buf)), "write stack arg");
+
+	ut64 obj_seckrit = rz_num_get(core->num, "obj.seckrit");
+	ut8 orig_seckrit[SNIP_SECKRIT_SIZE] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, orig_seckrit, sizeof(orig_seckrit)), "read orig seckrit");
+
+	RzIOMap *data_map = rz_io_map_get(core->io, obj_seckrit);
+	mu_assert_notnull(data_map, "data map");
+	data_map->perm |= RZ_PERM_W;
+
+	RzReg *core_reg = rz_analysis_get_reg(core->analysis);
+	rz_reg_setv(core_reg, "sp", SNIP_STACK_TOP);
+	rz_reg_setv(core_reg, "x0", SNIP_KEY_ADDR);
+	rz_core_seek(core, f->addr, true);
+
+	// 1. Default opts (NULL): runs from core->offset until ret without mutating RzIO or core regs
+	RzCoreILSnippetResult *res = rz_core_il_run_snippet(core, NULL);
+	mu_assert_notnull(res, "run default snippet");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_RET, "stop on ret");
+	mu_assert_eq(res->start_addr, f->addr, "start_addr");
+	mu_assert_eq(res->end_addr, SNIP_RET_ADDR, "end_addr at ret");
+	mu_assert_true(res->steps > 0, "steps > 0");
+	mu_assert_true(rz_pvector_len(res->regs) > 0, "non-zero/changed regs collected");
+	bool found_seckrit = false;
+	void **it;
+	rz_pvector_foreach (res->dirty_mem, it) {
+		RzBufIOCacheDirtyRegion *r = *it;
+		if (r->addr == obj_seckrit) {
+			mu_assert_eq(r->size, SNIP_SECKRIT_SIZE, "seckrit dirty size");
+			mu_assert_memeq(r->data, (const ut8 *)"Hello from RzIL!", SNIP_SECKRIT_SIZE, "decrypted string in dirty_mem");
+			found_seckrit = true;
+		}
+	}
+	mu_assert_true(found_seckrit, "found seckrit in dirty_mem");
+	rz_core_il_snippet_result_free(res);
+
+	// Main RzIO and RzReg must remain untouched
+	ut8 io_after[SNIP_SECKRIT_SIZE] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core->io, obj_seckrit, io_after, sizeof(io_after)), "read RzIO after snippet");
+	mu_assert_memeq(io_after, orig_seckrit, sizeof(orig_seckrit), "RzIO untouched");
+	mu_assert_eq(rz_reg_getv(core_reg, "sp"), SNIP_STACK_TOP, "core sp untouched");
+	mu_assert_eq(rz_reg_getv(core_reg, "x0"), SNIP_KEY_ADDR, "core x0 untouched");
+
+	// 2. Step across bl sym.decrypt -> until_addr records calls_hit with resolved name
+	rz_reg_setv(core_reg, "sp", SNIP_STACK_SP_2);
+	rz_reg_setv(core_reg, "x29", SNIP_STACK_TOP);
+	RzCoreILSnippetOptions opts = {
+		.start_addr = SNIP_CALL_START,
+		.until_addr = SNIP_CALL_AFTER,
+		.max_steps = 0,
+		.stop_on_ret = false,
+		.stop_on_call = false,
+	};
+	res = rz_core_il_run_snippet(core, &opts);
+	mu_assert_notnull(res, "run across call");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_UNTIL_ADDR, "stop on until_addr");
+	mu_assert_eq(res->end_addr, SNIP_CALL_AFTER, "end_addr after call");
+	mu_assert_eq(rz_pvector_len(res->calls_hit), 1, "recorded 1 call");
+	RzCoreILSnippetCall *call = rz_pvector_at(res->calls_hit, 0);
+	mu_assert_eq(call->from, SNIP_CALL_INSN, "call from addr");
+	mu_assert_eq(call->to, f->addr, "call to sym.decrypt");
+	mu_assert_streq(call->name, "sym.decrypt", "resolved call name");
+	rz_core_il_snippet_result_free(res);
+
+	// 3. stop_on_call stops before executing bl sym.decrypt
+	opts.stop_on_call = true;
+	res = rz_core_il_run_snippet(core, &opts);
+	mu_assert_notnull(res, "run stop_on_call");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_CALL, "stop on call");
+	mu_assert_eq(res->end_addr, SNIP_CALL_INSN, "stopped at bl instruction");
+	mu_assert_eq(rz_pvector_len(res->calls_hit), 1, "call recorded on stop_on_call");
+	rz_core_il_snippet_result_free(res);
+
+	// 4. max_steps cap
+	opts.stop_on_call = false;
+	opts.max_steps = SNIP_MAX_STEPS_3;
+	res = rz_core_il_run_snippet(core, &opts);
+	mu_assert_notnull(res, "run max_steps");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_MAX_STEPS, "stop on max_steps");
+	mu_assert_eq(res->steps, SNIP_MAX_STEPS_3, "step count equals cap");
+	rz_core_il_snippet_result_free(res);
+
+	// 5. Existing isolated VM with rollback = true rolls back PC and dirty memory
+	rz_reg_setv(core_reg, "sp", SNIP_STACK_TOP);
+	rz_reg_setv(core_reg, "x0", SNIP_KEY_ADDR);
+	RzAnalysisILVM *iso_vm = rz_analysis_il_vm_new_isolated(core->analysis, core_reg);
+	mu_assert_notnull(iso_vm, "create isolated vm");
+	rz_bv_set_from_ut64(iso_vm->vm->pc, f->addr);
+	RzCoreILSnippetOptions vm_opts = {
+		.start_addr = UT64_MAX,
+		.until_addr = SNIP_RET_ADDR,
+		.max_steps = 0,
+		.stop_on_ret = false,
+		.stop_on_call = false,
+		.vm = iso_vm,
+		.rollback = true,
+	};
+	res = rz_core_il_run_snippet(core, &vm_opts);
+	mu_assert_notnull(res, "run on existing isolated vm with rollback");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_UNTIL_ADDR, "vm rollback until_addr");
+	mu_assert_true(rz_pvector_len(res->dirty_mem) >= 1, "dirty_mem exported before rollback");
+	rz_core_il_snippet_result_free(res);
+
+	mu_assert_eq(rz_bv_to_ut64(iso_vm->vm->pc), f->addr, "iso_vm pc rolled back");
+	RzPVector /*<RzBufIOCacheDirtyRegion *>*/ *after_rb = rz_analysis_il_vm_get_dirty_mem(iso_vm);
+	mu_assert_notnull(after_rb, "dirty mem after rollback");
+	mu_assert_eq(rz_pvector_len(after_rb), 0, "iso_vm dirty memory rolled back to empty");
+	rz_pvector_free(after_rb);
+
+	// 6. Unimplemented IL instruction + float global var + rollback=false + non-isolated VM
+	rz_il_vm_create_global_var(iso_vm->vm, "test_flt", rz_il_sort_pure_float(RZ_FLOAT_IEEE754_BIN_32));
+	rz_il_vm_set_global_var(iso_vm->vm, "test_flt", rz_il_value_new_float(rz_float_new_from_f32(1.5f)));
+	const ut8 mrs_tpidr_el0[4] = { 0x40, 0xd0, 0x3b, 0xd5 };
+	RzILMem *mem0 = rz_il_vm_get_mem(iso_vm->vm, 0);
+	mu_assert_notnull(mem0, "iso_vm mem0");
+	mu_assert_eq(rz_buf_write_at(mem0->buf, SNIP_PATCH_ADDR, mrs_tpidr_el0, sizeof(mrs_tpidr_el0)),
+		(st64)sizeof(mrs_tpidr_el0), "patch unimplemented insn");
+	vm_opts.start_addr = SNIP_PATCH_ADDR;
+	vm_opts.until_addr = UT64_MAX;
+	vm_opts.rollback = false;
+	res = rz_core_il_run_snippet(core, &vm_opts);
+	mu_assert_notnull(res, "run unimplemented insn");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_UNIMPLEMENTED, "stop on unimplemented");
+	mu_assert_eq(res->steps, 0, "zero steps on unimplemented");
+	rz_core_il_snippet_result_free(res);
+
+	// Non-isolated VM uses RzIO fallback and returns empty dirty_mem
+	RzAnalysisILVM *std_vm = rz_analysis_il_vm_new(core->analysis, core_reg);
+	mu_assert_notnull(std_vm, "create non-isolated vm");
+	RzCoreILSnippetOptions std_opts = {
+		.start_addr = f->addr,
+		.until_addr = UT64_MAX,
+		.max_steps = SNIP_MAX_STEPS_3,
+		.vm = std_vm,
+		.rollback = false,
+	};
+	res = rz_core_il_run_snippet(core, &std_opts);
+	mu_assert_notnull(res, "run on non-isolated vm");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_MAX_STEPS, "non-isolated max_steps");
+	mu_assert_eq(rz_pvector_len(res->dirty_mem), 0, "non-isolated dirty_mem empty");
+	rz_core_il_snippet_result_free(res);
+	rz_analysis_il_vm_free(std_vm);
+
+	// Custom rzil.step.max + start_addr = UT64_MAX with owns_vm
+	rz_config_set_integer(core->config, "rzil.step.max", SNIP_MAX_STEPS_3);
+	RzCoreILSnippetOptions max_cfg_opts = {
+		.start_addr = UT64_MAX,
+		.until_addr = UT64_MAX,
+		.max_steps = 0,
+		.stop_on_ret = true,
+	};
+	res = rz_core_il_run_snippet(core, &max_cfg_opts);
+	mu_assert_notnull(res, "run with rzil.step.max");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_MAX_STEPS, "rzil.step.max applied");
+	mu_assert_eq(res->steps, SNIP_MAX_STEPS_3, "rzil.step.max steps");
+	rz_core_il_snippet_result_free(res);
+	rz_config_set_integer(core->config, "rzil.step.max", 0);
+
+	// 7. Flag-only call target and unresolved/unnamed call target
+	// bl 0x60008; ret; ret
+	const ut8 bl_and_ret[12] = { 0x02, 0x00, 0x00, 0x94, 0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6 };
+	mu_assert_true(rz_io_write_at(core->io, SNIP_PATCH_ADDR, bl_and_ret, sizeof(bl_and_ret)), "write bl+ret");
+	RzCoreILSnippetOptions call_opts = {
+		.start_addr = SNIP_PATCH_ADDR,
+		.until_addr = SNIP_PATCH_ADDR + 4,
+		.stop_on_ret = false,
+		.stop_on_call = false,
+	};
+	// Unnamed call target
+	res = rz_core_il_run_snippet(core, &call_opts);
+	mu_assert_notnull(res, "run unnamed call");
+	mu_assert_eq(rz_pvector_len(res->calls_hit), 1, "1 unnamed call");
+	call = rz_pvector_at(res->calls_hit, 0);
+	mu_assert_null(call->name, "unnamed call has NULL name");
+	rz_core_il_snippet_result_free(res);
+
+	// Flagged (non-function) call target
+	rz_flag_set(core->flags, "custom.target", SNIP_PATCH_ADDR + 8, 4);
+	res = rz_core_il_run_snippet(core, &call_opts);
+	mu_assert_notnull(res, "run flagged call");
+	mu_assert_eq(rz_pvector_len(res->calls_hit), 1, "1 flagged call");
+	call = rz_pvector_at(res->calls_hit, 0);
+	mu_assert_streq(call->name, "custom.target", "flag name resolved");
+	rz_core_il_snippet_result_free(res);
+
+	// 8. Unmapped PC -> fault
+	RzCoreILSnippetOptions fault_opts = {
+		.start_addr = SNIP_UNMAPPED_PC,
+		.until_addr = UT64_MAX,
+	};
+	res = rz_core_il_run_snippet(core, &fault_opts);
+	mu_assert_notnull(res, "run unmapped pc");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_FAULT, "stop on unmapped fault");
+	mu_assert_eq(res->steps, 0, "zero steps on unmapped fault");
+	rz_core_il_snippet_result_free(res);
+
+	// 8. Interrupted via core->intr
+	rz_interrupt_set_breaked(core->intr, true);
+	res = rz_core_il_run_snippet(core, NULL);
+	rz_interrupt_set_breaked(core->intr, false);
+	mu_assert_notnull(res, "run interrupted");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_INTERRUPTED, "stop on interrupted");
+	mu_assert_eq(res->steps, 0, "zero steps on interrupted");
+	rz_core_il_snippet_result_free(res);
+
+	rz_analysis_il_vm_free(iso_vm);
+
+	// 9. Runtime VM halt exception (div0 on ppc64) -> fault, plus unsupported arch -> NULL
+	RzCore *ppc_core = rz_core_new();
+	mu_assert_notnull(ppc_core, "init ppc core");
+	mu_assert_notnull(rz_core_file_open(ppc_core, "hex://38600004388000007ca32392", RZ_PERM_RWX, 0), "open ppc hex");
+	rz_core_bin_load(ppc_core, NULL, 0);
+	rz_config_set_string(ppc_core->config, "asm.arch", "ppc");
+	rz_config_set_integer(ppc_core->config, "asm.bits", 64);
+	rz_config_set_bool(ppc_core->config, "cfg.bigendian", true);
+	rz_config_set_string(ppc_core->config, "rzil.step.events.halt_on_exc", "div0");
+	res = rz_core_il_run_snippet(ppc_core, NULL);
+	mu_assert_notnull(res, "run ppc div0");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_FAULT, "div0 halts as fault");
+	mu_assert_eq(res->steps, 2, "two steps before div0 fault");
+	rz_core_il_snippet_result_free(res);
+
+	rz_config_set_string(ppc_core->config, "asm.arch", "null");
+	mu_assert_null(rz_core_il_run_snippet(ppc_core, NULL), "unsupported arch returns NULL");
+
+	rz_core_free(ppc_core);
+	rz_core_free(core);
+#undef SNIP_STACK_BASE
+#undef SNIP_STACK_TOP
+#undef SNIP_STACK_SP_2
+#undef SNIP_STACK_ARG
+#undef SNIP_KEY_ADDR
+#undef SNIP_PATCH_ADDR
+#undef SNIP_UNMAPPED_PC
+#undef SNIP_CALL_START
+#undef SNIP_CALL_INSN
+#undef SNIP_CALL_AFTER
+#undef SNIP_RET_ADDR
+#undef SNIP_SECKRIT_SIZE
+#undef SNIP_MAX_STEPS_3
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_il_vm_step);
 	mu_run_test(test_analysis_il);
+	mu_run_test(test_analysis_il_vm_isolated);
+	mu_run_test(test_analysis_il_vm_snapshot_and_dirty);
+	mu_run_test(test_core_il_run_snippet);
 	return tests_passed != tests_run;
 }
 
