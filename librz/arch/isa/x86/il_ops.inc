@@ -1232,7 +1232,15 @@ IL_LIFTER(lds) {
  * Cast the M to R in an unsigned cast
  */
 IL_LIFTER(lea) {
-	return x86_il_set_op(0, UNSIGNED(ins->operands[1].size * BITS_PER_BYTE, x86_il_get_memaddr(ins->operands[1].mem)));
+	// The effective address is computed in the address size (operand 1),
+	// then truncated or zero-extended to the destination size (operand 0).
+	ut32 addr_bits = ins->operands[1].size * BITS_PER_BYTE;
+	ut32 dst_bits = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpPure *addr = UNSIGNED(addr_bits, x86_il_get_memaddr(ins->operands[1].mem));
+	if (dst_bits != addr_bits) {
+		addr = UNSIGNED(dst_bits, addr);
+	}
+	return x86_il_set_op(0, addr);
 }
 
 /**
