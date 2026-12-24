@@ -25,7 +25,7 @@ rz_debug_sources = [
   'dreg.c',
   'desil.c',
   'dmap.c',
-  'pid.c',
+  'process.c',
   'plugin.c',
   'dsession.c',
   'dsignal.c',
@@ -40,6 +40,7 @@ rz_debug_sources = [
   'p/debug_io.c',
   'p/debug_null.c',
   'p/debug_winkd.c',
+  
   #'p/native/arm.c',
   #'p/native/bt/fuzzy-all.c',
   #'p/native/bt/generic-x64.c',
@@ -73,7 +74,7 @@ rz_debug_deps = [
 
 if get_option('use_gpl')
   rz_debug_deps += dependency('rzqnx')
-  rz_debug_sources += 'p/debug_qnx.c'
+   rz_debug_sources += 'p/debug_qnx.c'
 endif
 
 if has_debugger
