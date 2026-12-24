@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2021 deroad <wargio@libero.it>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <ctype.h>
+#include <errno.h>
 #include <rz_hash.h>
 #include <rz_util.h>
 #include <rz_lib.h>
 #include <xxhash.h>
+#include "algorithms/murmur3/murmur3.h"
 #include "algorithms/ssdeep/ssdeep.h"
 #include "rz_hash_plugins.h"
 
@@ -20,6 +23,9 @@ typedef struct hash_cfg_config_t {
 	void *context;
 	ut8 *digest;
 	ut8 *hmac_key;
+	char *config_name;
+	ut64 seed;
+	bool has_seed;
 	RzHashSize digest_size;
 	const RzHashPlugin *plugin;
 } HashCfgConfig;
@@ -128,6 +134,20 @@ RZ_API ut32 rz_hash_xxhash(RZ_NONNULL const ut8 *input, size_t size) {
 }
 
 /**
+ * \brief      Calculates the xxhash (32-bit) digest of the given input with a custom seed
+ *
+ * \param[in]  input  The input buffer
+ * \param[in]  size   The size of the input
+ * \param[in]  seed   The 32-bit seed value
+ *
+ * \return     The resulting 32-bit digest of the input
+ */
+RZ_API ut32 rz_hash_xxhash_seeded(RZ_NONNULL const ut8 *input, size_t size, ut32 seed) {
+	rz_return_val_if_fail(input, 0);
+	return XXH32(input, size, seed);
+}
+
+/**
  * \brief      Calculates the xxhash digest (64bit) of the given input
  *
  * \param[in]  input  The input buffer
@@ -138,6 +158,36 @@ RZ_API ut32 rz_hash_xxhash(RZ_NONNULL const ut8 *input, size_t size) {
 RZ_API ut64 rz_hash_xxhash64(RZ_NONNULL const ut8 *input, size_t size) {
 	rz_return_val_if_fail(input, 0);
 	return XXH64(input, size, 0);
+}
+
+/**
+ * \brief      Calculates the xxhash (64-bit) digest of the given input with a custom seed
+ *
+ * \param[in]  input  The input buffer
+ * \param[in]  size   The size of the input
+ * \param[in]  seed   The 64-bit seed value
+ *
+ * \return     The resulting 64-bit digest of the input
+ */
+RZ_API ut64 rz_hash_xxhash64_seeded(RZ_NONNULL const ut8 *input, size_t size, ut64 seed) {
+	rz_return_val_if_fail(input, 0);
+	return XXH64(input, size, seed);
+}
+
+/**
+ * \brief      Calculates the MurmurHash3 x86 32-bit digest of the given input with a custom seed
+ *
+ * \param[in]  input  The input buffer
+ * \param[in]  size   The size of the input
+ * \param[in]  seed   The 32-bit seed value
+ *
+ * \return     The resulting 32-bit digest of the input
+ */
+RZ_API ut32 rz_hash_murmur3_x86_32(RZ_NONNULL const ut8 *input, size_t size, ut32 seed) {
+	rz_return_val_if_fail(input, 0);
+	ut32 result = 0;
+	MurmurHash3_x86_32(input, (int)size, seed, &result);
+	return result;
 }
 
 /**
@@ -290,7 +340,7 @@ RZ_API double rz_hash_serial_correlation(RZ_NONNULL const ut8 *data, ut64 len) {
 static int hash_cfg_config_compare(const void *value, const void *data, void *user) {
 	const HashCfgConfig *mdc = (const HashCfgConfig *)data;
 	const char *name = (const char *)value;
-	return strcmp(name, mdc->plugin->name);
+	return strcmp(name, mdc->config_name ? mdc->config_name : mdc->plugin->name);
 }
 
 static void hash_cfg_config_free(HashCfgConfig *mdc) {
@@ -299,11 +349,12 @@ static void hash_cfg_config_free(HashCfgConfig *mdc) {
 	mdc->plugin->context_free(mdc->context);
 	free(mdc->hmac_key);
 	free(mdc->digest);
+	free(mdc->config_name);
 	free(mdc);
 }
 
-static HashCfgConfig *hash_cfg_config_new(const RzHashPlugin *plugin) {
-	rz_return_val_if_fail(plugin, NULL);
+static HashCfgConfig *hash_cfg_config_new(const RzHashPlugin *plugin, const char *config_name, ut64 seed, bool has_seed) {
+	rz_return_val_if_fail(plugin && config_name, NULL);
 
 	HashCfgConfig *mdc = RZ_NEW0(HashCfgConfig);
 	if (!mdc) {
@@ -322,15 +373,34 @@ static HashCfgConfig *hash_cfg_config_new(const RzHashPlugin *plugin) {
 	rz_warn_if_fail(mdc->digest_size > 0);
 
 	mdc->digest = RZ_NEWS0(ut8, mdc->digest_size);
-	if (!mdc->context) {
+	mdc->config_name = rz_str_dup(config_name);
+	if (!mdc->digest || !mdc->config_name) {
 		RZ_LOG_ERROR("msg digest: cannot allocate memory for digest.\n");
 		plugin->context_free(mdc->context);
+		free(mdc->digest);
+		free(mdc->config_name);
 		free(mdc);
 		return NULL;
 	}
 	mdc->plugin = plugin;
+	mdc->seed = seed;
+	mdc->has_seed = has_seed;
 
 	return mdc;
+}
+
+static bool hash_parse_seed(const char *str, ut64 *out) {
+	if (RZ_STR_ISEMPTY(str) || str[0] == '-' || isspace((unsigned char)str[0])) {
+		return false;
+	}
+	errno = 0;
+	char *end = NULL;
+	unsigned long long val = strtoull(str, &end, 0);
+	if (errno == ERANGE || !end || end == str || *end != '\0') {
+		return false;
+	}
+	*out = (ut64)val;
+	return true;
 }
 
 RZ_API RZ_BORROW const RzHashPlugin *rz_hash_plugin_by_name(const RZ_NONNULL RzHash *rh, RZ_NONNULL const char *name) {
@@ -424,43 +494,76 @@ RZ_API bool rz_hash_cfg_configure(RZ_NONNULL RzHashCfg *md, RZ_NONNULL const cha
 		return false;
 	}
 
-	HashCfgConfig *mdc = NULL;
-	RzIterator it = (RzIterator){ 0 };
-	if (!ht_sp_as_iter(md->hash->plugins, &it)) {
-		return false;
-	}
-	const RzHashPlugin **val;
-
-	rz_iterator_foreach(&it, val) {
-		const RzHashPlugin *plugin = *val;
-		if (is_all || !strcmp(plugin->name, name)) {
-			mdc = hash_cfg_config_new(plugin);
+	if (is_all) {
+		RzIterator it = (RzIterator){ 0 };
+		if (!ht_sp_as_iter(md->hash->plugins, &it)) {
+			return false;
+		}
+		const RzHashPlugin **val;
+		rz_iterator_foreach(&it, val) {
+			const RzHashPlugin *plugin = *val;
+			HashCfgConfig *mdc = hash_cfg_config_new(plugin, plugin->name, 0, false);
 			if (!mdc) {
 				rz_iterator_fini(&it);
 				return false;
 			}
-
 			if (!rz_list_append(md->configurations, mdc)) {
 				RZ_LOG_ERROR("msg digest: cannot allocate memory for list entry.\n");
 				hash_cfg_config_free(mdc);
 				rz_iterator_fini(&it);
 				return false;
 			}
-
-			if (!is_all) {
-				rz_iterator_fini(&it);
-				return true;
-			}
 		}
-	}
-	rz_iterator_fini(&it);
-
-	if (is_all) {
+		rz_iterator_fini(&it);
 		return true;
 	}
 
-	RZ_LOG_ERROR("msg digest: '%s' does not exist.\n", name);
-	return false;
+	char *base_owned = NULL;
+	const char *base_name = name;
+	ut64 seed = 0;
+	bool has_seed = false;
+	const char *colon = strchr(name, ':');
+	if (colon) {
+		if (!hash_parse_seed(colon + 1, &seed)) {
+			RZ_LOG_ERROR("msg digest: invalid seed '%s' for '%s'.\n", colon + 1, name);
+			return false;
+		}
+		base_owned = rz_str_ndup(name, (size_t)(colon - name));
+		if (!base_owned) {
+			return false;
+		}
+		base_name = base_owned;
+		has_seed = true;
+	}
+
+	const RzHashPlugin *plugin = rz_hash_plugin_by_name(md->hash, base_name);
+	if (!plugin) {
+		RZ_LOG_ERROR("msg digest: '%s' does not exist.\n", base_name);
+		free(base_owned);
+		return false;
+	}
+	if (has_seed && !plugin->set_seed) {
+		RZ_LOG_ERROR("msg digest: '%s' does not support numeric seeds.\n", plugin->name);
+		free(base_owned);
+		return false;
+	}
+
+	HashCfgConfig *mdc = hash_cfg_config_new(plugin, name, seed, has_seed);
+	free(base_owned);
+	if (!mdc) {
+		return false;
+	}
+	if (has_seed && (!plugin->init(mdc->context) || !plugin->set_seed(mdc->context, seed))) {
+		RZ_LOG_ERROR("msg digest: seed '0x%" PFMT64x "' is not valid for '%s'.\n", seed, plugin->name);
+		hash_cfg_config_free(mdc);
+		return false;
+	}
+	if (!rz_list_append(md->configurations, mdc)) {
+		RZ_LOG_ERROR("msg digest: cannot allocate memory for list entry.\n");
+		hash_cfg_config_free(mdc);
+		return false;
+	}
+	return true;
 }
 
 /**
@@ -524,6 +627,10 @@ RZ_API bool rz_hash_cfg_init(RZ_NONNULL RzHashCfg *md) {
 	rz_list_foreach (md->configurations, iter, mdc) {
 		if (!mdc->plugin->init(mdc->context)) {
 			RZ_LOG_ERROR("msg digest: failed to call init for %s.\n", mdc->plugin->name);
+			return false;
+		}
+		if (mdc->has_seed && mdc->plugin->set_seed && !mdc->plugin->set_seed(mdc->context, mdc->seed)) {
+			RZ_LOG_ERROR("msg digest: failed to set seed for %s.\n", mdc->config_name);
 			return false;
 		}
 		if (mdc->hmac_key) {
@@ -641,6 +748,10 @@ RZ_API bool rz_hash_cfg_iterate(RZ_NONNULL RzHashCfg *md, size_t iterate) {
 		for (size_t i = 0; i < iterate; ++i) {
 			if (!mdc->plugin->init(mdc->context)) {
 				RZ_LOG_ERROR("msg digest: failed to call init %s for iteration.\n", mdc->plugin->name);
+				return false;
+			}
+			if (mdc->has_seed && mdc->plugin->set_seed && !mdc->plugin->set_seed(mdc->context, mdc->seed)) {
+				RZ_LOG_ERROR("msg digest: failed to set seed %s for iteration.\n", mdc->config_name);
 				return false;
 			}
 			if (!mdc->plugin->update(mdc->context, mdc->digest, mdc->digest_size)) {
@@ -768,6 +879,32 @@ RZ_API RZ_OWN ut8 *rz_hash_cfg_calculate_small_block(RZ_NONNULL RzHash *rh, RZ_N
 	rz_return_val_if_fail(rh && name && buffer, NULL);
 
 	ut8 *result = NULL;
+	if (strchr(name, ':')) {
+		RzHashCfg *md = rz_hash_cfg_new_with_algo(rh, name, NULL, 0);
+		if (!md) {
+			return NULL;
+		}
+		if (!rz_hash_cfg_update(md, buffer, bsize) || !rz_hash_cfg_final(md)) {
+			rz_hash_cfg_free(md);
+			return NULL;
+		}
+		RzHashSize dsize = 0;
+		const ut8 *dgst = rz_hash_cfg_get_result(md, name, &dsize);
+		if (!dgst || dsize == 0) {
+			rz_hash_cfg_free(md);
+			return NULL;
+		}
+		result = malloc(dsize);
+		if (result) {
+			memcpy(result, dgst, dsize);
+			if (osize) {
+				*osize = dsize;
+			}
+		}
+		rz_hash_cfg_free(md);
+		return result;
+	}
+
 	const RzHashPlugin *plugin = rz_hash_plugin_by_name(rh, name);
 	if (!plugin) {
 		return NULL;
