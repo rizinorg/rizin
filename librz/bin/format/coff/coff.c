@@ -344,7 +344,7 @@ static bool bin_coff_init_scn_hdr(RzBuffer *b, struct rz_bin_coff_obj *obj, ut64
 		return false;
 	}
 
-	const bool ti_v2 = coff_is_ti_machine(obj);
+	const bool ti_v2 = obj->hdr.f_magic == COFF_FILE_MACHINE_TI_2;
 	for (size_t i = 0; i < obj->hdr.f_nscns; ++i) {
 		struct coff_scn_hdr scn = { 0 };
 		const bool ok = ti_v2

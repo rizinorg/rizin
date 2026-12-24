@@ -297,3 +297,19 @@ EXPECT=<<EOF
 0x00000050  0x0000600d 0x00000050                        .`..P...
 EOF
 RUN
+
+NAME=TI COFF v1: parses 40-byte section headers without stride drift
+FILE=bins/tms320/coff1/10_full_program.o
+CMDS=<<EOF
+iI~^arch
+iS~^0x
+EOF
+EXPECT=<<EOF
+arch     tms320
+0x000000de 0x180 0x00000000 0x180   0x0 -r-x .text         CNT_CODE,MEM_NO_READ
+0x0000025e   0xe 0x00000180   0xe   0x0 -rw- .data         CNT_INIT_DATA,MEM_NO_READ
+0x00000000 0x202 0x00000190 0x202   0x0 -rw- .bss          CNT_UNIN_DATA,MEM_NO_READ
+0x0000026c   0x8 0x000003a0   0x8   0x0 -r-- .vectors      CNT_CODE,MEM_NO_READ
+0x00000274 0x126 0x000003b0 0x126   0x0 -r-- .const        CNT_INIT_DATA,MEM_NO_READ
+EOF
+RUN
