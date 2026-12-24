@@ -1512,7 +1512,7 @@ RZ_API const RzBinPlugin *rz_bin_plugin_get(RZ_NONNULL RzBin *bin, RZ_NONNULL co
 RZ_API const RzBinXtrPlugin *rz_bin_xtrplugin_get(RZ_NONNULL RzBin *bin, RZ_NONNULL const char *name) {
 	rz_return_val_if_fail(bin && name, NULL);
 	bool found = false;
-	RzBinXtrPlugin *bp = ht_sp_find(bin->plugins, name, &found);
+	RzBinXtrPlugin *bp = ht_sp_find(bin->binxtrs, name, &found);
 	if (found) {
 		return bp;
 	}
