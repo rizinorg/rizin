@@ -4234,6 +4234,14 @@ static const RzCmdDescHelp analyze_all_data_references_to_code_help = {
 	.args = analyze_all_data_references_to_code_args,
 };
 
+static const RzCmdDescArg analyze_all_eh_lsda_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp analyze_all_eh_lsda_help = {
+	.summary = "Recover C++ exception handling try/catch and cleanup landing pads (Itanium LSDA and MSVC FuncInfo)",
+	.args = analyze_all_eh_lsda_args,
+};
+
 static const RzCmdDescHelp aae_help = {
 	.summary = "Analysis commands using ESIL",
 };
@@ -23405,6 +23413,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analyze_all_data_references_to_code_cd = rz_cmd_desc_argv_new(core->rcmd, aa_cd, "aad", rz_analyze_all_data_references_to_code_handler, &analyze_all_data_references_to_code_help);
 	rz_warn_if_fail(analyze_all_data_references_to_code_cd);
+
+	RzCmdDesc *analyze_all_eh_lsda_cd = rz_cmd_desc_argv_state_new(core->rcmd, aa_cd, "aaE", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analyze_all_eh_lsda_handler, &analyze_all_eh_lsda_help);
+	rz_warn_if_fail(analyze_all_eh_lsda_cd);
 
 	RzCmdDesc *aae_cd = rz_cmd_desc_group_new(core->rcmd, aa_cd, "aae", rz_analysis_all_esil_handler, &analysis_all_esil_help, &aae_help);
 	rz_warn_if_fail(aae_cd);

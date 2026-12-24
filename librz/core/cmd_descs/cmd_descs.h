@@ -354,6 +354,8 @@ RZ_IPI RzCmdStatus rz_analyze_all_function_calls_to_imports_handler(RzCore *core
 RZ_IPI RzCmdStatus rz_analysis_recover_all_classes_from_bin_handler(RzCore *core, int argc, const char **argv);
 // "aad"
 RZ_IPI RzCmdStatus rz_analyze_all_data_references_to_code_handler(RzCore *core, int argc, const char **argv);
+// "aaE"
+RZ_IPI RzCmdStatus rz_analyze_all_eh_lsda_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "aae"
 RZ_IPI RzCmdStatus rz_analysis_all_esil_handler(RzCore *core, int argc, const char **argv);
 // "aaef"

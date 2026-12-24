@@ -842,6 +842,33 @@ RZ_API void rz_core_analysis_autoname_all_fcns(RzCore *core);
 RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_strings(RzCore *core);
 RZ_API void rz_core_analysis_resolve_golang_fcn_strings(RzCore *core, RzAnalysisFunction *fcn);
+
+typedef enum rz_core_eh_kind_t {
+	RZ_CORE_EH_ITANIUM_LSDA = 0,
+	RZ_CORE_EH_MSVC_FH3,
+	RZ_CORE_EH_MSVC_FH4,
+} RzCoreEhKind;
+
+typedef struct rz_core_eh_handler_t {
+	RzCoreEhKind kind;
+	ut64 fcn_addr;
+	ut64 try_start;
+	ut64 try_end;
+	ut64 handler_addr;
+	ut64 lsda_addr;
+	st64 action_id;
+	bool is_cleanup;
+	bool is_catch_all;
+	char *catch_type;
+} RzCoreEhHandler;
+
+RZ_API void rz_core_eh_handler_free(RZ_NULLABLE RzCoreEhHandler *h);
+RZ_API void rz_core_eh_parse_itanium_lsda(RZ_NONNULL RzCore *core, RZ_NONNULL const ut8 *lbuf, size_t llen,
+	ut64 lsda_va, ut64 fcn_start, ut32 ptr_sz, bool be, RZ_NONNULL RzPVector /*<RzCoreEhHandler *>*/ *out);
+RZ_API void rz_core_eh_parse_msvc_fh4(RZ_NONNULL RzCore *core, ut64 img_base, ut64 fcn_begin, ut64 fcn_end,
+	ut64 fi_va, RZ_NONNULL RzPVector /*<RzCoreEhHandler *>*/ *out);
+RZ_API RZ_OWN RzPVector /*<RzCoreEhHandler *>*/ *rz_core_analysis_parse_eh_lsda(RZ_NONNULL RzCore *core);
+RZ_API bool rz_core_analysis_recover_eh_lsda(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state);
 RZ_API int rz_core_analysis_fcn_clean(RzCore *core, ut64 addr);
 RZ_API RzList /*<RzAnalysisBlock *>*/ *rz_core_analysis_graph_to(RzCore *core, ut64 addr, int n);
 RZ_API int rz_core_analysis_all(RzCore *core);
