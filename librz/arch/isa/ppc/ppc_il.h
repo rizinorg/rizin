@@ -23,6 +23,23 @@
  */
 #define DCACHE_LINE_SIZE 128
 
+#define PPC_GPR_COUNT 32
+
+// Special purpose registers which need more than a move.
+#define PPC_SPR_XER   1
+#define PPC_SPR_TB    268
+#define PPC_SPR_PPR32 898
+
+// Bits of the MSR.
+#define PPC_MSR_S  (1ULL << 22) ///< Secure state
+#define PPC_MSR_EE (1ULL << 15) ///< External interrupts enabled
+#define PPC_MSR_PR (1ULL << 14) ///< Problem state (user mode)
+#define PPC_MSR_ME (1ULL << 12) ///< Machine check interrupts enabled
+#define PPC_MSR_IR (1ULL << 5) ///< Instruction relocation
+#define PPC_MSR_DR (1ULL << 4) ///< Data relocation
+#define PPC_MSR_RI (1ULL << 1) ///< Recoverable interrupt
+#define PPC_MSR_LE (1ULL << 0) ///< Little endian
+
 /**
  * \brief Unsigned value \p i which is PPC_ARCH_BITS (32 or 64) wide.
  */
@@ -144,7 +161,7 @@
 RZ_IPI RzAnalysisILConfig *rz_ppc_cs_64_il_config(bool big_endian);
 RZ_IPI RzAnalysisILConfig *rz_ppc_cs_32_il_config(bool big_endian);
 
-RZ_IPI RzILOpEffect *rz_ppc_cs_get_il_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode);
+RZ_IPI RZ_OWN RZ_NULLABLE RzILOpEffect *rz_ppc_cs_get_il_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode, RZ_NULLABLE RZ_BORROW const char *cpu);
 
 RZ_IPI RZ_OWN RzILOpEffect *ppc_set_carry_add_sub(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RZ_NULLABLE RzILOpBitVector *c, cs_mode mode);
 RZ_IPI RZ_OWN RzILOpEffect *ppc_cmp_set_cr(RZ_BORROW RzILOpPure *left, RZ_BORROW RzILOpPure *right, const bool signed_cmp, const char *crX, const cs_mode mode);
@@ -169,6 +186,7 @@ RZ_IPI RZ_OWN RzILOpEffect *ppc_set_xer(RzILOpPure *val, cs_mode mode);
 RZ_IPI RZ_OWN RzILOpPure *ppc_get_xer(cs_mode mode);
 RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_ta(RZ_BORROW cs_insn *insn, const cs_mode mode);
 RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode);
+RZ_IPI RZ_OWN RzILOpBool *ppc_get_cr_bit(const ut8 pos);
 RZ_IPI RZ_OWN RzILOpEffect *ppc_sync_crx_cr(const bool to_cr, const ut32 cr_mask);
 
 #endif /* PPC_IL_H */

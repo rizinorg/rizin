@@ -368,7 +368,7 @@ EXPECT=<<EOF
        ||   ;-- C_RESET:
        ||   ;-- section.C_STARTUP_CODE_ICODE:
        ||   ;-- a166_FAR.?C_STARTUP:
-/ ?C_RESET();
+/ ?C_RESET(int16_t arg1 @ r8);
 |      |`-> 0x00c00084      a55aa5a5       diswdt                      ; START_V2.A66:1453 ; [13] -r-x section size 350 named C_STARTUP_CODE_ICODE
 |      |    0x00c00088      d180           extr  #1                    ; START_V2.A66:1492
 |      |    0x00c0008a      e6ea0000       mov   SYSCON3, #0x0000      ; START_V2.A66:1493 ; P8
@@ -406,7 +406,7 @@ EXPECT=<<EOF
 |      |    0x00c000ea      1a880003       bfldh PSW, #0x03, #0x00     ; START_V2.A66:1700 ; 0xff10
 \      |    0x00c000ee      e6f00002       mov   r0, #0x0200           ; START_V2.A66:1703 ; DPP0
 \      |                                                               ; 0xfe00
-/ sym.a166_NEAR.Clr_Memory();
+/ sym.a166_NEAR.Clr_Memory(int16_t arg1 @ r8);
 |      |    0x00c000f2      e6f9c000       mov   r9, #0x00c0           ; START_V2.A66:1755 ; SP
 |      |                                                               ; 0xfe12
 |      |    0x00c000f6      e6f82c00       mov   r8, #0x002c           ; START_V2.A66:1756 ; CP
@@ -414,7 +414,7 @@ EXPECT=<<EOF
 |      |    0x00c000fa      f018           mov   r1, r8                ; START_V2.A66:1757
 |      |    0x00c000fc      7019           or    r1, r9                ; START_V2.A66:1758
 \      |,=< 0x00c000fe      2d29           jmpr  cc_Z/EQ, sym.a166_NEAR.EndClear ; START_V2.A66:1759
-/ sym.a166_NEAR.RepeatClear();
+/ sym.a166_NEAR.RepeatClear(int16_t arg1 @ r8);
 |   ...---> 0x00c00100      e005           mov   r5, #0x00             ; START_V2.A66:1765
 |   :::||   0x00c00102      dc09           exts  r9, #1                ; START_V2.A66:1766
 |   :::||   0x00c00104      9828           mov   r2, [r8+]             ; START_V2.A66:1767
@@ -424,11 +424,11 @@ EXPECT=<<EOF
 |  |:::||   0x00c0010c      9848           mov   r4, [r8+]             ; START_V2.A66:1771
 | ,=======< 0x00c0010e      aaf21be0       jbc   r2.14, sym.a166_NEAR.ClearNear ; START_V2.A66:1772 ; 0xc00148
 \ ||:::||   0x00c00112      aaf20ef0       jbc   r2.15, sym.a166_NEAR.ClearFar ; START_V2.A66:1773 ; 0xc00132
-/ sym.a166_NEAR.ClearBit();
+/ sym.a166_NEAR.ClearBit(int16_t arg1 @ r8);
 | ||:::||   0x00c00116      f034           mov   r3, r4                ; START_V2.A66:1775
 | ||:::||   0x00c00118      7c33           shr   r3, #0x03             ; START_V2.A66:1776
 | ||:::||   0x00c0011a      0ef3           bclr  r3.0                  ; START_V2.A66:1777
-| ||:::||   0x00c0011c      06f300fd       add   r3, #section.BI0_MEASURE_BIT0 ; START_V2.A66:1778
+| ||:::||   0x00c0011c      06f300fd       add   r3, #section.BI0_MEASURE_BIT0 ; START_V2.A66:1778 ; 0xfd00
 | ||:::||   0x00c00120      e015           mov   r5, #0x01             ; START_V2.A66:1779
 | ||:::||   0x00c00122      4c54           shl   r5, r4                ; START_V2.A66:1780
 | ||:::||   0x00c00124      9150           cpl   r5                    ; START_V2.A66:1781
@@ -439,10 +439,10 @@ EXPECT=<<EOF
 | ||:::||   0x00c0012e      3df3           jmpr  cc_NZ/NE, sym.a166_NEAR.ClearBit ; START_V2.A66:1786
 \ ||`=====< 0x00c00130      0de7           jmpr  cc_UC, sym.a166_NEAR.RepeatClear ; START_V2.A66:1787
   || ::||   ; DATA XREF from sym.a166_NEAR.RepeatClear @ 0xc00112
-/ sym.a166_NEAR.ClearFar();
+/ sym.a166_NEAR.ClearFar(int16_t arg1 @ r8);
 | || ::||   0x00c00132      dc09           exts  r9, #1                ; START_V2.A66:1789
 \ || ::||   0x00c00134      9838           mov   r3, [r8+]             ; START_V2.A66:1790
-/ sym.a166_NEAR.RepClearFar();
+/ sym.a166_NEAR.RepClearFar(int16_t arg1 @ r8);
 | ||.-----> 0x00c00136      dc44           extp  r4, #1                ; START_V2.A66:1795
 | ||:::||   0x00c00138      b9a3           movb  [r3], rl5             ; START_V2.A66:1796
 | ||:::||   0x00c0013a      0831           add   r3, #1                ; START_V2.A66:1797
@@ -452,20 +452,20 @@ EXPECT=<<EOF
 | ||`=====< 0x00c00144      7df8           jmpr  cc_NN, sym.a166_NEAR.RepClearFar ; START_V2.A66:1801
 \ || `====< 0x00c00146      0ddc           jmpr  cc_UC, sym.a166_NEAR.RepeatClear ; START_V2.A66:1802
   ||  :||   ; DATA XREF from sym.a166_NEAR.RepeatClear @ 0xc0010e
-/ sym.a166_NEAR.ClearNear();
+/ sym.a166_NEAR.ClearNear(int16_t arg1 @ r8);
 | `--.----> 0x00c00148      b9a4           movb  [r4], rl5             ; START_V2.A66:1808
 |  | ::||   0x00c0014a      0841           add   r4, #1                ; START_V2.A66:1809
 |  | ::||   0x00c0014c      2821           sub   r2, #1                ; START_V2.A66:1810
 |  | `====< 0x00c0014e      7dfc           jmpr  cc_NN, sym.a166_NEAR.ClearNear ; START_V2.A66:1811
 \  |  `===< 0x00c00150      0dd7           jmpr  cc_UC, sym.a166_NEAR.RepeatClear ; START_V2.A66:1812
    |   ||   ;-- a166_NEAR.Init_Vars:
-/ sym.a166_NEAR.EndClear();
+/ sym.a166_NEAR.EndClear(int16_t arg1 @ r8);
 |  `----`-> 0x00c00152      e6f9c000       mov   r9, #0x00c0           ; START_V2.A66:1873 ; SP
 |      |                                                               ; 0xfe12
 \      |    0x00c00156      e6f80400       mov   r8, #0x0004           ; START_V2.A66:1874 ; CP
 \      |                                                               ; 0xfe10
        |    ; DATA XREF from sym.a166_NEAR.NoDPP3Adj @ 0xc001b6
-/ sym.a166_NEAR.RepeatInit();
+/ sym.a166_NEAR.RepeatInit(int16_t arg1 @ r8);
 |    ..-.-> 0x00c0015a      e6030300       mov   DPP3, #0x0003         ; START_V2.A66:1880 ; 0xfe06
 |    ::|:   0x00c0015e      dc09           exts  r9, #1                ; START_V2.A66:1881
 |    ::|:   0x00c00160      a828           mov   r2, [r8]              ; START_V2.A66:1882
@@ -481,7 +481,7 @@ EXPECT=<<EOF
 | |||::|:   0x00c00178      a828           mov   r2, [r8]              ; START_V2.A66:1892
 | |||::|:   0x00c0017a      0882           add   r8, #2                ; START_V2.A66:1893
 \ |||::|:   0x00c0017c      1890           addc  r9, #0                ; START_V2.A66:1894
-/ sym.a166_NEAR.LenLoad();
+/ sym.a166_NEAR.LenLoad(int16_t arg1 @ r8);
 | `-------> 0x00c0017e      dc09           exts  r9, #1                ; START_V2.A66:1895
 |  ||::|:   0x00c00180      a838           mov   r3, [r8]              ; START_V2.A66:1896
 |  ||::|:   0x00c00182      0882           add   r8, #2                ; START_V2.A66:1897
@@ -493,7 +493,7 @@ EXPECT=<<EOF
 | |||::|:   0x00c00192      0882           add   r8, #2                ; START_V2.A66:1903
 \ |||::|:   0x00c00194      1890           addc  r9, #0                ; START_V2.A66:1904
   |||::|:   ; DATA XREF from sym.a166_NEAR.LenLoad @ 0xc00186
-/ sym.a166_NEAR.CopyInitVal();
+/ sym.a166_NEAR.CopyInitVal(int16_t arg1 @ r8);
 | `-------> 0x00c00196      dc09           exts  r9, #1                ; START_V2.A66:1905
 |  ||::|:   0x00c00198      a9a8           movb  rl5, [r8]             ; START_V2.A66:1906
 |  ||::|:   0x00c0019a      0881           add   r8, #1                ; START_V2.A66:1907
@@ -505,10 +505,10 @@ EXPECT=<<EOF
 | |||::|:   0x00c001aa      06030100       add   DPP3, #0x0001         ; START_V2.A66:1913
 \ |||::|:   0x00c001ae      76f300c0       or    r3, #0xc000           ; START_V2.A66:1914
   |||::|:   ; DATA XREFS from sym.a166_NEAR.CopyInitVal @ 0xc001a2, 0xc001a6
-/ sym.a166_NEAR.NoDPP3Adj();
+/ sym.a166_NEAR.NoDPP3Adj(int16_t arg1 @ r8);
 | `-------> 0x00c001b2      2821           sub   r2, #1                ; START_V2.A66:1919
 |  ||::|:   0x00c001b4      3df0           jmpr  cc_NZ/NE, sym.a166_NEAR.CopyInitVal ; START_V2.A66:1920
-|  ||`====< 0x00c001b6      9af8d000       jnb   r8.0, sym.a166_NEAR.RepeatInit ; START_V2.A66:1921 ; 0xc0015a
+|  ||`====< 0x00c001b6      9af8d000       jnb   r8.0, sym.a166_NEAR.RepeatInit ; START_V2.A66:1921 ; 0xc0015a ; arg1
 |  || :|:   0x00c001ba      0881           add   r8, #1                ; START_V2.A66:1922
 |  || :|:   0x00c001bc      1890           addc  r9, #0                ; START_V2.A66:1923
 \  || `===< 0x00c001be      0dcd           jmpr  cc_UC, sym.a166_NEAR.RepeatInit ; START_V2.A66:1924
@@ -827,7 +827,7 @@ EXPECT=<<EOF
 |      ||   0x00c0190e      b980           movb  [r0], rl4
 
             ; CALL XREF from main @ 0xc0153e
-/ read_index();
+/ read_index(const char *format @ r8);
 |           0x00c013b0      ecfe           push  r14                   ; Measure.c:129
 |           0x00c013b2      ecff           push  r15
 |           0x00c013b4      f0e8           mov   r14, r8
@@ -900,7 +900,7 @@ EXPECT=<<EOF
 
             ; CALL XREFS from main @ 0xc01586, 0xc01608
             ;-- section.PR_MCOMMAND_FCODE:
-/ measure_display();
+/ measure_display(const char *format @ r8);
 |           0x00c0168a      ecfd           push  r13                   ; Mcommand.c:16 ; [17] -r-x section size 592 named PR_MCOMMAND_FCODE
 |           0x00c0168c      d4400600       mov   r4, [r0+#0x0006]      ; Mcommand.c:24
 |           0x00c01690      8840           mov   [-r0], r4
@@ -1140,20 +1140,3 @@ EXPECT=<<EOF
     |||||   0x00c00042      add   r0, r0
 EOF
 RUN
-
-NAME=Try testing real dump 3
-FILE=bins/c166/Lifan_X50_CVT_Bosch_M7.8.8_F01R00DP24_BSL_Combiloader.bin
-TIMEOUT=30
-BROKEN=1
-CMDS=<<EOF
-e asm.cpu=c166-generic
-e io.cache=1
-aaa
-EOF
-EXPECT=<<EOF
-
-EOF
-RUN
-
-
-

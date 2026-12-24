@@ -16,7 +16,7 @@
 
 #define CAPSTONE_AARCH64_COMPAT_HEADER
 #include <capstone/capstone.h>
-#include "arm/asm-arm.h"
+#include "arm/arm_assembler.h"
 #include "arm/arm_it.h"
 
 #if CS_NEXT_VERSION < 6
@@ -29,8 +29,6 @@ typedef struct asm_arm_cs_context_t {
 	int omode;
 	int obits;
 } AsmArmCSContext;
-
-bool arm64ass(const char *str, ut64 addr, ut32 *op);
 
 static bool check_features(const RzAsm *a, cs_insn *insn) {
 	AsmArmCSContext *ctx = (AsmArmCSContext *)a->plugin_data;
@@ -178,23 +176,29 @@ beach:
 	return ret;
 }
 
-static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 	const bool is_thumb = (a->bits == 16);
 	int opsize;
 	ut32 opcode;
 	if (a->bits == 64) {
-		if (!arm64ass(buf, a->pc, &opcode)) {
-			return -1;
+		if (!a64_assemble(buf, a->pc, &opcode)) {
+			return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 		}
-	} else {
-		opcode = armass_assemble(buf, a->pc, is_thumb);
-		if (a->bits != 32 && a->bits != 16) {
-			RZ_LOG_ERROR("assembler: arm: cannot assemble instruction due invalid 'asm.bits' value (accepted only 16 or 32 bits).\n");
-			return -1;
-		}
-	}
-	if (opcode == UT32_MAX) {
-		return -1;
+		// written like the swapped encodings of arm_assemble()
+		opcode = rz_swap_ut32(opcode);
+	} else if (a->bits != 32 && a->bits != 16) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "arm: invalid 'asm.bits' value %d (accepted only 16, 32 or 64 bits)", a->bits);
+	} else if (!arm_assemble(buf, a->pc, is_thumb, &opcode)) {
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 	}
 	ut8 opbuf[4];
 	if (is_thumb) {
@@ -223,8 +227,8 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		}
 	}
 	rz_strbuf_setbin(&op->buf, opbuf, opsize);
-	// XXX. thumb endian assembler needs no swap
-	return opsize;
+	op->size = opsize;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 static bool arm_init(void **user) {

@@ -231,3 +231,284 @@ QSMwX\x14Q_El\x17\x7fnx\x7f\x1c
 Hello from RzIL!
 EOF
 RUN
+
+NAME=Byte reversed loads and loads with update
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+echo -- cfg.bigendian=true
+e cfg.bigendian=true
+wx 7ca0242c80c400007c83206e @ 0
+wx 11223344 @ 0x40
+pi 3 @ 0
+aezi
+aezv r4 0x40
+aezv r3 0
+aezs 3
+aezv r5
+aezv r6
+aezv r4
+aezv r3
+echo -- cfg.bigendian=false
+e cfg.bigendian=false
+wx 2c24a07c0000c4806e20837c @ 0
+wx 11223344 @ 0x40
+pi 3 @ 0
+aezi
+aezv r4 0x40
+aezv r3 0
+aezs 3
+aezv r5
+aezv r6
+aezv r4
+aezv r3
+EOF
+EXPECT=<<EOF
+-- cfg.bigendian=true
+lwbrx r5, 0, r4
+lwz r6, 0(r4)
+lwzux r4, r3, r4
+r4 = 0x40
+r3 = 0x0
+ r5: 0x44332211
+ r6: 0x11223344
+ r4: 0x11223344
+ r3: 0x00000040
+-- cfg.bigendian=false
+lwbrx r5, 0, r4
+lwz r6, 0(r4)
+lwzux r4, r3, r4
+r4 = 0x40
+r3 = 0x0
+ r5: 0x11223344
+ r6: 0x44332211
+ r4: 0x44332211
+ r3: 0x00000040
+EOF
+RUN
+
+NAME=Store multiple words and moves to the special registers
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+e cfg.bigendian=true
+wx bfa10014bfc000607c6001247ca000a67c70e3a67c79fba67c90e2a6 @ 0
+pi 7 @ 0
+aezi
+aezv r1 0x40
+aezv r3 0x12345678
+aezv r29 0x11111111
+aezv r30 0x22222222
+aezv r31 0x33333333
+aezs 7
+p8 20 @ 0x54
+aezv msr
+aezv r5
+echo -- the cpu is not known
+aezv spr_912
+aezv spr_1017
+aezv r4
+echo -- gekko and broadway
+e asm.cpu=ps
+aezi
+aezv r3 0x9abcdef0
+aezs 7
+aezv gqr0
+aezv l2cr
+aezv r4
+aezv spr_912
+EOF
+EXPECT=<<EOF
+stmw r29, 0x14(r1)
+stmw r30, 0x60(0)
+mtmsr r3
+mfmsr r5
+mtspr 0x390, r3
+mtspr 0x3f9, r3
+mfspr r4, 0x390
+r1 = 0x40
+r3 = 0x12345678
+r29 = 0x11111111
+r30 = 0x22222222
+r31 = 0x33333333
+1111111122222222333333332222222233333333
+ msr: 0x0000000012345678
+ r5: 0x12345678
+-- the cpu is not known
+ spr_912: 0x12345678
+ spr_1017: 0x12345678
+ r4: 0x12345678
+-- gekko and broadway
+r3 = 0x9abcdef0
+ gqr0: 0x9abcdef0
+ l2cr: 0x9abcdef0
+ r4: 0x9abcdef0
+ spr_912: 0x12345678
+EOF
+RUN
+
+NAME=Load multiple words and logical operations of the condition register
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+e cfg.bigendian=true
+wx 4d0022024d212a024d4232024d633a024d8023824da12b824dc233824de33b824e0021824e2129824e4231824e6339824e8021c24ea129c24ec231c24ee339c24f0020424f2128424f4230424f6338424f8022424fa12a424fc232424fe33a424d0021024d2129024d4231024d6339024d8023424da12b424dc233424de33b424def7a424def7982bba10014 @ 0
+wx 111111112222222233333333 @ 0xc0
+pi 3 @ 0x80
+aezi
+aezv r1 0xac
+aezv cr0 3
+aezv cr1 5
+echo -- crand
+aezs 4
+aezv cr2
+echo -- cror
+aezs 4
+aezv cr3
+echo -- crxor
+aezs 4
+aezv cr4
+echo -- crnand
+aezs 4
+aezv cr5
+echo -- crnor
+aezs 4
+aezv cr6
+echo -- creqv
+aezs 4
+aezv cr7
+echo -- crandc
+aezs 4
+aezv cr2
+echo -- crorc
+aezs 4
+aezv cr3
+echo -- crset, crclr
+aezv cr3 0
+aezs
+aezv cr3
+aezv cr3 0xf
+aezs
+aezv cr3
+echo -- lmw
+aezs
+aezv r29
+aezv r30
+aezv r31
+EOF
+EXPECT=<<EOF
+crset 4*cr3+un
+crclr 4*cr3+un
+lmw r29, 0x14(r1)
+r1 = 0xac
+cr0 = 0x3
+cr1 = 0x5
+-- crand
+ cr2: 0x1
+-- cror
+ cr3: 0x7
+-- crxor
+ cr4: 0x6
+-- crnand
+ cr5: 0xe
+-- crnor
+ cr6: 0x8
+-- creqv
+ cr7: 0x9
+-- crandc
+ cr2: 0x2
+-- crorc
+ cr3: 0xb
+-- crset, crclr
+cr3 = 0x0
+ cr3: 0x1
+cr3 = 0xf
+ cr3: 0xe
+-- lmw
+ r29: 0x11111111
+ r30: 0x22222222
+ r31: 0x33333333
+EOF
+RUN
+
+NAME=Load and store string word immediate
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=ppc
+echo -- 32 bits, big endian
+e asm.bits=32
+e cfg.bigendian=true
+w0 256 @ 0
+wx 7fc454aa7fc555aa7ca404aa7ce01caa @ 0
+wx 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 @ 0x40
+pi 4 @ 0
+aezi
+aezv r4 0x40
+aezv r5 0x80
+aezs
+aezv r30
+aezv r31
+aezv r0
+aezs
+p8 12 @ 0x80
+aezs
+aezv r5
+aezv r12
+aezs
+aezv r7
+echo -- 32 bits, little endian
+e asm.bits=32
+e cfg.bigendian=false
+w0 256 @ 0
+wx aa54c47faa55c57faa04a47caa1ce07c @ 0
+wx 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 @ 0x40
+pi 4 @ 0
+aezi
+aezv r4 0x40
+aezv r5 0x80
+aezs
+aezv r30
+aezv r31
+aezv r0
+aezs
+p8 12 @ 0x80
+aezs
+aezv r5
+aezv r12
+aezs
+aezv r7
+EOF
+EXPECT=<<EOF
+-- 32 bits, big endian
+lswi r30, r4, 0xa
+stswi r30, r5, 0xa
+lswi r5, r4, 0
+lswi r7, r0, 3
+r4 = 0x40
+r5 = 0x80
+ r30: 0x01020304
+ r31: 0x05060708
+ r0: 0x090a0000
+0102030405060708090a0000
+ r5: 0x01020304
+ r12: 0x1d1e1f20
+ r7: 0x7fc45400
+-- 32 bits, little endian
+lswi r30, r4, 0xa
+stswi r30, r5, 0xa
+lswi r5, r4, 0
+lswi r7, r0, 3
+r4 = 0x40
+r5 = 0x80
+ r30: 0x01020304
+ r31: 0x05060708
+ r0: 0x090a0000
+0102030405060708090a0000
+ r5: 0x01020304
+ r12: 0x1d1e1f20
+ r7: 0xaa54c400
+EOF
+RUN

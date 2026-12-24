@@ -49,18 +49,17 @@ typedef struct minidump_object_t {
 	} streams;
 
 	/* Binary memory objects */
-	RzList /*<struct Pe32_rz_bin_mdmp_pe_bin *>*/ *pe32_bins;
-	RzList /*<struct Pe64_rz_bin_mdmp_pe_bin *>*/ *pe64_bins;
+	RzList /*<struct Pe32_mdmp_pe_bin *>*/ *pe32_bins;
+	RzList /*<struct Pe64_mdmp_pe_bin *>*/ *pe64_bins;
 
-	RzBuffer *b;
-	size_t size;
+	size_t size; ///< size of the dump
 	Sdb *kv;
 } MiniDmpObj;
 
-MiniDmpObj *rz_bin_mdmp_new_buf(RzBuffer *buf);
-void rz_bin_mdmp_free(MiniDmpObj *obj);
-ut64 rz_bin_mdmp_get_paddr(MiniDmpObj *obj, ut64 vaddr);
-ut32 rz_bin_mdmp_get_perm(MiniDmpObj *obj, ut64 vaddr);
-MiniDmpMemInfo *rz_bin_mdmp_get_mem_info(MiniDmpObj *obj, ut64 vaddr);
+RZ_IPI RZ_OWN MiniDmpObj *mdmp_new_buf(RZ_NONNULL RzBuffer *buf);
+RZ_IPI void mdmp_free(RZ_NULLABLE RZ_OWN MiniDmpObj *obj);
+RZ_IPI ut64 mdmp_get_paddr(RZ_NONNULL const MiniDmpObj *obj, ut64 vaddr);
+RZ_IPI ut32 mdmp_get_perm(RZ_NONNULL const MiniDmpObj *obj, ut64 vaddr);
+RZ_IPI RZ_BORROW MiniDmpMemInfo *mdmp_get_mem_info(RZ_NONNULL const MiniDmpObj *obj, ut64 vaddr);
 
 #endif /* MDMP_H */

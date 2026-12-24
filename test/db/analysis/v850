@@ -12,7 +12,7 @@ EXPECT=<<EOF
 0x0010011a    3 34           sym._exit
 0x0010013c    1 24           sym.__printf_r
 0x00100154    1 28           sym._printf
-0x00100170  329 6958 -> 5454 sym.__vfprintf_r
+0x00100170  225 6934 -> 3778 sym.__vfprintf_r
 0x00101cb8    1 24           sym._vfprintf
 0x00101cd0    5 146          sym.___sbprintf
 0x00101d64   27 264          sym.___swsetup_r
@@ -43,11 +43,10 @@ EXPECT=<<EOF
 0x001045ac    4 24           sym._memset
 0x001045c4    1 2            sym.___malloc_lock
 0x001045c6    1 2            sym.___malloc_unlock
-0x001045c8   12 136          sym.__Balloc
+0x001045c8    9 106          sym.__Balloc
 0x00104650    9 198          sym.___multadd
 0x00104716   15 194          sym.___s2b
 0x001047d8   12 86           sym.___hi0bits
-0x0010482e   19 134          sym.___lo0bits
 0x001048b4    3 52           sym.___i2b
 0x001048e8   22 392          sym.___multiply
 0x00104a70   15 188          sym.___pow5mult
@@ -69,7 +68,8 @@ EXPECT=<<EOF
 0x00106300    1 24           sym._vfiprintf
 0x00106318    5 146          sym.___sbprintf_0x106318
 0x001063ac    4 52           sym.__write_r
-0x001063e0    5 90           sym.___assert_func
+0x001063e0    4 78           sym.___assert_func
+0x00106430    1 10           fcn.00106430
 0x0010643a   12 132          sym.__calloc_r
 0x001064be    4 46           sym.__close_r
 0x001064ec   18 172          sym.__fclose_r
@@ -82,14 +82,14 @@ EXPECT=<<EOF
 0x00106728    4 50           sym.__fstat_r
 0x0010675a   64 1032         sym.___sfvwrite_r
 0x00106b62    4 46           sym.__isatty_r
-0x00106b90    8 90           sym.__setlocale_r
+0x00106b90    7 78           sym.__setlocale_r
 0x00106bea    1 22           sym._setlocale
 0x00106c00    4 52           sym.__lseek_r
 0x00106c34    1 34           sym.__mbtowc_r
-0x00106c56   18 120          sym.___ascii_mbtowc
+0x00106c56    8 52           sym.___ascii_mbtowc
 0x00106cce    4 52           sym.__read_r
 0x00106d02   73 1322         sym.__realloc_r
-0x0010722c   12 150          sym.__sbrk
+0x0010722c    5 100          sym.__sbrk
 0x001072c2   19 248          sym.___swbuf_r
 0x001073ba    1 22           sym.___swbuf
 0x001073d0    5 70           sym.__wcrtomb_r
@@ -129,7 +129,7 @@ EXPECT=<<EOF
 0x00100000    3 108          entry0
 0x0010006c    3 130          sym._io_open
 0x001000ee   22 484          sym._hexdump
-0x001002d2   19 1970 -> 318  sym._print_fmt
+0x001002d2   14 1970 -> 250  sym._print_fmt
 0x00100a84   19 608          sym._str2ut64
 0x00100ce4   12 228          sym._hex2byte
 0x00100dc8   13 236          sym._hexstr2raw
@@ -167,7 +167,7 @@ EXPECT=<<EOF
 0x00103e92   14 562          sym._cmd_system
 0x001040c4    4 262          sym._red_slurpin
 0x001041ca    7 238          sym._red_interpret
-0x001042b8    9 796  -> 186  sym._red_cmd
+0x001042b8    8 796  -> 184  sym._red_cmd
 0x001045d4   17 790          sym._red_prompt
 0x001048ea   18 454          sym._red_open
 0x00104ab0    1 44           sym._red_help
@@ -254,8 +254,8 @@ EXPECT=<<EOF
 0x00107cce    1 22           sym._strerror
 0x00107ce4    1 22           sym._strerror_l
 0x00107cfc    5 28           sym._strlen
-0x00107d64  316 6824 -> 5268 sym.__svfprintf_r
-0x0010980c   30 5436 -> 512  sym.___ssvfscanf_r
+0x00107d64  217 6824 -> 3664 sym.__svfprintf_r
+0x0010980c   27 5436 -> 486  sym.___ssvfscanf_r
 0x00109fce   55 3600 -> 844  fcn.00109fce
 0x0010ade0    1 18           sym._close
 0x0010adf2    1 24           sym._lseek
@@ -267,7 +267,7 @@ EXPECT=<<EOF
 0x0010ae8e    1 24           sym._write
 0x0010aea6    1 4            sym.__user_strerror
 0x0010aeaa    4 46           sym.__unlink_r
-0x0010aed8  329 6958 -> 5454 sym.__vfprintf_r
+0x0010aed8  225 6934 -> 3778 sym.__vfprintf_r
 0x0010ca20    1 24           sym._vfprintf
 0x0010ca38    5 146          sym.___sbprintf
 0x0010cacc    4 52           sym.__write_r
@@ -287,18 +287,17 @@ EXPECT=<<EOF
 0x0010e840    4 46           sym.__isatty_r
 0x0010e86e    1 14           sym._iswspace
 0x0010e87c    3 30           sym._iswspace_l
-0x0010e89a    8 90           sym.__setlocale_r
+0x0010e89a    7 78           sym.__setlocale_r
 0x0010e8f4    1 22           sym._setlocale
 0x0010e920    4 52           sym.__lseek_r
 0x0010e954    5 92           sym.__mbrtowc_r
 0x0010e9b0    1 36           sym._mbrtowc
 0x0010e9d4    1 34           sym.__mbtowc_r
-0x0010e9f6   18 120          sym.___ascii_mbtowc
-0x0010ea6e   12 136          sym.__Balloc
+0x0010e9f6    8 52           sym.___ascii_mbtowc
+0x0010ea6e    9 106          sym.__Balloc
 0x0010eaf6    9 198          sym.___multadd
 0x0010ebbc   15 194          sym.___s2b
 0x0010ec7e   12 86           sym.___hi0bits
-0x0010ecd4   19 134          sym.___lo0bits
 0x0010ed5a    3 52           sym.___i2b
 0x0010ed8e   22 392          sym.___multiply
 0x0010ef16   15 188          sym.___pow5mult
@@ -313,16 +312,17 @@ EXPECT=<<EOF
 0x0010f67c    8 108          sym.__putc_r
 0x0010f6e8    1 22           sym._putc
 0x0010f6fe    4 52           sym.__read_r
-0x0010f732   21 1058 -> 342  sym.__realloc_r
+0x0010f732   52 1228 -> 838  sym.__realloc_r
 0x0010fae0    6 348  -> 100  fcn.0010fae0
 0x0010fb30    1 8            fcn.0010fb30
-0x0010fb5a   40 1076 -> 674  fcn.0010fb5a
+0x0010fb5a    9 844  -> 178  fcn.0010fb5a
 0x0010fb84    4 900  -> 62   fcn.0010fb84
 0x0010fbd6    1 2            fcn.0010fbd6
 0x0010fbfe    6 1036 -> 134  fcn.0010fbfe
-0x0010fc5c   27 274          sym.__sbrk
+0x0010fc5c    5 100          sym.__sbrk
 0x0010fde4    4 98           sym._sulp
-0x0010fe46  279 5280 -> 4792 sym.__strtod_l
+0x0010fe46  278 5280 -> 4732 sym.__strtod_l
+0x00110782    2 532  -> 60   fcn.00110782
 0x00111036    6 4152 -> 148  fcn.00111036
 0x001112e6    1 18           sym.__strtod_r
 0x001112f8    1 24           sym._strtod_l
@@ -338,14 +338,21 @@ EXPECT=<<EOF
 0x0011180a    1 24           sym._strtoul_l
 0x00111822    1 24           sym._strtoul
 0x0011183c   18 402          sym.___ssprint_r
-0x001119ce  151 3464 -> 2318 sym.__svfiprintf_r
+0x001119ce   98 3464 -> 1756 sym.__svfiprintf_r
 0x00111bba    2 6            fcn.00111bba
 0x00111f24    1 4            fcn.00111f24
 0x00112758   12 182          sym.__sungetc_r
 0x0011280e    7 84           sym.___ssrefill_r
 0x00112862    8 242          sym.__sfread_r
-0x00112954   30 3974 -> 502  sym.___ssvfiscanf_r
+0x00112954    5 3912 -> 142  sym.___ssvfiscanf_r
 0x00112cf0    1 4            fcn.00112cf0
+0x0011302e    1 26           fcn.0011302e
+0x00113048    1 30           fcn.00113048
+0x00113066    1 26           fcn.00113066
+0x00113080    1 18           fcn.00113080
+0x00113092    1 14           fcn.00113092
+0x001130a0    1 18           fcn.001130a0
+0x001130b2   44 3840 -> 608  fcn.001130b2
 0x001138e8    3 18           loc.___trap0
 0x001138fa    7 134          sym.___submore
 0x00113980   24 306          sym.__ungetc_r
@@ -361,21 +368,22 @@ EXPECT=<<EOF
 0x00114cb6    1 22           sym.__wctomb_r
 0x00114cf0    1 22           sym.__write
 0x00114d06    1 16           sym._abort
-0x00114d16    5 90           sym.___assert_func
+0x00114d16    4 78           sym.___assert_func
+0x00114d66    1 10           fcn.00114d66
 0x00114d70   12 132          sym.__calloc_r
 0x00114df4    1 20           sym.__close
 0x00114e08    1 20           sym.__fiprintf_r
 0x00114e1c    1 26           sym._fiprintf
 0x00114e36   17 198          sym.___fputwc
 0x00114efc    3 44           sym.__fputwc_r
-0x00114f28   21 270          sym._fputwc
-0x00115072   19 1448 -> 356  sym.___gethex
+0x00114f28    6 94           sym._fputwc
+0x00115072   44 1636 -> 624  sym.___gethex
 0x00115172    1 12           fcn.00115172
-0x0011517e    1 2            fcn.0011517e
-0x0011518c    1 8            fcn.0011518c
-0x0011557e    2 16           fcn.0011557e
+0x0011517e    3 532  -> 20   fcn.0011517e
+0x0011518c   25 1638 -> 424  fcn.0011518c
+0x0011557e   24 720  -> 360  fcn.0011557e
 0x0011559e    1 2            fcn.0011559e
-0x001155d4  113 1728 -> 1602 fcn.001155d4
+0x001155d4   40 1230 -> 556  fcn.001155d4
 0x00115840   44 612          sym.___hexnan
 0x00115aa4    1 4            sym.__isatty
 0x00115aac    1 24           sym.__lseek
@@ -454,7 +462,7 @@ EXPECT=<<EOF
   ;-- .text:
   ;-- _start:
   ;-- pc:
-/ entry0();
+/ entry0(int32_t arg1 @ r6);
 | 0x00100000      movea 0xff, r0, r20                                  ; [00] -r-x section size 30816 named .text
 | 0x00100004      mov   0xffff, r21
 | 0x0010000a      mov   loc._stack, sp
@@ -470,18 +478,18 @@ EXPECT=<<EOF
 | 0x00100038      ldsr  r6, FPSR, 0
 | 0x0010003c      mov   obj._initialized___901, r6
 | 0x00100042      mov   loc._heap_start, r7
-| 0x00100048      st.w  r0, 0[r6]
+| 0x00100048      st.w  r0, 0[r6]                                      ; arg1
 | 0x0010004c      addi  4, r6, r6
 | 0x00100050      cmp   r7, r6
 | 0x00100052      bl    0x100048
 | 0x00100054      jarl  dbg.__main, lp                                 ;  __main(void)
 | 0x00100058      addi  -16, sp, sp
-| 0x0010005c      mov   0, r6
-| 0x0010005e      mov   0, r7
-| 0x00100060      mov   0, r8
+| 0x0010005c      mov   0, r6                                          ; int argc
+| 0x0010005e      mov   0, r7                                          ; char **argv
+| 0x00100060      mov   0, r8                                          ; char **envp
 | 0x00100062      jarl  main, lp                                       ; int main(int argc, char **argv, char **envp)
-| 0x00100066      mov   r10, r6
-0x100000 (set r20 (+ (var r0) (bv 32 0xff)))
+| 0x00100066      mov   r10, r6                                        ; int n
+0x100000 (set r20 (+ (bv 32 0x0) (bv 32 0xff)))
 0x100004 (set r21 (bv 32 0xffff))
 0x10000a (set sp (bv 32 0x200000))
 0x100010 (set ep (bv 32 0x108788))
@@ -489,19 +497,19 @@ EXPECT=<<EOF
 0x10001c (set r6 (bv 32 0x107860))
 0x100022 (set CTBP (var r6))
 0x100026 (set r6 (var PSW))
-0x10002a (set r7 (+ (var r0) (bv 32 0x10000)))
-0x10002e (seq (set result (| (var r6) (var r7))) (set PSW (| (| (<< (ite false (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false))) (set r6 (var result)))
+0x10002a (set r7 (+ (bv 32 0x0) (bv 32 0x10000)))
+0x10002e (seq (set result (| (var r6) (var r7))) (set PSW (| (& (var PSW) (bv 32 0xfffffff8)) (| (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false)))) (set r6 (var result)))
 0x100030 (set PSW (var r6))
-0x100034 (set r6 (+ (var r0) (bv 32 0x20000)))
+0x100034 (set r6 (+ (bv 32 0x0) (bv 32 0x20000)))
 0x100038 (set FPSR (var r6))
 0x10003c (set r6 (bv 32 0x108790))
 0x100042 (set r7 (bv 32 0x1087d4))
-0x100048 (seq (set _adr (+ (var r6) (bv 32 0x0))) (storew 0 (var _adr) (var r0)))
-0x10004c (seq (set result (+ (var r6) (bv 32 0x4))) (set PSW (| (| (| (<< (ite (|| (&& (sle (var result) (var r6)) (! (== (var result) (var r6)))) (&& (sle (var result) (bv 32 0x4)) (! (== (var result) (bv 32 0x4))))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (let _x (var result) (|| (! (sle (var _x) (bv 32 0x7fffffff))) (&& (sle (var _x) (bv 32 0x80000000)) (! (== (var _x) (bv 32 0x80000000)))))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false))) (set r6 (var result)))
-0x100050 (seq (set result (- (var r6) (var r7))) (set PSW (| (| (| (<< (ite (&& (sle (var r7) (var r6)) (! (== (var r7) (var r6)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (let _x (var result) (|| (! (sle (var _x) (bv 32 0x7fffffff))) (&& (sle (var _x) (bv 32 0x80000000)) (! (== (var _x) (bv 32 0x80000000)))))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false))))
+0x100048 (seq (set _adr (+ (var r6) (bv 32 0x0))) (storew 0 (var _adr) (bv 32 0x0)))
+0x10004c (seq (set result (+ (var r6) (bv 32 0x4))) (set PSW (| (& (var PSW) (bv 32 0xfffffff0)) (| (| (| (<< (ite (&& (ule (var result) (var r6)) (! (== (var result) (var r6)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (msb (& (^ (var r6) (var result)) (^ (bv 32 0x4) (var result)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false)))) (set r6 (var result)))
+0x100050 (seq (set result (- (var r6) (var r7))) (set PSW (| (& (var PSW) (bv 32 0xfffffff0)) (| (| (| (<< (ite (&& (ule (var r6) (var r7)) (! (== (var r6) (var r7)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (msb (& (^ (var r6) (var r7)) (^ (var r6) (var result)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false)))))
 0x100052 (branch (! (is_zero (& (>> (var PSW) (bv 32 0x3) false) (bv 32 0x1)))) (seq (set _pc (+ (bv 32 0x100052) (bv 32 0xfffffff6))) (jmp (var _pc))) nop)
 0x100054 (seq (set lp (+ (bv 32 0x100054) (bv 32 0x4))) (set _pc (+ (bv 32 0x100054) (bv 32 0x7c))) (jmp (var _pc)))
-0x100058 (seq (set result (+ (var sp) (bv 32 0xfffffff0))) (set PSW (| (| (| (<< (ite (|| (&& (sle (var result) (var sp)) (! (== (var result) (var sp)))) (&& (sle (var result) (bv 32 0xfffffff0)) (! (== (var result) (bv 32 0xfffffff0))))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (let _x (var result) (|| (! (sle (var _x) (bv 32 0x7fffffff))) (&& (sle (var _x) (bv 32 0x80000000)) (! (== (var _x) (bv 32 0x80000000)))))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false))) (set sp (var result)))
+0x100058 (seq (set result (+ (var sp) (bv 32 0xfffffff0))) (set PSW (| (& (var PSW) (bv 32 0xfffffff0)) (| (| (| (<< (ite (&& (ule (var result) (var sp)) (! (== (var result) (var sp)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (msb (& (^ (var sp) (var result)) (^ (bv 32 0xfffffff0) (var result)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false)))) (set sp (var result)))
 0x10005c (set r6 (bv 32 0x0))
 0x10005e (set r7 (bv 32 0x0))
 0x100060 (set r8 (bv 32 0x0))
@@ -511,7 +519,7 @@ EXPECT=<<EOF
 0x1000d0 (seq (set _tmp (var sp)) (set _tmp (- (var _tmp) (bv 32 0x4))) (set _adr (& (var _tmp) (bv 32 0xfffffffc))) (storew 0 (var _adr) (var r28)) (set _tmp (- (var _tmp) (bv 32 0x4))) (set _adr (& (var _tmp) (bv 32 0xfffffffc))) (storew 0 (var _adr) (var r29)) (set _tmp (- (var _tmp) (bv 32 0x4))) (set _adr (& (var _tmp) (bv 32 0xfffffffc))) (storew 0 (var _adr) (var lp)) (set sp (- (var _tmp) (<< (bv 32 0x0) (bv 32 0x2) false))))
 0x1000d4 (set r10 (bv 32 0x108790))
 0x1000da (seq (set _adr (+ (var r10) (bv 32 0x0))) (set r11 (loadw 0 32 (var _adr))))
-0x1000de (seq (set result (- (var r11) (bv 32 0x0))) (set PSW (| (| (| (<< (ite (&& (sle (bv 32 0x0) (var r11)) (! (== (bv 32 0x0) (var r11)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (let _x (var result) (|| (! (sle (var _x) (bv 32 0x7fffffff))) (&& (sle (var _x) (bv 32 0x80000000)) (! (== (var _x) (bv 32 0x80000000)))))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false))))
+0x1000de (seq (set result (- (var r11) (bv 32 0x0))) (set PSW (| (& (var PSW) (bv 32 0xfffffff0)) (| (| (| (<< (ite (&& (ule (var r11) (bv 32 0x0)) (! (== (var r11) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x3) false) (<< (ite (msb (& (^ (var r11) (bv 32 0x0)) (^ (var r11) (var result)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x2) false)) (<< (ite (&& (sle (var result) (bv 32 0x0)) (! (== (var result) (bv 32 0x0)))) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x1) false)) (<< (ite (is_zero (var result)) (bv 32 0x1) (bv 32 0x0)) (bv 32 0x0) false)))))
 0x1000e0 (branch (! (! (is_zero (& (>> (var PSW) (bv 32 0x0) false) (bv 32 0x1))))) (seq (set _pc (+ (bv 32 0x1000e0) (bv 32 0x36))) (jmp (var _pc))) nop)
 0x1000e2 (set r29 (bv 32 0x108788))
 EOF
@@ -619,7 +627,8 @@ EOF
 EXPECT=<<EOF
             ; CALL XREF from entry0 @ 0x100062
             ;-- _main:
-/ int main(int argc, char **argv, char **envp @ stack + 0x8);
+/ int main(int argc @ r6, char **argv @ r7, char **envp);
+|           ; arg int32_t arg_8h @ stack + 0x8
 |           ; arg int32_t arg_ch @ stack + 0xc
 |           ; arg int32_t arg_18h @ stack + 0x18
 |           ; arg int32_t arg_1ch @ stack + 0x1c
@@ -628,8 +637,8 @@ EXPECT=<<EOF
 |           0x00100170      st.w  r29, 0[sp]
 |           0x00100174      add   -8, sp
 |           0x00100176      mov   sp, r29
-|           0x00100178      st.w  r6, 4[r29]
-|           0x0010017c      st.w  r7, 0[r29]
+|           0x00100178      st.w  r6, 4[r29]                           ; argc
+|           0x0010017c      st.w  r7, 0[r29]                           ; argv
 |           0x00100180      mov   sym._decrypt, r10
 |           0x00100186      jarl  [r10], lp
 |           0x0010018a      mov   0, r10

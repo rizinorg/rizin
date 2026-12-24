@@ -63,11 +63,15 @@ RZ_API int rz_analysis_value_set_ut64(RzAnalysis *analysis, RzAnalysisValue *val
 	return false; // is this necessary
 }
 
+/**
+ * \brief Format a value, including a scaled index with no base register.
+ * \return An owned string, or NULL for a missing value or allocation failure.
+ */
 RZ_API char *rz_analysis_value_to_string(RzAnalysisValue *value) {
 	char *out = NULL;
 	if (value) {
 		out = rz_str_dup("");
-		if (!value->base && !value->reg) {
+		if (!value->base && !value->reg && !value->regdelta) {
 			if (value->imm != -1LL) {
 				out = rz_str_appendf(out, "0x%" PFMT64x, value->imm);
 			} else {
@@ -90,10 +94,12 @@ RZ_API char *rz_analysis_value_to_string(RzAnalysisValue *value) {
 				out = rz_str_appendf(out, "%s", value->reg->name);
 			}
 			if (value->regdelta) {
-				out = rz_str_appendf(out, "+%s", value->regdelta->name);
+				out = rz_str_appendf(out, "%s%s", value->reg ? "+" : "",
+					value->regdelta->name);
 			}
 			if (value->base != 0) {
-				out = rz_str_appendf(out, "0x%" PFMT64x, value->base);
+				const char *sep = value->reg || value->regdelta ? "+" : "";
+				out = rz_str_appendf(out, "%s0x%" PFMT64x, sep, value->base);
 			}
 			if (value->delta > 0) {
 				out = rz_str_appendf(out, "+0x%" PFMT64x, value->delta);

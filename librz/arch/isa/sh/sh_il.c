@@ -41,12 +41,15 @@
 
 /* Utilities */
 
-static bool sh_valid_gpr(ut16 reg) {
-	return reg < SH_GPR_COUNT;
-}
-
 static bool sh_banked_reg(ut16 reg) {
 	return reg < SH_BANKED_REG_COUNT;
+}
+
+/**
+ * \brief Check if \p reg is an Rn_BANK operand, which only LDC and STC have
+ */
+static bool sh_other_bank_reg(ut16 reg) {
+	return reg >= SH_REG_IND_R0B && reg < SH_REG_IND_R0B + SH_BANKED_REG_COUNT;
 }
 
 /**
@@ -183,8 +186,9 @@ static RzILOpEffect *sh_il_set_status_reg(RZ_OWN RzILOpPure *val) {
 }
 
 /**
- * \brief Set the value of the local variable "_priv"
- * This exists so that the privilege mode IL doesn't have to be duplicated everywhere,
+ * \brief Set the value of the local variable "_priv", which is true when the
+ * bank 1 of r0-r7 is selected (SR.MD = 1 and SR.RB = 1)
+ * This exists so that the IL doesn't have to be duplicated everywhere,
  * instead one can directly use the local variable
  *
  * \return RzILOpEffect*
@@ -194,13 +198,15 @@ static RzILOpEffect *sh_il_initialize_privilege() {
 }
 
 /**
- * \brief Get the privilege mode
+ * \brief Check if the bank 1 of r0-r7 is selected
+ * This is not the check of the privileged instructions, which depend only on
+ * SR.MD (see `sh_il_privileged`)
  * Do NOT call this before initializing privilege through `sh_il_initialize_privilege`
  * Otherwise, the local variable would not have been initialized
  * For all the liftings, this is taken care of in `rz_sh_il_opcode`
  *
  * \param ctx SHILContext instance used to store the whether privilege was checked or not
- * \return RzILOpPure* (RzILOpBool*) IL_TRUE if in privilege mode ; IL_FALSE otherwise
+ * \return RzILOpPure* (RzILOpBool*) IL_TRUE if the bank 1 is selected ; IL_FALSE if the bank 0 is selected
  */
 static RzILOpPure *sh_il_get_privilege_ctx(SHILContext *ctx) {
 	if (ctx) {
@@ -220,7 +226,7 @@ static RzILOpPure *sh_il_get_privilege_ctx(SHILContext *ctx) {
  * \return RzILOpPure*
  */
 static RzILOpPure *sh_il_get_reg_ctx(ut16 reg, SHILContext *ctx) {
-	if (!sh_banked_reg(reg) || !ctx->use_banked) {
+	if (!sh_banked_reg(reg)) {
 		if (reg == SH_REG_IND_SR) {
 			return sh_il_get_status_reg();
 		}
@@ -243,7 +249,7 @@ static RzILOpPure *sh_il_get_reg_ctx(ut16 reg, SHILContext *ctx) {
  * \return RzILOpEffect*
  */
 static RzILOpEffect *sh_il_set_reg_ctx(ut16 reg, RZ_OWN RzILOpPure *val, SHILContext *ctx) {
-	if (!sh_banked_reg(reg) || !ctx->use_banked) {
+	if (!sh_banked_reg(reg)) {
 		if (reg == SH_REG_IND_SR) {
 			return sh_il_set_status_reg(val);
 		}
@@ -254,6 +260,40 @@ static RzILOpEffect *sh_il_set_reg_ctx(ut16 reg, RZ_OWN RzILOpPure *val, SHILCon
 }
 
 #define sh_il_set_reg(reg, val) sh_il_set_reg_ctx(reg, val, ctx)
+
+/**
+ * \brief Get Rn_BANK, i.e. the register \p reg of the bank which is not selected
+ *
+ * \param reg Register index (SH_REG_IND_R0B-SH_REG_IND_R7B)
+ * \param ctx SHILContext instance
+ * \return RzILOpPure*
+ */
+static RZ_OWN RzILOpPure *sh_il_get_other_bank_reg(ut16 reg, RZ_NONNULL SHILContext *ctx) {
+	return ITE(sh_il_get_privilege(), VARG(sh_get_banked_reg(reg - SH_REG_IND_R0B, 0)), VARG(sh_get_banked_reg(reg - SH_REG_IND_R0B, 1)));
+}
+
+/**
+ * \brief Set Rn_BANK, i.e. the register \p reg of the bank which is not selected, to \p val
+ *
+ * \param reg Register index (SH_REG_IND_R0B-SH_REG_IND_R7B)
+ * \param val
+ * \param ctx SHILContext instance
+ * \return RzILOpEffect*
+ */
+static RZ_OWN RzILOpEffect *sh_il_set_other_bank_reg(ut16 reg, RZ_OWN RZ_NONNULL RzILOpPure *val, RZ_NONNULL SHILContext *ctx) {
+	return SEQ2(SETL("_regv", val), BRANCH(sh_il_get_privilege(), SETG(sh_get_banked_reg(reg - SH_REG_IND_R0B, 0), VARL("_regv")), SETG(sh_get_banked_reg(reg - SH_REG_IND_R0B, 1), VARL("_regv"))));
+}
+
+/**
+ * \brief Apply \p eff only in privileged mode (SR.MD = 1), regardless of the selected bank
+ * In user mode the instruction raises an exception, which is not modeled
+ *
+ * \param eff
+ * \return RzILOpEffect*
+ */
+static RZ_OWN RzILOpEffect *sh_il_privileged(RZ_OWN RZ_NONNULL RzILOpEffect *eff) {
+	return BRANCH(VARG(SH_SR_D), eff, EMPTY());
+}
 
 /**
  * \brief Helper struct to take care of converting operands to IL
@@ -274,7 +314,8 @@ typedef struct sh_param_helper_t {
  * \return st16
  */
 st16 convert_to_st12(ut16 num) {
-	return (num << 4) >> 4;
+	// the shift is done on an int, so the sign bit needs the cast.
+	return (st16)(num << 4) >> 4;
 }
 
 /**
@@ -1491,43 +1532,23 @@ static RzILOpEffect *sh_il_clrt(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
 
 /**
  * LDC  Rm, REG
- * REG := SR/GBR/VBR/SSR/SPC/DBR/Rn_BANK
+ * REG := SR/GBR/VBR/SSR/SPC/DBR/Rn_BANK (the bank which is not selected)
  * Rm -> REG
  * PRIVILEGED (Only GBR is not privileged)
  *
  * LDC.L  @Rm+, REG
- * REG := SR/GBR/VBR/SSR/SPC/DBR/Rn_BANK
+ * REG := SR/GBR/VBR/SSR/SPC/DBR/Rn_BANK (the bank which is not selected)
  * (Rm) -> REG ; Rm + 4 -> Rm
  * PRIVILEGED (Only GBR is not privileged)
  */
 static RzILOpEffect *sh_il_ldc(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	/* We won't be using banked registers for these instructions (except for unprivileged GBR) */
-	// TODO: Check what the correct implementation is
-	ctx->use_banked = false;
-	if (op->param[1].param[0] == SH_REG_IND_GBR) {
-		ctx->use_banked = true;
-	}
+	const ut16 reg = op->param[1].param[0];
+	// the post-increment is applied to the bank selected before SR is written
+	SHParamHelper rm = sh_il_get_param(op->param[0], op->scaling);
+	RzILOpEffect *eff = sh_other_bank_reg(reg) ? sh_il_set_other_bank_reg(reg, rm.pure, ctx) : sh_il_set_reg(reg, rm.pure);
+	eff = sh_apply_effects(eff, rm.pre, rm.post);
 
-	RzILOpEffect *eff = NULL;
-	if (op->scaling == SH_SCALING_INVALID) {
-		if (sh_valid_gpr(op->param[1].param[0])) {
-			eff = SETG(sh_get_banked_reg(op->param[1].param[0], 1), sh_il_get_pure_param(0));
-		} else {
-			eff = sh_il_set_pure_param(1, sh_il_get_pure_param(0));
-		}
-	} else if (op->scaling == SH_SCALING_L) {
-		SHParamHelper rm = sh_il_get_param(op->param[0], op->scaling);
-		if (sh_valid_gpr(op->param[1].param[0])) {
-			eff = SEQ2(SETG(sh_get_banked_reg(op->param[1].param[0], 1), rm.pure), rm.post);
-		} else {
-			eff = SEQ2(sh_il_set_pure_param(1, rm.pure), rm.post);
-		}
-	}
-
-	if (op->param[1].param[0] != SH_REG_IND_GBR) {
-		eff = BRANCH(sh_il_get_privilege(), eff, EMPTY());
-	}
-	return eff;
+	return reg == SH_REG_IND_GBR ? eff : sh_il_privileged(eff);
 }
 
 /**
@@ -1575,7 +1596,7 @@ static RzILOpEffect *sh_il_nop(const SHOp *op, ut64 pc, RzAnalysis *analysis, SH
  * TODO: Implement delayed branch
  */
 static RzILOpEffect *sh_il_rte(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	return BRANCH(sh_il_get_privilege(), SEQ2(sh_il_set_status_reg(VARG("ssr")), JMP(VARG("spc"))), EMPTY());
+	return sh_il_privileged(SEQ2(sh_il_set_status_reg(VARG("ssr")), JMP(VARG("spc"))));
 }
 
 /**
@@ -1603,38 +1624,26 @@ static RzILOpEffect *sh_il_sett(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
  * PRIVILEGED
  */
 static RzILOpEffect *sh_il_sleep(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	return BRANCH(sh_il_get_privilege(), NOP(), EMPTY());
+	return sh_il_privileged(NOP());
 }
 
 /**
  * STC  REG, Rn
- * REG := SR/GBR/VBR/SSR/SPC/SGR/DBR/Rn_BANK
+ * REG := SR/GBR/VBR/SSR/SPC/SGR/DBR/Rn_BANK (the bank which is not selected)
  * REG -> Rn
  * PRIVILEGED (Only GBR is not privileged)
  *
  * STC.L  REG, @-Rn
- * REG := SR/GBR/VBR/SSR/SPC/SGR/DBR/Rn_BANK
+ * REG := SR/GBR/VBR/SSR/SPC/SGR/DBR/Rn_BANK (the bank which is not selected)
  * Rn - 4 -> Rn ; REG -> (Rn)
  * PRIVILEGED (Only GBR is not privileged)
  */
 static RzILOpEffect *sh_il_stc(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	/* We won't be using banked registers for these instructions (except for unprivileged GBR) */
-	// TODO: Check what the correct implementation is
-	ctx->use_banked = false;
-	if (op->param[0].param[0] == SH_REG_IND_GBR) {
-		ctx->use_banked = true;
-	}
+	const ut16 reg = op->param[0].param[0];
+	RzILOpPure *val = sh_other_bank_reg(reg) ? sh_il_get_other_bank_reg(reg, ctx) : sh_il_get_reg(reg);
+	RzILOpEffect *eff = sh_il_set_pure_param(1, val);
 
-	RzILOpEffect *eff = NULL;
-	if (sh_valid_gpr(op->param[0].param[0])) { // REG = Rn_BANK
-		eff = sh_il_set_pure_param(1, VARG(sh_get_banked_reg(op->param[0].param[0], 1)));
-	} else {
-		eff = sh_il_set_pure_param(1, sh_il_get_pure_param(0));
-	}
-	if (op->param[0].param[0] != SH_REG_IND_GBR) {
-		eff = BRANCH(sh_il_get_privilege(), eff, EMPTY());
-	}
-	return eff;
+	return reg == SH_REG_IND_GBR ? eff : sh_il_privileged(eff);
 }
 
 /**

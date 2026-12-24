@@ -1258,45 +1258,6 @@ static void search_similar_pattern(RzCore *core, int count, struct search_parame
 	rz_interrupt_break_pop(core->intr);
 }
 
-static bool isArm(RzCore *core) {
-	if (!core || !core->rasm) {
-		return false;
-	}
-
-	return rz_asm_is_arch(core->rasm, "arm") &&
-		rz_asm_get_bits(core->rasm) < 64;
-}
-
-void _CbInRangeSearchV(RzCore *core, ut64 from, ut64 to, int vsize, void *user) {
-	struct search_parameters *param = user;
-	bool isarm = isArm(core);
-	// this is expensive operation that could be cached but is a callback
-	// and for not messing adding a new param
-	const char *prefix = rz_config_get(core->config, "search.prefix");
-	if (isarm) {
-		if (to & 1) {
-			to--;
-		}
-	}
-	if (param->outmode != RZ_OUTPUT_MODE_JSON) {
-		rz_cons_printf(core->cons, "0x%" PFMT64x ": 0x%" PFMT64x "\n", from, to);
-	} else {
-		pj_o(param->pj);
-		pj_kn(param->pj, "offset", from);
-		pj_kn(param->pj, "value", to);
-		pj_end(param->pj);
-	}
-	rz_core_cmdf(core, "f %s.value.0x%08" PFMT64x " %d @ 0x%08" PFMT64x " \n", prefix, to, vsize, to); // flag at value of hit
-	rz_core_cmdf(core, "f %s.offset.0x%08" PFMT64x " %d @ 0x%08" PFMT64x " \n", prefix, from, vsize, from); // flag at offset of hit
-	const char *cmdHit = rz_config_get(core->config, "cmd.hit");
-	if (cmdHit && *cmdHit) {
-		ut64 addr = core->offset;
-		rz_core_seek(core, from, true);
-		rz_core_cmd(core, cmdHit, 0);
-		rz_core_seek(core, addr, true);
-	}
-}
-
 static void incAlphaBuffer(ut8 *buf, int bufsz) {
 	int i = 0;
 	while (i < bufsz) {
@@ -1858,15 +1819,15 @@ RZ_IPI RzCmdStatus rz_cmd_search_str_chunk_handler(RzCore *core, int argc, const
 RZ_IPI RzCmdStatus rz_cmd_search_assemble_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	rz_return_val_if_fail(core && core->rasm, RZ_CMD_STATUS_ERROR);
 
-	RzAsmCode *acode;
-	if (!(acode = rz_asm_massemble(core->rasm, argv[1]))) {
+	RzAssemblerOutput *acode;
+	if (!(acode = rz_asm_assemble_source(core->rasm, argv[1]))) {
 		RZ_LOG_ERROR("Failed to assemble '%s'\n", argv[1]);
 		RZ_LOG_ERROR("Consider using \"/ad\" instead.\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	size_t len = acode->len;
+	size_t len = acode->size;
 	ut8 *bytes = rz_mem_dup(acode->bytes, len);
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 
 	RzSearchBytesPattern *pattern = rz_search_bytes_pattern_new(bytes, NULL, len, "asm_text", false);
 	return byte_pattern_search(core, pattern, state);

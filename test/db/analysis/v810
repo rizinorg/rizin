@@ -72,3 +72,17 @@ Reserved_30 = 0x00000000
 Reserved_31 = 0x00000000
 EOF
 RUN
+
+NAME=v810 truncated 1-byte input does not OOB read
+FILE=hex://00
+CMDS=<<EOF
+e asm.arch=v810
+b 1
+ao~size
+ao~type
+EOF
+EXPECT=<<EOF
+size: 0
+type: ill
+EOF
+RUN

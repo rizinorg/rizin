@@ -637,6 +637,8 @@ static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size
 	if (Elf_(rz_bin_elf_has_segments)(obj)) {
 		ut64 core_sp = Elf_(rz_bin_elf_get_sp_val)(obj);
 		int n = 0;
+		// the data memory of the Harvard machines goes first, so that their program memory is mapped over it
+		size_t data_maps = 0;
 
 		RzBinElfSegment *iter;
 		rz_bin_elf_foreach_segments(obj, iter) {
@@ -669,7 +671,14 @@ static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size
 				map->name = rz_str_newf("LOAD%d", n);
 			}
 			n++;
-			rz_pvector_push(ret, map);
+			if (iter->is_program) {
+				map->perm = RZ_PERM_RX;
+				rz_pvector_push(ret, map);
+			} else if (obj->ehdr.e_machine == EM_MCHP_PIC) {
+				rz_pvector_insert(ret, data_maps++, map);
+			} else {
+				rz_pvector_push(ret, map);
+			}
 		}
 	} else {
 		// Load sections if there is no PHDR
@@ -1000,6 +1009,10 @@ static RzPVector /*<RzBinSection *>*/ *sections_obj(ELFOBJ *obj, size_t psize) {
 		}
 		ptr->flags = section->flags;
 		ptr->perm = section_perms_from_flags(section->flags);
+		if (obj->ehdr.e_machine == EM_MCHP_PIC && section->type == SHT_PROGBITS) {
+			// XC8 marks the program memory as RW
+			ptr->perm = RZ_PERM_RX;
+		}
 		rz_pvector_push(ret, ptr);
 	}
 
@@ -1028,6 +1041,10 @@ static RzPVector /*<RzBinSection *>*/ *sections_obj(ELFOBJ *obj, size_t psize) {
 		case PT_LOAD: {
 			ptr->name = rz_str_newf("LOAD%zu", n++);
 			ptr->perm |= RZ_PERM_R;
+			if (iter->is_program) {
+				// XC8 marks the program memory as RW
+				ptr->perm = RZ_PERM_RX;
+			}
 			break;
 		}
 		case PT_INTERP:

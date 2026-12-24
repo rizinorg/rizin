@@ -1,6 +1,7 @@
 if get_option('enable_tests')
   test_conf_data = configuration_data()
   test_conf_data.set10('TEST_HAVE_RISCV_CS', 'riscv_cs' in arch_plugins.get('list'))
+  test_conf_data.set10('TEST_CAPSTONE_V4', capstone_dep.version() != 'next' and capstone_dep.version().split('.')[0].to_int() < 5)
   test_conf_data.set_quoted('TEST_BUILD_TYPES_DIR', fs.as_posix(types_build_dir))
   test_config_h = configure_file(
     input: 'test_config.h.in',
@@ -13,6 +14,7 @@ if get_option('enable_tests')
   tests = [
     'addr_interval',
     'agraph',
+    'analysis_avr',
     'analysis_block',
     'analysis_cc',
     'analysis_class_graph',
@@ -25,6 +27,7 @@ if get_option('enable_tests')
     'analysis_var',
     'analysis_xrefs',
     'annotated_code',
+    'assembler',
     'base16',
     'base32',
     'base36',

@@ -645,7 +645,7 @@ static const char *retpoline_reg(RzAnalysis *analysis, ut64 addr) {
 }
 
 static void analyze_retpoline(RzAnalysis *analysis, RzAnalysisOp *op) {
-	if (analysis->opt.retpoline) {
+	if (analysis->opt.retpoline && (op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_JMP) {
 		const char *rr = retpoline_reg(analysis, op->jump);
 		if (rr) {
 			op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
@@ -875,12 +875,13 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 	read_ahead_cache.cache_addr = UT64_MAX; // invalidate the cache
 	char tmp_buf[MAX_FLG_NAME_SIZE + 5] = "skip";
 	bool arch_destroys_dst = does_arch_destroys_dst(analysis->cur->arch);
-	bool is_arm = false, is_x86 = false, is_amd64 = false, is_dalvik = false, is_hexagon = false;
+	bool is_arm = false, is_x86 = false, is_amd64 = false, is_dalvik = false, is_hexagon = false, is_m68k = false;
 	if (analysis->cur->arch) {
 		is_arm = !strncmp(analysis->cur->arch, "arm", 3);
 		is_x86 = !strncmp(analysis->cur->arch, "x86", 3);
 		is_dalvik = !strncmp(analysis->cur->arch, "dalvik", 6);
 		is_hexagon = !strncmp(analysis->cur->arch, "hexagon", 7);
+		is_m68k = !strncmp(analysis->cur->arch, "m68k", 4);
 	}
 	is_amd64 = is_x86 ? fcn->cc && !strcmp(fcn->cc, "amd64") : false;
 	bool is_hppa = analysis->cur->arch && !strcmp(analysis->cur->arch, "hppa");
@@ -1171,6 +1172,12 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 					break;
 				}
 			}
+		}
+		if (is_m68k && has_stack_regs && (op.type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_PUSH &&
+			op_is_set_bp(&op, bp_reg, sp_reg)) {
+			// i.e. m68k link: the frame pointer is set after its old value is pushed
+			// and before the stack frame is reserved.
+			fcn->bp_off = -sp + analysis->bits / 8;
 		}
 		if (is_x86 && analysis->bits != 16 && op.type == RZ_ANALYSIS_OP_TYPE_CALL &&
 			op.size == 5 && op.jump == op.addr + op.size) {

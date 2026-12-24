@@ -225,7 +225,7 @@ static bool convert_elf_symbol_entry(ELFOBJ *bin, struct symbols_segment *segmen
 	if (symbol->st_size == 0 && symbol->st_shndx == SHN_UNDEF && symbol->st_value == 0) {
 		elf_symbol->paddr = elf_symbol->vaddr = UT64_MAX;
 	} else {
-		const ut32 scale = Elf_(rz_bin_elf_addr_scale)(bin);
+		const ut32 scale = section && section->type == SHT_PROGBITS ? Elf_(rz_bin_elf_program_addr_scale)(bin) : Elf_(rz_bin_elf_addr_scale)(bin);
 		if (Elf_(rz_bin_elf_is_relocatable)(bin) && section) {
 			elf_symbol->paddr = section->offset + (ut64)symbol->st_value * scale;
 			elf_symbol->vaddr = Elf_(rz_bin_elf_p2v)(bin, elf_symbol->paddr);

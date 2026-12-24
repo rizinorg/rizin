@@ -366,7 +366,7 @@ static bool decode_formatII(V850_Inst *inst) {
 		}
 	} else {
 		// CALLT
-		if (inst->d >> 6 == 0x8) {
+		if (V850_word(inst, 1) >> 6 == 0x8) {
 			inst->id = V850_CALLT;
 			inst->imm = (inst->d & 0x3f) << 1;
 		} else {
@@ -407,7 +407,7 @@ static bool decode_formatIII(V850_Inst *inst) {
 
 static bool decode_formatIV_1(V850_Inst *inst) {
 	ut8 opcode = get_opcode(inst, 7, 10);
-	inst->disp = V850_word(inst, 2) & 0x7f;
+	inst->disp = V850_word(inst, 1) & 0x7f;
 	switch (opcode) {
 	case 0x6: inst->id = V850_SLDB; break;
 	case 0x8:
@@ -440,7 +440,7 @@ static bool decode_formatIV_1(V850_Inst *inst) {
 
 static bool decode_formatIV_2(V850_Inst *inst) {
 	ut8 opcode = get_opcode(inst, 4, 10);
-	inst->disp = V850_word(inst, 2) & 0xf;
+	inst->disp = V850_word(inst, 1) & 0xf;
 	switch (opcode) {
 	case 0x6: inst->id = V850_SLDBU; break;
 	case 0x7:
@@ -497,7 +497,13 @@ static bool decode_formatVI(V850_Inst *inst, RzBuffer *b) {
 				inst->id = V850_JR;
 			}
 			break;
-		case 0x37: inst->id = V850_JMP; break;
+		case 0x37:
+			if (V850_word(inst, 2) & 1) {
+				// loop reg1, disp16
+				return false;
+			}
+			inst->id = V850_JMP;
+			break;
 		case 0x31: inst->id = V850_MOV; break;
 		default:
 			return false;

@@ -460,19 +460,20 @@ size: 170
 is-pure: true
 realsz: 170
 stackframe: 0
+call-convention: v850
 cyclomatic-cost: 0
-cyclomatic-complexity: 18
+cyclomatic-complexity: 13
 loops: 7
 bits: 32
 type: sym
 num-bbs: 20
-edges: 36
+edges: 31
 end-bbs: 1
-call-refs:
+call-refs: 0x00101e9c J 0x00101e82 J 0x00101ed6 J 0x00101eba J 0x00101ed6 J
 data-refs:
-code-xrefs: 0x00100122 C
+code-xrefs: 0x00100122 C 0x00101e92 J 0x00101eec J 0x00101f04 J 0x00101f0a J 0x00101f10 J
 noreturn: false
-in-degree: 1
+in-degree: 6
 out-degree: 0
 data-xrefs:
 locals: 6
@@ -497,7 +498,7 @@ EOF
 EXPECT=<<EOF
       addr name                 size xrefsTo xrefsFrom calls nbbs edges cc cost noreturn 
 -----------------------------------------------------------------------------------------
-0x00101e6c dbg.__call_exitprocs  170       1         0     0   20    36 18    0 false
+0x00101e6c dbg.__call_exitprocs  170       6         5     0   20    31 13    0 false
 EOF
 RUN
 
@@ -667,7 +668,7 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=afl., afd and afii in JSON
+NAME=afl., afd, afii and afns in JSON
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
@@ -684,6 +685,17 @@ afiij
 afii imp1
 afiij imp2
 afii
+afnsj @ 0x20
+fs strings
+f str.one @ 0x40
+f str.two @ 0x50
+axs 0x40 @ 0x20
+afnsj @ 0x20
+axs 0x50 @ 0x22
+afnsj @ 0x20
+afns @ 0x20
+afnsj @ 0x100
+_s
 EOF
 EXPECT=<<EOF
 [{"offset":32,"name":"fcn.00000020","size":3}]
@@ -694,6 +706,15 @@ EXPECT=<<EOF
 ["imp1","imp2"]
 imp1
 imp2
+[]
+[{"addr":32,"ref":64,"flag":"str.one"}]
+[{"addr":32,"ref":64,"flag":"str.one"},{"addr":34,"ref":80,"flag":"str.two"}]
+0x00000020 0x00000040 str.one
+0x00000022 0x00000050 str.two
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: No function found in 0x00000100.
 EOF
 RUN
 

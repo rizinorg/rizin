@@ -1612,13 +1612,14 @@ static void fill_args_json(const RzCmd *cmd, const RzCmdDesc *cd, PJ *j) {
 		}
 		if (arg->type == RZ_CMD_ARG_TYPE_CHOICES) {
 			pj_ka(j, "choices");
+			// a choices callback returns NULL when it cannot list the values (e.g. no theme installed)
 			char **ochoice = arg->choices.choices_cb ? arg->choices.choices_cb(cmd->core) : (char **)arg->choices.choices;
-			for (char **choice = ochoice; *choice; choice++) {
+			for (char **choice = ochoice; RZ_STR_ISNOTEMPTY(choice); choice++) {
 				pj_s(j, *choice);
 			}
 			pj_end(j);
 			if (arg->choices.choices_cb) {
-				for (char **choice = ochoice; *choice; choice++) {
+				for (char **choice = ochoice; RZ_STR_ISNOTEMPTY(choice); choice++) {
 					free(*choice);
 				}
 				free(ochoice);
