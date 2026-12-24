@@ -16,7 +16,6 @@
 #include "wasm.h"
 
 RZ_IPI ut64 wasm_uleb128_size(ut64 value);
-RZ_IPI bool wasm_write_uleb128(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, ut64 value);
 RZ_IPI bool wasm_write_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, ut32 version);
 RZ_IPI bool wasm_write_section_header(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmSection *s);
 RZ_IPI bool wasm_write_type_entry(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const RzBinWasmTypeEntry *s);

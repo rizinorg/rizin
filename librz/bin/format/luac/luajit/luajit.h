@@ -220,7 +220,7 @@ RZ_IPI RzBinInfo *luajit_info(RzBinFile *bf);
 RZ_IPI void luajit_destroy(RzBinFile *bf);
 
 /* Common */
-RZ_IPI bool check_malformed_ULEB128(int val);
+RZ_IPI bool luajit_read_uleb128(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT ut64 *value, RZ_NULLABLE RZ_OUT ut64 *len);
 RZ_IPI ut64 luajit_parse_string(RzBuffer *buf, ut64 offset, ut32 type, char **dest);
 
 RZ_IPI RZ_OWN LuaJITKgcObj *luajit_kgc_obj_new();

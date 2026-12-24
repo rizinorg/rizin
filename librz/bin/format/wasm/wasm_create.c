@@ -110,10 +110,10 @@ RZ_IPI RZ_OWN RzBuffer *wasm_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut
 		!wasm_write_section_header(b, &offset, &type_section) ||
 		!wasm_write_type_entry(b, &offset, &type) ||
 		!wasm_write_section_header(b, &offset, &function_section) ||
-		!wasm_write_uleb128(b, &offset, function_type_index) ||
+		!rz_buf_write_uleb128_offset(b, &offset, function_type_index) ||
 		(datalen && (!wasm_write_section_header(b, &offset, &memory_section) || !wasm_write_limits(b, &offset, &memory))) ||
 		!wasm_write_section_header(b, &offset, &start_section) ||
-		!wasm_write_uleb128(b, &offset, start.index) ||
+		!rz_buf_write_uleb128_offset(b, &offset, start.index) ||
 		!wasm_write_section_header(b, &offset, &code_section) ||
 		!wasm_write_code_entry(b, &offset, &body, code) ||
 		(datalen && (!wasm_write_section_header(b, &offset, &data_section) || !wasm_write_data_entry(b, &offset, &segment, data_offset_expr, data))) ||

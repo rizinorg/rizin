@@ -805,14 +805,10 @@ static riscv_attr_type get_riscv_attribute_from_section(RzBuffer *sec, ut64 attr
 	// now parse the tag-value array
 	while (curr < rz_buf_size(sec)) {
 		ut64 tag = 0;
-		ut32 num_bytes_read = rz_buf_uleb128_at(sec, curr, &tag);
-		curr += num_bytes_read;
-
-		if (num_bytes_read > 8) {
-			RZ_LOG_WARN("Can't interpret tag value between offsets %" PFMT64u "-%" PFMT64u ": "
-				    "tag is too large at %d bytes, parser can only represent 64-bit tags (skipped)\n",
-				curr - num_bytes_read, curr, num_bytes_read);
-			continue;
+		ut64 tag_offset = curr;
+		if (!rz_buf_read_uleb128_offset(sec, &curr, &tag)) {
+			RZ_LOG_ERROR("elf: cannot read the RISCV attribute tag at offset %" PFMT64u ": malformed or larger than 64 bits\n", tag_offset);
+			return RISCV_ATTR_NONE;
 		}
 		if (tag != attr_tag) {
 			continue;
