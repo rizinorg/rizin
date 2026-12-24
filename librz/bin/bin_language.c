@@ -14,6 +14,319 @@ static inline bool check_rust(RzBinSymbol *sym) {
 		strstr(sym->name, "rust_oom");
 }
 
+#define RUST_SECTION_CHUNK_SZ (64 * 1024)
+
+/**
+ * \brief Marker specification pairing a Rust runtime/stdlib string with a rare
+ *        anchor byte used to filter candidate positions via `memchr()`.
+ *
+ * Entries sharing the same anchor byte must be contiguous so they are grouped
+ * into a single `memchr()` pass (5 passes instead of 15, avoiding high-frequency
+ * leading characters like `'c'`, `'/'`, or `'s'`).
+ */
+typedef struct {
+	ut8 anchor;
+	const char *str;
+} RustMarkerSpec;
+
+static const RustMarkerSpec rust_marker_specs[] = {
+	{ '`', "called `Option::unwrap()` on a `None` value" },
+	{ '`', "called `Result::unwrap()` on an `Err` value" },
+	{ ':', "index out of bounds: the len is " },
+	{ ':', "fatal runtime error: Rust " },
+	{ 'y', "/library/core/src/" },
+	{ 'y', "\\library\\core\\src\\" },
+	{ 'y', "/library/std/src/" },
+	{ 'y', "\\library\\std\\src\\" },
+	{ 'y', ".cargo/registry/src/" },
+	{ 'y', ".cargo\\registry\\src\\" },
+	{ 'k', "core/src/panicking.rs" },
+	{ 'k', "core\\src\\panicking.rs" },
+	{ 'k', "std/src/panicking.rs" },
+	{ 'k', "std\\src\\panicking.rs" },
+	{ 'w', "rust_begin_unwind" },
+};
+
+typedef struct {
+	const char *str;
+	size_t len;
+	size_t anchor_off;
+} RustMarker;
+
+typedef struct {
+	ut8 anchor;
+	size_t start;
+	size_t count;
+} RustMarkerGroup;
+
+typedef struct {
+	RustMarker markers[RZ_ARRAY_SIZE(rust_marker_specs)];
+	RustMarkerGroup groups[RZ_ARRAY_SIZE(rust_marker_specs)];
+	size_t n_groups;
+	size_t max_len;
+} RustMarkerTable;
+
+/**
+ * \brief Resolve anchor offsets and group contiguous entries in \c rust_marker_specs.
+ */
+static void compile_rust_markers(RZ_NONNULL RZ_OUT RustMarkerTable *tbl) {
+	rz_return_if_fail(tbl);
+	tbl->n_groups = 0;
+	tbl->max_len = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(rust_marker_specs); i++) {
+		const char *s = rust_marker_specs[i].str;
+		ut8 anchor = rust_marker_specs[i].anchor;
+		const char *anc = strchr(s, anchor);
+		rz_return_if_fail(anc);
+		size_t len = strlen(s);
+		tbl->markers[i].str = s;
+		tbl->markers[i].len = len;
+		tbl->markers[i].anchor_off = (size_t)(anc - s);
+		if (len > tbl->max_len) {
+			tbl->max_len = len;
+		}
+		if (!tbl->n_groups || tbl->groups[tbl->n_groups - 1].anchor != anchor) {
+			tbl->groups[tbl->n_groups].anchor = anchor;
+			tbl->groups[tbl->n_groups].start = i;
+			tbl->groups[tbl->n_groups].count = 1;
+			tbl->n_groups++;
+		} else {
+			tbl->groups[tbl->n_groups - 1].count++;
+		}
+	}
+}
+
+/**
+ * \brief Search \p buf for any marker sharing the anchor byte \p group->anchor.
+ */
+static bool buf_contains_marker_group(RZ_NONNULL const ut8 *buf, size_t len,
+	RZ_NONNULL const RustMarkerTable *tbl, RZ_NONNULL const RustMarkerGroup *group) {
+	rz_return_val_if_fail(buf && tbl && group, false);
+	const ut8 *p = buf;
+	size_t rem = len;
+	while (rem > 0) {
+		const ut8 *hit = memchr(p, group->anchor, rem);
+		if (!hit) {
+			return false;
+		}
+		size_t pos = (size_t)(hit - buf);
+		for (size_t i = group->start; i < group->start + group->count; i++) {
+			const RustMarker *m = &tbl->markers[i];
+			if (pos >= m->anchor_off && len - (pos - m->anchor_off) >= m->len &&
+				!memcmp(hit - m->anchor_off, m->str, m->len)) {
+				return true;
+			}
+		}
+		size_t adv = (size_t)(hit - p) + 1;
+		p += adv;
+		rem -= adv;
+	}
+	return false;
+}
+
+/**
+ * \brief Check whether \p buf contains any Rust runtime, stdlib, or Cargo marker string.
+ */
+static bool section_has_rust_marker(RZ_NONNULL const ut8 *buf, size_t len, RZ_NONNULL const RustMarkerTable *tbl) {
+	rz_return_val_if_fail(buf && tbl, false);
+	for (size_t i = 0; i < tbl->n_groups; i++) {
+		if (buf_contains_marker_group(buf, len, tbl, &tbl->groups[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Check whether \p o contains a `.rustc` (ELF/PE) or Mach-O `.__rustc` metadata section.
+ */
+static bool has_rustc_section(RZ_NONNULL const RzBinObject *o, bool is_macho) {
+	rz_return_val_if_fail(o, false);
+	if (!o->sections) {
+		return false;
+	}
+	void **iter;
+	RzBinSection *section;
+	rz_pvector_foreach (o->sections, iter) {
+		section = *iter;
+		if (!section || section->is_segment || !section->name) {
+			continue;
+		}
+		if (RZ_STR_EQ(section->name, ".rustc") ||
+			(is_macho && rz_str_endswith(section->name, ".__rustc"))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Match standard read-only data sections across ELF, PE, and Mach-O.
+ */
+static bool is_rust_scan_section(RZ_NULLABLE const RzBinSection *sec, bool is_macho) {
+	if (!sec || sec->is_segment || !sec->name || !sec->size || !(sec->perm & RZ_PERM_R)) {
+		return false;
+	}
+	if (rz_bin_section_is_rodata(sec)) {
+		return true;
+	}
+	return is_macho && rz_str_endswith(sec->name, ".__cstring");
+}
+
+/**
+ * \brief Return true if \p name is a Mach-O executable code section.
+ */
+static bool is_macho_code_section(RZ_NONNULL const char *name) {
+	rz_return_val_if_fail(name, false);
+	return rz_str_endswith(name, ".__text") ||
+		rz_str_endswith(name, ".__stubs") ||
+		rz_str_endswith(name, ".__stub_helper");
+}
+
+/**
+ * \brief Match readable non-code sections when a binary has no standard read-only section name.
+ */
+static bool is_rust_fallback_section(RZ_NULLABLE const RzBinSection *sec, bool is_macho) {
+	/* Skip sections that hold binary metadata, already-inspected tables, or embedded resources */
+	static const char *const excluded[] = {
+		".rsrc", /* PE resources (icons, manifests, embedded payloads; high FP risk) */
+		".reloc", /* PE base relocation table */
+		".pdata", /* PE exception/unwind directory */
+		".idata", /* PE import directory (already checked via o->imports) */
+		".eh_frame", /* DWARF CFI unwind tables */
+		".symtab", /* ELF symbol table (already checked via o->symbols) */
+		".strtab", /* ELF symbol string table (already checked via o->symbols) */
+		".shstrtab", /* ELF section header string table */
+	};
+	if (!sec || sec->is_segment || !sec->size || !(sec->perm & RZ_PERM_R)) {
+		return false;
+	}
+	if (is_macho ? (sec->name && is_macho_code_section(sec->name)) : (sec->perm & RZ_PERM_X)) {
+		return false;
+	}
+	if (!sec->name) {
+		return true;
+	}
+	if (rz_str_startswith(sec->name, ".debug")) {
+		return false;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded); i++) {
+		if (RZ_STR_EQ(sec->name, excluded[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * \brief Scan up to \p *remaining_budget bytes of \p section in \p buf for Rust marker strings.
+ */
+static bool scan_section_for_rust_markers(RZ_NONNULL RzBuffer *buf, ut64 buf_size, ut64 loadaddr,
+	RZ_NONNULL const RzBinSection *section, RZ_NONNULL const RustMarkerTable *tbl,
+	RZ_NONNULL ut8 *chunk, size_t overlap, RZ_NONNULL RZ_INOUT ut64 *remaining_budget) {
+	rz_return_val_if_fail(buf && section && tbl && chunk && remaining_budget, false);
+	if (section->paddr < loadaddr) {
+		return false;
+	}
+	ut64 buf_off = section->paddr - loadaddr;
+	if (buf_off >= buf_size) {
+		return false;
+	}
+	ut64 avail = buf_size - buf_off;
+	ut64 to_scan = RZ_MIN(RZ_MIN(section->size, avail), *remaining_budget);
+	ut64 scanned = 0;
+	size_t carry = 0;
+	bool found = false;
+	while (scanned < to_scan) {
+		size_t want = (size_t)RZ_MIN(
+			(ut64)RUST_SECTION_CHUNK_SZ, to_scan - scanned);
+		st64 got = rz_buf_read_at(
+			buf, buf_off + scanned, chunk + carry, want);
+		if (got <= 0) {
+			break;
+		}
+		size_t total = carry + (size_t)got;
+		if (section_has_rust_marker(chunk, total, tbl)) {
+			found = true;
+			break;
+		}
+		scanned += (ut64)got;
+		if (scanned < to_scan) {
+			carry = RZ_MIN(total, overlap);
+			memmove(chunk, chunk + total - carry, carry);
+		}
+	}
+	*remaining_budget -= scanned;
+	return found;
+}
+
+/**
+ * \brief Scan read-only sections of \p binfile (falling back to readable non-code sections) for Rust markers.
+ */
+static bool check_rust_sections(RZ_NONNULL RzBinFile *binfile, bool is_macho) {
+	rz_return_val_if_fail(binfile && binfile->o, false);
+	RzBinObject *o = binfile->o;
+	ut64 remaining_budget = binfile->rbin ? binfile->rbin->lang_scan_limit : RZ_BIN_LANG_SCAN_LIMIT_DEFAULT;
+	if (!remaining_budget || !o->sections || rz_pvector_empty(o->sections) || !binfile->buf) {
+		return false;
+	}
+	ut64 buf_size = rz_buf_size(binfile->buf);
+	if (!buf_size || buf_size == UT64_MAX) {
+		return false;
+	}
+	RustMarkerTable tbl;
+	compile_rust_markers(&tbl);
+	rz_return_val_if_fail(tbl.max_len > 1, false);
+	size_t overlap = tbl.max_len - 1;
+	ut8 *chunk = malloc(RUST_SECTION_CHUNK_SZ + overlap);
+	if (!chunk) {
+		return false;
+	}
+	ut64 loadaddr = o->opts.loadaddr;
+	bool found = false;
+	bool scanned_named = false;
+	void **iter;
+	RzBinSection *section;
+	rz_pvector_foreach (o->sections, iter) {
+		section = *iter;
+		if (!is_rust_scan_section(section, is_macho)) {
+			continue;
+		}
+		ut64 before = remaining_budget;
+		if (scan_section_for_rust_markers(
+			    binfile->buf, buf_size, loadaddr, section, &tbl, chunk, overlap, &remaining_budget)) {
+			found = true;
+			break;
+		}
+		if (remaining_budget < before) {
+			scanned_named = true;
+		}
+		if (!remaining_budget) {
+			break;
+		}
+	}
+	if (found || scanned_named) {
+		free(chunk);
+		return found;
+	}
+	rz_pvector_foreach (o->sections, iter) {
+		section = *iter;
+		if (!is_rust_fallback_section(section, is_macho)) {
+			continue;
+		}
+		if (scan_section_for_rust_markers(
+			    binfile->buf, buf_size, loadaddr, section, &tbl, chunk, overlap, &remaining_budget)) {
+			found = true;
+			break;
+		}
+		if (!remaining_budget) {
+			break;
+		}
+	}
+	free(chunk);
+	return found;
+}
+
 static inline bool check_objc(RzBinSymbol *sym) {
 	return !strncmp(sym->name, "_OBJC_", 6);
 }
@@ -69,15 +382,17 @@ static inline bool check_nim(RzBinSymbol *sym) {
 }
 
 /**
- * \brief Tries to detect which language is used in the binary based on symbols and libraries
+ * \brief Tries to detect which language is used in the binary based on symbols, libraries, and sections
  *
  * Currently this method can detect the language only from bins that are either ELF, PE,
- * Mach-O, Java Class and Dex.
+ * Mach-O, Java Class and Dex. For stripped ELF, PE, and Mach-O binaries without Rust symbols,
+ * it falls back to checking `.rustc`/`__rustc` sections and scanning read-only sections for
+ * Rust runtime, stdlib, and Cargo markers.
  *
  * The current supported languages are: c, cxx, dart, dlang, go, groovy, java, kotlin, msvc,
  * objc, rust, swift.
  */
-RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
+RZ_API RzBinLanguage rz_bin_language_detect(RZ_NONNULL RzBinFile *binfile) {
 	rz_return_val_if_fail(binfile && binfile->o, RZ_BIN_LANGUAGE_UNKNOWN);
 	RzBinObject *o = binfile->o;
 	RzBinInfo *info = o->info;
@@ -106,6 +421,7 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 	bool is_blocks = false;
 	bool is_objc = false;
 	bool is_cpp = false;
+	bool has_cpp_lib = false;
 	char *lib = NULL;
 
 	if (!is_macho && !is_dyldc && !is_xnu_kernelcache && !is_elf && !is_pe && !is_class) {
@@ -132,6 +448,7 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 			return language_apply_blocks_mask(RZ_BIN_LANGUAGE_SWIFT, is_blocks);
 		} else if (strstr(lib, "stdc++") || strstr(lib, "c++")) {
 			is_cpp = true;
+			has_cpp_lib = true;
 		} else if (strstr(lib, "msvcp")) {
 			info->lang = "msvc";
 			return RZ_BIN_LANGUAGE_MSVC;
@@ -201,6 +518,11 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 				return RZ_BIN_LANGUAGE_GO;
 			}
 		}
+	}
+	if ((is_elf || is_pe || is_macho) &&
+		(has_rustc_section(o, is_macho) || (!has_cpp_lib && check_rust_sections(binfile, is_macho)))) {
+		info->lang = "rust";
+		return RZ_BIN_LANGUAGE_RUST;
 	}
 	if (is_cpp) {
 		info->lang = "c++";
