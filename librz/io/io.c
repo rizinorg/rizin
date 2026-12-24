@@ -602,18 +602,21 @@ static int skyline_item_cmp_end(ut64 addr, const void *p) {
 }
 
 /**
- * \brief Check whether every byte in `[addr, addr + len)` is mapped and writable (`RZ_PERM_W`).
+ * \brief Check whether every byte in `[addr, addr + len)` is mapped and has \p perm.
  *
  * In VA mode (`io->va == true`), walks `io->map_skyline` from the first interval
- * containing \p addr and verifies contiguous coverage with `RZ_PERM_W` maps.
+ * containing \p addr and verifies contiguous coverage with `(map->perm & perm) == perm`.
  * In physical mode (`io->va == false`), checks `io->desc->perm` and descriptor size.
+ * Passing `perm == 0` checks mapped coverage (or descriptor bounds in physical mode)
+ * only, without requiring `RZ_PERM_R`.
  *
  * \param io Pointer to RzIO instance
  * \param addr Start address
  * \param len Range length in bytes
- * \return true if the entire range is writable, false otherwise
+ * \param perm Required permission mask (`RZ_PERM_*`), or `0` for mapped-only check
+ * \return true if the entire range is covered and satisfies \p perm, false otherwise
  */
-RZ_API bool rz_io_is_range_writable(RZ_NONNULL RzIO *io, ut64 addr, ut64 len) {
+RZ_API bool rz_io_has_range_perm(RZ_NONNULL RzIO *io, ut64 addr, ut64 len, int perm) {
 	rz_return_val_if_fail(io, false);
 	if (!len) {
 		return true;
@@ -643,7 +646,7 @@ RZ_API bool rz_io_is_range_writable(RZ_NONNULL RzIO *io, ut64 addr, ut64 len) {
 				return false;
 			}
 			RzIOMap *map = part->user;
-			if (!map || (map->perm & RZ_PERM_W) != RZ_PERM_W) {
+			if (!map || (map->perm & perm) != perm) {
 				return false;
 			}
 			if (req_last <= part_last) {
@@ -654,7 +657,7 @@ RZ_API bool rz_io_is_range_writable(RZ_NONNULL RzIO *io, ut64 addr, ut64 len) {
 		}
 		return false;
 	}
-	if (!io->desc || (io->desc->perm & RZ_PERM_W) != RZ_PERM_W) {
+	if (!io->desc || (io->desc->perm & perm) != perm) {
 		return false;
 	}
 	ut64 desc_sz = rz_io_desc_size(io->desc);
@@ -694,7 +697,7 @@ RZ_API void rz_io_bind(RzIO *io, RzIOBind *bnd) {
 	bnd->fd_remap = rz_io_map_remap_fd;
 	bnd->fd_getbuf = rz_io_fd_get_buf;
 	bnd->is_valid_offset = rz_io_is_valid_offset;
-	bnd->is_range_writable = rz_io_is_range_writable;
+	bnd->has_range_perm = rz_io_has_range_perm;
 	bnd->map_get = rz_io_map_get;
 	bnd->map_get_paddr = rz_io_map_get_paddr;
 	bnd->addr_is_mapped = rz_io_addr_is_mapped;

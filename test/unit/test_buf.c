@@ -344,35 +344,50 @@ bool test_rz_buf_io_cache(void) {
 	const ut8 orig_span[3] = { 0x08, 0x11, 0x12 };
 	mu_assert_memeq(tmp, orig_span, 3, "span write isolated from b2");
 
-	// Unmapped write fails
+	// Unmapped writes (including partial boundary overlaps) fail atomically
 	const ut8 bad[] = { 0xee, 0xee };
 	mu_assert_eq(rz_buf_write_at(b1, 0x00, bad, 2), -1, "reject unmapped write");
 	mu_assert_eq(rz_buf_write_at(b1, 0x20, bad, 2), -1, "reject post-map unmapped write");
-
-	// Read-only map and higher-priority RO shadow reject writes atomically
-	mu_assert_eq(rz_buf_write_at(b1, 0x1c, bad, 2), -1, "reject RO map write");
-	mu_assert_eq(rz_buf_write_at(b1, 0x14, bad, 2), -1, "reject RO shadow write");
-	mu_assert_eq(rz_buf_write_at(b1, 0x13, bad, 2), -1, "reject RW->RO shadow boundary write");
-	mu_assert_eq(rz_buf_write_at(b1, 0x1b, bad, 2), -1, "reject RW->RO adjacent boundary write");
 	mu_assert_eq(rz_buf_write_at(b1, 0x0f, bad, 2), -1, "reject unmapped->RW boundary write");
+	mu_assert_eq(rz_buf_write_at(b1, 0x1f, bad, 2), -1, "reject RO->unmapped boundary write");
 
-	// Verify rejected boundary writes left adjacent writable bytes untouched
+	// rz_io_has_range_perm checks mapped coverage when perm == 0 and full bitmask otherwise
+	mu_assert_true(rz_io_has_range_perm(io, 0x10, 4, RZ_PERM_RW), "RW map satisfies RZ_PERM_RW");
+	mu_assert_true(rz_io_has_range_perm(io, 0x17, 3, RZ_PERM_W), "adjacent RW maps satisfy RZ_PERM_W");
+	mu_assert_true(rz_io_has_range_perm(io, 0x1c, 2, 0), "RO map is mapped (perm == 0)");
+	mu_assert_true(rz_io_has_range_perm(io, 0x1c, 2, RZ_PERM_R), "RO map satisfies RZ_PERM_R");
+	mu_assert_false(rz_io_has_range_perm(io, 0x1c, 2, RZ_PERM_W), "RO map lacks RZ_PERM_W");
+	mu_assert_false(rz_io_has_range_perm(io, 0x14, 2, RZ_PERM_W), "RO shadow lacks RZ_PERM_W");
+	mu_assert_true(rz_io_has_range_perm(io, 0x14, 2, 0), "RO shadow is mapped");
+	mu_assert_false(rz_io_has_range_perm(io, 0x13, 2, RZ_PERM_W), "RW->RO shadow boundary lacks RZ_PERM_W");
+	mu_assert_false(rz_io_has_range_perm(io, 0x1b, 2, RZ_PERM_W), "RW->RO adjacent boundary lacks RZ_PERM_W");
+	mu_assert_true(rz_io_has_range_perm(io, 0x1b, 2, RZ_PERM_R), "RW->RO adjacent boundary satisfies RZ_PERM_R");
+	mu_assert_false(rz_io_has_range_perm(io, 0x0f, 2, 0), "unmapped->RW boundary rejected for perm == 0");
+
+	// Verify rejected boundary writes left adjacent bytes untouched
 	ut8 b_check = 0;
-	mu_assert_true(rz_buf_read8_at(b1, 0x13, &b_check), "read 0x13");
-	mu_assert_eq(b_check, 0xa4, "0x13 untouched after rejected boundary write");
-	mu_assert_true(rz_buf_read8_at(b1, 0x1b, &b_check), "read 0x1b");
-	mu_assert_eq(b_check, 0x14, "0x1b untouched after rejected boundary write");
 	mu_assert_true(rz_buf_read8_at(b1, 0x10, &b_check), "read 0x10");
 	mu_assert_eq(b_check, 0xa1, "0x10 untouched after rejected unmapped->RW write");
+	mu_assert_true(rz_buf_read8_at(b1, 0x1f, &b_check), "read 0x1f");
+	mu_assert_eq(b_check, 0x24, "0x1f untouched after rejected RO->unmapped write");
 
-	// Size tracking, zero-length read/write, and > ST64_MAX write rejection
-	mu_assert_eq(rz_buf_size(b1), 0x1a, "b1 size matches highest cached write end");
-	mu_assert_eq(rz_buf_size(b2), 0x14, "b2 size matches highest cached write end");
+	// Mapped read-only maps accept writes into the isolated overlay without modifying RzIO or b2
+	const ut8 ro_patch[] = { 0xd1, 0xd2 };
+	mu_assert_eq(rz_buf_write_at(b1, 0x1c, ro_patch, 2), 2, "write to mapped RO map accepted in overlay");
+	mu_assert_eq(rz_buf_read_at(b1, 0x1c, tmp, 2), 2, "read patched RO map from b1");
+	mu_assert_memeq(tmp, ro_patch, 2, "b1 sees patched RO bytes");
+	mu_assert_eq(rz_buf_read_at(b2, 0x1c, tmp, 2), 2, "read RO map from b2");
+	const ut8 orig_ro[2] = { 0x21, 0x22 };
+	mu_assert_memeq(tmp, orig_ro, 2, "b2 isolated from b1 RO overlay write");
+	mu_assert_true(rz_io_read_at_mapped(io, 0x1c, tmp, 2), "read underlying RO map");
+	mu_assert_memeq(tmp, orig_ro, 2, "underlying RzIO RO map untouched");
+
+	// Zero-length read/write and > ST64_MAX write rejection
 	mu_assert_eq(rz_buf_read_at(b1, 0x10, tmp, 0), 0, "zero-length read returns 0");
 	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, 0), 0, "zero-length write returns 0");
 	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, (ut64)ST64_MAX + 1), -1, "reject write > ST64_MAX");
 
-	// Seek validation: reject ST64_MIN, negative RZ_BUF_SET/CUR/END, and overflow without corrupting cursor
+	// Seek validation: reject ST64_MIN, negative RZ_BUF_SET/CUR, and overflow without corrupting cursor
 	mu_assert_eq(rz_buf_seek(b1, 0x10, RZ_BUF_SET), 0x10, "seek to 0x10");
 	mu_assert_eq(rz_buf_seek(b1, ST64_MIN, RZ_BUF_SET), -1, "reject ST64_MIN RZ_BUF_SET");
 	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after ST64_MIN SET");
@@ -384,13 +399,7 @@ bool test_rz_buf_io_cache(void) {
 	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after negative CUR");
 	mu_assert_eq(rz_buf_seek(b1, ST64_MAX, RZ_BUF_CUR), -1, "reject overflow RZ_BUF_CUR");
 	mu_assert_eq(rz_buf_tell(b1), 0x10, "cursor preserved after overflow CUR");
-	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), 0x16, "valid negative RZ_BUF_END seek");
-	mu_assert_eq(rz_buf_seek(b1, 4, RZ_BUF_END), 0x1e, "valid positive RZ_BUF_END seek");
-	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), 0x16, "restore cursor via RZ_BUF_END");
-	mu_assert_eq(rz_buf_seek(b1, ST64_MIN, RZ_BUF_END), -1, "reject ST64_MIN RZ_BUF_END");
-	mu_assert_eq(rz_buf_tell(b1), 0x16, "cursor preserved after ST64_MIN END");
-	mu_assert_eq(rz_buf_seek(b1, -0x20, RZ_BUF_END), -1, "reject negative underflow RZ_BUF_END");
-	mu_assert_eq(rz_buf_tell(b1), 0x16, "cursor preserved after underflow END");
+	mu_assert_eq(rz_buf_seek(b1, 0x16, RZ_BUF_SET), 0x16, "seek to 0x16");
 	mu_assert_eq(rz_buf_read_at(b1, 0xffffffffffff0000ULL, tmp, 4), -1, "reject high ut64 read_at");
 	mu_assert_eq(rz_buf_tell(b1), 0x16, "cursor preserved after high ut64 read_at");
 
@@ -412,17 +421,23 @@ bool test_rz_buf_io_cache(void) {
 	io->ff = true;
 	mu_assert_eq(rz_buf_read_at(b1, 0x00, sentinel, sizeof(sentinel)), -1, "completely unmapped read fails with io->ff == true");
 
-	// Zero-size skyline items (including addr == 0) must not underflow comparator
-	RzSkylineItem zero_item = { { 0, 0 }, NULL };
-	mu_assert_notnull(rz_vector_insert(&io->map_skyline.v, 0, &zero_item), "insert zero-size skyline item at 0");
-	mu_assert_true(rz_skyline_add(&io->map_skyline, (RzInterval){ 0x05, 0 }, NULL), "add zero-size skyline item at 0x05");
-	mu_assert_eq(rz_buf_write_at(b1, 0x00, bad, 2), -1, "reject write at zero-size skyline item");
-	mu_assert_eq(rz_buf_write_at(b1, 0x02, bad, 2), -1, "reject write before non-zero zero-size skyline item");
-	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, 2), 2, "valid write succeeds with zero-size skyline items present");
-
-	// Physical mode (io->va = false): respects desc->perm and desc_size
+	// Zero-size maps created through the public RzIO API must not underflow comparator
 	rz_buf_free(b1);
 	rz_buf_free(b2);
+	rz_io_close_all(io);
+	RzIODesc *z_desc = rz_io_open_nomap(io, "hex://01020304", RZ_PERM_RW, 0644);
+	mu_assert_notnull(z_desc, "open desc for zero-size map test");
+	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x00, 0), "add zero-size map at 0");
+	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x05, 0), "add zero-size map at 0x05");
+	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x10, 4), "add map at 0x10 after zero-size maps");
+	b1 = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b1, "zero-size map cache buf");
+	mu_assert_eq(rz_buf_write_at(b1, 0x00, bad, 2), -1, "reject write at zero-size map");
+	mu_assert_eq(rz_buf_write_at(b1, 0x02, bad, 2), -1, "reject write before non-zero zero-size map");
+	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, 2), 2, "valid write succeeds with zero-size maps present");
+
+	// Empty skyline and physical mode (io->va = false)
+	rz_buf_free(b1);
 	rz_io_close_all(io);
 	b1 = rz_buf_new_with_io_cache(&bnd);
 	mu_assert_notnull(b1, "empty skyline cache buf");
@@ -435,9 +450,7 @@ bool test_rz_buf_io_cache(void) {
 	mu_assert_notnull(p_rw, "open physical rw");
 	b1 = rz_buf_new_with_io_cache(&bnd);
 	mu_assert_notnull(b1, "physical cache buf");
-	mu_assert_eq(rz_buf_size(b1), 0, "fresh cache buf has size 0");
 	mu_assert_eq(rz_buf_write_at(b1, 1, bad, 2), 2, "physical in-bounds RW write");
-	mu_assert_eq(rz_buf_size(b1), 3, "physical cache buf size after write");
 	mu_assert_eq(rz_buf_write_at(b1, 3, bad, 2), -1, "physical OOB write rejected");
 	mu_assert_eq(rz_buf_write_at(b1, 10, bad, 1), -1, "physical write past desc_size rejected");
 	mu_assert_eq(rz_io_desc_read_at(p_rw, 0, tmp, 4), 4, "read physical desc");
@@ -448,9 +461,14 @@ bool test_rz_buf_io_cache(void) {
 	RzIODesc *p_ro = rz_io_open_nomap(io, "hex://01020304", RZ_PERM_R, 0644);
 	mu_assert_notnull(p_ro, "open physical ro");
 	p_ro->perm = RZ_PERM_R;
+	mu_assert_true(rz_io_has_range_perm(io, 0, 2, 0), "physical RO desc in bounds (perm == 0)");
+	mu_assert_true(rz_io_has_range_perm(io, 0, 2, RZ_PERM_R), "physical RO desc satisfies RZ_PERM_R");
+	mu_assert_false(rz_io_has_range_perm(io, 0, 2, RZ_PERM_W), "physical RO desc lacks RZ_PERM_W");
 	b1 = rz_buf_new_with_io_cache(&bnd);
 	mu_assert_notnull(b1, "physical ro cache buf");
-	mu_assert_eq(rz_buf_write_at(b1, 0, bad, 2), -1, "physical RO desc write rejected");
+	mu_assert_eq(rz_buf_write_at(b1, 0, bad, 2), 2, "physical RO desc write accepted in overlay");
+	mu_assert_eq(rz_io_desc_read_at(p_ro, 0, tmp, 4), 4, "read physical ro desc");
+	mu_assert_memeq(tmp, orig_io, 4, "physical ro desc untouched");
 	rz_buf_free(b1);
 
 	// Unbound RzIOBind returns NULL cleanly without aborting
@@ -475,11 +493,9 @@ bool test_rz_buf_io_cache(void) {
 	mu_assert_eq(rz_buf_tell(b1), (ut64)ST64_MAX, "cursor clamped at ST64_MAX after write");
 	mu_assert_eq(rz_buf_read_at(b1, hi_base + 8, hi_read, sizeof(hi_read)), 8, "read_at works after ST64_MAX write");
 	mu_assert_memeq(hi_read, hi_write, sizeof(hi_write), "high boundary overlay data");
-	mu_assert_eq(rz_buf_seek(b1, -4, RZ_BUF_END), (st64)(hi_base + 12), "RZ_BUF_END negative seek when size == ST64_MAX+1");
-	mu_assert_eq(rz_buf_seek(b1, 0, RZ_BUF_END), -1, "RZ_BUF_END 0 fails cleanly when size > ST64_MAX");
 	mu_assert_eq(rz_buf_write_at(b1, (ut64)ST64_MAX, hi_write, 2), -1, "write crossing past ST64_MAX rejected");
-	mu_assert_true(rz_io_is_range_writable(io, 0, 0), "zero-length range is trivially writable");
-	mu_assert_false(rz_io_is_range_writable(io, UT64_MAX, 2), "overflowing ut64 range rejected");
+	mu_assert_true(rz_io_has_range_perm(io, 0, 0, RZ_PERM_W), "zero-length range trivially satisfies perm");
+	mu_assert_false(rz_io_has_range_perm(io, UT64_MAX, 2, 0), "overflowing ut64 range rejected");
 	rz_buf_free(b1);
 
 	rz_io_free(io);

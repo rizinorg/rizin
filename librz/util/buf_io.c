@@ -29,16 +29,18 @@ static bool buf_io_fini(RzBuffer *b) {
 	return true;
 }
 
-static st64 buf_io_seek(RzBuffer *b, st64 addr, int whence) {
-	BufIOPriv *priv = b->priv;
-	st64 val = rz_seek_offset(priv->offset, 0, addr, whence);
-	if (val == -1) {
+static st64 buf_io_seek_offset(ut64 *offset, st64 addr, int whence) {
+	st64 val = rz_seek_offset(*offset, 0, addr, whence);
+	if (val < 0) {
 		return -1;
 	}
-	priv->offset = val;
-	// can't express the seek right if the highest bit is set,
-	// but at least tell the caller there was no error:
-	return RZ_MIN(priv->offset, ST64_MAX);
+	*offset = (ut64)val;
+	return val;
+}
+
+static st64 buf_io_seek(RzBuffer *b, st64 addr, int whence) {
+	BufIOPriv *priv = b->priv;
+	return buf_io_seek_offset(&priv->offset, addr, whence);
 }
 
 static st64 buf_io_read(RzBuffer *b, ut8 *buf, ut64 len) {
@@ -100,7 +102,7 @@ static void buf_io_cache_overlay_read(RzBuffer *overlay, ut64 addr, ut8 *buf, ut
 static bool buf_io_cache_init(RzBuffer *b, const void *user) {
 	BufIOUser u = (void *)user;
 	rz_return_val_if_fail(u, false);
-	if (!u->io || !u->read_at || !u->is_range_writable) {
+	if (!u->io || !u->read_at || !u->has_range_perm) {
 		return false;
 	}
 	BufIOCachePriv *priv = RZ_NEW0(BufIOCachePriv);
@@ -130,37 +132,7 @@ static bool buf_io_cache_fini(RzBuffer *b) {
 
 static st64 buf_io_cache_seek(RzBuffer *b, st64 addr, int whence) {
 	BufIOCachePriv *priv = b->priv;
-	if (whence == RZ_BUF_END) {
-		ut64 size = rz_buf_size(priv->overlay);
-		if (addr < 0) {
-			ut64 neg = (ut64)(-(addr + 1)) + 1;
-			if (neg > size) {
-				return -1;
-			}
-			ut64 target = size - neg;
-			if (target > (ut64)ST64_MAX) {
-				return -1;
-			}
-			priv->offset = target;
-			return (st64)target;
-		}
-		if ((ut64)addr > (ut64)ST64_MAX || size > (ut64)ST64_MAX - (ut64)addr) {
-			return -1;
-		}
-		priv->offset = size + (ut64)addr;
-		return (st64)priv->offset;
-	}
-	st64 val = rz_seek_offset(priv->offset, 0, addr, whence);
-	if (val < 0) {
-		return -1;
-	}
-	priv->offset = (ut64)val;
-	return val;
-}
-
-static ut64 buf_io_cache_size(RzBuffer *b) {
-	BufIOCachePriv *priv = b->priv;
-	return rz_buf_size(priv->overlay);
+	return buf_io_seek_offset(&priv->offset, addr, whence);
 }
 
 static st64 buf_io_cache_read(RzBuffer *b, ut8 *buf, ut64 len) {
@@ -186,7 +158,7 @@ static st64 buf_io_cache_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	if (len > (ut64)ST64_MAX || priv->offset > (ut64)ST64_MAX || len - 1 > (ut64)ST64_MAX - priv->offset) {
 		return -1;
 	}
-	if (!priv->iob->is_range_writable(priv->iob->io, priv->offset, len)) {
+	if (!priv->iob->has_range_perm(priv->iob->io, priv->offset, len, 0)) {
 		return -1;
 	}
 	st64 written = rz_buf_write_at(priv->overlay, priv->offset, buf, len);
@@ -202,6 +174,5 @@ static const RzBufferMethods buffer_io_cache_methods = {
 	.fini = buf_io_cache_fini,
 	.read = buf_io_cache_read,
 	.write = buf_io_cache_write,
-	.get_size = buf_io_cache_size,
 	.seek = buf_io_cache_seek,
 };

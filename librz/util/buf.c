@@ -615,13 +615,18 @@ RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io(RZ_NONNULL void *iob) {
 
 /**
  * \brief Creates a new buffer over RzIO with an isolated per-buffer write overlay.
- * \param iob Pointer to RzIOBind structure.
- * \return Return the new allocated buffer.
+ * \param iob Pointer to a bound RzIOBind structure (requires non-NULL `io`, `read_at`, and `has_range_perm`).
+ * \return Newly allocated buffer, or NULL if \p iob is unbound or allocation fails.
  *
- * Reads fall through to RzIO for unwritten bytes and return cached bytes from
- * this buffer's own sparse overlay for written ranges. Writes never mutate RzIO
- * or other buffers sharing the same RzIO, and are rejected with -1 if any byte
- * in the target range is unmapped or lacks RZ_PERM_W.
+ * The overlay is copy-on-write per written range, not a snapshot: unwritten bytes
+ * still read live from RzIO (including global `io.cache` if enabled), while written
+ * ranges are served from this buffer's own sparse overlay. Writes never mutate RzIO
+ * or other buffers sharing the same RzIO, and are rejected with -1 if any byte in
+ * the target range is unmapped (or outside `io->desc` when `io->va` is false).
+ * Guest memory permissions are not enforced because RzIO tracks host file-patching
+ * permissions. Unlike `rz_buf_new_with_io()`, which accepts an unbound `RzIOBind`
+ * with `io == NULL` (used e.g. by `rz-asm` when validating IL without an RzIO),
+ * this constructor requires a live `RzIO` instance.
  */
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_io_cache(RZ_NONNULL void *iob) {
 	rz_return_val_if_fail(iob, NULL);
