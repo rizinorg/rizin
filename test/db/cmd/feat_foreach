@@ -25,7 +25,7 @@ NAME=@@c:/c/a fs:
 FILE=bins/mach0/mac-ls
 CMDS=<<EOF
 e search.in=bin.sections
-%v $$ @@c:/ao fs:[ra
+%v $$ @@c:/aoq fs:\[ra
 EOF
 EXPECT=<<EOF
 0x1000049d4
