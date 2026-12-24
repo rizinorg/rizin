@@ -712,3 +712,256 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm wasm invalid operands: unknown instruction
+TOOL=rz-asm
+FILE=foo 1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'foo 1': unknown instruction 'foo'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: missing operand
+TOOL=rz-asm
+FILE=i32.const
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: extra operand
+TOOL=rz-asm
+FILE=i32.const 1 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 1 2': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: operand on an instruction without operands
+TOOL=rz-asm
+FILE=drop 1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'drop 1': invalid operands for 'drop'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: i32.const above 32 bits
+TOOL=rz-asm
+FILE=i32.const 4294967296
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 4294967296': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: i32.const below 32 bits
+TOOL=rz-asm
+FILE=i32.const -2147483649
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const -2147483649': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: i64.const above 64 bits
+TOOL=rz-asm
+FILE=i64.const 18446744073709551616
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i64.const 18446744073709551616': invalid operands for 'i64.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: malformed decimal
+TOOL=rz-asm
+FILE=i32.const 12a
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 12a': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: hex prefix without digits
+TOOL=rz-asm
+FILE=i32.const 0x
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 0x': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: negative index
+TOOL=rz-asm
+FILE=br -1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'br -1': invalid operands for 'br'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: index above 32 bits
+TOOL=rz-asm
+FILE=local.get 4294967296
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'local.get 4294967296': invalid operands for 'local.get'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: unknown block type
+TOOL=rz-asm
+FILE=block (result x)
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'block (result x)': invalid operands for 'block'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: text after the block type
+TOOL=rz-asm
+FILE=block (result i32) x
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'block (result i32) x': invalid operands for 'block'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: call_indirect reserved byte
+TOOL=rz-asm
+FILE=call_indirect 1 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'call_indirect 1 2': invalid operands for 'call_indirect'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: memory.grow reserved byte
+TOOL=rz-asm
+FILE=memory.grow 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'memory.grow 2': invalid operands for 'memory.grow'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: memarg without offset
+TOOL=rz-asm
+FILE=i32.load 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.load 2': invalid operands for 'i32.load'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: brtable with too few labels
+TOOL=rz-asm
+FILE=brtable 1 0
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'brtable 1 0': invalid operands for 'brtable'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: br_table without labels
+TOOL=rz-asm
+FILE=br_table
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'br_table': invalid operands for 'br_table'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: f32.const not a number
+TOOL=rz-asm
+FILE=f32.const abc
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'f32.const abc': invalid operands for 'f32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: simd memarg without o: and a:2^
+TOOL=rz-asm
+FILE=v128.load 4 1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'v128.load 4 1': invalid operands for 'v128.load'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: v128.const with too few bytes
+TOOL=rz-asm
+FILE=v128.const 01 02 03
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'v128.const 01 02 03': invalid operands for 'v128.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: v128.const byte with 3 digits
+TOOL=rz-asm
+FILE=v128.const 100 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'v128.const 100 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01': invalid operands for 'v128.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: lane above 255
+TOOL=rz-asm
+FILE=i8x16.extract_lane_s 256
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i8x16.extract_lane_s 256': invalid operands for 'i8x16.extract_lane_s'
+EOF
+RUN
