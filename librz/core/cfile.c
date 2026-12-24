@@ -109,12 +109,11 @@ static void sync_m68k_core_usp(RzCore *core, RzReg *reg) {
 	}
 }
 
-static RZ_OWN RzPVector /*<RzBinSection *>*/ *__save_old_sections(RzCore *core) {
-	RzBinObject *obj = rz_bin_cur_object(core->bin);
+static RZ_OWN RzPVector /*<RzBinSection *>*/ *__save_old_sections(RZ_NULLABLE RzBinObject *obj) {
 	const RzPVector *sections = obj ? rz_bin_object_get_sections_all(obj) : NULL;
 	void **it;
 	RzBinSection *sec;
-	RzPVector *old_sections = rz_pvector_new(NULL);
+	RzPVector *old_sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 
 	// Return an empty list
 	if (!sections) {
@@ -122,7 +121,6 @@ static RZ_OWN RzPVector /*<RzBinSection *>*/ *__save_old_sections(RzCore *core) 
 		return old_sections;
 	}
 
-	old_sections->v.free_user = sections->v.free_user;
 	rz_pvector_foreach (sections, it) {
 		sec = *it;
 		RzBinSection *old_sec = RZ_NEW0(RzBinSection);
@@ -138,37 +136,108 @@ static RZ_OWN RzPVector /*<RzBinSection *>*/ *__save_old_sections(RzCore *core) 
 
 struct __rebase_struct {
 	RzCore *core;
-	RzPVector /*<RzBinSection *>*/ *old_sections;
+	const RzPVector /*<RzBinSection *>*/ *old_sections;
 	ut64 old_base;
 	ut64 diff;
 	int type;
 };
 
-#define __is_inside_section(item_addr, section) \
-	(item_addr >= old_base + section->vaddr && item_addr <= old_base + section->vaddr + section->vsize)
+static bool is_inside_section(ut64 addr, const RzBinSection *sec, ut64 old_base) {
+	if (!sec || !sec->vsize || UT64_ADD_OVFCHK(old_base, sec->vaddr)) {
+		return false;
+	}
+	ut64 start = old_base + sec->vaddr;
+	ut64 end = UT64_ADD_OVFCHK(start, sec->vsize) ? UT64_MAX : start + sec->vsize;
+	return addr >= start && addr < end;
+}
 
-static bool __rebase_flags(RzFlagItem *flag, void *user) {
-	struct __rebase_struct *reb = user;
-	ut64 old_base = reb->old_base;
+static bool is_inside_old_sections(ut64 addr, const RzPVector /*<RzBinSection *>*/ *old_sections, ut64 old_base) {
 	void **it;
-	RzBinSection *sec;
-	// Only rebase flags that were in the rebased sections, otherwise it will take too long
-	rz_pvector_foreach (reb->old_sections, it) {
-		sec = *it;
-		if (__is_inside_section(flag->offset, sec)) {
-			rz_flag_set(reb->core->flags, flag->name, flag->offset + reb->diff, flag->size);
-			break;
+	rz_pvector_foreach (old_sections, it) {
+		if (is_inside_section(addr, *it, old_base)) {
+			return true;
 		}
 	}
+	return false;
+}
+
+static bool is_bin_flagspace(const RzSpace *space) {
+	if (!space || !space->name) {
+		return false;
+	}
+	static const char *const bin_spaces[] = {
+		RZ_FLAGS_FS_CLASSES,
+		RZ_FLAGS_FS_DEBUG_MAPS,
+		RZ_FLAGS_FS_GLOBALS,
+		RZ_FLAGS_FS_IMPORTS,
+		RZ_FLAGS_FS_RELOCS,
+		RZ_FLAGS_FS_RESOURCES,
+		RZ_FLAGS_FS_SECTIONS,
+		RZ_FLAGS_FS_SEGMENTS,
+		RZ_FLAGS_FS_STRINGS,
+		RZ_FLAGS_FS_SYMBOLS,
+		RZ_FLAGS_FS_SYMBOLS_SECTIONS,
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bin_spaces); i++) {
+		if (RZ_STR_EQ(space->name, bin_spaces[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+typedef struct {
+	const RzPVector /*<RzBinSection *>*/ *old_sections;
+	ut64 old_base;
+	bool want_bin_spaces;
+	RzPVector /*<RzFlagItem *>*/ *out;
+} FlagCollectCtx;
+
+static bool collect_flags_cb(RzFlagItem *flag, void *user) {
+	FlagCollectCtx *ctx = user;
+	if (is_bin_flagspace(flag->space) != ctx->want_bin_spaces) {
+		return true;
+	}
+	if (is_inside_old_sections(flag->offset, ctx->old_sections, ctx->old_base)) {
+		rz_pvector_push(ctx->out, flag);
+	}
 	return true;
+}
+
+static void unset_bin_flags_in_sections(RzCore *core, const RzPVector /*<RzBinSection *>*/ *old_sections, ut64 old_base) {
+	if (!core->flags || !old_sections || rz_pvector_empty(old_sections)) {
+		return;
+	}
+	RzPVector /*<RzFlagItem *>*/ *to_unset = rz_pvector_new(NULL);
+	if (!to_unset) {
+		return;
+	}
+	FlagCollectCtx ctx = {
+		.old_sections = old_sections,
+		.old_base = old_base,
+		.want_bin_spaces = true,
+		.out = to_unset,
+	};
+	rz_flag_foreach(core->flags, collect_flags_cb, &ctx);
+	void **it;
+	rz_pvector_foreach (to_unset, it) {
+		rz_flag_unset(core->flags, *it);
+	}
+	rz_pvector_free(to_unset);
 }
 
 static bool __rebase_xrefs_i(void *user, const ut64 k, const void *v) {
 	struct __rebase_struct *reb = (void *)user;
 	RzAnalysisXRef *xref = (RzAnalysisXRef *)v;
-	xref->from += reb->diff;
-	xref->to += reb->diff;
-	rz_analysis_xrefs_set(reb->core->analysis, xref->from, xref->to, xref->type);
+	ut64 from = xref->from;
+	ut64 to = xref->to;
+	if (is_inside_old_sections(from, reb->old_sections, reb->old_base)) {
+		from += reb->diff;
+	}
+	if (is_inside_old_sections(to, reb->old_sections, reb->old_base)) {
+		to += reb->diff;
+	}
+	rz_analysis_xrefs_set(reb->core->analysis, from, to, xref->type);
 	return true;
 }
 
@@ -178,60 +247,177 @@ static bool __rebase_xrefs(void *user, const ut64 k, const void *v) {
 	return true;
 }
 
-static void __rebase_everything(RzCore *core, RzPVector /*<RzBinSection *>*/ *old_sections, ut64 old_base) {
-	RzListIter *it;
-	RzAnalysisFunction *fcn;
-	ut64 new_base = core->bin->cur->o->baddr_shift;
-	RzBinSection *old_section;
-	ut64 diff = new_base - old_base;
-	if (!diff) {
-		return;
-	}
-	// FUNCTIONS
-	RzList *fcns = rz_analysis_function_list(core->analysis);
-	rz_list_foreach (fcns, it, fcn) {
-		void **iter;
-		rz_pvector_foreach (old_sections, iter) {
-			old_section = *iter;
-			if (!__is_inside_section(fcn->addr, old_section)) {
-				continue;
-			}
-			rz_analysis_function_relocate(fcn, fcn->addr + diff);
-			ut64 new_sec_addr = new_base + old_section->vaddr;
+typedef struct {
+	ut64 start;
+	ut64 end;
+	RzAnalysisMetaType type;
+	const RzSpace *space;
+	RzAnalysisMetaItem *found;
+} MetaFindCtx;
 
-			void **vit;
-			RzAnalysisBlock *bb;
-			rz_pvector_foreach (fcn->bbs, vit) {
-				bb = (RzAnalysisBlock *)*vit;
-				if (bb->addr >= new_sec_addr && bb->addr <= new_sec_addr + old_section->vsize) {
-					// Todo: Find better way to check if bb was already rebased
-					continue;
-				}
-				rz_analysis_block_relocate(bb, bb->addr + diff, bb->size);
-				if (bb->jump != UT64_MAX) {
-					bb->jump += diff;
-				}
-				if (bb->fail != UT64_MAX) {
-					bb->fail += diff;
-				}
+static bool meta_find_cb(RzIntervalNode *node, void *user) {
+	MetaFindCtx *ctx = user;
+	RzAnalysisMetaItem *item = node->data;
+	if (!item || item->type != ctx->type || item->space != ctx->space) {
+		return true;
+	}
+	if (node->start != ctx->start) {
+		return true;
+	}
+	if (item->type != RZ_META_TYPE_COMMENT && node->end != ctx->end) {
+		return true;
+	}
+	ctx->found = item;
+	return false;
+}
+
+static RzIntervalTree save_and_reset_meta(RzAnalysis *analysis) {
+	RzIntervalTree *meta = rz_analysis_get_meta(analysis);
+	RzIntervalTree saved_meta = *meta;
+	rz_interval_tree_init(meta, saved_meta.free);
+	return saved_meta;
+}
+
+static void restore_saved_meta(RzAnalysis *analysis, RzIntervalTree *saved_meta) {
+	RzIntervalTree *meta = rz_analysis_get_meta(analysis);
+	rz_interval_tree_fini(meta);
+	*meta = *saved_meta;
+}
+
+static void merge_rebased_meta(RzAnalysis *analysis, RzIntervalTree *saved_meta,
+	const RzPVector /*<RzBinSection *>*/ *old_sections, ut64 old_base, ut64 diff) {
+	RzIntervalTree *meta = rz_analysis_get_meta(analysis);
+	RzIntervalTreeIter it;
+	RzAnalysisMetaItem *item;
+	rz_interval_tree_foreach (saved_meta, it, item) {
+		RzIntervalNode *node = rz_interval_tree_iter_get(&it);
+		ut64 newstart = node->start;
+		ut64 newend = node->end;
+		if (diff && is_inside_old_sections(node->start, old_sections, old_base)) {
+			ut64 shifted_start = node->start + diff;
+			ut64 shifted_end = node->end + diff;
+			if (shifted_end >= shifted_start) {
+				newstart = shifted_start;
+				newend = shifted_end;
 			}
-			break;
+		}
+		MetaFindCtx fctx = {
+			.start = newstart,
+			.end = newend,
+			.type = item->type,
+			.space = item->space,
+			.found = NULL,
+		};
+		rz_interval_tree_all_at(meta, newstart, meta_find_cb, &fctx);
+		if (fctx.found) {
+			if (item->type == RZ_META_TYPE_COMMENT && RZ_STR_NE(fctx.found->str, item->str)) {
+				free(fctx.found->str);
+				fctx.found->str = item->str;
+				item->str = NULL;
+			}
+			continue;
+		}
+		if (rz_interval_tree_insert(meta, newstart, newend, item)) {
+			node->data = NULL;
 		}
 	}
+	rz_interval_tree_fini(saved_meta);
+}
 
-	// FLAGS
+typedef struct {
+	const RzBinSection *sec;
+	ut64 old_base;
+	RzPVector /*<RzAnalysisBlock *>*/ *out;
+} BlockCollectCtx;
+
+static bool collect_blocks_cb(RzAnalysisBlock *bb, void *user) {
+	BlockCollectCtx *ctx = user;
+	if (is_inside_section(bb->addr, ctx->sec, ctx->old_base)) {
+		rz_pvector_push(ctx->out, bb);
+	}
+	return true;
+}
+
+static void __rebase_everything(RzCore *core, const RzPVector /*<RzBinSection *>*/ *old_sections, ut64 old_base, RZ_NONNULL RzIntervalTree *saved_meta) {
+	RzBin *bin = rz_core_get_bin(core);
+	RzBinObject *obj = bin ? rz_bin_cur_object(bin) : NULL;
+	ut64 new_base = obj ? obj->baddr_shift : old_base;
+	ut64 diff = new_base - old_base;
+	if (!obj || !diff) {
+		merge_rebased_meta(core->analysis, saved_meta, old_sections, old_base, 0);
+		return;
+	}
+	// FUNCTIONS & BASIC BLOCKS (including standalone/orphan blocks inside old_sections)
+	RzPVector /*<RzAnalysisFunction *>*/ *fcns_to_rebase = rz_pvector_new(NULL);
+	RzPVector /*<RzAnalysisBlock *>*/ *bbs_to_rebase = rz_pvector_new(NULL);
+	if (fcns_to_rebase && bbs_to_rebase) {
+		RzList *fcns = rz_analysis_function_list(core->analysis);
+		RzListIter *it;
+		RzAnalysisFunction *fcn;
+		rz_list_foreach (fcns, it, fcn) {
+			if (is_inside_old_sections(fcn->addr, old_sections, old_base)) {
+				rz_pvector_push(fcns_to_rebase, fcn);
+			}
+		}
+		void **sit;
+		rz_pvector_foreach (old_sections, sit) {
+			const RzBinSection *sec = *sit;
+			if (!sec || !sec->vsize || UT64_ADD_OVFCHK(old_base, sec->vaddr)) {
+				continue;
+			}
+			BlockCollectCtx bctx = {
+				.sec = sec,
+				.old_base = old_base,
+				.out = bbs_to_rebase,
+			};
+			rz_analysis_blocks_foreach_intersect(core->analysis, old_base + sec->vaddr, sec->vsize, collect_blocks_cb, &bctx);
+		}
+		if (rz_analysis_functions_rebase(core->analysis, fcns_to_rebase, diff)) {
+			if (!rz_analysis_blocks_rebase(core->analysis, bbs_to_rebase, diff)) {
+				rz_analysis_functions_rebase(core->analysis, fcns_to_rebase, (ut64)0 - diff);
+			}
+		}
+	}
+	rz_pvector_free(bbs_to_rebase);
+	rz_pvector_free(fcns_to_rebase);
+
+	// FLAGS (non-bin flags only; bin flags are regenerated at new_base by rz_core_bin_load)
+	RzPVector /*<RzFlagItem *>*/ *flags_to_rebase = rz_pvector_new(NULL);
+	if (flags_to_rebase) {
+		FlagCollectCtx fctx = {
+			.old_sections = old_sections,
+			.old_base = old_base,
+			.want_bin_spaces = false,
+			.out = flags_to_rebase,
+		};
+		rz_flag_foreach(core->flags, collect_flags_cb, &fctx);
+		void **fit;
+		rz_pvector_foreach (flags_to_rebase, fit) {
+			RzFlagItem *flag = *fit;
+			RzSpace *orig_space = flag->space;
+			char *realname = (flag->realname && flag->realname != flag->name) ? rz_str_dup(flag->realname) : NULL;
+			RzFlagItem *updated = rz_flag_set(core->flags, flag->name, flag->offset + diff, flag->size);
+			if (updated) {
+				updated->space = orig_space;
+				if (realname) {
+					rz_flag_item_set_realname(core->flags, updated, realname);
+				}
+			}
+			free(realname);
+		}
+		rz_pvector_free(flags_to_rebase);
+	}
+
+	// META
+	merge_rebased_meta(core->analysis, saved_meta, old_sections, old_base, diff);
+
+	// XREFS
 	struct __rebase_struct reb = {
 		core,
 		old_sections,
 		old_base,
 		diff
 	};
-	rz_flag_foreach(core->flags, __rebase_flags, &reb);
-
-	// META
-	rz_meta_rebase(core->analysis, diff);
-
-	// XREFS
 	HtUP *xrefs_from = rz_analysis_get_xrefs_from(core->analysis);
 	HtUP *xrefs_to = rz_analysis_get_xrefs_to(core->analysis);
 	rz_analysis_set_xrefs_from(core->analysis, NULL);
@@ -243,6 +429,26 @@ static void __rebase_everything(RzCore *core, RzPVector /*<RzBinSection *>*/ *ol
 
 	// BREAKPOINTS
 	rz_debug_bp_rebase(core->dbg, old_base, new_base);
+}
+
+static RZ_OWN RzPVector /*<RzBinSection *>*/ *save_cur_bin_sections(RzCore *core, RZ_OUT ut64 *out_base) {
+	RzBin *bin = rz_core_get_bin(core);
+	RzBinObject *obj = bin ? rz_bin_cur_object(bin) : NULL;
+	*out_base = obj ? obj->baddr_shift : 0;
+	return __save_old_sections(obj);
+}
+
+static void finish_reopen_meta_and_rebase(RzCore *core, const RzPVector /*<RzBinSection *>*/ *old_sections,
+	ut64 old_base, RzIntervalTree *saved_meta, bool loaded, bool do_rebase) {
+	if (!loaded) {
+		restore_saved_meta(core->analysis, saved_meta);
+		return;
+	}
+	if (do_rebase && old_sections) {
+		__rebase_everything(core, old_sections, old_base, saved_meta);
+		return;
+	}
+	merge_rebased_meta(core->analysis, saved_meta, old_sections, old_base, 0);
 }
 
 /**
@@ -294,8 +500,8 @@ RZ_API void rz_core_file_reopen_remote_debug(RzCore *core, const char *uri, ut64
 	}
 
 	core->dbg->main_arena_resolved = false;
-	RzPVector *old_sections = __save_old_sections(core);
-	ut64 old_base = core->bin->cur->o->baddr_shift;
+	ut64 old_base = 0;
+	RzPVector *old_sections = save_cur_bin_sections(core, &old_base);
 	int bits = rz_asm_get_bits(core->rasm);
 	rz_config_set_i(core->config, "asm.bits", bits);
 	rz_config_set_b(core->config, "cfg.debug", true);
@@ -303,6 +509,8 @@ RZ_API void rz_core_file_reopen_remote_debug(RzCore *core, const char *uri, ut64
 	desc->referer = desc->uri;
 	desc->uri = rz_str_dup(uri);
 
+	RzIntervalTree saved_meta = { 0 };
+	bool loaded = false;
 	if ((file = rz_core_file_open(core, uri, RZ_PERM_R | RZ_PERM_W, addr))) {
 		fd = file->fd;
 		core->num->value = fd;
@@ -315,16 +523,17 @@ RZ_API void rz_core_file_reopen_remote_debug(RzCore *core, const char *uri, ut64
 				addr = rz_bin_get_baddr(core->bin);
 			}
 		}
-		rz_core_bin_load(core, uri, addr);
+		unset_bin_flags_in_sections(core, old_sections, old_base);
+		saved_meta = save_and_reset_meta(core->analysis);
+		loaded = rz_core_bin_load(core, uri, addr);
 	} else {
 		RZ_LOG_ERROR("Cannot open file '%s'\n", uri);
 		rz_pvector_free(old_sections);
 		return;
 	}
 	rz_core_block_read(core);
-	if (rz_config_get_i(core->config, "dbg.rebase")) {
-		__rebase_everything(core, old_sections, old_base);
-	}
+	finish_reopen_meta_and_rebase(core, old_sections, old_base, &saved_meta, loaded,
+		rz_config_get_bool(core->config, "dbg.rebase"));
 	rz_pvector_free(old_sections);
 	rz_core_seek_to_register(core, "PC", false);
 }
@@ -361,8 +570,8 @@ RZ_API void rz_core_file_reopen_debug(RzCore *core, const char *args) {
 		return;
 	}
 	core->dbg->main_arena_resolved = false;
-	RzPVector *old_sections = __save_old_sections(core);
-	ut64 old_base = core->bin->cur->o->baddr_shift;
+	ut64 old_base = 0;
+	RzPVector *old_sections = save_cur_bin_sections(core, &old_base);
 	int bits = rz_asm_get_bits(core->rasm);
 	char *bin_abspath = rz_file_abspath(binpath);
 	char *escaped_path = rz_str_arg_escape(bin_abspath);
@@ -372,10 +581,12 @@ RZ_API void rz_core_file_reopen_debug(RzCore *core, const char *args) {
 	desc->referer = NULL;
 	rz_config_set_i(core->config, "asm.bits", bits);
 	rz_config_set_b(core->config, "cfg.debug", true);
+	RzIntervalTree saved_meta = save_and_reset_meta(core->analysis);
 	rz_core_file_reopen(core, newfile, 0, 2);
-	if (rz_config_get_i(core->config, "dbg.rebase")) {
-		__rebase_everything(core, old_sections, old_base);
-	}
+	RzBin *bin = rz_core_get_bin(core);
+	bool loaded = core->file && bin && rz_bin_cur_object(bin);
+	finish_reopen_meta_and_rebase(core, old_sections, old_base, &saved_meta, loaded,
+		rz_config_get_bool(core->config, "dbg.rebase"));
 	rz_pvector_free(old_sections);
 	rz_core_seek_to_register(core, "PC", false);
 	free(bin_abspath);
@@ -404,13 +615,16 @@ RZ_API bool rz_core_file_reopen(RzCore *core, const char *args, int perm, int lo
 	}
 
 	ut64 new_baddr = UT64_MAX;
-	if (args) {
-		new_baddr = rz_num_math(core->num, args);
-		if (new_baddr && new_baddr != UT64_MAX) {
-			rz_config_set_i(core->config, "bin.baddr", new_baddr);
-		} else {
-			new_baddr = UT64_MAX;
+	if (RZ_STR_ISNOTEMPTY(args)) {
+		RzNumValue val = { 0 };
+		if (rz_num_math_value(core->num, args, &val, NULL)) {
+			ut64 parsed = rz_num_value_to_ut64(&val);
+			if (parsed != UT64_MAX) {
+				new_baddr = parsed;
+				rz_config_set_integer(core->config, "bin.baddr", new_baddr);
+			}
 		}
+		rz_num_value_fini(&val);
 	}
 	if (new_baddr == UT64_MAX) {
 		new_baddr = rz_config_get_i(core->config, "bin.baddr");
@@ -477,6 +691,9 @@ RZ_API bool rz_core_file_reopen(RzCore *core, const char *args, int perm, int lo
 
 	if (file) {
 		bool had_rbin_info = false;
+		bool has_old_bin = loadbin && bf && bf->o;
+		ut64 old_base = has_old_bin ? bf->o->baddr_shift : 0;
+		RzPVector /*<RzBinSection *>*/ *old_sections = has_old_bin ? __save_old_sections(bf->o) : NULL;
 
 		if (ofile && bf) {
 			if (rz_bin_file_delete(core->bin, bf)) {
@@ -499,13 +716,25 @@ RZ_API bool rz_core_file_reopen(RzCore *core, const char *args, int perm, int lo
 			} else {
 				baddr = rz_config_get_i(core->config, "bin.baddr");
 			}
+			if (old_sections) {
+				unset_bin_flags_in_sections(core, old_sections, old_base);
+			}
+			RzIntervalTree saved_meta = { 0 };
+			bool manage_meta = !isdebug && old_sections;
+			if (manage_meta) {
+				saved_meta = save_and_reset_meta(core->analysis);
+			}
 			ret = rz_core_bin_load(core, obinfilepath, baddr);
 			rz_core_bin_update_arch_bits(core);
+			if (manage_meta) {
+				finish_reopen_meta_and_rebase(core, old_sections, old_base, &saved_meta, ret, true);
+			}
 			if (!ret) {
 				RZ_LOG_ERROR("Error: Failed to reload rbin for: '%s'\n", path);
 			}
 			origoff = rz_num_math(core->num, "entry0");
 		}
+		rz_pvector_free(old_sections);
 
 		if (core->bin->cur && core->io && rz_io_desc_get(core->io, file->fd) && !loadbin) {
 			// force here NULL because is causing uaf look this better in future XXX @alvarofe
@@ -1696,8 +1925,8 @@ RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
 	char *file = rz_str_dup(bf->file);
 	// Backup the baddr and sections that were already rebased to
 	// revert the rebase after the debug session is closed
-	ut64 orig_baddr = core->bin->cur->o->baddr_shift;
-	RzPVector *orig_sections = __save_old_sections(core);
+	ut64 orig_baddr = 0;
+	RzPVector *orig_sections = save_cur_bin_sections(core, &orig_baddr);
 
 	rz_bin_file_delete_all(core->bin);
 	rz_io_close_all(core->io);
@@ -1707,18 +1936,20 @@ RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
 	if (!cfile) {
 		rz_pvector_free(orig_sections);
 		RZ_LOG_ERROR("Cannot open file '%s'\n", file);
+		free(file);
 		return;
 	}
 	core->num->value = cfile->fd;
+	unset_bin_flags_in_sections(core, orig_sections, orig_baddr);
+	RzIntervalTree saved_meta = save_and_reset_meta(core->analysis);
 	// If no baddr defined, use the one provided by the file
-	if (!rz_core_bin_load(core, file, UT64_MAX)) {
-		rz_pvector_free(orig_sections);
+	bool loaded = rz_core_bin_load(core, file, UT64_MAX);
+	if (loaded) {
+		rz_core_block_read(core);
+	} else {
 		RZ_LOG_ERROR("Cannot load binary info of '%s'.\n", file);
-		return;
 	}
-	rz_core_block_read(core);
-
-	__rebase_everything(core, orig_sections, orig_baddr);
+	finish_reopen_meta_and_rebase(core, orig_sections, orig_baddr, &saved_meta, loaded, true);
 	rz_pvector_free(orig_sections);
 	free(file);
 }

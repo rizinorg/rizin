@@ -608,3 +608,118 @@ RZ_API RZ_OWN char *rz_analysis_function_name_resolve(RZ_NONNULL RzAnalysis *ana
 	}
 	return rz_analysis_function_name_guess(typedb, (char *)func_name);
 }
+
+typedef struct {
+	HtUP *labels_new;
+	ut64 diff;
+} LabelsRebaseCtx;
+
+static bool labels_rebase_cb(void *user, const ut64 k, const void *v) {
+	LabelsRebaseCtx *ctx = user;
+	ht_up_insert(ctx->labels_new, k + ctx->diff, (void *)v);
+	return true;
+}
+
+static bool label_addrs_rebase_cb(void *user, const char *k, const void *v) {
+	ut64 *diff = user;
+	ut64 *addr = (ut64 *)v;
+	if (addr) {
+		*addr += *diff;
+	}
+	return true;
+}
+
+/**
+ * \brief Rebase a set of functions by \p diff without colliding on overlapping ranges.
+ *
+ * Unlike rz_analysis_function_relocate(), this preserves function-relative variable
+ * access offsets (since both the function entry and its instructions move by \p diff),
+ * deduplicates \p fcns, pre-checks destination collisions against non-rebased functions,
+ * shifts function labels, and rebuilds \c analysis->ht_addr_fun in two passes.
+ *
+ * \param analysis The RzAnalysis instance owning \p fcns.
+ * \param fcns Functions to rebase.
+ * \param diff Signed-wraparound delta added to each function's address and labels.
+ * \return true on success, false on destination collision or allocation failure.
+ */
+RZ_API bool rz_analysis_functions_rebase(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzPVector /*<RzAnalysisFunction *>*/ *fcns, ut64 diff) {
+	rz_return_val_if_fail(analysis && fcns, false);
+	if (!diff || rz_pvector_empty(fcns)) {
+		return true;
+	}
+	RzPVector /*<RzAnalysisFunction *>*/ *unique = rz_pvector_new(NULL);
+	HtPPOptions opt = { 0 };
+	HtPP /*<RzAnalysisFunction *, RzAnalysisFunction *>*/ *rebased = ht_pp_new_opt(&opt);
+	if (!unique || !rebased) {
+		rz_pvector_free(unique);
+		ht_pp_free(rebased);
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (fcns, it) {
+		RzAnalysisFunction *fcn = *it;
+		if (!fcn) {
+			continue;
+		}
+		if (fcn->analysis != analysis) {
+			rz_pvector_free(unique);
+			ht_pp_free(rebased);
+			return false;
+		}
+		if (!ht_pp_insert(rebased, fcn, fcn)) {
+			continue;
+		}
+		rz_pvector_push(unique, fcn);
+	}
+	rz_pvector_foreach (unique, it) {
+		RzAnalysisFunction *fcn = *it;
+		ut64 new_addr = fcn->addr + diff;
+		if (new_addr == UT64_MAX) {
+			rz_pvector_free(unique);
+			ht_pp_free(rebased);
+			return false;
+		}
+		RzAnalysisFunction *existing = ht_up_find(analysis->ht_addr_fun, new_addr, NULL);
+		if (existing && !ht_pp_find(rebased, existing, NULL)) {
+			rz_pvector_free(unique);
+			ht_pp_free(rebased);
+			return false;
+		}
+	}
+	rz_pvector_foreach (unique, it) {
+		RzAnalysisFunction *fcn = *it;
+		if (ht_up_find(analysis->ht_addr_fun, fcn->addr, NULL) == fcn) {
+			ht_up_delete(analysis->ht_addr_fun, fcn->addr);
+		}
+	}
+	bool ok = true;
+	rz_pvector_foreach (unique, it) {
+		RzAnalysisFunction *fcn = *it;
+		fcn->addr += diff;
+		fcn->meta._min = UT64_MAX;
+		if (fcn->labels && ht_up_size(fcn->labels) > 0) {
+			LabelsRebaseCtx ctx = {
+				.labels_new = ht_up_new(NULL, free),
+				.diff = diff,
+			};
+			if (!ctx.labels_new) {
+				ok = false;
+			} else {
+				ht_up_foreach(fcn->labels, labels_rebase_cb, &ctx);
+				fcn->labels->opt.finiKV = NULL;
+				ht_up_free(fcn->labels);
+				fcn->labels = ctx.labels_new;
+				if (fcn->label_addrs) {
+					ht_sp_foreach(fcn->label_addrs, label_addrs_rebase_cb, &diff);
+				}
+			}
+		}
+		if (!ht_up_insert(analysis->ht_addr_fun, fcn->addr, fcn)) {
+			RZ_LOG_WARN("Failed to re-insert rebased function at 0x%" PFMT64x "\n", fcn->addr);
+			ok = false;
+		}
+	}
+	rz_pvector_free(unique);
+	ht_pp_free(rebased);
+	return ok;
+}
