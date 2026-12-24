@@ -54,3 +54,10 @@ golang=cc
 cc.golang.argn=stack
 cc.golang.maxargs=0
 cc.golang.ret=eax
+
+swift=cc
+cc.swift.argn=stack
+cc.swift.maxargs=0
+cc.swift.self=ecx
+cc.swift.error=edi
+cc.swift.ret=eax
