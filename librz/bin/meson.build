@@ -65,6 +65,7 @@ bin_plugins_list = [
 bin_xtr_plugins_list = [
   'cart',
   'fatmach0',
+  'pyinstaller',
   'sep64',
   # this was never built.
   # 'pemixed',
@@ -167,6 +168,7 @@ rz_bin_sources = [
   'p/bin_xnu_kernelcache.c',
   'p/bin_xtr_cart.c',
   'p/bin_xtr_fatmach0.c',
+  'p/bin_xtr_pyinstaller.c',
   # this was never built.
   # 'p/bin_xtr_pemixed.c',
   'p/bin_xtr_sep64.c',
@@ -265,6 +267,7 @@ rz_bin_sources = [
   'format/omf/omf51.c',
   'format/omf/omf96.c',
   'format/p9/p9bin.c',
+  'format/pyinstaller/pyinstaller.c',
   'format/pe/pe.c',
   'format/pe/pe64.c',
   'format/pe/pe64_exceptions.c',
@@ -333,27 +336,32 @@ rz_bin_sources = [
 
 rz_bin_inc = [platform_inc, include_directories('format')]
 
+rz_bin_deps = [
+  lz4_dep,
+  libzstd_dep,
+  yxml_dep,
+  rz_util_dep,
+  rz_demangler_dep,
+  rz_socket_dep,
+  rz_magic_dep,
+  rz_hash_dep,
+  rz_syscall_dep,
+  rz_search_dep,
+  rz_cons_dep,
+  rz_io_dep,
+  rz_crypto_dep,
+  rz_type_dep,
+  libmspack_dep,
+  mth,
+]
+if zlib_dep.found()
+  rz_bin_deps += [zlib_dep]
+endif
+
 rz_bin = library('rz_bin', rz_bin_sources,
   include_directories: rz_bin_inc,
   c_args: ['-DRZ_API_BIN_ONLY=1'],
-  dependencies: [
-    lz4_dep,
-    libzstd_dep,
-    yxml_dep,
-    rz_util_dep,
-    rz_demangler_dep,
-    rz_socket_dep,
-    rz_magic_dep,
-    rz_hash_dep,
-    rz_syscall_dep,
-    rz_search_dep,
-    rz_cons_dep,
-    rz_io_dep,
-    rz_crypto_dep,
-    rz_type_dep,
-    libmspack_dep,
-    mth,
-  ],
+  dependencies: rz_bin_deps,
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,
