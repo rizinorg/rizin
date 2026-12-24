@@ -915,6 +915,132 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+#define SI_IMG_BASE 0x1000
+#define SI_IMG_SIZE 0x200
+
+bool test_struct_infer_and_interproc_tp(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x200", RZ_PERM_RWX, SI_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x200");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, SI_IMG_BASE, SI_IMG_SIZE);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	ut8 img[SI_IMG_SIZE];
+	memset(img, 0x90, sizeof(img));
+
+	// caller at 0x1000:
+	// 0x1000: mov qword [rdi + 0x08], rax    (48 89 47 08)  [out-of-order offset before 0x00]
+	// 0x1004: mov eax, dword [rdi]           (8b 07)
+	// 0x1006: mov rbx, rdi                   (48 89 fb)
+	// 0x1009: mov byte [rbx + 0x10], 1       (c6 43 10 01)
+	// 0x100d: mov dword [rbx + 0x10], eax    (89 43 10)     [widen + repeat write at 0x10]
+	// 0x1010: mov eax, dword [rbx + 0x10]    (8b 43 10)     [repeat read at 0x10]
+	// 0x1013: add rbx, 0x14                  (48 83 c3 14)  [ADD alias tracking]
+	// 0x1017: lea rdx, [rbx + 0x00]          (48 8d 13)
+	// 0x101a: mov word [rdx + 0x02], ax      (66 89 42 02)  [offset 0x16]
+	// 0x101e: call 0x1080                    (e8 5d 00 00 00)
+	// 0x1023: ret                            (c3)
+	const ut8 caller_code[] = {
+		0x48, 0x89, 0x47, 0x08,
+		0x8b, 0x07,
+		0x48, 0x89, 0xfb,
+		0xc6, 0x43, 0x10, 0x01,
+		0x89, 0x43, 0x10,
+		0x8b, 0x43, 0x10,
+		0x48, 0x83, 0xc3, 0x14,
+		0x48, 0x8d, 0x13,
+		0x66, 0x89, 0x42, 0x02,
+		0xe8, 0x5d, 0x00, 0x00, 0x00,
+		0xc3
+	};
+	memcpy(img + 0x00, caller_code, sizeof(caller_code));
+
+	// helper at 0x1080:
+	// 0x1080: mov rax, qword [rdi + 0x20]    (48 8b 47 20)
+	// 0x1084: ret                            (c3)
+	const ut8 helper_code[] = {
+		0x48, 0x8b, 0x47, 0x20,
+		0xc3
+	};
+	memcpy(img + 0x80, helper_code, sizeof(helper_code));
+
+	mu_assert_true(rz_io_write_at(core->io, SI_IMG_BASE, img, sizeof(img)), "write image");
+
+	RzAnalysisFunction *f_caller = rz_analysis_create_function(core->analysis, "caller", SI_IMG_BASE + 0x00, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_helper = rz_analysis_create_function(core->analysis, "helper", SI_IMG_BASE + 0x80, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_caller, "f_caller");
+	mu_assert_notnull(f_helper, "f_helper");
+	rz_analysis_fcn(core->analysis, f_caller, f_caller->addr, sizeof(caller_code), RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_helper, f_helper->addr, sizeof(helper_code), RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzAnalysisVarStorage stor_rdi = {
+		.type = RZ_ANALYSIS_VAR_STORAGE_REG,
+		.reg = "rdi",
+	};
+	RzType *t0 = rz_type_identifier_of_base_type_str(typedb, "int64_t");
+	RzType *t1 = rz_type_identifier_of_base_type_str(typedb, "int64_t");
+	RzAnalysisVar *v_caller = rz_analysis_function_set_var(f_caller, &stor_rdi, t0, 8, "arg1");
+	RzAnalysisVar *v_helper = rz_analysis_function_set_var(f_helper, &stor_rdi, t1, 8, "arg1");
+	mu_assert_notnull(v_caller, "v_caller");
+	mu_assert_notnull(v_helper, "v_helper");
+
+	RzCoreInferredStruct *st = rz_core_analysis_infer_struct(core, f_caller, "rdi", "MyCtx", true);
+	mu_assert_notnull(st, "inferred struct");
+	mu_assert_true(st->saved, "saved in typedb");
+	mu_assert_eq(st->total_size, 0x28, "total struct size 0x28");
+	mu_assert_eq(rz_pvector_len(st->fields), 5, "5 distinct fields across caller+helper");
+
+	const ut64 exp_offs[] = { 0x00, 0x08, 0x10, 0x16, 0x20 };
+	const ut32 exp_szs[] = { 4, 8, 4, 2, 8 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(exp_offs); i++) {
+		const RzCoreInferredField *fld = rz_pvector_at(st->fields, i);
+		mu_assert_eq(fld->offset, exp_offs[i], "field offset");
+		mu_assert_eq(fld->size, exp_szs[i], "field size");
+	}
+	rz_core_inferred_struct_free(st);
+
+	const RzBaseType *bt = rz_type_db_get_struct(typedb, "MyCtx");
+	mu_assert_notnull(bt, "MyCtx registered in RzTypeDB");
+	mu_assert_eq(rz_vector_len(&bt->struct_data.members), 5, "5 struct members in RzTypeDB");
+
+	char *t_caller = rz_type_as_string(typedb, v_caller->type);
+	char *t_helper = rz_type_as_string(typedb, v_helper->type);
+	mu_assert_notnull(t_caller, "caller var type string");
+	mu_assert_notnull(t_helper, "helper var type string");
+	mu_assert_notnull(strstr(t_caller, "MyCtx"), "caller arg1 typed as MyCtx *");
+	mu_assert_notnull(strstr(t_helper, "MyCtx"), "helper arg1 inter-procedurally typed as MyCtx *");
+	free(t_caller);
+	free(t_helper);
+
+	// Print modes (STANDARD, TABLE, JSON) and unknown register guard
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, core);
+	mu_assert_true(rz_core_analysis_infer_struct_print(core, f_caller, "rdi", NULL, false, &state), "print json");
+	mu_assert_notnull(strstr(pj_string(state.d.pj), "\"field_0x20\""), "json has callee field");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_TABLE, core);
+	mu_assert_true(rz_core_analysis_infer_struct_print(core, f_caller, "rdi", "MyCtx", false, &state), "print table");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, core);
+	mu_assert_true(rz_core_analysis_infer_struct_print(core, f_caller, "rdi", "MyCtx", false, &state), "print standard");
+	rz_cmd_state_output_fini(&state);
+
+	mu_assert_null(rz_core_analysis_infer_struct(core, f_caller, "no_such_reg", NULL, false), "invalid reg returns NULL");
+	rz_core_inferred_field_free(NULL);
+	rz_core_inferred_struct_free(NULL);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+#undef SI_IMG_BASE
+#undef SI_IMG_SIZE
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1065,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_struct_infer_and_interproc_tp);
 	return tests_passed != tests_run;
 }
 

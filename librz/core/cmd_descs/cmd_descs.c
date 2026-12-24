@@ -327,6 +327,7 @@ static const RzCmdDescArg analysis_function_import_list_args[2];
 static const RzCmdDescArg analysis_function_opcode_stat_args[2];
 static const RzCmdDescArg analysis_function_all_opcode_stat_args[2];
 static const RzCmdDescArg analysis_function_rename_args[2];
+static const RzCmdDescArg analysis_function_struct_infer_args[3];
 static const RzCmdDescArg analysis_functions_merge_args[2];
 static const RzCmdDescArg analysis_function_cc_set_get_args[2];
 static const RzCmdDescArg analysis_function_cc_load_args[2];
@@ -5471,12 +5472,35 @@ static const RzCmdDescHelp analysis_function_strings_help = {
 	.args = analysis_function_strings_args,
 };
 
+static const RzCmdDescHelp aft_help = {
+	.summary = "Type matching and struct inference for the function in current seek",
+};
 static const RzCmdDescArg analysis_function_type_matching_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp analysis_function_type_matching_help = {
 	.summary = "Type matching analysis for the function in current seek",
 	.args = analysis_function_type_matching_args,
+};
+
+static const RzCmdDescArg analysis_function_struct_infer_args[] = {
+	{
+		.name = "reg",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+
+	},
+	{
+		.name = "struct_name",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_function_struct_infer_help = {
+	.summary = "Synthesize struct from [reg+off] accesses and propagate pointer type",
+	.args = analysis_function_struct_infer_args,
 };
 
 static const RzCmdDescArg analysis_functions_map_args[] = {
@@ -23677,8 +23701,10 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 	RzCmdDesc *analysis_function_strings_cd = rz_cmd_desc_argv_state_new(core->rcmd, afn_cd, "afns", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_analysis_function_strings_handler, &analysis_function_strings_help);
 	rz_warn_if_fail(analysis_function_strings_cd);
 
-	RzCmdDesc *analysis_function_type_matching_cd = rz_cmd_desc_argv_new(core->rcmd, af_cd, "aft", rz_analysis_function_type_matching_handler, &analysis_function_type_matching_help);
-	rz_warn_if_fail(analysis_function_type_matching_cd);
+	RzCmdDesc *aft_cd = rz_cmd_desc_group_new(core->rcmd, af_cd, "aft", rz_analysis_function_type_matching_handler, &analysis_function_type_matching_help, &aft_help);
+	rz_warn_if_fail(aft_cd);
+	RzCmdDesc *analysis_function_struct_infer_cd = rz_cmd_desc_argv_state_new(core->rcmd, aft_cd, "afts", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_JSON, rz_analysis_function_struct_infer_handler, &analysis_function_struct_infer_help);
+	rz_warn_if_fail(analysis_function_struct_infer_cd);
 
 	RzCmdDesc *analysis_functions_map_cd = rz_cmd_desc_argv_new(core->rcmd, af_cd, "afM", rz_analysis_functions_map_handler, &analysis_functions_map_help);
 	rz_warn_if_fail(analysis_functions_map_cd);
