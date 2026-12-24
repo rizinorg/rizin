@@ -1147,3 +1147,48 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=Golang pre-1.24 versioned runtime types without DWARF
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+ARGS=-e bin.dbginfo=false
+CMDS=<<EOF
+e analysis.golang.fcns=false
+aalg
+tl stringStruct
+tl abi.Type
+tl funcval
+tl hmap
+tl runtime.itab
+tc maps.Map
+tc error
+EOF
+EXPECT=<<EOF
+struct stringStruct (0x80) "zx8 str len"
+struct abi.Type (0x180) "x8x8d4x1x1x1x1ppd4d4 Size_ PtrBytes Hash TFlag Align_ FieldAlign_ Kind_ Equal GCData Str PtrToThis"
+struct funcval (0x40) "p fn"
+struct hmap (0x180) "x8x1x1x2d4ppx8p count flags B noverflow hash0 buckets oldbuckets nevacuate extra"
+struct runtime.itab (0x100) "ppd4d4x8 inter _type hash _pad fun"
+EOF
+RUN
+
+NAME=Golang SDB merge preserves DWARF runtime.itab and loads fallback on corrupt pclntab
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e analysis.golang.fcns=false
+aalg
+tl runtime.itab
+t- hmap
+f- sym.go.*
+e io.cache=true
+wx deadbeef @ 0x004c5bc0
+wx ffffffffffffffff @ 0x004c5be0
+aalg
+fl~sym.go.~?
+tl hmap
+EOF
+EXPECT=<<EOF
+typedef runtime.itab (0x148) "*?*?[5][2] (internal/abi.InterfaceType)inter (internal/abi.Type)_type _ fun"
+0
+struct hmap (0x180) "x8x1x1x2d4ppx8p count flags B noverflow hash0 buckets oldbuckets nevacuate extra"
+EOF
+RUN

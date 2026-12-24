@@ -780,13 +780,75 @@ static void analyse_golang_symbols(RzCore *core) {
 	rz_core_notify_done(core, "Analyze all flags starting with sym.go. (aF @@f:sym.go.*)");
 }
 
+#define GO_TYPES_SWISSTABLE_MINOR 24
+
+typedef enum {
+	GO_TYPE_OVERLAY_NONE = 0,
+	GO_TYPE_OVERLAY_PRE124,
+	GO_TYPE_OVERLAY_124,
+} GoTypeOverlay;
+
+static bool golang_parse_compiler_minor(const RzBinObject *o, ut32 *minor_out) {
+	if (!o || !o->info || RZ_STR_ISEMPTY(o->info->compiler)) {
+		return false;
+	}
+	const char *p = strstr(o->info->compiler, "go1.");
+	if (!p) {
+		return false;
+	}
+	p += strlen("go1.");
+	if (!IS_DIGIT(*p)) {
+		return false;
+	}
+	char *end = NULL;
+	unsigned long val = strtoul(p, &end, 10);
+	if (end == p || val > UT32_MAX) {
+		return false;
+	}
+	*minor_out = (ut32)val;
+	return true;
+}
+
+static GoTypeOverlay golang_detect_type_overlay(RzBinObject *o) {
+	ut32 minor = 0;
+	if (golang_parse_compiler_minor(o, &minor)) {
+		return minor >= GO_TYPES_SWISSTABLE_MINOR ? GO_TYPE_OVERLAY_124 : GO_TYPE_OVERLAY_PRE124;
+	}
+	const RzPVector /*<RzBinSymbol *>*/ *syms = o ? rz_bin_object_get_symbols(o) : NULL;
+	if (!syms) {
+		return GO_TYPE_OVERLAY_NONE;
+	}
+	bool saw_hmap = false;
+	void **it;
+	rz_pvector_foreach (syms, it) {
+		const RzBinSymbol *sym = *it;
+		if (!sym || !sym->name) {
+			continue;
+		}
+		if (strstr(sym->name, "internal/runtime/maps.")) {
+			return GO_TYPE_OVERLAY_124;
+		}
+		if (rz_str_startswith(sym->name, "runtime.mapaccess")) {
+			saw_hmap = true;
+		}
+	}
+	return saw_hmap ? GO_TYPE_OVERLAY_PRE124 : GO_TYPE_OVERLAY_NONE;
+}
+
 /**
- * \brief Loads Golang base runtime types (string, slice, eface, iface, hmap) into type database.
+ * \brief Loads Golang runtime types into the type database without overwriting existing (DWARF/user) types.
  *
- * \param core RzCore Pointer
- * \param ptrsize Pointer width in bytes from pclntab (4 or 8)
+ * Loads ABI-stable base types (`types-golang-{32,64}.sdb`) and selects the
+ * Go `< 1.24` (`hmap`, legacy `runtime.itab`) or Go `>= 1.24` (`maps.Map`, `abi.ITab`)
+ * overlay based on compiler metadata or recovered runtime symbols.
+ *
+ * \param core    RzCore Pointer
+ * \param ptrsize Pointer width in bytes (4 or 8)
  */
 static void rz_golang_load_types(RzCore *core, ut32 ptrsize) {
+	if (ptrsize != sizeof(ut32) && ptrsize != sizeof(ut64)) {
+		return;
+	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	if (!typedb) {
 		return;
@@ -795,14 +857,45 @@ static void rz_golang_load_types(RzCore *core, ut32 ptrsize) {
 	if (!types_dir) {
 		return;
 	}
-	int bits = ptrsize * 8;
+	int bits = (int)(ptrsize * CHAR_BIT);
 	char tmp[64];
 	char *dbpath = rz_file_path_join(types_dir, rz_strf(tmp, "types-golang-%d.sdb", bits));
-	if (rz_type_db_load_sdb(typedb, dbpath)) {
-		RZ_LOG_DEBUG("golang: loaded type database \"%s\"\n", dbpath);
+	if (rz_type_db_merge_sdb(typedb, dbpath)) {
+		RZ_LOG_DEBUG("golang: merged base type database \"%s\"\n", dbpath);
 	}
 	free(dbpath);
+
+	RzBinObject *o = rz_bin_cur_object(core->bin);
+	const char *overlay_name = NULL;
+	switch (golang_detect_type_overlay(o)) {
+	case GO_TYPE_OVERLAY_124:
+		overlay_name = rz_strf(tmp, "types-golang-124-%d.sdb", bits);
+		break;
+	case GO_TYPE_OVERLAY_PRE124:
+		overlay_name = rz_strf(tmp, "types-golang-pre124-%d.sdb", bits);
+		break;
+	default:
+		break;
+	}
+	if (overlay_name) {
+		dbpath = rz_file_path_join(types_dir, overlay_name);
+		if (rz_type_db_merge_sdb(typedb, dbpath)) {
+			RZ_LOG_DEBUG("golang: merged versioned type database \"%s\"\n", dbpath);
+		}
+		free(dbpath);
+	}
 	free(types_dir);
+}
+
+static void golang_load_types_fallback(RzCore *core, const RzBinObject *o) {
+	if (!o || !o->info || !o->info->lang || RZ_STR_NE(o->info->lang, "go")) {
+		return;
+	}
+	ut32 bits = (ut32)rz_config_get_integer(core->config, "asm.bits");
+	if (bits != 32 && bits != 64) {
+		return;
+	}
+	rz_golang_load_types(core, bits / CHAR_BIT);
 }
 
 /**
@@ -909,14 +1002,17 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	}
 
 	if (!pclntab.vaddr) {
+		golang_load_types_fallback(core, o);
 		rz_core_notify_done(core, "Could not find go pclntab section");
 		return false;
 	} else if (0 > rz_io_nread_at(core->io, pclntab.vaddr, header, sizeof(header))) {
+		golang_load_types_fallback(core, o);
 		RZ_LOG_ERROR("Failed to read gopclntab at address %" PFMT64x "\n", pclntab.vaddr);
 		return false;
 	} else if (header[4] != 0 || header[5] != 0 ||
 		(header[6] != 1 && header[6] != 2 && header[6] != 4) || // pc quantum
 		(header[7] != 4 && header[7] != 8)) { // pointer size
+		golang_load_types_fallback(core, o);
 		rz_core_notify_error(core, "Invalid go pclntab (invalid pc quantum or pointer size).");
 		return false;
 	}
@@ -924,6 +1020,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	pclntab.io = core->io;
 	pclntab.quantum = header[6];
 	pclntab.ptrsize = header[7];
+	ut32 orig_ptrsize = header[7];
 
 	if (IS_GOPCLNTAB_1_20_BE(header) || IS_GOPCLNTAB_1_20_LE(header)) {
 		pclntab.version = GO_1_20;
@@ -947,6 +1044,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 			: core_recover_golang_functions_go_1_16(core, &pclntab);
 	} else {
 		ut32 magic = rz_read_be32(header);
+		golang_load_types_fallback(core, o);
 		rz_core_notify_error(core, "Invalid go pclntab (unknown version: 0x%x). Please open an issue.", magic);
 		return false;
 	}
@@ -956,10 +1054,11 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		rz_core_notify_done(core, "Recovered %u symbols and saved them at sym.go.*", num_syms);
 		rz_core_notify_done(core, "Recovered %u go packages", num_libs);
 		analyse_golang_symbols(core);
-		rz_golang_load_types(core, pclntab.ptrsize);
+		rz_golang_load_types(core, orig_ptrsize);
 		return true;
 	}
 
+	golang_load_types_fallback(core, o);
 	rz_core_notify_error(core, "Could not recover any symbol from the go pclntab.");
 	return false;
 }
