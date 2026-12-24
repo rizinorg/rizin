@@ -191,6 +191,21 @@ typedef struct {
 } PeException;
 
 /**
+ * \brief Decoded IMAGE_LOAD_CONFIG_DIRECTORY control-flow and exception target tables
+ */
+typedef struct {
+	ut32 size;
+	ut64 security_cookie;
+	ut32 guard_flags;
+	ut64 guard_cf_check_function;
+	ut64 guard_cf_dispatch_function;
+	RzVector /*<ut64>*/ *seh_handlers; ///< validated VAs from SEHandlerTable
+	RzVector /*<ut64>*/ *guard_cf_functions; ///< validated VAs from GuardCFFunctionTable
+	RzVector /*<ut64>*/ *guard_eh_continuations; ///< validated VAs from GuardEHContinuationTable
+	RzVector /*<ut64>*/ *guard_longjmp_targets; ///< validated VAs from GuardLongJumpTargetTable
+} PeLoadConfig;
+
+/**
  * \brief Copies a name into a name of an import or an export
  * \param dst The name to fill, PE_NAME_LENGTH + 1 bytes
  * \param src The name to copy, which can miss its terminator
@@ -259,6 +274,7 @@ struct PE_(obj_t) {
 	SDebugInfo *debug_info; ///< CodeView information, NULL when none
 	ut32 actual_checksum; ///< checksum computed from the file
 	bool has_canary; ///< the load config has a security cookie
+	PeLoadConfig *load_config; ///< decoded IMAGE_LOAD_CONFIG tables, NULL when absent
 	RzVector /*<PeClrResource>*/ *clr_resources;
 	RzVector /*<PeClrString>*/ *clr_strings;
 	RzVector /*<PeClrMethod>*/ *clr_methods; ///< indexed by MethodDef RID - 1
@@ -328,7 +344,10 @@ bool PE_(bin_pe_is_stripped_debug)(const PeObj *bin);
 ut32 PE_(bin_pe_get_claimed_checksum)(const PeObj *bin);
 RZ_IPI void PE_(bin_pe_init_actual_checksum)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 ut32 PE_(bin_pe_get_actual_checksum)(RZ_NONNULL const PeObj *bin);
-RZ_IPI void PE_(bin_pe_init_canary)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI void PE_(bin_pe_init_load_config)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+const PeLoadConfig *PE_(bin_pe_get_load_config)(RZ_NONNULL const PeObj *bin);
+void PE_(bin_pe_free_load_config)(RZ_NULLABLE PeLoadConfig *lc);
+RZ_OWN RzStructuredData *PE_(bin_pe_load_config_to_structure)(RZ_NONNULL const PeObj *bin);
 bool PE_(bin_pe_has_canary)(RZ_NONNULL const PeObj *bin);
 RZ_IPI void PE_(bin_pe_init_entrypoint)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_entrypoint)(RZ_NONNULL const PeObj *bin);
