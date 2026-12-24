@@ -197,7 +197,6 @@ static int rasm_show_help(int v) {
 		"-m",       "plugin",           "List supported CPUs for the chosen plugin",
 		"-o, -@",   "addr",             "Set start address for code (default 0)",
 		"-O",       "file",             "Output file name (rz-asm -Bf a.asm -O a)",
-		"-p",       "",                 "Run SPP over input for assembly",
 		"-q",       "",                 "Quiet mode",
 		"-s",       "syntax",           "Select syntax (intel, att)",
 		"-v",       "",                 "Show version information",
@@ -275,7 +274,7 @@ error_vm:
 }
 
 static int print_disassembly_output(RzAsmState *as, ut64 addr, const char *buf, int len, int bin, DisasmMode mode) {
-	RzAsmCode *acode;
+	char *assembly;
 	ut8 *data = NULL;
 	int ret = 0;
 	ut64 clen = 0;
@@ -368,17 +367,17 @@ static int print_disassembly_output(RzAsmState *as, ut64 addr, const char *buf, 
 	}
 	default: {
 		rz_asm_set_pc(as->a, addr);
-		if (!(acode = rz_asm_mdisassemble(as->a, data, len))) {
+		if (len < 0 || !(assembly = rz_asm_mdisassemble(as->a, data, len))) {
 			goto beach;
 		}
 		if (as->oneliner) {
-			rz_str_replace_char(acode->assembly, '\n', ';');
-			printf("%s\"\n", acode->assembly);
+			rz_str_replace_char(assembly, '\n', ';');
+			printf("%s\"\n", assembly);
 		} else {
-			printf("%s", acode->assembly);
+			printf("%s", assembly);
 		}
-		ret = acode->len;
-		rz_asm_code_free(acode);
+		ret = len;
+		free(assembly);
 		break;
 	}
 	}
@@ -406,54 +405,48 @@ static void print_buf(RzAsmState *as, char *str) {
 	}
 }
 
-static int print_assembly_output(RzAsmState *as, const char *buf, ut64 offset, ut64 len, int bin, bool use_spp, bool hexwords) {
-	RzAsmCode *acode;
-	int i, j, ret = 0;
+static int print_assembly_output(RzAsmState *as, const char *buf, ut64 offset, ut64 len, int bin, bool hexwords) {
 	rz_asm_set_pc(as->a, offset);
-	if (!(acode = rz_asm_rasm_assemble(as->a, buf, use_spp))) {
+	RzAssemblerOutput *output = rz_asm_assemble_source(as->a, buf);
+	if (!output) {
 		return 0;
 	}
-	if (acode->len) {
-		ret = acode->len;
-		if (bin) {
-			if ((ret = write(1, acode->bytes, acode->len)) != acode->len) {
-				eprintf("Failed to write buffer\n");
-				rz_asm_code_free(acode);
-				return 0;
-			}
-		} else {
-			int b = acode->len;
-			if (rz_asm_is_bits(as->a, 1)) {
-				int bytes = (b / 8) + 1;
-				for (i = 0; i < bytes; i++) {
-					for (j = 0; j < 8 && b--; j++) {
-						printf("%c", (acode->bytes[i] & (1 << j)) ? '1' : '0');
-					}
-				}
-				printf("\n");
-			} else {
-				if (hexwords) {
-					size_t i = 0;
-					for (i = 0; i < acode->len; i += sizeof(ut32)) {
-						ut32 dword = rz_read_ble32(acode->bytes + i, RZ_HOST_IS_BIG_ENDIAN);
-						printf("0x%08x ", dword);
-						if ((i / 4) == 7) {
-							printf("\n");
-						}
-					}
-					printf("\n");
-				} else {
-					char *str = rz_asm_code_get_hex(acode);
-					if (str) {
-						print_buf(as, str);
-						free(str);
-					}
-				}
+	bool ret = output->size > 0;
+	if (!output->size) {
+		// nothing to print
+	} else if (bin) {
+		if (write(1, output->bytes, output->size) != (ssize_t)output->size) {
+			eprintf("Failed to write buffer\n");
+			ret = false;
+		}
+	} else if (rz_asm_is_bits(as->a, 1)) {
+		size_t b = output->size;
+		size_t bytes = (b / 8) + 1;
+		for (size_t i = 0; i < bytes && i < output->size; i++) {
+			for (size_t j = 0; j < 8 && b--; j++) {
+				printf("%c", (output->bytes[i] & (1 << j)) ? '1' : '0');
 			}
 		}
+		printf("\n");
+	} else if (hexwords) {
+		for (size_t i = 0; i < output->size; i += sizeof(ut32)) {
+			ut8 word[sizeof(ut32)] = { 0 };
+			memcpy(word, output->bytes + i, RZ_MIN(sizeof(word), output->size - i));
+			printf("0x%08x ", rz_read_ble32(word, RZ_HOST_IS_BIG_ENDIAN));
+			if ((i / 4) == 7) {
+				printf("\n");
+			}
+		}
+		printf("\n");
+	} else {
+		char *str = rz_hex_bin2strdup(output->bytes, (int)output->size);
+		if (str) {
+			print_buf(as, str);
+			free(str);
+		}
 	}
-	rz_asm_code_free(acode);
-	return (ret > 0);
+	rz_assembler_output_free(output);
+	return ret;
 }
 
 /* asm callback */
@@ -528,7 +521,6 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 	const char *filters = NULL;
 	const char *file = NULL;
 	bool isbig = false;
-	bool use_spp = false;
 	bool hexwords = false;
 	ut64 offset = 0;
 	int fd = -1, bin = 0, ret = 0, bits = 32, c, whatsop = 0;
@@ -555,7 +547,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 	}
 
 	RzGetopt opt;
-	rz_getopt_init(&opt, argc, argv, "a:Ab:Bc:CdDeEIf:F:hi:jk:l:Lm:@:o:O:pqs:vwx");
+	rz_getopt_init(&opt, argc, argv, "a:Ab:Bc:CdDeEIf:F:hi:jk:l:Lm:@:o:O:qs:vwx");
 	while ((c = rz_getopt_next(&opt)) != -1) {
 		switch (c) {
 		case 'a':
@@ -655,9 +647,6 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			if (fd != -1) {
 				dup2(fd, 1);
 			}
-			break;
-		case 'p':
-			use_spp = true;
 			break;
 		case 'q':
 			as->quiet = true;
@@ -786,7 +775,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 				ret = show_analisys_info(as, (const char *)buf, offset);
 			} else {
 				ret = print_assembly_output(as, (char *)buf, offset, len,
-					bin, use_spp, hexwords);
+					bin, hexwords);
 			}
 			ret = !ret;
 			free(buf);
@@ -813,7 +802,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 						ret = show_analisys_info(as, (const char *)content, offset);
 					} else {
 						ret = print_assembly_output(as, content, offset, length,
-							bin, use_spp, hexwords);
+							bin, hexwords);
 					}
 					ret = !ret;
 				}
@@ -856,7 +845,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 				} else if (analinfo) {
 					ret = show_analisys_info(as, (const char *)buf, offset);
 				} else {
-					ret = print_assembly_output(as, (const char *)buf, offset, length, bin, use_spp, hexwords);
+					ret = print_assembly_output(as, (const char *)buf, offset, length, bin, hexwords);
 				}
 				idx += ret;
 				offset += ret;
@@ -898,7 +887,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			ret = show_analisys_info(as, (const char *)opt.argv[opt.ind], offset);
 		} else {
 			ret = print_assembly_output(as, opt.argv[opt.ind], offset, len,
-				bin, use_spp, hexwords);
+				bin, hexwords);
 		}
 		ret = !ret;
 	}

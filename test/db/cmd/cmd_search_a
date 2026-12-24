@@ -7,7 +7,7 @@ e asm.bits=32
 EOF
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'add esp, 8' at line 3
+ERROR: assembler: line 1: the architecture 'hexagon' does not support assembling
 ERROR: Failed to assemble 'add esp, 8'
 ERROR: Consider using "/ad" instead.
 EOF
@@ -22,9 +22,9 @@ wa "add esp,8;pop ebx; pop ebp; ret"
 /a ad esp, 8
 EOF
 EXPECT=
-REGEXP_FILTER_ERR=Cannot assemble.*
+REGEXP_FILTER_ERR=cannot assemble.*
 EXPECT_ERR=<<EOF
-Cannot assemble 'ad esp, 8' at line 3
+cannot assemble 'ad esp, 8': invalid instruction
 EOF
 RUN
 

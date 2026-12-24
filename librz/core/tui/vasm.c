@@ -11,7 +11,7 @@ typedef struct {
 	char codebuf[RZ_VISUAL_ASM_BUFSIZE];
 	int oplen;
 	ut8 buf[128];
-	RzAsmCode *acode;
+	RzAssemblerOutput *acode;
 	int blocklen;
 	ut64 off;
 } RzCoreVisualAsm;
@@ -30,13 +30,13 @@ static int readline_callback(void *_a, const char *str) {
 					   "  press enter to quit (prompt if there are bytes to be written)\n"
 					   "  this assembler supports various directives like .hex ...\n");
 	} else {
-		rz_asm_code_free(a->acode);
+		rz_assembler_output_free(a->acode);
 		rz_asm_set_pc(a->core->rasm, a->off);
-		a->acode = rz_asm_massemble(a->core->rasm, str);
+		a->acode = rz_asm_assemble_source(a->core->rasm, str);
 		if (a->acode) {
-			char *hex = rz_asm_code_get_hex(a->acode);
-			rz_cons_printf(core->cons, "[VA:%d]> %s\n", a->acode ? a->acode->len : 0, str);
-			if (a->acode && a->acode->len) {
+			char *hex = rz_hex_bin2strdup(a->acode->bytes, (int)a->acode->size);
+			rz_cons_printf(core->cons, "[VA:%" PFMTSZu "]> %s\n", a->acode->size, str);
+			if (a->acode->size) {
 				rz_cons_printf(core->cons, "* %s\n\n", hex);
 			} else {
 				rz_cons_print(core->cons, "\n\n");
@@ -56,7 +56,7 @@ static int readline_callback(void *_a, const char *str) {
 			int cols = rz_cons_get_size(core->cons, &rows);
 			core->print->cur_enabled = 1;
 			core->print->ocur = 0;
-			core->print->cur = (a->acode && a->acode->len) ? a->acode->len - 1 : 0;
+			core->print->cur = (a->acode && a->acode->size) ? a->acode->size - 1 : 0;
 			char *cmd = rz_str_newf("pd %d @x:%s @ 0x%" PFMT64x, rows - 11, a->codebuf, a->off);
 			char *res = rz_core_cmd_str(a->core, cmd);
 			char *msg = rz_str_ansi_crop(res, 0, 0, cols - 2, rows - 5);
@@ -80,13 +80,13 @@ RZ_IPI void rz_core_visual_asm(RzCore *core, ut64 off) {
 
 	rz_line_readline_cb(core->cons->line, readline_callback, &cva);
 
-	if (cva.acode && cva.acode->len > 0) {
+	if (cva.acode && cva.acode->size > 0) {
 		if (rz_cons_yesno(core->cons, 'y', "Save changes? (Y/n)")) {
-			if (!rz_io_write_at(core->io, off, cva.acode->bytes, cva.acode->len)) {
+			if (!rz_io_write_at(core->io, off, cva.acode->bytes, cva.acode->size)) {
 				RZ_LOG_ERROR("core: Cannot write in here, check map permissions or reopen the file with oo+\n");
 				rz_cons_any_key(core->cons, NULL);
 			}
 		}
 	}
-	rz_asm_code_free(cva.acode);
+	rz_assembler_output_free(cva.acode);
 }
