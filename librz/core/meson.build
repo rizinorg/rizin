@@ -47,6 +47,7 @@ rz_core_sources = [
   'cplugin.c',
   'cprint.c',
   'creg.c',
+  'crpc.c',
   'csearch.c',
   'csign.c',
   'csyscall.c',
