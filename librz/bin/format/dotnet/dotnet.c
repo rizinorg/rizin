@@ -1776,6 +1776,26 @@ RZ_IPI bool rz_bin_dotnet_read_nested_class(RZ_NONNULL const RzBinDotnetObj *clr
 }
 
 /**
+ * \brief Reads a row of the `CustomAttribute` table
+ *
+ * \param clr The CLR object
+ * \param rid 1-based row of the table
+ * \param out The row
+ * \return true on success, false when the table has no such row
+ */
+RZ_IPI bool rz_bin_dotnet_read_custom_attribute(RZ_NONNULL const RzBinDotnetObj *clr, ut32 rid, RZ_NONNULL RZ_OUT RzBinDotnetCustomAttributeRow *out) {
+	rz_return_val_if_fail(clr && out, false);
+	ut32 c[DOTNET_MAX_TABLE_COLS] = { 0 };
+	if (!rz_bin_dotnet_table_read_row(clr, DOTNET_TABLE_CUSTOM_ATTRIBUTE, rid, c)) {
+		return false;
+	}
+	out->parent = c[0];
+	out->type = c[1];
+	out->value = c[2];
+	return true;
+}
+
+/**
  * \brief Resolves an index of `TypeDef.FieldList` through `FieldPtr` when present
  *
  * \param clr The CLR object
@@ -2239,6 +2259,270 @@ static void dotnet_add_clr_flags(RZ_NONNULL RzStructuredData *parent, ut32 flags
 	}
 }
 
+#define DOTNET_CUSTOM_ATTR_PROLOG       0x0001u
+#define DOTNET_CUSTOM_ATTR_PROLOG_SIZE  2u
+#define DOTNET_CUSTOM_ATTR_MIN_BLOB_LEN 4u
+#define DOTNET_CUSTOM_ATTR_NULL_STR     0xffu
+#define DOTNET_CUSTOM_ATTR_MAX_STR_LEN  512u
+#define DOTNET_CUSTOM_ATTR_MAX_EMIT     256u
+#define DOTNET_EXTERNAL_CALLS_MAX_EMIT  1024u
+
+/**
+ * \brief Advances past ECMA-335 II.23.2.7 custom modifiers in a signature blob
+ *
+ * \param data Start of the signature blob
+ * \param len Length of the signature blob
+ * \param pos Current byte offset, updated past any custom modifiers
+ * \return true on success, false when a modifier is truncated
+ */
+static bool dotnet_skip_sig_custom_mods(RZ_NONNULL const ut8 *data, ut32 len, RZ_NONNULL RZ_INOUT ut32 *pos) {
+	while (*pos < len && (data[*pos] == DOTNET_ELEMENT_TYPE_CMOD_REQD || data[*pos] == DOTNET_ELEMENT_TYPE_CMOD_OPT)) {
+		(*pos)++;
+		ut32 dummy = 0;
+		ut32 used = 0;
+		if (!dotnet_decode_compressed(data + *pos, len - *pos, &dummy, &used)) {
+			return false;
+		}
+		*pos += used;
+	}
+	return true;
+}
+
+/**
+ * \brief Checks whether a constructor signature takes `System.String` as its first parameter
+ *
+ * \param clr The CLR object
+ * \param sig_idx Offset of the constructor signature in the `#Blob` heap
+ * \return true when the signature has at least one parameter and the first is `ELEMENT_TYPE_STRING`
+ */
+static bool dotnet_ctor_first_param_is_string(RZ_NONNULL const RzBinDotnetObj *clr, ut32 sig_idx) {
+	ut64 sig_off = 0;
+	ut32 sig_len = 0;
+	if (!rz_bin_dotnet_get_blob(clr, sig_idx, &sig_off, &sig_len) || !sig_len) {
+		return false;
+	}
+	const ut8 *p = clr->blob_heap.data + sig_off;
+	ut32 pos = 0;
+	ut8 cc = p[pos++];
+	if ((cc & DOTNET_SIG_CALL_CONV_MASK) == DOTNET_SIG_FIELD) {
+		return false;
+	}
+	if (cc & DOTNET_SIG_GENERIC) {
+		ut32 gen_count = 0;
+		ut32 used = 0;
+		if (!dotnet_decode_compressed(p + pos, sig_len - pos, &gen_count, &used)) {
+			return false;
+		}
+		pos += used;
+	}
+	ut32 param_count = 0;
+	ut32 used = 0;
+	if (!dotnet_decode_compressed(p + pos, sig_len - pos, &param_count, &used) || !param_count) {
+		return false;
+	}
+	pos += used;
+	if (!dotnet_skip_sig_custom_mods(p, sig_len, &pos) || pos >= sig_len || p[pos] != DOTNET_ELEMENT_TYPE_VOID) {
+		return false;
+	}
+	pos++;
+	if (!dotnet_skip_sig_custom_mods(p, sig_len, &pos) || pos >= sig_len) {
+		return false;
+	}
+	return p[pos] == DOTNET_ELEMENT_TYPE_STRING;
+}
+
+/**
+ * \brief Resolves the class name of a `CustomAttribute` whose constructor takes a leading string
+ *
+ * \param clr The CLR object
+ * \param ca_type The `CustomAttributeType` coded index
+ * \return Owned attribute class name when the constructor's first parameter is `ELEMENT_TYPE_STRING`, or NULL
+ */
+static RZ_OWN char *dotnet_custom_attr_string_class(RZ_NONNULL const RzBinDotnetObj *clr, ut32 ca_type) {
+	RzBinDotnetTableId tbl = DOTNET_TABLE_COUNT;
+	ut32 rid = 0;
+	if (!rz_bin_dotnet_decode_coded_index(DOTNET_CODED_CUSTOM_ATTRIBUTE_TYPE, ca_type, &tbl, &rid)) {
+		return NULL;
+	}
+	if (tbl == DOTNET_TABLE_METHOD_DEF) {
+		RzBinDotnetMethodDefRow md;
+		if (!rz_bin_dotnet_read_methoddef(clr, rid, &md) || !dotnet_ctor_first_param_is_string(clr, md.signature)) {
+			return NULL;
+		}
+		ut32 owner = rz_bin_dotnet_get_member_owner(clr, DOTNET_TABLE_METHOD_DEF, rid);
+		return owner ? rz_bin_dotnet_get_typedef_fullname(clr, owner) : NULL;
+	}
+	if (tbl == DOTNET_TABLE_MEMBER_REF) {
+		RzBinDotnetMemberRefRow mr;
+		if (!rz_bin_dotnet_read_memberref(clr, rid, &mr) || !dotnet_ctor_first_param_is_string(clr, mr.signature)) {
+			return NULL;
+		}
+		return dotnet_resolve_memberref_parent(clr, mr.class_);
+	}
+	return NULL;
+}
+
+/**
+ * \brief Decodes the leading `SerString` fixed argument of a `CustomAttribute` blob (ECMA-335 II.23.3)
+ *
+ * \param clr The CLR object
+ * \param blob_idx Offset of the attribute value in the `#Blob` heap
+ * \return Owned UTF-8 string value, or NULL when empty, null, or invalid
+ */
+static RZ_OWN char *dotnet_decode_custom_attr_string(RZ_NONNULL const RzBinDotnetObj *clr, ut32 blob_idx) {
+	ut64 data_off = 0;
+	ut32 blob_len = 0;
+	if (!rz_bin_dotnet_get_blob(clr, blob_idx, &data_off, &blob_len) || blob_len < DOTNET_CUSTOM_ATTR_MIN_BLOB_LEN) {
+		return NULL;
+	}
+	const ut8 *p = clr->blob_heap.data + data_off;
+	if (rz_read_le16(p) != DOTNET_CUSTOM_ATTR_PROLOG) {
+		return NULL;
+	}
+	const ut8 *cur = p + DOTNET_CUSTOM_ATTR_PROLOG_SIZE;
+	size_t rem = blob_len - DOTNET_CUSTOM_ATTR_PROLOG_SIZE;
+	if (cur[0] == DOTNET_CUSTOM_ATTR_NULL_STR) {
+		return NULL;
+	}
+	ut32 str_len = 0;
+	ut32 used = 0;
+	if (!dotnet_decode_compressed(cur, rem, &str_len, &used) || !str_len ||
+		str_len > DOTNET_CUSTOM_ATTR_MAX_STR_LEN || str_len > rem - used) {
+		return NULL;
+	}
+	const ut8 *s = cur + used;
+	for (ut32 i = 0; i < str_len;) {
+		RzCodePoint cp = 0;
+		size_t ch_len = rz_utf8_decode(s + i, str_len - i, &cp, true);
+		if (!ch_len || (cp < DOTNET_ASCII_CONTROL_LIMIT && cp != '\t' && cp != '\r' && cp != '\n') ||
+			cp == DOTNET_ASCII_DEL) {
+			return NULL;
+		}
+		i += (ut32)ch_len;
+	}
+	return rz_str_ndup((const char *)s, str_len);
+}
+
+/**
+ * \brief Adds `CustomAttribute` entries with a decoded leading string argument to the CLR structure
+ *
+ * \param clr The CLR object
+ * \param root Root CLR `RzStructuredData` map
+ */
+static void dotnet_add_custom_attributes(RZ_NONNULL const RzBinDotnetObj *clr, RZ_NONNULL RzStructuredData *root) {
+	ut32 ca_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_CUSTOM_ATTRIBUTE);
+	if (!ca_count) {
+		return;
+	}
+	RzStructuredData *attrs = NULL;
+	ut32 emitted = 0;
+	for (ut32 i = 1; i <= ca_count && emitted < DOTNET_CUSTOM_ATTR_MAX_EMIT; i++) {
+		RzBinDotnetCustomAttributeRow ca;
+		if (!rz_bin_dotnet_read_custom_attribute(clr, i, &ca) || !ca.value) {
+			continue;
+		}
+		char *name = dotnet_custom_attr_string_class(clr, ca.type);
+		if (!name) {
+			continue;
+		}
+		char *val = dotnet_decode_custom_attr_string(clr, ca.value);
+		if (!val) {
+			free(name);
+			continue;
+		}
+		if (!attrs) {
+			attrs = rz_structured_data_map_add_array(root, "CustomAttributes");
+			if (!attrs) {
+				free(name);
+				free(val);
+				return;
+			}
+		}
+		RzStructuredData *item = rz_structured_data_array_add_map(attrs);
+		if (item) {
+			rz_structured_data_map_add_string(item, "Name", name);
+			rz_structured_data_map_add_string(item, "Value", val);
+			emitted++;
+		}
+		free(name);
+		free(val);
+	}
+}
+
+/**
+ * \brief Checks whether a `MemberRef` signature blob describes a field rather than a method
+ *
+ * \param clr The CLR object
+ * \param sig_idx Offset of the signature in the `#Blob` heap
+ * \return true when the calling convention is `DOTNET_SIG_FIELD`
+ */
+static bool dotnet_memberref_is_field(RZ_NONNULL const RzBinDotnetObj *clr, ut32 sig_idx) {
+	ut64 sig_off = 0;
+	ut32 sig_len = 0;
+	if (!rz_bin_dotnet_get_blob(clr, sig_idx, &sig_off, &sig_len) || !sig_len) {
+		return false;
+	}
+	return (clr->blob_heap.data[sig_off] & DOTNET_SIG_CALL_CONV_MASK) == DOTNET_SIG_FIELD;
+}
+
+/**
+ * \brief Adds deduplicated external `MemberRef` method calls to the CLR structure
+ *
+ * \param clr The CLR object
+ * \param root Root CLR `RzStructuredData` map
+ */
+static void dotnet_add_external_calls(RZ_NONNULL const RzBinDotnetObj *clr, RZ_NONNULL RzStructuredData *root) {
+	ut32 mr_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_MEMBER_REF);
+	if (!mr_count) {
+		return;
+	}
+	RzSetS *seen = rz_set_s_new(HT_STR_DUP);
+	if (!seen) {
+		return;
+	}
+	RzStructuredData *calls = NULL;
+	ut32 emitted = 0;
+	for (ut32 i = 1; i <= mr_count && emitted < DOTNET_EXTERNAL_CALLS_MAX_EMIT; i++) {
+		RzBinDotnetMemberRefRow mr;
+		if (!rz_bin_dotnet_read_memberref(clr, i, &mr) || dotnet_memberref_is_field(clr, mr.signature)) {
+			continue;
+		}
+		RzBinDotnetTableId ptbl = DOTNET_TABLE_COUNT;
+		ut32 prid = 0;
+		if (!rz_bin_dotnet_decode_coded_index(DOTNET_CODED_MEMBER_REF_PARENT, mr.class_, &ptbl, &prid)) {
+			continue;
+		}
+		if (ptbl != DOTNET_TABLE_TYPE_REF && ptbl != DOTNET_TABLE_MODULE_REF && ptbl != DOTNET_TABLE_TYPE_SPEC) {
+			continue;
+		}
+		char *parent = dotnet_resolve_memberref_parent(clr, mr.class_);
+		char *mname = rz_bin_dotnet_get_string(clr, mr.name);
+		if (RZ_STR_ISEMPTY(parent) || RZ_STR_ISEMPTY(mname)) {
+			free(parent);
+			free(mname);
+			continue;
+		}
+		char *full = dotnet_format_member_name(parent, mname);
+		if (!full) {
+			continue;
+		}
+		if (!rz_set_s_contains(seen, full)) {
+			rz_set_s_add(seen, full);
+			if (!calls) {
+				calls = rz_structured_data_map_add_array(root, "ExternalCalls");
+				if (!calls) {
+					free(full);
+					break;
+				}
+			}
+			rz_structured_data_array_add_string(calls, full);
+			emitted++;
+		}
+		free(full);
+	}
+	rz_set_s_free(seen);
+}
+
 /**
  * \brief Serializes the CLI header, the streams, the tables and the assembly information
  *
@@ -2430,6 +2714,9 @@ RZ_IPI RZ_OWN RzStructuredData *rz_bin_dotnet_to_structure(RZ_NONNULL const RzBi
 			}
 		}
 	}
+
+	dotnet_add_custom_attributes(clr, root);
+	dotnet_add_external_calls(clr, root);
 
 	return root;
 }
