@@ -250,6 +250,9 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 static bool xcore_fini(void *user) {
 	XCoreContext *ctx = (XCoreContext *)user;
 	if (ctx) {
+		if (ctx->handle) {
+			cs_close(&ctx->handle);
+		}
 		RZ_FREE(ctx);
 	}
 	return true;

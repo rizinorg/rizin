@@ -971,6 +971,7 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 	rz_vector_init(&constraints, sizeof(RzTypeConstraint), NULL, NULL);
 
 	RzAnalysisVarGlobal *glob = NULL;
+	RzType *vartype = NULL;
 	bool ret = false;
 
 	RZ_KEY_PARSER_JSON(ctx->parser, json, child, {
@@ -1025,7 +1026,7 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 		goto beach;
 	}
 	char *error_msg = NULL;
-	RzType *vartype = rz_type_parse_string_single(ctx->analysis->typedb->parser, type, &error_msg);
+	vartype = rz_type_parse_string_single(ctx->analysis->typedb->parser, type, &error_msg);
 	if (error_msg) {
 		RZ_LOG_ERROR("Fail to parse the function variable (\"%s\") type: %s\n", name, type);
 		RZ_FREE(error_msg);
@@ -1044,14 +1045,19 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 		goto beach;
 	}
 	rz_analysis_var_global_set_type(glob, vartype);
+	vartype = NULL;
 
 	RzTypeConstraint *constr;
 	rz_vector_foreach (&constraints, constr) {
 		rz_analysis_var_global_add_constraint(glob, constr);
 	}
 	ret = rz_analysis_var_global_add(ctx->analysis, glob);
+	if (!ret) {
+		rz_analysis_var_global_free(glob);
+	}
 
 beach:
+	rz_type_free(vartype);
 	free(json_str);
 	rz_json_free(json);
 	rz_vector_fini(&constraints);
