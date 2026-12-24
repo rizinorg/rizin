@@ -291,3 +291,43 @@ ERROR: core: Invalid config key 'plugins.missing'
 EOF
 RUN
 
+NAME=cfg.headless mode and scr.maxbuf cap
+FILE==
+CMDS=<<EOF
+e scr.interactive=true
+e scr.color=3
+e scr.utf8=true
+e scr.prompt=true
+e scr.last=true
+e cfg.fortunes=true
+e cfg.headless=true
+e scr.interactive
+e scr.color
+e scr.utf8
+e scr.prompt
+e scr.last
+e scr.histsave
+e cfg.fortunes
+e log.colors
+e search.show_progress
+e scr.maxbuf=12
+echo abcdefghijklmnopqrstuvwxyz
+e scr.maxbuf=0
+echo unrestricted
+EOF
+EXPECT=<<EOF
+false
+0
+false
+false
+false
+false
+false
+false
+false
+abcdefghijkl
+... [truncated: scr.maxbuf limit reached]
+unrestricted
+EOF
+RUN
+

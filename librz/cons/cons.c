@@ -14,7 +14,8 @@
 
 #include "i/private.h"
 
-#define COUNT_LINES 1
+#define COUNT_LINES               1
+#define RZ_CONS_TRUNCATION_MARKER "\n... [truncated: scr.maxbuf limit reached]\n"
 
 RZ_LIB_VERSION(rz_cons);
 
@@ -32,6 +33,7 @@ typedef struct {
 	int buf_size;
 	RzConsGrep *grep;
 	bool noflush;
+	bool buffer_truncated;
 } RzConsStack;
 
 static void cons_grep_reset(RzConsGrep *grep);
@@ -101,6 +103,7 @@ static RzConsStack *cons_stack_dump(RzCons *cons, bool recreate) {
 			data->buf_size = cons->context->buffer_sz;
 		}
 		data->noflush = cons->context->noflush;
+		data->buffer_truncated = cons->context->buffer_truncated;
 		data->grep = RZ_NEW0(RzConsGrep);
 		if (data->grep) {
 			memcpy(data->grep, &cons->context->grep, sizeof(RzConsGrep));
@@ -147,6 +150,7 @@ static void cons_stack_load(RzConsStack *data, bool free_current) {
 		memcpy(&cons->context->grep, data->grep, sizeof(RzConsGrep));
 	}
 	cons->context->noflush = data->noflush;
+	cons->context->buffer_truncated = data->buffer_truncated;
 	ctx_rowcol_calc_reset(cons);
 }
 
@@ -162,11 +166,14 @@ static void cons_context_init(RzConsContext *context, RZ_NULLABLE RzConsContext 
 	context->pageable = true;
 	context->log_callback = NULL;
 	context->noflush = false;
+	context->buffer_truncated = false;
 
 	if (parent) {
+		context->buffer_max = parent->buffer_max;
 		context->color_mode = parent->color_mode;
 		rz_cons_pal_copy(context, parent);
 	} else {
+		context->buffer_max = 0;
 		context->color_mode = COLOR_MODE_DISABLED;
 		rz_cons_pal_init(context);
 	}
@@ -780,6 +787,7 @@ RZ_API void rz_cons_reset(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		(cons->context->buffer)[0] = '\0';
 	}
 	cons->context->buffer_len = 0;
+	cons->context->buffer_truncated = false;
 	cons->lines = 0;
 	cons_grep_reset(&cons->context->grep);
 	cons->context->pageable = true;
@@ -840,6 +848,7 @@ RZ_API void rz_cons_push(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	}
 	rz_stack_push(cons->context->cons_stack, data);
 	cons->context->buffer_len = 0;
+	cons->context->buffer_truncated = false;
 	if (cons->context->buffer) {
 		memset(cons->context->buffer, 0, cons->context->buffer_sz);
 	}
@@ -1140,6 +1149,38 @@ RZ_API void rz_cons_visual_write(RZ_NONNULL RZ_BORROW RzCons *cons, char *buffer
 	}
 }
 
+static void cons_append_truncation_marker(RzCons *cons) {
+	static const char marker[] = RZ_CONS_TRUNCATION_MARKER;
+	const int marker_len = (int)(sizeof(marker) - 1);
+	if (palloc(cons, marker_len + 1)) {
+		memcpy(cons->context->buffer + cons->context->buffer_len, marker, marker_len);
+		cons->context->buffer_len += marker_len;
+		(cons->context->buffer)[cons->context->buffer_len] = '\0';
+	}
+}
+
+static int cons_clamp_maxbuf(RzCons *cons, int requested, bool *just_truncated) {
+	*just_truncated = false;
+	if (cons->context->buffer_max <= 0) {
+		return requested;
+	}
+	if (cons->context->buffer_truncated) {
+		return 0;
+	}
+	int remaining = cons->context->buffer_max - cons->context->buffer_len;
+	if (remaining <= 0) {
+		cons->context->buffer_truncated = true;
+		*just_truncated = true;
+		return 0;
+	}
+	if (requested > remaining) {
+		cons->context->buffer_truncated = true;
+		*just_truncated = true;
+		return remaining;
+	}
+	return requested;
+}
+
 RZ_API void rz_cons_printf_list(RZ_NONNULL RZ_BORROW RzCons *cons, const char *format, va_list ap) {
 	size_t size, written;
 	va_list ap2, ap3;
@@ -1152,6 +1193,22 @@ RZ_API void rz_cons_printf_list(RZ_NONNULL RZ_BORROW RzCons *cons, const char *f
 		return;
 	}
 	if (strchr(format, '%')) {
+		if (cons->context->buffer_max > 0) {
+			if (!cons->context->buffer_truncated) {
+				int needed = vsnprintf(NULL, 0, format, ap2);
+				if (needed > 0) {
+					char *formatted = malloc((size_t)needed + 1);
+					if (formatted) {
+						vsnprintf(formatted, (size_t)needed + 1, format, ap3);
+						rz_cons_memcat(cons, formatted, needed);
+						free(formatted);
+					}
+				}
+			}
+			va_end(ap2);
+			va_end(ap3);
+			return;
+		}
 		if (palloc(cons, MOAR + strlen(format) * 20)) {
 		club:
 			size = cons->context->buffer_sz - cons->context->buffer_len; /* remaining space in cons->context->buffer */
@@ -1206,10 +1263,15 @@ RZ_API int rz_cons_memcat(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, in
 		}
 	}
 	if (str && len > 0 && !cons->null) {
-		if (palloc(cons, len + 1)) {
-			memcpy(cons->context->buffer + cons->context->buffer_len, str, len);
-			cons->context->buffer_len += len;
+		bool just_truncated = false;
+		int allowed = cons_clamp_maxbuf(cons, len, &just_truncated);
+		if (allowed > 0 && palloc(cons, allowed + 1)) {
+			memcpy(cons->context->buffer + cons->context->buffer_len, str, allowed);
+			cons->context->buffer_len += allowed;
 			(cons->context->buffer)[cons->context->buffer_len] = 0;
+		}
+		if (just_truncated) {
+			cons_append_truncation_marker(cons);
 		}
 	}
 	if (cons->flush) {
@@ -1225,10 +1287,15 @@ RZ_API int rz_cons_memcat(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, in
 
 RZ_API void rz_cons_memset(RZ_NONNULL RZ_BORROW RzCons *cons, char ch, int len) {
 	if (!cons->null && len > 0) {
-		if (palloc(cons, len + 1)) {
-			memset(cons->context->buffer + cons->context->buffer_len, ch, len);
-			cons->context->buffer_len += len;
+		bool just_truncated = false;
+		int allowed = cons_clamp_maxbuf(cons, len, &just_truncated);
+		if (allowed > 0 && palloc(cons, allowed + 1)) {
+			memset(cons->context->buffer + cons->context->buffer_len, ch, allowed);
+			cons->context->buffer_len += allowed;
 			(cons->context->buffer)[cons->context->buffer_len] = 0;
+		}
+		if (just_truncated) {
+			cons_append_truncation_marker(cons);
 		}
 	}
 }
@@ -1742,6 +1809,21 @@ RZ_API void rz_cons_set_interactive(RZ_NONNULL RZ_BORROW RzCons *cons, bool x) {
 
 RZ_API void rz_cons_set_last_interactive(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	cons->context->is_interactive = cons->context->last_interactive_option;
+}
+
+RZ_API void rz_cons_set_max_buffer_size(RZ_NONNULL RZ_BORROW RzCons *cons, int max_size) {
+	rz_return_if_fail(cons && cons->context);
+	cons->context->buffer_max = max_size > 0 ? max_size : 0;
+}
+
+RZ_API int rz_cons_get_max_buffer_size(RZ_NONNULL RZ_BORROW const RzCons *cons) {
+	rz_return_val_if_fail(cons && cons->context, 0);
+	return cons->context->buffer_max;
+}
+
+RZ_API bool rz_cons_is_truncated(RZ_NONNULL RZ_BORROW const RzCons *cons) {
+	rz_return_val_if_fail(cons && cons->context, false);
+	return cons->context->buffer_truncated;
 }
 
 RZ_API void rz_cons_set_title(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str) {
