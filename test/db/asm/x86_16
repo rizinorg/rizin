@@ -29,4 +29,5 @@ a "test bx, 0x1234" f7c33412 0x0 (seq (set _result (& (var bx) (bv 16 0x1234))) 
 a "test byte [bx], 0x12" f60712
 a "test word [bx], 0x1234" f7073412
 a "xlatb" d7 0x0 (set ax (| (& (var ax) (~ (bv 16 0xff))) (cast 16 false (loadw 0 8 (+ (var bx) (cast 16 false (cast 8 false (var ax))))))))
+d "crc32 eax, bx" f20f38f1c3 0x0 empty
 d "bt ax, cx" 0fa3c8 0x0 (seq (set _offset (& (var cx) (bv 16 0xf))) (set _value (var ax)) (set cf (lsb (>> (var _value) (var _offset) false))))
