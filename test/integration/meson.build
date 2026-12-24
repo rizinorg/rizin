@@ -19,6 +19,7 @@ if get_option('enable_tests') and cli_enabled
     'bin_dotnet',
     'bin_symbols',
     'bin_vfiles',
+    'core_nim',
     'cpu_platform_profiles',
     'dwarf',
     'dwarf_info',
