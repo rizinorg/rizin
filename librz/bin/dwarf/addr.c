@@ -4,6 +4,11 @@
 #include <rz_bin_dwarf.h>
 #include "dwarf_private.h"
 
+/**
+ * \brief Reads the .debug_addr entry at \p index, counting from \p base
+ *
+ * \return false if the entry is out of bounds or can't be read
+ */
 RZ_API bool rz_bin_dwarf_addr_get(
 	RZ_BORROW RZ_NONNULL const RzBinDwarfAddr *self,
 	RZ_BORROW RZ_NONNULL ut64 *address,
