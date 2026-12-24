@@ -94,7 +94,7 @@ global struct anonymous struct 0 foo @ 0x100
 global union anonymous union 0 foo @ 0x100
 global enum anonymous enum 0 foo @ 0x100
 global enum foo foo @ 0x100
-global void foo @ 0x100
+global void (*anonymous function 0)(int a, char b) foo @ 0x100
 global char * foo @ 0x100
 global char [50] foo @ 0x100
 EOF
