@@ -1199,43 +1199,95 @@ RZ_API bool rz_analysis_noreturn_at_addr(RzAnalysis *analysis, ut64 addr) {
 	return sdb_noret_addr_get(analysis->sdb_noret, addr);
 }
 
-static bool noreturn_recurse(RzAnalysis *analysis, ut64 addr) {
-	RzAnalysisOp op = { 0 };
-	ut8 bbuf[0x10] = { 0 };
-	ut64 recurse_addr = UT64_MAX;
-	if (!analysis->iob.read_at(analysis->iob.io, addr, bbuf, sizeof(bbuf))) {
-		RZ_LOG_ERROR("Cannot read buffer at 0x%" PFMT64x "\n", addr);
+#define NORETURN_RECURSE_MAX_DEPTH 16
+#define NORETURN_RECURSE_MAX_INSNS 16
+#define NORETURN_OP_BUF_SIZE       16
+
+static bool noreturn_at_internal(RzAnalysis *analysis, ut64 addr, RzSetU *visited, ut32 depth);
+
+static bool noreturn_recurse(RzAnalysis *analysis, ut64 addr, RzSetU *visited, ut32 depth) {
+	if (depth >= NORETURN_RECURSE_MAX_DEPTH) {
 		return false;
 	}
-	if (rz_analysis_op(analysis, &op, addr, bbuf, sizeof(bbuf), RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL) < 1) {
-		return false;
-	}
-	switch (op.type & RZ_ANALYSIS_OP_TYPE_MASK) {
-	case RZ_ANALYSIS_OP_TYPE_JMP:
-		if (op.jump == UT64_MAX) {
-			recurse_addr = op.ptr;
-		} else {
-			recurse_addr = op.jump;
+	RzSetU *local_visited = NULL;
+	if (!visited) {
+		local_visited = rz_set_u_new();
+		if (!local_visited) {
+			return false;
 		}
-		break;
-	case RZ_ANALYSIS_OP_TYPE_UCALL:
-	case RZ_ANALYSIS_OP_TYPE_RCALL:
-	case RZ_ANALYSIS_OP_TYPE_ICALL:
-	case RZ_ANALYSIS_OP_TYPE_IRCALL:
-		recurse_addr = op.ptr;
-		break;
-	case RZ_ANALYSIS_OP_TYPE_CCALL:
-	case RZ_ANALYSIS_OP_TYPE_CALL:
-		recurse_addr = op.jump;
-		break;
+		visited = local_visited;
 	}
-	if (recurse_addr == UT64_MAX || recurse_addr == addr) {
+	if (rz_set_u_contains(visited, addr)) {
+		rz_set_u_free(local_visited);
 		return false;
 	}
-	return rz_analysis_noreturn_at(analysis, recurse_addr);
+	rz_set_u_add(visited, addr);
+
+	bool ret = false;
+	ut64 cur = addr;
+	for (ut32 i = 0; i < NORETURN_RECURSE_MAX_INSNS; i++) {
+		ut8 bbuf[NORETURN_OP_BUF_SIZE] = { 0 };
+		if (!analysis->iob.read_at(analysis->iob.io, cur, bbuf, sizeof(bbuf))) {
+			RZ_LOG_ERROR("Cannot read buffer at 0x%" PFMT64x "\n", cur);
+			break;
+		}
+		RzAnalysisOp op = { 0 };
+		rz_analysis_op_init(&op);
+		int sz = rz_analysis_op(analysis, &op, cur, bbuf, sizeof(bbuf), RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+		if (sz < 1) {
+			rz_analysis_op_fini(&op);
+			break;
+		}
+		const ut32 op_type = op.type & RZ_ANALYSIS_OP_TYPE_MASK;
+		const ut64 op_jump = op.jump;
+		const ut64 op_ptr = (!op.ireg && (!op.reg || op.refptr != 0)) ? op.ptr : UT64_MAX;
+		rz_analysis_op_fini(&op);
+
+		switch (op_type) {
+		case RZ_ANALYSIS_OP_TYPE_JMP:
+		case RZ_ANALYSIS_OP_TYPE_UJMP: {
+			const ut64 target = op_jump != UT64_MAX ? op_jump : op_ptr;
+			if (target != UT64_MAX) {
+				ret = noreturn_at_internal(analysis, target, visited, depth + 1);
+			}
+			goto done;
+		}
+		case RZ_ANALYSIS_OP_TYPE_CALL:
+		case RZ_ANALYSIS_OP_TYPE_UCALL: {
+			const ut64 target = op_type == RZ_ANALYSIS_OP_TYPE_CALL ? op_jump : op_ptr;
+			if (target != UT64_MAX && noreturn_at_internal(analysis, target, visited, depth + 1)) {
+				ret = true;
+				goto done;
+			}
+			break;
+		}
+		case RZ_ANALYSIS_OP_TYPE_RET:
+		case RZ_ANALYSIS_OP_TYPE_CRET:
+		case RZ_ANALYSIS_OP_TYPE_CJMP:
+		case RZ_ANALYSIS_OP_TYPE_UCJMP:
+		case RZ_ANALYSIS_OP_TYPE_CCALL:
+		case RZ_ANALYSIS_OP_TYPE_UCCALL:
+		case RZ_ANALYSIS_OP_TYPE_TRAP:
+		case RZ_ANALYSIS_OP_TYPE_SWI:
+		case RZ_ANALYSIS_OP_TYPE_CSWI:
+		case RZ_ANALYSIS_OP_TYPE_ILL:
+		case RZ_ANALYSIS_OP_TYPE_UNK:
+		case RZ_ANALYSIS_OP_TYPE_SWITCH:
+			goto done;
+		default:
+			break;
+		}
+		if (UT64_ADD_OVFCHK(cur, (ut64)sz)) {
+			break;
+		}
+		cur += (ut64)sz;
+	}
+done:
+	rz_set_u_free(local_visited);
+	return ret;
 }
 
-RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
+static bool noreturn_at_internal(RzAnalysis *analysis, ut64 addr, RzSetU *visited, ut32 depth) {
 	if (!addr || addr == UT64_MAX) {
 		return false;
 	}
@@ -1245,7 +1297,7 @@ RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
 	/* XXX this is very slow */
 	RzAnalysisFunction *f = rz_analysis_get_function_at(analysis, addr);
 	if (f) {
-		if (rz_analysis_noreturn_at_name(analysis, f->name)) {
+		if (f->is_noreturn || rz_analysis_noreturn_at_name(analysis, f->name)) {
 			return true;
 		}
 	}
@@ -1256,9 +1308,23 @@ RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
 		}
 	}
 	if (analysis->recursive_noreturn) {
-		return noreturn_recurse(analysis, addr);
+		return noreturn_recurse(analysis, addr, visited, depth);
 	}
 	return false;
+}
+
+/**
+ * \brief Check whether the function or code at \p addr never returns.
+ *
+ * When \c analysis.rnr is enabled, performs cycle-safe bounded traversal
+ * across straight-line instructions and unconditional call/jump thunks.
+ *
+ * \param analysis The RzAnalysis instance.
+ * \param addr Address to query.
+ * \return true if \p addr is known or inferred to be noreturn.
+ */
+RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
+	return noreturn_at_internal(analysis, addr, NULL, 0);
 }
 
 static bool filter_noreturn(void *user, const SdbKv *kv) {
