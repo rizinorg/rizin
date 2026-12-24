@@ -159,9 +159,107 @@ static bool test_analysis_il() {
 	mu_end;
 }
 
+static bool test_analysis_il_optional_events(void) {
+	// 6502: lda #1; lda #2; lda #3; lda #4; lda #5
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "init core");
+	RzCoreFile *cf = rz_core_file_open(core, "hex://a901a902a903a904a905", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open hex file");
+	rz_core_bin_load(core, NULL, 0);
+	rz_config_set(core->config, "asm.arch", "6502");
+
+	// Initially enabled: rz_core_il_step(n > 1) keeps last step's events
+	rz_core_analysis_il_reinit(core);
+	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_notnull(il_vm, "get il vm");
+	mu_assert_true(rz_il_vm_events_enabled(il_vm->vm), "events enabled initially");
+	mu_assert_true(rz_core_il_step(core, 2), "step 2 with events enabled");
+	mu_assert_true(rz_il_vm_events_enabled(il_vm->vm), "events_enabled stays true");
+	mu_assert("last step events kept after step(2)", rz_pvector_len(il_vm->vm->events) > 0);
+	mu_assert_eq(rz_bv_to_ut64(il_vm->vm->pc), 4, "pc after step(2)");
+
+	// Initially enabled: rz_core_il_step_until leaves events empty and restores flag
+	mu_assert_true(rz_core_il_step_until(core, 8), "step_until with events enabled");
+	mu_assert_true(rz_il_vm_events_enabled(il_vm->vm), "events_enabled restored after step_until");
+	mu_assert_true(rz_pvector_empty(il_vm->vm->events), "events empty after step_until");
+	mu_assert_eq(rz_bv_to_ut64(il_vm->vm->pc), 8, "pc after step_until");
+
+	// Initially disabled: rz_core_il_step and rz_core_il_step_until keep flag false
+	rz_core_seek(core, 0, true);
+	rz_core_analysis_il_reinit(core);
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	rz_il_vm_set_events_enabled(il_vm->vm, false);
+	mu_assert_true(rz_core_il_step(core, 2), "step 2 with events disabled");
+	mu_assert_false(rz_il_vm_events_enabled(il_vm->vm), "events_enabled stays false after step");
+	mu_assert_true(rz_pvector_empty(il_vm->vm->events), "events empty after step(2) when disabled");
+
+	mu_assert_true(rz_core_il_step_until(core, 8), "step_until with events disabled");
+	mu_assert_false(rz_il_vm_events_enabled(il_vm->vm), "events_enabled stays false after step_until");
+	mu_assert_true(rz_pvector_empty(il_vm->vm->events), "events empty after step_until when disabled");
+
+	// step_until_with_events forces recording on and restores false
+	mu_assert_true(rz_core_il_step_until_with_events(core, 0xa), "step_until_with_events when disabled");
+	mu_assert_false(rz_il_vm_events_enabled(il_vm->vm), "events_enabled restored to false after step_until_with_events");
+	mu_assert("events recorded by step_until_with_events", rz_pvector_len(il_vm->vm->events) > 0);
+
+	// aezse (rz_core_analysis_il_step_with_events) forces recording on and restores false
+	rz_core_seek(core, 0, true);
+	rz_core_analysis_il_reinit(core);
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	rz_il_vm_set_events_enabled(il_vm->vm, false);
+	char *out = rz_core_cmd_str(core, "aezse");
+	mu_assert_notnull(out, "aezse output");
+	mu_assert("aezse printed events when disabled", strlen(out) > 0);
+	free(out);
+	mu_assert_false(rz_il_vm_events_enabled(il_vm->vm), "events_enabled restored to false after aezse");
+	mu_assert("events recorded by aezse", rz_pvector_len(il_vm->vm->events) > 0);
+	rz_core_free(core);
+
+	// ppc64 BE: li r3,4; li r4,0; li r6,1; divdu r5,r3,r4; li r7,2; li r8,3
+	core = rz_core_new();
+	mu_assert_notnull(core, "init ppc64 core");
+	cf = rz_core_file_open(core, "hex://386000043880000038c000017ca3239238e0000239000003", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open ppc64 hex file");
+	rz_core_bin_load(core, NULL, 0);
+	rz_config_set(core->config, "asm.arch", "ppc");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_b(core->config, "cfg.bigendian", true);
+
+	rz_core_analysis_il_reinit(core);
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_notnull(il_vm, "get ppc64 il vm");
+	mu_assert_false(rz_core_il_step(core, 6), "ppc64 step(6) halts on divdu");
+	mu_assert_true(il_vm->vm->halt, "ppc64 vm halted");
+	mu_assert_true(rz_il_vm_events_enabled(il_vm->vm), "ppc64 events_enabled restored");
+	mu_assert_eq(rz_bv_to_ut64(il_vm->vm->pc), 0xc, "ppc64 halted at divdu");
+	mu_assert_eq(rz_pvector_len(il_vm->vm->events), 1, "ppc64 halting exception recorded");
+	RzILEvent *evt = rz_pvector_at(il_vm->vm->events, 0);
+	mu_assert_eq(evt->type, RZ_IL_EVENT_EXCEPTION, "ppc64 event type");
+	mu_assert_eq(evt->data.exception, RZ_IL_EVENT_EXC_DIV_ZERO, "ppc64 event exception");
+	RzILVal *r7 = rz_il_vm_get_var_value(il_vm->vm, RZ_IL_VAR_KIND_GLOBAL, "r7");
+	mu_assert_notnull(r7, "ppc64 r7 var");
+	mu_assert_eq(rz_bv_to_ut64(r7->data.bv), 0, "ppc64 instruction after divdu did not run");
+
+	rz_core_seek(core, 0, true);
+	rz_core_analysis_il_reinit(core);
+	il_vm = rz_analysis_get_il_vm(core->analysis);
+	mu_assert_false(rz_core_il_step_until(core, 0x18), "ppc64 step_until halts on divdu");
+	mu_assert_true(il_vm->vm->halt, "ppc64 vm halted on step_until");
+	mu_assert_true(rz_il_vm_events_enabled(il_vm->vm), "ppc64 events_enabled restored after step_until");
+	mu_assert_eq(rz_bv_to_ut64(il_vm->vm->pc), 0xc, "ppc64 step_until halted at divdu");
+	mu_assert_eq(rz_pvector_len(il_vm->vm->events), 1, "ppc64 step_until halting exception recorded");
+	evt = rz_pvector_at(il_vm->vm->events, 0);
+	mu_assert_eq(evt->type, RZ_IL_EVENT_EXCEPTION, "ppc64 step_until event type");
+	mu_assert_eq(evt->data.exception, RZ_IL_EVENT_EXC_DIV_ZERO, "ppc64 step_until event exception");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_il_vm_step);
 	mu_run_test(test_analysis_il);
+	mu_run_test(test_analysis_il_optional_events);
 	return tests_passed != tests_run;
 }
 

@@ -247,7 +247,16 @@ static bool step_cond_n(RzAnalysisILVM *vm, void *user) {
 }
 
 /**
- * Perform \p n steps starting at the PC given by analysis->reg in RzIL
+ * \brief Perform \p n steps starting at the PC given by analysis->reg in RzIL.
+ *
+ * When event recording is enabled on entry and \p n is greater than 1, the
+ * first \p n - 1 steps run with recording disabled and the final step runs
+ * with recording enabled, so `vm->events` holds the events of the last step on
+ * normal completion. If recording was disabled on entry, `vm->events` is left
+ * empty except for any recorded halting exception event; the same applies if
+ * stepping halts early on a halting exception during the first \p n - 1 steps.
+ * The original `events_enabled` flag is restored on return.
+ *
  * \return false if an error occurred (e.g. invalid op)
  */
 RZ_API bool rz_core_il_step(RZ_NONNULL RzCore *core, ut64 n) {
@@ -257,12 +266,37 @@ RZ_API bool rz_core_il_step(RZ_NONNULL RzCore *core, ut64 n) {
 	}
 	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
+	bool prev_events = rz_il_vm_events_enabled(il_vm->vm);
+	RzAnalysisILStepResult r = RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS;
 	StepCondCtx ctx = {
 		.core = core,
-		.val = n
+		.val = n,
 	};
-	RzAnalysisILStepResult r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
-		step_cond_n, &ctx);
+	if (n > 1 && prev_events) {
+		// Sync registers once around both calls so architectures with
+		// non-idempotent reg bindings (e.g. PC bound as an IL variable)
+		// do not get overwritten between step n - 1 and step n.
+		if (rreg) {
+			rz_analysis_il_vm_sync_from_reg(il_vm, rreg);
+		}
+		rz_il_vm_set_events_enabled(il_vm->vm, false);
+		ctx.val = n - 1;
+		r = rz_analysis_il_vm_step_while(core->analysis, il_vm, NULL, core->cons,
+			step_cond_n, &ctx);
+		rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
+		if (r == RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS && !ctx.val && !il_vm->vm->halt) {
+			ctx.val = 1;
+			r = rz_analysis_il_vm_step_while(core->analysis, il_vm, NULL, core->cons,
+				step_cond_n, &ctx);
+		}
+		if (rreg && r != RZ_ANALYSIS_IL_STEP_RESULT_NOT_SET_UP) {
+			rz_analysis_il_vm_sync_to_reg(il_vm, rreg);
+		}
+	} else {
+		r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
+			step_cond_n, &ctx);
+	}
+	rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
 	return step_handle_result(core, r);
 }
 
@@ -306,8 +340,11 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
 		r = rz_analysis_il_vm_step_while_with_events(core->analysis, il_vm, rreg, core->cons,
 			step_cond_until, &ctx);
 	} else {
+		bool prev_events = rz_il_vm_events_enabled(il_vm->vm);
+		rz_il_vm_set_events_enabled(il_vm->vm, false);
 		r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
 			step_cond_until, &ctx);
+		rz_il_vm_set_events_enabled(il_vm->vm, prev_events);
 	}
 	if (!step_handle_result(core, r)) {
 		return false;
@@ -325,7 +362,10 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
  * until reaching the given PC.
  *
  * Stepping stops with an error if \c rzil.step.max (when greater than 0) is reached
- * before \p until.
+ * before \p until. Event recording is disabled while stepping and restored to
+ * its previous value on return; after at least one step, `vm->events` is empty
+ * unless a halting exception occurred, in which case that exception event is
+ * recorded.
  *
  * \param core RzCore instance
  * \param until destination address where to stop
@@ -341,7 +381,8 @@ RZ_API bool rz_core_il_step_until(RZ_NONNULL RzCore *core, ut64 until) {
  * until reaching the given PC and output VM changes (read & write).
  *
  * Stepping stops with an error if \c rzil.step.max (when greater than 0) is reached
- * before \p until.
+ * before \p until. Temporarily enables VM event recording while stepping and
+ * restores the previous value on return.
  *
  * \param core RzCore instance
  * \param until destination address where to stop
@@ -361,12 +402,16 @@ RZ_IPI bool rz_core_analysis_il_step_with_events(RzCore *core, PJ *pj) {
 		return false;
 	}
 	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
-
-	if (!rz_core_il_step(core, 1)) {
+	RzILVM *vm = il_vm->vm;
+	bool prev_events = rz_il_vm_events_enabled(vm);
+	if (!prev_events) {
+		rz_il_vm_set_events_enabled(vm, true);
+	}
+	bool ok = rz_core_il_step(core, 1);
+	rz_il_vm_set_events_enabled(vm, prev_events);
+	if (!ok) {
 		return false;
 	}
-
-	RzILVM *vm = il_vm->vm;
 
 	RzStrBuf *sb = NULL;
 	void **it;

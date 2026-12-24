@@ -6,7 +6,7 @@
  * RzIL Virtual Machine Evaluation (Emulation)
  */
 
-#include <rz_il/rz_il_vm.h>
+#include "il_private.h"
 
 // Handler for core theory opcodes
 void *rz_il_handler_ite(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
@@ -191,7 +191,8 @@ RZ_IPI RzILOpEffectHandler rz_il_op_handler_effect_table_default[RZ_IL_OP_EFFECT
 };
 
 /**
- * Load data from memory by given key and generates an RZ_IL_EVENT_MEM_READ event
+ * Load data from memory by given key and generates an RZ_IL_EVENT_MEM_READ
+ * event when `vm->events_enabled` is true
  * \param vm Pointer to the VM
  * \param index Index of the memory to read
  * \param key Address to load the data from
@@ -205,14 +206,17 @@ RZ_API RzBitVector *rz_il_vm_mem_load(RzILVM *vm, RzILMemIndex index, RzBitVecto
 		return NULL;
 	}
 	RzBitVector *value = rz_il_mem_load(mem, key);
-	rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	}
 	return value;
 }
 
 /**
  * Store data to memory by key, will create a key-value pair
- * or update the key-value pair if key existed; also generates
- * an RZ_IL_EVENT_MEM_WRITE event
+ * or update the key-value pair if key existed; when `vm->events_enabled` is
+ * true, also reads the previous value and generates an RZ_IL_EVENT_MEM_WRITE
+ * event
  * \param vm Pointer to the VM
  * \param index Index of the memory to store data into
  * \param key Address to store the data at
@@ -225,14 +229,19 @@ RZ_API void rz_il_vm_mem_store(RzILVM *vm, RzILMemIndex index, RzBitVector *key,
 		RZ_LOG_ERROR("Non-existent mem %u referenced\n", (unsigned int)index);
 		return;
 	}
-	RzBitVector *old_value = rz_il_mem_load(mem, key);
-	rz_il_mem_store(mem, key, value);
-	rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
-	rz_bv_free(old_value);
+	if (vm->events_enabled) {
+		RzBitVector *old_value = rz_il_mem_load(mem, key);
+		rz_il_mem_store(mem, key, value);
+		rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+		rz_bv_free(old_value);
+	} else {
+		rz_il_mem_store(mem, key, value);
+	}
 }
 
 /**
- * Load data from memory by given key and generates an RZ_IL_EVENT_MEM_READ event
+ * Load data from memory by given key and generates an RZ_IL_EVENT_MEM_READ
+ * event when `vm->events_enabled` is true
  * \param vm Pointer to the VM
  * \param index Index of the memory to read
  * \param key Address to load the data from
@@ -247,14 +256,17 @@ RZ_API RzBitVector *rz_il_vm_mem_loadw(RzILVM *vm, RzILMemIndex index, RzBitVect
 		return NULL;
 	}
 	RzBitVector *value = rz_il_mem_loadw(mem, key, n_bits, vm->big_endian);
-	rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
+	}
 	return value;
 }
 
 /**
  * Store data to memory by key, will create a key-value pair
- * or update the key-value pair if key existed; also generates
- * an RZ_IL_EVENT_MEM_WRITE event
+ * or update the key-value pair if key existed; when `vm->events_enabled` is
+ * true, also reads the previous value and generates an RZ_IL_EVENT_MEM_WRITE
+ * event
  * \param vm Pointer to the VM
  * \param index Index of the memory to store data into
  * \param key Address to store the data at
@@ -267,30 +279,75 @@ RZ_API void rz_il_vm_mem_storew(RzILVM *vm, RzILMemIndex index, RzBitVector *key
 		RZ_LOG_ERROR("Non-existent mem %u referenced\n", (unsigned int)index);
 		return;
 	}
-	RzBitVector *old_value = rz_il_mem_loadw(mem, key, rz_bv_len(value), vm->big_endian);
+	RzBitVector *old_value = vm->events_enabled ? rz_il_mem_loadw(mem, key, rz_bv_len(value), vm->big_endian) : NULL;
 	if (!rz_il_mem_storew(mem, key, value, vm->big_endian)) {
 		RZ_LOG_ERROR("StoreW mem %u 0x%" PFMT64x " failed\n", (unsigned int)index, rz_bv_to_ut64(key));
 		goto end;
 	}
-	rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+	}
 end:
 	rz_bv_free(old_value);
 }
 
+static bool check_exception_halt(RzILVM *vm, RzILEventException exc) {
+	if (vm->halt_exceptions & exc) {
+		RZ_LOG_WARN("Reached exception '%s'. Requesting VM to halt.\n", rz_il_event_exception_msg(exc));
+		vm->halt = true;
+		return true;
+	}
+	return false;
+}
+
 /**
- * Adds to the VM a new event into the VM event list
+ * \brief Raise an exception on the VM without allocating when unrecorded.
+ *
+ * If `vm->events_enabled` is true or \p exc matches `vm->halt_exceptions`,
+ * allocates and adds an `RZ_IL_EVENT_EXCEPTION` event via rz_il_vm_event_add().
+ * Matching exceptions still set `vm->halt` even when event recording is off
+ * (or if event allocation fails). Non-halting exceptions are ignored while
+ * `vm->events_enabled` is false.
+ *
  * \param vm Pointer to the VM
- * \param evt Pointer to the event
+ * \param exc Exception flag to raise
+ */
+RZ_IPI void rz_il_vm_raise_exception(RZ_NONNULL RzILVM *vm, RzILEventException exc) {
+	rz_return_if_fail(vm);
+	if (vm->events_enabled || (vm->halt_exceptions & exc)) {
+		RzILEvent *evt = rz_il_event_exception_new(exc);
+		if (evt) {
+			rz_il_vm_event_add(vm, evt);
+		} else {
+			check_exception_halt(vm, exc);
+		}
+	}
+}
+
+/**
+ * \brief Add an event to the VM event list, taking ownership of \p evt.
+ *
+ * If \p evt is an `RZ_IL_EVENT_EXCEPTION` matching `vm->halt_exceptions`,
+ * `vm->halt` is set and the event is recorded even when `vm->events_enabled`
+ * is false. Otherwise, when `vm->events_enabled` is false, \p evt is freed
+ * without being recorded.
+ *
+ * \param vm Pointer to the VM
+ * \param evt Pointer to the event (ownership transferred)
  */
 RZ_API void rz_il_vm_event_add(RzILVM *vm, RzILEvent *evt) {
 	rz_return_if_fail(vm && vm->events && evt);
+	bool halting = false;
+	if (evt->type == RZ_IL_EVENT_EXCEPTION) {
+		halting = check_exception_halt(vm, evt->data.exception);
+	}
+	if (!vm->events_enabled && !halting) {
+		rz_il_event_free(evt);
+		return;
+	}
 	if (!rz_pvector_push(vm->events, evt)) {
 		rz_warn_if_reached();
 		rz_il_event_free(evt);
-	}
-	if (evt->type == RZ_IL_EVENT_EXCEPTION && (vm->halt_exceptions & evt->data.exception)) {
-		RZ_LOG_WARN("Reached exception '%s'. Requesting VM to halt.\n", rz_il_event_exception_msg(evt->data.exception));
-		vm->halt = true;
 	}
 }
 
@@ -315,7 +372,9 @@ RZ_API bool rz_il_vm_step(RzILVM *vm, RzILOpEffect *op, ut64 fallthrough_addr) {
 	// Set the successor pc **before** evaluating. Any jmp/goto may then overwrite it again.
 	ut64 old_pc = rz_bv_to_ut64(vm->pc);
 	RzBitVector *next_pc = rz_bv_new_from_ut64(vm->pc->len, fallthrough_addr);
-	rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, next_pc));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, next_pc));
+	}
 	rz_bv_free(vm->pc);
 	vm->pc = next_pc;
 

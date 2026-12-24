@@ -167,6 +167,152 @@ static bool test_rzil_vm_step() {
 	mu_end;
 }
 
+static bool assert_step_op_events(RzPVector /*<RzILEvent *>*/ *events,
+	ut64 old_pc, ut64 fallthrough, ut64 old_r0, ut64 new_r0, ut64 old_byte, ut64 old_word) {
+	mu_assert_eq(rz_pvector_len(events), 7, "exact event count");
+
+	RzILEvent *e0 = rz_pvector_at(events, 0);
+	mu_assert_eq(e0->type, RZ_IL_EVENT_PC_WRITE, "e0 type pc_write");
+	mu_assert_eq(rz_bv_to_ut64(e0->data.pc_write.old_pc), old_pc, "e0 old_pc");
+	mu_assert_eq(rz_bv_to_ut64(e0->data.pc_write.new_pc), fallthrough, "e0 new_pc");
+
+	RzILEvent *e1 = rz_pvector_at(events, 1);
+	mu_assert_eq(e1->type, RZ_IL_EVENT_VAR_READ, "e1 type var_read");
+	mu_assert_streq(e1->data.var_read.variable, "r0", "e1 var name");
+	mu_assert_eq(rz_bv_to_ut64(e1->data.var_read.value->data.bv), old_r0, "e1 var val");
+
+	RzILEvent *e2 = rz_pvector_at(events, 2);
+	mu_assert_eq(e2->type, RZ_IL_EVENT_VAR_WRITE, "e2 type var_write");
+	mu_assert_streq(e2->data.var_write.variable, "r0", "e2 var name");
+	mu_assert_eq(rz_bv_to_ut64(e2->data.var_write.old_value->data.bv), old_r0, "e2 old_val");
+	mu_assert_eq(rz_bv_to_ut64(e2->data.var_write.new_value->data.bv), new_r0, "e2 new_val");
+
+	RzILEvent *e3 = rz_pvector_at(events, 3);
+	mu_assert_eq(e3->type, RZ_IL_EVENT_MEM_WRITE, "e3 type mem_write");
+	mu_assert_eq(e3->data.mem_write.index, 0, "e3 mem index");
+	mu_assert_eq(rz_bv_to_ut64(e3->data.mem_write.address), 0, "e3 addr");
+	mu_assert_eq(rz_bv_to_ut64(e3->data.mem_write.old_value), old_byte, "e3 old_val");
+	mu_assert_eq(rz_bv_to_ut64(e3->data.mem_write.new_value), 0x42, "e3 new_val");
+
+	RzILEvent *e4 = rz_pvector_at(events, 4);
+	mu_assert_eq(e4->type, RZ_IL_EVENT_VAR_READ, "e4 type var_read");
+	mu_assert_streq(e4->data.var_read.variable, "r0", "e4 var name");
+	mu_assert_eq(rz_bv_to_ut64(e4->data.var_read.value->data.bv), new_r0, "e4 var val");
+
+	RzILEvent *e5 = rz_pvector_at(events, 5);
+	mu_assert_eq(e5->type, RZ_IL_EVENT_MEM_WRITE, "e5 type mem_write");
+	mu_assert_eq(e5->data.mem_write.index, 0, "e5 mem index");
+	mu_assert_eq(rz_bv_to_ut64(e5->data.mem_write.address), 4, "e5 addr");
+	mu_assert_eq(rz_bv_to_ut64(e5->data.mem_write.old_value), old_word, "e5 old_val");
+	mu_assert_eq(rz_bv_to_ut64(e5->data.mem_write.new_value), new_r0, "e5 new_val");
+
+	RzILEvent *e6 = rz_pvector_at(events, 6);
+	mu_assert_eq(e6->type, RZ_IL_EVENT_PC_WRITE, "e6 type pc_write");
+	mu_assert_eq(rz_bv_to_ut64(e6->data.pc_write.old_pc), fallthrough, "e6 old_pc");
+	mu_assert_eq(rz_bv_to_ut64(e6->data.pc_write.new_pc), 0x2000, "e6 new_pc");
+
+	return true;
+}
+
+static bool test_rzil_vm_optional_events(void) {
+	RzILVM *vm = rz_il_vm_new(0x1000, 32, false, RZ_IL_EVENT_EXC_DIV_ZERO | RZ_IL_EVENT_EXC_FP_DIV_ZERO);
+	mu_assert_notnull(vm, "vm init");
+	mu_assert_true(rz_il_vm_events_enabled(vm), "events enabled by default");
+
+	ut8 data[16] = { 0 };
+	RzBuffer *buf = rz_buf_new_with_bytes(data, sizeof(data));
+	rz_il_vm_add_mem(vm, 0, rz_il_mem_new_owned(buf, 32));
+	rz_il_vm_create_global_var(vm, "r0", rz_il_sort_pure_bv(32));
+
+	// Step with events enabled populates vm->events with the exact 7 events
+	RzILOpEffect *step_op = rz_il_op_new_seq(
+		rz_il_op_new_set("r0", false, rz_il_op_new_add(rz_il_op_new_var("r0", RZ_IL_VAR_KIND_GLOBAL), rz_il_op_new_bitv_from_ut64(32, 7))),
+		rz_il_op_new_seq(
+			rz_il_op_new_store(0, rz_il_op_new_bitv_from_ut64(32, 0), rz_il_op_new_bitv_from_ut64(8, 0x42)),
+			rz_il_op_new_seq(
+				rz_il_op_new_storew(0, rz_il_op_new_bitv_from_ut64(32, 4), rz_il_op_new_var("r0", RZ_IL_VAR_KIND_GLOBAL)),
+				rz_il_op_new_jmp(rz_il_op_new_bitv_from_ut64(32, 0x2000)))));
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x1004), "step with events enabled");
+	if (!assert_step_op_events(vm->events, 0x1000, 0x1004, 0, 7, 0, 0)) {
+		return false;
+	}
+	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x2000, "pc updated");
+
+	// Disable events: state updates identically, vm->events stays empty
+	rz_il_vm_set_events_enabled(vm, false);
+	mu_assert_false(rz_il_vm_events_enabled(vm), "events disabled");
+
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x2004), "step with events disabled (clears prior events)");
+	mu_assert_true(rz_pvector_empty(vm->events), "no events recorded after first disabled step");
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x2008), "second step with events disabled");
+	mu_assert_true(rz_pvector_empty(vm->events), "no events recorded after second disabled step");
+
+	RzILVal *r0 = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "r0");
+	mu_assert_eq(rz_bv_to_ut64(r0->data.bv), 21, "r0 accumulated 3 * 7");
+	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x2000, "jmp updated pc with events disabled");
+
+	RzBitVector *addr0 = rz_bv_new_from_ut64(32, 0);
+	RzBitVector *addr4 = rz_bv_new_from_ut64(32, 4);
+	RzBitVector *b = rz_il_vm_mem_load(vm, 0, addr0);
+	RzBitVector *w = rz_il_vm_mem_loadw(vm, 0, addr4, 32);
+	mu_assert_eq(rz_bv_to_ut64(b), 0x42, "mem_load reads stored byte");
+	mu_assert_eq(rz_bv_to_ut64(w), 21, "mem_loadw reads stored word");
+	mu_assert_true(rz_pvector_empty(vm->events), "mem loads record no events when disabled");
+	rz_bv_free(addr0);
+	rz_bv_free(addr4);
+	rz_bv_free(b);
+	rz_bv_free(w);
+
+	// Direct rz_il_vm_event_add ignores non-halting events when disabled
+	rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, vm->pc));
+	mu_assert_true(rz_pvector_empty(vm->events), "direct non-exc event ignored when disabled");
+	mu_assert_false(vm->halt, "non-exc event does not halt");
+	rz_il_vm_event_add(vm, rz_il_event_exception_new(RZ_IL_EVENT_EXC_FP_OVERFLOW));
+	mu_assert_true(rz_pvector_empty(vm->events), "direct non-halting exc ignored when disabled");
+	mu_assert_false(vm->halt, "non-halting exc does not halt");
+
+	// div0 still triggers vm->halt and records the halting exception event when disabled
+	RzILOpEffect *div0_op = rz_il_op_new_set("r0", false,
+		rz_il_op_new_div(rz_il_op_new_bitv_from_ut64(32, 10), rz_il_op_new_bitv_from_ut64(32, 0)));
+	mu_assert_false(rz_il_vm_step(vm, div0_op, 0x200c), "div0 halts VM even with events disabled");
+	mu_assert_true(vm->halt, "vm->halt set on div0");
+	mu_assert_eq(rz_pvector_len(vm->events), 1, "div0 records halting exception event when disabled");
+	RzILEvent *exc_evt = rz_pvector_at(vm->events, 0);
+	mu_assert_eq(exc_evt->type, RZ_IL_EVENT_EXCEPTION, "div0 event type");
+	mu_assert_eq(exc_evt->data.exception, RZ_IL_EVENT_EXC_DIV_ZERO, "div0 event exception");
+
+	// Non-halting div0 with events disabled records nothing
+	vm->halt = false;
+	vm->halt_exceptions = RZ_IL_EVENT_EXC_NONE;
+	mu_assert_true(rz_il_vm_step(vm, div0_op, 0x2000), "non-halting div0 succeeds with events disabled");
+	mu_assert_false(vm->halt, "vm->halt stays false when div0 is not halting");
+	mu_assert_true(rz_pvector_empty(vm->events), "non-halting div0 records no event when disabled");
+
+	// Re-enable events on a fresh step (r0 is 0xffffffff after div0, + 7 -> 6)
+	vm->halt_exceptions = RZ_IL_EVENT_EXC_DIV_ZERO | RZ_IL_EVENT_EXC_FP_DIV_ZERO;
+	rz_il_vm_set_events_enabled(vm, true);
+	mu_assert_true(rz_il_vm_events_enabled(vm), "events re-enabled");
+	mu_assert_true(rz_il_vm_step(vm, step_op, 0x2010), "step after re-enabling events");
+	if (!assert_step_op_events(vm->events, 0x2000, 0x2010, 0xffffffff, 6, 0x42, 21)) {
+		return false;
+	}
+
+	// Direct halting exception event when disabled still halts and is recorded
+	rz_il_vm_clear_events(vm);
+	rz_il_vm_set_events_enabled(vm, false);
+	rz_il_vm_event_add(vm, rz_il_event_exception_new(RZ_IL_EVENT_EXC_FP_DIV_ZERO));
+	mu_assert_true(vm->halt, "direct halting exception event halts even when disabled");
+	mu_assert_eq(rz_pvector_len(vm->events), 1, "direct halting exception event recorded when disabled");
+	exc_evt = rz_pvector_at(vm->events, 0);
+	mu_assert_eq(exc_evt->type, RZ_IL_EVENT_EXCEPTION, "direct exc event type");
+	mu_assert_eq(exc_evt->data.exception, RZ_IL_EVENT_EXC_FP_DIV_ZERO, "direct exc event exception");
+
+	rz_il_op_effect_free(div0_op);
+	rz_il_op_effect_free(step_op);
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
 static bool test_rzil_vm_halt_on_exc() {
 	ut64 expected_last_pc = 0x332; // The PC of the halting (div 0) instruction
 	RzILEventException halt_for = RZ_IL_EVENT_EXC_DIV_ZERO;
@@ -1653,6 +1799,7 @@ bool all_tests() {
 	mu_run_test(test_rzil_vm_labels);
 	mu_run_test(test_rzil_vm_root_evaluation);
 	mu_run_test(test_rzil_vm_step);
+	mu_run_test(test_rzil_vm_optional_events);
 	mu_run_test(test_rzil_vm_op_let);
 	mu_run_test(test_rzil_vm_op_cast);
 	mu_run_test(test_rzil_vm_op_unsigned);
