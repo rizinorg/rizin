@@ -51,7 +51,10 @@ static inline bool check_groovy(RzBinSymbol *sym) {
 }
 
 static inline bool check_dart(RzBinSymbol *sym) {
-	return strstr(sym->name, "io_flutter_");
+	return strstr(sym->name, "io_flutter_") ||
+		strstr(sym->name, "_kDartVmSnapshotData") ||
+		strstr(sym->name, "_kDartIsolateSnapshotData") ||
+		strstr(sym->name, "_kDartSnapshotBuildId");
 }
 
 static inline bool check_pascal(RzBinSymbol *sym) {

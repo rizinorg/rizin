@@ -565,6 +565,38 @@ RZ_API char *rz_core_analysis_hasrefs_to_depth(RzCore *core, ut64 value, PJ *pj,
 RZ_API void rz_core_global_vars_propagate_types(RzCore *core, RzAnalysisFunction *fcn);
 RZ_API bool rz_core_analysis_objc_refs(RzCore *core, bool auto_analysis);
 RZ_API void rz_core_analysis_objc_stubs(RzCore *core);
+
+/**
+ * \brief Parsed Dart AOT snapshot header (_kDartVmSnapshotData / _kDartIsolateSnapshotData).
+ */
+typedef struct rz_core_dart_snapshot_t {
+	ut64 vaddr; ///< Virtual address of the snapshot header
+	ut64 size; ///< Snapshot payload size from header
+	ut64 kind; ///< Dart Snapshot::Kind (0=kFull, 1=kFullCore, 2=kFullJIT, 3=kFullAOT, 4=kNone)
+	char version_hash[33]; ///< 32-char Dart SDK snapshot version hash
+	char *features; ///< NUL-terminated Dart snapshot feature string
+	ut64 num_base_objects; ///< Clustered stream header: base object count
+	ut64 num_objects; ///< Clustered stream header: total object count
+	ut64 num_clusters; ///< Clustered stream header: cluster count
+} RzCoreDartSnapshot;
+
+/**
+ * \brief Summary of Dart/Flutter AOT snapshot metadata recovered from a binary.
+ */
+typedef struct rz_core_dart_info_t {
+	RzCoreDartSnapshot *vm_data; ///< Parsed _kDartVmSnapshotData header (optional)
+	RzCoreDartSnapshot *isolate_data; ///< Parsed _kDartIsolateSnapshotData header (optional)
+	ut64 vm_instr_vaddr; ///< _kDartVmSnapshotInstructions vaddr (UT64_MAX if absent)
+	ut64 vm_instr_size; ///< VM instructions image size
+	ut64 isolate_instr_vaddr; ///< _kDartIsolateSnapshotInstructions vaddr (UT64_MAX if absent)
+	ut64 isolate_instr_size; ///< Isolate instructions image size
+	char *build_id; ///< Hex build ID from _kDartSnapshotBuildId (optional)
+	RzPVector /*<char *>*/ *libraries; ///< Unique dart:* and package:* URIs recovered from snapshot data
+} RzCoreDartInfo;
+
+RZ_API void rz_core_dart_info_free(RZ_NULLABLE RzCoreDartInfo *info);
+RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core);
+RZ_API bool rz_core_analysis_recover_dart(RZ_NONNULL RzCore *core, RZ_NULLABLE RzCmdStateOutput *state);
 RZ_API void rz_core_analysis_cc_init_by_path(RzCore *core, RZ_NULLABLE const char *path, RZ_NULLABLE const char *homepath);
 RZ_API void rz_core_analysis_cc_init(RzCore *core);
 RZ_API void rz_core_analysis_paths(RzCore *core, ut64 from, ut64 to, bool followCalls, int followDepth, bool is_json);
