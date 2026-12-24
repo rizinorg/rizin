@@ -71,6 +71,7 @@ if get_option('enable_tests')
     'debug_session',
     'diff',
     'ebcdic',
+    'egg_export',
     'egg_plugins',
     'endian',
     'encodings',
