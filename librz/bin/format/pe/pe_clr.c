@@ -463,6 +463,30 @@ RZ_IPI bool PE_(bin_pe_init_clr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzB
 }
 
 /**
+ * \brief Reads the FieldRVA table mapping Field RIDs to their initial-data RVAs
+ * \param clr The .NET metadata object
+ * \return A hash table mapping Field RID to RVA, or NULL when there are no FieldRVA entries
+ */
+static RZ_OWN HtUU *read_clr_field_rvas(RZ_NONNULL const RzBinDotnetObj *clr) {
+	rz_return_val_if_fail(clr, NULL);
+	ut32 rva_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_FIELD_RVA);
+	if (!rva_count) {
+		return NULL;
+	}
+	HtUU *rvas = ht_uu_new();
+	if (!rvas) {
+		return NULL;
+	}
+	for (ut32 rid = 1; rid <= rva_count; rid++) {
+		RzBinDotnetFieldRvaRow row;
+		if (rz_bin_dotnet_read_field_rva(clr, rid, &row) && row.field && row.rva) {
+			ht_uu_update(rvas, row.field, row.rva);
+		}
+	}
+	return rvas;
+}
+
+/**
  * \brief Resolves the methods, the entry point, the resources and the strings of the .NET metadata
  * \param bin The PE object, with its final sections
  * \param buf The buffer
@@ -473,6 +497,7 @@ RZ_IPI void PE_(bin_pe_init_clr_data)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 		return;
 	}
 	resolve_methods(bin, buf);
+	bin->clr_field_rvas = read_clr_field_rvas(bin->clr);
 	bin->clr_entrypoint = resolve_clr_entrypoint(bin);
 	bin->clr_resources = read_clr_resources(bin, buf);
 	bin->clr_strings = read_clr_strings(bin);
@@ -587,18 +612,6 @@ static void add_class_methods(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzBinClass
  */
 static void add_class_fields(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzBinClass **classes) {
 	const RzBinDotnetObj *clr = bin->clr;
-	// the FieldRVA table has the address of the static fields which have initial data
-	HtUU *rvas = ht_uu_new();
-	if (!rvas) {
-		return;
-	}
-	ut32 rva_count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_FIELD_RVA);
-	for (ut32 rid = 1; rid <= rva_count; rid++) {
-		RzBinDotnetFieldRvaRow row;
-		if (rz_bin_dotnet_read_field_rva(clr, rid, &row) && row.field && row.rva) {
-			ht_uu_update(rvas, row.field, row.rva);
-		}
-	}
 	ut32 count = rz_bin_dotnet_table_row_count(clr, DOTNET_TABLE_FIELD);
 	for (ut32 rid = 1; rid <= count; rid++) {
 		ut32 owner = rz_bin_dotnet_get_member_owner(clr, DOTNET_TABLE_FIELD, rid);
@@ -622,7 +635,7 @@ static void add_class_fields(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzBinClass 
 		field->visibility = row.flags;
 		field->flags = clr_field_flags(row.flags);
 		bool found = false;
-		ut64 rva = ht_uu_find(rvas, rid, &found);
+		ut64 rva = bin->clr_field_rvas ? ht_uu_find(bin->clr_field_rvas, rid, &found) : 0;
 		field->vaddr = found ? PE_(bin_pe_rva_to_va)(bin, rva) : UT64_MAX;
 		field->paddr = found ? PE_(bin_pe_rva_to_paddr)(bin, rva) : UT64_MAX;
 		if (!rz_list_append(klass->fields, field)) {
@@ -630,7 +643,6 @@ static void add_class_fields(RZ_NONNULL const PeObj *bin, RZ_NONNULL RzBinClass 
 			break;
 		}
 	}
-	ht_uu_free(rvas);
 }
 
 /**
@@ -835,6 +847,22 @@ ut64 PE_(bin_pe_get_clr_us_offset)(RZ_NONNULL const PeObj *bin, ut32 us_offset) 
 		return UT64_MAX;
 	}
 	return PE_(bin_pe_get_image_base)(bin) + bin->clr->header.metadata_rva + bin->clr->us_stream->offset + data_off;
+}
+
+/**
+ * \brief Returns the virtual address of a static field's initial data from the FieldRVA table
+ * \param bin The PE object
+ * \param field_rid 1-based row of the Field table
+ * \return The virtual address, or UT64_MAX when the field has no FieldRVA entry
+ */
+ut64 PE_(bin_pe_get_clr_field_offset)(RZ_NONNULL const PeObj *bin, ut32 field_rid) {
+	rz_return_val_if_fail(bin, UT64_MAX);
+	if (!bin->clr_field_rvas || !field_rid) {
+		return UT64_MAX;
+	}
+	bool found = false;
+	ut64 rva = ht_uu_find(bin->clr_field_rvas, field_rid, &found);
+	return found ? PE_(bin_pe_rva_to_va)(bin, rva) : UT64_MAX;
 }
 
 /**
