@@ -26,6 +26,7 @@ rz_core_sources = [
   'cautocmpl.c',
   'cbin.c',
   'cbounds.c',
+  'ccom_guid.c',
   'cconfig.c',
   'ccrypto.c',
   'cdebug.c',

@@ -1472,6 +1472,35 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_hash(RZ_NONNULL RzCore 
 RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_entropy(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, bool fractional, double min_inclusive_limit, double max_inclusive_limit, ut64 block_size);
 RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_magic(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, RZ_NULLABLE const char *magic_dir);
 
+/**
+ * \brief A resolved Windows COM CLSID/IID/FOLDERID GUID discovered in binary memory.
+ */
+typedef struct rz_core_com_guid_hit_t {
+	ut64 vaddr; ///< Virtual address where the 16-byte GUID resides
+	char *guid; ///< Canonical lowercase UUID string
+	char *name; ///< Resolved COM symbol name (e.g. CLSID_ShellLink)
+	char *section; ///< Section or IO map name containing the GUID
+} RzCoreComGuidHit;
+
+RZ_API void rz_core_com_guid_hit_free(RZ_NULLABLE RzCoreComGuidHit *hit);
+RZ_API RZ_OWN char *rz_core_com_guid_lookup(RZ_NONNULL RzCore *core, RZ_NONNULL const char *guid);
+RZ_API RZ_OWN RzPVector /*<RzCoreComGuidHit *>*/ *rz_core_com_guid_scan(RZ_NONNULL RzCore *core, bool annotate);
+
+/**
+ * \brief A recovered Windows COM interface vtable mapping and annotated call count.
+ */
+typedef struct rz_core_com_iface_hit_t {
+	char *name; ///< COM interface name (e.g. IShellLinkW)
+	char *parent; ///< Parent COM interface name (e.g. IUnknown), or NULL for root
+	ut64 guid_vaddr; ///< Address of matched IID/CLSID GUID (UT64_MAX if manually defined)
+	ut32 slot_count; ///< Total vtable slots (including inherited slots)
+	ut32 calls_annotated; ///< Number of indirect vtable call sites annotated
+} RzCoreComIfaceHit;
+
+RZ_API void rz_core_com_iface_hit_free(RZ_NULLABLE RzCoreComIfaceHit *hit);
+RZ_API bool rz_core_com_interface_define(RZ_NONNULL RzCore *core, RZ_NONNULL const char *iface_name);
+RZ_API RZ_OWN RzPVector /*<RzCoreComIfaceHit *>*/ *rz_core_com_interface_recover(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *iface_filter);
+
 #endif
 
 #ifdef __cplusplus

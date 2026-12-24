@@ -1,0 +1,84 @@
+NAME=aag COM GUID scan and annotation on PE binary
+FILE=bins/pe/kaputty.exe
+CMDS=<<EOF
+aag
+fl~guid.
+CCl~COM GUID
+EOF
+EXPECT=<<EOF
+0x00498b34 .rdata     {6332debf-87b5-4670-90c0-5e57b408a49e} IID_ICustomDestinationList
+0x00498b44 .rdata     {77f10cf0-3db5-4966-b520-b7c54fd35ed6} CLSID_DestinationList
+0x00498b54 .rdata     {92ca9dcd-5622-4bba-a805-5e9f541bd8c9} IID_IObjectArray
+0x00498b64 .rdata     {5632b1a4-e38a-400a-928a-d4cd63230295} IID_IObjectCollection
+0x00498b74 .rdata     {2d3468c1-36a7-43b6-ac24-d3f02fd9607a} CLSID_EnumerableObjectCollection
+0x00498b84 .rdata     {000214ee-0000-0000-c000-000000000046} IID_IShellLinkA
+0x00498b94 .rdata     {00021401-0000-0000-c000-000000000046} CLSID_ShellLink
+0x00498ba4 .rdata     {886d8eeb-8cf2-4446-8d02-cdba1dbdcf99} IID_IPropertyStore
+0x00498b34 16 guid.IID_ICustomDestinationList
+0x00498b44 16 guid.CLSID_DestinationList
+0x00498b54 16 guid.IID_IObjectArray
+0x00498b64 16 guid.IID_IObjectCollection
+0x00498b74 16 guid.CLSID_EnumerableObjectCollection
+0x00498b84 16 guid.IID_IShellLinkA
+0x00498b94 16 guid.CLSID_ShellLink
+0x00498ba4 16 guid.IID_IPropertyStore
+0x00498b34 CCu "COM GUID: IID_ICustomDestinationList ({6332debf-87b5-4670-90c0-5e57b408a49e})"
+0x00498b44 CCu "COM GUID: CLSID_DestinationList ({77f10cf0-3db5-4966-b520-b7c54fd35ed6})"
+0x00498b54 CCu "COM GUID: IID_IObjectArray ({92ca9dcd-5622-4bba-a805-5e9f541bd8c9})"
+0x00498b64 CCu "COM GUID: IID_IObjectCollection ({5632b1a4-e38a-400a-928a-d4cd63230295})"
+0x00498b74 CCu "COM GUID: CLSID_EnumerableObjectCollection ({2d3468c1-36a7-43b6-ac24-d3f02fd9607a})"
+0x00498b84 CCu "COM GUID: IID_IShellLinkA ({000214ee-0000-0000-c000-000000000046})"
+0x00498b94 CCu "COM GUID: CLSID_ShellLink ({00021401-0000-0000-c000-000000000046})"
+0x00498ba4 CCu "COM GUID: IID_IPropertyStore ({886d8eeb-8cf2-4446-8d02-cdba1dbdcf99})"
+EOF
+RUN
+
+NAME=aagq and aagj output modes on PE binary without mutating flags
+FILE=bins/pe/kaputty.exe
+CMDS=<<EOF
+aagq
+fl~guid.
+aagj
+EOF
+EXPECT=<<EOF
+0x00498b34 IID_ICustomDestinationList
+0x00498b44 CLSID_DestinationList
+0x00498b54 IID_IObjectArray
+0x00498b64 IID_IObjectCollection
+0x00498b74 CLSID_EnumerableObjectCollection
+0x00498b84 IID_IShellLinkA
+0x00498b94 CLSID_ShellLink
+0x00498ba4 IID_IPropertyStore
+[{"vaddr":4819764,"section":".rdata","guid":"6332debf-87b5-4670-90c0-5e57b408a49e","name":"IID_ICustomDestinationList"},{"vaddr":4819780,"section":".rdata","guid":"77f10cf0-3db5-4966-b520-b7c54fd35ed6","name":"CLSID_DestinationList"},{"vaddr":4819796,"section":".rdata","guid":"92ca9dcd-5622-4bba-a805-5e9f541bd8c9","name":"IID_IObjectArray"},{"vaddr":4819812,"section":".rdata","guid":"5632b1a4-e38a-400a-928a-d4cd63230295","name":"IID_IObjectCollection"},{"vaddr":4819828,"section":".rdata","guid":"2d3468c1-36a7-43b6-ac24-d3f02fd9607a","name":"CLSID_EnumerableObjectCollection"},{"vaddr":4819844,"section":".rdata","guid":"000214ee-0000-0000-c000-000000000046","name":"IID_IShellLinkA"},{"vaddr":4819860,"section":".rdata","guid":"00021401-0000-0000-c000-000000000046","name":"CLSID_ShellLink"},{"vaddr":4819876,"section":".rdata","guid":"886d8eeb-8cf2-4446-8d02-cdba1dbdcf99","name":"IID_IPropertyStore"}]
+EOF
+RUN
+
+NAME=aag produces zero false positives on kernel32.dll
+FILE=bins/pe/kernel32.dll
+CMDS=<<EOF
+aagq
+aagj
+EOF
+EXPECT=<<EOF
+[]
+EOF
+RUN
+
+NAME=aagc recovers COM interface vtable struct, class hierarchy, and vcalls on PE binary
+FILE=bins/pe/kaputty.exe
+CMDS=<<EOF
+aa
+aar
+aagc
+acl
+ts IShellLinkAVtbl
+aagcj
+EOF
+EXPECT=<<EOF
+0x00498b84 IShellLinkA            (21 slots, 8 vcalls) : IUnknown
+[IShellLinkA: IUnknown]
+[IUnknown]
+pf "ppppppppppppppppppppp QueryInterface AddRef Release GetPath GetIDList SetIDList GetDescription SetDescription GetWorkingDirectory SetWorkingDirectory GetArguments SetArguments GetHotkey SetHotkey GetShowCmd SetShowCmd GetIconLocation SetIconLocation SetRelativePath Resolve SetPath"
+[{"name":"IShellLinkA","parent":"IUnknown","guid_vaddr":4819844,"slots":21,"calls_annotated":8}]
+EOF
+RUN
