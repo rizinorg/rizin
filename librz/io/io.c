@@ -592,6 +592,78 @@ RZ_API ut64 rz_io_v2p(RzIO *io, ut64 va) {
 	return UT64_MAX;
 }
 
+static int skyline_item_cmp_end(ut64 addr, const void *p) {
+	const RzSkylineItem *part = p;
+	if (!rz_itv_size(part->itv)) {
+		return addr < part->itv.addr ? -1 : 1;
+	}
+	ut64 last = part->itv.addr + (part->itv.size - 1);
+	return RZ_NUM_CMP(addr, last);
+}
+
+/**
+ * \brief Check whether every byte in `[addr, addr + len)` is mapped and has \p perm.
+ *
+ * In VA mode (`io->va == true`), walks `io->map_skyline` from the first interval
+ * containing \p addr and verifies contiguous coverage with `(map->perm & perm) == perm`.
+ * In physical mode (`io->va == false`), checks `io->desc->perm` and descriptor size.
+ * Passing `perm == 0` checks mapped coverage (or descriptor bounds in physical mode)
+ * only, without requiring `RZ_PERM_R`.
+ *
+ * \param io Pointer to RzIO instance
+ * \param addr Start address
+ * \param len Range length in bytes
+ * \param perm Required permission mask (`RZ_PERM_*`), or `0` for mapped-only check
+ * \return true if the entire range is covered and satisfies \p perm, false otherwise
+ */
+RZ_API bool rz_io_has_range_perm(RZ_NONNULL RzIO *io, ut64 addr, ut64 len, int perm) {
+	rz_return_val_if_fail(io, false);
+	if (!len) {
+		return true;
+	}
+	if (len - 1 > UT64_MAX - addr) {
+		return false;
+	}
+	if (io->va) {
+		RzVector /*<RzSkylineItem>*/ *skyline = &io->map_skyline.v;
+		size_t n = rz_vector_len(skyline);
+		if (!n) {
+			return false;
+		}
+		size_t i;
+		rz_vector_lower_bound(skyline, addr, i, skyline_item_cmp_end);
+		ut64 cur = addr;
+		ut64 req_last = addr + (len - 1);
+		while (i < n) {
+			const RzSkylineItem *part = rz_vector_index_ptr(skyline, i);
+			if (!part->itv.size) {
+				i++;
+				continue;
+			}
+			ut64 part_last = part->itv.addr + (part->itv.size - 1);
+			if (cur < part->itv.addr) {
+				// Gap between maps -> unmapped bytes
+				return false;
+			}
+			RzIOMap *map = part->user;
+			if (!map || (map->perm & perm) != perm) {
+				return false;
+			}
+			if (req_last <= part_last) {
+				return true;
+			}
+			cur = part_last + 1;
+			i++;
+		}
+		return false;
+	}
+	if (!io->desc || (io->desc->perm & perm) != perm) {
+		return false;
+	}
+	ut64 desc_sz = rz_io_desc_size(io->desc);
+	return addr < desc_sz && len <= desc_sz - addr;
+}
+
 RZ_API void rz_io_bind(RzIO *io, RzIOBind *bnd) {
 	rz_return_if_fail(io && bnd);
 
@@ -625,6 +697,7 @@ RZ_API void rz_io_bind(RzIO *io, RzIOBind *bnd) {
 	bnd->fd_remap = rz_io_map_remap_fd;
 	bnd->fd_getbuf = rz_io_fd_get_buf;
 	bnd->is_valid_offset = rz_io_is_valid_offset;
+	bnd->has_range_perm = rz_io_has_range_perm;
 	bnd->map_get = rz_io_map_get;
 	bnd->map_get_paddr = rz_io_map_get_paddr;
 	bnd->addr_is_mapped = rz_io_addr_is_mapped;

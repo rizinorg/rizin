@@ -167,10 +167,7 @@ static void analysis_il_mem_free(void *e, void *user) {
 	rz_buf_free(mem->base_buf);
 }
 
-/**
- * \brief Resolve a concrete IL context from the current plugin's IL config
- */
-RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a) {
+static RzAnalysisILContext *analysis_il_context_resolve(RzAnalysis *a, bool isolated_io_cache) {
 	rz_return_val_if_fail(a && a->cur && a->cur->il_config, NULL);
 	RzAnalysisILContext *ctx = RZ_NEW0(RzAnalysisILContext);
 	if (!ctx) {
@@ -194,7 +191,7 @@ RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a)
 	}
 	io_mem->type = RZ_ANALYSIS_IL_MEM_TYPE_IO;
 	io_mem->key_size = ctx->config->mem_key_size;
-	io_mem->base_buf = rz_buf_new_with_io(&a->iob);
+	io_mem->base_buf = isolated_io_cache ? rz_buf_new_with_io_cache(&a->iob) : rz_buf_new_with_io(&a->iob);
 	if (!io_mem->base_buf) {
 		goto err_memory;
 	}
@@ -208,6 +205,40 @@ err_config:
 err_ctx:
 	free(ctx);
 	return NULL;
+}
+
+/**
+ * \brief Resolve a concrete IL context backed directly by `RZ_BUFFER_IO`
+ *
+ * Uses `rz_buf_new_with_io(&a->iob)`, so writes go straight through `a->iob`
+ * (including global `io.cache` if enabled). Accepts an unbound `a->iob` with
+ * `io == NULL`, which callers such as `rz-asm` rely on when validating IL
+ * without an `RzIO` instance. Use `rz_analysis_il_context_resolve_isolated()`
+ * when writes must stay private to one VM.
+ *
+ * \param a Pointer to the RzAnalysis instance
+ * \return Newly allocated IL context, or NULL on error
+ */
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve(RzAnalysis *a) {
+	return analysis_il_context_resolve(a, false);
+}
+
+/**
+ * \brief Resolve a concrete IL context backed by an isolated per-VM IO write cache
+ *
+ * Uses `rz_buf_new_with_io_cache(&a->iob)` (`RZ_BUFFER_IO_CACHE`), which requires
+ * a bound `a->iob` with non-NULL `io` (unlike `rz_analysis_il_context_resolve()`,
+ * which allows `io == NULL` for headless IL validation in tools like `rz-asm`).
+ * The overlay is copy-on-write per written range, not a snapshot: unwritten bytes
+ * still read live from `RzIO` (including global `io.cache` if enabled). Writes stay
+ * local to this context, and writes to unmapped ranges are rejected without emitting
+ * a `mem_write` event; guest permissions are not enforced by `RzIO`.
+ *
+ * \param a Pointer to the RzAnalysis instance
+ * \return Newly allocated isolated IL context, or NULL on error
+ */
+RZ_API RZ_OWN RzAnalysisILContext *rz_analysis_il_context_resolve_isolated(RZ_NONNULL RzAnalysis *a) {
+	return analysis_il_context_resolve(a, true);
 }
 
 RZ_API void rz_analysis_il_context_free(RzAnalysisILContext *ctx) {
@@ -231,16 +262,11 @@ RZ_API void rz_analysis_il_context_free(RzAnalysisILContext *ctx) {
 static void setup_vm_from_context(RzAnalysis *analysis, RzAnalysisILVM *vm, RZ_OWN RzAnalysisILContext *ctx);
 static void setup_vm_init_state(RzAnalysisILVM *vm, RZ_NULLABLE RzAnalysisILInitState *is, RZ_NULLABLE RzReg *reg);
 
-/**
- * Create and initialize an RzAnalysisILVM with the current arch/cpu/bits configuration and plugin
- * \p init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
- * \return RzAnalysisRzil* a pointer to RzAnalysisILVM instance
- */
-RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+static RzAnalysisILVM *analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg, bool isolated_io_cache) {
 	rz_return_val_if_fail(a && a->cur && a->cur->il_config, NULL);
-	RzAnalysisILContext *context = rz_analysis_il_context_resolve(a);
+	RzAnalysisILContext *context = analysis_il_context_resolve(a, isolated_io_cache);
 	if (!context) {
-		return false;
+		return NULL;
 	}
 	RzAnalysisILVM *r = RZ_NEW0(RzAnalysisILVM);
 	if (!r) {
@@ -257,6 +283,43 @@ RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE R
 ruby_pool:
 	rz_analysis_il_context_free(context);
 	return NULL;
+}
+
+/**
+ * \brief Create and initialize an RzAnalysisILVM backed directly by `RZ_BUFFER_IO`
+ *
+ * Uses the current arch/cpu/bits configuration and plugin. Memory writes go
+ * directly to `a->iob` (or global `io.cache` if enabled), and `a->iob.io` may be
+ * NULL (relied on by `rz-asm` when validating IL without an `RzIO` instance).
+ * Use `rz_analysis_il_vm_new_isolated()` when running independent VMs whose writes
+ * must not affect `RzIO` or each other.
+ *
+ * \param a Pointer to the RzAnalysis instance
+ * \param init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
+ * \return Pointer to the new RzAnalysisILVM instance, or NULL on error
+ */
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new(RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+	return analysis_il_vm_new(a, init_state_reg, false);
+}
+
+/**
+ * \brief Create and initialize an RzAnalysisILVM with an isolated per-VM IO write cache.
+ *
+ * Uses `rz_buf_new_with_io_cache()` (`RZ_BUFFER_IO_CACHE`), which requires a
+ * non-NULL `a->iob.io` (unlike `rz_analysis_il_vm_new()`). Multiple isolated VMs
+ * can execute over the same `RzIO` without enabling global `io.cache` or
+ * interfering with each other's memory writes. The overlay is copy-on-write per
+ * written range, not a snapshot: unwritten bytes still read live from `RzIO`
+ * (including global `io.cache` if enabled). Writes to unmapped ranges are rejected
+ * without altering the cache, `RzIO`, or emitting a `mem_write` event; guest
+ * permissions are not enforced by `RzIO`.
+ *
+ * \param a Pointer to the RzAnalysis instance
+ * \param init_state_reg optional RzReg to take variable values from, unless the plugin overrides them using RzAnalysisILInitState
+ * \return Pointer to the new RzAnalysisILVM instance, or NULL on error
+ */
+RZ_API RZ_OWN RzAnalysisILVM *rz_analysis_il_vm_new_isolated(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE RzReg *init_state_reg) {
+	return analysis_il_vm_new(a, init_state_reg, true);
 }
 
 /**
@@ -342,6 +405,17 @@ static void il_events(RzILVM *vm, RzStrBuf *sb) {
 	}
 }
 
+static void analysis_il_vm_fetch_code(RzAnalysis *analysis, RzAnalysisILVM *vm, ut64 addr, ut8 *code, size_t len) {
+	// Memory index 0 is assumed to hold the VM's code space (currently the only
+	// memory registered by setup_vm_from_context()).
+	RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
+	if (mem0 && mem0->buf) {
+		rz_buf_read_at(mem0->buf, addr, code, len);
+	} else {
+		analysis->cb.read_at(analysis, addr, code, len);
+	}
+}
+
 static RzAnalysisILStepResult analysis_il_vm_step_while(
 	RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisILVM *vm, RZ_NULLABLE RzReg *reg,
 	bool with_events, RZ_NONNULL RzCons *cons, RZ_NONNULL RzAnalysisILVMCondCallback cond, RZ_NULLABLE void *user) {
@@ -361,7 +435,7 @@ static RzAnalysisILStepResult analysis_il_vm_step_while(
 	while (cond(vm, user)) {
 		ut64 addr = rz_bv_to_ut64(vm->vm->pc);
 		ut8 code[32] = { 0 };
-		analysis->cb.read_at(analysis, addr, code, sizeof(code));
+		analysis_il_vm_fetch_code(analysis, vm, addr, code, sizeof(code));
 		int r = rz_analysis_op(analysis, &op, addr, code, sizeof(code), RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_DISASM);
 
 		if (r < 0) {
