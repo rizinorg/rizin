@@ -276,6 +276,7 @@ RZ_API bool rz_core_yank_print_hexdump(RzCore *core, ut64 pos) {
 	}
 	rz_buf_read_at(core->yank_buf, pos, buf, ybl - pos);
 	rz_core_print_hexdump(core, pos, buf, ybl - pos, 16, 1, 1);
+	free(buf);
 	return true;
 }
 
@@ -299,6 +300,7 @@ RZ_API bool rz_core_yank_print(RzCore *core, ut64 pos) {
 	rz_buf_read_at(core->yank_buf, pos, (ut8 *)buf, sz);
 	rz_cons_memcat(core->cons, buf, sz);
 	rz_cons_newline(core->cons);
+	free(buf);
 	return true;
 }
 
@@ -323,6 +325,7 @@ RZ_API bool rz_core_yank_print_string(RzCore *core, ut64 pos) {
 	int len = rz_str_nlen(buf, sz);
 	rz_cons_memcat(core->cons, buf, len);
 	rz_cons_newline(core->cons);
+	free(buf);
 	return true;
 }
 
@@ -332,6 +335,7 @@ RZ_API bool rz_core_yank_hud_file(RzCore *core, const char *input) {
 	}
 	char *buf = rz_cons_hud_file(core->cons, input);
 	if (RZ_STR_ISEMPTY(buf)) {
+		free(buf);
 		return false;
 	}
 	bool res = rz_core_yank_set_str(core, RZ_CORE_FOREIGN_ADDR, buf);

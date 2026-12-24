@@ -352,14 +352,22 @@ RZ_API bool rz_core_cmpwatch_add(RzCore *core, ut64 addr, int size, const char *
 		}
 		cmpw->addr = addr;
 	}
-	cmpw->size = size;
-	snprintf(cmpw->cmd, sizeof(cmpw->cmd), "%s", cmd);
-	cmpw->odata = NULL;
-	cmpw->ndata = malloc(size);
-	if (!cmpw->ndata) {
-		free(cmpw);
+	ut8 *ndata = malloc(size);
+	if (!ndata) {
+		if (to_add) {
+			free(cmpw);
+		}
 		return false;
 	}
+	if (!to_add) {
+		RZ_FREE(cmpw->odata);
+		RZ_FREE(cmpw->ndata);
+	} else {
+		cmpw->odata = NULL;
+	}
+	cmpw->size = size;
+	snprintf(cmpw->cmd, sizeof(cmpw->cmd), "%s", cmd);
+	cmpw->ndata = ndata;
 	rz_io_nread_at(core->io, addr, cmpw->ndata, size);
 	if (to_add) {
 		rz_list_append(core->watchers, cmpw);

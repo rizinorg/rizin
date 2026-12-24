@@ -950,6 +950,7 @@ static void ds_free(RzDisasmState *ds) {
 	free(ds->refline);
 	free(ds->refline2);
 	free(ds->prev_line_col);
+	free(ds->prev_ins);
 	free(ds->opstr);
 	free(ds->opstr_nocolor);
 	free(ds->osl);
@@ -972,7 +973,12 @@ static void ds_highlight_word(RzDisasmState *ds, char *word, char *color) {
 	char *source = ds->opstr ? ds->opstr : rz_asm_op_get_asm(&ds->asmop);
 	const char *color_reset = line_highlighted(ds) ? COLOR(ds, linehl) : Color_RESET_BG;
 	char *asm_str = rz_str_highlight(source, word, color, color_reset);
-	ds->opstr = asm_str ? asm_str : source;
+	if (asm_str) {
+		free(ds->opstr);
+		ds->opstr = asm_str;
+	} else if (!ds->opstr) {
+		ds->opstr = rz_str_dup(source);
+	}
 }
 
 static void __replaceImports(RzDisasmState *ds) {
@@ -1449,6 +1455,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 					ds_comment(ds, true, "; 0x%" PFMT64x, xref->to);
 				}
 			}
+			rz_analysis_op_fini(&aop);
 		}
 		ds_print_color_reset(ds);
 	}
@@ -2361,6 +2368,7 @@ static void ds_show_comments_right(RzDisasmState *ds) {
 	RzFlagItem *item = rz_flag_get_i(core->flags, ds->at);
 	const char *comment = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, ds->at);
 	const char *vartype = rz_meta_get_string(core->analysis, RZ_META_TYPE_VARTYPE, ds->at);
+	RZ_FREE(ds->comment);
 	if (!comment) {
 		if (vartype) {
 			ds->comment = rz_str_newf("%s; %s", COLOR_ARG(ds, func_var_type), vartype);
@@ -6919,6 +6927,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 				const ut64 ops_to_read = RZ_MIN(op.delay, nb_opcodes - (i + 1));
 				const ut64 bytes_to_read = ops_to_read * read_len;
 				if (!read_ahead(core->io, &buf, &buf_sz, op_addr + op.size, block_sz, bytes_to_read)) {
+					rz_analysis_op_fini(&op);
 					break;
 				}
 				block_instr += ops_to_read;
@@ -6945,6 +6954,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 			block_instr = 0;
 		}
 		if (invalid_instr) {
+			rz_analysis_op_fini(&op);
 			break;
 		}
 		rz_analysis_esil_set_pc(esil, op_addr);
