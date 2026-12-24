@@ -872,7 +872,15 @@ RZ_IPI RzCmdStatus rz_analysis_class_list_handler(RzCore *core, int argc, const 
 // "aci"
 RZ_IPI RzCmdStatus rz_analysis_class_info_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "acg"
-RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const char **argv);
+RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode);
+// "acgd"
+RZ_IPI RzCmdStatus rz_analysis_class_graph_dot_handler(RzCore *core, int argc, const char **argv);
+// "acgg"
+RZ_IPI RzCmdStatus rz_analysis_class_graph_gml_handler(RzCore *core, int argc, const char **argv);
+// "acgv"
+RZ_IPI RzCmdStatus rz_analysis_class_graph_visual_handler(RzCore *core, int argc, const char **argv);
+// "acg*"
+RZ_IPI RzCmdStatus rz_analysis_class_graph_cmd_handler(RzCore *core, int argc, const char **argv);
 // "acm"
 RZ_IPI RzCmdStatus rz_analysis_class_method_add_handler(RzCore *core, int argc, const char **argv);
 // "acm-"
