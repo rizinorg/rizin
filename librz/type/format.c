@@ -689,7 +689,10 @@ RZ_API const char *rz_type_db_format_get(const RzTypeDB *typedb, const char *nam
 RZ_API void rz_type_db_format_set(RzTypeDB *typedb, const char *name, const char *fmt) {
 	rz_return_if_fail(typedb && name && fmt);
 	rz_type_db_load_pending(typedb);
-	ht_ss_insert(typedb->formats, name, rz_str_dup(fmt));
+	char *dup = rz_str_dup(fmt);
+	if (dup && !ht_ss_update(typedb->formats, name, dup)) {
+		free(dup);
+	}
 }
 
 static bool format_collect_cb(void *user, const char *k, const char *v) {

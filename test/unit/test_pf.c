@@ -1960,8 +1960,11 @@ static bool test_pf_read_tlv_raw(void) {
 	RzPfFormat *fmt = rz_pf_parse("V(t=u1,l=u2) rec");
 	const ut8 buf[] = {
 		0x42, /* tag */
-		0x03, 0x00, /* length = 3 LE */
-		0xDE, 0xAD, 0xBE, /* value bytes */
+		0x03,
+		0x00, /* length = 3 LE */
+		0xDE,
+		0xAD,
+		0xBE, /* value bytes */
 	};
 	int count = 0;
 	RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, NULL, &count);
@@ -2993,6 +2996,56 @@ static bool test_pf_render_sd_only_skips(void) {
 	mu_end;
 }
 
+static bool test_pf_nested_bitflags_and_array_index(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "typedb");
+
+	// Overwriting an existing format must update it without leaking the new string.
+	rz_type_db_format_set(typedb, "inner", "x4 dummy");
+	rz_type_db_format_set(typedb, "inner", "B4(R=1,W=2,X=4) flags");
+	mu_assert_streq(rz_type_db_format_get(typedb, "inner"), "B4(R=1,W=2,X=4) flags",
+		"format_set updates existing format");
+
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	rz_pf_ctx_setup(ctx, typedb, false, 32, NULL, NULL);
+
+	// Nested struct containing inline bitflags: sub-format is freed before rendering,
+	// so val->bitflags must own a deep copy rather than dangling.
+	const ut8 buf[16] = { 0x00, 0x00, 0x00, 0x07, 0x01, 0x00, 0x00, 0x00 };
+	char *rendered = rz_pf_format("? (inner)item", buf, sizeof(buf), 0, ctx, RZ_PF_MODE_TEXT, NULL);
+	mu_assert_notnull(rendered, "render nested bitflags");
+	mu_assert_notnull(strstr(rendered, "R | W | X"),
+		"nested inline bitflag names rendered safely");
+	free(rendered);
+
+	// Scalar-array path indexing past match->count or with overflowing/invalid indices
+	// must reject the path (render empty, not read OOB).
+	static const char *bad_filters[] = {
+		"arr[1000]",
+		"arr[99999999999999999999]",
+		"arr[2147483648]",
+		"arr[-1]",
+		"arr[abc]",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bad_filters); i++) {
+		RzPfRenderOpts opts = { .field_filter = bad_filters[i] };
+		char *oob = rz_pf_format("[2]x4 arr", buf, sizeof(buf), 0, ctx, RZ_PF_MODE_TEXT, &opts);
+		mu_assert_notnull(oob, "invalid scalar array index returns empty string");
+		mu_assert_streq(oob, "", "invalid scalar array index renders nothing");
+		free(oob);
+	}
+
+	RzPfRenderOpts valid_opts = { .field_filter = "arr[1]" };
+	char *valid = rz_pf_format("[2]x4 arr", buf, sizeof(buf), 0, ctx, RZ_PF_MODE_TEXT, &valid_opts);
+	mu_assert_notnull(valid, "in-bounds scalar array index renders");
+	mu_assert_notnull(strstr(valid, "0x00000001"), "in-bounds scalar array index renders element 1");
+	free(valid);
+
+	rz_pf_ctx_free(ctx);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests(void) {
 	/* Field size */
 	mu_run_test(test_pf_field_size_1byte);
@@ -3217,6 +3270,7 @@ int all_tests(void) {
 	mu_run_test(test_pf_render_sd_timestamp);
 	mu_run_test(test_pf_render_sd_yaml);
 	mu_run_test(test_pf_render_sd_only_skips);
+	mu_run_test(test_pf_nested_bitflags_and_array_index);
 
 	return tests_passed != tests_run;
 }

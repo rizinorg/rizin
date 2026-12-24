@@ -44,6 +44,8 @@
 #include <rz_endian.h>
 #include <rz_util.h>
 #include <rz_util/rz_ebcdic.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <time.h>
@@ -1680,8 +1682,16 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	val->offset = base_addr + off;
 	val->is_pointer = fld->is_pointer;
 	val->guid_layout = fld->guid_layout;
-	val->bitflags = fld->bitflags;
-	val->bitflag_count = fld->bitflag_count;
+	if (fld->bitflags && fld->bitflag_count > 0) {
+		val->bitflags = RZ_NEWS0(RzPfBitflag, fld->bitflag_count);
+		if (val->bitflags) {
+			for (int bi = 0; bi < fld->bitflag_count; bi++) {
+				val->bitflags[bi].name = rz_str_dup(fld->bitflags[bi].name);
+				val->bitflags[bi].value = fld->bitflags[bi].value;
+			}
+			val->bitflag_count = fld->bitflag_count;
+		}
+	}
 
 	/* Snap-flush rule: any non-BITS field starting mid-byte rounds
 	 * the bit cursor up to the next byte boundary, advancing the
@@ -2137,8 +2147,8 @@ RZ_API RZ_OWN RzPfValue *rz_pf_read(
  * \param count Number of entries in \p vals.
  *
  * Recurses into nested struct/TLV children. Frees owned strings,
- * scalar payloads (string and raw types specifically), and the
- * scalars array itself.
+ * owned bitflag arrays and names, scalar payloads (string and raw
+ * types specifically), and the scalars array itself.
  */
 RZ_API void rz_pf_values_free(RZ_NULLABLE RzPfValue *vals, int count) {
 	if (!vals) {
@@ -2148,6 +2158,12 @@ RZ_API void rz_pf_values_free(RZ_NULLABLE RzPfValue *vals, int count) {
 		RzPfValue *v = &vals[i];
 		free(v->name);
 		free(v->type_name);
+		if (v->bitflags) {
+			for (int k = 0; k < v->bitflag_count; k++) {
+				free(v->bitflags[k].name);
+			}
+			free(v->bitflags);
+		}
 		if (v->scalars) {
 			if (is_string_type(v->type)) {
 				for (int k = 0; k < v->count; k++) {
@@ -2194,8 +2210,9 @@ static const char *pf_path_parse_one(const char *cursor,
 			return NULL;
 		}
 		char *tail = NULL;
+		errno = 0;
 		long v = strtol(digits, &tail, 10);
-		if (tail != end || v < 0) {
+		if (errno == ERANGE || tail != end || v < 0 || v > INT_MAX) {
 			free(*out_name);
 			*out_name = NULL;
 			return NULL;
@@ -2318,7 +2335,7 @@ static bool pf_path_navigate(
 			} else if (match->count > 1 && match->scalars) {
 				/* Scalar array. Path must end here (you can't
 				 * descend further from a scalar). */
-				if (*next) {
+				if (*next || idx < 0 || idx >= match->count) {
 					return false;
 				}
 				*out_vals = match;
@@ -2479,9 +2496,6 @@ RZ_API RZ_OWN char *rz_pf_format(
 		opts_local.field_filter = NULL;
 		opts_eff = &opts_local;
 	}
-	/* The format owns the inline-bitflag name strings borrowed by
-	 * the values. Keep it alive until after render, otherwise the
-	 * bitfield renderer dereferences a freed pointer. */
 	result = rz_pf_render(render_vals, render_count, mode, opts_eff);
 	rz_pf_values_free(vals, count);
 	rz_pf_format_free(fmt);
