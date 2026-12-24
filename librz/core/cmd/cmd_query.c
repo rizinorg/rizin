@@ -149,6 +149,7 @@ RZ_IPI RzCmdStatus rz_query_dump_json_handler(RzCore *core, int argc, const char
 		if (!cur_pos) {
 			break;
 		}
+		free(cur_cmd);
 		cur_cmd = rz_str_ndup(out, cur_pos - out);
 		pj_s(pj, cur_cmd);
 

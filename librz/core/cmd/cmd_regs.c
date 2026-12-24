@@ -443,7 +443,7 @@ RZ_IPI void rz_regs_show_valgroup(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb
 
 	RzListIter *iter;
 	RzRegItem *r;
-	HtUP *db = ht_up_new(NULL, NULL);
+	HtUP *db = ht_up_new(NULL, (HtUPFreeValue)rz_list_free);
 	rz_list_foreach (list, iter, r) {
 		if (!rz_asm_is_bits(core->rasm, r->size)) {
 			continue;
@@ -479,6 +479,7 @@ RZ_IPI void rz_regs_show_valgroup(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb
 			if (rrstr && *rrstr && strchr(rrstr, 'R')) {
 				rz_cons_printf(core->cons, "    ;%s%s", rrstr, use_colors ? Color_RESET : "");
 			}
+			free(rrstr);
 			rz_cons_newline(core->cons);
 		}
 	}

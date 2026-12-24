@@ -1999,6 +1999,7 @@ RZ_IPI RzCmdStatus rz_cmd_search_hash_block_handler(RzCore *core, int argc, cons
 	ut64 block_size = rz_num_get(NULL, argv[3]);
 	if (block_size < 1) {
 		RZ_LOG_ERROR("search: bad block size (%s).\n", argv[3]);
+		rz_search_opt_free(search_opts);
 		return RZ_CMD_STATUS_WRONG_ARGS;
 	}
 
@@ -2032,6 +2033,7 @@ static RzCmdStatus cmd_search_hash_entropy_handler(RzCore *core, int argc, const
 	ut64 block_size = rz_num_get(NULL, argv[3]);
 	if (block_size < 1) {
 		RZ_LOG_ERROR("search: bad block size (%s).\n", argv[3]);
+		rz_search_opt_free(search_opts);
 		return RZ_CMD_STATUS_WRONG_ARGS;
 	}
 

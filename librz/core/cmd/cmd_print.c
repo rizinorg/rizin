@@ -1613,6 +1613,7 @@ static bool cmd_pxr(RzCore *core, ut64 at, int len, RzCmdStateOutput *state, int
 
 				pj_k(pj, "ref");
 				free(rz_core_analysis_hasrefs_to_depth(core, val, pj, hex_depth));
+				free(refs);
 			}
 			pj_end(pj);
 		}
@@ -1622,6 +1623,7 @@ static bool cmd_pxr(RzCore *core, ut64 at, int len, RzCmdStateOutput *state, int
 			ut64 val = rz_read_ble(buf + i, be, bitsize);
 			char *refs = __refs(core, val);
 			rz_strbuf_appendf(sb, "%s\n", refs);
+			free(refs);
 		}
 	} else if (mode == RZ_OUTPUT_MODE_STANDARD) {
 		char *hexdump_str = rz_core_print_hexdump_refs(core, core->offset, len, wordsize);
