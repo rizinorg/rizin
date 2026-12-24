@@ -516,6 +516,7 @@ arch_common_sources = [
   'reflines.c',
   'rtti.c',
   'rtti_dlang.c',
+  'rtti_iokit.c',
   'rtti_itanium.c',
   'rtti_msvc.c',
   'serialize_analysis.c',

@@ -103,6 +103,9 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 		rz_analysis_rtti_objc(analysis);
 		// fallthrough
 	default: {
+		if (rz_analysis_rtti_iokit(analysis)) {
+			break;
+		}
 		RVTableContext context;
 		rz_analysis_vtable_begin(analysis, &context);
 
