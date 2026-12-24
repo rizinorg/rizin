@@ -11,6 +11,7 @@ RZ_LIB_VERSION(rz_egg);
 extern RzEggEmit emit_x86;
 extern RzEggEmit emit_x64;
 extern RzEggEmit emit_arm;
+extern RzEggEmit emit_arm64;
 extern RzEggEmit emit_trace;
 
 static RzEggPlugin *egg_static_plugins[] = { RZ_EGG_STATIC_PLUGINS };
@@ -179,9 +180,14 @@ RZ_API bool rz_egg_setup(RzEgg *egg, const char *arch, int bits, int endian, con
 		switch (bits) {
 		case 16:
 		case 32:
-		case 64:
 			rz_syscall_setup(egg->syscall, egg->sys_path, arch, bits, asmcpu, os);
 			egg->remit = &emit_arm;
+			egg->bits = bits;
+			egg->endian = endian;
+			break;
+		case 64:
+			rz_syscall_setup(egg->syscall, egg->sys_path, arch, bits, asmcpu, os);
+			egg->remit = &emit_arm64;
 			egg->bits = bits;
 			egg->endian = endian;
 			break;
@@ -385,7 +391,7 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 	if (!asm_name) {
 		if (egg->remit == &emit_x86 || egg->remit == &emit_x64) {
 			asm_name = "x86.nz";
-		} else if (egg->remit == &emit_arm) {
+		} else if (egg->remit == &emit_arm || egg->remit == &emit_arm64) {
 			asm_name = "arm";
 		}
 	}
