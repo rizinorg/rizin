@@ -74,6 +74,7 @@ commands:
           type: RZ_CMD_ARG_TYPE_STRING
     - name: "/ad/"
       summary: "Search for regex instruction 'ins1' followed by regex 'ins2'"
+      description: 'Spaces in the regex are ignored. To match one, put the regex in quotes and write the space as "\ ", for example "push\ rax".'
       cname: cmd_search_assemble_d_slash
       modes:
         - RZ_OUTPUT_MODE_STANDARD
@@ -83,6 +84,7 @@ commands:
           type: RZ_CMD_ARG_TYPE_STRING
     - name: "/ad/a"
       summary: "Search for every byte instruction that matches regexp 'instr'"
+      description: 'Spaces in the regex are ignored. To match one, put the regex in quotes and write the space as "\ ", for example "push\ rax".'
       cname: cmd_search_assemble_d_slasha
       modes:
         - RZ_OUTPUT_MODE_STANDARD

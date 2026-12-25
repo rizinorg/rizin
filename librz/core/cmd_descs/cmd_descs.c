@@ -1657,6 +1657,7 @@ static const RzCmdDescArg cmd_search_assemble_d_slash_args[] = {
 };
 static const RzCmdDescHelp cmd_search_assemble_d_slash_help = {
 	.summary = "Search for regex instruction 'ins1' followed by regex 'ins2'",
+	.description = "Spaces in the regex are ignored. To match one, put the regex in quotes and write the space as \"\\ \", for example \"push\\ rax\".",
 	.args = cmd_search_assemble_d_slash_args,
 };
 
@@ -1671,6 +1672,7 @@ static const RzCmdDescArg cmd_search_assemble_d_slasha_args[] = {
 };
 static const RzCmdDescHelp cmd_search_assemble_d_slasha_help = {
 	.summary = "Search for every byte instruction that matches regexp 'instr'",
+	.description = "Spaces in the regex are ignored. To match one, put the regex in quotes and write the space as \"\\ \", for example \"push\\ rax\".",
 	.args = cmd_search_assemble_d_slasha_args,
 };
 
@@ -10804,6 +10806,7 @@ static const RzCmdDescArg cmd_debug_step_until_instr_regex_args[] = {
 };
 static const RzCmdDescHelp cmd_debug_step_until_instr_regex_help = {
 	.summary = "Step until an instruction that matches <regex>",
+	.description = "Spaces in the regex are ignored. To match one, put the regex in quotes and write the space as \"\\ \", for example \"push\\ rax\".",
 	.args = cmd_debug_step_until_instr_regex_args,
 };
 
