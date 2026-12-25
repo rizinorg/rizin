@@ -867,6 +867,91 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+bool test_delta_jmptbl_scan_cache(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x200", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x200");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0x1000, 0x200);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	core->analysis->opt.jmptbl = true;
+
+	// Case 1: sliding window extension across two leading LEAs before a valid delta switch.
+	ut8 img[0x200];
+	memset(img, 0x90, sizeof(img));
+	// 0x1000: cmp ecx, 2; ja 0x105c
+	// 0x1005: lea r8, [rip + 0] (jmp rdx at 0x1056 is outside its 56-byte window)
+	// 0x1034: lea r9, [rip + 0] (reuses cached prefix, resumes scan, reaches jmp rdx)
+	// 0x1045: lea rax, [rip + 0x34] -> 0x1080
+	const ut8 head[] = {
+		0x83, 0xf9, 0x02,
+		0x77, 0x57,
+		0x4c, 0x8d, 0x05, 0x00, 0x00, 0x00, 0x00
+	};
+	const ut8 mid_lea[] = { 0x4c, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00 };
+	const ut8 sw[] = {
+		0x48, 0x8d, 0x05, 0x34, 0x00, 0x00, 0x00,
+		0x48, 0x8d, 0x14, 0x88,
+		0x48, 0x63, 0x12,
+		0x48, 0x01, 0xc2,
+		0xff, 0xe2
+	};
+	memcpy(img + 0x00, head, sizeof(head));
+	memcpy(img + 0x34, mid_lea, sizeof(mid_lea));
+	memcpy(img + 0x45, sw, sizeof(sw));
+	img[0x5c] = 0xc3;
+	rz_write_at_le32(img, 0x40, 0x80);
+	rz_write_at_le32(img, 0x44, 0x84);
+	rz_write_at_le32(img, 0x48, 0x88);
+	img[0xc0] = 0xc3;
+	img[0xc4] = 0xc3;
+	img[0xc8] = 0xc3;
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, img, sizeof(img)), "write sliding switch");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn_slide", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create fcn_slide");
+	rz_analysis_fcn(core->analysis, fcn, 0x1000, sizeof(img), RZ_ANALYSIS_XREF_TYPE_NULL);
+	RzAnalysisBlock *dispatch = rz_analysis_get_block_at(core->analysis, 0x1005);
+	mu_assert_notnull(dispatch, "dispatch block exists");
+	mu_assert_notnull(dispatch->switch_op, "sliding cache must not hide later delta switch");
+	mu_assert_eq(rz_list_length(dispatch->switch_op->cases), 3, "expected 3 cases");
+
+	// Case 2: two LEAs before a JMP terminator, followed by a valid delta switch at 0x1120.
+	// 0x1100: lea r8, [rip + 0]; lea r9, [rip + 0]; jmp 0x1120
+	// 0x1120: cmp ecx, 2; ja 0x113c; lea rax, [rip + 0x34] -> 0x1160; ...; jmp rdx
+	const ut8 term_prefix[] = {
+		0x4c, 0x8d, 0x05, 0x00, 0x00, 0x00, 0x00,
+		0x4c, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00,
+		0xeb, 0x10
+	};
+	const ut8 cmp_ja[] = { 0x83, 0xf9, 0x02, 0x77, 0x17 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1100, term_prefix, sizeof(term_prefix)), "write term prefix");
+	mu_assert_true(rz_io_write_at(core->io, 0x1120, cmp_ja, sizeof(cmp_ja)), "write cmp_ja");
+	mu_assert_true(rz_io_write_at(core->io, 0x1125, sw, sizeof(sw)), "write sw2");
+	ut8 ret_b = 0xc3;
+	mu_assert_true(rz_io_write_at(core->io, 0x113c, &ret_b, 1), "write ret");
+	ut8 tbl2[12];
+	rz_write_le32(tbl2 + 0, 0x40);
+	rz_write_le32(tbl2 + 4, 0x44);
+	rz_write_le32(tbl2 + 8, 0x48);
+	mu_assert_true(rz_io_write_at(core->io, 0x1160, tbl2, sizeof(tbl2)), "write tbl2");
+	mu_assert_true(rz_io_write_at(core->io, 0x11a0, &ret_b, 1), "write case0");
+	mu_assert_true(rz_io_write_at(core->io, 0x11a4, &ret_b, 1), "write case1");
+	mu_assert_true(rz_io_write_at(core->io, 0x11a8, &ret_b, 1), "write case2");
+
+	RzAnalysisFunction *fcn2 = rz_analysis_create_function(core->analysis, "fcn_term", 0x1100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn2, "create fcn_term");
+	rz_analysis_fcn(core->analysis, fcn2, 0x1100, 0x100, RZ_ANALYSIS_XREF_TYPE_NULL);
+	RzAnalysisBlock *dispatch2 = rz_analysis_get_block_at(core->analysis, 0x1125);
+	mu_assert_notnull(dispatch2, "dispatch2 block exists");
+	mu_assert_notnull(dispatch2->switch_op, "terminated cache must not hide switch after jmp");
+	mu_assert_eq(rz_list_length(dispatch2->switch_op->cases), 3, "expected 3 cases in fcn_term");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -883,6 +968,7 @@ int all_tests() {
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
+	mu_run_test(test_delta_jmptbl_scan_cache);
 	return tests_passed != tests_run;
 }
 
