@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/PCRE2Project/pcre2.git
-revision = 6f9d7c1373262c541324a16a358785b33ef116cf
+revision = 0553d50c83f3862d5100518110f83ff7f7fe3e49
 directory = pcre2_cross_native
 patch_directory = pcre2_cross_native
 clone-recursive = true
