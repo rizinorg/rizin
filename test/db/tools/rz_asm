@@ -712,3 +712,40 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm propeller waitpeq opcode no NULL deref
+TOOL=rz-asm
+ARGS=-a propeller -d
+FILE=f03c0000
+EXPECT=<<EOF
+waitpeq 0x0, 0x0
+EOF
+RUN
+
+NAME=rz-asm propeller waitpne opcode no NULL deref
+TOOL=rz-asm
+ARGS=-a propeller -d
+FILE=f43c0000
+EXPECT=<<EOF
+waitpne 0x0, 0x0
+EOF
+RUN
+
+NAME=rz-asm propeller unallocated opcode returns invalid
+TOOL=rz-asm
+ARGS=-a propeller -d
+FILE=103c0000
+EXPECT=<<EOF
+invalid
+EOF
+RUN
+
+NAME=rz-asm propeller short buffer returns invalid without warning
+TOOL=rz-asm
+ARGS=-a propeller -d
+FILE=f0
+EXPECT=<<EOF
+invalid
+EOF
+EXPECT_ERR=
+RUN

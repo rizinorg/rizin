@@ -9,9 +9,19 @@
 #include <propeller/propeller_disas.h>
 
 static int propeller_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
-	rz_return_val_if_fail(a && op && buf && len >= 4, -1);
-	struct propeller_cmd cmd;
+	rz_return_val_if_fail(a && op && buf, -1);
+	if (len < 4) {
+		op->size = -1;
+		rz_asm_op_set_asm(op, "invalid");
+		return -1;
+	}
+	struct propeller_cmd cmd = { 0 };
 	int ret = propeller_decode_command(buf, &cmd);
+	if (ret < 0) {
+		op->size = 4;
+		rz_asm_op_set_asm(op, "invalid");
+		return 4;
+	}
 	if (cmd.prefix[0] && cmd.operands[0]) {
 		rz_asm_op_setf_asm(op, "%s %s %s", cmd.prefix, cmd.instr, cmd.operands);
 	} else if (cmd.operands[0]) {
