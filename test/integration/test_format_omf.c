@@ -3,6 +3,7 @@
 
 #include <rz_util.h>
 #include <omf/omf_common.h>
+#include <omf/omf96.h>
 #include "../unit/minunit.h"
 
 /**
@@ -70,10 +71,61 @@ cleanup:
 	mu_cleanup_end;
 }
 
+/** Verify map cleanup when a data block references a missing OMF96 section.
+ * Run under a leak checker to detect maps lost on this error path.
+ */
+bool test_omf96_maps_missing_section(void) {
+	int retval = MU_PASSED;
+	OMF1_1_sections section = { .vaddr = 0x1000 };
+	OMF_lnames name = { .name = "DATA" };
+	OMF_pes first = { .seg_idx = 1, .paddr = 0x20, .offset = 4, .size = 8 };
+	OMF_pes last = { .seg_idx = 1, .paddr = 0x30, .offset = 16, .size = 4 };
+	rz_bin_omf96_obj obj = { 0 };
+	RzPVector *maps = NULL;
+	obj.sections_vec = rz_pvector_new(NULL);
+	obj.lnames_vec = rz_pvector_new(NULL);
+	obj.pe_vec = rz_pvector_new(NULL);
+	if (!obj.sections_vec || !obj.lnames_vec || !obj.pe_vec) {
+		mu_cleanup_fail(cleanup, "OMF96 vectors");
+	}
+	if (!rz_pvector_push(obj.sections_vec, &section) ||
+		!rz_pvector_push(obj.lnames_vec, &name) ||
+		!rz_pvector_push(obj.pe_vec, &first) ||
+		!rz_pvector_push(obj.pe_vec, &last)) {
+		mu_cleanup_fail(cleanup, "populate OMF96 vectors");
+	}
+
+	maps = omf96_maps(&obj);
+	if (!maps || rz_pvector_len(maps) != 2) {
+		mu_cleanup_fail(cleanup, "maps for valid sections");
+	}
+	const RzBinMap *map = rz_pvector_at(maps, 0);
+	if (!map || map->paddr != first.paddr || map->vaddr != section.vaddr + first.offset ||
+		map->psize != first.size) {
+		mu_cleanup_fail(cleanup, "first map contents");
+	}
+	rz_pvector_free(maps);
+
+	// The second block has no section; the first map must also be freed.
+	last.seg_idx = 2;
+	maps = omf96_maps(&obj);
+	if (maps) {
+		mu_cleanup_fail(cleanup, "reject missing section");
+	}
+
+cleanup:
+	rz_pvector_free(maps);
+	rz_pvector_free(obj.pe_vec);
+	rz_pvector_free(obj.lnames_vec);
+	rz_pvector_free(obj.sections_vec);
+	mu_cleanup_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 	mu_run_test(test_omf_get_idx);
 	mu_run_test(test_omf_sort);
+	mu_run_test(test_omf96_maps_missing_section);
 	return tests_passed != tests_run;
 }
 
