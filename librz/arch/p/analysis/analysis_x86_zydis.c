@@ -751,17 +751,7 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				dst, width, src, width, dst);
 		}
 		break;
-	// comiss, comisd
-	case X86_INS_COMISS:
-	case X86_INS_UCOMISS:
-	case X86_INS_VCOMISS:
-	case X86_INS_VUCOMISS:
-	case X86_INS_COMISD:
-	case X86_INS_UCOMISD:
-	case X86_INS_VCOMISD:
-	case X86_INS_VUCOMISD:
-		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
-		break;
+	// comiss, comisd: op->type is populated in anop() so callers omitting RZ_ANALYSIS_OP_MASK_ESIL see it too.
 	// mov
 	case X86_INS_MOVSS:
 	case X86_INS_MOV:
@@ -2522,6 +2512,16 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 		// XXX this should be op->imm
 		// op->src[0] = rz_analysis_value_new ();
 		// op->src[0]->imm = get_imm_reg_value(&INSOP(1),addr,zydecode->length);
+		break;
+	case X86_INS_COMISS:
+	case X86_INS_UCOMISS:
+	case X86_INS_VCOMISS:
+	case X86_INS_VUCOMISS:
+	case X86_INS_COMISD:
+	case X86_INS_UCOMISD:
+	case X86_INS_VCOMISD:
+	case X86_INS_VUCOMISD:
+		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
 		break;
 	case X86_INS_CMP:
 	case X86_INS_CMPPD:
