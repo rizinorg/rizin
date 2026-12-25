@@ -11,8 +11,18 @@
 #define BLOCK_SIZE 16
 #define r          20
 #define w          32
-#define ROTL(x, y) (((x) << ((y) & (w - 1))) | ((x) >> (w - ((y) & (w - 1)))))
-#define ROTR(x, y) (((x) >> ((y) & (w - 1))) | ((x) << (w - ((y) & (w - 1)))))
+#define ROTL(x, y) rc6_rotl((x), (y))
+#define ROTR(x, y) rc6_rotr((x), (y))
+
+static inline ut32 rc6_rotl(ut32 x, ut32 y) {
+	y &= (w - 1);
+	return y ? ((x << y) | (x >> (w - y))) : x;
+}
+
+static inline ut32 rc6_rotr(ut32 x, ut32 y) {
+	y &= (w - 1);
+	return y ? ((x >> y) | (x << (w - y))) : x;
+}
 
 struct rc6_state {
 	ut32 S[2 * r + 4];
@@ -106,13 +116,9 @@ static void rc6_decrypt(struct rc6_state *const state, const ut8 *inbuf, ut8 *ou
 	ut32 aux;
 	ut32 data[BLOCK_SIZE / 4];
 	int i;
-	int off = 0;
 
 	for (i = 0; i < BLOCK_SIZE / 4; i++) {
-		data[i] = (inbuf[off++] & 0xff);
-		data[i] |= ((inbuf[off++] & 0xff) << 8);
-		data[i] |= ((inbuf[off++] & 0xff) << 16);
-		data[i] |= ((inbuf[off++] & 0xff) << 24);
+		data[i] = rz_read_at_le32(inbuf, i * 4);
 	}
 
 	ut32 A = data[0], B = data[1], C = data[2], D = data[3];
