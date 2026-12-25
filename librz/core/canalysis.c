@@ -1585,7 +1585,18 @@ typedef struct {
 	bool argonly;
 	RzAnalysisFunction *fcn;
 	RzCore *core;
+	RzAnalysisRargCtx rarg;
+	int rarg_slots;
 } BlockRecurseCtx;
+
+static bool reg_set_all_clobbered(const int *reg_set, int slots) {
+	for (int i = 0; i < slots; i++) {
+		if (reg_set[i] != 2) {
+			return false;
+		}
+	}
+	return true;
+}
 
 static bool analysis_block_on_exit(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	int *cur_regset = rz_pvector_pop(&ctx->reg_set);
@@ -1605,6 +1616,9 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	if (rz_interrupt_is_breaked(core->intr)) {
 		return false;
 	}
+	if (ctx->argonly && (ctx->rarg.max_count <= 0 || ctx->count >= ctx->rarg.max_count)) {
+		return false;
+	}
 	if (bb->size < 1) {
 		return true;
 	}
@@ -1619,16 +1633,20 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	RzAnalysisFunction *fcn = ctx->fcn;
 	RzStackAddr sp = bb->sp_entry;
 	RzAnalysisSpTrack sp_track = { 0 };
+	const int op_mask = (ctx->argonly ? 0 : RZ_ANALYSIS_OP_MASK_ESIL) | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT;
 	ut64 pos = bb->addr;
 	while (pos < bb->addr + bb->size) {
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
-		RzAnalysisOp *op = rz_core_analysis_op(core, pos, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT);
+		if (ctx->argonly && (ctx->count >= ctx->rarg.max_count || reg_set_all_clobbered(reg_set, ctx->rarg_slots))) {
+			break;
+		}
+		RzAnalysisOp *op = rz_core_analysis_op(core, pos, op_mask);
 		if (!op) {
 			break;
 		}
-		rz_analysis_extract_rarg(core->analysis, op, fcn, reg_set, &ctx->count);
+		rz_analysis_extract_rarg_cached(core->analysis, op, fcn, &ctx->rarg, reg_set, &ctx->count);
 		if (!ctx->argonly) {
 			rz_analysis_extract_vars(core->analysis, fcn, op, sp);
 			if (sp != RZ_STACK_ADDR_INVALID) {
@@ -1642,9 +1660,8 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 			break;
 		}
 		if (optype == RZ_ANALYSIS_OP_TYPE_CALL) {
-			size_t i;
-			int max_count = fcn->cc ? rz_analysis_cc_max_arg(core->analysis, fcn->cc) : 0;
-			for (i = 0; i < max_count; i++) {
+			int max_count = ctx->rarg.max_count;
+			for (int i = 0; i < max_count && i < REG_SET_SIZE; i++) {
 				reg_set[i] = 2;
 			}
 		}
@@ -1660,7 +1677,18 @@ RZ_API void rz_core_recover_vars(RzCore *core, RzAnalysisFunction *fcn, bool arg
 	if (aopt->bb_max_size < 1) {
 		return;
 	}
-	BlockRecurseCtx ctx = { 0, { { 0 } }, argonly, fcn, core };
+	BlockRecurseCtx ctx = {
+		.count = 0,
+		.argonly = argonly,
+		.fcn = fcn,
+		.core = core,
+	};
+	rz_analysis_rarg_ctx_init(core->analysis, fcn, &ctx.rarg);
+	ctx.rarg_slots = RZ_MIN(ctx.rarg.max_count + (ctx.rarg.selfreg ? 1 : 0) + (ctx.rarg.errorreg ? 1 : 0), REG_SET_SIZE);
+	if (argonly && ctx.rarg.max_count <= 0) {
+		rz_analysis_rarg_ctx_fini(&ctx.rarg);
+		return;
+	}
 	rz_pvector_init(&ctx.reg_set, free);
 	int *reg_set = RZ_NEWS0(int, REG_SET_SIZE);
 	rz_pvector_push(&ctx.reg_set, reg_set);
@@ -1669,6 +1697,7 @@ RZ_API void rz_core_recover_vars(RzCore *core, RzAnalysisFunction *fcn, bool arg
 		rz_analysis_block_recurse_depth_first(first_bb, (RzAnalysisBlockCb)analysis_block_cb, (RzAnalysisBlockCb)analysis_block_on_exit, &ctx);
 	}
 	rz_pvector_fini(&ctx.reg_set);
+	rz_analysis_rarg_ctx_fini(&ctx.rarg);
 }
 
 static bool analysis_path_exists(RzCore *core, ut64 from, ut64 to, RzList /*<RzAnalysisBlock *>*/ *bbs, int depth, HtUP *state, HtUP *avoid) {
@@ -4177,6 +4206,17 @@ static void core_analysis_using_plugins(RzCore *core) {
 	rz_iterator_fini(&it);
 }
 
+static bool fcn_has_reg_var(const RzAnalysisFunction *fcn) {
+	void **it;
+	rz_pvector_foreach (&fcn->vars, it) {
+		const RzAnalysisVar *var = *it;
+		if (var && var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void core_analysis_analyze_local_var_and_arg(RzCore *core) {
 	RzList *fcns = rz_analysis_function_list(core->analysis);
 	RzAnalysisFunction *fcni;
@@ -4185,14 +4225,11 @@ static void core_analysis_analyze_local_var_and_arg(RzCore *core) {
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
-		RzList *list = rz_analysis_var_list(fcni, RZ_ANALYSIS_VAR_STORAGE_REG);
-		if (!rz_list_empty(list)) {
-			rz_list_free(list);
+		if (fcn_has_reg_var(fcni)) {
 			continue;
 		}
 		// extract only reg based var here
 		rz_core_recover_vars(core, fcni, true);
-		rz_list_free(list);
 	}
 }
 
