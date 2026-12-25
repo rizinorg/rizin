@@ -1162,6 +1162,168 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+bool test_rz_bin_pe_base_reloc_patching(void) {
+	size_t pe_sz = 0;
+	ut8 *orig_pe = (ut8 *)rz_file_slurp("bins/pe/cpp-msvc-x86.exe", &pe_sz);
+	mu_assert_notnull(orig_pe, "slurp cpp-msvc-x86.exe");
+	mu_assert_true(pe_sz >= 0x19000, "cpp-msvc-x86.exe size");
+
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	// 1. Write-through mode: patched overlay exposes relocated bytes while writes propagate to base buf.
+	RzBuffer *wt_buf = rz_buf_new_with_bytes(orig_pe, pe_sz);
+	mu_assert_notnull(wt_buf, "write-through buffer");
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0x20000000, 0, false);
+	opt.filename = "bins/pe/cpp-msvc-x86.exe";
+	opt.obj_opts.patch_relocs = true;
+	RzBinFile *bf = rz_bin_open_buf(bin, wt_buf, &opt);
+	mu_assert_notnull(bf, "open rebased pe");
+	RzBinVirtualFile *patched = rz_bin_object_get_virtual_file(bf->o, "patched");
+	mu_assert_notnull(patched, "patched vfile exists");
+
+	ut32 val32 = 0;
+	mu_assert_true(rz_buf_read_le32_at(wt_buf, 0x404, &val32), "read base reloc dword");
+	mu_assert_eq(val32, 0x0041216c, "base buffer remains unpatched");
+	mu_assert_true(rz_buf_read_le32_at(patched->buf, 0x404, &val32), "read patched reloc dword");
+	mu_assert_eq(val32, 0x2001216c, "patched overlay exposes rebased dword");
+
+	mu_assert_true(rz_buf_write_le32_at(patched->buf, 0x400, 0xdeadbeefU), "write through patched overlay");
+	mu_assert_true(rz_buf_read_le32_at(wt_buf, 0x400, &val32), "read propagated write from base buf");
+	mu_assert_eq(val32, 0xdeadbeefU, "WRITE_MODE_THROUGH propagates writes to underlying buffer");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(wt_buf);
+
+	// 2. delta == 0 does not permanently latch relocs_patched.
+	RzBuffer *zero_buf = rz_buf_new_with_bytes(orig_pe, pe_sz);
+	mu_assert_notnull(zero_buf, "delta=0 buffer");
+	rz_bin_options_init(&opt, -1, 0x00400000, 0, false);
+	opt.filename = "bins/pe/cpp-msvc-x86.exe";
+	opt.obj_opts.patch_relocs = true;
+	bf = rz_bin_open_buf(bin, zero_buf, &opt);
+	mu_assert_notnull(bf, "open default-base pe");
+	mu_assert_null(rz_bin_object_get_virtual_file(bf->o, "patched"), "no patched vfile when delta == 0");
+
+	bf->o->baddr_shift = 0x1fc00000;
+	RzPVector *vfiles = bf->o->plugin->virtual_files(bf);
+	mu_assert_notnull(vfiles, "virtual_files after non-zero delta");
+	mu_assert_eq(rz_pvector_len(vfiles), 1, "patched vfile created after prior delta == 0");
+	RzBinVirtualFile *late_vf = rz_pvector_at(vfiles, 0);
+	mu_assert_true(rz_buf_read_le32_at(late_vf->buf, 0x404, &val32), "read late-patched dword");
+	mu_assert_eq(val32, 0x2001216c, "late-patched dword rebased cleanly");
+	rz_pvector_free(vfiles);
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(zero_buf);
+
+	// 3. HIGH, LOW, HIGHADJ (with parameter-slot consumption), cross-block/EOF HIGHADJ, and BSS/OOB bounds.
+	ut8 *mut_pe = malloc(pe_sz);
+	mu_assert_notnull(mut_pe, "alloc mutated pe");
+	memcpy(mut_pe, orig_pe, pe_sz);
+
+	// Seed known target bytes in .text (paddr 0x400, RVA 0x1000) and .data (paddr 0x17600, RVA 0x19000).
+	rz_write_le16(mut_pe + 0x400, 0x0041); // HIGH target
+	rz_write_le16(mut_pe + 0x402, 0x1234); // LOW target
+	rz_write_le32(mut_pe + 0x404, 0x11223344U); // Sentinel: must not be touched by HIGHADJ param 0x3004
+	rz_write_le16(mut_pe + 0x408, 0x0041); // HIGHADJ target (positive param + carry)
+	rz_write_le16(mut_pe + 0x40a, 0x0041); // HIGHADJ target (negative param)
+	rz_write_le16(mut_pe + 0x40c, 0x5566); // Untouched target for unsupported type / truncated HIGHADJ
+	rz_write_le32(mut_pe + 0x17600, 0x00410000U); // Valid .data HIGHLOW target
+	rz_write_le16(mut_pe + 0x17ffe, 0xbeef); // Last 2 bytes of .data raw size (straddled by 0x199fe)
+
+	// Overwrite .reloc (paddr 0x18000) with 3 compact blocks totaling 52 bytes.
+	ut8 *rel = mut_pe + 0x18000;
+	// Block 1: page_rva = 0x1000 (.text), 8 entries (24 bytes)
+	rz_write_le32(rel + 0, 0x00001000U);
+	rz_write_le32(rel + 4, 24);
+	rz_write_le16(rel + 8, 0x1000); // HIGH @ +0x000
+	rz_write_le16(rel + 10, 0x2002); // LOW @ +0x002
+	rz_write_le16(rel + 12, 0x4008); // HIGHADJ @ +0x008
+	rz_write_le16(rel + 14, 0x3004); // HIGHADJ param (+0x3004; upper nibble 3 must NOT act as HIGHLOW)
+	rz_write_le16(rel + 16, 0x400a); // HIGHADJ @ +0x00a
+	rz_write_le16(rel + 18, 0xf000); // HIGHADJ param (-0x1000)
+	rz_write_le16(rel + 20, 0x900c); // Unsupported type 9 @ +0x00c
+	rz_write_le16(rel + 22, 0x400c); // Truncated HIGHADJ at end of Block 1 (must not eat Block 2)
+
+	// Block 2: page_rva = 0x19000 (.data, raw size 0xa00, vsize 0x2000), 4 entries (16 bytes)
+	rz_write_le32(rel + 24, 0x00019000U);
+	rz_write_le32(rel + 28, 16);
+	rz_write_le16(rel + 32, 0x3000); // Valid HIGHLOW @ 0x19000 (proves Block 1 didn't consume it)
+	rz_write_le16(rel + 34, 0x3a00); // BSS OOB HIGHLOW @ 0x19a00 (would clobber paddr 0x18000)
+	rz_write_le16(rel + 36, 0x39fe); // Straddling raw-end HIGHLOW @ 0x199fe (0x9fe + 4 > 0xa00)
+	rz_write_le16(rel + 38, 0x0000); // ABSOLUTE padding
+
+	// Block 3: page_rva = 0x90000000 (unmapped / past EOF), 2 entries (12 bytes)
+	rz_write_le32(rel + 40, 0x90000000U);
+	rz_write_le32(rel + 44, 12);
+	rz_write_le16(rel + 48, 0x3000); // OOB HIGHLOW past EOF
+	rz_write_le16(rel + 50, 0x4000); // Truncated HIGHADJ at end of table (i + 1 >= n)
+
+	// Update DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_BASERELOC].Size = 52
+	ut32 e_lfanew = rz_read_le32(mut_pe + 0x3c);
+	rz_write_le32(mut_pe + e_lfanew + 0xa4, 52);
+
+	RzBuffer *mut_buf = rz_buf_new_with_bytes(mut_pe, pe_sz);
+	free(mut_pe);
+	mu_assert_notnull(mut_buf, "mutated pe buffer");
+
+	// Rebase from ImageBase 0x00400000 to 0x20005678 => delta = 0x1fc05678
+	rz_bin_options_init(&opt, -1, 0x20005678, 0, false);
+	opt.filename = "bins/pe/cpp-msvc-x86.exe";
+	opt.obj_opts.patch_relocs = true;
+	bf = rz_bin_open_buf(bin, mut_buf, &opt);
+	mu_assert_notnull(bf, "open mutated pe");
+	patched = rz_bin_object_get_virtual_file(bf->o, "patched");
+	mu_assert_notnull(patched, "mutated pe patched vfile");
+	mu_assert_eq(rz_buf_size(patched->buf), pe_sz, "OOB relocs do not extend patched buffer size");
+
+	ut16 val16 = 0;
+	mu_assert_true(rz_buf_read_le16_at(patched->buf, 0x400, &val16), "read HIGH");
+	mu_assert_eq(val16, 0x2001, "IMAGE_REL_BASED_HIGH applied");
+	mu_assert_true(rz_buf_read_le16_at(patched->buf, 0x402, &val16), "read LOW");
+	mu_assert_eq(val16, 0x68ac, "IMAGE_REL_BASED_LOW applied");
+	mu_assert_true(rz_buf_read_le32_at(patched->buf, 0x404, &val32), "read sentinel");
+	mu_assert_eq(val32, 0x11223344U, "HIGHADJ parameter word 0x3004 not parsed as HIGHLOW entry");
+	mu_assert_true(rz_buf_read_le16_at(patched->buf, 0x408, &val16), "read HIGHADJ carry");
+	mu_assert_eq(val16, 0x2002, "IMAGE_REL_BASED_HIGHADJ positive param with carry");
+	mu_assert_true(rz_buf_read_le16_at(patched->buf, 0x40a, &val16), "read HIGHADJ negative");
+	mu_assert_eq(val16, 0x2001, "IMAGE_REL_BASED_HIGHADJ negative signed param");
+	mu_assert_true(rz_buf_read_le16_at(patched->buf, 0x40c, &val16), "read untouched slot");
+	mu_assert_eq(val16, 0x5566, "unsupported type and truncated HIGHADJ leave target untouched");
+	mu_assert_true(rz_buf_read_le32_at(patched->buf, 0x17600, &val32), "read .data HIGHLOW");
+	mu_assert_eq(val32, 0x20015678U, "Block 2 first entry still applied after Block 1 trailing HIGHADJ");
+	mu_assert_true(rz_buf_read_le16_at(patched->buf, 0x17ffe, &val16), "read .data tail");
+	mu_assert_eq(val16, 0xbeef, "section-straddling reloc skipped");
+	mu_assert_true(rz_buf_read_le32_at(patched->buf, 0x18000, &val32), "read .reloc start");
+	mu_assert_eq(val32, 0x00001000U, "BSS reloc at .data+0xa00 does not clobber .reloc");
+
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(mut_buf);
+
+	// 3. Real ABSOLUTE-only relocation table (standard.exe) and empty BASERELOC (aslr.dll) must drop patched vfile.
+	rz_bin_options_init(&opt, -1, 0x20000000, 0, false);
+	opt.obj_opts.patch_relocs = true;
+	bf = rz_bin_open(bin, "bins/pe/standard.exe", &opt);
+	mu_assert_notnull(bf, "open standard.exe");
+	mu_assert_null(rz_bin_object_get_virtual_file(bf->o, "patched"),
+		"ABSOLUTE-only reloc table leaves patched vfile uncreated");
+	rz_bin_file_delete(bin, bf);
+
+	bf = rz_bin_open(bin, "bins/pe/aslr.dll", &opt);
+	mu_assert_notnull(bf, "open aslr.dll");
+	mu_assert_null(rz_bin_object_get_virtual_file(bf->o, "patched"),
+		"empty BASERELOC directory does not parse DOS header or create patched vfile");
+	rz_bin_file_delete(bin, bf);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	free(orig_pe);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1341,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_pe_base_reloc_patching);
 	return tests_passed != tests_run;
 }
 
