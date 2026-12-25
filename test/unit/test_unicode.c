@@ -35,8 +35,39 @@ bool test_undefined_ranges_bitmap_is_synced(void) {
 	mu_end;
 }
 
+bool test_unicode_fullwidth_and_strncols(void) {
+	mu_assert_false(rz_unicode_code_point_is_fullwidth(0x0041), "ASCII is not fullwidth");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0x1100), "Hangul Jamo start");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0x115f), "Hangul Jamo end");
+	mu_assert_false(rz_unicode_code_point_is_fullwidth(0x1160), "after Hangul Jamo");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0x2329), "0x2329");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0x232a), "0x232a");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0x3000), "CJK space");
+	mu_assert_false(rz_unicode_code_point_is_fullwidth(0x303f), "0x303f excluded");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0xac00), "Hangul syllable");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0xf900), "CJK compat ideograph");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0xfe10), "vertical form");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0xfe30), "CJK compat form");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0xff00), "fullwidth form");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0xffe0), "fullwidth symbol");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0x20000), "SIP ideograph");
+	mu_assert_true(rz_unicode_code_point_is_fullwidth(0x30000), "TIP ideograph");
+	mu_assert_false(rz_unicode_code_point_is_fullwidth(0x40000), "above TIP");
+
+	mu_assert_eq(rz_utf8_strncols(NULL, 4), 0, "strncols NULL");
+	mu_assert_eq(rz_utf8_strncols((const ut8 *)"abc", 0), 0, "strncols maxlen 0");
+	mu_assert_eq(rz_utf8_strncols((const ut8 *)"a\xe3\x80\x80", 4), 3, "strncols ascii+fullwidth");
+	mu_assert_eq(rz_utf8_strncols((const ut8 *)"ab", 10), 2, "strncols NUL termination");
+	mu_assert_eq(rz_utf8_strncols((const ut8 *)"\xff\x80"
+						   "a",
+			     3),
+		2, "strncols invalid lead+cont+ascii");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_undefined_ranges_bitmap_is_synced);
+	mu_run_test(test_unicode_fullwidth_and_strncols);
 	return tests_passed != tests_run;
 }
 

@@ -140,6 +140,53 @@ bool test_canvas_lines(void) {
 	mu_end;
 }
 
+bool test_canvas_truncated_utf8_at_eol(void) {
+	RzCons *cons = rz_cons_new();
+	RzConsCanvas *c = rz_cons_canvas_new(4, 1, cons);
+	mu_assert_notnull(c, "Canvas should be created");
+	// Fill row 0 to its exact allocation size (blen == bsize) ending in a
+	// 2-byte UTF-8 lead byte so ASan catches any 1-byte over-read.
+	c->blen[0] = c->bsize[0];
+	memset(c->b[0], 'A', c->bsize[0]);
+	c->b[0][c->bsize[0] - 1] = (char)0xc2;
+	char *res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas string should not be null");
+	free(res);
+	// Also exercise fullwidth UTF-8 character handling in canvas write/render.
+	rz_cons_canvas_clear(c);
+	rz_cons_canvas_gotoxy(c, 0, 0);
+	rz_cons_canvas_write(c, "\xe3\x80\x80");
+	// Move to column 1 (middle of a 2-column fullwidth char) to hit w > rem_cols.
+	rz_cons_canvas_gotoxy(c, 1, 0);
+	rz_cons_canvas_write(c, "a");
+	res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas fullwidth string should not be null");
+	free(res);
+
+	// Writing over a row containing an invalid UTF-8 byte hits sz == 0 in canvas_utf8_cols_to_bytes.
+	rz_cons_canvas_clear(c);
+	c->b[0][0] = (char)0xc2;
+	c->b[0][1] = 'B';
+	c->blen[0] = 2;
+	rz_cons_canvas_gotoxy(c, 1, 0);
+	rz_cons_canvas_write(c, "XYZ012345");
+	res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas invalid utf8 overwrite should not be null");
+	free(res);
+
+	// Multi-line write exercises the newline cursor reset branch in rz_cons_canvas_write.
+	rz_cons_canvas_resize(c, 4, 3);
+	rz_cons_canvas_gotoxy(c, 1, 0);
+	rz_cons_canvas_write(c, "A\nB\n");
+	res = rz_cons_canvas_to_string(c);
+	mu_assert_notnull(res, "Canvas multiline string should not be null");
+	free(res);
+
+	rz_cons_canvas_free(c);
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_canvas_new_free);
 	mu_run_test(test_canvas_write_tostring);
@@ -148,6 +195,7 @@ bool all_tests() {
 	mu_run_test(test_canvas_fill);
 	mu_run_test(test_canvas_box);
 	mu_run_test(test_canvas_lines);
+	mu_run_test(test_canvas_truncated_utf8_at_eol);
 	return tests_passed != tests_run;
 }
 

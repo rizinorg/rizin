@@ -63,14 +63,26 @@ bool test_rz_run_blank_command(void) {
 	mu_assert_false(rz_run_parseline(rp, "arg1=!  "), "blank ! command with spaces");
 	mu_assert_false(rz_run_parseline(rp, "arg1=` `"), "blank backtick command");
 	mu_assert_false(rz_run_parseline(rp, "arg2=:! "), "blank :! command");
+	mu_assert_false(rz_run_parseline(rp, "arg1=@-1@A"), "negative @<num>@ rejected");
+	mu_assert_false(rz_run_parseline(rp, "arg1=@0@A"), "zero @<num>@ rejected");
+	mu_assert_false(rz_run_parseline(rp, "arg1=@999999999999999999999999@A"), "overflow @<num>@ rejected");
+	mu_assert_false(rz_run_parseline(rp, "arg1=@4xAB"), "missing closing @ rejected");
+	mu_assert_true(rz_run_parseline(rp, "arg1=@4@AB"), "valid @<num>@ accepted");
+	mu_assert_streq(rp->_args[1], "ABAB", "valid @4@AB expanded");
+	mu_assert_false(rz_run_parseline(rp, "arg1=:zzzz"), "invalid hexpair rejected without leak");
+	mu_assert_true(rz_run_parseline(rp, "arg1=``"), "empty backticks accepted");
+	mu_assert_streq(rp->_args[1], "", "empty backticks produce empty arg");
 	rz_run_free(rp);
 	mu_end;
 }
 
 int all_tests() {
 	mu_run_test(test_rz_run_profile_parse);
-	mu_run_test(test_rz_run_profile);
 	mu_run_test(test_rz_run_blank_command);
+	if (tests_passed != tests_run) {
+		return 1;
+	}
+	mu_run_test(test_rz_run_profile);
 	return tests_passed != tests_run;
 }
 

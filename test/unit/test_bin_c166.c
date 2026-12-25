@@ -62,9 +62,26 @@ static bool test_c166_short_slot_at_end(void) {
 	mu_end;
 }
 
+static bool test_c166_empty_buffer(void) {
+	RzBuffer *buf = rz_buf_new_with_bytes((const ut8 *)"", 0);
+	mu_assert_notnull(buf, "buffer");
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "bin");
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.pluginname = "c166";
+	opt.filename = "c166_empty";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_null(bf, "empty c166 buffer rejected without OOB read");
+	rz_bin_free(bin);
+	rz_buf_free(buf);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_c166_vector_table_end);
 	mu_run_test(test_c166_short_slot_at_end);
+	mu_run_test(test_c166_empty_buffer);
 	return tests_passed != tests_run;
 }
 

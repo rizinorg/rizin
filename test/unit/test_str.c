@@ -476,6 +476,29 @@ bool test_rz_str_utf8_ansi_cols(void) {
 				    "2");
 	mu_assert_eq(len, 7, "len(ascii + 4 byte utf-8 counted as 1 char)");
 
+	// 3-byte and 4-byte fullwidth characters occupy 2 columns each.
+	mu_assert_eq(rz_str_utf8_cols(NULL), 0, "rz_str_utf8_cols(NULL)");
+	mu_assert_eq(rz_str_utf8_ansi_cols(NULL), 0, "rz_str_utf8_ansi_cols(NULL)");
+	mu_assert_eq(rz_str_utf8_cols("a\xe3\x80\x80"), 3, "rz_str_utf8_cols ascii + 3 byte fullwidth");
+	mu_assert_eq(rz_str_utf8_ansi_cols("a\xc2"), 2, "rz_str_utf8_ansi_cols truncated utf8");
+	mu_assert_null(rz_str_newlen(NULL, 1), "rz_str_newlen NULL positive len");
+	mu_assert_null(rz_str_newlen("abc", -1), "rz_str_newlen negative len");
+
+	len = rz_str_utf8_ansi_cols("a\xe3\x80\x80");
+	mu_assert_eq(len, 3, "len(ascii + 3 byte fullwidth)");
+
+	len = rz_str_utf8_ansi_cols("a\xf0\xa0\x80\x80");
+	mu_assert_eq(len, 3, "len(ascii + 4 byte fullwidth)");
+
+	char *cropped = rz_str_ansi_crop("ab\xc2", 0, 0, 10, 1);
+	mu_assert_notnull(cropped, "cropped truncated utf8");
+	free(cropped);
+	cropped = rz_str_ansi_crop("a\xe3\x80\x80"
+				   "b",
+		0, 0, 10, 1);
+	mu_assert_notnull(cropped, "cropped fullwidth utf8");
+	free(cropped);
+
 	mu_end;
 }
 

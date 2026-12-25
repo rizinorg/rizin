@@ -154,7 +154,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				rz_strbuf_append(res, "<hr />");
 				ptr++;
 				esc = 0;
-				str = ptr;
+				str = ptr + 1;
 				continue;
 			} else if (!strncmp(ptr, "48;5;", 5) || !strncmp(ptr, "48;2;", 5)) {
 				const char *end = strchr(ptr, 'm');

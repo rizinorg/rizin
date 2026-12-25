@@ -18,7 +18,9 @@ static bool is_c166_buffer(RzBuffer *buf) {
 }
 
 static bool check_vector(const ut8 *buf, ut64 size) {
-	(void)size;
+	if (size < 1) {
+		return false;
+	}
 	const ut8 c = rz_read_le8(buf);
 	if (!c || c != 0xFA) {
 		return false; // Not a jmp
