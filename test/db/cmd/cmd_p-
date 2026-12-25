@@ -264,3 +264,53 @@ EXPECT=<<EOF
 }
 EOF
 RUN
+
+NAME=p-j in_functions from basic blocks
+FILE=malloc://0x1000
+CMDS=<<EOF
+e hex.cols=0
+e search.in=range
+e search.from=0x400
+e search.to=0x800
+af+ before @ 0x300
+afb+ 0x300 0x300 0x200
+af+ split @ 0x500
+afb+ 0x500 0x500 0x10
+afb+ 0x500 0x700 0x10
+p-j 4~{}
+EOF
+EXPECT=<<EOF
+{
+  "from": 1024,
+  "to": 2048,
+  "blocksize": 256,
+  "blocks": [
+    {
+      "offset": 1024,
+      "size": 256,
+      "in_functions": 1,
+      "perm": "rwx"
+    },
+    {
+      "offset": 1280,
+      "size": 256,
+      "flags": 1,
+      "functions": 1,
+      "in_functions": 1,
+      "perm": "rwx"
+    },
+    {
+      "offset": 1536,
+      "size": 256,
+      "perm": "rwx"
+    },
+    {
+      "offset": 1792,
+      "size": 256,
+      "in_functions": 1,
+      "perm": "rwx"
+    }
+  ]
+}
+EOF
+RUN
