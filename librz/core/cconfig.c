@@ -3740,7 +3740,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETI("zoom.from", 0, "Zoom start address");
 	SETI("zoom.maxsz", 512, "Zoom max size of block");
 	SETI("zoom.to", 0, "Zoom end address");
-	n = NODECB("zoom.in", "io.map", &cb_zoom_in);
+	n = NODECB("zoom.in", "io.maps", &cb_zoom_in);
 	SETDESC(n, "Specify  boundaries for zoom");
 	SETOPTIONS(n, "raw", "block",
 		"bin.section", "bin.sections", "bin.sections.rwx", "bin.sections.r", "bin.sections.rw", "bin.sections.rx", "bin.sections.wx", "bin.sections.x",

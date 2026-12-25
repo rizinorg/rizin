@@ -2026,7 +2026,7 @@ commands:
     summary: Blocks information representation as a histogram
     subcommands:
       - name: p=
-        summary: Show a vertical histogram of bytes in current block
+        summary: Show a vertical histogram of bytes
         cname: print_equal
         args:
           - name: blocks
@@ -2275,9 +2275,18 @@ commands:
             optional: true
       - name: p==
         summary: Blocks information representation as a horizontal histogram
+        details:
+          - name: Range
+            entries:
+              - text: "p==e"
+                comment: "Show all the mapped data, without the gaps between the maps"
+              - text: "p==e @e:zoom.in=io.map"
+                comment: "Show only the map at the current offset"
+              - text: "p==e @e:zoom.from=0x1000,zoom.to=0x8000"
+                comment: "Show only the given address range"
         subcommands:
           - name: p==
-            summary: Show a horizontal histogram of bytes in current block
+            summary: Show a horizontal histogram of bytes
             cname: print_equal_equal
             args:
               - name: blocks
@@ -2290,7 +2299,7 @@ commands:
                 type: RZ_CMD_ARG_TYPE_RZNUM
                 optional: true
           - name: p==v
-            summary: Show a visual horizontal histogram of bytes in current block
+            summary: Show a visual horizontal histogram of bytes
             cname: print_equal_equal_visual
             args: []
           - name: p==0

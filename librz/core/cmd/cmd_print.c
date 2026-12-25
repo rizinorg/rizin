@@ -4940,20 +4940,114 @@ RZ_IPI RzCmdStatus rz_print_equal_d_handler(RzCore *core, int argc, const char *
 	return RZ_CMD_STATUS_OK;
 }
 
+typedef struct core_block_span_t {
+	ut64 addr;
+	ut64 size;
+	ut64 pos; ///< Sum of the sizes of the spans before this one
+} CoreBlockSpan;
+
+/**
+ * The blocks are laid over the spans as if there were no gaps between them.
+ */
 typedef struct core_block_range_t {
 	ut64 from;
-	ut64 to;
 	ut64 totalsize;
 	int nblocks;
 	st64 blocksize;
 	int skipblocks;
+	size_t nspans;
+	CoreBlockSpan spans[]; ///< Sorted by address, never overlapping
 } CoreBlockRange;
+
+#define SPAN_POS_CMP(x, span) ((x) < (span).pos ? -1 : 1)
+
+static const CoreBlockSpan *block_range_span_at(const CoreBlockRange *brange, ut64 pos) {
+	size_t i;
+	rz_array_upper_bound(brange->spans, brange->nspans, pos, i, SPAN_POS_CMP);
+	return &brange->spans[i - 1];
+}
+
+// Address of the byte at pos, counting only the bytes inside of the spans
+static ut64 block_range_addr(const CoreBlockRange *brange, ut64 pos) {
+	const CoreBlockSpan *span = block_range_span_at(brange, pos);
+	return span->addr + (pos - span->pos);
+}
+
+static ut64 block_addr(const CoreBlockRange *brange, ut64 block) {
+	return block_range_addr(brange, block * brange->blocksize);
+}
+
+static ut64 histogram_block_addr(void *user, ut64 index) {
+	return block_addr(user, index);
+}
+
+static void block_read(RzCore *core, const CoreBlockRange *brange, ut64 block, ut8 *buf) {
+	ut64 pos = block * brange->blocksize;
+	ut64 left = brange->blocksize;
+	while (left > 0) {
+		const CoreBlockSpan *span = block_range_span_at(brange, pos);
+		ut64 off = pos - span->pos;
+		ut64 len = off < span->size ? RZ_MIN(left, span->size - off) : left;
+		// it fails on a partial read too, but the readable part is still set
+		memset(buf, core->io->Oxff, len);
+		rz_io_read_at_mapped(core->io, span->addr + off, buf, len);
+		pos += len;
+		buf += len;
+		left -= len;
+	}
+}
+
+static int boundary_addr_cmp(const void *a, const void *b, void *user) {
+	const RzIOMap *ma = a;
+	const RzIOMap *mb = b;
+	return RZ_NUM_CMP(ma->itv.addr, mb->itv.addr);
+}
+
+static CoreBlockRange *block_range_set_spans(RZ_OWN CoreBlockRange *brange, RzList /*<RzIOMap *>*/ *boundaries) {
+	size_t size = sizeof(CoreBlockRange) + rz_list_length(boundaries) * sizeof(CoreBlockSpan);
+	CoreBlockRange *res = realloc(brange, size);
+	if (!res) {
+		free(brange);
+		return NULL;
+	}
+	res->nspans = 0;
+	res->totalsize = 0;
+	rz_list_sort(boundaries, boundary_addr_cmp, NULL);
+	RzListIter *iter;
+	RzIOMap *map;
+	rz_list_foreach (boundaries, iter, map) {
+		CoreBlockSpan *last = res->nspans ? &res->spans[res->nspans - 1] : NULL;
+		if (last && map->itv.addr - last->addr <= last->size) {
+			// overlaps or touches the previous one
+			last->size = RZ_MAX(last->size, map->itv.addr - last->addr + map->itv.size);
+			continue;
+		}
+		res->spans[res->nspans++] = (CoreBlockSpan){ .addr = map->itv.addr, .size = map->itv.size };
+	}
+	for (size_t i = 0; i < res->nspans; i++) {
+		res->spans[i].pos = res->totalsize;
+		res->totalsize += res->spans[i].size;
+	}
+	res->from = res->spans[0].addr;
+	return res;
+}
+
+static RzList /*<RzIOMap *>*/ *block_range_boundaries(RzCore *core) {
+	const char *in = rz_config_get(core->config, "zoom.in");
+	if (!rz_config_get_b(core->config, "io.va") && rz_str_startswith(in, "io.map")) {
+		// the maps are virtual, without io.va the file is read directly
+		ut64 from = rz_config_get_i(core->config, "zoom.from");
+		ut64 to = rz_config_get_i(core->config, "zoom.to");
+		return rz_core_get_boundaries_raw(core, (RzInterval){ from, to - from });
+	}
+	return rz_core_get_boundaries_select(core, "zoom.from", "zoom.to", "zoom.in");
+}
 
 static CoreBlockRange *calculate_blocks_range(RzCore *core, ut64 from, ut64 to, ut64 totalsize, int nblocks, int skipblocks) {
 	if (nblocks == 0) {
 		return NULL;
 	}
-	CoreBlockRange *brange = RZ_NEW0(CoreBlockRange);
+	CoreBlockRange *brange = calloc(1, sizeof(CoreBlockRange) + sizeof(CoreBlockSpan));
 	if (!brange) {
 		return NULL;
 	}
@@ -4984,24 +5078,24 @@ static CoreBlockRange *calculate_blocks_range(RzCore *core, ut64 from, ut64 to, 
 	st64 blocksize = core->blocksize;
 	// If we are not in the debug mode - use only current mapped ranges
 	if (!rz_config_get_b(core->config, "cfg.debug")) {
-		RzList *boundaries = rz_core_get_boundaries_select(core, "zoom.from", "zoom.to", "zoom.in");
+		RzList *boundaries = block_range_boundaries(core);
 		if (!boundaries) {
 			free(brange);
 			return NULL;
 		}
-		RzIOMap *map = rz_list_first_val(boundaries);
-		if (map) {
-			brange->from = map->itv.addr;
-			RzIOMap *m;
-			RzListIter *iter;
-			rz_list_foreach (boundaries, iter, m) {
-				brange->to = rz_itv_end(m->itv);
-			}
-			brange->totalsize = brange->to - brange->from;
-		} else {
+		if (rz_list_empty(boundaries)) {
 			brange->from = core->offset;
+		} else {
+			brange = block_range_set_spans(brange, boundaries);
 		}
 		rz_list_free(boundaries);
+		if (!brange) {
+			return NULL;
+		}
+	}
+	if (!brange->nspans) {
+		brange->spans[0] = (CoreBlockSpan){ .addr = brange->from, .size = brange->totalsize };
+		brange->nspans = 1;
 	}
 	if (nblocks < 1) {
 		ut64 n = brange->totalsize / blocksize;
@@ -5094,35 +5188,46 @@ static bool if_aop_match_hist_type(RzAnalysisOp *op, CoreAnalysisHistogramType t
 
 // Counts all analysis metainformation units per block
 static ut8 *analysis_stats_histogram_data(RzCore *core, CoreBlockRange *brange) {
+	if (brange->blocksize < 1) {
+		return NULL;
+	}
 	ut8 *data = calloc(1, brange->nblocks);
 	if (!data) {
 		RZ_LOG_ERROR("core: Failed to allocate memory\n");
 		return NULL;
 	}
-	// FIXME: Should we just use the value from brange instead?
-	ut64 to = brange->from + (brange->blocksize * brange->nblocks) - 1;
-	if (to < brange->from) {
-		free(data);
-		return NULL;
+	ut64 pos = 0;
+	const ut64 end = (ut64)brange->blocksize * brange->nblocks;
+	while (pos < end) {
+		const CoreBlockSpan *span = block_range_span_at(brange, pos);
+		const size_t first = pos / brange->blocksize;
+		const ut64 used = pos % brange->blocksize;
+		ut64 len = RZ_MIN(end, span->pos + span->size) - pos;
+		if (used) {
+			// finish the block shared with the previous span
+			len = RZ_MIN(len, brange->blocksize - used);
+		}
+		ut64 addr = block_range_addr(brange, pos);
+		RzCoreAnalysisStats *as = rz_core_analysis_get_stats(core, addr, addr + len - 1, brange->blocksize);
+		if (!as) {
+			free(data);
+			return NULL;
+		}
+		for (size_t i = 0; i < rz_vector_len(&as->blocks); i++) {
+			int value = data[first + i];
+			RzCoreAnalysisStatsItem *block = rz_vector_index_ptr(&as->blocks, i);
+			value += block->functions;
+			value += block->in_functions;
+			value += block->comments;
+			value += block->symbols;
+			value += block->flags;
+			value += block->strings;
+			value += block->blocks;
+			data[first + i] = RZ_MIN(255, value);
+		}
+		rz_core_analysis_stats_free(as);
+		pos += len;
 	}
-	RzCoreAnalysisStats *as = rz_core_analysis_get_stats(core, brange->from, to, brange->blocksize);
-	if (!as) {
-		free(data);
-		return NULL;
-	}
-	for (size_t i = 0; i < RZ_MIN(brange->nblocks, rz_vector_len(&as->blocks)); i++) {
-		int value = 0;
-		RzCoreAnalysisStatsItem *block = rz_vector_index_ptr(&as->blocks, i);
-		value += block->functions;
-		value += block->in_functions;
-		value += block->comments;
-		value += block->symbols;
-		value += block->flags;
-		value += block->strings;
-		value += block->blocks;
-		data[i] = RZ_MIN(255, value);
-	}
-	rz_core_analysis_stats_free(as);
 	return data;
 }
 
@@ -5137,16 +5242,17 @@ static ut8 *analysis_histogram_data(RzCore *core, CoreBlockRange *brange, CoreAn
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
-		ut64 off = brange->from + (i + brange->skipblocks) * brange->blocksize;
+		ut64 pos = (i + brange->skipblocks) * brange->blocksize;
 		for (j = 0; j < brange->blocksize; j++) {
+			ut64 addr = block_range_addr(brange, pos + j);
 			if (hist_type == HISTOGRAM_ANALYSIS_BASIC_BLOCKS) {
-				RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, off + j, 0);
+				RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, 0);
 				if (fcn) {
 					data[i] = rz_pvector_len(fcn->bbs);
 				}
 				continue;
 			}
-			RzAnalysisOp *op = rz_core_analysis_op(core, off + j, RZ_ANALYSIS_OP_MASK_BASIC);
+			RzAnalysisOp *op = rz_core_analysis_op(core, addr, RZ_ANALYSIS_OP_MASK_BASIC);
 			if (op) {
 				if (op->size < 1) {
 					// do nothing
@@ -5188,7 +5294,7 @@ static RzHistogramOptions default_histogram_opts(RzConfig *config, RzConsPrintab
 	};
 }
 
-static bool print_histogram(RzCore *core, RZ_NONNULL RzHistogramOptions *opts, const ut8 *data, int width, int step, bool vertical) {
+static bool print_histogram(RzCore *core, RZ_NONNULL RzHistogramOptions *opts, const ut8 *data, CoreBlockRange *brange, bool vertical) {
 	bool hex_offset = rz_config_get_i(core->config, "hex.offset");
 	core->print->num = core->num;
 	if (hex_offset) {
@@ -5227,12 +5333,14 @@ static bool print_histogram(RzCore *core, RZ_NONNULL RzHistogramOptions *opts, c
 	if (opts->cols == 0) {
 		opts->cols = hist_cols;
 	}
-	if (opts->blocksize == 0 && step > 0) {
-		opts->blocksize = (ut64)step;
+	if (opts->blocksize == 0 && brange->blocksize > 0) {
+		opts->blocksize = brange->blocksize;
 	}
+	opts->addr_cb = histogram_block_addr;
+	opts->addr_user = brange;
 	RzStrBuf *strbuf = vertical
-		? rz_histogram_vertical(opts, data, width, step)
-		: rz_histogram_horizontal(opts, data, width, hist_rows);
+		? rz_histogram_vertical(opts, data, brange->nblocks, brange->blocksize)
+		: rz_histogram_horizontal(opts, data, brange->nblocks, hist_rows);
 	if (!strbuf) {
 		return false;
 	}
@@ -5298,6 +5406,8 @@ static const char *help_msg_visual_hist[] = {
 };
 
 static RzCmdStatus print_visual_bytes(RzCore *core, RZ_OWN RZ_NONNULL RzHistogramOptions *opts, RZ_NONNULL const ut8 *data, RZ_NONNULL CoreBlockRange *brange) {
+	opts->addr_cb = histogram_block_addr;
+	opts->addr_user = brange;
 	if (!rz_cons_is_interactive(core->cons)) {
 		RZ_LOG_ERROR("core: visual mode requires scr.interactive=true.\n");
 		rz_histogram_options_free(opts);
@@ -5361,7 +5471,7 @@ static RzCmdStatus print_visual_bytes(RzCore *core, RZ_OWN RZ_NONNULL RzHistogra
 		// Pre-fetch up to 32 bytes at the cursor for the hex preview panel;
 		// zero-initialised so a short or failed read simply shows zero bytes.
 		ut8 cursor_bytes_buf[32] = { 0 };
-		ut64 cursor_off = brange->from + (ut64)hist->barnumber * brange->blocksize;
+		ut64 cursor_off = block_addr(brange, hist->barnumber);
 		rz_io_read_at_mapped(core->io, cursor_off, cursor_bytes_buf, sizeof(cursor_bytes_buf));
 		hist->cursor_bytes = cursor_bytes_buf;
 		hist->cursor_bytes_len = sizeof(cursor_bytes_buf);
@@ -5456,8 +5566,7 @@ static RzCmdStatus print_histogram_bytes(RzCore *core, int argc, const char **ar
 	// from core->offset, which for blocksize > 1 rendered only the file's first
 	// bytes; #4431). Byte-by-byte keeps huge/sparse files cheap.
 	for (size_t i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (ut64)i * brange->blocksize;
-		if (!rz_io_read_at_mapped(core->io, off, &data[i], 1)) {
+		if (!rz_io_read_at_mapped(core->io, block_addr(brange, i), &data[i], 1)) {
 			// Render an unreadable block as a zero sample.
 			data[i] = 0;
 		}
@@ -5479,7 +5588,7 @@ static RzCmdStatus print_histogram_bytes(RzCore *core, int argc, const char **ar
 	} else {
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 255;
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			free(brange);
 			free(data);
@@ -5540,8 +5649,7 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 		return RZ_CMD_STATUS_ERROR;
 	}
 	for (size_t i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		block_read(core, brange, i + brange->skipblocks, tmp);
 		fdata[i] = spec->fn(tmp, brange->blocksize);
 	}
 	free(tmp);
@@ -5607,7 +5715,7 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 		if (!vertical) {
 			opts.data_f = fdata;
 		}
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			res = RZ_CMD_STATUS_ERROR;
 		}
@@ -5633,9 +5741,8 @@ static bool print_rising_and_falling_entropy_table(RzCore *core, RzCmdStateOutpu
 	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "edge_type");
 	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_NUMBER, "entropy_value");
 	for (int i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize))
-			return false;
+		ut64 off = block_addr(brange, i);
+		block_read(core, brange, i, tmp);
 		double data = rz_hash_entropy_fraction(tmp, brange->blocksize);
 		// reseting flag if goes above falling threshold and below rising threshold
 		if (resetFlag == 0 && lastEdge == 0 && data > fallingthreshold) {
@@ -5667,9 +5774,8 @@ static bool print_rising_and_falling_entropy_JSON(RzCore *core, RzCmdStateOutput
 	PJ *pj = state->d.pj;
 	pj_a(pj);
 	for (int i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize))
-			return false;
+		ut64 off = block_addr(brange, i);
+		block_read(core, brange, i, tmp);
 		double data = rz_hash_entropy_fraction(tmp, brange->blocksize);
 		// reseting flag if goes above falling threshold and below rising threshold
 		if (resetFlag == 0 && lastEdge == 0 && data > fallingthreshold) {
@@ -5715,11 +5821,8 @@ static bool print_rising_and_falling_entropy_quiet(RzCore *core, CoreBlockRange 
 	bool resetFlag = 1;
 	st8 lastEdge = 0;
 	for (int i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
-			rz_strbuf_free(buf);
-			return false;
-		}
+		ut64 off = block_addr(brange, i);
+		block_read(core, brange, i, tmp);
 		double data = rz_hash_entropy_fraction(tmp, brange->blocksize);
 		// reseting flag if goes above falling threshold and below rising threshold
 		if (resetFlag == 0 && lastEdge == 0 && data > fallingthreshold) {
@@ -5757,11 +5860,8 @@ static bool print_rising_and_falling_entropy_standard(RzCore *core, CoreBlockRan
 	bool resetFlag = 1;
 	st8 lastEdge = 0;
 	for (int i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
-			rz_strbuf_free(buf);
-			return false;
-		}
+		ut64 off = block_addr(brange, i);
+		block_read(core, brange, i, tmp);
 		double data = rz_hash_entropy_fraction(tmp, brange->blocksize);
 		// reseting flag if goes above falling threshold and below rising threshold
 		if (resetFlag == 0 && lastEdge == 0 && data > fallingthreshold) {
@@ -5799,11 +5899,8 @@ static bool print_rising_and_falling_entropy_long(RzCore *core, CoreBlockRange *
 	bool resetFlag = 1;
 	st8 lastEdge = 0;
 	for (int i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
-			rz_strbuf_free(buf);
-			return false;
-		}
+		ut64 off = block_addr(brange, i);
+		block_read(core, brange, i, tmp);
 		double data = rz_hash_entropy_fraction(tmp, brange->blocksize);
 		// reseting flag if goes above falling threshold and below rising threshold
 		if (resetFlag == 0 && lastEdge == 0 && data > fallingthreshold) {
@@ -5982,28 +6079,46 @@ RZ_IPI RzCmdStatus rz_print_rising_and_falling_entropy_handler(RzCore *core, int
 	return print_rising_and_falling_entropy(core, argc, argv, state);
 }
 
+typedef struct {
+	RzFlag *flags;
+	const CoreBlockRange *brange;
+	ut8 *data;
+} MarksHistogram;
+
+#define SPAN_ADDR_CMP(x, span) ((x) < (span).addr ? -1 : 1)
+
+static bool count_marked_addr(RzFlagItem *fi, void *user) {
+	MarksHistogram *marks = user;
+	const CoreBlockRange *brange = marks->brange;
+	size_t i;
+	rz_array_upper_bound(brange->spans, brange->nspans, fi->offset, i, SPAN_ADDR_CMP);
+	if (!i || fi->offset - brange->spans[i - 1].addr >= brange->spans[i - 1].size) {
+		return true;
+	}
+	const CoreBlockSpan *span = &brange->spans[i - 1];
+	ut64 block = (span->pos + (fi->offset - span->addr)) / brange->blocksize;
+	// more flags at the same address count once
+	if (block < brange->nblocks && rz_flag_get_at(marks->flags, fi->offset, false) == fi) {
+		data_array_increment_element(marks->data, block);
+	}
+	return true;
+}
+
 static RzCmdStatus print_histogram_marks(RzCore *core, int argc, const char **argv, bool vertical, bool isinteractive) {
 	CoreBlockRange *brange = parse_args_calculate_range(core, argc, argv);
 	if (!brange) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *data = calloc(1, brange->nblocks);
-	ut8 *tmp = malloc(brange->blocksize);
-	if (!tmp) {
-		free(data);
+	if (!data) {
 		free(brange);
 		RZ_LOG_ERROR("core: failed to malloc memory\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (size_t i = 0; i < brange->nblocks; i++) {
-		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		for (size_t j = 0; j < brange->blocksize; j++) {
-			if (rz_flag_get_at(core->flags, off + j, false)) {
-				data_array_increment_element(data, i);
-			}
-		}
+	if (brange->blocksize > 0) {
+		MarksHistogram marks = { .flags = core->flags, .brange = brange, .data = data };
+		rz_flag_foreach(core->flags, count_marked_addr, &marks);
 	}
-	free(tmp);
 	if (isinteractive) {
 		RzHistogramOptions *opts = default_visual_opts(core, brange->from);
 		if (!opts) {
@@ -6020,7 +6135,7 @@ static RzCmdStatus print_histogram_marks(RzCore *core, int argc, const char **ar
 	} else {
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 255;
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			free(data);
 			free(brange);
@@ -6059,14 +6174,13 @@ static RzCmdStatus print_histogram_0x00(RzCore *core, int argc, const char **arg
 	}
 	for (size_t i = 0; i < brange->nblocks; i++) {
 		int k = 0;
-		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		block_read(core, brange, i + brange->skipblocks, tmp);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (!tmp[j]) {
 				k++;
 			}
 		}
-		data[i] = 256 * k / brange->blocksize;
+		data[i] = 256ULL * k / brange->blocksize;
 	}
 	free(tmp);
 	if (isinteractive) {
@@ -6086,7 +6200,7 @@ static RzCmdStatus print_histogram_0x00(RzCore *core, int argc, const char **arg
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 100;
 		opts.value_unit = "%";
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			free(data);
 			free(brange);
@@ -6125,14 +6239,13 @@ static RzCmdStatus print_histogram_0xff(RzCore *core, int argc, const char **arg
 	}
 	for (size_t i = 0; i < brange->nblocks; i++) {
 		int k = 0;
-		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		block_read(core, brange, i + brange->skipblocks, tmp);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (tmp[j] == 0xff) {
 				k++;
 			}
 		}
-		data[i] = 256 * k / brange->blocksize;
+		data[i] = 256ULL * k / brange->blocksize;
 	}
 	free(tmp);
 	if (isinteractive) {
@@ -6152,7 +6265,7 @@ static RzCmdStatus print_histogram_0xff(RzCore *core, int argc, const char **arg
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 100;
 		opts.value_unit = "%";
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			free(data);
 			free(brange);
@@ -6191,14 +6304,13 @@ static RzCmdStatus print_histogram_printable(RzCore *core, int argc, const char 
 	}
 	for (size_t i = 0; i < brange->nblocks; i++) {
 		int k = 0;
-		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		block_read(core, brange, i + brange->skipblocks, tmp);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (IS_PRINTABLE(tmp[j])) {
 				k++;
 			}
 		}
-		data[i] = 256 * k / brange->blocksize;
+		data[i] = 256ULL * k / brange->blocksize;
 	}
 	free(tmp);
 	if (isinteractive) {
@@ -6218,7 +6330,7 @@ static RzCmdStatus print_histogram_printable(RzCore *core, int argc, const char 
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 100;
 		opts.value_unit = "%";
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			free(data);
 			free(brange);
@@ -6258,8 +6370,7 @@ static RzCmdStatus print_histogram_z(RzCore *core, int argc, const char **argv, 
 	size_t len = 0;
 	for (size_t i = 0; i < brange->nblocks; i++) {
 		int k = 0;
-		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		block_read(core, brange, i + brange->skipblocks, tmp);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (IS_PRINTABLE(tmp[j])) {
 				if ((j + 1) < brange->blocksize && tmp[j + 1] == 0) {
@@ -6273,7 +6384,7 @@ static RzCmdStatus print_histogram_z(RzCore *core, int argc, const char **argv, 
 				len = 0;
 			}
 		}
-		data[i] = 256 * k / brange->blocksize;
+		data[i] = 256ULL * k / brange->blocksize;
 	}
 	free(tmp);
 	if (isinteractive) {
@@ -6293,7 +6404,7 @@ static RzCmdStatus print_histogram_z(RzCore *core, int argc, const char **argv, 
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 100;
 		opts.value_unit = "%";
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			free(data);
 			free(brange);
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
@@ -6325,7 +6436,7 @@ static RzCmdStatus print_histogram_stats(RzCore *core, int argc, const char **ar
 	ut8 *data = analysis_stats_histogram_data(core, brange);
 	if (!data) {
 		free(brange);
-		RZ_LOG_ERROR("core: failed to access analysis stats");
+		RZ_LOG_ERROR("core: failed to access analysis stats\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
 	if (isinteractive) {
@@ -6344,7 +6455,7 @@ static RzCmdStatus print_histogram_stats(RzCore *core, int argc, const char **ar
 	} else {
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 255;
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			free(data);
 			free(brange);
@@ -6395,7 +6506,7 @@ static RzCmdStatus analysis_hist_handler(RzCore *core, int argc, const char **ar
 	} else {
 		RzHistogramOptions opts = default_histogram_opts(core->config, &core->cons->context->pal, brange->from);
 		opts.value_max = 255;
-		if (!print_histogram(core, &opts, data, brange->nblocks, brange->blocksize, vertical)) {
+		if (!print_histogram(core, &opts, data, brange, vertical)) {
 			RZ_LOG_ERROR("Cannot generate %s histogram\n", vertical ? "vertical" : "horizontal");
 			free(data);
 			free(brange);
