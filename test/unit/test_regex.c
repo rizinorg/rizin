@@ -51,7 +51,7 @@ bool test_rz_regex_extend_space(void) {
 	mu_assert_notnull(reg, "Regex was NULL");
 	RzRegexMatch *match = NULL;
 	mu_assert_notnull(reg, "Regex was NULL");
-	mu_assert_true(exec_regex(reg, "push esi", &match), "Regex match failed. Was ' ' replaced with \\s in the pattern?");
+	mu_assert_true(exec_regex(reg, "push esi", &match), "Regex match failed");
 	mu_assert_notnull(match, "match was not set");
 	mu_assert_eq(match->start, 0, "Start of match is not 0");
 	mu_assert_eq(match->len, 8, "Len of match is not 8");
@@ -62,6 +62,7 @@ bool test_rz_regex_extend_space(void) {
 
 bool test_rz_regex_extended_skips_space_utf16_utf32(void) {
 	ut16 *utf16 = rz_str_utf8_to_utf16("abc", RZ_HOST_IS_BIG_ENDIAN);
+	mu_assert_notnull(utf16, "utf16 was NULL");
 	RzRegex16 *re16 = rz_regex_new_16("a b c", RZ_REGEX_EXTENDED, 0, NULL);
 	mu_assert_notnull(re16, "Regex was NULL");
 	RzPVector *matches = rz_regex_match_all_16(re16, utf16, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
@@ -72,6 +73,7 @@ bool test_rz_regex_extended_skips_space_utf16_utf32(void) {
 	free(utf16);
 
 	ut32 *utf32 = rz_str_utf8_to_utf32("abc", RZ_HOST_IS_BIG_ENDIAN);
+	mu_assert_notnull(utf32, "utf32 was NULL");
 	RzRegex32 *re32 = rz_regex_new_32("a b c", RZ_REGEX_EXTENDED, 0, NULL);
 	mu_assert_notnull(re32, "Regex was NULL");
 	matches = rz_regex_match_all_32(re32, utf32, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);

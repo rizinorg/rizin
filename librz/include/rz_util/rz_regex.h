@@ -28,7 +28,7 @@
 #define RZ_REGEX_LITERAL  0x02000000u /* PCRE2_LITERAL       - C      */
 #define RZ_REGEX_CASELESS 0x00000008u /* PCRE2_CASELESS      - C      */
 /**
- * \brief If RZ_REGEX_EXTENDED is passed, spaces in the pattern **will** be skipped!
+ * \brief If RZ_REGEX_EXTENDED or RZ_REGEX_EXTENDED_MORE is passed, spaces in the pattern **will** be skipped!
  * This is in accordance with the PCRE2 documentation.
  * Use '\s' or an escaped space ('\ ') to match a space.
  *

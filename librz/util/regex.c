@@ -65,7 +65,6 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		RZ_LOG_ERROR("Unicode not supported by PCRE2 library.\n");
 		return NULL;
 	}
-	const char *pat = pattern;
 	if (!(cflags & PCRE2_LITERAL)) {
 		cflags |= PCRE2_UCP;
 	}
@@ -73,25 +72,25 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 	void *regex;
 	if (pcre2_word_width == 8) {
 		regex = pcre2_compile_8(
-			(PCRE2_SPTR8)pat,
+			(PCRE2_SPTR8)pattern,
 			PCRE2_ZERO_TERMINATED,
 			cflags | PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
 			&err_num,
 			&err_off,
 			ccontext);
 		if (!regex) {
-			print_pcre2_err(pat, err_num, err_off);
+			print_pcre2_err(pattern, err_num, err_off);
 			return NULL;
 		}
 #ifdef SUPPORTS_PCRE2_JIT
 		RzRegexStatus jit_err = pcre2_jit_compile_8(regex, jflags);
 
 		if (jit_err < 0) {
-			print_pcre2_err(pat, jit_err, 0);
+			print_pcre2_err(pattern, jit_err, 0);
 		}
 #endif
 	} else if (pcre2_word_width == 16) {
-		ut16 *utf16_pat = rz_str_utf8_to_utf16(pat, RZ_HOST_IS_BIG_ENDIAN);
+		ut16 *utf16_pat = rz_str_utf8_to_utf16(pattern, RZ_HOST_IS_BIG_ENDIAN);
 		regex = pcre2_compile_16(
 			(PCRE2_SPTR16)utf16_pat,
 			PCRE2_ZERO_TERMINATED,
@@ -100,7 +99,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 			&err_off,
 			ccontext);
 		if (!regex) {
-			print_pcre2_err(pat, err_num, err_off);
+			print_pcre2_err(pattern, err_num, err_off);
 			RZ_LOG_WARN("PCRE2 pattern offset might be invalid, due to different encoding.\n");
 			free(utf16_pat);
 			return NULL;
@@ -109,11 +108,11 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 #ifdef SUPPORTS_PCRE2_JIT
 		RzRegexStatus jit_err = pcre2_jit_compile_16(regex, jflags);
 		if (jit_err < 0) {
-			print_pcre2_err(pat, jit_err, 0);
+			print_pcre2_err(pattern, jit_err, 0);
 		}
 #endif
 	} else {
-		ut32 *utf32_pat = rz_str_utf8_to_utf32(pat, RZ_HOST_IS_BIG_ENDIAN);
+		ut32 *utf32_pat = rz_str_utf8_to_utf32(pattern, RZ_HOST_IS_BIG_ENDIAN);
 		regex = pcre2_compile_32(
 			(PCRE2_SPTR32)utf32_pat,
 			PCRE2_ZERO_TERMINATED,
@@ -122,7 +121,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 			&err_off,
 			ccontext);
 		if (!regex) {
-			print_pcre2_err(pat, err_num, err_off / 4);
+			print_pcre2_err(pattern, err_num, err_off / 4);
 			free(utf32_pat);
 			return NULL;
 		}
@@ -130,7 +129,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 #ifdef SUPPORTS_PCRE2_JIT
 		RzRegexStatus jit_err = pcre2_jit_compile_32(regex, jflags);
 		if (jit_err < 0) {
-			print_pcre2_err(pat, jit_err, 0);
+			print_pcre2_err(pattern, jit_err, 0);
 		}
 #endif
 	}
@@ -189,6 +188,8 @@ RZ_API RZ_OWN RzRegex16 *rz_regex_new_16(RZ_NONNULL const char *pattern, RzRegex
  * In case of an error, an error message is printed and NULL is returned.
  *
  * NOTE: The pattern and matching will always be in the host's endianness.
+ * NOTE: If RZ_REGEX_EXTENDED is passed, spaces in the pattern **will** be skipped!
+ * This is in accordance with the PCRE2 documentation.
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
