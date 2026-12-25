@@ -7,6 +7,10 @@ e asm.os=linux
 gc
 gi exec
 gc
+gc cmd=/bin/sh
+gc cmd
+echo ""
+gS
 EOF
 EXPECT=<<EOF
 egg.shellcode : 
@@ -21,6 +25,19 @@ egg.padding :
 key : 
 cmd : 
 suid : 
+/bin/sh
+Configuration options
+egg.shellcode : exec
+egg.encoder : 
+egg.padding : 
+key : 
+cmd : /bin/sh
+suid : 
+
+Target options
+arch : x86
+os   : linux
+bits : 32
 EOF
 RUN
 

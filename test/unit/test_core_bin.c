@@ -1223,6 +1223,41 @@ bool test_core_bin_info_print_null_object(void) {
 	mu_end;
 }
 
+static bool test_core_analysis_esil_cleanup(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	RzCoreFile *f = rz_core_file_open(core, "hex://90909090c3", RZ_PERM_RWX, 0);
+	mu_assert_notnull(f, "open code buffer");
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn.test", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0, 5);
+	mu_assert_notnull(bb, "create basic block");
+	rz_analysis_function_add_block(fcn, bb);
+	rz_analysis_block_unref(bb);
+
+	// Normal function traversal: get_next_i() frees and NULLs IterCtx lists
+	rz_core_analysis_esil(core, 0, 5, fcn);
+
+	// Early loop break via data meta after IterCtx lists are allocated
+	rz_meta_set(core->analysis, RZ_META_TYPE_DATA, 1, 1, NULL);
+	rz_core_analysis_esil(core, 0, 4, fcn);
+
+	// Missing PC register takes out_pop_regs without leaking buf or leaving dangling ESIL hooks
+	RzReg *rreg = rz_analysis_get_reg(core->analysis);
+	mu_assert_true(rz_reg_set_profile_string(rreg, "=SP rsp\ngpr rax .64 0 0\ngpr rsp .64 8 0\n"), "set no-pc profile");
+	rz_core_analysis_esil(core, 0, 4, NULL);
+	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+	mu_assert_notnull(esil, "esil initialized");
+	mu_assert_null(esil->user, "esil->user cleared on missing PC");
+	mu_assert_null(esil->cb.hook_mem_read, "esil hook_mem_read cleared on missing PC");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1240,6 +1275,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
 	mu_run_test(test_core_bin_info_print_null_object);
+	mu_run_test(test_core_analysis_esil_cleanup);
 	return tests_passed != tests_run;
 }
 
