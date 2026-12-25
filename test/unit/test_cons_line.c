@@ -235,6 +235,154 @@ bool test_line_ns_completion(void) {
 	mu_end;
 }
 
+/**
+ * Run one highlight test: input → visible length must equal input length.
+ * Returns the heap-allocated coloured string so the caller can inspect it.
+ */
+static char *hl_run(RzLineHighlightCtx *ctx, const char *input) {
+	if (!ctx) {
+		return NULL;
+	}
+	RzLineBuffer buf = { 0 };
+	strncpy(buf.data, input, sizeof(buf.data) - 1);
+	buf.length = (int)strlen(input);
+	buf.index = buf.length;
+	return rz_line_highlight_rzshell(&buf, ctx);
+}
+
+bool test_highlight_query_compiles(void) { /* ctx creation succeeds iff the TSQuery compiles without error */
+	RzLineHighlightCtx *ctx = rz_line_highlight_ctx_new(NULL);
+	mu_assert_notnull(ctx, "highlight ctx must compile successfully");
+	rz_line_highlight_ctx_free(ctx);
+	mu_end;
+}
+
+bool test_highlight_empty_input(void) {
+	RzLineHighlightCtx *ctx = rz_line_highlight_ctx_new(NULL);
+	mu_assert_notnull(ctx, "ctx");
+	RzLineBuffer buf = { .data = "", .index = 0, .length = 0 };
+	char *out = rz_line_highlight_rzshell(&buf, ctx);
+	mu_assert_null(out, "empty buffer returns NULL");
+	rz_line_highlight_ctx_free(ctx);
+	mu_end;
+}
+
+bool test_highlight_visible_length(void) {
+	/* Without a palette no colour escapes are injected, so output == input */
+	RzLineHighlightCtx *ctx = rz_line_highlight_ctx_new(NULL);
+	mu_assert_notnull(ctx, "ctx");
+
+	static const char *cases[] = {
+		"pdf",
+		"pd 10",
+		"pd 10 | grep mov",
+		"!ls -la",
+		"?",
+		"pd?",
+		"echo \"hello world\"",
+		"pd @@f",
+		"pd @ 0x1234",
+		"# a comment",
+		"pd 10 > /tmp/out",
+		"pd 10 ~mov",
+		"3 pd 10",
+		NULL,
+	};
+
+	for (int i = 0; cases[i]; i++) {
+		char *out = hl_run(ctx, cases[i]);
+		mu_assert_notnull(out, cases[i]);
+		mu_assert_eq((int)rz_str_ansi_len(out), (int)strlen(cases[i]),
+			"visible length must equal input length");
+		free(out);
+	}
+
+	rz_line_highlight_ctx_free(ctx);
+	mu_end;
+}
+
+bool test_highlight_no_palette_passthrough(void) {
+	/* With NULL palette the output must equal the input verbatim */
+	RzLineHighlightCtx *ctx = rz_line_highlight_ctx_new(NULL);
+	mu_assert_notnull(ctx, "ctx");
+
+	const char *cmd = "pdf @ main";
+	char *out = hl_run(ctx, cmd);
+	mu_assert_notnull(out, "output not NULL");
+	mu_assert_streq(out, cmd, "no-palette output equals input");
+	free(out);
+
+	rz_line_highlight_ctx_free(ctx);
+	mu_end;
+}
+
+bool test_highlight_colour_injection(void) {
+	/* With a palette, ANSI escapes must be injected and visible length preserved */
+	RzConsPrintablePalette pal = { 0 };
+	pal.fname = "\x1b[33m"; /* yellow — commands */
+	pal.call = "\x1b[32m"; /* green  — system exec */
+	pal.help = "\x1b[36m"; /* cyan   — help keyword */
+	pal.btext = "\x1b[37m"; /* white  — strings */
+	pal.math = "\x1b[35m"; /* magenta — operators */
+	pal.flow = "\x1b[34m"; /* blue   — iterators */
+	pal.reg = "\x1b[94m"; /* br.blue — modifiers */
+	pal.reset = "\x1b[0m";
+
+	RzLineHighlightCtx *ctx = rz_line_highlight_ctx_new(&pal);
+	mu_assert_notnull(ctx, "ctx with palette");
+
+	/* "pdf" → @function → pal.fname → must contain ESC byte */
+	char *out = hl_run(ctx, "pdf");
+	mu_assert_notnull(out, "coloured output not NULL");
+	bool has_esc = false;
+	for (const char *p = out; *p; p++) {
+		if ((unsigned char)*p == 0x1b) {
+			has_esc = true;
+			break;
+		}
+	}
+	mu_assert("colour escape injected for command name", has_esc);
+	mu_assert_eq((int)rz_str_ansi_len(out), 3, "visible length is still 3");
+	free(out);
+
+	/* Visible length preserved for all token types */
+	static const char *cases[] = { "!ls", "?", "pd 10 | head", "pd @@f", NULL };
+	for (int i = 0; cases[i]; i++) {
+		out = hl_run(ctx, cases[i]);
+		mu_assert_notnull(out, cases[i]);
+		mu_assert_eq((int)rz_str_ansi_len(out), (int)strlen(cases[i]),
+			"vis len == input len with palette");
+		free(out);
+	}
+
+	rz_line_highlight_ctx_free(ctx);
+	mu_end;
+}
+
+bool test_highlight_toggle(void) {
+	/* rz_line_set_highlight registers and clears the callback */
+	RzCons *cons = rz_cons_new();
+	RzLine *line = cons->line;
+
+	mu_assert_null(line->highlight, "highlight is NULL by default");
+	mu_assert_null(line->highlight_user, "highlight_user is NULL by default");
+
+	RzLineHighlightCtx *ctx = rz_line_highlight_ctx_new(NULL);
+	mu_assert_notnull(ctx, "ctx");
+
+	rz_line_set_highlight(line, rz_line_highlight_rzshell, ctx);
+	mu_assert_notnull(line->highlight, "highlight callback registered");
+	mu_assert_eq(line->highlight_user, ctx, "user pointer stored");
+
+	rz_line_set_highlight(line, NULL, NULL);
+	mu_assert_null(line->highlight, "highlight cleared");
+	mu_assert_null(line->highlight_user, "user pointer cleared");
+
+	rz_line_highlight_ctx_free(ctx);
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_line_nocompletion);
 	mu_run_test(test_line_onecompletion);
@@ -243,6 +391,12 @@ bool all_tests() {
 	mu_run_test(test_line_undo);
 	mu_run_test(test_line_misc);
 	mu_run_test(test_line_ns_completion);
+	mu_run_test(test_highlight_query_compiles);
+	mu_run_test(test_highlight_empty_input);
+	mu_run_test(test_highlight_visible_length);
+	mu_run_test(test_highlight_no_palette_passthrough);
+	mu_run_test(test_highlight_colour_injection);
+	mu_run_test(test_highlight_toggle);
 	return tests_passed != tests_run;
 }
 

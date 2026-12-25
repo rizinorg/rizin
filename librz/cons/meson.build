@@ -6,6 +6,7 @@ rz_cons_sources = [
   'html.c',
   # 'dietline.c',
   'grep.c',
+  'highlight.c',
   'hud.c',
   'input.c',
   'less.c',
@@ -21,9 +22,11 @@ rz_cons_sources = [
   'emacs_mode.c'
 ]
 
+shell_parser_dep = dependency('rizin-shell-parser')
+
 rz_cons = library('rz_cons', rz_cons_sources,
   include_directories: [platform_inc],
-  dependencies: [rz_util_dep],
+  dependencies: [rz_util_dep, shell_parser_dep],
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,
@@ -39,7 +42,7 @@ meson.override_dependency('rz_cons', rz_cons_dep)
 
 modules += { 'rz_cons': {
     'target': rz_cons,
-    'dependencies': ['rz_util']
+    'dependencies': ['rz_util', 'rizin-shell-parser']
 }}
 
 subdir('d')

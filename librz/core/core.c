@@ -1997,6 +1997,7 @@ RZ_API void rz_core_fini(RzCore *c) {
 	RZ_FREE_CUSTOM(c->watchers, rz_list_free);
 	RZ_FREE_CUSTOM(c->scriptstack, rz_list_free);
 	rz_core_task_scheduler_fini(&c->tasks);
+	RZ_FREE_CUSTOM(c->hl_ctx, rz_line_highlight_ctx_free);
 	RZ_FREE_CUSTOM(c->rcmd, rz_cmd_free);
 	RZ_FREE_CUSTOM(c->cmd_descriptors, rz_list_free);
 	RZ_FREE_CUSTOM(c->analysis, rz_analysis_free);

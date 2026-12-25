@@ -3258,6 +3258,17 @@ RZ_API void rz_core_cmd_init(RzCore *core) {
 
 	cmd_descriptor_init(core);
 	rzshell_cmddescs_init(core);
+
+	/* Set up prompt syntax-highlighting when colour is enabled.
+	 * The ctx is rebuilt whenever scr.prompt.highlight is toggled or the
+	 * palette changes (see cb_scr_prompt_highlight in cconfig.c). */
+	if (core->cons && core->cons->context->color_mode > 0) {
+		core->hl_ctx = rz_line_highlight_ctx_new(&core->cons->context->pal);
+		if (core->hl_ctx && core->cons->line) {
+			rz_line_set_highlight(core->cons->line,
+				rz_line_highlight_rzshell, core->hl_ctx);
+		}
+	}
 }
 
 RZ_IPI RzCmdStatus rz_basefind_compute_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
