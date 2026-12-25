@@ -498,11 +498,9 @@ static inline void print_section(RzStrBuf *sb, RzPrint *p, ut64 at) {
 	if (!use_section) {
 		return;
 	}
-	const char *s = p->get_section_name(p->user, at);
-	if (!s) {
-		s = "";
-	}
-	rz_strbuf_appendf(sb, "%20s ", s);
+	char *s = p->get_section_name(p->user, at);
+	rz_strbuf_appendf(sb, "%20s ", s ? s : "");
+	free(s);
 }
 
 RZ_API char *rz_print_section_str(RzPrint *p, ut64 at) {
@@ -848,7 +846,13 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 					}
 					continue;
 				}
-				const char *hl = (hex_style && p->offname(p->user, addr + j)) ? Color_INVERT : NULL;
+				const char *hl = NULL;
+				if (hex_style && p->offname) {
+					const char *offname = p->offname(p->user, addr + j);
+					if (RZ_STR_ISNOTEMPTY(offname)) {
+						hl = Color_INVERT;
+					}
+				}
 				if (hl) {
 					rz_strbuf_append(sb, hl);
 				}
@@ -908,7 +912,7 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 						}
 					} else {
 						if (hasNull) {
-							const char *n = p->offname(p->user, addr + j);
+							const char *n = p->offname ? p->offname(p->user, addr + j) : NULL;
 							print_section(sb, p, at);
 							print_addr(sb, p, addr + j * zoomsz);
 							rz_strbuf_appendf(sb, "..[ null bytes ]..   00000000 %s\n", n ? n : "");
@@ -1061,7 +1065,7 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 					}
 					if (p->offname) {
 						a = p->offname(p->user, addr + j);
-						if (p->colorfor && a && *a) {
+						if (p->colorfor && RZ_STR_ISNOTEMPTY(a)) {
 							const char *color = p->colorfor(p->user, addr + j, true);
 							rz_strbuf_appendf(sb, "%s  ; %s%s", color ? color : "", a,
 								color ? Color_RESET : "");
