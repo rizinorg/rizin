@@ -229,6 +229,62 @@ static bool is_xmm_reg(const ZydisDecodedOperand op) {
 	}
 }
 
+static inline const char *x86_reg_32_to_64(ZydisRegister reg) {
+	switch (reg) {
+	case X86_REG_EAX: return "rax";
+	case X86_REG_ECX: return "rcx";
+	case X86_REG_EDX: return "rdx";
+	case X86_REG_EBX: return "rbx";
+	case X86_REG_ESP: return "rsp";
+	case X86_REG_EBP: return "rbp";
+	case X86_REG_ESI: return "rsi";
+	case X86_REG_EDI: return "rdi";
+	case X86_REG_R8D: return "r8";
+	case X86_REG_R9D: return "r9";
+	case X86_REG_R10D: return "r10";
+	case X86_REG_R11D: return "r11";
+	case X86_REG_R12D: return "r12";
+	case X86_REG_R13D: return "r13";
+	case X86_REG_R14D: return "r14";
+	case X86_REG_R15D: return "r15";
+	default: return NULL;
+	}
+}
+
+static inline char *getarg_append_str(char *p, char *end, const char *s) {
+	while (*s && p < end) {
+		*p++ = *s++;
+	}
+	return p;
+}
+
+static inline char *getarg_append_u64_dec(char *p, char *end, ut64 v) {
+	char tmp[20];
+	size_t n = 0;
+	do {
+		tmp[n++] = (char)('0' + (v % 10));
+		v /= 10;
+	} while (v);
+	while (n && p < end) {
+		*p++ = tmp[--n];
+	}
+	return p;
+}
+
+static inline char *getarg_append_u64_hex(char *p, char *end, ut64 v) {
+	static const char hex[] = "0123456789abcdef";
+	char tmp[16];
+	size_t n = 0;
+	do {
+		tmp[n++] = hex[v & 0xf];
+		v >>= 4;
+	} while (v);
+	while (n && p < end) {
+		*p++ = tmp[--n];
+	}
+	return p;
+}
+
 /**
  * Translates operand N to esil
  *
@@ -244,7 +300,8 @@ static bool is_xmm_reg(const ZydisDecodedOperand op) {
 static RZ_OWN RZ_BORROW char *getarg(RzAnalysis *a, struct Getarg *gop, size_t n, size_t set, char *setop, size_t sel, RZ_OUT ut32 *bitsize, ut64 addr) {
 	X86ZYDISContext *zydx = (X86ZYDISContext *)a->plugin_data;
 	char *out = zydx->buf[sel];
-	char *setarg = setop ? setop : "";
+	char *end = out + BUF_SZ - 1;
+	const char *setarg = setop ? setop : "";
 	ZydisDecodedInstruction *zydecode = gop->zydecode;
 	ZydisDecodedOperand *zydeop = gop->zydeop;
 	if (!zydecode) {
@@ -253,7 +310,6 @@ static RZ_OWN RZ_BORROW char *getarg(RzAnalysis *a, struct Getarg *gop, size_t n
 	if (n < 0 || n >= zydecode->operand_count_visible) {
 		return NULL;
 	}
-	out[0] = 0;
 	ZydisDecodedOperand op = zydeop[n];
 	if (bitsize) {
 		*bitsize = op.size * 8;
@@ -261,87 +317,115 @@ static RZ_OWN RZ_BORROW char *getarg(RzAnalysis *a, struct Getarg *gop, size_t n
 	switch (op.type) {
 	case X86_REG_NONE:
 		return "invalid";
-	case X86_OP_REG:
+	case X86_OP_REG: {
+		const char *reg = ZydisRegisterGetString(op.reg.value);
 		if (set == 1) {
-			rz_strf(zydx->buf[sel], "%s,%s=", ZydisRegisterGetString(op.reg.value), setarg);
+			char *p = getarg_append_str(out, end, reg);
+			if (p < end) {
+				*p++ = ',';
+			}
+			p = getarg_append_str(p, end, setarg);
+			if (p < end) {
+				*p++ = '=';
+			}
+			*p = '\0';
 			return out;
 		}
-		return (char *)ZydisRegisterGetString(op.reg.value);
+		return (char *)reg;
+	}
 	case X86_OP_IMM: {
+		ut64 imm = get_imm_reg_value(&op, addr, zydx->zydecode->length, a->bits);
+		char *p = getarg_append_u64_dec(out, end, imm);
 		if (set == 1) {
-			rz_strf(zydx->buf[sel], "%" PFMT64u ",%s=[%" PFMT32d "]", get_imm_reg_value(&op, addr, zydx->zydecode->length, a->bits), setarg, op.size);
-			return out;
+			if (p < end) {
+				*p++ = ',';
+			}
+			p = getarg_append_str(p, end, setarg);
+			p = getarg_append_str(p, end, "=[");
+			p = getarg_append_u64_dec(p, end, op.size);
+			if (p < end) {
+				*p++ = ']';
+			}
 		}
-		rz_strf(zydx->buf[sel], "%" PFMT64u, get_imm_reg_value(&op, addr, zydx->zydecode->length, a->bits));
+		*p = '\0';
 		return out;
 	default: break;
 	}
 	case X86_OP_MEM: {
-		char mem_op_esil[BUF_SZ] = { 0 };
+		char *p = out;
 		size_t component_count = 0;
-		const char *base = ZydisRegisterGetString(op.mem.base);
-		const char *index = ZydisRegisterGetString(op.mem.index);
-		int scale = op.mem.scale;
 		st64 disp = op.mem.disp.value;
 
 		if (disp != 0) {
-			rz_strf(zydx->buf[sel], "0x%" PFMT64x ",", rz_num_abs(disp));
-			component_count++;
-		}
-
-		if (!RZ_STR_EQ("none", index)) {
-			if (scale > 1) {
-				rz_strf(mem_op_esil, "%s%s,%" PFMT32d ",*,", out, index, scale);
-			} else {
-				rz_strf(mem_op_esil, "%s%s,", out, index);
+			p = getarg_append_str(p, end, "0x");
+			p = getarg_append_u64_hex(p, end, rz_num_abs(disp));
+			if (p < end) {
+				*p++ = ',';
 			}
-			rz_str_ncpy(out, mem_op_esil, BUF_SZ);
 			component_count++;
 		}
 
-		if (!RZ_STR_EQ("none", base)) {
-			rz_strf(mem_op_esil, "%s%s,", out, base);
-			rz_str_ncpy(out, mem_op_esil, BUF_SZ);
+		if (op.mem.index != X86_REG_NONE) {
+			p = getarg_append_str(p, end, ZydisRegisterGetString(op.mem.index));
+			if (p < end) {
+				*p++ = ',';
+			}
+			if (op.mem.scale > 1) {
+				p = getarg_append_u64_dec(p, end, op.mem.scale);
+				p = getarg_append_str(p, end, ",*,");
+			}
+			component_count++;
+		}
+
+		if (op.mem.base != X86_REG_NONE) {
+			p = getarg_append_str(p, end, ZydisRegisterGetString(op.mem.base));
+			if (p < end) {
+				*p++ = ',';
+			}
 			component_count++;
 		}
 
 		if (component_count > 1) {
 			if (component_count > 2) {
-				rz_strf(mem_op_esil, "%s+,", out);
-				rz_str_ncpy(out, mem_op_esil, BUF_SZ);
+				p = getarg_append_str(p, end, "+,");
 			}
-			if (disp < 0) {
-				rz_strf(mem_op_esil, "%s-", out);
-			} else {
-				rz_strf(mem_op_esil, "%s+", out);
+			if (p < end) {
+				*p++ = disp < 0 ? '-' : '+';
 			}
-			rz_str_ncpy(out, mem_op_esil, BUF_SZ);
-		} else {
+		} else if (p > out && p[-1] == ',') {
 			// Remove the trailing ',' from esil statement.
-			if (*out) {
-				char *p = (char *)rz_str_rchr(out, NULL, ',');
-				if (p) {
-					*p = 0;
-				}
-			}
+			p--;
 		}
 
 		// set = 2 is reserved for lea, where the operand is a memory address,
 		// but the corresponding memory is not loaded.
 		if (set == 1) {
-			rz_strf(mem_op_esil, "%s,%s=[%" PFMT32d "]", out, setarg, op.size == 10 ? 8 : op.size);
-			rz_str_ncpy(out, mem_op_esil, BUF_SZ);
-		} else if (set == 0) {
-			if (!*out) {
-				strcpy(out, "0");
+			ut32 sz = op.size == 10 ? 8 : op.size;
+			if (p < end) {
+				*p++ = ',';
 			}
-			rz_strf(mem_op_esil, "%s,[%" PFMT32d "]", out, op.size == 10 ? 8 : op.size);
-			rz_str_ncpy(out, mem_op_esil, BUF_SZ);
+			p = getarg_append_str(p, end, setarg);
+			p = getarg_append_str(p, end, "=[");
+			p = getarg_append_u64_dec(p, end, sz);
+			if (p < end) {
+				*p++ = ']';
+			}
+		} else if (set == 0) {
+			ut32 sz = op.size == 10 ? 8 : op.size;
+			if (p == out && p < end) {
+				*p++ = '0';
+			}
+			p = getarg_append_str(p, end, ",[");
+			p = getarg_append_u64_dec(p, end, sz);
+			if (p < end) {
+				*p++ = ']';
+			}
 		}
-		out[BUF_SZ - 1] = 0;
+		*p = '\0';
 		return out;
 	}
 	case X86_OP_PTR: {
+		out[0] = '\0';
 		if (sel == ARG0_AR) {
 			rz_strf(zydx->buf[sel], "%" PFMT32d "", (int)(op.ptr.segment));
 		} else if (sel == ARG1_AR) {
@@ -818,7 +902,9 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 				// dst is name of register from instruction.
 				dst = getarg(a, &gop, 0, 0, NULL, DST_AR, NULL, zydx->addr);
-				const char *dst64 = rz_reg_32_to_64(a->reg, dst);
+				const char *dst64 = (a->bits == 64 && INSOPS > 0 && INSOP(0).type == X86_OP_REG)
+					? x86_reg_32_to_64(INSOP(0).reg.value)
+					: NULL;
 				if (a->bits == 64 && dst64) {
 					// Here it is still correct, because 'e** = X'
 					// turns into 'r** = X' (first one will keep higher bytes,
@@ -1362,8 +1448,9 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		ut32 bitsize = 0;
 		src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 		dst = getarg(a, &gop, 0, 1, "^", DST_AR, &bitsize, zydx->addr);
-		dst2 = getarg(a, &gop, 0, 0, NULL, DST2_AR, NULL, zydx->addr);
-		const char *dst_reg64 = rz_reg_32_to_64(a->reg, dst2); // 64-bit destination if exists
+		const char *dst_reg64 = (a->bits == 64 && INSOPS > 0 && INSOP(0).type == X86_OP_REG)
+			? x86_reg_32_to_64(INSOP(0).reg.value)
+			: NULL; // 64-bit destination if exists
 		if (a->bits == 64 && dst_reg64) {
 			// (64-bit ^ 32-bit) & 0xFFFF FFFF -> 64-bit, it's alright, higher bytes will be eliminated
 			// (consider this is operation with 32-bit regs in 64-bit environment).
@@ -1523,8 +1610,9 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		ut32 bitsize = 0;
 		src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 		dst = getarg(a, &gop, 0, 1, "&", DST_AR, &bitsize, zydx->addr);
-		dst2 = getarg(a, &gop, 0, 0, NULL, DST2_AR, NULL, zydx->addr);
-		const char *dst_reg64 = rz_reg_32_to_64(a->reg, dst2); // 64-bit destination if exists
+		const char *dst_reg64 = (a->bits == 64 && INSOPS > 0 && INSOP(0).type == X86_OP_REG)
+			? x86_reg_32_to_64(INSOP(0).reg.value)
+			: NULL; // 64-bit destination if exists
 		if (a->bits == 64 && dst_reg64) {
 			// (64-bit & 32-bit) & 0xFFFF FFFF -> 64-bit, it's alright, higher bytes will be eliminated
 			// (consider this is operation with 32-bit regs in 64-bit environment).
@@ -3175,8 +3263,8 @@ static inline ZydisMachineMode select_mode(RzAnalysis *a) {
 	}
 }
 
-static void change_size(RzAnalysis *a, X86ZYDISContext *zydx) {
-	for (size_t i = 0; i < zydx->zydecode->operand_count; i++) { // not operand_count_visible to change even the hidden operands
+static void change_size(RzAnalysis *a, X86ZYDISContext *zydx, size_t decoded_ops) {
+	for (size_t i = 0; i < decoded_ops; i++) { // not operand_count_visible to change even the hidden operands
 		INSOP(i).size = INSOP(i).size / 8; // Convert from bits to bytes
 		if (zydx->zydeop->type == X86_OP_IMM) {
 			if (zydx->zydeop->imm.is_relative) {
@@ -3229,10 +3317,23 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	zydx->zydecode = &zydecode;
 	zydx->zydeop = zydeop;
 	bool check = false;
-	while (ZYAN_SUCCESS(ZydisDecoderDecodeFull(
-		&decoder, buf, len, zydx->zydecode, zydx->zydeop))) {
-		check = true;
-		break;
+	size_t decoded_ops = 0;
+	bool need_all_operands = (mask & (RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_OPEX | RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_VAL)) != 0;
+	if (need_all_operands) {
+		check = ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, buf, len, zydx->zydecode, zydx->zydeop));
+		decoded_ops = zydx->zydecode->operand_count;
+	} else {
+		ZydisDecoderContext dctx;
+		if (ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, &dctx, buf, len, zydx->zydecode))) {
+			// Keep at least two decoded operand slots because string ops (e.g. movsb)
+			// and op0_memimmhandle/change_size inspect INSOP(0) and INSOP(1) directly.
+			size_t want_ops = RZ_MAX((size_t)zydx->zydecode->operand_count_visible, (size_t)2);
+			decoded_ops = RZ_MIN((size_t)zydx->zydecode->operand_count, want_ops);
+			check = ZYAN_SUCCESS(ZydisDecoderDecodeOperands(&decoder, &dctx, zydx->zydecode, zydx->zydeop, decoded_ops));
+			if (check && decoded_ops < 2) {
+				memset(&zydx->zydeop[decoded_ops], 0, (2 - decoded_ops) * sizeof(zydx->zydeop[0]));
+			}
+		}
 	}
 	if (!check) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
@@ -3243,7 +3344,7 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		zydx->zydecode = NULL;
 		return 0;
 	}
-	change_size(a, zydx);
+	change_size(a, zydx, decoded_ops);
 	op->mnemonic = calloc(256, sizeof(char));
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 		ZydisFormatter formatter;
