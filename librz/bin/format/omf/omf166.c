@@ -1171,15 +1171,15 @@ bool rz_bin_format_omf166_post_init(RZ_NONNULL const void *target_obj) {
 	void **it;
 	rz_pvector_foreach (obj->blocks_vec, it) {
 		const OMF_blocks *block = (OMF_blocks *)*it;
-		ut32 offset = (block->FrameNumber << 16) | block->BlockOffset16;
-		void **iter = rz_pvector_find(obj->symbols_vec, &offset, find_symbol_by_vaddr, NULL);
+		ut64 offset = ((ut64)block->FrameNumber << 16) | block->BlockOffset16;
+		void **iter = rz_pvector_find(obj->symbols_vec, &offset, find_symbol_by_vaddr64, NULL);
 		if (!iter) {
 			OMF_symbol *sym = RZ_NEW0(OMF_symbol);
 			if (!sym) {
 				break;
 			}
 			sym->is_data = false;
-			sym->base = block->FrameNumber << 16;
+			sym->base = (ut32)block->FrameNumber << 16;
 			sym->n = block->n;
 
 			rz_str_ncpy(sym->name, block->name, block->n + 1); ///< rz_str_ncpy make `dst[dst_size - 1] = '\0'`
@@ -1513,6 +1513,7 @@ RzStructuredData *omf166_structure(RZ_NONNULL const void *target_obj) {
 
 		RzStructuredData *section = rz_structured_data_array_add_map(sections);
 		if (!section) {
+			rz_structured_data_free(info);
 			return NULL;
 		}
 		const OMF_lnames *lname = (OMF_lnames *)rz_pvector_at(obj->lnames_vec, osection->index);

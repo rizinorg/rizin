@@ -306,6 +306,7 @@ RZ_API char *c166_get_memory_model(ut8 modinfo);
 void omf_linnums_free(void *it);
 RZ_IPI int omf_cmp_pes(const void *a, const void *b, void *user);
 
-int find_symbol_by_vaddr(const void *paddr, const void *sym, void *user);
+int find_symbol_by_vaddr32(const void *vaddr, const void *sym, void *user);
+int find_symbol_by_vaddr64(const void *vaddr, const void *sym, void *user);
 bool load_omf_lnames(RzPVector /*<OMF_lnames *>*/ *lnames_vec, const OMF_record *record, const ut8 *buf, const size_t buf_size);
 #endif // OMF_COMMON_H
