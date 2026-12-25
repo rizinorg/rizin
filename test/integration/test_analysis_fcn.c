@@ -96,14 +96,35 @@ static bool test_analysis_xrefs_comment() {
 	mu_end;
 }
 
+#define THUMB1_UQI_FCN_ADDR          0x1000
+#define THUMB1_UQI_BLOCK_SIZE        0x10
+#define THUMB1_UQI_JMP_ADDR          0x1004
+#define THUMB1_UQI_TABLE_ADDR        0x1010
+#define THUMB1_UQI_HALFWORD_SIZE     2
+#define THUMB1_UQI_TABLE_COUNT       300
+#define THUMB1_UQI_LAST_INDEX        (THUMB1_UQI_TABLE_COUNT - 1)
+#define THUMB1_UQI_CASE_HALFWORD_OFF 150
+#define THUMB1_UQI_LAST_HALFWORD_OFF 151
+#define THUMB1_UQI_DEFAULT_MAXCOUNT  512
+#define THUMB1_UQI_MOCK_READ_LIMIT   600
+
 static size_t thumb1_uqi_reads = 0;
 
 static bool mock_thumb1_uqi_read_at(RzAnalysis *analysis, ut64 addr, ut8 *buf, int len) {
 	thumb1_uqi_reads++;
-	if (thumb1_uqi_reads > 300) {
+	if (thumb1_uqi_reads > THUMB1_UQI_MOCK_READ_LIMIT) {
 		return false;
 	}
-	memset(buf, 0xff, len);
+	if (addr >= THUMB1_UQI_TABLE_ADDR) {
+		ut64 idx = addr - THUMB1_UQI_TABLE_ADDR;
+		for (int i = 0; i < len; i++) {
+			buf[i] = (idx + (ut64)i == THUMB1_UQI_LAST_INDEX)
+				? THUMB1_UQI_LAST_HALFWORD_OFF
+				: THUMB1_UQI_CASE_HALFWORD_OFF;
+		}
+		return true;
+	}
+	memset(buf, THUMB1_UQI_CASE_HALFWORD_OFF, len);
 	return true;
 }
 
@@ -111,38 +132,74 @@ static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
 	thumb1_uqi_reads = 0;
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	mu_assert_notnull(analysis, "analysis");
-	rz_analysis_get_options(analysis)->jmptbl_maxcount = 512;
+	rz_analysis_get_options(analysis)->jmptbl_maxcount = THUMB1_UQI_DEFAULT_MAXCOUNT;
 	rz_analysis_get_callbacks(analysis)->read_at = mock_thumb1_uqi_read_at;
 
-	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "thumb1_uqi", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "thumb1_uqi", THUMB1_UQI_FCN_ADDR, RZ_ANALYSIS_FCN_TYPE_FCN);
 	mu_assert_notnull(fcn, "function");
-	RzAnalysisBlock *block = rz_analysis_create_block(analysis, 0x1000, 0x10);
+	RzAnalysisBlock *block = rz_analysis_create_block(analysis, THUMB1_UQI_FCN_ADDR, THUMB1_UQI_BLOCK_SIZE);
 	mu_assert_notnull(block, "block");
 	rz_analysis_function_add_block(fcn, block);
 
+	// Explicit table_count > 255: entries 0..(count-2) share one target, final entry jumps past it.
+	// Must walk all entries without ut8 wraparound and record the final case target.
 	RzVector /*<RzAnalysisTaskItem>*/ tasks;
 	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
 	RzAnalysisJmpTableParams params = {
-		.jmp_address = 0x1004,
-		.jmptbl_loc = 0x1010,
-		.entry_size = 1,
-		.table_count = 0,
+		.jmp_address = THUMB1_UQI_JMP_ADDR,
+		.jmptbl_loc = THUMB1_UQI_TABLE_ADDR,
+		.entry_size = sizeof(ut8),
+		.table_count = THUMB1_UQI_TABLE_COUNT,
 		.default_case = UT64_MAX,
 		.tasks = &tasks,
 		.sp = 0,
 	};
 
 	bool ok = rz_analysis_walkthrough_arm_thumb1_case_uqi_table(analysis, fcn, block, &params);
-	mu_assert_true(ok, "thumb1 case_uqi table walkthrough succeeds");
-	mu_assert_eq(thumb1_uqi_reads, 256, "thumb1 case_uqi table capped at 256 entries without ut8 wraparound");
-	mu_assert_eq(params.table_count, 256, "table_count clamped to 256");
-	mu_assert_eq(rz_vector_len(&tasks), 1, "deduplicated target task queued");
+	mu_assert_true(ok, "thumb1 case_uqi table walkthrough succeeds for 300 cases");
+	mu_assert_eq(thumb1_uqi_reads, THUMB1_UQI_TABLE_COUNT, "thumb1 case_uqi walks all entries without ut8 wraparound");
+	mu_assert_eq(params.table_count, THUMB1_UQI_TABLE_COUNT, "explicit table_count preserved");
+	mu_assert_eq(rz_vector_len(&tasks), 2, "both deduplicated targets queued");
+	const ut64 case_target = THUMB1_UQI_TABLE_ADDR + THUMB1_UQI_CASE_HALFWORD_OFF * THUMB1_UQI_HALFWORD_SIZE;
+	const ut64 last_target = THUMB1_UQI_TABLE_ADDR + THUMB1_UQI_LAST_HALFWORD_OFF * THUMB1_UQI_HALFWORD_SIZE;
+	bool saw_case_target = false;
+	bool saw_last_target = false;
+	RzAnalysisTaskItem *item;
+	rz_vector_foreach (&tasks, item) {
+		if (item->start_address == case_target) {
+			saw_case_target = true;
+		} else if (item->start_address == last_target) {
+			saw_last_target = true;
+		}
+	}
+	mu_assert_true(saw_case_target, "default case target recorded");
+	mu_assert_true(saw_last_target, "final case target recorded");
+
+	// Default jmptbl_maxcount (table_count == 0) must also terminate cleanly without wrapping.
+	thumb1_uqi_reads = 0;
+	rz_vector_clear(&tasks);
+	params.table_count = 0;
+	ok = rz_analysis_walkthrough_arm_thumb1_case_uqi_table(analysis, fcn, block, &params);
+	mu_assert_true(ok, "thumb1 case_uqi default jmptbl_maxcount terminates cleanly");
+	mu_assert_eq(thumb1_uqi_reads, THUMB1_UQI_DEFAULT_MAXCOUNT, "thumb1 case_uqi walks default maxcount without wrapping");
 
 	rz_vector_fini(&tasks);
 	rz_analysis_block_unref(block);
 	rz_analysis_free(analysis);
 	mu_end;
 }
+
+#undef THUMB1_UQI_FCN_ADDR
+#undef THUMB1_UQI_BLOCK_SIZE
+#undef THUMB1_UQI_JMP_ADDR
+#undef THUMB1_UQI_TABLE_ADDR
+#undef THUMB1_UQI_HALFWORD_SIZE
+#undef THUMB1_UQI_TABLE_COUNT
+#undef THUMB1_UQI_LAST_INDEX
+#undef THUMB1_UQI_CASE_HALFWORD_OFF
+#undef THUMB1_UQI_LAST_HALFWORD_OFF
+#undef THUMB1_UQI_DEFAULT_MAXCOUNT
+#undef THUMB1_UQI_MOCK_READ_LIMIT
 
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
