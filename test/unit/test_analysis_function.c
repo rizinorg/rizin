@@ -911,6 +911,15 @@ static bool test_fcn_bp_checked_inline(void) {
 	rz_analysis_function_check_bp_use(f_fall);
 	mu_assert_true(f_fall->bp_frame, "bp_frame stays true after check_bp_use");
 
+	// ucomisd xmm0, xmm0 (66 0f 2e c0) must populate SIMD|CMP and operands without MASK_ESIL
+	const ut8 ucomisd_xmm0[] = { 0x66, 0x0f, 0x2e, 0xc0 };
+	RzAnalysisOp op = { 0 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(core->analysis, &op, 0x1050, ucomisd_xmm0, sizeof(ucomisd_xmm0), RZ_ANALYSIS_OP_MASK_VAL), 4, "decode ucomisd xmm0");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP, "ucomisd type set without MASK_ESIL");
+	mu_assert_notnull(op.src[0], "ucomisd src[0] populated without MASK_ESIL");
+	rz_analysis_op_fini(&op);
+
 	rz_core_free(core);
 	mu_end;
 }
