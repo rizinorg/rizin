@@ -86,3 +86,22 @@ size: 0
 type: ill
 EOF
 RUN
+
+NAME=v810 br is an unconditional jump
+FILE=bins/v810/emulateme.v810
+CMDS=<<EOF
+ao @ 0x803a~^type
+ao @ 0x803a~^jump
+ao @ 0x803a~^fail
+ao @ 0x80d2~^type
+ao @ 0x80d2~^jump
+ao @ 0x80d2~^fail
+EOF
+EXPECT=<<EOF
+type: jmp
+jump: 0x000080bc
+type: cjmp
+jump: 0x000080d8
+fail: 0x000080d4
+EOF
+RUN

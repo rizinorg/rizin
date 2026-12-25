@@ -119,6 +119,32 @@ RzAnalysisILConfig *v810_il_config(RzAnalysis *a) {
 	return cfg;
 }
 
+/**
+ * \brief Reads a general register; r0 is always 0.
+ * \param name The name of the register.
+ * \return The value of the register.
+ */
+static RZ_OWN RzILOpPure *gr_read(RZ_NONNULL const char *name) {
+	if (RZ_STR_EQ(name, "r0")) {
+		return U32(0);
+	}
+	return VARG(name);
+}
+
+/**
+ * \brief Writes a general register; the writes to r0 are ignored.
+ * \param name The name of the register.
+ * \param value The value to write.
+ * \return The effect which writes the register.
+ */
+static RZ_OWN RzILOpEffect *gr_write(RZ_NONNULL const char *name, RZ_NONNULL RZ_OWN RzILOpPure *value) {
+	if (RZ_STR_EQ(name, "r0")) {
+		rz_il_op_pure_free(value);
+		return NOP();
+	}
+	return SETG(name, value);
+}
+
 static inline int32_t sext32(uint32_t X, unsigned B) {
 	rz_warn_if_fail(B > 0 && B <= 32);
 	return (int32_t)(X << (32 - B)) >> (32 - B);
@@ -134,8 +160,8 @@ static inline int32_t sext32(uint32_t X, unsigned B) {
 #define CCOND   (((ctx->w1) >> 9) & 0xF)
 #define SUBOPC  (((ctx->w2) >> 10) & 0x3F)
 
-#define R1V    VARG(R1)
-#define R2V    VARG(R2)
+#define R1V    gr_read(R1)
+#define R2V    gr_read(R2)
 #define SEXT5  S32(sext32(I5, 5))
 #define SEXT9  S32(sext32(I9, 9))
 #define SEXT16 S32(sext32(I16, 16))
@@ -145,8 +171,8 @@ static inline int32_t sext32(uint32_t X, unsigned B) {
 #define ZEXT16 U32(I16)
 #define ZEXT26 U32(I26)
 
-#define R1F FLOATV32(VARG(R1))
-#define R2F FLOATV32(VARG(R2))
+#define R1F FLOATV32(R1V)
+#define R2F FLOATV32(R2V)
 
 static RzILOpPure *shl0(RzILOpPure *a, RzILOpPure *b) {
 	return SHIFTL0(a, b);
@@ -169,7 +195,7 @@ static RzILOpPure *fmul_(RzILOpPure *a, RzILOpPure *b) {
 }
 
 static RzILOpPure *fdiv_(RzILOpPure *a, RzILOpPure *b) {
-	return FSUB(0, a, b);
+	return FDIV(0, a, b);
 }
 
 static RzILOpPure *bv2f32(RzILOpPure *x) {
@@ -267,121 +293,156 @@ static RzILOpPure *VARGb(const char *p, const char *x) {
 	return y;
 }
 
-static RzILOpEffect *SETGbs(const char *p, unsigned n, ...) {
+/**
+ * \brief Sets some fields of a system register, the other bits keep their value.
+ * \param p The name of the register.
+ * \param n The number of the (name, value) pairs which follow.
+ * \return The effect which writes the register, or NULL when a field does not exist.
+ */
+static RZ_OWN RzILOpEffect *SETGbs(RZ_NONNULL const char *p, size_t n, ...) {
 	va_list args;
 	va_start(args, n);
 
+	ut32 mask = 0;
 	RzILOpPure *expr = NULL;
-	for (unsigned i = 0; i < n; ++i) {
+	for (size_t i = 0; i < n; ++i) {
 		const char *x = va_arg(args, const char *);
 		RzILOpPure *y = va_arg(args, RzILOpPure *);
 
 		const FLG *f = flag_find(p, x);
 		if (!f) {
 			rz_warn_if_reached();
+			rz_il_op_pure_free(y);
+			rz_il_op_pure_free(expr);
+			va_end(args);
 			return NULL;
 		}
 
+		mask |= (ut32)(((1ULL << f->b) - 1) << f->i);
+		if (y->code == RZ_IL_OP_B0) {
+			// the mask already clears the bit.
+			rz_il_op_pure_free(y);
+			continue;
+		}
 		RzILOpPure *v = shl0(f->b == 1 ? BOOL_TO_BV(y, 32) : y, U32(f->i));
 		expr = !expr ? v : LOGOR(expr, v);
 	}
-	return SETG(p, expr);
+	va_end(args);
+	RzILOpPure *others = LOGAND(VARG(p), U32(~mask));
+	return SETG(p, expr ? LOGOR(others, expr) : others);
 }
 
 #define SETGb(p, ...) SETGbs(p, 1, __VA_ARGS__)
 
-static RzILOpPure *overflow(RzILOpPure *x) {
-	return LET("_x", x,
-		OR(
-			SGT(VARLP("_x"), S32(+0x7fffffff)),
-			SLT(VARLP("_x"), S32(-0x80000000))));
+/**
+ * \brief Returns the carry of an addition of two 32-bit values without carry in.
+ * \param r The result of the addition.
+ * \param a The first operand of the addition (borrowed, it is duplicated).
+ * \return The bool which is true when the addition has a carry from the bit 31.
+ */
+static RZ_OWN RzILOpBool *add_carry(RZ_NONNULL RZ_OWN RzILOpPure *r, RZ_NONNULL RZ_BORROW RzILOpPure *a) {
+	return ULT(r, DUP(a));
 }
 
-static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx) {
+/**
+ * \brief Returns the signed overflow of a + b (the result has a different sign than both operands).
+ * \param r The result of the addition.
+ * \param a The first operand of the addition (borrowed, it is duplicated).
+ * \param b The second operand of the addition (borrowed, it is duplicated).
+ * \return The bool which is true when the addition overflows.
+ */
+static RZ_OWN RzILOpBool *add_overflow(RZ_NONNULL RZ_OWN RzILOpPure *r, RZ_NONNULL RZ_BORROW RzILOpPure *a, RZ_NONNULL RZ_BORROW RzILOpPure *b) {
+	return MSB(LOGAND(LOGXOR(DUP(a), r), LOGXOR(DUP(b), DUP(r))));
+}
+
+/**
+ * \brief Returns the signed overflow of a - b (the operands have different signs and the result has not the sign of a).
+ * \param r The result of the subtraction.
+ * \param a The first operand of the subtraction (borrowed, it is duplicated).
+ * \param b The second operand of the subtraction (borrowed, it is duplicated).
+ * \return The bool which is true when the subtraction overflows.
+ */
+static RZ_OWN RzILOpBool *sub_overflow(RZ_NONNULL RZ_OWN RzILOpPure *r, RZ_NONNULL RZ_BORROW RzILOpPure *a, RZ_NONNULL RZ_BORROW RzILOpPure *b) {
+	return MSB(LOGAND(LOGXOR(DUP(a), DUP(b)), LOGXOR(DUP(a), r)));
+}
+
+/**
+ * \brief Returns the effect which sets the flags of PSW after an instruction.
+ * \param ctx The instruction.
+ * \param a The first operand (borrowed, it is duplicated), NULL when the instruction does not need it.
+ * \param b The second operand (borrowed, it is duplicated), NULL when the instruction does not need it.
+ * \return The effect; the result of the instruction is the local variable result.
+ */
+static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx, RZ_NULLABLE RZ_BORROW RzILOpPure *a, RZ_NULLABLE RZ_BORROW RzILOpPure *b) {
 	switch (COPCODE) {
 	case V810_NOT:
-	case V810_DIVU:
 	case V810_AND:
 	case V810_OR:
 	case V810_ORI:
 	case V810_XOR:
 	case V810_XORI:
+	case V810_DIVU:
 		return SETGbs("PSW", 3,
 			"OV", IL_FALSE,
-			"S", SLT(R2V, S32(0)),
-			"Z", IS_ZERO(R2V));
+			"S", SLT(VARL("result"), S32(0)),
+			"Z", IS_ZERO(VARL("result")));
 	case V810_ANDI:
 		return SETGbs("PSW", 3,
 			"OV", IL_FALSE,
 			"S", IL_FALSE,
-			"Z", IS_ZERO(R2V));
+			"Z", IS_ZERO(VARL("result")));
 
 	case V810_DIV:
-	case V810_MUL:
-	case V810_MULU:
+		// 0x80000000 / -1
 		return SETGbs("PSW", 3,
-			"OV", overflow(R2V),
-			"S", SLT(R2V, S32(0)),
-			"Z", IS_ZERO(R2V));
-
-	case V810_CMP_IMM5:
-		return SETGbs("PSW", 4,
-			"CY", SLT(R2V, SEXT5),
-			"OV", overflow(VARL("result")),
+			"OV", AND(EQ(DUP(a), U32(0x80000000)), EQ(DUP(b), S32(-1))),
 			"S", SLT(VARL("result"), S32(0)),
 			"Z", IS_ZERO(VARL("result")));
+	case V810_MUL:
+		// the 64-bit result does not fit 32 bits
+		return SETGbs("PSW", 3,
+			"OV", INV(EQ(VARL("result"), SIGNED(64, UNSIGNED(32, VARL("result"))))),
+			"S", SLT(UNSIGNED(32, VARL("result")), S32(0)),
+			"Z", IS_ZERO(UNSIGNED(32, VARL("result"))));
+	case V810_MULU:
+		return SETGbs("PSW", 3,
+			"OV", NON_ZERO(shr0(VARL("result"), U32(32))),
+			"S", SLT(UNSIGNED(32, VARL("result")), S32(0)),
+			"Z", IS_ZERO(UNSIGNED(32, VARL("result"))));
+
+	case V810_CMP_IMM5:
 	case V810_CMP:
 	case V810_SUB:
+	case V810_CAXI:
 		return SETGbs("PSW", 4,
-			"CY", SLT(R2V, R1V),
-			"OV", overflow(VARL("result")),
+			"CY", ULT(DUP(a), DUP(b)),
+			"OV", sub_overflow(VARL("result"), a, b),
 			"S", SLT(VARL("result"), S32(0)),
 			"Z", IS_ZERO(VARL("result")));
 	case V810_ADD:
-		return SETGbs("PSW", 4,
-			"CY", OR(SLT(VARL("result"), R2V), SLT(VARL("result"), R1V)),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
 	case V810_ADD_IMM5:
-		return SETGbs("PSW", 4,
-			"CY", OR(SLT(VARL("result"), R2V), SLT(VARL("result"), SEXT5)),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
 	case V810_ADDI:
 		return SETGbs("PSW", 4,
-			"CY", OR(SLT(VARL("result"), SEXT16), SLT(VARL("result"), R1V)),
-			"OV", overflow(VARL("result")),
+			"CY", add_carry(VARL("result"), a),
+			"OV", add_overflow(VARL("result"), a, b),
 			"S", SLT(VARL("result"), S32(0)),
 			"Z", IS_ZERO(VARL("result")));
 	case V810_SAR:
 	case V810_SHR:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(ZEXT5), NON_ZERO(LOGAND(R2V, SUB(shl0(U32(1), ZEXT5), U32(1))))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
 	case V810_SAR_IMM5:
 	case V810_SHR_IMM5:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(R1V), NON_ZERO(LOGAND(R2V, SUB(shl0(U32(1), R1V), U32(1))))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-
-	case V810_SHL:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(ZEXT5), NON_ZERO(shr0(R2V, SUB(U32(32), R1V)))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_SHL_IMM5:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(ZEXT5), NON_ZERO(shr0(R2V, SUB(U32(32), ZEXT5)))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_CAXI:
 		return SETGbs("PSW", 4,
-			"CY", SLT(R2V, R1V),
-			"OV", overflow(VARL("result")),
+			// the last bit which is shifted out
+			"CY", AND(NON_ZERO(DUP(b)), LSB(shr0(DUP(a), SUB(DUP(b), U32(1))))),
+			"OV", IL_FALSE,
+			"S", SLT(VARL("result"), S32(0)),
+			"Z", IS_ZERO(VARL("result")));
+	case V810_SHL:
+	case V810_SHL_IMM5:
+		return SETGbs("PSW", 4,
+			// the last bit which is shifted out
+			"CY", AND(NON_ZERO(DUP(b)), LSB(shr0(DUP(a), SUB(U32(32), DUP(b))))),
+			"OV", IL_FALSE,
 			"S", SLT(VARL("result"), S32(0)),
 			"Z", IS_ZERO(VARL("result")));
 	case V810_EXT: {
@@ -403,8 +464,8 @@ static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx) {
 		);
 		case V810_EXT_CVT_SW: return SETGbs("PSW", 3,
 			"OV", IL_FALSE,
-			"S", SLT(R2V, S32(0)),
-			"Z", IS_ZERO(R2V)
+			"S", SLT(VARL("result"), S32(0)),
+			"Z", IS_ZERO(VARL("result"))
 			// "FRO", LET("_x", R2V, OR(IS_FNAN(VARLP("_x")), IS_FINF(VARLP("_x")))) // TODO: denormal number
 			// ,"FIV",//  TODO: invalid operation occurs
 			// "FPR", // TODO: 1 if degradation in precision is detected; otherwise, not affected
@@ -450,62 +511,80 @@ typedef RzILOpPure *(*F_OP1)(RzILOpPure *);
 typedef RzILOpPure *(*F_OP2)(RzILOpPure *, RzILOpPure *);
 
 static RzAnalysisLiftedILOp lift_mov(const V810AnalysisContext *ctx, RzILOpPure *x0) {
-	return SETG(R2, x0);
+	return gr_write(R2, x0);
 }
 
 static RzAnalysisLiftedILOp lift_op1(const V810AnalysisContext *ctx, RzILOpPure *x0, F_OP1 f) {
-	return SEQ2(
-		SETG(R2, f(x0)),
-		flags_update(ctx));
+	return SEQ3(
+		SETL("result", f(x0)),
+		flags_update(ctx, x0, NULL),
+		gr_write(R2, VARL("result")));
 }
 
 static RzAnalysisLiftedILOp lift_op2(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, F_OP2 f) {
 	return SEQ3(
 		SETL("result", f(x0, x1)),
-		flags_update(ctx),
-		SETG(R2, VARL("result")));
+		flags_update(ctx, x0, x1),
+		gr_write(R2, VARL("result")));
 }
 
 static RzAnalysisLiftedILOp lift_fop1(const V810AnalysisContext *ctx, RzILOpPure *x0, F_OP1 f) {
 	return SEQ2(
-		SETG(R2, F2BV(f(x0))),
-		flags_update(ctx));
+		gr_write(R2, F2BV(f(x0))),
+		flags_update(ctx, NULL, NULL));
 }
 
 static RzAnalysisLiftedILOp lift_fop2(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, F_OP2 f) {
 	return SEQ3(
 		SETL("result", f(x0, x1)),
-		flags_update(ctx),
-		SETG(R2, F2BV(VARL("result"))));
+		flags_update(ctx, x0, x1),
+		gr_write(R2, F2BV(VARL("result"))));
 }
 
-static RzAnalysisLiftedILOp lift_div(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1) {
-	return SEQ3(
-		SETG(R2, DIV(x0, x1)),
-		SETG(GR[30], MOD(DUP(x0), DUP(x1))),
-		flags_update(ctx));
+/**
+ * \brief Lifts div and divu: the quotient goes to reg2 and the remainder to r30.
+ * \param ctx The instruction.
+ * \param x0 The dividend.
+ * \param x1 The divisor.
+ * \param is_signed True for div, false for divu.
+ * \return The effect of the instruction.
+ */
+static RzAnalysisLiftedILOp lift_div(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, bool is_signed) {
+	RzILOpPure *a = VARL("_a");
+	RzILOpPure *b = VARL("_b");
+	RzILOpPure *quotient = is_signed ? SDIV(a, b) : DIV(a, b);
+	RzILOpPure *remainder = is_signed ? SMOD(VARL("_a"), VARL("_b")) : MOD(VARL("_a"), VARL("_b"));
+	RzILOpEffect *flags = flags_update(ctx, a, b);
+	return SEQ6(
+		SETL("_a", x0),
+		SETL("_b", x1),
+		SETL("result", quotient),
+		flags,
+		SETG(GR[30], remainder),
+		gr_write(R2, VARL("result")));
 }
 
-static RzAnalysisLiftedILOp lift_mul(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1) {
+/**
+ * \brief Lifts mul and mulu: the lower 32 bits of the product go to reg2 and the higher ones to r30.
+ * \param ctx The instruction.
+ * \param x0 The first operand.
+ * \param x1 The second operand.
+ * \param is_signed True for mul, false for mulu.
+ * \return The effect of the instruction.
+ */
+static RzAnalysisLiftedILOp lift_mul(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, bool is_signed) {
+	RzILOpPure *product = is_signed ? MUL(SIGNED(64, x0), SIGNED(64, x1)) : MUL(UNSIGNED(64, x0), UNSIGNED(64, x1));
 	return SEQ4(
-		SETL("result", MUL(SIGNED(64, x0), SIGNED(64, x1))),
-		SETG(R2, UNSIGNED(32, VARL("result"))),
+		SETL("result", product),
+		flags_update(ctx, NULL, NULL),
 		SETG(GR[30], UNSIGNED(32, shr0(VARL("result"), U32(32)))),
-		flags_update(ctx));
-}
-
-static RzAnalysisLiftedILOp lift_mulu(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1) {
-	return SEQ4(
-		SETL("result", MUL(UNSIGNED(64, x0), UNSIGNED(64, x1))),
-		SETG(R2, UNSIGNED(32, VARL("result"))),
-		SETG(GR[30], UNSIGNED(32, shr0(VARL("result"), U32(32)))),
-		flags_update(ctx));
+		gr_write(R2, UNSIGNED(32, VARL("result"))));
 }
 
 static RzAnalysisLiftedILOp lift_cmp(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, F_OP2 f) {
 	return SEQ2(
 		SETL("result", f(x0, x1)),
-		flags_update(ctx));
+		flags_update(ctx, x0, x1));
 }
 
 static RzAnalysisLiftedILOp lift_ld(const V810AnalysisContext *ctx, RzILOpPure *addr, unsigned B) {
@@ -517,7 +596,7 @@ static RzAnalysisLiftedILOp lift_ld(const V810AnalysisContext *ctx, RzILOpPure *
 	}
 	return SEQ2(
 		SETL("_adr", addr),
-		SETG(R2, y));
+		gr_write(R2, y));
 }
 
 static RzAnalysisLiftedILOp lift_st(const V810AnalysisContext *ctx, RzILOpPure *addr, unsigned B) {
@@ -533,9 +612,10 @@ static RzAnalysisLiftedILOp lift_st(const V810AnalysisContext *ctx, RzILOpPure *
 }
 
 static RzAnalysisLiftedILOp lift_reti(const V810AnalysisContext *ctx) {
-	return SEQ3(
+	return SEQ4(
 		SETL("_pc", ITE(VARGb("PSW", "NP"), VARG("FEPC"), VARG("EIPC"))),
-		SETL("PSW", ITE(VARGb("PSW", "NP"), VARG("FEPSW"), VARG("EIPSW"))),
+		SETL("_psw", ITE(VARGb("PSW", "NP"), VARG("FEPSW"), VARG("EIPSW"))),
+		SETG("PSW", VARL("_psw")),
 		JMP(VARL("_pc")));
 }
 
@@ -553,22 +633,72 @@ static RzAnalysisLiftedILOp lift_jr(const V810AnalysisContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp lift_caxi(const V810AnalysisContext *ctx) {
+	RzILOpPure *a = R2V;
+	RzILOpPure *b = VARL("_tmp");
+	RzILOpPure *result = SUB(a, b);
+	RzILOpEffect *flags = flags_update(ctx, a, b);
 	return SEQ5(
 		SETL("_adr", ADD(R1V, SEXT16)),
 		SETL("_tmp", LOADW(32, VARL("_adr"))),
-		SETL("result", SUB(R2V, VARL("_tmp"))),
-		flags_update(ctx),
+		SETL("result", result),
+		flags,
 		BRANCH(IS_ZERO(VARL("result")),
 			SEQ2(
 				STOREW(VARL("_adr"), VARG(GR[30])),
-				SETG(R2, VARL("_tmp"))),
+				gr_write(R2, VARL("_tmp"))),
 			SEQ2(
 				STOREW(VARL("_adr"), VARL("_tmp")),
-				SETG(R2, VARL("_tmp")))));
+				gr_write(R2, VARL("_tmp")))));
 }
 
-static RzAnalysisLiftedILOp lift_bcond(const V810AnalysisContext *ctx, RzILOpPure *cond) {
-	return BRANCH(cond, SEQ2(SETL("_pc", ADD(S32(ctx->pc), SEXT9)), JMP(VARL("_pc"))), NOP());
+/**
+ * \brief Returns the condition of a conditional branch.
+ * \param cond The condition code.
+ * \return The condition, or NULL for br, nop and the unknown codes.
+ */
+static RZ_OWN RzILOpBool *bcond_condition(ut8 cond) {
+	switch (cond) {
+	case C_BGT: return INV(OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z")));
+	case C_BGE: return INV(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")));
+	case C_BLT: return XOR(VARGb("PSW", "S"), VARGb("PSW", "OV"));
+	case C_BLE: return OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z"));
+
+	case C_BH: return INV(OR(VARGb("PSW", "CY"), VARGb("PSW", "Z")));
+	case C_BNL: return INV(VARGb("PSW", "CY"));
+	case C_BL: return VARGb("PSW", "CY");
+	case C_BNH: return OR(VARGb("PSW", "CY"), VARGb("PSW", "Z"));
+
+	case C_BE: return VARGb("PSW", "Z");
+	case C_BNE: return INV(VARGb("PSW", "Z"));
+
+	case C_BV: return VARGb("PSW", "OV");
+	case C_BNV: return INV(VARGb("PSW", "OV"));
+	case C_BN: return VARGb("PSW", "S");
+	case C_BP: return INV(VARGb("PSW", "S"));
+	// bc, bnc, bz and bnz are bl, bnl, be and bne
+	default: return NULL;
+	}
+}
+
+/**
+ * \brief Lifts a branch: br is a jump, nop does nothing, the others jump when their condition is true.
+ * \param ctx The instruction.
+ * \return The effect of the instruction, or NULL when the condition code is unknown.
+ */
+static RzAnalysisLiftedILOp lift_bcond(const V810AnalysisContext *ctx) {
+	if (CCOND == C_NOP) {
+		return NOP();
+	}
+	RzILOpEffect *jump = SEQ2(SETL("_pc", ADD(S32(ctx->pc), SEXT9)), JMP(VARL("_pc")));
+	if (CCOND == C_BR) {
+		return jump;
+	}
+	RzILOpBool *cond = bcond_condition(CCOND);
+	if (!cond) {
+		rz_il_op_effect_free(jump);
+		return NULL;
+	}
+	return BRANCH(cond, jump, NOP());
 }
 
 RzAnalysisLiftedILOp v810_il_op(const V810AnalysisContext *ctx) {
@@ -578,29 +708,29 @@ RzAnalysisLiftedILOp v810_il_op(const V810AnalysisContext *ctx) {
 	case V810_MOVHI: return lift_mov(ctx, ADD(R1V, shl0(ZEXT16, U32(16))));
 	case V810_MOVEA: return lift_mov(ctx, ADD(R1V, SEXT16));
 	case V810_LDSR: return SETG(SR[I5], R2V);
-	case V810_STSR: return SETG(R2, VARG(SR[I5]));
+	case V810_STSR: return gr_write(R2, VARG(SR[I5]));
 	case V810_NOT: return lift_op1(ctx, R1V, rz_il_op_new_log_not);
-	case V810_DIV:
-	case V810_DIVU: return lift_div(ctx, R2V, R1V);
+	case V810_DIV: return lift_div(ctx, R2V, R1V, true);
+	case V810_DIVU: return lift_div(ctx, R2V, R1V, false);
 	case V810_OR: return lift_op2(ctx, R2V, R1V, rz_il_op_new_log_or);
-	case V810_ORI: return lift_op2(ctx, R2V, ZEXT16, rz_il_op_new_log_or);
-	case V810_MUL: return lift_mul(ctx, R2V, R1V);
-	case V810_MULU: return lift_mulu(ctx, R2V, R1V);
+	case V810_ORI: return lift_op2(ctx, R1V, ZEXT16, rz_il_op_new_log_or);
+	case V810_MUL: return lift_mul(ctx, R2V, R1V, true);
+	case V810_MULU: return lift_mul(ctx, R2V, R1V, false);
 	case V810_XOR: return lift_op2(ctx, R2V, R1V, rz_il_op_new_log_xor);
-	case V810_XORI: return lift_op2(ctx, R2V, ZEXT16, rz_il_op_new_log_xor);
+	case V810_XORI: return lift_op2(ctx, R1V, ZEXT16, rz_il_op_new_log_xor);
 	case V810_AND: return lift_op2(ctx, R2V, R1V, rz_il_op_new_log_and);
-	case V810_ANDI: return lift_op2(ctx, R2V, ZEXT16, rz_il_op_new_log_and);
+	case V810_ANDI: return lift_op2(ctx, R1V, ZEXT16, rz_il_op_new_log_and);
 	case V810_CMP: return lift_cmp(ctx, R2V, R1V, rz_il_op_new_sub);
 	case V810_CMP_IMM5: return lift_cmp(ctx, R2V, SEXT5, rz_il_op_new_sub);
 	case V810_SUB: return lift_op2(ctx, R2V, R1V, rz_il_op_new_sub);
 	case V810_ADD: return lift_op2(ctx, R2V, R1V, rz_il_op_new_add);
 	case V810_ADDI: return lift_op2(ctx, R1V, SEXT16, rz_il_op_new_add);
 	case V810_ADD_IMM5: return lift_op2(ctx, R2V, SEXT5, rz_il_op_new_add);
-	case V810_SHR: return lift_op2(ctx, R2V, R1V, shr0);
+	case V810_SHR: return lift_op2(ctx, R2V, LOGAND(R1V, U32(0x1f)), shr0);
 	case V810_SHR_IMM5: return lift_op2(ctx, R2V, ZEXT5, shr0);
-	case V810_SAR: return lift_op2(ctx, R2V, R1V, rz_il_op_new_shiftr_arith);
+	case V810_SAR: return lift_op2(ctx, R2V, LOGAND(R1V, U32(0x1f)), rz_il_op_new_shiftr_arith);
 	case V810_SAR_IMM5: return lift_op2(ctx, R2V, ZEXT5, rz_il_op_new_shiftr_arith);
-	case V810_SHL: return lift_op2(ctx, R2V, R1V, shl0);
+	case V810_SHL: return lift_op2(ctx, R2V, LOGAND(R1V, U32(0x1f)), shl0);
 	case V810_SHL_IMM5: return lift_op2(ctx, R2V, ZEXT5, shl0);
 
 	case V810_INB:
@@ -646,34 +776,7 @@ RzAnalysisLiftedILOp v810_il_op(const V810AnalysisContext *ctx) {
 	}
 	default:
 		if (COPCODE >> 3 == 4) {
-			RzILOpPure *cnd = NULL;
-			switch (CCOND) {
-			case C_BGT: cnd = INV(OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z"))); break;
-			case C_BGE: cnd = INV(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV"))); break;
-			case C_BLT: cnd = XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")); break;
-			case C_BLE: cnd = OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z")); break;
-
-			case C_BH: cnd = INV(OR(VARGb("PSW", "CY"), VARGb("PSW", "Z"))); break;
-			case C_BNL: cnd = INV(VARGb("PSW", "CY")); break;
-			case C_BL: cnd = VARGb("PSW", "CY"); break;
-			case C_BNH: cnd = OR(VARGb("PSW", "CY"), VARGb("PSW", "Z")); break;
-
-			case C_BE: cnd = VARGb("PSW", "Z"); break;
-			case C_BNE: cnd = INV(VARGb("PSW", "Z")); break;
-
-			case C_BV: cnd = VARGb("PSW", "OV"); break;
-			case C_BNV: cnd = INV(VARGb("PSW", "OV")); break;
-			case C_BN: cnd = VARGb("PSW", "S"); break;
-			case C_BP: cnd = INV(VARGb("PSW", "S")); break;
-			//		case C_BC: break;
-			//		case C_BNC: break;
-			//		case C_BZ: break;
-			//		case C_BNZ: break;
-			case C_BR: cnd = IL_TRUE; break;
-			case C_NOP: cnd = IL_FALSE; break;
-			default: break;
-			}
-			return lift_bcond(ctx, cnd);
+			return lift_bcond(ctx);
 		}
 		break;
 	}
