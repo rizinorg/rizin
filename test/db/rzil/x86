@@ -1467,3 +1467,129 @@ rax = 0x81
  cf: true
 EOF
 RUN
+
+NAME=x86-64 SSE2/SSSE3/SSE4.1 moves, masks, and shifts RzIL self-checking binary
+FILE=bins/elf/x86_64_sse_rzil
+TIMEOUT=30
+CMDS=<<EOF
+e io.cache=true
+aezi
+aezsu loc.test_sse_cmp_blend_minmax
+ar rdi
+EOF
+EXPECT=<<EOF
+rdi = 0x0000000000000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 RzIL allxmm loads xmm0 through xmm15 from memory
+FILE=bins/elf/allxmm
+CMDS=<<EOF
+aezi @ entry0
+aezs 16
+ar xmm0
+ar xmm1
+ar xmm2
+ar xmm3
+ar xmm4
+ar xmm5
+ar xmm6
+ar xmm7
+ar xmm8
+ar xmm9
+ar xmm10
+ar xmm11
+ar xmm12
+ar xmm13
+ar xmm14
+ar xmm15
+EOF
+EXPECT=<<EOF
+xmm0 = 0x408ccccd40533333400ccccd3f8ccccd
+xmm1 = 0x410ccccd40f6666640d3333340b00000
+xmm2 = 0x40533333401333333fa666663e99999a
+xmm3 = 0x4059999a4019999a3fb333333ecccccd
+xmm4 = 0x40600000402000003fc000003f000000
+xmm5 = 0x40666666402666663fcccccd3f19999a
+xmm6 = 0x406ccccd402ccccd3fd9999a3f333333
+xmm7 = 0x410666664104cccd410333334101999a
+xmm8 = 0x411666664114cccd411333334111999a
+xmm9 = 0x412666664124cccd412333334121999a
+xmm10 = 0x413666664134cccd413333334131999a
+xmm11 = 0x414666664144cccd414333334141999a
+xmm12 = 0x415666664154cccd415333334151999a
+xmm13 = 0x416666664164cccd416333334161999a
+xmm14 = 0x417666664174cccd417333334171999a
+xmm15 = 0x41833333418266664181999a4180cccd
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 scalar SSE RzIL lifting on xmm8-xmm15
+FILE=hex://f2450f58c1f24c0f2ac0f2490f2dc0f2450f5ac1
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+aoi 4
+EOF
+EXPECT=<<EOF
+0x0 (set xmm8 (| (<< (>> (var xmm8) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (+. rne (float 1 (cast 64 false (var xmm8)) ) (float 1 (cast 64 false (var xmm9)) ))))))
+0x5 (set xmm8 (| (<< (>> (var xmm8) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (fcast_sfloat ieee754-bin64 rne (var rax))))))
+0xa (seq (set f_rnd_rm (fround rne (float 1 (cast 64 false (var xmm8)) ))) (set rax (ite (&& (is_finite (var f_rnd_rm)) (&& (&& (! (|| (is_nan (var f_rnd_rm)) (is_nan (float 1 (bv 64 0xc3e0000000000000) )))) (! (<. (var f_rnd_rm) (float 1 (bv 64 0xc3e0000000000000) )))) (&& (! (|| (is_nan (var f_rnd_rm)) (is_nan (float 1 (bv 64 0x43e0000000000000) )))) (<. (var f_rnd_rm) (float 1 (bv 64 0x43e0000000000000) ))))) (fcast_sint 64 rtz (var f_rnd_rm)) (<< (bv 64 0x1) (bv 64 0x3f) false))))
+0xf (set xmm8 (| (<< (>> (var xmm8) (bv 8 0x20) false) (bv 8 0x20) false) (cast 128 false (fbits (fconvert ieee754-bin32 rne (float 1 (cast 64 false (var xmm9)) ))))))
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-16 scalar and packed SSE RzIL lifters return NULL
+FILE=hex://f20f58c1f20f2ac0f20f2dc0f20f5ac1660f6fc1
+ARGS=-a x86 -b 16
+CMDS=<<EOF
+aoi 5
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 SSE shift saturation, count>=2^32, and palignr >=16/>=32
+FILE=malloc://0x100
+ARGS=-ax86 -b64
+CMDS=<<EOF
+wx 660f71f011660f71e010660f73f810660f3a0fc110660f3a0fc120660fd1c2660fe1c2 @ 0x0
+aezi
+ar rip=0
+ar xmm0=0x80017fff80017fff
+aezs
+ar xmm0
+ar xmm0=0x80017fff80017fff
+aezs
+ar xmm0
+ar xmm0=0x090a0b0c0d0e0f10
+aezs
+ar xmm0
+ar xmm0=0x99aabbccddeeff00
+ar xmm1=0x090a0b0c0d0e0f10
+aezs
+ar xmm0
+aezs
+ar xmm0
+ar xmm0=0x80017fff80017fff
+ar xmm2=0x100000000
+aezs
+ar xmm0
+ar xmm0=0x80017fff80017fff
+aezs
+ar xmm0
+EOF
+EXPECT=<<EOF
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x0000000000000000ffff0000ffff0000
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x000000000000000099aabbccddeeff00
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x00000000000000000000000000000000
+xmm0 = 0x0000000000000000ffff0000ffff0000
+EOF
+EXPECT_ERR=
+RUN
