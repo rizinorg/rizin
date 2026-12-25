@@ -4,6 +4,7 @@
 #include <rz_util.h>
 #include <omf/omf_common.h>
 #include <omf/omf96.h>
+#include <omf/omf166.h>
 #include "../unit/minunit.h"
 
 /**
@@ -166,12 +167,75 @@ cleanup:
 	mu_cleanup_end;
 }
 
+/** Verify OMF166 structure contents and release the returned tree. */
+bool test_omf166_structure(void) {
+	int retval = MU_PASSED;
+	OMF_lnames name = { .name = "DATA" };
+	OMF_sections first = { .SegmentNumber8 = 1, .offset = 16, .Seclen = 8, .Type = 1 };
+	OMF_sections second = { .SegmentNumber8 = 2, .offset = 32, .Seclen = 4, .Type = 2 };
+	rz_bin_omf166_obj obj = { .bits = 16, .cpu = CPU_C166 };
+	RzStructuredData *info = NULL;
+	char *text = NULL;
+	RzJson *json = NULL;
+	obj.interrupts = rz_vector_new(sizeof(ut64), NULL, NULL);
+	obj.lnames_vec = rz_pvector_new(NULL);
+	obj.sections_vec = rz_pvector_new(NULL);
+	if (!obj.interrupts || !obj.lnames_vec || !obj.sections_vec) {
+		mu_cleanup_fail(cleanup, "OMF166 vectors");
+	}
+	if (!rz_pvector_push(obj.lnames_vec, &name) ||
+		!rz_pvector_push(obj.sections_vec, &first) ||
+		!rz_pvector_push(obj.sections_vec, &second)) {
+		mu_cleanup_fail(cleanup, "populate OMF166 vectors");
+	}
+	info = omf166_structure(&obj);
+	if (!info) {
+		mu_cleanup_fail(cleanup, "OMF166 structure");
+	}
+	text = rz_structured_data_to_json(info);
+	if (!text || !(json = rz_json_parse(text))) {
+		mu_cleanup_fail(cleanup, "serialize OMF166 structure");
+	}
+	const RzJson *cpu = rz_json_get(json, "cpu");
+	const RzJson *bits = rz_json_get(json, "bits");
+	const RzJson *count = rz_json_get_path(json, ".omf166.num_sections");
+	const RzJson *sections = rz_json_get_path(json, ".omf166.sections");
+	if (!cpu || cpu->type != RZ_JSON_STRING || strcmp(cpu->str_value, "c166-generic") != 0 ||
+		!bits || bits->type != RZ_JSON_INTEGER || bits->num.u_value != 16 ||
+		!count || count->type != RZ_JSON_INTEGER || count->num.u_value != 2 ||
+		!sections || sections->type != RZ_JSON_ARRAY || sections->children.count != 2) {
+		mu_cleanup_fail(cleanup, "OMF166 metadata");
+	}
+	const RzJson *first_addr = rz_json_get_path(json, ".omf166.sections[0].vaddr");
+	const RzJson *second_addr = rz_json_get_path(json, ".omf166.sections[1].vaddr");
+	const RzJson *first_type = rz_json_get_path(json, ".omf166.sections[0].type");
+	const RzJson *second_type = rz_json_get_path(json, ".omf166.sections[1].type");
+	const RzJson *section_name = rz_json_get_path(json, ".omf166.sections[0].name");
+	if (!first_addr || first_addr->type != RZ_JSON_INTEGER || first_addr->num.u_value != 0x10010 ||
+		!second_addr || second_addr->type != RZ_JSON_INTEGER || second_addr->num.u_value != 0x20020 ||
+		!first_type || first_type->type != RZ_JSON_STRING || strcmp(first_type->str_value, "DATA") ||
+		!second_type || second_type->type != RZ_JSON_STRING || strcmp(second_type->str_value, "CODE") ||
+		!section_name || section_name->type != RZ_JSON_STRING || strcmp(section_name->str_value, "DATA_DATA")) {
+		mu_cleanup_fail(cleanup, "OMF166 section contents");
+	}
+
+cleanup:
+	rz_json_free(json);
+	free(text);
+	rz_structured_data_free(info);
+	rz_pvector_free(obj.sections_vec);
+	rz_pvector_free(obj.lnames_vec);
+	rz_vector_free(obj.interrupts);
+	mu_cleanup_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 	mu_run_test(test_omf_get_idx);
 	mu_run_test(test_omf_sort);
 	mu_run_test(test_omf96_maps_missing_section);
 	mu_run_test(test_omf96_grpdef_zero_index);
+	mu_run_test(test_omf166_structure);
 	return tests_passed != tests_run;
 }
 

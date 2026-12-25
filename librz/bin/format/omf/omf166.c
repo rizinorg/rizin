@@ -1444,6 +1444,7 @@ RzStructuredData *omf166_structure(RZ_NONNULL const void *target_obj) {
 
 		RzStructuredData *section = rz_structured_data_array_add_map(sections);
 		if (!section) {
+			rz_structured_data_free(info);
 			return NULL;
 		}
 		const OMF_lnames *lname = (OMF_lnames *)rz_pvector_at(obj->lnames_vec, osection->index);
