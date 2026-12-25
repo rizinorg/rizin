@@ -8,6 +8,9 @@
 #include <rz_analysis.h>
 
 static int chip8_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
+	if (!data || len < 2) {
+		return -1;
+	}
 	ut16 opcode = rz_read_be16(data);
 	//	uint8_t x = (opcode >> 8) & 0x0F;
 	//	uint8_t y = (opcode >> 4) & 0x0F;
