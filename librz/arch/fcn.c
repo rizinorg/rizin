@@ -711,10 +711,12 @@ static inline bool op_is_reg_mov_imm(const RzAnalysisOp *op) {
 /**
  * \brief Only the immediately preceding register assignment can establish this target.
  */
+#define FCN_REG_NAME_BUF_SIZE 32
+
 static inline bool op_is_known_reg_jump(const RzAnalysisOp *op, bool last_is_reg_mov_lea,
 	const char *last_reg_mov_lea_name) {
 	return op->type == RZ_ANALYSIS_OP_TYPE_RJMP && last_is_reg_mov_lea &&
-		op->reg && last_reg_mov_lea_name && RZ_STR_EQ(op->reg, last_reg_mov_lea_name);
+		op->reg && RZ_STR_ISNOTEMPTY(last_reg_mov_lea_name) && RZ_STR_EQ(op->reg, last_reg_mov_lea_name);
 }
 
 static inline bool op_is_set_bp(RzAnalysisOp *op, const char *bp_reg, const char *sp_reg) {
@@ -853,8 +855,8 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 	ut64 len = RZ_MIN(analysis->opt.bb_max_size, RZ_ANALYSIS_BLOCK_MAX_SIZE);
 	ReadAhead read_ahead_cache = { 0 };
 	const int continue_after_jump = analysis->opt.afterjmp;
-	char *last_reg_mov_lea_name = NULL;
-	char *movbasereg = NULL;
+	char last_reg_mov_lea_name[FCN_REG_NAME_BUF_SIZE] = { 0 };
+	char movbasereg[FCN_REG_NAME_BUF_SIZE] = { 0 };
 	RzAnalysisBlock *bb = item->block;
 	RzAnalysisBlock *bbg = NULL;
 	RzAnalysisBBEndCause ret = RZ_ANALYSIS_RET_END, skip_ret = 0;
@@ -991,8 +993,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 		ut32 at_delta;
 		ut64 at;
 		if (!last_is_reg_mov_lea) {
-			free(last_reg_mov_lea_name);
-			last_reg_mov_lea_name = NULL;
+			last_reg_mov_lea_name[0] = '\0';
 		}
 		if (rz_analysis_has_valid_limits(analysis) && rz_itv_end(analysis->limit) <= addr + idx) {
 			break;
@@ -1237,21 +1238,18 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				fcn->bp_off = -sp;
 			}
 			if (op_is_reg_mov_imm(&op)) {
-				free(last_reg_mov_lea_name);
-				if ((last_reg_mov_lea_name = rz_str_dup(op.dst->reg->name))) {
-					last_reg_mov_lea_val = op.val;
-					last_is_reg_mov_lea = true;
-				}
+				rz_str_ncpy(last_reg_mov_lea_name, op.dst->reg->name, sizeof(last_reg_mov_lea_name));
+				last_reg_mov_lea_val = op.val;
+				last_is_reg_mov_lea = true;
 			}
 			// skip mov reg, reg
 			if (analysis->opt.jmptbl && op.scale && op.ireg) {
 				movdisp = op.disp;
 				movscale = op.scale;
-				if (op.src[0] && op.src[0]->reg) {
-					free(movbasereg);
-					movbasereg = rz_str_dup(op.src[0]->reg->name);
+				if (op.src[0] && op.src[0]->reg && op.src[0]->reg->name) {
+					rz_str_ncpy(movbasereg, op.src[0]->reg->name, sizeof(movbasereg));
 				} else {
-					RZ_FREE(movbasereg);
+					movbasereg[0] = '\0';
 				}
 			}
 			if (analysis->opt.hpskip && regs_exist(op.src[0], op.dst) && !strcmp(op.src[0]->reg->name, op.dst->reg->name)) {
@@ -1287,11 +1285,9 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				fcn->bp_off = -sp - op.src[0]->delta;
 			}
 			if (op.dst && op.dst->reg && op.dst->reg->name && op.ptr > 0 && op.ptr != UT64_MAX) {
-				free(last_reg_mov_lea_name);
-				if ((last_reg_mov_lea_name = rz_str_dup(op.dst->reg->name))) {
-					last_reg_mov_lea_val = op.ptr;
-					last_is_reg_mov_lea = true;
-				}
+				rz_str_ncpy(last_reg_mov_lea_name, op.dst->reg->name, sizeof(last_reg_mov_lea_name));
+				last_reg_mov_lea_val = op.ptr;
+				last_is_reg_mov_lea = true;
 			}
 			// skip lea reg,[reg]
 			if (analysis->opt.hpskip && regs_exist(op.src[0], op.dst) && !strcmp(op.src[0]->reg->name, op.dst->reg->name)) {
@@ -1702,14 +1698,14 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 					RzListIter *iter;
 					AnalysisLeAddrPair *pair;
 					params.jmptbl_off = 0;
-					if (movbasereg) {
+					if (*movbasereg) {
 						// find nearest candidate leaddr before op.addr
 						rz_list_foreach_prev(analysis->leaddrs, iter, pair) {
 							if (pair->op_addr >= op.addr) {
 								continue;
 							}
 							if ((lea_op_off == UT64_MAX || lea_op_off > op.addr - pair->op_addr) &&
-								pair->reg_name && !strcmp(movbasereg, pair->reg_name)) {
+								pair->reg_name && RZ_STR_EQ(movbasereg, pair->reg_name)) {
 								lea_op_off = op.addr - pair->op_addr;
 								params.jmptbl_off = pair->le_addr;
 							}
@@ -1842,7 +1838,6 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 	}
 beach:
 	rz_analysis_op_fini(&op);
-	RZ_FREE(last_reg_mov_lea_name);
 	if (bb) {
 		if (bb->size) {
 			rz_analysis_block_update_hash(bb);
@@ -1851,7 +1846,6 @@ beach:
 		}
 		rz_analysis_block_unref(bb);
 	}
-	free(movbasereg);
 	return ret;
 }
 
@@ -2065,25 +2059,33 @@ RZ_API int rz_analysis_fcn_del(RzAnalysis *a, ut64 addr) {
 	return true;
 }
 
-RZ_DEPRECATE RZ_API RzAnalysisFunction *rz_analysis_get_fcn_in(RzAnalysis *analysis, ut64 addr, int type) {
-	RzList *list = rz_analysis_get_functions_in(analysis, addr);
-	RzAnalysisFunction *ret = NULL;
-	if (list && !rz_list_empty(list)) {
-		if (type == RZ_ANALYSIS_FCN_TYPE_ROOT) {
-			RzAnalysisFunction *fcn;
-			RzListIter *iter;
-			rz_list_foreach (list, iter, fcn) {
-				if (fcn->addr == addr) {
-					ret = fcn;
-					break;
-				}
-			}
-		} else {
-			ret = rz_list_first_val(list);
+typedef struct {
+	ut64 addr;
+	bool root_only;
+	RzAnalysisFunction *ret;
+} GetFcnInCtx;
+
+static bool get_fcn_in_cb(RzAnalysisBlock *block, void *user) {
+	GetFcnInCtx *ctx = user;
+	RzListIter *iter;
+	RzAnalysisFunction *fcn;
+	rz_list_foreach (block->fcns, iter, fcn) {
+		if (!ctx->root_only || fcn->addr == ctx->addr) {
+			ctx->ret = fcn;
+			return false;
 		}
 	}
-	rz_list_free(list);
-	return ret;
+	return true;
+}
+
+RZ_DEPRECATE RZ_API RzAnalysisFunction *rz_analysis_get_fcn_in(RzAnalysis *analysis, ut64 addr, int type) {
+	GetFcnInCtx ctx = {
+		.addr = addr,
+		.root_only = (type == RZ_ANALYSIS_FCN_TYPE_ROOT),
+		.ret = NULL,
+	};
+	rz_analysis_blocks_foreach_in(analysis, addr, get_fcn_in_cb, &ctx);
+	return ctx.ret;
 }
 
 RZ_DEPRECATE RZ_API RzAnalysisFunction *rz_analysis_get_fcn_in_bounds(RzAnalysis *analysis, ut64 addr, int type) {

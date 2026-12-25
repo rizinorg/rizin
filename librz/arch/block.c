@@ -40,7 +40,8 @@ RZ_API void rz_analysis_block_ref(RzAnalysisBlock *bb) {
 	bb->ref++;
 }
 
-#define DFLT_NINSTR 3
+#define DFLT_NINSTR          8
+#define BLOCK_STACK_BUF_SIZE 512
 
 static RzAnalysisBlock *block_new(RzAnalysis *a, ut64 addr, ut64 size) {
 	RzAnalysisBlock *block = RZ_NEW0(RzAnalysisBlock);
@@ -684,21 +685,37 @@ beach:
 	return ret;
 }
 
+/**
+ * \brief Read block bytes into \p stack_buf when small enough, or a heap buffer otherwise.
+ */
+static ut8 *block_read_bytes(RzAnalysisBlock *block, ut8 *stack_buf, size_t stack_buf_size) {
+	ut8 *buf = block->size <= stack_buf_size ? stack_buf : malloc(block->size);
+	if (!buf) {
+		return NULL;
+	}
+	if (!block->analysis->iob.read_at(block->analysis->iob.io, block->addr, buf, block->size)) {
+		if (buf != stack_buf) {
+			free(buf);
+		}
+		return NULL;
+	}
+	return buf;
+}
+
 RZ_API bool rz_analysis_block_was_modified(RzAnalysisBlock *block) {
 	rz_return_val_if_fail(block, false);
 	if (!block->analysis->iob.read_at) {
 		return false;
 	}
-	ut8 *buf = malloc(block->size);
+	ut8 stack_buf[BLOCK_STACK_BUF_SIZE];
+	ut8 *buf = block_read_bytes(block, stack_buf, sizeof(stack_buf));
 	if (!buf) {
 		return false;
 	}
-	if (!block->analysis->iob.read_at(block->analysis->iob.io, block->addr, buf, block->size)) {
-		free(buf);
-		return false;
-	}
 	ut32 cur_hash = rz_hash_xxhash(buf, block->size);
-	free(buf);
+	if (buf != stack_buf) {
+		free(buf);
+	}
 	return block->bbhash != cur_hash;
 }
 
@@ -707,16 +724,15 @@ RZ_API void rz_analysis_block_update_hash(RzAnalysisBlock *block) {
 	if (!block->analysis->iob.read_at) {
 		return;
 	}
-	ut8 *buf = malloc(block->size);
+	ut8 stack_buf[BLOCK_STACK_BUF_SIZE];
+	ut8 *buf = block_read_bytes(block, stack_buf, sizeof(stack_buf));
 	if (!buf) {
 		return;
 	}
-	if (!block->analysis->iob.read_at(block->analysis->iob.io, block->addr, buf, block->size)) {
-		free(buf);
-		return;
-	}
 	block->bbhash = rz_hash_xxhash(buf, block->size);
-	free(buf);
+	if (buf != stack_buf) {
+		free(buf);
+	}
 }
 
 typedef struct {
@@ -1224,12 +1240,9 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 	if (block->addr + block->size <= block->addr) {
 		return;
 	}
-	ut8 *buf = malloc(block->size);
+	ut8 stack_buf[BLOCK_STACK_BUF_SIZE];
+	ut8 *buf = block_read_bytes(block, stack_buf, sizeof(stack_buf));
 	if (!buf) {
-		return;
-	}
-	if (!a->iob.read_at(a->iob.io, block->addr, buf, block->size)) {
-		free(buf);
 		return;
 	}
 	// Try to start at the known sp_entry, or fallback to 0 to at least get relative deltas right
@@ -1265,5 +1278,7 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 		addr += op.size > 0 ? op.size : 1;
 		rz_analysis_op_fini(&op);
 	}
-	free(buf);
+	if (buf != stack_buf) {
+		free(buf);
+	}
 }
