@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util.h>
+#include <rz_core.h>
+#include <rz_analysis.h>
 #include <omf/omf_common.h>
 #include <omf/omf96.h>
 #include <omf/omf166.h>
 #include "../unit/minunit.h"
+
+RZ_API bool rz_core_bin_apply_omf_debug(RZ_BORROW const RzCore *core,
+	RZ_BORROW const RzBinFile *binfile);
 
 /**
  * @brief Tests correct parsing of abbreviations and line information of DWARF3 C binary
@@ -229,6 +234,89 @@ cleanup:
 	mu_cleanup_end;
 }
 
+/** Verify that OMF166 types with missing component lists are skipped.
+ * Run under a leak checker to detect discarded struct and union base types.
+ */
+bool test_omf166_types_missing_components(void) {
+	int retval = MU_PASSED;
+	OMF_type components = { .index = 1, .descr_type = COMPONENT_LIST_DESCRIPTOR };
+	OMF_type valid = {
+		.index = 2,
+		.descr_type = STRUCT_UNION_DESCRIPTOR,
+		.descriptor.struct_union = {
+			.is_struct = true,
+			.tagname = "omf_valid",
+			.member_ti = 1,
+		},
+	};
+	OMF_type missing_struct = {
+		.index = 3,
+		.descr_type = STRUCT_UNION_DESCRIPTOR,
+		.descriptor.struct_union = {
+			.is_struct = true,
+			.tagname = "omf_missing_struct",
+			.member_ti = 0xFF,
+		},
+	};
+	OMF_type missing_union = {
+		.index = 4,
+		.descr_type = STRUCT_UNION_DESCRIPTOR,
+		.descriptor.struct_union = {
+			.is_struct = false,
+			.tagname = "omf_missing_union",
+			.member_ti = 0xFF,
+		},
+	};
+	rz_bin_omf166_obj obj = { .bits = 16, .modinfo = 1 };
+	rz_bin_omf_base_obj base = {
+		.target_obj = &obj,
+		.get_bits = rz_bin_omf166_get_bits,
+	};
+	RzBinInfo info = { .rclass = "OMF166" };
+	RzBinSourceLineInfo lines = { 0 };
+	RzBinObject binobj = { .bin_obj = &base, .info = &info, .lines = &lines };
+	RzBinFile binfile = { .o = &binobj };
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzBinFile *previous = core->bin->cur;
+	obj.ht_types = ht_up_new(NULL, NULL);
+	obj.sections_vec = rz_pvector_new(NULL);
+	obj.blocks_vec = rz_pvector_new(NULL);
+	if (!obj.ht_types || !obj.sections_vec || !obj.blocks_vec) {
+		mu_cleanup_fail(cleanup, "OMF166 storage");
+	}
+	if (!ht_up_insert(obj.ht_types, components.index, &components) ||
+		!ht_up_insert(obj.ht_types, valid.index, &valid) ||
+		!ht_up_insert(obj.ht_types, missing_struct.index, &missing_struct) ||
+		!ht_up_insert(obj.ht_types, missing_union.index, &missing_union)) {
+		mu_cleanup_fail(cleanup, "populate OMF166 types");
+	}
+	if (!rz_config_set(core->config, "asm.arch", "c166")) {
+		mu_cleanup_fail(cleanup, "select C166 architecture");
+	}
+	core->bin->cur = &binfile;
+	if (!rz_core_bin_apply_omf_debug(core, &binfile)) {
+		mu_cleanup_fail(cleanup, "apply OMF166 debug types");
+	}
+	const RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	const RzBaseType *loaded = rz_type_db_get_base_type(typedb, "omf_valid");
+	if (!loaded || loaded->kind != RZ_BASE_TYPE_KIND_STRUCT) {
+		mu_cleanup_fail(cleanup, "import type with a valid component list");
+	}
+	if (rz_type_db_get_base_type(typedb, "omf_missing_struct") ||
+		rz_type_db_get_base_type(typedb, "omf_missing_union")) {
+		mu_cleanup_fail(cleanup, "skip struct and union with missing component lists");
+	}
+
+cleanup:
+	core->bin->cur = previous;
+	ht_up_free(obj.ht_types);
+	rz_pvector_free(obj.blocks_vec);
+	rz_pvector_free(obj.sections_vec);
+	rz_core_free(core);
+	mu_cleanup_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 	mu_run_test(test_omf_get_idx);
@@ -236,6 +324,7 @@ bool all_tests() {
 	mu_run_test(test_omf96_maps_missing_section);
 	mu_run_test(test_omf96_grpdef_zero_index);
 	mu_run_test(test_omf166_structure);
+	mu_run_test(test_omf166_types_missing_components);
 	return tests_passed != tests_run;
 }
 

@@ -37,7 +37,7 @@ ut64 get_reg_val2(RzReg *areg, const char *name) {
 #define GET_CPUCON1(analysis) get_reg_val2(rz_analysis_get_reg(analysis), "CPUCON1")
 #define GET_SP(analysis)      get_reg_val2(rz_analysis_get_reg(analysis), "SP")
 
-static OMF_components *get_component_by_ti(const rz_bin_omf166_obj *omf_obj, ut16 ti) {
+static OMF_components *get_component_by_ti(const rz_bin_omf166_obj *omf_obj, const ut16 ti) {
 	bool found = false;
 	OMF_type *type = ht_up_find(omf_obj->ht_types, ti, &found);
 	if (!found) {
@@ -136,14 +136,11 @@ static bool types_cb(void *user, const ut64 k, const void *v) {
 
 		const OMF_components *components = get_component_by_ti(omf_obj, type->descriptor.struct_union.member_ti);
 		if (!components) {
+			rz_type_base_type_free(bt);
 			break;
 		}
 		for (ut16 i = 0; i < components->count; i++) {
 			const OMF_component *component = components->comp + i;
-			if (!component) {
-				continue;
-			}
-
 			RzTypeStructMember member = { 0 };
 			member.name = rz_str_dup(component->name);
 			member.type = TYPE_TI(omf_obj, component->ti);
