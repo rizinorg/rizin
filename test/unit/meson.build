@@ -38,6 +38,7 @@ if get_option('enable_tests')
     'bin_classes',
     'bin_lines',
     'bin_cf_dict',
+    'bin_cfstring',
     'bin_mach0',
     'bitvector',
     'bits',
