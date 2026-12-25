@@ -254,7 +254,7 @@ static bool rz_c166_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 		if (!block->PInfoProcedure) {
 			continue;
 		}
-		const ut64 addr = block->FrameNumber << 16 | block->BlockOffset16;
+		const ut64 addr = ((ut64)block->FrameNumber << 16) | block->BlockOffset16;
 
 		RzAnalysisFunction *fcn_blk = rz_analysis_get_function_at(analysis, addr);
 		if (!fcn_blk) {
@@ -296,7 +296,7 @@ static bool rz_c51_process(RzAnalysis *analysis, const RzBinFile *binfile) {
 		if (!block->PInfoProcedure) {
 			continue;
 		}
-		const ut64 addr = block->FrameNumber << 16 | block->BlockOffset16;
+		const ut64 addr = ((ut64)block->FrameNumber << 16) | block->BlockOffset16;
 
 		RzAnalysisFunction *fcn_blk = rz_analysis_get_function_at(analysis, addr);
 		if (!fcn_blk) {

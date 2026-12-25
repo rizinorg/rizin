@@ -46,6 +46,7 @@ if get_option('enable_tests') and cli_enabled
         '../../librz/bin/format/omf/omf_common.c',
         '../../librz/bin/format/omf/omf96.c',
         '../../librz/bin/format/omf/omf166.c',
+        '../../librz/bin/format/omf/omf51.c',
         '../../librz/bin/format/c166/c166_raw.c',
       )
     endif

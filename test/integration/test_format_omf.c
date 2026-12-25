@@ -7,6 +7,7 @@
 #include <omf/omf_common.h>
 #include <omf/omf96.h>
 #include <omf/omf166.h>
+#include <omf/omf51.h>
 #include "../unit/minunit.h"
 
 RZ_API bool rz_core_bin_apply_omf_debug(RZ_BORROW const RzCore *core,
@@ -317,6 +318,57 @@ cleanup:
 	mu_cleanup_end;
 }
 
+/** Verify symbol lookup for segment addresses with bit 31 set. */
+bool test_omf51_high_frame_address(void) {
+	int retval = MU_PASSED;
+	void **it;
+	OMF_blocks block = {
+		.FrameNumber = 0x8000,
+		.BlockOffset16 = 0x1234,
+		.BlockLength16 = 16,
+	};
+	OMF_symbol symbol = { .seg_idx = 0x8000, .offset = 0x1234 };
+	const ut64 addr = 0x80001234;
+	const ut64 next = 0x80001235;
+	const ut64 previous = 0x80001233;
+	const ut64 above_32_bits = 0x180001234;
+	mu_assert_eq(find_symbol_by_vaddr(&addr, &symbol, NULL), 0, "matching address");
+	mu_assert("next address", find_symbol_by_vaddr(&next, &symbol, NULL) > 0);
+	mu_assert("previous address", find_symbol_by_vaddr(&previous, &symbol, NULL) < 0);
+	mu_assert("full 64-bit address", find_symbol_by_vaddr(&above_32_bits, &symbol, NULL) > 0);
+
+	rz_bin_omf51_obj obj = { 0 };
+	obj.linnums_vec = rz_pvector_new(NULL);
+	obj.blocks_vec = rz_pvector_new(NULL);
+	obj.symbols_vec = rz_pvector_new(NULL);
+	if (!obj.linnums_vec || !obj.blocks_vec || !obj.symbols_vec) {
+		mu_cleanup_fail(cleanup, "OMF51 vectors");
+	}
+	if (!rz_pvector_push(obj.blocks_vec, &block) ||
+		!rz_pvector_push(obj.symbols_vec, &symbol)) {
+		mu_cleanup_fail(cleanup, "populate OMF51 vectors");
+	}
+	if (!rz_bin_format_omf51_post_init(&obj)) {
+		mu_cleanup_fail(cleanup, "OMF51 post init");
+	}
+	if (rz_pvector_len(obj.symbols_vec) != 1 ||
+		rz_pvector_at(obj.symbols_vec, 0) != &symbol || symbol.size != block.BlockLength16) {
+		mu_cleanup_fail(cleanup, "update existing symbol at a high frame address");
+	}
+
+cleanup:
+	// A failed lookup can append an allocated symbol; the original is on the stack.
+	rz_pvector_foreach (obj.symbols_vec, it) {
+		if (*it != &symbol) {
+			free(*it);
+		}
+	}
+	rz_pvector_free(obj.symbols_vec);
+	rz_pvector_free(obj.blocks_vec);
+	rz_pvector_free(obj.linnums_vec);
+	mu_cleanup_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 	mu_run_test(test_omf_get_idx);
@@ -325,6 +377,7 @@ bool all_tests() {
 	mu_run_test(test_omf96_grpdef_zero_index);
 	mu_run_test(test_omf166_structure);
 	mu_run_test(test_omf166_types_missing_components);
+	mu_run_test(test_omf51_high_frame_address);
 	return tests_passed != tests_run;
 }
 

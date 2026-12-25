@@ -1213,7 +1213,7 @@ bool rz_bin_format_omf51_post_init(RZ_NONNULL const void *target_obj) {
 	void **it;
 	rz_pvector_foreach (obj->blocks_vec, it) {
 		const OMF_blocks *block = (OMF_blocks *)*it;
-		ut64 offset = (block->FrameNumber << 16) | block->BlockOffset16;
+		ut64 offset = ((ut64)block->FrameNumber << 16) | block->BlockOffset16;
 		void **iter = rz_pvector_find(obj->symbols_vec, &offset, find_symbol_by_vaddr, NULL);
 		if (!iter) {
 			OMF_symbol *sym = RZ_NEW0(OMF_symbol);
