@@ -161,6 +161,7 @@ typedef struct {
 	ut8 access; ///< MEM: access width in bits (8/16/32 = byte/word/dbl)
 	bool uns; ///< MEM: uns() wrapper -> zero-extend on load
 	ut8 byte_sel; ///< MEM: 0 none, 1 high_byte(), 2 low_byte(), 3 byte() wrapper
+	ut8 arms_k; ///< MEM: k of `*ARn(short(#k))`, the mode of the modifier when ST2_55.ARMS is set (C55x control mode, used by the C compiler); 0 when the mode does not depend on ARMS
 
 	int8_t shamt; ///< REG/IMM: shift amount (when not \ref sh_by_reg)
 	bool sh_left; ///< REG/IMM: shift left (else right)
@@ -269,6 +270,7 @@ typedef enum {
 	C55_LOP_XORK, ///< dst = ACx ^ `zero-extend(#k16)`: immediate xor (opcode 0x7f)
 	C55_LOP_RPTADD, ///< CSR = CSR + src: single-repeat-counter add (rptadd CSR, src). The repeat loop itself (the next instruction running CSR+1 times) is a control-flow effect that one-instruction RzIL cannot express; only the named CSR write is modelled.
 	C55_LOP_RPTSUB, ///< CSR = CSR - src: single-repeat-counter subtract (rptsub CSR, src). As with RPTADD, only the CSR write is modelled, not the repeat loop.
+	C55_LOP_BFXTR, ///< dst = the bits of ACx[15:0] selected by #k16, packed into the low bits (bfxtr #k16, ACx, dst)
 } C55LiftOp;
 
 /** A fully decoded instruction: the single hand-off from decode to the consumers. */
@@ -288,6 +290,7 @@ typedef struct {
 	bool side_load; ///< memory-MAC side-load: also load Smem into T3 ([T3 = ]Smem)
 	bool square; ///< squaring multiply: the (memory) multiplicand is multiplied by itself
 	bool parallel; ///< has a "||" parallel companion slot
+	ut8 companion_size; ///< size of the next instruction when it is its "||" parallel companion (C55x), 0 otherwise: a branch counts from the end of the pair and the companion executes before it
 	bool dual; ///< "::" paired form (dual MAC: two parallel sub-ops sharing Cmem)
 	C55LiftOp lop2; ///< dual: lift op of the second sub-MAC (sub1 uses \ref lop)
 	bool amar1; ///< dual: sub1 is an "amar" address-modify (no product)
@@ -414,10 +417,10 @@ void c55_x_cond(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand 
 
 // shared RzIL primitives used by each arch's ::lift; c55_generic_ea() serves only
 // the generic addressing modes (the EA-boundary contract on C55AddrMode).
-RzILOpPure *c55_generic_ea(const C55ArchDesc *a, const C55Operand *m);
+RZ_OWN RzILOpPure *c55_generic_ea(RZ_NULLABLE const C55ArchDesc *a, RZ_NULLABLE const C55Operand *m);
 RzILOpPure *c55_read(const C55ArchDesc *a, const C55Operand *op);
 RzILOpEffect *c55_write(const C55ArchDesc *a, const C55Operand *dst, RzILOpPure *val);
-RzILOpEffect *c55_post_effect(const C55ArchDesc *a, const C55Operand *m);
+RZ_OWN RzILOpEffect *c55_post_effect(RZ_NULLABLE const C55ArchDesc *a, RZ_NULLABLE const C55Operand *m);
 
 #ifdef __cplusplus
 }

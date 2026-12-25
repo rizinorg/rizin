@@ -43,7 +43,8 @@ static const char *c55x_plus_il_regs[] = {
 
 RZ_IPI RzAnalysisILConfig *tms320_c55x_plus_il_config(RZ_NONNULL RzAnalysis *analysis) {
 	rz_return_val_if_fail(analysis, NULL);
-	RzAnalysisILConfig *cfg = rz_analysis_il_config_new(24, false, 24);
+	// the data is big endian: the most significant byte (and word) comes first
+	RzAnalysisILConfig *cfg = rz_analysis_il_config_new(24, true, 24);
 	if (!cfg) {
 		return NULL;
 	}

@@ -1238,8 +1238,13 @@ static RzAnalysisILConfig *tms320_il_config(RzAnalysis *analysis) {
  * enough to see the header.
  */
 static int tms320_archinfo(RzAnalysis *analysis, RzAnalysisInfoType query) {
-	// Only the C6000 is answered here
 	const C6xArchDesc *c6x = c6x_desc_from_cpu(analysis->cpu);
+	if (query == RZ_ANALYSIS_ARCHINFO_BYTE_BITS) {
+		// the C6000 memory is byte addressed, the one of the others is word
+		// addressed (the char of their C compilers has 16 bits)
+		return c6x ? 8 : 16;
+	}
+	// Only the C6000 is answered here
 	if (!c6x) {
 		return -1;
 	}

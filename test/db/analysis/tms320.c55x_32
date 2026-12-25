@@ -47,10 +47,10 @@ wx 020405 @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^stackptr
 ao 1 @ 0~^fail
-wx 4a10 @ 0
+wx 4a1000 @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^jump
-wx 6005 @ 0
+wx 600500 @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^jump
 ao 1 @ 0~^fail
@@ -447,15 +447,17 @@ EXPECT=<<EOF
 arch     tms320
 cpu      c55x
 16
-int main(int argc @ ar4);
-arg int argc @ ar4
+int main(int argc @ t0, const signed char **argv @ xar0);
+arg int argc @ t0
+arg const signed char **argv @ xar0
+var const signed char *key @ xar3
 7
 global nstd_uint8_t * uart_address @ 0x800000
 global nstd_uint8_t [17] seckrit @ 0x4800000
 8
 num-bbs: 8
 stackframe: 11
-args: 1
+args: 2
   ; CALL XREF from dbg.main @ 0x276
 EOF
 RUN
@@ -475,11 +477,12 @@ EOF
 EXPECT=<<EOF
 cpu      c55x
 16
-int main(int argc @ ar4);
-arg int argc @ ar4
+int main(int argc @ t0, const signed char **argv @ xar0);
+arg int argc @ t0
+arg const signed char **argv @ xar0
 7
 stackframe: 9
-args: 1
+args: 2
 EOF
 RUN
 
@@ -497,10 +500,12 @@ EOF
 EXPECT=<<EOF
 cpu      c55x
 16
-int main(int argc @ ar4);
-arg int argc @ ar4
+int main(int argc @ t0, const signed char **argv @ xar0);
+arg int argc @ t0
+arg const signed char **argv @ xar0
+var const signed char *key @ xar3
 7
-args: 1
+args: 2
 EOF
 RUN
 
@@ -548,7 +553,7 @@ int main(int argc, char **argv, char **envp);
 0
 9
 stackframe: 9
-call-refs: 0x0000023f J 0x0000017b C 0x0000023d J 0x0000018c C 0x00000100 C 0x00000100 C 0x0000023f J 0x00000100 C
+call-refs: 0x0000023f J 0x0000017b C 0x0000023f J 0x0000018c C 0x00000100 C 0x00000100 C 0x00000241 J 0x00000100 C
 EOF
 RUN
 
@@ -692,8 +697,8 @@ stackframe: 11
 stackframe: 0
 stackframe: 0
 stackframe: 0
-args: 1
-locals: 0
+args: 2
+locals: 1
 EOF
 RUN
 
@@ -793,9 +798,10 @@ pdf @ sym._uart_write_hex
 EOF
 EXPECT=<<EOF
             ;-- _uart_write_hex:
-/ void uart_write_hex(nstd_uint8_t value @ ar4)
-|           ; var nstd_uint8_t low @ cdp
-|           ; var nstd_uint8_t high @ bk47
+/ void uart_write_hex(nstd_uint8_t value @ t0)
+|           ; var nstd_uint8_t low @ ar1
+|           ; var nstd_uint8_t high @ ar2
+|           ; var const signed char *hex @ xar3
 |           ; var nstd_uint8_t value @ ac0
 |           0x00000139      mov   t0, ac0
 |           0x0000013b      bfxtr 0x00F0, ac0, ar2
@@ -841,8 +847,8 @@ EXPECT=<<EOF
             ;-- .text:
             ;-- ___text__:
             ;-- _uart_write_text:
-/ void uart_write_text(nstd_size_t len @ ac0)
-|           ; var nstd_size_t i @ ac3
+/ void uart_write_text(const signed char *text @ xar0, nstd_size_t len @ ac0)
+|           ; var nstd_size_t i @ ac1
 |           0x00000100      mov   0x0, ac1                             ; [01] -r-x section size 730 named .text
 |           0x00000102      cmpu  ac1 >= ac0, tc1
 |       ,=< 0x00000105      bcc   0x2F, tc1
