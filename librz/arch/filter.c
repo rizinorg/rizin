@@ -32,29 +32,30 @@ static bool isvalidflag(RzFlagItem *flag) {
 	return false;
 }
 
-static char *findEnd(const char *s) {
-	while (*s == 'x' || IS_HEXCHAR(*s)) {
-		s++;
-		// also skip ansi escape codes here :?
+/**
+ * \brief Replaces a number in the disassembly.
+ *
+ * \param data The disassembly. It is reallocated, other pointers into it become invalid.
+ * \param num_start Start of the number in \p data.
+ * \param num_end End of the number in \p data.
+ * \param value The text to insert instead of the number.
+ * \return Pointer to the text after \p value in \p data. The search for the next number
+ * has to continue there, because \p value can contain digits itself.
+ */
+static char *replace_number_token(RZ_NONNULL RZ_INOUT char **data, RZ_NONNULL char *num_start, RZ_NONNULL char *num_end, RZ_NONNULL const char *value) {
+	const size_t prefix_len = num_start - *data;
+	char *replaced = rz_str_newf("%.*s%s%s", (int)prefix_len, *data, value, num_end);
+	if (!replaced) {
+		return num_end;
 	}
-	return rz_str_dup(s);
+	free(*data);
+	*data = replaced;
+	return replaced + prefix_len + strlen(value);
 }
 
-static void insert(char *dst, const char *src) {
-	char *endNum = findEnd(dst);
-	strcpy(dst, src);
-	strcpy(dst + strlen(src), endNum);
-	free(endNum);
-}
-
-static void replace_number_token(char *out, size_t out_len, char *data, char *num_start, char *num_end, const char *value) {
-	*num_start = 0;
-	snprintf(out, out_len, "%s%s%s", data, value, (num_start != num_end) ? num_end : "");
-}
-
-static bool replace_enum_hint(RzParse *p, RzAnalysisHint *hint, ut64 off, char *data, char *out, size_t out_len, char *num_start, char *num_end) {
+static RZ_OWN char *enum_hint_name(RzParse *p, RzAnalysisHint *hint, ut64 off) {
 	if (RZ_STR_ISEMPTY(hint->enum_name) || !p->analb.analysis || !p->analb.analysis->typedb) {
-		return false;
+		return NULL;
 	}
 
 	const char *member = rz_type_db_enum_member_by_val(
@@ -63,31 +64,10 @@ static bool replace_enum_hint(RzParse *p, RzAnalysisHint *hint, ut64 off, char *
 		// Not an exact member: the value may be the bitwise OR of several flag
 		// members (e.g. the access(2) mode R_OK|W_OK == 6). Render it as the OR
 		// of the matching members when it decomposes cleanly.
-		char *bitfield = rz_type_db_enum_get_bitfield(
+		return rz_type_db_enum_get_bitfield(
 			p->analb.analysis->typedb, hint->enum_name, off);
-		if (!bitfield) {
-			return false;
-		}
-		replace_number_token(out, out_len, data, num_start, num_end, bitfield);
-		free(bitfield);
-		return true;
 	}
-
-	char ename[512] = "";
-	size_t ename_len = strlen(hint->enum_name) + strlen(member) + 2;
-	if (ename_len <= sizeof(ename)) {
-		rz_strf(ename, "%s.%s", hint->enum_name, member);
-		replace_number_token(out, out_len, data, num_start, num_end, ename);
-		return true;
-	}
-
-	char *ename_dyn = rz_str_newf("%s.%s", hint->enum_name, member);
-	if (!ename_dyn) {
-		return false;
-	}
-	replace_number_token(out, out_len, data, num_start, num_end, ename_dyn);
-	free(ename_dyn);
-	return true;
+	return rz_str_newf("%s.%s", hint->enum_name, member);
 }
 
 static int parse_number(const char *str) {
@@ -112,20 +92,6 @@ static int parse_number(const char *str) {
 	for (; *p && IS_DIGIT(*p); p++) {
 	}
 	return p - str;
-}
-
-// TODO: move into rz_util/rz_str
-static void replaceWords(char *s, const char *k, const char *v) {
-	for (;;) {
-		char *p = strstr(s, k);
-		if (!p) {
-			break;
-		}
-		char *s = p + strlen(k);
-		char *d = p + strlen(v);
-		memmove(d, s, strlen(s) + 1);
-		memmove(p, v, strlen(v));
-	}
 }
 
 /**
@@ -234,26 +200,106 @@ static char *skip_float(RZ_NONNULL char *str, bool m68k) {
 	return IS_DIGIT(*fraction) ? skip_digits(fraction) : str;
 }
 
-static void __replaceRegisters(RzReg *reg, char *s, bool x86) {
-	int i;
-	for (i = 0; i < 64; i++) {
-		const char *k = rz_reg_get_name(reg, i);
-		if (!k || i == RZ_REG_NAME_PC) {
+/**
+ * \brief Replaces the register names in the disassembly with the names of their roles.
+ *
+ * \param reg The registers of the architecture.
+ * \param str The disassembly.
+ * \param x86 Set if the 32-bit names of the registers should be replaced, too.
+ * \return The disassembly with the replaced names or NULL if there is not enough memory.
+ */
+static RZ_OWN char *replace_registers(RZ_NULLABLE RzReg *reg, RZ_NONNULL RZ_OWN char *str, bool x86) {
+	for (int i = 0; str && i < RZ_REG_NAME_LAST; i++) {
+		const char *name = rz_reg_get_name(reg, i);
+		if (!name || i == RZ_REG_NAME_PC) {
 			continue;
 		}
-		const char *v = rz_reg_get_role(i);
-		if (!v) {
+		const char *role = rz_reg_get_role(i);
+		if (!role) {
 			break;
 		}
-		if (x86 && *k == 'r') {
-			replaceWords(s, k, v);
-			char *reg32 = rz_str_dup(k);
-			*reg32 = 'e';
-			replaceWords(s, reg32, v);
-		} else {
-			replaceWords(s, k, v);
+		str = rz_str_replace(str, name, role, true);
+		if (str && x86 && *name == 'r') {
+			char *name32 = rz_str_newf("e%s", name + 1);
+			if (name32) {
+				str = rz_str_replace(str, name32, role, true);
+			}
+			free(name32);
 		}
 	}
+	return str;
+}
+
+/**
+ * \brief Checks if the number in [\p start, \p end) has a suffix that RzNum reads as a unit.
+ *
+ * In Lua assembly "2k" is the constant with the index 2 and not 2048.
+ */
+static bool has_unit_suffix(RZ_NONNULL const char *start, RZ_NONNULL const char *end) {
+	return end > start && strchr("kKmMgG", end[-1]);
+}
+
+/**
+ * \brief Reads the number at \p start.
+ *
+ * \param start The number, see find_next_number().
+ * \param x86 Set if x86 separators end the number.
+ * \param m68k Set if the string is M68k assembly.
+ * \param end Set to the end of the number.
+ * \param value Set to the value of the number.
+ * \return False if the number can not be an address. \p value is not set then.
+ */
+static bool read_number(RZ_NONNULL char *start, bool x86, bool m68k, RZ_NONNULL RZ_OUT char **end, RZ_NONNULL RZ_OUT ut64 *value) {
+	*end = skip_float(start, m68k);
+	if (*end != start) {
+		return false;
+	}
+	char *ptr = start;
+	if (x86) {
+		while (*ptr && !isx86separator(*ptr)) {
+			ptr++;
+		}
+	} else {
+		while (*ptr && *ptr != '\x1b' && !IS_SEPARATOR(*ptr)) {
+			ptr++;
+		}
+	}
+	*end = ptr;
+	if (has_unit_suffix(start, ptr)) {
+		return false;
+	}
+	// Evaluate only the number token, not the trailing operand
+	// syntax (']', separators, comments) that follows it. ptr is
+	// the token boundary computed just above; terminate the string
+	// there so the evaluator receives a clean expression, then put
+	// the byte back so the surrounding code can keep using it.
+	char saved_sep = *ptr;
+	*ptr = '\0';
+	*value = rz_num_math(NULL, start);
+	*ptr = saved_sep;
+	return true;
+}
+
+/// Checks if \p number is one of the numbers in \p str.
+static bool contains_number(RZ_NONNULL char *str, ut64 number, bool x86, bool m68k) {
+	while ((str = find_next_number(str))) {
+		char *end;
+		ut64 value;
+		if (read_number(str, x86, m68k, &end, &value) && value == number) {
+			return true;
+		}
+		str = end;
+	}
+	return false;
+}
+
+/**
+ * \brief Checks if \p hint changes how the number at the index \p idx is shown.
+ *
+ * In functions with 16 or 32 bits every instruction has a hint, but most of them only set the bits.
+ */
+static bool has_number_hint(RZ_NULLABLE const RzAnalysisHint *hint, int idx) {
+	return hint && hint->nword == idx && (hint->offset || hint->enum_name || hint->immbase);
 }
 
 /**
@@ -278,8 +324,8 @@ static bool is_lea(const char *asm_str) {
 	return res;
 }
 
-static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char *data, char *str, int len, bool big_endian) {
-	char *ptr = data, *ptr2, *ptr_backup;
+static void filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, const char *input, char *str, int len, bool big_endian) {
+	char *ptr2, *ptr_backup;
 	RzAnalysisFunction *fcn;
 	RzFlagItem *flag;
 	ut64 off;
@@ -304,79 +350,53 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 			arm = true;
 		}
 	}
-	if (!data || !p) {
-		return 0;
+	if (!input || !p) {
+		return;
 	}
-#if FILTER_DWORD
-	replaceWords(ptr, "dword ", src);
-	replaceWords(ptr, "qword ", src);
-#endif
-	if (p->subreg) {
-		__replaceRegisters(p->analb.analysis->reg, ptr, false);
-		if (x86) {
-			__replaceRegisters(p->analb.analysis->reg, ptr, true);
-		}
+	char *data = rz_str_dup(input);
+	if (data && p->subreg) {
+		data = replace_registers(p->analb.analysis->reg, data, x86);
 	}
-	ptr2 = NULL;
-	// remove "dword" 2
+	if (!data) {
+		return;
+	}
+	char *ptr = data;
+	// The address that a relative operand refers to. Only one of the numbers can stand for it,
+	// the others are only replaced if they are addresses themselves.
+	ut64 subrel_addr = p->subrel_addr;
 	char *nptr;
 	int count = 0;
 	for (count = 0; (nptr = find_next_number(ptr)); count++) {
 		ptr = nptr;
 
-		ptr2 = skip_float(ptr, m68k);
-		if (ptr2 != ptr) {
+		if (!read_number(ptr, x86, m68k, &ptr2, &off)) {
 			ptr = ptr2;
 			continue;
 		}
-
-		if (x86) {
-			for (ptr2 = ptr; *ptr2 && !isx86separator(*ptr2); ptr2++) {
-				;
-			}
-		} else {
-			for (ptr2 = ptr; *ptr2 && (*ptr2 != ']' && (*ptr2 != '\x1b') && !IS_SEPARATOR(*ptr2)); ptr2++) {
-				;
-			}
-		}
-		// Evaluate only the number token, not the trailing operand
-		// syntax (']', separators, comments) that follows it. ptr2 is
-		// the token boundary computed just above; terminate the string
-		// there so the evaluator receives a clean expression, then put
-		// the byte back so the surrounding code can keep using it.
-		char saved_sep = *ptr2;
-		*ptr2 = '\0';
-		off = rz_num_math(NULL, ptr);
-		*ptr2 = saved_sep;
+		const bool hinted = !c16x && has_number_hint(hint, count);
 		if (off >= p->minval) {
 			fcn = p->analb.get_fcn_in(p->analb.analysis, off, 0);
 			if (fcn && fcn->addr == off) {
-				*ptr = 0;
-				// hack to realign pointer for colours
-				ptr2--;
-				if (*ptr2 != 0x1b) {
-					ptr2++;
-				}
 				const char *name = fcn->name;
 				// TODO: implement realname with flags, because functions dont hold this yet
-				if (f->realnames) {
+				if (f && f->realnames) {
 					flag = p->flag_get(f, off);
 					if (flag && flag->realname) {
 						name = flag->realname;
 					}
 				}
-				snprintf(str, len, "%s%s%s", data, name,
-					(ptr != ptr2) ? ptr2 : "");
-				return true;
+				ptr = replace_number_token(&data, ptr, ptr2, name);
+				subrel_addr = 0;
+				continue;
 			}
 			if (f) {
 				RzFlagItem *flag2;
 				bool lea = x86 && is_lea(data);
 				bool remove_brackets = false;
 				flag = p->flag_get(f, off);
-				if ((!flag || arm) && p->subrel_addr) {
-					remove_brackets = lea || (arm && p->subrel_addr);
-					flag2 = p->flag_get(f, p->subrel_addr);
+				if ((!flag || arm) && subrel_addr && !contains_number(ptr2, subrel_addr, x86, m68k)) {
+					remove_brackets = lea || arm;
+					flag2 = p->flag_get(f, subrel_addr);
 					if (!flag || arm) {
 						flag = flag2;
 					}
@@ -387,17 +407,13 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				const char *label = fcn ? p->label_get(fcn, off) : NULL;
 				if (label || isvalidflag(flag)) {
 					if (p->notin_flagspace) {
-						if (p->flagspace == flag->space) {
+						if (flag && p->flagspace == flag->space) {
+							ptr = ptr2;
 							continue;
 						}
-					} else if (p->flagspace && (p->flagspace != flag->space)) {
+					} else if (flag && p->flagspace && (p->flagspace != flag->space)) {
 						ptr = ptr2;
 						continue;
-					}
-					// hack to realign pointer for colours
-					ptr2--;
-					if (*ptr2 != 0x1b) {
-						ptr2++;
 					}
 					ptr_backup = ptr;
 					if (remove_brackets && ptr != ptr2 && *ptr) {
@@ -411,7 +427,6 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 							}
 						}
 					}
-					*ptr = 0;
 					char *flagname = NULL;
 					if (label) {
 						flagname = rz_str_newf(".%s", label);
@@ -445,25 +460,21 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 							flagname = newstr;
 						}
 					}
-					const size_t data_len = strlen(data);
 					const size_t flag_len = flagname ? strlen(flagname) : 0;
-					snprintf(str, len, "%s%s%s", data, rz_str_get(flagname), (ptr != ptr2) ? ptr2 : "");
+					ptr = replace_number_token(&data, ptr, ptr2, rz_str_get(flagname));
+					subrel_addr = 0;
 					free(flagname);
 					bool banned = false;
 					{
-						const char *p = strchr(str, '[');
-						const char *a = strchr(str, '+');
-						const char *m = strchr(str, '*');
+						const char *p = strchr(data, '[');
+						const char *a = strchr(data, '+');
+						const char *m = strchr(data, '*');
 						if (p && (a || m)) {
 							banned = true;
 						}
 					}
 					if (p->subrel_addr && !banned && lea && flag_len > 0) { // TODO: use remove_brackets
-						const size_t str_len = strlen(str);
-						if (data_len + flag_len > str_len) {
-							return true;
-						}
-						char *ptr_end = str + data_len + flag_len - 1;
+						char *ptr_end = ptr - 1;
 						char *ptr_right = ptr_end + 1, *ptr_left, *ptr_esc;
 						bool ansi_found = false;
 						while (*ptr_right) {
@@ -479,20 +490,20 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 							}
 							if (*ptr_right == ']') {
 								ptr_left = ptr_esc = ptr_end - flag_len;
-								while (ptr_left >= str) {
+								while (ptr_left >= data) {
 									if (*ptr_left == '[' &&
-										(ptr_left == str || *(ptr_left - 1) != 0x1b)) {
+										(ptr_left == data || *(ptr_left - 1) != 0x1b)) {
 										break;
 									}
 									ptr_left--;
 								}
-								if (ptr_left < str) {
+								if (ptr_left < data) {
 									break;
 								}
-								for (; ptr_esc >= str && *ptr_esc != 0x1b; ptr_esc--) {
+								for (; ptr_esc >= data && *ptr_esc != 0x1b; ptr_esc--) {
 									;
 								}
-								if (ptr_esc < str) {
+								if (ptr_esc < data) {
 									ptr_esc = ptr_end - flag_len + 1;
 								}
 								int copied_len = ptr_end - ptr_esc + 1;
@@ -500,6 +511,7 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 									break;
 								}
 								memmove(ptr_left, ptr_esc, copied_len);
+								ptr = ptr_left + copied_len;
 								char *dptr_left = strcpy(ptr_left + copied_len,
 									(ansi_found && ptr_right - ptr_end + 1 >= 4) ? Color_RESET : "");
 								int dlen = strlen(dptr_left);
@@ -515,49 +527,51 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 							break;
 						}
 					}
-					return true;
+					continue;
 				}
-				if (p->subtail) { //  && off > UT32_MAX && addr > UT32_MAX)
+				if (p->subtail && !hinted) { //  && off > UT32_MAX && addr > UT32_MAX)
 					if (off != UT64_MAX) {
+						// Keep a suffix like in "0x1230.l"
+						char *num_end = ptr + parse_number(ptr);
 						if (off == addr) {
-							insert(ptr, "$$");
-						} else {
-							ut64 tail = rz_num_tail_base(NULL, addr, off);
-							if (tail != UT64_MAX) {
-								char str[128];
-								snprintf(str, sizeof(str), "..%" PFMT64x, tail);
-								insert(ptr, str);
-							}
+							ptr = replace_number_token(&data, ptr, num_end, "$$");
+							continue;
+						}
+						ut64 tail = rz_num_tail_base(NULL, addr, off);
+						if (tail != UT64_MAX) {
+							char str[128];
+							snprintf(str, sizeof(str), "..%" PFMT64x, tail);
+							ptr = replace_number_token(&data, ptr, num_end, str);
+							continue;
 						}
 					}
 				}
 			}
 		}
-		if (hint && !c16x) {
+		if (hinted) {
 			char *num_start = ptr;
 			char *num_end = ptr2;
-			const int nw = hint->nword;
-			if (count != nw) {
-				ptr = ptr2;
-				continue;
-			}
 			int pnumleft, immbase = hint->immbase;
 			char num[256] = { 0 }, *pnum, *tmp;
 			int tmp_count;
 			if (hint->offset) {
-				replace_number_token(str, len, data, num_start, num_end, hint->offset);
-				return true;
+				ptr = replace_number_token(&data, num_start, num_end, hint->offset);
+				continue;
 			}
-			if (replace_enum_hint(p, hint, off, data, str, len, num_start, num_end)) {
-				return true;
+			char *member = enum_hint_name(p, hint, off);
+			if (member) {
+				ptr = replace_number_token(&data, num_start, num_end, member);
+				free(member);
+				continue;
 			}
 			strncpy(num, num_start, sizeof(num) - 2);
 			pnum = num + parse_number(num);
 			*pnum = 0;
 			switch (immbase) {
 			case 0:
-				// do nothing
-				break;
+				// The enum has no such member
+				ptr = ptr2;
+				continue;
 			case 1: // hack for ascii
 				tmp_count = 0;
 				for (tmp = data; tmp < num_start; tmp++) {
@@ -640,7 +654,8 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				RzListIter *iter;
 				bool imm32 = false;
 				rz_list_foreach (regs, iter, reg) {
-					if (reg->size == 32 && rz_str_casestr(data, reg->name)) {
+					// Do not search in inserted names, "esp" is part of "sym.response"
+					if (reg->size == 32 && rz_str_casestr(input, reg->name)) {
 						imm32 = true;
 						break;
 					}
@@ -678,30 +693,42 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				snprintf(num, sizeof(num), "0x%" PFMT64x, (ut64)off);
 				break;
 			}
-			replace_number_token(str, len, data, num_start, num_end, num);
-			return true;
+			ptr = replace_number_token(&data, num_start, num_end, num);
+			continue;
 		}
 		ptr = ptr2;
 	}
-	if (data != str) {
-		// `data` is a colorized operand that may be longer than the
-		// destination buffer. rz_str_ncpy() truncates and always
-		// NUL-terminates (plain strncpy did neither, letting the operand run
-		// into the adjacent strsub[] buffer). A byte-bounded cut can still
-		// split a trailing ANSI escape, so when truncation happens re-trim to
-		// the visible length: rz_str_ansi_trim() consumes escapes atomically
-		// and stops at the last visible glyph, dropping the partial escape so
-		// we never emit a garbled "\x1b[..." sequence. See issue #3831.
-		if (rz_str_ncpy(str, data, len) >= (size_t)len) {
-			rz_str_ansi_trim(str, -1, rz_str_ansi_len(str));
-		}
-	} else {
-		eprintf("Invalid str/data inputs\n");
+	// `data` is a colorized operand that may be longer than the
+	// destination buffer. rz_str_ncpy() truncates and always
+	// NUL-terminates (plain strncpy did neither, letting the operand run
+	// into the adjacent strsub[] buffer). A byte-bounded cut can still
+	// split a trailing ANSI escape, so when truncation happens re-trim to
+	// the visible length: rz_str_ansi_trim() consumes escapes atomically
+	// and stops at the last visible glyph, dropping the partial escape so
+	// we never emit a garbled "\x1b[..." sequence. See issue #3831.
+	if (rz_str_ncpy(str, data, len) >= (size_t)len) {
+		rz_str_ansi_trim(str, -1, rz_str_ansi_len(str));
 	}
-	return false;
+	free(data);
 }
 
-/// filter the opcode in data into str by following the flags and hints information
+/**
+ * \brief Replaces the numbers in the disassembly of an instruction with names and applies the hint.
+ *
+ * Every number that is the address of a function, a label or a flag is replaced with its name.
+ * If none of the numbers is the address \c p->subrel_addr of a relative operand, the flag there
+ * replaces the first number without a name.
+ *
+ * \param p The parser with the settings.
+ * \param addr The address of the instruction.
+ * \param f The flags. If it is NULL, only addresses of functions are replaced.
+ * \param hint Changes how the number with the index \c hint->nword is shown if it has no name.
+ * \param data The disassembly. It can contain ANSI escape codes.
+ * \param str The buffer for the result, which is truncated if it does not fit.
+ * \param len The size of \p str in bytes.
+ * \param big_endian Set if the instruction is big endian.
+ * \return The result of the filter of the parse plugin, or false if it has none.
+ */
 // XXX this function have too many parameters, we need to simplify this
 // XXX too many arguments here
 // TODO we shouhld use RzCoreBind and use the hintGet/flagGet methods, but we can also have rflagbind+ranalbind, but kiss pls

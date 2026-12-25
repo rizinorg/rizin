@@ -56,13 +56,13 @@ nth      paddr      vaddr bind   type size lib name
 |                                                                      ; 0x2000 ; instantiate proto 2 `proto2` at 0x2000
 |           0x00000030      12000401       setfield r0 4 r1            ; @class.lua:11 ; table r0['withdraw'] = r1
 |           0x00000034      0b000003       gettabup r0 0 3             ; @class.lua:16 ; 0x880 ; 0 ; r0 = _ENV['Account']
-|           0x00000038      14800002       self  r0 r0 section.fcn.00000000.const ; r1=r0 (self), r0=r0[2] self.create()
+|           0x00000038      14800002       self  r0 r0 2k              ; r1=r0 (self), r0=r0[2] self.create()
 |           0x0000003c      0181f381       loadi r2 1000               ; r2 = 1000
 |           0x00000040      44000302       call  r0 3 2                ; sym.proto2
 |                                                                      ; 0x2000 ; proto2 ; 2 in 1 out
 |           0x00000044      0f000500       settabup 0 5 r0             ; 0x8c0 ; 0 ; _ENV['acc'] = r0
 |           0x00000048      0b000005       gettabup r0 0 5             ; @class.lua:17 ; 0x8c0 ; 0 ; r0 = _ENV['acc']
-|           0x0000004c      14800004       self  r0 r0 proto1          ; r1=r0 (self), r0=r0[4] self.withdraw()
+|           0x0000004c      14800004       self  r0 r0 4k              ; r1=r0 (self), r0=r0[4] self.withdraw()
 |           0x00000050      01813180       loadi r2 100                ; r2 = 100
 |           0x00000054      44000301       call  r0 3 1                ; sym.proto1
 |                                                                      ; 0x1000 ; proto1 ; 2 in 0 out
@@ -590,13 +590,13 @@ EXPECT=<<EOF
 |           0x0000000c      0181f381       loadi r2 1000               ; r2 = 1000
 |           0x00000010      c4000202       call  r1 2 2                ; sym.proto2
 |                                                                      ; 0x2000 ; proto2 ; 1 in 1 out
-|           0x00000014      14810100       self  r2 r1 0               ; @sample0.lua:46 ; r3=r1 (self), r2=r1[0] self.batch_deposit()
+|           0x00000014      14810100       self  r2 r1 0k              ; @sample0.lua:46 ; r3=r1 (self), r2=r1[0] self.batch_deposit()
 |           0x00000018      01823180       loadi r4 100                ; r4 = 100
 |           0x0000001c      81826380       loadi r5 200                ; r5 = 200
 |           0x00000020      01839580       loadi r6 300                ; r6 = 300
 |           0x00000024      44010501       call  r2 5 1                ; sym.proto1
 |                                                                      ; 0x1000 ; proto1 ; 4 in 0 out
-|           0x00000028      14810101       self  r2 r1 1               ; @sample0.lua:48 ; r3=r1 (self), r2=r1[1] self.withdraw()
+|           0x00000028      14810101       self  r2 r1 1k              ; @sample0.lua:48 ; r3=r1 (self), r2=r1[1] self.withdraw()
 |           0x0000002c      0182f980       loadi r4 500                ; r4 = 500
 |           0x00000030      44010302       call  r2 3 2                ; sym.proto2
 |                                                                      ; 0x2000 ; proto2 ; 2 in 1 out
@@ -763,17 +763,17 @@ EXPECT=<<EOF
 |                                                                      ; 0x2000 ; instantiate proto 2 `proto2` at 0x2000
 |           0x00000030      r0[K[4]:shortstring] := RK(r1)             ; @class.lua:11 ; table r0['withdraw'] = r1
 |           0x00000034      r0 := UpValue[0][K[3]:shortstring]         ; @class.lua:16 ; 0x880 ; 0 ; r0 = _ENV['Account']
-|           0x00000038      r0 := r0 (self), section.fcn.00000000.const := r0[2k] ; r1=r0 (self), r0=r0[2] self.create()
+|           0x00000038      r0 := r0 (self), 2k := r0[2k]              ; r1=r0 (self), r0=r0[2] self.create()
 |           0x0000003c      r2 := 1000                                 ; r2 = 1000
 |           0x00000040      call r0; (3 in; 3 out)                     ; sym.proto2
 |                                                                      ; 0x2000 ; proto2 ; 2 in 1 out
 |           0x00000044      UpValue[0][K[5]:shortstring] := RK(r0)     ; 0x8c0 ; 0 ; _ENV['acc'] = r0
 |           0x00000048      r0 := UpValue[0][K[5]:shortstring]         ; @class.lua:17 ; 0x8c0 ; 0 ; r0 = _ENV['acc']
-|           0x0000004c      r0 := r0 (self), proto1 := r0[4k]          ; r1=r0 (self), r0=r0[4] self.withdraw()
+|           0x0000004c      r0 := r0 (self), 4k := r0[4k]              ; r1=r0 (self), r0=r0[4] self.withdraw()
 |           0x00000050      r2 := 100                                  ; r2 = 100
 |           0x00000054      call r0; (3 in; 3 out)                     ; sym.proto1
 |                                                                      ; 0x1000 ; proto1 ; 2 in 0 out
-|           0x00000058      return r0, ... ,r[1]                       ; 0 out
+|           0x00000058      return r0, ... ,r[1+1-2]                   ; 0 out
             ; CALL XREF from entry0 @ 0x54
             ; CALL XREF from proto1 @ 0x1014
             ;-- section.fcn.00001000.code:
@@ -840,7 +840,7 @@ EXPECT=<<EOF
 |           0x00000050      r2 := 100                                  ; r2 = 100
 |           0x00000054      call r0; (3 in; 3 out)                     ; sym.proto1
 |                                                                      ; 0x1000 ; proto1 ; 2 in 0 out
-|           0x00000058      return r0, ... ,r[1]                       ; 0 out
+|           0x00000058      return r0, ... ,r[1+1-2]                   ; 0 out
             ; CALL XREF from entry0 @ 0x54
             ; CALL XREF from proto1 @ 0x1014
             ;-- section.fcn.00001000.code:
@@ -892,13 +892,13 @@ EXPECT=<<EOF
 |           0x0000000c      r2 := 1000                                 ; r2 = 1000
 |           0x00000010      call r1; (2 in; 2 out)                     ; sym.proto2
 |                                                                      ; 0x2000 ; proto2 ; 1 in 1 out
-|           0x00000014      r1 := r2 (self), 0 := r1[0k]               ; @sample0.lua:46 ; r3=r1 (self), r2=r1[0] self.batch_deposit()
+|           0x00000014      r1 := r2 (self), 0k := r1[0k]              ; @sample0.lua:46 ; r3=r1 (self), r2=r1[0] self.batch_deposit()
 |           0x00000018      r4 := 100                                  ; r4 = 100
 |           0x0000001c      r5 := 200                                  ; r5 = 200
 |           0x00000020      r6 := 300                                  ; r6 = 300
 |           0x00000024      call r2; (5 in; 5 out)                     ; sym.proto1
 |                                                                      ; 0x1000 ; proto1 ; 4 in 0 out
-|           0x00000028      r1 := r2 (self), 1 := r1[1k]               ; @sample0.lua:48 ; r3=r1 (self), r2=r1[1] self.withdraw()
+|           0x00000028      r1 := r2 (self), 1k := r1[1k]              ; @sample0.lua:48 ; r3=r1 (self), r2=r1[1] self.withdraw()
 |           0x0000002c      r4 := 500                                  ; r4 = 500
 |           0x00000030      call r2; (3 in; 3 out)                     ; sym.proto2
 |                                                                      ; 0x2000 ; proto2 ; 2 in 1 out
@@ -910,7 +910,7 @@ EXPECT=<<EOF
 |      |    0x00000048      r3 := r3..r2
 |      |    0x0000004c      call r2; (2 in; 2 out)                     ; sym.proto1
 |      |                                                               ; 0x1000 ; proto1 ; 1 in 0 out
-|      `--> 0x00000050      return r2, ... ,r[1]                       ; @sample0.lua:50 ; 0 out
+|      `--> 0x00000050      return r2, ... ,r[1+1-2]                   ; @sample0.lua:50 ; 0 out
             ; CALL XREFS from entry0 @ 0x24, 0x4c
             ;-- section.fcn.00001000.code:
 / proto1(int initial_balance @ r1);
@@ -951,7 +951,7 @@ EXPECT=<<EOF
 |           0x00002004      r4 := 1                                    ; r4 = 1
 |           0x00002008      r5 := r1                                   ; r5 = r1
 |           0x0000200c      r6 := 1                                    ; r6 = 1
-|       ,=< 0x00002010      <check values and prepare counters>; if not to run then pc+=4; ; to 0x2028
+|       ,=< 0x00002010      <check values and prepare counters>; if not to run then pc+=4+1; ; to 0x2028
 |      .--> 0x00002014      r8 := r3 * r2                              ; r8 = r3 * r2
 |      :|   0x00002018      call 8 metamethod over r3 and r2           ; mul
 |      :|                                                              ; 0x15020 ; call metamethod __mul(r3, r2)
@@ -989,7 +989,7 @@ EXPECT=<<EOF
 |      ::   0x00004004      r1 := {} (size = 0,0)                      ; r1 = {}; array: 0, hash: 0
 |      ::   0x00004008      extra (larger) argument for previous opcode (0) ; extension for previous opcode
 |      ::   0x0000400c      r2, r[..+1], ..., r[..+0-2] = vararg       ; r2... = varargs (all)
-|      ::   0x00004010      r1[0] := r[r1+i], 1 <= i <= 0
+|      ::   0x00004010      r1[0+i] := r[r1+i], 1 <= i <= 0
 |      ::   0x00004014      r2 := UpValue[0][K[0]:shortstring]         ; 0x4820 ; r2 = _ENV['ipairs']
 |      ::   0x00004018      r3 := r1                                   ; r3 = r1
 |      ::   0x0000401c      call r2; (2 in; 2 out)                     ; 0x5000 ; 1 in 4 out
@@ -1000,9 +1000,9 @@ EXPECT=<<EOF
 |     :|:                                                              ; 0x15018 ; call metamethod __add(r8, r7)
 |     :|:   0x00004030      r0[K[1]:shortstring] := RK(r8)             ; table r0['balance'] = r8
 |     :`--> 0x00004034      r[r2+4], ... ,r[r2+3+2] := r2(r[r2+1], r[r2+2]);
-|     `=`=< 0x00004038      if r[2] ~= nil then { 2=r[2+2]; pc -= 6 }  ; to 0x4024
+|     `=`=< 0x00004038      if r[2+2] ~= nil then { 2=r[2+2]; pc -= 6 } ; to 0x4024
 |           0x0000403c      close all upvalues >= r2
-|           0x00004040      return r2, ... ,r[1]                       ; 0 out
+|           0x00004040      return r2, ... ,r[1+2-2]                   ; 0 out
 EOF
 RUN
 
@@ -1048,7 +1048,7 @@ EXPECT=<<EOF
 |      |    0x00000048      r3 := r3..r2
 |      |    0x0000004c      call r2; (2 in; 2 out)                     ; sym.proto1
 |      |                                                               ; 0x1000 ; proto1 ; 1 in 0 out
-|      `--> 0x00000050      return r2, ... ,r[1]                       ; 0 out
+|      `--> 0x00000050      return r2, ... ,r[1+1-2]                   ; 0 out
             ; CALL XREFS from entry0 @ 0x24, 0x4c
             ;-- section.fcn.00001000.code:
 / proto1(int initial_balance @ r1);
@@ -1089,7 +1089,7 @@ EXPECT=<<EOF
 |           0x00002004      r4 := 1                                    ; @sample0.lua:11 ; r4 = 1
 |           0x00002008      r5 := r1                                   ; r5 = r1
 |           0x0000200c      r6 := 1                                    ; r6 = 1
-|       ,=< 0x00002010      <check values and prepare counters>; if not to run then pc+=4; ; to 0x2028
+|       ,=< 0x00002010      <check values and prepare counters>; if not to run then pc+=4+1; ; to 0x2028
 |      .--> 0x00002014      r7 := r3 * r2                              ; @sample0.lua:12 ; r7 = r3 * r2
 |      :|   0x00002018      call 8 metamethod over r3 and r2           ; mul
 |      :|                                                              ; 0x15020 ; call metamethod __mul(r3, r2)
@@ -1127,7 +1127,7 @@ EXPECT=<<EOF
 |      ::   0x00004004      r2 := {} (size = 0,0)                      ; r2 = {}; array: 0, hash: 0
 |      ::   0x00004008      extra (larger) argument for previous opcode (0)
 |      ::   0x0000400c      r3, r[..+1], ..., r[..+0-2] = vararg       ; r3... = varargs (all)
-|      ::   0x00004010      r2[0] := r[r2+i], 1 <= i <= 0
+|      ::   0x00004010      r2[0+i] := r[r2+i], 1 <= i <= 0
 |      ::   0x00004014      r3 := UpValue[0][K[0]:shortstring]         ; 0x4820 ; r3 = _ENV['ipairs']
 |      ::   0x00004018      r4 := r2                                   ; r4 = r2
 |      ::   0x0000401c      call r3; (2 in; 2 out)                     ; 0x5000 ; 1 in 4 out
@@ -1138,8 +1138,8 @@ EXPECT=<<EOF
 |     :|:                                                              ; 0x15018 ; call metamethod __add(r8, r7)
 |     :|:   0x00004030      r0[K[1]:shortstring] := RK(r8)             ; table r0['balance'] = r8
 |     :`--> 0x00004034      r[r3+4], ... ,r[r3+3+2] := r3(r[r3+1], r[r3+2]);
-|     `=`=< 0x00004038      if r[3] ~= nil then { 3=r[3+2]; pc -= 6 }  ; to 0x4024
+|     `=`=< 0x00004038      if r[3+2] ~= nil then { 3=r[3+2]; pc -= 6 } ; to 0x4024
 |           0x0000403c      close all upvalues >= r3
-|           0x00004040      return r3, ... ,r[1]                       ; 0 out
+|           0x00004040      return r3, ... ,r[1+2-2]                   ; 0 out
 EOF
 RUN
