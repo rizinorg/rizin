@@ -412,6 +412,24 @@ static bool regs_exist(RzAnalysisValue *src, RzAnalysisValue *dst) {
 	return src->reg && dst->reg && src->reg->name && dst->reg->name;
 }
 
+static bool fcn_relocate_with_bb(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisBlock *bb,
+	ut64 new_fcn_addr, ut64 new_bb_addr, ut64 new_bb_size) {
+	bool registered = analysis->ht_addr_fun &&
+		ht_up_find(analysis->ht_addr_fun, fcn->addr, NULL) == fcn;
+	if (registered && new_fcn_addr != fcn->addr &&
+		rz_analysis_get_function_at(analysis, new_fcn_addr)) {
+		return false;
+	}
+	if (!rz_analysis_block_relocate(bb, new_bb_addr, new_bb_size)) {
+		return false;
+	}
+	if (registered) {
+		return rz_analysis_function_relocate(fcn, new_fcn_addr);
+	}
+	fcn->addr = new_fcn_addr;
+	return true;
+}
+
 // 0 if not skipped; 1 if skipped; 2 if skipped before
 static int skip_hp(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisOp *op, RzAnalysisBlock *bb, ut64 addr,
 	char *tmp_buf, int oplen, int un_idx, int *idx) {
@@ -419,10 +437,17 @@ static int skip_hp(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisOp *
 	if ((addr + un_idx - oplen) == fcn->addr) {
 		// use addr instead of op->addr to mark repeat
 		if (!analysis->flb.exist_at(analysis->flb.f, "skip", 4, addr)) {
+			if (oplen < 0 || bb->size < (ut64)oplen ||
+				UT64_ADD_OVFCHK(fcn->addr, (ut64)oplen) ||
+				UT64_ADD_OVFCHK(bb->addr, (ut64)oplen)) {
+				return 0;
+			}
+			if (!fcn_relocate_with_bb(analysis, fcn, bb,
+				    fcn->addr + oplen, bb->addr + oplen, bb->size - oplen)) {
+				return 0;
+			}
 			snprintf(tmp_buf + 5, MAX_FLG_NAME_SIZE - 6, "%" PFMT64u, addr);
 			analysis->flb.set(analysis->flb.f, tmp_buf, addr, oplen);
-			fcn->addr += oplen;
-			rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen);
 			*idx = un_idx;
 			return 1;
 		}
@@ -1036,8 +1061,11 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			RzFlagItem *fi = analysis->flb.get_at(analysis->flb.f, addr, false);
 			if (!fi || strncmp(fi->name, "sym.", 4)) {
 				if ((addr + delay.un_idx - oplen) == fcn->addr) {
-					if (rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen)) {
-						fcn->addr += oplen;
+					if (oplen >= 0 && bb->size >= (ut64)oplen &&
+						!UT64_ADD_OVFCHK(fcn->addr, (ut64)oplen) &&
+						!UT64_ADD_OVFCHK(bb->addr, (ut64)oplen) &&
+						fcn_relocate_with_bb(analysis, fcn, bb,
+							fcn->addr + oplen, bb->addr + oplen, bb->size - oplen)) {
 						idx = delay.un_idx;
 						goto repeat;
 					}
@@ -1051,9 +1079,10 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				/* fall through */
 			case RZ_ANALYSIS_OP_TYPE_TRAP:
 			case RZ_ANALYSIS_OP_TYPE_ILL:
-				if (rz_analysis_block_relocate(bb, at + op.size, bb->size)) {
+				if (op.size > 0 && !UT64_ADD_OVFCHK(at, (ut64)op.size) &&
+					fcn_relocate_with_bb(analysis, fcn, bb,
+						at + op.size, at + op.size, bb->size)) {
 					addr = at + op.size;
-					fcn->addr = addr;
 					goto repeat;
 				}
 			}

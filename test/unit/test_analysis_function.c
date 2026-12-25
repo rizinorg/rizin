@@ -867,7 +867,56 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+static bool test_rz_analysis_fcn_nopskip_ht_addr_sync(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_b(core->config, "analysis.nopskip", true);
+
+	RzIODesc *desc = rz_io_open_at(core->io, "malloc://0x100", RZ_PERM_RWX, 0, 0x1000, NULL);
+	mu_assert_notnull(desc, "open malloc buffer");
+	const ut8 code[] = { 0x90, 0x90, 0xc3 }; // nop; nop; ret
+	rz_io_write_at(core->io, 0x1000, code, sizeof(code));
+	rz_io_write_at(core->io, 0x1020, code, sizeof(code));
+	rz_io_write_at(core->io, 0x1040, code, sizeof(code));
+
+	// Registered function: nopskip advances fcn->addr and updates ht_addr_fun.
+	RzAnalysisFunction *f1 = rz_analysis_create_function(core->analysis, "f_nop", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f1, "create f_nop");
+	rz_analysis_fcn(core->analysis, f1, 0x1000, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	mu_assert_eq(f1->addr, 0x1002, "f_nop skipped leading nops");
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x1000), "old ht_addr_fun key removed");
+	mu_assert_ptreq(rz_analysis_get_function_at(core->analysis, 0x1002), f1, "new ht_addr_fun key points to f_nop");
+
+	// Collision with existing function at next byte: abort relocation and keep ht_addr_fun consistent.
+	RzAnalysisFunction *blocker = rz_analysis_create_function(core->analysis, "f_block", 0x1021, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(blocker, "create blocker");
+	RzAnalysisFunction *f2 = rz_analysis_create_function(core->analysis, "f_col", 0x1020, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f2, "create f_col");
+	rz_analysis_fcn(core->analysis, f2, 0x1020, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	mu_assert_eq(f2->addr, 0x1020, "f_col kept addr on collision");
+	mu_assert_ptreq(rz_analysis_get_function_at(core->analysis, 0x1020), f2, "f_col still indexed at 0x1020");
+	mu_assert_ptreq(rz_analysis_get_function_at(core->analysis, 0x1021), blocker, "blocker preserved at 0x1021");
+
+	// Unregistered function: advances fcn->addr without inserting into ht_addr_fun.
+	RzAnalysisFunction *f3 = rz_analysis_function_new(core->analysis);
+	mu_assert_notnull(f3, "new f3");
+	f3->addr = 0x1040;
+	f3->name = rz_str_dup("f_unreg");
+	f3->bits = 64;
+	rz_analysis_fcn(core->analysis, f3, 0x1040, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
+	mu_assert_eq(f3->addr, 0x1042, "unregistered f3 skipped leading nops");
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x1042), "unregistered f3 not inserted into ht_addr_fun");
+	mu_assert_true(rz_analysis_add_function(core->analysis, f3), "add unregistered f3 after analysis");
+	mu_assert_ptreq(rz_analysis_get_function_at(core->analysis, 0x1042), f3, "f3 indexed after add");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_rz_analysis_fcn_nopskip_ht_addr_sync);
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
 	mu_run_test(test_ignore_prefixes);
