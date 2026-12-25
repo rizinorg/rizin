@@ -235,7 +235,7 @@ RzILOpEffect *rz_msp430_lift_dec_instr(RZ_BORROW RZ_NONNULL RzAnalysis *analysis
 
 	return SEQ4(
 		SETL("old_destination", get_destination(op, current_addr)),
-		SETL("result", SUB(decrement_by, VARL("old_destination"))),
+		SETL("result", SUB(VARL("old_destination"), decrement_by)),
 		set_destination(op, VARL("result"), current_addr),
 		flags_setter("result", "old_destination"));
 }
@@ -392,6 +392,23 @@ RZ_OWN RzILOpEffect *rz_msp430_lift_jump_instr(RZ_BORROW RZ_NONNULL RzAnalysis *
 }
 /* @} */
 
+/**
+ * \brief Adds the increment of the register of an indirect auto-increment source (\@Rn+) after a two-operand instruction.
+ * \param op The decoded instruction
+ * \param effect The effect of the instruction
+ * \return The effect followed by the increment, or the effect alone when the source is not \@Rn+
+ *
+ * The register grows by 1 for byte instructions and by 2 for word ones; sp always grows by 2.
+ * When the destination is the same register, the result of the instruction overwrites it.
+ */
+static RZ_OWN RzILOpEffect *lift_autoincrement(RZ_NONNULL const Msp430Instruction *op, RZ_OWN RzILOpEffect *effect) {
+	if (op->src_mode != MSP430_IND_AUTOINC || (op->dst_mode == MSP430_REG && op->dst == op->src)) {
+		return effect;
+	}
+	ut16 increment = op->is_byte && op->src != MSP430_SP ? 1 : 2;
+	return SEQ2(effect, MSP430_SETR(op->src, ADD(MSP430_GETR(op->src), U16(increment))));
+}
+
 // ************************************* End of Lifters ******************************** //
 
 RZ_OWN RzILOpEffect *rz_msp430_dummy() {
@@ -454,11 +471,11 @@ static const MSP430InstructionLifter emulated_instructions_lifter[] = {
 	[MSP430_CLRZ] = rz_msp430_lift_clrz_instr,
 	[MSP430_DADC] = rz_msp430_lift_dadc_instr,
 	[MSP430_DEC] = rz_msp430_lift_dec_instr,
-	[MSP430_DECD] = rz_msp430_lift_todo,
+	[MSP430_DECD] = rz_msp430_lift_sub_instr, // sub #2, dst
 	[MSP430_DINT] = rz_msp430_lift_todo,
 	[MSP430_EINT] = rz_msp430_lift_todo,
 	[MSP430_INC] = rz_msp430_lift_inc_instr,
-	[MSP430_INCD] = rz_msp430_lift_todo,
+	[MSP430_INCD] = rz_msp430_lift_add_instr, // add #2, dst
 	[MSP430_INV] = rz_msp430_lift_inv_instr,
 	[MSP430_NOP] = rz_msp430_lift_nop_instr,
 	[MSP430_POP] = rz_msp430_lift_pop_instr,
@@ -476,15 +493,27 @@ RZ_OWN RzILOpEffect *rz_msp430_lift_emulated_instr(RZ_BORROW RZ_NONNULL RzAnalys
 	return emulated_instructions_lifter[op->opcode](analysis, op, current_addr, instr_size);
 }
 
+/**
+ * \brief Lifts a decoded MSP430 instruction to RzIL.
+ * \param analysis The analysis
+ * \param op The decoded instruction
+ * \param current_addr The address of the instruction
+ * \param instr_size The size of the instruction in bytes
+ * \return The RzIL effect of the instruction, or NULL when the instruction is invalid
+ */
 RZ_OWN RZ_IPI RzILOpEffect *rz_msp430_lift_instr(RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const Msp430Instruction *op, ut64 current_addr, int instr_size) {
 	rz_return_val_if_fail(analysis && op, NULL);
+	if (op->type == MSP430_INVALID) {
+		// i.e. the MSP430X extension, which is not decoded
+		return NULL;
+	}
 
 	switch (op->type) {
 	case MSP430_ONEOP: {
 		return rz_msp430_lift_single_operand_instr(analysis, op, current_addr, instr_size);
 	}
 	case MSP430_TWOOP: {
-		return rz_msp430_lift_double_operand_instr(analysis, op, current_addr, instr_size);
+		return lift_autoincrement(op, rz_msp430_lift_double_operand_instr(analysis, op, current_addr, instr_size));
 	}
 	case MSP430_JUMP: {
 		return rz_msp430_lift_jump_instr(analysis, op, current_addr, instr_size);

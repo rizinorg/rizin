@@ -6,6 +6,15 @@ aF
 pif
 echo
 afi
+echo
+ao @ 0x4476~^type
+ao @ 0x4476~^jump
+ao @ 0x4482~^type
+ao @ 0x441a~^type
+ao @ 0x44a4~^type
+ao @ 0x44c6~^type
+ao @ 0x44ea~^type
+ao @ 0x4508~^type
 EOF
 EXPECT=<<EOF
 add #0xff9c, sp
@@ -52,6 +61,15 @@ out-degree: 6
 data-xrefs:
 locals: 0
 args: 0
+
+type: jmp
+jump: 0x00004584
+type: ret
+type: sub
+type: add
+type: rjmp
+type: ujmp
+type: pop
 EOF
 RUN
 
