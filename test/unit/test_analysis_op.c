@@ -344,6 +344,45 @@ static bool test_counted_refline_range(void) {
 	mu_end;
 }
 
+static bool test_disasm_opcode_descriptions(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzIODesc *map = rz_io_open_at(core->io, "malloc://64", RZ_PERM_RWX, 0644, 0, NULL);
+	mu_assert_notnull(map, "map");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "x86");
+	rz_config_set_integer(core->config, "scr.color", 0);
+	rz_config_set_bool(core->config, "asm.lines", false);
+	rz_config_set_bool(core->config, "asm.describe", true);
+	rz_config_set_bool(core->config, "asm.cmt.right", true);
+	rz_config_set_bool(core->config, "asm.meta", true);
+
+	ut8 code[] = { 0x48, 0x89, 0xd8, 0xc3 }; // mov rax, rbx; ret
+	mu_assert_true(rz_meta_set(core->analysis, RZ_META_TYPE_HIDE, 3, 1, NULL), "hide ret");
+	RzPVector *rows = rz_pvector_new((RzPVectorFree)rz_analysis_disasm_text_free);
+	mu_assert_notnull(rows, "output");
+	RzCoreDisasmOptions options = { .vec = rows, .cbytes = true };
+	const char *syntaxes[] = { "att", "masm", "intel" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(syntaxes); i++) {
+		mu_assert_true(rz_config_set_string(core->config, "asm.syntax", syntaxes[i]),
+			syntaxes[i]);
+		RzAsmSyntax syntax = rz_asm_syntax_from_string(syntaxes[i]);
+		rz_core_print_disasm(core, 0, code, sizeof(code), 2, NULL, &options);
+		mu_assert_eq(rz_pvector_len(rows), 2, "mov and hidden ret");
+		RzAnalysisDisasmText *mov = rz_pvector_at(rows, 0);
+		RzAnalysisDisasmText *ret = rz_pvector_at(rows, 1);
+		const char *operands = syntax == RZ_ASM_SYNTAX_ATT ? "%rbx, %rax" : "rax, rbx";
+		mu_assert_strcontains(mov->text, operands, "mov operands");
+		mu_assert_strcontains(mov->text, "; moves data from src to dst", "mov description");
+		mu_assert_strcontains(ret->text, "bytes hidden", "metadata row");
+		mu_assert_strcontains(ret->text, "; return from subroutine.", "ret description");
+		mu_assert_eq(rz_asm_get_syntax(core->rasm), syntax, "restore syntax");
+		rz_pvector_clear(rows);
+	}
+	rz_pvector_free(rows);
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_disasm_borrowed_prefix(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -928,6 +967,7 @@ int all_tests() {
 	mu_run_test(test_rz_core_analysis_bytes_short_tail);
 	mu_run_test(test_rz_core_analysis_bytes_from_io);
 	mu_run_test(test_rz_core_print_disasm);
+	mu_run_test(test_disasm_opcode_descriptions);
 	mu_run_test(test_disasm_borrowed_prefix);
 	mu_run_test(test_counted_refline_range);
 	mu_run_test(test_wasm_op_input_size);
