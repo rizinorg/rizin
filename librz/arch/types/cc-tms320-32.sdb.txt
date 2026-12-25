@@ -11,6 +11,12 @@ cc.c55x.argn=stack
 cc.c55x.maxargs=6
 cc.c55x.ret=t0
 
+c54x=cc
+cc.c54x.arg0=a
+cc.c54x.argn=stack
+cc.c54x.maxargs=1
+cc.c54x.ret=a
+
 c6x=cc
 cc.c6x.arg0=a4
 cc.c6x.arg1=b4

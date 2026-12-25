@@ -76,6 +76,52 @@ static ut64 c55_field(ut64 bits, ut8 lo, ut8 width) {
 	return (bits >> lo) & (((ut64)1 << width) - 1);
 }
 
+/**
+ * \brief Runs the operand extractors of \p def on the instruction word \p bits.
+ * \param a Architecture description
+ * \param def Matched table row
+ * \param bits Instruction bits, packed MSB-first
+ * \param out Instruction whose operands are filled
+ * \param n Set to the number of operands
+ * \return false when an extractor saw an encoding it cannot represent yet
+ */
+static bool c55_extract_ops(RZ_NONNULL const C55ArchDesc *a, RZ_NONNULL const C55InsnDef *def, ut64 bits, RZ_NONNULL RZ_OUT C55Insn *out, RZ_NONNULL RZ_OUT ut8 *n) {
+	*n = 0;
+	for (ut8 k = 0; k < C55_MAX_OPS; k++) {
+		const C55OpDesc *od = &def->ops[k];
+		if (!od->fn) {
+			break;
+		}
+		od->fn(a, bits, od, &out->ops[*n]);
+		if (out->ops[*n].kind == C55_OP_INVALID) {
+			// abandon the structured decode so the caller falls back to the
+			// legacy front-end.
+			return false;
+		}
+		if (out->ops[*n].kind != C55_OP_NONE) {
+			(*n)++;
+		}
+	}
+	return true;
+}
+
+/**
+ * \brief Whether one of the operands takes a 16-bit extension word
+ * (the *arN(#K16) long offsets and the abs16 / *(lk) addresses).
+ * \param out Decoded instruction
+ * \param n Number of operands
+ * \return true if an operand reads an extension word
+ */
+static bool c55_needs_extension(RZ_NONNULL const C55Insn *out, ut8 n) {
+	for (ut8 j = 0; j < n; j++) {
+		C55AddrMode am = out->ops[j].amode;
+		if (am == C55_AM_CONST_IDX || am == C55_AM_CONST_IDX_PRE || am == C55_AM_ABS16) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool c55_decode(const C55ArchDesc *a, const ut8 *buf, int len, C55Insn *out) {
 	if (!a || !buf || len <= 0 || !out) {
 		return false;
@@ -211,26 +257,25 @@ bool c55_decode(const C55ArchDesc *a, const ut8 *buf, int len, C55Insn *out) {
 			out->fract = (bits >> (fract_bit - 1)) & 1;
 		}
 		ut8 n = 0;
-		bool ok = true;
-		for (ut8 k = 0; k < C55_MAX_OPS; k++) {
-			const C55OpDesc *od = &def->ops[k];
-			if (!od->fn) {
-				break;
-			}
-			od->fn(a, bits, od, &out->ops[n]);
-			if (out->ops[n].kind == C55_OP_INVALID) {
-				// extractor saw an encoding it cannot represent yet:
-				// abandon the structured decode so the caller falls
-				// back to the legacy front-end.
-				ok = false;
-				break;
-			}
-			if (out->ops[n].kind != C55_OP_NONE) {
-				n++;
-			}
-		}
-		if (!ok) {
+		if (!c55_extract_ops(a, def, bits, out, &n)) {
 			return false;
+		}
+		ut8 ext_at = (ut8)ilen;
+		if (a->arch == C55_ARCH_C54X && ilen > 2 && c55_needs_extension(out, n)) {
+			// C54x: the extension word of the operand follows the opcode word and
+			// the words of the instruction come after it (i.e. mvdk *ar1(lk), dmad
+			// is opcode, lk, dmad), so the operands are extracted again from the
+			// opcode word followed by the words after the extension.
+			if (ilen + 2 > len) {
+				return false;
+			}
+			ut64 moved = (c55_pack(buf, 2) << (8 * (ilen - 2))) | c55_pack(buf + 4, ilen - 2);
+			memset(out->ops, 0, sizeof(out->ops));
+			n = 0;
+			if (!c55_extract_ops(a, def, moved, out, &n)) {
+				return false;
+			}
+			ext_at = 2;
 		}
 		// Instruction-extending memory operand (*arN(#K16) long const-index):
 		// the 16-bit constant is a 2-byte extension following the base
@@ -243,7 +288,7 @@ bool c55_decode(const C55ArchDesc *a, const ut8 *buf, int len, C55Insn *out) {
 				if (ilen + 2 > len) {
 					return false;
 				}
-				ut64 ext = c55_pack(buf + ilen, 2);
+				ut64 ext = c55_pack(buf + ext_at, 2);
 				// abs16's k16 is an unsigned page offset; the const-index
 				// displacement is a signed offset added to ARn.
 				out->ops[j].disp = (am == C55_AM_ABS16)

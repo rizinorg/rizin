@@ -181,9 +181,12 @@ enum {
 /// TMS320C54x disassembly, plugged into the shared C55 decode engine.
 extern const C55ArchDesc c54x_arch_desc;
 
-/// Analysis entry point: decode once, fill the RzAnalysisOp (disasm only, no IL).
-RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
-	const ut8 *buf, int len, RzAnalysisOpMask mask);
+/// Analysis entry point: decode once, fill the RzAnalysisOp.
+RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RZ_NULLABLE RzAnalysisOp *op, ut64 addr,
+	RZ_NULLABLE const ut8 *buf, int len, RzAnalysisOpMask mask);
+
+/// The register mapped at a memory-mapped register address, if any.
+RZ_IPI bool c54x_mmr_reg(ut8 addr, RZ_NONNULL RZ_OUT C55Reg *r);
 
 /// RzIL VM configuration (register bindings) for the C54x core.
 RZ_IPI RzAnalysisILConfig *tms320_c54x_il_config(RZ_NONNULL RzAnalysis *analysis);

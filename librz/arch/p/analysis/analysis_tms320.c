@@ -466,6 +466,8 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			cc = "c6x";
 		} else if (cpu0 && rz_str_casecmp(cpu0, "c28x") == 0) {
 			cc = "c28x";
+		} else if (cpu0 && rz_str_casecmp(cpu0, "c54x") == 0) {
+			cc = "c54x";
 		}
 		rz_analysis_set_cc_default(a, cc);
 	}

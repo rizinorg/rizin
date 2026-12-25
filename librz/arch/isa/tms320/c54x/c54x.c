@@ -369,9 +369,14 @@ static const C55RegInfo *c54x_reg_info(C55RegClass cls, ut8 num, C55SubReg sub) 
 	}
 }
 
-// Resolve a C54x memory-mapped-register address (SPRU131 MMR map) to a named
-// register, so "pshm AR1" renders the register rather than the raw address.
-static bool c54x_mmr_reg(ut8 addr, C55Reg *r) {
+/**
+ * \brief Resolves a C54x memory-mapped register address (SPRU131 MMR map) to the
+ * register, so "pshm AR1" renders the register and the lifter reads the register.
+ * \param addr Data address in page 0
+ * \param r Set to the register
+ * \return false when no register is mapped at \p addr
+ */
+RZ_IPI bool c54x_mmr_reg(ut8 addr, RZ_NONNULL RZ_OUT C55Reg *r) {
 	r->sub = C55_SUB_NONE;
 	if (addr >= 0x10 && addr <= 0x17) {
 		r->cls = C55_RC_AR;
@@ -1324,11 +1329,74 @@ static ut8 c54x_insn_len(const ut8 *buf, int len) {
 	return 2;
 }
 
-// Analysis entry point: decode once and fill the RzAnalysisOp. The returned
-// value is op->size, the decoded instruction length, which is always >= 1
-// (the instruction size on success, or 1 for an illegal byte) -- never negative.
-RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
-	const ut8 *buf, int len, RzAnalysisOpMask mask) {
+/**
+ * \brief Whether \p id is a delayed branch, call or return: the two words after
+ * it (two 1-word instructions or one 2-word instruction) run before the transfer.
+ * \param id Instruction id (C54X_INS_*)
+ * \return true for the delayed forms
+ */
+static bool c54x_is_delayed(ut32 id) {
+	switch (id) {
+	case C54X_INS_BD:
+	case C54X_INS_CALLD:
+	case C54X_INS_RETD:
+	case C54X_INS_RETED:
+	case C54X_INS_RETFD:
+	case C54X_INS_FBD:
+	case C54X_INS_FCALLD:
+	case C54X_INS_FRETD:
+	case C54X_INS_FRETED:
+	case C54X_INS_BCD:
+	case C54X_INS_CCD:
+	case C54X_INS_BANZD:
+	case C54X_INS_BACCD:
+	case C54X_INS_CALAD:
+	case C54X_INS_FCALAD:
+	case C54X_INS_RCD:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * \brief The number of instructions in the two delay words after a delayed
+ * instruction of \p size bytes.
+ * \param buf Bytes of the delayed instruction and of the ones after it
+ * \param len Number of bytes in \p buf
+ * \param size Size of the delayed instruction in bytes
+ * \param slots_size Set to the size in bytes of the delay slots
+ * \return 1 or 2; the words which cannot be decoded count as 1-word instructions
+ */
+static ut8 c54x_delay_slots(RZ_NONNULL const ut8 *buf, size_t len, size_t size, RZ_NONNULL RZ_OUT size_t *slots_size) {
+	size_t words = 0;
+	ut8 slots = 0;
+	while (words < 2) {
+		size_t at = size + words * 2;
+		C55Insn slot;
+		if (at < len && c55_decode(&c54x_arch_desc, buf + at, (int)(len - at), &slot) && slot.size >= 2) {
+			words += slot.size / 2;
+		} else {
+			words++;
+		}
+		slots++;
+	}
+	*slots_size = words * 2;
+	return slots;
+}
+
+/**
+ * \brief Decodes the instruction at \p addr and fills \p op.
+ * \param analysis Analysis (unused)
+ * \param op Operation to fill
+ * \param addr Address of the instruction
+ * \param buf Bytes at \p addr
+ * \param len Number of bytes in \p buf
+ * \param mask What to fill in \p op
+ * \return op->size: the instruction size, or 1 for an illegal word; 0 on a bad argument
+ */
+RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RZ_NULLABLE RzAnalysisOp *op, ut64 addr,
+	RZ_NULLABLE const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	(void)analysis;
 	if (!op || !buf || len < 1) {
 		return 0;
@@ -1338,6 +1406,14 @@ RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 	C55Insn ci;
 	if (c55_decode(&c54x_arch_desc, buf, len, &ci)) {
 		c55_fill_analysis(&c54x_arch_desc, &ci, op);
+		if (c54x_is_delayed(ci.id)) {
+			size_t slots_size = 0;
+			op->delay = c54x_delay_slots(buf, (size_t)len, ci.size, &slots_size);
+			if (op->fail == addr + ci.size) {
+				// the execution continues after the delay slots
+				op->fail += slots_size;
+			}
+		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = c55_lift(&c54x_arch_desc, &ci, op->addr);
 		}
@@ -1358,7 +1434,7 @@ const C55ArchDesc c54x_arch_desc = {
 	.mnemonic = c54x_mnemonic,
 	.op_type = c54x_op_type,
 	.lift = c54x_lift,
-	.mem = { .addr_unit_log2 = 1, .ptr_width = 16, .big_endian = false, .page_reg = "dp" },
+	.mem = { .addr_unit_log2 = 1, .ptr_width = 16, .big_endian = false, .page_reg = NULL },
 	.ea = NULL,
 	.fill_dual = NULL,
 	.words_le = true,
