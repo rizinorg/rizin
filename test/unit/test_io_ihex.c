@@ -332,12 +332,33 @@ bool test_rz_io_ihex_resize_smaller(void) {
 	mu_end;
 }
 
+static bool test_rz_io_ihex_unknown_record_type(void) {
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+
+	// Unknown ihex record type (>= 6) must fail instead of looping forever.
+	char *ihex_path = NULL;
+	int fd = rz_file_mkstemp("ihex_bad", &ihex_path);
+	mu_assert_true(fd >= 0 && ihex_path != NULL, "mkstemp ihex");
+	close(fd);
+	mu_assert_true(rz_file_dump(ihex_path, (const ut8 *)":00000006\n", 10, false), "dump bad ihex");
+	char *ihex_uri = rz_str_newf("ihex://%s", ihex_path);
+	mu_assert_null(rz_io_open_nomap(io, ihex_uri, RZ_PERM_R, 0), "unknown ihex record type rejected");
+	free(ihex_uri);
+	rz_file_rm(ihex_path);
+	free(ihex_path);
+
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_ihex_read);
 	mu_run_test(test_rz_io_ihex_write);
 	mu_run_test(test_rz_io_ihex_write_large);
 	mu_run_test(test_rz_io_ihex_resize_bigger);
 	mu_run_test(test_rz_io_ihex_resize_smaller);
+	mu_run_test(test_rz_io_ihex_unknown_record_type);
 	return tests_passed != tests_run;
 }
 
