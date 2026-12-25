@@ -67,7 +67,7 @@ RZ_API bool rz_debug_trace_ins_before(RzDebug *dbg) {
 		RZ_LOG_ERROR("rz_analysis_op_new failure\n");
 		return false;
 	}
-	if (rz_analysis_op(dbg->analysis, dbg->cur_op, pc, buf_pc, sizeof(buf_pc), RZ_ANALYSIS_OP_MASK_VAL) < 1) {
+	if (rz_analysis_op(dbg->analysis, dbg->cur_op, pc, buf_pc, sizeof(buf_pc), RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ACCESS) < 1) {
 		RZ_LOG_ERROR("rz_analysis_op failure -- pc 0x%" PFMT64x "\n", pc);
 		rz_analysis_op_free(dbg->cur_op);
 		dbg->cur_op = NULL;

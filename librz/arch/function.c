@@ -125,6 +125,7 @@ RZ_API void rz_analysis_function_free(void *_fcn) {
 	}
 
 	rz_pvector_fini(&fcn->vars);
+	ht_sp_free(fcn->vars_by_name);
 	ht_up_free(fcn->inst_vars);
 	ht_up_free(fcn->labels);
 	ht_sp_free(fcn->label_addrs);

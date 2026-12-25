@@ -88,7 +88,7 @@ static bool hppa_guard_insn(RzAnalysis *analysis, ut64 addr, ut32 reg, HppaGuard
 		return false;
 	}
 	RzAnalysisOp op;
-	int size = rz_analysis_op(analysis, &op, addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_VAL);
+	int size = rz_analysis_op(analysis, &op, addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ACCESS);
 	bool valid = size == sizeof(buf) && op.type != RZ_ANALYSIS_OP_TYPE_ILL && op.access;
 	if (valid) {
 		insn->word = rz_read_ble32(buf, analysis->big_endian);

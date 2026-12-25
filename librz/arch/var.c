@@ -332,6 +332,14 @@ RZ_API void rz_analysis_var_resolve_overlaps(RzAnalysisVar *var) {
 	rz_pvector_free(cloned_vars);
 }
 
+#define RZ_ANALYSIS_VARS_NAME_INDEX_THRESHOLD 16
+
+static void fcn_vars_invalidate_name_index(RzAnalysisFunction *fcn) {
+	if (fcn && fcn->vars_by_name) {
+		RZ_FREE_CUSTOM(fcn->vars_by_name, ht_sp_free);
+	}
+}
+
 /**
  * Add or update a variable at the given storage location \p stor.
  * Both the variable's type and name are set according to the parameters given.
@@ -368,10 +376,14 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_set_var(
 		var->fcn = fcn;
 		rz_pvector_push(&fcn->vars, var);
 	} else {
+		fcn_vars_invalidate_name_index(fcn);
 		RZ_FREE(var->name);
 	}
 
 	var->name = rz_str_dup(name);
+	if (fcn->vars_by_name && var->name) {
+		ht_sp_insert(fcn->vars_by_name, var->name, var);
+	}
 	var->storage = *stor;
 	rz_analysis_var_storage_poolify(fcn->analysis, &var->storage);
 	if (type) {
@@ -433,6 +445,9 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_add_var(
 		return NULL;
 	}
 	rz_pvector_push(&fcn->vars, var);
+	if (fcn->vars_by_name && var->name) {
+		ht_sp_insert(fcn->vars_by_name, var->name, var);
+	}
 	rz_analysis_var_storage_poolify(fcn->analysis, &var->storage);
 	rz_analysis_var_resolve_overlaps(var);
 	return var;
@@ -491,6 +506,7 @@ RZ_API void rz_analysis_var_free(RZ_OWN RzAnalysisVar *var) {
 
 RZ_API void rz_analysis_var_delete(RzAnalysisVar *var) {
 	rz_return_if_fail(var && var->fcn);
+	fcn_vars_invalidate_name_index(var->fcn);
 	rz_pvector_remove_data(&var->fcn->vars, var);
 	rz_analysis_var_free(var);
 }
@@ -504,6 +520,7 @@ RZ_API void rz_analysis_function_delete_vars_by_storage_type(RzAnalysisFunction 
 	for (i = 0; i < rz_pvector_len(&fcn->vars);) {
 		RzAnalysisVar *var = rz_pvector_at(&fcn->vars, i);
 		if (var->storage.type == stor) {
+			fcn_vars_invalidate_name_index(fcn);
 			rz_pvector_remove_at(&fcn->vars, i);
 			rz_analysis_var_free(var);
 			continue;
@@ -521,6 +538,7 @@ RZ_API void rz_analysis_function_delete_arg_vars(RzAnalysisFunction *fcn) {
 	for (i = 0; i < rz_pvector_len(&fcn->vars);) {
 		RzAnalysisVar *var = rz_pvector_at(&fcn->vars, i);
 		if (rz_analysis_var_is_arg(var)) {
+			fcn_vars_invalidate_name_index(fcn);
 			rz_pvector_remove_at(&fcn->vars, i);
 			rz_analysis_var_free(var);
 			continue;
@@ -533,6 +551,7 @@ RZ_API void rz_analysis_function_delete_arg_vars(RzAnalysisFunction *fcn) {
  * Delete all variables from \p fcn function - both arguments and local variables
  */
 RZ_API void rz_analysis_function_delete_all_vars(RzAnalysisFunction *fcn) {
+	fcn_vars_invalidate_name_index(fcn);
 	rz_pvector_clear(&fcn->vars);
 	fcn->argnum = 0;
 }
@@ -557,6 +576,7 @@ RZ_API void rz_analysis_function_delete_unused_vars(RzAnalysisFunction *fcn) {
  */
 RZ_API void rz_analysis_function_delete_var(RzAnalysisFunction *fcn, RzAnalysisVar *var) {
 	rz_return_if_fail(fcn && var);
+	fcn_vars_invalidate_name_index(fcn);
 	rz_pvector_remove_data(&fcn->vars, var);
 	rz_analysis_var_free(var);
 }
@@ -567,6 +587,22 @@ RZ_API void rz_analysis_function_delete_var(RzAnalysisFunction *fcn, RzAnalysisV
 RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_get_var_byname(RzAnalysisFunction *fcn, const char *name) {
 	rz_return_val_if_fail(fcn && name, NULL);
 	void **it;
+	if (rz_pvector_len(&fcn->vars) >= RZ_ANALYSIS_VARS_NAME_INDEX_THRESHOLD) {
+		if (!fcn->vars_by_name) {
+			fcn->vars_by_name = ht_sp_new(HT_STR_DUP, NULL, NULL);
+			if (fcn->vars_by_name) {
+				rz_pvector_foreach (&fcn->vars, it) {
+					RzAnalysisVar *var = *it;
+					if (var && var->name) {
+						ht_sp_insert(fcn->vars_by_name, var->name, var);
+					}
+				}
+			}
+		}
+		if (fcn->vars_by_name) {
+			return ht_sp_find(fcn->vars_by_name, name, NULL);
+		}
+	}
 	rz_pvector_foreach (&fcn->vars, it) {
 		RzAnalysisVar *var = *it;
 		if (!strcmp(var->name, name)) {
@@ -878,6 +914,7 @@ RZ_API bool rz_analysis_var_rename(RzAnalysisVar *var, const char *new_name, boo
 	if (!nn) {
 		return false;
 	}
+	fcn_vars_invalidate_name_index(var->fcn);
 	free(var->name);
 	var->name = nn;
 	return true;

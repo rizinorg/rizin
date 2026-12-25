@@ -776,7 +776,63 @@ static bool test_x86_chkstk_stack_delta(void) {
 	mu_end;
 }
 
+static bool test_rz_analysis_var_byname_index(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "analysis.arch", "x86");
+	rz_analysis_set_bits(core->analysis, 64);
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn_idx", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn");
+
+	char name[32];
+	for (size_t i = 0; i < 15; i++) {
+		RzAnalysisVarStorage stor = { 0 };
+		rz_analysis_var_storage_init_stack(&stor, -(st64)(i + 1) * 8);
+		rz_strf(name, "local_%zu", i);
+		RzAnalysisVar *v = set_var_str(fcn, &stor, "int64_t", 8, name);
+		mu_assert_notnull(v, "create stack var");
+	}
+	mu_assert_null(fcn->vars_by_name, "index stays NULL below threshold");
+	for (size_t i = 15; i < 24; i++) {
+		RzAnalysisVarStorage stor = { 0 };
+		rz_analysis_var_storage_init_stack(&stor, -(st64)(i + 1) * 8);
+		rz_strf(name, "local_%zu", i);
+		RzAnalysisVar *v = set_var_str(fcn, &stor, "int64_t", 8, name);
+		mu_assert_notnull(v, "create stack var");
+	}
+	mu_assert_notnull(rz_analysis_function_get_var_byname(fcn, "local_0"), "find first var");
+	mu_assert_notnull(fcn->vars_by_name, "index populated once threshold reached");
+	mu_assert_notnull(rz_analysis_function_get_var_byname(fcn, "local_12"), "find mid var");
+	mu_assert_notnull(rz_analysis_function_get_var_byname(fcn, "local_23"), "find last var");
+	mu_assert_null(rz_analysis_function_get_var_byname(fcn, "missing"), "missing var returns NULL");
+
+	// Insert after index is active
+	RzAnalysisVarStorage stor24 = { 0 };
+	rz_analysis_var_storage_init_stack(&stor24, -25 * 8);
+	RzAnalysisVar *v24 = set_var_str(fcn, &stor24, "int64_t", 8, "local_24");
+	mu_assert_notnull(v24, "create var after index");
+	mu_assert_ptreq(rz_analysis_function_get_var_byname(fcn, "local_24"), v24, "find newly added var");
+
+	// Rename invalidates index
+	mu_assert_true(rz_analysis_var_rename(v24, "renamed_24", false), "rename var");
+	mu_assert_null(rz_analysis_function_get_var_byname(fcn, "local_24"), "old name gone after rename");
+	mu_assert_ptreq(rz_analysis_function_get_var_byname(fcn, "renamed_24"), v24, "new name found after rename");
+
+	// Delete single var invalidates index
+	rz_analysis_var_delete(v24);
+	mu_assert_null(rz_analysis_function_get_var_byname(fcn, "renamed_24"), "deleted var gone");
+	mu_assert_notnull(rz_analysis_function_get_var_byname(fcn, "local_5"), "remaining var still found");
+
+	// Delete all invalidates index
+	rz_analysis_function_delete_all_vars(fcn);
+	mu_assert_null(rz_analysis_function_get_var_byname(fcn, "local_0"), "all vars deleted");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_rz_analysis_var_byname_index);
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
 	mu_run_test(test_x86_stack_var_recovery);

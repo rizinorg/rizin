@@ -164,6 +164,7 @@ typedef struct rz_analysis_function_t {
 	 * value: Vector of variables the instruction accesses.
 	 */
 	HtUP /*<st64, RzPVector<RzAnalysisVar *>>*/ *inst_vars;
+	HtSP /*<char *, RzAnalysisVar *>*/ *vars_by_name; ///< Lazy name index populated once vars reaches threshold
 	st64 bp_off; // offset of bp inside owned stack frame
 	RZ_DEPRECATE st64 stack; // stack frame size
 	int maxstack;
@@ -360,7 +361,8 @@ typedef enum {
 	RZ_ANALYSIS_OP_MASK_IL = (1 << 5), ///< It fills RzAnalysisop->il_op
 	RZ_ANALYSIS_OP_MASK_INSN_PKT = (1 << 6), ///< Set op.size to the size of the instruction packet, not the single instruction.
 	RZ_ANALYSIS_OP_MASK_INPUT_SIZE = (1 << 7), ///< Allow a decoder to request more input through a negative return value.
-	RZ_ANALYSIS_OP_MASK_ALL = RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_OPEX | RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_IL
+	RZ_ANALYSIS_OP_MASK_ACCESS = (1 << 8), ///< It fills RzAnalysisOp->access info
+	RZ_ANALYSIS_OP_MASK_ALL = RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_OPEX | RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_ACCESS
 } RzAnalysisOpMask;
 
 typedef enum {
