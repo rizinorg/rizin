@@ -913,7 +913,121 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static bool run_recursive_retype_case(const char *type_str) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	rz_core_analysis_cc_init_by_path(core, TEST_BUILD_TYPES_DIR, NULL);
+
+	RzIODesc *desc = rz_io_open_at(core->io, "malloc://0x100", RZ_PERM_RWX, 0, 0x1000, NULL);
+	mu_assert_notnull(desc, "open malloc buffer");
+	static const ut8 code[] = {
+		0x48,
+		0x83,
+		0xec,
+		0x20, // 0x1000: sub rsp, 0x20
+		0x48,
+		0x89,
+		0x7c,
+		0x24,
+		0x10, // 0x1004: mov qword [rsp + 0x10], rdi
+		0x48,
+		0x89,
+		0xff, // 0x1009: mov rdi, rdi
+		0xe8,
+		0xef,
+		0xff,
+		0xff,
+		0xff, // 0x100c: call 0x1000
+		0x48,
+		0x8b,
+		0x7c,
+		0x24,
+		0x10, // 0x1011: mov rdi, qword [rsp + 0x10]
+		0xe8,
+		0x05,
+		0x00,
+		0x00,
+		0x00, // 0x1016: call 0x1020
+		0x48,
+		0x83,
+		0xc4,
+		0x20, // 0x101b: add rsp, 0x20
+		0xc3, // 0x101f: ret
+	};
+	const ut8 ret_op = 0xc3;
+	rz_io_write_at(core->io, 0x1000, code, sizeof(code));
+	rz_io_write_at(core->io, 0x1020, &ret_op, 1);
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn_rec", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *sink = rz_analysis_create_function(core->analysis, "fcn_sink", 0x1020, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create fcn_rec");
+	mu_assert_notnull(sink, "create fcn_sink");
+	rz_analysis_function_set_cc(core->analysis, fcn, "amd64");
+	rz_analysis_function_set_cc(core->analysis, sink, "amd64");
+	rz_flag_set(core->flags, "fcn_rec", 0x1000, 1);
+	rz_flag_set(core->flags, "fcn_sink", 0x1020, 1);
+
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0x1000, sizeof(code));
+	RzAnalysisBlock *sbb = rz_analysis_create_block(core->analysis, 0x1020, 1);
+	mu_assert_notnull(bb, "create bb");
+	mu_assert_notnull(sbb, "create sink bb");
+	rz_analysis_function_add_block(fcn, bb);
+	rz_analysis_function_add_block(sink, sbb);
+	rz_analysis_block_unref(bb);
+	rz_analysis_block_unref(sbb);
+
+	RzType *rty = rz_type_parse_string_single(typedb->parser, type_str, NULL);
+	mu_assert_notnull(rty, "parse rvar type");
+	RzAnalysisVarStorage rstor = { 0 };
+	rz_analysis_var_storage_init_reg(&rstor, "rdi");
+	RzAnalysisVar *rvar = rz_analysis_function_set_var(fcn, &rstor, rty, 8, "arg1");
+	rz_type_free(rty);
+	mu_assert_notnull(rvar, "set rvar");
+
+	RzAnalysisVarStorage lstor = { 0 };
+	rz_analysis_var_storage_init_stack(&lstor, -0x18);
+	RzAnalysisVar *lvar = rz_analysis_function_set_var(fcn, &lstor, NULL, 8, "var_18h");
+	mu_assert_notnull(lvar, "set lvar");
+
+	RzAnalysisVarStorage sstor = { 0 };
+	rz_analysis_var_storage_init_reg(&sstor, "rdi");
+	RzAnalysisVar *svar = rz_analysis_function_set_var(sink, &sstor, NULL, 8, "arg1");
+	mu_assert_notnull(svar, "set sink var");
+
+	rz_analysis_var_set_access(rvar, "rdi", 0x1004, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, 0);
+	rz_analysis_var_set_access(lvar, "rsp", 0x1004, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, 0x10);
+	rz_analysis_var_set_access(rvar, "rdi", 0x1009, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, 0);
+	rz_analysis_var_set_access(lvar, "rsp", 0x1011, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, 0x10);
+	mu_assert_ptreq(rz_analysis_var_get_dst_var(rvar), lvar, "rvar links to lvar");
+
+	rz_core_analysis_esil_reinit(core);
+	rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
+	rz_core_seek(core, 0x1000, true);
+	rz_core_analysis_type_match(core, fcn, NULL);
+
+	char *got = rz_type_as_string(typedb, lvar->type);
+	mu_assert_streq(got, type_str, "lvar received valid propagated type on recursive self-call");
+	free(got);
+
+	RzType null_ident = { 0 };
+	mu_assert_false(rz_type_is_default(typedb, &null_ident), "rz_type_is_default handles NULL identifier name");
+
+	rz_core_free(core);
+	return true;
+}
+
+static bool test_rz_core_analysis_type_match_recursive_retype_uaf(void) {
+	mu_assert_true(run_recursive_retype_case("void *"), "void * recursive retype");
+	mu_assert_true(run_recursive_retype_case("int32_t"), "int32_t recursive retype");
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_rz_core_analysis_type_match_recursive_retype_uaf);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);

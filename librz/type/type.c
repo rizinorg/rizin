@@ -1290,6 +1290,10 @@ static RZ_OWN RzType *type_clone(RZ_BORROW RZ_NONNULL const RzType *type, const 
 		newtype->identifier.kind = type->identifier.kind;
 		newtype->identifier.is_const = type->identifier.is_const;
 		newtype->identifier.name = rz_str_dup(type->identifier.name);
+		if (type->identifier.name && !newtype->identifier.name) {
+			free(newtype);
+			return NULL;
+		}
 		break;
 	case RZ_TYPE_KIND_ARRAY:
 		newtype->kind = RZ_TYPE_KIND_ARRAY;
@@ -1305,6 +1309,10 @@ static RZ_OWN RzType *type_clone(RZ_BORROW RZ_NONNULL const RzType *type, const 
 		newtype->kind = RZ_TYPE_KIND_CALLABLE;
 		newtype->callable = clone_callable ? rz_type_callable_clone(type->callable) : type->callable;
 		break;
+	default:
+		rz_warn_if_reached();
+		free(newtype);
+		return NULL;
 	}
 	return newtype;
 }
