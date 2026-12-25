@@ -903,18 +903,75 @@ RZ_IPI RzCmdStatus rz_regs_prev_handler(RzCore *core, RzReg *reg, int argc, cons
 	return r;
 }
 
+static bool is_scalar_fpu_reg(const RzRegItem *item) {
+	if (!item || item->type != RZ_REG_TYPE_FPU) {
+		return false;
+	}
+	// 128-bit entries in FPU profiles (e.g. ARM32 NEON q0..q15) alias pairs of 64-bit
+	// VFP registers rather than IEEE-754 binary128 scalars; exclude them from default listing
+	// so d0..d31 are not hidden as covered subregisters.
+	return item->size == 16 || item->size == 32 || item->size == 64 || item->size == 80;
+}
+
+static char *format_fpu_reg_value(RzReg *reg, RzRegItem *item) {
+	RzBitVector *bv = rz_reg_get_bv(reg, item);
+	if (!bv) {
+		return NULL;
+	}
+	RzFloat *fnum = rz_float_new_from_bv(bv);
+	rz_bv_free(bv);
+	if (!fnum) {
+		return NULL;
+	}
+	char *numeric = rz_float_as_dec_string(fnum);
+	rz_float_free(fnum);
+	return numeric;
+}
+
 RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, int argc, const char **argv) {
-	// TODO: everything here needs to be rewritten. It was taken from the old "drf" command.
 	bool failed;
 	if (argc <= 1) {
-		// TODO: Do not use this hack to print fpu register:
-		// By sending a negative value, this is signalling all the way through to the debug plugin,
-		// which then does the printing.
-		// This should be rewritten directly above the RzReg.
-		SYNC_READ(-RZ_REG_TYPE_FPU, failed);
+		SYNC_READ(RZ_REG_TYPE_FPU, failed);
 		if (failed) {
 			return RZ_CMD_STATUS_ERROR;
 		}
+		const RzList *fpu_regs = rz_reg_get_list(reg, RZ_REG_TYPE_FPU);
+		if (!fpu_regs) {
+			return RZ_CMD_STATUS_OK;
+		}
+		RzList *candidates = rz_list_new();
+		if (!candidates) {
+			return RZ_CMD_STATUS_ERROR;
+		}
+		RzListIter *iter;
+		RzRegItem *item;
+		rz_list_foreach (fpu_regs, iter, item) {
+			if (is_scalar_fpu_reg(item)) {
+				rz_list_push(candidates, item);
+			}
+		}
+		RzList *ritems = rz_reg_filter_items_covered(candidates);
+		rz_list_free(candidates);
+		if (!ritems) {
+			return RZ_CMD_STATUS_ERROR;
+		}
+		rz_list_foreach (ritems, iter, item) {
+			char *numeric = format_fpu_reg_value(reg, item);
+			if (!numeric) {
+				continue;
+			}
+			const char *color = get_reg_color(core, reg, item);
+			if (color) {
+				rz_cons_print(core->cons, color);
+			}
+			rz_cons_printf(core->cons, "%s = %s", item->name, numeric);
+			if (color) {
+				rz_cons_print(core->cons, Color_RESET);
+			}
+			rz_cons_print(core->cons, "\n");
+			free(numeric);
+		}
+		rz_list_free(ritems);
 		return RZ_CMD_STATUS_OK;
 	}
 	char *name = rz_str_trim_dup(argv[1]);
@@ -948,6 +1005,14 @@ RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sy
 #endif
 			RzFloat *fnum = NULL;
 			switch (item->size) {
+			case 16: {
+				RzFloat *tmp = rz_float_new_from_f32((float)val);
+				if (tmp) {
+					fnum = rz_float_convert(tmp, RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE);
+					rz_float_free(tmp);
+				}
+				break;
+			}
 			case 32:
 				fnum = rz_float_new_from_f32(val);
 				break;
@@ -981,21 +1046,15 @@ RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sy
 			if (failed) {
 				goto error;
 			}
+			ret = RZ_CMD_STATUS_OK;
 		} else {
-			RzBitVector *bv = rz_reg_get_bv(reg, item);
-			if (!bv) {
+			char *numeric = format_fpu_reg_value(reg, item);
+			if (!numeric) {
 				goto error;
 			}
-
-			RzFloat *fnum = rz_float_new_from_bv(bv);
-			rz_bv_free(bv);
-			if (!fnum) {
-				goto error;
-			}
-			char *numeric = rz_float_as_dec_string(fnum);
 			rz_cons_printf(core->cons, "%s\n", numeric);
 			free(numeric);
-			rz_float_free(fnum);
+			ret = RZ_CMD_STATUS_OK;
 		}
 	} else {
 		/* note, that negative type forces sync to print the regs from the backend */

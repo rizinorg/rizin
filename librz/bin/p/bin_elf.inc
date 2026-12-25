@@ -514,10 +514,7 @@ static char *regstate(RzBinFile *bf) {
 			default:
 				continue;
 			case NT_PRSTATUS:
-			case NT_FPREGSET:
-			case NT_OPENBSD_REGS:
-			case NT_OPENBSD_FPREGS:
-			case NT_OPENBSD_XFPREGS: {
+			case NT_OPENBSD_REGS: {
 				RzBinElfNotePrStatus *note = &tmp->prstatus;
 				return rz_hex_bin2strdup(note->regstate, note->regstate_size);
 			}
@@ -529,6 +526,11 @@ static char *regstate(RzBinFile *bf) {
 	RZ_LOG_ERROR("Cannot retrieve regstate on: %s (not yet supported)\n", machine_name);
 	free(machine_name);
 	return NULL;
+}
+
+static RzPVector /*<RzBinRegValue *>*/ *regvalues(RzBinFile *bf) {
+	ELFOBJ *obj = bf->o->bin_obj;
+	return Elf_(rz_bin_elf_regvalues_new)(obj);
 }
 
 static char *setphname(ut16 mach, Elf_(Word) ptyp) {

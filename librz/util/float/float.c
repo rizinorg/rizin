@@ -418,6 +418,9 @@ RZ_API RZ_OWN char *rz_float_as_dec_string(RZ_NULLABLE RzFloat *f) {
 
 	long double result = 0;
 	switch (f->r) {
+	case RZ_FLOAT_IEEE754_BIN_16:
+		result = cast_to_float(f);
+		break;
 	case RZ_FLOAT_IEEE754_BIN_32:
 		result = cast_to_float(f);
 		break;

@@ -133,6 +133,7 @@ RzBinPlugin rz_bin_plugin_cgc = {
 	.create = &create,
 	.file_type = elf_get_file_type,
 	.regstate = elf_regstate,
+	.regvalues = elf_regvalues,
 	.section_type_to_string = &Elf_(rz_bin_elf_section_type_to_string),
 	.section_flag_to_rzlist = &Elf_(rz_bin_elf_section_flag_to_rzlist),
 	.destroy = elf_destroy
