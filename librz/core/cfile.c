@@ -941,7 +941,7 @@ static bool resolve_import_cb(RzCoreLinkData *ld, RzIODesc *desc, ut32 id) {
 
 static bool map_multi_dex(RzCore *core, RzIODesc *desc, ut32 id) {
 	rz_return_val_if_fail(core && desc, false);
-	if (!rz_str_endswith(desc->name, ".dex")) {
+	if (!rz_str_endswith(desc->name, ".dex") || rz_bin_file_find_by_fd(core->bin, desc->fd)) {
 		return true;
 	}
 	RzCoreFile *cf = rz_core_file_cur(core);
@@ -1020,7 +1020,13 @@ RZ_API bool rz_core_bin_load(RZ_NONNULL RzCore *r, RZ_NULLABLE const char *filen
 			core_file_do_load_for_io_plugin(r, baddr, 0LL);
 			if (!strncmp(filenameuri, "apk://", 6) && r->io->files->size > 1) {
 				RZ_LOG_INFO("Found multidex APK, mapping extra files\n");
+				RzBinFile *orig_bf = rz_bin_cur(r->bin);
+				ut32 orig_bf_id = orig_bf ? orig_bf->id : 0;
+				bool has_orig_bf = orig_bf != NULL;
 				rz_id_storage_foreach(r->io->files, (RzIDStorageForeachCb)map_multi_dex, r);
+				if (has_orig_bf) {
+					rz_bin_file_set_cur_by_id(r->bin, orig_bf_id);
+				}
 				// forbid loading libraries even when set.
 				rz_config_set_b(r->config, "bin.libs", false);
 			}
