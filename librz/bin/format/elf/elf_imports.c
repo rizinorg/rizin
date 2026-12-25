@@ -568,6 +568,98 @@ RZ_BORROW RzBinElfSymbol *Elf_(rz_bin_elf_get_import)(RZ_NONNULL ELFOBJ *bin, ut
 	return NULL;
 }
 
+static bool filter_defined_dynamic(ELFOBJ *bin, Elf_(Sym) * symbol, bool is_dynamic) {
+	return is_dynamic && symbol->st_shndx != SHT_NULL;
+}
+
+static bool is_jump_slot_reloc(ut16 machine, int type) {
+	static const struct {
+		ut16 machine;
+		int type;
+	} jump_slots[] = {
+		{ EM_AARCH64, R_AARCH64_JUMP_SLOT },
+		{ EM_AARCH64, R_ARM_JUMP_SLOT },
+		{ EM_ARM, R_ARM_JUMP_SLOT },
+		{ EM_X86_64, R_X86_64_JUMP_SLOT },
+		{ EM_386, R_386_JMP_SLOT },
+		{ EM_RISCV, R_RISCV_JUMP_SLOT },
+		{ EM_QDSP6, R_HEX_JMP_SLOT },
+		{ EM_SPARC, R_SPARC_JMP_SLOT },
+		{ EM_SPARCV9, R_SPARC_JMP_SLOT },
+		{ EM_SPARC32PLUS, R_SPARC_JMP_SLOT },
+		{ EM_ALPHA, R_ALPHA_JMP_SLOT },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(jump_slots); i++) {
+		if (jump_slots[i].machine == machine && jump_slots[i].type == type) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Append PLT import entries for defined dynamic symbols with a JUMP_SLOT relocation.
+ *
+ * \param bin The Elf object.
+ * \param ret Vector of symbols to append to.
+ */
+void Elf_(rz_bin_elf_append_interposed_plt_symbols)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzPVector /*<RzBinSymbol *>*/ *ret) {
+	rz_return_if_fail(bin && ret);
+	if (!Elf_(rz_bin_elf_has_dt_dynamic)(bin) || !Elf_(rz_bin_elf_has_relocs)(bin)) {
+		return;
+	}
+	RzSetU *seen = rz_set_u_new();
+	HtUP *jump_relocs = ht_up_new(NULL, NULL);
+	if (!seen || !jump_relocs) {
+		goto beach;
+	}
+	RzBinElfSymbol *imp;
+	rz_bin_elf_foreach_imports(bin, imp) {
+		rz_set_u_add(seen, imp->ordinal);
+	}
+	RzBinElfReloc *reloc;
+	rz_bin_elf_foreach_relocs(bin, reloc) {
+		if (!reloc->sym || rz_set_u_contains(seen, reloc->sym)) {
+			continue;
+		}
+		if (is_jump_slot_reloc(bin->ehdr.e_machine, reloc->type)) {
+			ht_up_insert(jump_relocs, reloc->sym, reloc);
+		}
+	}
+	if (!ht_up_size(jump_relocs)) {
+		goto beach;
+	}
+	RzVector *dyn_syms = Elf_(rz_bin_elf_compute_symbols)(bin, filter_defined_dynamic);
+	RzBinElfSymbol *sym;
+	rz_vector_foreach (dyn_syms, sym) {
+		RzBinElfReloc *rel = ht_up_find(jump_relocs, sym->ordinal, NULL);
+		if (!rel || !*sym->name) {
+			continue;
+		}
+		ut64 stub = get_import_addr_aux(bin, rel);
+		if (stub == UT64_MAX) {
+			continue;
+		}
+		RzBinSymbol *tmp = Elf_(rz_bin_elf_convert_symbol)(bin, sym);
+		if (!tmp) {
+			break;
+		}
+		tmp->vaddr = stub;
+		tmp->paddr = Elf_(rz_bin_elf_v2p)(bin, stub);
+		tmp->size = 16;
+		tmp->is_imported = true;
+		if (!rz_pvector_push(ret, tmp)) {
+			rz_bin_symbol_free(tmp);
+			break;
+		}
+		ht_up_delete(jump_relocs, sym->ordinal);
+	}
+	rz_vector_free(dyn_syms);
+beach:
+	ht_up_free(jump_relocs);
+	rz_set_u_free(seen);
+}
+
 RZ_OWN RzVector /*<RzBinElfSymbol>*/ *Elf_(rz_bin_elf_analyse_imports)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
 
