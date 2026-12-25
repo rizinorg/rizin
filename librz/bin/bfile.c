@@ -95,6 +95,26 @@ static inline void mark_all_xtr_as_unloaded(RzBin *bin) {
 	}
 }
 
+static void bin_file_destroy_replaced_obj(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzBinObject *old_o, RZ_NULLABLE RzBuffer *old_buf) {
+	// the plugin destroys the format data of bf->o, like in rz_bin_file_free
+	// the old object was loaded from old_buf, so it is destroyed with its own buffer
+	if (old_o->plugin && old_o->plugin->destroy) {
+		RzBinObject *new_o = bf->o;
+		RzBuffer *new_buf = bf->buf;
+		bf->o = old_o;
+		bf->buf = old_buf;
+		old_o->plugin->destroy(bf);
+		bf->o = new_o;
+		bf->buf = new_buf;
+	}
+	rz_bin_object_free(old_o);
+	// the virtual files of the old object are gone with it: their users must drop them
+	if (bf->rbin && bf->rbin->event) {
+		RzEventBinObjectReplaced ev = { bf };
+		rz_event_send(bf->rbin->event, RZ_EVENT_BIN_OBJECT_REPLACED, &ev);
+	}
+}
+
 /**
  * \brief Updates the current active object of the binfile \p bf
  * with the RzBinXtrData \p data.
@@ -130,11 +150,13 @@ RZ_API bool rz_bin_file_set_xtr_data_as_current_obj(
 	RzBinObject *old_o = bf->o;
 	RzBuffer *old_buf = bf->buf;
 	bf->buf = rz_buf_ref(data->buf);
+	bf->o = NULL;
 
 	RzBinObject *o = rz_bin_object_new(bf, plugin, opts, offset, sz);
 	if (!o) {
 		rz_buf_free(bf->buf);
 		bf->buf = old_buf;
+		bf->o = old_o;
 		return false;
 	}
 	// the new object replaces the previous one, which is owned by bf.
@@ -142,20 +164,7 @@ RZ_API bool rz_bin_file_set_xtr_data_as_current_obj(
 	// but its io descs of the old object are closed on RZ_EVENT_BIN_OBJECT_REPLACED,
 	// otherwise they would silently read the virtual files of the new object with the same name.
 	if (old_o && old_o != o) {
-		// the plugin destroys the format data of bf->o, like in rz_bin_file_free
-		// the old object was loaded from old_buf, so it is destroyed with its own buffer
-		if (old_o->plugin && old_o->plugin->destroy) {
-			RzBuffer *new_buf = bf->buf;
-			bf->o = old_o;
-			bf->buf = old_buf;
-			old_o->plugin->destroy(bf);
-			bf->o = o;
-			bf->buf = new_buf;
-		}
-		rz_bin_object_free(old_o);
-		// the virtual files of the old object are gone with it: their users must drop them
-		RzEventBinObjectReplaced ev = { bf };
-		rz_event_send(bin->event, RZ_EVENT_BIN_OBJECT_REPLACED, &ev);
+		bin_file_destroy_replaced_obj(bf, old_o, old_buf);
 	}
 	rz_buf_free(old_buf);
 	// size is set here because the reported size of the object depends on
@@ -338,9 +347,13 @@ RZ_API bool rz_bin_file_set_cur_by_fd(RzBin *bin, ut32 bin_fd) {
 }
 
 /**
- * \brief Sets the given \p obj as the object of binfile \p bf.
+ * \brief Sets the given \p obj as the object of binfile \p bf
  * and updates obj->info->lang.
- * If \p obj is NULL updates the existing object bf->obj if any.
+ *
+ * When replacing a distinct existing \c bf->o (\p obj is non-NULL and
+ * \c bf->o != \p obj), invokes \c plugin->destroy(bf) if present, frees the
+ * superseded \c RzBinObject, and emits \c RZ_EVENT_BIN_OBJECT_REPLACED.
+ * If \p obj is NULL, updates the existing object \c bf->o if any.
  *
  * \param bf The binfile to set the object.
  * \param obj The object to set in the binfile.
@@ -351,7 +364,11 @@ RZ_API bool rz_bin_file_set_cur_by_fd(RzBin *bin, ut32 bin_fd) {
 RZ_API bool rz_bin_file_set_obj(RZ_BORROW RZ_NONNULL RzBinFile *bf, RZ_OWN RZ_NULLABLE RzBinObject *obj) {
 	rz_return_val_if_fail(bf, false);
 	if (obj) {
+		RzBinObject *old_o = bf->o;
 		bf->o = obj;
+		if (old_o && old_o != obj) {
+			bin_file_destroy_replaced_obj(bf, old_o, bf->buf);
+		}
 	} else {
 		obj = bf->o;
 	}
