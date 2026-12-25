@@ -283,8 +283,8 @@ typedef struct {
 	ut32 offset;
 	ut8 REP8;
 	ut8 POS8;
-	ut8 n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN];
+	ut8 n; ///< n max 255, so name array len is 255 + NUL
+	char name[MAX_NAME_LEN + 1];
 } OMF_component;
 
 typedef struct {
@@ -361,7 +361,7 @@ typedef struct {
 		struct {
 			bool is_struct; ///< 1 = struct, 2 = union
 			ut8 n; ///< struct/union-tag name length
-			char tagname[MAX_NAME_LEN]; ///< struct/union-tag name in OMF166 name format
+			char tagname[MAX_NAME_LEN + 1]; ///< struct/union-tag name in OMF166 name format
 			ut32 size; ///< sizeof struct or union
 			ut16 member_ti; ///< reference to component list or `<void>`
 		} struct_union;
@@ -392,7 +392,7 @@ typedef struct {
 	ut8 REP8;
 	ut8 POS8; ///< contains a bit position if REP8 contains method 1 (RegBit)
 	ut8 n; ///< member name length
-	char name[MAX_NAME_LEN]; ///< member name in OMF166 name format
+	char name[MAX_NAME_LEN + 1]; ///< member name in OMF166 name format
 } OMF_type_components;
 
 typedef struct {

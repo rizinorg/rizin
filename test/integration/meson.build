@@ -41,7 +41,7 @@ if get_option('enable_tests') and cli_enabled
 
   foreach test : tests
     test_sources = ['test_@0@.c'.format(test)]
-    if test == 'format_omf'
+    if test == 'format_omf' and get_option('default_library') != 'static'
       test_sources += files('../../librz/bin/format/omf/omf_common.c')
     endif
     exe = executable('test_@0@'.format(test), test_sources,
