@@ -297,7 +297,7 @@ bool c55_decode(const C55ArchDesc *a, const ut8 *buf, int len, C55Insn *out) {
 				out->size = (ut8)(ilen + 2);
 				out->parallel = false;
 			} else if (am == C55_AM_ABSOLUTE && out->ops[j].abs_addr == C55_ABS_EXT) {
-				// Absolute *(#addr): the 24-bit byte address is a 3-byte
+				// Absolute *(#addr): the 24-bit word address is a 3-byte
 				// extension following the base instruction (used by the
 				// byte-access mov forms). The extractor marks the pending
 				// address with the C55_ABS_EXT sentinel.
@@ -369,16 +369,30 @@ static RzILOpPure *c55_reg_var(const C55ArchDesc *a, C55Reg r) {
 	return (ri && ri->il_var) ? VARG(ri->il_var) : NULL;
 }
 
-RzILOpPure *c55_generic_ea(const C55ArchDesc *a, const C55Operand *m) {
-	if (!a || !m) {
-		return NULL;
-	}
+/**
+ * \brief Returns the condition ST2_55.ARMS = 1 (C55x control mode), in which some
+ * modifiers of the indirect addressing are `*ARn(short(#k))` (see C55Operand::arms_k)
+ */
+static RZ_OWN RzILOpBool *c55_arms(void) {
+	return NON_ZERO(LOGAND(VARG("st2_55"), UN(16, 0x8000)));
+}
+
+/**
+ * \brief Computes the effective address of a generic memory operand in address
+ * units (data words on the word-addressed DSPs), before the conversion to the
+ * byte address used by the RzIL memory.
+ * \param a Architecture description
+ * \param m Memory operand
+ * \return The 24-bit address, or NULL when a register cannot be read
+ */
+static RZ_OWN RzILOpPure *c55_unit_ea(RZ_NONNULL const C55ArchDesc *a, RZ_NONNULL const C55Operand *m) {
 	const ut32 aw = 24; // C55x byte-address space
-	if (m->amode == C55_AM_ABSOLUTE) {
-		return UN(aw, m->abs_addr);
-	}
 	RzILOpPure *ea;
-	if (m->amode == C55_AM_ABS16) {
+	if (m->amode == C55_AM_ABSOLUTE) {
+		// the C55x *(#k23) is a word address, like every other data address;
+		// the C55x+ *(#k24) is already a byte address (see c55_generic_ea)
+		ea = UN(aw, m->abs_addr);
+	} else if (m->amode == C55_AM_ABS16) {
 		// abs16(#k16): the data address is DPH:k16 -- the page register supplies
 		// the high bits and the unsigned 16-bit constant the low bits.
 		ut64 k16 = (ut64)((ut32)m->disp & 0xffff);
@@ -415,11 +429,39 @@ RzILOpPure *c55_generic_ea(const C55ArchDesc *a, const C55Operand *m) {
 			if (idx) {
 				ea = ADD(ea, SIGNED(aw, idx));
 			}
+		} else if (m->amode == C55_AM_PREINC) {
+			ea = ADD(ea, UN(aw, 1)); // *+arN: the address is the incremented pointer
+		} else if (m->amode == C55_AM_PREDEC) {
+			ea = SUB(ea, UN(aw, 1)); // *-arN: the address is the decremented pointer
+		}
+		if (m->arms_k) {
+			RzILOpPure *arms = c55_reg_var(a, m->reg);
+			if (!arms) {
+				rz_il_op_pure_free(ea);
+				return NULL;
+			}
+			ea = ITE(c55_arms(), ADD(UNSIGNED(aw, arms), UN(aw, m->arms_k)), ea);
 		}
 	}
-	// INDIRECT / POST* / PRE* / POSTADD / POSTSUB: EA is the (current) base; the
+	// INDIRECT / POST* / POSTADD / POSTSUB: EA is the (current) base; the
 	// modification is emitted separately by c55_post_effect().
-	if (a->mem.addr_unit_log2) {
+	return ea;
+}
+
+/**
+ * \brief Computes the byte address of a generic memory operand.
+ * \param a Architecture description
+ * \param m Memory operand
+ * \return The 24-bit byte address, or NULL on failure
+ */
+RZ_OWN RzILOpPure *c55_generic_ea(RZ_NULLABLE const C55ArchDesc *a, RZ_NULLABLE const C55Operand *m) {
+	if (!a || !m) {
+		return NULL;
+	}
+	const ut32 aw = 24;
+	RzILOpPure *ea = c55_unit_ea(a, m);
+	bool byte_address = a->arch == C55_ARCH_C55XPLUS && m->amode == C55_AM_ABSOLUTE;
+	if (ea && a->mem.addr_unit_log2 && !byte_address) {
 		ea = MUL(ea, UN(aw, (ut64)1 << a->mem.addr_unit_log2));
 	}
 	return ea;
@@ -526,7 +568,14 @@ static RzILOpEffect *c55_write_half_arith(const C55ArchDesc *a, const C55Operand
 		LOGOR(LOGAND(VARG(ri->il_var), UN(ri->width, 0xffffff0000ULL)), UNSIGNED(ri->width, res16)));
 }
 
-RzILOpEffect *c55_post_effect(const C55ArchDesc *a, const C55Operand *m) {
+/**
+ * \brief Returns the modification of the pointer of a memory operand (*arN+,
+ * *+arN, *(arN + t0), ...), which happens after the access
+ * \param a Architecture description
+ * \param m Memory operand
+ * \return The effect, or NULL when the mode does not modify the pointer
+ */
+RZ_OWN RzILOpEffect *c55_post_effect(RZ_NULLABLE const C55ArchDesc *a, RZ_NULLABLE const C55Operand *m) {
 	if (!a || !m) {
 		return NULL;
 	}
@@ -535,22 +584,35 @@ RzILOpEffect *c55_post_effect(const C55ArchDesc *a, const C55Operand *m) {
 		return NULL;
 	}
 	const ut32 pw = a->mem.ptr_width ? a->mem.ptr_width : 23;
+	RzILOpEffect *effect = NULL;
 	switch (m->amode) {
-	case C55_AM_POSTINC: return SETG(ri->il_var, ADD(VARG(ri->il_var), UN(pw, 1)));
-	case C55_AM_POSTDEC: return SETG(ri->il_var, SUB(VARG(ri->il_var), UN(pw, 1)));
+	case C55_AM_POSTINC:
+	case C55_AM_PREINC:
+		effect = SETG(ri->il_var, ADD(VARG(ri->il_var), UN(pw, 1)));
+		break;
+	case C55_AM_POSTDEC:
+	case C55_AM_PREDEC:
+		effect = SETG(ri->il_var, SUB(VARG(ri->il_var), UN(pw, 1)));
+		break;
 	case C55_AM_POSTADD: {
 		RzILOpPure *idx = c55_reg_var(a, m->index);
-		return idx ? SETG(ri->il_var, ADD(VARG(ri->il_var), SIGNED(pw, idx))) : NULL;
+		effect = idx ? SETG(ri->il_var, ADD(VARG(ri->il_var), SIGNED(pw, idx))) : NULL;
+		break;
 	}
 	case C55_AM_POSTSUB: {
 		RzILOpPure *idx = c55_reg_var(a, m->index);
-		return idx ? SETG(ri->il_var, SUB(VARG(ri->il_var), SIGNED(pw, idx))) : NULL;
+		effect = idx ? SETG(ri->il_var, SUB(VARG(ri->il_var), SIGNED(pw, idx))) : NULL;
+		break;
 	}
 	case C55_AM_CONST_IDX_PRE:
 		// *+arN(#K16): pre-modify writes the signed constant back into ARn.
-		return SETG(ri->il_var, ADD(VARG(ri->il_var), SN(pw, m->disp)));
-	default: return NULL;
+		effect = SETG(ri->il_var, ADD(VARG(ri->il_var), SN(pw, m->disp)));
+		break;
+	default:
+		return NULL;
 	}
+	// *ARn(short(#k)) does not modify the pointer
+	return effect && m->arms_k ? BRANCH(c55_arms(), NOP(), effect) : effect;
 }
 
 // ---------------------------------------------------------------------------
@@ -577,10 +639,10 @@ static ut64 c55_branch_target(const C55Insn *insn, ut64 pc) {
 			st64 soff = o->reltarget_unsigned
 				? (st64)v
 				: ((w < 64 && (v & ((ut64)1 << (w - 1)))) ? (st64)(v - ((ut64)1 << w)) : (st64)v);
-			return pc + insn->size + soff;
+			return pc + insn->size + insn->companion_size + soff;
 		}
 	}
-	return pc + insn->size;
+	return pc + insn->size + insn->companion_size;
 }
 
 /* The instruction id alone can be ambiguous for control transfers: 'b' and
@@ -666,7 +728,7 @@ void c55_fill_analysis(const C55ArchDesc *a, const C55Insn *insn, RzAnalysisOp *
 		if (type == RZ_ANALYSIS_OP_TYPE_JMP) {
 			op->eob = true;
 		} else {
-			op->fail = op->addr + insn->size;
+			op->fail = op->addr + insn->size + insn->companion_size;
 		}
 		if (type == RZ_ANALYSIS_OP_TYPE_CALL || type == RZ_ANALYSIS_OP_TYPE_CCALL) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
@@ -840,6 +902,20 @@ void c55_fill_analysis(const C55ArchDesc *a, const C55Insn *insn, RzAnalysisOp *
 				break;
 			}
 		}
+	}
+	switch (op->type & RZ_ANALYSIS_OP_TYPE_MASK) {
+	case RZ_ANALYSIS_OP_TYPE_JMP:
+	case RZ_ANALYSIS_OP_TYPE_UJMP:
+	case RZ_ANALYSIS_OP_TYPE_CALL:
+	case RZ_ANALYSIS_OP_TYPE_UCALL:
+	case RZ_ANALYSIS_OP_TYPE_RET:
+		if (insn->companion_size) {
+			// the "||" companion executes with the transfer, like a delay slot
+			op->delay = 1;
+		}
+		break;
+	default:
+		break;
 	}
 }
 
@@ -1020,6 +1096,8 @@ static RzILOpEffect *c55_mem_move(const C55ArchDesc *a, const C55Operand *reg, c
 		case C55_AM_INDIRECT:
 		case C55_AM_POSTINC:
 		case C55_AM_POSTDEC:
+		case C55_AM_PREINC:
+		case C55_AM_PREDEC:
 		case C55_AM_IDXREG:
 		case C55_AM_POSTADD:
 		case C55_AM_POSTSUB:
@@ -1078,6 +1156,8 @@ static RzILOpEffect *c55_mem_move(const C55ArchDesc *a, const C55Operand *reg, c
 	case C55_AM_INDIRECT:
 	case C55_AM_POSTINC:
 	case C55_AM_POSTDEC:
+	case C55_AM_PREINC:
+	case C55_AM_PREDEC:
 	case C55_AM_IDXREG:
 	case C55_AM_POSTADD:
 	case C55_AM_POSTSUB:
@@ -1088,7 +1168,7 @@ static RzILOpEffect *c55_mem_move(const C55ArchDesc *a, const C55Operand *reg, c
 	case C55_AM_ABS16:
 		break;
 	default:
-		return NULL; // pre-modify (PRE*) and exotic modes -> per-arch lifter
+		return NULL; // exotic modes -> per-arch lifter
 	}
 	C55Operand m = *mem;
 	if (m.reg.cls == C55_RC_AR) {
@@ -1284,6 +1364,52 @@ static RzILOpEffect *c55_mac_effect(const C55ArchDesc *a, const C55Operand *ops,
 		}
 	}
 	return eff;
+}
+
+/**
+ * \brief Lifts bfxtr #k16, ACx, dst: the bits of ACx[15:0] selected by the mask
+ * k16 are packed into the low bits of dst, which is zero-extended (SPRU374).
+ * Each run of consecutive mask bits is one shift and one mask.
+ * \param a Architecture description
+ * \param insn Decoded instruction (ops: mask, ACx, dst)
+ * \return The effect, or NULL when the operands are not registers
+ */
+static RZ_OWN RzILOpEffect *c55_lift_bfxtr(RZ_NONNULL const C55ArchDesc *a, RZ_NONNULL const C55Insn *insn) {
+	if (insn->n_ops != 3 || insn->ops[0].kind != C55_OP_IMM || insn->ops[1].kind != C55_OP_REG || insn->ops[2].kind != C55_OP_REG || !a->reg_info) {
+		return NULL;
+	}
+	const C55RegInfo *si = a->reg_info(insn->ops[1].reg.cls, insn->ops[1].reg.num, C55_SUB_NONE);
+	const C55RegInfo *di = a->reg_info(insn->ops[2].reg.cls, insn->ops[2].reg.num, C55_SUB_NONE);
+	if (!si || !si->il_var || !di || !di->il_var || insn->ops[2].reg.sub != C55_SUB_NONE) {
+		return NULL;
+	}
+	ut16 mask = (ut16)insn->ops[0].imm;
+	RzILOpPure *res = NULL;
+	ut8 out = 0; // position of the next extracted bit in dst
+	for (ut8 bit = 0; bit < 16;) {
+		if (!(mask & (1u << bit))) {
+			bit++;
+			continue;
+		}
+		ut8 len = 0;
+		while (bit + len < 16 && (mask & (1u << (bit + len)))) {
+			len++;
+		}
+		RzILOpPure *v = CAST(16, IL_FALSE, VARG(si->il_var));
+		if (bit > out) {
+			v = SHIFTR0(v, UN(8, bit - out));
+		} else if (bit < out) {
+			v = SHIFTL0(v, UN(8, out - bit));
+		}
+		v = LOGAND(v, UN(16, ((1u << len) - 1) << out));
+		res = res ? LOGOR(res, v) : v;
+		out += len;
+		bit += len;
+	}
+	if (!res) {
+		res = UN(16, 0);
+	}
+	return SETG(di->il_var, di->width == 16 ? res : UNSIGNED(di->width, res));
 }
 
 RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
@@ -1802,6 +1928,16 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 			return c55_write(a, dst, r);
 		}
 		RzILOpPure *res;
+		if (bitwise && xi->width < yi->width) {
+			// and / or / xor of a 16-bit (T / AR) source into an accumulator: the
+			// source and the immediate are zero-extended (SWPU104 6.6.1), i.e.
+			// the result is the zero extension of the 16-bit operation.
+			RzILOpPure *iv = UN(xi->width, (ut64)(imm->imm & 0xffff));
+			RzILOpPure *r = insn->lop == C55_LOP_ANDK ? LOGAND(VARG(xi->il_var), iv)
+				: insn->lop == C55_LOP_ORK        ? LOGOR(VARG(xi->il_var), iv)
+								  : LOGXOR(VARG(xi->il_var), iv);
+			return SETG(yi->il_var, UNSIGNED(yi->width, r));
+		}
 		if (bitwise && yi->width < xi->width) {
 			// and / or / xor into a 16-bit (T / AR) destination: the legacy
 			// truncates the accumulator first and operates at the destination
@@ -2017,6 +2153,9 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 	// primitives) carry no modelled data effect: no IL.
 	if (insn->lop == C55_LOP_OPAQUE) {
 		return NULL;
+	}
+	if (insn->lop == C55_LOP_BFXTR) {
+		return c55_lift_bfxtr(a, insn);
 	}
 	// amov / asub ACx, ACy register forms (opcode 0x14): ACy = ACx (amov) or
 	// ACy = ACy - ACx (asub), with the source converted to the destination width
@@ -2528,23 +2667,43 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 			if (!dri || !dri->il_var || dst->reg.sub != C55_SUB_NONE) {
 				return NULL;
 			}
-			// Only the base+constant forms are lifted (SP/AR relative); the
-			// legacy decoder leaves the DP-direct and register-modify forms
-			// without IL, so decline those here too.
-			RzILOpPure *base;
-			if (mem->amode == C55_AM_INDEXED || mem->amode == C55_AM_CONST_IDX) {
-				C55Reg br = mem->reg;
-				if (br.cls == C55_RC_AR) {
-					br.cls = C55_RC_XAR; // ARn is the low half of XARn
+			// The effective (word) address of any generic mode is loaded, then
+			// the mode's own pointer modification (*arN+, ...) is applied.
+			switch (mem->amode) {
+			case C55_AM_INDIRECT:
+			case C55_AM_POSTINC:
+			case C55_AM_POSTDEC:
+			case C55_AM_PREINC:
+			case C55_AM_PREDEC:
+			case C55_AM_IDXREG:
+			case C55_AM_POSTADD:
+			case C55_AM_POSTSUB:
+			case C55_AM_INDEXED:
+			case C55_AM_CONST_IDX:
+			case C55_AM_CONST_IDX_PRE:
+			case C55_AM_ABS16:
+				break;
+			case C55_AM_ABSOLUTE:
+				if (a->arch == C55_ARCH_C55X) {
+					break;
 				}
-				base = c55_reg_var(a, br);
-				if (!base) {
-					return NULL;
-				}
-				RzILOpPure *ea = ADD(UNSIGNED(24, base), SN(24, mem->disp));
-				return SETG(dri->il_var, CAST(dri->width, IL_FALSE, ea));
+				// the C55x+ *(#k24) is a byte address, not the word address
+				// an XAR register holds
+				return NULL;
+			default:
+				return NULL;
 			}
-			return NULL;
+			C55Operand m = *mem;
+			if (m.reg.cls == C55_RC_AR) {
+				m.reg.cls = C55_RC_XAR; // ARn is the low half of XARn
+			}
+			RzILOpPure *ea = c55_unit_ea(a, &m);
+			if (!ea) {
+				return NULL;
+			}
+			RzILOpEffect *set = SETG(dri->il_var, CAST(dri->width, IL_FALSE, ea));
+			RzILOpEffect *post = c55_post_effect(a, &m);
+			return post ? SEQ2(set, post) : set;
 		}
 		RzILOpEffect *acc = NULL;
 		for (ut8 i = 0; i < insn->n_ops; i++) {

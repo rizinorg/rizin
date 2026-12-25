@@ -806,6 +806,11 @@ static void c55x_x_smem(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55
 	out->kind = C55_OP_MEM;
 	out->access = 16;
 	c55x_gr4((ut8)(8 + ((b >> 5) & 7)), &out->reg); // base ARn
+	if (mode >= 9) {
+		// in control mode (ST2_55.ARMS = 1) the T1, pre-modify and reverse-carry
+		// modifiers are *ARn(short(#1)) .. *ARn(short(#7)) instead
+		out->arms_k = (ut8)(mode - 8);
+	}
 	switch (mode) {
 	case 0: out->amode = C55_AM_INDIRECT; return;
 	case 1: out->amode = C55_AM_POSTINC; return;
@@ -875,7 +880,7 @@ static void c55x_x_smem(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55
 			}
 		}
 		if (base == 1) {
-			// *(k23): the 23-bit (k24-encoded) absolute byte address lives in a
+			// *(k23): the 23-bit (k24-encoded) absolute word address lives in a
 			// 3-byte extension that c55_decode appends and writes into abs_addr.
 			// (The legacy decoder renders this address incorrectly -- it leaks
 			// format-string bytes -- so the shared path supersedes it here.)
@@ -1893,7 +1898,7 @@ static const C55InsnDef c55x_table[] = {
 	// AC source is byte3 bits 0-1, and the gr4 destination is byte3 bits 4-7.
 	// bfxtr is typed MOV (a field move); bfxpa is untyped, as the legacy did.
 	// Neither is lifted (OPAQUE).
-	{ .mask = 0xff00000c, .match = 0x76000000, .id = TMS320C55_INS_BFXTR, .lop = C55_LOP_OPAQUE, .len = 4, .no_parallel = true, .ops = { { .lo = 8, .width = 16, .fn = c55_x_imm }, { .lo = 0, .width = 2, .param = C55_RC_AC, .fn = c55_x_reg }, { .lo = 4, .fn = c55x_x_gr4 } } },
+	{ .mask = 0xff00000c, .match = 0x76000000, .id = TMS320C55_INS_BFXTR, .lop = C55_LOP_BFXTR, .len = 4, .no_parallel = true, .ops = { { .lo = 8, .width = 16, .fn = c55_x_imm }, { .lo = 0, .width = 2, .param = C55_RC_AC, .fn = c55_x_reg }, { .lo = 4, .fn = c55x_x_gr4 } } },
 	{ .mask = 0xff00000c, .match = 0x76000004, .id = TMS320C55_INS_BFXPA, .lop = C55_LOP_OPAQUE, .len = 4, .no_parallel = true, .ops = { { .lo = 8, .width = 16, .fn = c55_x_imm }, { .lo = 0, .width = 2, .param = C55_RC_AC, .fn = c55_x_reg }, { .lo = 4, .fn = c55x_x_gr4 } } },
 	// amov #k16, dst (opcode 0x77, no parallel): load a zero-extended 16-bit
 	// constant/address. k16 is bits 8-23 (byte1:byte2); the gr4 destination
@@ -2589,7 +2594,7 @@ const C55ArchDesc c55x_arch_desc = {
 	.mnemonic = c55x_mnemonic,
 	.op_type = c55x_op_type,
 	.lift = NULL,
-	.mem = { .addr_unit_log2 = 1, .ptr_width = 23, .big_endian = false, .page_reg = "dph" },
+	.mem = { .addr_unit_log2 = 1, .ptr_width = 23, .big_endian = true, .page_reg = "dph" },
 	.ea = NULL,
 	.fill_dual = c55x_fill_dual,
 };
@@ -2610,6 +2615,10 @@ int tms320_c55x_op_byte(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 	 * engine does not decode is reported as an illegal instruction. */
 	C55Insn ci;
 	if (c55_decode(&c55x_arch_desc, buf, len, &ci)) {
+		C55Insn next;
+		if (ci.size < len && c55_decode(&c55x_arch_desc, buf + ci.size, len - ci.size, &next) && next.parallel) {
+			ci.companion_size = next.size;
+		}
 		c55_fill_analysis(&c55x_arch_desc, &ci, op);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = c55_lift(&c55x_arch_desc, &ci, op->addr);

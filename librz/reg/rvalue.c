@@ -30,6 +30,18 @@ RZ_API RZ_OWN RzBitVector *rz_reg_get_bv(RZ_NONNULL RzReg *reg, RZ_NONNULL RzReg
 		rz_bv_set(bv, 0, bit);
 		return bv;
 	}
+	if (reg->big_endian && item->size % 8 && !(item->offset % 8)) {
+		// rz_reg_set_bv() stores the value in the low bits of the bytes of the
+		// register (i.e. a 23 bits register in 3 bytes), so they are read whole
+		ut32 bits = (ut32)(item->size + 7) & ~7u;
+		RzBitVector *whole = rz_bv_new_from_bytes_be(regset->arena->bytes, item->offset, bits);
+		if (!whole) {
+			return NULL;
+		}
+		RzBitVector *bv = rz_bv_cut_head(whole, bits - item->size);
+		rz_bv_free(whole);
+		return bv;
+	}
 	if (reg->big_endian) {
 		return rz_bv_new_from_bytes_be(regset->arena->bytes, item->offset, item->size);
 	} else {

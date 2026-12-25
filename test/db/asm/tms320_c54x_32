@@ -41,7 +41,7 @@ d "ld @0x10, a" 1010 0x0 (set a (let sxv (loadw 0 16 (* (ite (! (is_zero (& (var
 d "ld *ar3, a" 8310 0x0 (set a (let sxv (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))) (ite (! (is_zero (& (var st1) (bv 16 0x100)))) (cast 40 (msb (var sxv)) (var sxv)) (cast 40 false (var sxv)))))
 d "ld *ar3+0, a" b310 0x0 (seq (set a (let sxv (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))) (ite (! (is_zero (& (var st1) (bv 16 0x100)))) (cast 40 (msb (var sxv)) (var sxv)) (cast 40 false (var sxv))))) (set ar3 (+ (var ar3) (cast 16 (msb (var ar0)) (var ar0)))))
 d "ld *ar3-, a" 8b10 0x0 (seq (set a (let sxv (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))) (ite (! (is_zero (& (var st1) (bv 16 0x100)))) (cast 40 (msb (var sxv)) (var sxv)) (cast 40 false (var sxv))))) (set ar3 (- (var ar3) (bv 16 0x1))))
-d "ld *+ar3, a" 9b10 0x0 (set a (let sxv (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))) (ite (! (is_zero (& (var st1) (bv 16 0x100)))) (cast 40 (msb (var sxv)) (var sxv)) (cast 40 false (var sxv)))))
+d "ld *+ar3, a" 9b10 0x0 (seq (set a (let sxv (loadw 0 16 (* (+ (cast 24 false (var ar3)) (bv 24 0x1)) (bv 24 0x2))) (ite (! (is_zero (& (var st1) (bv 16 0x100)))) (cast 40 (msb (var sxv)) (var sxv)) (cast 40 false (var sxv))))) (set ar3 (+ (var ar3) (bv 16 0x1))))
 d "ld *(0x1234), a" fa103412 0x0 (set a (let sxv (loadw 0 16 (* (bv 24 0x1234) (bv 24 0x2))) (ite (! (is_zero (& (var st1) (bv 16 0x100)))) (cast 40 (msb (var sxv)) (var sxv)) (cast 40 false (var sxv)))))
 d "ld #0x5, a" 05e8 0x0 (set a (cast 40 (msb (bv 16 0x5)) (bv 16 0x5)))
 d "ld #0x1234, a" 20f03412 0x0 (set a (cast 40 (msb (bv 16 0x1234)) (bv 16 0x1234)))

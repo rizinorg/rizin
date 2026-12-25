@@ -23,6 +23,7 @@ typedef struct dwarf_context_t {
 	RzBinDwarfCompUnit *unit;
 	RzBinDWARF *dw;
 	HtUP /*<ut64, String *>*/ *str_escaped;
+	ut32 byte_bits; ///< bits of DW_AT_byte_size's byte (the addressable unit)
 } DwContext;
 
 static RZ_OWN RzType *type_parse_from_offset_internal(
@@ -680,10 +681,16 @@ err:
  * \brief Get the DIE size in bits
  * \return ut64 size in bits or 0 if not found
  */
-static ut64 die_bits_size(const RzBinDwarfDie *die) {
+/**
+ * \brief Returns the size in bits of a type DIE
+ * \param ctx The context, which has the size of the bytes of the target
+ * \param die The type DIE
+ * \return The size in bits, or 0 when it has none
+ */
+static ut64 die_bits_size(RZ_NONNULL const DwContext *ctx, RZ_NONNULL const RzBinDwarfDie *die) {
 	RzBinDwarfAttr *attr = rz_bin_dwarf_die_get_attr(die, DW_AT_byte_size);
 	if (attr) {
-		return rz_bin_dwarf_attr_udata(attr) * CHAR_BIT;
+		return rz_bin_dwarf_attr_udata(attr) * ctx->byte_bits;
 	}
 
 	attr = rz_bin_dwarf_die_get_attr(die, DW_AT_bit_size);
@@ -759,7 +766,7 @@ static RzBaseType *RzBaseType_from_die(DwContext *ctx, const RzBinDwarfDie *die)
 			btype->name = at_string_escaped(attr, ctx);
 			break;
 		case DW_AT_byte_size:
-			btype->size = rz_bin_dwarf_attr_udata(attr) * CHAR_BIT;
+			btype->size = rz_bin_dwarf_attr_udata(attr) * ctx->byte_bits;
 			break;
 		case DW_AT_bit_size:
 			btype->size = rz_bin_dwarf_attr_udata(attr);
@@ -923,7 +930,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 
 	// get size of first type DIE that has size
 	if (size && *size == 0) {
-		*size = die_bits_size(die);
+		*size = die_bits_size(ctx, die);
 	}
 	switch (die->tag) {
 	// this should be recursive search for the type until you find base/user defined type
@@ -1040,6 +1047,11 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 		type = type_parse_from_die_internal(ctx, die, true, size, visited);
 		break;
 	default:
+		if (die->tag >= DW_TAG_lo_user && rz_bin_dwarf_die_get_attr(die, DW_AT_type)) {
+			// a vendor type qualifier (i.e. the TI ones, which qualify every
+			// char): the qualified type, as for volatile and restrict
+			type = type_parse_from_die_internal(ctx, die, false, size, visited);
+		}
 		break;
 	}
 
@@ -1150,7 +1162,8 @@ static RzTypeStructMember *struct_member_parse(
 				2.: value is a location description
 				https://www.dwarfstd.org/doc/DWARF4.pdf#page=39
 			*/
-			offset = rz_bin_dwarf_attr_udata(attr);
+			// the offset counts the bytes of the target, the members count 8 bits bytes
+			offset = rz_bin_dwarf_attr_udata(attr) * (ctx->byte_bits / CHAR_BIT);
 			break;
 		// A bitfield member carries DW_AT_bit_size, whose value is the width in
 		// bits and is recorded as the member size. DW_AT_byte_size is the storage
@@ -1804,6 +1817,7 @@ RZ_API void rz_analysis_dwarf_preprocess_info(
 		.dw = dw,
 		.str_escaped = ht_up_new(NULL, (HtUPFreeValue)String_free),
 		.unit = NULL,
+		.byte_bits = (ut32)rz_analysis_archinfo(analysis, RZ_ANALYSIS_ARCHINFO_BYTE_BITS),
 	};
 	RzBinDwarfCompUnit *unit;
 	rz_vector_foreach (&dw->info->units, unit) {
@@ -2015,7 +2029,8 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 			.analysis = a,
 			.dw = a->debug_info->dw,
 			.unit = rz_vector_index_ptr(&a->debug_info->dw->info->units, dw_var->cu_index),
-			.str_escaped = NULL
+			.str_escaped = NULL,
+			.byte_bits = (ut32)rz_analysis_archinfo(a, RZ_ANALYSIS_ARCHINFO_BYTE_BITS),
 		};
 		try_create_var_global(&context, die, dw_var);
 		rz_analysis_var_fini(var);
