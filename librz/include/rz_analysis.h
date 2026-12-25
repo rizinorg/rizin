@@ -173,6 +173,7 @@ typedef struct rz_analysis_function_t {
 	bool has_changed : 1; // true if function may have changed since last anaysis TODO: set this attribute where necessary
 	bool has_debuginfo : 1; ///< true if function has debug informations
 	bool bp_frame : 1;
+	bool bp_checked : 1; ///< true if all basic blocks were checked for BP clobbers during analysis
 	bool is_noreturn : 1; // true if function does not return
 	int argnum; // number of arguments;
 	RzPVector /*<RzAnalysisBlock *>*/ *bbs;
