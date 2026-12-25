@@ -867,7 +867,56 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+static bool test_fcn_bp_checked_inline(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x100");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0x1000, 0x100);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+
+	// 0x1000: push rbp; mov rbp, rsp; pop rbp; ret
+	const ut8 keep_bp[] = { 0x55, 0x48, 0x89, 0xe5, 0x5d, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, keep_bp, sizeof(keep_bp)), "write keep_bp");
+	RzAnalysisFunction *f_keep = rz_analysis_create_function(core->analysis, "keep_bp", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_keep, "create keep_bp");
+	rz_analysis_fcn(core->analysis, f_keep, 0x1000, sizeof(keep_bp), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_true(f_keep->bp_checked, "x86-64 function marked bp_checked inline");
+	mu_assert_true(f_keep->bp_frame, "frame-preserving function keeps bp_frame");
+	rz_analysis_function_check_bp_use(f_keep);
+	mu_assert_true(f_keep->bp_frame, "bp_frame stays true after check_bp_use");
+
+	// 0x1020: push rbp; mov rbp, rsp; mov rbp, rax; pop rbp; ret
+	const ut8 clobber_bp[] = { 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xc5, 0x5d, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1020, clobber_bp, sizeof(clobber_bp)), "write clobber_bp");
+	RzAnalysisFunction *f_clob = rz_analysis_create_function(core->analysis, "clobber_bp", 0x1020, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_clob, "create clobber_bp");
+	rz_analysis_fcn(core->analysis, f_clob, 0x1020, sizeof(clobber_bp), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_false(f_clob->bp_frame, "bp-clobbering function clears bp_frame inline");
+	rz_analysis_function_check_bp_use(f_clob);
+	mu_assert_false(f_clob->bp_frame, "bp_frame stays false after check_bp_use");
+
+	// Overlapped instruction belonging to a subsequent function must not clobber bp_frame
+	// 0x1040: push rbp; mov rbp, rsp; nop; nop | 0x1046: xor ebp, ebp; ret
+	const ut8 fall_into_other[] = { 0x55, 0x48, 0x89, 0xe5, 0x90, 0x90, 0x31, 0xed, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1040, fall_into_other, sizeof(fall_into_other)), "write fall_into_other");
+	RzAnalysisFunction *f_other = rz_analysis_create_function(core->analysis, "other_clob", 0x1046, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_other, "create other_clob");
+	rz_analysis_fcn(core->analysis, f_other, 0x1046, 3, RZ_ANALYSIS_XREF_TYPE_NULL);
+	RzAnalysisFunction *f_fall = rz_analysis_create_function(core->analysis, "fall_bp", 0x1040, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_fall, "create fall_bp");
+	rz_analysis_fcn(core->analysis, f_fall, 0x1040, sizeof(fall_into_other), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_true(f_fall->bp_frame, "overlapped xor ebp, ebp does not clear caller bp_frame");
+	rz_analysis_function_check_bp_use(f_fall);
+	mu_assert_true(f_fall->bp_frame, "bp_frame stays true after check_bp_use");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_fcn_bp_checked_inline);
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
 	mu_run_test(test_ignore_prefixes);
