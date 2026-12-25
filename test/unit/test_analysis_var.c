@@ -815,6 +815,16 @@ static bool test_rz_analysis_rarg_ctx(void) {
 	mu_assert_eq(count, 2, "extracted r9 arg from jmp r9 without ESIL mask");
 	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "r9"), "r9 var created");
 	rz_analysis_op_fini(&op);
+
+	// ucomisd xmm0, xmm0 (66 0f 2e c0) must still set SIMD|CMP and populate operands without ESIL mask
+	const ut8 ucomisd_xmm0[] = { 0x66, 0x0f, 0x2e, 0xc0 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(core->analysis, &op, 0x106, ucomisd_xmm0, sizeof(ucomisd_xmm0), RZ_ANALYSIS_OP_MASK_VAL), 4, "decode ucomisd xmm0");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP, "ucomisd type set without ESIL mask");
+	rz_analysis_extract_rarg_cached(core->analysis, &op, fcn, &ctx, reg_set, &count);
+	mu_assert_eq(count, 3, "extracted xmm0 arg from ucomisd without ESIL mask");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "xmm0"), "xmm0 var created");
+	rz_analysis_op_fini(&op);
 	rz_analysis_rarg_ctx_fini(&ctx);
 	rz_analysis_rarg_ctx_fini(NULL);
 
