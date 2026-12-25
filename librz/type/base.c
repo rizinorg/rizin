@@ -134,7 +134,7 @@ static void RzTypeStructMember_cpy(RzTypeStructMember *dst, RzTypeStructMember *
 	}
 	memcpy(dst, src, sizeof(RzTypeStructMember));
 	dst->name = rz_str_dup(src->name);
-	dst->type = rz_type_clone_shallow(src->type);
+	dst->type = rz_type_clone(src->type);
 }
 
 static void RzTypeEnumCase_cpy(RzTypeEnumCase *dst, RzTypeEnumCase *src) {
@@ -151,7 +151,7 @@ static void RzTypeUnionMember_cpy(RzTypeUnionMember *dst, RzTypeUnionMember *src
 	}
 	memcpy(dst, src, sizeof(RzTypeUnionMember));
 	dst->name = rz_str_dup(src->name);
-	dst->type = rz_type_clone_shallow(src->type);
+	dst->type = rz_type_clone(src->type);
 }
 
 /**
@@ -166,7 +166,7 @@ RZ_API bool rz_base_type_clone_into(
 	rz_return_val_if_fail(src && dst, false);
 	rz_mem_copy(dst, sizeof(RzBaseType), src, sizeof(RzBaseType));
 	dst->name = rz_str_dup(src->name);
-	dst->type = src->type ? rz_type_clone_shallow(src->type) : NULL;
+	dst->type = src->type ? rz_type_clone(src->type) : NULL;
 
 	switch (src->kind) {
 	case RZ_BASE_TYPE_KIND_ENUM:
