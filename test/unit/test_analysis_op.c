@@ -913,6 +913,32 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static bool test_xap_short_buffer_bounds(void) {
+	ut8 *buf = malloc(1);
+	mu_assert_notnull(buf, "alloc 1-byte xap op");
+	buf[0] = 0x00;
+
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	SWITCH_TO_ARCH_BITS("xap", 16);
+	RzAnalysisOp op = { 0 };
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, buf, 1, RZ_ANALYSIS_OP_MASK_BASIC), -1, "1-byte xap analysis returns -1");
+	rz_analysis_op_fini(&op);
+	rz_analysis_free(analysis);
+
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "xap"), "xap asm");
+	RzAsmOp aop = { 0 };
+	mu_assert_eq(rz_asm_disassemble(a, &aop, buf, 1), 0, "1-byte xap disassemble fails");
+	mu_assert_streq(rz_asm_op_get_asm(&aop), "invalid", "1-byte xap mnemonic");
+	rz_asm_op_fini(&aop);
+	rz_asm_free(a);
+
+	free(buf);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
@@ -921,6 +947,7 @@ int all_tests() {
 	mu_run_test(test_dalvik_switch_blocks);
 	mu_run_test(test_dalvik_short_buffer_bounds);
 	mu_run_test(test_8051_short_buffer_bounds);
+	mu_run_test(test_xap_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
 	mu_run_test(test_alpha_branch_values);
 	mu_run_test(test_rz_core_analysis_bytes);
