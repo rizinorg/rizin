@@ -397,6 +397,22 @@ static bool test_search_regexp_keyword_str(void) {
 	mu_end;
 }
 
+static bool test_search_regexp_multiple_keywords(void) {
+	RzSearch *s = rz_search_new(RZ_SEARCH_REGEXP);
+	mu_assert_notnull(s, "search");
+	RzSearchKeyword *kw1 = rz_search_keyword_new_str("he+llo", NULL, NULL, 0);
+	RzSearchKeyword *kw2 = rz_search_keyword_new_str("wor.d", NULL, NULL, 0);
+	mu_assert_notnull(kw1, "keyword 1");
+	mu_assert_notnull(kw2, "keyword 2");
+	rz_search_kw_add(s, kw1);
+	rz_search_kw_add(s, kw2);
+	const ut8 buf[] = "hello world";
+	int hits = rz_search_regexp_update(s, 0, buf, sizeof(buf) - 1);
+	mu_assert_eq(hits, 2, "two regexp hits");
+	rz_search_free(s);
+	mu_end;
+}
+
 static bool test_search_crypto_element_size(void) {
 	RzSearchCollection *bcol = rz_search_collection_bytes();
 	mu_assert_notnull(bcol, "alloc bytes collection");
@@ -571,6 +587,7 @@ int all_tests() {
 	mu_run_test(test_search_crypto_constants_api);
 	mu_run_test(test_search_crypto_constants_extended);
 	mu_run_test(test_search_regexp_keyword_str);
+	mu_run_test(test_search_regexp_multiple_keywords);
 	mu_run_test(test_search_crypto_element_size);
 	mu_run_test(test_search_crypto_chunk_boundary);
 	return tests_passed != tests_run;

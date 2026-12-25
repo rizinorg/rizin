@@ -710,6 +710,16 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 				rz_search_kw_add(rs, rz_search_keyword_new_str(kw, ro->mask, NULL, 0));
 			}
 		}
+	} else if (ro->mode == RZ_SEARCH_REGEXP) {
+		rz_list_foreach (ro->keywords, iter, kw) {
+			RzSearchKeyword *rkw = rz_search_keyword_new_str(kw, NULL, NULL, 0);
+			if (!rkw) {
+				eprintf("Invalid regex keyword '%s'\n", kw);
+				result = 1;
+				goto done;
+			}
+			rz_search_kw_add(rs, rkw);
+		}
 	} else if (ro->mode == RZ_SEARCH_STRING) {
 		rz_search_kw_add(rs, rz_search_keyword_new_hexmask("00", NULL)); // XXX
 	}
