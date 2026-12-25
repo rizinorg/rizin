@@ -51,8 +51,38 @@ static bool isnum(RzAnalysisEsil *esil, const char *str, ut64 *num) {
 	return false;
 }
 
+static RzRegItem *esil_reg_get(RzAnalysisEsil *esil, const char *name) {
+	if (!esil || !EANALYSIS(esil) || !EANALYSIS(esil)->reg || !name || !*name) {
+		return NULL;
+	}
+	RzReg *reg = EANALYSIS(esil)->reg;
+	if (esil->reg_cache_owner != reg || esil->reg_cache_gen != reg->profile_gen) {
+		memset(esil->reg_cache, 0, sizeof(esil->reg_cache));
+		esil->reg_cache_owner = reg;
+		esil->reg_cache_gen = reg->profile_gen;
+	}
+	size_t len = 0;
+	ut32 h = 2166136261u;
+	while (name[len]) {
+		if (len >= RZ_ANALYSIS_ESIL_REG_NAME_MAX - 1) {
+			return rz_reg_get(reg, name, -1);
+		}
+		h ^= (ut8)name[len++];
+		h *= 16777619u;
+	}
+	RzAnalysisEsilRegCacheEntry *e = &esil->reg_cache[h & (RZ_ANALYSIS_ESIL_REG_CACHE_SIZE - 1)];
+	if (e->occupied && !memcmp(e->name, name, len + 1)) {
+		return (RzRegItem *)e->item;
+	}
+	RzRegItem *ri = rz_reg_get(reg, name, -1);
+	memcpy(e->name, name, len + 1);
+	e->item = ri;
+	e->occupied = true;
+	return ri;
+}
+
 static bool ispackedreg(RzAnalysisEsil *esil, const char *str) {
-	RzRegItem *ri = rz_reg_get(EANALYSIS(esil)->reg, str, -1);
+	RzRegItem *ri = esil_reg_get(esil, str);
 	return ri ? ri->packed_size > 0 : false;
 }
 
@@ -169,6 +199,11 @@ RZ_API bool rz_analysis_esil_set_op(RzAnalysisEsil *esil, const char *op, RzAnal
 	eop->pop = pop;
 	eop->type = type;
 	eop->code = code;
+	const ut8 c = (ut8)op[0];
+	esil->op_first_char[c >> 6] |= 1ULL << (c & 63);
+	if (!op[1] && c < 128) {
+		esil->op_single[c] = eop;
+	}
 	return true;
 }
 
@@ -242,7 +277,7 @@ RZ_API void rz_analysis_esil_free(RzAnalysisEsil *esil) {
 
 static ut8 esil_internal_sizeof_reg(RzAnalysisEsil *esil, const char *r) {
 	rz_return_val_if_fail(esil && EANALYSIS(esil) && EANALYSIS(esil)->reg && r, 0);
-	RzRegItem *ri = rz_reg_get(EANALYSIS(esil)->reg, r, -1);
+	RzRegItem *ri = esil_reg_get(esil, r);
 	return ri ? ri->size : 0;
 }
 
@@ -364,7 +399,7 @@ RZ_API int rz_analysis_esil_mem_write(RzAnalysisEsil *esil, ut64 addr, const ut8
 }
 
 static int internal_esil_reg_read(RzAnalysisEsil *esil, const char *regname, ut64 *num, int *size) {
-	RzRegItem *reg = rz_reg_get(EANALYSIS(esil)->reg, regname, -1);
+	RzRegItem *reg = esil_reg_get(esil, regname);
 	if (reg) {
 		if (size) {
 			*size = reg->size;
@@ -379,7 +414,7 @@ static int internal_esil_reg_read(RzAnalysisEsil *esil, const char *regname, ut6
 
 static int internal_esil_reg_write(RzAnalysisEsil *esil, const char *regname, ut64 num) {
 	if (esil && EANALYSIS(esil)) {
-		RzRegItem *reg = rz_reg_get(EANALYSIS(esil)->reg, regname, -1);
+		RzRegItem *reg = esil_reg_get(esil, regname);
 		if (reg) {
 			rz_reg_set_value(EANALYSIS(esil)->reg, reg, num);
 			return true;
@@ -391,7 +426,7 @@ static int internal_esil_reg_write(RzAnalysisEsil *esil, const char *regname, ut
 static int internal_esil_reg_write_no_null(RzAnalysisEsil *esil, const char *regname, ut64 num) {
 	rz_return_val_if_fail(esil && EANALYSIS(esil) && EANALYSIS(esil)->reg, false);
 
-	RzRegItem *reg = rz_reg_get(EANALYSIS(esil)->reg, regname, -1);
+	RzRegItem *reg = esil_reg_get(esil, regname);
 	const char *pc = rz_reg_get_name(EANALYSIS(esil)->reg, RZ_REG_NAME_PC);
 	const char *sp = rz_reg_get_name(EANALYSIS(esil)->reg, RZ_REG_NAME_SP);
 	const char *bp = rz_reg_get_name(EANALYSIS(esil)->reg, RZ_REG_NAME_BP);
@@ -438,25 +473,23 @@ RZ_API char *rz_analysis_esil_pop(RzAnalysisEsil *esil) {
 }
 
 RZ_API int rz_analysis_esil_get_parm_type(RzAnalysisEsil *esil, const char *str) {
-	int len, i;
-
-	if (!str || !(len = strlen(str))) {
+	if (!str || !*str) {
 		return RZ_ANALYSIS_ESIL_PARM_INVALID;
 	}
-	if (!strncmp(str, "0x", 2)) {
+	if (str[0] == '0' && str[1] == 'x') {
 		return RZ_ANALYSIS_ESIL_PARM_NUM;
 	}
-	if (!((IS_DIGIT(str[0])) || str[0] == '-')) {
+	if (!(IS_DIGIT(str[0]) || str[0] == '-')) {
 		goto not_a_number;
 	}
-	for (i = 1; i < len; i++) {
-		if (!(IS_DIGIT(str[i]))) {
+	for (size_t i = 1; str[i]; i++) {
+		if (!IS_DIGIT(str[i])) {
 			goto not_a_number;
 		}
 	}
 	return RZ_ANALYSIS_ESIL_PARM_NUM;
 not_a_number:
-	if (rz_reg_get(EANALYSIS(esil)->reg, str, -1)) {
+	if (esil_reg_get(esil, str)) {
 		return RZ_ANALYSIS_ESIL_PARM_REG;
 	}
 	return RZ_ANALYSIS_ESIL_PARM_INVALID;
@@ -955,10 +988,11 @@ static bool esil_cmp(RzAnalysisEsil *esil) {
 			esil->old = num;
 			esil->cur = num - num2;
 			ret = true;
-			if (rz_reg_get(EANALYSIS(esil)->reg, dst, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, dst);
-			} else if (rz_reg_get(EANALYSIS(esil)->reg, src, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, src);
+			RzRegItem *ri = esil_reg_get(esil, dst);
+			if (ri) {
+				esil->lastsz = ri->size;
+			} else if ((ri = esil_reg_get(esil, src))) {
+				esil->lastsz = ri->size;
 			} else {
 				// default size is set to 64 as internally operands are ut64
 				esil->lastsz = 64;
@@ -2628,10 +2662,11 @@ static bool esil_smaller(RzAnalysisEsil *esil) { // 'dst < src' => 'src,dst,<'
 			esil->old = num;
 			esil->cur = num - num2;
 			ret = true;
-			if (rz_reg_get(EANALYSIS(esil)->reg, dst, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, dst);
-			} else if (rz_reg_get(EANALYSIS(esil)->reg, src, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, src);
+			RzRegItem *ri = esil_reg_get(esil, dst);
+			if (ri) {
+				esil->lastsz = ri->size;
+			} else if ((ri = esil_reg_get(esil, src))) {
+				esil->lastsz = ri->size;
 			} else {
 				// default size is set to 64 as internally operands are ut64
 				esil->lastsz = 64;
@@ -2654,10 +2689,11 @@ static bool esil_bigger(RzAnalysisEsil *esil) { // 'dst > src' => 'src,dst,>'
 			esil->old = num;
 			esil->cur = num - num2;
 			ret = true;
-			if (rz_reg_get(EANALYSIS(esil)->reg, dst, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, dst);
-			} else if (rz_reg_get(EANALYSIS(esil)->reg, src, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, src);
+			RzRegItem *ri = esil_reg_get(esil, dst);
+			if (ri) {
+				esil->lastsz = ri->size;
+			} else if ((ri = esil_reg_get(esil, src))) {
+				esil->lastsz = ri->size;
 			} else {
 				// default size is set to 64 as internally operands are ut64
 				esil->lastsz = 64;
@@ -2680,10 +2716,11 @@ static bool esil_smaller_equal(RzAnalysisEsil *esil) { // 'dst <= src' => 'src,d
 			esil->old = num;
 			esil->cur = num - num2;
 			ret = true;
-			if (rz_reg_get(EANALYSIS(esil)->reg, dst, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, dst);
-			} else if (rz_reg_get(EANALYSIS(esil)->reg, src, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, src);
+			RzRegItem *ri = esil_reg_get(esil, dst);
+			if (ri) {
+				esil->lastsz = ri->size;
+			} else if ((ri = esil_reg_get(esil, src))) {
+				esil->lastsz = ri->size;
 			} else {
 				// default size is set to 64 as internally operands are ut64
 				esil->lastsz = 64;
@@ -2706,10 +2743,11 @@ static bool esil_bigger_equal(RzAnalysisEsil *esil) { // 'dst >= src' => 'src,ds
 			esil->old = num;
 			esil->cur = num - num2;
 			ret = true;
-			if (rz_reg_get(EANALYSIS(esil)->reg, dst, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, dst);
-			} else if (rz_reg_get(EANALYSIS(esil)->reg, src, -1)) {
-				esil->lastsz = esil_internal_sizeof_reg(esil, src);
+			RzRegItem *ri = esil_reg_get(esil, dst);
+			if (ri) {
+				esil->lastsz = ri->size;
+			} else if ((ri = esil_reg_get(esil, src))) {
+				esil->lastsz = ri->size;
 			} else {
 				// default size is set to 64 as internally operands are ut64
 				esil->lastsz = 64;
@@ -2769,6 +2807,18 @@ static bool esil_set_delay_slot(RzAnalysisEsil *esil) {
 }
 
 static bool iscommand(RzAnalysisEsil *esil, const char *word, RzAnalysisEsilOp **op) {
+	const ut8 c = (ut8)word[0];
+	if (!word[1] && c < 128) {
+		RzAnalysisEsilOp *eop = (RzAnalysisEsilOp *)esil->op_single[c];
+		if (eop) {
+			*op = eop;
+			return true;
+		}
+		return false;
+	}
+	if (!(esil->op_first_char[c >> 6] & (1ULL << (c & 63)))) {
+		return false;
+	}
 	RzAnalysisEsilOp *eop = ht_sp_find(esil->ops, word, NULL);
 	if (eop) {
 		*op = eop;
@@ -2790,19 +2840,25 @@ static bool runword(RzAnalysisEsil *esil, const char *word) {
 		return false;
 	}
 
-	if (!strcmp(word, "}{")) {
-		if (esil->skip == 1) {
-			esil->skip = 0;
-		} else if (esil->skip == 0) { // this isn't perfect, but should work for valid esil
-			esil->skip = 1;
-		}
+	if (!*word || *word == ',') {
+		// skip empty words
 		return true;
 	}
-	if (!strcmp(word, "}")) {
-		if (esil->skip) {
-			esil->skip--;
+	if (word[0] == '}') {
+		if (word[1] == '{' && !word[2]) {
+			if (esil->skip == 1) {
+				esil->skip = 0;
+			} else if (esil->skip == 0) { // this isn't perfect, but should work for valid esil
+				esil->skip = 1;
+			}
+			return true;
 		}
-		return true;
+		if (!word[1]) {
+			if (esil->skip) {
+				esil->skip--;
+			}
+			return true;
+		}
 	}
 	if (esil->skip && strcmp(word, "?{")) {
 		return true;
@@ -2816,20 +2872,12 @@ static bool runword(RzAnalysisEsil *esil, const char *word) {
 					return 1; // XXX cannot return != 1
 				}
 			}
-			rz_strbuf_set(&esil->current_opstr, word);
-			// so this is basically just sharing what's the operation with the operation
-			// useful for wrappers
 			const bool ret = op->code(esil);
-			rz_strbuf_fini(&esil->current_opstr);
 			if (!ret) {
 				ESIL_LOG("%s returned 0\n", word);
 			}
 			return ret;
 		}
-	}
-	if (!*word || *word == ',') {
-		// skip empty words
-		return true;
 	}
 
 	// push value
