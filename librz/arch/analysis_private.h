@@ -120,5 +120,6 @@ static inline bool analysis_is_x86_32_or_64(const RzAnalysis *a) {
 
 RZ_IPI RZ_OWN RzAnalysisSwitchOp *rz_analysis_hppa_switch(RZ_NONNULL RzAnalysis *analysis, ut64 addr, ut32 bv);
 RZ_IPI bool rz_analysis_xrefs_set_raw(RzAnalysis *analysis, ut64 from, ut64 to, RzAnalysisXRefType type);
+RZ_IPI ut64 rz_analysis_block_next_addr(RZ_NONNULL RzAnalysis *analysis, ut64 addr);
 
 #endif // RZ_ANALYSIS_PRIVATE_H

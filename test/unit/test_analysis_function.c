@@ -867,6 +867,58 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+bool test_rz_analysis_fcn_next_bb_cache(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzAnalysis *a = core->analysis;
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x200", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x200");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0x1000, 0x200);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	a->opt.nopskip = false;
+	a->opt.jmpmid = true;
+
+	ut8 img[0x200];
+	memset(img, 0x90, sizeof(img));
+	// 0x1000: 4 nops + ret (0x1004 pre-existing block)
+	img[0x04] = 0xc3;
+	// 0x1020: mov eax, 0x90909090 (5 bytes); nop (0x1025); ret (0x1026)
+	const ut8 ov[] = { 0xb8, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3 };
+	memcpy(img + 0x20, ov, sizeof(ov));
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, img, sizeof(img)), "write img");
+
+	RzAnalysisFunction *f_tail = rz_analysis_create_function(a, "f_tail", 0x1004, RZ_ANALYSIS_FCN_TYPE_FCN);
+	rz_analysis_fcn(a, f_tail, 0x1004, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	RzAnalysisFunction *f_head = rz_analysis_create_function(a, "f_head", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	rz_analysis_fcn(a, f_head, 0x1000, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	RzAnalysisBlock *bh = rz_analysis_get_block_at(a, 0x1000);
+	mu_assert_notnull(bh, "head bb");
+	mu_assert_eq(bh->size, 4, "head bb stops at existing tail bb");
+	mu_assert_eq(bh->jump, 0x1004, "head bb jumps to tail bb");
+
+	// Mid-instruction overlap: f_mid starts at 0x1022 inside 5-byte mov at 0x1020
+	// and re-aligns at 0x1025, which must split the 0x1020 block.
+	RzAnalysisFunction *f_outer = rz_analysis_create_function(a, "f_outer", 0x1020, RZ_ANALYSIS_FCN_TYPE_FCN);
+	rz_analysis_fcn(a, f_outer, 0x1020, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	RzAnalysisFunction *f_mid = rz_analysis_create_function(a, "f_mid", 0x1022, RZ_ANALYSIS_FCN_TYPE_FCN);
+	rz_analysis_fcn(a, f_mid, 0x1022, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	RzAnalysisBlock *bo = rz_analysis_get_block_at(a, 0x1020);
+	RzAnalysisBlock *bm = rz_analysis_get_block_at(a, 0x1022);
+	RzAnalysisBlock *bs = rz_analysis_get_block_at(a, 0x1025);
+	mu_assert_notnull(bo, "outer bb");
+	mu_assert_notnull(bm, "mid bb");
+	mu_assert_notnull(bs, "split bb at 0x1025");
+	mu_assert_eq(bo->size, 5, "outer split before 0x1025");
+	mu_assert_eq(bm->size, 3, "mid stops at 0x1025");
+	mu_assert_eq(bm->jump, 0x1025, "mid jumps to split bb");
+	mu_assert_eq(bs->size, 2, "split tail covers nop + ret");
+	assert_invariants(a);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -883,6 +935,7 @@ int all_tests() {
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
+	mu_run_test(test_rz_analysis_fcn_next_bb_cache);
 	return tests_passed != tests_run;
 }
 
