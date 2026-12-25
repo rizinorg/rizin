@@ -500,20 +500,17 @@ EOF
 EXPECT=<<EOF
 afvR
 afvW
-var int32_t var_8h @ stack - 0x4
-arg int32_t var_4h @ stack + 0x0
-arg int32_t arg_4h @ stack + 0x8
-arg int32_t arg_8h @ stack + 0xc
+var int32_t var_8h @ stack - 0x8
+arg int32_t arg_4h @ stack + 0x4
+arg int32_t arg_8h @ stack + 0x8
 afvR
     arg_4h  0x16
     arg_8h  0x19
-    var_4h  0x24,0x2d
-    var_8h
+    var_8h  0x24,0x2d
 afvW
     arg_4h
     arg_8h
-    var_4h  0x27
-    var_8h  0x1c
+    var_8h  0x1c,0x27
 EOF
 RUN
 

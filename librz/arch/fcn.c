@@ -555,10 +555,204 @@ static RzAnalysisBlock *bbget(RzAnalysis *analysis, ut64 addr, bool jumpmid) {
 	return ret;
 }
 
+static inline bool op_is_set_bp(RzAnalysisOp *op, const char *bp_reg, const char *sp_reg) {
+	bool has_dst_reg = op->dst && op->dst->reg && op->dst->reg->name;
+	bool has_src_reg = op->src[0] && op->src[0]->reg && op->src[0]->reg->name;
+	if (bp_reg && sp_reg && has_dst_reg && has_src_reg && !op->dst->memref) {
+		return !strcmp(bp_reg, op->dst->reg->name) && !strcmp(sp_reg, op->src[0]->reg->name);
+	}
+	return false;
+}
+
+static inline bool does_arch_destroys_dst(const char *arch) {
+	if (!arch) {
+		return false;
+	}
+	return rz_str_startswith(arch, "arm") ||
+		rz_str_startswith(arch, "riscv") ||
+		rz_str_startswith(arch, "ppc");
+}
+
+/**
+ * \brief Gives the offset of the frame pointer set by an operation from the stack pointer
+ * \param analysis The analysis, for the names of the registers and the bits
+ * \param op The operation
+ * \param sp The stack pointer before \p op, relative to the one at the entry of the function
+ * \param arch_destroys_dst true when the architecture sets the frame pointer with three operands
+ *        instructions, i.e. `add fp, sp, #imm` (see does_arch_destroys_dst())
+ * \param is_m68k true for m68k, whose `link` pushes the old frame pointer before setting it
+ * \param bp_off Where the offset of the frame pointer below the entry stack pointer is written
+ * \return true when \p op sets the frame pointer and \p sp is known, otherwise \p bp_off is unchanged
+ */
+static bool op_get_bp_off(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RzStackAddr sp, bool arch_destroys_dst, bool is_m68k, RZ_NONNULL RZ_OUT st64 *bp_off) {
+	rz_return_val_if_fail(analysis && op && bp_off, false);
+	const char *bp_reg = rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP);
+	const char *sp_reg = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
+	if (sp == RZ_STACK_ADDR_INVALID || !op_is_set_bp(op, bp_reg, sp_reg)) {
+		return false;
+	}
+	switch (op->type & RZ_ANALYSIS_OP_TYPE_MASK) {
+	case RZ_ANALYSIS_OP_TYPE_ADD:
+		if (!arch_destroys_dst || !op->src[1]) {
+			return false;
+		}
+		*bp_off = -sp - op->src[1]->imm;
+		return true;
+	case RZ_ANALYSIS_OP_TYPE_SUB:
+		if (!arch_destroys_dst || !op->src[1]) {
+			return false;
+		}
+		*bp_off = -sp + op->src[1]->imm;
+		return true;
+	case RZ_ANALYSIS_OP_TYPE_PUSH:
+		if (!is_m68k) {
+			return false;
+		}
+		// i.e. m68k link: the frame pointer is set after its old value is pushed
+		// and before the stack frame is reserved.
+		*bp_off = -sp + analysis->bits / 8;
+		return true;
+	case RZ_ANALYSIS_OP_TYPE_CMOV:
+	case RZ_ANALYSIS_OP_TYPE_MOV:
+		*bp_off = -sp;
+		return true;
+	case RZ_ANALYSIS_OP_TYPE_LEA:
+		*bp_off = -sp - op->src[0]->delta;
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * \brief Finds the frame pointer set by the operations of a block
+ * \param analysis The analysis
+ * \param block The block
+ * \param fcn The function whose frame pointer is set
+ * \param sp_diff Added to the stack pointer of \p block to make it relative to the one of \p fcn
+ * \param arch_destroys_dst See op_get_bp_off()
+ * \param is_m68k See op_get_bp_off()
+ *
+ * Used for the blocks a function takes over from another one: they are not analyzed
+ * again, so the frame pointer they set would be lost otherwise.
+ */
+static void block_update_bp_off(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisBlock *block, RZ_NONNULL RzAnalysisFunction *fcn, st64 sp_diff, bool arch_destroys_dst, bool is_m68k) {
+	rz_return_if_fail(analysis && block && fcn);
+	if (block->sp_entry == RZ_STACK_ADDR_INVALID || !block->size) {
+		return;
+	}
+	ut8 *buf = malloc(block->size);
+	if (!buf) {
+		return;
+	}
+	if (!analysis->iob.read_at(analysis->iob.io, block->addr, buf, block->size)) {
+		free(buf);
+		return;
+	}
+	for (size_t i = 0; i < block->ninstr; i++) {
+		ut64 addr = rz_analysis_block_get_op_addr(block, i);
+		if (addr == UT64_MAX || addr < block->addr || addr >= block->addr + block->size) {
+			continue;
+		}
+		ut64 idx = addr - block->addr;
+		RzAnalysisOp op = { 0 };
+		rz_analysis_op_init(&op);
+		RzStackAddr sp = rz_analysis_block_get_sp_at(block, addr);
+		if (sp != RZ_STACK_ADDR_INVALID && rz_analysis_op(analysis, &op, addr, buf + idx, block->size - idx, RZ_ANALYSIS_OP_MASK_VAL) > 0) {
+			op_get_bp_off(analysis, &op, sp + sp_diff, arch_destroys_dst, is_m68k, &fcn->bp_off);
+		}
+		rz_analysis_op_fini(&op);
+	}
+	free(buf);
+}
+
+/**
+ * \brief Gives the name of a stack variable taken over by another function
+ * \param other_fcn The function which had the variable
+ * \param other_var The variable
+ * \param our_fcn The function which takes it over
+ * \param stack_off The offset of the variable in \p our_fcn
+ * \return The name, or NULL on failure
+ *
+ * The name given by rizin (i.e. var_10h) is the one of the new offset; any other
+ * name (i.e. from the user or from the types) is kept.
+ */
+static RZ_OWN char *takeover_var_name(RZ_NONNULL RzAnalysisFunction *other_fcn, RZ_NONNULL RzAnalysisVar *other_var, RZ_NONNULL RzAnalysisFunction *our_fcn, RzStackAddr stack_off) {
+	rz_return_val_if_fail(other_fcn && other_var && our_fcn, NULL);
+	if (other_var->storage.type != RZ_ANALYSIS_VAR_STORAGE_STACK || other_var->storage.stack_off == stack_off) {
+		return rz_str_dup(other_var->name);
+	}
+	char *autoname = rz_analysis_stack_var_autoname(other_fcn, other_var->storage.stack_off);
+	bool is_autoname = autoname && !strcmp(autoname, other_var->name);
+	free(autoname);
+	return is_autoname ? rz_analysis_stack_var_autoname(our_fcn, stack_off) : rz_str_dup(other_var->name);
+}
+
 typedef struct {
 	RzAnalysisFunction *fcn;
 	const st64 stack_diff;
+	const bool stack_known;
+	const bool arch_destroys_dst;
+	const bool is_m68k;
 } BlockTakeoverCtx;
+
+/**
+ * \brief Gives the offset of a stack variable access in the function which takes it over
+ * \param ctx The takeover
+ * \param block The block of the access, not yet taken over
+ * \param var The variable of the other function
+ * \param acc The access
+ * \param addr The address of the access
+ * \return The offset from the stack pointer at the entry of the function of \p ctx
+ *
+ * The offset is computed again from the register and the displacement of the access, as
+ * rz_analysis_extract_vars() does: the other function can have another frame pointer at
+ * that address, or none at all (i.e. on its path to the block).
+ */
+static RzStackAddr takeover_stack_off(RZ_NONNULL BlockTakeoverCtx *ctx, RZ_NONNULL RzAnalysisBlock *block, RZ_NONNULL RzAnalysisVar *var, RZ_NONNULL RzAnalysisVarAccess *acc, ut64 addr) {
+	rz_return_val_if_fail(ctx && block && var && acc, RZ_STACK_ADDR_INVALID);
+	RzAnalysis *analysis = ctx->fcn->analysis;
+	const char *bp_reg = rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP);
+	const char *sp_reg = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
+	if (acc->reg && bp_reg && !strcmp(acc->reg, bp_reg)) {
+		return acc->reg_addend - ctx->fcn->bp_off;
+	}
+	if (!ctx->stack_known) {
+		return var->storage.stack_off;
+	}
+	RzStackAddr sp = rz_analysis_block_get_sp_at(block, addr);
+	if (acc->reg && sp_reg && !strcmp(acc->reg, sp_reg) && sp != RZ_STACK_ADDR_INVALID) {
+		return acc->reg_addend + sp + ctx->stack_diff;
+	}
+	return var->storage.stack_off + ctx->stack_diff;
+}
+
+/**
+ * \brief Tells whether a block is not taken over, because another function starts there
+ * \param block The block
+ * \return true when a function starts at \p block
+ */
+static bool block_starts_function(RZ_NONNULL RzAnalysisBlock *block) {
+	RzListIter *it;
+	RzAnalysisFunction *fcn;
+	rz_list_foreach (block->fcns, it, fcn) {
+		if (fcn->addr == block->addr) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool fcn_takeover_block_bp_cb(RzAnalysisBlock *block, void *user) {
+	BlockTakeoverCtx *ctx = user;
+	if (block_starts_function(block)) {
+		return false;
+	}
+	if (ctx->stack_known) {
+		block_update_bp_off(ctx->fcn->analysis, block, ctx->fcn, ctx->stack_diff, ctx->arch_destroys_dst, ctx->is_m68k);
+	}
+	return true;
+}
 
 static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block, void *user) {
 	BlockTakeoverCtx *ctx = user;
@@ -582,17 +776,18 @@ static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block
 			void **it;
 			rz_pvector_foreach (cloned_vars_used, it) {
 				RzAnalysisVar *other_var = *it;
+				RzAnalysisVarAccess *acc = rz_analysis_var_get_access_at(other_var, addr);
 				RzAnalysisVarStorage stor = other_var->storage;
-				if (stor.type == RZ_ANALYSIS_VAR_STORAGE_STACK && other_fcn->bp_frame && our_fcn->bp_frame) {
-					// re-adjust offsets if needed
-					stor.stack_off += other_fcn->bp_off - our_fcn->bp_off;
+				if (acc && stor.type == RZ_ANALYSIS_VAR_STORAGE_STACK) {
+					stor.stack_off = takeover_stack_off(ctx, block, other_var, acc, addr);
 				}
 				RzAnalysisVar *our_var = rz_analysis_function_get_var_at(our_fcn, &stor);
 				if (!our_var) {
-					our_var = rz_analysis_function_set_var(our_fcn, &stor, other_var->type, 0, other_var->name);
+					char *name = takeover_var_name(other_fcn, other_var, our_fcn, stor.stack_off);
+					our_var = name ? rz_analysis_function_set_var(our_fcn, &stor, other_var->type, 0, name) : NULL;
+					free(name);
 				}
-				if (our_var) {
-					RzAnalysisVarAccess *acc = rz_analysis_var_get_access_at(other_var, addr);
+				if (our_var && acc) {
 					rz_analysis_var_set_access(our_var, acc->reg, addr, acc->type, acc->reg_addend);
 				}
 				rz_analysis_var_remove_access_at(other_var, addr);
@@ -606,7 +801,7 @@ static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block
 		// TODO: remove block->ninstr from other_fcn considering delay slots
 		rz_analysis_function_remove_block(other_fcn, block);
 	}
-	block->sp_entry += ctx->stack_diff;
+	block->sp_entry = ctx->stack_known ? block->sp_entry + ctx->stack_diff : RZ_STACK_ADDR_INVALID;
 	rz_analysis_function_add_block(our_fcn, block);
 	// TODO: add block->ninstr from our_fcn considering delay slots
 	rz_analysis_block_unref(block);
@@ -615,7 +810,17 @@ static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block
 
 // Remove block and all of its recursive successors from all its functions and add them only to fcn
 static void fcn_takeover_block_recursive(RzAnalysisFunction *fcn, RzAnalysisBlock *start_block, RzStackAddr sp) {
-	BlockTakeoverCtx ctx = { fcn, sp - start_block->sp_entry };
+	const char *arch = fcn->analysis->cur ? fcn->analysis->cur->arch : NULL;
+	const bool stack_known = sp != RZ_STACK_ADDR_INVALID && start_block->sp_entry != RZ_STACK_ADDR_INVALID;
+	BlockTakeoverCtx ctx = {
+		.fcn = fcn,
+		.stack_diff = stack_known ? sp - start_block->sp_entry : 0,
+		.stack_known = stack_known,
+		.arch_destroys_dst = does_arch_destroys_dst(arch),
+		.is_m68k = arch && !strncmp(arch, "m68k", 4),
+	};
+	// the frame pointer is needed by the variables of all the blocks, so it is found first.
+	rz_analysis_block_recurse_followthrough(start_block, fcn_takeover_block_bp_cb, &ctx);
 	rz_analysis_block_recurse_followthrough(start_block, fcn_takeover_block_recursive_followthrough_cb, &ctx);
 }
 
@@ -715,24 +920,6 @@ static inline bool op_is_known_reg_jump(const RzAnalysisOp *op, bool last_is_reg
 	const char *last_reg_mov_lea_name) {
 	return op->type == RZ_ANALYSIS_OP_TYPE_RJMP && last_is_reg_mov_lea &&
 		op->reg && last_reg_mov_lea_name && RZ_STR_EQ(op->reg, last_reg_mov_lea_name);
-}
-
-static inline bool op_is_set_bp(RzAnalysisOp *op, const char *bp_reg, const char *sp_reg) {
-	bool has_dst_reg = op->dst && op->dst->reg && op->dst->reg->name;
-	bool has_src_reg = op->src[0] && op->src[0]->reg && op->src[0]->reg->name;
-	if (bp_reg && sp_reg && has_dst_reg && has_src_reg && !op->dst->memref) {
-		return !strcmp(bp_reg, op->dst->reg->name) && !strcmp(sp_reg, op->src[0]->reg->name);
-	}
-	return false;
-}
-
-static inline bool does_arch_destroys_dst(const char *arch) {
-	if (!arch) {
-		return NULL;
-	}
-	return rz_str_startswith(arch, "arm") ||
-		rz_str_startswith(arch, "riscv") ||
-		rz_str_startswith(arch, "ppc");
 }
 
 static int analyze_function_locally(RzAnalysis *analysis, RzAnalysisFunction *fcn, ut64 address) {
@@ -1028,10 +1215,6 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			gotoBeach(RZ_ANALYSIS_RET_END);
 		}
 
-		const char *bp_reg = rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP);
-		const char *sp_reg = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
-		bool has_stack_regs = bp_reg && sp_reg;
-
 		if (analysis->opt.nopskip && fcn->addr == at) {
 			RzFlagItem *fi = analysis->flb.get_at(analysis->flb.f, addr, false);
 			if (!fi || strncmp(fi->name, "sym.", 4)) {
@@ -1161,24 +1344,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 		if (analysis->opt.vars && !varset) {
 			rz_analysis_extract_vars(analysis, fcn, &op, sp);
 		}
-		if (has_stack_regs && arch_destroys_dst) {
-			if (op_is_set_bp(&op, bp_reg, sp_reg) && op.src[1]) {
-				switch (op.type & RZ_ANALYSIS_OP_TYPE_MASK) {
-				case RZ_ANALYSIS_OP_TYPE_ADD:
-					fcn->bp_off = -sp - op.src[1]->imm;
-					break;
-				case RZ_ANALYSIS_OP_TYPE_SUB:
-					fcn->bp_off = -sp + op.src[1]->imm;
-					break;
-				}
-			}
-		}
-		if (is_m68k && has_stack_regs && (op.type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_PUSH &&
-			op_is_set_bp(&op, bp_reg, sp_reg)) {
-			// i.e. m68k link: the frame pointer is set after its old value is pushed
-			// and before the stack frame is reserved.
-			fcn->bp_off = -sp + analysis->bits / 8;
-		}
+		op_get_bp_off(analysis, &op, sp, arch_destroys_dst, is_m68k, &fcn->bp_off);
 		if (is_x86 && analysis->bits != 16 && op.type == RZ_ANALYSIS_OP_TYPE_CALL &&
 			op.size == 5 && op.jump == op.addr + op.size) {
 			// A call to the next instruction saves the PC without a return.
@@ -1233,9 +1399,6 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 					last_is_mov_lr_pc = true;
 				}
 			}
-			if (has_stack_regs && op_is_set_bp(&op, bp_reg, sp_reg)) {
-				fcn->bp_off = -sp;
-			}
 			if (op_is_reg_mov_imm(&op)) {
 				free(last_reg_mov_lea_name);
 				if ((last_reg_mov_lea_name = rz_str_dup(op.dst->reg->name))) {
@@ -1282,9 +1445,6 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 					RZ_LOG_ERROR("Cannot allocate pair<reg, addr> structure\n");
 					gotoBeach(RZ_ANALYSIS_RET_ERROR);
 				}
-			}
-			if (has_stack_regs && op_is_set_bp(&op, bp_reg, sp_reg)) {
-				fcn->bp_off = -sp - op.src[0]->delta;
 			}
 			if (op.dst && op.dst->reg && op.dst->reg->name && op.ptr > 0 && op.ptr != UT64_MAX) {
 				free(last_reg_mov_lea_name);

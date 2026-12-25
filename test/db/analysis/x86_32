@@ -4285,9 +4285,9 @@ EXPECT=<<EOF
 | ; var int32_t var_8h @ stack - 0x8
 | 0x00401280      push  ebp
 | 0x00401281      mov   ebp, esp
-| 0x00401283      push  0xfffffffe                                     ; 0xfe ; 254 ; int32_t var_20h
-| 0x00401285      push  data.00403618                                  ; 0x403618 ; ub"\U0000feff\xff\xff" ; int32_t var_1ch
-| 0x0040128a      push  fcn.00401417                                   ; 0x401417 ; "U\x8b\xecV\x8bu\b\xff6\xe8\xf8\v" ; int32_t var_28h
+| 0x00401283      push  0xfffffffe                                     ; 0xfe ; 254 ; int32_t arg_ch
+| 0x00401285      push  data.00403618                                  ; 0x403618 ; ub"\U0000feff\xff\xff" ; int32_t arg_10h
+| 0x0040128a      push  fcn.00401417                                   ; 0x401417 ; "U\x8b\xecV\x8bu\b\xff6\xe8\xf8\v" ; int32_t arg_4h
 | 0x0040128f      mov   eax, dword fs:[0x0]
 | 0x00401295      push  eax
 | 0x00401296      sub   esp, 0x08
