@@ -1398,8 +1398,6 @@ beach:
 	free(esil_buf);
 }
 
-static bool is_reg_in_src(const char *regname, RzAnalysis *analysis, RzAnalysisOp *op);
-
 static inline bool op_affect_dst(RzAnalysisOp *op) {
 	switch (op->type) {
 	case RZ_ANALYSIS_OP_TYPE_ADD:
@@ -1465,24 +1463,25 @@ static bool is_zero_idiom(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAn
 	return STR_EQUAL(opsreg, opdreg);
 }
 
-static bool is_used_like_arg(const char *regname, const char *opsreg, const char *opdreg, RzAnalysisOp *op, RzAnalysis *analysis) {
+static bool is_reg_in_src_names(const char *regname, const char *const opsregs[3]) {
+	return STR_EQUAL(regname, opsregs[0]) || STR_EQUAL(regname, opsregs[1]) || STR_EQUAL(regname, opsregs[2]);
+}
+
+static bool is_used_like_arg_names(const char *regname, const char *const opsregs[3], const char *opdreg, RzAnalysisOp *op, RzAnalysis *analysis) {
 	RzAnalysisValue *dst = op->dst;
 	switch (op->type) {
 	case RZ_ANALYSIS_OP_TYPE_POP:
 		return false;
 	case RZ_ANALYSIS_OP_TYPE_MOV:
-		return (is_reg_in_src(regname, analysis, op)) || (STR_EQUAL(opdreg, regname) && dst->memref);
+		return is_reg_in_src_names(regname, opsregs) || (STR_EQUAL(opdreg, regname) && dst->memref);
 	case RZ_ANALYSIS_OP_TYPE_CMOV:
 		if (STR_EQUAL(opdreg, regname)) {
 			return false;
 		}
-		if (is_reg_in_src(regname, analysis, op)) {
-			return true;
-		}
-		return false;
+		return is_reg_in_src_names(regname, opsregs);
 	case RZ_ANALYSIS_OP_TYPE_LEA:
 	case RZ_ANALYSIS_OP_TYPE_LOAD:
-		if (is_reg_in_src(regname, analysis, op)) {
+		if (is_reg_in_src_names(regname, opsregs)) {
 			return true;
 		}
 		if (STR_EQUAL(opdreg, regname)) {
@@ -1491,26 +1490,16 @@ static bool is_used_like_arg(const char *regname, const char *opsreg, const char
 		return false;
 	case RZ_ANALYSIS_OP_TYPE_SUB:
 	case RZ_ANALYSIS_OP_TYPE_XOR:
-		if (is_zero_idiom(analysis, op, opsreg, opdreg)) {
+		if (is_zero_idiom(analysis, op, opsregs[0], opdreg)) {
 			return false;
 		}
 		// fallthrough
 	default:
 		if (op_affect_dst(op) && arch_destroys_dst(analysis->cur->arch)) {
-			if (is_reg_in_src(regname, analysis, op)) {
-				return true;
-			}
-			return false;
+			return is_reg_in_src_names(regname, opsregs);
 		}
-		return ((STR_EQUAL(opdreg, regname)) || (is_reg_in_src(regname, analysis, op)));
+		return STR_EQUAL(opdreg, regname) || is_reg_in_src_names(regname, opsregs);
 	}
-}
-
-static bool is_reg_in_src(const char *regname, RzAnalysis *analysis, RzAnalysisOp *op) {
-	const char *opsreg0 = op->src[0] ? get_regname(analysis, op->src[0]) : NULL;
-	const char *opsreg1 = op->src[1] ? get_regname(analysis, op->src[1]) : NULL;
-	const char *opsreg2 = op->src[2] ? get_regname(analysis, op->src[2]) : NULL;
-	return (STR_EQUAL(regname, opsreg0)) || (STR_EQUAL(regname, opsreg1)) || (STR_EQUAL(regname, opsreg2));
 }
 
 static size_t count_reg_arg_vars(RzAnalysisFunction *fcn) {
@@ -1531,27 +1520,66 @@ static inline bool is_op_call(const RzAnalysisOp *op) {
 	return optype == RZ_ANALYSIS_OP_TYPE_CALL || optype == RZ_ANALYSIS_OP_TYPE_UCALL;
 }
 
-RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzAnalysisFunction *fcn, int *reg_set, int *count) {
-	int i, argc = 0;
-	rz_return_if_fail(analysis && op && fcn);
-	const char *opsreg = op->src[0] ? get_regname(analysis, op->src[0]) : NULL;
-	const char *opdreg = op->dst ? get_regname(analysis, op->dst) : NULL;
-	const int size = (fcn->bits ? fcn->bits : analysis->bits) / 8;
+/**
+ * \brief Initialize per-function cached CC and typedb metadata for register argument extraction.
+ */
+RZ_API void rz_analysis_rarg_ctx_init(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL RZ_OUT RzAnalysisRargCtx *ctx) {
+	rz_return_if_fail(analysis && fcn && ctx);
+	memset(ctx, 0, sizeof(*ctx));
 	if (!fcn->cc) {
 		RZ_LOG_DEBUG("No calling convention for function '%s' to extract register arguments\n", fcn->name);
 		return;
 	}
-	char *fname = rz_analysis_function_name_guess(analysis->typedb, fcn->name);
 	int max_count = rz_analysis_cc_max_arg(analysis, fcn->cc);
-	if (!max_count || (*count >= max_count)) {
-		free(fname);
+	if (max_count <= 0) {
 		return;
 	}
-	if (fname) {
-		argc = rz_type_func_args_count(analysis->typedb, fname);
+	ctx->max_count = RZ_MIN(max_count, RZ_ANALYSIS_CC_MAXARG);
+	for (int i = 0; i < ctx->max_count; i++) {
+		ctx->arg_regs[i] = rz_analysis_cc_arg(analysis, fcn->cc, i);
 	}
+	ctx->selfreg = rz_analysis_cc_self(analysis, fcn->cc);
+	ctx->errorreg = rz_analysis_cc_error(analysis, fcn->cc);
+	ctx->fname = fcn->name ? rz_analysis_function_name_guess(analysis->typedb, fcn->name) : NULL;
+	if (ctx->fname) {
+		ctx->argc = rz_type_func_args_count(analysis->typedb, ctx->fname);
+	}
+}
 
-	if (is_op_call(op) && *count < max_count) {
+/**
+ * \brief Release resources owned by \p ctx.
+ */
+RZ_API void rz_analysis_rarg_ctx_fini(RZ_NULLABLE RzAnalysisRargCtx *ctx) {
+	if (!ctx) {
+		return;
+	}
+	RZ_FREE(ctx->fname);
+}
+
+/**
+ * \brief Extract register arguments from \p op using pre-initialized \p ctx.
+ */
+RZ_API void rz_analysis_extract_rarg_cached(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL const RzAnalysisRargCtx *ctx, RZ_NONNULL int *reg_set, RZ_NONNULL int *count) {
+	rz_return_if_fail(analysis && op && fcn && ctx && reg_set && count);
+	const int max_count = ctx->max_count;
+	if (!fcn->cc || max_count <= 0 || *count >= max_count) {
+		return;
+	}
+	const bool op_is_call = is_op_call(op);
+	const char *opsregs[3] = {
+		op->src[0] ? get_regname(analysis, op->src[0]) : NULL,
+		op->src[1] ? get_regname(analysis, op->src[1]) : NULL,
+		op->src[2] ? get_regname(analysis, op->src[2]) : NULL,
+	};
+	const char *opdreg = op->dst ? get_regname(analysis, op->dst) : NULL;
+	if (!op_is_call && !opdreg && !opsregs[0] && !opsregs[1] && !opsregs[2]) {
+		return;
+	}
+	const int size = (fcn->bits ? fcn->bits : analysis->bits) / 8;
+	const char *fname = ctx->fname;
+	const int argc = ctx->argc;
+
+	if (op_is_call && *count < max_count) {
 		RzList *callee_rargs_l = NULL;
 		size_t callee_rargs = 0;
 		char *callee = NULL;
@@ -1575,7 +1603,9 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 				callee_rargs = RZ_MIN(max_count, rz_type_func_args_count(analysis->typedb, callee));
 			}
 			callee_rargs = callee_rargs ? callee_rargs : count_reg_arg_vars(f);
-			callee_rargs_l = rz_analysis_var_list(f, RZ_ANALYSIS_VAR_STORAGE_REG);
+			if (callee_rargs > 0) {
+				callee_rargs_l = rz_analysis_var_list(f, RZ_ANALYSIS_VAR_STORAGE_REG);
+			}
 		}
 		size_t i;
 		for (i = 0; i < callee_rargs; i++) {
@@ -1585,7 +1615,7 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 			const char *vname = NULL;
 			RzType *type = NULL;
 			char *name = NULL;
-			const char *regname = rz_analysis_cc_arg(analysis, fcn->cc, i);
+			const char *regname = ctx->arg_regs[i];
 			if (!regname) {
 				continue;
 			}
@@ -1625,17 +1655,17 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 		}
 		free(callee);
 		rz_list_free(callee_rargs_l);
-		free(fname);
 		return;
 	}
 
+	int i;
 	for (i = 0; i < max_count; i++) {
-		const char *regname = rz_analysis_cc_arg(analysis, fcn->cc, i);
+		const char *regname = ctx->arg_regs[i];
 		if (!regname) {
 			continue;
 		}
 		RzAnalysisVar *var = NULL;
-		bool is_used_like_an_arg = is_used_like_arg(regname, opsreg, opdreg, op, analysis);
+		bool is_used_like_an_arg = is_used_like_arg_names(regname, opsregs, opdreg, op, analysis);
 		if (reg_set[i] == 1 && is_used_like_an_arg) {
 			var = rz_analysis_function_get_reg_var_at(fcn, regname);
 		} else if (reg_set[i] != 2 && is_used_like_an_arg) {
@@ -1656,12 +1686,12 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 			free(name);
 			(*count)++;
 		} else {
-			if (is_reg_in_src(regname, analysis, op) || STR_EQUAL(opdreg, regname)) {
+			if (is_reg_in_src_names(regname, opsregs) || STR_EQUAL(opdreg, regname)) {
 				reg_set[i] = 2;
 			}
 			continue;
 		}
-		if (is_reg_in_src(regname, analysis, op) || STR_EQUAL(regname, opdreg)) {
+		if (is_reg_in_src_names(regname, opsregs) || STR_EQUAL(regname, opdreg)) {
 			reg_set[i] = 1;
 		}
 		if (var) {
@@ -1670,9 +1700,9 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 		}
 	}
 
-	const char *selfreg = rz_analysis_cc_self(analysis, fcn->cc);
+	const char *selfreg = ctx->selfreg;
 	if (selfreg) {
-		bool is_used_like_an_arg = is_used_like_arg(selfreg, opsreg, opdreg, op, analysis);
+		bool is_used_like_an_arg = is_used_like_arg_names(selfreg, opsregs, opdreg, op, analysis);
 		if (reg_set[i] != 2 && is_used_like_an_arg) {
 			char *vname = rz_str_dup("self");
 			RzAnalysisVarStorage stor;
@@ -1685,14 +1715,14 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 			free(vname);
 			(*count)++;
 		} else {
-			if (is_reg_in_src(selfreg, analysis, op) || STR_EQUAL(opdreg, selfreg)) {
+			if (is_reg_in_src_names(selfreg, opsregs) || STR_EQUAL(opdreg, selfreg)) {
 				reg_set[i] = 2;
 			}
 		}
 		i++;
 	}
 
-	const char *errorreg = rz_analysis_cc_error(analysis, fcn->cc);
+	const char *errorreg = ctx->errorreg;
 	if (errorreg) {
 		if (reg_set[i] == 0 && STR_EQUAL(opdreg, errorreg)) {
 			char *vname = rz_str_dup("error");
@@ -1708,7 +1738,22 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 			reg_set[i] = 2;
 		}
 	}
-	free(fname);
+}
+
+RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzAnalysisFunction *fcn, int *reg_set, int *count) {
+	rz_return_if_fail(analysis && op && fcn);
+	if (!fcn->cc) {
+		RZ_LOG_DEBUG("No calling convention for function '%s' to extract register arguments\n", fcn->name);
+		return;
+	}
+	int max_count = rz_analysis_cc_max_arg(analysis, fcn->cc);
+	if (max_count <= 0 || *count >= max_count) {
+		return;
+	}
+	RzAnalysisRargCtx ctx;
+	rz_analysis_rarg_ctx_init(analysis, fcn, &ctx);
+	rz_analysis_extract_rarg_cached(analysis, op, fcn, &ctx, reg_set, count);
+	rz_analysis_rarg_ctx_fini(&ctx);
 }
 
 /**
