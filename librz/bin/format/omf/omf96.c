@@ -1033,6 +1033,7 @@ static int load_omf_grpdef(const rz_bin_omf96_obj *obj, const ut8 *buf, const OM
 	group->index = rz_read_le8_offset(buf, &ct);
 	if (group->index == 0) {
 		RZ_LOG_ERROR("Invalid group_idx (must be > 0)\n");
+		free(group);
 		return false;
 	}
 	const OMF_lnames *lname = (OMF_lnames *)rz_pvector_at(obj->lnames_vec, group->index - 1);
@@ -1060,7 +1061,10 @@ static int load_omf_grpdef(const rz_bin_omf96_obj *obj, const ut8 *buf, const OM
 		group->count++;
 		RZ_LOG_DEBUG("\t\t 0x%02x: `%s`\n", idx, lname2->name);
 	}
-	rz_pvector_push(obj->groups_vec, group);
+	if (!rz_pvector_push(obj->groups_vec, group)) {
+		free(group);
+		return false;
+	}
 	return true;
 }
 

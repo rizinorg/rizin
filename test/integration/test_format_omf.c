@@ -121,11 +121,57 @@ cleanup:
 	mu_cleanup_end;
 }
 
+/** Verify rejection and cleanup of a GRPDEF record with a zero name index.
+ * Run under a leak checker to detect the group lost on this error path.
+ */
+bool test_omf96_grpdef_zero_index(void) {
+	int retval = MU_PASSED;
+	OMF_lnames name = { .name = "DGROUP" };
+	OMF1_1_sections section = { .seg_name_idx = 0 };
+	const ut8 valid[] = { OMF_GRPDEF, 4, 0, 1, 0xFF, 1, 0x61 };
+	const ut8 invalid[] = { OMF_GRPDEF, 4, 0, 0, 0xFF, 1, 0x62 };
+	OMF_record record = { .type = OMF_GRPDEF, .size = 4, .checksum = 0x61 };
+	rz_bin_omf96_obj obj = { 0 };
+	obj.lnames_vec = rz_pvector_new(NULL);
+	obj.sections_vec = rz_pvector_new(NULL);
+	obj.groups_vec = rz_pvector_new(free);
+	if (!obj.lnames_vec || !obj.sections_vec || !obj.groups_vec) {
+		mu_cleanup_fail(cleanup, "OMF96 vectors");
+	}
+	if (!rz_pvector_push(obj.lnames_vec, &name) ||
+		!rz_pvector_push(obj.sections_vec, &section)) {
+		mu_cleanup_fail(cleanup, "populate OMF96 vectors");
+	}
+	if (!rz_bin_format_omf96_load_omf_content(&obj, &record, valid, 0, sizeof(valid)) ||
+		rz_pvector_len(obj.groups_vec) != 1) {
+		mu_cleanup_fail(cleanup, "load valid group");
+	}
+	const OMF_group *group = rz_pvector_at(obj.groups_vec, 0);
+	if (!group || group->index != 1 || group->count != 1 || group->sections[0] != 1) {
+		mu_cleanup_fail(cleanup, "valid group contents");
+	}
+
+	record.checksum = 0x62;
+	if (rz_bin_format_omf96_load_omf_content(&obj, &record, invalid, 0, sizeof(invalid))) {
+		mu_cleanup_fail(cleanup, "reject zero group index");
+	}
+	if (rz_pvector_len(obj.groups_vec) != 1 || rz_pvector_at(obj.groups_vec, 0) != group) {
+		mu_cleanup_fail(cleanup, "preserve previously loaded group");
+	}
+
+cleanup:
+	rz_pvector_free(obj.groups_vec);
+	rz_pvector_free(obj.sections_vec);
+	rz_pvector_free(obj.lnames_vec);
+	mu_cleanup_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 	mu_run_test(test_omf_get_idx);
 	mu_run_test(test_omf_sort);
 	mu_run_test(test_omf96_maps_missing_section);
+	mu_run_test(test_omf96_grpdef_zero_index);
 	return tests_passed != tests_run;
 }
 
