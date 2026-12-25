@@ -79,6 +79,7 @@ static inline bool is_alias32(cs_insn *insn, arm_insn alias_id) {
 typedef struct analysis_arm_cs_context_t {
 	RzArmITContext it; ///< Save IT values between instruction disassembly.
 	csh handle; ///< The Capstone handle used.
+	cs_insn *insn; ///< Reusable Capstone instruction buffer for cs_disasm_iter().
 	int omode; ///< Capstone mode flags.
 	int obits; ///< Architecture bits.
 } AnalysisArmCSContext;
@@ -2228,6 +2229,10 @@ static int analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *bu
 	}
 
 	if (mode != ctx->omode || a->bits != ctx->obits) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
 		cs_close(&ctx->handle);
 		ctx->handle = 0; // unnecessary
 		ctx->omode = mode;
@@ -2246,6 +2251,12 @@ static int analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *bu
 			ctx->handle = 0;
 			return -1;
 		}
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			ctx->handle = 0;
+			return -1;
+		}
 	}
 #if CS_NEXT_VERSION < 6
 	int haa = hackyArmAnalysis(a, op, buf, len);
@@ -2254,7 +2265,17 @@ static int analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *bu
 	}
 #endif
 
-	n = cs_disasm(ctx->handle, (ut8 *)buf, RZ_MIN(4, len), addr, 1, &insn);
+	insn = ctx->insn;
+	cs_detail *detail = insn->detail;
+	memset(insn, 0, sizeof(*insn));
+	insn->detail = detail;
+	if (detail) {
+		memset(detail, 0, sizeof(*detail));
+	}
+	const uint8_t *code = buf;
+	size_t code_size = len > 0 ? (size_t)RZ_MIN(4, len) : 0;
+	uint64_t address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_size, &address, insn) ? 1 : 0;
 	if (n < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
@@ -2301,7 +2322,6 @@ static int analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *bu
 		if (mask & RZ_ANALYSIS_OP_MASK_VAL) {
 			op_fillval(a, op, ctx->handle, insn, a->bits);
 		}
-		cs_free(insn, n);
 	}
 	//		cs_close (&handle);
 	return op->size;
@@ -2909,6 +2929,10 @@ static bool init(void **user) {
 static bool fini(void *user) {
 	rz_return_val_if_fail(user, false);
 	AnalysisArmCSContext *ctx = (AnalysisArmCSContext *)user;
+	if (ctx->insn) {
+		cs_free(ctx->insn, 1);
+		ctx->insn = NULL;
+	}
 	cs_close(&ctx->handle);
 	rz_arm_it_context_fini(&ctx->it);
 	free(ctx);
