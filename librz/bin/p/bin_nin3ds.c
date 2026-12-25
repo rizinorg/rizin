@@ -81,7 +81,7 @@ static bool n3ds_check_buffer(RzBuffer *b) {
 
 static bool n3ds_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {
 	N3DSFirmHdr *hdr = RZ_NEW0(N3DSFirmHdr);
-	if (!n3ds_read_firm_hdr(b, hdr)) {
+	if (!hdr || !n3ds_read_firm_hdr(b, hdr)) {
 		free(hdr);
 		return false;
 	}
