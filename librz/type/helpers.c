@@ -422,11 +422,14 @@ RZ_API bool rz_type_is_atomic(const RzTypeDB *typedb, RZ_NONNULL const RzType *t
  * \param type RzType type pointer
  */
 RZ_API bool rz_type_is_default(const RzTypeDB *typedb, RZ_NONNULL const RzType *type) {
-	rz_return_val_if_fail(type, false);
+	rz_return_val_if_fail(typedb && type, false);
 	if (type->kind != RZ_TYPE_KIND_IDENTIFIER) {
 		return false;
 	}
 	if (type->identifier.kind != RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED) {
+		return false;
+	}
+	if (!type->identifier.name || !typedb->target || !typedb->target->default_type) {
 		return false;
 	}
 	return !strcmp(type->identifier.name, typedb->target->default_type) && !type->identifier.is_const;

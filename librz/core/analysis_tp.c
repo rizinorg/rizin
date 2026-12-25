@@ -128,6 +128,9 @@ static bool var_type_can_refine(const RzTypeDB *typedb, RzType *a, RzType *b) {
 // TODO: Handle also non-atomic types here
 static void var_type_set(RzAnalysis *analysis, RzAnalysisVar *var, RZ_BORROW RzType *type, bool ref, bool resolve_overlaps) {
 	rz_return_if_fail(analysis && var && type);
+	if (!ref && var->type == type) {
+		return;
+	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(analysis);
 	// removing this return makes 64bit vars become 32bit
 	if (rz_type_is_default(typedb, type) || rz_type_atomic_is_void(typedb, type)) {
@@ -271,6 +274,9 @@ static RzList /*<char *>*/ *parse_format(RzCore *core, char *fmt) {
 }
 
 static void retype_callee_arg(RzAnalysis *analysis, const char *callee_name, bool in_stack, const char *place, int size, RZ_BORROW RzType *type) {
+	if (!type) {
+		return;
+	}
 	RzAnalysisFunction *fcn = rz_analysis_get_function_byname(analysis, callee_name);
 	if (!fcn) {
 		return;
@@ -286,11 +292,22 @@ static void retype_callee_arg(RzAnalysis *analysis, const char *callee_name, boo
 		if (!rvar) {
 			return;
 		}
-		var_type_set_resolve_overlaps(analysis, rvar, type, false);
+		RzTypeDB *typedb = rz_analysis_get_type_db(analysis);
+		if (rz_type_is_default(typedb, type) || rz_type_atomic_is_void(typedb, type)) {
+			return;
+		}
+		// Keep an owned shallow clone across both assignments: on a recursive call, type may
+		// borrow rvar->type and be freed by the first var_type_set_resolve_overlaps().
+		RzType *owned_type = rz_type_clone_shallow(type);
+		if (!owned_type) {
+			return;
+		}
+		var_type_set_resolve_overlaps(analysis, rvar, owned_type, false);
 		RzAnalysisVar *lvar = rz_analysis_var_get_dst_var(rvar);
 		if (lvar) {
-			var_type_set_resolve_overlaps(analysis, lvar, type, false);
+			var_type_set_resolve_overlaps(analysis, lvar, owned_type, false);
 		}
+		rz_type_free(owned_type);
 	}
 }
 
