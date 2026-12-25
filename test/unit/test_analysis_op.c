@@ -913,7 +913,60 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static bool test_arm_cs_lazy_src_dst_and_alias(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "arm");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzAnalysis *a = core->analysis;
+	RzAnalysisOp op = { 0 };
+
+	// nop (1f 20 03 d5) and ret (c0 03 5f d6) must not allocate unused src/dst values.
+	const ut8 nop64[] = { 0x1f, 0x20, 0x03, 0xd5 };
+	mu_assert_eq(rz_analysis_op(a, &op, 0x1000, nop64, sizeof(nop64), RZ_ANALYSIS_OP_MASK_VAL), 4, "decode nop");
+	mu_assert_null(op.dst, "nop dst is NULL");
+	mu_assert_null(op.src[0], "nop src[0] is NULL");
+	mu_assert_null(op.src[1], "nop src[1] is NULL");
+	mu_assert_null(op.src[2], "nop src[2] is NULL");
+	rz_analysis_op_fini(&op);
+
+	// movz x0, #1 (20 00 80 d2) has 2 operands (dst and src[0]) on both Capstone 5 and 6.
+	const ut8 mov64[] = { 0x20, 0x00, 0x80, 0xd2 };
+	mu_assert_eq(rz_analysis_op(a, &op, 0x1004, mov64, sizeof(mov64), RZ_ANALYSIS_OP_MASK_VAL), 4, "decode mov");
+	mu_assert_notnull(op.dst, "mov dst populated");
+	mu_assert_notnull(op.src[0], "mov src[0] populated");
+	mu_assert_null(op.src[1], "mov src[1] is NULL");
+	mu_assert_null(op.src[2], "mov src[2] is NULL");
+	rz_analysis_op_fini(&op);
+
+	// str x0, [sp] (e0 03 00 f9) populates dst (mem) and src[0] (reg) only.
+	const ut8 str64[] = { 0xe0, 0x03, 0x00, 0xf9 };
+	mu_assert_eq(rz_analysis_op(a, &op, 0x1008, str64, sizeof(str64), RZ_ANALYSIS_OP_MASK_VAL), 4, "decode str");
+	mu_assert_notnull(op.dst, "str dst populated");
+	mu_assert_eq(op.dst->type, RZ_ANALYSIS_VAL_MEM, "str dst is mem");
+	mu_assert_notnull(op.src[0], "str src[0] populated");
+	mu_assert_null(op.src[1], "str src[1] is NULL");
+	rz_analysis_op_fini(&op);
+
+	// mov x29, sp (fd 03 00 91): non-disasm decode keeps the same reg name and ESIL as disasm decode.
+	const ut8 movfp[] = { 0xfd, 0x03, 0x00, 0x91 };
+	RzAnalysisOp op_dis = { 0 };
+	mu_assert_eq(rz_analysis_op(a, &op, 0x100c, movfp, sizeof(movfp), RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL), 4, "decode mov fp nodisasm");
+	mu_assert_eq(rz_analysis_op(a, &op_dis, 0x100c, movfp, sizeof(movfp), RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_DISASM), 4, "decode mov fp disasm");
+	mu_assert_true(op.dst && op.dst->reg && op_dis.dst && op_dis.dst->reg, "dst reg resolved");
+	mu_assert_streq(op.dst->reg->name, op_dis.dst->reg->name, "dst reg name matches with and without MASK_DISASM");
+	mu_assert_streq(rz_strbuf_get(&op.esil), rz_strbuf_get(&op_dis.esil), "ESIL matches with and without MASK_DISASM");
+	mu_assert_notnull(op_dis.mnemonic, "mnemonic populated with MASK_DISASM");
+	mu_assert_true(strstr(op_dis.mnemonic, "x29") != NULL || strstr(op_dis.mnemonic, "fp") != NULL, "mnemonic formats frame pointer");
+	rz_analysis_op_fini(&op);
+	rz_analysis_op_fini(&op_dis);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_arm_cs_lazy_src_dst_and_alias);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);
