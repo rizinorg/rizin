@@ -746,6 +746,8 @@ typedef struct rz_analysis_var_t {
 
 	// below members are just for caching, TODO: remove them and do it better
 	int argnum;
+	bool guessed_width; ///< true if default width was guessed without a memory dereference (e.g. LEA)
+	ut8 concrete_width; ///< max observed concrete memory-access width for a guessed-width var (0 = none/fixed)
 
 	struct {
 		RzAnalysisVarOriginKind kind; ///< Kind of origin
