@@ -95,7 +95,11 @@ static const RzCmdDescDetail cmd_eval_color_list_help_details[2];
 static const RzCmdDescDetail mark_describe_details[2];
 static const RzCmdDescDetail egg_config_details[2];
 static const RzCmdDescDetail history_list_or_exec_details[2];
+static const RzCmdDescDetail cmd_info_demangle_details[2];
 static const RzCmdDescDetail cmd_info_query_details[2];
+static const RzCmdDescDetail cmd_info_plugins_details[2];
+static const RzCmdDescDetail cmd_info_sections_details[2];
+static const RzCmdDescDetail cmd_info_segments_details[2];
 static const RzCmdDescDetail query_sdb_get_set_details[2];
 static const RzCmdDescDetail plugins_asm_print_details[2];
 static const RzCmdDescDetail open_details[2];
@@ -14088,6 +14092,14 @@ static const RzCmdDescHelp cmd_pdb_extract_help = {
 static const RzCmdDescHelp iD_help = {
 	.summary = "Demangle symbol for given language",
 };
+static const RzCmdDescDetailEntry cmd_info_demangle_Examples_detail_entries[] = {
+	{ .text = "iD", .arg_str = " c++ _Z3fooi", .comment = "Demangle the C++ symbol _Z3fooi to foo(int)" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_info_demangle_details[] = {
+	{ .name = "Examples", .entries = cmd_info_demangle_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_info_demangle_args[] = {
 	{
 		.name = "lang",
@@ -14105,6 +14117,7 @@ static const RzCmdDescArg cmd_info_demangle_args[] = {
 };
 static const RzCmdDescHelp cmd_info_demangle_help = {
 	.summary = "Demangle symbol for given language",
+	.details = cmd_info_demangle_details,
 	.args = cmd_info_demangle_args,
 };
 
@@ -14217,6 +14230,14 @@ static const RzCmdDescHelp cmd_info_libs_help = {
 	.args = cmd_info_libs_args,
 };
 
+static const RzCmdDescDetailEntry cmd_info_plugins_Examples_detail_entries[] = {
+	{ .text = "iL", .arg_str = " elf", .comment = "Show details of the ELF binary plugin" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_info_plugins_details[] = {
+	{ .name = "Examples", .entries = cmd_info_plugins_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_info_plugins_args[] = {
 	{
 		.name = "plugin",
@@ -14229,6 +14250,7 @@ static const RzCmdDescArg cmd_info_plugins_args[] = {
 };
 static const RzCmdDescHelp cmd_info_plugins_help = {
 	.summary = "List all binary plugins loaded / Show plugin details",
+	.details = cmd_info_plugins_details,
 	.args = cmd_info_plugins_args,
 };
 
@@ -14287,6 +14309,15 @@ static const RzCmdDescHelp cmd_info_cur_symbol_help = {
 	.args = cmd_info_cur_symbol_args,
 };
 
+static const RzCmdDescDetailEntry cmd_info_sections_Examples_detail_entries[] = {
+	{ .text = "iS", .arg_str = " sha256", .comment = "List sections with SHA-256 hashes of their file contents" },
+	{ .text = "iS", .arg_str = " md5 sha256", .comment = "List sections with both MD5 and SHA-256 hashes of their file contents" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_info_sections_details[] = {
+	{ .name = "Examples", .entries = cmd_info_sections_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_info_sections_args[] = {
 	{
 		.name = "digests",
@@ -14299,6 +14330,7 @@ static const RzCmdDescArg cmd_info_sections_args[] = {
 };
 static const RzCmdDescHelp cmd_info_sections_help = {
 	.summary = "List sections",
+	.details = cmd_info_sections_details,
 	.args = cmd_info_sections_args,
 };
 
@@ -14318,6 +14350,14 @@ static const RzCmdDescHelp cmd_info_section_bars_help = {
 	.args = cmd_info_section_bars_args,
 };
 
+static const RzCmdDescDetailEntry cmd_info_segments_Examples_detail_entries[] = {
+	{ .text = "iSS", .arg_str = " sha256", .comment = "List segments with SHA-256 hashes of their file contents" },
+	{ 0 },
+};
+static const RzCmdDescDetail cmd_info_segments_details[] = {
+	{ .name = "Examples", .entries = cmd_info_segments_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg cmd_info_segments_args[] = {
 	{
 		.name = "digests",
@@ -14330,6 +14370,7 @@ static const RzCmdDescArg cmd_info_segments_args[] = {
 };
 static const RzCmdDescHelp cmd_info_segments_help = {
 	.summary = "List segments",
+	.details = cmd_info_segments_details,
 	.args = cmd_info_segments_args,
 };
 
