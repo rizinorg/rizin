@@ -919,7 +919,7 @@ static bool type_match_block_fcns_cb(RzAnalysisBlock *block, void *user) {
  * \param reg Register state
  * \param pc_ri Program counter register item
  * \param aop Already-decoded linear instruction op
- * \param op_cache Per-function decoded op cache for delay-slot lookups
+ * \param op_cache Per-basic-block decoded op cache for delay-slot lookups
  * \return true if the instruction was stepped, false if trapped on exectrap or breakoninvalid
  */
 static bool type_match_esil_step(RzCore *core, RzAnalysisEsil *esil, RzReg *reg, RzRegItem *pc_ri, RzAnalysisOp *aop, HtUP *op_cache) {
@@ -1022,10 +1022,6 @@ RZ_API void rz_core_analysis_type_match(RzCore *core, RzAnalysisFunction *fcn, H
 	if (!r) {
 		goto out_function;
 	}
-	op_cache = ht_up_new(NULL, (HtUPFreeValue)rz_analysis_op_free);
-	if (!op_cache) {
-		goto out_function;
-	}
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	intr_pushed = true;
 	rz_pvector_sort(fcn->bbs, bb_cmpaddr, NULL);
@@ -1037,6 +1033,11 @@ RZ_API void rz_core_analysis_type_match(RzCore *core, RzAnalysisFunction *fcn, H
 		bb = (RzAnalysisBlock *)*vit;
 		ut64 addr = bb->addr;
 		rz_reg_set_value(reg, r, addr);
+		ht_up_free(op_cache);
+		op_cache = ht_up_new(NULL, (HtUPFreeValue)rz_analysis_op_free);
+		if (!op_cache) {
+			goto out_function;
+		}
 		while (1) {
 			if (rz_interrupt_is_breaked(core->intr)) {
 				goto out_function;
