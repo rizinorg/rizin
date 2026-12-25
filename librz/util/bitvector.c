@@ -1860,15 +1860,22 @@ RZ_API bool rz_bv_set_from_st64(RZ_NONNULL RzBitVector *bv, st64 value) {
  * \param bit_offset offset inside buf to start reading from, in bits
  * \param size number of bits to read from buf
  */
+#define RZ_BV_BITS_PER_BYTE 8
+#define RZ_BV_BYTE_SHIFT    3
+#define RZ_BV_BYTE_MASK     (RZ_BV_BITS_PER_BYTE - 1)
+#define RZ_BV_FAST_MAX_BITS 64
+
 RZ_API void rz_bv_set_from_bytes_le(RZ_NONNULL RzBitVector *bv, RZ_IN RZ_NONNULL const ut8 *buf, ut32 bit_offset, ut32 size) {
 	rz_return_if_fail(bv && buf && size);
 	size = RZ_MIN(size, bv->len);
-	if (!bit_offset && size <= 64) {
+	buf += bit_offset >> RZ_BV_BYTE_SHIFT;
+	bit_offset &= RZ_BV_BYTE_MASK;
+	if (!bit_offset && size <= RZ_BV_FAST_MAX_BITS) {
 		ut64 val = 0;
-		for (ut32 i = 0; i < (size + 7) / 8; i++) {
-			val |= (ut64)buf[i] << (i * 8);
+		for (ut32 i = 0; i < (size + RZ_BV_BYTE_MASK) / RZ_BV_BITS_PER_BYTE; i++) {
+			val |= (ut64)buf[i] << (i * RZ_BV_BITS_PER_BYTE);
 		}
-		val &= (UT64_MAX >> (64 - size));
+		val &= (UT64_MAX >> (RZ_BV_FAST_MAX_BITS - size));
 		rz_bv_set_from_ut64(bv, val);
 		return;
 	}
@@ -1894,6 +1901,16 @@ RZ_API void rz_bv_set_from_bytes_le(RZ_NONNULL RzBitVector *bv, RZ_IN RZ_NONNULL
 RZ_API void rz_bv_set_from_bytes_be(RZ_NONNULL RzBitVector *bv, RZ_IN RZ_NONNULL const ut8 *buf, ut32 bit_offset, ut32 size) {
 	rz_return_if_fail(bv && buf && size);
 	size = RZ_MIN(size, bv->len);
+	buf += bit_offset >> RZ_BV_BYTE_SHIFT;
+	bit_offset &= RZ_BV_BYTE_MASK;
+	if (!bit_offset && size == bv->len && size <= RZ_BV_FAST_MAX_BITS && !(size & RZ_BV_BYTE_MASK)) {
+		ut64 val = 0;
+		for (ut32 i = 0; i < size / RZ_BV_BITS_PER_BYTE; i++) {
+			val = (val << RZ_BV_BITS_PER_BYTE) | buf[i];
+		}
+		rz_bv_set_from_ut64(bv, val);
+		return;
+	}
 	// upper bits goes always in the upper bit of the bitv
 	for (ut32 i = 0; i < bv->len; i++) {
 		bool bit = false;
