@@ -350,12 +350,66 @@ bool test_shake_edge_cases() {
 	mu_end;
 }
 
+bool test_crc_table_streaming(void) {
+	ut8 data[512];
+	for (size_t i = 0; i < sizeof(data); i++) {
+		data[i] = (ut8)(i * 37 + 13);
+	}
+	const size_t chunks[] = { 1, 31, 32, 0, 17, 255, 176 };
+	RzHash *rh = rz_hash_new();
+	mu_assert_notnull(rh, "rz_hash_new");
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(hashes_to_test); i++) {
+		const char *algo = hashes_to_test[i].algo;
+		if (!rz_str_startswith(algo, "crc")) {
+			continue;
+		}
+		RzHashCfg *md_byte = rz_hash_cfg_new_with_algo2(rh, algo);
+		RzHashCfg *md_bulk = rz_hash_cfg_new_with_algo2(rh, algo);
+		RzHashCfg *md_mix = rz_hash_cfg_new_with_algo2(rh, algo);
+		mu_assert_notnull(md_byte, algo);
+		mu_assert_notnull(md_bulk, algo);
+		mu_assert_notnull(md_mix, algo);
+
+		for (size_t j = 0; j < sizeof(data); j++) {
+			mu_assert_true(rz_hash_cfg_update(md_byte, &data[j], 1), algo);
+		}
+		mu_assert_true(rz_hash_cfg_update(md_bulk, data, sizeof(data)), algo);
+		size_t off = 0;
+		for (size_t c = 0; c < RZ_ARRAY_SIZE(chunks); c++) {
+			mu_assert_true(rz_hash_cfg_update(md_mix, data + off, chunks[c]), algo);
+			off += chunks[c];
+		}
+		mu_assert_eq(off, sizeof(data), "chunk sum");
+		mu_assert_true(rz_hash_cfg_final(md_byte), algo);
+		mu_assert_true(rz_hash_cfg_final(md_bulk), algo);
+		mu_assert_true(rz_hash_cfg_final(md_mix), algo);
+
+		RzHashSize sz_byte, sz_bulk, sz_mix;
+		char *s_byte = rz_hash_cfg_get_result_string(md_byte, algo, &sz_byte, false);
+		char *s_bulk = rz_hash_cfg_get_result_string(md_bulk, algo, &sz_bulk, false);
+		char *s_mix = rz_hash_cfg_get_result_string(md_mix, algo, &sz_mix, false);
+		mu_assert_streq(s_bulk, s_byte, algo);
+		mu_assert_streq(s_mix, s_byte, algo);
+
+		free(s_byte);
+		free(s_bulk);
+		free(s_mix);
+		rz_hash_cfg_free(md_byte);
+		rz_hash_cfg_free(md_bulk);
+		rz_hash_cfg_free(md_mix);
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
+	mu_run_test(test_crc_table_streaming);
 	return tests_passed != tests_run;
 }
 

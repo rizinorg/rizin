@@ -71,6 +71,8 @@ typedef struct {
 	int reflect;
 	utcrc poly;
 	utcrc xout;
+	bool table_ready;
+	utcrc table[256];
 } RzCrc;
 
 void crc_init_preset(RzCrc *ctx, RzCrcPresets preset);
