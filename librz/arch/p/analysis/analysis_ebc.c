@@ -24,10 +24,12 @@ static void ebc_analysis_jmp8(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 }
 
 static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
-	op->fail = addr + 6;
-	op->jump = (ut64) * (int32_t *)(buf + 2);
-	if (TEST_BIT(buf[1], 4)) {
-		op->jump += addr + 6;
+	op->fail = addr + op->size;
+	if (!TEST_BIT(buf[0], 6) && TEST_BIT(buf[0], 7) && op->size >= 6) {
+		op->jump = (ut64)(st32)rz_read_at_le32(buf, 2);
+		if (TEST_BIT(buf[1], 4)) {
+			op->jump += addr + 6;
+		}
 	}
 	if (buf[1] & 0x7) {
 		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
@@ -43,9 +45,9 @@ static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 static void ebc_analysis_call(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 	int32_t addr_call;
 
-	op->fail = addr + 6;
+	op->fail = addr + op->size;
 	if ((buf[1] & 0x7) == 0 && TEST_BIT(buf[0], 6) == 0 && TEST_BIT(buf[0], 7)) {
-		addr_call = *(int32_t *)(buf + 2);
+		addr_call = (int32_t)rz_read_at_le32(buf, 2);
 
 		if (TEST_BIT(buf[1], 4)) {
 			op->jump = (addr + 6 + addr_call);
@@ -61,11 +63,14 @@ static void ebc_analysis_call(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 static int ebc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	int ret;
 	ebc_command_t cmd;
-	ut8 opcode = buf[0] & EBC_OPCODE_MASK;
 
 	if (!op) {
 		return 2;
 	}
+	if (!buf || len < 1) {
+		return -1;
+	}
+	ut8 opcode = buf[0] & EBC_OPCODE_MASK;
 
 	op->addr = addr;
 
