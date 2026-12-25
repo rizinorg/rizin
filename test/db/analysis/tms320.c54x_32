@@ -375,7 +375,7 @@ id: 35
 EOF
 RUN
 
-NAME=c54x analysis: emulateme c54x dbg.coff -- arch/cpu + function discovery
+NAME=c54x analysis: emulateme c54x dbg.coff -- arch/cpu, function discovery, cc, delay slots
 FILE=bins/tms320/emulateme_nostd.ccsv5.c54x.ticoff2.dbg.coff
 ARGS=-A
 CMDS=<<EOF
@@ -385,6 +385,14 @@ iI~^bintype
 iI~^endian
 afl~?
 afl~sym._main$~?
+afi @ sym._c_strlen~^call-convention
+ao @ 0x1cc~^jump
+ao @ 0x1cc~^fail
+ao @ 0x1cc~^delay
+afb @ sym._c_strlen
+ao @ 0x2a8~^jump
+ao @ 0x2a8~^fail
+ao @ 0x2a8~^delay
 EOF
 EXPECT=<<EOF
 arch     tms320
@@ -393,6 +401,16 @@ bintype  coff
 endian   LE
 13
 1
+call-convention: c54x
+jump: 0x000001c8
+fail: 0x000001d4
+delay: 1
+0x000001ba 0x000001c8 00:0000 14 j 0x000001d4 f 0x000001c8
+0x000001c8 0x000001d4 00:0000 12 j 0x000001c8 f 0x000001d4
+0x000001d4 0x000001d8 00:0000 4
+jump: 0x000001ba
+fail: 0x000002b0
+delay: 2
 EOF
 RUN
 

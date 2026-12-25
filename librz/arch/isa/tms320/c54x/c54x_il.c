@@ -67,8 +67,9 @@ static bool c54x_is_acc(const C55Operand *o) {
 
 // The al/ah/ag and bl/bh/bg accumulator slices are memory-mapped registers but
 // are deliberately not bound as IL variables (they would desynchronise from
-// their 40-bit parent A/B). Instructions naming one as an operand are left
-// unlifted rather than emitting a reference to an undefined IL variable.
+// their 40-bit parent A/B). c54x_lift_operand() turns al/ah/bl/bh into halves of
+// A/B; the instructions naming the 8 bits guards (ag/bg) are left unlifted rather
+// than emitting a reference to an undefined IL variable.
 static bool c54x_is_acc_slice(const C55Operand *o) {
 	if (o->kind != C55_OP_REG || o->reg.cls != C55_RC_SPECIAL) {
 		return false;
@@ -86,9 +87,69 @@ static bool c54x_is_acc_slice(const C55Operand *o) {
 	}
 }
 
-// Read `o` as a 40-bit accumulator-width value: accumulators come back as-is,
-// narrower operands (Smem / MMR / immediate) are sign- (sx) or zero-extended.
-static RzILOpPure *c54x_val40(const C55Operand *o, bool sx) {
+/**
+ * \brief Turns the operand \p o into the register mapped at the data address
+ * \p addr, when \p addr is a memory-mapped register.
+ * \param o Operand to change
+ * \param addr Data address
+ * \return true when \p o became a register
+ */
+static bool c54x_mmr_operand(RZ_NONNULL C55Operand *o, ut64 addr) {
+	C55Reg r;
+	if (addr > 0x1f || !c54x_mmr_reg((ut8)addr, &r)) {
+		return false;
+	}
+	C55Operand reg = { 0 };
+	reg.kind = C55_OP_REG;
+	reg.reg = r;
+	*o = reg;
+	return true;
+}
+
+/**
+ * \brief Prepares an operand for the lifter: the memory operands at the constant
+ * address of a memory-mapped register (*(lk), the MMR operands) become that
+ * register, and the al/ah/bl/bh registers become the halves of A/B.
+ * \param o Operand to change
+ */
+static void c54x_lift_operand(RZ_NONNULL C55Operand *o) {
+	if (o->kind == C55_OP_MEM && o->amode == C55_AM_MMR) {
+		c54x_mmr_operand(o, o->abs_addr);
+	} else if (o->kind == C55_OP_MEM && o->amode == C55_AM_ABS16) {
+		c54x_mmr_operand(o, (ut16)o->disp);
+	}
+	if (o->kind != C55_OP_REG || o->reg.cls != C55_RC_SPECIAL) {
+		return;
+	}
+	switch (o->reg.num) {
+	case C54X_SPR_AL:
+	case C54X_SPR_AH:
+	case C54X_SPR_BL:
+	case C54X_SPR_BH: {
+		bool is_b = o->reg.num == C54X_SPR_BL || o->reg.num == C54X_SPR_BH;
+		bool is_high = o->reg.num == C54X_SPR_AH || o->reg.num == C54X_SPR_BH;
+		o->reg.cls = C55_RC_AC;
+		o->reg.num = is_b ? 1 : 0;
+		o->reg.sub = is_high ? C55_SUB_HI : C55_SUB_LO;
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+// ST1.SXM: the sign-extension mode of the 16-bit operands of the arithmetic.
+#define C54X_ST1_SXM 0x100
+
+/**
+ * \brief Reads \p o as a 40-bit accumulator-width value: the accumulators come back
+ * as-is, the narrower operands (Smem / MMR / immediate) are zero-extended or, when
+ * \p sx, extended as ST1.SXM selects (sign-extended when it is set).
+ * \param o Operand
+ * \param sx The instruction extends its operand with the sign-extension mode
+ * \return The 40-bit value, or NULL when the operand cannot be read
+ */
+static RZ_OWN RzILOpPure *c54x_val40(RZ_NONNULL const C55Operand *o, bool sx) {
 	RzILOpPure *v = c55_read(&c54x_arch_desc, o);
 	if (!v) {
 		return NULL;
@@ -96,7 +157,15 @@ static RzILOpPure *c54x_val40(const C55Operand *o, bool sx) {
 	if (c54x_is_acc(o)) {
 		return v;
 	}
-	return sx ? SIGNED(40, v) : UNSIGNED(40, v);
+	if (!sx) {
+		return UNSIGNED(40, v);
+	}
+	if (o->kind == C55_OP_IMM && o->width >= 16 && !(o->imm & 0x8000)) {
+		// both extensions give the same value
+		return SIGNED(40, v);
+	}
+	RzILOpPure *extended = ITE(NON_ZERO(LOGAND(VARG("st1"), UN(16, C54X_ST1_SXM))), SIGNED(40, VARLP("sxv")), UNSIGNED(40, VARLP("sxv")));
+	return LET("sxv", v, extended);
 }
 
 // Low / high 16-bit slice of an accumulator operand.
@@ -408,6 +477,11 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 	(void)pc;
 	const C55ArchDesc *a = &c54x_arch_desc;
 	const C55Operand *value = NULL, *shift = NULL, *base = NULL, *dst = NULL;
+	C55Insn lifted = *insn;
+	for (ut8 i = 0; i < lifted.n_ops; i++) {
+		c54x_lift_operand(&lifted.ops[i]);
+	}
+	insn = &lifted;
 
 	// Decline any form that names an unbound accumulator-slice register.
 	for (ut8 i = 0; i < insn->n_ops; i++) {
@@ -567,6 +641,21 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		}
 		bool dst_abs = op[1]->kind == C55_OP_IMM && op[1]->addr;
 		bool src_abs = op[0]->kind == C55_OP_IMM && op[0]->addr;
+		C55Operand mmr = { 0 };
+		if (dst_abs && c54x_mmr_operand(&mmr, (ut16)op[1]->imm)) {
+			// memory-mapped register = Smem/MMR
+			c54x_lift_operand(&mmr);
+			RzILOpPure *v = c55_read(a, op[0]);
+			RzILOpEffect *core = v ? c55_write(a, &mmr, v) : NULL;
+			return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+		}
+		if (src_abs && c54x_mmr_operand(&mmr, (ut16)op[0]->imm)) {
+			// Smem/MMR = memory-mapped register
+			c54x_lift_operand(&mmr);
+			RzILOpPure *v = c55_read(a, &mmr);
+			RzILOpEffect *core = v ? c55_write(a, op[1], v) : NULL;
+			return c54x_seq_post(core, c55_post_effect(a, op[1]), NULL);
+		}
 		if (dst_abs) {
 			// data[dmad] = Smem/MMR
 			RzILOpPure *ea = MUL(UNSIGNED(24, UN(16, (ut16)op[1]->imm)), UN(24, C54X_WORD_BYTES));
@@ -896,9 +985,15 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (!s || !dv || !c54x_is_acc(dop)) {
 			return NULL;
 		}
-		// SFTA shifts arithmetically (sign-filled right), SFTL logically.
-		RzILOpPure *res = c54x_apply_shift(VARG(s), op[1], insn->id == C54X_INS_SFTA);
-		return SETG(dv, res);
+		if (insn->id == C54X_INS_SFTA) {
+			// SFTA shifts the 40 bits arithmetically (sign-filled right).
+			return SETG(dv, c54x_apply_shift(VARG(s), op[1], true));
+		}
+		// SFTL shifts the bits 31-0 logically and clears the guard bits 39-32, also
+		// for a zero shift (the compiler uses sftl src, 0 to clear them).
+		const ut64 low = 0xffffffffULL;
+		RzILOpPure *res = c54x_apply_shift(LOGAND(VARG(s), UN(40, low)), op[1], false);
+		return SETG(dv, op[1]->sh_left && op[1]->shamt ? LOGAND(res, UN(40, low)) : res);
 	}
 
 	// normalize: shift src left by the (signed) exponent in T

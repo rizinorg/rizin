@@ -177,13 +177,19 @@ bintype  coff
 EOF
 RUN
 
-NAME=TI COFF v2: c54x target_id 0x0098 -> cpu c54x
+NAME=TI COFF v2: c54x target_id 0x0098 -> cpu c54x, strings of .const
 FILE=bins/tms320/emulateme_nostd.ccsv5.c54x.ticoff2.dbg.coff
 CMDS=<<EOF
 iI~^cpu
+izq
 EOF
 EXPECT=<<EOF
 cpu      c54x
+0x900 34 16 0123456789abcdef
+0x922 48 23 usage: emulateme [key]\n
+0x952 30 14 wrong length.\n
+0x970 24 11 Decrypted: 
+0x98c 24 11 wrong key.\n
 EOF
 RUN
 

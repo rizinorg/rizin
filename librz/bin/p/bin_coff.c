@@ -358,7 +358,8 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 			return ret;
 		}
 		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)scn_hdr->s_name);
-		if (strstr(ptr->name, "data")) {
+		if (strstr(ptr->name, "data") || !strcmp(ptr->name, ".const")) {
+			// .const has the read-only data of the TI compilers (i.e. the strings)
 			ptr->is_data = true;
 		}
 		const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
