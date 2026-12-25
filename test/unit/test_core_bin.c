@@ -1206,6 +1206,68 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+bool test_bin_apply_strings_cfstring_guards(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_plugin);
+
+	RzCoreFile *f = rz_core_file_open(core, "hex://424213374242", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "load core file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "core bin load");
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "current binfile");
+
+	RzBinSection cf_sec = { 0 };
+	cf_sec.name = "__DATA.__cfstring";
+	cf_sec.paddr = 0x100;
+	cf_sec.size = 0x40;
+	cf_sec.vaddr = 0x100;
+	cf_sec.vsize = 0x40;
+
+	RzBinSection unnamed_sec = { 0 };
+	unnamed_sec.paddr = 0x200;
+	unnamed_sec.size = 0x20;
+	unnamed_sec.vaddr = 0x200;
+	unnamed_sec.vsize = 0x20;
+
+	RzPVector /*<RzBinSection *>*/ *sections = rz_pvector_new(NULL);
+	mu_assert_notnull(sections, "alloc sections");
+	rz_pvector_push(sections, &cf_sec);
+	rz_pvector_push(sections, &unnamed_sec);
+
+	mu_assert_true(add_mock_string(bf, "cstr.hello", 0x100, 10), "add cfstring");
+	mu_assert_true(add_mock_string(bf, "plain", 0x120, 5), "add non-cstr in cfstring");
+	mu_assert_true(add_mock_string(bf, "cstr.unnamed", 0x200, 12), "add cstr in unnamed section");
+	mu_assert_true(add_mock_string(bf, "cstr.nosec", 0x300, 10), "add cstr outside sections");
+
+	RzPVector *orig_sections = bf->o->sections;
+	RzBinInfo *orig_info = bf->o->info;
+	bf->o->sections = sections;
+	bf->o->info = NULL;
+
+	mu_assert_true(rz_core_bin_apply_strings(core, bf), "apply strings with NULL o->info");
+
+	bf->o->sections = orig_sections;
+	bf->o->info = orig_info;
+	rz_pvector_free(sections);
+
+	for (ut64 k = 0; k < 4; k++) {
+		ut64 sz = 0;
+		RzAnalysisMetaItem *mi = rz_meta_get_at(core->analysis, 0x100 + k * 4, RZ_META_TYPE_DATA, &sz);
+		mu_assert_notnull(mi, "cfstring data meta with NULL o->info");
+		mu_assert_eq(sz, 4, "cfstring defaults to 4-byte word when o->info is NULL");
+	}
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x100), "cstr.hello", "cfstring comment");
+	mu_assert_null(rz_meta_get_at(core->analysis, 0x100, RZ_META_TYPE_STRING, NULL), "cfstring not string meta");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x120), "plain", "non-cstr stays string meta");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x200), "cstr.unnamed", "unnamed section stays string meta");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x300), "cstr.nosec", "sectionless stays string meta");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool test_core_bin_info_print_null_object(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "rz_core_new");
@@ -1239,6 +1301,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_bin_apply_strings_cfstring_guards);
 	mu_run_test(test_core_bin_info_print_null_object);
 	return tests_passed != tests_run;
 }
