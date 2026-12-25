@@ -21,6 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The largest k for which 10^k fits into the fixed width of RzNumBig: bits * log10(2).
+#define BIG_MAX_POW10 (RZ_BIG_ARRAY_SIZE * RZ_BIG_WORD_SIZE * 8 * 30103 / 100000)
+
 static RzNumBig *big_zero(void) {
 	RzNumBig *b = rz_big_new();
 	if (b) {
@@ -592,7 +595,11 @@ RZ_API ut64 rz_big_decimal_to_ut64(RZ_NONNULL const RzBigDecimal *d) {
 	if (d->scale == 0) {
 		return (ut64)rz_big_to_int(d->mantissa);
 	}
-	RzNumBig *pow = big_pow10((ut32)d->scale);
+	if (d->scale > BIG_MAX_POW10) {
+		// 10^scale is larger than any mantissa, so the integer part is zero.
+		return 0;
+	}
+	RzNumBig *pow = big_pow10(d->scale);
 	RzNumBig *q = rz_big_new();
 	if (!pow || !q) {
 		rz_big_free(pow);
