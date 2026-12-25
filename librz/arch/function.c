@@ -95,9 +95,7 @@ RZ_API RzAnalysisFunction *rz_analysis_function_new(RzAnalysis *analysis) {
 	fcn->is_noreturn = false;
 	fcn->meta._min = UT64_MAX;
 	rz_pvector_init(&fcn->vars, (RzPVectorFree)rz_analysis_var_free);
-	fcn->inst_vars = ht_up_new(NULL, (HtUPFreeValue)rz_pvector_free);
-	fcn->labels = ht_up_new(NULL, free);
-	fcn->label_addrs = ht_sp_new(HT_STR_DUP, NULL, free);
+	// fcn->inst_vars, fcn->labels, and fcn->label_addrs are allocated lazily on first insert.
 	return fcn;
 }
 
@@ -244,16 +242,18 @@ RZ_API bool rz_analysis_function_relocate(RzAnalysisFunction *fcn, ut64 addr) {
 			acc->offset = (st64)((ut64)acc->offset - delta);
 		}
 	}
-	InstVarsRelocateCtx ctx = {
-		.inst_vars_new = ht_up_new(NULL, (HtUPFreeValue)rz_pvector_free),
-		.delta = delta
-	};
-	if (ctx.inst_vars_new) {
-		ht_up_foreach(fcn->inst_vars, inst_vars_relocate_cb, &ctx);
-		// Do not free the elements of the Ht, because they were moved to ctx.inst_vars_new
-		fcn->inst_vars->opt.finiKV = NULL;
-		ht_up_free(fcn->inst_vars);
-		fcn->inst_vars = ctx.inst_vars_new;
+	if (fcn->inst_vars) {
+		InstVarsRelocateCtx ctx = {
+			.inst_vars_new = ht_up_new(NULL, (HtUPFreeValue)rz_pvector_free),
+			.delta = delta
+		};
+		if (ctx.inst_vars_new) {
+			ht_up_foreach(fcn->inst_vars, inst_vars_relocate_cb, &ctx);
+			// Do not free the elements of the Ht, because they were moved to ctx.inst_vars_new
+			fcn->inst_vars->opt.finiKV = NULL;
+			ht_up_free(fcn->inst_vars);
+			fcn->inst_vars = ctx.inst_vars_new;
+		}
 	}
 
 	fcn->addr = addr;
