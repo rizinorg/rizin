@@ -100,13 +100,37 @@ RZ_API bool rz_core_dump(RzCore *core, const char *file, ut64 addr, ut64 size, i
 	return true;
 }
 
+static bool bin_object_has_section_arch_bits(RZ_NONNULL RzBinObject *o) {
+	if (o->section_arch_bits_state) {
+		return o->section_arch_bits_state == 2;
+	}
+	bool found = false;
+	if (o->sections) {
+		void **it;
+		rz_pvector_foreach (o->sections, it) {
+			const RzBinSection *sec = *it;
+			if (sec && !sec->is_segment && (sec->arch || sec->bits)) {
+				found = true;
+				break;
+			}
+		}
+	}
+	o->section_arch_bits_state = found ? 2 : 1;
+	return found;
+}
+
 // Get address-specific bits and arch at a certain address.
 // If there are no specific infos (i.e. asm.bits and asm.arch should apply), the bits and arch will be 0 or NULL respectively!
 RZ_API void rz_core_arch_bits_at(RzCore *core, ut64 addr, RZ_OUT RZ_NULLABLE int *bits, RZ_OUT RZ_BORROW RZ_NULLABLE const char **arch) {
+	if ((!bits || core->fixedbits) && (!arch || core->fixedarch)) {
+		return;
+	}
 	int bitsval = 0;
 	const char *archval = NULL;
 	RzBinObject *o = rz_bin_cur_object(core->bin);
-	RzBinSection *s = o ? rz_bin_get_section_at(o, addr, core->io->va) : NULL;
+	RzBinSection *s = (o && bin_object_has_section_arch_bits(o))
+		? rz_bin_get_section_at(o, addr, core->io->va)
+		: NULL;
 	if (s) {
 		if (!core->fixedarch) {
 			archval = s->arch;

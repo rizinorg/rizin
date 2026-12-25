@@ -1223,6 +1223,99 @@ bool test_core_bin_info_print_null_object(void) {
 	mu_end;
 }
 
+static RzPVector *sections_plain_with_segment(RzBinFile *bf) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	RzBinSection *seg = RZ_NEW0(RzBinSection);
+	seg->name = rz_str_dup("LOAD");
+	seg->vaddr = 0x1000;
+	seg->vsize = 0x100;
+	seg->is_segment = true;
+	seg->bits = RZ_SYS_BITS_16;
+	seg->arch = "arm";
+	rz_pvector_push(ret, seg);
+	RzBinSection *sec = RZ_NEW0(RzBinSection);
+	sec->name = rz_str_dup(".text");
+	sec->vaddr = 0x1000;
+	sec->vsize = 0x100;
+	rz_pvector_push(ret, sec);
+	return ret;
+}
+
+static RzPVector *sections_with_override(RzBinFile *bf) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	RzBinSection *sec = RZ_NEW0(RzBinSection);
+	sec->name = rz_str_dup(".code16");
+	sec->vaddr = 0x1000;
+	sec->vsize = 0x100;
+	sec->bits = RZ_SYS_BITS_16;
+	sec->arch = "arm";
+	rz_pvector_push(ret, sec);
+	return ret;
+}
+
+static bool test_core_arch_bits_section_cache(void) {
+	static RzBinPlugin plain_plugin = {
+		.name = "mock_plain_sec",
+		.desc = "Plain sections",
+		.license = "LGPL3",
+		.load_buffer = load_buffer,
+		.check_buffer = check_buffer,
+		.sections = sections_plain_with_segment,
+		.info = info,
+	};
+	static RzBinPlugin ov_plugin = {
+		.name = "mock_ov_sec",
+		.desc = "Override sections",
+		.license = "LGPL3",
+		.load_buffer = load_buffer,
+		.check_buffer = check_buffer,
+		.sections = sections_with_override,
+		.info = info,
+	};
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_bin_plugin_add(core->bin, &plain_plugin);
+	mu_assert_notnull(rz_core_file_open(core, "hex://90909090", RZ_PERM_R, 0), "open plain");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load plain");
+	RzBinObject *o = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(o, "bin object");
+	mu_assert_eq(o->section_arch_bits_state, 0, "cache starts unknown");
+
+	// Early exit when both outputs are fixed/NULL does not scan sections.
+	core->fixedbits = true;
+	core->fixedarch = true;
+	int bits = 64;
+	const char *arch = "x86";
+	rz_core_arch_bits_at(core, 0x1000, &bits, &arch);
+	mu_assert_eq(o->section_arch_bits_state, 0, "fixed arch/bits skips scan");
+	core->fixedbits = false;
+	core->fixedarch = false;
+
+	// Segments with arch/bits are ignored by rz_bin_get_section_at.
+	rz_core_arch_bits_at(core, 0x1000, &bits, &arch);
+	mu_assert_eq(o->section_arch_bits_state, 1, "cached as no section overrides");
+	mu_assert_eq(bits, 64, "bits unchanged");
+	mu_assert_streq(arch, "x86", "arch unchanged");
+	rz_core_free(core);
+
+	core = rz_core_new();
+	mu_assert_notnull(core, "core2");
+	rz_bin_plugin_add(core->bin, &ov_plugin);
+	mu_assert_notnull(rz_core_file_open(core, "hex://90909090", RZ_PERM_R, 0), "open ov");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load ov");
+	o = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(o, "bin object 2");
+	bits = 64;
+	arch = "x86";
+	rz_core_arch_bits_at(core, 0x1000, &bits, &arch);
+	mu_assert_eq(o->section_arch_bits_state, 2, "cached as override present");
+	mu_assert_eq(bits, 16, "section bits applied");
+	mu_assert_streq(arch, "arm", "section arch applied");
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1240,6 +1333,7 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
 	mu_run_test(test_core_bin_info_print_null_object);
+	mu_run_test(test_core_arch_bits_section_cache);
 	return tests_passed != tests_run;
 }
 

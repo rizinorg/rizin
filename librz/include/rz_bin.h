@@ -337,6 +337,7 @@ typedef struct rz_bin_object_t {
 	RzPVector /*<RzBinVirtualFile *>*/ *vfiles;
 	RzPVector /*<RzBinMap *>*/ *maps;
 	RzPVector /*<RzBinSection *>*/ *sections;
+	ut8 section_arch_bits_state; ///< Cached scan of non-segment sections for arch/bits overrides (0=unknown, 1=none, 2=present)
 	RzPVector /*<RzBinImport *>*/ *imports;
 	RzPVector /*<RzBinSymbol *>*/ *symbols;
 	RzPVector /*<RzBinTrycatch *>*/ *trycatch;
