@@ -5271,16 +5271,20 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 	// TODO : figure out the reason to hold a `LOOP COUNT` in type_match
 	// HtUU <addr->loop_count>
 	HtUU *loop_table = ht_uu_new();
+	RzSetS *unknown_funcs = rz_set_s_new(HT_STR_DUP);
 
 	// Iterating Reverse so that we get function in top-bottom call order
 	rz_list_foreach_prev(fcns, it, fcn) {
+		if (!fcn->bbs || rz_pvector_empty(fcn->bbs)) {
+			continue;
+		}
 		int ret = rz_core_seek(core, fcn->addr, true);
 		if (!ret) {
 			continue;
 		}
 		rz_reg_arena_poke(rreg, saved_arena);
 		rz_analysis_esil_set_pc(esil, fcn->addr);
-		rz_core_analysis_type_match(core, fcn, loop_table);
+		rz_core_analysis_type_match_cached(core, fcn, loop_table, unknown_funcs);
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
@@ -5295,6 +5299,7 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 	rz_config_hold_restore(hold);
 	rz_config_hold_free(hold);
 	free(saved_arena);
+	rz_set_s_free(unknown_funcs);
 	ht_uu_free(loop_table);
 	return true;
 }
