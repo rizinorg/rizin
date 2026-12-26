@@ -3404,6 +3404,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 
 	/* cmd */
 	SETICB("cmd.depth", 10, &cb_cmddepth, "Maximum command depth");
+	SETI("cmd.timeout", 0, "Per-command wall-clock timeout in seconds (0 to disable)");
 	SETPREF("cmd.bp", "", "Run when a breakpoint is hit");
 	SETPREF("cmd.onsyscall", "", "Run when a syscall is hit");
 	SETICB("cmd.hitinfo", 1, &cb_debug_hitinfo, "Show info when a tracepoint/breakpoint is hit");

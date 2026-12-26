@@ -915,6 +915,33 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+bool test_cmd_timeout(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core new");
+	mu_assert_eq(rz_config_get_i(core->config, "cmd.timeout"), 0, "cmd.timeout defaults to 0");
+
+	// Fast command succeeds and leaves no stale timeout/breaked state
+	rz_config_set_i(core->config, "cmd.timeout", 5);
+	mu_assert_eq(rz_core_cmd_rzshell(core, "echo ok", 0), RZ_CMD_STATUS_OK, "fast command ok");
+	mu_assert_eq(core->intr->timeout, 0, "timeout cleared after command");
+	mu_assert_false(core->intr->is_breaked, "is_breaked false after command");
+
+	// Tighter outer timeout is preserved
+	ut64 outer = rz_time_now_mono() + 100000; // 100ms
+	core->intr->timeout = outer;
+	mu_assert_eq(rz_core_cmd_rzshell(core, "echo ok", 0), RZ_CMD_STATUS_OK, "nested fast command ok");
+	mu_assert_eq(core->intr->timeout, outer, "tighter outer timeout preserved");
+	core->intr->timeout = 0;
+
+	// Overflow-guarded large value is accepted and cleared
+	rz_config_set_i(core->config, "cmd.timeout", ST64_MAX);
+	mu_assert_eq(rz_core_cmd_rzshell(core, "echo still_alive", 0), RZ_CMD_STATUS_OK, "large timeout clamped");
+	mu_assert_eq(core->intr->timeout, 0, "large timeout cleared after command");
+	rz_config_set_i(core->config, "cmd.timeout", 0);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +966,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_cmd_timeout);
 	return tests_passed != tests_run;
 }
 
