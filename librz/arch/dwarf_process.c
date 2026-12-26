@@ -1685,12 +1685,12 @@ cleanup:
 	return false;
 }
 
-static bool variable_exist_global(RzAnalysis *a, RzAnalysisDwarfVariable *v) {
+static bool variable_exist_global(RzAnalysis *a, const char *name, ut64 addr) {
 	RzAnalysisVarGlobal *existing_glob = NULL;
-	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(a, v->location->address))) {
+	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(a, addr))) {
 		return true;
 	}
-	if ((existing_glob = rz_analysis_var_global_get_byname(a, v->prefer_name))) {
+	if ((existing_glob = rz_analysis_var_global_get_byname(a, name))) {
 		return true;
 	}
 	return false;
@@ -1705,7 +1705,18 @@ static bool try_create_var_global(
 	if (!(v->type && v->location->kind == RzBinDwarfLocationKind_ADDRESS)) {
 		goto beach;
 	}
-	if (variable_exist_global(ctx->analysis, v)) {
+	ut64 addr = v->location->address;
+	RzBin *bin = ctx->analysis->binb.bin;
+	RzBinObject *obj = bin ? rz_bin_cur_object(bin) : NULL;
+	const RzBinInfo *info = obj ? rz_bin_object_get_info(obj) : NULL;
+	if (info && RZ_STR_EQ(info->bclass, "coff") && RZ_STR_EQ(info->cpu, "c55x")) {
+		// C55x DWARF data addresses count 16-bit words. Global ranges use bytes.
+		if (UT64_MUL_OVFCHK(addr, sizeof(ut16))) {
+			goto beach;
+		}
+		addr *= sizeof(ut16);
+	}
+	if (variable_exist_global(ctx->analysis, v->prefer_name, addr)) {
 		goto beach;
 	}
 
@@ -1723,7 +1734,7 @@ static bool try_create_var_global(
 	ut32 column = attr ? rz_bin_dwarf_attr_udata(attr) : UT32_MAX;
 
 	result = rz_analysis_var_global_create_with_sourceline(
-		ctx->analysis, v->prefer_name, v->type, v->location->address,
+		ctx->analysis, v->prefer_name, v->type, addr,
 		file, line, column);
 	free(file);
 
