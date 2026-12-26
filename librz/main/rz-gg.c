@@ -10,7 +10,7 @@
 
 static int usage(int v) {
 	printf("%s%s%s", Color_CYAN, "Usage: ", Color_RESET);
-	printf("rz-gg [-FOLsrxhvz] [-a arch] [-b bits] [-k os] [-o file] [-I path]\n"
+	printf("rz-gg [-FOlLsrxhvz] [-a arch] [-b bits] [-k os] [-o file] [-I path]\n"
 	       "             [-i sc] [-e enc] [-B hex] [-c k=v] [-C file] [-p pad] [-q off]\n"
 	       "             [-S string] [-f fmt] [-nN dword] [-dDw off:hex] file|f.asm|-\n");
 	if (v) {
@@ -24,12 +24,13 @@ static int usage(int v) {
 			"-d",		"off:dword"     ,"Patch dword (4 bytes) at given offset",
 			"-D",		"off:qword"     ,"Patch qword (8 bytes) at given offset",
 			"-e",		"encoder"       ,"Use specific encoder. see -L",
-			"-f",		"format"        ,"Output format (raw, c, pe, elf, mach0, python, javascript)",
+			"-f",		"format"        ,"Output format (raw, c, json, python, elf, mach0, pe, p9, wasm), see -l",
 			"-F",		""              ,"Output native format (osx=mach0, linux=elf, ..)",
 			"-h",		""              ,"Show this help",
 			"-i",		"shellcode"     ,"Include shellcode plugin, uses options. see -L",
 			"-I",		"path"          ,"Add include path",
 			"-k",		"kernel"        ,"Operating system's kernel (linux,bsd,osx,w32)",
+			"-l",		""              ,"List the output formats with the architectures and operating systems they support",
 			"-L",		""              ,"List all plugins (shellcodes and encoders)",
 			"-n",		"dword"         ,"Append 32bit number (4 bytes)",
 			"-N",		"qword"         ,"Append 64bit number (8 bytes)",
@@ -86,28 +87,205 @@ static void list(RzEgg *egg) {
 	rz_iterator_fini(&iter);
 }
 
-static bool create(const char *format, const char *arch, int bits, const ut8 *code, int codelen) {
-	bool ok = false;
+/**
+ * \brief The code to output, with the options that change how it is printed
+ */
+typedef struct {
+	const ut8 *code; ///< the assembled code
+	ut64 size; ///< size of the code
+	const char *arch; ///< the architecture of the code
+	int bits; ///< the bits of the architecture
+	bool show_str; ///< raw format: print a C string instead of hexpairs
+	bool show_hex; ///< raw format: print hexpairs
+} GgOutput;
 
+typedef struct gg_format_t GgFormat;
+
+/**
+ * \brief Prints or writes the code in one output format
+ * \param format The output format
+ * \param out The code to output
+ * \return false on failure
+ */
+typedef bool (*GgFormatOutput)(RZ_NONNULL const GgFormat *format, RZ_NONNULL const GgOutput *out);
+
+/**
+ * \brief An output format of rz-gg
+ */
+struct gg_format_t {
+	const char *name; ///< name given to -f
+	const char *const *archs; ///< supported architectures, NULL terminated; NULL for any
+	const char *const *oses; ///< supported operating systems (-k), NULL terminated; NULL for any
+	const char *plugin; ///< RzBin plugin that creates the executable, NULL for a text format
+	const char *plugin64; ///< RzBin plugin used for 64 bits, NULL when it is plugin
+	RzLangByteArrayType byte_array; ///< text formats printed with rz_lang_byte_array()
+	GgFormatOutput output; ///< function that outputs the code
+};
+
+/**
+ * \brief Prints the code as a byte array of a programming language
+ * \param format The output format, which gives the language
+ * \param out The code to output
+ * \return false when the byte array cannot be built
+ */
+static bool format_output_byte_array(RZ_NONNULL const GgFormat *format, RZ_NONNULL const GgOutput *out) {
+	char *code = rz_lang_byte_array(out->code, out->size, format->byte_array);
+	if (!code) {
+		RZ_LOG_ERROR("rz-gg: cannot print the code as %s\n", format->name);
+		return false;
+	}
+	printf("%s\n", code);
+	free(code);
+	return true;
+}
+
+/**
+ * \brief Prints the code as hexpairs, or as a C string with -z
+ * \param format The output format
+ * \param out The code to output
+ * \return true
+ */
+static bool format_output_raw(RZ_NONNULL const GgFormat *format, RZ_NONNULL const GgOutput *out) {
+	if (out->show_str) {
+		printf("\"");
+		for (ut64 i = 0; i < out->size; i++) {
+			printf("\\x%02x", out->code[i]);
+		}
+		printf("\"\n");
+	} else if (out->show_hex) {
+		for (ut64 i = 0; i < out->size; i++) {
+			printf("%02x", out->code[i]);
+		}
+		printf("\n");
+	}
+	return true;
+}
+
+/**
+ * \brief Creates an executable that runs the code, with the RzBin plugin of the format,
+ *        and writes it to the standard output
+ * \param format The output format
+ * \param out The code to output
+ * \return false when the plugin cannot create the executable or the write fails
+ */
+static bool format_output_executable(RZ_NONNULL const GgFormat *format, RZ_NONNULL const GgOutput *out) {
+	const char *plugin = out->bits == 64 && format->plugin64 ? format->plugin64 : format->plugin;
 	RzBin *bin = rz_bin_new();
+	if (!bin) {
+		return false;
+	}
 	RzBinArchOptions opts;
-	RzBuffer *b;
-	rz_bin_arch_options_init(&opts, arch, bits);
-	b = rz_bin_create(bin, format, code, codelen, NULL, 0, &opts);
+	rz_bin_arch_options_init(&opts, out->arch, out->bits);
+	RzBuffer *b = out->size <= INT_MAX ? rz_bin_create(bin, plugin, out->code, (int)out->size, NULL, 0, &opts) : NULL;
+	bool ok = false;
 	if (b) {
 		ut64 blen;
 		const ut8 *tmp = rz_buf_data(b, &blen);
-		if (write(1, tmp, blen) == blen) {
-			ok = true;
-		} else {
-			RZ_LOG_ERROR("rz-gg: rz-gg: failed to write buffer\n");
+		ok = write(1, tmp, blen) == blen;
+		if (!ok) {
+			RZ_LOG_ERROR("rz-gg: failed to write buffer\n");
 		}
 		rz_buf_free(b);
 	} else {
-		RZ_LOG_ERROR("rz-gg: cannot create binary for this format '%s'.\n", format);
+		RZ_LOG_ERROR("rz-gg: cannot create the executable (format %s, arch %s, %d bits)\n", format->name, out->arch, out->bits);
 	}
 	rz_bin_free(bin);
 	return ok;
+}
+
+static const char *const format_archs_x86_arm[] = { "x86", "arm", NULL };
+static const char *const format_archs_wasm[] = { "wasm", NULL };
+static const char *const format_oses_elf[] = { "linux", "freebsd", NULL };
+static const char *const format_oses_mach0[] = { "darwin", "osx", "macos", "ios", "watchos", NULL };
+static const char *const format_oses_pe[] = { "windows", "w32", NULL };
+static const char *const format_oses_p9[] = { "plan9", NULL };
+
+static const GgFormat gg_formats[] = {
+	// clang-format off
+	{ .name = "raw",        .output = format_output_raw },
+	{ .name = "c",          .byte_array = RZ_LANG_BYTE_ARRAY_C_CPP_BYTES, .output = format_output_byte_array },
+	{ .name = "json",       .byte_array = RZ_LANG_BYTE_ARRAY_JSON,        .output = format_output_byte_array },
+	{ .name = "javascript", .byte_array = RZ_LANG_BYTE_ARRAY_JSON,        .output = format_output_byte_array },
+	{ .name = "python",     .byte_array = RZ_LANG_BYTE_ARRAY_PYTHON,      .output = format_output_byte_array },
+	{ .name = "elf",   .archs = format_archs_x86_arm, .oses = format_oses_elf,   .plugin = "elf",   .plugin64 = "elf64",   .output = format_output_executable },
+	{ .name = "mach0", .archs = format_archs_x86_arm, .oses = format_oses_mach0, .plugin = "mach0", .plugin64 = "mach064", .output = format_output_executable },
+	{ .name = "pe",    .archs = format_archs_x86_arm, .oses = format_oses_pe,    .plugin = "pe",    .plugin64 = "pe64",    .output = format_output_executable },
+	{ .name = "p9",    .archs = format_archs_x86_arm, .oses = format_oses_p9,    .plugin = "p9",                           .output = format_output_executable },
+	{ .name = "wasm",  .archs = format_archs_wasm,                               .plugin = "wasm",                         .output = format_output_executable },
+	// clang-format on
+};
+
+/**
+ * \brief Checks whether a name is in a NULL terminated list
+ * \param list The list, NULL for any name
+ * \param name The name
+ * \return true when \p list is NULL or has \p name
+ */
+static bool format_supports(RZ_NULLABLE const char *const *list, RZ_NONNULL const char *name) {
+	if (!list) {
+		return true;
+	}
+	for (size_t i = 0; list[i]; i++) {
+		if (!strcmp(list[i], name)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Prints a NULL terminated list, comma separated
+ * \param list The list, NULL for any name
+ */
+static void format_print_list(RZ_NULLABLE const char *const *list) {
+	if (!list) {
+		printf("any");
+		return;
+	}
+	for (size_t i = 0; list[i]; i++) {
+		printf("%s%s", i ? ", " : "", list[i]);
+	}
+}
+
+/**
+ * \brief Finds the output format for the architecture and operating system
+ * \param name The name given to -f
+ * \param arch The architecture
+ * \param os The operating system
+ * \return The format, or NULL when it is unknown or does not support \p arch or \p os
+ */
+static const GgFormat *format_find(RZ_NONNULL const char *name, RZ_NONNULL const char *arch, RZ_NONNULL const char *os) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(gg_formats); i++) {
+		const GgFormat *format = &gg_formats[i];
+		if (strcmp(format->name, name)) {
+			continue;
+		}
+		if (!format_supports(format->archs, arch)) {
+			RZ_LOG_ERROR("rz-gg: the %s format does not support the %s architecture\n", name, arch);
+			return NULL;
+		}
+		if (!format_supports(format->oses, os)) {
+			RZ_LOG_ERROR("rz-gg: the %s format does not support the %s operating system (use -k)\n", name, os);
+			return NULL;
+		}
+		return format;
+	}
+	RZ_LOG_ERROR("rz-gg: unknown output format (%s), see -l\n", name);
+	return NULL;
+}
+
+/**
+ * \brief Prints the output formats with the architectures and operating systems they support
+ */
+static void format_list(void) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(gg_formats); i++) {
+		const GgFormat *format = &gg_formats[i];
+		printf("%-10s  arch: ", format->name);
+		format_print_list(format->archs);
+		printf("  os: ");
+		format_print_list(format->oses);
+		printf("\n");
+	}
 }
 
 static int openfile(const char *f, int x) {
@@ -163,11 +341,11 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 	const char *ofile = NULL;
 	int ofileauto = 0;
 	RzBuffer *b;
-	int c, i, fd = -1;
+	int c, fd = -1;
 	RzEgg *egg = rz_egg_new();
 
 	RzGetopt opt;
-	rz_getopt_init(&opt, argc, argv, "n:N:he:a:b:f:o:sVxXrk:FOI:Li:c:p:P:B:C:vd:D:w:zq:S:");
+	rz_getopt_init(&opt, argc, argv, "n:N:he:a:b:f:o:sVxXrk:FOI:Lli:c:p:P:B:C:vd:D:w:zq:S:");
 	while ((c = rz_getopt_next(&opt)) != -1) {
 		switch (c) {
 		case 'a':
@@ -318,6 +496,11 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 			rz_egg_free(egg);
 			free(sequence);
 			return 0;
+		case 'l':
+			format_list();
+			rz_egg_free(egg);
+			free(sequence);
+			return 0;
 		case 'h':
 			rz_egg_free(egg);
 			free(sequence);
@@ -351,12 +534,9 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 		file = argv[opt.ind];
 	}
 
-	if (bits == 64) {
-		if (!strcmp(format, "mach0")) {
-			format = "mach064";
-		} else if (!strcmp(format, "elf")) {
-			format = "elf64";
-		}
+	const GgFormat *output_format = format_find(format, arch, os);
+	if (!output_format) {
+		goto fail;
 	}
 
 	// catch this first
@@ -552,55 +732,17 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 				goto fail;
 			}
 		} else {
-			if (!format) {
-				RZ_LOG_ERROR("rz-gg: no format specified\n");
-				goto fail;
-			}
-			char *code = NULL;
-			ut64 tmpsz;
-			const ut8 *tmp = rz_buf_data(b, &tmpsz);
-			switch (*format) {
-			case 'c':
-				code = rz_lang_byte_array(tmp, tmpsz, RZ_LANG_BYTE_ARRAY_C_CPP_BYTES);
-				printf("%s\n", code);
-				free(code);
-				break;
-			case 'j': // json
-				code = rz_lang_byte_array(tmp, tmpsz, RZ_LANG_BYTE_ARRAY_JSON);
-				printf("%s\n", code);
-				free(code);
-				break;
-			case 'r':
-				if (show_str) {
-					printf("\"");
-					for (i = 0; i < tmpsz; i++) {
-						printf("\\x%02x", tmp[i]);
-					}
-					printf("\"\n");
-				} else if (show_hex) {
-					rz_buf_seek(b, 0, RZ_BUF_SET);
-					for (i = 0; i < tmpsz; i++) {
-						printf("%02x", tmp[i]);
-					}
-					printf("\n");
-				} // else show_raw is_above()
-				break;
-			case 'p': // PE
-				if (strlen(format) >= 2 && format[1] == 'y') { // Python
-					code = rz_lang_byte_array(tmp, tmpsz, RZ_LANG_BYTE_ARRAY_PYTHON);
-					printf("%s\n", code);
-					free(code);
-				}
-				break;
-			case 'e': // ELF
-			case 'm': // MACH0
-				if (!create(format, arch, bits, tmp, tmpsz)) {
-					RZ_LOG_ERROR("rz-gg: error in creating binary\n");
-					goto fail;
-				}
-				break;
-			default:
-				RZ_LOG_ERROR("rz-gg: unknown executable format (%s)\n", format);
+			ut64 size = 0;
+			const ut8 *code = rz_buf_data(b, &size);
+			GgOutput out = {
+				.code = code,
+				.size = size,
+				.arch = arch,
+				.bits = bits,
+				.show_str = show_str,
+				.show_hex = show_hex,
+			};
+			if (!output_format->output(output_format, &out)) {
 				goto fail;
 			}
 		}

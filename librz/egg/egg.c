@@ -138,6 +138,7 @@ RZ_API void rz_egg_free(RzEgg *egg) {
 	ht_sp_free(egg->plugins);
 	rz_list_free(egg->patches);
 	rz_egg_lang_free(egg);
+	free(egg->asm_arch);
 	free(egg);
 }
 
@@ -154,10 +155,22 @@ RZ_API void rz_egg_reset(RzEgg *egg) {
 	rz_list_purge(egg->patches);
 }
 
-RZ_API bool rz_egg_setup(RzEgg *egg, const char *arch, int bits, int endian, const char *os) {
+/**
+ * \brief Sets the architecture, bits, endianness and OS the egg is built for
+ * \param egg The egg
+ * \param arch The architecture
+ * \param bits The bits of the architecture
+ * \param endian The endianness, true for big endian
+ * \param os The operating system, NULL for the default one
+ * \return false when there is no emitter for \p arch: the egg language cannot be
+ *         compiled, but raw bytes are still assembled with the rz_asm plugin of \p arch
+ */
+RZ_API bool rz_egg_setup(RZ_NONNULL RzEgg *egg, RZ_NONNULL const char *arch, int bits, int endian, RZ_NULLABLE const char *os) {
 	const char *asmcpu = NULL; // TODO
 	egg_emit_fini(egg);
 	egg->remit = NULL;
+	free(egg->asm_arch);
+	egg->asm_arch = rz_str_dup(arch);
 
 	egg->os = os ? rz_str_djb2_hash(os) : RZ_EGG_OS_DEFAULT;
 	if (!strcmp(arch, "x86")) {
@@ -203,6 +216,9 @@ RZ_API bool rz_egg_setup(RzEgg *egg, const char *arch, int bits, int endian, con
 		egg->bits = bits;
 		egg->endian = endian;
 	} else {
+		// no emitter: only raw bytes can be assembled, with the rz_asm plugin of the arch
+		egg->bits = bits;
+		egg->endian = endian;
 		return false;
 	}
 
@@ -243,7 +259,14 @@ RZ_API void rz_egg_load(RzEgg *egg, const char *code, int format) {
 	}
 }
 
-RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file) {
+/**
+ * \brief Resets the egg and loads a source file, by its extension
+ * \param egg The egg
+ * \param file The file: .c is compiled to a shellcode, .s, .S and .asm are assembly
+ *        (.S is not preprocessed), anything else is egg language
+ * \return false when the file cannot be compiled or read
+ */
+RZ_API bool rz_egg_load_file(RZ_NONNULL RzEgg *egg, RZ_NONNULL const char *file) {
 	rz_return_val_if_fail(file, false);
 	// We have to reset the RzEgg state first
 	rz_egg_reset(egg);
@@ -271,7 +294,7 @@ RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file) {
 		free(buf);
 	} else {
 		int fmt;
-		if (rz_str_endswith(file, ".s") || rz_str_endswith(file, ".asm")) {
+		if (rz_str_endswith(file, ".s") || rz_str_endswith(file, ".S") || rz_str_endswith(file, ".asm")) {
 			fmt = 'a';
 		} else {
 			fmt = 0;
@@ -367,7 +390,16 @@ RZ_API void rz_egg_printf(RzEgg *egg, const char *fmt, ...) {
 	rz_strbuf_fini(&sb);
 }
 
-RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
+/**
+ * \brief Assembles the code of the egg and appends it to its binary
+ * \param egg The egg
+ * \param asm_list Pairs of emitter arch and assembler name, NULL terminated; can be NULL
+ * \return false when the assembler fails
+ *
+ * Without an emitter for the arch (see rz_egg_setup()) the rz_asm plugin of the arch is
+ * used, so raw bytes added with rz_egg_raw() are kept.
+ */
+RZ_API bool rz_egg_assemble_asm(RZ_NONNULL RzEgg *egg, RZ_NULLABLE char **asm_list) {
 	RzAssemblerOutput *asmcode = NULL;
 	char *code = NULL;
 	char *asm_name = NULL;
@@ -376,7 +408,7 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 		char **asm_;
 
 		for (asm_ = asm_list; *asm_; asm_ += 2) {
-			if (!strcmp(egg->remit->arch, asm_[0])) {
+			if (egg->remit && !strcmp(egg->remit->arch, asm_[0])) {
 				asm_name = asm_[1];
 				break;
 			}
@@ -387,6 +419,10 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 			asm_name = "x86.nz";
 		} else if (egg->remit == &emit_arm) {
 			asm_name = "arm";
+		} else if (!egg->remit) {
+			// no emitter for the arch: the buffer only has directives such as the
+			// .hex of the raw bytes, which its rz_asm plugin can assemble
+			asm_name = egg->asm_arch;
 		}
 	}
 	if (asm_name) {

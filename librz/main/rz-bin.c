@@ -149,7 +149,7 @@ static int rzbin_show_help(int v) {
 			"-B",           "addr",         "Override base address (pie bins)",
 			"-c",           "",             "List classes",
 			"-cc",          "",             "List classes in header format",
-			"-C",           "fmt:C:D",      "Create [elf,mach0,pe] with Code and Data hexpairs (see -a)",
+			"-C",           "fmt:C:D",      "Create [elf,elf64,mach0,mach064,pe,pe64,cgc,p9,menuet,wasm] with Code and Data hexpairs (see -a)",
 			"-d",           "",             "Show debug/dwarf information",
 			"-dd",          "",             "Load debug/dwarf information from debuginfod server",
 			"-D",           "lang name",    "Demangle symbol name (-D all for bin.demangle=true)",

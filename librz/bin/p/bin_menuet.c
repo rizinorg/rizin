@@ -5,277 +5,176 @@
 #include <rz_util.h>
 #include <rz_lib.h>
 #include <rz_bin.h>
-
-#define MENUET_VERSION(x) x[7]
-
-// db      'MENUET00'           ; 8 byte id
-// dd      38                   ; required os
-// dd      START                ; program start
-// dd      I_END                ; image size
-// dd      0x100000             ; reguired amount of memory
-// dd      0x00000000           ; reserved=no extended header
-
-// org     0x0
-// db      'MENUET01'              ; 8 byte id
-// dd      1                       ; header version
-// dd      START                   ; program start
-// dd      I_END                   ; program image size
-// dd      0x1000                  ; required amount of memory
-// dd      0x1000                  ; esp
-// dd      0, 0                    ; no parameters, no path
-
-//  0 db 'MENUET02'
-//  8 dd 0x01
-// 12 dd __start
-// 16 dd __iend
-// 20 dd __bssend
-// 24 dd __stack
-// 28 dd __cmdline
-// 32 dd __pgmname
-// 36 dd 0x0; tls map
-// 40 dd __idata_start; секция .import
-// 44 dd __idata_end
-// 48 dd main
-
-// db 'MENUET02'
-// dd 1
-// dd start
-// dd i_end
-// dd mem
-// dd mem
-// dd cmdline
-// dd path
-// dd 0
+#include "../format/menuet/menuet.h"
 
 static bool check_buffer(RzBuffer *b) {
-	ut8 buf[8];
-	if (rz_buf_read_at(b, 0, buf, sizeof(buf)) != sizeof(buf)) {
-		return false;
-	}
-	if (rz_buf_size(b) >= 32 && !memcmp(buf, "MENUET0", 7)) {
-		switch (buf[7]) {
-		case '0':
-		case '1':
-		case '2':
-			return true;
-		}
-		RZ_LOG_ERROR("Unsupported MENUET version header\n");
-	}
-	return false;
+	return menuet_check_buffer(b);
 }
 
 static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {
-	return check_buffer(b);
+	MenuetObj *menuet = menuet_new_buf(b);
+	if (!menuet) {
+		return false;
+	}
+	obj->bin_obj = menuet;
+	return true;
+}
+
+static void destroy(RzBinFile *bf) {
+	menuet_free(bf->o->bin_obj);
+}
+
+/**
+ * \brief Gets the decoded executable of the file
+ * \param bf The file
+ * \return The executable, or NULL when the file was not loaded
+ */
+static const MenuetObj *menuet_obj(RZ_NULLABLE RzBinFile *bf) {
+	return bf && bf->o ? bf->o->bin_obj : NULL;
+}
+
+/**
+ * \brief Computes the size of the image that the file has
+ * \param menuet The executable
+ * \return The end of the image, bounded by the size of the file
+ */
+static ut64 menuet_image_size(RZ_NONNULL const MenuetObj *menuet) {
+	return RZ_MIN((ut64)menuet->header.image_end, menuet->file_size);
+}
+
+/**
+ * \brief Computes the size of the program in memory
+ * \param menuet The executable
+ * \return The memory size, at least the end of the image
+ */
+static ut64 menuet_memory_size(RZ_NONNULL const MenuetObj *menuet) {
+	return RZ_MAX(menuet->header.memory_size, menuet->header.image_end);
 }
 
 static ut64 baddr(RzBinFile *bf) {
-	return 0; // 0x800000;
+	return 0;
 }
 
-static ut64 menuetEntry(const ut8 *buf, int buf_size) {
-	switch (MENUET_VERSION(buf)) {
-	case '0': return rz_read_ble32(buf + 12, false);
-	case '1': return rz_read_ble32(buf + 12, false);
-	case '2': return rz_read_ble32(buf + 44, false);
-	}
-	return UT64_MAX;
-}
-
-typedef struct {
-	ut8 magic[8];
-	ut8 version_char;
-	ut32 header_version;
-	ut32 program_start;
-	ut32 image_size;
-	ut32 memory_size;
-	ut32 field_24;
-	ut32 field_28;
-	ut32 field_32;
-	ut32 tls_map;
-	ut32 import_start;
-	ut32 import_end;
-	ut32 entry_point;
-	bool truncated_v2;
-} MenuetHeader;
-
-static bool menuet_parse_header(RzBuffer *buf, MenuetHeader *hdr) {
-	rz_return_val_if_fail(buf && hdr, false);
-	const ut64 sz = rz_buf_size(buf);
-	if (sz < 32) {
-		return false;
-	}
-	memset(hdr, 0, sizeof(*hdr));
-
-	ut64 off = 0;
-	if (!rz_buf_read_offset(buf, &off, hdr->magic, sizeof(hdr->magic)) ||
-		memcmp(hdr->magic, "MENUET0", 7) ||
-		!rz_buf_read_le32_offset(buf, &off, &hdr->header_version) ||
-		!rz_buf_read_le32_offset(buf, &off, &hdr->program_start) ||
-		!rz_buf_read_le32_offset(buf, &off, &hdr->image_size) ||
-		!rz_buf_read_le32_offset(buf, &off, &hdr->memory_size) ||
-		!rz_buf_read_le32_offset(buf, &off, &hdr->field_24)) {
-		return false;
-	}
-
-	hdr->version_char = MENUET_VERSION(hdr->magic);
-	if (hdr->version_char == '0') {
-		return true;
-	}
-
-	if (!rz_buf_read_le32_offset(buf, &off, &hdr->field_28) ||
-		!rz_buf_read_le32_offset(buf, &off, &hdr->field_32)) {
-		return false;
-	}
-
-	if (hdr->version_char == '1') {
-		return true;
-	}
-
-	if (hdr->version_char != '2') {
-		return false;
-	}
-
-	if (sz < 52) {
-		hdr->truncated_v2 = true;
-		return true;
-	}
-
-	return rz_buf_read_le32_offset(buf, &off, &hdr->tls_map) &&
-		rz_buf_read_le32_offset(buf, &off, &hdr->import_start) &&
-		rz_buf_read_le32_offset(buf, &off, &hdr->import_end) &&
-		rz_buf_read_le32_offset(buf, &off, &hdr->entry_point);
-}
-
-static RzStructuredData *menuet_structure(RzBinFile *bf) {
-	rz_return_val_if_fail(bf && bf->buf, NULL);
-
-	MenuetHeader hdr;
-	if (!menuet_parse_header(bf->buf, &hdr)) {
-		return NULL;
-	}
-
-	RzStructuredData *info = rz_structured_data_new_map();
-	if (!info) {
-		return NULL;
-	}
-	RzStructuredData *menuet = rz_structured_data_map_add_map(info, "menuet");
-	if (!menuet) {
-		rz_structured_data_free(info);
-		return NULL;
-	}
-
-	const ut8 version_char = hdr.version_char;
-	const ut64 version = (version_char >= '0' && version_char <= '9') ? (ut64)(version_char - '0') : UT64_MAX;
-	rz_structured_data_map_add_bytes(menuet, "magic", hdr.magic, sizeof(hdr.magic), RZ_STRUCTURED_DATA_FORMAT_HEXDUMP);
-	if (version != UT64_MAX) {
-		rz_structured_data_map_add_unsigned(menuet, "version", version, false);
-	}
-
-	rz_structured_data_map_add_unsigned(menuet, "program_start", hdr.program_start, true);
-	rz_structured_data_map_add_unsigned(menuet, "image_size", hdr.image_size, true);
-	rz_structured_data_map_add_unsigned(menuet, "memory_size", hdr.memory_size, true);
-
-	switch (version_char) {
-	case '0':
-		rz_structured_data_map_add_unsigned(menuet, "required_os", hdr.header_version, false);
-		rz_structured_data_map_add_unsigned(menuet, "reserved", hdr.field_24, true);
-		break;
-	case '1':
-		rz_structured_data_map_add_unsigned(menuet, "header_version", hdr.header_version, false);
-		rz_structured_data_map_add_unsigned(menuet, "stack_pointer", hdr.field_24, true);
-		rz_structured_data_map_add_unsigned(menuet, "parameters", hdr.field_28, true);
-		rz_structured_data_map_add_unsigned(menuet, "path", hdr.field_32, true);
-		break;
-	case '2':
-		if (hdr.truncated_v2) {
-			rz_structured_data_map_add_boolean(menuet, "truncated", true);
-			break;
-		}
-		rz_structured_data_map_add_unsigned(menuet, "header_version", hdr.header_version, false);
-		rz_structured_data_map_add_unsigned(menuet, "stack_pointer", hdr.field_24, true);
-		rz_structured_data_map_add_unsigned(menuet, "cmdline", hdr.field_28, true);
-		rz_structured_data_map_add_unsigned(menuet, "path", hdr.field_32, true);
-		rz_structured_data_map_add_unsigned(menuet, "tls_map", hdr.tls_map, true);
-		rz_structured_data_map_add_unsigned(menuet, "import_start", hdr.import_start, true);
-		rz_structured_data_map_add_unsigned(menuet, "import_end", hdr.import_end, true);
-		rz_structured_data_map_add_unsigned(menuet, "entry_point", hdr.entry_point, true);
-		break;
-	default:
-		rz_structured_data_map_add_boolean(menuet, "unknown_version", true);
-		break;
-	}
-
-	return info;
+static ut64 size(RzBinFile *bf) {
+	const MenuetObj *menuet = menuet_obj(bf);
+	return menuet ? menuet->header.image_end : 0;
 }
 
 static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
-	RzPVector *ret;
-	ut8 buf[64] = { 0 };
-	RzBinAddr *ptr = NULL;
-	const int buf_size = RZ_MIN(sizeof(buf), rz_buf_size(bf->buf));
+	const MenuetObj *menuet = menuet_obj(bf);
+	if (!menuet) {
+		return NULL;
+	}
+	RzPVector *ret = rz_pvector_new(free);
+	if (!ret) {
+		return NULL;
+	}
+	RzBinAddr *addr = RZ_NEW0(RzBinAddr);
+	if (!addr || !rz_pvector_push(ret, addr)) {
+		free(addr);
+		rz_pvector_free(ret);
+		return NULL;
+	}
+	// the program is linked at 0, so the addresses are the offsets in the image
+	ut64 entry = menuet->header.program_start;
+	addr->vaddr = entry;
+	addr->paddr = entry < menuet_image_size(menuet) ? entry : UT64_MAX;
+	addr->type = RZ_BIN_ENTRY_TYPE_PROGRAM;
+	return ret;
+}
 
-	rz_buf_read_at(bf->buf, 0, buf, buf_size);
-	ut64 entry = menuetEntry(buf, buf_size);
-	if (entry == UT64_MAX) {
+static RzPVector /*<RzBinMap *>*/ *maps(RzBinFile *bf) {
+	const MenuetObj *menuet = menuet_obj(bf);
+	if (!menuet) {
 		return NULL;
 	}
-	if (!(ret = rz_pvector_new(free))) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
+	if (!ret) {
 		return NULL;
 	}
-	if ((ptr = RZ_NEW0(RzBinAddr))) {
-		ptr->paddr = rz_read_ble32(buf + 12, false);
-		ptr->vaddr = ptr->paddr + baddr(bf);
-		rz_pvector_push(ret, ptr);
+	RzBinMap *map = RZ_NEW0(RzBinMap);
+	if (!map) {
+		rz_pvector_free(ret);
+		return NULL;
+	}
+	// the image is loaded at 0 and the rest of the memory is zero filled
+	map->name = rz_str_dup("image");
+	map->paddr = 0;
+	map->psize = menuet_image_size(menuet);
+	map->vaddr = 0;
+	map->vsize = menuet_memory_size(menuet);
+	map->perm = RZ_PERM_RWX;
+	if (!map->name || !rz_pvector_push(ret, map)) {
+		rz_bin_map_free(map);
+		rz_pvector_free(ret);
+		return NULL;
 	}
 	return ret;
 }
 
+/**
+ * \brief Appends a section
+ * \param ret The sections
+ * \param name The name of the section
+ * \param paddr The offset in the file
+ * \param size The size in the file
+ * \param vaddr The virtual address
+ * \param vsize The size in memory
+ * \param perm The permissions, RZ_PERM_*
+ * \param is_segment true for the loaded image, false for a section
+ * \return false when the allocation fails
+ */
+static bool add_section(RZ_NONNULL RzPVector /*<RzBinSection *>*/ *ret, RZ_NONNULL const char *name, ut64 paddr, ut64 size, ut64 vaddr, ut64 vsize, ut32 perm, bool is_segment) {
+	RzBinSection *section = RZ_NEW0(RzBinSection);
+	if (!section) {
+		return false;
+	}
+	section->name = rz_str_dup(name);
+	section->paddr = paddr;
+	section->size = size;
+	section->vaddr = vaddr;
+	section->vsize = vsize;
+	section->perm = perm;
+	section->is_segment = is_segment;
+	if (!section->name || !rz_pvector_push(ret, section)) {
+		rz_bin_section_free(section);
+		return false;
+	}
+	return true;
+}
+
 static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
-	RzPVector *ret = NULL;
-	RzBinSection *ptr = NULL;
-	ut8 buf[64] = { 0 };
-	const int buf_size = RZ_MIN(sizeof(buf), rz_buf_size(bf->buf));
-
-	rz_buf_read_at(bf->buf, 0, buf, buf_size);
-	if (!bf->o->info) {
+	const MenuetObj *menuet = menuet_obj(bf);
+	if (!menuet) {
 		return NULL;
 	}
-
-	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	if (!ret) {
 		return NULL;
 	}
-	// add text segment
-	if (!(ptr = RZ_NEW0(RzBinSection))) {
-		return ret;
+	const MenuetHeader *hdr = &menuet->header;
+	ut64 image_size = menuet_image_size(menuet);
+	ut64 memory_size = menuet_memory_size(menuet);
+	ut64 header_size = RZ_MIN(menuet->header_size, image_size);
+	ut64 text_size = image_size - header_size;
+	ut64 bss_size = memory_size - hdr->image_end;
+	// MENUET02: the import table, when it is inside the image
+	bool has_idata = menuet->version == 2 && hdr->import_start < hdr->import_end && hdr->import_end <= image_size;
+	if (!add_section(ret, "image", 0, image_size, 0, memory_size, RZ_PERM_RWX, true) ||
+		!add_section(ret, "header", 0, header_size, 0, header_size, RZ_PERM_R, false) ||
+		(text_size && !add_section(ret, "text", header_size, text_size, header_size, text_size, RZ_PERM_RWX, false)) ||
+		(bss_size && !add_section(ret, "bss", 0, 0, hdr->image_end, bss_size, RZ_PERM_RW, false)) ||
+		(has_idata && !add_section(ret, "idata", hdr->import_start, hdr->import_end - hdr->import_start, hdr->import_start, hdr->import_end - hdr->import_start, RZ_PERM_R, false))) {
+		rz_pvector_free(ret);
+		return NULL;
 	}
-	ptr->name = rz_str_dup("text");
-	ptr->size = rz_read_ble32(buf + 16, false);
-	ptr->vsize = ptr->size + (ptr->size % 4096);
-	ptr->paddr = rz_read_ble32(buf + 12, false);
-	ptr->vaddr = ptr->paddr + baddr(bf);
-	ptr->perm = RZ_PERM_RX; // r-x
-	rz_pvector_push(ret, ptr);
-
-	if (MENUET_VERSION(buf)) {
-		/* add data section */
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("idata");
-		const ut32 idata_start = rz_read_ble32(buf + 40, false);
-		const ut32 idata_end = rz_read_ble32(buf + 44, false);
-		ptr->size = idata_end - idata_start;
-		ptr->vsize = ptr->size + (ptr->size % 4096);
-		ptr->paddr = rz_read_ble32(buf + 40, false);
-		ptr->vaddr = ptr->paddr + baddr(bf);
-		ptr->perm = RZ_PERM_R; // r--
-		rz_pvector_push(ret, ptr);
-	}
-
 	return ret;
 }
 
 static RzBinInfo *info(RzBinFile *bf) {
+	if (!menuet_obj(bf)) {
+		return NULL;
+	}
 	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
 	if (!ret) {
 		return NULL;
@@ -295,32 +194,58 @@ static RzBinInfo *info(RzBinFile *bf) {
 	return ret;
 }
 
-static ut64 size(RzBinFile *bf) {
-	ut8 buf[4] = { 0 };
-	if (!bf->o->info) {
-		bf->o->info = info(bf);
+/**
+ * \brief Builds the header of the file for iH
+ * \param bf The file
+ * \return The header fields, or NULL on failure
+ */
+static RzStructuredData *menuet_structure(RzBinFile *bf) {
+	const MenuetObj *menuet = menuet_obj(bf);
+	if (!menuet) {
+		return NULL;
 	}
-	if (!bf->o->info) {
-		return 0;
+	RzStructuredData *info = rz_structured_data_new_map();
+	if (!info) {
+		return NULL;
 	}
-	rz_buf_read_at(bf->buf, 16, buf, 4);
-	return (ut64)rz_read_ble32(buf, false);
-}
-
-/* inspired in http://www.phreedom.org/solar/code/tinype/tiny.97/tiny.asm */
-static RzBuffer *create(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
-#define B(x, y) rz_buf_append_bytes(buf, (const ut8 *)(x), y)
-#define D(x)    rz_buf_append_ut32(buf, x)
-	B("MENUET01", 8);
-	D(1); // header version
-	D(32); // program start
-	D(0x1000); // program image size
-	D(0x1000); // ESP
-	D(0); // no parameters
-	D(0); // no path
-	B(code, codelen);
-	return buf;
+	RzStructuredData *map = rz_structured_data_map_add_map(info, "menuet");
+	if (!map) {
+		rz_structured_data_free(info);
+		return NULL;
+	}
+	const MenuetHeader *hdr = &menuet->header;
+	rz_structured_data_map_add_bytes(map, "magic", hdr->magic, sizeof(hdr->magic), RZ_STRUCTURED_DATA_FORMAT_HEXDUMP);
+	rz_structured_data_map_add_unsigned(map, "version", menuet->version, false);
+	rz_structured_data_map_add_unsigned(map, "program_start", hdr->program_start, true);
+	rz_structured_data_map_add_unsigned(map, "image_size", hdr->image_end, true);
+	rz_structured_data_map_add_unsigned(map, "memory_size", hdr->memory_size, true);
+	switch (menuet->version) {
+	case 0:
+		rz_structured_data_map_add_unsigned(map, "required_os", hdr->header_version, false);
+		rz_structured_data_map_add_unsigned(map, "reserved", hdr->stack_pointer, true);
+		break;
+	case 1:
+		rz_structured_data_map_add_unsigned(map, "header_version", hdr->header_version, false);
+		rz_structured_data_map_add_unsigned(map, "stack_pointer", hdr->stack_pointer, true);
+		rz_structured_data_map_add_unsigned(map, "parameters", hdr->cmdline, true);
+		rz_structured_data_map_add_unsigned(map, "path", hdr->path, true);
+		break;
+	default:
+		rz_structured_data_map_add_unsigned(map, "header_version", hdr->header_version, false);
+		rz_structured_data_map_add_unsigned(map, "stack_pointer", hdr->stack_pointer, true);
+		rz_structured_data_map_add_unsigned(map, "cmdline", hdr->cmdline, true);
+		rz_structured_data_map_add_unsigned(map, "path", hdr->path, true);
+		if (menuet->truncated) {
+			rz_structured_data_map_add_boolean(map, "truncated", true);
+			break;
+		}
+		rz_structured_data_map_add_unsigned(map, "tls_map", hdr->tls_map, true);
+		rz_structured_data_map_add_unsigned(map, "import_start", hdr->import_start, true);
+		rz_structured_data_map_add_unsigned(map, "import_end", hdr->import_end, true);
+		rz_structured_data_map_add_unsigned(map, "entry_point", hdr->entry_point, true);
+		break;
+	}
+	return info;
 }
 
 RzBinPlugin rz_bin_plugin_menuet = {
@@ -330,14 +255,15 @@ RzBinPlugin rz_bin_plugin_menuet = {
 	.author = "pancake",
 	.load_buffer = &load_buffer,
 	.size = &size,
+	.destroy = &destroy,
 	.check_buffer = &check_buffer,
 	.baddr = &baddr,
 	.entries = &entries,
-	.maps = &rz_bin_maps_of_file_sections,
+	.maps = &maps,
 	.sections = &sections,
 	.info = &info,
 	.bin_structure = &menuet_structure,
-	.create = &create,
+	.create = &menuet_create,
 };
 
 #ifndef RZ_PLUGIN_INCORE

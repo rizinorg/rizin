@@ -66,18 +66,26 @@ void luajit_free_upval_info(LuaJITUpValue *up_val_entry) {
 /* Parsing Section */
 
 /**
- * \brief Checks the ULEB128 read was malformed or not.
+ * \brief Reads an unsigned LEB128 value at the offset and moves the offset past it
  *
- * \param val The number of bytes read of ULEB128 encoded value.
+ * \param buf The buffer.
+ * \param offset The offset of the value; not modified on failure.
+ * \param value The decoded value.
+ * \param len The number of bytes of the value; can be NULL.
  *
- * \return Returns true if malformed ULEB128 else false.
+ * \return Returns true on success, false (with an error log) when the value is malformed.
  */
-RZ_IPI bool check_malformed_ULEB128(int val) {
-	if (val == -1) {
-		RZ_LOG_ERROR("malformed ULEB128\n");
-		return true;
+RZ_IPI bool luajit_read_uleb128(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT ut64 *value, RZ_NULLABLE RZ_OUT ut64 *len) {
+	rz_return_val_if_fail(buf && offset && value, false);
+	ut64 start = *offset;
+	if (!rz_buf_read_uleb128_offset(buf, offset, value)) {
+		RZ_LOG_ERROR("luajit: malformed ULEB128 at 0x%" PFMT64x "\n", start);
+		return false;
 	}
-	return false;
+	if (len) {
+		*len = *offset - start;
+	}
+	return true;
 }
 
 /**

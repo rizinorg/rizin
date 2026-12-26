@@ -30,14 +30,19 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
  * \return The assemble status.
  */
 static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
-	ut8 buffer[32] = { 0 };
-	int len = wasm_asm(buf, buffer, sizeof(buffer));
-	if (len < 1) {
-		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
+	RzBuffer *b = rz_buf_new_empty(0);
+	if (!b) {
+		return RZ_ASM_ASSEMBLE_INTERNAL_ERROR;
 	}
-	rz_strbuf_setbin(&op->buf, buffer, len);
-	op->size = len;
-	return RZ_ASM_ASSEMBLE_OK;
+	RzAsmAssembleStatus status = wasm_asm(buf, b, error);
+	if (status == RZ_ASM_ASSEMBLE_OK) {
+		ut64 size = 0;
+		const ut8 *bytes = rz_buf_data(b, &size);
+		rz_strbuf_setbin(&op->buf, bytes, size);
+		op->size = size;
+	}
+	rz_buf_free(b);
+	return status;
 }
 
 RzAsmPlugin rz_asm_plugin_wasm = {

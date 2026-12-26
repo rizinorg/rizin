@@ -462,6 +462,7 @@ struct MACH0_(obj_t) {
 RZ_IPI void MACH0_(opts_set_default)(RZ_NONNULL RZ_OUT struct MACH0_(opts_t) * options);
 RZ_IPI RZ_OWN struct MACH0_(obj_t) * MACH0_(new_buf)(RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_BORROW RZ_NULLABLE struct MACH0_(opts_t) * options);
 RZ_IPI void MACH0_(mach0_free)(RZ_OWN RZ_NULLABLE struct MACH0_(obj_t) * mo);
+RZ_IPI RZ_OWN RzBuffer *MACH0_(mach0_create)(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
 RZ_IPI RZ_OWN struct section_t *MACH0_(get_sections)(RZ_BORROW RZ_NONNULL const struct MACH0_(obj_t) * bin);
 RZ_IPI RZ_OWN char *MACH0_(section_type_to_string)(ut64 type);
 RZ_IPI RZ_OWN RzList /*<char *>*/ *MACH0_(section_flag_to_rzlist)(ut64 flag);

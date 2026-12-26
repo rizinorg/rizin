@@ -434,46 +434,560 @@ static WasmOpDef opcodes_simd[256] = {
 };
 
 #ifndef WASM_NO_ASM
-// assembles the given line of wasm assembly.
-RZ_IPI int wasm_asm(const char *str, unsigned char *buf, int buf_len) {
-	int i = 0, len = 0;
-	char tmp[256];
-	WasmOpDef *opdef = NULL;
-	while ((i < sizeof(tmp) - 1) && str[i] && str[i] != ' ') {
-		tmp[i] = str[i];
-		i++;
+/**
+ * \brief The operands of an instruction, as wasm_dis() prints them
+ */
+typedef enum {
+	WASM_ASM_NONE = 0, ///< no operands
+	WASM_ASM_BLOCKTYPE, ///< nothing for an empty block, or "(result <valtype>)"
+	WASM_ASM_U32, ///< an index or a depth
+	WASM_ASM_BRTABLE, ///< brtable: the count of labels, then count + 1 labels
+	WASM_ASM_BRTABLE_SPEC, ///< br_table: the labels, the last one is the default
+	WASM_ASM_CALLINDIRECT, ///< the type index, then the reserved table byte (0 when missing)
+	WASM_ASM_MEMARG, ///< the alignment flags, then the offset
+	WASM_ASM_RESERVED, ///< the reserved memory byte (0 when missing)
+	WASM_ASM_I32, ///< a 32-bit integer
+	WASM_ASM_I64, ///< a 64-bit integer
+	WASM_ASM_F32, ///< a 32-bit float
+	WASM_ASM_F64, ///< a 64-bit float
+	WASM_ASM_SIMD_MEMARG, ///< "o:<n> a:2^<n>"
+	WASM_ASM_V128, ///< 16 bytes in hex
+	WASM_ASM_LANE, ///< a lane index
+} WasmAsmOperands;
+
+/**
+ * \brief An instruction name of the WebAssembly specification that the opcode tables
+ *        name in an older way
+ */
+typedef struct {
+	const char *name; ///< name in the specification
+	const char *table_name; ///< name in the opcode tables
+	WasmAsmOperands operands; ///< operands, when they differ from the ones of table_name
+} WasmAsmAlias;
+
+static const WasmAsmAlias wasm_asm_aliases[] = {
+	{ "local.get", "get_local", WASM_ASM_NONE },
+	{ "local.set", "set_local", WASM_ASM_NONE },
+	{ "local.tee", "tee_local", WASM_ASM_NONE },
+	{ "global.get", "get_global", WASM_ASM_NONE },
+	{ "global.set", "set_global", WASM_ASM_NONE },
+	{ "memory.size", "current_memory", WASM_ASM_NONE },
+	{ "memory.grow", "grow_memory", WASM_ASM_NONE },
+	{ "br_table", "brtable", WASM_ASM_BRTABLE_SPEC },
+};
+
+/**
+ * \brief Gives the operands of a core instruction
+ * \param id The opcode
+ * \return The operands
+ */
+static WasmAsmOperands wasm_asm_core_operands(ut8 id) {
+	switch (id) {
+	case WASM_OP_BLOCK:
+	case WASM_OP_LOOP:
+	case WASM_OP_IF:
+		return WASM_ASM_BLOCKTYPE;
+	case WASM_OP_BR:
+	case WASM_OP_BRIF:
+	case WASM_OP_CALL:
+	case WASM_OP_GETLOCAL:
+	case WASM_OP_SETLOCAL:
+	case WASM_OP_TEELOCAL:
+	case WASM_OP_GETGLOBAL:
+	case WASM_OP_SETGLOBAL:
+		return WASM_ASM_U32;
+	case WASM_OP_BRTABLE:
+		return WASM_ASM_BRTABLE;
+	case WASM_OP_CALLINDIRECT:
+		return WASM_ASM_CALLINDIRECT;
+	case WASM_OP_I32LOAD:
+	case WASM_OP_I64LOAD:
+	case WASM_OP_F32LOAD:
+	case WASM_OP_F64LOAD:
+	case WASM_OP_I32LOAD8S:
+	case WASM_OP_I32LOAD8U:
+	case WASM_OP_I32LOAD16S:
+	case WASM_OP_I32LOAD16U:
+	case WASM_OP_I64LOAD8S:
+	case WASM_OP_I64LOAD8U:
+	case WASM_OP_I64LOAD16S:
+	case WASM_OP_I64LOAD16U:
+	case WASM_OP_I64LOAD32S:
+	case WASM_OP_I64LOAD32U:
+	case WASM_OP_I32STORE:
+	case WASM_OP_I64STORE:
+	case WASM_OP_F32STORE:
+	case WASM_OP_F64STORE:
+	case WASM_OP_I32STORE8:
+	case WASM_OP_I32STORE16:
+	case WASM_OP_I64STORE8:
+	case WASM_OP_I64STORE16:
+	case WASM_OP_I64STORE32:
+		return WASM_ASM_MEMARG;
+	case WASM_OP_CURRENTMEMORY:
+	case WASM_OP_GROWMEMORY:
+		return WASM_ASM_RESERVED;
+	case WASM_OP_I32CONST:
+		return WASM_ASM_I32;
+	case WASM_OP_I64CONST:
+		return WASM_ASM_I64;
+	case WASM_OP_F32CONST:
+		return WASM_ASM_F32;
+	case WASM_OP_F64CONST:
+		return WASM_ASM_F64;
+	default:
+		return WASM_ASM_NONE;
 	}
-	tmp[i] = 0;
-	// Find opcode
-	for (i = 0; i < 0xff; i++) {
-		opdef = &opcodes[i];
-		if (opdef->txt) {
-			if (!strcmp(opdef->txt, tmp)) {
-				buf[len++] = i;
+}
+
+/**
+ * \brief Gives the operands of a SIMD instruction
+ * \param id The SIMD opcode
+ * \return The operands
+ */
+static WasmAsmOperands wasm_asm_simd_operands(ut32 id) {
+	switch (id) {
+	case WASM_OP_V128LOAD:
+	case WASM_OP_I16X8LOAD8X8S:
+	case WASM_OP_I16X8LOAD8X8U:
+	case WASM_OP_I32X4LOAD16X4S:
+	case WASM_OP_I32X4LOAD16X4U:
+	case WASM_OP_I64X2LOAD32X2S:
+	case WASM_OP_I64X2LOAD32X2U:
+	case WASM_OP_V8X16LOADSPLAT:
+	case WASM_OP_V16X8LOADSPLAT:
+	case WASM_OP_V32X4LOADSPLAT:
+	case WASM_OP_V64X2LOADSPLAT:
+	case WASM_OP_V128STORE:
+		return WASM_ASM_SIMD_MEMARG;
+	case WASM_OP_V128CONST:
+	case WASM_OP_V8X16SHUFFLE:
+		return WASM_ASM_V128;
+	case WASM_OP_I8X16EXTRACTLANES:
+	case WASM_OP_I8X16EXTRACTLANEU:
+	case WASM_OP_I8X16REPLACELANE:
+	case WASM_OP_I16X8EXTRACTLANES:
+	case WASM_OP_I16X8EXTRACTLANEU:
+	case WASM_OP_I16X8REPLACELANE:
+	case WASM_OP_I32X4EXTRACTLANE:
+	case WASM_OP_I32X4REPLACELANE:
+	case WASM_OP_I64X2EXTRACTLANE:
+	case WASM_OP_I64X2REPLACELANE:
+	case WASM_OP_F32X4EXTRACTLANE:
+	case WASM_OP_F32X4REPLACELANE:
+	case WASM_OP_F64X2EXTRACTLANE:
+	case WASM_OP_F64X2REPLACELANE:
+		return WASM_ASM_LANE;
+	default:
+		return WASM_ASM_NONE;
+	}
+}
+
+/**
+ * \brief Finds the index of a name in an opcode table
+ * \param table The opcode table, of 256 entries
+ * \param name The instruction name
+ * \param name_len The length of \p name
+ * \return The index, or -1 when \p name is not in \p table
+ */
+static st32 wasm_asm_find(RZ_NONNULL const WasmOpDef *table, RZ_NONNULL const char *name, size_t name_len) {
+	for (st32 i = 0; i < 256; i++) {
+		const char *txt = table[i].txt;
+		if (txt && strlen(txt) == name_len && !strncmp(txt, name, name_len)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/**
+ * \brief The operands of an instruction while they are parsed
+ *
+ * Every parser reads from text and moves it past what it read. On failure it sets
+ * failed and returns 0, and once failed is set the parsers read nothing.
+ */
+typedef struct {
+	const char *text; ///< the operands not parsed yet
+	bool failed; ///< an operand is missing or not valid
+} WasmAsmArgs;
+
+static const char *wasm_asm_skip_spaces(RZ_NONNULL const char *s) {
+	while (IS_WHITESPACE(*s)) {
+		s++;
+	}
+	return s;
+}
+
+static bool wasm_asm_is_end(char c) {
+	return !c || IS_WHITESPACE(c);
+}
+
+/**
+ * \brief Checks whether there are operands left
+ * \param args The operands
+ * \return true when there is something left to parse
+ */
+static bool wasm_asm_has_more(RZ_NONNULL const WasmAsmArgs *args) {
+	return !args->failed && *wasm_asm_skip_spaces(args->text);
+}
+
+/**
+ * \brief Parses an integer: decimal, or hexadecimal with 0x, with an optional sign
+ * \param args The operands
+ * \param negative Set when the integer has a minus sign
+ * \return The absolute value, 0 when there is no integer or it does not fit 64 bits
+ */
+static ut64 wasm_asm_magnitude(RZ_NONNULL RZ_INOUT WasmAsmArgs *args, RZ_NONNULL RZ_OUT bool *negative) {
+	*negative = false;
+	if (args->failed) {
+		return 0;
+	}
+	const char *p = wasm_asm_skip_spaces(args->text);
+	*negative = *p == '-';
+	if (*p == '-' || *p == '+') {
+		p++;
+	}
+	ut64 base = 10;
+	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X') && IS_HEXCHAR(p[2])) {
+		base = 16;
+		p += 2;
+	}
+	ut64 value = 0;
+	size_t digits = 0;
+	for (; IS_HEXCHAR(*p); p++, digits++) {
+		ut64 digit = rz_hex_digit_to_byte(*p);
+		if (digit >= base || UT64_MUL_OVFCHK(value, base) || UT64_ADD_OVFCHK(value * base, digit)) {
+			args->failed = true;
+			return 0;
+		}
+		value = value * base + digit;
+	}
+	if (!digits || !wasm_asm_is_end(*p)) {
+		args->failed = true;
+		return 0;
+	}
+	args->text = p;
+	return value;
+}
+
+/**
+ * \brief Parses an unsigned integer
+ * \param args The operands
+ * \param max The largest value allowed
+ * \return The value, 0 on failure
+ */
+static ut64 wasm_asm_unsigned(RZ_NONNULL RZ_INOUT WasmAsmArgs *args, ut64 max) {
+	bool negative = false;
+	ut64 value = wasm_asm_magnitude(args, &negative);
+	if (negative || value > max) {
+		args->failed = true;
+		return 0;
+	}
+	return value;
+}
+
+/**
+ * \brief Parses a signed integer, which can also be written as its unsigned two's
+ *        complement value (i32.const 0xffffffff is i32.const -1)
+ * \param args The operands
+ * \param bits The size of the integer: 32 or 64
+ * \return The value, 0 on failure
+ */
+static st64 wasm_asm_signed(RZ_NONNULL RZ_INOUT WasmAsmArgs *args, ut32 bits) {
+	bool negative = false;
+	ut64 value = wasm_asm_magnitude(args, &negative);
+	const ut64 umax = bits == 32 ? UT32_MAX : UT64_MAX;
+	const ut64 smin = bits == 32 ? (ut64)ST32_MAX + 1 : (ut64)ST64_MAX + 1;
+	if (negative ? value > smin : value > umax) {
+		args->failed = true;
+		return 0;
+	}
+	if (negative) {
+		return (st64)(0 - value);
+	}
+	return bits == 32 ? (st64)(st32)(ut32)value : (st64)value;
+}
+
+/**
+ * \brief Parses a floating point number (decimal, hexadecimal, inf or nan)
+ * \param args The operands
+ * \return The value, 0 on failure
+ */
+static double wasm_asm_float(RZ_NONNULL RZ_INOUT WasmAsmArgs *args) {
+	if (args->failed) {
+		return 0;
+	}
+	const char *p = wasm_asm_skip_spaces(args->text);
+	char *end = NULL;
+	double value = strtod(p, &end);
+	if (end == p || !wasm_asm_is_end(*end)) {
+		args->failed = true;
+		return 0;
+	}
+	args->text = end;
+	return value;
+}
+
+/**
+ * \brief Parses a byte written as hexadecimal digits without prefix
+ * \param args The operands
+ * \return The byte, 0 on failure
+ */
+static ut8 wasm_asm_hex_byte(RZ_NONNULL RZ_INOUT WasmAsmArgs *args) {
+	if (args->failed) {
+		return 0;
+	}
+	const char *p = wasm_asm_skip_spaces(args->text);
+	ut32 value = 0;
+	size_t digits = 0;
+	for (; IS_HEXCHAR(*p) && digits < 2; p++, digits++) {
+		value = value * 16 + rz_hex_digit_to_byte(*p);
+	}
+	if (!digits || !wasm_asm_is_end(*p)) {
+		args->failed = true;
+		return 0;
+	}
+	args->text = p;
+	return value;
+}
+
+/**
+ * \brief Parses a fixed text, after optional spaces
+ * \param args The operands
+ * \param text The text
+ * \return true when the operands start with \p text
+ */
+static bool wasm_asm_text(RZ_NONNULL RZ_INOUT WasmAsmArgs *args, RZ_NONNULL const char *text) {
+	if (args->failed) {
+		return false;
+	}
+	const char *p = wasm_asm_skip_spaces(args->text);
+	size_t len = strlen(text);
+	if (strncmp(p, text, len)) {
+		return false;
+	}
+	args->text = p + len;
+	return true;
+}
+
+/**
+ * \brief Parses a fixed text that must be there
+ * \param args The operands, failed when they do not start with \p text
+ * \param text The text
+ */
+static void wasm_asm_expect(RZ_NONNULL RZ_INOUT WasmAsmArgs *args, RZ_NONNULL const char *text) {
+	if (!wasm_asm_text(args, text)) {
+		args->failed = true;
+	}
+}
+
+/**
+ * \brief Parses a block type: nothing for an empty block, or "(result <valtype>)"
+ * \param args The operands
+ * \return The encoded block type, 0 on failure
+ */
+static ut8 wasm_asm_blocktype(RZ_NONNULL RZ_INOUT WasmAsmArgs *args) {
+	static const struct {
+		const char *name;
+		ut8 type;
+	} valtypes[] = {
+		{ "i32)", 0x7f },
+		{ "i64)", 0x7e },
+		{ "f32)", 0x7d },
+		{ "f64)", 0x7c },
+		{ "v128)", 0x7b },
+	};
+	if (!wasm_asm_has_more(args)) {
+		return 0x40;
+	}
+	wasm_asm_expect(args, "(result");
+	for (size_t i = 0; !args->failed && i < RZ_ARRAY_SIZE(valtypes); i++) {
+		if (wasm_asm_text(args, valtypes[i].name)) {
+			return valtypes[i].type;
+		}
+	}
+	args->failed = true;
+	return 0;
+}
+
+/**
+ * \brief Parses and writes the operands of an instruction
+ * \param operands The operands of the instruction
+ * \param args The operands as text
+ * \param b The buffer to write to
+ * \param offset The offset in \p b, moved past the operands
+ * \return RZ_ASM_ASSEMBLE_OK, RZ_ASM_ASSEMBLE_INVALID_OPERANDS when an operand is missing
+ *         or not valid, RZ_ASM_ASSEMBLE_INTERNAL_ERROR when a write fails
+ */
+static RzAsmAssembleStatus wasm_asm_operands(WasmAsmOperands operands, RZ_NONNULL RZ_INOUT WasmAsmArgs *args, RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset) {
+	bool ok = true;
+	switch (operands) {
+	case WASM_ASM_NONE:
+		break;
+	case WASM_ASM_BLOCKTYPE: {
+		ut8 type = wasm_asm_blocktype(args);
+		ok = args->failed || rz_buf_write8_offset(b, offset, type);
+		break;
+	}
+	case WASM_ASM_U32: {
+		ut64 index = wasm_asm_unsigned(args, UT32_MAX);
+		ok = args->failed || rz_buf_write_uleb128_offset(b, offset, index);
+		break;
+	}
+	case WASM_ASM_BRTABLE: {
+		// the count, then count + 1 labels: the last one is the default
+		ut64 count = wasm_asm_unsigned(args, UT32_MAX - 1);
+		ok = args->failed || rz_buf_write_uleb128_offset(b, offset, count);
+		for (ut64 n = 0; ok && !args->failed && n <= count; n++) {
+			ut64 label = wasm_asm_unsigned(args, UT32_MAX);
+			ok = args->failed || rz_buf_write_uleb128_offset(b, offset, label);
+		}
+		break;
+	}
+	case WASM_ASM_BRTABLE_SPEC: {
+		// the labels only: the count is written before them
+		ut64 labels[256];
+		size_t count = 0;
+		while (wasm_asm_has_more(args)) {
+			if (count >= RZ_ARRAY_SIZE(labels)) {
+				args->failed = true;
 				break;
 			}
+			labels[count++] = wasm_asm_unsigned(args, UT32_MAX);
+		}
+		if (!count) {
+			args->failed = true;
+		}
+		ok = args->failed || rz_buf_write_uleb128_offset(b, offset, count - 1);
+		for (size_t n = 0; ok && !args->failed && n < count; n++) {
+			ok = rz_buf_write_uleb128_offset(b, offset, labels[n]);
+		}
+		break;
+	}
+	case WASM_ASM_CALLINDIRECT: {
+		ut64 type = wasm_asm_unsigned(args, UT32_MAX);
+		ut64 table = wasm_asm_has_more(args) ? wasm_asm_unsigned(args, 1) : 0;
+		ok = args->failed || (rz_buf_write_uleb128_offset(b, offset, type) && rz_buf_write8_offset(b, offset, table));
+		break;
+	}
+	case WASM_ASM_MEMARG: {
+		ut64 flags = wasm_asm_unsigned(args, UT32_MAX);
+		ut64 mem_offset = wasm_asm_unsigned(args, UT32_MAX);
+		ok = args->failed || (rz_buf_write_uleb128_offset(b, offset, flags) && rz_buf_write_uleb128_offset(b, offset, mem_offset));
+		break;
+	}
+	case WASM_ASM_RESERVED: {
+		ut64 reserved = wasm_asm_has_more(args) ? wasm_asm_unsigned(args, 1) : 0;
+		ok = args->failed || rz_buf_write8_offset(b, offset, reserved);
+		break;
+	}
+	case WASM_ASM_I32:
+	case WASM_ASM_I64: {
+		st64 value = wasm_asm_signed(args, operands == WASM_ASM_I32 ? 32 : 64);
+		ok = args->failed || rz_buf_write_sleb128_offset(b, offset, value);
+		break;
+	}
+	case WASM_ASM_F32: {
+		union {
+			float f;
+			ut32 u;
+		} bits = { .f = (float)wasm_asm_float(args) };
+		ok = args->failed || rz_buf_write_le32_offset(b, offset, bits.u);
+		break;
+	}
+	case WASM_ASM_F64: {
+		union {
+			double f;
+			ut64 u;
+		} bits = { .f = wasm_asm_float(args) };
+		ok = args->failed || rz_buf_write_le64_offset(b, offset, bits.u);
+		break;
+	}
+	case WASM_ASM_SIMD_MEMARG: {
+		// wasm_dis() prints the first value as o: and the second one as a:2^
+		wasm_asm_expect(args, "o:");
+		ut64 first = wasm_asm_unsigned(args, UT32_MAX);
+		wasm_asm_expect(args, "a:2^");
+		ut64 second = wasm_asm_unsigned(args, UT32_MAX);
+		ok = args->failed || (rz_buf_write_uleb128_offset(b, offset, first) && rz_buf_write_uleb128_offset(b, offset, second));
+		break;
+	}
+	case WASM_ASM_V128:
+		for (size_t n = 0; ok && !args->failed && n < 16; n++) {
+			ut8 byte = wasm_asm_hex_byte(args);
+			ok = args->failed || rz_buf_write8_offset(b, offset, byte);
+		}
+		break;
+	case WASM_ASM_LANE: {
+		ut64 lane = wasm_asm_unsigned(args, UT8_MAX);
+		ok = args->failed || rz_buf_write8_offset(b, offset, lane);
+		break;
+	}
+	}
+	if (!ok) {
+		return RZ_ASM_ASSEMBLE_INTERNAL_ERROR;
+	}
+	if (args->failed || wasm_asm_has_more(args)) {
+		return RZ_ASM_ASSEMBLE_INVALID_OPERANDS;
+	}
+	return RZ_ASM_ASSEMBLE_OK;
+}
+
+/**
+ * \brief Assembles one WebAssembly instruction
+ * \param str The instruction, with its operands written as wasm_dis() prints them;
+ *        the names of the specification (local.get, br_table, ...) are also accepted
+ * \param b The buffer the instruction is written to, from offset 0
+ * \param error Set to the failure reason, when not NULL
+ * \return RZ_ASM_ASSEMBLE_OK on success, otherwise the reason of the failure
+ */
+RZ_IPI RzAsmAssembleStatus wasm_asm(RZ_NONNULL const char *str, RZ_NONNULL RzBuffer *b, RZ_NULLABLE RZ_OUT char **error) {
+	rz_return_val_if_fail(str && b, RZ_ASM_ASSEMBLE_INTERNAL_ERROR);
+	const char *name = wasm_asm_skip_spaces(str);
+	size_t name_len = 0;
+	while (name[name_len] && name[name_len] != ' ' && name[name_len] != '\t') {
+		name_len++;
+	}
+	const WasmAsmAlias *alias = NULL;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(wasm_asm_aliases); i++) {
+		if (strlen(wasm_asm_aliases[i].name) == name_len && !strncmp(wasm_asm_aliases[i].name, name, name_len)) {
+			alias = &wasm_asm_aliases[i];
+			break;
 		}
 	}
-	// Check extensions
-	if (len == 0) {
-		for (i = 0; i < 0xff; i++) {
-			opdef = &opcodes_threads[i];
-			if (opdef->txt) {
-				if (!strcmp(opdef->txt, tmp)) {
-					buf[len++] = 0xfe;
-					buf[len++] = i;
-					break;
-				}
-			}
-		}
+	const char *table_name = alias ? alias->table_name : name;
+	size_t table_name_len = alias ? strlen(alias->table_name) : name_len;
+
+	ut64 offset = 0;
+	WasmAsmOperands operands = WASM_ASM_NONE;
+	bool ok = true;
+	st32 id = wasm_asm_find(opcodes, table_name, table_name_len);
+	if (id >= 0) {
+		ok = rz_buf_write8_offset(b, &offset, id);
+		operands = wasm_asm_core_operands(id);
+	} else if ((id = wasm_asm_find(opcodes_threads, table_name, table_name_len)) >= 0) {
+		// every atomic instruction takes a memory argument
+		ok = rz_buf_write8_offset(b, &offset, 0xfe) && rz_buf_write8_offset(b, &offset, id);
+		operands = WASM_ASM_MEMARG;
+	} else if ((id = wasm_asm_find(opcodes_simd, table_name, table_name_len)) >= 0) {
+		ok = rz_buf_write8_offset(b, &offset, 0xfd) && rz_buf_write_uleb128_offset(b, &offset, id);
+		operands = wasm_asm_simd_operands(id);
+	} else {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION, "unknown instruction '%.*s'", (int)name_len, name);
 	}
-	// Abort
-	if (len == 0) {
-		goto err;
+	if (!ok) {
+		return RZ_ASM_ASSEMBLE_INTERNAL_ERROR;
 	}
-	return len;
-err:
-	return -1;
+	if (alias && alias->operands != WASM_ASM_NONE) {
+		operands = alias->operands;
+	}
+
+	WasmAsmArgs args = { .text = name + name_len, .failed = false };
+	RzAsmAssembleStatus status = wasm_asm_operands(operands, &args, b, &offset);
+	if (status == RZ_ASM_ASSEMBLE_INVALID_OPERANDS) {
+		return rz_asm_assemble_error(error, status, "invalid operands for '%.*s'", (int)name_len, name);
+	}
+	return status;
 }
 #endif
 
@@ -623,35 +1137,34 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_BLOCK:
 		case WASM_OP_LOOP:
 		case WASM_OP_IF: {
-			st32 val = 0;
-			size_t n = read_i32_leb128(buf + 1, buf + buf_len, &val);
-			if (!(n > 0 && n < buf_len)) {
+			// the block type is one byte: 0x40 for no result, or a value type
+			if (buf_len < 2) {
 				goto err;
 			}
-			switch (0x80 - val) {
-			case RZ_BIN_WASM_VALUETYPE_EMPTY:
+			switch (buf[1]) {
+			case 0x40:
 				rz_strbuf_set(sb, opdef->txt);
 				break;
-			case RZ_BIN_WASM_VALUETYPE_i32:
+			case 0x7f:
 				rz_strbuf_setf(sb, "%s (result i32)", opdef->txt);
 				break;
-			case RZ_BIN_WASM_VALUETYPE_i64:
+			case 0x7e:
 				rz_strbuf_setf(sb, "%s (result i64)", opdef->txt);
 				break;
-			case RZ_BIN_WASM_VALUETYPE_f32:
+			case 0x7d:
 				rz_strbuf_setf(sb, "%s (result f32)", opdef->txt);
 				break;
-			case RZ_BIN_WASM_VALUETYPE_f64:
+			case 0x7c:
 				rz_strbuf_setf(sb, "%s (result f64)", opdef->txt);
 				break;
-			case RZ_BIN_WASM_VALUETYPE_v128:
+			case 0x7b:
 				rz_strbuf_setf(sb, "%s (result v128)", opdef->txt);
 				break;
 			default:
 				rz_strbuf_setf(sb, "%s (result ?)", opdef->txt);
 				break;
 			}
-			op->len += n;
+			op->len += 1;
 		} break;
 		case WASM_OP_BR:
 		case WASM_OP_BRIF:
@@ -829,6 +1342,9 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		op->op.atomic = id;
 		WasmOpDef *opdef = &opcodes_threads[id];
 		switch (id) {
+		case WASM_OP_ATOMICNOTIFY:
+		case WASM_OP_I32ATOMICWAIT:
+		case WASM_OP_I64ATOMICWAIT:
 		case WASM_OP_I32ATOMICLOAD:
 		case WASM_OP_I64ATOMICLOAD:
 		case WASM_OP_I32ATOMICLOAD8U:

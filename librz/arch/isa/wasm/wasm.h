@@ -4,6 +4,7 @@
 #ifndef WASM_ASM_H
 #define WASM_ASM_H
 #include <rz_util.h>
+#include <rz_asm.h>
 
 /***
  * Core
@@ -508,7 +509,7 @@ typedef struct wasm_context_t {
 
 RZ_IPI bool wasm_init(void **user); ///< initialize a context of type WasmContext
 RZ_IPI bool wasm_fini(void *user); ///< free WasmContext*
-RZ_IPI int wasm_asm(const char *str, unsigned char *buf, int buf_len);
+RZ_IPI RzAsmAssembleStatus wasm_asm(RZ_NONNULL const char *str, RZ_NONNULL RzBuffer *b, RZ_NULLABLE RZ_OUT char **error);
 RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len);
 
 #endif
