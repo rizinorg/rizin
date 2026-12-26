@@ -269,11 +269,12 @@ void omf_linnums_free(void *it) {
 	RZ_FREE(p);
 }
 
+/** Compare a borrowed ut64 address with an OMF symbol's segment:offset address. */
 int find_symbol_by_vaddr(const void *vaddr, const void *sym, void *user) {
 	(void)user;
 	const OMF_symbol *p = sym;
-	const ut64 offset = p->seg_idx << 16 | p->offset;
-	const ut32 addr = *(const ut32 *)vaddr;
+	const ut64 offset = ((ut64)p->seg_idx << 16) | p->offset;
+	const ut64 addr = *(const ut64 *)vaddr;
 	if (addr > offset) {
 		return 1;
 	}

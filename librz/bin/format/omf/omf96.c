@@ -1033,6 +1033,7 @@ static int load_omf_grpdef(const rz_bin_omf96_obj *obj, const ut8 *buf, const OM
 	group->index = rz_read_le8_offset(buf, &ct);
 	if (group->index == 0) {
 		RZ_LOG_ERROR("Invalid group_idx (must be > 0)\n");
+		free(group);
 		return false;
 	}
 	const OMF_lnames *lname = (OMF_lnames *)rz_pvector_at(obj->lnames_vec, group->index - 1);
@@ -1060,7 +1061,10 @@ static int load_omf_grpdef(const rz_bin_omf96_obj *obj, const ut8 *buf, const OM
 		group->count++;
 		RZ_LOG_DEBUG("\t\t 0x%02x: `%s`\n", idx, lname2->name);
 	}
-	rz_pvector_push(obj->groups_vec, group);
+	if (!rz_pvector_push(obj->groups_vec, group)) {
+		free(group);
+		return false;
+	}
 	return true;
 }
 
@@ -1748,8 +1752,6 @@ ut64 get_frame_vaddr(const rz_bin_omf96_obj *obj, ut8 frame_type, ut32 frame_dat
 	return 0;
 }
 
-// OMF_symbol *find_sym_by_address(const rz_bin_omf96_obj *obj, const ut64 address);
-
 RzPVector /*<RzBinSection *>*/ *omf96_maps(RZ_NONNULL const void *target_obj) {
 	const rz_bin_omf96_obj *obj = (const rz_bin_omf96_obj *)target_obj;
 
@@ -1758,23 +1760,20 @@ RzPVector /*<RzBinSection *>*/ *omf96_maps(RZ_NONNULL const void *target_obj) {
 		return NULL;
 	}
 
-	RzBinMap *map = NULL;
 	void **it;
 	rz_pvector_foreach (obj->pe_vec, it) {
 		const OMF_pes *pe = (OMF_pes *)*it;
-		map = RZ_NEW0(RzBinMap);
+		const OMF1_1_sections *sect = rz_pvector_at(obj->sections_vec, pe->seg_idx - 1);
+		if (!sect) {
+			rz_pvector_free(ret);
+			return NULL;
+		}
+		RzBinMap *map = RZ_NEW0(RzBinMap);
 		if (!map) {
 			rz_pvector_free(ret);
 			return NULL;
 		}
 		map->paddr = pe->paddr;
-		const OMF1_1_sections *sect = rz_pvector_at(obj->sections_vec, pe->seg_idx - 1);
-		if (!sect) {
-			rz_warn_if_reached();
-			rz_pvector_free(ret);
-			return NULL;
-		}
-
 		map->vaddr = sect->vaddr + pe->offset;
 		map->psize = pe->size;
 		map->vsize = pe->size;

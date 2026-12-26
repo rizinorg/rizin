@@ -24,10 +24,8 @@
 #define SET_E8(x)         SET_Ex(x, 8)
 #define SET_Z(x)          SETG("z", ITE(IS_ZERO(x), IL_TRUE, IL_FALSE))
 #define SET_Z_CARRY(x, c) SETG("z", ITE(AND(IS_ZERO(x), c), IL_TRUE, IL_FALSE))
-#define SET_DZ(x)         SETG("z", ITE(IS_ZERO(DUP(x)), IL_TRUE, IL_FALSE))
 #define SET_N(x)          SET_Nx(x, 16)
 #define SET_N8(x)         SET_Nx(x, 8)
-#define SET_DN(x)         SETG("n", MSB(DUP(x)))
 #define SET_C(x)          SETG("c", ITE(EQ(x, U16(0xFFFF)), IL_TRUE, IL_FALSE))
 #define SET_C8(x)         SETG("c", ITE(EQ(x, U8(0xFF)), IL_TRUE, IL_FALSE))
 
