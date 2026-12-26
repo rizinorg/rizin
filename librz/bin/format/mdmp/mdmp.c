@@ -940,7 +940,18 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 
 		break;
 	case MEMORY_INFO_LIST_STREAM:
-		if (!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
+		if (entry->location.data_size < sizeof(MiniDmpMemInfoList) ||
+				!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
+			break;
+		}
+
+		if (memory_info_list.size_of_header < sizeof(MiniDmpMemInfoList) ||
+				memory_info_list.size_of_entry < sizeof(MiniDmpMemInfo) ||
+				memory_info_list.size_of_header > entry->location.data_size ||
+				memory_info_list.number_of_entries >
+					(entry->location.data_size - memory_info_list.size_of_header) /
+						memory_info_list.size_of_entry) {
+			RZ_LOG_WARN("mdmp: invalid memory info list size\n");
 			break;
 		}
 
@@ -953,17 +964,19 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 			entry->location.rva);
 		sdb_set(obj->kv, "mdmp_memory_info_list.format",
 			rz_strf(tmpbuf, "ddq[%" PFMT64d "]? SizeOfHeader SizeOfEntry "
-					"NumberOfEntries (mdmp_memory_info)MemoryInfo",
+				"NumberOfEntries (mdmp_memory_info)MemoryInfo",
 				memory_info_list.number_of_entries));
 
+		offset = (ut64)entry->location.rva + memory_info_list.size_of_header;
 		for (ut64 i = 0; i < memory_info_list.number_of_entries; i++) {
 			MiniDmpMemInfo *info = RZ_NEW(MiniDmpMemInfo);
 			if (!info ||
-				!mdmp_read_memory_info(buf, &offset, info) ||
-				!rz_list_append(obj->streams.memory_infos, info)) {
+					!mdmp_read_memory_info(buf, &offset, info) ||
+					!rz_list_append(obj->streams.memory_infos, info)) {
 				free(info);
 				break;
 			}
+			offset += memory_info_list.size_of_entry - sizeof(*info);
 		}
 		break;
 	case THREAD_INFO_LIST_STREAM:
