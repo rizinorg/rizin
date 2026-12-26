@@ -2070,6 +2070,8 @@ RZ_API void rz_core_analysis_resolve_jumps(RZ_NONNULL RzCore *core) {
  *
  * \return     False on failure, otherwise true
  */
+static void analysis_pe_base_reloc_xrefs(RzCore *core);
+
 RZ_API bool rz_core_analysis_refs(RZ_NONNULL RzCore *core, size_t nbytes) {
 	rz_return_val_if_fail(core, false);
 
@@ -2109,6 +2111,7 @@ RZ_API bool rz_core_analysis_refs(RZ_NONNULL RzCore *core, size_t nbytes) {
 		core_search_for_xrefs_in_boundaries(core, from, to);
 	}
 	rz_list_free(list);
+	analysis_pe_base_reloc_xrefs(core);
 	return true;
 }
 
@@ -2161,6 +2164,65 @@ static void set_new_xref(RzCore *core, ut64 xref_from, ut64 xref_to, RzAnalysisX
 	// Add to SDB
 	if (xref_to) {
 		rz_analysis_xrefs_set(core->analysis, xref_from, xref_to, type);
+	}
+}
+
+/**
+ * \brief Emit DATA xrefs for PE absolute base relocations (DIR64 / HIGHLOW).
+ *
+ * PE pointer tables (including UEFI .rodata merged into .text and unaligned
+ * string pointers skipped by \p aav alignment checks) are tracked as base
+ * relocations rather than direct instructions.
+ */
+static void analysis_pe_base_reloc_xrefs(RzCore *core) {
+	if (!core->io || !core->io->va || !core->bin) {
+		return;
+	}
+	RzBinObject *o = rz_bin_cur_object(core->bin);
+	if (!o || !o->relocs) {
+		return;
+	}
+	const ut64 raw_ba = rz_bin_get_baddr(core->bin);
+	const ut64 ba = (raw_ba == UT64_MAX) ? 0 : raw_ba;
+	const bool is_x86 = rz_asm_is_arch(core->rasm, "x86");
+	const bool can_search_string = rz_config_get_b(core->config, "analysis.strings");
+	const RzBinRelocStorage *relocs = o->relocs;
+	for (size_t i = 0; i < relocs->relocs_count; i++) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		const RzBinReloc *reloc = relocs->relocs[i];
+		if (!reloc || reloc->import || !reloc->print_name || reloc->vaddr == UT64_MAX) {
+			continue;
+		}
+		size_t ptr_size = 0;
+		if (RZ_STR_EQ(reloc->print_name, "IMAGE_REL_BASED_DIR64")) {
+			ptr_size = 8;
+		} else if (RZ_STR_EQ(reloc->print_name, "IMAGE_REL_BASED_HIGHLOW")) {
+			ptr_size = 4;
+		} else {
+			continue;
+		}
+		if (UT64_ADD_OVFCHK(ba, reloc->vaddr)) {
+			continue;
+		}
+		const ut64 addr = ba + reloc->vaddr;
+		const RzIOMap *src_map = rz_io_map_get(core->io, addr);
+		if (!src_map) {
+			continue;
+		}
+		if ((src_map->perm & RZ_PERM_X) && (is_x86 || (addr % ptr_size) != 0)) {
+			continue;
+		}
+		ut8 buf[8] = { 0 };
+		if (rz_io_nread_at(core->io, addr, buf, (int)ptr_size) != (int)ptr_size) {
+			continue;
+		}
+		const ut64 target = (ptr_size == 8) ? rz_read_le64(buf) : (ut64)rz_read_le32(buf);
+		if (!target || target == addr || !is_valid_xref(core, target, RZ_ANALYSIS_XREF_TYPE_DATA, false)) {
+			continue;
+		}
+		set_new_xref(core, addr, target, RZ_ANALYSIS_XREF_TYPE_DATA, can_search_string);
 	}
 }
 
