@@ -293,6 +293,120 @@ out:
 	return valid;
 }
 
+typedef struct {
+	ut64 base; ///< Start address of the 64-byte instruction-boundary mask.
+	ut64 end; ///< Exclusive end address verified free of UJMP/RJMP (or stop-op address when terminated).
+	ut64 bound_mask; ///< Bit (a - base) is set for each instruction boundary visited in [base, base + 64).
+	int bits; ///< Analysis bitness active when the cached range was probed.
+	bool terminated; ///< True if the cached probe stopped at a branch terminator at \p end.
+	bool valid; ///< True when \p base..\p end holds a verified probe range.
+} DeltaJmptblScanCache;
+
+static inline bool is_delta_jmptbl_stop(ut32 type) {
+	return type == RZ_ANALYSIS_OP_TYPE_JMP || type == RZ_ANALYSIS_OP_TYPE_CJMP;
+}
+
+/**
+ * \brief Probe whether \p addr has a UJMP/RJMP inside the delta-jump-table lookahead window.
+ *
+ * Uses \p RZ_ANALYSIS_OP_MASK_BASIC | \p RZ_ANALYSIS_OP_MASK_HINT (omitting operand value filling)
+ * and reuses \p cache across consecutive LEAs in the same basic block so overlapping non-matching
+ * windows are not re-decoded. Returns true when a full \p is_delta_pointer_table() scan is required
+ * (either UJMP/RJMP was found or the probe fell back), clearing \p cache->valid.
+ */
+static bool delta_jmptbl_may_have_ujmp(ReadAhead *ra, RzAnalysis *analysis, ut64 addr, int op_size, bool is_fixed_4b, DeltaJmptblScanCache *cache) {
+	if (op_size < 0 || UT64_ADD_OVFCHK(addr, JMPTBL_LEA_SEARCH_SZ)) {
+		cache->valid = false;
+		return true;
+	}
+	const ut64 window_end = addr + JMPTBL_LEA_SEARCH_SZ;
+	const ut64 limit = window_end - 8;
+	const ut64 start = addr + (ut64)op_size;
+	if (start >= limit) {
+		return false;
+	}
+	ut64 cur = start;
+	if (cache->valid && cache->bits == analysis->bits && start >= cache->base && start <= cache->end &&
+		start - cache->base < 64 && (cache->bound_mask & (1ULL << (start - cache->base)))) {
+		if (cache->terminated && start < cache->end) {
+			return false;
+		}
+		if (!cache->terminated) {
+			const ut64 shift = start - cache->base;
+			cache->base = start;
+			cache->bound_mask >>= shift;
+			cur = cache->end;
+			if (cur >= limit) {
+				return false;
+			}
+		} else {
+			cache->valid = false;
+			cache->base = start;
+			cache->end = start;
+			cache->bound_mask = 1ULL;
+			cache->bits = analysis->bits;
+			cache->terminated = false;
+		}
+	} else {
+		cache->valid = false;
+		cache->base = start;
+		cache->end = start;
+		cache->bound_mask = 1ULL;
+		cache->bits = analysis->bits;
+		cache->terminated = false;
+	}
+
+	const ut64 scan_len = window_end - cur;
+	ut8 buf[JMPTBL_LEA_SEARCH_SZ];
+	if (read_ahead(ra, analysis, cur, buf, (ssize_t)scan_len) < (int)scan_len) {
+		cache->valid = false;
+		return true;
+	}
+	bool can_cache = true;
+	bool terminated = false;
+	ut64 next_cache_end = cur;
+	ut64 at = cur;
+	while (at < limit) {
+		const int off = (int)(at - cur);
+		const int left = (int)(scan_len - (ut64)off);
+		RzAnalysisOp aop = { 0 };
+		rz_analysis_op_init(&aop);
+		int len = rz_analysis_op(analysis, &aop, at, buf + off, left, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_HINT);
+		const ut32 type = aop.type;
+		const int new_bits = aop.hint.new_bits;
+		rz_analysis_op_fini(&aop);
+		if (len < 1) {
+			len = 1;
+		}
+		if (type == RZ_ANALYSIS_OP_TYPE_UJMP || type == RZ_ANALYSIS_OP_TYPE_RJMP) {
+			cache->valid = false;
+			return true;
+		}
+		// Keep variable-length ISAs from caching instructions decoded from a truncated tail (< 16 bytes).
+		if (new_bits || (!is_fixed_4b && left < 16)) {
+			can_cache = false;
+		}
+		if (is_delta_jmptbl_stop(type)) {
+			if (can_cache) {
+				next_cache_end = at;
+				terminated = true;
+			}
+			break;
+		}
+		at += (ut64)len;
+		if (can_cache) {
+			next_cache_end = at;
+			if (at >= cache->base && at - cache->base < 64) {
+				cache->bound_mask |= 1ULL << (at - cache->base);
+			}
+		}
+	}
+	cache->end = next_cache_end;
+	cache->terminated = terminated;
+	cache->valid = cache->end > cache->base || terminated;
+	return false;
+}
+
 static bool is_delta_pointer_table(ReadAhead *ra, RzAnalysis *analysis, ut64 addr, ut64 lea_ptr, ut64 *jmptbl_addr, ut64 *casetbl_addr, RzAnalysisOp *jmp_aop) {
 	int i;
 	ut64 dst;
@@ -318,7 +432,7 @@ static bool is_delta_pointer_table(ReadAhead *ra, RzAnalysis *analysis, ut64 add
 		if (aop->type == RZ_ANALYSIS_OP_TYPE_UJMP || aop->type == RZ_ANALYSIS_OP_TYPE_RJMP) {
 			isValid = true;
 			break;
-		} else if (aop->type == RZ_ANALYSIS_OP_TYPE_JMP || aop->type == RZ_ANALYSIS_OP_TYPE_CJMP) {
+		} else if (is_delta_jmptbl_stop(aop->type)) {
 			break;
 		}
 		if (aop->type == RZ_ANALYSIS_OP_TYPE_MOV) {
@@ -852,6 +966,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 	ut64 addr = item->start_address;
 	ut64 len = RZ_MIN(analysis->opt.bb_max_size, RZ_ANALYSIS_BLOCK_MAX_SIZE);
 	ReadAhead read_ahead_cache = { 0 };
+	DeltaJmptblScanCache delta_scan_cache = { 0 };
 	const int continue_after_jump = analysis->opt.afterjmp;
 	char *last_reg_mov_lea_name = NULL;
 	char *movbasereg = NULL;
@@ -1039,6 +1154,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 					if (rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen)) {
 						fcn->addr += oplen;
 						idx = delay.un_idx;
+						delta_scan_cache.valid = false;
 						goto repeat;
 					}
 				}
@@ -1054,6 +1170,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				if (rz_analysis_block_relocate(bb, at + op.size, bb->size)) {
 					addr = at + op.size;
 					fcn->addr = addr;
+					delta_scan_cache.valid = false;
 					goto repeat;
 				}
 			}
@@ -1257,6 +1374,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			if (analysis->opt.hpskip && regs_exist(op.src[0], op.dst) && !strcmp(op.src[0]->reg->name, op.dst->reg->name)) {
 				skip_ret = skip_hp(analysis, fcn, &op, bb, addr, tmp_buf, oplen, delay.un_idx, &idx);
 				if (skip_ret == 1) {
+					delta_scan_cache.valid = false;
 					goto repeat;
 				}
 				if (skip_ret == 2) {
@@ -1297,6 +1415,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			if (analysis->opt.hpskip && regs_exist(op.src[0], op.dst) && !strcmp(op.src[0]->reg->name, op.dst->reg->name)) {
 				skip_ret = skip_hp(analysis, fcn, &op, bb, at, tmp_buf, oplen, delay.un_idx, &idx);
 				if (skip_ret == 1) {
+					delta_scan_cache.valid = false;
 					goto repeat;
 				}
 				if (skip_ret == 2) {
@@ -1307,7 +1426,8 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				RzAnalysisOp jmp_aop = { 0 };
 				ut64 jmptbl_addr = op.ptr;
 				ut64 casetbl_addr = op.ptr;
-				if (is_delta_pointer_table(&read_ahead_cache, analysis, op.addr, op.ptr, &jmptbl_addr, &casetbl_addr, &jmp_aop)) {
+				if (((delay.pending || delay.cnt) || delta_jmptbl_may_have_ujmp(&read_ahead_cache, analysis, op.addr, op.size, is_arm && analysis->bits == 64, &delta_scan_cache)) &&
+					is_delta_pointer_table(&read_ahead_cache, analysis, op.addr, op.ptr, &jmptbl_addr, &casetbl_addr, &jmp_aop)) {
 					// we require both checks here since rz_analysis_get_jmptbl_info uses
 					// BB info of the final jmptbl jump, which is no present with
 					// is_delta_pointer_table just scanning ahead
