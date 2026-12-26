@@ -397,6 +397,12 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 	return info;
 }
 
+static RzVector /*<RzInterval>*/ *pe64_function_ranges(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RZ_OUT bool *is_vaddr) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj && bf->buf && is_vaddr, NULL);
+	*is_vaddr = true;
+	return PE_(bin_pe_get_function_ranges)(bf->o->bin_obj, bf->buf, bf->o->opts.baseaddr);
+}
+
 RzBinPlugin rz_bin_plugin_pe64 = {
 	.name = "pe64",
 	.desc = "PE64 (PE32+) binary",
@@ -422,6 +428,7 @@ RzBinPlugin rz_bin_plugin_pe64 = {
 	.get_name = &pe_get_name,
 	.get_vaddr = &pe_get_vaddr,
 	.trycatch = &pe_trycatch,
+	.function_ranges = &pe64_function_ranges,
 	.classes = &pe_classes,
 	.hashes = &pe_compute_hashes,
 	.resources = &pe_resources,
