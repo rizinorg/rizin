@@ -5238,6 +5238,7 @@ RZ_API bool rz_analysis_add_device_peripheral_map(RzBinObject *o, RzAnalysis *an
 	s->paddr = rom_address;
 	s->perm = RZ_PERM_RX;
 	rz_pvector_push(o->sections, s);
+	o->section_arch_bits_state = 0;
 	return true;
 }
 
