@@ -33,7 +33,7 @@ CMDS=<<EOF
 fsl~functions
 EOF
 EXPECT=<<EOF
-   68 * functions
+   69 * functions
 EOF
 RUN
 
@@ -44,7 +44,7 @@ CMDS=<<EOF
 fsl~functions
 EOF
 EXPECT=<<EOF
-   51 * functions
+   62 * functions
 EOF
 RUN
 
@@ -55,7 +55,7 @@ CMDS=<<EOF
 fsl~functions
 EOF
 EXPECT=<<EOF
-   44 * functions
+   62 * functions
 EOF
 RUN
 
@@ -66,7 +66,7 @@ CMDS=<<EOF
 fsl~functions
 EOF
 EXPECT=<<EOF
-   45 * functions
+   63 * functions
 EOF
 RUN
 
@@ -78,7 +78,7 @@ fsl~functions
 iI~binsz
 EOF
 EXPECT=<<EOF
-   85 * functions
+   86 * functions
 binsz    0x00028ded
 EOF
 RUN

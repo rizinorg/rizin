@@ -1150,7 +1150,7 @@ pd 1
 EOF
 EXPECT=<<EOF
 offset: 0x0040bbe0
-name: sym.variable_expand_for_file
+name: dbg.variable_expand_for_file
 size: 129
 is-pure: false
 realsz: 120
@@ -1186,7 +1186,7 @@ arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
             ; CALL XREF from dbg.pattern_search @ 0x412775
-/ char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
+/ char * variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi)
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
 |           ; var const floc *savef @ rbx
@@ -1198,7 +1198,7 @@ arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
             ; CALL XREF from dbg.pattern_search @ 0x412775
-/ char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
+/ char * variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi)
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
 |           ; var const floc *savef @ rbx
@@ -1210,7 +1210,7 @@ arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
             ; CALL XREF from dbg.pattern_search @ 0x412775
-/ char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
+/ char * variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi)
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
 |           ; var const floc *savef @ rbx
