@@ -698,7 +698,7 @@ static const FloatAlgHybridBinop float_alg_hybrid_binops[RZ_IL_OP_PURE_MAX] = {
  * \brief Handler of the operations in float_alg_unops
  */
 void *rz_il_handler_float_alg_unop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type && float_alg_unops[op->code], NULL);
+	rz_return_val_if_fail(vm && op && type && (ut32)op->code < RZ_IL_OP_PURE_MAX && float_alg_unops[op->code], NULL);
 	const RzILOpArgsFloatAlgUnop *args = &op->op.unop_float_alg;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &args->rmode, &mode)) {
@@ -719,7 +719,7 @@ void *rz_il_handler_float_alg_unop(RzILVM *vm, RzILOpPure *op, RzILTypePure *typ
  * \brief Handler of the operations in float_alg_binops
  */
 void *rz_il_handler_float_alg_binop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type && float_alg_binops[op->code], NULL);
+	rz_return_val_if_fail(vm && op && type && (ut32)op->code < RZ_IL_OP_PURE_MAX && float_alg_binops[op->code], NULL);
 	return handle_float_binop(vm, op, type, &op->op.binop_float_alg,
 		float_alg_binops[op->code]);
 }
@@ -730,7 +730,7 @@ void *rz_il_handler_float_alg_binop(RzILVM *vm, RzILOpPure *op, RzILTypePure *ty
  * The integer operand carries no exception flags, so only those of the float are merged.
  */
 void *rz_il_handler_float_alg_hybrid_binop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type && float_alg_hybrid_binops[op->code], NULL);
+	rz_return_val_if_fail(vm && op && type && (ut32)op->code < RZ_IL_OP_PURE_MAX && float_alg_hybrid_binops[op->code], NULL);
 	const RzILOpArgsFloatAlgHybridBinop *args = &op->op.binop_float_alg_hybrid;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &args->rmode, &mode)) {

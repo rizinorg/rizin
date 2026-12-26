@@ -8,9 +8,6 @@
  * See float_trans.h.
  */
 
-/* MSVC only declares M_LN2 and M_LN10 in math.h with this macro */
-#define _USE_MATH_DEFINES
-
 #include "float_trans.h"
 #include <rz_util/rz_assert.h>
 #include <math.h>
@@ -160,7 +157,8 @@ RZ_IPI RZ_OWN RzFloat *rz_float_trans_div_zero(RzFloatFormat format, bool sign) 
 RZ_IPI RZ_OWN RzFloat *rz_float_trans_nan(const RzFloat *a, const RzFloat *b) {
 	const RzFloat *src = rz_float_trans_is_nan(a) ? a : b;
 	RzFloat *ret = rz_float_dup((RzFloat *)src);
-	if (!ret) {
+	if (!ret || !ret->s) {
+		rz_float_free(ret);
 		return NULL;
 	}
 	ret->exception = 0;
@@ -505,8 +503,8 @@ static void mp_const_ln_base(MpFloat *c, TransBase base) {
 /* Integer bounds for overflow and underflow of base^x: x > hi overflows,
  * x < lo underflows below half of the smallest subnormal. */
 static void exp_bounds(TransCtx *ctx, double ln_base, st64 *lo, st64 *hi) {
-	*hi = (st64)ceil((double)(ctx->emax + 1) * M_LN2 / ln_base) + 1;
-	*lo = (st64)floor((double)(ctx->emin - (st64)ctx->p) * M_LN2 / ln_base) - 1;
+	*hi = (st64)ceil((double)(ctx->emax + 1) * TRANS_LN2 / ln_base) + 1;
+	*lo = (st64)floor((double)(ctx->emin - (st64)ctx->p) * TRANS_LN2 / ln_base) - 1;
 }
 
 /** \} */
@@ -519,9 +517,9 @@ static void exp_bounds(TransCtx *ctx, double ln_base, st64 *lo, st64 *hi) {
 static double exp_base_ln(TransBase base) {
 	switch (base) {
 	case BASE_2:
-		return M_LN2;
+		return TRANS_LN2;
 	case BASE_10:
-		return M_LN10;
+		return TRANS_LN10;
 	default:
 		return 1.0;
 	}
@@ -563,7 +561,7 @@ static void eval_exp(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
 		return;
 	}
 	/* base^x < 2^-(p + 4): base^x - 1 is -1 + tiny */
-	st64 m1_bound = (st64)floor(-(double)(ctx->p + 4) * M_LN2 / exp_base_ln(base)) - 1;
+	st64 m1_bound = (st64)floor(-(double)(ctx->p + 4) * TRANS_LN2 / exp_base_ln(base)) - 1;
 	if (minus_one && rz_mp_cmp_si(x, m1_bound) < 0) {
 		MpFloat m1;
 		rz_mp_init_set_si(&m1, -1);
@@ -778,6 +776,9 @@ RZ_IPI RZ_OWN RzFloat *rz_float_trans_unary(RzFloat *x, RzFloatRMode mode, Trans
  * f(+inf) = +inf, f(-inf) = +0 (or -1) */
 static RzFloat *exp_family(RzFloat *x, RzFloatRMode mode, TransBase base, bool minus_one) {
 	rz_return_val_if_fail(x, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}
@@ -834,6 +835,9 @@ RZ_API RZ_OWN RzFloat *rz_float_exp10m1(RZ_NONNULL RzFloat *x, RzFloatRMode mode
  * return +-0 for +-0. */
 static RzFloat *log_family(RzFloat *x, RzFloatRMode mode, TransBase base, bool plus_one) {
 	rz_return_val_if_fail(x, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}

@@ -1853,15 +1853,23 @@ static bool test_rzil_vm_op_exp_log() {
 		"0xfff0000000000000", RZ_FLOAT_E_DIV_ZERO, "flog +0 = -inf with divide by zero");
 	CHECK_FLOAT_RESULT(rz_il_op_new_fexp(RZ_FLOAT_RMODE_RNE, rz_il_op_new_float_from_f64(F64_NINF)),
 		"0x0000000000000000", 0, "fexp -inf = +0");
-	RzFloat *res = eval_float_op(vm, rz_il_op_new_flog(RZ_FLOAT_RMODE_RNE, rz_il_op_new_float_from_f64(-1.0)));
-	mu_assert_notnull(res, "flog -1.0");
-	mu_assert_true(rz_float_is_nan(res), "flog -1.0 is NaN");
-	mu_assert_eq(res->exception, RZ_FLOAT_E_INVALID_OP, "flog -1.0 is invalid");
-	rz_float_free(res);
+	RzFloat *log_res = eval_float_op(vm, rz_il_op_new_flog(RZ_FLOAT_RMODE_RNE, rz_il_op_new_float_from_f64(-1.0)));
+	mu_assert_notnull(log_res, "flog -1.0");
+	mu_assert_true(rz_float_is_nan(log_res), "flog -1.0 is NaN");
+	mu_assert_eq(log_res->exception, RZ_FLOAT_E_INVALID_OP, "flog -1.0 is invalid");
+	rz_float_free(log_res);
 
 	// the result keeps the format of the operand
+	CHECK_FLOAT_RESULT(rz_il_op_new_fexp2(RZ_FLOAT_RMODE_RNE,
+				   rz_il_op_new_float(RZ_FLOAT_IEEE754_BIN_16, rz_il_op_new_bitv_from_ut64(16, 0x4000))),
+		"0x4400", 0, "binary16 fexp2 2.0 = 4.0");
 	CHECK_FLOAT_RESULT(rz_il_op_new_fexp2(RZ_FLOAT_RMODE_RNE, rz_il_op_new_float_from_f80(3.0L)),
 		"0x40028000000000000000", 0, "binary80 fexp2 3.0 = 8.0");
+	CHECK_FLOAT_RESULT(rz_il_op_new_fexp2(RZ_FLOAT_RMODE_RNE,
+				   rz_il_op_new_float(RZ_FLOAT_IEEE754_BIN_128,
+					   rz_il_op_new_append(rz_il_op_new_bitv_from_ut64(64, 0x4000800000000000ULL),
+						   rz_il_op_new_bitv_from_ut64(64, 0)))),
+		"0x40020000000000000000000000000000", 0, "binary128 fexp2 3.0 = 8.0");
 
 	// exceptions raised while computing the operand are kept
 	CHECK_FLOAT_RESULT(rz_il_op_new_fexp2(RZ_FLOAT_RMODE_RNE,
@@ -2557,6 +2565,25 @@ static bool test_rzil_vm_float_alg_hybrid_binary80() {
 		mu_assert_eq(rz_float_ext80_get_rounding_precision(), reduced, name);
 		rz_float_free(res);
 	}
+	RzFloat *exp_res = eval_float_op(vm,
+		rz_il_op_new_fexp(RZ_FLOAT_RMODE_RNA,
+			BV2F(RZ_FLOAT_IEEE754_BIN_80, APPEND(U16(0x3ffc), U64(0xa6c09fa7233f4c01ULL)))));
+	mu_assert_notnull(exp_res, "fexp binary80");
+	mu_assert_streq_free(rz_float_as_hex_string(exp_res, true), "0x3fff96a320f36a7ee277", "fexp binary80 full precision");
+	mu_assert_eq(exp_res->exception, RZ_FLOAT_E_INEXACT, "fexp binary80 exception");
+	mu_assert_eq(rz_float_ext80_get_rounding_precision(), reduced, "fexp preserves binary80 precision");
+	rz_float_free(exp_res);
+
+	RzFloat *pow_res = eval_float_op(vm,
+		rz_il_op_new_fpow(RZ_FLOAT_RMODE_RTZ,
+			BV2F(RZ_FLOAT_IEEE754_BIN_80, APPEND(U16(0xbfff), U64(0x8000000000000000ULL))),
+			BV2F(RZ_FLOAT_IEEE754_BIN_80, APPEND(U16(0xc001), U64(0x8000000000000000ULL)))));
+	mu_assert_notnull(pow_res, "fpow binary80");
+	mu_assert_streq_free(rz_float_as_hex_string(pow_res, true), "0x3fff8000000000000000", "fpow binary80 full precision");
+	mu_assert_eq(pow_res->exception, 0, "fpow binary80 exception");
+	mu_assert_eq(rz_float_ext80_get_rounding_precision(), reduced, "fpow preserves binary80 precision");
+	rz_float_free(pow_res);
+
 	mu_assert_true(rz_float_ext80_set_rounding_precision(original), "restore precision");
 	rz_il_vm_free(vm);
 	mu_end;

@@ -15,9 +15,12 @@ typedef struct {
 	FloatIntop intop;
 } TransOp;
 
-#define UNOP(n)  { #n, rz_float_##n, NULL, NULL }
-#define BINOP(n) { #n, NULL, rz_float_##n, NULL }
-#define INTOP(n) { #n, NULL, NULL, rz_float_##n }
+#define UNOP(n) \
+	{ #n, rz_float_##n, NULL, NULL }
+#define BINOP(n) \
+	{ #n, NULL, rz_float_##n, NULL }
+#define INTOP(n) \
+	{ #n, NULL, NULL, rz_float_##n }
 
 static const TransOp trans_ops[] = {
 	UNOP(exp),
@@ -913,6 +916,36 @@ static const TransVector trans_vectors[] = {
 	{ "compound", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTP, "3b4f0000000000000000000000000000", "1201:67cc8fb2fe612fcada35d9bd014886067d20ffb34547d7c2b38ad78ec59e3b60c2df0cb19edaebb7fadca437b8a073c4752d66d15d6f9b5da7e09dc7febb0e3f4839cacbfc29e7e02d139480cb153ccc65209360074ba0ac0411cd963de66d195dc9b912dc8b1c82ef7d19914073acd08f0c598bd4efb504ef96d5c32c999bdcf6afcfa98591e5cdcc34a61b315c88ffbb8290bfcc95", "3fff8000000000000000000000000001", RZ_FLOAT_E_INEXACT }, // k = 1200: decided by the last working precision
 	{ "compound", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, "38f70000000000000000000000000000", "1801:67cc8fb2fe612fcada35d9bd014886067d20ffb34547d7c2b38ad78ec59e3b60c2df0cb19edaebb7fadca437b8a073c4752d66d15d6f9b5da7e09dc7febb0e3f4839cacbfc29e7e02d139480cb153ccc65209360074ba0ac0411cd963de66d195dc9b912dc8b1c82ef7d19914073acd08f0c598bd4efb504ef96d5c32c999bdcf6afcfa98591e5cdcc34a61b315c88ffbb8290bfcc948b5d2febf7fbc77295347ebd6e9d479185984f3f354a7e1f05d4fc602887b011b9857dea97517cbb3aed3e63e7907b24a1a22af51a01034e4eb426bb2f4901d97ddad67c644efd52f66fc5", "3fff8000000000000000000000000000", RZ_FLOAT_E_INEXACT }, // k = 1800: no midpoint is near
 	{ "compound", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "38f70000000000000000000000000000", "1801:67cc8fb2fe612fcada35d9bd014886067d20ffb34547d7c2b38ad78ec59e3b60c2df0cb19edaebb7fadca437b8a073c4752d66d15d6f9b5da7e09dc7febb0e3f4839cacbfc29e7e02d139480cb153ccc65209360074ba0ac0411cd963de66d195dc9b912dc8b1c82ef7d19914073acd08f0c598bd4efb504ef96d5c32c999bdcf6afcfa98591e5cdcc34a61b315c88ffbb8290bfcc948b5d2febf7fbc77295347ebd6e9d479185984f3f354a7e1f05d4fc602887b011b9857dea97517cbb3aed3e63e7907b24a1a22af51a01034e4eb426bb2f4901d97ddad67c644efd52f66fc5", NULL, 0 }, // but the side of 3/2 is not decided: no result
+	/* binary128 high-exponent worst-case Payne-Hanek cancellation (second window near table tail) */
+	{ "sin", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, "7fb4521b7c45411592029eb792263812", NULL, "bf867fd9f038de8cd38b1e64fe55d3f6", RZ_FLOAT_E_INEXACT },
+	{ "cos", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "7fb4521b7c45411592029eb792263812", NULL, "bffeffffffffffffffffffffffffffff", RZ_FLOAT_E_INEXACT },
+	/* binary16 tan overflow, tanPi +inf pole / negative even zero, cosPi half-integer in RTN */
+	{ "tan", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "598c", NULL, "fc00", RZ_FLOAT_E_OVERFLOW | RZ_FLOAT_E_INEXACT },
+	{ "tan", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RTZ, "598c", NULL, "fbff", RZ_FLOAT_E_OVERFLOW | RZ_FLOAT_E_INEXACT },
+	{ "tanpi", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "3f000000", NULL, "7f800000", RZ_FLOAT_E_DIV_ZERO },
+	{ "tanpi", RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, "c0000000", NULL, "80000000", 0 },
+	{ "cospi", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTN, "bff8000000000000", NULL, "0000000000000000", 0 },
+	/* exp2m1(emax + 1): RTZ delivers max finite without overflow, RNE overflows */
+	{ "exp2m1", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RTZ, "400d0000000000000000000000000000", NULL, "7ffeffffffffffffffffffffffffffff", RZ_FLOAT_E_INEXACT },
+	{ "exp2m1", RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, "400d0000000000000000000000000000", NULL, "7fff0000000000000000000000000000", RZ_FLOAT_E_OVERFLOW | RZ_FLOAT_E_INEXACT },
+	/* tininess-after-rounding boundary: RNE delivers min normal with vs without underflow */
+	{ "atanpi", RZ_FLOAT_IEEE754_BIN_16, RZ_FLOAT_RMODE_RNE, "0a48", NULL, "0400", RZ_FLOAT_E_UNDERFLOW | RZ_FLOAT_E_INEXACT },
+	{ "atanpi", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "002921fb54442d18", NULL, "0010000000000000", RZ_FLOAT_E_INEXACT },
+	/* binary80 unnormal and pseudo-denormal operands */
+	{ "exp2", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RNE, "40004000000000000000", NULL, "40008000000000000000", 0 },
+	{ "log", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RNE, "40004000000000000000", NULL, "00000000000000000000", 0 },
+	{ "log2", RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RNE, "00008000000000000000", NULL, "c00cfff8000000000000", 0 },
+	/* 1-bit signed (-1), INT64_MIN, compound(-1, n) / compound(x < -1, 0), and C23 Annex F NaN cases */
+	{ "pown", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4000000000000000", "1:1", "3fe0000000000000", 0 },
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "4010000000000000", "1:1", "3fd0000000000000", 0 },
+	{ "compound", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "3ff0000000000000", "1:1", "3fe0000000000000", 0 },
+	{ "pown", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "bff0000000000000", "64:8000000000000000", "3ff0000000000000", 0 },
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RTN, "4000000000000000", "64:8000000000000000", "3fefffffffffffff", RZ_FLOAT_E_INEXACT },
+	{ "compound", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "bff0000000000000", "-1", "7ff0000000000000", RZ_FLOAT_E_DIV_ZERO },
+	{ "compound", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "bff0000000000000", "0", "3ff0000000000000", 0 },
+	{ "compound", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "c000000000000000", "0", "fff8000000000000", RZ_FLOAT_E_INVALID_OP },
+	{ "rootn", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "7ff8000000000001", "0", "fff8000000000000", RZ_FLOAT_E_INVALID_OP },
+	{ "powr", RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, "c000000000000000", "7ff8000000000001", "fff8000000000000", RZ_FLOAT_E_INVALID_OP },
 };
 
 /* Sets bv to the number that the n hex digits at hex spell. */
@@ -1011,8 +1044,47 @@ static bool test_float_trans_vectors(void) {
 	mu_end;
 }
 
+static bool test_float_trans_invalid_args(void) {
+	const RzFloatFormat bad_formats[] = {
+		RZ_FLOAT_IEEE754_DEC_64,
+		RZ_FLOAT_IEEE754_DEC_128,
+		RZ_FLOAT_UNK,
+	};
+	RzFloat *x = rz_float_new_from_f64(1.5);
+	RzBitVector *n = rz_bv_new_from_st64(32, 2);
+	mu_assert_notnull(x, "valid operand");
+	mu_assert_notnull(n, "valid integer operand");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(trans_ops); i++) {
+		const TransOp *op = &trans_ops[i];
+		RzFloat *r;
+		if (op->unop) {
+			r = op->unop(x, RZ_FLOAT_RMODE_UNK);
+		} else if (op->binop) {
+			r = op->binop(x, x, RZ_FLOAT_RMODE_UNK);
+		} else {
+			r = op->intop(x, n, RZ_FLOAT_RMODE_UNK);
+		}
+		mu_assert_null(r, op->name);
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(bad_formats); j++) {
+			RzFloat bad = { .r = bad_formats[j], .s = x->s };
+			if (op->unop) {
+				r = op->unop(&bad, RZ_FLOAT_RMODE_RNE);
+			} else if (op->binop) {
+				r = op->binop(&bad, &bad, RZ_FLOAT_RMODE_RNE);
+			} else {
+				r = op->intop(&bad, n, RZ_FLOAT_RMODE_RNE);
+			}
+			mu_assert_null(r, op->name);
+		}
+	}
+	rz_float_free(x);
+	rz_bv_free(n);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_float_trans_vectors);
+	mu_run_test(test_float_trans_invalid_args);
 	return tests_passed != tests_run;
 }
 
