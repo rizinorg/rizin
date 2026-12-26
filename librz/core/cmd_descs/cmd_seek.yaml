@@ -10,6 +10,14 @@ commands:
       - name: addr
         type: RZ_CMD_ARG_TYPE_RZNUM
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: s
+            comment: Print the current seek offset
+          - text: s
+            arg_str: " 0x1000"
+            comment: Seek to address 0x1000
   - name: spad
     cname: seek_padded
     summary: Print current address with <n> padded zeros (defaults to 8)
@@ -17,18 +25,41 @@ commands:
       - name: n
         type: RZ_CMD_ARG_TYPE_NUM
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: spad
+            comment: Print the current address zero-padded to 8 hexadecimal digits
+          - text: spad
+            arg_str: " 12"
+            comment: Print the current address zero-padded to 12 hexadecimal digits
   - name: s.
     cname: seek_base
     summary: Seek honoring a base from core->offset
     args:
       - name: hex_offset
         type: RZ_CMD_ARG_TYPE_NUM
+    details:
+      - name: Examples
+        entries:
+          - text: s.
+            arg_str: " 200"
+            comment: Replace the trailing hexadecimal digits of the current offset with 0x200
   - name: sd
     cname: seek_delta
     summary: Seek to a delta relative to current offset
     args:
       - name: delta
         type: RZ_CMD_ARG_TYPE_NUM
+    details:
+      - name: Examples
+        entries:
+          - text: sd
+            arg_str: " 0x20"
+            comment: Seek 0x20 bytes forward from the current offset
+          - text: sd
+            arg_str: " -0x20"
+            comment: Seek 0x20 bytes backward from the current offset
   - name: s--
     cname: seek_blocksize_backward
     summary: Seek blocksize bytes backward (/=n)
@@ -36,6 +67,14 @@ commands:
       - name: n
         type: RZ_CMD_ARG_TYPE_NUM
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "s--"
+            comment: Seek backward by one block size
+          - text: "s--"
+            arg_str: " 2"
+            comment: Seek backward by half the block size
   - name: s++
     cname: seek_blocksize_forward
     summary: Seek blocksize bytes forward (/=n)
@@ -43,6 +82,14 @@ commands:
       - name: n
         type: RZ_CMD_ARG_TYPE_NUM
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "s++"
+            comment: Seek forward by one block size
+          - text: "s++"
+            arg_str: " 2"
+            comment: Seek forward by half the block size
   - name: sh
     summary: Seek history commands
     subcommands:
@@ -54,18 +101,38 @@ commands:
         modes:
           - RZ_OUTPUT_MODE_STANDARD
           - RZ_OUTPUT_MODE_JSON
+        details:
+          - name: Examples
+            entries:
+              - text: sh
+                comment: Display the seek history
       - name: shr
         cname: seek_redo
         summary: Go to position before the last undo (forward in history)
         args: []
+        details:
+          - name: Examples
+            entries:
+              - text: shr
+                comment: Redo the last undone seek
       - name: shu
         cname: seek_undo
         summary: Go to last seek in seek history (back in history)
         args: []
+        details:
+          - name: Examples
+            entries:
+              - text: shu
+                comment: Undo the most recent seek
       - name: sh-
         cname: seek_undo_reset
         summary: Clear seek history
         args: []
+        details:
+          - name: Examples
+            entries:
+              - text: "sh-"
+                comment: Clear the seek history
   - name: sa
     cname: seek_asz
     summary: Seek to current offset (or <addr>) aligned to <align>
@@ -75,6 +142,15 @@ commands:
       - name: addr
         type: RZ_CMD_ARG_TYPE_RZNUM
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: sa
+            arg_str: " 0x20"
+            comment: Align the current offset down to a multiple of 0x20
+          - text: sa
+            arg_str: " 0x20 0x1234"
+            comment: Seek to 0x1234 and align down to a multiple of 0x20
   - name: sb
     cname: seek_basicblock
     summary: Seek aligned to bb start
@@ -107,6 +183,14 @@ commands:
         type: RZ_CMD_ARG_TYPE_CHOICES
         optional: true
         choices: ["opcodes", "function", "hit", "flags"]
+    details:
+      - name: Examples
+        entries:
+          - text: sn
+            comment: Seek to the next location of the configured scr.nkey type
+          - text: sn
+            arg_str: " function"
+            comment: Seek to the next function
   - name: sp
     cname: seek_prev
     summary: Seek to prev location
@@ -116,6 +200,14 @@ commands:
         type: RZ_CMD_ARG_TYPE_CHOICES
         optional: true
         choices: ["opcodes", "function", "hit", "flags"]
+    details:
+      - name: Examples
+        entries:
+          - text: sp
+            comment: Seek to the previous location of the configured scr.nkey type
+          - text: sp
+            arg_str: " flags"
+            comment: Seek to the previous flag
   - name: so
     cname: seek_opcode
     summary: Seek to <n> next opcodes
@@ -123,6 +215,17 @@ commands:
       - name: n
         type: RZ_CMD_ARG_TYPE_NUM
         optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: so
+            comment: Seek forward by one opcode
+          - text: so
+            arg_str: " 5"
+            comment: Seek forward by five opcodes
+          - text: so
+            arg_str: " -3"
+            comment: Seek backward by three opcodes
   - name: sr
     cname: seek_register
     summary: Seek to register
