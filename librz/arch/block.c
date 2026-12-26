@@ -89,6 +89,20 @@ RZ_API RzAnalysisBlock *rz_analysis_get_block_at(RzAnalysis *analysis, ut64 addr
 	return unwrap(node);
 }
 
+/**
+ * \brief Return the lowest basic block start address strictly greater than \p addr,
+ * or UT64_MAX when no such block exists.
+ */
+RZ_IPI ut64 rz_analysis_block_next_addr(RZ_NONNULL RzAnalysis *analysis, ut64 addr) {
+	rz_return_val_if_fail(analysis, UT64_MAX);
+	if (addr == UT64_MAX) {
+		return UT64_MAX;
+	}
+	ut64 key = addr + 1;
+	RBNode *node = rz_rbtree_lower_bound(analysis->bb_tree, &key, __bb_addr_cmp, NULL);
+	return node ? unwrap(node)->addr : UT64_MAX;
+}
+
 // This is a special case of what rz_interval_node_all_in() does
 static bool all_in(RzAnalysisBlock *node, ut64 addr, RzAnalysisBlockCb cb, void *user) {
 	while (node && addr < node->addr) {
