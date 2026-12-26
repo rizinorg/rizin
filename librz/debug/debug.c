@@ -1541,6 +1541,10 @@ RZ_API bool rz_debug_continue_back(RzDebug *dbg) {
 	int cnum;
 	bool has_bp = false;
 
+	if (!dbg->session) {
+		RZ_LOG_ERROR("debug: session has not started, run dts+ first\n");
+		return false;
+	}
 	RzRegItem *ripc = rz_reg_get_by_role(dbg->reg, RZ_REG_NAME_PC);
 	if (!ripc) {
 		RZ_LOG_ERROR("debug: no PC register known");

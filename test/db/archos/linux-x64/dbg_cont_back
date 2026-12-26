@@ -69,3 +69,17 @@ rip = 0x00000000004028ca
 rip = 0x00000000004028a0
 EOF
 RUN
+
+NAME=debug continue back without trace session
+FILE=bins/elf/analysis/calls_x64
+ARGS=-d
+CMDS=<<EOF
+dcb
+EOF
+EXPECT=
+REGEXP_FILTER_ERR=(ERROR:[^\n]*)
+EXPECT_ERR=<<EOF
+ERROR: debug: session has not started, run dts+ first
+ERROR: core: cannot continue back
+EOF
+RUN
