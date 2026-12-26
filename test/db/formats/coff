@@ -257,7 +257,7 @@ arch     tms320
 EOF
 RUN
 
-NAME=TI COFF v2: relocatable variant parses sections, main from _main
+NAME=TI COFF v2: relocatable variant parses sections, main from _main, linker symbols are section symbols
 FILE=bins/tms320/emulateme_nostd.ccsv5.c55x.ticoff2.rel.coff
 CMDS=<<EOF
 iI~^arch
@@ -265,6 +265,8 @@ iI~^cpu
 iM
 s main
 s
+is~___text__[4]
+is~_uart_write_text[4]
 EOF
 EXPECT=<<EOF
 arch     tms320
@@ -273,6 +275,8 @@ cpu      c55x
 ----------------------
 0x000001d7 0x0000039d
 0x1d7
+SECT
+FUNC
 EOF
 RUN
 
