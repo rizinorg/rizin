@@ -1085,6 +1085,18 @@ static bool stack_offset_is_arg(RzAnalysisFunction *fcn, st64 stack_off) {
 	return stack_off >= shadow;
 }
 
+/**
+ * \brief Gives the name rizin gives to a stack variable, i.e. var_10h and arg_8h
+ * \param fcn The function of the variable
+ * \param stack_off The offset of the variable from the stack pointer at the entry of \p fcn
+ * \return The name, or NULL on failure
+ */
+RZ_IPI RZ_OWN char *rz_analysis_stack_var_autoname(RZ_NONNULL RzAnalysisFunction *fcn, RzStackAddr stack_off) {
+	rz_return_val_if_fail(fcn, NULL);
+	const char *pfx = stack_offset_is_arg(fcn, stack_off) ? ARGPREFIX : VARPREFIX;
+	return rz_str_newf("%s_%" PFMT64x "h", pfx, RZ_ABS(stack_off));
+}
+
 static bool reg_is_fcn_arg(RzAnalysisFunction *fcn, const char *regname) {
 	if (RZ_STR_ISEMPTY(fcn->cc) || RZ_STR_ISEMPTY(regname)) {
 		return false;
@@ -1320,7 +1332,6 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 	int rw = (op->direction == RZ_ANALYSIS_OP_DIR_WRITE) ? RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE : RZ_ANALYSIS_VAR_ACCESS_TYPE_READ;
 	if (*sign == '+') {
 		const bool isarg = stack_offset_is_arg(fcn, stack_off);
-		const char *pfx = isarg ? ARGPREFIX : VARPREFIX;
 		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, stack_off);
 		if (var) {
 			rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
@@ -1366,7 +1377,7 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 			}
 		}
 		if (!varname) {
-			varname = rz_str_newf("%s_%" PFMT64x "h", pfx, RZ_ABS(stack_off));
+			varname = rz_analysis_stack_var_autoname(fcn, stack_off);
 		}
 		if (varname) {
 			RzAnalysisVarStorage stor;
