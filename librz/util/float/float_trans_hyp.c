@@ -18,9 +18,6 @@
  * sinh and cosh.
  */
 
-/* MSVC only declares M_LN2 in math.h with this macro */
-#define _USE_MATH_DEFINES
-
 #include "float_trans.h"
 #include <rz_util/rz_assert.h>
 #include <math.h>
@@ -160,7 +157,7 @@ static bool hyp_proxy(MpFloat *r, TransCtx *ctx, const MpFloat *a) {
 	if (fn == HYP_SINH || fn == HYP_COSH) {
 		/* sinh and cosh overflow above this integer bound: for a > hi,
 		 * cosh(a) >= sinh(a) > (e^a - 1)/2 > e 2^(emax + 1) - 1/2 */
-		st64 hi = (st64)ceil((double)(ctx->emax + 2) * M_LN2) + 1;
+		st64 hi = (st64)ceil((double)(ctx->emax + 2) * TRANS_LN2) + 1;
 		if (rz_mp_cmp_si(a, hi) > 0) {
 			rz_float_trans_proxy_overflow(r, ctx);
 			return true;
@@ -169,7 +166,7 @@ static bool hyp_proxy(MpFloat *r, TransCtx *ctx, const MpFloat *a) {
 	if (fn == HYP_TANH) {
 		/* 1 - tanh(a) = 2 / (e^2a + 1) < 2 e^-2a < 2^-(p + 5) above
 		 * (p + 6) ln(2) / 2: within a quarter of an ulp below 1 */
-		st64 sat = (st64)ceil((double)(ctx->p + 6) * M_LN2 / 2) + 1;
+		st64 sat = (st64)ceil((double)(ctx->p + 6) * TRANS_LN2 / 2) + 1;
 		if (rz_mp_cmp_si(a, sat) > 0) {
 			rz_float_trans_proxy_nudge(r, ctx, &one, false);
 			return true;
@@ -231,6 +228,9 @@ static void eval_hyp(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
  */
 static RzFloat *hyp_family(RzFloat *x, RzFloatRMode mode, HypFn fn) {
 	rz_return_val_if_fail(x, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}

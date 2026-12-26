@@ -89,6 +89,7 @@ static void nudge_si(MpFloat *r, TransCtx *ctx, st64 num, st64 e, bool up) {
 
 /* k pi / 4 for the nonzero integer k = ctx->n */
 static void eval_pi_quarter(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
+	(void)exact;
 	MpFloat pi;
 	mp_pi(&pi, w + TRIG_GUARD_BITS);
 	rz_mp_mul_si(r, &pi, ctx->n, RZ_FLOAT_RMODE_RNE);
@@ -628,6 +629,9 @@ static void eval_atan2(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
  */
 static RzFloat *trig_family(RzFloat *x, RzFloatRMode mode, TrigFn fn, bool pi_units) {
 	rz_return_val_if_fail(x, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}
@@ -718,6 +722,9 @@ RZ_API RZ_OWN RzFloat *rz_float_tanpi(RZ_NONNULL RzFloat *x, RzFloatRMode mode) 
  */
 static RzFloat *arc_family(RzFloat *x, RzFloatRMode mode, TrigFn fn, bool pi_units) {
 	rz_return_val_if_fail(x, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}
@@ -783,6 +790,9 @@ RZ_API RZ_OWN RzFloat *rz_float_atanpi(RZ_NONNULL RzFloat *x, RzFloatRMode mode)
  * zeros, atan2(+-0, -0) = +-pi and atan2(y, +-0) = +-pi/2 raise nothing. */
 static RzFloat *atan2_family(RzFloat *y, RzFloat *x, RzFloatRMode mode, bool pi_units) {
 	rz_return_val_if_fail(y && x && y->r == x->r, NULL);
+	if (!rz_float_trans_valid_args(y->r, mode)) {
+		return NULL;
+	}
 	if (rz_float_trans_is_nan(y) || rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(y, x);
 	}

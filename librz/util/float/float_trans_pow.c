@@ -421,6 +421,9 @@ static RzFloat *pow_int(RzFloat *x, RzBitVector *n, PowKind kind, bool sign, RzF
  */
 RZ_API RZ_OWN RzFloat *rz_float_pow(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && y && x->r == y->r, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	bool snan = rz_float_trans_is_snan(x) || rz_float_trans_is_snan(y);
 	bool one = !rz_float_trans_is_nan(x) && !rz_float_is_negative(x) && !rz_float_trans_cmp_abs_one(x);
 	if (!snan && (rz_float_trans_is_zero(y) || one)) {
@@ -440,6 +443,9 @@ RZ_API RZ_OWN RzFloat *rz_float_pow(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y
  */
 RZ_API RZ_OWN RzFloat *rz_float_powr(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && y && x->r == y->r, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	/* NaNs propagate except for x < 0, which is invalid for every y:
 	 * 9.2.1 lists powr(x, qNaN) = qNaN only for x >= 0 */
 	if (rz_float_trans_is_nan(x)) {
@@ -473,6 +479,9 @@ RZ_API RZ_OWN RzFloat *rz_float_powr(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *
  */
 RZ_API RZ_OWN RzFloat *rz_float_pown(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVector *n, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && n, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_bv_is_zero_vector(n) && !rz_float_trans_is_snan(x)) {
 		return rz_float_trans_si(x->r, 1);
 	}
@@ -490,6 +499,9 @@ RZ_API RZ_OWN RzFloat *rz_float_pown(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVect
  */
 RZ_API RZ_OWN RzFloat *rz_float_rootn(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVector *n, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && n, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_bv_is_zero_vector(n)) {
 		return rz_float_trans_invalid(x->r);
 	}
@@ -520,6 +532,9 @@ RZ_API RZ_OWN RzFloat *rz_float_rootn(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVec
  */
 RZ_API RZ_OWN RzFloat *rz_float_compound(RZ_NONNULL RzFloat *x, RZ_NONNULL RzBitVector *n, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && n, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	bool nzero = rz_bv_is_zero_vector(n);
 	if (rz_float_trans_is_nan(x)) {
 		return nzero && !rz_float_trans_is_snan(x) ? rz_float_trans_si(x->r, 1) : rz_float_trans_nan(x, NULL);
@@ -564,6 +579,9 @@ static void eval_rsqrt(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
  */
 RZ_API RZ_OWN RzFloat *rz_float_rsqrt(RZ_NONNULL RzFloat *x, RzFloatRMode mode) {
 	rz_return_val_if_fail(x, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if (rz_float_trans_is_nan(x)) {
 		return rz_float_trans_nan(x, NULL);
 	}
@@ -592,6 +610,7 @@ RZ_API RZ_OWN RzFloat *rz_float_rsqrt(RZ_NONNULL RzFloat *x, RzFloatRMode mode) 
  * to the working precision.
  */
 static void eval_hypot(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
+	(void)w;
 	const MpFloat *a = &ctx->x;
 	const MpFloat *b = &ctx->y;
 	if (b->exp <= a->exp - (st64)(ctx->p / 2 + 3)) {
@@ -621,6 +640,9 @@ static void eval_hypot(MpFloat *r, TransCtx *ctx, ut32 w, bool *exact) {
  */
 RZ_API RZ_OWN RzFloat *rz_float_hypot(RZ_NONNULL RzFloat *x, RZ_NONNULL RzFloat *y, RzFloatRMode mode) {
 	rz_return_val_if_fail(x && y && x->r == y->r, NULL);
+	if (!rz_float_trans_valid_args(x->r, mode)) {
+		return NULL;
+	}
 	if ((rz_float_trans_is_inf(x) && !rz_float_trans_is_snan(y)) || (rz_float_trans_is_inf(y) && !rz_float_trans_is_snan(x))) {
 		return rz_float_new_inf(x->r, false);
 	}

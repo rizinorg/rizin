@@ -38,6 +38,27 @@
 /** Guard bits of a constant or an intermediate value that one more operation rounds. */
 #define SMALL_GUARD_BITS 8
 
+/** Natural logarithms of 2 and 10 as doubles for integer overflow/underflow bounds. */
+#define TRANS_LN2  0.693147180559945309417232121458176568
+#define TRANS_LN10 2.302585092994045684017991454684364208
+
+/** Whether \p format is one of the supported IEEE binary formats and \p mode is a valid rounding mode. */
+static inline bool rz_float_trans_valid_args(RzFloatFormat format, RzFloatRMode mode) {
+	if (mode < RZ_FLOAT_RMODE_RNE || mode >= RZ_FLOAT_RMODE_UNK) {
+		return false;
+	}
+	switch (format) {
+	case RZ_FLOAT_IEEE754_BIN_16:
+	case RZ_FLOAT_IEEE754_BIN_32:
+	case RZ_FLOAT_IEEE754_BIN_64:
+	case RZ_FLOAT_IEEE754_BIN_80:
+	case RZ_FLOAT_IEEE754_BIN_128:
+		return true;
+	default:
+		return false;
+	}
+}
+
 typedef struct {
 	RzFloatFormat format; ///< format of the operands and the result
 	ut32 p; ///< significand precision of the format

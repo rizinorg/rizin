@@ -328,6 +328,12 @@ RZ_IPI void rz_mp_set_zero(MpFloat *x, bool sign) {
 
 /** r = a exactly, at precision \p prec or that of \p a if it is larger. */
 RZ_IPI void rz_mp_copy(MpFloat *r, const MpFloat *a, ut32 prec) {
+	if (r == a) {
+		MpFloat src = *a;
+		rz_mp_init(r, RZ_MAX(prec, src.prec));
+		rz_mp_set(r, &src, RZ_FLOAT_RMODE_RNE);
+		return;
+	}
 	rz_mp_init(r, RZ_MAX(prec, a->prec));
 	rz_mp_set(r, a, RZ_FLOAT_RMODE_RNE);
 }
@@ -413,6 +419,7 @@ RZ_IPI int rz_mp_cmp_abs(const MpFloat *a, const MpFloat *b) {
 
 /** Compares a with b, both nonzero, like rz_mp_cmp_abs. */
 RZ_IPI int rz_mp_cmp(const MpFloat *a, const MpFloat *b) {
+	rz_return_val_if_fail(!a->zero && !b->zero, 0);
 	if (a->sign != b->sign) {
 		return b->sign ? 1 : -1;
 	}
@@ -586,6 +593,7 @@ RZ_IPI int rz_mp_div_si(MpFloat *r, const MpFloat *a, st64 v, RzFloatRMode rnd) 
  * without its trailing zeros. It is 1 iff |a| is a power of two.
  */
 RZ_IPI st64 rz_mp_odd_bits(const MpFloat *a) {
+	rz_return_val_if_fail(!a->zero, 0);
 	ut32 n = mp_nlimbs(a->prec);
 	ut32 i = 0;
 	/* the top limb of a nonzero significand is not zero */
@@ -613,12 +621,13 @@ RZ_IPI int rz_mp_round_int(MpFloat *r, const MpFloat *a, RzFloatRMode rnd) {
 	}
 	if (a->exp <= 0) {
 		/* |a| < 1 rounds to 0 or to +-1: the round bit is the digit 1/2 */
+		bool sign = a->sign;
 		bool round = !a->exp;
 		bool sticky = !round || rz_mp_odd_bits(a) > 1;
-		bool inc = mp_round_up(rnd, a->sign, false, round, sticky);
+		bool inc = mp_round_up(rnd, sign, false, round, sticky);
 		rz_mp_set_si(r, inc ? 1 : 0, RZ_FLOAT_RMODE_RNE);
-		r->sign = a->sign;
-		return (inc != a->sign) ? 1 : -1;
+		r->sign = sign;
+		return (inc != sign) ? 1 : -1;
 	}
 	/* the a->exp bits above the binary point are the integer part */
 	MpFloat t;
