@@ -102,6 +102,15 @@ bins/elf/analysis/hello-linux-x86_64: 0x00000000-0x00001a36 sm3: 76a9114ffbb126d
 EOF
 RUN
 
+NAME=rz-hash -a streebog-256,streebog-512
+TOOL=rz-hash
+ARGS=-a streebog-256,streebog-512 bins/elf/analysis/hello-linux-x86_64
+EXPECT=<<EOF
+bins/elf/analysis/hello-linux-x86_64: 0x00000000-0x00001a36 streebog-256: c549022e62c1907d93a91ebb33048ae800f705dd016739937d5cab57b885ba52
+bins/elf/analysis/hello-linux-x86_64: 0x00000000-0x00001a36 streebog-512: 206345c92eafa8116d810e0e0659e1850beadced5df3781fc116190b76c5063ee466874ced4b45998fbc2d3d2738a879732e5f468b15d192cd7f6cf81c706a04
+EOF
+RUN
+
 NAME=rz-hash -h
 FILE==
 CMDS=!rz-hash~Usage
@@ -342,6 +351,8 @@ ____h_ shake-128      BSD-3      Andrey Jivsov                  SHAKE-128 extend
 ____h_ shake-256      BSD-3      Andrey Jivsov                  SHAKE-256 extendable-output function
 ____hm sm3            LGPL2      FSF/deroad                     ShangMi 3 (SM3) cryptographic hash
 ____h_ ssdeep         LGPL3      deroad                         SSDeep Context Triggered Piecewise Hash (CTPH, fuzzy hash)
+____hm streebog-256   LGPL3      Hitesh Chandra                 Streebog-256 (GOST R 34.11-2012) cryptographic hash
+____hm streebog-512   LGPL3      Hitesh Chandra                 Streebog-512 (GOST R 34.11-2012) cryptographic hash
 ____h_ temperature    LGPL3      Seva                           Binary temperature [0.0-1.0] range
 ____h_ xor16          LGPL3      deroad                         XOR-16 checksum
 ____h_ xor8           LGPL3      deroad                         XOR-8 checksum
@@ -827,6 +838,8 @@ string: 0x00000000-0x00000005 shake-128: computed hash doesn't match the expecte
 string: 0x00000000-0x00000005 shake-256: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 sm3: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 ssdeep: computed hash doesn't match the expected one
+string: 0x00000000-0x00000005 streebog-256: computed hash doesn't match the expected one
+string: 0x00000000-0x00000005 streebog-512: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 temperature: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 xor16: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 xor8: computed hash doesn't match the expected one
@@ -940,6 +953,33 @@ FILE==
 CMDS=!rz-hash -a sha512 -s ""
 EXPECT=<<EOF
 hexadecimal: 0x00000000-0x00000000 sha512: cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e
+EOF
+RUN
+
+NAME=rz-hash streebog RFC 6986 example 1
+TOOL=rz-hash
+ARGS=-a streebog-256,streebog-512 -s 012345678901234567890123456789012345678901234567890123456789012
+EXPECT=<<EOF
+string: 0x00000000-0x0000003f streebog-256: 9d151eefd8590b89daa6ba6cb74af9275dd051026bb149a452fd84e5e57b5500
+string: 0x00000000-0x0000003f streebog-512: 1b54d01a4af5b9d5cc3d86d68d285462b19abc2475222f35c085122be4ba1ffa00ad30f8767b3a82384c6574f024c311e2a481332b08ef7f41797891c1646f48
+EOF
+RUN
+
+NAME=rz-hash streebog RFC 6986 example 2
+TOOL=rz-hash
+ARGS=-a streebog-256,streebog-512 -x d1e520e2e5f2f0e82c20d1f2f0e8e1eee6e820e2edf3f6e82c20e2e5fef2fa20f120eceef0ff20f1f2f0e5ebe0ece820ede020f5f0e0e1f0fbff20efebfaeafb20c8e3eef0e5e2fb
+EXPECT=<<EOF
+hexadecimal: 0x00000000-0x00000048 streebog-256: 9dd2fe4e90409e5da87f53976d7405b0c0cac628fc669a741d50063c557e8f50
+hexadecimal: 0x00000000-0x00000048 streebog-512: 1e88e62226bfca6f9994f1f2d51569e0daf8475a3b0fe61a5300eee46d961376035fe83549ada2b8620fcd7c496ce5b33f0cb9dddc2b6460143b03dabac9fb28
+EOF
+RUN
+
+NAME=rz-hash zero length hashes streebog
+FILE==
+CMDS=!rz-hash -a streebog-256,streebog-512 -s ""
+EXPECT=<<EOF
+hexadecimal: 0x00000000-0x00000000 streebog-256: 3f539a213e97c802cc229d474c6aa32a825a360b2a933a949fd925208d9ce1bb
+hexadecimal: 0x00000000-0x00000000 streebog-512: 8e945da209aa869f0455928529bcae4679e9873ab707b55315f56ceb98bef0a7362f715528356ee83cda5f2aac4c6ad2ba3a715c1bcd81cb8e9f90bf4c1c1a8a
 EOF
 RUN
 
@@ -1515,7 +1555,7 @@ RUN
 
 NAME=rz-hash hmac md4,md5,sha1,sha256,sha384,sha512,sha3-256,sha3-384,sha3-512 with small key
 TOOL=rz-hash
-ARGS=-qa md4,md5,sha1,sha256,sha384,sha512,sha3-224,sha3-256,sha3-384,sha3-512,keccak-256,keccak-384,keccak-512 -K s:SuperSecretKeyWithSoManyWordsThatCouldBeBad -s HelloWorld
+ARGS=-qa md4,md5,sha1,sha256,sha384,sha512,sha3-224,sha3-256,sha3-384,sha3-512,keccak-256,keccak-384,keccak-512,streebog-256,streebog-512 -K s:SuperSecretKeyWithSoManyWordsThatCouldBeBad -s HelloWorld
 EXPECT=<<EOF
 string: hmac-md4: 5110f44d655399f9e0e9bc0182eac2ff
 string: hmac-md5: d281b8d617a0917ba067048227a94833
@@ -1530,13 +1570,15 @@ string: hmac-sha3-512: 1919c4d0c58ab2375dc9b5aa8170a026db42e15b7d32cd89e3d55f302
 string: hmac-keccak-256: 5f606149b835b63bd33aba780307a8e1e50e7639632889b53af007eee5da2e4e
 string: hmac-keccak-384: bd32febc09355ac121869071c0c7430f8439d6f1b8ceb61e7f63e9b44416d0cced61dc48859da85cb1f33de8c69464c7
 string: hmac-keccak-512: 405a62c2b44156181c8a786a8b7758039f962adb70df5b88061c429856c210373ec9adfae0b7968b4c2d0c87ca6dfe1cd972eae45f765507752e09855b934bb6
+string: hmac-streebog-256: fb54377415260bcc6c23f327148603b4070a04c10fb93f3034920115d84262fd
+string: hmac-streebog-512: 41bf75c38b703ab1f8e859b2f6a3d4537ab693aa0eb14db887eee7a599889dc6717a0e1b57f59418fce120b613eecdddf856f559993f44e16d4936e5aeb339a6
 EOF
 RUN
 
 
 NAME=rz-hash hmac md4,md5,sha1,sha256,sha384,sha512 with long key
 TOOL=rz-hash
-ARGS=-qa md4,md5,sha1,sha256,sha384,sha512,sha3-256,sha3-384,sha3-512 -K s:SuperSecretKeyWithSoManyWordsThatCouldBeBadSuperSecretKeyWithSoManyWordsThatCouldBeBadSuperSecretKeyWithSoManyWordsThatCouldBeBadSuperSecretKeyWithSoManyWordsThatCouldBeBad -s HelloWorld
+ARGS=-qa md4,md5,sha1,sha256,sha384,sha512,sha3-256,sha3-384,sha3-512,streebog-256,streebog-512 -K s:SuperSecretKeyWithSoManyWordsThatCouldBeBadSuperSecretKeyWithSoManyWordsThatCouldBeBadSuperSecretKeyWithSoManyWordsThatCouldBeBadSuperSecretKeyWithSoManyWordsThatCouldBeBad -s HelloWorld
 EXPECT=<<EOF
 string: hmac-md4: 3d96d0e3c35d001adafaafa628607be0
 string: hmac-md5: 63c83863d65878bb535824ad0cc8a842
@@ -1547,6 +1589,8 @@ string: hmac-sha512: 10960d8979a7cabd119098386459877333d322e9aae6a73973e5e031e93
 string: hmac-sha3-256: 309197dcfb649b210458102b28535a14bcf68d4a6fd990d606d78d9f1a91b1a1
 string: hmac-sha3-384: 3fb67e5d727decc6089aea76682afeeb45010de43d6e4018465970d5ccf7d3815988b2cc94919b80082637cc048de219
 string: hmac-sha3-512: 8f44e9ddbe08bb3a2e98a0ffcbfd78fcac9ca76f6da1f31b03167ae01b2c75d79827b552d23fdfa4e36f2fdedd659b596b2f9128d7e14a5c0268eea76c8270fc
+string: hmac-streebog-256: 820eae6f519bb39cee902ad1fe3580f67db0860ccb37f0ed98ef2bc871ad944a
+string: hmac-streebog-512: d564a213b16403e468013c9c29ddfd43732e4d39c9791504c619d64876b10dcfddd02b8c77d7a66e1af499ca609d9af7b4b21ae1637ab7f2505f99bb73f9d4f0
 EOF
 RUN
 

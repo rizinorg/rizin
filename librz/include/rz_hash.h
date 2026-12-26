@@ -193,6 +193,8 @@ extern RzHashPlugin rz_hash_plugin_entropy_fract;
 extern RzHashPlugin rz_hash_plugin_blake3;
 extern RzHashPlugin rz_hash_plugin_ssdeep;
 extern RzHashPlugin rz_hash_plugin_sm3;
+extern RzHashPlugin rz_hash_plugin_streebog_256;
+extern RzHashPlugin rz_hash_plugin_streebog_512;
 extern RzHashPlugin rz_hash_plugin_temperature;
 extern RzHashPlugin rz_hash_plugin_chisquare;
 extern RzHashPlugin rz_hash_plugin_ioc;
