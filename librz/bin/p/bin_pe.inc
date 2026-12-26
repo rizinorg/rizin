@@ -223,7 +223,7 @@ static RzPVector /*<RzBinSection *>*/ *pe_sections(RzBinFile *bf) {
 		}
 		ptr->name = rz_str_dup((char *)sections[i].name);
 		ptr->size = sections[i].size;
-		ptr->vsize = sections[i].vsize;
+		ptr->vsize = sections[i].raw_vsize ? sections[i].raw_vsize : sections[i].vsize;
 		ptr->flags = sections[i].flags;
 		ptr->paddr = sections[i].paddr;
 		ptr->vaddr = sections[i].vaddr + ba;
