@@ -381,14 +381,24 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		RKC_REG_OR_IMM(c, 1);
 		rz_strf(comment, "r%d[r%d] = %s", a, b, RKC);
 		TYPE_DST_SRC0_REG(RZ_ANALYSIS_OP_TYPE_STORE, a, b);
-	case OP_NEWTABLE: /*	A B C k	R[A] := {}					*/
+	case OP_NEWTABLE: /*	A B C k	R[A] := {}					*/ {
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
-		const int array_size = (b > 0) ? (1 << (b - 1)) : 0;
-		const int hash_size = (c > 0) ? (1 << (c - 1)) : 0;
+		ut64 array_size = 0;
+		ut64 hash_size = 0;
+		if (minor == 5) {
+			const int vb = GETARG_vB(instruction);
+			const int vc = GETARG_vC(instruction);
+			hash_size = (vb > 0 && vb <= 32) ? (1ULL << (vb - 1)) : 0;
+			array_size = (ut64)vc;
+		} else {
+			array_size = (b > 0 && b <= 32) ? (1ULL << (b - 1)) : 0;
+			hash_size = (c > 0 && c <= 32) ? (1ULL << (c - 1)) : 0;
+		}
 		op->val = array_size + hash_size;
-		rz_strf(comment, "r%d = {}; array: %d, hash: %d%s",
+		rz_strf(comment, "r%d = {}; array: %" PFMT64u ", hash: %" PFMT64u "%s",
 			a, array_size, hash_size, k ? " (extra)" : "");
 		break;
+	}
 	case OP_ADD: /*		A B C	R[A] := R[B] + R[C]				*/
 		ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_ADD, "r%d = r%d + r%d", a, b, c);
 		break;
@@ -476,12 +486,12 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		if (minor == 4) {
 			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHR, "r%d := r%d >> (sC=%d)", a, b, sc);
 		} else { ///< if minor = 5
-			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) >> r%d", a, sc, b);
+			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) << r%d", a, sc, b);
 		}
 		break;
 	case OP_SHLI: /*      A B sC  R[A] := sC << R[B]                              */
 		if (minor == 4) {
-			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) >> r%d", a, sc, b);
+			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) << r%d", a, sc, b);
 		} else { ///< if minor = 5
 			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHR, "r%d := r%d >> (sC=%d)", a, b, sc);
 		}
