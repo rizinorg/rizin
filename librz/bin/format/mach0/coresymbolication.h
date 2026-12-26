@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2020 mrmacete <mrmacete@protonmail.ch>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-#include <rz_bin.h>
+#ifndef CORESYMBOLICATION_H
+#define CORESYMBOLICATION_H
+
 #include <rz_types.h>
+#include <rz_util.h>
 
-#ifndef _INCLUDE_RZ_BIN_CORESYMBOLICATION_H
-#define _INCLUDE_RZ_BIN_CORESYMBOLICATION_H
-
-typedef struct rz_coresym_cache_element_hdr_t {
+typedef struct coresym_cache_element_hdr_t {
 	ut32 version;
 	ut32 size;
 	ut32 n_segments;
@@ -27,62 +27,100 @@ typedef struct rz_coresym_cache_element_hdr_t {
 	ut32 o;
 	ut32 strings_off;
 	ut32 p;
-} RzCoreSymCacheElementHdr;
+	ut64 v7_unknown; ///< only in version 7 headers, meaning unknown
+} CoreSymCacheElementHdr;
 
-typedef struct rz_coresym_cache_element_segment_t {
+/**
+ * \brief Segment of the binary as listed by the .symbols container
+ *
+ * The cache element lays the segments out in its own address space, whose order can
+ * differ from the binary: these give the real virtual address of each segment, by name.
+ */
+typedef struct coresym_image_segment_t {
+	char name[17]; ///< segment name, NUL terminated
+	ut64 vmaddr; ///< virtual address of the segment in the binary
+	ut64 vmsize; ///< virtual size of the segment in the binary
+} CoreSymImageSegment;
+
+typedef struct coresym_cache_element_segment_t {
 	ut64 paddr;
 	ut64 vaddr;
 	ut64 size;
 	ut64 vsize;
 	char *name;
-} RzCoreSymCacheElementSegment;
+} CoreSymCacheElementSegment;
 
-typedef struct rz_coresym_cache_element_section_t {
+typedef struct coresym_cache_element_section_t {
 	ut64 paddr;
 	ut64 vaddr;
 	ut64 size;
 	char *name;
-} RzCoreSymCacheElementSection;
+} CoreSymCacheElementSection;
 
-typedef struct rz_coresym_cache_element_flc_t {
+typedef struct coresym_cache_element_flc_t {
 	char *file;
 	ut32 line;
 	ut32 col;
-} RzCoreSymCacheElementFLC;
+} CoreSymCacheElementFLC;
 
-typedef struct rz_coresym_cache_element_line_info_t {
+typedef struct coresym_cache_element_line_info_t {
 	ut32 paddr;
 	ut32 size;
-	RzCoreSymCacheElementFLC flc;
-} RzCoreSymCacheElementLineInfo;
+	CoreSymCacheElementFLC flc;
+} CoreSymCacheElementLineInfo;
 
-typedef struct rz_coresym_cache_element_symbol_t {
+/**
+ * \name Bits of CoreSymCacheElementSymbol.flags
+ *
+ * Each bit was checked against the flags printed by Apple's `symbols` tool on every
+ * symbol of version 1 and version 7 files: it is set exactly when Apple prints the flag.
+ * Bit 7 matched OMIT-FP once and is not used; the other bits are unknown.
+ *
+ * EXT and PEXT come from the n_type field of the Mach-O symbol table (nlist):
+ * - EXT (N_EXT) marks an external symbol: it is exported by the image, so other images
+ *   can link against it, like `main` or a non-static global variable. rizin binds it
+ *   as GLOBAL.
+ * - PEXT (N_PEXT) marks a private external symbol: it was external while linking the
+ *   object files of the image (for example a symbol with hidden visibility), but the
+ *   static linker turned it into a local one, so it is not exported by the final image.
+ *   rizin binds it as LOCAL, like the Mach-O plugin binds N_PEXT symbols without N_EXT.
+ * - A symbol with neither flag is a local symbol (for example a static function) and
+ *   rizin binds it as LOCAL.
+ * @{
+ */
+#define CORESYM_SYMBOL_FLAG_FUNCTION         0x01 ///< FUNC: the symbol is a function
+#define CORESYM_SYMBOL_FLAG_OBJC             0x04 ///< OBJC: the symbol is an Objective-C method, named -[Class selector] or +[Class selector]
+#define CORESYM_SYMBOL_FLAG_EXTERNAL         0x10 ///< EXT: external symbol (N_EXT), exported by the image
+#define CORESYM_SYMBOL_FLAG_PRIVATE_EXTERNAL 0x20 ///< PEXT: private external symbol (N_PEXT), made local by the static linker
+/** @} */
+
+typedef struct coresym_cache_element_symbol_t {
 	ut32 paddr;
 	ut32 size;
-	ut32 unk1;
+	ut32 flags; ///< CORESYM_SYMBOL_FLAG_* bits, the other bits are unknown
 	char *name;
 	char *mangled_name;
 	st32 unk2;
-} RzCoreSymCacheElementSymbol;
+} CoreSymCacheElementSymbol;
 
-typedef struct rz_coresym_cache_element_lined_symbol_t {
-	RzCoreSymCacheElementSymbol sym;
-	RzCoreSymCacheElementFLC flc;
-} RzCoreSymCacheElementLinedSymbol;
+typedef struct coresym_cache_element_lined_symbol_t {
+	CoreSymCacheElementSymbol sym;
+	CoreSymCacheElementFLC flc;
+} CoreSymCacheElementLinedSymbol;
 
-typedef struct rz_coresym_cache_element_t {
-	RzCoreSymCacheElementHdr *hdr;
+typedef struct coresym_cache_element_t {
+	CoreSymCacheElementHdr *hdr;
 	char *file_name;
 	char *binary_version;
-	RzCoreSymCacheElementSegment *segments;
-	RzCoreSymCacheElementSection *sections;
-	RzCoreSymCacheElementSymbol *symbols;
-	RzCoreSymCacheElementLinedSymbol *lined_symbols;
-	RzCoreSymCacheElementLineInfo *line_info;
-} RzCoreSymCacheElement;
+	CoreSymCacheElementSegment *segments;
+	CoreSymCacheElementSection *sections;
+	CoreSymCacheElementSymbol *symbols;
+	CoreSymCacheElementLinedSymbol *lined_symbols;
+	CoreSymCacheElementLineInfo *line_info;
+} CoreSymCacheElement;
 
-RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuffer *buf, ut64 off, int bits, RZ_BORROW char *file_name);
-RZ_API void rz_coresym_cache_element_free(RzCoreSymCacheElement *element);
-RZ_API ut64 rz_coresym_cache_element_pa2va(RzCoreSymCacheElement *element, ut64 pa);
+RZ_IPI RZ_OWN CoreSymCacheElement *coresym_cache_element_new(RZ_NONNULL RZ_BORROW RzBuffer *buf, ut64 off, int bits, RZ_NULLABLE RZ_BORROW const char *file_name, RZ_NULLABLE RZ_BORROW const CoreSymImageSegment *image_segments, size_t n_image_segments);
+RZ_IPI void coresym_cache_element_free(RZ_NULLABLE RZ_OWN CoreSymCacheElement *element);
+RZ_IPI ut64 coresym_cache_element_pa2va(RZ_NONNULL RZ_BORROW CoreSymCacheElement *element, ut64 pa);
 
-#endif
+#endif /* CORESYMBOLICATION_H */
