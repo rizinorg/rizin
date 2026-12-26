@@ -19,6 +19,7 @@ typedef struct tms320_ctx_t {
 	bool c6x_prev_par; ///< parallel bit of that instruction (for "||" continuation)
 	ut8 c6x_prev_masks; ///< units the SPMASKs of its execute packet name (for the "^" mark)
 	C28xIndex *c28x_index; ///< built on the first C28x instruction
+	HtUP /*<ut64, C55xRepeat *>*/ *c55x_repeats; ///< C55x repeated blocks, by the address of their last instruction
 } Tms320Context;
 
 // Image bytes around an instruction: the IO map holding it. An execute packet
@@ -423,7 +424,7 @@ int tms320_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 	} else if (cpu && rz_str_casecmp(cpu, "c5x") == 0) {
 		return tms320_c5x_op(analysis, op, addr, buf, len, mask);
 	}
-	return tms320_c55x_op_byte(analysis, op, addr, buf, len, mask);
+	return tms320_c55x_op_byte(analysis, op, addr, buf, len, mask, context ? context->c55x_repeats : NULL);
 }
 
 static bool tms320_analysis_init(void **user) {
@@ -432,6 +433,11 @@ static bool tms320_analysis_init(void **user) {
 		return false;
 	}
 
+	context->c55x_repeats = ht_up_new(NULL, free);
+	if (!context->c55x_repeats) {
+		free(context);
+		return false;
+	}
 	*user = context;
 	return true;
 }
@@ -441,6 +447,7 @@ static bool tms320_analysis_fini(void *user) {
 	Tms320Context *context = (Tms320Context *)user;
 
 	c28x_index_free(context->c28x_index);
+	ht_up_free(context->c55x_repeats);
 	free(context);
 	return true;
 }

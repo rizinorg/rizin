@@ -376,7 +376,7 @@ iI~^cpu
 iI~^bintype
 aaa
 afl~?
-afl~sym._main$~?
+afl~ main$~?
 afl~sym._iir_lowpass$~?
 afl~sym._fir_lowpass$~?
 afl~sym._compress$~?
@@ -473,6 +473,11 @@ afvl @ dbg.main
 avgl~?
 afi @ dbg.main~^stackframe
 afi @ dbg.main~^args
+afb @ dbg.decrypt
+ao @ 0x1b0~^type
+ao @ 0x1b0~^jump
+ao @ 0x1b0~^fail
+aoi @ 0x1b0
 EOF
 EXPECT=<<EOF
 cpu      c55x
@@ -483,6 +488,17 @@ arg const signed char **argv @ xar0
 7
 stackframe: 9
 args: 2
+0x0000018c 0x0000019b 00:0000 15 j 0x0000019b
+0x0000019b 0x000001b2 00:0000 23 j 0x0000019b f 0x000001b2
+0x000001b2 0x000001c1 00:0000 15 j 0x000001d5 f 0x000001c1
+0x000001c1 0x000001cc 00:0000 11 j 0x000001cc
+0x000001cc 0x000001d3 00:0000 7 j 0x000001cc f 0x000001d3
+0x000001d3 0x000001d5 00:0000 2 j 0x000001d5
+0x000001d5 0x000001d7 00:0000 2
+type: cjmp
+jump: 0x0000019b
+fail: 0x000001b2
+0x1b0 (seq (set t1 (^ (var t1) (var ar1))) (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x19b))) nop))
 EOF
 RUN
 

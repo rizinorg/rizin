@@ -214,6 +214,51 @@ static RzPVector /*<RzBinAddr *>*/ *coff_entries(RzBinFile *bf) {
 	return ret;
 }
 
+/**
+ * \brief Finds the address of a special symbol: main is the defined function
+ * symbol "main", or "_main" for the compilers that prefix the C names with
+ * an underscore (TI, x86)
+ * \param bf The COFF file
+ * \param type The special symbol
+ * \return The address, or NULL when the file has no such symbol
+ */
+static RZ_OWN RzBinAddr *coff_binsym(RZ_NONNULL RzBinFile *bf, RzBinSpecialSymbol type) {
+	rz_return_val_if_fail(bf && bf->o, NULL);
+	struct rz_bin_coff_obj *obj = bf->o->bin_obj;
+	if (type != RZ_BIN_SPECIAL_SYMBOL_MAIN || !obj || !obj->symbols) {
+		return NULL;
+	}
+	coff_populate_symbols(bf);
+	const RzBinSymbol *found = NULL;
+	for (size_t i = 0; i < obj->hdr.f_nsyms; i++) {
+		const RzBinSymbol *sym = ht_up_find(obj->sym_ht, i, NULL);
+		const struct coff_symbol *csym = rz_vector_index_ptr(obj->symbols, i);
+		i += csym->n_numaux;
+		if (!sym || sym->is_imported || sym->vaddr == UT64_MAX || !sym->name ||
+			!sym->type || strcmp(sym->type, RZ_BIN_TYPE_FUNC_STR)) {
+			continue;
+		}
+		if (!strcmp(sym->name, "main")) {
+			found = sym;
+			break;
+		}
+		if (!found && !strcmp(sym->name, "_main")) {
+			found = sym;
+		}
+	}
+	if (!found) {
+		return NULL;
+	}
+	RzBinAddr *ret = RZ_NEW0(RzBinAddr);
+	if (!ret) {
+		return NULL;
+	}
+	ret->vaddr = found->vaddr;
+	ret->paddr = found->paddr;
+	ret->type = RZ_BIN_SPECIAL_SYMBOL_MAIN;
+	return ret;
+}
+
 static RzPVector /*<RzBinVirtualFile *>*/ *coff_virtual_files(RzBinFile *bf) {
 	RzPVector *r = rz_pvector_new((RzPVectorFree)rz_bin_virtual_file_free);
 	if (!r) {
@@ -816,6 +861,7 @@ RzBinPlugin rz_bin_plugin_coff = {
 	.destroy = &coff_destroy,
 	.check_buffer = &coff_check_buffer,
 	.entries = &coff_entries,
+	.binsym = &coff_binsym,
 	.virtual_files = &coff_virtual_files,
 	.maps = &coff_maps,
 	.sections = &coff_sections,
