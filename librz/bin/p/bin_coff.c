@@ -50,6 +50,42 @@ static bool is_imported_symbol(struct coff_symbol *s) {
 	return s->n_scnum == COFF_SYM_SCNUM_UNDEF && s->n_sclass == COFF_SYM_CLASS_EXTERNAL;
 }
 
+/**
+ * Symbols the TI linker defines at the bounds of the sections (besides their
+ * ___name__ forms, matched by coff_is_ti_linker_symbol()).
+ */
+static const char *const coff_ti_linker_section_bound_symbols[] = {
+	".text", ".data", ".bss", "etext", "edata", "end", "cinit", "pinit", "binit",
+	"__STACK_END", "__SYSSTACK_END", "$bss"
+};
+
+/**
+ * \brief Tells whether a symbol is one the TI linker defines at the bounds of
+ * the sections: .text / .data / .bss, etext / edata / end, cinit / pinit /
+ * binit, __STACK_END / __SYSSTACK_END, the ___name__ forms of all of them
+ * (___text__, ___etext__, ...) and the C6000 $bss. The linker leaves them
+ * untyped, as the assembler leaves its labels: only the name tells them apart.
+ * \param bin The COFF object
+ * \param s The COFF symbol
+ * \param name Its name
+ * \return true for a linker defined symbol of a linked file
+ */
+static bool coff_is_ti_linker_symbol(RZ_NONNULL const struct rz_bin_coff_obj *bin, RZ_NONNULL const struct coff_symbol *s, RZ_NONNULL const char *name) {
+	if (!(bin->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) || s->n_type) {
+		return false;
+	}
+	// "___x__" has at least six characters
+	if (rz_str_nlen(name, 6) == 6 && rz_str_startswith(name, "___") && rz_str_endswith(name, "__")) {
+		return true;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(coff_ti_linker_section_bound_symbols); i++) {
+		if (!strcmp(name, coff_ti_linker_section_bound_symbols[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_t idx, RzBinSymbol **sym) {
 	RzBinSymbol *ptr = *sym;
 	struct coff_scn_hdr *sc_hdr = NULL;
@@ -116,6 +152,7 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 		}
 	}
 
+	const bool is_ti = bin->hdr.f_magic == COFF_FILE_MACHINE_TI_1 || bin->hdr.f_magic == COFF_FILE_MACHINE_TI_2;
 	switch (s->n_sclass) {
 	case COFF_SYM_CLASS_FUNCTION:
 		ptr->type = RZ_BIN_TYPE_FUNC_STR;
@@ -140,9 +177,18 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 		 * containing section has CNT_CODE. Promote them so analysis
 		 * (aa) sees real functions instead of unknown globals.
 		 *
+		 * The TI linker defines untyped symbols at the bounds of the
+		 * sections: they are section symbols, else they name the
+		 * function at the same address (also a data one, on the
+		 * separate program and data spaces of the C54x).
+		 *
 		 * The 'main' name override predates this and stays as the
 		 * last-resort fallback for files where neither the type bit
 		 * nor section flags are reliable. */
+		if (is_ti && sc_hdr && coff_is_ti_linker_symbol(bin, s, coffname)) {
+			ptr->type = RZ_BIN_TYPE_SECTION_STR;
+			break;
+		}
 		ptr->type = (DTYPE_IS_FUNCTION(s->n_type) ||
 				    (sc_hdr && (sc_hdr->s_flags & COFF_SCN_CNT_CODE)) ||
 				    !strcmp(coffname, "main"))
