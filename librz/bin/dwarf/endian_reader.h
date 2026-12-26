@@ -190,6 +190,7 @@ static inline bool R_read_block(RzBinEndianReader *R, RzBinEndianReader *x) {
 	x->data = R_data(R);
 	x->offset = 0;
 	x->owned = false;
+	x->big_endian = R->big_endian;
 	R->offset += x->length;
 	return true;
 }

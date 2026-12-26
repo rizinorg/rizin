@@ -435,6 +435,7 @@ afs @ dbg.main
 afvl @ dbg.main
 avgl~?
 avgl~uart_address
+avgl~uart_position
 avgl~seckrit
 afb @ dbg.main~?
 afi @ dbg.main~^num-bbs
@@ -450,8 +451,9 @@ cpu      c55x
 int main(int argc @ ar4);
 arg int argc @ ar4
 7
-global nstd_uint8_t * uart_address @ 0x800000
-global nstd_uint8_t [17] seckrit @ 0x4800000
+global nstd_uint8_t * uart_address @ 0x10000
+global nstd_size_t uart_position @ 0x10004
+global nstd_uint8_t [17] seckrit @ 0x10008
 8
 num-bbs: 8
 stackframe: 11
