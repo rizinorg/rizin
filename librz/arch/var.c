@@ -1229,7 +1229,7 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 	char *esil_buf = NULL;
 	if (!found_addend) {
 		const char *op_esil = rz_strbuf_get(&op->esil);
-		if (!op_esil) {
+		if (RZ_STR_ISEMPTY(op_esil)) {
 			return;
 		}
 		esil_buf = rz_str_dup(op_esil);

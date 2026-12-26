@@ -830,6 +830,57 @@ static inline bool is_x86_seh(RzAnalysis *analysis, bool is_x86, RzAnalysisOp *o
 		analysis->iob.is_valid_offset(analysis->iob.io, last_push_addr, 0);
 }
 
+static bool op_clobbers_bp(RzAnalysis *analysis, RzAnalysisOp *op, const char *sp, bool arch_destroys_dst);
+
+static bool op_needs_esil_for_vars(const RzAnalysisOp *op, const char *bp, const char *sp, bool bp_frame) {
+	switch (op->type & RZ_ANALYSIS_OP_TYPE_MASK) {
+	case RZ_ANALYSIS_OP_TYPE_JMP:
+	case RZ_ANALYSIS_OP_TYPE_CJMP:
+	case RZ_ANALYSIS_OP_TYPE_CALL:
+	case RZ_ANALYSIS_OP_TYPE_RET:
+	case RZ_ANALYSIS_OP_TYPE_NOP:
+	case RZ_ANALYSIS_OP_TYPE_TRAP:
+	case RZ_ANALYSIS_OP_TYPE_ILL:
+	case RZ_ANALYSIS_OP_TYPE_NULL:
+	case RZ_ANALYSIS_OP_TYPE_SWI:
+	case RZ_ANALYSIS_OP_TYPE_LEAVE:
+		return false;
+	case RZ_ANALYSIS_OP_TYPE_UPUSH:
+		return true;
+	default:
+		break;
+	}
+	bool has_operand = false;
+	bool has_src_stack_mem = false;
+	bool has_stack_ref = false;
+	for (size_t i = 0; i <= RZ_ARRAY_SIZE(op->src); i++) {
+		const RzAnalysisValue *v = i < RZ_ARRAY_SIZE(op->src) ? op->src[i] : op->dst;
+		if (!v) {
+			continue;
+		}
+		has_operand = true;
+		const char *rn = v->reg ? v->reg->name : NULL;
+		if (rn && ((bp_frame && bp && !strcmp(rn, bp)) || (sp && !strcmp(rn, sp)))) {
+			if (i < RZ_ARRAY_SIZE(op->src) && v->type == RZ_ANALYSIS_VAL_MEM) {
+				has_src_stack_mem = true;
+			} else {
+				has_stack_ref = true;
+			}
+		}
+	}
+	if (has_src_stack_mem && !has_stack_ref) {
+		return false;
+	}
+	if (has_stack_ref) {
+		return true;
+	}
+	// If operands were populated and none mention bp/sp, ESIL cannot recover a stack var.
+	if (has_operand) {
+		return false;
+	}
+	return op->direction != 0;
+}
+
 /**
  * \brief Analyses the given task item \p item for branches.
  *
@@ -886,6 +937,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 	is_amd64 = is_x86 ? fcn->cc && !strcmp(fcn->cc, "amd64") : false;
 	bool is_hppa = analysis->cur->arch && !strcmp(analysis->cur->arch, "hppa");
 	bool can_jmpmid = analysis->opt.jmpmid && (is_dalvik || is_x86);
+	bool check_bp = is_x86 || (is_arm && fcn->bits <= 32);
 
 	RzRegItem *variadic_reg = NULL;
 	if (is_amd64) {
@@ -922,6 +974,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			if (!existing_in_fcn && existing_bb) {
 				if (existing_bb->addr == fcn->addr) {
 					// our function starts directly there, so we steal what is ours!
+					fcn->bp_checked = false;
 					fcn_takeover_block_recursive(fcn, existing_bb, sp);
 				}
 			}
@@ -1021,7 +1074,8 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 		}
 		rz_analysis_op_fini(&op);
 		rz_analysis_op_init(&op);
-		if ((oplen = rz_analysis_op(analysis, &op, at, buf, bytes_read, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT)) < 1) {
+		int op_mask = RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_HINT | (is_x86 ? 0 : RZ_ANALYSIS_OP_MASK_ESIL);
+		if ((oplen = rz_analysis_op(analysis, &op, at, buf, bytes_read, op_mask)) < 1) {
 			RZ_LOG_DEBUG("Invalid instruction at 0x%" PFMT64x " with %d bits\n", at, analysis->bits);
 			// gotoBeach (RZ_ANALYSIS_RET_ERROR);
 			// RET_END causes infinite loops somehow
@@ -1102,6 +1156,9 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			rz_analysis_block_set_op_offset(bb, bb->ninstr - 1, at - bb->addr);
 			rz_analysis_block_set_size(bb, newbbsize);
 			fcn->ninstr++;
+			if (check_bp && fcn->bp_frame && op_clobbers_bp(analysis, &op, sp_reg, arch_destroys_dst)) {
+				fcn->bp_frame = false;
+			}
 		}
 		if (!revisiting_branch && analysis->opt.trycatch && analysis->binb.get_trycatch) {
 			RzPVector *tcs = analysis->binb.get_trycatch(analysis->binb.bin);
@@ -1159,6 +1216,15 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 		// Note: if we got two branch delay instructions in a row due to an
 		// compiler bug or junk or something it wont get treated as a delay
 		if (analysis->opt.vars && !varset) {
+			if (is_x86 && has_stack_regs && rz_strbuf_is_empty(&op.esil) &&
+				op_needs_esil_for_vars(&op, bp_reg, sp_reg, fcn->bp_frame)) {
+				RzAnalysisOp esil_op = { 0 };
+				rz_analysis_op_init(&esil_op);
+				if (rz_analysis_op(analysis, &esil_op, at, buf, bytes_read, RZ_ANALYSIS_OP_MASK_ESIL) > 0) {
+					rz_strbuf_copy(&op.esil, &esil_op.esil);
+				}
+				rz_analysis_op_fini(&esil_op);
+			}
 			rz_analysis_extract_vars(analysis, fcn, &op, sp);
 		}
 		if (has_stack_regs && arch_destroys_dst) {
@@ -2026,10 +2092,18 @@ RZ_API int rz_analysis_fcn(RzAnalysis *analysis, RzAnalysisFunction *fcn, ut64 a
 		fcn->addr = addr;
 	}
 	fcn->maxstack = 0;
+	bool had_bbs = fcn->bbs && !rz_pvector_empty(fcn->bbs);
+	bool arch_checks_bp = analysis->cur && analysis->cur->arch &&
+		(!strncmp(analysis->cur->arch, "x86", 3) ||
+			(!strncmp(analysis->cur->arch, "arm", 3) && fcn->bits <= 32));
+	fcn->bp_checked = !had_bbs && arch_checks_bp;
 	RzVector tasks;
 	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
 	rz_analysis_task_item_new(analysis, &tasks, fcn, NULL, addr, 0);
 	int ret = run_analysis_tasks(&tasks, reftype == RZ_ANALYSIS_XREF_TYPE_CALL);
+	if (rz_interrupt_is_breaked(analysis->intr)) {
+		fcn->bp_checked = false;
+	}
 	rz_vector_fini(&tasks);
 	return ret;
 }
@@ -2654,6 +2728,43 @@ static bool can_affect_bp(RzAnalysis *analysis, RzAnalysisOp *op) {
 	return is_bp_dst;
 }
 
+static bool op_clobbers_bp(RzAnalysis *analysis, RzAnalysisOp *op, const char *sp, bool arch_destroys_dst) {
+	switch (op->type) {
+	case RZ_ANALYSIS_OP_TYPE_MOV:
+	case RZ_ANALYSIS_OP_TYPE_LEA: {
+		const char *srcreg = op->src[0] && op->src[0]->reg ? op->src[0]->reg->name : NULL;
+		bool from_sp = srcreg && sp && !strcmp(srcreg, sp) &&
+			(op->type == RZ_ANALYSIS_OP_TYPE_LEA || !op->src[0]->memref);
+		return can_affect_bp(analysis, op) && !from_sp;
+	}
+	case RZ_ANALYSIS_OP_TYPE_ADD:
+	case RZ_ANALYSIS_OP_TYPE_SUB:
+		// Three-operand instructions can establish a frame at sp +/- immediate.
+		if (arch_destroys_dst &&
+			op_is_set_bp(op, rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP), sp) &&
+			op->src[1] && !op->src[1]->reg) {
+			return false;
+		}
+		// fall through
+	case RZ_ANALYSIS_OP_TYPE_LOAD:
+	case RZ_ANALYSIS_OP_TYPE_AND:
+	case RZ_ANALYSIS_OP_TYPE_CMOV:
+	case RZ_ANALYSIS_OP_TYPE_NOT:
+	case RZ_ANALYSIS_OP_TYPE_OR:
+	case RZ_ANALYSIS_OP_TYPE_ROL:
+	case RZ_ANALYSIS_OP_TYPE_ROR:
+	case RZ_ANALYSIS_OP_TYPE_SAL:
+	case RZ_ANALYSIS_OP_TYPE_SAR:
+	case RZ_ANALYSIS_OP_TYPE_SHR:
+	case RZ_ANALYSIS_OP_TYPE_XOR:
+	case RZ_ANALYSIS_OP_TYPE_SHL:
+	case RZ_ANALYSIS_OP_TYPE_XCHG:
+		return can_affect_bp(analysis, op);
+	default:
+		return false;
+	}
+}
+
 /*
  * This function checks whether any operation in a given function may change bp (excluding "mov bp, sp"
  * and "pop bp" at the end).
@@ -2665,6 +2776,8 @@ static void __analysis_fcn_check_bp_use(RzAnalysis *analysis, RzAnalysisFunction
 	RzAnalysisOp op = { 0 };
 	RzAnalysisBlock *bb;
 	void **it;
+	const char *sp = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
+	bool arch_destroys_dst = does_arch_destroys_dst(analysis->cur->arch);
 	rz_pvector_foreach (fcn->bbs, it) {
 		bb = (RzAnalysisBlock *)*it;
 		ut64 at, end = bb->addr + bb->size;
@@ -2680,53 +2793,11 @@ static void __analysis_fcn_check_bp_use(RzAnalysis *analysis, RzAnalysisFunction
 			if (op.size < 1) {
 				op.size = 1;
 			}
-			switch (op.type) {
-			case RZ_ANALYSIS_OP_TYPE_MOV:
-			case RZ_ANALYSIS_OP_TYPE_LEA: {
-				const char *sp = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
-				const char *srcreg = op.src[0] && op.src[0]->reg ? op.src[0]->reg->name : NULL;
-				bool from_sp = srcreg && sp && !strcmp(srcreg, sp) &&
-					(op.type == RZ_ANALYSIS_OP_TYPE_LEA || !op.src[0]->memref);
-				if (can_affect_bp(analysis, &op) && !from_sp) {
-					fcn->bp_frame = false;
-					rz_analysis_op_fini(&op);
-					free(buf);
-					return;
-				}
-				break;
-			}
-			case RZ_ANALYSIS_OP_TYPE_ADD:
-			case RZ_ANALYSIS_OP_TYPE_SUB:
-				// Three-operand instructions can establish a frame at sp +/- immediate.
-				if (does_arch_destroys_dst(analysis->cur->arch) &&
-					op_is_set_bp(&op, rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP),
-						rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP)) &&
-					op.src[1] && !op.src[1]->reg) {
-					break;
-				}
-				// fall through
-			case RZ_ANALYSIS_OP_TYPE_LOAD:
-			case RZ_ANALYSIS_OP_TYPE_AND:
-			case RZ_ANALYSIS_OP_TYPE_CMOV:
-			case RZ_ANALYSIS_OP_TYPE_NOT:
-			case RZ_ANALYSIS_OP_TYPE_OR:
-			case RZ_ANALYSIS_OP_TYPE_ROL:
-			case RZ_ANALYSIS_OP_TYPE_ROR:
-			case RZ_ANALYSIS_OP_TYPE_SAL:
-			case RZ_ANALYSIS_OP_TYPE_SAR:
-			case RZ_ANALYSIS_OP_TYPE_SHR:
-			case RZ_ANALYSIS_OP_TYPE_XOR:
-			case RZ_ANALYSIS_OP_TYPE_SHL:
-			case RZ_ANALYSIS_OP_TYPE_XCHG:
-				if (can_affect_bp(analysis, &op)) {
-					fcn->bp_frame = false;
-					rz_analysis_op_fini(&op);
-					free(buf);
-					return;
-				}
-				break;
-			default:
-				break;
+			if (op_clobbers_bp(analysis, &op, sp, arch_destroys_dst)) {
+				fcn->bp_frame = false;
+				rz_analysis_op_fini(&op);
+				free(buf);
+				return;
 			}
 			idx += op.size;
 			at += op.size;
@@ -2744,7 +2815,9 @@ static void __analysis_fcn_check_bp_use(RzAnalysis *analysis, RzAnalysisFunction
  */
 RZ_API void rz_analysis_function_check_bp_use(RzAnalysisFunction *fcn) {
 	rz_return_if_fail(fcn);
-	__analysis_fcn_check_bp_use(fcn->analysis, fcn);
+	if (!fcn->bp_checked && fcn->bp_frame) {
+		__analysis_fcn_check_bp_use(fcn->analysis, fcn);
+	}
 	if (fcn->bp_frame) {
 		return;
 	}

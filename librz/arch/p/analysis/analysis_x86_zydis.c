@@ -751,17 +751,7 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				dst, width, src, width, dst);
 		}
 		break;
-	// comiss, comisd
-	case X86_INS_COMISS:
-	case X86_INS_UCOMISS:
-	case X86_INS_VCOMISS:
-	case X86_INS_VUCOMISS:
-	case X86_INS_COMISD:
-	case X86_INS_UCOMISD:
-	case X86_INS_VCOMISD:
-	case X86_INS_VUCOMISD:
-		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
-		break;
+	// comiss, comisd: op->type is populated in anop() so callers omitting RZ_ANALYSIS_OP_MASK_ESIL see it too.
 	// mov
 	case X86_INS_MOVSS:
 	case X86_INS_MOV:
@@ -802,42 +792,31 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 			}
 			break;
 		case X86_OP_REG:
-		default:
-			if (INSOP(0).type == X86_OP_MEM) {
-				op->direction = 1; // read
-			}
-			if (INSOP(1).type == X86_OP_MEM) {
-				// MOV REG, [PTR + IREG*SCALE]
-				op->ireg = ZydisRegisterGetString(INSOP(1).mem.index);
-				op->disp = INSOP(1).mem.disp.value;
-				op->scale = INSOP(1).mem.scale;
-			}
-			{
-				int width = INSOP(1).size;
+		default: {
+			int width = INSOP(1).size;
 
-				src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
-				// dst is name of register from instruction.
-				dst = getarg(a, &gop, 0, 0, NULL, DST_AR, NULL, zydx->addr);
-				const char *dst64 = rz_reg_32_to_64(a->reg, dst);
-				if (a->bits == 64 && dst64) {
-					// Here it is still correct, because 'e** = X'
-					// turns into 'r** = X' (first one will keep higher bytes,
-					// second one will overwrite them with zeros).
-					if (zydx->zydecode->mnemonic == X86_INS_MOVSX || zydx->zydecode->mnemonic == X86_INS_MOVSXD) {
-						esilprintf(op, "%" PFMT32d ",%s,~,%s,=", width * 8, src, dst64);
-					} else {
-						esilprintf(op, "%s,%s,=", src, dst64);
-					}
-
+			src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
+			// dst is name of register from instruction.
+			dst = getarg(a, &gop, 0, 0, NULL, DST_AR, NULL, zydx->addr);
+			const char *dst64 = rz_reg_32_to_64(a->reg, dst);
+			if (a->bits == 64 && dst64) {
+				// Here it is still correct, because 'e** = X'
+				// turns into 'r** = X' (first one will keep higher bytes,
+				// second one will overwrite them with zeros).
+				if (zydx->zydecode->mnemonic == X86_INS_MOVSX || zydx->zydecode->mnemonic == X86_INS_MOVSXD) {
+					esilprintf(op, "%" PFMT32d ",%s,~,%s,=", width * 8, src, dst64);
 				} else {
-					if (zydx->zydecode->mnemonic == X86_INS_MOVSX || zydx->zydecode->mnemonic == X86_INS_MOVSXD) {
-						esilprintf(op, "%" PFMT32d ",%s,~,%s,=", width * 8, src, dst);
-					} else {
-						esilprintf(op, "%s,%s,=", src, dst);
-					}
+					esilprintf(op, "%s,%s,=", src, dst64);
+				}
+
+			} else {
+				if (zydx->zydecode->mnemonic == X86_INS_MOVSX || zydx->zydecode->mnemonic == X86_INS_MOVSXD) {
+					esilprintf(op, "%" PFMT32d ",%s,~,%s,=", width * 8, src, dst);
+				} else {
+					esilprintf(op, "%s,%s,=", src, dst);
 				}
 			}
-			break;
+		} break;
 		}
 	} break;
 	case X86_INS_MOVD:
@@ -2488,6 +2467,12 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		op0_memimmhandle(op, zydx, regsz, a->bits);
 		op1_memimmhandle(op, zydx, regsz, a->bits);
+		if (INSOP(0).type != X86_OP_MEM && INSOP(1).type == X86_OP_MEM) {
+			// MOV REG, [PTR + IREG*SCALE]
+			op->ireg = ZydisRegisterGetString(INSOP(1).mem.index);
+			op->disp = INSOP(1).mem.disp.value;
+			op->scale = INSOP(1).mem.scale;
+		}
 	} break;
 	case X86_INS_ROL:
 	case X86_INS_RCL:
@@ -2527,6 +2512,16 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 		// XXX this should be op->imm
 		// op->src[0] = rz_analysis_value_new ();
 		// op->src[0]->imm = get_imm_reg_value(&INSOP(1),addr,zydecode->length);
+		break;
+	case X86_INS_COMISS:
+	case X86_INS_UCOMISS:
+	case X86_INS_VCOMISS:
+	case X86_INS_VUCOMISS:
+	case X86_INS_COMISD:
+	case X86_INS_UCOMISD:
+	case X86_INS_VCOMISD:
+	case X86_INS_VUCOMISD:
+		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
 		break;
 	case X86_INS_CMP:
 	case X86_INS_CMPPD:
