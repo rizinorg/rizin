@@ -699,3 +699,25 @@ mask 0000f0ff0000f0ff0000f0ff0000f0ff0000f0ff0000f0ff0000f0ff0000f0ff0000f0ff000
 search ......eb......eb......eb......eb......eb......eb......eb......eb......eb......eb......eb......eb......eb......eb......eb......eb1eff2fe1
 EOF
 RUN
+
+NAME=FLIRT marks matched functions is-lib and aflu excludes them
+FILE=bins/elf/analysis/pid_stripped
+CMDS=<<EOF
+aa
+Fs bins/other/sigs/libc-v7.sig
+afij~{[0].is-lib} @ flirt.libc_start_main
+afij~{[0].lib} @ flirt.libc_start_main
+afi~lib: @ flirt.libc_start_main
+aflq~?flirt.libc_start_main
+afluq~?flirt.libc_start_main
+EOF
+EXPECT=<<EOF
+Found 1 FLIRT signatures via bins/other/sigs/libc-v7.sig
+true
+libc-v7
+is-lib: true
+lib: libc-v7
+1
+0
+EOF
+RUN

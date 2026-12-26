@@ -5366,6 +5366,14 @@ static const RzCmdDescHelp analysis_function_list_ascii_help = {
 	.args = analysis_function_list_ascii_args,
 };
 
+static const RzCmdDescArg analysis_function_list_user_args[] = {
+	{ 0 },
+};
+static const RzCmdDescHelp analysis_function_list_user_help = {
+	.summary = "List non-library (user) functions",
+	.args = analysis_function_list_user_args,
+};
+
 static const RzCmdDescHelp afi_help = {
 	.summary = "Show/edit function information",
 };
@@ -23655,6 +23663,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *analysis_function_list_ascii_cd = rz_cmd_desc_argv_new(core->rcmd, afl_cd, "afl=", rz_analysis_function_list_ascii_handler, &analysis_function_list_ascii_help);
 	rz_warn_if_fail(analysis_function_list_ascii_cd);
+
+	RzCmdDesc *analysis_function_list_user_cd = rz_cmd_desc_argv_state_new(core->rcmd, afl_cd, "aflu", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_LONG | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_QUIET | RZ_OUTPUT_MODE_TABLE, rz_analysis_function_list_user_handler, &analysis_function_list_user_help);
+	rz_warn_if_fail(analysis_function_list_user_cd);
 
 	RzCmdDesc *afi_cd = rz_cmd_desc_group_state_new(core->rcmd, af_cd, "afi", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_TABLE, rz_analysis_function_info_handler, &analysis_function_info_help, &afi_help);
 	rz_warn_if_fail(afi_cd);

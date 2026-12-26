@@ -135,6 +135,23 @@ RZ_API void rz_analysis_function_free(void *_fcn) {
 }
 
 /**
+ * \brief Mark a function as a library function and optionally record its signature source name.
+ *
+ * \param fcn      The function to update.
+ * \param is_lib   Whether the function belongs to a recognized library.
+ * \param lib_name Optional library/signature stem name (interned in \c fcn->analysis->constpool).
+ */
+RZ_API void rz_analysis_function_set_lib(RZ_NONNULL RzAnalysisFunction *fcn, bool is_lib, RZ_NULLABLE const char *lib_name) {
+	rz_return_if_fail(fcn);
+	fcn->is_lib = is_lib;
+	if (!is_lib || RZ_STR_ISEMPTY(lib_name)) {
+		fcn->lib_name = NULL;
+	} else if (fcn->analysis) {
+		fcn->lib_name = rz_str_constpool_get(&fcn->analysis->constpool, lib_name);
+	}
+}
+
+/**
  * \brief Adds a new function to the analysis
  *
  * \param analysis The current RzAnalysis.

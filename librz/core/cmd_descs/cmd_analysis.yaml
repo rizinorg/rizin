@@ -723,6 +723,17 @@ commands:
             summary: Display ascii-art bars with function ranges
             cname: analysis_function_list_ascii
             args: []
+          - name: aflu
+            summary: List non-library (user) functions
+            cname: analysis_function_list_user
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_LONG
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+              - RZ_OUTPUT_MODE_TABLE
+            args: []
       - name: afi
         summary: Show/edit function information
         subcommands:
