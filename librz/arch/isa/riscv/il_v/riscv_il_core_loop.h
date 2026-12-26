@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mostafa Mahmoud <ubermenchun@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
-#ifndef RISCV_IL_LANEWISE_H
-#define RISCV_IL_LANEWISE_H
+#ifndef RISCV_IL_CORE_LOOP_H
+#define RISCV_IL_CORE_LOOP_H
 
 #include "riscv_il_v_base.h"
 
@@ -45,4 +45,4 @@ RzILOpBitVector *rvv_element_bit_offset(const char *element, const char *element
 RzILOpBitVector *rvv_mask_bit(const char *mask_register);
 RvvElementLocals rvv_layout_element_locals(const RvvOperandLayout *layout, RvvOperandRole role);
 
-#endif // RISCV_IL_LANEWISE_H
+#endif // RISCV_IL_CORE_LOOP_H

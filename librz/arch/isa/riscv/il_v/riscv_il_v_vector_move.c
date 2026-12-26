@@ -3,7 +3,7 @@
 
 #include "riscv_il_v.h"
 #include "riscv_il_v_base.h"
-#include "riscv_il_lanewise.h"
+#include "riscv_il_core_loop.h"
 
 #include "analysis_private.h"
 #include "capstone.h"
