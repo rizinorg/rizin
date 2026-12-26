@@ -1072,7 +1072,7 @@ aalg
 afc @ main
 EOF
 EXPECT=<<EOF
-n32
+o32
 EOF
 RUN
 

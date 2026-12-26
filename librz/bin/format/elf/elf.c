@@ -376,6 +376,7 @@ static bool init(ELFOBJ *bin, RzBinObjectLoadOptions *options) {
 		bin->symbols = Elf_(rz_bin_elf_symbols_new)(bin);
 		bin->bits = Elf_(rz_bin_elf_get_bits)(bin);
 		bin->imports = Elf_(rz_bin_elf_analyse_imports)(bin);
+		bin->mips_got = Elf_(rz_bin_elf_mips_got_new)(bin);
 	}
 
 	bin->got_sym_id_off = ht_uu_new();
@@ -455,6 +456,7 @@ void Elf_(rz_bin_elf_free)(RZ_NULLABLE ELFOBJ *bin) {
 	rz_vector_free(bin->imports);
 
 	ht_uu_free(bin->got_sym_id_off);
+	Elf_(rz_bin_elf_mips_got_free)(bin->mips_got);
 
 	if (bin->elfctx) {
 		ht_uu_free(bin->elfctx->parisc_import_stubs);

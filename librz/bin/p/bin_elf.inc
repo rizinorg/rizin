@@ -23,6 +23,7 @@
 
 #define VFILE_NAME_RELOC_TARGETS "reloc-targets"
 #define VFILE_NAME_PATCHED       "patched"
+#define VFILE_NAME_MIPS_GOT      "mips-got"
 
 static RzBinInfo *info(RzBinFile *bf);
 static void patch_relocs(RzBinFile *bf, struct Elf_(rz_bin_elf_obj_t) * bin);
@@ -709,6 +710,26 @@ RZ_IPI ut64 Elf_(rz_bin_get_reloc_sym_offset_in_got)(RZ_NONNULL ELFOBJ *bin, ut6
 	return offset;
 }
 
+/**
+ * \brief The stub that the global MIPS GOT entry relocated by \p reloc keeps.
+ *
+ * With lazy binding, the dynamic linker leaves the entry of an imported
+ * function that has a stub (a nonzero value) pointing to the stub.
+ *
+ * \param bin The ELF object.
+ * \param reloc A relocation against \p import.
+ * \param import The import of the relocation.
+ * \return The address of the stub, or UT64_MAX if the entry gets the import.
+ */
+static ut64 mips_got_stub(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL const RzBinElfReloc *reloc, RZ_NONNULL const RzBinElfSymbol *import) {
+	if ((bin->ehdr.e_machine != EM_MIPS && bin->ehdr.e_machine != EM_MIPS_RS3_LE && bin->ehdr.e_machine != EM_MIPS_X) ||
+		reloc->type != R_MIPS_GLOB_DAT || !RZ_STR_EQ(import->type, RZ_BIN_TYPE_FUNC_STR) ||
+		!import->vaddr || import->vaddr == UT64_MAX) {
+		return UT64_MAX;
+	}
+	return import->vaddr;
+}
+
 static void patch_relocs_obj(ELFOBJ *bin, ut64 baddr, RzBuffer *patch_buf) {
 	rz_return_if_fail(bin && patch_buf);
 	if (bin->relocs_patched || !Elf_(rz_bin_elf_has_relocs)(bin)) {
@@ -742,7 +763,10 @@ static void patch_relocs_obj(ELFOBJ *bin, ut64 baddr, RzBuffer *patch_buf) {
 		if (reloc->sym) {
 			RzBinElfSymbol *import = Elf_(rz_bin_elf_get_import)(bin, reloc->sym);
 			if (import) {
-				sym_addr = rz_bin_reloc_target_builder_get_target(targets, reloc->sym);
+				sym_addr = mips_got_stub(bin, reloc, import);
+				if (sym_addr == UT64_MAX) {
+					sym_addr = rz_bin_reloc_target_builder_get_target(targets, reloc->sym);
+				}
 			} else {
 				RzBinElfSymbol *symbol = Elf_(rz_bin_elf_get_symbol)(bin, reloc->sym);
 				if (symbol) {
@@ -834,7 +858,23 @@ static RzPVector /*<RzBinVirtualFile *>*/ *virtual_files(RzBinFile *bf) {
 		vf->buf = buf;
 		vf->buf_owned = true;
 		vf->name = rz_str_dup(VFILE_NAME_RELOC_TARGETS);
-		rz_pvector_push(r, vf);
+		if (!vf->name || !rz_pvector_push(r, vf)) {
+			rz_bin_virtual_file_free(vf);
+			return r;
+		}
+	}
+	// virtual file of the GOT of a MIPS object (see elf_mips_got.c)
+	if (obj->buf_patched && obj->mips_got) {
+		RzBinVirtualFile *vf = RZ_NEW0(RzBinVirtualFile);
+		if (!vf) {
+			return r;
+		}
+		vf->buf = obj->mips_got->buf;
+		vf->name = rz_str_dup(VFILE_NAME_MIPS_GOT);
+		if (!vf->name || !rz_pvector_push(r, vf)) {
+			rz_bin_virtual_file_free(vf);
+			return r;
+		}
 	}
 	// virtual file mirroring the raw file, but with relocs patched
 	if (obj->buf_patched) {
@@ -844,7 +884,10 @@ static RzPVector /*<RzBinVirtualFile *>*/ *virtual_files(RzBinFile *bf) {
 		}
 		vf->buf = obj->buf_patched;
 		vf->name = rz_str_dup(VFILE_NAME_PATCHED);
-		rz_pvector_push(r, vf);
+		if (!vf->name || !rz_pvector_push(r, vf)) {
+			rz_bin_virtual_file_free(vf);
+			return r;
+		}
 	}
 	return r;
 }
@@ -865,6 +908,23 @@ static RzPVector /*<RzBinMap *>*/ *maps(RzBinFile *bf) {
 		reloc_targets_vfile_size(bf, obj),
 		VFILE_NAME_PATCHED,
 		VFILE_NAME_RELOC_TARGETS);
+	if (obj->buf_patched && obj->mips_got) {
+		// the GOT of a MIPS object (see elf_mips_got.c), set while patching
+		RzBinMap *map = RZ_NEW0(RzBinMap);
+		if (!map) {
+			return ret;
+		}
+		map->name = rz_str_dup("mips.got");
+		map->paddr = 0;
+		map->psize = obj->mips_got->size;
+		map->vaddr = obj->mips_got->vaddr;
+		map->vsize = obj->mips_got->size;
+		map->perm = RZ_PERM_R;
+		map->vfile_name = rz_str_dup(VFILE_NAME_MIPS_GOT);
+		if (!map->name || !map->vfile_name || !rz_pvector_push(ret, map)) {
+			rz_bin_map_free(map);
+		}
+	}
 	return ret;
 }
 
@@ -1043,6 +1103,43 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	return sections_obj(obj, bf->size);
 }
 
+/**
+ * \brief Adds the symbol _gp at the gp that rizin chose for a MIPS object (see
+ * elf_mips_got.c), from which analysis.gp is set.
+ *
+ * \param bin The ELF object.
+ * \param result The symbols, to which _gp is added unless the object defines it.
+ */
+static void mips_add_gp_symbol(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzPVector /*<RzBinSymbol *>*/ *result) {
+	if (!bin->mips_got) {
+		return;
+	}
+	ut32 ordinal = 0;
+	void **it;
+	rz_pvector_foreach (result, it) {
+		RzBinSymbol *symbol = *it;
+		if (RZ_STR_EQ(symbol->name, "_gp") && !symbol->is_imported) {
+			return;
+		}
+		ordinal = RZ_MAX(ordinal, symbol->ordinal + 1);
+	}
+	RzBinSymbol *symbol = RZ_NEW0(RzBinSymbol);
+	if (!symbol) {
+		return;
+	}
+	symbol->name = rz_str_dup("_gp");
+	symbol->vaddr = bin->mips_got->gp;
+	symbol->paddr = UT64_MAX;
+	symbol->forwarder = "NONE";
+	symbol->bind = RZ_BIN_BIND_LOCAL_STR;
+	symbol->type = RZ_BIN_TYPE_NOTYPE_STR;
+	symbol->ordinal = ordinal; // not one of the symbol table
+	symbol->bits = bin->bits;
+	if (!symbol->name || !rz_pvector_push(result, symbol)) {
+		rz_bin_symbol_free(symbol);
+	}
+}
+
 static RzPVector /*<RzBinSymbol *>*/ *symbols_obj(void *elf_obj) {
 	ELFOBJ *bin = elf_obj;
 	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
@@ -1083,6 +1180,7 @@ static RzPVector /*<RzBinSymbol *>*/ *symbols_obj(void *elf_obj) {
 	}
 
 	parisc_add_plabel_symbols(bin, ret);
+	mips_add_gp_symbol(bin, ret);
 	return ret;
 }
 
@@ -1207,6 +1305,36 @@ static void lookup_sections(RzBinFile *bf, RzBinInfo *ret) {
 	rz_pvector_free(sections_vec);
 }
 
+/**
+ * \brief Gives the calling convention of the ABI of a MIPS file, from its flags
+ *
+ * nanoMIPS (EM_IMG1) has the ABI p32 (arguments in a0-a7, result in a0).
+ *
+ * \param obj The ELF object
+ * \return The name of the calling convention, or NULL when it is not known
+ */
+static const char *mips_default_cc(RZ_NONNULL ELFOBJ *obj) {
+	if (obj->ehdr.e_machine == EM_IMG1) {
+		return obj->ehdr.e_ident[EI_CLASS] == ELFCLASS32 ? "p32" : NULL;
+	} else if (obj->ehdr.e_machine != EM_MIPS && obj->ehdr.e_machine != EM_MIPS_RS3_LE) {
+		return NULL;
+	} else if (obj->ehdr.e_ident[EI_CLASS] == ELFCLASS64) {
+		return "n64";
+	} else if (obj->ehdr.e_flags & EF_MIPS_ABI2) {
+		return "n32";
+	}
+	switch (obj->ehdr.e_flags & EF_MIPS_ABI) {
+	case 0: // the files of the old toolchains have no flag of the ABI
+	case EF_MIPS_ABI_O32:
+		return "o32";
+	case EF_MIPS_ABI_O64:
+		return "o64";
+	default:
+		// EABI
+		return NULL;
+	}
+}
+
 static RzBinInfo *info(RzBinFile *bf) {
 	RzBinInfo *ret = NULL;
 	char *str;
@@ -1271,6 +1399,10 @@ static RzBinInfo *info(RzBinFile *bf) {
 	}
 
 	ret->rclass = rz_str_dup("elf");
+	const char *cc = mips_default_cc(obj);
+	if (cc) {
+		ret->default_cc = rz_str_dup(cc);
+	}
 	ret->bits = obj->bits;
 	if (!strcmp(ret->arch, "avr")) {
 		ret->bits = 16;

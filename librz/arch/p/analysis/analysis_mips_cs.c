@@ -214,13 +214,21 @@ static ut64 mips_read_pointer(RzAnalysis *analysis, ut64 addr) {
  * `move t9, vX`) and then reached with `jalr t9` / `jr t9`. \p got_slot is the
  * address of that GOT slot (tracked in MIPSContext); dereferencing it yields
  * the actual function address (the imported symbol / lazy-binding stub).
+ * In microMIPS the bit 0 of that address is the ISA bit (set for the functions of
+ * microMIPS), which the jump clears: it is not part of the target.
  *
+ * \param analysis The analysis.
+ * \param got_slot The address of the GOT slot.
+ * \param micro True when the code is microMIPS.
  * \return the resolved target address, or UT64_MAX when it cannot be
  * determined, in which case the caller leaves the op unresolved as before.
  */
-static ut64 mips_pic_call_target(RzAnalysis *analysis, ut64 got_slot) {
+static ut64 mips_pic_call_target(RZ_NONNULL RzAnalysis *analysis, ut64 got_slot, bool micro) {
 	ut64 target = mips_read_pointer(analysis, got_slot);
-	return target ? target : UT64_MAX;
+	if (!target || target == UT64_MAX) {
+		return UT64_MAX;
+	}
+	return micro ? target & ~(ut64)1 : target;
 }
 
 static void op_fillval(RzAnalysis *analysis, RzAnalysisOp *op, csh *handle, cs_insn *insn) {
@@ -352,7 +360,8 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	}
 
 	op->addr = addr;
-	if (len < 4) {
+	// the instructions of microMIPS can be 16 bits: capstone checks the size of the others.
+	if (len < 2) {
 		return -1;
 	}
 	op->size = 4;
@@ -369,6 +378,9 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 		}
 		goto beach;
 	}
+#if CS_NEXT_VERSION >= 6
+	mips_fix_branch_target(insn, mode, analysis->bits == 64);
+#endif
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 		op->mnemonic = rz_str_newf("%s%s%s",
 			insn->mnemonic,
@@ -376,7 +388,7 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 			insn->op_str);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-		op->il_op = mips_il(&hndl, insn, gpr_size);
+		op->il_op = mips_il(&hndl, insn, gpr_size, mode);
 	}
 #if CS_NEXT_VERSION >= 6
 	mips_set_family(hndl, insn, op);
@@ -462,9 +474,46 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	case MIPS_INS_SYSCALL:
 		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
 		break;
+#if CS_NEXT_VERSION >= 6
+	case MIPS_INS_BREAK16:
+#endif
 	case MIPS_INS_BREAK:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
 		break;
+#if CS_NEXT_VERSION >= 6
+	case MIPS_INS_SAVE:
+		// nanoMIPS: save frame, registers; stores the registers below sp, then sp -= frame
+		if (OPCOUNT() < 1 || !IS_IMM(0)) {
+			break;
+		}
+		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
+		op->stackop = RZ_ANALYSIS_STACK_INC;
+		op->stackptr = IMM(0);
+		break;
+	case MIPS_INS_RESTORE:
+	case MIPS_INS_RESTORE_JRC:
+		// nanoMIPS: restore frame, registers; loads them, then sp += frame (and returns)
+		if (OPCOUNT() < 1 || !IS_IMM(0)) {
+			break;
+		}
+		if (insn->id == MIPS_INS_RESTORE) {
+			op->type = RZ_ANALYSIS_OP_TYPE_POP;
+		} else {
+			op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		}
+		op->stackop = RZ_ANALYSIS_STACK_INC;
+		op->stackptr = -IMM(0);
+		break;
+	case MIPS_INS_MOVE_BALC:
+		// nanoMIPS: move.balc rd, rt, target
+		if (OPCOUNT() < 3 || !IS_IMM(2)) {
+			break;
+		}
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+		op->jump = IMM(2);
+		op->fail = addr + insn->size;
+		break;
+#endif
 #if CS_NEXT_VERSION > 5
 	case MIPS_INS_JALR_HB:
 	case MIPS_INS_JALRC:
@@ -474,6 +523,12 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 #endif /* CS_NEXT_VERSION */
 	case MIPS_INS_JALR:
 		op->delay = 1;
+#if CS_NEXT_VERSION > 5
+		if (insn->id == MIPS_INS_JALRC || insn->id == MIPS_INS_JALRC_HB) {
+			// compact versions (no delay)
+			op->delay = 0;
+		}
+#endif
 		op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
 		if (IS_REG_T9(REGID(0))) {
 			op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
@@ -481,7 +536,7 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 			// address; dereference it so the call points at the imported
 			// function. For (R|U)CALL ops the core builds the CALL xref from
 			// op->ptr, so set that (and op->jump) to the resolved target.
-			ut64 target = mips_pic_call_target(analysis, ctx->t9_pre);
+			ut64 target = mips_pic_call_target(analysis, ctx->t9_pre, mode & CS_MODE_MICRO);
 			if (target != UT64_MAX) {
 				op->ptr = target;
 				op->jump = target;
@@ -491,15 +546,22 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 		break;
 #if CS_NEXT_VERSION >= 6
 	case MIPS_INS_JRCADDIUSP:
-		op->delay = 0;
-		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->jump = IMM(0);
-		break;
 #endif
+	case MIPS_INS_JRADDIUSP:
+		// microMIPS: sp = sp + imm, then jr ra without a delay slot, i.e. the return of
+		// a function (the immediate is the size of the frame, not a target)
+		op->delay = 0;
+		op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		ctx->t9_pre = UT64_MAX;
+		if (OPCOUNT() < 1 || !IS_IMM(0)) {
+			break;
+		}
+		op->stackop = RZ_ANALYSIS_STACK_INC;
+		op->stackptr = -IMM(0);
+		break;
 	case MIPS_INS_JAL:
 	case MIPS_INS_JALS:
 	case MIPS_INS_JALX:
-	case MIPS_INS_JRADDIUSP:
 	case MIPS_INS_BAL:
 		op->delay = 1;
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
@@ -598,6 +660,18 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 			op->stackptr = -IMM(2);
 		}
 		break;
+#if CS_NEXT_VERSION >= 6
+	case MIPS_INS_ADDIUSP:
+		// microMIPS: sp = sp + imm (the frame of the function)
+		if (OPCOUNT() < 1 || !IS_IMM(0)) {
+			break;
+		}
+		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
+		op->val = IMM(0);
+		op->stackop = RZ_ANALYSIS_STACK_INC;
+		op->stackptr = -IMM(0);
+		break;
+#endif
 	case MIPS_INS_SUB:
 	case MIPS_INS_SUBU:
 	case MIPS_INS_DSUBU:
@@ -774,9 +848,7 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	case MIPS_INS_BLTU:
 	case MIPS_INS_BLTUL:
 	case MIPS_INS_B16:
-	case MIPS_INS_BADDU:
 	case MIPS_INS_BALC:
-	case MIPS_INS_BALIGN:
 	case MIPS_INS_BALRSC:
 	case MIPS_INS_BBEQZC:
 	case MIPS_INS_BBIT0:
@@ -798,14 +870,6 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	case MIPS_INS_BC2EQZC:
 	case MIPS_INS_BC2NEZ:
 	case MIPS_INS_BC2NEZC:
-	case MIPS_INS_BCLRI_B:
-	case MIPS_INS_BCLRI_D:
-	case MIPS_INS_BCLRI_H:
-	case MIPS_INS_BCLRI_W:
-	case MIPS_INS_BCLR_B:
-	case MIPS_INS_BCLR_D:
-	case MIPS_INS_BCLR_H:
-	case MIPS_INS_BCLR_W:
 	case MIPS_INS_BEQC:
 	case MIPS_INS_BEQIC:
 	case MIPS_INS_BEQZ16:
@@ -822,10 +886,6 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	case MIPS_INS_BLTIUC:
 	case MIPS_INS_BLTUC:
 	case MIPS_INS_BLTZALS:
-	case MIPS_INS_BMNZI_B:
-	case MIPS_INS_BMNZ_V:
-	case MIPS_INS_BMZI_B:
-	case MIPS_INS_BMZ_V:
 	case MIPS_INS_BNEC:
 	case MIPS_INS_BNEIC:
 	case MIPS_INS_BNEZ16:
@@ -836,7 +896,6 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	case MIPS_INS_BOVC:
 	case MIPS_INS_BPOSGE32:
 	case MIPS_INS_BPOSGE32C:
-	case MIPS_INS_BREAK16:
 	case MIPS_INS_BRSC:
 #endif /* CS_NEXT_VERSION */
 	case MIPS_INS_B:
@@ -860,12 +919,12 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	case MIPS_INS_BGEZC:
 	case MIPS_INS_BLTZC:
 	case MIPS_INS_BGTZC:
-		if (OPERAND(0).type == MIPS_OP_IMM) {
-			op->jump = IMM(0);
-		} else if (OPERAND(1).type == MIPS_OP_IMM) {
-			op->jump = IMM(1);
-		} else if (OPERAND(2).type == MIPS_OP_IMM) {
-			op->jump = IMM(2);
+		// the target is the last immediate (i.e. beqic rt, imm, target and bbeqzc rt, bit, target)
+		for (ut32 i = OPCOUNT(); i > 0; i--) {
+			if (OPERAND(i - 1).type == MIPS_OP_IMM) {
+				op->jump = IMM(i - 1);
+				break;
+			}
 		}
 		op->fail = addr + insn->size;
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
@@ -887,8 +946,37 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 			}
 			break;
 #if CS_NEXT_VERSION >= 6
-		case MIPS_INS_BALC:
+		case MIPS_INS_BC:
 		case MIPS_INS_BC16:
+			// compact branch (no delay)
+			op->delay = 0;
+			op->fail = UT64_MAX;
+			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+			break;
+		case MIPS_INS_BALC:
+			// compact call (no delay)
+			op->delay = 0;
+			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+			break;
+		case MIPS_INS_BRSC:
+		case MIPS_INS_BALRSC:
+			// nanoMIPS: to PC + 4 + (rs << 1), the jump of a switch (BALRSC also links)
+			op->delay = 0;
+			op->jump = UT64_MAX;
+			if (insn->id == MIPS_INS_BRSC) {
+				op->fail = UT64_MAX;
+				op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
+			} else {
+				op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
+			}
+			break;
+		case MIPS_INS_BBEQZC:
+		case MIPS_INS_BBNEZC:
+		case MIPS_INS_BC1EQZC:
+		case MIPS_INS_BC1NEZC:
+		case MIPS_INS_BC2EQZC:
+		case MIPS_INS_BC2NEZC:
+		case MIPS_INS_BPOSGE32C:
 		case MIPS_INS_BEQC:
 		case MIPS_INS_BEQIC:
 		case MIPS_INS_BEQZALC:
@@ -907,7 +995,6 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 		case MIPS_INS_BNEZC:
 		case MIPS_INS_BNVC:
 		case MIPS_INS_BOVC:
-		case MIPS_INS_BRSC:
 		case MIPS_INS_BEQZC16:
 		case MIPS_INS_BNEZC16:
 #endif
@@ -950,7 +1037,7 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 		if (IS_REG_T9(REGID(0))) {
 			// PIC tail-call through $t9: resolve it like the jalr case above.
 			// For RJMP the core builds the xref from op->ptr.
-			ut64 target = mips_pic_call_target(analysis, ctx->t9_pre);
+			ut64 target = mips_pic_call_target(analysis, ctx->t9_pre, mode & CS_MODE_MICRO);
 			if (target != UT64_MAX) {
 				op->ptr = target;
 				op->jump = target;
@@ -1032,6 +1119,12 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 		SET_VAL(op, 2);
 		break;
 	}
+#if CS_NEXT_VERSION >= 6
+	if (mode & CS_MODE_NANOMIPS) {
+		// nanoMIPS has no delay slots
+		op->delay = 0;
+	}
+#endif
 	// Any instruction that writes a register clobbers the GOT page base it may
 	// have held, so drop stale gp-load tracking for the written register
 	// (operand 0 for these ALU/load/move forms). The gp-relative load above
@@ -1078,6 +1171,106 @@ beach:
 	return opsize;
 }
 
+#if CS_NEXT_VERSION >= 6
+/**
+ * \brief The register profile of nanoMIPS (32 bits), with the names of the registers of the
+ * nanoMIPS ABI, which capstone uses for it: by number, zero, at, t4, t5, a0-a7, t0-t3, s0-s7,
+ * t8, t9, k0, k1, gp, sp, fp and ra (the layout is the one of MIPS32, by number).
+ *
+ * The calling convention p32 passes the arguments in a0-a7 and returns the result in a0 (and
+ * a1); Linux takes the number of a syscall in t4.
+ */
+static const char *nanomips_reg_profile =
+	"=PC    pc\n"
+	"=SP    sp\n"
+	"=BP    fp\n"
+	"=SN    t4\n"
+	"=A0    a0\n"
+	"=A1    a1\n"
+	"=A2    a2\n"
+	"=A3    a3\n"
+	"=A4    a4\n"
+	"=A5    a5\n"
+	"=A6    a6\n"
+	"=A7    a7\n"
+	"=R0    a0\n"
+	"=R1    a1\n"
+	"gpr	zero      .32	?	0\n"
+	"gpr	at        .32	4	0\n"
+	"gpr	t4        .32	8	0\n"
+	"gpr	t5        .32	12	0\n"
+	"gpr	a0        .32	16	0\n"
+	"gpr	a1        .32	20	0\n"
+	"gpr	a2        .32	24	0\n"
+	"gpr	a3        .32	28	0\n"
+	"gpr	a4        .32	32	0\n"
+	"gpr	a5        .32	36	0\n"
+	"gpr	a6        .32	40	0\n"
+	"gpr	a7        .32	44	0\n"
+	"gpr	t0        .32	48	0\n"
+	"gpr	t1        .32	52	0\n"
+	"gpr	t2        .32	56	0\n"
+	"gpr	t3        .32	60	0\n"
+	"gpr	s0        .32	64	0\n"
+	"gpr	s1        .32	68	0\n"
+	"gpr	s2        .32	72	0\n"
+	"gpr	s3        .32	76	0\n"
+	"gpr	s4        .32	80	0\n"
+	"gpr	s5        .32	84	0\n"
+	"gpr	s6        .32	88	0\n"
+	"gpr	s7        .32	92	0\n"
+	"gpr	t8        .32	96	0\n"
+	"gpr	t9        .32	100	0\n"
+	"gpr	k0        .32	104	0\n"
+	"gpr	k1        .32	108	0\n"
+	"gpr	gp        .32	112	0\n"
+	"gpr	sp        .32	116	0\n"
+	"gpr	fp        .32	120	0\n"
+	"gpr	ra        .32	124	0\n"
+	"gpr	lo        .32	128	0\n"
+	"gpr	hi        .32	132	0\n"
+	"gpr	pc        .32	136	0\n"
+	"gpr	badvaddr  .32	140	0\n"
+	"gpr	status    .32	144	0\n"
+	"gpr	cause     .32	148	0\n"
+	"fpu	f0        .32	152	0\n"
+	"fpu	f1        .32	156	0\n"
+	"fpu	f2        .32	160	0\n"
+	"fpu	f3        .32	164	0\n"
+	"fpu	f4        .32	168	0\n"
+	"fpu	f5        .32	172	0\n"
+	"fpu	f6        .32	176	0\n"
+	"fpu	f7        .32	180	0\n"
+	"fpu	f8        .32	184	0\n"
+	"fpu	f9        .32	188	0\n"
+	"fpu	f10       .32	192	0\n"
+	"fpu	f11       .32	196	0\n"
+	"fpu	f12       .32	200	0\n"
+	"fpu	f13       .32	204	0\n"
+	"fpu	f14       .32	208	0\n"
+	"fpu	f15       .32	212	0\n"
+	"fpu	f16       .32	216	0\n"
+	"fpu	f17       .32	220	0\n"
+	"fpu	f18       .32	224	0\n"
+	"fpu	f19       .32	228	0\n"
+	"fpu	f20       .32	232	0\n"
+	"fpu	f21       .32	236	0\n"
+	"fpu	f22       .32	240	0\n"
+	"fpu	f23       .32	244	0\n"
+	"fpu	f24       .32	248	0\n"
+	"fpu	f25       .32	252	0\n"
+	"fpu	f26       .32	256	0\n"
+	"fpu	f27       .32	260	0\n"
+	"fpu	f28       .32	264	0\n"
+	"fpu	f29       .32	268	0\n"
+	"fpu	f30       .32	272	0\n"
+	"fpu	f31       .32	276	0\n"
+	"fpu	fcsr      .32	280	0\n"
+	"fpu	fir       .32	284	0\n"
+	"fpu	restart   .32	288	0\n"
+	"gpr	t         .32	292	0\n";
+#endif /* CS_NEXT_VERSION */
+
 static char *mips_get_reg_profile(RzAnalysis *analysis) {
 	cs_mode mode = 0;
 	ut32 gpr_size = 0;
@@ -1086,6 +1279,11 @@ static char *mips_get_reg_profile(RzAnalysis *analysis) {
 	}
 
 	const char *p = NULL;
+#if CS_NEXT_VERSION >= 6
+	if (mode & CS_MODE_NANOMIPS) {
+		return rz_str_dup(nanomips_reg_profile);
+	}
+#endif
 	switch (gpr_size) {
 	default:
 	case 32:
