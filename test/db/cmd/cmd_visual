@@ -259,7 +259,7 @@ fl@F:mytest
 < bfj\n-qqqq; V
 fl@F:mytest
 EOF
-REGEXP_FILTER_OUT=(0x[0-9a-f]{8} 1 test[12])
+REGEXP_FILTER_OUT=(0x[0-9a-f]{8}\ 1\ test[12])
 EXPECT=<<EOF
 0x00000101 1 test1
 0x00000102 1 test2
@@ -307,7 +307,7 @@ f test2 @ 0x200
 fs *
 < bfj\npppqqqq; V
 EOF
-REGEXP_FILTER_OUT=(;-- test1:|(?<!A)A{64}(?!A)|\|  test[12])
+REGEXP_FILTER_OUT=(;--\ test1:|(?<!A)A{64}(?!A)|\|\ \ test[12])
 EXPECT=<<EOF
 ;-- test1:
 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA

@@ -541,6 +541,9 @@ commands:
           - name: dsuir
             cname: cmd_debug_step_until_instr_regex
             summary: Step until an instruction that matches <regex>
+            description: >
+              Spaces in the regex are ignored. To match one, put the regex in quotes
+              and write the space as "\ ", for example "push\ rax".
             args:
               - name: regex
                 type: RZ_CMD_ARG_TYPE_STRING
