@@ -1,0 +1,8 @@
+NAME=VSF: forced plugin on a non-VSF file does not crash
+FILE=hex://41414141
+ARGS=-F vsf
+CMDS=<<EOF
+iI
+EOF
+EXPECT=
+RUN

@@ -111,7 +111,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) 
 		sdb_ns_set(sdb, "info", res->kv);
 	}
 	obj->bin_obj = res;
-	return true;
+	return res != NULL;
 }
 
 static RzPVector /*<RzBinMem *>*/ *mem(RzBinFile *bf) {
