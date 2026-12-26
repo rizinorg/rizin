@@ -690,6 +690,9 @@ typedef struct {
 static bool analyse_golang_symgo_function(RzFlagItem *fi, void *user) {
 	GolangAnalyseCtx *ctx = (GolangAnalyseCtx *)user;
 	RzCore *core = ctx->core;
+	if (rz_interrupt_is_breaked(core->intr)) {
+		return false;
+	}
 
 	rz_core_analysis_fcn(core, fi->offset, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
 
@@ -774,8 +777,11 @@ static void analyse_golang_symbols(RzCore *core) {
 	};
 
 	bool prev_hasnext = rz_config_get_b(core->config, "analysis.hasnext");
+	bool prev_calls = rz_config_get_b(core->config, "analysis.calls");
 	rz_config_set_b(core->config, "analysis.hasnext", false);
+	rz_config_set_b(core->config, "analysis.calls", false);
 	rz_flag_foreach_space_glob(core->flags, "sym.go.*", symbols, analyse_golang_symgo_function, &actx);
+	rz_config_set_b(core->config, "analysis.calls", prev_calls);
 	rz_config_set_b(core->config, "analysis.hasnext", prev_hasnext);
 	rz_core_notify_done(core, "Analyze all flags starting with sym.go. (aF @@f:sym.go.*)");
 }
@@ -2079,6 +2085,21 @@ static ut32 golang_recover_string_riscv64(GoStrRecover *ctx) {
 	return golang_recover_string_with_table(ctx, go_riscv64_signatures, RZ_ARRAY_SIZE(go_riscv64_signatures), 4);
 }
 
+typedef struct go_addr_range_t {
+	ut64 start;
+	ut64 end;
+} GoAddrRange;
+
+static bool go_addr_in_ranges(const RzVector /*<GoAddrRange>*/ *ranges, ut64 addr) {
+	const GoAddrRange *r;
+	rz_vector_foreach (ranges, r) {
+		if (addr >= r->start && addr < r->end) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Sometimes the data-structures has strings, but these are stored in tables where
 // the first offset is always the pointer to the squashed strings and the next word
 // is the size of the string
@@ -2092,10 +2113,38 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 	RzBinMap *map;
 	ut8 *buffer = NULL;
 	ut64 string_addr, string_size;
+	RzVector /*<GoAddrRange>*/ sec_ranges;
+	rz_vector_init(&sec_ranges, sizeof(GoAddrRange), NULL, NULL);
+	ut64 min_va = UT64_MAX;
+	ut64 max_va = 0;
 	RzBinObject *object = rz_bin_cur_object(core->bin);
 	RzPVector *map_vec = object ? rz_bin_object_get_maps(object) : NULL;
 	if (!map_vec) {
 		RZ_LOG_ERROR("Failed to get the RzBinMap list\n");
+		goto end;
+	}
+
+	const RzPVector *sections = rz_bin_object_get_sections_all(object);
+	if (sections) {
+		rz_pvector_foreach (sections, iter) {
+			const RzBinSection *sec = *iter;
+			if (!sec || sec->is_segment || sec->vsize == 0) {
+				continue;
+			}
+			ut64 sec_end = UT64_ADD_OVFCHK(sec->vaddr, sec->vsize) ? UT64_MAX : sec->vaddr + sec->vsize;
+			GoAddrRange range = { sec->vaddr, sec_end };
+			if (!rz_vector_push(&sec_ranges, &range)) {
+				goto end;
+			}
+			if (sec->vaddr < min_va) {
+				min_va = sec->vaddr;
+			}
+			if (sec_end > max_va) {
+				max_va = sec_end;
+			}
+		}
+	}
+	if (rz_vector_empty(&sec_ranges)) {
 		goto end;
 	}
 
@@ -2115,6 +2164,9 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 		ut64 end = map->vaddr + map->psize;
 
 		do {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				goto end;
+			}
 			size_t length = RZ_MIN((end - current), GO_MAX_TABLE_SIZE);
 			if (length < (word_size * 2)) {
 				break;
@@ -2129,11 +2181,11 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 			for (size_t i = 0; i < length; i += word_size) {
 				string_addr = rz_read_ble(buffer + i, big_endian, bits);
 				string_size = rz_read_ble(buffer + i + word_size, big_endian, bits);
-				if (!string_addr || !string_size) {
+				if (string_size < 2 || string_size > GO_MAX_STRING_SIZE ||
+					string_addr < min_va || string_addr >= max_va) {
 					continue;
-				} else if (word_size == sizeof(ut32) && string_addr == UT32_MAX) {
-					continue;
-				} else if (word_size == sizeof(ut64) && string_addr == UT64_MAX) {
+				}
+				if (!go_addr_in_ranges(&sec_ranges, string_addr)) {
 					continue;
 				}
 				if (recover_string_at(ctx, string_addr, string_size)) {
@@ -2145,6 +2197,7 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 	}
 
 end:
+	rz_vector_fini(&sec_ranges);
 	free(buffer);
 	rz_core_notify_done(core, "Recovering go strings from bin maps");
 }
