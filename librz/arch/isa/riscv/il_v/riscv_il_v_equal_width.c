@@ -82,13 +82,6 @@ static RzILOpEffect *rvv_lift_vx_vi_elementwise_eew_equals_sew(RzAnalysis *analy
 		rvv_has_mask_operand(ri, 3), result, effect);
 }
 
-static RzILOpEffect *rvv_lift_elementwise_splat(RzAnalysis *analysis, cs_insn *insn,
-	RzILOpBitVector *value) {
-	cs_riscv *ri = &insn->detail->riscv;
-	return rvv_lift_elementwise_eew_equals_sew(analysis,
-		rvv_vreg_index(ri->operands[0].reg), -1, -1, false, value, NULL);
-}
-
 static RzILOpEffect *rvv_lift_vv_saturating(RzAnalysis *analysis, cs_insn *insn,
 	RvvSaturationCondition saturation_condition, RvvBinaryElementOp saturating_value,
 	RvvRoundingSaturatingValue rounding_saturating_value) {
@@ -307,9 +300,6 @@ DEFINE_RVV_VV_SATURATING_LIFTER(vssub_vv, ssub)
 DEFINE_RVV_VX_SATURATING_LIFTER(vssub_vx, ssub)
 DEFINE_RVV_VV_ROUNDING_SATURATING_LIFTER(vsmul_vv, smul)
 DEFINE_RVV_VX_ROUNDING_SATURATING_LIFTER(vsmul_vx, smul)
-
-DEFINE_RVV_LIFTER(vmv_v_x, rvv_lift_elementwise_splat(analysis, insn, rvv_x_element_operand(analysis, insn, 1, RVV_EEW)))
-DEFINE_RVV_LIFTER(vmv_v_i, rvv_lift_elementwise_splat(analysis, insn, rvv_simm5_element_operand(insn, 1, RVV_EEW)))
 
 /* vid.v vd[, v0.t]: vd[i] = i. There are no vector sources, so the layout has
  * only a destination; it sits here for convenience. The XLEN-wide index is

@@ -388,14 +388,13 @@ if capstone_dep.version() == 'next'
   # isa sources
   arch_isa_sources += [
     'isa/riscv/riscv_il.c',
-    'isa/riscv/il_v/riscv_il_v_vector_move.c',
+    'isa/riscv/il_v/riscv_il_v_move.c',
     'isa/riscv/il_v/riscv_il_v_equal_width.c',
     'isa/riscv/il_v/riscv_il_v_mixed_width.c',
     'isa/riscv/il_v/riscv_il_v_config.c',
     'isa/riscv/il_v/riscv_il_v_integer_extend.c',
-    'isa/riscv/il_v/riscv_il_v_mask_destination.c',
-    'isa/riscv/il_v/riscv_il_v_whole_register.c',
-    'isa/riscv/il_v/riscv_il_v_scalar_move.c',
+    'isa/riscv/il_v/riscv_il_v_compare_carry.c',
+    'isa/riscv/il_v/riscv_il_v_mask.c',
     'isa/riscv/il_v/riscv_il_v_reduction.c',
     'isa/riscv/il_v/riscv_il_v_permutation.c',
     'isa/riscv/il_v/core/riscv_il_v_base.c',
