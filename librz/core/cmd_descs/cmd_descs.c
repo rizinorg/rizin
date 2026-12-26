@@ -120,6 +120,7 @@ static const RzCmdDescDetail print_function_rzil_enriched_details[6];
 static const RzCmdDescDetail print_string_details[2];
 static const RzCmdDescDetail print_hexdump_format_details[4];
 static const RzCmdDescDetail print_rising_and_falling_entropy_details[2];
+static const RzCmdDescDetail p_equal__equal__details[2];
 static const RzCmdDescDetail type_define_from_format_details[2];
 static const RzCmdDescDetail type_rename_details[2];
 static const RzCmdDescDetail type_typeclass_set_details[2];
@@ -18477,7 +18478,7 @@ static const RzCmdDescArg print_equal_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp print_equal_help = {
-	.summary = "Show a vertical histogram of bytes in current block",
+	.summary = "Show a vertical histogram of bytes",
 	.args = print_equal_args,
 };
 
@@ -18954,8 +18955,19 @@ static const RzCmdDescHelp print_equal_z_help = {
 	.args = print_equal_z_args,
 };
 
+static const RzCmdDescDetailEntry p_equal__equal__Range_detail_entries[] = {
+	{ .text = "p==e", .arg_str = NULL, .comment = "Show all the mapped data, without the gaps between the maps" },
+	{ .text = "p==e @e:zoom.in=io.map", .arg_str = NULL, .comment = "Show only the map at the current offset" },
+	{ .text = "p==e @e:zoom.from=0x1000,zoom.to=0x8000", .arg_str = NULL, .comment = "Show only the given address range" },
+	{ 0 },
+};
+static const RzCmdDescDetail p_equal__equal__details[] = {
+	{ .name = "Range", .entries = p_equal__equal__Range_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescHelp p_equal__equal__help = {
 	.summary = "Blocks information representation as a horizontal histogram",
+	.details = p_equal__equal__details,
 };
 static const RzCmdDescArg print_equal_equal_args[] = {
 	{
@@ -18980,7 +18992,7 @@ static const RzCmdDescArg print_equal_equal_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp print_equal_equal_help = {
-	.summary = "Show a horizontal histogram of bytes in current block",
+	.summary = "Show a horizontal histogram of bytes",
 	.args = print_equal_equal_args,
 };
 
@@ -18988,7 +19000,7 @@ static const RzCmdDescArg print_equal_equal_visual_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp print_equal_equal_visual_help = {
-	.summary = "Show a visual horizontal histogram of bytes in current block",
+	.summary = "Show a visual horizontal histogram of bytes",
 	.args = print_equal_equal_visual_args,
 };
 

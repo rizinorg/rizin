@@ -58,6 +58,10 @@
 // Max anchor labels on a horizontal histogram's Y-axis ruler.
 #define RZ_HISTOGRAM_RULER_MAX_LABELS 5
 
+static ut64 value_addr(const RzHistogramOptions *opts, ut64 index, ut64 blocksize) {
+	return opts->addr_cb ? opts->addr_cb(opts->addr_user, index) : opts->offpos + index * blocksize;
+}
+
 // Format a row's ruler label honouring value_scale / value_precision / value_unit.
 // Returns the printable width.
 static int format_ruler_label(const RzHistogramOptions *opts, double row_value, const char *unit, char *out, size_t cap) {
@@ -210,9 +214,10 @@ static void render_xaxis_ruler(RzStrBuf *buf, const RzHistogramOptions *opts,
 	if (!opts->ruler || opts->blocksize == 0 || cols < 4) {
 		return;
 	}
-	ut64 start_off = opts->offpos;
-	ut64 end_off = opts->offpos + (ut64)(width > 0 ? width - 1 : 0) * opts->blocksize;
-	ut64 mid_off = opts->offpos + (ut64)((width > 0 ? width - 1 : 0) / 2) * opts->blocksize;
+	ut32 last = width > 0 ? width - 1 : 0;
+	ut64 start_off = value_addr(opts, 0, opts->blocksize);
+	ut64 end_off = value_addr(opts, last, opts->blocksize);
+	ut64 mid_off = value_addr(opts, last / 2, opts->blocksize);
 	char l0[32], l1[32], l2[32];
 	int n0 = snprintf(l0, sizeof(l0), "0x%" PFMT64x, start_off);
 	int n1 = snprintf(l1, sizeof(l1), "0x%" PFMT64x, mid_off);
@@ -396,7 +401,7 @@ RZ_API RZ_OWN RzStrBuf *rz_histogram_vertical(RZ_NONNULL RzHistogramOptions *opt
 		int base = 0, k = 0;
 		if (step > 0) {
 			if (opts->offset) {
-				ut64 at = opts->offpos + (i * step);
+				ut64 at = value_addr(opts, i, step);
 				if (opts->cursor) {
 					if (i == opts->curpos) {
 						rz_strbuf_appendf(buf, Color_INVERT "> 0x%08" PFMT64x " " Color_RESET, at);
@@ -633,7 +638,7 @@ static void render_visual_minimap(RzStrBuf *buf, const RzHistogramOptions *opts,
 static void render_visual_status(RzStrBuf *buf, const RzHistogramInteractive *hist,
 	const ut8 *data) {
 	const RzHistogramOptions *opts = hist->opts;
-	ut64 cursor_off = opts->offpos + (ut64)hist->barnumber * hist->blocksize;
+	ut64 cursor_off = value_addr(opts, hist->barnumber, hist->blocksize);
 	int percent = 0;
 	char left[128] = { 0 };
 	char right[64] = { 0 };
@@ -677,7 +682,7 @@ static void render_visual_xaxis_ruler(RzStrBuf *buf, const RzHistogramInteractiv
 	ut32 width = data_cols;
 	const int label_pad = 3;
 	char addr_sample[32] = { 0 };
-	ut64 last_off = opts->offpos + (ut64)(hist->size - 1) * hist->blocksize;
+	ut64 last_off = value_addr(opts, hist->size - 1, hist->blocksize);
 	int addr_w, ticks, next_tick, *tick_cols;
 	ut32 c;
 	rz_strf(addr_sample, "0x%" PFMT64x, last_off);
@@ -737,7 +742,7 @@ static void render_visual_xaxis_ruler(RzStrBuf *buf, const RzHistogramInteractiv
 		} else if (realj >= hist->size) {
 			realj = hist->size - 1;
 		}
-		off = opts->offpos + (ut64)realj * hist->blocksize;
+		off = value_addr(opts, realj, hist->blocksize);
 		rz_strf(label, "0x%" PFMT64x, off);
 		wrote = (int)strlen(label);
 		// Truncate if the label would overflow into the next tick.
