@@ -78,12 +78,6 @@ RZ_OWN RzType *c_parser_new_naked_callable(CParserState *state);
 RZ_OWN RzType *c_parser_new_callable(CParserState *state, RZ_NONNULL const char *name);
 bool c_parser_new_callable_argument(CParserState *state, RZ_NONNULL RzCallable *callable, RZ_NONNULL const char *name, RZ_OWN RZ_NONNULL RzType *type);
 
-// ParserTypePair wrapper helpers
-RZ_OWN ParserTypePair *c_parser_type_wrap_to_pointer(CParserState *state, ParserTypePair *tpair, bool is_const);
-RZ_OWN ParserTypePair *c_parser_type_wrap_to_array(CParserState *state, ParserTypePair *tpair, size_t size);
-bool c_parser_pointer_set_subtype(CParserState *state, RZ_BORROW ParserTypePair *tpair, RZ_OWN ParserTypePair *subpair);
-bool c_parser_array_set_subtype(CParserState *state, RZ_BORROW ParserTypePair *tpair, RZ_OWN ParserTypePair *subpair);
-
 // Generators of the anonymous type names
 RZ_OWN char *c_parser_new_anonymous_structure_name(CParserState *state);
 RZ_OWN char *c_parser_new_anonymous_union_name(CParserState *state);

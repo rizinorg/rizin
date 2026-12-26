@@ -50,8 +50,6 @@ enum operand {OP_NONE,OP_REG,OP_SHIMM,OP_LIMM};
 /*                      forward declarations of functions                     */
 /* -------------------------------------------------------------------------- */
 
-int arc_get_noshortcut_flag (void);
-
 #define INSERT_FN(fn) \
 static arc_insn fn (arc_insn, long *, const struct arc_operand *, \
 		    int, const struct arc_operand_value *, long, \
@@ -2126,12 +2124,6 @@ insert_absaddr (arc_insn insn,long *ex ATTRIBUTE_UNUSED,
    obtained from the return value (!*OPVAL).  */
 
 /* Called by the disassembler before printing an instruction.  */
-
-void
-arc_opcode_init_extract (void)
-{
-  arc_opcode_init_insert ();
-}
 
 static const struct arc_operand_value *
 lookup_register (int type, long regno)
@@ -4278,21 +4270,6 @@ static struct arc_opcode *icode_map[32];
 
 /* Translate a bfd_mach_arc_xxx value to a ARC_MACH_XXX value.  */
 
-int
-arc_get_opcode_mach (int bfd_mach, int big_p)
-{
-  static int mach_type_map[] =
-    {
-      ARC_MACH_ARC4,
-      ARC_MACH_ARC5,
-      ARC_MACH_ARC6,
-      ARC_MACH_ARC7,
-      ARC_MACH_ARC601
-    };
-
-  return mach_type_map[bfd_mach] | (big_p ? ARC_MACH_BIG : 0);
-}
-
 
 /* Initialize any tables that need it.
    Must be called once at start up (or when first needed).
@@ -4396,27 +4373,9 @@ arc_opcode_init_tables (int flags)
 /* Return non-zero if OPCODE is supported on the specified cpu.
    Cpu selection is made when calling `arc_opcode_init_tables'.  */
 
-int
-arc_opcode_supported (const struct arc_opcode *opcode)
-{
-	if (ARC_OPCODE_CPU (opcode->flags) == 0) {
-		return 1;
-	}
-	if (ARC_OPCODE_CPU (opcode->flags) & ARC_HAVE_CPU (cpu_type)) {
-		return 1;
-	}
-	return 0;
-}
-
 
 /* Return non-zero if OPVAL is supported on the specified cpu.
    Cpu selection is made when calling `arc_opcode_init_tables'.  */
-
-int
-arc_opval_supported (const struct arc_operand_value *opval ATTRIBUTE_UNUSED)
-{
-  return(1);
-}
 
 
 /* Return the first insn in the chain for assembling INSN.  */
@@ -4430,54 +4389,13 @@ arc_opcode_lookup_asm (const char *insn)
 
 /* Return the first insn in the chain for disassembling INSN.  */
 
-const struct arc_opcode *
-arc_opcode_lookup_dis (unsigned int insn)
-{
-  return icode_map[ARC_HASH_ICODE (insn)];
-}
-
-/* START ARC LOCAL */
-int 
-arc_test_wb (void)
-{
-  return addrwb_p;
-}
 /* END ARC LOCAL */
 
 /* Called by the assembler before parsing an instruction.  */
 
-void
-arc_opcode_init_insert (void)
-{
-  int i;
-
-  for (i = 0; i < OPERANDS; i++) {
-	  ls_operand[i] = OP_NONE;
-  }
-
-  flag_p = 0;
-  flagshimm_handled_p = 0;
-  arc_cond_p = 0;
-  addrwb_p = 0;
-  shimm_p = 0;
-  limm_p = 0;
-  jumpflags_p = 0;
-  nullify_p = 0;
-  nullify = 0; /* The default is important.  */
-}
-
 
 /* Called by the assembler to see if the insn has a limm operand.
    Also called by the disassembler to see if the insn contains a limm.  */
-
-int
-arc_opcode_limm_p (long *limmp)
-{
-	if (limmp) {
-		*limmp = limm;
-	}
-	return limm_p;
-}
 
 
 /* Utility for the extraction functions to return the index into
@@ -4507,80 +4425,16 @@ arc_opcode_lookup_suffix (const struct arc_operand *type, int value)
 
 
 
-/* Ravi:  warning: function declaration isn't a prototype */
-int arc_insn_is_j(arc_insn);
-int ac_lpcc_insn(arc_insn insn);
 int ac_add_reg_sdasym_insn(arc_insn);
-int ac_get_load_sdasym_insn_type(arc_insn, int);
-int ac_get_store_sdasym_insn_type(arc_insn, int);
-int arc_insn_not_jl(arc_insn insn);
-int arc_insn_is_j(arc_insn insn);
-int a4_brk_insn(arc_insn insn);
-int ac_brk_s_insn(arc_insn insn);
-int ac_branch_or_jump_insn(arc_insn insn, int compact_insn_16);
-int ARC700_rtie_insn(arc_insn insn);
 
 
-int
-arc_insn_is_j (arc_insn insn)
-{
-  return (insn & (I(-1))) == I(0x7);
-}
 
 
-int
-arc_insn_not_jl (arc_insn insn)
-{
-  return ((insn & (I(-1)|A(-1)|C(-1)|R(-1,7,1)|R(-1,9,1)))
-	  != (I(0x7) | R(-1,9,1)));
-}
-
-
-/* Returns true if insn being encoded is a brk insn
-   It can be used only for A4 architecture */
-int
-a4_brk_insn(arc_insn insn)
-
-{
-  return insn == 0x1ffffe00;
-}
-
-
-/* Returns true if insn being encoded is a brk_s insn
-   It can be used only for ARCompact architecture */
-int
-ac_brk_s_insn(arc_insn insn)
-{
-  return insn == 0x7fff;
-}
 
 
 /* Returns 1 if insn being encoded is either branch or jump insn.
    It can be used only for ARCompact architecture */
 
-int
-ac_branch_or_jump_insn(arc_insn insn, int compact_insn_16)
-{
-
-  return ((!compact_insn_16 && ((insn & I(-1)) == I(0x4)) &&
-			       (((insn >> 18) & 0xf) == 0x8)) ||
-	  (compact_insn_16 && ((insn & I(-1)) == I(0xf))) ||
-	  (!compact_insn_16 && ((insn & I(-1)) == I(0x1))) ||
-	  (compact_insn_16 && ((insn & I(-1)) == I(0x1f))) ||
-	  (!compact_insn_16 && ((insn & I(-1)) == I(0x0))) ||
-	  (compact_insn_16 && ((insn & I(-1)) == I(0x1e))));
-}
-
-
-/* This function returns true if insn being encoded is an lpcc insn.
-   Ideally, we should be doing this and the other checks using the opcode
-   tables. */
-int
-ac_lpcc_insn(arc_insn insn)
-{
-    return ( ((insn & 0xfffff000) == 0x20a80000) ||
-	     ((insn & 0xfffff020) == 0x20a80020));
-}
 
 
 /* This function returns true if insn being encoded is an add a,b,var@sda insn */
@@ -4591,367 +4445,14 @@ ac_add_reg_sdasym_insn (arc_insn insn)
 }
 
 
-/* This function returns true if insn being encoded is an rtie insn. */
-int
-ARC700_rtie_insn (arc_insn insn)
-{
-  return insn == 0x242f003f;
-}
 
 
-/* This function returns the following values for the given insns
-           Insn                 Returns
-           ----                 -------
-    ld.as r0, [gp, var@sda]       0
-    ld/ldb/ldw r0, [gp, var@sda]  1
-    ldw.as  r0, [gp, var@sda]     2
-
-    ld_s r0, [gp, var@sda]        10
-    ldb_ r0,  [gp, var@sda]       11
-    ldw_s  r0, [gp, var@sda]      12
-
-    Any other insn                -1
-
-    compact_insn_16 => insn is a 16-bit ARCompact insn
-*/
-int
-ac_get_load_sdasym_insn_type (arc_insn insn, int compact_insn_16)
-{
-  int load_type = -1;
-
-  /* ld[b/w]_s */
-  if (compact_insn_16)
-    {
-      switch (insn & 0xfe00)
-	{
-	  /* ld_s */
-	case 0xc800:
-	  load_type = 10;
-	  break;
-
-	  /* ldb_s */
-	case 0xca00:
-	  load_type = 11;
-	  break;
-
-	  /* ldw_s */
-	case 0xcc00:
-	  load_type = 12;
-	  break;
-	}
-    }
-  else
-    {
-      /* ld/ldw/ldb */
-      switch (insn & 0xf8000180)
-	{
-	  /* ld */
-	case 0x10000000:
-		if (((insn >> 9) & 3) == 3) {
-			load_type = 0;
-		} else {
-			load_type = 1;
-		}
-		break;
-
-		/* ldw */
-	case 0x10000100:
-		if (((insn >> 9) & 3) == 3) {
-			load_type = 2;
-		} else {
-			load_type = 1;
-		}
-		break;
-
-		/* ldb */
-	case 0x10000080:
-	  load_type = 1;
-	  break;
-
-	}
-    }
-
-  return load_type;
-}
 
 
-/* This function returns the following values for the given insns
-           Insn                 Returns
-           ----                 -------
-    st.as r0, [gp, var@sda]       0
-    st/stb/stw r0, [gp, var@sda]  1
-    stw.as  r0, [gp, var@sda]     2
-
-    Any other insn                -1
-
-     compact_insn_16 => insn is a 16-bit ARCompact insn
-*/
-int
-ac_get_store_sdasym_insn_type (arc_insn insn,
-			       int compact_insn_16 ATTRIBUTE_UNUSED)
-{
-  int store_type = -1;
-
-  /* st/stw/stb */
-  switch (insn & 0xf8000007)
-    {
-      /* st */
-    case 0x18000000:
-	    if (((insn >> 3) & 3) == 3) {
-		    store_type = 0;
-	    } else {
-		    store_type = 1;
-	    }
-	    break;
-
-	    /* stw */
-    case 0x18000004:
-	    if (((insn >> 3) & 3) == 3) {
-		    store_type = 2;
-	    } else {
-		    store_type = 1;
-	    }
-	    break;
-
-	    /* stb */
-    case 0x18000002:
-      store_type = 1;
-      break;
-
-    }
-
-  return store_type;
-}
 
 
-/* Returns 1 if the given operand is a valid constant operand for
-   ARCompact ISA. It can be used only for ARCompact architecture */
-int
-ac_constant_operand (const struct arc_operand *op)
-{
-  switch (op->fmt)
-    {
-    case '@': /* This is valid only for A700 . The checks in the instruction patterns would take care of other checks.*/
-
-      case 'u':
-      case 'K':
-      case 'L':
-      case 'o':
-      case 'e':
-      case 'E':
-      case 'j':
-      case 'J':
-      case 'k':
-      case 'l':
-      case 'm':
-      case 'M':
-      case 'O':
-      case 'R':
-	/* Operands for the Aurora SIMD ISA*/
-      case '?':
-      case '\14':
-      case '\20':
-      case '\21':
-      case '\22':
-      case '\23':
-      case '\24':
-      case '\25':
-
-        return 1;
-    }
-    return 0;
-}
 
 
-/* Returns non-zero if the given operand is a valid register operand for
-   the Aurora SIMD operand.  */
-int
-ARC700_register_simd_operand (char fmt)
-{
-  switch (fmt)
-    {
-    case '*':
-    case '(':
-    case ')':
-      return 1; /*If the operand belongs to  the Vector register(Vrxx) set*/
-    case '<':
-    case '>':
-      return 2; /*If the operand belongs to the DMA registers (DRxx) set*/
-    case '\13':
-    case '{':
-    case '}':
-      return 3; /*If the operand belongs to the Scalar register (Ixx) set*/
-    case '\15':
-    case '\16':
-    case '\17':
-      return 4; /*If the operand belongs to the Scalar register (Kxx) set*/
-    }
-  return 0;
-}
-
-
-/* Returns 1 if the given operand is a valid register operand for
-   ARCompact ISA. It can be used only for ARCompact architecture */
-int
-ac_register_operand (const struct arc_operand *op)
-{
-  switch (op->fmt)
-    {
-      case 'a':
-      case 'b':
-      case 'c':
-      case 'A':
-      case 'B':
-      case '#':
-      case 'C':
-      case 'U':
-      case 'g':
-      case 'G':
-      case 'r':
-      case '4':
-      case '5':
-      case '6':
-      case '7':
-      case '8':
-      case '9':
-      case '!':
-        return 1;
-    }
-    return 0;
-}
-
-
-/* Returns 1 if the given operand is a valid symbol operand for ARCompact ISA */
-int
-ac_symbol_operand (const struct arc_operand *op)
-{
-  switch (op->fmt)
-    {
-      case 'L':
-      case 'd':
-      case 'h':
-      case 'H':
-      case 'i':
-      case 'I':
-      case 'y':
-      case 'Y':
-      case 's':
-      case 'S':
-      case 'Z':
-      case 'W':
-        return 1;
-    }
-  return 0;
-}
-
-
-int
-arc_operand_type (int opertype)
-{
-  switch (opertype)
-    {
-    case 0:
-      return (arc_mach_a4 ? COND : COND_AC);
-    case 1:
-      return (arc_mach_a4 ? REG : REG_AC);
-    case 2:
-      return (arc_mach_a4 ? AUXREG : AUXREG_AC);
-    default:
-      return 0; // abort
-    }
-}
-
-
-struct arc_operand_value *
-get_ext_suffix (char *s, char field)
-{
-  struct arc_ext_operand_value *suffix = arc_ext_operands;
-  char ctype = 0;
-
-  switch(field){
-  case 'e' :
-      ctype = arc_mach_a4 ? CACHEBYPASS5 : 0;
-      break;
-  case 'f' :
-      ctype = arc_mach_a4 ? FLAG : FLAG_AC;
-      break;
-  case 'j' :
-      ctype = arc_mach_a4 ? JUMPFLAGS : 0;
-      break;
-  case 'p' :
-      ctype = arc_mach_a4 ? 0 : ADDRESS9_AC;
-      break;
-  case 'q' :
-      ctype = arc_mach_a4 ? COND : COND_AC;
-      break;
-  case 't' :
-      ctype = arc_mach_a4 ? 0 : SIZE7_AC;
-      break;
-  case 'v' :
-      ctype = arc_mach_a4 ? ADDRESS24 : CACHEBYPASS11_AC;
-      break;
-  case 'w' :
-      ctype = arc_mach_a4 ? ADDRESS3 : ADDRESS3_AC;
-      break;
-  case 'x' :
-      ctype = arc_mach_a4 ? SIGN0 : SIGN6_AC;
-      break;
-  case 'y' :
-      ctype = arc_mach_a4 ? SIZE22 : 0;
-      break;
-  case 'z' :
-      ctype = arc_mach_a4 ? SIZE1 : SIZE1_AC;
-      break;
-  case 'D' :
-      ctype = arc_mach_a4 ? CACHEBYPASS26 : CACHEBYPASS5_AC;
-      break;
-  case 'E' :
-      ctype = arc_mach_a4 ? CACHEBYPASS14 : 0;
-      break;
-  case 'P' :
-      ctype = arc_mach_a4 ? 0 : ADDRESS22_AC;
-      break;
-  case 'T' :
-      ctype = arc_mach_a4 ? 0 : SIZE17_AC;
-      break;
-  case 'V' :
-      ctype = arc_mach_a4 ? 0 : CACHEBYPASS15_AC;
-      break;
-  case 'W' :
-      ctype = arc_mach_a4 ? ADDRESS12 : 0;
-      break;
-  case 'X' :
-      ctype = arc_mach_a4 ? SIGN9 : SIGN16_AC;
-      break;
-  case 'Z' :
-      ctype = arc_mach_a4 ? SIZE10 : 0;
-      break;
-  case '&' :
-      ctype = arc_mach_a4 ? 0 : ADDRESS22S_AC;
-      break;
-  default :
-      ctype = arc_mach_a4 ? COND : COND_AC;
-      break;
-      } /* end switch(field) */
-      if (ctype == 0) {
-	      ctype = arc_mach_a4 ? COND : COND_AC;
-      }
-      while (suffix) {
-	      if ((suffix->operand.type == ctype) && !strcmp (s, suffix->operand.name)) {
-		      return (&suffix->operand);
-	      }
-	      suffix = suffix->next;
-  } /* end while(suffix) */
-
-  return NULL;
-}
-
-
-int
-arc_get_noshortcut_flag (void)
-{
-  return ARC_REGISTER_NOSHORT_CUT;
-}
 
 
 char *

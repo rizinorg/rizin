@@ -24,7 +24,7 @@ static RZ_TH_RET_T thread_main_function(void *_th) {
 	return (RZ_TH_RET_T)0;
 }
 
-RZ_IPI RZ_TH_TID rz_th_self(void) {
+RZ_API RZ_TH_TID rz_th_self(void) {
 #if HAVE_PTHREAD
 	return pthread_self();
 #elif __WINDOWS__

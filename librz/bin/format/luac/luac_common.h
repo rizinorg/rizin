@@ -260,11 +260,6 @@ typedef struct luac_bin_info {
 	LuaHeaderInfo *header;
 } LuacBinInfo;
 
-/* ========================================================
- * Common Operation to Lua structures
- * Implemented in 'bin/format/luac/luac_common.c'
- * ======================================================== */
-LuaDbgUpvalueEntry *lua_new_dbg_upvalue_entry();
 LuaLocalVarEntry *lua_new_local_var_entry();
 LuaAbsLineinfoEntry *lua_new_abs_lineinfo_entry();
 LuaLineinfoEntry *lua_new_lineinfo_entry();

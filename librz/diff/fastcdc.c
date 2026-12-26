@@ -184,22 +184,6 @@ RZ_IPI bool rz_fastcdc_init(RZ_NONNULL FastCDC *state, RZ_NONNULL const FastCDCO
 }
 
 /**
- * \brief      Initializes the FastCDC state structure using the avg size
- *
- * \param      state     The state to initialize
- * \param[in]  avg_size  The average size to use
- *
- * \return     On success returns true.
- */
-RZ_IPI bool rz_fastcdc_init2(RZ_NONNULL FastCDC *state, ut64 avg_size) {
-	rz_return_val_if_fail(state, false);
-
-	FastCDCOptions opts = { 0 };
-	rz_fastcdc_opts_defaults(&opts, avg_size, FASTCDC_NORM_LVL_DEFAULT, FASTCDC_SEED_DEFAULT);
-	return rz_fastcdc_init(state, &opts);
-}
-
-/**
  * \brief      Finalize the FastCDC state structure
  *
  * \param      state  The state structure to finalize

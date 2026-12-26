@@ -194,28 +194,12 @@ RzBuffer *elf_create_elf(RzBin *bin, const ut8 *code, int codelen, const ut8 *da
 	return create_elf(bin, code, codelen, data, datalen, opt);
 }
 
-RzPVector /*<RzBinMap *>*/ *elf_maps_unpatched_obj(void *elf_obj, size_t size) {
-	return maps_unpatched_obj(elf_obj, size);
-}
-
 RzBinAddr *elf_addr_new_from_paddr(ELFOBJ *bin, ut64 paddr) {
 	return rz_bin_addr_new_from_paddr(bin, paddr);
 }
 
-RzBinReloc *elf_reloc_convert(ELFOBJ *bin, RzBinElfReloc *rel, ut64 GOT) {
-	return Elf_(rz_bin_elf_convert_relocation)(bin, rel, GOT);
-}
-
-ut64 elf_get_got_addr(ELFOBJ *bin) {
-	return get_got_addr(bin);
-}
-
 RzPVector /*<RzBinSection *>*/ *elf_sections_obj(ELFOBJ *obj, size_t psize) {
 	return sections_obj(obj, psize);
-}
-
-void elf_patch_relocs_obj(ELFOBJ *bin, ut64 baddr, RzBuffer *patch_buf) {
-	patch_relocs_obj(bin, baddr, patch_buf);
 }
 
 RzPVector /*<RzBinReloc *>*/ *elf_relocs_obj(ELFOBJ *obj, ut64 baddr, RzBuffer *patch_buf) {

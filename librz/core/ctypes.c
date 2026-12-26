@@ -664,28 +664,6 @@ RZ_IPI void rz_core_types_show_format(RzCore *core, const char *name, RzOutputMo
 	free(fmt);
 }
 
-RZ_IPI void rz_core_types_struct_print_format_all(RzCore *core) {
-	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
-	RzList *structlist = rz_type_db_get_base_types_of_kind(typedb, RZ_BASE_TYPE_KIND_STRUCT);
-	RzListIter *it;
-	RzBaseType *btype;
-	rz_list_foreach (structlist, it, btype) {
-		rz_core_types_show_format(core, btype->name, RZ_OUTPUT_MODE_STANDARD);
-	}
-	rz_list_free(structlist);
-}
-
-RZ_IPI void rz_core_types_union_print_format_all(RzCore *core) {
-	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
-	RzList *unionlist = rz_type_db_get_base_types_of_kind(typedb, RZ_BASE_TYPE_KIND_UNION);
-	RzListIter *it;
-	RzBaseType *btype;
-	rz_list_foreach (unionlist, it, btype) {
-		rz_core_types_show_format(core, btype->name, RZ_OUTPUT_MODE_STANDARD);
-	}
-	rz_list_free(unionlist);
-}
-
 // Global variable types
 
 static void set_retval(RzCore *core, ut64 at) {

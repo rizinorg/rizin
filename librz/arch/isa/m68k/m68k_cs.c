@@ -671,17 +671,6 @@ RZ_IPI bool rz_m68k_fpu_insn_hidden_dst_op(RZ_NONNULL const cs_insn *insn, RZ_NO
 	return true;
 }
 
-RZ_IPI bool rz_m68k_fpu_op_from_reg(RZ_NONNULL cs_m68k_op *op, m68k_reg reg) {
-	rz_return_val_if_fail(op, false);
-	if (!rz_m68k_reg_is_fpu(reg)) {
-		return false;
-	}
-	memset(op, 0, sizeof(*op));
-	op->type = M68K_OP_REG;
-	op->reg = reg;
-	return true;
-}
-
 RZ_IPI RZ_NULLABLE const cs_m68k_op *rz_m68k_fpu_insn_second_op_or_hidden_dst(RZ_NONNULL const cs_insn *insn, RZ_NONNULL cs_m68k_op *hidden_dst) {
 	rz_return_val_if_fail(insn && insn->detail && hidden_dst, NULL);
 	const cs_m68k *m68k = &insn->detail->m68k;

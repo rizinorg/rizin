@@ -632,11 +632,6 @@ RZ_IPI RzCmdStatus rz_show_version_numeric_handler(RzCore *core, int argc, const
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_show_version_numeric2_handler(RzCore *core, int argc, const char **argv) {
-	rz_cons_printf(core->cons, "%d\n", RZ_VERSION_NUMBER);
-	return RZ_CMD_STATUS_OK;
-}
-
 RZ_IPI RzCmdStatus rz_show_version_major_handler(RzCore *core, int argc, const char **argv) {
 	rz_cons_printf(core->cons, "%d\n", RZ_VERSION_MAJOR);
 	return RZ_CMD_STATUS_OK;

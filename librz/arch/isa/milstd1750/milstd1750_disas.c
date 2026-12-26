@@ -591,14 +591,6 @@ char *rz_milstd1750_stringify(const MilStd1750Instruction *insn) {
 	return result;
 }
 
-int rz_milstd1750_op_size(const ut8 *buf, int len) {
-	MilStd1750Instruction insn;
-	if (!rz_milstd1750_decode(buf, len, &insn)) {
-		return -1;
-	}
-	return insn.size;
-}
-
 int rz_milstd1750_disasm(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	MilStd1750Instruction insn;
 	if (!rz_milstd1750_decode(buf, len, &insn)) {

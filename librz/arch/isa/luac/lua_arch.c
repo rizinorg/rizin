@@ -55,24 +55,6 @@ static LuaConstEntry *get_const_entry(const LuacBinInfo *lbi, ut64 addr, ut32 in
 	return const_entrie;
 }
 
-static LuaUpvalueEntry *get_upvalue_entry(const LuacBinInfo *lbi, ut64 addr, ut32 index) {
-	if (!lbi) {
-		return NULL;
-	}
-
-	const ut64 proto_base = PROTO_INDEX(addr);
-	const LuaProto *proto = (LuaProto *)rz_pvector_at(lbi->protos_vec, proto_base);
-	if (!proto || !proto->upvalue_entries) {
-		return NULL;
-	}
-	LuaUpvalueEntry *upvalue_entrie = (LuaUpvalueEntry *)rz_pvector_at(proto->upvalue_entries, index);
-	if (!upvalue_entrie) {
-		RZ_LOG_DEBUG("upvalue_entrie is null, addr: 0x%" PFMT64x ", index: %d\n", addr, index);
-		return NULL;
-	}
-	return upvalue_entrie;
-}
-
 static const LuacBinInfo *get_luac_bin_info(const RzAnalysis *analysis) {
 	RzBinBind *binb = rz_analysis_get_bin_bind((RzAnalysis *)analysis);
 	const RzBinObject *bobj = binb->get_bin_object(binb->bin);
@@ -135,15 +117,6 @@ RZ_IPI ut64 get_const_address_b(const LuacBinInfo *lbi, ut64 addr, ut32 index) {
 	return const_entrie->voffset + 2;
 }
 
-static ut64 get_upvalue_address_b(const LuacBinInfo *lbi, ut64 addr, ut32 index) {
-	LuaUpvalueEntry *upvalue_entrie = get_upvalue_entry(lbi, addr, index);
-	if (!upvalue_entrie) {
-		RZ_LOG_DEBUG("upvalue_entrie is null, addr: 0x%" PFMT64x ", index: %d\n", addr, index);
-		return UT64_MAX;
-	}
-	return upvalue_entrie->voffset;
-}
-
 RZ_IPI ut64 get_metamethod_address(const ut32 index) {
 	return METATABLES_VOFFSET + index * 4;
 }
@@ -172,15 +145,6 @@ RZ_IPI ut64 get_const_address(const RzAnalysis *analysis, ut64 addr, ut32 index)
 	return get_const_address_b(lbi, addr, index);
 }
 
-RZ_IPI ut64 get_upvalue_address(const RzAnalysis *analysis, ut64 addr, ut32 index) {
-	const LuacBinInfo *lbi = get_luac_bin_info(analysis);
-	if (!lbi) {
-		RZ_LOG_DEBUG("LuacBinInfo is null, addr: 0x%" PFMT64x ", index: %d\n", addr, index);
-		return UT64_MAX;
-	}
-	return get_upvalue_address_b(lbi, addr, index);
-}
-
 RZ_IPI LuaInstruction lua_build_instruction(const ut8 *buf) {
 	LuaInstruction ret = 0;
 	ret |= buf[3] << 24;
@@ -190,61 +154,12 @@ RZ_IPI LuaInstruction lua_build_instruction(const ut8 *buf) {
 	return ret;
 }
 
-RZ_IPI void lua_set_instruction(const LuaInstruction instruction, ut8 *data) {
-	data[3] = instruction >> 24;
-	data[2] = instruction >> 16;
-	data[1] = instruction >> 8;
-	data[0] = instruction >> 0;
-}
-
 RZ_IPI bool free_lua_opnames(LuaOpNameList list) {
 	if (list != NULL) {
 		RZ_FREE(list);
 		return true;
 	}
 	return false;
-}
-
-RZ_IPI int lua_load_next_arg_start(const char *raw_string, char *recv_buf) {
-	if (!raw_string) {
-		return 0;
-	}
-
-	const char *arg_start = NULL;
-	const char *arg_end = NULL;
-	int arg_len = 0;
-
-	/* locate the start point */
-	arg_start = rz_str_trim_head_ro(raw_string);
-	if (strlen(arg_start) == 0) {
-		return 0;
-	}
-
-	if (arg_start[0] == 'r') {
-		arg_start++;
-	}
-	arg_end = strchr(arg_start, ' ');
-	if (arg_end == NULL) {
-		/* is last arg */
-		arg_len = (int)strlen(arg_start);
-	} else {
-		arg_len = arg_end - arg_start;
-	}
-
-	/* Set NUL */
-	memcpy(recv_buf, arg_start, arg_len);
-	recv_buf[arg_len] = 0x00;
-
-	/* Calculate offset */
-	return arg_start - raw_string + arg_len;
-}
-
-RZ_IPI bool lua_is_valid_num_value_string(const char *str) {
-	if (!rz_is_valid_input_num_value(NULL, str)) {
-		RZ_LOG_ERROR("assembler: lua: %s is not a valid number argument\n", str);
-		return false;
-	}
-	return true;
 }
 
 RZ_IPI bool load_args_asm(const char *arg_start, int *args) {

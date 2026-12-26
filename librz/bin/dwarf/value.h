@@ -4,8 +4,6 @@
 #ifndef VALUE_H
 #define VALUE_H
 
-RZ_IPI bool ValueType_from_encoding(DW_ATE encoding, ut64 byte_size, RzBinDwarfValueType *out_type);
-RZ_IPI bool ValueType_from_entry(RzBinDwarfDie *entry, RzBinDwarfValueType *out);
 RZ_IPI bool Value_parse_into(
 	RzBinDwarfValue *value, RzBinDwarfValueType value_type, RzBinEndianReader *R);
 RZ_IPI RzBinDwarfValueType Value_type(RzBinDwarfValue *ptr);
@@ -45,7 +43,6 @@ RZ_IPI bool Value_lt(RzBinDwarfValue *self, RzBinDwarfValue *rhs, ut64 addr_mask
 RZ_IPI bool Value_ne(RzBinDwarfValue *self, RzBinDwarfValue *rhs, ut64 addr_mask, RzBinDwarfValue *result);
 
 RZ_IPI void Value_fini(RzBinDwarfValue *self);
-RZ_IPI void Value_free(RzBinDwarfValue *self);
 RZ_IPI bool Value_clone_into(RzBinDwarfValue *self, RzBinDwarfValue *val);
 static inline void Value_cpy(RzBinDwarfValue *dst, RzBinDwarfValue *src) {
 	Value_clone_into(src, dst);

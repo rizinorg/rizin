@@ -601,11 +601,6 @@ RZ_API RzBinVirtualFile *rz_bin_object_get_virtual_file(RzBinObject *o, const ch
 	return NULL;
 }
 
-RZ_IPI RzBinObject *rz_bin_object_get_cur(RzBin *bin) {
-	rz_return_val_if_fail(bin && bin->cur, NULL);
-	return bin->cur->o;
-}
-
 RZ_IPI RzBinObject *rz_bin_object_find_by_arch_bits(RzBinFile *bf, RZ_NONNULL const char *arch, int bits, RZ_NULLABLE const char *machine, RZ_NULLABLE const char *filename) {
 	rz_return_val_if_fail(bf && arch, NULL);
 	if (bf->o) {

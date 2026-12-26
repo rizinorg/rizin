@@ -24,21 +24,6 @@ static RZ_OWN RzSearchCollection *rz_search_collection_new(RzSearchSpace space, 
 }
 
 /**
- * \brief      Initialize a new RzSearchCollection over a graph.
- *
- * \param[in]  find      The find callback to set
- * \param[in]  is_empty  The callback to use to check if collection is empty
- * \param[in]  free      The callback to use to free the context
- * \param      user      The additional context needed.
- *
- * \return     On success returns a valid pointer, otherwise NULL.
- */
-RZ_IPI RZ_OWN RzSearchCollection *rz_search_collection_new_graph_space(RZ_NONNULL RzSearchFindGraphCallback find, RZ_NONNULL RzSearchIsEmptyCallback is_empty, RZ_NULLABLE RzSearchFreeCallback free_user, RZ_OWN RZ_NULLABLE void *user) {
-	rz_return_val_if_fail(find && is_empty, NULL);
-	return rz_search_collection_new(RZ_SEARCH_SPACE_GRAPH, find, is_empty, free_user, user);
-}
-
-/**
  * \brief      Initialize a new RzSearchCollection over bytes.
  *
  * \param[in]  find      The find callback to set

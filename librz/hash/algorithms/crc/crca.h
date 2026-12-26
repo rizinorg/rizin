@@ -74,7 +74,6 @@ typedef struct {
 } RzCrc;
 
 void crc_init_preset(RzCrc *ctx, RzCrcPresets preset);
-void crc_init_custom(RzCrc *ctx, utcrc crc, ut32 size, int reflect, utcrc poly, utcrc xout);
 void crc_update(RzCrc *ctx, const ut8 *data, ut32 sz);
 void crc_final(RzCrc *ctx, utcrc *r);
 

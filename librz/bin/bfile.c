@@ -423,18 +423,6 @@ RZ_IPI RzBinFile *rz_bin_file_xtr_load_buffer(RzBin *bin, RzBinXtrPlugin *xtr, c
 	return bf;
 }
 
-// XXX deprecate this function imho.. wee can just access bf->buf directly
-RZ_IPI bool rz_bin_file_set_bytes(RzBinFile *bf, const ut8 *bytes, ut64 sz, bool steal_ptr) {
-	rz_return_val_if_fail(bf && bytes, false);
-	rz_buf_free(bf->buf);
-	if (steal_ptr) {
-		bf->buf = rz_buf_new_with_pointers(bytes, sz, true);
-	} else {
-		bf->buf = rz_buf_new_with_bytes(bytes, sz);
-	}
-	return bf->buf != NULL;
-}
-
 RZ_API RzBinPlugin *rz_bin_file_cur_plugin(RzBinFile *bf) {
 	return (bf && bf->o) ? bf->o->plugin : NULL;
 }

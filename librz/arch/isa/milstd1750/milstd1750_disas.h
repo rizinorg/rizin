@@ -54,6 +54,5 @@ bool rz_milstd1750_decode(const ut8 *buf, int len, MilStd1750Instruction *out);
 char *rz_milstd1750_stringify(const MilStd1750Instruction *insn);
 
 int rz_milstd1750_disasm(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len);
-int rz_milstd1750_op_size(const ut8 *buf, int len);
 
 #endif

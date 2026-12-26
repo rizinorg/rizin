@@ -567,9 +567,6 @@ RZ_IPI char *get_lua_tagnames(LuaTMS54 tms);
 
 /* convert a 4-byte ut8 buffer into a lua instruction (ut32) */
 RZ_IPI LuaInstruction lua_build_instruction(const ut8 *buf);
-RZ_IPI void lua_set_instruction(LuaInstruction instruction, ut8 *data);
-RZ_IPI int lua_load_next_arg_start(const char *raw_string, char *recv_buf);
-RZ_IPI bool lua_is_valid_num_value_string(const char *str);
 
 /* Free Opname List */
 RZ_IPI bool free_lua_opnames(LuaOpNameList list);
@@ -610,7 +607,6 @@ RZ_IPI LuaOpNameList get_lua51_opnames(int version);
 RZ_IPI ut8 get_lua51_opcode_by_name(const char *name, int limit);
 RZ_IPI ut8 get_lua51_shuffled_opcode_by_index(int opcode, int version);
 RZ_IPI ut8 get_lua51_opcode_shuffled_index_by_id(int opcode, int version);
-char *get_lua51_opcode_name(int opcode);
 
 /* Lua 5.0 specified */
 RZ_IPI int lua50_disasm(RzAsmOp *op, ut32 instruction);
@@ -622,7 +618,6 @@ RZ_IPI ut8 get_lua50_opcode_by_name(const char *name, int len);
 RZ_IPI ut64 get_k_vaddr(RzAnalysis *analysis, ut64 addr, int k_idx);
 RZ_IPI char *get_const_string(const RzAnalysis *analysis, ut64 addr, ut32 index, st32 *data_len, char *out_buffer);
 RZ_IPI ut64 get_const_address(const RzAnalysis *analysis, ut64 addr, ut32 index);
-RZ_IPI ut64 get_upvalue_address(const RzAnalysis *analysis, ut64 addr, ut32 index);
 RZ_IPI bool load_args_asm(const char *arg_start, int *args);
 
 RZ_IPI RzAnalysisValue *new_reg_item(RzAnalysis *analysis, ut8 index);

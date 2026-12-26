@@ -37,97 +37,6 @@ static uint32_t bit_size(RzBinDwarfValueType type, ut64 addr_mask) {
 	}
 }
 
-RZ_IPI bool ValueType_from_encoding(DW_ATE encoding, ut64 byte_size, RzBinDwarfValueType *out_type) {
-	RzBinDwarfValueType value_type = -1;
-	switch (encoding) {
-	case DW_ATE_signed:
-		switch (byte_size) {
-		case 1: value_type = RzBinDwarfValueType_I8; break;
-		case 2: value_type = RzBinDwarfValueType_I16; break;
-		case 4: value_type = RzBinDwarfValueType_I32; break;
-		case 8: value_type = RzBinDwarfValueType_I64; break;
-		default: rz_warn_if_reached();
-		}
-		break;
-	case DW_ATE_unsigned:
-		switch (byte_size) {
-		case 1: value_type = RzBinDwarfValueType_U8; break;
-		case 2: value_type = RzBinDwarfValueType_U16; break;
-		case 4: value_type = RzBinDwarfValueType_U32; break;
-		case 8: value_type = RzBinDwarfValueType_U64; break;
-		default: rz_warn_if_reached();
-		}
-		break;
-	case DW_ATE_float:
-		switch (byte_size) {
-		case 4: value_type = RzBinDwarfValueType_F32; break;
-		case 8: value_type = RzBinDwarfValueType_F64; break;
-		default: rz_warn_if_reached();
-		}
-		break;
-	case DW_ATE_address:
-	case DW_ATE_boolean:
-	case DW_ATE_complex_float:
-	case DW_ATE_signed_char:
-	case DW_ATE_unsigned_char:
-	case DW_ATE_imaginary_float:
-	case DW_ATE_packed_decimal:
-	case DW_ATE_numeric_string:
-	case DW_ATE_edited:
-	case DW_ATE_signed_fixed:
-	case DW_ATE_unsigned_fixed:
-	case DW_ATE_decimal_float:
-	case DW_ATE_UTF:
-	case DW_ATE_lo_user:
-	case DW_ATE_hi_user:
-	default:
-		RZ_LOG_VERBOSE("Unsupported encoding: %d\n", encoding);
-		return false;
-	}
-	if (value_type == -1) {
-		return false;
-	}
-	*out_type = value_type;
-	return true;
-}
-
-RZ_IPI bool ValueType_from_entry(RzBinDwarfDie *entry, RzBinDwarfValueType *out) {
-	if (entry->tag != DW_TAG_base_type) {
-		return false; // Represents Option::None in Rust
-	}
-
-	DW_ATE encoding = -1;
-	ut64 byte_size = 0;
-	int endianity = DW_END_default;
-
-	RzBinDwarfAttr *attr; // Assuming Attribute is defined elsewhere
-
-	rz_vector_foreach (&entry->attrs, attr) {
-		switch (attr->at) {
-		case DW_AT_byte_size:
-			byte_size = rz_bin_dwarf_attr_udata(attr);
-			break;
-		case DW_AT_encoding:
-			encoding = rz_bin_dwarf_attr_udata(attr); // Assuming value contains the encoding
-			break;
-		case DW_AT_endianity:
-			endianity = rz_bin_dwarf_attr_udata(attr); // Assuming value contains the endianity
-			break;
-		default:
-			break;
-		}
-	}
-
-	if (endianity != DW_END_default) {
-		return false;
-	}
-
-	if (encoding == -1 || byte_size == 0) {
-		return false;
-	}
-	return ValueType_from_encoding(encoding, byte_size, out);
-}
-
 RZ_IPI bool Value_parse_into(
 	RzBinDwarfValue *value, RzBinDwarfValueType value_type, RzBinEndianReader *R) {
 
@@ -173,14 +82,6 @@ RZ_IPI bool Value_parse_into(
 	}
 
 	return true;
-}
-
-RZ_IPI RzBinDwarfValue *Value_from_location(RzBinDwarfLocation *loc) {
-	RzBinDwarfValue *v = RZ_NEW0(RzBinDwarfValue);
-	RET_NULL_IF_FAIL(v);
-	v->type = RzBinDwarfValueType_LOCATION;
-	v->location = loc;
-	return v;
 }
 
 RZ_IPI RzBinDwarfValueType Value_type(RzBinDwarfValue *ptr) {
@@ -1008,14 +909,6 @@ RZ_IPI void Value_fini(RzBinDwarfValue *self) {
 		rz_bin_dwarf_location_free(self->location);
 	}
 	memset(self, 0, sizeof(RzBinDwarfValue));
-}
-
-RZ_IPI void Value_free(RzBinDwarfValue *self) {
-	if (!self) {
-		return;
-	}
-	Value_fini(self);
-	free(self);
 }
 
 RZ_IPI bool Value_clone_into(RzBinDwarfValue *self, RzBinDwarfValue *val) {

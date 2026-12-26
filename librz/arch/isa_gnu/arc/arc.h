@@ -448,32 +448,12 @@ extern int           arc_mach_a4;
 extern unsigned long arc_ld_ext_mask;
 extern int           arc_user_mode_only;
 
-/* Utility fns in arc-opc.c.  */
-int arc_get_opcode_mach (int, int);
 /* `arc_opcode_init_tables' must be called before `arc_xxx_supported'.  */
 void arc_opcode_init_tables (int);
-void arc_opcode_init_insert (void);
-void arc_opcode_init_extract (void);
 const struct arc_opcode *arc_opcode_lookup_asm (const char *);
-const struct arc_opcode *arc_opcode_lookup_dis (unsigned int);
-int arc_opcode_limm_p (long *);
 const struct arc_operand_value *arc_opcode_lookup_suffix (const struct arc_operand *type, int value);
-int arc_opcode_supported (const struct arc_opcode *);
-int arc_opval_supported (const struct arc_operand_value *);
-int arc_insn_not_jl (arc_insn);
 
 extern char *arc_aux_reg_name (int);
-extern struct arc_operand_value *get_ext_suffix (char *,char);
 
-extern int ac_branch_or_jump_insn (arc_insn, int);
-extern int ac_lpcc_insn (arc_insn);
-extern int ac_constant_operand (const struct arc_operand *);
-extern int ac_register_operand (const struct arc_operand *);
-extern int ac_symbol_operand (const struct arc_operand *);
-extern int ARC700_register_simd_operand (char);
-extern int arc_operand_type (int);
 extern int ac_add_reg_sdasym_insn (arc_insn);
-extern int ac_get_load_sdasym_insn_type (arc_insn, int);
-extern int ac_get_store_sdasym_insn_type (arc_insn, int);
 extern int arc_limm_fixup_adjust (arc_insn);
-extern int arc_test_wb (void);
