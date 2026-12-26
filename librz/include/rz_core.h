@@ -359,7 +359,9 @@ struct rz_core_t {
 	RzList /*<char *>*/ *scriptstack;
 	RzCoreTaskScheduler tasks;
 	int max_cmd_depth;
+	ut64 cmd_timeout; ///< per-command wall-clock timeout in seconds (0 disables)
 	ut8 switch_file_view;
+	bool last_cmd_timed_out; ///< true when the last command aborted due to cmd.timeout
 	Sdb *sdb;
 	int incomment;
 	/* TODO: Move this to RzCoreVisual instead */

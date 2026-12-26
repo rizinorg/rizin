@@ -18,6 +18,7 @@ typedef void (*RzInterruptBreakCallback)(void *user);
 typedef struct rz_interrupt_t {
 	bool is_breaked;
 	bool hook_signals;
+	bool is_timed_out; ///< true when break was triggered by a wall-clock timeout
 	ut64 timeout; // must come from rz_time_now_mono()
 
 	RzStack *break_stack;

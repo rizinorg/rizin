@@ -915,6 +915,111 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+static const RzCmdDescHelp expire_timeout_help = {
+	.summary = "simulate a breakable command hitting cmd.timeout",
+	.args = no_args,
+};
+
+static RzCmdStatus expire_timeout_handler(RzCore *core, int argc, const char **argv) {
+	(void)argc;
+	(void)argv;
+	// Mirror interruptible commands (pd, aa, /x) that push/pop their own break frame.
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	if (core->intr->timeout != 0) {
+		core->intr->timeout = 1;
+	}
+	(void)rz_interrupt_is_breaked(core->intr);
+	rz_interrupt_break_pop(core->intr);
+	return RZ_CMD_STATUS_OK;
+}
+
+bool test_cmd_timeout(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core new");
+	mu_assert_eq(rz_config_get_i(core->config, "cmd.timeout"), 0, "cmd.timeout defaults to 0");
+	mu_assert_eq(core->cmd_timeout, 0, "core->cmd_timeout defaults to 0");
+
+	RzCmdDesc *cd = rz_cmd_desc_argv_new(core->rcmd, rz_cmd_get_root(core->rcmd),
+		"test_expire_timeout", expire_timeout_handler, &expire_timeout_help);
+	mu_assert_notnull(cd, "register test_expire_timeout");
+
+	// Negative values are rejected by cb_cmdtimeout
+	rz_config_set_i(core->config, "cmd.timeout", (ut64)-1);
+	mu_assert_eq(rz_config_get_i(core->config, "cmd.timeout"), 0, "negative cmd.timeout rejected");
+
+	// Fast command succeeds and leaves no stale timeout/breaked state
+	rz_config_set_i(core->config, "cmd.timeout", 5);
+	mu_assert_eq(core->cmd_timeout, 5, "core->cmd_timeout cached");
+	mu_assert_eq(rz_core_cmd_rzshell(core, "echo ok", 0), RZ_CMD_STATUS_OK, "fast command ok");
+	mu_assert_eq(core->intr->timeout, 0, "timeout cleared after command");
+	mu_assert_false(core->intr->is_breaked, "is_breaked false after command");
+	mu_assert_false(core->intr->is_timed_out, "is_timed_out false after command");
+
+	// Timeout expiry under split_lines=false (rz_core_cmd_rzshell / rz_core_cmd_str)
+	// survives inner rz_interrupt_break_push/pop and reports RZ_CMD_STATUS_ERROR
+	mu_assert_eq(rz_core_cmd_rzshell(core, "test_expire_timeout", 0), RZ_CMD_STATUS_ERROR,
+		"timed-out single command returns ERROR");
+	mu_assert_true(core->last_cmd_timed_out, "last_cmd_timed_out true after expiry");
+	mu_assert_eq(core->intr->timeout, 0, "timeout cleared after expiry");
+	mu_assert_false(core->intr->is_breaked, "is_breaked cleared after expiry");
+	mu_assert_false(core->intr->is_timed_out, "is_timed_out cleared after expiry");
+	mu_assert_eq(rz_core_cmd_rzshell(core, "echo recovered", 0), RZ_CMD_STATUS_OK,
+		"session remains usable after timeout");
+	mu_assert_false(core->last_cmd_timed_out, "last_cmd_timed_out cleared after next command");
+
+	// Timeout expiry under split_lines=true (rz_core_cmd_lines_rzshell) returns ERROR
+	// and leaves subsequent commands runnable with fresh deadlines
+	mu_assert_eq(rz_core_cmd_lines_rzshell(core, "test_expire_timeout\necho after"),
+		RZ_CMD_STATUS_ERROR, "timed-out script returns ERROR");
+	mu_assert_true(core->last_cmd_timed_out, "last_cmd_timed_out true after timed-out script");
+	mu_assert_eq(core->intr->timeout, 0, "script timeout cleared");
+	mu_assert_false(core->intr->is_breaked, "script is_breaked cleared");
+
+	// Empty / parse-error command clears stale last_cmd_timed_out
+	mu_assert_eq(rz_core_cmd_rzshell(core, "", 0), RZ_CMD_STATUS_OK, "empty command ok");
+	mu_assert_false(core->last_cmd_timed_out, "empty command clears last_cmd_timed_out");
+
+	// Tighter outer timeout is preserved on fast commands
+	ut64 outer = rz_time_now_mono() + 100000; // 100ms
+	core->intr->timeout = outer;
+	mu_assert_eq(rz_core_cmd_rzshell(core, "echo ok", 0), RZ_CMD_STATUS_OK, "nested fast command ok");
+	mu_assert_eq(core->intr->timeout, outer, "tighter outer timeout preserved");
+	core->intr->timeout = 0;
+
+	// Nested tighter inner timeout expires without leaking is_breaked to outer scope
+	ut64 outer_long = rz_time_now_mono() + (ut64)60 * RZ_USEC_PER_SEC;
+	core->intr->timeout = outer_long;
+	mu_assert_eq(rz_core_cmd_rzshell(core, "test_expire_timeout", 0), RZ_CMD_STATUS_ERROR,
+		"tighter inner timeout returns ERROR");
+	mu_assert_eq(core->intr->timeout, outer_long, "outer timeout restored after inner expiry");
+	mu_assert_false(core->intr->is_breaked, "outer is_breaked not leaked after inner expiry");
+	core->intr->timeout = 0;
+
+	// aa (rz_core_perform_auto_analysis) preserves active cmd.timeout deadline
+	ut64 saved_outer = rz_time_now_mono() + (ut64)60 * RZ_USEC_PER_SEC;
+	core->intr->timeout = saved_outer;
+	rz_core_perform_auto_analysis(core, RZ_CORE_ANALYSIS_SIMPLE);
+	mu_assert_eq(core->intr->timeout, saved_outer, "aa preserves outer timeout when analysis.timeout=0");
+	core->intr->timeout = 0;
+
+	// Temporary @e:cmd.timeout=N arms deadline even when global cmd.timeout=0
+	rz_config_set_i(core->config, "cmd.timeout", 0);
+	mu_assert_eq(rz_core_cmd_rzshell(core, "test_expire_timeout @e:cmd.timeout=5", 0),
+		RZ_CMD_STATUS_ERROR, "@e:cmd.timeout arms deadline");
+	mu_assert_true(core->last_cmd_timed_out, "@e:cmd.timeout sets last_cmd_timed_out");
+	mu_assert_eq(core->cmd_timeout, 0, "@e:cmd.timeout restored to 0");
+	mu_assert_eq(core->intr->timeout, 0, "@e:cmd.timeout cleared intr->timeout");
+	mu_assert_false(core->intr->is_breaked, "@e:cmd.timeout cleared is_breaked");
+
+	// Overflow-guarded large value is accepted and cleared
+	rz_config_set_i(core->config, "cmd.timeout", ST64_MAX);
+	mu_assert_eq(rz_core_cmd_rzshell(core, "echo still_alive", 0), RZ_CMD_STATUS_OK, "large timeout clamped");
+	mu_assert_eq(core->intr->timeout, 0, "large timeout cleared after command");
+	rz_config_set_i(core->config, "cmd.timeout", 0);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1044,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_cmd_timeout);
 	return tests_passed != tests_run;
 }
 

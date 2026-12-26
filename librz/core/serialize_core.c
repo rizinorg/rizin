@@ -75,6 +75,7 @@ static const char *config_exclude_load[] = {
 	"cmd.prompt",
 	"cmd.repeat",
 	"cmd.stack",
+	"cmd.timeout", // session-level execution timeout policy
 	"cmd.times",
 	"cmd.visual",
 	"cmd.vprompt",

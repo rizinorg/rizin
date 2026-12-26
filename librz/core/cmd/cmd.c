@@ -1738,6 +1738,54 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(tmp_nthi_op) {
 	return res;
 }
 
+typedef struct {
+	ut64 prev_timeout;
+	ut64 timeout_s;
+	bool prev_timed_out;
+	bool armed;
+} RzCmdTimeoutState;
+
+static void cmd_timeout_begin(RzCore *core, RzCmdTimeoutState *ts) {
+	ts->armed = false;
+	if (!core || !core->intr || core->cmd_timeout == 0) {
+		return;
+	}
+	ut64 timeout_s = core->cmd_timeout;
+	ut64 prev_timeout = core->intr->timeout;
+	ut64 now_us = rz_time_now_mono();
+	ut64 delta_us = timeout_s > (UT64_MAX / RZ_USEC_PER_SEC)
+		? UT64_MAX
+		: timeout_s * RZ_USEC_PER_SEC;
+	ut64 deadline = UT64_ADD_OVFCHK(now_us, delta_us) ? UT64_MAX : now_us + delta_us;
+	if (prev_timeout == 0 || deadline < prev_timeout) {
+		ts->prev_timeout = prev_timeout;
+		ts->prev_timed_out = core->intr->is_timed_out;
+		ts->timeout_s = timeout_s;
+		ts->armed = true;
+		rz_interrupt_break_push(core->intr, NULL, NULL);
+		core->intr->timeout = deadline;
+		core->intr->is_timed_out = false;
+	}
+}
+
+static void cmd_timeout_end(RzCore *core, const RzCmdTimeoutState *ts, RzCmdStatus *cmd_res) {
+	if (!ts->armed || !core || !core->intr) {
+		return;
+	}
+	bool timed_out = core->intr->is_timed_out;
+	core->intr->timeout = ts->prev_timeout;
+	core->intr->is_timed_out = ts->prev_timed_out;
+	rz_interrupt_break_pop(core->intr);
+	if (timed_out) {
+		core->intr->is_breaked = false;
+		// Re-evaluate in case SIGINT arrived or an outer deadline has already elapsed.
+		(void)rz_interrupt_is_breaked(core->intr);
+		core->last_cmd_timed_out = true;
+		RZ_LOG_ERROR("core: command timed out after %" PFMT64u " s\n", ts->timeout_s);
+		*cmd_res = RZ_CMD_STATUS_ERROR;
+	}
+}
+
 DEFINE_HANDLE_TS_FCN_AND_SYMBOL(tmp_eval_op) {
 	// TODO: support cmd_substitution in tmp_eval_args
 	RzCore *core = state->core;
@@ -1760,7 +1808,10 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(tmp_eval_op) {
 	}
 
 	TSNode next = tmp_get_next_node(node);
+	RzCmdTimeoutState timeout_state = { 0 };
+	cmd_timeout_begin(core, &timeout_state);
 	RzCmdStatus res = handle_ts_stmt(state, next);
+	cmd_timeout_end(core, &timeout_state, &res);
 
 	rz_config_hold_restore(hc);
 	rz_config_hold_free(hc);
@@ -2854,7 +2905,10 @@ DEFINE_HANDLE_TS_FCN(statements) {
 			return res;
 		}
 		TSNode command = ts_node_named_child(node, i);
+		RzCmdTimeoutState timeout_state = { 0 };
+		cmd_timeout_begin(core, &timeout_state);
 		RzCmdStatus cmd_res = handle_ts_stmt(state, command);
+		cmd_timeout_end(core, &timeout_state, &cmd_res);
 		if (state->split_lines) {
 			rz_cons_flush(core->cons);
 			rz_core_print_warnings_after(core);
@@ -2936,6 +2990,7 @@ RZ_API RzCmd *rz_core_cmd_new(RzCore *core, bool has_cons) {
 }
 
 static RzCmdStatus core_cmd_tsrzcmd(RzCore *core, const char *cstr, bool split_lines, bool log) {
+	core->last_cmd_timed_out = false;
 	TSParser *parser = ts_parser_new();
 	bool language_ok = ts_parser_set_language(parser, (TSLanguage *)core->rcmd->language);
 	if (!language_ok) {
