@@ -401,6 +401,8 @@ bool test_flirt_sigdb_apply_failure(void) {
 	RzAnalysisFunction *named = rz_analysis_get_function_at(core->analysis, 0);
 	mu_assert_notnull(named, "function at 0");
 	mu_assert_streq(named->name, "flirt.sigdb_fcn", "named by the good file");
+	mu_assert_true(named->is_lib, "FLIRT-matched function marked is_lib");
+	mu_assert_streq(named->lib_name, "good", "FLIRT-matched function records lib_name stem");
 	rz_core_free(core);
 #undef TEST_X86_RET
 #undef TEST_X86_NOP

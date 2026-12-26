@@ -3557,6 +3557,10 @@ static void function_print_to_json(RzCore *core, RzAnalysisFunction *fcn, RzCmdS
 	}
 	pj_kn(state->d.pj, "size", rz_analysis_function_linear_size(fcn));
 	pj_kb(state->d.pj, "is-pure", rz_analysis_function_purity(fcn));
+	pj_kb(state->d.pj, "is-lib", fcn->is_lib);
+	if (fcn->lib_name) {
+		pj_ks(state->d.pj, "lib", fcn->lib_name);
+	}
 	pj_kn(state->d.pj, "realsz", rz_analysis_function_realsize(fcn));
 	pj_kb(state->d.pj, "noreturn", fcn->is_noreturn);
 	pj_ki(state->d.pj, "stackframe", fcn->maxstack);
@@ -3687,12 +3691,8 @@ static RzList /*<RzAnalysisFunction *>*/ *functions_sorted_by_addr(RzAnalysis *a
 	return sorted;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+static RzCmdStatus function_list_output(RzCore *core, RzList /*<RzAnalysisFunction *>*/ *list, RzCmdStateOutput *state) {
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
-	RzList *list = functions_sorted_by_addr(core->analysis);
-	if (!list) {
-		return RZ_CMD_STATUS_ERROR;
-	}
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_STANDARD:
 		function_list_print(core, list);
@@ -3719,7 +3719,39 @@ RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, con
 		res = RZ_CMD_STATUS_WRONG_ARGS;
 		break;
 	}
+	return res;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzList *list = functions_sorted_by_addr(core->analysis);
+	if (!list) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCmdStatus res = function_list_output(core, list, state);
 	rz_list_free(list);
+	return res;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_function_list_user_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzList *all = functions_sorted_by_addr(core->analysis);
+	if (!all) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzList *user = rz_list_new();
+	if (!user) {
+		rz_list_free(all);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzListIter *it;
+	RzAnalysisFunction *fcn;
+	rz_list_foreach (all, it, fcn) {
+		if (!fcn->is_lib) {
+			rz_list_append(user, fcn);
+		}
+	}
+	RzCmdStatus res = function_list_output(core, user, state);
+	rz_list_free(user);
+	rz_list_free(all);
 	return res;
 }
 
@@ -3942,6 +3974,12 @@ static void fcn_print_info(RzCore *core, RzAnalysisFunction *fcn, RzCmdStateOutp
 		}
 	}
 	rz_cons_printf(core->cons, "\n%snoreturn: %s%s\n", pal->offset, pal->offset, rz_str_bool(fcn->is_noreturn));
+	if (fcn->is_lib) {
+		rz_cons_printf(core->cons, "%sis-lib: %strue\n", pal->offset, pal->offset);
+		if (fcn->lib_name) {
+			rz_cons_printf(core->cons, "%slib: %s%s\n", pal->offset, pal->offset, fcn->lib_name);
+		}
+	}
 	rz_cons_printf(core->cons, "%sin-degree: %s%d\n", pal->offset, pal->num, indegree);
 	rz_cons_printf(core->cons, "%sout-degree: %s%d\n", pal->offset, pal->num, outdegree);
 	rz_cons_printf(core->cons, "%sdata-xrefs:", pal->offset);

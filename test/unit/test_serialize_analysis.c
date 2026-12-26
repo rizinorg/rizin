@@ -1528,6 +1528,45 @@ bool test_analysis_load() {
 	mu_end;
 }
 
+bool test_analysis_function_lib_roundtrip(void) {
+	RzAnalysis *a = rz_analysis_new(NULL);
+	mu_assert_notnull(a, "analysis new");
+	RzAnalysisFunction *lib_f = rz_analysis_create_function(a, "flirt.puts", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *usr_f = rz_analysis_create_function(a, "fcn.00002000", 0x2000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(lib_f, "lib_f");
+	mu_assert_notnull(usr_f, "usr_f");
+	rz_analysis_function_set_lib(lib_f, true, "mingw64-crt");
+	mu_assert_true(lib_f->is_lib, "lib_f is_lib");
+	mu_assert_streq(lib_f->lib_name, "mingw64-crt", "lib_f lib_name");
+	mu_assert_false(usr_f->is_lib, "usr_f not is_lib");
+	mu_assert_null(usr_f->lib_name, "usr_f lib_name null");
+
+	Sdb *db = sdb_new0();
+	mu_assert_notnull(db, "sdb");
+	rz_serialize_analysis_functions_save(db, a);
+	rz_analysis_free(a);
+
+	RzAnalysis *b = rz_analysis_new(NULL);
+	mu_assert_notnull(b, "analysis reload");
+	mu_assert_true(rz_serialize_analysis_functions_load(db, b, NULL), "load functions");
+	sdb_free(db);
+
+	RzAnalysisFunction *rl = rz_analysis_get_function_at(b, 0x1000);
+	RzAnalysisFunction *ru = rz_analysis_get_function_at(b, 0x2000);
+	mu_assert_notnull(rl, "reloaded lib_f");
+	mu_assert_notnull(ru, "reloaded usr_f");
+	mu_assert_true(rl->is_lib, "reloaded is_lib");
+	mu_assert_streq(rl->lib_name, "mingw64-crt", "reloaded lib_name");
+	mu_assert_false(ru->is_lib, "reloaded usr is_lib");
+	mu_assert_null(ru->lib_name, "reloaded usr lib_name");
+
+	rz_analysis_function_set_lib(rl, false, "ignored");
+	mu_assert_false(rl->is_lib, "cleared is_lib");
+	mu_assert_null(rl->lib_name, "cleared lib_name");
+	rz_analysis_free(b);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_switch_op_save);
 	mu_run_test(test_analysis_switch_op_load);
@@ -1535,6 +1574,7 @@ int all_tests() {
 	mu_run_test(test_analysis_block_load);
 	mu_run_test(test_analysis_function_save);
 	mu_run_test(test_analysis_function_load);
+	mu_run_test(test_analysis_function_lib_roundtrip);
 	mu_run_test(test_analysis_function_noreturn_save);
 	mu_run_test(test_analysis_function_noreturn_load);
 	mu_run_test(test_analysis_var_save);
