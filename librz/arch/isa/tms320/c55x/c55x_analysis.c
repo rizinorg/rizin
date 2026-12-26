@@ -1488,9 +1488,10 @@ static void c55x_dual_ac(const C55ArchDesc *a, C55Operand *out, ut8 num) {
 // the Xmem ARn (bits 5-7) and mode (bits 2-4) and the Ymem ARn low bits (0-1);
 // byte2 the Cmem mode (bits 0-1), the op selector (bits 2-3, already matched),
 // the Ymem mode (bits 4-6) and the Ymem ARn high bit (bit 7); byte3 the round R
-// (bit 0), the 40-bit flag (bit 1), ACx (bits 2-3), ACy (bits 4-5) and the per-
-// sub uns flags (bit 6 = sub2/Ymem, bit 7 = sub1/Xmem). An amar sub1 has no Cmem
-// or destination, and the single accumulator field then names sub2's destination.
+// (bit 0), the 40-bit flag (bit 1), ACy (bits 2-3), ACx (bits 4-5) and the uns
+// flags. Those are per operand kind, not per sub: bit 7 covers both data operands
+// (Xmem and Ymem), bit 6 the shared Cmem coefficient in both subs. An amar sub1 has
+// no Cmem or destination, and bits 2-3 still name sub2's destination.
 static bool c55x_fill_dual(const C55ArchDesc *a, ut64 bits, const C55InsnDef *def, C55Insn *out) {
 	const ut8 b1 = (ut8)((bits >> 16) & 0xff);
 	const ut8 b2 = (ut8)((bits >> 8) & 0xff);
@@ -1502,26 +1503,22 @@ static bool c55x_fill_dual(const C55ArchDesc *a, ut64 bits, const C55InsnDef *de
 	out->shift2 = def->shift2;
 	out->round = b3 & 1;
 	out->m40 = (b3 >> 1) & 1;
-	const bool uns_y = (b3 >> 6) & 1;
-	const bool uns_x = (b3 >> 7) & 1;
-	const ut8 acx = (ut8)((b3 >> 2) & 3);
-	const ut8 acy = (ut8)((b3 >> 4) & 3);
-	c55x_dual_mem(&out->ops[0], (ut8)((b1 >> 5) & 7), (ut8)((b1 >> 2) & 7), uns_x); // Xmem
-	c55x_dual_cmem(&out->ops[1], (ut8)(b2 & 3), uns_x); // Cmem (sub1)
+	const bool uns_coef = (b3 >> 6) & 1;
+	const bool uns_data = (b3 >> 7) & 1;
+	const ut8 acx = (ut8)((b3 >> 4) & 3);
+	const ut8 acy = (ut8)((b3 >> 2) & 3);
+	c55x_dual_mem(&out->ops[0], (ut8)((b1 >> 5) & 7), (ut8)((b1 >> 2) & 7), uns_data); // Xmem
+	c55x_dual_cmem(&out->ops[1], (ut8)(b2 & 3), uns_coef); // Cmem (sub1)
 	c55x_dual_ac(a, &out->ops[2], acx); // ACx
-	c55x_dual_mem(&out->ops[3], (ut8)(((b1 & 3) << 1) | ((b2 >> 7) & 1)), (ut8)((b2 >> 4) & 7), uns_y); // Ymem
-	c55x_dual_cmem(&out->ops[4], (ut8)(b2 & 3), uns_y); // Cmem (sub2)
+	c55x_dual_mem(&out->ops[3], (ut8)(((b1 & 3) << 1) | ((b2 >> 7) & 1)), (ut8)((b2 >> 4) & 7), uns_data); // Ymem
+	c55x_dual_cmem(&out->ops[4], (ut8)(b2 & 3), uns_coef); // Cmem (sub2)
 	c55x_dual_ac(a, &out->ops[5], acy); // ACy
 	if (def->amar1) {
-		// amar sub1 has no Cmem / destination and renders no uns() wrapper; the
-		// single accumulator field (ACx slot) is sub2's destination, and sub2's
-		// uns comes from the high uu bit (uns_x); the low bit is unused here.
+		// amar sub1 has no Cmem / destination and renders no uns() wrapper;
+		// sub2 keeps its operands, uns flags and destination (ACy) unchanged.
 		out->ops[0].uns = false;
 		out->ops[1].kind = C55_OP_NONE;
 		out->ops[2].kind = C55_OP_NONE;
-		out->ops[3].uns = uns_x;
-		out->ops[4].uns = uns_x;
-		c55x_dual_ac(a, &out->ops[5], acx); // single dst -> sub2
 	}
 	out->n_ops = 6;
 	return true;
@@ -2458,9 +2455,9 @@ static const C55InsnDef c55x_table[] = {
 	// operands' post-modify side effects. (op=11 firsadd/firssub stays legacy.)
 	{ .mask = 0xff000c00, .match = 0x85000800, .id = TMS320C55_INS_AMAR, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .fn = c55x_x_dual_cmem3 } } },
 	// 0x85 op=11: FIR symmetric/antisymmetric filter step. byte3 bit4 selects
-	// firsadd (0) vs firssub (1); ACx is byte3 bits 2-3, ACy byte3 bits 6-7.
-	{ .mask = 0xff000c10, .match = 0x85000c00, .id = TMS320C55_INS_FIRSADD, .lop = C55_LOP_FIRSADD, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .fn = c55x_x_dual_cmem3 }, { .lo = 2, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 6, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
-	{ .mask = 0xff000c10, .match = 0x85000c10, .id = TMS320C55_INS_FIRSSUB, .lop = C55_LOP_FIRSSUB, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .fn = c55x_x_dual_cmem3 }, { .lo = 2, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 6, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
+	// firsadd (0) vs firssub (1); ACx is byte3 bits 6-7, ACy byte3 bits 2-3.
+	{ .mask = 0xff000c10, .match = 0x85000c00, .id = TMS320C55_INS_FIRSADD, .lop = C55_LOP_FIRSADD, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .fn = c55x_x_dual_cmem3 }, { .lo = 6, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 2, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
+	{ .mask = 0xff000c10, .match = 0x85000c10, .id = TMS320C55_INS_FIRSSUB, .lop = C55_LOP_FIRSSUB, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .fn = c55x_x_dual_cmem3 }, { .lo = 6, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 2, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
 	// 0x86 dual-multiply family selected by byte3 bits 5-7: mpym (0, ACx=Xmem*Ymem),
 	// macm (1, MAC), masm (3, MAS). uns()/T3=/r/40 qualifiers and the source/dest
 	// accumulators are decoded by the xymac extractors and .mods (round=bit0,
@@ -2474,19 +2471,19 @@ static const C55InsnDef c55x_table[] = {
 	// right 16 before the product (ACy = (ACx >> #16) + Xmem*Ymem).
 	{ .mask = 0xff0000e0, .match = 0x86000040, .id = TMS320C55_INS_MACM, .lop = C55_LOP_MAC, .len = 4, .mods = 0x5081, .shift16 = true, .ops = { { .fn = c55x_x_xymac_xmem }, { .fn = c55x_x_xymac_ymem }, { .fn = c55x_x_xymac_src }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
 	// 0x86 lms (byte3 bits 5-7 = 6): ACy += Xmem*Ymem :: ACx = round(ACx + Xmem<<16).
-	// ACx is byte2 bits 0-1, ACy bits 2-3; the round/reserved last-byte low bits do
+	// ACx is byte2 bits 2-3, ACy bits 0-1; the round/reserved last-byte low bits do
 	// not affect the disassembly. (The ::mov pairs at 4,5 stay on the legacy path.)
-	{ .mask = 0xff0000e0, .match = 0x860000c0, .id = TMS320C55_INS_LMS, .lop = C55_LOP_LMS, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
+	{ .mask = 0xff0000e0, .match = 0x860000c0, .id = TMS320C55_INS_LMS, .lop = C55_LOP_LMS, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
 	// 0x86 distance forms (byte3 bits 4-7: sqdst=14, abdst=15): ACy += ACx.h^2 (or
-	// |ACx.h|) :: ACx = (Xmem<<16) - (Ymem<<16). ACx is byte2 bits 0-1, ACy bits 2-3.
-	{ .mask = 0xff0000f0, .match = 0x860000e0, .id = TMS320C55_INS_SQDST, .lop = C55_LOP_SQDST, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
-	{ .mask = 0xff0000f0, .match = 0x860000f0, .id = TMS320C55_INS_ABDST, .lop = C55_LOP_ABDST, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
+	// |ACx.h|) :: ACx = (Xmem<<16) - (Ymem<<16). ACx is byte2 bits 2-3, ACy bits 0-1.
+	{ .mask = 0xff0000f0, .match = 0x860000e0, .id = TMS320C55_INS_SQDST, .lop = C55_LOP_SQDST, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
+	{ .mask = 0xff0000f0, .match = 0x860000f0, .id = TMS320C55_INS_ABDST, .lop = C55_LOP_ABDST, .len = 4, .ops = { { .fn = c55x_x_dual_xmem }, { .fn = c55x_x_dual_ymem }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
 	// 0x86 MAC :: parallel load (byte3 bits 5-7: masm::mov=4, macm::mov=5):
 	//   ACx = ACx -/+ (Xmem * Tx) [, T3=Xmem] :: ACy = Ymem << #16.
-	// ops: Xmem, Tx (byte3 bits 2-3), ACx (byte2 bits 0-1), Ymem, ACy (byte2 bits 2-3);
+	// ops: Xmem, Tx (byte3 bits 2-3), ACx (byte2 bits 2-3), Ymem, ACy (byte2 bits 0-1);
 	// .mods packs round (bit0) and the T3= side-load (bit1).
-	{ .mask = 0xff0000e0, .match = 0x86000080, .id = TMS320C55_INS_MASM, .lop = C55_LOP_MAS, .len = 4, .mods = 0x81, .mac_mov = true, .ops = { { .fn = c55x_x_dual_xmem }, { .lo = 2, .fn = c55x_x_mac_tcoef }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .fn = c55x_x_dual_ymem }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
-	{ .mask = 0xff0000e0, .match = 0x860000a0, .id = TMS320C55_INS_MACM, .lop = C55_LOP_MAC, .len = 4, .mods = 0x81, .mac_mov = true, .ops = { { .fn = c55x_x_dual_xmem }, { .lo = 2, .fn = c55x_x_mac_tcoef }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .fn = c55x_x_dual_ymem }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
+	{ .mask = 0xff0000e0, .match = 0x86000080, .id = TMS320C55_INS_MASM, .lop = C55_LOP_MAS, .len = 4, .mods = 0x81, .mac_mov = true, .ops = { { .fn = c55x_x_dual_xmem }, { .lo = 2, .fn = c55x_x_mac_tcoef }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .fn = c55x_x_dual_ymem }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
+	{ .mask = 0xff0000e0, .match = 0x860000a0, .id = TMS320C55_INS_MACM, .lop = C55_LOP_MAC, .len = 4, .mods = 0x81, .mac_mov = true, .ops = { { .fn = c55x_x_dual_xmem }, { .lo = 2, .fn = c55x_x_mac_tcoef }, { .lo = 10, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .fn = c55x_x_dual_ymem }, { .lo = 8, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
 	// --- A-unit ALU aadd / amov / asub (opcode 0x14) ----------------------
 	// 3 bytes. The operation and operand form are selected by the low nibble
 	// of byte2: bit 2 chooses register (0) vs P8-immediate (1) source, and
