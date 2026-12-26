@@ -102,6 +102,7 @@ static const char *directory_parse_v5(DWLineContext *ctx, RzBinDwarfLineUnitHdr 
 		if (format->content_type == DW_LNCT_path) {
 			path_name = rz_bin_dwarf_attr_string(&attr, ctx->dw, UT64_MAX);
 		}
+		RzBinDwarfAttr_fini(&attr);
 	}
 	return path_name;
 }
@@ -140,6 +141,7 @@ static bool FileEntry_parse_v5(DWLineContext *ctx, RzBinDwarfFileEntry *entry) {
 		}
 		default: rz_warn_if_reached(); break;
 		}
+		RzBinDwarfAttr_fini(&attr);
 	}
 
 	return true;
