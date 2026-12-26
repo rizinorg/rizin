@@ -37,9 +37,7 @@ static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 		LOGOR(LOGAND(VARL(RVV_DST_PHYREG), LOGNOT(VARL(RVV_RANGE_MASK))),
 			LOGAND(VARL(RVV_SRC1_PHYREG), VARL(RVV_RANGE_MASK))));
 	RzILOpEffect *effect = SEQ3(
-		SETL(RVV_EFFECT_END_BIT,
-			rvv_element_bit_offset(RVV_EFFECT_END_ELEM, RVV_EEW_ELEMENTS_PER_PHYREG,
-				RVV_EEW_PHYREG_END_ELEM, RVV_EEW)),
+		SETL(RVV_EFFECT_END_BIT, rvv_effect_end_bit_offset()),
 		SETL(RVV_RANGE_MASK, range_mask),
 		update);
 	return BRANCH(legal,

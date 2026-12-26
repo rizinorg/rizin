@@ -208,7 +208,7 @@ const char *const RVV_EEW = "_rvv_eew";
  * Number of equal-EEW elements held in one physical vector register.
  * Example: RVV_VLEN / _rvv_eew = 512 / 32 gives _rvv_eew_elements_per_phyreg = 16.
  */
-const char *const RVV_EEW_ELEMENTS_PER_PHYREG = "_rvv_eew_elements_per_phyreg";
+static const char *const RVV_EEW_ELEMENTS_PER_PHYREG = "_rvv_eew_elements_per_phyreg";
 
 /**
  * Zero-based offset of the current equal-EEW physical register within its register group.
@@ -222,7 +222,7 @@ static const char *const RVV_PHYREG_OFFSET_IN_GROUP = "_rvv_phyreg_offset_in_gro
  * Example: (_rvv_phyreg_offset_in_group + 1) * _rvv_eew_elements_per_phyreg =
  * (2 + 1) * 16 gives _rvv_eew_phyreg_end_elem = 48.
  */
-const char *const RVV_EEW_PHYREG_END_ELEM = "_rvv_eew_phyreg_end_elem";
+static const char *const RVV_EEW_PHYREG_END_ELEM = "_rvv_eew_phyreg_end_elem";
 
 /**
  * Bit offset of the current element within the equal-EEW physical-register scratchpad.
@@ -303,7 +303,7 @@ const char *const RVV_LARGE_EEW_BIT_OFFSET = "_rvv_large_eew_bit_offset";
  * Example: min(vl, _rvv_eew_phyreg_end_elem) = min(47, 48) gives
  * _rvv_effect_end_elem = 47; the large-EEW form gives the same result.
  */
-const char *const RVV_EFFECT_END_ELEM = "_rvv_effect_end_elem";
+static const char *const RVV_EFFECT_END_ELEM = "_rvv_effect_end_elem";
 
 /**
  * Number of logical elements processed by the current full-physical-register effect.
@@ -494,7 +494,7 @@ static RzILOpEffect *rvv_select_sources_for_eew_group(RzAnalysis *analysis,
 
 /* (element + elements_per_phyreg - phyreg_end_elem) * eew: the bit offset of
  * element within the physical register whose elements end at phyreg_end_elem. */
-RzILOpBitVector *rvv_element_bit_offset(const char *element, const char *elements_per_phyreg,
+static RzILOpBitVector *rvv_element_bit_offset(const char *element, const char *elements_per_phyreg,
 	const char *phyreg_end_elem, const char *eew) {
 	return MUL(UNSIGNED(RVV_VLEN, SUB(ADD(VARL(element), VARL(elements_per_phyreg)), VARL(phyreg_end_elem))),
 		rvv_elements_width(eew));
@@ -873,22 +873,30 @@ static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis
 		rvv_reset_vstart(analysis->bits));
 }
 
-/* Names of the locals foreach_vec_element_lanewise() defines for role's
- * element width and bit offset under this layout. A mask destination is
+/* Write value into the current element of the destination scratchpad. Usable
+ * only in a RVV_LANEWISE_EFFECT_ONE_ELEMENT effect of a layout that has a
+ * destination. value is owned; layout is borrowed. A mask destination is
  * deposited as 1 bit at _rvv_elem_index, not at _rvv_eew_bit_offset. */
-RvvElementLocals rvv_layout_element_locals(const RvvOperandLayout *layout, RvvOperandRole role) {
-	rz_warn_if_fail(role != RVV_OPERAND_DST || layout->destination_kind != RVV_DESTINATION_NONE);
-	if (role == RVV_OPERAND_DST && layout->destination_kind == RVV_DESTINATION_MASK) {
+RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzILOpBitVector *value) {
+	rz_warn_if_fail(layout->destination_kind != RVV_DESTINATION_NONE);
+	const char *width;
+	const char *bit_offset;
+	if (layout->destination_kind == RVV_DESTINATION_MASK) {
 		/* bit i of the single destination register */
-		return (RvvElementLocals){ RVV_MASK_EEW, RVV_ELEM_INDEX };
+		width = RVV_MASK_EEW;
+		bit_offset = RVV_ELEM_INDEX;
+	} else if (rvv_layout_min_shift(layout) == rvv_layout_max_shift(layout)) {
+		width = RVV_EEW;
+		bit_offset = RVV_EEW_BIT_OFFSET;
+	} else if (rvv_layout_shift(layout, RVV_OPERAND_DST) == rvv_layout_max_shift(layout)) {
+		width = RVV_LARGE_EEW;
+		bit_offset = RVV_LARGE_EEW_BIT_OFFSET;
+	} else {
+		width = RVV_SMALL_EEW;
+		bit_offset = RVV_SMALL_EEW_BIT_OFFSET;
 	}
-	if (rvv_layout_min_shift(layout) == rvv_layout_max_shift(layout)) {
-		return (RvvElementLocals){ RVV_EEW, RVV_EEW_BIT_OFFSET };
-	}
-	if (rvv_layout_shift(layout, role) == rvv_layout_max_shift(layout)) {
-		return (RvvElementLocals){ RVV_LARGE_EEW, RVV_LARGE_EEW_BIT_OFFSET };
-	}
-	return (RvvElementLocals){ RVV_SMALL_EEW, RVV_SMALL_EEW_BIT_OFFSET };
+	return SETL(RVV_DST_PHYREG,
+		rvv_elements_deposit(RVV_DST_PHYREG, value, VARL(bit_offset), width));
 }
 
 /**
@@ -917,10 +925,7 @@ RvvElementLocals rvv_layout_element_locals(const RvvOperandLayout *layout, RvvOp
 RzILOpEffect *rvv_lift_elementwise(RzAnalysis *analysis, const RvvOperandLayout *layout,
 	RzILOpBitVector *value, RzILOpEffect *effect) {
 	RzILOpBool *legal = rvv_layout_legal(layout, analysis->bits);
-	RvvElementLocals destination = rvv_layout_element_locals(layout, RVV_OPERAND_DST);
-	RzILOpEffect *update = SETL(RVV_DST_PHYREG,
-		rvv_elements_deposit(RVV_DST_PHYREG, value,
-			VARL(destination.bit_offset), destination.width));
+	RzILOpEffect *update = rvv_deposit_destination(layout, value);
 	if (effect) {
 		update = SEQ2(update, effect);
 	}
@@ -943,6 +948,14 @@ RzILOpEffect *rvv_lift_elementwise_to_mask(RzAnalysis *analysis, const RvvOperan
 	mask_layout.destination_kind = RVV_DESTINATION_MASK;
 	mask_layout.destination_eew_shift = 0;
 	return rvv_lift_elementwise(analysis, &mask_layout, BOOL_TO_BV(predicate, RVV_VLEN), effect);
+}
+
+/* The bit offset, RVV_VLEN wide, just past the last element of the current
+ * chunk; the chunk starts at RVV_EEW_BIT_OFFSET. Valid only inside a
+ * RVV_LANEWISE_EFFECT_FULL_PHYREG effect of the equal-EEW form. */
+RzILOpBitVector *rvv_effect_end_bit_offset(void) {
+	return rvv_element_bit_offset(RVV_EFFECT_END_ELEM, RVV_EEW_ELEMENTS_PER_PHYREG,
+		RVV_EEW_PHYREG_END_ELEM, RVV_EEW);
 }
 
 /* The current element of an equal-EEW operand held in scratchpad source. */

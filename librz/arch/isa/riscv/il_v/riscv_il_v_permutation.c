@@ -86,8 +86,7 @@ static RzILOpBitVector *rvv_unsigned_scalar(RzAnalysis *analysis, cs_insn *insn,
  * vd[i]. All trees are owned; guard may be NULL. */
 static RzILOpEffect *rvv_lift_permutation(RzAnalysis *analysis, const RvvOperandLayout *layout,
 	RzILOpBool *legal, RzILOpEffect *setup, RzILOpBool *guard, RzILOpEffect *prepare, RzILOpBitVector *value) {
-	RvvElementLocals destination = rvv_layout_element_locals(layout, RVV_OPERAND_DST);
-	RzILOpEffect *update = SEQ2(prepare, SETL(RVV_DST_PHYREG, rvv_elements_deposit(RVV_DST_PHYREG, value, VARL(destination.bit_offset), destination.width)));
+	RzILOpEffect *update = SEQ2(prepare, rvv_deposit_destination(layout, value));
 	if (guard) {
 		update = BRANCH(guard, update, NOP());
 	}
