@@ -2306,12 +2306,36 @@ RZ_OWN char *Elf_(rz_bin_elf_get_machine_name)(RZ_NONNULL ELFOBJ *bin) {
 	return rz_str_newf("<unknown>: 0x%x", bin->ehdr.e_machine);
 }
 
+static char *get_osabi_name_from_intrp(ELFOBJ *bin) {
+	static const char *const android_linkers[] = {
+		"/system/bin/linker",
+		"/system/bin/linker64",
+		"/system/bin/linker_asan",
+		"/system/bin/linker_asan64",
+		"/system/bin/bootstrap/linker",
+		"/system/bin/bootstrap/linker64",
+	};
+	char *intrp = Elf_(rz_bin_elf_get_intrp)(bin);
+	if (!intrp) {
+		return NULL;
+	}
+	char *os = NULL;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(android_linkers); i++) {
+		if (RZ_STR_EQ(intrp, android_linkers[i])) {
+			os = rz_str_dup("android");
+			break;
+		}
+	}
+	free(intrp);
+	return os;
+}
+
 /**
  * \brief Return the os application binary interface name
  * \param elf binary
  * \return an allocated string
  *
- * Check the ehdr or the shdr to get the os name
+ * Check the ehdr, shdr, or program interpreter to get the os name
  */
 RZ_OWN char *Elf_(rz_bin_elf_get_osabi_name)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
@@ -2322,6 +2346,11 @@ RZ_OWN char *Elf_(rz_bin_elf_get_osabi_name)(RZ_NONNULL ELFOBJ *bin) {
 	}
 
 	name = get_osabi_name_from_shdr(bin);
+	if (name) {
+		return name;
+	}
+
+	name = get_osabi_name_from_intrp(bin);
 	if (name) {
 		return name;
 	}

@@ -478,6 +478,612 @@ bool test_flirt_skip_tagged_lib_function(void) {
 	mu_end;
 }
 
+bool test_flirt_sigdb_entry_matches(void) {
+	// Declarative language filtering (including c++/cxx alias and unknown handling)
+	RzSigDBEntry cpp = {
+		.base_name = "ubuntu-libc++-15.sig",
+		.meta = {
+			.has_meta = true,
+			.lang = "c++,rust",
+			.os = "linux",
+		},
+	};
+	RzSigDBTarget t_c_linux = { .lang = "c", .os = "linux" };
+	RzSigDBTarget t_unk_linux = { .lang = NULL, .os = "linux" };
+	RzSigDBTarget t_cxx_linux = { .lang = "c++", .os = "linux" };
+	RzSigDBTarget t_cxx_alias = { .lang = "cxx", .os = "linux" };
+	RzSigDBTarget t_msvc_linux = { .lang = "msvc", .os = "linux" };
+	RzSigDBTarget t_rust_linux = { .lang = "rust", .os = "linux" };
+	RzSigDBTarget t_cxx_android = { .lang = "c++", .os = "android" };
+	RzSigDBTarget t_cxx_no_os = { .lang = "c++", .os = NULL };
+	mu_assert_false(rz_sign_sigdb_entry_matches(&cpp, &t_c_linux), "c++ pack skipped on C");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&cpp, &t_unk_linux), "c++ pack skipped on unknown lang");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&cpp, &t_cxx_linux), "c++ pack allowed on c++");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&cpp, &t_cxx_alias), "c++ pack allowed on cxx alias");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&cpp, &t_msvc_linux), "c++ pack allowed on msvc C++");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&cpp, &t_rust_linux), "c++ pack allowed on rust");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&cpp, &t_cxx_android), "linux pack skipped on android");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&cpp, &t_cxx_no_os), "missing target OS fails open");
+
+	// C-only pack must not match msvc C++; msvc and cxx packs match c++ (also tests CSV whitespace/trailing comma)
+	RzSigDBEntry c_only = { .base_name = "libc.sig", .meta = { .has_meta = true, .lang = "c" } };
+	RzSigDBEntry msvc_only = { .base_name = "msvcrt.sig", .meta = { .has_meta = true, .lang = "msvc , " } };
+	RzSigDBEntry cxx_only = { .base_name = "cxx.sig", .meta = { .has_meta = true, .lang = "cxx , " } };
+	mu_assert_false(rz_sign_sigdb_entry_matches(&c_only, &t_msvc_linux), "c-only pack skipped on msvc");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&msvc_only, &t_cxx_linux), "msvc lang pack matches c++");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&cxx_only, &t_cxx_linux), "cxx lang pack matches c++");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&cxx_only, &t_c_linux), "cxx lang pack with trailing comma skips C");
+
+	// Pack opting into unknown/stripped C fallback
+	RzSigDBEntry delphi = {
+		.base_name = "delphi-rtl.sig",
+		.meta = {
+			.has_meta = true,
+			.lang = "pascal, c, unknown",
+		},
+	};
+	RzSigDBTarget t_pascal = { .lang = "pascal" };
+	RzSigDBTarget t_go = { .lang = "go" };
+	mu_assert_true(rz_sign_sigdb_entry_matches(&delphi, &t_pascal), "delphi allowed on pascal");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&delphi, &t_c_linux), "delphi allowed on stripped C");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&delphi, &t_unk_linux), "delphi allowed on unknown");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&delphi, &t_go), "delphi skipped on go");
+
+	// Declarative PE toolchain & linker version range filtering + preferred minor scoring
+	RzSigDBEntry vs2022 = {
+		.base_name = "VisualStudio2022.sig",
+		.meta = {
+			.has_meta = true,
+			.toolchain = "msvc",
+			.linker_min = { .major = 14, .minor = 0, .has_major = true, .has_minor = true },
+			.linker_max = { .major = 14, .minor = 99, .has_major = true, .has_minor = true },
+			.linker_prefer_min = { .major = 14, .minor = 30, .has_major = true, .has_minor = true },
+			.linker_prefer_max = { .major = 14, .minor = 49, .has_major = true, .has_minor = true },
+		},
+	};
+	RzSigDBEntry vs2019 = {
+		.base_name = "VisualStudio2019.sig",
+		.meta = {
+			.has_meta = true,
+			.toolchain = "msvc",
+			.linker_min = { .major = 14, .minor = 0, .has_major = true, .has_minor = true },
+			.linker_max = { .major = 14, .minor = 99, .has_major = true, .has_minor = true },
+			.linker_prefer_min = { .major = 14, .minor = 20, .has_major = true, .has_minor = true },
+			.linker_prefer_max = { .major = 14, .minor = 29, .has_major = true, .has_minor = true },
+		},
+	};
+	RzSigDBEntry vs2013 = {
+		.base_name = "VisualStudio2013.sig",
+		.meta = {
+			.has_meta = true,
+			.toolchain = "msvc",
+			.linker_min = { .major = 12, .minor = 0, .has_major = true, .has_minor = true },
+			.linker_max = { .major = 12, .minor = 99, .has_major = true, .has_minor = true },
+		},
+	};
+	RzSigDBEntry mingw = {
+		.base_name = "mingw32-zlib.sig",
+		.meta = {
+			.has_meta = true,
+			.toolchain = "gnu,mingw",
+		},
+	};
+	RzSigDBTarget t_msvc_1438 = {
+		.lang = "c",
+		.os = "windows",
+		.toolchain = "msvc",
+		.linker = { .major = 14, .minor = 38, .has_major = true, .has_minor = true },
+	};
+	RzSigDBTarget t_msvc_1429 = {
+		.lang = "c",
+		.os = "windows",
+		.toolchain = "msvc",
+		.linker = { .major = 14, .minor = 29, .has_major = true, .has_minor = true },
+	};
+	RzSigDBTarget t_msvc_1452 = {
+		.lang = "c",
+		.os = "windows",
+		.toolchain = "msvc",
+		.linker = { .major = 14, .minor = 52, .has_major = true, .has_minor = true },
+	};
+	RzSigDBTarget t_gnu_0238 = {
+		.lang = "c",
+		.os = "windows",
+		.toolchain = "gnu",
+		.linker = { .major = 2, .minor = 38, .has_major = true, .has_minor = true },
+	};
+	RzSigDBTarget t_lld_14x = {
+		.lang = "c",
+		.os = "windows",
+		.toolchain = NULL,
+		.linker = { .major = 14, .minor = 0, .has_major = true, .has_minor = false },
+	};
+	RzSigDBTarget t_pe_unknown = { .lang = "c", .os = "windows" };
+
+	mu_assert_true(rz_sign_sigdb_entry_matches(&vs2022, &t_msvc_1438), "VS2022 matches 14.38");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&vs2022, &t_msvc_1429), "VS2022 v14x ABI-compatible with 14.29");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&vs2022, &t_msvc_1452), "VS2022 v14x ABI-compatible with 14.52");
+	mu_assert_true(rz_sign_sigdb_entry_score(&vs2022, &t_msvc_1438) > rz_sign_sigdb_entry_score(&vs2019, &t_msvc_1438), "VS2022 ranks above VS2019 on 14.38");
+	mu_assert_true(rz_sign_sigdb_entry_score(&vs2019, &t_msvc_1429) > rz_sign_sigdb_entry_score(&vs2022, &t_msvc_1429), "VS2019 ranks above VS2022 on 14.29");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&vs2022, &t_lld_14x), rz_sign_sigdb_entry_score(&vs2019, &t_lld_14x), "lld-link 14.* scores v14x equally without exact minor");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&vs2013, &t_msvc_1438), -1, "non-matching VS2013 returns score -1");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&vs2022, &t_gnu_0238), "VS2022 skipped on GNU ld");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&vs2022, &t_lld_14x), "VS2022 matches lld-link 14.*");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&vs2013, &t_lld_14x), "VS2013 skipped on lld-link 14.*");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&vs2022, &t_pe_unknown), "unknown PE toolchain/linker fails open");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&mingw, &t_msvc_1438), "mingw skipped on MSVC");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&mingw, &t_gnu_0238), "mingw allowed on GNU ld");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&mingw, &t_lld_14x), "mingw fails open when toolchain unknown");
+
+	// Inverted ranges and asymmetric half-open linker bounds
+	RzSigDBEntry inverted_compat = {
+		.base_name = "inverted.sig",
+		.meta = {
+			.has_meta = true,
+			.linker_min = { .major = 14, .minor = 30, .has_major = true, .has_minor = true },
+			.linker_max = { .major = 14, .minor = 20, .has_major = true, .has_minor = true },
+		},
+	};
+	mu_assert_false(rz_sign_sigdb_entry_matches(&inverted_compat, &t_msvc_1429), "inverted range rejected on exact version");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&inverted_compat, &t_lld_14x), "inverted range rejected on major-only wildcard");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&inverted_compat, &t_pe_unknown), "inverted range rejected even when target linker unknown");
+
+	RzSigDBEntry inverted_major_only = {
+		.base_name = "inverted-major.sig",
+		.meta = {
+			.has_meta = true,
+			.linker_min = { .major = 15, .has_major = true, .has_minor = false },
+			.linker_max = { .major = 14, .has_major = true, .has_minor = false },
+		},
+	};
+	mu_assert_false(rz_sign_sigdb_entry_matches(&inverted_major_only, &t_msvc_1429), "major-only inverted range rejected");
+
+	RzSigDBEntry inverted_prefer = {
+		.base_name = "inverted-prefer.sig",
+		.meta = {
+			.has_meta = true,
+			.linker_min = { .major = 14, .minor = 0, .has_major = true, .has_minor = true },
+			.linker_max = { .major = 14, .minor = 99, .has_major = true, .has_minor = true },
+			.linker_prefer_min = { .major = 14, .minor = 49, .has_major = true, .has_minor = true },
+			.linker_prefer_max = { .major = 14, .minor = 30, .has_major = true, .has_minor = true },
+		},
+	};
+	RzSigDBEntry compat_only = {
+		.base_name = "compat-only.sig",
+		.meta = {
+			.has_meta = true,
+			.linker_min = { .major = 14, .minor = 0, .has_major = true, .has_minor = true },
+			.linker_max = { .major = 14, .minor = 99, .has_major = true, .has_minor = true },
+		},
+	};
+	mu_assert_true(rz_sign_sigdb_entry_matches(&inverted_prefer, &t_msvc_1438), "valid compat range still matches with inverted prefer range");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&inverted_prefer, &t_msvc_1438), rz_sign_sigdb_entry_score(&compat_only, &t_msvc_1438), "inverted prefer range awards no prefer bonus");
+
+	RzSigDBEntry min_only = {
+		.base_name = "min-only.sig",
+		.meta = {
+			.has_meta = true,
+			.linker_min = { .major = 14, .has_major = true, .has_minor = false },
+		},
+	};
+	RzSigDBEntry max_only = {
+		.base_name = "max-only.sig",
+		.meta = {
+			.has_meta = true,
+			.linker_max = { .major = 14, .has_major = true, .has_minor = false },
+		},
+	};
+	RzSigDBTarget t_msvc_1399 = {
+		.lang = "c",
+		.os = "windows",
+		.toolchain = "msvc",
+		.linker = { .major = 13, .minor = 99, .has_major = true, .has_minor = true },
+	};
+	RzSigDBTarget t_msvc_1500 = {
+		.lang = "c",
+		.os = "windows",
+		.toolchain = "msvc",
+		.linker = { .major = 15, .minor = 0, .has_major = true, .has_minor = true },
+	};
+	mu_assert_true(rz_sign_sigdb_entry_matches(&min_only, &t_msvc_1438), "min-only 14 matches 14.38");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&min_only, &t_msvc_1500), "min-only 14 matches 15.00");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&min_only, &t_msvc_1399), "min-only 14 rejects 13.99");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&max_only, &t_msvc_1438), "max-only 14 matches 14.38");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&max_only, &t_msvc_1399), "max-only 14 matches 13.99");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&max_only, &t_msvc_1500), "max-only 14 rejects 15.00");
+
+	// Score breakdown across !has_meta, lang, os, toolchain, compat, prefer
+	RzSigDBEntry legacy_cpp = { .base_name = "libstdc++.sig" };
+	RzSigDBEntry legacy_plain = { .base_name = "VisualStudio2022.sig" };
+	RzSigDBEntry explicit_any_cpp = { .base_name = "custom-c++.sig", .meta = { .has_meta = true } };
+	RzSigDBEntry full_spec = {
+		.base_name = "full.sig",
+		.meta = {
+			.has_meta = true,
+			.lang = "c++",
+			.os = "windows",
+			.toolchain = "msvc",
+			.linker_min = { .major = 14, .minor = 0, .has_major = true, .has_minor = true },
+			.linker_max = { .major = 14, .minor = 99, .has_major = true, .has_minor = true },
+			.linker_prefer_min = { .major = 14, .minor = 30, .has_major = true, .has_minor = true },
+			.linker_prefer_max = { .major = 14, .minor = 49, .has_major = true, .has_minor = true },
+		},
+	};
+	RzSigDBTarget t_msvc_cxx_1438 = {
+		.lang = "msvc",
+		.os = "windows",
+		.toolchain = "msvc",
+		.linker = { .major = 14, .minor = 38, .has_major = true, .has_minor = true },
+	};
+	RzSigDBTarget t_msvc_lang = { .lang = "msvc" };
+	mu_assert_false(rz_sign_sigdb_entry_matches(&legacy_cpp, &t_c_linux), "legacy c++ skipped on C");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&legacy_cpp, &t_unk_linux), "legacy c++ skipped on unknown");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&legacy_cpp, &t_cxx_linux), "legacy c++ allowed on c++");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&legacy_cpp, &t_rust_linux), "legacy c++ allowed on rust");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&legacy_cpp, &t_msvc_lang), "legacy c++ allowed on msvc");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&legacy_plain, &t_gnu_0238), "legacy non-c++ fails open without manifest");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&explicit_any_cpp, &t_c_linux), "explicit empty manifest overrides legacy c++ fallback");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&legacy_plain, &t_gnu_0238), 0, "!has_meta matching pack scores 0");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&legacy_cpp, &t_c_linux), -1, "!has_meta non-matching legacy c++ scores -1");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&explicit_any_cpp, &t_c_linux), 0, "empty meta scores 0");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&cpp, &t_cxx_linux), 2, "lang + os bonus scores 2");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&cpp, &t_cxx_no_os), 1, "lang-only bonus scores 1");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&mingw, &t_gnu_0238), 2, "toolchain-only bonus scores 2");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&compat_only, &t_msvc_1438), 4, "compat-only bonus scores 4");
+	mu_assert_eq(rz_sign_sigdb_entry_score(&full_spec, &t_msvc_cxx_1438), 16, "lang + os + toolchain + compat + prefer scores 16");
+
+	// Empty-string fields behave like NULL/unset fields
+	RzSigDBEntry empty_base_legacy = { .base_name = "" };
+	RzSigDBEntry null_base_legacy = { .base_name = NULL };
+	RzSigDBEntry empty_meta_fields = {
+		.base_name = "empty-meta.sig",
+		.meta = { .has_meta = true, .lang = "", .os = "", .toolchain = "" },
+	};
+	RzSigDBTarget t_empty_fields = { .lang = "", .os = "", .toolchain = "" };
+	mu_assert_true(rz_sign_sigdb_entry_matches(&empty_base_legacy, &t_empty_fields), "empty base_name fails open");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&null_base_legacy, &t_empty_fields), "NULL base_name fails open");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&legacy_cpp, &t_empty_fields), "legacy c++ skips empty lang");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&empty_meta_fields, &t_empty_fields), "empty meta fields fail open");
+	mu_assert_false(rz_sign_sigdb_entry_matches(&cpp, &t_empty_fields), "c++ pack skips empty target lang");
+	mu_assert_true(rz_sign_sigdb_entry_matches(&mingw, &t_empty_fields), "toolchain pack fails open on empty target toolchain");
+	mu_end;
+}
+
+bool test_flirt_sigdb_meta_load(void) {
+	char *root = rz_file_temp("rz_test_sigdb_meta");
+	mu_assert_notnull(root, "rz_file_temp");
+	char *pe_dir = rz_file_path_join(root, RZ_JOIN_3_PATHS("pe", "x86", "64"));
+	char *nested_dir = rz_file_path_join(pe_dir, "nested");
+	char *elf_dir = rz_file_path_join(root, RZ_JOIN_3_PATHS("elf", "x86", "64"));
+	mu_assert_true(rz_sys_mkdirp(nested_dir), "create nested pe dir");
+	mu_assert_true(rz_sys_mkdirp(elf_dir), "create elf dir");
+
+	const char *pat = "554889E5909090909090909090909090909090909090909090909090909090C3 00 0000 0020 :0000 dummy_fcn\n---\n";
+	char *vs_pat = rz_file_path_join(pe_dir, "VisualStudio2022.pat");
+	char *bad_pat = rz_file_path_join(pe_dir, "BadLinker.pat");
+	char *bad2_pat = rz_file_path_join(pe_dir, "BadLinker2.pat");
+	char *inv_pat = rz_file_path_join(pe_dir, "Inverted.pat");
+	char *nested_pat = rz_file_path_join(nested_dir, "sub.pat");
+	char *unlisted_pat = rz_file_path_join(pe_dir, "winsdk.pat");
+	char *ndk_pat = rz_file_path_join(elf_dir, "android-ndk.pat");
+	char *meta_path = rz_file_path_join(root, RZ_SIGDB_META_FILENAME);
+
+	mu_assert_true(rz_file_dump(vs_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump VS2022");
+	mu_assert_true(rz_file_dump(bad_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump BadLinker");
+	mu_assert_true(rz_file_dump(bad2_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump BadLinker2");
+	mu_assert_true(rz_file_dump(inv_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump Inverted");
+	mu_assert_true(rz_file_dump(nested_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump nested sub.pat");
+	mu_assert_true(rz_file_dump(unlisted_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump winsdk");
+	mu_assert_true(rz_file_dump(ndk_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump android-ndk");
+
+	// Missing sigdb.sdb.txt fails open cleanly
+	RzSigDb *db = rz_sign_sigdb_load_database(root, false);
+	mu_assert_notnull(db, "load sigdb without metadata file");
+	rz_sign_sigdb_free(db);
+
+	const char *meta_txt =
+		"/pe/x86/64/VisualStudio2022.pat\n"
+		"toolchain=msvc\n"
+		"linker_min=  14.00  \n"
+		"linker_max=\t14.99\t\n"
+		"linker_prefer_min=14.30\n"
+		"linker_prefer_max=14.49\n"
+		"\n"
+		"/pe/x86/64/BadLinker.pat\n"
+		"linker_min=14.-1\n"
+		"linker_max=  14  \n"
+		"linker_prefer_min=14.20x\n"
+		"linker_prefer_max=14.99999999999\n"
+		"\n"
+		"/pe/x86/64/BadLinker2.pat\n"
+		"linker_min=   \n"
+		"linker_max=14x\n"
+		"linker_prefer_min=4294967296\n"
+		"linker_prefer_max=14.999999999999999999999999\n"
+		"\n"
+		"/pe/x86/64/Inverted.pat\n"
+		"linker_min=15.00\n"
+		"linker_max=14.99\n"
+		"linker_prefer_min=14.40\n"
+		"linker_prefer_max=14.20\n"
+		"\n"
+		"/pe/x86/64/nested/sub.pat\n"
+		"lang=c++\n"
+		"toolchain=msvc\n"
+		"linker_min=999999999999999999999999\n"
+		"\n"
+		"/elf/x86/64/android-ndk.pat\n"
+		"os=android\n";
+	mu_assert_true(rz_file_dump(meta_path, (const ut8 *)meta_txt, (int)strlen(meta_txt), false), "dump sigdb.sdb.txt");
+
+	db = rz_sign_sigdb_load_database(root, false);
+	mu_assert_notnull(db, "load sigdb with metadata");
+	RzList *entries = rz_sign_sigdb_list(db);
+	db->entries->opt.finiKV = NULL;
+	rz_sign_sigdb_free(db);
+	mu_assert_notnull(entries, "sigdb list");
+	mu_assert_eq(rz_list_length(entries), 7, "7 entries loaded");
+
+	bool saw_vs = false;
+	bool saw_bad = false;
+	bool saw_bad2 = false;
+	bool saw_inv = false;
+	bool saw_nested = false;
+	bool saw_unlisted = false;
+	bool saw_ndk = false;
+	RzListIter *it = NULL;
+	RzSigDBEntry *e = NULL;
+	rz_list_foreach (entries, it, e) {
+		if (RZ_STR_EQ(e->base_name, "VisualStudio2022.pat")) {
+			saw_vs = true;
+			mu_assert_true(e->meta.has_meta, "vs has_meta");
+			mu_assert_streq(e->meta.toolchain, "msvc", "vs toolchain");
+			mu_assert_true(e->meta.linker_min.has_major && e->meta.linker_min.has_minor, "vs min parsed with whitespace");
+			mu_assert_eq(e->meta.linker_min.major, 14, "vs min major");
+			mu_assert_eq(e->meta.linker_min.minor, 0, "vs min minor");
+			mu_assert_eq(e->meta.linker_max.major, 14, "vs max major");
+			mu_assert_eq(e->meta.linker_max.minor, 99, "vs max minor");
+			mu_assert_true(e->meta.linker_prefer_min.has_major && e->meta.linker_prefer_min.has_minor, "vs prefer min parsed");
+			mu_assert_eq(e->meta.linker_prefer_min.minor, 30, "vs prefer min minor");
+			mu_assert_eq(e->meta.linker_prefer_max.minor, 49, "vs prefer max minor");
+		} else if (RZ_STR_EQ(e->base_name, "BadLinker.pat")) {
+			saw_bad = true;
+			mu_assert_true(e->meta.has_meta, "bad has_meta");
+			mu_assert_false(e->meta.linker_min.has_major, "malformed negative minor rejected");
+			mu_assert_true(e->meta.linker_max.has_major && !e->meta.linker_max.has_minor, "whitespace major-only max parsed");
+			mu_assert_eq(e->meta.linker_max.major, 14, "major-only max value");
+			mu_assert_false(e->meta.linker_prefer_min.has_major, "trailing garbage minor rejected");
+			mu_assert_false(e->meta.linker_prefer_max.has_major, "overflow > UT32_MAX minor rejected");
+		} else if (RZ_STR_EQ(e->base_name, "BadLinker2.pat")) {
+			saw_bad2 = true;
+			mu_assert_true(e->meta.has_meta, "bad2 has_meta");
+			mu_assert_false(e->meta.linker_min.has_major, "whitespace-only linker rejected");
+			mu_assert_false(e->meta.linker_max.has_major, "trailing garbage major rejected");
+			mu_assert_false(e->meta.linker_prefer_min.has_major, "ERANGE major rejected");
+			mu_assert_false(e->meta.linker_prefer_max.has_major, "ERANGE minor rejected");
+		} else if (RZ_STR_EQ(e->base_name, "Inverted.pat")) {
+			saw_inv = true;
+			mu_assert_true(e->meta.has_meta, "inv has_meta");
+			mu_assert_false(e->meta.linker_min.has_major, "inverted compat min cleared");
+			mu_assert_false(e->meta.linker_max.has_major, "inverted compat max cleared");
+			mu_assert_false(e->meta.linker_prefer_min.has_major, "inverted prefer min cleared");
+			mu_assert_false(e->meta.linker_prefer_max.has_major, "inverted prefer max cleared");
+		} else if (RZ_STR_EQ(e->base_name, "sub.pat")) {
+			saw_nested = true;
+			mu_assert_true(e->meta.has_meta, "nested entry has_meta");
+			mu_assert_streq(e->meta.lang, "c++", "nested entry lang");
+			mu_assert_streq(e->meta.toolchain, "msvc", "nested entry toolchain");
+		} else if (RZ_STR_EQ(e->base_name, "winsdk.pat")) {
+			saw_unlisted = true;
+			mu_assert_false(e->meta.has_meta, "unlisted entry has_meta=false");
+		} else if (RZ_STR_EQ(e->base_name, "android-ndk.pat")) {
+			saw_ndk = true;
+			mu_assert_true(e->meta.has_meta, "ndk has_meta");
+			mu_assert_streq(e->meta.os, "android", "ndk os");
+		}
+	}
+	mu_assert_true(saw_vs && saw_bad && saw_bad2 && saw_inv && saw_nested && saw_unlisted && saw_ndk, "all entries inspected");
+	rz_list_free(entries);
+
+	// Empty sigdb.sdb.txt fails open cleanly without leaking
+	mu_assert_true(rz_file_dump(meta_path, (const ut8 *)"", 0, false), "dump empty sigdb.sdb.txt");
+	db = rz_sign_sigdb_load_database(root, false);
+	mu_assert_notnull(db, "load sigdb with empty metadata");
+	rz_sign_sigdb_free(db);
+
+	rz_file_rm(meta_path);
+	rz_file_rm(vs_pat);
+	rz_file_rm(bad_pat);
+	rz_file_rm(bad2_pat);
+	rz_file_rm(inv_pat);
+	rz_file_rm(nested_pat);
+	rz_file_rm(unlisted_pat);
+	rz_file_rm(ndk_pat);
+	char *pe_x86 = rz_file_path_join(root, RZ_JOIN_2_PATHS("pe", "x86"));
+	char *pe_root = rz_file_path_join(root, "pe");
+	char *elf_x86 = rz_file_path_join(root, RZ_JOIN_2_PATHS("elf", "x86"));
+	char *elf_root = rz_file_path_join(root, "elf");
+	rz_file_rm(nested_dir);
+	rz_file_rm(pe_dir);
+	rz_file_rm(pe_x86);
+	rz_file_rm(pe_root);
+	rz_file_rm(elf_dir);
+	rz_file_rm(elf_x86);
+	rz_file_rm(elf_root);
+	rz_file_rm(root);
+	free(pe_x86);
+	free(pe_root);
+	free(elf_x86);
+	free(elf_root);
+	free(meta_path);
+	free(vs_pat);
+	free(bad_pat);
+	free(bad2_pat);
+	free(inv_pat);
+	free(nested_pat);
+	free(unlisted_pat);
+	free(ndk_pat);
+	free(nested_dir);
+	free(pe_dir);
+	free(elf_dir);
+	free(root);
+	mu_end;
+}
+
+bool test_flirt_sigdb_filter_config(void) {
+#define TEST_SIGDB_FCN_SIZE 0x20
+#define TEST_X86_NOP        0x90
+#define TEST_X86_RET        0xc3
+	static const ut8 prologue[] = { 0x55, 0x48, 0x89, 0xe5 };
+	ut8 code[TEST_SIGDB_FCN_SIZE];
+	memset(code, TEST_X86_NOP, sizeof(code));
+	memcpy(code, prologue, sizeof(prologue));
+	code[sizeof(code) - 1] = TEST_X86_RET;
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	char *uri = rz_str_newf("malloc://%" PFMTSZu, sizeof(code));
+	mu_assert_notnull(uri, "uri");
+	RzCoreFile *cf = rz_core_file_open(core, uri, RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc://");
+	rz_core_bin_load(core, uri, 0);
+	free(uri);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write code");
+	RzAnalysisFunction *f = rz_analysis_create_function(core->analysis, "fcn.00000000", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0, sizeof(code));
+	mu_assert_notnull(f, "create function");
+	mu_assert_notnull(bb, "create block");
+	rz_analysis_function_add_block(f, bb);
+	rz_analysis_block_unref(bb);
+
+	RzBinObject *obj = (core->bin && core->bin->cur) ? core->bin->cur->o : NULL;
+	mu_assert_notnull(obj, "cur object");
+	const char *bin_dir = (obj->plugin && RZ_STR_ISNOTEMPTY(obj->plugin->name)) ? obj->plugin->name : "any";
+	char *root = rz_file_temp("rz_test_sigdb_filter");
+	mu_assert_notnull(root, "rz_file_temp");
+	char *bdir = rz_str_newf("%s" RZ_SYS_DIR "%s", root, bin_dir);
+	char *x86 = rz_str_newf("%s" RZ_SYS_DIR "x86", bdir);
+	char *dir = rz_str_newf("%s" RZ_SYS_DIR "64", x86);
+	char *gated_pat = rz_str_newf("%s" RZ_SYS_DIR "pack.pat", dir);
+	char *meta_path = rz_file_path_join(root, RZ_SIGDB_META_FILENAME);
+	mu_assert_true(rz_sys_mkdirp(dir), "create sigdb dir");
+	const char *pat = "554889E5909090909090909090909090909090909090909090909090909090C3 00 0000 0020 :0000 gated_fcn\n---\n";
+	mu_assert_true(rz_file_dump(gated_pat, (const ut8 *)pat, (int)strlen(pat), false), "dump pack.pat");
+	char *meta_txt = rz_str_newf("/%s/x86/64/pack.pat\nlang=c++,rust\n", bin_dir);
+	mu_assert_true(rz_file_dump(meta_path, (const ut8 *)meta_txt, (int)strlen(meta_txt), false), "dump sigdb.sdb.txt");
+	free(meta_txt);
+
+	rz_config_set(core->config, "flirt.sigdb.path", root);
+	rz_config_set_b(core->config, "flirt.sigdb.load.home", false);
+	rz_config_set_b(core->config, "flirt.sigdb.load.system", false);
+	rz_config_set_b(core->config, "flirt.sigdb.load.extra", false);
+
+	// With flirt.sigdb.filter=true (default), manifest lang=c++,rust skips pack on unknown lang
+	int n_applied = -1;
+	mu_assert_true(rz_config_get_b(core->config, "flirt.sigdb.filter"), "flirt.sigdb.filter defaults true");
+	mu_assert_true(rz_core_analysis_sigdb_apply(core, &n_applied, NULL), "auto apply succeeds while skipping pack");
+	mu_assert_eq(n_applied, 0, "pack skipped when flirt.sigdb.filter=true");
+
+	// With flirt.sigdb.filter=false, pack is applied in auto mode
+	rz_config_set_b(core->config, "flirt.sigdb.filter", false);
+	mu_assert_true(rz_core_analysis_sigdb_apply(core, &n_applied, NULL), "auto apply succeeds with filter=false");
+	mu_assert_eq(n_applied, 1, "pack applied when flirt.sigdb.filter=false");
+
+	// Verify higher-scoring pack runs before alphabetically earlier lower-scoring packs (and both score comparison directions)
+	char *low_pat = rz_str_newf("%s" RZ_SYS_DIR "a_generic.pat", dir);
+	char *low2_pat = rz_str_newf("%s" RZ_SYS_DIR "z_generic.pat", dir);
+	char *high_pat = rz_str_newf("%s" RZ_SYS_DIR "m_specific.pat", dir);
+	const char *pat_low = "554889E5909090909090909090909090909090909090909090909090909090C3 00 0000 0020 :0000 generic_fcn\n---\n";
+	const char *pat_low2 = "554889E5909090909090909090909090909090909090909090909090909090C3 00 0000 0020 :0000 generic_fcn2\n---\n";
+	const char *pat_high = "554889E5909090909090909090909090909090909090909090909090909090C3 00 0000 0020 :0000 preferred_fcn\n---\n";
+	mu_assert_true(rz_file_rm(gated_pat), "remove gated_pat");
+	mu_assert_true(rz_file_dump(low_pat, (const ut8 *)pat_low, (int)strlen(pat_low), false), "dump a_generic.pat");
+	mu_assert_true(rz_file_dump(low2_pat, (const ut8 *)pat_low2, (int)strlen(pat_low2), false), "dump z_generic.pat");
+	mu_assert_true(rz_file_dump(high_pat, (const ut8 *)pat_high, (int)strlen(pat_high), false), "dump m_specific.pat");
+	meta_txt = rz_str_newf("/%s/x86/64/m_specific.pat\ntoolchain=msvc\n", bin_dir);
+	mu_assert_true(rz_file_dump(meta_path, (const ut8 *)meta_txt, (int)strlen(meta_txt), false), "dump priority sigdb.sdb.txt");
+	free(meta_txt);
+	obj->lang = RZ_BIN_LANGUAGE_MSVC;
+	f = rz_analysis_get_function_at(core->analysis, 0);
+	mu_assert_notnull(f, "get function at 0");
+	mu_assert_true(rz_analysis_function_rename(f, "fcn.00000000"), "reset function name");
+	rz_analysis_function_set_lib(f, false, NULL);
+	rz_flag_unset_all_in_space(core->flags, "flirt");
+	rz_config_set_b(core->config, "flirt.sigdb.filter", true);
+	mu_assert_true(rz_core_analysis_sigdb_apply(core, &n_applied, NULL), "auto apply priority order");
+	mu_assert_eq(n_applied, 1, "one flirt match applied");
+	f = rz_analysis_get_function_at(core->analysis, 0);
+	mu_assert_notnull(f, "get renamed function at 0");
+	mu_assert_streq(f->name, "flirt.preferred_fcn", "higher-scoring m_specific.pat beats a_generic.pat");
+
+	// Explicit binfo->toolchain path in auto apply
+	if (obj->info) {
+		free(obj->info->toolchain);
+		obj->info->toolchain = rz_str_dup("msvc");
+		mu_assert_true(rz_analysis_function_rename(f, "fcn.00000000"), "reset function name for explicit toolchain");
+		rz_analysis_function_set_lib(f, false, NULL);
+		rz_flag_unset_all_in_space(core->flags, "flirt");
+		mu_assert_true(rz_core_analysis_sigdb_apply(core, &n_applied, NULL), "auto apply with binfo toolchain");
+		mu_assert_eq(n_applied, 1, "one flirt match with binfo toolchain");
+	}
+
+	// Explicit filter mode bypasses metadata gating and applies matching short_path
+	mu_assert_true(rz_analysis_function_rename(f, "fcn.00000000"), "reset function name for explicit filter");
+	rz_analysis_function_set_lib(f, false, NULL);
+	rz_flag_unset_all_in_space(core->flags, "flirt");
+	mu_assert_true(rz_core_analysis_sigdb_apply(core, &n_applied, "a_generic.pat"), "explicit filter apply");
+	mu_assert_eq(n_applied, 1, "explicit filter matched one function");
+	f = rz_analysis_get_function_at(core->analysis, 0);
+	mu_assert_streq(f->name, "flirt.generic_fcn", "explicit filter applied a_generic.pat");
+
+	// ARM Thumb 16-bit normalizes to arm/32 sigdb lookup; ARM 32-bit stays 32
+	char *arm_dir = rz_str_newf("%s" RZ_SYS_DIR "arm" RZ_SYS_DIR "32", bdir);
+	char *arm_root = rz_str_newf("%s" RZ_SYS_DIR "arm", bdir);
+	char *arm_pat = rz_str_newf("%s" RZ_SYS_DIR "thumb_test.pat", arm_dir);
+	mu_assert_true(rz_sys_mkdirp(arm_dir), "create arm/32 dir");
+	mu_assert_true(rz_file_dump(arm_pat, (const ut8 *)pat_high, (int)strlen(pat_high), false), "dump thumb_test.pat");
+	rz_config_set(core->config, "asm.arch", "arm");
+	rz_config_set_i(core->config, "asm.bits", 16);
+	mu_assert_true(rz_analysis_function_rename(f, "fcn.00000000"), "reset function name for arm16");
+	rz_analysis_function_set_lib(f, false, NULL);
+	rz_flag_unset_all_in_space(core->flags, "flirt");
+	mu_assert_true(rz_core_analysis_sigdb_apply(core, &n_applied, NULL), "arm16 auto apply resolves arm/32 sigdb");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	mu_assert_true(rz_core_analysis_sigdb_apply(core, &n_applied, NULL), "arm32 auto apply resolves arm/32 sigdb");
+	rz_file_rm(arm_pat);
+	rz_file_rm(arm_dir);
+	rz_file_rm(arm_root);
+	free(arm_pat);
+	free(arm_dir);
+	free(arm_root);
+
+	rz_file_rm(low_pat);
+	rz_file_rm(low2_pat);
+	rz_file_rm(high_pat);
+	free(low_pat);
+	free(low2_pat);
+	free(high_pat);
+	rz_file_rm(meta_path);
+	rz_file_rm(gated_pat);
+	rz_file_rm(dir);
+	rz_file_rm(x86);
+	rz_file_rm(bdir);
+	rz_file_rm(root);
+	free(meta_path);
+	free(gated_pat);
+	free(dir);
+	free(x86);
+	free(bdir);
+	free(root);
+	rz_core_free(core);
+#undef TEST_X86_RET
+#undef TEST_X86_NOP
+#undef TEST_SIGDB_FCN_SIZE
+	mu_end;
+}
+
 int all_tests() {
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
@@ -492,6 +1098,9 @@ int all_tests() {
 	mu_run_test(test_flirt_apply_without_functions);
 	mu_run_test(test_flirt_sigdb_apply_failure);
 	mu_run_test(test_flirt_skip_tagged_lib_function);
+	mu_run_test(test_flirt_sigdb_entry_matches);
+	mu_run_test(test_flirt_sigdb_meta_load);
+	mu_run_test(test_flirt_sigdb_filter_config);
 	return tests_passed != tests_run;
 }
 

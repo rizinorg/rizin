@@ -696,6 +696,7 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	ret->subsystem = PE_(bin_pe_get_subsystem)(bf->o->bin_obj);
 	ret->default_cc = PE_(bin_pe_get_cc)(bf->o->bin_obj);
 	ret->compiler = PE_(bin_pe_get_compiler)(bf->o->bin_obj);
+	PE_(bin_pe_get_toolchain_info)(bf->o->bin_obj, &ret->toolchain, &ret->linker_version);
 
 	const RzPVector *libs = PE_(bin_pe_get_libs)(bf->o->bin_obj);
 	if ((bin->clr && bin->clr->has_metadata) ||

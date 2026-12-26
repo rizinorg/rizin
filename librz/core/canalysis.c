@@ -4879,6 +4879,20 @@ RZ_API void rz_core_analysis_sigdb_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzT
 	rz_list_free(sigdb);
 }
 
+typedef struct {
+	const RzSigDBEntry *entry;
+	int score;
+} SigDBCandidate;
+
+static int sigdb_candidate_cmp(const void *a, const void *b, RZ_UNUSED void *user) {
+	const SigDBCandidate *ca = a;
+	const SigDBCandidate *cb = b;
+	if (ca->score != cb->score) {
+		return ca->score > cb->score ? -1 : 1;
+	}
+	return strcmp(ca->entry->short_path, cb->entry->short_path);
+}
+
 // The caller sets the level of why nothing is applied: aaa only applies the
 // signatures where it can, while asking for them makes it an error.
 static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogLevel level) {
@@ -4917,6 +4931,10 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 
 	arch = rz_config_get(core->config, "asm.arch");
 	bits = rz_config_get_i(core->config, "asm.bits");
+	if (RZ_STR_ISEMPTY(filter) && RZ_STR_EQ(arch, "arm") && bits == 16) {
+		// ARM Thumb binaries use 32-bit addresses and match arm/32 sigdb packs.
+		bits = 32;
+	}
 	arch_id = rz_core_flirt_arch_from_name(arch);
 	if (RZ_STR_ISEMPTY(filter) && arch_id >= RZ_FLIRT_SIG_ARCH_ANY) {
 		RZ_LOG(level, NULL, "core: Cannot apply signatures due to unknown FLIRT arch (%s)\n", arch);
@@ -4935,25 +4953,70 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 	}
 
 	n_flags_old = rz_flag_count(core->flags, "flirt");
-	rz_list_foreach (sigdb, iter, sig) {
-		if (rz_interrupt_is_breaked(core->intr)) {
-			break;
+	if (RZ_STR_ISEMPTY(filter)) {
+		const bool use_filter = rz_config_get_b(core->config, "flirt.sigdb.filter");
+		RzSigDBTarget target = { 0 };
+		if (use_filter) {
+			const RzBinLanguage base_lang = RZ_BIN_LANGUAGE_MASK(obj->lang);
+			const RzBinInfo *binfo = obj->info;
+			target.lang = rz_bin_language_to_string(base_lang);
+			if (binfo) {
+				target.os = binfo->os;
+				target.toolchain = binfo->toolchain;
+				target.linker.major = binfo->linker_version.major;
+				target.linker.minor = binfo->linker_version.minor;
+				target.linker.has_major = binfo->linker_version.has_major;
+				target.linker.has_minor = binfo->linker_version.has_minor;
+			}
+			if (!target.toolchain && base_lang == RZ_BIN_LANGUAGE_MSVC) {
+				target.toolchain = "msvc";
+			}
 		}
-		if (RZ_STR_ISEMPTY(filter)) {
+		RzVector candidates;
+		rz_vector_init(&candidates, sizeof(SigDBCandidate), NULL, NULL);
+		rz_list_foreach (sigdb, iter, sig) {
 			// apply signatures automatically based on bin, arch and bits
 			if (strcmp(bin, sig->bin_name) || strcmp(arch, sig->arch_name) || bits != sig->arch_bits) {
 				continue;
 			}
 			found = true;
-			if (strstr(sig->base_name, "c++") &&
-				obj->lang != RZ_BIN_LANGUAGE_CXX &&
-				obj->lang != RZ_BIN_LANGUAGE_RUST) {
-				// C++ libs can create many false positives, especially on C binaries.
-				// So their usage is limited to C++ and RUST lang
-				continue;
+			int score = 0;
+			if (use_filter) {
+				score = rz_sign_sigdb_entry_score(sig, &target);
+				if (score < 0) {
+					RZ_LOG_DEBUG("Skipping %s signature file (filtered by target metadata)\n", sig->short_path);
+					continue;
+				}
 			}
-			RZ_LOG_INFO("Applying %s signature file\n", sig->short_path);
-		} else {
+			SigDBCandidate cand = {
+				.entry = sig,
+				.score = score,
+			};
+			if (!rz_vector_push(&candidates, &cand)) {
+				failed = true;
+				break;
+			}
+		}
+		if (use_filter) {
+			rz_vector_sort(&candidates, sigdb_candidate_cmp, false, NULL);
+		}
+		SigDBCandidate *cand = NULL;
+		rz_vector_foreach (&candidates, cand) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			RZ_LOG_INFO("Applying %s signature file\n", cand->entry->short_path);
+			// The other files are still applied, as Fs does.
+			if (!rz_sign_flirt_apply(core->analysis, cand->entry->file_path, arch_id)) {
+				failed = true;
+			}
+		}
+		rz_vector_fini(&candidates);
+	} else {
+		rz_list_foreach (sigdb, iter, sig) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			// apply signatures based on filter value
 			if (!strstr(sig->short_path, filter)) {
 				continue;
@@ -4961,10 +5024,10 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 			found = true;
 			rz_cons_printf(core->cons, "Applying %s/%s/%u/%s signature file\n",
 				sig->bin_name, sig->arch_name, sig->arch_bits, sig->base_name);
-		}
-		// The other files are still applied, as Fs does.
-		if (!rz_sign_flirt_apply(core->analysis, sig->file_path, arch_id)) {
-			failed = true;
+			// The other files are still applied, as Fs does.
+			if (!rz_sign_flirt_apply(core->analysis, sig->file_path, arch_id)) {
+				failed = true;
+			}
 		}
 	}
 	rz_list_free(sigdb);
