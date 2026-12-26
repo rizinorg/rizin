@@ -4883,6 +4883,126 @@ RZ_API void rz_core_analysis_sigdb_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzT
 	rz_list_free(sigdb);
 }
 
+static int pe_msvc_year_from_linker(int major, int minor) {
+	switch (major) {
+	case 8: return 2005;
+	case 9: return 2008;
+	case 10: return 2010;
+	case 11: return 2012;
+	case 12: return 2013;
+	case 14:
+		if (minor < 10) {
+			return 2015;
+		}
+		if (minor < 20) {
+			return 2017;
+		}
+		if (minor < 30) {
+			return 2019;
+		}
+		if (minor < 50) {
+			return 2022;
+		}
+		return 2026;
+	default:
+		return 0;
+	}
+}
+
+/**
+ * \brief Return whether a sigdb entry matches the detected binary language, compiler, and OS.
+ *
+ * Used during automatic sigdb application when no explicit filter is given.
+ * Unrecognized or missing metadata fails open so signatures are still considered.
+ *
+ * \param base_name Signature base filename (without directory or extension).
+ * \param bin_name  Normalized binary format name (e.g. \c "pe", \c "elf").
+ * \param lang      Detected binary language (\ref RzBinLanguage).
+ * \param compiler  Optional compiler/linker string from \c RzBinInfo.
+ * \param os        Optional OS string from \c RzBinInfo.
+ * \return true if the signature should be applied, false if it should be skipped.
+ */
+RZ_API bool rz_core_analysis_sigdb_entry_matches(RZ_NONNULL const char *base_name, RZ_NONNULL const char *bin_name, RzBinLanguage lang, RZ_NULLABLE const char *compiler, RZ_NULLABLE const char *os) {
+	rz_return_val_if_fail(base_name && bin_name, false);
+	const RzBinLanguage base_lang = RZ_BIN_LANGUAGE_MASK(lang);
+
+	if (rz_str_casestr(base_name, "c++") &&
+		base_lang != RZ_BIN_LANGUAGE_CXX &&
+		base_lang != RZ_BIN_LANGUAGE_RUST) {
+		// C++ libs can create many false positives, especially on C binaries.
+		return false;
+	}
+
+	if (base_lang != RZ_BIN_LANGUAGE_UNKNOWN) {
+		if ((rz_str_casestr(base_name, "delphi") || rz_str_casestr(base_name, "borland")) &&
+			base_lang != RZ_BIN_LANGUAGE_PASCAL) {
+			return false;
+		}
+		if ((rz_str_casestr(base_name, "golang") || !rz_str_ncasecmp(base_name, "go-", 3)) &&
+			base_lang != RZ_BIN_LANGUAGE_GO) {
+			return false;
+		}
+		if (rz_str_casestr(base_name, "rust") && base_lang != RZ_BIN_LANGUAGE_RUST) {
+			return false;
+		}
+		if ((!rz_str_ncasecmp(base_name, "nim-", 4) || rz_str_casestr(base_name, "nimlib")) &&
+			base_lang != RZ_BIN_LANGUAGE_NIM) {
+			return false;
+		}
+	}
+
+	if (RZ_STR_EQ(bin_name, "pe") && RZ_STR_ISNOTEMPTY(compiler)) {
+		int major = 0;
+		int minor = 0;
+		const char *linker = rz_str_casestr(compiler, "linker ");
+		if (linker && sscanf(linker + strlen("linker "), "%d.%d", &major, &minor) == 2) {
+			const bool is_vs_sig = rz_str_casestr(base_name, "visualstudio") != NULL ||
+				rz_str_casestr(base_name, "msvc") != NULL;
+			const bool is_mingw_sig = rz_str_casestr(base_name, "mingw") != NULL ||
+				rz_str_casestr(base_name, "libgcc") != NULL ||
+				rz_str_casestr(base_name, "ucrt64") != NULL ||
+				rz_str_casestr(base_name, "clangarm64") != NULL;
+			if (major == 2) {
+				if (is_vs_sig && base_lang != RZ_BIN_LANGUAGE_MSVC) {
+					return false;
+				}
+			} else if (major >= 8 && major <= 19) {
+				if (is_mingw_sig) {
+					return false;
+				}
+				const char *vs = rz_str_casestr(base_name, "visualstudio");
+				if (vs) {
+					vs += strlen("visualstudio");
+					while (*vs == '-' || *vs == '_') {
+						vs++;
+					}
+					int sig_year = 0;
+					if (sscanf(vs, "%4d", &sig_year) == 1 && sig_year >= 2005 && sig_year <= 2030) {
+						const int target_year = pe_msvc_year_from_linker(major, minor);
+						if (target_year && sig_year != target_year) {
+							return false;
+						}
+					}
+				}
+			}
+		}
+	} else if (RZ_STR_EQ(bin_name, "elf") && RZ_STR_ISNOTEMPTY(os)) {
+		const bool is_android_os = rz_str_casestr(os, "android") != NULL;
+		const bool is_android_sig = rz_str_casestr(base_name, "android") != NULL;
+		if (is_android_sig && !is_android_os) {
+			return false;
+		}
+		if (is_android_os &&
+			(rz_str_casestr(base_name, "ubuntu") ||
+				rz_str_casestr(base_name, "fedora") ||
+				rz_str_casestr(base_name, "glibc"))) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
 // The caller sets the level of why nothing is applied: aaa only applies the
 // signatures where it can, while asking for them makes it an error.
 static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogLevel level) {
@@ -4939,6 +5059,9 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 	}
 
 	n_flags_old = rz_flag_count(core->flags, "flirt");
+	const bool use_filter = rz_config_get_b(core->config, "flirt.sigdb.filter");
+	const char *compiler = (obj && obj->info) ? obj->info->compiler : NULL;
+	const char *os = (obj && obj->info) ? obj->info->os : NULL;
 	rz_list_foreach (sigdb, iter, sig) {
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
@@ -4949,11 +5072,8 @@ static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogL
 				continue;
 			}
 			found = true;
-			if (strstr(sig->base_name, "c++") &&
-				obj->lang != RZ_BIN_LANGUAGE_CXX &&
-				obj->lang != RZ_BIN_LANGUAGE_RUST) {
-				// C++ libs can create many false positives, especially on C binaries.
-				// So their usage is limited to C++ and RUST lang
+			if (use_filter && !rz_core_analysis_sigdb_entry_matches(sig->base_name, bin, obj->lang, compiler, os)) {
+				RZ_LOG_DEBUG("Skipping %s signature file (filtered by target metadata)\n", sig->short_path);
 				continue;
 			}
 			RZ_LOG_INFO("Applying %s signature file\n", sig->short_path);

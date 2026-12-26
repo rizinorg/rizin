@@ -3777,6 +3777,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETB("flirt.sigdb.load.system", true, "Load signatures from the system path");
 	SETB("flirt.sigdb.load.extra", true, "Load signatures from the extra path");
 	SETB("flirt.sigdb.load.home", true, "Load signatures from the home path");
+	SETB("flirt.sigdb.filter", true, "Filter auto-applied sigdb signatures by detected language, compiler, and OS");
 
 	/* Inquiry. All of these are experimental and not stored in projects. */
 	rz_config_add_bool(cfg, "inquiry.comment", "Experimental: Write comments at each address describing the state during abstract interpretation for debugging", false);
