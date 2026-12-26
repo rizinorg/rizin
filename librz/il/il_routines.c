@@ -68,6 +68,48 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_deposit(RZ_OWN RzILOpBitVector *value, RZ_O
 }
 
 /**
+ * \brief Builds a mask with the bits from \p start up to, but not including, \p end set.
+ *
+ * Performed operation: ((~0 >> (bits - end)) & (~0 << start));
+ *
+ * The mask is empty if \p start >= \p end.
+ *
+ * \param start The index of the first set bit. It must be a bitvector of size \p bits.
+ * \param end The index just past the last set bit, at most \p bits. It must be a bitvector of size \p bits.
+ * \param bits Width of \p start, \p end and the result.
+ *
+ * \return A \p bits wide bitvector with exactly the bits in [start, end) set.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *end, ut32 bits) {
+	rz_return_val_if_fail(start && end && bits, NULL);
+	RzILOpPure *unused_bits = rz_il_op_new_sub(rz_il_op_new_bitv_from_ut64(bits, bits), end);
+	RzILOpPure *below_end = rz_il_op_new_shiftr(rz_il_op_new_b0(), rz_il_all_ones(bits), unused_bits);
+	RzILOpPure *from_start = rz_il_op_new_shiftl(rz_il_op_new_b0(), rz_il_all_ones(bits), start);
+	return rz_il_op_new_log_and(below_end, from_start);
+}
+
+/**
+ * \brief Replaces the bits of \p old_value selected by \p mask with those of \p new_value.
+ *
+ * Performed operation: ((old_value & ~mask) | (new_value & mask));
+ *
+ * \p mask appears twice in the result, so a large expression is better held in a variable.
+ * All arguments must be bitvectors of the same size.
+ *
+ * \param old_value Provides the bits where \p mask is 0.
+ * \param new_value Provides the bits where \p mask is 1. Unlike the field value of rz_il_deposit(), it is not shifted.
+ * \param mask Selects the bits to replace.
+ *
+ * \return A bitvector of the same size as the arguments.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_blend(RZ_OWN RzILOpBitVector *old_value, RZ_OWN RzILOpBitVector *new_value, RZ_OWN RzILOpBitVector *mask) {
+	rz_return_val_if_fail(old_value && new_value && mask, NULL);
+	RzILOpPure *kept = rz_il_op_new_log_and(old_value, rz_il_op_new_log_not(mask));
+	RzILOpPure *replaced = rz_il_op_new_log_and(new_value, rz_il_op_pure_dup(mask));
+	return rz_il_op_new_log_or(kept, replaced);
+}
+
+/**
  * \brief Extracts \p length bits from \p start of \p value and returns them as U32.
  *
  * Performed operation: ((value >> start) & (~0U >> (0x20 - length)));

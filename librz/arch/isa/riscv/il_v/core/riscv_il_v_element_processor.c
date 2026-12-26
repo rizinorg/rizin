@@ -2,24 +2,23 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "riscv_il_v_element_processor.h"
+#include "riscv_il_v_base.h"
 
 #include "analysis_private.h"
-#include "../riscv_il_base.h"
+#include "../../riscv_il_base.h"
 
 #include <rz_il/rz_il_opbuilder_begin.h>
 
-#define RVV_ELEMENT_BITS 512
-
 RzILOpBitVector *rvv_elements_const(ut64 value) {
-	return UN(RVV_ELEMENT_BITS, value);
+	return UN(RVV_VLEN, value);
 }
 
 RzILOpBitVector *rvv_elements_width(const char *width_varname) {
-	return UNSIGNED(RVV_ELEMENT_BITS, VARL(width_varname));
+	return UNSIGNED(RVV_VLEN, VARL(width_varname));
 }
-//SHIFTR0(DUP(all_ones), SUB(UN(RVV_VLEN, RVV_VLEN), VARL(RVV_EFFECT_END_BIT))),
+
 static RzILOpBitVector *rvv_elements_mask(const char *width_varname) {
-	return SHIFTR0(rz_il_all_ones(RVV_ELEMENT_BITS), SUB(rvv_elements_const(RVV_ELEMENT_BITS), rvv_elements_width(width_varname)));
+	return SHIFTR0(rz_il_all_ones(RVV_VLEN), SUB(rvv_elements_const(RVV_VLEN), rvv_elements_width(width_varname)));
 }
 
 RzILOpBitVector *rvv_elements_mask_to_width(RzILOpBitVector *value, const char *width_varname) {
@@ -28,7 +27,7 @@ RzILOpBitVector *rvv_elements_mask_to_width(RzILOpBitVector *value, const char *
 
 RzILOpBitVector *rvv_elements_sign_extend(RzILOpBitVector *value, const char *width_varname) {
 	RzILOpBitVector *mask = rvv_elements_mask(width_varname);
-	RzILOpBitVector *sign = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_ELEMENT_BITS);
+	RzILOpBitVector *sign = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN);
 	return ITE(NON_ZERO(LOGAND(DUP(value), sign)), LOGOR(DUP(value), LOGNOT(DUP(mask))), LOGAND(value, mask));
 }
 
@@ -45,12 +44,12 @@ static RzILOpBitVector *rvv_elements_width32(const char *width_varname) {
 }
 
 RzILOpBitVector *rvv_elements_extract(const char *source, RzILOpBitVector *offset, const char *width_varname) {
-	return rz_il_extract(VARL(source), offset, rvv_elements_width32(width_varname), RVV_ELEMENT_BITS);
+	return rz_il_extract(VARL(source), offset, rvv_elements_width32(width_varname), RVV_VLEN);
 }
 
 RzILOpBitVector *rvv_elements_deposit(const char *destination, RzILOpBitVector *value,
 	RzILOpBitVector *offset, const char *width_varname) {
-	return rz_il_deposit(VARL(destination), offset, rvv_elements_width32(width_varname), value, RVV_ELEMENT_BITS);
+	return rz_il_deposit(VARL(destination), offset, rvv_elements_width32(width_varname), value, RVV_VLEN);
 }
 
 RzILOpBitVector *rvv_elements_add(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
@@ -93,15 +92,15 @@ RzILOpBitVector *rvv_elements_xor(RzILOpBitVector *a, RzILOpBitVector *b, const 
 }
 
 RzILOpBitVector *rvv_elements_sll(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return SHIFTL0(a, riscv_il_shift_amount(b, rvv_elements_width(width_varname), RVV_ELEMENT_BITS));
+	return SHIFTL0(a, riscv_il_shift_amount(b, rvv_elements_width(width_varname), RVV_VLEN));
 }
 
 RzILOpBitVector *rvv_elements_srl(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return SHIFTR0(a, riscv_il_shift_amount(b, rvv_elements_width(width_varname), RVV_ELEMENT_BITS));
+	return SHIFTR0(a, riscv_il_shift_amount(b, rvv_elements_width(width_varname), RVV_VLEN));
 }
 
 RzILOpBitVector *rvv_elements_sra(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return SHIFTRA(rvv_elements_sign_extend(a, width_varname), riscv_il_shift_amount(b, rvv_elements_width(width_varname), RVV_ELEMENT_BITS));
+	return SHIFTRA(rvv_elements_sign_extend(a, width_varname), riscv_il_shift_amount(b, rvv_elements_width(width_varname), RVV_VLEN));
 }
 
 RzILOpBitVector *rvv_elements_minu(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
@@ -213,14 +212,14 @@ static RzILOpBitVector *rvv_elements_round_shift(RzILOpBitVector *value,
 RzILOpBitVector *rvv_elements_average(RzILOpBitVector *source1, RzILOpBitVector *source2,
 	const char *width_varname, bool subtract, bool sign, RzILOpBitVector *vxrm) {
 	/* Preserve the carry, borrow, or sign bit of the unrounded SEW+1 result. */
-	const ut32 intermediate_size = RVV_ELEMENT_BITS + 1;
+	const ut32 intermediate_size = RVV_VLEN + 1;
 	source1 = rvv_elements_extend(source1, width_varname, sign);
 	source2 = rvv_elements_extend(source2, width_varname, sign);
 	source1 = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, source1);
 	source2 = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, source2);
 	RzILOpBitVector *value = subtract ? SUB(source1, source2) : ADD(source1, source2);
 	RzILOpBitVector *rounded = rvv_elements_round_shift(value, UN(intermediate_size, 1), sign, intermediate_size, vxrm);
-	return UNSIGNED(RVV_ELEMENT_BITS, rounded);
+	return UNSIGNED(RVV_VLEN, rounded);
 }
 
 RzILOpBitVector *rvv_elements_scaling_shift(RzILOpBitVector *value, RzILOpBitVector *shift,
@@ -228,14 +227,14 @@ RzILOpBitVector *rvv_elements_scaling_shift(RzILOpBitVector *value, RzILOpBitVec
 	if (arithmetic) {
 		value = rvv_elements_sign_extend(value, width_varname);
 	}
-	RzILOpBitVector *distance = riscv_il_shift_amount(shift, rvv_elements_width(width_varname), RVV_ELEMENT_BITS);
-	return rvv_elements_round_shift(value, distance, arithmetic, RVV_ELEMENT_BITS, vxrm);
+	RzILOpBitVector *distance = riscv_il_shift_amount(shift, rvv_elements_width(width_varname), RVV_VLEN);
+	return rvv_elements_round_shift(value, distance, arithmetic, RVV_VLEN, vxrm);
 }
 
 RzILOpBool *rvv_elements_saddu_saturates(RzILOpBitVector *source1,
 	RzILOpBitVector *source2, const char *width_varname) {
 	RzILOpBitVector *maximum = rvv_elements_mask_to_width(
-		rz_il_all_ones(RVV_ELEMENT_BITS), width_varname);
+		rz_il_all_ones(RVV_VLEN), width_varname);
 	return UGT(ADD(source1, source2), maximum);
 }
 
@@ -246,7 +245,7 @@ RzILOpBool *rvv_elements_ssubu_saturates(RzILOpBitVector *source1,
 
 RzILOpBool *rvv_elements_smul_saturates(RzILOpBitVector *source1,
 	RzILOpBitVector *source2, const char *width_varname) {
-	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_ELEMENT_BITS);
+	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN);
 	return AND(EQ(source1, DUP(minimum)), EQ(source2, minimum));
 }
 
@@ -274,7 +273,7 @@ RzILOpBool *rvv_elements_ssub_saturates(RzILOpBitVector *source1,
 RzILOpBitVector *rvv_elements_saddu(RzILOpBitVector *source1,
 	RzILOpBitVector *source2, const char *width_varname) {
 	RzILOpBitVector *maximum = rvv_elements_mask_to_width(
-		rz_il_all_ones(RVV_ELEMENT_BITS), width_varname);
+		rz_il_all_ones(RVV_VLEN), width_varname);
 	RzILOpBitVector *sum = ADD(source1, source2);
 	return ITE(UGT(DUP(sum), DUP(maximum)), maximum, sum);
 }
@@ -287,12 +286,12 @@ RzILOpBitVector *rvv_elements_ssubu(RzILOpBitVector *source1,
 
 RzILOpBitVector *rvv_elements_smul(RzILOpBitVector *source1,
 	RzILOpBitVector *source2, const char *width_varname, RzILOpBitVector *vxrm) {
-	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_ELEMENT_BITS);
+	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN);
 	RzILOpBitVector *maximum = SUB(DUP(minimum), rvv_elements_const(1));
 	RzILOpBitVector *signed_source1 = rvv_elements_sign_extend(DUP(source1), width_varname);
 	RzILOpBitVector *signed_source2 = rvv_elements_sign_extend(DUP(source2), width_varname);
 	RzILOpBitVector *rounded = rvv_elements_round_shift(MUL(signed_source1, signed_source2),
-		SUB(rvv_elements_width(width_varname), rvv_elements_const(1)), true, RVV_ELEMENT_BITS, vxrm);
+		SUB(rvv_elements_width(width_varname), rvv_elements_const(1)), true, RVV_VLEN, vxrm);
 	return ITE(AND(EQ(source1, DUP(minimum)), EQ(source2, minimum)), maximum, rounded);
 }
 
@@ -306,7 +305,7 @@ static RzILOpBitVector *rvv_elements_signed_add_sub(RzILOpBitVector *source1,
 	RzILOpBitVector *truncated = rvv_elements_mask_to_width(DUP(raw), width_varname);
 	RzILOpBool *representable = EQ(raw,
 		rvv_elements_sign_extend(DUP(truncated), width_varname));
-	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_ELEMENT_BITS);
+	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN);
 	RzILOpBitVector *maximum = SUB(DUP(minimum), rvv_elements_const(1));
 	return ITE(representable, truncated,
 		ITE(SLT(signed_source1, rvv_elements_const(0)), minimum, maximum));
@@ -326,7 +325,7 @@ RzILOpBool *rvv_elements_nclipu_saturates(RzILOpBitVector *source, RzILOpBitVect
 	const char *source_width_varname, const char *result_width_varname, RzILOpBitVector *vxrm) {
 	RzILOpBitVector *rounded = rvv_elements_scaling_shift(source, shift, source_width_varname, false, vxrm);
 	RzILOpBitVector *maximum = rvv_elements_mask_to_width(
-		rz_il_all_ones(RVV_ELEMENT_BITS), result_width_varname);
+		rz_il_all_ones(RVV_VLEN), result_width_varname);
 	return UGT(rounded, maximum);
 }
 
@@ -334,7 +333,7 @@ RzILOpBitVector *rvv_elements_nclipu(RzILOpBitVector *source, RzILOpBitVector *s
 	const char *source_width_varname, const char *result_width_varname, RzILOpBitVector *vxrm) {
 	RzILOpBitVector *rounded = rvv_elements_scaling_shift(source, shift, source_width_varname, false, vxrm);
 	RzILOpBitVector *maximum = rvv_elements_mask_to_width(
-		rz_il_all_ones(RVV_ELEMENT_BITS), result_width_varname);
+		rz_il_all_ones(RVV_VLEN), result_width_varname);
 	return ITE(UGT(DUP(rounded), DUP(maximum)), maximum, rounded);
 }
 
@@ -351,7 +350,7 @@ RzILOpBitVector *rvv_elements_nclip(RzILOpBitVector *source, RzILOpBitVector *sh
 	RzILOpBitVector *truncated = rvv_elements_mask_to_width(DUP(rounded), result_width_varname);
 	RzILOpBool *representable = EQ(DUP(rounded),
 		rvv_elements_sign_extend(DUP(truncated), result_width_varname));
-	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(result_width_varname), RVV_ELEMENT_BITS);
+	RzILOpBitVector *minimum = riscv_il_sign_bit(rvv_elements_width(result_width_varname), RVV_VLEN);
 	RzILOpBitVector *maximum = SUB(DUP(minimum), rvv_elements_const(1));
 	return ITE(representable, truncated,
 		ITE(SLT(rounded, rvv_elements_const(0)), minimum, maximum));

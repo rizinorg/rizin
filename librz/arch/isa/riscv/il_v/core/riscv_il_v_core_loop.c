@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Mostafa Mahmoud <ubermenchun@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "riscv_il_core_loop.h"
+#include "riscv_il_v_core_loop.h"
 #include "riscv_il_v_element_processor.h"
 
 #include "analysis_private.h"
-#include "../riscv_il_base.h"
+#include "../../riscv_il_base.h"
 
 #include <rz_il/rz_il_opbuilder_begin.h>
 

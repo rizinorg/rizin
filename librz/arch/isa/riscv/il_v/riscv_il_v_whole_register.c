@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "riscv_il_v.h"
-#include "riscv_il_v_base.h"
-#include "riscv_il_v_element_processor.h"
-#include "riscv_il_core_loop.h"
+#include "core/riscv_il_v_base.h"
+#include "core/riscv_il_v_element_processor.h"
+#include "core/riscv_il_v_core_loop.h"
 
 #include "analysis_private.h"
 #include "capstone.h"
@@ -138,11 +138,9 @@ static RzILOpBitVector *rvv_mask_xnor(RzILOpBitVector *vs2, RzILOpBitVector *vs1
 	return LOGNOT(LOGXOR(vs2, vs1));
 }
 
-/* Bits [start, end) set. Empty when start >= end; end = 0 shifts by VLEN, which gives 0. */
+/* rz_il_bit_range() over a mask register, for XLEN-wide element indices. */
 static RzILOpBitVector *rvv_bit_range(RzILOpBitVector *start, RzILOpBitVector *end) {
-	return LOGAND(
-		SHIFTR0(rz_il_all_ones(RVV_VLEN), SUB(UN(RVV_VLEN, RVV_VLEN), UNSIGNED(RVV_VLEN, end))),
-		SHIFTL0(rz_il_all_ones(RVV_VLEN), UNSIGNED(RVV_VLEN, start)));
+	return rz_il_bit_range(UNSIGNED(RVV_VLEN, start), UNSIGNED(RVV_VLEN, end), RVV_VLEN);
 }
 
 /**
@@ -160,8 +158,7 @@ static RzILOpEffect *rvv_lift_mask_logical(RzAnalysis *analysis, cs_insn *insn, 
 	const char *vs2 = rvv_vreg_name(rvv_vreg_index(ri->operands[1].reg));
 	const char *vs1 = rvv_vreg_name(rvv_vreg_index(ri->operands[2].reg));
 	RzILOpEffect *write = SETG(vd,
-		LOGOR(LOGAND(VARG(vd), LOGNOT(VARL(RVV_BIT_RANGE))),
-			LOGAND(op(VARG(vs2), VARG(vs1)), VARL(RVV_BIT_RANGE))));
+		rz_il_blend(VARG(vd), op(VARG(vs2), VARG(vs1)), VARL(RVV_BIT_RANGE)));
 	return BRANCH(rvv_vtype_valid(analysis->bits),
 		SEQ3(SETL(RVV_BIT_RANGE, rvv_bit_range(VARG("vstart"), VARG("vl"))),
 			write,
@@ -284,8 +281,7 @@ static RzILOpEffect *rvv_lift_mask_set_first(RzAnalysis *analysis, cs_insn *insn
 		active = LOGAND(active, VARG("v0"));
 	}
 	RzILOpEffect *write = SETG(dst,
-		LOGOR(LOGAND(VARG(dst), LOGNOT(VARL(RVV_ACTIVE))),
-			LOGAND(op(), VARL(RVV_ACTIVE))));
+		rz_il_blend(VARG(dst), op(), VARL(RVV_ACTIVE)));
 	return BRANCH(rvv_mask_scan_legal(analysis->bits),
 		SEQ4(SETL(RVV_ACTIVE, active),
 			SETL(RVV_FIRST, LOGAND(VARG(rvv_vreg_name(vs2)), VARL(RVV_ACTIVE))),

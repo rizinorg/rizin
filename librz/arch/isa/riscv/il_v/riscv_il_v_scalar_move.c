@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "riscv_il_v.h"
-#include "riscv_il_v_base.h"
-#include "riscv_il_v_element_processor.h"
+#include "core/riscv_il_v_base.h"
+#include "core/riscv_il_v_element_processor.h"
 
 #include "analysis_private.h"
 #include "capstone.h"

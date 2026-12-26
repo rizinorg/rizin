@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mostafa Mahmoud <ubermenchun@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
-#ifndef RISCV_IL_CORE_LOOP_H
-#define RISCV_IL_CORE_LOOP_H
+#ifndef RISCV_IL_V_CORE_LOOP_H
+#define RISCV_IL_V_CORE_LOOP_H
 
 #include "riscv_il_v_base.h"
 
@@ -34,4 +34,4 @@ RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzILOpBitV
 RzILOpBitVector *rvv_effect_end_bit_offset(void);
 RzILOpBitVector *rvv_mask_bit(const char *mask_register);
 
-#endif // RISCV_IL_CORE_LOOP_H
+#endif // RISCV_IL_V_CORE_LOOP_H

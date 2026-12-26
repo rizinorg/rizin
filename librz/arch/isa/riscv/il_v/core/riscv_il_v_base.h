@@ -4,7 +4,7 @@
 #ifndef RISCV_IL_V_BASE_H
 #define RISCV_IL_V_BASE_H
 
-#include "../riscv_il.h"
+#include "../../riscv_il.h"
 
 /* The register profile fixes VLEN at 512. Eight physical registers form the
  * largest architectural register group. */

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "riscv_il_v.h"
-#include "riscv_il_v_base.h"
-#include "riscv_il_core_loop.h"
+#include "core/riscv_il_v_base.h"
+#include "core/riscv_il_v_core_loop.h"
 
 #include "analysis_private.h"
 #include "capstone.h"
@@ -29,13 +29,10 @@ static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 	if (vd == source) {
 		return BRANCH(legal, rvv_reset_vstart(analysis->bits), NOP());
 	}
-	RzILOpBitVector *all_ones = rz_il_all_ones(RVV_VLEN);
-	RzILOpBitVector *range_mask = LOGAND(
-		SHIFTR0(DUP(all_ones), SUB(UN(RVV_VLEN, RVV_VLEN), VARL(RVV_EFFECT_END_BIT))),
-		SHIFTL0(all_ones, VARL(RVV_EEW_BIT_OFFSET)));
+	RzILOpBitVector *range_mask = rz_il_bit_range(
+		VARL(RVV_EEW_BIT_OFFSET), VARL(RVV_EFFECT_END_BIT), RVV_VLEN);
 	RzILOpEffect *update = SETL(RVV_DST_PHYREG,
-		LOGOR(LOGAND(VARL(RVV_DST_PHYREG), LOGNOT(VARL(RVV_RANGE_MASK))),
-			LOGAND(VARL(RVV_SRC1_PHYREG), VARL(RVV_RANGE_MASK))));
+		rz_il_blend(VARL(RVV_DST_PHYREG), VARL(RVV_SRC1_PHYREG), VARL(RVV_RANGE_MASK)));
 	RzILOpEffect *effect = SEQ3(
 		SETL(RVV_EFFECT_END_BIT, rvv_effect_end_bit_offset()),
 		SETL(RVV_RANGE_MASK, range_mask),
