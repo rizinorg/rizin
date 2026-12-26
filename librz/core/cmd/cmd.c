@@ -2854,7 +2854,33 @@ DEFINE_HANDLE_TS_FCN(statements) {
 			return res;
 		}
 		TSNode command = ts_node_named_child(node, i);
+		ut64 prev_timeout = 0;
+		bool armed_timeout = false;
+		st64 cmd_timeout_s = core->intr ? rz_config_get_i(core->config, "cmd.timeout") : 0;
+		if (cmd_timeout_s > 0) {
+			prev_timeout = core->intr->timeout;
+			ut64 now_us = rz_time_now_mono();
+			ut64 delta_us = (ut64)cmd_timeout_s > (UT64_MAX / RZ_USEC_PER_SEC)
+				? UT64_MAX
+				: (ut64)cmd_timeout_s * RZ_USEC_PER_SEC;
+			ut64 deadline = UT64_ADD_OVFCHK(now_us, delta_us) ? UT64_MAX : now_us + delta_us;
+			if (prev_timeout == 0 || deadline < prev_timeout) {
+				core->intr->timeout = deadline;
+				armed_timeout = true;
+			}
+		}
 		RzCmdStatus cmd_res = handle_ts_stmt(state, command);
+		if (armed_timeout && core->intr) {
+			bool timed_out = core->intr->is_breaked && core->intr->timeout == 0;
+			core->intr->timeout = prev_timeout;
+			if (timed_out) {
+				if (prev_timeout == 0) {
+					core->intr->is_breaked = false;
+				}
+				RZ_LOG_ERROR("core: command timed out after %" PFMT64d " s\n", cmd_timeout_s);
+				cmd_res = RZ_CMD_STATUS_ERROR;
+			}
+		}
 		if (state->split_lines) {
 			rz_cons_flush(core->cons);
 			rz_core_print_warnings_after(core);
