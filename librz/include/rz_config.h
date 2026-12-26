@@ -43,6 +43,8 @@ typedef struct rz_config_node_t {
 	char **cb_ptr_s;
 	RzConfigCallback setter;
 	char *desc;
+	const char *init_value;
+	ut64 init_i_value;
 	RzSetS *options;
 } RzConfigNode;
 
@@ -69,14 +71,17 @@ typedef bool (*RzConfigBindGet)(void *user, void *value);
 typedef bool (*RzConfigBindSet)(void *user, const void *value);
 typedef bool (*RzConfigBindOpts)(void *user, RzSetS **options);
 
+#define RZ_CONFIG_VALUE_UNION \
+	union { \
+		bool boolean; /* Owned boolean */ \
+		ut64 integer; /* Owned unsigned integer */ \
+		char *string; /* Owned zero-terminated string (can be NULL) */ \
+		RzSetS *set; /* Owned set of zero-terminated string (can be NULL) */ \
+		RzInterval interval; /* Owned interval */ \
+	}
+
 typedef struct rz_config_owned_t {
-	union {
-		bool boolean; ///< Owned boolean
-		ut64 integer; ///< Owned unsigned integer
-		char *string; ///< Owned zero-terminated string (can be NULL)
-		RzSetS *set; ///< Owned set of zero-terminated string (can be NULL)
-		RzInterval interval; ///< Owned interval
-	};
+	RZ_CONFIG_VALUE_UNION;
 	RzConfigBindSet validator; ///< Validator callback
 	void *validator_user; ///< Validator callback user pointer
 } RzConfigOwned;
@@ -97,6 +102,7 @@ typedef struct rz_config_var_t {
 		RzConfigOwned value; ///< owned value
 		RzConfigBind bind; ///< bind value
 	};
+	RZ_CONFIG_VALUE_UNION init_value; ///< initial value
 } RzConfigVar;
 
 typedef struct rz_config_entry_t {
@@ -159,6 +165,7 @@ RZ_API bool rz_config_set_any(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *n
 RZ_API bool rz_config_set_options(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name, RZ_NULLABLE RZ_OWN RzSetS *options);
 RZ_API bool rz_config_set_options2(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name, ...);
 RZ_API bool rz_config_set_validator(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name, RZ_NULLABLE RzConfigBindSet validator, RZ_NULLABLE void *user);
+RZ_API bool rz_config_reset(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name);
 
 RZ_API bool rz_config_get_bool(RZ_NONNULL const RzConfig *cfg, RZ_NONNULL const char *name);
 RZ_API ut64 rz_config_get_integer(RZ_NONNULL const RzConfig *cfg, RZ_NONNULL const char *name);
