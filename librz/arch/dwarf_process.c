@@ -1343,7 +1343,18 @@ err:
 	return false;
 }
 
-static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *die, RzAnalysisDwarfFunction *fn) {
+/**
+ * \brief Fills the name, the linkage name and the returned type of a function, which it
+ * does not have, from the attributes of one DIE which describes it elsewhere.
+ *
+ * \param ctx The context of the DWARF parsing.
+ * \param die The DIE of the specification or of the abstract origin.
+ * \param fn The function to fill.
+ * \return The DIE that \p die refers to with DW_AT_specification or DW_AT_abstract_origin,
+ * NULL when it refers to none.
+ */
+static RZ_BORROW RzBinDwarfDie *function_apply_die(RZ_NONNULL DwContext *ctx, RZ_NONNULL const RzBinDwarfDie *die, RZ_NONNULL RZ_INOUT RzAnalysisDwarfFunction *fn) {
+	RzBinDwarfDie *next = NULL;
 	RzBinDwarfAttr *attr = NULL;
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
@@ -1368,9 +1379,34 @@ static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *di
 			fn->ret_type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &size);
 			break;
 		}
+		case DW_AT_specification:
+		case DW_AT_abstract_origin:
+			next = ht_up_find(ctx->dw->info->die_by_offset, rz_bin_dwarf_attr_udata(attr), NULL);
+			break;
 		default:
 			break;
 		}
+	}
+	return next;
+}
+
+/**
+ * \brief Fills the name, the linkage name and the returned type of a function, which it
+ * does not have, from the DIE which describes it elsewhere: its specification (a
+ * declaration) or its abstract origin (the abstract instance of an inlined function, of
+ * which the function is a concrete out-of-line copy without these attributes), and from
+ * the DIEs which that one refers to in the same way.
+ *
+ * \param ctx The context of the DWARF parsing.
+ * \param die The DIE of the specification or of the abstract origin.
+ * \param fn The function to fill.
+ */
+static void function_apply_specification(RZ_NONNULL DwContext *ctx, RZ_NONNULL const RzBinDwarfDie *die, RZ_NONNULL RZ_INOUT RzAnalysisDwarfFunction *fn) {
+	// the DIE can refer to another one in turn: i.e. the abstract origin of an inlined
+	// method has the specification of its declaration in the class (the chain is bounded,
+	// since a malformed one can loop)
+	for (size_t hop = 0; die && hop < 8; hop++) {
+		die = function_apply_die(ctx, die, fn);
 	}
 }
 
@@ -1660,6 +1696,17 @@ static bool function_from_die(
 				break;
 			}
 			function_apply_specification(ctx, spec, fcn);
+			break;
+		}
+		case DW_AT_abstract_origin: /* u64 to the abstract instance of an inlined function */
+		{
+			RzBinDwarfDie *origin = ht_up_find(ctx->dw->info->die_by_offset, rz_bin_dwarf_attr_udata(attr), NULL);
+			if (!origin) {
+				RZ_LOG_ERROR("DWARF cannot find abstract origin DIE at 0x%" PFMT64x " f.offset=0x%" PFMT64x "\n",
+					rz_bin_dwarf_attr_udata(attr), die->offset);
+				break;
+			}
+			function_apply_specification(ctx, origin, fcn);
 			break;
 		}
 		case DW_AT_type:
