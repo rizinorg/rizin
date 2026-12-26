@@ -3961,12 +3961,9 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	}
 
 	case R_RISCV_PCREL_LO12_I:
-	case R_RISCV_PCREL_LO12_S: {
-		val = S + A - P;
-		ut32 lo12 = RISCV_LO12(val);
-		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, (rel_type == R_RISCV_PCREL_LO12_I) ? RISCV_I_TYPE_IMM_MASK : RISCV_S_TYPE_IMM_MASK, lo12);
+	case R_RISCV_PCREL_LO12_S:
+		// Needs the paired HI20 relocation; see Elf_(rz_bin_elf_patch_riscv_pcrel_lo12)().
 		break;
-	}
 
 	case R_RISCV_HI20: {
 		val = S + A;
@@ -4318,6 +4315,67 @@ static void mips_reloc_context(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL const RzBinElf
 		// The value of a TLS symbol of a linked file is its offset in the TLS segment.
 		ctx->tls_offset = fs->S + fs->A;
 	}
+}
+
+/**
+ * \brief Patch RISC-V PCREL_LO12 relocations from their paired HI20 relocation.
+ * \param bin ELF object whose main relocation pass has already run.
+ * \param GOT Base address of the GOT section.
+ *
+ * Per the RISC-V psABI, a PCREL_LO12 symbol points to the paired `auipc`
+ * carrying the HI20 relocation, not the target itself. Running this in a
+ * second pass ensures every HI20 already has its `target_vaddr` set, and also
+ * handles objects where the LO12 appears before its HI20.
+ */
+void Elf_(rz_bin_elf_patch_riscv_pcrel_lo12)(RZ_NONNULL ELFOBJ *bin, ut64 GOT) {
+	rz_return_if_fail(bin);
+	if (bin->ehdr.e_machine != EM_RISCV) {
+		return;
+	}
+	HtUP *hi_relocs = ht_up_new(NULL, NULL);
+	if (!hi_relocs) {
+		return;
+	}
+	RzBinElfReloc *rel;
+	rz_bin_elf_foreach_relocs(bin, rel) {
+		if (rel->type == R_RISCV_PCREL_HI20 || rel->type == R_RISCV_GOT_HI20) {
+			ht_up_insert(hi_relocs, rel->vaddr, rel);
+		}
+	}
+	rz_bin_elf_foreach_relocs(bin, rel) {
+		if (rel->type != R_RISCV_PCREL_LO12_I && rel->type != R_RISCV_PCREL_LO12_S) {
+			continue;
+		}
+		// rel->target_vaddr holds the paired auipc address.
+		RzBinElfReloc *hi = ht_up_find(hi_relocs, rel->target_vaddr, NULL);
+		if (!hi) {
+			RZ_LOG_WARN("RISCV Relocations: no HI20 pairs with LO12 at 0x%" PFMT64x "\n",
+				rel->vaddr);
+			continue;
+		}
+		ut64 target = hi->target_vaddr;
+		if (hi->type == R_RISCV_GOT_HI20) {
+			ut64 got_off = Elf_(rz_bin_get_reloc_sym_offset_in_got)(bin, hi->sym);
+			if (got_off == UT64_MAX) {
+				RZ_LOG_WARN("RISCV Relocations: missing GOT entry for HI20 at 0x%" PFMT64x "\n",
+					hi->vaddr);
+				continue;
+			}
+			target = got_off + GOT;
+		}
+		ut64 patch_addr = rel->paddr != UT64_MAX ? rel->paddr : Elf_(rz_bin_elf_v2p)(bin, rel->vaddr);
+		if (patch_addr == UT64_MAX) {
+			RZ_LOG_WARN("RISCV Relocations: invalid patch address for LO12 at 0x%" PFMT64x "\n",
+				rel->vaddr);
+			continue;
+		}
+		ut32 lo12 = RISCV_LO12(target + hi->addend - hi->vaddr);
+		ut32 mask = rel->type == R_RISCV_PCREL_LO12_I
+			? RISCV_I_TYPE_IMM_MASK
+			: RISCV_S_TYPE_IMM_MASK;
+		patch_val_over_mask_32(bin->buf_patched, bin->big_endian, patch_addr, mask, lo12);
+	}
+	ht_up_free(hi_relocs);
 }
 
 void Elf_(rz_bin_elf_patch_relocation)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzBinElfReloc *rel, ut64 S, ut64 Z, ut64 B, ut64 L, ut64 GOT) {

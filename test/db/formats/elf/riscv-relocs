@@ -928,3 +928,69 @@ nth      paddr      vaddr bind   type   size lib name
 0x08000450 0x00000450 0x0800034e R_RISCV_BRANCH     .LBB3_1
 EOF
 RUN
+
+NAME=PCREL_HI20, PCREL_LO12_I and PCREL_LO12_S relocs (32 bits)
+FILE=bins/elf/riscv_relocs_pcrel_lo12_32
+CMDS=<<EOF
+pd 9
+EOF
+EXPECT=<<EOF
+            ;-- section..text:
+            ;-- reloc.sym:
+            ;-- .L0:
+            ;-- $x:
+            ;-- _start:
+            0x08000034      auipc a0, 0                                ; RELOC 0 sym @ 0x08000058 ; [02] -r-x section size 36 named .text
+            ;-- reloc..L0:
+            0x08000038      lw    a0, 0x24(a0)                         ; RELOC 0 .L0 @ 0x08000034
+            ;-- reloc.sym.800003c:
+            ;-- .L1:
+            0x0800003c      auipc a1, 0                                ; RELOC 0 sym @ 0x08000058
+            ;-- reloc..L1:
+            0x08000040      sb    a0, 0x1c(a1)                         ; RELOC 0 .L1 @ 0x0800003c
+            ;-- reloc.extsym:
+            ;-- .L2:
+            0x08000044      auipc a2, 0                                ; RELOC 0 extsym
+            ;-- reloc..L2:
+            0x08000048      addi  a2, a2, 0x1c5                        ; RELOC 0 .L2 @ 0x08000044
+            ;-- reloc.far:
+            ;-- .L3:
+            0x0800004c      auipc a3, 0                                ; RELOC 0 far @ 0x0800009c
+            ;-- reloc..L3:
+            0x08000050      addi  a3, a3, 0x50                         ; RELOC 0 .L3 @ 0x0800004c
+            0x08000054      ret
+EOF
+RUN
+
+NAME=PCREL_HI20, PCREL_LO12_I and PCREL_LO12_S relocs (64 bits)
+FILE=bins/elf/riscv_relocs_pcrel_lo12_64
+CMDS=<<EOF
+pd 9
+EOF
+EXPECT=<<EOF
+            ;-- section..text:
+            ;-- reloc.sym:
+            ;-- .L0:
+            ;-- $x:
+            ;-- _start:
+            0x08000040      auipc a0, 0                                ; RELOC 0 sym @ 0x08000064 ; [02] -r-x section size 36 named .text
+            ;-- reloc..L0:
+            0x08000044      lw    a0, 0x24(a0)                         ; RELOC 0 .L0 @ 0x08000040
+            ;-- reloc.sym.8000048:
+            ;-- .L1:
+            0x08000048      auipc a1, 0                                ; RELOC 0 sym @ 0x08000064
+            ;-- reloc..L1:
+            0x0800004c      sb    a0, 0x1c(a1)                         ; RELOC 0 .L1 @ 0x08000048
+            ;-- reloc.extsym:
+            ;-- .L2:
+            0x08000050      auipc a2, 0                                ; RELOC 0 extsym
+            ;-- reloc..L2:
+            0x08000054      addi  a2, a2, 0x285                        ; RELOC 0 .L2 @ 0x08000050
+            ;-- reloc.far:
+            ;-- .L3:
+            0x08000058      auipc a3, 0                                ; RELOC 0 far @ 0x080000a8
+            ;-- reloc..L3:
+            0x0800005c      addi  a3, a3, 0x50                         ; RELOC 0 .L3 @ 0x08000058
+            0x08000060      ret
+EOF
+RUN
