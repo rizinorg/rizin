@@ -198,7 +198,7 @@ static void v850_esil(RzStrBuf *out, V850_Inst *x) {
 		rz_strbuf_appendf(out, ",?{,$$,%" PFMT64u ",+,pc,=,}", x->addr + x->disp);
 		break;
 	case V850_CLR1:
-		bitmask = (1 << viii_bit(x));
+		bitmask = 0xff & ~(1U << viii_bit(x));
 		rz_strbuf_appendf(out, "%hu,%s,+,[1],%u,&,%hu,%s,+,=[1]", get_imm16(x), R1, bitmask, get_imm16(x), R1);
 		// TODO: Read the value of the memory byte and set zero flag accordingly!
 		break;
