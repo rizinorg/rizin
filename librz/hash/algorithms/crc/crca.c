@@ -5,30 +5,75 @@
 
 #include "crca.h"
 
+#define CRC_TABLE_MIN_LEN 32
+
+typedef struct {
+	utcrc crc;
+	ut32 size;
+	int reflect;
+	utcrc poly;
+	utcrc xout;
+} RzCrcPreset;
+
+static const ut8 reflect4[16] = {
+	0x0, 0x8, 0x4, 0xc, 0x2, 0xa, 0x6, 0xe,
+	0x1, 0x9, 0x5, 0xd, 0x3, 0xb, 0x7, 0xf
+};
+
+static inline ut8 crc_reflect8(ut8 b) {
+	return (ut8)((reflect4[b & 0xf] << 4) | reflect4[b >> 4]);
+}
+
+static void crc_build_table(RzCrc *ctx) {
+	const ut32 shift = ctx->size - 8;
+	const ut32 top = ctx->size - 1;
+	for (ut32 b = 0; b < 256; b++) {
+		utcrc r = (utcrc)b << shift;
+		for (int j = 0; j < 8; j++) {
+			r = ((r >> top) & 1 ? ctx->poly : 0) ^ (r << 1);
+		}
+		ctx->table[b] = r;
+	}
+	ctx->table_ready = true;
+}
+
 void crc_init_custom(RzCrc *ctx, utcrc crc, ut32 size, int reflect, utcrc poly, utcrc xout) {
 	ctx->crc = crc;
 	ctx->size = size;
 	ctx->reflect = reflect;
 	ctx->poly = poly;
 	ctx->xout = xout;
+	ctx->table_ready = false;
 }
 
 void crc_update(RzCrc *ctx, const ut8 *data, ut32 sz) {
-	utcrc crc, d;
-	int i, j;
-
-	crc = ctx->crc;
-	for (i = 0; i < sz; i++) {
-		d = data[i];
+	if (!sz) {
+		return;
+	}
+	utcrc crc = ctx->crc;
+	if (!ctx->table_ready && sz >= CRC_TABLE_MIN_LEN && ctx->size >= 8 && ctx->size <= 64) {
+		crc_build_table(ctx);
+	}
+	if (ctx->table_ready) {
+		const ut32 shift = ctx->size - 8;
+		const utcrc *table = ctx->table;
 		if (ctx->reflect) {
-			for (j = 0; j < 4; j++) {
-				if (((d >> j) ^ (d >> (7 - j))) & 1) {
-					d ^= (1 << j) ^ (1 << (7 - j));
-				}
+			for (ut32 i = 0; i < sz; i++) {
+				const ut8 d = crc_reflect8(data[i]);
+				crc = (crc << 8) ^ table[(ut8)((crc >> shift) ^ d)];
+			}
+		} else {
+			for (ut32 i = 0; i < sz; i++) {
+				crc = (crc << 8) ^ table[(ut8)((crc >> shift) ^ data[i])];
 			}
 		}
+		ctx->crc = crc;
+		return;
+	}
+	for (ut32 i = 0; i < sz; i++) {
+		utcrc d = ctx->reflect ? crc_reflect8(data[i]) : data[i];
 		crc ^= d << (ctx->size - 8);
-		for (j = 0; j < 8; j++) {
+		for (int j = 0; j < 8; j++) {
 			crc = ((crc >> (ctx->size - 1)) & 1 ? ctx->poly : 0) ^ (crc << 1);
 		}
 	}
@@ -57,7 +102,7 @@ void crc_final(RzCrc *ctx, utcrc *r) {
 	{ UTCRC_C(crc), (size), (reflect), UTCRC_C(poly), UTCRC_C(xout) }
 
 /* NOTE: Run `rz-hash -a <algo> -s 123456789` to test CRC. */
-RzCrc crc_presets[] = {
+static const RzCrcPreset crc_presets[] = {
 	CRC_PRESET(0x00, 8, 0, 0x07, 0x00), // CRC-8-SMBUS,    "123456789" -> 0xf4
 	CRC_PRESET(0xFF, 8, 0, 0x9B, 0x00), // CRC-8/CDMA2000, "123456789" -> 0xda
 	CRC_PRESET(0x00, 8, 1, 0x39, 0x00), // CRC-8/DARC,     "123456789" -> 0x15
@@ -112,11 +157,8 @@ RzCrc crc_presets[] = {
 };
 
 void crc_init_preset(RzCrc *ctx, RzCrcPresets preset) {
-	ctx->crc = crc_presets[preset].crc;
-	ctx->size = crc_presets[preset].size;
-	ctx->reflect = crc_presets[preset].reflect;
-	ctx->poly = crc_presets[preset].poly;
-	ctx->xout = crc_presets[preset].xout;
+	const RzCrcPreset *p = &crc_presets[preset];
+	crc_init_custom(ctx, p->crc, p->size, p->reflect, p->poly, p->xout);
 }
 
 utcrc rz_hash_crc_preset(const ut8 *data, ut32 size, RzCrcPresets preset) {
