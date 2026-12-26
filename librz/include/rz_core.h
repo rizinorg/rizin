@@ -1472,6 +1472,10 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_hash(RZ_NONNULL RzCore 
 RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_entropy(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, bool fractional, double min_inclusive_limit, double max_inclusive_limit, ut64 block_size);
 RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_magic(RZ_NONNULL RzCore *core, RZ_BORROW RZ_NULLABLE RzSearchOpt *user_opts, RZ_NULLABLE const char *magic_dir);
 
+/* JSON-RPC 2.0 */
+RZ_API RZ_OWN char *rz_core_rpc_dispatch(RZ_NONNULL RzCore *core, RZ_NONNULL const char *request_json, RZ_NULLABLE RZ_OUT bool *should_exit);
+RZ_API int rz_core_rpc_loop(RZ_NONNULL RzCore *core, RZ_NONNULL FILE *in, RZ_NONNULL FILE *out);
+
 #endif
 
 #ifdef __cplusplus

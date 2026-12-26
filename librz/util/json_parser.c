@@ -475,6 +475,25 @@ RZ_API RzJson *rz_json_parse(char *text) {
 }
 
 /**
+ * \brief Validate that \p text contains a single strict RFC 8259 JSON value.
+ * \param text NUL-terminated string to validate without modifying it or allocating nodes.
+ * \return true if \p text is a single valid RFC 8259 JSON value with only optional surrounding whitespace.
+ */
+RZ_API bool rz_json_validate(RZ_NONNULL const char *text) {
+	rz_return_val_if_fail(text, false);
+	char *p = skip_whitespace((char *)text, true);
+	if (!*p) {
+		return false;
+	}
+	p = parse_value(NULL, NULL, p, true, 0);
+	if (!p) {
+		return false;
+	}
+	p = skip_whitespace(p, true);
+	return *p == '\0';
+}
+
+/**
  * \brief Validate that \p text is a stream of zero or more strict RFC 8259 JSON values.
  * \param text NUL-terminated string to validate without modifying it or allocating nodes.
  * \return true if every value in the stream is valid RFC 8259 JSON with no trailing garbage.
