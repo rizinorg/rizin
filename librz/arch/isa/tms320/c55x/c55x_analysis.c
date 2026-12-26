@@ -7,6 +7,7 @@
 #include <rz_types.h>
 #include <rz_endian.h>
 #include <rz_analysis.h>
+#include <analysis_private.h>
 
 #include "c55x_analysis.h"
 #include "../tms320c55x_insn.h"
@@ -2606,10 +2607,15 @@ const C55ArchDesc c55x_arch_desc = {
  * instruction jumps back to the start while the counter is not zero.
  */
 typedef struct {
+	ut64 repeat; ///< address of the repeat instruction
 	ut64 start; ///< address of the first repeated instruction
 	ut64 last; ///< address of the last repeated instruction
 	const char *counter; ///< register with the repetitions left (brc0, brc1 or rptc)
 	bool companion; ///< \ref last is the "||" companion of the last instruction
+	bool has_outer; ///< an outer block ends at the same instruction: it repeats once this one is done
+	ut64 outer_repeat; ///< address of the repeat instruction of the outer block
+	ut64 outer_start; ///< address of the first instruction of the outer block
+	const char *outer_counter; ///< register with the repetitions left of the outer block
 } C55xRepeat;
 
 /**
@@ -2622,7 +2628,30 @@ typedef struct {
 } C55xNesting;
 
 /**
+ * \brief A block of level 0 being recorded, which makes the recorded blocks
+ * inside it blocks of level 1
+ */
+typedef struct {
+	HtUP *repeats; ///< the recorded blocks
+	ut64 repeat; ///< address of its repeat instruction
+	ut64 start; ///< address of its first instruction
+	ut64 last; ///< address of its last instruction
+} C55xOuter;
+
+/**
+ * \brief Whether the block from \p start to \p last strictly contains the
+ * block of \p n
+ */
+static bool block_contains(ut64 start, ut64 last, RZ_NONNULL const C55xNesting *n) {
+	return start <= n->start && n->last <= last && (start != n->start || last != n->last);
+}
+
+/**
  * \brief Checks whether a recorded block repeat contains the block of \p user
+ *
+ * The outer block of two blocks that end at the same instruction is recorded
+ * only with the inner one, so it is checked too.
+ *
  * \param user The C55xNesting being checked
  * \param key The address of the last instruction of \p value
  * \param value The recorded C55xRepeat
@@ -2631,7 +2660,10 @@ typedef struct {
 static bool repeat_contains(RZ_NONNULL void *user, const ut64 key, RZ_NONNULL const void *value) {
 	C55xNesting *n = user;
 	const C55xRepeat *r = value;
-	if (!r->companion && r->counter[0] == 'b' && r->start <= n->start && n->last <= r->last && (r->start != n->start || r->last != n->last)) {
+	if (r->companion || r->counter[0] != 'b') {
+		return true;
+	}
+	if (block_contains(r->start, r->last, n) || (r->has_outer && block_contains(r->outer_start, r->last, n))) {
 		n->nested = true;
 		return false;
 	}
@@ -2639,65 +2671,191 @@ static bool repeat_contains(RZ_NONNULL void *user, const ut64 key, RZ_NONNULL co
 }
 
 /**
+ * \brief Makes a recorded block repeat inside the block of level 0 of \p user
+ * a block of level 1, which counts with brc1
+ *
+ * The inner block can be decoded before the outer one: it was recorded as a
+ * block of level 0 then. The blocks are properly nested, so a block whose
+ * first instruction is inside the outer block is inside it (also the "||"
+ * companion records, whose last address is after the one of their block).
+ *
+ * \param user The C55xOuter being recorded
+ * \param key The address of the last instruction of \p value
+ * \param value The recorded C55xRepeat
+ * \return true, to check all of them
+ */
+static bool repeat_nest(RZ_NONNULL void *user, const ut64 key, RZ_NONNULL const void *value) {
+	const C55xOuter *o = user;
+	const C55xRepeat *r = value;
+	if (r->counter[0] != 'b' || r->repeat == o->repeat || r->start <= o->start || r->start > o->last) {
+		return true;
+	}
+	// the same record, without the const of the iteration
+	C55xRepeat *inner = ht_up_find(o->repeats, key, NULL);
+	if (inner) {
+		inner->counter = "brc1";
+	}
+	return true;
+}
+
+/**
+ * \brief The block repeated by a repeat instruction
+ * \param ci The decoded instruction
+ * \param addr Its address
+ * \param start Set to the address of the first repeated instruction
+ * \param last Set to the address of the last repeated instruction
+ * \return false when \p ci is not a repeat instruction (rptb, rptblocal or rpt)
+ */
+static bool c55x_repeat_block(RZ_NONNULL const C55Insn *ci, ut64 addr, RZ_NONNULL RZ_OUT ut64 *start, RZ_NONNULL RZ_OUT ut64 *last) {
+	// the repeated instructions follow the "||" companion of the repeat
+	*start = addr + ci->size + ci->companion_size;
+	switch (ci->id) {
+	case TMS320C55_INS_RPTB:
+	case TMS320C55_INS_RPTBLOCAL:
+		if (ci->n_ops < 1 || ci->ops[0].kind != C55_OP_IMM) {
+			return false;
+		}
+		// the offset counts from the start to the last instruction of the block
+		*last = *start + ci->ops[0].imm;
+		return true;
+	case TMS320C55_INS_RPT:
+		// the next instruction runs the operand + 1 times
+		if (ci->n_ops < 1 || (ci->ops[0].kind != C55_OP_IMM && ci->ops[0].kind != C55_OP_REG)) {
+			return false;
+		}
+		*last = *start;
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * \brief Decodes an instruction and the size of its "||" companion
+ * \param buf The bytes of the instruction, with the next one when available
+ * \param len The size of \p buf
+ * \param ci Set to the decoded instruction
+ * \return false when \p buf is not an instruction
+ */
+static bool c55x_decode(RZ_NONNULL const ut8 *buf, int len, RZ_NONNULL RZ_OUT C55Insn *ci) {
+	if (!c55_decode(&c55x_arch_desc, buf, len, ci)) {
+		return false;
+	}
+	C55Insn next;
+	if (ci->size < len && c55_decode(&c55x_arch_desc, buf + ci->size, len - ci->size, &next) && next.parallel) {
+		ci->companion_size = next.size;
+	}
+	return true;
+}
+
+/**
+ * \brief Whether the memory still holds at \p repeat the instruction that
+ * repeats the block starting at \p start
+ *
+ * The blocks are recorded while the instructions are decoded and kept across
+ * analyses: the bytes may have changed since (another file, a write) or a
+ * repeat may have been decoded from data.
+ *
+ * \param analysis The analysis, whose io is read; NULL when there is none
+ * \param repeat The address of the repeat instruction
+ * \param start The address of the first instruction of its block
+ * \return false when the instruction is not there; true also when the memory
+ * cannot be read, since nothing contradicts the block
+ */
+static bool c55x_repeat_holds(RZ_NULLABLE RzAnalysis *analysis, ut64 repeat, ut64 start) {
+	if (!analysis || !analysis->iob.io || !analysis->iob.read_at) {
+		return true;
+	}
+	ut8 buf[16];
+	if (!analysis->iob.read_at(analysis->iob.io, repeat, buf, sizeof(buf))) {
+		return true;
+	}
+	C55Insn ci;
+	ut64 block_start = 0;
+	ut64 block_last = 0;
+	return c55x_decode(buf, sizeof(buf), &ci) && c55x_repeat_block(&ci, repeat, &block_start, &block_last) &&
+		block_start == start;
+}
+
+/**
  * \brief Records the block repeated by rptb / rptblocal / rpt and returns the
  * effect of the instruction itself
+ *
+ * When two blocks end at the same instruction, the record of the inner one
+ * keeps the outer one, which repeats once the inner one is done.
+ *
  * \param repeats The repeated blocks, by the address of their last instruction
  * \param ci The decoded repeat instruction
  * \param addr Its address
  * \return The effect, or NULL when \p ci is not a repeat instruction
  */
 static RZ_OWN RzILOpEffect *c55x_repeat(RZ_NONNULL HtUP *repeats, RZ_NONNULL const C55Insn *ci, ut64 addr) {
-	// the repeated instructions follow the "||" companion of the repeat
-	ut64 start = addr + ci->size + ci->companion_size;
-	ut64 last = start;
+	ut64 start = 0;
+	ut64 last = 0;
+	if (!c55x_repeat_block(ci, addr, &start, &last)) {
+		return NULL;
+	}
 	const char *counter = NULL;
 	RzILOpEffect *effect = NULL;
-	switch (ci->id) {
-	case TMS320C55_INS_RPTB:
-	case TMS320C55_INS_RPTBLOCAL: {
-		if (ci->n_ops < 1 || ci->ops[0].kind != C55_OP_IMM) {
-			return NULL;
-		}
-		// the offset counts from the start to the last instruction of the block
-		last = start + ci->ops[0].imm;
-		// a block inside another one uses the level 1 registers: its counter
-		// is reloaded from brs1 each time the block starts
-		C55xNesting nesting = { start, last, false };
-		ht_up_foreach(repeats, repeat_contains, &nesting);
-		counter = nesting.nested ? "brc1" : "brc0";
-		effect = nesting.nested ? SETG("brc1", VARG("brs1")) : NOP();
-		break;
-	}
-	case TMS320C55_INS_RPT: {
-		// the next instruction runs the operand + 1 times
-		if (ci->n_ops < 1) {
-			return NULL;
-		}
+	if (ci->id == TMS320C55_INS_RPT) {
 		counter = "rptc";
 		RzILOpPure *count = NULL;
 		if (ci->ops[0].kind == C55_OP_IMM) {
 			count = UN(16, ci->ops[0].imm & 0xffff);
-		} else if (ci->ops[0].kind == C55_OP_REG) {
+		} else {
 			count = VARG("csr");
 		}
-		if (!count) {
-			return NULL;
-		}
 		effect = SETG("rptc", count);
-		break;
-	}
-	default:
-		return NULL;
+	} else {
+		// a block inside another one uses the level 1 registers: its counter
+		// is reloaded from brs1 each time the block starts
+		C55xNesting nesting = { start, last, false };
+		ht_up_foreach(repeats, repeat_contains, &nesting);
+		if (nesting.nested) {
+			counter = "brc1";
+			effect = SETG("brc1", VARG("brs1"));
+		} else {
+			counter = "brc0";
+			effect = NOP();
+			C55xOuter outer = { repeats, addr, start, last };
+			ht_up_foreach(repeats, repeat_nest, &outer);
+		}
 	}
 	C55xRepeat *repeat = RZ_NEW0(C55xRepeat);
 	if (!repeat) {
 		rz_il_op_effect_free(effect);
 		return NULL;
 	}
+	repeat->repeat = addr;
 	repeat->start = start;
 	repeat->last = last;
 	repeat->counter = counter;
-	ht_up_update(repeats, last, repeat);
+	const C55xRepeat *old = ht_up_find(repeats, last, NULL);
+	if (old && !old->companion && old->counter[0] == 'b' && counter[0] == 'b') {
+		if (old->repeat == addr) {
+			// decoded again: the outer block stays
+			repeat->has_outer = old->has_outer;
+			repeat->outer_repeat = old->outer_repeat;
+			repeat->outer_start = old->outer_start;
+			repeat->outer_counter = old->outer_counter;
+		} else if (old->start < start) {
+			// the recorded block contains this one
+			repeat->has_outer = true;
+			repeat->outer_repeat = old->repeat;
+			repeat->outer_start = old->start;
+			repeat->outer_counter = old->counter;
+		} else {
+			// this block contains the recorded one, which stays the inner one
+			*repeat = *old;
+			repeat->has_outer = true;
+			repeat->outer_repeat = addr;
+			repeat->outer_start = start;
+			repeat->outer_counter = counter;
+		}
+	}
+	if (!ht_up_update(repeats, last, repeat)) {
+		free(repeat);
+	}
 	return effect;
 }
 
@@ -2729,24 +2887,78 @@ static void c55x_repeat_end(RZ_NONNULL const C55xRepeat *repeat, RZ_NONNULL cons
 	if (!op->il_op) {
 		return;
 	}
+	RzILOpEffect *outer = NULL;
+	if (repeat->has_outer) {
+		const char *oc = repeat->outer_counter;
+		outer = BRANCH(NON_ZERO(VARG(oc)),
+			SEQ2(SETG(oc, SUB(VARG(oc), UN(16, 1))), JMP(UN(24, repeat->outer_start))),
+			NOP());
+	} else {
+		outer = NOP();
+	}
 	const char *counter = repeat->counter;
 	RzILOpEffect *again = BRANCH(NON_ZERO(VARG(counter)),
 		SEQ2(SETG(counter, SUB(VARG(counter), UN(16, 1))), JMP(UN(24, repeat->start))),
-		NOP());
+		outer);
 	op->il_op = SEQ2(op->il_op, again);
 }
 
 /**
  * \brief A write to BRC1 writes also BRS1, which reloads BRC1 when a nested
  * block repeat starts
+ *
+ * The write can be anywhere in the effect: i.e. in a sequence with the
+ * post-modification of an address register (mov *ar1+, brc1) or in a branch.
+ *
  * \param il The effect of the instruction
- * \return The effect with the write of BRS1
+ * \return The effect with the write of BRS1 after each write of BRC1
  */
 static RZ_OWN RzILOpEffect *c55x_brs1(RZ_NULLABLE RZ_OWN RzILOpEffect *il) {
-	if (!il || il->code != RZ_IL_OP_SET || il->op.set.is_local || strcmp(il->op.set.v, "brc1")) {
+	if (!il) {
+		return NULL;
+	}
+	switch (il->code) {
+	case RZ_IL_OP_SEQ:
+		il->op.seq.x = c55x_brs1(il->op.seq.x);
+		il->op.seq.y = c55x_brs1(il->op.seq.y);
+		return il;
+	case RZ_IL_OP_BRANCH:
+		il->op.branch.true_eff = c55x_brs1(il->op.branch.true_eff);
+		il->op.branch.false_eff = c55x_brs1(il->op.branch.false_eff);
+		return il;
+	case RZ_IL_OP_SET:
+		if (il->op.set.is_local || strcmp(il->op.set.v, "brc1")) {
+			return il;
+		}
+		return SEQ2(il, SETG("brs1", VARG("brc1")));
+	default:
 		return il;
 	}
-	return SEQ2(il, SETG("brs1", VARG("brc1")));
+}
+
+/**
+ * \brief Records the block of a repeat instruction and lifts the instruction
+ * \param repeats The repeated blocks, by the address of their last instruction,
+ * NULL to leave the repeats unlifted
+ * \param ci The decoded instruction
+ * \param addr Its address
+ * \param il False when only the repeat is recorded, without the effect
+ * \return The effect of the instruction, NULL when \p il is false or on failure
+ */
+static RZ_OWN RzILOpEffect *c55x_lift(RZ_NULLABLE HtUP *repeats, RZ_NONNULL const C55Insn *ci, ut64 addr, bool il) {
+	RzILOpEffect *repeat = NULL;
+	if (repeats) {
+		// recorded also without the effect: the next instructions need the block
+		repeat = c55x_repeat(repeats, ci, addr);
+	}
+	if (!il) {
+		rz_il_op_effect_free(repeat);
+		return NULL;
+	}
+	if (repeat) {
+		return repeat;
+	}
+	return c55x_brs1(c55_lift(&c55x_arch_desc, ci, addr));
 }
 
 #include <rz_il/rz_il_opbuilder_end.h>
@@ -2780,19 +2992,15 @@ int tms320_c55x_op_byte(RZ_NULLABLE RzAnalysis *analysis, RZ_NULLABLE RzAnalysis
 	 * the RzIL lift are both derived from that one decoded C55Insn. Anything the
 	 * engine does not decode is reported as an illegal instruction. */
 	C55Insn ci;
-	if (c55_decode(&c55x_arch_desc, buf, len, &ci)) {
-		C55Insn next;
-		if (ci.size < len && c55_decode(&c55x_arch_desc, buf + ci.size, len - ci.size, &next) && next.parallel) {
-			ci.companion_size = next.size;
-		}
+	if (c55x_decode(buf, len, &ci)) {
 		c55_fill_analysis(&c55x_arch_desc, &ci, op);
-		RzILOpEffect *repeat_il = repeats ? c55x_repeat(repeats, &ci, addr) : NULL;
-		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			op->il_op = repeat_il ? repeat_il : c55x_brs1(c55_lift(&c55x_arch_desc, &ci, op->addr));
-		} else {
-			rz_il_op_effect_free(repeat_il);
-		}
+		op->il_op = c55x_lift(repeats, &ci, addr, mask & RZ_ANALYSIS_OP_MASK_IL);
 		const C55xRepeat *repeat = repeats ? ht_up_find(repeats, addr, NULL) : NULL;
+		if (repeat && (!c55x_repeat_holds(analysis, repeat->repeat, repeat->start) || (repeat->has_outer && !c55x_repeat_holds(analysis, repeat->outer_repeat, repeat->outer_start)))) {
+			// the block is stale
+			ht_up_delete(repeats, addr);
+			repeat = NULL;
+		}
 		if (repeat && ci.companion_size) {
 			// the "||" companion still belongs to the block: it jumps back
 			C55xRepeat *companion = RZ_NEW(C55xRepeat);
@@ -2800,7 +3008,9 @@ int tms320_c55x_op_byte(RZ_NULLABLE RzAnalysis *analysis, RZ_NULLABLE RzAnalysis
 				*companion = *repeat;
 				companion->last = addr + ci.size;
 				companion->companion = true;
-				ht_up_update(repeats, companion->last, companion);
+				if (!ht_up_update(repeats, companion->last, companion)) {
+					free(companion);
+				}
 			}
 		} else if (repeat) {
 			c55x_repeat_end(repeat, &ci, op);

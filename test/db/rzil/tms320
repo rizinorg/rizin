@@ -325,6 +325,42 @@ t0 = 0x0001
 EOF
 RUN
 
+NAME=C55x RzIL VM: a 32-bit access steps the pointer by two words
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=tms320
+e cfg.bigendian=true
+e analysis.cpu=c55x
+wx ed6308ed7918ed6528a479 @ 0
+wx 111122223333444455556666 @ 0x200
+aezi
+aezv xar3 0x100
+aezs 1
+ar ac0
+ar xar3
+aezs 1
+ar ac1
+ar xar3
+aezs 1
+ar ac2
+ar xar3
+aezs 1
+ar t0
+ar xar3
+EOF
+EXPECT=<<EOF
+xar3 = 0x100
+ac0 = 0x0011112222
+xar3 = 0x000102
+ac1 = 0x0055556666
+xar3 = 0x000104
+ac2 = 0x0055556666
+xar3 = 0x000102
+t0 = 0x4444
+xar3 = 0x000103
+EOF
+RUN
+
 NAME=C54x RzIL VM: register, immediate, memory execute
 FILE=malloc://0x200
 CMDS=<<EOF
@@ -4509,14 +4545,14 @@ aoi 1 @ 0x84ec~0x808a?
 EOF
 EXPECT=<<EOF
 0x000084ec      [a0]  ldw .d2 *+b5[0x1],b7
-0x000084f0      ||    [a0] b .s1 sym._C_L18
+0x000084f0      ||    [a0] b .s1 loc._C_L18
 0x000084f4      [a0]  b .s1 sym.c_strlen
 ;-- c_strlen:
 0x00008084      ldb   .d1 *a4,a0
 0x00008086      mvk   .l1 0x0,a3
 0x00008088      nop   3
 0x0000808a      [a0]  mvk .l2 0x1,b0
-0x0000808c      ||    [!a0] bnop .s1 sym._C_L8,0x5
+0x0000808c      ||    [!a0] bnop .s1 loc._C_L8,0x5
 1
 0
 EOF

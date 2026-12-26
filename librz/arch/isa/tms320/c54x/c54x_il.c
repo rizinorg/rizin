@@ -646,14 +646,20 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			// memory-mapped register = Smem/MMR
 			c54x_lift_operand(&mmr);
 			RzILOpPure *v = c55_read(a, op[0]);
-			RzILOpEffect *core = v ? c55_write(a, &mmr, v) : NULL;
+			RzILOpEffect *core = NULL;
+			if (v) {
+				core = c55_write(a, &mmr, v);
+			}
 			return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
 		}
 		if (src_abs && c54x_mmr_operand(&mmr, (ut16)op[0]->imm)) {
 			// Smem/MMR = memory-mapped register
 			c54x_lift_operand(&mmr);
 			RzILOpPure *v = c55_read(a, &mmr);
-			RzILOpEffect *core = v ? c55_write(a, op[1], v) : NULL;
+			RzILOpEffect *core = NULL;
+			if (v) {
+				core = c55_write(a, op[1], v);
+			}
 			return c54x_seq_post(core, c55_post_effect(a, op[1]), NULL);
 		}
 		if (dst_abs) {
@@ -993,7 +999,10 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		// for a zero shift (the compiler uses sftl src, 0 to clear them).
 		const ut64 low = 0xffffffffULL;
 		RzILOpPure *res = c54x_apply_shift(LOGAND(VARG(s), UN(40, low)), op[1], false);
-		return SETG(dv, op[1]->sh_left && op[1]->shamt ? LOGAND(res, UN(40, low)) : res);
+		if (op[1]->sh_left && op[1]->shamt) {
+			res = LOGAND(res, UN(40, low));
+		}
+		return SETG(dv, res);
 	}
 
 	// normalize: shift src left by the (signed) exponent in T

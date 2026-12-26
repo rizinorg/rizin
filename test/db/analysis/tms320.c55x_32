@@ -10,6 +10,25 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=c55x analysis: the || companion of a conditional branch is in the block of the branch
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tms320
+e analysis.cpu=c55x
+wx 61643d183c2922844a013d3a204804 @ 0
+af @ 0
+afb @ 0
+ao 1 @ 0~^delay
+EOF
+EXPECT=<<EOF
+0x00000000 0x00000004 00:0000 4 j 0x00000006 f 0x00000004
+0x00000004 0x00000006 00:0000 2 j 0x00000006
+0x00000006 0x0000000c 00:0000 6 j 0x0000000d
+0x0000000d 0x0000000f 00:0000 2
+delay: 1
+EOF
+RUN
+
 NAME=c55x analysis: opcode classification (batched)
 FILE=malloc://64
 CMDS=<<EOF
@@ -236,6 +255,22 @@ ao 1 @ 0~^stackptr
 wx 3a @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^stackptr
+wx 0e00040e00012020 @ 0x28
+wx 0e00040e00012020 @ 0x30
+wx 0e00040e00002020 @ 0x38
+aoi 1 @ 0x2b
+aoi 1 @ 0x28
+aoi 1 @ 0x2b
+aoi 1 @ 0x2f
+aoi 1 @ 0x30
+aoi 1 @ 0x33
+aoi 1 @ 0x33
+aoi 1 @ 0x37
+aoi 1 @ 0x3b
+aoi 1 @ 0x38
+aoi 1 @ 0x3b
+aoi 1 @ 0x3e
+aoi 1 @ 0x3f
 EOF
 EXPECT=<<EOF
 type: nop
@@ -365,6 +400,19 @@ type: push
 stackptr: 1
 type: pop
 stackptr: -1
+0x2b nop
+0x28 nop
+0x2b (set brc1 (var brs1))
+0x2f (seq nop (branch (! (is_zero (var brc1))) (seq (set brc1 (- (var brc1) (bv 16 0x1))) (jmp (bv 24 0x2e))) (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x2b))) nop)))
+0x30 nop
+0x33 (set brc1 (var brs1))
+0x33 (set brc1 (var brs1))
+0x37 (seq nop (branch (! (is_zero (var brc1))) (seq (set brc1 (- (var brc1) (bv 16 0x1))) (jmp (bv 24 0x36))) (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x33))) nop)))
+0x3b nop
+0x38 nop
+0x3b (set brc1 (var brs1))
+0x3e (seq nop (branch (! (is_zero (var brc1))) (seq (set brc1 (- (var brc1) (bv 16 0x1))) (jmp (bv 24 0x3e))) nop))
+0x3f (seq nop (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x3b))) nop))
 EOF
 RUN
 

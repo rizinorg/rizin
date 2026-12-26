@@ -327,7 +327,13 @@ static void add_constructors(ELFOBJ *bin, RzPVector /*<RzBinAddr *>*/ *result) {
 	}
 }
 
-static void add_entry_offset(ELFOBJ *bin, RzPVector /*<RzBinAddr *>*/ *result) {
+/**
+ * \brief Adds the entry point of e_entry (scaled to bytes on the machines
+ * that count it in words)
+ * \param bin The ELF object
+ * \param result The entry points
+ */
+static void add_entry_offset(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RZ_INOUT RzPVector /*<RzBinAddr *>*/ *result) {
 	ut64 paddr = Elf_(rz_bin_elf_get_entry_offset)(bin);
 	if (paddr == UT64_MAX) {
 		return;
@@ -341,7 +347,7 @@ static void add_entry_offset(ELFOBJ *bin, RzPVector /*<RzBinAddr *>*/ *result) {
 	tmp->hpaddr = E_ENTRYPOINT_OFFSET;
 	tmp->hvaddr = bin->baddr + tmp->hpaddr;
 
-	ut64 e_entry = (ut64)bin->ehdr.e_entry;
+	ut64 e_entry = (ut64)bin->ehdr.e_entry * Elf_(rz_bin_elf_addr_scale)(bin);
 	if (Elf_(rz_bin_elf_is_arm_binary_supporting_thumb)(bin) && Elf_(rz_bin_elf_is_thumb_addr)(e_entry)) {
 		Elf_(rz_bin_elf_fix_arm_thumb_addr)(&e_entry);
 	}
@@ -520,7 +526,15 @@ static ut32 section_perms_from_flags(ut32 flags) {
 	return r;
 }
 
-static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size) {
+/**
+ * \brief Creates the maps of the file, before the patching of the relocations:
+ * the loaded segments, else the sections. On the Harvard machines the data maps
+ * come first, so that the program ones are above them.
+ * \param elf_obj The ELF object
+ * \param size The size of the file
+ * \return The maps, or NULL on failure
+ */
+static RZ_OWN RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(RZ_NULLABLE void *elf_obj, size_t size) {
 	struct Elf_(rz_bin_elf_obj_t) *obj = elf_obj;
 	if (!obj) {
 		return NULL;
@@ -533,7 +547,9 @@ static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size
 	if (Elf_(rz_bin_elf_has_segments)(obj)) {
 		ut64 core_sp = Elf_(rz_bin_elf_get_sp_val)(obj);
 		int n = 0;
-		// the data memory of the Harvard machines goes first, so that their program memory is mapped over it
+		// The data memory of the Harvard machines goes first, so that their program memory is mapped over it:
+		// the Microchip PIC, and the TI C2000, whose linker can place data (e.g. its .stack at 0) at the same
+		// addresses of the code in the separate program space.
 		size_t data_maps = 0;
 
 		RzBinElfSegment *iter;
@@ -570,7 +586,8 @@ static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size
 			if (iter->is_program) {
 				map->perm = RZ_PERM_RX;
 				rz_pvector_push(ret, map);
-			} else if (obj->ehdr.e_machine == EM_MCHP_PIC) {
+			} else if (obj->ehdr.e_machine == EM_MCHP_PIC ||
+				(obj->ehdr.e_machine == EM_TI_C2000 && !(iter->data.p_flags & PF_X))) {
 				rz_pvector_insert(ret, data_maps++, map);
 			} else {
 				rz_pvector_push(ret, map);

@@ -378,6 +378,18 @@ static RZ_OWN RzILOpBool *c55_arms(void) {
 }
 
 /**
+ * \brief Returns the step of the pointer of *arN+, *arN-, *+arN and *-arN, in address units
+ *
+ * A 32-bit access moves the pointer over both words (SPRU371F 6.5.3, SPRU131G 5.5).
+ *
+ * \param m Memory operand
+ * \return 2 for a 32-bit access, 1 otherwise
+ */
+static ut64 c55_modify_step(RZ_NONNULL const C55Operand *m) {
+	return m->access == 32 ? 2 : 1;
+}
+
+/**
  * \brief Computes the effective address of a generic memory operand in address
  * units (data words on the word-addressed DSPs), before the conversion to the
  * byte address used by the RzIL memory.
@@ -430,9 +442,9 @@ static RZ_OWN RzILOpPure *c55_unit_ea(RZ_NONNULL const C55ArchDesc *a, RZ_NONNUL
 				ea = ADD(ea, SIGNED(aw, idx));
 			}
 		} else if (m->amode == C55_AM_PREINC) {
-			ea = ADD(ea, UN(aw, 1)); // *+arN: the address is the incremented pointer
+			ea = ADD(ea, UN(aw, c55_modify_step(m))); // *+arN: the address is the incremented pointer
 		} else if (m->amode == C55_AM_PREDEC) {
-			ea = SUB(ea, UN(aw, 1)); // *-arN: the address is the decremented pointer
+			ea = SUB(ea, UN(aw, c55_modify_step(m))); // *-arN: the address is the decremented pointer
 		}
 		if (m->arms_k) {
 			RzILOpPure *arms = c55_reg_var(a, m->reg);
@@ -588,20 +600,24 @@ RZ_OWN RzILOpEffect *c55_post_effect(RZ_NULLABLE const C55ArchDesc *a, RZ_NULLAB
 	switch (m->amode) {
 	case C55_AM_POSTINC:
 	case C55_AM_PREINC:
-		effect = SETG(ri->il_var, ADD(VARG(ri->il_var), UN(pw, 1)));
+		effect = SETG(ri->il_var, ADD(VARG(ri->il_var), UN(pw, c55_modify_step(m))));
 		break;
 	case C55_AM_POSTDEC:
 	case C55_AM_PREDEC:
-		effect = SETG(ri->il_var, SUB(VARG(ri->il_var), UN(pw, 1)));
+		effect = SETG(ri->il_var, SUB(VARG(ri->il_var), UN(pw, c55_modify_step(m))));
 		break;
 	case C55_AM_POSTADD: {
 		RzILOpPure *idx = c55_reg_var(a, m->index);
-		effect = idx ? SETG(ri->il_var, ADD(VARG(ri->il_var), SIGNED(pw, idx))) : NULL;
+		if (idx) {
+			effect = SETG(ri->il_var, ADD(VARG(ri->il_var), SIGNED(pw, idx)));
+		}
 		break;
 	}
 	case C55_AM_POSTSUB: {
 		RzILOpPure *idx = c55_reg_var(a, m->index);
-		effect = idx ? SETG(ri->il_var, SUB(VARG(ri->il_var), SIGNED(pw, idx))) : NULL;
+		if (idx) {
+			effect = SETG(ri->il_var, SUB(VARG(ri->il_var), SIGNED(pw, idx)));
+		}
 		break;
 	}
 	case C55_AM_CONST_IDX_PRE:
@@ -612,7 +628,10 @@ RZ_OWN RzILOpEffect *c55_post_effect(RZ_NULLABLE const C55ArchDesc *a, RZ_NULLAB
 		return NULL;
 	}
 	// *ARn(short(#k)) does not modify the pointer
-	return effect && m->arms_k ? BRANCH(c55_arms(), NOP(), effect) : effect;
+	if (!effect || !m->arms_k) {
+		return effect;
+	}
+	return BRANCH(c55_arms(), NOP(), effect);
 }
 
 // ---------------------------------------------------------------------------
@@ -906,11 +925,15 @@ void c55_fill_analysis(const C55ArchDesc *a, const C55Insn *insn, RzAnalysisOp *
 	switch (op->type & RZ_ANALYSIS_OP_TYPE_MASK) {
 	case RZ_ANALYSIS_OP_TYPE_JMP:
 	case RZ_ANALYSIS_OP_TYPE_UJMP:
+	case RZ_ANALYSIS_OP_TYPE_CJMP:
 	case RZ_ANALYSIS_OP_TYPE_CALL:
 	case RZ_ANALYSIS_OP_TYPE_UCALL:
+	case RZ_ANALYSIS_OP_TYPE_CCALL:
 	case RZ_ANALYSIS_OP_TYPE_RET:
+	case RZ_ANALYSIS_OP_TYPE_CRET:
 		if (insn->companion_size) {
-			// the "||" companion executes with the transfer, like a delay slot
+			// the "||" companion executes whether the transfer is taken or not,
+			// like a delay slot: otherwise no basic block would hold it
 			op->delay = 1;
 		}
 		break;
@@ -1402,14 +1425,21 @@ static RZ_OWN RzILOpEffect *c55_lift_bfxtr(RZ_NONNULL const C55ArchDesc *a, RZ_N
 			v = SHIFTL0(v, UN(8, out - bit));
 		}
 		v = LOGAND(v, UN(16, ((1u << len) - 1) << out));
-		res = res ? LOGOR(res, v) : v;
+		if (res) {
+			res = LOGOR(res, v);
+		} else {
+			res = v;
+		}
 		out += len;
 		bit += len;
 	}
 	if (!res) {
 		res = UN(16, 0);
 	}
-	return SETG(di->il_var, di->width == 16 ? res : UNSIGNED(di->width, res));
+	if (di->width != 16) {
+		res = UNSIGNED(di->width, res);
+	}
+	return SETG(di->il_var, res);
 }
 
 RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
@@ -1933,9 +1963,14 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 			// source and the immediate are zero-extended (SWPU104 6.6.1), i.e.
 			// the result is the zero extension of the 16-bit operation.
 			RzILOpPure *iv = UN(xi->width, (ut64)(imm->imm & 0xffff));
-			RzILOpPure *r = insn->lop == C55_LOP_ANDK ? LOGAND(VARG(xi->il_var), iv)
-				: insn->lop == C55_LOP_ORK        ? LOGOR(VARG(xi->il_var), iv)
-								  : LOGXOR(VARG(xi->il_var), iv);
+			RzILOpPure *r = NULL;
+			if (insn->lop == C55_LOP_ANDK) {
+				r = LOGAND(VARG(xi->il_var), iv);
+			} else if (insn->lop == C55_LOP_ORK) {
+				r = LOGOR(VARG(xi->il_var), iv);
+			} else {
+				r = LOGXOR(VARG(xi->il_var), iv);
+			}
 			return SETG(yi->il_var, UNSIGNED(yi->width, r));
 		}
 		if (bitwise && yi->width < xi->width) {
@@ -2703,7 +2738,10 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 			}
 			RzILOpEffect *set = SETG(dri->il_var, CAST(dri->width, IL_FALSE, ea));
 			RzILOpEffect *post = c55_post_effect(a, &m);
-			return post ? SEQ2(set, post) : set;
+			if (!post) {
+				return set;
+			}
+			return SEQ2(set, post);
 		}
 		RzILOpEffect *acc = NULL;
 		for (ut8 i = 0; i < insn->n_ops; i++) {

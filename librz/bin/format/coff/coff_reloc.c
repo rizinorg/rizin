@@ -6,7 +6,7 @@
 #include <rz_util/ht_uu.h>
 
 /// base vaddr where to map the artificial reloc target vfile
-RZ_API ut64 rz_coff_get_reloc_targets_map_base(struct rz_bin_coff_obj *obj) {
+RZ_IPI ut64 rz_coff_get_reloc_targets_map_base(struct rz_bin_coff_obj *obj) {
 	rz_return_val_if_fail(obj, 0);
 	if (obj->reloc_targets_map_base_calculated) {
 		return obj->reloc_targets_map_base;
@@ -32,7 +32,7 @@ RZ_API ut64 rz_coff_get_reloc_targets_map_base(struct rz_bin_coff_obj *obj) {
 	return obj->reloc_targets_map_base;
 }
 
-RZ_API ut64 rz_coff_import_index_addr(struct rz_bin_coff_obj *obj, ut64 imp_index) {
+RZ_IPI ut64 rz_coff_import_index_addr(struct rz_bin_coff_obj *obj, ut64 imp_index) {
 	return rz_coff_get_reloc_targets_map_base(obj) + imp_index * RZ_COFF_RELOC_TARGET_SIZE;
 }
 
@@ -444,7 +444,7 @@ void get_relocs_pvector_cb(RZ_BORROW RzBinReloc *reloc, ut8 *patch_buf, size_t p
 	rz_pvector_push(r, reloc_copy);
 }
 
-RZ_API RzPVector /*<RzBinReloc *>*/ *rz_coff_get_relocs(struct rz_bin_coff_obj *bin) {
+RZ_IPI RzPVector /*<RzBinReloc *>*/ *rz_coff_get_relocs(struct rz_bin_coff_obj *bin) {
 	rz_return_val_if_fail(bin, NULL);
 	RzPVector *r = rz_pvector_new(free);
 	if (!r) {
@@ -455,7 +455,7 @@ RZ_API RzPVector /*<RzBinReloc *>*/ *rz_coff_get_relocs(struct rz_bin_coff_obj *
 }
 
 /// size of the artificial reloc target vfile
-RZ_API ut64 rz_coff_get_reloc_targets_vfile_size(struct rz_bin_coff_obj *obj) {
+RZ_IPI ut64 rz_coff_get_reloc_targets_vfile_size(struct rz_bin_coff_obj *obj) {
 	rz_return_val_if_fail(obj, 0);
 	ut64 count = obj->imp_index ? ht_uu_size(obj->imp_index) : 0;
 	return count * RZ_COFF_RELOC_TARGET_SIZE;
@@ -468,7 +468,7 @@ static void patch_reloc_cb(RZ_BORROW RzBinReloc *reloc, ut8 *patch_buf, size_t p
 	}
 }
 
-RZ_API RZ_BORROW RzBuffer *rz_coff_get_patched_buf(struct rz_bin_coff_obj *bin) {
+RZ_IPI RZ_BORROW RzBuffer *rz_coff_get_patched_buf(struct rz_bin_coff_obj *bin) {
 	rz_return_val_if_fail(bin, NULL);
 	if (bin->buf_patched) {
 		return bin->buf_patched;

@@ -163,17 +163,26 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=TI COFF v2: c28x target_id 0x009d -> cpu c28x
+NAME=TI COFF v2: c28x target_id 0x009d -> cpu c28x, entry in words, .text above .stack
 FILE=bins/tms320/emulateme_nostd.ccsv5.c28x.ticoff2.dbg.coff
 CMDS=<<EOF
 iI~^arch
 iI~^cpu
 iI~^bintype
+ieq
+oml. @ entry0
+aa
+afl~entry0,main
 EOF
 EXPECT=<<EOF
 arch     tms320
 cpu      c28x
 bintype  coff
+0x000001ca
+ 6 fd: 3 +0x00000326 0x00000080 - 0x000002c7 r-x fmap..text
+0x00000160    8 106          main
+0x000001ca   13 136          entry0
+0x00000252    4 50           sym.__args_main
 EOF
 RUN
 

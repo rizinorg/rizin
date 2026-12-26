@@ -81,3 +81,22 @@ EXPECT=<<EOF
 008fe0014076e001e0ff97019460
 EOF
 RUN
+
+NAME=c28x: e_entry in words, $C$ labels are not functions, code above the stack
+FILE=bins/tms320/emulateme_nostd.ccsv7.c28x.eabi.dbg.elf
+CMDS=<<EOF
+ieq
+is~L11
+oml. @ entry0
+aa
+afl~entry0,main
+EOF
+EXPECT=<<EOF
+0x000003d0
+ 32 0x00000128  0x00000174 LOCAL  NOTYPE    0     $C$L11
+ 5 fd: 3 +0x00000034 0x00000080 - 0x00000425 r-x fmap.LOAD0
+0x00000162    8 106          main
+0x0000039e    4 50           sym._args_main
+0x000003d0    2 38           entry0
+EOF
+RUN

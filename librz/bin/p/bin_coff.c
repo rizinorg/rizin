@@ -374,7 +374,47 @@ static ut32 coff_guess_perms_from_section_name(const char *section_name) {
 	return RZ_PERM_R;
 }
 
-static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
+/**
+ * \brief Creates the map of a section
+ * \param obj The COFF object
+ * \param hdr The section header
+ * \param idx The index of the section
+ * \return The map, or NULL on allocation failure
+ */
+static RZ_OWN RzBinMap *coff_map_from_section(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr, size_t idx) {
+	RzBinMap *ptr = RZ_NEW0(RzBinMap);
+	if (!ptr) {
+		return NULL;
+	}
+	const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
+	ptr->name = rz_coff_symbol_name(obj, (const ut8 *)hdr->s_name);
+	// Only loadable sections are counted in target address units; debug
+	// sections are byte streams even on a word-addressed target.
+	const ut32 scale = (hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
+	ptr->vsize = (ut64)hdr->s_size * scale;
+	// uninitialized data (.bss, .stack, ...) has no bytes in the file
+	ptr->psize = (hdr->s_flags & COFF_SCN_CNT_UNIN_DATA) && !hdr->s_scnptr ? 0 : ptr->vsize;
+	ptr->paddr = hdr->s_scnptr;
+	if (obj->scn_va) {
+		ptr->vaddr = obj->scn_va[idx];
+	}
+	ptr->perm = rz_coff_perms_from_section_flags(hdr->s_flags);
+	if (!ptr->perm) {
+		ptr->perm = coff_guess_perms_from_section_name(ptr->name);
+	}
+	if (hdr->s_nreloc) {
+		ptr->vfile_name = rz_str_dup(VFILE_NAME_PATCHED);
+	}
+	return ptr;
+}
+
+/**
+ * \brief Creates the maps of the loaded sections; on the TI targets the code
+ * ones come last, to be above the data ones of the separate data space
+ * \param bf The COFF file
+ * \return The maps, or NULL on allocation failure
+ */
+static RZ_OWN RzPVector /*<RzBinMap *>*/ *coff_maps(RZ_NONNULL RzBinFile *bf) {
 	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
 	if (!ret) {
 		return NULL;
@@ -386,8 +426,6 @@ static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
 	}
 	coff_populate_symbols(bf);
 
-	size_t i = 0;
-	CoffScnHdr *hdr;
 	// In a linked executable, non-loadable sections (DWARF/debug, build
 	// attributes, .pinit) carry s_vaddr == 0. Mapping them would place them at
 	// VA 0 and, given their size, shadow the real low-addressed loadable
@@ -396,32 +434,27 @@ static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
 	// those carrying code or initialized/uninitialized data.
 	const bool is_exec = (obj->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) != 0;
 	const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
-	rz_vector_enumerate (obj->scn_hdrs, hdr, i) {
-		if (is_exec && !(hdr->s_flags & loadable)) {
-			continue;
+	// The TI DSPs have separate program and data spaces, which the linker can
+	// fill at the same addresses (e.g. the .stack of the C28x at 0 over its
+	// .text at 0x80): the code maps come last, to be above the data ones.
+	const bool is_ti = coff_is_ti_magic(obj);
+	for (size_t pass = 0; pass < (is_ti ? 2 : 1); pass++) {
+		size_t i = 0;
+		CoffScnHdr *hdr;
+		rz_vector_enumerate (obj->scn_hdrs, hdr, i) {
+			if (is_exec && !(hdr->s_flags & loadable)) {
+				continue;
+			}
+			const bool is_code = hdr->s_flags & COFF_SCN_CNT_CODE;
+			if (is_ti && is_code != (pass == 1)) {
+				continue;
+			}
+			RzBinMap *ptr = coff_map_from_section(obj, hdr, i);
+			if (!ptr) {
+				return ret;
+			}
+			rz_pvector_push(ret, ptr);
 		}
-		RzBinMap *ptr = RZ_NEW0(RzBinMap);
-		if (!ptr) {
-			return ret;
-		}
-		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)hdr->s_name);
-		// Only loadable sections are counted in target address units; debug
-		// sections are byte streams even on a word-addressed target.
-		const ut32 scale = (hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
-		ptr->psize = (ut64)hdr->s_size * scale;
-		ptr->vsize = (ut64)hdr->s_size * scale;
-		ptr->paddr = hdr->s_scnptr;
-		if (obj->scn_va) {
-			ptr->vaddr = obj->scn_va[i];
-		}
-		ptr->perm = rz_coff_perms_from_section_flags(hdr->s_flags);
-		if (!ptr->perm) {
-			ptr->perm = coff_guess_perms_from_section_name(ptr->name);
-		}
-		if (hdr->s_nreloc) {
-			ptr->vfile_name = rz_str_dup(VFILE_NAME_PATCHED);
-		}
-		rz_pvector_push(ret, ptr);
 	}
 	ut64 rtmsz = rz_coff_get_reloc_targets_vfile_size(obj);
 	if (rtmsz) {
