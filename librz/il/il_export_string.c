@@ -108,7 +108,7 @@ static void il_op_float_rmode_string_resolve(const RzILOpArgFloatRMode *rmode, R
 #define il_op_param_1_with_rmode_arg(name, opx, v0, vr) \
 	do { \
 		if (pad < 0) { \
-			rz_strbuf_append(sb, "(" name " "); \
+			rz_strbuf_appendf(sb, "(%s ", name); \
 			il_op_float_rmode_string_resolve(&(opx).vr, sb, pad); \
 			rz_strbuf_append(sb, " "); \
 			il_op_pure_string_resolve((opx).v0, sb, pad); \
@@ -131,7 +131,7 @@ static void il_op_float_rmode_string_resolve(const RzILOpArgFloatRMode *rmode, R
 #define il_op_param_2_with_rmode_arg(name, opx, sort0, v0, sort1, v1, vr) \
 	do { \
 		if (pad < 0) { \
-			rz_strbuf_append(sb, "(" name " "); \
+			rz_strbuf_appendf(sb, "(%s ", name); \
 			il_op_float_rmode_string_resolve(&(opx).vr, sb, pad); \
 			rz_strbuf_append(sb, " "); \
 			il_op_##sort0##_string_resolve((opx).v0, sb, pad); \
@@ -648,6 +648,18 @@ static void il_opdmp_fcompound(RzILOpPure *op, RzStrBuf *sb, int pad) {
 	il_op_param_2_with_rmode_arg("fcompound", op->op.fcompound, pure, f, pure, n, rmode);
 }
 
+/// Dumps an operation with a rounding mode and one float operand under the name of its opcode
+static void il_opdmp_float_alg_unop(RzILOpPure *op, RzStrBuf *sb, int pad) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_1_with_rmode_arg(name, op->op.unop_float_alg, f, rmode);
+}
+
+/// Dumps an operation with a rounding mode and two float operands under the name of its opcode
+static void il_opdmp_float_alg_binop(RzILOpPure *op, RzStrBuf *sb, int pad) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_2_with_rmode_arg(name, op->op.binop_float_alg, pure, x, pure, y, rmode);
+}
+
 static void il_opdmp_load(RzILOpPure *op, RzStrBuf *sb, int pad) {
 	RzILOpArgsLoad *opx = &op->op.load;
 	if (pad < 0) {
@@ -1014,6 +1026,43 @@ static void il_op_pure_string_resolve(RzILOpPure *op, RzStrBuf *sb, int pad) {
 	case RZ_IL_OP_FCOMPOUND:
 		il_opdmp_fcompound(op, sb, pad);
 		return;
+	case RZ_IL_OP_FEXP:
+	case RZ_IL_OP_FEXPM1:
+	case RZ_IL_OP_FEXP2:
+	case RZ_IL_OP_FEXP2M1:
+	case RZ_IL_OP_FEXP10:
+	case RZ_IL_OP_FEXP10M1:
+	case RZ_IL_OP_FLOG:
+	case RZ_IL_OP_FLOG2:
+	case RZ_IL_OP_FLOG10:
+	case RZ_IL_OP_FLOGP1:
+	case RZ_IL_OP_FLOG2P1:
+	case RZ_IL_OP_FLOG10P1:
+	case RZ_IL_OP_FSIN:
+	case RZ_IL_OP_FCOS:
+	case RZ_IL_OP_FTAN:
+	case RZ_IL_OP_FSINPI:
+	case RZ_IL_OP_FCOSPI:
+	case RZ_IL_OP_FTANPI:
+	case RZ_IL_OP_FASIN:
+	case RZ_IL_OP_FACOS:
+	case RZ_IL_OP_FATAN:
+	case RZ_IL_OP_FASINPI:
+	case RZ_IL_OP_FACOSPI:
+	case RZ_IL_OP_FATANPI:
+	case RZ_IL_OP_FSINH:
+	case RZ_IL_OP_FCOSH:
+	case RZ_IL_OP_FTANH:
+	case RZ_IL_OP_FASINH:
+	case RZ_IL_OP_FACOSH:
+	case RZ_IL_OP_FATANH:
+		il_opdmp_float_alg_unop(op, sb, pad);
+		return;
+	case RZ_IL_OP_FATAN2:
+	case RZ_IL_OP_FATAN2PI:
+	case RZ_IL_OP_FPOWR:
+		il_opdmp_float_alg_binop(op, sb, pad);
+		return;
 
 	default:
 		rz_warn_if_reached();
@@ -1351,6 +1400,72 @@ RZ_API RZ_NONNULL const char *rz_il_op_pure_code_stringify(RzILOpPureCode code) 
 		return "fpown";
 	case RZ_IL_OP_FCOMPOUND:
 		return "fcompound";
+	case RZ_IL_OP_FEXP:
+		return "fexp";
+	case RZ_IL_OP_FEXPM1:
+		return "fexpm1";
+	case RZ_IL_OP_FEXP2:
+		return "fexp2";
+	case RZ_IL_OP_FEXP2M1:
+		return "fexp2m1";
+	case RZ_IL_OP_FEXP10:
+		return "fexp10";
+	case RZ_IL_OP_FEXP10M1:
+		return "fexp10m1";
+	case RZ_IL_OP_FLOG:
+		return "flog";
+	case RZ_IL_OP_FLOG2:
+		return "flog2";
+	case RZ_IL_OP_FLOG10:
+		return "flog10";
+	case RZ_IL_OP_FLOGP1:
+		return "flogp1";
+	case RZ_IL_OP_FLOG2P1:
+		return "flog2p1";
+	case RZ_IL_OP_FLOG10P1:
+		return "flog10p1";
+	case RZ_IL_OP_FSIN:
+		return "fsin";
+	case RZ_IL_OP_FCOS:
+		return "fcos";
+	case RZ_IL_OP_FTAN:
+		return "ftan";
+	case RZ_IL_OP_FSINPI:
+		return "fsinpi";
+	case RZ_IL_OP_FCOSPI:
+		return "fcospi";
+	case RZ_IL_OP_FTANPI:
+		return "ftanpi";
+	case RZ_IL_OP_FASIN:
+		return "fasin";
+	case RZ_IL_OP_FACOS:
+		return "facos";
+	case RZ_IL_OP_FATAN:
+		return "fatan";
+	case RZ_IL_OP_FASINPI:
+		return "fasinpi";
+	case RZ_IL_OP_FACOSPI:
+		return "facospi";
+	case RZ_IL_OP_FATANPI:
+		return "fatanpi";
+	case RZ_IL_OP_FSINH:
+		return "fsinh";
+	case RZ_IL_OP_FCOSH:
+		return "fcosh";
+	case RZ_IL_OP_FTANH:
+		return "ftanh";
+	case RZ_IL_OP_FASINH:
+		return "fasinh";
+	case RZ_IL_OP_FACOSH:
+		return "facosh";
+	case RZ_IL_OP_FATANH:
+		return "fatanh";
+	case RZ_IL_OP_FATAN2:
+		return "fatan2";
+	case RZ_IL_OP_FATAN2PI:
+		return "fatan2pi";
+	case RZ_IL_OP_FPOWR:
+		return "fpowr";
 
 	case RZ_IL_OP_PURE_MAX:
 		break;

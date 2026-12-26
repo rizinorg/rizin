@@ -1012,6 +1012,134 @@ bool test_absint_repeat_known(void) {
 	mu_end;
 }
 
+/**
+ * Runs a block that sets x0 to \p value and then stores through x0 and through
+ * x1, which holds an address. Only a store through a known address gives an
+ * xref, so there is one xref when \p value is top and there are two when it is
+ * known.
+ * \return the number of xrefs, or -1 when the block did not run like that
+ */
+static int handmade_set_store_xrefs(RZ_OWN RzILOpPure *value) {
+	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
+		"1f2003d5"  // 0x00  nop, each standing in for the IL below
+		"1f2003d5"  // 0x04
+		"1f2003d5"  // 0x08
+		"1f2003d5"  // 0x0c
+		// clang-format on
+	);
+	if (!interp) {
+		rz_il_op_pure_free(value);
+		return -1;
+	}
+	RzPVector *ops = rz_pvector_new(handmade_pkt_free);
+	const char *data = "malloc://0x10000";
+	if (!ops || !rz_io_open_at(interp->io, data, RZ_PERM_RW, 0644, 0x20000, NULL)) {
+		rz_il_op_pure_free(value);
+		rz_pvector_free(ops);
+		interp_free(interp);
+		return -1;
+	}
+	// 0x00: an address in x0 and in x1
+	bool pushed = handmade_push(ops, SEQ2(SETG("x0", U64(0x21000)), SETG("x1", U64(0x22000))));
+	// 0x04: the value replaces the address in x0
+	pushed = handmade_push(ops, SETG("x0", value)) && pushed;
+	// 0x08: a store through each
+	RzILOpEffect *stores = SEQ2(STOREW(VARG("x0"), U64(0)), STOREW(VARG("x1"), U64(0)));
+	pushed = handmade_push(ops, stores) && pushed;
+	// 0x0c: return
+	pushed = handmade_push(ops, JMP(VARG("x30"))) && pushed;
+	RzILCacheBlock block = { .il_ops = ops, .size = 16, .addr = 0x10000 };
+	interp->handmade = &block;
+
+	int count = -1;
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = RZ_ABSINT_RESULT_FAILED;
+	if (pushed) {
+		code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS, &res);
+	}
+	if (code == RZ_ABSINT_RESULT_OK) {
+		bool stored_through_x1 = false;
+		count = 0;
+		bool only_stores = true;
+		RzAnalysisXRef *xref;
+		rz_vector_foreach (&res->xrefs, xref) {
+			only_stores = only_stores && xref->from == 0x10008;
+			only_stores = only_stores && xref->type == RZ_ANALYSIS_XREF_TYPE_MEM_WRITE;
+			stored_through_x1 = stored_through_x1 || xref->to == 0x22000;
+			count++;
+		}
+		if (!only_stores || !stored_through_x1) {
+			count = -1;
+		}
+		rz_absint_result_free(interp->inst, res);
+	}
+
+	interp->handmade = NULL;
+	rz_pvector_free(ops);
+	interp_free(interp);
+	return count;
+}
+
+/**
+ * The interpreter does not evaluate the IEEE 754 recommended float operations:
+ * the value of each of them is top.
+ */
+bool test_absint_float_alg_is_top(void) {
+	RzILOpFloat *(*const unops[])(RzFloatRMode, RzILOpFloat *) = {
+		rz_il_op_new_fexp,
+		rz_il_op_new_fexpm1,
+		rz_il_op_new_fexp2,
+		rz_il_op_new_fexp2m1,
+		rz_il_op_new_fexp10,
+		rz_il_op_new_fexp10m1,
+		rz_il_op_new_flog,
+		rz_il_op_new_flog2,
+		rz_il_op_new_flog10,
+		rz_il_op_new_flogp1,
+		rz_il_op_new_flog2p1,
+		rz_il_op_new_flog10p1,
+		rz_il_op_new_fsin,
+		rz_il_op_new_fcos,
+		rz_il_op_new_ftan,
+		rz_il_op_new_fsinpi,
+		rz_il_op_new_fcospi,
+		rz_il_op_new_ftanpi,
+		rz_il_op_new_fasin,
+		rz_il_op_new_facos,
+		rz_il_op_new_fatan,
+		rz_il_op_new_fasinpi,
+		rz_il_op_new_facospi,
+		rz_il_op_new_fatanpi,
+		rz_il_op_new_fsinh,
+		rz_il_op_new_fcosh,
+		rz_il_op_new_ftanh,
+		rz_il_op_new_fasinh,
+		rz_il_op_new_facosh,
+		rz_il_op_new_fatanh,
+	};
+	RzILOpFloat *(*const binops[])(RzFloatRMode, RzILOpFloat *, RzILOpFloat *) = {
+		rz_il_op_new_fatan2,
+		rz_il_op_new_fatan2pi,
+		rz_il_op_new_fpowr,
+	};
+
+	// the block tells a known value from top
+	mu_assert_eq(handmade_set_store_xrefs(U64(0x23000)), 2, "a store through a known value");
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(unops) + RZ_ARRAY_SIZE(binops); i++) {
+		RzILOpPure *op;
+		if (i < RZ_ARRAY_SIZE(unops)) {
+			op = unops[i](RZ_FLOAT_RMODE_RNE, F64(0.5));
+		} else {
+			size_t j = i - RZ_ARRAY_SIZE(unops);
+			op = binops[j](RZ_FLOAT_RMODE_RNE, F64(0.5), F64(2.0));
+		}
+		const char *name = rz_il_op_pure_code_stringify(op->code);
+		mu_assert_eq(handmade_set_store_xrefs(op), 1, name);
+	}
+	mu_end;
+}
+
 #include <rz_il/rz_il_opbuilder_end.h>
 
 bool test_absint_comments(void) {
@@ -1280,6 +1408,7 @@ bool all_tests() {
 	mu_run_test(test_absint_xrefs);
 	mu_run_test(test_absint_repeat_unknown);
 	mu_run_test(test_absint_repeat_known);
+	mu_run_test(test_absint_float_alg_is_top);
 	mu_run_test(test_absint_comments);
 	mu_run_test(test_absint_ite_top_cond_identical_arms);
 	mu_run_test(test_absint_ite_top_cond_equal_valued_arms);

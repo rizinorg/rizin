@@ -492,6 +492,33 @@ static void il_opdmp_fcompound(RzILOpPure *op, PJ *pj) {
 	il_op_param_2_with_rmode_arg("fcompound", op->op.fcompound, pure, f, pure, n, rmode);
 }
 
+/// Dumps an operation with a rounding mode and one float operand under the name of its opcode
+static void il_opdmp_float_alg_unop(RzILOpPure *op, PJ *pj) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_1_with_rmode_arg(name, op->op.unop_float_alg, f, rmode);
+}
+
+/// Dumps an operation with a rounding mode and two float operands under the name of its opcode
+static void il_opdmp_float_alg_binop(RzILOpPure *op, PJ *pj) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_2_with_rmode_arg(name, op->op.binop_float_alg, pure, x, pure, y, rmode);
+}
+
+/// Dumps FATAN2 and FATAN2PI, whose operands are named y and x, under the name of the opcode
+static void il_opdmp_fatan2(RzILOpPure *op, PJ *pj) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_2_with_rmode_arg(name, op->op.fatan2, pure, y, pure, x, rmode);
+}
+
+static void il_opdmp_fexcept(RzILOpPure *op, PJ *pj) {
+	pj_o(pj);
+	pj_ks(pj, "opcode", "fexcept");
+	pj_ks(pj, "exception", rz_il_float_stringify_exception(op->op.fexcept.e));
+	pj_k(pj, "x");
+	il_op_pure_json_resolve(op->op.fexcept.x, pj);
+	pj_end(pj);
+}
+
 static void il_opdmp_load(RzILOpPure *op, PJ *pj) {
 	RzILOpArgsLoad *opx = &op->op.load;
 	pj_o(pj);
@@ -768,6 +795,9 @@ static void il_op_pure_json_resolve(RzILOpPure *op, PJ *pj) {
 	case RZ_IL_OP_FRSQRT:
 		il_opdmp_frsqrt(op, pj);
 		return;
+	case RZ_IL_OP_FEXCEPT:
+		il_opdmp_fexcept(op, pj);
+		return;
 	case RZ_IL_OP_FADD:
 		il_opdmp_fadd(op, pj);
 		return;
@@ -800,6 +830,45 @@ static void il_op_pure_json_resolve(RzILOpPure *op, PJ *pj) {
 		return;
 	case RZ_IL_OP_FCOMPOUND:
 		il_opdmp_fcompound(op, pj);
+		return;
+	case RZ_IL_OP_FEXP:
+	case RZ_IL_OP_FEXPM1:
+	case RZ_IL_OP_FEXP2:
+	case RZ_IL_OP_FEXP2M1:
+	case RZ_IL_OP_FEXP10:
+	case RZ_IL_OP_FEXP10M1:
+	case RZ_IL_OP_FLOG:
+	case RZ_IL_OP_FLOG2:
+	case RZ_IL_OP_FLOG10:
+	case RZ_IL_OP_FLOGP1:
+	case RZ_IL_OP_FLOG2P1:
+	case RZ_IL_OP_FLOG10P1:
+	case RZ_IL_OP_FSIN:
+	case RZ_IL_OP_FCOS:
+	case RZ_IL_OP_FTAN:
+	case RZ_IL_OP_FSINPI:
+	case RZ_IL_OP_FCOSPI:
+	case RZ_IL_OP_FTANPI:
+	case RZ_IL_OP_FASIN:
+	case RZ_IL_OP_FACOS:
+	case RZ_IL_OP_FATAN:
+	case RZ_IL_OP_FASINPI:
+	case RZ_IL_OP_FACOSPI:
+	case RZ_IL_OP_FATANPI:
+	case RZ_IL_OP_FSINH:
+	case RZ_IL_OP_FCOSH:
+	case RZ_IL_OP_FTANH:
+	case RZ_IL_OP_FASINH:
+	case RZ_IL_OP_FACOSH:
+	case RZ_IL_OP_FATANH:
+		il_opdmp_float_alg_unop(op, pj);
+		return;
+	case RZ_IL_OP_FATAN2:
+	case RZ_IL_OP_FATAN2PI:
+		il_opdmp_fatan2(op, pj);
+		return;
+	case RZ_IL_OP_FPOWR:
+		il_opdmp_float_alg_binop(op, pj);
 		return;
 
 	default: {

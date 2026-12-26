@@ -451,6 +451,33 @@ static void il_op_graph_fcompound(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, 
 	il_op_param_2_with_rmode_arg("fcompound", op->op.fcompound, pure, f, pure, n, rmode);
 }
 
+/// Adds an operation with a rounding mode and one float operand under the name of its opcode
+static void il_op_graph_float_alg_unop(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, NULL *>*/ *g,
+	RzGraphNode *from) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_1_with_rmode_arg(name, op->op.unop_float_alg, f, rmode);
+}
+
+/// Adds an operation with a rounding mode and two float operands under the name of its opcode
+static void il_op_graph_float_alg_binop(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, NULL *>*/ *g,
+	RzGraphNode *from) {
+	const char *name = rz_il_op_pure_code_stringify(op->code);
+	il_op_param_2_with_rmode_arg(name, op->op.binop_float_alg, pure, x, pure, y, rmode);
+}
+
+static void il_op_graph_fexcept(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, NULL *>*/ *g, RzGraphNode *from) {
+	char *name = rz_str_newf("fexcept %s", rz_il_float_stringify_exception(op->op.fexcept.e));
+	if (!name) {
+		return;
+	}
+	RzGraphNode *to = graph_add_node_il(g, name);
+	free(name);
+	if (to) {
+		rz_graph_add_edge(g, from, to, NULL);
+		il_op_pure_graph_resolve(op->op.fexcept.x, g, to);
+	}
+}
+
 static void il_op_graph_load(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, NULL *>*/ *g, RzGraphNode *from) {
 	RzILOpArgsLoad *opx = &op->op.load;
 	char *value = rz_str_newf("load: %u", opx->mem);
@@ -723,6 +750,9 @@ static void il_op_pure_graph_resolve(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo 
 	case RZ_IL_OP_FRSQRT:
 		il_op_graph_frsqrt(op, g, from);
 		return;
+	case RZ_IL_OP_FEXCEPT:
+		il_op_graph_fexcept(op, g, from);
+		return;
 	case RZ_IL_OP_FADD:
 		il_op_graph_fadd(op, g, from);
 		return;
@@ -755,6 +785,43 @@ static void il_op_pure_graph_resolve(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo 
 		return;
 	case RZ_IL_OP_FCOMPOUND:
 		il_op_graph_fcompound(op, g, from);
+		return;
+	case RZ_IL_OP_FEXP:
+	case RZ_IL_OP_FEXPM1:
+	case RZ_IL_OP_FEXP2:
+	case RZ_IL_OP_FEXP2M1:
+	case RZ_IL_OP_FEXP10:
+	case RZ_IL_OP_FEXP10M1:
+	case RZ_IL_OP_FLOG:
+	case RZ_IL_OP_FLOG2:
+	case RZ_IL_OP_FLOG10:
+	case RZ_IL_OP_FLOGP1:
+	case RZ_IL_OP_FLOG2P1:
+	case RZ_IL_OP_FLOG10P1:
+	case RZ_IL_OP_FSIN:
+	case RZ_IL_OP_FCOS:
+	case RZ_IL_OP_FTAN:
+	case RZ_IL_OP_FSINPI:
+	case RZ_IL_OP_FCOSPI:
+	case RZ_IL_OP_FTANPI:
+	case RZ_IL_OP_FASIN:
+	case RZ_IL_OP_FACOS:
+	case RZ_IL_OP_FATAN:
+	case RZ_IL_OP_FASINPI:
+	case RZ_IL_OP_FACOSPI:
+	case RZ_IL_OP_FATANPI:
+	case RZ_IL_OP_FSINH:
+	case RZ_IL_OP_FCOSH:
+	case RZ_IL_OP_FTANH:
+	case RZ_IL_OP_FASINH:
+	case RZ_IL_OP_FACOSH:
+	case RZ_IL_OP_FATANH:
+		il_op_graph_float_alg_unop(op, g, from);
+		return;
+	case RZ_IL_OP_FATAN2:
+	case RZ_IL_OP_FATAN2PI:
+	case RZ_IL_OP_FPOWR:
+		il_op_graph_float_alg_binop(op, g, from);
 		return;
 
 	default:
