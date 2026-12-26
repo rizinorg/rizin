@@ -618,6 +618,7 @@ static const RzCmdDescArg cmd_eval_color_display_palette_css_args[2];
 static const RzCmdDescArg cmd_eval_color_highlight_current_instruction_args[2];
 static const RzCmdDescArg cmd_eval_color_highlight_instruction_word_args[3];
 static const RzCmdDescArg cmd_eval_color_load_theme_args[2];
+static const RzCmdDescArg cmd_eval_color_theme_info_args[2];
 static const RzCmdDescArg eval_editor_args[2];
 static const RzCmdDescArg eval_readonly_args[2];
 static const RzCmdDescArg eval_spaces_args[2];
@@ -12690,6 +12691,21 @@ static const RzCmdDescArg cmd_eval_color_list_reload_current_args[] = {
 static const RzCmdDescHelp cmd_eval_color_list_reload_current_help = {
 	.summary = "Reload current theme",
 	.args = cmd_eval_color_list_reload_current_args,
+};
+
+static const RzCmdDescArg cmd_eval_color_theme_info_args[] = {
+	{
+		.name = "theme",
+		.type = RZ_CMD_ARG_TYPE_CHOICES,
+		.optional = true,
+		.choices.choices_cb = rz_core_autocomplete_rotate_theme,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp cmd_eval_color_theme_info_help = {
+	.summary = "Show author and license of a theme (current theme by default)",
+	.args = cmd_eval_color_theme_info_args,
 };
 
 static const RzCmdDescArg cmd_eval_color_load_previous_theme_args[] = {
@@ -25168,6 +25184,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *cmd_eval_color_list_reload_current_cd = rz_cmd_desc_argv_new(core->rcmd, eco_cd, "ecoo", rz_cmd_eval_color_list_reload_current_handler, &cmd_eval_color_list_reload_current_help);
 	rz_warn_if_fail(cmd_eval_color_list_reload_current_cd);
+
+	RzCmdDesc *cmd_eval_color_theme_info_cd = rz_cmd_desc_argv_state_new(core->rcmd, eco_cd, "ecoi", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON, rz_cmd_eval_color_theme_info_handler, &cmd_eval_color_theme_info_help);
+	rz_warn_if_fail(cmd_eval_color_theme_info_cd);
 
 	RzCmdDesc *cmd_eval_color_load_previous_theme_cd = rz_cmd_desc_argv_new(core->rcmd, ec_cd, "ecp", rz_cmd_eval_color_load_previous_theme_handler, &cmd_eval_color_load_previous_theme_help);
 	rz_warn_if_fail(cmd_eval_color_load_previous_theme_cd);
