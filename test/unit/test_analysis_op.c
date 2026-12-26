@@ -913,6 +913,55 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static bool test_x86_zydis_fast_esil_and_decode(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "x86-64");
+
+	const struct {
+		const char *label;
+		const ut8 bytes[8];
+		size_t len;
+		const char *expected_prefix;
+		bool exact;
+	} cases[] = {
+		{ "mov eax, imm", { 0xb8, 0x34, 0x12, 0x00, 0x00 }, 5, "4660,rax,=", true },
+		{ "mov r15d, imm", { 0x41, 0xbf, 0x01, 0x00, 0x00, 0x00 }, 6, "1,r15,=", true },
+		{ "xor r8d, r8d", { 0x45, 0x31, 0xc0 }, 3, "r8d,r8,^,0xffffffff,&,r8,=", false },
+		{ "and edx, 0xff", { 0x81, 0xe2, 0xff, 0x00, 0x00, 0x00 }, 6, "255,rdx,&,0xffffffff,&,rdx,=", false },
+		{ "mov rax, [rbp-0x10]", { 0x48, 0x8b, 0x45, 0xf0 }, 4, "0x10,rbp,-,[8],rax,=", true },
+		{ "mov [rax+rcx*4+0x20], rdx", { 0x48, 0x89, 0x54, 0x88, 0x20 }, 5, "rdx,0x20,rcx,4,*,rax,+,+,=[8]", true },
+		{ "lea rax, [rbx+rdx*2-8]", { 0x48, 0x8d, 0x44, 0x53, 0xf8 }, 5, "0x8,rdx,2,*,rbx,+,-,rax,=", true },
+		{ "rep movsb implicit ops", { 0xf3, 0xa4 }, 2, "rsi", false },
+		{ "nop zero ops", { 0x90 }, 1, ",", true },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzAnalysisOp op = { 0 };
+		rz_analysis_op_init(&op);
+		int sz = rz_analysis_op(core->analysis, &op, 0x1000, cases[i].bytes, cases[i].len, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_ESIL);
+		mu_assert_eq(sz, (int)cases[i].len, cases[i].label);
+		const char *esil = rz_strbuf_get(&op.esil);
+		if (cases[i].exact) {
+			mu_assert_streq(esil, cases[i].expected_prefix, cases[i].label);
+		} else {
+			mu_assert(cases[i].label, strstr(esil, cases[i].expected_prefix) != NULL);
+		}
+		rz_analysis_op_fini(&op);
+	}
+
+	// 32-bit mode must not widen eax to rax.
+	mu_assert_true(rz_core_arch_configure(core, "x86", 32, NULL, NULL, NULL), "x86-32");
+	const ut8 mov_eax_1[] = { 0xb8, 0x01, 0x00, 0x00, 0x00 };
+	RzAnalysisOp op = { 0 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(core->analysis, &op, 0x1000, mov_eax_1, sizeof(mov_eax_1), RZ_ANALYSIS_OP_MASK_ESIL), 5, "mov eax, 1");
+	mu_assert_streq(rz_strbuf_get(&op.esil), "1,eax,=", "32-bit mov keeps eax");
+	rz_analysis_op_fini(&op);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
@@ -934,6 +983,7 @@ int all_tests() {
 	mu_run_test(test_avr_op_input_size);
 	mu_run_test(test_rz_core_print_disasm_resolve_aav_symbols);
 	mu_run_test(test_rz_core_il_print_rzil);
+	mu_run_test(test_x86_zydis_fast_esil_and_decode);
 	return tests_passed != tests_run;
 }
 
