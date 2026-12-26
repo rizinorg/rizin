@@ -776,7 +776,70 @@ static bool test_x86_chkstk_stack_delta(void) {
 	mu_end;
 }
 
+static bool test_rz_analysis_rarg_ctx(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "analysis.arch", "x86");
+	rz_analysis_set_bits(core->analysis, 64);
+	rz_core_analysis_cc_init_by_path(core, TEST_BUILD_TYPES_DIR, NULL);
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "rarg_fn", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn");
+	rz_analysis_function_set_cc(core->analysis, fcn, "amd64");
+
+	RzAnalysisRargCtx ctx;
+	rz_analysis_rarg_ctx_init(core->analysis, fcn, &ctx);
+	int expected_max = rz_analysis_cc_max_arg(core->analysis, "amd64");
+	mu_assert("amd64 has at least 6 reg args", expected_max >= 6);
+	mu_assert_eq(ctx.max_count, expected_max, "ctx max_count matches cc max_arg");
+	mu_assert_streq(ctx.arg_regs[0], "rdi", "first amd64 arg reg");
+	mu_assert_null(ctx.fname, "unknown function name is NULL");
+
+	// mov rax, rdi (48 89 f8)
+	const ut8 mov_rax_rdi[] = { 0x48, 0x89, 0xf8 };
+	RzAnalysisOp op = { 0 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(core->analysis, &op, 0x100, mov_rax_rdi, sizeof(mov_rax_rdi), RZ_ANALYSIS_OP_MASK_VAL), 3, "decode mov");
+	int reg_set[RZ_ANALYSIS_CC_MAXARG + 2] = { 0 };
+	int count = 0;
+	rz_analysis_extract_rarg_cached(core->analysis, &op, fcn, &ctx, reg_set, &count);
+	mu_assert_eq(count, 1, "extracted rdi arg without ESIL mask");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "rdi"), "rdi var created");
+	rz_analysis_op_fini(&op);
+
+	// jmp r9 (41 ff e1) must still expose op->src[0]->reg without ESIL mask
+	const ut8 jmp_r9[] = { 0x41, 0xff, 0xe1 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(core->analysis, &op, 0x103, jmp_r9, sizeof(jmp_r9), RZ_ANALYSIS_OP_MASK_VAL), 3, "decode jmp r9");
+	rz_analysis_extract_rarg_cached(core->analysis, &op, fcn, &ctx, reg_set, &count);
+	mu_assert_eq(count, 2, "extracted r9 arg from jmp r9 without ESIL mask");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "r9"), "r9 var created");
+	rz_analysis_op_fini(&op);
+
+	// ucomisd xmm0, xmm0 (66 0f 2e c0) must still set SIMD|CMP and populate operands without ESIL mask
+	const ut8 ucomisd_xmm0[] = { 0x66, 0x0f, 0x2e, 0xc0 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(core->analysis, &op, 0x106, ucomisd_xmm0, sizeof(ucomisd_xmm0), RZ_ANALYSIS_OP_MASK_VAL), 4, "decode ucomisd xmm0");
+	mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP, "ucomisd type set without ESIL mask");
+	rz_analysis_extract_rarg_cached(core->analysis, &op, fcn, &ctx, reg_set, &count);
+	mu_assert_eq(count, 3, "extracted xmm0 arg from ucomisd without ESIL mask");
+	mu_assert_notnull(rz_analysis_function_get_reg_var_at(fcn, "xmm0"), "xmm0 var created");
+	rz_analysis_op_fini(&op);
+	rz_analysis_rarg_ctx_fini(&ctx);
+	rz_analysis_rarg_ctx_fini(NULL);
+
+	// Function without CC produces max_count == 0 cleanly
+	fcn->cc = NULL;
+	rz_analysis_rarg_ctx_init(core->analysis, fcn, &ctx);
+	mu_assert_eq(ctx.max_count, 0, "null cc gives max_count 0");
+	rz_analysis_rarg_ctx_fini(&ctx);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_rz_analysis_rarg_ctx);
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
 	mu_run_test(test_x86_stack_var_recovery);

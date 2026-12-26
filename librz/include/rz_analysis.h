@@ -1720,8 +1720,23 @@ RZ_API RzAnalysisVarAccess *rz_analysis_var_get_access_at(RzAnalysisVar *var, ut
 
 RZ_API int rz_analysis_var_get_argnum(RzAnalysisVar *var);
 
+/**
+ * \brief Per-function cached metadata for rz_analysis_extract_rarg_cached().
+ */
+typedef struct rz_analysis_rarg_ctx_t {
+	int max_count; ///< cached rz_analysis_cc_max_arg() for the function CC
+	int argc; ///< cached typedb argument count for \c fname
+	char *fname; ///< owned guessed typedb function name, or NULL
+	const char *arg_regs[RZ_ANALYSIS_CC_MAXARG]; ///< borrowed CC argument register names
+	const char *selfreg; ///< borrowed CC self register name, or NULL
+	const char *errorreg; ///< borrowed CC error register name, or NULL
+} RzAnalysisRargCtx;
+
+RZ_API void rz_analysis_rarg_ctx_init(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL RZ_OUT RzAnalysisRargCtx *ctx);
+RZ_API void rz_analysis_rarg_ctx_fini(RZ_NULLABLE RzAnalysisRargCtx *ctx);
 RZ_API void rz_analysis_extract_vars(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisOp *op, RzStackAddr sp);
 RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzAnalysisFunction *fcn, int *reg_set, int *count);
+RZ_API void rz_analysis_extract_rarg_cached(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NONNULL const RzAnalysisRargCtx *ctx, RZ_NONNULL int *reg_set, RZ_NONNULL int *count);
 
 RZ_API const char *rz_analysis_var_storage_type_to_string(RzAnalysisVarStorageType type);
 RZ_API bool rz_analysis_var_storage_type_from_string(
