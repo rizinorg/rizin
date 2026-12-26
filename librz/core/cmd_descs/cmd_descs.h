@@ -522,6 +522,8 @@ RZ_IPI RzCmdStatus rz_analysis_function_size_sum_handler(RzCore *core, int argc,
 RZ_IPI RzCmdStatus rz_analysis_function_list_calls_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "afl="
 RZ_IPI RzCmdStatus rz_analysis_function_list_ascii_handler(RzCore *core, int argc, const char **argv);
+// "aflu"
+RZ_IPI RzCmdStatus rz_analysis_function_list_user_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "afi"
 RZ_IPI RzCmdStatus rz_analysis_function_info_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "afii"
