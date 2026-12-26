@@ -384,7 +384,7 @@ iI~^cpu
 iI~^bintype
 iI~^endian
 afl~?
-afl~sym._main$~?
+afl~ main$~?
 afi @ sym._c_strlen~^call-convention
 ao @ 0x1cc~^jump
 ao @ 0x1cc~^fail

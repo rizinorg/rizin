@@ -1,4 +1,4 @@
-NAME=C55x/C55x+ RzIL VM: register, immediate, memory and multiply execute
+NAME=C55x/C55x+ RzIL VM: register, immediate, memory, multiply and block repeat execute
 FILE=malloc://0x100
 CMDS=<<EOF
 e asm.arch=tms320
@@ -151,6 +151,18 @@ aezv xar0 0x10
 aezv ac0 0x10
 aezs 1
 ar ac0
+e analysis.cpu=c55x
+wx 1600394a80401c20 @ 0
+aezi
+aezv ar4 0
+aezs 1
+aezs 1
+aezs 2
+ar brc0
+aezs 2
+ar ar4
+ar brc0
+ar PC
 EOF
 EXPECT=<<EOF
 t0 = 0x0
@@ -230,6 +242,11 @@ ac0 = 0x0000000009
 xar0 = 0x10
 ac0 = 0x10
 ac0 = 0x0000000019
+ar4 = 0x0
+brc0 = 0x0001
+ar4 = 0x0004
+brc0 = 0x0000
+pc = 0x000007
 EOF
 RUN
 
@@ -255,6 +272,33 @@ xar0 = 0x280
 00480065006c006c006f002000660072006f006d00200052007a0049004c0021
 t0 = 0x0001
 ar1 = 0x0058
+EOF
+RUN
+
+NAME=C55x RzIL VM: emulateme -O2 _decrypt (rptblocal loops) decrypts seckrit to "Hello from RzIL!"
+FILE=bins/tms320/emulateme_nostd.ccsv5.c55x.ticoff2.rel.coff
+CMDS=<<EOF
+e io.cache=true
+e analysis.cpu=c55x
+e asm.cpu=c55x
+e cfg.bigendian=true
+wx 00510053004d0077005800140051005f0045006c0017007f006e0078007f001c0000 @ 0x10008
+wx 0041006e00790043006f006c006f007500720059006f0075004c0069006b0065 @ 0x500
+s sym._decrypt
+aezi
+aezv xar0 0x280
+aezsu 0x1d5
+p8 32 @ 0x10008
+ar t0
+ar t1
+ar brc0
+EOF
+EXPECT=<<EOF
+xar0 = 0x280
+00480065006c006c006f002000660072006f006d00200052007a0049004c0021
+t0 = 0x0001
+t1 = 0x0058
+brc0 = 0x0000
 EOF
 RUN
 

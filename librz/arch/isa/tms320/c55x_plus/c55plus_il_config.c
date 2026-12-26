@@ -7,14 +7,15 @@
 
 // IL-VM register bindings for the TMS320C55x and C55x+ cores. The lifter emits
 // SET/VAR ops that name these registers; the binding list tells the RzIL VM
-// which variables to materialise. C55x+ extends the C55x file with the high
+// which variables to materialise (not the program counter, which the VM
+// keeps itself). C55x+ extends the C55x file with the high
 // accumulators (ac8-31) and the high address registers (ar8-15 / xar8-15).
 static const char *c55x_il_regs[] = {
 	"ac0", "ac1", "ac2", "ac3", "ac4", "ac5", "ac6", "ac7",
 	"ar0", "ar1", "ar2", "ar3", "ar4", "ar5", "ar6", "ar7",
 	"xar0", "xar1", "xar2", "xar3", "xar4", "xar5", "xar6", "xar7",
 	"t0", "t1", "t2", "t3",
-	"sp", "ssp", "dp", "dph", "sph", "pdp", "pc",
+	"sp", "ssp", "dp", "dph", "sph", "pdp",
 	"cdp", "cdph", "xcdp", "csr", "rptc",
 	"brc0", "brc1", "brs1", "trn0", "trn1",
 	"bk03", "bk47", "bkc",
@@ -32,7 +33,7 @@ static const char *c55x_plus_il_regs[] = {
 	"xar0", "xar1", "xar2", "xar3", "xar4", "xar5", "xar6", "xar7",
 	"xar8", "xar9", "xar10", "xar11", "xar12", "xar13", "xar14", "xar15",
 	"t0", "t1", "t2", "t3",
-	"sp", "ssp", "dp", "dph", "sph", "pdp", "pc",
+	"sp", "ssp", "dp", "dph", "sph", "pdp",
 	"cdp", "cdph", "xcdp", "csr", "rptc",
 	"brc0", "brc1", "brs1", "trn0", "trn1",
 	"bk03", "bk47", "bkc",

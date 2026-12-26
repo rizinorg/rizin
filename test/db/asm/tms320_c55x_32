@@ -48,8 +48,8 @@ d "b 0x2301" 062301 0x0 (jmp (bv 24 0x2304))
 d "b 0x1230" 061230 0x0 (jmp (bv 24 0x1233))
 d "b 0x0123" 060123 0x0 (jmp (bv 24 0x126))
 d "call 0xDEAD" 08dead 0x0 (jmp (bv 24 0xffdeb0))
-d "rpt 0xDEAD" 0cdead 0x0 nop
-d "|| rpt 0x1234" 0d1234 0x0 nop
+d "rpt 0xDEAD" 0cdead 0x0 (set rptc (bv 16 0xdead))
+d "|| rpt 0x1234" 0d1234 0x0 (set rptc (bv 16 0x1234))
 d "rptb 0xDEAD" 0edead 0x0 nop
 d "and ac0 << 0x00" 100000
 d "or ac1 << 0x11, ac0" 101111 0x0 (set ac0 (| (var ac0) (<< (var ac1) (bv 8 0x11) false)))
@@ -164,7 +164,7 @@ d "rptcc 0x00, ac0 > 0" 004000 0x0 nop
 d "rptcc 0x00, !tc1 ^ !tc2" 00ff00 0x0 nop
 d "rptb 0x0000" 0e0000 0x0 nop
 d "rptb 0xFF00" 0eff00 0x0 nop
-d "rpt csr" 4800 0x0 nop
+d "rpt csr" 4800 0x0 (set rptc (var csr))
 d "rptadd csr, ac0" 4801 0x0 (set csr (+ (var csr) (cast 16 false (var ac0))))
 d "rptadd csr, ar7" 48f1 0x0 (set csr (+ (var csr) (var ar7)))
 d "rptadd csr, 0xF" 48f2 0x0 (set csr (+ (var csr) (bv 16 0xf)))
@@ -195,7 +195,7 @@ d "mov 0x17D, bk47" 1617d5 0x0 (set bk47 (bv 16 0x17d))
 d "mov 0x28E, bkc" 1628e6 0x0 (set bkc (bv 16 0x28e))
 d "mov 0x39F, csr" 1639f8 0x0 (set csr (bv 16 0x39f))
 d "mov 0x4A0, brc0" 164a09 0x0 (set brc0 (bv 16 0x4a0))
-d "mov 0x5B1, brc1" 165b1a 0x0 (set brc1 (bv 16 0x5b1))
+d "mov 0x5B1, brc1" 165b1a 0x0 (seq (set brc1 (bv 16 0x5b1)) (set brs1 (var brc1)))
 d "and 0x11, ac0, ac1" 181110 0x0 (set ac1 (& (var ac0) (bv 40 0x11)))
 d "or 0x22, ac2, ac3" 1a2232 0x0 (set ac3 (| (var ac2) (bv 40 0x22)))
 d "xor 0x33, t0, t1" 1c3354 0x0 (set t1 (^ (var t0) (bv 16 0x33)))
@@ -262,7 +262,7 @@ d "bclr 0x5, st2_55" 4654 0x0 (set st2_55 (& (var st2_55) (bv 16 0xffdf)))
 d "bset 0x6, st2_55" 4665 0x0 (set st2_55 (| (var st2_55) (bv 16 0x40)))
 d "bclr 0x7, st3_55" 4676 0x0 (set st3_55 (& (var st3_55) (bv 16 0xff7f)))
 d "bset 0x8, st3_55" 4687 0x0 (set st3_55 (| (var st3_55) (bv 16 0x100)))
-d "rpt csr" 4800 0x0 nop
+d "rpt csr" 4800 0x0 (set rptc (var csr))
 d "rptadd csr, ac0" 4801 0x0 (set csr (+ (var csr) (cast 16 false (var ac0))))
 d "rptadd csr, 0x0" 4802 0x0 (set csr (+ (var csr) (bv 16 0x0)))
 d "rptsub csr, 0x0" 4803 0x0 (set csr (- (var csr) (bv 16 0x0)))
@@ -271,7 +271,7 @@ d "|| ret" 4904 0x0 nop
 d "reti" 4805 0x0 (seq (set ret_addr (loadw 0 24 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x2))) (jmp (var ret_addr)))
 d "b 0x7F" 4a7f 0x0 (jmp (bv 24 0x81))
 d "rptblocal 0x7F" 4aff 0x0 nop
-d "rpt 0xFF" 4cff 0x0 nop
+d "rpt 0xFF" 4cff 0x0 (set rptc (bv 16 0xff))
 d "aadd 0xFF, sp" 4eff 0x0 (set sp (+ (var sp) (bv 16 0xff)))
 d "aadd 0x08, sp" 4e08 0x0 (set sp (+ (var sp) (bv 16 0x8)))
 d "|| aadd 0x01, sp" 4f01 0x0 (set sp (+ (var sp) (bv 16 0x1)))
@@ -311,7 +311,7 @@ d "mov ac0, sp" 5208 0x0 (set sp (cast 16 false (var ac0)))
 d "mov ac0, ssp" 5209 0x0 (set ssp (cast 16 false (var ac0)))
 d "mov ac0, cdp" 520a 0x0 (set cdp (cast 16 false (var ac0)))
 d "mov ac0, csr" 520c 0x0 (set csr (cast 16 false (var ac0)))
-d "mov ac0, brc1" 520d 0x0 (set brc1 (cast 16 false (var ac0)))
+d "mov ac0, brc1" 520d 0x0 (seq (set brc1 (cast 16 false (var ac0))) (set brs1 (var brc1)))
 d "mov ac0, brc0" 520e 0x0 (set brc0 (cast 16 false (var ac0)))
 d "addrv ac1, ac2" 5491 0x0 (set ac2 (+ (var ac2) (ite (msb (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))))))
 d "addv ac0" 5400 0x0 (set ac0 (+ (var ac0) (ite (msb (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))))))
@@ -622,7 +622,7 @@ d "add t0" 2444 0x0 (set t0 (+ (var t0) (var t0)))
 d "mov -0x4, t0" 3e44 0x0 (set t0 (bv 16 0xfffc))
 d "mov -0xF, ar7" 3eff 0x0 (set ar7 (bv 16 0xfff1))
 d "mov -0x0, ac0" 3e00 0x0 (set ac0 (bv 40 0x0))
-d "mov 0x44A, brc1" 1644aa 0x0 (set brc1 (bv 16 0x44a))
+d "mov 0x44A, brc1" 1644aa 0x0 (seq (set brc1 (bv 16 0x44a)) (set brs1 (var brc1)))
 d "mov 0xFF0, bk03" 16ff04 0x0 (set bk03 (bv 16 0xff0))
 d "mov 0x000, csr" 160008 0x0 (set csr (bv 16 0x0))
 d "xor 0x1234 << 0x0, ac1, ac2" 74123460 0x0 (set ac2 (^ (var ac1) (<< (bv 40 0x1234) (bv 8 0x0) false)))

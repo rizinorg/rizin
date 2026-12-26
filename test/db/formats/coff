@@ -257,15 +257,22 @@ arch     tms320
 EOF
 RUN
 
-NAME=TI COFF v2: relocatable variant parses sections
+NAME=TI COFF v2: relocatable variant parses sections, main from _main
 FILE=bins/tms320/emulateme_nostd.ccsv5.c55x.ticoff2.rel.coff
 CMDS=<<EOF
 iI~^arch
 iI~^cpu
+iM
+s main
+s
 EOF
 EXPECT=<<EOF
 arch     tms320
 cpu      c55x
+     vaddr      paddr 
+----------------------
+0x000001d7 0x0000039d
+0x1d7
 EOF
 RUN
 

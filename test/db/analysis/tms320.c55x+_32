@@ -587,7 +587,7 @@ e analysis.cpu=c55x+
 pdf @ sym._c_strlen
 EOF
 EXPECT=<<EOF
-            ; CALL XREF from sym._main @ 0xc9
+            ; CALL XREF from main @ 0xc9
 / sym._c_strlen();
 |           0x00000056      mov   #0x0, t0
 |       .-> 0x00000059      copy  *ar0+, t1
@@ -606,7 +606,8 @@ e analysis.cpu=c55x+
 pdf @ sym._main
 EOF
 EXPECT=<<EOF
-/ int sym._main(int argc, char **argv, char **envp);
+            ;-- _main:
+/ int main(int argc, char **argv, char **envp);
 |           0x000000ba      psh   t1
 |       ,=< 0x000000bc      bcc   #0x00001c, t0 != #0x2
 |       |   0x000000c1      mov   *ar0(#1), ac0
