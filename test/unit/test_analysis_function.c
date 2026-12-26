@@ -867,9 +867,75 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+bool test_rz_analysis_function_lazy_hashtables(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	mu_assert_true(rz_analysis_use(analysis, "x86"), "use x86");
+	mu_assert_true(rz_analysis_set_bits(analysis, 64), "64-bit");
+
+	RzAnalysisFunction *f = rz_analysis_create_function(analysis, "lazy_fcn", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f, "function");
+	mu_assert_null(f->inst_vars, "inst_vars starts NULL");
+	mu_assert_null(f->labels, "labels starts NULL");
+	mu_assert_null(f->label_addrs, "label_addrs starts NULL");
+
+	mu_assert_eq(rz_analysis_function_get_label(f, "missing"), UT64_MAX, "get missing label");
+	mu_assert_null(rz_analysis_function_get_label_at(f, 0x1000), "get missing label_at");
+	mu_assert_false(rz_analysis_function_delete_label(f, "missing"), "delete missing label");
+	mu_assert_false(rz_analysis_function_delete_label_at(f, 0x1000), "delete missing label_at");
+	mu_assert_null(rz_analysis_function_get_vars_used_at(f, 0x1000), "get vars_used_at empty");
+	mu_assert_true(rz_analysis_function_relocate(f, 0x2000), "relocate with NULL tables");
+	mu_assert_null(f->inst_vars, "inst_vars still NULL after empty relocate");
+	mu_assert_null(f->labels, "labels still NULL");
+	mu_assert_null(f->label_addrs, "label_addrs still NULL");
+
+	mu_assert_true(rz_analysis_function_set_label(f, "lbl", 0x2004), "set label");
+	mu_assert_notnull(f->labels, "labels allocated on insert");
+	mu_assert_notnull(f->label_addrs, "label_addrs allocated on insert");
+	mu_assert_false(rz_analysis_function_set_label(f, "lbl", 0x2008), "dup label name");
+	mu_assert_false(rz_analysis_function_set_label(f, "other", 0x2004), "dup label addr");
+	mu_assert_eq(rz_analysis_function_get_label(f, "lbl"), 0x2004, "get label");
+	mu_assert_streq(rz_analysis_function_get_label_at(f, 0x2004), "lbl", "get label at");
+	mu_assert_true(rz_analysis_function_delete_label(f, "lbl"), "delete label");
+	mu_assert_eq(rz_analysis_function_get_label(f, "lbl"), UT64_MAX, "deleted label");
+
+	RzAnalysisVarStorage stor = {
+		.type = RZ_ANALYSIS_VAR_STORAGE_STACK,
+		.stack_off = -8,
+	};
+	RzType *ty = rz_type_identifier_of_base_type_str(analysis->typedb, "int");
+	RzAnalysisVar *v = rz_analysis_function_set_var(f, &stor, ty, 4, "local_8");
+	rz_type_free(ty);
+	mu_assert_notnull(v, "set var");
+	mu_assert_null(f->inst_vars, "inst_vars stays NULL before first access");
+	mu_assert_null(rz_analysis_var_get_dst_var(v), "dst var NULL without accesses");
+	rz_analysis_var_remove_access_at(v, 0x2008);
+	mu_assert_null(f->inst_vars, "inst_vars stays NULL after noop remove");
+
+	rz_analysis_var_set_access(v, "rbp", 0x2008, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, -8);
+	mu_assert_notnull(f->inst_vars, "inst_vars allocated on access");
+	RzPVector *used = rz_analysis_function_get_vars_used_at(f, 0x2008);
+	mu_assert_notnull(used, "used vars at 0x2008");
+	mu_assert_true(rz_pvector_contains(used, v), "contains v");
+
+	mu_assert_true(rz_analysis_function_relocate(f, 0x3000), "relocate with inst_vars");
+	mu_assert_null(rz_analysis_function_get_vars_used_at(f, 0x3008), "unrelated offset stays NULL");
+	used = rz_analysis_function_get_vars_used_at(f, 0x2008);
+	mu_assert_notnull(used, "absolute access address preserved after relocate");
+	mu_assert_true(rz_pvector_contains(used, v), "relocated contains v");
+
+	rz_analysis_var_remove_access_at(v, 0x2008);
+	used = rz_analysis_function_get_vars_used_at(f, 0x2008);
+	mu_assert_true(!used || rz_pvector_empty(used), "access removed");
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
+	mu_run_test(test_rz_analysis_function_lazy_hashtables);
 	mu_run_test(test_ignore_prefixes);
 	mu_run_test(test_remove_rz_prefixes);
 	mu_run_test(test_dll_names);

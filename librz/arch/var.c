@@ -912,7 +912,7 @@ RZ_API int rz_analysis_var_get_argnum(RzAnalysisVar *var) {
 
 RZ_API RZ_BORROW RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_get_vars_used_at(RzAnalysisFunction *fcn, ut64 op_addr) {
 	rz_return_val_if_fail(fcn, NULL);
-	return ht_up_find(fcn->inst_vars, op_addr - fcn->addr, NULL);
+	return fcn->inst_vars ? ht_up_find(fcn->inst_vars, op_addr - fcn->addr, NULL) : NULL;
 }
 
 RZ_DEPRECATE RZ_API RzAnalysisVar *rz_analysis_get_used_function_var(RzAnalysis *analysis, ut64 addr) {
@@ -943,6 +943,9 @@ RZ_API RzAnalysisVar *rz_analysis_var_get_dst_var(RzAnalysisVar *var) {
 		}
 		ut64 addr = var->fcn->addr + acc->offset;
 		RzPVector *used_vars = rz_analysis_function_get_vars_used_at(var->fcn, addr);
+		if (!used_vars) {
+			continue;
+		}
 		void **it;
 		rz_pvector_foreach (used_vars, it) {
 			RzAnalysisVar *used_var = *it;
@@ -980,6 +983,12 @@ RZ_API void rz_analysis_var_set_access(RzAnalysisVar *var, const char *reg, ut64
 	acc->reg = rz_str_constpool_get(&var->fcn->analysis->constpool, reg);
 
 	// add the inverse reference from the instruction to the var
+	if (!var->fcn->inst_vars) {
+		var->fcn->inst_vars = ht_up_new(NULL, (HtUPFreeValue)rz_pvector_free);
+		if (!var->fcn->inst_vars) {
+			return;
+		}
+	}
 	RzPVector *inst_accesses = ht_up_find(var->fcn->inst_vars, (ut64)offset, NULL);
 	if (!inst_accesses) {
 		inst_accesses = rz_pvector_new(NULL);
@@ -1004,8 +1013,10 @@ RZ_API void rz_analysis_var_remove_access_at(RzAnalysisVar *var, ut64 address) {
 	RzAnalysisVarAccess *acc = rz_vector_index_ptr(&var->accesses, index);
 	if (acc->offset == offset) {
 		rz_vector_remove_at(&var->accesses, index, NULL);
-		RzPVector *inst_accesses = ht_up_find(var->fcn->inst_vars, (ut64)offset, NULL);
-		rz_pvector_remove_data(inst_accesses, var);
+		RzPVector *inst_accesses = var->fcn->inst_vars ? ht_up_find(var->fcn->inst_vars, (ut64)offset, NULL) : NULL;
+		if (inst_accesses) {
+			rz_pvector_remove_data(inst_accesses, var);
+		}
 	}
 }
 
