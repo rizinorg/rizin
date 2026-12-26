@@ -71,6 +71,7 @@ if get_option('enable_tests')
     'debug',
     'debug_session',
     'diff',
+    'dwarf_addr',
     'ebcdic',
     'egg_plugins',
     'endian',
