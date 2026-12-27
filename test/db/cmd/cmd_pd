@@ -913,6 +913,34 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=pd asm.sub.names multiple addresses
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx c7050002000000030000c7057777000000030000c744240400030000c7050002000010000000c3
+f loc.first @ 0x200
+f loc.second @ 0x300
+pi 4
+af
+ahi d 1 @ 0x1c
+pi 4
+e scr.color=1
+pi 1
+EOF
+EXPECT=<<EOF
+mov dword [loc.first], loc.second
+mov dword [0x7777], loc.second
+mov dword [esp+0x04], loc.second
+mov dword [loc.first], 0x10
+mov dword [loc.first], loc.second
+mov dword [0x7777], loc.second
+mov dword [arg_4h], loc.second
+mov dword [loc.first], 16
+[37mmov[0m[37m [0m[37mdword[0m[37m [[0m[33mloc.first[0m[37m], [0m[33mloc.second[0m
+EOF
+RUN
+
 NAME=ANSI and wide string flag cmts
 FILE=bins/pe/testapp-msvc64.exe
 CMDS=<<EOF

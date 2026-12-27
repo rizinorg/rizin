@@ -177,7 +177,7 @@ features o32 n32
 |     ::|                                                              ; [0x420040:4]=0x4003b4 section..nanoMIPS.stubs
 |     ::|   0x0040056c      jalrc ra, a3
 |     ::|   0x0040056e      move  a3, a0
-|     :`==< 0x00400570      beqic a3, 0x10, 0x400582
+|     :`==< 0x00400570      beqic a3, 0x10, loc..L11
 |     : |   0x00400574      lapc.h a0, loc..LC1
 |     : |   0x00400578      lw    a3, 0x2c(gp)                         ; reloc.puts
 |     : |                                                              ; [0x420048:4]=0x4003c0
