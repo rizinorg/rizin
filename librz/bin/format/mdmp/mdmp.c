@@ -949,7 +949,8 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 
 		break;
 	case MEMORY_INFO_LIST_STREAM:
-		if (!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
+		if (entry->location.data_size < sizeof(MiniDmpMemInfoList) ||
+				!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
 			break;
 		}
 
