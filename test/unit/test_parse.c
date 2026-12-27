@@ -332,6 +332,128 @@ bool test_rz_parse_filter_lea_truncated_output_no_oob(void) {
 	mu_end;
 }
 
+// Filter `data` with the given parser and compare the result with `expected`.
+static bool check_filter(FilterSubstCtx *ctx, const char *parser, const char *data, const char *expected) {
+	mu_assert_true(rz_parse_use(ctx->p, parser), "select parser");
+	char str[1024];
+	memset(str, 0xff, sizeof(str));
+	char *in = rz_str_dup(data);
+	rz_parse_filter(ctx->p, 0x1000, ctx->flags, NULL, in, str, sizeof(str), true);
+	free(in);
+	mu_assert_streq(str, expected, data);
+	return true;
+}
+
+// The prefix "0e" marks a floating-point immediate in M68k assembly, so
+// "0e-4096" is -4096.0. It used to be evaluated as 0 * 10^-4096 == 0.
+bool test_rz_parse_filter_m68k_float_plain(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	mu_assert_notnull(rz_flag_set(ctx.flags, "loc.zero", 0, 1), "set flag at 0");
+	ctx.p->minval = 0;
+
+	static const char *unchanged[] = {
+		"fmove.x 0e-4096, fp0",
+		"fmove.x 0e4096, fp0",
+		"fmove.d 4096.000000, fp0",
+		"fmove.x 0e-inf, fp0",
+		"fmove.x 0enan, fp0",
+		"fmove.p 0e-1.5000000000000000e-999, fp0",
+		"fmove.p :32768e000000000000000000, fp0",
+		"FMOVE.P :32768E000000000000000000, FP0",
+		"FMOVE.X 0E-4096, FP0",
+		"ftst.x 0e-4096",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(unchanged); i++) {
+		if (!check_filter(&ctx, "m68k.pseudo", unchanged[i], unchanged[i])) {
+			return false;
+		}
+	}
+	// Only the literal is skipped, not the operands after it.
+	if (!check_filter(&ctx, "m68k.pseudo", "fcmp.x 0e-4096, (0x8000)", "fcmp.x 0e-4096, (loc.sub_8000)")) {
+		return false;
+	}
+
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// Append the operands of a colored instruction. The last one is the address 0x8000.
+static void append_float_and_address(RzStrBuf *in, RzStrBuf *out, const char *const *float_toks) {
+	for (size_t i = 0; float_toks[i]; i++) {
+		append_colored_token(in, float_toks[i]);
+		append_colored_token(out, float_toks[i]);
+	}
+	append_colored_token(in, ", ");
+	append_colored_token(out, ", ");
+	append_colored_token(in, "0x8000");
+	append_colored_token(out, "loc.sub_8000");
+}
+
+// Colorizing splits floats into several tokens, e.g. "0e-32768" into "0e", "-"
+// and "32768". The integer in it used to be replaced with the flag at 32768.
+bool test_rz_parse_filter_ansi_float(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+
+	static const struct {
+		const char *parser;
+		const char *toks[8];
+	} tests[] = {
+		{ "m68k.pseudo", { "0e", "-", "32768" } },
+		{ "m68k.pseudo", { "0e", "-", "1", ".", "5000000000000000e", "+", "32768" } },
+		{ "m68k.pseudo", { ":", "32768e000000000000000000" } },
+		{ "m68k.pseudo", { "32768", ".", "000000" } },
+		{ "x86.pseudo", { "-", "32768", ".", "000000" } },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzStrBuf in, out;
+		rz_strbuf_init(&in);
+		rz_strbuf_init(&out);
+		append_float_and_address(&in, &out, tests[i].toks);
+		if (!check_filter(&ctx, tests[i].parser, rz_strbuf_get(&in), rz_strbuf_get(&out))) {
+			return false;
+		}
+		rz_strbuf_fini(&in);
+		rz_strbuf_fini(&out);
+	}
+
+	// A point without digits after it does not make a float.
+	RzStrBuf in, out;
+	rz_strbuf_init(&in);
+	rz_strbuf_init(&out);
+	append_colored_token(&in, "32768");
+	append_colored_token(&out, "loc.sub_8000");
+	append_colored_token(&in, ".");
+	append_colored_token(&out, ".");
+	append_colored_token(&in, "w");
+	append_colored_token(&out, "w");
+	if (!check_filter(&ctx, "m68k.pseudo", rz_strbuf_get(&in), rz_strbuf_get(&out))) {
+		return false;
+	}
+	rz_strbuf_fini(&in);
+	rz_strbuf_fini(&out);
+
+	// An escape code that is cut off ends the literal.
+	if (!check_filter(&ctx, "m68k.pseudo", "0e-\x1b[38;2", "0e-\x1b[38;2")) {
+		return false;
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+// Other architectures have no such prefix: "0e8000h" is a number for x86.
+bool test_rz_parse_filter_x86_no_float_prefix(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	mu_assert_notnull(rz_flag_set(ctx.flags, "loc.sub_e8000", 0xe8000, 1), "set flag at 0xe8000");
+	if (!check_filter(&ctx, "x86.pseudo", "mov eax, 0e8000h", "mov eax, loc.sub_e8000")) {
+		return false;
+	}
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_parse_filter_ansi_truncation_no_partial_escape);
 	mu_run_test(test_rz_parse_filter_ansi_truncation_realistic_symbol);
@@ -341,6 +463,9 @@ int all_tests() {
 	mu_run_test(test_rz_parse_filter_plain_varname_hex_tail_not_number);
 	mu_run_test(test_rz_parse_filter_maxflagnamelen_lea_no_oob);
 	mu_run_test(test_rz_parse_filter_lea_truncated_output_no_oob);
+	mu_run_test(test_rz_parse_filter_m68k_float_plain);
+	mu_run_test(test_rz_parse_filter_ansi_float);
+	mu_run_test(test_rz_parse_filter_x86_no_float_prefix);
 	return tests_passed != tests_run;
 }
 

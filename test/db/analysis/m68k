@@ -2090,6 +2090,36 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=M68k floating-point immediates are not read as addresses
+FILE=malloc://64
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.sub.varmin=0
+f loc.zero @ 0
+f loc.exponent @ 999
+f loc.data @ 0x1000
+f loc.raw @ 1000000
+wx f23c4880c00b00008000000000000000 # -4096
+wx f23c4c00c99900015000000000000000 @ 16 # -1.5e-999
+wx f23c5480c0b0000000000000 @ 32 # -4096 as a double
+wx f23c4c001000000e0000000000000000 @ 44 # packed, invalid BCD
+pi 4
+ahi d
+pi 1
+ahi-
+e scr.color=1
+pi 4~?loc
+EOF
+EXPECT=<<EOF
+fmove.x 0e-4096, fp1
+fmove.p 0e-1.5000000000000000e-999, fp0
+fmove.d -4096.000000, fp1
+fmove.p :1000000e0000000000000000, fp0
+fmove.x 0e-4096, fp1
+0
+EOF
+RUN
+
 NAME=M68k link frame, stack arguments and calling convention
 FILE=bins/elf/m68k/emulateme-m68060
 CMDS=<<EOF
