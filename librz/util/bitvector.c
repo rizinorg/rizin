@@ -8,6 +8,10 @@
 #define NELEM(N, ELEMPER) ((N + (ELEMPER) - 1) / (ELEMPER))
 #define BV_ELEM_SIZE      8U
 
+// Large bitvectors are calculated in 32-bit limbs, so that the product of two limbs fits in a ut64
+#define LIMB_BITS  32
+#define LIMB_BYTES 4
+
 // optimization for reversing 8 bits which uses 32 bits
 // https://graphics.stanford.edu/~seander/bithacks.html#ReverseByteWith32Bits
 #define reverse_byte(x) ((((x) * 0x0802LU & 0x22110LU) | ((x) * 0x8020LU & 0x88440LU)) * 0x10101LU >> 16)
@@ -55,6 +59,48 @@ static bool resize_large_a(RzBitVector *bv, size_t n_bytes) {
 	}
 	bv->_elem_len = n_bytes;
 	return true;
+}
+
+/**
+ * \brief Clear the bits above bv->len, which every bitvector must keep at zero.
+ */
+static void bv_clear_unused_bits(RzBitVector *bv) {
+	if (bv->len <= 64) {
+		bv->bits.small_u &= UT64_MAX >> (64 - bv->len);
+	} else if (bv->len % BV_ELEM_SIZE) {
+		bv->bits.large_a[bv->len / BV_ELEM_SIZE] &= rz_num_bitmask(bv->len % BV_ELEM_SIZE);
+	}
+}
+
+/**
+ * \brief Read the \p i-th 32-bit limb of the \p n_bytes long little endian number \p a.
+ * Bytes past the end of \p a read as zero.
+ */
+static inline ut32 limb_read(const ut8 *a, ut32 n_bytes, ut32 i) {
+	const ut32 off = i * LIMB_BYTES;
+	if (n_bytes - off >= LIMB_BYTES) {
+		return rz_read_le32(a + off);
+	}
+	ut32 limb = 0;
+	for (ut32 b = off; b < n_bytes; b++) {
+		limb |= (ut32)a[b] << ((b - off) * 8);
+	}
+	return limb;
+}
+
+/**
+ * \brief Write the \p i-th 32-bit limb of the \p n_bytes long little endian number \p a.
+ * The part of \p limb that is past the end of \p a is dropped.
+ */
+static inline void limb_write(ut8 *a, ut32 n_bytes, ut32 i, ut32 limb) {
+	const ut32 off = i * LIMB_BYTES;
+	if (n_bytes - off >= LIMB_BYTES) {
+		rz_write_le32(a + off, limb);
+		return;
+	}
+	for (ut32 b = off; b < n_bytes; b++) {
+		a[b] = (ut8)(limb >> ((b - off) * 8));
+	}
 }
 
 /**
@@ -704,16 +750,7 @@ RZ_API bool rz_bv_toggle(RZ_NONNULL RzBitVector *bv, ut32 pos) {
  */
 RZ_API bool rz_bv_toggle_all(RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, false);
-	if (bv->len <= 64) {
-		bv->bits.small_u = ~(bv->bits.small_u);
-		return true;
-	}
-
-	rz_return_val_if_fail(bv->bits.large_a, false);
-	for (ut32 i = 0; i < NELEM(bv->len, BV_ELEM_SIZE); ++i) {
-		bv->bits.large_a[i] = ~(bv->bits.large_a[i]);
-	}
-	return true;
+	return rz_bv_complement_1_inplace(bv);
 }
 
 /**
@@ -1001,6 +1038,7 @@ RZ_API bool rz_bv_complement_1_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv) {
 	for (ut32 i = 0; i < NELEM(bv->len, BV_ELEM_SIZE); ++i) {
 		bv->bits.large_a[i] = ~bv->bits.large_a[i];
 	}
+	bv_clear_unused_bits(bv);
 	return true;
 }
 
@@ -1031,23 +1069,24 @@ RZ_API RZ_OWN RzBitVector *rz_bv_complement_1(RZ_NONNULL RzBitVector *bv) {
 RZ_API bool rz_bv_complement_2_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, false);
 
-	// from right side to left, find the 1st 1 bit
-	// flip/toggle every bit before it
-
-	// TODO: Performance
-	ut32 i;
-	for (i = 0; i < bv->len; ++i) {
-		if (rz_bv_get(bv, i) == true) {
-			break;
-		}
+	if (bv->len <= 64) {
+		bv->bits.small_u = 0 - bv->bits.small_u;
+		bv_clear_unused_bits(bv);
+		return true;
 	}
 
-	// assert bv[i] == true now
-	i += 1;
-	for (; i < bv->len; ++i) {
-		rz_bv_toggle(bv, i);
+	rz_return_val_if_fail(bv->bits.large_a, false);
+	// -x == ~x + 1
+	ut8 *a = bv->bits.large_a;
+	const ut32 n_bytes = NELEM(bv->len, BV_ELEM_SIZE);
+	const ut32 n_limbs = NELEM(bv->len, LIMB_BITS);
+	ut64 carry = 1;
+	for (ut32 i = 0; i < n_limbs; i++) {
+		carry += (ut32)~limb_read(a, n_bytes, i);
+		limb_write(a, n_bytes, i, (ut32)carry);
+		carry >>= LIMB_BITS;
 	}
-
+	bv_clear_unused_bits(bv);
 	return true;
 }
 
@@ -1059,12 +1098,13 @@ RZ_API bool rz_bv_complement_2_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv) {
 RZ_API RZ_OWN RzBitVector *rz_bv_complement_2(RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, NULL);
 
-	// from right side to left, find the 1st 1 bit
-	// flip/toggle every bit before it
 	RzBitVector *ret = rz_bv_dup(bv);
+	if (!ret) {
+		return NULL;
+	}
 	if (!rz_bv_complement_2_inplace(ret)) {
 		rz_bv_free(ret);
-		return false;
+		return NULL;
 	}
 	return ret;
 }
@@ -1187,23 +1227,41 @@ RZ_API RZ_OWN RzBitVector *rz_bv_add(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBit
 }
 
 /**
- * Result of y = -y ; x = (x + y) mod 2^length
- * Both operands must have the same length.
- *
- * Note: Operand y is also changed!
+ * Result of x = (x - y) mod 2^length
+ * Both operands must have the same length. \p x and \p y may be the same bitvector.
  *
  * \param x RzBitVector, Operand
  * \param y RzBitVector, Operand
- * \param borrow bool*, bool pointer to where to save the borrow value.
- * \return True in case of succcess, false otherwise.
+ * \param borrow set to true if x < y as unsigned values, i.e. if the result wrapped around, and to false otherwise.
+ * \return True in case of success, false otherwise.
  */
-RZ_API bool rz_bv_sub_inplace(RZ_INOUT RZ_NONNULL RzBitVector *x, RZ_INOUT RZ_NONNULL RzBitVector *y, RZ_NULLABLE bool *borrow) {
+RZ_API bool rz_bv_sub_inplace(RZ_INOUT RZ_NONNULL RzBitVector *x, RZ_NONNULL const RzBitVector *y, RZ_NULLABLE bool *borrow) {
 	rz_return_val_if_fail(x && y, false);
-	if (!rz_bv_neg_inplace(y)) {
+	if (x->len != y->len || x->len == 0) {
+		rz_warn_if_reached();
 		return false;
 	}
-	if (!rz_bv_add_inplace(x, y, borrow)) {
-		return false;
+
+	ut64 borrow_over = 0;
+	if (x->len <= 64) {
+		borrow_over = x->bits.small_u < y->bits.small_u;
+		x->bits.small_u -= y->bits.small_u;
+	} else {
+		ut8 *a = x->bits.large_a;
+		const ut8 *b = y->bits.large_a;
+		const ut32 n_bytes = NELEM(x->len, BV_ELEM_SIZE);
+		const ut32 n_limbs = NELEM(x->len, LIMB_BITS);
+		for (ut32 i = 0; i < n_limbs; i++) {
+			const ut64 minuend = limb_read(a, n_bytes, i);
+			const ut64 diff = minuend - limb_read(b, n_bytes, i) - borrow_over;
+			limb_write(a, n_bytes, i, (ut32)diff);
+			// The highest bit is only set if the limb went below zero
+			borrow_over = diff >> 63;
+		}
+	}
+	bv_clear_unused_bits(x);
+	if (borrow) {
+		*borrow = borrow_over;
 	}
 	return true;
 }
@@ -1213,7 +1271,7 @@ RZ_API bool rz_bv_sub_inplace(RZ_INOUT RZ_NONNULL RzBitVector *x, RZ_INOUT RZ_NO
  * Both operands must have the same length.
  * \param x RzBitVector, Operand
  * \param y RzBitVector, Operand
- * \param borrow bool*, bool pointer to where to save the borrow value.
+ * \param borrow set to true if x < y as unsigned values, i.e. if the result wrapped around, and to false otherwise.
  * \return ret RzBitVector, point to the new bitvector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_sub(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBitVector *y, RZ_NULLABLE bool *borrow) {
@@ -1222,47 +1280,66 @@ RZ_API RZ_OWN RzBitVector *rz_bv_sub(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBit
 		return NULL;
 	}
 
-	RzBitVector *y_cpy = rz_bv_dup(y);
 	RzBitVector *ret = rz_bv_dup(x);
-	if (!ret || !y_cpy) {
-		rz_bv_free(y_cpy);
+	if (!ret) {
+		return NULL;
+	}
+	if (!rz_bv_sub_inplace(ret, y, borrow)) {
 		rz_bv_free(ret);
 		return NULL;
 	}
-	if (!rz_bv_sub_inplace(ret, y_cpy, borrow)) {
-		rz_bv_free(y_cpy);
-		rz_bv_free(ret);
-		return NULL;
-	}
-	rz_bv_free(y_cpy);
 	return ret;
 }
 
 /**
  * Result of x = (x * y) mod 2^length
+ * Both operands must have the same length.
  * \param x RzBitVector, Operand
- * \param y RzBitVector, Operand
+ * \param y RzBitVector, Operand. May be the same bitvector as \p x.
  * \return True for success, false in case of failure.
  */
 RZ_API bool rz_bv_mul_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNULL RzBitVector *y) {
 	rz_return_val_if_fail(x && y, false);
-	RzBitVector dup;
-	rz_bv_init(&dup, x->len);
-	rz_bv_copy(&dup, x);
-	rz_bv_set_all(x, false);
-
-	bool cur_bit = false;
-	for (ut32 i = 0; i < y->len; ++i) {
-		cur_bit = rz_bv_get(y, i);
-		if (cur_bit) {
-			if (!rz_bv_add_inplace(x, &dup, NULL)) {
-				rz_bv_fini(&dup);
-				return false;
-			}
-		}
-		rz_bv_lshift(&dup, 1);
+	if (x->len != y->len) {
+		rz_warn_if_reached();
+		return false;
 	}
-	rz_bv_fini(&dup);
+
+	if (x->len <= 64) {
+		x->bits.small_u *= y->bits.small_u;
+		bv_clear_unused_bits(x);
+		return true;
+	}
+
+	if (x == y) {
+		// The product overwrites x while y is still being read
+		RzBitVector *y_copy = rz_bv_dup(y);
+		const bool ok = y_copy && rz_bv_mul_inplace(x, y_copy);
+		rz_bv_free(y_copy);
+		return ok;
+	}
+
+	// Schoolbook multiplication. The product up to limb i only depends on the limbs of x up to i,
+	// so going from the highest limb to the lowest allows to replace x limb by limb.
+	ut8 *a = x->bits.large_a;
+	const ut8 *b = y->bits.large_a;
+	const ut32 n_bytes = NELEM(x->len, BV_ELEM_SIZE);
+	const ut32 n_limbs = NELEM(x->len, LIMB_BITS);
+	for (ut32 i = n_limbs; i-- > 0;) {
+		const ut64 factor = limb_read(a, n_bytes, i);
+		limb_write(a, n_bytes, i, 0);
+		if (!factor) {
+			continue;
+		}
+		ut64 carry = 0;
+		for (ut32 j = 0; i + j < n_limbs; j++) {
+			// cannot overflow: (2^32 - 1)^2 + 2 * (2^32 - 1) == 2^64 - 1
+			carry += factor * limb_read(b, n_bytes, j) + limb_read(a, n_bytes, i + j);
+			limb_write(a, n_bytes, i + j, (ut32)carry);
+			carry >>= LIMB_BITS;
+		}
+	}
+	bv_clear_unused_bits(x);
 	return true;
 }
 
@@ -1306,20 +1383,122 @@ int bv_unsigned_cmp(const RZ_NONNULL RzBitVector *x, const RZ_NONNULL RzBitVecto
 		return 0;
 	}
 
-	ut32 len = x->len;
-	int pos;
-	bool x_bit, y_bit;
-	for (ut32 i = 0; i < len; ++i) {
-		pos = len - 1 - i;
-		x_bit = rz_bv_get(x, pos);
-		y_bit = rz_bv_get(y, pos);
-		if (x_bit ^ y_bit) {
-			return x_bit ? 1 : -1;
+	if (x->len <= 64) {
+		if (x->bits.small_u == y->bits.small_u) {
+			return 0;
+		}
+		return x->bits.small_u > y->bits.small_u ? 1 : -1;
+	}
+
+	const ut32 n_bytes = NELEM(x->len, BV_ELEM_SIZE);
+	for (ut32 i = NELEM(x->len, LIMB_BITS); i-- > 0;) {
+		const ut32 x_limb = limb_read(x->bits.large_a, n_bytes, i);
+		const ut32 y_limb = limb_read(y->bits.large_a, n_bytes, i);
+		if (x_limb != y_limb) {
+			return x_limb > y_limb ? 1 : -1;
 		}
 	}
 
 	// equal
 	return 0;
+}
+
+/**
+ * \brief Unsigned long division of bitvectors with more than 64 bits.
+ *
+ * This is algorithm D from The Art of Computer Programming, Volume 2, 4.3.1: like division by hand,
+ * with 32-bit limbs as digits. Every quotient digit is estimated from the topmost limbs,
+ * the estimate is either correct or too large by one.
+ *
+ * \param x dividend, replaced by the remainder if \p want_rem is set and by the quotient otherwise
+ * \param y divisor of the same length as \p x, must not be zero. May be the same bitvector as \p x.
+ * \return True in case of success, false if the allocation failed.
+ */
+static bool bv_divmod_large(RzBitVector *x, const RzBitVector *y, bool want_rem) {
+	const ut32 n_bytes = NELEM(x->len, BV_ELEM_SIZE);
+	const ut32 n_limbs = NELEM(x->len, LIMB_BITS);
+	ut32 *rem = RZ_NEWS(ut32, 2 * (size_t)n_limbs + 1);
+	if (!rem) {
+		return false;
+	}
+	ut32 *sor = rem + n_limbs + 1;
+
+	// Number of limbs of the divisor without leading zeroes
+	ut32 n = n_limbs;
+	while (!limb_read(y->bits.large_a, n_bytes, n - 1)) {
+		n--;
+	}
+
+	// Scale both operands to set the highest bit of the divisor, which makes the estimates accurate.
+	// The quotient stays the same.
+	const ut32 shift = LIMB_BITS - rz_bits_ut64_width(limb_read(y->bits.large_a, n_bytes, n - 1));
+	ut64 acc = 0;
+	for (ut32 i = 0; i < n; i++) {
+		acc |= (ut64)limb_read(y->bits.large_a, n_bytes, i) << shift;
+		sor[i] = (ut32)acc;
+		acc >>= LIMB_BITS;
+	}
+	acc = 0;
+	for (ut32 i = 0; i < n_limbs; i++) {
+		acc |= (ut64)limb_read(x->bits.large_a, n_bytes, i) << shift;
+		rem[i] = (ut32)acc;
+		acc >>= LIMB_BITS;
+	}
+	rem[n_limbs] = (ut32)acc;
+
+	rz_bv_set_all(x, false);
+	const ut64 sor_top = sor[n - 1];
+	const ut64 sor_next = n > 1 ? sor[n - 2] : 0;
+	for (ut32 j = n_limbs - n + 1; j-- > 0;) {
+		ut32 *part = rem + j; // the n + 1 limbs from which this digit is calculated
+		const ut64 part_top = (ut64)part[n] << LIMB_BITS | part[n - 1];
+		const ut64 part_next = n > 1 ? part[n - 2] : 0;
+		ut64 digit = part_top / sor_top;
+		ut64 digit_rem = part_top % sor_top;
+		while (digit > UT32_MAX || digit * sor_next > (digit_rem << LIMB_BITS | part_next)) {
+			digit--;
+			digit_rem += sor_top;
+			if (digit_rem > UT32_MAX) {
+				break;
+			}
+		}
+
+		// part -= digit * sor
+		ut64 carry = 0;
+		ut64 borrow = 0;
+		for (ut32 i = 0; i < n; i++) {
+			carry += digit * sor[i];
+			const ut64 diff = (ut64)part[i] - (ut32)carry - borrow;
+			part[i] = (ut32)diff;
+			borrow = diff >> 63;
+			carry >>= LIMB_BITS;
+		}
+		const ut64 diff = (ut64)part[n] - carry - borrow;
+		part[n] = (ut32)diff;
+		if (diff >> 63) {
+			// The estimate was too large by one, add the divisor back
+			digit--;
+			carry = 0;
+			for (ut32 i = 0; i < n; i++) {
+				carry += (ut64)part[i] + sor[i];
+				part[i] = (ut32)carry;
+				carry >>= LIMB_BITS;
+			}
+			part[n] += (ut32)carry;
+		}
+		if (!want_rem) {
+			limb_write(x->bits.large_a, n_bytes, j, (ut32)digit);
+		}
+	}
+
+	if (want_rem) {
+		for (ut32 i = 0; i < n; i++) {
+			const ut64 scaled = (ut64)rem[i + 1] << LIMB_BITS | rem[i];
+			limb_write(x->bits.large_a, n_bytes, i, (ut32)(scaled >> shift));
+		}
+	}
+	free(rem);
+	return true;
 }
 
 /**
@@ -1344,51 +1523,7 @@ RZ_API bool rz_bv_div_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNU
 		return true;
 	}
 
-	int compare_result = bv_unsigned_cmp(x, y);
-	// dividend < divisor
-	// remainder = dividend, quotient = 0
-	if (compare_result < 0) {
-		rz_bv_set_from_ut64(x, 0);
-		return true;
-	}
-	// dividend == divisor
-	// remainder = 0, quotient = 1
-	if (compare_result == 0) {
-		rz_bv_set_from_ut64(x, 1);
-		return true;
-	}
-
-	// dividend > divisor
-	// do typical division by shift and subtract
-	RzBitVector dend;
-	rz_bv_init(&dend, x->len);
-	rz_bv_copy(&dend, x);
-	RzBitVector sor;
-	rz_bv_init(&sor, y->len);
-	rz_bv_copy(&sor, y);
-
-	// shift the divisor left to align both highest bits
-	ut32 sorlz = rz_bv_clz(&sor);
-	ut32 shift = sorlz - rz_bv_clz(&dend);
-	rz_bv_lshift(&sor, shift);
-
-	rz_bv_set_from_ut64(x, 0);
-	for (ut32 b = shift + 1; b; b--) {
-		if (rz_bv_ule(&sor, &dend)) {
-			rz_bv_set(x, b - 1, true);
-
-			// sub_inplace() negates sor_cpy
-			RzBitVector sor_cpy;
-			rz_bv_init(&sor_cpy, y->len);
-			rz_bv_copy(&sor_cpy, &sor);
-			rz_bv_sub_inplace(&dend, &sor_cpy, NULL);
-			rz_bv_fini(&sor_cpy);
-		}
-		rz_bv_rshift(&sor, 1);
-	}
-	rz_bv_fini(&dend);
-	rz_bv_fini(&sor);
-	return true;
+	return bv_divmod_large(x, y, false);
 }
 
 /**
@@ -1424,24 +1559,11 @@ RZ_API bool rz_bv_mod_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNU
 	if (rz_bv_is_zero_vector(y)) {
 		return true;
 	}
-	RzBitVector remul;
-	rz_bv_init(&remul, rz_bv_len(x));
-	rz_bv_copy(&remul, x);
-
-	if (!rz_bv_div_inplace(&remul, y)) {
-		rz_bv_fini(&remul);
-		return false;
+	if (x->len <= 64) {
+		x->bits.small_u %= y->bits.small_u;
+		return true;
 	}
-	if (!rz_bv_mul_inplace(&remul, y)) {
-		rz_bv_fini(&remul);
-		return false;
-	}
-	if (!rz_bv_sub_inplace(x, &remul, NULL)) {
-		rz_bv_fini(&remul);
-		return false;
-	}
-	rz_bv_fini(&remul);
-	return true;
+	return bv_divmod_large(x, y, true);
 }
 
 /**
@@ -1689,14 +1811,17 @@ RZ_API bool rz_bv_cmp(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBitVector *y) {
  */
 RZ_API ut32 rz_bv_clz(RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, 0);
-	ut32 r = 0;
-	for (ut32 i = rz_bv_len(bv); i; i--) {
-		if (rz_bv_get(bv, i - 1)) {
-			break;
-		}
-		r++;
+	if (bv->len <= 64) {
+		return bv->len - rz_bits_ut64_width(bv->bits.small_u);
 	}
-	return r;
+	const ut32 n_bytes = NELEM(bv->len, BV_ELEM_SIZE);
+	for (ut32 i = NELEM(bv->len, LIMB_BITS); i-- > 0;) {
+		const ut32 limb = limb_read(bv->bits.large_a, n_bytes, i);
+		if (limb) {
+			return bv->len - (i * LIMB_BITS + rz_bits_ut64_width(limb));
+		}
+	}
+	return bv->len;
 }
 
 /**
@@ -1705,14 +1830,18 @@ RZ_API ut32 rz_bv_clz(RZ_NONNULL RzBitVector *bv) {
  */
 RZ_API ut32 rz_bv_ctz(RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, 0);
-	ut32 r = 0;
-	for (ut32 i = 0; i < rz_bv_len(bv); i++) {
-		if (rz_bv_get(bv, i)) {
-			break;
-		}
-		r++;
+	if (bv->len <= 64) {
+		return RZ_MIN(bv->len, (ut32)rz_bits_trailing_zeros(bv->bits.small_u));
 	}
-	return r;
+	const ut32 n_bytes = NELEM(bv->len, BV_ELEM_SIZE);
+	const ut32 n_limbs = NELEM(bv->len, LIMB_BITS);
+	for (ut32 i = 0; i < n_limbs; i++) {
+		const ut32 limb = limb_read(bv->bits.large_a, n_bytes, i);
+		if (limb) {
+			return i * LIMB_BITS + (ut32)rz_bits_trailing_zeros(limb);
+		}
+	}
+	return bv->len;
 }
 
 /**
@@ -1956,7 +2085,10 @@ RZ_API bool rz_bv_set_from_buffer_le(RZ_NONNULL RZ_OUT RzBitVector *bv, RZ_NONNU
 	}
 
 	rz_buf_read(buf, bv->bits.large_a, byte_size);
-	rz_bv_set_range(bv, bit_size, len - 1, false);
+	if (bit_size < len) {
+		rz_bv_set_range(bv, bit_size, len - 1, false);
+	}
+	bv_clear_unused_bits(bv);
 	return true;
 }
 
@@ -2130,13 +2262,8 @@ RZ_API ut8 rz_bv_to_ut8(RZ_NONNULL const RzBitVector *x) {
 	if (x->len <= 64) {
 		return (ut8)x->bits.small_u & UT8_MAX;
 	}
-	ut8 ret = 0;
-	for (ut32 i = 0; i < x->len && i < 8; ++i) {
-		if (rz_bv_get(x, i)) {
-			ret |= 1 << i;
-		}
-	}
-	return ret;
+	rz_return_val_if_fail(x->bits.large_a, 0);
+	return x->bits.large_a[0];
 }
 
 /**
@@ -2149,13 +2276,8 @@ RZ_API ut16 rz_bv_to_ut16(RZ_NONNULL const RzBitVector *x) {
 	if (x->len <= 64) {
 		return (ut16)x->bits.small_u & UT16_MAX;
 	}
-	ut16 ret = 0;
-	for (ut32 i = 0; i < x->len && i < 16; ++i) {
-		if (rz_bv_get(x, i)) {
-			ret |= 1 << i;
-		}
-	}
-	return ret;
+	rz_return_val_if_fail(x->bits.large_a, 0);
+	return rz_read_le16(x->bits.large_a);
 }
 
 /**
@@ -2168,13 +2290,8 @@ RZ_API ut32 rz_bv_to_ut32(RZ_NONNULL const RzBitVector *x) {
 	if (x->len <= 64) {
 		return (ut32)x->bits.small_u & UT32_MAX;
 	}
-	ut32 ret = 0;
-	for (ut32 i = 0; i < x->len && i < 32; ++i) {
-		if (rz_bv_get(x, i)) {
-			ret |= 1 << i;
-		}
-	}
-	return ret;
+	rz_return_val_if_fail(x->bits.large_a, 0);
+	return rz_read_le32(x->bits.large_a);
 }
 
 /**
@@ -2187,13 +2304,8 @@ RZ_API ut64 rz_bv_to_ut64(RZ_NONNULL const RzBitVector *x) {
 	if (x->len <= 64) {
 		return x->bits.small_u;
 	}
-	ut64 ret = 0;
-	for (ut32 i = 0; i < x->len && i < 64; ++i) {
-		if (rz_bv_get(x, i)) {
-			ret |= 1ULL << i;
-		}
-	}
-	return ret;
+	rz_return_val_if_fail(x->bits.large_a, 0);
+	return rz_read_le64(x->bits.large_a);
 }
 
 /**
@@ -2367,7 +2479,10 @@ RZ_API bool rz_bv_cast_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv, ut32 to_size
 		}
 	}
 	bv->len = to_size;
-	rz_bv_set_range(bv, old_size, to_size - 1, fill_bit);
+	if (to_size > old_size) {
+		rz_bv_set_range(bv, old_size, to_size - 1, fill_bit);
+	}
+	bv_clear_unused_bits(bv);
 	return true;
 }
 
