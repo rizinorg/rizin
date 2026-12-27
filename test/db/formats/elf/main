@@ -173,3 +173,15 @@ EXPECT=<<EOF
 0x424250
 EOF
 RUN
+
+NAME=main x86_64 glibc >= 2.34 without endbr64
+FILE=bins/elf/rust_stripped
+CMDS=<<EOF
+%v main
+iMj
+EOF
+EXPECT=<<EOF
+0xffe0
+{"vaddr":65504,"paddr":61408}
+EOF
+RUN

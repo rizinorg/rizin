@@ -424,6 +424,9 @@ static ut64 get_main_offset_linux_64_pie(ELFOBJ *bin, ut64 entry, ut8 *buf) {
 		if (!memcmp(buf + 19, "\x45\x31\xc0\x31\xc9", 5)) {
 			bo = 24;
 		}
+	} else if (!memcmp(buf + 15, "\x45\x31\xc0\x31\xc9", 5)) {
+		// glibc >= 2.34 without CET endbr64: double xor for init and fini at +15
+		bo = 20;
 	}
 	if (buf[bo] == 0x48) {
 		ut8 ch = buf[bo + 1];
