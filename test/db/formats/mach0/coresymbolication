@@ -1,18 +1,19 @@
-NAME=Xcode symbols cache (just open)
+NAME=Xcode symbols cache
 FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE.symbols
-CMDS=q
-EXPECT=
-RUN
-
-NAME=Xcode symbols cache new (just open)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE-new.symbols
-CMDS=q
-EXPECT=
-RUN
-
-NAME=Xcode symbols cache (header)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE.symbols
-CMDS=iH
+CMDS=<<EOF
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+is
+ix
+fl~segment
+fl~section
+ix.@ `is~viewDidLoad[2]`
+ix.@ 0x100006430
+fdj@ 0x100006430~{:
+EOF
 EXPECT=<<EOF
 symbols:
   cs_version: 1
@@ -27,216 +28,122 @@ symbols:
   n_lined_symbols: 0
   n_line_info: 32
 
-EOF
-RUN
-
-NAME=Xcode symbols cache new (header)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE-new.symbols
-CMDS=iH
-EXPECT=<<EOF
-symbols:
-  cs_version: 1
-  size: 7231
-  binary:
-    name: "/Users/ftamagni/Library/Developer/Xcode/Archives/2020-05-12/TestRTTI 12-05-2020, 12.15.xcarchive/dSYMs/TestRTTI.app.dSYM/Contents/Resources/DWARF/TestRTTI"
-    version: ""
-  uuid: "d9a37b67f10a35aaa852abfbbecc03ae"
-  n_segments: 6
-  n_sections: 35
-  n_symbols: 67
-  n_lined_symbols: 0
-  n_line_info: 32
-
-EOF
-RUN
-
-NAME=Xcode symbols cache (segment and sections)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE.symbols
-CMDS=<<EOF
-fl~segment
-fl~section
-EOF
-EXPECT=<<EOF
-0x00000000 0 segment.PAGEZERO
-0x100000000 32768 segment.TEXT
-0x100008000 16384 segment.DATA
-0x10000c000 81920 segment.LLVM
-0x100020000 4096 segment.LINKEDIT
-0x100021000 942080 segment.DWARF
-0x100000000 25544 section.MACH_HEADER
-0x1000063c8 412 section.TEXT___text
-0x100006564 144 section.TEXT___stubs
-0x1000065f4 168 section.TEXT___stub_helper
-0x10000669c 3366 section.TEXT___objc_methname
-0x1000073c2 112 section.TEXT___objc_classname
-0x100007432 2778 section.TEXT___objc_methtype
-0x100007f0c 144 section.TEXT___cstring
-0x100007f9c 100 section.TEXT___unwind_info
-0x100008000 8 section.DATA___got
-0x100008008 96 section.DATA___la_symbol_ptr
-0x100008068 32 section.DATA___cfstring
-0x100008088 24 section.DATA___objc_classlist
-0x1000080a0 32 section.DATA___objc_protolist
-0x1000080c0 8 section.DATA___objc_imageinfo
-0x1000080c8 4872 section.DATA___objc_const
-0x1000093d0 32 section.DATA___objc_selrefs
-0x1000093f0 16 section.DATA___objc_classrefs
-0x100009400 8 section.DATA___objc_superrefs
-0x100009408 4 section.DATA___objc_ivar
-0x100009410 240 section.DATA___objc_data
-0x100009500 392 section.DATA___data
-0x10000c000 77261 section.LLVM___bundle
-0x100021000 42034 section.DWARF___debug_line
-0x10002b432 125245 section.DWARF___debug_pubtypes
-0x100049d6f 288036 section.DWARF___debug_info
-0x100090293 685 section.DWARF___debug_pubnames
-0x100090540 729 section.DWARF___debug_loc
-0x100090819 192 section.DWARF___debug_aranges
-0x1000908d9 1925 section.DWARF___debug_abbrev
-0x10009105e 342172 section.DWARF___debug_str
-0x1000e48fa 732 section.DWARF___apple_names
-0x1000e4bd6 36 section.DWARF___apple_namespac
-0x1000e4bfa 139417 section.DWARF___apple_types
-0x100106c93 156 section.DWARF___apple_objc
-EOF
-RUN
-
-NAME=Xcode symbols cache new (segment and sections)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE-new.symbols
-CMDS=<<EOF
-fl~segment
-fl~section
-EOF
-EXPECT=<<EOF
-0x00000000 0 segment.PAGEZERO
-0x100000000 32768 segment.TEXT
-0x100008000 16384 segment.DATA
-0x10000c000 81920 segment.LLVM
-0x100020000 4096 segment.LINKEDIT
-0x100021000 942080 segment.DWARF
-0x100000000 25544 section.MACH_HEADER
-0x1000063c8 412 section.TEXT___text
-0x100006564 144 section.TEXT___stubs
-0x1000065f4 168 section.TEXT___stub_helper
-0x10000669c 3366 section.TEXT___objc_methname
-0x1000073c2 112 section.TEXT___objc_classname
-0x100007432 2778 section.TEXT___objc_methtype
-0x100007f0c 144 section.TEXT___cstring
-0x100007f9c 100 section.TEXT___unwind_info
-0x100008000 8 section.DATA___got
-0x100008008 96 section.DATA___la_symbol_ptr
-0x100008068 32 section.DATA___cfstring
-0x100008088 24 section.DATA___objc_classlist
-0x1000080a0 32 section.DATA___objc_protolist
-0x1000080c0 8 section.DATA___objc_imageinfo
-0x1000080c8 4872 section.DATA___objc_const
-0x1000093d0 32 section.DATA___objc_selrefs
-0x1000093f0 16 section.DATA___objc_classrefs
-0x100009400 8 section.DATA___objc_superrefs
-0x100009408 4 section.DATA___objc_ivar
-0x100009410 240 section.DATA___objc_data
-0x100009500 392 section.DATA___data
-0x10000c000 77261 section.LLVM___bundle
-0x100021000 42034 section.DWARF___debug_line
-0x10002b432 125245 section.DWARF___debug_pubtypes
-0x100049d6f 288036 section.DWARF___debug_info
-0x100090293 685 section.DWARF___debug_pubnames
-0x100090540 729 section.DWARF___debug_loc
-0x100090819 192 section.DWARF___debug_aranges
-0x1000908d9 1925 section.DWARF___debug_abbrev
-0x10009105e 342172 section.DWARF___debug_str
-0x1000e48fa 732 section.DWARF___apple_names
-0x1000e4bd6 36 section.DWARF___apple_namespac
-0x1000e4bfa 139417 section.DWARF___apple_types
-0x100106c93 156 section.DWARF___apple_objc
-EOF
-RUN
-
-NAME=Xcode symbols cache (symbols)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE.symbols
-CMDS=<<EOF
-is~SceneDelegate
-EOF
-EXPECT=<<EOF
-  0 0x00006514 0x100006514 NONE FUNC    4     -[SceneDelegate scene:willConnectToSession:options:]
-  0 0x00006518 0x100006518 NONE FUNC    4     -[SceneDelegate sceneDidDisconnect:]
-  0 0x0000651c 0x10000651c NONE FUNC    4     -[SceneDelegate sceneDidBecomeActive:]
-  0 0x00006520 0x100006520 NONE FUNC    4     -[SceneDelegate sceneWillResignActive:]
-  0 0x00006524 0x100006524 NONE FUNC    4     -[SceneDelegate sceneWillEnterForeground:]
-  0 0x00006528 0x100006528 NONE FUNC    4     -[SceneDelegate sceneDidEnterBackground:]
-  0 0x0000652c 0x10000652c NONE FUNC   16     -[SceneDelegate window]
-  0 0x0000653c 0x10000653c NONE FUNC   20     -[SceneDelegate setWindow:]
-  0 0x00006550 0x100006550 NONE FUNC   20     -[SceneDelegate .cxx_destruct]
-  0 0x000080b0 0x1000080b0 NONE FUNC    8     _OBJC_LABEL_PROTOCOL_$_UISceneDelegate
-  0 0x000080b8 0x1000080b8 NONE FUNC    8     _OBJC_LABEL_PROTOCOL_$_UIWindowSceneDelegate
-  0 0x00008f50 0x100008f50 NONE FUNC   24     _OBJC_$_PROTOCOL_REFS_UISceneDelegate
-  0 0x00008f68 0x100008f68 NONE FUNC  296     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UISceneDelegate
-  0 0x00009090 0x100009090 NONE FUNC   96     _OBJC_$_PROTOCOL_METHOD_TYPES_UISceneDelegate
-  0 0x000090f0 0x1000090f0 NONE FUNC   24     _OBJC_$_PROTOCOL_REFS_UIWindowSceneDelegate
-  0 0x00009108 0x100009108 NONE FUNC  128     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UIWindowSceneDelegate
-  0 0x00009188 0x100009188 NONE FUNC   24     _OBJC_$_PROP_LIST_UIWindowSceneDelegate
-  0 0x000091a0 0x1000091a0 NONE FUNC   40     _OBJC_$_PROTOCOL_METHOD_TYPES_UIWindowSceneDelegate
-  0 0x000091c8 0x1000091c8 NONE FUNC   24     _OBJC_CLASS_PROTOCOLS_$_SceneDelegate
-  0 0x000091e0 0x1000091e0 NONE FUNC   72     _OBJC_METACLASS_RO_$_SceneDelegate
-  0 0x00009228 0x100009228 NONE FUNC  224     _OBJC_$_INSTANCE_METHODS_SceneDelegate
-  0 0x00009308 0x100009308 NONE FUNC   40     _OBJC_$_INSTANCE_VARIABLES_SceneDelegate
-  0 0x00009330 0x100009330 NONE FUNC   88     _OBJC_$_PROP_LIST_SceneDelegate
-  0 0x00009388 0x100009388 NONE FUNC   72     _OBJC_CLASS_RO_$_SceneDelegate
-  0 0x00009408 0x100009408 NONE FUNC    4     OBJC_IVAR_$_SceneDelegate._window
-  0 0x000094b0 0x1000094b0 NONE FUNC   40     OBJC_METACLASS_$_SceneDelegate
-  0 0x000094d8 0x1000094d8 NONE FUNC   40     OBJC_CLASS_$_SceneDelegate
-  0 0x000095c8 0x1000095c8 NONE FUNC   96     _OBJC_PROTOCOL_$_UISceneDelegate
-  0 0x00009628 0x100009628 NONE FUNC   96     _OBJC_PROTOCOL_$_UIWindowSceneDelegate
-EOF
-RUN
-
-NAME=Xcode symbols cache new (symbols)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE-new.symbols
-CMDS=<<EOF
-is~SceneDelegate
-EOF
-EXPECT=<<EOF
-  0 0x00006514 0x100006514 NONE FUNC    4     -[SceneDelegate scene:willConnectToSession:options:]
-  0 0x00006518 0x100006518 NONE FUNC    4     -[SceneDelegate sceneDidDisconnect:]
-  0 0x0000651c 0x10000651c NONE FUNC    4     -[SceneDelegate sceneDidBecomeActive:]
-  0 0x00006520 0x100006520 NONE FUNC    4     -[SceneDelegate sceneWillResignActive:]
-  0 0x00006524 0x100006524 NONE FUNC    4     -[SceneDelegate sceneWillEnterForeground:]
-  0 0x00006528 0x100006528 NONE FUNC    4     -[SceneDelegate sceneDidEnterBackground:]
-  0 0x0000652c 0x10000652c NONE FUNC   16     -[SceneDelegate window]
-  0 0x0000653c 0x10000653c NONE FUNC   20     -[SceneDelegate setWindow:]
-  0 0x00006550 0x100006550 NONE FUNC   20     -[SceneDelegate .cxx_destruct]
-  0 0x000080b0 0x1000080b0 NONE FUNC    8     _OBJC_LABEL_PROTOCOL_$_UISceneDelegate
-  0 0x000080b8 0x1000080b8 NONE FUNC    8     _OBJC_LABEL_PROTOCOL_$_UIWindowSceneDelegate
-  0 0x00008f50 0x100008f50 NONE FUNC   24     _OBJC_$_PROTOCOL_REFS_UISceneDelegate
-  0 0x00008f68 0x100008f68 NONE FUNC  296     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UISceneDelegate
-  0 0x00009090 0x100009090 NONE FUNC   96     _OBJC_$_PROTOCOL_METHOD_TYPES_UISceneDelegate
-  0 0x000090f0 0x1000090f0 NONE FUNC   24     _OBJC_$_PROTOCOL_REFS_UIWindowSceneDelegate
-  0 0x00009108 0x100009108 NONE FUNC  128     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UIWindowSceneDelegate
-  0 0x00009188 0x100009188 NONE FUNC   24     _OBJC_$_PROP_LIST_UIWindowSceneDelegate
-  0 0x000091a0 0x1000091a0 NONE FUNC   40     _OBJC_$_PROTOCOL_METHOD_TYPES_UIWindowSceneDelegate
-  0 0x000091c8 0x1000091c8 NONE FUNC   24     _OBJC_CLASS_PROTOCOLS_$_SceneDelegate
-  0 0x000091e0 0x1000091e0 NONE FUNC   72     _OBJC_METACLASS_RO_$_SceneDelegate
-  0 0x00009228 0x100009228 NONE FUNC  224     _OBJC_$_INSTANCE_METHODS_SceneDelegate
-  0 0x00009308 0x100009308 NONE FUNC   40     _OBJC_$_INSTANCE_VARIABLES_SceneDelegate
-  0 0x00009330 0x100009330 NONE FUNC   88     _OBJC_$_PROP_LIST_SceneDelegate
-  0 0x00009388 0x100009388 NONE FUNC   72     _OBJC_CLASS_RO_$_SceneDelegate
-  0 0x00009408 0x100009408 NONE FUNC    4     OBJC_IVAR_$_SceneDelegate._window
-  0 0x000094b0 0x1000094b0 NONE FUNC   40     OBJC_METACLASS_$_SceneDelegate
-  0 0x000094d8 0x1000094d8 NONE FUNC   40     OBJC_CLASS_$_SceneDelegate
-  0 0x000095c8 0x1000095c8 NONE FUNC   96     _OBJC_PROTOCOL_$_UISceneDelegate
-  0 0x00009628 0x100009628 NONE FUNC   96     _OBJC_PROTOCOL_$_UIWindowSceneDelegate
-EOF
-RUN
-
-NAME=Xcode symbols cache (line numbers)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE.symbols
-CMDS=<<EOF
-ix
-echo --
-ix.@ `is~viewDidLoad[2]`
-ix.@ 0x100006430
-EOF
-EXPECT=<<EOF
+arch     arm
+bits     64
+      paddr    size       vaddr       vsize align perm name     
+----------------------------------------------------------------
+ 0x00000000     0x0  0x00000000 0x100000000   0x0 -r-- PAGEZERO
+ 0x00000000  0x8000 0x100000000      0x8000   0x0 -r-x TEXT
+ 0x00008000  0x4000 0x100008000      0x4000   0x0 -r-- DATA
+0x10000c000 0x14000 0x10000c000     0x14000   0x0 -r-- LLVM
+0x100020000  0x1000 0x100020000      0x1000   0x0 -r-- LINKEDIT
+0x100021000 0xe6000 0x100021000     0xe6000   0x0 -r-- DWARF
+      paddr    size       vaddr   vsize align perm name                   type flags 
+-------------------------------------------------------------------------------------
+ 0x00000000  0x63c8 0x100000000  0x63c8   0x0 -r-- MACH_HEADER                 
+ 0x000063c8   0x19c 0x1000063c8   0x19c   0x0 -r-x TEXT___text                 
+ 0x00006564    0x90 0x100006564    0x90   0x0 -r-x TEXT___stubs                
+ 0x000065f4    0xa8 0x1000065f4    0xa8   0x0 -r-x TEXT___stub_helper          
+ 0x0000669c   0xd26 0x10000669c   0xd26   0x0 -r-x TEXT___objc_methname        
+ 0x000073c2    0x70 0x1000073c2    0x70   0x0 -r-x TEXT___objc_classname       
+ 0x00007432   0xada 0x100007432   0xada   0x0 -r-x TEXT___objc_methtype        
+ 0x00007f0c    0x90 0x100007f0c    0x90   0x0 -r-x TEXT___cstring              
+ 0x00007f9c    0x64 0x100007f9c    0x64   0x0 -r-x TEXT___unwind_info          
+ 0x00008000     0x8 0x100008000     0x8   0x0 -r-- DATA___got                  
+ 0x00008008    0x60 0x100008008    0x60   0x0 -r-- DATA___la_symbol_ptr        
+ 0x00008068    0x20 0x100008068    0x20   0x0 -r-- DATA___cfstring             
+ 0x00008088    0x18 0x100008088    0x18   0x0 -r-- DATA___objc_classlist       
+ 0x000080a0    0x20 0x1000080a0    0x20   0x0 -r-- DATA___objc_protolist       
+ 0x000080c0     0x8 0x1000080c0     0x8   0x0 -r-- DATA___objc_imageinfo       
+ 0x000080c8  0x1308 0x1000080c8  0x1308   0x0 -r-- DATA___objc_const           
+ 0x000093d0    0x20 0x1000093d0    0x20   0x0 -r-- DATA___objc_selrefs         
+ 0x000093f0    0x10 0x1000093f0    0x10   0x0 -r-- DATA___objc_classrefs       
+ 0x00009400     0x8 0x100009400     0x8   0x0 -r-- DATA___objc_superrefs       
+ 0x00009408     0x4 0x100009408     0x4   0x0 -r-- DATA___objc_ivar            
+ 0x00009410    0xf0 0x100009410    0xf0   0x0 -r-- DATA___objc_data            
+ 0x00009500   0x188 0x100009500   0x188   0x0 -r-- DATA___data                 
+0x10000c000 0x12dcd 0x10000c000 0x12dcd   0x0 -r-- LLVM___bundle               
+0x100021000  0xa432 0x100021000  0xa432   0x0 -r-- DWARF___debug_line          
+0x10002b432 0x1e93d 0x10002b432 0x1e93d   0x0 -r-- DWARF___debug_pubtypes      
+0x100049d6f 0x46524 0x100049d6f 0x46524   0x0 -r-- DWARF___debug_info          
+0x100090293   0x2ad 0x100090293   0x2ad   0x0 -r-- DWARF___debug_pubnames      
+0x100090540   0x2d9 0x100090540   0x2d9   0x0 -r-- DWARF___debug_loc           
+0x100090819    0xc0 0x100090819    0xc0   0x0 -r-- DWARF___debug_aranges       
+0x1000908d9   0x785 0x1000908d9   0x785   0x0 -r-- DWARF___debug_abbrev        
+0x10009105e 0x5389c 0x10009105e 0x5389c   0x0 -r-- DWARF___debug_str           
+0x1000e48fa   0x2dc 0x1000e48fa   0x2dc   0x0 -r-- DWARF___apple_names         
+0x1000e4bd6    0x24 0x1000e4bd6    0x24   0x0 -r-- DWARF___apple_namespac      
+0x1000e4bfa 0x22099 0x1000e4bfa 0x22099   0x0 -r-- DWARF___apple_types         
+0x100106c93    0x9c 0x100106c93    0x9c   0x0 -r-- DWARF___apple_objc          
+nth      paddr       vaddr bind  type   size lib name                                                                       
+----------------------------------------------------------------------------------------------------------------------------
+  0 0x000063c8 0x1000063c8 LOCAL FUNC     52     -[ViewController viewDidLoad]
+  0 0x000063fc 0x1000063fc LOCAL FUNC      8     -[AppDelegate application:didFinishLaunchingWithOptions:]
+  0 0x00006404 0x100006404 LOCAL FUNC    140     -[AppDelegate application:configurationForConnectingSceneSession:options:]
+  0 0x00006490 0x100006490 LOCAL FUNC      4     -[AppDelegate application:didDiscardSceneSessions:]
+  0 0x00006494 0x100006494 LOCAL FUNC    128     main
+  0 0x00006514 0x100006514 LOCAL FUNC      4     -[SceneDelegate scene:willConnectToSession:options:]
+  0 0x00006518 0x100006518 LOCAL FUNC      4     -[SceneDelegate sceneDidDisconnect:]
+  0 0x0000651c 0x10000651c LOCAL FUNC      4     -[SceneDelegate sceneDidBecomeActive:]
+  0 0x00006520 0x100006520 LOCAL FUNC      4     -[SceneDelegate sceneWillResignActive:]
+  0 0x00006524 0x100006524 LOCAL FUNC      4     -[SceneDelegate sceneWillEnterForeground:]
+  0 0x00006528 0x100006528 LOCAL FUNC      4     -[SceneDelegate sceneDidEnterBackground:]
+  0 0x0000652c 0x10000652c LOCAL FUNC     16     -[SceneDelegate window]
+  0 0x0000653c 0x10000653c LOCAL FUNC     20     -[SceneDelegate setWindow:]
+  0 0x00006550 0x100006550 LOCAL FUNC     20     -[SceneDelegate .cxx_destruct]
+  0 0x00008088 0x100008088 LOCAL NOTYPE    8     OBJC_LABEL_CLASS_$
+  0 0x00008090 0x100008090 LOCAL NOTYPE    8     OBJC_LABEL_CLASS_$
+  0 0x00008098 0x100008098 LOCAL NOTYPE    8     OBJC_LABEL_CLASS_$
+  0 0x000080a0 0x1000080a0 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_NSObject
+  0 0x000080a8 0x1000080a8 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_UIApplicationDelegate
+  0 0x000080b0 0x1000080b0 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_UISceneDelegate
+  0 0x000080b8 0x1000080b8 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_UIWindowSceneDelegate
+  0 0x000080c8 0x1000080c8 LOCAL NOTYPE   72     _OBJC_METACLASS_RO_$_ViewController
+  0 0x00008110 0x100008110 LOCAL NOTYPE   32     _OBJC_$_INSTANCE_METHODS_ViewController
+  0 0x00008130 0x100008130 LOCAL NOTYPE   72     _OBJC_CLASS_RO_$_ViewController
+  0 0x00008178 0x100008178 LOCAL NOTYPE  464     _OBJC_$_PROTOCOL_INSTANCE_METHODS_NSObject
+  0 0x00008348 0x100008348 LOCAL NOTYPE   32     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_NSObject
+  0 0x00008368 0x100008368 LOCAL NOTYPE   72     _OBJC_$_PROP_LIST_NSObject
+  0 0x000083b0 0x1000083b0 LOCAL NOTYPE  160     _OBJC_$_PROTOCOL_METHOD_TYPES_NSObject
+  0 0x00008450 0x100008450 LOCAL NOTYPE   24     _OBJC_$_PROTOCOL_REFS_UIApplicationDelegate
+  0 0x00008468 0x100008468 LOCAL NOTYPE 1280     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UIApplicationDelegate
+  0 0x00008968 0x100008968 LOCAL NOTYPE   24     _OBJC_$_PROP_LIST_UIApplicationDelegate
+  0 0x00008980 0x100008980 LOCAL NOTYPE  424     _OBJC_$_PROTOCOL_METHOD_TYPES_UIApplicationDelegate
+  0 0x00008b28 0x100008b28 LOCAL NOTYPE   24     _OBJC_CLASS_PROTOCOLS_$_AppDelegate
+  0 0x00008b40 0x100008b40 LOCAL NOTYPE   72     _OBJC_METACLASS_RO_$_AppDelegate
+  0 0x00008b88 0x100008b88 LOCAL NOTYPE   80     _OBJC_$_INSTANCE_METHODS_AppDelegate
+  0 0x00008bd8 0x100008bd8 LOCAL NOTYPE   88     _OBJC_$_PROP_LIST_AppDelegate
+  0 0x00008c30 0x100008c30 LOCAL NOTYPE   72     _OBJC_CLASS_RO_$_AppDelegate
+  0 0x00008c78 0x100008c78 LOCAL NOTYPE  464     _OBJC_$_PROTOCOL_INSTANCE_METHODS_NSObject
+  0 0x00008e48 0x100008e48 LOCAL NOTYPE   32     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_NSObject
+  0 0x00008e68 0x100008e68 LOCAL NOTYPE   72     _OBJC_$_PROP_LIST_NSObject
+  0 0x00008eb0 0x100008eb0 LOCAL NOTYPE  160     _OBJC_$_PROTOCOL_METHOD_TYPES_NSObject
+  0 0x00008f50 0x100008f50 LOCAL NOTYPE   24     _OBJC_$_PROTOCOL_REFS_UISceneDelegate
+  0 0x00008f68 0x100008f68 LOCAL NOTYPE  296     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UISceneDelegate
+  0 0x00009090 0x100009090 LOCAL NOTYPE   96     _OBJC_$_PROTOCOL_METHOD_TYPES_UISceneDelegate
+  0 0x000090f0 0x1000090f0 LOCAL NOTYPE   24     _OBJC_$_PROTOCOL_REFS_UIWindowSceneDelegate
+  0 0x00009108 0x100009108 LOCAL NOTYPE  128     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UIWindowSceneDelegate
+  0 0x00009188 0x100009188 LOCAL NOTYPE   24     _OBJC_$_PROP_LIST_UIWindowSceneDelegate
+  0 0x000091a0 0x1000091a0 LOCAL NOTYPE   40     _OBJC_$_PROTOCOL_METHOD_TYPES_UIWindowSceneDelegate
+  0 0x000091c8 0x1000091c8 LOCAL NOTYPE   24     _OBJC_CLASS_PROTOCOLS_$_SceneDelegate
+  0 0x000091e0 0x1000091e0 LOCAL NOTYPE   72     _OBJC_METACLASS_RO_$_SceneDelegate
+  0 0x00009228 0x100009228 LOCAL NOTYPE  224     _OBJC_$_INSTANCE_METHODS_SceneDelegate
+  0 0x00009308 0x100009308 LOCAL NOTYPE   40     _OBJC_$_INSTANCE_VARIABLES_SceneDelegate
+  0 0x00009330 0x100009330 LOCAL NOTYPE   88     _OBJC_$_PROP_LIST_SceneDelegate
+  0 0x00009388 0x100009388 LOCAL NOTYPE   72     _OBJC_CLASS_RO_$_SceneDelegate
+  0 0x00009400 0x100009400 LOCAL NOTYPE    8     OBJC_CLASSLIST_SUP_REFS_$_
+  0 0x00009408 0x100009408 LOCAL NOTYPE    4     OBJC_IVAR_$_SceneDelegate._window
+  0 0x00009410 0x100009410 LOCAL NOTYPE   40     OBJC_CLASS_$_ViewController
+  0 0x00009438 0x100009438 LOCAL NOTYPE   40     OBJC_METACLASS_$_ViewController
+  0 0x00009460 0x100009460 LOCAL NOTYPE   40     OBJC_METACLASS_$_AppDelegate
+  0 0x00009488 0x100009488 LOCAL NOTYPE   40     OBJC_CLASS_$_AppDelegate
+  0 0x000094b0 0x1000094b0 LOCAL NOTYPE   40     OBJC_METACLASS_$_SceneDelegate
+  0 0x000094d8 0x1000094d8 LOCAL NOTYPE   40     OBJC_CLASS_$_SceneDelegate
+  0 0x00009500 0x100009500 LOCAL NOTYPE    8     _dyld_private
+  0 0x00009508 0x100009508 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_NSObject
+  0 0x00009568 0x100009568 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_UIApplicationDelegate
+  0 0x000095c8 0x1000095c8 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_UISceneDelegate
+  0 0x00009628 0x100009628 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_UIWindowSceneDelegate
 0x1000063c8	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	17	0
 0x1000063d4	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	18	5
 0x1000063f0	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	20	1
@@ -270,21 +177,201 @@ EXPECT=<<EOF
 0x100006540	/Users/ftamagni/src/TestRTTI/TestRTTI/SceneDelegate.h	0	0
 0x100006550	/Users/ftamagni/src/TestRTTI/TestRTTI/SceneDelegate.m	15	0
 0x100006564	-	0	0
---
+0x00000000 0 segment.PAGEZERO
+0x100000000 32768 segment.TEXT
+0x100008000 16384 segment.DATA
+0x10000c000 81920 segment.LLVM
+0x100020000 4096 segment.LINKEDIT
+0x100021000 942080 segment.DWARF
+0x100000000 25544 section.MACH_HEADER
+0x1000063c8 412 section.TEXT___text
+0x100006564 144 section.TEXT___stubs
+0x1000065f4 168 section.TEXT___stub_helper
+0x10000669c 3366 section.TEXT___objc_methname
+0x1000073c2 112 section.TEXT___objc_classname
+0x100007432 2778 section.TEXT___objc_methtype
+0x100007f0c 144 section.TEXT___cstring
+0x100007f9c 100 section.TEXT___unwind_info
+0x100008000 8 section.DATA___got
+0x100008008 96 section.DATA___la_symbol_ptr
+0x100008068 32 section.DATA___cfstring
+0x100008088 24 section.DATA___objc_classlist
+0x1000080a0 32 section.DATA___objc_protolist
+0x1000080c0 8 section.DATA___objc_imageinfo
+0x1000080c8 4872 section.DATA___objc_const
+0x1000093d0 32 section.DATA___objc_selrefs
+0x1000093f0 16 section.DATA___objc_classrefs
+0x100009400 8 section.DATA___objc_superrefs
+0x100009408 4 section.DATA___objc_ivar
+0x100009410 240 section.DATA___objc_data
+0x100009500 392 section.DATA___data
+0x10000c000 77261 section.LLVM___bundle
+0x100021000 42034 section.DWARF___debug_line
+0x10002b432 125245 section.DWARF___debug_pubtypes
+0x100049d6f 288036 section.DWARF___debug_info
+0x100090293 685 section.DWARF___debug_pubnames
+0x100090540 729 section.DWARF___debug_loc
+0x100090819 192 section.DWARF___debug_aranges
+0x1000908d9 1925 section.DWARF___debug_abbrev
+0x10009105e 342172 section.DWARF___debug_str
+0x1000e48fa 732 section.DWARF___apple_names
+0x1000e4bd6 36 section.DWARF___apple_namespac
+0x1000e4bfa 139417 section.DWARF___apple_types
+0x100106c93 156 section.DWARF___apple_objc
 0x1000063c8	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	17	0
 0x100006430	/Users/ftamagni/src/TestRTTI/TestRTTI/AppDelegate.m	30	115
+offset: 4294992900
+name: sym.__AppDelegate_application:configurationForConnectingSceneSession:options:
+realname: -[AppDelegate application:configurationForConnectingSceneSession:options:]
 EOF
 RUN
 
-NAME=Xcode symbols cache new (line numbers)
+NAME=Xcode symbols cache new
 FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE-new.symbols
 CMDS=<<EOF
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+is
 ix
-echo --
+fl~segment
+fl~section
 ix.@ `is~viewDidLoad[2]`
 ix.@ 0x100006430
+fdj@ 0x100006430~{:
 EOF
 EXPECT=<<EOF
+symbols:
+  cs_version: 1
+  size: 7231
+  binary:
+    name: "/Users/ftamagni/Library/Developer/Xcode/Archives/2020-05-12/TestRTTI 12-05-2020, 12.15.xcarchive/dSYMs/TestRTTI.app.dSYM/Contents/Resources/DWARF/TestRTTI"
+    version: ""
+  uuid: "d9a37b67f10a35aaa852abfbbecc03ae"
+  n_segments: 6
+  n_sections: 35
+  n_symbols: 67
+  n_lined_symbols: 0
+  n_line_info: 32
+
+arch     arm
+bits     64
+      paddr    size       vaddr       vsize align perm name     
+----------------------------------------------------------------
+ 0x00000000     0x0  0x00000000 0x100000000   0x0 -r-- PAGEZERO
+ 0x00000000  0x8000 0x100000000      0x8000   0x0 -r-x TEXT
+ 0x00008000  0x4000 0x100008000      0x4000   0x0 -r-- DATA
+0x10000c000 0x14000 0x10000c000     0x14000   0x0 -r-- LLVM
+0x100020000  0x1000 0x100020000      0x1000   0x0 -r-- LINKEDIT
+0x100021000 0xe6000 0x100021000     0xe6000   0x0 -r-- DWARF
+      paddr    size       vaddr   vsize align perm name                   type flags 
+-------------------------------------------------------------------------------------
+ 0x00000000  0x63c8 0x100000000  0x63c8   0x0 -r-- MACH_HEADER                 
+ 0x000063c8   0x19c 0x1000063c8   0x19c   0x0 -r-x TEXT___text                 
+ 0x00006564    0x90 0x100006564    0x90   0x0 -r-x TEXT___stubs                
+ 0x000065f4    0xa8 0x1000065f4    0xa8   0x0 -r-x TEXT___stub_helper          
+ 0x0000669c   0xd26 0x10000669c   0xd26   0x0 -r-x TEXT___objc_methname        
+ 0x000073c2    0x70 0x1000073c2    0x70   0x0 -r-x TEXT___objc_classname       
+ 0x00007432   0xada 0x100007432   0xada   0x0 -r-x TEXT___objc_methtype        
+ 0x00007f0c    0x90 0x100007f0c    0x90   0x0 -r-x TEXT___cstring              
+ 0x00007f9c    0x64 0x100007f9c    0x64   0x0 -r-x TEXT___unwind_info          
+ 0x00008000     0x8 0x100008000     0x8   0x0 -r-- DATA___got                  
+ 0x00008008    0x60 0x100008008    0x60   0x0 -r-- DATA___la_symbol_ptr        
+ 0x00008068    0x20 0x100008068    0x20   0x0 -r-- DATA___cfstring             
+ 0x00008088    0x18 0x100008088    0x18   0x0 -r-- DATA___objc_classlist       
+ 0x000080a0    0x20 0x1000080a0    0x20   0x0 -r-- DATA___objc_protolist       
+ 0x000080c0     0x8 0x1000080c0     0x8   0x0 -r-- DATA___objc_imageinfo       
+ 0x000080c8  0x1308 0x1000080c8  0x1308   0x0 -r-- DATA___objc_const           
+ 0x000093d0    0x20 0x1000093d0    0x20   0x0 -r-- DATA___objc_selrefs         
+ 0x000093f0    0x10 0x1000093f0    0x10   0x0 -r-- DATA___objc_classrefs       
+ 0x00009400     0x8 0x100009400     0x8   0x0 -r-- DATA___objc_superrefs       
+ 0x00009408     0x4 0x100009408     0x4   0x0 -r-- DATA___objc_ivar            
+ 0x00009410    0xf0 0x100009410    0xf0   0x0 -r-- DATA___objc_data            
+ 0x00009500   0x188 0x100009500   0x188   0x0 -r-- DATA___data                 
+0x10000c000 0x12dcd 0x10000c000 0x12dcd   0x0 -r-- LLVM___bundle               
+0x100021000  0xa432 0x100021000  0xa432   0x0 -r-- DWARF___debug_line          
+0x10002b432 0x1e93d 0x10002b432 0x1e93d   0x0 -r-- DWARF___debug_pubtypes      
+0x100049d6f 0x46524 0x100049d6f 0x46524   0x0 -r-- DWARF___debug_info          
+0x100090293   0x2ad 0x100090293   0x2ad   0x0 -r-- DWARF___debug_pubnames      
+0x100090540   0x2d9 0x100090540   0x2d9   0x0 -r-- DWARF___debug_loc           
+0x100090819    0xc0 0x100090819    0xc0   0x0 -r-- DWARF___debug_aranges       
+0x1000908d9   0x785 0x1000908d9   0x785   0x0 -r-- DWARF___debug_abbrev        
+0x10009105e 0x5389c 0x10009105e 0x5389c   0x0 -r-- DWARF___debug_str           
+0x1000e48fa   0x2dc 0x1000e48fa   0x2dc   0x0 -r-- DWARF___apple_names         
+0x1000e4bd6    0x24 0x1000e4bd6    0x24   0x0 -r-- DWARF___apple_namespac      
+0x1000e4bfa 0x22099 0x1000e4bfa 0x22099   0x0 -r-- DWARF___apple_types         
+0x100106c93    0x9c 0x100106c93    0x9c   0x0 -r-- DWARF___apple_objc          
+nth      paddr       vaddr bind  type   size lib name                                                                       
+----------------------------------------------------------------------------------------------------------------------------
+  0 0x000063c8 0x1000063c8 LOCAL FUNC     52     -[ViewController viewDidLoad]
+  0 0x000063fc 0x1000063fc LOCAL FUNC      8     -[AppDelegate application:didFinishLaunchingWithOptions:]
+  0 0x00006404 0x100006404 LOCAL FUNC    140     -[AppDelegate application:configurationForConnectingSceneSession:options:]
+  0 0x00006490 0x100006490 LOCAL FUNC      4     -[AppDelegate application:didDiscardSceneSessions:]
+  0 0x00006494 0x100006494 LOCAL FUNC    128     main
+  0 0x00006514 0x100006514 LOCAL FUNC      4     -[SceneDelegate scene:willConnectToSession:options:]
+  0 0x00006518 0x100006518 LOCAL FUNC      4     -[SceneDelegate sceneDidDisconnect:]
+  0 0x0000651c 0x10000651c LOCAL FUNC      4     -[SceneDelegate sceneDidBecomeActive:]
+  0 0x00006520 0x100006520 LOCAL FUNC      4     -[SceneDelegate sceneWillResignActive:]
+  0 0x00006524 0x100006524 LOCAL FUNC      4     -[SceneDelegate sceneWillEnterForeground:]
+  0 0x00006528 0x100006528 LOCAL FUNC      4     -[SceneDelegate sceneDidEnterBackground:]
+  0 0x0000652c 0x10000652c LOCAL FUNC     16     -[SceneDelegate window]
+  0 0x0000653c 0x10000653c LOCAL FUNC     20     -[SceneDelegate setWindow:]
+  0 0x00006550 0x100006550 LOCAL FUNC     20     -[SceneDelegate .cxx_destruct]
+  0 0x00008088 0x100008088 LOCAL NOTYPE    8     OBJC_LABEL_CLASS_$
+  0 0x00008090 0x100008090 LOCAL NOTYPE    8     OBJC_LABEL_CLASS_$
+  0 0x00008098 0x100008098 LOCAL NOTYPE    8     OBJC_LABEL_CLASS_$
+  0 0x000080a0 0x1000080a0 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_NSObject
+  0 0x000080a8 0x1000080a8 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_UIApplicationDelegate
+  0 0x000080b0 0x1000080b0 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_UISceneDelegate
+  0 0x000080b8 0x1000080b8 LOCAL NOTYPE    8     _OBJC_LABEL_PROTOCOL_$_UIWindowSceneDelegate
+  0 0x000080c8 0x1000080c8 LOCAL NOTYPE   72     _OBJC_METACLASS_RO_$_ViewController
+  0 0x00008110 0x100008110 LOCAL NOTYPE   32     _OBJC_$_INSTANCE_METHODS_ViewController
+  0 0x00008130 0x100008130 LOCAL NOTYPE   72     _OBJC_CLASS_RO_$_ViewController
+  0 0x00008178 0x100008178 LOCAL NOTYPE  464     _OBJC_$_PROTOCOL_INSTANCE_METHODS_NSObject
+  0 0x00008348 0x100008348 LOCAL NOTYPE   32     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_NSObject
+  0 0x00008368 0x100008368 LOCAL NOTYPE   72     _OBJC_$_PROP_LIST_NSObject
+  0 0x000083b0 0x1000083b0 LOCAL NOTYPE  160     _OBJC_$_PROTOCOL_METHOD_TYPES_NSObject
+  0 0x00008450 0x100008450 LOCAL NOTYPE   24     _OBJC_$_PROTOCOL_REFS_UIApplicationDelegate
+  0 0x00008468 0x100008468 LOCAL NOTYPE 1280     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UIApplicationDelegate
+  0 0x00008968 0x100008968 LOCAL NOTYPE   24     _OBJC_$_PROP_LIST_UIApplicationDelegate
+  0 0x00008980 0x100008980 LOCAL NOTYPE  424     _OBJC_$_PROTOCOL_METHOD_TYPES_UIApplicationDelegate
+  0 0x00008b28 0x100008b28 LOCAL NOTYPE   24     _OBJC_CLASS_PROTOCOLS_$_AppDelegate
+  0 0x00008b40 0x100008b40 LOCAL NOTYPE   72     _OBJC_METACLASS_RO_$_AppDelegate
+  0 0x00008b88 0x100008b88 LOCAL NOTYPE   80     _OBJC_$_INSTANCE_METHODS_AppDelegate
+  0 0x00008bd8 0x100008bd8 LOCAL NOTYPE   88     _OBJC_$_PROP_LIST_AppDelegate
+  0 0x00008c30 0x100008c30 LOCAL NOTYPE   72     _OBJC_CLASS_RO_$_AppDelegate
+  0 0x00008c78 0x100008c78 LOCAL NOTYPE  464     _OBJC_$_PROTOCOL_INSTANCE_METHODS_NSObject
+  0 0x00008e48 0x100008e48 LOCAL NOTYPE   32     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_NSObject
+  0 0x00008e68 0x100008e68 LOCAL NOTYPE   72     _OBJC_$_PROP_LIST_NSObject
+  0 0x00008eb0 0x100008eb0 LOCAL NOTYPE  160     _OBJC_$_PROTOCOL_METHOD_TYPES_NSObject
+  0 0x00008f50 0x100008f50 LOCAL NOTYPE   24     _OBJC_$_PROTOCOL_REFS_UISceneDelegate
+  0 0x00008f68 0x100008f68 LOCAL NOTYPE  296     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UISceneDelegate
+  0 0x00009090 0x100009090 LOCAL NOTYPE   96     _OBJC_$_PROTOCOL_METHOD_TYPES_UISceneDelegate
+  0 0x000090f0 0x1000090f0 LOCAL NOTYPE   24     _OBJC_$_PROTOCOL_REFS_UIWindowSceneDelegate
+  0 0x00009108 0x100009108 LOCAL NOTYPE  128     _OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_UIWindowSceneDelegate
+  0 0x00009188 0x100009188 LOCAL NOTYPE   24     _OBJC_$_PROP_LIST_UIWindowSceneDelegate
+  0 0x000091a0 0x1000091a0 LOCAL NOTYPE   40     _OBJC_$_PROTOCOL_METHOD_TYPES_UIWindowSceneDelegate
+  0 0x000091c8 0x1000091c8 LOCAL NOTYPE   24     _OBJC_CLASS_PROTOCOLS_$_SceneDelegate
+  0 0x000091e0 0x1000091e0 LOCAL NOTYPE   72     _OBJC_METACLASS_RO_$_SceneDelegate
+  0 0x00009228 0x100009228 LOCAL NOTYPE  224     _OBJC_$_INSTANCE_METHODS_SceneDelegate
+  0 0x00009308 0x100009308 LOCAL NOTYPE   40     _OBJC_$_INSTANCE_VARIABLES_SceneDelegate
+  0 0x00009330 0x100009330 LOCAL NOTYPE   88     _OBJC_$_PROP_LIST_SceneDelegate
+  0 0x00009388 0x100009388 LOCAL NOTYPE   72     _OBJC_CLASS_RO_$_SceneDelegate
+  0 0x00009400 0x100009400 LOCAL NOTYPE    8     OBJC_CLASSLIST_SUP_REFS_$_
+  0 0x00009408 0x100009408 LOCAL NOTYPE    4     OBJC_IVAR_$_SceneDelegate._window
+  0 0x00009410 0x100009410 LOCAL NOTYPE   40     OBJC_CLASS_$_ViewController
+  0 0x00009438 0x100009438 LOCAL NOTYPE   40     OBJC_METACLASS_$_ViewController
+  0 0x00009460 0x100009460 LOCAL NOTYPE   40     OBJC_METACLASS_$_AppDelegate
+  0 0x00009488 0x100009488 LOCAL NOTYPE   40     OBJC_CLASS_$_AppDelegate
+  0 0x000094b0 0x1000094b0 LOCAL NOTYPE   40     OBJC_METACLASS_$_SceneDelegate
+  0 0x000094d8 0x1000094d8 LOCAL NOTYPE   40     OBJC_CLASS_$_SceneDelegate
+  0 0x00009500 0x100009500 LOCAL NOTYPE    8     _dyld_private
+  0 0x00009508 0x100009508 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_NSObject
+  0 0x00009568 0x100009568 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_UIApplicationDelegate
+  0 0x000095c8 0x1000095c8 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_UISceneDelegate
+  0 0x00009628 0x100009628 LOCAL NOTYPE   96     _OBJC_PROTOCOL_$_UIWindowSceneDelegate
 0x1000063c8	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	17	0
 0x1000063d4	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	18	5
 0x1000063f0	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	20	1
@@ -318,28 +405,202 @@ EXPECT=<<EOF
 0x100006540	/Users/ftamagni/src/TestRTTI/TestRTTI/SceneDelegate.h	0	0
 0x100006550	/Users/ftamagni/src/TestRTTI/TestRTTI/SceneDelegate.m	15	0
 0x100006564	-	0	0
---
+0x00000000 0 segment.PAGEZERO
+0x100000000 32768 segment.TEXT
+0x100008000 16384 segment.DATA
+0x10000c000 81920 segment.LLVM
+0x100020000 4096 segment.LINKEDIT
+0x100021000 942080 segment.DWARF
+0x100000000 25544 section.MACH_HEADER
+0x1000063c8 412 section.TEXT___text
+0x100006564 144 section.TEXT___stubs
+0x1000065f4 168 section.TEXT___stub_helper
+0x10000669c 3366 section.TEXT___objc_methname
+0x1000073c2 112 section.TEXT___objc_classname
+0x100007432 2778 section.TEXT___objc_methtype
+0x100007f0c 144 section.TEXT___cstring
+0x100007f9c 100 section.TEXT___unwind_info
+0x100008000 8 section.DATA___got
+0x100008008 96 section.DATA___la_symbol_ptr
+0x100008068 32 section.DATA___cfstring
+0x100008088 24 section.DATA___objc_classlist
+0x1000080a0 32 section.DATA___objc_protolist
+0x1000080c0 8 section.DATA___objc_imageinfo
+0x1000080c8 4872 section.DATA___objc_const
+0x1000093d0 32 section.DATA___objc_selrefs
+0x1000093f0 16 section.DATA___objc_classrefs
+0x100009400 8 section.DATA___objc_superrefs
+0x100009408 4 section.DATA___objc_ivar
+0x100009410 240 section.DATA___objc_data
+0x100009500 392 section.DATA___data
+0x10000c000 77261 section.LLVM___bundle
+0x100021000 42034 section.DWARF___debug_line
+0x10002b432 125245 section.DWARF___debug_pubtypes
+0x100049d6f 288036 section.DWARF___debug_info
+0x100090293 685 section.DWARF___debug_pubnames
+0x100090540 729 section.DWARF___debug_loc
+0x100090819 192 section.DWARF___debug_aranges
+0x1000908d9 1925 section.DWARF___debug_abbrev
+0x10009105e 342172 section.DWARF___debug_str
+0x1000e48fa 732 section.DWARF___apple_names
+0x1000e4bd6 36 section.DWARF___apple_namespac
+0x1000e4bfa 139417 section.DWARF___apple_types
+0x100106c93 156 section.DWARF___apple_objc
 0x1000063c8	/Users/ftamagni/src/TestRTTI/TestRTTI/ViewController.m	17	0
 0x100006430	/Users/ftamagni/src/TestRTTI/TestRTTI/AppDelegate.m	30	115
-EOF
-RUN
-
-NAME=Xcode symbols cache (flags)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE.symbols
-CMDS=fdj@ 0x100006430~{:
-EXPECT=<<EOF
 offset: 4294992900
 name: sym.__AppDelegate_application:configurationForConnectingSceneSession:options:
 realname: -[AppDelegate application:configurationForConnectingSceneSession:options:]
 EOF
 RUN
 
-NAME=Xcode symbols cache new (flags)
-FILE=bins/mach0/D9A37B67-F10A-35AA-A852-ABFBBECC03AE-new.symbols
-CMDS=fdj@ 0x100006430~{:
+NAME=Xcode symbols cache v7 x86_64
+FILE=bins/mach0/coresymbolication-v7-x86_64.symbols
+CMDS=<<EOF
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+is
+ix
+EOF
 EXPECT=<<EOF
-offset: 4294992900
-name: sym.__AppDelegate_application:configurationForConnectingSceneSession:options:
-realname: -[AppDelegate application:configurationForConnectingSceneSession:options:]
+symbols:
+  cs_version: 7
+  size: 1514
+  binary:
+    name: "/Users/deroad/symtest/test2.dSYM/Contents/Resources/DWARF/test2"
+    version: ""
+  uuid: "36f723012c1f3897aa163f4174fd97b2"
+  n_segments: 6
+  n_sections: 17
+  n_symbols: 4
+  n_lined_symbols: 0
+  n_line_info: 11
+
+arch     x86
+bits     64
+      paddr    size       vaddr       vsize align perm name       
+------------------------------------------------------------------
+ 0x00000000     0x0  0x00000000 0x100000000   0x0 -r-- PAGEZERO
+ 0x00000000  0x4000 0x100000000      0x4000   0x0 -r-x TEXT
+0x100018000  0x1000 0x100004000      0x1000   0x0 -r-- DATA_CONST
+ 0x00004000 0x14000 0x100005000     0x14000   0x0 -r-- DATA
+0x10001a000  0x1000 0x100019000      0x1000   0x0 -r-- LINKEDIT
+0x100019000  0x1000 0x10001a000      0x1000   0x0 -r-- DWARF
+      paddr    size       vaddr   vsize align perm name                   type flags 
+-------------------------------------------------------------------------------------
+ 0x00000000   0x560 0x100000000   0x560   0x0 -r-- MACH_HEADER                 
+ 0x00000560    0x52 0x100000560    0x52   0x0 -r-x TEXT___text                 
+ 0x000005b2     0x6 0x1000005b2     0x6   0x0 -r-x TEXT___stubs                
+ 0x000005c0  0x307b 0x1000005c0  0x307b   0x0 -r-x TEXT___const                
+ 0x0000363b     0x7 0x10000363b     0x7   0x0 -r-x TEXT___cstring              
+ 0x00003644    0x58 0x100003644    0x58   0x0 -r-x TEXT___unwind_info          
+ 0x00004000 0x14000 0x100005000 0x14000   0x0 -r-- DATA___data                 
+0x100018000     0x8 0x100004000     0x8   0x0 -r-- DATA_CONST___got            
+0x100019000    0x88 0x10001a000    0x88   0x0 -r-- DWARF___debug_line          
+0x100019088    0x40 0x10001a088    0x40   0x0 -r-- DWARF___debug_aranges       
+0x1000190c8    0x18 0x10001a0c8    0x18   0x0 -r-- DWARF___debug_addr          
+0x1000190e0    0xaa 0x10001a0e0    0xaa   0x0 -r-- DWARF___debug_info          
+0x10001918a    0x97 0x10001a18a    0x97   0x0 -r-- DWARF___debug_abbrev        
+0x100019221    0xc0 0x10001a221    0xc0   0x0 -r-- DWARF___debug_str           
+0x1000192e1    0x40 0x10001a2e1    0x40   0x0 -r-- DWARF___debug_str_offs      
+0x100019321    0x1e 0x10001a321    0x1e   0x0 -r-- DWARF___debug_line_str      
+0x100019340    0xe4 0x10001a340    0xe4   0x0 -r-- DWARF___debug_names         
+nth      paddr       vaddr bind   type    size lib name  
+---------------------------------------------------------
+  0 0x00000560 0x100000560 GLOBAL FUNC      62     main
+  0 0x000005a0 0x1000005a0 LOCAL  FUNC      18     add
+  0 0x000005c0 0x1000005c0 GLOBAL NOTYPE 12411     table
+  0 0x00004000 0x100005000 GLOBAL NOTYPE 81920     big
+0x100000560	/Users/deroad/symtest/test2.c	5	0
+0x10000056f	/Users/deroad/symtest/test2.c	6	31
+0x100000575	/Users/deroad/symtest/test2.c	6	27
+0x100000581	/Users/deroad/symtest/test2.c	6	43
+0x100000588	/Users/deroad/symtest/test2.c	6	9
+0x100000596	/Users/deroad/symtest/test2.c	7	9
+0x100000598	/Users/deroad/symtest/test2.c	7	9
+0x10000059e	-	0	0
+0x1000005a0	/Users/deroad/symtest/test2.c	4	0
+0x1000005aa	/Users/deroad/symtest/test2.c	4	39
+0x1000005ad	/Users/deroad/symtest/test2.c	4	41
+0x1000005b0	/Users/deroad/symtest/test2.c	4	32
+0x1000005b2	-	0	0
+EOF
+RUN
+
+NAME=Xcode symbols cache v7 arm64
+FILE=bins/mach0/coresymbolication-v7-arm64.symbols
+CMDS=<<EOF
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+is
+ix
+EOF
+EXPECT=<<EOF
+symbols:
+  cs_version: 7
+  size: 1514
+  binary:
+    name: "/Users/deroad/symtest/test2.dSYM/Contents/Resources/DWARF/test2"
+    version: ""
+  uuid: "9f501bc11b4a33bda36cafbc7e6db4f2"
+  n_segments: 6
+  n_sections: 17
+  n_symbols: 4
+  n_lined_symbols: 0
+  n_line_info: 11
+
+arch     arm
+bits     64
+      paddr    size       vaddr       vsize align perm name       
+------------------------------------------------------------------
+ 0x00000000     0x0  0x00000000 0x100000000   0x0 -r-- PAGEZERO
+ 0x00000000  0x4000 0x100000000      0x4000   0x0 -r-x TEXT
+0x100018000  0x4000 0x100004000      0x4000   0x0 -r-- DATA_CONST
+ 0x00004000 0x14000 0x100008000     0x14000   0x0 -r-- DATA
+0x10001d000  0x1000 0x10001c000      0x1000   0x0 -r-- LINKEDIT
+0x10001c000  0x1000 0x10001d000      0x1000   0x0 -r-- DWARF
+      paddr    size       vaddr   vsize align perm name                   type flags 
+-------------------------------------------------------------------------------------
+ 0x00000000   0x548 0x100000000   0x548   0x0 -r-- MACH_HEADER                 
+ 0x00000548    0x80 0x100000548    0x80   0x0 -r-x TEXT___text                 
+ 0x000005c8     0xc 0x1000005c8     0xc   0x0 -r-x TEXT___stubs                
+ 0x000005d4  0x307b 0x1000005d4  0x307b   0x0 -r-x TEXT___const                
+ 0x0000364f     0x7 0x10000364f     0x7   0x0 -r-x TEXT___cstring              
+ 0x00003658    0x60 0x100003658    0x60   0x0 -r-x TEXT___unwind_info          
+ 0x00004000 0x14000 0x100008000 0x14000   0x0 -r-- DATA___data                 
+0x100018000     0x8 0x100004000     0x8   0x0 -r-- DATA_CONST___got            
+0x10001c000    0x7c 0x10001d000    0x7c   0x0 -r-- DWARF___debug_line          
+0x10001c07c    0x30 0x10001d07c    0x30   0x0 -r-- DWARF___debug_aranges       
+0x10001c0ac    0x18 0x10001d0ac    0x18   0x0 -r-- DWARF___debug_addr          
+0x10001c0c4    0xaa 0x10001d0c4    0xaa   0x0 -r-- DWARF___debug_info          
+0x10001c16e    0x9a 0x10001d16e    0x9a   0x0 -r-- DWARF___debug_abbrev        
+0x10001c208    0xc0 0x10001d208    0xc0   0x0 -r-- DWARF___debug_str           
+0x10001c2c8    0x40 0x10001d2c8    0x40   0x0 -r-- DWARF___debug_str_offs      
+0x10001c308    0x1e 0x10001d308    0x1e   0x0 -r-- DWARF___debug_line_str      
+0x10001c328    0xe4 0x10001d328    0xe4   0x0 -r-- DWARF___debug_names         
+nth      paddr       vaddr bind   type    size lib name  
+---------------------------------------------------------
+  0 0x00000548 0x100000548 GLOBAL FUNC      96     main
+  0 0x000005a8 0x1000005a8 LOCAL  FUNC      32     add
+  0 0x000005d4 0x1000005d4 GLOBAL NOTYPE 12411     table
+  0 0x00004000 0x100008000 GLOBAL NOTYPE 81920     big
+0x100000548	/Users/deroad/symtest/test2.c	5	0
+0x100000560	/Users/deroad/symtest/test2.c	6	31
+0x100000568	/Users/deroad/symtest/test2.c	6	27
+0x100000570	/Users/deroad/symtest/test2.c	6	43
+0x100000578	/Users/deroad/symtest/test2.c	6	9
+0x10000059c	/Users/deroad/symtest/test2.c	7	9
+0x1000005a8	/Users/deroad/symtest/test2.c	4	0
+0x1000005b4	/Users/deroad/symtest/test2.c	4	39
+0x1000005b8	/Users/deroad/symtest/test2.c	4	43
+0x1000005bc	/Users/deroad/symtest/test2.c	4	41
+0x1000005c0	/Users/deroad/symtest/test2.c	4	32
+0x1000005c8	-	0	0
 EOF
 RUN
