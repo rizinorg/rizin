@@ -13,21 +13,19 @@
 #include <rz_il/rz_il_opbuilder_begin.h>
 
 /*
- * Slides, vrgather and vcompress read (vcompress: write) one group at an index
- * other than the current element. That group is left out of the engine layout
- * and accessed per element from the globals; the other operands are streamed.
- * Only vslidedown/vslide1down may have vd == vs2, and they read index >= i:
- * vd's current page is still unmodified in the global and later pages are not
- * committed yet, so they read pre-instruction values.
+ * vrgather and vcompress read (vcompress: write) one group at an index other
+ * than the current element. That group is left out of the engine layout and
+ * accessed per element from the globals; the other operands are streamed.
+ * Slides move the whole group at once and do not use the engine.
  * Legality follows QEMU (trans_rvv.c.inc); rules on register numbers alone are
  * decided at lift time and give NOP().
  */
 
 static const char *const RVV_PERMUTATION_VLMAX = "_rvv_permutation_vlmax";
-static const char *const RVV_SLIDE_OFFSET = "_rvv_slide_offset";
 static const char *const RVV_EI16_EEW = "_rvv_ei16_eew";
 static const char *const RVV_COMPRESS_COUNT = "_rvv_compress_count";
 static const char *const RVV_GROUP_INDEX = "_rvv_group_index";
+static const char *const RVV_GROUP_BIT = "_rvv_group_bit";
 static const char *const RVV_GROUP_PHYREG_OFFSET = "_rvv_group_phyreg_offset";
 static const char *const RVV_GROUP_PHYREG = "_rvv_group_phyreg";
 static const char *const RVV_GROUP_ELEMENT = "_rvv_group_element";
@@ -36,20 +34,18 @@ static bool rvv_regs_overlap(int a, int a_regs, int b, int b_regs) {
 	return a < b + b_regs && b < a + a_regs;
 }
 
-static RzILOpBitVector *rvv_group_bit(const char *eew) {
-	return MUL(VARL(RVV_GROUP_INDEX), rvv_elements_width(eew));
+static RzILOpBitVector *rvv_group_bit_in_phyreg(void) {
+	return LOGAND(VARL(RVV_GROUP_BIT), rvv_elements_const(RVV_VLEN - 1));
 }
 
-static RzILOpBitVector *rvv_group_bit_in_phyreg(const char *eew) {
-	return LOGAND(rvv_group_bit(eew), rvv_elements_const(RVV_VLEN - 1));
-}
-
-/* RVV_GROUP_INDEX = index (RVV_VLEN wide, owned); RVV_GROUP_PHYREG = the
- * physical register of the EEW-wide group at base that holds that element. */
+/* RVV_GROUP_INDEX = index (RVV_VLEN wide, owned); RVV_GROUP_BIT = its bit
+ * offset in the EEW-wide group at base; RVV_GROUP_PHYREG = the physical
+ * register that holds that element. */
 static RzILOpEffect *rvv_select_group_phyreg(RzAnalysis *analysis, int base, RzILOpBitVector *index, const char *eew) {
-	return SEQ3(
+	return SEQ4(
 		SETL(RVV_GROUP_INDEX, index),
-		SETL(RVV_GROUP_PHYREG_OFFSET, UNSIGNED(analysis->bits, SHIFTR0(rvv_group_bit(eew), UN(32, 9)))),
+		SETL(RVV_GROUP_BIT, MUL(VARL(RVV_GROUP_INDEX), rvv_elements_width(eew))),
+		SETL(RVV_GROUP_PHYREG_OFFSET, UNSIGNED(analysis->bits, SHIFTR0(VARL(RVV_GROUP_BIT), UN(32, 9)))),
 		SETL(RVV_GROUP_PHYREG, rvv_select_physical_register(base, 8, RVV_GROUP_PHYREG_OFFSET, analysis->bits)));
 }
 
@@ -57,7 +53,7 @@ static RzILOpEffect *rvv_select_group_phyreg(RzAnalysis *analysis, int base, RzI
  * index by VLMAX; past the group, the value is meaningless. */
 static RzILOpEffect *rvv_read_group_element(RzAnalysis *analysis, int base, RzILOpBitVector *index, const char *eew) {
 	return SEQ2(rvv_select_group_phyreg(analysis, base, index, eew),
-		SETL(RVV_GROUP_ELEMENT, rvv_elements_extract(RVV_GROUP_PHYREG, rvv_group_bit_in_phyreg(eew), eew)));
+		SETL(RVV_GROUP_ELEMENT, rvv_elements_extract(RVV_GROUP_PHYREG, rvv_group_bit_in_phyreg(), eew)));
 }
 
 /* The element read last, or 0 when its index is not below VLMAX. */
@@ -81,18 +77,118 @@ static RzILOpBitVector *rvv_unsigned_scalar(RzAnalysis *analysis, cs_insn *insn,
 			 : UNSIGNED(RVV_VLEN, riscv_il_get_reg(analysis->bits, op->reg));
 }
 
-/* If legal: setup, then for every active element of layout (a SEW-wide group
- * destination) where guard holds (if given), run prepare and deposit value into
- * vd[i]. All trees are owned; guard may be NULL. */
-static RzILOpEffect *rvv_lift_permutation(RzAnalysis *analysis, const RvvOperandLayout *layout,
-	RzILOpBool *legal, RzILOpEffect *setup, RzILOpBool *guard, RzILOpEffect *prepare, RzILOpBitVector *value) {
-	RzILOpEffect *update = SEQ2(prepare, rvv_deposit_destination(layout, value));
-	if (guard) {
-		update = BRANCH(guard, update, NOP());
+/* ---------------------------------- slides ----------------------------------- */
+
+/* SEW, XLEN wide. */
+static const char *const RVV_SLIDE_SEW = "_rvv_slide_sew";
+/* The distance slid, in elements. */
+static const char *const RVV_SLIDE_OFFSET = "_rvv_slide_offset";
+/* The first element that may be written. */
+static const char *const RVV_SLIDE_START = "_rvv_slide_start";
+/* The bit just past the last element that may be written, vl * SEW. */
+static const char *const RVV_SLIDE_END_BIT = "_rvv_slide_end_bit";
+/* The source group after the slide. */
+static const char *const RVV_SLIDE_MOVED = "_rvv_slide_moved";
+/* The destination group, before and after the slide. */
+static const char *const RVV_SLIDE_DST = "_rvv_slide_dst";
+/* All bits of the elements to write. */
+static const char *const RVV_SLIDE_ACTIVE = "_rvv_slide_active";
+/* The state of rvv_spread_active_bits(). */
+static const char *const RVV_SPREAD_RUN = "_rvv_spread_run";
+static const char *const RVV_SPREAD_STRIDE = "_rvv_spread_stride";
+static const char *const RVV_SPREAD_MASK = "_rvv_spread_mask";
+
+/* The most registers that groups at both bases can have: LMUL is only known at
+ * run time, but the alignment of the bases bounds it. */
+static unsigned rvv_max_group_regs(int base_a, int base_b) {
+	int exp = 3;
+	while (exp > 0 && !(is_valid_base_for_group(base_a, exp) && is_valid_base_for_group(base_b, exp))) {
+		exp--;
 	}
-	return BRANCH(legal,
-		SEQ2(setup, foreach_vec_element_lanewise(analysis, layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, update)),
-		NOP());
+	return rvv_regs_for_exp(exp);
+}
+
+/* The registers of a group as one bitvector, element 0 at bit 0. */
+static RzILOpBitVector *rvv_join_group(int base, unsigned regs) {
+	if (regs == 1) {
+		return VARG(rvv_vreg_name(base));
+	}
+	return APPEND(rvv_join_group(base + regs / 2, regs / 2), rvv_join_group(base, regs / 2));
+}
+
+/* The low count bits set; count is owned and may have any width. */
+static RzILOpBitVector *rvv_low_bits(ut32 bits, RzILOpBitVector *count, ut32 xlen) {
+	return SHIFTR0(rz_il_all_ones(bits), SUB(UN(xlen, bits), count));
+}
+
+static RzILOpBitVector *rvv_slide_bits(RzILOpBitVector *elements) {
+	return MUL(elements, VARL(RVV_SLIDE_SEW));
+}
+
+/**
+ * Turns bit i of RVV_SLIDE_ACTIVE into all SEW bits of element i, by halving
+ * runs of adjacent bits: at every step the upper half of each run moves up to
+ * where its elements belong. For 8 elements of 4 bits:
+ *
+ *   run 8:                          hgfedcba
+ *   run 4:          hgfe            dcba
+ *   run 2:  hg      fe      dc      ba
+ *   run 1: h   g   f   e   d   c   b   a
+ *
+ * run = bits / SEW; stride = bits; mask = low run bits;
+ * while (run > 1) {
+ *     run /= 2; stride /= 2;
+ *     mask &= mask >> run;    <-- the lower half of every run
+ *     mask |= mask << stride; <-- and where the upper halves go
+ *     active = (active | active << (stride - run)) & mask;
+ * }
+ * active = (active << SEW) - active; <-- fill each element from its lowest bit
+ */
+static RzILOpEffect *rvv_spread_active_bits(ut32 bits, ut32 xlen) {
+	RzILOpEffect *step = SEQ5(
+		SETL(RVV_SPREAD_RUN, SHIFTR0(VARL(RVV_SPREAD_RUN), UN(32, 1))),
+		SETL(RVV_SPREAD_STRIDE, SHIFTR0(VARL(RVV_SPREAD_STRIDE), UN(32, 1))),
+		SETL(RVV_SPREAD_MASK, LOGAND(VARL(RVV_SPREAD_MASK), SHIFTR0(VARL(RVV_SPREAD_MASK), VARL(RVV_SPREAD_RUN)))),
+		SETL(RVV_SPREAD_MASK, LOGOR(VARL(RVV_SPREAD_MASK), SHIFTL0(VARL(RVV_SPREAD_MASK), VARL(RVV_SPREAD_STRIDE)))),
+		SETL(RVV_SLIDE_ACTIVE,
+			LOGAND(LOGOR(VARL(RVV_SLIDE_ACTIVE),
+				       SHIFTL0(VARL(RVV_SLIDE_ACTIVE), SUB(VARL(RVV_SPREAD_STRIDE), VARL(RVV_SPREAD_RUN)))),
+				VARL(RVV_SPREAD_MASK))));
+	return SEQ5(
+		SETL(RVV_SPREAD_RUN, DIV(UN(xlen, bits), VARL(RVV_SLIDE_SEW))),
+		SETL(RVV_SPREAD_STRIDE, UN(xlen, bits)),
+		SETL(RVV_SPREAD_MASK, rvv_low_bits(bits, VARL(RVV_SPREAD_RUN), xlen)),
+		REPEAT(UGT(VARL(RVV_SPREAD_RUN), UN(xlen, 1)), step),
+		SETL(RVV_SLIDE_ACTIVE,
+			SUB(SHIFTL0(VARL(RVV_SLIDE_ACTIVE), VARL(RVV_SLIDE_SEW)), VARL(RVV_SLIDE_ACTIVE))));
+}
+
+/* RVV_SLIDE_ACTIVE = the bits of the elements in [start, vl), without the
+ * masked-off ones. start < vl <= VLMAX. */
+static RzILOpEffect *rvv_set_slide_active(ut32 bits, bool masked, ut32 xlen) {
+	if (!masked) {
+		return SETL(RVV_SLIDE_ACTIVE,
+			rz_il_bit_range(UNSIGNED(bits, rvv_slide_bits(VARL(RVV_SLIDE_START))),
+				UNSIGNED(bits, VARL(RVV_SLIDE_END_BIT)), bits));
+	}
+	RzILOpBitVector *body = rz_il_bit_range(UNSIGNED(RVV_VLEN, VARL(RVV_SLIDE_START)),
+		UNSIGNED(RVV_VLEN, VARG("vl")), RVV_VLEN);
+	return SEQ2(SETL(RVV_SLIDE_ACTIVE, UNSIGNED(bits, LOGAND(VARG("v0"), body))),
+		rvv_spread_active_bits(bits, xlen));
+}
+
+/* Write the active elements of RVV_SLIDE_MOVED to every register of vd's group
+ * that vl reaches. */
+static RzILOpEffect *rvv_write_slide_destination(int vd, unsigned regs, ut32 xlen) {
+	RzILOpEffect *result = SEQ2(
+		SETL(RVV_SLIDE_DST, rvv_join_group(vd, regs)),
+		SETL(RVV_SLIDE_DST, LOGXOR(VARL(RVV_SLIDE_DST), LOGAND(LOGXOR(VARL(RVV_SLIDE_DST), VARL(RVV_SLIDE_MOVED)), VARL(RVV_SLIDE_ACTIVE)))));
+	for (unsigned i = 0; i < regs; i++) {
+		RzILOpEffect *write = SETG(rvv_vreg_name(vd + i),
+			UNSIGNED(RVV_VLEN, SHIFTR0(VARL(RVV_SLIDE_DST), UN(32, i * RVV_VLEN))));
+		result = SEQ2(result, i ? BRANCH(ULT(UN(xlen, i * RVV_VLEN), VARL(RVV_SLIDE_END_BIT)), write, NOP()) : write);
+	}
+	return result;
 }
 
 /* vslide{up,down}.{vx,vi}, vslide1{up,down}.vx: vd, vs2, rs1/uimm5[, v0.t].
@@ -100,9 +196,16 @@ static RzILOpEffect *rvv_lift_permutation(RzAnalysis *analysis, const RvvOperand
  *   down: vd[i] = i + offset < VLMAX ? vs2[i + offset] : 0
  * offset is unsigned; slide1 uses offset 1 and inserts x[rs1] (sign-extended
  * to SEW) at vd[0] (up) or vd[vl - 1] (down) instead.
+ *
+ * There is no loop over the elements: vs2's group is joined into one bitvector
+ * and shifted by offset * SEW bits. As many registers are joined as the largest
+ * LMUL the operands allow; under a shorter one, the registers past the group
+ * only reach elements past vl (up) or are cleared first (down). vs2 is read
+ * before vd is written, so vd == vs2 needs no care.
  * Legal (vext_check_slide): vd, vs2 aligned; masked: vd, vs2 != v0; up: vd != vs2. */
 static RzILOpEffect *rvv_lift_slide(RzAnalysis *analysis, cs_insn *insn, bool up, bool slide1, bool immediate) {
 	cs_riscv *ri = &insn->detail->riscv;
+	const ut32 xlen = analysis->bits;
 	int vd = rvv_vreg_index(ri->operands[0].reg);
 	int vs2 = rvv_vreg_index(ri->operands[1].reg);
 	if (vd < 0 || vs2 < 0) {
@@ -112,27 +215,54 @@ static RzILOpEffect *rvv_lift_slide(RzAnalysis *analysis, cs_insn *insn, bool up
 	if ((masked && vs2 == 0) || (up && vd == vs2)) {
 		return NOP();
 	}
-	RvvOperandLayout layout = { .destination_base = vd, .source1_base = -1, .source2_base = -1, .masked = masked };
-	RvvOperandLayout legal_layout = layout;
-	legal_layout.source1_base = vs2;
+	RvvOperandLayout layout = { .destination_base = vd, .source1_base = vs2, .source2_base = -1, .masked = masked };
+	const unsigned regs = rvv_max_group_regs(vd, vs2);
+	const ut32 bits = regs * RVV_VLEN;
 
-	RzILOpBitVector *index = up ? SUB(rvv_current_index(), VARL(RVV_SLIDE_OFFSET))
-				    : ADD(rvv_current_index(), VARL(RVV_SLIDE_OFFSET));
-	RzILOpBitVector *value = up ? VARL(RVV_GROUP_ELEMENT) : rvv_group_element_or_zero();
-	RzILOpBool *guard = NULL;
+	/* the distance, for the slides by more than one element */
+	RzILOpEffect *prepare = NOP();
+	RzILOpBitVector *start = VARG("vstart");
+	RzILOpBitVector *moved = rvv_join_group(vs2, regs);
 	if (slide1) {
-		/* The element read at the insertion point is discarded (up: the index wraps). */
-		RzILOpBool *insert = up ? IS_ZERO(VARL(RVV_ELEM_INDEX))
-					: EQ(VARL(RVV_ELEM_INDEX), SUB(VARG("vl"), UN(analysis->bits, 1)));
-		value = ITE(insert, rvv_x_element_operand(analysis, insn, 2, RVV_EEW), value);
-	} else if (up) {
-		guard = UGE(rvv_current_index(), VARL(RVV_SLIDE_OFFSET));
+		RzILOpBitVector *scalar = UNSIGNED(bits,
+			LOGAND(SIGNED(64, riscv_il_get_reg(xlen, ri->operands[2].reg)),
+				rvv_low_bits(64, VARL(RVV_SLIDE_SEW), xlen)));
+		if (!up) {
+			/* clear what would slide into vd[vl - 1] and put the scalar there */
+			moved = LOGAND(moved, rvv_low_bits(bits, VARL(RVV_SLIDE_END_BIT), xlen));
+			scalar = SHIFTL0(scalar, SUB(VARL(RVV_SLIDE_END_BIT), VARL(RVV_SLIDE_SEW)));
+		}
+		moved = up ? SHIFTL0(moved, VARL(RVV_SLIDE_SEW)) : SHIFTR0(moved, VARL(RVV_SLIDE_SEW));
+		moved = LOGOR(moved, scalar);
+	} else {
+		RzILOpBitVector *offset = immediate ? UN(xlen, (ut64)ri->operands[2].imm & 0x1f)
+						    : riscv_il_get_reg(xlen, ri->operands[2].reg);
+		prepare = SETL(RVV_SLIDE_OFFSET, offset);
+		if (up) {
+			start = ITE(ULT(VARG("vstart"), VARL(RVV_SLIDE_OFFSET)), VARL(RVV_SLIDE_OFFSET), start);
+			moved = SHIFTL0(moved, rvv_slide_bits(VARL(RVV_SLIDE_OFFSET)));
+		} else {
+			/* an offset past VLMAX slides everything out; clamp it so that the product cannot wrap */
+			RzILOpBitVector *clamped = ITE(ULT(VARL(RVV_SLIDE_OFFSET), VARL(RVV_PERMUTATION_VLMAX)),
+				VARL(RVV_SLIDE_OFFSET), VARL(RVV_PERMUTATION_VLMAX));
+			prepare = SEQ2(rvv_set_vlmax(analysis), prepare);
+			moved = LOGAND(moved, rvv_low_bits(bits, rvv_slide_bits(VARL(RVV_PERMUTATION_VLMAX)), xlen));
+			moved = SHIFTR0(moved, rvv_slide_bits(clamped));
+		}
 	}
-	RzILOpEffect *setup = SEQ2(
-		SETL(RVV_SLIDE_OFFSET, slide1 ? rvv_elements_const(1) : rvv_unsigned_scalar(analysis, insn, immediate)),
-		rvv_set_vlmax(analysis));
-	return rvv_lift_permutation(analysis, &layout, rvv_layout_legal(&legal_layout, analysis->bits),
-		setup, guard, rvv_read_group_element(analysis, vs2, index, RVV_EEW), value);
+	RzILOpEffect *slide = SEQ4(
+		SETL(RVV_SLIDE_END_BIT, rvv_slide_bits(VARG("vl"))),
+		SETL(RVV_SLIDE_MOVED, moved),
+		rvv_set_slide_active(bits, masked, xlen),
+		rvv_write_slide_destination(vd, regs, xlen));
+	/* From here on start < vl <= VLMAX, so no element index times SEW can wrap. */
+	RzILOpEffect *body = SEQN(5,
+		SETL(RVV_SLIDE_SEW, rvv_sew_xlen(xlen)),
+		prepare,
+		SETL(RVV_SLIDE_START, start),
+		BRANCH(ULT(VARL(RVV_SLIDE_START), VARG("vl")), slide, NOP()),
+		rvv_reset_vstart(xlen));
+	return BRANCH(rvv_layout_legal(&layout, xlen), body, NOP());
 }
 
 DEFINE_RVV_LIFTER(vslideup_vx, rvv_lift_slide(analysis, insn, true, false, false))
@@ -164,9 +294,14 @@ static RzILOpEffect *rvv_lift_vrgather(RzAnalysis *analysis, cs_insn *insn, bool
 	legal_layout.source2_base = vs2;
 	RzILOpBitVector *index = vector_index ? rvv_binary_operand(RVV_SRC1_PHYREG)
 					      : rvv_unsigned_scalar(analysis, insn, immediate);
-	return rvv_lift_permutation(analysis, &layout, rvv_layout_legal(&legal_layout, analysis->bits),
-		rvv_set_vlmax(analysis), NULL, rvv_read_group_element(analysis, vs2, index, RVV_EEW),
-		rvv_group_element_or_zero());
+	RvvILCallback callback = {
+		.pre_loop = rvv_set_vlmax(analysis),
+		.pre_element = rvv_read_group_element(analysis, vs2, index, RVV_EEW),
+		.value = rvv_group_element_or_zero(),
+	};
+	return BRANCH(rvv_layout_legal(&legal_layout, analysis->bits),
+		foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		NOP());
 }
 
 /* Legal vtypes of vrgatherei16.vv (vrgatherei16_vv_check). vs1's EMUL =
@@ -212,12 +347,16 @@ static RzILOpEffect *rvv_lift_vrgatherei16_vv(RzAnalysis *analysis, cs_insn *ins
 		return NOP();
 	}
 	RvvOperandLayout layout = { .destination_base = vd, .source1_base = -1, .source2_base = -1, .masked = masked };
-	RzILOpEffect *prepare = SEQ2(
-		rvv_read_group_element(analysis, vs1, rvv_current_index(), RVV_EI16_EEW),
-		rvv_read_group_element(analysis, vs2, VARL(RVV_GROUP_ELEMENT), RVV_EEW));
-	return rvv_lift_permutation(analysis, &layout, rvv_vrgatherei16_legal(vd, vs2, vs1, analysis->bits),
-		SEQ2(rvv_set_vlmax(analysis), SETL(RVV_EI16_EEW, UN(analysis->bits, 16))), NULL, prepare,
-		rvv_group_element_or_zero());
+	RvvILCallback callback = {
+		.pre_loop = SEQ2(rvv_set_vlmax(analysis), rvv_set_element_width(RVV_EI16_EEW, UN(analysis->bits, 16))),
+		.pre_element = SEQ2(
+			rvv_read_group_element(analysis, vs1, rvv_current_index(), RVV_EI16_EEW),
+			rvv_read_group_element(analysis, vs2, VARL(RVV_GROUP_ELEMENT), RVV_EEW)),
+		.value = rvv_group_element_or_zero(),
+	};
+	return BRANCH(rvv_vrgatherei16_legal(vd, vs2, vs1, analysis->bits),
+		foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		NOP());
 }
 
 DEFINE_RVV_LIFTER(vrgather_vv, rvv_lift_vrgather(analysis, insn, true, false))
@@ -250,13 +389,15 @@ static RzILOpEffect *rvv_lift_vcompress(RzAnalysis *analysis, cs_insn *insn) {
 		rvv_group_excludes_register(vd, vs1));
 	RzILOpEffect *write = SEQ4(
 		rvv_select_group_phyreg(analysis, vd, UNSIGNED(RVV_VLEN, VARL(RVV_COMPRESS_COUNT)), RVV_EEW),
-		SETL(RVV_GROUP_PHYREG, rvv_elements_deposit(RVV_GROUP_PHYREG, rvv_binary_operand(RVV_SRC1_PHYREG), rvv_group_bit_in_phyreg(RVV_EEW), RVV_EEW)),
+		SETL(RVV_GROUP_PHYREG, rvv_elements_deposit(RVV_GROUP_PHYREG, rvv_binary_operand(RVV_SRC1_PHYREG), rvv_group_bit_in_phyreg(), rvv_elements_mask(RVV_EEW))),
 		rvv_commit_physical_register(vd, 8, RVV_GROUP_PHYREG_OFFSET, RVV_GROUP_PHYREG, analysis->bits),
 		riscv_il_increment_local(RVV_COMPRESS_COUNT, analysis->bits));
-	RzILOpEffect *update = BRANCH(NON_ZERO(rvv_mask_bit(rvv_vreg_name(vs1))), write, NOP());
+	RvvILCallback callback = {
+		.pre_loop = SETL(RVV_COMPRESS_COUNT, UN(analysis->bits, 0)),
+		.effect = BRANCH(NON_ZERO(rvv_mask_bit(rvv_vreg_name(vs1))), write, NOP()),
+	};
 	return BRANCH(legal,
-		SEQ2(SETL(RVV_COMPRESS_COUNT, UN(analysis->bits, 0)),
-			foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, update)),
+		foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
 		NOP());
 }
 

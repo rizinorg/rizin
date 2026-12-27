@@ -47,27 +47,33 @@ static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 		VARL(RVV_EEW_BIT_OFFSET), VARL(RVV_EFFECT_END_BIT), RVV_VLEN);
 	RzILOpEffect *update = SETL(RVV_DST_PHYREG,
 		rz_il_blend(VARL(RVV_DST_PHYREG), VARL(RVV_SRC1_PHYREG), VARL(RVV_RANGE_MASK)));
-	RzILOpEffect *effect = SEQ3(
-		SETL(RVV_EFFECT_END_BIT, rvv_effect_end_bit_offset()),
-		SETL(RVV_RANGE_MASK, range_mask),
-		update);
+	RvvILCallback callback = {
+		.effect = SEQ3(
+			SETL(RVV_EFFECT_END_BIT, rvv_effect_end_bit_offset()),
+			SETL(RVV_RANGE_MASK, range_mask),
+			update),
+	};
 	return BRANCH(legal,
 		foreach_vec_element_lanewise(analysis, &layout,
-			RVV_LANEWISE_EFFECT_FULL_PHYREG, effect),
+			RVV_LANEWISE_EFFECT_FULL_PHYREG, &callback),
 		NOP());
 }
 
 DEFINE_RVV_LIFTER(vmv_v_v, rvv_lift_vector_move(analysis, insn))
 
-/* vmv.v.x and vmv.v.i: every element of vd is value. Never masked. */
+/* vmv.v.x and vmv.v.i: every element of vd is scalar. Never masked. */
 static RzILOpEffect *rvv_lift_elementwise_splat(RzAnalysis *analysis, cs_insn *insn,
-	RzILOpBitVector *value) {
+	RzILOpBitVector *scalar) {
 	RvvOperandLayout layout = {
 		.destination_base = rvv_vreg_index(insn->detail->riscv.operands[0].reg),
 		.source1_base = -1,
 		.source2_base = -1,
 	};
-	return rvv_lift_elementwise(analysis, &layout, value, NULL);
+	RvvILCallback callback = {
+		.pre_loop = SETL(RVV_SCALAR, scalar),
+		.value = VARL(RVV_SCALAR),
+	};
+	return rvv_lift_elementwise(analysis, &layout, &callback);
 }
 
 DEFINE_RVV_LIFTER(vmv_v_x, rvv_lift_elementwise_splat(analysis, insn, rvv_x_element_operand(analysis, insn, 1, RVV_EEW)))
@@ -93,7 +99,7 @@ static RzILOpEffect *rvv_lift_vmv_x_s(RzAnalysis *analysis, cs_insn *insn) {
 		rvv_elements_mask_to_width(VARG(rvv_vreg_name(vs2)), RVV_SEW), RVV_SEW);
 	return BRANCH(rvv_scalar_move_legal(analysis->bits),
 		SEQ3(
-			SETL(RVV_SEW, rvv_sew_xlen(analysis->bits)),
+			rvv_set_element_width(RVV_SEW, rvv_sew_xlen(analysis->bits)),
 			riscv_il_set_reg(ri->operands[0].reg, UNSIGNED(analysis->bits, element)),
 			rvv_reset_vstart(analysis->bits)),
 		NOP());
@@ -113,10 +119,10 @@ static RzILOpEffect *rvv_lift_vmv_s_x(RzAnalysis *analysis, cs_insn *insn) {
 	RzILOpEffect *write = SEQ2(
 		SETL(RVV_DST, VARG(rvv_vreg_name(vd))),
 		SETG(rvv_vreg_name(vd),
-			rvv_elements_deposit(RVV_DST, scalar, UN(RVV_VLEN, 0), RVV_SEW)));
+			rvv_elements_deposit(RVV_DST, scalar, UN(RVV_VLEN, 0), rvv_elements_mask(RVV_SEW))));
 	return BRANCH(rvv_scalar_move_legal(analysis->bits),
 		SEQ3(
-			SETL(RVV_SEW, rvv_sew_xlen(analysis->bits)),
+			rvv_set_element_width(RVV_SEW, rvv_sew_xlen(analysis->bits)),
 			BRANCH(ULT(VARG("vstart"), VARG("vl")), write, NOP()),
 			rvv_reset_vstart(analysis->bits)),
 		NOP());
@@ -170,14 +176,14 @@ static RzILOpEffect *rvv_lift_whole_move(RzAnalysis *analysis, cs_insn *insn, un
 		return NOP();
 	}
 	RzILOpBitVector *value = rvv_elements_extract(RVV_VS2, rvv_chunk_offset(), RVV_SEW);
-	RzILOpEffect *update = SETL(RVV_DST, rvv_elements_deposit(RVV_DST, value, rvv_chunk_offset(), RVV_SEW));
+	RzILOpEffect *update = SETL(RVV_DST, rvv_elements_deposit(RVV_DST, value, rvv_chunk_offset(), rvv_elements_mask(RVV_SEW)));
 	RzILOpEffect *body = SEQ4(
 		SETL(RVV_LOCAL_LANE, SUB(VARL(RVV_I), VARL(RVV_CHUNK_BEGIN))),
 		SETL(RVV_BIT_OFFSET, MUL(UNSIGNED(RVV_VLEN, VARL(RVV_LOCAL_LANE)), rvv_elements_width(RVV_SEW))),
 		update,
 		riscv_il_increment_local(RVV_I, analysis->bits));
 	RzILOpEffect *execute = SEQN(13,
-		SETL(RVV_SEW, rvv_sew_xlen(analysis->bits)),
+		rvv_set_element_width(RVV_SEW, rvv_sew_xlen(analysis->bits)),
 		SETL(RVV_ELEMENTS, rvv_elements_per_register(RVV_SEW, analysis->bits)),
 		SETL(RVV_EVL, MUL(UN(analysis->bits, nregs), VARL(RVV_ELEMENTS))),
 		SETL(RVV_CHUNK, DIV(VARG("vstart"), VARL(RVV_ELEMENTS))),

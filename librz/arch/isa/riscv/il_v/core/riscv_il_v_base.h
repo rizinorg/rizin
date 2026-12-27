@@ -83,11 +83,6 @@ RzILOpBitVector *rvv_uimm5_element_operand(cs_insn *insn,
 	unsigned operand_index, const char *width_varname);
 
 /* Fixed-point CSR state, shared by the equal- and mixed-width lifters. */
-typedef struct {
-	RzILOpBitVector *value;
-	RzILOpEffect *set_vxsat;
-} RvvSaturatingResult;
-
 RzILOpBitVector *rvv_vxrm(RzAnalysis *analysis);
 RzILOpEffect *rvv_set_vxsat_if(RzAnalysis *analysis, RzILOpBool *saturated);
 

@@ -18,8 +18,10 @@ typedef struct {
 } RvvLanewiseEEWInfo;
 
 static RvvLanewiseEEWInfo rvv_lanewise_eew_info(const RvvOperandLayout *layout, ut32 xlen);
+static RzILOpEffect *rvv_build_lanewise_effect(const RvvOperandLayout *layout, const RvvILCallback *callback);
 static RzILOpEffect *rvv_build_equal_eew_initialization(RzAnalysis *analysis,
-	RvvDestinationKind destination_kind, int destination_base, int source1_base, int source2_base);
+	RvvLanewiseEffectSize effect_size, RvvDestinationKind destination_kind,
+	int destination_base, int source1_base, int source2_base);
 static RzILOpEffect *rvv_build_equal_eew_phyreg_reload(RzAnalysis *analysis,
 	RvvDestinationKind destination_kind, int destination_base, int source1_base, int source2_base);
 static RzILOpEffect *rvv_build_equal_eew_body(RzAnalysis *analysis, RvvLanewiseEffectSize effect_size,
@@ -107,6 +109,7 @@ static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis
  * its loop and the finalization.
  *
  * initialization;
+ * callback->pre_loop; <-- exactly once
  * while (_rvv_elem_index < vl) {
  *     body;
  * }
@@ -114,7 +117,7 @@ static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis
  */
 RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 	const RvvOperandLayout *layout, RvvLanewiseEffectSize effect_size,
-	RzILOpEffect *lanewise_effect) {
+	const RvvILCallback *callback) {
 	int destination_base = layout->destination_base;
 	int source1_base = layout->source1_base;
 	int source2_base = layout->source2_base;
@@ -123,8 +126,9 @@ RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 	RzILOpEffect *reload;
 	RzILOpEffect *body;
 	RzILOpEffect *finalize;
+	RzILOpEffect *lanewise_effect = rvv_build_lanewise_effect(layout, callback);
 	if (eew_info.equal_eews) {
-		initialize = rvv_build_equal_eew_initialization(analysis, layout->destination_kind,
+		initialize = rvv_build_equal_eew_initialization(analysis, effect_size, layout->destination_kind,
 			destination_base, source1_base, source2_base);
 		reload = rvv_build_equal_eew_phyreg_reload(analysis, layout->destination_kind,
 			destination_base, source1_base, source2_base);
@@ -142,7 +146,7 @@ RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 			layout->masked, reload, lanewise_effect);
 		finalize = rvv_build_small_large_eew_finalization(analysis, destination_base, &eew_info);
 	}
-	RzILOpEffect *execute = SEQ2(initialize,
+	RzILOpEffect *execute = SEQ2(rvv_seq(initialize, callback->pre_loop),
 		REPEAT(ULT(VARL(RVV_ELEM_INDEX), VARG("vl")), body));
 	return SEQ2(execute, finalize);
 }
@@ -313,11 +317,6 @@ static const char *const RVV_EFFECT_END_ELEM = "_rvv_effect_end_elem";
 static const char *const RVV_EFFECT_ELEM_COUNT = "_rvv_effect_elem_count";
 
 /**
- * Width, in bits, of one element of a mask destination: always 1.
- */
-static const char *const RVV_MASK_EEW = "_rvv_mask_eew";
-
-/**
  * Flag indicating whether the physical-register scratchpads hold selected register values.
  * Example: after the first reload, _rvv_phyreg_scratchpads_valid = 1.
  */
@@ -358,6 +357,8 @@ static RzILOpEffect *rvv_initialize_source_phyreg(int source_base, const char *s
  *
  * +-- initialization ----------------------------------------------------------------------------------------+
  * | _rvv_eew = SEW;
+ * | [[if (effect_size == RVV_LANEWISE_EFFECT_ONE_ELEMENT)]] _rvv_eew_mask = ~0 >> (VLEN - _rvv_eew);
+ * | [[if (effect_size == RVV_LANEWISE_EFFECT_ONE_ELEMENT)]] _rvv_eew_sign_bit = 1 << (_rvv_eew - 1);
  * | _rvv_eew_elements_per_phyreg = VLEN / _rvv_eew;
  * | _rvv_eew_phyreg_end_elem = 0;
  * | _rvv_eew_bit_offset = 0;
@@ -370,17 +371,17 @@ static RzILOpEffect *rvv_initialize_source_phyreg(int source_base, const char *s
  * | [[if (source2_base >= 0)]] _rvv_src2_phyreg = 0; <-- doesn't exist in the IL at all if src2 is negative
  * +---------------------------------------------------------------------------------------------------------+
  *
- * RVV_DESTINATION_MASK: _rvv_mask_eew = 1; _rvv_dst_phyreg = vd; (instead of 0)
+ * RVV_DESTINATION_MASK: _rvv_dst_phyreg = vd; (instead of 0)
  * RVV_DESTINATION_NONE: no _rvv_dst_phyreg.
  */
 static RzILOpEffect *rvv_build_equal_eew_initialization(RzAnalysis *analysis,
-	RvvDestinationKind destination_kind, int destination_base, int source1_base, int source2_base) {
+	RvvLanewiseEffectSize effect_size, RvvDestinationKind destination_kind,
+	int destination_base, int source1_base, int source2_base) {
 	RzILOpEffect *initialize_destination;
 	switch (destination_kind) {
 	case RVV_DESTINATION_MASK:
 		// the mask destination is loaded once here and never paged
-		initialize_destination = SEQ2(SETL(RVV_MASK_EEW, UN(analysis->bits, 1)),
-			SETL(RVV_DST_PHYREG, VARG(rvv_vreg_name(destination_base))));
+		initialize_destination = SETL(RVV_DST_PHYREG, VARG(rvv_vreg_name(destination_base)));
 		break;
 	case RVV_DESTINATION_NONE:
 		// no destination scratchpad at all
@@ -393,9 +394,11 @@ static RzILOpEffect *rvv_build_equal_eew_initialization(RzAnalysis *analysis,
 	RzILOpEffect *initialize_source1 = rvv_initialize_source_phyreg(source1_base, RVV_SRC1_PHYREG);
 	RzILOpEffect *initialize_source2 = rvv_initialize_source_phyreg(source2_base, RVV_SRC2_PHYREG);
 
+	// only one-element effects read and write single lanes, so only they need the lane mask and sign bit
+	RzILOpBitVector *sew = rvv_sew_xlen(analysis->bits);
 	RzILOpEffect *initialize_eew = SEQ4(
 		// --------------------------------------  constants ------------------------------------------
-		SETL(RVV_EEW, rvv_sew_xlen(analysis->bits)),
+		effect_size == RVV_LANEWISE_EFFECT_ONE_ELEMENT ? rvv_set_element_width(RVV_EEW, sew) : SETL(RVV_EEW, sew),
 		// the numbet of elements in each physical register = (phyiscal register length)/(element width)
 		SETL(RVV_EEW_ELEMENTS_PER_PHYREG,
 			rvv_elements_per_register(RVV_EEW, analysis->bits)),
@@ -428,6 +431,10 @@ static RzILOpEffect *rvv_build_equal_eew_initialization(RzAnalysis *analysis,
  * +-- initialization ----------------------------------------------------+
  * | _rvv_small_eew = small_eew;
  * | _rvv_large_eew = large_eew;
+ * | _rvv_small_eew_mask = ~0 >> (VLEN - _rvv_small_eew);
+ * | _rvv_large_eew_mask = ~0 >> (VLEN - _rvv_large_eew);
+ * | _rvv_small_eew_sign_bit = 1 << (_rvv_small_eew - 1);
+ * | _rvv_large_eew_sign_bit = 1 << (_rvv_large_eew - 1);
  * | _rvv_small_eew_elements_per_phyreg = VLEN / _rvv_small_eew;
  * | _rvv_large_eew_elements_per_phyreg = VLEN / _rvv_large_eew;
  * | _rvv_small_eew_phyreg_end_elem = 0;
@@ -448,8 +455,8 @@ static RzILOpEffect *rvv_build_small_large_eew_initialization(RzAnalysis *analys
 	RzILOpEffect *initialize_source1 = rvv_initialize_source_phyreg(source1_base, RVV_SRC1_PHYREG);
 	RzILOpEffect *initialize_source2 = rvv_initialize_source_phyreg(source2_base, RVV_SRC2_PHYREG);
 	RzILOpEffect *initialize_eew = SEQN(8,
-		SETL(RVV_SMALL_EEW, UNSIGNED(analysis->bits, eew_info->small_eew)),
-		SETL(RVV_LARGE_EEW, UNSIGNED(analysis->bits, eew_info->large_eew)),
+		rvv_set_element_width(RVV_SMALL_EEW, UNSIGNED(analysis->bits, eew_info->small_eew)),
+		rvv_set_element_width(RVV_LARGE_EEW, UNSIGNED(analysis->bits, eew_info->large_eew)),
 		SETL(RVV_SMALL_EEW_ELEMENTS_PER_PHYREG,
 			rvv_elements_per_register(RVV_SMALL_EEW, analysis->bits)),
 		SETL(RVV_LARGE_EEW_ELEMENTS_PER_PHYREG,
@@ -873,36 +880,48 @@ static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis
 		rvv_reset_vstart(analysis->bits));
 }
 
-/* Write value into the current element of the destination scratchpad. Usable
- * only in a RVV_LANEWISE_EFFECT_ONE_ELEMENT effect of a layout that has a
- * destination. value is owned; layout is borrowed. A mask destination is
- * deposited as 1 bit at _rvv_elem_index, not at _rvv_eew_bit_offset. */
-RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzILOpBitVector *value) {
+/* first, then second. Either may be NULL. */
+RzILOpEffect *rvv_seq(RzILOpEffect *first, RzILOpEffect *second) {
+	return first && second ? SEQ2(first, second) : first ? first
+							     : second;
+}
+
+/* Write value into the current element of the destination scratchpad. value is
+ * owned; layout is borrowed. A mask destination is deposited as 1 bit at
+ * _rvv_elem_index, not at _rvv_eew_bit_offset. */
+static RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzILOpBitVector *value) {
 	rz_warn_if_fail(layout->destination_kind != RVV_DESTINATION_NONE);
-	const char *width;
+	RzILOpBitVector *lane_mask;
 	const char *bit_offset;
 	if (layout->destination_kind == RVV_DESTINATION_MASK) {
 		/* bit i of the single destination register */
-		width = RVV_MASK_EEW;
+		lane_mask = rvv_elements_const(1);
 		bit_offset = RVV_ELEM_INDEX;
 	} else if (rvv_layout_min_shift(layout) == rvv_layout_max_shift(layout)) {
-		width = RVV_EEW;
+		lane_mask = rvv_elements_mask(RVV_EEW);
 		bit_offset = RVV_EEW_BIT_OFFSET;
 	} else if (rvv_layout_shift(layout, RVV_OPERAND_DST) == rvv_layout_max_shift(layout)) {
-		width = RVV_LARGE_EEW;
+		lane_mask = rvv_elements_mask(RVV_LARGE_EEW);
 		bit_offset = RVV_LARGE_EEW_BIT_OFFSET;
 	} else {
-		width = RVV_SMALL_EEW;
+		lane_mask = rvv_elements_mask(RVV_SMALL_EEW);
 		bit_offset = RVV_SMALL_EEW_BIT_OFFSET;
 	}
 	return SETL(RVV_DST_PHYREG,
-		rvv_elements_deposit(RVV_DST_PHYREG, value, VARL(bit_offset), width));
+		rvv_elements_deposit(RVV_DST_PHYREG, value, VARL(bit_offset), lane_mask));
+}
+
+/* What one iteration runs on behalf of the instruction. */
+static RzILOpEffect *rvv_build_lanewise_effect(const RvvOperandLayout *layout, const RvvILCallback *callback) {
+	RzILOpEffect *write = callback->value ? rvv_deposit_destination(layout, callback->value) : NULL;
+	RzILOpEffect *result = rvv_seq(rvv_seq(callback->pre_element, write), callback->effect);
+	return result ? result : NOP();
 }
 
 /**
- * Check the layout's legality, then run value through the lanewise loop: once
- * per active element, deposit it into the destination element, then run the
- * optional effect. value and effect are owned; layout is borrowed.
+ * Check the layout's legality, then run callback through the lanewise loop, one
+ * element at a time. layout and callback are borrowed; the trees in callback are
+ * owned.
  *
  * Assumptions about the lifted operation:
  * - Lanewise: vd[i] depends only on element i of each vector source, on the
@@ -910,7 +929,7 @@ RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzILOpBitV
  *   Nothing is read or written at another index.
  * - vd is a register group of EEW = SEW * 2^destination_eew_shift, or, via
  *   rvv_lift_elementwise_to_mask(), a single mask register (bit i = element i).
- * - At most two vector sources. A scalar or immediate is embedded in value
+ * - At most two vector sources. A scalar or immediate is set by pre_loop
  *   and its source slot is -1. The old vd[i] is readable from RVV_DST_PHYREG.
  * - Only elements vstart..vl-1 are written. Prestart and tail elements are
  *   undisturbed, and vstart is reset to 0.
@@ -919,35 +938,27 @@ RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzILOpBitV
  *   rvv_mask_bit(); the layout is then unmasked, and the caller must reject
  *   vd == v0 itself (vadc, vsbc, vmerge).
  * - At most two distinct EEWs, with shifts fixed at lift time relative to SEW.
- * - effect runs per active element, after the deposit. Locals persist across
- *   elements, but there is no hook before or after the loop.
  */
 RzILOpEffect *rvv_lift_elementwise(RzAnalysis *analysis, const RvvOperandLayout *layout,
-	RzILOpBitVector *value, RzILOpEffect *effect) {
-	RzILOpBool *legal = rvv_layout_legal(layout, analysis->bits);
-	RzILOpEffect *update = rvv_deposit_destination(layout, value);
-	if (effect) {
-		update = SEQ2(update, effect);
-	}
-	return BRANCH(legal,
-		foreach_vec_element_lanewise(analysis, layout,
-			RVV_LANEWISE_EFFECT_ONE_ELEMENT, update),
+	const RvvILCallback *callback) {
+	return BRANCH(rvv_layout_legal(layout, analysis->bits),
+		foreach_vec_element_lanewise(analysis, layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, callback),
 		NOP());
 }
 
 /**
  * Like rvv_lift_elementwise(), but for the instructions that contract their
  * SEW-wide inputs at element i to bit i of a single mask register (compares,
- * vmadc, vmsbc). predicate is owned; layout is borrowed and its
+ * vmadc, vmsbc). callback->value is that bit, 0 or 1. layout's
  * destination_kind is overridden to RVV_DESTINATION_MASK. Tail and masked-off
  * bits are left undisturbed, which the agnostic policy allows.
  */
 RzILOpEffect *rvv_lift_elementwise_to_mask(RzAnalysis *analysis, const RvvOperandLayout *layout,
-	RzILOpBool *predicate, RzILOpEffect *effect) {
+	const RvvILCallback *callback) {
 	RvvOperandLayout mask_layout = *layout;
 	mask_layout.destination_kind = RVV_DESTINATION_MASK;
 	mask_layout.destination_eew_shift = 0;
-	return rvv_lift_elementwise(analysis, &mask_layout, BOOL_TO_BV(predicate, RVV_VLEN), effect);
+	return rvv_lift_elementwise(analysis, &mask_layout, callback);
 }
 
 /* The bit offset, RVV_VLEN wide, just past the last element of the current

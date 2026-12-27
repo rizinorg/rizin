@@ -31,8 +31,10 @@ static RzILOpEffect *rvv_lift_integer_extend(RzAnalysis *analysis, cs_insn *insn
 	};
 	RzILOpBitVector *source_element = rvv_elements_extract(RVV_SRC1_PHYREG,
 		VARL(RVV_SMALL_EEW_BIT_OFFSET), RVV_SMALL_EEW);
-	RzILOpBitVector *result = rvv_elements_extend(source_element, RVV_SMALL_EEW, sign_extend);
-	return rvv_lift_elementwise(analysis, &layout, result, NULL);
+	RvvILCallback callback = {
+		.value = rvv_elements_convert(source_element, sign_extend ? RVV_FORM_SIGNED : RVV_FORM_UNSIGNED, RVV_SMALL_EEW),
+	};
+	return rvv_lift_elementwise(analysis, &layout, &callback);
 }
 
 DEFINE_RVV_LIFTER(vzext_vf2, rvv_lift_integer_extend(analysis, insn, 2, false))

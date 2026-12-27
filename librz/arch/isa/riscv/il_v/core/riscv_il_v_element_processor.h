@@ -4,21 +4,70 @@
 #ifndef RISCV_IL_V_ELEMENT_PROCESSOR_H
 #define RISCV_IL_V_ELEMENT_PROCESSOR_H
 
-#include <rz_il/rz_il_opcodes.h>
+#include "riscv_il_v_core_loop.h"
 
 RzILOpBitVector *rvv_elements_const(ut64 value);
 RzILOpBitVector *rvv_elements_width(const char *width_varname);
+RzILOpEffect *rvv_set_element_width(const char *width_varname, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_mask(const char *width_varname);
 RzILOpBitVector *rvv_elements_mask_to_width(RzILOpBitVector *value, const char *width_varname);
 RzILOpBitVector *rvv_elements_sign_extend(RzILOpBitVector *value, const char *width_varname);
-RzILOpBitVector *rvv_elements_extend(RzILOpBitVector *value, const char *width_varname, bool sign);
+
+/* The locals that lifters set in pre_loop or pre_element for the operations. */
+extern const char *const RVV_SCALAR; ///< The scalar or immediate operand, in the form that the operation takes.
+extern const char *const RVV_VXRM; ///< The fixed-point rounding mode, 2 bits.
+extern const char *const RVV_OPERAND_A; ///< The first operand, if it is used more than once.
+extern const char *const RVV_OPERAND_B; ///< The second operand, if it is used more than once.
+extern const char *const RVV_SHIFT_DISTANCE; ///< How far a fixed-point result is shifted right.
+extern const char *const RVV_RAW_RESULT; ///< A fixed-point result before rounding and saturation.
+extern const char *const RVV_ROUNDED_RESULT; ///< A fixed-point result before saturation.
+extern const char *const RVV_SATURATED; ///< Whether the result does not fit its element, a bool.
+
+/* What an operation expects in the bits of an operand above its element width. */
+typedef enum {
+	RVV_FORM_UNSIGNED, ///< zero-extended, which is how elements are read
+	RVV_FORM_SIGNED, ///< sign-extended
+	RVV_FORM_SHIFT, ///< a shift distance: only the low log2(width) bits are kept
+} RvvOperandForm;
+
+RzILOpBitVector *rvv_elements_convert(RzILOpBitVector *value, RvvOperandForm form, const char *width_varname);
 RzILOpBitVector *rvv_elements_extract(const char *source, RzILOpBitVector *offset,
 	const char *width_varname);
 RzILOpBitVector *rvv_elements_deposit(const char *destination, RzILOpBitVector *value,
-	RzILOpBitVector *offset, const char *width_varname);
+	RzILOpBitVector *offset, RzILOpBitVector *lane_mask);
 
-RzILOpBitVector *rvv_elements_add(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_sub(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_rsub(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
+/* An operation on two elements. Its operands are to be passed in the given forms,
+ * and as reads of locals if they are evaluated more than once. */
+typedef struct {
+	RzILOpBitVector *(*build)(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
+	RvvOperandForm a_form;
+	RvvOperandForm b_form;
+	bool reuses_a;
+	bool reuses_b;
+} RvvBinaryOp;
+
+extern const RvvBinaryOp rvv_op_add;
+extern const RvvBinaryOp rvv_op_sub;
+extern const RvvBinaryOp rvv_op_rsub;
+extern const RvvBinaryOp rvv_op_and;
+extern const RvvBinaryOp rvv_op_or;
+extern const RvvBinaryOp rvv_op_xor;
+extern const RvvBinaryOp rvv_op_sll;
+extern const RvvBinaryOp rvv_op_srl;
+extern const RvvBinaryOp rvv_op_sra;
+extern const RvvBinaryOp rvv_op_minu;
+extern const RvvBinaryOp rvv_op_min;
+extern const RvvBinaryOp rvv_op_maxu;
+extern const RvvBinaryOp rvv_op_max;
+extern const RvvBinaryOp rvv_op_mul;
+extern const RvvBinaryOp rvv_op_mulh;
+extern const RvvBinaryOp rvv_op_mulhu;
+extern const RvvBinaryOp rvv_op_mulhsu;
+extern const RvvBinaryOp rvv_op_divu;
+extern const RvvBinaryOp rvv_op_div;
+extern const RvvBinaryOp rvv_op_remu;
+extern const RvvBinaryOp rvv_op_rem;
+
 RzILOpBitVector *rvv_elements_adc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *carry);
 RzILOpBitVector *rvv_elements_sbc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *borrow);
 RzILOpBitVector *rvv_elements_merge(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *select);
@@ -34,24 +83,6 @@ RzILOpBool *rvv_elements_msle(RzILOpBitVector *a, RzILOpBitVector *b, const char
 RzILOpBool *rvv_elements_msgt(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
 RzILOpBool *rvv_elements_madc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *carry, const char *width_varname);
 RzILOpBool *rvv_elements_msbc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *borrow, const char *width_varname);
-RzILOpBitVector *rvv_elements_and(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_or(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_xor(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_sll(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_srl(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_sra(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_minu(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_min(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_maxu(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_max(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_mul(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_mulh(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_mulhu(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_mulhsu(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_divu(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_div(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_remu(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-RzILOpBitVector *rvv_elements_rem(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
 
 RzILOpBitVector *rvv_elements_macc(RzILOpBitVector *source1, RzILOpBitVector *source2,
 	RzILOpBitVector *old_destination);
@@ -62,46 +93,10 @@ RzILOpBitVector *rvv_elements_madd(RzILOpBitVector *source1, RzILOpBitVector *so
 RzILOpBitVector *rvv_elements_nmsub(RzILOpBitVector *source1, RzILOpBitVector *source2,
 	RzILOpBitVector *old_destination);
 
-RzILOpBitVector *rvv_elements_average(RzILOpBitVector *source1, RzILOpBitVector *source2,
-	const char *width_varname, bool subtract, bool sign, RzILOpBitVector *vxrm);
-RzILOpBitVector *rvv_elements_scaling_shift(RzILOpBitVector *value, RzILOpBitVector *shift,
-	const char *width_varname, bool arithmetic, RzILOpBitVector *vxrm);
-RzILOpBool *rvv_elements_saddu_saturates(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBool *rvv_elements_sadd_saturates(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBool *rvv_elements_ssubu_saturates(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBool *rvv_elements_ssub_saturates(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBool *rvv_elements_smul_saturates(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBitVector *rvv_elements_saddu(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBitVector *rvv_elements_sadd(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBitVector *rvv_elements_ssubu(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBitVector *rvv_elements_ssub(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname);
-RzILOpBitVector *rvv_elements_smul(RzILOpBitVector *source1,
-	RzILOpBitVector *source2, const char *width_varname, RzILOpBitVector *vxrm);
-
-RzILOpBool *rvv_elements_nclipu_saturates(RzILOpBitVector *source, RzILOpBitVector *shift,
-	const char *source_width_varname, const char *result_width_varname, RzILOpBitVector *vxrm);
-RzILOpBitVector *rvv_elements_nclipu(RzILOpBitVector *source, RzILOpBitVector *shift,
-	const char *source_width_varname, const char *result_width_varname, RzILOpBitVector *vxrm);
-RzILOpBool *rvv_elements_nclip_saturates(RzILOpBitVector *source, RzILOpBitVector *shift,
-	const char *source_width_varname, const char *result_width_varname, RzILOpBitVector *vxrm);
-RzILOpBitVector *rvv_elements_nclip(RzILOpBitVector *source, RzILOpBitVector *shift,
-	const char *source_width_varname, const char *result_width_varname, RzILOpBitVector *vxrm);
-
-RzILOpBitVector *rvv_elements_widening_add_sub(RzILOpBitVector *source1, const char *source1_width_varname,
-	RzILOpBitVector *source2, const char *source2_width_varname, bool subtract, bool sign_extend);
-RzILOpBitVector *rvv_elements_widening_mul(RzILOpBitVector *source1, const char *source1_width_varname,
-	bool source1_signed, RzILOpBitVector *source2, const char *source2_width_varname, bool source2_signed);
-RzILOpBitVector *rvv_elements_widening_macc(RzILOpBitVector *source1, const char *source1_width_varname,
-	bool source1_signed, RzILOpBitVector *source2, const char *source2_width_varname, bool source2_signed,
-	RzILOpBitVector *old_destination);
+RzILOpBitVector *rvv_elements_round_shift(RzILOpBitVector *value, RzILOpBitVector *distance,
+	bool sign, ut32 bit_size, RzILOpBitVector *vxrm);
+RzILOpBitVector *rvv_elements_signed_limit(RzILOpBitVector *result, const char *width_varname);
+void rvv_saturate_result(RvvILCallback *callback, RzAnalysis *analysis, const char *result,
+	const char *width_varname, bool sign, RzILOpBitVector *limit);
 
 #endif // RISCV_IL_V_ELEMENT_PROCESSOR_H

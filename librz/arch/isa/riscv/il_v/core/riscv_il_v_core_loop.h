@@ -22,15 +22,61 @@ extern const char *const RVV_SMALL_EEW_BIT_OFFSET;
 extern const char *const RVV_SRC1_PHYREG;
 extern const char *const RVV_SRC2_PHYREG;
 
+/**
+ * All the IL that an instruction supplies to the core loop, by the point at which
+ * it runs. The trees are owned by the core loop; a NULL member means that there is
+ * nothing to run there.
+ *
+ *   core loop initialization
+ *   pre_loop
+ *   while (elements are left) {
+ *       load the next physical registers, if needed
+ *       if (the element is active) {
+ *           pre_element
+ *           destination element = value
+ *           effect
+ *       }
+ *       advance
+ *   }
+ *   core loop finalization
+ *
+ * A local set by a member may be read by every member below it, and keeps its
+ * value from one element to the next.
+ */
+typedef struct {
+	/**
+	 * Runs exactly once per execution of the instruction, after the core loop's
+	 * initialization and before the first iteration. It also runs when there is no
+	 * iteration at all (vstart >= vl), but not when the instruction is illegal. The
+	 * element widths, with their lane masks and sign bits, are already set. The
+	 * current element and the physical-register scratchpads are not. This is the
+	 * place to compute what is the same for every element.
+	 */
+	RzILOpEffect *pre_loop;
+	/**
+	 * Runs for every active element, before value is evaluated: sets the locals
+	 * that hold what value and effect need more than once.
+	 */
+	RzILOpEffect *pre_element;
+	/**
+	 * What to write to the current destination element, RVV_VLEN wide. Bits above
+	 * the element's width are ignored. If NULL, nothing is written. Only for
+	 * RVV_LANEWISE_EFFECT_ONE_ELEMENT and for layouts that have a destination.
+	 */
+	RzILOpBitVector *value;
+	/** Runs for every active element, after the destination element is written. */
+	RzILOpEffect *effect;
+} RvvILCallback;
+
 RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 	const RvvOperandLayout *layout, RvvLanewiseEffectSize effect_size,
-	RzILOpEffect *lanewise_effect);
+	const RvvILCallback *callback);
 RzILOpEffect *rvv_lift_elementwise(RzAnalysis *analysis, const RvvOperandLayout *layout,
-	RzILOpBitVector *value, RzILOpEffect *effect);
+	const RvvILCallback *callback);
 RzILOpEffect *rvv_lift_elementwise_to_mask(RzAnalysis *analysis, const RvvOperandLayout *layout,
-	RzILOpBool *predicate, RzILOpEffect *effect);
+	const RvvILCallback *callback);
+RzILOpEffect *rvv_seq(RzILOpEffect *first, RzILOpEffect *second);
 RzILOpBitVector *rvv_binary_operand(const char *source);
-RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzILOpBitVector *value);
 RzILOpBitVector *rvv_effect_end_bit_offset(void);
 RzILOpBitVector *rvv_mask_bit(const char *mask_register);
 
