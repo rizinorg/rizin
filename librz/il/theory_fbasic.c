@@ -25,7 +25,8 @@ void *rz_il_handler_fbits(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	if (!f) {
 		return NULL;
 	}
-	RzBitVector *ret = rz_bv_dup(f->s);
+	RzBitVector *ret = f->s;
+	f->s = NULL; // now owned by ret
 
 	rz_float_free(f);
 
