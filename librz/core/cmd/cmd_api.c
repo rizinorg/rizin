@@ -34,7 +34,7 @@
 #define MAX_CHILDREN_SHOW 7
 
 #define MIN_SUMMARY_WIDTH    6
-#define MAX_RIGHT_ALIGHNMENT 20
+#define MAX_RIGHT_ALIGNMENT  20
 
 // Based on Config and Line order choses the vertical line shape
 static inline const char *get_vertical_line(size_t idx, size_t len, bool scr_curvy, bool scr_utf8) {
@@ -1297,8 +1297,8 @@ static char *group_get_help(RzCmd *cmd, RzCmdDesc *cd, bool use_color, int gutte
 		RzCmdDesc *child = *(RzCmdDesc **)it_cd;
 		update_minmax_len(child, &max_len, &min_len, true);
 	}
-	if (max_len - min_len > MAX_RIGHT_ALIGHNMENT) {
-		max_len = min_len + MAX_RIGHT_ALIGHNMENT;
+	if (max_len - min_len > MAX_RIGHT_ALIGNMENT) {
+		max_len = min_len + MAX_RIGHT_ALIGNMENT;
 	}
 
 	size_t n_descs = rz_pvector_len(&cd->children);
@@ -1346,8 +1346,8 @@ static void fill_argv_modes_help_strbuf(RzCmd *cmd, RzStrBuf *sb, RzCmdDesc *cd,
 	size_t max_len = 0, min_len = SIZE_MAX;
 	update_minmax_len(cd, &max_len, &min_len, true);
 	max_len++; // consider the suffix letter
-	if (max_len - min_len > MAX_RIGHT_ALIGHNMENT) {
-		max_len = min_len + MAX_RIGHT_ALIGHNMENT;
+	if (max_len - min_len > MAX_RIGHT_ALIGNMENT) {
+		max_len = min_len + MAX_RIGHT_ALIGNMENT;
 	}
 	size_t i;
 
@@ -1417,8 +1417,8 @@ static void fill_details_do(RzCmd *cmd, const RzCmdDescDetail *detail_it, RzStrB
 			}
 			entry_it++;
 		}
-		if (max_len - min_len > MAX_RIGHT_ALIGHNMENT) {
-			max_len = min_len + MAX_RIGHT_ALIGHNMENT;
+		if (max_len - min_len > MAX_RIGHT_ALIGNMENT) {
+			max_len = min_len + MAX_RIGHT_ALIGNMENT;
 		}
 
 		entry_it = detail_it->entries;
@@ -1876,7 +1876,7 @@ RZ_API bool rz_cmd_get_help_strbuf(RzCmd *cmd, const RzCmdDesc *cd, bool use_col
 	const char *vertical_line = scr_utf8 ? RUNE_LINE_VERT " " : "| ";
 
 	do_print_child_help(cmd, sb, cd, cd->name, cd->help->summary, vertical_line, false,
-		MAX_RIGHT_ALIGHNMENT, use_color, gutter_size);
+		MAX_RIGHT_ALIGNMENT, use_color, gutter_size);
 	return true;
 }
 
