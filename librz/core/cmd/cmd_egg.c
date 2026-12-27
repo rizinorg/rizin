@@ -55,13 +55,13 @@ static bool egg_compile(RzCons *cons, RzEgg *egg) {
 	char *p = rz_egg_option_get(egg, "egg.padding");
 	if (p && *p) {
 		rz_egg_padding(egg, p);
-		free(p);
 	}
+	free(p);
 	p = rz_egg_option_get(egg, "egg.encoder");
 	if (p && *p) {
 		rz_egg_encode(egg, p);
-		free(p);
 	}
+	free(p);
 	RzBuffer *b;
 	if ((b = rz_egg_get_bin(egg))) {
 		showBuffer(cons, b);
@@ -125,6 +125,15 @@ static RzCmdStatus rz_core_egg_compile_file(RzCore *core, const char *file) {
 	return RZ_CMD_STATUS_OK;
 }
 
+static void print_egg_config_options(RzCons *cons, RzEgg *egg) {
+	for (size_t i = 0; RzEggConfigOptions[i]; i++) {
+		const char *p = RzEggConfigOptions[i];
+		char *val = rz_egg_option_get(egg, p);
+		rz_cons_printf(cons, "%s : %s\n", p, rz_str_get(val));
+		free(val);
+	}
+}
+
 RZ_IPI RzCmdStatus rz_egg_compile_handler(RzCore *core, int argc, const char **argv) {
 	if (argc > 1) {
 		return rz_core_egg_compile_file(core, argv[1]);
@@ -148,15 +157,7 @@ RZ_IPI RzCmdStatus rz_egg_config_handler(RzCore *core, int argc, const char **ar
 	}
 	if (argc < 2) {
 		// List all available config options and their values
-		size_t i;
-		for (i = 0; RzEggConfigOptions[i]; i++) {
-			const char *p = RzEggConfigOptions[i];
-			if (rz_egg_option_get(egg, p)) {
-				rz_cons_printf(core->cons, "%s : %s\n", p, rz_egg_option_get(egg, p));
-			} else {
-				rz_cons_printf(core->cons, "%s : %s\n", p, "");
-			}
-		}
+		print_egg_config_options(core->cons, egg);
 		return RZ_CMD_STATUS_OK;
 	}
 	int i;
@@ -168,6 +169,7 @@ RZ_IPI RzCmdStatus rz_egg_config_handler(RzCore *core, int argc, const char **ar
 		}
 		size_t llen = rz_list_length(l);
 		if (!llen) {
+			rz_list_free(l);
 			return RZ_CMD_STATUS_ERROR;
 		}
 		char *key = rz_list_get_n(l, 0);
@@ -236,7 +238,7 @@ RZ_IPI RzCmdStatus rz_egg_syscall_handler(RzCore *core, int argc, const char **a
 	if (buf) {
 		showBuffer(core->cons, buf);
 	}
-	egg->lang.nsyscalls = 0;
+	rz_egg_lang_free(egg);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -285,15 +287,7 @@ RZ_IPI RzCmdStatus rz_egg_show_config_handler(RzCore *core, int argc, const char
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_cons_printf(core->cons, "Configuration options\n");
-	int i;
-	for (i = 0; RzEggConfigOptions[i]; i++) {
-		const char *p = RzEggConfigOptions[i];
-		if (rz_egg_option_get(egg, p)) {
-			rz_cons_printf(core->cons, "%s : %s\n", p, rz_egg_option_get(egg, p));
-		} else {
-			rz_cons_printf(core->cons, "%s : %s\n", p, "");
-		}
-	}
+	print_egg_config_options(core->cons, egg);
 	rz_cons_printf(core->cons, "\nTarget options\n");
 	rz_cons_printf(core->cons, "arch : %s\n", rz_core_get_cpu(core));
 	rz_cons_printf(core->cons, "os   : %s\n", rz_core_get_os(core));
