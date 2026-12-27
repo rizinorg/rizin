@@ -39,6 +39,12 @@ static void setup_sdb_for_function(Sdb *res) {
 	sdb_set(res, "WSAStartup", "func");
 	sdb_num_set(res, "func.WSAStartup.args", 0);
 	sdb_set(res, "func.WSAStartup.ret", "void");
+	sdb_set(res, "exit", "func");
+	sdb_num_set(res, "func.exit.args", 0);
+	sdb_set(res, "func.exit.ret", "void");
+	sdb_set(res, "atoi", "func");
+	sdb_num_set(res, "func.atoi.args", 0);
+	sdb_set(res, "func.atoi.ret", "int");
 }
 
 bool ht_up_count(void *user, const ut64 k, const void *v) {
@@ -267,6 +273,76 @@ bool test_remove_rz_prefixes(void) {
 	s = rz_analysis_function_name_guess(typedb, "longprefix.ExitProcess");
 	mu_assert_null(s, "prefixes longer than 3 should not be ignored");
 	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt.ExitProcess");
+	mu_assert_notnull(s, "flirt. prefix should be ignored");
+	mu_assert_streq(s, "ExitProcess", "flirt.ExitProcess should resolve to ExitProcess");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt._strchr");
+	mu_assert_notnull(s, "flirt._ prefix should be ignored");
+	mu_assert_streq(s, "strchr", "flirt._strchr should resolve to strchr");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt.exit_1");
+	mu_assert_notnull(s, "flirt.exit_1 duplicate suffix should resolve");
+	mu_assert_streq(s, "exit", "flirt.exit_1 should resolve to exit");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt.atoi_2");
+	mu_assert_notnull(s, "flirt.atoi_2 duplicate suffix should resolve");
+	mu_assert_streq(s, "atoi", "flirt.atoi_2 should resolve to atoi");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt.ExitProcess_1");
+	mu_assert_notnull(s, "flirt.ExitProcess_1 duplicate suffix should resolve");
+	mu_assert_streq(s, "ExitProcess", "flirt.ExitProcess_1 should resolve to ExitProcess");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt._strchr_1");
+	mu_assert_notnull(s, "flirt._strchr_1 should strip leading _ and duplicate suffix");
+	mu_assert_streq(s, "strchr", "flirt._strchr_1 should resolve to strchr");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt.__stack_chk_fail_1");
+	mu_assert_notnull(s, "flirt.__stack_chk_fail_1 should resolve");
+	mu_assert_streq(s, "__stack_chk_fail", "flirt.__stack_chk_fail_1 should resolve to __stack_chk_fail");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "sub.flirt.exit_123");
+	mu_assert_null(s, "sub. autonamed wrapper should not resolve via flirt duplicate suffix stripping");
+	free(s);
+
+	s = rz_analysis_function_name_guess(typedb, "flirt.");
+	mu_assert_null(s, "bare flirt. prefix should not match");
+	free(s);
+
+	mu_assert_true(rz_analysis_function_is_autonamed("flirt.ExitProcess"), "flirt.* is autonamed");
+	mu_assert_false(rz_analysis_function_is_autonamed("ExitProcess"), "plain symbol is not autonamed");
+
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "rz_analysis_new");
+	mu_assert_true(rz_analysis_noreturn_add(analysis, "custom_noret_only", UT64_MAX), "add custom noreturn");
+	RzAnalysisFunction *nf = rz_analysis_create_function(analysis, "flirt.custom_noret_only", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(nf, "create flirt noreturn fcn");
+	mu_assert_true(rz_analysis_noreturn_at(analysis, 0x1000), "flirt.* resolves sdb_noret-only noreturn function");
+
+	mu_assert_true(rz_type_func_noreturn_add(analysis->typedb, "exit"), "add typedb noreturn exit");
+	RzAnalysisFunction *nf_dup = rz_analysis_create_function(analysis, "flirt.exit_1", 0x2000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(nf_dup, "create duplicate flirt noreturn fcn");
+	mu_assert_true(rz_analysis_noreturn_at(analysis, 0x2000), "flirt.exit_1 resolves typedb noreturn function");
+
+	RzAnalysisFunction *nf_nested = rz_analysis_create_function(analysis, "flirt.reloc.custom_noret_only", 0x3000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(nf_nested, "create nested prefixed noreturn fcn");
+	mu_assert_true(rz_analysis_noreturn_at(analysis, 0x3000), "iterative prefix stripping resolves nested flirt.reloc.*");
+
+	RzCallable *atoi_c = rz_type_func_new(analysis->typedb, "atoi", NULL);
+	mu_assert_notnull(atoi_c, "create atoi callable");
+	mu_assert_true(rz_type_func_save(analysis->typedb, atoi_c), "save atoi callable");
+	RzAnalysisFunction *f_atoi = rz_analysis_create_function(analysis, "flirt.atoi_2", 0x4000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_atoi, "create flirt.atoi_2 fcn");
+	mu_assert_false(rz_analysis_noreturn_at(analysis, 0x4000), "non-noreturn flirt.atoi_2 is not marked noreturn");
+	rz_analysis_free(analysis);
 
 	rz_type_db_free(typedb);
 	mu_end;
