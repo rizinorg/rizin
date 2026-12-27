@@ -69,8 +69,8 @@ typedef struct {
 } RvvILCallback;
 
 RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
-	const RvvOperandLayout *layout, RvvLanewiseEffectSize effect_size,
-	const RvvILCallback *callback);
+	const RvvOperandLayout *layout, RvvLmulRange lmul_range,
+	RvvLanewiseEffectSize effect_size, const RvvILCallback *callback);
 RzILOpEffect *rvv_lift_elementwise(RzAnalysis *analysis, const RvvOperandLayout *layout,
 	const RvvILCallback *callback);
 RzILOpEffect *rvv_lift_elementwise_to_mask(RzAnalysis *analysis, const RvvOperandLayout *layout,

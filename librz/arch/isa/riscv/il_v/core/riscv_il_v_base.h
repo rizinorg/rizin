@@ -10,10 +10,20 @@
  * largest architectural register group. */
 #define RVV_VLEN 512
 
+/* LMUL = 2^exp is between 1/8 and 8. */
+#define RVV_LMUL_EXP_MIN (-3)
+#define RVV_LMUL_EXP_MAX 3
+
 typedef struct {
 	bool valid;
 	st8 value;
 } RvvLmulExponent;
+
+/* A contiguous range of LMULs, as exponents; empty if min_exp > max_exp. */
+typedef struct {
+	int min_exp;
+	int max_exp;
+} RvvLmulRange;
 
 typedef enum {
 	RVV_OPERAND_NONE,
@@ -64,14 +74,16 @@ int rvv_layout_shift(const RvvOperandLayout *layout, RvvOperandRole role);
 int rvv_layout_min_shift(const RvvOperandLayout *layout);
 int rvv_layout_max_shift(const RvvOperandLayout *layout);
 RzILOpBool *rvv_group_excludes_register(int group_base, int reg);
-RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, ut32 xlen);
+RvvLmulRange rvv_layout_lmul_range(const RvvOperandLayout *layout);
+bool rvv_lmul_range_is_empty(RvvLmulRange range);
+RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range, ut32 xlen);
 RzILOpBitVector *rvv_sew_xlen(ut32 xlen);
 RzILOpBitVector *rvv_eew_for_shift(ut32 xlen, int eew_shift);
 RzILOpBitVector *rvv_vlmax(ut32 xlen, RzILOpBitVector *vtype);
 const char *rvv_vreg_name(unsigned reg);
-RzILOpBitVector *rvv_select_physical_register(int base, unsigned chunk_count,
+RzILOpBitVector *rvv_select_physical_register(int base, int chunk_count,
 	const char *chunk_local, ut32 xlen);
-RzILOpEffect *rvv_commit_physical_register(int base, unsigned chunk_count,
+RzILOpEffect *rvv_commit_physical_register(int base, int chunk_count,
 	const char *chunk_local, const char *value_local, ut32 xlen);
 
 /* Scalar and immediate element operands, truncated to the named width. */

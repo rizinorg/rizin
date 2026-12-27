@@ -17,25 +17,33 @@ typedef struct {
 	RzILOpBitVector *large_eew;
 } RvvLanewiseEEWInfo;
 
+/* An operand's register group: its lowest register (negative if there is no
+ * such operand) and the most registers it spans under any legal LMUL. */
+typedef struct {
+	int base;
+	int max_regs;
+} RvvRegisterGroup;
+
 static RvvLanewiseEEWInfo rvv_lanewise_eew_info(const RvvOperandLayout *layout, ut32 xlen);
 static RzILOpEffect *rvv_build_lanewise_effect(const RvvOperandLayout *layout, const RvvILCallback *callback);
 static RzILOpEffect *rvv_build_equal_eew_initialization(RzAnalysis *analysis,
 	RvvLanewiseEffectSize effect_size, RvvDestinationKind destination_kind,
 	int destination_base, int source1_base, int source2_base);
 static RzILOpEffect *rvv_build_equal_eew_phyreg_reload(RzAnalysis *analysis,
-	RvvDestinationKind destination_kind, int destination_base, int source1_base, int source2_base);
+	RvvDestinationKind destination_kind, RvvRegisterGroup destination, RvvRegisterGroup source1, RvvRegisterGroup source2);
 static RzILOpEffect *rvv_build_equal_eew_body(RzAnalysis *analysis, RvvLanewiseEffectSize effect_size,
 	bool masked, RzILOpEffect *reload, RzILOpEffect *lanewise_effect);
 static RzILOpEffect *rvv_build_equal_eew_finalization(RzAnalysis *analysis,
-	RvvDestinationKind destination_kind, int destination_base);
+	RvvDestinationKind destination_kind, RvvRegisterGroup destination);
 static RzILOpEffect *rvv_build_small_large_eew_initialization(RzAnalysis *analysis,
 	int source1_base, int source2_base, const RvvLanewiseEEWInfo *eew_info);
 static RzILOpEffect *rvv_build_small_large_eew_phyreg_reload(RzAnalysis *analysis,
-	int destination_base, int source1_base, int source2_base, const RvvLanewiseEEWInfo *eew_info);
+	RvvRegisterGroup destination, RvvRegisterGroup source1, RvvRegisterGroup source2,
+	const RvvLanewiseEEWInfo *eew_info);
 static RzILOpEffect *rvv_build_small_large_eew_body(RzAnalysis *analysis, RvvLanewiseEffectSize effect_size,
 	bool masked, RzILOpEffect *reload, RzILOpEffect *lanewise_effect);
 static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis,
-	int destination_base, const RvvLanewiseEEWInfo *eew_info);
+	RvvRegisterGroup destination, const RvvLanewiseEEWInfo *eew_info);
 
 /**
  * \file
@@ -103,6 +111,13 @@ static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis
  *   (reductions).
  */
 
+static RvvRegisterGroup rvv_register_group(int base, int eew_shift, RvvLmulRange lmul_range) {
+	return (RvvRegisterGroup){
+		.base = base,
+		.max_regs = rvv_regs_for_exp(lmul_range.max_exp + eew_shift),
+	};
+}
+
 /**
  * Assembles the whole lanewise loop: picks the equal-EEW or the
  * small-and-large-EEW form from the layout, then chains its initialization,
@@ -114,13 +129,16 @@ static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis
  *     body;
  * }
  * finalization;
+ *
+ * lmul_range must not be empty, and the caller must check at run time that LMUL
+ * is in it: the loop only considers the registers that its largest LMUL reaches.
  */
 RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
-	const RvvOperandLayout *layout, RvvLanewiseEffectSize effect_size,
-	const RvvILCallback *callback) {
-	int destination_base = layout->destination_base;
-	int source1_base = layout->source1_base;
-	int source2_base = layout->source2_base;
+	const RvvOperandLayout *layout, RvvLmulRange lmul_range,
+	RvvLanewiseEffectSize effect_size, const RvvILCallback *callback) {
+	RvvRegisterGroup destination = rvv_register_group(layout->destination_base, layout->destination_eew_shift, lmul_range);
+	RvvRegisterGroup source1 = rvv_register_group(layout->source1_base, layout->source1_eew_shift, lmul_range);
+	RvvRegisterGroup source2 = rvv_register_group(layout->source2_base, layout->source2_eew_shift, lmul_range);
 	RvvLanewiseEEWInfo eew_info = rvv_lanewise_eew_info(layout, analysis->bits);
 	RzILOpEffect *initialize;
 	RzILOpEffect *reload;
@@ -129,22 +147,22 @@ RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 	RzILOpEffect *lanewise_effect = rvv_build_lanewise_effect(layout, callback);
 	if (eew_info.equal_eews) {
 		initialize = rvv_build_equal_eew_initialization(analysis, effect_size, layout->destination_kind,
-			destination_base, source1_base, source2_base);
+			destination.base, source1.base, source2.base);
 		reload = rvv_build_equal_eew_phyreg_reload(analysis, layout->destination_kind,
-			destination_base, source1_base, source2_base);
+			destination, source1, source2);
 		body = rvv_build_equal_eew_body(analysis, effect_size,
 			layout->masked, reload, lanewise_effect);
-		finalize = rvv_build_equal_eew_finalization(analysis, layout->destination_kind, destination_base);
+		finalize = rvv_build_equal_eew_finalization(analysis, layout->destination_kind, destination);
 	} else {
 		// mask and absent destinations exist only in the equal-EEW form
 		rz_warn_if_fail(layout->destination_kind == RVV_DESTINATION_GROUP);
 		initialize = rvv_build_small_large_eew_initialization(analysis,
-			source1_base, source2_base, &eew_info);
+			source1.base, source2.base, &eew_info);
 		reload = rvv_build_small_large_eew_phyreg_reload(analysis,
-			destination_base, source1_base, source2_base, &eew_info);
+			destination, source1, source2, &eew_info);
 		body = rvv_build_small_large_eew_body(analysis, effect_size,
 			layout->masked, reload, lanewise_effect);
-		finalize = rvv_build_small_large_eew_finalization(analysis, destination_base, &eew_info);
+		finalize = rvv_build_small_large_eew_finalization(analysis, destination, &eew_info);
 	}
 	RzILOpEffect *execute = SEQ2(rvv_seq(initialize, callback->pre_loop),
 		REPEAT(ULT(VARL(RVV_ELEM_INDEX), VARG("vl")), body));
@@ -482,19 +500,19 @@ static bool rvv_eew_group_contains(const RvvOperandRole operands[2], RvvOperandR
 	return operands[0] == operand || operands[1] == operand;
 }
 
-static RzILOpEffect *rvv_select_source_phyreg(RzAnalysis *analysis, int source_base,
+static RzILOpEffect *rvv_select_source_phyreg(RzAnalysis *analysis, RvvRegisterGroup source,
 	const char *source_phyreg_index, const char *source_phyreg) {
 	return SETL(source_phyreg,
-		rvv_select_physical_register(source_base, 8, source_phyreg_index, analysis->bits));
+		rvv_select_physical_register(source.base, source.max_regs, source_phyreg_index, analysis->bits));
 }
 
 static RzILOpEffect *rvv_select_sources_for_eew_group(RzAnalysis *analysis,
-	const RvvOperandRole operands[2], int source1_base, int source2_base, const char *phyreg_index) {
-	RzILOpEffect *load_source1 = source1_base >= 0 && rvv_eew_group_contains(operands, RVV_OPERAND_SRC1)
-		? rvv_select_source_phyreg(analysis, source1_base, phyreg_index, RVV_SRC1_PHYREG)
+	const RvvOperandRole operands[2], RvvRegisterGroup source1, RvvRegisterGroup source2, const char *phyreg_index) {
+	RzILOpEffect *load_source1 = source1.base >= 0 && rvv_eew_group_contains(operands, RVV_OPERAND_SRC1)
+		? rvv_select_source_phyreg(analysis, source1, phyreg_index, RVV_SRC1_PHYREG)
 		: NOP();
-	RzILOpEffect *load_source2 = source2_base >= 0 && rvv_eew_group_contains(operands, RVV_OPERAND_SRC2)
-		? rvv_select_source_phyreg(analysis, source2_base, phyreg_index, RVV_SRC2_PHYREG)
+	RzILOpEffect *load_source2 = source2.base >= 0 && rvv_eew_group_contains(operands, RVV_OPERAND_SRC2)
+		? rvv_select_source_phyreg(analysis, source2, phyreg_index, RVV_SRC2_PHYREG)
 		: NOP();
 	return SEQ2(load_source1, load_source2);
 }
@@ -508,9 +526,9 @@ static RzILOpBitVector *rvv_element_bit_offset(const char *element, const char *
 }
 
 static RzILOpEffect *rvv_commit_destination_if_valid(RzAnalysis *analysis,
-	int destination_base, const char *phyreg_index) {
+	RvvRegisterGroup destination, const char *phyreg_index) {
 	return BRANCH(NON_ZERO(VARL(RVV_PHYREG_SCRATCHPADS_VALID)),
-		rvv_commit_physical_register(destination_base, 8, phyreg_index, RVV_DST_PHYREG, analysis->bits),
+		rvv_commit_physical_register(destination.base, destination.max_regs, phyreg_index, RVV_DST_PHYREG, analysis->bits),
 		NOP());
 }
 
@@ -559,25 +577,25 @@ static RzILOpEffect *rvv_set_eew_phyreg_geometry(const char *eew, const char *el
  * select; only the sources page.
  */
 static RzILOpEffect *rvv_build_equal_eew_phyreg_reload(RzAnalysis *analysis,
-	RvvDestinationKind destination_kind, int destination_base, int source1_base, int source2_base) {
+	RvvDestinationKind destination_kind, RvvRegisterGroup destination, RvvRegisterGroup source1, RvvRegisterGroup source2) {
 	bool page_destination = destination_kind == RVV_DESTINATION_GROUP;
-	RzILOpEffect *load_source1 = source1_base >= 0
-		? rvv_select_source_phyreg(analysis, source1_base, RVV_PHYREG_OFFSET_IN_GROUP, RVV_SRC1_PHYREG)
+	RzILOpEffect *load_source1 = source1.base >= 0
+		? rvv_select_source_phyreg(analysis, source1, RVV_PHYREG_OFFSET_IN_GROUP, RVV_SRC1_PHYREG)
 		: NOP();
-	RzILOpEffect *load_source2 = source2_base >= 0
-		? rvv_select_source_phyreg(analysis, source2_base, RVV_PHYREG_OFFSET_IN_GROUP, RVV_SRC2_PHYREG)
+	RzILOpEffect *load_source2 = source2.base >= 0
+		? rvv_select_source_phyreg(analysis, source2, RVV_PHYREG_OFFSET_IN_GROUP, RVV_SRC2_PHYREG)
 		: NOP();
 	RzILOpEffect *reload = SEQN(7,
 		// commit the scratchpad destination before loading a new one, only if the scratchpads are valid
 		page_destination
-			? rvv_commit_destination_if_valid(analysis, destination_base, RVV_PHYREG_OFFSET_IN_GROUP)
+			? rvv_commit_destination_if_valid(analysis, destination, RVV_PHYREG_OFFSET_IN_GROUP)
 			: NOP(),
 		SETL(RVV_PHYREG_OFFSET_IN_GROUP, DIV(VARL(RVV_ELEM_INDEX), VARL(RVV_EEW_ELEMENTS_PER_PHYREG))),
 		load_source1,
 		load_source2,
 		page_destination
 			? SETL(RVV_DST_PHYREG,
-				  rvv_select_physical_register(destination_base, 8, RVV_PHYREG_OFFSET_IN_GROUP, analysis->bits))
+				  rvv_select_physical_register(destination.base, destination.max_regs, RVV_PHYREG_OFFSET_IN_GROUP, analysis->bits))
 			: NOP(),
 		rvv_set_eew_phyreg_geometry(RVV_EEW, RVV_EEW_ELEMENTS_PER_PHYREG,
 			RVV_PHYREG_OFFSET_IN_GROUP, RVV_EEW_PHYREG_END_ELEM, RVV_EEW_BIT_OFFSET),
@@ -635,13 +653,14 @@ static RzILOpEffect *rvv_build_equal_eew_phyreg_reload(RzAnalysis *analysis,
  * +----------------------------------------------------------------------+
  */
 static RzILOpEffect *rvv_build_small_large_eew_phyreg_reload(RzAnalysis *analysis,
-	int destination_base, int source1_base, int source2_base, const RvvLanewiseEEWInfo *eew_info) {
+	RvvRegisterGroup destination, RvvRegisterGroup source1, RvvRegisterGroup source2,
+	const RvvLanewiseEEWInfo *eew_info) {
 	const RvvOperandRole *small_operands = eew_info->small_eew_operands;
 	const RvvOperandRole *large_operands = eew_info->large_eew_operands;
 	RzILOpEffect *large_prepare = SEQ2(
 		SETL(RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP,
 			DIV(VARL(RVV_ELEM_INDEX), VARL(RVV_LARGE_EEW_ELEMENTS_PER_PHYREG))),
-		rvv_select_sources_for_eew_group(analysis, large_operands, source1_base, source2_base,
+		rvv_select_sources_for_eew_group(analysis, large_operands, source1, source2,
 			RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP));
 	RzILOpEffect *large_geometry = rvv_set_eew_phyreg_geometry(
 		RVV_LARGE_EEW, RVV_LARGE_EEW_ELEMENTS_PER_PHYREG,
@@ -649,7 +668,7 @@ static RzILOpEffect *rvv_build_small_large_eew_phyreg_reload(RzAnalysis *analysi
 	RzILOpEffect *small_prepare = SEQ2(
 		SETL(RVV_SMALL_EEW_PHYREG_OFFSET_IN_GROUP,
 			DIV(VARL(RVV_ELEM_INDEX), VARL(RVV_SMALL_EEW_ELEMENTS_PER_PHYREG))),
-		rvv_select_sources_for_eew_group(analysis, small_operands, source1_base, source2_base,
+		rvv_select_sources_for_eew_group(analysis, small_operands, source1, source2,
 			RVV_SMALL_EEW_PHYREG_OFFSET_IN_GROUP));
 	RzILOpEffect *small_geometry = rvv_set_eew_phyreg_geometry(
 		RVV_SMALL_EEW, RVV_SMALL_EEW_ELEMENTS_PER_PHYREG,
@@ -676,9 +695,9 @@ static RzILOpEffect *rvv_build_small_large_eew_phyreg_reload(RzAnalysis *analysi
 	}
 
 	RzILOpEffect *commit_destination = rvv_commit_destination_if_valid(analysis,
-		destination_base, destination_phyreg_index);
+		destination, destination_phyreg_index);
 	RzILOpEffect *load_destination = SETL(RVV_DST_PHYREG,
-		rvv_select_physical_register(destination_base, 8, destination_phyreg_index, analysis->bits));
+		rvv_select_physical_register(destination.base, destination.max_regs, destination_phyreg_index, analysis->bits));
 	*destination_transition = SEQ4(
 		commit_destination, destination_prepare, load_destination, destination_geometry);
 
@@ -838,17 +857,17 @@ static RzILOpEffect *rvv_build_small_large_eew_body(RzAnalysis *analysis, RvvLan
  * RVV_DESTINATION_NONE: nothing but vstart = 0;
  */
 static RzILOpEffect *rvv_build_equal_eew_finalization(RzAnalysis *analysis,
-	RvvDestinationKind destination_kind, int destination_base) {
+	RvvDestinationKind destination_kind, RvvRegisterGroup destination) {
 	RzILOpEffect *final_commit;
 	switch (destination_kind) {
 	case RVV_DESTINATION_MASK:
-		final_commit = SETG(rvv_vreg_name(destination_base), VARL(RVV_DST_PHYREG));
+		final_commit = SETG(rvv_vreg_name(destination.base), VARL(RVV_DST_PHYREG));
 		break;
 	case RVV_DESTINATION_NONE:
 		final_commit = NOP();
 		break;
 	default:
-		final_commit = rvv_commit_destination_if_valid(analysis, destination_base, RVV_PHYREG_OFFSET_IN_GROUP);
+		final_commit = rvv_commit_destination_if_valid(analysis, destination, RVV_PHYREG_OFFSET_IN_GROUP);
 		break;
 	}
 	return SEQ2(final_commit, rvv_reset_vstart(analysis->bits));
@@ -870,13 +889,13 @@ static RzILOpEffect *rvv_build_equal_eew_finalization(RzAnalysis *analysis,
  * +----------------------------------------------------------------------+
  */
 static RzILOpEffect *rvv_build_small_large_eew_finalization(RzAnalysis *analysis,
-	int destination_base, const RvvLanewiseEEWInfo *eew_info) {
+	RvvRegisterGroup destination, const RvvLanewiseEEWInfo *eew_info) {
 	bool destination_is_small = rvv_eew_group_contains(eew_info->small_eew_operands, RVV_OPERAND_DST);
 	const char *destination_phyreg_index = destination_is_small
 		? RVV_SMALL_EEW_PHYREG_OFFSET_IN_GROUP
 		: RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP;
 	return SEQ2(
-		rvv_commit_destination_if_valid(analysis, destination_base, destination_phyreg_index),
+		rvv_commit_destination_if_valid(analysis, destination, destination_phyreg_index),
 		rvv_reset_vstart(analysis->bits));
 }
 
@@ -918,10 +937,17 @@ static RzILOpEffect *rvv_build_lanewise_effect(const RvvOperandLayout *layout, c
 	return result ? result : NOP();
 }
 
+static void rvv_free_callback(const RvvILCallback *callback) {
+	rz_il_op_effect_free(callback->pre_loop);
+	rz_il_op_effect_free(callback->pre_element);
+	rz_il_op_pure_free(callback->value);
+	rz_il_op_effect_free(callback->effect);
+}
+
 /**
  * Check the layout's legality, then run callback through the lanewise loop, one
  * element at a time. layout and callback are borrowed; the trees in callback are
- * owned.
+ * owned. A layout that no LMUL makes legal lifts to NOP().
  *
  * Assumptions about the lifted operation:
  * - Lanewise: vd[i] depends only on element i of each vector source, on the
@@ -941,8 +967,13 @@ static RzILOpEffect *rvv_build_lanewise_effect(const RvvOperandLayout *layout, c
  */
 RzILOpEffect *rvv_lift_elementwise(RzAnalysis *analysis, const RvvOperandLayout *layout,
 	const RvvILCallback *callback) {
-	return BRANCH(rvv_layout_legal(layout, analysis->bits),
-		foreach_vec_element_lanewise(analysis, layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, callback),
+	RvvLmulRange lmul_range = rvv_layout_lmul_range(layout);
+	if (rvv_lmul_range_is_empty(lmul_range)) {
+		rvv_free_callback(callback);
+		return NOP();
+	}
+	return BRANCH(rvv_layout_legal(layout, lmul_range, analysis->bits),
+		foreach_vec_element_lanewise(analysis, layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, callback),
 		NOP());
 }
 

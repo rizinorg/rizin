@@ -48,7 +48,8 @@ static RzILOpEffect *rvv_lift_reduction(RzAnalysis *analysis, cs_insn *insn,
 		.masked = rvv_has_mask_operand(ri, 3),
 		.destination_kind = RVV_DESTINATION_NONE,
 	};
-	RzILOpBool *legal = AND(rvv_layout_legal(&layout, analysis->bits), IS_ZERO(VARG("vstart")));
+	RvvLmulRange lmul_range = rvv_layout_lmul_range(&layout);
+	RzILOpBool *legal = AND(rvv_layout_legal(&layout, lmul_range, analysis->bits), IS_ZERO(VARG("vstart")));
 	if (accumulator_shift > 0) {
 		legal = AND(legal, ULT(rvv_vsew(analysis->bits), UN(3, 3)));
 	}
@@ -70,7 +71,7 @@ static RzILOpEffect *rvv_lift_reduction(RzAnalysis *analysis, cs_insn *insn,
 			rvv_elements_deposit(RVV_REDUCTION_DST, VARL(RVV_REDUCTION_ACCUMULATOR),
 				UN(RVV_VLEN, 0), rvv_elements_mask(RVV_REDUCTION_EEW))));
 	RzILOpEffect *body = SEQ2(
-		foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
 		BRANCH(NON_ZERO(VARG("vl")), write_element0, NOP()));
 	return BRANCH(legal, body, NOP());
 }

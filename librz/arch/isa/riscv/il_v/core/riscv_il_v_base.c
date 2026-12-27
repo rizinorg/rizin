@@ -126,22 +126,24 @@ const char *rvv_vreg_name(unsigned reg) {
 	return rvv_vnames[reg];
 }
 
-RzILOpBitVector *rvv_select_physical_register(int base, unsigned chunk_count, const char *chunk_local, ut32 xlen) {
-	RzILOpBitVector *result = UN(RVV_VLEN, 0);
-	for (int chunk = chunk_count - 1; chunk >= 0; chunk--) {
-		int reg = base + chunk;
-		RzILOpBitVector *value = reg >= 0 && reg < 32 ? VARG(rvv_vnames[reg]) : UN(RVV_VLEN, 0);
-		result = ITE(EQ(VARL(chunk_local), UN(xlen, chunk)), value, result);
+/* The register at offset chunk_local in the group of chunk_count registers at
+ * base. The offset must be inside the group, so the last register needs no test. */
+RzILOpBitVector *rvv_select_physical_register(int base, int chunk_count, const char *chunk_local, ut32 xlen) {
+	int last = chunk_count - 1;
+	RzILOpBitVector *result = VARG(rvv_vnames[base + last]);
+	for (int chunk = last - 1; chunk >= 0; chunk--) {
+		result = ITE(EQ(VARL(chunk_local), UN(xlen, chunk)), VARG(rvv_vnames[base + chunk]), result);
 	}
 	return result;
 }
 
-RzILOpEffect *rvv_commit_physical_register(int base, unsigned chunk_count, const char *chunk_local, const char *value_local, ut32 xlen) {
-	RzILOpEffect *result = NOP();
-	for (unsigned chunk = 0; chunk < chunk_count; chunk++) {
-		int reg = base + chunk;
-		RzILOpEffect *commit = reg >= 0 && reg < 32 ? SETG(rvv_vnames[reg], VARL(value_local)) : NOP();
-		result = SEQ2(result, BRANCH(EQ(VARL(chunk_local), UN(xlen, chunk)), commit, NOP()));
+/* Write value_local to the register that rvv_select_physical_register() reads. */
+RzILOpEffect *rvv_commit_physical_register(int base, int chunk_count, const char *chunk_local, const char *value_local, ut32 xlen) {
+	int last = chunk_count - 1;
+	RzILOpEffect *result = SETG(rvv_vnames[base + last], VARL(value_local));
+	for (int chunk = last - 1; chunk >= 0; chunk--) {
+		result = BRANCH(EQ(VARL(chunk_local), UN(xlen, chunk)),
+			SETG(rvv_vnames[base + chunk], VARL(value_local)), result);
 	}
 	return result;
 }
@@ -159,7 +161,7 @@ int rvv_regs_for_exp(int exp) {
 }
 
 bool is_valid_base_for_group(int base, int exp) {
-	if (base < 0 || exp < -3 || exp > 3) {
+	if (base < 0 || exp < RVV_LMUL_EXP_MIN || exp > RVV_LMUL_EXP_MAX) {
 		return false;
 	}
 	int regs = rvv_regs_for_exp(exp);
@@ -249,36 +251,68 @@ int rvv_layout_max_shift(const RvvOperandLayout *layout) {
 		RZ_MAX(layout->source1_eew_shift, layout->source2_eew_shift));
 }
 
-/* Generate a runtime LMUL predicate after checking every static alignment,
- * range and overlap rule for each of the seven legal vlmul encodings. */
-RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, ut32 xlen) {
-	RzILOpBool *choices = NULL;
-	for (unsigned enc = 0; enc < 8; enc++) {
-		RvvLmulExponent lmul = rvv_lmul_exp(enc);
-		bool group_destination = layout->destination_kind == RVV_DESTINATION_GROUP;
-		/* Only a destination group is aligned. A mask destination is one
-		 * register at any base; RVV_DESTINATION_NONE has no destination here. */
-		if (!lmul.valid || (group_destination && !is_valid_base_for_group(layout->destination_base, lmul.value + layout->destination_eew_shift))) {
+/* Whether every static alignment, range and overlap rule holds under
+ * LMUL = 2^lmul_exp. */
+static bool rvv_layout_allows_lmul(const RvvOperandLayout *layout, int lmul_exp) {
+	/* Only a destination group is aligned. A mask destination is one
+	 * register at any base; RVV_DESTINATION_NONE has no destination here. */
+	bool group_destination = layout->destination_kind == RVV_DESTINATION_GROUP;
+	int destination_exp = lmul_exp + layout->destination_eew_shift;
+	if (group_destination && !is_valid_base_for_group(layout->destination_base, destination_exp)) {
+		return false;
+	}
+	/* A masked instruction may write v0 only when it writes a mask value. */
+	if (layout->masked && group_destination && layout->destination_base == 0) {
+		return false;
+	}
+	int destination_regs = group_destination ? rvv_regs_for_exp(destination_exp) : 1;
+	return rvv_source_layout_ok(layout, lmul_exp, destination_regs,
+		       layout->source1_base, layout->source1_eew_shift) &&
+		rvv_source_layout_ok(layout, lmul_exp, destination_regs,
+			layout->source2_base, layout->source2_eew_shift);
+}
+
+/**
+ * The LMULs under which the operands of layout are legal. The registers are
+ * known at lift time, so this bounds how many registers each operand can span.
+ *
+ * The legal LMULs have no gaps. Halving LMUL keeps every base aligned and only
+ * shrinks the groups, so it never adds an overlap. It can only take the EMUL of
+ * an operand narrower than SEW below 1/8, which bounds the range from below.
+ */
+RvvLmulRange rvv_layout_lmul_range(const RvvOperandLayout *layout) {
+	RvvLmulRange range = { .min_exp = RVV_LMUL_EXP_MAX + 1, .max_exp = RVV_LMUL_EXP_MAX };
+	for (int exp = RVV_LMUL_EXP_MAX; exp >= RVV_LMUL_EXP_MIN; exp--) {
+		if (!rvv_layout_allows_lmul(layout, exp)) {
 			continue;
 		}
-		int lexp = lmul.value;
-		int dexp = lexp + layout->destination_eew_shift;
-		int dregs = group_destination ? rvv_regs_for_exp(dexp) : 1;
-		bool ok = rvv_source_layout_ok(layout, lexp, dregs,
-				  layout->source1_base, layout->source1_eew_shift) &&
-			rvv_source_layout_ok(layout, lexp, dregs,
-				layout->source2_base, layout->source2_eew_shift);
-		/* A masked instruction may write v0 only when it writes a mask value. */
-		if (layout->masked && group_destination && layout->destination_base == 0) {
-			ok = false;
+		if (rvv_lmul_range_is_empty(range)) {
+			range.max_exp = exp;
+		} else {
+			rz_warn_if_fail(range.min_exp == exp + 1);
 		}
-		if (ok) {
-			choices = rvv_or(choices, EQ(rvv_vtype_vlmul(VARG("vtype")), UN(3, enc)));
-		}
+		range.min_exp = exp;
 	}
-	if (!choices) {
-		choices = IL_FALSE;
+	return range;
+}
+
+bool rvv_lmul_range_is_empty(RvvLmulRange range) {
+	return range.min_exp > range.max_exp;
+}
+
+/* vlmul is the exponent of LMUL as a signed 3-bit value, and the reserved
+ * encoding is -4, so the lower bound always rejects it. */
+static RzILOpBool *rvv_vlmul_in_range(RvvLmulRange range) {
+	RzILOpBool *in_range = SLE(SN(3, range.min_exp), rvv_vtype_vlmul(VARG("vtype")));
+	if (range.max_exp < RVV_LMUL_EXP_MAX) {
+		in_range = AND(in_range, SLE(rvv_vtype_vlmul(VARG("vtype")), SN(3, range.max_exp)));
 	}
+	return in_range;
+}
+
+/* The runtime check that vtype is legal for layout; range is the result of
+ * rvv_layout_lmul_range() for the same layout. */
+RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range, ut32 xlen) {
 	RzILOpBool *vtype_ok = rvv_vtype_valid(xlen);
 	/* Every operand's actual EEW must remain in [8,128].  128 is used only as
 	 * the result/source of integer widening; individual instruction helpers
@@ -300,7 +334,7 @@ RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, ut32 xlen) {
 	if (max_shift > 0) {
 		width_ok = AND(width_ok, ULE(rvv_vsew(xlen), UN(3, 4 - max_shift)));
 	}
-	return AND(vtype_ok, AND(width_ok, choices));
+	return AND(vtype_ok, AND(width_ok, rvv_vlmul_in_range(range)));
 }
 
 /* False exactly for the vlmul encodings under which the SEW-wide group at

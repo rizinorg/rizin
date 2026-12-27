@@ -38,7 +38,8 @@ static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 		.source1_base = source,
 		.source2_base = -1,
 	};
-	RzILOpBool *legal = rvv_layout_legal(&layout, analysis->bits);
+	RvvLmulRange lmul_range = rvv_layout_lmul_range(&layout);
+	RzILOpBool *legal = rvv_layout_legal(&layout, lmul_range, analysis->bits);
 	// self-move optimizes to essentially nothing (but legality and zeroing vstart must be be done in all cases)
 	if (vd == source) {
 		return BRANCH(legal, rvv_reset_vstart(analysis->bits), NOP());
@@ -54,7 +55,7 @@ static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 			update),
 	};
 	return BRANCH(legal,
-		foreach_vec_element_lanewise(analysis, &layout,
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range,
 			RVV_LANEWISE_EFFECT_FULL_PHYREG, &callback),
 		NOP());
 }

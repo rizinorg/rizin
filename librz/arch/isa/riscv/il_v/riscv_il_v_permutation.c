@@ -39,20 +39,20 @@ static RzILOpBitVector *rvv_group_bit_in_phyreg(void) {
 }
 
 /* RVV_GROUP_INDEX = index (RVV_VLEN wide, owned); RVV_GROUP_BIT = its bit
- * offset in the EEW-wide group at base; RVV_GROUP_PHYREG = the physical
- * register that holds that element. */
-static RzILOpEffect *rvv_select_group_phyreg(RzAnalysis *analysis, int base, RzILOpBitVector *index, const char *eew) {
+ * offset in the EEW-wide group of at most max_regs registers at base;
+ * RVV_GROUP_PHYREG = the physical register that holds that element. */
+static RzILOpEffect *rvv_select_group_phyreg(RzAnalysis *analysis, int base, int max_regs, RzILOpBitVector *index, const char *eew) {
 	return SEQ4(
 		SETL(RVV_GROUP_INDEX, index),
 		SETL(RVV_GROUP_BIT, MUL(VARL(RVV_GROUP_INDEX), rvv_elements_width(eew))),
 		SETL(RVV_GROUP_PHYREG_OFFSET, UNSIGNED(analysis->bits, SHIFTR0(VARL(RVV_GROUP_BIT), UN(32, 9)))),
-		SETL(RVV_GROUP_PHYREG, rvv_select_physical_register(base, 8, RVV_GROUP_PHYREG_OFFSET, analysis->bits)));
+		SETL(RVV_GROUP_PHYREG, rvv_select_physical_register(base, max_regs, RVV_GROUP_PHYREG_OFFSET, analysis->bits)));
 }
 
 /* RVV_GROUP_ELEMENT = element index of the group at base. The caller bounds the
  * index by VLMAX; past the group, the value is meaningless. */
-static RzILOpEffect *rvv_read_group_element(RzAnalysis *analysis, int base, RzILOpBitVector *index, const char *eew) {
-	return SEQ2(rvv_select_group_phyreg(analysis, base, index, eew),
+static RzILOpEffect *rvv_read_group_element(RzAnalysis *analysis, int base, int max_regs, RzILOpBitVector *index, const char *eew) {
+	return SEQ2(rvv_select_group_phyreg(analysis, base, max_regs, index, eew),
 		SETL(RVV_GROUP_ELEMENT, rvv_elements_extract(RVV_GROUP_PHYREG, rvv_group_bit_in_phyreg(), eew)));
 }
 
@@ -97,16 +97,6 @@ static const char *const RVV_SLIDE_ACTIVE = "_rvv_slide_active";
 static const char *const RVV_SPREAD_RUN = "_rvv_spread_run";
 static const char *const RVV_SPREAD_STRIDE = "_rvv_spread_stride";
 static const char *const RVV_SPREAD_MASK = "_rvv_spread_mask";
-
-/* The most registers that groups at both bases can have: LMUL is only known at
- * run time, but the alignment of the bases bounds it. */
-static unsigned rvv_max_group_regs(int base_a, int base_b) {
-	int exp = 3;
-	while (exp > 0 && !(is_valid_base_for_group(base_a, exp) && is_valid_base_for_group(base_b, exp))) {
-		exp--;
-	}
-	return rvv_regs_for_exp(exp);
-}
 
 /* The registers of a group as one bitvector, element 0 at bit 0. */
 static RzILOpBitVector *rvv_join_group(int base, unsigned regs) {
@@ -216,7 +206,11 @@ static RzILOpEffect *rvv_lift_slide(RzAnalysis *analysis, cs_insn *insn, bool up
 		return NOP();
 	}
 	RvvOperandLayout layout = { .destination_base = vd, .source1_base = vs2, .source2_base = -1, .masked = masked };
-	const unsigned regs = rvv_max_group_regs(vd, vs2);
+	RvvLmulRange lmul_range = rvv_layout_lmul_range(&layout);
+	if (rvv_lmul_range_is_empty(lmul_range)) {
+		return NOP();
+	}
+	const unsigned regs = rvv_regs_for_exp(lmul_range.max_exp);
 	const ut32 bits = regs * RVV_VLEN;
 
 	/* the distance, for the slides by more than one element */
@@ -262,7 +256,7 @@ static RzILOpEffect *rvv_lift_slide(RzAnalysis *analysis, cs_insn *insn, bool up
 		SETL(RVV_SLIDE_START, start),
 		BRANCH(ULT(VARL(RVV_SLIDE_START), VARG("vl")), slide, NOP()),
 		rvv_reset_vstart(xlen));
-	return BRANCH(rvv_layout_legal(&layout, xlen), body, NOP());
+	return BRANCH(rvv_layout_legal(&layout, lmul_range, xlen), body, NOP());
 }
 
 DEFINE_RVV_LIFTER(vslideup_vx, rvv_lift_slide(analysis, insn, true, false, false))
@@ -292,27 +286,36 @@ static RzILOpEffect *rvv_lift_vrgather(RzAnalysis *analysis, cs_insn *insn, bool
 	RvvOperandLayout layout = { .destination_base = vd, .source1_base = vs1, .source2_base = -1, .masked = masked };
 	RvvOperandLayout legal_layout = layout;
 	legal_layout.source2_base = vs2;
+	RvvLmulRange lmul_range = rvv_layout_lmul_range(&legal_layout);
+	if (rvv_lmul_range_is_empty(lmul_range)) {
+		return NOP();
+	}
 	RzILOpBitVector *index = vector_index ? rvv_binary_operand(RVV_SRC1_PHYREG)
 					      : rvv_unsigned_scalar(analysis, insn, immediate);
 	RvvILCallback callback = {
 		.pre_loop = rvv_set_vlmax(analysis),
-		.pre_element = rvv_read_group_element(analysis, vs2, index, RVV_EEW),
+		.pre_element = rvv_read_group_element(analysis, vs2, rvv_regs_for_exp(lmul_range.max_exp), index, RVV_EEW),
 		.value = rvv_group_element_or_zero(),
 	};
-	return BRANCH(rvv_layout_legal(&legal_layout, analysis->bits),
-		foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+	return BRANCH(rvv_layout_legal(&legal_layout, lmul_range, analysis->bits),
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
 		NOP());
 }
 
 /* Legal vtypes of vrgatherei16.vv (vrgatherei16_vv_check). vs1's EMUL =
- * 16 / SEW * LMUL depends on SEW too, so every (SEW, LMUL) pair is checked. */
-static RzILOpBool *rvv_vrgatherei16_legal(int vd, int vs2, int vs1, ut32 xlen) {
+ * 16 / SEW * LMUL depends on SEW too, so every (SEW, LMUL) pair is checked.
+ * lmul_range and max_index_emul_exp receive the LMULs and the largest EMUL of
+ * vs1 that are legal under any SEW. */
+static RzILOpBool *rvv_vrgatherei16_legal(int vd, int vs2, int vs1, ut32 xlen,
+	RvvLmulRange *lmul_range, int *max_index_emul_exp) {
 	RzILOpBool *choices = NULL;
+	*lmul_range = (RvvLmulRange){ .min_exp = RVV_LMUL_EXP_MAX, .max_exp = RVV_LMUL_EXP_MIN };
+	*max_index_emul_exp = RVV_LMUL_EXP_MIN;
 	for (int vsew = 0; vsew < 4; vsew++) {
 		for (unsigned enc = 0; enc < 8; enc++) {
 			RvvLmulExponent lmul = rvv_lmul_exp(enc);
 			int emul = 1 - vsew + lmul.value;
-			if (!lmul.valid || emul < -3 || emul > 3) {
+			if (!lmul.valid || emul < RVV_LMUL_EXP_MIN || emul > RVV_LMUL_EXP_MAX) {
 				continue;
 			}
 			int regs = rvv_regs_for_exp(lmul.value);
@@ -325,6 +328,9 @@ static RzILOpBool *rvv_vrgatherei16_legal(int vd, int vs2, int vs1, ut32 xlen) {
 				/* vext_check_input_eew: sources of different EEWs may not overlap */
 				(vsew == 1 || !rvv_regs_overlap(vs1, index_regs, vs2, regs));
 			if (ok) {
+				lmul_range->min_exp = RZ_MIN(lmul_range->min_exp, lmul.value);
+				lmul_range->max_exp = RZ_MAX(lmul_range->max_exp, lmul.value);
+				*max_index_emul_exp = RZ_MAX(*max_index_emul_exp, emul);
 				choices = rvv_or(choices, EQ(UNSIGNED(6, VARG("vtype")), UN(6, (vsew << 3) | enc)));
 			}
 		}
@@ -347,15 +353,18 @@ static RzILOpEffect *rvv_lift_vrgatherei16_vv(RzAnalysis *analysis, cs_insn *ins
 		return NOP();
 	}
 	RvvOperandLayout layout = { .destination_base = vd, .source1_base = -1, .source2_base = -1, .masked = masked };
+	RvvLmulRange lmul_range;
+	int max_index_emul_exp;
+	RzILOpBool *legal = rvv_vrgatherei16_legal(vd, vs2, vs1, analysis->bits, &lmul_range, &max_index_emul_exp);
 	RvvILCallback callback = {
 		.pre_loop = SEQ2(rvv_set_vlmax(analysis), rvv_set_element_width(RVV_EI16_EEW, UN(analysis->bits, 16))),
 		.pre_element = SEQ2(
-			rvv_read_group_element(analysis, vs1, rvv_current_index(), RVV_EI16_EEW),
-			rvv_read_group_element(analysis, vs2, VARL(RVV_GROUP_ELEMENT), RVV_EEW)),
+			rvv_read_group_element(analysis, vs1, rvv_regs_for_exp(max_index_emul_exp), rvv_current_index(), RVV_EI16_EEW),
+			rvv_read_group_element(analysis, vs2, rvv_regs_for_exp(lmul_range.max_exp), VARL(RVV_GROUP_ELEMENT), RVV_EEW)),
 		.value = rvv_group_element_or_zero(),
 	};
-	return BRANCH(rvv_vrgatherei16_legal(vd, vs2, vs1, analysis->bits),
-		foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+	return BRANCH(legal,
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
 		NOP());
 }
 
@@ -385,19 +394,21 @@ static RzILOpEffect *rvv_lift_vcompress(RzAnalysis *analysis, cs_insn *insn) {
 	RvvOperandLayout layout = legal_layout;
 	layout.destination_base = -1;
 	layout.destination_kind = RVV_DESTINATION_NONE;
-	RzILOpBool *legal = AND(AND(rvv_layout_legal(&legal_layout, analysis->bits), IS_ZERO(VARG("vstart"))),
+	RvvLmulRange lmul_range = rvv_layout_lmul_range(&legal_layout);
+	int max_regs = rvv_regs_for_exp(lmul_range.max_exp);
+	RzILOpBool *legal = AND(AND(rvv_layout_legal(&legal_layout, lmul_range, analysis->bits), IS_ZERO(VARG("vstart"))),
 		rvv_group_excludes_register(vd, vs1));
 	RzILOpEffect *write = SEQ4(
-		rvv_select_group_phyreg(analysis, vd, UNSIGNED(RVV_VLEN, VARL(RVV_COMPRESS_COUNT)), RVV_EEW),
+		rvv_select_group_phyreg(analysis, vd, max_regs, UNSIGNED(RVV_VLEN, VARL(RVV_COMPRESS_COUNT)), RVV_EEW),
 		SETL(RVV_GROUP_PHYREG, rvv_elements_deposit(RVV_GROUP_PHYREG, rvv_binary_operand(RVV_SRC1_PHYREG), rvv_group_bit_in_phyreg(), rvv_elements_mask(RVV_EEW))),
-		rvv_commit_physical_register(vd, 8, RVV_GROUP_PHYREG_OFFSET, RVV_GROUP_PHYREG, analysis->bits),
+		rvv_commit_physical_register(vd, max_regs, RVV_GROUP_PHYREG_OFFSET, RVV_GROUP_PHYREG, analysis->bits),
 		riscv_il_increment_local(RVV_COMPRESS_COUNT, analysis->bits));
 	RvvILCallback callback = {
 		.pre_loop = SETL(RVV_COMPRESS_COUNT, UN(analysis->bits, 0)),
 		.effect = BRANCH(NON_ZERO(rvv_mask_bit(rvv_vreg_name(vs1))), write, NOP()),
 	};
 	return BRANCH(legal,
-		foreach_vec_element_lanewise(analysis, &layout, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
 		NOP());
 }
 
