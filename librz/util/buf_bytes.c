@@ -61,6 +61,9 @@ static bool buf_bytes_fini(RzBuffer *b) {
 
 static bool buf_bytes_resize(RzBuffer *b, ut64 newsize) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
+	if (newsize > SIZE_MAX) {
+		return false;
+	}
 	if (newsize > priv->length) {
 		ut8 *t = realloc(priv->buf, newsize);
 		if (!t) {
@@ -88,6 +91,12 @@ static st64 buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 
 static st64 buf_bytes_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
+	if (!len) {
+		return 0;
+	}
+	if (len > (ut64)ST64_MAX || UT64_ADD_OVFCHK(priv->offset, len)) {
+		return -1;
+	}
 	if (priv->offset > priv->length || priv->offset + len >= priv->length) {
 		bool r = rz_buf_resize(b, priv->offset + len);
 		if (!r) {

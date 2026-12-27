@@ -75,7 +75,7 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, size_t len) {
 	}
 }
 
-static st64 buf_write(RzBuffer *b, const ut8 *buf, size_t len) {
+static st64 buf_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	rz_return_val_if_fail(b && b->methods, -1);
 
 	buf_whole_buf_free(b);
