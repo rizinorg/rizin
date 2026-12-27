@@ -448,6 +448,9 @@ static DiffIO *rz_diff_io_open(const char *file) {
 		rz_diff_error("cannot allocate io\n");
 		goto rz_diff_io_open_end;
 	}
+	// like the core does: the bin plugins probe and read past the end of the
+	// file, which has to be filled with 0xff instead of being logged as an error.
+	io->ff = true;
 
 	desc = rz_io_open_nomap(io, file, RZ_PERM_R, 0);
 	if (!desc) {

@@ -614,8 +614,6 @@ RZ_API RZ_OWN RzCons *rz_cons_new() {
 	rz_cons_reset(cons);
 	rz_cons_rgb_init();
 
-	rz_print_set_is_interrupted_cb(rz_interrupt_is_breaked);
-
 	return cons;
 }
 

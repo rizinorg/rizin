@@ -279,12 +279,50 @@ static RzCmdStatus show_regs_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync
 	return RZ_CMD_STATUS_OK;
 }
 
+/**
+ * \brief Joins the arguments of a register assignment that were split around the '='
+ *
+ * "reg = value", "reg =value" and "reg= value" are received as separate arguments,
+ * while "reg=value" is just one. All of them are merged into the "reg=value" form.
+ *
+ * \param argc number of arguments
+ * \param argv the arguments (the first one is the command name and is skipped)
+ * \return a list of newly allocated strings, one for each register filter or assignment
+ */
+static RZ_OWN RzList /*<char *>*/ *regs_join_assignments(int argc, const char **argv) {
+	RzList *args = rz_list_newf(free);
+	if (!args) {
+		return NULL;
+	}
+	for (int i = 1; i < argc; i++) {
+		char *arg = rz_str_dup(argv[i]);
+		while (arg && i + 1 < argc && (*argv[i + 1] == '=' || (*arg && arg[strlen(arg) - 1] == '='))) {
+			char *joined = rz_str_newf("%s%s", arg, argv[i + 1]);
+			free(arg);
+			arg = joined;
+			i++;
+		}
+		if (!arg || !rz_list_append(args, arg)) {
+			free(arg);
+			rz_list_free(args);
+			return NULL;
+		}
+	}
+	return args;
+}
+
 RZ_IPI RzCmdStatus rz_regs_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, int argc, const char **argv, RzCmdStateOutput *state) {
 	bool did_assign = false;
 	RzCmdStatus st = RZ_CMD_STATUS_OK;
 
-	for (int i = 1; i < argc; i++) {
-		const char *arg = argv[i];
+	RzList *args = regs_join_assignments(argc, argv);
+	if (!args) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+
+	RzListIter *it;
+	const char *arg;
+	rz_list_foreach (args, it, arg) {
 		const char *eq = rz_str_strchr(arg, "=");
 		if (!eq) {
 			continue;
@@ -292,25 +330,29 @@ RZ_IPI RzCmdStatus rz_regs_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync_c
 		did_assign = true;
 		st = assign_reg(core, reg, sync_cb, arg, eq - arg);
 		if (st != RZ_CMD_STATUS_OK) {
+			rz_list_free(args);
 			return st;
 		}
 	}
 
 	if (did_assign) {
+		rz_list_free(args);
 		return RZ_CMD_STATUS_OK;
 	}
 
-	if (argc <= 1) {
+	if (rz_list_empty(args)) {
+		rz_list_free(args);
 		return show_regs_handler(core, reg, sync_cb, NULL, state);
 	}
 
-	for (int i = 1; i < argc; i++) {
-		st = show_regs_handler(core, reg, sync_cb, argv[i], state);
+	rz_list_foreach (args, it, arg) {
+		st = show_regs_handler(core, reg, sync_cb, arg, state);
 		if (st != RZ_CMD_STATUS_OK) {
-			return st;
+			break;
 		}
 	}
-	return RZ_CMD_STATUS_OK;
+	rz_list_free(args);
+	return st;
 }
 
 RZ_IPI RzCmdStatus rz_regs_columns_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, int argc, const char **argv) {

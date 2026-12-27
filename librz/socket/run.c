@@ -496,7 +496,7 @@ RZ_API bool rz_run_parsefile(RzRunProfile *p, const char *b) {
 static bool parse_key_value(const char *input, char **key, char **value) {
 	char *s_key = NULL, *s_value = NULL;
 	size_t length = input ? strlen(input) : 0;
-	if (length < 1 || *input == '#') {
+	if (length < 1) {
 		return false;
 	}
 
@@ -525,7 +525,8 @@ static bool parse_key_value(const char *input, char **key, char **value) {
 }
 
 RZ_API bool rz_run_parseline(RzRunProfile *p, const char *b) {
-	if (RZ_STR_ISEMPTY(b)) {
+	if (RZ_STR_ISEMPTY(b) || *rz_str_trim_head_ro(b) == '#') {
+		// empty lines, comments and the shebang line are ignored.
 		return true;
 	} else if (!strcmp(b, "clearenv")) {
 		rz_sys_clearenv();
