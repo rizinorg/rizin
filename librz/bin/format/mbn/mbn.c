@@ -101,7 +101,7 @@ RzPVector /*<RzBinSection *>*/ *mbn_sections(RzBinFile *bf) {
 	SblHeader *sb = mbn_file_get_hdr(bf);
 	RzBinSection *ptr = NULL;
 	RzPVector *ret = NULL;
-	if (!(ret = rz_pvector_new(free))) {
+	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
 		return NULL;
 	}
 

@@ -970,6 +970,8 @@ RzList /*<RzBinWasmSection *>*/ *rz_bin_wasm_get_sections(RzBinWasmObj *bin) {
 		default:
 			RZ_LOG_ERROR("wasm: unkown section id: %d\n", ptr->id);
 			rz_buf_seek(b, ptr->size - 1, RZ_BUF_CUR);
+			bin_wasm_section_free(ptr);
+			ptr = NULL;
 			continue;
 		}
 		if (ptr->id != RZ_BIN_WASM_SECTION_START && ptr->id != RZ_BIN_WASM_SECTION_CUSTOM) {
