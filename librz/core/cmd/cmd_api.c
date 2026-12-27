@@ -1206,12 +1206,12 @@ static void fill_usage_strbuf(RzCmd *cmd, RzStrBuf *sb, RzCmdDesc *cd, bool use_
 static size_t calc_padding_len(const RzCmdDesc *cd, const char *name, bool show_children) {
 	size_t name_len = strlen(name);
 	size_t args_len = 0;
-	size_t children_length = 0;
+	size_t children_len = 0;
 	if (show_children && show_children_shortcut(cd)) {
 		RzStrBuf sb;
 		rz_strbuf_init(&sb);
 		fill_children_chars(&sb, cd);
-		children_length += rz_strbuf_length(&sb);
+		children_len += rz_strbuf_length(&sb);
 		rz_strbuf_fini(&sb);
 	}
 	if (cd->help->args_str) {
@@ -1223,7 +1223,7 @@ static size_t calc_padding_len(const RzCmdDesc *cd, const char *name, bool show_
 		args_len = rz_strbuf_length(&sb);
 		rz_strbuf_fini(&sb);
 	}
-	return name_len + args_len + children_length;
+	return name_len + args_len + children_len;
 }
 
 static void update_minmax_len(RzCmdDesc *cd, size_t *max_len, size_t *min_len, bool show_children) {
