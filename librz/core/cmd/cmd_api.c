@@ -33,8 +33,8 @@
  */
 #define MAX_CHILDREN_SHOW 7
 
-#define MIN_SUMMARY_WIDTH    6
-#define MAX_RIGHT_ALIGNMENT  20
+#define MIN_SUMMARY_WIDTH   6
+#define MAX_RIGHT_ALIGNMENT 20
 
 // Based on Config and Line order choses the vertical line shape
 static inline const char *get_vertical_line(size_t idx, size_t len, bool scr_curvy, bool scr_utf8) {
