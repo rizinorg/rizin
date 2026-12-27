@@ -1162,6 +1162,29 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+bool test_bin_java_fixture_sdb_cleanup(void) {
+	RzIO *io = rz_io_new();
+	RzBin *bin = rz_bin_new();
+	rz_io_bind(io, &bin->iob);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	RzBinFile *bf = rz_bin_open(bin, "bins/java/Hello.class", &opt);
+	mu_assert_notnull(bf, "open bins/java/Hello.class");
+	mu_assert_streq(bf->o->plugin->name, "java", "java plugin selected");
+	RzBinPlugin *jplug = bf->o->plugin;
+	Sdb *jsdb = jplug->get_sdb(bf);
+	mu_assert_notnull(jsdb, "java get_sdb returns info namespace");
+	mu_assert_ptrneq(jsdb, bf->sdb, "java get_sdb does not return bf->sdb");
+	mu_assert_ptreq(jsdb, sdb_ns(bf->sdb, "info", 0), "java get_sdb returns info child namespace");
+	mu_assert_null(jplug->get_sdb(NULL), "java get_sdb(NULL) returns NULL");
+	RzBinObject empty_obj = { 0 };
+	RzBinFile empty_bf = { .o = &empty_obj };
+	mu_assert_null(jplug->get_sdb(&empty_bf), "java get_sdb(bf with NULL sdb) returns NULL");
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1202,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_bin_java_fixture_sdb_cleanup);
 	return tests_passed != tests_run;
 }
 
