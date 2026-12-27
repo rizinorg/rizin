@@ -408,8 +408,11 @@ static void il_events(RzILVM *vm, RzStrBuf *sb) {
 static void analysis_il_vm_fetch_code(RzAnalysis *analysis, RzAnalysisILVM *vm, ut64 addr, ut8 *code, size_t len) {
 	// Memory index 0 is assumed to hold the VM's code space (currently the only
 	// memory registered by setup_vm_from_context()).
+	// Only route through mem0->buf for non-RZ_BUFFER_IO backends (e.g. isolated
+	// IO cache); standard RZ_BUFFER_IO VMs keep using analysis->cb.read_at to
+	// preserve unbound a->iob compatibility and > ST64_MAX addresses.
 	RzILMem *mem0 = rz_il_vm_get_mem(vm->vm, 0);
-	if (mem0 && mem0->buf) {
+	if (mem0 && mem0->buf && rz_buf_type(mem0->buf) != RZ_BUFFER_IO) {
 		rz_buf_read_at(mem0->buf, addr, code, len);
 	} else {
 		analysis->cb.read_at(analysis, addr, code, len);

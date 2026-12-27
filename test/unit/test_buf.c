@@ -475,6 +475,40 @@ bool test_rz_buf_io_cache(void) {
 	RzIOBind unbound = { 0 };
 	mu_assert_null(rz_buf_new_with_io_cache(&unbound), "unbound RzIOBind returns NULL");
 
+	// Stack-allocated RzIOBind copied by value: buffer remains valid after caller zeroes RzIOBind
+	rz_io_close_all(io);
+	io->va = true;
+	mu_assert_notnull(rz_io_open_at(io, "hex://11223344", RZ_PERM_RW, 0644, 0x20, NULL), "open map for iob copy test");
+	{
+		RzIOBind stack_bnd = { 0 };
+		rz_io_bind(io, &stack_bnd);
+		b1 = rz_buf_new_with_io_cache(&stack_bnd);
+		memset(&stack_bnd, 0, sizeof(stack_bnd));
+	}
+	mu_assert_notnull(b1, "io cache buf from stack RzIOBind");
+	mu_assert_eq(rz_buf_write_at(b1, 0x20, w1, 2), 2, "write after stack RzIOBind destroyed");
+	mu_assert_eq(rz_buf_read_at(b1, 0x20, tmp, 4), 4, "read after stack RzIOBind destroyed");
+	const ut8 expect_stack[4] = { 0xa1, 0xa2, 0x33, 0x44 };
+	mu_assert_memeq(tmp, expect_stack, 4, "overlay data intact after stack RzIOBind destroyed");
+
+	// Cross-map read straddling a readable map (with overlay) and a guard map (no RZ_PERM_R)
+	RzIODesc *guard_desc = rz_io_open_nomap(io, "hex://eeeeeeee", RZ_PERM_R, 0644);
+	mu_assert_notnull(guard_desc, "open guard desc");
+	mu_assert_notnull(rz_io_map_add(io, guard_desc->fd, 0, 0, 0x24, 4), "add guard map at 0x24");
+	ut8 cross[8] = { 0 };
+	io->ff = true;
+	io->Oxff = 0xdd;
+	mu_assert_eq(rz_buf_read_at(b1, 0x20, cross, sizeof(cross)), 4, "cross-map guard read returns mapped prefix with io->ff");
+	const ut8 expect_cross_ff[8] = { 0xa1, 0xa2, 0x33, 0x44, 0xdd, 0xdd, 0xdd, 0xdd };
+	mu_assert_memeq(cross, expect_cross_ff, sizeof(cross), "cross-map guard read overlays prefix and fills tail with io->Oxff");
+	io->ff = false;
+	memset(cross, 0, sizeof(cross));
+	mu_assert_eq(rz_buf_read_at(b1, 0x20, cross, sizeof(cross)), -1, "cross-map guard read fails when io->ff == false");
+	mu_assert_memeq(cross, expect_stack, 4, "cross-map guard read still applies overlay on mapped prefix");
+	io->ff = true;
+	io->Oxff = 0xff;
+	rz_buf_free(b1);
+
 	// Cursor/size at ST64_MAX boundary must not brick rz_buf_tell/_at or trigger UB
 	rz_io_close_all(io);
 	io->va = true;

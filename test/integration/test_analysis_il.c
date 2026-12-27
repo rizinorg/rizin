@@ -331,10 +331,59 @@ static bool test_analysis_il_vm_isolated() {
 	mu_end;
 }
 
+static bool high_addr_read_at(RzAnalysis *analysis, ut64 addr, ut8 *buf, int len) {
+	static const ut8 mov_x0_1337[4] = { 0xe0, 0x66, 0x82, 0xd2 }; // movz x0, #0x1337
+	if (addr == 0xffff000000001000ULL && len >= (int)sizeof(mov_x0_1337)) {
+		memset(buf, 0, len);
+		memcpy(buf, mov_x0_1337, sizeof(mov_x0_1337));
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Standard RZ_BUFFER_IO VMs must keep fetching instructions via analysis->cb.read_at
+ * so unbound a->iob callers and > ST64_MAX 64-bit addresses keep working.
+ */
+static bool test_analysis_il_vm_std_unbound_high_addr() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "create analysis");
+	mu_assert_true(rz_analysis_use(analysis, "arm"), "use arm plugin");
+	mu_assert_true(rz_analysis_set_bits(analysis, 64), "set 64 bits");
+	rz_analysis_get_callbacks(analysis)->read_at = high_addr_read_at;
+	memset(rz_analysis_get_io_bind(analysis), 0, sizeof(RzIOBind));
+
+	RzReg *reg = rz_reg_new();
+	mu_assert_notnull(reg, "create reg");
+	char *profile = rz_analysis_get_reg_profile(analysis);
+	mu_assert_notnull(profile, "reg profile");
+	mu_assert_true(rz_reg_set_profile_string(reg, profile), "apply profile");
+	free(profile);
+
+	const ut64 hi_pc = 0xffff000000001000ULL;
+	rz_reg_set_value_by_role(reg, RZ_REG_NAME_PC, hi_pc);
+	rz_reg_setv(reg, "x0", 0);
+
+	RzAnalysisILVM *vm = rz_analysis_il_vm_new(analysis, reg);
+	mu_assert_notnull(vm, "create standard vm with unbound iob");
+	RzCons *cons = rz_cons_new();
+	mu_assert_notnull(cons, "create cons");
+	mu_assert_eq(rz_analysis_il_vm_step(analysis, vm, reg, cons), RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS, "step at > ST64_MAX with unbound iob");
+	mu_assert_eq(rz_reg_getv(reg, "x0"), 0x1337, "decoded instruction at > ST64_MAX");
+	mu_assert_eq(rz_reg_get_value_by_role(reg, RZ_REG_NAME_PC), hi_pc + 4, "pc advanced at > ST64_MAX");
+
+	rz_cons_free(cons);
+	rz_analysis_il_vm_free(vm);
+	rz_reg_free(reg);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_il_vm_step);
 	mu_run_test(test_analysis_il);
 	mu_run_test(test_analysis_il_vm_isolated);
+	mu_run_test(test_analysis_il_vm_std_unbound_high_addr);
 	return tests_passed != tests_run;
 }
 

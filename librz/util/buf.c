@@ -1244,6 +1244,8 @@ static RzIO *get_io_from_buffer(RZ_NONNULL RzBuffer *b) {
 		rz_return_val_if_fail(iob, NULL);
 		return iob->io;
 	}
+	case RZ_BUFFER_IO_CACHE:
+		return ((BufIOCachePriv *)b->priv)->iob.io;
 	case RZ_BUFFER_MMAP:
 		return ((struct buf_mmap_priv *)b->priv)->io;
 	default:

@@ -69,18 +69,21 @@ static const RzBufferMethods buffer_io_methods = {
 };
 
 typedef struct buf_io_cache_priv {
-	RzIOBind *iob;
+	RzIOBind iob;
 	RzBuffer *overlay;
 	ut64 offset;
 } BufIOCachePriv;
 
 static void buf_io_cache_overlay_read(RzBuffer *overlay, ut64 addr, ut8 *buf, ut64 len) {
-	ut64 last = (len - 1 > UT64_MAX - addr) ? UT64_MAX : addr + (len - 1);
-	if (!rz_buf_sparse_populated_in(overlay, addr, last)) {
-		return;
-	}
 	size_t count = 0;
 	const RzBufferSparseChunk *chunks = rz_buf_sparse_get_chunks(overlay, &count);
+	if (!chunks || !count) {
+		return;
+	}
+	ut64 last = (len - 1 > UT64_MAX - addr) ? UT64_MAX : addr + (len - 1);
+	if (chunks[0].from > last || chunks[count - 1].to < addr) {
+		return;
+	}
 	size_t lo = 0;
 	size_t hi = count;
 	while (lo < hi) {
@@ -114,7 +117,7 @@ static bool buf_io_cache_init(RzBuffer *b, const void *user) {
 		free(priv);
 		return false;
 	}
-	priv->iob = u;
+	priv->iob = *u;
 	priv->overlay = overlay;
 	priv->offset = 0;
 	b->priv = priv;
@@ -142,7 +145,15 @@ static st64 buf_io_cache_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	}
 	len = RZ_MIN(INT_MAX, len);
 	ut64 addr = priv->offset;
-	if (!priv->iob->read_at(priv->iob->io, addr, buf, len)) {
+	if (!priv->iob.read_at(priv->iob.io, addr, buf, len)) {
+		if (priv->iob.nread_at) {
+			int n = priv->iob.nread_at(priv->iob.io, addr, buf, len);
+			if (n > 0) {
+				buf_io_cache_overlay_read(priv->overlay, addr, buf, (ut64)n);
+				priv->offset = ((ut64)n > (ut64)ST64_MAX - addr) ? (ut64)ST64_MAX : addr + (ut64)n;
+				return n;
+			}
+		}
 		return -1;
 	}
 	buf_io_cache_overlay_read(priv->overlay, addr, buf, len);
@@ -158,7 +169,7 @@ static st64 buf_io_cache_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	if (len > (ut64)ST64_MAX || priv->offset > (ut64)ST64_MAX || len - 1 > (ut64)ST64_MAX - priv->offset) {
 		return -1;
 	}
-	if (!priv->iob->has_range_perm(priv->iob->io, priv->offset, len, 0)) {
+	if (!priv->iob.has_range_perm(priv->iob.io, priv->offset, len, 0)) {
 		return -1;
 	}
 	st64 written = rz_buf_write_at(priv->overlay, priv->offset, buf, len);

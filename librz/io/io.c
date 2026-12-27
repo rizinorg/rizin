@@ -661,6 +661,9 @@ RZ_API bool rz_io_has_range_perm(RZ_NONNULL RzIO *io, ut64 addr, ut64 len, int p
 		return false;
 	}
 	ut64 desc_sz = rz_io_desc_size(io->desc);
+	if (desc_sz == UT64_MAX) {
+		return false;
+	}
 	return addr < desc_sz && len <= desc_sz - addr;
 }
 
