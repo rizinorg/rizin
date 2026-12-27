@@ -1,0 +1,66 @@
+NAME=rz-gg -f pe, elf, mach0, raw permissions and -O auto output
+FILE==
+CMDS=<<EOF
+!sh -c 'd=$(mktemp -d /tmp/rz_gg_fmt.XXXXXX); trap "rm -rf \"$d\"" EXIT; rz-gg -a x86 -b 32 -B 90c3 -f pe -o "$d/out.pe" && test -x "$d/out.pe" && od -tx1 -N 8 -An "$d/out.pe" | tr -d " \n" && echo "" && tail -c 2 "$d/out.pe" | od -tx1 -An | tr -d " \n" && echo "" && rz-gg -a x86 -b 32 -B 90c3 -f elf -o "$d/out.elf32" && test -x "$d/out.elf32" && od -tx1 -N 4 -An "$d/out.elf32" | tr -d " \n" && echo "" && rz-gg -a x86 -b 64 -B 90c3 -f elf -o "$d/out.elf64" && test -x "$d/out.elf64" && od -tx1 -N 4 -An "$d/out.elf64" | tr -d " \n" && echo "" && rz-gg -a x86 -b 32 -B 90c3 -f mach0 -o "$d/out.m32" && test -x "$d/out.m32" && od -tx1 -N 4 -An "$d/out.m32" | tr -d " \n" && echo "" && rz-gg -a x86 -b 64 -B 90c3 -f mach0 -o "$d/out.m64" && test -x "$d/out.m64" && od -tx1 -N 4 -An "$d/out.m64" | tr -d " \n" && echo "" && rz-gg -a x86 -b 64 -B 90c3 -f raw -o "$d/out.raw" && test ! -x "$d/out.raw" && echo OK_RAW_NONEXEC && cp bins/other/rz-gg/simple_cmp.r "$d/t.r" && (cd "$d" && rz-gg -k linux -a x86 -b 32 -O t.r && test -s t && echo OK_O) && (cd "$d" && rz-gg -a x86 -b 64 -B 90 -O && test -s a.out && echo OK_AOUT)'
+EOF
+EXPECT=<<EOF
+4d5a000050450000
+90c3
+7f454c46
+7f454c46
+cefaedfe
+cffaedfe
+OK_RAW_NONEXEC
+OK_O
+OK_AOUT
+EOF
+RUN
+
+NAME=g unclosed egg file compile failure
+FILE==
+CMDS=<<EOF
+!sh -c 'd=$(mktemp -d /tmp/rz_egg_bad.XXXXXX); trap "rm -rf \"$d\"" EXIT; printf "main@naked() { break;" > "$d/bad.r" && (cd "$d" && rizin -escr.color=0 -N -qc "g bad.r" =)'
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: egg: expected '}' at the end of the file. 1 left
+ERROR: core: rz_egg_compile: fail
+ERROR: Cannot compile file "bad.r"
+EOF
+RUN
+
+NAME=rz-gg stdin without trailing newline and unclosed block error
+FILE==
+CMDS=<<EOF
+!sh -c 'printf "main@naked() { break; }" | rz-gg -k linux -a x86 -b 64 -'
+!sh -c 'printf "main@naked() { break;" | rz-gg -k linux -a x86 -b 64 - ; echo RC=$?'
+EOF
+EXPECT=<<EOF
+cc
+RC=1
+EOF
+EXPECT_ERR=<<EOF
+ERROR: egg: expected '}' at the end of the file. 1 left
+ERROR: rz-gg: rz_egg_compile: fail
+EOF
+RUN
+
+NAME=dxe executes assembled egg and rejects empty or unsupported arch
+FILE=bins/elf/analysis/pie
+ARGS=-d
+CMDS=<<EOF
+dxe "main@naked() { .ret = 0x1337; }"
+dr eax
+dxe ""
+e asm.arch=riscv
+dxe "main@naked() { break; }"
+EOF
+REGEXP_FILTER_ERR=ERROR: core:.+
+EXPECT=<<EOF
+eax = 0x00001337
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: empty egg output
+ERROR: core: cannot setup egg compiler for riscv/32/linux
+EOF
+RUN

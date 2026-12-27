@@ -1,0 +1,79 @@
+NAME=gr resets egg options and gS displays config without leaks
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+e asm.os=linux
+gi exec
+gp n2
+ge xor 0x22
+gS
+gr
+gc
+EOF
+EXPECT=<<EOF
+Configuration options
+egg.shellcode : exec
+egg.encoder : xor
+egg.padding : n2
+key : 0x22
+cmd : 
+suid : 
+
+Target options
+arch : x86
+os   : linux
+bits : 32
+egg.shellcode : 
+egg.encoder : 
+egg.padding : 
+key : 
+cmd : 
+suid : 
+EOF
+RUN
+
+NAME=g propagates invalid padding and encoder errors and succeeds when valid
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.os=linux
+gi exec
+gp n2
+g
+gi exec
+gp z4
+g
+gr
+gi exec
+ge nonexistent 0x22
+g
+EOF
+EXPECT=<<EOF
+909031c048bbd19d9691d08c97ff48f7db53545f995257545eb03b0f05
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid padding format ( )
+Valid ones are:
+	s S : NULL byte
+	n N : nop
+	a A : 0x41
+	t T : trap (0xcc)
+ERROR: core: rz_egg_padding: invalid padding
+ERROR: Cannot compile the shellcode
+ERROR: core: rz_egg_encode: invalid encoder
+ERROR: Cannot compile the shellcode
+EOF
+RUN
+
+NAME=gc empty arg reports error
+FILE==
+CMDS=<<EOF
+gc ""
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: No config option name specified
+EOF
+RUN
