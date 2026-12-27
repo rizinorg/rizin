@@ -662,32 +662,32 @@ static inline RzILOpPure *PSW_CDC_COUNT() {
 	return LET("CDC", PSW_CDC(),
 		ITE(EQ(BITS32(VARLP("CDC"), 6, 1), U32(0)),
 			BITS32(VARLP("CDC"), 0, 6),
-			ITE(EQ(BITS32(VARLP("CDC"), 5, 2), U32(0b10)),
+			ITE(EQ(BITS32(VARLP("CDC"), 5, 2), U32(0x2)),
 				BITS32(VARLP("CDC"), 0, 5),
-				ITE(EQ(BITS32(VARLP("CDC"), 4, 3), U32(0b110)),
+				ITE(EQ(BITS32(VARLP("CDC"), 4, 3), U32(0x6)),
 					BITS32(VARLP("CDC"), 0, 4),
-					ITE(EQ(BITS32(VARLP("CDC"), 3, 4), U32(0b1110)),
+					ITE(EQ(BITS32(VARLP("CDC"), 3, 4), U32(0xe)),
 						BITS32(VARLP("CDC"), 0, 3),
-						ITE(EQ(BITS32(VARLP("CDC"), 2, 5), U32(0b11110)),
+						ITE(EQ(BITS32(VARLP("CDC"), 2, 5), U32(0x1e)),
 							BITS32(VARLP("CDC"), 0, 2),
-							ITE(EQ(BITS32(VARLP("CDC"), 1, 6), U32(0b111110)),
+							ITE(EQ(BITS32(VARLP("CDC"), 1, 6), U32(0x3e)),
 								BITS32(VARLP("CDC"), 0, 1),
 								U32(0))))))));
 }
 
 static inline RzILOpPure *PSW_CDC_COUNT_LEN() {
 	return LET("CDC", PSW_CDC(),
-		ITE(EQ(BITS32(VARLP("CDC"), 6, 1), U32(0b0)),
+		ITE(EQ(BITS32(VARLP("CDC"), 6, 1), U32(0x0)),
 			U32(6),
-			ITE(EQ(BITS32(VARLP("CDC"), 5, 2), U32(0b10)),
+			ITE(EQ(BITS32(VARLP("CDC"), 5, 2), U32(0x2)),
 				U32(5),
-				ITE(EQ(BITS32(VARLP("CDC"), 4, 3), U32(0b110)),
+				ITE(EQ(BITS32(VARLP("CDC"), 4, 3), U32(0x6)),
 					U32(4),
-					ITE(EQ(BITS32(VARLP("CDC"), 3, 4), U32(0b1110)),
+					ITE(EQ(BITS32(VARLP("CDC"), 3, 4), U32(0xe)),
 						U32(3),
-						ITE(EQ(BITS32(VARLP("CDC"), 2, 5), U32(0b11110)),
+						ITE(EQ(BITS32(VARLP("CDC"), 2, 5), U32(0x1e)),
 							U32(2),
-							ITE(EQ(BITS32(VARLP("CDC"), 1, 6), U32(0b111110)),
+							ITE(EQ(BITS32(VARLP("CDC"), 1, 6), U32(0x3e)),
 								U32(1),
 								U32(0))))))));
 }
@@ -1945,7 +1945,7 @@ static RzAnalysisLiftedILOp lift_rfm(const RzAsmTriCoreContext *ctx) {
 		SETG("a11", LOADW(Word_b, ADD(VARL("EA"), U32(Word_B * 0)))),
 		set_DBGTCR_DTA(U32(0)));
 	return SEQ2(
-		BRANCH(NE(PSW_IO(), U32(0b10)), trap(PRIV), NOP()),
+		BRANCH(NE(PSW_IO(), U32(0x2)), trap(PRIV), NOP()),
 		BRANCH(NON_ZERO(DBGSR_DE()), e, NOP()));
 }
 
@@ -2085,7 +2085,7 @@ static RzILOpEffect *lift_unpack(RzAsmTriCoreContext *ctx) {
 				ITE(AND(IS_ZERO(VARL("fp_exp")), NON_ZERO(VARL("fp_frac"))),
 					SHL0(BITS32(VARL("fp_frac"), 0, 23), 7),
 					LOGOR(SHL0(BITS32(VARL("fp_frac"), 0, 23), 7),
-						SHL0(U32(0b01), 30))))));
+						SHL0(U32(0x1), 30))))));
 	RzILOpEffect *_5 = SETG(R(0), APPEND(VARL("int_exp"), VARL("int_mant")));
 	return SEQ5(_1, _2, _3, _4, _5);
 }

@@ -52,11 +52,11 @@ RZ_IPI RZ_OWN RzILOpEffect *ppc_cmp_set_cr(RZ_BORROW RzILOpPure *left, RZ_BORROW
 	RzILOpPure *cmp_lt = signed_cmp ? SLT(VARL("l"), VARL("r")) : ULT(VARL("l"), VARL("r"));
 
 	RzILOpEffect *cond_geq = BRANCH(cmp_gt,
-		SETG(crX, APPEND(UN(3, 0b010), VARL("so_flag"))), // left > right
-		SETG(crX, APPEND(UN(3, 0b001), VARL("so_flag"))) // left == right
+		SETG(crX, APPEND(UN(3, 0x2), VARL("so_flag"))), // left > right
+		SETG(crX, APPEND(UN(3, 0x1), VARL("so_flag"))) // left == right
 	);
 	RzILOpEffect *cond_l = BRANCH(cmp_lt,
-		SETG(crX, APPEND(UN(3, 0b100), VARL("so_flag"))), // left < right
+		SETG(crX, APPEND(UN(3, 0x4), VARL("so_flag"))), // left < right
 		cond_geq);
 	return SEQ4(set_left, set_right, set_so, cond_l);
 }

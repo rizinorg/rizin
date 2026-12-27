@@ -398,7 +398,7 @@ int w32_step(RzDebug *dbg) {
 }
 
 static inline void get_arm_hwbp_values(ut64 address, ut32 *control, ut64 *value) {
-	const ut32 type = 0b0100 << 20; // match
+	const ut32 type = 0x4 << 20; // match
 	const ut32 bas = 0xF << 5; // match a64 and a32
 	const ut32 priv = 1 << 2;
 	const ut32 enable = 1;
