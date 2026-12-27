@@ -586,6 +586,7 @@ enum RelocationInfoType {
 // Values for segment_command.initprot.
 // From <mach/vm_prot.h>
 enum {
+	VM_PROT_NONE = 0x0,
 	VM_PROT_READ = 0x1,
 	VM_PROT_WRITE = 0x2,
 	VM_PROT_EXECUTE = 0x4

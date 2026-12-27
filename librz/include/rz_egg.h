@@ -105,6 +105,7 @@ typedef struct rz_egg_t {
 	struct rz_egg_emit_t *remit;
 	void *emit_context; ///< May holds the context data of the current emit type
 	int arch;
+	char *asm_arch; ///< arch given to rz_egg_setup(), assembled with its rz_asm plugin when there is no emitter for it
 	int endian;
 	int bits;
 	ut32 os;
@@ -194,10 +195,10 @@ RZ_API void rz_egg_free(RzEgg *egg);
 RZ_API bool rz_egg_plugin_add(RzEgg *a, RZ_NONNULL RzEggPlugin *plugin);
 RZ_API bool rz_egg_plugin_del(RzEgg *a, RZ_NONNULL RzEggPlugin *plugin);
 RZ_API void rz_egg_reset(RzEgg *egg);
-RZ_API bool rz_egg_setup(RzEgg *egg, const char *arch, int bits, int endian, const char *os);
+RZ_API bool rz_egg_setup(RZ_NONNULL RzEgg *egg, RZ_NONNULL const char *arch, int bits, int endian, RZ_NULLABLE const char *os);
 RZ_API int rz_egg_include(RzEgg *egg, const char *file, int format);
 RZ_API void rz_egg_load(RzEgg *egg, const char *code, int format);
-RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file);
+RZ_API bool rz_egg_load_file(RZ_NONNULL RzEgg *egg, RZ_NONNULL const char *file);
 RZ_API void rz_egg_syscall(RzEgg *egg, const char *arg, ...) RZ_PRINTF_CHECK(2, 3);
 RZ_API void rz_egg_label(RzEgg *egg, const char *name);
 RZ_API int rz_egg_raw(RzEgg *egg, const ut8 *b, int len);
@@ -210,7 +211,7 @@ RZ_API void rz_egg_printf(RzEgg *egg, const char *fmt, ...) RZ_PRINTF_CHECK(2, 3
 RZ_API int rz_egg_compile(RzEgg *egg);
 RZ_API int rz_egg_padding(RzEgg *egg, const char *pad);
 RZ_API bool rz_egg_assemble(RzEgg *egg);
-RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list);
+RZ_API bool rz_egg_assemble_asm(RZ_NONNULL RzEgg *egg, RZ_NULLABLE char **asm_list);
 RZ_API bool rz_egg_pattern(RzEgg *egg, int size);
 RZ_API char *rz_egg_get_source(RzEgg *egg);
 RZ_API RzBuffer *rz_egg_get_bin(RzEgg *egg);

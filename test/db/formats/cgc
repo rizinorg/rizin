@@ -65,15 +65,132 @@ elf:
 EOF
 RUN
 
-NAME=CGC: Create
+NAME=CGC: Create x86-32
 FILE==
 CMDS=<<EOF
-rm ./cgc.cgc__
-!rz-bin -C elf64:cc -a x86 -b 64 ./cgc.cgc____
-ls -l ./cgc.cgc__~[3]
-rm ./cgc.cgc____
+!rz-bin -C cgc:cc -a x86 -b 32 ./create-cgc-x86-32.cgc__
+o ./create-cgc-x86-32.cgc__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-cgc-x86-32.cgc__
 EOF
 EXPECT=<<EOF
-121
+elf:
+  e_ident:
+    bytes: "7f 43 47 43 01 01 01 43 01 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 67
+    ei_abiversion: 1
+  e_machine: 3
+  e_version: 1
+  e_entry: 0x8048080
+  e_phoff: 0x34
+  e_shoff: 0x94
+  e_flags: 0x0
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     x86
+bits     32
+     paddr size      vaddr vsize  align perm name  
+---------------------------------------------------
+0x00000034 0x40 0x08048034  0x40    0x4 -r-- PHDR
+0x00000000 0x81 0x08048000  0x81 0x1000 -r-x LOAD0
+0x00000000 0x34 0x08048000  0x34    0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x00000080  0x1 0x08048080   0x1   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000081 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x08048080 0x00000080 0x08048018 0x00000018 program
+int3
+EOF
+RUN
+
+NAME=CGC: Create x86-32 with data
+FILE==
+CMDS=<<EOF
+!rz-bin -C cgc:90c3:41424344 -a x86 -b 32 ./create-cgc-x86-32-data.cgc__
+o ./create-cgc-x86-32-data.cgc__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+px 4 @ section..data
+rm ./create-cgc-x86-32-data.cgc__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 43 47 43 01 01 01 43 01 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 67
+    ei_abiversion: 1
+  e_machine: 3
+  e_version: 1
+  e_entry: 0x80480a0
+  e_phoff: 0x34
+  e_shoff: 0xcc
+  e_flags: 0x0
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 3
+  e_shentsize: 40
+  e_shnum: 4
+  e_shstrndx: 3
+
+arch     x86
+bits     32
+     paddr size      vaddr vsize  align perm name  
+---------------------------------------------------
+0x00000034 0x60 0x08048034  0x60    0x4 -r-- PHDR
+0x00000000 0xa2 0x08048000  0xa2 0x1000 -r-x LOAD0
+0x000000b0  0x4 0x080490b0   0x4 0x1000 -rw- LOAD1
+0x00000000 0x34 0x08048000  0x34    0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x000000a0  0x2 0x080480a0   0x2   0x0 -r-x .text     PROGBITS alloc,execute
+0x000000b0  0x4 0x080490b0   0x4   0x0 -rw- .data     PROGBITS write,alloc
+0x000000b4 0x17 ----------  0x17   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x080480a0 0x000000a0 0x08048018 0x00000018 program
+nop
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x080490b0  4142 4344                                ABCD
+EOF
+RUN
+
+NAME=CGC: Create unsupported architectures
+FILE==
+CMDS=<<EOF
+!rz-bin -C cgc:cc -a x86 -b 64 ./create-cgc-err.cgc__
+!rz-bin -C cgc:cc -a arm -b 32 ./create-cgc-err.cgc__
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: cgc: cannot create a binary for x86 with 64 bits
+Cannot create binary for this format 'cgc'.
+ERROR: cgc: cannot create a binary for arm with 32 bits
+Cannot create binary for this format 'cgc'.
 EOF
 RUN
