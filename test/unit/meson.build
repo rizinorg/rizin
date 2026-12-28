@@ -22,6 +22,7 @@ if get_option('enable_tests')
     'analysis_hints',
     'analysis_meta',
     'analysis_prelude',
+    'analysis_rtti_delphi',
     'analysis_var',
     'analysis_xrefs',
     'annotated_code',

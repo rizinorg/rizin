@@ -323,7 +323,7 @@ static void delphi_register_dynamic_methods(RVTableContext *context, const Delph
 			.vtable_offset = -1,
 			.method_type = RZ_ANALYSIS_CLASS_METHOD_DEFAULT,
 		};
-		rz_analysis_class_method_set(context->analysis, info->name, &method);
+		delphi_class_method_set(context->analysis, info->name, &method);
 		rz_analysis_class_method_fini(&method);
 	}
 }
@@ -358,11 +358,12 @@ static bool delphi_ensure_class_struct(RzTypeDB *typedb, const DelphiClassInfo *
 	}
 	stub->name = rz_str_dup(cls->name);
 	stub->size = cls->instance_size * CHAR_BIT;
-	if (!stub->name || !rz_type_db_save_base_type(typedb, stub)) {
+	if (!stub->name) {
 		rz_type_base_type_free(stub);
 		return false;
 	}
-	return true;
+	// rz_type_db_save_base_type takes ownership and frees stub on failure.
+	return rz_type_db_save_base_type(typedb, stub);
 }
 
 static RzType *delphi_make_field_ptr_type(RzTypeDB *typedb, RZ_NULLABLE const DelphiClassInfo *cls) {
@@ -477,8 +478,24 @@ static void delphi_register_published_fields(RVTableContext *context, const Delp
 		cur += step;
 	}
 
-	if (!existing && (rz_vector_empty(&bt->struct_data.members) || !rz_type_db_save_base_type(typedb, bt))) {
-		rz_type_base_type_free(bt);
+	if (!existing) {
+		if (rz_vector_empty(&bt->struct_data.members)) {
+			rz_type_base_type_free(bt);
+		} else {
+			RzBaseType *now = rz_type_db_get_base_type(typedb, info->name);
+			if (now) {
+				// A self-referential field (e.g. TNode.Next: TNode) created an empty stub
+				// mid-loop; replace the stub instead of dropping all published fields.
+				// Both update and save take ownership and free bt on failure.
+				if (now->kind == RZ_BASE_TYPE_KIND_STRUCT && rz_vector_empty(&now->struct_data.members)) {
+					(void)rz_type_db_update_base_type(typedb, bt);
+				} else {
+					rz_type_base_type_free(bt);
+				}
+			} else {
+				(void)rz_type_db_save_base_type(typedb, bt);
+			}
+		}
 	}
 }
 
