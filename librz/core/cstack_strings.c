@@ -3,11 +3,14 @@
 
 #include <rz_core.h>
 #include <rz_endian.h>
+#include <rz_util/rz_set.h>
 #include <rz_util/rz_str_search.h>
 
 #define STACK_STR_MAX_CELLS       4096
 #define STACK_STR_MAX_REGS        32
 #define STACK_STR_MAX_BLOCK_INSNS 4096
+#define STACK_STR_MAX_BLOCK_BYTES (256U * 1024U)
+#define STACK_STR_STACK_BUF_SIZE  4096U
 #define STACK_STR_DEFAULT_MIN_LEN 4
 #define STACK_STR_DEFAULT_MAX_LEN 256
 #define STACK_STR_MAX_SCALAR      8
@@ -36,12 +39,15 @@ typedef struct block_stack_ctx_t {
 	const RzRegItem *pc_reg;
 	RzVector /*<StackByteCell>*/ bp_cells;
 	RzVector /*<StackByteCell>*/ sp_cells;
+	HtUP *bp_cell_idx;
+	HtUP *sp_cell_idx;
 	ConstRegEntry regs[STACK_STR_MAX_REGS];
 	size_t reg_count;
 	st64 sp_delta;
 	bool big_endian;
 	RzUtilStrScanOptions scan_opt;
 	RzPVector /*<RzCoreStackString *>*/ *results;
+	RzSetS *seen_results;
 } BlockStackCtx;
 
 /**
@@ -207,6 +213,33 @@ static bool reg_matches_alias(const RzRegItem *a, const RzRegItem *b) {
 	return a->type == b->type && a->offset == b->offset;
 }
 
+static ut64 resolve_io_read_addr(const RzCore *core, ut64 addr) {
+	if (!core || !core->io || addr == UT64_MAX) {
+		return UT64_MAX;
+	}
+	if (rz_io_is_valid_offset(core->io, addr, 0)) {
+		return addr;
+	}
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
+	if (!obj) {
+		return UT64_MAX;
+	}
+	if (core->io->va) {
+		if (obj->baddr_shift) {
+			ut64 rebased = rz_bin_object_addr_with_base(obj, addr);
+			if (rz_io_is_valid_offset(core->io, rebased, 0)) {
+				return rebased;
+			}
+		}
+		return UT64_MAX;
+	}
+	ut64 paddr = rz_bin_object_v2p(obj, addr);
+	if (paddr != UT64_MAX && rz_io_is_valid_offset(core->io, paddr, 0)) {
+		return paddr;
+	}
+	return UT64_MAX;
+}
+
 static bool read_const_mem_operand(const BlockStackCtx *ctx, const RzAnalysisOp *op, const RzAnalysisValue *mem, ut32 width, ut8 out[STACK_STR_MAX_WIDTH]) {
 	if (!mem || mem->type != RZ_ANALYSIS_VAL_MEM || mem->regdelta || !is_valid_write_width(width)) {
 		return false;
@@ -215,17 +248,17 @@ static bool read_const_mem_operand(const BlockStackCtx *ctx, const RzAnalysisOp 
 	if (op->ptr != UT64_MAX) {
 		addr = op->ptr;
 	} else if (mem->reg && reg_matches_alias(mem->reg, ctx->pc_reg)) {
-		st64 target = (st64)(op->addr + (ut64)op->size) + mem->delta;
-		if (target >= 0) {
-			addr = (ut64)target;
+		if (op->size > 0 && !UT64_ADD_OVFCHK(op->addr, (ut64)op->size)) {
+			addr = (op->addr + (ut64)op->size) + (ut64)mem->delta;
 		}
 	} else if (!mem->reg && mem->delta > 0) {
 		addr = (ut64)mem->delta;
 	}
-	if (addr == UT64_MAX || !rz_io_is_valid_offset(ctx->core->io, addr, 0)) {
+	ut64 io_addr = resolve_io_read_addr(ctx->core, addr);
+	if (io_addr == UT64_MAX) {
 		return false;
 	}
-	return rz_io_read_at_mapped(ctx->core->io, addr, out, width);
+	return rz_io_nread_at(ctx->core->io, io_addr, out, (size_t)width) == (int)width;
 }
 
 static void record_stack_bytes(BlockStackCtx *ctx, bool is_bp, st64 base_off, const ut8 *bytes, ut32 width, ut64 insn_addr) {
@@ -233,31 +266,40 @@ static void record_stack_bytes(BlockStackCtx *ctx, bool is_bp, st64 base_off, co
 		return;
 	}
 	RzVector /*<StackByteCell>*/ *cells = is_bp ? &ctx->bp_cells : &ctx->sp_cells;
+	HtUP *cell_idx = is_bp ? ctx->bp_cell_idx : ctx->sp_cell_idx;
 
 	for (ut32 k = 0; k < width; k++) {
+		if (ST64_ADD_OVFCHK(base_off, (st64)k)) {
+			return;
+		}
 		st64 cell_off = base_off + (st64)k;
-		bool updated = false;
-		StackByteCell *it;
-		rz_vector_foreach (cells, it) {
-			if (it->off == cell_off) {
+		bool found = false;
+		void *slot = cell_idx ? ht_up_find(cell_idx, (ut64)cell_off, &found) : NULL;
+		if (found && slot) {
+			size_t idx = (size_t)slot - 1;
+			if (idx < rz_vector_len(cells)) {
+				StackByteCell *it = rz_vector_index_ptr(cells, idx);
 				it->byte = bytes[k];
 				if (insn_addr < it->addr) {
 					it->addr = insn_addr;
 				}
-				updated = true;
-				break;
+				continue;
 			}
 		}
-		if (!updated) {
-			if (rz_vector_len(cells) >= STACK_STR_MAX_CELLS) {
-				return;
-			}
-			StackByteCell cell = {
-				.off = cell_off,
-				.addr = insn_addr,
-				.byte = bytes[k],
-			};
-			rz_vector_push(cells, &cell);
+		if (rz_vector_len(cells) >= STACK_STR_MAX_CELLS) {
+			return;
+		}
+		StackByteCell cell = {
+			.off = cell_off,
+			.addr = insn_addr,
+			.byte = bytes[k],
+		};
+		size_t new_idx = rz_vector_len(cells);
+		if (!rz_vector_push(cells, &cell)) {
+			return;
+		}
+		if (cell_idx) {
+			ht_up_update(cell_idx, (ut64)cell_off, (void *)(new_idx + 1));
 		}
 	}
 }
@@ -276,20 +318,23 @@ static bool read_stack_bytes(const BlockStackCtx *ctx, bool is_bp, st64 base_off
 		return false;
 	}
 	const RzVector /*<StackByteCell>*/ *cells = is_bp ? &ctx->bp_cells : &ctx->sp_cells;
+	HtUP *cell_idx = is_bp ? ctx->bp_cell_idx : ctx->sp_cell_idx;
 	for (ut32 k = 0; k < width; k++) {
-		st64 cell_off = base_off + (st64)k;
-		bool found = false;
-		const StackByteCell *it;
-		rz_vector_foreach (cells, it) {
-			if (it->off == cell_off) {
-				out[k] = it->byte;
-				found = true;
-				break;
-			}
-		}
-		if (!found) {
+		if (ST64_ADD_OVFCHK(base_off, (st64)k)) {
 			return false;
 		}
+		st64 cell_off = base_off + (st64)k;
+		bool found = false;
+		void *slot = cell_idx ? ht_up_find(cell_idx, (ut64)cell_off, &found) : NULL;
+		if (!found || !slot) {
+			return false;
+		}
+		size_t idx = (size_t)slot - 1;
+		if (idx >= rz_vector_len(cells)) {
+			return false;
+		}
+		const StackByteCell *it = rz_vector_index_ptr(cells, idx);
+		out[k] = it->byte;
 	}
 	return true;
 }
@@ -306,37 +351,48 @@ static int cmp_stack_cell(const void *a, const void *b) {
 	return 0;
 }
 
-static bool has_duplicate_result(const RzPVector /*<RzCoreStackString *>*/ *results, ut64 fcn_addr, bool is_bp, st64 stack_off, const char *str) {
-	void **it;
-	rz_pvector_foreach (results, it) {
-		const RzCoreStackString *existing = (const RzCoreStackString *)*it;
-		if (existing->fcn_addr == fcn_addr && existing->is_bp == is_bp &&
-			existing->stack_off == stack_off && RZ_STR_EQ(existing->string, str)) {
-			return true;
-		}
+static bool seen_result_add(BlockStackCtx *ctx, ut64 fcn_addr, bool is_bp, st64 stack_off, const char *str) {
+	if (!ctx->seen_results || !str) {
+		return true;
 	}
-	return false;
+	char *key = rz_str_newf("%" PFMT64x ":%d:%" PFMT64d ":%s", fcn_addr, is_bp ? 1 : 0, stack_off, str);
+	if (!key) {
+		return true;
+	}
+	if (rz_set_s_contains(ctx->seen_results, key)) {
+		free(key);
+		return false;
+	}
+	rz_set_s_add(ctx->seen_results, key);
+	free(key);
+	return true;
 }
 
-static void flush_cell_vector(BlockStackCtx *ctx, RzVector /*<StackByteCell>*/ *cells, bool is_bp) {
+static void flush_cell_vector(BlockStackCtx *ctx, const RzVector /*<StackByteCell>*/ *cells, bool is_bp) {
 	const size_t n = rz_vector_len(cells);
 	if (n < ctx->scan_opt.min_str_length) {
 		return;
 	}
-	qsort(cells->a, n, sizeof(StackByteCell), cmp_stack_cell);
+	StackByteCell *arr = malloc(n * sizeof(StackByteCell));
+	if (!arr) {
+		return;
+	}
+	memcpy(arr, cells->a, n * sizeof(StackByteCell));
+	qsort(arr, n, sizeof(StackByteCell), cmp_stack_cell);
 
-	const StackByteCell *arr = (const StackByteCell *)cells->a;
 	size_t i = 0;
 	while (i < n) {
 		size_t run_start = i;
 		size_t run_end = i + 1;
-		while (run_end < n && arr[run_end].off == arr[run_end - 1].off + 1) {
+		while (run_end < n && !ST64_ADD_OVFCHK(arr[run_end - 1].off, 1) &&
+			arr[run_end].off == arr[run_end - 1].off + 1) {
 			run_end++;
 		}
 		const size_t run_len = run_end - run_start;
 		if (run_len >= ctx->scan_opt.min_str_length) {
 			ut8 *raw = malloc(run_len);
 			if (!raw) {
+				free(arr);
 				return;
 			}
 			for (size_t k = 0; k < run_len; k++) {
@@ -359,7 +415,7 @@ static void flush_cell_vector(BlockStackCtx *ctx, RzVector /*<StackByteCell>*/ *
 						}
 					}
 					const st64 stack_off = arr[run_start + ds->addr].off;
-					if (has_duplicate_result(ctx->results, ctx->fcn->addr, is_bp, stack_off, ds->string)) {
+					if (!seen_result_add(ctx, ctx->fcn->addr, is_bp, stack_off, ds->string)) {
 						continue;
 					}
 					RzCoreStackString *ss = RZ_NEW0(RzCoreStackString);
@@ -375,7 +431,10 @@ static void flush_cell_vector(BlockStackCtx *ctx, RzVector /*<StackByteCell>*/ *
 					ss->encoding = ds->encoding;
 					ss->string = rz_str_dup(ds->string);
 					ss->is_bp = is_bp;
-					rz_pvector_push(ctx->results, ss);
+					if (!ss->string || !rz_pvector_push(ctx->results, ss)) {
+						rz_core_stack_string_free(ss);
+						break;
+					}
 				}
 				rz_list_free(detected);
 			}
@@ -383,6 +442,7 @@ static void flush_cell_vector(BlockStackCtx *ctx, RzVector /*<StackByteCell>*/ *
 		}
 		i = run_end;
 	}
+	free(arr);
 }
 
 static void flush_block_stacks(BlockStackCtx *ctx) {
@@ -409,16 +469,29 @@ static ut32 resolve_store_width(const BlockStackCtx *ctx, const RzAnalysisOp *op
 static void process_reg_op(BlockStackCtx *ctx, const RzAnalysisOp *op, ut32 op_type) {
 	const RzAnalysisValue *dst = op->dst;
 	const RzAnalysisValue *src0 = op->src[0];
+	const RzAnalysisValue *src1 = op->src[1];
 	if (!dst || dst->type != RZ_ANALYSIS_VAL_REG || !dst->reg) {
 		return;
 	}
 
+	const bool is_three_op = src1 && src1->type != RZ_ANALYSIS_VAL_UNK;
+
 	if (reg_matches_alias(dst->reg, ctx->sp_reg)) {
-		if (src0 && src0->type == RZ_ANALYSIS_VAL_IMM) {
-			if (op_type == RZ_ANALYSIS_OP_TYPE_SUB) {
-				ctx->sp_delta -= (st64)src0->imm;
-			} else if (op_type == RZ_ANALYSIS_OP_TYPE_ADD) {
-				ctx->sp_delta += (st64)src0->imm;
+		ut64 sp_imm = 0;
+		bool has_sp_imm = false;
+		if (!is_three_op && src0 && src0->type == RZ_ANALYSIS_VAL_IMM) {
+			sp_imm = src0->imm;
+			has_sp_imm = true;
+		} else if (is_three_op && src0 && src0->type == RZ_ANALYSIS_VAL_REG && src0->reg &&
+			reg_matches_alias(src0->reg, ctx->sp_reg) && src1->type == RZ_ANALYSIS_VAL_IMM) {
+			sp_imm = src1->imm;
+			has_sp_imm = true;
+		}
+		if (has_sp_imm && sp_imm <= (ut64)ST64_MAX) {
+			if (op_type == RZ_ANALYSIS_OP_TYPE_SUB && !ST64_SUB_OVFCHK(ctx->sp_delta, (st64)sp_imm)) {
+				ctx->sp_delta -= (st64)sp_imm;
+			} else if (op_type == RZ_ANALYSIS_OP_TYPE_ADD && !ST64_ADD_OVFCHK(ctx->sp_delta, (st64)sp_imm)) {
+				ctx->sp_delta += (st64)sp_imm;
 			}
 		}
 		const_reg_clear(ctx, dst->reg);
@@ -431,6 +504,9 @@ static void process_reg_op(BlockStackCtx *ctx, const RzAnalysisOp *op, ut32 op_t
 	ut32 cur_len = 0;
 	ut32 rhs_len = 0;
 	ut64 cur_val = 0;
+	ut64 rhs_val = 0;
+	const RzAnalysisValue *lhs = is_three_op ? src0 : dst;
+	const RzAnalysisValue *rhs = is_three_op ? src1 : src0;
 
 	switch (op_type) {
 	case RZ_ANALYSIS_OP_TYPE_MOV:
@@ -447,25 +523,28 @@ static void process_reg_op(BlockStackCtx *ctx, const RzAnalysisOp *op, ut32 op_t
 		}
 		break;
 	case RZ_ANALYSIS_OP_TYPE_XOR:
-		if (src0 && src0->type == RZ_ANALYSIS_VAL_REG && src0->reg && reg_matches_alias(dst->reg, src0->reg)) {
+		if (lhs && lhs->type == RZ_ANALYSIS_VAL_REG && lhs->reg &&
+			rhs && rhs->type == RZ_ANALYSIS_VAL_REG && rhs->reg &&
+			reg_matches_alias(lhs->reg, rhs->reg)) {
 			memset(cur_bytes, 0, sizeof(cur_bytes));
 			const_reg_set_bytes(ctx, dst->reg, cur_bytes, dst_bytes);
-		} else if (const_reg_get_bytes(ctx, dst->reg, cur_bytes, &cur_len)) {
-			if (src0 && src0->type == RZ_ANALYSIS_VAL_IMM && cur_len <= STACK_STR_MAX_SCALAR) {
-				ut64 next = decode_scalar(cur_bytes, cur_len, ctx->big_endian) ^ src0->imm;
+		} else if (lhs && lhs->type == RZ_ANALYSIS_VAL_REG &&
+			const_reg_get_bytes(ctx, lhs->reg, cur_bytes, &cur_len)) {
+			if (rhs && rhs->type == RZ_ANALYSIS_VAL_IMM && cur_len <= STACK_STR_MAX_SCALAR) {
+				ut64 next = decode_scalar(cur_bytes, cur_len, ctx->big_endian) ^ rhs->imm;
 				const_reg_set_scalar(ctx, dst->reg, next);
-			} else if (src0 && src0->type == RZ_ANALYSIS_VAL_REG &&
-				const_reg_get_bytes(ctx, src0->reg, rhs_bytes, &rhs_len) && rhs_len == cur_len) {
+			} else if (rhs && rhs->type == RZ_ANALYSIS_VAL_REG &&
+				const_reg_get_bytes(ctx, rhs->reg, rhs_bytes, &rhs_len) && rhs_len == cur_len) {
 				for (ut32 k = 0; k < cur_len; k++) {
 					cur_bytes[k] ^= rhs_bytes[k];
 				}
-				const_reg_set_bytes(ctx, dst->reg, cur_bytes, cur_len);
-			} else if (src0 && src0->type == RZ_ANALYSIS_VAL_MEM &&
-				read_const_mem_operand(ctx, op, src0, cur_len, rhs_bytes)) {
+				const_reg_set_bytes(ctx, dst->reg, cur_bytes, RZ_MIN(dst_bytes, cur_len));
+			} else if (rhs && rhs->type == RZ_ANALYSIS_VAL_MEM &&
+				read_const_mem_operand(ctx, op, rhs, cur_len, rhs_bytes)) {
 				for (ut32 k = 0; k < cur_len; k++) {
 					cur_bytes[k] ^= rhs_bytes[k];
 				}
-				const_reg_set_bytes(ctx, dst->reg, cur_bytes, cur_len);
+				const_reg_set_bytes(ctx, dst->reg, cur_bytes, RZ_MIN(dst_bytes, cur_len));
 			} else {
 				const_reg_clear(ctx, dst->reg);
 			}
@@ -474,10 +553,20 @@ static void process_reg_op(BlockStackCtx *ctx, const RzAnalysisOp *op, ut32 op_t
 		}
 		break;
 	case RZ_ANALYSIS_OP_TYPE_SUB:
-		if (src0 && src0->type == RZ_ANALYSIS_VAL_REG && src0->reg && reg_matches_alias(dst->reg, src0->reg)) {
+		if (lhs && lhs->type == RZ_ANALYSIS_VAL_REG && lhs->reg &&
+			rhs && rhs->type == RZ_ANALYSIS_VAL_REG && rhs->reg &&
+			reg_matches_alias(lhs->reg, rhs->reg)) {
 			const_reg_set_scalar(ctx, dst->reg, 0);
-		} else if (src0 && src0->type == RZ_ANALYSIS_VAL_IMM && const_reg_get_scalar(ctx, dst->reg, &cur_val)) {
-			const_reg_set_scalar(ctx, dst->reg, cur_val - src0->imm);
+		} else if (lhs && lhs->type == RZ_ANALYSIS_VAL_REG &&
+			const_reg_get_scalar(ctx, lhs->reg, &cur_val)) {
+			if (rhs && rhs->type == RZ_ANALYSIS_VAL_IMM) {
+				const_reg_set_scalar(ctx, dst->reg, cur_val - rhs->imm);
+			} else if (rhs && rhs->type == RZ_ANALYSIS_VAL_REG &&
+				const_reg_get_scalar(ctx, rhs->reg, &rhs_val)) {
+				const_reg_set_scalar(ctx, dst->reg, cur_val - rhs_val);
+			} else {
+				const_reg_clear(ctx, dst->reg);
+			}
 		} else {
 			const_reg_clear(ctx, dst->reg);
 		}
@@ -485,16 +574,29 @@ static void process_reg_op(BlockStackCtx *ctx, const RzAnalysisOp *op, ut32 op_t
 	case RZ_ANALYSIS_OP_TYPE_ADD:
 	case RZ_ANALYSIS_OP_TYPE_OR:
 	case RZ_ANALYSIS_OP_TYPE_SHL:
-		if (src0 && src0->type == RZ_ANALYSIS_VAL_IMM && const_reg_get_scalar(ctx, dst->reg, &cur_val)) {
-			ut64 next = cur_val;
-			if (op_type == RZ_ANALYSIS_OP_TYPE_ADD) {
-				next = cur_val + src0->imm;
-			} else if (op_type == RZ_ANALYSIS_OP_TYPE_OR) {
-				next = cur_val | src0->imm;
-			} else {
-				next = cur_val << (src0->imm & 63);
+		if (lhs && lhs->type == RZ_ANALYSIS_VAL_REG &&
+			const_reg_get_scalar(ctx, lhs->reg, &cur_val)) {
+			bool has_rhs = false;
+			if (rhs && rhs->type == RZ_ANALYSIS_VAL_IMM) {
+				rhs_val = rhs->imm;
+				has_rhs = true;
+			} else if (rhs && rhs->type == RZ_ANALYSIS_VAL_REG &&
+				const_reg_get_scalar(ctx, rhs->reg, &rhs_val)) {
+				has_rhs = true;
 			}
-			const_reg_set_scalar(ctx, dst->reg, next);
+			if (has_rhs) {
+				ut64 next = cur_val;
+				if (op_type == RZ_ANALYSIS_OP_TYPE_ADD) {
+					next = cur_val + rhs_val;
+				} else if (op_type == RZ_ANALYSIS_OP_TYPE_OR) {
+					next = cur_val | rhs_val;
+				} else {
+					next = cur_val << (rhs_val & 63);
+				}
+				const_reg_set_scalar(ctx, dst->reg, next);
+			} else {
+				const_reg_clear(ctx, dst->reg);
+			}
 		} else {
 			const_reg_clear(ctx, dst->reg);
 		}
@@ -610,31 +712,68 @@ static void process_stack_op(BlockStackCtx *ctx, const RzAnalysisOp *op) {
 }
 
 static void scan_block_stack_strings(BlockStackCtx *ctx, RzAnalysisBlock *bb) {
-	if (!bb || !bb->size) {
+	if (!bb || !bb->size || rz_interrupt_is_breaked(ctx->core->intr)) {
 		return;
 	}
 	rz_vector_clear(&ctx->bp_cells);
 	rz_vector_clear(&ctx->sp_cells);
+	if (ctx->bp_cell_idx) {
+		ht_up_clear(ctx->bp_cell_idx);
+	}
+	if (ctx->sp_cell_idx) {
+		ht_up_clear(ctx->sp_cell_idx);
+	}
 	ctx->reg_count = 0;
 	ctx->sp_delta = 0;
 
-	ut64 addr = bb->addr;
-	const ut64 end = bb->addr + bb->size;
-	for (ut32 i = 0; i < STACK_STR_MAX_BLOCK_INSNS && addr < end; i++) {
-		RzAnalysisOp *op = rz_core_op_analysis(ctx->core, addr, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
-		if (!op || op->size < 1) {
-			rz_analysis_op_free(op);
-			break;
-		}
-		process_stack_op(ctx, op);
-		const ut64 step = (ut64)op->size;
-		rz_analysis_op_free(op);
-		if (UT64_ADD_OVFCHK(addr, step)) {
-			break;
-		}
-		addr += step;
+	ut64 read_sz = RZ_MIN(bb->size, (ut64)STACK_STR_MAX_BLOCK_BYTES);
+	if (UT64_ADD_OVFCHK(bb->addr, read_sz)) {
+		read_sz = UT64_MAX - bb->addr;
 	}
-	flush_block_stacks(ctx);
+	if (!read_sz) {
+		return;
+	}
+
+	ut8 stack_buf[STACK_STR_STACK_BUF_SIZE];
+	ut8 *heap_buf = NULL;
+	ut8 *buf = stack_buf;
+	if (read_sz <= sizeof(stack_buf)) {
+		memset(stack_buf, 0, (size_t)read_sz);
+	} else {
+		heap_buf = calloc(1, (size_t)read_sz);
+		if (!heap_buf) {
+			return;
+		}
+		buf = heap_buf;
+	}
+
+	int nr = rz_io_nread_at(ctx->core->io, bb->addr, buf, (size_t)read_sz);
+	if (nr > 0) {
+		const size_t buf_len = RZ_MIN((size_t)nr, (size_t)read_sz);
+		size_t off = 0;
+		for (ut32 i = 0; i < STACK_STR_MAX_BLOCK_INSNS && off < buf_len; i++) {
+			if ((i & 0x3fU) == 0 && rz_interrupt_is_breaked(ctx->core->intr)) {
+				break;
+			}
+			ut64 addr = bb->addr + (ut64)off;
+			RzAnalysisOp op = { 0 };
+			rz_analysis_op_init(&op);
+			int sz = rz_analysis_op(ctx->core->analysis, &op, addr, buf + off, (ut64)(buf_len - off),
+				RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			if (sz < 1 || op.size < 1 || (size_t)op.size > buf_len - off) {
+				rz_analysis_op_fini(&op);
+				break;
+			}
+			process_stack_op(ctx, &op);
+			const size_t step = (size_t)op.size;
+			rz_analysis_op_fini(&op);
+			off += step;
+		}
+		if (!rz_interrupt_is_breaked(ctx->core->intr)) {
+			flush_block_stacks(ctx);
+		}
+	}
+	free(heap_buf);
 }
 
 static void scan_function_stack_strings(BlockStackCtx *ctx, RzAnalysisFunction *fcn) {
@@ -644,6 +783,9 @@ static void scan_function_stack_strings(BlockStackCtx *ctx, RzAnalysisFunction *
 	ctx->fcn = fcn;
 	void **it;
 	rz_pvector_foreach (fcn->bbs, it) {
+		if (rz_interrupt_is_breaked(ctx->core->intr)) {
+			break;
+		}
 		RzAnalysisBlock *bb = (RzAnalysisBlock *)*it;
 		scan_block_stack_strings(ctx, bb);
 	}
@@ -701,7 +843,20 @@ RZ_API RZ_OWN RzPVector /*<RzCoreStackString *>*/ *rz_core_analysis_stack_string
 	};
 	rz_vector_init(&ctx.bp_cells, sizeof(StackByteCell), NULL, NULL);
 	rz_vector_init(&ctx.sp_cells, sizeof(StackByteCell), NULL, NULL);
+	ctx.bp_cell_idx = ht_up_new(NULL, NULL);
+	ctx.sp_cell_idx = ht_up_new(NULL, NULL);
+	ctx.seen_results = rz_set_s_new(HT_STR_DUP);
+	if (!ctx.bp_cell_idx || !ctx.sp_cell_idx || !ctx.seen_results) {
+		ht_up_free(ctx.bp_cell_idx);
+		ht_up_free(ctx.sp_cell_idx);
+		rz_set_s_free(ctx.seen_results);
+		rz_vector_fini(&ctx.bp_cells);
+		rz_vector_fini(&ctx.sp_cells);
+		rz_pvector_free(results);
+		return NULL;
+	}
 
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	if (fcn) {
 		scan_function_stack_strings(&ctx, fcn);
 	} else {
@@ -715,7 +870,11 @@ RZ_API RZ_OWN RzPVector /*<RzCoreStackString *>*/ *rz_core_analysis_stack_string
 			scan_function_stack_strings(&ctx, f);
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 
+	rz_set_s_free(ctx.seen_results);
+	ht_up_free(ctx.bp_cell_idx);
+	ht_up_free(ctx.sp_cell_idx);
 	rz_vector_fini(&ctx.bp_cells);
 	rz_vector_fini(&ctx.sp_cells);
 	return results;

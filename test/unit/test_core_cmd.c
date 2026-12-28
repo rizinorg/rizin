@@ -1068,6 +1068,63 @@ bool test_stack_strings_simd_and_inplace_xor(void) {
 	mu_end;
 }
 
+bool test_stack_strings_arm64_three_op(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RWX, SS_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x100");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, SS_IMG_BASE, 0x100);
+	rz_config_set_string(core->config, "asm.arch", "arm");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	// ARM64 3-operand ADD/SUB/EOR stack-string builder:
+	// sub  sp, sp, #0x20         (d10083ff)
+	// movz w0, #0x6261           (528c4c20) -> "ab"
+	// strh w0, [sp, #0x0]        (790003e0)
+	// add  w1, w0, #0x202        (11080801) -> "cd"
+	// strh w1, [sp, #0x2]        (790007e1)
+	// movz w2, #0x6867           (528d0ce2) -> "gh"
+	// sub  w3, w2, #0x202        (51080843) -> "ef"
+	// strh w3, [sp, #0x4]        (79000be3)
+	// strh w2, [sp, #0x6]        (79000fe2)
+	// eor  w4, w2, w2            (4a020044) -> 0
+	// strb w4, [sp, #0x8]        (390023e4)
+	// add  sp, sp, #0x20         (910083ff)
+	// ret                        (d65f03c0)
+	const ut8 code[] = {
+		0xff, 0x83, 0x00, 0xd1,
+		0x20, 0x4c, 0x8c, 0x52,
+		0xe0, 0x03, 0x00, 0x79,
+		0x01, 0x08, 0x08, 0x11,
+		0xe1, 0x07, 0x00, 0x79,
+		0xe2, 0x0c, 0x8d, 0x52,
+		0x43, 0x08, 0x08, 0x51,
+		0xe3, 0x0b, 0x00, 0x79,
+		0xe2, 0x0f, 0x00, 0x79,
+		0x44, 0x00, 0x02, 0x4a,
+		0xe4, 0x23, 0x00, 0x39,
+		0xff, 0x83, 0x00, 0x91,
+		0xc0, 0x03, 0x5f, 0xd6
+	};
+	mu_assert_true(rz_io_write_at(core->io, SS_IMG_BASE, code, sizeof(code)), "write arm64 code");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn_arm64", SS_IMG_BASE, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn_arm64");
+	rz_analysis_fcn(core->analysis, fcn, fcn->addr, sizeof(code), RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzPVector /*<RzCoreStackString *>*/ *items = rz_core_analysis_stack_strings(core, fcn);
+	mu_assert_notnull(items, "arm64 items");
+	mu_assert_true(stack_strings_contains(items, "abcdefgh", false, RZ_STRING_ENC_8BIT),
+		"recover ARM64 3-operand ADD/SUB/EOR SP-relative stack string");
+	mu_assert_eq(rz_pvector_len(items), 1, "single deduplicated ARM64 string");
+	const RzCoreStackString *ss = rz_pvector_at(items, 0);
+	mu_assert_eq(ss->stack_off, -0x20, "ARM64 3-operand sub sp, sp, #0x20 tracked sp_delta");
+	rz_pvector_free(items);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 #undef SS_IMG_BASE
 #undef SS_IMG_SIZE
 
@@ -1096,6 +1153,7 @@ int all_tests() {
 	mu_run_test(test_stack_strings_x86_64_and_wide);
 	mu_run_test(test_stack_strings_x86_32_push);
 	mu_run_test(test_stack_strings_simd_and_inplace_xor);
+	mu_run_test(test_stack_strings_arm64_three_op);
 	return tests_passed != tests_run;
 }
 
