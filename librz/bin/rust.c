@@ -86,16 +86,34 @@ static RZ_OWN char *scan_buf_for_rustc_version(const ut8 *buf, size_t len) {
 	return NULL;
 }
 
-static RZ_OWN char *scan_section_for_rustc_commit(RzBinFile *bf, const RzBinSection *sec) {
-	if (!sec || sec->size < 7 + RUST_COMMIT_HASH_LEN + 1 || sec->size > RUST_MAX_RODATA_SCAN_SIZE) {
+static bool rust_section_buf_range(RZ_NONNULL const RzBinFile *bf, RZ_NONNULL const RzBinSection *sec,
+	ut64 buf_size, RZ_NONNULL RZ_OUT ut64 *out_off, RZ_NONNULL RZ_OUT ut64 *out_len) {
+	ut64 loadaddr = bf->o ? bf->o->opts.loadaddr : 0;
+	if (buf_size == UT64_MAX || sec->paddr < loadaddr) {
+		return false;
+	}
+	ut64 buf_off = sec->paddr - loadaddr;
+	if (buf_off >= buf_size) {
+		return false;
+	}
+	*out_off = buf_off;
+	*out_len = RZ_MIN(sec->size, buf_size - buf_off);
+	return true;
+}
+
+static RZ_OWN char *scan_section_for_rustc_commit(RzBinFile *bf, const RzBinSection *sec, ut64 buf_size) {
+	ut64 cur = 0;
+	ut64 avail_sec = 0;
+	if (!sec || sec->size > RUST_MAX_RODATA_SCAN_SIZE ||
+		!rust_section_buf_range(bf, sec, buf_size, &cur, &avail_sec) ||
+		avail_sec < 7 + RUST_COMMIT_HASH_LEN + 1) {
 		return NULL;
 	}
 	ut8 *buf = malloc(RUST_SCAN_CHUNK_SZ);
 	if (!buf) {
 		return NULL;
 	}
-	ut64 cur = sec->paddr;
-	ut64 end = sec->paddr + sec->size;
+	ut64 end = cur + avail_sec;
 	char *result = NULL;
 	while (cur < end && !result) {
 		size_t to_read = (size_t)RZ_MIN(end - cur, (ut64)RUST_SCAN_CHUNK_SZ);
@@ -141,6 +159,11 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 		return NULL;
 	}
 
+	ut64 buf_size = rz_buf_size(bf->buf);
+	if (!buf_size || buf_size == UT64_MAX) {
+		return NULL;
+	}
+
 	RzPVector *sections = rz_bin_object_get_sections(bf->o);
 	if (!sections) {
 		return NULL;
@@ -160,13 +183,17 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 			has_auditable = true;
 		}
 		if (!compiler && RZ_STR_EQ(sec->name, ".comment") && sec->size > 0 && sec->size <= RUST_MAX_COMMENT_SIZE) {
-			ut8 *buf = malloc((size_t)sec->size);
-			if (buf) {
-				st64 nr = rz_buf_read_at(bf->buf, sec->paddr, buf, (size_t)sec->size);
-				if (nr > 0) {
-					compiler = scan_buf_for_rustc_version(buf, (size_t)nr);
+			ut64 buf_off = 0;
+			ut64 read_sz = 0;
+			if (rust_section_buf_range(bf, sec, buf_size, &buf_off, &read_sz) && read_sz > 0) {
+				ut8 *buf = malloc((size_t)read_sz);
+				if (buf) {
+					st64 nr = rz_buf_read_at(bf->buf, buf_off, buf, (size_t)read_sz);
+					if (nr > 0) {
+						compiler = scan_buf_for_rustc_version(buf, (size_t)nr);
+					}
+					free(buf);
 				}
-				free(buf);
 			}
 		}
 	}
@@ -178,7 +205,7 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 			if (!sec || sec->is_segment || !is_rust_rodata_section_name(sec->name)) {
 				continue;
 			}
-			compiler = scan_section_for_rustc_commit(bf, sec);
+			compiler = scan_section_for_rustc_commit(bf, sec, buf_size);
 			if (compiler) {
 				break;
 			}
@@ -265,11 +292,15 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_rust_parse_auditable_json
  */
 RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(RZ_NONNULL RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->buf, NULL);
+	ut64 buf_size = rz_buf_size(bf->buf);
+	if (!buf_size || buf_size == UT64_MAX) {
+		return NULL;
+	}
 	RzPVector *sections = rz_bin_object_get_sections(bf->o);
 	if (!sections) {
 		return NULL;
 	}
-	ut64 paddr = UT64_MAX;
+	ut64 buf_off = UT64_MAX;
 	ut64 raw_sz = 0;
 	void **it;
 	rz_pvector_foreach (sections, it) {
@@ -278,13 +309,17 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(
 			continue;
 		}
 		if (sec->size > 0 && sec->size <= RUST_AUDITABLE_MAX_RAW_SIZE) {
-			paddr = sec->paddr;
-			raw_sz = sec->vsize > 0 ? RZ_MIN(sec->size, sec->vsize) : sec->size;
-			break;
+			ut64 sec_off = 0;
+			ut64 avail = 0;
+			if (rust_section_buf_range(bf, sec, buf_size, &sec_off, &avail) && avail >= 2) {
+				buf_off = sec_off;
+				raw_sz = sec->vsize > 0 ? RZ_MIN(avail, sec->vsize) : avail;
+				break;
+			}
 		}
 	}
 	rz_pvector_free(sections);
-	if (paddr == UT64_MAX || raw_sz < 2) {
+	if (buf_off == UT64_MAX || raw_sz < 2) {
 		return NULL;
 	}
 
@@ -292,7 +327,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(
 	if (!compressed) {
 		return NULL;
 	}
-	st64 nr = rz_buf_read_at(bf->buf, paddr, compressed, (size_t)raw_sz);
+	st64 nr = rz_buf_read_at(bf->buf, buf_off, compressed, (size_t)raw_sz);
 	if (nr < 2) {
 		free(compressed);
 		return NULL;

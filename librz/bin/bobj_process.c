@@ -240,6 +240,20 @@ RZ_IPI void rz_bin_info_auto_resolve_fields(RzBinObject *o) {
 	}
 }
 
+static bool bin_object_has_cpp_lib(RZ_NONNULL const RzBinObject *o) {
+	if (!o->libs) {
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (o->libs, it) {
+		const char *lib = *it;
+		if (lib && (strstr(lib, "stdc++") || strstr(lib, "c++") || strstr(lib, "msvcp"))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /**
  * \brief      Initialize the data of the given RzBinObject using the defined RzBinPlugin
  *
@@ -277,11 +291,31 @@ RZ_IPI bool rz_bin_object_process_plugin_data(RZ_NONNULL RzBinFile *bf, RZ_NONNU
 				free(o->info->compiler);
 				o->info->compiler = go_compiler;
 			}
-		} else {
+		}
+	}
+
+	// or based on the fetched data in the RzBinFile
+	if (RZ_BIN_LANGUAGE_MASK(o->lang) == RZ_BIN_LANGUAGE_UNKNOWN) {
+		o->lang = rz_bin_language_detect(bf);
+	}
+
+	// Detect rustc version/commit without overriding explicit non-C languages
+	// or C++ binaries linking standard C++ runtimes.
+	if (o->info) {
+		RzBinLanguage cur_lang = RZ_BIN_LANGUAGE_MASK(o->lang);
+		bool explicit_other = (cur_lang != RZ_BIN_LANGUAGE_UNKNOWN &&
+					      cur_lang != RZ_BIN_LANGUAGE_C &&
+					      cur_lang != RZ_BIN_LANGUAGE_RUST) ||
+			(RZ_STR_ISNOTEMPTY(o->info->lang) &&
+				!RZ_STR_EQ(o->info->lang, "c") &&
+				!RZ_STR_EQ(o->info->lang, "rust"));
+		if (!explicit_other && (cur_lang == RZ_BIN_LANGUAGE_RUST || !bin_object_has_cpp_lib(o))) {
 			char *rust_compiler = rz_bin_file_rust_compiler(bf);
 			if (rust_compiler) {
-				o->info->lang = "rust";
-				o->lang = RZ_BIN_LANGUAGE_RUST;
+				if (cur_lang != RZ_BIN_LANGUAGE_RUST) {
+					o->info->lang = "rust";
+					o->lang = RZ_BIN_LANGUAGE_RUST;
+				}
 				if (RZ_STR_ISNOTEMPTY(o->info->compiler) && !strstr(o->info->compiler, "rustc")) {
 					char *merge = rz_str_newf("%s %s", rust_compiler, o->info->compiler);
 					free(o->info->compiler);
@@ -295,11 +329,6 @@ RZ_IPI bool rz_bin_object_process_plugin_data(RZ_NONNULL RzBinFile *bf, RZ_NONNU
 				}
 			}
 		}
-	}
-
-	// or based on the fetched data in the RzBinFile
-	if (RZ_BIN_LANGUAGE_MASK(o->lang) == RZ_BIN_LANGUAGE_UNKNOWN) {
-		o->lang = rz_bin_language_detect(bf);
 	}
 	// Process strings after the language was set,
 	// because some languages imply a specific encoding.
