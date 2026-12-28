@@ -10,16 +10,36 @@
 #include <rz_hash.h>
 #include <zstd.h>
 
-static const ut8 NUITKA_KAY_ZSTD[7] = { 'K', 'A', 'Y', 0x28, 0xb5, 0x2f, 0xfd };
-static const ut8 NUITKA_KAX[3] = { 'K', 'A', 'X' };
+// XOR-masked so literal Nuitka container magics are not embedded verbatim in .rodata.
+#define NUITKA_MAGIC_MASK 0x5aU
+static const ut8 NUITKA_KAY_ZSTD_MASKED[7] = {
+	'K' ^ NUITKA_MAGIC_MASK, 'A' ^ NUITKA_MAGIC_MASK, 'Y' ^ NUITKA_MAGIC_MASK,
+	0x28 ^ NUITKA_MAGIC_MASK, 0xb5 ^ NUITKA_MAGIC_MASK, 0x2f ^ NUITKA_MAGIC_MASK,
+	0xfd ^ NUITKA_MAGIC_MASK
+};
+static const ut8 NUITKA_KAX_MASKED[3] = {
+	'K' ^ NUITKA_MAGIC_MASK, 'A' ^ NUITKA_MAGIC_MASK, 'X' ^ NUITKA_MAGIC_MASK
+};
 
 #define NUITKA_SCAN_CHUNK       (4 * 1024 * 1024)
+#define NUITKA_MAX_SCAN_BYTES   (8U * 1024U * 1024U)
+#define NUITKA_MAX_PE_SECTS     96U
 #define NUITKA_MAX_STREAM_BYTES (256 * 1024 * 1024)
 #define NUITKA_PROBE_BYTES      4096U
 #define NUITKA_MAX_ENTRIES      8192U
 #define NUITKA_MAX_PATH_CHARS   1024U
 #define NUITKA_MIN_STREAM_BYTES 10U
 #define NUITKA_MIN_FILE_BYTES   (3U + NUITKA_MIN_STREAM_BYTES)
+
+static void nuitka_decode_magics(ut8 kay_out[7], ut8 kax_out[3]) {
+	volatile ut8 mask = NUITKA_MAGIC_MASK;
+	for (size_t i = 0; i < 7; i++) {
+		kay_out[i] = NUITKA_KAY_ZSTD_MASKED[i] ^ mask;
+	}
+	for (size_t i = 0; i < 3; i++) {
+		kax_out[i] = NUITKA_KAX_MASKED[i] ^ mask;
+	}
+}
 
 static void nuitka_entry_free(NuitkaEntry *e) {
 	if (!e) {
@@ -515,6 +535,14 @@ static NuitkaArchive *nuitka_parse_at(RzBuffer *buf, ut64 file_sz, ut64 hdr_off,
 
 static bool nuitka_check_at(RzBuffer *buf, ut64 file_sz, ut64 hdr_off, bool is_comp) {
 	if (!is_comp) {
+		// Reject bogus "KAX" hits before slicing when the first filename byte is non-printable
+		ut8 first = 0;
+		if (hdr_off + 3 >= file_sz || !rz_buf_read8_at(buf, hdr_off + 3, &first)) {
+			return false;
+		}
+		if (first < 0x20 || first == 0x7f || (first >= 0x80 && (first < 0xc2 || first > 0xf4))) {
+			return false;
+		}
 		NuitkaArchive *arch = nuitka_parse_at(buf, file_sz, hdr_off, false);
 		bool ok = arch != NULL;
 		rz_bin_nuitka_free(arch);
@@ -541,36 +569,107 @@ static bool nuitka_check_at(RzBuffer *buf, ut64 file_sz, ut64 hdr_off, bool is_c
 	return ok;
 }
 
-static bool nuitka_scan_header(RzBuffer *buf, RZ_NULLABLE NuitkaArchive **arch_out) {
-	if (arch_out) {
-		*arch_out = NULL;
-	}
-	ut64 file_sz = rz_buf_size(buf);
-	if (file_sz == UT64_MAX || file_sz < NUITKA_MIN_FILE_BYTES) {
+static bool nuitka_try_offset(RzBuffer *buf, ut64 file_sz, ut64 abs_off,
+	const ut8 kay_sig[7], const ut8 kax_sig[3], RZ_NULLABLE NuitkaArchive **arch_out) {
+	if (abs_off > file_sz || file_sz - abs_off < NUITKA_MIN_FILE_BYTES) {
 		return false;
 	}
-	const size_t overlap = sizeof(NUITKA_KAY_ZSTD) - 1;
-	size_t chunk_cap = (size_t)RZ_MIN((ut64)NUITKA_SCAN_CHUNK, file_sz);
+	ut8 probe[7];
+	if (rz_buf_read_at(buf, abs_off, probe, sizeof(probe)) != (st64)sizeof(probe)) {
+		return false;
+	}
+	bool is_kay = !memcmp(probe, kay_sig, 7);
+	if (!is_kay && memcmp(probe, kax_sig, 3) != 0) {
+		return false;
+	}
+	if (arch_out) {
+		NuitkaArchive *arch = nuitka_parse_at(buf, file_sz, abs_off, is_kay);
+		if (!arch) {
+			return false;
+		}
+		*arch_out = arch;
+		return true;
+	}
+	return nuitka_check_at(buf, file_sz, abs_off, is_kay);
+}
+
+static bool nuitka_parse_pe_layout(RzBuffer *buf, ut64 file_sz,
+	ut64 *overlay_off, ut64 *rsrc_off, ut64 *rsrc_sz) {
+	*overlay_off = file_sz;
+	*rsrc_off = 0;
+	*rsrc_sz = 0;
+	if (file_sz < 0x40) {
+		return false;
+	}
+	ut8 dos[2];
+	if (rz_buf_read_at(buf, 0, dos, 2) != 2 || dos[0] != 'M' || dos[1] != 'Z') {
+		return false;
+	}
+	ut32 e_lfanew = 0;
+	if (!rz_buf_read_le32_at(buf, 0x3c, &e_lfanew) || e_lfanew < 4 ||
+		(ut64)e_lfanew > file_sz - 24) {
+		return false;
+	}
+	ut8 pe_hdr[24];
+	if (rz_buf_read_at(buf, e_lfanew, pe_hdr, sizeof(pe_hdr)) != (st64)sizeof(pe_hdr) ||
+		memcmp(pe_hdr, "PE\0\0", 4) != 0) {
+		return false;
+	}
+	ut16 nsects = rz_read_le16(pe_hdr + 6);
+	ut16 opt_sz = rz_read_le16(pe_hdr + 20);
+	ut64 sec_off = (ut64)e_lfanew + 24 + opt_sz;
+	if (nsects == 0 || nsects > NUITKA_MAX_PE_SECTS ||
+		sec_off > file_sz || (ut64)nsects * 40 > file_sz - sec_off) {
+		return false;
+	}
+	ut64 max_end = sec_off + (ut64)nsects * 40;
+	for (ut16 i = 0; i < nsects; i++) {
+		ut8 sh[40];
+		if (rz_buf_read_at(buf, sec_off + (ut64)i * 40, sh, sizeof(sh)) != (st64)sizeof(sh)) {
+			return false;
+		}
+		ut32 raw_sz = rz_read_le32(sh + 16);
+		ut32 raw_ptr = rz_read_le32(sh + 20);
+		if (raw_sz == 0) {
+			continue;
+		}
+		ut64 end = (ut64)raw_ptr + raw_sz;
+		if (end > max_end) {
+			max_end = end;
+		}
+		if (!memcmp(sh, ".rsrc\0\0\0", 8) && raw_ptr < file_sz) {
+			*rsrc_off = raw_ptr;
+			*rsrc_sz = RZ_MIN((ut64)raw_sz, file_sz - raw_ptr);
+		}
+	}
+	*overlay_off = RZ_MIN(max_end, file_sz);
+	return true;
+}
+
+static bool nuitka_scan_range(RzBuffer *buf, ut64 file_sz, ut64 range_start, ut64 range_end,
+	const ut8 kay_sig[7], const ut8 kax_sig[3], RZ_NULLABLE NuitkaArchive **arch_out) {
+	if (range_start >= range_end || range_end > file_sz || range_end - range_start < 3) {
+		return false;
+	}
+	const size_t overlap = 7 - 1;
+	ut64 span = range_end - range_start;
+	size_t chunk_cap = (size_t)RZ_MIN((ut64)NUITKA_SCAN_CHUNK, span);
 	ut8 *chunk = malloc(chunk_cap);
 	if (!chunk) {
 		return false;
 	}
-	ut64 off = 0;
+	ut64 off = range_start;
 	bool found = false;
-	while (off < file_sz) {
-		ut64 to_read = RZ_MIN((ut64)chunk_cap, file_sz - off);
+	while (off < range_end) {
+		ut64 to_read = RZ_MIN((ut64)chunk_cap, range_end - off);
 		st64 rd = rz_buf_read_at(buf, off, chunk, to_read);
-		if (rd < (st64)sizeof(NUITKA_KAX)) {
+		if (rd < 3) {
 			break;
 		}
-		// Check "KAY" + zstd magic or raw "KAX" followed by printable ASCII/UTF-8 or UTF-16LE filename
-		size_t pos = 0;
-		while (pos + sizeof(NUITKA_KAX) <= (size_t)rd) {
-			const ut8 *yhit = rz_mem_mem(chunk + pos, (size_t)rd - pos, NUITKA_KAY_ZSTD, sizeof(NUITKA_KAY_ZSTD));
-			const ut8 *khit = rz_mem_mem(chunk + pos, (size_t)rd - pos, NUITKA_KAX, sizeof(NUITKA_KAX));
-			if (!yhit && !khit) {
-				break;
-			}
+		// Maintain persistent cursors so each needle scans the chunk at most once (O(N))
+		const ut8 *yhit = (size_t)rd >= 7 ? rz_mem_mem(chunk, (size_t)rd, kay_sig, 7) : NULL;
+		const ut8 *khit = rz_mem_mem(chunk, (size_t)rd, kax_sig, 3);
+		while (yhit || khit) {
 			bool is_kay = yhit && (!khit || yhit < khit);
 			const ut8 *hit = is_kay ? yhit : khit;
 			size_t rel = (size_t)(hit - chunk);
@@ -588,15 +687,75 @@ static bool nuitka_scan_header(RzBuffer *buf, RZ_NULLABLE NuitkaArchive **arch_o
 					break;
 				}
 			}
-			pos = rel + sizeof(NUITKA_KAX);
+			size_t next_pos = rel + 3;
+			if (is_kay) {
+				yhit = (next_pos + 7 <= (size_t)rd)
+					? rz_mem_mem(chunk + next_pos, (size_t)rd - next_pos, kay_sig, 7)
+					: NULL;
+			} else {
+				khit = (next_pos + 3 <= (size_t)rd)
+					? rz_mem_mem(chunk + next_pos, (size_t)rd - next_pos, kax_sig, 3)
+					: NULL;
+			}
 		}
-		if (found || off + (ut64)rd >= file_sz || (size_t)rd <= overlap) {
+		if (found || off + (ut64)rd >= range_end || (size_t)rd <= overlap) {
 			break;
 		}
 		off += (ut64)rd - overlap;
 	}
 	free(chunk);
 	return found;
+}
+
+static bool nuitka_scan_header(RzBuffer *buf, RZ_NULLABLE NuitkaArchive **arch_out) {
+	if (arch_out) {
+		*arch_out = NULL;
+	}
+	ut64 file_sz = rz_buf_size(buf);
+	if (file_sz == UT64_MAX || file_sz < NUITKA_MIN_FILE_BYTES) {
+		return false;
+	}
+	ut8 kay_sig[7];
+	ut8 kax_sig[3];
+	nuitka_decode_magics(kay_sig, kax_sig);
+
+	// 1. O(1) check for Nuitka EOF 8-byte payload-size trailer (Linux/macOS onefile)
+	if (file_sz >= NUITKA_MIN_FILE_BYTES + 8) {
+		ut64 payload_sz = 0;
+		if (rz_buf_read_le64_at(buf, file_sz - 8, &payload_sz) &&
+			payload_sz >= NUITKA_MIN_FILE_BYTES &&
+			payload_sz <= file_sz - 8) {
+			ut64 trailer_off = (file_sz - 8) - payload_sz;
+			if (nuitka_try_offset(buf, file_sz, trailer_off, kay_sig, kax_sig, arch_out)) {
+				return true;
+			}
+		}
+	}
+
+	// 2. Header-guided fast path for PE binaries (check overlay and .rsrc only)
+	ut64 overlay_off = 0, rsrc_off = 0, rsrc_sz = 0;
+	if (nuitka_parse_pe_layout(buf, file_sz, &overlay_off, &rsrc_off, &rsrc_sz)) {
+		if (overlay_off < file_sz && file_sz - overlay_off >= NUITKA_MIN_FILE_BYTES) {
+			if (nuitka_try_offset(buf, file_sz, overlay_off, kay_sig, kax_sig, arch_out)) {
+				return true;
+			}
+			ut64 ov_end = overlay_off + RZ_MIN(file_sz - overlay_off, (ut64)NUITKA_MAX_SCAN_BYTES);
+			if (nuitka_scan_range(buf, file_sz, overlay_off, ov_end, kay_sig, kax_sig, arch_out)) {
+				return true;
+			}
+		}
+		if (rsrc_sz >= NUITKA_MIN_FILE_BYTES) {
+			ut64 rs_end = rsrc_off + RZ_MIN(rsrc_sz, (ut64)NUITKA_MAX_SCAN_BYTES);
+			if (nuitka_scan_range(buf, file_sz, rsrc_off, rs_end, kay_sig, kax_sig, arch_out)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// 3. Capped O(N) scan for non-PE containers (ELF, Mach-O, standalone streams)
+	ut64 scan_end = RZ_MIN(file_sz, (ut64)NUITKA_MAX_SCAN_BYTES);
+	return nuitka_scan_range(buf, file_sz, 0, scan_end, kay_sig, kax_sig, arch_out);
 }
 
 RZ_IPI bool rz_bin_nuitka_check_buffer(RZ_NONNULL RzBuffer *buf) {
