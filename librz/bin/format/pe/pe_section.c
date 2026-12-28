@@ -565,7 +565,7 @@ static void pe_apply_memdump_sections(RZ_NONNULL const PeObj *bin, RZ_NONNULL st
 	for (int i = 0; !sections[i].last; i++) {
 		ut64 vaddr = sections[i].vaddr;
 		ut64 vsize = sections[i].vsize;
-		if (!sections[i + 1].last && sections[i + 1].vaddr > vaddr && vaddr + vsize > sections[i + 1].vaddr) {
+		if (!sections[i + 1].last && sections[i + 1].vaddr > vaddr && vsize > sections[i + 1].vaddr - vaddr) {
 			vsize = sections[i + 1].vaddr - vaddr;
 		}
 		sections[i].vsize = vsize;
