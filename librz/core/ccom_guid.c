@@ -318,6 +318,7 @@ RZ_API RZ_OWN RzPVector /*<RzCoreComGuidHit *>*/ *rz_core_com_guid_scan(RZ_NONNU
 }
 
 #define COM_VCALL_MAX_SCAN_SIZE     (1024 * 1024)
+#define COM_VCALL_STACK_BUF_SIZE    4096U
 #define COM_VCALL_UNANALYZED_WINDOW 512
 
 typedef struct {
@@ -637,10 +638,90 @@ static bool com_is_vcall_base_reg(RZ_NULLABLE const char *reg) {
 		rz_str_casecmp(reg, "rbp") == 0 || rz_str_casecmp(reg, "ebp") == 0);
 }
 
+typedef struct {
+	ut64 from;
+	const ComInterfaceSpec *spec; ///< NULL for unrecognized IID_* boundary xref
+	RzCoreComIfaceHit *hit; ///< borrowed from `out` (NULL when spec == NULL)
+} ComXrefEvent;
+
+typedef struct {
+	RzAnalysisFunction *fcn;
+	RzVector /*<ComXrefEvent>*/ xrefs;
+} ComFcnXrefGroup;
+
+static void com_fcn_xref_group_free(void *ptr) {
+	ComFcnXrefGroup *g = ptr;
+	if (!g) {
+		return;
+	}
+	rz_vector_fini(&g->xrefs);
+	free(g);
+}
+
+static int cmp_com_xref_event(const void *a, const void *b) {
+	const ComXrefEvent *ea = a;
+	const ComXrefEvent *eb = b;
+	if (ea->from < eb->from) {
+		return -1;
+	}
+	if (ea->from > eb->from) {
+		return 1;
+	}
+	if (ea->spec && !eb->spec) {
+		return -1;
+	}
+	if (!ea->spec && eb->spec) {
+		return 1;
+	}
+	return 0;
+}
+
+static RzPVector /*<const char *>*/ *com_slots_cached(RzPVector /*<const char *>*/ **slots_cache, const ComInterfaceSpec *spec) {
+	if (!spec) {
+		return NULL;
+	}
+	size_t idx = (size_t)(spec - com_interfaces);
+	if (idx >= RZ_ARRAY_SIZE(com_interfaces)) {
+		return NULL;
+	}
+	if (!slots_cache[idx]) {
+		slots_cache[idx] = rz_pvector_new(NULL);
+		if (slots_cache[idx]) {
+			com_interface_collect_slots(spec, slots_cache[idx], 0);
+		}
+	}
+	return slots_cache[idx];
+}
+
+static bool com_annotate_vcall_op(RzCore *core, ut64 cur, const RzAnalysisOp *op,
+	const ComInterfaceSpec *spec, RzPVector /*<const char *>*/ *slots, ut64 ptr_sz) {
+	if (!spec || !slots) {
+		return false;
+	}
+	if ((op->type == RZ_ANALYSIS_OP_TYPE_UCALL || op->type == RZ_ANALYSIS_OP_TYPE_ICALL ||
+		    op->type == RZ_ANALYSIS_OP_TYPE_IRCALL) &&
+		com_is_vcall_base_reg(op->reg) &&
+		op->disp != UT64_MAX && (op->disp % ptr_sz) == 0) {
+		const size_t nslots = rz_pvector_len(slots);
+		const size_t min_idx = RZ_STR_EQ(spec->name, "IUnknown") ? 0 : 3;
+		ut64 idx = op->disp / ptr_sz;
+		if (idx >= min_idx && idx < nslots) {
+			const char *mname = rz_pvector_at(slots, (size_t)idx);
+			char *cmt = rz_str_newf("COM vcall: %s::%s (+0x%" PFMT64x ")", spec->name, mname, op->disp);
+			if (cmt) {
+				rz_core_meta_comment_add(core, cmt, cur);
+				free(cmt);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 static ut32 com_scan_vcall_range(RzCore *core, ut64 start_addr, ut64 max_size, ut64 after_addr,
 	const ComInterfaceSpec *spec, RzPVector /*<const char *>*/ *slots,
 	ut64 ptr_sz, RzSetU *all_iid_xrefs, bool stop_on_ret) {
-	if (!core || !core->io || !core->analysis || !max_size) {
+	if (!core || !core->io || !core->analysis || !max_size || !slots || rz_interrupt_is_breaked(core->intr)) {
 		return 0;
 	}
 	if (max_size > COM_VCALL_MAX_SCAN_SIZE) {
@@ -653,18 +734,28 @@ static ut32 com_scan_vcall_range(RzCore *core, ut64 start_addr, ut64 max_size, u
 		return 0;
 	}
 	const size_t scan_len = (size_t)max_size;
-	ut8 *buf = calloc(1, scan_len);
-	if (!buf) {
-		return 0;
+	ut8 stack_buf[COM_VCALL_STACK_BUF_SIZE];
+	ut8 *heap_buf = NULL;
+	ut8 *buf = stack_buf;
+	if (scan_len <= sizeof(stack_buf)) {
+		memset(stack_buf, 0, scan_len);
+	} else {
+		heap_buf = calloc(1, scan_len);
+		if (!heap_buf) {
+			return 0;
+		}
+		buf = heap_buf;
 	}
 	ut32 annotated = 0;
-	const size_t nslots = rz_pvector_len(slots);
-	const size_t min_idx = RZ_STR_EQ(spec->name, "IUnknown") ? 0 : 3;
 	int nread = rz_io_nread_at(core->io, start_addr, buf, scan_len);
 	if (nread > 0) {
 		const size_t read_len = RZ_MIN((size_t)nread, scan_len);
 		size_t off = 0;
+		ut32 insn_i = 0;
 		while (off < read_len) {
+			if ((insn_i++ & 0x3fU) == 0 && rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			ut64 cur = start_addr + (ut64)off;
 			if (cur > after_addr && all_iid_xrefs && rz_set_u_contains(all_iid_xrefs, cur)) {
 				break;
@@ -681,110 +772,152 @@ static ut32 com_scan_vcall_range(RzCore *core, ut64 start_addr, ut64 max_size, u
 					rz_analysis_op_fini(&op);
 					break;
 				}
-				if ((op.type == RZ_ANALYSIS_OP_TYPE_UCALL || op.type == RZ_ANALYSIS_OP_TYPE_ICALL ||
-					    op.type == RZ_ANALYSIS_OP_TYPE_IRCALL) &&
-					com_is_vcall_base_reg(op.reg) &&
-					op.disp != UT64_MAX && (op.disp % ptr_sz) == 0) {
-					ut64 idx = op.disp / ptr_sz;
-					if (idx >= min_idx && idx < nslots) {
-						const char *mname = rz_pvector_at(slots, (size_t)idx);
-						char *cmt = rz_str_newf("COM vcall: %s::%s (+0x%" PFMT64x ")", spec->name, mname, op.disp);
-						if (cmt) {
-							rz_meta_set_string(core->analysis, RZ_META_TYPE_COMMENT, cur, cmt);
-							free(cmt);
-							annotated++;
-						}
-					}
+				if (com_annotate_vcall_op(core, cur, &op, spec, slots, ptr_sz)) {
+					annotated++;
 				}
 			}
 			rz_analysis_op_fini(&op);
 			off += (size_t)sz;
 		}
 	}
-	free(buf);
+	free(heap_buf);
 	return annotated;
 }
 
-static ut32 com_annotate_vcalls_from_guid(RzCore *core, ut64 guid_vaddr, const ComInterfaceSpec *spec, RzSetU *all_iid_xrefs) {
-	if (!core || !core->analysis || !core->io || !spec || guid_vaddr == UT64_MAX) {
-		return 0;
+static void com_scan_fcn_bb_once(RzCore *core, RzAnalysisBlock *bb, const ComXrefEvent *xrefs, size_t nxrefs,
+	RzPVector /*<const char *>*/ **slots_cache, ut64 ptr_sz) {
+	if (!bb || !bb->size || !nxrefs || rz_interrupt_is_breaked(core->intr)) {
+		return;
 	}
-	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, guid_vaddr);
-	if (!xrefs || rz_list_empty(xrefs)) {
-		rz_list_free(xrefs);
-		return 0;
+	ut64 bb_end = UT64_ADD_OVFCHK(bb->addr, bb->size) ? UT64_MAX : (bb->addr + bb->size);
+	if (bb_end <= xrefs[0].from) {
+		return;
 	}
-	RzPVector *slots = rz_pvector_new(NULL);
-	if (!slots) {
-		rz_list_free(xrefs);
-		return 0;
+	ut64 scan_start = RZ_MAX(bb->addr, xrefs[0].from);
+	if (scan_start >= bb_end) {
+		return;
 	}
-	com_interface_collect_slots(spec, slots, 0);
-	const ut64 ptr_sz = rz_analysis_get_bits(core->analysis) == 32 ? 4 : 8;
-	RzSetU *visited_starts = rz_set_u_new();
-	if (!visited_starts) {
-		rz_pvector_free(slots);
-		rz_list_free(xrefs);
-		return 0;
-	}
-	ut32 annotated = 0;
 
-	RzListIter *it;
-	RzAnalysisXRef *xref;
-	rz_list_foreach (xrefs, it, xref) {
-		if (xref->from == UT64_MAX || rz_set_u_contains(visited_starts, xref->from)) {
-			continue;
+	// Find active xref at scan_start using binary search
+	size_t lo = 0;
+	size_t hi = nxrefs;
+	while (lo + 1 < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		if (xrefs[mid].from <= scan_start) {
+			lo = mid;
+		} else {
+			hi = mid;
 		}
-		rz_set_u_add(visited_starts, xref->from);
-		RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, xref->from, 0);
-		if (!fcn) {
-			annotated += com_scan_vcall_range(core, xref->from, COM_VCALL_UNANALYZED_WINDOW, xref->from, spec, slots, ptr_sz, all_iid_xrefs, true);
-			continue;
+	}
+	size_t xi = lo;
+	if (!xrefs[xi].spec && (xi + 1 >= nxrefs || xrefs[xi + 1].from >= bb_end)) {
+		return;
+	}
+
+	ut64 max_size = bb_end - scan_start;
+	if (max_size > COM_VCALL_MAX_SCAN_SIZE) {
+		max_size = COM_VCALL_MAX_SCAN_SIZE;
+	}
+	if (UT64_ADD_OVFCHK(scan_start, max_size)) {
+		max_size = UT64_MAX - scan_start;
+	}
+	if (!max_size) {
+		return;
+	}
+	const size_t scan_len = (size_t)max_size;
+	ut8 stack_buf[COM_VCALL_STACK_BUF_SIZE];
+	ut8 *heap_buf = NULL;
+	ut8 *buf = stack_buf;
+	if (scan_len <= sizeof(stack_buf)) {
+		memset(stack_buf, 0, scan_len);
+	} else {
+		heap_buf = calloc(1, scan_len);
+		if (!heap_buf) {
+			return;
 		}
-		// Find earliest subsequent IID xref inside this function to bound vcall attribution
-		ut64 stop_addr = UT64_MAX;
-		void **bbit;
-		if (all_iid_xrefs) {
-			RzIterator sit = { 0 };
-			if (rz_set_u_as_iter(all_iid_xrefs, &sit)) {
-				const ut64 *cand;
-				rz_iterator_foreach(&sit, cand) {
-					if (*cand <= xref->from || *cand >= stop_addr) {
-						continue;
-					}
-					rz_pvector_foreach (fcn->bbs, bbit) {
-						RzAnalysisBlock *bb = *bbit;
-						if (bb && bb->size && *cand >= bb->addr && (*cand - bb->addr) < bb->size) {
-							stop_addr = *cand;
-							break;
-						}
-					}
+		buf = heap_buf;
+	}
+
+	int nread = rz_io_nread_at(core->io, scan_start, buf, scan_len);
+	if (nread > 0) {
+		const size_t read_len = RZ_MIN((size_t)nread, scan_len);
+		size_t off = 0;
+		ut32 insn_i = 0;
+		while (off < read_len) {
+			if ((insn_i++ & 0x3fU) == 0 && rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			ut64 cur = scan_start + (ut64)off;
+			while (xi + 1 < nxrefs && xrefs[xi + 1].from <= cur) {
+				xi++;
+			}
+			RzAnalysisOp op = { 0 };
+			rz_analysis_op_init(&op);
+			int sz = rz_analysis_op(core->analysis, &op, cur, buf + off, (ut64)(read_len - off), RZ_ANALYSIS_OP_MASK_BASIC);
+			if (sz <= 0 || (size_t)sz > read_len - off) {
+				rz_analysis_op_fini(&op);
+				break;
+			}
+			if (cur > xrefs[xi].from && xrefs[xi].spec && xrefs[xi].hit) {
+				RzPVector *slots = com_slots_cached(slots_cache, xrefs[xi].spec);
+				if (com_annotate_vcall_op(core, cur, &op, xrefs[xi].spec, slots, ptr_sz)) {
+					xrefs[xi].hit->calls_annotated++;
 				}
-				rz_iterator_fini(&sit);
 			}
-		}
-		rz_pvector_foreach (fcn->bbs, bbit) {
-			RzAnalysisBlock *bb = *bbit;
-			if (!bb || !bb->size) {
-				continue;
-			}
-			ut64 bb_end = UT64_ADD_OVFCHK(bb->addr, bb->size) ? UT64_MAX : bb->addr + bb->size;
-			if (bb_end <= xref->from || bb->addr >= stop_addr) {
-				continue;
-			}
-			ut64 scan_start = RZ_MAX(bb->addr, xref->from);
-			ut64 scan_end = RZ_MIN(bb_end, stop_addr);
-			if (scan_start >= scan_end) {
-				continue;
-			}
-			annotated += com_scan_vcall_range(core, scan_start, scan_end - scan_start, xref->from, spec, slots, ptr_sz, all_iid_xrefs, false);
+			rz_analysis_op_fini(&op);
+			off += (size_t)sz;
 		}
 	}
+	free(heap_buf);
+}
 
-	rz_set_u_free(visited_starts);
-	rz_pvector_free(slots);
-	rz_list_free(xrefs);
-	return annotated;
+typedef struct {
+	RzCore *core;
+	RzPVector /*<const char *>*/ **slots_cache;
+	ut64 ptr_sz;
+} ComFcnScanCtx;
+
+static bool com_scan_fcn_group_cb(void *user, const ut64 key, const void *value) {
+	(void)key;
+	ComFcnScanCtx *sctx = user;
+	if (rz_interrupt_is_breaked(sctx->core->intr)) {
+		return false;
+	}
+	ComFcnXrefGroup *g = (ComFcnXrefGroup *)value;
+	if (!g || !g->fcn || rz_vector_empty(&g->xrefs)) {
+		return true;
+	}
+	const size_t raw_n = rz_vector_len(&g->xrefs);
+	ComXrefEvent *arr = g->xrefs.a;
+	if (raw_n > 1) {
+		qsort(arr, raw_n, sizeof(ComXrefEvent), cmp_com_xref_event);
+	}
+	// Compact duplicate `from` addresses (keeping recognized spec first)
+	size_t n = 0;
+	bool has_recognized = false;
+	for (size_t i = 0; i < raw_n; i++) {
+		if (n > 0 && arr[i].from == arr[n - 1].from) {
+			continue;
+		}
+		if (n != i) {
+			arr[n] = arr[i];
+		}
+		if (arr[n].spec) {
+			has_recognized = true;
+		}
+		n++;
+	}
+	if (!has_recognized) {
+		return true;
+	}
+	void **bbit;
+	rz_pvector_foreach (g->fcn->bbs, bbit) {
+		if (rz_interrupt_is_breaked(sctx->core->intr)) {
+			return false;
+		}
+		com_scan_fcn_bb_once(sctx->core, *bbit, arr, n, sctx->slots_cache, sctx->ptr_sz);
+	}
+	return true;
 }
 
 static const char *com_iface_name_from_guid_symbol(const char *sym_name) {
@@ -853,51 +986,129 @@ RZ_API RZ_OWN RzPVector /*<RzCoreComIfaceHit *>*/ *rz_core_com_interface_recover
 		return out;
 	}
 	RzSetU *all_iid_xrefs = rz_set_u_new();
+	RzSetU *seen_unanalyzed = rz_set_u_new();
 	HtSP *seen = ht_sp_new(HT_STR_CONST, NULL, NULL);
-	if (!all_iid_xrefs || !seen) {
+	HtUP *fcn_groups = ht_up_new(NULL, com_fcn_xref_group_free);
+	RzVector /*<ComXrefEvent>*/ unanalyzed_xrefs;
+	rz_vector_init(&unanalyzed_xrefs, sizeof(ComXrefEvent), NULL, NULL);
+	if (!all_iid_xrefs || !seen_unanalyzed || !seen || !fcn_groups) {
+		rz_vector_fini(&unanalyzed_xrefs);
+		ht_up_free(fcn_groups);
 		ht_sp_free(seen);
+		rz_set_u_free(seen_unanalyzed);
 		rz_set_u_free(all_iid_xrefs);
 		rz_pvector_free(guids);
 		return out;
 	}
+
+	RzPVector /*<const char *>*/ *slots_cache[RZ_ARRAY_SIZE(com_interfaces)] = { 0 };
+	const ut64 ptr_sz = rz_analysis_get_bits(core->analysis) == 32 ? 4 : 8;
+
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	void **it;
 	rz_pvector_foreach (guids, it) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		const RzCoreComGuidHit *gh = *it;
-		if (!com_iface_name_from_guid_symbol(gh->name)) {
+		const char *iname = com_iface_name_from_guid_symbol(gh->name);
+		if (!iname) {
+			continue;
+		}
+		const ComInterfaceSpec *sp = com_interface_find(iname);
+		RzCoreComIfaceHit *hit = NULL;
+		if (sp) {
+			hit = ht_sp_find(seen, sp->name, NULL);
+			if (!hit) {
+				if (!rz_core_com_interface_define(core, sp->name)) {
+					continue;
+				}
+				hit = com_iface_hit_push(out, sp, gh->vaddr, 0);
+				if (hit) {
+					ht_sp_insert(seen, sp->name, hit);
+				}
+			}
+		}
+		if (gh->vaddr == UT64_MAX) {
 			continue;
 		}
 		RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, gh->vaddr);
-		if (xrefs) {
-			RzListIter *xit;
-			RzAnalysisXRef *xr;
-			rz_list_foreach (xrefs, xit, xr) {
-				rz_set_u_add(all_iid_xrefs, xr->from);
+		if (!xrefs) {
+			continue;
+		}
+		RzListIter *xit;
+		RzAnalysisXRef *xr;
+		rz_list_foreach (xrefs, xit, xr) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
 			}
-			rz_list_free(xrefs);
+			if (xr->from == UT64_MAX) {
+				continue;
+			}
+			rz_set_u_add(all_iid_xrefs, xr->from);
+			RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, xr->from, 0);
+			if (fcn) {
+				ComFcnXrefGroup *g = ht_up_find(fcn_groups, fcn->addr, NULL);
+				if (!g) {
+					g = RZ_NEW0(ComFcnXrefGroup);
+					if (!g) {
+						continue;
+					}
+					g->fcn = fcn;
+					rz_vector_init(&g->xrefs, sizeof(ComXrefEvent), NULL, NULL);
+					if (!ht_up_insert(fcn_groups, fcn->addr, g)) {
+						com_fcn_xref_group_free(g);
+						continue;
+					}
+				}
+				ComXrefEvent ev = {
+					.from = xr->from,
+					.spec = sp,
+					.hit = hit,
+				};
+				rz_vector_push(&g->xrefs, &ev);
+			} else if (sp && hit && !rz_set_u_contains(seen_unanalyzed, xr->from)) {
+				rz_set_u_add(seen_unanalyzed, xr->from);
+				ComXrefEvent ev = {
+					.from = xr->from,
+					.spec = sp,
+					.hit = hit,
+				};
+				rz_vector_push(&unanalyzed_xrefs, &ev);
+			}
+		}
+		rz_list_free(xrefs);
+	}
+
+	if (!rz_interrupt_is_breaked(core->intr)) {
+		ComFcnScanCtx sctx = {
+			.core = core,
+			.slots_cache = slots_cache,
+			.ptr_sz = ptr_sz,
+		};
+		ht_up_foreach(fcn_groups, com_scan_fcn_group_cb, &sctx);
+	}
+
+	ComXrefEvent *uev;
+	rz_vector_foreach (&unanalyzed_xrefs, uev) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		RzPVector *slots = com_slots_cached(slots_cache, uev->spec);
+		if (slots && uev->hit) {
+			uev->hit->calls_annotated += com_scan_vcall_range(core, uev->from, COM_VCALL_UNANALYZED_WINDOW,
+				uev->from, uev->spec, slots, ptr_sz, all_iid_xrefs, true);
 		}
 	}
-	rz_pvector_foreach (guids, it) {
-		const RzCoreComGuidHit *gh = *it;
-		const char *iname = com_iface_name_from_guid_symbol(gh->name);
-		const ComInterfaceSpec *sp = com_interface_find(iname);
-		if (!sp) {
-			continue;
-		}
-		RzCoreComIfaceHit *existing = ht_sp_find(seen, sp->name, NULL);
-		if (existing) {
-			existing->calls_annotated += com_annotate_vcalls_from_guid(core, gh->vaddr, sp, all_iid_xrefs);
-			continue;
-		}
-		if (!rz_core_com_interface_define(core, sp->name)) {
-			continue;
-		}
-		ut32 calls = com_annotate_vcalls_from_guid(core, gh->vaddr, sp, all_iid_xrefs);
-		RzCoreComIfaceHit *h = com_iface_hit_push(out, sp, gh->vaddr, calls);
-		if (h) {
-			ht_sp_insert(seen, sp->name, h);
-		}
+	rz_interrupt_break_pop(core->intr);
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(slots_cache); i++) {
+		rz_pvector_free(slots_cache[i]);
 	}
+	rz_vector_fini(&unanalyzed_xrefs);
+	ht_up_free(fcn_groups);
 	ht_sp_free(seen);
+	rz_set_u_free(seen_unanalyzed);
 	rz_set_u_free(all_iid_xrefs);
 	rz_pvector_free(guids);
 	return out;
