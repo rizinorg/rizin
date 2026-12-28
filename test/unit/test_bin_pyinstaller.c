@@ -90,6 +90,7 @@ static bool test_pyinstaller_xtr_plugin(void) {
 	bf.buf = b;
 	bin->cur = &bf;
 	mu_assert_true(xtr->load(bin), "load succeeded");
+	mu_assert_ptreq(bf.curxtr, xtr, "load sets curxtr");
 	mu_assert_eq(xtr->size(bin), 2, "2 entries in TOC");
 
 	RzList *all = xtr->extractall_from_buffer(bin, b);
@@ -311,9 +312,24 @@ static bool test_pyinstaller_bomb_dedup_and_isolation(void) {
 	mu_assert_ptreq(bf.xtr_obj, &sentinel, "oneshotall left foreign xtr_obj untouched");
 	rz_list_free(all);
 
+	// Verify load/destroy/size refuse unowned or foreign curxtr/xtr_obj
+	mu_assert_false(xtr->load(bin), "load refuses unowned xtr_obj");
+	mu_assert_eq(xtr->size(bin), 0, "size ignores unowned xtr_obj");
+	xtr->destroy(bin);
+	mu_assert_ptreq(bf.xtr_obj, &sentinel, "destroy preserves unowned xtr_obj");
+
+	RzBinXtrPlugin other_xtr = { .name = "xtr.other" };
+	bf.curxtr = &other_xtr;
+	mu_assert_false(xtr->load(bin), "load refuses foreign curxtr");
+	mu_assert_eq(xtr->size(bin), 0, "size ignores foreign curxtr");
+	xtr->destroy(bin);
+	mu_assert_ptreq(bf.xtr_obj, &sentinel, "destroy preserves foreign xtr_obj");
+
 	// Repeated load frees prior xtr_obj
+	bf.curxtr = NULL;
 	bf.xtr_obj = NULL;
 	mu_assert_true(xtr->load(bin), "first load");
+	mu_assert_ptreq(bf.curxtr, xtr, "first load sets curxtr");
 	mu_assert_true(xtr->load(bin), "second load");
 	xtr->destroy(bin);
 
@@ -370,12 +386,97 @@ static bool test_pyinstaller_rejects_invalid_cookies(void) {
 	mu_end;
 }
 
+static RzBuffer *build_minimal_pe64(void) {
+	ut8 pe[0x220] = { 0 };
+	pe[0] = 'M';
+	pe[1] = 'Z';
+	rz_write_le32(pe + 0x3c, 0x40);
+	memcpy(pe + 0x40, "PE\0\0", 4);
+	rz_write_le16(pe + 0x44, 0x8664); // AMD64
+	rz_write_le16(pe + 0x46, 1); // NumberOfSections
+	rz_write_le16(pe + 0x54, 0xf0); // SizeOfOptionalHeader
+	rz_write_le16(pe + 0x56, 0x0022); // Characteristics
+	rz_write_le16(pe + 0x58, 0x020b); // PE32+ Magic
+	rz_write_le32(pe + 0x68, 0x1000); // AddressOfEntryPoint
+	rz_write_le64(pe + 0x70, 0x140000000ULL); // ImageBase
+	rz_write_le32(pe + 0x78, 0x1000); // SectionAlignment
+	rz_write_le32(pe + 0x7c, 0x200); // FileAlignment
+	rz_write_le32(pe + 0x90, 0x2000); // SizeOfImage
+	rz_write_le32(pe + 0x94, 0x200); // SizeOfHeaders
+	rz_write_le16(pe + 0x9c, 3); // CUI Subsystem
+	rz_write_le32(pe + 0xc4, 16); // NumberOfRvaAndSizes
+	memcpy(pe + 0x148, ".text", 5);
+	rz_write_le32(pe + 0x150, 0x20); // VirtualSize
+	rz_write_le32(pe + 0x154, 0x1000); // VirtualAddress
+	rz_write_le32(pe + 0x158, 0x20); // SizeOfRawData
+	rz_write_le32(pe + 0x15c, 0x200); // PointerToRawData
+	rz_write_le32(pe + 0x16c, 0x60000020); // Characteristics
+	pe[0x200] = 0x90;
+	pe[0x201] = 0xc3;
+	return rz_buf_new_with_bytes(pe, sizeof(pe));
+}
+
+static bool test_pyinstaller_real_pe_entry_metadata(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzBuffer *pe64 = build_minimal_pe64();
+	mu_assert_notnull(pe64, "create pe64");
+	ut64 pe_sz = rz_buf_size(pe64);
+	ut8 *pe_bytes = malloc((size_t)pe_sz);
+	mu_assert_notnull(pe_bytes, "alloc pe_bytes");
+	mu_assert_eq(rz_buf_read_at(pe64, 0, pe_bytes, pe_sz), (st64)pe_sz, "read pe64");
+
+	RzBuffer *b = rz_buf_new_with_bytes(pe_bytes, pe_sz);
+	ut64 overlay = rz_buf_size(b);
+	rz_buf_append_bytes(b, pe_bytes, pe_sz);
+	free(pe_bytes);
+
+	ut32 toc_off = (ut32)(rz_buf_size(b) - overlay);
+	append_toc_entry(b, 0, (ut32)pe_sz, (ut32)pe_sz, 0, 'b', "python314.dll");
+	ut32 toc_len = (ut32)(rz_buf_size(b) - overlay) - toc_off;
+	ut32 pkg_len = (ut32)(rz_buf_size(b) - overlay) + 88;
+
+	ut8 cookie[88] = { 0 };
+	memcpy(cookie, "MEI\x0c\x0b\x0a\x0b\x0e", 8);
+	rz_write_be32(cookie + 8, pkg_len);
+	rz_write_be32(cookie + 12, toc_off);
+	rz_write_be32(cookie + 16, toc_len);
+	rz_write_be32(cookie + 20, 314);
+	memcpy(cookie + 24, "python314.dll", 13);
+	rz_buf_append_bytes(b, cookie, sizeof(cookie));
+
+	bin->use_xtr = true;
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "pyi_pe64.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, b, &opt);
+	mu_assert_notnull(bf, "open pyinstaller bundle");
+	RzBinXtrData *d0 = rz_list_get_n(bf->xtr_data, 0);
+	mu_assert_notnull(d0, "entry 0");
+	mu_assert_streq(d0->metadata->arch, "x86", "PE64 binary entry arch detected");
+	mu_assert_eq(d0->metadata->bits, 64, "PE64 binary entry bits detected");
+
+	mu_assert_true(rz_bin_file_set_xtr_data_as_current_obj(bin, bf, &opt.obj_opts, d0),
+		"load extracted PE64 entry");
+	mu_assert_notnull(bf->o, "bin object created");
+	mu_assert_notnull(bf->o->info, "bin info created");
+	mu_assert_streq(bf->o->info->arch, "x86", "o->info->arch preserved");
+	mu_assert_eq(bf->o->info->bits, 64, "o->info->bits preserved");
+
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(b);
+	rz_buf_free(pe64);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_pyinstaller_xtr_plugin);
 	mu_run_test(test_pyinstaller_v2_trailing_bytes);
 	mu_run_test(test_pyinstaller_sanitize_and_empty_zlib);
 	mu_run_test(test_pyinstaller_bomb_dedup_and_isolation);
 	mu_run_test(test_pyinstaller_rejects_invalid_cookies);
+	mu_run_test(test_pyinstaller_real_pe_entry_metadata);
 	return tests_passed != tests_run;
 }
 

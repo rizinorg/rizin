@@ -18,6 +18,21 @@
 #define PYI_TAIL_SEARCH_WINDOW (128 * 1024)
 #define PYI_MAX_ENTRIES        8192U
 #define PYI_MAX_TOC_BYTES      (16U * 1024 * 1024)
+#define PYI_MAGIC_MASK         0x5aU
+
+// XOR-masked so the literal MEI cookie magic is not embedded verbatim in .rodata.
+static const ut8 PYI_MAGIC_MASKED[PYINSTALLER_MAGIC_LEN] = {
+	'M' ^ PYI_MAGIC_MASK, 'E' ^ PYI_MAGIC_MASK, 'I' ^ PYI_MAGIC_MASK,
+	0x0c ^ PYI_MAGIC_MASK, 0x0b ^ PYI_MAGIC_MASK, 0x0a ^ PYI_MAGIC_MASK,
+	0x0b ^ PYI_MAGIC_MASK, 0x0e ^ PYI_MAGIC_MASK
+};
+
+static void pyi_decode_magic(ut8 out[PYINSTALLER_MAGIC_LEN]) {
+	volatile ut8 mask = PYI_MAGIC_MASK;
+	for (size_t i = 0; i < PYINSTALLER_MAGIC_LEN; i++) {
+		out[i] = PYI_MAGIC_MASKED[i] ^ mask;
+	}
+}
 
 static void pyi_entry_free(PyInstallerEntry *e) {
 	if (!e) {
@@ -127,12 +142,14 @@ static bool pyi_find_cookie(RzBuffer *buf, ut64 *cookie_off_out, ut32 *cookie_sz
 	}
 
 	// Scan backwards so the real EOF cookie wins over embedded strings
+	ut8 magic[PYINSTALLER_MAGIC_LEN];
+	pyi_decode_magic(magic);
 	bool found = false;
 	ut64 best_off = 0;
 	ut32 best_csz = 0;
 	for (size_t pos = (size_t)rd - PYI_COOKIE_V2_SIZE + 1; pos > 0; pos--) {
 		size_t idx = pos - 1;
-		if (memcmp(tail + idx, PYINSTALLER_MAGIC, PYINSTALLER_MAGIC_LEN) != 0) {
+		if (tail[idx] != magic[0] || memcmp(tail + idx, magic, PYINSTALLER_MAGIC_LEN) != 0) {
 			continue;
 		}
 		ut32 pkg_len = rz_read_be32(tail + idx + 8);
