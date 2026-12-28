@@ -121,7 +121,9 @@ static RzAnalysisBlock *fcn_append_basic_block(RzAnalysis *analysis, RzAnalysisF
 	if (!bb) {
 		return NULL;
 	}
+	bool prev_bp_checked = fcn->bp_checked;
 	rz_analysis_function_add_block(fcn, bb);
+	fcn->bp_checked = prev_bp_checked;
 	return bb;
 }
 
@@ -422,10 +424,12 @@ static int skip_hp(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisOp *
 			snprintf(tmp_buf + 5, MAX_FLG_NAME_SIZE - 6, "%" PFMT64u, addr);
 			analysis->flb.set(analysis->flb.f, tmp_buf, addr, oplen);
 			fcn->addr += oplen;
+			fcn->bp_checked = false;
 			rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen);
 			*idx = un_idx;
 			return 1;
 		}
+		fcn->bp_checked = false;
 		return 2;
 	}
 	return 0;
@@ -1162,6 +1166,17 @@ static bool op_needs_esil_for_vars(const RzAnalysisOp *op, const char *bp, const
 	if (has_operand) {
 		return false;
 	}
+	if (op->access) {
+		RzListIter *it;
+		const RzAnalysisValue *v;
+		rz_list_foreach (op->access, it, v) {
+			if (v && v->type == RZ_ANALYSIS_VAL_MEM && v->reg && v->reg->name &&
+				((bp_frame && bp && !strcmp(v->reg->name, bp)) || (sp && !strcmp(v->reg->name, sp)))) {
+				return true;
+			}
+		}
+		return false;
+	}
 	return op->direction != 0;
 }
 
@@ -1415,6 +1430,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				RZ_LOG_DEBUG("Overlapped at 0x%08" PFMT64x "\n", at);
 			}
 		}
+		bool prev_bp_frame = fcn->bp_frame;
 		if (!overlapped && !revisiting_branch) {
 			ut64 newbbsize = bb->size + oplen;
 			if (fcn->ninstr >= analysis->opt.fcn_max_size) {
@@ -1586,6 +1602,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			if (analysis->opt.hpskip && regs_exist(op.src[0], op.dst) && !strcmp(op.src[0]->reg->name, op.dst->reg->name)) {
 				skip_ret = skip_hp(analysis, fcn, &op, bb, addr, tmp_buf, oplen, delay.un_idx, &idx);
 				if (skip_ret == 1) {
+					fcn->bp_frame = prev_bp_frame;
 					goto repeat;
 				}
 				if (skip_ret == 2) {
@@ -1623,6 +1640,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			if (analysis->opt.hpskip && regs_exist(op.src[0], op.dst) && !strcmp(op.src[0]->reg->name, op.dst->reg->name)) {
 				skip_ret = skip_hp(analysis, fcn, &op, bb, at, tmp_buf, oplen, delay.un_idx, &idx);
 				if (skip_ret == 1) {
+					fcn->bp_frame = prev_bp_frame;
 					goto repeat;
 				}
 				if (skip_ret == 2) {
@@ -3019,6 +3037,9 @@ static bool op_clobbers_bp(RzAnalysis *analysis, RzAnalysisOp *op, const char *s
 	case RZ_ANALYSIS_OP_TYPE_XOR:
 	case RZ_ANALYSIS_OP_TYPE_SHL:
 	case RZ_ANALYSIS_OP_TYPE_XCHG:
+	case RZ_ANALYSIS_OP_TYPE_MUL:
+	case RZ_ANALYSIS_OP_TYPE_DIV:
+	case RZ_ANALYSIS_OP_TYPE_REV:
 		return can_affect_bp(analysis, op);
 	default:
 		return false;

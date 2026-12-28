@@ -2055,11 +2055,28 @@ static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, int mode, X86ZYDISContex
 	case RZ_ANALYSIS_OP_TYPE_POP:
 	case RZ_ANALYSIS_OP_TYPE_NOT:
 	case RZ_ANALYSIS_OP_TYPE_ACMP:
+	case RZ_ANALYSIS_OP_TYPE_REV:
 		CREATE_SRC_DST(op);
 		set_src_dst(a->reg, op->dst, zydx, 0, a->bits);
 		set_src_dst(a->reg, op->src[0], zydx, 1, a->bits);
 		set_src_dst(a->reg, op->src[1], zydx, 2, a->bits);
 		set_src_dst(a->reg, op->src[2], zydx, 3, a->bits);
+		break;
+	case RZ_ANALYSIS_OP_TYPE_MUL:
+	case RZ_ANALYSIS_OP_TYPE_DIV:
+		CREATE_SRC_DST(op);
+		if (zydx->zydecode->operand_count_visible >= 1 &&
+			!(INSOP(0).actions & ZYDIS_OPERAND_ACTION_MASK_WRITE)) {
+			// Single-operand mul/imul/div/idiv reads INSOP(0) and writes implicit accumulator registers.
+			set_src_dst(a->reg, op->src[0], zydx, 0, a->bits);
+			set_src_dst(a->reg, op->src[1], zydx, 1, a->bits);
+			set_src_dst(a->reg, op->src[2], zydx, 2, a->bits);
+		} else {
+			set_src_dst(a->reg, op->dst, zydx, 0, a->bits);
+			set_src_dst(a->reg, op->src[0], zydx, 1, a->bits);
+			set_src_dst(a->reg, op->src[1], zydx, 2, a->bits);
+			set_src_dst(a->reg, op->src[2], zydx, 3, a->bits);
+		}
 		break;
 	case RZ_ANALYSIS_OP_TYPE_UPUSH:
 		if ((op->type & RZ_ANALYSIS_OP_TYPE_REG)) {
@@ -2152,17 +2169,31 @@ static void op_stackidx(RzAnalysisOp *op, X86ZYDISContext *zydx, bool minus, int
 static void set_opdir(RzAnalysisOp *op, X86ZYDISContext *zydx) {
 	switch (op->type & RZ_ANALYSIS_OP_TYPE_MASK) {
 	case RZ_ANALYSIS_OP_TYPE_MOV:
-		switch (INSOP(0).type) {
-		case X86_OP_MEM:
-			op->direction = RZ_ANALYSIS_OP_DIR_WRITE;
-			break;
-		case X86_OP_REG:
-			if (INSOP(1).type == X86_OP_MEM) {
-				op->direction = RZ_ANALYSIS_OP_DIR_READ;
+	case RZ_ANALYSIS_OP_TYPE_REV:
+		if (zydx->zydecode->operand_count_visible > 0) {
+			switch (INSOP(0).type) {
+			case X86_OP_MEM:
+				op->direction = RZ_ANALYSIS_OP_DIR_WRITE;
+				break;
+			case X86_OP_REG:
+				if (zydx->zydecode->operand_count_visible > 1 && INSOP(1).type == X86_OP_MEM) {
+					op->direction = RZ_ANALYSIS_OP_DIR_READ;
+				}
+				break;
+			default:
+				break;
 			}
-			break;
-		default:
-			break;
+		}
+		break;
+	case RZ_ANALYSIS_OP_TYPE_MUL:
+	case RZ_ANALYSIS_OP_TYPE_DIV:
+		for (ut8 i = 0; i < zydx->zydecode->operand_count_visible; i++) {
+			if (INSOP(i).type == X86_OP_MEM) {
+				op->direction = (INSOP(i).actions & ZYDIS_OPERAND_ACTION_MASK_WRITE)
+					? RZ_ANALYSIS_OP_DIR_WRITE
+					: RZ_ANALYSIS_OP_DIR_READ;
+				break;
+			}
 		}
 		break;
 	case RZ_ANALYSIS_OP_TYPE_LEA:

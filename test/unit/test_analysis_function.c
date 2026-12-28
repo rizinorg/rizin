@@ -920,6 +920,96 @@ static bool test_fcn_bp_checked_inline(void) {
 	mu_assert_notnull(op.src[0], "ucomisd src[0] populated without MASK_ESIL");
 	rz_analysis_op_fini(&op);
 
+	// 0x1060: push rbp; mov rbp, rsp; imul rbp, rax; pop rbp; ret -> clobbers BP
+	const ut8 imul_clobber[] = { 0x55, 0x48, 0x89, 0xe5, 0x48, 0x0f, 0xaf, 0xe8, 0x5d, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1060, imul_clobber, sizeof(imul_clobber)), "write imul_clobber");
+	RzAnalysisFunction *f_imul = rz_analysis_create_function(core->analysis, "imul_clobber", 0x1060, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_imul, "create imul_clobber");
+	rz_analysis_fcn(core->analysis, f_imul, 0x1060, sizeof(imul_clobber), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_false(f_imul->bp_frame, "2-operand imul rbp, rax clears bp_frame");
+
+	// 0x1070: push rbp; mov rbp, rsp; mul rbp; div rbp; pop rbp; ret -> 1-op mul/div only reads rbp
+	const ut8 mul_div_read[] = { 0x55, 0x48, 0x89, 0xe5, 0x48, 0xf7, 0xe5, 0x48, 0xf7, 0xf5, 0x5d, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1070, mul_div_read, sizeof(mul_div_read)), "write mul_div_read");
+	RzAnalysisFunction *f_muldiv = rz_analysis_create_function(core->analysis, "mul_div_read", 0x1070, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_muldiv, "create mul_div_read");
+	rz_analysis_fcn(core->analysis, f_muldiv, 0x1070, sizeof(mul_div_read), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_true(f_muldiv->bp_frame, "1-operand mul/div rbp preserves bp_frame");
+
+	// 0x1080: push rbp; mov rbp, rsp; movbe rbp, [rdi]; pop rbp; ret -> clobbers BP
+	const ut8 movbe_clobber[] = { 0x55, 0x48, 0x89, 0xe5, 0x48, 0x0f, 0x38, 0xf0, 0x2f, 0x5d, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1080, movbe_clobber, sizeof(movbe_clobber)), "write movbe_clobber");
+	RzAnalysisFunction *f_movbe = rz_analysis_create_function(core->analysis, "movbe_clobber", 0x1080, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_movbe, "create movbe_clobber");
+	rz_analysis_fcn(core->analysis, f_movbe, 0x1080, sizeof(movbe_clobber), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_false(f_movbe->bp_frame, "movbe rbp, [rdi] clears bp_frame");
+
+	// 0x10a0: stack variable accesses via movbe (write), imul, div, mul under lazy ESIL
+	const ut8 stack_ops[] = {
+		0x55, // push rbp
+		0x48,
+		0x89,
+		0xe5, // mov rbp, rsp
+		0x48,
+		0x83,
+		0xec,
+		0x20, // sub rsp, 0x20
+		0x0f,
+		0x38,
+		0xf1,
+		0x45,
+		0xf8, // movbe [rbp - 8], eax
+		0x0f,
+		0xaf,
+		0x45,
+		0xf0, // imul eax, [rbp - 0x10]
+		0xf7,
+		0x75,
+		0xe8, // div dword [rbp - 0x18]
+		0xf7,
+		0x65,
+		0xe4, // mul dword [rbp - 0x1c]
+		0xc9, // leave
+		0xc3, // ret
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0x10a0, stack_ops, sizeof(stack_ops)), "write stack_ops");
+	RzAnalysisFunction *f_vars = rz_analysis_create_function(core->analysis, "stack_ops", 0x10a0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_vars, "create stack_ops");
+	rz_analysis_fcn(core->analysis, f_vars, 0x10a0, sizeof(stack_ops), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_true(f_vars->bp_frame, "stack_ops keeps bp_frame");
+	RzAnalysisVar *v_movbe = rz_analysis_function_get_stack_var_at(f_vars, -8 - f_vars->bp_off);
+	mu_assert_notnull(v_movbe, "movbe [rbp-8], eax recovers stack var");
+	RzAnalysisVarAccess *acc = rz_analysis_var_get_access_at(v_movbe, 0x10a8);
+	mu_assert_notnull(acc, "movbe write access recorded");
+	mu_assert_true((acc->type & RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE) != 0, "movbe records WRITE access");
+	mu_assert_notnull(rz_analysis_function_get_stack_var_at(f_vars, -0x10 - f_vars->bp_off), "imul [rbp-0x10] recovers stack var");
+	mu_assert_notnull(rz_analysis_function_get_stack_var_at(f_vars, -0x18 - f_vars->bp_off), "div [rbp-0x18] recovers stack var");
+	mu_assert_notnull(rz_analysis_function_get_stack_var_at(f_vars, -0x1c - f_vars->bp_off), "mul [rbp-0x1c] recovers stack var");
+
+	// rz_analysis_function_add_block() must invalidate bp_checked so new clobbering BBs are checked
+	const ut8 extra_clobber[] = { 0x48, 0x89, 0xc5, 0xc3 }; // mov rbp, rax; ret
+	mu_assert_true(rz_io_write_at(core->io, 0x10d0, extra_clobber, sizeof(extra_clobber)), "write extra_clobber");
+	RzAnalysisBlock *extra_bb = rz_analysis_create_block(core->analysis, 0x10d0, sizeof(extra_clobber));
+	mu_assert_notnull(extra_bb, "create extra_bb");
+	mu_assert_true(f_keep->bp_checked, "f_keep initially bp_checked");
+	rz_analysis_function_add_block(f_keep, extra_bb);
+	rz_analysis_block_unref(extra_bb);
+	mu_assert_false(f_keep->bp_checked, "add_block resets bp_checked");
+	rz_analysis_function_check_bp_use(f_keep);
+	mu_assert_false(f_keep->bp_frame, "check_bp_use detects clobber in manually added block");
+
+	// skip_hp() on mov rbp, rbp must reset bp_checked and preserve bp_frame
+	rz_config_set_b(core->config, "analysis.hpskip", true);
+	const ut8 hp_bp[] = { 0x48, 0x89, 0xed, 0x55, 0x48, 0x89, 0xe5, 0x5d, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x10e0, hp_bp, sizeof(hp_bp)), "write hp_bp");
+	RzAnalysisFunction *f_hp = rz_analysis_create_function(core->analysis, "hp_bp", 0x10e0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_hp, "create hp_bp");
+	rz_analysis_fcn(core->analysis, f_hp, 0x10e0, sizeof(hp_bp), RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_eq(f_hp->addr, 0x10e3, "skip_hp skipped mov rbp, rbp");
+	mu_assert_false(f_hp->bp_checked, "skip_hp resets bp_checked");
+	rz_analysis_function_check_bp_use(f_hp);
+	mu_assert_true(f_hp->bp_frame, "skipped mov rbp, rbp does not clear bp_frame");
+
 	rz_core_free(core);
 	mu_end;
 }
