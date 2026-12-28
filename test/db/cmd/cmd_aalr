@@ -1,20 +1,96 @@
-NAME=aalr ARM64 Rust ELF64 panic locations and data strings
+NAME=aalr stripped Rust ELF64 strings, panic locations, and crates
+FILE=bins/elf/rust_stripped
+CMDS=<<EOF
+aalr
+fl~alpha_greeting
+fl~beta_greeting
+fl~explicit_panic
+fl~rust_utf8
+CCl~rust panic~?
+aalrj~src/rust_stripped.rs~?
+EOF
+EXPECT=<<EOF
+strings: 222 (data: 132, code: 90)
+panic_locations: 230 (source_files: 62, user_files: 1, crates: 4)
+user_files:
+  src/rust_stripped.rs
+crates:
+  addr2line-0.25.0
+  gimli-0.32.0
+  miniz_oxide-0.8.9
+  rustc-demangle-0.1.26
+0x00007047 18 str.alpha_greeting_str
+0x00007036 17 str.beta_greeting_str
+0x00007020 22 str.explicit_panic_trigger
+0x000063f8 15 str.rust_utf8_caf
+328
+1
+EOF
+RUN
+
+NAME=aalr stripped Rust PE64 with analyzed functions
+FILE=bins/pe/rust_stripped.exe
+CMDS=<<EOF
+aa
+aalr
+fl~alpha_greeting
+fl~beta_greeting
+fl~explicit_panic
+fl~rust_utf8
+EOF
+EXPECT=<<EOF
+strings: 177 (data: 122, code: 55)
+panic_locations: 190 (source_files: 59, user_files: 1, crates: 4)
+user_files:
+  src/rust_stripped.rs
+crates:
+  addr2line-0.25.0
+  gimli-0.32.0
+  object-0.37.3
+  rustc-demangle-0.1.26
+0x140036a09 18 str.alpha_greeting_str
+0x1400369f8 17 str.beta_greeting_str
+0x140036940 22 str.explicit_panic_trigger
+0x1400368d0 15 str.rust_utf8_caf
+EOF
+RUN
+
+NAME=aalr ARM64 Rust ELF64 code and data strings
 FILE=bins/elf/rust_any_arm
 CMDS=<<EOF
 aalr
+CCl~rust panic~?
 EOF
 EXPECT=<<EOF
-strings: 54 (data: 54)
+strings: 145 (data: 54, code: 91)
 panic_locations: 207 (source_files: 49, user_files: 0, crates: 4)
 crates:
   addr2line-0.25.1
   gimli-0.32.3
   miniz_oxide-0.8.9
   rustc-demangle-0.1.27
+253
 EOF
 RUN
 
-NAME=aalr x86-64 PIE Rust ELF64 panic locations and data strings
+NAME=aalr ARM64 Rust ELF64 analyzed functions code and data strings
+FILE=bins/elf/rust_any_arm
+CMDS=<<EOF
+aa
+aalr~strings:,panic_locations:
+fl~RefCell_already_borrowed
+fl~gdb_load_rust_pretty_printers
+EOF
+EXPECT=<<EOF
+strings: 140 (data: 54, code: 86)
+panic_locations: 207 (source_files: 49, user_files: 0, crates: 4)
+0x00040b30 26 str.0xRefCell_already_borrowed
+0x00040b32 24 str.RefCell_already_borrowed
+0x00040d69 32 str.gdb_load_rust_pretty_printers.py
+EOF
+RUN
+
+NAME=aalr x86-64 PIE Rust ELF64 code and data strings
 FILE=bins/elf/rust_any
 CMDS=<<EOF
 aalr
@@ -23,7 +99,7 @@ aalrj~{.strings_recovered}
 aalrj~{.crates[0]}
 EOF
 EXPECT=<<EOF
-strings: 53 (data: 53)
+strings: 164 (data: 53, code: 111)
 panic_locations: 211 (source_files: 48, user_files: 0, crates: 4)
 crates:
   addr2line-0.25.1
@@ -31,12 +107,12 @@ crates:
   miniz_oxide-0.8.9
   rustc-demangle-0.1.27
 211
-53
+164
 addr2line-0.25.1
 EOF
 RUN
 
-NAME=aalr x86-64 Rust ELF64 panic locations, xrefs, and user files
+NAME=aalr x86-64 Rust ELF64 analyzed functions code and data strings
 FILE=bins/elf/analysis/rust_full
 CMDS=<<EOF
 aa
@@ -46,7 +122,7 @@ aalrj~{.panic_locations}
 aalrj~{.user_files[0]}
 EOF
 EXPECT=<<EOF
-strings: 123 (data: 123)
+strings: 192 (data: 123, code: 69)
 panic_locations: 123 (source_files: 34, user_files: 1, crates: 0)
 100
 123
@@ -60,7 +136,7 @@ CMDS=<<EOF
 aalr~strings:,panic_locations:,rust.rs
 EOF
 EXPECT=<<EOF
-strings: 89 (data: 89)
+strings: 176 (data: 89, code: 87)
 panic_locations: 88 (source_files: 35, user_files: 1, crates: 2)
   rust.rs
 EOF
@@ -72,7 +148,7 @@ CMDS=<<EOF
 aalr
 EOF
 EXPECT=<<EOF
-strings: 0 (data: 0)
+strings: 0 (data: 0, code: 0)
 panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
 EOF
 RUN
@@ -83,7 +159,7 @@ CMDS=<<EOF
 aalr
 EOF
 EXPECT=<<EOF
-strings: 0 (data: 0)
+strings: 0 (data: 0, code: 0)
 panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
 EOF
 RUN
@@ -94,18 +170,18 @@ CMDS=<<EOF
 aalr
 EOF
 EXPECT=<<EOF
-strings: 0 (data: 0)
+strings: 0 (data: 0, code: 0)
 panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
 EOF
 RUN
 
-NAME=aalr x86-64 MinGW Rust PE64 panic locations and data strings
+NAME=aalr x86-64 MinGW Rust PE64 code and data strings
 FILE=bins/pe/rust_any.exe
 CMDS=<<EOF
 aalr
 EOF
 EXPECT=<<EOF
-strings: 157 (data: 157)
+strings: 707 (data: 157, code: 550)
 panic_locations: 418 (source_files: 110, user_files: 0, crates: 5)
 crates:
   addr2line-0.25.1
@@ -123,9 +199,9 @@ aalr
 aalrj
 EOF
 EXPECT=<<EOF
-strings: 0 (data: 0)
+strings: 0 (data: 0, code: 0)
 panic_locations: 0 (source_files: 0, user_files: 0, crates: 0)
-{"strings_recovered":0,"data_strings_recovered":0,"panic_locations":0,"crates":[],"user_files":[],"source_files":[],"locations":[]}
+{"strings_recovered":0,"data_strings_recovered":0,"code_strings_recovered":0,"panic_locations":0,"crates":[],"user_files":[],"source_files":[],"locations":[]}
 EOF
 RUN
 
