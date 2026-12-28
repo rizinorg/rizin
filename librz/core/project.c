@@ -243,6 +243,7 @@ RZ_API RzProjectErr rz_project_load(RzCore *core, RzProject *prj, bool load_bin_
 
 	rz_config_set(core->config, "prj.file", file);
 	rz_core_analysis_undo_clear(core);
+	RZ_FREE_CUSTOM(core->snapshots, rz_core_snapshots_free);
 	core->last_prj_save_hash = 0;
 	RZ_FREE(core->last_prj_save_path);
 

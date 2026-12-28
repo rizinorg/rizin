@@ -13,10 +13,12 @@ typedef struct {
 	char *desc;
 	ut8 *blob;
 	size_t blob_size;
+	bool persisted;
 } CoreSnapshot;
 
 struct rz_core_snapshots_t {
 	RzPVector /*<CoreSnapshot *>*/ items;
+	char *persisted_dir;
 	ut32 next_id;
 	ut32 current_id;
 };
@@ -132,26 +134,6 @@ static RZ_OWN char *snapshot_serialize_raw(RZ_NONNULL RzCore *core, RZ_OUT size_
 	return raw;
 }
 
-static bool snapshot_capture_blob(RZ_NONNULL RzCore *core, RZ_OUT ut8 **out_blob, RZ_OUT size_t *out_blob_sz, RZ_OUT ut64 *out_digest) {
-	size_t raw_sz = 0;
-	ut64 digest = 0;
-	char *raw = snapshot_serialize_raw(core, &raw_sz, &digest);
-	if (!raw) {
-		return false;
-	}
-	int zlen = 0;
-	ut8 *zbuf = rz_deflate((const ut8 *)raw, (int)raw_sz, NULL, &zlen);
-	free(raw);
-	if (!zbuf || zlen <= 0) {
-		free(zbuf);
-		return false;
-	}
-	*out_blob = zbuf;
-	*out_blob_sz = (size_t)zlen;
-	*out_digest = digest;
-	return true;
-}
-
 static bool snapshot_restore_blob(RZ_NONNULL RzCore *core, RZ_NONNULL const CoreSnapshot *snap) {
 	if (!snap->blob || snap->blob_size == 0) {
 		return false;
@@ -199,6 +181,7 @@ static bool snapshot_restore_blob(RZ_NONNULL RzCore *core, RZ_NONNULL const Core
 	}
 	if (ok) {
 		core->offset = snap->offset;
+		rz_core_block_read(core);
 	}
 	rz_serialize_result_info_free(res);
 	sdb_free(db);
@@ -340,6 +323,7 @@ RZ_API bool rz_core_snapshots_save_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const
 	if (!rz_sys_mkdirp(dir)) {
 		return false;
 	}
+	bool same_dir = s->persisted_dir && RZ_STR_EQ(s->persisted_dir, dir);
 	void **it;
 	rz_pvector_foreach (&s->items, it) {
 		CoreSnapshot *snap = *it;
@@ -349,15 +333,25 @@ RZ_API bool rz_core_snapshots_save_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const
 			return false;
 		}
 		bool ok = true;
-		if (!rz_file_exists(blob_path)) {
+		if (!(snap->persisted && same_dir && rz_file_exists(blob_path))) {
 			ok = write_file_atomic(blob_path, snap->blob, snap->blob_size);
+			if (ok) {
+				snap->persisted = true;
+			}
 		}
 		free(blob_path);
 		if (!ok) {
 			return false;
 		}
 	}
-	return snapshots_save_index(s, dir);
+	if (!snapshots_save_index(s, dir)) {
+		return false;
+	}
+	if (!same_dir) {
+		free(s->persisted_dir);
+		s->persisted_dir = rz_str_dup(dir);
+	}
+	return true;
 }
 
 /**
@@ -384,6 +378,8 @@ RZ_API bool rz_core_snapshots_load_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const
 		return false;
 	}
 	rz_pvector_clear(&s->items);
+	free(s->persisted_dir);
+	s->persisted_dir = rz_str_dup(dir);
 	s->next_id = (ut32)sdb_num_get(idx, "next_id");
 	s->current_id = (ut32)sdb_num_get(idx, "current_id");
 
@@ -396,6 +392,9 @@ RZ_API bool rz_core_snapshots_load_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const
 			ut32 id = (ut32)strtoul(id_tok, NULL, 10);
 			if (id == 0) {
 				continue;
+			}
+			if (id >= s->next_id && id < UT32_MAX) {
+				s->next_id = id + 1;
 			}
 			char name[32];
 			char *blob_path = rz_file_path_join(dir, rz_strf(name, "%u.rzdb", id));
@@ -421,12 +420,29 @@ RZ_API bool rz_core_snapshots_load_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const
 			snap->desc = desc ? rz_str_dup(desc) : NULL;
 			snap->blob = (ut8 *)bdata;
 			snap->blob_size = bsz;
+			snap->persisted = true;
 			rz_pvector_push(&s->items, snap);
-			if (id >= s->next_id) {
-				s->next_id = id + 1;
-			}
 		}
 		rz_list_free(id_list);
+	}
+	RzList *entries = rz_sys_dir(dir);
+	if (entries) {
+		RzListIter *dit;
+		char *entry;
+		rz_list_foreach (entries, dit, entry) {
+			if (!rz_str_endswith(entry, ".rzdb")) {
+				continue;
+			}
+			char *end = NULL;
+			unsigned long parsed = strtoul(entry, &end, 10);
+			if (end && end != entry && RZ_STR_EQ(end, ".rzdb") && parsed > 0 && parsed < UT32_MAX) {
+				ut32 disk_id = (ut32)parsed;
+				if (disk_id >= s->next_id) {
+					s->next_id = disk_id + 1;
+				}
+			}
+		}
+		rz_list_free(entries);
 	}
 	if (s->next_id == 0) {
 		s->next_id = 1;
@@ -445,23 +461,12 @@ RZ_API bool rz_core_snapshots_load_dir(RZ_NONNULL RzCore *core, RZ_NONNULL const
 	return true;
 }
 
-/**
- * \brief Create a named, compressed database snapshot (child of current snapshot).
- *
- * Captures flags, marks, full analysis state (functions, xrefs, meta, types, classes),
- * IO cache patches, and current seek offset. Persists automatically to `<prj.file>.snaps/`
- * when a project file is active.
- */
-RZ_API ut32 rz_core_snapshot_create(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *desc) {
-	rz_return_val_if_fail(core, 0);
-	RzCoreSnapshots *s = snapshots_ensure(core);
-	if (!s) {
-		return 0;
-	}
-	ut8 *blob = NULL;
-	size_t blob_sz = 0;
-	ut64 digest = 0;
-	if (!snapshot_capture_blob(core, &blob, &blob_sz, &digest)) {
+static ut32 snapshot_store_from_raw(RZ_NONNULL RzCore *core, RZ_NONNULL RzCoreSnapshots *s, RZ_NULLABLE const char *desc,
+	RZ_NONNULL const char *raw, size_t raw_sz, ut64 digest) {
+	int zlen = 0;
+	ut8 *blob = rz_deflate((const ut8 *)raw, (int)raw_sz, NULL, &zlen);
+	if (!blob || zlen <= 0) {
+		free(blob);
 		return 0;
 	}
 	CoreSnapshot *snap = RZ_NEW0(CoreSnapshot);
@@ -476,7 +481,8 @@ RZ_API ut32 rz_core_snapshot_create(RZ_NONNULL RzCore *core, RZ_NULLABLE const c
 	snap->digest = digest;
 	snap->desc = RZ_STR_ISNOTEMPTY(desc) ? rz_str_dup(desc) : rz_str_newf("snapshot-%u", snap->id);
 	snap->blob = blob;
-	snap->blob_size = blob_sz;
+	snap->blob_size = (size_t)zlen;
+	snap->persisted = false;
 
 	rz_pvector_push(&s->items, snap);
 	s->current_id = snap->id;
@@ -487,6 +493,30 @@ RZ_API ut32 rz_core_snapshot_create(RZ_NONNULL RzCore *core, RZ_NULLABLE const c
 		free(dir);
 	}
 	return snap->id;
+}
+
+/**
+ * \brief Create a named, compressed database snapshot (child of current snapshot).
+ *
+ * Captures flags, marks, full analysis state (functions, xrefs, meta, types, classes),
+ * IO cache patches, and current seek offset. Persists automatically to `<prj.file>.snaps/`
+ * when a project file is active.
+ */
+RZ_API ut32 rz_core_snapshot_create(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *desc) {
+	rz_return_val_if_fail(core, 0);
+	RzCoreSnapshots *s = snapshots_ensure(core);
+	if (!s) {
+		return 0;
+	}
+	size_t raw_sz = 0;
+	ut64 digest = 0;
+	char *raw = snapshot_serialize_raw(core, &raw_sz, &digest);
+	if (!raw) {
+		return 0;
+	}
+	ut32 id = snapshot_store_from_raw(core, s, desc, raw, raw_sz, digest);
+	free(raw);
+	return id;
 }
 
 /**
@@ -511,15 +541,19 @@ RZ_API bool rz_core_snapshot_restore(RZ_NONNULL RzCore *core, RZ_NONNULL const c
 		size_t cur_sz = 0;
 		ut64 cur_digest = 0;
 		char *cur_raw = snapshot_serialize_raw(core, &cur_sz, &cur_digest);
-		free(cur_raw);
-		CoreSnapshot *cur_snap = s->current_id ? snapshots_find_by_id(s, s->current_id) : NULL;
-		if (cur_digest && (!cur_snap || cur_snap->digest != cur_digest)) {
-			char auto_desc[64];
-			rz_core_snapshot_create(core, rz_strf(auto_desc, "auto: before restore #%u", target_id));
-			target = snapshots_find_by_id(s, target_id);
-			if (!target) {
-				return false;
+		if (cur_raw) {
+			CoreSnapshot *cur_snap = s->current_id ? snapshots_find_by_id(s, s->current_id) : NULL;
+			if (cur_digest && (!cur_snap || cur_snap->digest != cur_digest)) {
+				char auto_desc[64];
+				snapshot_store_from_raw(core, s, rz_strf(auto_desc, "auto: before restore #%u", target_id),
+					cur_raw, cur_sz, cur_digest);
+				target = snapshots_find_by_id(s, target_id);
+				if (!target) {
+					free(cur_raw);
+					return false;
+				}
 			}
+			free(cur_raw);
 		}
 	}
 
@@ -629,6 +663,7 @@ RZ_API void rz_core_snapshots_free(RZ_NULLABLE RzCoreSnapshots *snaps) {
 	if (!snaps) {
 		return;
 	}
+	free(snaps->persisted_dir);
 	rz_pvector_fini(&snaps->items);
 	free(snaps);
 }

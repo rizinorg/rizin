@@ -127,11 +127,40 @@ static bool test_project_snapshots_tree_io_cache_and_persistence(void) {
 	list = rz_core_snapshot_list(core2);
 	mu_assert_eq(rz_pvector_len(list), 3, "reloaded core has 3 persisted snapshots");
 	rz_pvector_free(list);
-	// Restore auto-saved snapshot #3 on reloaded core -> recovers dirty_uncommitted comment & 0xcc patch
+	// Restore auto-saved snapshot #3 on reloaded core -> recovers dirty_uncommitted comment, 0xcc patch, and refreshes core->block
+	rz_core_seek(core2, target + 8, true);
 	mu_assert_eq(rz_core_cmd0_rzshell(core2, "PSr 3"), RZ_CMD_STATUS_OK, "restore persisted snapshot #3");
 	mu_assert_streq(rz_meta_get_string(core2->analysis, RZ_META_TYPE_COMMENT, cmt_addr), "dirty_uncommitted", "persisted comment restored");
 	mu_assert_true(rz_io_read_at_mapped(core2->io, target, cur_bytes, sizeof(cur_bytes)), "read persisted patch2");
 	mu_assert_memeq(cur_bytes, patch2, sizeof(patch2), "persisted io.cache patch2 restored");
+	// Verify core->block matches live IO bytes at restored core2->offset
+	ut8 live_block[8] = { 0 };
+	mu_assert_true(rz_io_read_at_mapped(core2->io, core2->offset, live_block, sizeof(live_block)), "read live bytes at restored offset");
+	mu_assert_memeq(core2->block, live_block, sizeof(live_block), "core->block refreshed after snapshot restore");
+
+	// Cross-session ID monotonicity: new snapshot after reload gets ID > max loaded ID (4)
+	ut32 next_sid = rz_core_snapshot_create(core2, "post_reload");
+	mu_assert_true(next_sid > 4, "cross-session snapshot ID advances past max loaded ID");
+
+	// Loading a project without a .snaps/ sidecar must clear stale snapshots from the prior project
+	char *tmp_prj_plain = rz_file_temp("rz_snap_plain");
+	mu_assert_notnull(tmp_prj_plain, "tmp_prj_plain");
+	RzCore *core_plain = rz_core_new();
+	mu_assert_notnull(core_plain, "core_plain");
+	RzCoreFile *cf_plain = rz_core_file_open(core_plain, "bins/elf/ioli/crackme0x00", RZ_PERM_R, 0);
+	mu_assert_notnull(cf_plain, "open plain crackme");
+	rz_core_bin_load(core_plain, NULL, UT64_MAX);
+	mu_assert_eq(rz_project_save_file(core_plain, tmp_prj_plain, false), RZ_PROJECT_ERR_SUCCESS, "save plain project");
+	rz_core_free(core_plain);
+
+	res = rz_serialize_result_info_new();
+	mu_assert_eq(rz_project_load_file(core2, tmp_prj_plain, true, res), RZ_PROJECT_ERR_SUCCESS, "load plain project over snapshot core");
+	rz_serialize_result_info_free(res);
+	list = rz_core_snapshot_list(core2);
+	mu_assert_eq(rz_pvector_len(list), 0, "loading project without snapshots clears prior snapshots");
+	rz_pvector_free(list);
+	rz_file_rm(tmp_prj_plain);
+	free(tmp_prj_plain);
 
 	// Invalid restore/delete return error
 	mu_assert_eq(rz_core_cmd0_rzshell(core2, "PSr nonexistent_snap"), RZ_CMD_STATUS_ERROR, "PSr invalid errors");

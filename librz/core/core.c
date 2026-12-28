@@ -1696,6 +1696,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	core->ev = rz_event_new(core);
 	core->max_cmd_depth = RZ_CONS_CMD_DEPTH + 1;
 	core->analysis_undo = NULL;
+	core->snapshots = NULL;
 	core->last_prj_save_hash = 0;
 	core->last_prj_save_path = NULL;
 	core->sdb = sdb_new(NULL, "rzkv.sdb", 0); // XXX: path must be in home?
