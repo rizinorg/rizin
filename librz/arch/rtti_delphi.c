@@ -178,6 +178,24 @@ static RZ_OWN DelphiClassInfo *delphi_parse_vmt(RVTableContext *context, ut64 se
 	return info;
 }
 
+static RzAnalysisClassErr delphi_class_method_set(RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL const char *class_name, RZ_NONNULL RzAnalysisMethod *meth) {
+	char *saved = meth->real_name;
+	char *escaped = NULL;
+	if (saved && strchr(saved, ',')) {
+		char *dup = rz_str_dup(saved);
+		escaped = dup ? rz_str_replace(dup, ",", "#_#", 1) : NULL;
+		if (!escaped) {
+			return RZ_ANALYSIS_CLASS_ERR_OTHER;
+		}
+		meth->real_name = escaped;
+	}
+	RzAnalysisClassErr err = rz_analysis_class_method_set(analysis, class_name, meth);
+	free(escaped);
+	meth->real_name = saved;
+	return err;
+}
+
 static void delphi_register_published_methods(RVTableContext *context, const DelphiClassInfo *info) {
 	if (!info->method_table_addr || !delphi_addr_has_perm(context->analysis, info->method_table_addr, RZ_PERM_R)) {
 		return;
@@ -217,7 +235,7 @@ static void delphi_register_published_methods(RVTableContext *context, const Del
 				.vtable_offset = -1,
 				.method_type = RZ_ANALYSIS_CLASS_METHOD_DEFAULT,
 			};
-			rz_analysis_class_method_set(context->analysis, info->name, &method);
+			delphi_class_method_set(context->analysis, info->name, &method);
 			rz_analysis_class_method_fini(&method);
 		} else {
 			free(mname);
@@ -284,7 +302,7 @@ static void delphi_register_tobject_methods(RVTableContext *context, const Delph
 			.vtable_offset = vtoff,
 			.method_type = is_destroy ? RZ_ANALYSIS_CLASS_METHOD_DESTRUCTOR : RZ_ANALYSIS_CLASS_METHOD_VIRTUAL,
 		};
-		rz_analysis_class_method_set(context->analysis, info->name, &method);
+		delphi_class_method_set(context->analysis, info->name, &method);
 		rz_analysis_class_method_fini(&method);
 	}
 }
@@ -308,7 +326,7 @@ static void delphi_register_vtable(RVTableContext *context, const DelphiClassInf
 					.vtable_offset = (st64)vcount * context->word_size,
 					.method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL,
 				};
-				rz_analysis_class_method_set(context->analysis, info->name, &method);
+				delphi_class_method_set(context->analysis, info->name, &method);
 				rz_analysis_class_method_fini(&method);
 			}
 		}
@@ -330,7 +348,19 @@ static void delphi_register_vtable(RVTableContext *context, const DelphiClassInf
 
 static void delphi_scan_range(RVTableContext *context, ut64 start, ut64 end, RzPVector /*<DelphiClassInfo *>*/ *classes, HtUP /*<DelphiClassInfo *>*/ *by_vmt) {
 	const ut8 w = context->word_size;
-	if (w != 4 && w != 8) {
+	if ((w != 4 && w != 8) || start >= end || end - start < w) {
+		return;
+	}
+	ut64 cur = start;
+	const ut64 rem_align = start % w;
+	if (rem_align) {
+		const ut64 pad = w - rem_align;
+		if (UT64_ADD_OVFCHK(start, pad)) {
+			return;
+		}
+		cur = start + pad;
+	}
+	if (cur >= end || end - cur < w) {
 		return;
 	}
 	const bool be = context->analysis->big_endian;
@@ -339,8 +369,7 @@ static void delphi_scan_range(RVTableContext *context, ut64 start, ut64 end, RzP
 		return;
 	}
 
-	ut64 cur = RZ_ROUND(start, w);
-	while (cur + w <= end && rz_pvector_len(classes) < DELPHI_MAX_CLASSES) {
+	while (cur < end && end - cur >= w && rz_pvector_len(classes) < DELPHI_MAX_CLASSES) {
 		if (rz_interrupt_is_breaked(context->analysis->intr)) {
 			break;
 		}
@@ -364,8 +393,15 @@ static void delphi_scan_range(RVTableContext *context, ut64 start, ut64 end, RzP
 			if (!info) {
 				continue;
 			}
-			ht_up_insert(by_vmt, info->vmt_addr, info);
-			rz_pvector_push(classes, info);
+			if (!rz_pvector_push(classes, info)) {
+				delphi_class_info_free(info);
+				break;
+			}
+			if (!ht_up_insert(by_vmt, info->vmt_addr, info)) {
+				rz_pvector_pop(classes);
+				delphi_class_info_free(info);
+				break;
+			}
 		}
 		if (UT64_ADD_OVFCHK(cur, to_read)) {
 			break;
@@ -376,27 +412,23 @@ static void delphi_scan_range(RVTableContext *context, ut64 start, ut64 end, RzP
 }
 
 /**
- * \brief Recover Delphi / Borland VMT classes, inheritance links, and published methods.
- *
- * Scans readable binary sections for Delphi VMT self-pointer headers (supporting
- * 32-bit Delphi 2-2007, 32-bit Delphi 2009+, and 64-bit Delphi XE2+ layouts) and
- * registers discovered classes, parent links, vtables, and published methods in
- * RzAnalysis.
+ * \brief Recover Delphi / Borland VMT classes and report whether any were found.
  *
  * \param analysis The RzAnalysis instance.
+ * \return true if at least one Delphi class was recovered.
  */
-RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
-	rz_return_if_fail(analysis);
+RZ_IPI bool rz_analysis_rtti_delphi_recover(RZ_NONNULL RzAnalysis *analysis) {
+	rz_return_val_if_fail(analysis, false);
 
 	RVTableContext context;
 	if (!rz_analysis_vtable_begin(analysis, &context)) {
-		return;
+		return false;
 	}
 
 	RzBinObject *obj = analysis->binb.bin ? rz_bin_cur_object(analysis->binb.bin) : NULL;
 	const RzPVector /*<RzBinSection *>*/ *sections = obj ? analysis->binb.get_sections(obj) : NULL;
 	if (!sections) {
-		return;
+		return false;
 	}
 
 	RzPVector /*<DelphiClassInfo *>*/ *classes = rz_pvector_new(delphi_class_info_free);
@@ -404,7 +436,7 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 	if (!classes || !by_vmt) {
 		rz_pvector_free(classes);
 		ht_up_free(by_vmt);
-		return;
+		return false;
 	}
 
 	rz_interrupt_break_push(analysis->intr, NULL, NULL);
@@ -420,11 +452,14 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 		}
 		const ut64 min_vmt = (ut64)DELPHI_VMT_D2_HEADER_SLOTS * context.word_size;
 		const ut64 scan_size = RZ_MIN(section->vsize, section->size);
-		if (scan_size < min_vmt || UT64_ADD_OVFCHK(section->vaddr, scan_size)) {
+		const ut64 vaddr = rz_bin_object_addr_with_base(obj, section->vaddr);
+		if (scan_size < min_vmt || UT64_ADD_OVFCHK(vaddr, scan_size)) {
 			continue;
 		}
-		delphi_scan_range(&context, section->vaddr, section->vaddr + scan_size, classes, by_vmt);
+		delphi_scan_range(&context, vaddr, vaddr + scan_size, classes, by_vmt);
 	}
+
+	const bool recovered = !rz_pvector_empty(classes);
 
 	rz_pvector_foreach (classes, iter) {
 		DelphiClassInfo *info = *iter;
@@ -459,4 +494,20 @@ RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
 	rz_interrupt_break_pop(analysis->intr);
 	ht_up_free(by_vmt);
 	rz_pvector_free(classes);
+	return recovered;
+}
+
+/**
+ * \brief Recover Delphi / Borland VMT classes, inheritance links, and published methods.
+ *
+ * Scans readable binary sections for Delphi VMT self-pointer headers (supporting
+ * 32-bit Delphi 2-2007, 32-bit Delphi 2009+, and 64-bit Delphi XE2+ layouts) and
+ * registers discovered classes, parent links, vtables, and published methods in
+ * RzAnalysis.
+ *
+ * \param analysis The RzAnalysis instance.
+ */
+RZ_API void rz_analysis_rtti_delphi(RZ_NONNULL RzAnalysis *analysis) {
+	rz_return_if_fail(analysis);
+	(void)rz_analysis_rtti_delphi_recover(analysis);
 }

@@ -133,6 +133,9 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 		rz_analysis_rtti_objc(analysis);
 		// fallthrough
 	default: {
+		if (is_delphi_binary(analysis, bin_obj) && rz_analysis_rtti_delphi_recover(analysis)) {
+			break;
+		}
 		RVTableContext context;
 		rz_analysis_vtable_begin(analysis, &context);
 
@@ -145,8 +148,6 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 				rz_analysis_rtti_itanium_recover_all(&context, vtables);
 			}
 			rz_analysis_no_rtti_analysis(&context, vtables);
-		} else if (is_delphi_binary(analysis, bin_obj)) {
-			rz_analysis_rtti_delphi(analysis);
 		}
 		rz_list_free(vtables);
 		rz_interrupt_break_pop(analysis->intr);
