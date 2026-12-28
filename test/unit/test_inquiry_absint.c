@@ -1402,6 +1402,27 @@ bool test_absint_state_pool_reuse(void) {
 	rz_absint_result_free(interp->inst, res);
 	mu_assert_eq(rz_pvector_len(&interp->inst->state_pool), pool_after_first, "state pool size stable on second run");
 
+	// Build a wide multi-branch CFG (80 sequential cbz diamonds -> >64 concurrent branch worklist states)
+	// and verify state_pool remains bounded by ABSINT_STATE_POOL_MAX_SIZE (64).
+	RzStrBuf wide_hex;
+	rz_strbuf_init(&wide_hex);
+	rz_strbuf_append(&wide_hex, "hex://");
+	for (size_t i = 0; i < 80; i++) {
+		// cbz x0, +8; mov x1, 1; mov x2, 2
+		rz_strbuf_append(&wide_hex, "400000b4210080d2420080d2");
+	}
+	rz_strbuf_append(&wide_hex, "c0035fd6");
+	TestInterp *wide_interp = interp_new("arm", 64, 0x10000, rz_strbuf_get(&wide_hex));
+	rz_strbuf_fini(&wide_hex);
+	mu_assert_notnull(wide_interp, "init wide interp");
+	wide_interp->inst->config.val_domain = &counting_dom;
+	res = NULL;
+	code = rz_absint_run(wide_interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "wide CFG run ok");
+	rz_absint_result_free(wide_interp->inst, res);
+	mu_assert("state pool bounded by cap", rz_pvector_len(&wide_interp->inst->state_pool) <= 64);
+	interp_free(wide_interp);
+
 	interp_free(interp);
 	mu_assert_eq(g_state_pool_new_cnt, g_state_pool_free_cnt, "no leaked RzAbsIntVal");
 	mu_end;

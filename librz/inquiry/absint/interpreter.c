@@ -142,11 +142,17 @@ static inline RZ_OWN RzAbsIntState *state_pool_acquire_clone(RzAbsIntInstance *i
 	return rz_absint_state_clone(inst, src);
 }
 
+#define ABSINT_STATE_POOL_MAX_SIZE 64
+
 static inline void state_pool_release(RzAbsIntInstance *inst, RZ_NULLABLE RzAbsIntState *state) {
 	if (!state) {
 		return;
 	}
 	RzPVector *pool = &inst->state_pool;
+	if (pool->v.len >= ABSINT_STATE_POOL_MAX_SIZE) {
+		rz_absint_state_free(inst, state);
+		return;
+	}
 	if (RZ_LIKELY(pool->v.len < pool->v.capacity)) {
 		((void **)pool->v.a)[pool->v.len++] = state;
 		return;
