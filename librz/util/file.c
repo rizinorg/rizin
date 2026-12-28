@@ -1004,31 +1004,46 @@ err:
 }
 #elif __UNIX__
 static RzMmap *file_mmap(RzMmap *m) {
-	m->len = lseek(m->fd, (off_t)0, SEEK_END);
+	off_t len = lseek(m->fd, (off_t)0, SEEK_END);
+	if (len < 0) {
+		file_munmap(m);
+		return NULL;
+	}
+	m->len = (ut64)len;
+	m->buf = NULL;
 	if (m->len > 0) {
 		bool is_write = (m->perm & O_WRONLY) || (m->perm & O_RDWR);
-		m->buf = mmap((void *)(size_t)m->base,
+		void *buf = mmap((void *)(size_t)m->base,
 			m->len,
 			is_write ? PROT_READ | PROT_WRITE : PROT_READ,
 			MAP_SHARED, m->fd, 0);
-		if (m->buf == MAP_FAILED) {
+		if (buf == MAP_FAILED) {
 			rz_sys_perror("mmap");
-			m->buf = NULL;
-			m->len = 0;
+			file_munmap(m);
 			return NULL;
 		}
+		m->buf = buf;
 	}
 	return m;
 }
 #else
 static RzMmap *file_mmap(RzMmap *m) {
-	m->len = lseek(m->fd, (off_t)0, SEEK_END);
-	m->buf = malloc(m->len);
-	if (!m->buf) {
+	off_t len = lseek(m->fd, (off_t)0, SEEK_END);
+	if (len < 0) {
+		file_munmap(m);
 		return NULL;
 	}
-	lseek(m->fd, (off_t)0, SEEK_SET);
-	rz_xread(m->fd, m->buf, m->len);
+	m->len = (ut64)len;
+	m->buf = NULL;
+	if (m->len > 0) {
+		m->buf = malloc(m->len);
+		if (!m->buf) {
+			file_munmap(m);
+			return NULL;
+		}
+		lseek(m->fd, (off_t)0, SEEK_SET);
+		rz_xread(m->fd, m->buf, m->len);
+	}
 	return m;
 }
 #endif

@@ -538,25 +538,25 @@ EXPECT=<<EOF
 \ 0x004873c4      e937f1ffff     jmp   fcn.00486500
 | ----------- true: 0x00486500
 afvR
-  var_118h  0x40f790,0x40f839
-  var_108h  0x40f7c1
-  var_110h  0x40f78c,0x40f835
-  var_11ch  0x40f86e
-  var_100h  0x40f7d4
-  var_111h  0x40f7a6
+   var_40h  0x40f790,0x40f839
+   var_30h  0x40f7c1
+   var_38h  0x40f78c,0x40f835
+   var_44h  0x40f86e
+   var_28h  0x40f7d4
+   var_39h  0x40f7a6
 afvW
-  var_118h  0x40f728
-  var_108h  0x40f735
-  var_110h  0x40f79b,0x40f843
-  var_11ch  0x40f866
-  var_100h
-  var_111h
-var var_118h = 0x00177fc0 = 0x1111111111111111 [LE]
-var var_108h = 0x00177fd0 = 0x0000000000000000 [LE]
-var var_110h = 0x00177fc8 = 0x0000000000000000 [LE]
-var var_11ch = 0x00177fbc = 0 [LE]
-var var_100h = 0x00177fd8 = 0x0000000000000000 [LE]
-var var_111h = 0x00177fc7 = 0x0000000000000011 [LE]
+   var_40h  0x40f728
+   var_30h  0x40f735
+   var_38h  0x40f79b,0x40f843
+   var_44h  0x40f866
+   var_28h
+   var_39h
+var var_40h = 0x00177fc0 = 0x1111111111111111 [LE]
+var var_30h = 0x00177fd0 = 0x0000000000000000 [LE]
+var var_38h = 0x00177fc8 = 0x0000000000000000 [LE]
+var var_44h = 0x00177fbc = 0 [LE]
+var var_28h = 0x00177fd8 = 0x0000000000000000 [LE]
+var var_39h = 0x00177fc7 = 0x0000000000000011 [LE]
 EOF
 RUN
 

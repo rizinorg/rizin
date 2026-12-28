@@ -8,246 +8,249 @@
 #include <rz_bin.h>
 #include "../format/p9/p9bin.h"
 
-static bool check_buffer(RzBuffer *buf) {
-	return rz_bin_p9_get_arch(buf, NULL, NULL);
+static bool check_buffer(RzBuffer *b) {
+	return p9_check_buffer(b);
 }
 
 static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {
-	return check_buffer(b);
+	P9Obj *p9 = p9_new_buf(b);
+	if (!p9) {
+		return false;
+	}
+	obj->bin_obj = p9;
+	return true;
 }
 
 static void destroy(RzBinFile *bf) {
-	rz_buf_free(bf->o->bin_obj);
+	p9_free(bf->o->bin_obj);
+}
+
+/**
+ * \brief Gets the decoded executable of the file
+ * \param bf The file
+ * \return The executable, or NULL when the file was not loaded
+ */
+static const P9Obj *p9_obj(RZ_NULLABLE RzBinFile *bf) {
+	return bf && bf->o ? bf->o->bin_obj : NULL;
 }
 
 static ut64 baddr(RzBinFile *bf) {
-	return 0x1000000; // XXX
+	const P9Obj *p9 = p9_obj(bf);
+	return p9 ? p9->text_vaddr : 0;
 }
 
-static RzBinAddr *binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
-	return NULL; // TODO
+static ut64 size(RzBinFile *bf) {
+	const P9Obj *p9 = p9_obj(bf);
+	return p9 ? p9->size : 0;
 }
 
 static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
-	RzPVector *ret;
-	RzBinAddr *ptr = NULL;
-
-	if (!(ret = rz_pvector_new(free))) {
+	const P9Obj *p9 = p9_obj(bf);
+	if (!p9) {
 		return NULL;
 	}
-	if ((ptr = RZ_NEW0(RzBinAddr))) {
-		ptr->paddr = 8 * 4;
-		ptr->vaddr = 8 * 4; // + baddr (bf);
-		rz_pvector_push(ret, ptr);
+	RzPVector *ret = rz_pvector_new(free);
+	if (!ret) {
+		return NULL;
+	}
+	RzBinAddr *addr = RZ_NEW0(RzBinAddr);
+	if (!addr || !rz_pvector_push(ret, addr)) {
+		free(addr);
+		rz_pvector_free(ret);
+		return NULL;
+	}
+	ut64 text_end = p9->text_vaddr + p9->text_segment_size;
+	addr->vaddr = p9->entry;
+	addr->paddr = p9->entry >= p9->text_vaddr && p9->entry < text_end ? p9->entry - p9->text_vaddr + p9->text_segment_offset : UT64_MAX;
+	addr->type = RZ_BIN_ENTRY_TYPE_PROGRAM;
+	return ret;
+}
+
+/**
+ * \brief Computes how much of a part of the executable is in the file
+ * \param p9 The executable
+ * \param offset The offset of the part
+ * \param size The size of the part, as the header says
+ * \return The size of the part that the file has
+ */
+static ut64 p9_size_in_file(RZ_NONNULL const P9Obj *p9, ut64 offset, ut64 size) {
+	if (offset >= p9->file_size) {
+		return 0;
+	}
+	return RZ_MIN(size, p9->file_size - offset);
+}
+
+/**
+ * \brief Appends a map
+ * \param ret The maps
+ * \param name The name of the map
+ * \param paddr The offset in the file
+ * \param psize The size in the file
+ * \param vaddr The virtual address
+ * \param vsize The size in memory, zero filled past psize
+ * \param perm The permissions, RZ_PERM_*
+ * \return false when the allocation fails
+ */
+static bool add_map(RZ_NONNULL RzPVector /*<RzBinMap *>*/ *ret, RZ_NONNULL const char *name, ut64 paddr, ut64 psize, ut64 vaddr, ut64 vsize, ut32 perm) {
+	RzBinMap *map = RZ_NEW0(RzBinMap);
+	if (!map) {
+		return false;
+	}
+	map->name = rz_str_dup(name);
+	map->paddr = paddr;
+	map->psize = psize;
+	map->vaddr = vaddr;
+	map->vsize = vsize;
+	map->perm = perm;
+	if (!map->name || !rz_pvector_push(ret, map)) {
+		rz_bin_map_free(map);
+		return false;
+	}
+	return true;
+}
+
+static RzPVector /*<RzBinMap *>*/ *maps(RzBinFile *bf) {
+	const P9Obj *p9 = p9_obj(bf);
+	if (!p9) {
+		return NULL;
+	}
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
+	if (!ret) {
+		return NULL;
+	}
+	const P9Header *hdr = &p9->header;
+	ut64 text_size = p9->text_segment_size;
+	ut64 text_offset = p9->text_segment_offset;
+	ut64 data_size = (ut64)hdr->data + hdr->bss;
+	if (!add_map(ret, "Text", text_offset, p9_size_in_file(p9, text_offset, text_size), p9->text_vaddr, text_size, RZ_PERM_RX) ||
+		(data_size && !add_map(ret, "Data", p9->data_offset, p9_size_in_file(p9, p9->data_offset, hdr->data), p9->data_vaddr, data_size, RZ_PERM_RW))) {
+		rz_pvector_free(ret);
+		return NULL;
 	}
 	return ret;
+}
+
+/**
+ * \brief Appends a section
+ * \param ret The sections
+ * \param name The name of the section
+ * \param paddr The offset in the file
+ * \param size The size in the file
+ * \param vaddr The virtual address, UT64_MAX when the section is not loaded
+ * \param vsize The size in memory
+ * \param perm The permissions, RZ_PERM_*
+ * \param align The alignment, 0 for sections
+ * \param is_segment true for a segment of the executable, false for a section
+ * \return false when the allocation fails
+ */
+static bool add_section(RZ_NONNULL RzPVector /*<RzBinSection *>*/ *ret, RZ_NONNULL const char *name, ut64 paddr, ut64 size, ut64 vaddr, ut64 vsize, ut32 perm, ut64 align, bool is_segment) {
+	RzBinSection *section = RZ_NEW0(RzBinSection);
+	if (!section) {
+		return false;
+	}
+	section->name = rz_str_dup(name);
+	section->paddr = paddr;
+	section->size = size;
+	section->vaddr = vaddr;
+	section->vsize = vsize;
+	section->perm = perm;
+	section->align = align;
+	section->is_segment = is_segment;
+	if (!section->name || !rz_pvector_push(ret, section)) {
+		rz_bin_section_free(section);
+		return false;
+	}
+	return true;
 }
 
 static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
-	RzPVector *ret = NULL;
-	RzBinSection *ptr = NULL;
-	if (!bf->o->info) {
+	const P9Obj *p9 = p9_obj(bf);
+	if (!p9) {
 		return NULL;
 	}
-
-	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	if (!ret) {
 		return NULL;
 	}
-	if (rz_buf_size(bf->buf) < 28) {
+	const P9Header *hdr = &p9->header;
+	ut64 text_size = p9->text_segment_size;
+	ut64 text_offset = p9->text_segment_offset;
+	ut64 data_size = (ut64)hdr->data + hdr->bss;
+	// the header is not loaded with boot images
+	ut64 header_vaddr = p9->boot_image ? UT64_MAX : p9->text_vaddr;
+	ut64 header_vsize = p9->boot_image ? 0 : p9->header_size;
+	ut64 text_vaddr = p9->text_vaddr + (p9->text_offset - text_offset);
+	// the segments of maps(), named as Plan 9 names them, then the sections; the tables after the data are not loaded
+	if (!add_section(ret, "Text", text_offset, p9_size_in_file(p9, text_offset, text_size), p9->text_vaddr, text_size, RZ_PERM_RX, p9->segment_align, true) ||
+		(data_size && !add_section(ret, "Data", p9->data_offset, p9_size_in_file(p9, p9->data_offset, hdr->data), p9->data_vaddr, data_size, RZ_PERM_RW, p9->segment_align, true)) ||
+		!add_section(ret, "header", 0, p9->header_size, header_vaddr, header_vsize, header_vaddr == UT64_MAX ? 0 : RZ_PERM_R, 0, false) ||
+		!add_section(ret, "text", p9->text_offset, hdr->text, text_vaddr, hdr->text, RZ_PERM_RX, 0, false) ||
+		(hdr->data && !add_section(ret, "data", p9->data_offset, hdr->data, p9->data_vaddr, hdr->data, RZ_PERM_RW, 0, false)) ||
+		(hdr->bss && !add_section(ret, "bss", 0, 0, p9->data_vaddr + hdr->data, hdr->bss, RZ_PERM_RW, 0, false)) ||
+		(hdr->syms && !add_section(ret, "syms", p9->syms_offset, hdr->syms, UT64_MAX, 0, 0, 0, false)) ||
+		(hdr->spsz && !add_section(ret, "spsz", p9->spsz_offset, hdr->spsz, UT64_MAX, 0, 0, 0, false)) ||
+		(hdr->pcsz && !add_section(ret, "pcsz", p9->pcsz_offset, hdr->pcsz, UT64_MAX, 0, 0, 0, false))) {
 		rz_pvector_free(ret);
 		return NULL;
-	}
-	// add text segment
-	ut32 textsize;
-	if (!rz_buf_read_le32_at(bf->buf, 4, &textsize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-
-	if (!(ptr = RZ_NEW0(RzBinSection))) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-	ptr->name = rz_str_dup("text");
-	ptr->size = textsize;
-	ptr->vsize = textsize + (textsize % 4096);
-	ptr->paddr = 8 * 4;
-	ptr->vaddr = ptr->paddr;
-	ptr->perm = RZ_PERM_RX; // r-x
-	rz_pvector_push(ret, ptr);
-	// add data segment
-	ut32 datasize;
-	if (!rz_buf_read_le32_at(bf->buf, 8, &datasize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-	if (datasize > 0) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("data");
-		ptr->size = datasize;
-		ptr->vsize = datasize + (datasize % 4096);
-		ptr->paddr = textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_RW;
-		rz_pvector_push(ret, ptr);
-	}
-	// ignore bss or what
-	// add syms segment
-	ut32 symssize;
-	if (!rz_buf_read_le32_at(bf->buf, 16, &symssize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-
-	if (symssize) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("syms");
-		ptr->size = symssize;
-		ptr->vsize = symssize + (symssize % 4096);
-		ptr->paddr = datasize + textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_R; // r--
-		rz_pvector_push(ret, ptr);
-	}
-	// add spsz segment
-	ut32 spszsize;
-	if (!rz_buf_read_le32_at(bf->buf, 24, &spszsize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-	if (spszsize) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("spsz");
-		ptr->size = spszsize;
-		ptr->vsize = spszsize + (spszsize % 4096);
-		ptr->paddr = symssize + datasize + textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_R; // r--
-		rz_pvector_push(ret, ptr);
-	}
-
-	// add pcsz segment
-	ut32 pcszsize;
-	if (!rz_buf_read_le32_at(bf->buf, 24, &pcszsize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-
-	if (pcszsize) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("pcsz");
-		ptr->size = pcszsize;
-		ptr->vsize = pcszsize + (pcszsize % 4096);
-		ptr->paddr = spszsize + symssize + datasize + textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_R; // r--
-		rz_pvector_push(ret, ptr);
 	}
 	return ret;
 }
 
-static RzPVector /*<RzBinSymbol *>*/ *symbols(RzBinFile *bf) {
-	// TODO: parse symbol table
-	return NULL;
-}
-
-static RzPVector /*<RzBinImport *>*/ *imports(RzBinFile *bf) {
-	return NULL;
-}
-
-static RzPVector /*<char *>*/ *libs(RzBinFile *bf) {
-	return NULL;
-}
-
 static RzBinInfo *info(RzBinFile *bf) {
-	RzBinInfo *ret = NULL;
-	int bits = 32, bina, big_endian = 0;
-
-	if (!(bina = rz_bin_p9_get_arch(bf->buf, &bits, &big_endian))) {
+	const P9Obj *p9 = p9_obj(bf);
+	if (!p9) {
 		return NULL;
 	}
-	if (!(ret = RZ_NEW0(RzBinInfo))) {
+	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
+	if (!ret) {
 		return NULL;
 	}
 	ret->file = rz_str_dup(bf->file);
 	ret->bclass = rz_str_dup("program");
 	ret->rclass = rz_str_dup("p9");
 	ret->os = rz_str_dup("Plan9");
-	ret->arch = rz_str_dup(rz_sys_arch_str(bina));
-	ret->machine = rz_str_dup(ret->arch);
+	ret->arch = rz_str_dup(p9->arch);
+	ret->machine = rz_str_dup(p9->arch);
 	ret->subsystem = rz_str_dup("plan9");
-	ret->type = rz_str_dup("EXEC (executable file)");
-	ret->bits = bits;
+	ret->type = rz_str_dup(p9->boot_image ? "BOOT (boot image)" : "EXEC (executable file)");
+	ret->bits = p9->bits;
 	ret->has_va = true;
-	ret->big_endian = big_endian;
-	ret->dbg_info = 0;
+	ret->big_endian = p9->big_endian;
 	return ret;
 }
 
-static ut64 size(RzBinFile *bf) {
-	if (!bf) {
-		return 0;
+/**
+ * \brief Builds the header of the file for iH
+ * \param bf The file
+ * \return The header fields, or NULL on failure
+ */
+static RzStructuredData *p9_structure(RzBinFile *bf) {
+	const P9Obj *p9 = p9_obj(bf);
+	if (!p9) {
+		return NULL;
 	}
-	if (!bf->o->info) {
-		bf->o->info = info(bf);
+	RzStructuredData *info = rz_structured_data_new_map();
+	if (!info) {
+		return NULL;
 	}
-	if (!bf->o->info) {
-		return 0;
+	RzStructuredData *map = rz_structured_data_map_add_map(info, "p9");
+	if (!map) {
+		rz_structured_data_free(info);
+		return NULL;
 	}
-	// TODO: reuse section list
-	if (rz_buf_size(bf->buf) < 28) {
-		return 0;
+	const P9Header *hdr = &p9->header;
+	rz_structured_data_map_add_unsigned(map, "magic", hdr->magic, true);
+	rz_structured_data_map_add_unsigned(map, "text", hdr->text, true);
+	rz_structured_data_map_add_unsigned(map, "data", hdr->data, true);
+	rz_structured_data_map_add_unsigned(map, "bss", hdr->bss, true);
+	rz_structured_data_map_add_unsigned(map, "syms", hdr->syms, true);
+	rz_structured_data_map_add_unsigned(map, "entry", hdr->entry, true);
+	rz_structured_data_map_add_unsigned(map, "spsz", hdr->spsz, true);
+	rz_structured_data_map_add_unsigned(map, "pcsz", hdr->pcsz, true);
+	if (hdr->magic & HDR_MAGIC) {
+		rz_structured_data_map_add_unsigned(map, "entry64", hdr->entry64, true);
 	}
-
-	ut32 text;
-	if (!rz_buf_read_le32_at(bf->buf, 4, &text)) {
-		return 0;
-	}
-
-	ut32 data;
-	if (!rz_buf_read_le32_at(bf->buf, 8, &data)) {
-		return 0;
-	}
-
-	ut32 syms;
-	if (!rz_buf_read_le32_at(bf->buf, 16, &syms)) {
-		return 0;
-	}
-
-	ut32 spsz;
-	if (!rz_buf_read_le32_at(bf->buf, 24, &spsz)) {
-		return 0;
-	}
-
-	return text + data + syms + spsz + (6 * 4);
-}
-
-/* inspired in http://www.phreedom.org/solar/code/tinype/tiny.97/tiny.asm */
-static RzBuffer *create(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
-#define B(x, y) rz_buf_append_bytes(buf, (const ut8 *)(x), y)
-#define D(x)    rz_buf_append_ut32(buf, x)
-	D(I_MAGIC); // i386 only atm
-	D(codelen);
-	D(datalen);
-	D(4096); // bss
-	D(0); // syms
-	D(8 * 4); // entry
-	D(4096); // spsz
-	D(4096); // pcsz
-	B(code, codelen);
-	if (datalen > 0) {
-		B(data, datalen);
-	}
-	return buf;
+	return info;
 }
 
 RzBinPlugin rz_bin_plugin_p9 = {
@@ -260,15 +263,12 @@ RzBinPlugin rz_bin_plugin_p9 = {
 	.destroy = &destroy,
 	.check_buffer = &check_buffer,
 	.baddr = &baddr,
-	.binsym = &binsym,
 	.entries = &entries,
-	.maps = &rz_bin_maps_of_file_sections,
+	.maps = &maps,
 	.sections = &sections,
-	.symbols = &symbols,
-	.imports = &imports,
 	.info = &info,
-	.libs = &libs,
-	.create = &create,
+	.bin_structure = &p9_structure,
+	.create = &p9_create,
 };
 
 #ifndef RZ_PLUGIN_INCORE
