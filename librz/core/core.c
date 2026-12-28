@@ -20,8 +20,8 @@ RZ_LIB_VERSION(rz_core);
 
 static ut64 letter_divs[RZ_CORE_ASMQJMPS_LEN_LETTERS - 1] = {
 	RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS,
-	RZ_CORE_ASMQJMPS_LETTERS *RZ_CORE_ASMQJMPS_LETTERS *RZ_CORE_ASMQJMPS_LETTERS,
-	RZ_CORE_ASMQJMPS_LETTERS *RZ_CORE_ASMQJMPS_LETTERS,
+	RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS,
+	RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS,
 	RZ_CORE_ASMQJMPS_LETTERS
 };
 
@@ -1650,11 +1650,13 @@ static void ev_binfiledel_cb(RzEvent *ev, int type, void *user, void *data) {
 	RzEventBinFileDel *bev = data;
 	rz_core_file_bin_file_deleted(user, bev->bf);
 	rz_core_vfile_bin_file_deleted(user, bev->bf);
+	rz_core_swift_devirt_cache_invalidate(user);
 }
 
 static void ev_binobjreplaced_cb(RzEvent *ev, int type, void *user, void *data) {
 	RzEventBinObjectReplaced *bev = data;
 	rz_core_vfile_bin_object_replaced(user, bev->bf);
+	rz_core_swift_devirt_cache_invalidate(user);
 }
 
 RZ_API char *color_cb(void *user, int idx, int last, bool bg) {
@@ -1959,6 +1961,7 @@ RZ_API void rz_core_fini(RzCore *c) {
 	RZ_FREE(c->lastcmd);
 	RZ_FREE(c->stkcmd);
 	RZ_FREE(c->offname_cache);
+	rz_core_swift_devirt_cache_invalidate(c);
 	RZ_FREE(c->block);
 
 	RZ_FREE_CUSTOM(c->num, rz_num_free);

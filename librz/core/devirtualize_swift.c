@@ -27,14 +27,18 @@ typedef struct {
 	RzPVector /*<SwiftDevirtMethod *>*/ *methods;
 } SwiftDevirtClass;
 
-typedef struct {
+typedef struct rz_core_swift_devirt_index_t {
 	RzPVector /*<SwiftDevirtClass *>*/ *classes;
 	HtSP /*<SwiftDevirtClass *>*/ *by_name;
 	HtUP /*<SwiftDevirtClass *>*/ *by_desc;
 	HtUP /*<SwiftDevirtClass *>*/ *by_access_fn;
 	HtUP /*<SwiftDevirtClass *>*/ *by_alloc_init;
 	HtUU *vtable_off_by_mdesc;
+	const RzBinObject *bin_obj;
+	ut64 baddr_shift;
 	ut32 word_size;
+	bool big_endian;
+	bool use_va;
 } SwiftDevirtIndex;
 
 typedef enum {
@@ -306,6 +310,10 @@ static RZ_OWN SwiftDevirtIndex *swift_devirt_index_new(RzCore *core) {
 	if (syms) {
 		void **it;
 		rz_pvector_foreach (syms, it) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				swift_devirt_index_free(idx);
+				return NULL;
+			}
 			const RzBinSymbol *sym = *it;
 			if (!sym || !sym->vaddr || sym->vaddr == UT64_MAX) {
 				continue;
@@ -350,6 +358,10 @@ static RZ_OWN SwiftDevirtIndex *swift_devirt_index_new(RzCore *core) {
 	// 3. For classes with runtime type metadata table (e.g. Swift 4), scan executable vtable slots
 	void **cit;
 	rz_pvector_foreach (idx->classes, cit) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			swift_devirt_index_free(idx);
+			return NULL;
+		}
 		SwiftDevirtClass *cls = *cit;
 		if (!cls || !cls->meta_addr || !rz_pvector_empty(cls->methods)) {
 			continue;
@@ -378,7 +390,7 @@ static RZ_OWN SwiftDevirtIndex *swift_devirt_index_new(RzCore *core) {
 				break;
 			}
 			ut8 buf[8] = { 0 };
-			if (!rz_io_read_at_mapped(core->io, cls->meta_addr + off, buf, (int)idx->word_size)) {
+			if (!rz_io_read_at_mapped(core->io, cls->meta_addr + off, buf, idx->word_size)) {
 				break;
 			}
 			ut64 ptr = rz_read_ble(buf, be, (int)(idx->word_size * 8));
@@ -588,8 +600,10 @@ static void record_swift_devirt_hit(RzCore *core, ut64 call_addr, const SwiftDev
 	if (!core || !cls || !meth || !meth->impl_addr) {
 		return;
 	}
+	const char *live_name = lookup_symbol_name_at(core, meth->impl_addr);
+	const char *mname = RZ_STR_ISNOTEMPTY(live_name) ? live_name : meth->name;
 	rz_analysis_xrefs_set(core->analysis, call_addr, meth->impl_addr, RZ_ANALYSIS_XREF_TYPE_CALL);
-	add_swift_virtual_xref(core->analysis, meth->name, call_addr);
+	add_swift_virtual_xref(core->analysis, mname, call_addr);
 	const RzList *flags = rz_flag_get_list(core->flags, meth->impl_addr);
 	if (flags) {
 		RzListIter *it;
@@ -600,8 +614,8 @@ static void record_swift_devirt_hit(RzCore *core, ut64 call_addr, const SwiftDev
 			}
 		}
 	}
-	if (RZ_STR_ISNOTEMPTY(meth->name)) {
-		char *cmt = rz_str_newf("Virtual call: %s", meth->name);
+	if (RZ_STR_ISNOTEMPTY(mname)) {
+		char *cmt = rz_str_newf("Virtual call: %s", mname);
 		if (cmt) {
 			rz_core_meta_comment_add(core, cmt, call_addr);
 			free(cmt);
@@ -807,48 +821,6 @@ static SwiftVal load_mem_val(HtSP *regs, HtUP *globals, const SwiftStackEntry sl
 	return (SwiftVal){ 0 };
 }
 
-static bool has_objc_symbols(RzCore *core) {
-	RzBinFile *bf = core->bin ? rz_bin_cur(core->bin) : NULL;
-	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
-	if (!obj) {
-		return false;
-	}
-	const RzPVector *imps = rz_bin_object_get_imports(obj);
-	if (imps) {
-		void **it;
-		rz_pvector_foreach (imps, it) {
-			const RzBinImport *imp = *it;
-			if (imp && imp->name && strstr(imp->name, "objc_msgSend")) {
-				return true;
-			}
-		}
-	}
-	const RzPVector *syms = rz_bin_object_get_symbols(obj);
-	if (syms) {
-		void **it;
-		rz_pvector_foreach (syms, it) {
-			const RzBinSymbol *sym = *it;
-			if (sym && sym->name && strstr(sym->name, "objc_msgSend")) {
-				return true;
-			}
-		}
-	}
-	if (bf) {
-		RzBinRelocStorage *relocs = rz_bin_object_patch_relocs(bf, obj);
-		for (ut64 i = 0; relocs && i < relocs->relocs_count; i++) {
-			const RzBinReloc *reloc = relocs->relocs[i];
-			if (!reloc) {
-				continue;
-			}
-			if ((reloc->symbol && reloc->symbol->name && strstr(reloc->symbol->name, "objc_msgSend")) ||
-				(reloc->import && reloc->import->name && strstr(reloc->import->name, "objc_msgSend"))) {
-				return true;
-			}
-		}
-	}
-	return false;
-}
-
 static void clear_caller_saved_regs(HtSP *regs, bool is_arm) {
 	if (is_arm) {
 		static const char *const cs[] = {
@@ -903,6 +875,9 @@ static void devirtualize_swift_function(RzCore *core, RzAnalysisFunction *fcn, S
 	RzAnalysisBlock *prev_bb = NULL;
 	void **bit;
 	rz_pvector_foreach (bbs, bit) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		RzAnalysisBlock *bb = *bit;
 		if (!bb || bb->size == 0 || bb->size > 1024 * 1024 || total_insns >= SWIFT_DEVIRT_MAX_INSNS) {
 			devirt_state_clear(regs, globals, slots);
@@ -916,12 +891,15 @@ static void devirtualize_swift_function(RzCore *core, RzAnalysisFunction *fcn, S
 		if (!buf) {
 			break;
 		}
-		int nr = rz_io_nread_at(core->io, bb->addr, buf, (int)bb->size);
-		for (int off = 0; off < nr && total_insns < SWIFT_DEVIRT_MAX_INSNS;) {
+		st64 nr = rz_io_nread_at(core->io, bb->addr, buf, bb->size);
+		for (st64 off = 0; off < nr && total_insns < SWIFT_DEVIRT_MAX_INSNS;) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			ut64 pc = bb->addr + (ut64)off;
 			RzAnalysisOp aop = { 0 };
 			rz_analysis_op_init(&aop);
-			int sz = rz_analysis_op(core->analysis, &aop, pc, buf + off, nr - off,
+			int sz = rz_analysis_op(core->analysis, &aop, pc, buf + off, (ut64)(nr - off),
 				RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_OPEX | RZ_ANALYSIS_OP_MASK_DISASM);
 			if (sz <= 0) {
 				rz_analysis_op_fini(&aop);
@@ -1148,6 +1126,43 @@ static void devirtualize_swift_function(RzCore *core, RzAnalysisFunction *fcn, S
 }
 
 /**
+ * \brief Frees and clears any cached Swift devirtualization index on \p core.
+ * \param core RzCore instance
+ */
+RZ_IPI void rz_core_swift_devirt_cache_invalidate(RZ_NULLABLE RzCore *core) {
+	if (!core || !core->swift_devirt_cache) {
+		return;
+	}
+	swift_devirt_index_free(core->swift_devirt_cache);
+	core->swift_devirt_cache = NULL;
+}
+
+static SwiftDevirtIndex *swift_devirt_index_get(RzCore *core) {
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
+	ut64 baddr_shift = obj ? obj->baddr_shift : 0;
+	ut32 word_size = rz_analysis_get_bits(core->analysis) == 32 ? 4 : 8;
+	bool big_endian = rz_asm_is_big_endian_set(core->rasm);
+	bool use_va = core->config ? rz_config_get_b(core->config, "io.va") : true;
+	SwiftDevirtIndex *idx = core->swift_devirt_cache;
+	if (idx && idx->bin_obj == obj && idx->baddr_shift == baddr_shift &&
+		idx->word_size == word_size && idx->big_endian == big_endian &&
+		idx->use_va == use_va) {
+		return idx;
+	}
+	rz_core_swift_devirt_cache_invalidate(core);
+	idx = swift_devirt_index_new(core);
+	if (!idx) {
+		return NULL;
+	}
+	idx->bin_obj = obj;
+	idx->baddr_shift = baddr_shift;
+	idx->big_endian = big_endian;
+	idx->use_va = use_va;
+	core->swift_devirt_cache = idx;
+	return idx;
+}
+
+/**
  * \brief Devirtualizes Swift virtual method calls in the function at the current seek offset,
  *        using Swift 5+ reflection vtables/overrides and Swift 4 type metadata tables.
  * \param core RzCore instance
@@ -1156,21 +1171,13 @@ RZ_IPI void rz_core_analysis_devirtualize_swift_methods(RZ_NULLABLE RzCore *core
 	if (!core || !core->analysis || !core->io || !core->bin) {
 		return;
 	}
-	bool has_objc = has_objc_symbols(core);
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, core->offset, 0);
-	if (fcn) {
-		SwiftDevirtIndex *idx = swift_devirt_index_new(core);
-		if (idx) {
-			if (!rz_pvector_empty(idx->classes)) {
-				devirtualize_swift_function(core, fcn, idx);
-			}
-			swift_devirt_index_free(idx);
-		}
-	} else if (!has_objc) {
+	if (!fcn) {
 		RZ_LOG_ERROR("No function at 0x%" PFMT64x "\n", core->offset);
+		return;
 	}
-
-	if (has_objc) {
-		rz_core_analysis_devirtualize_objc_methods(core);
+	SwiftDevirtIndex *idx = swift_devirt_index_get(core);
+	if (idx && !rz_pvector_empty(idx->classes)) {
+		devirtualize_swift_function(core, fcn, idx);
 	}
 }

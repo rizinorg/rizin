@@ -1895,3 +1895,18 @@ CCl~Virtual
 EOF
 EXPECT=
 RUN
+
+NAME=swift devirtualization (Swift 5+ arm64 cached avD @@F)
+FILE=bins/mach0/swift-bin-multi-inherit
+CMDS=<<EOF
+aaa
+avD @@F
+CCl~Virtual
+EOF
+EXPECT=<<EOF
+0x1000031ac CCu "Virtual call: method.main.Human.speak"
+0x1000031c0 CCu "Virtual call: method.main.Cat.speak"
+0x1000031d4 CCu "Virtual call: method.main.Dog.speak"
+0x1000031e8 CCu "Virtual call: method.main.Shepherd.speak"
+EOF
+RUN
