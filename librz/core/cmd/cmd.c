@@ -416,6 +416,7 @@ struct rz_core_cmd_capture_t {
 	RzThreadLock *lock;
 	RzCoreCmdStatusInfo *info;
 	bool suppress;
+	bool observer_added;
 	ut64 commit_gen;
 };
 
@@ -503,9 +504,13 @@ static bool cmd_output_is_consumed(RzCore *core) {
 	return core->is_pipe || (stack && !rz_stack_is_empty(stack));
 }
 
-static void cmd_status_info_set_cmd(struct rz_core_cmd_capture_t *cap,
+static bool cmd_capture_is_owner(RzCore *core, const struct rz_core_cmd_capture_t *cap) {
+	return cap && core && cap->owner_task == rz_core_task_self(&core->tasks);
+}
+
+static void cmd_status_info_set_cmd(RzCore *core, struct rz_core_cmd_capture_t *cap,
 	RzCmdParsedArgs *pr_args, const char *suggestion_cmd) {
-	if (!cap || !cap->lock) {
+	if (!cmd_capture_is_owner(core, cap) || !cap->lock) {
 		return;
 	}
 	rz_th_lock_enter(cap->lock);
@@ -528,8 +533,8 @@ static void cmd_status_info_set_cmd(struct rz_core_cmd_capture_t *cap,
 	rz_th_lock_leave(cap->lock);
 }
 
-static bool cmd_capture_set_suppress(struct rz_core_cmd_capture_t *cap, bool suppress) {
-	if (!cap || !cap->lock) {
+static bool cmd_capture_set_suppress(RzCore *core, struct rz_core_cmd_capture_t *cap, bool suppress) {
+	if (!cmd_capture_is_owner(core, cap) || !cap->lock) {
 		return false;
 	}
 	rz_th_lock_enter(cap->lock);
@@ -539,8 +544,8 @@ static bool cmd_capture_set_suppress(struct rz_core_cmd_capture_t *cap, bool sup
 	return prev;
 }
 
-static RzCoreCmdStatusInfo *cmd_capture_dup_info(struct rz_core_cmd_capture_t *cap) {
-	if (!cap || !cap->lock) {
+static RzCoreCmdStatusInfo *cmd_capture_dup_info(RzCore *core, struct rz_core_cmd_capture_t *cap) {
+	if (!cmd_capture_is_owner(core, cap) || !cap->lock) {
 		return NULL;
 	}
 	rz_th_lock_enter(cap->lock);
@@ -564,10 +569,6 @@ RZ_IPI void rz_core_cmd_set_diagnostics(RZ_NONNULL RzCore *core, bool enabled) {
 	}
 }
 
-static bool cmd_capture_is_owner(RzCore *core, const struct rz_core_cmd_capture_t *cap) {
-	return cap && cap->owner_task == rz_core_task_self(&core->tasks);
-}
-
 static void cmd_diag_log_observer(RzLogLevel level, const char *msg, void *user) {
 	struct rz_core_cmd_capture_t *cap = user;
 	if (level < RZ_LOGLVL_WARN || level == RZ_LOGLVL_NONE) {
@@ -584,7 +585,32 @@ static void cmd_diag_log_observer(RzLogLevel level, const char *msg, void *user)
 	rz_th_lock_leave(cap->lock);
 }
 
+static void cmd_capture_detach(RzCore *core, struct rz_core_cmd_capture_t *cap) {
+	if (cap->observer_added) {
+		rz_log_del_observer(cmd_diag_log_observer, cap);
+		cap->observer_added = false;
+	}
+	if (core->cmd_capture == cap) {
+		core->cmd_capture = NULL;
+	}
+	RZ_FREE_CUSTOM(cap->info, rz_core_cmd_status_info_free);
+	if (cap->lock) {
+		rz_th_lock_free(cap->lock);
+		cap->lock = NULL;
+	}
+}
+
+RZ_IPI void rz_core_cmd_capture_detach(RZ_NONNULL RzCore *core) {
+	rz_return_if_fail(core);
+	if (core->cmd_capture) {
+		cmd_capture_detach(core, core->cmd_capture);
+	}
+}
+
 static void cmd_capture_attach(RzCore *core, struct rz_core_cmd_capture_t *cap) {
+	if (cap->observer_added || cap->lock) {
+		cmd_capture_detach(core, cap);
+	}
 	cap->lock = rz_th_lock_new(false);
 	if (!cap->lock) {
 		return;
@@ -593,14 +619,7 @@ static void cmd_capture_attach(RzCore *core, struct rz_core_cmd_capture_t *cap) 
 	cap->owner_task = rz_core_task_self(&core->tasks);
 	core->cmd_capture = cap;
 	rz_log_add_observer(cmd_diag_log_observer, cap);
-}
-
-static void cmd_capture_detach(RzCore *core, struct rz_core_cmd_capture_t *cap) {
-	rz_log_del_observer(cmd_diag_log_observer, cap);
-	core->cmd_capture = NULL;
-	RZ_FREE_CUSTOM(cap->info, rz_core_cmd_status_info_free);
-	rz_th_lock_free(cap->lock);
-	cap->lock = NULL;
+	cap->observer_added = true;
 }
 
 static ut64 cmd_capture_stmt_begin(RzCore *core, struct rz_core_cmd_capture_t *owned_cap,
@@ -608,7 +627,8 @@ static ut64 cmd_capture_stmt_begin(RzCore *core, struct rz_core_cmd_capture_t *o
 	if (owned_cap) {
 		if (core->cmd_diagnostics && !core->cmd_capture) {
 			cmd_capture_attach(core, owned_cap);
-		} else if (!core->cmd_diagnostics && core->cmd_capture == owned_cap) {
+		} else if (!core->cmd_diagnostics &&
+			(core->cmd_capture == owned_cap || owned_cap->observer_added)) {
 			cmd_capture_detach(core, owned_cap);
 		}
 	}
@@ -676,7 +696,7 @@ static void cmd_capture_commit_stmt(RzCore *core, struct rz_core_cmd_capture_t *
 		core->last_cmd_info = captured;
 		cap->commit_gen++;
 	}
-	if (core->cmd_capture && core->cmd_capture->lock) {
+	if (cmd_capture_is_owner(core, core->cmd_capture) && core->cmd_capture->lock) {
 		rz_th_lock_enter(core->cmd_capture->lock);
 		RzCoreCmdStatusInfo *stale = core->cmd_capture->info;
 		core->cmd_capture->info = saved_info;
@@ -1479,7 +1499,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(arged_stmt) {
 	pr_args->has_space_after_cmd = !ts_node_is_null(args) && ts_node_end_byte(command) < ts_node_start_byte(args);
 	if (state->pending_json_args) {
 		RzCoreCmdStatusInfo *pending_info = state->core->cmd_diagnostics
-			? cmd_capture_dup_info(state->core->cmd_capture)
+			? cmd_capture_dup_info(state->core, state->core->cmd_capture)
 			: NULL;
 		rz_cmd_print_json_status_diag(state->core->rcmd, state->pending_json_args,
 			state->pending_json_status, pending_info, false);
@@ -1498,10 +1518,10 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(arged_stmt) {
 		const char *cmdname = rz_cmd_parsed_args_cmd(diag_args);
 		RZ_LOG_ERROR("Wrong number of arguments passed to `%s`, see its help with `%s?`\n\n", cmdname, cmdname);
 		struct rz_core_cmd_capture_t *cap = state->core->cmd_capture;
-		bool prev_suppress = cmd_capture_set_suppress(cap, true);
+		bool prev_suppress = cmd_capture_set_suppress(state->core, cap, true);
 		get_help_wrong_cmd(state->core, cmdname);
-		cmd_capture_set_suppress(cap, prev_suppress);
-		cmd_status_info_set_cmd(cap, diag_args, cmdname);
+		cmd_capture_set_suppress(state->core, cap, prev_suppress);
+		cmd_status_info_set_cmd(state->core, cap, diag_args, cmdname);
 	} else if (res == RZ_CMD_STATUS_NONEXISTINGCMD) {
 		const char *cmdname = rz_cmd_parsed_args_cmd(diag_args);
 		const char *suggestion = NULL;
@@ -1515,19 +1535,19 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(arged_stmt) {
 			if (hcd) {
 				suggestion = hcd->name;
 				struct rz_core_cmd_capture_t *cap = state->core->cmd_capture;
-				bool prev_suppress = cmd_capture_set_suppress(cap, true);
+				bool prev_suppress = cmd_capture_set_suppress(state->core, cap, true);
 				RZ_LOG_ERROR("Displaying the help of command '%s'.\n\n", hcd->name);
 				get_help_wrong_cmd(state->core, hcd->name);
-				cmd_capture_set_suppress(cap, prev_suppress);
+				cmd_capture_set_suppress(state->core, cap, prev_suppress);
 			}
 		}
-		cmd_status_info_set_cmd(state->core->cmd_capture, diag_args, suggestion);
+		cmd_status_info_set_cmd(state->core, state->core->cmd_capture, diag_args, suggestion);
 	} else if (res == RZ_CMD_STATUS_ERROR || res == RZ_CMD_STATUS_INVALID) {
 		if (res == RZ_CMD_STATUS_ERROR) {
 			RZ_LOG_DEBUG("Something wrong during the execution of `%s` command.\n",
 				rz_cmd_parsed_args_cmd(diag_args));
 		}
-		cmd_status_info_set_cmd(state->core->cmd_capture, diag_args, NULL);
+		cmd_status_info_set_cmd(state->core, state->core->cmd_capture, diag_args, NULL);
 	}
 	if (diag_before && !cmd_output_is_consumed(state->core)) {
 		state->pending_json_args = typed
@@ -3367,17 +3387,27 @@ static RzCmdStatus core_cmd_tsrzcmd(RzCore *core, const char *cstr, bool split_l
 	} else {
 		RZ_FREE_CUSTOM(state.failed_info, rz_core_cmd_status_info_free);
 	}
-	if (state.capture && core->cmd_capture == &local_capture) {
-		rz_log_del_observer(cmd_diag_log_observer, &local_capture);
-		core->cmd_capture = NULL;
-		rz_th_lock_free(local_capture.lock);
-		local_capture.lock = NULL;
-		if (core->cmd_diagnostics && local_capture.commit_gen == gen_start) {
+	if (state.capture &&
+		(local_capture.observer_added || core->cmd_capture == &local_capture ||
+			local_capture.lock || local_capture.info)) {
+		if (local_capture.observer_added) {
+			rz_log_del_observer(cmd_diag_log_observer, &local_capture);
+			local_capture.observer_added = false;
+		}
+		bool still_attached = core->cmd_capture == &local_capture;
+		if (still_attached) {
+			core->cmd_capture = NULL;
+		}
+		if (local_capture.lock) {
+			rz_th_lock_free(local_capture.lock);
+			local_capture.lock = NULL;
+		}
+		if (still_attached && core->cmd_diagnostics && local_capture.commit_gen == gen_start) {
 			rz_core_cmd_status_info_free(core->last_cmd_info);
 			core->last_cmd_info = local_capture.info;
 			local_capture.info = NULL;
 		} else {
-			rz_core_cmd_status_info_free(local_capture.info);
+			RZ_FREE_CUSTOM(local_capture.info, rz_core_cmd_status_info_free);
 		}
 	}
 	return res;

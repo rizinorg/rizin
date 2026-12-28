@@ -34,6 +34,7 @@ typedef struct rz_core_cmd_status_info_t {
 
 RZ_IPI void rz_core_cmd_status_info_free(RZ_NULLABLE RzCoreCmdStatusInfo *info);
 RZ_IPI void rz_core_cmd_set_diagnostics(RZ_NONNULL RzCore *core, bool enabled);
+RZ_IPI void rz_core_cmd_capture_detach(RZ_NONNULL RzCore *core);
 RZ_IPI void rz_cmd_status_json(RZ_NONNULL PJ *pj, RzCmdStatus status, RZ_NULLABLE RzCmdParsedArgs *args);
 RZ_IPI void rz_cmd_status_verbose_json(RZ_NONNULL RzCmd *cmd, RZ_NONNULL PJ *pj,
 	RzCmdStatus status, RZ_NULLABLE const RzCoreCmdStatusInfo *info,

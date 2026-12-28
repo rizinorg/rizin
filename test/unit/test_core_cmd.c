@@ -741,6 +741,26 @@ static bool test_last_cmd_status_verbose_json(void) {
 		"enabling cfg.cmd.diagnostics inside a JSON handler must not double-print status");
 	rz_config_set_bool(core->config, "cfg.json.status", false);
 
+	// oc runs rz_core_fini() + rz_core_init() while local_capture is active:
+	// observer and capture resources must be cleaned up with no stack UAF or lock leak on later logs.
+	rz_core_task_sync_begin(&core->tasks);
+	rz_config_set_bool(core->config, "cfg.cmd.diagnostics", true);
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "oc malloc://16"), RZ_CMD_STATUS_OK,
+		"oc malloc://16 should succeed while diagnostics are active");
+	mu_assert_null(core->cmd_capture, "oc must leave cmd_capture cleared");
+	RZ_LOG_WARN("post-oc-log-check\n");
+
+	// Re-enabling cfg.cmd.diagnostics after oc on the same command line must also clean up cleanly.
+	rz_config_set_bool(core->config, "cfg.cmd.diagnostics", true);
+	rz_core_cmd0_rzshell(core, "oc malloc://16; e cfg.cmd.diagnostics=true; s foo");
+	mu_assert_null(core->cmd_capture, "oc with mid-line re-enable must leave cmd_capture cleared");
+	out = rz_core_cmd_str_status(core, "_sj", &status);
+	mu_assert_notnull(strstr(out, "Cannot seek to unknown address 'foo'"),
+		"diagnostics re-enabled after oc must capture subsequent error");
+	free(out);
+	RZ_LOG_WARN("post-oc-reenable-log-check\n");
+	rz_core_task_sync_end(&core->tasks);
+
 	rz_core_free(core);
 	mu_end;
 }
