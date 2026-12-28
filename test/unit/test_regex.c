@@ -1295,6 +1295,107 @@ bool test_rz_regex_match_iter_multibyte_zero_width_and_unaligned(void) {
 	mu_end;
 }
 
+bool test_rz_regex_match_iter_invalid_utf8_and_multibyte_zero_len(void) {
+	// Invalid UTF-8 bytes (overlong/truncated/lone continuation/UTF-16 surrogate/0xFF)
+	// must be safely validated by PCRE2 without PCRE2_NO_UTF_CHECK UB.
+	static const char raw_invalid[] = "\xff\xfe\xc3"
+					  "abc"
+					  "\x80\xf0\x9f"
+					  "def"
+					  "\x00\xed\xa0\x80"
+					  "ghi\xc0\xaf";
+	const size_t raw_len = sizeof(raw_invalid) - 1;
+
+	RzRegex *re_word = rz_regex_new("[a-z]+", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re_word, "re_word");
+	RzIterator it;
+	mu_assert_true(rz_regex_match_iter(re_word, raw_invalid, raw_len, 0, RZ_REGEX_DEFAULT, &it),
+		"iter invalid utf8 word");
+	const size_t expected_starts[] = { 3, 9, 16 };
+	size_t count = 0;
+	RzRegexMatch *m;
+	rz_iterator_foreach(&it, m) {
+		mu_assert_true(count < RZ_ARRAY_SIZE(expected_starts), "expected <= 3 word matches");
+		mu_assert_eq(m->start, expected_starts[count], "invalid utf8 word start");
+		mu_assert_eq(m->len, 3, "invalid utf8 word len");
+		count++;
+	}
+	mu_assert_eq(count, 3, "all 3 words found around invalid utf8");
+	rz_iterator_fini(&it);
+	rz_regex_free(re_word);
+
+	// Zero-length alternative across invalid UTF-8 bytes advances safely past every byte.
+	RzRegex *re_zinv = rz_regex_new("z*|[a-z]+", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re_zinv, "re_zinv");
+	mu_assert_true(rz_regex_match_iter(re_zinv, raw_invalid, raw_len, 0, RZ_REGEX_DEFAULT, &it),
+		"iter invalid utf8 zero-len");
+	count = 0;
+	rz_iterator_foreach(&it, m) {
+		mu_assert_true(count < RZ_ARRAY_SIZE(expected_starts), "expected <= 3 zero-len matches");
+		mu_assert_eq(m->start, expected_starts[count], "zero-len invalid utf8 start");
+		mu_assert_eq(m->len, 3, "zero-len invalid utf8 len");
+		count++;
+	}
+	mu_assert_eq(count, 3, "zero-len matcher finds all 3 words in invalid utf8");
+	rz_iterator_fini(&it);
+	rz_regex_free(re_zinv);
+
+	// Multi-byte UTF-8 (2-byte U+00E9, 3-byte U+4E2D, 4-byte U+1F600) with zero-length match
+	// and overlapping iteration must advance by full UTF-8 codepoint width without PCRE2_ERROR_BADUTFOFFSET.
+	static const char mb_seq[] = "\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80x";
+	RzRegex *re_mb_zero = rz_regex_new("q*|x", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re_mb_zero, "re_mb_zero");
+	mu_assert_true(rz_regex_match_iter(re_mb_zero, mb_seq, RZ_REGEX_ZERO_TERMINATED, 0,
+			       RZ_REGEX_DEFAULT, &it),
+		"iter multibyte zero-len");
+	count = 0;
+	rz_iterator_foreach(&it, m) {
+		mu_assert_eq(m->start, 9, "match after 2+3+4 byte UTF-8 sequence");
+		mu_assert_eq(m->len, 1, "match len 1");
+		count++;
+	}
+	mu_assert_eq(count, 1, "multibyte zero-len advances cleanly across 2/3/4-byte codepoints");
+	rz_iterator_fini(&it);
+	rz_regex_free(re_mb_zero);
+
+	// Overlapping match over multi-byte UTF-8 codepoints must step by codepoint width.
+	RzRegex *re_dot = rz_regex_new(".", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re_dot, "re_dot");
+	mu_assert_true(rz_regex_match_iter_overlap(re_dot, mb_seq, RZ_REGEX_ZERO_TERMINATED, 0,
+			       RZ_REGEX_DEFAULT, &it),
+		"iter overlap multibyte");
+	const size_t mb_offsets[] = { 0, 2, 5, 9 };
+	const size_t mb_lens[] = { 2, 3, 4, 1 };
+	count = 0;
+	rz_iterator_foreach(&it, m) {
+		mu_assert_true(count < RZ_ARRAY_SIZE(mb_offsets), "overlap count bound");
+		mu_assert_eq(m->start, mb_offsets[count], "overlap codepoint start");
+		mu_assert_eq(m->len, mb_lens[count], "overlap codepoint len");
+		count++;
+	}
+	mu_assert_eq(count, 4, "overlap matched all 4 UTF-8 codepoints");
+	rz_iterator_fini(&it);
+	rz_regex_free(re_dot);
+
+	// UTF-16 surrogate pair + lone invalid surrogate with zero-length and overlap matching.
+	static const ut16 u16_mix[] = { 0xD83D, 0xDE00, 0xD800, 'k', 0 };
+	RzRegex16 *re16_z = rz_regex_new_16("q*|k", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re16_z, "re16_z");
+	mu_assert_true(rz_regex_match_iter_16(re16_z, u16_mix, 4, 0, RZ_REGEX_DEFAULT, &it),
+		"iter16 surrogate + lone surrogate");
+	count = 0;
+	rz_iterator_foreach(&it, m) {
+		mu_assert_eq(m->start, 3, "u16 match after surrogate pair + lone surrogate");
+		mu_assert_eq(m->len, 1, "u16 match len");
+		count++;
+	}
+	mu_assert_eq(count, 1, "u16 zero-len finds k after surrogates");
+	rz_iterator_fini(&it);
+	rz_regex_free_16(re16_z);
+
+	mu_end;
+}
+
 int main() {
 	mu_run_test(test_rz_regex_all_match);
 	mu_run_test(test_rz_regex_extend_space);
@@ -1317,5 +1418,6 @@ int main() {
 	mu_run_test(test_rz_regex_match_first_utf16_and_utf32);
 	mu_run_test(test_rz_regex_match_iter_errors_and_invalid_multi);
 	mu_run_test(test_rz_regex_match_iter_multibyte_zero_width_and_unaligned);
+	mu_run_test(test_rz_regex_match_iter_invalid_utf8_and_multibyte_zero_len);
 	return tests_passed != tests_run;
 }

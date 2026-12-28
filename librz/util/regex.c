@@ -1022,6 +1022,7 @@ typedef struct {
 	RzRegexSize text_len;
 	RzRegexSize text_offset;
 	RzRegexFlags mflags;
+	bool is_utf;
 	bool allow_overlap;
 	bool exhausted;
 	bool has_matched;
@@ -1075,14 +1076,45 @@ static RzRegexStatus regex_pcre2_match(RzRegexMatchIterCtx *ctx, RzRegexSize off
 	RzRegexFlags flags) {
 	if (ctx->type == RZ_REGEX_UTF8) {
 		return pcre2_match_8(ctx->regex, (PCRE2_SPTR8)ctx->text, ctx->text_len, offset,
-			flags | PCRE2_NO_UTF_CHECK, ctx->mdata, ctx->mcontext);
+			flags, ctx->mdata, ctx->mcontext);
 	}
 	if (ctx->type == RZ_REGEX_UTF16) {
 		return pcre2_match_16(ctx->regex, (PCRE2_SPTR16)ctx->text, ctx->text_len, offset,
-			flags | PCRE2_NO_UTF_CHECK, ctx->mdata, ctx->mcontext);
+			flags, ctx->mdata, ctx->mcontext);
 	}
 	return pcre2_match_32(ctx->regex, (PCRE2_SPTR32)ctx->text, ctx->text_len, offset,
-		flags | PCRE2_NO_UTF_CHECK, ctx->mdata, ctx->mcontext);
+		flags, ctx->mdata, ctx->mcontext);
+}
+
+/**
+ * \brief Advance \p pos by one code point (or one code unit for non-UTF or invalid sequences).
+ * \param ctx Active regex iterator state.
+ * \param pos Current offset in native code units.
+ * \return Next code-point boundary offset in code units, or `ctx->text_len + 1` at/past end.
+ */
+static RzRegexSize regex_next_codepoint_offset(const RzRegexMatchIterCtx *ctx, RzRegexSize pos) {
+	if (pos >= ctx->text_len) {
+		return ctx->text_len + 1;
+	}
+	if (!ctx->is_utf) {
+		return pos + 1;
+	}
+	if (ctx->type == RZ_REGEX_UTF8) {
+		const ut8 *p = (const ut8 *)ctx->text;
+		int ch_bytes = rz_utf8_decode(p + pos, ctx->text_len - pos, NULL, true);
+		RzRegexSize step = ch_bytes > 0 ? (RzRegexSize)ch_bytes : 1;
+		return pos + step;
+	}
+	if (ctx->type == RZ_REGEX_UTF16) {
+		const ut16 *p = (const ut16 *)ctx->text;
+		if (pos + 1 < ctx->text_len &&
+			p[pos] >= 0xD800 && p[pos] <= 0xDBFF &&
+			p[pos + 1] >= 0xDC00 && p[pos + 1] <= 0xDFFF) {
+			return pos + 2;
+		}
+		return pos + 1;
+	}
+	return pos + 1;
 }
 
 static PCRE2_SIZE *regex_pcre2_ovector(const RzRegexMatchIterCtx *ctx) {
@@ -1151,7 +1183,7 @@ static bool regex_match_iter_advance(RzRegexMatchIterCtx *ctx) {
 			RzRegexStatus recheck_rc = regex_match_iter_exec(ctx, prev_mstart,
 				ctx->mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED);
 			if (recheck_rc == PCRE2_ERROR_NOMATCH) {
-				ctx->text_offset = prev_mstart + 1;
+				ctx->text_offset = regex_next_codepoint_offset(ctx, prev_mstart);
 				continue;
 			}
 			if (recheck_rc < 0) {
@@ -1161,7 +1193,7 @@ static bool regex_match_iter_advance(RzRegexMatchIterCtx *ctx) {
 			mstart = ovector[0];
 			mend = ovector[1];
 			if (mend == mstart) {
-				ctx->text_offset = prev_mstart + 1;
+				ctx->text_offset = regex_next_codepoint_offset(ctx, prev_mstart);
 				continue;
 			}
 		}
@@ -1176,7 +1208,7 @@ static bool regex_match_iter_advance(RzRegexMatchIterCtx *ctx) {
 		ctx->ovector = ovector;
 		ctx->group_count = (RzRegexSize)rc;
 		ctx->next_group = 0;
-		ctx->text_offset = ctx->allow_overlap ? (mstart + 1) : mend;
+		ctx->text_offset = ctx->allow_overlap ? regex_next_codepoint_offset(ctx, mstart) : mend;
 		return true;
 	}
 	return false;
@@ -1245,7 +1277,9 @@ static bool regex_match_iter_init(
 	ctx->mflags = mflags;
 	ctx->allow_overlap = allow_overlap;
 
+	ut32 pattern_opts = 0;
 	if (type == RZ_REGEX_UTF8) {
+		pcre2_pattern_info_8(regex, PCRE2_INFO_ALLOPTIONS, &pattern_opts);
 		ctx->mdata = pcre2_match_data_create_from_pattern_8(regex, NULL);
 #ifdef SUPPORTS_PCRE2_JIT
 		if (jit_stack) {
@@ -1253,6 +1287,7 @@ static bool regex_match_iter_init(
 		}
 #endif
 	} else if (type == RZ_REGEX_UTF16) {
+		pcre2_pattern_info_16(regex, PCRE2_INFO_ALLOPTIONS, &pattern_opts);
 		ctx->mdata = pcre2_match_data_create_from_pattern_16(regex, NULL);
 #ifdef SUPPORTS_PCRE2_JIT
 		if (jit_stack) {
@@ -1260,6 +1295,7 @@ static bool regex_match_iter_init(
 		}
 #endif
 	} else {
+		pcre2_pattern_info_32(regex, PCRE2_INFO_ALLOPTIONS, &pattern_opts);
 		ctx->mdata = pcre2_match_data_create_from_pattern_32(regex, NULL);
 #ifdef SUPPORTS_PCRE2_JIT
 		if (jit_stack) {
@@ -1267,6 +1303,7 @@ static bool regex_match_iter_init(
 		}
 #endif
 	}
+	ctx->is_utf = (pattern_opts & PCRE2_UTF) != 0;
 #ifdef SUPPORTS_PCRE2_JIT
 	if (!ctx->mdata || (jit_stack && !ctx->mcontext)) {
 		regex_match_iter_free(ctx);
