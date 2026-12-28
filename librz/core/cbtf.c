@@ -11,6 +11,9 @@
 #define BTF_MAX_SECTION_SIZE  (32U * 1024U * 1024U)
 #define BTF_MAX_TYPES         65536U
 #define BTF_MAX_RESOLVE_DEPTH 16U
+#define BTF_EXT_MAX_REC_SIZE  1024U
+#define BTF_EXT_MAX_RECORDS   65536U
+#define BTF_EXT_MAX_SECTIONS  4096U
 
 enum {
 	BTF_KIND_UNKN = 0,
@@ -270,7 +273,7 @@ static RZ_OWN RzType *btf_build_rz_type(const BtfParsed *btf, ut32 type_id, ut32
 	}
 }
 
-static bool btf_parse_types(const ut8 *buf, size_t len, BtfParsed *out) {
+static bool btf_parse_types(const ut8 *buf, size_t len, RZ_NULLABLE RzInterrupt *intr, BtfParsed *out) {
 	memset(out, 0, sizeof(*out));
 	if (len < 24) {
 		return false;
@@ -293,7 +296,8 @@ static bool btf_parse_types(const ut8 *buf, size_t len, BtfParsed *out) {
 	if (ver != 1 || hdr_len < 24 || hdr_len > len) {
 		return false;
 	}
-	if ((ut64)hdr_len + type_off + type_len > len || (ut64)hdr_len + str_off + str_len > len) {
+	if ((ut64)type_off > (ut64)(len - hdr_len) || (ut64)type_len > (ut64)(len - hdr_len) - (ut64)type_off ||
+		(ut64)str_off > (ut64)(len - hdr_len) || (ut64)str_len > (ut64)(len - hdr_len) - (ut64)str_off) {
 		return false;
 	}
 
@@ -311,6 +315,9 @@ static bool btf_parse_types(const ut8 *buf, size_t len, BtfParsed *out) {
 	size_t pos = 0;
 	ut32 id = 1;
 	while (pos + 12 <= type_len && id <= BTF_MAX_TYPES) {
+		if ((id & 0x3ff) == 0 && rz_interrupt_is_breaked(intr)) {
+			break;
+		}
 		ut32 name_off = rz_read_ble32(out->type_buf + pos, be);
 		ut32 info = rz_read_ble32(out->type_buf + pos + 4, be);
 		ut32 size_or_type = rz_read_ble32(out->type_buf + pos + 8, be);
@@ -339,10 +346,14 @@ static bool btf_parse_types(const ut8 *buf, size_t len, BtfParsed *out) {
 	return !rz_vector_empty(&out->types);
 }
 
-static void btf_load_into_typedb(RzTypeDB *typedb, const BtfParsed *btf, RzCoreBtfInfo *info, bool do_load) {
+static void btf_load_into_typedb(RzTypeDB *typedb, const BtfParsed *btf, RZ_NULLABLE RzInterrupt *intr,
+	RzCoreBtfInfo *info, bool do_load) {
 	info->total_types = (ut32)rz_vector_len(&btf->types);
 	BtfRawType *rt;
 	rz_vector_foreach ((RzVector *)&btf->types, rt) {
+		if (rz_interrupt_is_breaked(intr)) {
+			break;
+		}
 		const char *name = btf_str(btf, rt->name_off);
 		if (rt->kind == BTF_KIND_STRUCT || rt->kind == BTF_KIND_UNION) {
 			char anon[32];
@@ -541,7 +552,7 @@ static void btf_load_into_typedb(RzTypeDB *typedb, const BtfParsed *btf, RzCoreB
 	}
 }
 
-static ut64 find_section_vaddr(RzCore *core, const char *sec_name) {
+static ut64 find_section_addr(RzCore *core, const char *sec_name) {
 	if (!core || !core->bin || RZ_STR_ISEMPTY(sec_name)) {
 		return UT64_MAX;
 	}
@@ -550,11 +561,21 @@ static ut64 find_section_vaddr(RzCore *core, const char *sec_name) {
 	if (!secs) {
 		return UT64_MAX;
 	}
+	const bool use_va = !core->io || core->io->va;
 	void **it;
 	rz_pvector_foreach (secs, it) {
 		const RzBinSection *s = *it;
 		if (s && !s->is_segment && s->name && RZ_STR_EQ(s->name, sec_name)) {
-			return s->vaddr;
+			if (!use_va) {
+				return s->paddr;
+			}
+			if (s->vaddr == UT64_MAX) {
+				return UT64_MAX;
+			}
+			if (obj->info && !obj->info->has_va) {
+				return s->paddr;
+			}
+			return rz_bin_object_addr_with_base(obj, s->vaddr);
 		}
 	}
 	return UT64_MAX;
@@ -567,8 +588,16 @@ static ut64 btf_resolve_insn_addr(ut64 sec_va, ut32 insn_off) {
 	return sec_va + insn_off;
 }
 
+static bool btf_ext_slice_valid(size_t len, ut32 hdr_len, ut32 off, ut32 slen) {
+	if (slen < 4 || hdr_len > len) {
+		return false;
+	}
+	size_t rem = len - hdr_len;
+	return (ut64)off <= (ut64)rem && (ut64)slen <= (ut64)rem - (ut64)off;
+}
+
 static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfParsed *btf, RzCoreBtfInfo *info) {
-	if (len < 24) {
+	if (len < 24 || rz_interrupt_is_breaked(core->intr)) {
 		return;
 	}
 	ut16 magic_le = rz_read_le16(buf);
@@ -596,21 +625,33 @@ static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfPar
 	}
 
 	// 1. func_info
-	if (fi_len >= 4 && (ut64)hdr_len + fi_off + fi_len <= len) {
+	if (btf_ext_slice_valid(len, hdr_len, fi_off, fi_len) && !rz_interrupt_is_breaked(core->intr)) {
 		const ut8 *sub = buf + hdr_len + fi_off;
 		ut32 rec_sz = rz_read_ble32(sub, be);
 		size_t pos = 4;
-		while (rec_sz >= 8 && pos + 8 <= fi_len) {
+		ut32 sec_cnt = 0;
+		while (rec_sz >= 8 && rec_sz <= BTF_EXT_MAX_REC_SIZE && rec_sz <= fi_len - 4 &&
+			pos <= fi_len && fi_len - pos >= 8 && sec_cnt < BTF_EXT_MAX_SECTIONS &&
+			rz_pvector_len(info->func_infos) < BTF_EXT_MAX_RECORDS &&
+			!rz_interrupt_is_breaked(core->intr)) {
+			sec_cnt++;
 			ut32 sec_off = rz_read_ble32(sub + pos, be);
 			ut32 num = rz_read_ble32(sub + pos + 4, be);
 			pos += 8;
 			const char *sec_name = btf_str(btf, sec_off);
-			ut64 sec_va = find_section_vaddr(core, sec_name);
-			if ((ut64)num * rec_sz > fi_len - pos) {
+			ut64 sec_va = find_section_addr(core, sec_name);
+			ut64 bytes_need = (ut64)num * (ut64)rec_sz;
+			if (bytes_need > (ut64)(fi_len - pos)) {
 				break;
 			}
-			size_t next_pos = pos + (size_t)num * rec_sz;
+			size_t next_pos = pos + (size_t)bytes_need;
 			for (ut32 i = 0; i < num; i++) {
+				if ((i & 0x3ff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
+				if (rz_pvector_len(info->func_infos) >= BTF_EXT_MAX_RECORDS || rec_sz > fi_len - pos) {
+					break;
+				}
 				ut32 insn_off = rz_read_ble32(sub + pos, be);
 				ut32 tid = rz_read_ble32(sub + pos + 4, be);
 				pos += rec_sz;
@@ -624,8 +665,9 @@ static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfPar
 				fi->addr = btf_resolve_insn_addr(sec_va, insn_off);
 				fi->type_id = tid;
 				fi->func_name = rz_str_dup(ft ? btf_str(btf, ft->name_off) : "");
-				if (!rz_pvector_push(info->func_infos, fi)) {
+				if (!fi->section || !fi->func_name || !rz_pvector_push(info->func_infos, fi)) {
 					btf_func_info_free(fi);
+					break;
 				}
 			}
 			pos = next_pos;
@@ -633,21 +675,33 @@ static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfPar
 	}
 
 	// 2. line_info
-	if (li_len >= 4 && (ut64)hdr_len + li_off + li_len <= len) {
+	if (btf_ext_slice_valid(len, hdr_len, li_off, li_len) && !rz_interrupt_is_breaked(core->intr)) {
 		const ut8 *sub = buf + hdr_len + li_off;
 		ut32 rec_sz = rz_read_ble32(sub, be);
 		size_t pos = 4;
-		while (rec_sz >= 16 && pos + 8 <= li_len) {
+		ut32 sec_cnt = 0;
+		while (rec_sz >= 16 && rec_sz <= BTF_EXT_MAX_REC_SIZE && rec_sz <= li_len - 4 &&
+			pos <= li_len && li_len - pos >= 8 && sec_cnt < BTF_EXT_MAX_SECTIONS &&
+			rz_pvector_len(info->line_infos) < BTF_EXT_MAX_RECORDS &&
+			!rz_interrupt_is_breaked(core->intr)) {
+			sec_cnt++;
 			ut32 sec_off = rz_read_ble32(sub + pos, be);
 			ut32 num = rz_read_ble32(sub + pos + 4, be);
 			pos += 8;
 			const char *sec_name = btf_str(btf, sec_off);
-			ut64 sec_va = find_section_vaddr(core, sec_name);
-			if ((ut64)num * rec_sz > li_len - pos) {
+			ut64 sec_va = find_section_addr(core, sec_name);
+			ut64 bytes_need = (ut64)num * (ut64)rec_sz;
+			if (bytes_need > (ut64)(li_len - pos)) {
 				break;
 			}
-			size_t next_pos = pos + (size_t)num * rec_sz;
+			size_t next_pos = pos + (size_t)bytes_need;
 			for (ut32 i = 0; i < num; i++) {
+				if ((i & 0x3ff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
+				if (rz_pvector_len(info->line_infos) >= BTF_EXT_MAX_RECORDS || rec_sz > li_len - pos) {
+					break;
+				}
 				ut32 insn_off = rz_read_ble32(sub + pos, be);
 				ut32 file_off = rz_read_ble32(sub + pos + 4, be);
 				ut32 line_off = rz_read_ble32(sub + pos + 8, be);
@@ -664,8 +718,9 @@ static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfPar
 				li->col = line_col & 0x3ffU;
 				li->file_name = rz_str_dup(btf_str(btf, file_off));
 				li->source_line = rz_str_dup(btf_str(btf, line_off));
-				if (!rz_pvector_push(info->line_infos, li)) {
+				if (!li->section || !li->file_name || !li->source_line || !rz_pvector_push(info->line_infos, li)) {
 					btf_line_info_free(li);
+					break;
 				}
 			}
 			pos = next_pos;
@@ -673,21 +728,33 @@ static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfPar
 	}
 
 	// 3. core_relo (CO-RE relocations)
-	if (cr_len >= 4 && (ut64)hdr_len + cr_off + cr_len <= len) {
+	if (btf_ext_slice_valid(len, hdr_len, cr_off, cr_len) && !rz_interrupt_is_breaked(core->intr)) {
 		const ut8 *sub = buf + hdr_len + cr_off;
 		ut32 rec_sz = rz_read_ble32(sub, be);
 		size_t pos = 4;
-		while (rec_sz >= 16 && pos + 8 <= cr_len) {
+		ut32 sec_cnt = 0;
+		while (rec_sz >= 16 && rec_sz <= BTF_EXT_MAX_REC_SIZE && rec_sz <= cr_len - 4 &&
+			pos <= cr_len && cr_len - pos >= 8 && sec_cnt < BTF_EXT_MAX_SECTIONS &&
+			rz_pvector_len(info->core_relos) < BTF_EXT_MAX_RECORDS &&
+			!rz_interrupt_is_breaked(core->intr)) {
+			sec_cnt++;
 			ut32 sec_off = rz_read_ble32(sub + pos, be);
 			ut32 num = rz_read_ble32(sub + pos + 4, be);
 			pos += 8;
 			const char *sec_name = btf_str(btf, sec_off);
-			ut64 sec_va = find_section_vaddr(core, sec_name);
-			if ((ut64)num * rec_sz > cr_len - pos) {
+			ut64 sec_va = find_section_addr(core, sec_name);
+			ut64 bytes_need = (ut64)num * (ut64)rec_sz;
+			if (bytes_need > (ut64)(cr_len - pos)) {
 				break;
 			}
-			size_t next_pos = pos + (size_t)num * rec_sz;
+			size_t next_pos = pos + (size_t)bytes_need;
 			for (ut32 i = 0; i < num; i++) {
+				if ((i & 0x3ff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
+				if (rz_pvector_len(info->core_relos) >= BTF_EXT_MAX_RECORDS || rec_sz > cr_len - pos) {
+					break;
+				}
 				ut32 insn_off = rz_read_ble32(sub + pos, be);
 				ut32 tid = rz_read_ble32(sub + pos + 4, be);
 				ut32 acc_off = rz_read_ble32(sub + pos + 8, be);
@@ -706,8 +773,9 @@ static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfPar
 				cr->kind_name = btf_core_relo_kind_name(kind);
 				cr->type_name = rz_str_dup(rt ? btf_str(btf, rt->name_off) : "");
 				cr->access_str = rz_str_dup(btf_str(btf, acc_off));
-				if (!rz_pvector_push(info->core_relos, cr)) {
+				if (!cr->section || !cr->type_name || !cr->access_str || !rz_pvector_push(info->core_relos, cr)) {
 					btf_core_relo_free(cr);
+					break;
 				}
 			}
 			pos = next_pos;
@@ -715,7 +783,7 @@ static void btf_parse_ext(RzCore *core, const ut8 *buf, size_t len, const BtfPar
 	}
 }
 
-static ut8 *read_btf_section_bytes(RzCore *core, const RzBinSection *sec, size_t *len_out) {
+static ut8 *read_btf_section_bytes(RzCore *core, RzBinObject *obj, const RzBinSection *sec, size_t *len_out) {
 	*len_out = 0;
 	if (!core || !sec || !sec->size || sec->size > BTF_MAX_SECTION_SIZE) {
 		return NULL;
@@ -726,16 +794,32 @@ static ut8 *read_btf_section_bytes(RzCore *core, const RzBinSection *sec, size_t
 	}
 	// .BTF and .BTF.ext in relocatable .bpf.o files have vaddr == 0; read from RzBinFile buffer at paddr
 	RzBinFile *bf = core->bin ? rz_bin_cur(core->bin) : NULL;
-	if (bf && bf->buf && !UT64_ADD_OVFCHK(sec->paddr, sec->size) && sec->paddr + sec->size <= rz_buf_size(bf->buf)) {
-		st64 nr = rz_buf_read_at(bf->buf, sec->paddr, buf, sec->size);
-		if (nr == (st64)sec->size) {
+	ut64 buf_sz = (bf && bf->buf) ? rz_buf_size(bf->buf) : UT64_MAX;
+	ut64 loadaddr = obj ? obj->opts.loadaddr : 0;
+	if (bf && bf->buf && buf_sz != UT64_MAX && sec->paddr != UT64_MAX && sec->paddr >= loadaddr) {
+		ut64 buf_off = sec->paddr - loadaddr;
+		if (!UT64_ADD_OVFCHK(buf_off, sec->size) && buf_off + sec->size <= buf_sz) {
+			st64 nr = rz_buf_read_at(bf->buf, buf_off, buf, sec->size);
+			if (nr == (st64)sec->size) {
+				*len_out = (size_t)sec->size;
+				return buf;
+			}
+		}
+	}
+	if (core->io) {
+		const bool use_va = core->io->va;
+		ut64 io_addr = UT64_MAX;
+		if (use_va) {
+			if (sec->vaddr && sec->vaddr != UT64_MAX) {
+				io_addr = (obj && obj->info && !obj->info->has_va) ? sec->paddr : rz_bin_object_addr_with_base(obj, sec->vaddr);
+			}
+		} else {
+			io_addr = sec->paddr;
+		}
+		if (io_addr != UT64_MAX && rz_io_nread_at(core->io, io_addr, buf, (size_t)sec->size) == (int)sec->size) {
 			*len_out = (size_t)sec->size;
 			return buf;
 		}
-	}
-	if (core->io && sec->vaddr && rz_io_nread_at(core->io, sec->vaddr, buf, (int)sec->size) == (int)sec->size) {
-		*len_out = (size_t)sec->size;
-		return buf;
 	}
 	free(buf);
 	return NULL;
@@ -774,19 +858,23 @@ RZ_API RZ_OWN RzCoreBtfInfo *rz_core_btf_parse_and_load(RZ_NONNULL RzCore *core,
 	}
 
 	size_t btf_len = 0;
-	ut8 *btf_buf = read_btf_section_bytes(core, btf_sec, &btf_len);
+	ut8 *btf_buf = read_btf_section_bytes(core, obj, btf_sec, &btf_len);
 	if (!btf_buf) {
 		return NULL;
 	}
 
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+
 	BtfParsed parsed;
-	if (!btf_parse_types(btf_buf, btf_len, &parsed)) {
+	if (!btf_parse_types(btf_buf, btf_len, core->intr, &parsed)) {
+		rz_interrupt_break_pop(core->intr);
 		free(btf_buf);
 		return NULL;
 	}
 
 	RzCoreBtfInfo *info = RZ_NEW0(RzCoreBtfInfo);
 	if (!info) {
+		rz_interrupt_break_pop(core->intr);
 		rz_vector_fini(&parsed.types);
 		free(btf_buf);
 		return NULL;
@@ -795,6 +883,7 @@ RZ_API RZ_OWN RzCoreBtfInfo *rz_core_btf_parse_and_load(RZ_NONNULL RzCore *core,
 	info->line_infos = rz_pvector_new((RzPVectorFree)btf_line_info_free);
 	info->core_relos = rz_pvector_new((RzPVectorFree)btf_core_relo_free);
 	if (!info->func_infos || !info->line_infos || !info->core_relos) {
+		rz_interrupt_break_pop(core->intr);
 		rz_core_btf_info_free(info);
 		rz_vector_fini(&parsed.types);
 		free(btf_buf);
@@ -802,17 +891,18 @@ RZ_API RZ_OWN RzCoreBtfInfo *rz_core_btf_parse_and_load(RZ_NONNULL RzCore *core,
 	}
 
 	RzTypeDB *typedb = core->analysis ? rz_analysis_get_type_db(core->analysis) : NULL;
-	btf_load_into_typedb(typedb, &parsed, info, load_types);
+	btf_load_into_typedb(typedb, &parsed, core->intr, info, load_types);
 
-	if (ext_sec) {
+	if (ext_sec && !rz_interrupt_is_breaked(core->intr)) {
 		size_t ext_len = 0;
-		ut8 *ext_buf = read_btf_section_bytes(core, ext_sec, &ext_len);
+		ut8 *ext_buf = read_btf_section_bytes(core, obj, ext_sec, &ext_len);
 		if (ext_buf) {
 			btf_parse_ext(core, ext_buf, ext_len, &parsed, info);
 			free(ext_buf);
 		}
 	}
 
+	rz_interrupt_break_pop(core->intr);
 	rz_vector_fini(&parsed.types);
 	free(btf_buf);
 	return info;
@@ -833,27 +923,37 @@ RZ_API bool rz_core_analysis_recover_btf(RZ_NONNULL RzCore *core, RZ_NULLABLE Rz
 	}
 
 	void **it;
-	rz_pvector_foreach (info->func_infos, it) {
-		const RzCoreBtfFuncInfo *fi = *it;
-		if (fi && fi->addr != UT64_MAX && RZ_STR_ISNOTEMPTY(fi->func_name)) {
-			char *cmt = rz_str_newf("BTF func %s (type_id=%u)", fi->func_name, fi->type_id);
-			if (cmt) {
-				rz_core_meta_comment_add(core, cmt, fi->addr);
-				free(cmt);
+	if (core->analysis) {
+		rz_interrupt_break_push(core->intr, NULL, NULL);
+		rz_pvector_foreach (info->func_infos, it) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			const RzCoreBtfFuncInfo *fi = *it;
+			if (fi && fi->addr != UT64_MAX && RZ_STR_ISNOTEMPTY(fi->func_name)) {
+				char *cmt = rz_str_newf("BTF func %s (type_id=%u)", fi->func_name, fi->type_id);
+				if (cmt) {
+					rz_core_meta_comment_add(core, cmt, fi->addr);
+					free(cmt);
+				}
 			}
 		}
-	}
-	rz_pvector_foreach (info->core_relos, it) {
-		const RzCoreBtfCoreRelo *cr = *it;
-		if (cr && cr->addr != UT64_MAX) {
-			char *cmt = rz_str_newf("CO-RE %s %s [%s]", cr->kind_name,
-				RZ_STR_ISNOTEMPTY(cr->type_name) ? cr->type_name : "<anon>",
-				RZ_STR_ISNOTEMPTY(cr->access_str) ? cr->access_str : "");
-			if (cmt) {
-				rz_core_meta_comment_add(core, cmt, cr->addr);
-				free(cmt);
+		rz_pvector_foreach (info->core_relos, it) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			const RzCoreBtfCoreRelo *cr = *it;
+			if (cr && cr->addr != UT64_MAX) {
+				char *cmt = rz_str_newf("CO-RE %s %s [%s]", cr->kind_name,
+					RZ_STR_ISNOTEMPTY(cr->type_name) ? cr->type_name : "<anon>",
+					RZ_STR_ISNOTEMPTY(cr->access_str) ? cr->access_str : "");
+				if (cmt) {
+					rz_core_meta_comment_add(core, cmt, cr->addr);
+					free(cmt);
+				}
 			}
 		}
+		rz_interrupt_break_pop(core->intr);
 	}
 
 	if (state && state->mode == RZ_OUTPUT_MODE_JSON) {

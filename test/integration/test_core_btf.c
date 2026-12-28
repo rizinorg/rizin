@@ -292,11 +292,124 @@ static bool test_btf_enum_signedness_and_unresolved_ext(void) {
 	mu_end;
 }
 
+static bool test_btf_rebase_physical_and_malformed_ext(void) {
+	// 1. Rebased BTF ELF (baddr_shift != 0) + io.va = false physical mode
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/bpf/xdp_flowtable.bpf.o", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open xdp_flowtable.bpf.o");
+	const ut64 custom_baddr = 0x20000000ULL;
+	mu_assert_true(rz_core_bin_load(core, "bins/bpf/xdp_flowtable.bpf.o", custom_baddr), "load rebased bpf");
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	mu_assert_neq(obj->baddr_shift, 0, "baddr_shift non-zero");
+
+	const RzBinSection *xdp_sec = NULL;
+	const RzPVector *secs = rz_bin_object_get_sections_all(obj);
+	void **sit;
+	rz_pvector_foreach (secs, sit) {
+		const RzBinSection *s = *sit;
+		if (s && !s->is_segment && s->name && RZ_STR_EQ(s->name, "xdp.frags")) {
+			xdp_sec = s;
+			break;
+		}
+	}
+	mu_assert_notnull(xdp_sec, "found xdp.frags section");
+
+	size_t depth_before = rz_stack_size(core->intr->break_stack);
+	RzCoreBtfInfo *info = rz_core_btf_parse_and_load(core, false);
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), depth_before, "break_stack balanced");
+	mu_assert_notnull(info, "rebased btf parse");
+	mu_assert("rebased func_infos present", rz_pvector_len(info->func_infos) >= 1);
+	const RzCoreBtfFuncInfo *fi = rz_pvector_at(info->func_infos, 0);
+	ut64 expected_va = rz_bin_object_addr_with_base(obj, xdp_sec->vaddr) + fi->insn_off;
+	mu_assert_eq(fi->addr, expected_va, "func_info addr includes baddr_shift");
+	rz_core_btf_info_free(info);
+
+	rz_config_set_b(core->config, "io.va", false);
+	info = rz_core_btf_parse_and_load(core, false);
+	mu_assert_notnull(info, "physical btf parse");
+	mu_assert("physical func_infos present", rz_pvector_len(info->func_infos) >= 1);
+	fi = rz_pvector_at(info->func_infos, 0);
+	mu_assert_eq(fi->addr, xdp_sec->paddr + fi->insn_off, "func_info addr uses paddr when io.va=false");
+	rz_core_btf_info_free(info);
+	rz_core_free(core);
+
+	// 2. Malformed .BTF.ext: oversized rec_sz, num*rec_sz 32-bit overflow, off+len wraparound, rec_sz==0
+	const char strtab[] = "\0s\0";
+	ut8 btf[24 + 12 + sizeof(strtab)];
+	memset(btf, 0, sizeof(btf));
+	rz_write_le16(btf + 0, 0xEB9F);
+	btf[2] = 1;
+	rz_write_le32(btf + 4, 24);
+	rz_write_le32(btf + 8, 0);
+	rz_write_le32(btf + 12, 12);
+	rz_write_le32(btf + 16, 12);
+	rz_write_le32(btf + 20, (ut32)sizeof(strtab));
+	rz_write_le32(btf + 24 + 0, 1);
+	rz_write_le32(btf + 24 + 4, 4U << 24);
+	rz_write_le32(btf + 24 + 8, 4);
+	memcpy(btf + 36, strtab, sizeof(strtab));
+
+	// Case A: rec_sz > BTF_EXT_MAX_REC_SIZE (func_info), num*rec_sz u32 wrap (line_info), off+len wrap (core_relo)
+	ut8 ext_bad[32 + 20 + 28];
+	memset(ext_bad, 0, sizeof(ext_bad));
+	rz_write_le16(ext_bad + 0, 0xEB9F);
+	ext_bad[2] = 1;
+	rz_write_le32(ext_bad + 4, 32);
+	rz_write_le32(ext_bad + 8, 0);
+	rz_write_le32(ext_bad + 12, 20);
+	rz_write_le32(ext_bad + 16, 20);
+	rz_write_le32(ext_bad + 20, 28);
+	rz_write_le32(ext_bad + 24, 0xfffffff0U); // off+len wraps u32
+	rz_write_le32(ext_bad + 28, 0x20U);
+	// func_info: oversized rec_sz = 4096 (> 1024 cap)
+	rz_write_le32(ext_bad + 32 + 0, 4096);
+	rz_write_le32(ext_bad + 32 + 4, 1);
+	rz_write_le32(ext_bad + 32 + 8, 1);
+	// line_info: rec_sz = 16, num = 0x10000001 (32-bit product wraps to 16)
+	rz_write_le32(ext_bad + 52 + 0, 16);
+	rz_write_le32(ext_bad + 52 + 4, 1);
+	rz_write_le32(ext_bad + 52 + 8, 0x10000001U);
+
+	core = open_synthetic_btf_elf(btf, sizeof(btf), ext_bad, sizeof(ext_bad));
+	mu_assert_notnull(core, "open malformed ext elf");
+	info = rz_core_btf_parse_and_load(core, false);
+	mu_assert_notnull(info, "btf parse survives malformed ext");
+	mu_assert_eq(rz_pvector_len(info->func_infos), 0, "oversized rec_sz rejected");
+	mu_assert_eq(rz_pvector_len(info->line_infos), 0, "num*rec_sz u32 overflow rejected");
+	mu_assert_eq(rz_pvector_len(info->core_relos), 0, "off+len u32 wraparound rejected");
+	rz_core_btf_info_free(info);
+	rz_core_free(core);
+
+	// Case B: rec_sz == 0 (must not infinite loop)
+	ut8 ext_zero[32 + 12];
+	memset(ext_zero, 0, sizeof(ext_zero));
+	rz_write_le16(ext_zero + 0, 0xEB9F);
+	ext_zero[2] = 1;
+	rz_write_le32(ext_zero + 4, 32);
+	rz_write_le32(ext_zero + 8, 0);
+	rz_write_le32(ext_zero + 12, 12);
+	rz_write_le32(ext_zero + 32 + 0, 0); // rec_sz == 0
+	rz_write_le32(ext_zero + 32 + 4, 1);
+	rz_write_le32(ext_zero + 32 + 8, 1);
+
+	core = open_synthetic_btf_elf(btf, sizeof(btf), ext_zero, sizeof(ext_zero));
+	mu_assert_notnull(core, "open zero rec_sz ext elf");
+	info = rz_core_btf_parse_and_load(core, false);
+	mu_assert_notnull(info, "btf parse survives zero rec_sz");
+	mu_assert_eq(rz_pvector_len(info->func_infos), 0, "zero rec_sz rejected");
+	rz_core_btf_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_btf_xdp_flowtable);
 	mu_run_test(test_btf_missing_section);
 	mu_run_test(test_btf_unterminated_strtab);
 	mu_run_test(test_btf_enum_signedness_and_unresolved_ext);
+	mu_run_test(test_btf_rebase_physical_and_malformed_ext);
 	return tests_passed != tests_run;
 }
 
