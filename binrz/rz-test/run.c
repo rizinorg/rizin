@@ -793,6 +793,7 @@ RZ_API RZ_OWN RzTestRizinWorker *rz_test_rizin_worker_new(RZ_NONNULL RzTestRunCo
 #if __WINDOWS__
 		"ANSICON",
 #endif
+		"COLUMNS",
 		"RZ_COLOR",
 		"RZ_UTF8",
 		"RZ_NOPLUGINS",
@@ -801,6 +802,7 @@ RZ_API RZ_OWN RzTestRizinWorker *rz_test_rizin_worker_new(RZ_NONNULL RzTestRunCo
 #if __WINDOWS__
 		"1",
 #endif
+		"80",
 		"0",
 		"0",
 		"1",
