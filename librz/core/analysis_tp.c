@@ -11,9 +11,9 @@
 
 // from canalysis.c (core_private.h isn't included: it clashes with the local bb_cmpaddr)
 RZ_IPI void rz_core_add_string_ref(RzCore *core, ut64 xref_from, ut64 xref_to);
-RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE HtUU *loop_table, RZ_NULLABLE RzSetS *unknown_funcs);
+RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE HtUU *loop_table, RZ_NULLABLE RzSetS *unknown_funcs, RZ_NULLABLE HtUP **shared_op_cache, bool emul_config_ready);
 
-static bool analysis_emul_init(RzCore *core, RzConfigHold *hc, RzDebugTrace **dt, RzAnalysisEsilTrace **et, RzAnalysisILTrace **rt) {
+static bool analysis_emul_init(RzCore *core, RZ_NULLABLE RzConfigHold *hc, RzDebugTrace **dt, RzAnalysisEsilTrace **et, RzAnalysisILTrace **rt) {
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	if (!esil) {
@@ -25,10 +25,14 @@ static bool analysis_emul_init(RzCore *core, RzConfigHold *hc, RzDebugTrace **dt
 	core->dbg->trace = rz_debug_trace_new();
 	esil->trace = rz_analysis_esil_trace_new(esil);
 
-	rz_config_hold_var(hc, "esil.romem", "dbg.trace", "dbg.follow", NULL);
-	rz_config_set(core->config, "esil.romem", "true");
-	rz_config_set(core->config, "dbg.trace", "true");
-	rz_config_set_i(core->config, "dbg.follow", false);
+	if (hc) {
+		rz_config_hold_var(hc, "esil.romem", "dbg.trace", "dbg.follow", NULL);
+		rz_config_set_bool(core->config, "esil.romem", true);
+		rz_config_set(core->config, "dbg.trace", "true");
+		rz_config_set_i(core->config, "dbg.follow", false);
+	} else if (core->dbg->trace) {
+		core->dbg->trace->enabled = true;
+	}
 	const char *bp = rz_reg_get_name(rreg, RZ_REG_NAME_BP);
 	const char *sp = rz_reg_get_name(rreg, RZ_REG_NAME_SP);
 	if ((bp && !rz_reg_getv(rreg, bp)) && (sp && !rz_reg_getv(rreg, sp))) {
@@ -39,10 +43,12 @@ static bool analysis_emul_init(RzCore *core, RzConfigHold *hc, RzDebugTrace **dt
 	return (core->dbg->trace && esil->trace);
 }
 
-static void analysis_emul_restore(RzCore *core, RzConfigHold *hc, RzDebugTrace *dt, RzAnalysisEsilTrace *et, RzAnalysisILTrace *rt) {
+static void analysis_emul_restore(RzCore *core, RZ_NULLABLE RzConfigHold *hc, RzDebugTrace *dt, RzAnalysisEsilTrace *et, RzAnalysisILTrace *rt) {
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
-	rz_config_hold_restore(hc);
-	rz_config_hold_free(hc);
+	if (hc) {
+		rz_config_hold_restore(hc);
+		rz_config_hold_free(hc);
+	}
 	rz_debug_trace_free(core->dbg->trace);
 	rz_analysis_esil_trace_free(esil->trace);
 	esil->trace = et;
@@ -391,7 +397,7 @@ bool function_argument_type_derive(RZ_NULLABLE const RzCallable *callable, int a
  * \param caddr addr of the callee
  */
 static void type_match(RzCore *core, char *fcn_name, ut64 addr, ut64 baddr, const char *cc,
-	int prev_idx, bool userfnc, ut64 caddr, HtUP *op_cache) {
+	int prev_idx, bool userfnc, ut64 caddr, HtUP *op_cache, bool verbose) {
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	RzAnalysisEsilTrace *etrace = esil->trace;
@@ -401,7 +407,6 @@ static void type_match(RzCore *core, char *fcn_name, ut64 addr, ut64 baddr, cons
 
 	int idx = rz_pvector_len(etrace->instructions) - 1;
 
-	bool verbose = rz_config_get_i(core->config, "analysis.types.verbose");
 	bool stack_rev = false, in_stack = false, format = false;
 
 	if (!fcn_name || !cc) {
@@ -690,6 +695,7 @@ struct TypeAnalysisCtx {
 	const char *prev_dest;
 	bool str_flag;
 	bool chk_constraint;
+	bool verbose;
 	RzSetS *unknown_funcs;
 	const ut8 *bb_buf;
 	ut64 bb_addr;
@@ -769,7 +775,7 @@ void propagate_types_among_used_variables(RzCore *core, HtUP *op_cache, RzAnalys
 			const char *Cc = rz_analysis_cc_func(core->analysis, fcn_name);
 			if (Cc && rz_analysis_cc_exist(core->analysis, Cc)) {
 				char *cc = rz_str_dup(Cc);
-				type_match(core, fcn_name, aop->addr, bb->addr, cc, prev_idx, userfnc, callee_addr, op_cache);
+				type_match(core, fcn_name, aop->addr, bb->addr, cc, prev_idx, userfnc, callee_addr, op_cache, ctx->verbose);
 				prev_idx = ctx->cur_idx;
 				RzType *ret_type = rz_type_func_ret(typedb, fcn_name);
 				if (ret_type && !rz_type_atomic_is_void(typedb, ret_type)) {
@@ -968,7 +974,7 @@ static bool tp_bb_is_exclusively_fcn(RzAnalysis *analysis, const RzAnalysisBlock
 	return uctx.only_self;
 }
 
-RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE HtUU *loop_table, RZ_NULLABLE RzSetS *unknown_funcs) {
+RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn, RZ_NULLABLE HtUU *loop_table, RZ_NULLABLE RzSetS *unknown_funcs, RZ_NULLABLE HtUP **shared_op_cache, bool emul_config_ready) {
 	rz_return_if_fail(core && core->analysis && fcn);
 	if (!fcn->bbs || rz_pvector_empty(fcn->bbs)) {
 		return;
@@ -984,8 +990,8 @@ RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNU
 	RzReg *reg = rz_analysis_get_reg(core->analysis);
 	const int mininstrsz = rz_analysis_archinfo(analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
 	const int minopcode = RZ_MAX(1, mininstrsz);
-	RzConfigHold *hc = rz_config_hold_new(core->config);
-	if (!hc) {
+	RzConfigHold *hc = emul_config_ready ? NULL : rz_config_hold_new(core->config);
+	if (!emul_config_ready && !hc) {
 		return;
 	}
 	RzDebugTrace *dt = NULL;
@@ -1014,11 +1020,21 @@ RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNU
 		.prev_dest = NULL,
 		.str_flag = false,
 		.chk_constraint = rz_config_get_b(core->config, "analysis.types.constraint"),
+		.verbose = rz_config_get_b(core->config, "analysis.types.verbose"),
 		.unknown_funcs = unknown_funcs,
 	};
 
-	HtUP *op_cache = NULL;
+	HtUP *op_cache = shared_op_cache ? *shared_op_cache : NULL;
+	if (!op_cache) {
+		op_cache = ht_up_new(NULL, (HtUPFreeValue)rz_analysis_op_free);
+		if (shared_op_cache) {
+			*shared_op_cache = op_cache;
+		}
+	}
 	bool intr_pushed = false;
+	if (!op_cache) {
+		goto out_function;
+	}
 	const char *pc = rz_reg_get_name(reg, RZ_REG_NAME_PC);
 	if (!pc) {
 		goto out_function;
@@ -1039,8 +1055,6 @@ RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNU
 		bb = (RzAnalysisBlock *)*vit;
 		ut64 addr = bb->addr;
 		rz_reg_set_value(reg, r, addr);
-		ht_up_free(op_cache);
-		op_cache = ht_up_new(NULL, (HtUPFreeValue)rz_analysis_op_free);
 		if (!op_cache) {
 			break;
 		}
@@ -1118,6 +1132,9 @@ RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNU
 			if (ht_up_size(op_cache) > OP_CACHE_LIMIT) {
 				ht_up_free(op_cache);
 				op_cache = ht_up_new(NULL, (HtUPFreeValue)rz_analysis_op_free);
+				if (shared_op_cache) {
+					*shared_op_cache = op_cache;
+				}
 				if (!op_cache) {
 					break;
 				}
@@ -1143,7 +1160,9 @@ RZ_IPI void rz_core_analysis_type_match_cached(RZ_NONNULL RzCore *core, RZ_NONNU
 	vars_resolve_overlaps(&fcn->vars);
 out_function:
 	free(retctx.ret_reg);
-	ht_up_free(op_cache);
+	if (!shared_op_cache) {
+		ht_up_free(op_cache);
+	}
 	if (intr_pushed) {
 		rz_interrupt_break_pop(core->intr);
 	}
@@ -1151,5 +1170,5 @@ out_function:
 }
 
 RZ_API void rz_core_analysis_type_match(RzCore *core, RzAnalysisFunction *fcn, HtUU *loop_table) {
-	rz_core_analysis_type_match_cached(core, fcn, loop_table, NULL);
+	rz_core_analysis_type_match_cached(core, fcn, loop_table, NULL, NULL, false);
 }

@@ -5253,7 +5253,7 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 		return false;
 	}
 	RzConfigHold *hold = rz_config_hold_new(core->config);
-	rz_config_hold_var(hold, "io.va", "io.pcache.write", NULL);
+	rz_config_hold_var(hold, "io.va", "io.pcache.write", "esil.romem", "dbg.trace", "dbg.follow", NULL);
 	bool io_cache = rz_config_get_b(core->config, "io.pcache.write");
 	if (!io_cache) {
 		// XXX. we shouldnt need this, but it breaks 'rizin -c aaa -w ls'
@@ -5265,6 +5265,9 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 	rz_reg_arena_zero(rreg, RZ_REG_TYPE_ANY);
 	rz_core_analysis_esil_init(core);
 	rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
+	rz_config_set_bool(core->config, "esil.romem", true);
+	rz_config_set(core->config, "dbg.trace", "true");
+	rz_config_set_i(core->config, "dbg.follow", false);
 	ut8 *saved_arena = rz_reg_arena_peek(rreg);
 
 	// loop count of rz_core_analysis_type_match
@@ -5272,6 +5275,7 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 	// HtUU <addr->loop_count>
 	HtUU *loop_table = ht_uu_new();
 	RzSetS *unknown_funcs = rz_set_s_new(HT_STR_DUP);
+	HtUP *op_cache = ht_up_new(NULL, (HtUPFreeValue)rz_analysis_op_free);
 
 	// Iterating Reverse so that we get function in top-bottom call order
 	rz_list_foreach_prev(fcns, it, fcn) {
@@ -5284,11 +5288,14 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 		}
 		rz_reg_arena_poke(rreg, saved_arena);
 		rz_analysis_esil_set_pc(esil, fcn->addr);
-		rz_core_analysis_type_match_cached(core, fcn, loop_table, unknown_funcs);
+		rz_core_analysis_type_match_cached(core, fcn, loop_table, unknown_funcs, &op_cache, true);
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
 		rz_analysis_fcn_vars_add_types(core->analysis, fcn);
+		if (unknown_funcs && fcn->name) {
+			rz_set_s_delete(unknown_funcs, fcn->name);
+		}
 	}
 	if (delete_regs) {
 		rz_core_debug_clear_register_flags(core);
@@ -5299,6 +5306,7 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 	rz_config_hold_restore(hold);
 	rz_config_hold_free(hold);
 	free(saved_arena);
+	ht_up_free(op_cache);
 	rz_set_s_free(unknown_funcs);
 	ht_uu_free(loop_table);
 	return true;
