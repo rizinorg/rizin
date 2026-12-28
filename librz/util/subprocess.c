@@ -741,6 +741,10 @@ RZ_API bool rz_subprocess_login_tty(RZ_BORROW RZ_NONNULL const RzPty *pty) {
 #else // !__WINDOWS__
 
 #include <errno.h>
+#if HAVE_PTHREAD
+#include <pthread.h>
+#endif
+#include <signal.h>
 #include <sys/wait.h>
 
 struct rz_subprocess_t {
@@ -758,8 +762,30 @@ struct rz_subprocess_t {
 
 static RzPVector subprocs;
 static RzThreadLock *subprocs_mutex;
-static int sigchld_pipe[2];
+static int sigchld_pipe[2] = { -1, -1 };
 static RzThread *sigchld_thread;
+#if HAVE_PTHREAD
+static pthread_mutex_t subprocs_init_mutex = PTHREAD_MUTEX_INITIALIZER;
+#endif
+static size_t subprocs_refcount = 0;
+#if HAVE_SIGACTION
+static struct sigaction prev_sigchld;
+#else
+static void (*prev_sigchld)(int) = SIG_DFL;
+#endif
+static bool has_prev_sigchld = false;
+
+static void subprocess_init_lock(void) {
+#if HAVE_PTHREAD
+	pthread_mutex_lock(&subprocs_init_mutex);
+#endif
+}
+
+static void subprocess_init_unlock(void) {
+#if HAVE_PTHREAD
+	pthread_mutex_unlock(&subprocs_init_mutex);
+#endif
+}
 
 static void subprocess_lock(void) {
 	rz_th_lock_enter(subprocs_mutex);
@@ -770,8 +796,44 @@ static void subprocess_unlock(void) {
 }
 
 static void handle_sigchld(int sig) {
+	int saved_errno = errno;
 	ut8 b = 1;
 	rz_xwrite(sigchld_pipe[1], &b, 1);
+	errno = saved_errno;
+}
+
+static bool install_sigchld_handler(void) {
+#if HAVE_SIGACTION
+	struct sigaction sa = { 0 };
+	sa.sa_handler = handle_sigchld;
+	sigemptyset(&sa.sa_mask);
+	sigaddset(&sa.sa_mask, SIGCHLD);
+	if (sigaction(SIGCHLD, &sa, &prev_sigchld) < 0) {
+		return false;
+	}
+	has_prev_sigchld = true;
+	return true;
+#else
+	void (*old_handler)(int) = signal(SIGCHLD, handle_sigchld);
+	if (old_handler == SIG_ERR) {
+		return false;
+	}
+	prev_sigchld = old_handler;
+	has_prev_sigchld = true;
+	return true;
+#endif
+}
+
+static void restore_sigchld_handler(void) {
+	if (!has_prev_sigchld) {
+		return;
+	}
+#if HAVE_SIGACTION
+	sigaction(SIGCHLD, &prev_sigchld, NULL);
+#else
+	signal(SIGCHLD, prev_sigchld);
+#endif
+	has_prev_sigchld = false;
 }
 
 static void *sigchld_th(void *th) {
@@ -826,42 +888,86 @@ static void *sigchld_th(void *th) {
 }
 
 RZ_API bool rz_subprocess_init(void) {
+	subprocess_init_lock();
+	if (subprocs_refcount > 0) {
+		if (subprocs_refcount == SIZE_MAX) {
+			subprocess_init_unlock();
+			return false;
+		}
+		subprocs_refcount++;
+		subprocess_init_unlock();
+		return true;
+	}
 	rz_pvector_init(&subprocs, NULL);
 	subprocs_mutex = rz_th_lock_new(true);
 	if (!subprocs_mutex) {
+		rz_pvector_clear(&subprocs);
+		subprocess_init_unlock();
 		return false;
 	}
 	if (rz_sys_pipe(sigchld_pipe, true) == -1) {
 		perror("pipe");
 		rz_th_lock_free(subprocs_mutex);
+		subprocs_mutex = NULL;
+		rz_pvector_clear(&subprocs);
+		subprocess_init_unlock();
+		return false;
+	}
+	if (!install_sigchld_handler()) {
+		rz_sys_pipe_close(sigchld_pipe[0]);
+		rz_sys_pipe_close(sigchld_pipe[1]);
+		sigchld_pipe[0] = -1;
+		sigchld_pipe[1] = -1;
+		rz_th_lock_free(subprocs_mutex);
+		subprocs_mutex = NULL;
+		rz_pvector_clear(&subprocs);
+		subprocess_init_unlock();
 		return false;
 	}
 	sigchld_thread = rz_th_new(sigchld_th, NULL);
 	if (!sigchld_thread) {
+		restore_sigchld_handler();
 		rz_sys_pipe_close(sigchld_pipe[0]);
 		rz_sys_pipe_close(sigchld_pipe[1]);
+		sigchld_pipe[0] = -1;
+		sigchld_pipe[1] = -1;
 		rz_th_lock_free(subprocs_mutex);
+		subprocs_mutex = NULL;
+		rz_pvector_clear(&subprocs);
+		subprocess_init_unlock();
 		return false;
 	}
-	if (rz_sys_signal(SIGCHLD, handle_sigchld) < 0) {
-		rz_sys_pipe_close(sigchld_pipe[0]);
-		rz_sys_pipe_close(sigchld_pipe[1]);
-		rz_th_lock_free(subprocs_mutex);
-		return false;
-	}
+	subprocs_refcount = 1;
+	subprocess_init_unlock();
 	return true;
 }
 
 RZ_API void rz_subprocess_fini(void) {
-	rz_sys_signal(SIGCHLD, SIG_IGN);
+	subprocess_init_lock();
+	if (subprocs_refcount == 0) {
+		// Shouldn't happen, someone called this function excessively
+		rz_warn_if_reached();
+		subprocess_init_unlock();
+		return;
+	}
+	if (--subprocs_refcount > 0) {
+		subprocess_init_unlock();
+		return;
+	}
+	restore_sigchld_handler();
 	ut8 b = 0;
 	rz_xwrite(sigchld_pipe[1], &b, 1);
 	rz_sys_pipe_close(sigchld_pipe[1]);
 	rz_th_wait(sigchld_thread);
 	rz_sys_pipe_close(sigchld_pipe[0]);
 	rz_th_free(sigchld_thread);
+	sigchld_thread = NULL;
+	sigchld_pipe[0] = -1;
+	sigchld_pipe[1] = -1;
 	rz_pvector_clear(&subprocs);
 	rz_th_lock_free(subprocs_mutex);
+	subprocs_mutex = NULL;
+	subprocess_init_unlock();
 }
 
 static char **create_child_env(const char *envvars[], const char *envvals[], size_t env_size) {

@@ -3,6 +3,9 @@
 
 #include <rz_util.h>
 #include <rz_cons.h>
+#if !__WINDOWS__ && HAVE_SIGACTION
+#include <signal.h>
+#endif
 #include "minunit.h"
 
 #define UT_TIMEOUT 100000000
@@ -396,6 +399,103 @@ bool test_interactive_not_raw_pty(void) {
 }
 #endif // PTY functions
 
+bool test_nested_init_fini(void) {
+	mu_assert_true(rz_subprocess_init(), "outer rz_subprocess_init");
+	mu_assert_true(rz_subprocess_init(), "nested rz_subprocess_init");
+
+	const char *exe_path = get_auxiliary_path("subprocess-helloworld");
+	RzSubprocess *sp1 = rz_subprocess_start(exe_path, NULL, 0, NULL, NULL, 0);
+	mu_assert_notnull(sp1, "first subprocess created while nested");
+	rz_subprocess_wait(sp1, UT_TIMEOUT);
+	RzSubprocessOutput *spo1 = rz_subprocess_drain(sp1);
+	mu_assert_streq(remove_cr(spo1->out), "Hello World\n", "first subprocess stdout");
+	mu_assert_eq(spo1->ret, 0, "first subprocess return code");
+	rz_subprocess_output_free(spo1);
+	rz_subprocess_free(sp1);
+
+	// Inner fini must keep subprocess state alive for the outer caller.
+	rz_subprocess_fini();
+
+	RzSubprocess *sp2 = rz_subprocess_start(exe_path, NULL, 0, NULL, NULL, 0);
+	mu_assert_notnull(sp2, "second subprocess created after inner fini");
+	rz_subprocess_wait(sp2, UT_TIMEOUT);
+	RzSubprocessOutput *spo2 = rz_subprocess_drain(sp2);
+	mu_assert_streq(remove_cr(spo2->out), "Hello World\n", "second subprocess stdout");
+	mu_assert_eq(spo2->ret, 0, "second subprocess return code");
+	rz_subprocess_output_free(spo2);
+	rz_subprocess_free(sp2);
+
+	rz_subprocess_fini();
+
+	// Re-initializing after final fini must work cleanly.
+	mu_assert_true(rz_subprocess_init(), "re-init after final fini");
+	RzSubprocess *sp3 = rz_subprocess_start(exe_path, NULL, 0, NULL, NULL, 0);
+	mu_assert_notnull(sp3, "third subprocess created after re-init");
+	rz_subprocess_wait(sp3, UT_TIMEOUT);
+	RzSubprocessOutput *spo3 = rz_subprocess_drain(sp3);
+	mu_assert_streq(remove_cr(spo3->out), "Hello World\n", "third subprocess stdout");
+	mu_assert_eq(spo3->ret, 0, "third subprocess return code");
+	rz_subprocess_output_free(spo3);
+	rz_subprocess_free(sp3);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+#if !__WINDOWS__ && HAVE_SIGACTION
+static void dummy_sigchld_handler(int sig) {
+	(void)sig;
+}
+
+bool test_sigchld_restore(void) {
+	struct sigaction orig_sa;
+	mu_assert_eq(sigaction(SIGCHLD, NULL, &orig_sa), 0, "query original SIGCHLD");
+
+	// Verify SIG_DFL is preserved across nested init/fini instead of being clobbered to SIG_IGN.
+	struct sigaction dfl_sa = { 0 };
+	dfl_sa.sa_handler = SIG_DFL;
+	sigemptyset(&dfl_sa.sa_mask);
+	mu_assert_eq(sigaction(SIGCHLD, &dfl_sa, NULL), 0, "install SIG_DFL");
+
+	mu_assert_true(rz_subprocess_init(), "outer init with SIG_DFL");
+	mu_assert_true(rz_subprocess_init(), "inner init with SIG_DFL");
+	rz_subprocess_fini();
+
+	struct sigaction cur_sa = { 0 };
+	mu_assert_eq(sigaction(SIGCHLD, NULL, &cur_sa), 0, "query SIGCHLD after inner fini");
+	mu_assert_true(cur_sa.sa_handler != SIG_DFL && cur_sa.sa_handler != SIG_IGN,
+		"SIGCHLD handler stays active until final fini");
+
+	rz_subprocess_fini();
+	mu_assert_eq(sigaction(SIGCHLD, NULL, &cur_sa), 0, "query SIGCHLD after outer fini");
+	mu_assert_true(cur_sa.sa_handler == SIG_DFL, "SIG_DFL restored after final fini");
+
+	// Verify a custom handler and flags are preserved across init/start/fini.
+	struct sigaction custom_sa = { 0 };
+	custom_sa.sa_handler = dummy_sigchld_handler;
+	custom_sa.sa_flags = SA_RESTART;
+	sigemptyset(&custom_sa.sa_mask);
+	mu_assert_eq(sigaction(SIGCHLD, &custom_sa, NULL), 0, "install custom SIGCHLD");
+
+	mu_assert_true(rz_subprocess_init(), "init with custom SIGCHLD");
+	const char *exe_path = get_auxiliary_path("subprocess-helloworld");
+	RzSubprocess *sp = rz_subprocess_start(exe_path, NULL, 0, NULL, NULL, 0);
+	mu_assert_notnull(sp, "subprocess created with custom saved SIGCHLD");
+	rz_subprocess_wait(sp, UT_TIMEOUT);
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_eq(spo->ret, 0, "subprocess exited cleanly");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+
+	mu_assert_eq(sigaction(SIGCHLD, NULL, &cur_sa), 0, "query SIGCHLD after custom restore");
+	mu_assert_true(cur_sa.sa_handler == dummy_sigchld_handler, "custom SIGCHLD handler restored");
+	mu_assert_neq(cur_sa.sa_flags & SA_RESTART, 0, "custom SIGCHLD flags restored");
+
+	sigaction(SIGCHLD, &orig_sa, NULL);
+	mu_end;
+}
+#endif
+
 bool all_tests() {
 	mu_run_test(test_noargs_noinput_outerr);
 	mu_run_test(test_args);
@@ -412,6 +512,10 @@ bool all_tests() {
 	mu_run_test(test_interactive_pty);
 	mu_run_test(test_interactive_custom_pty);
 	mu_run_test(test_interactive_not_raw_pty);
+	mu_run_test(test_nested_init_fini);
+#if !__WINDOWS__ && HAVE_SIGACTION
+	mu_run_test(test_sigchld_restore);
+#endif
 	return tests_passed != tests_run;
 }
 
