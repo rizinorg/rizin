@@ -52,6 +52,7 @@ static const char *config_exclude_load[] = {
 	"cfg.fortunes", // host/session preference
 	"cfg.fortunes.clippy",
 	"cfg.fortunes.file",
+	"cfg.headless", // host/session non-interactive preference
 	"cfg.json.status", // session-level JSON status envelope for rzpipe/batch consumers
 	"cfg.user", // host/session preference
 	"cmd.bp",
@@ -120,6 +121,7 @@ static const char *config_exclude_load[] = {
 	"scr.color.pipe",
 	"scr.html", // session output format; loading true would corrupt plain/pipe output
 	"scr.interactive", // especially relevant for Cutter since it needs this to be false
+	"scr.maxbuf", // host/session console buffer cap
 	"scr.null", // loading true would silently suppress all subsequent output
 	"scr.pager",
 	"scr.prompt", // especially relevant for rzpipe, otherwise loading a project might break the pipe

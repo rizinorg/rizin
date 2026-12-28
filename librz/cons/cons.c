@@ -1816,12 +1816,12 @@ RZ_API void rz_cons_set_max_buffer_size(RZ_NONNULL RZ_BORROW RzCons *cons, int m
 	cons->context->buffer_max = max_size > 0 ? max_size : 0;
 }
 
-RZ_API int rz_cons_get_max_buffer_size(RZ_NONNULL RZ_BORROW const RzCons *cons) {
+RZ_API int rz_cons_get_max_buffer_size(RZ_NONNULL const RzCons *cons) {
 	rz_return_val_if_fail(cons && cons->context, 0);
 	return cons->context->buffer_max;
 }
 
-RZ_API bool rz_cons_is_truncated(RZ_NONNULL RZ_BORROW const RzCons *cons) {
+RZ_API bool rz_cons_is_truncated(RZ_NONNULL const RzCons *cons) {
 	rz_return_val_if_fail(cons && cons->context, false);
 	return cons->context->buffer_truncated;
 }
