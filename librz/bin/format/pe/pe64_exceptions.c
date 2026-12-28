@@ -59,13 +59,16 @@ static ut64 windows_unwind_info_data_offset(ut64 codes_offset, RZ_NONNULL const 
 	return codes_offset + (ut64)count * PE64_SIZEOF_UNWIND_CODE;
 }
 
+static inline bool section_contains_rva(RZ_NONNULL const struct pe_section_t *section, PE_DWord rva) {
+	return (ut64)rva >= section->vaddr && (ut64)rva - section->vaddr < section->vsize;
+}
+
 static inline int find_section(RZ_NONNULL const PeObj *bin, PE_DWord rva) {
-	PE_DWord section_base;
-	int i, section_size;
-	for (i = 0; i < bin->num_sections; i++) {
-		section_base = bin->sections[i].vaddr;
-		section_size = bin->sections[i].vsize;
-		if (rva >= section_base && rva < section_base + section_size) {
+	if (!bin->sections) {
+		return -1;
+	}
+	for (int i = 0; i < bin->num_sections; i++) {
+		if (section_contains_rva(&bin->sections[i], rva)) {
 			return i;
 		}
 	}
@@ -77,7 +80,7 @@ static inline ut64 rva_to_paddr(const struct pe_section_t *section, ut64 rva) {
 }
 
 static inline const struct pe_section_t *get_section(RZ_NONNULL const PeObj *bin, const struct pe_section_t *unwind_data_section, PE_DWord rva) {
-	if (!unwind_data_section || (rva < unwind_data_section->vaddr || rva >= unwind_data_section->vaddr + unwind_data_section->vsize)) {
+	if (!unwind_data_section || !section_contains_rva(unwind_data_section, rva)) {
 		const int section_idx = find_section(bin, rva);
 		if (section_idx == -1) {
 			return NULL;

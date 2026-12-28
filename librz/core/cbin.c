@@ -5104,16 +5104,20 @@ RZ_API bool rz_core_bin_set_arch_bits(RZ_NONNULL RzCore *r, RZ_NULLABLE const ch
 		return false;
 	}
 	/* Find a file with the requested name/arch/bits */
+	curfile = rz_bin_cur(r->bin);
 	binfile = rz_bin_file_find_by_arch_bits(r->bin, arch, bits, NULL, filename);
 	if (!binfile) {
-		return false;
+		binfile = filename ? rz_bin_file_find_by_name(r->bin, filename) : curfile;
+		if (!binfile || rz_list_empty(binfile->xtr_data)) {
+			return false;
+		}
 	}
 	if (!rz_bin_use_arch(r->bin, arch, bits, NULL, filename)) {
 		return false;
 	}
-	curfile = rz_bin_cur(r->bin);
+	binfile = rz_bin_cur(r->bin);
 	// set env if the binfile changed or we are dealing with xtr
-	if (curfile != binfile || binfile->curxtr) {
+	if (binfile && (curfile != binfile || binfile->curxtr)) {
 		rz_core_bin_set_cur(r, binfile);
 		return rz_core_bin_apply_all_info(r, binfile);
 	}
