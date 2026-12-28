@@ -45,3 +45,78 @@ d2 = 0x489d1884
 EOF
 RUN
 
+NAME=TriCore RzIL CRC32 and CRCN instructions
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+wx 4b1470104b1470104b146010 @ 0
+wx 4b1430104b1430104b146010 @ 0x10
+wx 6b341211 @ 0x20
+pi 3 @ 0
+pi 3 @ 0x10
+pi 1 @ 0x20
+aezi
+ar d1=0
+ar d4=0x34333231
+aezs
+ar d4=0x38373635
+ar pc=4
+aezs
+ar d4=0x39
+ar pc=8
+aezs
+echo -- CRC32L.W + CRC32.B on 123456789
+ar d1
+ar d1=0
+ar d4=0x31323334
+ar pc=0x10
+aezs
+ar d4=0x35363738
+ar pc=0x14
+aezs
+ar d4=0x39
+ar pc=0x18
+aezs
+echo -- CRC32B.W + CRC32.B on 123456789
+ar d1
+ar d1=0xffff
+ar d4=0x1021f007
+ar pc=0x20; ar d3=0x31; aezs
+ar pc=0x20; ar d3=0x32; aezs
+ar pc=0x20; ar d3=0x33; aezs
+ar pc=0x20; ar d3=0x34; aezs
+ar pc=0x20; ar d3=0x35; aezs
+ar pc=0x20; ar d3=0x36; aezs
+ar pc=0x20; ar d3=0x37; aezs
+ar pc=0x20; ar d3=0x38; aezs
+ar pc=0x20; ar d3=0x39; aezs
+echo -- CRCN CRC-16/CCITT-FALSE on 123456789
+ar d1
+ar d1=0x5
+ar d4=0x00033307
+ar d3=0xa7
+ar pc=0x20
+aezs
+echo -- CRCN N=4 M=8 INV=1 LITTLE_E=1
+ar d1
+EOF
+EXPECT=<<EOF
+crc32l.w d1, d1, d4
+crc32l.w d1, d1, d4
+crc32.b d1, d1, d4
+crc32b.w d1, d1, d4
+crc32b.w d1, d1, d4
+crc32.b d1, d1, d4
+crcn d1, d1, d4, d3
+-- CRC32L.W + CRC32.B on 123456789
+d1 = 0xcbf43926
+-- CRC32B.W + CRC32.B on 123456789
+d1 = 0xcbf43926
+-- CRCN CRC-16/CCITT-FALSE on 123456789
+d1 = 0x000029b1
+-- CRCN N=4 M=8 INV=1 LITTLE_E=1
+d1 = 0x00000007
+EOF
+RUN
+

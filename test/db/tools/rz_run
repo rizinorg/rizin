@@ -17,3 +17,11 @@ EXPECT_ERR=<<EOF
 ERROR: rz-run: invalid @<num>@ in `@32aaa`
 EOF
 RUN
+
+NAME=rz-run program after a leading --
+TOOL=rz-run
+ARGS=-- echo hello
+EXPECT=<<EOF
+hello
+EOF
+RUN

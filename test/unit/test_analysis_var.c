@@ -776,11 +776,108 @@ static bool test_x86_chkstk_stack_delta(void) {
 	mu_end;
 }
 
+typedef enum {
+	TAKEOVER_STACK_KNOWN,
+	TAKEOVER_STACK_UNKNOWN_SUCCESSOR,
+	TAKEOVER_STACK_UNKNOWN_ENTRY,
+} TakeoverStack;
+
+static bool test_x86_takeover_stack_vars(void) {
+	// fcn.0000000a falls through into fcn.0000000f, which takes over its blocks
+	// when the call at 5 is analyzed after it.
+	// 0x00: e8 05 00 00 00 (call 0xa)
+	// 0x05: e8 05 00 00 00 (call 0xf)
+	// 0x0a: 56 (push esi)
+	// 0x0b: 85 c0 (test eax, eax)
+	// 0x0d: 75 1a (jne 0x29)
+	// 0x0f: 55 (push ebp)
+	// 0x10: 89 e5 (mov ebp, esp)
+	// 0x12: 8b 45 0c (mov eax, [ebp + 0xc])  0xa: arg_4h, 0xf: arg_8h
+	// 0x15: 8b 4d 04 (mov ecx, [ebp + 4])    0xa: var_4h, 0xf: the return address
+	// 0x18: 89 45 fc (mov [ebp - 4], eax)    0xa: var_ch, 0xf: var_8h
+	// 0x1b: 85 c0 (test eax, eax)
+	// 0x1d: 74 04 (je 0x23)
+	// 0x1f: 8b 44 24 0c (mov eax, [esp + 0xc])  0xa: arg_4h, 0xf: arg_8h
+	// 0x23: 8b 54 24 10 (mov edx, [esp + 0x10]) 0xa: arg_8h, 0xf: arg_ch
+	// 0x27: 5d (pop ebp)
+	// 0x28: c3 (ret)
+	// 0x29: 5e (pop esi)
+	// 0x2a: c3 (ret)
+	const char *bytes = "e805000000e8050000005685c0751a5589e58b450c8b4d048945fc85c074048b44240c8b5424105dc35ec3";
+	const TakeoverStack modes[] = { TAKEOVER_STACK_KNOWN, TAKEOVER_STACK_UNKNOWN_SUCCESSOR, TAKEOVER_STACK_UNKNOWN_ENTRY };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(modes); i++) {
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 32);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://64", 0, RZ_PERM_RWX, true), "file");
+		rz_core_cmdf(core, "wx %s", bytes);
+		rz_core_cmd0(core, "af @ 0xa");
+		RzAnalysisFunction *other = rz_analysis_get_function_at(core->analysis, 0xa);
+		mu_assert_notnull(other, "function taken over");
+		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(other, 4);
+		mu_assert_notnull(var, "argument of the function taken over");
+		mu_assert_streq(var->name, "arg_4h", "name of the argument of the function taken over");
+		mu_assert_true(rz_analysis_var_rename(var, "myarg", false), "rename the argument");
+		mu_assert_notnull(rz_analysis_function_get_stack_var_at(other, -4), "var_4h of the function taken over");
+
+		RzAnalysisBlock *block = NULL;
+		if (modes[i] == TAKEOVER_STACK_UNKNOWN_SUCCESSOR) {
+			block = rz_analysis_get_block_at(core->analysis, 0x23);
+		} else if (modes[i] == TAKEOVER_STACK_UNKNOWN_ENTRY) {
+			block = rz_analysis_get_block_at(core->analysis, 0xf);
+		}
+		if (block) {
+			block->sp_entry = RZ_STACK_ADDR_INVALID;
+		}
+
+		rz_config_set_b(core->config, "analysis.calls", true);
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0xf);
+		mu_assert_notnull(fcn, "function taking over");
+		mu_assert_eq(rz_pvector_len(&other->vars), 0, "all the variables are taken over");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(fcn, 0), "no variable at the return address");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(fcn, RZ_STACK_ADDR_INVALID), "no variable at an unknown offset");
+		var = rz_analysis_function_get_var_byname(fcn, "myarg");
+		mu_assert_notnull(var, "the name from the user is kept");
+
+		// the stack of the first block is the one at the entry of the function, even when it is unknown in the other one
+		mu_assert_eq(fcn->bp_off, 4, "frame pointer of the blocks taken over");
+		mu_assert_eq(var->storage.stack_off, 8, "offset of the argument renamed by the user");
+		var = rz_analysis_function_get_stack_var_at(fcn, -8);
+		mu_assert_notnull(var, "local variable taken over");
+		mu_assert_streq(var->name, "var_8h", "the name from rizin follows the offset");
+		block = rz_analysis_get_block_at(core->analysis, 0xf);
+		mu_assert_notnull(block, "first block");
+		mu_assert_eq(block->sp_entry, 0, "stack of the first block");
+		block = rz_analysis_get_block_at(core->analysis, 0x23);
+		mu_assert_notnull(block, "successor block");
+		var = rz_analysis_function_get_stack_var_at(fcn, 0xc);
+		if (modes[i] == TAKEOVER_STACK_KNOWN) {
+			mu_assert_eq(block->sp_entry, -4, "stack of the successor block");
+			mu_assert_notnull(var, "argument accessed by the stack pointer");
+			mu_assert_streq(var->name, "arg_ch", "name of the argument accessed by the stack pointer");
+		} else {
+			mu_assert_eq(block->sp_entry, RZ_STACK_ADDR_INVALID, "the stack of the successor block stays unknown");
+			mu_assert_null(var, "no variable from an unknown stack pointer");
+		}
+		if (modes[i] == TAKEOVER_STACK_UNKNOWN_ENTRY) {
+			block = rz_analysis_get_block_at(core->analysis, 0x1f);
+			mu_assert_notnull(block, "other successor block");
+			mu_assert_eq(block->sp_entry, RZ_STACK_ADDR_INVALID, "the stack after the first block stays unknown");
+		}
+		assert_sane(core->analysis);
+		rz_core_free(core);
+	}
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
 	mu_run_test(test_x86_stack_var_recovery);
 	mu_run_test(test_x86_chkstk_stack_delta);
+	mu_run_test(test_x86_takeover_stack_vars);
 #if !ASAN
 	mu_run_test(test_rz_analysis_var);
 #endif

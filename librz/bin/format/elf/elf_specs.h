@@ -99,8 +99,10 @@
 #define _INCLUDE_ELF_SPECS_H
 
 // not strictly ELF, but close enough:
-#define CGCMAG  "\177CGC"
-#define SCGCMAG 4
+#define CGCMAG         "\177CGC"
+#define SCGCMAG        4
+#define ELFOSABI_CGCOS 0x43 /* DECREE (CGC OS), the 'C' of CGCMAG repeated */
+#define CGC_ABIVERSION 1 /* EI_ABIVERSION of the DECREE executables */
 
 #define ELFOSABI_HURD      4 /* GNU/HURD */
 #define ELFOSABI_86OPEN    5 /* 86open */

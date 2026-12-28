@@ -185,6 +185,9 @@ static bool binary_from_path(DwBinary *b, const char *filepath) {
 	if (!b->io) {
 		return false;
 	}
+	// the bin plugins probe and read past the end of the file, which has to be
+	// filled with 0xff instead of being logged as an error.
+	b->io->ff = true;
 	b->bin = rz_bin_new();
 	if (!b->bin) {
 		return false;

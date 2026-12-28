@@ -142,7 +142,8 @@ NAME=aa tiny.elf
 FILE=bins/elf/analysis/tiny.elf
 ARGS=-1 -e log.level=4
 CMDS=<<EOF
-e log.level=3  # Default log.level
+e- log.level
+e log.level
 aa
 echo \# Trying again
 e analysis.in=io.maps
@@ -153,6 +154,7 @@ afb+ entry0 entry0 `aos 4`
 pdf
 EOF
 EXPECT=<<EOF
+3
 WARNING: entry0 (0x00010020) is not mapped or not executable.
 # Trying again
 / entry0();

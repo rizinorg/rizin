@@ -567,8 +567,13 @@ RZ_IPI RzCmdStatus rz_eval_list_handler(RzCore *core, int argc, const char **arg
 }
 
 RZ_IPI RzCmdStatus rz_eval_reset_handler(RzCore *core, int argc, const char **argv) {
-	rz_config_free(core->config);
-	return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	const char *key = argc > 1 ? argv[1] : NULL;
+	if (key) {
+		return rz_config_reset(core->config, key) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	} else {
+		rz_config_free(core->config);
+		return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	}
 }
 
 RZ_IPI RzCmdStatus rz_eval_bool_invert_handler(RzCore *core, int argc, const char **argv) {

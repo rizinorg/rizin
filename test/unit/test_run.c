@@ -15,6 +15,14 @@ static const char *runprofile =
 	"timeout=3\n"
 	"stdout=foo.txt\n";
 
+static const char *runprofile_comments =
+	"#!/usr/bin/rz-run\n"
+	"# the program to run\n"
+	"program=%s\n"
+	"\n"
+	"  # indented comment\n"
+	"arg1=argument1\n";
+
 const char *get_auxiliary_path(const char *s) {
 	char *p = rz_sys_pid_to_path(rz_sys_getpid());
 	char *pp = (char *)rz_str_lchr(p, RZ_SYS_DIR[0]);
@@ -34,6 +42,21 @@ bool test_rz_run_profile_parse(void) {
 	char *profile = rz_str_newf(runprofile, exe_path);
 	bool res = rz_run_parse(rp, profile);
 	mu_assert_true(res, "parse run profile");
+
+	rz_run_free(rp);
+	mu_end;
+}
+
+bool test_rz_run_profile_comments(void) {
+	RzRunProfile *rp = rz_run_new(NULL);
+	mu_assert_notnull(rp, "create new run profile");
+
+	char *profile = rz_str_newf(runprofile_comments, "/bin/true");
+	bool res = rz_run_parse(rp, profile);
+	free(profile);
+	mu_assert_true(res, "comments and shebang are ignored");
+	mu_assert_streq(rp->_program, "/bin/true", "program is parsed after the comments");
+	mu_assert_streq(rp->_args[1], "argument1", "arg1 is parsed after the comments");
 
 	rz_run_free(rp);
 	mu_end;
@@ -69,6 +92,7 @@ bool test_rz_run_blank_command(void) {
 
 int all_tests() {
 	mu_run_test(test_rz_run_profile_parse);
+	mu_run_test(test_rz_run_profile_comments);
 	mu_run_test(test_rz_run_profile);
 	mu_run_test(test_rz_run_blank_command);
 	return tests_passed != tests_run;

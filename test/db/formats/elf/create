@@ -1,12 +1,349 @@
+NAME=create elf x86-32
+FILE==
+CMDS=<<EOF
+!rz-bin -C elf:cc -a x86 -b 32 ./create-elf-x86-32.elf__
+o ./create-elf-x86-32.elf__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-elf-x86-32.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 3
+  e_version: 1
+  e_entry: 0x8048080
+  e_phoff: 0x34
+  e_shoff: 0x94
+  e_flags: 0x0
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     x86
+bits     32
+     paddr size      vaddr vsize  align perm name      
+-------------------------------------------------------
+0x00000000 0x81 0x08048000  0x81 0x1000 -r-x LOAD0
+0x00000000  0x0 0x00000000   0x0   0x10 -rw- GNU_STACK
+0x00000000 0x34 0x08048000  0x34    0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x00000080  0x1 0x08048080   0x1   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000081 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x08048080 0x00000080 0x08048018 0x00000018 program
+int3
+EOF
+RUN
+
 NAME=create elf x86-64
 FILE==
 CMDS=<<EOF
-rm ./tiny64.elf__
-!rz-bin -C elf64:cc -a x86 -b 64 ./tiny64.elf__
-ls -l ./tiny64.elf__~[3]
-rm ./tiny64.elf__
+!rz-bin -C elf64:cc -a x86 -b 64 ./create-elf-x86-64.elf__
+o ./create-elf-x86-64.elf__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-elf-x86-64.elf__
 EOF
 EXPECT=<<EOF
-121
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 2
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 62
+  e_version: 1
+  e_entry: 0x4000b0
+  e_phoff: 0x40
+  e_shoff: 0xc8
+  e_flags: 0x0
+  e_ehsize: 64
+  e_phentsize: 56
+  e_phnum: 2
+  e_shentsize: 64
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     x86
+bits     64
+     paddr size      vaddr vsize  align perm name      
+-------------------------------------------------------
+0x00000000 0xb1 0x00400000  0xb1 0x1000 -r-x LOAD0
+0x00000000  0x0 0x00000000   0x0   0x10 -rw- GNU_STACK
+0x00000000 0x40 0x00400000  0x40    0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x000000b0  0x1 0x004000b0   0x1   0x0 -r-x .text     PROGBITS alloc,execute
+0x000000b1 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x004000b0 0x000000b0 0x00400018 0x00000018 program
+int3
+EOF
+RUN
+
+NAME=create elf arm-32
+FILE==
+CMDS=<<EOF
+!rz-bin -C elf:1eff2fe1 -a arm -b 32 ./create-elf-arm-32.elf__
+o ./create-elf-arm-32.elf__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-elf-arm-32.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 40
+  e_version: 1
+  e_entry: 0x10080
+  e_phoff: 0x34
+  e_shoff: 0x98
+  e_flags: 0x5000200
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     arm
+bits     32
+     paddr size      vaddr vsize   align perm name      
+--------------------------------------------------------
+0x00000000 0x84 0x00010000  0x84 0x10000 -r-x LOAD0
+0x00000000  0x0 0x00000000   0x0    0x10 -rw- GNU_STACK
+0x00000000 0x34 0x00010000  0x34     0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x00000080  0x4 0x00010080   0x4   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000084 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00010080 0x00000080 0x00010018 0x00000018 program
+bx lr
+EOF
+RUN
+
+NAME=create elf arm-16 thumb
+FILE==
+CMDS=<<EOF
+!rz-bin -C elf:7047 -a arm -b 16 ./create-elf-arm-16.elf__
+o ./create-elf-arm-16.elf__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-elf-arm-16.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 1
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 40
+  e_version: 1
+  e_entry: 0x10081
+  e_phoff: 0x34
+  e_shoff: 0x94
+  e_flags: 0x5000200
+  e_ehsize: 52
+  e_phentsize: 32
+  e_phnum: 2
+  e_shentsize: 40
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     arm
+bits     16
+     paddr size      vaddr vsize   align perm name      
+--------------------------------------------------------
+0x00000000 0x82 0x00010000  0x82 0x10000 -r-x LOAD0
+0x00000000  0x0 0x00000000   0x0    0x10 -rw- GNU_STACK
+0x00000000 0x34 0x00010000  0x34     0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x00000080  0x2 0x00010080   0x2   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000082 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00010080 0x00000080 0x00010018 0x00000018 program
+bx lr
+EOF
+RUN
+
+NAME=create elf arm-64
+FILE==
+CMDS=<<EOF
+!rz-bin -C elf64:c0035fd6 -a arm -b 64 ./create-elf-arm-64.elf__
+o ./create-elf-arm-64.elf__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-elf-arm-64.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 2
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 183
+  e_version: 1
+  e_entry: 0x4000b0
+  e_phoff: 0x40
+  e_shoff: 0xc8
+  e_flags: 0x0
+  e_ehsize: 64
+  e_phentsize: 56
+  e_phnum: 2
+  e_shentsize: 64
+  e_shnum: 3
+  e_shstrndx: 2
+
+arch     arm
+bits     64
+     paddr size      vaddr vsize   align perm name      
+--------------------------------------------------------
+0x00000000 0xb4 0x00400000  0xb4 0x10000 -r-x LOAD0
+0x00000000  0x0 0x00000000   0x0    0x10 -rw- GNU_STACK
+0x00000000 0x40 0x00400000  0x40     0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x000000b0  0x4 0x004000b0   0x4   0x0 -r-x .text     PROGBITS alloc,execute
+0x000000b4 0x11 ----------  0x11   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x004000b0 0x000000b0 0x00400018 0x00000018 program
+ret
+EOF
+RUN
+
+NAME=create elf x86-64 with data
+FILE==
+CMDS=<<EOF
+!rz-bin -C elf64:90c3:41424344 -a x86 -b 64 ./create-elf-x86-64-data.elf__
+o ./create-elf-x86-64-data.elf__
+iH
+iI~^arch
+iI~^bits
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-elf-x86-64-data.elf__
+EOF
+EXPECT=<<EOF
+elf:
+  e_ident:
+    bytes: "7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00"
+    ei_class: 2
+    ei_data: 1
+    ei_version: 1
+    ei_osabi: 0
+    ei_abiversion: 0
+  e_machine: 62
+  e_version: 1
+  e_entry: 0x4000f0
+  e_phoff: 0x40
+  e_shoff: 0x120
+  e_flags: 0x0
+  e_ehsize: 64
+  e_phentsize: 56
+  e_phnum: 3
+  e_shentsize: 64
+  e_shnum: 4
+  e_shstrndx: 3
+
+arch     x86
+bits     64
+     paddr size      vaddr vsize  align perm name      
+-------------------------------------------------------
+0x00000000 0xf2 0x00400000  0xf2 0x1000 -r-x LOAD0
+0x00000100  0x4 0x00401100   0x4 0x1000 -rw- LOAD1
+0x00000000  0x0 0x00000000   0x0   0x10 -rw- GNU_STACK
+0x00000000 0x40 0x00400000  0x40    0x0 -rw- ehdr
+     paddr size      vaddr vsize align perm name      type     flags         
+-----------------------------------------------------------------------------
+0x00000000  0x0 ----------   0x0   0x0 ----           NULL     
+0x000000f0  0x2 0x004000f0   0x2   0x0 -r-x .text     PROGBITS alloc,execute
+0x00000100  0x4 0x00401100   0x4   0x0 -rw- .data     PROGBITS write,alloc
+0x00000104 0x17 ----------  0x17   0x0 ---- .shstrtab STRTAB   
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x004000f0 0x000000f0 0x00400018 0x00000018 program
+nop
+EOF
+RUN
+
+NAME=create elf unsupported architectures
+FILE==
+CMDS=<<EOF
+!rz-bin -C elf:cc -a x86 -b 64 ./create-elf-err.elf__
+!rz-bin -C elf64:cc -a x86 -b 32 ./create-elf-err.elf__
+!rz-bin -C elf64:cc -a mips -b 64 ./create-elf-err.elf__
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: elf: cannot create a 64-bit binary with elf, use elf64
+Cannot create binary for this format 'elf'.
+ERROR: elf: cannot create a 32-bit binary with elf64, use elf
+Cannot create binary for this format 'elf64'.
+ERROR: elf: cannot create a binary for mips with 64 bits
+Cannot create binary for this format 'elf64'.
 EOF
 RUN

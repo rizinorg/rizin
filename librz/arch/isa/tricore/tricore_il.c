@@ -901,27 +901,19 @@ err:
 #define f_cons(_x, _y) \
 	merr(f_cons_(_x, _y))
 
-static RzILOpPure *swap_bit_i(RzILOpPure *x, RzILOpPure *ia, RzILOpPure *ib) {
-	return LET("swap_bit_i_x", x,
-		LET("swap_bit_i_ia", ia,
-			LET("swap_bit_i_ib", ib,
-				LET("swap_bit_i_a", EXTRACT32(VARLP("swap_bit_i_x"), VARLP("swap_bit_i_ia"), U32(1)),
-					LET("swap_bit_i_b", EXTRACT32(VARLP("swap_bit_i_x"), VARLP("swap_bit_i_ib"), U32(1)),
-						LET("swap_bit_i_1", DEPOSIT32(VARLP("swap_bit_i_x"), VARLP("swap_bit_i_ia"), U32(1), VARLP("swap_bit_i_b")),
-							DEPOSIT32(VARLP("swap_bit_i_1"), VARLP("swap_bit_i_ib"), U32(1), VARLP("swap_bit_i_a"))))))));
-}
-
-/// reverse the n-bit binary value
+/// reverse the lower n bits of the 32-bit binary value
 static RzILOpEffect *reverseV(const char *name, RzILOpPure *x, RzILOpPure *n) {
 	rz_return_val_if_fail(name && x && n, NULL);
 
-	RzILOpEffect *xs = SEQ2(
-		SETL(name, x),
-		SETL("reverseV_i", U32(0)));
+	RzILOpEffect *xs = SEQ4(
+		SETL("reverseV_src", x),
+		SETL("reverseV_n", n),
+		SETL("reverseV_i", U32(0)),
+		SETL(name, U32(0)));
 	return f_cons_(xs,
-		REPEAT(ULT(VARL("reverseV_i"), n),
+		REPEAT(INV(ULE(VARL("reverseV_n"), VARL("reverseV_i"))),
 			SEQ2(
-				SETL(name, swap_bit_i(VARL(name), VARL("reverseV_i"), SUB(U32(31), VARL("reverseV_i")))),
+				SETL(name, LOGOR(SHL0(VARL(name), 1), LOGAND(SHIFTR0(VARL("reverseV_src"), VARL("reverseV_i")), U32(1)))),
 				SETL("reverseV_i", ADD(VARL("reverseV_i"), U32(1))))));
 }
 
@@ -2470,11 +2462,31 @@ static RzILOpEffect *e_BS(RzAsmTriCoreContext *ctx, unsigned b, FUNC_BS f) {
 	return NULL;
 }
 
-#define IL_MIN(x, y)     ITE(UGT(x, y), DUP(x), DUP(y))
-#define CRC_32_GENERATOR 0xEDB88320
-static RzILOpPure *crc_div(RzILOpPure *c, RzILOpPure *g, RzILOpPure *crc_width, RzILOpPure *data_width) {
-	return LET("shift", IL_MIN(crc_width, data_width),
-		MOD(SHIFTL0(c, VARLP("shift")), LOGOR(g, SHIFTL0(U32(1), DUP(crc_width)))));
+#define CRC_32_GENERATOR 0x04C11DB7
+
+/**
+ * \brief Compute GF(2) polynomial remainder `(c << min(crc_width, data_width)) mod (x^crc_width + g)`
+ *
+ * Stores the `crc_width`-bit remainder into local variable `res_name` using 64-bit arithmetic
+ * (`crc_width + data_width <= 64`).
+ */
+static RzILOpEffect *crc_div(const char *res_name, RzILOpPure *c, RzILOpPure *g, RzILOpPure *crc_width, RzILOpPure *data_width) {
+	rz_return_val_if_fail(res_name && c && g && crc_width && data_width, NULL);
+
+	RzILOpEffect *e = SEQ5(
+		SETL("_crc_cw", UNSIGNED(64, crc_width)),
+		SETL("_crc_dw", UNSIGNED(64, data_width)),
+		SETL("_crc_val", SHIFTL0(UNSIGNED(64, c), ITE(ULE(VARL("_crc_cw"), VARL("_crc_dw")), VARL("_crc_cw"), VARL("_crc_dw")))),
+		SETL("_crc_poly", LOGOR(SHIFTL0(U64(1), VARL("_crc_cw")), UNSIGNED(64, g))),
+		SETL("_crc_cnt", VARL("_crc_dw")));
+	f_cons(e,
+		REPEAT(NON_ZERO(VARL("_crc_cnt")),
+			SEQ2(
+				SETL("_crc_cnt", SUB(VARL("_crc_cnt"), U64(1))),
+				BRANCH(LSB(SHIFTR0(VARL("_crc_val"), ADD(VARL("_crc_cw"), VARL("_crc_cnt")))),
+					SETL("_crc_val", LOGXOR(VARL("_crc_val"), SHIFTL0(VARL("_crc_poly"), VARL("_crc_cnt")))),
+					NOP()))));
+	return f_cons_(e, SETL(res_name, UNSIGNED(32, VARL("_crc_val"))));
 }
 
 #define Mab(na, nb) \
@@ -2954,41 +2966,48 @@ RZ_IPI RzAnalysisLiftedILOp tricore_il_op(RzAsmTriCoreContext *ctx, RzAnalysis *
 	case TRICORE_INS_CLZ_H: return e_BS(ctx, HalfWord_b, leading_zeros);
 	case TRICORE_INS_CLZ: return e_BS(ctx, Word_b, leading_zeros);
 
-	case TRICORE_INS_CRC32B_W:
-		return SEQ6(
+	case TRICORE_INS_CRC32B_W: {
+		RzAnalysisLiftedILOp e = SEQ5(
 			SETL("A", reflect(BITS32(VARG(R(2)), 24, 8), 8)),
 			SETL("B", reflect(BITS32(VARG(R(2)), 16, 8), 8)),
 			SETL("C", reflect(BITS32(VARG(R(2)), 8, 8), 8)),
 			SETL("D", reflect(BITS32(VARG(R(2)), 0, 8), 8)),
-			SETL("crc_in", LOGXOR(LOGOR(SHL0(VARL("A"), 24), LOGOR(SHL0(VARL("B"), 16), LOGOR(SHL0(VARL("C"), 8), VARL("D")))), LOGNOT(reflect(VARG(R(1)), 32)))),
-			SETG(R(0), LOGNOT(reflect(crc_div(VARL("crc_in"), U32(CRC_32_GENERATOR), U32(32), U32(32)), 32))));
-	case TRICORE_INS_CRC32L_W:
-		return SEQ6(
+			SETL("crc_in", LOGXOR(LOGOR(SHL0(VARL("A"), 24), LOGOR(SHL0(VARL("B"), 16), LOGOR(SHL0(VARL("C"), 8), VARL("D")))), LOGNOT(reflect(VARG(R(1)), 32)))));
+		f_cons(e, crc_div("crc_rem", VARL("crc_in"), U32(CRC_32_GENERATOR), U32(32), U32(32)));
+		return f_cons_(e, SETG(R(0), LOGNOT(reflect(VARL("crc_rem"), 32))));
+	}
+	case TRICORE_INS_CRC32L_W: {
+		RzAnalysisLiftedILOp e = SEQ5(
 			SETL("A", reflect(BITS32(VARG(R(2)), 0, 8), 8)),
 			SETL("B", reflect(BITS32(VARG(R(2)), 8, 8), 8)),
 			SETL("C", reflect(BITS32(VARG(R(2)), 16, 8), 8)),
 			SETL("D", reflect(BITS32(VARG(R(2)), 24, 8), 8)),
-			SETL("crc_in", LOGXOR(LOGOR(SHL0(VARL("A"), 24), LOGOR(SHL0(VARL("B"), 16), LOGOR(SHL0(VARL("C"), 8), VARL("D")))), LOGNOT(reflect(VARG(R(1)), 32)))),
-			SETG(R(0), LOGNOT(reflect(crc_div(VARL("crc_in"), U32(CRC_32_GENERATOR), U32(32), U32(32)), 32))));
-	case TRICORE_INS_CRC32_B:
-		return SEQ3(SETL("A", reflect(BITS32(VARG(R(2)), 0, 8), 8)),
-			SETL("crc_in", LOGXOR(SHL0(VARL("A"), 24), LOGNOT(reflect(VARG(R(1)), 32)))),
-			SETG(R(0), LOGNOT(reflect(crc_div(VARL("crc_in"), U32(CRC_32_GENERATOR), U32(32), U32(8)), 32))));
+			SETL("crc_in", LOGXOR(LOGOR(SHL0(VARL("A"), 24), LOGOR(SHL0(VARL("B"), 16), LOGOR(SHL0(VARL("C"), 8), VARL("D")))), LOGNOT(reflect(VARG(R(1)), 32)))));
+		f_cons(e, crc_div("crc_rem", VARL("crc_in"), U32(CRC_32_GENERATOR), U32(32), U32(32)));
+		return f_cons_(e, SETG(R(0), LOGNOT(reflect(VARL("crc_rem"), 32))));
+	}
+	case TRICORE_INS_CRC32_B: {
+		RzAnalysisLiftedILOp e = SEQ2(
+			SETL("A", reflect(BITS32(VARG(R(2)), 0, 8), 8)),
+			SETL("crc_in", LOGXOR(SHL0(VARL("A"), 24), LOGNOT(reflect(VARG(R(1)), 32)))));
+		f_cons(e, crc_div("crc_rem", VARL("crc_in"), U32(CRC_32_GENERATOR), U32(32), U32(8)));
+		return f_cons_(e, SETG(R(0), LOGNOT(reflect(VARL("crc_rem"), 32))));
+	}
 	case TRICORE_INS_CRCN: {
 		RzAnalysisLiftedILOp e = SEQ2(
 			SETL("N", ADD(BITS32(VARG(R(2)), 12, 4), U32(1))),
-			SETL("GEN", EXTRACT32(VARG(R(2)), U32(16), SUB(ADD(U32(16), VARL("N")), U32(1)))));
-		f_cons(e, SETL("INV", BIT32(VARG(R(1)), 9)));
-		f_cons(e, SETL("LITTLE_E", BIT32(VARG(R(1)), 8)));
+			SETL("GEN", EXTRACT32(VARG(R(2)), U32(16), VARL("N"))));
+		f_cons(e, SETL("INV", BIT32(VARG(R(2)), 9)));
+		f_cons(e, SETL("LITTLE_E", BIT32(VARG(R(2)), 8)));
 		f_cons(e, SETL("M", ADD(BITS32(VARG(R(2)), 0, 3), U32(1))));
-		f_cons(e, SETL("data", EXTRACT32(VARG(R(3)), U32(0), SUB(VARL("M"), U32(1)))));
+		f_cons(e, SETL("data", EXTRACT32(VARG(R(3)), U32(0), VARL("M"))));
 		f_cons(e, BRANCH(VARL("LITTLE_E"), reverseV("data", VARL("data"), VARL("M")), NOP()));
-		f_cons(e, SETL("seed", EXTRACT32(VARG(R(1)), U32(0), SUB(VARL("N"), U32(1)))));
+		f_cons(e, SETL("seed", EXTRACT32(VARG(R(1)), U32(0), VARL("N"))));
 		f_cons(e, BRANCH(VARL("INV"), SETL("seed", LOGNOT(VARL("seed"))), NOP()));
-		f_cons(e, SETL("crc_in", ITE(ULE(VARL("N"), VARL("M")), EXTRACT32(LOGXOR(VARL("data"), SHIFTL0(VARL("seed"), SUB(VARL("M"), VARL("N")))), U32(0), SUB(VARL("M"), U32(1))), EXTRACT32(LOGXOR(VARL("seed"), SHIFTL0(VARL("data"), SUB(VARL("N"), VARL("M")))), U32(0), SUB(VARL("M"), U32(1))))));
-		f_cons(e, SETL("result", crc_div(VARL("crc_in"), VARL("GEN"), VARL("N"), VARL("M"))));
+		f_cons(e, SETL("crc_in", ITE(ULE(VARL("N"), VARL("M")), EXTRACT32(LOGXOR(VARL("data"), SHIFTL0(VARL("seed"), SUB(VARL("M"), VARL("N")))), U32(0), VARL("M")), EXTRACT32(LOGXOR(VARL("seed"), SHIFTL0(VARL("data"), SUB(VARL("N"), VARL("M")))), U32(0), VARL("N")))));
+		f_cons(e, crc_div("result", VARL("crc_in"), VARL("GEN"), VARL("N"), VARL("M")));
 		f_cons(e, BRANCH(VARL("INV"), SETL("result", LOGNOT(VARL("result"))), NOP()));
-		f_cons(e, SETG(R(0), EXTRACT32(VARL("result"), U32(0), SUB(VARL("N"), U32(1)))));
+		f_cons(e, SETG(R(0), EXTRACT32(VARL("result"), U32(0), VARL("N"))));
 		return e;
 	}
 	case TRICORE_INS_DIV: return lift_div(ctx);

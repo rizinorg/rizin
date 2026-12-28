@@ -73,10 +73,10 @@ RZ_IPI bool ppc_is_x_form(ut32 insn_id) {
 }
 
 /**
- * \brief Returns the memory access size in bytes for a given load/store instruction.
+ * \brief Returns the memory access size in bits for a given load/store instruction.
  *
  * \param insn_id The instruction id.
- * \return st32 The memory access size in bytes.
+ * \return st32 The memory access size in bits.
  * Or 0 if the load instruction does not access the memory.
  * Or -1 if the instruction is no load/store instruction.
  */
@@ -89,6 +89,8 @@ RZ_IPI st32 ppc_get_mem_acc_size(ut32 insn_id) {
 	case PPC_INS_LIS:
 		// Doesn't read from memory.
 		return 0;
+	case PPC_INS_DCBZ:
+		return DCACHE_LINE_SIZE * 8;
 	case PPC_INS_LBZ:
 	case PPC_INS_LBZU:
 	case PPC_INS_LBZUX:

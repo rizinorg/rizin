@@ -62,6 +62,12 @@ bool test_config_strings() {
 	bla = rz_config_get_string(cfg, "foo.bar");
 	mu_assert_streq(bla, "this is a string", "String variable 5");
 
+	ret = rz_config_reset(cfg, "foo.bar");
+	mu_assert_true(ret, "reset foo.bar");
+
+	bla = rz_config_get_string(cfg, "foo.bar");
+	mu_assert_streq(bla, "bla", "foo.bar reset to bla");
+
 	// options string
 
 	ret = rz_config_add_options(cfg, "foo.options", "is foo.options desc", "option1", "option2", "option3", "option4", NULL);
@@ -95,11 +101,17 @@ bool test_config_strings() {
 	mu_assert_streq(s, "option3", "get as string foo.options");
 	free(s);
 
+	ret = rz_config_reset(cfg, "foo.options");
+	mu_assert_true(ret, "reset foo.options");
+
+	bla = rz_config_get_string(cfg, "foo.options");
+	mu_assert_streq(bla, "option1", "foo.options reset to option1");
+
 	rz_config_free(cfg);
 	mu_end;
 }
 
-bool test_config_intergers() {
+bool test_config_integers() {
 	RzConfig *cfg = rz_config_new(NULL);
 	bool ret = false;
 
@@ -140,6 +152,12 @@ bool test_config_intergers() {
 	char *s = rz_config_get_as_string(cfg, "universe.question");
 	mu_assert_streq(s, "2000", "get as string universe.question");
 	free(s);
+
+	ret = rz_config_reset(cfg, "universe.question");
+	mu_assert_true(ret, "reset universe.question");
+
+	answer = rz_config_get_integer(cfg, "universe.question");
+	mu_assert_eq(answer, 42, "universe.question reset to 42");
 
 	rz_config_free(cfg);
 	mu_end;
@@ -199,6 +217,18 @@ bool test_config_booleans() {
 	mu_assert_streq(s, "true", "get as string true.or.false");
 	free(s);
 
+	ret = rz_config_set_bool(cfg, "true.or.false", false);
+	mu_assert_true(ret, "set bool true.or.false");
+
+	what = rz_config_get_bool(cfg, "true.or.false");
+	mu_assert_false(what, "true.or.false set to false");
+
+	ret = rz_config_reset(cfg, "true.or.false");
+	mu_assert_true(ret, "reset true.or.false");
+
+	what = rz_config_get_bool(cfg, "true.or.false");
+	mu_assert_true(what, "true.or.false reset to true");
+
 	rz_config_free(cfg);
 	mu_end;
 }
@@ -254,6 +284,18 @@ bool test_config_sets() {
 	set = rz_config_get_set(cfg, "thy.set");
 	mu_assert_notnull(set, "Set is not null variable");
 	mu_assert_eq(rz_set_s_size(set), 0, "Set is empty");
+	rz_set_s_free(set);
+
+	ret = rz_config_reset(cfg, "thy.set");
+	mu_assert_true(ret, "reset thy.set");
+
+	set = rz_config_get_set(cfg, "thy.set");
+	mu_assert_notnull(set, "Set is not null variable after reset");
+	mu_assert_eq(rz_set_s_size(set), 3, "Set size is 3 after reset");
+
+	mu_assert_true(rz_set_s_contains(set, "r1"), "set contains r1 after reset");
+	mu_assert_true(rz_set_s_contains(set, "r2"), "set contains r2 after reset");
+	mu_assert_true(rz_set_s_contains(set, "r3"), "set contains r3 after reset");
 	rz_set_s_free(set);
 
 	rz_config_free(cfg);
@@ -338,6 +380,14 @@ bool test_config_itv() {
 	char *s = rz_config_get_as_string(cfg, "this.limit");
 	mu_assert_streq(s, "0x00011111,0x00022222", "get as string this.limit");
 	free(s);
+
+	ret = rz_config_reset(cfg, "this.limit");
+	mu_assert_true(ret, "reset this.limit");
+
+	itv = rz_config_get_interval(cfg, "this.limit");
+	mu_assert_eq(rz_itv_begin(itv), 0x230, "interval starts at 0x230 (inclusive) after reset");
+	mu_assert_eq(rz_itv_end(itv), 0x4fff, "interval ends at 0x4fff (inclusive) after reset");
+	mu_assert_eq(rz_itv_size(itv), 0x4dcf, "interval size at 0x4dcf after reset");
 
 	rz_config_free(cfg);
 	mu_end;
@@ -558,8 +608,8 @@ bool test_config_binds() {
 
 	bt.bind = RZ_CONFIG_VAR_TYPE_ITV;
 	itv = rz_config_get_interval(cfg, "bind.interval");
-	mu_assert_eq(rz_itv_begin(itv), 0x2222, "bind.interval does not exist (addr = 0x2222)");
-	mu_assert_eq(rz_itv_size(itv), 0x1111, "bind.interval does not exist (size = 0x1111)");
+	mu_assert_eq(rz_itv_begin(itv), 0x2222, "bind.interval addr = 0x2222");
+	mu_assert_eq(rz_itv_size(itv), 0x1111, "bind.interval size = 0x1111");
 
 	bt.bind = RZ_CONFIG_VAR_TYPE_BOOL;
 	ret = rz_config_set_bool(cfg, "bind.bool", false);
@@ -585,12 +635,47 @@ bool test_config_binds() {
 	bt.set_val = &itv;
 	ret = rz_config_set_interval2(cfg, "bind.interval", 0x80000000, 0x8fffffff);
 	mu_assert_true(ret, "set bind.interval");
-	mu_assert_eq(rz_itv_begin(itv), 0x80000000, "bind.interval does not exist (beg = 0x80000000)");
-	mu_assert_eq(rz_itv_end(itv), 0x8fffffff, "bind.interval does not exist (end = 0x8fffffff)");
+	mu_assert_eq(rz_itv_begin(itv), 0x80000000, "bind.interval beg = 0x80000000");
+	mu_assert_eq(rz_itv_end(itv), 0x8fffffff, "bind.interval end = 0x8fffffff");
 
 	mu_assert_eq(bt.opts, 5, "called bind.get_options");
-	mu_assert_eq(bt.get, 5, "called bind.get_value");
+	mu_assert_eq(bt.get, 10, "called bind.get_value");
 	mu_assert_eq(bt.set, 5, "called bind.set_value");
+
+	bt.bind = RZ_CONFIG_VAR_TYPE_BOOL;
+	ret = rz_config_reset(cfg, "bind.bool");
+	mu_assert_true(ret, "reset bind.bool");
+	mu_assert_null(bt.set_val, "bt.set_val after bind.bool reset");
+
+	bt.bind = RZ_CONFIG_VAR_TYPE_INT;
+	ret = rz_config_reset(cfg, "bind.integer");
+	mu_assert_true(ret, "reset bind.integer");
+	mu_assert_ptreq(bt.set_val, (void *)5555, "bt.set_val after bind.integer reset");
+
+	bt.bind = RZ_CONFIG_VAR_TYPE_STR;
+	ret = rz_config_reset(cfg, "bind.string");
+	mu_assert_true(ret, "reset bind.string");
+	mu_assert_ptreq(bt.set_val, (void *)5555, "bt.set_val after bind.string reset");
+
+	bt.bind = RZ_CONFIG_VAR_TYPE_SET;
+	ret = rz_config_reset(cfg, "bind.set");
+	mu_assert_true(ret, "reset bind.set");
+	mu_assert_notnull(bt.set_val, "bt.set_val after bind.set reset");
+	mu_assert_eq(rz_set_s_size(bt.set_val), 2, "bt.set_val size is 2 after reset");
+	mu_assert_true(rz_set_s_contains(bt.set_val, "init"), "bt.set_val contains init after reset");
+	mu_assert_true(rz_set_s_contains(bt.set_val, "fini"), "bt.set_val contains fini after reset");
+
+	bt.bind = RZ_CONFIG_VAR_TYPE_ITV;
+	bt.set_val = &itv;
+	ret = rz_config_reset(cfg, "bind.interval");
+	mu_assert_true(ret, "reset bind.interval");
+	const RzInterval *v = bt.set_val;
+	mu_assert_eq(rz_itv_begin(*v), 0x2222, "bt.set_val addr = 0x2222 after reset");
+	mu_assert_eq(rz_itv_size(*v), 0x1111, "bt.set_val size = 0x1111 after reset");
+
+	mu_assert_eq(bt.opts, 5, "called bind.get_options after reset");
+	mu_assert_eq(bt.get, 10, "called bind.get_value after reset");
+	mu_assert_eq(bt.set, 9, "called bind.set_value after reset");
 
 	rz_config_free(cfg);
 	rz_set_s_free(bt.set_val_set);
@@ -623,7 +708,7 @@ bool test_old_config_setter_rollback(void) {
 
 bool all_tests() {
 	mu_run_test(test_config_strings);
-	mu_run_test(test_config_intergers);
+	mu_run_test(test_config_integers);
 	mu_run_test(test_config_booleans);
 	mu_run_test(test_config_sets);
 	mu_run_test(test_config_itv);

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2020 Florian Märkl <info@florianmaerkl.de>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <errno.h>
 #include <rz_flag.h>
 #include "minunit.h"
 
@@ -105,6 +106,31 @@ bool test_rz_file_mmap(void) {
 	mu_assert_eq(m->base, 0xdead0000, "base address is right");
 	mu_assert_streq((char *)m->buf, "1234567890ABCDEF", "previous data has been written to file");
 	rz_file_mmap_free(m);
+
+#if __UNIX__
+	m = rz_file_mmap(filename, O_RDWR, 0644, 0);
+	mu_assert_notnull(m, "open for mmap-failure resize test");
+	m->perm = O_WRONLY;
+	mu_assert_false(rz_file_mmap_resize(m, 0x10), "resize fails cleanly when mmap fails");
+	mu_assert_eq(m->fd, -1, "fd closed after mmap failure");
+	mu_assert_null(m->buf, "buf cleared after mmap failure");
+	mu_assert_eq(m->len, 0, "len cleared after mmap failure");
+	rz_file_mmap_free(m);
+
+#if defined(__linux__) || defined(__APPLE__)
+	int pfd[2];
+	mu_assert_eq(rz_sys_pipe(pfd, false), 0, "create pipe for non-seekable mmap test");
+	char *fdpath = rz_str_newf("/dev/fd/%d", pfd[0]);
+	mu_assert_notnull(fdpath, "pipe fdpath");
+	errno = 0;
+	mu_assert_null(rz_file_mmap(fdpath, O_RDONLY, 0, 0),
+		"mmap non-seekable pipe fails cleanly");
+	mu_assert_eq(errno, ESPIPE, "fails on lseek(ESPIPE), not mmap(ENOMEM)");
+	free(fdpath);
+	rz_sys_pipe_close(pfd[0]);
+	rz_sys_pipe_close(pfd[1]);
+#endif
+#endif
 
 	rz_file_rm(filename);
 	free(filename);
