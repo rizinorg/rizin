@@ -432,6 +432,49 @@ static double compute_region_entropy(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 of
 	return entropy;
 }
 
+#define PE_PAYLOAD_PREFILTER_LEN 4
+
+/**
+ * \brief Fast 2-to-4 byte buffered magic prefilter to avoid per-offset RzBuffer reads
+ */
+static inline bool payload_magic_prefilter(RZ_NONNULL const ut8 *p) {
+	switch (p[0]) {
+	case 'M':
+		return p[1] == 'Z' || (p[1] == 'S' && p[2] == 'C' && p[3] == 'F');
+	case 0x7f:
+		return p[1] == 'E' && p[2] == 'L' && p[3] == 'F';
+	case 0xfe:
+		return p[1] == 0xed && p[2] == 0xfa && (p[3] == 0xce || p[3] == 0xcf);
+	case 0xcf:
+	case 0xce:
+		return p[1] == 0xfa && p[2] == 0xed && p[3] == 0xfe;
+	case 0xca:
+		return p[1] == 0xfe && p[2] == 0xba && p[3] == 0xbe;
+	case 0xbe:
+		return p[1] == 0xba && p[2] == 0xfe && p[3] == 0xca;
+	case 'P':
+		return p[1] == 'K' && ((p[2] == 0x03 && p[3] == 0x04) || (p[2] == 0x05 && p[3] == 0x06));
+	case PE_PAYLOAD_GZIP_ID1:
+		return p[1] == PE_PAYLOAD_GZIP_ID2 && p[2] == PE_PAYLOAD_GZIP_CM_DEFLATE;
+	case 0x28:
+		return p[1] == 0xb5 && p[2] == 0x2f && p[3] == 0xfd;
+	case '7':
+		return p[1] == 'z' && p[2] == 0xbc && p[3] == 0xaf;
+	case 'R':
+		return p[1] == 'a' && p[2] == 'r' && p[3] == '!';
+	case 0xfd:
+		return p[1] == '7' && p[2] == 'z' && p[3] == 'X';
+	case 'B':
+		return p[1] == 'Z' && p[2] == 'h' && p[3] >= '1' && p[3] <= '9';
+	case 'I':
+		return p[1] == 'n' && p[2] == 'n' && p[3] == 'o';
+	case 0xef:
+		return p[1] == 0xbe && p[2] == 0xad && p[3] == 0xde;
+	default:
+		return false;
+	}
+}
+
 /**
  * \brief Scans a PE resource or overlay region for embedded payloads and appends any match to \p out
  * \param buf The PE file buffer
@@ -444,7 +487,7 @@ RZ_IPI void pe_scan_embedded_payloads(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 o
 	RZ_NONNULL const char *source, RZ_NONNULL RzVector /*<PeEmbeddedPayload>*/ *out) {
 	rz_return_if_fail(buf && source && out);
 	ut64 file_size = rz_buf_size(buf);
-	if (rz_vector_len(out) >= PE_PAYLOAD_MAX_COUNT || offset >= file_size || !size) {
+	if (file_size == UT64_MAX || rz_vector_len(out) >= PE_PAYLOAD_MAX_COUNT || offset >= file_size || !size) {
 		return;
 	}
 	size = RZ_MIN(size, file_size - offset);
@@ -454,17 +497,28 @@ RZ_IPI void pe_scan_embedded_payloads(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 o
 
 	const ut64 region_end = offset + size;
 	const ut64 scan_limit = RZ_MIN(size, PE_PAYLOAD_MAX_SCAN_SIZE);
-	ut8 chunk[PE_PAYLOAD_SCAN_CHUNK_SIZE];
+	ut8 chunk[PE_PAYLOAD_SCAN_CHUNK_SIZE + PE_PAYLOAD_PREFILTER_LEN - 1];
 
 	for (ut64 rel = 0; rel < scan_limit;) {
-		size_t to_read = (size_t)RZ_MIN(sizeof(chunk), scan_limit - rel);
+		ut64 remaining_region = region_end - (offset + rel);
+		if (remaining_region < PE_PAYLOAD_MIN_REGION_SIZE) {
+			break;
+		}
+		size_t step = (size_t)RZ_MIN((ut64)PE_PAYLOAD_SCAN_CHUNK_SIZE, scan_limit - rel);
+		size_t to_read = (size_t)RZ_MIN((ut64)step + PE_PAYLOAD_PREFILTER_LEN - 1, remaining_region);
 		ut64 cur = offset + rel;
 		if (!rz_buf_read_offset(buf, &cur, chunk, to_read)) {
 			break;
 		}
-		for (size_t i = 0; i < to_read; i++) {
+		for (size_t i = 0; i < step; i++) {
 			ut64 abs_off = offset + rel + i;
 			ut64 remaining = region_end - abs_off;
+			if (remaining < PE_PAYLOAD_MIN_REGION_SIZE) {
+				return;
+			}
+			if (!payload_magic_prefilter(chunk + i)) {
+				continue;
+			}
 			const char *fmt = detect_payload_format(buf, abs_off, remaining, chunk[i]);
 			if (!fmt) {
 				continue;
@@ -481,7 +535,7 @@ RZ_IPI void pe_scan_embedded_payloads(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 o
 			}
 			return;
 		}
-		rel += to_read;
+		rel += step;
 	}
 }
 

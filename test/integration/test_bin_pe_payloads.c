@@ -734,12 +734,53 @@ static bool test_pe_payload_false_positive_guards(void) {
 	mu_end;
 }
 
+static bool test_pe_payload_chunk_boundary_straddle(void) {
+	size_t pe32_len = 0;
+	ut8 *pe32 = (ut8 *)rz_file_slurp("bins/pe/single_import.exe", &pe32_len);
+	mu_assert_notnull(pe32, "slurp single_import.exe");
+
+	// Place a valid ELF header at overlay offset 4094 (straddling the 4096-byte scan chunk boundary).
+	const size_t pad = 4094;
+	const size_t elf_len = 64;
+	ut8 *overlay = calloc(1, pad + elf_len);
+	mu_assert_notnull(overlay, "alloc boundary overlay");
+	// Fill padding with lead-byte decoys ('M', 'P', 0x7f) to exercise the buffered magic prefilter.
+	for (size_t i = 0; i < pad; i++) {
+		overlay[i] = (i % 3 == 0) ? 'M' : ((i % 3 == 1) ? 'P' : 0x7f);
+	}
+	overlay[pad + 0] = 0x7f;
+	overlay[pad + 1] = 'E';
+	overlay[pad + 2] = 'L';
+	overlay[pad + 3] = 'F';
+	overlay[pad + 4] = 2; // ELFCLASS64
+	overlay[pad + 5] = 1; // ELFDATA2LSB
+	overlay[pad + 6] = 1; // EV_CURRENT
+
+	size_t full_len = 0;
+	ut8 *full = concat_bytes(pe32, pe32_len, overlay, pad + elf_len, &full_len);
+	free(overlay);
+	free(pe32);
+	mu_assert_notnull(full, "concat boundary overlay");
+
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_pe_bytes(bin, full, full_len, "boundary_overlay.exe");
+	mu_assert_notnull(bf, "open boundary overlay PE");
+	char *json_str = get_structured_json(bf);
+	mu_assert_notnull(json_str, "structured json");
+	mu_assert_notnull(strstr(json_str, "\"Format\":\"elf\""), "cross-chunk-boundary ELF magic detected");
+	free(json_str);
+	rz_bin_free(bin);
+	free(full);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_pe_overlay_real_executables_and_archives);
 	mu_run_test(test_pe_overlay_compressed_and_installer_formats);
 	mu_run_test(test_pe_rsrc_and_clr_resource_payloads);
 	mu_run_test(test_pe_authenticode_skip_and_pre_post_cert);
 	mu_run_test(test_pe_payload_false_positive_guards);
+	mu_run_test(test_pe_payload_chunk_boundary_straddle);
 	return tests_passed != tests_run;
 }
 

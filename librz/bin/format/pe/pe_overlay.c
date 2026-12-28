@@ -91,10 +91,13 @@ RZ_IPI void PE_(bin_pe_init_payloads)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 		RzListIter *it;
 		PeResource *rs;
 		rz_list_foreach (bin->resources, it, rs) {
-			if (!rs->data || !rs->data->Size) {
+			if (!rs->data || !rs->data->Size || !rs->data->OffsetToData) {
 				continue;
 			}
 			ut64 paddr = PE_(bin_pe_rva_to_paddr)(bin, rs->data->OffsetToData);
+			if (!paddr || paddr >= bin->size) {
+				continue;
+			}
 			char *source = rz_str_newf("resource:%s/%s", rz_str_get(rs->type), rz_str_get(rs->name));
 			if (!source) {
 				continue;
@@ -107,7 +110,7 @@ RZ_IPI void PE_(bin_pe_init_payloads)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 	if (bin->clr_resources) {
 		const PeClrResource *clr_res;
 		rz_vector_foreach (bin->clr_resources, clr_res) {
-			if (!clr_res->size) {
+			if (!clr_res->size || !clr_res->paddr || clr_res->paddr >= bin->size) {
 				continue;
 			}
 			char *source = rz_str_newf("clr_resource:%s", rz_str_get(clr_res->name));
