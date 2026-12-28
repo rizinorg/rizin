@@ -421,20 +421,33 @@ bool test_rz_buf_io_cache(void) {
 	io->ff = true;
 	mu_assert_eq(rz_buf_read_at(b1, 0x00, sentinel, sizeof(sentinel)), -1, "completely unmapped read fails with io->ff == true");
 
-	// Zero-size maps created through the public RzIO API must not underflow comparator
+	// Empty non-zero-addr zero-size maps must not underflow comparator or appear mapped;
+	// { .addr = 0, .size = 0 } covers the full 64-bit address space [0, 2^64).
 	rz_buf_free(b1);
 	rz_buf_free(b2);
 	rz_io_close_all(io);
 	RzIODesc *z_desc = rz_io_open_nomap(io, "hex://01020304", RZ_PERM_RW, 0644);
 	mu_assert_notnull(z_desc, "open desc for zero-size map test");
-	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x00, 0), "add zero-size map at 0");
-	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x05, 0), "add zero-size map at 0x05");
+	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x01, 0), "add empty zero-size map at 0x01");
+	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x05, 0), "add empty zero-size map at 0x05");
 	mu_assert_notnull(rz_io_map_add(io, z_desc->fd, RZ_PERM_RW, 0, 0x10, 4), "add map at 0x10 after zero-size maps");
 	b1 = rz_buf_new_with_io_cache(&bnd);
 	mu_assert_notnull(b1, "zero-size map cache buf");
-	mu_assert_eq(rz_buf_write_at(b1, 0x00, bad, 2), -1, "reject write at zero-size map");
+	mu_assert_eq(rz_buf_write_at(b1, 0x00, bad, 2), -1, "reject write across empty zero-size map at 0x01");
 	mu_assert_eq(rz_buf_write_at(b1, 0x02, bad, 2), -1, "reject write before non-zero zero-size map");
+	mu_assert_eq(rz_buf_write_at(b1, 0x05, bad, 1), -1, "reject write at empty zero-size map at 0x05");
 	mu_assert_eq(rz_buf_write_at(b1, 0x10, w1, 2), 2, "valid write succeeds with zero-size maps present");
+	rz_buf_free(b1);
+
+	rz_io_close_all(io);
+	RzIODesc *full_desc = rz_io_open_nomap(io, "hex://01020304", RZ_PERM_RW, 0644);
+	mu_assert_notnull(full_desc, "open desc for full 64-bit map test");
+	mu_assert_notnull(rz_io_map_add(io, full_desc->fd, RZ_PERM_RW, 0, 0x00, 0), "add full 64-bit map {0, 0}");
+	b1 = rz_buf_new_with_io_cache(&bnd);
+	mu_assert_notnull(b1, "full 64-bit map cache buf");
+	mu_assert_eq(rz_buf_write_at(b1, 0x00, w1, 2), 2, "full 64-bit map accepts write at 0");
+	mu_assert_eq(rz_buf_write_at(b1, 0x1000, w1, 2), 2, "full 64-bit map accepts write at high VA");
+	mu_assert_true(rz_io_has_range_perm(io, UT64_MAX, 1, RZ_PERM_RW), "full 64-bit map covers UT64_MAX");
 
 	// Empty skyline and physical mode (io->va = false)
 	rz_buf_free(b1);

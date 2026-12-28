@@ -595,6 +595,9 @@ RZ_API ut64 rz_io_v2p(RzIO *io, ut64 va) {
 static int skyline_item_cmp_end(ut64 addr, const void *p) {
 	const RzSkylineItem *part = p;
 	if (!rz_itv_size(part->itv)) {
+		if (!part->itv.addr) {
+			return RZ_NUM_CMP(addr, UT64_MAX);
+		}
 		return addr < part->itv.addr ? -1 : 1;
 	}
 	ut64 last = part->itv.addr + (part->itv.size - 1);
@@ -636,11 +639,16 @@ RZ_API bool rz_io_has_range_perm(RZ_NONNULL RzIO *io, ut64 addr, ut64 len, int p
 		ut64 req_last = addr + (len - 1);
 		while (i < n) {
 			const RzSkylineItem *part = rz_vector_index_ptr(skyline, i);
+			ut64 part_last;
 			if (!part->itv.size) {
-				i++;
-				continue;
+				if (part->itv.addr) {
+					i++;
+					continue;
+				}
+				part_last = UT64_MAX;
+			} else {
+				part_last = part->itv.addr + (part->itv.size - 1);
 			}
-			ut64 part_last = part->itv.addr + (part->itv.size - 1);
 			if (cur < part->itv.addr) {
 				// Gap between maps -> unmapped bytes
 				return false;
