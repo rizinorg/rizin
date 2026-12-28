@@ -906,6 +906,8 @@ bool test_struct_infer_and_interproc_tp(void) {
 	RzType *t1 = rz_type_identifier_of_base_type_str(typedb, "int64_t");
 	RzAnalysisVar *v_caller = rz_analysis_function_set_var(f_caller, &stor_rdi, t0, 8, "arg1");
 	RzAnalysisVar *v_helper = rz_analysis_function_set_var(f_helper, &stor_rdi, t1, 8, "arg1");
+	rz_type_free(t0);
+	rz_type_free(t1);
 	mu_assert_notnull(v_caller, "v_caller");
 	mu_assert_notnull(v_helper, "v_helper");
 
@@ -960,6 +962,61 @@ bool test_struct_infer_and_interproc_tp(void) {
 	mu_end;
 }
 
+bool test_struct_infer_call_clobber_and_overflow(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RWX, SI_IMG_BASE);
+	mu_assert_notnull(cf, "open malloc://0x100");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, SI_IMG_BASE, 0x100);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	// 0x00: mov eax, dword [rdi]           (8b 07)               -> +0x00 (4B)
+	// 0x02: mov rbx, rdi                   (48 89 fb)            -> callee-saved alias
+	// 0x05: mov rax, rdi                   (48 89 f8)            -> volatile alias
+	// 0x08: call rax                       (ff d0)               -> UCALL clears volatile rdi/rax, keeps rbx
+	// 0x0a: mov ecx, dword [rdi + 0x40]    (8b 4f 40)            -> ignored (volatile clobbered)
+	// 0x0d: mov edx, dword [rax + 0x48]    (8b 50 48)            -> ignored (volatile clobbered)
+	// 0x10: mov rcx, qword [rbx + 0x18]    (48 8b 4b 18)         -> +0x18 (8B, callee-saved preserved)
+	// 0x14: mov eax, dword [rbx - 0x20]    (8b 43 e0)            -> ignored (negative offset)
+	// 0x17: add rbx, -0x80000000           (48 81 c3 00 00 00 80)-> out-of-range imm clears rbx alias
+	// 0x1e: mov eax, dword [rbx + 0x04]    (8b 43 04)            -> ignored (alias cleared)
+	// 0x21: ret                            (c3)
+	const ut8 code[] = {
+		0x8b, 0x07,
+		0x48, 0x89, 0xfb,
+		0x48, 0x89, 0xf8,
+		0xff, 0xd0,
+		0x8b, 0x4f, 0x40,
+		0x8b, 0x50, 0x48,
+		0x48, 0x8b, 0x4b, 0x18,
+		0x8b, 0x43, 0xe0,
+		0x48, 0x81, 0xc3, 0x00, 0x00, 0x00, 0x80,
+		0x8b, 0x43, 0x04,
+		0xc3
+	};
+	mu_assert_true(rz_io_write_at(core->io, SI_IMG_BASE, code, sizeof(code)), "write code");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "call_clobber", SI_IMG_BASE, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn");
+	rz_analysis_fcn(core->analysis, fcn, fcn->addr, sizeof(code), RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzCoreInferredStruct *st = rz_core_analysis_infer_struct(core, fcn, "rdi", "ClobberCtx", false);
+	mu_assert_notnull(st, "inferred struct");
+	mu_assert_eq(rz_pvector_len(st->fields), 2, "only pre-call +0x0 and callee-saved +0x18 inferred");
+	const RzCoreInferredField *f0 = rz_pvector_at(st->fields, 0);
+	const RzCoreInferredField *f1 = rz_pvector_at(st->fields, 1);
+	mu_assert_eq(f0->offset, 0x00, "field 0 at 0x00");
+	mu_assert_eq(f0->size, 4, "field 0 size 4");
+	mu_assert_eq(f1->offset, 0x18, "field 1 at 0x18");
+	mu_assert_eq(f1->size, 8, "field 1 size 8");
+	mu_assert_eq(st->total_size, 0x20, "total size 0x20");
+	rz_core_inferred_struct_free(st);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 #undef SI_IMG_BASE
 #undef SI_IMG_SIZE
 
@@ -986,6 +1043,7 @@ int all_tests() {
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
 	mu_run_test(test_struct_infer_and_interproc_tp);
+	mu_run_test(test_struct_infer_call_clobber_and_overflow);
 	return tests_passed != tests_run;
 }
 

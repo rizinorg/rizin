@@ -5,6 +5,8 @@
 
 #define STRUCT_INFER_MAX_ALIASES     32
 #define STRUCT_INFER_MAX_BLOCK_INSNS 4096
+#define STRUCT_INFER_MAX_BLOCK_BYTES (256U * 1024U)
+#define STRUCT_INFER_STACK_BUF_SIZE  4096U
 #define STRUCT_INFER_MAX_OFFSET      0x100000
 #define STRUCT_INFER_MAX_FIELDS      512
 #define STRUCT_INFER_MAX_CALL_DEPTH  3
@@ -24,6 +26,7 @@ typedef struct struct_infer_ctx_t {
 	RzCore *core;
 	RzReg *reg;
 	RzPVector /*<RzCoreInferredField *>*/ *fields;
+	HtUP *field_map;
 	RzPVector /*<RzAnalysisFunction *>*/ *propagated_fcns;
 	RzSetU *visited_fcns;
 } StructInferCtx;
@@ -137,26 +140,158 @@ static ut32 resolve_access_width(const StructInferCtx *ctx, const RzAnalysisOp *
 	return (ut32)(rz_analysis_get_bits(ctx->core->analysis) / STRUCT_INFER_BITS_PER_BYTE);
 }
 
+static void alias_clear_by_name(const StructInferCtx *ctx, RegPtrAlias *aliases, size_t *count, RZ_NULLABLE const char *name) {
+	if (RZ_STR_ISEMPTY(name) || rz_str_startswith(name, "stack")) {
+		return;
+	}
+	const RzRegItem *item = rz_reg_get(ctx->reg, name, RZ_REG_TYPE_ANY);
+	if (item) {
+		alias_clear(aliases, count, item);
+	}
+}
+
+static void alias_clear_volatile_on_call(const StructInferCtx *ctx, const RzAnalysisFunction *fcn, RegPtrAlias *aliases, size_t *count) {
+	if (!*count) {
+		return;
+	}
+	RzAnalysis *analysis = ctx->core->analysis;
+	const char *cc = (fcn && RZ_STR_ISNOTEMPTY(fcn->cc)) ? fcn->cc : rz_analysis_cc_default(analysis);
+	bool cleared_any_abi = false;
+	if (RZ_STR_ISNOTEMPTY(cc)) {
+		const char *ret_reg = rz_analysis_cc_ret(analysis, cc);
+		if (RZ_STR_ISNOTEMPTY(ret_reg)) {
+			alias_clear_by_name(ctx, aliases, count, ret_reg);
+			cleared_any_abi = true;
+		}
+		int max_arg = rz_analysis_cc_max_arg(analysis, cc);
+		if (max_arg > 16) {
+			max_arg = 16;
+		}
+		for (int i = 0; i < max_arg; i++) {
+			const char *arg_reg = rz_analysis_cc_arg(analysis, cc, i);
+			if (RZ_STR_ISNOTEMPTY(arg_reg)) {
+				alias_clear_by_name(ctx, aliases, count, arg_reg);
+				cleared_any_abi = true;
+			}
+		}
+	}
+
+	const char *arch = rz_config_get(ctx->core->config, "asm.arch");
+	const char *os = rz_config_get(ctx->core->config, "asm.os");
+	const int bits = rz_analysis_get_bits(analysis);
+
+	if (RZ_STR_EQ(arch, "x86")) {
+		if (bits == 64) {
+			static const char *const x64_vol[] = { "rax", "rcx", "rdx", "r8", "r9", "r10", "r11" };
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(x64_vol); i++) {
+				alias_clear_by_name(ctx, aliases, count, x64_vol[i]);
+			}
+			const bool is_win64 = (cc && rz_str_casecmp(cc, "ms") == 0) ||
+				(os && rz_str_casecmp(os, "windows") == 0);
+			if (!is_win64) {
+				alias_clear_by_name(ctx, aliases, count, "rdi");
+				alias_clear_by_name(ctx, aliases, count, "rsi");
+			}
+		} else {
+			static const char *const x32_vol[] = { "eax", "ecx", "edx" };
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(x32_vol); i++) {
+				alias_clear_by_name(ctx, aliases, count, x32_vol[i]);
+			}
+		}
+		return;
+	}
+	if (RZ_STR_EQ(arch, "arm")) {
+		if (bits == 64) {
+			static const char *const arm64_vol[] = {
+				"x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8",
+				"x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x30"
+			};
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(arm64_vol); i++) {
+				alias_clear_by_name(ctx, aliases, count, arm64_vol[i]);
+			}
+		} else {
+			static const char *const arm32_vol[] = { "r0", "r1", "r2", "r3", "r12", "lr" };
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(arm32_vol); i++) {
+				alias_clear_by_name(ctx, aliases, count, arm32_vol[i]);
+			}
+		}
+		return;
+	}
+	if (RZ_STR_EQ(arch, "riscv")) {
+		static const char *const rv_vol[] = {
+			"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
+			"t0", "t1", "t2", "t3", "t4", "t5", "t6", "ra"
+		};
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(rv_vol); i++) {
+			alias_clear_by_name(ctx, aliases, count, rv_vol[i]);
+		}
+		return;
+	}
+	if (!cleared_any_abi) {
+		*count = 0;
+	}
+}
+
+static bool apply_signed_imm_delta(st64 base_delta, ut64 imm, bool is_sub, st64 *out_delta) {
+	st64 next = 0;
+	if (imm <= STRUCT_INFER_MAX_OFFSET) {
+		st64 d = (st64)imm;
+		if (is_sub) {
+			if (ST64_SUB_OVFCHK(base_delta, d)) {
+				return false;
+			}
+			next = base_delta - d;
+		} else {
+			if (ST64_ADD_OVFCHK(base_delta, d)) {
+				return false;
+			}
+			next = base_delta + d;
+		}
+	} else {
+		ut64 neg_mag = (ut64)0 - imm;
+		if (neg_mag > STRUCT_INFER_MAX_OFFSET) {
+			return false;
+		}
+		st64 mag = (st64)neg_mag;
+		if (is_sub) {
+			if (ST64_ADD_OVFCHK(base_delta, mag)) {
+				return false;
+			}
+			next = base_delta + mag;
+		} else {
+			if (ST64_SUB_OVFCHK(base_delta, mag)) {
+				return false;
+			}
+			next = base_delta - mag;
+		}
+	}
+	if (next < -(st64)STRUCT_INFER_MAX_OFFSET || next > (st64)STRUCT_INFER_MAX_OFFSET) {
+		return false;
+	}
+	*out_delta = next;
+	return true;
+}
+
 static void record_field_access(StructInferCtx *ctx, ut64 offset, ut32 width, bool is_write) {
 	if (offset > STRUCT_INFER_MAX_OFFSET || (width != 1 && width != 2 && width != 4 && width != 8)) {
 		return;
 	}
-	void **it;
-	rz_pvector_foreach (ctx->fields, it) {
-		RzCoreInferredField *f = (RzCoreInferredField *)*it;
-		if (f->offset == offset) {
-			if (width > f->size) {
-				f->size = width;
-				free(f->type_name);
-				f->type_name = rz_str_dup(width_to_type_name(width));
+	RzCoreInferredField *existing = ctx->field_map ? ht_up_find(ctx->field_map, offset, NULL) : NULL;
+	if (existing) {
+		if (width > existing->size) {
+			char *new_type = rz_str_dup(width_to_type_name(width));
+			if (new_type) {
+				existing->size = width;
+				free(existing->type_name);
+				existing->type_name = new_type;
 			}
-			if (is_write) {
-				f->writes++;
-			} else {
-				f->reads++;
-			}
-			return;
 		}
+		if (is_write) {
+			existing->writes++;
+		} else {
+			existing->reads++;
+		}
+		return;
 	}
 	if (rz_pvector_len(ctx->fields) >= STRUCT_INFER_MAX_FIELDS) {
 		return;
@@ -171,7 +306,13 @@ static void record_field_access(StructInferCtx *ctx, ut64 offset, ut32 width, bo
 	f->writes = is_write ? 1 : 0;
 	f->name = rz_str_newf("field_0x%" PFMT64x, offset);
 	f->type_name = rz_str_dup(width_to_type_name(width));
-	rz_pvector_push(ctx->fields, f);
+	if (!f->name || !f->type_name || !rz_pvector_push(ctx->fields, f)) {
+		rz_core_inferred_field_free(f);
+		return;
+	}
+	if (ctx->field_map) {
+		ht_up_update(ctx->field_map, offset, f);
+	}
 }
 
 static void check_mem_operand(StructInferCtx *ctx, const RegPtrAlias *aliases, size_t alias_count, const RzAnalysisOp *op, const RzAnalysisValue *mem, const RzAnalysisValue *peer, bool is_write) {
@@ -182,8 +323,11 @@ static void check_mem_operand(StructInferCtx *ctx, const RegPtrAlias *aliases, s
 	if (!alias_get(aliases, alias_count, mem->reg, &alias_delta)) {
 		return;
 	}
+	if (ST64_ADD_OVFCHK(alias_delta, mem->delta)) {
+		return;
+	}
 	st64 eff_off = alias_delta + mem->delta;
-	if (eff_off < 0) {
+	if (eff_off < 0 || (ut64)eff_off > STRUCT_INFER_MAX_OFFSET) {
 		return;
 	}
 	ut32 width = resolve_access_width(ctx, op, mem, peer);
@@ -191,7 +335,7 @@ static void check_mem_operand(StructInferCtx *ctx, const RegPtrAlias *aliases, s
 }
 
 static void scan_function_accesses(StructInferCtx *ctx, RzAnalysisFunction *fcn, const RzRegItem *base_reg, ut32 depth) {
-	if (!fcn || !base_reg || rz_pvector_empty(fcn->bbs)) {
+	if (!fcn || !base_reg || rz_pvector_empty(fcn->bbs) || rz_interrupt_is_breaked(ctx->core->intr)) {
 		return;
 	}
 	if (rz_set_u_contains(ctx->visited_fcns, fcn->addr) || rz_set_u_size(ctx->visited_fcns) >= STRUCT_INFER_MAX_CALLEES) {
@@ -202,71 +346,127 @@ static void scan_function_accesses(StructInferCtx *ctx, RzAnalysisFunction *fcn,
 
 	void **bit;
 	rz_pvector_foreach (fcn->bbs, bit) {
+		if (rz_interrupt_is_breaked(ctx->core->intr)) {
+			break;
+		}
 		RzAnalysisBlock *bb = (RzAnalysisBlock *)*bit;
 		if (!bb || !bb->size) {
 			continue;
 		}
+		ut64 read_sz = RZ_MIN(bb->size, (ut64)STRUCT_INFER_MAX_BLOCK_BYTES);
+		if (UT64_ADD_OVFCHK(bb->addr, read_sz)) {
+			read_sz = UT64_MAX - bb->addr;
+		}
+		if (!read_sz) {
+			continue;
+		}
+
+		ut8 stack_buf[STRUCT_INFER_STACK_BUF_SIZE];
+		ut8 *heap_buf = NULL;
+		ut8 *buf = stack_buf;
+		if (read_sz <= sizeof(stack_buf)) {
+			memset(stack_buf, 0, (size_t)read_sz);
+		} else {
+			heap_buf = calloc(1, (size_t)read_sz);
+			if (!heap_buf) {
+				continue;
+			}
+			buf = heap_buf;
+		}
+
+		int nr = rz_io_nread_at(ctx->core->io, bb->addr, buf, (size_t)read_sz);
+		if (nr <= 0) {
+			free(heap_buf);
+			continue;
+		}
+		const size_t buf_len = RZ_MIN((size_t)nr, (size_t)read_sz);
+
 		RegPtrAlias aliases[STRUCT_INFER_MAX_ALIASES];
 		size_t alias_count = 0;
 		alias_set(aliases, &alias_count, base_reg, 0);
 
-		ut64 addr = bb->addr;
-		const ut64 end = bb->addr + bb->size;
-		for (ut32 i = 0; i < STRUCT_INFER_MAX_BLOCK_INSNS && addr < end; i++) {
-			RzAnalysisOp *op = rz_core_op_analysis(ctx->core, addr, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
-			if (!op || op->size < 1) {
-				rz_analysis_op_free(op);
+		size_t off = 0;
+		for (ut32 i = 0; i < STRUCT_INFER_MAX_BLOCK_INSNS && off < buf_len; i++) {
+			if ((i & 0x3fU) == 0 && rz_interrupt_is_breaked(ctx->core->intr)) {
 				break;
 			}
-			const ut32 op_type = op->type & RZ_ANALYSIS_OP_TYPE_MASK;
+			ut64 addr = bb->addr + (ut64)off;
+			RzAnalysisOp op = { 0 };
+			rz_analysis_op_init(&op);
+			int sz = rz_analysis_op(ctx->core->analysis, &op, addr, buf + off, (ut64)(buf_len - off),
+				RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			if (sz < 1 || op.size < 1 || (size_t)op.size > buf_len - off) {
+				rz_analysis_op_fini(&op);
+				break;
+			}
+			const ut32 op_type = op.type & RZ_ANALYSIS_OP_TYPE_MASK;
 
 			// Record direct memory reads/writes (skip LEA address computations)
 			if (op_type != RZ_ANALYSIS_OP_TYPE_LEA) {
-				check_mem_operand(ctx, aliases, alias_count, op, op->dst, op->src[0], true);
+				check_mem_operand(ctx, aliases, alias_count, &op, op.dst, op.src[0], true);
 				for (size_t s = 0; s < 3; s++) {
-					check_mem_operand(ctx, aliases, alias_count, op, op->src[s], op->dst, false);
+					check_mem_operand(ctx, aliases, alias_count, &op, op.src[s], op.dst, false);
 				}
 			}
 
-			// Inter-procedural propagation across direct calls when base_reg still aliases offset 0
-			if (op_type == RZ_ANALYSIS_OP_TYPE_CALL && op->jump != UT64_MAX && depth < STRUCT_INFER_MAX_CALL_DEPTH) {
-				st64 call_delta = 0;
-				if (alias_get(aliases, alias_count, base_reg, &call_delta) && call_delta == 0) {
-					RzAnalysisFunction *callee = rz_analysis_get_function_at(ctx->core->analysis, op->jump);
-					if (callee) {
-						scan_function_accesses(ctx, callee, base_reg, depth + 1);
+			// Inter-procedural propagation across direct calls when base_reg still aliases offset 0,
+			// followed by volatile register invalidation on any call instruction
+			if (rz_analysis_op_is_call(&op)) {
+				if (op_type == RZ_ANALYSIS_OP_TYPE_CALL && op.jump != UT64_MAX && depth < STRUCT_INFER_MAX_CALL_DEPTH) {
+					st64 call_delta = 0;
+					if (alias_get(aliases, alias_count, base_reg, &call_delta) && call_delta == 0) {
+						RzAnalysisFunction *callee = rz_analysis_get_function_at(ctx->core->analysis, op.jump);
+						if (callee) {
+							scan_function_accesses(ctx, callee, base_reg, depth + 1);
+						}
 					}
 				}
+				alias_clear_volatile_on_call(ctx, fcn, aliases, &alias_count);
+				const size_t step = (size_t)op.size;
+				rz_analysis_op_fini(&op);
+				off += step;
+				continue;
 			}
 
 			// Update register alias tracking
-			if (op->dst && op->dst->type == RZ_ANALYSIS_VAL_REG && op->dst->reg) {
-				const RzAnalysisValue *src0 = op->src[0];
+			if (op.dst && op.dst->type == RZ_ANALYSIS_VAL_REG && op.dst->reg) {
+				const RzAnalysisValue *src0 = op.src[0];
+				const RzAnalysisValue *src1 = op.src[1];
+				const bool is_three_op = src1 && src1->type != RZ_ANALYSIS_VAL_UNK;
 				st64 src_delta = 0;
 				if (op_type == RZ_ANALYSIS_OP_TYPE_MOV && src0 && src0->type == RZ_ANALYSIS_VAL_REG &&
 					alias_get(aliases, alias_count, src0->reg, &src_delta)) {
-					alias_set(aliases, &alias_count, op->dst->reg, src_delta);
+					alias_set(aliases, &alias_count, op.dst->reg, src_delta);
 				} else if (op_type == RZ_ANALYSIS_OP_TYPE_LEA && src0 && src0->type == RZ_ANALYSIS_VAL_MEM &&
-					src0->reg && !src0->regdelta && alias_get(aliases, alias_count, src0->reg, &src_delta)) {
-					alias_set(aliases, &alias_count, op->dst->reg, src_delta + src0->delta);
-				} else if ((op_type == RZ_ANALYSIS_OP_TYPE_ADD || op_type == RZ_ANALYSIS_OP_TYPE_SUB) &&
-					src0 && src0->type == RZ_ANALYSIS_VAL_IMM && alias_get(aliases, alias_count, op->dst->reg, &src_delta)) {
-					st64 next_delta = op_type == RZ_ANALYSIS_OP_TYPE_ADD
-						? (src_delta + (st64)src0->imm)
-						: (src_delta - (st64)src0->imm);
-					alias_set(aliases, &alias_count, op->dst->reg, next_delta);
+					src0->reg && !src0->regdelta && alias_get(aliases, alias_count, src0->reg, &src_delta) &&
+					!ST64_ADD_OVFCHK(src_delta, src0->delta)) {
+					st64 next_delta = src_delta + src0->delta;
+					if (next_delta >= -(st64)STRUCT_INFER_MAX_OFFSET && next_delta <= (st64)STRUCT_INFER_MAX_OFFSET) {
+						alias_set(aliases, &alias_count, op.dst->reg, next_delta);
+					} else {
+						alias_clear(aliases, &alias_count, op.dst->reg);
+					}
+				} else if (op_type == RZ_ANALYSIS_OP_TYPE_ADD || op_type == RZ_ANALYSIS_OP_TYPE_SUB) {
+					const RzAnalysisValue *lhs = is_three_op ? src0 : op.dst;
+					const RzAnalysisValue *rhs = is_three_op ? src1 : src0;
+					st64 next_delta = 0;
+					if (lhs && lhs->type == RZ_ANALYSIS_VAL_REG && rhs && rhs->type == RZ_ANALYSIS_VAL_IMM &&
+						alias_get(aliases, alias_count, lhs->reg, &src_delta) &&
+						apply_signed_imm_delta(src_delta, rhs->imm, op_type == RZ_ANALYSIS_OP_TYPE_SUB, &next_delta)) {
+						alias_set(aliases, &alias_count, op.dst->reg, next_delta);
+					} else {
+						alias_clear(aliases, &alias_count, op.dst->reg);
+					}
 				} else {
-					alias_clear(aliases, &alias_count, op->dst->reg);
+					alias_clear(aliases, &alias_count, op.dst->reg);
 				}
 			}
 
-			const ut64 step = (ut64)op->size;
-			rz_analysis_op_free(op);
-			if (UT64_ADD_OVFCHK(addr, step)) {
-				break;
-			}
-			addr += step;
+			const size_t step = (size_t)op.size;
+			rz_analysis_op_fini(&op);
+			off += step;
 		}
+		free(heap_buf);
 	}
 }
 
@@ -311,6 +511,10 @@ static bool save_and_apply_struct_type(RzCore *core, RzCoreInferredStruct *st, c
 		return false;
 	}
 	btype->name = rz_str_dup(st->name);
+	if (!btype->name) {
+		rz_type_base_type_free(btype);
+		return false;
+	}
 	btype->size = st->total_size * STRUCT_INFER_BITS_PER_BYTE;
 
 	void **it;
@@ -326,7 +530,10 @@ static bool save_and_apply_struct_type(RzCore *core, RzCoreInferredStruct *st, c
 			.offset = (size_t)f->offset,
 			.size = 0,
 		};
-		rz_vector_push(&btype->struct_data.members, &member);
+		if (!member.name || !rz_vector_push(&btype->struct_data.members, &member)) {
+			free(member.name);
+			rz_type_free(mtype);
+		}
 	}
 
 	if (!rz_type_db_update_base_type(typedb, btype)) {
@@ -403,7 +610,9 @@ RZ_API RZ_OWN RzCoreInferredStruct *rz_core_analysis_infer_struct(RZ_NONNULL RzC
 	st->fields = rz_pvector_new((RzPVectorFree)rz_core_inferred_field_free);
 	st->propagated_fcns = rz_pvector_new(NULL);
 	RzSetU *visited = rz_set_u_new();
-	if (!st->name || !st->reg_name || !st->fields || !st->propagated_fcns || !visited) {
+	HtUP *field_map = ht_up_new(NULL, NULL);
+	if (!st->name || !st->reg_name || !st->fields || !st->propagated_fcns || !visited || !field_map) {
+		ht_up_free(field_map);
 		rz_set_u_free(visited);
 		rz_core_inferred_struct_free(st);
 		return NULL;
@@ -413,10 +622,14 @@ RZ_API RZ_OWN RzCoreInferredStruct *rz_core_analysis_infer_struct(RZ_NONNULL RzC
 		.core = core,
 		.reg = reg,
 		.fields = st->fields,
+		.field_map = field_map,
 		.propagated_fcns = st->propagated_fcns,
 		.visited_fcns = visited,
 	};
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	scan_function_accesses(&ctx, fcn, base_reg, 0);
+	rz_interrupt_break_pop(core->intr);
+	ht_up_free(field_map);
 	rz_set_u_free(visited);
 
 	rz_pvector_sort(st->fields, cmp_inferred_field, NULL);
