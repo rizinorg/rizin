@@ -785,8 +785,84 @@ static bool test_api_hash_winapi_export_sdb(void) {
 		"expected custommod.dll!MyCustomApi from ExportName=1 SDB");
 	rz_pvector_free(matches);
 
+	/* Auto-loading *.txt wordlists from api_hash_dir alongside *.sdb (while ignoring *.sdb.txt) */
+	char *txt_path = rz_file_path_join(tmp_dir, "extra.txt");
+	char *sdb_txt_path = rz_file_path_join(tmp_dir, "ignored.sdb.txt");
+	mu_assert_notnull(txt_path, "rz_file_path_join txt failed");
+	mu_assert_notnull(sdb_txt_path, "rz_file_path_join sdb.txt failed");
+	const char *extra_wl = "# auto-loaded wordlist\nextradll.dll!MyCustomApi\n";
+	const char *sdb_txt_content = "IgnoredApi=kernel32.dll\n";
+	mu_assert_true(rz_file_dump(txt_path, (const ut8 *)extra_wl, (int)strlen(extra_wl), false),
+		"rz_file_dump extra.txt failed");
+	mu_assert_true(rz_file_dump(sdb_txt_path, (const ut8 *)sdb_txt_content, (int)strlen(sdb_txt_content), false),
+		"rz_file_dump ignored.sdb.txt failed");
+
+	matches = rz_core_api_hash_lookup(core, HASH_ROR13_MYCUSTOMAPI, &custom_opts);
+	mu_assert_notnull(matches, "api_hash_dir txt auto-load lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "custommod.dll", "MyCustomApi"),
+		"expected custommod.dll!MyCustomApi from ExportName=1 SDB");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "extradll.dll", "MyCustomApi"),
+		"expected extradll.dll!MyCustomApi from auto-loaded *.txt wordlist");
+	rz_pvector_free(matches);
+
+	/* Ensure ignored.sdb.txt was not ingested as a raw wordlist export */
+	RzCoreApiHashDb *sdb_txt_db = rz_core_api_hash_db_new(core, &custom_opts);
+	mu_assert_notnull(sdb_txt_db, "rz_core_api_hash_db_new failed for sdb.txt exclusion check");
+	RzHashSize hsz = 0;
+	ut8 *raw_digest = rz_hash_cfg_calculate_small_block(core->hash, "ror13",
+		(const ut8 *)"IgnoredApi=kernel32.dll", strlen("IgnoredApi=kernel32.dll"), &hsz);
+	mu_assert_notnull(raw_digest, "ror13 hash failed");
+	ut32 bogus_hash = rz_read_be32(raw_digest);
+	free(raw_digest);
+	matches = rz_core_api_hash_db_lookup(sdb_txt_db, bogus_hash);
+	mu_assert_notnull(matches, "sdb.txt lookup failed");
+	mu_assert_eq(rz_pvector_len(matches), 0, "ignored.sdb.txt must not be auto-loaded as wordlist");
+	rz_pvector_free(matches);
+	rz_core_api_hash_db_free(sdb_txt_db);
+
+	/* analysis.apihash.wordlist config var honored when options.wordlist_path is NULL */
+	rz_config_set_string(core->config, "analysis.apihash.wordlist", txt_path);
+	RzCoreApiHashOptions cfg_opts = {
+		.algo = "ror13",
+		.dll_dir = "/nonexistent/rizin/dll/sdb/dir",
+	};
+	matches = rz_core_api_hash_lookup(core, HASH_ROR13_MYCUSTOMAPI, &cfg_opts);
+	mu_assert_notnull(matches, "analysis.apihash.wordlist lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "extradll.dll", "MyCustomApi"),
+		"expected extradll.dll!MyCustomApi from analysis.apihash.wordlist");
+	rz_pvector_free(matches);
+
+	/* Default-path lookup caches DB on core->api_hash_db; changing wordlist invalidates it */
+	RzCoreApiHashOptions default_cfg_opts = {
+		.algo = "ror13",
+	};
+	matches = rz_core_api_hash_lookup(core, HASH_ROR13_MYCUSTOMAPI, &default_cfg_opts);
+	mu_assert_notnull(matches, "default-path wordlist lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "ror13", "extradll.dll", "MyCustomApi"),
+		"expected cached default-path match from analysis.apihash.wordlist");
+	rz_pvector_free(matches);
+	mu_assert_notnull(core->api_hash_db, "core->api_hash_db must be cached");
+	rz_config_set_string(core->config, "analysis.apihash.wordlist", "");
+	mu_assert_null(core->api_hash_db, "changing analysis.apihash.wordlist must invalidate cache");
+
+	/* Project deserialization must exclude analysis.apihash.wordlist */
+	Sdb *prj_db = sdb_new0();
+	mu_assert_notnull(prj_db, "sdb_new0 failed");
+	rz_serialize_core_save(prj_db, core, NULL);
+	Sdb *cfg_ns = sdb_ns(prj_db, "config", false);
+	mu_assert_notnull(cfg_ns, "config ns missing");
+	sdb_set(cfg_ns, "analysis.apihash.wordlist", txt_path);
+	mu_assert_true(rz_serialize_core_load(prj_db, core, false, NULL, NULL), "rz_serialize_core_load failed");
+	mu_assert_streq(rz_config_get(core->config, "analysis.apihash.wordlist"), "",
+		"analysis.apihash.wordlist must be excluded from project load");
+	sdb_free(prj_db);
+
+	rz_file_rm(sdb_txt_path);
+	rz_file_rm(txt_path);
 	rz_file_rm(sdb_path);
 	rz_file_rm(tmp_dir);
+	free(sdb_txt_path);
+	free(txt_path);
 	free(sdb_path);
 	free(tmp_dir);
 

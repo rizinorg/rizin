@@ -25,7 +25,10 @@
 #define API_HASH_EXE_EXT          ".exe"
 #define API_HASH_SYS_EXT          ".sys"
 #define API_HASH_SDB_EXT          ".sdb"
+#define API_HASH_TXT_EXT          ".txt"
+#define API_HASH_SDB_TXT_EXT      ".sdb.txt"
 #define API_HASH_DIR_NAME         "api_hash"
+#define API_HASH_CFG_WORDLIST     "analysis.apihash.wordlist"
 #define API_HASH_DEFAULT_VAL      "1"
 #define API_HASH_WIN_TYPES_PREFIX "functions-windows"
 #define API_HASH_WIN_TYPES_VALUE  "func"
@@ -568,6 +571,15 @@ static bool api_hash_load_export_sdb_dir(ApiHashDict *dict, const char *dir_path
 	RzListIter *it;
 	char *fname;
 	rz_list_foreach (files, it, fname) {
+		if (rz_str_endswith_icase(fname, API_HASH_TXT_EXT) &&
+			!rz_str_endswith_icase(fname, API_HASH_SDB_TXT_EXT)) {
+			char *wl_path = rz_file_path_join(dir_path, fname);
+			if (wl_path) {
+				loaded_any |= api_hash_load_wordlist(dict, wl_path, filter_stem);
+				free(wl_path);
+			}
+			continue;
+		}
 		if (!rz_str_endswith_icase(fname, API_HASH_SDB_EXT)) {
 			continue;
 		}
@@ -722,8 +734,11 @@ static ApiHashDict *api_hash_dict_load(RzCore *core, RZ_NULLABLE const RzCoreApi
 	}
 
 	bool loaded_wl = false;
-	if (options && RZ_STR_ISNOTEMPTY(options->wordlist_path)) {
-		loaded_wl = api_hash_load_wordlist(dict, options->wordlist_path, filter_stem);
+	const char *wordlist_path = (options && RZ_STR_ISNOTEMPTY(options->wordlist_path))
+		? options->wordlist_path
+		: (core->config ? rz_config_get_string(core->config, API_HASH_CFG_WORDLIST) : NULL);
+	if (RZ_STR_ISNOTEMPTY(wordlist_path)) {
+		loaded_wl = api_hash_load_wordlist(dict, wordlist_path, filter_stem);
 	}
 
 	if (!loaded_sdb && !loaded_wl && rz_pvector_empty(dict->exports)) {

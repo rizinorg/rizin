@@ -181,3 +181,15 @@ ERROR: api_hash: unknown hash algorithm 'nonexistent_algo'
 ERROR: api_hash: unknown hash algorithm 'nonexistent_algo'
 EOF
 RUN
+
+NAME=aah analysis.apihash.wordlist config variable
+FILE=--
+CMDS=<<EOF
+el analysis.apihash.wordlist
+e analysis.apihash.wordlist
+EOF
+EXPECT=<<EOF
+analysis.apihash.wordlist: Path to custom API hash wordlist file ('<dll>!<export>' or '<export>' per line)
+
+EOF
+RUN
