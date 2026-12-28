@@ -50,11 +50,11 @@ RZ_API void rz_il_variable_free(RZ_NULLABLE RzILVar *var) {
 RZ_API bool rz_il_var_set_init(RzILVarSet *vs) {
 	rz_return_val_if_fail(vs, false);
 	memset(vs, 0, sizeof(*vs));
-	vs->vars = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_il_variable_free);
+	vs->vars = ht_sp_new(HT_STR_CONST, NULL, (HtSPFreeValue)rz_il_variable_free);
 	if (!vs->vars) {
 		return false;
 	}
-	vs->contents = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_il_value_free);
+	vs->contents = ht_sp_new(HT_STR_CONST, NULL, (HtSPFreeValue)rz_il_value_free);
 	if (!vs->contents) {
 		ht_sp_free(vs->vars);
 		vs->vars = NULL;
@@ -64,8 +64,8 @@ RZ_API bool rz_il_var_set_init(RzILVarSet *vs) {
 }
 
 RZ_API void rz_il_var_set_fini(RzILVarSet *vs) {
-	ht_sp_free(vs->vars);
 	ht_sp_free(vs->contents);
+	ht_sp_free(vs->vars);
 }
 
 RZ_API void rz_il_var_set_reset(RzILVarSet *vs) {
@@ -78,11 +78,11 @@ RZ_API void rz_il_var_set_reset(RzILVarSet *vs) {
 	// This runs after every VM step, so empty the tables in place (same
 	// destructors as ht_sp_free()) instead of freeing and re-allocating them,
 	// and skip them entirely when nothing was bound.
-	if (vs->vars->size) {
-		ht_sp_clear(vs->vars);
-	}
 	if (vs->contents->size) {
 		ht_sp_clear(vs->contents);
+	}
+	if (vs->vars->size) {
+		ht_sp_clear(vs->vars);
 	}
 }
 
@@ -99,7 +99,7 @@ RZ_API RZ_BORROW RzILVar *rz_il_var_set_create_var(RzILVarSet *vs, const char *n
 	if (!var) {
 		return NULL;
 	}
-	ht_sp_insert(vs->vars, name, var);
+	ht_sp_insert(vs->vars, var->name, var);
 	return var;
 }
 
@@ -109,14 +109,15 @@ RZ_API RZ_BORROW RzILVar *rz_il_var_set_create_var(RzILVarSet *vs, const char *n
  */
 RZ_API RZ_OWN RZ_NULLABLE RzILVal *rz_il_var_set_remove_var(RzILVarSet *vs, const char *name) {
 	rz_return_val_if_fail(vs && name, NULL);
-	ht_sp_delete(vs->vars, name);
+	RzILVal *r = NULL;
 	HtSPKv *kv = ht_sp_find_kv(vs->contents, name, NULL);
-	if (!kv) {
-		return NULL;
+	if (kv) {
+		r = kv->value;
+		kv->value = NULL;
+		ht_sp_delete(vs->contents, name);
 	}
-	RzILVal *r = kv->value;
-	kv->value = NULL;
-	ht_sp_delete(vs->contents, name);
+	// must come last, this frees the name that is also the key in contents
+	ht_sp_delete(vs->vars, name);
 	return r;
 }
 
@@ -149,7 +150,7 @@ RZ_API bool rz_il_var_set_bind(RzILVarSet *vs, const char *name, RZ_OWN RzILVal 
 		kv->value = val;
 		return true;
 	}
-	ht_sp_insert(vs->contents, name, val);
+	ht_sp_insert(vs->contents, var->name, val);
 	return true;
 }
 
