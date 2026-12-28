@@ -215,7 +215,6 @@ void *rz_il_handler_sub(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_sub->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_sub->y);
-	// rz_bv_sub_inplace() also negates y, which is fine since y is ours and freed below
 	RzBitVector *result = x && y && x->len == y->len && rz_bv_sub_inplace(x, y, NULL) ? x : NULL;
 	if (!result) {
 		rz_bv_free(x);
@@ -233,8 +232,7 @@ void *rz_il_handler_mul(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_mul->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_mul->y);
-	// rz_bv_mul_inplace() does not check the lengths itself, unlike rz_bv_mul()
-	RzBitVector *result = x && y && x->len == y->len && rz_bv_mul_inplace(x, y) ? x : NULL;
+	RzBitVector *result = x && y && rz_bv_mul_inplace(x, y) ? x : NULL;
 	if (!result) {
 		rz_bv_free(x);
 	}

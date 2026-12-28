@@ -1295,6 +1295,239 @@ static bool test_rz_bv_len_bytes(void) {
 	mu_end;
 }
 
+/**
+ * \brief Create a bitvector of \p len bits from a hexadecimal string with the prefix 0x
+ */
+static RzBitVector *bv_from_hex(ut32 len, const char *hex) {
+	RzBitVector *bv = rz_bv_new(len);
+	const size_t digits = strlen(hex);
+	for (ut32 i = 0; i < len && i / 4 + 2 < digits; i++) {
+		rz_bv_set(bv, i, rz_hex_digit_to_byte(hex[digits - 1 - i / 4]) >> (i % 4) & 1);
+	}
+	return bv;
+}
+
+bool test_rz_bv_arithmetic(void) {
+	static const struct {
+		ut32 len;
+		const char *x;
+		const char *y;
+		const char *sub;
+		const char *mul;
+		const char *div;
+		const char *mod;
+	} tests[] = {
+		// all ones
+		{ 63, "0x7fffffffffffffff", "0x7fffffffffffffff", "0x0", "0x1", "0x1", "0x0" },
+		{ 63, "0x7fffffffffffffff", "0x3", "0x7ffffffffffffffc", "0x7ffffffffffffffd", "0x2aaaaaaaaaaaaaaa", "0x1" },
+		{ 64, "0xffffffffffffffff", "0xffffffffffffffff", "0x0", "0x1", "0x1", "0x0" },
+		{ 64, "0xffffffffffffffff", "0x3", "0xfffffffffffffffc", "0xfffffffffffffffd", "0x5555555555555555", "0x0" },
+		{ 65, "0x1ffffffffffffffff", "0x1ffffffffffffffff", "0x0", "0x1", "0x1", "0x0" },
+		{ 65, "0x1ffffffffffffffff", "0x3", "0x1fffffffffffffffc", "0x1fffffffffffffffd", "0xaaaaaaaaaaaaaaaa", "0x1" },
+		// only the bit above the 64-bit boundary
+		{ 65, "0x10000000000000000", "0x100000000", "0xffffffff00000000", "0x0", "0x100000000", "0x0" },
+		// length that is not a multiple of 8
+		{ 100, "0xfffffffffffffffffffffffff", "0xfffffffffffffffffffffffff", "0x0", "0x1", "0x1", "0x0" },
+		// division by zero
+		{ 100, "0xfffffffffffffffffffffffff", "0x0", "0xfffffffffffffffffffffffff", "0x0", "0xfffffffffffffffffffffffff", "0xfffffffffffffffffffffffff" },
+		{ 100, "0x0", "0xfffffffffffffffffffffffff", "0x1", "0x0", "0x0", "0x0" },
+		{ 100, "0xfedcba9876543210f0debc9a7", "0x123456789abcdef01", "0xfedcba98641fdb985621ddaa6", "0x47c3c855618ceeff036e9b2a7", "0xe00000000", "0xf010debc9a7" },
+		// carries across all limbs
+		{ 128, "0xffffffffffffffff", "0xffffffffffffffff", "0x0", "0xfffffffffffffffe0000000000000001", "0x1", "0x0" },
+		// borrow across several limbs
+		{ 128, "0x1000000000000000000000000", "0x1", "0xffffffffffffffffffffffff", "0x1000000000000000000000000", "0x1000000000000000000000000", "0x0" },
+		// divisor of a single limb
+		{ 128, "0x123456789abcdef0fedcba9876543210", "0xa", "0x123456789abcdef0fedcba9876543206", "0xb60b60b60b60b569f49f49f49f49f4a0", "0x1d208a5a912e318197c790f3f086b68", "0x0" },
+		// quotient digit that is estimated too large at first
+		{ 128, "0xfffffffe800000000000000180000000", "0x7fffffff7ffffffffffffffe", "0xfffffffe000000008000000180000002", "0xc00000023ffffffffffffffd00000000", "0x1fffffffe", "0x7fffffff000000057ffffffc" },
+		{ 200, "0xffffffffffffffffffffffffffffffffffffffffffffffffff", "0x3fffffffffffffffffffffffffffffffffffff", "0xffffffffffffc0000000000000000000000000000000000000", "0xffffffffffffc0000000000000000000000000000000000001", "0x4000000000000", "0x3ffffffffffff" },
+		{ 200, "0xe6675ebe3b785737974a807546462731417aa286ac5154ef5f", "0x1a60831ef21cd0c151258170f9", "0xe6675ebe3b785737974a80752be5a4124f5dd1c55b2bd37e66", "0xa5f6be388a99cf5b399cad7a2b38342689cd1cffa49e356367", "0x8bc2aab4d44b08735745b02eb", "0xb4c43c5811317c022e41d48cc" },
+	};
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzBitVector *x = bv_from_hex(tests[i].len, tests[i].x);
+		RzBitVector *y = bv_from_hex(tests[i].len, tests[i].y);
+
+		RzBitVector *r = rz_bv_sub(x, y, NULL);
+		mu_assert_streq_free(rz_bv_as_hex_string(r, false), tests[i].sub, "x - y");
+		rz_bv_free(r);
+		r = rz_bv_mul(x, y);
+		mu_assert_streq_free(rz_bv_as_hex_string(r, false), tests[i].mul, "x * y");
+		rz_bv_free(r);
+		r = rz_bv_mul(y, x);
+		mu_assert_streq_free(rz_bv_as_hex_string(r, false), tests[i].mul, "y * x");
+		rz_bv_free(r);
+		r = rz_bv_div(x, y);
+		mu_assert_streq_free(rz_bv_as_hex_string(r, false), tests[i].div, "x / y");
+		rz_bv_free(r);
+		r = rz_bv_mod(x, y);
+		mu_assert_streq_free(rz_bv_as_hex_string(r, false), tests[i].mod, "x % y");
+		rz_bv_free(r);
+
+		rz_bv_free(x);
+		rz_bv_free(y);
+	}
+	mu_end;
+}
+
+bool test_rz_bv_mul_inplace(void) {
+	// both operands are the same bitvector
+	RzBitVector *x = rz_bv_new_from_ut64(32, 0x10005);
+	mu_assert_true(rz_bv_mul_inplace(x, x), "square");
+	mu_assert_streq_free(rz_bv_as_hex_string(x, false), "0xa0019", "32-bit square");
+	rz_bv_free(x);
+
+	x = bv_from_hex(100, "0x123456789abcdef01");
+	mu_assert_true(rz_bv_mul_inplace(x, x), "square");
+	mu_assert_streq_free(rz_bv_as_hex_string(x, false), "0x3f6acdca828936005fcbcde01", "100-bit square");
+	rz_bv_free(x);
+	mu_end;
+}
+
+bool test_rz_bv_sub_borrow(void) {
+	static const ut32 lens[] = { 1, 63, 64, 65, 96, 100, 128, 200 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lens); i++) {
+		RzBitVector *zero = rz_bv_new_zero(lens[i]);
+		RzBitVector *one = rz_bv_new_one(lens[i]);
+		RzBitVector *max = rz_bv_new_minus_one(lens[i]);
+
+		bool borrow = false;
+		RzBitVector *r = rz_bv_sub(zero, one, &borrow);
+		mu_assert_true(rz_bv_eq(r, max), "0 - 1 wraps around");
+		mu_assert_true(borrow, "0 - 1 borrows");
+		rz_bv_free(r);
+		r = rz_bv_sub(max, one, &borrow);
+		mu_assert_false(borrow, "max - 1 does not borrow");
+		rz_bv_free(r);
+		borrow = true;
+		r = rz_bv_sub(one, zero, &borrow);
+		mu_assert_true(rz_bv_eq(r, one), "1 - 0 == 1");
+		mu_assert_false(borrow, "1 - 0 does not borrow");
+		rz_bv_free(r);
+
+		// y is left alone, and may be the same bitvector as x
+		r = rz_bv_dup(max);
+		mu_assert_true(rz_bv_sub_inplace(r, one, NULL), "max - 1");
+		mu_assert_eq(rz_bv_to_ut64(one), 1, "y is unchanged");
+		borrow = true;
+		mu_assert_true(rz_bv_sub_inplace(max, max, &borrow), "x - x");
+		mu_assert_true(rz_bv_is_zero_vector(max), "x - x == 0");
+		mu_assert_false(borrow, "x - x does not borrow");
+		rz_bv_free(r);
+
+		rz_bv_free(zero);
+		rz_bv_free(one);
+		rz_bv_free(max);
+	}
+	mu_end;
+}
+
+bool test_rz_bv_neg(void) {
+	static const ut32 lens[] = { 1, 63, 64, 65, 96, 100, 128, 200 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lens); i++) {
+		RzBitVector *zero = rz_bv_new_zero(lens[i]);
+		RzBitVector *one = rz_bv_new_one(lens[i]);
+		RzBitVector *minus_one = rz_bv_new_minus_one(lens[i]);
+
+		RzBitVector *r = rz_bv_neg(zero);
+		mu_assert_true(rz_bv_is_zero_vector(r), "-0 == 0");
+		rz_bv_free(r);
+		r = rz_bv_neg(one);
+		mu_assert_true(rz_bv_eq(r, minus_one), "-(1) == -1");
+		rz_bv_free(r);
+		r = rz_bv_neg(minus_one);
+		mu_assert_true(rz_bv_eq(r, one), "-(-1) == 1");
+		rz_bv_free(r);
+
+		rz_bv_free(zero);
+		rz_bv_free(one);
+		rz_bv_free(minus_one);
+	}
+
+	// carry through the low limbs
+	RzBitVector *x = bv_from_hex(100, "0x5000000000000000000000000");
+	mu_assert_true(rz_bv_neg_inplace(x), "negate");
+	mu_assert_streq_free(rz_bv_as_hex_string(x, false), "0xb000000000000000000000000", "negation with zeroes in the low limbs");
+	rz_bv_free(x);
+	mu_end;
+}
+
+bool test_rz_bv_large_compare(void) {
+	static const ut32 lens[] = { 65, 96, 100, 128, 200 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lens); i++) {
+		const ut32 len = lens[i];
+		// the operands differ in a single bit
+		for (ut32 pos = 0; pos < len; pos++) {
+			RzBitVector *x = rz_bv_new_zero(len);
+			rz_bv_set(x, pos, true);
+			RzBitVector *y = rz_bv_new_zero(len);
+			mu_assert_false(rz_bv_eq(x, y), "x == 0");
+			mu_assert_false(rz_bv_ule(x, y), "x <= 0");
+			mu_assert_true(rz_bv_ule(y, x), "0 <= x");
+			mu_assert_eq(rz_bv_sle(x, y), pos == len - 1, "x <= 0 (signed)");
+			mu_assert_eq(rz_bv_clz(x), len - 1 - pos, "leading zeroes");
+			mu_assert_eq(rz_bv_ctz(x), pos, "trailing zeroes");
+			mu_assert_eq(rz_bv_to_ut64(x), pos < 64 ? 1ull << pos : 0, "low 64 bits");
+			rz_bv_set(y, pos, true);
+			mu_assert_true(rz_bv_eq(x, y), "x == x");
+			rz_bv_free(x);
+			rz_bv_free(y);
+		}
+	}
+	mu_end;
+}
+
+/**
+ * The bits above the length of a bitvector must stay zero, or equal values compare as different.
+ */
+bool test_rz_bv_unused_bits(void) {
+	static const ut32 lens[] = { 20, 63, 65, 100, 200 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lens); i++) {
+		RzBitVector *x = rz_bv_new_zero(lens[i]);
+		rz_bv_set_all(x, true);
+		mu_assert_true(rz_bv_not_inplace(x), "not");
+		mu_assert_true(rz_bv_is_zero_vector(x), "~(all ones) == 0");
+		rz_bv_set_all(x, true);
+		mu_assert_true(rz_bv_toggle_all(x), "toggle all");
+		mu_assert_true(rz_bv_is_zero_vector(x), "all ones toggled == 0");
+		rz_bv_free(x);
+	}
+
+	RzBitVector *all_ones = rz_bv_new_zero(100);
+	rz_bv_set_all(all_ones, true);
+
+	// narrowing cast that keeps the buffer
+	RzBitVector *x = rz_bv_new_minus_one(128);
+	mu_assert_true(rz_bv_cast_inplace(x, 100, false), "cast to 100 bits");
+	mu_assert_true(rz_bv_eq(x, all_ones), "128-bit all ones cast to 100 bits");
+	rz_bv_free(x);
+
+	// casts that reuse the former contents of the buffer or of the small value
+	x = rz_bv_new_minus_one(128);
+	mu_assert_true(rz_bv_cast_inplace(x, 32, false), "cast to 32 bits");
+	mu_assert_true(rz_bv_cast_inplace(x, 100, true), "cast to 100 bits");
+	mu_assert_true(rz_bv_eq(x, all_ones), "sign extended to 100 bits");
+	rz_bv_free(x);
+	x = rz_bv_new_minus_one(64);
+	mu_assert_true(rz_bv_cast_inplace(x, 100, false), "cast to 100 bits");
+	mu_assert_true(rz_bv_cast_inplace(x, 32, false), "cast to 32 bits");
+	mu_assert_eq(rz_bv_to_ut64(x), UT32_MAX, "low 32 bits");
+	rz_bv_free(x);
+
+	// set bits in the buffer above the length
+	ut8 bytes[13];
+	memset(bytes, 0xff, sizeof(bytes));
+	RzBuffer *buf = rz_buf_new_with_bytes(bytes, sizeof(bytes));
+	x = rz_bv_new_zero(100);
+	mu_assert_true(rz_bv_set_from_buffer_le(x, buf, 100), "read 100 bits");
+	mu_assert_true(rz_bv_eq(x, all_ones), "100 bits read from 13 bytes");
+	rz_bv_free(x);
+	rz_buf_free(buf);
+
+	rz_bv_free(all_ones);
+	mu_end;
+}
+
 bool test_rz_bv_set_operations(void) {
 	RzBitVector *bv = rz_bv_new(43);
 	rz_bv_set_all(bv, true);
@@ -2043,6 +2276,12 @@ bool all_tests() {
 	mu_run_test(test_rz_bv_div);
 	mu_run_test(test_rz_bv_mod);
 	mu_run_test(test_rz_bv_len_bytes);
+	mu_run_test(test_rz_bv_arithmetic);
+	mu_run_test(test_rz_bv_mul_inplace);
+	mu_run_test(test_rz_bv_sub_borrow);
+	mu_run_test(test_rz_bv_neg);
+	mu_run_test(test_rz_bv_large_compare);
+	mu_run_test(test_rz_bv_unused_bits);
 	mu_run_test(test_rz_bv_set_operations);
 	mu_run_test(test_rz_bv_set_range_large);
 	mu_run_test(test_rz_bv_set_to_bytes_le);
