@@ -217,32 +217,31 @@ static bool autoit_read_entry(RzBuffer *buf, ut64 pos, ut64 file_sz, ut64 *next_
 	return true;
 }
 
-static bool autoit_find_sig(RzBuffer *buf, ut64 *off_out) {
-	ut64 file_sz = rz_buf_size(buf);
-	if (file_sz == UT64_MAX || file_sz < 44) {
+#define AUTOIT_MAX_PE_SECTS 96U
+
+static bool autoit_scan_range(RzBuffer *buf, ut64 file_sz, ut64 range_start, ut64 range_end,
+	const ut8 sig[AUTOIT_EA06_SIG_LEN], ut64 *off_out) {
+	if (range_start >= range_end || range_end > file_sz || range_end - range_start < AUTOIT_EA06_SIG_LEN) {
 		return false;
 	}
-	ut8 sig[AUTOIT_EA06_SIG_LEN];
-	autoit_decode_sig(sig);
-
-	ut64 scan_limit = RZ_MIN(file_sz, (ut64)AUTOIT_MAX_SCAN_BYTES);
-	size_t chunk_sz = (size_t)RZ_MIN(scan_limit, (ut64)AUTOIT_SCAN_CHUNK_BYTES);
+	ut64 span = range_end - range_start;
+	size_t chunk_sz = (size_t)RZ_MIN(span, (ut64)AUTOIT_SCAN_CHUNK_BYTES);
 	ut8 *data = malloc(chunk_sz);
 	if (!data) {
 		return false;
 	}
 	bool found = false;
-	ut64 off = 0;
+	ut64 off = range_start;
 	const ut64 overlap = AUTOIT_EA06_SIG_LEN - 1;
-	while (off < scan_limit) {
-		ut64 to_read = RZ_MIN((ut64)chunk_sz, scan_limit - off);
+	while (off < range_end) {
+		ut64 to_read = RZ_MIN((ut64)chunk_sz, range_end - off);
 		st64 rd = rz_buf_read_at(buf, off, data, to_read);
 		if (rd < (st64)AUTOIT_EA06_SIG_LEN) {
 			break;
 		}
 		size_t pos = 0;
 		while (pos + AUTOIT_EA06_SIG_LEN <= (size_t)rd) {
-			const ut8 *hit = rz_mem_mem(data + pos, (size_t)rd - pos, sig, sizeof(sig));
+			const ut8 *hit = rz_mem_mem(data + pos, (size_t)rd - pos, sig, AUTOIT_EA06_SIG_LEN);
 			if (!hit) {
 				break;
 			}
@@ -256,13 +255,104 @@ static bool autoit_find_sig(RzBuffer *buf, ut64 *off_out) {
 			}
 			pos = rel + 1;
 		}
-		if (found || off + (ut64)rd >= scan_limit || (ut64)rd <= overlap) {
+		if (found || off + (ut64)rd >= range_end || (ut64)rd <= overlap) {
 			break;
 		}
 		off += (ut64)rd - overlap;
 	}
 	free(data);
 	return found;
+}
+
+static bool autoit_parse_pe_layout(RzBuffer *buf, ut64 file_sz,
+	ut64 *overlay_off, ut64 *rsrc_off, ut64 *rsrc_sz) {
+	*overlay_off = file_sz;
+	*rsrc_off = 0;
+	*rsrc_sz = 0;
+	if (file_sz < 0x40) {
+		return false;
+	}
+	ut32 e_lfanew = 0;
+	if (!rz_buf_read_le32_at(buf, 0x3c, &e_lfanew) || e_lfanew < 4 ||
+		(ut64)e_lfanew > file_sz - 24) {
+		return false;
+	}
+	ut8 pe_hdr[24];
+	if (rz_buf_read_at(buf, e_lfanew, pe_hdr, sizeof(pe_hdr)) != (st64)sizeof(pe_hdr) ||
+		memcmp(pe_hdr, "PE\0\0", 4) != 0) {
+		return false;
+	}
+	ut16 nsects = rz_read_le16(pe_hdr + 6);
+	ut16 opt_sz = rz_read_le16(pe_hdr + 20);
+	ut64 sec_off = (ut64)e_lfanew + 24 + opt_sz;
+	if (nsects == 0 || nsects > AUTOIT_MAX_PE_SECTS ||
+		sec_off > file_sz || (ut64)nsects * 40 > file_sz - sec_off) {
+		return false;
+	}
+	ut64 max_end = sec_off + (ut64)nsects * 40;
+	for (ut16 i = 0; i < nsects; i++) {
+		ut8 sh[40];
+		if (rz_buf_read_at(buf, sec_off + (ut64)i * 40, sh, sizeof(sh)) != (st64)sizeof(sh)) {
+			return false;
+		}
+		ut32 raw_sz = rz_read_le32(sh + 16);
+		ut32 raw_ptr = rz_read_le32(sh + 20);
+		if (raw_sz == 0) {
+			continue;
+		}
+		ut64 end = (ut64)raw_ptr + raw_sz;
+		if (end > max_end) {
+			max_end = end;
+		}
+		if (!memcmp(sh, ".rsrc\0\0\0", 8) && raw_ptr < file_sz) {
+			*rsrc_off = raw_ptr;
+			*rsrc_sz = RZ_MIN((ut64)raw_sz, file_sz - raw_ptr);
+		}
+	}
+	*overlay_off = RZ_MIN(max_end, file_sz);
+	return true;
+}
+
+static bool autoit_find_sig(RzBuffer *buf, ut64 *off_out) {
+	ut64 file_sz = rz_buf_size(buf);
+	if (file_sz == UT64_MAX || file_sz < 44) {
+		return false;
+	}
+	ut8 hdr4[4];
+	if (rz_buf_read_at(buf, 0, hdr4, sizeof(hdr4)) != (st64)sizeof(hdr4)) {
+		return false;
+	}
+	// AutoIt3 EA06 only wraps Windows PE executables or standalone .a3x scripts
+	ut32 magic_be = rz_read_be32(hdr4);
+	if (magic_be == 0x7f454c46U || magic_be == 0xfeedfaceU || magic_be == 0xcefaedfeU ||
+		magic_be == 0xfeedfacfU || magic_be == 0xcffaedfeU || magic_be == 0xcafebabeU) {
+		return false;
+	}
+
+	ut8 sig[AUTOIT_EA06_SIG_LEN];
+	autoit_decode_sig(sig);
+
+	if (hdr4[0] == 'M' && hdr4[1] == 'Z') {
+		ut64 overlay_off = 0, rsrc_off = 0, rsrc_sz = 0;
+		if (autoit_parse_pe_layout(buf, file_sz, &overlay_off, &rsrc_off, &rsrc_sz)) {
+			if (overlay_off < file_sz && file_sz - overlay_off >= 44) {
+				ut64 ov_end = overlay_off + RZ_MIN(file_sz - overlay_off, (ut64)AUTOIT_MAX_SCAN_BYTES);
+				if (autoit_scan_range(buf, file_sz, overlay_off, ov_end, sig, off_out)) {
+					return true;
+				}
+			}
+			if (rsrc_sz >= 44) {
+				ut64 rs_end = rsrc_off + RZ_MIN(rsrc_sz, (ut64)AUTOIT_MAX_SCAN_BYTES);
+				if (autoit_scan_range(buf, file_sz, rsrc_off, rs_end, sig, off_out)) {
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	ut64 scan_limit = RZ_MIN(file_sz, (ut64)AUTOIT_MAX_SCAN_BYTES);
+	return autoit_scan_range(buf, file_sz, 0, scan_limit, sig, off_out);
 }
 
 RZ_IPI bool rz_bin_autoit_check_buffer(RZ_NONNULL RzBuffer *buf) {

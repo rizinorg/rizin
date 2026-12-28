@@ -26,6 +26,9 @@ static bool load(RzBin *bin) {
 		return false;
 	}
 	if (bin->cur->xtr_obj) {
+		if (bin->cur->curxtr != &rz_bin_xtr_plugin_autoit) {
+			return false;
+		}
 		rz_bin_autoit_free((AutoItArchive *)bin->cur->xtr_obj);
 		bin->cur->xtr_obj = NULL;
 	}
@@ -38,7 +41,7 @@ static bool load(RzBin *bin) {
 }
 
 static void destroy(RzBin *bin) {
-	if (bin && bin->cur && (!bin->cur->curxtr || bin->cur->curxtr == &rz_bin_xtr_plugin_autoit)) {
+	if (bin && bin->cur && bin->cur->curxtr == &rz_bin_xtr_plugin_autoit) {
 		rz_bin_autoit_free((AutoItArchive *)bin->cur->xtr_obj);
 		bin->cur->xtr_obj = NULL;
 	}
@@ -46,10 +49,53 @@ static void destroy(RzBin *bin) {
 
 static int size(RzBin *bin) {
 	if (!bin || !bin->cur || !bin->cur->xtr_obj ||
-		(bin->cur->curxtr && bin->cur->curxtr != &rz_bin_xtr_plugin_autoit)) {
+		bin->cur->curxtr != &rz_bin_xtr_plugin_autoit) {
 		return 0;
 	}
 	return (int)rz_pvector_len(((AutoItArchive *)bin->cur->xtr_obj)->entries);
+}
+
+static void probe_pe_arch_bits(RzBuffer *ebuf, RzBinXtrMetadata *meta) {
+	ut64 sz = rz_buf_size(ebuf);
+	if (sz == UT64_MAX || sz < 0x40) {
+		return;
+	}
+	ut8 hdr[0x40];
+	if (rz_buf_read_at(ebuf, 0, hdr, sizeof(hdr)) != (st64)sizeof(hdr) ||
+		hdr[0] != 'M' || hdr[1] != 'Z') {
+		return;
+	}
+	ut32 pe_off = rz_read_le32(hdr + 0x3c);
+	if (pe_off < 4 || (ut64)pe_off > sz - 6) {
+		return;
+	}
+	ut8 pe6[6];
+	if (rz_buf_read_at(ebuf, pe_off, pe6, sizeof(pe6)) != (st64)sizeof(pe6) ||
+		memcmp(pe6, "PE\0\0", 4) != 0) {
+		return;
+	}
+	ut16 mach = rz_read_le16(pe6 + 4);
+	switch (mach) {
+	case 0x014c:
+		meta->arch = rz_str_dup("x86");
+		meta->bits = 32;
+		break;
+	case 0x8664:
+		meta->arch = rz_str_dup("x86");
+		meta->bits = 64;
+		break;
+	case 0x01c0:
+	case 0x01c4:
+		meta->arch = rz_str_dup("arm");
+		meta->bits = 32;
+		break;
+	case 0xaa64:
+		meta->arch = rz_str_dup("arm");
+		meta->bits = 64;
+		break;
+	default:
+		break;
+	}
 }
 
 static char *sanitize_autoit_name(const char *raw) {
@@ -95,11 +141,13 @@ static RzBinXtrData *extract_entry_at(AutoItArchive *arch, RzBuffer *b, int idx)
 	meta->libname = sanitize_autoit_name(RZ_STR_ISNOTEMPTY(ent->path) ? ent->path : ent->type_tag);
 	meta->machine = rz_str_dup(ent->type_tag);
 	meta->xtr_type = "autoit";
+	probe_pe_arch_bits(ebuf, meta);
 	ut64 esz = rz_buf_size(ebuf);
 	RzBinXtrData *data = rz_bin_xtrdata_new(ebuf, ent->data_offset, esz, (ut32)rz_pvector_len(arch->entries), meta);
 	rz_buf_free(ebuf);
 	if (!data) {
 		free(meta->libname);
+		free(meta->arch);
 		free(meta->machine);
 		free(meta);
 	}

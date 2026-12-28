@@ -26,6 +26,9 @@ static bool load(RzBin *bin) {
 		return false;
 	}
 	if (bin->cur->xtr_obj) {
+		if (bin->cur->curxtr != &rz_bin_xtr_plugin_nodesea) {
+			return false;
+		}
 		rz_bin_nodesea_free((NodeSeaBlob *)bin->cur->xtr_obj);
 		bin->cur->xtr_obj = NULL;
 	}
@@ -38,7 +41,7 @@ static bool load(RzBin *bin) {
 }
 
 static void destroy(RzBin *bin) {
-	if (bin && bin->cur && (!bin->cur->curxtr || bin->cur->curxtr == &rz_bin_xtr_plugin_nodesea)) {
+	if (bin && bin->cur && bin->cur->curxtr == &rz_bin_xtr_plugin_nodesea) {
 		rz_bin_nodesea_free((NodeSeaBlob *)bin->cur->xtr_obj);
 		bin->cur->xtr_obj = NULL;
 	}
@@ -46,7 +49,7 @@ static void destroy(RzBin *bin) {
 
 static int size(RzBin *bin) {
 	if (!bin || !bin->cur || !bin->cur->xtr_obj ||
-		(bin->cur->curxtr && bin->cur->curxtr != &rz_bin_xtr_plugin_nodesea)) {
+		bin->cur->curxtr != &rz_bin_xtr_plugin_nodesea) {
 		return 0;
 	}
 	return 1;

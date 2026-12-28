@@ -12,6 +12,22 @@
 #define BUN_TAIL_SEARCH_WINDOW (64 * 1024)
 #define BUN_MAX_MODULES        4096U
 #define BUN_MAX_NAME_LEN       1024U
+#define BUN_TRAILER_MASK       0x5aU
+
+// XOR-masked so the literal Bun trailer is not embedded verbatim in .rodata.
+static const ut8 BUN_TRAILER_MASKED[BUN_TRAILER_LEN] = {
+	'\n' ^ BUN_TRAILER_MASK, '-' ^ BUN_TRAILER_MASK, '-' ^ BUN_TRAILER_MASK, '-' ^ BUN_TRAILER_MASK,
+	'-' ^ BUN_TRAILER_MASK, ' ' ^ BUN_TRAILER_MASK, 'B' ^ BUN_TRAILER_MASK, 'u' ^ BUN_TRAILER_MASK,
+	'n' ^ BUN_TRAILER_MASK, '!' ^ BUN_TRAILER_MASK, ' ' ^ BUN_TRAILER_MASK, '-' ^ BUN_TRAILER_MASK,
+	'-' ^ BUN_TRAILER_MASK, '-' ^ BUN_TRAILER_MASK, '-' ^ BUN_TRAILER_MASK, '\n' ^ BUN_TRAILER_MASK
+};
+
+static void bun_decode_trailer(ut8 out[BUN_TRAILER_LEN]) {
+	volatile ut8 mask = BUN_TRAILER_MASK;
+	for (size_t i = 0; i < BUN_TRAILER_LEN; i++) {
+		out[i] = BUN_TRAILER_MASKED[i] ^ mask;
+	}
+}
 
 static void bun_entry_free(BunModuleEntry *e) {
 	if (!e) {
@@ -30,7 +46,7 @@ RZ_IPI void rz_bin_bun_free(RZ_NULLABLE BunBundle *bundle) {
 }
 
 static bool bun_try_parse_table(RzBuffer *buf, ut64 base, ut64 byte_cnt, ut32 mod_off, ut32 mod_len,
-	size_t stride, RzPVector /*<BunModuleEntry *>*/ *entries) {
+	size_t stride, RZ_NULLABLE RzPVector /*<BunModuleEntry *>*/ *entries) {
 	if (stride < 36 || mod_len % stride != 0) {
 		return false;
 	}
@@ -56,8 +72,25 @@ static bool bun_try_parse_table(RzBuffer *buf, ut64 base, ut64 byte_cnt, ut32 mo
 			(ut64)name_off + name_len > byte_cnt ||
 			(ut64)cont_off + cont_len > byte_cnt) {
 			free(tbl);
-			rz_pvector_clear(entries);
+			if (entries) {
+				rz_pvector_clear(entries);
+			}
 			return false;
+		}
+		if (!entries) {
+			if (i == 0) {
+				char name_buf[BUN_MAX_NAME_LEN + 1];
+				if (rz_buf_read_at(buf, base + name_off, (ut8 *)name_buf, name_len) != (st64)name_len) {
+					free(tbl);
+					return false;
+				}
+				name_buf[name_len] = '\0';
+				if (!strstr(name_buf, "$bunfs") && !strstr(name_buf, "~BUN") && name_buf[0] != '/') {
+					free(tbl);
+					return false;
+				}
+			}
+			continue;
 		}
 		char *name = malloc((size_t)name_len + 1);
 		if (!name) {
@@ -96,43 +129,36 @@ static bool bun_try_parse_table(RzBuffer *buf, ut64 base, ut64 byte_cnt, ut32 mo
 		}
 	}
 	free(tbl);
-	return !rz_pvector_empty(entries);
+	return entries ? !rz_pvector_empty(entries) : true;
 }
 
-RZ_IPI RZ_OWN BunBundle *rz_bin_bun_new_from_buffer(RZ_NONNULL RzBuffer *buf) {
-	rz_return_val_if_fail(buf, NULL);
+static bool bun_scan(RzBuffer *buf, RZ_NULLABLE BunBundle **out) {
+	if (out) {
+		*out = NULL;
+	}
 	ut64 file_sz = rz_buf_size(buf);
 	if (file_sz == UT64_MAX || file_sz < BUN_OFFSETS_SIZE + BUN_TRAILER_LEN) {
-		return NULL;
+		return false;
 	}
 	ut64 win_sz = RZ_MIN(file_sz, (ut64)BUN_TAIL_SEARCH_WINDOW);
 	ut64 win_start = file_sz - win_sz;
 	ut8 *tail = malloc((size_t)win_sz);
 	if (!tail) {
-		return NULL;
+		return false;
 	}
 	st64 rd = rz_buf_read_at(buf, win_start, tail, win_sz);
 	if (rd < (st64)(BUN_OFFSETS_SIZE + BUN_TRAILER_LEN)) {
 		free(tail);
-		return NULL;
+		return false;
 	}
 
-	BunBundle *bundle = RZ_NEW0(BunBundle);
-	if (!bundle) {
-		free(tail);
-		return NULL;
-	}
-	bundle->entries = rz_pvector_new((RzPVectorFree)bun_entry_free);
-	if (!bundle->entries) {
-		rz_bin_bun_free(bundle);
-		free(tail);
-		return NULL;
-	}
-
+	ut8 trailer[BUN_TRAILER_LEN];
+	bun_decode_trailer(trailer);
+	BunBundle *bundle = NULL;
 	bool found = false;
 	for (size_t pos = (size_t)rd - BUN_TRAILER_LEN + 1; pos > BUN_OFFSETS_SIZE; pos--) {
 		size_t idx = pos - 1;
-		if (memcmp(tail + idx, BUN_TRAILER, BUN_TRAILER_LEN) != 0) {
+		if (tail[idx] != trailer[0] || memcmp(tail + idx, trailer, BUN_TRAILER_LEN) != 0) {
 			continue;
 		}
 		ut64 abs_tpos = win_start + idx;
@@ -145,6 +171,26 @@ RZ_IPI RZ_OWN BunBundle *rz_bin_bun_new_from_buffer(RZ_NONNULL RzBuffer *buf) {
 			continue;
 		}
 		ut64 base = (abs_tpos - BUN_OFFSETS_SIZE) - byte_cnt;
+		if (!out) {
+			if (bun_try_parse_table(buf, base, byte_cnt, mod_off, mod_len, 36, NULL) ||
+				bun_try_parse_table(buf, base, byte_cnt, mod_off, mod_len, 52, NULL)) {
+				found = true;
+				break;
+			}
+			continue;
+		}
+		if (!bundle) {
+			bundle = RZ_NEW0(BunBundle);
+			if (!bundle) {
+				break;
+			}
+			bundle->entries = rz_pvector_new((RzPVectorFree)bun_entry_free);
+			if (!bundle->entries) {
+				rz_bin_bun_free(bundle);
+				bundle = NULL;
+				break;
+			}
+		}
 		// Bun 1.0/1.1 uses 36-byte module records; Bun 1.2+ uses 52-byte records
 		if (bun_try_parse_table(buf, base, byte_cnt, mod_off, mod_len, 36, bundle->entries) ||
 			bun_try_parse_table(buf, base, byte_cnt, mod_off, mod_len, 52, bundle->entries)) {
@@ -158,6 +204,18 @@ RZ_IPI RZ_OWN BunBundle *rz_bin_bun_new_from_buffer(RZ_NONNULL RzBuffer *buf) {
 	free(tail);
 	if (!found) {
 		rz_bin_bun_free(bundle);
+		return false;
+	}
+	if (out) {
+		*out = bundle;
+	}
+	return true;
+}
+
+RZ_IPI RZ_OWN BunBundle *rz_bin_bun_new_from_buffer(RZ_NONNULL RzBuffer *buf) {
+	rz_return_val_if_fail(buf, NULL);
+	BunBundle *bundle = NULL;
+	if (!bun_scan(buf, &bundle)) {
 		return NULL;
 	}
 	return bundle;
@@ -165,10 +223,7 @@ RZ_IPI RZ_OWN BunBundle *rz_bin_bun_new_from_buffer(RZ_NONNULL RzBuffer *buf) {
 
 RZ_IPI bool rz_bin_bun_check_buffer(RZ_NONNULL RzBuffer *buf) {
 	rz_return_val_if_fail(buf, false);
-	BunBundle *bundle = rz_bin_bun_new_from_buffer(buf);
-	bool ok = bundle != NULL;
-	rz_bin_bun_free(bundle);
-	return ok;
+	return bun_scan(buf, NULL);
 }
 
 RZ_IPI RZ_OWN RzBuffer *rz_bin_bun_extract_entry(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const BunModuleEntry *entry) {

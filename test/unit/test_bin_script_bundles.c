@@ -398,8 +398,157 @@ static bool test_nodesea_and_bun_validation_and_overlap(void) {
 	sea->destroy(bin);
 	mu_assert_null(cbf.xtr_obj, "nodesea destroy frees own xtr_obj");
 
+	// Unowned foreign xtr_obj (curxtr == NULL) must also be refused by load/size/destroy
+	int sentinel = 99;
+	cbf.curxtr = NULL;
+	cbf.xtr_obj = &sentinel;
+	mu_assert_false(bun->load(bin), "bun load refuses unowned xtr_obj");
+	mu_assert_false(autoit->load(bin), "autoit load refuses unowned xtr_obj");
+	mu_assert_false(sea->load(bin), "nodesea load refuses unowned xtr_obj");
+	mu_assert_eq(bun->size(bin), 0, "bun size ignores unowned xtr_obj");
+	mu_assert_eq(autoit->size(bin), 0, "autoit size ignores unowned xtr_obj");
+	mu_assert_eq(sea->size(bin), 0, "nodesea size ignores unowned xtr_obj");
+	bun->destroy(bin);
+	autoit->destroy(bin);
+	sea->destroy(bin);
+	mu_assert_ptreq(cbf.xtr_obj, &sentinel, "destroy preserves unowned xtr_obj");
+	cbf.xtr_obj = NULL;
+
 	rz_buf_free(combo);
 	bin->cur = NULL;
+	rz_bin_free(bin);
+	mu_end;
+}
+
+static RzBuffer *build_minimal_pe64(void) {
+	ut8 pe[0x220] = { 0 };
+	pe[0] = 'M';
+	pe[1] = 'Z';
+	rz_write_le32(pe + 0x3c, 0x40);
+	memcpy(pe + 0x40, "PE\0\0", 4);
+	rz_write_le16(pe + 0x44, 0x8664); // AMD64
+	rz_write_le16(pe + 0x46, 1); // NumberOfSections
+	rz_write_le16(pe + 0x54, 0xf0); // SizeOfOptionalHeader
+	rz_write_le16(pe + 0x56, 0x0022); // Characteristics
+	rz_write_le16(pe + 0x58, 0x020b); // PE32+ Magic
+	rz_write_le32(pe + 0x68, 0x1000); // AddressOfEntryPoint
+	rz_write_le64(pe + 0x70, 0x140000000ULL); // ImageBase
+	rz_write_le32(pe + 0x78, 0x1000); // SectionAlignment
+	rz_write_le32(pe + 0x7c, 0x200); // FileAlignment
+	rz_write_le32(pe + 0x90, 0x2000); // SizeOfImage
+	rz_write_le32(pe + 0x94, 0x200); // SizeOfHeaders
+	rz_write_le16(pe + 0x9c, 3); // CUI Subsystem
+	rz_write_le32(pe + 0xc4, 16); // NumberOfRvaAndSizes
+	memcpy(pe + 0x148, ".text", 5);
+	rz_write_le32(pe + 0x150, 0x20); // VirtualSize
+	rz_write_le32(pe + 0x154, 0x1000); // VirtualAddress
+	rz_write_le32(pe + 0x158, 0x20); // SizeOfRawData
+	rz_write_le32(pe + 0x15c, 0x200); // PointerToRawData
+	rz_write_le32(pe + 0x16c, 0x60000020); // Characteristics
+	pe[0x200] = 0x90;
+	pe[0x201] = 0xc3;
+	return rz_buf_new_with_bytes(pe, sizeof(pe));
+}
+
+static bool test_script_bundles_native_fast_reject_and_entry_arch(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzBinXtrPlugin *bun = ht_sp_find(bin->binxtrs, "xtr.bun", NULL);
+	RzBinXtrPlugin *autoit = ht_sp_find(bin->binxtrs, "xtr.autoit", NULL);
+	RzBinXtrPlugin *sea = ht_sp_find(bin->binxtrs, "xtr.nodesea", NULL);
+
+	RzBinArchOptions aopt;
+	const ut8 code[] = { 0x90, 0xc3 };
+	RzBuffer *pe64 = build_minimal_pe64();
+	mu_assert_notnull(pe64, "create pe64");
+	rz_bin_arch_options_init(&aopt, "x86", 64);
+	RzBuffer *elf64 = rz_bin_create(bin, "elf64", code, sizeof(code), NULL, 0, &aopt);
+	mu_assert_notnull(elf64, "create elf64");
+	rz_bin_arch_options_init(&aopt, "wasm", 32);
+	const ut8 wasm_code[] = { 0x01 };
+	RzBuffer *wasm = rz_bin_create(bin, "wasm", wasm_code, sizeof(wasm_code), NULL, 0, &aopt);
+	mu_assert_notnull(wasm, "create wasm");
+
+	// Normal PE64 and ELF64 without bundle sections/overlays must be rejected cleanly
+	mu_assert_false(bun->check_buffer(pe64), "plain PE64 rejected by bun");
+	mu_assert_false(autoit->check_buffer(pe64), "plain PE64 rejected by autoit");
+	mu_assert_false(sea->check_buffer(pe64), "plain PE64 rejected by nodesea");
+	mu_assert_false(autoit->check_buffer(elf64), "plain ELF rejected by autoit");
+	mu_assert_false(sea->check_buffer(elf64), "plain ELF rejected by nodesea");
+
+	// Bun bundle carrying a real WASM module preserves o->info->{arch,bits}
+	ut64 wsz = rz_buf_size(wasm);
+	ut8 *wbytes = malloc((size_t)wsz);
+	mu_assert_notnull(wbytes, "alloc wbytes");
+	mu_assert_eq(rz_buf_read_at(wasm, 0, wbytes, wsz), (st64)wsz, "read wasm");
+	RzBuffer *bb = rz_buf_new_with_bytes((const ut8 *)"HOST", 4);
+	ut64 base = rz_buf_size(bb);
+	const char *wname = "/$bunfs/root/mod.wasm";
+	ut32 wnlen = (ut32)strlen(wname);
+	rz_buf_append_bytes(bb, (const ut8 *)wname, wnlen + 1);
+	ut32 woff = (ut32)(rz_buf_size(bb) - base);
+	rz_buf_append_bytes(bb, wbytes, wsz);
+	free(wbytes);
+	ut32 moff = (ut32)(rz_buf_size(bb) - base);
+	ut8 rec[36] = { 0 };
+	rz_write_le32(rec + 4, wnlen);
+	rz_write_le32(rec + 8, woff);
+	rz_write_le32(rec + 12, (ut32)wsz);
+	rz_buf_append_bytes(bb, rec, sizeof(rec));
+	ut64 bcnt = rz_buf_size(bb) - base;
+	ut8 offs[32] = { 0 };
+	rz_write_le64(offs + 0, bcnt);
+	rz_write_le32(offs + 8, moff);
+	rz_write_le32(offs + 12, sizeof(rec));
+	rz_buf_append_bytes(bb, offs, sizeof(offs));
+	rz_buf_append_bytes(bb, (const ut8 *)"\n---- Bun! ----\n", 16);
+
+	bin->use_xtr = true;
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bun_wasm.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, bb, &opt);
+	mu_assert_notnull(bf, "open bun wasm bundle");
+	RzBinXtrData *wd = rz_list_get_n(bf->xtr_data, 0);
+	mu_assert_notnull(wd, "wasm entry present");
+	mu_assert_streq(wd->metadata->arch, "wasm", "wasm arch set");
+	mu_assert_eq(wd->metadata->bits, 32, "wasm bits set to 32");
+	mu_assert_true(rz_bin_file_set_xtr_data_as_current_obj(bin, bf, &opt.obj_opts, wd),
+		"load extracted wasm entry");
+	mu_assert_streq(bf->o->info->arch, "wasm", "o->info->arch preserved");
+	mu_assert_eq(bf->o->info->bits, 32, "o->info->bits preserved");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(bb);
+
+	// AutoIt archive embedded in PE64 overlay carrying a real PE64 entry preserves o->info->{arch,bits}
+	ut64 psz = rz_buf_size(pe64);
+	ut8 *pbytes = malloc((size_t)psz);
+	mu_assert_notnull(pbytes, "alloc pbytes");
+	mu_assert_eq(rz_buf_read_at(pe64, 0, pbytes, psz), (st64)psz, "read pe64");
+	RzBuffer *ab = rz_buf_new_with_bytes(pbytes, psz);
+	ut8 md5[16] = { 0 };
+	append_autoit_sig(ab);
+	rz_buf_append_bytes(ab, md5, sizeof(md5));
+	append_autoit_entry(ab, "FILE", "drop.exe", false, pbytes, (ut32)psz, (ut32)psz);
+	free(pbytes);
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "autoit_pe64.exe";
+	bf = rz_bin_open_buf(bin, ab, &opt);
+	mu_assert_notnull(bf, "open autoit pe64 bundle");
+	RzBinXtrData *ad = rz_list_get_n(bf->xtr_data, 0);
+	mu_assert_notnull(ad, "autoit PE64 entry present");
+	mu_assert_streq(ad->metadata->arch, "x86", "autoit PE64 arch detected");
+	mu_assert_eq(ad->metadata->bits, 64, "autoit PE64 bits detected");
+	mu_assert_true(rz_bin_file_set_xtr_data_as_current_obj(bin, bf, &opt.obj_opts, ad),
+		"load extracted autoit PE64 entry");
+	mu_assert_streq(bf->o->info->arch, "x86", "o->info->arch preserved");
+	mu_assert_eq(bf->o->info->bits, 64, "o->info->bits preserved");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(ab);
+
+	rz_buf_free(wasm);
+	rz_buf_free(elf64);
+	rz_buf_free(pe64);
 	rz_bin_free(bin);
 	mu_end;
 }
@@ -409,6 +558,7 @@ int all_tests(void) {
 	mu_run_test(test_autoit_xtr_plugin);
 	mu_run_test(test_nodesea_xtr_plugin);
 	mu_run_test(test_nodesea_and_bun_validation_and_overlap);
+	mu_run_test(test_script_bundles_native_fast_reject_and_entry_arch);
 	return tests_passed != tests_run;
 }
 
