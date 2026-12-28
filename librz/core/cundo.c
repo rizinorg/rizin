@@ -69,6 +69,7 @@ static bool snapshot_restore(RZ_NONNULL RzCore *core, RZ_NONNULL AnalysisSnapsho
 	}
 	if (ok) {
 		core->offset = snap->offset;
+		rz_core_block_read(core);
 	}
 	rz_serialize_result_info_free(res);
 	return ok;
