@@ -2109,6 +2109,18 @@ static bool test_callable_refcount(void) {
 	callable->refcount = UT32_MAX;
 	mu_assert_null(rz_type_clone(ctype), "clone returns NULL when callable refcount is UT32_MAX");
 	mu_assert_eq(callable->refcount, UT32_MAX, "refcount unchanged after clone overflow rejection");
+
+	RzType ptype = {
+		.kind = RZ_TYPE_KIND_POINTER,
+		.pointer = { .type = ctype, .is_const = false },
+	};
+	mu_assert_null(rz_type_clone(&ptype), "pointer clone propagates NULL on inner clone failure");
+	RzType atype = {
+		.kind = RZ_TYPE_KIND_ARRAY,
+		.array = { .type = ctype, .count = 4 },
+	};
+	mu_assert_null(rz_type_clone(&atype), "array clone propagates NULL on inner clone failure");
+
 	callable->refcount = 1;
 	rz_type_free(ctype);
 	rz_type_callable_free(cloned);

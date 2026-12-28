@@ -1298,16 +1298,28 @@ RZ_API RZ_OWN RzType *rz_type_clone(RZ_BORROW RZ_NONNULL const RzType *type) {
 		newtype->identifier.kind = type->identifier.kind;
 		newtype->identifier.is_const = type->identifier.is_const;
 		newtype->identifier.name = rz_str_dup(type->identifier.name);
+		if (type->identifier.name && !newtype->identifier.name) {
+			free(newtype);
+			return NULL;
+		}
 		break;
 	case RZ_TYPE_KIND_ARRAY:
 		newtype->kind = RZ_TYPE_KIND_ARRAY;
 		newtype->array.count = type->array.count;
 		newtype->array.type = rz_type_clone(type->array.type);
+		if (!newtype->array.type) {
+			free(newtype);
+			return NULL;
+		}
 		break;
 	case RZ_TYPE_KIND_POINTER:
 		newtype->kind = RZ_TYPE_KIND_POINTER;
 		newtype->pointer.is_const = type->pointer.is_const;
 		newtype->pointer.type = rz_type_clone(type->pointer.type);
+		if (!newtype->pointer.type) {
+			free(newtype);
+			return NULL;
+		}
 		break;
 	case RZ_TYPE_KIND_CALLABLE:
 		newtype->kind = RZ_TYPE_KIND_CALLABLE;
