@@ -173,7 +173,7 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 	st64 d = INSOP(1).mem.disp; // RA = base ; D = Disposition
 	st64 sI = INSOP(1).imm; // liX instructions (alias for addX).
 	bool update_ra = ppc_updates_ra_with_ea(id); // Save ea in RA?
-	ut32 mem_acc_size = ppc_get_mem_acc_size(id);
+	st32 mem_acc_size = ppc_get_mem_acc_size(id);
 	RzILOpPure *base;
 	RzILOpPure *disp;
 	RzILOpPure *ea;
@@ -243,7 +243,7 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 			disp = EXTEND(PPC_ARCH_BITS, imm);
 		}
 		ea = base ? ADD(base, disp) : disp;
-		RzILOpPure *loadw = LOADW(mem_acc_size, update_ra ? VARL("ea") : VARLP("ea"));
+		RzILOpPure *loadw = LOADW((ut32)mem_acc_size, update_ra ? VARL("ea") : VARLP("ea"));
 		if (ppc_is_algebraic(id)) {
 			into_rt = EXTEND(PPC_ARCH_BITS, VARLP("loadw"));
 		} else {
@@ -400,7 +400,7 @@ static RzILOpEffect *store_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, con
 #endif
 	st64 d = INSOP(1).mem.disp; // RA = base ; D = Disposition
 	bool update_ra = ppc_updates_ra_with_ea(id); // Save ea in RA?
-	ut32 mem_acc_size = ppc_get_mem_acc_size(id);
+	st32 mem_acc_size = ppc_get_mem_acc_size(id);
 	RzILOpPure *base;
 	RzILOpPure *disp;
 	RzILOpPure *ea;
@@ -458,7 +458,7 @@ static RzILOpEffect *store_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, con
 			disp = EXTEND(PPC_ARCH_BITS, S16(d));
 		}
 		ea = base ? ADD(base, disp) : disp;
-		store = STOREW(ea, CAST(mem_acc_size, IL_FALSE, VARG(rS)));
+		store = STOREW(ea, CAST((ut32)mem_acc_size, IL_FALSE, VARG(rS)));
 		break;
 	case PPC_INS_STDCX:
 	case PPC_INS_STWCX:
