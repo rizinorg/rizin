@@ -354,7 +354,9 @@ static bool test_swift5_generic_resilient_indirect_and_rebase(void) {
 
 	// Verify two-pass class creation links Child -> Base even when Child precedes Base,
 	// and vtable size covers only 8-byte header + 1 vtable slot (not the 2 overrides).
-	rz_analysis_rtti_swift(core->analysis);
+	// Also exercise rz_analysis_rtti_swift_with_metadata() directly with pre-parsed meta and NULL.
+	rz_analysis_rtti_swift_with_metadata(core->analysis, NULL);
+	rz_analysis_rtti_swift_with_metadata(core->analysis, meta);
 	RzVector *bases = rz_analysis_class_base_get_all(core->analysis, "Demo.Child");
 	mu_assert_notnull(bases, "Child bases");
 	mu_assert_eq(rz_vector_len(bases), 1, "Child inherits Demo.Base despite appearing first");
@@ -468,7 +470,6 @@ static bool test_swift_rtti_null_guards_and_leaks(void) {
 	rz_core_free(core);
 	mu_end;
 }
-
 
 int all_tests() {
 	mu_run_test(test_swift_rtti_null_guards_and_leaks);

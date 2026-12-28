@@ -6334,7 +6334,7 @@ RZ_IPI RzCmdStatus rz_recover_all_swift_metadata_handler(RzCore *core, int argc,
 		return RZ_CMD_STATUS_ERROR;
 	}
 	if (state->mode == RZ_OUTPUT_MODE_STANDARD) {
-		rz_analysis_rtti_swift(core->analysis);
+		rz_analysis_rtti_swift_with_metadata(core->analysis, meta);
 		if (meta->entry_addr != UT64_MAX) {
 			rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
 			if (!rz_flag_get(core->flags, "sym.swift.main")) {

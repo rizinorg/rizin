@@ -2234,6 +2234,7 @@ typedef struct rz_analysis_swift_metadata_t {
 
 RZ_API void rz_analysis_swift_metadata_free(RZ_NULLABLE RzAnalysisSwiftMetadata *meta);
 RZ_API RZ_OWN RzAnalysisSwiftMetadata *rz_analysis_swift_parse_metadata(RZ_NONNULL RzAnalysis *analysis);
+RZ_API void rz_analysis_rtti_swift_with_metadata(RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE const RzAnalysisSwiftMetadata *meta);
 RZ_API void rz_analysis_rtti_objc(RZ_NONNULL RzAnalysis *analysis);
 RZ_API void rz_analysis_rtti_rust(RZ_NONNULL RzAnalysis *analysis);
 

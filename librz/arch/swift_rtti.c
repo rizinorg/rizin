@@ -845,8 +845,7 @@ static void identify_constructor_destructor(RzAnalysis *analysis) {
 	rz_pvector_free(vect);
 }
 
-static void apply_swift5_metadata_to_classes(RzAnalysis *analysis) {
-	RzAnalysisSwiftMetadata *meta = rz_analysis_swift_parse_metadata(analysis);
+static void apply_swift5_metadata_to_classes(RzAnalysis *analysis, const RzAnalysisSwiftMetadata *meta) {
 	if (!meta) {
 		return;
 	}
@@ -941,17 +940,15 @@ static void apply_swift5_metadata_to_classes(RzAnalysis *analysis) {
 	}
 
 	ht_up_free(type_by_addr);
-	rz_analysis_swift_metadata_free(meta);
 }
 
 /**
- * \brief Process Swift RTTI information.
- * This function processes Swift RTTI information from the given RzBinObject,
- * including both symbol-based type metadata inheritance and Swift 5+ relative-pointer
- * reflection descriptors (`__swift5_types`, `__swift5_fieldmd`, vtables, and overrides).
+ * \brief Process Swift RTTI information using already-parsed Swift 5+ metadata.
  * \param analysis The RzAnalysis context to use for processing.
+ * \param meta Optional pre-parsed Swift 5+ reflection metadata (skipped if NULL).
  */
-RZ_API void rz_analysis_rtti_swift(RZ_NONNULL RzAnalysis *analysis) {
+RZ_API void rz_analysis_rtti_swift_with_metadata(RZ_NONNULL RzAnalysis *analysis,
+	RZ_NULLABLE const RzAnalysisSwiftMetadata *meta) {
 	rz_return_if_fail(analysis);
 	if (!analysis->binb.bin || !analysis->iob.io || !analysis->iob.read_at) {
 		return;
@@ -986,6 +983,23 @@ RZ_API void rz_analysis_rtti_swift(RZ_NONNULL RzAnalysis *analysis) {
 		}
 	}
 
-	apply_swift5_metadata_to_classes(analysis);
+	apply_swift5_metadata_to_classes(analysis, meta);
 	identify_constructor_destructor(analysis);
+}
+
+/**
+ * \brief Process Swift RTTI information.
+ * This function processes Swift RTTI information from the given RzBinObject,
+ * including both symbol-based type metadata inheritance and Swift 5+ relative-pointer
+ * reflection descriptors (`__swift5_types`, `__swift5_fieldmd`, vtables, and overrides).
+ * \param analysis The RzAnalysis context to use for processing.
+ */
+RZ_API void rz_analysis_rtti_swift(RZ_NONNULL RzAnalysis *analysis) {
+	rz_return_if_fail(analysis);
+	if (!analysis->binb.bin || !analysis->iob.io || !analysis->iob.read_at) {
+		return;
+	}
+	RzAnalysisSwiftMetadata *meta = rz_analysis_swift_parse_metadata(analysis);
+	rz_analysis_rtti_swift_with_metadata(analysis, meta);
+	rz_analysis_swift_metadata_free(meta);
 }
