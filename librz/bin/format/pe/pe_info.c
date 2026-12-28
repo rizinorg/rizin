@@ -132,7 +132,7 @@ static bool pe_rva_to_mapped_paddr(const PeObj *bin, ut64 rva, ut64 *out_paddr, 
 	if (!bin->sections) {
 		return false;
 	}
-	for (int i = 0; i < bin->num_sections; i++) {
+	for (int i = 0; !bin->sections[i].last; i++) {
 		const struct pe_section_t *sec = &bin->sections[i];
 		ut64 span = RZ_MAX(sec->vsize, sec->size);
 		if (rva >= sec->vaddr && rva - sec->vaddr < span) {
@@ -152,7 +152,7 @@ static bool pe_rva_in_exec_section(const PeObj *bin, ut32 rva) {
 	if (!bin->sections) {
 		return false;
 	}
-	for (int i = 0; i < bin->num_sections; i++) {
+	for (int i = 0; !bin->sections[i].last; i++) {
 		const struct pe_section_t *sec = &bin->sections[i];
 		if (!(sec->flags & PE_IMAGE_SCN_MEM_EXECUTE)) {
 			continue;
@@ -194,7 +194,7 @@ static RZ_OWN RzVector /*<ut64>*/ *pe_read_load_config_rva_table(const PeObj *bi
 		if (!rz_buf_read_le32_at(buf, table_paddr + i * stride, &rva)) {
 			break;
 		}
-		if (!rva || !pe_rva_in_exec_section(bin, rva)) {
+		if (!rva || !pe_rva_in_exec_section(bin, rva) || UT64_ADD_OVFCHK(image_base, rva)) {
 			continue;
 		}
 		ut64 va = image_base + rva;
@@ -234,6 +234,9 @@ void PE_(bin_pe_free_load_config)(RZ_NULLABLE PeLoadConfig *lc) {
 RZ_IPI void PE_(bin_pe_init_load_config)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	rz_return_if_fail(bin && buf);
 	bin->has_canary = false;
+	if (!bin->data_directory) {
+		return;
+	}
 	ut64 load_cfg_va = bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
 	if (!load_cfg_va) {
 		return;
