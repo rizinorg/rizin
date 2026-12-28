@@ -176,7 +176,10 @@ static bool pclntab_read_win(const GoPcLnTab *pclntab, RZ_NULLABLE GoPclnWindow 
 		memcpy(out, win->buf + (addr - win->base), len);
 		return true;
 	}
-	return rz_io_nread_at(pclntab->io, addr, out, len) >= 0;
+	if (len > INT_MAX) {
+		return false;
+	}
+	return rz_io_nread_at(pclntab->io, addr, out, (int)len) == (int)len;
 }
 
 static bool pclntab_read_at(const GoPcLnTab *pclntab, ut64 addr, ut8 *out, size_t len) {
@@ -686,15 +689,21 @@ static bool pclntab_find_moduledata_text(const RzCore *core, RZ_NULLABLE RzBinOb
 	}
 
 	bool found = false;
-	for (int pass = 0; pass < 2 && !found; pass++) {
+	for (int pass = 0; pass < 2 && !found && !rz_interrupt_is_breaked(core->intr); pass++) {
 		bool module_only = (pass == 0);
 		void **it;
 		rz_pvector_foreach (sections, it) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			const RzBinSection *sec = *it;
 			if (!pclntab_section_is_moduledata_candidate(sec, need, module_only)) {
 				continue;
 			}
 			for (ut64 base = 0; base < sec->vsize; base += GO_MODULEDATA_SCAN_CHUNK) {
+				if (rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
 				ut64 rem = sec->vsize - base;
 				ut32 read_len = (ut32)RZ_MIN(rem, (ut64)GO_MODULEDATA_SCAN_CHUNK + ps);
 				int got = rz_io_nread_at(core->io, sec->vaddr + pclntab->baddr_shift + base, chunk, (int)read_len);
@@ -1213,6 +1222,9 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 
 	rz_pvector_foreach (sections, iter) {
 		section = *iter;
+		if (!section || !section->name) {
+			continue;
+		}
 		// on ELF files the pclntab sections is named .gopclntab, but on macho is __gopclntab
 		if (section->vsize >= GO_PCLNTAB_HDR_MIN_SIZE && strstr(section->name, "gopclntab")) {
 			pclntab.file_vaddr = section->vaddr;
@@ -1229,7 +1241,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		rz_pvector_foreach (symbols_vec, iter) {
 			symbol = *iter;
 			// on PE files the pclntab sections is inside .rdata, so rizin creates a symbol for it
-			if (symbol->size >= GO_PCLNTAB_HDR_MIN_SIZE && RZ_STR_EQ(symbol->name, "gopclntab")) {
+			if (symbol && symbol->name && symbol->size >= GO_PCLNTAB_HDR_MIN_SIZE && RZ_STR_EQ(symbol->name, "gopclntab")) {
 				pclntab.file_vaddr = symbol->vaddr;
 				pclntab.size = symbol->size;
 				break;
@@ -1244,7 +1256,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	pclntab.vaddr = pclntab.file_vaddr + pclntab.baddr_shift;
 	pclntab.text_start = pclntab.file_text_start ? (pclntab.file_text_start + pclntab.baddr_shift) : 0;
 
-	if (0 > rz_io_nread_at(core->io, pclntab.vaddr, header, sizeof(header))) {
+	if (rz_io_nread_at(core->io, pclntab.vaddr, header, sizeof(header)) != (int)sizeof(header)) {
 		RZ_LOG_ERROR("Failed to read gopclntab at address %" PFMT64x "\n", pclntab.vaddr);
 		return false;
 	} else if (header[4] != 0 || header[5] != 0 ||

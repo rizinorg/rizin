@@ -302,7 +302,7 @@ RZ_IPI RZ_OWN char *rz_bin_file_golang_compiler(RZ_NONNULL RzBinFile *bf) {
 	ut64 loadaddr = bf->o->opts.loadaddr;
 	rz_pvector_foreach (sections, it) {
 		section = *it;
-		if (section->paddr < loadaddr) {
+		if (!section || !section->name || section->paddr < loadaddr) {
 			continue;
 		}
 		ut64 buf_off = section->paddr - loadaddr;
