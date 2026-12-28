@@ -1301,6 +1301,7 @@ static C55Operand c55_promote_ptr(const C55Operand *m) {
 // Append the pointer post-modifies of the n memory operands in mems to eff (which
 // may be NULL), in order. The C55x updates a pointer once per instruction: when
 // several operands modify the same one only the first modification takes effect.
+// Whether the C55x+ does the same is unverified, so there every one is applied.
 // Operands that are not memory are skipped.
 static RzILOpEffect *c55_append_post(const C55ArchDesc *a, RzILOpEffect *eff, const C55Operand *mems, ut8 n) {
 	for (ut8 i = 0; i < n; i++) {
@@ -3739,7 +3740,8 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 		// data memory at byte address SP<<1. Push pre-decrements then stores;
 		// pop loads then post-increments. Accumulator / dbl(ACx) (32-bit, two
 		// words) move two words. The register-pair forms (pop/psh rX, rY) move
-		// each register in turn, in operand order, with its own SP adjustment.
+		// each register in turn with its own SP adjustment. The C55x keeps rX at
+		// the lower address, so pop runs in operand order and psh in reverse.
 		if (insn->n_ops < 1) {
 			return NULL;
 		}
@@ -3754,8 +3756,10 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 		// Build the per-register effect sequence; for the two-register pair
 		// forms this is the two single-register sequences concatenated.
 		RzILOpEffect *acc = NULL;
-		for (ut8 i = 0; i < insn->n_ops && i < 2; i++) {
-			const C55Operand *o = &insn->ops[i];
+		const ut8 n_regs = RZ_MIN(insn->n_ops, 2);
+		const bool reverse = type == RZ_ANALYSIS_OP_TYPE_PUSH && a->arch == C55_ARCH_C55X;
+		for (ut8 i = 0; i < n_regs; i++) {
+			const C55Operand *o = &insn->ops[reverse ? n_regs - 1 - i : i];
 			bool is_sub = o->kind == C55_OP_REG &&
 				(o->reg.sub == C55_SUB_LO || o->reg.sub == C55_SUB_HI || o->reg.sub == C55_SUB_GUARD);
 			C55Reg reg;
