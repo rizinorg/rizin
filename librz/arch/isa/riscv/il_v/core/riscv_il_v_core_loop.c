@@ -363,9 +363,9 @@ const char *const RVV_DST_PHYREG = "_rvv_dst_phyreg";
 // ------------------------------------ End Loop State ------------------------------------
 
 /* Zeroing the scratchpad gains nothing semantically; it only gives the
- * validator a definition before the first reload. */
+ * validator a definition before the first reload. NULL if there is no source. */
 static RzILOpEffect *rvv_initialize_source_phyreg(int source_base, const char *source_phyreg) {
-	return source_base >= 0 ? SETL(source_phyreg, UN(RVV_VLEN, 0)) : NOP();
+	return source_base >= 0 ? SETL(source_phyreg, UN(RVV_VLEN, 0)) : NULL;
 }
 
 /**
@@ -403,7 +403,7 @@ static RzILOpEffect *rvv_build_equal_eew_initialization(RzAnalysis *analysis,
 		break;
 	case RVV_DESTINATION_NONE:
 		// no destination scratchpad at all
-		initialize_destination = NOP();
+		initialize_destination = NULL;
 		break;
 	default:
 		initialize_destination = SETL(RVV_DST_PHYREG, UN(RVV_VLEN, 0));
@@ -427,18 +427,16 @@ static RzILOpEffect *rvv_build_equal_eew_initialization(RzAnalysis *analysis,
 		SETL(RVV_EEW_PHYREG_END_ELEM, UN(analysis->bits, 0)),
 		// the bit offset of the current element, variable per iteration
 		SETL(RVV_EEW_BIT_OFFSET, UN(RVV_VLEN, 0)));
-	return SEQN(7,
+	RzILOpEffect *initialize_cursor = SEQ4(
 		initialize_eew,
 		// we start by processing vstart, increments each iteration
 		SETL(RVV_ELEM_INDEX, VARG("vstart")),
 		// whether the physical-register scratchpads contain valid values
 		SETL(RVV_PHYREG_SCRATCHPADS_VALID, UN(analysis->bits, 0)),
 		// the physical-register offset within the vector register group
-		SETL(RVV_PHYREG_OFFSET_IN_GROUP, UN(analysis->bits, 0)),
-		// the index of the current scratchpad destination in its group
-		initialize_destination,
-		initialize_source1,
-		initialize_source2);
+		SETL(RVV_PHYREG_OFFSET_IN_GROUP, UN(analysis->bits, 0)));
+	return rvv_seq(initialize_cursor,
+		rvv_seq(initialize_destination, rvv_seq(initialize_source1, initialize_source2)));
 }
 
 /**
@@ -473,8 +471,8 @@ static RzILOpEffect *rvv_build_small_large_eew_initialization(RzAnalysis *analys
 	RzILOpEffect *initialize_source1 = rvv_initialize_source_phyreg(source1_base, RVV_SRC1_PHYREG);
 	RzILOpEffect *initialize_source2 = rvv_initialize_source_phyreg(source2_base, RVV_SRC2_PHYREG);
 	RzILOpEffect *initialize_eew = SEQN(8,
-		rvv_set_element_width(RVV_SMALL_EEW, UNSIGNED(analysis->bits, eew_info->small_eew)),
-		rvv_set_element_width(RVV_LARGE_EEW, UNSIGNED(analysis->bits, eew_info->large_eew)),
+		rvv_set_element_width(RVV_SMALL_EEW, eew_info->small_eew),
+		rvv_set_element_width(RVV_LARGE_EEW, eew_info->large_eew),
 		SETL(RVV_SMALL_EEW_ELEMENTS_PER_PHYREG,
 			rvv_elements_per_register(RVV_SMALL_EEW, analysis->bits)),
 		SETL(RVV_LARGE_EEW_ELEMENTS_PER_PHYREG,
@@ -483,7 +481,7 @@ static RzILOpEffect *rvv_build_small_large_eew_initialization(RzAnalysis *analys
 		SETL(RVV_LARGE_EEW_PHYREG_END_ELEM, UN(analysis->bits, 0)),
 		SETL(RVV_SMALL_EEW_BIT_OFFSET, UN(RVV_VLEN, 0)),
 		SETL(RVV_LARGE_EEW_BIT_OFFSET, UN(RVV_VLEN, 0)));
-	return SEQN(7,
+	RzILOpEffect *initialize_cursor = SEQ5(
 		initialize_eew,
 		SETL(RVV_ELEM_INDEX, VARG("vstart")),
 		// whether the physical-register scratchpads contain valid values
@@ -491,9 +489,8 @@ static RzILOpEffect *rvv_build_small_large_eew_initialization(RzAnalysis *analys
 		SEQ2(
 			SETL(RVV_SMALL_EEW_PHYREG_OFFSET_IN_GROUP, UN(analysis->bits, 0)),
 			SETL(RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP, UN(analysis->bits, 0))),
-		SETL(RVV_DST_PHYREG, UN(RVV_VLEN, 0)),
-		initialize_source1,
-		initialize_source2);
+		SETL(RVV_DST_PHYREG, UN(RVV_VLEN, 0)));
+	return rvv_seq(initialize_cursor, rvv_seq(initialize_source1, initialize_source2));
 }
 
 static bool rvv_eew_group_contains(const RvvOperandRole operands[2], RvvOperandRole operand) {
@@ -506,15 +503,16 @@ static RzILOpEffect *rvv_select_source_phyreg(RzAnalysis *analysis, RvvRegisterG
 		rvv_select_physical_register(source.base, source.max_regs, source_phyreg_index, analysis->bits));
 }
 
+/* NULL if no source is in the EEW group. */
 static RzILOpEffect *rvv_select_sources_for_eew_group(RzAnalysis *analysis,
 	const RvvOperandRole operands[2], RvvRegisterGroup source1, RvvRegisterGroup source2, const char *phyreg_index) {
 	RzILOpEffect *load_source1 = source1.base >= 0 && rvv_eew_group_contains(operands, RVV_OPERAND_SRC1)
 		? rvv_select_source_phyreg(analysis, source1, phyreg_index, RVV_SRC1_PHYREG)
-		: NOP();
+		: NULL;
 	RzILOpEffect *load_source2 = source2.base >= 0 && rvv_eew_group_contains(operands, RVV_OPERAND_SRC2)
 		? rvv_select_source_phyreg(analysis, source2, phyreg_index, RVV_SRC2_PHYREG)
-		: NOP();
-	return SEQ2(load_source1, load_source2);
+		: NULL;
+	return rvv_seq(load_source1, load_source2);
 }
 
 /* (element + elements_per_phyreg - phyreg_end_elem) * eew: the bit offset of
@@ -581,25 +579,26 @@ static RzILOpEffect *rvv_build_equal_eew_phyreg_reload(RzAnalysis *analysis,
 	bool page_destination = destination_kind == RVV_DESTINATION_GROUP;
 	RzILOpEffect *load_source1 = source1.base >= 0
 		? rvv_select_source_phyreg(analysis, source1, RVV_PHYREG_OFFSET_IN_GROUP, RVV_SRC1_PHYREG)
-		: NOP();
+		: NULL;
 	RzILOpEffect *load_source2 = source2.base >= 0
 		? rvv_select_source_phyreg(analysis, source2, RVV_PHYREG_OFFSET_IN_GROUP, RVV_SRC2_PHYREG)
-		: NOP();
-	RzILOpEffect *reload = SEQN(7,
-		// commit the scratchpad destination before loading a new one, only if the scratchpads are valid
-		page_destination
-			? rvv_commit_destination_if_valid(analysis, destination, RVV_PHYREG_OFFSET_IN_GROUP)
-			: NOP(),
-		SETL(RVV_PHYREG_OFFSET_IN_GROUP, DIV(VARL(RVV_ELEM_INDEX), VARL(RVV_EEW_ELEMENTS_PER_PHYREG))),
-		load_source1,
-		load_source2,
-		page_destination
-			? SETL(RVV_DST_PHYREG,
-				  rvv_select_physical_register(destination.base, destination.max_regs, RVV_PHYREG_OFFSET_IN_GROUP, analysis->bits))
-			: NOP(),
+		: NULL;
+	// commit the scratchpad destination before loading a new one, only if the scratchpads are valid
+	RzILOpEffect *commit_destination = page_destination
+		? rvv_commit_destination_if_valid(analysis, destination, RVV_PHYREG_OFFSET_IN_GROUP)
+		: NULL;
+	RzILOpEffect *load_destination = page_destination
+		? SETL(RVV_DST_PHYREG,
+			  rvv_select_physical_register(destination.base, destination.max_regs, RVV_PHYREG_OFFSET_IN_GROUP, analysis->bits))
+		: NULL;
+	RzILOpEffect *load = rvv_seq(rvv_seq(load_source1, load_source2), load_destination);
+	RzILOpEffect *update_geometry = SEQ2(
 		rvv_set_eew_phyreg_geometry(RVV_EEW, RVV_EEW_ELEMENTS_PER_PHYREG,
 			RVV_PHYREG_OFFSET_IN_GROUP, RVV_EEW_PHYREG_END_ELEM, RVV_EEW_BIT_OFFSET),
 		SETL(RVV_PHYREG_SCRATCHPADS_VALID, UN(analysis->bits, 1)));
+	RzILOpEffect *reload = rvv_seq(commit_destination,
+		SEQ2(SETL(RVV_PHYREG_OFFSET_IN_GROUP, DIV(VARL(RVV_ELEM_INDEX), VARL(RVV_EEW_ELEMENTS_PER_PHYREG))),
+			rvv_seq(load, update_geometry)));
 	return BRANCH(
 		// reload when:
 		//               (physical-register scratchpads are not yet valid) OR
@@ -657,7 +656,7 @@ static RzILOpEffect *rvv_build_small_large_eew_phyreg_reload(RzAnalysis *analysi
 	const RvvLanewiseEEWInfo *eew_info) {
 	const RvvOperandRole *small_operands = eew_info->small_eew_operands;
 	const RvvOperandRole *large_operands = eew_info->large_eew_operands;
-	RzILOpEffect *large_prepare = SEQ2(
+	RzILOpEffect *large_prepare = rvv_seq(
 		SETL(RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP,
 			DIV(VARL(RVV_ELEM_INDEX), VARL(RVV_LARGE_EEW_ELEMENTS_PER_PHYREG))),
 		rvv_select_sources_for_eew_group(analysis, large_operands, source1, source2,
@@ -665,7 +664,7 @@ static RzILOpEffect *rvv_build_small_large_eew_phyreg_reload(RzAnalysis *analysi
 	RzILOpEffect *large_geometry = rvv_set_eew_phyreg_geometry(
 		RVV_LARGE_EEW, RVV_LARGE_EEW_ELEMENTS_PER_PHYREG,
 		RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP, RVV_LARGE_EEW_PHYREG_END_ELEM, RVV_LARGE_EEW_BIT_OFFSET);
-	RzILOpEffect *small_prepare = SEQ2(
+	RzILOpEffect *small_prepare = rvv_seq(
 		SETL(RVV_SMALL_EEW_PHYREG_OFFSET_IN_GROUP,
 			DIV(VARL(RVV_ELEM_INDEX), VARL(RVV_SMALL_EEW_ELEMENTS_PER_PHYREG))),
 		rvv_select_sources_for_eew_group(analysis, small_operands, source1, source2,
@@ -726,7 +725,7 @@ static RzILOpEffect *rvv_advance_bit_offset_effect_elements(const char *bit_offs
  * VLEN-wide 0/1. A mask register holds VLEN >= VLMAX bits, so it is read
  * straight from the global, never paged. */
 RzILOpBitVector *rvv_mask_bit(const char *mask_register) {
-	return LOGAND(SHIFTR0(VARG(mask_register), UNSIGNED(RVV_VLEN, VARL(RVV_ELEM_INDEX))),
+	return LOGAND(SHIFTR0(VARG(mask_register), VARL(RVV_ELEM_INDEX)),
 		rvv_elements_const(1));
 }
 

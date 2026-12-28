@@ -61,6 +61,7 @@ typedef struct {
 int rvv_vreg_index(uint32_t reg);
 bool rvv_has_mask_operand(const cs_riscv *ri, unsigned operand_count);
 RzILOpBool *rvv_or(RzILOpBool *a, RzILOpBool *b);
+RzILOpBool *rvv_and(RzILOpBool *a, RzILOpBool *b);
 RzILOpBitVector *rvv_vtype_vsew(RzILOpBitVector *vtype, ut32 xlen);
 RzILOpBitVector *rvv_vtype_vlmul(RzILOpBitVector *vtype);
 RzILOpBitVector *rvv_vsew(ut32 xlen);

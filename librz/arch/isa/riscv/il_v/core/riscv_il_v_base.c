@@ -71,6 +71,10 @@ RzILOpBool *rvv_or(RzILOpBool *a, RzILOpBool *b) {
 	return a ? OR(a, b) : b;
 }
 
+RzILOpBool *rvv_and(RzILOpBool *a, RzILOpBool *b) {
+	return a ? AND(a, b) : b;
+}
+
 /* vtype[5:3] and vtype[2:0] of a vtype value, e.g. one vset* is about to write. */
 RzILOpBitVector *rvv_vtype_vsew(RzILOpBitVector *vtype, ut32 xlen) {
 	return UNSIGNED(3, SHIFTR0(vtype, UN(xlen, 3)));
@@ -99,7 +103,7 @@ RzILOpBitVector *rvv_elements_per_register(const char *eew_local, ut32 xlen) {
 }
 
 RzILOpBitVector *rvv_sew_xlen(ut32 xlen) {
-	return SHIFTL0(UN(xlen, 8), UNSIGNED(xlen, rvv_vsew(xlen)));
+	return SHIFTL0(UN(xlen, 8), rvv_vsew(xlen));
 }
 
 RzILOpBitVector *rvv_eew_for_shift(ut32 xlen, int eew_shift) {
@@ -119,11 +123,16 @@ RzILOpBitVector *rvv_vlmax(ut32 xlen, RzILOpBitVector *vtype) {
 	RzILOpBitVector *base = ITE(EQ(DUP(lmul), UN(3, 1)), UN(xlen, 128),
 		ITE(EQ(DUP(lmul), UN(3, 2)), UN(xlen, 256), ITE(EQ(DUP(lmul), UN(3, 3)), UN(xlen, 512), ITE(EQ(DUP(lmul), UN(3, 5)), UN(xlen, 8), ITE(EQ(DUP(lmul), UN(3, 6)), UN(xlen, 16), ITE(EQ(lmul, UN(3, 7)), UN(xlen, 32), UN(xlen, 64)))))));
 	RzILOpBitVector *vsew = rvv_vtype_vsew(vtype, xlen);
-	return SHIFTR0(base, UNSIGNED(xlen, vsew));
+	return SHIFTR0(base, vsew);
 }
 
 const char *rvv_vreg_name(unsigned reg) {
 	return rvv_vnames[reg];
+}
+
+/* Whether the offset chunk_local is chunk. */
+static RzILOpBool *rvv_chunk_is(const char *chunk_local, int chunk, ut32 xlen) {
+	return chunk ? EQ(VARL(chunk_local), UN(xlen, chunk)) : IS_ZERO(VARL(chunk_local));
 }
 
 /* The register at offset chunk_local in the group of chunk_count registers at
@@ -132,7 +141,7 @@ RzILOpBitVector *rvv_select_physical_register(int base, int chunk_count, const c
 	int last = chunk_count - 1;
 	RzILOpBitVector *result = VARG(rvv_vnames[base + last]);
 	for (int chunk = last - 1; chunk >= 0; chunk--) {
-		result = ITE(EQ(VARL(chunk_local), UN(xlen, chunk)), VARG(rvv_vnames[base + chunk]), result);
+		result = ITE(rvv_chunk_is(chunk_local, chunk, xlen), VARG(rvv_vnames[base + chunk]), result);
 	}
 	return result;
 }
@@ -142,7 +151,7 @@ RzILOpEffect *rvv_commit_physical_register(int base, int chunk_count, const char
 	int last = chunk_count - 1;
 	RzILOpEffect *result = SETG(rvv_vnames[base + last], VARL(value_local));
 	for (int chunk = last - 1; chunk >= 0; chunk--) {
-		result = BRANCH(EQ(VARL(chunk_local), UN(xlen, chunk)),
+		result = BRANCH(rvv_chunk_is(chunk_local, chunk, xlen),
 			SETG(rvv_vnames[base + chunk], VARL(value_local)), result);
 	}
 	return result;
@@ -327,28 +336,28 @@ RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range,
 		min_shift = RZ_MIN(min_shift, layout->source2_eew_shift);
 		max_shift = RZ_MAX(max_shift, layout->source2_eew_shift);
 	}
-	RzILOpBool *width_ok = IL_TRUE;
+	RzILOpBool *legal = vtype_ok;
 	if (min_shift < 0) {
-		width_ok = AND(width_ok, UGE(rvv_vsew(xlen), UN(3, -min_shift)));
+		legal = AND(legal, UGE(rvv_vsew(xlen), UN(3, -min_shift)));
 	}
 	if (max_shift > 0) {
-		width_ok = AND(width_ok, ULE(rvv_vsew(xlen), UN(3, 4 - max_shift)));
+		legal = AND(legal, ULE(rvv_vsew(xlen), UN(3, 4 - max_shift)));
 	}
-	return AND(vtype_ok, AND(width_ok, rvv_vlmul_in_range(range)));
+	return AND(legal, rvv_vlmul_in_range(range));
 }
 
 /* False exactly for the vlmul encodings under which the SEW-wide group at
  * group_base contains the single register reg (e.g. a mask source that must
  * not overlap the destination group). */
 RzILOpBool *rvv_group_excludes_register(int group_base, int reg) {
-	RzILOpBool *excludes = IL_TRUE;
+	RzILOpBool *excludes = NULL;
 	for (unsigned enc = 0; enc < 8; enc++) {
 		RvvLmulExponent lmul = rvv_lmul_exp(enc);
 		if (lmul.valid && reg >= group_base && reg < group_base + rvv_regs_for_exp(lmul.value)) {
-			excludes = AND(excludes, INV(EQ(rvv_vtype_vlmul(VARG("vtype")), UN(3, enc))));
+			excludes = rvv_and(excludes, INV(EQ(rvv_vtype_vlmul(VARG("vtype")), UN(3, enc))));
 		}
 	}
-	return excludes;
+	return excludes ? excludes : IL_TRUE;
 }
 
 /* RVV scalar integer operands are sign-extended from XLEN and then truncated
