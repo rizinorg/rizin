@@ -182,13 +182,17 @@ bool test_resolve_jumps_interrupt_and_dedup(void) {
 	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, 0x1010), "fcn at 0x1010");
 	mu_assert_null(rz_analysis_get_function_at(core->analysis, 0x1008), "DATA xref ignored");
 
-	// An outer caller's timeout must neither be clobbered nor cleared on exit.
+	// Tighter local timeout restores outer timeout and does not leak is_breaked to outer break frame.
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_interrupt_break_timeout(core->intr, (int)rz_time_sec_to_msec(60));
 	ut64 outer_timeout = core->intr->timeout;
 	mu_assert_neq(outer_timeout, 0, "outer timeout set");
+	rz_config_set_integer(core->config, "analysis.timeout", 5);
 	rz_core_analysis_resolve_jumps(core);
 	mu_assert_eq(core->intr->timeout, outer_timeout, "outer timeout preserved");
+	mu_assert_false(core->intr->is_breaked, "outer break frame not poisoned");
 	rz_interrupt_break_timeout(core->intr, 0);
+	rz_interrupt_break_pop(core->intr);
 
 	// Second pass hits the existing-function fast path cleanly.
 	size_t fcns_after_first = rz_list_length(rz_analysis_function_list(core->analysis));

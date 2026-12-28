@@ -2053,11 +2053,19 @@ RZ_API void rz_core_analysis_resolve_jumps(RZ_NONNULL RzCore *core) {
 	ut64 timeout = rz_config_get_integer(core->config, "analysis.timeout");
 
 	bool timeout_set = false;
+	ut64 prev_timeout = core->intr ? core->intr->timeout : 0;
+	bool was_breaked = core->intr ? core->intr->is_breaked : false;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
-	if (timeout > 0 && core->intr && !core->intr->timeout) {
+	if (timeout > 0 && core->intr) {
 		ut64 timeout_ms = rz_time_sec_to_msec(timeout);
-		rz_interrupt_break_timeout(core->intr, (int)RZ_MIN(timeout_ms, (ut64)ST32_MAX));
-		timeout_set = true;
+		ut64 clamped_ms = RZ_MIN(timeout_ms, (ut64)ST32_MAX);
+		ut64 now = rz_time_now_mono();
+		ut64 delta = clamped_ms * RZ_USEC_PER_MSEC;
+		ut64 deadline = UT64_ADD_OVFCHK(now, delta) ? UT64_MAX : now + delta;
+		if (prev_timeout == 0 || deadline < prev_timeout) {
+			rz_interrupt_break_timeout(core->intr, (int)clamped_ms);
+			timeout_set = true;
+		}
 	}
 
 	rz_list_foreach (xrefs, iter, xref) {
@@ -2075,8 +2083,13 @@ RZ_API void rz_core_analysis_resolve_jumps(RZ_NONNULL RzCore *core) {
 		rz_core_analysis_function_add(core, NULL, xref->from, analyze_recursively);
 	}
 
-	if (timeout_set) {
-		rz_interrupt_break_timeout(core->intr, 0);
+	if (timeout_set && core->intr) {
+		bool local_timed_out = core->intr->is_breaked && !was_breaked && core->intr->timeout == 0;
+		core->intr->timeout = prev_timeout;
+		if (local_timed_out) {
+			core->intr->is_breaked = false;
+			(void)rz_interrupt_is_breaked(core->intr);
+		}
 	}
 	rz_interrupt_break_pop(core->intr);
 beach:
@@ -6756,10 +6769,18 @@ RZ_API void rz_core_perform_auto_analysis(RZ_NONNULL RzCore *core, RzCoreAnalysi
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	ut64 timeout = rz_config_get_integer(core->config, "analysis.timeout");
 	bool timeout_set = false;
-	if (timeout > 0 && core->intr && !core->intr->timeout) {
+	ut64 prev_timeout = core->intr ? core->intr->timeout : 0;
+	bool was_breaked = core->intr ? core->intr->is_breaked : false;
+	if (timeout > 0 && core->intr) {
 		ut64 timeout_ms = rz_time_sec_to_msec(timeout);
-		rz_interrupt_break_timeout(core->intr, (int)RZ_MIN(timeout_ms, (ut64)ST32_MAX));
-		timeout_set = true;
+		ut64 clamped_ms = RZ_MIN(timeout_ms, (ut64)ST32_MAX);
+		ut64 now = rz_time_now_mono();
+		ut64 delta = clamped_ms * RZ_USEC_PER_MSEC;
+		ut64 deadline = UT64_ADD_OVFCHK(now, delta) ? UT64_MAX : now + delta;
+		if (prev_timeout == 0 || deadline < prev_timeout) {
+			rz_interrupt_break_timeout(core->intr, (int)clamped_ms);
+			timeout_set = true;
+		}
 	}
 	rz_core_analysis_all(core);
 	rz_core_notify_done(core, "%s", notify);
@@ -6783,8 +6804,13 @@ RZ_API void rz_core_perform_auto_analysis(RZ_NONNULL RzCore *core, RzCoreAnalysi
 	// Usefull when running commands with ";" or via rizin -c,-i
 	rz_core_analysis_everything(core, type == RZ_CORE_ANALYSIS_EXPERIMENTAL, debugger);
 finish:
-	if (timeout_set) {
-		rz_interrupt_break_timeout(core->intr, 0);
+	if (timeout_set && core->intr) {
+		bool local_timed_out = core->intr->is_breaked && !was_breaked && core->intr->timeout == 0;
+		core->intr->timeout = prev_timeout;
+		if (local_timed_out) {
+			core->intr->is_breaked = false;
+			(void)rz_interrupt_is_breaked(core->intr);
+		}
 	}
 	rz_core_seek(core, old_offset, true);
 	// XXX this shouldnt be called. flags muts be created wheen the function is registered
