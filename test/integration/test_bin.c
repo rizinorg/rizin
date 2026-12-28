@@ -4,6 +4,7 @@
 
 #include <rz_util.h>
 #include <rz_bin.h>
+#include "../../librz/bin/format/pe/pemixed.h"
 #include "../unit/minunit.h"
 
 bool test_rz_bin(void) {
@@ -1162,6 +1163,51 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+bool test_rz_bin_pemixed_extract(void) {
+	size_t size = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/pe/pemixed.exe", &size);
+	mu_assert_notnull(data, "slurp pemixed.exe");
+	mu_assert_true(size > 0x100, "pemixed.exe size");
+
+	const ut32 e_lfanew = rz_read_le32(data + PE_DOS_HEADER_LFANEW_OFFSET);
+	const ut64 com_off = (ut64)e_lfanew + 4 + PE_IMAGE_SIZEOF_FILE_HEADER +
+		PE_IMAGE_OPTIONAL_HEADER_DIRECTORIES_OFFSET +
+		PE_IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR * PE_IMAGE_SIZEOF_DATA_DIRECTORY;
+
+	struct rz_bin_pemixed_obj_t *mixed = rz_bin_pemixed_from_bytes_new(data, size);
+	mu_assert_notnull(mixed, "pemixed parsed");
+
+	RzBuffer *dos = rz_bin_pemixed_extract(mixed, SUB_BIN_DOS);
+	mu_assert_notnull(dos, "dos sub-bin");
+	mu_assert_eq(rz_buf_size(dos), (ut64)e_lfanew, "dos buffer size matches nt_header_offset");
+	ut8 mz[2] = { 0 };
+	mu_assert_eq(rz_buf_read_at(dos, 0, mz, sizeof(mz)), 2, "read MZ");
+	mu_assert_true(mz[0] == 'M' && mz[1] == 'Z', "dos buffer starts with MZ");
+
+	RzBuffer *net = rz_bin_pemixed_extract(mixed, SUB_BIN_NET);
+	mu_assert_notnull(net, "net sub-bin");
+	mu_assert_eq(rz_buf_size(net), (ut64)size, "net buffer size");
+	ut32 com_va = 0;
+	ut32 com_sz = 0;
+	mu_assert_true(rz_buf_read_le32_at(net, com_off, &com_va), "read net COM va");
+	mu_assert_true(rz_buf_read_le32_at(net, com_off + 4, &com_sz), "read net COM size");
+	mu_assert_true(com_va != 0 && com_sz != 0, "net buffer retains COM directory");
+
+	RzBuffer *native = rz_bin_pemixed_extract(mixed, SUB_BIN_NATIVE);
+	mu_assert_notnull(native, "native sub-bin");
+	mu_assert_eq(rz_buf_size(native), (ut64)size, "native buffer size");
+	mu_assert_true(rz_buf_read_le32_at(native, com_off, &com_va), "read native COM va");
+	mu_assert_true(rz_buf_read_le32_at(native, com_off + 4, &com_sz), "read native COM size");
+	mu_assert_eq(com_va, 0, "native buffer clears COM va");
+	mu_assert_eq(com_sz, 0, "native buffer clears COM size");
+
+	mu_assert_null(rz_bin_pemixed_extract(mixed, 99), "invalid sub-bin returns NULL");
+
+	rz_bin_pemixed_free(mixed);
+	free(data);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1225,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_pemixed_extract);
 	return tests_passed != tests_run;
 }
 
