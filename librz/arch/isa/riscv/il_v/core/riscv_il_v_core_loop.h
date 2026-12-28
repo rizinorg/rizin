@@ -79,5 +79,8 @@ RzILOpEffect *rvv_seq(RzILOpEffect *first, RzILOpEffect *second);
 RzILOpBitVector *rvv_binary_operand(const char *source);
 RzILOpBitVector *rvv_effect_end_bit_offset(void);
 RzILOpBitVector *rvv_mask_bit(const char *mask_register);
+RzILOpBitVector *rvv_elements_extend(RzILOpBitVector *value, bool sign, const char *width_varname);
+void rvv_saturate_result(RvvILCallback *callback, RzAnalysis *analysis, RzILOpBitVector *result,
+	RzILOpBool *overflow, RzILOpBitVector *limit);
 
 #endif // RISCV_IL_V_CORE_LOOP_H

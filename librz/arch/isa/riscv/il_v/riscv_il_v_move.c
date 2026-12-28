@@ -77,7 +77,7 @@ static RzILOpEffect *rvv_lift_elementwise_splat(RzAnalysis *analysis, cs_insn *i
 	return rvv_lift_elementwise(analysis, &layout, &callback);
 }
 
-DEFINE_RVV_LIFTER(vmv_v_x, rvv_lift_elementwise_splat(analysis, insn, rvv_x_element_operand(analysis, insn, 1, RVV_EEW)))
+DEFINE_RVV_LIFTER(vmv_v_x, rvv_lift_elementwise_splat(analysis, insn, rvv_x_element_operand(analysis->bits, insn, 1, RVV_EEW)))
 DEFINE_RVV_LIFTER(vmv_v_i, rvv_lift_elementwise_splat(analysis, insn, rvv_simm5_element_operand(insn, 1, RVV_EEW)))
 
 /* ---------------------------- scalar moves ---------------------------- */
@@ -97,7 +97,7 @@ static RzILOpEffect *rvv_lift_vmv_x_s(RzAnalysis *analysis, cs_insn *insn) {
 		return NULL;
 	}
 	RzILOpBitVector *element = rvv_elements_sign_extend(
-		rvv_elements_mask_to_width(VARG(rvv_vreg_name(vs2)), RVV_SEW), RVV_SEW);
+		LOGAND(VARG(rvv_vreg_name(vs2)), rvv_elements_mask(RVV_SEW)), rvv_elements_sign_bit(RVV_SEW));
 	return BRANCH(rvv_scalar_move_legal(analysis->bits),
 		SEQ3(
 			rvv_set_element_width(RVV_SEW, rvv_sew_xlen(analysis->bits)),
@@ -120,7 +120,7 @@ static RzILOpEffect *rvv_lift_vmv_s_x(RzAnalysis *analysis, cs_insn *insn) {
 	RzILOpEffect *write = SEQ2(
 		SETL(RVV_DST, VARG(rvv_vreg_name(vd))),
 		SETG(rvv_vreg_name(vd),
-			rvv_elements_deposit(RVV_DST, scalar, UN(RVV_VLEN, 0), rvv_elements_mask(RVV_SEW))));
+			rvv_elements_deposit(VARL(RVV_DST), scalar, UN(RVV_VLEN, 0), rvv_elements_mask(RVV_SEW))));
 	return BRANCH(rvv_scalar_move_legal(analysis->bits),
 		SEQ3(
 			rvv_set_element_width(RVV_SEW, rvv_sew_xlen(analysis->bits)),
@@ -176,8 +176,8 @@ static RzILOpEffect *rvv_lift_whole_move(RzAnalysis *analysis, cs_insn *insn, un
 	if (!is_valid_base_for_group(vd, log2_nregs) || !is_valid_base_for_group(vs2, log2_nregs)) {
 		return NOP();
 	}
-	RzILOpBitVector *value = rvv_elements_extract(RVV_VS2, rvv_chunk_offset(), RVV_SEW);
-	RzILOpEffect *update = SETL(RVV_DST, rvv_elements_deposit(RVV_DST, value, rvv_chunk_offset(), rvv_elements_mask(RVV_SEW)));
+	RzILOpBitVector *value = rvv_elements_extract(VARL(RVV_VS2), rvv_chunk_offset(), rvv_elements_mask(RVV_SEW));
+	RzILOpEffect *update = SETL(RVV_DST, rvv_elements_deposit(VARL(RVV_DST), value, rvv_chunk_offset(), rvv_elements_mask(RVV_SEW)));
 	RzILOpEffect *body = SEQ4(
 		SETL(RVV_LOCAL_LANE, SUB(VARL(RVV_I), VARL(RVV_CHUNK_BEGIN))),
 		SETL(RVV_BIT_OFFSET, MUL(UNSIGNED(RVV_VLEN, VARL(RVV_LOCAL_LANE)), rvv_elements_width(RVV_SEW))),

@@ -45,35 +45,29 @@ static RzILOpEffect *rvv_lift_two_operands(RzAnalysis *analysis, cs_insn *insn,
 }
 
 /* The current element of vs2. */
-static RzILOpBitVector *rvv_first_operand(RvvOperandForm form) {
-	return rvv_elements_convert(rvv_binary_operand(RVV_SRC1_PHYREG), form, RVV_EEW);
+static RzILOpBitVector *rvv_first_operand(bool sign) {
+	return rvv_elements_extend(rvv_binary_operand(RVV_SRC1_PHYREG), sign, RVV_EEW);
 }
 
 /* The current element of vs1, or the scalar that rvv_set_scalar() has set. */
-static RzILOpBitVector *rvv_second_operand(bool has_scalar, RvvOperandForm form) {
+static RzILOpBitVector *rvv_second_operand(bool has_scalar, bool sign) {
 	return has_scalar ? VARL(RVV_SCALAR)
-			  : rvv_elements_convert(rvv_binary_operand(RVV_SRC2_PHYREG), form, RVV_EEW);
+			  : rvv_elements_extend(rvv_binary_operand(RVV_SRC2_PHYREG), sign, RVV_EEW);
 }
 
 /* The pre_loop step of the scalar operand; NULL if there is none. */
-static RzILOpEffect *rvv_set_scalar(RzILOpBitVector *scalar, RvvOperandForm form) {
-	return scalar ? SETL(RVV_SCALAR, rvv_elements_convert(scalar, form, RVV_EEW)) : NULL;
+static RzILOpEffect *rvv_set_scalar(RzILOpBitVector *scalar, bool sign) {
+	return scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, sign, RVV_EEW)) : NULL;
 }
 
-static RzILOpEffect *rvv_lift_binary(RzAnalysis *analysis, cs_insn *insn,
-	const RvvBinaryOp *op, RzILOpBitVector *scalar) {
-	RzILOpBitVector *a = rvv_first_operand(op->a_form);
-	RzILOpBitVector *b = rvv_second_operand(scalar, op->b_form);
-	RvvILCallback callback = { .pre_loop = rvv_set_scalar(scalar, op->b_form) };
-	if (op->reuses_a) {
-		callback.pre_element = SETL(RVV_OPERAND_A, a);
-		a = VARL(RVV_OPERAND_A);
-	}
-	if (op->reuses_b && !scalar) {
-		callback.pre_element = rvv_seq(callback.pre_element, SETL(RVV_OPERAND_B, b));
-		b = VARL(RVV_OPERAND_B);
-	}
-	callback.value = op->build(a, b, RVV_EEW);
+static RzILOpEffect *rvv_lift_alu(RzAnalysis *analysis, cs_insn *insn,
+	const RvvAluOp *op, RzILOpBitVector *scalar) {
+	RzILOpBitVector *a = rvv_first_operand(op->a_signed);
+	RzILOpBitVector *b = rvv_second_operand(scalar, op->b_signed);
+	RvvILCallback callback = {
+		.pre_loop = rvv_set_scalar(scalar, op->b_signed),
+		.value = op->build ? op->build(a, b) : op->build_with_width(a, b, rvv_elements_width(RVV_EEW)),
+	};
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
 
@@ -83,7 +77,7 @@ static RzILOpEffect *rvv_lift_mac(RzAnalysis *analysis, cs_insn *insn,
 	cs_riscv *ri = &insn->detail->riscv;
 	RzILOpBitVector *old_destination = rvv_binary_operand(RVV_DST_PHYREG);
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_scalar(scalar, RVV_FORM_UNSIGNED),
+		.pre_loop = rvv_set_scalar(scalar, false),
 		.value = scalar
 			? op(VARL(RVV_SCALAR), rvv_binary_operand(RVV_SRC1_PHYREG), old_destination)
 			: op(rvv_binary_operand(RVV_SRC1_PHYREG), rvv_binary_operand(RVV_SRC2_PHYREG), old_destination),
@@ -99,11 +93,10 @@ static RzILOpEffect *rvv_lift_average(RzAnalysis *analysis, cs_insn *insn,
 	bool subtract, bool sign, RzILOpBitVector *scalar) {
 	/* Preserve the carry, borrow, or sign bit of the unrounded SEW+1 result. */
 	const ut32 intermediate_size = RVV_VLEN + 1;
-	const RvvOperandForm form = sign ? RVV_FORM_SIGNED : RVV_FORM_UNSIGNED;
-	RzILOpBitVector *a = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, rvv_first_operand(form));
-	RzILOpBitVector *b = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, rvv_second_operand(scalar, form));
+	RzILOpBitVector *a = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, rvv_first_operand(sign));
+	RzILOpBitVector *b = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, rvv_second_operand(scalar, sign));
 	RvvILCallback callback = {
-		.pre_loop = rvv_seq(rvv_set_scalar(scalar, form), SETL(RVV_VXRM, rvv_vxrm(analysis))),
+		.pre_loop = rvv_seq(rvv_set_scalar(scalar, sign), SETL(RVV_VXRM, rvv_vxrm(analysis->bits))),
 		.pre_element = SETL(RVV_RAW_RESULT, subtract ? SUB(a, b) : ADD(a, b)),
 		.value = UNSIGNED(RVV_VLEN,
 			rvv_elements_round_shift(VARL(RVV_RAW_RESULT), UN(intermediate_size, 1), sign, intermediate_size, VARL(RVV_VXRM))),
@@ -113,115 +106,117 @@ static RzILOpEffect *rvv_lift_average(RzAnalysis *analysis, cs_insn *insn,
 
 static RzILOpEffect *rvv_lift_scaling_shift(RzAnalysis *analysis, cs_insn *insn,
 	bool arithmetic, RzILOpBitVector *scalar) {
-	RzILOpBitVector *value = rvv_first_operand(arithmetic ? RVV_FORM_SIGNED : RVV_FORM_UNSIGNED);
 	RvvILCallback callback = {
-		.pre_loop = rvv_seq(rvv_set_scalar(scalar, RVV_FORM_SHIFT), SETL(RVV_VXRM, rvv_vxrm(analysis))),
-		.pre_element = rvv_seq(SETL(RVV_RAW_RESULT, value),
-			scalar ? NULL : SETL(RVV_SHIFT_DISTANCE, rvv_second_operand(false, RVV_FORM_SHIFT))),
+		.pre_loop = rvv_seq(rvv_set_scalar(scalar, false), SETL(RVV_VXRM, rvv_vxrm(analysis->bits))),
+		.pre_element = SEQ2(SETL(RVV_RAW_RESULT, rvv_first_operand(arithmetic)),
+			SETL(RVV_SHIFT_DISTANCE, rvv_elements_shift_amount(rvv_second_operand(scalar, false), rvv_elements_width(RVV_EEW)))),
 		.value = rvv_elements_round_shift(VARL(RVV_RAW_RESULT),
-			VARL(scalar ? RVV_SCALAR : RVV_SHIFT_DISTANCE), arithmetic, RVV_VLEN, VARL(RVV_VXRM)),
+			VARL(RVV_SHIFT_DISTANCE), arithmetic, RVV_VLEN, VARL(RVV_VXRM)),
 	};
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
 
 static RzILOpEffect *rvv_lift_saturating_add_sub(RzAnalysis *analysis, cs_insn *insn,
 	bool subtract, bool sign, RzILOpBitVector *scalar) {
-	const RvvOperandForm form = sign ? RVV_FORM_SIGNED : RVV_FORM_UNSIGNED;
-	RzILOpBitVector *a = rvv_first_operand(form);
-	RzILOpBitVector *b = rvv_second_operand(scalar, form);
+	RzILOpBitVector *a = rvv_first_operand(sign);
+	RzILOpBitVector *b = rvv_second_operand(scalar, sign);
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_scalar(scalar, form),
+		.pre_loop = rvv_set_scalar(scalar, sign),
 		.pre_element = SETL(RVV_RAW_RESULT, subtract ? SUB(a, b) : ADD(a, b)),
 	};
-	RzILOpBitVector *limit = sign ? rvv_elements_signed_limit(VARL(RVV_RAW_RESULT), RVV_EEW)
+	RzILOpBitVector *limit = sign ? rvv_elements_signed_limit(VARL(RVV_RAW_RESULT), rvv_elements_sign_bit(RVV_EEW))
 		: subtract            ? rvv_elements_const(0)
 				      : rvv_elements_mask(RVV_EEW);
-	rvv_saturate_result(&callback, analysis, RVV_RAW_RESULT, RVV_EEW, sign, limit);
+	RzILOpBool *overflow = sign
+		? rvv_elements_signed_overflow(VARL(RVV_RAW_RESULT), rvv_elements_mask(RVV_EEW), rvv_elements_sign_bit(RVV_EEW))
+		: rvv_elements_unsigned_overflow(VARL(RVV_RAW_RESULT), rvv_elements_mask(RVV_EEW));
+	rvv_saturate_result(&callback, analysis, VARL(RVV_RAW_RESULT), overflow, limit);
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
 
 /* vsmul: the signed product shifted right by SEW - 1, rounded and saturated. */
 static RzILOpEffect *rvv_lift_saturating_multiply(RzAnalysis *analysis, cs_insn *insn, RzILOpBitVector *scalar) {
-	RzILOpBitVector *product = MUL(rvv_first_operand(RVV_FORM_SIGNED), rvv_second_operand(scalar, RVV_FORM_SIGNED));
+	RzILOpBitVector *product = MUL(rvv_first_operand(true), rvv_second_operand(scalar, true));
 	RzILOpBitVector *rounded = rvv_elements_round_shift(VARL(RVV_RAW_RESULT),
 		VARL(RVV_SHIFT_DISTANCE), true, RVV_VLEN, VARL(RVV_VXRM));
 	RvvILCallback callback = {
-		.pre_loop = rvv_seq(rvv_set_scalar(scalar, RVV_FORM_SIGNED),
-			SEQ2(SETL(RVV_VXRM, rvv_vxrm(analysis)),
+		.pre_loop = rvv_seq(rvv_set_scalar(scalar, true),
+			SEQ2(SETL(RVV_VXRM, rvv_vxrm(analysis->bits)),
 				SETL(RVV_SHIFT_DISTANCE, SUB(rvv_elements_width(RVV_EEW), rvv_elements_const(1))))),
 		.pre_element = SEQ2(SETL(RVV_RAW_RESULT, product), SETL(RVV_ROUNDED_RESULT, rounded)),
 	};
-	rvv_saturate_result(&callback, analysis, RVV_ROUNDED_RESULT, RVV_EEW, true,
-		rvv_elements_signed_limit(VARL(RVV_ROUNDED_RESULT), RVV_EEW));
+	rvv_saturate_result(&callback, analysis, VARL(RVV_ROUNDED_RESULT),
+		rvv_elements_signed_overflow(VARL(RVV_ROUNDED_RESULT), rvv_elements_mask(RVV_EEW), rvv_elements_sign_bit(RVV_EEW)),
+		rvv_elements_signed_limit(VARL(RVV_ROUNDED_RESULT), rvv_elements_sign_bit(RVV_EEW)));
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
 
 /* The scalar argument of each form, for the ordinary operand order. */
 #define RVV_SCALAR_VV    NULL
-#define RVV_SCALAR_VX    rvv_x_element_operand(analysis, insn, 2, RVV_EEW)
+#define RVV_SCALAR_VX    rvv_x_element_operand(analysis->bits, insn, 2, RVV_EEW)
 #define RVV_SCALAR_SIMM5 rvv_simm5_element_operand(insn, 2, RVV_EEW)
 #define RVV_SCALAR_UIMM5 rvv_uimm5_element_operand(insn, 2, RVV_EEW)
 
-#define DEFINE_RVV_BINARY_LIFTER(lifter_name, operation_name, scalar) \
-	DEFINE_RVV_LIFTER(lifter_name, rvv_lift_binary(analysis, insn, &rvv_op_##operation_name, scalar))
+#define DEFINE_RVV_ALU_LIFTER(lifter_name, operation_name, scalar) \
+	DEFINE_RVV_LIFTER(lifter_name, rvv_lift_alu(analysis, insn, &rvv_op_##operation_name, scalar))
 
-DEFINE_RVV_BINARY_LIFTER(vadd_vv, add, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vadd_vx, add, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vadd_vi, add, RVV_SCALAR_SIMM5)
-DEFINE_RVV_BINARY_LIFTER(vsub_vv, sub, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vsub_vx, sub, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vrsub_vx, rsub, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vrsub_vi, rsub, RVV_SCALAR_SIMM5)
-DEFINE_RVV_BINARY_LIFTER(vand_vv, and, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vand_vx, and, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vand_vi, and, RVV_SCALAR_SIMM5)
-DEFINE_RVV_BINARY_LIFTER(vor_vv, or, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vor_vx, or, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vor_vi, or, RVV_SCALAR_SIMM5)
-DEFINE_RVV_BINARY_LIFTER(vxor_vv, xor, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vxor_vx, xor, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vxor_vi, xor, RVV_SCALAR_SIMM5)
-DEFINE_RVV_BINARY_LIFTER(vsll_vv, sll, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vsll_vx, sll, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vsll_vi, sll, RVV_SCALAR_UIMM5)
-DEFINE_RVV_BINARY_LIFTER(vsrl_vv, srl, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vsrl_vx, srl, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vsrl_vi, srl, RVV_SCALAR_UIMM5)
-DEFINE_RVV_BINARY_LIFTER(vsra_vv, sra, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vsra_vx, sra, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vsra_vi, sra, RVV_SCALAR_UIMM5)
-DEFINE_RVV_BINARY_LIFTER(vminu_vv, minu, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vminu_vx, minu, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vmin_vv, min, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vmin_vx, min, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vmaxu_vv, maxu, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vmaxu_vx, maxu, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vmax_vv, max, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vmax_vx, max, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vmul_vv, mul, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vmul_vx, mul, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vmulh_vv, mulh, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vmulh_vx, mulh, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vmulhu_vv, mulhu, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vmulhu_vx, mulhu, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vmulhsu_vv, mulhsu, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vmulhsu_vx, mulhsu, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vdivu_vv, divu, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vdivu_vx, divu, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vdiv_vv, div, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vdiv_vx, div, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vremu_vv, remu, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vremu_vx, remu, RVV_SCALAR_VX)
-DEFINE_RVV_BINARY_LIFTER(vrem_vv, rem, RVV_SCALAR_VV)
-DEFINE_RVV_BINARY_LIFTER(vrem_vx, rem, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vadd_vv, add, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vadd_vx, add, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vadd_vi, add, RVV_SCALAR_SIMM5)
+DEFINE_RVV_ALU_LIFTER(vsub_vv, sub, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vsub_vx, sub, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vrsub_vx, rsub, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vrsub_vi, rsub, RVV_SCALAR_SIMM5)
+DEFINE_RVV_ALU_LIFTER(vand_vv, and, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vand_vx, and, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vand_vi, and, RVV_SCALAR_SIMM5)
+DEFINE_RVV_ALU_LIFTER(vor_vv, or, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vor_vx, or, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vor_vi, or, RVV_SCALAR_SIMM5)
+DEFINE_RVV_ALU_LIFTER(vxor_vv, xor, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vxor_vx, xor, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vxor_vi, xor, RVV_SCALAR_SIMM5)
+DEFINE_RVV_ALU_LIFTER(vsll_vv, sll, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vsll_vx, sll, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vsll_vi, sll, RVV_SCALAR_UIMM5)
+DEFINE_RVV_ALU_LIFTER(vsrl_vv, srl, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vsrl_vx, srl, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vsrl_vi, srl, RVV_SCALAR_UIMM5)
+DEFINE_RVV_ALU_LIFTER(vsra_vv, sra, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vsra_vx, sra, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vsra_vi, sra, RVV_SCALAR_UIMM5)
+DEFINE_RVV_ALU_LIFTER(vminu_vv, minu, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vminu_vx, minu, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vmin_vv, min, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vmin_vx, min, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vmaxu_vv, maxu, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vmaxu_vx, maxu, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vmax_vv, max, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vmax_vx, max, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vmul_vv, mul, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vmul_vx, mul, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vmulh_vv, mulh, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vmulh_vx, mulh, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vmulhu_vv, mulhu, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vmulhu_vx, mulhu, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vmulhsu_vv, mulhsu, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vmulhsu_vx, mulhsu, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vdivu_vv, divu, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vdivu_vx, divu, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vdiv_vv, div, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vdiv_vx, div, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vremu_vv, remu, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vremu_vx, remu, RVV_SCALAR_VX)
+DEFINE_RVV_ALU_LIFTER(vrem_vv, rem, RVV_SCALAR_VV)
+DEFINE_RVV_ALU_LIFTER(vrem_vx, rem, RVV_SCALAR_VX)
 DEFINE_RVV_LIFTER(vmacc_vv, rvv_lift_mac(analysis, insn, rvv_elements_macc, NULL))
-DEFINE_RVV_LIFTER(vmacc_vx, rvv_lift_mac(analysis, insn, rvv_elements_macc, rvv_x_element_operand(analysis, insn, 1, RVV_EEW)))
+DEFINE_RVV_LIFTER(vmacc_vx, rvv_lift_mac(analysis, insn, rvv_elements_macc, rvv_x_element_operand(analysis->bits, insn, 1, RVV_EEW)))
 DEFINE_RVV_LIFTER(vnmsac_vv, rvv_lift_mac(analysis, insn, rvv_elements_nmsac, NULL))
-DEFINE_RVV_LIFTER(vnmsac_vx, rvv_lift_mac(analysis, insn, rvv_elements_nmsac, rvv_x_element_operand(analysis, insn, 1, RVV_EEW)))
+DEFINE_RVV_LIFTER(vnmsac_vx, rvv_lift_mac(analysis, insn, rvv_elements_nmsac, rvv_x_element_operand(analysis->bits, insn, 1, RVV_EEW)))
 DEFINE_RVV_LIFTER(vmadd_vv, rvv_lift_mac(analysis, insn, rvv_elements_madd, NULL))
-DEFINE_RVV_LIFTER(vmadd_vx, rvv_lift_mac(analysis, insn, rvv_elements_madd, rvv_x_element_operand(analysis, insn, 1, RVV_EEW)))
+DEFINE_RVV_LIFTER(vmadd_vx, rvv_lift_mac(analysis, insn, rvv_elements_madd, rvv_x_element_operand(analysis->bits, insn, 1, RVV_EEW)))
 DEFINE_RVV_LIFTER(vnmsub_vv, rvv_lift_mac(analysis, insn, rvv_elements_nmsub, NULL))
-DEFINE_RVV_LIFTER(vnmsub_vx, rvv_lift_mac(analysis, insn, rvv_elements_nmsub, rvv_x_element_operand(analysis, insn, 1, RVV_EEW)))
+DEFINE_RVV_LIFTER(vnmsub_vx, rvv_lift_mac(analysis, insn, rvv_elements_nmsub, rvv_x_element_operand(analysis->bits, insn, 1, RVV_EEW)))
 DEFINE_RVV_LIFTER(vaaddu_vv, rvv_lift_average(analysis, insn, false, false, RVV_SCALAR_VV))
 DEFINE_RVV_LIFTER(vaaddu_vx, rvv_lift_average(analysis, insn, false, false, RVV_SCALAR_VX))
 DEFINE_RVV_LIFTER(vaadd_vv, rvv_lift_average(analysis, insn, false, true, RVV_SCALAR_VV))
@@ -302,8 +297,8 @@ static RzILOpEffect *rvv_lift_v0_data(RzAnalysis *analysis, cs_insn *insn,
 		return NOP();
 	}
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_scalar(scalar, RVV_FORM_UNSIGNED),
-		.value = op(rvv_first_operand(RVV_FORM_UNSIGNED), rvv_second_operand(scalar, RVV_FORM_UNSIGNED), rvv_mask_bit("v0")),
+		.pre_loop = rvv_set_scalar(scalar, false),
+		.value = op(rvv_first_operand(false), rvv_second_operand(scalar, false), rvv_mask_bit("v0")),
 	};
 	return rvv_lift_elementwise_eew_equals_sew(analysis, vd,
 		rvv_vreg_index(ri->operands[1].reg),

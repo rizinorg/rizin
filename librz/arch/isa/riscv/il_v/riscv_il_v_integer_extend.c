@@ -29,10 +29,10 @@ static RzILOpEffect *rvv_lift_integer_extend(RzAnalysis *analysis, cs_insn *insn
 		.source2_base = -1,
 		.masked = masked,
 	};
-	RzILOpBitVector *source_element = rvv_elements_extract(RVV_SRC1_PHYREG,
-		VARL(RVV_SMALL_EEW_BIT_OFFSET), RVV_SMALL_EEW);
+	RzILOpBitVector *source_element = rvv_elements_extract(VARL(RVV_SRC1_PHYREG),
+		VARL(RVV_SMALL_EEW_BIT_OFFSET), rvv_elements_mask(RVV_SMALL_EEW));
 	RvvILCallback callback = {
-		.value = rvv_elements_convert(source_element, sign_extend ? RVV_FORM_SIGNED : RVV_FORM_UNSIGNED, RVV_SMALL_EEW),
+		.value = rvv_elements_extend(source_element, sign_extend, RVV_SMALL_EEW),
 	};
 	return rvv_lift_elementwise(analysis, &layout, &callback);
 }

@@ -926,7 +926,7 @@ static RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzI
 		bit_offset = RVV_SMALL_EEW_BIT_OFFSET;
 	}
 	return SETL(RVV_DST_PHYREG,
-		rvv_elements_deposit(RVV_DST_PHYREG, value, VARL(bit_offset), lane_mask));
+		rvv_elements_deposit(VARL(RVV_DST_PHYREG), value, VARL(bit_offset), lane_mask));
 }
 
 /* What one iteration runs on behalf of the instruction. */
@@ -1001,5 +1001,20 @@ RzILOpBitVector *rvv_effect_end_bit_offset(void) {
 
 /* The current element of an equal-EEW operand held in scratchpad source. */
 RzILOpBitVector *rvv_binary_operand(const char *source) {
-	return rvv_elements_extract(source, VARL(RVV_EEW_BIT_OFFSET), RVV_EEW);
+	return rvv_elements_extract(VARL(source), VARL(RVV_EEW_BIT_OFFSET), rvv_elements_mask(RVV_EEW));
+}
+
+/* Sign-extend a zero-extended element (owned) if sign is set, else leave it as it is. */
+RzILOpBitVector *rvv_elements_extend(RzILOpBitVector *value, bool sign, const char *width_varname) {
+	return sign ? rvv_elements_sign_extend(value, rvv_elements_sign_bit(width_varname)) : value;
+}
+
+/* Finish the callback of a saturating operation: write limit if overflow is true
+ * and result otherwise, and set vxsat accordingly. All three are evaluated after
+ * pre_element, so they may read the locals that it sets. */
+void rvv_saturate_result(RvvILCallback *callback, RzAnalysis *analysis, RzILOpBitVector *result,
+	RzILOpBool *overflow, RzILOpBitVector *limit) {
+	callback->pre_element = rvv_seq(callback->pre_element, SETL(RVV_SATURATED, overflow));
+	callback->value = ITE(VARL(RVV_SATURATED), limit, result);
+	callback->effect = rvv_set_vxsat_if(analysis->bits, VARL(RVV_SATURATED));
 }

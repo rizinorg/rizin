@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "riscv_il_v_base.h"
-#include "riscv_il_v_element_processor.h"
-
-#include "analysis_private.h"
 #include "../../riscv_il_base.h"
 
 #include <rz_il/rz_il_opbuilder_begin.h>
@@ -360,15 +357,76 @@ RzILOpBool *rvv_group_excludes_register(int group_base, int reg) {
 	return excludes ? excludes : IL_TRUE;
 }
 
+RzILOpBitVector *rvv_elements_const(ut64 value) {
+	return UN(RVV_VLEN, value);
+}
+
+RzILOpBitVector *rvv_elements_width(const char *width_varname) {
+	return UNSIGNED(RVV_VLEN, VARL(width_varname));
+}
+
+/* Every element width local, with the RVV_VLEN wide locals derived from it: its lane
+ * mask (the low width bits set) and its sign bit. */
+static const struct {
+	const char *width;
+	const char *lane_mask;
+	const char *sign_bit;
+} rvv_element_widths[] = {
+	{ "_rvv_eew", "_rvv_eew_mask", "_rvv_eew_sign_bit" },
+	{ "_rvv_small_eew", "_rvv_small_eew_mask", "_rvv_small_eew_sign_bit" },
+	{ "_rvv_large_eew", "_rvv_large_eew_mask", "_rvv_large_eew_sign_bit" },
+	{ "_rvv_reduction_eew", "_rvv_reduction_eew_mask", "_rvv_reduction_eew_sign_bit" },
+	{ "_rvv_ei16_eew", "_rvv_ei16_eew_mask", "_rvv_ei16_eew_sign_bit" },
+	{ "_rvv_sew", "_rvv_sew_mask", "_rvv_sew_sign_bit" },
+};
+
+static size_t rvv_element_width_index(const char *width_varname) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(rvv_element_widths); i++) {
+		if (RZ_STR_EQ(rvv_element_widths[i].width, width_varname)) {
+			return i;
+		}
+	}
+	rz_warn_if_reached();
+	return 0;
+}
+
+/* Set an element width local together with its lane mask and its sign bit, which
+ * reads, writes and sign extensions at that width use. width is owned. */
+RzILOpEffect *rvv_set_element_width(const char *width_varname, RzILOpBitVector *width) {
+	size_t i = rvv_element_width_index(width_varname);
+	return SEQ3(SETL(width_varname, width),
+		SETL(rvv_element_widths[i].lane_mask,
+			SHIFTR0(rz_il_all_ones(RVV_VLEN), SUB(rvv_elements_const(RVV_VLEN), rvv_elements_width(width_varname)))),
+		SETL(rvv_element_widths[i].sign_bit,
+			riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN)));
+}
+
+RzILOpBitVector *rvv_elements_mask(const char *width_varname) {
+	return VARL(rvv_element_widths[rvv_element_width_index(width_varname)].lane_mask);
+}
+
+/* 1 << (width - 1): the sign bit and signed minimum of a width-bit element. */
+RzILOpBitVector *rvv_elements_sign_bit(const char *width_varname) {
+	return VARL(rvv_element_widths[rvv_element_width_index(width_varname)].sign_bit);
+}
+
+/* The locals that lifters set in pre_loop or pre_element for the operations. */
+const char *const RVV_SCALAR = "_rvv_scalar";
+const char *const RVV_VXRM = "_rvv_vxrm";
+const char *const RVV_SHIFT_DISTANCE = "_rvv_shift_distance";
+const char *const RVV_RAW_RESULT = "_rvv_raw_result";
+const char *const RVV_ROUNDED_RESULT = "_rvv_rounded_result";
+const char *const RVV_SATURATED = "_rvv_saturated";
+
 /* RVV scalar integer operands are sign-extended from XLEN and then truncated
  * to the operand EEW.  Keeping the upper container bits clear is important:
  * the fixed RVV_VLEN-bit value is a storage convention, not a widened value. */
-RzILOpBitVector *rvv_x_element_operand(RzAnalysis *analysis, cs_insn *insn,
+RzILOpBitVector *rvv_x_element_operand(ut32 xlen, cs_insn *insn,
 	unsigned operand_index, const char *width_varname) {
-	RzILOpBitVector *value = riscv_il_get_reg(analysis->bits,
+	RzILOpBitVector *value = riscv_il_get_reg(xlen,
 		insn->detail->riscv.operands[operand_index].reg);
 	value = SIGNED(RVV_VLEN, value);
-	return rvv_elements_mask_to_width(value, width_varname);
+	return LOGAND(value, rvv_elements_mask(width_varname));
 }
 
 RzILOpBitVector *rvv_simm5_element_operand(cs_insn *insn,
@@ -376,21 +434,21 @@ RzILOpBitVector *rvv_simm5_element_operand(cs_insn *insn,
 	ut64 immediate = (ut64)insn->detail->riscv.operands[operand_index].imm & 0x1f;
 	RzILOpBitVector *value = UN(5, immediate);
 	value = SIGNED(RVV_VLEN, value);
-	return rvv_elements_mask_to_width(value, width_varname);
+	return LOGAND(value, rvv_elements_mask(width_varname));
 }
 
 RzILOpBitVector *rvv_uimm5_element_operand(cs_insn *insn,
 	unsigned operand_index, const char *width_varname) {
 	ut64 immediate = (ut64)insn->detail->riscv.operands[operand_index].imm & 0x1f;
-	return rvv_elements_mask_to_width(rvv_elements_const(immediate), width_varname);
+	return LOGAND(rvv_elements_const(immediate), rvv_elements_mask(width_varname));
 }
 
 /* vxrm occupies vcsr[2:1]: 0 RNU, 1 RNE, 2 RDN, 3 ROD. */
-RzILOpBitVector *rvv_vxrm(RzAnalysis *analysis) {
-	return UNSIGNED(2, SHIFTR0(VARG("vcsr"), UN(analysis->bits, 1)));
+RzILOpBitVector *rvv_vxrm(ut32 xlen) {
+	return UNSIGNED(2, SHIFTR0(VARG("vcsr"), UN(xlen, 1)));
 }
 
 /* vxsat occupies vcsr[0]. */
-RzILOpEffect *rvv_set_vxsat_if(RzAnalysis *analysis, RzILOpBool *saturated) {
-	return BRANCH(saturated, SETG("vcsr", LOGOR(VARG("vcsr"), UN(analysis->bits, 1))), NOP());
+RzILOpEffect *rvv_set_vxsat_if(ut32 xlen, RzILOpBool *saturated) {
+	return BRANCH(saturated, SETG("vcsr", LOGOR(VARG("vcsr"), UN(xlen, 1))), NOP());
 }

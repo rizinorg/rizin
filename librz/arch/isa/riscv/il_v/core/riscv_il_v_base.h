@@ -86,9 +86,24 @@ RzILOpBitVector *rvv_select_physical_register(int base, int chunk_count,
 	const char *chunk_local, ut32 xlen);
 RzILOpEffect *rvv_commit_physical_register(int base, int chunk_count,
 	const char *chunk_local, const char *value_local, ut32 xlen);
+RzILOpBitVector *rvv_elements_const(ut64 value);
+
+/* Element width locals, by name. Setting one also sets its lane mask and sign bit. */
+RzILOpBitVector *rvv_elements_width(const char *width_varname);
+RzILOpEffect *rvv_set_element_width(const char *width_varname, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_mask(const char *width_varname);
+RzILOpBitVector *rvv_elements_sign_bit(const char *width_varname);
+
+/* The locals that lifters set in pre_loop or pre_element for the operations. */
+extern const char *const RVV_SCALAR; ///< The scalar or immediate operand, extended as the operation takes it.
+extern const char *const RVV_VXRM; ///< The fixed-point rounding mode, 2 bits.
+extern const char *const RVV_SHIFT_DISTANCE; ///< How far a fixed-point result is shifted right.
+extern const char *const RVV_RAW_RESULT; ///< A fixed-point result before rounding and saturation.
+extern const char *const RVV_ROUNDED_RESULT; ///< A fixed-point result before saturation.
+extern const char *const RVV_SATURATED; ///< Whether the result does not fit its element, a bool.
 
 /* Scalar and immediate element operands, truncated to the named width. */
-RzILOpBitVector *rvv_x_element_operand(RzAnalysis *analysis, cs_insn *insn,
+RzILOpBitVector *rvv_x_element_operand(ut32 xlen, cs_insn *insn,
 	unsigned operand_index, const char *width_varname);
 RzILOpBitVector *rvv_simm5_element_operand(cs_insn *insn,
 	unsigned operand_index, const char *width_varname);
@@ -96,7 +111,7 @@ RzILOpBitVector *rvv_uimm5_element_operand(cs_insn *insn,
 	unsigned operand_index, const char *width_varname);
 
 /* Fixed-point CSR state, shared by the equal- and mixed-width lifters. */
-RzILOpBitVector *rvv_vxrm(RzAnalysis *analysis);
-RzILOpEffect *rvv_set_vxsat_if(RzAnalysis *analysis, RzILOpBool *saturated);
+RzILOpBitVector *rvv_vxrm(ut32 xlen);
+RzILOpEffect *rvv_set_vxsat_if(ut32 xlen, RzILOpBool *saturated);
 
 #endif // RISCV_IL_V_BASE_H

@@ -53,7 +53,7 @@ static RzILOpEffect *rvv_select_group_phyreg(RzAnalysis *analysis, int base, int
  * index by VLMAX; past the group, the value is meaningless. */
 static RzILOpEffect *rvv_read_group_element(RzAnalysis *analysis, int base, int max_regs, RzILOpBitVector *index, const char *eew) {
 	return SEQ2(rvv_select_group_phyreg(analysis, base, max_regs, index, eew),
-		SETL(RVV_GROUP_ELEMENT, rvv_elements_extract(RVV_GROUP_PHYREG, rvv_group_bit_in_phyreg(), eew)));
+		SETL(RVV_GROUP_ELEMENT, rvv_elements_extract(VARL(RVV_GROUP_PHYREG), rvv_group_bit_in_phyreg(), rvv_elements_mask(eew))));
 }
 
 /* The element read last, or 0 when its index is not below VLMAX. */
@@ -400,7 +400,7 @@ static RzILOpEffect *rvv_lift_vcompress(RzAnalysis *analysis, cs_insn *insn) {
 		rvv_group_excludes_register(vd, vs1));
 	RzILOpEffect *write = SEQ4(
 		rvv_select_group_phyreg(analysis, vd, max_regs, UNSIGNED(RVV_VLEN, VARL(RVV_COMPRESS_COUNT)), RVV_EEW),
-		SETL(RVV_GROUP_PHYREG, rvv_elements_deposit(RVV_GROUP_PHYREG, rvv_binary_operand(RVV_SRC1_PHYREG), rvv_group_bit_in_phyreg(), rvv_elements_mask(RVV_EEW))),
+		SETL(RVV_GROUP_PHYREG, rvv_elements_deposit(VARL(RVV_GROUP_PHYREG), rvv_binary_operand(RVV_SRC1_PHYREG), rvv_group_bit_in_phyreg(), rvv_elements_mask(RVV_EEW))),
 		rvv_commit_physical_register(vd, max_regs, RVV_GROUP_PHYREG_OFFSET, RVV_GROUP_PHYREG, analysis->bits),
 		riscv_il_increment_local(RVV_COMPRESS_COUNT, analysis->bits));
 	RvvILCallback callback = {
