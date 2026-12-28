@@ -14,6 +14,8 @@
 
 typedef struct {
 	RzCore *core;
+	RzBinObject *obj;
+	bool va;
 	HtUP *up;
 	size_t word_size;
 	RzBinSection *_selrefs;
@@ -68,13 +70,65 @@ static inline bool isInvalid(ut64 addr) {
 	return !isValid(addr);
 }
 
-static inline bool inBetween(RzBinSection *s, ut64 addr) {
-	if (!s || isInvalid(addr)) {
+static inline ut64 objc_sec_addr(RzBinObject *obj, const RzBinSection *s, bool va) {
+	return va ? rz_bin_object_addr_with_base(obj, s->vaddr) : s->paddr;
+}
+
+static inline ut64 objc_sec_size(const RzBinSection *s, bool va) {
+	return va ? s->vsize : s->size;
+}
+
+static ut64 objc_resolve_ptr(RzBinObject *obj, ut64 raw_va, bool va) {
+	if (isInvalid(raw_va)) {
+		return UT64_MAX;
+	}
+	if (!obj) {
+		return va ? raw_va : UT64_MAX;
+	}
+	if (va) {
+		if (!obj->baddr_shift) {
+			return raw_va;
+		}
+		ut64 shifted = rz_bin_object_addr_with_base(obj, raw_va);
+		if (rz_bin_get_section_at(obj, shifted, true)) {
+			return shifted;
+		}
+		if (rz_bin_get_section_at(obj, raw_va, true)) {
+			return raw_va;
+		}
+		return shifted;
+	}
+	ut64 target_va = rz_bin_object_addr_with_base(obj, raw_va);
+	RzBinSection *sec = rz_bin_get_section_at(obj, target_va, true);
+	if (!sec && obj->baddr_shift) {
+		target_va = raw_va;
+		sec = rz_bin_get_section_at(obj, target_va, true);
+	}
+	if (!sec) {
+		return UT64_MAX;
+	}
+	ut64 sec_va = rz_bin_object_addr_with_base(obj, sec->vaddr);
+	if (target_va < sec_va) {
+		return UT64_MAX;
+	}
+	ut64 delta = target_va - sec_va;
+	if (delta >= sec->size || UT64_ADD_OVFCHK(sec->paddr, delta)) {
+		return UT64_MAX;
+	}
+	return sec->paddr + delta;
+}
+
+static inline bool inBetween(const RzCoreObjc *o, const RzBinSection *s, ut64 addr) {
+	if (!o || !s || isInvalid(addr)) {
 		return false;
 	}
-	const ut64 from = s->vaddr;
-	const ut64 to = from + s->vsize;
-	return RZ_BETWEEN(from, addr, to);
+	const ut64 from = objc_sec_addr(o->obj, s, o->va);
+	const ut64 sz = objc_sec_size(s, o->va);
+	if (UT64_ADD_OVFCHK(from, sz)) {
+		return false;
+	}
+	const ut64 to = from + sz;
+	return addr >= from && addr < to;
 }
 
 static ut32 readDword(RzCoreObjc *objc, ut64 addr, bool *success) {
@@ -106,8 +160,12 @@ static ut64 getRefPtr(RzCoreObjc *o, ut64 classMethodsVA, bool *rfound) {
 	*rfound = false;
 
 	bool readSuccess;
-	ut64 namePtr = readQword(o, classMethodsVA, &readSuccess);
+	ut64 rawNamePtr = readQword(o, classMethodsVA, &readSuccess);
 	if (!readSuccess) {
+		return UT64_MAX;
+	}
+	ut64 namePtr = objc_resolve_ptr(o->obj, rawNamePtr, o->va);
+	if (isInvalid(namePtr)) {
 		return UT64_MAX;
 	}
 
@@ -123,13 +181,13 @@ static ut64 getRefPtr(RzCoreObjc *o, ut64 classMethodsVA, bool *rfound) {
 	ut64 *addr;
 	rz_vector_foreach (vec, addr) {
 		const ut64 at = *addr;
-		if (inBetween(o->_selrefs, at)) {
+		if (inBetween(o, o->_selrefs, at)) {
 			isMsgRef = false;
 			ref = at;
-		} else if (inBetween(o->_msgrefs, at)) {
+		} else if (inBetween(o, o->_msgrefs, at)) {
 			isMsgRef = true;
 			ref = at;
-		} else if (inBetween(o->_const, at)) {
+		} else if (inBetween(o, o->_const, at)) {
 			cnt++;
 		}
 	}
@@ -144,26 +202,33 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 	ut64 off;
 	rz_return_val_if_fail(objc->_const && objc->_selrefs, false);
 
-	const ut64 va_const = objc->_const->vaddr;
-	size_t ss_const = objc->_const->vsize;
-	const ut64 va_selrefs = objc->_selrefs->vaddr;
-	size_t ss_selrefs = objc->_selrefs->vsize;
+	const ut64 va_const = objc_sec_addr(objc->obj, objc->_const, objc->va);
+	size_t ss_const = objc_sec_size(objc->_const, objc->va);
+	const ut64 va_selrefs = objc_sec_addr(objc->obj, objc->_selrefs, objc->va);
+	size_t ss_selrefs = objc_sec_size(objc->_selrefs, objc->va);
 
 	// TODO: check if ss_const or ss_selrefs are too big before going further
 	size_t maxsize = RZ_MAX(ss_const, ss_selrefs);
+	if (maxsize == 0) {
+		return false;
+	}
 	ut8 *buf = calloc(1, maxsize);
 	if (!buf) {
 		return false;
 	}
 	const size_t word_size = objc->word_size; // assuming 8 because of the read_le64
-	if (!rz_io_read_at_mapped(objc->core->io, objc->_const->vaddr, buf, ss_const)) {
+	if (!rz_io_read_at_mapped(objc->core->io, va_const, buf, ss_const)) {
 		RZ_LOG_ERROR("aao: Cannot read the whole const section %zu\n", ss_const);
 		free(buf);
 		return false;
 	}
 	for (off = 0; off + word_size < ss_const && (off + 8) < maxsize; off += word_size) {
+		if (rz_interrupt_is_breaked(objc->core->intr)) {
+			free(buf);
+			return false;
+		}
 		ut64 va = va_const + off;
-		ut64 xrefs_to = rz_read_le64(buf + off);
+		ut64 xrefs_to = objc_resolve_ptr(objc->obj, rz_read_le64(buf + off), objc->va);
 		if (isValid(xrefs_to)) {
 			array_add(objc, va, xrefs_to);
 		}
@@ -174,8 +239,12 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 		return false;
 	}
 	for (off = 0; off + word_size < ss_selrefs && (off + 8) < maxsize; off += word_size) {
+		if (rz_interrupt_is_breaked(objc->core->intr)) {
+			free(buf);
+			return false;
+		}
 		ut64 va = va_selrefs + off;
-		ut64 xrefs_to = rz_read_le64(buf + off);
+		ut64 xrefs_to = objc_resolve_ptr(objc->obj, rz_read_le64(buf + off), objc->va);
 		if (isValid(xrefs_to)) {
 			array_add(objc, xrefs_to, va);
 		}
@@ -191,7 +260,12 @@ static RzCoreObjc *core_objc_new(RzCore *core) {
 		return false;
 	}
 	RzCoreObjc *o = RZ_NEW0(RzCoreObjc);
+	if (!o) {
+		return NULL;
+	}
 	o->core = core;
+	o->obj = obj;
+	o->va = core->io->va;
 	o->word_size = rz_asm_is_bits(core->rasm, 64) ? 8 : 4;
 	if (o->word_size != 8) {
 		RZ_LOG_WARN("aao is experimental on 32bit binaries\n");
@@ -244,19 +318,29 @@ static bool objc_find_refs(RzCore *core) {
 
 	size_t total_xrefs = 0;
 	bool readSuccess = true;
-	for (ut64 off = 0; off < objc->_data->vsize && readSuccess; off += objc2ClassSize) {
+	const ut64 va_data = objc_sec_addr(objc->obj, objc->_data, objc->va);
+	const ut64 ss_data = objc_sec_size(objc->_data, objc->va);
+	for (ut64 off = 0; off < ss_data && readSuccess; off += objc2ClassSize) {
 		if (!readSuccess || rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
 
-		ut64 va = objc->_data->vaddr + off;
+		ut64 va = va_data + off;
 		// XXX do a single rz_io_read_at_mapped() and just rz_read_le64() here
-		ut64 classRoVA = readQword(objc, va + objc2ClassInfoOffs, &readSuccess) & ~7ULL;
-		if (!readSuccess || isInvalid(classRoVA)) {
+		ut64 rawClassRo = readQword(objc, va + objc2ClassInfoOffs, &readSuccess) & ~7ULL;
+		if (!readSuccess || isInvalid(rawClassRo)) {
 			continue;
 		}
-		ut64 classMethodsVA = readQword(objc, classRoVA + objc2ClassBaseMethsOffs, &readSuccess);
-		if (!readSuccess || isInvalid(classMethodsVA)) {
+		ut64 classRoVA = objc_resolve_ptr(objc->obj, rawClassRo, objc->va);
+		if (isInvalid(classRoVA)) {
+			continue;
+		}
+		ut64 rawClassMethods = readQword(objc, classRoVA + objc2ClassBaseMethsOffs, &readSuccess);
+		if (!readSuccess || isInvalid(rawClassMethods)) {
+			continue;
+		}
+		ut64 classMethodsVA = objc_resolve_ptr(objc->obj, rawClassMethods, objc->va);
+		if (isInvalid(classMethodsVA)) {
 			continue;
 		}
 
@@ -300,25 +384,25 @@ static bool objc_find_refs(RzCore *core) {
 					if (found && vec) {
 						ut64 *addr_it;
 						rz_vector_foreach (vec, addr_it) {
-							if (inBetween(objc->_selrefs, *addr_it)) {
+							if (inBetween(objc, objc->_selrefs, *addr_it)) {
 								selRefVA = *addr_it;
 								break;
 							}
 						}
 					}
 					found = isValid(selRefVA);
-				} else if (inBetween(objc->_selrefs, name_ptr)) {
+				} else if (inBetween(objc, objc->_selrefs, name_ptr)) {
 					selRefVA = name_ptr;
 					found = true;
 				} else {
 					bool ok_sel = false;
-					ut64 sel_str = readQword(objc, name_ptr, &ok_sel);
+					ut64 sel_str = objc_resolve_ptr(objc->obj, readQword(objc, name_ptr, &ok_sel), objc->va);
 					if (ok_sel && isValid(sel_str)) {
 						RzVector *vec = ht_up_find(objc->up, sel_str, &found);
 						if (found && vec) {
 							ut64 *addr_it;
 							rz_vector_foreach (vec, addr_it) {
-								if (inBetween(objc->_selrefs, *addr_it)) {
+								if (inBetween(objc, objc->_selrefs, *addr_it)) {
 									selRefVA = *addr_it;
 									break;
 								}
@@ -331,7 +415,7 @@ static bool objc_find_refs(RzCore *core) {
 				selRefVA = getRefPtr(objc, va, &found);
 				if (found) {
 					bool succ = false;
-					funcVA = readQword(objc, va + objc2ClassMethImpOffs, &succ);
+					funcVA = objc_resolve_ptr(objc->obj, readQword(objc, va + objc2ClassMethImpOffs, &succ), objc->va);
 					if (!succ) {
 						break;
 					}
@@ -355,15 +439,19 @@ static bool objc_find_refs(RzCore *core) {
 	}
 	rz_core_notify_done(core, "%s", notify);
 
-	const ut64 va_selrefs = objc->_selrefs->vaddr;
-	const ut64 ss_selrefs = va_selrefs + objc->_selrefs->vsize;
+	const ut64 va_selrefs = objc_sec_addr(objc->obj, objc->_selrefs, objc->va);
+	const ut64 sz_selrefs = objc_sec_size(objc->_selrefs, objc->va);
+	const ut64 ss_selrefs = UT64_ADD_OVFCHK(va_selrefs, sz_selrefs) ? UT64_MAX : va_selrefs + sz_selrefs;
 
 	rz_core_notify_begin(core, "Found %zu objc xrefs...", total_xrefs);
 	size_t total_words = 0;
 	const size_t word_size = objc->word_size;
-	for (ut64 a = va_selrefs; a < ss_selrefs; a += word_size) {
+	for (ut64 a = va_selrefs; a < ss_selrefs && !rz_interrupt_is_breaked(core->intr); a += word_size) {
 		rz_meta_set(core->analysis, RZ_META_TYPE_DATA, a, word_size, NULL);
 		total_words++;
+		if (UT64_ADD_OVFCHK(a, word_size)) {
+			break;
+		}
 	}
 	rz_core_notify_done(core, "Found %zu objc xrefs in %zu dwords.", total_xrefs, total_words);
 	core_objc_free(objc);
@@ -458,7 +546,11 @@ static size_t objc_link_msg_send_stubs(RzCore *core) {
 		RzListIter *mit;
 		const RzBinSymbol *m;
 		rz_list_foreach (cls->methods, mit, m) {
-			if (!m || RZ_STR_ISEMPTY(m->name) || isInvalid(m->vaddr)) {
+			if (!m || RZ_STR_ISEMPTY(m->name)) {
+				continue;
+			}
+			ut64 m_addr = core->io->va ? rz_bin_object_addr_with_base(obj, m->vaddr) : m->paddr;
+			if (isInvalid(m_addr)) {
 				continue;
 			}
 			RzVector *vec = ht_sp_find(sel_to_imps, m->name, NULL);
@@ -475,14 +567,13 @@ static size_t objc_link_msg_send_stubs(RzCore *core) {
 			bool dup = false;
 			ut64 *existing;
 			rz_vector_foreach (vec, existing) {
-				if (*existing == m->vaddr) {
+				if (*existing == m_addr) {
 					dup = true;
 					break;
 				}
 			}
 			if (!dup) {
-				ut64 va = m->vaddr;
-				rz_vector_push(vec, &va);
+				rz_vector_push(vec, &m_addr);
 			}
 		}
 	}
@@ -652,13 +743,18 @@ static ut64 arm64_get_imm12(ut32 op) {
  * \param selector_out buffer to write the selector string to
  * \param selector_out_sz buffer size of \p selector_out
  */
-static bool read_selector_indirect(RzIO *io, ut64 str_ptr_addr, size_t ptr_size, char *selector_out, size_t selector_out_sz) {
-	ut8 ptr[8];
-	if (!rz_io_read_at_mapped(io, str_ptr_addr, ptr, ptr_size)) {
+static bool read_selector_indirect(RzCore *core, ut64 str_ptr_addr, size_t ptr_size, char *selector_out, size_t selector_out_sz) {
+	ut8 ptr[8] = { 0 };
+	if (!rz_io_read_at_mapped(core->io, str_ptr_addr, ptr, ptr_size)) {
 		return false;
 	}
-	ut64 str_addr = ptr_size == 4 ? rz_read_le32(ptr) : rz_read_le64(ptr);
-	if (rz_io_nread_at(io, str_addr, (ut8 *)selector_out, selector_out_sz - 1) <= 0) {
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
+	ut64 raw_str_addr = ptr_size == 4 ? rz_read_le32(ptr) : rz_read_le64(ptr);
+	ut64 str_addr = objc_resolve_ptr(obj, raw_str_addr, core->io->va);
+	if (isInvalid(str_addr)) {
+		return false;
+	}
+	if (rz_io_nread_at(core->io, str_addr, (ut8 *)selector_out, selector_out_sz - 1) <= 0) {
 		return false;
 	}
 	selector_out[selector_out_sz - 1] = '\0';
@@ -669,7 +765,7 @@ static bool objc_stubs_extract_arm64(RzCore *core, ut8 *stub_contents, ut64 addr
 	ut64 str_base = arm64_adrp_get_addr(addr, rz_read_le32(stub_contents));
 	ut64 str_off = arm64_get_imm12(rz_read_le32(stub_contents + 4)) * ptr_size;
 	ut64 str_ptr = str_base + str_off;
-	return read_selector_indirect(core->io, str_ptr, ptr_size, selector_out, selector_out_sz);
+	return read_selector_indirect(core, str_ptr, ptr_size, selector_out, selector_out_sz);
 }
 
 static bool objc_stubs_extract_arm64_64(RzCore *core, ut8 *stub_contents, ut64 addr, char *selector_out, size_t selector_out_sz) {
@@ -691,7 +787,7 @@ static bool objc_stubs_extract_x86_64(RzCore *core, ut8 *stub_contents, ut64 add
 	//   followed by 4 bytes forming the disp32
 	st32 disp32 = rz_read_le32(stub_contents + 3);
 	ut64 str_ptr = addr + 7 + (st64)disp32;
-	return read_selector_indirect(core->io, str_ptr, 8, selector_out, selector_out_sz);
+	return read_selector_indirect(core, str_ptr, 8, selector_out, selector_out_sz);
 }
 
 typedef struct {
@@ -836,7 +932,9 @@ RZ_API void rz_core_analysis_objc_stubs(RzCore *core) {
 	RZ_LOG_ERROR("__objc_stubs section not found for analysis\n");
 	return;
 found:
-	analyze_objc_stubs(core, stubs_section->vaddr, stubs_section->vsize);
+	analyze_objc_stubs(core,
+		objc_sec_addr(obj, stubs_section, core->io->va),
+		objc_sec_size(stubs_section, core->io->va));
 }
 
 /**
@@ -851,11 +949,11 @@ RZ_API void rz_core_objc_block_free(RZ_NULLABLE RzCoreObjcBlock *blk) {
 	free(blk);
 }
 
-static bool is_exec_section_addr(RzBinObject *obj, ut64 addr) {
+static bool is_exec_section_addr(RzBinObject *obj, ut64 addr, bool va) {
 	if (isInvalid(addr)) {
 		return false;
 	}
-	RzBinSection *sec = rz_bin_get_section_at(obj, addr, true);
+	RzBinSection *sec = rz_bin_get_section_at(obj, addr, va);
 	return sec && (sec->perm & RZ_PERM_X);
 }
 
@@ -929,6 +1027,7 @@ RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blo
 
 	const ut32 ptr_sz = rz_asm_is_bits(core->rasm, 32) ? 4 : 8;
 	const bool be = rz_asm_is_big_endian_set(core->rasm);
+	const bool va = core->io->va;
 	const size_t lit_sz = ptr_sz == 8 ? 32 : 20;
 	HtUP *seen = ht_up_new(NULL, NULL);
 	if (!seen) {
@@ -936,8 +1035,15 @@ RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blo
 	}
 
 	for (size_t i = 0; i < relocs->relocs_count; i++) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		const RzBinReloc *rel = relocs->relocs[i];
-		if (!rel || isInvalid(rel->vaddr)) {
+		if (!rel) {
+			continue;
+		}
+		ut64 rel_addr = va ? rz_bin_object_addr_with_base(obj, rel->vaddr) : rel->paddr;
+		if (isInvalid(rel_addr)) {
 			continue;
 		}
 		const char *rname = NULL;
@@ -954,25 +1060,25 @@ RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blo
 		if (!is_global && !is_stack) {
 			continue;
 		}
-		RzBinSection *rel_sec = rz_bin_get_section_at(obj, rel->vaddr, true);
+		RzBinSection *rel_sec = rz_bin_get_section_at(obj, rel_addr, va);
 		if (!rel_sec || is_got_or_ptr_table_section(core->bin, rel_sec)) {
 			continue;
 		}
 		bool dup = false;
-		ht_up_find(seen, rel->vaddr, &dup);
+		ht_up_find(seen, rel_addr, &dup);
 		if (dup) {
 			continue;
 		}
-		ht_up_insert(seen, rel->vaddr, (void *)1);
+		ht_up_insert(seen, rel_addr, (void *)1);
 
 		ut8 lbuf[32] = { 0 };
-		if (rz_io_nread_at(core->io, rel->vaddr, lbuf, lit_sz) != (int)lit_sz) {
+		if (rz_io_nread_at(core->io, rel_addr, lbuf, lit_sz) != (int)lit_sz) {
 			continue;
 		}
 		ut32 flags = rz_read_ble32(lbuf + ptr_sz, be);
-		ut64 invoke = rz_read_ble(lbuf + ptr_sz + 8, be, (int)(ptr_sz * 8));
-		ut64 desc = rz_read_ble(lbuf + ptr_sz + 8 + ptr_sz, be, (int)(ptr_sz * 8));
-		if (!is_exec_section_addr(obj, invoke) || isInvalid(desc)) {
+		ut64 invoke = objc_resolve_ptr(obj, rz_read_ble(lbuf + ptr_sz + 8, be, (int)(ptr_sz * 8)), va);
+		ut64 desc = objc_resolve_ptr(obj, rz_read_ble(lbuf + ptr_sz + 8 + ptr_sz, be, (int)(ptr_sz * 8)), va);
+		if (!is_exec_section_addr(obj, invoke, va) || isInvalid(desc)) {
 			continue;
 		}
 
@@ -1013,15 +1119,15 @@ RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blo
 				st32 copy_rel = (st32)rz_read_ble32(dbuf + 12, be);
 				st32 dispose_rel = (st32)rz_read_ble32(dbuf + 16, be);
 				if (copy_rel != 0) {
-					ut64 va = (desc + 12) + (ut64)(st64)copy_rel;
-					if (is_exec_section_addr(obj, va)) {
-						copy_helper = va;
+					ut64 target = (desc + 12) + (ut64)(st64)copy_rel;
+					if (is_exec_section_addr(obj, target, va)) {
+						copy_helper = target;
 					}
 				}
 				if (dispose_rel != 0) {
-					ut64 va = (desc + 16) + (ut64)(st64)dispose_rel;
-					if (is_exec_section_addr(obj, va)) {
-						dispose_helper = va;
+					ut64 target = (desc + 16) + (ut64)(st64)dispose_rel;
+					if (is_exec_section_addr(obj, target, va)) {
+						dispose_helper = target;
 					}
 				}
 			}
@@ -1029,18 +1135,18 @@ RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blo
 			block_size = rz_read_ble(dbuf + ptr_sz, be, (int)(ptr_sz * 8));
 			size_t off = (size_t)ptr_sz * 2;
 			if (flags & OBJC_BLOCK_HAS_COPY_DISPOSE) {
-				ut64 copy_va = rz_read_ble(dbuf + off, be, (int)(ptr_sz * 8));
-				ut64 dispose_va = rz_read_ble(dbuf + off + ptr_sz, be, (int)(ptr_sz * 8));
-				if (is_exec_section_addr(obj, copy_va)) {
+				ut64 copy_va = objc_resolve_ptr(obj, rz_read_ble(dbuf + off, be, (int)(ptr_sz * 8)), va);
+				ut64 dispose_va = objc_resolve_ptr(obj, rz_read_ble(dbuf + off + ptr_sz, be, (int)(ptr_sz * 8)), va);
+				if (is_exec_section_addr(obj, copy_va, va)) {
 					copy_helper = copy_va;
 				}
-				if (is_exec_section_addr(obj, dispose_va)) {
+				if (is_exec_section_addr(obj, dispose_va, va)) {
 					dispose_helper = dispose_va;
 				}
 				off += (size_t)ptr_sz * 2;
 			}
 			if (flags & OBJC_BLOCK_HAS_SIGNATURE) {
-				ut64 sig_va = rz_read_ble(dbuf + off, be, (int)(ptr_sz * 8));
+				ut64 sig_va = objc_resolve_ptr(obj, rz_read_ble(dbuf + off, be, (int)(ptr_sz * 8)), va);
 				signature = read_objc_block_signature(core, sig_va);
 			}
 		}
@@ -1050,7 +1156,7 @@ RZ_API RZ_OWN RzPVector /*<RzCoreObjcBlock *>*/ *rz_core_analysis_parse_objc_blo
 			free(signature);
 			break;
 		}
-		blk->addr = rel->vaddr;
+		blk->addr = rel_addr;
 		blk->flags = flags;
 		blk->invoke_addr = invoke;
 		blk->descriptor_addr = desc;
@@ -1083,8 +1189,14 @@ RZ_API bool rz_core_analysis_objc_blocks(RZ_NONNULL RzCore *core, RZ_NULLABLE Rz
 		return false;
 	}
 
+	if (core->flags) {
+		rz_flag_space_push(core->flags, "objc-blocks");
+	}
 	void **it;
 	rz_pvector_foreach (blocks, it) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		const RzCoreObjcBlock *b = *it;
 		if (!b || isInvalid(b->invoke_addr)) {
 			continue;
@@ -1109,9 +1221,21 @@ RZ_API bool rz_core_analysis_objc_blocks(RZ_NONNULL RzCore *core, RZ_NULLABLE Rz
 			? rz_str_newf("ObjC block invoke (%s)", b->signature)
 			: rz_str_dup("ObjC block invoke");
 		if (cmt) {
-			rz_core_meta_comment_add(core, cmt, b->invoke_addr);
+			const char *existing = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, b->invoke_addr);
+			if (RZ_STR_ISEMPTY(existing)) {
+				rz_core_meta_comment_add(core, cmt, b->invoke_addr);
+			} else if (!strstr(existing, cmt)) {
+				char *merged = rz_str_newf("%s; %s", existing, cmt);
+				if (merged) {
+					rz_core_meta_comment_add(core, merged, b->invoke_addr);
+					free(merged);
+				}
+			}
 			free(cmt);
 		}
+	}
+	if (core->flags) {
+		rz_flag_space_pop(core->flags);
 	}
 
 	if (state && state->mode == RZ_OUTPUT_MODE_JSON) {

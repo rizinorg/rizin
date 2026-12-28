@@ -186,12 +186,68 @@ static bool test_objc_small_method_list_ios14(void) {
 	mu_end;
 }
 
+static bool test_objc_blocks_rebased_va_flagspace_and_comments(void) {
+	// Rebased Mach-O (-B 0x200000000), flagspace preservation, comment append, and interrupt
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/mach0/mach0-blocks-ext", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open mach0-blocks-ext");
+	rz_core_bin_load(core, "bins/mach0/mach0-blocks-ext", 0x200000000ULL);
+
+	RzPVector *blocks = rz_core_analysis_parse_objc_blocks(core);
+	mu_assert_notnull(blocks, "parse rebased blocks");
+	mu_assert_eq(rz_pvector_len(blocks), 1, "1 rebased block found");
+	const RzCoreObjcBlock *b = rz_pvector_at(blocks, 0);
+	mu_assert_eq(b->addr, 0x200001090ULL, "rebased block addr");
+	mu_assert_eq(b->invoke_addr, 0x200000d40ULL, "rebased invoke addr");
+	mu_assert_eq(b->descriptor_addr, 0x200001070ULL, "rebased descriptor addr");
+	mu_assert_streq(b->signature, "i8@?0", "rebased signature");
+	rz_pvector_free(blocks);
+
+	// Preserve existing comment on invoke_addr and restore active flagspace cleanly
+	rz_meta_set_string(core->analysis, RZ_META_TYPE_COMMENT, 0x200000d40ULL, "existing note");
+	rz_flag_space_set(core->flags, RZ_FLAGS_FS_FUNCTIONS);
+	mu_assert_true(rz_core_analysis_objc_blocks(core, NULL), "aalob on rebased binary");
+	const RzSpace *cur_fs = rz_flag_space_cur(core->flags);
+	mu_assert_notnull(cur_fs, "flagspace restored");
+	mu_assert_streq(cur_fs->name, RZ_FLAGS_FS_FUNCTIONS, "previous flagspace preserved");
+	const char *cmt = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x200000d40ULL);
+	mu_assert_notnull(cmt, "comment present");
+	mu_assert_notnull(strstr(cmt, "existing note"), "existing comment not clobbered");
+	mu_assert_notnull(strstr(cmt, "ObjC block invoke (i8@?0)"), "block comment appended");
+
+	// io.va=false physical mode
+	rz_config_set_b(core->config, "io.va", false);
+	blocks = rz_core_analysis_parse_objc_blocks(core);
+	mu_assert_notnull(blocks, "parse blocks with io.va=false");
+	mu_assert_eq(rz_pvector_len(blocks), 1, "1 block found with io.va=false");
+	b = rz_pvector_at(blocks, 0);
+	mu_assert_eq(b->addr, 0x1090ULL, "physical block addr");
+	mu_assert_eq(b->invoke_addr, 0xd40ULL, "physical invoke addr");
+	mu_assert_streq(b->signature, "i8@?0", "physical signature");
+	rz_pvector_free(blocks);
+	rz_config_set_b(core->config, "io.va", true);
+
+	// Interrupt check
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_interrupt_set_breaked(core->intr, true);
+	blocks = rz_core_analysis_parse_objc_blocks(core);
+	mu_assert_notnull(blocks, "interrupted parse_objc_blocks");
+	mu_assert_eq(rz_pvector_len(blocks), 0, "interrupted parse returns 0 blocks");
+	rz_pvector_free(blocks);
+	rz_interrupt_break_pop(core->intr);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_objc_blocks_mach0_blocks_ext);
 	mu_run_test(test_objc_blocks_battery_life_arm64);
 	mu_run_test(test_objc_blocks_validation_and_small_desc);
 	mu_run_test(test_objc_stubs_and_refs);
 	mu_run_test(test_objc_small_method_list_ios14);
+	mu_run_test(test_objc_blocks_rebased_va_flagspace_and_comments);
 	return tests_passed != tests_run;
 }
 
