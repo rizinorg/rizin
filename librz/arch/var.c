@@ -1610,15 +1610,18 @@ RZ_API void rz_analysis_extract_rarg_cached(RZ_NONNULL RzAnalysis *analysis, RZ_
 					}
 				}
 			}
-		} else if (!f->is_variadic && !strcmp(fcn->cc, f->cc)) {
+		} else if (!f->is_variadic && f->cc && !strcmp(fcn->cc, f->cc)) {
 			callee = rz_analysis_function_name_guess(analysis->typedb, f->name);
 			if (callee) {
-				callee_rargs = RZ_MIN(max_count, rz_type_func_args_count(analysis->typedb, callee));
+				callee_rargs = RZ_MIN((size_t)max_count, rz_type_func_args_count(analysis->typedb, callee));
 			}
-			callee_rargs = callee_rargs ? callee_rargs : count_reg_arg_vars(f);
+			callee_rargs = callee_rargs ? callee_rargs : RZ_MIN((size_t)max_count, count_reg_arg_vars(f));
 			if (callee_rargs > 0) {
 				callee_rargs_l = rz_analysis_var_list(f, RZ_ANALYSIS_VAR_STORAGE_REG);
 			}
+		}
+		if (callee_rargs > (size_t)max_count) {
+			callee_rargs = (size_t)max_count;
 		}
 		size_t i;
 		for (i = 0; i < callee_rargs; i++) {

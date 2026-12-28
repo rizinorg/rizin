@@ -930,6 +930,39 @@ static bool test_rz_analysis_rarg_ctx(void) {
 	mu_assert_eq(ctx.max_count, 0, "null cc gives max_count 0");
 	rz_analysis_rarg_ctx_fini(&ctx);
 
+	// Callee with > RZ_ANALYSIS_CC_MAXARG (16) register arg vars must clamp to ctx.max_count without OOB read
+	RzAnalysisFunction *caller = rz_analysis_create_function(core->analysis, "rarg_caller", 0x200, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *callee = rz_analysis_create_function(core->analysis, "rarg_many_args", 0x300, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(caller, "caller");
+	mu_assert_notnull(callee, "callee");
+	rz_analysis_function_set_cc(core->analysis, caller, "amd64");
+	rz_analysis_function_set_cc(core->analysis, callee, "amd64");
+
+	const char *regs_over_max[] = {
+		"rdi", "rsi", "rdx", "rcx", "r8", "r9",
+		"xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5",
+		"xmm6", "xmm7", "rax", "rbx", "r10", "r11", "r12", "r13"
+	};
+	for (size_t k = 0; k < RZ_ARRAY_SIZE(regs_over_max); k++) {
+		RzAnalysisVarStorage stor;
+		rz_analysis_var_storage_init_reg(&stor, regs_over_max[k]);
+		char vname[32];
+		rz_strf(vname, "arg%" PFMTSZu, k + 1);
+		mu_assert_notnull(rz_analysis_function_set_var(callee, &stor, NULL, 8, vname), "set callee reg arg");
+	}
+
+	rz_analysis_rarg_ctx_init(core->analysis, caller, &ctx);
+	int caller_reg_set[RZ_ANALYSIS_CC_MAXARG + 2] = { 0 };
+	int caller_count = 0;
+	rz_analysis_op_init(&op);
+	op.type = RZ_ANALYSIS_OP_TYPE_CALL;
+	op.addr = 0x200;
+	op.jump = 0x300;
+	rz_analysis_extract_rarg_cached(core->analysis, &op, caller, &ctx, caller_reg_set, &caller_count);
+	mu_assert_eq(caller_count, ctx.max_count, "clamped callee reg arg propagation to ctx.max_count");
+	rz_analysis_op_fini(&op);
+	rz_analysis_rarg_ctx_fini(&ctx);
+
 	rz_core_free(core);
 	mu_end;
 }
