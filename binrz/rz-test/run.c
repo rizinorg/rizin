@@ -559,14 +559,21 @@ static RzTestAsmWorker *asm_pool_acquire(RzTestAsmPool *pool) {
 	RzTestAsmWorker *w = rz_pvector_empty(&pool->free_workers)
 		? NULL
 		: rz_pvector_pop(&pool->free_workers);
-	if (!w) {
-		w = asm_worker_new();
-		if (w && !rz_pvector_push(&pool->all_workers, w)) {
-			asm_worker_free(w);
-			w = NULL;
-		}
-	}
 	rz_th_lock_leave(pool->lock);
+	if (w) {
+		return w;
+	}
+	w = asm_worker_new();
+	if (!w) {
+		return NULL;
+	}
+	rz_th_lock_enter(pool->lock);
+	bool pushed = rz_pvector_push(&pool->all_workers, w);
+	rz_th_lock_leave(pool->lock);
+	if (!pushed) {
+		asm_worker_free(w);
+		return NULL;
+	}
 	return w;
 }
 
@@ -687,7 +694,7 @@ static void asm_worker_run_il(RzTestAsmWorker *w, const char *arch, const char *
 	while (pos < test->bytes_size) {
 		RzAnalysisOp aop = { 0 };
 		rz_analysis_op_init(&aop);
-		if (rz_analysis_op(w->analysis, &aop, addr, test->bytes + pos, (int)(test->bytes_size - pos), RZ_ANALYSIS_OP_MASK_IL) <= 0) {
+		if (rz_analysis_op(w->analysis, &aop, addr, test->bytes + pos, test->bytes_size - pos, RZ_ANALYSIS_OP_MASK_IL) <= 0) {
 			rz_strbuf_append(&err_sb, "Invalid\n");
 			rz_analysis_op_fini(&aop);
 			ok = false;
