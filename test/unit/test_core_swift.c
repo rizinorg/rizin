@@ -214,6 +214,77 @@ static bool test_swift_scanner_arch_bits_gate(void) {
 	mu_end;
 }
 
+static bool test_swift_chunked_large_section_and_interrupt(void) {
+	// Exercise >1 MiB executable range chunked scanning (boundary at 64 KiB + >1 MiB tail)
+	// and verify rz_interrupt_is_breaked stops scanning cleanly.
+	const ut64 total_sz = 0x110000ULL; // > 1 MiB
+	RzCore *core = swift_test_core("x86", 64, total_sz);
+	mu_assert_notnull(core, "rz_core_new");
+
+	ut8 *code = malloc((size_t)total_sz);
+	mu_assert_notnull(code, "alloc >1 MiB code buffer");
+	memset(code, 0x90, (size_t)total_sz);
+
+	// Place small inline string pair past 1 MiB (at 0x100ff8, straddling 0x101000 chunk boundary)
+	const ut64 str_off = 0x100ff8ULL;
+	size_t p = (size_t)str_off;
+	code[p++] = 0x48;
+	code[p++] = 0xb8;
+	memcpy(code + p, "BigSec!\0", 8);
+	p += 8;
+	code[p++] = 0x48;
+	code[p++] = 0xba;
+	rz_write_le64(code + p, 0xE700000000000000ULL);
+	p += 8;
+	code[p++] = 0xc3;
+
+	mu_assert_true(rz_io_write_at(core->io, 0, code, (size_t)total_sz), "write >1 MiB code");
+	free(code);
+
+	// Register a synthetic >1 MiB executable section with no functions to exercise section-scan path
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "bin file");
+	mu_assert_notnull(bf->o, "bin object");
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+	RzBinSection *sec = RZ_NEW0(RzBinSection);
+	mu_assert_notnull(sec, "alloc section");
+	sec->name = rz_str_dup("__TEXT.__text");
+	sec->vaddr = 0;
+	sec->paddr = 0;
+	sec->vsize = total_sz;
+	sec->size = total_sz;
+	sec->perm = RZ_PERM_RX;
+	rz_pvector_push(bf->o->sections, sec);
+
+	RzPVector *strs = rz_core_analysis_parse_swift_strings(core);
+	mu_assert_notnull(strs, "parse >1 MiB section");
+	mu_assert_eq(rz_pvector_len(strs), 1, "recovered small string past 1 MiB");
+	mu_assert_streq(((const RzCoreSwiftString *)rz_pvector_at(strs, 0))->value, "BigSec!", "decoded >1 MiB string");
+	rz_pvector_free(strs);
+
+	// Verify io.va=false scans via physical section address
+	rz_config_set_b(core->config, "io.va", false);
+	strs = rz_core_analysis_parse_swift_strings(core);
+	mu_assert_notnull(strs, "parse >1 MiB section with io.va=false");
+	mu_assert_eq(rz_pvector_len(strs), 1, "recovered string with io.va=false");
+	rz_pvector_free(strs);
+	rz_config_set_b(core->config, "io.va", true);
+
+	// Verify interrupt stops scan cleanly
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_interrupt_set_breaked(core->intr, true);
+	strs = rz_core_analysis_parse_swift_strings(core);
+	mu_assert_notnull(strs, "interrupted parse returns empty vector");
+	mu_assert_eq(rz_pvector_len(strs), 0, "interrupted parse stopped before 1 MiB tail");
+	rz_pvector_free(strs);
+	rz_interrupt_break_pop(core->intr);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_swift_decode_small_string);
 	mu_run_test(test_swift_inline_small_string_x86_64);
@@ -221,6 +292,7 @@ int all_tests(void) {
 	mu_run_test(test_swift_inline_small_string_reverse_x86_64);
 	mu_run_test(test_swift_arm64_movz_movk_and_adrp_add);
 	mu_run_test(test_swift_scanner_arch_bits_gate);
+	mu_run_test(test_swift_chunked_large_section_and_interrupt);
 	return tests_passed != tests_run;
 }
 

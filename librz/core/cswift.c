@@ -6,10 +6,11 @@
 #include <rz_flag.h>
 #include "core_private.h"
 
-#define SWIFT_STR_MAX_LEN      4096U
-#define SWIFT_STR_MAX_SCAN_BB  (1024U * 1024U)
-#define SWIFT_SMALL_TAG_NIBBLE 0xEU
-#define SWIFT_SMALL_MAX_LEN    15U
+#define SWIFT_STR_MAX_LEN         4096U
+#define SWIFT_STR_SCAN_CHUNK_SIZE (64U * 1024U)
+#define SWIFT_STR_MAX_INSN_SIZE   32U
+#define SWIFT_SMALL_TAG_NIBBLE    0xEU
+#define SWIFT_SMALL_MAX_LEN       15U
 
 /**
  * \brief Frees an RzCoreSwiftString structure.
@@ -187,132 +188,53 @@ static void push_swift_string(RzPVector /*<RzCoreSwiftString *>*/ *out, HtUP *se
 	}
 }
 
-typedef struct {
-	bool is_arm;
-	int reg_idx;
-	int src_reg_idx;
-	bool has_imm;
-	int imm_idx;
-	ut64 imm;
-	bool has_shift;
-	bool shift_is_lsl;
-	ut64 shift_val;
-	int op_count;
-	int depth;
-	int ops_depth;
-	int cur_idx;
-	bool cur_op_is_reg;
-	bool cur_op_is_imm;
-	const char *cur_key;
-	bool in_shift;
-} SwiftOpInfo;
-
-static void sw_new_struct(void *user, RzStructuredDataBlock block, RZ_UNUSED size_t n_elems) {
-	SwiftOpInfo *p = user;
-	p->depth++;
-	if (p->ops_depth == 0 && block == RZ_STRUCTURED_DATA_BLOCK_ARRAY && p->cur_key && RZ_STR_EQ(p->cur_key, "operands")) {
-		p->ops_depth = p->depth;
-	} else if (p->ops_depth > 0 && p->depth == p->ops_depth + 1 && block == RZ_STRUCTURED_DATA_BLOCK_MAP) {
-		p->cur_idx = p->op_count++;
-		p->cur_op_is_reg = false;
-		p->cur_op_is_imm = false;
-	} else if (p->ops_depth > 0 && p->depth == p->ops_depth + 2 && p->cur_key && RZ_STR_EQ(p->cur_key, "shift")) {
-		p->in_shift = true;
+static int op_reg_slot(RZ_NULLABLE const RzAnalysisValue *val, bool is_arm) {
+	if (!val || val->type != RZ_ANALYSIS_VAL_REG || !val->reg) {
+		return -1;
 	}
-	p->cur_key = NULL;
+	return reg_slot_from_name(val->reg->name, is_arm);
 }
 
-static void sw_end_struct(void *user) {
-	SwiftOpInfo *p = user;
-	if (p->in_shift && p->depth == p->ops_depth + 2) {
-		p->in_shift = false;
-	} else if (p->ops_depth > 0 && p->depth == p->ops_depth + 1) {
-		p->cur_idx = -1;
-		p->cur_op_is_reg = false;
-		p->cur_op_is_imm = false;
-	} else if (p->ops_depth > 0 && p->depth == p->ops_depth) {
-		p->ops_depth = 0;
+static void invalidate_written_regs(const RzAnalysisOp *aop, bool is_arm, SwiftRegImm regs[32]) {
+	int dst = op_reg_slot(aop->dst, is_arm);
+	if (dst >= 0) {
+		regs[dst].has_val = false;
 	}
-	p->depth--;
-	p->cur_key = NULL;
-}
-
-static void sw_key(void *user, const char *key) {
-	((SwiftOpInfo *)user)->cur_key = key;
-}
-
-static void sw_val_str(void *user, const char *v) {
-	SwiftOpInfo *p = user;
-	if (!p->cur_key) {
-		return;
-	}
-	if (p->in_shift && p->cur_idx == p->imm_idx && RZ_STR_EQ(p->cur_key, "type")) {
-		p->shift_is_lsl = RZ_STR_EQ(v, "lsl");
-	} else if (p->ops_depth > 0 && p->depth == p->ops_depth + 1) {
-		if (RZ_STR_EQ(p->cur_key, "type")) {
-			p->cur_op_is_reg = RZ_STR_EQ(v, "reg");
-			p->cur_op_is_imm = RZ_STR_EQ(v, "imm");
-		} else if (p->cur_op_is_reg && RZ_STR_EQ(p->cur_key, "value")) {
-			if (p->cur_idx == 0) {
-				p->reg_idx = reg_slot_from_name(v, p->is_arm);
-			} else if (p->cur_idx == 1) {
-				p->src_reg_idx = reg_slot_from_name(v, p->is_arm);
+	if (aop->access) {
+		RzListIter *it;
+		const RzAnalysisValue *acc;
+		rz_list_foreach (aop->access, it, acc) {
+			if (!acc || !(acc->access & RZ_ANALYSIS_ACC_W)) {
+				continue;
+			}
+			int slot = op_reg_slot(acc, is_arm);
+			if (slot >= 0) {
+				regs[slot].has_val = false;
 			}
 		}
 	}
 }
 
-static void sw_val_u64(void *user, ut64 n, RZ_UNUSED bool hex) {
-	SwiftOpInfo *p = user;
-	if (!p->cur_key) {
-		return;
+// Decode 64-bit AArch64 ADD/ADDS (immediate) directly so lsl #12 shifts are preserved without OPEX.
+static bool decode_arm64_add_imm(const ut8 *bytes, int sz, int *rd_out, int *rn_out, ut64 *imm_out) {
+	if (sz != 4) {
+		return false;
 	}
-	if (p->in_shift && p->cur_idx == p->imm_idx && RZ_STR_EQ(p->cur_key, "value")) {
-		p->has_shift = true;
-		p->shift_val = n;
-	} else if (p->ops_depth > 0 && p->depth == p->ops_depth + 1 && p->cur_op_is_imm &&
-		!p->has_imm && (p->cur_idx == 1 || p->cur_idx == 2) && RZ_STR_EQ(p->cur_key, "value")) {
-		p->has_imm = true;
-		p->imm_idx = p->cur_idx;
-		p->imm = n;
+	ut32 insn = rz_read_le32(bytes);
+	if ((insn >> 31) != 1U || ((insn >> 30) & 1U) != 0U || ((insn >> 23) & 0x3fU) != 0x22U) {
+		return false;
 	}
-}
-
-static void sw_val_s64(void *user, st64 n) {
-	sw_val_u64(user, (ut64)n, false);
-}
-
-static void sw_val_double(RZ_UNUSED void *user, RZ_UNUSED double d) {
-}
-
-static void sw_val_bool(RZ_UNUSED void *user, RZ_UNUSED bool b) {
-}
-
-static void sw_val_null(RZ_UNUSED void *user) {
-}
-
-static void parse_swift_op(const RzStructuredData *opex, bool is_arm, SwiftOpInfo *out) {
-	memset(out, 0, sizeof(*out));
-	out->is_arm = is_arm;
-	out->reg_idx = -1;
-	out->src_reg_idx = -1;
-	out->imm_idx = -1;
-	out->cur_idx = -1;
-	if (!opex) {
-		return;
+	int rd = (int)(insn & 0x1fU);
+	int rn = (int)((insn >> 5) & 0x1fU);
+	if (rd > 28 || rn > 28) {
+		return false;
 	}
-	static const RzStructuredDataIterator iter = {
-		.new_struct = sw_new_struct,
-		.end_struct = sw_end_struct,
-		.key = sw_key,
-		.val_string = sw_val_str,
-		.val_unsigned = sw_val_u64,
-		.val_signed = sw_val_s64,
-		.val_double = sw_val_double,
-		.val_bool = sw_val_bool,
-		.val_null = sw_val_null,
-	};
-	rz_structured_data_iterate(opex, &iter, out);
+	ut64 imm12 = (insn >> 10) & 0xfffU;
+	bool sh = ((insn >> 22) & 1U) != 0U;
+	*rd_out = rd;
+	*rn_out = rn;
+	*imm_out = sh ? (imm12 << 12) : imm12;
+	return true;
 }
 
 typedef enum {
@@ -405,92 +327,129 @@ static void try_pair_swift_small_string(SwiftRegImm regs[32], int reg_idx, ut64 
 
 static void scan_range_for_swift_strings(RzCore *core, ut64 start, ut64 size, bool is_arm,
 	RzPVector /*<RzCoreSwiftString *>*/ *out, HtUP *seen) {
-	if (!size || size > SWIFT_STR_MAX_SCAN_BB) {
+	if (!size) {
 		return;
 	}
-	ut8 *buf = malloc((size_t)size);
+	ut64 end = UT64_ADD_OVFCHK(start, size) ? UT64_MAX : start + size;
+	size_t chunk_cap = size < SWIFT_STR_SCAN_CHUNK_SIZE ? (size_t)size : SWIFT_STR_SCAN_CHUNK_SIZE;
+	ut8 *buf = malloc(chunk_cap);
 	if (!buf) {
 		return;
 	}
-	int nr = rz_io_nread_at(core->io, start, buf, (int)size);
 	SwiftRegImm regs[32] = { 0 };
 	const int arg0 = is_arm ? 0 : 5; // x0 or rdi
 	const int arg1 = is_arm ? 1 : 4; // x1 or rsi
 
-	for (int off = 0; off < nr;) {
-		ut64 pc = start + (ut64)off;
-		RzAnalysisOp aop = { 0 };
-		rz_analysis_op_init(&aop);
-		int sz = rz_analysis_op(core->analysis, &aop, pc, buf + off, nr - off,
-			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_OPEX);
-		if (sz <= 0) {
-			rz_analysis_op_fini(&aop);
-			off++;
+	ut64 cur = start;
+	while (cur < end && !rz_interrupt_is_breaked(core->intr)) {
+		ut64 remaining = end - cur;
+		size_t to_read = remaining < chunk_cap ? (size_t)remaining : chunk_cap;
+		st64 nr = rz_io_nread_at(core->io, cur, buf, to_read);
+		if (nr <= 0) {
+			memset(regs, 0, sizeof(regs));
+			if (UT64_ADD_OVFCHK(cur, to_read)) {
+				break;
+			}
+			cur += to_read;
 			continue;
 		}
-		ut32 bt = aop.type & RZ_ANALYSIS_OP_TYPE_MASK;
-		SwiftOpInfo oi;
-		parse_swift_op(aop.opex, is_arm, &oi);
+		size_t off = 0;
+		size_t avail_total = (size_t)nr;
+		while (off < avail_total && !rz_interrupt_is_breaked(core->intr)) {
+			size_t avail = avail_total - off;
+			if (avail < SWIFT_STR_MAX_INSN_SIZE && (ut64)avail_total < remaining && off > 0) {
+				break;
+			}
+			ut64 pc = cur + (ut64)off;
+			RzAnalysisOp aop = { 0 };
+			rz_analysis_op_init(&aop);
+			int sz = rz_analysis_op(core->analysis, &aop, pc, buf + off, avail,
+				RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			if (sz <= 0) {
+				rz_analysis_op_fini(&aop);
+				off++;
+				continue;
+			}
+			ut32 bt = aop.type & RZ_ANALYSIS_OP_TYPE_MASK;
+			int dst_reg = op_reg_slot(aop.dst, is_arm);
 
-		if (bt == RZ_ANALYSIS_OP_TYPE_CALL) {
-			if (is_swift_builtin_string_init(core, aop.jump) &&
-				regs[arg0].has_val && regs[arg1].has_val &&
-				regs[arg1].val >= 1 && regs[arg1].val <= SWIFT_STR_MAX_LEN) {
-				ut8 sbuf[SWIFT_STR_MAX_LEN + 1] = { 0 };
-				size_t slen = (size_t)regs[arg1].val;
-				if (rz_io_nread_at(core->io, regs[arg0].val, sbuf, (int)slen) == (int)slen &&
-					validate_swift_utf8(sbuf, slen)) {
-					push_swift_string(out, seen, pc, regs[arg0].val, (const char *)sbuf, slen, false);
+			if (bt == RZ_ANALYSIS_OP_TYPE_CALL) {
+				if (is_swift_builtin_string_init(core, aop.jump) &&
+					regs[arg0].has_val && regs[arg1].has_val &&
+					regs[arg1].val >= 1 && regs[arg1].val <= SWIFT_STR_MAX_LEN) {
+					ut8 sbuf[SWIFT_STR_MAX_LEN + 1] = { 0 };
+					size_t slen = (size_t)regs[arg1].val;
+					if (rz_io_nread_at(core->io, regs[arg0].val, sbuf, slen) == (st64)slen &&
+						validate_swift_utf8(sbuf, slen)) {
+						push_swift_string(out, seen, pc, regs[arg0].val, (const char *)sbuf, slen, false);
+					}
 				}
-			}
-			memset(regs, 0, sizeof(regs));
-		} else if (bt == RZ_ANALYSIS_OP_TYPE_LEA && oi.reg_idx >= 0) {
-			ut64 target = aop.ptr != UT64_MAX ? aop.ptr : (oi.has_imm ? oi.imm : 0);
-			if (target && target != UT64_MAX) {
-				regs[oi.reg_idx] = (SwiftRegImm){ .has_val = true, .val = target, .pc = pc };
-			} else {
-				regs[oi.reg_idx].has_val = false;
-			}
-		} else if (bt == RZ_ANALYSIS_OP_TYPE_ADD && is_arm && oi.reg_idx >= 0) {
-			int src = oi.op_count == 3 ? oi.src_reg_idx : (oi.op_count == 2 ? oi.reg_idx : -1);
-			bool has_add_imm = oi.has_imm && ((oi.op_count == 3 && oi.imm_idx == 2) || (oi.op_count == 2 && oi.imm_idx == 1));
-			bool shift_ok = !oi.has_shift || (oi.shift_is_lsl && oi.shift_val < 64);
-			if (src >= 0 && regs[src].has_val && has_add_imm && shift_ok) {
-				ut64 addend = oi.has_shift ? (oi.imm << oi.shift_val) : oi.imm;
-				regs[oi.reg_idx] = (SwiftRegImm){ .has_val = true, .val = regs[src].val + addend, .pc = pc };
-			} else {
-				regs[oi.reg_idx].has_val = false;
-			}
-		} else if (bt == RZ_ANALYSIS_OP_TYPE_MOV && oi.reg_idx >= 0) {
-			bool loaded = false;
-			ut64 imm = 0;
-			if (is_arm) {
-				Arm64MovWideStatus mw = decode_arm64_mov_wide(buf + off, sz,
-					regs[oi.reg_idx].has_val, regs[oi.reg_idx].val, &imm);
-				if (mw == ARM64_MOV_WIDE_OK) {
-					loaded = true;
-				} else if (mw == ARM64_MOV_WIDE_NONE && oi.op_count == 2 && oi.has_imm && oi.imm_idx == 1 &&
-					(!oi.has_shift || (oi.shift_is_lsl && oi.shift_val < 64))) {
-					imm = oi.has_shift ? (oi.imm << oi.shift_val) : oi.imm;
+				memset(regs, 0, sizeof(regs));
+			} else if (bt == RZ_ANALYSIS_OP_TYPE_LEA && dst_reg >= 0) {
+				ut64 target = aop.ptr != UT64_MAX
+					? aop.ptr
+					: ((aop.src[0] && aop.src[0]->type == RZ_ANALYSIS_VAL_IMM) ? aop.src[0]->imm : 0);
+				if (target && target != UT64_MAX) {
+					regs[dst_reg] = (SwiftRegImm){ .has_val = true, .val = target, .pc = pc };
+				} else {
+					regs[dst_reg].has_val = false;
+				}
+			} else if (bt == RZ_ANALYSIS_OP_TYPE_ADD && is_arm) {
+				int rd = -1;
+				int rn = -1;
+				ut64 addend = 0;
+				if (decode_arm64_add_imm(buf + off, sz, &rd, &rn, &addend)) {
+					if (regs[rn].has_val) {
+						regs[rd] = (SwiftRegImm){ .has_val = true, .val = regs[rn].val + addend, .pc = pc };
+					} else {
+						regs[rd].has_val = false;
+					}
+				} else {
+					invalidate_written_regs(&aop, is_arm, regs);
+				}
+			} else if (bt == RZ_ANALYSIS_OP_TYPE_MOV && dst_reg >= 0) {
+				bool loaded = false;
+				ut64 imm = 0;
+				bool single_imm_src = aop.src[0] && aop.src[0]->type == RZ_ANALYSIS_VAL_IMM &&
+					(!aop.src[1] || aop.src[1]->type == RZ_ANALYSIS_VAL_UNK);
+				if (is_arm) {
+					Arm64MovWideStatus mw = decode_arm64_mov_wide(buf + off, sz,
+						regs[dst_reg].has_val, regs[dst_reg].val, &imm);
+					if (mw == ARM64_MOV_WIDE_OK) {
+						loaded = true;
+					} else if (mw == ARM64_MOV_WIDE_NONE && single_imm_src) {
+						imm = aop.src[0]->imm;
+						loaded = true;
+					}
+				} else if (single_imm_src) {
+					imm = aop.src[0]->imm;
 					loaded = true;
 				}
-			} else if (oi.op_count == 2 && oi.has_imm && oi.imm_idx == 1) {
-				imm = oi.imm;
-				loaded = true;
+				if (loaded) {
+					regs[dst_reg] = (SwiftRegImm){ .has_val = true, .val = imm, .pc = pc };
+					try_pair_swift_small_string(regs, dst_reg, pc, out, seen);
+				} else {
+					regs[dst_reg].has_val = false;
+				}
+			} else if (bt != RZ_ANALYSIS_OP_TYPE_CMP && bt != RZ_ANALYSIS_OP_TYPE_CJMP &&
+				bt != RZ_ANALYSIS_OP_TYPE_JMP && bt != RZ_ANALYSIS_OP_TYPE_RET && bt != RZ_ANALYSIS_OP_TYPE_STORE) {
+				invalidate_written_regs(&aop, is_arm, regs);
 			}
-			if (loaded) {
-				regs[oi.reg_idx] = (SwiftRegImm){ .has_val = true, .val = imm, .pc = pc };
-				try_pair_swift_small_string(regs, oi.reg_idx, pc, out, seen);
-			} else {
-				regs[oi.reg_idx].has_val = false;
+
+			rz_analysis_op_fini(&aop);
+			size_t step = (size_t)sz;
+			if (step > avail) {
+				step = avail;
 			}
-		} else if (oi.reg_idx >= 0 && bt != RZ_ANALYSIS_OP_TYPE_CMP && bt != RZ_ANALYSIS_OP_TYPE_CJMP &&
-			bt != RZ_ANALYSIS_OP_TYPE_JMP && bt != RZ_ANALYSIS_OP_TYPE_RET && bt != RZ_ANALYSIS_OP_TYPE_STORE) {
-			regs[oi.reg_idx].has_val = false;
+			off += step;
 		}
-
-		rz_analysis_op_fini(&aop);
-		off += sz;
+		if (off == 0) {
+			break;
+		}
+		if (UT64_ADD_OVFCHK(cur, (ut64)off)) {
+			break;
+		}
+		cur += (ut64)off;
 	}
 	free(buf);
 }
@@ -523,11 +482,17 @@ RZ_API RZ_OWN RzPVector /*<RzCoreSwiftString *>*/ *rz_core_analysis_parse_swift_
 		RzListIter *fit;
 		RzAnalysisFunction *fcn;
 		rz_list_foreach (fcns, fit, fcn) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			if (!fcn || !fcn->bbs) {
 				continue;
 			}
 			void **bit;
 			rz_pvector_foreach (fcn->bbs, bit) {
+				if (rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
 				const RzAnalysisBlock *bb = *bit;
 				if (bb && bb->size > 0) {
 					scan_range_for_swift_strings(core, bb->addr, bb->size, is_arm, strings, seen);
@@ -537,13 +502,21 @@ RZ_API RZ_OWN RzPVector /*<RzCoreSwiftString *>*/ *rz_core_analysis_parse_swift_
 	} else {
 		RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
 		const RzPVector *secs = obj ? rz_bin_object_get_sections_all(obj) : NULL;
+		const bool va = core->io->va;
 		if (secs) {
 			void **sit;
 			rz_pvector_foreach (secs, sit) {
+				if (rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
 				const RzBinSection *sec = *sit;
-				if (sec && !sec->is_segment && (sec->perm & RZ_PERM_X) && sec->vsize > 0 &&
-					sec->vsize <= SWIFT_STR_MAX_SCAN_BB) {
-					scan_range_for_swift_strings(core, sec->vaddr, sec->vsize, is_arm, strings, seen);
+				if (!sec || sec->is_segment || !(sec->perm & RZ_PERM_X)) {
+					continue;
+				}
+				ut64 sec_addr = va ? rz_bin_object_addr_with_base(obj, sec->vaddr) : sec->paddr;
+				ut64 sec_size = va ? sec->vsize : sec->size;
+				if (sec_size > 0 && sec_addr != UT64_MAX) {
+					scan_range_for_swift_strings(core, sec_addr, sec_size, is_arm, strings, seen);
 				}
 			}
 		}
@@ -572,6 +545,9 @@ RZ_API bool rz_core_analysis_recover_swift_strings(RZ_NONNULL RzCore *core, RZ_N
 	size_t idx = 0;
 	void **it;
 	rz_pvector_foreach (strings, it) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		const RzCoreSwiftString *s = *it;
 		if (!s || RZ_STR_ISEMPTY(s->value)) {
 			continue;
