@@ -1242,12 +1242,16 @@ typedef struct flirt_matched_pub_func_t {
 	bool is_local;
 } FlirtMatchedPubFunc;
 
+#define FLIRT_WINDOW_MIN_SIZE 288
+
 typedef struct flirt_candidate_t {
 	ut64 addr;
 	ut64 func_size;
 	ut32 buf_size;
 	ut8 prefix[FLIRT_PREFIX_CACHE_SIZE];
-	ut8 *full_buf;
+	ut8 *window_buf;
+	ut32 window_len; ///< Materialized prefix bytes in window_buf (zero-padded past func_size up to buf_size)
+	bool unreadable;
 	bool has_match;
 	ut32 match_module_len;
 	RzVector /*<FlirtMatchedPubFunc>*/ match_funcs;
@@ -1280,7 +1284,7 @@ static void flirt_stream_ctx_fini(FlirtStreamCtx *ctx) {
 	}
 	if (ctx->cands) {
 		for (size_t i = 0; i < ctx->n_cands; i++) {
-			free(ctx->cands[i].full_buf);
+			free(ctx->cands[i].window_buf);
 			rz_vector_fini(&ctx->cands[i].match_funcs);
 		}
 		free(ctx->cands);
@@ -1309,27 +1313,64 @@ static bool flirt_stream_pool_push(FlirtStreamCtx *ctx, ut32 val) {
 }
 
 static const ut8 *flirt_candidate_ensure_bytes(FlirtStreamCtx *ctx, FlirtCandidate *cand, ut32 need_len) {
-	if (need_len > cand->buf_size) {
+	if (cand->unreadable || need_len > cand->buf_size) {
 		return NULL;
 	}
 	if (need_len <= FLIRT_PREFIX_CACHE_SIZE) {
 		return cand->prefix;
 	}
-	if (!cand->full_buf) {
-		cand->full_buf = calloc(1, cand->buf_size);
-		if (!cand->full_buf) {
-			ctx->io_error = true;
-			return NULL;
-		}
-		if (cand->func_size > 0 &&
-			!ctx->iob->read_at(ctx->iob->io, cand->addr, cand->full_buf, (int)cand->func_size)) {
-			RZ_LOG_ERROR("FLIRT: Couldn't read function at 0x%" PFMT64x "\n", cand->addr);
-			RZ_FREE(cand->full_buf);
-			ctx->io_error = true;
+	if (cand->window_buf && need_len <= cand->window_len) {
+		return cand->window_buf;
+	}
+	ut32 target_len = RZ_MIN(cand->buf_size, RZ_MAX(need_len, (ut32)FLIRT_WINDOW_MIN_SIZE));
+	ut32 old_len = cand->window_len;
+	ut8 *new_buf = realloc(cand->window_buf, target_len);
+	if (!new_buf) {
+		ctx->io_error = true;
+		return NULL;
+	}
+	memset(new_buf + old_len, 0, target_len - old_len);
+	cand->window_buf = new_buf;
+	if (old_len == 0) {
+		memcpy(new_buf, cand->prefix, FLIRT_PREFIX_CACHE_SIZE);
+		old_len = FLIRT_PREFIX_CACHE_SIZE;
+	}
+	ut32 read_end = (ut32)RZ_MIN(cand->func_size, (ut64)target_len);
+	if (read_end > old_len) {
+		if (UT64_ADD_OVFCHK(cand->addr, (ut64)old_len) ||
+			!ctx->iob->read_at(ctx->iob->io, cand->addr + old_len, new_buf + old_len, (int)(read_end - old_len))) {
+			RZ_LOG_WARN("FLIRT: Skipping unreadable function body at 0x%" PFMT64x "\n", cand->addr);
+			RZ_FREE(cand->window_buf);
+			cand->window_len = 0;
+			cand->unreadable = true;
 			return NULL;
 		}
 	}
-	return cand->full_buf;
+	cand->window_len = target_len;
+	return cand->window_buf;
+}
+
+static bool flirt_candidate_read_byte(FlirtStreamCtx *ctx, FlirtCandidate *cand, ut32 offset, ut8 *out) {
+	if (cand->unreadable || offset >= cand->buf_size) {
+		return false;
+	}
+	if (offset < FLIRT_PREFIX_CACHE_SIZE) {
+		*out = cand->prefix[offset];
+		return true;
+	}
+	if (cand->window_buf && offset < cand->window_len) {
+		*out = cand->window_buf[offset];
+		return true;
+	}
+	if ((ut64)offset >= cand->func_size) {
+		*out = 0;
+		return true;
+	}
+	if (UT64_ADD_OVFCHK(cand->addr, (ut64)offset) ||
+		!ctx->iob->read_at(ctx->iob->io, cand->addr + offset, out, 1)) {
+		return false;
+	}
+	return true;
 }
 
 static inline ut32 flirt_count_non_variant(ut8 len, ut64 variant_mask) {
@@ -1667,16 +1708,9 @@ static bool flirt_stream_match_leaf(FlirtStreamCtx *ctx, ParseStatus *b, size_t 
 				FlirtStreamTailByte *tb;
 				rz_vector_foreach (&ctx->tmp_tail_bytes, tb) {
 					if (cand->buf_size > 0 && tb->offset < cand->buf_size && begin <= cand->buf_size - 1 - tb->offset) {
-						ut32 need = begin + tb->offset + 1;
-						const ut8 *cbuf = flirt_candidate_ensure_bytes(ctx, cand, need);
-						if (!cbuf) {
-							if (ctx->io_error) {
-								return false;
-							}
-							tail_ok = false;
-							break;
-						}
-						if (cbuf[begin + tb->offset] != tb->value) {
+						ut8 actual = 0;
+						if (!flirt_candidate_read_byte(ctx, cand, begin + tb->offset, &actual) ||
+							actual != tb->value) {
 							tail_ok = false;
 							break;
 						}
@@ -2068,23 +2102,28 @@ static bool flirt_apply_compressed(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL R
 		}
 		ut64 func_size = rz_analysis_function_linear_size(func);
 		if (func_size > INT_MAX) {
-			RZ_LOG_ERROR("FLIRT: Function %s at 0x%" PFMT64x " is too large\n", func->name, func->addr);
-			goto exit;
+			RZ_LOG_WARN("FLIRT: Skipping oversized function %s at 0x%" PFMT64x "\n", func->name, func->addr);
+			continue;
 		}
 		FlirtCandidate *cand = &ctx.cands[idx];
+		ut32 prefix_read = (ut32)RZ_MIN(func_size, FLIRT_PREFIX_CACHE_SIZE);
+		if (prefix_read > 0 && !iob->read_at(iob->io, func->addr, cand->prefix, (int)prefix_read)) {
+			RZ_LOG_WARN("FLIRT: Skipping unreadable function %s at 0x%" PFMT64x "\n", func->name, func->addr);
+			memset(cand->prefix, 0, sizeof(cand->prefix));
+			continue;
+		}
 		cand->addr = func->addr;
 		cand->func_size = func_size;
 		cand->buf_size = (ut32)RZ_MAX(func_size, RZ_FLIRT_MAX_PRELUDE_SIZE);
 		rz_vector_init(&cand->match_funcs, sizeof(FlirtMatchedPubFunc), NULL, NULL);
-		ut32 prefix_read = (ut32)RZ_MIN(func_size, FLIRT_PREFIX_CACHE_SIZE);
-		if (prefix_read > 0 && !iob->read_at(iob->io, func->addr, cand->prefix, (int)prefix_read)) {
-			RZ_LOG_ERROR("FLIRT: Couldn't read function %s at 0x%" PFMT64x "\n", func->name, func->addr);
-			goto exit;
-		}
 		ctx.bucket_count[cand->prefix[0]]++;
 		idx++;
 	}
 	ctx.n_cands = idx;
+	if (ctx.n_cands == 0) {
+		ret = true;
+		goto exit;
+	}
 
 	ut32 running = 0;
 	ut32 bucket_cursor[256];

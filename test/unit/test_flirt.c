@@ -852,6 +852,193 @@ bool test_flirt_sig_stream_long_name_and_empty_cands(void) {
 	mu_end;
 }
 
+bool test_flirt_sig_stream_skip_unmapped_and_distant_tail(void) {
+	// Build a 2-module uncompressed v10 .sig with shared 32B prelude + 4B CRC16 (AD0D)
+	// and a distant tail byte at offset 0x200 (byte 32+4+0x200 = 0x224 > FLIRT_WINDOW_MIN_SIZE).
+	RzBuffer *sig_buf = rz_buf_new_empty(0);
+	mu_assert_notnull(sig_buf, "sig_buf");
+
+	const ut8 hdr_prefix[] = {
+		'I',
+		'D',
+		'A',
+		'S',
+		'G',
+		'N',
+		10, // version
+		RZ_FLIRT_SIG_ARCH_386,
+		0xff,
+		0xff,
+		0xff,
+		0xff, // file_types
+		0xff,
+		0xff, // os_types
+		0xff,
+		0xff, // app_types
+		0x00,
+		0x00, // features (uncompressed)
+		0x00,
+		0x00, // old_n_functions
+		0x00,
+		0x00, // crc16
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0, // ctype[12]
+		7, // library_name_len
+		0x00,
+		0x00, // ctypes_crc16
+		0x02,
+		0x00,
+		0x00,
+		0x00, // n_functions (v6+)
+		0x20,
+		0x00, // pattern_size (v8+)
+		0x00,
+		0x00, // unknown (v10)
+	};
+	mu_assert_true(rz_buf_append_bytes(sig_buf, hdr_prefix, sizeof(hdr_prefix)), "hdr");
+	mu_assert_true(rz_buf_append_bytes(sig_buf, (const ut8 *)"distail", 7), "libname");
+
+	// Root: 1 child, len=4, mask=0 (all exact), pat = 55 48 89 E5
+	// Leaf: crc_len=4, crc16=0xAD0D, two modules with distant tail byte at varint offset 0x200 (0x82 0x00)
+	const ut8 body[] = {
+		1, // root: 1 child
+		4, // len = 4
+		0x00, // variant mask = 0
+		0x55,
+		0x48,
+		0x89,
+		0xe5, // exact pattern
+		0, // leaf
+		4, // crc_length = 4
+		0xAD,
+		0x0D, // crc16 = 0xAD0D (for 11 22 33 44)
+		// Module 1: mod_len=0x8800 (varint: 0x88 0x00 -> 0x400), pub="distant_tail_a", tail(0x200)=0xAA
+		0x88,
+		0x00,
+		0x00, // offset=0
+		'd',
+		'i',
+		's',
+		't',
+		'a',
+		'n',
+		't',
+		'_',
+		't',
+		'a',
+		'i',
+		'l',
+		'_',
+		'a',
+		0x02 | 0x08, // IDASIG_PARSE_READ_TAIL_BYTES | IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC
+		1, // 1 tail byte
+		0x82,
+		0x00, // offset = 0x200
+		0xAA, // value = 0xAA
+		// Module 2: mod_len=0x400, pub="distant_tail_b", tail(0x200)=0xDD
+		0x88,
+		0x00,
+		0x00, // offset=0
+		'd',
+		'i',
+		's',
+		't',
+		'a',
+		'n',
+		't',
+		'_',
+		't',
+		'a',
+		'i',
+		'l',
+		'_',
+		'b',
+		0x02, // IDASIG_PARSE_READ_TAIL_BYTES
+		1, // 1 tail byte
+		0x82,
+		0x00, // offset = 0x200
+		0xDD, // value = 0xDD
+	};
+	mu_assert_true(rz_buf_append_bytes(sig_buf, body, sizeof(body)), "body");
+
+	ut64 sig_len = rz_buf_size(sig_buf);
+	ut8 *sig_bytes = malloc(sig_len);
+	mu_assert_notnull(sig_bytes, "sig_bytes");
+	mu_assert_eq(rz_buf_read_at(sig_buf, 0, sig_bytes, sig_len), (st64)sig_len, "read sig");
+	rz_buf_free(sig_buf);
+
+	char *tmp = rz_file_temp("rz_test_flirt_distail");
+	mu_assert_notnull(tmp, "rz_file_temp");
+	char *sig_path = rz_str_newf("%s.sig", tmp);
+	free(tmp);
+	mu_assert_notnull(sig_path, "sig_path");
+	mu_assert_true(rz_file_dump(sig_path, sig_bytes, (int)sig_len, false), "dump sig");
+	free(sig_bytes);
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x1000", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc://0x1000");
+	rz_core_bin_load(core, "malloc://0x1000", 0);
+
+	ut8 mem[0x1000];
+	memset(mem, 0x90, sizeof(mem));
+	static const ut8 p55[] = { 0x55, 0x48, 0x89, 0xe5 };
+	static const ut8 crc1[] = { 0x11, 0x22, 0x33, 0x44 };
+	memcpy(mem, p55, sizeof(p55));
+	memcpy(mem + 32, crc1, sizeof(crc1));
+	mem[32 + 4 + 0x200] = 0xDD;
+	mu_assert_true(rz_io_write_at(core->io, 0, mem, sizeof(mem)), "write mem");
+
+	// 1. Unmapped function must be skipped without aborting apply.
+	RzAnalysisFunction *f_unmapped = rz_analysis_create_function(core->analysis, "fcn.unmapped", 0x900000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb_unmapped = rz_analysis_create_block(core->analysis, 0x900000, 0x40);
+	mu_assert_notnull(f_unmapped, "create unmapped fcn");
+	mu_assert_notnull(bb_unmapped, "create unmapped bb");
+	rz_analysis_function_add_block(f_unmapped, bb_unmapped);
+	rz_analysis_block_unref(bb_unmapped);
+
+	// 2. Oversized function (> INT_MAX) must be skipped without aborting apply.
+	RzAnalysisFunction *f_huge = rz_analysis_create_function(core->analysis, "fcn.huge", 0x2000000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb_huge = rz_analysis_create_block(core->analysis, 0x2000000, (ut64)INT_MAX + 0x10);
+	mu_assert_notnull(f_huge, "create huge fcn");
+	mu_assert_notnull(bb_huge, "create huge bb");
+	rz_analysis_function_add_block(f_huge, bb_huge);
+	rz_analysis_block_unref(bb_huge);
+
+	// 3. Valid 0x800-byte function with distant tail byte at offset 0x224 (> 288B window).
+	RzAnalysisFunction *f_valid = rz_analysis_create_function(core->analysis, "fcn.00000000", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb_valid = rz_analysis_create_block(core->analysis, 0, 0x800);
+	mu_assert_notnull(f_valid, "create valid fcn");
+	mu_assert_notnull(bb_valid, "create valid bb");
+	rz_analysis_function_add_block(f_valid, bb_valid);
+	rz_analysis_block_unref(bb_valid);
+
+	mu_assert_true(rz_sign_flirt_apply(core->analysis, sig_path, RZ_FLIRT_SIG_ARCH_386),
+		"apply skips unmapped/oversized functions and matches valid function");
+	mu_assert_streq(rz_analysis_get_function_at(core->analysis, 0)->name, "flirt.distant_tail_b",
+		"distant tail byte matched via targeted tail read");
+	mu_assert_streq(rz_analysis_get_function_at(core->analysis, 0x900000)->name, "fcn.unmapped",
+		"unmapped function preserved");
+	mu_assert_streq(rz_analysis_get_function_at(core->analysis, 0x2000000)->name, "fcn.huge",
+		"oversized function preserved");
+
+	rz_file_rm(sig_path);
+	free(sig_path);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
@@ -869,6 +1056,7 @@ int all_tests() {
 	mu_run_test(test_flirt_sig_stream_apply_parity);
 	mu_run_test(test_flirt_sig_stream_apply_truncated);
 	mu_run_test(test_flirt_sig_stream_long_name_and_empty_cands);
+	mu_run_test(test_flirt_sig_stream_skip_unmapped_and_distant_tail);
 	return tests_passed != tests_run;
 }
 
