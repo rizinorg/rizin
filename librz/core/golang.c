@@ -2175,8 +2175,11 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 			continue;
 		}
 
-		ut64 current = map->vaddr;
-		ut64 end = map->vaddr + map->psize;
+		ut64 current = rz_bin_object_addr_with_base(object, map->vaddr);
+		if (UT64_ADD_OVFCHK(current, map->psize)) {
+			continue;
+		}
+		ut64 end = current + map->psize;
 
 		do {
 			size_t length = RZ_MIN((end - current), GO_MAX_TABLE_SIZE);
@@ -2184,13 +2187,16 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 				break;
 			}
 
-			if (rz_io_nread_at(core->io, current, buffer, length) < 0) {
-				RZ_LOG_ERROR("Failed to read map at address %" PFMT64x "\n", current);
+			int nread = rz_io_nread_at(core->io, current, buffer, (int)length);
+			if (nread < (int)(word_size * 2)) {
+				if (nread < 0) {
+					RZ_LOG_ERROR("Failed to read map at address %" PFMT64x "\n", current);
+				}
 				break;
 			}
 
-			length -= word_size;
-			for (size_t i = 0; i < length; i += word_size) {
+			size_t scan_len = (size_t)nread - word_size;
+			for (size_t i = 0; i < scan_len; i += word_size) {
 				string_addr = rz_read_ble(buffer + i, big_endian, bits);
 				string_size = rz_read_ble(buffer + i + word_size, big_endian, bits);
 				if (!string_addr || !string_size) {
@@ -2200,11 +2206,17 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 				} else if (word_size == sizeof(ut64) && string_addr == UT64_MAX) {
 					continue;
 				}
+				if (object->baddr_shift && !rz_bin_get_section_at(object, string_addr, true)) {
+					string_addr = rz_bin_object_addr_with_base(object, string_addr);
+				}
 				if (recover_string_at(ctx, string_addr, string_size)) {
 					rz_analysis_xrefs_set(core->analysis, current + i, string_addr, RZ_ANALYSIS_XREF_TYPE_STRING);
 				}
 			}
-			current += length;
+			if ((size_t)nread < length) {
+				break;
+			}
+			current += scan_len;
 		} while (current < end);
 	}
 
