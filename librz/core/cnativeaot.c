@@ -5,6 +5,7 @@
 #include <rz_util.h>
 #include <rz_util/rz_utf16.h>
 #include <rz_flag.h>
+#include "core_private.h"
 
 #define NATIVEAOT_RTR_MAGIC           0x00525452U ///< "RTR\0"
 #define NATIVEAOT_RTR_HEADER_SIZE     16U
@@ -297,8 +298,59 @@ RZ_API RZ_OWN ut8 *rz_core_nativeaot_hydrate(RZ_NONNULL const ut8 *src, size_t s
 	return out;
 }
 
-static bool validate_rtr_header_in_buf(const ut8 *buf, size_t len, size_t off, ut64 base_va, RzCoreNativeAotInfo *out) {
-	if (off + NATIVEAOT_RTR_HEADER_SIZE > len) {
+static ut64 nativeaot_file_va_to_paddr(RZ_NULLABLE RzBinObject *obj, ut64 file_va) {
+	if (!obj || file_va == UT64_MAX) {
+		return UT64_MAX;
+	}
+	const RzPVector *secs = rz_bin_object_get_sections_all(obj);
+	if (!secs) {
+		return UT64_MAX;
+	}
+	void **it;
+	rz_pvector_foreach (secs, it) {
+		const RzBinSection *sec = *it;
+		if (!sec || sec->is_segment || sec->paddr == UT64_MAX || sec->vaddr == UT64_MAX || !sec->size) {
+			continue;
+		}
+		if (file_va >= sec->vaddr && file_va - sec->vaddr < sec->size) {
+			ut64 delta = file_va - sec->vaddr;
+			return UT64_ADD_OVFCHK(sec->paddr, delta) ? UT64_MAX : sec->paddr + delta;
+		}
+	}
+	return UT64_MAX;
+}
+
+static ut64 nativeaot_resolve_sec_addr(RZ_NONNULL RzBinObject *obj, RZ_NONNULL const RzBinSection *sec, bool use_va) {
+	if (use_va) {
+		if (sec->vaddr == UT64_MAX) {
+			return UT64_MAX;
+		}
+		if (obj->info && !obj->info->has_va) {
+			return sec->paddr;
+		}
+		return rz_bin_object_addr_with_base(obj, sec->vaddr);
+	}
+	return sec->paddr;
+}
+
+static ut64 nativeaot_va_to_io_addr(RZ_NULLABLE RzBinObject *obj, ut64 addr, bool use_va) {
+	if (!obj || use_va || (obj->info && !obj->info->has_va)) {
+		return addr;
+	}
+	return nativeaot_file_va_to_paddr(obj, addr);
+}
+
+static ut64 nativeaot_flag_addr(RZ_NULLABLE RzBinObject *obj, ut64 addr, bool use_va) {
+	if (!obj || use_va || (obj->info && !obj->info->has_va)) {
+		return addr;
+	}
+	ut64 paddr = nativeaot_file_va_to_paddr(obj, addr);
+	return paddr != UT64_MAX ? paddr : addr;
+}
+
+static bool validate_rtr_header_in_buf(const ut8 *buf, size_t len, size_t off, ut64 base_va,
+	RZ_NULLABLE RzBinObject *obj, bool use_va, RzCoreNativeAotInfo *out) {
+	if (off + NATIVEAOT_RTR_HEADER_SIZE > len || UT64_ADD_OVFCHK(base_va, off)) {
 		return false;
 	}
 	if (rz_read_le32(buf + off) != NATIVEAOT_RTR_MAGIC) {
@@ -344,6 +396,7 @@ static bool validate_rtr_header_in_buf(const ut8 *buf, size_t len, size_t off, u
 		return false;
 	}
 
+	const bool apply_baddr = obj && use_va && (!obj->info || obj->info->has_va);
 	out->rtr_header_addr = base_va + off;
 	out->major_version = maj;
 	out->minor_version = minv;
@@ -359,8 +412,10 @@ static bool validate_rtr_header_in_buf(const ut8 *buf, size_t len, size_t off, u
 		}
 		sec->section_id = (st32)rz_read_le32(row);
 		sec->flags = rz_read_le32(row + 4);
-		sec->start = esz == 24 ? rz_read_le64(row + 8) : (ut64)rz_read_le32(row + 8);
-		sec->end = esz == 24 ? rz_read_le64(row + 16) : (ut64)rz_read_le32(row + 12);
+		ut64 raw_start = esz == 24 ? rz_read_le64(row + 8) : (ut64)rz_read_le32(row + 8);
+		ut64 raw_end = esz == 24 ? rz_read_le64(row + 16) : (ut64)rz_read_le32(row + 12);
+		sec->start = (apply_baddr && raw_start) ? rz_bin_object_addr_with_base(obj, raw_start) : raw_start;
+		sec->end = (apply_baddr && raw_end) ? rz_bin_object_addr_with_base(obj, raw_end) : raw_end;
 		sec->name = nativeaot_section_name(sec->section_id);
 		if (!rz_pvector_push(out->sections, sec)) {
 			nativeaot_section_free(sec);
@@ -370,19 +425,23 @@ static bool validate_rtr_header_in_buf(const ut8 *buf, size_t len, size_t off, u
 	return true;
 }
 
-static bool scan_range_for_rtr(RzCore *core, ut64 vaddr, ut64 size, RzCoreNativeAotInfo *info) {
-	if (!size || size > NATIVEAOT_MAX_SCAN_BYTES) {
+static bool scan_range_for_rtr(RzCore *core, ut64 addr, ut64 size,
+	RZ_NULLABLE RzBinObject *obj, bool use_va, RzCoreNativeAotInfo *info) {
+	if (!size || size > NATIVEAOT_MAX_SCAN_BYTES || rz_interrupt_is_breaked(core->intr)) {
 		return false;
 	}
 	ut8 *buf = malloc((size_t)size);
 	if (!buf) {
 		return false;
 	}
-	int nr = rz_io_nread_at(core->io, vaddr, buf, (int)size);
+	int nr = rz_io_nread_at(core->io, addr, buf, (size_t)size);
 	bool found = false;
 	for (size_t off = 0; nr > 0 && off + NATIVEAOT_RTR_HEADER_SIZE <= (size_t)nr; off += 4) {
+		if ((off & 0xfff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		if (buf[off] == 'R' && buf[off + 1] == 'T' && buf[off + 2] == 'R' && buf[off + 3] == 0) {
-			if (validate_rtr_header_in_buf(buf, (size_t)nr, off, vaddr, info)) {
+			if (validate_rtr_header_in_buf(buf, (size_t)nr, off, addr, obj, use_va, info)) {
 				found = true;
 				break;
 			}
@@ -396,16 +455,20 @@ static bool is_preferred_rtr_section(RZ_NULLABLE const char *name) {
 	return name && (strstr(name, "rdata") || strstr(name, "rodata") || strstr(name, "__const") || strstr(name, "__DATA_CONST"));
 }
 
-static bool find_rtr_header(RzCore *core, RzCoreNativeAotInfo *info, ut64 *hydrated_sec_vsize) {
+static bool find_rtr_header(RzCore *core, RZ_NULLABLE RzBinObject *obj, bool use_va,
+	RzCoreNativeAotInfo *info, ut64 *hydrated_sec_vsize) {
 	*hydrated_sec_vsize = 0;
-	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
 	const RzPVector *secs = obj ? rz_bin_object_get_sections_all(obj) : NULL;
 
 	if (secs && !rz_pvector_empty(secs)) {
 		const bool is_macho = obj->info && obj->info->rclass && strstr(obj->info->rclass, "mach");
+		size_t total_scanned = 0;
 		void **it;
 		// Pass 1: record hydrated section vsize and scan preferred read-only data sections
 		rz_pvector_foreach (secs, it) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				return false;
+			}
 			const RzBinSection *sec = *it;
 			if (!sec || !sec->name || sec->is_segment) {
 				continue;
@@ -416,24 +479,42 @@ static bool find_rtr_header(RzCore *core, RzCoreNativeAotInfo *info, ut64 *hydra
 			}
 		}
 		rz_pvector_foreach (secs, it) {
+			if (total_scanned >= NATIVEAOT_MAX_SCAN_BYTES || rz_interrupt_is_breaked(core->intr)) {
+				return false;
+			}
 			const RzBinSection *sec = *it;
 			if (!sec || !sec->name || sec->is_segment || !sec->size || (sec->perm & RZ_PERM_X)) {
 				continue;
 			}
 			if (is_preferred_rtr_section(sec->name)) {
-				if (scan_range_for_rtr(core, sec->vaddr, sec->size, info)) {
+				ut64 sec_addr = nativeaot_resolve_sec_addr(obj, sec, use_va);
+				if (sec_addr == UT64_MAX) {
+					continue;
+				}
+				ut64 scan_sz = RZ_MIN(sec->size, (ut64)(NATIVEAOT_MAX_SCAN_BYTES - total_scanned));
+				total_scanned += (size_t)scan_sz;
+				if (scan_range_for_rtr(core, sec_addr, scan_sz, obj, use_va, info)) {
 					return true;
 				}
 			}
 		}
 		// Pass 2: fallback to any remaining non-executable readable section
 		rz_pvector_foreach (secs, it) {
+			if (total_scanned >= NATIVEAOT_MAX_SCAN_BYTES || rz_interrupt_is_breaked(core->intr)) {
+				return false;
+			}
 			const RzBinSection *sec = *it;
 			if (!sec || sec->is_segment || !sec->size || (sec->perm & RZ_PERM_X) ||
 				!(sec->perm & RZ_PERM_R) || is_preferred_rtr_section(sec->name)) {
 				continue;
 			}
-			if (scan_range_for_rtr(core, sec->vaddr, sec->size, info)) {
+			ut64 sec_addr = nativeaot_resolve_sec_addr(obj, sec, use_va);
+			if (sec_addr == UT64_MAX) {
+				continue;
+			}
+			ut64 scan_sz = RZ_MIN(sec->size, (ut64)(NATIVEAOT_MAX_SCAN_BYTES - total_scanned));
+			total_scanned += (size_t)scan_sz;
+			if (scan_range_for_rtr(core, sec_addr, scan_sz, obj, use_va, info)) {
 				return true;
 			}
 		}
@@ -444,7 +525,7 @@ static bool find_rtr_header(RzCore *core, RzCoreNativeAotInfo *info, ut64 *hydra
 	if (core->io && core->io->desc) {
 		ut64 sz = rz_io_desc_size(core->io->desc);
 		if (sz > 0 && sz <= 4 * 1024 * 1024) {
-			return scan_range_for_rtr(core, 0, sz, info);
+			return scan_range_for_rtr(core, 0, sz, obj, use_va, info);
 		}
 	}
 	return false;
@@ -465,9 +546,14 @@ static bool rtr_section_has_range(RZ_NULLABLE const RzCoreNativeAotSection *sec)
 	return sec && (sec->flags & NATIVEAOT_MODINFO_HAS_END_PTR) && sec->end > sec->start;
 }
 
-static ut64 *load_common_fixups(RzCore *core, const RzCoreNativeAotSection *sec, size_t *n_out) {
+static ut64 *load_common_fixups(RzCore *core, RZ_NULLABLE RzBinObject *obj, bool use_va,
+	const RzCoreNativeAotSection *sec, size_t *n_out) {
 	*n_out = 0;
-	if (!rtr_section_has_range(sec)) {
+	if (!rtr_section_has_range(sec) || rz_interrupt_is_breaked(core->intr)) {
+		return NULL;
+	}
+	ut64 io_addr = nativeaot_va_to_io_addr(obj, sec->start, use_va);
+	if (io_addr == UT64_MAX) {
 		return NULL;
 	}
 	ut64 sz = sec->end - sec->start;
@@ -482,19 +568,24 @@ static ut64 *load_common_fixups(RzCore *core, const RzCoreNativeAotSection *sec,
 		free(fixups);
 		return NULL;
 	}
-	int nr = rz_io_nread_at(core->io, sec->start, raw, (int)sz);
+	int nr = rz_io_nread_at(core->io, io_addr, raw, (size_t)sz);
 	if (nr < 4) {
 		free(raw);
 		free(fixups);
 		return NULL;
 	}
 	size_t actual = (size_t)nr / 4;
+	size_t resolved = 0;
 	for (size_t i = 0; i < actual; i++) {
+		if ((i & 0xfff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		st32 rel = (st32)rz_read_le32(raw + i * 4);
 		fixups[i] = (sec->start + i * 4) + (ut64)(st64)rel;
+		resolved++;
 	}
 	free(raw);
-	*n_out = actual;
+	*n_out = resolved;
 	return fixups;
 }
 
@@ -533,8 +624,8 @@ static bool validate_utf16_string(const ut8 *raw, ut32 char_len) {
 }
 
 static void extract_frozen_strings(const ut8 *buf, size_t len, ut64 base_va, ut32 word_size,
-	RzPVector /*<RzCoreNativeAotString *>*/ *out_strings) {
-	if (!buf || len < word_size + 6 || !out_strings) {
+	RzPVector /*<RzCoreNativeAotString *>*/ *out_strings, RZ_NULLABLE RzInterrupt *intr) {
+	if (!buf || len < word_size + 6 || !out_strings || rz_interrupt_is_breaked(intr)) {
 		return;
 	}
 	RzPVector *candidates = rz_pvector_new((RzPVectorFree)nativeaot_string_free);
@@ -549,11 +640,14 @@ static void extract_frozen_strings(const ut8 *buf, size_t len, ut64 base_va, ut3
 	size_t top_count = 0;
 
 	for (size_t off = 0; off + word_size + 6 <= len;) {
+		if ((off & 0xfff) == 0 && rz_interrupt_is_breaked(intr)) {
+			break;
+		}
 		ut64 mt = word_size == 8 ? rz_read_le64(buf + off) : (ut64)rz_read_le32(buf + off);
 		ut32 slen = rz_read_le32(buf + off + word_size);
 		size_t hdr_sz = (size_t)word_size + 4;
 		if (mt != 0 && slen >= 1 && slen <= NATIVEAOT_MAX_STR_CHARS &&
-			hdr_sz + ((size_t)slen + 1) * 2 <= len - off) {
+			hdr_sz + ((size_t)slen + 1) * 2 <= len - off && !UT64_ADD_OVFCHK(base_va, off)) {
 			const ut8 *chars = buf + off + hdr_sz;
 			ut16 nul = rz_read_le16(chars + (size_t)slen * 2);
 			if (nul == 0 && validate_utf16_string(chars, slen)) {
@@ -625,8 +719,13 @@ RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *co
 		return NULL;
 	}
 
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
+	const bool use_va = core->io->va;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+
 	ut64 hydrated_sec_vsize = 0;
-	if (!find_rtr_header(core, info, &hydrated_sec_vsize)) {
+	if (!find_rtr_header(core, obj, use_va, info, &hydrated_sec_vsize)) {
+		rz_interrupt_break_pop(core->intr);
 		rz_core_nativeaot_info_free(info);
 		return NULL;
 	}
@@ -635,15 +734,20 @@ RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *co
 
 	// 1. Parse EagerCctor (section ID 205: array of int32 relative pointers)
 	const RzCoreNativeAotSection *cctor_sec = find_rtr_section(info, NATIVEAOT_SEC_EAGER_CCTOR);
-	if (rtr_section_has_range(cctor_sec)) {
+	if (rtr_section_has_range(cctor_sec) && !rz_interrupt_is_breaked(core->intr)) {
 		ut64 csz = cctor_sec->end - cctor_sec->start;
-		if (csz >= 4 && csz <= 1024 * 1024) {
+		ut64 cctor_io = nativeaot_va_to_io_addr(obj, cctor_sec->start, use_va);
+		if (cctor_io != UT64_MAX && csz >= 4 && csz <= 1024 * 1024) {
 			ut8 *cbuf = malloc((size_t)csz);
 			if (cbuf) {
-				int nr = rz_io_nread_at(core->io, cctor_sec->start, cbuf, (int)csz);
-				for (int off = 0; off + 4 <= nr; off += 4) {
+				int nr = rz_io_nread_at(core->io, cctor_io, cbuf, (size_t)csz);
+				for (size_t off = 0; nr > 0 && off + 4 <= (size_t)nr; off += 4) {
+					if ((off & 0xfff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+						break;
+					}
 					st32 rel = (st32)rz_read_le32(cbuf + off);
 					ut64 target = (cctor_sec->start + (ut64)off) + (ut64)(st64)rel;
+					target = nativeaot_flag_addr(obj, target, use_va);
 					rz_vector_push(&info->eager_cctors, &target);
 				}
 				free(cbuf);
@@ -653,11 +757,12 @@ RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *co
 
 	// 2. Check EmbeddedMetadata (section ID 313) for NativeFormat 0xDEADDFFD magic
 	const RzCoreNativeAotSection *meta_sec = find_rtr_section(info, NATIVEAOT_SEC_EMBEDDED_META);
-	if (rtr_section_has_range(meta_sec)) {
-		info->metadata_addr = meta_sec->start;
+	if (rtr_section_has_range(meta_sec) && !rz_interrupt_is_breaked(core->intr)) {
+		info->metadata_addr = nativeaot_flag_addr(obj, meta_sec->start, use_va);
 		info->metadata_size = meta_sec->end - meta_sec->start;
+		ut64 meta_io = nativeaot_va_to_io_addr(obj, meta_sec->start, use_va);
 		ut8 mbuf[4] = { 0 };
-		if (rz_io_nread_at(core->io, meta_sec->start, mbuf, 4) == 4 &&
+		if (meta_io != UT64_MAX && rz_io_nread_at(core->io, meta_io, mbuf, 4) == 4 &&
 			rz_read_le32(mbuf) == NATIVEAOT_NATIVEFORMAT_MAGIC) {
 			info->has_native_format_metadata = true;
 		}
@@ -665,18 +770,19 @@ RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *co
 
 	// 3. Load CommonFixupsTable (section ID 327) and hydrate DehydratedData (section ID 207)
 	size_t n_fixups = 0;
-	ut64 *fixups = load_common_fixups(core, find_rtr_section(info, NATIVEAOT_SEC_COMMON_FIXUPS), &n_fixups);
+	ut64 *fixups = load_common_fixups(core, obj, use_va, find_rtr_section(info, NATIVEAOT_SEC_COMMON_FIXUPS), &n_fixups);
 
 	ut8 *hydrated = NULL;
 	ut64 hydrated_va = 0;
 	size_t hydrated_len = 0;
 	const RzCoreNativeAotSection *dehyd_sec = find_rtr_section(info, NATIVEAOT_SEC_DEHYDRATED_DATA);
-	if (rtr_section_has_range(dehyd_sec)) {
+	if (rtr_section_has_range(dehyd_sec) && !rz_interrupt_is_breaked(core->intr)) {
 		ut64 dsz = dehyd_sec->end - dehyd_sec->start;
-		if (dsz >= 4 && dsz <= NATIVEAOT_MAX_SCAN_BYTES) {
+		ut64 dehyd_io = nativeaot_va_to_io_addr(obj, dehyd_sec->start, use_va);
+		if (dehyd_io != UT64_MAX && dsz >= 4 && dsz <= NATIVEAOT_MAX_SCAN_BYTES) {
 			ut8 *dbuf = malloc((size_t)dsz);
 			if (dbuf) {
-				int nr = rz_io_nread_at(core->io, dehyd_sec->start, dbuf, (int)dsz);
+				int nr = rz_io_nread_at(core->io, dehyd_io, dbuf, (size_t)dsz);
 				if (nr >= 4) {
 					size_t max_out = hydrated_sec_vsize ? (size_t)RZ_MIN(hydrated_sec_vsize, NATIVEAOT_MAX_HYDRATED_BYTES)
 									    : (16U * 1024U * 1024U);
@@ -695,67 +801,98 @@ RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *co
 
 	// 4. Extract System.String objects from FrozenObjectRegion (section ID 206)
 	const RzCoreNativeAotSection *frozen_sec = find_rtr_section(info, NATIVEAOT_SEC_FROZEN_OBJECTS);
-	if (rtr_section_has_range(frozen_sec)) {
+	if (rtr_section_has_range(frozen_sec) && !rz_interrupt_is_breaked(core->intr)) {
 		ut64 fsz = frozen_sec->end - frozen_sec->start;
 		if (hydrated && frozen_sec->start >= hydrated_va &&
 			frozen_sec->start - hydrated_va < hydrated_len &&
 			fsz <= hydrated_len - (frozen_sec->start - hydrated_va)) {
 			extract_frozen_strings(hydrated + (frozen_sec->start - hydrated_va), (size_t)fsz,
-				frozen_sec->start, word_size, info->strings);
+				frozen_sec->start, word_size, info->strings, core->intr);
 		} else if (fsz <= NATIVEAOT_MAX_SCAN_BYTES) {
-			ut8 *fbuf = malloc((size_t)fsz);
-			if (fbuf) {
-				int nr = rz_io_nread_at(core->io, frozen_sec->start, fbuf, (int)fsz);
-				if (nr > 0) {
-					extract_frozen_strings(fbuf, (size_t)nr, frozen_sec->start, word_size, info->strings);
+			ut64 frozen_io = nativeaot_va_to_io_addr(obj, frozen_sec->start, use_va);
+			if (frozen_io != UT64_MAX) {
+				ut8 *fbuf = malloc((size_t)fsz);
+				if (fbuf) {
+					int nr = rz_io_nread_at(core->io, frozen_io, fbuf, (size_t)fsz);
+					if (nr > 0) {
+						extract_frozen_strings(fbuf, (size_t)nr,
+							nativeaot_flag_addr(obj, frozen_sec->start, use_va),
+							word_size, info->strings, core->intr);
+					}
+					free(fbuf);
 				}
-				free(fbuf);
 			}
 		}
 	}
 	free(hydrated);
+	rz_interrupt_break_pop(core->intr);
 
 	return info;
 }
 
 static void annotate_nativeaot_info(RzCore *core, const RzCoreNativeAotInfo *info) {
-	if (!core->flags || !core->analysis) {
-		return;
-	}
 	ut32 word_size = info->entry_size == 16 ? 4 : 8;
-	rz_flag_set(core->flags, "sym.nativeaot.rtr_header", info->rtr_header_addr, NATIVEAOT_RTR_HEADER_SIZE);
+	if (core->flags) {
+		rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
+		rz_flag_set(core->flags, "sym.nativeaot.rtr_header", info->rtr_header_addr, NATIVEAOT_RTR_HEADER_SIZE);
+		for (size_t i = 0; i < rz_vector_len(&info->eager_cctors); i++) {
+			ut64 addr = *(const ut64 *)rz_vector_index_ptr(&info->eager_cctors, i);
+			char fname[64];
+			rz_strf(fname, "sym.nativeaot.cctor.%" PFMTSZu, i);
+			rz_flag_set(core->flags, fname, addr, 1);
+		}
+		rz_flag_space_pop(core->flags);
 
-	for (size_t i = 0; i < rz_vector_len(&info->eager_cctors); i++) {
-		ut64 addr = *(const ut64 *)rz_vector_index_ptr(&info->eager_cctors, i);
-		char fname[64];
-		rz_strf(fname, "sym.nativeaot.cctor.%" PFMTSZu, i);
-		rz_flag_set(core->flags, fname, addr, 1);
+		rz_flag_space_push(core->flags, RZ_FLAGS_FS_STRINGS);
+		void **it;
+		size_t idx = 0;
+		rz_pvector_foreach (info->strings, it) {
+			const RzCoreNativeAotString *st = *it;
+			if (!st || RZ_STR_ISEMPTY(st->value)) {
+				continue;
+			}
+			char short_name[40];
+			size_t out_i = 0;
+			for (const char *p = st->value; *p && out_i + 1 < sizeof(short_name); p++) {
+				char c = *p;
+				short_name[out_i++] = (IS_PRINTABLE(c) && (IS_DIGIT(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_')) ? c : '_';
+			}
+			short_name[out_i] = '\0';
+			char flag_name[96];
+			rz_strf(flag_name, "str.aot.%" PFMTSZu ".%s", idx, short_name);
+			ut64 str_size = (ut64)word_size + 4 + ((ut64)st->length + 1) * 2;
+			rz_flag_set(core->flags, flag_name, st->vaddr, (ut32)RZ_MIN(str_size, UT32_MAX));
+			idx++;
+		}
+		rz_flag_space_pop(core->flags);
 	}
 
-	rz_flag_space_push(core->flags, RZ_FLAGS_FS_STRINGS);
-	void **it;
-	size_t idx = 0;
-	rz_pvector_foreach (info->strings, it) {
-		const RzCoreNativeAotString *st = *it;
-		if (!st || RZ_STR_ISEMPTY(st->value)) {
-			continue;
+	if (core->analysis) {
+		char *hdr_cmt = rz_str_newf("NativeAOT ReadyToRun v%u.%u (%" PFMTSZu " sections)",
+			info->major_version, info->minor_version, rz_pvector_len(info->sections));
+		if (hdr_cmt) {
+			rz_core_meta_comment_add(core, hdr_cmt, info->rtr_header_addr);
+			free(hdr_cmt);
 		}
-		char short_name[40];
-		size_t out_i = 0;
-		for (const char *p = st->value; *p && out_i + 1 < sizeof(short_name); p++) {
-			char c = *p;
-			short_name[out_i++] = (IS_PRINTABLE(c) && (IS_DIGIT(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_')) ? c : '_';
+		for (size_t i = 0; i < rz_vector_len(&info->eager_cctors); i++) {
+			ut64 addr = *(const ut64 *)rz_vector_index_ptr(&info->eager_cctors, i);
+			char *cmt = rz_str_newf("NativeAOT EagerCctor[%" PFMTSZu "]", i);
+			if (cmt) {
+				rz_core_meta_comment_add(core, cmt, addr);
+				free(cmt);
+			}
 		}
-		short_name[out_i] = '\0';
-		char flag_name[96];
-		rz_strf(flag_name, "str.aot.%" PFMTSZu ".%s", idx, short_name);
-		ut64 str_size = (ut64)word_size + 4 + ((ut64)st->length + 1) * 2;
-		rz_flag_set(core->flags, flag_name, st->vaddr, (ut32)RZ_MIN(str_size, UT32_MAX));
-		rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF8,
-			st->vaddr, str_size, st->value);
-		idx++;
+		void **it;
+		rz_pvector_foreach (info->strings, it) {
+			const RzCoreNativeAotString *st = *it;
+			if (!st || RZ_STR_ISEMPTY(st->value)) {
+				continue;
+			}
+			ut64 str_size = (ut64)word_size + 4 + ((ut64)st->length + 1) * 2;
+			rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF8,
+				st->vaddr, str_size, st->value);
+		}
 	}
-	rz_flag_space_pop(core->flags);
 }
 
 /**
