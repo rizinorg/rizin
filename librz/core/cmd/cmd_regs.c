@@ -945,8 +945,31 @@ RZ_IPI RzCmdStatus rz_regs_prev_handler(RzCore *core, RzReg *reg, int argc, cons
 	return r;
 }
 
+/**
+ * Some register profiles assign the FPU type to control/status words, instruction/data
+ * pointers and padding, because these share the arena with the FPU state.
+ * They do not hold floating point values.
+ */
+static bool is_fpu_control_reg(const char *name) {
+	static const char *const names[] = {
+		// x86 FXSAVE/FSAVE state
+		"cwd", "swd", "ftw", "twd", "fop", "frip", "frdp", "fip", "fcs", "foo", "fos",
+		"mxcsr", "mxcr_mask", "x64", "x86",
+		// Windows x86 FLOATING_SAVE_AREA
+		"ctw", "stw", "tag", "ero", "ers", "dao", "das", "spare",
+		// MIPS
+		"fcsr", "fir", "restart"
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		if (!strcmp(name, names[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static bool is_scalar_fpu_reg(const RzRegItem *item) {
-	if (!item || item->type != RZ_REG_TYPE_FPU) {
+	if (!item || item->type != RZ_REG_TYPE_FPU || is_fpu_control_reg(item->name)) {
 		return false;
 	}
 	// 128-bit entries in FPU profiles (e.g. ARM32 NEON q0..q15) alias pairs of 64-bit

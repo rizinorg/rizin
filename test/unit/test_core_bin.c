@@ -1348,6 +1348,13 @@ static bool test_core_fpu_regvalues_and_arf_cmd(void) {
 	rz_str_trim(st0_str);
 	mu_assert_streq(st0_str, "3.5", "read back 80-bit st0");
 	free(st0_str);
+	// Control words share the FPU arena, but must not be listed as floating point values
+	char *x86_arf = rz_core_cmd_str(core, "arF");
+	mu_assert_notnull(x86_arf, "x86 arF output");
+	mu_assert_notnull(strstr(x86_arf, "st0 = 3.5\n"), "st0 listed");
+	mu_assert_null(strstr(x86_arf, "cwd = "), "cwd not listed as float");
+	mu_assert_null(strstr(x86_arf, "mxcsr = "), "mxcsr not listed as float");
+	free(x86_arf);
 	mu_assert_eq(rz_core_cmd0_rzshell(core, "arF nonexistent_reg"), RZ_CMD_STATUS_ERROR, "unknown reg returns error");
 
 	rz_config_set_string(core->config, "asm.arch", "arm");
