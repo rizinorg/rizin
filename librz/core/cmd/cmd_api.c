@@ -948,6 +948,11 @@ RZ_API RzCmdStatus rz_cmd_call_parsed_args(RzCmd *cmd, RzCmdParsedArgs *args) {
 		? rz_cmd_parsed_args_new(cmdid, args->argc - 1, args->argv + 1)
 		: NULL;
 	RzCmdStatus res = cd ? call_cd(cmd, cd, args) : RZ_CMD_STATUS_NONEXISTINGCMD;
+	if (cmd->core && cmd->core->intr &&
+		(cmd->core->intr->is_timed_out ||
+			(cmd->core->intr->timeout > 0 && rz_interrupt_is_breaked(cmd->core->intr) && cmd->core->intr->is_timed_out))) {
+		res = RZ_CMD_STATUS_ERROR;
+	}
 	if (typed) {
 		cmd_print_json_status(typed, res, cmd->core->cons);
 		rz_cmd_parsed_args_free(typed);

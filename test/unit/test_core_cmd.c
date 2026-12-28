@@ -933,6 +933,21 @@ static RzCmdStatus expire_timeout_handler(RzCore *core, int argc, const char **a
 	return RZ_CMD_STATUS_OK;
 }
 
+static RzCmdStatus expire_timeout_modes_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
+	(void)argc;
+	(void)argv;
+	if (mode == RZ_OUTPUT_MODE_JSON) {
+		rz_cons_print(core->cons, "{}");
+	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	if (core->intr->timeout != 0) {
+		core->intr->timeout = 1;
+	}
+	(void)rz_interrupt_is_breaked(core->intr);
+	rz_interrupt_break_pop(core->intr);
+	return RZ_CMD_STATUS_OK;
+}
+
 bool test_cmd_timeout(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core new");
@@ -942,6 +957,10 @@ bool test_cmd_timeout(void) {
 	RzCmdDesc *cd = rz_cmd_desc_argv_new(core->rcmd, rz_cmd_get_root(core->rcmd),
 		"test_expire_timeout", expire_timeout_handler, &expire_timeout_help);
 	mu_assert_notnull(cd, "register test_expire_timeout");
+	RzCmdDesc *cd_modes = rz_cmd_desc_argv_modes_new(core->rcmd, rz_cmd_get_root(core->rcmd),
+		"test_expire_json", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON,
+		expire_timeout_modes_handler, &expire_timeout_help);
+	mu_assert_notnull(cd_modes, "register test_expire_json");
 
 	// Negative values are rejected by cb_cmdtimeout
 	rz_config_set_i(core->config, "cmd.timeout", (ut64)-1);
@@ -1010,6 +1029,19 @@ bool test_cmd_timeout(void) {
 	mu_assert_eq(core->cmd_timeout, 0, "@e:cmd.timeout restored to 0");
 	mu_assert_eq(core->intr->timeout, 0, "@e:cmd.timeout cleared intr->timeout");
 	mu_assert_false(core->intr->is_breaked, "@e:cmd.timeout cleared is_breaked");
+
+	// cfg.json.status=true must report an error object (never {"error":null}) when a JSON command times out
+	rz_config_set_i(core->config, "cmd.timeout", 5);
+	rz_config_set_b(core->config, "cfg.json.status", true);
+	rz_cons_reset(core->cons);
+	mu_assert_eq(rz_core_cmd_rzshell(core, "test_expire_jsonj", 0), RZ_CMD_STATUS_ERROR,
+		"timed-out JSON command returns ERROR");
+	const char *json_out = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(json_out, "json output present");
+	mu_assert_null(strstr(json_out, "\"error\":null"), "timed-out JSON command must not emit error:null");
+	mu_assert_notnull(strstr(json_out, "\"error\":{"), "timed-out JSON command emits structured error");
+	rz_cons_reset(core->cons);
+	rz_config_set_b(core->config, "cfg.json.status", false);
 
 	// Overflow-guarded large value is accepted and cleared
 	rz_config_set_i(core->config, "cmd.timeout", ST64_MAX);
