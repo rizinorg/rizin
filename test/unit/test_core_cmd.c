@@ -962,9 +962,13 @@ static bool test_com_guid_lookup_and_scan(void) {
 	mu_assert_null(rz_flag_get(core->flags, "guid.CLSID_ShellLink"), "annotate=false must not set flags");
 	rz_pvector_free(hits);
 
+	rz_flag_space_set(core->flags, "symbols");
 	hits = rz_core_com_guid_scan(core, true);
 	mu_assert_notnull(hits, "scan with annotate");
 	mu_assert_eq(rz_pvector_len(hits), 3, "3 GUID hits with annotate");
+	const RzSpace *cur_fs = rz_flag_space_cur(core->flags);
+	mu_assert_notnull(cur_fs, "flagspace restored");
+	mu_assert_streq(cur_fs->name, "symbols", "previous flagspace preserved");
 	RzFlagItem *f0 = rz_flag_get(core->flags, "guid.CLSID_ShellLink");
 	mu_assert_notnull(f0, "first CLSID_ShellLink flag");
 	mu_assert_eq(f0->offset, 0x0, "first flag offset");
@@ -977,6 +981,14 @@ static bool test_com_guid_lookup_and_scan(void) {
 	const char *cmt = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x0);
 	mu_assert_streq(cmt, "COM GUID: CLSID_ShellLink ({00021401-0000-0000-c000-000000000046})", "comment set");
 	rz_pvector_free(hits);
+
+	// Physical mode (io.va = false) scans raw IO without relying on VA maps
+	rz_config_set_b(core->config, "io.va", false);
+	hits = rz_core_com_guid_scan(core, false);
+	mu_assert_notnull(hits, "scan in physical mode");
+	mu_assert_eq(rz_pvector_len(hits), 3, "3 GUID hits in physical mode");
+	rz_pvector_free(hits);
+	rz_config_set_b(core->config, "io.va", true);
 
 	mu_assert_eq(rz_core_cmd0_rzshell(core, "aag"), RZ_CMD_STATUS_OK, "aag succeeds");
 	mu_assert_eq(rz_core_cmd0_rzshell(core, "aagq"), RZ_CMD_STATUS_OK, "aagq succeeds");

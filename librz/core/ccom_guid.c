@@ -3,6 +3,7 @@
 
 #include <rz_core.h>
 #include <rz_util/rz_set.h>
+#include "core_private.h"
 
 #define COM_GUID_MAX_SECTION_SIZE (64 * 1024 * 1024)
 #define COM_GUID_MAX_HITS         4096
@@ -130,24 +131,30 @@ static void annotate_com_guid_hit(RzCore *core, const RzCoreComGuidHit *hit) {
 	if (!core || !hit || RZ_STR_ISEMPTY(hit->name) || RZ_STR_ISEMPTY(hit->guid)) {
 		return;
 	}
-	char *flag_name = rz_str_newf("guid.%s", hit->name);
-	if (flag_name) {
-		RzFlagItem *existing = rz_flag_get(core->flags, flag_name);
-		if (existing && existing->offset != hit->vaddr) {
+	if (core->flags) {
+		char *flag_name = rz_str_newf("guid.%s", hit->name);
+		if (flag_name) {
+			RzFlagItem *existing = rz_flag_get(core->flags, flag_name);
+			if (existing && existing->offset != hit->vaddr) {
+				free(flag_name);
+				flag_name = rz_str_newf("guid.%s.0x%" PFMT64x, hit->name, hit->vaddr);
+			}
+		}
+		if (flag_name) {
+			bool pushed = rz_flag_space_push(core->flags, "guids");
+			rz_flag_set(core->flags, flag_name, hit->vaddr, COM_GUID_RAW_SIZE);
+			if (pushed) {
+				rz_flag_space_pop(core->flags);
+			}
 			free(flag_name);
-			flag_name = rz_str_newf("guid.%s.0x%" PFMT64x, hit->name, hit->vaddr);
 		}
 	}
-	if (flag_name) {
-		rz_flag_space_push(core->flags, "guids");
-		rz_flag_set(core->flags, flag_name, hit->vaddr, COM_GUID_RAW_SIZE);
-		rz_flag_space_pop(core->flags);
-		free(flag_name);
-	}
-	char *comment = rz_str_newf("COM GUID: %s ({%s})", hit->name, hit->guid);
-	if (comment) {
-		rz_meta_set_string(core->analysis, RZ_META_TYPE_COMMENT, hit->vaddr, comment);
-		free(comment);
+	if (core->analysis) {
+		char *comment = rz_str_newf("COM GUID: %s ({%s})", hit->name, hit->guid);
+		if (comment) {
+			rz_core_meta_comment_add(core, comment, hit->vaddr);
+			free(comment);
+		}
 	}
 }
 
@@ -156,16 +163,26 @@ static void scan_range_for_com_guids(RzCore *core, Sdb *db, RzSetU *prefilter, R
 	if (size < COM_GUID_RAW_SIZE || size > COM_GUID_MAX_SECTION_SIZE || rz_pvector_len(hits) >= COM_GUID_MAX_HITS) {
 		return;
 	}
-	ut8 *buf = malloc((size_t)size);
+	if (UT64_ADD_OVFCHK(vaddr, size)) {
+		size = UT64_MAX - vaddr;
+		if (size < COM_GUID_RAW_SIZE) {
+			return;
+		}
+	}
+	ut8 *buf = calloc(1, (size_t)size);
 	if (!buf) {
 		return;
 	}
-	if (!rz_io_read_at_mapped(core->io, vaddr, buf, (int)size)) {
+	int nread = rz_io_nread_at(core->io, vaddr, buf, (size_t)size);
+	if (nread < COM_GUID_RAW_SIZE) {
 		free(buf);
 		return;
 	}
-	const size_t len = (size_t)size;
+	const size_t len = RZ_MIN((size_t)nread, (size_t)size);
 	for (size_t off = 0; off + COM_GUID_RAW_SIZE <= len && rz_pvector_len(hits) < COM_GUID_MAX_HITS; off += 4) {
+		if ((off & 0xfffU) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		const ut32 d1 = rz_read_at_le32(buf, off);
 		const ut16 d2 = rz_read_at_le16(buf, off + 4);
 		if (!rz_set_u_contains(prefilter, com_guid_prefilter_key(d1, d2, buf[off + 8], buf[off + 15]))) {
@@ -231,36 +248,68 @@ RZ_API RZ_OWN RzPVector /*<RzCoreComGuidHit *>*/ *rz_core_com_guid_scan(RZ_NONNU
 	}
 	sdb_foreach(db, collect_prefilter_cb, prefilter);
 
+	const bool va = !core->io || core->io->va;
 	bool scanned_sections = false;
-	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
 	const RzPVector *sections = obj ? rz_bin_object_get_sections_all(obj) : NULL;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	if (sections && !rz_pvector_empty(sections)) {
 		void **it;
 		rz_pvector_foreach (sections, it) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			const RzBinSection *sec = *it;
-			if (!sec || sec->is_segment || !(sec->perm & RZ_PERM_R) || sec->vsize < COM_GUID_RAW_SIZE) {
+			if (!sec || sec->is_segment || !(sec->perm & RZ_PERM_R)) {
 				continue;
 			}
-			scanned_sections = true;
-			ut64 scan_sz = sec->size ? RZ_MIN(sec->size, sec->vsize) : sec->vsize;
-			scan_range_for_com_guids(core, db, prefilter, seen_vaddr,
-				sec->vaddr, scan_sz, sec->name, annotate, hits);
-		}
-	}
-	if (!scanned_sections && core->io) {
-		RzPVector *maps = rz_io_maps(core->io);
-		if (maps) {
-			void **it;
-			rz_pvector_foreach (maps, it) {
-				const RzIOMap *map = *it;
-				if (!map || !(map->perm & RZ_PERM_R) || map->itv.size < COM_GUID_RAW_SIZE) {
+			ut64 scan_addr = UT64_MAX;
+			ut64 scan_sz = 0;
+			if (va) {
+				if (sec->vaddr == UT64_MAX || sec->vsize < COM_GUID_RAW_SIZE) {
 					continue;
 				}
+				scan_addr = rz_bin_object_addr_with_base(obj, sec->vaddr);
+				scan_sz = sec->size ? RZ_MIN(sec->size, sec->vsize) : sec->vsize;
+			} else {
+				if (sec->paddr == UT64_MAX || sec->size < COM_GUID_RAW_SIZE) {
+					continue;
+				}
+				scan_addr = sec->paddr;
+				scan_sz = sec->size;
+			}
+			scanned_sections = true;
+			scan_range_for_com_guids(core, db, prefilter, seen_vaddr,
+				scan_addr, scan_sz, sec->name, annotate, hits);
+		}
+	}
+	if (!scanned_sections && core->io && !rz_interrupt_is_breaked(core->intr)) {
+		if (core->io->va) {
+			RzPVector *maps = rz_io_maps(core->io);
+			if (maps) {
+				void **it;
+				rz_pvector_foreach (maps, it) {
+					if (rz_interrupt_is_breaked(core->intr)) {
+						break;
+					}
+					const RzIOMap *map = *it;
+					if (!map || !(map->perm & RZ_PERM_R) || map->itv.size < COM_GUID_RAW_SIZE) {
+						continue;
+					}
+					scan_range_for_com_guids(core, db, prefilter, seen_vaddr,
+						map->itv.addr, map->itv.size, map->name, annotate, hits);
+				}
+			}
+		} else {
+			ut64 io_sz = rz_io_size(core->io);
+			if (io_sz >= COM_GUID_RAW_SIZE) {
+				ut64 scan_sz = RZ_MIN(io_sz, (ut64)COM_GUID_MAX_SECTION_SIZE);
 				scan_range_for_com_guids(core, db, prefilter, seen_vaddr,
-					map->itv.addr, map->itv.size, map->name, annotate, hits);
+					0, scan_sz, "", annotate, hits);
 			}
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 
 	rz_set_u_free(seen_vaddr);
 	rz_set_u_free(prefilter);
