@@ -316,11 +316,73 @@ static bool test_itanium_symbol_linking_and_dtor_tagging(void) {
 	mu_end;
 }
 
+static bool test_itanium_symbol_linking_rebased(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+
+	const ut64 baddr = 0x10000000;
+	RzCoreFile *fh = rz_core_file_open(core, "bins/elf/analysis/classes_Polygon", RZ_PERM_R, 0);
+	mu_assert_notnull(fh, "open rebased classes_Polygon");
+	rz_core_bin_load(core, "bins/elf/analysis/classes_Polygon", baddr);
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	const ut64 shift = obj->baddr_shift;
+	mu_assert_neq(shift, 0, "rebased binary has non-zero baddr_shift");
+
+	// Find an executable section's unshifted base vaddr.
+	ut64 raw_text_va = 0;
+	void **sit;
+	rz_pvector_foreach (obj->sections, sit) {
+		RzBinSection *s = *sit;
+		if (s && !s->is_segment && (s->perm & RZ_PERM_X) && s->vsize >= 0x40) {
+			raw_text_va = s->vaddr;
+			break;
+		}
+	}
+	mu_assert_true(raw_text_va != 0, "found executable section");
+
+	add_dummy_polymorphic_class(core->analysis, "RebasedCls", raw_text_va + shift + 0x100);
+
+	RzBinSymbol *sym_ctor = make_func_sym("_ZN10RebasedClsC1Ev", "RebasedCls::RebasedCls()", raw_text_va + 0x10);
+	RzBinSymbol *sym_meth = make_func_sym("_ZN10RebasedCls3fooEv", "RebasedCls::foo()", raw_text_va + 0x20);
+	mu_assert_notnull(sym_ctor, "make rebased ctor");
+	mu_assert_notnull(sym_meth, "make rebased meth");
+	RzPVector *syms = (RzPVector *)rz_bin_object_get_symbols(obj);
+	rz_pvector_push(syms, sym_ctor);
+	rz_pvector_push(syms, sym_meth);
+
+	RVTableContext ctx = { 0 };
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "vtable_begin");
+	RzList *empty = rz_list_new();
+	mu_assert_notnull(empty, "rz_list_new");
+	rz_analysis_rtti_itanium_recover_all(&ctx, empty);
+	rz_list_free(empty);
+
+	RzAnalysisMethod m = { 0 };
+	mu_assert_eq(rz_analysis_class_method_get_by_addr(core->analysis, "RebasedCls", raw_text_va + shift + 0x10, &m),
+		RZ_ANALYSIS_CLASS_ERR_SUCCESS, "rebased ctor linked at shifted VA");
+	mu_assert_eq(m.method_type, RZ_ANALYSIS_CLASS_METHOD_CONSTRUCTOR, "rebased ctor classified");
+	rz_analysis_class_method_fini(&m);
+
+	mu_assert_eq(rz_analysis_class_method_get_by_addr(core->analysis, "RebasedCls", raw_text_va + shift + 0x20, &m),
+		RZ_ANALYSIS_CLASS_ERR_SUCCESS, "rebased method linked at shifted VA");
+	rz_analysis_class_method_fini(&m);
+
+	mu_assert_neq(rz_analysis_class_method_get_by_addr(core->analysis, "RebasedCls", raw_text_va + 0x10, &m),
+		RZ_ANALYSIS_CLASS_ERR_SUCCESS, "rebased ctor not linked at unshifted VA");
+
+	rz_bin_symbol_free(rz_pvector_pop(syms));
+	rz_bin_symbol_free(rz_pvector_pop(syms));
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_msvc_nortti_stripped_classes_and_ctors);
 	mu_run_test(test_pelles_c_no_fake_classes);
 	mu_run_test(test_rtti_null_bin_no_crash);
 	mu_run_test(test_itanium_symbol_linking_and_dtor_tagging);
+	mu_run_test(test_itanium_symbol_linking_rebased);
 	mu_run_test(test_itanium_symbol_linking_edge_cases);
 	return tests_passed != tests_run;
 }

@@ -65,7 +65,15 @@ static const char *class_name_from_method(HtSS *method_class_map, RzAnalysisFunc
 
 static RzAnalysisMethod get_class_method(RzAnalysis *analysis, RVTableMethodInfo *vmethod, const char *class_name) {
 	RzAnalysisMethod method = { 0 };
-	if (!rz_analysis_class_method_exists_by_addr(analysis, class_name, vmethod->addr)) {
+	RzAnalysisMethod exist_meth = { 0 };
+	if (rz_analysis_class_method_get_by_addr(analysis, class_name, vmethod->addr, &exist_meth) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+		method.addr = vmethod->addr;
+		method.name = rz_str_dup(exist_meth.name);
+		method.real_name = rz_str_dup(exist_meth.real_name);
+		method.vtable_offset = vmethod->vtable_offset;
+		method.method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL;
+		rz_analysis_class_method_fini(&exist_meth);
+	} else {
 		method.addr = vmethod->addr;
 		method.vtable_offset = vmethod->vtable_offset;
 		RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, vmethod->addr);
@@ -73,18 +81,6 @@ static RzAnalysisMethod get_class_method(RzAnalysis *analysis, RVTableMethodInfo
 		// Temporarily set as attr name
 		method.real_name = fcn ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, method.vtable_offset);
 		method.method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL;
-	} else {
-		RzAnalysisMethod exist_meth = { 0 };
-		if (rz_analysis_class_method_get_by_addr(analysis, class_name, vmethod->addr, &exist_meth) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
-			method.addr = vmethod->addr;
-			method.name = rz_str_dup(exist_meth.name);
-			method.real_name = rz_str_dup(exist_meth.real_name);
-			method.vtable_offset = vmethod->vtable_offset;
-			method.method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL;
-			rz_analysis_class_method_fini(&exist_meth);
-		} else {
-			rz_warn_if_reached();
-		}
 	}
 	return method;
 }

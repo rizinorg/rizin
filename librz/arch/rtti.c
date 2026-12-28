@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "analysis_private.h"
+#include <rz_util/ht_sp.h>
 
 typedef enum {
 	CTOR_DTOR_NONE = 0,
@@ -354,6 +355,20 @@ RZ_IPI void rz_analysis_rtti_link_symbols_and_ctors(RZ_NONNULL RzAnalysis *analy
 	if (!symbols) {
 		return;
 	}
+	RzPVector *all_classes = rz_analysis_class_get_all(analysis, false);
+	if (!all_classes || rz_pvector_empty(all_classes)) {
+		rz_pvector_free(all_classes);
+		return;
+	}
+	rz_pvector_free(all_classes);
+
+	// Cache polymorphic RTTI class lookups (raw class name -> 1=no, 2=yes) so
+	// SDB sanitization stays exact while avoiding repeated SDB/vtable queries per symbol.
+	HtSP *poly_cache = ht_sp_new(HT_STR_DUP, NULL, NULL);
+	if (!poly_cache) {
+		return;
+	}
+
 	const char *demangler = (abi == RZ_ANALYSIS_CPP_ABI_MSVC) ? "msvc" : "cxx";
 	void **it;
 	rz_pvector_foreach (symbols, it) {
@@ -364,8 +379,9 @@ RZ_IPI void rz_analysis_rtti_link_symbols_and_ctors(RZ_NONNULL RzAnalysis *analy
 		if (sym->is_imported) {
 			continue;
 		}
+		const ut64 sym_vaddr = rz_bin_object_addr_with_base(obj, sym->vaddr);
 		// Only link executable function symbols (skip data objects like std::cout / std::__ioinit)
-		RzBinSection *sec = analysis->binb.get_vsect_at ? analysis->binb.get_vsect_at(analysis->binb.bin, sym->vaddr) : NULL;
+		RzBinSection *sec = analysis->binb.get_vsect_at ? analysis->binb.get_vsect_at(analysis->binb.bin, sym_vaddr) : NULL;
 		if (!sec || !(sec->perm & RZ_PERM_X)) {
 			continue;
 		}
@@ -388,16 +404,20 @@ RZ_IPI void rz_analysis_rtti_link_symbols_and_ctors(RZ_NONNULL RzAnalysis *analy
 			free(demangled_owned);
 			continue;
 		}
-		if (!rz_analysis_class_exists(analysis, cls)) {
-			free(cls);
-			free(meth);
-			free(demangled_owned);
-			continue;
-		}
 		// Only link onto polymorphic RTTI classes (skip non-vtable namespace buckets like std::__1)
-		RzVector *vts = rz_analysis_class_vtable_get_all(analysis, cls);
-		bool has_vt = vts && !rz_vector_empty(vts);
-		rz_vector_free(vts);
+		bool cached = false;
+		void *cached_val = ht_sp_find(poly_cache, cls, &cached);
+		bool has_vt = false;
+		if (cached) {
+			has_vt = (cached_val == (void *)2);
+		} else {
+			if (rz_analysis_class_exists(analysis, cls)) {
+				RzVector *vts = rz_analysis_class_vtable_get_all(analysis, cls);
+				has_vt = vts && !rz_vector_empty(vts);
+				rz_vector_free(vts);
+			}
+			ht_sp_insert(poly_cache, cls, has_vt ? (void *)2 : (void *)1);
+		}
 		if (!has_vt) {
 			free(cls);
 			free(meth);
@@ -416,7 +436,7 @@ RZ_IPI void rz_analysis_rtti_link_symbols_and_ctors(RZ_NONNULL RzAnalysis *analy
 		bool is_ctor = !is_dtor && (mkind == CTOR_DTOR_CTOR || (short_cls_len > 0 && strcspn(meth, "<") == short_cls_len && !strncmp(meth, short_cls, short_cls_len)));
 
 		RzAnalysisMethod existing = { 0 };
-		if (rz_analysis_class_method_get_by_addr(analysis, cls, sym->vaddr, &existing) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+		if (rz_analysis_class_method_get_by_addr(analysis, cls, sym_vaddr, &existing) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
 			bool updated = false;
 			if (is_dtor) {
 				RzAnalysisMethodType want = (existing.vtable_offset >= 0 || existing.method_type == RZ_ANALYSIS_CLASS_METHOD_VIRTUAL)
@@ -436,16 +456,16 @@ RZ_IPI void rz_analysis_rtti_link_symbols_and_ctors(RZ_NONNULL RzAnalysis *analy
 			rz_analysis_class_method_fini(&existing);
 		} else {
 			RzAnalysisMethod m = { 0 };
-			m.addr = sym->vaddr;
+			m.addr = sym_vaddr;
 			m.vtable_offset = -1;
-			RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, sym->vaddr);
+			RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, sym_vaddr);
 			const char *base_name = fcn ? fcn->name : sym->name;
 			m.name = rz_str_dup(base_name);
 			RzAnalysisMethod clash = { 0 };
 			if (m.name && rz_analysis_class_method_get(analysis, cls, m.name, &clash) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
 				rz_analysis_class_method_fini(&clash);
 				free(m.name);
-				m.name = rz_str_newf("%s_%" PFMT64x, base_name, sym->vaddr);
+				m.name = rz_str_newf("%s_%" PFMT64x, base_name, sym_vaddr);
 			}
 			m.real_name = rz_str_dup(meth);
 			if (is_dtor) {
@@ -464,6 +484,7 @@ RZ_IPI void rz_analysis_rtti_link_symbols_and_ctors(RZ_NONNULL RzAnalysis *analy
 		free(meth);
 		free(demangled_owned);
 	}
+	ht_sp_free(poly_cache);
 }
 
 RZ_API char *rz_analysis_rtti_demangle_class_name(RzAnalysis *analysis, const char *name) {
