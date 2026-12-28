@@ -4772,7 +4772,7 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	}
 
 	if (experimental) {
-		if (!didAap) {
+		if (!didAap && !go_fcns_done) {
 			notify = "Finding function preludes";
 			rz_core_notify_begin(core, "%s", notify);
 			(void)rz_core_search_preludes(core, false); // "aap"
