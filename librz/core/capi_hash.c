@@ -12,10 +12,12 @@
 #include <rz_util/rz_strbuf.h>
 #include <rz_vector.h>
 #include <ctype.h>
+#include "core_private.h"
 
 #define API_HASH_MAX_DIGEST_SIZE  8
 #define API_HASH_MAX_OP_IMMS      16
 #define API_HASH_MAX_INSN_SIZE    32
+#define API_HASH_SCAN_CHUNK_SIZE  (64U * 1024U)
 #define API_HASH_MIN_SCAN_IMM     0x10000U
 #define API_HASH_SIGNEXT32_SHIFT  32
 #define API_HASH_DLL_EXT          ".dll"
@@ -54,6 +56,7 @@ typedef struct {
 	const RzHashPlugin *plugin;
 	ApiHashReadMode read_mode;
 	ut32 seed;
+	bool has_seed;
 } ApiHashActiveAlgo;
 
 typedef struct {
@@ -76,13 +79,20 @@ typedef struct {
 typedef struct {
 	ut32 export_idx;
 	ut32 dll_idx;
-	ut32 algo_idx;
 } ApiHashIndexEntry;
+
+typedef struct {
+	char *key; ///< Cache key "<algo_name>|<lowercase>|<include_dll_prefix>"
+	char *algo_name; ///< Resolved algorithm name
+	HtUP /*<RzVector<ApiHashIndexEntry> *>*/ *index; ///< Raw (un-XORed) ut32 digest -> entries
+} ApiHashAlgoIndex;
 
 struct rz_core_api_hash_db_t {
 	ApiHashDict *dict;
-	RzPVector /*<char *>*/ *algo_names;
-	HtUP /*<RzVector<ApiHashIndexEntry> *>*/ *index;
+	RzPVector /*<ApiHashAlgoIndex *>*/ *algo_indexes;
+	HtSP /*<ApiHashAlgoIndex *>*/ *algo_index_by_key;
+	char *dll_filter_stem;
+	ut64 xor_key;
 };
 
 static const ApiHashAlgoSpec builtin_algos[] = {
@@ -102,6 +112,17 @@ static void api_hash_active_algo_free(void *ptr) {
 	ApiHashActiveAlgo *a = ptr;
 	free(a->name);
 	free(a);
+}
+
+static void api_hash_algo_index_free(void *ptr) {
+	ApiHashAlgoIndex *ai = ptr;
+	if (!ai) {
+		return;
+	}
+	free(ai->key);
+	free(ai->algo_name);
+	ht_up_free(ai->index);
+	free(ai);
 }
 
 static void api_hash_dll_free(void *ptr) {
@@ -190,7 +211,7 @@ static int api_hash_match_cmp(const void *a, const void *b, void *user) {
 }
 
 static bool api_hash_compute_raw(const RzHashPlugin *plugin, void *ctx, ApiHashReadMode mode,
-	ut32 seed, const ut8 *data, size_t len, ut32 *out) {
+	ut32 seed, bool has_seed, const ut8 *data, size_t len, ut32 *out) {
 	if (mode == API_HASH_READ_MURMUR3_32) {
 		*out = rz_hash_murmur3_x86_32(data, len, seed);
 		return true;
@@ -200,7 +221,13 @@ static bool api_hash_compute_raw(const RzHashPlugin *plugin, void *ctx, ApiHashR
 		return true;
 	}
 	ut8 digest[API_HASH_MAX_DIGEST_SIZE] = { 0 };
-	if (!plugin->init(ctx) || !plugin->update(ctx, data, len) || !plugin->final(ctx, digest)) {
+	if (!plugin->init(ctx)) {
+		return false;
+	}
+	if (has_seed && plugin->set_seed && !plugin->set_seed(ctx, seed)) {
+		return false;
+	}
+	if (!plugin->update(ctx, data, len) || !plugin->final(ctx, digest)) {
 		return false;
 	}
 	switch (mode) {
@@ -230,7 +257,7 @@ static bool api_hash_compute_dll_utf16_ror13(const RzHashPlugin *plugin, void *c
 		ut16 ch = (ut16)(unsigned char)toupper((unsigned char)dll_name[i]);
 		rz_write_le16(buf + (i * sizeof(ut16)), ch);
 	}
-	bool ok = api_hash_compute_raw(plugin, ctx, API_HASH_READ_BE32, 0, buf, utf16_len, out);
+	bool ok = api_hash_compute_raw(plugin, ctx, API_HASH_READ_BE32, 0, false, buf, utf16_len, out);
 	free(buf);
 	return ok;
 }
@@ -552,8 +579,12 @@ static ApiHashDict *api_hash_dict_load(RzCore *core, RZ_NULLABLE const RzCoreApi
 	return dict;
 }
 
-static bool api_hash_mode_supports_seed(ApiHashReadMode mode) {
+static bool api_hash_mode_direct_seeded(ApiHashReadMode mode) {
 	return mode == API_HASH_READ_MURMUR3_32 || mode == API_HASH_READ_XXHASH32;
+}
+
+static bool api_hash_algo_supports_seed(RZ_NULLABLE const RzHashPlugin *plugin, ApiHashReadMode mode) {
+	return api_hash_mode_direct_seeded(mode) || (plugin && plugin->set_seed != NULL);
 }
 
 static bool api_hash_parse_seed(const char *str, ut32 *out) {
@@ -571,7 +602,7 @@ static bool api_hash_parse_seed(const char *str, ut32 *out) {
 
 static bool api_hash_push_algo(RzPVector /*<ApiHashActiveAlgo *>*/ *out, const char *name,
 	const RzHashPlugin *plugin, ApiHashReadMode mode, ut32 seed, bool has_seed) {
-	if (has_seed && !api_hash_mode_supports_seed(mode)) {
+	if (has_seed && !api_hash_algo_supports_seed(plugin, mode)) {
 		RZ_LOG_ERROR("api_hash: algorithm '%s' does not support custom seeds\n", name);
 		return false;
 	}
@@ -583,6 +614,7 @@ static bool api_hash_push_algo(RzPVector /*<ApiHashActiveAlgo *>*/ *out, const c
 	active->plugin = plugin;
 	active->read_mode = mode;
 	active->seed = seed;
+	active->has_seed = has_seed;
 	if (!active->name || !rz_pvector_push(out, active)) {
 		api_hash_active_algo_free(active);
 		return false;
@@ -629,7 +661,7 @@ static bool api_hash_resolve_algo(RzHash *hash, const char *name, ut32 opt_seed,
 			continue;
 		}
 		const RzHashPlugin *plugin = rz_hash_plugin_by_name(hash, spec->plugin_name);
-		if (!plugin && !api_hash_mode_supports_seed(spec->read_mode)) {
+		if (!plugin && !api_hash_mode_direct_seeded(spec->read_mode)) {
 			continue;
 		}
 		if (!api_hash_push_algo(out, spec->name, plugin, spec->read_mode, seed, has_seed)) {
@@ -690,6 +722,111 @@ static bool api_hash_has_uppercase(const char *s) {
 
 typedef void (*ApiHashEmitFn)(ut32 digest, ut32 export_idx, ut32 dll_idx, ut32 algo_idx, void *user);
 
+static bool api_hash_iterate_algo(RzCore *core, ApiHashDict *dict,
+	const ApiHashActiveAlgo *algo, ut32 algo_idx, ut32 xor_key,
+	bool lowercase, bool include_dll_prefix,
+	ApiHashEmitFn emit, void *user) {
+	if (rz_interrupt_is_breaked(core->intr)) {
+		return true;
+	}
+	bool direct_seeded = api_hash_mode_direct_seeded(algo->read_mode);
+	void *ctx = direct_seeded ? NULL : algo->plugin->context_new();
+	if (!direct_seeded && !ctx) {
+		return false;
+	}
+
+	if (algo->read_mode == API_HASH_READ_ROR13_MSF) {
+		for (size_t didx = 0; didx < rz_pvector_len(dict->dlls); didx++) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			ApiHashDll *dll = rz_pvector_at(dict->dlls, didx);
+			if (!dll->has_ror13_hash) {
+				if (api_hash_compute_dll_utf16_ror13(algo->plugin, ctx, dll->name, &dll->ror13_utf16_hash)) {
+					dll->has_ror13_hash = true;
+				}
+			}
+		}
+		for (size_t eidx = 0; eidx < rz_pvector_len(dict->exports); eidx++) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			ApiHashExport *exp = rz_pvector_at(dict->exports, eidx);
+			ut32 exp_hash = 0;
+			size_t len_with_nul = strlen(exp->name) + 1;
+			if (!api_hash_compute_raw(algo->plugin, ctx, API_HASH_READ_BE32, 0, false,
+				    (const ut8 *)exp->name, len_with_nul, &exp_hash)) {
+				continue;
+			}
+			for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
+				ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
+				ApiHashDll *dll = rz_pvector_at(dict->dlls, *didx_ptr);
+				if (!dll->has_ror13_hash) {
+					continue;
+				}
+				ut32 combined = (ut32)(dll->ror13_utf16_hash + exp_hash) ^ xor_key;
+				emit(combined, (ut32)eidx, *didx_ptr, algo_idx, user);
+			}
+		}
+	} else {
+		for (size_t eidx = 0; eidx < rz_pvector_len(dict->exports); eidx++) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			ApiHashExport *exp = rz_pvector_at(dict->exports, eidx);
+			size_t name_len = strlen(exp->name);
+			ut32 raw = 0;
+			if (api_hash_compute_raw(algo->plugin, ctx, algo->read_mode, algo->seed, algo->has_seed,
+				    (const ut8 *)exp->name, name_len, &raw)) {
+				ut32 digest = raw ^ xor_key;
+				for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
+					ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
+					emit(digest, (ut32)eidx, *didx_ptr, algo_idx, user);
+				}
+			}
+
+			if (lowercase && api_hash_has_uppercase(exp->name)) {
+				char *lower = rz_str_dup(exp->name);
+				if (lower) {
+					rz_str_case(lower, false);
+					ut32 lraw = 0;
+					if (api_hash_compute_raw(algo->plugin, ctx, algo->read_mode, algo->seed, algo->has_seed,
+						    (const ut8 *)lower, name_len, &lraw)) {
+						ut32 ldigest = lraw ^ xor_key;
+						for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
+							ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
+							emit(ldigest, (ut32)eidx, *didx_ptr, algo_idx, user);
+						}
+					}
+					free(lower);
+				}
+			}
+
+			if (include_dll_prefix) {
+				for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
+					ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
+					ApiHashDll *dll = rz_pvector_at(dict->dlls, *didx_ptr);
+					char *prefixed = rz_str_newf("%s!%s", dll->name, exp->name);
+					if (!prefixed) {
+						continue;
+					}
+					ut32 praw = 0;
+					if (api_hash_compute_raw(algo->plugin, ctx, algo->read_mode, algo->seed, algo->has_seed,
+						    (const ut8 *)prefixed, strlen(prefixed), &praw)) {
+						emit(praw ^ xor_key, (ut32)eidx, *didx_ptr, algo_idx, user);
+					}
+					free(prefixed);
+				}
+			}
+		}
+	}
+
+	if (ctx) {
+		algo->plugin->context_free(ctx);
+	}
+	return true;
+}
+
 static bool api_hash_iterate_dict(RzCore *core, ApiHashDict *dict,
 	RzPVector /*<ApiHashActiveAlgo *>*/ *algos,
 	RZ_NULLABLE const RzCoreApiHashOptions *options,
@@ -703,113 +840,158 @@ static bool api_hash_iterate_dict(RzCore *core, ApiHashDict *dict,
 			break;
 		}
 		ApiHashActiveAlgo *algo = rz_pvector_at(algos, aidx);
-		bool direct_seeded = api_hash_mode_supports_seed(algo->read_mode);
-		void *ctx = direct_seeded ? NULL : algo->plugin->context_new();
-		if (!direct_seeded && !ctx) {
+		if (!api_hash_iterate_algo(core, dict, algo, (ut32)aidx, xor_key,
+			    lowercase, include_dll_prefix, emit, user)) {
 			return false;
-		}
-
-		if (algo->read_mode == API_HASH_READ_ROR13_MSF) {
-			for (size_t didx = 0; didx < rz_pvector_len(dict->dlls); didx++) {
-				ApiHashDll *dll = rz_pvector_at(dict->dlls, didx);
-				if (!dll->has_ror13_hash) {
-					if (api_hash_compute_dll_utf16_ror13(algo->plugin, ctx, dll->name, &dll->ror13_utf16_hash)) {
-						dll->has_ror13_hash = true;
-					}
-				}
-			}
-			for (size_t eidx = 0; eidx < rz_pvector_len(dict->exports); eidx++) {
-				ApiHashExport *exp = rz_pvector_at(dict->exports, eidx);
-				ut32 exp_hash = 0;
-				size_t len_with_nul = strlen(exp->name) + 1;
-				if (!api_hash_compute_raw(algo->plugin, ctx, API_HASH_READ_BE32, 0,
-					    (const ut8 *)exp->name, len_with_nul, &exp_hash)) {
-					continue;
-				}
-				for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
-					ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
-					ApiHashDll *dll = rz_pvector_at(dict->dlls, *didx_ptr);
-					if (!dll->has_ror13_hash) {
-						continue;
-					}
-					ut32 combined = (ut32)(dll->ror13_utf16_hash + exp_hash) ^ xor_key;
-					emit(combined, (ut32)eidx, *didx_ptr, (ut32)aidx, user);
-				}
-			}
-		} else {
-			for (size_t eidx = 0; eidx < rz_pvector_len(dict->exports); eidx++) {
-				ApiHashExport *exp = rz_pvector_at(dict->exports, eidx);
-				size_t name_len = strlen(exp->name);
-				ut32 raw = 0;
-				if (api_hash_compute_raw(algo->plugin, ctx, algo->read_mode, algo->seed,
-					    (const ut8 *)exp->name, name_len, &raw)) {
-					ut32 digest = raw ^ xor_key;
-					for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
-						ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
-						emit(digest, (ut32)eidx, *didx_ptr, (ut32)aidx, user);
-					}
-				}
-
-				if (lowercase && api_hash_has_uppercase(exp->name)) {
-					char *lower = rz_str_dup(exp->name);
-					if (lower) {
-						rz_str_case(lower, false);
-						ut32 lraw = 0;
-						if (api_hash_compute_raw(algo->plugin, ctx, algo->read_mode, algo->seed,
-							    (const ut8 *)lower, name_len, &lraw)) {
-							ut32 ldigest = lraw ^ xor_key;
-							for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
-								ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
-								emit(ldigest, (ut32)eidx, *didx_ptr, (ut32)aidx, user);
-							}
-						}
-						free(lower);
-					}
-				}
-
-				if (include_dll_prefix) {
-					for (size_t k = 0; k < rz_vector_len(&exp->dll_indices); k++) {
-						ut32 *didx_ptr = rz_vector_index_ptr(&exp->dll_indices, k);
-						ApiHashDll *dll = rz_pvector_at(dict->dlls, *didx_ptr);
-						char *prefixed = rz_str_newf("%s!%s", dll->name, exp->name);
-						if (!prefixed) {
-							continue;
-						}
-						ut32 praw = 0;
-						if (api_hash_compute_raw(algo->plugin, ctx, algo->read_mode, algo->seed,
-							    (const ut8 *)prefixed, strlen(prefixed), &praw)) {
-							emit(praw ^ xor_key, (ut32)eidx, *didx_ptr, (ut32)aidx, user);
-						}
-						free(prefixed);
-					}
-				}
-			}
-		}
-
-		if (ctx) {
-			algo->plugin->context_free(ctx);
 		}
 	}
 	return true;
 }
 
-static void db_index_emit_cb(ut32 digest, ut32 export_idx, ut32 dll_idx, ut32 algo_idx, void *user) {
-	RzCoreApiHashDb *db = user;
+static void algo_index_emit_cb(ut32 digest, ut32 export_idx, ut32 dll_idx, RZ_UNUSED ut32 algo_idx, void *user) {
+	HtUP /*<RzVector<ApiHashIndexEntry> *>*/ *index = user;
 	bool found = false;
-	RzVector /*<ApiHashIndexEntry>*/ *bucket = ht_up_find(db->index, (ut64)digest, &found);
+	RzVector /*<ApiHashIndexEntry>*/ *bucket = ht_up_find(index, (ut64)digest, &found);
 	if (!found || !bucket) {
 		bucket = rz_vector_new(sizeof(ApiHashIndexEntry), NULL, NULL);
 		if (!bucket) {
 			return;
 		}
-		ht_up_insert(db->index, (ut64)digest, bucket);
+		if (!ht_up_insert(index, (ut64)digest, bucket)) {
+			rz_vector_free(bucket);
+			return;
+		}
 	}
 	ApiHashIndexEntry entry = {
 		.export_idx = export_idx,
 		.dll_idx = dll_idx,
-		.algo_idx = algo_idx,
 	};
 	rz_vector_push(bucket, &entry);
+}
+
+static RzCoreApiHashDb *api_hash_db_alloc(ApiHashDict *dict) {
+	RzCoreApiHashDb *db = RZ_NEW0(RzCoreApiHashDb);
+	if (!db) {
+		api_hash_dict_free(dict);
+		return NULL;
+	}
+	db->dict = dict;
+	db->algo_indexes = rz_pvector_new(api_hash_algo_index_free);
+	db->algo_index_by_key = ht_sp_new(HT_STR_CONST, NULL, NULL);
+	if (!db->algo_indexes || !db->algo_index_by_key) {
+		rz_core_api_hash_db_free(db);
+		return NULL;
+	}
+	return db;
+}
+
+static ApiHashAlgoIndex *api_hash_db_ensure_algo(RzCore *core, RzCoreApiHashDb *db,
+	const ApiHashActiveAlgo *algo, bool lowercase, bool include_dll_prefix) {
+	char *key = rz_str_newf("%s|%d|%d", algo->name, lowercase ? 1 : 0, include_dll_prefix ? 1 : 0);
+	if (!key) {
+		return NULL;
+	}
+	ApiHashAlgoIndex *existing = ht_sp_find(db->algo_index_by_key, key, NULL);
+	if (existing) {
+		free(key);
+		return existing;
+	}
+	ApiHashAlgoIndex *ai = RZ_NEW0(ApiHashAlgoIndex);
+	if (!ai) {
+		free(key);
+		return NULL;
+	}
+	ai->key = key;
+	ai->algo_name = rz_str_dup(algo->name);
+	ai->index = ht_up_new(NULL, (HtUPFreeValue)rz_vector_free);
+	if (!ai->algo_name || !ai->index) {
+		api_hash_algo_index_free(ai);
+		return NULL;
+	}
+	if (!api_hash_iterate_algo(core, db->dict, algo, 0, 0,
+		    lowercase, include_dll_prefix, algo_index_emit_cb, ai->index) ||
+		rz_interrupt_is_breaked(core->intr)) {
+		api_hash_algo_index_free(ai);
+		return NULL;
+	}
+	if (!rz_pvector_push(db->algo_indexes, ai)) {
+		api_hash_algo_index_free(ai);
+		return NULL;
+	}
+	if (!ht_sp_insert(db->algo_index_by_key, ai->key, ai)) {
+		rz_pvector_pop(db->algo_indexes);
+		api_hash_algo_index_free(ai);
+		return NULL;
+	}
+	return ai;
+}
+
+static void api_hash_algo_index_lookup(const ApiHashDict *dict, const ApiHashAlgoIndex *ai,
+	ut64 query_hash, ut64 xor_key, RZ_NULLABLE const RzVector /*<ut64>*/ *addrs, ut64 single_addr,
+	RZ_NULLABLE const char *dll_filter_stem, RzPVector /*<RzCoreApiHashMatch *>*/ *matches) {
+	if (query_hash > UT32_MAX) {
+		return;
+	}
+	ut32 needle = (ut32)query_hash ^ (ut32)xor_key;
+	bool found = false;
+	RzVector /*<ApiHashIndexEntry>*/ *bucket = ht_up_find(ai->index, (ut64)needle, &found);
+	if (!found || !bucket) {
+		return;
+	}
+	for (size_t i = 0; i < rz_vector_len(bucket); i++) {
+		ApiHashIndexEntry *entry = rz_vector_index_ptr(bucket, i);
+		ApiHashExport *exp = rz_pvector_at(dict->exports, entry->export_idx);
+		ApiHashDll *dll = rz_pvector_at(dict->dlls, entry->dll_idx);
+		if (!api_hash_dll_matches_filter(dll->name, dll_filter_stem)) {
+			continue;
+		}
+		if (addrs) {
+			for (size_t k = 0; k < rz_vector_len(addrs); k++) {
+				const ut64 *ap = rz_vector_index_ptr(addrs, k);
+				RzCoreApiHashMatch *m = api_hash_match_new(*ap, (ut64)(ut32)query_hash, 32,
+					ai->algo_name, dll->name, exp->name);
+				if (m && !rz_pvector_push(matches, m)) {
+					rz_core_api_hash_match_free(m);
+				}
+			}
+		} else {
+			RzCoreApiHashMatch *m = api_hash_match_new(single_addr, (ut64)(ut32)query_hash, 32,
+				ai->algo_name, dll->name, exp->name);
+			if (m && !rz_pvector_push(matches, m)) {
+				rz_core_api_hash_match_free(m);
+			}
+		}
+	}
+}
+
+static bool api_hash_use_core_cache(RZ_NULLABLE const RzCoreApiHashOptions *options) {
+	if (!options) {
+		return true;
+	}
+	return RZ_STR_ISEMPTY(options->dll_dir) &&
+		RZ_STR_ISEMPTY(options->types_dir) &&
+		RZ_STR_ISEMPTY(options->wordlist_path);
+}
+
+static RzCoreApiHashDb *api_hash_get_cached_db(RzCore *core) {
+	if (!core->api_hash_db) {
+		ApiHashDict *dict = api_hash_dict_load(core, NULL);
+		if (!dict) {
+			return NULL;
+		}
+		core->api_hash_db = api_hash_db_alloc(dict);
+	}
+	return core->api_hash_db;
+}
+
+/**
+ * \brief Invalidate the cached API hash database on \p core.
+ */
+RZ_IPI void rz_core_api_hash_cache_invalidate(RZ_NULLABLE RzCore *core) {
+	if (!core) {
+		return;
+	}
+	RZ_FREE_CUSTOM(core->api_hash_db, rz_core_api_hash_db_free);
 }
 
 /**
@@ -836,27 +1018,31 @@ RZ_API RZ_OWN RzCoreApiHashDb *rz_core_api_hash_db_new(RZ_NONNULL RzCore *core,
 		goto err;
 	}
 
-	db = RZ_NEW0(RzCoreApiHashDb);
+	db = api_hash_db_alloc(dict);
 	if (!db) {
-		api_hash_dict_free(dict);
 		goto err;
 	}
-	db->dict = dict;
-	db->algo_names = rz_pvector_new(free);
-	db->index = ht_up_new(NULL, (HtUPFreeValue)rz_vector_free);
-	if (!db->algo_names || !db->index) {
-		goto err;
-	}
-	for (size_t i = 0; i < rz_pvector_len(algos); i++) {
-		ApiHashActiveAlgo *a = rz_pvector_at(algos, i);
-		char *copy = rz_str_dup(a->name);
-		if (!copy || !rz_pvector_push(db->algo_names, copy)) {
-			free(copy);
+	db->xor_key = options ? options->xor_key : 0;
+	if (options && RZ_STR_ISNOTEMPTY(options->dll_filter)) {
+		db->dll_filter_stem = api_hash_strip_ext_lower(options->dll_filter);
+		if (!db->dll_filter_stem) {
 			goto err;
 		}
 	}
-	if (!api_hash_iterate_dict(core, dict, algos, options, db_index_emit_cb, db)) {
-		goto err;
+
+	bool lowercase = options ? options->lowercase : false;
+	bool include_dll_prefix = options ? options->include_dll_prefix : false;
+	for (size_t i = 0; i < rz_pvector_len(algos); i++) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		ApiHashActiveAlgo *a = rz_pvector_at(algos, i);
+		if (!api_hash_db_ensure_algo(core, db, a, lowercase, include_dll_prefix)) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			goto err;
+		}
 	}
 	rz_pvector_free(algos);
 	return db;
@@ -874,9 +1060,12 @@ RZ_API void rz_core_api_hash_db_free(RZ_NULLABLE RzCoreApiHashDb *db) {
 	if (!db) {
 		return;
 	}
-	ht_up_free(db->index);
-	rz_pvector_free(db->algo_names);
-	api_hash_dict_free(db->dict);
+	ht_sp_free(db->algo_index_by_key);
+	rz_pvector_free(db->algo_indexes);
+	if (db->dict) {
+		api_hash_dict_free(db->dict);
+	}
+	free(db->dll_filter_stem);
 	free(db);
 }
 
@@ -891,23 +1080,36 @@ RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_db_lookup(
 	if (!matches) {
 		return NULL;
 	}
-	bool found = false;
-	RzVector /*<ApiHashIndexEntry>*/ *bucket = ht_up_find(db->index, hash, &found);
-	if (!found || !bucket) {
-		return matches;
-	}
-	for (size_t i = 0; i < rz_vector_len(bucket); i++) {
-		ApiHashIndexEntry *entry = rz_vector_index_ptr(bucket, i);
-		ApiHashExport *exp = rz_pvector_at(db->dict->exports, entry->export_idx);
-		ApiHashDll *dll = rz_pvector_at(db->dict->dlls, entry->dll_idx);
-		const char *algo = rz_pvector_at(db->algo_names, entry->algo_idx);
-		RzCoreApiHashMatch *m = api_hash_match_new(UT64_MAX, hash, 32, algo, dll->name, exp->name);
-		if (m && !rz_pvector_push(matches, m)) {
-			rz_core_api_hash_match_free(m);
+	if (db->dict && db->algo_indexes) {
+		void **it;
+		rz_pvector_foreach (db->algo_indexes, it) {
+			const ApiHashAlgoIndex *ai = *it;
+			api_hash_algo_index_lookup(db->dict, ai, hash, db->xor_key, NULL, UT64_MAX,
+				db->dll_filter_stem, matches);
 		}
 	}
 	rz_pvector_sort(matches, api_hash_match_cmp, NULL);
 	return matches;
+}
+
+typedef struct {
+	const ApiHashDict *dict;
+	const RzPVector /*<ApiHashAlgoIndex *>*/ *algo_indexes;
+	ut64 xor_key;
+	RZ_NULLABLE const char *dll_filter_stem;
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches;
+} CachedTargetsCtx;
+
+static bool cached_targets_cb(void *user, const ut64 key, const void *value) {
+	CachedTargetsCtx *ctx = user;
+	const RzVector /*<ut64>*/ *addrs = value;
+	void **it;
+	rz_pvector_foreach (ctx->algo_indexes, it) {
+		const ApiHashAlgoIndex *ai = *it;
+		api_hash_algo_index_lookup(ctx->dict, ai, key, ctx->xor_key, addrs, UT64_MAX,
+			ctx->dll_filter_stem, ctx->matches);
+	}
+	return true;
 }
 
 typedef struct {
@@ -958,6 +1160,7 @@ static RzPVector /*<RzCoreApiHashMatch *>*/ *api_hash_resolve_targets(RzCore *co
 	RzPVector /*<ApiHashActiveAlgo *>*/ *algos = rz_pvector_new(api_hash_active_algo_free);
 	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = NULL;
 	ApiHashDict *dict = NULL;
+	char *dll_filter_stem = NULL;
 	if (!algos) {
 		return NULL;
 	}
@@ -974,6 +1177,56 @@ static RzPVector /*<RzCoreApiHashMatch *>*/ *api_hash_resolve_targets(RzCore *co
 		rz_pvector_free(algos);
 		return matches;
 	}
+	if (api_hash_use_core_cache(options)) {
+		RzCoreApiHashDb *cached = api_hash_get_cached_db(core);
+		if (!cached) {
+			goto err;
+		}
+		if (options && RZ_STR_ISNOTEMPTY(options->dll_filter)) {
+			dll_filter_stem = api_hash_strip_ext_lower(options->dll_filter);
+			if (!dll_filter_stem) {
+				goto err;
+			}
+		}
+		RzPVector /*<ApiHashAlgoIndex *>*/ *selected = rz_pvector_new(NULL);
+		if (!selected) {
+			goto err;
+		}
+		bool lowercase = options ? options->lowercase : false;
+		bool include_dll_prefix = options ? options->include_dll_prefix : false;
+		for (size_t i = 0; i < rz_pvector_len(algos); i++) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			ApiHashActiveAlgo *a = rz_pvector_at(algos, i);
+			ApiHashAlgoIndex *ai = api_hash_db_ensure_algo(core, cached, a, lowercase, include_dll_prefix);
+			if (!ai) {
+				if (rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
+				rz_pvector_free(selected);
+				goto err;
+			}
+			if (!rz_pvector_push(selected, ai)) {
+				rz_pvector_free(selected);
+				goto err;
+			}
+		}
+		CachedTargetsCtx cctx = {
+			.dict = cached->dict,
+			.algo_indexes = selected,
+			.xor_key = options ? options->xor_key : 0,
+			.dll_filter_stem = dll_filter_stem,
+			.matches = matches,
+		};
+		ht_up_foreach(targets, cached_targets_cb, &cctx);
+		rz_pvector_free(selected);
+		free(dll_filter_stem);
+		rz_pvector_free(algos);
+		rz_pvector_sort(matches, api_hash_match_cmp, NULL);
+		return matches;
+	}
+
 	dict = api_hash_dict_load(core, options);
 	if (!dict) {
 		goto err;
@@ -996,6 +1249,7 @@ static RzPVector /*<RzCoreApiHashMatch *>*/ *api_hash_resolve_targets(RzCore *co
 	return matches;
 
 err:
+	free(dll_filter_stem);
 	rz_pvector_free(matches);
 	rz_pvector_free(algos);
 	return NULL;
@@ -1063,38 +1317,56 @@ static void collect_immediates_in_range(RzCore *core, ut64 start, ut64 size,
 		return;
 	}
 	ut64 end = UT64_ADD_OVFCHK(start, size) ? UT64_MAX : start + size;
+	size_t chunk_cap = size < API_HASH_SCAN_CHUNK_SIZE ? (size_t)size : API_HASH_SCAN_CHUNK_SIZE;
+	ut8 *buf = RZ_NEWS0(ut8, chunk_cap);
+	if (!buf) {
+		return;
+	}
 	ut64 cur = start;
-	ut8 buf[API_HASH_MAX_INSN_SIZE];
 	while (cur < end && !rz_interrupt_is_breaked(core->intr)) {
 		ut64 remaining = end - cur;
-		size_t to_read = remaining < sizeof(buf) ? (size_t)remaining : sizeof(buf);
-		if (!rz_io_read_at_mapped(core->io, cur, buf, (int)to_read)) {
-			if (cur == UT64_MAX) {
+		size_t to_read = remaining < chunk_cap ? (size_t)remaining : chunk_cap;
+		memset(buf, 0, to_read);
+		if (!rz_io_read_at_mapped(core->io, cur, buf, to_read)) {
+			if (UT64_ADD_OVFCHK(cur, to_read)) {
 				break;
 			}
-			cur++;
+			cur += to_read;
 			continue;
 		}
-		RzAnalysisOp op;
-		rz_analysis_op_init(&op);
-		int oplen = rz_analysis_op(core->analysis, &op, cur, buf, (int)to_read,
-			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
-		if (oplen < 1 || op.size < 1) {
+		size_t off = 0;
+		while (off < to_read && !rz_interrupt_is_breaked(core->intr)) {
+			size_t avail = to_read - off;
+			if (avail < API_HASH_MAX_INSN_SIZE && to_read < remaining && off > 0) {
+				break;
+			}
+			ut64 pc = cur + off;
+			RzAnalysisOp op;
+			rz_analysis_op_init(&op);
+			int oplen = rz_analysis_op(core->analysis, &op, pc, buf + off, avail,
+				RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			if (oplen < 1 || op.size < 1) {
+				rz_analysis_op_fini(&op);
+				off++;
+				continue;
+			}
+			collect_op_immediates(&op, pc, targets);
+			size_t step = (size_t)op.size;
 			rz_analysis_op_fini(&op);
-			if (cur == UT64_MAX) {
-				break;
+			if (step > avail) {
+				step = avail;
 			}
-			cur++;
-			continue;
+			off += step;
 		}
-		collect_op_immediates(&op, cur, targets);
-		ut64 step = (ut64)op.size;
-		rz_analysis_op_fini(&op);
-		if (UT64_ADD_OVFCHK(cur, step)) {
+		if (off == 0) {
 			break;
 		}
-		cur += step;
+		if (UT64_ADD_OVFCHK(cur, off)) {
+			break;
+		}
+		cur += off;
 	}
+	free(buf);
 }
 
 /**
@@ -1129,6 +1401,9 @@ RZ_API RZ_OWN RzPVector /*<RzCoreApiHashMatch *>*/ *rz_core_api_hash_scan_functi
 	}
 	void **it;
 	rz_pvector_foreach (fcn->bbs, it) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		RzAnalysisBlock *bb = *it;
 		collect_immediates_in_range(core, bb->addr, bb->size, targets);
 	}

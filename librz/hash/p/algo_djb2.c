@@ -9,7 +9,8 @@ typedef struct {
 	ut64 hash;
 } RzDjb2Ctx;
 
-#define RZ_HASH_DJB2_DIGEST_SIZE 8 // ut64
+#define RZ_HASH_DJB2_DIGEST_SIZE  8 // ut64
+#define RZ_HASH_DJB2_DEFAULT_SEED 5381ULL
 
 static void *plugin_djb2_context_new() {
 	return RZ_NEW0(RzDjb2Ctx);
@@ -30,7 +31,14 @@ static RzHashSize plugin_djb2_block_size(void *context) {
 static bool plugin_djb2_init(void *context) {
 	rz_return_val_if_fail(context, false);
 	RzDjb2Ctx *ctx = (RzDjb2Ctx *)context;
-	ctx->hash = 5381;
+	ctx->hash = RZ_HASH_DJB2_DEFAULT_SEED;
+	return true;
+}
+
+static bool plugin_djb2_set_seed(void *context, ut64 seed) {
+	rz_return_val_if_fail(context, false);
+	RzDjb2Ctx *ctx = (RzDjb2Ctx *)context;
+	ctx->hash = seed;
 	return true;
 }
 
@@ -43,7 +51,7 @@ static bool plugin_djb2_update(void *context, const ut8 *data, ut64 size) {
 	RzDjb2Ctx *ctx = (RzDjb2Ctx *)context;
 	ut64 h = ctx->hash;
 	for (ut64 i = 0; i < size; ++i) {
-		h = (h ^ (h << 5)) ^ data[i];
+		h = ((h << 5) + h) + data[i];
 	}
 	ctx->hash = h;
 	return true;
@@ -63,18 +71,20 @@ static bool plugin_djb2_small_block(const ut8 *data, ut64 size, ut8 **digest, Rz
 	}
 
 	ut8 *dgst = malloc(RZ_HASH_DJB2_DIGEST_SIZE);
-	if (!dgst)
+	if (!dgst) {
 		return false;
+	}
 
-	ut64 h = 5381;
+	ut64 h = RZ_HASH_DJB2_DEFAULT_SEED;
 	for (ut64 i = 0; i < size; ++i) {
-		h = (h ^ (h << 5)) ^ data[i];
+		h = ((h << 5) + h) + data[i];
 	}
 
 	rz_write_be64(dgst, h);
 	*digest = dgst;
-	if (digest_size)
+	if (digest_size) {
 		*digest_size = RZ_HASH_DJB2_DIGEST_SIZE;
+	}
 	return true;
 }
 
@@ -89,6 +99,7 @@ RzHashPlugin rz_hash_plugin_djb2 = {
 	.digest_size = plugin_djb2_digest_size,
 	.block_size = plugin_djb2_block_size,
 	.init = plugin_djb2_init,
+	.set_seed = plugin_djb2_set_seed,
 	.update = plugin_djb2_update,
 	.final = plugin_djb2_final,
 	.small_block = plugin_djb2_small_block,

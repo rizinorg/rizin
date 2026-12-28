@@ -8,29 +8,30 @@
 #include "minunit.h"
 #include "test_config.h"
 
-#define HASH_ROR13_LOADLIBRARYA        0xec0e4e8eU
-#define HASH_ROR13_GETPROCADDRESS      0x7c0dfcaaU
-#define HASH_ROR13_VIRTUALALLOC        0x91afca54U
-#define HASH_ROR13_WINEXEC             0x0e8afe98U
-#define HASH_ROR13_WSASTARTUP          0x3bfcedcbU
-#define HASH_MSF_LOADLIBRARYA          0x0726774cU
-#define HASH_MSF_GETPROCADDRESS        0x7802f749U
-#define HASH_MSF_VIRTUALALLOC          0xe553a458U
-#define HASH_MSF_WINEXEC               0x876f8b31U
-#define HASH_FNV1A_LOADLIBRARYA        0x53b2070fU
-#define HASH_CRC32_LOADLIBRARYA        0x3fc1bd8dU
-#define HASH_DJB2_LO32_LOADLIBRARYA    0x4f30c25dU
-#define HASH_ROR13_LOADLIBRARYA_LOW    0xec4e52aeU
-#define HASH_ROR13_K32_PREFIXED        0x0bd6470aU
-#define HASH_ROR13_MYCUSTOMAPI         0x6256d797U
-#define HASH_XOR_KEY_TEST              0x1337beefU
-#define HASH_UNMATCHED_TEST            0xdeadbeefU
-#define HASH_SEED_TEST                 0x12345678U
-#define HASH_MURMUR3_LOADLIBRARYA_ZERO 0x808f342fU
-#define HASH_MURMUR3_LOADLIBRARYA_SEED 0x6f87a69aU
-#define HASH_FNV1A_MESSAGEBOXA         0x23a979e4U
-#define HASH_FNV1A_WINHTTPOPEN         0xaebc83a5U
-#define HASH_ROR13_SMALL_OPERATOR      0x0000002aU
+#define HASH_ROR13_LOADLIBRARYA          0xec0e4e8eU
+#define HASH_ROR13_GETPROCADDRESS        0x7c0dfcaaU
+#define HASH_ROR13_VIRTUALALLOC          0x91afca54U
+#define HASH_ROR13_WINEXEC               0x0e8afe98U
+#define HASH_ROR13_WSASTARTUP            0x3bfcedcbU
+#define HASH_MSF_LOADLIBRARYA            0x0726774cU
+#define HASH_MSF_GETPROCADDRESS          0x7802f749U
+#define HASH_MSF_VIRTUALALLOC            0xe553a458U
+#define HASH_MSF_WINEXEC                 0x876f8b31U
+#define HASH_FNV1A_LOADLIBRARYA          0x53b2070fU
+#define HASH_CRC32_LOADLIBRARYA          0x3fc1bd8dU
+#define HASH_DJB2_LO32_LOADLIBRARYA      0x5fbff0fbU
+#define HASH_DJB2_LO32_LOADLIBRARYA_SEED 0x290ef6eeU
+#define HASH_ROR13_LOADLIBRARYA_LOW      0xec4e52aeU
+#define HASH_ROR13_K32_PREFIXED          0x0bd6470aU
+#define HASH_ROR13_MYCUSTOMAPI           0x6256d797U
+#define HASH_XOR_KEY_TEST                0x1337beefU
+#define HASH_UNMATCHED_TEST              0xdeadbeefU
+#define HASH_SEED_TEST                   0x12345678U
+#define HASH_MURMUR3_LOADLIBRARYA_ZERO   0x808f342fU
+#define HASH_MURMUR3_LOADLIBRARYA_SEED   0x6f87a69aU
+#define HASH_FNV1A_MESSAGEBOXA           0x23a979e4U
+#define HASH_FNV1A_WINHTTPOPEN           0xaebc83a5U
+#define HASH_ROR13_SMALL_OPERATOR        0x0000002aU
 
 #define SCAN_ADDR_PUSH_LOADLIBRARYA  0x00ULL
 #define SCAN_ADDR_MOV_GETPROCADDRESS 0x05ULL
@@ -107,6 +108,13 @@ static bool test_api_hash_lookup_known_win32(void) {
 	mu_assert_notnull(matches, "djb2 lookup failed");
 	mu_assert_true(has_match(matches, UT64_MAX, "djb2", "kernel32.dll", "LoadLibraryA"),
 		"expected kernel32.dll!LoadLibraryA for djb2");
+	rz_pvector_free(matches);
+
+	opts.algo = "djb2:0x12345678";
+	matches = rz_core_api_hash_lookup(core, HASH_DJB2_LO32_LOADLIBRARYA_SEED, &opts);
+	mu_assert_notnull(matches, "seeded djb2 lookup failed");
+	mu_assert_true(has_match(matches, UT64_MAX, "djb2:0x12345678", "kernel32.dll", "LoadLibraryA"),
+		"expected kernel32.dll!LoadLibraryA for seeded djb2");
 	rz_pvector_free(matches);
 
 	/* "all" algorithms with kernel32.dll filter (with .dll extension) */
@@ -609,11 +617,73 @@ static bool test_api_hash_seeded_murmur3_xxhash_and_types_sdb(void) {
 	mu_end;
 }
 
+static bool test_api_hash_core_cache_and_chunked_scan(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new failed");
+	mu_assert_null(core->api_hash_db, "api_hash_db must start NULL");
+
+	/* Default-path lookups populate and reuse core->api_hash_db */
+	RzCoreApiHashOptions def_opts = {
+		.algo = "ror13",
+	};
+	RzPVector /*<RzCoreApiHashMatch *>*/ *matches = rz_core_api_hash_lookup(core, HASH_UNMATCHED_TEST, &def_opts);
+	mu_assert_notnull(matches, "first default-path lookup failed");
+	rz_pvector_free(matches);
+	RzCoreApiHashDb *cached_ptr = core->api_hash_db;
+	mu_assert_notnull(cached_ptr, "core->api_hash_db should be cached on default lookup");
+
+	def_opts.xor_key = HASH_XOR_KEY_TEST;
+	matches = rz_core_api_hash_lookup(core, HASH_UNMATCHED_TEST, &def_opts);
+	mu_assert_notnull(matches, "second default-path lookup failed");
+	rz_pvector_free(matches);
+	mu_assert_ptreq(core->api_hash_db, cached_ptr, "core->api_hash_db must be reused across lookups");
+
+	/* Buffered >64 KiB chunk scan with instruction straddling the 64 KiB boundary */
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x10100", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open 64 KiB+ malloc:// failed");
+	rz_core_bin_load(core, NULL, 0);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", SCAN_ARCH_BITS_32);
+
+	/* Fill with NOPs and place a 5-byte push imm32 straddling 0x10000 (0xfffd..0x10001) */
+	ut8 *nops = malloc(0x10100);
+	mu_assert_notnull(nops, "nops alloc failed");
+	memset(nops, 0x90, 0x10100);
+	const ut8 straddle_push[5] = { 0x68, 0x8e, 0x4e, 0x0e, 0xec }; /* push 0xec0e4e8e (ror13 LoadLibraryA) */
+	memcpy(nops + 0xfffd, straddle_push, sizeof(straddle_push));
+	mu_assert_true(rz_io_write_at(core->io, 0, nops, 0x10100), "write straddle buffer failed");
+	free(nops);
+
+	RzCoreApiHashOptions chunk_opts = {
+		.algo = "ror13",
+		.dll_filter = "kernel32",
+		.dll_dir = TEST_BUILD_DLL_DIR,
+	};
+	matches = rz_core_api_hash_scan_range(core, 0, 0x10100, &chunk_opts);
+	mu_assert_notnull(matches, "chunked scan_range failed");
+	mu_assert_true(has_match(matches, 0xfffdULL, "ror13", "kernel32.dll", "LoadLibraryA"),
+		"instruction straddling 64 KiB chunk boundary must be detected");
+	rz_pvector_free(matches);
+
+	/* Interrupt stops scan cleanly without crashing or leaking */
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_interrupt_set_breaked(core->intr, true);
+	matches = rz_core_api_hash_scan_range(core, 0, 0x10100, &chunk_opts);
+	mu_assert_notnull(matches, "interrupted scan_range must return empty vector");
+	mu_assert_eq(rz_pvector_len(matches), 0, "interrupted scan must stop before matching");
+	rz_pvector_free(matches);
+	rz_interrupt_break_pop(core->intr);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_api_hash_lookup_known_win32);
 	mu_run_test(test_api_hash_wordlist_and_db_index);
 	mu_run_test(test_api_hash_scan_and_annotate);
 	mu_run_test(test_api_hash_seeded_murmur3_xxhash_and_types_sdb);
+	mu_run_test(test_api_hash_core_cache_and_chunked_scan);
 	return tests_passed != tests_run;
 }
 

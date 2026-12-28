@@ -14,7 +14,7 @@ aahq 0x53b2070f fnv1a kernel32
 echo --- aah crc32 ---
 aah 0x3fc1bd8d crc32 kernel32
 echo --- aah djb2 ---
-aah 0x4f30c25d djb2 kernel32
+aah 0x5fbff0fb djb2 kernel32
 echo --- aah xor ---
 aah 0xff39f061 ror13 kernel32 0x1337beef
 echo --- aah all ---
@@ -49,7 +49,7 @@ kernel32.dll!LoadLibraryA
 --- aah crc32 ---
 0x3fc1bd8d crc32 kernel32.dll!LoadLibraryA
 --- aah djb2 ---
-0x4f30c25d djb2 kernel32.dll!LoadLibraryA
+0x5fbff0fb djb2 kernel32.dll!LoadLibraryA
 --- aah xor ---
 0xff39f061 ror13 kernel32.dll!LoadLibraryA
 --- aah all ---

@@ -73,7 +73,7 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "fletcher32", .expected = "cda87d23" },
 	{ INDATA("password"), .algo = "fletcher64", .expected = "e7d0e5d75732594b" },
 	{ INDATA("password"), .algo = "fnv1a", .expected = "364b5f18" },
-	{ INDATA("password"), .algo = "djb2", .expected = "001506844713b1da" },
+	{ INDATA("password"), .algo = "djb2", .expected = "001ae76917f6dc38" },
 	{ INDATA("password"), .algo = "ror13", .expected = "731b5a5e" },
 	{ INDATA("password"), .algo = "jenkins", .expected = "08d63509" },
 	{ INDATA("password"), .algo = "adler32", .expected = "7403910f" },
@@ -423,6 +423,16 @@ static bool test_seeded_hashes(void) {
 	/* Small-block string API with "<algo>:<seed>" */
 	char *sb = rz_hash_cfg_calculate_small_block_string(rh, "murmur3-x86-32:0x12345678", input, input_len, NULL, false);
 	mu_assert_streq_free(sb, "6f87a69a", "small_block seeded murmur3 mismatch");
+
+	/* Seeded Bernstein djb2 (default seed 5381 vs custom seed vs seed 0) */
+	char *djb2_def = rz_hash_cfg_calculate_small_block_string(rh, "djb2", (const ut8 *)"password", 8, NULL, false);
+	mu_assert_streq_free(djb2_def, "001ae76917f6dc38", "djb2 default seed mismatch");
+	char *djb2_5381 = rz_hash_cfg_calculate_small_block_string(rh, "djb2:5381", (const ut8 *)"password", 8, NULL, false);
+	mu_assert_streq_free(djb2_5381, "001ae76917f6dc38", "djb2 explicit 5381 seed mismatch");
+	char *djb2_custom = rz_hash_cfg_calculate_small_block_string(rh, "djb2:0x12345678", (const ut8 *)"password", 8, NULL, false);
+	mu_assert_streq_free(djb2_custom, "4923084f0ac2e0ab", "djb2 custom seed mismatch");
+	char *djb2_zero = rz_hash_cfg_calculate_small_block_string(rh, "djb2:0", (const ut8 *)"password", 8, NULL, false);
+	mu_assert_streq_free(djb2_zero, "000004759c439233", "djb2 zero seed mismatch");
 
 	/* Error paths: invalid seed, negative seed, overflow, >UT32_MAX on 32-bit plugin, unseeded plugin */
 	mu_assert_null(rz_hash_cfg_new_with_algo(rh, "murmur3-x86-32:notanumber", NULL, 0), "invalid seed must fail");

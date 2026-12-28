@@ -286,6 +286,8 @@ typedef struct rz_core_seek_history_t {
 	RzCoreSeekItem saved_item; ///< Position to save in history
 } RzCoreSeekHistory;
 
+typedef struct rz_core_api_hash_db_t RzCoreApiHashDb;
+
 struct rz_core_t {
 	RzAsm *rasm;
 	ut8 ptr_alignment_I;
@@ -401,6 +403,7 @@ struct rz_core_t {
 	int (*rz_main_rz_asm)(int argc, const char **argv);
 	int (*rz_main_rz_ax)(int argc, const char **argv);
 	char *offname_cache; ///< Scratch storage returned by the print offset-name callback
+	RzCoreApiHashDb *api_hash_db; ///< Cached API hash database for default aah* queries
 };
 
 // maybe move into RzAnalysis
@@ -732,8 +735,6 @@ typedef struct rz_core_api_hash_match_t {
 	char *dll; ///< DLL name (e.g. "kernel32.dll")
 	char *name; ///< Export name (e.g. "LoadLibraryA")
 } RzCoreApiHashMatch;
-
-typedef struct rz_core_api_hash_db_t RzCoreApiHashDb;
 
 RZ_API void rz_core_api_hash_match_free(RZ_NULLABLE RzCoreApiHashMatch *match);
 RZ_API RZ_OWN RzCoreApiHashDb *rz_core_api_hash_db_new(RZ_NONNULL RzCore *core, RZ_NULLABLE const RzCoreApiHashOptions *options);
