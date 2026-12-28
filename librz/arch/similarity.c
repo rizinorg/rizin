@@ -691,24 +691,48 @@ static SemanticOpCategory semantic_op_category(ut32 op_type) {
 	}
 }
 
-static void semantic_vec_insert_u64(RzVector /*<ut64>*/ *vec, ut64 val) {
-	void *it;
-	rz_vector_foreach (vec, it) {
-		if (*(ut64 *)it == val) {
-			return;
-		}
-	}
-	rz_vector_push(vec, &val);
+static int semantic_u64_cmp(const void *pa, const void *pb) {
+	ut64 a = *(const ut64 *)pa;
+	ut64 b = *(const ut64 *)pb;
+	return a < b ? -1 : (a > b ? 1 : 0);
 }
 
-static void semantic_vec_insert_u32(RzVector /*<ut32>*/ *vec, ut32 val) {
-	void *it;
-	rz_vector_foreach (vec, it) {
-		if (*(ut32 *)it == val) {
-			return;
+static int semantic_u32_cmp(const void *pa, const void *pb) {
+	ut32 a = *(const ut32 *)pa;
+	ut32 b = *(const ut32 *)pb;
+	return a < b ? -1 : (a > b ? 1 : 0);
+}
+
+static void semantic_vec_sort_unique_u64(RzVector /*<ut64>*/ *vec) {
+	size_t n = rz_vector_len(vec);
+	if (n <= 1) {
+		return;
+	}
+	ut64 *a = (ut64 *)vec->a;
+	qsort(a, n, sizeof(ut64), semantic_u64_cmp);
+	size_t w = 1;
+	for (size_t i = 1; i < n; i++) {
+		if (a[i] != a[w - 1]) {
+			a[w++] = a[i];
 		}
 	}
-	rz_vector_push(vec, &val);
+	vec->len = w;
+}
+
+static void semantic_vec_sort_unique_u32(RzVector /*<ut32>*/ *vec) {
+	size_t n = rz_vector_len(vec);
+	if (n <= 1) {
+		return;
+	}
+	ut32 *a = (ut32 *)vec->a;
+	qsort(a, n, sizeof(ut32), semantic_u32_cmp);
+	size_t w = 1;
+	for (size_t i = 1; i < n; i++) {
+		if (a[i] != a[w - 1]) {
+			a[w++] = a[i];
+		}
+	}
+	vec->len = w;
 }
 
 static void semantic_profile_fini(SemanticFcnProfile *p) {
@@ -757,7 +781,7 @@ static bool semantic_profile_extract(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL
 		ut64 off = 0;
 		while (off < bb->size) {
 			RzAnalysisOp op = { 0 };
-			int step = rz_analysis_op(analysis, &op, bb->addr + off, data + off, (int)(bb->size - off), RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			int step = rz_analysis_op(analysis, &op, bb->addr + off, data + off, bb->size - off, RZ_ANALYSIS_OP_MASK_BASIC);
 			if (step <= 0) {
 				rz_analysis_op_fini(&op);
 				break;
@@ -766,7 +790,7 @@ static bool semantic_profile_extract(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL
 			out->op_hist[semantic_op_category(op.type)]++;
 			if (op.val != UT64_MAX && op.val >= 0x100 && op.val < 0x00007fff00000000ULL &&
 				!(op.val >= fcn_min && op.val < fcn_max)) {
-				semantic_vec_insert_u64(&out->constants, op.val);
+				rz_vector_push(&out->constants, &op.val);
 			}
 			rz_analysis_op_fini(&op);
 			off += (ut64)step;
@@ -786,7 +810,7 @@ static bool semantic_profile_extract(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL
 				RzAnalysisMetaItem *mi = rz_meta_get_at(analysis, xref->to, RZ_META_TYPE_STRING, &msize);
 				if (mi && RZ_STR_ISNOTEMPTY(mi->str)) {
 					ut32 h = rz_diff_hash_data((const ut8 *)mi->str, (ut32)strlen(mi->str));
-					semantic_vec_insert_u32(&out->str_hashes, h);
+					rz_vector_push(&out->str_hashes, &h);
 				}
 			}
 		}
@@ -805,6 +829,8 @@ static bool semantic_profile_extract(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL
 		rz_list_free(xrefs_to);
 	}
 
+	semantic_vec_sort_unique_u64(&out->constants);
+	semantic_vec_sort_unique_u32(&out->str_hashes);
 	return out->n_instrs > 0;
 }
 
@@ -836,16 +862,18 @@ static double semantic_jaccard_u64(const RzVector /*<ut64>*/ *a, const RzVector 
 	if (la == 0 && lb == 0) {
 		return -1.0;
 	}
-	size_t inter = 0;
-	void *ia;
-	rz_vector_foreach (a, ia) {
-		ut64 va = *(ut64 *)ia;
-		void *ib;
-		rz_vector_foreach (b, ib) {
-			if (va == *(ut64 *)ib) {
-				inter++;
-				break;
-			}
+	const ut64 *pa = (const ut64 *)a->a;
+	const ut64 *pb = (const ut64 *)b->a;
+	size_t ia = 0, ib = 0, inter = 0;
+	while (ia < la && ib < lb) {
+		if (pa[ia] == pb[ib]) {
+			inter++;
+			ia++;
+			ib++;
+		} else if (pa[ia] < pb[ib]) {
+			ia++;
+		} else {
+			ib++;
 		}
 	}
 	size_t uni = la + lb - inter;
@@ -858,16 +886,18 @@ static double semantic_jaccard_u32(const RzVector /*<ut32>*/ *a, const RzVector 
 	if (la == 0 && lb == 0) {
 		return -1.0;
 	}
-	size_t inter = 0;
-	void *ia;
-	rz_vector_foreach (a, ia) {
-		ut32 va = *(ut32 *)ia;
-		void *ib;
-		rz_vector_foreach (b, ib) {
-			if (va == *(ut32 *)ib) {
-				inter++;
-				break;
-			}
+	const ut32 *pa = (const ut32 *)a->a;
+	const ut32 *pb = (const ut32 *)b->a;
+	size_t ia = 0, ib = 0, inter = 0;
+	while (ia < la && ib < lb) {
+		if (pa[ia] == pb[ib]) {
+			inter++;
+			ia++;
+			ib++;
+		} else if (pa[ia] < pb[ib]) {
+			ia++;
+		} else {
+			ib++;
 		}
 	}
 	size_t uni = la + lb - inter;
@@ -954,11 +984,14 @@ static int semantic_candidate_cmp_desc(const void *pa, const void *pb) {
 	return a->idx_b < b->idx_b ? -1 : (a->idx_b > b->idx_b ? 1 : 0);
 }
 
+#define SEMANTIC_MATCH_TOP_K 32
+
 /**
  * \brief Performs one-to-one semantic function matching across two function lists.
  *
- * Pre-extracts semantic feature profiles once per function (`O(N + M)`), scores
- * candidate pairs, and assigns best unique matches above `RZ_ANALYSIS_SIMILARITY_THRESHOLD`.
+ * Pre-extracts semantic feature profiles once per function (`O(N + M)`), retains
+ * exact name matches plus up to `SEMANTIC_MATCH_TOP_K` highest-scoring candidates
+ * per function, and assigns best unique matches above `RZ_ANALYSIS_SIMILARITY_THRESHOLD`.
  */
 RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_functions_semantic(RZ_NONNULL RzList /*<RzAnalysisFunction *>*/ *list_a, RZ_NONNULL RzList /*<RzAnalysisFunction *>*/ *list_b, RZ_NONNULL RzAnalysisMatchOpt *opt) {
 	rz_return_val_if_fail(opt && opt->analysis_a && opt->analysis_b && list_a && list_b, NULL);
@@ -981,14 +1014,21 @@ RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_functions_semantic(RZ_NON
 		RzListIter *it;
 		RzAnalysisFunction *f;
 		rz_list_foreach (list_a, it, f) {
-			rz_list_append(res->unmatch_a, f);
+			if (!rz_list_append(res->unmatch_a, f)) {
+				rz_analysis_match_result_free(res);
+				return NULL;
+			}
 		}
 		rz_list_foreach (list_b, it, f) {
-			rz_list_append(res->unmatch_b, f);
+			if (!rz_list_append(res->unmatch_b, f)) {
+				rz_analysis_match_result_free(res);
+				return NULL;
+			}
 		}
 		return res;
 	}
 
+	bool oom = false;
 	RzAnalysisFunction **fcns_a = RZ_NEWS0(RzAnalysisFunction *, na);
 	RzAnalysisFunction **fcns_b = RZ_NEWS0(RzAnalysisFunction *, nb);
 	SemanticFcnProfile *profs_a = RZ_NEWS0(SemanticFcnProfile, na);
@@ -997,7 +1037,10 @@ RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_functions_semantic(RZ_NON
 	bool *ok_b = RZ_NEWS0(bool, nb);
 	bool *used_a = RZ_NEWS0(bool, na);
 	bool *used_b = RZ_NEWS0(bool, nb);
+	RzVector cands;
+	rz_vector_init(&cands, sizeof(SemanticCandidate), NULL, NULL);
 	if (!fcns_a || !fcns_b || !profs_a || !profs_b || !ok_a || !ok_b || !used_a || !used_b) {
+		oom = true;
 		goto cleanup;
 	}
 
@@ -1016,23 +1059,50 @@ RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_functions_semantic(RZ_NON
 		j++;
 	}
 
-	RzVector cands;
-	rz_vector_init(&cands, sizeof(SemanticCandidate), NULL, NULL);
-
-	for (i = 0; i < na; i++) {
+	for (i = 0; i < na && !oom; i++) {
 		if (!ok_a[i]) {
 			continue;
 		}
+		SemanticCandidate topk[SEMANTIC_MATCH_TOP_K];
+		size_t topk_len = 0;
+		size_t min_idx = 0;
 		for (j = 0; j < nb; j++) {
 			if (!ok_b[j]) {
 				continue;
 			}
 			double sim = semantic_profile_similarity(&profs_a[i], &profs_b[j]);
-			if (function_name_cmp(fcns_a[i], fcns_b[j]) || sim >= RZ_ANALYSIS_SIMILARITY_THRESHOLD) {
+			if (function_name_cmp(fcns_a[i], fcns_b[j])) {
 				SemanticCandidate c = { i, j, sim };
-				rz_vector_push(&cands, &c);
+				if (!rz_vector_push(&cands, &c)) {
+					oom = true;
+					break;
+				}
+			} else if (sim >= RZ_ANALYSIS_SIMILARITY_THRESHOLD) {
+				if (topk_len < SEMANTIC_MATCH_TOP_K) {
+					topk[topk_len] = (SemanticCandidate){ i, j, sim };
+					if (topk_len == 0 || sim < topk[min_idx].score) {
+						min_idx = topk_len;
+					}
+					topk_len++;
+				} else if (sim > topk[min_idx].score) {
+					topk[min_idx] = (SemanticCandidate){ i, j, sim };
+					min_idx = 0;
+					for (size_t t = 1; t < topk_len; t++) {
+						if (topk[t].score < topk[min_idx].score) {
+							min_idx = t;
+						}
+					}
+				}
 			}
 		}
+		for (size_t t = 0; t < topk_len && !oom; t++) {
+			if (!rz_vector_push(&cands, &topk[t])) {
+				oom = true;
+			}
+		}
+	}
+	if (oom) {
+		goto cleanup;
 	}
 
 	size_t ncands = rz_vector_len(&cands);
@@ -1046,26 +1116,30 @@ RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_functions_semantic(RZ_NON
 			continue;
 		}
 		RzAnalysisMatchPair *pair = match_pair_new(fcns_a[c->idx_a], fcns_b[c->idx_b], c->score);
-		if (pair) {
-			rz_list_append(res->matches, pair);
-			used_a[c->idx_a] = true;
-			used_b[c->idx_b] = true;
+		if (!pair || !rz_list_append(res->matches, pair)) {
+			free(pair);
+			oom = true;
+			goto cleanup;
 		}
+		used_a[c->idx_a] = true;
+		used_b[c->idx_b] = true;
 	}
-	rz_vector_fini(&cands);
 
 	for (i = 0; i < na; i++) {
-		if (!used_a[i]) {
-			rz_list_append(res->unmatch_a, fcns_a[i]);
+		if (!used_a[i] && !rz_list_append(res->unmatch_a, fcns_a[i])) {
+			oom = true;
+			goto cleanup;
 		}
 	}
 	for (j = 0; j < nb; j++) {
-		if (!used_b[j]) {
-			rz_list_append(res->unmatch_b, fcns_b[j]);
+		if (!used_b[j] && !rz_list_append(res->unmatch_b, fcns_b[j])) {
+			oom = true;
+			goto cleanup;
 		}
 	}
 
 cleanup:
+	rz_vector_fini(&cands);
 	if (profs_a) {
 		for (i = 0; i < na; i++) {
 			semantic_profile_fini(&profs_a[i]);
@@ -1084,5 +1158,9 @@ cleanup:
 	free(ok_b);
 	free(used_a);
 	free(used_b);
+	if (oom) {
+		rz_analysis_match_result_free(res);
+		return NULL;
+	}
 	return res;
 }
