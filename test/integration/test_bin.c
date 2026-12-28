@@ -1200,6 +1200,53 @@ static bool test_rz_bin_pe_delphi_without_packageinfo(void) {
 	mu_end;
 }
 
+static bool test_rz_bin_pe_delphi_literals_loadaddr_and_baddr(void) {
+	size_t sz = 0;
+	ut8 *raw = (ut8 *)rz_file_slurp("bins/pe/bdc1.ex", &sz);
+	mu_assert_notnull(raw, "slurp bins/pe/bdc1.ex");
+
+	const ut64 loadaddr = 0x1000;
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	RzBuffer *buf = rz_buf_new_with_bytes(raw, sz);
+	free(raw);
+	mu_assert_notnull(buf, "rz_buf_new_with_bytes");
+
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0x10400000, loadaddr, false);
+	opt.sz = sz;
+	opt.filename = "bins/pe/bdc1.ex";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open rebased Delphi PE with loadaddr");
+	mu_assert_eq(bf->o->lang, RZ_BIN_LANGUAGE_PASCAL, "detected pascal");
+
+	const RzPVector *strings = rz_bin_object_get_strings(bf->o);
+	mu_assert_notnull(strings, "strings vector");
+	bool found = false;
+	void **it;
+	rz_pvector_foreach (strings, it) {
+		const RzBinString *s = *it;
+		if (s && s->string && RZ_STR_EQ(s->string, "mmmm d, yyyy")) {
+			mu_assert_eq(s->paddr, 0x0000c34c + loadaddr, "delphi literal paddr includes loadaddr once");
+			mu_assert_eq(s->vaddr, 0x0040cf4c, "delphi literal unshifted vaddr");
+			mu_assert_eq(rz_bin_object_get_vaddr(bf->o, s->paddr, s->vaddr), 0x1040cf4c, "delphi literal shifted VA");
+			found = true;
+			break;
+		}
+	}
+	mu_assert_true(found, "recovered Delphi literal string under loadaddr and shifted baddr");
+
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1218,6 +1265,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
 	mu_run_test(test_rz_bin_pe_delphi_without_packageinfo);
+	mu_run_test(test_rz_bin_pe_delphi_literals_loadaddr_and_baddr);
 	return tests_passed != tests_run;
 }
 

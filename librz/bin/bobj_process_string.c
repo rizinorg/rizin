@@ -74,6 +74,11 @@ static void delphi_collect_literal_strings(RzBinFile *bf, RzBinObject *o, RzPVec
 	if (min_len < 3) {
 		min_len = 3;
 	}
+	const ut64 loadaddr = o->opts.loadaddr;
+	const ut64 buf_size = rz_buf_size(bf->buf);
+	if (!buf_size || buf_size == UT64_MAX) {
+		return;
+	}
 	RzSetU *seen_paddr = rz_set_u_new();
 	if (!seen_paddr) {
 		return;
@@ -93,19 +98,27 @@ static void delphi_collect_literal_strings(RzBinFile *bf, RzBinObject *o, RzPVec
 		}
 		const RzBinSection *sec = *it;
 		if (!sec || sec->is_segment || RZ_STR_ISEMPTY(sec->name) ||
-			sec->size < 12 || sec->size > DELPHI_STR_MAX_SECTION) {
+			sec->size < 12 || sec->size > DELPHI_STR_MAX_SECTION ||
+			sec->paddr < loadaddr) {
 			continue;
 		}
 		if (!RZ_STR_EQ(sec->name, "CODE") && !RZ_STR_EQ(sec->name, ".text") &&
 			!RZ_STR_EQ(sec->name, ".itext")) {
 			continue;
 		}
-		const size_t sz = (size_t)sec->size;
+		const ut64 buf_off = sec->paddr - loadaddr;
+		if (buf_off >= buf_size) {
+			continue;
+		}
+		const size_t sz = (size_t)RZ_MIN(sec->size, buf_size - buf_off);
+		if (sz < 12) {
+			continue;
+		}
 		ut8 *buf = malloc(sz);
 		if (!buf) {
 			continue;
 		}
-		st64 got = rz_buf_read_at(bf->buf, sec->paddr, buf, sz);
+		st64 got = rz_buf_read_at(bf->buf, buf_off, buf, sz);
 		if (got < 12) {
 			free(buf);
 			continue;
@@ -121,7 +134,7 @@ static void delphi_collect_literal_strings(RzBinFile *bf, RzBinObject *o, RzPVec
 				continue;
 			}
 			const size_t str_off = idx + 8;
-			const ut64 str_paddr = sec->paddr + str_off;
+			const ut64 str_paddr = buf_off + str_off;
 			const ut64 str_vaddr = sec->vaddr + str_off;
 			if (rz_set_u_contains(seen_paddr, str_paddr)) {
 				continue;
