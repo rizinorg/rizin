@@ -652,6 +652,7 @@ RZ_API void rz_bin_set_baddr(RzBin *bin, ut64 baddr) {
 	if (!o || !o->plugin || !o->plugin->baddr) {
 		return;
 	}
+	ut64 old_shift = o->baddr_shift;
 	ut64 file_baddr = o->plugin->baddr(bf);
 	if (baddr == UT64_MAX) {
 		o->opts.baseaddr = file_baddr;
@@ -659,6 +660,19 @@ RZ_API void rz_bin_set_baddr(RzBin *bin, ut64 baddr) {
 	} else if (file_baddr != UT64_MAX) {
 		o->opts.baseaddr = baddr;
 		o->baddr_shift = baddr - file_baddr;
+	}
+	if (o->baddr_shift != old_shift && o->opts.patch_relocs &&
+		o->plugin->virtual_files && o->plugin->maps && o->vfiles && o->maps) {
+		rz_pvector_free(o->vfiles);
+		o->vfiles = o->plugin->virtual_files(bf);
+		if (!o->vfiles) {
+			o->vfiles = rz_pvector_new((RzPVectorFree)rz_bin_virtual_file_free);
+		}
+		rz_bin_set_and_process_maps(bf, o);
+		if (bin->event) {
+			RzEventBinObjectReplaced ev = { bf };
+			rz_event_send(bin->event, RZ_EVENT_BIN_OBJECT_REPLACED, &ev);
+		}
 	}
 }
 

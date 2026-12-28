@@ -1195,6 +1195,17 @@ bool test_rz_bin_pe_base_reloc_patching(void) {
 	mu_assert_true(rz_buf_write_le32_at(patched->buf, 0x400, 0xdeadbeefU), "write through patched overlay");
 	mu_assert_true(rz_buf_read_le32_at(wt_buf, 0x400, &val32), "read propagated write from base buf");
 	mu_assert_eq(val32, 0xdeadbeefU, "WRITE_MODE_THROUGH propagates writes to underlying buffer");
+
+	// 1b. Re-rebase via rz_bin_set_baddr(): must re-patch from unpatched base (no double-rebasing)
+	// and invalidate patched vfile when returning to default ImageBase (delta == 0).
+	rz_bin_set_baddr(bin, 0x30000000);
+	patched = rz_bin_object_get_virtual_file(bf->o, "patched");
+	mu_assert_notnull(patched, "re-rebased patched vfile exists");
+	mu_assert_true(rz_buf_read_le32_at(patched->buf, 0x404, &val32), "read re-rebased dword");
+	mu_assert_eq(val32, 0x3001216c, "re-rebased dword shifted from original base without double-rebasing");
+
+	rz_bin_set_baddr(bin, UT64_MAX);
+	mu_assert_null(rz_bin_object_get_virtual_file(bf->o, "patched"), "returning to default baddr clears patched vfile");
 	rz_bin_file_delete(bin, bf);
 	rz_buf_free(wt_buf);
 

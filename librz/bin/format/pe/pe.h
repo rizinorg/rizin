@@ -243,6 +243,7 @@ struct PE_(obj_t) {
 	RzVector /*<PeRelocEnt>*/ *relocs;
 	RzBuffer *buf_patched;
 	bool relocs_patched;
+	ut64 relocs_patched_delta;
 	const char *file;
 	Sdb *kv;
 	RzCMS *cms;

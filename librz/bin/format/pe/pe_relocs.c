@@ -131,13 +131,20 @@ static bool pe_reloc_rva_to_paddr(RZ_NONNULL const PeObj *bin, ut64 rva, ut64 wi
  */
 bool PE_(bin_pe_patch_relocs)(RZ_NONNULL PeObj *bin, ut64 delta, RZ_NONNULL RzBuffer *orig_buf) {
 	rz_return_val_if_fail(bin && orig_buf, false);
+	if (bin->relocs_patched && bin->relocs_patched_delta == delta) {
+		return bin->buf_patched != NULL;
+	}
+	if (bin->relocs_patched) {
+		rz_buf_free(bin->buf_patched);
+		bin->buf_patched = NULL;
+		bin->relocs_patched = false;
+		bin->relocs_patched_delta = 0;
+	}
 	if (!delta || !PE_(bin_pe_has_base_relocs)(bin)) {
 		return false;
 	}
-	if (bin->relocs_patched) {
-		return bin->buf_patched != NULL;
-	}
 	bin->relocs_patched = true;
+	bin->relocs_patched_delta = delta;
 	RzBuffer *patched = rz_buf_new_sparse_overlay(orig_buf, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
 	if (!patched) {
 		return false;

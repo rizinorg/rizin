@@ -31,7 +31,8 @@ static RzPVector /*<RzBinVirtualFile *>*/ *pe_virtual_files(RzBinFile *bf) {
 		if (!vf) {
 			return ret;
 		}
-		vf->buf = bin->buf_patched;
+		vf->buf = rz_buf_ref(bin->buf_patched);
+		vf->buf_owned = true;
 		vf->name = rz_str_dup(VFILE_NAME_PATCHED);
 		if (!vf->name) {
 			rz_bin_virtual_file_free(vf);
