@@ -300,11 +300,82 @@ static bool test_nim_empty_buffer(void) {
 	mu_end;
 }
 
+static bool test_nim_rebase_physical_and_flagspace(void) {
+	// 1. Rebased real Nim binary (baddr_shift != 0) + flagspace preservation + comments
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/nim/chatserver-dbg", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open chatserver-dbg");
+	const ut64 custom_baddr = 0x10000000ULL;
+	mu_assert_true(rz_core_bin_load(core, "bins/nim/chatserver-dbg", custom_baddr), "load rebased nim");
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	mu_assert_neq(obj->baddr_shift, 0, "baddr_shift is non-zero");
+
+	size_t depth_before = rz_stack_size(core->intr->break_stack);
+	RzCoreNimInfo *info = rz_core_nim_parse(core);
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), depth_before, "break_stack balanced");
+	mu_assert_notnull(info, "rebased nim parse");
+	mu_assert_neq(info->nim_main, UT64_MAX, "rebased NimMain found");
+	mu_assert("rebased NimMain shifted above custom_baddr", info->nim_main >= custom_baddr);
+	mu_assert("rebased strings recovered", rz_pvector_len(info->strings) >= 10);
+	mu_assert("rebased types recovered", rz_pvector_len(info->types) >= 10);
+	ut64 first_type_va = ((const RzCoreNimType *)rz_pvector_at(info->types, 0))->vaddr;
+	mu_assert("rebased RTTI shifted above custom_baddr", first_type_va >= custom_baddr);
+	rz_core_nim_info_free(info);
+
+	rz_flag_space_set(core->flags, "custom_nim_fs");
+	mu_assert_true(rz_core_analysis_recover_nim(core, NULL), "recover_nim rebased");
+	mu_assert_streq(rz_flag_space_cur_name(core->flags), "custom_nim_fs", "flagspace preserved");
+	const char *rtti_cmt = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, first_type_va);
+	mu_assert_notnull(rtti_cmt, "RTTI comment added");
+	mu_assert_notnull(strstr(rtti_cmt, "Nim RTTI"), "RTTI comment content");
+
+	// 2. Physical mode (io.va = false) on chatserver-dbg
+	rz_config_set_b(core->config, "io.va", false);
+	info = rz_core_nim_parse(core);
+	mu_assert_notnull(info, "physical nim parse");
+	mu_assert_neq(info->nim_main, UT64_MAX, "physical NimMain found");
+	mu_assert("physical NimMain below custom_baddr", info->nim_main < custom_baddr);
+	mu_assert("physical strings recovered", rz_pvector_len(info->strings) >= 10);
+	rz_core_nim_info_free(info);
+	rz_core_free(core);
+
+	// 3. Physical mode (io.va = false) with TNimTypeV2 name pointer resolution
+	ut8 ro[0x100] = { 0 };
+	rz_write_le64(ro + 0x08, 24);
+	rz_write_le64(ro + 0x20, 0x402080); // name_ptr -> .rodata + 0x80 (paddr 0x2080)
+	memcpy(ro + 0x80, "PhysNimType", 12);
+	rz_write_le64(ro + 0xa0, 0x4000000000000005ULL);
+	memcpy(ro + 0xa8, "hello", 6);
+	const char *sym_names[] = { "NTIv2_phys" };
+	const ut64 sym_addrs[] = { 0x402000 };
+	size_t elf_sz = 0;
+	ut8 *elf = build_min_elf64(NULL, 0, ro, sizeof(ro), sym_names, sym_addrs, 1, &elf_sz);
+	mu_assert_notnull(elf, "build phys v2 elf");
+	core = open_elf_in_core(elf, elf_sz);
+	free(elf);
+	mu_assert_notnull(core, "open phys v2 elf");
+	rz_config_set_b(core->config, "io.va", false);
+	info = rz_core_nim_parse(core);
+	mu_assert_notnull(info, "physical v2 parse");
+	mu_assert_eq(rz_pvector_len(info->types), 1, "1 physical v2 type");
+	const RzCoreNimType *nt = rz_pvector_at(info->types, 0);
+	mu_assert_eq(nt->vaddr, 0x2000ULL, "physical v2 type paddr");
+	mu_assert_streq(nt->name, "PhysNimType", "physical v2 name_ptr resolved");
+	mu_assert_eq(rz_pvector_len(info->strings), 1, "1 physical v2 string");
+	mu_assert_eq(((const RzCoreNimString *)rz_pvector_at(info->strings, 0))->str_vaddr, 0x20a8ULL, "physical string paddr");
+	rz_core_nim_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_nim_chatserver_elf);
 	mu_run_test(test_nim_stripped_single_vs_double_marker);
 	mu_run_test(test_nim_v2_rtti_and_string_edges);
 	mu_run_test(test_nim_empty_buffer);
+	mu_run_test(test_nim_rebase_physical_and_flagspace);
 	return tests_passed != tests_run;
 }
 
