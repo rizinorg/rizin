@@ -19,10 +19,7 @@ static void free_xtr(void *xtr_obj) {
 }
 
 static void destroy(RzBin *bin) {
-	if (bin && bin->cur) {
-		if (bin->cur->curxtr && bin->cur->curxtr != &rz_bin_xtr_plugin_dotnet_apphost) {
-			return;
-		}
+	if (bin && bin->cur && bin->cur->curxtr == &rz_bin_xtr_plugin_dotnet_apphost) {
 		free_xtr(bin->cur->xtr_obj);
 		bin->cur->xtr_obj = NULL;
 	}
@@ -30,21 +27,178 @@ static void destroy(RzBin *bin) {
 
 static bool load(RzBin *bin) {
 	rz_return_val_if_fail(bin && bin->cur && bin->cur->buf, false);
+	if (bin->cur->curxtr && bin->cur->curxtr != &rz_bin_xtr_plugin_dotnet_apphost) {
+		return false;
+	}
 	if (bin->cur->xtr_obj) {
-		if (bin->cur->curxtr && bin->cur->curxtr != &rz_bin_xtr_plugin_dotnet_apphost) {
+		if (bin->cur->curxtr != &rz_bin_xtr_plugin_dotnet_apphost) {
 			return false;
 		}
 		free_xtr(bin->cur->xtr_obj);
 		bin->cur->xtr_obj = NULL;
 	}
 	bin->cur->xtr_obj = rz_bin_dotnet_apphost_new_from_buffer(bin->cur->buf);
-	return bin->cur->xtr_obj != NULL;
+	if (!bin->cur->xtr_obj) {
+		return false;
+	}
+	bin->cur->curxtr = &rz_bin_xtr_plugin_dotnet_apphost;
+	return true;
 }
 
 static int size(RzBin *bin) {
-	rz_return_val_if_fail(bin && bin->cur && bin->cur->xtr_obj, 0);
+	if (!bin || !bin->cur || !bin->cur->xtr_obj ||
+		bin->cur->curxtr != &rz_bin_xtr_plugin_dotnet_apphost) {
+		return 0;
+	}
 	DotNetAppHostBundle *bundle = (DotNetAppHostBundle *)bin->cur->xtr_obj;
 	return (int)rz_pvector_len(bundle->entries);
+}
+
+static void probe_entry_arch_bits(RzBuffer *ebuf, RzBinXtrMetadata *meta) {
+	ut64 sz = rz_buf_size(ebuf);
+	if (sz == UT64_MAX || sz < 8) {
+		return;
+	}
+	ut8 hdr[64] = { 0 };
+	st64 rd = rz_buf_read_at(ebuf, 0, hdr, RZ_MIN((ut64)sizeof(hdr), sz));
+	if (rd < 8) {
+		return;
+	}
+	// PE
+	if (rd >= 0x40 && hdr[0] == 'M' && hdr[1] == 'Z') {
+		ut32 pe_off = rz_read_le32(hdr + 0x3c);
+		if (pe_off >= 4 && (ut64)pe_off <= sz - 6) {
+			ut8 pe6[6];
+			if (rz_buf_read_at(ebuf, pe_off, pe6, sizeof(pe6)) == (st64)sizeof(pe6) &&
+				!memcmp(pe6, "PE\0\0", 4)) {
+				ut16 mach = rz_read_le16(pe6 + 4);
+				switch (mach) {
+				case 0x014c:
+					meta->arch = rz_str_dup("x86");
+					meta->bits = 32;
+					break;
+				case 0x8664:
+					meta->arch = rz_str_dup("x86");
+					meta->bits = 64;
+					break;
+				case 0x01c0:
+				case 0x01c4:
+					meta->arch = rz_str_dup("arm");
+					meta->bits = 32;
+					break;
+				case 0xaa64:
+					meta->arch = rz_str_dup("arm");
+					meta->bits = 64;
+					break;
+				default:
+					break;
+				}
+				return;
+			}
+		}
+	}
+	// ELF
+	if (rd >= 20 && !memcmp(hdr, "\x7f"
+				     "ELF",
+				4)) {
+		bool be = hdr[5] == 2;
+		int cls_bits = hdr[4] == 2 ? 64 : 32;
+		ut16 em = be ? rz_read_be16(hdr + 18) : rz_read_le16(hdr + 18);
+		const char *arch = NULL;
+		int bits = cls_bits;
+		switch (em) {
+		case 3:
+			arch = "x86";
+			bits = 32;
+			break;
+		case 62:
+			arch = "x86";
+			bits = 64;
+			break;
+		case 40:
+			arch = "arm";
+			bits = 32;
+			break;
+		case 183:
+			arch = "arm";
+			bits = 64;
+			break;
+		case 8:
+			arch = "mips";
+			break;
+		case 20:
+			arch = "ppc";
+			bits = 32;
+			break;
+		case 21:
+			arch = "ppc";
+			bits = 64;
+			break;
+		case 243:
+			arch = "riscv";
+			break;
+		default:
+			break;
+		}
+		if (arch) {
+			meta->arch = rz_str_dup(arch);
+			meta->bits = bits;
+			meta->big_endian = be;
+		}
+		return;
+	}
+	// Mach-O
+	if (rd >= 12) {
+		ut32 magic = rz_read_be32(hdr);
+		if (magic == 0xcefaedfeU || magic == 0xcffaedfeU ||
+			magic == 0xfeedfaceU || magic == 0xfeedfacfU) {
+			bool be = (magic == 0xfeedfaceU || magic == 0xfeedfacfU);
+			ut32 cputype = be ? rz_read_be32(hdr + 4) : rz_read_le32(hdr + 4);
+			const char *arch = NULL;
+			int bits = 0;
+			switch (cputype) {
+			case 7:
+				arch = "x86";
+				bits = 32;
+				break;
+			case 0x01000007U:
+				arch = "x86";
+				bits = 64;
+				break;
+			case 12:
+				arch = "arm";
+				bits = 32;
+				break;
+			case 0x0100000cU:
+				arch = "arm";
+				bits = 64;
+				break;
+			case 18:
+				arch = "ppc";
+				bits = 32;
+				break;
+			case 0x01000012U:
+				arch = "ppc";
+				bits = 64;
+				break;
+			default:
+				break;
+			}
+			if (arch) {
+				meta->arch = rz_str_dup(arch);
+				meta->bits = bits;
+				meta->big_endian = be;
+			}
+			return;
+		}
+	}
+	// WASM
+	if (!memcmp(hdr, "\x00"
+			 "asm\x01\x00\x00\x00",
+		    8)) {
+		meta->arch = rz_str_dup("wasm");
+		meta->bits = 32;
+	}
 }
 
 static char *sanitize_libname(const char *path) {
@@ -129,6 +283,7 @@ static RzBinXtrData *extract_entry_at(DotNetAppHostBundle *bundle, RzBuffer *b, 
 	}
 	meta->xtr_type = "dotnet_apphost";
 	meta->libname = libname;
+	probe_entry_arch_bits(ebuf, meta);
 
 	ut64 esz = rz_buf_size(ebuf);
 	ut64 data_off = entry->compressed_size > 0 ? 0 : entry->offset;
@@ -208,6 +363,10 @@ static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
 	}
 	ht_uu_free(failed_comp);
 	rz_bin_dotnet_apphost_free(bundle);
+	if (rz_list_empty(res)) {
+		rz_list_free(res);
+		return NULL;
+	}
 	return res;
 }
 

@@ -4,14 +4,87 @@
 #include "apphost.h"
 
 // Official .NET Single-File Bundle signature: SHA-256(".net core bundle")
-static const ut8 DOTNET_BUNDLE_SIGNATURE[32] = {
-	0x8b, 0x12, 0x02, 0xb9, 0x6a, 0x61, 0x20, 0x38,
-	0x72, 0x7b, 0x93, 0x02, 0x14, 0xd7, 0xa0, 0x32,
-	0x13, 0xf5, 0xb9, 0xe6, 0xef, 0xae, 0x33, 0x18,
-	0xee, 0x3b, 0x2d, 0xce, 0x24, 0xb3, 0x6a, 0xae
+// XOR-masked so the literal signature is not embedded verbatim in .rodata.
+#define DOTNET_BUNDLE_SIG_MASK 0x5aU
+static const ut8 DOTNET_BUNDLE_SIGNATURE_MASKED[32] = {
+	0x8b ^ DOTNET_BUNDLE_SIG_MASK, 0x12 ^ DOTNET_BUNDLE_SIG_MASK,
+	0x02 ^ DOTNET_BUNDLE_SIG_MASK, 0xb9 ^ DOTNET_BUNDLE_SIG_MASK,
+	0x6a ^ DOTNET_BUNDLE_SIG_MASK, 0x61 ^ DOTNET_BUNDLE_SIG_MASK,
+	0x20 ^ DOTNET_BUNDLE_SIG_MASK, 0x38 ^ DOTNET_BUNDLE_SIG_MASK,
+	0x72 ^ DOTNET_BUNDLE_SIG_MASK, 0x7b ^ DOTNET_BUNDLE_SIG_MASK,
+	0x93 ^ DOTNET_BUNDLE_SIG_MASK, 0x02 ^ DOTNET_BUNDLE_SIG_MASK,
+	0x14 ^ DOTNET_BUNDLE_SIG_MASK, 0xd7 ^ DOTNET_BUNDLE_SIG_MASK,
+	0xa0 ^ DOTNET_BUNDLE_SIG_MASK, 0x32 ^ DOTNET_BUNDLE_SIG_MASK,
+	0x13 ^ DOTNET_BUNDLE_SIG_MASK, 0xf5 ^ DOTNET_BUNDLE_SIG_MASK,
+	0xb9 ^ DOTNET_BUNDLE_SIG_MASK, 0xe6 ^ DOTNET_BUNDLE_SIG_MASK,
+	0xef ^ DOTNET_BUNDLE_SIG_MASK, 0xae ^ DOTNET_BUNDLE_SIG_MASK,
+	0x33 ^ DOTNET_BUNDLE_SIG_MASK, 0x18 ^ DOTNET_BUNDLE_SIG_MASK,
+	0xee ^ DOTNET_BUNDLE_SIG_MASK, 0x3b ^ DOTNET_BUNDLE_SIG_MASK,
+	0x2d ^ DOTNET_BUNDLE_SIG_MASK, 0xce ^ DOTNET_BUNDLE_SIG_MASK,
+	0x24 ^ DOTNET_BUNDLE_SIG_MASK, 0xb3 ^ DOTNET_BUNDLE_SIG_MASK,
+	0x6a ^ DOTNET_BUNDLE_SIG_MASK, 0xae ^ DOTNET_BUNDLE_SIG_MASK
 };
 
-#define DOTNET_APPHOST_CHUNK_SIZE (256U * 1024U)
+#define DOTNET_APPHOST_CHUNK_SIZE     (256U * 1024U)
+#define DOTNET_APPHOST_MAX_SCAN_BYTES (4U * 1024U * 1024U)
+#define DOTNET_APPHOST_MAX_PE_SECTS   96U
+
+static void apphost_decode_sig(ut8 out[32]) {
+	volatile ut8 mask = DOTNET_BUNDLE_SIG_MASK;
+	for (size_t i = 0; i < 32; i++) {
+		out[i] = DOTNET_BUNDLE_SIGNATURE_MASKED[i] ^ mask;
+	}
+}
+
+/**
+ * \brief Reject plain PE binaries that have no overlay large enough for a bundle.
+ *
+ * Returns false only when \p buf is a well-formed PE whose raw section data ends
+ * within 40 bytes of EOF; non-PE files (ELF, Mach-O, raw) return true.
+ */
+static bool apphost_pe_may_have_bundle(RzBuffer *buf, ut64 file_sz) {
+	if (file_sz < 0x40) {
+		return true;
+	}
+	ut8 dos[2];
+	if (rz_buf_read_at(buf, 0, dos, 2) != 2 || dos[0] != 'M' || dos[1] != 'Z') {
+		return true;
+	}
+	ut32 e_lfanew = 0;
+	if (!rz_buf_read_le32_at(buf, 0x3c, &e_lfanew) || e_lfanew < 4 ||
+		(ut64)e_lfanew > file_sz - 24) {
+		return true;
+	}
+	ut8 pe_hdr[24];
+	if (rz_buf_read_at(buf, e_lfanew, pe_hdr, sizeof(pe_hdr)) != (st64)sizeof(pe_hdr) ||
+		memcmp(pe_hdr, "PE\0\0", 4) != 0) {
+		return true;
+	}
+	ut16 nsects = rz_read_le16(pe_hdr + 6);
+	ut16 opt_sz = rz_read_le16(pe_hdr + 20);
+	ut64 sec_off = (ut64)e_lfanew + 24 + opt_sz;
+	if (nsects == 0 || nsects > DOTNET_APPHOST_MAX_PE_SECTS ||
+		sec_off > file_sz || (ut64)nsects * 40 > file_sz - sec_off) {
+		return true;
+	}
+	ut64 max_end = sec_off + (ut64)nsects * 40;
+	for (ut16 i = 0; i < nsects; i++) {
+		ut8 sh[40];
+		if (rz_buf_read_at(buf, sec_off + (ut64)i * 40, sh, sizeof(sh)) != (st64)sizeof(sh)) {
+			return true;
+		}
+		ut32 raw_sz = rz_read_le32(sh + 16);
+		ut32 raw_ptr = rz_read_le32(sh + 20);
+		if (raw_sz == 0) {
+			continue;
+		}
+		ut64 end = (ut64)raw_ptr + raw_sz;
+		if (end > max_end) {
+			max_end = end;
+		}
+	}
+	return max_end <= file_sz && file_sz - max_end > 40;
+}
 
 RZ_IPI const char *rz_bin_dotnet_apphost_file_type_str(ut8 type) {
 	switch (type) {
@@ -260,34 +333,47 @@ static bool scan_bundle(RzBuffer *buf, DotNetAppHostBundle **out) {
 	if (file_sz == UT64_MAX || file_sz < 40) {
 		return false;
 	}
-	ut8 *chunk = malloc(DOTNET_APPHOST_CHUNK_SIZE + 40);
+	if (!apphost_pe_may_have_bundle(buf, file_sz)) {
+		return false;
+	}
+	ut8 sig[32];
+	apphost_decode_sig(sig);
+	ut64 scan_limit = RZ_MIN(file_sz, (ut64)DOTNET_APPHOST_MAX_SCAN_BYTES);
+	size_t chunk_cap = (size_t)RZ_MIN(scan_limit, (ut64)(DOTNET_APPHOST_CHUNK_SIZE + 39));
+	ut8 *chunk = malloc(chunk_cap);
 	if (!chunk) {
 		return false;
 	}
 
 	bool found = false;
 	ut64 pos = 0;
-	while (pos < file_sz) {
-		size_t to_read = (size_t)RZ_MIN(file_sz - pos, (ut64)(DOTNET_APPHOST_CHUNK_SIZE + 39));
+	while (pos < scan_limit) {
+		size_t to_read = (size_t)RZ_MIN(scan_limit - pos, (ut64)chunk_cap);
 		st64 nr = rz_buf_read_at(buf, pos, chunk, to_read);
 		if (nr < 40) {
 			break;
 		}
-		for (size_t i = 8; i + 32 <= (size_t)nr; i++) {
-			if (chunk[i] == DOTNET_BUNDLE_SIGNATURE[0] &&
-				!memcmp(chunk + i, DOTNET_BUNDLE_SIGNATURE, 32)) {
+		size_t i = 8;
+		while (i + 32 <= (size_t)nr) {
+			const ut8 *hit = memchr(chunk + i, sig[0], (size_t)nr - 31 - i);
+			if (!hit) {
+				break;
+			}
+			i = (size_t)(hit - chunk);
+			if (!memcmp(hit, sig, 32)) {
 				ut64 candidate = rz_read_le64(chunk + i - 8);
 				if (parse_bundle_at(buf, candidate, file_sz, out)) {
 					found = true;
 					break;
 				}
 			}
+			i++;
 		}
-		if (found || (ut64)nr == file_sz - pos) {
+		if (found || (ut64)nr >= scan_limit - pos) {
 			break;
 		}
 		ut64 step = (ut64)nr - 39;
-		if (file_sz - pos <= step) {
+		if (scan_limit - pos <= step) {
 			break;
 		}
 		pos += step;

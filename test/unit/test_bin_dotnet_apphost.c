@@ -134,6 +134,7 @@ static bool test_dotnet_apphost_xtr_plugin(void) {
 	bf.buf = b;
 	bin->cur = &bf;
 	mu_assert_true(xtr->load(bin), "xtr load succeeded");
+	mu_assert_ptreq(bf.curxtr, xtr, "load sets curxtr");
 	mu_assert_eq(xtr->size(bin), 3, "3 entries in bundle");
 
 	RzList *all = xtr->extractall_from_buffer(bin, b);
@@ -210,6 +211,15 @@ static bool test_dotnet_apphost_oneshot_isolation(void) {
 
 	mu_assert_false(xtr->load(bin), "load refuses to overwrite foreign xtr_obj");
 	mu_assert_ptreq(bf.xtr_obj, &sentinel, "foreign xtr_obj preserved after load");
+	mu_assert_eq(xtr->size(bin), 0, "size ignores foreign curxtr");
+
+	// Also refuse foreign xtr_obj when curxtr is NULL (unowned foreign pointer)
+	bf.curxtr = NULL;
+	mu_assert_false(xtr->load(bin), "load refuses unowned xtr_obj");
+	mu_assert_eq(xtr->size(bin), 0, "size ignores unowned xtr_obj");
+	xtr->destroy(bin);
+	mu_assert_ptreq(bf.xtr_obj, &sentinel, "destroy preserves unowned xtr_obj");
+	bf.curxtr = &other_xtr;
 
 	RzList *all = xtr->extractall_from_buffer(bin, b);
 	mu_assert_notnull(all, "oneshotall with foreign bin->cur->xtr_obj");
@@ -415,10 +425,117 @@ static bool test_dotnet_apphost_edge_cases(void) {
 	mu_end;
 }
 
+static RzBuffer *build_minimal_pe64(void) {
+	ut8 pe[0x220] = { 0 };
+	pe[0] = 'M';
+	pe[1] = 'Z';
+	rz_write_le32(pe + 0x3c, 0x40);
+	memcpy(pe + 0x40, "PE\0\0", 4);
+	rz_write_le16(pe + 0x44, 0x8664); // AMD64
+	rz_write_le16(pe + 0x46, 1); // NumberOfSections
+	rz_write_le16(pe + 0x54, 0xf0); // SizeOfOptionalHeader
+	rz_write_le16(pe + 0x56, 0x0022); // Characteristics
+	rz_write_le16(pe + 0x58, 0x020b); // PE32+ Magic
+	rz_write_le32(pe + 0x68, 0x1000); // AddressOfEntryPoint
+	rz_write_le64(pe + 0x70, 0x140000000ULL); // ImageBase
+	rz_write_le32(pe + 0x78, 0x1000); // SectionAlignment
+	rz_write_le32(pe + 0x7c, 0x200); // FileAlignment
+	rz_write_le32(pe + 0x90, 0x2000); // SizeOfImage
+	rz_write_le32(pe + 0x94, 0x200); // SizeOfHeaders
+	rz_write_le16(pe + 0x9c, 3); // CUI Subsystem
+	rz_write_le32(pe + 0xc4, 16); // NumberOfRvaAndSizes
+	memcpy(pe + 0x148, ".text", 5);
+	rz_write_le32(pe + 0x150, 0x20); // VirtualSize
+	rz_write_le32(pe + 0x154, 0x1000); // VirtualAddress
+	rz_write_le32(pe + 0x158, 0x20); // SizeOfRawData
+	rz_write_le32(pe + 0x15c, 0x200); // PointerToRawData
+	rz_write_le32(pe + 0x16c, 0x60000020); // Characteristics
+	pe[0x200] = 0x90;
+	pe[0x201] = 0xc3;
+	return rz_buf_new_with_bytes(pe, sizeof(pe));
+}
+
+static bool test_dotnet_apphost_pe_fast_reject_and_real_pe_entry(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	const RzBinXtrPlugin *xtr = rz_bin_xtrplugin_get(bin, "xtr.dotnet_apphost");
+	mu_assert_notnull(xtr, "xtr plugin");
+
+	// Plain PE64 without overlay must be rejected immediately
+	RzBuffer *pe64 = build_minimal_pe64();
+	mu_assert_notnull(pe64, "create pe64");
+	mu_assert_false(xtr->check_buffer(pe64), "plain PE64 without overlay rejected");
+
+	// Build a PE64 host with an embedded real PE64 App.dll in the overlay
+	ut64 pe_sz = rz_buf_size(pe64);
+	ut8 *pe_bytes = malloc((size_t)pe_sz);
+	mu_assert_notnull(pe_bytes, "alloc pe_bytes");
+	mu_assert_eq(rz_buf_read_at(pe64, 0, pe_bytes, pe_sz), (st64)pe_sz, "read pe64");
+
+	RzBuffer *b = rz_buf_new_with_bytes(pe_bytes, pe_sz);
+	ut64 sig_off_pos = rz_buf_size(b);
+	ut8 zero8[8] = { 0 };
+	rz_buf_append_bytes(b, zero8, 8);
+	rz_buf_append_bytes(b, BUNDLE_SIG, 32);
+
+	ut64 e0_off = rz_buf_size(b);
+	rz_buf_append_bytes(b, pe_bytes, pe_sz);
+	free(pe_bytes);
+
+	ut64 hdr_off = rz_buf_size(b);
+	ut8 u4[4], u8[8];
+	rz_write_le32(u4, 6);
+	rz_buf_append_bytes(b, u4, 4);
+	rz_write_le32(u4, 0);
+	rz_buf_append_bytes(b, u4, 4);
+	rz_write_le32(u4, 1);
+	rz_buf_append_bytes(b, u4, 4);
+	append_7bit_str(b, "pe-bundle");
+	ut8 meta40[40] = { 0 };
+	rz_buf_append_bytes(b, meta40, 40);
+	rz_write_le64(u8, e0_off);
+	rz_buf_append_bytes(b, u8, 8);
+	rz_write_le64(u8, pe_sz);
+	rz_buf_append_bytes(b, u8, 8);
+	rz_write_le64(u8, 0);
+	rz_buf_append_bytes(b, u8, 8);
+	ut8 t1 = 1;
+	rz_buf_append_bytes(b, &t1, 1);
+	append_7bit_str(b, "App.dll");
+	rz_write_le64(u8, hdr_off);
+	rz_buf_write_at(b, sig_off_pos, u8, 8);
+
+	bin->use_xtr = true;
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "apphost_pe64.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, b, &opt);
+	mu_assert_notnull(bf, "rz_bin_open_buf opens apphost bundle");
+	mu_assert_notnull(bf->xtr_data, "xtr_data populated");
+	RzBinXtrData *d0 = rz_list_get_n(bf->xtr_data, 0);
+	mu_assert_notnull(d0, "entry 0 present");
+	mu_assert_streq(d0->metadata->arch, "x86", "PE64 entry arch detected");
+	mu_assert_eq(d0->metadata->bits, 64, "PE64 entry bits detected");
+
+	mu_assert_true(rz_bin_file_set_xtr_data_as_current_obj(bin, bf, &opt.obj_opts, d0),
+		"load extracted PE64 entry as current obj");
+	mu_assert_notnull(bf->o, "bin object created");
+	mu_assert_notnull(bf->o->info, "bin info created");
+	mu_assert_streq(bf->o->info->arch, "x86", "o->info->arch preserved");
+	mu_assert_eq(bf->o->info->bits, 64, "o->info->bits preserved");
+
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(b);
+	rz_buf_free(pe64);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_dotnet_apphost_xtr_plugin);
 	mu_run_test(test_dotnet_apphost_oneshot_isolation);
 	mu_run_test(test_dotnet_apphost_edge_cases);
+	mu_run_test(test_dotnet_apphost_pe_fast_reject_and_real_pe_entry);
 	return tests_passed != tests_run;
 }
 
