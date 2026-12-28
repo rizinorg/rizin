@@ -243,6 +243,10 @@ static bool test_egg_export_multiarch_codegen(void) {
 			.compile = false,
 		};
 		RzEggExportResult *res = rz_egg_export_runnable(&cfg);
+		if (!res) {
+			rm_dir_tree(dir);
+			free(dir);
+		}
 		mu_assert_notnull(res, cases[i].tag);
 		mu_assert_streq(res->symbol, cases[i].sym, "parsed symbol");
 		mu_assert_eq(res->total_bytes, cases[i].code_sz, "total bytes");
@@ -425,6 +429,10 @@ static bool test_egg_export_native_x86_64_e2e(void) {
 	mu_assert_eq(sigaction(SIGCHLD, NULL, &sa_before), 0, "query SIGCHLD before");
 #endif
 	RzEggExportResult *res = rz_egg_export_runnable(&cfg);
+	if (!res) {
+		rm_dir_tree(dir);
+		free(dir);
+	}
 	mu_assert_notnull(res, "native x86-64 export+compile");
 #if HAVE_SIGACTION
 	struct sigaction sa_after;
@@ -561,6 +569,10 @@ static bool test_egg_export_native_arm64_e2e(void) {
 		.compile = true,
 	};
 	RzEggExportResult *res = rz_egg_export_runnable(&cfg);
+	if (!res) {
+		rm_dir_tree(dir);
+		free(dir);
+	}
 	mu_assert_notnull(res, "native arm64 export+compile");
 	int rc = -1;
 	char *out = run_binary_capture(res->binary_path, NULL, 0, &rc);
@@ -575,6 +587,11 @@ static bool test_egg_export_native_arm64_e2e(void) {
 #endif
 
 static int all_tests(void) {
+	// Prevent LD_PRELOAD (e.g. liblsan.so) from propagating to external cc/ar subprocesses.
+	char *orig_ld_preload = rz_sys_getenv("LD_PRELOAD");
+	if (orig_ld_preload) {
+		rz_sys_setenv("LD_PRELOAD", NULL);
+	}
 	mu_run_test(test_egg_export_multiarch_codegen);
 	mu_run_test(test_egg_export_validation_errors);
 #if defined(__x86_64__) && !defined(_WIN32)
@@ -582,6 +599,10 @@ static int all_tests(void) {
 #elif defined(__aarch64__) && !defined(_WIN32)
 	mu_run_test(test_egg_export_native_arm64_e2e);
 #endif
+	if (orig_ld_preload) {
+		rz_sys_setenv("LD_PRELOAD", orig_ld_preload);
+		free(orig_ld_preload);
+	}
 	return tests_passed != tests_run;
 }
 
