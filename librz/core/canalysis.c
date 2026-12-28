@@ -2171,7 +2171,7 @@ static void analysis_pe_base_reloc_xrefs(RzCore *core) {
 		return;
 	}
 	RzBinObject *o = rz_bin_cur_object(core->bin);
-	if (!o || !o->relocs) {
+	if (!o || !o->relocs || !o->info || !o->info->rclass || !strstr(o->info->rclass, "pe")) {
 		return;
 	}
 	const ut64 raw_ba = rz_bin_get_baddr(core->bin);
