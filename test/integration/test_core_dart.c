@@ -217,9 +217,86 @@ static bool test_dart_missing_snapshot(void) {
 	mu_end;
 }
 
+static bool test_dart_rebase_physical_and_flagspace(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/nim/chatserver-dbg", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open elf fixture");
+	const ut64 custom_baddr = 0x10000000ULL;
+	mu_assert_true(rz_core_bin_load(core, "bins/nim/chatserver-dbg", custom_baddr), "load rebased elf");
+	rz_config_set_b(core->config, "io.cache", true);
+
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	mu_assert_neq(obj->baddr_shift, 0, "baddr_shift is non-zero");
+
+	const RzPVector *secs = rz_bin_object_get_sections_all(obj);
+	const RzBinSection *ro_sec = NULL;
+	void **sit;
+	rz_pvector_foreach (secs, sit) {
+		const RzBinSection *s = *sit;
+		if (s && !s->is_segment && s->name && !strcmp(s->name, ".rodata")) {
+			ro_sec = s;
+			break;
+		}
+	}
+	mu_assert_notnull(ro_sec, "found .rodata");
+	ut64 ro_rebased = rz_bin_object_addr_with_base(obj, ro_sec->vaddr);
+	mu_assert_neq(ro_rebased, ro_sec->vaddr, "rebased address differs from raw vaddr");
+
+	ut8 snap_buf[512] = { 0 };
+	size_t vm_len = write_dart_snapshot(snap_buf, 0x100, 3,
+		"839937ddd3133a1c0758aeeefce5448c",
+		"product arm64 compressed-pointers",
+		"dart:core package:rebased/app.dart");
+	rz_io_write_at(core->io, ro_rebased, snap_buf, (int)vm_len);
+
+	// Stripped fallback scan resolves rebased section address
+	size_t depth_before = rz_stack_size(core->intr->break_stack);
+	RzCoreDartInfo *info = rz_core_dart_parse(core);
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), depth_before, "break_stack balanced");
+	mu_assert_notnull(info, "rebased fallback parse succeeded");
+	mu_assert_notnull(info->vm_data, "rebased vm_data parsed");
+	mu_assert_eq(info->vm_data->vaddr, ro_rebased, "vm_data vaddr includes baddr_shift");
+	rz_core_dart_info_free(info);
+
+	// Symbol path with unshifted sym->vaddr and physical sym->paddr
+	RzBinSymbol *s_vm = RZ_NEW0(RzBinSymbol);
+	s_vm->name = rz_str_dup("_kDartVmSnapshotData");
+	s_vm->vaddr = ro_sec->vaddr;
+	s_vm->paddr = ro_sec->paddr;
+	s_vm->size = vm_len;
+	rz_pvector_push(obj->symbols, s_vm);
+
+	// Flagspace preservation + comment via rz_core_meta_comment_add
+	rz_flag_space_set(core->flags, "custom_dart_fs");
+	mu_assert_true(rz_core_analysis_recover_dart(core, NULL), "recover_dart rebased");
+	mu_assert_streq(rz_flag_space_cur_name(core->flags), "custom_dart_fs", "flagspace preserved");
+	RzFlagItem *f = rz_flag_get(core->flags, "dart.vm.data");
+	mu_assert_notnull(f, "dart.vm.data flag set");
+	mu_assert_eq(f->offset, ro_rebased, "dart.vm.data flag at rebased address");
+	const char *cmt = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, ro_rebased);
+	mu_assert_notnull(cmt, "snapshot comment added");
+	mu_assert_notnull(strstr(cmt, "Dart VM snapshot"), "snapshot comment content");
+
+	// io.va=false physical mode
+	rz_config_set_b(core->config, "io.va", false);
+	rz_io_write_at(core->io, ro_sec->paddr, snap_buf, (int)vm_len);
+	info = rz_core_dart_parse(core);
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), depth_before, "break_stack balanced (io.va=false)");
+	mu_assert_notnull(info, "physical parse succeeded");
+	mu_assert_notnull(info->vm_data, "physical vm_data parsed");
+	mu_assert_eq(info->vm_data->vaddr, ro_sec->paddr, "vm_data uses paddr when io.va=false");
+	rz_core_dart_info_free(info);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_dart_aot_snapshot_and_cli);
 	mu_run_test(test_dart_missing_snapshot);
+	mu_run_test(test_dart_rebase_physical_and_flagspace);
 	return tests_passed != tests_run;
 }
 

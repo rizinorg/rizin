@@ -67,6 +67,9 @@ static bool dart_read_unsigned(const ut8 *buf, size_t len, size_t *pos, ut64 *ou
 			*out = result;
 			return true;
 		}
+		if (shift == 63) {
+			return false;
+		}
 		result |= (ut64)b << shift;
 		shift += 7;
 	}
@@ -86,7 +89,7 @@ static bool dart_is_hex_ascii(const ut8 *p, size_t n) {
 
 static RzCoreDartSnapshot *dart_parse_snapshot_at(RzCore *core, ut64 vaddr, bool be) {
 	ut8 hdr[20 + 32 + DART_MAX_FEATURE_LEN + 64] = { 0 };
-	int rd = rz_io_nread_at(core->io, vaddr, hdr, (int)sizeof(hdr));
+	int rd = rz_io_nread_at(core->io, vaddr, hdr, sizeof(hdr));
 	if (rd < 56) {
 		return NULL;
 	}
@@ -143,7 +146,7 @@ static bool dart_is_uri_char(ut8 c) {
 }
 
 static void dart_extract_libraries(RzCore *core, ut64 vaddr, ut64 size, RzCoreDartInfo *info, HtSP *seen) {
-	if (!core || !info || !seen || size < 16) {
+	if (!core || !info || !seen || size < 16 || rz_interrupt_is_breaked(core->intr)) {
 		return;
 	}
 	size_t scan_sz = (size_t)RZ_MIN(size, (ut64)DART_MAX_SCAN_DATA);
@@ -151,15 +154,18 @@ static void dart_extract_libraries(RzCore *core, ut64 vaddr, ut64 size, RzCoreDa
 	if (!buf) {
 		return;
 	}
-	int rd = rz_io_nread_at(core->io, vaddr, buf, (int)scan_sz);
+	int rd = rz_io_nread_at(core->io, vaddr, buf, scan_sz);
 	if (rd <= 16) {
 		free(buf);
 		return;
 	}
 	size_t len = (size_t)rd;
-	for (size_t i = 0; i + 8 < len && rz_pvector_len(info->libraries) < DART_MAX_LIBRARIES; i++) {
-		bool is_pkg = (i + 8 < len && !memcmp(buf + i, "package:", 8));
-		bool is_dart = (!is_pkg && i + 5 < len && !memcmp(buf + i, "dart:", 5));
+	for (size_t i = 0; i < len && len - i >= 5 && rz_pvector_len(info->libraries) < DART_MAX_LIBRARIES; i++) {
+		if ((i & 0xfff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		bool is_pkg = (len - i >= 8 && !memcmp(buf + i, "package:", 8));
+		bool is_dart = (!is_pkg && !memcmp(buf + i, "dart:", 5));
 		if (!is_pkg && !is_dart) {
 			continue;
 		}
@@ -221,6 +227,47 @@ static void dart_parse_build_id(RzCore *core, ut64 vaddr, ut64 sym_size, bool be
 	}
 }
 
+static ut64 dart_file_va_to_paddr(RzBinObject *obj, ut64 file_va) {
+	if (!obj || file_va == UT64_MAX) {
+		return UT64_MAX;
+	}
+	const RzPVector *secs = rz_bin_object_get_sections_all(obj);
+	if (!secs) {
+		return UT64_MAX;
+	}
+	void **it;
+	rz_pvector_foreach (secs, it) {
+		const RzBinSection *sec = *it;
+		if (!sec || sec->is_segment || sec->paddr == UT64_MAX || sec->vaddr == UT64_MAX || !sec->size) {
+			continue;
+		}
+		if (file_va >= sec->vaddr && file_va - sec->vaddr < sec->size) {
+			ut64 delta = file_va - sec->vaddr;
+			return UT64_ADD_OVFCHK(sec->paddr, delta) ? UT64_MAX : sec->paddr + delta;
+		}
+	}
+	return UT64_MAX;
+}
+
+static ut64 dart_resolve_addr(RzBinObject *obj, ut64 paddr, ut64 vaddr, bool use_va) {
+	if (use_va) {
+		if (vaddr == UT64_MAX || vaddr == 0) {
+			return UT64_MAX;
+		}
+		if (obj->info && !obj->info->has_va) {
+			return paddr;
+		}
+		return rz_bin_object_addr_with_base(obj, vaddr);
+	}
+	if (paddr != UT64_MAX) {
+		return paddr;
+	}
+	if (vaddr != UT64_MAX && vaddr != 0) {
+		return dart_file_va_to_paddr(obj, vaddr);
+	}
+	return UT64_MAX;
+}
+
 /**
  * \brief Parse Dart/Flutter AOT snapshot headers, instructions images, and library URIs.
  * \param core Active RzCore instance.
@@ -229,37 +276,47 @@ static void dart_parse_build_id(RzCore *core, ut64 vaddr, ut64 sym_size, bool be
 RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core) {
 	rz_return_val_if_fail(core, NULL);
 	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
-	if (!obj) {
+	if (!obj || !core->io) {
 		return NULL;
 	}
 	const RzBinInfo *binfo = obj->info;
 	bool be = binfo ? binfo->big_endian : rz_config_get_b(core->config, "cfg.bigendian");
+	const bool use_va = core->io->va;
 
 	ut64 vm_data_va = UT64_MAX, iso_data_va = UT64_MAX;
 	ut64 vm_data_sz = 0, iso_data_sz = 0;
 	ut64 vm_instr_va = UT64_MAX, iso_instr_va = UT64_MAX;
 	ut64 build_id_va = UT64_MAX, build_id_sz = 0;
 
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+
 	const RzPVector *syms = rz_bin_object_get_symbols(obj);
 	if (syms) {
 		void **it;
 		rz_pvector_foreach (syms, it) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			const RzBinSymbol *sym = *it;
-			if (!sym || RZ_STR_ISEMPTY(sym->name) || sym->vaddr == UT64_MAX) {
+			if (!sym || RZ_STR_ISEMPTY(sym->name)) {
+				continue;
+			}
+			ut64 sym_addr = dart_resolve_addr(obj, sym->paddr, sym->vaddr, use_va);
+			if (sym_addr == UT64_MAX) {
 				continue;
 			}
 			if (strstr(sym->name, "_kDartVmSnapshotData")) {
-				vm_data_va = sym->vaddr;
+				vm_data_va = sym_addr;
 				vm_data_sz = sym->size;
 			} else if (strstr(sym->name, "_kDartIsolateSnapshotData")) {
-				iso_data_va = sym->vaddr;
+				iso_data_va = sym_addr;
 				iso_data_sz = sym->size;
 			} else if (strstr(sym->name, "_kDartVmSnapshotInstructions")) {
-				vm_instr_va = sym->vaddr;
+				vm_instr_va = sym_addr;
 			} else if (strstr(sym->name, "_kDartIsolateSnapshotInstructions")) {
-				iso_instr_va = sym->vaddr;
+				iso_instr_va = sym_addr;
 			} else if (strstr(sym->name, "_kDartSnapshotBuildId")) {
-				build_id_va = sym->vaddr;
+				build_id_va = sym_addr;
 				build_id_sz = sym->size;
 			}
 		}
@@ -267,6 +324,7 @@ RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core) {
 
 	RzCoreDartInfo *info = RZ_NEW0(RzCoreDartInfo);
 	if (!info) {
+		rz_interrupt_break_pop(core->intr);
 		return NULL;
 	}
 	info->vm_instr_vaddr = vm_instr_va;
@@ -274,18 +332,21 @@ RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core) {
 	info->libraries = rz_pvector_new(free);
 	if (!info->libraries) {
 		rz_core_dart_info_free(info);
+		rz_interrupt_break_pop(core->intr);
 		return NULL;
 	}
 
-	if (vm_data_va != UT64_MAX) {
-		info->vm_data = dart_parse_snapshot_at(core, vm_data_va, be);
-	}
-	if (iso_data_va != UT64_MAX) {
-		info->isolate_data = dart_parse_snapshot_at(core, iso_data_va, be);
+	if (!rz_interrupt_is_breaked(core->intr)) {
+		if (vm_data_va != UT64_MAX) {
+			info->vm_data = dart_parse_snapshot_at(core, vm_data_va, be);
+		}
+		if (iso_data_va != UT64_MAX) {
+			info->isolate_data = dart_parse_snapshot_at(core, iso_data_va, be);
+		}
 	}
 
 	// Fallback: scan non-executable sections for 0xdcdcf5f5 snapshot headers if symbols are stripped
-	if (!info->vm_data && !info->isolate_data) {
+	if (!info->vm_data && !info->isolate_data && !rz_interrupt_is_breaked(core->intr)) {
 		const RzPVector *secs = rz_bin_object_get_sections_all(obj);
 		if (secs) {
 			ut8 magic_bytes[4];
@@ -293,16 +354,16 @@ RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core) {
 			size_t total_scanned = 0;
 			void **sit;
 			rz_pvector_foreach (secs, sit) {
-				if (total_scanned >= DART_MAX_SCAN_DATA) {
+				if (total_scanned >= DART_MAX_SCAN_DATA || rz_interrupt_is_breaked(core->intr)) {
 					break;
 				}
 				const RzBinSection *sec = *sit;
-				if (!sec || sec->is_segment || (sec->perm & RZ_PERM_X) ||
-					sec->size == 0 || sec->vsize < 64) {
+				if (!sec || sec->is_segment || (sec->perm & RZ_PERM_X) || sec->size == 0) {
 					continue;
 				}
-				ut64 sec_len = RZ_MIN(sec->vsize, sec->size);
-				if (sec_len < 64) {
+				ut64 sec_addr = dart_resolve_addr(obj, sec->paddr, sec->vaddr, use_va);
+				ut64 sec_len = use_va ? RZ_MIN(sec->vsize, sec->size) : sec->size;
+				if (sec_addr == UT64_MAX || sec_len < 64) {
 					continue;
 				}
 				size_t remaining = DART_MAX_SCAN_DATA - total_scanned;
@@ -315,15 +376,18 @@ RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core) {
 					continue;
 				}
 				total_scanned += scan_sz;
-				if (rz_io_read_at_mapped(core->io, sec->vaddr, buf, scan_sz)) {
+				if (rz_io_read_at_mapped(core->io, sec_addr, buf, scan_sz)) {
 					size_t pos = 0;
-					while (pos + 56 <= scan_sz) {
+					while (pos + 56 <= scan_sz && !rz_interrupt_is_breaked(core->intr)) {
 						const ut8 *hit = rz_mem_mem(buf + pos, scan_sz - pos, magic_bytes, 4);
 						if (!hit) {
 							break;
 						}
 						size_t rel = (size_t)(hit - buf);
-						RzCoreDartSnapshot *snap = dart_parse_snapshot_at(core, sec->vaddr + rel, be);
+						if (UT64_ADD_OVFCHK(sec_addr, rel)) {
+							break;
+						}
+						RzCoreDartSnapshot *snap = dart_parse_snapshot_at(core, sec_addr + rel, be);
 						if (snap) {
 							if (!info->vm_data) {
 								info->vm_data = snap;
@@ -348,6 +412,7 @@ RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core) {
 
 	if (!info->vm_data && !info->isolate_data) {
 		rz_core_dart_info_free(info);
+		rz_interrupt_break_pop(core->intr);
 		return NULL;
 	}
 
@@ -369,17 +434,18 @@ RZ_API RZ_OWN RzCoreDartInfo *rz_core_dart_parse(RZ_NONNULL RzCore *core) {
 
 	HtSP *seen = ht_sp_new(HT_STR_DUP, NULL, NULL);
 	if (seen) {
-		if (info->isolate_data) {
+		if (info->isolate_data && !rz_interrupt_is_breaked(core->intr)) {
 			ut64 sz = iso_data_sz ? iso_data_sz : info->isolate_data->size;
 			dart_extract_libraries(core, info->isolate_data->vaddr, sz, info, seen);
 		}
-		if (info->vm_data) {
+		if (info->vm_data && !rz_interrupt_is_breaked(core->intr)) {
 			ut64 sz = vm_data_sz ? vm_data_sz : info->vm_data->size;
 			dart_extract_libraries(core, info->vm_data->vaddr, sz, info, seen);
 		}
 		ht_sp_free(seen);
 	}
 
+	rz_interrupt_break_pop(core->intr);
 	return info;
 }
 
@@ -431,17 +497,43 @@ RZ_API bool rz_core_analysis_recover_dart(RZ_NONNULL RzCore *core, RZ_NULLABLE R
 		return false;
 	}
 
-	if (info->vm_data) {
-		rz_flag_set(core->flags, "dart.vm.data", info->vm_data->vaddr, (ut32)RZ_MIN(info->vm_data->size, (ut64)UT32_MAX));
+	if (core->flags) {
+		rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
+		if (info->vm_data) {
+			rz_flag_set(core->flags, "dart.vm.data", info->vm_data->vaddr,
+				(ut32)RZ_MIN(info->vm_data->size ? info->vm_data->size : 1, (ut64)UT32_MAX));
+		}
+		if (info->isolate_data) {
+			rz_flag_set(core->flags, "dart.isolate.data", info->isolate_data->vaddr,
+				(ut32)RZ_MIN(info->isolate_data->size ? info->isolate_data->size : 1, (ut64)UT32_MAX));
+		}
+		if (info->vm_instr_vaddr != UT64_MAX) {
+			rz_flag_set(core->flags, "dart.vm.instructions", info->vm_instr_vaddr,
+				(ut32)RZ_MIN(info->vm_instr_size ? info->vm_instr_size : 1, (ut64)UT32_MAX));
+		}
+		if (info->isolate_instr_vaddr != UT64_MAX) {
+			rz_flag_set(core->flags, "dart.isolate.instructions", info->isolate_instr_vaddr,
+				(ut32)RZ_MIN(info->isolate_instr_size ? info->isolate_instr_size : 1, (ut64)UT32_MAX));
+		}
+		rz_flag_space_pop(core->flags);
 	}
-	if (info->isolate_data) {
-		rz_flag_set(core->flags, "dart.isolate.data", info->isolate_data->vaddr, (ut32)RZ_MIN(info->isolate_data->size, (ut64)UT32_MAX));
-	}
-	if (info->vm_instr_vaddr != UT64_MAX) {
-		rz_flag_set(core->flags, "dart.vm.instructions", info->vm_instr_vaddr, (ut32)RZ_MIN(info->vm_instr_size ? info->vm_instr_size : 1, (ut64)UT32_MAX));
-	}
-	if (info->isolate_instr_vaddr != UT64_MAX) {
-		rz_flag_set(core->flags, "dart.isolate.instructions", info->isolate_instr_vaddr, (ut32)RZ_MIN(info->isolate_instr_size ? info->isolate_instr_size : 1, (ut64)UT32_MAX));
+	if (core->analysis) {
+		if (info->vm_data) {
+			char *cmt = rz_str_newf("Dart VM snapshot (%s, hash=%s)",
+				dart_snapshot_kind_name(info->vm_data->kind), info->vm_data->version_hash);
+			if (cmt) {
+				rz_core_meta_comment_add(core, cmt, info->vm_data->vaddr);
+				free(cmt);
+			}
+		}
+		if (info->isolate_data) {
+			char *cmt = rz_str_newf("Dart Isolate snapshot (%s, hash=%s)",
+				dart_snapshot_kind_name(info->isolate_data->kind), info->isolate_data->version_hash);
+			if (cmt) {
+				rz_core_meta_comment_add(core, cmt, info->isolate_data->vaddr);
+				free(cmt);
+			}
+		}
 	}
 
 	void **it;
@@ -468,7 +560,7 @@ RZ_API bool rz_core_analysis_recover_dart(RZ_NONNULL RzCore *core, RZ_NULLABLE R
 		pj_end(pj);
 		pj_end(pj);
 	} else if (!state || state->mode == RZ_OUTPUT_MODE_STANDARD) {
-		rz_cons_printf(core->cons, "Dart AOT snapshot (libraries: %zu)\n", rz_pvector_len(info->libraries));
+		rz_cons_printf(core->cons, "Dart AOT snapshot (libraries: %" PFMTSZu ")\n", rz_pvector_len(info->libraries));
 		if (info->build_id) {
 			rz_cons_printf(core->cons, "  build_id: %s\n", info->build_id);
 		}
