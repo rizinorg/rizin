@@ -92,10 +92,41 @@ static bool test_eh_lsda_pe64_msvc(void) {
 	mu_end;
 }
 
+static bool test_eh_lsda_rebased_and_physical_mode(void) {
+	// 1. Rebased ELF64 binary (baddr_shift != 0)
+	const ut64 custom_baddr = 0x100000ULL;
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "bins/elf/demangle-test-cpp", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open demangle-test-cpp");
+	rz_core_bin_load(core, "bins/elf/demangle-test-cpp", custom_baddr);
+
+	RzPVector *handlers = rz_core_analysis_parse_eh_lsda(core);
+	mu_assert_notnull(handlers, "parse_eh_lsda rebased");
+	mu_assert("found ELF64 LSDA handlers when rebased", rz_pvector_len(handlers) >= 3);
+	const RzCoreEhHandler *h0 = rz_pvector_at(handlers, 0);
+	mu_assert("rebased handler_addr shifted by baddr", h0->handler_addr >= custom_baddr);
+	mu_assert("rebased lsda_addr shifted by baddr", h0->lsda_addr >= custom_baddr);
+	rz_pvector_free(handlers);
+
+	// 2. Physical mode (io.va = false)
+	rz_config_set_b(core->config, "io.va", false);
+	handlers = rz_core_analysis_parse_eh_lsda(core);
+	mu_assert_notnull(handlers, "parse_eh_lsda io.va=false");
+	mu_assert("found ELF64 LSDA handlers in io.va=false mode", rz_pvector_len(handlers) >= 3);
+	const RzCoreEhHandler *hp0 = rz_pvector_at(handlers, 0);
+	mu_assert("physical mode handler_addr mapped below custom_baddr", hp0->handler_addr < custom_baddr);
+	rz_pvector_free(handlers);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_eh_lsda_elf64_demangle_cpp);
 	mu_run_test(test_eh_lsda_elf32_class_test);
 	mu_run_test(test_eh_lsda_pe64_msvc);
+	mu_run_test(test_eh_lsda_rebased_and_physical_mode);
 	return tests_passed != tests_run;
 }
 

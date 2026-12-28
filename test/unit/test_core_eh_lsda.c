@@ -340,11 +340,57 @@ static bool test_eh_lsda_msvc_fh4_unreadable_type(void) {
 	mu_end;
 }
 
+static bool test_eh_lsda_msvc_fh4_large_table(void) {
+	// Exercise dynamic FH4 TryBlockMap buffer beyond 512 bytes (80 try blocks * 7 bytes = 562 bytes)
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_core_file_open(core, "malloc://0x2000", RZ_PERM_RW, 0);
+	rz_core_bin_load(core, NULL, 0);
+
+	ut8 img[0x2000];
+	memset(img, 0, sizeof(img));
+
+	// FuncInfo4 at 0x0100: bFlags = 0x10 (TryBlockMap), tryMapRVA = 0x0200
+	size_t p = 0x0100;
+	img[p++] = 0x10;
+	rz_write_le32(img + p, 0x0200);
+
+	// HandlerArray4 at 0x1000: 1 catch-all handler at 0x1800
+	p = 0x1000;
+	img[p++] = 2; // nCatches = 1
+	img[p++] = 0; // hflags = 0 (catch-all)
+	rz_write_le32(img + p, 0x1800);
+
+	// TryBlockMap4 at 0x0200: 80 try blocks (encoded as 2-byte varint: (80 << 2) | 1 = 0x141)
+	const ut32 n_try = 80;
+	p = 0x0200;
+	rz_write_le16(img + p, (ut16)((n_try << 2) | 1));
+	p += 2;
+	for (ut32 t = 0; t < n_try; t++) {
+		img[p++] = 0; // tryLow = 0 (1B)
+		img[p++] = 2; // tryHigh = 1 (1B)
+		img[p++] = 4; // catchHigh = 2 (1B)
+		rz_write_le32(img + p, 0x1000); // hand_rva (4B) -> 7B per entry, 562B total > 512B
+		p += 4;
+	}
+
+	rz_io_write_at(core->io, 0, img, sizeof(img));
+
+	RzPVector *out = rz_pvector_new((RzPVectorFree)rz_core_eh_handler_free);
+	mu_assert_notnull(out, "out");
+	rz_core_eh_parse_msvc_fh4(core, 0x0, 0x0600, 0x0700, 0x0100, out);
+	mu_assert_eq(rz_pvector_len(out), n_try, "all 80 FH4 try blocks parsed without 512-byte truncation");
+	rz_pvector_free(out);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_eh_lsda_itanium_multi_clause);
 	mu_run_test(test_eh_lsda_itanium_edge_cases);
 	mu_run_test(test_eh_lsda_msvc_fh4_synthetic);
 	mu_run_test(test_eh_lsda_msvc_fh4_unreadable_type);
+	mu_run_test(test_eh_lsda_msvc_fh4_large_table);
 	mu_run_test(test_eh_lsda_empty);
 	return tests_passed != tests_run;
 }
