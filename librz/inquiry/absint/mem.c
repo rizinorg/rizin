@@ -398,8 +398,14 @@ static ut32 pure_bit_width_rec(const RzAbsIntInstance *inst, const RzILOpPure *p
 		return 0;
 	}
 	switch (pure->code) {
+	case RZ_IL_OP_BITV:
+		return pure->op.bitv.value ? rz_bv_len(pure->op.bitv.value) : 0;
 	case RZ_IL_OP_CAST:
 		return pure->op.cast.length;
+	case RZ_IL_OP_FCAST_INT:
+		return pure->op.fcast_int.length;
+	case RZ_IL_OP_FCAST_SINT:
+		return pure->op.fcast_sint.length;
 	case RZ_IL_OP_LOAD:
 		return CHAR_BIT;
 	case RZ_IL_OP_LOADW:
@@ -411,14 +417,39 @@ static ut32 pure_bit_width_rec(const RzAbsIntInstance *inst, const RzILOpPure *p
 			return found ? (ut32)bits : 0;
 		}
 		return 0;
+	case RZ_IL_OP_NEG:
+	case RZ_IL_OP_LOGNOT:
+		return pure_bit_width_rec(inst, pure->op.unop.x, depth + 1);
 	case RZ_IL_OP_ADD:
 	case RZ_IL_OP_SUB:
-	case RZ_IL_OP_AND:
-	case RZ_IL_OP_OR:
-	case RZ_IL_OP_XOR:
-		return pure_bit_width_rec(inst, pure->op.binop.x, depth + 1);
-	case RZ_IL_OP_ITE:
-		return pure_bit_width_rec(inst, pure->op.ite.x, depth + 1);
+	case RZ_IL_OP_MUL:
+	case RZ_IL_OP_DIV:
+	case RZ_IL_OP_SDIV:
+	case RZ_IL_OP_MOD:
+	case RZ_IL_OP_SMOD:
+	case RZ_IL_OP_LOGAND:
+	case RZ_IL_OP_LOGOR:
+	case RZ_IL_OP_LOGXOR: {
+		ut32 w = pure_bit_width_rec(inst, pure->op.binop.x, depth + 1);
+		return w ? w : pure_bit_width_rec(inst, pure->op.binop.y, depth + 1);
+	}
+	case RZ_IL_OP_SHIFTL:
+	case RZ_IL_OP_SHIFTR:
+		return pure_bit_width_rec(inst, pure->op.shift.x, depth + 1);
+	case RZ_IL_OP_APPEND: {
+		ut32 hi = pure_bit_width_rec(inst, pure->op.append.high, depth + 1);
+		ut32 lo = pure_bit_width_rec(inst, pure->op.append.low, depth + 1);
+		if (!hi || !lo || UT32_ADD_OVFCHK(hi, lo)) {
+			return 0;
+		}
+		return hi + lo;
+	}
+	case RZ_IL_OP_ITE: {
+		ut32 w = pure_bit_width_rec(inst, pure->op.ite.x, depth + 1);
+		return w ? w : pure_bit_width_rec(inst, pure->op.ite.y, depth + 1);
+	}
+	case RZ_IL_OP_LET:
+		return pure_bit_width_rec(inst, pure->op.let.body, depth + 1);
 	default:
 		return 0;
 	}

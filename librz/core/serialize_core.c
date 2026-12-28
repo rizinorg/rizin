@@ -35,6 +35,12 @@ static const char *config_exclude_save[] = {
 	"inquiry.comment", // experimental
 	"inquiry.trace", // experimental
 	"inquiry.threads", // experimental
+	"inquiry.mem.ro", // experimental
+	"inquiry.mem.ro_include", // experimental
+	"inquiry.mem.ro_bin", // experimental
+	"inquiry.mem.ro_exclude", // experimental
+	"inquiry.mem.tracked", // experimental
+	"inquiry.mem.stack_base", // experimental
 	NULL
 };
 
@@ -65,6 +71,12 @@ static const char *config_exclude_load[] = {
 	"inquiry.comment", // experimental
 	"inquiry.trace", // experimental
 	"inquiry.threads", // experimental
+	"inquiry.mem.ro", // experimental
+	"inquiry.mem.ro_include", // experimental
+	"inquiry.mem.ro_bin", // experimental
+	"inquiry.mem.ro_exclude", // experimental
+	"inquiry.mem.tracked", // experimental
+	"inquiry.mem.stack_base", // experimental
 	NULL
 };
 

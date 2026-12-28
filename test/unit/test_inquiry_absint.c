@@ -2021,6 +2021,52 @@ bool test_absint_mem_ro_disjoint_and_slice_edge_cases(void) {
 	mu_assert_eq(rz_vector_len(&res->xrefs), 0, "masked high-bit stack produces no synthetic stack xrefs");
 	rz_absint_result_free(hi_interp->inst, res);
 	interp_free(hi_interp);
+
+	// 5. Storing top expressions built from unary, bitwise, arithmetic, shift, append, let,
+	//    ite fallback, and float-cast ops must infer exact bit width and preserve disjoint slots.
+	RzILOpPure *top_exprs[] = {
+		NEG(VARG("x0")),
+		LOGNOT(VARG("x0")),
+		LOGAND(VARG("x0"), U64(0xff)),
+		LOGOR(VARG("x0"), U64(1)),
+		LOGXOR(VARG("x0"), U64(1)),
+		MUL(VARG("x0"), U64(3)),
+		SHIFTL0(VARG("x0"), U8(4)),
+		SHIFTR0(VARG("x0"), U8(4)),
+		APPEND(CAST(32, IL_FALSE, VARG("x0")), CAST(32, IL_FALSE, VARG("x0"))),
+		LET("t", VARG("x0"), ADD(VARLP("t"), U64(1))),
+		ITE(IS_ZERO(VARG("x0")), LET("u", VARG("x0"), VARLP("u")), U64(7)),
+		F2INT(64, RZ_FLOAT_RMODE_RNE, FLOATV64(VARG("x0"))),
+		F2SINT(64, RZ_FLOAT_RMODE_RNE, FLOATV64(VARG("x0"))),
+	};
+	RzAbsIntMemPolicy w_pol = {
+		.ro_mem = { .kind = RZ_ABSINT_MEM_RO_NONE },
+		.tracked = true,
+		.stack_base = 0
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(top_exprs); i++) {
+		RzILOpEffect *eff = SEQ3(
+			STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_B), U64(TEST_ABSINT_VAL_A)),
+			STOREW(U64(TEST_ABSINT_WRITABLE_SLOT_A), top_exprs[i]),
+			SETG("x1", LOADW(64, U64(TEST_ABSINT_WRITABLE_SLOT_B))));
+		TestInterp *w_interp = interp_new_with_policy("arm", TEST_ABSINT_BITS_64, 0, "hex://1f2003d5", &w_pol, NULL);
+		mu_assert_notnull(w_interp, "init width interp");
+		RzILCacheInsnPkt pkt = { .effect = eff, .insn_pkt_size = 4 };
+		RzILCacheBlock blk = { .il_ops = rz_pvector_new(NULL), .size = 4, .addr = 0 };
+		rz_pvector_push(blk.il_ops, &pkt);
+		w_interp->handmade = &blk;
+		RzAbsIntResult *w_res = NULL;
+		mu_assert_eq(rz_absint_run(w_interp->inst, 0, RZ_ABSINT_RESULT_DIMEN_BASE, &w_res), RZ_ABSINT_RESULT_OK, "width run ok");
+		RzAbsIntBlock *entry_b = rz_interval_tree_at(&w_res->blocks, 0);
+		RzAbsIntBlock *next_b = entry_b ? rz_interval_tree_at(&w_res->blocks, block_end(entry_b)) : NULL;
+		mu_assert_notnull(next_b, "width next block");
+		const RzAbsIntVal *x1_val = ht_up_find(next_b->entry_state->globals, rz_il_var_name_hash("x1"), NULL);
+		mu_assert_true(absint_val_is_u64(w_interp->inst, x1_val, TEST_ABSINT_VAL_A), "disjoint slot preserved across top store");
+		rz_absint_result_free(w_interp->inst, w_res);
+		rz_pvector_free(blk.il_ops);
+		rz_il_op_effect_free(eff);
+		interp_free(w_interp);
+	}
 	mu_end;
 }
 
