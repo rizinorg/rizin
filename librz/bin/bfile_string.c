@@ -362,25 +362,53 @@ static bool create_string_search_thread(RzThreadPool *pool, RzThreadQueue /*<Sea
 	return true;
 }
 
-#define CFSTRING_FLAG_CONST_MASK 0x07c0
-#define CFSTRING_FLAG_IS_UNICODE 0x0010
-#define CFSTRING_MAX_INLINE_LEN  4096
+#define CFSTRING_FLAG_CONST_MASK  0x07c0
+#define CFSTRING_FLAG_IS_UNICODE  0x0010
+#define CFSTRING_MAX_INLINE_LEN   4096
+#define CFSTRING_MAX_SECTION_SIZE RZ_BIN_STRING_SEARCH_MAX_REGION_SIZE
+
+/**
+ * \brief Translate an unshifted virtual address from a \c __cfstring entry to a buffer offset.
+ *
+ * Unlike \c rz_bin_object_v2p(), which matches shifted virtual addresses against
+ * \c rz_bin_object_addr_with_base(), \c __cfstring entries store link-time file virtual
+ * addresses that correspond directly to unshifted \c map->vaddr values regardless of
+ * \c o->baddr_shift.
+ */
+static ut64 cfstring_vaddr_to_buf_off(RZ_NONNULL const RzBinObject *o, ut64 vaddr) {
+	if (!o->maps) {
+		return UT64_MAX;
+	}
+	void **iter;
+	rz_pvector_foreach_prev(o->maps, iter) {
+		const RzBinMap *map = *iter;
+		if (vaddr >= map->vaddr && vaddr - map->vaddr < map->vsize) {
+			ut64 delta = vaddr - map->vaddr;
+			if (delta >= map->psize) {
+				return UT64_MAX;
+			}
+			ut64 paddr = map->paddr + delta;
+			return paddr >= o->opts.loadaddr ? paddr - o->opts.loadaddr : UT64_MAX;
+		}
+	}
+	return UT64_MAX;
+}
 
 /**
  * \brief Create a \c cstr.-prefixed \p RzBinString for a CFString entry and record it.
  *
- * \param o          The \p RzBinObject used to translate \p vaddr to a physical offset.
  * \param strings_db Hash table mapping virtual addresses to discovered \p RzBinString items.
  * \param results    Output vector receiving ownership of the allocated \p RzBinString.
  * \param text       Decoded string text without the \c cstr. prefix.
  * \param type       String encoding.
  * \param length     String length in code units.
  * \param size       String size in bytes.
+ * \param paddr      Buffer-relative physical offset of the CFString entry.
  * \param vaddr      Virtual address of the CFString entry.
  * \return true on success, false on allocation failure.
  */
-static bool cfstring_add(RzBinObject *o, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results,
-	const char *text, RzStrEnc type, ut32 length, ut32 size, ut64 vaddr) {
+static bool cfstring_add(HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results,
+	const char *text, RzStrEnc type, ut32 length, ut32 size, ut64 paddr, ut64 vaddr) {
 	RzBinString *bs = RZ_NEW0(RzBinString);
 	if (!bs) {
 		RZ_LOG_ERROR("bin_file_strings: cannot allocate RzBinString\n");
@@ -395,7 +423,7 @@ static bool cfstring_add(RzBinObject *o, HtUP *strings_db, RzPVector /*<RzBinStr
 	bs->length = length;
 	bs->size = size;
 	bs->vaddr = vaddr;
-	bs->paddr = rz_bin_object_v2p(o, vaddr);
+	bs->paddr = paddr;
 	rz_pvector_push(results, bs);
 	ht_up_insert(strings_db, bs->vaddr, bs);
 	return true;
@@ -409,17 +437,28 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 	const bool be = o->info && o->info->big_endian;
 	const ut64 cfstr_size = (bits == 64) ? 32 : 16;
 	const ut64 word_size = (bits == 64) ? 8 : 4;
-	if (section->size < cfstr_size) {
+	const ut64 loadaddr = o->opts.loadaddr;
+	const ut64 buf_size = rz_buf_size(bf->buf);
+	if (buf_size == UT64_MAX || section->size < cfstr_size || section->paddr < loadaddr) {
+		return;
+	}
+	const ut64 sec_buf_off = section->paddr - loadaddr;
+	if (sec_buf_off >= buf_size || sec_buf_off >= (ut64)bf->size) {
+		return;
+	}
+	const ut64 max_avail = RZ_MIN(buf_size - sec_buf_off, (ut64)bf->size - sec_buf_off);
+	const ut64 read_size = RZ_MIN(RZ_MIN(section->size, max_avail), (ut64)CFSTRING_MAX_SECTION_SIZE);
+	if (read_size < cfstr_size) {
 		return;
 	}
 
-	ut8 *sbuf = calloc(section->size, 1);
+	ut8 *sbuf = calloc((size_t)read_size, 1);
 	if (!sbuf) {
 		RZ_LOG_ERROR("bin_file_strings: cannot allocate RzBinString.\n");
 		return;
 	}
 
-	st64 nread = rz_buf_read_at(bf->buf, section->paddr, sbuf, section->size);
+	st64 nread = rz_buf_read_at(bf->buf, sec_buf_off, sbuf, (size_t)read_size);
 	if (nread < (st64)cfstr_size) {
 		free(sbuf);
 		return;
@@ -427,6 +466,7 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 	const ut64 avail = (ut64)nread;
 	for (ut64 i = 0; i <= avail - cfstr_size; i += cfstr_size) {
 		const ut8 *entry = sbuf + i;
+		const ut64 cfstr_paddr = sec_buf_off + i;
 		const ut64 cfstr_vaddr = section->vaddr + i;
 		const ut64 flags = (bits == 64) ? rz_read_ble64(entry + word_size, be) : rz_read_ble32(entry + word_size, be);
 		const ut64 cstr_vaddr = (bits == 64) ? rz_read_ble64(entry + word_size * 2, be) : rz_read_ble32(entry + word_size * 2, be);
@@ -450,13 +490,13 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 			if ((flags & CFSTRING_FLAG_CONST_MASK) != CFSTRING_FLAG_CONST_MASK || !str_len || str_len < min_length || str_len > CFSTRING_MAX_INLINE_LEN) {
 				continue;
 			}
-			const ut64 cstr_paddr = rz_bin_object_v2p(o, cstr_vaddr);
-			if (cstr_paddr == UT64_MAX || cstr_paddr >= bf->size) {
+			const ut64 cstr_paddr = cfstring_vaddr_to_buf_off(o, cstr_vaddr);
+			if (cstr_paddr == UT64_MAX || cstr_paddr >= buf_size || cstr_paddr >= (ut64)bf->size) {
 				continue;
 			}
 			const bool is_utf16 = (flags & CFSTRING_FLAG_IS_UNICODE) != 0;
 			const ut64 byte_len = is_utf16 ? str_len * 2 : str_len;
-			if (byte_len > bf->size - cstr_paddr) {
+			if (byte_len > buf_size - cstr_paddr || byte_len > (ut64)bf->size - cstr_paddr) {
 				continue;
 			}
 			ut8 *raw = malloc(byte_len);
@@ -481,7 +521,7 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 			str_length = (ut32)str_len;
 			str_size = (ut32)byte_len;
 		}
-		bool added = cfstring_add(o, strings_db, results, text, enc, str_length, str_size, cfstr_vaddr);
+		bool added = cfstring_add(strings_db, results, text, enc, str_length, str_size, cfstr_paddr, cfstr_vaddr);
 		free(decoded);
 		if (!added) {
 			break;

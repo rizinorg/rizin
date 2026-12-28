@@ -266,11 +266,54 @@ bool test_cfstring_short_read(void) {
 	mu_end;
 }
 
+bool test_cfstring_baddr_shift_and_size_clamp(void) {
+	CfstrCtx ctx = { 0 };
+	const size_t file_size = 0x200;
+
+	memcpy(ctx.data + 0x040, "Shifted8", 8);
+	const ut8 utf16le[] = { 'S', 0, 'h', 0, 'i', 0, 'f', 0, 't', 0 };
+	memcpy(ctx.data + 0x060, utf16le, sizeof(utf16le));
+
+	const ut64 tbl = 0x100;
+	write_cfstr_entry(ctx.data + tbl, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x040, 8);
+	write_cfstr_entry(ctx.data + tbl + 32, 64, false, TEST_CFSTR_UTF16, TEST_VADDR_BASE + 0x060, 5);
+
+	cfstr_ctx_init(&ctx, file_size, (int)file_size, true, 64, false);
+	ctx.obj.baddr_shift = 0x10000000;
+	add_map(&ctx.obj, 0, file_size, TEST_VADDR_BASE, file_size);
+	add_section(&ctx.obj, "__TEXT.__cstring", 0x000, 0x10, true);
+	// Intentionally oversized section->size to verify allocation clamping against remaining buffer
+	add_section(&ctx.obj, "__DATA.__cfstring", tbl, 0x7fffffff, false);
+
+	RzBinStringSearchOpt opt;
+	rz_bin_string_search_opt_init(&opt);
+	opt.max_threads = 1;
+	opt.min_length = 4;
+	opt.max_region_size = 0;
+	RzPVector *strings = rz_bin_file_strings(&ctx.bf, &opt);
+	mu_assert_notnull(strings, "strings vector with baddr_shift");
+
+	const RzBinString *s_u8 = find_string_at(strings, TEST_VADDR_BASE + tbl);
+	mu_assert_notnull(s_u8, "shifted inline UTF-8 entry");
+	mu_assert_streq(s_u8->string, "cstr.Shifted8", "shifted inline UTF-8 text");
+	mu_assert_eq(s_u8->paddr, tbl, "shifted inline UTF-8 paddr");
+
+	const RzBinString *s_u16 = find_string_at(strings, TEST_VADDR_BASE + tbl + 32);
+	mu_assert_notnull(s_u16, "shifted inline UTF-16LE entry");
+	mu_assert_streq(s_u16->string, "cstr.Shift", "shifted inline UTF-16LE text");
+	mu_assert_eq(s_u16->paddr, tbl + 32, "shifted inline UTF-16LE paddr");
+
+	rz_pvector_free(strings);
+	cfstr_ctx_fini(&ctx);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_cfstring_le64_and_guards);
 	mu_run_test(test_cfstring_be64_utf16);
 	mu_run_test(test_cfstring_no_info_default_32le);
 	mu_run_test(test_cfstring_short_read);
+	mu_run_test(test_cfstring_baddr_shift_and_size_clamp);
 	return tests_passed != tests_run;
 }
 
