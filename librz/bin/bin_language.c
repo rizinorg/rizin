@@ -75,54 +75,134 @@ static inline bool check_zig(RzBinSymbol *sym) {
 		strstr(sym->name, "debug.FullPanic(");
 }
 
+#define ZIG_RODATA_CHUNK_SZ     (64U * 1024U)
+#define ZIG_RODATA_MAX_SEC_SCAN (4U * 1024U * 1024U)
+#define ZIG_RODATA_MAX_TOTAL    (16U * 1024U * 1024U)
+
 static bool check_zig_stripped_rodata(RzBinFile *binfile, RzBinObject *o) {
 	if (!binfile || !binfile->buf || !o || !o->sections) {
 		return false;
 	}
-	static const char *const markers[] = {
-		"reached unreachable code",
-		"index out of bounds",
+	ut64 buf_sz = rz_buf_size(binfile->buf);
+	if (buf_sz < 16 || buf_sz == UT64_MAX) {
+		return false;
+	}
+	static const char *const strong_markers[] = {
 		"cast causes pointer to be null",
 		"attempt to unwrap error",
 		"switch on corrupt value",
-		"incorrect alignment",
 		"memcpy arguments alias",
+		"attempt to use null value",
+		"integer cast truncated bits",
+		"exact division produced remainder",
+		"sentinel mismatch: expected ",
+		"@memcpy arguments have non-equal lengths",
+		"inactive union field",
+	};
+	static const char *const weak_markers[] = {
+		"reached unreachable code",
+		"index out of bounds",
+		"incorrect alignment",
 		"integer overflow",
 	};
-	ut32 matched_mask = 0;
-	ut32 hits = 0;
+	size_t max_mlen = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(strong_markers); i++) {
+		size_t l = strlen(strong_markers[i]);
+		if (l > max_mlen) {
+			max_mlen = l;
+		}
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(weak_markers); i++) {
+		size_t l = strlen(weak_markers[i]);
+		if (l > max_mlen) {
+			max_mlen = l;
+		}
+	}
+	size_t overlap = max_mlen > 1 ? max_mlen - 1 : 0;
+	ut8 *chunk = malloc(ZIG_RODATA_CHUNK_SZ + overlap);
+	if (!chunk) {
+		return false;
+	}
+
+	const ut64 loadaddr = o->opts.loadaddr;
+	ut64 total_scanned = 0;
+	ut32 strong_mask = 0;
+	ut32 weak_mask = 0;
+	ut32 strong_hits = 0;
+	ut32 weak_hits = 0;
+	bool found = false;
 	void **iter;
 	rz_pvector_foreach (o->sections, iter) {
+		if (total_scanned >= ZIG_RODATA_MAX_TOTAL || found) {
+			break;
+		}
 		RzBinSection *sec = *iter;
-		if (!sec || !sec->name || sec->size == 0 || sec->size > 4 * 1024 * 1024) {
+		if (!sec || sec->is_segment || !sec->name || sec->size == 0 ||
+			sec->paddr == UT64_MAX || (sec->perm & RZ_PERM_X) || !(sec->perm & RZ_PERM_R)) {
 			continue;
 		}
 		if (!strstr(sec->name, "rodata") && !strstr(sec->name, "rdata") &&
 			!strstr(sec->name, "__cstring") && !strstr(sec->name, "__const")) {
 			continue;
 		}
-		ut8 *buf = malloc(sec->size);
-		if (!buf) {
+		if (sec->paddr < loadaddr) {
 			continue;
 		}
-		st64 rd = rz_buf_read_at(binfile->buf, sec->paddr, buf, sec->size);
-		if (rd > 16) {
-			for (size_t i = 0; i < RZ_ARRAY_SIZE(markers); i++) {
-				if (matched_mask & (1U << i)) {
+		ut64 buf_off = sec->paddr - loadaddr;
+		if (buf_off >= buf_sz) {
+			continue;
+		}
+		ut64 avail = buf_sz - buf_off;
+		ut64 sec_cap = RZ_MIN(sec->size, (ut64)ZIG_RODATA_MAX_SEC_SCAN);
+		ut64 to_scan = RZ_MIN(RZ_MIN(sec_cap, avail), ZIG_RODATA_MAX_TOTAL - total_scanned);
+		if (to_scan < 16) {
+			continue;
+		}
+
+		ut64 scanned = 0;
+		size_t carry = 0;
+		while (scanned < to_scan) {
+			if (UT64_ADD_OVFCHK(buf_off, scanned)) {
+				break;
+			}
+			size_t want = (size_t)RZ_MIN((ut64)ZIG_RODATA_CHUNK_SZ, to_scan - scanned);
+			st64 got = rz_buf_read_at(binfile->buf, buf_off + scanned, chunk + carry, want);
+			if (got <= 0) {
+				break;
+			}
+			size_t total = carry + (size_t)got;
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(strong_markers); i++) {
+				if (strong_mask & (1U << i)) {
 					continue;
 				}
-				if (rz_mem_mem(buf, (size_t)rd, (const ut8 *)markers[i], strlen(markers[i]))) {
-					matched_mask |= (1U << i);
-					hits++;
+				if (rz_mem_mem(chunk, total, (const ut8 *)strong_markers[i], strlen(strong_markers[i]))) {
+					strong_mask |= (1U << i);
+					strong_hits++;
 				}
 			}
-		}
-		free(buf);
-		if (hits >= 3) {
-			return true;
+			for (size_t i = 0; i < RZ_ARRAY_SIZE(weak_markers); i++) {
+				if (weak_mask & (1U << i)) {
+					continue;
+				}
+				if (rz_mem_mem(chunk, total, (const ut8 *)weak_markers[i], strlen(weak_markers[i]))) {
+					weak_mask |= (1U << i);
+					weak_hits++;
+				}
+			}
+			scanned += (ut64)got;
+			total_scanned += (ut64)got;
+			if (strong_hits >= 2 || (strong_hits >= 1 && strong_hits + weak_hits >= 3)) {
+				found = true;
+				break;
+			}
+			if (scanned < to_scan && overlap > 0) {
+				carry = RZ_MIN(total, overlap);
+				memmove(chunk, chunk + total - carry, carry);
+			}
 		}
 	}
-	return hits >= 3;
+	free(chunk);
+	return found;
 }
 
 /**
@@ -266,7 +346,9 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 		info->lang = "c++";
 		return language_apply_blocks_mask(RZ_BIN_LANGUAGE_CXX, is_blocks);
 	}
-	if (check_zig_stripped_rodata(binfile, o)) {
+	if ((is_elf || is_pe || is_macho) && !is_dyldc && !is_xnu_kernelcache &&
+		(!info->lang || RZ_STR_EQ(info->lang, "c")) &&
+		check_zig_stripped_rodata(binfile, o)) {
 		info->lang = "zig";
 		return RZ_BIN_LANGUAGE_ZIG;
 	}

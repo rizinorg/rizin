@@ -11,6 +11,7 @@
 #include "core_private.h"
 
 #define ZIG_MAX_SECTION_SCAN   (8 * 1024 * 1024)
+#define ZIG_MAX_TOTAL_SCAN     (32 * 1024 * 1024)
 #define ZIG_MAX_SLICE_LEN      256U
 #define ZIG_MAX_STRINGS_TOTAL  4096U
 #define ZIG_MAX_FUNC_SCAN_SIZE (256 * 1024)
@@ -74,52 +75,106 @@ static bool zig_is_valid_utf8_printable(const ut8 *bytes, size_t len) {
 	return has_printable;
 }
 
-static bool zig_addr_in_rodata(const RzPVector /*<RzBinSection *>*/ *sections, ut64 addr, ut64 len) {
+static ut64 zig_file_va_to_paddr(RzBinObject *obj, ut64 file_va) {
+	if (!obj || file_va == UT64_MAX) {
+		return UT64_MAX;
+	}
+	const RzPVector *secs = rz_bin_object_get_sections_all(obj);
+	if (!secs) {
+		return UT64_MAX;
+	}
+	void **it;
+	rz_pvector_foreach (secs, it) {
+		const RzBinSection *sec = *it;
+		if (!sec || sec->is_segment || sec->paddr == UT64_MAX || sec->vaddr == UT64_MAX || !sec->size) {
+			continue;
+		}
+		if (file_va >= sec->vaddr && file_va - sec->vaddr < sec->size) {
+			ut64 delta = file_va - sec->vaddr;
+			return UT64_ADD_OVFCHK(sec->paddr, delta) ? UT64_MAX : sec->paddr + delta;
+		}
+	}
+	return UT64_MAX;
+}
+
+static ut64 zig_resolve_addr(RzBinObject *obj, ut64 paddr, ut64 vaddr, bool use_va) {
+	if (use_va) {
+		if (vaddr == UT64_MAX || vaddr == 0) {
+			return UT64_MAX;
+		}
+		if (obj->info && !obj->info->has_va) {
+			return paddr;
+		}
+		return rz_bin_object_addr_with_base(obj, vaddr);
+	}
+	if (paddr != UT64_MAX) {
+		return paddr;
+	}
+	if (vaddr != UT64_MAX && vaddr != 0) {
+		return zig_file_va_to_paddr(obj, vaddr);
+	}
+	return UT64_MAX;
+}
+
+static bool zig_addr_in_rodata(RzBinObject *obj, const RzPVector /*<RzBinSection *>*/ *sections,
+	ut64 addr, ut64 len, bool use_va) {
 	if (!sections || addr == 0 || addr == UT64_MAX || len == 0) {
 		return false;
 	}
 	void **sit;
 	rz_pvector_foreach (sections, sit) {
 		const RzBinSection *sec = *sit;
-		if (!sec || sec->is_segment || (sec->perm & RZ_PERM_X) || sec->vsize == 0) {
+		if (!sec || sec->is_segment || (sec->perm & RZ_PERM_X)) {
 			continue;
 		}
-		if (addr >= sec->vaddr && len <= sec->vsize && addr - sec->vaddr <= sec->vsize - len) {
+		ut64 sec_addr = zig_resolve_addr(obj, sec->paddr, sec->vaddr, use_va);
+		ut64 sec_sz = use_va ? sec->vsize : sec->size;
+		if (sec_addr == UT64_MAX || sec_sz == 0) {
+			continue;
+		}
+		if (addr >= sec_addr && len <= sec_sz && addr - sec_addr <= sec_sz - len) {
 			return true;
 		}
 	}
 	return false;
 }
 
-static void zig_collect_symbols(RzCore *core, RzBinObject *obj, RzCoreZigInfo *info, HtUP *seen_panics) {
+static void zig_collect_symbols(RzCore *core, RzBinObject *obj, bool use_va, RzCoreZigInfo *info, HtUP *seen_panics) {
 	const RzPVector *syms = rz_bin_object_get_symbols(obj);
 	if (!syms) {
 		return;
 	}
 	void **it;
 	rz_pvector_foreach (syms, it) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		const RzBinSymbol *sym = *it;
-		if (!sym || RZ_STR_ISEMPTY(sym->name) || sym->vaddr == UT64_MAX || sym->vaddr == 0) {
+		if (!sym || RZ_STR_ISEMPTY(sym->name)) {
+			continue;
+		}
+		ut64 sym_addr = zig_resolve_addr(obj, sym->paddr, sym->vaddr, use_va);
+		if (sym_addr == UT64_MAX) {
 			continue;
 		}
 		if (!strcmp(sym->name, "main.main") || !strcmp(sym->name, "root.main")) {
-			info->zig_main = sym->vaddr;
+			info->zig_main = sym_addr;
 		} else if (!strcmp(sym->name, "start.posixCallMainAndExit") ||
 			!strcmp(sym->name, "start.callMain") ||
 			(info->zig_start == UT64_MAX && !strcmp(sym->name, "start._start"))) {
-			info->zig_start = sym->vaddr;
+			info->zig_start = sym_addr;
 		} else if (strstr(sym->name, "FullPanic(") ||
 			strstr(sym->name, "builtin.default_panic") ||
 			strstr(sym->name, "debug.panicImpl")) {
 			bool found = false;
-			ht_up_find(seen_panics, sym->vaddr, &found);
+			ht_up_find(seen_panics, sym_addr, &found);
 			if (!found) {
 				RzCoreZigPanic *zp = RZ_NEW0(RzCoreZigPanic);
 				if (zp) {
-					zp->vaddr = sym->vaddr;
+					zp->vaddr = sym_addr;
 					zp->name = rz_str_dup(sym->name);
 					if (zp->name && rz_pvector_push(info->panics, zp)) {
-						ht_up_insert(seen_panics, sym->vaddr, (void *)1);
+						ht_up_insert(seen_panics, sym_addr, (void *)1);
 					} else {
 						zig_panic_free(zp);
 					}
@@ -127,10 +182,10 @@ static void zig_collect_symbols(RzCore *core, RzBinObject *obj, RzCoreZigInfo *i
 			}
 		}
 	}
-	(void)core;
 }
 
-static void zig_collect_error_names(RzCore *core, const RzPVector /*<RzBinSection *>*/ *sections, RzCoreZigInfo *info) {
+static void zig_collect_error_names(RzCore *core, RzBinObject *obj,
+	const RzPVector /*<RzBinSection *>*/ *sections, bool use_va, RzCoreZigInfo *info) {
 	static const char *const known_errors[] = {
 		"OutOfMemory",
 		"FileNotFound",
@@ -157,28 +212,42 @@ static void zig_collect_error_names(RzCore *core, const RzPVector /*<RzBinSectio
 		return;
 	}
 	ut32 seen_mask = 0;
+	size_t total_scanned = 0;
 	void **sit;
 	rz_pvector_foreach (sections, sit) {
+		if (total_scanned >= ZIG_MAX_TOTAL_SCAN || rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		const RzBinSection *sec = *sit;
-		if (!sec || sec->is_segment || (sec->perm & RZ_PERM_X) || !sec->name ||
-			sec->vsize == 0 || sec->vsize > ZIG_MAX_SECTION_SCAN) {
+		if (!sec || sec->is_segment || (sec->perm & RZ_PERM_X) || !sec->name) {
+			continue;
+		}
+		ut64 sec_addr = zig_resolve_addr(obj, sec->paddr, sec->vaddr, use_va);
+		ut64 sec_sz = use_va ? sec->vsize : sec->size;
+		if (sec_addr == UT64_MAX || sec_sz == 0 || sec_sz > ZIG_MAX_SECTION_SCAN) {
 			continue;
 		}
 		if (!strstr(sec->name, "rodata") && !strstr(sec->name, "rdata") &&
 			!strstr(sec->name, "__cstring") && !strstr(sec->name, "__const")) {
 			continue;
 		}
-		ut8 *buf = calloc(1, (size_t)sec->vsize);
+		size_t remaining = ZIG_MAX_TOTAL_SCAN - total_scanned;
+		size_t scan_sz = (size_t)RZ_MIN(sec_sz, (ut64)remaining);
+		ut8 *buf = calloc(1, scan_sz);
 		if (!buf) {
 			continue;
 		}
-		if (rz_io_read_at_mapped(core->io, sec->vaddr, buf, (int)sec->vsize)) {
+		total_scanned += scan_sz;
+		if (rz_io_read_at_mapped(core->io, sec_addr, buf, scan_sz)) {
 			for (size_t i = 0; i < RZ_ARRAY_SIZE(known_errors); i++) {
+				if (rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
 				if (seen_mask & (1U << i)) {
 					continue;
 				}
 				size_t elen = strlen(known_errors[i]);
-				if (rz_mem_mem(buf, (size_t)sec->vsize, (const ut8 *)known_errors[i], elen)) {
+				if (rz_mem_mem(buf, scan_sz, (const ut8 *)known_errors[i], elen)) {
 					char *dup = rz_str_dup(known_errors[i]);
 					if (dup && rz_pvector_push(info->error_names, dup)) {
 						seen_mask |= (1U << i);
@@ -192,16 +261,17 @@ static void zig_collect_error_names(RzCore *core, const RzPVector /*<RzBinSectio
 	}
 }
 
-static void zig_scan_code_slices(RzCore *core, ut64 start, ut64 size, const RzPVector /*<RzBinSection *>*/ *sections,
-	RzCoreZigInfo *info, HtUP *seen_strs) {
-	if (!core || !core->analysis || size == 0 || size > ZIG_MAX_FUNC_SCAN_SIZE) {
+static void zig_scan_code_slices(RzCore *core, RzBinObject *obj, ut64 start, ut64 size,
+	const RzPVector /*<RzBinSection *>*/ *sections, bool use_va, RzCoreZigInfo *info, HtUP *seen_strs) {
+	if (!core || !core->analysis || size == 0 || size > ZIG_MAX_FUNC_SCAN_SIZE ||
+		rz_interrupt_is_breaked(core->intr)) {
 		return;
 	}
 	ut8 *buf = calloc(1, (size_t)size);
 	if (!buf) {
 		return;
 	}
-	if (!rz_io_read_at_mapped(core->io, start, buf, (int)size)) {
+	if (!rz_io_read_at_mapped(core->io, start, buf, (size_t)size)) {
 		free(buf);
 		return;
 	}
@@ -209,26 +279,30 @@ static void zig_scan_code_slices(RzCore *core, ut64 start, ut64 size, const RzPV
 	ut64 last_ptr = UT64_MAX;
 	ut64 last_ptr_pc = UT64_MAX;
 	ut64 off = 0;
-	while (off < size && rz_pvector_len(info->strings) < ZIG_MAX_STRINGS_TOTAL) {
+	while (off < size && rz_pvector_len(info->strings) < ZIG_MAX_STRINGS_TOTAL &&
+		!rz_interrupt_is_breaked(core->intr)) {
+		if (UT64_ADD_OVFCHK(start, off)) {
+			break;
+		}
+		ut64 pc = start + off;
 		RzAnalysisOp aop = { 0 };
-		int sz = rz_analysis_op(core->analysis, &aop, start + off, buf + off, (int)(size - off),
+		int sz = rz_analysis_op(core->analysis, &aop, pc, buf + off, size - off,
 			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
 		if (sz <= 0) {
 			rz_analysis_op_fini(&aop);
 			off++;
 			continue;
 		}
-		ut64 pc = start + off;
 		if (aop.type == RZ_ANALYSIS_OP_TYPE_LEA && aop.ptr != UT64_MAX &&
-			zig_addr_in_rodata(sections, aop.ptr, 2)) {
+			zig_addr_in_rodata(obj, sections, aop.ptr, 2, use_va)) {
 			last_ptr = aop.ptr;
 			last_ptr_pc = pc;
 		} else if (aop.type == RZ_ANALYSIS_OP_TYPE_MOV && aop.val >= 2 && aop.val <= ZIG_MAX_SLICE_LEN &&
 			last_ptr != UT64_MAX && pc >= last_ptr_pc && pc - last_ptr_pc <= 24) {
 			ut64 slen = aop.val;
-			if (zig_addr_in_rodata(sections, last_ptr, slen)) {
+			if (zig_addr_in_rodata(obj, sections, last_ptr, slen, use_va)) {
 				ut8 sbuf[ZIG_MAX_SLICE_LEN + 1] = { 0 };
-				if (rz_io_read_at_mapped(core->io, last_ptr, sbuf, (int)slen) &&
+				if (rz_io_read_at_mapped(core->io, last_ptr, sbuf, (size_t)slen) &&
 					zig_is_valid_utf8_printable(sbuf, (size_t)slen)) {
 					ut64 key = (last_ptr << 8) ^ slen;
 					bool found = false;
@@ -268,7 +342,7 @@ static void zig_scan_code_slices(RzCore *core, ut64 start, ut64 size, const RzPV
 RZ_API RZ_OWN RzCoreZigInfo *rz_core_zig_parse(RZ_NONNULL RzCore *core) {
 	rz_return_val_if_fail(core, NULL);
 	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
-	if (!obj) {
+	if (!obj || !core->io) {
 		return NULL;
 	}
 	RzCoreZigInfo *info = RZ_NEW0(RzCoreZigInfo);
@@ -295,31 +369,41 @@ RZ_API RZ_OWN RzCoreZigInfo *rz_core_zig_parse(RZ_NONNULL RzCore *core) {
 		return NULL;
 	}
 
-	zig_collect_symbols(core, obj, info, seen_panics);
-	zig_collect_error_names(core, sections, info);
+	const bool use_va = core->io->va;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 
-	// Scan analyzed functions (or main.main / start if present) for []const u8 slice pairs
-	RzList *fcns = core->analysis ? rz_analysis_function_list(core->analysis) : NULL;
-	if (fcns && !rz_list_empty(fcns)) {
-		RzListIter *it;
-		RzAnalysisFunction *fcn;
-		rz_list_foreach (fcns, it, fcn) {
-			if (!fcn || rz_pvector_len(info->strings) >= ZIG_MAX_STRINGS_TOTAL) {
-				break;
-			}
-			void **bit;
-			rz_pvector_foreach (fcn->bbs, bit) {
-				if (rz_pvector_len(info->strings) >= ZIG_MAX_STRINGS_TOTAL) {
-					break;
-				}
-				const RzAnalysisBlock *bb = *bit;
-				zig_scan_code_slices(core, bb->addr, bb->size, sections, info, seen_strs);
-			}
-		}
-	} else if (info->zig_main != UT64_MAX) {
-		zig_scan_code_slices(core, info->zig_main, 4096, sections, info, seen_strs);
+	zig_collect_symbols(core, obj, use_va, info, seen_panics);
+	if (!rz_interrupt_is_breaked(core->intr)) {
+		zig_collect_error_names(core, obj, sections, use_va, info);
 	}
 
+	// Scan analyzed functions (or main.main / start if present) for []const u8 slice pairs
+	if (!rz_interrupt_is_breaked(core->intr)) {
+		RzList *fcns = core->analysis ? rz_analysis_function_list(core->analysis) : NULL;
+		if (fcns && !rz_list_empty(fcns)) {
+			RzListIter *it;
+			RzAnalysisFunction *fcn;
+			rz_list_foreach (fcns, it, fcn) {
+				if (!fcn || rz_pvector_len(info->strings) >= ZIG_MAX_STRINGS_TOTAL ||
+					rz_interrupt_is_breaked(core->intr)) {
+					break;
+				}
+				void **bit;
+				rz_pvector_foreach (fcn->bbs, bit) {
+					if (rz_pvector_len(info->strings) >= ZIG_MAX_STRINGS_TOTAL ||
+						rz_interrupt_is_breaked(core->intr)) {
+						break;
+					}
+					const RzAnalysisBlock *bb = *bit;
+					zig_scan_code_slices(core, obj, bb->addr, bb->size, sections, use_va, info, seen_strs);
+				}
+			}
+		} else if (info->zig_main != UT64_MAX) {
+			zig_scan_code_slices(core, obj, info->zig_main, 4096, sections, use_va, info, seen_strs);
+		}
+	}
+
+	rz_interrupt_break_pop(core->intr);
 	ht_up_free(seen_panics);
 	ht_up_free(seen_strs);
 	return info;
@@ -338,14 +422,29 @@ RZ_API bool rz_core_analysis_recover_zig(RZ_NONNULL RzCore *core, RZ_NULLABLE Rz
 		return false;
 	}
 
-	if (info->zig_main != UT64_MAX) {
-		rz_flag_set(core->flags, "zig.main", info->zig_main, 1);
-	}
-	if (info->zig_start != UT64_MAX) {
-		rz_flag_set(core->flags, "zig.start", info->zig_start, 1);
+	void **it;
+	if (core->flags) {
+		rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
+		if (info->zig_main != UT64_MAX) {
+			rz_flag_set(core->flags, "zig.main", info->zig_main, 1);
+		}
+		if (info->zig_start != UT64_MAX) {
+			rz_flag_set(core->flags, "zig.start", info->zig_start, 1);
+		}
+		rz_flag_space_pop(core->flags);
+
+		rz_flag_space_push(core->flags, RZ_FLAGS_FS_STRINGS);
+		rz_pvector_foreach (info->strings, it) {
+			const RzCoreZigString *zs = *it;
+			char *fname = rz_str_newf("str.zig.%" PFMT64x, zs->str_vaddr);
+			if (fname) {
+				rz_flag_set(core->flags, fname, zs->str_vaddr, zs->len);
+				free(fname);
+			}
+		}
+		rz_flag_space_pop(core->flags);
 	}
 
-	void **it;
 	if (core->analysis) {
 		rz_pvector_foreach (info->panics, it) {
 			const RzCoreZigPanic *zp = *it;
@@ -354,25 +453,22 @@ RZ_API bool rz_core_analysis_recover_zig(RZ_NONNULL RzCore *core, RZ_NULLABLE Rz
 				fcn->is_noreturn = true;
 			}
 			rz_analysis_noreturn_add(core->analysis, zp->name, zp->vaddr);
+			char *cmt = rz_str_newf("Zig panic (noreturn): %s", zp->name);
+			if (cmt) {
+				rz_core_meta_comment_add(core, cmt, zp->vaddr);
+				free(cmt);
+			}
+		}
+		rz_pvector_foreach (info->strings, it) {
+			const RzCoreZigString *zs = *it;
+			rz_meta_set(core->analysis, RZ_META_TYPE_STRING, zs->str_vaddr, zs->len, zs->value);
+			char *cmt = rz_str_newf("Zig slice[%u]: \"%s\"", zs->len, zs->value);
+			if (cmt) {
+				rz_core_meta_comment_add(core, cmt, zs->pc);
+				free(cmt);
+			}
 		}
 	}
-
-	rz_flag_space_push(core->flags, RZ_FLAGS_FS_STRINGS);
-	rz_pvector_foreach (info->strings, it) {
-		const RzCoreZigString *zs = *it;
-		rz_meta_set(core->analysis, RZ_META_TYPE_STRING, zs->str_vaddr, zs->len, zs->value);
-		char *cmt = rz_str_newf("Zig slice[%u]: \"%s\"", zs->len, zs->value);
-		if (cmt) {
-			rz_core_meta_comment_add(core, cmt, zs->pc);
-			free(cmt);
-		}
-		char *fname = rz_str_newf("str.zig.%" PFMT64x, zs->str_vaddr);
-		if (fname) {
-			rz_flag_set(core->flags, fname, zs->str_vaddr, zs->len);
-			free(fname);
-		}
-	}
-	rz_flag_space_pop(core->flags);
 
 	if (state && state->mode == RZ_OUTPUT_MODE_JSON) {
 		PJ *pj = state->d.pj;
@@ -410,7 +506,7 @@ RZ_API bool rz_core_analysis_recover_zig(RZ_NONNULL RzCore *core, RZ_NULLABLE Rz
 		pj_end(pj);
 		pj_end(pj);
 	} else if (!state || state->mode == RZ_OUTPUT_MODE_STANDARD) {
-		rz_cons_printf(core->cons, "Zig analysis: panics=%zu, slices=%zu, errors=%zu\n",
+		rz_cons_printf(core->cons, "Zig analysis: panics=%" PFMTSZu ", slices=%" PFMTSZu ", errors=%" PFMTSZu "\n",
 			rz_pvector_len(info->panics), rz_pvector_len(info->strings),
 			rz_pvector_len(info->error_names));
 		if (info->zig_main != UT64_MAX) {
