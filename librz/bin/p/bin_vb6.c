@@ -117,25 +117,7 @@ static RzStructuredData *vb6_structure(RzBinFile *bf) {
 		rz_structured_data_free(root);
 		return NULL;
 	}
-	Vb6Project *vb = vb6_project(bf);
-	if (vb->name) {
-		rz_structured_data_map_add_string(map, "ProjectName", vb->name);
-	}
-	rz_structured_data_map_add_unsigned(map, "RuntimeBuild", vb->build, false);
-	rz_structured_data_map_add_unsigned(map, "VBHeader", vb->header, true);
-	rz_structured_data_map_add_unsigned(map, "ProjectInfo", vb->project, true);
-	rz_structured_data_map_add_unsigned(map, "ObjectTable", vb->table, true);
-	rz_structured_data_map_add_unsigned(map, "Objects", vb->objects, false);
-	rz_structured_data_map_add_unsigned(map, "Procedures", rz_vector_len(&vb->procedures), false);
-	if (vb->declare_count) {
-		rz_structured_data_map_add_unsigned(map, "Declares", vb->declare_count, false);
-	}
-	if (vb->control_count) {
-		rz_structured_data_map_add_unsigned(map, "Controls", vb->control_count, false);
-	}
-	if (vb->event_count) {
-		rz_structured_data_map_add_unsigned(map, "Events", vb->event_count, false);
-	}
+	vb6_structure_populate(vb6_project(bf), map);
 	return root;
 }
 
@@ -191,99 +173,16 @@ static RzPVector /*<RzBinSymbol *>*/ *vb6_symbols(RzBinFile *bf) {
 	if (!symbols) {
 		return NULL;
 	}
-	Vb6Project *vb = vb6_project(bf);
-	Vb6Procedure *proc;
-	rz_vector_foreach (&vb->procedures, proc) {
-		RzBinSymbol *sym = rz_bin_symbol_new(proc->name, proc->paddr, proc->vaddr);
-		if (!sym || !sym->name || !rz_pvector_push(symbols, sym)) {
-			rz_bin_symbol_free(sym);
-			rz_pvector_free(symbols);
-			return NULL;
-		}
-		sym->bind = RZ_BIN_BIND_LOCAL_STR;
-		sym->type = RZ_BIN_TYPE_FUNC_STR;
-		sym->size = proc->size;
-		sym->bits = 32;
-	}
-	Vb6ExternalApi *ext;
-	rz_vector_foreach (&vb->externals, ext) {
-		if (!ext->vaddr) {
-			continue;
-		}
-		RzBinSymbol *sym = rz_bin_symbol_new(ext->name, ext->paddr, ext->vaddr);
-		if (!sym || !sym->name) {
-			rz_bin_symbol_free(sym);
-			rz_pvector_free(symbols);
-			return NULL;
-		}
-		sym->libname = rz_str_dup(ext->dll);
-		if (!sym->libname || !rz_pvector_push(symbols, sym)) {
-			rz_bin_symbol_free(sym);
-			rz_pvector_free(symbols);
-			return NULL;
-		}
-		sym->is_imported = true;
-		sym->bind = "NONE";
-		sym->type = RZ_BIN_TYPE_FUNC_STR;
-		sym->size = ext->stub_size;
-		sym->ordinal = ext->ordinal;
-		sym->bits = 32;
+	if (!vb6_append_symbols(vb6_project(bf), symbols)) {
+		rz_pvector_free(symbols);
+		return NULL;
 	}
 	return symbols;
 }
 
 /** \brief Group class and form procedures by their descriptor, independent of code order. */
 static RzPVector /*<RzBinClass *>*/ *vb6_classes(RzBinFile *bf) {
-	RzPVector *classes = rz_pvector_new((RzPVectorFree)rz_bin_class_free);
-	HtUP *by_addr = ht_up_new(NULL, NULL);
-	if (!classes || !by_addr) {
-		goto fail;
-	}
-	Vb6Procedure *proc;
-	rz_vector_foreach (&vb6_project(bf)->procedures, proc) {
-		if (!proc->class_va) {
-			continue;
-		}
-		// Both identifiers were validated before building the qualified name.
-		const char *dot = strchr(proc->name, '.');
-		if (!dot) {
-			continue;
-		}
-		RzBinClass *klass = ht_up_find(by_addr, proc->class_va, NULL);
-		if (!klass) {
-			klass = RZ_NEW0(RzBinClass);
-			if (!klass || !rz_pvector_push(classes, klass)) {
-				rz_bin_class_free(klass);
-				goto fail;
-			}
-			klass->addr = proc->class_va;
-			klass->name = rz_str_ndup(proc->name, dot - proc->name);
-			klass->methods = rz_list_newf((RzListFree)rz_bin_symbol_free);
-			klass->fields = rz_list_newf((RzListFree)rz_bin_class_field_free);
-			if (!klass->name || !klass->methods || !klass->fields ||
-				!ht_up_insert(by_addr, klass->addr, klass)) {
-				goto fail;
-			}
-		}
-		RzBinSymbol *method = rz_bin_symbol_new(dot + 1, proc->paddr, proc->vaddr);
-		if (!method || !method->name || !rz_list_append(klass->methods, method)) {
-			rz_bin_symbol_free(method);
-			goto fail;
-		}
-		method->classname = rz_str_dup(klass->name);
-		if (!method->classname) {
-			goto fail;
-		}
-		method->type = RZ_BIN_TYPE_METH_STR;
-		method->size = proc->size;
-		method->bits = 32;
-	}
-	ht_up_free(by_addr);
-	return classes;
-fail:
-	ht_up_free(by_addr);
-	rz_pvector_free(classes);
-	return NULL;
+	return vb6_build_classes(vb6_project(bf));
 }
 
 static RzPVector /*<RzBinString *>*/ *vb6_strings(RzBinFile *bf) {

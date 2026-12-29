@@ -46,13 +46,16 @@ typedef struct vb6_project_t {
 	ut32 header; ///< VBHeader
 	ut32 project; ///< ProjectInfo
 	ut32 table; ///< ObjectTable
+	ut32 code_start; ///< ProjectInfo.code_start (mapped user code range start, 0 if absent)
+	ut32 code_end; ///< ProjectInfo.code_end (mapped user code range end, 0 if absent)
 	ut16 objects;
 	ut16 build; ///< Runtime build
-	ut32 main_desc; ///< ProcDscInfo of Sub Main, 0 if the project starts with a form
-	ut32 form_load_desc; ///< ProcDscInfo of startup Form_Load / Form_Initialize, 0 if none
+	ut32 main_desc; ///< ProcDscInfo (P-code) or code VA (native) of Sub Main, 0 if none
+	ut32 form_load_desc; ///< ProcDscInfo (P-code) or code VA (native) of startup Form_Load/Initialize
 	ut32 declare_count; ///< Unique Declare Function APIs discovered
 	ut32 control_count; ///< Form/UserControl child controls parsed
 	ut32 event_count; ///< Control event handlers resolved
+	bool is_native; ///< true for native-compiled VB6 PE32 (ProjectInfo.native_code != 0)
 	char *name;
 } Vb6Project;
 
@@ -142,8 +145,13 @@ static inline const Vb6ExternalApi *vb6_find_external(RZ_NONNULL const Vb6Projec
 
 RZ_IPI bool vb6_check_buffer(RZ_BORROW RZ_NONNULL RzBuffer *b);
 RZ_IPI RZ_OWN Vb6Project *vb6_new(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b);
+RZ_IPI RZ_OWN Vb6Project *vb6_new_native(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b);
 RZ_IPI void vb6_free(RZ_NULLABLE RZ_OWN Vb6Project *vb);
 RZ_IPI RZ_OWN RzPVector /*<RzBinString *>*/ *vb6_pool_strings(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b);
+RZ_IPI void vb6_structure_populate(RZ_NONNULL const Vb6Project *vb, RZ_NONNULL RzStructuredData *map);
 RZ_IPI void vb6_append_imports(RZ_NONNULL const Vb6Project *vb, RZ_NONNULL RzPVector /*<RzBinImport *>*/ *imports);
+RZ_IPI bool vb6_append_symbols(RZ_NONNULL const Vb6Project *vb, RZ_NONNULL RzPVector /*<RzBinSymbol *>*/ *symbols);
+RZ_IPI RZ_OWN RzPVector /*<RzBinClass *>*/ *vb6_build_classes(RZ_NONNULL const Vb6Project *vb);
+RZ_IPI bool vb6_native_main_addr(RZ_NONNULL const Vb6Project *vb, RZ_NONNULL RZ_OUT ut64 *vaddr, RZ_NONNULL RZ_OUT ut64 *paddr);
 
 #endif

@@ -786,11 +786,433 @@ static bool test_vb6_import_deduplication(void) {
 	mu_end;
 }
 
+static void write_native_event_thunk_long(ut8 *img, ut32 text_rel, ut32 adj, ut32 target_va) {
+	ut32 o = TEXT_OFF + text_rel;
+	ut32 thunk_va = TEXT_PTR(text_rel);
+	img[o + 0] = 0x81;
+	img[o + 1] = 0x6c;
+	img[o + 2] = 0x24;
+	img[o + 3] = 0x04;
+	w32(img, o + 4, adj);
+	img[o + 8] = 0xe9;
+	w32(img, o + 9, target_va - (thunk_va + 13));
+}
+
+static void write_native_event_thunk_short(ut8 *img, ut32 text_rel, ut8 adj, ut32 target_va) {
+	ut32 o = TEXT_OFF + text_rel;
+	ut32 thunk_va = TEXT_PTR(text_rel);
+	img[o + 0] = 0x83;
+	img[o + 1] = 0x6c;
+	img[o + 2] = 0x24;
+	img[o + 3] = 0x04;
+	img[o + 4] = adj;
+	img[o + 5] = 0xe9;
+	w32(img, o + 6, target_va - (thunk_va + 10));
+}
+
+static bool test_vb6_native_pe_metadata(void) {
+	ut8 *img = make_base_pe32(DATA_PTR(0x000), NULL);
+	mu_assert_notnull(img, "alloc image");
+
+	// VBHeader at DATA+0x000 (native_code != 0 -> stays pe/x86)
+	memcpy(img + DATA_OFF + 0x000, "VB5!", 4);
+	w16(img, DATA_OFF + 0x004, 9782);
+	ut32 sub_main_va = TEXT_PTR(0x40);
+	w32(img, DATA_OFF + 0x02c, sub_main_va); // direct x86 Sub Main VA
+	w32(img, DATA_OFF + 0x030, DATA_PTR(0x080)); // project_info
+
+	// ProjectInfo at DATA+0x080 (native_code != 0)
+	w32(img, DATA_OFF + 0x080 + 0x04, DATA_PTR(0x300)); // object_table
+	w32(img, DATA_OFF + 0x080 + 0x20, DATA_PTR(0x700)); // native_code != 0
+	w32(img, DATA_OFF + 0x080 + 0x234, DATA_PTR(0x500)); // external_table
+	w32(img, DATA_OFF + 0x080 + 0x238, 2); // external_count
+
+	// ObjectTable at DATA+0x300
+	w16(img, DATA_OFF + 0x300 + 0x2a, 1);
+	w32(img, DATA_OFF + 0x300 + 0x30, DATA_PTR(0x360));
+	w32(img, DATA_OFF + 0x300 + 0x40, DATA_PTR(0x480));
+
+	// PublicObjectDescriptor at DATA+0x360 (Form1 with COM interface + OptionalObjectInfo)
+	ut32 obj_info_va = DATA_PTR(0x3a0);
+	w32(img, DATA_OFF + 0x360 + 0x00, obj_info_va);
+	w32(img, DATA_OFF + 0x360 + 0x18, DATA_PTR(0x490)); // "Form1"
+	w32(img, DATA_OFF + 0x360 + 0x28, 0x18083);
+
+	// ObjectInfo at DATA+0x3a0 (size 0x38)
+	w32(img, DATA_OFF + 0x3a0 + 0x04, DATA_PTR(0x300));
+	w32(img, DATA_OFF + 0x3a0 + 0x18, DATA_PTR(0x360));
+
+	// OptionalObjectInfo at DATA+0x3d8
+	ut32 opt_off = DATA_OFF + 0x3d8;
+	w32(img, opt_off + 0x20, 2); // Form, Timer1
+	w32(img, opt_off + 0x24, DATA_PTR(0x600)); // ControlInfo[2]
+	w16(img, opt_off + 0x28, 2); // method_link_count
+	w32(img, opt_off + 0x30, DATA_PTR(0x460)); // method_link_table
+
+	// Names
+	wstr(img, DATA_OFF + 0x480, "NativeApp");
+	wstr(img, DATA_OFF + 0x490, "Form1");
+	wstr(img, DATA_OFF + 0x4a0, "Form");
+	wstr(img, DATA_OFF + 0x4b0, "Timer1");
+	wstr(img, DATA_OFF + 0x580, "kernel32.dll");
+	wstr(img, DATA_OFF + 0x590, "LoadLibraryA");
+	wstr(img, DATA_OFF + 0x5a0, "user32");
+	wstr(img, DATA_OFF + 0x5b0, "CallWindowProcA");
+
+	// ExternalTable (2 declares)
+	w32(img, DATA_OFF + 0x500 + 0, 7);
+	w32(img, DATA_OFF + 0x500 + 4, DATA_PTR(0x530));
+	w32(img, DATA_OFF + 0x500 + 8, 7);
+	w32(img, DATA_OFF + 0x500 + 12, DATA_PTR(0x540));
+
+	w32(img, DATA_OFF + 0x530 + 0, DATA_PTR(0x580));
+	w32(img, DATA_OFF + 0x530 + 4, DATA_PTR(0x590));
+	w16(img, DATA_OFF + 0x530 + 10, 4);
+	w32(img, DATA_OFF + 0x540 + 0, DATA_PTR(0x5a0));
+	w32(img, DATA_OFF + 0x540 + 4, DATA_PTR(0x5b0));
+	w16(img, DATA_OFF + 0x540 + 10, 4);
+
+	// GUIDs at DATA+0x680
+	const ut8 guid_form[16] = { 0x3a, 0x4f, 0xad, 0x33, 0x99, 0x66, 0xcf, 0x11, 0xb7, 0x0c, 0x00, 0xaa, 0x00, 0x60, 0xd3, 0x93 };
+	const ut8 guid_timer[16] = { 0x2a, 0x4f, 0xad, 0x33, 0x99, 0x66, 0xcf, 0x11, 0xb7, 0x0c, 0x00, 0xaa, 0x00, 0x60, 0xd3, 0x93 };
+	memcpy(img + DATA_OFF + 0x680, guid_form, 16);
+	memcpy(img + DATA_OFF + 0x690, guid_timer, 16);
+
+	// Native x86 functions & thunks in .text
+	ut32 form_load_va = TEXT_PTR(0x80);
+	ut32 timer_va = TEXT_PTR(0xa0);
+	ut32 extra_method_va = TEXT_PTR(0xc0);
+	img[TEXT_OFF + 0x40] = 0xc3; // Sub Main
+	img[TEXT_OFF + 0x80] = 0xc3; // Form_Load
+	img[TEXT_OFF + 0xa0] = 0xc3; // Timer1_Timer
+	img[TEXT_OFF + 0xc0] = 0xc3; // method_1
+
+	write_native_event_thunk_long(img, 0x100, 0x3b, form_load_va);
+	write_native_event_thunk_short(img, 0x120, 0x3f, timer_va);
+	// Method link entries: [0] -> Form_Load (duplicate, skipped), [1] -> extra_method_va
+	img[TEXT_OFF + 0x140] = 0xe9;
+	w32(img, TEXT_OFF + 0x141, form_load_va - (TEXT_PTR(0x140) + 5));
+	img[TEXT_OFF + 0x150] = 0xe9;
+	w32(img, TEXT_OFF + 0x151, extra_method_va - (TEXT_PTR(0x150) + 5));
+	w32(img, DATA_OFF + 0x460 + 0, TEXT_PTR(0x140));
+	w32(img, DATA_OFF + 0x460 + 4, TEXT_PTR(0x150));
+
+	// Native DllFunctionCall thunks in .text
+	ut32 thunk_loadlib = TEXT_PTR(0x180);
+	ut32 thunk_cwp = TEXT_PTR(0x1a0);
+	write_cached_dllfunc_thunk(img, 0x180, DATA_PTR(0x530));
+	write_cached_dllfunc_thunk(img, 0x1a0, DATA_PTR(0x540));
+
+	// ControlInfo[0] = Form (slot 6 -> Form_Load)
+	ut32 c0 = DATA_OFF + 0x600;
+	w16(img, c0 + 0x00, 0x40);
+	w16(img, c0 + 0x02, 31);
+	w32(img, c0 + 0x08, DATA_PTR(0x680));
+	w32(img, c0 + 0x18, DATA_PTR(0x720));
+	w32(img, c0 + 0x20, DATA_PTR(0x4a0));
+	w32(img, DATA_OFF + 0x720 + 0x04, DATA_PTR(0x600));
+	w32(img, DATA_OFF + 0x720 + 0x08, obj_info_va);
+	w32(img, DATA_OFF + 0x720 + 0x18 + 6 * 4, TEXT_PTR(0x100));
+
+	// ControlInfo[1] = Timer1 (slot 0 -> Timer1_Timer via short thunk)
+	ut32 c1 = c0 + 0x28;
+	w16(img, c1 + 0x00, 0x40);
+	w16(img, c1 + 0x02, 1);
+	w32(img, c1 + 0x08, DATA_PTR(0x690));
+	w32(img, c1 + 0x18, DATA_PTR(0x7c0));
+	w32(img, c1 + 0x20, DATA_PTR(0x4b0));
+	w32(img, DATA_OFF + 0x7c0 + 0x04, DATA_PTR(0x628));
+	w32(img, DATA_OFF + 0x7c0 + 0x08, obj_info_va);
+	w32(img, DATA_OFF + 0x7c0 + 0x18 + 0, TEXT_PTR(0x120));
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	RzBuffer *buf = rz_buf_new_with_bytes(img, IMG_SIZE);
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, UT64_MAX, 0, false);
+	opt.filename = "vb6_native_test.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open native vb6");
+	mu_assert_streq(bf->o->plugin->name, "pe", "native VB6 stays pe");
+	const RzBinInfo *info = rz_bin_object_get_info(bf->o);
+	mu_assert_notnull(info, "bin info");
+	mu_assert_streq(info->arch, "x86", "native VB6 stays x86");
+
+	// main resolves to native Sub Main
+	RzBinAddr *main_sym = bf->o->plugin->binsym(bf, RZ_BIN_SPECIAL_SYMBOL_MAIN);
+	mu_assert_notnull(main_sym, "native main");
+	mu_assert_eq(main_sym->vaddr, sub_main_va, "native Sub Main VA");
+	free(main_sym);
+
+	// Imports include Declare Win32 APIs
+	const RzPVector *imports = rz_bin_object_get_imports(bf->o);
+	mu_assert_true(has_import(imports, "kernel32.dll", "LoadLibraryA", NULL), "native LoadLibraryA import");
+	mu_assert_true(has_import(imports, "user32", "CallWindowProcA", NULL), "native CallWindowProcA import");
+
+	// Symbols include native Main, event handlers, method link, and DllFunctionCall thunks
+	const RzPVector *symbols = rz_bin_object_get_symbols(bf->o);
+	const RzBinSymbol *s_main = find_symbol(symbols, "NativeApp.Main", false);
+	mu_assert_notnull(s_main, "NativeApp.Main");
+	mu_assert_eq(s_main->vaddr, sub_main_va, "NativeApp.Main VA");
+	const RzBinSymbol *s_load = find_symbol(symbols, "Form1.Form_Load", false);
+	mu_assert_notnull(s_load, "Form1.Form_Load");
+	mu_assert_eq(s_load->vaddr, form_load_va, "Form_Load VA");
+	const RzBinSymbol *s_timer = find_symbol(symbols, "Form1.Timer1_Timer", false);
+	mu_assert_notnull(s_timer, "Form1.Timer1_Timer");
+	mu_assert_eq(s_timer->vaddr, timer_va, "Timer1_Timer VA");
+	const RzBinSymbol *s_meth = find_symbol(symbols, "Form1.method_1", false);
+	mu_assert_notnull(s_meth, "Form1.method_1");
+	mu_assert_eq(s_meth->vaddr, extra_method_va, "method_1 VA");
+	const RzBinSymbol *s_ll = find_symbol(symbols, "LoadLibraryA", true);
+	mu_assert_notnull(s_ll, "native LoadLibraryA thunk symbol");
+	mu_assert_eq(s_ll->vaddr, thunk_loadlib, "LoadLibraryA thunk VA");
+	const RzBinSymbol *s_cwp = find_symbol(symbols, "CallWindowProcA", true);
+	mu_assert_notnull(s_cwp, "native CallWindowProcA thunk symbol");
+	mu_assert_eq(s_cwp->vaddr, thunk_cwp, "CallWindowProcA thunk VA");
+
+	// Classes expose Form1 with its native methods
+	const RzPVector *classes = rz_bin_object_get_classes(bf->o);
+	mu_assert_notnull(classes, "native classes");
+	mu_assert_eq(rz_pvector_len(classes), 1, "Form1 class");
+	const RzBinClass *klass = rz_pvector_at(classes, 0);
+	mu_assert_streq(klass->name, "Form1", "Form1 class name");
+	mu_assert_eq(rz_list_length(klass->methods), 3, "Form_Load + Timer1_Timer + method_1");
+
+	// iH exposes VB6 map with Mode: native
+	RzStructuredData *sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "bin_structure");
+	char *yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(yaml, "yaml");
+	mu_assert_notnull(strstr(yaml, "Mode: \"native\""), "native mode");
+	mu_assert_notnull(strstr(yaml, "Declares: 2"), "native declares");
+	free(yaml);
+	rz_structured_data_free(sd);
+
+	// Form-only native app (sub_main == 0) with CNT_CODE-only .text (no MEM_EXECUTE flag)
+	// still resolves main to Form_Load and locates DllFunctionCall thunks.
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+	w32(img, DATA_OFF + 0x02c, 0);
+	w32(img, 0x178 + 36, 0xd8000020);
+	buf = rz_buf_new_with_bytes(img, IMG_SIZE);
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open native form-only");
+	main_sym = bf->o->plugin->binsym(bf, RZ_BIN_SPECIAL_SYMBOL_MAIN);
+	mu_assert_notnull(main_sym, "native Form_Load main");
+	mu_assert_eq(main_sym->vaddr, form_load_va, "Form_Load VA as main");
+	free(main_sym);
+	mu_assert_notnull(find_symbol(rz_bin_object_get_symbols(bf->o), "LoadLibraryA", true),
+		"CNT_CODE-only section still resolves LoadLibraryA thunk");
+
+	// Negative test: plain PE32 (corrupted VB5! magic) loads cleanly without VB6 metadata
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+	memset(img + DATA_OFF + 0x000, 0, 4);
+	buf = rz_buf_new_with_bytes(img, IMG_SIZE);
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open plain PE32");
+	mu_assert_streq(bf->o->plugin->name, "pe", "plain PE32");
+	mu_assert_null(find_symbol(rz_bin_object_get_symbols(bf->o), "Form1.Form_Load", false), "no VB6 symbols on plain PE");
+	sd = bf->o->plugin->bin_structure(bf);
+	yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_null(strstr(yaml, "VB6:"), "no VB6 header on plain PE");
+	free(yaml);
+	rz_structured_data_free(sd);
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	free(img);
+	mu_end;
+}
+
+static bool test_vb6_native_com_usercontrol_and_export_stub(void) {
+	ut8 *img = make_base_pe32(DATA_PTR(0x000), NULL);
+	mu_assert_notnull(img, "alloc image");
+
+	// Mark PE as DLL (IMAGE_FILE_DLL = 0x2000) with COM Export Directory inside .text (TEXT+0x200)
+	w16(img, 0x96, 0x2102);
+	// Overwrite EP with non-EXE DllMain so VBHeader must come from multi-push export_stub()
+	img[TEXT_OFF + 0] = 0x5a;
+	w32(img, 0x98 + 0x60 + 0, TEXT_RVA + 0x200); // Export Dir RVA
+	w32(img, 0x98 + 0x60 + 4, 40); // Export Dir Size
+	w32(img, TEXT_OFF + 0x200 + 20, 2); // NumberOfFunctions = 2
+	w32(img, TEXT_OFF + 0x200 + 28, TEXT_RVA + 0x230); // AddressOfFunctions
+	// Export[0]: 4 extra pushes (must be rejected)
+	w32(img, TEXT_OFF + 0x230 + 0, TEXT_RVA + 0x10);
+	ut32 e0 = TEXT_OFF + 0x10;
+	img[e0 + 0] = 0x58; // pop eax
+	img[e0 + 1] = 0x68;
+	w32(img, e0 + 2, DATA_PTR(0x000));
+	for (ut32 p = 0; p < 4; p++) {
+		img[e0 + 6 + p * 5] = 0x68;
+		w32(img, e0 + 7 + p * 5, 0x1234 + p);
+	}
+	img[e0 + 26] = 0x50; // push eax
+	img[e0 + 27] = 0xe9; // jmp rel32
+	// Export[1]: 2 extra pushes (`pop eax; push hdr; push imm; push imm; push eax; jmp rel32`)
+	w32(img, TEXT_OFF + 0x230 + 4, TEXT_RVA + 0x40);
+	ut32 e1 = TEXT_OFF + 0x40;
+	img[e1 + 0] = 0x58;
+	img[e1 + 1] = 0x68;
+	w32(img, e1 + 2, DATA_PTR(0x000));
+	img[e1 + 6] = 0x68;
+	w32(img, e1 + 7, DATA_PTR(0x010));
+	img[e1 + 11] = 0x68;
+	w32(img, e1 + 12, DATA_PTR(0x014));
+	img[e1 + 16] = 0x50;
+	img[e1 + 17] = 0xe9;
+	w32(img, e1 + 18, 0);
+
+	// VBHeader at DATA+0x000
+	memcpy(img + DATA_OFF + 0x000, "VB5!", 4);
+	w16(img, DATA_OFF + 0x004, 8176);
+	w32(img, DATA_OFF + 0x030, DATA_PTR(0x080));
+
+	// ProjectInfo at DATA+0x080 with mapped CodeStart / CodeEnd
+	w32(img, DATA_OFF + 0x080 + 0x04, DATA_PTR(0x100));
+	w32(img, DATA_OFF + 0x080 + 0x0c, TEXT_PTR(0x100)); // code_start
+	w32(img, DATA_OFF + 0x080 + 0x10, TEXT_PTR(0x200)); // code_end
+	w32(img, DATA_OFF + 0x080 + 0x20, DATA_PTR(0x0c0)); // native_code != 0
+
+	// ObjectTable at DATA+0x100 (2 objects: COM class + UserControl with 0x80 bit CLEAR)
+	w16(img, DATA_OFF + 0x100 + 0x2a, 2);
+	w32(img, DATA_OFF + 0x100 + 0x30, DATA_PTR(0x160));
+	w32(img, DATA_OFF + 0x100 + 0x40, DATA_PTR(0x480));
+
+	// Obj[0]: COM class "MemMgr", type=0x118003 (bit 7 CLEAR!), po_mcnt=4 (2 private NULL + 2 COM vtable methods)
+	ut32 oinfo0 = DATA_PTR(0x200);
+	w32(img, DATA_OFF + 0x160 + 0x00, oinfo0);
+	w32(img, DATA_OFF + 0x160 + 0x18, DATA_PTR(0x490)); // "MemMgr"
+	w32(img, DATA_OFF + 0x160 + 0x1c, 4);
+	w32(img, DATA_OFF + 0x160 + 0x20, DATA_PTR(0x500)); // method_names[4]
+	w32(img, DATA_OFF + 0x160 + 0x28, 0x118003);
+
+	// ObjInfo[0] at DATA+0x200, cpool = oinfo0 + 0x78 -> has_optional_object_info = true!
+	w32(img, DATA_OFF + 0x200 + 0x04, DATA_PTR(0x100));
+	w32(img, DATA_OFF + 0x200 + 0x0c, DATA_PTR(0x560)); // private_object
+	w32(img, DATA_OFF + 0x200 + 0x18, DATA_PTR(0x160));
+	w32(img, DATA_OFF + 0x200 + 0x34, oinfo0 + 0x78); // constant_pool == oinfo + 0x38 + 0x40
+	// OptObjInfo[0] at DATA+0x238: 2 method links, base_vtable_slots = 0 (vtable base 0x1c)
+	w16(img, DATA_OFF + 0x238 + 0x28, 2);
+	w16(img, DATA_OFF + 0x238 + 0x2a, 0);
+	w32(img, DATA_OFF + 0x238 + 0x30, DATA_PTR(0x520));
+
+	// PrivateObjectDescriptor[0] at DATA+0x560: +0x04=oinfo0, +0x18=FuncTypeTable at DATA+0x580
+	w32(img, DATA_OFF + 0x560 + 0x04, oinfo0);
+	w32(img, DATA_OFF + 0x560 + 0x18, DATA_PTR(0x580));
+	// FuncTypeTable[4]: [0]=0, [1]=0, [2]->voff 0x21 (slot 1), [3]->voff 0x1d (slot 0) (out-of-order!)
+	w32(img, DATA_OFF + 0x580 + 8, DATA_PTR(0x5a0));
+	w32(img, DATA_OFF + 0x580 + 12, DATA_PTR(0x5a8));
+	w16(img, DATA_OFF + 0x5a0 + 2, 0x0021); // aligned 0x20 -> slot 1
+	w16(img, DATA_OFF + 0x5a8 + 2, 0x001d); // aligned 0x1c -> slot 0
+
+	// method_names[4] at DATA+0x500: [2]="ReadLong" (slot 1), [3]="PID" (slot 0)
+	w32(img, DATA_OFF + 0x500 + 8, DATA_PTR(0x4b0));
+	w32(img, DATA_OFF + 0x500 + 12, DATA_PTR(0x4c0));
+
+	// Native method jump stubs for Obj[0] at TEXT+0x100, TEXT+0x110 -> targets TEXT+0x140, TEXT+0x150
+	w32(img, DATA_OFF + 0x520 + 0, TEXT_PTR(0x100));
+	w32(img, DATA_OFF + 0x520 + 4, TEXT_PTR(0x110));
+	img[TEXT_OFF + 0x100] = 0xe9;
+	w32(img, TEXT_OFF + 0x101, TEXT_PTR(0x140) - (TEXT_PTR(0x100) + 5));
+	img[TEXT_OFF + 0x110] = 0xe9;
+	w32(img, TEXT_OFF + 0x111, TEXT_PTR(0x150) - (TEXT_PTR(0x110) + 5));
+	img[TEXT_OFF + 0x140] = 0xc3;
+	img[TEXT_OFF + 0x150] = 0xc3;
+
+	// Obj[1]: UserControl "Deck", type=0x1da803 (bit 7 CLEAR!), direct method_names fallback (no PrivObj)
+	ut32 oinfo1 = DATA_PTR(0x280);
+	w32(img, DATA_OFF + 0x190 + 0x00, oinfo1);
+	w32(img, DATA_OFF + 0x190 + 0x18, DATA_PTR(0x4a0)); // "Deck"
+	w32(img, DATA_OFF + 0x190 + 0x1c, 2);
+	w32(img, DATA_OFF + 0x190 + 0x20, DATA_PTR(0x530));
+	w32(img, DATA_OFF + 0x190 + 0x28, 0x1da803);
+
+	w32(img, DATA_OFF + 0x280 + 0x04, DATA_PTR(0x100));
+	w32(img, DATA_OFF + 0x280 + 0x0c, UT32_MAX); // no PrivateObjectDescriptor -> direct fallback
+	w32(img, DATA_OFF + 0x280 + 0x18, DATA_PTR(0x190));
+	w32(img, DATA_OFF + 0x280 + 0x34, oinfo1 + 0x78); // constant_pool == oinfo + 0x78
+	w16(img, DATA_OFF + 0x2b8 + 0x28, 2);
+	w16(img, DATA_OFF + 0x2b8 + 0x2a, 0x1e2);
+	w32(img, DATA_OFF + 0x2b8 + 0x30, DATA_PTR(0x540));
+
+	w32(img, DATA_OFF + 0x530 + 0, DATA_PTR(0x4d0)); // "ShowAboutBox"
+	w32(img, DATA_OFF + 0x530 + 4, 0); // unnamed -> fallback method_1
+	w32(img, DATA_OFF + 0x540 + 0, TEXT_PTR(0x120));
+	w32(img, DATA_OFF + 0x540 + 4, TEXT_PTR(0x130));
+	img[TEXT_OFF + 0x120] = 0xe9;
+	w32(img, TEXT_OFF + 0x121, TEXT_PTR(0x160) - (TEXT_PTR(0x120) + 5));
+	img[TEXT_OFF + 0x130] = 0xe9;
+	w32(img, TEXT_OFF + 0x131, TEXT_PTR(0x170) - (TEXT_PTR(0x130) + 5));
+	img[TEXT_OFF + 0x160] = 0xc3;
+	img[TEXT_OFF + 0x170] = 0xc3;
+
+	wstr(img, DATA_OFF + 0x480, "ComOcx");
+	wstr(img, DATA_OFF + 0x490, "MemMgr");
+	wstr(img, DATA_OFF + 0x4a0, "Deck");
+	wstr(img, DATA_OFF + 0x4b0, "ReadLong");
+	wstr(img, DATA_OFF + 0x4c0, "PID");
+	wstr(img, DATA_OFF + 0x4d0, "ShowAboutBox");
+
+	// Also simulate an oversized .text VirtualSize overlapping .data/.idata to test raw import fallback
+	w32(img, 0x178 + 8, 0x187e914);
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	RzBuffer *buf = rz_buf_new_with_bytes(img, IMG_SIZE);
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, UT64_MAX, 0, false);
+	opt.filename = "vb6_com_ocx.ocx";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open native vb6 ocx");
+	mu_assert_streq(bf->o->plugin->name, "pe", "native ocx stays pe");
+	const RzBinInfo *info = rz_bin_object_get_info(bf->o);
+	mu_assert_streq(info->lang, "vb", "lang vb even with overlapping .text vsize");
+
+	const RzPVector *syms = rz_bin_object_get_symbols(bf->o);
+	const RzBinSymbol *s_pid = find_symbol(syms, "MemMgr.PID", false);
+	mu_assert_notnull(s_pid, "MemMgr.PID via PrivObj vtable mapping");
+	mu_assert_eq(s_pid->vaddr, TEXT_PTR(0x140), "PID mapped to slot 0");
+	const RzBinSymbol *s_rl = find_symbol(syms, "MemMgr.ReadLong", false);
+	mu_assert_notnull(s_rl, "MemMgr.ReadLong via PrivObj vtable mapping");
+	mu_assert_eq(s_rl->vaddr, TEXT_PTR(0x150), "ReadLong mapped to slot 1");
+	const RzBinSymbol *s_about = find_symbol(syms, "Deck.ShowAboutBox", false);
+	mu_assert_notnull(s_about, "Deck.ShowAboutBox via UserControl OptObjInfo + method_names");
+	mu_assert_eq(s_about->vaddr, TEXT_PTR(0x160), "ShowAboutBox VA");
+	const RzBinSymbol *s_m1 = find_symbol(syms, "Deck.method_1", false);
+	mu_assert_notnull(s_m1, "unnamed Deck method falls back to method_1");
+	mu_assert_eq(s_m1->vaddr, TEXT_PTR(0x170), "Deck.method_1 VA");
+
+	const RzPVector *classes = rz_bin_object_get_classes(bf->o);
+	mu_assert_notnull(classes, "classes");
+	mu_assert_eq(rz_pvector_len(classes), 2, "MemMgr and Deck classes");
+
+	RzStructuredData *sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "bin_structure");
+	char *yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(yaml, "yaml");
+	mu_assert_notnull(strstr(yaml, "CodeStart: 0x401100"), "CodeStart exposed");
+	mu_assert_notnull(strstr(yaml, "CodeEnd: 0x401200"), "CodeEnd exposed");
+	free(yaml);
+	rz_structured_data_free(sd);
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	free(img);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_vb6_pcode_external_apis);
 	mu_run_test(test_vb6_pcode_controls_and_events);
 	mu_run_test(test_vb6_external_api_malformed);
 	mu_run_test(test_vb6_import_deduplication);
+	mu_run_test(test_vb6_native_pe_metadata);
+	mu_run_test(test_vb6_native_com_usercontrol_and_export_stub);
 	return tests_passed != tests_run;
 }
 

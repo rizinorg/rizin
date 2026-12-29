@@ -8,7 +8,11 @@
 #include <rz_lib.h>
 #include <rz_bin.h>
 #include "../i/private.h"
+#ifndef RZ_BIN_PE64
+#include "pe/vb6.h"
+#else
 #include "pe/pe.h"
+#endif
 
 static Sdb *pe_get_sdb(RzBinFile *bf) {
 	RzBinObject *o = bf->o;
@@ -24,6 +28,9 @@ static bool pe_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *
 	rz_return_val_if_fail(bf && obj && buf, false);
 	struct PE_(obj_t) *res = PE_(bin_pe_new_buf)(buf, bf->rbin->verbose);
 	if (res) {
+#ifndef RZ_BIN_PE64
+		res->vb6 = vb6_new_native(res, buf);
+#endif
 		sdb_ns_set(sdb, "info", res->kv);
 		obj->bin_obj = res;
 		return true;
@@ -46,6 +53,20 @@ static RzBinAddr *pe_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
 		switch (type) {
 		case RZ_BIN_SPECIAL_SYMBOL_MAIN:
 			peaddr = PE_(bin_pe_get_clr_entrypoint)(bf->o->bin_obj);
+#ifndef RZ_BIN_PE64
+			if (!peaddr) {
+				const struct PE_(obj_t) *bin = bf->o->bin_obj;
+				ut64 vaddr = 0, paddr = 0;
+				if (bin->vb6 && bin->vb6->is_native && vb6_native_main_addr(bin->vb6, &vaddr, &paddr)) {
+					ret = RZ_NEW0(RzBinAddr);
+					if (ret) {
+						ret->vaddr = vaddr;
+						ret->paddr = paddr;
+					}
+					return ret;
+				}
+			}
+#endif
 			if (!peaddr) {
 				peaddr = PE_(bin_pe_get_main_vaddr)(bf->o->bin_obj);
 			}
@@ -385,6 +406,11 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 		clr_symbols->free = NULL;
 		rz_list_free(clr_symbols);
 	}
+#ifndef RZ_BIN_PE64
+	if (bin->vb6 && bin->vb6->is_native) {
+		vb6_append_symbols(bin->vb6, ret);
+	}
+#endif
 
 	find_pe_overlay(bf);
 	return ret;
@@ -436,6 +462,11 @@ static RzPVector /*<RzBinImport *>*/ *pe_imports(RzBinFile *bf) {
 		rz_pvector_push(ret, ptr);
 	}
 	PE_(bin_pe_get_clr_imports)(bin, ret);
+#ifndef RZ_BIN_PE64
+	if (bin->vb6 && bin->vb6->is_native) {
+		vb6_append_imports(bin->vb6, ret);
+	}
+#endif
 	return ret;
 }
 
@@ -705,6 +736,11 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 	if (libs && rz_pvector_find((RzPVector *)libs, "msvbvm60.dll", compare_strings, NULL)) {
 		ret->lang = "vb";
 	}
+#ifndef RZ_BIN_PE64
+	if (bin->vb6) {
+		ret->lang = "vb";
+	}
+#endif
 
 	if (PE_(bin_pe_is_dll)(bf->o->bin_obj)) {
 		ret->type = rz_str_dup("DLL (Dynamic Link Library)");
@@ -861,7 +897,16 @@ static RZ_OWN char *pe_get_name(RzBinFile *bf, int type, int idx) {
 
 static RzPVector /*<RzBinClass *>*/ *pe_classes(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
-	return PE_(bin_pe_get_clr_classes)(bf->o->bin_obj);
+	RzPVector *classes = PE_(bin_pe_get_clr_classes)(bf->o->bin_obj);
+#ifndef RZ_BIN_PE64
+	if (!classes) {
+		const struct PE_(obj_t) *bin = bf->o->bin_obj;
+		if (bin->vb6 && bin->vb6->is_native) {
+			return vb6_build_classes(bin->vb6);
+		}
+	}
+#endif
+	return classes;
 }
 
 /**
