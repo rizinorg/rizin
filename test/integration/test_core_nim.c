@@ -48,7 +48,9 @@ static ut8 *build_min_elf64(const ut8 *text, size_t text_sz,
 	const ut8 *rodata, size_t rodata_sz,
 	const char *const *sym_names, const ut64 *sym_addrs, size_t nsyms,
 	size_t *out_sz) {
-	const size_t total = 0x4000;
+	const size_t ro_alloc = rodata_sz > 0x1000 ? ((rodata_sz + 0xfff) & ~(size_t)0xfff) : 0x1000;
+	const size_t meta_base = 0x2000 + ro_alloc;
+	const size_t total = meta_base + 0x1000;
 	ut8 *b = calloc(1, total);
 	if (!b) {
 		return NULL;
@@ -63,7 +65,7 @@ static ut8 *build_min_elf64(const ut8 *text, size_t text_sz,
 	rz_write_le16(b + 18, 62); // EM_X86_64
 	rz_write_le32(b + 20, 1); // EV_CURRENT
 	rz_write_le64(b + 32, 64); // e_phoff
-	rz_write_le64(b + 40, 0x3800); // e_shoff
+	rz_write_le64(b + 40, meta_base + 0x800); // e_shoff
 	rz_write_le16(b + 52, 64); // e_ehsize
 	rz_write_le16(b + 54, 56); // e_phentsize
 	rz_write_le16(b + 56, 2); // e_phnum
@@ -72,10 +74,10 @@ static ut8 *build_min_elf64(const ut8 *text, size_t text_sz,
 	rz_write_le16(b + 62, 1); // e_shstrndx
 
 	put_phdr64(b, 64, 5, 0x1000, 0x401000, 0x1000); // PF_R | PF_X
-	put_phdr64(b, 64 + 56, 4, 0x2000, 0x402000, 0x1000); // PF_R
+	put_phdr64(b, 64 + 56, 4, 0x2000, 0x402000, ro_alloc); // PF_R
 
 	static const char shstr[] = "\0.shstrtab\0.text\0.rodata\0.strtab\0.symtab\0";
-	memcpy(b + 0x3000, shstr, sizeof(shstr));
+	memcpy(b + meta_base, shstr, sizeof(shstr));
 	if (text && text_sz) {
 		memcpy(b + 0x1000, text, text_sz);
 	}
@@ -83,20 +85,20 @@ static ut8 *build_min_elf64(const ut8 *text, size_t text_sz,
 		memcpy(b + 0x2000, rodata, rodata_sz);
 	}
 
-	put_shdr64(b, 0x3800 + 64 * 1, 1, 3, 0, 0, 0x3000, sizeof(shstr), 0, 0, 0);
-	put_shdr64(b, 0x3800 + 64 * 2, 11, 1, 6, 0x401000, 0x1000, text_sz ? text_sz : 16, 0, 0, 0);
-	put_shdr64(b, 0x3800 + 64 * 3, 17, 1, 2, 0x402000, 0x2000, rodata_sz, 0, 0, 0);
+	put_shdr64(b, meta_base + 0x800 + 64 * 1, 1, 3, 0, 0, meta_base, sizeof(shstr), 0, 0, 0);
+	put_shdr64(b, meta_base + 0x800 + 64 * 2, 11, 1, 6, 0x401000, 0x1000, text_sz ? text_sz : 16, 0, 0, 0);
+	put_shdr64(b, meta_base + 0x800 + 64 * 3, 17, 1, 2, 0x402000, 0x2000, rodata_sz, 0, 0, 0);
 
 	if (nsyms) {
 		size_t stroff = 1;
 		for (size_t i = 0; i < nsyms; i++) {
 			size_t len = strlen(sym_names[i]) + 1;
-			memcpy(b + 0x3100 + stroff, sym_names[i], len);
-			put_sym64(b, 0x3200 + 24 * (i + 1), (ut32)stroff, 3, sym_addrs[i], 48);
+			memcpy(b + meta_base + 0x100 + stroff, sym_names[i], len);
+			put_sym64(b, meta_base + 0x200 + 24 * (i + 1), (ut32)stroff, 3, sym_addrs[i], 48);
 			stroff += len;
 		}
-		put_shdr64(b, 0x3800 + 64 * 4, 25, 3, 0, 0, 0x3100, stroff, 0, 0, 0);
-		put_shdr64(b, 0x3800 + 64 * 5, 33, 2, 0, 0, 0x3200, 24 * (nsyms + 1), 4, 1, 24);
+		put_shdr64(b, meta_base + 0x800 + 64 * 4, 25, 3, 0, 0, meta_base + 0x100, stroff, 0, 0, 0);
+		put_shdr64(b, meta_base + 0x800 + 64 * 5, 33, 2, 0, 0, meta_base + 0x200, 24 * (nsyms + 1), 4, 1, 24);
 	}
 
 	*out_sz = total;
@@ -199,6 +201,21 @@ static bool test_nim_stripped_single_vs_double_marker(void) {
 	free(elf);
 	mu_assert_notnull(core, "open double-marker elf");
 	mu_assert_streq(rz_config_get(core->config, "bin.lang"), "nim", "two markers detected as nim");
+	rz_core_free(core);
+
+	// Marker spanning the 64 KiB chunk boundary is still detected via carry-over overlap.
+	const size_t large_sz = 65536 + 256;
+	ut8 *large_ro = calloc(1, large_sz);
+	mu_assert_notnull(large_ro, "alloc large rodata");
+	memcpy(large_ro + 16, "/system/fatal.nim", strlen("/system/fatal.nim"));
+	memcpy(large_ro + 65536 - 7, "system/iterators.nim", strlen("system/iterators.nim"));
+	elf = build_min_elf64(NULL, 0, large_ro, large_sz, NULL, NULL, 0, &elf_sz);
+	free(large_ro);
+	mu_assert_notnull(elf, "build chunk-boundary elf");
+	core = open_elf_in_core(elf, elf_sz);
+	free(elf);
+	mu_assert_notnull(core, "open chunk-boundary elf");
+	mu_assert_streq(rz_config_get(core->config, "bin.lang"), "nim", "chunk-boundary marker detected as nim");
 	rz_core_free(core);
 	mu_end;
 }

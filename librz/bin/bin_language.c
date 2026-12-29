@@ -68,6 +68,8 @@ static inline bool check_nim(RzBinSymbol *sym) {
 	return rz_str_endswith(sym->name, ".nim.c");
 }
 
+#define NIM_RODATA_CHUNK_SIZE (64 * 1024)
+
 static bool check_nim_stripped_rodata(RzBinFile *binfile, RzBinObject *o) {
 	if (!binfile || !binfile->buf || !o || !o->sections) {
 		return false;
@@ -83,11 +85,21 @@ static bool check_nim_stripped_rodata(RzBinFile *binfile, RzBinObject *o) {
 		"NimMainModule",
 		"@psystem.nim.c",
 	};
+	size_t marker_lens[RZ_ARRAY_SIZE(markers)];
+	size_t max_marker_len = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(markers); i++) {
+		marker_lens[i] = strlen(markers[i]);
+		if (marker_lens[i] > max_marker_len) {
+			max_marker_len = marker_lens[i];
+		}
+	}
+	const size_t overlap = max_marker_len > 1 ? max_marker_len - 1 : 0;
 	const ut64 max_sec_scan = 4 * 1024 * 1024;
 	const ut64 max_total_scan = 16 * 1024 * 1024;
 	ut64 total_scanned = 0;
 	ut32 matched_mask = 0;
 	size_t hits = 0;
+	ut8 *buf = NULL;
 	void **iter;
 	rz_pvector_foreach (o->sections, iter) {
 		RzBinSection *sec = *iter;
@@ -102,24 +114,38 @@ static bool check_nim_stripped_rodata(RzBinFile *binfile, RzBinObject *o) {
 		if (total_scanned >= max_total_scan) {
 			break;
 		}
-		ut64 to_read = RZ_MIN(sec->size, buf_sz - sec->paddr);
-		to_read = RZ_MIN(to_read, max_total_scan - total_scanned);
-		if (to_read <= 16) {
+		ut64 to_scan = RZ_MIN(sec->size, buf_sz - sec->paddr);
+		to_scan = RZ_MIN(to_scan, max_total_scan - total_scanned);
+		if (to_scan <= 16) {
 			continue;
 		}
-		ut8 *buf = malloc((size_t)to_read);
 		if (!buf) {
-			continue;
+			buf = malloc(NIM_RODATA_CHUNK_SIZE);
+			if (!buf) {
+				return false;
+			}
 		}
-		st64 rd = rz_buf_read_at(binfile->buf, sec->paddr, buf, (size_t)to_read);
-		if (rd > 16) {
+		ut64 scanned = 0;
+		size_t carry = 0;
+		while (scanned < to_scan) {
+			if (UT64_ADD_OVFCHK(sec->paddr, scanned)) {
+				break;
+			}
+			ut64 rem = to_scan - scanned;
+			size_t read_len = (size_t)RZ_MIN(rem, (ut64)(NIM_RODATA_CHUNK_SIZE - carry));
+			st64 rd = rz_buf_read_at(binfile->buf, sec->paddr + scanned, buf + carry, read_len);
+			if (rd <= 0) {
+				break;
+			}
+			scanned += (ut64)rd;
 			total_scanned += (ut64)rd;
+			size_t valid_len = carry + (size_t)rd;
 			for (size_t i = 0; i < RZ_ARRAY_SIZE(markers); i++) {
 				if (matched_mask & (1U << i)) {
 					continue;
 				}
-				size_t mlen = strlen(markers[i]);
-				if (rz_mem_mem(buf, (size_t)rd, (const ut8 *)markers[i], mlen)) {
+				if (valid_len >= marker_lens[i] &&
+					rz_mem_mem(buf, valid_len, (const ut8 *)markers[i], marker_lens[i])) {
 					matched_mask |= (1U << i);
 					hits++;
 					if (hits >= 2) {
@@ -128,9 +154,15 @@ static bool check_nim_stripped_rodata(RzBinFile *binfile, RzBinObject *o) {
 					}
 				}
 			}
+			if (scanned < to_scan && overlap > 0) {
+				carry = RZ_MIN(valid_len, overlap);
+				memmove(buf, buf + (valid_len - carry), carry);
+			} else {
+				carry = 0;
+			}
 		}
-		free(buf);
 	}
+	free(buf);
 	return false;
 }
 
