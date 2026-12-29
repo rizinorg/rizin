@@ -109,13 +109,6 @@ static const char *const RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP = "_rvv_large_eew_
 const char *const RVV_LARGE_EEW_BIT_OFFSET = "_rvv_large_eew_bit_offset";
 
 /**
- * Bit offset just past the last element that a full-physical-register effect processes
- * in the current register. The first one is at the bit offset of the element width.
- * Example: min(64 + (47 - 34) * 32, 512) gives _rvv_effect_end_bit = 480.
- */
-const char *const RVV_EFFECT_END_BIT = "_rvv_effect_end_bit";
-
-/**
  * VLEN-bit scratchpad containing the selected physical register for source operand 1.
  * Example: source1_base = v8 plus _rvv_phyreg_offset_in_group = 2 selects v10, so
  * _rvv_src1_phyreg contains the 512-bit value of v10.
@@ -156,16 +149,18 @@ static RzILOpBool *rvv_elements_left(void) {
 	return INV(ULE(VARG("vl"), VARL(RVV_ELEM_INDEX)));
 }
 
-/* Run lanewise_effect once for all the elements left in the current register of
- * width, then move the cursor to the first element of the next register. */
-static RzILOpEffect *rvv_full_phyreg_step(const RvvLoopWidth *width, RzILOpEffect *lanewise_effect, ut32 xlen) {
-	RzILOpBitVector *bits_left = MUL(SUB(VARG("vl"), VARL(RVV_ELEM_INDEX)), VARL(width->eew));
-	RzILOpBitVector *phyreg_bits_left = SUB(UN(xlen, RVV_VLEN), UNSIGNED(xlen, VARL(width->bit_offset)));
-	return SEQ4(
-		SETL(RVV_EFFECT_END_BIT, ADD(VARL(width->bit_offset), UNSIGNED(RVV_VLEN, bits_left))),
-		SETL(RVV_EFFECT_END_BIT, ITE(ULE(VARL(RVV_EFFECT_END_BIT), UN(RVV_VLEN, RVV_VLEN)), VARL(RVV_EFFECT_END_BIT), UN(RVV_VLEN, RVV_VLEN))),
-		lanewise_effect,
-		SETL(RVV_ELEM_INDEX, ADD(VARL(RVV_ELEM_INDEX), DIV(phyreg_bits_left, VARL(width->eew)))));
+/* Write all the elements left in the current register from value. */
+static RzILOpEffect *rvv_write_phyreg(RzILOpBitVector *value) {
+	RzILOpBitVector *bits_left = MUL(SUB(VARG("vl"), VARL(RVV_ELEM_INDEX)), VARL(RVV_EEW));
+	// bits_left ones from the bit offset on; those past the end of the register are shifted out
+	RzILOpBitVector *written = SHIFTL0(SHIFTL(IL_TRUE, UN(RVV_VLEN, 0), bits_left), VARL(RVV_EEW_BIT_OFFSET));
+	return SETL(RVV_DST_PHYREG, rz_il_blend(VARL(RVV_DST_PHYREG), value, written));
+}
+
+/* Move the cursor to the first element of the next register. */
+static RzILOpEffect *rvv_advance_to_next_phyreg(ut32 xlen) {
+	RzILOpBitVector *bits_left = SUB(UN(xlen, RVV_VLEN), UNSIGNED(xlen, VARL(RVV_EEW_BIT_OFFSET)));
+	return SETL(RVV_ELEM_INDEX, ADD(VARL(RVV_ELEM_INDEX), DIV(bits_left, VARL(RVV_EEW))));
 }
 
 /**
@@ -175,7 +170,7 @@ static RzILOpEffect *rvv_full_phyreg_step(const RvvLoopWidth *width, RzILOpEffec
  * elements of the same width, else both _rvv_small_eew and _rvv_large_eew.
  *
  * _rvv_elem_index = vstart;
- * each width: _rvv_eew = SEW << eew_shift; (with its lane mask and sign bit)
+ * each width: _rvv_eew = SEW << eew_shift; (with its lane mask)
  * callback->pre_loop; <-- exactly once
  * [[if an operand can span several registers]] while (_rvv_elem_index < vl) {
  *     each width: _rvv_phyreg_offset_in_group = _rvv_elem_index * _rvv_eew / VLEN;
@@ -194,8 +189,8 @@ static RzILOpEffect *rvv_full_phyreg_step(const RvvLoopWidth *width, RzILOpEffec
  * - The wider width runs out of its register first, so it ends the inner loop.
  *   The narrower one is then loaded again even if it is still in the same
  *   register, which costs a little at run time but needs no bookkeeping.
- * - RVV_LANEWISE_EFFECT_FULL_PHYREG: rvv_full_phyreg_step() replaces the inner
- *   loop, and the outer loop is always there.
+ * - RVV_LANEWISE_EFFECT_FULL_PHYREG: writing value replaces the inner loop, and an if
+ *   replaces the outer one if there is a single register.
  * - RVV_DESTINATION_MASK: vd holds bit i for element i. VLEN >= VLMAX, so it is
  *   loaded once before the loop and written back once after it, never paged. The
  *   sources and v0 are thus read from their pre-instruction values throughout.
@@ -206,8 +201,7 @@ static RzILOpEffect *rvv_full_phyreg_step(const RvvLoopWidth *width, RzILOpEffec
  * is in it: the loop only considers the registers that its largest LMUL reaches.
  */
 RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
-	const RvvOperandLayout *layout, RvvLmulRange lmul_range,
-	RvvLanewiseEffectSize effect_size, const RvvILCallback *callback) {
+	const RvvOperandLayout *layout, RvvLmulRange lmul_range, const RvvILCallback *callback) {
 	const ut32 xlen = analysis->bits;
 	const int small_shift = rvv_layout_min_shift(layout), large_shift = rvv_layout_max_shift(layout);
 	const RvvLoopWidth equal = { small_shift, RVV_EEW, RVV_EEW_BIT_OFFSET, RVV_PHYREG_OFFSET_IN_GROUP };
@@ -221,8 +215,8 @@ RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 		{ RVV_OPERAND_SRC2, layout->source2_base, RVV_SRC2_PHYREG },
 		{ RVV_OPERAND_DST, layout->destination_kind == RVV_DESTINATION_GROUP ? layout->destination_base : -1, RVV_DST_PHYREG },
 	};
-	const bool full_phyreg = effect_size == RVV_LANEWISE_EFFECT_FULL_PHYREG;
-	const bool paged = full_phyreg || rvv_regs_for_exp(lmul_range.max_exp + large_shift) > 1;
+	const bool full_phyreg = callback->effect_size == RVV_LANEWISE_EFFECT_FULL_PHYREG;
+	const bool paged = rvv_regs_for_exp(lmul_range.max_exp + large_shift) > 1;
 
 	RzILOpEffect *initialize = SETL(RVV_ELEM_INDEX, VARG("vstart"));
 	RzILOpEffect *load = NULL;
@@ -256,19 +250,25 @@ RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 		}
 	}
 
-	RzILOpEffect *process = rvv_build_lanewise_effect(layout, callback);
+	RzILOpEffect *process;
 	if (full_phyreg) {
-		process = rvv_full_phyreg_step(widest, process, xlen);
+		rz_warn_if_fail(!layout->masked && widths_count == 1);
+		process = rvv_seq(rvv_write_phyreg(callback->value), paged ? rvv_advance_to_next_phyreg(xlen) : NULL);
 	} else {
 		RzILOpBool *in_register = rvv_elements_left();
 		if (paged) {
 			in_register = AND(in_register, INV(ULE(UN(RVV_VLEN, RVV_VLEN), VARL(widest->bit_offset))));
 		}
 		process = REPEAT(in_register,
-			SEQ3(rvv_mask_one_element_effect(layout->masked, process), riscv_il_increment_local(RVV_ELEM_INDEX, xlen), advance));
+			SEQ3(rvv_mask_one_element_effect(layout->masked, rvv_build_lanewise_effect(layout, callback)), riscv_il_increment_local(RVV_ELEM_INDEX, xlen), advance));
 	}
 	RzILOpEffect *loop = rvv_seq(SEQ2(load, process), commit);
-	loop = SEQ2(rvv_seq(initialize, callback->pre_loop), paged ? REPEAT(rvv_elements_left(), loop) : loop);
+	if (paged) {
+		loop = REPEAT(rvv_elements_left(), loop);
+	} else if (full_phyreg) {
+		loop = BRANCH(rvv_elements_left(), loop, NOP());
+	}
+	loop = SEQ2(rvv_seq(initialize, callback->pre_loop), loop);
 	if (layout->destination_kind == RVV_DESTINATION_MASK) {
 		const char *vd = rvv_vreg_name(layout->destination_base);
 		loop = SEQ3(SETL(RVV_DST_PHYREG, VARG(vd)), loop, SETG(vd, VARL(RVV_DST_PHYREG)));
@@ -322,9 +322,9 @@ static void rvv_free_callback(const RvvILCallback *callback) {
 }
 
 /**
- * Check the layout's legality, then run callback through the lanewise loop, one
- * element at a time. layout and callback are borrowed; the trees in callback are
- * owned. A layout that no LMUL makes legal lifts to NOP().
+ * Check the layout's legality, then run callback through the lanewise loop. layout
+ * and callback are borrowed; the trees in callback are owned. A layout that no LMUL
+ * makes legal lifts to NOP().
  *
  * Assumptions about the lifted operation:
  * - Lanewise: vd[i] depends only on element i of each vector source, on the
@@ -350,7 +350,7 @@ RzILOpEffect *rvv_lift_elementwise(RzAnalysis *analysis, const RvvOperandLayout 
 		return NOP();
 	}
 	return BRANCH(rvv_layout_legal(layout, lmul_range, analysis->bits),
-		foreach_vec_element_lanewise(analysis, layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, callback),
+		foreach_vec_element_lanewise(analysis, layout, lmul_range, callback),
 		NOP());
 }
 

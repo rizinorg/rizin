@@ -24,8 +24,6 @@ static const char *const RVV_SEW = "_rvv_sew";
 
 /* ---------------------------- register-group moves ---------------------------- */
 
-static const char *const RVV_RANGE_MASK = "_rvv_range_mask";
-
 static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 	cs_riscv *ri = &insn->detail->riscv;
 
@@ -37,23 +35,13 @@ static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 		.source1_base = source,
 		.source2_base = -1,
 	};
-	RvvLmulRange lmul_range = rvv_layout_lmul_range(&layout);
-	RzILOpBool *legal = rvv_layout_legal(&layout, lmul_range, analysis->bits);
 	// self-move optimizes to essentially nothing (but legality and zeroing vstart must be be done in all cases)
 	if (vd == source) {
-		return BRANCH(legal, rvv_reset_vstart(analysis->bits), NOP());
+		return BRANCH(rvv_layout_legal(&layout, rvv_layout_lmul_range(&layout), analysis->bits),
+			rvv_reset_vstart(analysis->bits), NOP());
 	}
-	RzILOpBitVector *range_mask = rz_il_bit_range(
-		VARL(RVV_EEW_BIT_OFFSET), VARL(RVV_EFFECT_END_BIT), RVV_VLEN, RVV_VLEN);
-	RzILOpEffect *update = SETL(RVV_DST_PHYREG,
-		rz_il_blend(VARL(RVV_DST_PHYREG), VARL(RVV_SRC1_PHYREG), VARL(RVV_RANGE_MASK)));
-	RvvILCallback callback = {
-		.effect = SEQ2(SETL(RVV_RANGE_MASK, range_mask), update),
-	};
-	return BRANCH(legal,
-		foreach_vec_element_lanewise(analysis, &layout, lmul_range,
-			RVV_LANEWISE_EFFECT_FULL_PHYREG, &callback),
-		NOP());
+	RvvILCallback callback = { .effect_size = RVV_LANEWISE_EFFECT_FULL_PHYREG, .value = VARL(RVV_SRC1_PHYREG) };
+	return rvv_lift_elementwise(analysis, &layout, &callback);
 }
 
 DEFINE_RVV_LIFTER(vmv_v_v, rvv_lift_vector_move(analysis, insn))
@@ -93,8 +81,9 @@ static RzILOpEffect *rvv_lift_vmv_x_s(RzAnalysis *analysis, cs_insn *insn) {
 		return NULL;
 	}
 	return BRANCH(rvv_scalar_move_legal(analysis->bits),
-		SEQ3(
+		SEQ4(
 			rvv_set_element_width(RVV_SEW, rvv_sew_xlen(analysis->bits)),
+			rvv_set_sign_bit(RVV_SEW),
 			riscv_il_set_reg(ri->operands[0].reg, UNSIGNED(analysis->bits, rvv_element0(vs2, true, RVV_SEW))),
 			rvv_reset_vstart(analysis->bits)),
 		NOP());

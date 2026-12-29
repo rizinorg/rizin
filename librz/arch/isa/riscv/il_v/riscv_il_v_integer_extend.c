@@ -32,6 +32,7 @@ static RzILOpEffect *rvv_lift_integer_extend(RzAnalysis *analysis, cs_insn *insn
 	RzILOpBitVector *source_element = rvv_elements_extract(VARL(RVV_SRC1_PHYREG),
 		VARL(RVV_SMALL_EEW_BIT_OFFSET), rvv_elements_mask(RVV_SMALL_EEW));
 	RvvILCallback callback = {
+		.pre_loop = sign_extend ? rvv_set_sign_bit(RVV_SMALL_EEW) : NULL,
 		.value = rvv_elements_extend(source_element, sign_extend, RVV_SMALL_EEW),
 	};
 	return rvv_lift_elementwise(analysis, &layout, &callback);

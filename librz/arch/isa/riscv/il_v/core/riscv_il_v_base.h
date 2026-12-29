@@ -10,6 +10,9 @@
  * largest architectural register group. */
 #define RVV_VLEN 512
 
+/* The number of values of vtype[7:0] = vma:vta:vsew:vlmul. */
+#define RVV_VTYPE_COUNT 256
+
 /* LMUL = 2^exp is between 1/8 and 8. */
 #define RVV_LMUL_EXP_MIN (-3)
 #define RVV_LMUL_EXP_MAX 3
@@ -77,6 +80,7 @@ int rvv_layout_max_shift(const RvvOperandLayout *layout);
 RzILOpBool *rvv_group_excludes_register(int group_base, int reg);
 RvvLmulRange rvv_layout_lmul_range(const RvvOperandLayout *layout);
 bool rvv_lmul_range_is_empty(RvvLmulRange range);
+RzILOpBool *rvv_vtype_is_among(RzBitVector *legal, ut32 xlen);
 RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range, ut32 xlen);
 RzILOpBitVector *rvv_sew_xlen(ut32 xlen);
 RzILOpBitVector *rvv_eew_for_shift(ut32 xlen, int eew_shift);
@@ -88,9 +92,10 @@ RzILOpEffect *rvv_commit_physical_register(int base, int chunk_count,
 	const char *chunk_local, const char *value_local, ut32 xlen);
 RzILOpBitVector *rvv_elements_const(ut64 value);
 
-/* Element width locals, by name. Setting one also sets its lane mask and sign bit. */
+/* Element width locals, by name. Setting one also sets its lane mask, but not its sign bit. */
 RzILOpBitVector *rvv_elements_width(const char *width_varname);
 RzILOpEffect *rvv_set_element_width(const char *width_varname, RzILOpBitVector *width);
+RzILOpEffect *rvv_set_sign_bit(const char *width_varname);
 RzILOpBitVector *rvv_elements_mask(const char *width_varname);
 RzILOpBitVector *rvv_elements_sign_bit(const char *width_varname);
 

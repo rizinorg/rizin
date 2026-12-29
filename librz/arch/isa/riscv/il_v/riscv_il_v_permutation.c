@@ -291,7 +291,7 @@ static RzILOpEffect *rvv_lift_vrgather(RzAnalysis *analysis, cs_insn *insn, bool
 		.value = rvv_group_element_or_zero(),
 	};
 	return BRANCH(rvv_layout_legal(&legal_layout, lmul_range, analysis->bits),
-		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, &callback),
 		NOP());
 }
 
@@ -301,34 +301,33 @@ static RzILOpEffect *rvv_lift_vrgather(RzAnalysis *analysis, cs_insn *insn, bool
  * vs1 that are legal under any SEW. */
 static RzILOpBool *rvv_vrgatherei16_legal(int vd, int vs2, int vs1, ut32 xlen,
 	RvvLmulRange *lmul_range, int *max_index_emul_exp) {
-	RzILOpBool *choices = NULL;
+	RzBitVector *legal = rz_bv_new(RVV_VTYPE_COUNT);
 	*lmul_range = (RvvLmulRange){ .min_exp = RVV_LMUL_EXP_MAX, .max_exp = RVV_LMUL_EXP_MIN };
 	*max_index_emul_exp = RVV_LMUL_EXP_MIN;
-	for (int vsew = 0; vsew < 4; vsew++) {
-		for (unsigned enc = 0; enc < 8; enc++) {
-			RvvLmulExponent lmul = rvv_lmul_exp(enc);
-			int emul = 1 - vsew + lmul.value;
-			if (!lmul.valid || emul < RVV_LMUL_EXP_MIN || emul > RVV_LMUL_EXP_MAX) {
-				continue;
-			}
-			int regs = rvv_regs_for_exp(lmul.value);
-			int index_regs = rvv_regs_for_exp(emul);
-			bool ok = is_valid_base_for_group(vd, lmul.value) &&
-				is_valid_base_for_group(vs2, lmul.value) &&
-				is_valid_base_for_group(vs1, emul) &&
-				!rvv_regs_overlap(vd, regs, vs1, index_regs) &&
-				!rvv_regs_overlap(vd, regs, vs2, regs) &&
-				/* vext_check_input_eew: sources of different EEWs may not overlap */
-				(vsew == 1 || !rvv_regs_overlap(vs1, index_regs, vs2, regs));
-			if (ok) {
-				lmul_range->min_exp = RZ_MIN(lmul_range->min_exp, lmul.value);
-				lmul_range->max_exp = RZ_MAX(lmul_range->max_exp, lmul.value);
-				*max_index_emul_exp = RZ_MAX(*max_index_emul_exp, emul);
-				choices = rvv_or(choices, EQ(UNSIGNED(6, VARG("vtype")), UN(6, (vsew << 3) | enc)));
-			}
+	for (ut32 vtype = 0; vtype < RVV_VTYPE_COUNT; vtype++) {
+		int vsew = vtype >> 3 & 7;
+		RvvLmulExponent lmul = rvv_lmul_exp(vtype & 7);
+		int emul = 1 - vsew + lmul.value;
+		if (vsew > 3 || !lmul.valid || emul < RVV_LMUL_EXP_MIN || emul > RVV_LMUL_EXP_MAX) {
+			continue;
+		}
+		int regs = rvv_regs_for_exp(lmul.value);
+		int index_regs = rvv_regs_for_exp(emul);
+		bool ok = is_valid_base_for_group(vd, lmul.value) &&
+			is_valid_base_for_group(vs2, lmul.value) &&
+			is_valid_base_for_group(vs1, emul) &&
+			!rvv_regs_overlap(vd, regs, vs1, index_regs) &&
+			!rvv_regs_overlap(vd, regs, vs2, regs) &&
+			/* vext_check_input_eew: sources of different EEWs may not overlap */
+			(vsew == 1 || !rvv_regs_overlap(vs1, index_regs, vs2, regs));
+		if (ok) {
+			lmul_range->min_exp = RZ_MIN(lmul_range->min_exp, lmul.value);
+			lmul_range->max_exp = RZ_MAX(lmul_range->max_exp, lmul.value);
+			*max_index_emul_exp = RZ_MAX(*max_index_emul_exp, emul);
+			rz_bv_set(legal, vtype, true);
 		}
 	}
-	return AND(rvv_vtype_valid(xlen), choices ? choices : IL_FALSE);
+	return rvv_vtype_is_among(legal, xlen);
 }
 
 /* vrgatherei16.vv vd, vs2, vs1[, v0.t]: vrgather.vv with 16-bit indices. vs1's
@@ -357,7 +356,7 @@ static RzILOpEffect *rvv_lift_vrgatherei16_vv(RzAnalysis *analysis, cs_insn *ins
 		.value = rvv_group_element_or_zero(),
 	};
 	return BRANCH(legal,
-		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, &callback),
 		NOP());
 }
 
@@ -401,7 +400,7 @@ static RzILOpEffect *rvv_lift_vcompress(RzAnalysis *analysis, cs_insn *insn) {
 		.effect = BRANCH(NON_ZERO(rvv_mask_bit(rvv_vreg_name(vs1))), write, NOP()),
 	};
 	return BRANCH(legal,
-		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, &callback),
 		NOP());
 }
 

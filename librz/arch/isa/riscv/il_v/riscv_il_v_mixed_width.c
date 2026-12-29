@@ -72,16 +72,18 @@ static RzILOpBitVector *rvv_mixed_width_first_operand(RvvMixedWidthBinaryLayout 
 }
 
 /* The narrow second source of a widening operation: a vector element, or the
- * scalar that rvv_set_narrow_scalar() has set. */
+ * scalar that rvv_set_narrow_operands() has set. */
 static RzILOpBitVector *rvv_mixed_width_second_operand(bool has_scalar, bool sign) {
 	return has_scalar ? VARL(RVV_SCALAR)
 			  : rvv_elements_extend(rvv_elements_extract(VARL(RVV_SRC2_PHYREG), VARL(RVV_SMALL_EEW_BIT_OFFSET), rvv_elements_mask(RVV_SMALL_EEW)),
 				    sign, RVV_SMALL_EEW);
 }
 
-/* The pre_loop step of the scalar operand; NULL if there is none. */
-static RzILOpEffect *rvv_set_narrow_scalar(RzILOpBitVector *scalar, bool sign) {
-	return scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, sign, RVV_SMALL_EEW)) : NULL;
+/* The pre_loop step of the narrow operands: sets their sign bit if any is signed, and
+ * the scalar if there is one. NULL if there is nothing to set. */
+static RzILOpEffect *rvv_set_narrow_operands(RzILOpBitVector *scalar, bool any_signed, bool scalar_signed) {
+	return rvv_seq(any_signed ? rvv_set_sign_bit(RVV_SMALL_EEW) : NULL,
+		scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, scalar_signed, RVV_SMALL_EEW)) : NULL);
 }
 
 static RzILOpEffect *rvv_lift_widening_add_sub(RzAnalysis *analysis, cs_insn *insn,
@@ -89,7 +91,8 @@ static RzILOpEffect *rvv_lift_widening_add_sub(RzAnalysis *analysis, cs_insn *in
 	RzILOpBitVector *a = rvv_mixed_width_first_operand(width_layout, sign);
 	RzILOpBitVector *b = rvv_mixed_width_second_operand(scalar, sign);
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_narrow_scalar(scalar, sign),
+		.pre_loop = rvv_seq(sign && width_layout == RVV_BINARY_WIDEN_WIDE_SOURCE ? rvv_set_sign_bit(RVV_LARGE_EEW) : NULL,
+			rvv_set_narrow_operands(scalar, sign, sign)),
 		.value = subtract ? SUB(a, b) : ADD(a, b),
 	};
 	return rvv_lift_mixed_width(analysis, insn, width_layout, scalar, false, &callback);
@@ -103,7 +106,7 @@ static RzILOpEffect *rvv_lift_widening_multiply(RzAnalysis *analysis, cs_insn *i
 	RzILOpBitVector *a = rvv_mixed_width_first_operand(RVV_BINARY_WIDEN, vector_signed);
 	RzILOpBitVector *b = rvv_mixed_width_second_operand(scalar, other_signed);
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_narrow_scalar(scalar, other_signed),
+		.pre_loop = rvv_set_narrow_operands(scalar, vector_signed || other_signed, other_signed),
 		.value = accumulate
 			? rvv_elements_macc(a, b, rvv_mixed_width_binary_operand(RVV_BINARY_WIDEN, RVV_OPERAND_DST, RVV_DST_PHYREG))
 			: MUL(a, b),
@@ -117,7 +120,8 @@ static RzILOpEffect *rvv_lift_narrowing_shift(RzAnalysis *analysis, cs_insn *ins
 	RzILOpBitVector *distance = scalar ? VARL(RVV_SCALAR)
 					   : rvv_elements_shift_amount(rvv_mixed_width_second_operand(false, false), rvv_elements_width(RVV_LARGE_EEW));
 	RvvILCallback callback = {
-		.pre_loop = scalar ? SETL(RVV_SCALAR, rvv_elements_shift_amount(scalar, rvv_elements_width(RVV_LARGE_EEW))) : NULL,
+		.pre_loop = rvv_seq(arithmetic ? rvv_set_sign_bit(RVV_LARGE_EEW) : NULL,
+			scalar ? SETL(RVV_SCALAR, rvv_elements_shift_amount(scalar, rvv_elements_width(RVV_LARGE_EEW))) : NULL),
 		.value = rz_il_shift_right(value, distance, arithmetic),
 	};
 	return rvv_lift_mixed_width(analysis, insn, RVV_BINARY_NARROW, scalar, false, &callback);
@@ -133,7 +137,8 @@ static RzILOpEffect *rvv_lift_narrowing_clip(RzAnalysis *analysis, cs_insn *insn
 		rvv_elements_round_shift(VARL(RVV_RAW_RESULT), VARL(RVV_SHIFT_DISTANCE), sign, VARL(RVV_VXRM)));
 	RzILOpEffect *set_vxrm = SETL(RVV_VXRM, rvv_vxrm(analysis->bits));
 	RvvILCallback callback = {
-		.pre_loop = scalar ? SEQ2(set_vxrm, set_distance) : set_vxrm,
+		.pre_loop = rvv_seq(sign ? SEQ2(rvv_set_sign_bit(RVV_SMALL_EEW), rvv_set_sign_bit(RVV_LARGE_EEW)) : NULL,
+			scalar ? SEQ2(set_vxrm, set_distance) : set_vxrm),
 		.pre_element = scalar ? SEQ2(set_raw, set_rounded) : SEQ3(set_raw, set_distance, set_rounded),
 	};
 	rvv_saturate_result(&callback, analysis, RVV_ROUNDED_RESULT, RVV_SMALL_EEW, sign, false);

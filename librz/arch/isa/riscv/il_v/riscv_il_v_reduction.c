@@ -56,14 +56,15 @@ static RzILOpEffect *rvv_lift_reduction(RzAnalysis *analysis, cs_insn *insn,
 	RzILOpBitVector *element = rvv_elements_extend(rvv_binary_operand(RVV_SRC1_PHYREG), sign, RVV_EEW);
 	RvvILCallback callback = {
 		.pre_loop = SEQ2(
-			rvv_set_element_width(RVV_REDUCTION_EEW, rvv_eew_for_shift(analysis->bits, accumulator_shift)),
+			rvv_seq(rvv_set_element_width(RVV_REDUCTION_EEW, rvv_eew_for_shift(analysis->bits, accumulator_shift)),
+				sign ? SEQ2(rvv_set_sign_bit(RVV_EEW), rvv_set_sign_bit(RVV_REDUCTION_EEW)) : NULL),
 			SETL(RVV_REDUCTION_ACCUMULATOR, rvv_element0(vs1, sign, RVV_REDUCTION_EEW))),
 		.effect = SETL(RVV_REDUCTION_ACCUMULATOR,
 			op->build(VARL(RVV_REDUCTION_ACCUMULATOR), element)),
 	};
 	RzILOpEffect *write_element0 = rvv_set_element0(vd, VARL(RVV_REDUCTION_ACCUMULATOR), RVV_REDUCTION_EEW);
 	RzILOpEffect *body = SEQ2(
-		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
+		foreach_vec_element_lanewise(analysis, &layout, lmul_range, &callback),
 		BRANCH(NON_ZERO(VARG("vl")), write_element0, NOP()));
 	return BRANCH(legal, body, NOP());
 }

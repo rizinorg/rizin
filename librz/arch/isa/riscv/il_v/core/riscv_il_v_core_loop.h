@@ -9,15 +9,14 @@
 typedef enum {
 	/** The callback runs once per active element. */
 	RVV_LANEWISE_EFFECT_ONE_ELEMENT,
-	/** The callback runs once per physical register, on the bits from the current bit
-	 * offset up to RVV_EFFECT_END_BIT. It has to do any masking itself. */
+	/** The callback runs once per physical register, and only has a pre_loop and a value.
+	 * Only for unmasked instructions whose operands all have the same EEW. */
 	RVV_LANEWISE_EFFECT_FULL_PHYREG,
 } RvvLanewiseEffectSize;
 
 extern const char *const RVV_DST_PHYREG;
 extern const char *const RVV_EEW;
 extern const char *const RVV_EEW_BIT_OFFSET;
-extern const char *const RVV_EFFECT_END_BIT;
 extern const char *const RVV_ELEM_INDEX;
 extern const char *const RVV_LARGE_EEW;
 extern const char *const RVV_LARGE_EEW_BIT_OFFSET;
@@ -51,13 +50,15 @@ extern const char *const RVV_SRC2_PHYREG;
  * value from one element to the next.
  */
 typedef struct {
+	RvvLanewiseEffectSize effect_size;
 	/**
 	 * Runs exactly once per execution of the instruction, after the core loop's
 	 * initialization and before the first iteration. It also runs when there is no
 	 * iteration at all (vstart >= vl), but not when the instruction is illegal. The
-	 * element widths, with their lane masks and sign bits, are already set. The
+	 * element widths, with their lane masks, are already set. Their sign bits, the
 	 * current element and the physical-register scratchpads are not. This is the
-	 * place to compute what is the same for every element.
+	 * place to compute what is the same for every element, and to call
+	 * rvv_set_sign_bit() for each width whose sign bit the callback reads.
 	 */
 	RzILOpEffect *pre_loop;
 	/**
@@ -67,8 +68,9 @@ typedef struct {
 	RzILOpEffect *pre_element;
 	/**
 	 * What to write to the current destination element, RVV_VLEN wide. Bits above
-	 * the element's width are ignored. If NULL, nothing is written. Only for
-	 * RVV_LANEWISE_EFFECT_ONE_ELEMENT and for layouts that have a destination.
+	 * the element's width are ignored. If NULL, nothing is written. Only for layouts
+	 * that have a destination. With RVV_LANEWISE_EFFECT_FULL_PHYREG, it is the whole
+	 * destination register, and its elements outside vstart..vl-1 are ignored.
 	 */
 	RzILOpBitVector *value;
 	/** Runs for every active element, after the destination element is written. */
@@ -76,8 +78,7 @@ typedef struct {
 } RvvILCallback;
 
 RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
-	const RvvOperandLayout *layout, RvvLmulRange lmul_range,
-	RvvLanewiseEffectSize effect_size, const RvvILCallback *callback);
+	const RvvOperandLayout *layout, RvvLmulRange lmul_range, const RvvILCallback *callback);
 RzILOpEffect *rvv_lift_elementwise(RzAnalysis *analysis, const RvvOperandLayout *layout,
 	const RvvILCallback *callback);
 RzILOpEffect *rvv_lift_elementwise_to_mask(RzAnalysis *analysis, const RvvOperandLayout *layout,

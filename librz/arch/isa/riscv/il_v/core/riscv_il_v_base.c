@@ -306,20 +306,16 @@ bool rvv_lmul_range_is_empty(RvvLmulRange range) {
 	return range.min_exp > range.max_exp;
 }
 
-/* vlmul is the exponent of LMUL as a signed 3-bit value, and the reserved
- * encoding is -4, so the lower bound always rejects it. */
-static RzILOpBool *rvv_vlmul_in_range(RvvLmulRange range) {
-	RzILOpBool *in_range = SLE(SN(3, range.min_exp), rvv_vtype_vlmul(VARG("vtype")));
-	if (range.max_exp < RVV_LMUL_EXP_MAX) {
-		in_range = AND(in_range, SLE(rvv_vtype_vlmul(VARG("vtype")), SN(3, range.max_exp)));
-	}
-	return in_range;
+/* Whether bit vtype of legal is set. legal (owned) has a bit for every value of
+ * vma:vta:vsew:vlmul; a vtype with any higher bit set, such as vill, is not legal. */
+RzILOpBool *rvv_vtype_is_among(RzBitVector *legal, ut32 xlen) {
+	return AND(ULE(VARG("vtype"), UN(xlen, RVV_VTYPE_COUNT - 1)),
+		LSB(SHIFTR0(rz_il_op_new_bitv(legal), VARG("vtype"))));
 }
 
 /* The runtime check that vtype is legal for layout; range is the result of
  * rvv_layout_lmul_range() for the same layout. */
 RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range, ut32 xlen) {
-	RzILOpBool *vtype_ok = rvv_vtype_valid(xlen);
 	/* Every operand's actual EEW must remain in [8,128].  128 is used only as
 	 * the result/source of integer widening; individual instruction helpers
 	 * impose the tighter FP and memory limits. */
@@ -333,14 +329,15 @@ RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range,
 		min_shift = RZ_MIN(min_shift, layout->source2_eew_shift);
 		max_shift = RZ_MAX(max_shift, layout->source2_eew_shift);
 	}
-	RzILOpBool *legal = vtype_ok;
-	if (min_shift < 0) {
-		legal = AND(legal, UGE(rvv_vsew(xlen), UN(3, -min_shift)));
+	RzBitVector *legal = rz_bv_new(RVV_VTYPE_COUNT);
+	for (ut32 vtype = 0; vtype < RVV_VTYPE_COUNT; vtype++) {
+		int vsew = vtype >> 3 & 7;
+		RvvLmulExponent lmul = rvv_lmul_exp(vtype & 7);
+		bool sew_ok = vsew < 4 && vsew >= -min_shift && vsew <= 4 - max_shift;
+		bool lmul_ok = lmul.valid && lmul.value >= range.min_exp && lmul.value <= range.max_exp;
+		rz_bv_set(legal, vtype, sew_ok && lmul_ok);
 	}
-	if (max_shift > 0) {
-		legal = AND(legal, ULE(rvv_vsew(xlen), UN(3, 4 - max_shift)));
-	}
-	return AND(legal, rvv_vlmul_in_range(range));
+	return rvv_vtype_is_among(legal, xlen);
 }
 
 /* False exactly for the vlmul encodings under which the SEW-wide group at
@@ -390,15 +387,18 @@ static size_t rvv_element_width_index(const char *width_varname) {
 	return 0;
 }
 
-/* Set an element width local together with its lane mask and its sign bit, which
- * reads, writes and sign extensions at that width use. width is owned. */
+/* Set an element width local together with its lane mask. width is owned. */
 RzILOpEffect *rvv_set_element_width(const char *width_varname, RzILOpBitVector *width) {
-	size_t i = rvv_element_width_index(width_varname);
-	return SEQ3(SETL(width_varname, width),
-		SETL(rvv_element_widths[i].lane_mask,
-			rz_il_low_bits(rvv_elements_width(width_varname), RVV_VLEN, RVV_VLEN)),
-		SETL(rvv_element_widths[i].sign_bit,
-			riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN)));
+	return SEQ2(SETL(width_varname, width),
+		SETL(rvv_element_widths[rvv_element_width_index(width_varname)].lane_mask,
+			rz_il_low_bits(rvv_elements_width(width_varname), RVV_VLEN, RVV_VLEN)));
+}
+
+/* Set the sign bit of an element width that is already set. Every sign extension and
+ * signed saturation at that width needs it. */
+RzILOpEffect *rvv_set_sign_bit(const char *width_varname) {
+	return SETL(rvv_element_widths[rvv_element_width_index(width_varname)].sign_bit,
+		riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN));
 }
 
 RzILOpBitVector *rvv_elements_mask(const char *width_varname) {

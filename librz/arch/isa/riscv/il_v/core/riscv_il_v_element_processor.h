@@ -23,7 +23,14 @@ typedef struct {
 	RzILOpBitVector *(*build_with_width)(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width);
 	bool a_signed;
 	bool b_signed;
+	/** The same for all the elements of a register at once, given the name of the element
+	 * width; NULL if there is no such form. b is a register too, or, if
+	 * register_needs_scalar is set, the zero-extended scalar operand. */
+	RzILOpBitVector *(*build_register)(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
+	bool register_needs_scalar;
 } RvvAluOp;
+
+RzILOpBitVector *rvv_register_repeat(RzILOpBitVector *element, const char *width_varname);
 
 extern const RvvAluOp rvv_op_add;
 extern const RvvAluOp rvv_op_sub;

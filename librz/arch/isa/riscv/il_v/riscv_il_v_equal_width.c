@@ -49,23 +49,37 @@ static RzILOpBitVector *rvv_first_operand(bool sign) {
 	return rvv_elements_extend(rvv_binary_operand(RVV_SRC1_PHYREG), sign, RVV_EEW);
 }
 
-/* The current element of vs1, or the scalar that rvv_set_scalar() has set. */
+/* The current element of vs1, or the scalar that rvv_set_operands() has set. */
 static RzILOpBitVector *rvv_second_operand(bool has_scalar, bool sign) {
 	return has_scalar ? VARL(RVV_SCALAR)
 			  : rvv_elements_extend(rvv_binary_operand(RVV_SRC2_PHYREG), sign, RVV_EEW);
 }
 
-/* The pre_loop step of the scalar operand; NULL if there is none. */
-static RzILOpEffect *rvv_set_scalar(RzILOpBitVector *scalar, bool sign) {
-	return scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, sign, RVV_EEW)) : NULL;
+/* The pre_loop step of the operands: sets the sign bit if any is signed, and the scalar
+ * if there is one. NULL if there is nothing to set. */
+static RzILOpEffect *rvv_set_operands(RzILOpBitVector *scalar, bool any_signed, bool scalar_signed) {
+	return rvv_seq(any_signed ? rvv_set_sign_bit(RVV_EEW) : NULL,
+		scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, scalar_signed, RVV_EEW)) : NULL);
 }
 
 static RzILOpEffect *rvv_lift_alu(RzAnalysis *analysis, cs_insn *insn,
 	const RvvAluOp *op, RzILOpBitVector *scalar) {
+	bool masked = rvv_has_mask_operand(&insn->detail->riscv, 3);
+	if (op->build_register && !masked && (scalar || !op->register_needs_scalar)) {
+		if (scalar && !op->register_needs_scalar) {
+			scalar = rvv_register_repeat(scalar, RVV_EEW);
+		}
+		RvvILCallback callback = {
+			.effect_size = RVV_LANEWISE_EFFECT_FULL_PHYREG,
+			.pre_loop = scalar ? SETL(RVV_SCALAR, scalar) : NULL,
+			.value = op->build_register(VARL(RVV_SRC1_PHYREG), VARL(scalar ? RVV_SCALAR : RVV_SRC2_PHYREG), RVV_EEW),
+		};
+		return rvv_lift_two_operands(analysis, insn, scalar, &callback);
+	}
 	RzILOpBitVector *a = rvv_first_operand(op->a_signed);
 	RzILOpBitVector *b = rvv_second_operand(scalar, op->b_signed);
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_scalar(scalar, op->b_signed),
+		.pre_loop = rvv_set_operands(scalar, op->a_signed || op->b_signed, op->b_signed),
 		.value = op->build ? op->build(a, b) : op->build_with_width(a, b, rvv_elements_width(RVV_EEW)),
 	};
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
@@ -77,7 +91,7 @@ static RzILOpEffect *rvv_lift_mac(RzAnalysis *analysis, cs_insn *insn,
 	cs_riscv *ri = &insn->detail->riscv;
 	RzILOpBitVector *old_destination = rvv_binary_operand(RVV_DST_PHYREG);
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_scalar(scalar, false),
+		.pre_loop = rvv_set_operands(scalar, false, false),
 		.value = scalar
 			? op(VARL(RVV_SCALAR), rvv_binary_operand(RVV_SRC1_PHYREG), old_destination)
 			: op(rvv_binary_operand(RVV_SRC1_PHYREG), rvv_binary_operand(RVV_SRC2_PHYREG), old_destination),
@@ -95,7 +109,7 @@ static RzILOpEffect *rvv_lift_average(RzAnalysis *analysis, cs_insn *insn,
 	RzILOpBitVector *a = rvv_first_operand(sign);
 	RzILOpBitVector *b = rvv_second_operand(scalar, sign);
 	RvvILCallback callback = {
-		.pre_loop = rvv_seq(rvv_set_scalar(scalar, sign), SETL(RVV_VXRM, rvv_vxrm(analysis->bits))),
+		.pre_loop = rvv_seq(rvv_set_operands(scalar, sign, sign), SETL(RVV_VXRM, rvv_vxrm(analysis->bits))),
 		.pre_element = SETL(RVV_RAW_RESULT, subtract ? SUB(a, b) : ADD(a, b)),
 		.value = rvv_elements_round_shift(VARL(RVV_RAW_RESULT), rvv_elements_const(1), sign, VARL(RVV_VXRM)),
 	};
@@ -105,7 +119,7 @@ static RzILOpEffect *rvv_lift_average(RzAnalysis *analysis, cs_insn *insn,
 static RzILOpEffect *rvv_lift_scaling_shift(RzAnalysis *analysis, cs_insn *insn,
 	bool arithmetic, RzILOpBitVector *scalar) {
 	RvvILCallback callback = {
-		.pre_loop = rvv_seq(rvv_set_scalar(scalar, false), SETL(RVV_VXRM, rvv_vxrm(analysis->bits))),
+		.pre_loop = rvv_seq(rvv_set_operands(scalar, arithmetic, false), SETL(RVV_VXRM, rvv_vxrm(analysis->bits))),
 		.pre_element = SEQ2(SETL(RVV_RAW_RESULT, rvv_first_operand(arithmetic)),
 			SETL(RVV_SHIFT_DISTANCE, rvv_elements_shift_amount(rvv_second_operand(scalar, false), rvv_elements_width(RVV_EEW)))),
 		.value = rvv_elements_round_shift(VARL(RVV_RAW_RESULT),
@@ -119,7 +133,7 @@ static RzILOpEffect *rvv_lift_saturating_add_sub(RzAnalysis *analysis, cs_insn *
 	RzILOpBitVector *a = rvv_first_operand(sign);
 	RzILOpBitVector *b = rvv_second_operand(scalar, sign);
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_scalar(scalar, sign),
+		.pre_loop = rvv_set_operands(scalar, sign, sign),
 		.pre_element = SETL(RVV_RAW_RESULT, subtract ? SUB(a, b) : ADD(a, b)),
 	};
 	rvv_saturate_result(&callback, analysis, RVV_RAW_RESULT, RVV_EEW, sign, subtract);
@@ -132,7 +146,7 @@ static RzILOpEffect *rvv_lift_saturating_multiply(RzAnalysis *analysis, cs_insn 
 	RzILOpBitVector *rounded = rvv_elements_round_shift(VARL(RVV_RAW_RESULT),
 		VARL(RVV_SHIFT_DISTANCE), true, VARL(RVV_VXRM));
 	RvvILCallback callback = {
-		.pre_loop = rvv_seq(rvv_set_scalar(scalar, true),
+		.pre_loop = rvv_seq(rvv_set_operands(scalar, true, true),
 			SEQ2(SETL(RVV_VXRM, rvv_vxrm(analysis->bits)),
 				SETL(RVV_SHIFT_DISTANCE, SUB(rvv_elements_width(RVV_EEW), rvv_elements_const(1))))),
 		.pre_element = SEQ2(SETL(RVV_RAW_RESULT, product), SETL(RVV_ROUNDED_RESULT, rounded)),
@@ -287,7 +301,7 @@ static RzILOpEffect *rvv_lift_v0_data(RzAnalysis *analysis, cs_insn *insn,
 		return NOP();
 	}
 	RvvILCallback callback = {
-		.pre_loop = rvv_set_scalar(scalar, false),
+		.pre_loop = rvv_set_operands(scalar, false, false),
 		.value = op(rvv_first_operand(false), rvv_second_operand(scalar, false), rvv_mask_bit("v0")),
 	};
 	return rvv_lift_elementwise_eew_equals_sew(analysis, vd,

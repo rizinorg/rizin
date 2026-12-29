@@ -41,7 +41,8 @@ static RzILOpEffect *rvv_lift_to_mask(RzAnalysis *analysis, cs_insn *insn, bool 
 		.masked = masked,
 	};
 	RvvILCallback callback = {
-		.pre_loop = scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, sign, RVV_EEW)) : NULL,
+		.pre_loop = rvv_seq(sign ? rvv_set_sign_bit(RVV_EEW) : NULL,
+			scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, sign, RVV_EEW)) : NULL),
 		.value = BOOL_TO_BV(predicate, RVV_VLEN),
 	};
 	return rvv_lift_elementwise_to_mask(analysis, &layout, &callback);
