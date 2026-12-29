@@ -1402,12 +1402,31 @@ bool test_absint_state_pool_reuse(void) {
 	rz_absint_result_free(interp->inst, res);
 	mu_assert_eq(rz_pvector_len(&interp->inst->state_pool), pool_after_first, "state pool size stable on second run");
 
-	// Build a wide multi-branch CFG (80 sequential cbz diamonds -> >64 concurrent branch worklist states)
-	// and verify state_pool remains bounded by ABSINT_STATE_POOL_MAX_SIZE (64).
+	res = NULL;
+	code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS | RZ_ABSINT_RESULT_DIMEN_NO_ENTRY_STATES, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "no-entry-states first run ok");
+	RzIntervalTreeIter it;
+	RzAbsIntBlock *blk;
+	rz_interval_tree_foreach (&res->blocks, it, blk) {
+		mu_assert_null(blk->entry_state, "entry_state released into pool");
+		mu_assert_notnull(blk->il_block, "il_block cached on block");
+	}
+	rz_absint_result_free(interp->inst, res);
+	size_t pool_after_no_entry = rz_pvector_len(&interp->inst->state_pool);
+	mu_assert("entry states recycled into pool", pool_after_no_entry >= 4);
+
+	res = NULL;
+	code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS | RZ_ABSINT_RESULT_DIMEN_NO_ENTRY_STATES, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "no-entry-states second run ok");
+	rz_absint_result_free(interp->inst, res);
+	mu_assert_eq(rz_pvector_len(&interp->inst->state_pool), pool_after_no_entry, "state pool size stable on second no-entry-states run");
+
+	// Build a wide multi-branch CFG (140 sequential cbz diamonds -> >256 blocks)
+	// and verify state_pool remains bounded by ABSINT_STATE_POOL_MAX_SIZE (256).
 	RzStrBuf wide_hex;
 	rz_strbuf_init(&wide_hex);
 	rz_strbuf_append(&wide_hex, "hex://");
-	for (size_t i = 0; i < 80; i++) {
+	for (size_t i = 0; i < 140; i++) {
 		// cbz x0, +8; mov x1, 1; mov x2, 2
 		rz_strbuf_append(&wide_hex, "400000b4210080d2420080d2");
 	}
@@ -1417,10 +1436,10 @@ bool test_absint_state_pool_reuse(void) {
 	mu_assert_notnull(wide_interp, "init wide interp");
 	wide_interp->inst->config.val_domain = &counting_dom;
 	res = NULL;
-	code = rz_absint_run(wide_interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	code = rz_absint_run(wide_interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_NO_ENTRY_STATES, &res);
 	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "wide CFG run ok");
 	rz_absint_result_free(wide_interp->inst, res);
-	mu_assert("state pool bounded by cap", rz_pvector_len(&wide_interp->inst->state_pool) <= 64);
+	mu_assert("state pool bounded by cap", rz_pvector_len(&wide_interp->inst->state_pool) <= 256);
 	interp_free(wide_interp);
 
 	interp_free(interp);
