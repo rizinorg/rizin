@@ -127,7 +127,7 @@ typedef struct {
 	ut8 mark; ///< Byte, required to be zero.
 	ut32 timestamp; ///< File creation date in Microsoft’s ’fstat()’ format.
 	ut8 n; ///< Pathname length, n max 255, so name array len is 255
-	char pathname[MAX_NAME_LEN]; ///< specifies the Pathname of one file. In case of iTyp 4, more than one pathname may be specified.
+	char pathname[MAX_NAME_LEN_TERM]; ///< specifies the Pathname of one file. In case of iTyp 4, more than one pathname may be specified.
 } OMF_deplsts;
 
 /**
@@ -171,14 +171,14 @@ typedef struct {
 typedef struct {
 	ut16 index;
 	ut8 count;
-	ut32 sections[MAX_NAME_LEN];
+	ut32 sections[MAX_NAME_LEN_TERM];
 	ut32 vaddr;
 } OMF_group;
 
 typedef struct {
 	ut16 type_index;
 	ut8 n;
-	char name[MAX_NAME_LEN];
+	char name[MAX_NAME_LEN_TERM];
 	ut8 record_type;
 } OMF_extdef;
 
@@ -191,7 +191,7 @@ typedef struct {
 	OMF_segment **sections;
 	int SEC_INDEX;
 	ut32 nb_section;
-	char source_filename[MAX_NAME_LEN];
+	char source_filename[MAX_NAME_LEN_TERM];
 	OMF_record_handler *records;
 	RzPVector /*<OMF_lnames *>*/ *lnames_vec;
 	RzPVector /*<OMF_pes *>*/ *pe_vec;

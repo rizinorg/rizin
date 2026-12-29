@@ -101,27 +101,27 @@ bool check_unused_opcode(const ut8 opcode) {
 
 ut16 c166_CoREG(const ut8 bits) {
 	switch (bits) {
-	case 0b00000: {
+	case C166_COREG_MSW: { ///< 0b00000
 		///< MAC-Unit Status Word
 		return 0xffde;
 	}
-	case 0b00001: {
+	case C166_COREG_MAH: { ///< 0b00001
 		///< MAC-Unit Accumulator High Word
 		return 0xfe5e;
 	}
-	case 0b00010: {
+	case C166_COREG_MAS: { ///< 0b00010
 		///< MAS - Limited MAC-Unit Accumulator High Word
 		return -1; ///< Not documented value
 	}
-	case 0b00100: {
+	case C166_COREG_MAL: { ///< 0b00100
 		///< MAC-Unit Accumulator Low Word
 		return 0xfe5c;
 	}
-	case 0b00101: {
+	case C166_COREG_MCW: { ///< 0b00101
 		///< MAC-Unit Control Word
 		return 0xffdc;
 	}
-	case 0b00110: {
+	case C166_COREG_MRW: { ///< 0b00110
 		///< MAC-Unit Repeat Word
 		return 0xffda;
 	}

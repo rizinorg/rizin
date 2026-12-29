@@ -8,6 +8,22 @@
 #include "omf/omf_common.h"
 #include "c166/c166_raw.h"
 
+#define OMF166_MAX_TYPE_DEPTH       32
+#define OMF166_SYMB_BASE_SIZE       4 ///< 32-bit base address (DEBSYM frame_method == 0)
+#define OMF166_SYMB_TAIL_SIZE       3 ///< Offset16 + REP8
+#define OMF166_COMMENT_HDR_SIZE     2 ///< ComTyp_b2 + ComTyp_b1
+#define OMF166_DEPLST_META_SIZE     5 ///< Mark8 + Time32
+#define OMF166_LINNUM_FRAME_SIZE    2 ///< FrameNumber16
+#define OMF166_LINNUM_ENTRY_SIZE    4 ///< LineNumber16 + Offset16
+#define OMF166_UNK3_DUMP_MIN_SIZE   15 ///< Fixed 15-byte debug dump in load_omf_unk3
+#define OMF166_TYPNEW_COMP_CNT_SIZE 2 ///< NrOfComp16
+#define OMF166_TYPNEW_COMP_HDR_SIZE 8 ///< TI16 + Offset16 + Reserved16 + REP8 + POS8
+#define OMF166_TYPNEW_COMP_MIN_SIZE (OMF166_TYPNEW_COMP_HDR_SIZE + 1) ///< Header + 1-byte name length
+#define OMF166_TYPNEW_PTR_SIZE      5 ///< Size8 + Attrib8 + Reserved16 + TI8
+#define OMF166_TYPNEW_ARRAY_SIZE    8 ///< Dims8 + Attrib8 + TI16 + DimSz32
+#define OMF166_TYPNEW_FUNC_SIZE     5 ///< Attrib8 + RTypeTI16 + ParmListTI16
+#define OMF166_TYPNEW_STRUCT_SIZE   7 ///< Attrib8 + Size32 + MemberTI16
+
 // this value was chosen arbitrarily to made the loader work correctly
 // if someone want to implement rellocation for omf he has to remove this
 #define OMF166_BASE_ADDR 0x00
@@ -172,6 +188,20 @@
  */
 #define BITFIELD_DESCRIPTOR 0x25
 
+typedef enum omf_pointer_attribute_t {
+	POINTER_ATTRIBUTE_DATA = 1, ///< "POINTER: 1 = Data pointer (PAGE:OFFSET)"
+	POINTER_ATTRIBUTE_FUNCTION = 2, ///< "POINTER: 2 = Function pointer (SEG:OFFSET)"
+	POINTER_ATTRIBUTE_HUGE = 4, ///< "POINTER: 4 = Huge pointer (linear 32-Bit)"
+	POINTER_ATTRIBUTE_XHUGE = 8 ///< "POINTER: 8 = Xhuge pointer (linear 32-Bit)"
+} OMF_POINTER_ATTRIBUTE;
+
+typedef enum omf_data_type166_t {
+	DATA_TYPE166_BIT = 0,
+	DATA_TYPE166_DATA = 1,
+	DATA_TYPE166_CODE = 2,
+	DATA_TYPE166_CONST = 3
+} OMF_DATA_TYPE166;
+
 /**
  * \brief REP8[6-4] in LOCSYM record, these three bits encode the representation
  * type of the Offset16 field as follows:
@@ -283,8 +313,8 @@ typedef struct {
 	ut32 offset;
 	ut8 REP8;
 	ut8 POS8;
-	ut8 n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN];
+	ut8 n; ///< n max 255, so name array len is 255 + '\0'
+	char name[MAX_NAME_LEN_TERM];
 } OMF_component;
 
 typedef struct {
@@ -361,7 +391,7 @@ typedef struct {
 		struct {
 			bool is_struct; ///< 1 = struct, 2 = union
 			ut8 n; ///< struct/union-tag name length
-			char tagname[MAX_NAME_LEN]; ///< struct/union-tag name in OMF166 name format
+			char tagname[MAX_NAME_LEN_TERM]; ///< struct/union-tag name in OMF166 name format
 			ut32 size; ///< sizeof struct or union
 			ut16 member_ti; ///< reference to component list or `<void>`
 		} struct_union;
@@ -392,22 +422,20 @@ typedef struct {
 	ut8 REP8;
 	ut8 POS8; ///< contains a bit position if REP8 contains method 1 (RegBit)
 	ut8 n; ///< member name length
-	char name[MAX_NAME_LEN]; ///< member name in OMF166 name format
+	char name[MAX_NAME_LEN_TERM]; ///< member name in OMF166 name format
 } OMF_type_components;
 
 typedef struct {
 	ut16 NrOfComp16; ///< Specifies the number of components
-	OMF_type_components components[MAX_NAME_LEN];
+	OMF_type_components components[MAX_NAME_LEN_TERM];
 } OMF_type_component_list;
 
 typedef struct {
 	ut8 bits;
 	ut64 base_addr;
 	C16xCpuType cpu;
-	// ut64 isr_table[128];
-	// ut8 isr_count;
 	ut8 modinfo;
-	ut8 TI_INDEX; // int TI_INDEX;
+	ut8 TI_INDEX;
 	int SEC_INDEX;
 	RzTypeDB *typedb;
 	HtUP /*<OMF_type *>*/ *ht_types;

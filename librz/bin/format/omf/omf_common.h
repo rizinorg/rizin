@@ -8,7 +8,12 @@
 #include <rz_bin.h>
 #include "omf/omf_specs.h"
 
-#define MAX_NAME_LEN UT8_MAX
+#define MAX_NAME_LEN           UT8_MAX
+#define MAX_NAME_LEN_TERM      (UT8_MAX + 1)
+#define OMF_RECORD_HDR_SIZE    3 ///< RecTyp8 + RecLen16
+#define OMF_RECORD_CHKSUM_SIZE 1 ///< Trailing 1-byte checksum
+#define OMF_BLKDEF_FRAME_SIZE  2 ///< FrameNumber16
+#define OMF_BLKDEF_TAIL_SIZE   7 ///< BlockOffset16 + BlockLength16 + PInfo8 + Reserved16
 
 typedef enum omf_memory_model_t {
 	OMF166_MEMORY_MODEL_XLARGE = 0x0, ///< XLarge: 'xhuge' data, 'far' funcs
@@ -96,12 +101,12 @@ typedef struct {
 	ut16 LineNumber; ///< gives the line number in range 0 to 32767. The most significant bit is reserved for future use and is always zero.
 	ut64 address; ///< Specifies the address of the following line numbers using the base address + offset format.
 	ut8 n;
-	char filename[MAX_NAME_LEN];
+	char filename[MAX_NAME_LEN_TERM];
 } OMF_linnums;
 
 typedef struct {
 	ut16 index;
-	char name[MAX_NAME_LEN];
+	char name[MAX_NAME_LEN_TERM];
 } OMF_lnames;
 
 typedef struct {
@@ -111,8 +116,8 @@ typedef struct {
 
 typedef struct {
 	ut16 index; // 51
-	ut8 n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN];
+	ut8 n; ///< n max 255, so name array len is 255 + '\0'
+	char name[MAX_NAME_LEN_TERM];
 	ut32 timestamp;
 } OMF_debug_includes;
 
@@ -129,7 +134,7 @@ typedef struct {
  * symbol record(s) enclosed by a BLKDEF and a BLKEND record.
  *
  * BLKDEF records may be nested.
- * Each BLKDEF record is matched by a corresponding BLKEND record in the the same nesting level.
+ * Each BLKDEF record is matched by a corresponding BLKEND record in the same nesting level.
  * The maximum nesting is 32 (introduced by the C166 compiler).
  * The sequence of BLKDEF records defines the implicite number of each BLKDEF record.
  * This sequence number may be referred to by a BlockIndex, as may be the case in DEBSYM records.
@@ -138,8 +143,8 @@ typedef struct {
 	ut16 GroupIndex;
 	ut16 SectionIndex;
 	ut16 FrameNumber; // (optional) if GroupIndex and SectionIndex equals 0
-	ut8 n; ///< Pathname length, n max 255, so name array len is 255
-	char name[MAX_NAME_LEN]; ///< is the block name. If the record describes an unnamed block, then a null name is used.
+	ut8 n; ///< Pathname length, n max 255, so name array len is 255 + '\0'
+	char name[MAX_NAME_LEN_TERM]; ///< is the block name. If the record describes an unnamed block, then a null name is used.
 	ut16 BlockOffset16; ///< is a 16 Bit value which is the offset of the first byte of the block with respect to the referent value specified by ’BlockBase’.
 	ut16 BlockLength16; ///< this field gives the length of the block in bytes.
 
@@ -155,7 +160,7 @@ typedef struct {
 	bool nolist; ///< no list bit; 1 = comment may not be purged from the file
 	bool is_filename;
 	ut8 n;
-	char text[MAX_NAME_LEN]; ///< this field provides the commentary text.
+	char text[MAX_NAME_LEN_TERM]; ///< this field provides the commentary text.
 } OMF_coments;
 
 /**
@@ -196,8 +201,8 @@ typedef struct {
 	ut32 offset;
 	ut32 Seclen;
 	bool isXSec; ///< XSECDEF and SECDEF is same records
-	ut8 n51; ///< name length, n max 255, so name array len is 255
-	char name51[MAX_NAME_LEN];
+	ut8 n51; ///< name length, n max 255, so name array len is 255 + '\0'
+	char name51[MAX_NAME_LEN_TERM];
 } OMF_sections;
 
 /**
@@ -206,8 +211,8 @@ typedef struct {
 typedef struct {
 	bool is_data;
 	ut32 base; ///< specifies the local address base for the following symbolic formation using the base address format.
-	ut8 n; ///< n max 255, so name array len is 255
-	char name[MAX_NAME_LEN]; ///< represents the symbol name
+	ut8 n; ///< n max 255, so name array len is 255 + '\0'
+	char name[MAX_NAME_LEN_TERM]; ///< represents the symbol name
 	ut64 size;
 	ut16 seg_idx;
 	ut32 offset; ///< is a 16 Bit offset of the symbol with respect to the referent value pecified by ’LocBase’.
@@ -294,6 +299,7 @@ ut8 rz_bin_omf_get_bits(RZ_NONNULL const void *target_obj);
 int omf_line_sample_cmp(const void *a, const void *b, void *user);
 bool rz_bin_format_omf_load_all_records(RZ_NONNULL rz_bin_omf_base_obj *base_obj, RZ_NONNULL const ut8 *buf, const size_t size);
 RZ_IPI bool omf_check_buffer(RzBuffer *b);
+RZ_IPI bool omf_read_string(RZ_NONNULL const ut8 *src, RZ_NONNULL RZ_INOUT size_t *offset, const size_t limit, RZ_NONNULL RZ_OUT char *str, RZ_NULLABLE RZ_OUT ut8 *out_len);
 RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset);
 RZ_API ut8 c166_memory_model_type(ut8 modinfo);
 RZ_API char *c166_get_memory_model(ut8 modinfo);
