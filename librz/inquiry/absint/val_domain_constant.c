@@ -19,10 +19,10 @@ typedef struct {
 	 */
 	bool is_const;
 	/**
-	 * \brief The single constant value.
+	 * \brief The single constant value (embedded inline to avoid a second allocation).
 	 * If is_const is unset this might hold garbage.
 	 */
-	RzBitVector *bv;
+	RzBitVector bv;
 } ValueData;
 
 /**
@@ -40,7 +40,7 @@ static RZ_OWN RzAbsIntVal *val_new_top() {
 		return NULL;
 	}
 	ad->is_const = false;
-	ad->bv = rz_bv_new(64);
+	rz_bv_init(&ad->bv, 64);
 	return pack(ad);
 }
 
@@ -49,7 +49,7 @@ static void val_free(RzAbsIntVal *val) {
 		return;
 	}
 	ValueData *adata = AD(val);
-	rz_bv_free(adata->bv);
+	rz_bv_fini(&adata->bv);
 	free(adata);
 }
 
@@ -57,11 +57,15 @@ static bool val_is_top(RZ_NONNULL const RzAbsIntVal *val) {
 	return !AD(val)->is_const;
 }
 
-bool static val_may_be_bool(RZ_NONNULL const RzAbsIntVal *val, bool value) {
-	if (!AD(val)->is_const) {
+static bool val_may_be_bool(RZ_NONNULL const RzAbsIntVal *val, bool value) {
+	ValueData *ad = AD(val);
+	if (!ad->is_const) {
 		return true;
 	}
-	return value != rz_bv_is_zero_vector(AD(val)->bv);
+	if (ad->bv.len <= 64) {
+		return value != (ad->bv.bits.small_u == 0);
+	}
+	return value != rz_bv_is_zero_vector(&ad->bv);
 }
 
 static void val_set_top(RZ_NONNULL RzAbsIntVal *val) {
@@ -69,27 +73,44 @@ static void val_set_top(RZ_NONNULL RzAbsIntVal *val) {
 }
 
 static void val_set_const_bool(RZ_OUT RZ_NONNULL RzAbsIntVal *dst, bool src) {
-	AD(dst)->is_const = true;
-	rz_bv_cast_inplace(AD(dst)->bv, 1, false);
-	rz_bv_set_from_ut64(AD(dst)->bv, src ? 1 : 0);
+	ValueData *ad = AD(dst);
+	ad->is_const = true;
+	if (ad->bv.len <= 64) {
+		ad->bv.len = 1;
+		ad->bv.bits.small_u = src ? 1 : 0;
+		return;
+	}
+	rz_bv_cast_inplace(&ad->bv, 1, false);
+	rz_bv_set_from_ut64(&ad->bv, src ? 1 : 0);
 }
 
 static void val_set_const_bv(RZ_OUT RZ_NONNULL RzAbsIntVal *dst, RZ_IN RZ_NONNULL RzBitVector *src) {
-	AD(dst)->is_const = true;
-	rz_bv_cast_inplace(AD(dst)->bv, rz_bv_len(src), false);
-	rz_bv_copy(AD(dst)->bv, src);
+	ValueData *ad = AD(dst);
+	ad->is_const = true;
+	if (ad->bv.len <= 64 && src->len <= 64) {
+		ad->bv.len = src->len;
+		ad->bv.bits.small_u = src->bits.small_u;
+		return;
+	}
+	rz_bv_cast_inplace(&ad->bv, rz_bv_len(src), false);
+	rz_bv_copy(&ad->bv, src);
 }
 
 static void val_copy(RzAbsIntVal *dst_val, const RzAbsIntVal *src_val) {
 	ValueData *dst = AD(dst_val);
 	ValueData *src = AD(src_val);
-	rz_return_if_fail(dst && src && dst->bv && src->bv);
+	rz_return_if_fail(dst && src);
 	dst->is_const = src->is_const;
 	if (!src->is_const) {
 		return;
 	}
-	rz_bv_cast_inplace(dst->bv, rz_bv_len(src->bv), false);
-	rz_bv_copy(dst->bv, src->bv);
+	if (dst->bv.len <= 64 && src->bv.len <= 64) {
+		dst->bv.len = src->bv.len;
+		dst->bv.bits.small_u = src->bv.bits.small_u;
+		return;
+	}
+	rz_bv_cast_inplace(&dst->bv, rz_bv_len(&src->bv), false);
+	rz_bv_copy(&dst->bv, &src->bv);
 }
 
 /**
@@ -99,9 +120,16 @@ static void val_copy(RzAbsIntVal *dst_val, const RzAbsIntVal *src_val) {
 static bool join_val(RZ_BORROW RZ_INOUT RzAbsIntVal *a, RZ_BORROW RZ_IN const RzAbsIntVal *b) {
 	ValueData *ad = AD(a);
 	ValueData *bd = AD(b);
-	if (ad->is_const && bd->is_const && rz_bv_eq(ad->bv, bd->bv)) {
-		// identical values, a already has the least upper bound
-		return false;
+	if (ad->is_const && bd->is_const) {
+		if (ad->bv.len <= 64 && bd->bv.len <= 64) {
+			if (ad->bv.len == bd->bv.len && ad->bv.bits.small_u == bd->bv.bits.small_u) {
+				// identical values, a already has the least upper bound
+				return false;
+			}
+		} else if (rz_bv_eq(&ad->bv, &bd->bv)) {
+			// identical values, a already has the least upper bound
+			return false;
+		}
 	}
 	// for anything else, the least upper bound is top
 	bool changed = ad->is_const;
@@ -113,7 +141,7 @@ static bool val_as_str(RZ_NONNULL const RzAbsIntVal *val, RZ_NONNULL RZ_OUT RzSt
 	rz_return_val_if_fail(val && sb, false);
 	ValueData *av = AD(val);
 	if (av->is_const) {
-		char *s = rz_bv_as_hex_string(av->bv, false);
+		char *s = rz_bv_as_hex_string(&av->bv, false);
 		if (!s) {
 			return false;
 		}
@@ -126,26 +154,38 @@ static bool val_as_str(RZ_NONNULL const RzAbsIntVal *val, RZ_NONNULL RZ_OUT RzSt
 }
 
 static bool to_concrete_const(RZ_NONNULL const RzAbsIntVal *val, RZ_NULLABLE RZ_OUT RzBitVector *out) {
-	if (!AD(val)->is_const) {
+	ValueData *ad = AD(val);
+	if (!ad->is_const) {
 		return false;
 	}
 	if (out) {
-		rz_bv_cast_inplace(out, rz_bv_len(AD(val)->bv), false);
-		rz_bv_copy(out, AD(val)->bv);
+		if (out->len <= 64 && ad->bv.len <= 64) {
+			out->len = ad->bv.len;
+			out->bits.small_u = ad->bv.bits.small_u;
+		} else {
+			rz_bv_cast_inplace(out, rz_bv_len(&ad->bv), false);
+			rz_bv_copy(out, &ad->bv);
+		}
 	}
 	return true;
 }
 
 static void eval_cast(ut32 length, RZ_NONNULL const RzAbsIntVal *fill, RZ_INOUT RZ_NONNULL RzAbsIntVal *val) {
-	if (!AD(val)->is_const || !AD(fill)->is_const) {
+	ValueData *ad = AD(val);
+	ValueData *fd = AD(fill);
+	if (!ad->is_const || !fd->is_const) {
 		val_set_top(val);
 		return;
 	}
-	rz_bv_cast_inplace(AD(val)->bv, length, !rz_bv_is_zero_vector(AD(fill)->bv));
+	bool fill_bit = fd->bv.len <= 64 ? (fd->bv.bits.small_u != 0) : !rz_bv_is_zero_vector(&fd->bv);
+	rz_bv_cast_inplace(&ad->bv, length, fill_bit);
 }
 
 static void eval_shift(bool right, RZ_NONNULL RZ_INOUT RzAbsIntVal *x, RZ_NONNULL const RzAbsIntVal *y, RZ_NONNULL const RzAbsIntVal *fill_bit) {
-	if (!AD(x)->is_const || !AD(y)->is_const || !AD(fill_bit)->is_const) {
+	ValueData *xd = AD(x);
+	ValueData *yd = AD(y);
+	ValueData *fd = AD(fill_bit);
+	if (!xd->is_const || !yd->is_const || !fd->is_const) {
 		// Hint: there are some more cases that could be handled better:
 		// - x is either all 1 or all 0 => any shift will produce the same result
 		// - y is 0 => fill_bit may be top and the result is still known to be just x
@@ -155,7 +195,8 @@ static void eval_shift(bool right, RZ_NONNULL RZ_INOUT RzAbsIntVal *x, RZ_NONNUL
 	}
 	bool (*shift)(RzBitVector *bv, ut32 size, bool fill_bit);
 	shift = right ? rz_bv_rshift_fill : rz_bv_lshift_fill;
-	shift(AD(x)->bv, rz_bv_to_ut64(AD(y)->bv), !rz_bv_is_zero_vector(AD(fill_bit)->bv));
+	bool fb = fd->bv.len <= 64 ? (fd->bv.bits.small_u != 0) : !rz_bv_is_zero_vector(&fd->bv);
+	shift(&xd->bv, rz_bv_to_ut64(&yd->bv), fb);
 }
 
 static void eval_binop(RzILOpPureCode code, RZ_NONNULL RZ_INOUT RzAbsIntVal *x, RZ_NONNULL const RzAbsIntVal *y) {
@@ -163,8 +204,8 @@ static void eval_binop(RzILOpPureCode code, RZ_NONNULL RZ_INOUT RzAbsIntVal *x, 
 		val_set_top(x);
 		return;
 	}
-	RzBitVector *xv = AD(x)->bv;
-	RzBitVector *yv = AD(y)->bv;
+	RzBitVector *xv = &AD(x)->bv;
+	RzBitVector *yv = &AD(y)->bv;
 	switch (code) {
 	case RZ_IL_OP_APPEND:
 		rz_bv_append_inplace(xv, yv);
@@ -217,7 +258,7 @@ static void eval_unop(RzILOpPureCode code, RZ_NONNULL RZ_INOUT RzAbsIntVal *val)
 	if (!AD(val)->is_const) {
 		return;
 	}
-	RzBitVector *bv = AD(val)->bv;
+	RzBitVector *bv = &AD(val)->bv;
 	switch (code) {
 	case RZ_IL_OP_LOGNOT:
 	case RZ_IL_OP_INV:
