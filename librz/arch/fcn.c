@@ -2623,7 +2623,7 @@ RZ_API RZ_OWN char *rz_analysis_function_get_signature_with_location(RZ_NONNULL 
 RZ_API void rz_analysis_function_set_type(RzAnalysis *a, RZ_NONNULL RzAnalysisFunction *f, RZ_NONNULL RzCallable *callable) {
 	rz_return_if_fail(a && f && callable);
 	// Set the cc first, it will be used further down.
-	if (callable->cc) {
+	if (callable->cc && rz_analysis_cc_exist(a, callable->cc)) {
 		f->cc = rz_str_constpool_get(&a->constpool, callable->cc);
 	}
 	// All args will be overwritten
