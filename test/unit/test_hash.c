@@ -3,6 +3,8 @@
 
 #include <rz_util.h>
 #include <rz_hash.h>
+#include <rz_th.h>
+#include "../../librz/hash/algorithms/crc/crca.h"
 #include "minunit.h"
 
 typedef struct {
@@ -403,13 +405,192 @@ bool test_crc_table_streaming(void) {
 	mu_end;
 }
 
+bool test_crc_reuse_and_uninit(void) {
+	ut8 data[512];
+	for (size_t i = 0; i < sizeof(data); i++) {
+		data[i] = (ut8)(i * 37 + 13);
+	}
+	RzHash *rh = rz_hash_new();
+	mu_assert_notnull(rh, "rz_hash_new");
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(hashes_to_test); i++) {
+		const hash_data_t *hd = &hashes_to_test[i];
+		const char *algo = hd->algo;
+		if (!rz_str_startswith(algo, "crc")) {
+			continue;
+		}
+		const RzHashPlugin *plugin = rz_hash_plugin_by_name(rh, algo);
+		mu_assert_notnull(plugin, algo);
+
+		void *ctx = plugin->context_new();
+		mu_assert_notnull(ctx, algo);
+		RzHashSize dgst_sz = plugin->digest_size(ctx);
+		mu_assert_true(dgst_sz > 0 && dgst_sz <= 8, algo);
+		const utcrc *first_table = ((RzCrc *)ctx)->table;
+		mu_assert_notnull(first_table, algo);
+
+		ut8 dgst_short[8] = { 0 };
+		ut8 dgst_long[8] = { 0 };
+		ut8 dgst_short2[8] = { 0 };
+		char hex[17] = { 0 };
+
+		// Cycle 1: short input (< 32 bytes) on reused plugin context
+		mu_assert_true(plugin->init(ctx), algo);
+		mu_assert_ptreq(((RzCrc *)ctx)->table, first_table, algo);
+		mu_assert_true(plugin->update(ctx, hd->input, hd->input_size), algo);
+		mu_assert_true(plugin->final(ctx, dgst_short), algo);
+		rz_hex_bin2str(dgst_short, (int)dgst_sz, hex);
+		mu_assert_streq(hex, hd->expected, algo);
+
+		// Cycle 2: long input (512 bytes) on same plugin context
+		mu_assert_true(plugin->init(ctx), algo);
+		mu_assert_ptreq(((RzCrc *)ctx)->table, first_table, algo);
+		mu_assert_true(plugin->update(ctx, data, sizeof(data)), algo);
+		mu_assert_true(plugin->final(ctx, dgst_long), algo);
+
+		// Cycle 3: short input again proves state resets cleanly while table stays cached
+		mu_assert_true(plugin->init(ctx), algo);
+		mu_assert_ptreq(((RzCrc *)ctx)->table, first_table, algo);
+		mu_assert_true(plugin->update(ctx, hd->input, hd->input_size), algo);
+		mu_assert_true(plugin->final(ctx, dgst_short2), algo);
+		mu_assert_memeq(dgst_short2, dgst_short, dgst_sz, algo);
+		plugin->context_free(ctx);
+
+		// Repeated rz_hash_cfg_init/update/final on the same RzHashCfg
+		RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, algo);
+		mu_assert_notnull(md, algo);
+		mu_assert_true(rz_hash_cfg_update(md, data, sizeof(data)), algo);
+		mu_assert_true(rz_hash_cfg_final(md), algo);
+		RzHashSize cfg_sz = 0;
+		const ut8 *cfg_res = rz_hash_cfg_get_result(md, algo, &cfg_sz);
+		mu_assert_notnull(cfg_res, algo);
+		mu_assert_eq(cfg_sz, dgst_sz, algo);
+		mu_assert_memeq(cfg_res, dgst_long, dgst_sz, algo);
+
+		mu_assert_true(rz_hash_cfg_init(md), algo);
+		mu_assert_true(rz_hash_cfg_update(md, hd->input, hd->input_size), algo);
+		mu_assert_true(rz_hash_cfg_final(md), algo);
+		char *cfg_str = rz_hash_cfg_get_result_string(md, algo, NULL, false);
+		mu_assert_streq(cfg_str, hd->expected, algo);
+		free(cfg_str);
+		rz_hash_cfg_free(md);
+
+		// Stack-allocated poisoned RzCrc structs (non-zero garbage simulating uninitialized stack)
+		RzCrc stack_ctx;
+		ut8 dgst_stack[8] = { 0 };
+		memset(&stack_ctx, 0xaa, sizeof(stack_ctx));
+		mu_assert_true(plugin->init(&stack_ctx), algo);
+		mu_assert_ptreq(stack_ctx.table, first_table, algo);
+		mu_assert_true(plugin->update(&stack_ctx, data, sizeof(data)), algo);
+		mu_assert_true(plugin->final(&stack_ctx, dgst_stack), algo);
+		mu_assert_memeq(dgst_stack, dgst_long, dgst_sz, algo);
+
+		memset(&stack_ctx, 0xff, sizeof(stack_ctx));
+		mu_assert_true(plugin->init(&stack_ctx), algo);
+		mu_assert_ptreq(stack_ctx.table, first_table, algo);
+		mu_assert_true(plugin->update(&stack_ctx, hd->input, hd->input_size), algo);
+		mu_assert_true(plugin->final(&stack_ctx, dgst_stack), algo);
+		mu_assert_memeq(dgst_stack, dgst_short, dgst_sz, algo);
+
+		// Verify bit-by-bit fallback (table == NULL) matches cached table across all presets
+		ut8 dgst_bit[8] = { 0 };
+		mu_assert_true(plugin->init(&stack_ctx), algo);
+		stack_ctx.table = NULL;
+		mu_assert_true(plugin->update(&stack_ctx, data, 0), algo);
+		mu_assert_true(plugin->update(&stack_ctx, data, sizeof(data)), algo);
+		mu_assert_true(plugin->final(&stack_ctx, dgst_bit), algo);
+		mu_assert_memeq(dgst_bit, dgst_long, dgst_sz, algo);
+
+		// Verify small_block (internal stack RzCrc) on 512-byte input
+		ut8 *sb_dgst = NULL;
+		RzHashSize sb_sz = 0;
+		mu_assert_true(plugin->small_block(data, sizeof(data), &sb_dgst, &sb_sz), algo);
+		mu_assert_notnull(sb_dgst, algo);
+		mu_assert_eq(sb_sz, dgst_sz, algo);
+		mu_assert_memeq(sb_dgst, dgst_long, dgst_sz, algo);
+		free(sb_dgst);
+	}
+
+	rz_hash_free(rh);
+	mu_end;
+}
+
+typedef struct {
+	const RzHash *rh;
+	bool ok;
+} CrcThreadCtx;
+
+static void *crc_thread_worker(void *user) {
+	CrcThreadCtx *tctx = (CrcThreadCtx *)user;
+	static const char *algos[] = { "crc8smbus", "crc15can", "crc16", "crc24", "crc32", "crc64xz" };
+	static const char *expected[] = { "4f", "2dbc", "c877", "00c0b593", "35c246d5", "973e3e8df55a98d9" };
+	const ut8 input[] = "password";
+	bool ok = true;
+
+	for (size_t iter = 0; iter < 16 && ok; iter++) {
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(algos) && ok; i++) {
+			const RzHashPlugin *plugin = rz_hash_plugin_by_name(tctx->rh, algos[i]);
+			if (!plugin) {
+				ok = false;
+				break;
+			}
+			RzCrc stack_ctx;
+			memset(&stack_ctx, 0x55, sizeof(stack_ctx));
+			ut8 dgst[8] = { 0 };
+			char hex[17] = { 0 };
+			if (!plugin->init(&stack_ctx) ||
+				!plugin->update(&stack_ctx, input, sizeof(input) - 1) ||
+				!plugin->final(&stack_ctx, dgst)) {
+				ok = false;
+				break;
+			}
+			RzHashSize sz = plugin->digest_size(&stack_ctx);
+			if (sz == 0 || sz > sizeof(dgst)) {
+				ok = false;
+				break;
+			}
+			rz_hex_bin2str(dgst, (int)sz, hex);
+			if (strcmp(hex, expected[i]) != 0) {
+				ok = false;
+				break;
+			}
+		}
+	}
+	tctx->ok = ok;
+	return NULL;
+}
+
+bool test_crc_multithreaded(void) {
+	RzHash *rh = rz_hash_new();
+	mu_assert_notnull(rh, "rz_hash_new");
+
+	CrcThreadCtx ctxs[4];
+	RzThread *threads[4] = { NULL };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(threads); i++) {
+		ctxs[i].rh = rh;
+		ctxs[i].ok = false;
+		threads[i] = rz_th_new(crc_thread_worker, &ctxs[i]);
+		mu_assert_notnull(threads[i], "rz_th_new");
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(threads); i++) {
+		mu_assert_true(rz_th_wait(threads[i]), "rz_th_wait");
+		rz_th_free(threads[i]);
+		mu_assert_true(ctxs[i].ok, "worker crc check");
+	}
+
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_crc_multithreaded);
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
 	mu_run_test(test_crc_table_streaming);
+	mu_run_test(test_crc_reuse_and_uninit);
 	return tests_passed != tests_run;
 }
 

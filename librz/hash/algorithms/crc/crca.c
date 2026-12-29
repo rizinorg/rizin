@@ -4,8 +4,12 @@
 // some definitions and test cases borrowed from http://www.nightmare.com/~ryb/code/CrcMoose.py (Ray Burr)
 
 #include "crca.h"
-
-#define CRC_TABLE_MIN_LEN 32
+#include <rz_util/rz_assert.h>
+#if __WINDOWS__
+#include <rz_windows.h>
+#elif HAVE_PTHREAD
+#include <pthread.h>
+#endif
 
 typedef struct {
 	utcrc crc;
@@ -24,26 +28,13 @@ static inline ut8 crc_reflect8(ut8 b) {
 	return (ut8)((reflect4[b & 0xf] << 4) | reflect4[b >> 4]);
 }
 
-static void crc_build_table(RzCrc *ctx) {
-	const ut32 shift = ctx->size - 8;
-	const ut32 top = ctx->size - 1;
-	for (ut32 b = 0; b < 256; b++) {
-		utcrc r = (utcrc)b << shift;
-		for (int j = 0; j < 8; j++) {
-			r = ((r >> top) & 1 ? ctx->poly : 0) ^ (r << 1);
-		}
-		ctx->table[b] = r;
-	}
-	ctx->table_ready = true;
-}
-
 void crc_init_custom(RzCrc *ctx, utcrc crc, ut32 size, int reflect, utcrc poly, utcrc xout) {
 	ctx->crc = crc;
 	ctx->size = size;
 	ctx->reflect = reflect;
 	ctx->poly = poly;
 	ctx->xout = xout;
-	ctx->table_ready = false;
+	ctx->table = NULL;
 }
 
 void crc_update(RzCrc *ctx, const ut8 *data, ut32 sz) {
@@ -51,12 +42,9 @@ void crc_update(RzCrc *ctx, const ut8 *data, ut32 sz) {
 		return;
 	}
 	utcrc crc = ctx->crc;
-	if (!ctx->table_ready && sz >= CRC_TABLE_MIN_LEN && ctx->size >= 8 && ctx->size <= 64) {
-		crc_build_table(ctx);
-	}
-	if (ctx->table_ready) {
+	const utcrc *table = ctx->table;
+	if (table) {
 		const ut32 shift = ctx->size - 8;
-		const utcrc *table = ctx->table;
 		if (ctx->reflect) {
 			for (ut32 i = 0; i < sz; i++) {
 				const ut8 d = crc_reflect8(data[i]);
@@ -156,9 +144,79 @@ static const RzCrcPreset crc_presets[] = {
 	CRC_PRESET(0xFFFFFFFFFFFFFFFF, 64, 1, 0x000000000000001b, 0xFFFFFFFFFFFFFFFF), // CRC-64/ISO,      "123456789" -> 0xb90956c775a41001
 };
 
+static utcrc crc_poly_tables[CRC_PRESET_SIZE][256];
+static const utcrc *crc_preset_tables[CRC_PRESET_SIZE];
+
+static void crc_build_table(utcrc table[256], ut32 size, utcrc poly) {
+	const ut32 shift = size - 8;
+	const ut32 top = size - 1;
+	for (ut32 b = 0; b < 256; b++) {
+		utcrc r = (utcrc)b << shift;
+		for (int j = 0; j < 8; j++) {
+			r = ((r >> top) & 1 ? poly : 0) ^ (r << 1);
+		}
+		table[b] = r;
+	}
+}
+
+static void crc_init_preset_tables(void) {
+	size_t n_tables = 0;
+	for (size_t i = 0; i < CRC_PRESET_SIZE; i++) {
+		const RzCrcPreset *p = &crc_presets[i];
+		const utcrc *found = NULL;
+		for (size_t j = 0; j < i; j++) {
+			if (crc_presets[j].size == p->size && crc_presets[j].poly == p->poly) {
+				found = crc_preset_tables[j];
+				break;
+			}
+		}
+		if (found) {
+			crc_preset_tables[i] = found;
+		} else {
+			crc_build_table(crc_poly_tables[n_tables], p->size, p->poly);
+			crc_preset_tables[i] = crc_poly_tables[n_tables];
+			n_tables++;
+		}
+	}
+}
+
+#if __WINDOWS__
+static INIT_ONCE crc_tables_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK crc_init_preset_tables_w32(PINIT_ONCE once, PVOID param, PVOID *context) {
+	(void)once;
+	(void)param;
+	(void)context;
+	crc_init_preset_tables();
+	return TRUE;
+}
+
+static void crc_ensure_preset_tables(void) {
+	InitOnceExecuteOnce(&crc_tables_once, crc_init_preset_tables_w32, NULL, NULL);
+}
+#elif HAVE_PTHREAD
+static pthread_once_t crc_tables_once = PTHREAD_ONCE_INIT;
+
+static void crc_ensure_preset_tables(void) {
+	pthread_once(&crc_tables_once, crc_init_preset_tables);
+}
+#else
+static bool crc_tables_ready = false;
+
+static void crc_ensure_preset_tables(void) {
+	if (!crc_tables_ready) {
+		crc_init_preset_tables();
+		crc_tables_ready = true;
+	}
+}
+#endif
+
 void crc_init_preset(RzCrc *ctx, RzCrcPresets preset) {
+	rz_return_if_fail(ctx && preset < CRC_PRESET_SIZE);
+	crc_ensure_preset_tables();
 	const RzCrcPreset *p = &crc_presets[preset];
 	crc_init_custom(ctx, p->crc, p->size, p->reflect, p->poly, p->xout);
+	ctx->table = crc_preset_tables[preset];
 }
 
 utcrc rz_hash_crc_preset(const ut8 *data, ut32 size, RzCrcPresets preset) {

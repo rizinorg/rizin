@@ -71,8 +71,7 @@ typedef struct {
 	int reflect;
 	utcrc poly;
 	utcrc xout;
-	bool table_ready;
-	utcrc table[256];
+	const utcrc *table; ///< Shared 256-entry lookup table for presets, or NULL for bit-by-bit fallback.
 } RzCrc;
 
 void crc_init_preset(RzCrc *ctx, RzCrcPresets preset);

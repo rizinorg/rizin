@@ -174,7 +174,7 @@ rz_hash_sources = [
   'algorithms/murmur3/murmur3.c',
 ]
 
-dependencies = [mth, rz_util_dep, xxhash_dep, blake3_dep, blake2_dep]
+dependencies = [mth, th, rz_util_dep, xxhash_dep, blake3_dep, blake2_dep]
 
 if sys_openssl.found()
   dependencies += [sys_openssl]
