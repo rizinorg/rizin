@@ -7,11 +7,14 @@
 #include <rz_util/rz_utf16.h>
 #include <rz_util/rz_utf8.h>
 
-#define VB6_X86_PUSH_EAX   0x50
-#define VB6_X86_POP_EAX    0x58
-#define VB6_X86_PUSH_IMM32 0x68
-#define VB6_X86_CALL_REL32 0xe8
-#define VB6_X86_JMP_REL32  0xe9
+#define VB6_X86_PUSH_EAX        0x50
+#define VB6_X86_POP_EAX         0x58
+#define VB6_X86_PUSH_IMM32      0x68
+#define VB6_X86_MOV_EAX_MOFFS32 0xa1
+#define VB6_X86_MOV_EAX_IMM32   0xb8
+#define VB6_X86_RET             0xc3
+#define VB6_X86_CALL_REL32      0xe8
+#define VB6_X86_JMP_REL32       0xe9
 
 #define VB6_NT_MAGIC    "PE\0\0"
 #define VB6_MAGIC       "VB5!"
@@ -24,6 +27,26 @@
 #define VB6_NAME_SIZE 256
 /// Classes, forms and UserControls have a COM interface, standard modules do not.
 #define VB6_OBJECT_HAS_INTERFACE (1 << 1)
+/// Forms, UserControls and classes with OptionalObjectInfo after ObjectInfo.
+#define VB6_OBJECT_HAS_OPTIONAL (1 << 7)
+
+#define VB6_OBJECT_INFO_SIZE        0x38
+#define VB6_OPT_OBJECT_INFO_SIZE    0x40
+#define VB6_OPT_CTRL_COUNT_OFFSET   0x20
+#define VB6_OPT_CTRLS_OFFSET        0x24
+#define VB6_CONTROL_INFO_SIZE       0x28
+#define VB6_EVENT_TABLE_HEADER_SIZE 0x18
+#define VB6_PCODE_EVENT_THUNK_SIZE  20
+#define VB6_MAX_CONTROL_EVENTS      256
+#define VB6_MAX_CONTROLS            4096
+#define VB6_PROJECT_EXTERNAL_OFFSET 0x234
+#define VB6_EXT_TYPE_DECLARE        7
+#define VB6_CALLAPI_MIN_SIZE        8
+#define VB6_CALLAPI_FULL_SIZE       16
+#define VB6_CALLAPI_BY_ORDINAL      0x0002
+#define VB6_DLLFUNC_UNCACHED_SIZE   12
+#define VB6_FORM_EVENT_LOAD         6
+#define VB6_FORM_EVENT_INITIALIZE   23
 
 /// VBHeader up to the project name offset
 typedef struct {
@@ -307,6 +330,235 @@ static RZ_OWN char *vb6_name(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL Rz
 	return NULL;
 }
 
+/** \brief Bounded printable ASCII string for DLL and imported API names. */
+static RZ_OWN char *vb6_ascii_name(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut32 va) {
+	ut64 offset = vb6_paddr(pe, va, 1);
+	if (offset == UT64_MAX) {
+		return NULL;
+	}
+	ut8 name[VB6_NAME_SIZE];
+	st64 n = rz_buf_read_at(b, offset, name, sizeof(name));
+	if (n < 1) {
+		return NULL;
+	}
+	for (st64 i = 0; i < n; i++) {
+		if (!name[i]) {
+			return i > 0 && vb6_paddr(pe, va, i + 1) == offset
+				? rz_str_ndup((const char *)name, i)
+				: NULL;
+		}
+		if (name[i] <= 0x20 || name[i] >= 0x7f) {
+			return NULL;
+		}
+	}
+	return NULL;
+}
+
+typedef struct {
+	ut32 base_data1; ///< Masked Data1 (data1 & ~3u) in VB6.OLB
+	bool is_form;
+	const char *const *events;
+	size_t count;
+} Vb6ControlDesc;
+
+/// Common 12-byte tail of VB6.OLB intrinsic control IIDs/CLSIDs: -6699-11CF-B70C-00AA0060D393
+static const ut8 vb6_olb_guid_tail[12] = {
+	0x99, 0x66, 0xcf, 0x11, 0xb7, 0x0c, 0x00, 0xaa, 0x00, 0x60, 0xd3, 0x93
+};
+
+/// IClassModuleEvt IID in MSVBVM60.DLL: {FCFB3D21-A0FA-1068-A738-08002B3371B5}
+static const ut8 vb6_class_evt_guid[16] = {
+	0x21, 0x3d, 0xfb, 0xfc, 0xfa, 0xa0, 0x68, 0x10,
+	0xa7, 0x38, 0x08, 0x00, 0x2b, 0x33, 0x71, 0xb5
+};
+
+static const char *const vb6_form_events[] = {
+	"DragDrop", "DragOver", "LinkClose", "LinkError", "LinkExecute", "LinkOpen",
+	"Load", "Resize", "Unload", "QueryUnload", "Activate", "Deactivate",
+	"Click", "DblClick", "GotFocus", "KeyDown", "KeyPress", "KeyUp",
+	"LostFocus", "MouseDown", "MouseMove", "MouseUp", "Paint", "Initialize",
+	"Terminate", "OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag"
+};
+static const char *const vb6_textbox_events[] = {
+	"Change", "DragDrop", "DragOver", "GotFocus", "KeyDown", "KeyPress",
+	"KeyUp", "LinkClose", "LinkError", "LinkOpen", "LostFocus", "LinkNotify",
+	"MouseDown", "MouseMove", "MouseUp", "Click", "DblClick", "OLEDragOver",
+	"OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag", "OLESetData",
+	"OLECompleteDrag", "Validate"
+};
+static const char *const vb6_label_events[] = {
+	"Change", "Click", "DblClick", "DragDrop", "DragOver", "LinkClose",
+	"LinkError", "LinkOpen", "MouseDown", "MouseMove", "MouseUp", "LinkNotify",
+	"OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag"
+};
+static const char *const vb6_picturebox_events[] = {
+	"Change", "Click", "DblClick", "DragDrop", "DragOver", "GotFocus",
+	"KeyDown", "KeyPress", "KeyUp", "LinkClose", "LinkError", "LinkOpen",
+	"LostFocus", "MouseDown", "MouseMove", "MouseUp", "Paint", "LinkNotify",
+	"Resize", "OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag", "Validate"
+};
+static const char *const vb6_button_events[] = {
+	"Click", "DragDrop", "DragOver", "GotFocus", "KeyDown", "KeyPress",
+	"KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp", "OLEDragOver",
+	"OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag", "OLESetData",
+	"OLECompleteDrag", "Validate"
+};
+static const char *const vb6_option_events[] = {
+	"Click", "DblClick", "DragDrop", "DragOver", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag", "Validate"
+};
+static const char *const vb6_combo_events[] = {
+	"Change", "Click", "DblClick", "DragDrop", "DragOver", "DropDown",
+	"GotFocus", "KeyDown", "KeyPress", "KeyUp", "LostFocus", "OLEDragOver",
+	"OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag", "OLESetData",
+	"OLECompleteDrag", "Scroll", "Validate"
+};
+static const char *const vb6_listbox_events[] = {
+	"Click", "DblClick", "DragDrop", "DragOver", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag", "Scroll", "ItemCheck", "Validate"
+};
+static const char *const vb6_scroll_events[] = {
+	"Change", "DragDrop", "DragOver", "GotFocus", "KeyDown", "KeyPress",
+	"KeyUp", "LostFocus", "Scroll", "Validate"
+};
+static const char *const vb6_timer_events[] = { "Timer" };
+static const char *const vb6_menu_events[] = { "Click" };
+static const char *const vb6_class_events[] = { "Initialize", "Terminate" };
+static const char *const vb6_frame_events[] = {
+	"DragDrop", "DragOver", "MouseDown", "MouseMove", "MouseUp", "Click",
+	"DblClick", "OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag"
+};
+static const char *const vb6_image_events[] = {
+	"Click", "DblClick", "DragDrop", "DragOver", "MouseDown", "MouseMove",
+	"MouseUp", "OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag"
+};
+static const char *const vb6_dirlist_events[] = {
+	"Change", "Click", "DragDrop", "DragOver", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"OLEDragOver", "OLEDragDrop", "OLEGiveFeedback", "OLEStartDrag",
+	"OLESetData", "OLECompleteDrag", "Scroll", "Validate"
+};
+static const char *const vb6_filelist_events[] = {
+	"Click", "DblClick", "DragDrop", "DragOver", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"PathChange", "PatternChange", "OLEDragOver", "OLEDragDrop",
+	"OLEGiveFeedback", "OLEStartDrag", "OLESetData", "OLECompleteDrag",
+	"Scroll", "Validate"
+};
+static const char *const vb6_drivelist_events[] = {
+	"Change", "DragDrop", "DragOver", "GotFocus", "KeyDown", "KeyPress",
+	"KeyUp", "LostFocus", "OLEDragOver", "OLEDragDrop", "OLEGiveFeedback",
+	"OLEStartDrag", "OLESetData", "OLECompleteDrag", "Scroll", "Validate"
+};
+static const char *const vb6_data_events[] = {
+	"Error", "Reposition", "Validate", "DragDrop", "DragOver", "MouseDown",
+	"MouseMove", "MouseUp", "Resize", "OLEDragOver", "OLEDragDrop",
+	"OLEGiveFeedback", "OLEStartDrag", "OLESetData", "OLECompleteDrag"
+};
+static const char *const vb6_ole_events[] = {
+	"Click", "DblClick", "DragDrop", "DragOver", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"Resize", "Updated", "ObjectMove", "Validate"
+};
+static const char *const vb6_userctrl_events[] = {
+	"DragDrop", "DragOver", NULL, NULL, NULL, NULL, NULL, "Resize",
+	NULL, NULL, NULL, NULL, "Click", "DblClick", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"Paint", "Initialize", "Terminate", "OLEDragOver", "OLEDragDrop",
+	"OLEGiveFeedback", "OLEStartDrag", "OLESetData", "OLECompleteDrag",
+	"WriteProperties", "ReadProperties", "InitProperties", "AsyncReadComplete",
+	"EnterFocus", "ExitFocus", "Show", "Hide", "AmbientChanged",
+	"AccessKeyPress", "AsyncReadProgress", "GetDataMember", "HitTest"
+};
+static const char *const vb6_proppage_events[] = {
+	"DragDrop", "DragOver", NULL, NULL, NULL, NULL, NULL, NULL,
+	NULL, NULL, NULL, NULL, "Click", "DblClick", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"Paint", "Initialize", "Terminate", "OLEDragOver", "OLEDragDrop",
+	"OLEGiveFeedback", "OLEStartDrag", "OLESetData", "OLECompleteDrag",
+	"ApplyChanges", "SelectionChanged", "EditProperty"
+};
+static const char *const vb6_userdoc_events[] = {
+	"DragDrop", "DragOver", NULL, NULL, NULL, NULL, NULL, "Resize",
+	NULL, NULL, NULL, NULL, "Click", "DblClick", "GotFocus", "KeyDown",
+	"KeyPress", "KeyUp", "LostFocus", "MouseDown", "MouseMove", "MouseUp",
+	"Paint", "Initialize", "Terminate", "OLEDragOver", "OLEDragDrop",
+	"OLEGiveFeedback", "OLEStartDrag", "OLESetData", "OLECompleteDrag",
+	"WriteProperties", "ReadProperties", "InitProperties", "AsyncReadComplete",
+	"EnterFocus", "ExitFocus", "Show", "Hide", "Scroll",
+	NULL, "AsyncReadProgress"
+};
+
+static const Vb6ControlDesc vb6_class_ctrl_desc = {
+	0, false, vb6_class_events, RZ_ARRAY_SIZE(vb6_class_events)
+};
+
+static const Vb6ControlDesc vb6_olb_ctrl_descs[] = {
+	{ 0x33ad4ed0, false, vb6_picturebox_events, RZ_ARRAY_SIZE(vb6_picturebox_events) },
+	{ 0x33ad4ed8, false, vb6_label_events, RZ_ARRAY_SIZE(vb6_label_events) },
+	{ 0x33ad4ee0, false, vb6_textbox_events, RZ_ARRAY_SIZE(vb6_textbox_events) },
+	{ 0x33ad4ee8, false, vb6_frame_events, RZ_ARRAY_SIZE(vb6_frame_events) },
+	{ 0x33ad4ef0, false, vb6_button_events, RZ_ARRAY_SIZE(vb6_button_events) - 1 },
+	{ 0x33ad4ef8, false, vb6_button_events, RZ_ARRAY_SIZE(vb6_button_events) },
+	{ 0x33ad4f00, false, vb6_option_events, RZ_ARRAY_SIZE(vb6_option_events) },
+	{ 0x33ad4f08, false, vb6_combo_events, RZ_ARRAY_SIZE(vb6_combo_events) },
+	{ 0x33ad4f10, false, vb6_listbox_events, RZ_ARRAY_SIZE(vb6_listbox_events) },
+	{ 0x33ad4f18, false, vb6_scroll_events, RZ_ARRAY_SIZE(vb6_scroll_events) },
+	{ 0x33ad4f20, false, vb6_scroll_events, RZ_ARRAY_SIZE(vb6_scroll_events) },
+	{ 0x33ad4f28, false, vb6_timer_events, RZ_ARRAY_SIZE(vb6_timer_events) },
+	{ 0x33ad4f38, true, vb6_form_events, RZ_ARRAY_SIZE(vb6_form_events) },
+	{ 0x33ad4f50, false, vb6_drivelist_events, RZ_ARRAY_SIZE(vb6_drivelist_events) },
+	{ 0x33ad4f58, false, vb6_dirlist_events, RZ_ARRAY_SIZE(vb6_dirlist_events) },
+	{ 0x33ad4f60, false, vb6_filelist_events, RZ_ARRAY_SIZE(vb6_filelist_events) },
+	{ 0x33ad4f68, false, vb6_menu_events, RZ_ARRAY_SIZE(vb6_menu_events) },
+	{ 0x33ad4f70, true, vb6_form_events, RZ_ARRAY_SIZE(vb6_form_events) },
+	{ 0x33ad4f90, false, vb6_image_events, RZ_ARRAY_SIZE(vb6_image_events) },
+	{ 0x33ad4ff8, false, vb6_data_events, RZ_ARRAY_SIZE(vb6_data_events) },
+	{ 0x33ad5000, false, vb6_ole_events, RZ_ARRAY_SIZE(vb6_ole_events) },
+	{ 0x33ad5010, false, vb6_userctrl_events, RZ_ARRAY_SIZE(vb6_userctrl_events) },
+	{ 0x33ad5018, false, vb6_proppage_events, RZ_ARRAY_SIZE(vb6_proppage_events) },
+	{ 0x33ad5020, false, vb6_userdoc_events, RZ_ARRAY_SIZE(vb6_userdoc_events) },
+};
+
+static const Vb6ControlDesc *vb6_control_desc_from_guid(RZ_NONNULL const ut8 guid[VB6_UUID_SIZE]) {
+	if (!memcmp(guid, vb6_class_evt_guid, sizeof(vb6_class_evt_guid))) {
+		return &vb6_class_ctrl_desc;
+	}
+	if (memcmp(guid + 4, vb6_olb_guid_tail, sizeof(vb6_olb_guid_tail))) {
+		return NULL;
+	}
+	// VB6.OLB assigns coclass (base+0), events IID (base+2), and control-array IID (base+3).
+	ut32 base = rz_read_le32(guid) & ~3u;
+	size_t lo = 0;
+	size_t hi = RZ_ARRAY_SIZE(vb6_olb_ctrl_descs);
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		ut32 cur = vb6_olb_ctrl_descs[mid].base_data1;
+		if (cur == base) {
+			return &vb6_olb_ctrl_descs[mid];
+		}
+		if (cur < base) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return NULL;
+}
+
+static const char *vb6_event_name(RZ_NULLABLE const Vb6ControlDesc *desc, ut16 slot) {
+	return desc && slot < desc->count ? desc->events[slot] : NULL;
+}
+
 /// `push <VBHeader>; call ThunRTMain`
 static bool exe_entry_stub(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut64 va, RZ_NONNULL RZ_OUT ut32 *header) {
 	ut64 start = vb6_paddr(pe, va, 1);
@@ -404,21 +656,381 @@ static void free_procedure(void *elem, void *user) {
 	free(proc->name);
 }
 
+static void free_external(void *elem, void *user) {
+	Vb6ExternalApi *ext = elem;
+	free(ext->dll);
+	free(ext->name);
+}
+
 static int compare_procedure(const void *a, const void *b, void *user) {
 	const Vb6Procedure *left = a;
 	const Vb6Procedure *right = b;
 	return RZ_NUM_CMP(left->vaddr, right->vaddr);
 }
 
-static RZ_OWN char *procedure_name(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL const char *object, RZ_NULLABLE const ut32 *names, ut32 index, bool is_main) {
+static int compare_external(const void *a, const void *b, void *user) {
+	const Vb6ExternalApi *left = a;
+	const Vb6ExternalApi *right = b;
+	return RZ_NUM_CMP(left->vaddr, right->vaddr);
+}
+
+static RZ_OWN char *procedure_name(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL const char *object, RZ_NULLABLE const ut32 *names, ut32 index, bool is_main, RZ_NONNULL RZ_OUT bool *is_fallback) {
+	*is_fallback = false;
 	if (is_main) {
 		return rz_str_newf("%s.Main", object);
 	}
 	// Private and Friend procedures have 0 or UT32_MAX instead of a name.
 	char *name = names ? vb6_name(pe, b, names[index]) : NULL;
-	char *full = name ? rz_str_newf("%s.%s", object, name) : rz_str_newf("%s.proc_%u", object, index);
-	free(name);
-	return full;
+	if (name) {
+		char *full = rz_str_newf("%s.%s", object, name);
+		free(name);
+		return full;
+	}
+	*is_fallback = true;
+	return rz_str_newf("%s.proc_%u", object, index);
+}
+
+/// 20-byte P-code event handler thunk: `mov eax, adj; cmp ax, 0xc033; mov edx, <ProcDscInfo>; push <MethCallEngine>; ret`
+static ut32 parse_pcode_event_thunk(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut32 thunk_va) {
+	ut8 stub[VB6_PCODE_EVENT_THUNK_SIZE];
+	if (!vb6_read(pe, b, thunk_va, stub, sizeof(stub))) {
+		return 0;
+	}
+	if (stub[0] != VB6_X86_MOV_EAX_IMM32 || stub[5] != 0x66 || stub[6] != 0x3d ||
+		stub[7] != 0x33 || stub[8] != 0xc0 || stub[9] != VB6_X86_MOV_EDX_IMM32 ||
+		stub[14] != VB6_X86_PUSH_IMM32 || stub[19] != VB6_X86_RET) {
+		return 0;
+	}
+	return rz_read_le32(stub + 10);
+}
+
+/**
+ * \brief Walk OptionalObjectInfo -> ControlInfo -> EventTable to name form/control event handlers.
+ */
+static void read_object_controls(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb, RZ_NONNULL const Vb6PublicObject *object, RZ_NONNULL const char *obj_name, size_t proc_start, size_t proc_end, RZ_NONNULL RZ_INOUT ut64 *ctrl_budget, RZ_NONNULL RZ_INOUT ut32 *form_init_desc) {
+	if (!(object->type & VB6_OBJECT_HAS_OPTIONAL) || object->object_info > UT32_MAX - VB6_OBJECT_INFO_SIZE) {
+		return;
+	}
+	ut32 opt_va = object->object_info + VB6_OBJECT_INFO_SIZE;
+	ut64 opt_off = vb6_paddr(pe, opt_va, VB6_OPT_OBJECT_INFO_SIZE);
+	if (opt_off == UT64_MAX) {
+		return;
+	}
+	ut32 ctrl_count = 0;
+	ut32 ctrls_va = 0;
+	ut64 off = opt_off + VB6_OPT_CTRL_COUNT_OFFSET;
+	if (!rz_buf_read_le32_offset(b, &off, &ctrl_count) ||
+		!rz_buf_read_le32_offset(b, &off, &ctrls_va) ||
+		!ctrl_count || !ctrls_va || ctrl_count > *ctrl_budget) {
+		return;
+	}
+	ut64 ctrls_size = (ut64)ctrl_count * VB6_CONTROL_INFO_SIZE;
+	ut64 ctrls_off = vb6_paddr(pe, ctrls_va, ctrls_size);
+	if (ctrls_off == UT64_MAX) {
+		return;
+	}
+	*ctrl_budget -= ctrl_count;
+	HtUP *proc_by_desc = NULL;
+	if (proc_start < proc_end) {
+		proc_by_desc = ht_up_new_size((ut32)(proc_end - proc_start), NULL, NULL);
+		for (size_t pi = proc_start; proc_by_desc && pi < proc_end; pi++) {
+			const Vb6Procedure *proc = rz_vector_index_ptr(&vb->procedures, pi);
+			ht_up_insert(proc_by_desc, (ut64)proc->vaddr + proc->size, (void *)(uintptr_t)(pi + 1));
+		}
+	}
+	for (ut32 c = 0; c < ctrl_count; c++) {
+		ut32 ctrl_va = ctrls_va + c * VB6_CONTROL_INFO_SIZE;
+		ut64 coff = ctrls_off + (ut64)c * VB6_CONTROL_INFO_SIZE;
+		ut8 raw_ctrl[VB6_CONTROL_INFO_SIZE];
+		if (!rz_buf_read_offset(b, &coff, raw_ctrl, sizeof(raw_ctrl))) {
+			break;
+		}
+		ut16 ev_count = rz_read_le16(raw_ctrl + 2);
+		ut32 guid_va = rz_read_le32(raw_ctrl + 8);
+		ut32 ev_tbl_va = rz_read_le32(raw_ctrl + 24);
+		ut32 name_va = rz_read_le32(raw_ctrl + 32);
+		vb->control_count++;
+		if (!ev_count || ev_count > VB6_MAX_CONTROL_EVENTS || !ev_tbl_va || !proc_by_desc) {
+			continue;
+		}
+		ut64 tbl_size = VB6_EVENT_TABLE_HEADER_SIZE + (ut64)ev_count * sizeof(ut32);
+		ut64 ev_off = vb6_paddr(pe, ev_tbl_va, tbl_size);
+		if (ev_off == UT64_MAX) {
+			continue;
+		}
+		ut8 ev_hdr[12];
+		ut64 hoff = ev_off;
+		if (!rz_buf_read_offset(b, &hoff, ev_hdr, sizeof(ev_hdr)) ||
+			rz_read_le32(ev_hdr + 4) != ctrl_va ||
+			rz_read_le32(ev_hdr + 8) != object->object_info) {
+			continue;
+		}
+		ut32 slots[VB6_MAX_CONTROL_EVENTS];
+		ut64 slots_off = ev_off + VB6_EVENT_TABLE_HEADER_SIZE;
+		if (!rz_buf_read_le32_array_offset(b, &slots_off, slots, ev_count)) {
+			continue;
+		}
+		ut8 guid[VB6_UUID_SIZE];
+		const Vb6ControlDesc *desc = guid_va && vb6_read(pe, b, guid_va, guid, sizeof(guid))
+			? vb6_control_desc_from_guid(guid)
+			: NULL;
+		char *ctrl_name = vb6_name(pe, b, name_va);
+		for (ut16 slot = 0; slot < ev_count; slot++) {
+			ut32 thunk_va = slots[slot];
+			if (!thunk_va) {
+				continue;
+			}
+			ut32 proc_dsc = parse_pcode_event_thunk(pe, b, thunk_va);
+			if (!proc_dsc) {
+				continue;
+			}
+			bool found = false;
+			uintptr_t idx1 = (uintptr_t)ht_up_find(proc_by_desc, proc_dsc, &found);
+			if (!found || !idx1) {
+				continue;
+			}
+			Vb6Procedure *proc = rz_vector_index_ptr(&vb->procedures, idx1 - 1);
+			if (desc && desc->is_form) {
+				if (slot == VB6_FORM_EVENT_LOAD && !vb->form_load_desc) {
+					vb->form_load_desc = proc_dsc;
+				} else if (slot == VB6_FORM_EVENT_INITIALIZE && !*form_init_desc) {
+					*form_init_desc = proc_dsc;
+				}
+			}
+			if (proc->is_fallback) {
+				const char *cname = ctrl_name ? ctrl_name : "Control";
+				const char *ename = vb6_event_name(desc, slot);
+				char *renamed = ename
+					? rz_str_newf("%s.%s_%s", obj_name, cname, ename)
+					: rz_str_newf("%s.%s_Event%u", obj_name, cname, slot);
+				if (renamed) {
+					free(proc->name);
+					proc->name = renamed;
+					proc->is_fallback = false;
+					vb->event_count++;
+				}
+			}
+		}
+		free(ctrl_name);
+	}
+	ht_up_free(proc_by_desc);
+}
+
+/** \brief Parse a DllFunctionCall descriptor (CallApiStub) at \p desc_va. */
+static bool parse_call_api_stub(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut32 desc_va, RZ_NONNULL RZ_OUT Vb6ExternalApi *out) {
+	ut64 start = vb6_paddr(pe, desc_va, VB6_CALLAPI_MIN_SIZE);
+	if (start == UT64_MAX) {
+		return false;
+	}
+	ut64 off = start;
+	ut32 dll_va = 0, func_va = 0;
+	if (!rz_buf_read_le32_offset(b, &off, &dll_va) ||
+		!rz_buf_read_le32_offset(b, &off, &func_va)) {
+		return false;
+	}
+	ut16 ordinal = 0, flags = 0;
+	bool has_flags = vb6_paddr(pe, desc_va, 12) == start &&
+		rz_buf_read_le16_offset(b, &off, &ordinal) &&
+		rz_buf_read_le16_offset(b, &off, &flags);
+	char *dll = vb6_ascii_name(pe, b, dll_va);
+	if (!dll) {
+		return false;
+	}
+	char *name = NULL;
+	ut16 ord = 0;
+	if (has_flags && (flags & VB6_CALLAPI_BY_ORDINAL)) {
+		ord = ordinal;
+		name = rz_str_newf("Ordinal_%u", ord);
+	} else {
+		name = vb6_ascii_name(pe, b, func_va);
+	}
+	if (!name) {
+		free(dll);
+		return false;
+	}
+	memset(out, 0, sizeof(*out));
+	out->paddr = UT64_MAX;
+	out->desc_va = desc_va;
+	out->ordinal = ord;
+	out->dll = dll;
+	out->name = name;
+	return true;
+}
+
+/**
+ * \brief Recognize a DllFunctionCall stub (cached 25B or uncached 12B) and extract CallApiStub VA.
+ */
+static ut32 parse_dllfunc_thunk(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut32 thunk_va, RZ_NONNULL RZ_OUT ut8 *stub_size) {
+	static const ut8 cached_mid[6] = { 0x0b, 0xc0, 0x74, 0x02, 0xff, 0xe0 };
+	static const ut8 call_tail[4] = { 0xff, 0xd0, 0xff, 0xe0 };
+	ut8 stub[VB6_DLLFUNC_THUNK_SIZE];
+	bool has_full = vb6_read(pe, b, thunk_va, stub, sizeof(stub));
+	if (has_full &&
+		stub[0] == VB6_X86_MOV_EAX_MOFFS32 &&
+		stub[11] == VB6_X86_PUSH_IMM32 &&
+		stub[16] == VB6_X86_MOV_EAX_IMM32 &&
+		!memcmp(stub + 5, cached_mid, sizeof(cached_mid)) &&
+		!memcmp(stub + 21, call_tail, sizeof(call_tail))) {
+		*stub_size = VB6_DLLFUNC_THUNK_SIZE;
+		return rz_read_le32(stub + 12);
+	}
+	if ((has_full || vb6_read(pe, b, thunk_va, stub, VB6_DLLFUNC_UNCACHED_SIZE)) &&
+		stub[0] == VB6_X86_PUSH_IMM32 &&
+		stub[5] == VB6_X86_MOV_EAX_IMM32 &&
+		!memcmp(stub + 10, call_tail, 2)) {
+		*stub_size = VB6_DLLFUNC_UNCACHED_SIZE;
+		return rz_read_le32(stub + 1);
+	}
+	return 0;
+}
+
+/// 6-byte indirect IAT jump stub: `jmp dword ptr [iat_va]` (`FF 25 <iat_va>`)
+static ut32 parse_iat_jmp_thunk(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut32 thunk_va) {
+	ut8 stub[VB6_IAT_JMP_SIZE];
+	if (!vb6_read(pe, b, thunk_va, stub, sizeof(stub)) || stub[0] != 0xff || stub[1] != 0x25) {
+		return 0;
+	}
+	return rz_read_le32(stub + 2);
+}
+
+/**
+ * \brief Parse ProjectInfo.ExternalTable (Declare APIs) and constant-pool call thunks.
+ */
+static void read_externals(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb) {
+	HtUP *by_desc = ht_up_new(NULL, NULL);
+	HtUP *pe_iat = ht_up_new(NULL, NULL);
+	RzSetU *pools = rz_set_u_new();
+	RzSetU *seen_va = rz_set_u_new();
+	if (!by_desc || !pe_iat || !pools || !seen_va) {
+		goto cleanup;
+	}
+	// 1. ProjectInfo +0x234: ExternalTable VA + entry count (optional in minimal fixtures).
+	if (vb->project <= UT32_MAX - (VB6_PROJECT_EXTERNAL_OFFSET + 8)) {
+		ut64 ext_hdr_off = vb6_paddr(pe, vb->project + VB6_PROJECT_EXTERNAL_OFFSET, 8);
+		ut32 ext_va = 0, ext_cnt = 0;
+		if (ext_hdr_off != UT64_MAX &&
+			rz_buf_read_le32_offset(b, &ext_hdr_off, &ext_va) &&
+			rz_buf_read_le32_offset(b, &ext_hdr_off, &ext_cnt) &&
+			ext_va && ext_cnt) {
+			ut32 max_ext = (ut32)RZ_MIN(pe->size / 8, UT16_MAX);
+			ut64 tbl_off = ext_cnt <= max_ext ? vb6_paddr(pe, ext_va, (ut64)ext_cnt * 8) : UT64_MAX;
+			for (ut32 i = 0; tbl_off != UT64_MAX && i < ext_cnt; i++) {
+				ut32 etype = 0, entry_va = 0;
+				if (!rz_buf_read_le32_offset(b, &tbl_off, &etype) ||
+					!rz_buf_read_le32_offset(b, &tbl_off, &entry_va)) {
+					break;
+				}
+				if (etype != VB6_EXT_TYPE_DECLARE || !entry_va || ht_up_find(by_desc, entry_va, NULL)) {
+					continue;
+				}
+				Vb6ExternalApi ext;
+				if (!parse_call_api_stub(pe, b, entry_va, &ext)) {
+					continue;
+				}
+				size_t idx = rz_vector_len(&vb->externals);
+				if (!rz_vector_push(&vb->externals, &ext)) {
+					free_external(&ext, NULL);
+					break;
+				}
+				ht_up_insert(by_desc, entry_va, (void *)(uintptr_t)(idx + 1));
+				vb->declare_count++;
+			}
+		}
+	}
+	// 2. Index PE IAT slots so constant-pool `jmp [iat]` stubs resolve to msvbvm60.dll imports.
+	const struct pe_import_t *imports = PE_(bin_pe_get_imports)(pe);
+	for (size_t i = 0; imports && !imports[i].last; i++) {
+		if (imports[i].vaddr && imports[i].vaddr <= UT32_MAX) {
+			ht_up_insert(pe_iat, imports[i].vaddr, (void *)&imports[i]);
+		}
+	}
+	// 3. Walk unique constant pools with the same bounded cell budget as vb6_pool_strings().
+	ut64 cells = pe->size / sizeof(ut32);
+	Vb6Procedure *proc;
+	rz_vector_foreach (&vb->procedures, proc) {
+		if (!proc->constants || rz_set_u_contains(pools, proc->pool)) {
+			continue;
+		}
+		rz_set_u_add(pools, proc->pool);
+		ut64 offset = proc->pool;
+		for (ut32 i = 0; i < proc->constants && cells; i++, cells--) {
+			ut32 va = 0;
+			if (!rz_buf_read_le32_offset(b, &offset, &va)) {
+				break;
+			}
+			if (!va || rz_set_u_contains(seen_va, va)) {
+				continue;
+			}
+			rz_set_u_add(seen_va, va);
+			ut8 stub_size = 0;
+			ut32 desc_va = parse_dllfunc_thunk(pe, b, va, &stub_size);
+			if (desc_va) {
+				ut64 thunk_paddr = vb6_paddr(pe, va, stub_size);
+				bool found = false;
+				uintptr_t slot = (uintptr_t)ht_up_find(by_desc, desc_va, &found);
+				if (found && slot > 0) {
+					Vb6ExternalApi *existing = rz_vector_index_ptr(&vb->externals, slot - 1);
+					if (!existing->vaddr) {
+						existing->vaddr = va;
+						existing->paddr = thunk_paddr;
+						existing->stub_size = stub_size;
+					} else {
+						Vb6ExternalApi dup = {
+							.vaddr = va,
+							.paddr = thunk_paddr,
+							.desc_va = desc_va,
+							.ordinal = existing->ordinal,
+							.stub_size = stub_size,
+							.is_iat = false,
+							.is_dup_import = true,
+							.dll = rz_str_dup(existing->dll),
+							.name = rz_str_dup(existing->name),
+						};
+						if (!dup.dll || !dup.name || !rz_vector_push(&vb->externals, &dup)) {
+							free_external(&dup, NULL);
+						}
+					}
+					continue;
+				}
+				Vb6ExternalApi ext;
+				if (parse_call_api_stub(pe, b, desc_va, &ext)) {
+					ext.vaddr = va;
+					ext.paddr = thunk_paddr;
+					ext.stub_size = stub_size;
+					size_t idx = rz_vector_len(&vb->externals);
+					if (rz_vector_push(&vb->externals, &ext)) {
+						ht_up_insert(by_desc, desc_va, (void *)(uintptr_t)(idx + 1));
+						vb->declare_count++;
+					} else {
+						free_external(&ext, NULL);
+					}
+				}
+				continue;
+			}
+			ut32 iat_va = parse_iat_jmp_thunk(pe, b, va);
+			const struct pe_import_t *imp = iat_va ? ht_up_find(pe_iat, iat_va, NULL) : NULL;
+			if (imp) {
+				Vb6ExternalApi ext = {
+					.vaddr = va,
+					.paddr = vb6_paddr(pe, va, VB6_IAT_JMP_SIZE),
+					.ordinal = (ut16)imp->ordinal,
+					.stub_size = VB6_IAT_JMP_SIZE,
+					.is_iat = true,
+					.dll = rz_str_dup((const char *)imp->libname),
+					.name = rz_str_dup((const char *)imp->name),
+				};
+				if (!ext.dll || !ext.name || !rz_vector_push(&vb->externals, &ext)) {
+					free_external(&ext, NULL);
+				}
+			}
+		}
+	}
+	rz_vector_sort(&vb->externals, compare_external, false, NULL);
+cleanup:
+	ht_up_free(by_desc);
+	ht_up_free(pe_iat);
+	rz_set_u_free(pools);
+	rz_set_u_free(seen_va);
 }
 
 /**
@@ -458,7 +1070,7 @@ static bool read_methods(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 		}
 		proc.constants = pool == UT64_MAX ? 0 : info->constants;
 		proc.pool = pool;
-		proc.name = procedure_name(pe, b, name, i < named ? names : NULL, i, methods[i] == vb->main_desc);
+		proc.name = procedure_name(pe, b, name, i < named ? names : NULL, i, methods[i] == vb->main_desc, &proc.is_fallback);
 		if (!proc.name || !rz_vector_push(&vb->procedures, &proc)) {
 			free(proc.name);
 			ok = false;
@@ -470,7 +1082,7 @@ static bool read_methods(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 	return ok;
 }
 
-static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb) {
+static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb, bool full) {
 	Vb6ObjectTable table;
 	if (!read_object_table(pe, b, vb->table, &table)) {
 		return false;
@@ -481,6 +1093,8 @@ static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 	ut64 offset = start;
 	// Bound total work even if many objects reference the same method array.
 	ut64 budget = RZ_MIN(pe->size / sizeof(ut32), UT16_MAX);
+	ut64 ctrl_budget = RZ_MIN(pe->size / VB6_CONTROL_INFO_SIZE, VB6_MAX_CONTROLS);
+	ut32 form_init_desc = 0;
 	for (ut32 i = 0; i < vb->objects; i++) {
 		ut32 va = table.object_array + (offset - start);
 		Vb6PublicObject object;
@@ -491,9 +1105,6 @@ static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 			info.object_table != vb->table || info.public_object != va) {
 			return false;
 		}
-		if (!info.method_count) {
-			continue;
-		}
 		if (info.method_count > budget) {
 			return false;
 		}
@@ -502,11 +1113,22 @@ static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 		if (!name) {
 			name = rz_str_newf("object_%u", i);
 		}
-		bool ok = name && read_methods(pe, b, vb, &object, va, &info, name);
+		if (!name) {
+			return false;
+		}
+		size_t proc_start = rz_vector_len(&vb->procedures);
+		bool ok = !info.method_count || read_methods(pe, b, vb, &object, va, &info, name);
+		size_t proc_end = rz_vector_len(&vb->procedures);
+		if (ok && full) {
+			read_object_controls(pe, b, vb, &object, name, proc_start, proc_end, &ctrl_budget, &form_init_desc);
+		}
 		free(name);
 		if (!ok) {
 			return false;
 		}
+	}
+	if (!vb->form_load_desc) {
+		vb->form_load_desc = form_init_desc;
 	}
 	if (rz_vector_empty(&vb->procedures)) {
 		return false;
@@ -525,13 +1147,7 @@ static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 	return true;
 }
 
-/**
- * \brief Recognize only PE32 programs with at least one verified P-code procedure.
- * \param pe PE32 image, decoded at least by PE_(bin_pe_new_buf_headers)()
- * \param b The buffer \p pe was decoded from
- * \return The project, or NULL if it is not a VB6 P-code program
- */
-RZ_IPI RZ_OWN Vb6Project *vb6_new(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b) {
+static RZ_OWN Vb6Project *vb6_new_ex(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, bool full) {
 	rz_return_val_if_fail(pe && b, NULL);
 	if (!pe->sections || !pe->optional_header || pe->num_sections > VB6_PE_MAX_SECTIONS ||
 		pe->optional_header->Magic != PE_IMAGE_FILE_TYPE_PE32 ||
@@ -548,11 +1164,25 @@ RZ_IPI RZ_OWN Vb6Project *vb6_new(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNU
 	}
 	*vb = project;
 	rz_vector_init(&vb->procedures, sizeof(Vb6Procedure), free_procedure, NULL);
-	if (!read_objects(pe, b, vb)) {
+	rz_vector_init(&vb->externals, sizeof(Vb6ExternalApi), free_external, NULL);
+	if (!read_objects(pe, b, vb, full)) {
 		vb6_free(vb);
 		return NULL;
 	}
+	if (full) {
+		read_externals(pe, b, vb);
+	}
 	return vb;
+}
+
+/**
+ * \brief Recognize only PE32 programs with at least one verified P-code procedure.
+ * \param pe PE32 image, decoded at least by PE_(bin_pe_new_buf_headers)()
+ * \param b The buffer \p pe was decoded from
+ * \return The project, or NULL if it is not a VB6 P-code program
+ */
+RZ_IPI RZ_OWN Vb6Project *vb6_new(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b) {
+	return vb6_new_ex(pe, b, true);
 }
 
 /// The headers vb6_paddr() maps through, read without the PE parser
@@ -663,7 +1293,7 @@ RZ_IPI bool vb6_check_buffer(RZ_BORROW RZ_NONNULL RzBuffer *b) {
 	if (!pe) {
 		return false;
 	}
-	Vb6Project *vb = vb6_new(pe, b);
+	Vb6Project *vb = vb6_new_ex(pe, b, false);
 	bool found = vb;
 	vb6_free(vb);
 	PE_(bin_pe_free)(pe);
@@ -676,8 +1306,75 @@ RZ_IPI void vb6_free(RZ_NULLABLE RZ_OWN Vb6Project *vb) {
 		return;
 	}
 	rz_vector_fini(&vb->procedures);
+	rz_vector_fini(&vb->externals);
 	free(vb->name);
 	free(vb);
+}
+
+static RZ_OWN char *import_dedup_key(RZ_NULLABLE const char *lib, RZ_NULLABLE const char *name) {
+	if (!name) {
+		return NULL;
+	}
+	char *lower = lib ? rz_str_dup(lib) : rz_str_dup("");
+	if (!lower) {
+		return NULL;
+	}
+	rz_str_case(lower, false);
+	size_t len = strlen(lower);
+	if (len > 4 && RZ_STR_EQ(lower + len - 4, ".dll")) {
+		lower[len - 4] = '\0';
+	}
+	char *key = rz_str_newf("%s:%s", lower, name);
+	free(lower);
+	return key;
+}
+
+/** \brief Append unique Declare Function external APIs to \p imports, skipping existing IAT/Declare duplicates. */
+RZ_IPI void vb6_append_imports(RZ_NONNULL const Vb6Project *vb, RZ_NONNULL RzPVector /*<RzBinImport *>*/ *imports) {
+	rz_return_if_fail(vb && imports);
+	RzSetS *seen = rz_set_s_new(HT_STR_DUP);
+	if (seen) {
+		void **it;
+		rz_pvector_foreach (imports, it) {
+			const RzBinImport *existing = *it;
+			char *key = import_dedup_key(existing->libname, existing->name);
+			if (key) {
+				rz_set_s_add(seen, key);
+				free(key);
+			}
+		}
+	}
+	const Vb6ExternalApi *ext;
+	rz_vector_foreach (&vb->externals, ext) {
+		if (ext->is_iat || ext->is_dup_import) {
+			continue;
+		}
+		char *key = seen ? import_dedup_key(ext->dll, ext->name) : NULL;
+		if (seen && key && rz_set_s_contains(seen, key)) {
+			free(key);
+			continue;
+		}
+		RzBinImport *imp = RZ_NEW0(RzBinImport);
+		if (!imp) {
+			free(key);
+			break;
+		}
+		imp->libname = rz_str_dup(ext->dll);
+		imp->name = rz_str_dup(ext->name);
+		imp->bind = "NONE";
+		imp->type = RZ_BIN_TYPE_FUNC_STR;
+		imp->ordinal = ext->ordinal;
+		if (!imp->libname || !imp->name || !rz_pvector_push(imports, imp)) {
+			rz_bin_import_free(imp);
+			free(key);
+			break;
+		}
+		if (seen && key) {
+			rz_set_s_add(seen, key);
+		}
+		free(key);
+	}
+	rz_set_s_free(seen);
 }
 
 /// Pool entries can also be pointers to binary data. Only allow text, tabs and line breaks.
