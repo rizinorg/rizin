@@ -840,6 +840,325 @@ static bool test_core_il_run_snippet() {
 	mu_end;
 }
 
+static const RzCoreILSnippetReg *snippet_find_reg(const RzCoreILSnippetResult *res, const char *name) {
+	void **it;
+	rz_pvector_foreach (res->regs, it) {
+		const RzCoreILSnippetReg *reg = *it;
+		if (RZ_STR_EQ(reg->name, name)) {
+			return reg;
+		}
+	}
+	return NULL;
+}
+
+static bool test_core_il_run_snippet_cache() {
+#define CACHE_LOOP_UNTIL    0x18
+#define CACHE_LOOP_MAX      2000
+#define CACHE_LOOP_STEPS    1282
+#define CACHE_CALL_UNTIL    0x10
+#define CACHE_CALL_STACK    0x40
+#define CACHE_SMC_IMM_OFF   0x0e
+#define CACHE_SMC_WIDE_BASE 0x41
+#define CACHE_NOP_SLED_LEN  4100
+#define CACHE_EVICT_MAX     5000
+#define CACHE_EVICT_STEPS   4111
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "init x86_64 core");
+	mu_assert_notnull(rz_core_file_open(core, "malloc://0x1200", RZ_PERM_RWX, 0), "open malloc buffer");
+	rz_core_bin_load(core, NULL, 0);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+
+	// 1. Tight loop cache hit parity (256 iterations of XOR/ROL loop = 1282 steps)
+	const ut8 xor_rol_loop[] = {
+		0xb9,
+		0x00,
+		0x01,
+		0x00,
+		0x00, // mov ecx, 0x100
+		0x48,
+		0x31,
+		0xc0, // xor rax, rax
+		0x48,
+		0x01,
+		0xc8, // add rax, rcx
+		0x48,
+		0xc1,
+		0xc0,
+		0x07, // rol rax, 7
+		0x35,
+		0xef,
+		0xbe,
+		0xad,
+		0xde, // xor eax, 0xdeadbeef
+		0xff,
+		0xc9, // dec ecx
+		0x75,
+		0xf0, // jnz 0x08
+		0xc3, // ret
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0, xor_rol_loop, sizeof(xor_rol_loop)), "write xor/rol loop");
+	RzCoreILSnippetOptions loop_opts = {
+		.start_addr = 0,
+		.until_addr = CACHE_LOOP_UNTIL,
+		.max_steps = CACHE_LOOP_MAX,
+		.stop_on_ret = true,
+	};
+	RzCoreILSnippetResult *res = rz_core_il_run_snippet(core, &loop_opts);
+	mu_assert_notnull(res, "run xor/rol loop");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_UNTIL_ADDR, "loop stop_reason");
+	mu_assert_eq(res->end_addr, CACHE_LOOP_UNTIL, "loop end_addr");
+	mu_assert_eq(res->steps, CACHE_LOOP_STEPS, "loop steps");
+	const RzCoreILSnippetReg *rax = snippet_find_reg(res, "rax");
+	const RzCoreILSnippetReg *zf = snippet_find_reg(res, "zf");
+	const RzCoreILSnippetReg *pf = snippet_find_reg(res, "pf");
+	mu_assert_notnull(rax, "loop rax present");
+	mu_assert_streq(rax->value, "0x00000000098e86ef", "loop rax parity");
+	mu_assert_notnull(zf, "loop zf present");
+	mu_assert_streq(zf->value, "true", "loop zf parity");
+	mu_assert_notnull(pf, "loop pf present");
+	mu_assert_streq(pf->value, "true", "loop pf parity");
+	rz_core_il_snippet_result_free(res);
+
+	// 2. Repeated CALL + RET inside a tight loop (stop_on_ret = false, cache hit on CALL & RET)
+	const ut8 call_ret_loop[] = {
+		0xb9,
+		0x03,
+		0x00,
+		0x00,
+		0x00, // mov ecx, 3
+		0x31,
+		0xc0, // xor eax, eax
+		0xe8,
+		0x05,
+		0x00,
+		0x00,
+		0x00, // call 0x11
+		0xff,
+		0xc9, // dec ecx
+		0x75,
+		0xf7, // jnz 0x07
+		0xc3, // ret
+		0x83,
+		0xc0,
+		0x05, // add eax, 5
+		0xc3, // ret
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0, call_ret_loop, sizeof(call_ret_loop)), "write call/ret loop");
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	rz_reg_setv(reg, "rsp", CACHE_CALL_STACK);
+	RzCoreILSnippetOptions call_loop_opts = {
+		.start_addr = 0,
+		.until_addr = CACHE_CALL_UNTIL,
+		.max_steps = 100,
+		.stop_on_ret = false,
+		.stop_on_call = false,
+	};
+	res = rz_core_il_run_snippet(core, &call_loop_opts);
+	mu_assert_notnull(res, "run call/ret loop");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_UNTIL_ADDR, "call/ret stop_reason");
+	mu_assert_eq(res->steps, 17, "call/ret steps");
+	mu_assert_eq(rz_pvector_len(res->calls_hit), 3, "all 3 cached calls recorded");
+	rax = snippet_find_reg(res, "rax");
+	mu_assert_notnull(rax, "call/ret rax present");
+	mu_assert_streq(rax->value, "0x000000000000000f", "call/ret rax == 15");
+	rz_core_il_snippet_result_free(res);
+	rz_reg_setv(reg, "rsp", 0);
+
+	// 3. Self-modifying code (interior-byte patch of cached 3-byte instruction in tight loop)
+	// Iter 1: add eax, 1 -> patch imm8 at 0x0e to 0x0a -> Iter 2 & 3: add eax, 10 => eax = 21 (0x15)
+	const ut8 smc_imm_loop[] = {
+		0xb9,
+		0x03,
+		0x00,
+		0x00,
+		0x00, // mov ecx, 3
+		0x31,
+		0xc0, // xor eax, eax
+		0xba,
+		0x0e,
+		0x00,
+		0x00,
+		0x00, // mov edx, 0x0e
+		0x83,
+		0xc0,
+		0x01, // 0x0c: add eax, 1 (imm8 at 0x0e)
+		0xc6,
+		0x02,
+		0x0a, // 0x0f: mov byte [rdx], 0x0a
+		0xff,
+		0xc9, // 0x12: dec ecx
+		0x75,
+		0xf6, // 0x14: jnz 0x0c
+		0xc3, // 0x16: ret
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0, smc_imm_loop, sizeof(smc_imm_loop)), "write smc imm loop");
+	RzCoreILSnippetOptions smc_opts = {
+		.start_addr = 0,
+		.until_addr = UT64_MAX,
+		.max_steps = 100,
+		.stop_on_ret = true,
+	};
+	res = rz_core_il_run_snippet(core, &smc_opts);
+	mu_assert_notnull(res, "run smc imm loop");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_RET, "smc imm stop on ret");
+	mu_assert_eq(res->steps, 15, "smc imm steps");
+	rax = snippet_find_reg(res, "rax");
+	mu_assert_notnull(rax, "smc imm rax present");
+	mu_assert_streq(rax->value, "0x0000000000000015", "smc imm invalidated cache and ran new operand");
+	mu_assert_eq(rz_pvector_len(res->dirty_mem), 1, "smc imm 1 dirty region");
+	RzBufIOCacheDirtyRegion *dirty_byte = rz_pvector_at(res->dirty_mem, 0);
+	mu_assert_eq(dirty_byte->addr, CACHE_SMC_IMM_OFF, "smc dirty addr");
+	mu_assert_eq(dirty_byte->size, 1, "smc dirty size");
+	mu_assert_eq(dirty_byte->data[0], 0x0a, "smc dirty byte");
+	rz_core_il_snippet_result_free(res);
+	ut8 orig_imm = 0;
+	mu_assert_true(rz_io_read_at_mapped(core->io, CACHE_SMC_IMM_OFF, &orig_imm, 1), "read RzIO after smc");
+	mu_assert_eq(orig_imm, 0x01, "RzIO untouched by isolated smc");
+
+	// 4. Self-modifying code patching a cached loop instruction into RET (0x90 -> 0xc3)
+	const ut8 smc_ret_loop[] = {
+		0xb9,
+		0x05,
+		0x00,
+		0x00,
+		0x00, // mov ecx, 5
+		0xba,
+		0x0a,
+		0x00,
+		0x00,
+		0x00, // mov edx, 0x0a
+		0x90, // 0x0a: nop (patched to ret on iter 1)
+		0xc6,
+		0x02,
+		0xc3, // 0x0b: mov byte [rdx], 0xc3
+		0xff,
+		0xc9, // 0x0e: dec ecx
+		0x75,
+		0xf8, // 0x10: jnz 0x0a
+		0xc3, // 0x12: ret
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0, smc_ret_loop, sizeof(smc_ret_loop)), "write smc ret loop");
+	res = rz_core_il_run_snippet(core, &smc_opts);
+	mu_assert_notnull(res, "run smc ret loop");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_RET, "smc ret stopped on newly patched ret");
+	mu_assert_eq(res->end_addr, 0x0a, "smc ret stopped at patched addr 0x0a");
+	mu_assert_eq(res->steps, 6, "smc ret stopped after 1 iteration");
+	rz_core_il_snippet_result_free(res);
+
+	// 5. Wide-span SMC invalidation (hint size >= 65 forces full cache flush path)
+	const ut8 smc_wide_loop[] = {
+		0xb9,
+		0x03,
+		0x00,
+		0x00,
+		0x00, // 0x41: mov ecx, 3
+		0x31,
+		0xc0, // 0x46: xor eax, eax
+		0xba,
+		0x4f,
+		0x00,
+		0x00,
+		0x00, // 0x48: mov edx, 0x4f
+		0x83,
+		0xc0,
+		0x01, // 0x4d: add eax, 1 (imm8 at 0x4f)
+		0xc6,
+		0x02,
+		0x0a, // 0x50: mov byte [rdx], 0x0a
+		0xff,
+		0xc9, // 0x53: dec ecx
+		0x75,
+		0xf6, // 0x55: jnz 0x4d
+		0xc3, // 0x57: ret
+	};
+	ut8 nop_byte = 0x90;
+	mu_assert_true(rz_io_write_at(core->io, 0, &nop_byte, 1), "write hinted nop at 0x0");
+	mu_assert_true(rz_io_write_at(core->io, CACHE_SMC_WIDE_BASE, smc_wide_loop, sizeof(smc_wide_loop)), "write wide smc loop");
+	rz_analysis_hint_set_size(core->analysis, 0, CACHE_SMC_WIDE_BASE);
+	res = rz_core_il_run_snippet(core, &smc_opts);
+	rz_analysis_hint_unset_size(core->analysis, 0);
+	mu_assert_notnull(res, "run wide-span smc loop");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_RET, "wide smc stop on ret");
+	rax = snippet_find_reg(res, "rax");
+	mu_assert_notnull(rax, "wide smc rax present");
+	mu_assert_streq(rax->value, "0x0000000000000015", "wide smc flush invalidated cache");
+	rz_core_il_snippet_result_free(res);
+
+	// 6. SMC on non-isolated VM (RZ_BUFFER_IO writes also invalidate cache)
+	mu_assert_true(rz_io_write_at(core->io, 0, smc_imm_loop, sizeof(smc_imm_loop)), "write smc loop for non-isolated vm");
+	RzAnalysisILVM *std_vm = rz_analysis_il_vm_new(core->analysis, reg);
+	mu_assert_notnull(std_vm, "create non-isolated x86_64 vm");
+	RzCoreILSnippetOptions std_smc_opts = {
+		.start_addr = 0,
+		.until_addr = UT64_MAX,
+		.max_steps = 100,
+		.stop_on_ret = true,
+		.vm = std_vm,
+	};
+	res = rz_core_il_run_snippet(core, &std_smc_opts);
+	mu_assert_notnull(res, "run non-isolated smc loop");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_RET, "non-isolated smc stop on ret");
+	rax = snippet_find_reg(res, "rax");
+	mu_assert_notnull(rax, "non-isolated smc rax present");
+	mu_assert_streq(rax->value, "0x0000000000000015", "non-isolated smc invalidated cache");
+	rz_core_il_snippet_result_free(res);
+	rz_analysis_il_vm_free(std_vm);
+
+	// 7. Cache cap eviction (> 4096 distinct PCs) + post-eviction tight loop + 0 leaks under LSan
+	ut8 sled[CACHE_NOP_SLED_LEN];
+	memset(sled, 0x90, sizeof(sled));
+	const ut8 post_sled_loop[] = {
+		0xb8,
+		0x42,
+		0x00,
+		0x00,
+		0x00, // mov eax, 0x42
+		0xb9,
+		0x03,
+		0x00,
+		0x00,
+		0x00, // mov ecx, 3
+		0x83,
+		0xc0,
+		0x01, // add eax, 1
+		0xff,
+		0xc9, // dec ecx
+		0x75,
+		0xf9, // jnz -7
+		0xc3, // ret
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0, sled, sizeof(sled)), "write 4100-byte nop sled");
+	mu_assert_true(rz_io_write_at(core->io, CACHE_NOP_SLED_LEN, post_sled_loop, sizeof(post_sled_loop)), "write post-sled loop");
+	RzCoreILSnippetOptions evict_opts = {
+		.start_addr = 0,
+		.until_addr = UT64_MAX,
+		.max_steps = CACHE_EVICT_MAX,
+		.stop_on_ret = true,
+	};
+	res = rz_core_il_run_snippet(core, &evict_opts);
+	mu_assert_notnull(res, "run cache cap eviction snippet");
+	mu_assert_eq(res->stop_reason, RZ_CORE_IL_SNIPPET_STOP_RET, "eviction snippet stop on ret");
+	mu_assert_eq(res->steps, CACHE_EVICT_STEPS, "eviction snippet exact step count");
+	rax = snippet_find_reg(res, "rax");
+	mu_assert_notnull(rax, "eviction snippet rax present");
+	mu_assert_streq(rax->value, "0x0000000000000045", "eviction snippet rax == 0x45");
+	rz_core_il_snippet_result_free(res);
+
+	rz_core_free(core);
+#undef CACHE_LOOP_UNTIL
+#undef CACHE_LOOP_MAX
+#undef CACHE_LOOP_STEPS
+#undef CACHE_CALL_UNTIL
+#undef CACHE_CALL_STACK
+#undef CACHE_SMC_IMM_OFF
+#undef CACHE_SMC_WIDE_BASE
+#undef CACHE_NOP_SLED_LEN
+#undef CACHE_EVICT_MAX
+#undef CACHE_EVICT_STEPS
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_il_vm_step);
 	mu_run_test(test_analysis_il);
@@ -847,6 +1166,7 @@ bool all_tests() {
 	mu_run_test(test_analysis_il_vm_std_unbound_high_addr);
 	mu_run_test(test_analysis_il_vm_snapshot_and_dirty);
 	mu_run_test(test_core_il_run_snippet);
+	mu_run_test(test_core_il_run_snippet_cache);
 	return tests_passed != tests_run;
 }
 

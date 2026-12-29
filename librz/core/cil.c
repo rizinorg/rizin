@@ -405,7 +405,147 @@ RZ_IPI bool rz_core_analysis_il_step_with_events(RzCore *core, PJ *pj) {
 	return true;
 }
 
-#define RZ_CORE_IL_SNIPPET_OP_BUF_SIZE 32
+#define RZ_CORE_IL_SNIPPET_OP_BUF_SIZE     32
+#define RZ_CORE_IL_SNIPPET_IL_CACHE_MAX    4096
+#define RZ_CORE_IL_SNIPPET_CACHE_PROBE_MAX 64
+
+typedef struct snippet_il_cache_entry_t {
+	RzILOpEffect *il_op;
+	ut64 jump;
+	ut32 type;
+	ut32 size;
+} SnippetILCacheEntry;
+
+typedef struct snippet_il_cache_t {
+	HtUP /*<SnippetILCacheEntry *>*/ *entries;
+	ut64 min_addr; ///< Inclusive lower bound across all cached entries
+	ut64 max_end; ///< Inclusive upper bound (`addr + size - 1`) across all cached entries
+	ut32 max_op_size; ///< Largest instruction size currently in the cache (0 when empty)
+	ut32 max_entries; ///< Maximum cached entries retained before flushing
+} SnippetILCache;
+
+static void snippet_il_cache_entry_free(SnippetILCacheEntry *entry) {
+	if (!entry) {
+		return;
+	}
+	rz_il_op_effect_free(entry->il_op);
+	free(entry);
+}
+
+static bool snippet_il_cache_init(SnippetILCache *cache, ut32 max_entries) {
+	cache->entries = ht_up_new(NULL, (HtUPFreeValue)snippet_il_cache_entry_free);
+	if (!cache->entries) {
+		return false;
+	}
+	cache->min_addr = UT64_MAX;
+	cache->max_end = 0;
+	cache->max_op_size = 0;
+	cache->max_entries = max_entries;
+	return true;
+}
+
+static void snippet_il_cache_reset(SnippetILCache *cache) {
+	ht_up_clear(cache->entries);
+	cache->min_addr = UT64_MAX;
+	cache->max_end = 0;
+	cache->max_op_size = 0;
+}
+
+static void snippet_il_cache_fini(SnippetILCache *cache) {
+	ht_up_free(cache->entries);
+	cache->entries = NULL;
+	cache->min_addr = UT64_MAX;
+	cache->max_end = 0;
+	cache->max_op_size = 0;
+}
+
+static inline ut64 snippet_range_end_inclusive(ut64 start, ut64 len) {
+	rz_return_val_if_fail(len > 0, start);
+	return (len - 1 > UT64_MAX - start) ? UT64_MAX : start + (len - 1);
+}
+
+static SnippetILCacheEntry *snippet_il_cache_put(SnippetILCache *cache, ut64 addr, RZ_OWN RzILOpEffect *il_op, ut64 jump, ut32 type, ut32 size) {
+	if (cache->max_entries && ht_up_size(cache->entries) >= cache->max_entries) {
+		snippet_il_cache_reset(cache);
+	}
+	SnippetILCacheEntry *entry = RZ_NEW0(SnippetILCacheEntry);
+	if (!entry) {
+		rz_il_op_effect_free(il_op);
+		return NULL;
+	}
+	entry->il_op = il_op;
+	entry->jump = jump;
+	entry->type = type;
+	entry->size = size;
+	if (!ht_up_update(cache->entries, addr, entry)) {
+		snippet_il_cache_entry_free(entry);
+		return NULL;
+	}
+	ut64 end = snippet_range_end_inclusive(addr, size);
+	if (addr < cache->min_addr) {
+		cache->min_addr = addr;
+	}
+	if (end > cache->max_end) {
+		cache->max_end = end;
+	}
+	if (size > cache->max_op_size) {
+		cache->max_op_size = size;
+	}
+	return entry;
+}
+
+static void snippet_il_cache_invalidate_range(SnippetILCache *cache, ut64 w_start, ut64 w_len) {
+	if (!w_len || !ht_up_size(cache->entries)) {
+		return;
+	}
+	ut64 w_end = snippet_range_end_inclusive(w_start, w_len);
+	if (w_end < cache->min_addr || w_start > cache->max_end) {
+		return;
+	}
+	ut64 back = cache->max_op_size > 1 ? (ut64)(cache->max_op_size - 1) : 0;
+	ut64 probe_start = w_start > back ? w_start - back : 0;
+	if (w_end - probe_start >= RZ_CORE_IL_SNIPPET_CACHE_PROBE_MAX) {
+		snippet_il_cache_reset(cache);
+		return;
+	}
+	for (ut64 pc = probe_start;; pc++) {
+		SnippetILCacheEntry *entry = ht_up_find(cache->entries, pc, NULL);
+		if (entry && snippet_range_end_inclusive(pc, entry->size) >= w_start) {
+			ht_up_delete(cache->entries, pc);
+		}
+		if (pc == w_end) {
+			break;
+		}
+	}
+	if (!ht_up_size(cache->entries)) {
+		cache->min_addr = UT64_MAX;
+		cache->max_end = 0;
+		cache->max_op_size = 0;
+	}
+}
+
+/*
+ * Invalidate cached entries overlapping memory writes recorded on mem 0 during
+ * the last step. Relies on vm->events capturing RZ_IL_EVENT_MEM_WRITE events.
+ */
+static void snippet_il_cache_invalidate_from_events(SnippetILCache *cache, const RzILVM *vm) {
+	if (!vm->events || !ht_up_size(cache->entries)) {
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (vm->events, it) {
+		const RzILEvent *evt = *it;
+		if (evt->type != RZ_IL_EVENT_MEM_WRITE || evt->data.mem_write.index != 0) {
+			continue;
+		}
+		ut64 w_start = rz_bv_to_ut64(evt->data.mem_write.address);
+		ut64 w_len = rz_bv_len_bytes(evt->data.mem_write.new_value);
+		snippet_il_cache_invalidate_range(cache, w_start, w_len);
+		if (!ht_up_size(cache->entries)) {
+			break;
+		}
+	}
+}
 
 static void snippet_reg_free(RzCoreILSnippetReg *reg) {
 	free(reg->name);
@@ -689,6 +829,7 @@ RZ_API RZ_OWN RzCoreILSnippetResult *rz_core_il_run_snippet(RZ_NONNULL RzCore *c
 	RzAnalysisILVMSnapshot *rollback_snap = NULL;
 	HtSP /*<char *, RzILVal *>*/ *init_vars = NULL;
 	RzCoreILSnippetResult *res = NULL;
+	SnippetILCache il_cache = { 0 };
 
 	if (vm) {
 		if (!vm->vm || !vm->vm->pc) {
@@ -718,7 +859,7 @@ RZ_API RZ_OWN RzCoreILSnippetResult *rz_core_il_run_snippet(RZ_NONNULL RzCore *c
 	if (res) {
 		res->calls_hit = rz_pvector_new((RzPVectorFree)snippet_call_free);
 	}
-	if (!res || !init_vars || !res->calls_hit) {
+	if (!res || !init_vars || !res->calls_hit || !snippet_il_cache_init(&il_cache, RZ_CORE_IL_SNIPPET_IL_CACHE_MAX)) {
 		goto err;
 	}
 
@@ -746,78 +887,104 @@ RZ_API RZ_OWN RzCoreILSnippetResult *rz_core_il_run_snippet(RZ_NONNULL RzCore *c
 			reason = RZ_CORE_IL_SNIPPET_STOP_MAX_STEPS;
 			break;
 		}
-		if (!rz_io_has_range_perm(core->io, addr, 1, RZ_PERM_R)) {
-			reason = RZ_CORE_IL_SNIPPET_STOP_FAULT;
-			break;
-		}
 
-		ut8 code[RZ_CORE_IL_SNIPPET_OP_BUF_SIZE] = { 0 };
-		bool fetched = false;
-		if (use_io_cache) {
-			fetched = rz_buf_read_at(mem0->buf, addr, code, sizeof(code)) > 0;
+		SnippetILCacheEntry *cached = ht_up_find(il_cache.entries, addr, NULL);
+		ut32 op_type;
+		ut32 op_size;
+		ut64 jump_target;
+		RzILOpEffect *il_op;
+
+		if (cached) {
+			op_type = cached->type;
+			op_size = cached->size;
+			jump_target = cached->jump;
+			il_op = cached->il_op;
 		} else {
-			fetched = rz_io_read_at_mapped(core->io, addr, code, sizeof(code));
-		}
-		if (!fetched) {
-			reason = RZ_CORE_IL_SNIPPET_STOP_FAULT;
-			break;
-		}
+			if (!rz_io_has_range_perm(core->io, addr, 1, RZ_PERM_R)) {
+				reason = RZ_CORE_IL_SNIPPET_STOP_FAULT;
+				break;
+			}
 
-		rz_analysis_op_init(&op);
-		int r = rz_analysis_op(analysis, &op, addr, code, sizeof(code),
-			RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_HINT);
-		ut32 op_type = op.type;
-		ut32 base_type = op_type & RZ_ANALYSIS_OP_TYPE_MASK;
-		if (r <= 0 || base_type == RZ_ANALYSIS_OP_TYPE_ILL) {
-			reason = RZ_CORE_IL_SNIPPET_STOP_FAULT;
-			rz_analysis_op_fini(&op);
-			break;
-		}
+			ut8 code[RZ_CORE_IL_SNIPPET_OP_BUF_SIZE] = { 0 };
+			bool fetched = false;
+			if (use_io_cache) {
+				fetched = rz_buf_read_at(mem0->buf, addr, code, sizeof(code)) > 0;
+			} else {
+				fetched = rz_io_read_at_mapped(core->io, addr, code, sizeof(code));
+			}
+			if (!fetched) {
+				reason = RZ_CORE_IL_SNIPPET_STOP_FAULT;
+				break;
+			}
 
-		if (cfg.stop_on_ret && base_type == RZ_ANALYSIS_OP_TYPE_RET) {
-			reason = RZ_CORE_IL_SNIPPET_STOP_RET;
+			rz_analysis_op_init(&op);
+			int r = rz_analysis_op(analysis, &op, addr, code, sizeof(code),
+				RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_HINT);
+			op_type = op.type;
+			ut32 base_type = op_type & RZ_ANALYSIS_OP_TYPE_MASK;
+			if (r <= 0 || base_type == RZ_ANALYSIS_OP_TYPE_ILL) {
+				reason = RZ_CORE_IL_SNIPPET_STOP_FAULT;
+				rz_analysis_op_fini(&op);
+				break;
+			}
+
+			if (cfg.stop_on_ret && base_type == RZ_ANALYSIS_OP_TYPE_RET) {
+				reason = RZ_CORE_IL_SNIPPET_STOP_RET;
+				rz_analysis_op_fini(&op);
+				break;
+			}
+			if (cfg.stop_on_call && snippet_op_is_uncond_call(op_type)) {
+				ut64 target = op.jump;
+				rz_analysis_op_fini(&op);
+				if (!snippet_record_call(core, res->calls_hit, addr, target)) {
+					goto err;
+				}
+				reason = RZ_CORE_IL_SNIPPET_STOP_CALL;
+				break;
+			}
+			if (!op.il_op) {
+				reason = RZ_CORE_IL_SNIPPET_STOP_UNIMPLEMENTED;
+				rz_analysis_op_fini(&op);
+				break;
+			}
+
+			op_size = op.size > 0 ? (ut32)op.size : 1;
+			jump_target = op.jump;
+			il_op = op.il_op;
+			op.il_op = NULL;
 			rz_analysis_op_fini(&op);
-			break;
-		}
-		if (cfg.stop_on_call && snippet_op_is_uncond_call(op_type)) {
-			ut64 target = op.jump;
-			rz_analysis_op_fini(&op);
-			if (!snippet_record_call(core, res->calls_hit, addr, target)) {
+
+			if (!snippet_il_cache_put(&il_cache, addr, il_op, jump_target, op_type, op_size)) {
 				goto err;
 			}
-			reason = RZ_CORE_IL_SNIPPET_STOP_CALL;
-			break;
-		}
-		if (!op.il_op) {
-			reason = RZ_CORE_IL_SNIPPET_STOP_UNIMPLEMENTED;
-			rz_analysis_op_fini(&op);
-			break;
 		}
 
-		ut64 fallthrough = addr + (op.size > 0 ? (ut64)op.size : 1);
-		bool stepped = rz_il_vm_step(vm->vm, op.il_op, fallthrough);
-		ut64 jump_target = op.jump;
-		rz_analysis_op_fini(&op);
+		ut64 fallthrough = addr + (ut64)op_size;
+		bool stepped = rz_il_vm_step(vm->vm, il_op, fallthrough);
 		if (!stepped) {
 			reason = RZ_CORE_IL_SNIPPET_STOP_FAULT;
 			break;
 		}
+		snippet_il_cache_invalidate_from_events(&il_cache, vm->vm);
 		steps++;
 
-		ut64 next_pc = rz_bv_to_ut64(vm->vm->pc);
-		if (snippet_op_is_call(op_type) && (snippet_op_is_uncond_call(op_type) || next_pc != fallthrough)) {
-			ut64 target = jump_target != UT64_MAX ? jump_target : next_pc;
-			if (!snippet_record_call(core, res->calls_hit, addr, target)) {
-				goto err;
+		if (snippet_op_is_call(op_type)) {
+			ut64 next_pc = rz_bv_to_ut64(vm->vm->pc);
+			if (snippet_op_is_uncond_call(op_type) || next_pc != fallthrough) {
+				ut64 target = jump_target != UT64_MAX ? jump_target : next_pc;
+				if (!snippet_record_call(core, res->calls_hit, addr, target)) {
+					goto err;
+				}
+				if (cfg.stop_on_call) {
+					reason = RZ_CORE_IL_SNIPPET_STOP_CALL;
+					break;
+				}
 			}
-			if (cfg.stop_on_call) {
-				reason = RZ_CORE_IL_SNIPPET_STOP_CALL;
+		} else if (cfg.stop_on_ret && snippet_op_is_ret(op_type)) {
+			if (rz_bv_to_ut64(vm->vm->pc) != fallthrough) {
+				reason = RZ_CORE_IL_SNIPPET_STOP_RET;
 				break;
 			}
-		}
-		if (cfg.stop_on_ret && snippet_op_is_ret(op_type) && next_pc != fallthrough) {
-			reason = RZ_CORE_IL_SNIPPET_STOP_RET;
-			break;
 		}
 	}
 
@@ -841,6 +1008,7 @@ err:
 	res = NULL;
 
 cleanup:
+	snippet_il_cache_fini(&il_cache);
 	ht_sp_free(init_vars);
 	if (rollback_snap) {
 		if (!rz_analysis_il_vm_snapshot_restore(vm, rollback_snap)) {
