@@ -294,6 +294,144 @@ static bool test_salsa20_errors(void) {
 	mu_assert_true(rz_crypto_update(cry, block, sizeof(block)), "xsalsa20 last block");
 	mu_assert_false(rz_crypto_update(cry, block, 1), "xsalsa20 counter wrap");
 	mu_assert_false(rz_xsalsa20_crypt(key, xiv_max, UT64_MAX, over, over, sizeof(over)), "xsalsa20 one-shot wrap");
+
+	/* Multi-block counter boundary at UT64_MAX - 1: atomic rejection, exact drain, and aligned exhaustion */
+	ut8 xiv_near_max[RZ_XSALSA20_IV_COUNTER_SIZE];
+	memcpy(xiv_near_max, xiv_max, sizeof(xiv_near_max));
+	xiv_near_max[RZ_XSALSA20_NONCE_SIZE] = 0xfe;
+	ut8 msg2[RZ_SALSA20_BLOCK_SIZE * 2];
+	ut8 ref2[RZ_SALSA20_BLOCK_SIZE * 2];
+	for (size_t i = 0; i < sizeof(msg2); i++) {
+		msg2[i] = (ut8)(i * 11U + 5U);
+	}
+	mu_assert_true(rz_xsalsa20_crypt(key, xiv_near_max, UT64_MAX - 1, msg2, ref2, sizeof(msg2)), "one-shot near-max 2 blocks");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xsalsa20"), "use xsalsa20 near-max partial");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key near-max");
+	mu_assert_true(rz_crypto_set_iv(cry, xiv_near_max, sizeof(xiv_near_max)), "set near-max IV");
+	ut8 over2[RZ_SALSA20_BLOCK_SIZE * 2 + 1] = { 0 };
+	mu_assert_false(rz_crypto_update(cry, over2, sizeof(over2)), "3 blocks at UT64_MAX-1 rejected");
+	mu_assert_true(rz_crypto_update(cry, msg2, 100), "100 bytes across UT64_MAX-1 and UT64_MAX");
+	mu_assert_false(rz_crypto_update(cry, msg2 + 100, 29), "exceeding remaining buffered bytes fails");
+	mu_assert_true(rz_crypto_update(cry, msg2 + 100, 28), "exact drain of remaining buffered bytes succeeds");
+	mu_assert_false(rz_crypto_update(cry, block, 1), "byte after exact drain fails");
+	int out_len = 0;
+	const ut8 *out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(ref2), "near-max partial total len");
+	mu_assert_memeq(out, ref2, sizeof(ref2), "near-max partial matches one-shot");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xsalsa20"), "use xsalsa20 near-max aligned");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key near-max aligned");
+	mu_assert_true(rz_crypto_set_iv(cry, xiv_near_max, sizeof(xiv_near_max)), "set near-max IV aligned");
+	mu_assert_true(rz_crypto_update(cry, msg2, sizeof(msg2)), "exact 2 full blocks at UT64_MAX-1");
+	mu_assert_false(rz_crypto_update(cry, block, 1), "byte after aligned UT64_MAX exhaustion fails");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(ref2), "near-max aligned total len");
+	mu_assert_memeq(out, ref2, sizeof(ref2), "near-max aligned matches one-shot");
+
+	rz_crypto_free(cry);
+	mu_end;
+}
+
+static bool test_xsalsa20_streaming_boundaries(void) {
+	const ut8 key[RZ_SALSA20_KEY256_SIZE] = {
+		0x1b, 0x27, 0x55, 0x64, 0x73, 0xe9, 0x85, 0xd4,
+		0x62, 0xcd, 0x51, 0x19, 0x7a, 0x9a, 0x46, 0xc7,
+		0x60, 0x09, 0x54, 0x9e, 0xac, 0x64, 0x74, 0xf2,
+		0x06, 0xc4, 0xee, 0x08, 0x44, 0xf6, 0x83, 0x89
+	};
+	const ut8 iv_ctr5[RZ_XSALSA20_IV_COUNTER_SIZE] = {
+		0x69, 0x69, 0x6e, 0xe9, 0x55, 0xb6, 0x2b, 0x73,
+		0xcd, 0x62, 0xbd, 0xa8, 0x75, 0xfc, 0x73, 0xd6,
+		0x82, 0x19, 0xe0, 0x03, 0x6b, 0x7a, 0x0b, 0x37,
+		0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+	};
+
+	/* 658 bytes (> 10 blocks) covering every partial-drain, full-block, and tail transition */
+	const size_t chunks[] = { 1, 7, 56, 128, 130, 63, 191, 65, 17 };
+	ut8 pt[658];
+	ut8 expected[658];
+	for (size_t i = 0; i < sizeof(pt); i++) {
+		pt[i] = (ut8)((i * 29U + 13U) & 0xffU);
+	}
+	mu_assert_true(rz_xsalsa20_crypt(key, iv_ctr5, 5, pt, expected, sizeof(pt)), "one-shot 658B");
+
+	RzCrypto *cry = rz_crypto_new();
+	mu_assert_notnull(cry, "crypto_new");
+	mu_assert_true(rz_crypto_use(cry, "xsalsa20"), "use xsalsa20 single-shot");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_ctr5, sizeof(iv_ctr5)), "set IV");
+	mu_assert_true(rz_crypto_update(cry, pt, (int)sizeof(pt)), "plugin single-shot 658B");
+	int out_len = 0;
+	const ut8 *out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(expected), "single-shot len");
+	mu_assert_memeq(out, expected, sizeof(expected), "single-shot matches one-shot");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xsalsa20"), "use xsalsa20 multi-chunk");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key chunked");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_ctr5, sizeof(iv_ctr5)), "set IV chunked");
+	size_t off = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(chunks); i++) {
+		mu_assert_true(rz_crypto_update(cry, pt + off, (int)chunks[i]), "chunked update");
+		off += chunks[i];
+	}
+	mu_assert_eq(off, sizeof(pt), "chunk sum matches payload");
+	mu_assert_true(rz_crypto_final(cry, NULL, 0), "chunked final");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(expected), "chunked len");
+	mu_assert_memeq(out, expected, sizeof(expected), "chunked matches one-shot");
+
+	/* 64-bit counter low-to-high 32-bit carry boundary (0xffffffff -> 0x100000000+) */
+	ut8 iv_carry[RZ_XSALSA20_IV_COUNTER_SIZE];
+	memcpy(iv_carry, iv_ctr5, RZ_XSALSA20_NONCE_SIZE);
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 0] = 0xff;
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 1] = 0xff;
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 2] = 0xff;
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 3] = 0xff;
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 4] = 0x00;
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 5] = 0x00;
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 6] = 0x00;
+	iv_carry[RZ_XSALSA20_NONCE_SIZE + 7] = 0x00;
+	ut8 carry_expected[300];
+	mu_assert_true(rz_xsalsa20_crypt(key, iv_carry, 0xffffffffULL, pt, carry_expected, sizeof(carry_expected)), "one-shot carry");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xsalsa20"), "use xsalsa20 carry");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key carry");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_carry, sizeof(iv_carry)), "set carry IV");
+	const size_t carry_chunks[] = { 17, 128, 63, 92 };
+	off = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(carry_chunks); i++) {
+		mu_assert_true(rz_crypto_update(cry, pt + off, (int)carry_chunks[i]), "carry chunk");
+		off += carry_chunks[i];
+	}
+	mu_assert_eq(off, sizeof(carry_expected), "carry sum");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(carry_expected), "carry len");
+	mu_assert_memeq(out, carry_expected, sizeof(carry_expected), "64-bit carry chunked matches one-shot");
+
+	/* Multi-KiB contiguous chunk (1 + 4096 + 64 = 4161 bytes) */
+	ut8 large_pt[4161];
+	ut8 large_expected[4161];
+	for (size_t i = 0; i < sizeof(large_pt); i++) {
+		large_pt[i] = (ut8)((i * 19U + 7U) & 0xffU);
+	}
+	mu_assert_true(rz_xsalsa20_crypt(key, iv_ctr5, 0, large_pt, large_expected, sizeof(large_pt)), "one-shot 4161B");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xsalsa20"), "use xsalsa20 4KiB");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key 4KiB");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_ctr5, RZ_XSALSA20_NONCE_SIZE), "set 24B nonce 4KiB");
+	mu_assert_true(rz_crypto_update(cry, large_pt, 1), "4KiB chunk 1B");
+	mu_assert_true(rz_crypto_update(cry, large_pt + 1, 4096), "4KiB chunk 4096B");
+	mu_assert_true(rz_crypto_final(cry, large_pt + 4097, 64), "4KiB chunk 64B");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(large_expected), "4KiB len");
+	mu_assert_memeq(out, large_expected, sizeof(large_expected), "4KiB chunked matches one-shot");
+
 	rz_crypto_free(cry);
 	mu_end;
 }
@@ -306,6 +444,7 @@ bool all_tests() {
 	mu_run_test(test_salsa20_vectors);
 	mu_run_test(test_xsalsa20_vectors);
 	mu_run_test(test_salsa20_errors);
+	mu_run_test(test_xsalsa20_streaming_boundaries);
 	return tests_passed != tests_run;
 }
 

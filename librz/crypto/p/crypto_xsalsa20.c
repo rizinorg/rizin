@@ -28,10 +28,6 @@ static void xsalsa20_rekey(Xsalsa20Ctx *ctx) {
 }
 
 static bool xsalsa20_next_block(Xsalsa20Ctx *ctx) {
-	if (ctx->counter_exhausted) {
-		RZ_LOG_ERROR("xsalsa20: 64-bit block counter exhausted\n");
-		return false;
-	}
 	memset(ctx->keystream, 0, sizeof(ctx->keystream));
 	if (!rz_salsa20_crypt(ctx->subkey, sizeof(ctx->subkey),
 		    ctx->raw_nonce + RZ_HSALSA20_NONCE_SIZE, ctx->counter,
@@ -112,28 +108,60 @@ static bool xsalsa20_update(RzCrypto *cry, const ut8 *buf, int len) {
 		RZ_LOG_ERROR("xsalsa20: IV/nonce not set\n");
 		return false;
 	}
-	ut8 *obuf = malloc((size_t)len);
+	size_t ulen = (size_t)len;
+	size_t avail_ks = RZ_SALSA20_BLOCK_SIZE - ctx->ks_pos;
+	size_t rem = ulen > avail_ks ? ulen - avail_ks : 0;
+	size_t full_blocks = rem / RZ_SALSA20_BLOCK_SIZE;
+	size_t tail = rem % RZ_SALSA20_BLOCK_SIZE;
+	size_t needed_blocks = full_blocks + (tail > 0 ? 1 : 0);
+	if (needed_blocks > 0 &&
+		(ctx->counter_exhausted || (ut64)(needed_blocks - 1) > UT64_MAX - ctx->counter)) {
+		RZ_LOG_ERROR("xsalsa20: 64-bit block counter exhausted\n");
+		return false;
+	}
+
+	ut8 *obuf = malloc(ulen);
 	if (!obuf) {
 		return false;
 	}
 	size_t off = 0;
-	size_t ulen = (size_t)len;
-	bool ok = true;
-	while (off < ulen) {
-		if (ctx->ks_pos >= RZ_SALSA20_BLOCK_SIZE) {
-			if (!xsalsa20_next_block(ctx)) {
-				ok = false;
-				break;
-			}
+
+	if (avail_ks > 0) {
+		size_t head = RZ_MIN(avail_ks, ulen);
+		for (size_t i = 0; i < head; i++) {
+			obuf[i] = buf[i] ^ ctx->keystream[ctx->ks_pos + i];
 		}
-		size_t avail = RZ_SALSA20_BLOCK_SIZE - ctx->ks_pos;
-		size_t chunk = RZ_MIN(avail, ulen - off);
-		for (size_t i = 0; i < chunk; i++) {
-			obuf[off + i] = buf[off + i] ^ ctx->keystream[ctx->ks_pos + i];
-		}
-		ctx->ks_pos += chunk;
-		off += chunk;
+		ctx->ks_pos += head;
+		off += head;
 	}
+
+	bool ok = true;
+	if (full_blocks > 0) {
+		size_t full_bytes = full_blocks * RZ_SALSA20_BLOCK_SIZE;
+		ok = rz_salsa20_crypt(ctx->subkey, sizeof(ctx->subkey),
+			ctx->raw_nonce + RZ_HSALSA20_NONCE_SIZE, ctx->counter,
+			buf + off, obuf + off, full_bytes);
+		if (ok) {
+			if ((ut64)(full_blocks - 1) == UT64_MAX - ctx->counter) {
+				ctx->counter = UT64_MAX;
+				ctx->counter_exhausted = true;
+			} else {
+				ctx->counter += (ut64)full_blocks;
+			}
+			off += full_bytes;
+		}
+	}
+
+	if (ok && tail > 0) {
+		ok = xsalsa20_next_block(ctx);
+		if (ok) {
+			for (size_t i = 0; i < tail; i++) {
+				obuf[off + i] = buf[off + i] ^ ctx->keystream[i];
+			}
+			ctx->ks_pos = tail;
+		}
+	}
+
 	if (ok) {
 		rz_crypto_append(cry, obuf, len);
 	}
