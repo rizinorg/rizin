@@ -38,3 +38,37 @@ EXPECT=<<EOF
         |   0x0000003a      1800           ld    X, #0x0000
 EOF
 RUN
+
+NAME=xap return and register jump op types
+FILE=malloc://16
+ARGS=-a xap
+CMDS=<<EOF
+wx e200
+ao~type
+wx 0f05
+ao~type
+wx 0ffb
+ao~type
+wx 09fe
+ao~type
+EOF
+EXPECT=<<EOF
+type: ret
+type: ret
+type: ret
+type: rjmp
+EOF
+RUN
+
+NAME=xap function ends at rts
+FILE=malloc://16
+ARGS=-a xap
+CMDS=<<EOF
+wx 1405e20014061407e200
+af
+afi~size
+EOF
+EXPECT=<<EOF
+size: 4
+EOF
+RUN
