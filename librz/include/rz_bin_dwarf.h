@@ -983,11 +983,11 @@ struct rz_bin_section_t;
 
 typedef struct {
 	ut8 *data;
-	bool owned;
 	ut64 length;
 	ut64 offset;
-	bool big_endian;
 	HtUP *relocations;
+	bool owned;
+	bool big_endian;
 } RzBinEndianReader;
 
 typedef struct {
@@ -1023,7 +1023,7 @@ typedef enum {
 typedef struct {
 	RzBinDwarfAttrClass kind;
 	union {
-		RzBinDwarfBlock block;
+		RzBinDwarfBlock *block; ///< Heap-allocated for RzBinDwarfAttr_Block only
 		ut64 u64;
 		ut128 u128;
 		st64 s64;
@@ -1064,8 +1064,8 @@ typedef struct {
 
 typedef struct {
 	ut64 offset; // important for parsing types
-	DW_TAG tag;
 	ut64 abbrev_code;
+	DW_TAG tag;
 	DW_CHILDREN has_children; // important for parsing types
 	RzVector /*<RzBinDwarfAttrValue>*/ attrs;
 	size_t unit_offset;
@@ -1895,7 +1895,7 @@ static inline st64 rz_bin_dwarf_attr_sdata(
 static inline const RzBinDwarfBlock *rz_bin_dwarf_attr_block(
 	const RzBinDwarfAttr *attr) {
 	rz_return_val_if_fail(attr && attr->value.kind == RzBinDwarfAttr_Block, NULL);
-	return &attr->value.block;
+	return attr->value.block;
 }
 
 RZ_API void rz_bin_dwarf_attr_dump(

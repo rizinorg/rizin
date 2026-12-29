@@ -27,6 +27,12 @@ RZ_IPI RzBinSection *rz_bin_dwarf_section_by_name(RzBinFile *binfile, const char
 
 RZ_IPI bool RzBinDwarfAttr_parse(RzBinEndianReader *R, RzBinDwarfAttr *attr, AttrOption *opt);
 
+static inline void RzBinDwarfAttr_fini(RzBinDwarfAttr *attr) {
+	if (attr && attr->value.kind == RzBinDwarfAttr_Block) {
+		RZ_FREE(attr->value.block);
+	}
+}
+
 RZ_IPI RzBinEndianReader *RzBinEndianReader_from_file(
 	RzBinFile *binfile, const char *sect_name);
 
