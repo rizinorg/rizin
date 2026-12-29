@@ -2064,14 +2064,17 @@ static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, int mode, X86ZYDISContex
 		break;
 	case RZ_ANALYSIS_OP_TYPE_MUL:
 	case RZ_ANALYSIS_OP_TYPE_DIV:
-		CREATE_SRC_DST(op);
 		if (zydx->zydecode->operand_count_visible >= 1 &&
 			!(INSOP(0).actions & ZYDIS_OPERAND_ACTION_MASK_WRITE)) {
-			// Single-operand mul/imul/div/idiv reads INSOP(0) and writes implicit accumulator registers.
-			set_src_dst(a->reg, op->src[0], zydx, 0, a->bits);
-			set_src_dst(a->reg, op->src[1], zydx, 1, a->bits);
-			set_src_dst(a->reg, op->src[2], zydx, 2, a->bits);
+			// Single-operand mul/imul/div/idiv reads INSOP(0) and writes implicit accumulator
+			// registers. Populate op->src[0] for memory operands (stack var recovery) while
+			// leaving register operands unset so passthrough reg-arg type inference matches dev.
+			if (INSOP(0).type == X86_OP_MEM) {
+				CREATE_SRC_DST(op);
+				set_src_dst(a->reg, op->src[0], zydx, 0, a->bits);
+			}
 		} else {
+			CREATE_SRC_DST(op);
 			set_src_dst(a->reg, op->dst, zydx, 0, a->bits);
 			set_src_dst(a->reg, op->src[0], zydx, 1, a->bits);
 			set_src_dst(a->reg, op->src[1], zydx, 2, a->bits);
