@@ -2661,7 +2661,8 @@ ut64 Elf_(rz_bin_elf_get_entry_offset)(RZ_NONNULL ELFOBJ *bin) {
 		return UT64_MAX;
 	}
 
-	ut64 entry = bin->ehdr.e_entry;
+	// e_entry counts 16-bit words on the C2000
+	ut64 entry = (ut64)bin->ehdr.e_entry * Elf_(rz_bin_elf_addr_scale)(bin);
 	if (entry) {
 		ut64 tmp = Elf_(rz_bin_elf_v2p)(bin, entry);
 		if (tmp == UT64_MAX) {

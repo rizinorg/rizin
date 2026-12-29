@@ -76,7 +76,8 @@ static bool cs_mode_from_cpu(const char *cpu, int bits, bool big_endian, cs_mode
 	*mode = _mode;
 
 	if (RZ_STR_ISNOTEMPTY(cpu)) {
-		return_on_cpu("micromips", CS_MODE_MICRO, 64);
+		// microMIPS32 or microMIPS64, as the file
+		return_on_cpu("micromips", CS_MODE_MICRO, bits == 64 ? 64 : 32);
 		return_on_cpu("mips1", CS_MODE_MIPS2, 32); // mips1 is subset of mips2
 		return_on_cpu("mips2", CS_MODE_MIPS2, 32);
 		return_on_cpu("mips3", CS_MODE_MIPS3, 64);
@@ -155,7 +156,8 @@ static bool cs_mode_from_cpu(const char *cpu, int bits, bool big_endian, cs_mode
 
 	if (RZ_STR_ISNOTEMPTY(cpu)) {
 		cs_mode _add_mode = 0;
-		return_or_add_on_cpu("micromips", CS_MODE_MICRO, 64);
+		// microMIPS32 or microMIPS64, as the file
+		return_or_add_on_cpu("micromips", CS_MODE_MICRO, bits == 64 ? 64 : 32);
 		return_or_add_on_cpu("mips1", CS_MODE_MIPS1, 32);
 		return_or_add_on_cpu("mips2", CS_MODE_MIPS2, 32);
 		return_or_add_on_cpu("mips16", CS_MODE_MIPS16, 32);
@@ -240,6 +242,90 @@ success:
 	return true;
 }
 #undef return_on_cpu
+
+#if CS_NEXT_VERSION >= 6
+/**
+ * \brief Fixes the targets that capstone decodes wrongly for some branches of microMIPS.
+ *
+ * The offset of a branch of microMIPS is shifted left by 1 bit and added to the address of
+ * the instruction after the branch (PC + 2 after a 16-bit one, PC + 4 after a 32-bit one),
+ * but capstone (as the disassembler of LLVM, whose assembler encodes them right) computes:
+ * - PC + offset for the 16-bit branches: B16, BEQZ16, BNEZ16, BC16, BEQZC16 and BNEZC16;
+ * - PC + offset for BC and BALC of microMIPS R6 (26-bit offset);
+ * - PC + 4 + (offset << 2) for BEQZC and BNEZC of microMIPS R6 (21-bit offset).
+ *
+ * The target is decoded again from the bytes of the instruction, then written in its
+ * immediate operand (when the details are on) and in the text of its operands, so that the
+ * disassembly, the analysis, the ESIL and the IL agree.
+ *
+ * \param insn The decoded instruction, changed in place.
+ * \param mode The mode of capstone used to decode it.
+ * \param is_64 True for 64-bit code (microMIPS64 does not set CS_MODE_64), whose targets
+ * do not wrap around at 32 bits.
+ */
+static void mips_fix_branch_target(RZ_NONNULL cs_insn *insn, cs_mode mode, bool is_64) {
+	if (!(mode & CS_MODE_MICRO) || insn->size < 2) {
+		return;
+	}
+	const bool big_endian = mode & CS_MODE_BIG_ENDIAN;
+	const ut16 first = rz_read_ble16(insn->bytes, big_endian);
+	const ut16 second = insn->size < 4 ? 0 : rz_read_ble16(insn->bytes + 2, big_endian);
+	const ut32 word = ((ut32)first << 16) | second;
+	const ut32 major = first >> 10;
+	st64 offset = 0;
+	switch (insn->id) {
+	case MIPS_INS_B16:
+	case MIPS_INS_BC16:
+		offset = (st64)rz_bits_sign_ext32(first & 0x3ff, 10) * 2;
+		break;
+	case MIPS_INS_BEQZ16:
+	case MIPS_INS_BNEZ16:
+	case MIPS_INS_BEQZC16:
+	case MIPS_INS_BNEZC16:
+		offset = (st64)rz_bits_sign_ext32(first & 0x7f, 7) * 2;
+		break;
+	case MIPS_INS_BC:
+	case MIPS_INS_BALC:
+		// BC and BALC of microMIPS R6
+		if (insn->size != 4 || (major != 0x25 && major != 0x2d)) {
+			return;
+		}
+		offset = (st64)rz_bits_sign_ext32(word & 0x3ffffff, 26) * 2;
+		break;
+	case MIPS_INS_BEQZC:
+	case MIPS_INS_BNEZC:
+		// BEQZC and BNEZC of microMIPS R6; the ones of microMIPS R3 (16-bit offset) are right
+		if (insn->size != 4 || (major != 0x20 && major != 0x28)) {
+			return;
+		}
+		offset = (st64)rz_bits_sign_ext32(word & 0x1fffff, 21) * 2;
+		break;
+	default:
+		return;
+	}
+
+	ut64 target = insn->address + insn->size + offset;
+	if (insn->address <= UT32_MAX && !is_64) {
+		// 32-bit code wraps around
+		target &= UT32_MAX;
+	}
+	if (insn->detail) {
+		cs_mips *mips = &insn->detail->mips;
+		for (size_t i = mips->op_count; i > 0; i--) {
+			if (mips->operands[i - 1].type == MIPS_OP_IMM) {
+				mips->operands[i - 1].imm = (st64)target;
+				break;
+			}
+		}
+	}
+
+	// the target is the last operand: the registers before it are kept
+	char *last = strrchr(insn->op_str, ' ');
+	char *start = last ? last + 1 : insn->op_str;
+	size_t avail = sizeof(insn->op_str) - (size_t)(start - insn->op_str);
+	snprintf(start, avail, "0x%" PFMT64x, target);
+}
+#endif /* CS_NEXT_VERSION */
 
 #include "analysis/analysis_mips_cs.c"
 #include "asm/asm_mips_cs.c"

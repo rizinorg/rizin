@@ -124,9 +124,42 @@ static bool is_special_symbol(ELFOBJ *bin, Elf_(Sym) * sym, const char *name) {
 	}
 }
 
-static const char *symbol_type_to_str(ELFOBJ *bin, RzBinElfSymbol *ret, Elf_(Sym) * sym) {
+/**
+ * \brief Tells whether a symbol is a branch label of the TI compilers: they emit
+ * their local labels ($C$L1, $C$L2, ...) as local STT_FUNC symbols of size 0,
+ * which would split every function at its branch targets.
+ * \param bin The ELF object
+ * \param sym The ELF symbol
+ * \param name Its name
+ * \return true for a TI compiler label
+ */
+static bool is_ti_compiler_label(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL const Elf_(Sym) * sym, RZ_NULLABLE const char *name) {
+	switch (bin->ehdr.e_machine) {
+	case EM_TI_C6000:
+	case EM_TI_C2000:
+	case EM_TI_C5500:
+		break;
+	default:
+		return false;
+	}
+	return name && rz_str_startswith(name, "$C$") && !sym->st_size &&
+		ELF_ST_TYPE(sym->st_info) == STT_FUNC && ELF_ST_BIND(sym->st_info) == STB_LOCAL;
+}
+
+/**
+ * \brief Gives the RzBin type of a symbol
+ * \param bin The ELF object
+ * \param ret The symbol, with its name
+ * \param sym The ELF symbol
+ * \return The type
+ */
+static const char *symbol_type_to_str(RZ_NULLABLE ELFOBJ *bin, RZ_NULLABLE RzBinElfSymbol *ret, RZ_NONNULL Elf_(Sym) * sym) {
 	if (bin && ret && is_special_symbol(bin, sym, ret->name)) {
 		return RZ_BIN_TYPE_SPECIAL_SYM_STR;
+	}
+
+	if (bin && ret && is_ti_compiler_label(bin, sym, ret->name)) {
+		return RZ_BIN_TYPE_NOTYPE_STR;
 	}
 
 	if (bin && bin->ehdr.e_machine == EM_PARISC && ELF_ST_TYPE(sym->st_info) == STT_PARISC_MILLICODE) {

@@ -95,6 +95,7 @@ typedef enum rz_analysis_arch_info_type_t {
 	RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN, ///< Opcode memory alignment
 	RZ_ANALYSIS_ARCHINFO_DATA_ALIGN, ///< Data memory alignment
 	RZ_ANALYSIS_ARCHINFO_CAN_USE_POINTERS, ///< Defines if the architecture has the concept of memory pointers
+	RZ_ANALYSIS_ARCHINFO_BYTE_BITS, ///< Size in bits of one byte, i.e. of one data memory address (8 on most archs, 16 on the word addressed DSPs such as the TMS320C55x, where sizeof(char) is 16 bits)
 	/* The value below is used for runtime checks */
 	RZ_ANALYSIS_ARCHINFO_ENUM_SIZE,
 } RzAnalysisInfoType;

@@ -833,10 +833,10 @@ static RzAnalysisLiftedILOp lift_rotl(const V850AnalysisContext *ctx) {
 	ut16 k = (ctx->x->d >> 16) & 0xffff & ~(0x1f << 11);
 	RzILOpPure *a = NULL;
 	RzILOpPure *b = NULL;
-	if (k == 0b00011000100) {
+	if (k == 0x0c4) {
 		a = R2V;
 		b = U32(ctx->x->imm);
-	} else if (k == 0b00011000110) {
+	} else if (k == 0x0c6) {
 		a = R2V;
 		b = R1_COUNT;
 	} else {
@@ -880,12 +880,12 @@ static RzAnalysisLiftedILOp lift_prepare(const V850AnalysisContext *ctx) {
 	for (unsigned i = 0; i < n; ++i) {
 		ut8 x = lst[i];
 		mcons(&y, SETL("_tmp", SUB(VARL("_tmp"), U32(4))));
-		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0b11))));
+		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0x3))));
 		mcons(&y, STOREW(VARL("_adr"), gr_read(GR_get(x))));
 	}
 	mcons(&y, SETG("sp", SUB(VARL("_tmp"), shl0(U32(xiii_imm5(ctx->x)), U32(2)))));
-	if ((xiii_sub_r1(ctx->x) & 0x7) == 0b011) {
-		if (xiii_ff(ctx->x) == 0b00) {
+	if ((xiii_sub_r1(ctx->x) & 0x7) == 0x3) {
+		if (xiii_ff(ctx->x) == 0x0) {
 			mcons(&y, SETG("ep", VARG("sp")));
 		} else {
 			mcons(&y, SETG("ep", U32(ctx->x->imm)));
@@ -902,7 +902,7 @@ static RzAnalysisLiftedILOp lift_dispose(const V850AnalysisContext *ctx) {
 	xiii_sorted_list(list12, lst, &n, true);
 	for (unsigned i = 0; i < n; ++i) {
 		ut8 x = lst[i];
-		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0b11))));
+		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0x3))));
 		mcons(&y, gr_write(GR_get(x), LOADW(32, VARL("_adr"))));
 		mcons(&y, SETL("_tmp", ADD(VARL("_tmp"), U32(4))));
 	}

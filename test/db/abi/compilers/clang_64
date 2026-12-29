@@ -36,7 +36,7 @@ CMDS=<<EOF
 fsl~functions
 EOF
 EXPECT=<<EOF
-   50 * functions
+   68 * functions
 EOF
 RUN
 
@@ -47,7 +47,7 @@ CMDS=<<EOF
 fsl~functions
 EOF
 EXPECT=<<EOF
-   49 * functions
+   67 * functions
 EOF
 RUN
 
@@ -58,7 +58,7 @@ CMDS=<<EOF
 fsl~functions
 EOF
 EXPECT=<<EOF
-   51 * functions
+   68 * functions
 EOF
 RUN
 

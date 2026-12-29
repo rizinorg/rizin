@@ -68,7 +68,6 @@ EXPECT=<<EOF
 / _Bool fn1(int a @ stack - 0x10, char *g @ stack - 0x18, double q @ stack - 0x20, struct Some *gg @ stack - 0x28, some_t **out @ stack - 0x30)
 |           ; var char **arg1 @ rdi
 |           ; var const char *arg2 @ rsi
-|           ; var int64_t arg7 @ xmm0
 |           ; var unsigned long arg3 @ rdx
 |           ; var some_t *arg4 @ rcx
 |           0x00001180      push  rbp                                  ; float_ex1.c:15
@@ -76,7 +75,7 @@ EXPECT=<<EOF
 |           0x00001184      sub   rsp, 0x30
 |           0x00001188      mov   dword [a], edi                       ; arg1
 |           0x0000118b      mov   qword [g], rsi                       ; arg2
-|           0x0000118f      movsd qword [q], xmm0                      ; arg7
+|           0x0000118f      movsd qword [q], xmm0
 |           0x00001194      mov   qword [gg], rdx                      ; arg3
 |           0x00001198      mov   qword [out], rcx                     ; arg4
 |           0x0000119c      cmp   qword [gg], 0x00                     ; float_ex1.c:16

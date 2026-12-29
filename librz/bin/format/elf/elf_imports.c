@@ -38,8 +38,18 @@ static ut64 get_got_entry(ELFOBJ *bin, RzBinElfReloc *rel) {
 	return addr;
 }
 
-static ut64 get_import_addr_mips(ELFOBJ *bin, RzBinElfReloc *rel) {
-	if (!bin->elfctx) {
+/**
+ * \brief The PLT stub of the import relocated by \p rel.
+ *
+ * The global GOT entries are not PLT slots: the stub of their symbol is its
+ * value, when it has one.
+ *
+ * \param bin The ELF object.
+ * \param rel A relocation against the import.
+ * \return The address of the stub, or UT64_MAX if there is none.
+ */
+static ut64 get_import_addr_mips(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzBinElfReloc *rel) {
+	if (!bin->elfctx || rel->type == R_MIPS_GLOB_DAT) {
 		return UT64_MAX;
 	}
 
