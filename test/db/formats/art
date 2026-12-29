@@ -1,0 +1,86 @@
+# small handmade images, not from a real device
+
+NAME=ART header, sections and info
+FILE=hex://6172740a3031320000000070400000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=<<EOF
+iH
+iHj
+iS
+iI~baddr,bits,class
+p8 4 @ 0x70000000
+p8 8 @ 0x70000038
+EOF
+EXPECT=<<EOF
+art:
+  version: "012"
+  image_begin: 0x70000000
+  image_size: 0x40
+  bitmap_offset: 0x40
+  bitmap_size: 0x8
+  oat_checksum: 0xadadadad
+  oat_file_begin: 0x71000000
+  oat_data_begin: 0x71001000
+  oat_data_end: 0x71005000
+  oat_file_end: 0x71006000
+  patch_delta: -4096
+  image_roots: 0x70000040
+  compile_pic: true
+
+{"art":{"version":"012","image_begin":1879048192,"image_size":64,"bitmap_offset":64,"bitmap_size":8,"oat_checksum":2913840557,"oat_file_begin":1895825408,"oat_data_begin":1895829504,"oat_data_end":1895845888,"oat_file_end":1895849984,"patch_delta":-4096,"image_roots":1879048256,"compile_pic":true}}
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x40 0x70000000  0x40   0x0 -r-- load        
+0x00000040  0x8 0x70000040   0x8   0x0 -r-- bitmap      
+baddr    0x70000000
+bits     16
+class    012
+6172740a
+0001020304050607
+EOF
+RUN
+
+NAME=ART cut-off header
+FILE=hex://6172740a3031320000000070400000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000
+CMDS=<<EOF
+iH
+iS
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: truncated header
+ERROR: No binary object currently selected.
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART unsupported version
+FILE=hex://6172740a3031370000000070ac000000adadadad0000007100100071005000710060007100f0ffff400000700800000001000000000000009400000094000000080000009c00000008000000a400000008000000ac00000008000000000100700000000008010070000000001001007000000000180100700000000020010070000000002801007000000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fbbbbbbbbbbbbbbbb
+CMDS=<<EOF
+iH
+iS
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: unsupported image version
+ERROR: No binary object currently selected.
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART image and bitmap beyond the file
+FILE=hex://6172740a3031320000000070fffffffff0ffffffffffffffadadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=<<EOF
+iS
+EOF
+EXPECT=<<EOF
+     paddr size      vaddr vsize align perm name type flags 
+------------------------------------------------------------
+0x00000000 0x48 0x70000000  0x48   0x0 -r-- load      
+EOF
+EXPECT_ERR=<<EOF
+WARNING: art: section bitmap is out of bounds
+WARNING: art: section bitmap is out of bounds
+EOF
+RUN
