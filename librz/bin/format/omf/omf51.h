@@ -113,7 +113,6 @@ typedef struct {
 	RzPVector /*<OMF_blocks *>*/ *blocks_vec; ///< Procedure and lexical scope blocks.
 	RzPVector /*<OMF_pes *>*/ *pe_vec; ///< Data and interrupt vector records.
 	RzVector /*<ut64>*/ *interrupts; ///< Interrupt addresses.
-	// ut32 nb_symbol; ///< Number of parsed symbols.
 } rz_bin_omf51_obj;
 
 RZ_IPI bool is_valid_omf51_type(const ut8 type);
