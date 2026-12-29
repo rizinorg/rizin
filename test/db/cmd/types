@@ -8678,6 +8678,7 @@ RUN
 NAME=tp, tpv and tpx in JSON
 FILE==
 CMDS=<<EOF
+e cfg.bigendian=false
 td "struct S { int a; char b; };"
 wx 01000000ff
 tpj S
