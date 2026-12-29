@@ -1094,8 +1094,62 @@ bool test_rz_str_newlen_null(void) {
 	mu_end;
 }
 
+bool test_rz_str_is_printable(void) {
+	mu_assert_false(rz_str_is_printable(NULL), "NULL is not printable");
+	mu_assert_true(rz_str_is_printable(""), "empty string is printable");
+	mu_assert_true(rz_str_is_printable("hello world ~!"), "printable ASCII");
+	mu_assert_false(rz_str_is_printable("hello\nworld"), "newline rejected by rz_str_is_printable");
+	mu_assert_false(rz_str_is_printable("hello\x01world"), "control byte rejected");
+	mu_assert_false(rz_str_is_printable("hello\x7f"), "DEL byte rejected");
+	mu_assert_true(rz_str_is_printable("caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80"), "valid 2/3/4-byte UTF-8");
+	mu_assert_false(rz_str_is_printable("bad\xc3"), "truncated 2-byte UTF-8 rejected");
+	mu_assert_false(rz_str_is_printable("bad\xc0\xaf"), "overlong UTF-8 rejected");
+	mu_assert_false(rz_str_is_printable("bad\xed\xa0\x80"), "surrogate UTF-8 rejected");
+	mu_assert_false(rz_str_is_printable("bad\xff"), "0xff byte rejected");
+
+	mu_assert_false(rz_str_is_printable_incl_newlines(NULL), "NULL is not printable_incl_newlines");
+	mu_assert_true(rz_str_is_printable_incl_newlines(""), "empty string incl_newlines");
+	mu_assert_true(rz_str_is_printable_incl_newlines("line1\r\n\tline2\n"), "ASCII with CR/LF/TAB");
+	mu_assert_true(rz_str_is_printable_incl_newlines("caf\xc3\xa9\n\xe2\x82\xac\t\xf0\x9f\x98\x80"), "UTF-8 with newlines");
+	mu_assert_false(rz_str_is_printable_incl_newlines("line1\x01\n"), "control char rejected incl_newlines");
+	mu_assert_false(rz_str_is_printable_incl_newlines("line1\xc3\n"), "invalid UTF-8 rejected incl_newlines");
+
+	// Non-NUL-terminated exact-size heap buffers catch size-tracking over-reads under ASan.
+	const ut8 utf8_samples[][4] = {
+		{ 0xc3, 0xa9, 0x00, 0x00 }, // 2-byte UTF-8
+		{ 0xe2, 0x82, 0xac, 0x00 }, // 3-byte UTF-8
+		{ 0xf0, 0x9f, 0x98, 0x80 }, // 4-byte UTF-8
+	};
+	const size_t utf8_lens[] = { 2, 3, 4 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(utf8_lens); i++) {
+		char *buf = malloc(utf8_lens[i]);
+		mu_assert_notnull(buf, "malloc exact utf8 slice");
+		memcpy(buf, utf8_samples[i], utf8_lens[i]);
+		mu_assert_true(rz_str_is_printable_limited(buf, utf8_lens[i]), "exact non-NUL UTF-8 slice is printable");
+		mu_assert_false(rz_str_is_printable_limited(buf, utf8_lens[i] - 1), "truncated UTF-8 slice rejected");
+		free(buf);
+	}
+
+	char *mixed = malloc(4);
+	mu_assert_notnull(mixed, "malloc mixed slice");
+	memcpy(mixed, "a\xc3\xa9"
+		      "b",
+		4);
+	mu_assert_true(rz_str_is_printable_limited(mixed, 4), "exact non-NUL mixed ASCII+UTF-8 slice");
+	mu_assert_true(rz_str_is_printable_limited(mixed, 0), "zero size slice is printable");
+	free(mixed);
+
+	const char tail_ctrl[] = "\xc3\xa9\x01";
+	mu_assert_true(rz_str_is_printable_limited(tail_ctrl, 2), "slice stops before trailing control byte");
+	mu_assert_false(rz_str_is_printable_limited(tail_ctrl, 3), "slice including trailing control byte rejected");
+	const char nul_early[] = "a\xc3\xa9\0\x01";
+	mu_assert_true(rz_str_is_printable_limited(nul_early, sizeof(nul_early) - 1), "stops at embedded NUL");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_str_newlen_null);
+	mu_run_test(test_rz_str_is_printable);
 	mu_run_test(test_rz_str_newf);
 	mu_run_test(test_rz_str_casecmp_null);
 	mu_run_test(test_rz_str_replace_char_once);
