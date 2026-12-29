@@ -979,3 +979,23 @@ impl_rust_any::Dog_as_rust_any::Pet:
      0 vtable 0x512f8 @ +0x0 size:+0x20
 EOF
 RUN
+
+NAME=Recover Rust trait vtable in rebased ELF64
+FILE=bins/elf/rust_any
+ARGS=-B 0x200000
+CMDS=<<EOF
+avrr
+acil impl_rust_any::Dog_as_rust_any::Pet
+acvl impl_rust_any::Dog_as_rust_any::Pet
+EOF
+EXPECT=<<EOF
+[impl_rust_any::Dog_as_rust_any::Pet]
+  (vtable at 0x2512f8)
+nth       addr  vt_offset type    name                                                     
+-------------------------------------------------------------------------------------------
+  1 0x00213a00 0x00000018 VIRTUAL <rust_any::Dog as rust_any::Pet>::say::h068f985a4f49ea94
+
+impl_rust_any::Dog_as_rust_any::Pet:
+     0 vtable 0x2512f8 @ +0x0 size:+0x20
+EOF
+RUN
