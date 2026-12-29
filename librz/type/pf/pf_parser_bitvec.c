@@ -35,18 +35,18 @@
  *
  * Bit order within each byte defaults to MSB-first (bit 7 of byte 0
  * is bit 0 of the vector); pass `lsb` for the Intel-ish order. */
-int pf_parse_bitvec_spec(const char *p, const char *spec_end,
-	RzPfField *fld) {
+int pf_parse_bitvec_spec(const ParseState *ps, const char *p,
+	const char *spec_end, RzPfField *fld) {
 	int consumed = 1; /* the 'v' */
 	if (p[consumed] != '(') {
-		PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
+		PF_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
 			"pf: 'v' bitvector spec missing '(N)' "
 			"(use 'v(N)' or 'v(N,lsb)'), skipping\n");
 		return 1;
 	}
 	consumed++; /* '(' */
 	if (!isdigit((ut8)p[consumed])) {
-		PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
+		PF_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
 			"pf: 'v(N)' missing N (use 'v(N)' with N>=1), "
 			"skipping\n");
 		return consumed;
@@ -57,11 +57,11 @@ int pf_parse_bitvec_spec(const char *p, const char *spec_end,
 		consumed++;
 	}
 	if (n < 1) {
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_RANGE, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_RANGE, p,
 			"pf: bitvector width %d must be >= 1, clamping\n", n);
 		n = 1;
 	} else if (n > 4096) {
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_RANGE, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_RANGE, p,
 			"pf: bitvector width %d exceeds maximum 4096, "
 			"clamping\n",
 			n);
@@ -85,7 +85,7 @@ int pf_parse_bitvec_spec(const char *p, const char *spec_end,
 			fld->bit_order = RZ_PF_BITORDER_MSB;
 			consumed += 3;
 		} else {
-			PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p,
+			PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p,
 				"pf: 'v(N,?)' unknown bit-order keyword "
 				"(use 'lsb' or 'msb'); defaulting to msb\n");
 			while (p + consumed < spec_end && p[consumed] != ')') {
@@ -96,7 +96,7 @@ int pf_parse_bitvec_spec(const char *p, const char *spec_end,
 	if (p[consumed] == ')') {
 		consumed++;
 	} else {
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p,
 			"pf: 'v(N)' missing closing ')'\n");
 	}
 	return consumed;

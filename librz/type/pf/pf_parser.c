@@ -409,38 +409,25 @@ RZ_API const char *rz_pf_field_ctype(RzPfFieldType type) {
 
 // PF Parser implementation
 
-/* Per-parse current format pointer. Set on entry to rz_pf_parse(),
- * cleared on exit. Allows the leaf parse helpers (`parse_bits_spec`,
- * `parse_sized_int`, etc.) to record positioned diagnostics without
- * threading the format pointer through every helper signature.
- *
- * A thread-local would be safer in principle, but rz_pf_parse() is
- * not re-entrant within a single thread (no nested parse -> parse
- * calls) and concurrent parses in different threads are not a
- * supported configuration today. */
-static RzPfFormat *g_current_fmt = NULL;
-static const char *g_current_src = NULL;
-
-/* Compute the 0-based position into the source string from a char
+/* Compute the 0-based position into the source string of ps from a char
  * pointer that must lie within the source. Returns -1 if outside.
  * Non-static: shared across pf TUs via pf_internal.h (used by PF_DIAG). */
-int pf_pos_of(const char *p) {
-	if (!g_current_src || !p) {
+int pf_pos_of(const ParseState *ps, const char *p) {
+	if (!ps->src || !p) {
 		return -1;
 	}
-	if (p < g_current_src) {
+	if (p < ps->src) {
 		return -1;
 	}
-	return (int)(p - g_current_src);
+	return (int)(p - ps->src);
 }
 
 /* Append a diagnostic to a format. The format takes ownership of the
  * formatted message.
  *
  * Visibility: extern (not RZ_API) so the sub-parsers (TLV, string,
- * bitfield, bitvec, struct, array) can emit diagnostics into the same
- * format object without needing to pass the pointer through every
- * call. */
+ * bitfield, bitvec, struct, array) can emit diagnostics into the
+ * format object of their ParseState. */
 void pf_emit_error(RzPfFormat *fmt, RzPfErrSeverity sev,
 	RzPfErrCategory cat, int pos, const char *fmt_str, ...) {
 	if (!fmt) {
@@ -465,14 +452,6 @@ void pf_emit_error(RzPfFormat *fmt, RzPfErrSeverity sev,
 	}
 	va_end(ap);
 	fmt->nerrors++;
-}
-
-/* Accessors for cross-file emitters (sub-parsers). */
-RzPfFormat *pf_current_fmt(void) {
-	return g_current_fmt;
-}
-const char *pf_current_src(void) {
-	return g_current_src;
 }
 
 /* Free a single error's owned fields. */
@@ -603,8 +582,8 @@ static int parse_sized_float(char leader, char sz,
 }
 
 // Timestamp:  t(...) / T(...)  +  deprecated t4 t8 T4 T8 t T
-static int parse_timestamp_spec(const char *p, const char *end,
-	RzPfField *fld) {
+static int parse_timestamp_spec(const ParseState *ps, const char *p,
+	const char *end, RzPfField *fld) {
 	char ldr = p[0]; /* 't' or 'T' */
 	fld->type = RZ_PF_TIMESTAMP;
 	fld->endian = (ldr == 'T') ? RZ_PF_ENDIAN_BE : RZ_PF_ENDIAN_LE;
@@ -619,7 +598,7 @@ static int parse_timestamp_spec(const char *p, const char *end,
 			 * mismatch as a parse-time warning so callers get
 			 * a positioned diagnostic, not just a log line. */
 			if (fld->timefmt == RZ_PF_TIMEFMT_UNIX32 && rz_str_casecmp(name, "unix32") != 0) {
-				PF_DIAG(RZ_PF_ERR_WARN,
+				PF_DIAG(ps, RZ_PF_ERR_WARN,
 					RZ_PF_ERRC_SEMANTIC, p,
 					"pf: unknown timestamp format '%s', defaulting to unix32\n",
 					name);
@@ -629,25 +608,26 @@ static int parse_timestamp_spec(const char *p, const char *end,
 		}
 	}
 	if (p[1] == '4') {
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: '%c4' deprecated, use '%c(unix32)'\n", ldr, ldr);
 		fld->timefmt = RZ_PF_TIMEFMT_UNIX32;
 		return 2;
 	}
 	if (p[1] == '8') {
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: '%c8' deprecated, use '%c(unix64)'\n", ldr, ldr);
 		fld->timefmt = RZ_PF_TIMEFMT_UNIX64;
 		return 2;
 	}
-	PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+	PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 		"pf: bare '%c' deprecated, use '%c(unix32)'\n", ldr, ldr);
 	fld->timefmt = RZ_PF_TIMEFMT_UNIX32;
 	return 1;
 }
 
 // GUID:  G  with optional (le|be|ms). Default is MS layout.
-static int parse_guid_spec(const char *p, const char *end, RzPfField *fld) {
+static int parse_guid_spec(const ParseState *ps, const char *p,
+	const char *end, RzPfField *fld) {
 	fld->type = RZ_PF_GUID;
 	fld->endian = RZ_PF_ENDIAN_CTX;
 	fld->guid_layout = RZ_PF_GUID_MS;
@@ -663,7 +643,7 @@ static int parse_guid_spec(const char *p, const char *end, RzPfField *fld) {
 			} else if (!rz_str_casecmp(name, "ms")) {
 				fld->guid_layout = RZ_PF_GUID_MS;
 			} else {
-				PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC, p + 1,
+				PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC, p + 1,
 					"pf: G: unknown layout '%s', "
 					"using ms (mixed-endian)\n",
 					name);
@@ -677,10 +657,10 @@ static int parse_guid_spec(const char *p, const char *end, RzPfField *fld) {
 
 // Bit field:  :N with optional <  (LSB-first) or >  (MSB-first) suffix.
 // Width 1..64. Default order is MSB-first.
-static int parse_bits_spec(const char *p, RzPfField *fld) {
+static int parse_bits_spec(const ParseState *ps, const char *p, RzPfField *fld) {
 	int consumed = 1; /* the ':' */
 	if (!isdigit((ut8)p[consumed])) {
-		PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
+		PF_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
 			"pf: ':' bit spec missing width (use ':N' "
 			"with N in 1..64), skipping\n");
 		return 1;
@@ -691,7 +671,7 @@ static int parse_bits_spec(const char *p, RzPfField *fld) {
 		consumed++;
 	}
 	if (n < 1 || n > 64) {
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_RANGE, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_RANGE, p,
 			"pf: bit width %d out of range, clamped to 1..64\n", n);
 		if (n < 1)
 			n = 1;
@@ -712,10 +692,10 @@ static int parse_bits_spec(const char *p, RzPfField *fld) {
 }
 
 // Alignment:  @N where N >= 1.
-static int parse_align_spec(const char *p, RzPfField *fld) {
+static int parse_align_spec(const ParseState *ps, const char *p, RzPfField *fld) {
 	int consumed = 1; /* the '@' */
 	if (!isdigit((ut8)p[consumed])) {
-		PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
+		PF_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
 			"pf: '@' alignment missing N (use '@N' with N>=1), "
 			"skipping\n");
 		return 1;
@@ -726,7 +706,7 @@ static int parse_align_spec(const char *p, RzPfField *fld) {
 		consumed++;
 	}
 	if (n < 1) {
-		PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_RANGE, p,
+		PF_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_RANGE, p,
 			"pf: '@%d' alignment must be >= 1, clamping to 1\n", n);
 		n = 1;
 	}
@@ -763,17 +743,17 @@ static int bin_type_width(RzPfFieldType bin) {
  * A return value of 0 means the byte at `p` is not a recognised
  * specifier; the caller emits an "unknown specifier" warning and
  * advances past it. */
-static int parse_type_spec(const char *p, const char *spec_end,
-	RzPfField *fld) {
+static int parse_type_spec(const ParseState *ps, const char *p,
+	const char *spec_end, RzPfField *fld) {
 
 	/* -- Timestamp: t/T -- */
 	if (p[0] == 't' || p[0] == 'T') {
-		return parse_timestamp_spec(p, spec_end, fld);
+		return parse_timestamp_spec(ps, p, spec_end, fld);
 	}
 
 	/* -- String: z / s -- */
 	if (p[0] == 'z' || p[0] == 's') {
-		return pf_parse_string_spec(p, spec_end, fld);
+		return pf_parse_string_spec(ps, p, spec_end, fld);
 	}
 
 	/* -- Float: f/F  (try sized first, then bare) -- */
@@ -790,12 +770,12 @@ static int parse_type_spec(const char *p, const char *spec_end,
 		}
 		/* bare f / F -- deprecated */
 		if (p[0] == 'f') {
-			PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+			PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 				"pf: bare 'f' deprecated, use 'f4'\n");
 			fld->type = RZ_PF_FLOAT32;
 			fld->endian = RZ_PF_ENDIAN_LE;
 		} else {
-			PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+			PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 				"pf: bare 'F' deprecated, use 'F8'\n");
 			fld->type = RZ_PF_FLOAT64;
 			fld->endian = RZ_PF_ENDIAN_BE;
@@ -827,7 +807,7 @@ static int parse_type_spec(const char *p, const char *spec_end,
 			if (p[0] == 'B' && p[r] == '(') {
 				int sz = bin_type_width(it);
 				if (sz) {
-					int extra = pf_maybe_inline_bitfield(p + r,
+					int extra = pf_maybe_inline_bitfield(ps, p + r,
 						spec_end, fld, sz);
 					if (extra) {
 						return r + extra;
@@ -862,19 +842,19 @@ static int parse_type_spec(const char *p, const char *spec_end,
 
 	/* -- DSL extensions: @N, :N, v(N), G, V(...) -- */
 	if (p[0] == '@') {
-		return parse_align_spec(p, fld);
+		return parse_align_spec(ps, p, fld);
 	}
 	if (p[0] == ':') {
-		return parse_bits_spec(p, fld);
+		return parse_bits_spec(ps, p, fld);
 	}
 	if (p[0] == 'v') {
-		return pf_parse_bitvec_spec(p, spec_end, fld);
+		return pf_parse_bitvec_spec(ps, p, spec_end, fld);
 	}
 	if (p[0] == 'G') {
-		return parse_guid_spec(p, spec_end, fld);
+		return parse_guid_spec(ps, p, spec_end, fld);
 	}
 	if (p[0] == 'V') {
-		return pf_parse_tlv_spec(p, spec_end, fld);
+		return pf_parse_tlv_spec(ps, p, spec_end, fld);
 	}
 
 	/* -- Single-char (context-endian or endian-neutral) --
@@ -940,7 +920,7 @@ static int parse_type_spec(const char *p, const char *spec_end,
 
 	/* -- Deprecated single-char (kept for back-compat) -- */
 	case 'b':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'b' deprecated, use 'b1'\n");
 		fld->type = RZ_PF_BIN8;
 		fld->endian = RZ_PF_ENDIAN_LE;
@@ -949,56 +929,56 @@ static int parse_type_spec(const char *p, const char *spec_end,
 		/* Legacy 1-byte unsigned decimal ("decimal char"); the new
 		 * canonical form is 'u1'. Emit a deprecation note so users
 		 * can migrate without losing the test-coverage path. */
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'C' deprecated, use 'u1'\n");
 		fld->type = RZ_PF_DEC_U8;
 		fld->endian = RZ_PF_ENDIAN_LE;
 		return 1;
 	case 'd':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'd' deprecated, use 'd4'\n");
 		fld->type = RZ_PF_DEC_S32;
 		fld->endian = RZ_PF_ENDIAN_LE;
 		return 1;
 	case 'o':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'o' deprecated, use 'o4'\n");
 		fld->type = RZ_PF_OCT32;
 		fld->endian = RZ_PF_ENDIAN_LE;
 		return 1;
 	case 'q':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'q' deprecated, use 'x8'\n");
 		fld->type = RZ_PF_HEX64;
 		fld->endian = RZ_PF_ENDIAN_LE;
 		return 1;
 	case 'u':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'u' deprecated, use 'u4'\n");
 		fld->type = RZ_PF_DEC_U32;
 		fld->endian = RZ_PF_ENDIAN_LE;
 		return 1;
 	case 'x':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'x' deprecated, use 'x4'\n");
 		fld->type = RZ_PF_HEX32;
 		fld->endian = RZ_PF_ENDIAN_LE;
 		return 1;
 	case 'i':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'i' deprecated, use 'd4'\n");
 		fld->type = RZ_PF_DEC_S32;
 		fld->endian = RZ_PF_ENDIAN_LE;
 		return 1;
 	case 'Z':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: 'Z' deprecated, use 'z(utf16le)'\n");
 		fld->type = RZ_PF_ZSTRING;
 		fld->encoding = RZ_STRING_ENC_UTF16LE;
 		fld->endian = RZ_PF_ENDIAN_CTX;
 		return 1;
 	case 'w':
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: 'w' deprecated, use 'x2'\n");
 		fld->type = RZ_PF_HEX16;
 		fld->endian = RZ_PF_ENDIAN_LE;
@@ -1006,7 +986,7 @@ static int parse_type_spec(const char *p, const char *spec_end,
 	case 'X':
 		/* Bare X -- legacy hexdump. Sized X{1,2,4,8} matches
 		 * the BE-hex row of parse_sized_int above. */
-		PF_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
+		PF_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_DEPRECATED, p,
 			"pf: bare 'X' (hexdump) deprecated, use 'r'\n");
 		fld->type = RZ_PF_HEXDUMP;
 		fld->endian = RZ_PF_ENDIAN_CTX;
@@ -1015,7 +995,7 @@ static int parse_type_spec(const char *p, const char *spec_end,
 	case 'O':
 		/* Bare D / O have no legacy meaning -- always paired
 		 * with a width. */
-		PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
+		PF_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
 			"pf: bare '%c' is not valid, did you mean '%c4'?\n",
 			p[0], p[0]);
 		return 1; /* skip */
@@ -1103,14 +1083,7 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 		return fmt;
 	}
 
-	/* Establish the per-parse diagnostic context. Saved across the
-	 * call so that rz_pf_parse() remains safe to invoke recursively
-	 * from helpers (e.g. pf_read_nested_struct() reparses a child
-	 * format string by name). */
-	RzPfFormat *saved_fmt = g_current_fmt;
-	const char *saved_src = g_current_src;
-	g_current_fmt = fmt;
-	g_current_src = fmt_str;
+	ParseState ps = { .fmt = fmt, .src = fmt_str };
 
 	const char *p = fmt_str;
 	while (*p && isspace((ut8)*p)) {
@@ -1171,8 +1144,6 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 			free(names[i]);
 		}
 		free(names);
-		g_current_fmt = saved_fmt;
-		g_current_src = saved_src;
 		free(fmt->source);
 		free(fmt);
 		return NULL;
@@ -1235,7 +1206,7 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 						int n = atoi(tmp);
 						if (eb_width) {
 							if (n < 1 || n > 8) {
-								PF_DIAG(RZ_PF_ERR_ERROR,
+								PF_DIAG(&ps, RZ_PF_ERR_ERROR,
 									RZ_PF_ERRC_RANGE, p,
 									"pf: [%s] enum/bitfield width must be 1..8, defaulting to 4\n",
 									tmp);
@@ -1245,7 +1216,7 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 							fld->array_count = -1;
 						} else if (zs_width) {
 							if (n < 1) {
-								PF_DIAG(RZ_PF_ERR_ERROR,
+								PF_DIAG(&ps, RZ_PF_ERR_ERROR,
 									RZ_PF_ERRC_RANGE, p,
 									"pf: [%s] string width must be >= 1, clamping to 1\n",
 									tmp);
@@ -1256,13 +1227,13 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 						} else {
 							fld->array_count = n;
 							if (fld->array_count < 1) {
-								PF_DIAG(RZ_PF_ERR_ERROR,
+								PF_DIAG(&ps, RZ_PF_ERR_ERROR,
 									RZ_PF_ERRC_RANGE, p,
 									"pf: [%s] array count must be >= 1, clamping to 1\n",
 									tmp);
 								fld->array_count = 1;
 							} else if (fld->array_count > 4096) {
-								PF_DIAG(RZ_PF_ERR_ERROR,
+								PF_DIAG(&ps, RZ_PF_ERR_ERROR,
 									RZ_PF_ERRC_RANGE, p,
 									"pf: [%s] array count exceeds maximum 4096, clamping\n",
 									tmp);
@@ -1276,9 +1247,9 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 			}
 		}
 
-		int consumed = parse_type_spec(p, spec_end, fld);
+		int consumed = parse_type_spec(&ps, p, spec_end, fld);
 		if (consumed == 0) {
-			PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
+			PF_DIAG(&ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p,
 				"pf: unknown specifier '%c' at position %d, "
 				"skipping\n",
 				*p, (int)(p - spec_start));
@@ -1339,8 +1310,6 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 	}
 	free(names);
 
-	g_current_fmt = saved_fmt;
-	g_current_src = saved_src;
 	return fmt;
 }
 
