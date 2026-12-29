@@ -14,13 +14,6 @@
 extern "C" {
 #endif
 
-enum {
-	RZ_SYS_BITS_8 = 1,
-	RZ_SYS_BITS_16 = 2,
-	RZ_SYS_BITS_32 = 4,
-	RZ_SYS_BITS_64 = 8,
-};
-
 typedef struct {
 	char *sysname;
 	char *nodename;

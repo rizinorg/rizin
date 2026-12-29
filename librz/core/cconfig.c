@@ -3186,7 +3186,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETOPTIONS(n, "att", "intel", "masm", "jz", "regnum", NULL);
 	SETI("asm.nbytes", 6, "Number of bytes for each opcode at disassembly");
 	SETBPREF("asm.bytes.space", "false", "Separate hexadecimal bytes with a whitespace");
-#if RZ_SYS_BITS == RZ_SYS_BITS_64
+#if RZ_SYS_BITS & RZ_SYS_BITS_64
 	SETICB("asm.bits", 64, &cb_asm_bits_set, "Word size in bits at assembler");
 #else
 	SETICB("asm.bits", 32, &cb_asm_bits_set, "Word size in bits at assembler");
