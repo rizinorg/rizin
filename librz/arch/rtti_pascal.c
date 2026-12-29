@@ -38,6 +38,7 @@ typedef enum {
 #define FPC_MAX_INTERFACES    256
 #define FPC_MAX_INTF_SLOTS    256
 #define FPC_MAX_NAME_LEN      128
+#define FPC_SCAN_CHUNK_SIZE   (64 * 1024)
 
 static const char *const fpc_tobject_slots[] = {
 	"Destroy",
@@ -74,18 +75,185 @@ static void fpc_vmt_info_free(void *ptr) {
 	free(info);
 }
 
+typedef struct fpc_addr_range_t {
+	ut64 from;
+	ut64 to;
+} FpcAddrRange;
+
+typedef struct fpc_section_ranges_t {
+	FpcAddrRange *read;
+	size_t read_len;
+	FpcAddrRange *exec;
+	size_t exec_len;
+} FpcSectionRanges;
+
+typedef struct fpc_scan_chunk_t {
+	ut8 *buf;
+	size_t cap;
+	ut64 base;
+	size_t len;
+} FpcScanChunk;
+
+static int fpc_range_cmp(const void *a, const void *b) {
+	const FpcAddrRange *ra = a;
+	const FpcAddrRange *rb = b;
+	if (ra->from != rb->from) {
+		return ra->from < rb->from ? -1 : 1;
+	}
+	if (ra->to != rb->to) {
+		return ra->to < rb->to ? -1 : 1;
+	}
+	return 0;
+}
+
+static size_t fpc_ranges_sort_and_merge(FpcAddrRange *arr, size_t len) {
+	if (len <= 1) {
+		return len;
+	}
+	qsort(arr, len, sizeof(*arr), fpc_range_cmp);
+	size_t out = 0;
+	for (size_t i = 1; i < len; i++) {
+		// Merge only strictly overlapping ranges so adjacent distinct sections keep separate bounds
+		if (arr[i].from < arr[out].to) {
+			if (arr[i].to > arr[out].to) {
+				arr[out].to = arr[i].to;
+			}
+		} else {
+			arr[++out] = arr[i];
+		}
+	}
+	return out + 1;
+}
+
+static bool fpc_ranges_contains(const FpcAddrRange *arr, size_t len, ut64 addr) {
+	size_t lo = 0;
+	size_t hi = len;
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		if (addr < arr[mid].from) {
+			hi = mid;
+		} else if (addr >= arr[mid].to) {
+			lo = mid + 1;
+		} else {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool fpc_ranges_contains_range(const FpcAddrRange *arr, size_t len, ut64 addr, ut64 size) {
+	size_t lo = 0;
+	size_t hi = len;
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		if (addr < arr[mid].from) {
+			hi = mid;
+		} else if (addr >= arr[mid].to) {
+			lo = mid + 1;
+		} else {
+			return size <= arr[mid].to - addr;
+		}
+	}
+	return false;
+}
+
+static void fpc_section_ranges_fini(FpcSectionRanges *ranges) {
+	if (!ranges) {
+		return;
+	}
+	RZ_FREE(ranges->read);
+	RZ_FREE(ranges->exec);
+	ranges->read_len = 0;
+	ranges->exec_len = 0;
+}
+
+static bool fpc_section_ranges_init(FpcSectionRanges *ranges, RzBinObject *obj, const RzPVector /*<RzBinSection *>*/ *sections) {
+	memset(ranges, 0, sizeof(*ranges));
+	if (!obj || !sections) {
+		return false;
+	}
+	size_t n_read = 0;
+	size_t n_exec = 0;
+	void **siter;
+	rz_pvector_foreach (sections, siter) {
+		const RzBinSection *sec = *siter;
+		if (!sec || sec->is_segment || !sec->vsize) {
+			continue;
+		}
+		ut64 from = rz_bin_object_addr_with_base(obj, sec->vaddr);
+		if (UT64_ADD_OVFCHK(from, sec->vsize)) {
+			continue;
+		}
+		if (sec->perm & RZ_PERM_R) {
+			n_read++;
+		}
+		if (sec->perm & RZ_PERM_X) {
+			n_exec++;
+		}
+	}
+	if (n_read) {
+		ranges->read = RZ_NEWS(FpcAddrRange, n_read);
+		if (!ranges->read) {
+			return false;
+		}
+	}
+	if (n_exec) {
+		ranges->exec = RZ_NEWS(FpcAddrRange, n_exec);
+		if (!ranges->exec) {
+			fpc_section_ranges_fini(ranges);
+			return false;
+		}
+	}
+	rz_pvector_foreach (sections, siter) {
+		const RzBinSection *sec = *siter;
+		if (!sec || sec->is_segment || !sec->vsize) {
+			continue;
+		}
+		ut64 from = rz_bin_object_addr_with_base(obj, sec->vaddr);
+		if (UT64_ADD_OVFCHK(from, sec->vsize)) {
+			continue;
+		}
+		ut64 to = from + sec->vsize;
+		if (sec->perm & RZ_PERM_R) {
+			ranges->read[ranges->read_len++] = (FpcAddrRange){ .from = from, .to = to };
+		}
+		if (sec->perm & RZ_PERM_X) {
+			ranges->exec[ranges->exec_len++] = (FpcAddrRange){ .from = from, .to = to };
+		}
+	}
+	ranges->read_len = fpc_ranges_sort_and_merge(ranges->read, ranges->read_len);
+	ranges->exec_len = fpc_ranges_sort_and_merge(ranges->exec, ranges->exec_len);
+	return true;
+}
+
 static bool addr_has_perm(RzAnalysis *analysis, ut64 addr, int perm) {
 	RzBinSection *section = analysis->binb.get_vsect_at(analysis->binb.bin, addr);
 	return section && (section->perm & perm) == perm;
 }
 
-static bool range_is_readable(RzAnalysis *analysis, ut64 addr, ut64 count, ut64 element_size) {
+static bool fpc_addr_has_perm(const FpcSectionRanges *ranges, RzAnalysis *analysis, ut64 addr, int perm) {
+	if (!ranges) {
+		return addr_has_perm(analysis, addr, perm);
+	}
+	if (perm == RZ_PERM_X) {
+		return fpc_ranges_contains(ranges->exec, ranges->exec_len, addr);
+	}
+	if (perm == RZ_PERM_R) {
+		return fpc_ranges_contains(ranges->read, ranges->read_len, addr);
+	}
+	return addr_has_perm(analysis, addr, perm);
+}
+
+static bool range_is_readable(RzAnalysis *analysis, const FpcSectionRanges *ranges, ut64 addr, ut64 count, ut64 element_size) {
 	if (!count || !element_size || count > UT64_MAX / element_size) {
 		return false;
 	}
 	ut64 size = count * element_size;
 	if (UT64_ADD_OVFCHK(addr, size)) {
 		return false;
+	}
+	if (ranges) {
+		return fpc_ranges_contains_range(ranges->read, ranges->read_len, addr, size);
 	}
 	RzBinSection *section = analysis->binb.get_vsect_at(analysis->binb.bin, addr);
 	if (!section || !(section->perm & RZ_PERM_R)) {
@@ -99,7 +267,33 @@ static bool range_is_readable(RzAnalysis *analysis, ut64 addr, ut64 count, ut64 
 	return offset <= section->vsize && size <= section->vsize - offset;
 }
 
-static bool read_word(RVTableContext *context, ut64 base, ut64 index, RZ_OUT ut64 *value) {
+static bool fpc_use_chunk_io(const RVTableContext *context) {
+	if (!context || !context->analysis || !context->analysis->iob.io || !context->analysis->iob.nread_at) {
+		return false;
+	}
+	if (context->word_size != 4 && context->word_size != 8) {
+		return false;
+	}
+	RVTableContext def = { 0 };
+	return rz_analysis_vtable_begin(context->analysis, &def) &&
+		def.read_addr == context->read_addr;
+}
+
+static inline ut64 fpc_read_word_buf(const ut8 *buf, ut8 word_size, bool big_endian) {
+	return word_size == 8 ? rz_read_ble64(buf, big_endian) : rz_read_ble32(buf, big_endian);
+}
+
+static bool fpc_chunk_read_word(RVTableContext *context, const FpcScanChunk *chunk, ut64 addr, RZ_OUT ut64 *value) {
+	const ut8 ws = context->word_size;
+	if (chunk && chunk->buf && chunk->len >= ws &&
+		addr >= chunk->base && addr - chunk->base <= chunk->len - ws) {
+		*value = fpc_read_word_buf(chunk->buf + (size_t)(addr - chunk->base), ws, context->analysis->big_endian);
+		return true;
+	}
+	return context->read_addr(context->analysis, addr, value);
+}
+
+static bool read_word_chunked(RVTableContext *context, const FpcScanChunk *chunk, ut64 base, ut64 index, RZ_OUT ut64 *value) {
 	if (index > UT64_MAX / context->word_size) {
 		return false;
 	}
@@ -107,7 +301,11 @@ static bool read_word(RVTableContext *context, ut64 base, ut64 index, RZ_OUT ut6
 	if (UT64_ADD_OVFCHK(base, offset)) {
 		return false;
 	}
-	return context->read_addr(context->analysis, base + offset, value);
+	return fpc_chunk_read_word(context, chunk, base + offset, value);
+}
+
+static bool read_word(RVTableContext *context, ut64 base, ut64 index, RZ_OUT ut64 *value) {
+	return read_word_chunked(context, NULL, base, index, value);
 }
 
 static bool read_u32(RzAnalysis *analysis, ut64 addr, RZ_OUT ut32 *value) {
@@ -126,15 +324,15 @@ static bool is_valid_ident_char(ut8 ch, bool first) {
 	return !first && (IS_DIGIT(ch) || ch == '.' || ch == '$');
 }
 
-static RZ_OWN char *read_short_string(RzAnalysis *analysis, ut64 addr, bool strict_ident) {
-	if (!addr || !range_is_readable(analysis, addr, 2, 1)) {
+static RZ_OWN char *read_short_string(RzAnalysis *analysis, const FpcSectionRanges *ranges, ut64 addr, bool strict_ident) {
+	if (!addr || !range_is_readable(analysis, ranges, addr, 2, 1)) {
 		return NULL;
 	}
 	ut8 len = 0;
 	if (!analysis->iob.read_at(analysis->iob.io, addr, &len, 1) || !len || len > FPC_MAX_NAME_LEN) {
 		return NULL;
 	}
-	if (!range_is_readable(analysis, addr + 1, len, 1)) {
+	if (!range_is_readable(analysis, ranges, addr + 1, len, 1)) {
 		return NULL;
 	}
 	char *name = RZ_NEWS(char, (size_t)len + 1);
@@ -161,8 +359,8 @@ static RZ_OWN char *read_short_string(RzAnalysis *analysis, ut64 addr, bool stri
 	return name;
 }
 
-static RZ_OWN char *read_guid_name(RzAnalysis *analysis, ut64 guid_addr) {
-	if (!guid_addr || !range_is_readable(analysis, guid_addr, 16, 1)) {
+static RZ_OWN char *read_guid_name(RzAnalysis *analysis, const FpcSectionRanges *ranges, ut64 guid_addr) {
+	if (!guid_addr || !range_is_readable(analysis, ranges, guid_addr, 16, 1)) {
 		return NULL;
 	}
 	ut8 b[16];
@@ -204,34 +402,34 @@ static RZ_OWN char *format_intf_short_string(RZ_OWN char *s) {
 	return s;
 }
 
-static RZ_OWN char *resolve_intf_name(RVTableContext *context, ut64 iid_ref, ut64 iid_str_ref, ut64 entry_addr) {
-	if (iid_str_ref && range_is_readable(context->analysis, iid_str_ref, 1, context->word_size)) {
+static RZ_OWN char *resolve_intf_name(RVTableContext *context, const FpcSectionRanges *ranges, ut64 iid_ref, ut64 iid_str_ref, ut64 entry_addr) {
+	if (iid_str_ref && range_is_readable(context->analysis, ranges, iid_str_ref, 1, context->word_size)) {
 		// FPC 3.2+ indirect PPShortString
 		ut64 str_ptr = 0;
 		if (context->read_addr(context->analysis, iid_str_ref, &str_ptr) && str_ptr) {
-			char *s = format_intf_short_string(read_short_string(context->analysis, str_ptr, false));
+			char *s = format_intf_short_string(read_short_string(context->analysis, ranges, str_ptr, false));
 			if (s) {
 				return s;
 			}
 		}
 		// FPC 3.0 direct PShortString
-		char *direct = format_intf_short_string(read_short_string(context->analysis, iid_str_ref, false));
+		char *direct = format_intf_short_string(read_short_string(context->analysis, ranges, iid_str_ref, false));
 		if (direct) {
 			return direct;
 		}
 	}
-	if (iid_ref && range_is_readable(context->analysis, iid_ref, 1, context->word_size)) {
+	if (iid_ref && range_is_readable(context->analysis, ranges, iid_ref, 1, context->word_size)) {
 		// FPC 3.2+ indirect PPGuid
 		ut64 guid_ptr = 0;
 		if (context->read_addr(context->analysis, iid_ref, &guid_ptr) && guid_ptr &&
-			range_is_readable(context->analysis, guid_ptr, 16, 1)) {
-			char *gname = read_guid_name(context->analysis, guid_ptr);
+			range_is_readable(context->analysis, ranges, guid_ptr, 16, 1)) {
+			char *gname = read_guid_name(context->analysis, ranges, guid_ptr);
 			if (gname) {
 				return gname;
 			}
 		}
 		// FPC 3.0 direct PGuid
-		char *direct = read_guid_name(context->analysis, iid_ref);
+		char *direct = read_guid_name(context->analysis, ranges, iid_ref);
 		if (direct) {
 			return direct;
 		}
@@ -239,17 +437,17 @@ static RZ_OWN char *resolve_intf_name(RVTableContext *context, ut64 iid_ref, ut6
 	return rz_str_newf("Interface_0x%" PFMT64x, entry_addr);
 }
 
-static ut64 count_vmethods(RVTableContext *context, ut64 vmethod_start) {
+static ut64 count_vmethods(RVTableContext *context, const FpcSectionRanges *ranges, const FpcScanChunk *chunk, ut64 vmethod_start) {
 	ut64 count = 0;
 	while (count < FPC_MAX_VMETHODS) {
-		if (!range_is_readable(context->analysis, vmethod_start, count + 1, context->word_size)) {
+		if (!range_is_readable(context->analysis, ranges, vmethod_start, count + 1, context->word_size)) {
 			break;
 		}
 		ut64 target = 0;
-		if (!read_word(context, vmethod_start, count, &target) || !target) {
+		if (!read_word_chunked(context, chunk, vmethod_start, count, &target) || !target) {
 			break;
 		}
-		if (!addr_has_perm(context->analysis, target, RZ_PERM_X)) {
+		if (!fpc_addr_has_perm(ranges, context->analysis, target, RZ_PERM_X)) {
 			break;
 		}
 		count++;
@@ -257,18 +455,18 @@ static ut64 count_vmethods(RVTableContext *context, ut64 vmethod_start) {
 	return count;
 }
 
-static bool optional_ptr_valid(RzAnalysis *analysis, ut64 ptr) {
-	return !ptr || addr_has_perm(analysis, ptr, RZ_PERM_R);
+static bool optional_ptr_valid(RzAnalysis *analysis, const FpcSectionRanges *ranges, ut64 ptr) {
+	return !ptr || fpc_addr_has_perm(ranges, analysis, ptr, RZ_PERM_R);
 }
 
-static RZ_OWN FpcVmtInfo *fpc_vmt_parse(RVTableContext *context, ut64 addr) {
-	if (!range_is_readable(context->analysis, addr, FPC_VMT_METHOD_START + 1, context->word_size)) {
+static RZ_OWN FpcVmtInfo *fpc_vmt_parse(RVTableContext *context, const FpcSectionRanges *ranges, const FpcScanChunk *chunk, ut64 addr) {
+	if (!range_is_readable(context->analysis, ranges, addr, FPC_VMT_METHOD_START + 1, context->word_size)) {
 		return NULL;
 	}
 	ut64 inst_sz = 0;
 	ut64 neg_sz = 0;
-	if (!read_word(context, addr, FPC_VMT_INSTANCE_SIZE, &inst_sz) ||
-		!read_word(context, addr, FPC_VMT_INSTANCE_SIZE2, &neg_sz)) {
+	if (!read_word_chunked(context, chunk, addr, FPC_VMT_INSTANCE_SIZE, &inst_sz) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_INSTANCE_SIZE2, &neg_sz)) {
 		return NULL;
 	}
 	if (inst_sz < context->word_size || inst_sz > FPC_MAX_INSTANCE_SIZE) {
@@ -289,38 +487,38 @@ static RZ_OWN FpcVmtInfo *fpc_vmt_parse(RVTableContext *context, ut64 addr) {
 	ut64 auto_tbl = 0;
 	ut64 intf_tbl = 0;
 	ut64 msg_str = 0;
-	if (!read_word(context, addr, FPC_VMT_PARENT, &parent_raw) ||
-		!read_word(context, addr, FPC_VMT_CLASS_NAME, &name_ptr) ||
-		!read_word(context, addr, FPC_VMT_DYNAMIC_TABLE, &dyn_tbl) ||
-		!read_word(context, addr, FPC_VMT_METHOD_TABLE, &method_tbl) ||
-		!read_word(context, addr, FPC_VMT_FIELD_TABLE, &field_tbl) ||
-		!read_word(context, addr, FPC_VMT_TYPE_INFO, &type_info) ||
-		!read_word(context, addr, FPC_VMT_INIT_TABLE, &init_tbl) ||
-		!read_word(context, addr, FPC_VMT_AUTO_TABLE, &auto_tbl) ||
-		!read_word(context, addr, FPC_VMT_INTF_TABLE, &intf_tbl) ||
-		!read_word(context, addr, FPC_VMT_MSG_STR_PTR, &msg_str)) {
+	if (!read_word_chunked(context, chunk, addr, FPC_VMT_PARENT, &parent_raw) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_CLASS_NAME, &name_ptr) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_DYNAMIC_TABLE, &dyn_tbl) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_METHOD_TABLE, &method_tbl) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_FIELD_TABLE, &field_tbl) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_TYPE_INFO, &type_info) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_INIT_TABLE, &init_tbl) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_AUTO_TABLE, &auto_tbl) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_INTF_TABLE, &intf_tbl) ||
+		!read_word_chunked(context, chunk, addr, FPC_VMT_MSG_STR_PTR, &msg_str)) {
 		return NULL;
 	}
 
-	if (!optional_ptr_valid(context->analysis, parent_raw) ||
-		!optional_ptr_valid(context->analysis, dyn_tbl) ||
-		!optional_ptr_valid(context->analysis, method_tbl) ||
-		!optional_ptr_valid(context->analysis, field_tbl) ||
-		!optional_ptr_valid(context->analysis, type_info) ||
-		!optional_ptr_valid(context->analysis, init_tbl) ||
-		!optional_ptr_valid(context->analysis, auto_tbl) ||
-		!optional_ptr_valid(context->analysis, intf_tbl) ||
-		!optional_ptr_valid(context->analysis, msg_str)) {
+	if (!optional_ptr_valid(context->analysis, ranges, parent_raw) ||
+		!optional_ptr_valid(context->analysis, ranges, dyn_tbl) ||
+		!optional_ptr_valid(context->analysis, ranges, method_tbl) ||
+		!optional_ptr_valid(context->analysis, ranges, field_tbl) ||
+		!optional_ptr_valid(context->analysis, ranges, type_info) ||
+		!optional_ptr_valid(context->analysis, ranges, init_tbl) ||
+		!optional_ptr_valid(context->analysis, ranges, auto_tbl) ||
+		!optional_ptr_valid(context->analysis, ranges, intf_tbl) ||
+		!optional_ptr_valid(context->analysis, ranges, msg_str)) {
 		return NULL;
 	}
 
-	char *name = read_short_string(context->analysis, name_ptr, true);
+	char *name = read_short_string(context->analysis, ranges, name_ptr, true);
 	if (!name) {
 		return NULL;
 	}
 
 	ut64 vmethod_start = addr + FPC_VMT_METHOD_START * context->word_size;
-	ut64 vmethod_count = count_vmethods(context, vmethod_start);
+	ut64 vmethod_count = count_vmethods(context, ranges, chunk, vmethod_start);
 	if (!vmethod_count) {
 		free(name);
 		return NULL;
@@ -393,8 +591,8 @@ static void add_class_method(RzAnalysis *analysis, const char *class_name, const
 	rz_analysis_class_method_fini(&method);
 }
 
-static void apply_published_methods(RVTableContext *context, const FpcVmtInfo *info) {
-	if (!info->method_table_addr || !range_is_readable(context->analysis, info->method_table_addr, 4, 1)) {
+static void apply_published_methods(RVTableContext *context, const FpcSectionRanges *ranges, const FpcVmtInfo *info) {
+	if (!info->method_table_addr || !range_is_readable(context->analysis, ranges, info->method_table_addr, 4, 1)) {
 		return;
 	}
 	ut32 count = 0;
@@ -404,7 +602,7 @@ static void apply_published_methods(RVTableContext *context, const FpcVmtInfo *i
 	// TMethodNameTable: ut32 count + count * {PShortString name; CodePointer addr}
 	ut64 entry_size = 2 * context->word_size;
 	ut64 entries_base = info->method_table_addr + 4;
-	if (!range_is_readable(context->analysis, entries_base, count, entry_size)) {
+	if (!range_is_readable(context->analysis, ranges, entries_base, count, entry_size)) {
 		return;
 	}
 	for (ut32 i = 0; i < count; i++) {
@@ -415,10 +613,10 @@ static void apply_published_methods(RVTableContext *context, const FpcVmtInfo *i
 			!context->read_addr(context->analysis, entry_addr + context->word_size, &code_addr)) {
 			break;
 		}
-		if (!code_addr || !addr_has_perm(context->analysis, code_addr, RZ_PERM_X)) {
+		if (!code_addr || !fpc_addr_has_perm(ranges, context->analysis, code_addr, RZ_PERM_X)) {
 			continue;
 		}
-		char *mname = read_short_string(context->analysis, name_ptr, true);
+		char *mname = read_short_string(context->analysis, ranges, name_ptr, true);
 		if (!mname) {
 			continue;
 		}
@@ -427,8 +625,8 @@ static void apply_published_methods(RVTableContext *context, const FpcVmtInfo *i
 	}
 }
 
-static void apply_interface_table(RVTableContext *context, const FpcVmtInfo *info) {
-	if (!info->intf_table_addr || !range_is_readable(context->analysis, info->intf_table_addr, 1, context->word_size)) {
+static void apply_interface_table(RVTableContext *context, const FpcSectionRanges *ranges, const FpcVmtInfo *info) {
+	if (!info->intf_table_addr || !range_is_readable(context->analysis, ranges, info->intf_table_addr, 1, context->word_size)) {
 		return;
 	}
 	ut64 entry_count = 0;
@@ -439,7 +637,7 @@ static void apply_interface_table(RVTableContext *context, const FpcVmtInfo *inf
 	// TInterfaceEntry: 5 pointer-sized words {IIDRef, VTable, IOffset/IGetter, IIDStrRef, IType}
 	ut64 entry_size = 5 * context->word_size;
 	ut64 entries_base = info->intf_table_addr + context->word_size;
-	if (!range_is_readable(context->analysis, entries_base, entry_count, entry_size)) {
+	if (!range_is_readable(context->analysis, ranges, entries_base, entry_count, entry_size)) {
 		return;
 	}
 
@@ -479,7 +677,7 @@ static void apply_interface_table(RVTableContext *context, const FpcVmtInfo *inf
 			continue;
 		}
 
-		char *iface_name = resolve_intf_name(context, iid_ref, iid_str_ref, eaddr);
+		char *iface_name = resolve_intf_name(context, ranges, iid_ref, iid_str_ref, eaddr);
 		if (!iface_name) {
 			continue;
 		}
@@ -503,11 +701,11 @@ static void apply_interface_table(RVTableContext *context, const FpcVmtInfo *inf
 		}
 
 		if (itype == FPC_INTF_STANDARD && intf_vtable &&
-			addr_has_perm(context->analysis, intf_vtable, RZ_PERM_R) &&
-			!addr_has_perm(context->analysis, intf_vtable, RZ_PERM_X)) {
+			fpc_addr_has_perm(ranges, context->analysis, intf_vtable, RZ_PERM_R) &&
+			!fpc_addr_has_perm(ranges, context->analysis, intf_vtable, RZ_PERM_X)) {
 			ut64 slot_count = 0;
 			while (slot_count < FPC_MAX_INTF_SLOTS) {
-				if (!range_is_readable(context->analysis, intf_vtable, slot_count + 1, context->word_size)) {
+				if (!range_is_readable(context->analysis, ranges, intf_vtable, slot_count + 1, context->word_size)) {
 					break;
 				}
 				ut64 slot_addr = intf_vtable + slot_count * context->word_size;
@@ -517,7 +715,7 @@ static void apply_interface_table(RVTableContext *context, const FpcVmtInfo *inf
 				}
 				ut64 fn_addr = 0;
 				if (!context->read_addr(context->analysis, slot_addr, &fn_addr) ||
-					!fn_addr || !addr_has_perm(context->analysis, fn_addr, RZ_PERM_X)) {
+					!fn_addr || !fpc_addr_has_perm(ranges, context->analysis, fn_addr, RZ_PERM_X)) {
 					break;
 				}
 				slot_count++;
@@ -547,7 +745,7 @@ static void apply_interface_table(RVTableContext *context, const FpcVmtInfo *inf
 				}
 			}
 		} else if (itype == FPC_INTF_STATIC_METHOD_RESULT || itype == FPC_INTF_STATIC_METHOD_CLASS) {
-			if (ioffset_or_getter && addr_has_perm(context->analysis, ioffset_or_getter, RZ_PERM_X)) {
+			if (ioffset_or_getter && fpc_addr_has_perm(ranges, context->analysis, ioffset_or_getter, RZ_PERM_X)) {
 				char *fallback = rz_str_newf("%s_delegate_getter", iface_name);
 				char *mname = resolve_method_name(context->analysis, ioffset_or_getter, fallback ? fallback : "delegate_getter");
 				add_class_method(context->analysis, info->name, mname, ioffset_or_getter, -1, RZ_ANALYSIS_CLASS_METHOD_DEFAULT);
@@ -563,7 +761,7 @@ static void apply_interface_table(RVTableContext *context, const FpcVmtInfo *inf
 				(ioffset_or_getter % context->word_size) == 0 &&
 				!UT64_ADD_OVFCHK(info->addr, ioffset_or_getter) &&
 				context->read_addr(context->analysis, info->addr + ioffset_or_getter, &fn_addr) &&
-				addr_has_perm(context->analysis, fn_addr, RZ_PERM_X)) {
+				fpc_addr_has_perm(ranges, context->analysis, fn_addr, RZ_PERM_X)) {
 				st64 vtable_offset = (st64)(ioffset_or_getter - vmt_hdr_size);
 				char *fallback = rz_str_newf("%s_delegate_getter", iface_name);
 				char *mname = resolve_method_name(context->analysis, fn_addr, fallback ? fallback : "delegate_getter");
@@ -626,7 +824,20 @@ RZ_API void rz_analysis_rtti_pascal(RZ_NONNULL RzAnalysis *analysis) {
 		return;
 	}
 
-	const ut64 min_vmt_bytes = (FPC_VMT_METHOD_START + 1) * context.word_size;
+	const ut8 ws = context.word_size;
+	const bool be = analysis->big_endian;
+	const ut64 word_mask = ws == 4 ? 0xffffffffULL : UT64_MAX;
+	const ut64 min_vmt_bytes = (FPC_VMT_METHOD_START + 1) * ws;
+	FpcSectionRanges ranges = { 0 };
+	const FpcSectionRanges *ranges_ptr = fpc_section_ranges_init(&ranges, obj, sections) ? &ranges : NULL;
+	FpcScanChunk chunk = { 0 };
+	if (fpc_use_chunk_io(&context)) {
+		chunk.buf = RZ_NEWS0(ut8, FPC_SCAN_CHUNK_SIZE);
+		if (chunk.buf) {
+			chunk.cap = FPC_SCAN_CHUNK_SIZE;
+		}
+	}
+
 	rz_interrupt_break_push(analysis->intr, NULL, NULL);
 	void **siter;
 	rz_pvector_foreach (sections, siter) {
@@ -648,19 +859,67 @@ RZ_API void rz_analysis_rtti_pascal(RZ_NONNULL RzAnalysis *analysis) {
 		if (UT64_ADD_OVFCHK(start, scan_size)) {
 			continue;
 		}
+		ut64 end = start + scan_size;
 		ut64 max_off = scan_size - min_vmt_bytes;
-		for (ut64 off = 0; off <= max_off; off += context.word_size) {
-			if (rz_interrupt_is_breaked(analysis->intr)) {
-				break;
-			}
+		ut64 next_refill = start;
+		chunk.base = start;
+		chunk.len = 0;
+		for (ut64 off = 0; off <= max_off; off += ws) {
 			ut64 cur = start + off;
-			if (!analysis->iob.is_valid_offset(analysis->iob.io, cur, 0)) {
-				break;
+			if (chunk.buf && cur >= next_refill) {
+				if (rz_interrupt_is_breaked(analysis->intr)) {
+					break;
+				}
+				size_t to_read = (size_t)RZ_MIN((ut64)chunk.cap, end - cur);
+				int nr = analysis->iob.nread_at(analysis->iob.io, cur, chunk.buf, to_read);
+				if (nr > 0) {
+					chunk.base = cur;
+					chunk.len = (size_t)nr;
+					if ((size_t)nr == to_read && (ut64)nr < end - cur && (ut64)nr > min_vmt_bytes) {
+						next_refill = cur + ((ut64)nr - min_vmt_bytes);
+					} else {
+						next_refill = cur + (ut64)nr;
+					}
+				} else {
+					chunk.base = cur;
+					chunk.len = 0;
+					if (!analysis->iob.is_valid_offset(analysis->iob.io, cur, 0)) {
+						break;
+					}
+					next_refill = (ws <= end - cur) ? cur + ws : end;
+				}
+			} else if (!chunk.buf) {
+				if (rz_interrupt_is_breaked(analysis->intr)) {
+					break;
+				}
+				if (!analysis->iob.is_valid_offset(analysis->iob.io, cur, 0)) {
+					break;
+				}
+			}
+			if (chunk.buf && chunk.len >= min_vmt_bytes &&
+				cur >= chunk.base && cur - chunk.base <= chunk.len - min_vmt_bytes) {
+				const ut8 *p = chunk.buf + (size_t)(cur - chunk.base);
+				ut64 inst_sz = fpc_read_word_buf(p, ws, be);
+				if (inst_sz < ws || inst_sz > FPC_MAX_INSTANCE_SIZE) {
+					continue;
+				}
+				ut64 neg_sz = fpc_read_word_buf(p + ws, ws, be);
+				if (((inst_sz + neg_sz) & word_mask) != 0) {
+					continue;
+				}
+				ut64 name_ptr = fpc_read_word_buf(p + FPC_VMT_CLASS_NAME * ws, ws, be);
+				if (!name_ptr || !fpc_addr_has_perm(ranges_ptr, analysis, name_ptr, RZ_PERM_R)) {
+					continue;
+				}
+				ut64 first_vmethod = fpc_read_word_buf(p + FPC_VMT_METHOD_START * ws, ws, be);
+				if (!first_vmethod || !fpc_addr_has_perm(ranges_ptr, analysis, first_vmethod, RZ_PERM_X)) {
+					continue;
+				}
 			}
 			if (ht_up_find(by_addr, cur, NULL)) {
 				continue;
 			}
-			FpcVmtInfo *info = fpc_vmt_parse(&context, cur);
+			FpcVmtInfo *info = fpc_vmt_parse(&context, ranges_ptr, &chunk, cur);
 			if (!info) {
 				continue;
 			}
@@ -673,7 +932,7 @@ RZ_API void rz_analysis_rtti_pascal(RZ_NONNULL RzAnalysis *analysis) {
 				continue;
 			}
 			// Advance past this TVmt header + virtual slots
-			ut64 skip = (FPC_VMT_METHOD_START + info->vmethod_count - 1) * context.word_size;
+			ut64 skip = (FPC_VMT_METHOD_START + info->vmethod_count - 1) * ws;
 			if (skip > max_off - off) {
 				break;
 			}
@@ -681,6 +940,7 @@ RZ_API void rz_analysis_rtti_pascal(RZ_NONNULL RzAnalysis *analysis) {
 		}
 	}
 	rz_interrupt_break_pop(analysis->intr);
+	free(chunk.buf);
 
 	RzListIter *it;
 	FpcVmtInfo *info;
@@ -725,10 +985,11 @@ RZ_API void rz_analysis_rtti_pascal(RZ_NONNULL RzAnalysis *analysis) {
 			free(fallback);
 		}
 
-		apply_published_methods(&context, info);
-		apply_interface_table(&context, info);
+		apply_published_methods(&context, ranges_ptr, info);
+		apply_interface_table(&context, ranges_ptr, info);
 	}
 
+	fpc_section_ranges_fini(&ranges);
 	ht_up_free(by_addr);
 	rz_list_free(infos);
 }

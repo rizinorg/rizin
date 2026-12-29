@@ -324,11 +324,64 @@ static bool test_fpc_scan_bounds_and_word_size(void) {
 	mu_end;
 }
 
+static bool test_fpc_multichunk_boundary_vmt(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *fh = rz_core_file_open(core, "bins/elf/analysis/class_pascal", RZ_PERM_R, 0);
+	mu_assert_notnull(fh, "open class_pascal");
+	mu_assert_true(rz_core_bin_load(core, "bins/elf/analysis/class_pascal", UT64_MAX), "bin_load");
+
+	// Map a 128 KiB readable section with a TVmt straddling the 64 KiB chunk boundary
+	const ut64 base = 0x500000;
+	const ut64 sec_sz = 128 * 1024;
+	RzIODesc *mdesc = rz_io_open_at(core->io, "malloc://131072", RZ_PERM_RW, 0, base, NULL);
+	mu_assert_notnull(mdesc, "map 128 KiB buffer");
+	ut8 fill[4096];
+	memset(fill, 0x33, sizeof(fill));
+	for (ut64 off = 0; off < sec_sz; off += sizeof(fill)) {
+		mu_assert_true(rz_io_write_at(core->io, base + off, fill, sizeof(fill)), "fill chunk");
+	}
+	const ut64 name_addr = base + 65536 + 0x200;
+	const ut8 cls_name[] = "\x0cTBoundaryObj";
+	mu_assert_true(rz_io_write_at(core->io, name_addr, cls_name, sizeof(cls_name) - 1), "write short string");
+
+	const ut64 vmt_addr = base + 65536 - 16;
+	ut8 vmt[14 * 8] = { 0 };
+	rz_write_le64(vmt + 0 * 8, 0x20); // InstanceSize
+	rz_write_le64(vmt + 1 * 8, (ut64)(-(st64)0x20)); // -InstanceSize
+	rz_write_le64(vmt + 3 * 8, name_addr); // ClassName
+	rz_write_le64(vmt + 12 * 8, 0x412e20); // Destroy (executable .text in class_pascal)
+	rz_write_le64(vmt + 13 * 8, 0); // terminator
+	mu_assert_true(rz_io_write_at(core->io, vmt_addr, vmt, sizeof(vmt)), "write boundary TVmt");
+
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	RzPVector *sections = obj->sections;
+	mu_assert_notnull(sections, "sections");
+
+	RzBinSection *big = RZ_NEW0(RzBinSection);
+	mu_assert_notnull(big, "alloc big section");
+	big->name = rz_str_dup(".fpc_big");
+	big->perm = RZ_PERM_R;
+	big->vaddr = base;
+	big->size = sec_sz;
+	big->vsize = sec_sz;
+	rz_pvector_push(sections, big);
+
+	rz_analysis_rtti_pascal(core->analysis);
+	mu_assert_true(rz_analysis_class_exists(core->analysis, "TBoundaryObj"), "boundary TVmt class recovered");
+	mu_assert_true(has_method(core->analysis, "TBoundaryObj", 0x412e20, "Destroy"), "boundary TVmt Destroy method recovered");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_fpc_stripped_class_pascal);
 	mu_run_test(test_fpc_unstripped_dwarf);
 	mu_run_test(test_fpc_interface_delegation_and_published_methods);
 	mu_run_test(test_fpc_scan_bounds_and_word_size);
+	mu_run_test(test_fpc_multichunk_boundary_vmt);
 	return tests_passed != tests_run;
 }
 
