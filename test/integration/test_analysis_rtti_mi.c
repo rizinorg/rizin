@@ -619,9 +619,186 @@ static bool test_clang_relative_vtable_recovery(void) {
 	mu_end;
 }
 
+static bool (*test_orig_read_addr)(RzAnalysis *analysis, ut64 addr, ut64 *buf) = NULL;
+static size_t test_custom_read_calls = 0;
+
+static bool test_custom_read_addr_wrap(RzAnalysis *analysis, ut64 addr, ut64 *buf) {
+	test_custom_read_calls++;
+	return test_orig_read_addr(analysis, addr, buf);
+}
+
+static bool test_clang_relative_vtable_rebased_and_chunked(void) {
+	// 1. Rebased ELF64 binary (baddr_shift != 0) + custom read_addr fallback
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_config_set_b(core->config, "io.cache", true);
+
+	const ut64 baddr = 0x10000000;
+	RzCoreFile *fh = rz_core_file_open(core, "bins/elf/analysis/elf-virtualtable", RZ_PERM_R, 0);
+	mu_assert_notnull(fh, "open rebased elf-virtualtable");
+	rz_core_bin_load(core, "bins/elf/analysis/elf-virtualtable", baddr);
+
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	mu_assert_neq(obj->baddr_shift, 0, "rebased binary has non-zero baddr_shift");
+
+	RzPVector *secs = rz_bin_object_get_sections(obj);
+	ut64 rodata_va = 0, rodata_sz = 0, text_va = 0;
+	void **it;
+	rz_pvector_foreach (secs, it) {
+		RzBinSection *s = *it;
+		if (!s->is_segment && RZ_STR_EQ(s->name, ".rodata")) {
+			rodata_va = rz_bin_object_addr_with_base(obj, s->vaddr);
+			rodata_sz = s->vsize;
+		} else if (!s->is_segment && RZ_STR_EQ(s->name, ".text")) {
+			text_va = rz_bin_object_addr_with_base(obj, s->vaddr);
+		}
+	}
+	rz_pvector_free(secs);
+	mu_assert_neq(rodata_va, 0, "found rebased .rodata");
+	mu_assert_neq(text_va, 0, "found rebased .text");
+	mu_assert_true(rodata_sz >= 0x90, "rodata large enough");
+
+	ut8 *zeros = calloc(1, (size_t)rodata_sz);
+	mu_assert_notnull(zeros, "alloc zeros");
+	rz_io_write_at(core->io, rodata_va, zeros, rodata_sz);
+	free(zeros);
+
+	ut64 vt = rodata_va + 0x20;
+	ut64 ti = rodata_va + 0x40;
+	ut64 tname = rodata_va + 0x60;
+	ut64 ti_vt = rodata_va + 0x80;
+	ut8 u8[8], u4[4];
+	rz_io_write_at(core->io, tname, (const ut8 *)"10RebasedRel", 13);
+	rz_flag_set(core->flags, "_ZTVN10__cxxabiv117__class_type_infoE", ti_vt, 1);
+	rz_write_le64(u8, ti_vt + 8);
+	rz_io_write_at(core->io, ti, u8, 8);
+	rz_write_le64(u8, tname);
+	rz_io_write_at(core->io, ti + 8, u8, 8);
+
+	rz_write_le32(u4, 0);
+	rz_io_write_at(core->io, vt - 8, u4, 4);
+	rz_write_le32(u4, (ut32)(st32)(ti - vt));
+	rz_io_write_at(core->io, vt - 4, u4, 4);
+	rz_write_le32(u4, (ut32)(st32)(text_va - vt));
+	rz_io_write_at(core->io, vt, u4, 4);
+
+	RVTableContext ctx;
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "vtable begin");
+	RzList *vts = rz_analysis_vtable_search(&ctx);
+	mu_assert_notnull(vts, "found rebased relative vtable");
+	bool found_rebased = false;
+	RzListIter *vit;
+	RVTableInfo *vcur;
+	rz_list_foreach (vts, vit, vcur) {
+		if (vcur->is_relative && vcur->saddr == vt) {
+			found_rebased = true;
+		}
+	}
+	mu_assert_true(found_rebased, "rebased relative vtable discovered via chunked scan");
+	rz_analysis_rtti_itanium_recover_all(&ctx, vts);
+	rz_list_free(vts);
+	mu_assert_true(rz_analysis_class_exists(core->analysis, "RebasedRel"), "RebasedRel recovered");
+
+	// Custom read_addr forces unbuffered fallback path and must find the same relative vtable
+	test_orig_read_addr = ctx.read_addr;
+	test_custom_read_calls = 0;
+	ctx.read_addr = test_custom_read_addr_wrap;
+	vts = rz_analysis_vtable_search(&ctx);
+	mu_assert_notnull(vts, "custom read_addr fallback found rebased relative vtable");
+	mu_assert_true(test_custom_read_calls > 0, "custom read_addr callback invoked");
+	found_rebased = false;
+	rz_list_foreach (vts, vit, vcur) {
+		if (vcur->is_relative && vcur->saddr == vt) {
+			found_rebased = true;
+		}
+	}
+	rz_list_free(vts);
+	mu_assert_true(found_rebased, "custom read_addr fallback recovered relative vtable");
+	rz_core_free(core);
+
+	// 2. Relative vtable header straddling the 64 KiB chunk boundary
+	core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new chunk boundary");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set(core->config, "analysis.cpp.abi", "itanium");
+	fh = rz_core_file_open(core, "malloc://0x14000", RZ_PERM_RWX, 0);
+	mu_assert_notnull(fh, "open malloc://0x14000");
+	rz_core_bin_load(core, "malloc://0x14000", 0);
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf) {
+		RzBinOptions bopt;
+		rz_bin_options_init(&bopt, fh->fd, 0, 0, false);
+		bopt.filename = "synthetic_rel_chunk";
+		rz_bin_open_io(core->bin, &bopt);
+		bf = rz_bin_cur(core->bin);
+	}
+	mu_assert_notnull(bf, "cur binfile");
+	mu_assert_notnull(bf->o, "cur binobj");
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+
+	const ut64 syn_text = 0x1000;
+	const ut64 syn_rodata = 0x2000;
+	const ut64 syn_rodata_sz = 0x12000;
+	RzBinSection *s_text = RZ_NEW0(RzBinSection);
+	RzBinSection *s_ro = RZ_NEW0(RzBinSection);
+	mu_assert_notnull(s_text, "alloc .text");
+	mu_assert_notnull(s_ro, "alloc .rodata");
+	s_text->name = rz_str_dup(".text");
+	s_text->vaddr = syn_text;
+	s_text->size = 0x1000;
+	s_text->vsize = 0x1000;
+	s_text->perm = RZ_PERM_RX;
+	s_ro->name = rz_str_dup(".rodata");
+	s_ro->vaddr = syn_rodata;
+	s_ro->size = syn_rodata_sz;
+	s_ro->vsize = syn_rodata_sz;
+	s_ro->perm = RZ_PERM_R;
+	rz_pvector_push(bf->o->sections, s_text);
+	rz_pvector_push(bf->o->sections, s_ro);
+
+	// Place off_to_top at syn_rodata + 0xfff8, rtti_rel at +0xfffc, slot0 at +0x10000 (straddles 64 KiB boundary)
+	const ut64 bvt = syn_rodata + 0x10000;
+	const ut64 bti = syn_rodata + 0x10080;
+	const ut64 bname = syn_rodata + 0x100c0;
+	rz_io_write_at(core->io, bname, (const ut8 *)"11BoundaryRel", 14);
+	rz_write_le64(u8, 0);
+	rz_io_write_at(core->io, bti, u8, 8);
+	rz_write_le64(u8, bname);
+	rz_io_write_at(core->io, bti + 8, u8, 8);
+
+	rz_write_le32(u4, 0);
+	rz_io_write_at(core->io, bvt - 8, u4, 4);
+	rz_write_le32(u4, (ut32)(st32)(bti - bvt));
+	rz_io_write_at(core->io, bvt - 4, u4, 4);
+	rz_write_le32(u4, (ut32)(st32)(syn_text + 0x20 - bvt));
+	rz_io_write_at(core->io, bvt, u4, 4);
+	rz_write_le32(u4, (ut32)(st32)(syn_text + 0x40 - bvt));
+	rz_io_write_at(core->io, bvt + 4, u4, 4);
+
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "chunk boundary vtable begin");
+	vts = rz_analysis_vtable_search(&ctx);
+	mu_assert_notnull(vts, "found chunk-boundary relative vtable");
+	bool found_boundary = false;
+	rz_list_foreach (vts, vit, vcur) {
+		if (vcur->is_relative && vcur->saddr == bvt && rz_vector_len(&vcur->methods) == 2) {
+			found_boundary = true;
+		}
+	}
+	rz_list_free(vts);
+	mu_assert_true(found_boundary, "relative vtable straddling 64 KiB chunk boundary recovered");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_itanium_vmi_offsets_and_rel_vtable);
 	mu_run_test(test_clang_relative_vtable_recovery);
+	mu_run_test(test_clang_relative_vtable_rebased_and_chunked);
 	mu_run_test(test_msvc_mi_no_duplicate_and_direct_bases);
 	mu_run_test(test_stripped_objc_superclass_recovery);
 	return tests_passed != tests_run;
