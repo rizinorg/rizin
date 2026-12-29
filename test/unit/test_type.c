@@ -2507,6 +2507,161 @@ bool test_callable_cc_sdb_roundtrip(void) {
 	mu_end;
 }
 
+static bool is_msvbvm_func_name(const char *name) {
+	static const char *const prefixes[] = {
+		"__vba",
+		"rtc",
+		"rtBool",
+		"rtBstr",
+		"rtCy",
+		"rtDec",
+		"rtI2",
+		"rtI4",
+		"rtR4",
+		"rtR8",
+		"rtUI1",
+		"EVENT_SINK",
+		"BASIC_CLASS_",
+		"BASIC_DISPINTERFACE_",
+		"Zombie_",
+		"Tip",
+		"Eb",
+		"VBDll",
+		"GetMem",
+		"PutMem",
+		"SetMem",
+		"_CI",
+	};
+	static const char *const exact[] = {
+		"CopyRecord",
+		"CreateIExprSrvObj",
+		"DLLGetDocumentation",
+		"DllFunctionCall",
+		"ThunRTMain",
+		"UserDllMain",
+		"VarPtr",
+		"_allmul",
+	};
+	if (RZ_STR_EQ(name, "GetMemoryErrorHandlingCapabilities")) {
+		return false;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(prefixes); i++) {
+		if (rz_str_startswith(name, prefixes[i])) {
+			return true;
+		}
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(exact); i++) {
+		if (RZ_STR_EQ(name, exact[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool test_windows_msvbvm60_callables(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "typedb");
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 32, "windows");
+
+	// Fastcall core helpers
+	mu_assert_true(rz_type_func_exist(typedb, "__vbaStrMove"), "__vbaStrMove loaded");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaStrMove"), "fastcall", "__vbaStrMove cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaStrMove"), 2, "__vbaStrMove args");
+	mu_assert_true(rz_type_func_exist(typedb, "__vbaFreeStr"), "__vbaFreeStr loaded");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaFreeStr"), "fastcall", "__vbaFreeStr cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaFreeStr"), 1, "__vbaFreeStr args");
+
+	// Stdcall runtime core functions
+	mu_assert_true(rz_type_func_exist(typedb, "rtcShell"), "rtcShell loaded");
+	mu_assert_streq(rz_type_func_cc(typedb, "rtcShell"), "stdcall", "rtcShell cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "rtcShell"), 2, "rtcShell args");
+	mu_assert_true(rz_type_func_exist(typedb, "rtcCreateObject2"), "rtcCreateObject2 loaded");
+	mu_assert_eq(rz_type_func_args_count(typedb, "rtcCreateObject2"), 3, "rtcCreateObject2 args");
+	mu_assert_true(rz_type_func_exist(typedb, "ThunRTMain"), "ThunRTMain loaded");
+	mu_assert_true(rz_type_func_exist(typedb, "DllFunctionCall"), "DllFunctionCall loaded");
+
+	// VB5-only / msvbvm50.dll exports
+	mu_assert_true(rz_type_func_exist(typedb, "CreateIExprSrvObj"), "CreateIExprSrvObj loaded");
+	mu_assert_streq(rz_type_func_cc(typedb, "CreateIExprSrvObj"), "stdcall", "CreateIExprSrvObj cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "CreateIExprSrvObj"), 3, "CreateIExprSrvObj args");
+	mu_assert_true(rz_type_func_exist(typedb, "EbGetObjConnectionCounts"), "EbGetObjConnectionCounts loaded");
+	mu_assert_eq(rz_type_func_args_count(typedb, "EbGetObjConnectionCounts"), 2, "EbGetObjConnectionCounts args");
+	mu_assert_true(rz_type_func_exist(typedb, "EbGetVBAObject"), "EbGetVBAObject loaded");
+	mu_assert_eq(rz_type_func_args_count(typedb, "EbGetVBAObject"), 4, "EbGetVBAObject args");
+	mu_assert_true(rz_type_func_exist(typedb, "TipCreateInstanceProject"), "TipCreateInstanceProject loaded");
+	mu_assert_eq(rz_type_func_args_count(typedb, "TipCreateInstanceProject"), 5, "TipCreateInstanceProject args");
+	mu_assert_true(rz_type_func_exist(typedb, "TipGetAddressOfPredeclaredInstance"), "TipGetAddressOfPredeclaredInstance loaded");
+	mu_assert_eq(rz_type_func_args_count(typedb, "TipGetAddressOfPredeclaredInstance"), 3, "TipGetAddressOfPredeclaredInstance args");
+	mu_assert_true(rz_type_func_exist(typedb, "TipInvokeMethod"), "TipInvokeMethod loaded");
+	mu_assert_eq(rz_type_func_args_count(typedb, "TipInvokeMethod"), 4, "TipInvokeMethod args");
+
+	// Corrected and expanded native runtime helpers
+	mu_assert_eq(rz_type_func_args_count(typedb, "UserDllMain"), 5, "UserDllMain args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "VBDllRegisterServer"), 3, "VBDllRegisterServer args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "VBDllUnRegisterServer"), 3, "VBDllUnRegisterServer args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaStrLike"), 2, "__vbaStrLike args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaLineInputStr"), 2, "__vbaLineInputStr args");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaChkstk"), "stdcall", "__vbaChkstk cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaChkstk"), 0, "__vbaChkstk args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaAptOffset"), 1, "__vbaAptOffset args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaAryConstruct"), 2, "__vbaAryConstruct args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaAryConstruct2"), 3, "__vbaAryConstruct2 args");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaAryVar"), "stdcall", "__vbaAryVar cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaAryVar"), 2, "__vbaAryVar args");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaCheckType"), "stdcall", "__vbaCheckType cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaCheckType"), 2, "__vbaCheckType args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaCyAdd"), 2, "__vbaCyAdd args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaDateStr"), 1, "__vbaDateStr args");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaVarLateMemSt"), "stdcall", "__vbaVarLateMemSt cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "__vbaVarLateMemSt"), 3, "__vbaVarLateMemSt args");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaVarLateMemCallLd"), "cdecl", "__vbaVarLateMemCallLd cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "rtcErrObj"), 0, "rtcErrObj args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "rtcDateDiff"), 6, "rtcDateDiff args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "rtcGetSetting"), 4, "rtcGetSetting args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "GetMem4"), 2, "GetMem4 args");
+	mu_assert_eq(rz_type_func_args_count(typedb, "PutMem8"), 2, "PutMem8 args");
+
+	// Cdecl varargs helpers
+	mu_assert_true(rz_type_func_exist(typedb, "__vbaFreeStrList"), "__vbaFreeStrList loaded");
+	mu_assert_streq(rz_type_func_cc(typedb, "__vbaFreeStrList"), "cdecl", "__vbaFreeStrList cc");
+
+	// Noreturn helpers
+	mu_assert_true(rz_type_func_is_noreturn(typedb, "__vbaEnd"), "__vbaEnd noreturn");
+	mu_assert_true(rz_type_func_is_noreturn(typedb, "__vbaErrorOverflow"), "__vbaErrorOverflow noreturn");
+	mu_assert_false(rz_type_func_is_noreturn(typedb, "__vbaGenerateBoundsError"), "__vbaGenerateBoundsError resumable");
+
+	// Verify every MSVBVM50/60 callable resolves cleanly with zero unknown_t types
+	RzList *names = rz_type_function_names(typedb);
+	mu_assert_notnull(names, "function names list");
+	size_t checked = 0;
+	RzListIter *it;
+	char *name;
+	rz_list_foreach (names, it, name) {
+		if (!is_msvbvm_func_name(name)) {
+			continue;
+		}
+		checked++;
+		const RzCallable *callable = rz_type_func_get(typedb, name);
+		mu_assert_notnull(callable, "msvbvm callable exists");
+		mu_assert_notnull(callable->cc, "msvbvm callable has cc");
+		char *sig = rz_type_callable_as_string(typedb, callable);
+		bool bad_sig = !sig || strstr(sig, "unknown_t") != NULL;
+		free(sig);
+		mu_assert_false(bad_sig, "msvbvm callable has no unknown_t in signature");
+		if (callable->ret) {
+			char *ret_decl = rz_type_declaration_as_string(typedb, callable->ret);
+			bool bad_ret = !ret_decl || strstr(ret_decl, "unknown_t") != NULL;
+			free(ret_decl);
+			mu_assert_false(bad_ret, "msvbvm callable has no unknown_t in return type");
+		}
+	}
+	rz_list_free(names);
+	mu_assert_eq(checked, 603, "all 603 MSVBVM50/60 callables checked");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_c_highlight);
 	mu_run_test(test_atomic_is_void_typedef);
@@ -2555,6 +2710,7 @@ int all_tests() {
 	mu_run_test(test_callable_unspecified_parameters);
 	mu_run_test(test_callable_as_string_with_suffix);
 	mu_run_test(test_callable_cc_sdb_roundtrip);
+	mu_run_test(test_windows_msvbvm60_callables);
 	return tests_passed != tests_run;
 }
 
