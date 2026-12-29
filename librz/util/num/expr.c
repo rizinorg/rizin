@@ -359,8 +359,7 @@ static bool is_literal_arithmetic(TSNode n, unsigned budget) {
 /**
  * \brief Select an IL operation only when it preserves the evaluator's value.
  *
- * Mixed signed/unsigned values need more than 64 signed bits. RzIL also gives
- * smod a different sign from C when only the divisor is negative. Ground these
+ * Mixed signed/unsigned values need more than 64 signed bits. Ground these
  * cases instead of emitting an operation with different semantics.
  */
 static bool select_integer_op(BuildCtx *c, TSNode l, TSNode r, RzNumExpressionOp *op) {
@@ -389,9 +388,8 @@ static bool select_integer_op(BuildCtx *c, TSNode l, TSNode r, RzNumExpressionOp
 		if (division && !rv.val.n) {
 			build_set_err(c, "division by zero");
 			keep = false;
-		} else if (*op == RZ_NUM_EXPRESSION_OP_SMOD) {
-			keep = (st64)lv.val.n < 0 || (st64)rv.val.n >= 0;
-		} else if (*op != RZ_NUM_EXPRESSION_OP_SDIV && (lv.negative || rv.negative)) {
+		} else if (*op != RZ_NUM_EXPRESSION_OP_SDIV && *op != RZ_NUM_EXPRESSION_OP_SMOD &&
+			(lv.negative || rv.negative)) {
 			bool fits = (lv.negative || lv.val.n <= (ut64)ST64_MAX) &&
 				(rv.negative || rv.val.n <= (ut64)ST64_MAX);
 			switch (*op) {
@@ -401,7 +399,7 @@ static bool select_integer_op(BuildCtx *c, TSNode l, TSNode r, RzNumExpressionOp
 				break;
 			case RZ_NUM_EXPRESSION_OP_MOD:
 				*op = RZ_NUM_EXPRESSION_OP_SMOD;
-				keep = fits && lv.negative;
+				keep = fits;
 				break;
 			case RZ_NUM_EXPRESSION_OP_EQ:
 				keep = fits;

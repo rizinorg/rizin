@@ -2096,7 +2096,7 @@ static RzILOpPure *div_quotient_expr(bool sign, const char *dividend_local, cons
 
 static RzILOpPure *div_remainder_expr(bool sign, const char *dividend_local, const char *divisor_local) {
 	/* 680x0 remainder keeps the dividend sign (truncating toward zero).
-	 * RzIL SMOD follows the divisor sign, so derive rem from quot. */
+	 * Derive it from the quotient, which is already computed. */
 	RzILOpPure *dividend = sign ? SIGNED(64, VARL(dividend_local)) : UNSIGNED(64, VARL(dividend_local));
 	RzILOpPure *divisor = sign ? SIGNED(64, VARL(divisor_local)) : UNSIGNED(64, VARL(divisor_local));
 	return SUB(dividend, MUL(VARL("quot"), divisor));

@@ -162,14 +162,12 @@ when an operand is negative and both operands fit the signed range:
 
     -4 / 2                      => (−0x4₆₄ /⁺ 0x2₆₄)
     -7 % 3                      => (−0x7₆₄ %⁺ 0x3₆₄)
+    7 % -3                      => (0x7₆₄ %⁺ −0x3₆₄)
 
 When a 64-bit IL operation would change the result, the lift evaluates
 the expression and embeds a constant. This covers mixed signed/unsigned
-division outside the signed range and the difference between C's remainder
-and RzIL's `smod` when only the divisor is negative:
+division outside the signed range:
 
-    7 % -3                      => 0x1₆₄
-    7 smod -3                   => 0x1₆₄
     -4 / 0xfffffffffffffffe     => 0x0₆₄
 
 Sign inspection is limited to literal arithmetic. Expressions containing

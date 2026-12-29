@@ -2582,9 +2582,9 @@ bool test_rz_num_il_lift() {
 	ASSERT_LIFT("10 / 3", "(0xa\u2086\u2084 / 0x3\u2086\u2084)");
 	ASSERT_LIFT("-4 / 2", "(\u22120x4\u2086\u2084 /\u207a 0x2\u2086\u2084)");
 	ASSERT_LIFT("-7 % 3", "(\u22120x7\u2086\u2084 %\u207a 0x3\u2086\u2084)");
+	ASSERT_LIFT("7 % -3", "(0x7\u2086\u2084 %\u207a \u22120x3\u2086\u2084)");
 	ASSERT_LIFT("(1 - 9) / 4", "((0x1\u2086\u2084 - 0x9\u2086\u2084) /\u207a 0x4\u2086\u2084)");
-	// These cases need more than a single signed 64-bit IL operation.
-	ASSERT_LIFT("7 % -3", "0x1\u2086\u2084");
+	// This case needs more than a single signed 64-bit IL operation.
 	ASSERT_LIFT("-4 / 0xfffffffffffffffe", "0x0\u2086\u2084");
 	// Unsigned comparison and bitwise equality cannot represent these comparisons.
 	ASSERT_LIFT("-1 <= 0", "0x1\u2086\u2084");
