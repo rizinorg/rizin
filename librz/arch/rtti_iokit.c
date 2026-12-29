@@ -14,6 +14,7 @@
 #define IOKIT_MAX_PROBE_SLOTS      11
 #define IOKIT_MAX_GETMC_BYTES      128
 #define IOKIT_STACK_SLOT_COUNT     64
+#define IOKIT_SCAN_CHUNK_SIZE      (64 * 1024)
 
 typedef struct iokit_class_info_t {
 	char *name;
@@ -121,8 +122,181 @@ static bool addr_has_perm(RzAnalysis *analysis, ut64 addr, int perm) {
 	return section && (section->perm & perm) == perm;
 }
 
-static RZ_OWN char *read_iokit_cstring(RzAnalysis *analysis, ut64 addr) {
-	if (!addr || !addr_has_perm(analysis, addr, RZ_PERM_R)) {
+typedef struct iokit_addr_range_t {
+	ut64 from;
+	ut64 to;
+} IOKitAddrRange;
+
+typedef struct iokit_section_ranges_t {
+	IOKitAddrRange *read;
+	size_t read_len;
+	IOKitAddrRange *exec;
+	size_t exec_len;
+} IOKitSectionRanges;
+
+typedef struct iokit_scan_chunk_t {
+	ut8 *buf;
+	size_t cap;
+	ut64 base;
+	size_t len;
+} IOKitScanChunk;
+
+static int iokit_range_cmp(const void *a, const void *b) {
+	const IOKitAddrRange *ra = a;
+	const IOKitAddrRange *rb = b;
+	if (ra->from != rb->from) {
+		return ra->from < rb->from ? -1 : 1;
+	}
+	if (ra->to != rb->to) {
+		return ra->to < rb->to ? -1 : 1;
+	}
+	return 0;
+}
+
+static size_t iokit_ranges_sort_and_merge(IOKitAddrRange *arr, size_t len) {
+	if (len <= 1) {
+		return len;
+	}
+	qsort(arr, len, sizeof(*arr), iokit_range_cmp);
+	size_t out = 0;
+	for (size_t i = 1; i < len; i++) {
+		if (arr[i].from <= arr[out].to) {
+			if (arr[i].to > arr[out].to) {
+				arr[out].to = arr[i].to;
+			}
+		} else {
+			arr[++out] = arr[i];
+		}
+	}
+	return out + 1;
+}
+
+static bool iokit_ranges_contains(const IOKitAddrRange *arr, size_t len, ut64 addr) {
+	size_t lo = 0;
+	size_t hi = len;
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		if (addr < arr[mid].from) {
+			hi = mid;
+		} else if (addr >= arr[mid].to) {
+			lo = mid + 1;
+		} else {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void iokit_section_ranges_fini(IOKitSectionRanges *ranges) {
+	if (!ranges) {
+		return;
+	}
+	RZ_FREE(ranges->read);
+	RZ_FREE(ranges->exec);
+	ranges->read_len = 0;
+	ranges->exec_len = 0;
+}
+
+static bool iokit_section_ranges_init(IOKitSectionRanges *ranges, RzBinObject *obj, const RzPVector /*<RzBinSection *>*/ *sections) {
+	memset(ranges, 0, sizeof(*ranges));
+	if (!obj || !sections) {
+		return false;
+	}
+	size_t n_read = 0;
+	size_t n_exec = 0;
+	void **siter;
+	rz_pvector_foreach (sections, siter) {
+		const RzBinSection *sec = *siter;
+		if (!sec || sec->is_segment || !sec->vsize) {
+			continue;
+		}
+		ut64 from = rz_bin_object_addr_with_base(obj, sec->vaddr);
+		if (UT64_ADD_OVFCHK(from, sec->vsize)) {
+			continue;
+		}
+		if (sec->perm & RZ_PERM_R) {
+			n_read++;
+		}
+		if (sec->perm & RZ_PERM_X) {
+			n_exec++;
+		}
+	}
+	if (n_read) {
+		ranges->read = RZ_NEWS(IOKitAddrRange, n_read);
+		if (!ranges->read) {
+			return false;
+		}
+	}
+	if (n_exec) {
+		ranges->exec = RZ_NEWS(IOKitAddrRange, n_exec);
+		if (!ranges->exec) {
+			iokit_section_ranges_fini(ranges);
+			return false;
+		}
+	}
+	rz_pvector_foreach (sections, siter) {
+		const RzBinSection *sec = *siter;
+		if (!sec || sec->is_segment || !sec->vsize) {
+			continue;
+		}
+		ut64 from = rz_bin_object_addr_with_base(obj, sec->vaddr);
+		if (UT64_ADD_OVFCHK(from, sec->vsize)) {
+			continue;
+		}
+		ut64 to = from + sec->vsize;
+		if (sec->perm & RZ_PERM_R) {
+			ranges->read[ranges->read_len++] = (IOKitAddrRange){ .from = from, .to = to };
+		}
+		if (sec->perm & RZ_PERM_X) {
+			ranges->exec[ranges->exec_len++] = (IOKitAddrRange){ .from = from, .to = to };
+		}
+	}
+	ranges->read_len = iokit_ranges_sort_and_merge(ranges->read, ranges->read_len);
+	ranges->exec_len = iokit_ranges_sort_and_merge(ranges->exec, ranges->exec_len);
+	return true;
+}
+
+static bool iokit_addr_has_perm(const IOKitSectionRanges *ranges, RzAnalysis *analysis, ut64 addr, int perm) {
+	if (!ranges) {
+		return addr_has_perm(analysis, addr, perm);
+	}
+	if (perm == RZ_PERM_X) {
+		return iokit_ranges_contains(ranges->exec, ranges->exec_len, addr);
+	}
+	if (perm == RZ_PERM_R) {
+		return iokit_ranges_contains(ranges->read, ranges->read_len, addr);
+	}
+	return addr_has_perm(analysis, addr, perm);
+}
+
+static bool iokit_use_chunk_io(const RVTableContext *context) {
+	if (!context || !context->analysis || !context->analysis->iob.io || !context->analysis->iob.nread_at) {
+		return false;
+	}
+	if (context->word_size != 4 && context->word_size != 8) {
+		return false;
+	}
+	RVTableContext def = { 0 };
+	return rz_analysis_vtable_begin(context->analysis, &def) &&
+		def.read_addr == context->read_addr;
+}
+
+static inline ut64 iokit_read_word_buf(const ut8 *buf, ut8 word_size, bool big_endian) {
+	return word_size == 8 ? rz_read_ble64(buf, big_endian) : rz_read_ble32(buf, big_endian);
+}
+
+static bool iokit_chunk_read_word(RVTableContext *context, const IOKitScanChunk *chunk, ut64 addr, RZ_OUT ut64 *val) {
+	const ut8 ws = context->word_size;
+	if (chunk && chunk->buf && chunk->len >= ws &&
+		addr >= chunk->base && addr - chunk->base <= chunk->len - ws) {
+		*val = iokit_read_word_buf(chunk->buf + (size_t)(addr - chunk->base), ws, context->analysis->big_endian);
+		return true;
+	}
+	return context->read_addr(context->analysis, addr, val);
+}
+
+static RZ_OWN char *read_iokit_cstring(RzAnalysis *analysis, const IOKitSectionRanges *ranges, ut64 addr) {
+	if (!addr || !iokit_addr_has_perm(ranges, analysis, addr, RZ_PERM_R)) {
 		return NULL;
 	}
 	char buf[IOKIT_MAX_NAME_LEN + 1];
@@ -859,10 +1033,10 @@ static bool extract_store_vtable_to_gmetaclass(const IOKitTrackState *st, const 
 	return true;
 }
 
-static void walk_init_func(RVTableContext *context, RzBinObject *obj, RzSetU *ctor_targets,
-	bool allow_stripped, ut64 func_addr, ut64 incoming_arg0, bool has_arg0, int depth,
+static void walk_init_func(RVTableContext *context, RzBinObject *obj, const IOKitSectionRanges *ranges,
+	RzSetU *ctor_targets, bool allow_stripped, ut64 func_addr, ut64 incoming_arg0, bool has_arg0, int depth,
 	RzList /*<IOKitClassInfo *>*/ *infos, HtUP *by_gmc, RzSetU *visited_funcs) {
-	if (depth > IOKIT_MAX_CALL_DEPTH || !func_addr || !addr_has_perm(context->analysis, func_addr, RZ_PERM_X)) {
+	if (depth > IOKIT_MAX_CALL_DEPTH || !func_addr || !iokit_addr_has_perm(ranges, context->analysis, func_addr, RZ_PERM_X)) {
 		return;
 	}
 	ut64 visit_key = func_addr ^ (incoming_arg0 << 1);
@@ -926,19 +1100,19 @@ static void walk_init_func(RVTableContext *context, RzBinObject *obj, RzSetU *ct
 			bool known_ctor = is_osmetaclass_ctor_call(obj, ctor_targets, cur, (ut64)sz, target);
 			bool arg_ok = st.reg_valid[arg0_idx] && st.reg_valid[arg1_idx] && st.reg_valid[arg3_idx] &&
 				st.regs[arg3_idx] >= 8 && st.regs[arg3_idx] <= IOKIT_MAX_CLASS_SIZE &&
-				addr_has_perm(context->analysis, st.regs[arg0_idx], RZ_PERM_R) &&
-				!addr_has_perm(context->analysis, st.regs[arg0_idx], RZ_PERM_X);
+				iokit_addr_has_perm(ranges, context->analysis, st.regs[arg0_idx], RZ_PERM_R) &&
+				!iokit_addr_has_perm(ranges, context->analysis, st.regs[arg0_idx], RZ_PERM_X);
 			// Stripped kernelcache heuristic when no OSMetaClass symbol/reloc is present
 			bool stripped_match = !known_ctor && allow_stripped && arg_ok &&
 				st.reg_valid[arg2_idx] && (st.regs[arg3_idx] % context->word_size) == 0 &&
-				target && addr_has_perm(context->analysis, target, RZ_PERM_X) && target != func_addr &&
+				target && iokit_addr_has_perm(ranges, context->analysis, target, RZ_PERM_X) && target != func_addr &&
 				(st.regs[arg2_idx] == 0 ||
-					(addr_has_perm(context->analysis, st.regs[arg2_idx], RZ_PERM_R) &&
-						!addr_has_perm(context->analysis, st.regs[arg2_idx], RZ_PERM_X)) ||
+					(iokit_addr_has_perm(ranges, context->analysis, st.regs[arg2_idx], RZ_PERM_R) &&
+						!iokit_addr_has_perm(ranges, context->analysis, st.regs[arg2_idx], RZ_PERM_X)) ||
 					st.reg_got_addr[arg2_idx] != 0);
 
 			if ((known_ctor && arg_ok) || stripped_match) {
-				char *cname = read_iokit_cstring(context->analysis, st.regs[arg1_idx]);
+				char *cname = read_iokit_cstring(context->analysis, ranges, st.regs[arg1_idx]);
 				if (cname) {
 					ut64 gmc = st.regs[arg0_idx];
 					IOKitClassInfo *existing = ht_up_find(by_gmc, gmc, NULL);
@@ -965,8 +1139,8 @@ static void walk_init_func(RVTableContext *context, RzBinObject *obj, RzSetU *ct
 						pending_mc = existing;
 					}
 				}
-			} else if (target && addr_has_perm(context->analysis, target, RZ_PERM_X) && target != func_addr) {
-				walk_init_func(context, obj, ctor_targets, allow_stripped, target,
+			} else if (target && iokit_addr_has_perm(ranges, context->analysis, target, RZ_PERM_X) && target != func_addr) {
+				walk_init_func(context, obj, ranges, ctor_targets, allow_stripped, target,
 					st.reg_valid[arg0_idx] ? st.regs[arg0_idx] : 0,
 					st.reg_valid[arg0_idx], depth + 1, infos, by_gmc, visited_funcs);
 			}
@@ -988,7 +1162,7 @@ static void walk_init_func(RVTableContext *context, RzBinObject *obj, RzSetU *ct
 		if (pending_mc && !pending_mc->metaclass_vtable) {
 			ut64 mcvt = 0;
 			if (extract_store_vtable_to_gmetaclass(&st, &op, pending_mc->gmetaclass_addr, &mcvt) &&
-				addr_has_perm(context->analysis, mcvt, RZ_PERM_R)) {
+				iokit_addr_has_perm(ranges, context->analysis, mcvt, RZ_PERM_R)) {
 				pending_mc->metaclass_vtable = mcvt;
 			}
 		}
@@ -999,8 +1173,8 @@ static void walk_init_func(RVTableContext *context, RzBinObject *obj, RzSetU *ct
 	}
 }
 
-static bool probe_get_metaclass_return(RVTableContext *context, ut64 fn_addr, RZ_OUT ut64 *ret_addr) {
-	if (!fn_addr || !addr_has_perm(context->analysis, fn_addr, RZ_PERM_X)) {
+static bool probe_get_metaclass_return(RVTableContext *context, const IOKitSectionRanges *ranges, ut64 fn_addr, RZ_OUT ut64 *ret_addr) {
+	if (!fn_addr || !iokit_addr_has_perm(ranges, context->analysis, fn_addr, RZ_PERM_X)) {
 		return false;
 	}
 	const char *arch = context->analysis->cur ? context->analysis->cur->arch : NULL;
@@ -1053,8 +1227,8 @@ static bool probe_get_metaclass_return(RVTableContext *context, ut64 fn_addr, RZ
 	return false;
 }
 
-static bool vtable_slot_is_valid(RVTableContext *context, RzBinObject *obj, ut64 slot_addr, ut64 target) {
-	if (target && addr_has_perm(context->analysis, target, RZ_PERM_X)) {
+static bool vtable_slot_is_valid(RVTableContext *context, RzBinObject *obj, const IOKitSectionRanges *ranges, ut64 slot_addr, ut64 target) {
+	if (target && iokit_addr_has_perm(ranges, context->analysis, target, RZ_PERM_X)) {
 		return true;
 	}
 	if (obj->relocs) {
@@ -1068,7 +1242,8 @@ static bool vtable_slot_is_valid(RVTableContext *context, RzBinObject *obj, ut64
 	return false;
 }
 
-static ut64 count_iokit_vtable_slots(RVTableContext *context, RzBinObject *obj, ut64 vt_addr, ut64 max_slots, ut64 limit) {
+static ut64 count_iokit_vtable_slots(RVTableContext *context, RzBinObject *obj, const IOKitSectionRanges *ranges,
+	const IOKitScanChunk *chunk, ut64 vt_addr, ut64 max_slots, ut64 limit) {
 	const ut64 ws = context->word_size;
 	if (!ws || limit < vt_addr) {
 		return 0;
@@ -1081,10 +1256,10 @@ static ut64 count_iokit_vtable_slots(RVTableContext *context, RzBinObject *obj, 
 		}
 		ut64 slot_addr = vt_addr + off;
 		ut64 target = 0;
-		if (!context->read_addr(context->analysis, slot_addr, &target)) {
+		if (!iokit_chunk_read_word(context, chunk, slot_addr, &target)) {
 			break;
 		}
-		if (!vtable_slot_is_valid(context, obj, slot_addr, target)) {
+		if (!vtable_slot_is_valid(context, obj, ranges, slot_addr, target)) {
 			break;
 		}
 		count++;
@@ -1104,7 +1279,8 @@ static bool iokit_section_can_contain_vtables(const RzBinSection *sec) {
 		rz_str_endswith(sec->name, "__data");
 }
 
-static void match_vtables_via_get_metaclass(RVTableContext *context, RzBinObject *obj, HtUP *by_gmc, size_t unmatched) {
+static void match_vtables_via_get_metaclass(RVTableContext *context, RzBinObject *obj,
+	const IOKitSectionRanges *ranges, IOKitScanChunk *chunk, HtUP *by_gmc, size_t unmatched) {
 	const RzPVector *sections = context->analysis->binb.get_sections(obj);
 	if (!sections || !unmatched) {
 		return;
@@ -1114,6 +1290,7 @@ static void match_vtables_via_get_metaclass(RVTableContext *context, RzBinObject
 		return;
 	}
 	const ut64 min_bytes = IOKIT_MIN_VTABLE_WORDS * ws;
+	const ut64 lookahead = (2 + IOKIT_MAX_PROBE_SLOTS) * ws;
 	void **siter;
 	rz_pvector_foreach (sections, siter) {
 		if (rz_interrupt_is_breaked(context->analysis->intr) || !unmatched) {
@@ -1136,18 +1313,42 @@ static void match_vtables_via_get_metaclass(RVTableContext *context, RzBinObject
 		}
 		ut64 end = start + scan_size;
 		ut64 cur = start;
+		ut64 next_refill = start;
+		if (chunk) {
+			chunk->base = start;
+			chunk->len = 0;
+		}
 		while (end - cur >= min_bytes) {
-			if (rz_interrupt_is_breaked(context->analysis->intr)) {
+			if (chunk && chunk->buf && cur >= next_refill) {
+				if (rz_interrupt_is_breaked(context->analysis->intr)) {
+					return;
+				}
+				size_t to_read = (size_t)RZ_MIN((ut64)chunk->cap, end - cur);
+				int nr = context->analysis->iob.nread_at(context->analysis->iob.io, cur, chunk->buf, to_read);
+				if (nr > 0) {
+					chunk->base = cur;
+					chunk->len = (size_t)nr;
+					if ((size_t)nr == to_read && (ut64)nr < end - cur && (ut64)nr > lookahead) {
+						next_refill = cur + ((ut64)nr - lookahead);
+					} else {
+						next_refill = cur + (ut64)nr;
+					}
+				} else {
+					chunk->base = cur;
+					chunk->len = 0;
+					next_refill = (ws <= end - cur) ? cur + ws : end;
+				}
+			} else if ((!chunk || !chunk->buf) && rz_interrupt_is_breaked(context->analysis->intr)) {
 				return;
 			}
 			ut64 step = ws;
 			ut64 w0 = 0, w1 = 0;
-			if (context->read_addr(context->analysis, cur, &w0) &&
-				context->read_addr(context->analysis, cur + ws, &w1) &&
+			if (iokit_chunk_read_word(context, chunk, cur, &w0) &&
+				iokit_chunk_read_word(context, chunk, cur + ws, &w1) &&
 				w0 == 0 && w1 == 0) {
 				ut64 vt_addr = cur + 2 * ws;
 				// Require contiguous valid slots starting at slot 0 so leading zero padding cannot shift vt_addr
-				ut64 valid_prefix = count_iokit_vtable_slots(context, obj, vt_addr, IOKIT_MAX_PROBE_SLOTS, end);
+				ut64 valid_prefix = count_iokit_vtable_slots(context, obj, ranges, chunk, vt_addr, IOKIT_MAX_PROBE_SLOTS, end);
 				// Probe slot 7 (standard OSObject::getMetaClass) first, then slots 2..10
 				static const ut64 probe_slots[] = { 7, 2, 3, 4, 5, 6, 8, 9, 10 };
 				bool matched = false;
@@ -1157,11 +1358,12 @@ static void match_vtables_via_get_metaclass(RVTableContext *context, RzBinObject
 					}
 					ut64 saddr = vt_addr + probe_slots[pi] * ws;
 					ut64 fn = 0;
-					if (!context->read_addr(context->analysis, saddr, &fn) || !addr_has_perm(context->analysis, fn, RZ_PERM_X)) {
+					if (!iokit_chunk_read_word(context, chunk, saddr, &fn) ||
+						!iokit_addr_has_perm(ranges, context->analysis, fn, RZ_PERM_X)) {
 						continue;
 					}
 					ut64 ret_val = 0;
-					if (!probe_get_metaclass_return(context, fn, &ret_val)) {
+					if (!probe_get_metaclass_return(context, ranges, fn, &ret_val)) {
 						continue;
 					}
 					IOKitClassInfo *ci = ht_up_find(by_gmc, ret_val, NULL);
@@ -1177,7 +1379,7 @@ static void match_vtables_via_get_metaclass(RVTableContext *context, RzBinObject
 					if (!unmatched) {
 						return;
 					}
-					ut64 nslots = count_iokit_vtable_slots(context, obj, vt_addr, IOKIT_MAX_VTABLE_SLOTS, end);
+					ut64 nslots = count_iokit_vtable_slots(context, obj, ranges, chunk, vt_addr, IOKIT_MAX_VTABLE_SLOTS, end);
 					if (nslots > 2) {
 						step = (nslots + 2) * ws;
 					}
@@ -1191,8 +1393,9 @@ static void match_vtables_via_get_metaclass(RVTableContext *context, RzBinObject
 	}
 }
 
-static void add_iokit_method(RzAnalysis *analysis, RzBinObject *obj, const char *class_name, ut64 fn_addr, st64 vtoff, RzAnalysisMethodType mtype, const char *fallback) {
-	if (!fn_addr || !addr_has_perm(analysis, fn_addr, RZ_PERM_X)) {
+static void add_iokit_method(RzAnalysis *analysis, RzBinObject *obj, const IOKitSectionRanges *ranges,
+	const char *class_name, ut64 fn_addr, st64 vtoff, RzAnalysisMethodType mtype, const char *fallback) {
+	if (!fn_addr || !iokit_addr_has_perm(ranges, analysis, fn_addr, RZ_PERM_X)) {
 		return;
 	}
 	if (rz_analysis_class_method_exists_by_addr(analysis, class_name, fn_addr)) {
@@ -1238,11 +1441,12 @@ static void add_iokit_method(RzAnalysis *analysis, RzBinObject *obj, const char 
 	rz_analysis_class_method_fini(&m);
 }
 
-static void register_iokit_vtable(RVTableContext *context, RzBinObject *obj, const char *class_name, ut64 vt_addr, ut64 get_mc_addr) {
+static void register_iokit_vtable(RVTableContext *context, RzBinObject *obj, const IOKitSectionRanges *ranges,
+	const char *class_name, ut64 vt_addr, ut64 get_mc_addr) {
 	if (!vt_addr) {
 		return;
 	}
-	ut64 nslots = count_iokit_vtable_slots(context, obj, vt_addr, IOKIT_MAX_VTABLE_SLOTS, UT64_MAX);
+	ut64 nslots = count_iokit_vtable_slots(context, obj, ranges, NULL, vt_addr, IOKIT_MAX_VTABLE_SLOTS, UT64_MAX);
 	if (!nslots) {
 		return;
 	}
@@ -1260,7 +1464,7 @@ static void register_iokit_vtable(RVTableContext *context, RzBinObject *obj, con
 		if (!context->read_addr(context->analysis, vt_addr + i * context->word_size, &target)) {
 			break;
 		}
-		if (!addr_has_perm(context->analysis, target, RZ_PERM_X)) {
+		if (!iokit_addr_has_perm(ranges, context->analysis, target, RZ_PERM_X)) {
 			continue;
 		}
 		RzAnalysisMethodType mtype = (i == 0 || i == 1) ? RZ_ANALYSIS_CLASS_METHOD_DESTRUCTOR : RZ_ANALYSIS_CLASS_METHOD_VIRTUAL;
@@ -1274,7 +1478,7 @@ static void register_iokit_vtable(RVTableContext *context, RzBinObject *obj, con
 		} else {
 			fb = rz_str_newf("vmethod_0x%" PFMT64x, i * context->word_size);
 		}
-		add_iokit_method(context->analysis, obj, class_name, target, (st64)(i * context->word_size), mtype, fb ? fb : "vmethod");
+		add_iokit_method(context->analysis, obj, ranges, class_name, target, (st64)(i * context->word_size), mtype, fb ? fb : "vmethod");
 		free(fb);
 	}
 }
@@ -1382,6 +1586,16 @@ RZ_API bool rz_analysis_rtti_iokit(RZ_NONNULL RzAnalysis *analysis) {
 		return false;
 	}
 
+	IOKitSectionRanges ranges = { 0 };
+	const IOKitSectionRanges *ranges_ptr = iokit_section_ranges_init(&ranges, obj, sections) ? &ranges : NULL;
+	IOKitScanChunk chunk = { 0 };
+	if (iokit_use_chunk_io(&context)) {
+		chunk.buf = RZ_NEWS0(ut8, IOKIT_SCAN_CHUNK_SIZE);
+		if (chunk.buf) {
+			chunk.cap = IOKIT_SCAN_CHUNK_SIZE;
+		}
+	}
+
 	rz_interrupt_break_push(analysis->intr, NULL, NULL);
 
 	// Walk all __mod_init_func entry pointers
@@ -1399,23 +1613,45 @@ RZ_API bool rz_analysis_rtti_iokit(RZ_NONNULL RzAnalysis *analysis) {
 		if (nptrs > IOKIT_MAX_INIT_FUNCS) {
 			nptrs = IOKIT_MAX_INIT_FUNCS;
 		}
+		ut64 total_bytes = nptrs * context.word_size;
+		chunk.base = start;
+		chunk.len = 0;
+		ut64 next_refill = start;
 		for (ut64 i = 0; i < nptrs; i++) {
 			if (rz_interrupt_is_breaked(analysis->intr)) {
 				break;
 			}
-			if (i * context.word_size > UT64_MAX - start) {
+			ut64 off = i * context.word_size;
+			if (off > UT64_MAX - start) {
 				break;
 			}
+			ut64 slot_addr = start + off;
+			if (chunk.buf && slot_addr >= next_refill) {
+				ut64 rem = RZ_MIN(total_bytes - off, UT64_MAX - slot_addr);
+				size_t to_read = (size_t)RZ_MIN((ut64)chunk.cap, rem);
+				int nr = to_read ? analysis->iob.nread_at(analysis->iob.io, slot_addr, chunk.buf, to_read) : 0;
+				if (nr > 0) {
+					chunk.base = slot_addr;
+					chunk.len = (size_t)nr;
+					next_refill = slot_addr + (ut64)nr;
+				} else {
+					chunk.base = slot_addr;
+					chunk.len = 0;
+					next_refill = (context.word_size <= UT64_MAX - slot_addr) ? slot_addr + context.word_size : UT64_MAX;
+				}
+			}
 			ut64 init_fn = 0;
-			if (!context.read_addr(analysis, start + i * context.word_size, &init_fn) || !init_fn) {
+			if (!iokit_chunk_read_word(&context, &chunk, slot_addr, &init_fn) || !init_fn) {
 				continue;
 			}
-			walk_init_func(&context, obj, ctor_targets, allow_stripped, init_fn, 0, false, 0, infos, by_gmc, visited);
+			walk_init_func(&context, obj, ranges_ptr, ctor_targets, allow_stripped, init_fn, 0, false, 0, infos, by_gmc, visited);
 		}
 	}
 
 	if (rz_list_empty(infos)) {
 		rz_interrupt_break_pop(analysis->intr);
+		free(chunk.buf);
+		iokit_section_ranges_fini(&ranges);
 		rz_set_u_free(ctor_targets);
 		rz_list_free(infos);
 		ht_up_free(by_gmc);
@@ -1424,8 +1660,9 @@ RZ_API bool rz_analysis_rtti_iokit(RZ_NONNULL RzAnalysis *analysis) {
 	}
 
 	// Match primary class vtables via getMetaClass() return value (works stripped!)
-	match_vtables_via_get_metaclass(&context, obj, by_gmc, rz_list_length(infos));
+	match_vtables_via_get_metaclass(&context, obj, ranges_ptr, &chunk, by_gmc, rz_list_length(infos));
 	rz_interrupt_break_pop(analysis->intr);
+	free(chunk.buf);
 
 	// Register all recovered classes, superclasses, vtables, and MetaClass entries
 	RzListIter *it;
@@ -1450,7 +1687,7 @@ RZ_API bool rz_analysis_rtti_iokit(RZ_NONNULL RzAnalysis *analysis) {
 			rz_analysis_class_base_set(analysis, ci->name, &base);
 			rz_analysis_class_base_fini(&base);
 		}
-		register_iokit_vtable(&context, obj, ci->name, ci->vtable_addr, ci->get_metaclass_addr);
+		register_iokit_vtable(&context, obj, ranges_ptr, ci->name, ci->vtable_addr, ci->get_metaclass_addr);
 
 		if (ci->metaclass_vtable) {
 			char *mc_name = rz_str_newf("%s::MetaClass", ci->name);
@@ -1466,12 +1703,13 @@ RZ_API bool rz_analysis_rtti_iokit(RZ_NONNULL RzAnalysis *analysis) {
 				};
 				rz_analysis_class_base_set(analysis, mc_name, &mc_base);
 				rz_analysis_class_base_fini(&mc_base);
-				register_iokit_vtable(&context, obj, mc_name, ci->metaclass_vtable, 0);
+				register_iokit_vtable(&context, obj, ranges_ptr, mc_name, ci->metaclass_vtable, 0);
 				free(mc_name);
 			}
 		}
 	}
 
+	iokit_section_ranges_fini(&ranges);
 	rz_set_u_free(ctor_targets);
 	rz_list_free(infos);
 	ht_up_free(by_gmc);
