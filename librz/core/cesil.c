@@ -811,7 +811,23 @@ typedef struct {
 	const char *spname;
 	ut64 initial_sp;
 	RzStackAddr shadow_store;
+	const RzAnalysisSwitchOp *switch_op;
 } EsilBreakCtx;
+
+/** \brief A jump table read must not replace a known code reference with a data reference. */
+static bool esil_switch_target(const EsilBreakCtx *ctx, ut64 addr) {
+	if (!ctx->switch_op || ctx->switch_op->addr != ctx->op->addr) {
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (ctx->switch_op->cases, it) {
+		const RzAnalysisCaseOp *cop = *it;
+		if (cop->jump == addr) {
+			return true;
+		}
+	}
+	return false;
+}
 
 static const char *reg_name_for_access(RzAnalysisOp *op, RzAnalysisVarAccessType type) {
 	if (type == RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE) {
@@ -901,8 +917,9 @@ static int esilbreak_mem_read(RzAnalysisEsil *esil, ut64 addr, ut8 *buf, int len
 			rz_io_read_at_mapped(core->io, addr, (ut8 *)buf, len);
 			break;
 		}
-		// TODO incorrect
-		if (trace && myvalid(core->io, refptr)) {
+		if (trace && esil_switch_target(esil->user, refptr)) {
+			estate->last_data = UT64_MAX;
+		} else if (trace && myvalid(core->io, refptr)) {
 			ut8 str[128] = { 0 };
 			if (rz_io_read_at_mapped(core->io, refptr, str, sizeof(str)) < 1) {
 				// RZ_LOG_ERROR("core: invalid read\n");
@@ -961,7 +978,7 @@ static int esilbreak_reg_write(RzAnalysisEsil *esil, const char *name, ut64 *val
 	}
 
 	if (bits == 32 && is_arm && (!(at & 1)) &&
-		rz_io_is_valid_offset(core->io, at, 0)) {
+		!esil_switch_target(ctx, at) && rz_io_is_valid_offset(core->io, at, 0)) {
 		rz_core_add_string_ref(core, esil->address, at);
 	}
 	return 0;
@@ -1102,14 +1119,23 @@ static RzAnalysisBlock *take_block(IterCtx *ctx, ut64 addr) {
 
 static RzAnalysisBlock *next_block(IterCtx *ctx) {
 	const RzAnalysisBlock *bb = ctx->current.bb;
-	ut64 jump = bb->jump;
 	if (bb->switch_op) {
-		// Resume at the next case when backtracking to this dispatch.
-		const RzAnalysisCaseOp *cop = rz_pvector_at(bb->switch_op->cases, ctx->current.next_case++);
-		jump = cop ? cop->jump : UT64_MAX;
+		const RzPVector *cases = bb->switch_op->cases;
+		// A missing or previously visited target does not exhaust the switch.
+		while (ctx->current.next_case < rz_pvector_len(cases)) {
+			const RzAnalysisCaseOp *cop = rz_pvector_at(cases, ctx->current.next_case++);
+			RzAnalysisBlock *target = take_block(ctx, cop->jump);
+			if (target) {
+				return target;
+			}
+		}
+	} else {
+		RzAnalysisBlock *target = take_block(ctx, bb->jump);
+		if (target) {
+			return target;
+		}
 	}
-	RzAnalysisBlock *target = take_block(ctx, jump);
-	return target ? target : take_block(ctx, bb->fail);
+	return take_block(ctx, bb->fail);
 }
 
 static bool get_next_i(IterCtx *ctx, RzReg *reg, size_t *next_i) {
@@ -1375,6 +1401,7 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 		if (gp_fixed && gp_reg) {
 			rz_reg_setv(rreg, gp_reg, gp);
 		}
+		ctx.switch_op = ictx.current.bb ? ictx.current.bb->switch_op : NULL;
 		(void)rz_analysis_esil_parse(esil, esilstr);
 #define CHECKREF(x) ((refptr && (x) == refptr) || !refptr)
 		switch (op.type) {
