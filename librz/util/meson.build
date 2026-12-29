@@ -53,6 +53,7 @@ rz_util_common_sources = [
   'signal.c',
   'skiplist.c',
   'skyline.c',
+  'sorted_merged_range_set.c',
   'spaces.c',
   'stack.c',
   'str.c',

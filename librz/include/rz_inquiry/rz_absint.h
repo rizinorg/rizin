@@ -13,9 +13,14 @@
 #include <rz_inquiry/rz_il_cache.h>
 #include <rz_arch.h>
 #include <rz_io.h>
+#include <rz_sorted_merged_range_set.h>
+#include <rz_util/ht_uu.h>
 
-#define RZ_ABSINT_STR_TOP    "⊤"
-#define RZ_ABSINT_STR_BOTTOM "⊥"
+#define RZ_ABSINT_STR_TOP            "⊤"
+#define RZ_ABSINT_STR_BOTTOM         "⊥"
+#define RZ_ABSINT_MEM_MAX_SLOTS      256
+#define RZ_ABSINT_SLICE_MAX_STEPS    65536
+#define RZ_ABSINT_DEFAULT_STACK_BASE 0x7fff0000ULL
 
 typedef enum rz_absint_trace_options_t {
 	RZ_ABSINT_TRACE_NONE = 0,
@@ -56,13 +61,20 @@ typedef enum rz_absint_pc_state_t {
 	RZ_ABSINT_PC_ANY ///< Top state, if this is set, pc field is unused and undefined
 } RzAbsIntPCState;
 
+typedef struct rz_absint_mem_slot_t {
+	ut64 addr; ///< Concrete start address of the slot in IL memory 0
+	ut32 n_bits; ///< Width of the stored value in bits
+	RzAbsIntVal *val; ///< Non-top abstract value stored at this slot
+} RzAbsIntMemSlot;
+
 typedef struct rz_absint_state_t {
 	ut64 pc; ///< Interpreter location in the code. This is not necessarily identical to the ISA's program counter register, but simply points to the instruction to execute next.
 	RzAbsIntPCState pc_state;
 
-	HtUP /*<RzAbsIntAbstrVal *>*/ *globals; ///< Global variables (mostly registers). Indexed by DJB2 hash of global name.
-	HtUP /*<RzAbsIntAbstrVal *>*/ *locals; ///< Local variables. Indexed by DJB2 hash of the local name.
-	HtUP /*<RzAbsIntAbstrVal *>*/ *lets; ///< Let variables. Indexed by DJB2 hash of the let name.
+	HtUP /*<RzAbsIntVal *>*/ *globals; ///< Global variables (mostly registers). Indexed by DJB2 hash of global name.
+	HtUP /*<RzAbsIntVal *>*/ *locals; ///< Local variables. Indexed by DJB2 hash of the local name.
+	HtUP /*<RzAbsIntVal *>*/ *lets; ///< Let variables. Indexed by DJB2 hash of the let name.
+	HtUP /*<RzAbsIntMemSlot *>*/ *mem; ///< Bounded abstract memory/stack slots for IL memory 0. Missing slots are top.
 } RzAbsIntState;
 
 /**
@@ -177,9 +189,55 @@ typedef enum rz_absint_lift_block_result_t {
 	RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK ///< interpreter is signaled to stop
 } RzAbsIntLiftBlockResult;
 
+/**
+ * \brief The set of addresses whose loads take their value from the image (read-only memory).
+ * Loads from any other address are top.
+ */
+typedef struct rz_absint_ro_mem_t {
+	/**
+	 * \brief Which member of the union is active.
+	 */
+	enum {
+		RZ_ABSINT_MEM_RO_ALL, ///< read-only unless in all.exclude
+		RZ_ABSINT_MEM_RO_NONE, ///< read-only only if in none.include
+		RZ_ABSINT_MEM_RO_SOME, ///< read-only if in some.include and not in some.exclude (exclude wins)
+	} kind;
+	union {
+		/**
+		 * \brief Active if kind == RZ_ABSINT_MEM_RO_ALL.
+		 */
+		struct {
+			RzSortedMergedRangeSet exclude; ///< Addresses that are not read-only.
+		} all;
+		/**
+		 * \brief Active if kind == RZ_ABSINT_MEM_RO_NONE.
+		 */
+		struct {
+			RzSortedMergedRangeSet include; ///< The only addresses that are read-only.
+		} none;
+		/**
+		 * \brief Active if kind == RZ_ABSINT_MEM_RO_SOME.
+		 */
+		struct {
+			RzSortedMergedRangeSet include; ///< Addresses that are read-only unless also in exclude.
+			RzSortedMergedRangeSet exclude; ///< Addresses that are not read-only, even if in include.
+		} some;
+	};
+} RzAbsIntROMem;
+
+/**
+ * \brief How the interpreter treats memory loads and stores.
+ */
+typedef struct rz_absint_mem_policy_t {
+	RzAbsIntROMem ro_mem; ///< Which loads read from the image.
+	bool tracked; ///< Track concrete stores outside ro_mem in the bounded abstract memory map.
+	ut64 stack_base; ///< Optional initial concrete stack pointer when tracked is true (0 disables SP initialization).
+} RzAbsIntMemPolicy;
+
 typedef struct rz_absint_config_t {
 	const RzAbsIntValueDomain *val_domain;
 	RzAbsIntTraceOptions trace_opts;
+	RZ_NULLABLE const RzAbsIntMemPolicy *mem_policy; ///< Points to RzAbsIntDriverConfig.mem_policy. NULL means every load from memory 0 reads from the image.
 
 	void *cb_user;
 	RzAbsIntIOReadResult (*io_read)(RZ_NONNULL RZ_BORROW RzAbsIntIOReadRequest *req, void *user);
@@ -193,12 +251,16 @@ struct rz_absint_instance_t {
 	RzAbsIntConfig config;
 
 	RzAnalysisILContext *il_ctx; ///< Context about available global vars and memory
-	HtUP *var_name_hashes; ///< Map of DJB2 hashes to variable names.
+	HtUP /*<char *>*/ *var_name_hashes; ///< Map of DJB2 hashes to variable names.
+	HtUU *var_bit_widths; ///< Map of DJB2 hashes to global register bit widths.
+	ut64 sp_reg_hash; ///< DJB2 hash of the architecture's stack pointer register (if bound).
+	ut32 sp_reg_bits; ///< Bit width of the architecture's stack pointer register (0 if unavailable).
 	RZ_DEPRECATE const char *arch_name; ///< Name of architecture. Used only by work-arounds until we have RzArch.
 };
 
 RZ_API RZ_OWN RzAbsIntInstance *rz_absint_instance_new(RzAnalysis *analysis, RZ_NONNULL RZ_BORROW const RzAbsIntConfig *config);
 RZ_API void rz_absint_instance_free(RZ_OWN RZ_NULLABLE RzAbsIntInstance *iset);
+RZ_API void rz_absint_mem_policy_fini(RZ_NULLABLE RzAbsIntMemPolicy *policy);
 
 /**
  * \brief Dimensions describing what kind of information should be retrieved from the interpreter run
@@ -210,8 +272,76 @@ typedef enum rz_absint_result_dimen_t {
 	 */
 	RZ_ABSINT_RESULT_DIMEN_BASE = 0,
 	RZ_ABSINT_RESULT_DIMEN_XREFS = 1 << 0, ///< fills RzAbsIntResult.xrefs
-	RZ_ABSINT_RESULT_DIMEN_COMMENTS = 1 << 1 ///< per-address textual state description for debugging, fills RzAbsIntResult.comments
+	RZ_ABSINT_RESULT_DIMEN_COMMENTS = 1 << 1, ///< per-address textual state description for debugging, fills RzAbsIntResult.comments
+	RZ_ABSINT_RESULT_DIMEN_DEFUSE = 1 << 2 ///< per-instruction def-use records for slicing, fills RzAbsIntResult.defuse
 } RzAbsIntResultDimen;
+
+typedef enum rz_absint_slice_loc_kind_t {
+	RZ_ABSINT_SLICE_LOC_VAR, ///< Global register or variable (identified by DJB2 hash)
+	RZ_ABSINT_SLICE_LOC_MEM ///< Concrete memory or stack slot in IL memory 0
+} RzAbsIntSliceLocKind;
+
+typedef struct rz_absint_slice_loc_t {
+	RzAbsIntSliceLocKind kind;
+	union {
+		struct {
+			ut64 hash; ///< DJB2 hash (rz_il_var_name_hash) of global variable name
+		} var;
+		struct {
+			ut64 addr; ///< Concrete start address
+			ut32 size; ///< Access width in bytes (0 matches any slot containing addr)
+		} mem;
+	};
+} RzAbsIntSliceLoc;
+
+static inline RzAbsIntSliceLoc rz_absint_slice_loc_var(RZ_NONNULL const char *name) {
+	RzAbsIntSliceLoc loc = { 0 };
+	loc.kind = RZ_ABSINT_SLICE_LOC_VAR;
+	loc.var.hash = rz_il_var_name_hash(name);
+	return loc;
+}
+
+static inline RzAbsIntSliceLoc rz_absint_slice_loc_mem(ut64 addr, ut32 size) {
+	RzAbsIntSliceLoc loc = { 0 };
+	loc.kind = RZ_ABSINT_SLICE_LOC_MEM;
+	loc.mem.addr = addr;
+	loc.mem.size = size;
+	return loc;
+}
+
+typedef struct rz_absint_def_entry_t {
+	RzAbsIntSliceLoc loc;
+	bool is_kill; ///< True when this definition unconditionally overwrites loc
+} RzAbsIntDefEntry;
+
+typedef struct rz_absint_insn_defuse_t {
+	ut64 addr; ///< Instruction address
+	ut32 size; ///< Instruction packet size in bytes
+	RzVector /*<RzAbsIntDefEntry>*/ defs; ///< Locations defined by this instruction
+	RzVector /*<RzAbsIntSliceLoc>*/ uses; ///< Upward-exposed locations used by this instruction
+	bool is_call; ///< True when this instruction performs a call
+	bool defs_unknown_mem; ///< True when this instruction stores to an unknown address
+	bool uses_unknown_mem; ///< True when this instruction loads from an unknown address
+} RzAbsIntInsnDefUse;
+
+typedef struct rz_absint_block_defuse_t {
+	ut64 start; ///< Block start address
+	RzVector /*<RzAbsIntInsnDefUse>*/ insns; ///< Instructions in execution order
+} RzAbsIntBlockDefUse;
+
+typedef struct rz_absint_slice_edge_t {
+	ut64 def_addr; ///< Address of defining instruction
+	ut64 use_addr; ///< Address of using instruction
+	RzAbsIntSliceLoc loc; ///< Location carrying the dependency
+} RzAbsIntSliceEdge;
+
+typedef struct rz_absint_slice_t {
+	ut64 seed_addr; ///< Seed instruction address
+	RzAbsIntSliceLoc seed_loc; ///< Seed variable or memory location
+	bool truncated; ///< True if traversal reached RZ_ABSINT_SLICE_MAX_STEPS
+	RzVector /*<ut64>*/ insns; ///< Sorted, deduplicated instruction addresses in the slice
+	RzVector /*<RzAbsIntSliceEdge>*/ edges; ///< Def-use dependency edges in the slice
+} RzAbsIntSlice;
 
 /**
  * \brief Local data during an interpreter run
@@ -235,6 +365,8 @@ struct rz_absint_run_context_t {
 	RzAbsIntState *astate; ///< The abstract state of the interpreter.
 	ut64 insn_addr; ///< The address of the currently evaluated instruction. This is not equal to astate->pc since that is already advanced by the instruction size.
 	bool block_stores_ret_addr; ///< It was detected that the block stores an address that may be a return address. Used for detecting calls.
+	RzAbsIntInsnDefUse *cur_defuse; ///< Active per-instruction def-use record during analysis pass (NULL when disabled)
+	ut32 defuse_branch_depth; ///< Nesting depth of ambiguous intra-instruction branches/repeats
 };
 
 struct rz_absint_result_t {
@@ -242,6 +374,7 @@ struct rz_absint_result_t {
 	RzIntervalTree /* RzAbsIntBlock */ blocks; ///< always filled
 	RzVector /*<RzAnalysisXRef>*/ xrefs; ///< filled if RZ_ABSINT_RESULT_DIMEN_XREFS is requested
 	HtUP /*<char *>*/ *comments; ///< filled if RZ_ABSINT_RESULT_DIMEN_COMMENTS
+	HtUP /*<RzAbsIntBlockDefUse *>*/ *defuse; ///< filled if RZ_ABSINT_RESULT_DIMEN_DEFUSE
 } /*RzAbsIntResult*/;
 
 typedef enum rz_absint_result_code_t {
@@ -253,6 +386,11 @@ typedef enum rz_absint_result_code_t {
 RZ_API RzAbsIntResultCode rz_absint_run(RZ_BORROW RZ_NONNULL RzAbsIntInstance *inst, ut64 entry_point, RzAbsIntResultDimen dimen, RZ_NONNULL RZ_OUT RzAbsIntResult **res_out);
 RZ_API void rz_absint_result_free(RZ_NULLABLE RzAbsIntInstance *inst, RZ_OWN RZ_NULLABLE RzAbsIntResult *res);
 RZ_API bool rz_absint_result_apply_to_analysis(RZ_NONNULL RzAbsIntResult *res, RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE const char *fcn_name);
+RZ_API RZ_BORROW RZ_NULLABLE const RzAbsIntVal *rz_absint_state_mem_get(RZ_NONNULL const RzAbsIntState *state, ut64 addr, RZ_NULLABLE RZ_OUT ut32 *n_bits_out);
+RZ_API bool rz_absint_state_eq(RZ_NONNULL const RzAbsIntInstance *inst, RZ_NONNULL const RzAbsIntState *a, RZ_NONNULL const RzAbsIntState *b);
+RZ_API RZ_OWN RZ_NULLABLE RzAbsIntSlice *rz_absint_slice_backward(RZ_NONNULL const RzAbsIntResult *res, ut64 seed_addr, RZ_NONNULL const RzAbsIntSliceLoc *seed_loc);
+RZ_API RZ_OWN RZ_NULLABLE RzAbsIntSlice *rz_absint_slice_forward(RZ_NONNULL const RzAbsIntResult *res, ut64 seed_addr, RZ_NONNULL const RzAbsIntSliceLoc *seed_loc);
+RZ_API void rz_absint_slice_free(RZ_OWN RZ_NULLABLE RzAbsIntSlice *slice);
 
 typedef enum rz_absint_builtin_value_domain_t {
 	RZ_ABSINT_VALUE_DOMAIN_CONST
@@ -270,6 +408,13 @@ typedef struct rz_absint_driver_config_t {
 	size_t n_threads; ///< Number of interpreter threads spawned.
 	char *(*choose_fcn_name)(ut64 addr, void *priv_data); ///< Callback to generate a function name for the given address.
 	void *choose_fcn_name_priv_data; ///< Private data for the function name chooser.
+	/**
+	 * \brief Policy for which loads read from the image.
+	 * Only ever applies to IL memory 0: loads from any other memory are top,
+	 * since extra memories are mostly unused and have unclear RO constraints.
+	 * Ownership of its range sets passes to rz_absint_driver_run, which finalizes them.
+	 */
+	RZ_OWN RzAbsIntMemPolicy mem_policy;
 } RzAbsIntDriverConfig;
 
 RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config);
