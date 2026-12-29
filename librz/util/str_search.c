@@ -442,13 +442,17 @@ error:
 	return NULL;
 }
 
-static inline bool can_be_utf16_le(const ut8 *buf, ut64 size) {
-	int rc = rz_utf8_decode(buf, size, NULL, true);
+static inline bool can_be_utf16_le_with_rc(const ut8 *buf, ut64 size, int rc) {
 	if (!rc || (size - rc) < 5) {
 		return false;
 	}
-	char *w = (char *)buf + rc;
+	const ut8 *w = buf + rc;
 	return !w[0] && w[1] && !w[2] && w[3] && !w[4];
+}
+
+static inline bool can_be_utf16_le(const ut8 *buf, ut64 size) {
+	int rc = rz_utf8_decode(buf, size, NULL, true);
+	return can_be_utf16_le_with_rc(buf, size, rc);
 }
 
 static inline bool can_be_utf16_be(const ut8 *buf, ut64 size) {
@@ -458,13 +462,17 @@ static inline bool can_be_utf16_be(const ut8 *buf, ut64 size) {
 	return !buf[0] && buf[1] && !buf[2] && buf[3] && !buf[4] && buf[5] && !buf[6];
 }
 
-static inline bool can_be_utf32_le(const ut8 *buf, ut64 size) {
-	int rc = rz_utf8_decode(buf, size, NULL, true);
+static inline bool can_be_utf32_le_with_rc(const ut8 *buf, ut64 size, int rc) {
 	if (!rc || (size - rc) < 5) {
 		return false;
 	}
-	char *w = (char *)buf + rc;
+	const ut8 *w = buf + rc;
 	return !w[0] && !w[1] && !w[2] && w[3] && !w[4];
+}
+
+static inline bool can_be_utf32_le(const ut8 *buf, ut64 size) {
+	int rc = rz_utf8_decode(buf, size, NULL, true);
+	return can_be_utf32_le_with_rc(buf, size, rc);
 }
 
 static inline bool can_be_utf32_be(const ut8 *buf, ut64 size) {
@@ -478,38 +486,27 @@ static inline bool can_be_ebcdic(const ut8 *buf, ut64 size) {
 	return buf[0] < 0x20 || buf[0] > 0x3f;
 }
 
-/**
- * \brief Look for strings in a byte array, but returns only the first result.
- *
- * \param buf     Pointer to a raw buffer to scan
- * \param opt     Pointer to a RzUtilStrScanOptions that specifies search parameters
- * \param type    Type of strings to search
- * \param output  Pointer to a RzDetectedString where to store the result.
- *
- * \return On success returns true, otherwise false.
- */
-RZ_API bool rz_scan_strings_single_raw(RZ_NONNULL const ut8 *buf, ut64 size, RZ_NONNULL const RzUtilStrScanOptions *opt, RzStrEnc type, RZ_NONNULL RzDetectedString **output) {
-	rz_return_val_if_fail(buf && opt && output, false);
-
-	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
-	if (!list) {
-		return false;
+static inline ut64 leading_bom_start_limit(const ut8 *buf, ut64 size) {
+	if (size >= 4 &&
+		((buf[0] == 0xff && buf[1] == 0xfe && !buf[2] && !buf[3]) ||
+			(!buf[0] && !buf[1] && buf[2] == 0xfe && buf[3] == 0xff))) {
+		return RZ_UNICODE_MAX_BOM_SIZE + 1;
 	}
-	RzUtilStrScanOptions first_opt = *opt;
-	first_opt.max_matches = 1;
-	if (rz_scan_strings_raw(buf, list, &first_opt, 0, size, type) > 0) {
-		*output = rz_list_pop_head(list);
+	if (size >= 2 &&
+		((buf[0] == 0xff && buf[1] == 0xfe) ||
+			(buf[0] == 0xfe && buf[1] == 0xff))) {
+		return 3;
 	}
-
-	rz_list_free(list);
-	return *output != NULL;
+	return 1;
 }
 
 /**
  * \brief Scans like rz_scan_strings_raw(), but only for strings starting
- * before \p start_before.
+ * before \p start_before. When \p first_out is non-NULL, returns the first
+ * detected string directly without allocating an RzList.
  */
-static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *list, const RzUtilStrScanOptions *opt,
+static int scan_strings_raw(const ut8 *buf, RZ_NULLABLE RzList /*<RzDetectedString *>*/ *list,
+	RZ_NULLABLE RzDetectedString **first_out, const RzUtilStrScanOptions *opt,
 	const ut64 from, const ut64 to, RzStrEnc type, const ut64 start_before) {
 	if (from == to) {
 		return 0;
@@ -533,9 +530,10 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 		--skip_ibm037;
 		if (type == RZ_STRING_ENC_GUESS) {
 			test_false_positives = true;
-			if (can_be_utf32_le(ptr, size)) {
+			int rc_le = size >= 6 ? rz_utf8_decode(ptr, size, NULL, true) : 0;
+			if (can_be_utf32_le_with_rc(ptr, size, rc_le)) {
 				str_type = RZ_STRING_ENC_UTF32LE;
-			} else if (can_be_utf16_le(ptr, size)) {
+			} else if (can_be_utf16_le_with_rc(ptr, size, rc_le)) {
 				str_type = RZ_STRING_ENC_UTF16LE;
 			} else if (can_be_utf32_be(ptr, size)) {
 				if (to - needle > 3 && can_be_utf32_le(ptr + 3, size - 3)) {
@@ -566,10 +564,14 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 						needle_offset = ds_le->size;
 					}
 
+					rz_detected_string_free(to_delete);
+					if (first_out) {
+						*first_out = to_add;
+						return 1;
+					}
 					count++;
 					needle += needle_offset;
 					rz_list_append(list, to_add);
-					rz_detected_string_free(to_delete);
 					continue;
 				}
 				str_type = RZ_STRING_ENC_UTF32BE;
@@ -602,36 +604,43 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 						needle_offset = ds_le->size;
 					}
 
+					rz_detected_string_free(to_delete);
+					if (first_out) {
+						*first_out = to_add;
+						return 1;
+					}
 					count++;
 					needle += needle_offset;
 					rz_list_append(list, to_add);
-					rz_detected_string_free(to_delete);
 					continue;
 				}
 				str_type = RZ_STRING_ENC_UTF16BE;
-			} else if (can_be_ebcdic(ptr, size) && skip_ibm037 < 0) {
-				ut8 sz = RZ_MIN(size, 15);
-				RzCodePoint code_points[15] = { 0 };
-				int i = 0;
-				for (; i < sz; i++) {
-					rz_str_ibm037_to_unicode(ptr[i], &code_points[i]);
-					if (!rz_unicode_code_point_is_printable(code_points[i]) || is_user_defined_unprintable(opt, code_points[i])) {
-						break;
+			} else {
+				bool is_ibm037 = false;
+				if (can_be_ebcdic(ptr, size) && skip_ibm037 < 0) {
+					ut8 sz = RZ_MIN(size, 15);
+					RzCodePoint code_points[15] = { 0 };
+					int i = 0;
+					for (; i < sz; i++) {
+						rz_str_ibm037_to_unicode(ptr[i], &code_points[i]);
+						if (!rz_unicode_code_point_is_printable(code_points[i]) || is_user_defined_unprintable(opt, code_points[i])) {
+							break;
+						}
+					}
+					int s = score(code_points, i);
+					if (s >= 36) {
+						str_type = RZ_STRING_ENC_IBM037;
+						is_ibm037 = true;
+					} else {
+						skip_ibm037 = i;
 					}
 				}
-				int s = score(code_points, i);
-				if (s >= 36) {
-					str_type = RZ_STRING_ENC_IBM037;
-				} else {
-					skip_ibm037 = i + 1;
-					continue;
-				}
-			} else {
-				int rc = rz_utf8_decode(ptr, size, NULL, false);
-				if (!rc) {
-					needle++;
-					continue;
-				} else {
+				if (!is_ibm037) {
+					int rc = rz_utf8_decode(ptr, size, NULL, false);
+					if (!rc) {
+						needle++;
+						continue;
+					}
 					str_type = RZ_STRING_ENC_8BIT;
 				}
 			}
@@ -642,6 +651,10 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 			needle++;
 			continue;
 		}
+		if (first_out) {
+			*first_out = ds;
+			return 1;
+		}
 		if (str_type == RZ_STRING_ENC_IBM037) {
 			skip_ibm037 = 0;
 		}
@@ -651,6 +664,26 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 		needle += ds->size;
 	}
 	return count;
+}
+
+/**
+ * \brief Look for strings in a byte array, but returns only the first result.
+ *
+ * \param buf     Pointer to a raw buffer to scan
+ * \param opt     Pointer to a RzUtilStrScanOptions that specifies search parameters
+ * \param type    Type of strings to search
+ * \param output  Pointer to a RzDetectedString where to store the result.
+ *
+ * \return On success returns true, otherwise false.
+ */
+RZ_API bool rz_scan_strings_single_raw(RZ_NONNULL const ut8 *buf, ut64 size, RZ_NONNULL const RzUtilStrScanOptions *opt, RzStrEnc type, RZ_NONNULL RzDetectedString **output) {
+	rz_return_val_if_fail(buf && opt && output, false);
+
+	*output = NULL;
+	RzUtilStrScanOptions first_opt = *opt;
+	first_opt.max_matches = 1;
+	scan_strings_raw(buf, NULL, output, &first_opt, 0, size, type, size);
+	return *output != NULL;
 }
 
 /**
@@ -670,7 +703,7 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 RZ_API int rz_scan_strings_raw(RZ_NONNULL const ut8 *buf, RZ_NONNULL RzList /*<RzDetectedString *>*/ *list, RZ_NONNULL const RzUtilStrScanOptions *opt,
 	const ut64 from, const ut64 to, RzStrEnc type) {
 	rz_return_val_if_fail(opt && list && buf, -1);
-	return scan_strings_raw(buf, list, opt, from, to, type, to);
+	return scan_strings_raw(buf, list, NULL, opt, from, to, type, to);
 }
 
 /**
@@ -693,23 +726,18 @@ RZ_API bool rz_scan_strings_single_at_start_raw(RZ_NONNULL const ut8 *buf, ut64 
 	rz_return_val_if_fail(buf && opt && output, false);
 
 	*output = NULL;
-	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
-	if (!list) {
-		return false;
-	}
 	RzUtilStrScanOptions first_opt = *opt;
 	first_opt.max_matches = 1;
-	// A string found further than a byte order mark cannot begin at the start
-	if (scan_strings_raw(buf, list, &first_opt, 0, size, type, RZ_MIN(size, RZ_UNICODE_MAX_BOM_SIZE + 1)) > 0) {
-		RzDetectedString *ds = rz_list_pop_head(list);
+	// A string found further than a leading byte order mark cannot begin at the start
+	RzDetectedString *ds = NULL;
+	if (scan_strings_raw(buf, NULL, &ds, &first_opt, 0, size, type, RZ_MIN(size, leading_bom_start_limit(buf, size))) > 0 && ds) {
 		if (ds->addr) {
 			rz_detected_string_free(ds);
 		} else {
 			*output = ds;
 		}
 	}
-	rz_list_free(list);
-	return *output;
+	return *output != NULL;
 }
 
 /**
