@@ -167,7 +167,7 @@ static RzCore *open_elf_in_core(const ut8 *elf, size_t elf_sz) {
 	if (!core) {
 		return NULL;
 	}
-	char *uri = rz_str_newf("malloc://%zu", elf_sz);
+	char *uri = rz_str_newf("malloc://%" PFMTSZu, elf_sz);
 	RzCoreFile *cf = uri ? rz_core_file_open(core, uri, RZ_PERM_RW, 0) : NULL;
 	RzIODesc *desc = cf ? rz_io_desc_get(core->io, cf->fd) : NULL;
 	if (!desc || rz_io_desc_write(desc, elf, (int)elf_sz) != (int)elf_sz ||
@@ -387,12 +387,47 @@ static bool test_nim_rebase_physical_and_flagspace(void) {
 	mu_end;
 }
 
+static bool test_nim_utf8_string_validation(void) {
+	// Layout inside .rodata:
+	// 0x00: valid UTF-8 v2 string "caf\xc3\xa9" (5 bytes) -> recovered
+	// 0x20: C1 control U+0085 ("\xc2\x85" + "ab", 4 bytes) -> rejected
+	// 0x40: UTF-8 surrogate U+D800 ("\xed\xa0\x80" + "a", 4 bytes) -> rejected
+	ut8 ro[0x60] = { 0 };
+	rz_write_le64(ro + 0x00, 0x4000000000000005ULL);
+	memcpy(ro + 0x08, "caf\xc3\xa9", 6);
+	rz_write_le64(ro + 0x20, 0x4000000000000004ULL);
+	memcpy(ro + 0x28, "\xc2\x85"
+			  "ab",
+		5);
+	rz_write_le64(ro + 0x40, 0x4000000000000004ULL);
+	memcpy(ro + 0x48, "\xed\xa0\x80"
+			  "a",
+		5);
+
+	size_t elf_sz = 0;
+	ut8 *elf = build_min_elf64(NULL, 0, ro, sizeof(ro), NULL, NULL, 0, &elf_sz);
+	mu_assert_notnull(elf, "build utf8 validation elf");
+	RzCore *core = open_elf_in_core(elf, elf_sz);
+	free(elf);
+	mu_assert_notnull(core, "open utf8 validation elf");
+
+	RzCoreNimInfo *info = rz_core_nim_parse(core);
+	mu_assert_notnull(info, "rz_core_nim_parse");
+	mu_assert_eq(rz_pvector_len(info->strings), 1, "only valid printable UTF-8 string recovered");
+	const RzCoreNimString *ns = rz_pvector_at(info->strings, 0);
+	mu_assert_streq(ns->value, "caf\xc3\xa9", "printable UTF-8 string preserved");
+	rz_core_nim_info_free(info);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_nim_chatserver_elf);
 	mu_run_test(test_nim_stripped_single_vs_double_marker);
 	mu_run_test(test_nim_v2_rtti_and_string_edges);
 	mu_run_test(test_nim_empty_buffer);
 	mu_run_test(test_nim_rebase_physical_and_flagspace);
+	mu_run_test(test_nim_utf8_string_validation);
 	return tests_passed != tests_run;
 }
 

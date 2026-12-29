@@ -67,8 +67,8 @@ static bool nim_is_valid_utf8_printable(const ut8 *bytes, size_t len) {
 			continue;
 		}
 		RzCodePoint cp = 0;
-		size_t consumed = rz_utf8_decode(bytes + i, len - i, &cp, false);
-		if (consumed == 0 || cp == 0) {
+		size_t consumed = rz_utf8_decode(bytes + i, len - i, &cp, true);
+		if (consumed == 0 || !rz_unicode_code_point_is_printable(cp)) {
 			return false;
 		}
 		has_printable = true;
