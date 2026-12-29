@@ -91,15 +91,13 @@ static RzILOpEffect *rvv_lift_mac(RzAnalysis *analysis, cs_insn *insn,
 
 static RzILOpEffect *rvv_lift_average(RzAnalysis *analysis, cs_insn *insn,
 	bool subtract, bool sign, RzILOpBitVector *scalar) {
-	/* Preserve the carry, borrow, or sign bit of the unrounded SEW+1 result. */
-	const ut32 intermediate_size = RVV_VLEN + 1;
-	RzILOpBitVector *a = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, rvv_first_operand(sign));
-	RzILOpBitVector *b = CAST(intermediate_size, sign ? IL_TRUE : IL_FALSE, rvv_second_operand(scalar, sign));
+	/* The carry, borrow or sign bit of the SEW+1 bit result is kept above the element. */
+	RzILOpBitVector *a = rvv_first_operand(sign);
+	RzILOpBitVector *b = rvv_second_operand(scalar, sign);
 	RvvILCallback callback = {
 		.pre_loop = rvv_seq(rvv_set_scalar(scalar, sign), SETL(RVV_VXRM, rvv_vxrm(analysis->bits))),
 		.pre_element = SETL(RVV_RAW_RESULT, subtract ? SUB(a, b) : ADD(a, b)),
-		.value = UNSIGNED(RVV_VLEN,
-			rvv_elements_round_shift(VARL(RVV_RAW_RESULT), UN(intermediate_size, 1), sign, intermediate_size, VARL(RVV_VXRM))),
+		.value = rvv_elements_round_shift(VARL(RVV_RAW_RESULT), rvv_elements_const(1), sign, VARL(RVV_VXRM)),
 	};
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
@@ -111,7 +109,7 @@ static RzILOpEffect *rvv_lift_scaling_shift(RzAnalysis *analysis, cs_insn *insn,
 		.pre_element = SEQ2(SETL(RVV_RAW_RESULT, rvv_first_operand(arithmetic)),
 			SETL(RVV_SHIFT_DISTANCE, rvv_elements_shift_amount(rvv_second_operand(scalar, false), rvv_elements_width(RVV_EEW)))),
 		.value = rvv_elements_round_shift(VARL(RVV_RAW_RESULT),
-			VARL(RVV_SHIFT_DISTANCE), arithmetic, RVV_VLEN, VARL(RVV_VXRM)),
+			VARL(RVV_SHIFT_DISTANCE), arithmetic, VARL(RVV_VXRM)),
 	};
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
@@ -124,13 +122,7 @@ static RzILOpEffect *rvv_lift_saturating_add_sub(RzAnalysis *analysis, cs_insn *
 		.pre_loop = rvv_set_scalar(scalar, sign),
 		.pre_element = SETL(RVV_RAW_RESULT, subtract ? SUB(a, b) : ADD(a, b)),
 	};
-	RzILOpBitVector *limit = sign ? rvv_elements_signed_limit(VARL(RVV_RAW_RESULT), rvv_elements_sign_bit(RVV_EEW))
-		: subtract            ? rvv_elements_const(0)
-				      : rvv_elements_mask(RVV_EEW);
-	RzILOpBool *overflow = sign
-		? rvv_elements_signed_overflow(VARL(RVV_RAW_RESULT), rvv_elements_mask(RVV_EEW), rvv_elements_sign_bit(RVV_EEW))
-		: rvv_elements_unsigned_overflow(VARL(RVV_RAW_RESULT), rvv_elements_mask(RVV_EEW));
-	rvv_saturate_result(&callback, analysis, VARL(RVV_RAW_RESULT), overflow, limit);
+	rvv_saturate_result(&callback, analysis, RVV_RAW_RESULT, RVV_EEW, sign, subtract);
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
 
@@ -138,16 +130,14 @@ static RzILOpEffect *rvv_lift_saturating_add_sub(RzAnalysis *analysis, cs_insn *
 static RzILOpEffect *rvv_lift_saturating_multiply(RzAnalysis *analysis, cs_insn *insn, RzILOpBitVector *scalar) {
 	RzILOpBitVector *product = MUL(rvv_first_operand(true), rvv_second_operand(scalar, true));
 	RzILOpBitVector *rounded = rvv_elements_round_shift(VARL(RVV_RAW_RESULT),
-		VARL(RVV_SHIFT_DISTANCE), true, RVV_VLEN, VARL(RVV_VXRM));
+		VARL(RVV_SHIFT_DISTANCE), true, VARL(RVV_VXRM));
 	RvvILCallback callback = {
 		.pre_loop = rvv_seq(rvv_set_scalar(scalar, true),
 			SEQ2(SETL(RVV_VXRM, rvv_vxrm(analysis->bits)),
 				SETL(RVV_SHIFT_DISTANCE, SUB(rvv_elements_width(RVV_EEW), rvv_elements_const(1))))),
 		.pre_element = SEQ2(SETL(RVV_RAW_RESULT, product), SETL(RVV_ROUNDED_RESULT, rounded)),
 	};
-	rvv_saturate_result(&callback, analysis, VARL(RVV_ROUNDED_RESULT),
-		rvv_elements_signed_overflow(VARL(RVV_ROUNDED_RESULT), rvv_elements_mask(RVV_EEW), rvv_elements_sign_bit(RVV_EEW)),
-		rvv_elements_signed_limit(VARL(RVV_ROUNDED_RESULT), rvv_elements_sign_bit(RVV_EEW)));
+	rvv_saturate_result(&callback, analysis, RVV_ROUNDED_RESULT, RVV_EEW, true, false);
 	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
 }
 

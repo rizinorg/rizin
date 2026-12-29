@@ -396,7 +396,7 @@ RzILOpEffect *rvv_set_element_width(const char *width_varname, RzILOpBitVector *
 	size_t i = rvv_element_width_index(width_varname);
 	return SEQ3(SETL(width_varname, width),
 		SETL(rvv_element_widths[i].lane_mask,
-			SHIFTR0(rz_il_all_ones(RVV_VLEN), SUB(rvv_elements_const(RVV_VLEN), rvv_elements_width(width_varname)))),
+			rz_il_low_bits(rvv_elements_width(width_varname), RVV_VLEN, RVV_VLEN)),
 		SETL(rvv_element_widths[i].sign_bit,
 			riscv_il_sign_bit(rvv_elements_width(width_varname), RVV_VLEN)));
 }

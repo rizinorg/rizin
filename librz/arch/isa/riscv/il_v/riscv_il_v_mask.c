@@ -4,6 +4,7 @@
 #include "riscv_il_v.h"
 #include "core/riscv_il_v_base.h"
 #include "core/riscv_il_v_core_loop.h"
+#include "core/riscv_il_v_element_processor.h"
 
 #include "analysis_private.h"
 #include "capstone.h"
@@ -25,43 +26,6 @@ static const char *const RVV_BIT_RANGE = "_rvv_bit_range";
 
 typedef RzILOpBitVector *(*RvvMaskLogicalOp)(RzILOpBitVector *vs2, RzILOpBitVector *vs1);
 
-static RzILOpBitVector *rvv_mask_and(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGAND(vs2, vs1);
-}
-
-static RzILOpBitVector *rvv_mask_nand(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGNOT(LOGAND(vs2, vs1));
-}
-
-static RzILOpBitVector *rvv_mask_andn(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGAND(vs2, LOGNOT(vs1));
-}
-
-static RzILOpBitVector *rvv_mask_xor(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGXOR(vs2, vs1);
-}
-
-static RzILOpBitVector *rvv_mask_or(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGOR(vs2, vs1);
-}
-
-static RzILOpBitVector *rvv_mask_nor(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGNOT(LOGOR(vs2, vs1));
-}
-
-static RzILOpBitVector *rvv_mask_orn(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGOR(vs2, LOGNOT(vs1));
-}
-
-static RzILOpBitVector *rvv_mask_xnor(RzILOpBitVector *vs2, RzILOpBitVector *vs1) {
-	return LOGNOT(LOGXOR(vs2, vs1));
-}
-
-/* rz_il_bit_range() over a mask register, for XLEN-wide element indices. */
-static RzILOpBitVector *rvv_bit_range(RzILOpBitVector *start, RzILOpBitVector *end) {
-	return rz_il_bit_range(UNSIGNED(RVV_VLEN, start), UNSIGNED(RVV_VLEN, end), RVV_VLEN);
-}
-
 /**
  * vm<op>.mm vd, vs2, vs1: vd.mask[i] = op(vs2.mask[i], vs1.mask[i]) for i in
  * [vstart, vl). Element i is bit i of a single register, so the whole
@@ -79,20 +43,20 @@ static RzILOpEffect *rvv_lift_mask_logical(RzAnalysis *analysis, cs_insn *insn, 
 	RzILOpEffect *write = SETG(vd,
 		rz_il_blend(VARG(vd), op(VARG(vs2), VARG(vs1)), VARL(RVV_BIT_RANGE)));
 	return BRANCH(rvv_vtype_valid(analysis->bits),
-		SEQ3(SETL(RVV_BIT_RANGE, rvv_bit_range(VARG("vstart"), VARG("vl"))),
+		SEQ3(SETL(RVV_BIT_RANGE, rz_il_bit_range(VARG("vstart"), VARG("vl"), analysis->bits, RVV_VLEN)),
 			write,
 			rvv_reset_vstart(analysis->bits)),
 		NOP());
 }
 
-DEFINE_RVV_LIFTER(vmand_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_and))
-DEFINE_RVV_LIFTER(vmnand_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_nand))
-DEFINE_RVV_LIFTER(vmandn_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_andn))
-DEFINE_RVV_LIFTER(vmxor_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_xor))
-DEFINE_RVV_LIFTER(vmor_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_or))
-DEFINE_RVV_LIFTER(vmnor_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_nor))
-DEFINE_RVV_LIFTER(vmorn_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_orn))
-DEFINE_RVV_LIFTER(vmxnor_mm, rvv_lift_mask_logical(analysis, insn, rvv_mask_xnor))
+DEFINE_RVV_LIFTER(vmand_mm, rvv_lift_mask_logical(analysis, insn, rz_il_op_new_log_and))
+DEFINE_RVV_LIFTER(vmnand_mm, rvv_lift_mask_logical(analysis, insn, rz_il_nand))
+DEFINE_RVV_LIFTER(vmandn_mm, rvv_lift_mask_logical(analysis, insn, rz_il_andn))
+DEFINE_RVV_LIFTER(vmxor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_op_new_log_xor))
+DEFINE_RVV_LIFTER(vmor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_op_new_log_or))
+DEFINE_RVV_LIFTER(vmnor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_nor))
+DEFINE_RVV_LIFTER(vmorn_mm, rvv_lift_mask_logical(analysis, insn, rz_il_orn))
+DEFINE_RVV_LIFTER(vmxnor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_xnor))
 
 /* ---------------------------- mask scans to a scalar ---------------------------- */
 
@@ -159,23 +123,10 @@ DEFINE_RVV_LIFTER(vfirst_m, rvv_lift_mask_scan(analysis, insn, rvv_find_first_se
 static const char *const RVV_ACTIVE = "_rvv_active";
 static const char *const RVV_FIRST = "_rvv_first";
 
-/* Each op maps _rvv_first (only the first active set bit of vs2, or 0 when
+/* Each op maps first (only the first active set bit of vs2, or 0 when
  * there is none) to the full result register; rvv_lift_mask_set_first keeps
  * only its active bits. */
-typedef RzILOpBitVector *(*RvvSetFirstOp)(void);
-
-/* Bits below the first set bit; all ones when there is none (0 - 1). */
-static RzILOpBitVector *rvv_set_before_first(void) {
-	return SUB(VARL(RVV_FIRST), UN(RVV_VLEN, 1));
-}
-
-static RzILOpBitVector *rvv_set_including_first(void) {
-	return LOGOR(SUB(VARL(RVV_FIRST), UN(RVV_VLEN, 1)), VARL(RVV_FIRST));
-}
-
-static RzILOpBitVector *rvv_set_only_first(void) {
-	return VARL(RVV_FIRST);
-}
+typedef RzILOpBitVector *(*RvvSetFirstOp)(RzILOpBitVector *first);
 
 /**
  * vmsbf.m / vmsif.m / vmsof.m vd, vs2[, v0.t]. The state the spec carries
@@ -195,12 +146,12 @@ static RzILOpEffect *rvv_lift_mask_set_first(RzAnalysis *analysis, cs_insn *insn
 		return NOP();
 	}
 	const char *dst = rvv_vreg_name(vd);
-	RzILOpBitVector *active = rvv_bit_range(UN(analysis->bits, 0), VARG("vl"));
+	RzILOpBitVector *active = rz_il_low_bits(VARG("vl"), analysis->bits, RVV_VLEN);
 	if (masked) {
 		active = LOGAND(active, VARG("v0"));
 	}
 	RzILOpEffect *write = SETG(dst,
-		rz_il_blend(VARG(dst), op(), VARL(RVV_ACTIVE)));
+		rz_il_blend(VARG(dst), op(VARL(RVV_FIRST)), VARL(RVV_ACTIVE)));
 	return BRANCH(rvv_mask_scan_legal(analysis->bits),
 		SEQ4(SETL(RVV_ACTIVE, active),
 			SETL(RVV_FIRST, LOGAND(VARG(rvv_vreg_name(vs2)), VARL(RVV_ACTIVE))),
@@ -209,6 +160,6 @@ static RzILOpEffect *rvv_lift_mask_set_first(RzAnalysis *analysis, cs_insn *insn
 		NOP());
 }
 
-DEFINE_RVV_LIFTER(vmsbf_m, rvv_lift_mask_set_first(analysis, insn, rvv_set_before_first))
-DEFINE_RVV_LIFTER(vmsif_m, rvv_lift_mask_set_first(analysis, insn, rvv_set_including_first))
-DEFINE_RVV_LIFTER(vmsof_m, rvv_lift_mask_set_first(analysis, insn, rvv_set_only_first))
+DEFINE_RVV_LIFTER(vmsbf_m, rvv_lift_mask_set_first(analysis, insn, rvv_elements_msbf))
+DEFINE_RVV_LIFTER(vmsif_m, rvv_lift_mask_set_first(analysis, insn, rvv_elements_msif))
+DEFINE_RVV_LIFTER(vmsof_m, rvv_lift_mask_set_first(analysis, insn, rvv_elements_msof))

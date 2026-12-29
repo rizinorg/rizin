@@ -864,10 +864,17 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fpown_dyn_rmode(RZ_NONNULL RzILOpBitVect
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcompound_dyn_rmode(RZ_NONNULL RzILOpBitVector *rmode, RZ_NONNULL RzILOpFloat *x, RZ_NONNULL RzILOpBitVector *n);
 
 RZ_API RZ_OWN RzILOpBitVector *rz_il_all_ones(ut32 bits);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_low_bits(RZ_OWN RzILOpBitVector *count, ut32 count_bits, ut32 bits);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_extract(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *length, ut32 bits);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_deposit(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *length, RZ_OWN RzILOpBitVector *fieldval, ut32 bits);
-RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *end, ut32 bits);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *end, ut32 end_bits, ut32 bits);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_blend(RZ_OWN RzILOpBitVector *old_value, RZ_OWN RzILOpBitVector *new_value, RZ_OWN RzILOpBitVector *mask);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_shift_right(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *distance, bool arithmetic);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_nand(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_nor(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_xnor(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_andn(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_orn(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_extract32(RZ_BORROW RzILOpBitVector *value, RZ_BORROW RzILOpBitVector *start, RZ_BORROW RzILOpBitVector *length);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_extract64(RZ_BORROW RzILOpBitVector *value, RZ_BORROW RzILOpBitVector *start, RZ_BORROW RzILOpBitVector *length);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_sextract32(RZ_BORROW RzILOpBitVector *value, RZ_BORROW RzILOpBitVector *start, RZ_BORROW RzILOpBitVector *length);

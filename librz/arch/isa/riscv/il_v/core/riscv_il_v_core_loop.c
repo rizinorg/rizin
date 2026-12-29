@@ -519,7 +519,7 @@ static RzILOpEffect *rvv_select_sources_for_eew_group(RzAnalysis *analysis,
  * element within the physical register whose elements end at phyreg_end_elem. */
 static RzILOpBitVector *rvv_element_bit_offset(const char *element, const char *elements_per_phyreg,
 	const char *phyreg_end_elem, const char *eew) {
-	return MUL(UNSIGNED(RVV_VLEN, SUB(ADD(VARL(element), VARL(elements_per_phyreg)), VARL(phyreg_end_elem))),
+	return rvv_elements_index_to_bit(SUB(ADD(VARL(element), VARL(elements_per_phyreg)), VARL(phyreg_end_elem)),
 		rvv_elements_width(eew));
 }
 
@@ -718,15 +718,14 @@ static RzILOpEffect *rvv_advance_bit_offset_one_element(const char *bit_offset, 
 static RzILOpEffect *rvv_advance_bit_offset_effect_elements(const char *bit_offset, const char *eew) {
 	return SETL(bit_offset,
 		ADD(VARL(bit_offset),
-			MUL(UNSIGNED(RVV_VLEN, VARL(RVV_EFFECT_ELEM_COUNT)), rvv_elements_width(eew))));
+			rvv_elements_index_to_bit(VARL(RVV_EFFECT_ELEM_COUNT), rvv_elements_width(eew))));
 }
 
 /* Bit _rvv_elem_index of the mask register named mask_register, as a
  * VLEN-wide 0/1. A mask register holds VLEN >= VLMAX bits, so it is read
  * straight from the global, never paged. */
 RzILOpBitVector *rvv_mask_bit(const char *mask_register) {
-	return LOGAND(SHIFTR0(VARG(mask_register), VARL(RVV_ELEM_INDEX)),
-		rvv_elements_const(1));
+	return rvv_elements_extract(VARG(mask_register), VARL(RVV_ELEM_INDEX), rvv_elements_const(1));
 }
 
 static RzILOpEffect *rvv_mask_one_element_effect(bool masked, RzILOpEffect *lanewise_effect) {
@@ -1009,12 +1008,30 @@ RzILOpBitVector *rvv_elements_extend(RzILOpBitVector *value, bool sign, const ch
 	return sign ? rvv_elements_sign_extend(value, rvv_elements_sign_bit(width_varname)) : value;
 }
 
-/* Finish the callback of a saturating operation: write limit if overflow is true
- * and result otherwise, and set vxsat accordingly. All three are evaluated after
- * pre_element, so they may read the locals that it sets. */
-void rvv_saturate_result(RvvILCallback *callback, RzAnalysis *analysis, RzILOpBitVector *result,
-	RzILOpBool *overflow, RzILOpBitVector *limit) {
+/* Element 0 of register vreg, sign-extended if sign is set and zero-extended otherwise. */
+RzILOpBitVector *rvv_element0(int vreg, bool sign, const char *width_varname) {
+	return rvv_elements_extend(LOGAND(VARG(rvv_vreg_name(vreg)), rvv_elements_mask(width_varname)), sign, width_varname);
+}
+
+/* Write value to element 0 of register vreg and leave its other elements as they are. */
+RzILOpEffect *rvv_set_element0(int vreg, RzILOpBitVector *value, const char *width_varname) {
+	const char *name = rvv_vreg_name(vreg);
+	return SETG(name, rz_il_blend(VARG(name), value, rvv_elements_mask(width_varname)));
+}
+
+/* Finish the callback of a saturating operation whose pre_element leaves the exact
+ * result in the local called result: write that, or the limit it exceeds if it does
+ * not fit an element, and set vxsat accordingly. An unsigned difference only
+ * exceeds the lower limit, other unsigned results only the upper one. */
+void rvv_saturate_result(RvvILCallback *callback, RzAnalysis *analysis, const char *result,
+	const char *width_varname, bool sign, bool difference) {
+	RzILOpBool *overflow = sign
+		? rvv_elements_signed_overflow(VARL(result), rvv_elements_mask(width_varname), rvv_elements_sign_bit(width_varname))
+		: rvv_elements_unsigned_overflow(VARL(result), rvv_elements_mask(width_varname));
+	RzILOpBitVector *limit = sign ? rvv_elements_signed_limit(VARL(result), rvv_elements_sign_bit(width_varname))
+		: difference          ? rvv_elements_const(0)
+				      : rvv_elements_mask(width_varname);
 	callback->pre_element = rvv_seq(callback->pre_element, SETL(RVV_SATURATED, overflow));
-	callback->value = ITE(VARL(RVV_SATURATED), limit, result);
+	callback->value = ITE(VARL(RVV_SATURATED), limit, VARL(result));
 	callback->effect = rvv_set_vxsat_if(analysis->bits, VARL(RVV_SATURATED));
 }

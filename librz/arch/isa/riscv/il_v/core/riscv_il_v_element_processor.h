@@ -11,6 +11,7 @@ RzILOpBitVector *rvv_elements_shift_amount(RzILOpBitVector *distance, RzILOpBitV
 RzILOpBitVector *rvv_elements_extract(RzILOpBitVector *source, RzILOpBitVector *offset, RzILOpBitVector *lane_mask);
 RzILOpBitVector *rvv_elements_deposit(RzILOpBitVector *destination, RzILOpBitVector *value,
 	RzILOpBitVector *offset, RzILOpBitVector *lane_mask);
+RzILOpBitVector *rvv_elements_index_to_bit(RzILOpBitVector *index, RzILOpBitVector *width);
 
 /* An integer ALU operation: two elements of one width to one of the same width, with
  * no other input or effect. Equal-width instructions and reductions share these.
@@ -61,6 +62,9 @@ RzILOpBool *rvv_elements_msle(RzILOpBitVector *a, RzILOpBitVector *b);
 RzILOpBool *rvv_elements_msgt(RzILOpBitVector *a, RzILOpBitVector *b);
 RzILOpBool *rvv_elements_madc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *carry, RzILOpBitVector *width);
 RzILOpBool *rvv_elements_msbc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *borrow, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_msbf(RzILOpBitVector *first);
+RzILOpBitVector *rvv_elements_msif(RzILOpBitVector *first);
+RzILOpBitVector *rvv_elements_msof(RzILOpBitVector *first);
 
 RzILOpBitVector *rvv_elements_macc(RzILOpBitVector *source1, RzILOpBitVector *source2,
 	RzILOpBitVector *old_destination);
@@ -72,7 +76,7 @@ RzILOpBitVector *rvv_elements_nmsub(RzILOpBitVector *source1, RzILOpBitVector *s
 	RzILOpBitVector *old_destination);
 
 RzILOpBitVector *rvv_elements_round_shift(RzILOpBitVector *value, RzILOpBitVector *distance,
-	bool sign, ut32 bit_size, RzILOpBitVector *vxrm);
+	bool sign, RzILOpBitVector *vxrm);
 RzILOpBool *rvv_elements_unsigned_overflow(RzILOpBitVector *result, RzILOpBitVector *lane_mask);
 RzILOpBool *rvv_elements_signed_overflow(RzILOpBitVector *result, RzILOpBitVector *lane_mask, RzILOpBitVector *sign_bit);
 RzILOpBitVector *rvv_elements_signed_limit(RzILOpBitVector *result, RzILOpBitVector *sign_bit);

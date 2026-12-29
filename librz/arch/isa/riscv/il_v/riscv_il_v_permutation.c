@@ -106,11 +106,6 @@ static RzILOpBitVector *rvv_join_group(int base, unsigned regs) {
 	return APPEND(rvv_join_group(base + regs / 2, regs / 2), rvv_join_group(base, regs / 2));
 }
 
-/* The low count bits set; count is owned and may have any width. */
-static RzILOpBitVector *rvv_low_bits(ut32 bits, RzILOpBitVector *count, ut32 xlen) {
-	return SHIFTR0(rz_il_all_ones(bits), SUB(UN(xlen, bits), count));
-}
-
 static RzILOpBitVector *rvv_slide_bits(RzILOpBitVector *elements) {
 	return MUL(elements, VARL(RVV_SLIDE_SEW));
 }
@@ -147,7 +142,7 @@ static RzILOpEffect *rvv_spread_active_bits(ut32 bits, ut32 xlen) {
 	return SEQ5(
 		SETL(RVV_SPREAD_RUN, DIV(UN(xlen, bits), VARL(RVV_SLIDE_SEW))),
 		SETL(RVV_SPREAD_STRIDE, UN(xlen, bits)),
-		SETL(RVV_SPREAD_MASK, rvv_low_bits(bits, VARL(RVV_SPREAD_RUN), xlen)),
+		SETL(RVV_SPREAD_MASK, rz_il_low_bits(VARL(RVV_SPREAD_RUN), xlen, bits)),
 		REPEAT(UGT(VARL(RVV_SPREAD_RUN), UN(xlen, 1)), step),
 		SETL(RVV_SLIDE_ACTIVE,
 			SUB(SHIFTL0(VARL(RVV_SLIDE_ACTIVE), VARL(RVV_SLIDE_SEW)), VARL(RVV_SLIDE_ACTIVE))));
@@ -158,11 +153,9 @@ static RzILOpEffect *rvv_spread_active_bits(ut32 bits, ut32 xlen) {
 static RzILOpEffect *rvv_set_slide_active(ut32 bits, bool masked, ut32 xlen) {
 	if (!masked) {
 		return SETL(RVV_SLIDE_ACTIVE,
-			rz_il_bit_range(UNSIGNED(bits, rvv_slide_bits(VARL(RVV_SLIDE_START))),
-				UNSIGNED(bits, VARL(RVV_SLIDE_END_BIT)), bits));
+			rz_il_bit_range(rvv_slide_bits(VARL(RVV_SLIDE_START)), VARL(RVV_SLIDE_END_BIT), xlen, bits));
 	}
-	RzILOpBitVector *body = rz_il_bit_range(UNSIGNED(RVV_VLEN, VARL(RVV_SLIDE_START)),
-		UNSIGNED(RVV_VLEN, VARG("vl")), RVV_VLEN);
+	RzILOpBitVector *body = rz_il_bit_range(VARL(RVV_SLIDE_START), VARG("vl"), xlen, RVV_VLEN);
 	return SEQ2(SETL(RVV_SLIDE_ACTIVE, UNSIGNED(bits, LOGAND(VARG("v0"), body))),
 		rvv_spread_active_bits(bits, xlen));
 }
@@ -172,7 +165,7 @@ static RzILOpEffect *rvv_set_slide_active(ut32 bits, bool masked, ut32 xlen) {
 static RzILOpEffect *rvv_write_slide_destination(int vd, unsigned regs, ut32 xlen) {
 	RzILOpEffect *result = SEQ2(
 		SETL(RVV_SLIDE_DST, rvv_join_group(vd, regs)),
-		SETL(RVV_SLIDE_DST, LOGXOR(VARL(RVV_SLIDE_DST), LOGAND(LOGXOR(VARL(RVV_SLIDE_DST), VARL(RVV_SLIDE_MOVED)), VARL(RVV_SLIDE_ACTIVE)))));
+		SETL(RVV_SLIDE_DST, rz_il_blend(VARL(RVV_SLIDE_DST), VARL(RVV_SLIDE_MOVED), VARL(RVV_SLIDE_ACTIVE))));
 	for (unsigned i = 0; i < regs; i++) {
 		RzILOpEffect *write = SETG(rvv_vreg_name(vd + i),
 			UNSIGNED(RVV_VLEN, SHIFTR0(VARL(RVV_SLIDE_DST), UN(32, i * RVV_VLEN))));
@@ -220,10 +213,10 @@ static RzILOpEffect *rvv_lift_slide(RzAnalysis *analysis, cs_insn *insn, bool up
 	if (slide1) {
 		RzILOpBitVector *scalar = UNSIGNED(bits,
 			LOGAND(SIGNED(64, riscv_il_get_reg(xlen, ri->operands[2].reg)),
-				rvv_low_bits(64, VARL(RVV_SLIDE_SEW), xlen)));
+				rz_il_low_bits(VARL(RVV_SLIDE_SEW), xlen, 64)));
 		if (!up) {
 			/* clear what would slide into vd[vl - 1] and put the scalar there */
-			moved = LOGAND(moved, rvv_low_bits(bits, VARL(RVV_SLIDE_END_BIT), xlen));
+			moved = LOGAND(moved, rz_il_low_bits(VARL(RVV_SLIDE_END_BIT), xlen, bits));
 			scalar = SHIFTL0(scalar, SUB(VARL(RVV_SLIDE_END_BIT), VARL(RVV_SLIDE_SEW)));
 		}
 		moved = up ? SHIFTL0(moved, VARL(RVV_SLIDE_SEW)) : SHIFTR0(moved, VARL(RVV_SLIDE_SEW));
@@ -240,7 +233,7 @@ static RzILOpEffect *rvv_lift_slide(RzAnalysis *analysis, cs_insn *insn, bool up
 			RzILOpBitVector *clamped = ITE(ULT(VARL(RVV_SLIDE_OFFSET), VARL(RVV_PERMUTATION_VLMAX)),
 				VARL(RVV_SLIDE_OFFSET), VARL(RVV_PERMUTATION_VLMAX));
 			prepare = SEQ2(rvv_set_vlmax(analysis), prepare);
-			moved = LOGAND(moved, rvv_low_bits(bits, rvv_slide_bits(VARL(RVV_PERMUTATION_VLMAX)), xlen));
+			moved = LOGAND(moved, rz_il_low_bits(rvv_slide_bits(VARL(RVV_PERMUTATION_VLMAX)), xlen, bits));
 			moved = SHIFTR0(moved, rvv_slide_bits(clamped));
 		}
 	}

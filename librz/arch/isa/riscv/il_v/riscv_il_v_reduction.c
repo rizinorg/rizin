@@ -14,10 +14,8 @@
 /* Width of the accumulator and of vs1[0]/vd[0]: SEW, or 2*SEW when widening. */
 static const char *const RVV_REDUCTION_EEW = "_rvv_reduction_eew";
 /* The running result. Only its low _rvv_reduction_eew bits are meaningful:
- * the sums carry out above them, which the final deposit discards. */
+ * the sums carry out above them, which the final write discards. */
 static const char *const RVV_REDUCTION_ACCUMULATOR = "_rvv_reduction_accumulator";
-/* The pre-write value of vd, for the deposit of element 0. */
-static const char *const RVV_REDUCTION_DST = "_rvv_reduction_dst";
 
 /* vd, vs2, vs1[, v0.t]:
  *   vd[0] = op(... op(op(vs1[0], vs2[a0]), vs2[a1]) ..., vs2[ak])
@@ -56,20 +54,14 @@ static RzILOpEffect *rvv_lift_reduction(RzAnalysis *analysis, cs_insn *insn,
 	}
 
 	RzILOpBitVector *element = rvv_elements_extend(rvv_binary_operand(RVV_SRC1_PHYREG), sign, RVV_EEW);
-	RzILOpBitVector *initial = rvv_elements_extend(
-		LOGAND(VARG(rvv_vreg_name(vs1)), rvv_elements_mask(RVV_REDUCTION_EEW)), sign, RVV_REDUCTION_EEW);
 	RvvILCallback callback = {
 		.pre_loop = SEQ2(
 			rvv_set_element_width(RVV_REDUCTION_EEW, rvv_eew_for_shift(analysis->bits, accumulator_shift)),
-			SETL(RVV_REDUCTION_ACCUMULATOR, initial)),
+			SETL(RVV_REDUCTION_ACCUMULATOR, rvv_element0(vs1, sign, RVV_REDUCTION_EEW))),
 		.effect = SETL(RVV_REDUCTION_ACCUMULATOR,
 			op->build(VARL(RVV_REDUCTION_ACCUMULATOR), element)),
 	};
-	RzILOpEffect *write_element0 = SEQ2(
-		SETL(RVV_REDUCTION_DST, VARG(rvv_vreg_name(vd))),
-		SETG(rvv_vreg_name(vd),
-			rvv_elements_deposit(VARL(RVV_REDUCTION_DST), VARL(RVV_REDUCTION_ACCUMULATOR),
-				UN(RVV_VLEN, 0), rvv_elements_mask(RVV_REDUCTION_EEW))));
+	RzILOpEffect *write_element0 = rvv_set_element0(vd, VARL(RVV_REDUCTION_ACCUMULATOR), RVV_REDUCTION_EEW);
 	RzILOpEffect *body = SEQ2(
 		foreach_vec_element_lanewise(analysis, &layout, lmul_range, RVV_LANEWISE_EFFECT_ONE_ELEMENT, &callback),
 		BRANCH(NON_ZERO(VARG("vl")), write_element0, NOP()));

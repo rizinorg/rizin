@@ -26,8 +26,12 @@ RzILOpBitVector *rvv_elements_extract(RzILOpBitVector *source, RzILOpBitVector *
  * whose bits outside lane_mask are ignored. All trees are owned. */
 RzILOpBitVector *rvv_elements_deposit(RzILOpBitVector *destination, RzILOpBitVector *value,
 	RzILOpBitVector *offset, RzILOpBitVector *lane_mask) {
-	RzILOpBitVector *changed = LOGXOR(DUP(destination), SHIFTL0(value, offset));
-	return LOGXOR(destination, LOGAND(changed, SHIFTL0(lane_mask, DUP(offset))));
+	return rz_il_blend(destination, SHIFTL0(value, offset), SHIFTL0(lane_mask, DUP(offset)));
+}
+
+/* The bit offset of element index, which may have any width. */
+RzILOpBitVector *rvv_elements_index_to_bit(RzILOpBitVector *index, RzILOpBitVector *width) {
+	return MUL(UNSIGNED(RVV_VLEN, index), width);
 }
 
 /* --------------------------- two-operand operations --------------------------- */
@@ -187,29 +191,28 @@ RzILOpBitVector *rvv_elements_nmsub(RzILOpBitVector *source1, RzILOpBitVector *s
  * vxrm is the 2-bit rounding mode: 0 RNU, 1 RNE, 2 RDN, 3 ROD.
  * Every discarded-bit test is a shift, and shifting by >= the width yields 0,
  * so distance == 0 needs no special case: all of the tests read as zero.
- * Callers guarantee distance < bit_size, and pass reads of locals or
+ * Callers guarantee distance < RVV_VLEN, and pass reads of locals or
  * constants for value, distance and vxrm, because all three are duplicated.
  */
 static RzILOpBitVector *rvv_elements_round_increment(RzILOpBitVector *value,
-	RzILOpBitVector *distance, ut32 bit_size, RzILOpBitVector *vxrm) {
+	RzILOpBitVector *distance, RzILOpBitVector *vxrm) {
 	/* v[d] and v[d-1] */
 	RzILOpBool *kept_lsb = LSB(SHIFTR0(DUP(value), DUP(distance)));
-	RzILOpBool *round_bit = LSB(SHIFTR0(DUP(value), SUB(DUP(distance), UN(bit_size, 1))));
+	RzILOpBool *round_bit = LSB(SHIFTR0(DUP(value), SUB(DUP(distance), rvv_elements_const(1))));
 	/* v[d-2:0] != 0 and v[d-1:0] != 0: shift the kept bits out of the top */
-	RzILOpBool *sticky = NON_ZERO(SHIFTL0(DUP(value), SUB(UN(bit_size, bit_size + 1), DUP(distance))));
-	RzILOpBool *inexact = NON_ZERO(SHIFTL0(value, SUB(UN(bit_size, bit_size), distance)));
+	RzILOpBool *sticky = NON_ZERO(SHIFTL0(DUP(value), SUB(rvv_elements_const(RVV_VLEN + 1), DUP(distance))));
+	RzILOpBool *inexact = NON_ZERO(SHIFTL0(value, SUB(rvv_elements_const(RVV_VLEN), distance)));
 	RzILOpBool *round_up = ITE(EQ(DUP(vxrm), UN(2, 0)), round_bit,
 		ITE(EQ(DUP(vxrm), UN(2, 1)), AND(DUP(round_bit), OR(sticky, DUP(kept_lsb))),
 			ITE(EQ(vxrm, UN(2, 3)), AND(INV(kept_lsb), inexact), IL_FALSE)));
-	return BOOL_TO_BV(round_up, bit_size);
+	return BOOL_TO_BV(round_up, RVV_VLEN);
 }
 
 /* value >> distance, rounded as vxrm says. See rvv_elements_round_increment(). */
 RzILOpBitVector *rvv_elements_round_shift(RzILOpBitVector *value,
-	RzILOpBitVector *distance, bool sign, ut32 bit_size, RzILOpBitVector *vxrm) {
-	RzILOpBitVector *increment = rvv_elements_round_increment(DUP(value), DUP(distance), bit_size, vxrm);
-	RzILOpBitVector *shifted = sign ? SHIFTRA(value, distance) : SHIFTR0(value, distance);
-	return ADD(shifted, increment);
+	RzILOpBitVector *distance, bool sign, RzILOpBitVector *vxrm) {
+	RzILOpBitVector *increment = rvv_elements_round_increment(DUP(value), DUP(distance), vxrm);
+	return ADD(rz_il_shift_right(value, distance, sign), increment);
 }
 
 /* Whether the exact unsigned result does not fit an element, where a negative
@@ -272,19 +275,29 @@ RzILOpBool *rvv_elements_msgt(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return SGT(a, b);
 }
 
-/* Bit width of value: the carry or borrow out of a width-bit operation
- * computed in the wide container on zero-extended operands. */
-static RzILOpBool *rvv_elements_bit_above_width(RzILOpBitVector *value, RzILOpBitVector *width) {
-	return NON_ZERO(LOGAND(SHIFTR0(value, width), rvv_elements_const(1)));
-}
-
-/* Carry out of a + b + carry, where carry is 0/1. */
+/* Carry out of a + b + carry, where carry is 0/1: bit width of the sum of zero-extended
+ * operands. */
 RzILOpBool *rvv_elements_madc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *carry, RzILOpBitVector *width) {
-	return rvv_elements_bit_above_width(ADD(ADD(a, b), carry), width);
+	return NON_ZERO(rvv_elements_extract(rvv_elements_adc(a, b, carry), width, rvv_elements_const(1)));
 }
 
 /* Borrow out of a - b - borrow, where borrow is 0/1: the difference is negative
  * exactly when bit width (and every bit above it) is set. */
 RzILOpBool *rvv_elements_msbc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *borrow, RzILOpBitVector *width) {
-	return rvv_elements_bit_above_width(SUB(SUB(a, b), borrow), width);
+	return NON_ZERO(rvv_elements_extract(rvv_elements_sbc(a, b, borrow), width, rvv_elements_const(1)));
+}
+
+/* vmsbf, vmsif and vmsof: the bits before, up to and including, and only at the first
+ * set bit of a mask. first is that bit in place, or 0 if there is none, which gives
+ * all ones, all ones and 0. */
+RzILOpBitVector *rvv_elements_msbf(RzILOpBitVector *first) {
+	return SUB(first, rvv_elements_const(1));
+}
+
+RzILOpBitVector *rvv_elements_msif(RzILOpBitVector *first) {
+	return LOGOR(rvv_elements_msbf(DUP(first)), first);
+}
+
+RzILOpBitVector *rvv_elements_msof(RzILOpBitVector *first) {
+	return first;
 }

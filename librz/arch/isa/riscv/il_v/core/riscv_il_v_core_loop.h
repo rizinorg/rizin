@@ -80,7 +80,9 @@ RzILOpBitVector *rvv_binary_operand(const char *source);
 RzILOpBitVector *rvv_effect_end_bit_offset(void);
 RzILOpBitVector *rvv_mask_bit(const char *mask_register);
 RzILOpBitVector *rvv_elements_extend(RzILOpBitVector *value, bool sign, const char *width_varname);
-void rvv_saturate_result(RvvILCallback *callback, RzAnalysis *analysis, RzILOpBitVector *result,
-	RzILOpBool *overflow, RzILOpBitVector *limit);
+RzILOpBitVector *rvv_element0(int vreg, bool sign, const char *width_varname);
+RzILOpEffect *rvv_set_element0(int vreg, RzILOpBitVector *value, const char *width_varname);
+void rvv_saturate_result(RvvILCallback *callback, RzAnalysis *analysis, const char *result,
+	const char *width_varname, bool sign, bool difference);
 
 #endif // RISCV_IL_V_CORE_LOOP_H

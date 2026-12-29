@@ -24,6 +24,21 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_all_ones(ut32 bits) {
 }
 
 /**
+ * \brief Builds a mask with the low \p count bits set.
+ *
+ * Performed operation: (~0 >> (bits - count));
+ *
+ * \param count Number of bits to set, at most \p bits. It must be a bitvector of size \p count_bits.
+ * \param count_bits Width of \p count.
+ * \param bits Width of the result.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_low_bits(RZ_OWN RzILOpBitVector *count, ut32 count_bits, ut32 bits) {
+	rz_return_val_if_fail(count && count_bits && bits, NULL);
+	RzILOpPure *unused_bits = rz_il_op_new_sub(rz_il_op_new_bitv_from_ut64(count_bits, bits), count);
+	return rz_il_op_new_shiftr(rz_il_op_new_b0(), rz_il_all_ones(bits), unused_bits);
+}
+
+/**
  * \brief Extracts \p length bits from \p start of \p value.
  *
  * Performed operation: ((value >> start) & (~0 >> (bits - length)));
@@ -38,9 +53,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_all_ones(ut32 bits) {
 RZ_API RZ_OWN RzILOpBitVector *rz_il_extract(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *length, ut32 bits) {
 	rz_return_val_if_fail(value && start && length && bits, NULL);
 	RzILOpPure *shifted = rz_il_op_new_shiftr(rz_il_op_new_b0(), value, start);
-	RzILOpPure *unused_bits = rz_il_op_new_sub(rz_il_op_new_bitv_from_st64(32, bits), length);
-	RzILOpPure *field_mask = rz_il_op_new_shiftr(rz_il_op_new_b0(), rz_il_all_ones(bits), unused_bits);
-	return rz_il_op_new_log_and(shifted, field_mask);
+	return rz_il_op_new_log_and(shifted, rz_il_low_bits(length, 32, bits));
 }
 
 /**
@@ -58,9 +71,7 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_extract(RZ_OWN RzILOpBitVector *value, RZ_O
  */
 RZ_API RZ_OWN RzILOpBitVector *rz_il_deposit(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *length, RZ_OWN RzILOpBitVector *fieldval, ut32 bits) {
 	rz_return_val_if_fail(value && start && length && fieldval && bits, NULL);
-	RzILOpPure *unused_bits = rz_il_op_new_sub(rz_il_op_new_bitv_from_st64(32, bits), length);
-	RzILOpPure *low_mask = rz_il_op_new_shiftr(rz_il_op_new_b0(), rz_il_all_ones(bits), unused_bits);
-	RzILOpPure *field_mask = rz_il_op_new_shiftl(rz_il_op_new_b0(), low_mask, start);
+	RzILOpPure *field_mask = rz_il_op_new_shiftl(rz_il_op_new_b0(), rz_il_low_bits(length, 32, bits), start);
 	RzILOpPure *kept = rz_il_op_new_log_and(value, rz_il_op_new_log_not(field_mask));
 	RzILOpPure *placed = rz_il_op_new_shiftl(rz_il_op_new_b0(), fieldval, rz_il_op_pure_dup(start));
 	RzILOpPure *inserted = rz_il_op_new_log_and(placed, rz_il_op_pure_dup(field_mask));
@@ -74,16 +85,16 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_deposit(RZ_OWN RzILOpBitVector *value, RZ_O
  *
  * The mask is empty if \p start >= \p end.
  *
- * \param start The index of the first set bit. It must be a bitvector of size \p bits.
- * \param end The index just past the last set bit, at most \p bits. It must be a bitvector of size \p bits.
- * \param bits Width of \p start, \p end and the result.
+ * \param start The index of the first set bit. Passed bitvector can be of any width.
+ * \param end The index just past the last set bit, at most \p bits. It must be a bitvector of size \p end_bits.
+ * \param end_bits Width of \p end.
+ * \param bits Width of the result.
  *
  * \return A \p bits wide bitvector with exactly the bits in [start, end) set.
  */
-RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *end, ut32 bits) {
-	rz_return_val_if_fail(start && end && bits, NULL);
-	RzILOpPure *unused_bits = rz_il_op_new_sub(rz_il_op_new_bitv_from_ut64(bits, bits), end);
-	RzILOpPure *below_end = rz_il_op_new_shiftr(rz_il_op_new_b0(), rz_il_all_ones(bits), unused_bits);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *end, ut32 end_bits, ut32 bits) {
+	rz_return_val_if_fail(start && end && end_bits && bits, NULL);
+	RzILOpPure *below_end = rz_il_low_bits(end, end_bits, bits);
 	RzILOpPure *from_start = rz_il_op_new_shiftl(rz_il_op_new_b0(), rz_il_all_ones(bits), start);
 	return rz_il_op_new_log_and(below_end, from_start);
 }
@@ -91,9 +102,9 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ
 /**
  * \brief Replaces the bits of \p old_value selected by \p mask with those of \p new_value.
  *
- * Performed operation: ((old_value & ~mask) | (new_value & mask));
+ * Performed operation: (old_value ^ ((old_value ^ new_value) & mask));
  *
- * \p mask appears twice in the result, so a large expression is better held in a variable.
+ * \p old_value appears twice in the result, so a large expression is better held in a variable.
  * All arguments must be bitvectors of the same size.
  *
  * \param old_value Provides the bits where \p mask is 0.
@@ -104,9 +115,51 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ
  */
 RZ_API RZ_OWN RzILOpBitVector *rz_il_blend(RZ_OWN RzILOpBitVector *old_value, RZ_OWN RzILOpBitVector *new_value, RZ_OWN RzILOpBitVector *mask) {
 	rz_return_val_if_fail(old_value && new_value && mask, NULL);
-	RzILOpPure *kept = rz_il_op_new_log_and(old_value, rz_il_op_new_log_not(mask));
-	RzILOpPure *replaced = rz_il_op_new_log_and(new_value, rz_il_op_pure_dup(mask));
-	return rz_il_op_new_log_or(kept, replaced);
+	RzILOpPure *changed = rz_il_op_new_log_xor(rz_il_op_pure_dup(old_value), new_value);
+	return rz_il_op_new_log_xor(old_value, rz_il_op_new_log_and(changed, mask));
+}
+
+/**
+ * \brief Shifts \p value right by \p distance, filling with its sign bit if \p arithmetic is set and with zeros otherwise.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_shift_right(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *distance, bool arithmetic) {
+	rz_return_val_if_fail(value && distance, NULL);
+	return arithmetic ? rz_il_op_new_shiftr_arith(value, distance) : rz_il_op_new_shiftr(rz_il_op_new_b0(), value, distance);
+}
+
+/**
+ * \brief Bitwise ~(\p x & \p y).
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_nand(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y) {
+	return rz_il_op_new_log_not(rz_il_op_new_log_and(x, y));
+}
+
+/**
+ * \brief Bitwise ~(\p x | \p y).
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_nor(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y) {
+	return rz_il_op_new_log_not(rz_il_op_new_log_or(x, y));
+}
+
+/**
+ * \brief Bitwise ~(\p x ^ \p y).
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_xnor(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y) {
+	return rz_il_op_new_log_not(rz_il_op_new_log_xor(x, y));
+}
+
+/**
+ * \brief Bitwise \p x & ~\p y.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_andn(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y) {
+	return rz_il_op_new_log_and(x, rz_il_op_new_log_not(y));
+}
+
+/**
+ * \brief Bitwise \p x | ~\p y.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_orn(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y) {
+	return rz_il_op_new_log_or(x, rz_il_op_new_log_not(y));
 }
 
 /**
