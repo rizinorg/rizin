@@ -328,6 +328,116 @@ static bool test_xchacha20_errors(void) {
 	mu_assert_true(rz_crypto_update(cry, block, sizeof(block)), "last block at UT32_MAX succeeds");
 	mu_assert_false(rz_crypto_update(cry, block, 1), "counter wrap past UT32_MAX fails");
 	mu_assert_false(rz_xchacha20_crypt(key, iv_max_ctr + sizeof(ut32), UT32_MAX, over_out, over_out, sizeof(over_out)), "one-shot counter wrap fails");
+
+	/* Multi-block counter boundary at UT32_MAX - 1: atomic rejection, exact drain, and aligned exhaustion */
+	ut8 iv_near_max[RZ_XCHACHA20_IV_COUNTER_SIZE];
+	memcpy(iv_near_max, iv_max_ctr, sizeof(iv_near_max));
+	iv_near_max[0] = 0xfe;
+	ut8 msg2[RZ_CHACHA20_BLOCK_SIZE * 2];
+	ut8 ref2[RZ_CHACHA20_BLOCK_SIZE * 2];
+	for (size_t i = 0; i < sizeof(msg2); i++) {
+		msg2[i] = (ut8)(i * 7U + 3U);
+	}
+	mu_assert_true(rz_xchacha20_crypt(key, iv_near_max + sizeof(ut32), UT32_MAX - 1, msg2, ref2, sizeof(msg2)), "one-shot near-max 2 blocks");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xchacha20"), "use xchacha20 near-max partial");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key near-max");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_near_max, sizeof(iv_near_max)), "set near-max IV");
+	ut8 over2[RZ_CHACHA20_BLOCK_SIZE * 2 + 1] = { 0 };
+	mu_assert_false(rz_crypto_update(cry, over2, sizeof(over2)), "3 blocks at UT32_MAX-1 rejected");
+	mu_assert_true(rz_crypto_update(cry, msg2, 100), "100 bytes across UT32_MAX-1 and UT32_MAX");
+	mu_assert_false(rz_crypto_update(cry, msg2 + 100, 29), "exceeding remaining buffered bytes fails");
+	mu_assert_true(rz_crypto_update(cry, msg2 + 100, 28), "exact drain of remaining buffered bytes succeeds");
+	mu_assert_false(rz_crypto_update(cry, block, 1), "byte after exact drain fails");
+	int out_len = 0;
+	const ut8 *out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(ref2), "near-max partial total len");
+	mu_assert_memeq(out, ref2, sizeof(ref2), "near-max partial matches one-shot");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xchacha20"), "use xchacha20 near-max aligned");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key near-max aligned");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_near_max, sizeof(iv_near_max)), "set near-max IV aligned");
+	mu_assert_true(rz_crypto_update(cry, msg2, sizeof(msg2)), "exact 2 full blocks at UT32_MAX-1");
+	mu_assert_false(rz_crypto_update(cry, block, 1), "byte after aligned UT32_MAX exhaustion fails");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(ref2), "near-max aligned total len");
+	mu_assert_memeq(out, ref2, sizeof(ref2), "near-max aligned matches one-shot");
+
+	rz_crypto_free(cry);
+	mu_end;
+}
+
+static bool test_xchacha20_streaming_boundaries(void) {
+	const ut8 key[RZ_CHACHA20_KEY_SIZE] = {
+		0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+		0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
+		0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97,
+		0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f
+	};
+	const ut8 iv_ctr5[RZ_XCHACHA20_IV_COUNTER_SIZE] = {
+		0x05, 0x00, 0x00, 0x00,
+		0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47,
+		0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
+		0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57
+	};
+	const ut8 *nonce = iv_ctr5 + sizeof(ut32);
+
+	/* 658 bytes (> 10 blocks) covering every partial-drain, full-block, and tail transition */
+	const size_t chunks[] = { 1, 7, 56, 128, 130, 63, 191, 65, 17 };
+	ut8 pt[658];
+	ut8 expected[658];
+	for (size_t i = 0; i < sizeof(pt); i++) {
+		pt[i] = (ut8)((i * 31U + 17U) & 0xffU);
+	}
+	mu_assert_true(rz_xchacha20_crypt(key, nonce, 5, pt, expected, sizeof(pt)), "one-shot 658B");
+
+	RzCrypto *cry = rz_crypto_new();
+	mu_assert_notnull(cry, "crypto_new");
+	mu_assert_true(rz_crypto_use(cry, "xchacha20"), "use xchacha20 single-shot");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_ctr5, sizeof(iv_ctr5)), "set IV");
+	mu_assert_true(rz_crypto_update(cry, pt, (int)sizeof(pt)), "plugin single-shot 658B");
+	int out_len = 0;
+	const ut8 *out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(expected), "single-shot len");
+	mu_assert_memeq(out, expected, sizeof(expected), "single-shot matches one-shot");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xchacha20"), "use xchacha20 multi-chunk");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key chunked");
+	mu_assert_true(rz_crypto_set_iv(cry, iv_ctr5, sizeof(iv_ctr5)), "set IV chunked");
+	size_t off = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(chunks); i++) {
+		mu_assert_true(rz_crypto_update(cry, pt + off, (int)chunks[i]), "chunked update");
+		off += chunks[i];
+	}
+	mu_assert_eq(off, sizeof(pt), "chunk sum matches payload");
+	mu_assert_true(rz_crypto_final(cry, NULL, 0), "chunked final");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(expected), "chunked len");
+	mu_assert_memeq(out, expected, sizeof(expected), "chunked matches one-shot");
+
+	/* Multi-KiB contiguous chunk (1 + 4096 + 64 = 4161 bytes) */
+	ut8 large_pt[4161];
+	ut8 large_expected[4161];
+	for (size_t i = 0; i < sizeof(large_pt); i++) {
+		large_pt[i] = (ut8)((i * 13U + 5U) & 0xffU);
+	}
+	mu_assert_true(rz_xchacha20_crypt(key, nonce, 0, large_pt, large_expected, sizeof(large_pt)), "one-shot 4161B");
+
+	rz_crypto_reset(cry);
+	mu_assert_true(rz_crypto_use(cry, "xchacha20"), "use xchacha20 4KiB");
+	mu_assert_true(rz_crypto_set_key(cry, key, sizeof(key), 0, RZ_CRYPTO_DIR_ENCRYPT), "set key 4KiB");
+	mu_assert_true(rz_crypto_set_iv(cry, nonce, RZ_XCHACHA20_NONCE_SIZE), "set 24B nonce 4KiB");
+	mu_assert_true(rz_crypto_update(cry, large_pt, 1), "4KiB chunk 1B");
+	mu_assert_true(rz_crypto_update(cry, large_pt + 1, 4096), "4KiB chunk 4096B");
+	mu_assert_true(rz_crypto_final(cry, large_pt + 4097, 64), "4KiB chunk 64B");
+	out = rz_crypto_get_output(cry, &out_len);
+	mu_assert_eq(out_len, (int)sizeof(large_expected), "4KiB len");
+	mu_assert_memeq(out, large_expected, sizeof(large_expected), "4KiB chunked matches one-shot");
+
 	rz_crypto_free(cry);
 	mu_end;
 }
@@ -341,6 +451,7 @@ bool all_tests() {
 	mu_run_test(test_chacha20_errors);
 	mu_run_test(test_xchacha20_draft);
 	mu_run_test(test_xchacha20_errors);
+	mu_run_test(test_xchacha20_streaming_boundaries);
 	return tests_passed != tests_run;
 }
 
