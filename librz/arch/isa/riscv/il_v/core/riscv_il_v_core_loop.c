@@ -40,58 +40,40 @@ static RzILOpEffect *rvv_build_lanewise_effect(const RvvOperandLayout *layout, c
 
 // ------------------------------- Loop State ------------------------------
 /*
- * The examples below are linked. They use RVV_VLEN = 512, a current logical
- * element index of 34, vl = 47, equal EEW = 32, small EEW = 16, and large
- * EEW = 32.
+ * The examples below are linked. They are of a widening instruction with
+ * RVV_VLEN = 512, SEW = 16, a current logical element index of 34 and vl = 47: the
+ * elements of its sources are 16 bits wide, and those of its destination 32.
  */
 
 /**
  * IL cursor identifying the current logical vector element.
- * Example: execution starts at vstart = 34, so _rvv_elem_index = 34.
  */
 const char *const RVV_ELEM_INDEX = "_rvv_elem_index";
 
 /**
- * Element width, in bits, used by the equal-EEW loop.
- * Example: SEW = 32 gives _rvv_eew = 32.
+ * The narrowest element width of the operands, in bits. It is the only one if all
+ * operands have elements of the same width.
  */
 const char *const RVV_EEW = "_rvv_eew";
 
 /**
- * Zero-based offset of the current equal-EEW physical register within its register group.
- * Example: _rvv_elem_index * _rvv_eew / RVV_VLEN = 34 * 32 / 512 gives
- * _rvv_phyreg_offset_in_group = 2.
+ * Zero-based offset of the current physical register of a _rvv_eew operand within its
+ * register group.
+ * Example: _rvv_elem_index * _rvv_eew / RVV_VLEN = 34 * 16 / 512 gives
+ * _rvv_phyreg_offset_in_group = 1.
  */
 static const char *const RVV_PHYREG_OFFSET_IN_GROUP = "_rvv_phyreg_offset_in_group";
 
 /**
- * Bit offset of the current element within the equal-EEW physical-register scratchpad.
- * Example: (34 * 32) % 512 gives _rvv_eew_bit_offset = 64.
+ * Bit offset of the current element within the physical-register scratchpad of a
+ * _rvv_eew operand.
+ * Example: (34 * 16) % 512 gives _rvv_eew_bit_offset = 32.
  */
-const char *const RVV_EEW_BIT_OFFSET = "_rvv_eew_bit_offset";
+static const char *const RVV_EEW_BIT_OFFSET = "_rvv_eew_bit_offset";
 
 /**
- * Smaller element width, in bits, used by the small-and-large-EEW loop.
- * Example: the smaller-width side uses _rvv_small_eew = 16.
- */
-const char *const RVV_SMALL_EEW = "_rvv_small_eew";
-
-/**
- * Zero-based offset of the current small-EEW physical register within its register group.
- * Example: _rvv_elem_index * _rvv_small_eew / RVV_VLEN = 34 * 16 / 512 gives
- * _rvv_small_eew_phyreg_offset_in_group = 1.
- */
-static const char *const RVV_SMALL_EEW_PHYREG_OFFSET_IN_GROUP = "_rvv_small_eew_phyreg_offset_in_group";
-
-/**
- * Bit offset of the current element within the small-EEW physical-register scratchpad.
- * Example: (34 * 16) % 512 gives _rvv_small_eew_bit_offset = 32.
- */
-const char *const RVV_SMALL_EEW_BIT_OFFSET = "_rvv_small_eew_bit_offset";
-
-/**
- * Larger element width, in bits, used by the small-and-large-EEW loop.
- * Example: the larger-width side uses _rvv_large_eew = 32.
+ * The larger element width, in bits. Only set if the operands have two different widths.
+ * Example: the destination uses _rvv_large_eew = 32.
  */
 const char *const RVV_LARGE_EEW = "_rvv_large_eew";
 
@@ -110,22 +92,16 @@ const char *const RVV_LARGE_EEW_BIT_OFFSET = "_rvv_large_eew_bit_offset";
 
 /**
  * VLEN-bit scratchpad containing the selected physical register for source operand 1.
- * Example: source1_base = v8 plus _rvv_phyreg_offset_in_group = 2 selects v10, so
- * _rvv_src1_phyreg contains the 512-bit value of v10.
  */
 const char *const RVV_SRC1_PHYREG = "_rvv_src1_phyreg";
 
 /**
  * VLEN-bit scratchpad containing the selected physical register for source operand 2.
- * Example: source2_base = v16 plus _rvv_phyreg_offset_in_group = 2 selects v18, so
- * _rvv_src2_phyreg contains the 512-bit value of v18.
  */
 const char *const RVV_SRC2_PHYREG = "_rvv_src2_phyreg";
 
 /**
  * VLEN-bit scratchpad containing and accumulating the selected destination physical register.
- * Example: destination_base = v24 plus _rvv_phyreg_offset_in_group = 2 selects v26, so
- * _rvv_dst_phyreg initially contains the 512-bit value of v26.
  */
 const char *const RVV_DST_PHYREG = "_rvv_dst_phyreg";
 // ------------------------------------ End Loop State ------------------------------------
@@ -153,7 +129,7 @@ static RzILOpBool *rvv_elements_left(void) {
 static RzILOpEffect *rvv_write_phyreg(RzILOpBitVector *value) {
 	RzILOpBitVector *bits_left = MUL(SUB(VARG("vl"), VARL(RVV_ELEM_INDEX)), VARL(RVV_EEW));
 	// bits_left ones from the bit offset on; those past the end of the register are shifted out
-	RzILOpBitVector *written = SHIFTL0(SHIFTL(IL_TRUE, UN(RVV_VLEN, 0), bits_left), VARL(RVV_EEW_BIT_OFFSET));
+	RzILOpBitVector *written = SHIFTL0(rz_il_low_bits_saturated(bits_left, RVV_VLEN), VARL(RVV_EEW_BIT_OFFSET));
 	return SETL(RVV_DST_PHYREG, rz_il_blend(VARL(RVV_DST_PHYREG), value, written));
 }
 
@@ -166,8 +142,8 @@ static RzILOpEffect *rvv_advance_to_next_phyreg(ut32 xlen) {
 /**
  * Builds the whole lanewise loop. Conditions in [[double brackets]] are resolved
  * once while the IL tree is built and never become runtime branches; everything
- * else is executed by the IL. "Each width" is _rvv_eew if all operands have
- * elements of the same width, else both _rvv_small_eew and _rvv_large_eew.
+ * else is executed by the IL. "Each width" is _rvv_eew, and also _rvv_large_eew
+ * if the operands have two different widths.
  *
  * _rvv_elem_index = vstart;
  * each width: _rvv_eew = SEW << eew_shift; (with its lane mask)
@@ -204,11 +180,11 @@ RzILOpEffect *foreach_vec_element_lanewise(RzAnalysis *analysis,
 	const RvvOperandLayout *layout, RvvLmulRange lmul_range, const RvvILCallback *callback) {
 	const ut32 xlen = analysis->bits;
 	const int small_shift = rvv_layout_min_shift(layout), large_shift = rvv_layout_max_shift(layout);
-	const RvvLoopWidth equal = { small_shift, RVV_EEW, RVV_EEW_BIT_OFFSET, RVV_PHYREG_OFFSET_IN_GROUP };
-	const RvvLoopWidth small = { small_shift, RVV_SMALL_EEW, RVV_SMALL_EEW_BIT_OFFSET, RVV_SMALL_EEW_PHYREG_OFFSET_IN_GROUP };
-	const RvvLoopWidth large = { large_shift, RVV_LARGE_EEW, RVV_LARGE_EEW_BIT_OFFSET, RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP };
+	const RvvLoopWidth widths[] = {
+		{ small_shift, RVV_EEW, RVV_EEW_BIT_OFFSET, RVV_PHYREG_OFFSET_IN_GROUP },
+		{ large_shift, RVV_LARGE_EEW, RVV_LARGE_EEW_BIT_OFFSET, RVV_LARGE_EEW_PHYREG_OFFSET_IN_GROUP },
+	};
 	const int widths_count = small_shift == large_shift ? 1 : 2;
-	const RvvLoopWidth widths[] = { widths_count == 1 ? equal : small, large };
 	const RvvLoopWidth *widest = &widths[widths_count - 1];
 	const RvvLoopOperand operands[] = {
 		{ RVV_OPERAND_SRC1, layout->source1_base, RVV_SRC1_PHYREG },
@@ -293,15 +269,12 @@ static RzILOpEffect *rvv_deposit_destination(const RvvOperandLayout *layout, RzI
 		/* bit i of the single destination register */
 		lane_mask = rvv_elements_const(1);
 		bit_offset = RVV_ELEM_INDEX;
-	} else if (rvv_layout_min_shift(layout) == rvv_layout_max_shift(layout)) {
+	} else if (rvv_layout_shift(layout, RVV_OPERAND_DST) == rvv_layout_min_shift(layout)) {
 		lane_mask = rvv_elements_mask(RVV_EEW);
 		bit_offset = RVV_EEW_BIT_OFFSET;
-	} else if (rvv_layout_shift(layout, RVV_OPERAND_DST) == rvv_layout_max_shift(layout)) {
+	} else {
 		lane_mask = rvv_elements_mask(RVV_LARGE_EEW);
 		bit_offset = RVV_LARGE_EEW_BIT_OFFSET;
-	} else {
-		lane_mask = rvv_elements_mask(RVV_SMALL_EEW);
-		bit_offset = RVV_SMALL_EEW_BIT_OFFSET;
 	}
 	return SETL(RVV_DST_PHYREG,
 		rvv_elements_deposit(VARL(RVV_DST_PHYREG), value, VARL(bit_offset), lane_mask));
@@ -369,7 +342,7 @@ RzILOpEffect *rvv_lift_elementwise_to_mask(RzAnalysis *analysis, const RvvOperan
 	return rvv_lift_elementwise(analysis, &mask_layout, callback);
 }
 
-/* The current element of an equal-EEW operand held in scratchpad source. */
+/* The current element of the _rvv_eew operand held in scratchpad source. */
 RzILOpBitVector *rvv_binary_operand(const char *source) {
 	return rvv_elements_extract(VARL(source), VARL(RVV_EEW_BIT_OFFSET), rvv_elements_mask(RVV_EEW));
 }

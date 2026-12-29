@@ -39,6 +39,57 @@ RZ_API RZ_OWN RzILOpBitVector *rz_il_low_bits(RZ_OWN RzILOpBitVector *count, ut3
 }
 
 /**
+ * \brief Builds a mask with the low \p count bits set, or all bits if \p count exceeds \p bits.
+ *
+ * Performed operation: ~(~0 << count);
+ *
+ * Unlike rz_il_low_bits(), \p count is not limited to \p bits.
+ *
+ * \param count Number of bits to set. Passed bitvector can be of any width.
+ * \param bits Width of the result.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_low_bits_saturated(RZ_OWN RzILOpBitVector *count, ut32 bits) {
+	rz_return_val_if_fail(count && bits, NULL);
+	return rz_il_op_new_shiftl(rz_il_op_new_b1(), rz_il_op_new_bitv_from_ut64(bits, 0), count);
+}
+
+/**
+ * \brief Clears all bits of \p x but the lowest one that is set. The result is 0 if \p x is 0.
+ *
+ * Performed operation: (x & -x);
+ *
+ * \p x appears twice in the result, so a large expression is better held in a variable.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_lowest_set_bit(RZ_OWN RzILOpBitVector *x) {
+	rz_return_val_if_fail(x, NULL);
+	return rz_il_op_new_log_and(x, rz_il_op_new_neg(rz_il_op_pure_dup(x)));
+}
+
+/**
+ * \brief The smaller of the unsigned numbers \p x and \p y, which must be of the same size.
+ *
+ * Performed operation: (x <= y ? x : y);
+ *
+ * Both appear twice in the result, so large expressions are better held in variables.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_umin(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y) {
+	rz_return_val_if_fail(x && y, NULL);
+	return rz_il_op_new_ite(rz_il_op_new_ule(rz_il_op_pure_dup(x), rz_il_op_pure_dup(y)), x, y);
+}
+
+/**
+ * \brief The larger of the unsigned numbers \p x and \p y, which must be of the same size.
+ *
+ * Performed operation: (x <= y ? y : x);
+ *
+ * Both appear twice in the result, so large expressions are better held in variables.
+ */
+RZ_API RZ_OWN RzILOpBitVector *rz_il_umax(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y) {
+	rz_return_val_if_fail(x && y, NULL);
+	return rz_il_op_new_ite(rz_il_op_new_ule(rz_il_op_pure_dup(x), rz_il_op_pure_dup(y)), y, x);
+}
+
+/**
  * \brief Extracts \p length bits from \p start of \p value.
  *
  * Performed operation: ((value >> start) & (~0 >> (bits - length)));

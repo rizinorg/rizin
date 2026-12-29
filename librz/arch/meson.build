@@ -398,6 +398,7 @@ if capstone_dep.version() == 'next'
     'isa/riscv/il_v/riscv_il_v_reduction.c',
     'isa/riscv/il_v/riscv_il_v_permutation.c',
     'isa/riscv/il_v/core/riscv_il_v_base.c',
+    'isa/riscv/il_v/core/riscv_il_v_binary_op.c',
     'isa/riscv/il_v/core/riscv_il_v_element_processor.c',
     'isa/riscv/il_v/core/riscv_il_v_core_loop.c',
     'isa/riscv/riscv_il_integer.c',

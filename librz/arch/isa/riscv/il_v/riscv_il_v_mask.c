@@ -155,7 +155,7 @@ static RzILOpEffect *rvv_lift_mask_set_first(RzAnalysis *analysis, cs_insn *insn
 	return BRANCH(rvv_mask_scan_legal(analysis->bits),
 		SEQ4(SETL(RVV_ACTIVE, active),
 			SETL(RVV_FIRST, LOGAND(VARG(rvv_vreg_name(vs2)), VARL(RVV_ACTIVE))),
-			SETL(RVV_FIRST, LOGAND(VARL(RVV_FIRST), NEG(VARL(RVV_FIRST)))),
+			SETL(RVV_FIRST, rz_il_lowest_set_bit(VARL(RVV_FIRST))),
 			write),
 		NOP());
 }

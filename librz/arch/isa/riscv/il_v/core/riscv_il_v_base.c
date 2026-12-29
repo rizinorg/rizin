@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "riscv_il_v_base.h"
+#include "riscv_il_v_element_processor.h"
 #include "../../riscv_il_base.h"
 
 #include <rz_il/rz_il_opbuilder_begin.h>
@@ -354,10 +355,6 @@ RzILOpBool *rvv_group_excludes_register(int group_base, int reg) {
 	return excludes ? excludes : IL_TRUE;
 }
 
-RzILOpBitVector *rvv_elements_const(ut64 value) {
-	return UN(RVV_VLEN, value);
-}
-
 RzILOpBitVector *rvv_elements_width(const char *width_varname) {
 	return UNSIGNED(RVV_VLEN, VARL(width_varname));
 }
@@ -370,7 +367,6 @@ static const struct {
 	const char *sign_bit;
 } rvv_element_widths[] = {
 	{ "_rvv_eew", "_rvv_eew_mask", "_rvv_eew_sign_bit" },
-	{ "_rvv_small_eew", "_rvv_small_eew_mask", "_rvv_small_eew_sign_bit" },
 	{ "_rvv_large_eew", "_rvv_large_eew_mask", "_rvv_large_eew_sign_bit" },
 	{ "_rvv_reduction_eew", "_rvv_reduction_eew_mask", "_rvv_reduction_eew_sign_bit" },
 	{ "_rvv_ei16_eew", "_rvv_ei16_eew_mask", "_rvv_ei16_eew_sign_bit" },

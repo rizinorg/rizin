@@ -6,6 +6,11 @@
 
 #include <rz_il/rz_il_opbuilder_begin.h>
 
+/* A constant as wide as the values that hold elements. */
+RzILOpBitVector *rvv_elements_const(ut64 value) {
+	return UN(RVV_VLEN, value);
+}
+
 /* Sign-extend an element whose bits above sign_bit are clear: flipping the sign
  * bit and subtracting it again borrows through all upper bits exactly when it was
  * set. value is evaluated once. */
@@ -34,186 +39,145 @@ RzILOpBitVector *rvv_elements_index_to_bit(RzILOpBitVector *index, RzILOpBitVect
 	return MUL(UNSIGNED(RVV_VLEN, index), width);
 }
 
+/* Set all width bits of every element whose lowest bit is set in low_bits, which has no other
+ * bits set. */
+RzILOpBitVector *rvv_elements_fill(RzILOpBitVector *low_bits, RzILOpBitVector *width) {
+	return SUB(SHIFTL0(low_bits, width), DUP(low_bits));
+}
+
 /* --------------------------- two-operand operations --------------------------- */
 /* Results may have any bits above the element width, since the deposit drops them.
  * An operand that is evaluated more than once is bound with LET. */
 
-static RzILOpBitVector *rvv_elements_add(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_add(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return ADD(a, b);
 }
 
-static RzILOpBitVector *rvv_elements_sub(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_sub(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return SUB(a, b);
 }
 
-static RzILOpBitVector *rvv_elements_rsub(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_rsub(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return SUB(b, a);
 }
 
-static RzILOpBitVector *rvv_elements_and(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_and(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LOGAND(a, b);
 }
 
-static RzILOpBitVector *rvv_elements_or(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_or(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LOGOR(a, b);
 }
 
-static RzILOpBitVector *rvv_elements_xor(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_xor(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LOGXOR(a, b);
 }
 
-static RzILOpBitVector *rvv_elements_sll(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
+RzILOpBitVector *rvv_elements_sll(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
 	return SHIFTL0(a, rvv_elements_shift_amount(b, width));
 }
 
-static RzILOpBitVector *rvv_elements_srl(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
+RzILOpBitVector *rvv_elements_srl(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
 	return SHIFTR0(a, rvv_elements_shift_amount(b, width));
 }
 
-static RzILOpBitVector *rvv_elements_sra(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
+RzILOpBitVector *rvv_elements_sra(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
 	return SHIFTRA(a, rvv_elements_shift_amount(b, width));
 }
 
-static RzILOpBitVector *rvv_elements_minu(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_minu(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_a", a, LET("_b", b, ITE(ULT(VARLP("_a"), VARLP("_b")), VARLP("_a"), VARLP("_b"))));
 }
 
-static RzILOpBitVector *rvv_elements_min(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_min(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_a", a, LET("_b", b, ITE(SLT(VARLP("_a"), VARLP("_b")), VARLP("_a"), VARLP("_b"))));
 }
 
-static RzILOpBitVector *rvv_elements_maxu(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_maxu(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_a", a, LET("_b", b, ITE(UGT(VARLP("_a"), VARLP("_b")), VARLP("_a"), VARLP("_b"))));
 }
 
-static RzILOpBitVector *rvv_elements_max(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_max(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_a", a, LET("_b", b, ITE(SGT(VARLP("_a"), VARLP("_b")), VARLP("_a"), VARLP("_b"))));
 }
 
-static RzILOpBitVector *rvv_elements_mul(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_mul(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return MUL(a, b);
 }
 
-static RzILOpBitVector *rvv_elements_mulh(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
+RzILOpBitVector *rvv_elements_mulh(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
 	return SHIFTRA(MUL(a, b), width);
 }
 
-static RzILOpBitVector *rvv_elements_mulhu(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
+RzILOpBitVector *rvv_elements_mulhu(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width) {
 	return SHIFTR0(MUL(a, b), width);
 }
 
-static RzILOpBitVector *rvv_elements_divu(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_divu(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_b", b, ITE(IS_ZERO(VARLP("_b")), rz_il_all_ones(RVV_VLEN), DIV(a, VARLP("_b"))));
 }
 
-static RzILOpBitVector *rvv_elements_div(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_div(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_b", b, ITE(IS_ZERO(VARLP("_b")), rz_il_all_ones(RVV_VLEN), SDIV(a, VARLP("_b"))));
 }
 
-static RzILOpBitVector *rvv_elements_remu(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_remu(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_b", b, ITE(IS_ZERO(VARLP("_b")), DUP(a), MOD(a, VARLP("_b"))));
 }
 
-static RzILOpBitVector *rvv_elements_rem(RzILOpBitVector *a, RzILOpBitVector *b) {
+RzILOpBitVector *rvv_elements_rem(RzILOpBitVector *a, RzILOpBitVector *b) {
 	return LET("_b", b, ITE(IS_ZERO(VARLP("_b")), DUP(a), SMOD(a, VARLP("_b"))));
 }
 
-/* ---------------------------- whole registers ---------------------------- */
+/* ------------------------- full physical registers ------------------------- */
 
 /* A register with element, which must be zero-extended, in all of its elements: the
  * quotient has a one at the start of each. */
-RzILOpBitVector *rvv_register_repeat(RzILOpBitVector *element, const char *width_varname) {
-	return MUL(element, DIV(rz_il_all_ones(RVV_VLEN), rvv_elements_mask(width_varname)));
-}
-
-static RzILOpBitVector *rvv_register_and(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return LOGAND(a, b);
-}
-
-static RzILOpBitVector *rvv_register_or(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return LOGOR(a, b);
-}
-
-static RzILOpBitVector *rvv_register_xor(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return LOGXOR(a, b);
+RzILOpBitVector *rvv_full_phyreg_repeat(RzILOpBitVector *element, RzILOpBitVector *lane_mask) {
+	return MUL(element, DIV(rz_il_all_ones(RVV_VLEN), lane_mask));
 }
 
 /* Only the bits below the sign bits are added, so that no carry leaves an element. Each
  * sign bit is then the xor of both sign bits and the carry that arrived in its place. */
-static RzILOpBitVector *rvv_register_add(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	RzILOpBitVector *below_sign = SHIFTR0(rvv_elements_mask(width_varname), rvv_elements_const(1));
-	return LET("_low", rvv_register_repeat(below_sign, width_varname),
+RzILOpBitVector *rvv_full_phyreg_add(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *lane_mask) {
+	RzILOpBitVector *below_sign = SHIFTR0(DUP(lane_mask), rvv_elements_const(1));
+	return LET("_low", rvv_full_phyreg_repeat(below_sign, lane_mask),
 		LOGXOR(ADD(LOGAND(a, VARLP("_low")), LOGAND(b, VARLP("_low"))),
 			LOGAND(LOGXOR(DUP(a), DUP(b)), LOGNOT(VARLP("_low")))));
 }
 
 /* a - b = ~(~a + b) */
-static RzILOpBitVector *rvv_register_sub(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return LOGNOT(rvv_register_add(LOGNOT(a), b, width_varname));
+RzILOpBitVector *rvv_full_phyreg_sub(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *lane_mask) {
+	return LOGNOT(rvv_full_phyreg_add(LOGNOT(a), b, lane_mask));
 }
 
-static RzILOpBitVector *rvv_register_rsub(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return rvv_register_sub(b, a, width_varname);
+RzILOpBitVector *rvv_full_phyreg_rsub(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *lane_mask) {
+	return rvv_full_phyreg_sub(b, a, lane_mask);
 }
 
-/* The bits of every element that are still in it after a shift right by _distance. */
-static RzILOpBitVector *rvv_register_shifted_mask(const char *width_varname) {
-	return rvv_register_repeat(SHIFTR0(rvv_elements_mask(width_varname), VARLP("_distance")), width_varname);
+/* The bits of every element that are still in it after a shift right by distance. */
+static RzILOpBitVector *rvv_full_phyreg_shifted_mask(RzILOpBitVector *lane_mask, RzILOpBitVector *distance) {
+	return rvv_full_phyreg_repeat(SHIFTR0(DUP(lane_mask), distance), lane_mask);
 }
 
-static RzILOpBitVector *rvv_register_sll(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return LET("_distance", rvv_elements_shift_amount(b, rvv_elements_width(width_varname)),
-		SHIFTL0(LOGAND(a, rvv_register_shifted_mask(width_varname)), VARLP("_distance")));
+RzILOpBitVector *rvv_full_phyreg_sll(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width, RzILOpBitVector *lane_mask) {
+	return LET("_distance", rvv_elements_shift_amount(b, width),
+		SHIFTL0(LOGAND(a, rvv_full_phyreg_shifted_mask(lane_mask, VARLP("_distance"))), VARLP("_distance")));
 }
 
-static RzILOpBitVector *rvv_register_srl(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
-	return LET("_distance", rvv_elements_shift_amount(b, rvv_elements_width(width_varname)),
-		LOGAND(SHIFTR0(a, VARLP("_distance")), rvv_register_shifted_mask(width_varname)));
+RzILOpBitVector *rvv_full_phyreg_srl(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width, RzILOpBitVector *lane_mask) {
+	return LET("_distance", rvv_elements_shift_amount(b, width),
+		LOGAND(SHIFTR0(a, VARLP("_distance")), rvv_full_phyreg_shifted_mask(lane_mask, VARLP("_distance"))));
 }
 
 /* Negative elements are inverted before and after a logical shift: ~(~a >> b). */
-static RzILOpBitVector *rvv_register_sra(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname) {
+RzILOpBitVector *rvv_full_phyreg_sra(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width, RzILOpBitVector *lane_mask) {
 	RzILOpBitVector *signs = LOGAND(
-		SHIFTR0(a, SUB(rvv_elements_width(width_varname), rvv_elements_const(1))),
-		rvv_register_repeat(rvv_elements_const(1), width_varname));
-	return LET("_negative", MUL(signs, rvv_elements_mask(width_varname)),
-		LOGXOR(rvv_register_srl(LOGXOR(DUP(a), VARLP("_negative")), b, width_varname), VARLP("_negative")));
+		SHIFTR0(a, SUB(DUP(width), rvv_elements_const(1))),
+		rvv_full_phyreg_repeat(rvv_elements_const(1), DUP(lane_mask)));
+	return LET("_negative", MUL(signs, DUP(lane_mask)),
+		LOGXOR(rvv_full_phyreg_srl(LOGXOR(DUP(a), VARLP("_negative")), b, width, lane_mask), VARLP("_negative")));
 }
-
-/* name, function, whether a is signed, whether b is signed */
-#define RVV_ALU_OP(name, function, a_signed, b_signed) \
-	const RvvAluOp rvv_op_##name = { rvv_elements_##function, NULL, a_signed, b_signed };
-#define RVV_ALU_REGISTER_OP(name) \
-	const RvvAluOp rvv_op_##name = { rvv_elements_##name, NULL, false, false, rvv_register_##name, false };
-#define RVV_ALU_WIDTH_OP(name, function, a_signed, b_signed) \
-	const RvvAluOp rvv_op_##name = { NULL, rvv_elements_##function, a_signed, b_signed };
-#define RVV_ALU_REGISTER_SHIFT_OP(name, a_signed) \
-	const RvvAluOp rvv_op_##name = { NULL, rvv_elements_##name, a_signed, false, rvv_register_##name, true };
-
-RVV_ALU_REGISTER_OP(add)
-RVV_ALU_REGISTER_OP(sub)
-RVV_ALU_REGISTER_OP(rsub)
-RVV_ALU_REGISTER_OP(and)
-RVV_ALU_REGISTER_OP(or)
-RVV_ALU_REGISTER_OP(xor)
-RVV_ALU_REGISTER_SHIFT_OP(sll, false)
-RVV_ALU_REGISTER_SHIFT_OP(srl, false)
-RVV_ALU_REGISTER_SHIFT_OP(sra, true)
-RVV_ALU_OP(minu, minu, false, false)
-RVV_ALU_OP(min, min, true, true)
-RVV_ALU_OP(maxu, maxu, false, false)
-RVV_ALU_OP(max, max, true, true)
-RVV_ALU_OP(mul, mul, true, true)
-RVV_ALU_WIDTH_OP(mulh, mulh, true, true)
-RVV_ALU_WIDTH_OP(mulhu, mulhu, false, false)
-RVV_ALU_WIDTH_OP(mulhsu, mulh, true, false)
-RVV_ALU_OP(divu, divu, false, false)
-RVV_ALU_OP(div, div, true, true)
-RVV_ALU_OP(remu, remu, false, false)
-RVV_ALU_OP(rem, rem, true, true)
-
-#undef RVV_ALU_OP
-#undef RVV_ALU_WIDTH_OP
 
 /* -------------------- operations with a third element operand -------------------- */
 

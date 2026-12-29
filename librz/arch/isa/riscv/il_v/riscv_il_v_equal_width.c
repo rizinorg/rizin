@@ -3,6 +3,7 @@
 
 #include "riscv_il_v.h"
 #include "core/riscv_il_v_base.h"
+#include "core/riscv_il_v_binary_op.h"
 #include "core/riscv_il_v_element_processor.h"
 #include "core/riscv_il_v_core_loop.h"
 
@@ -62,19 +63,29 @@ static RzILOpEffect *rvv_set_operands(RzILOpBitVector *scalar, bool any_signed, 
 		scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, scalar_signed, RVV_EEW)) : NULL);
 }
 
-static RzILOpEffect *rvv_lift_alu(RzAnalysis *analysis, cs_insn *insn,
-	const RvvAluOp *op, RzILOpBitVector *scalar) {
-	bool masked = rvv_has_mask_operand(&insn->detail->riscv, 3);
-	if (op->build_register && !masked && (scalar || !op->register_needs_scalar)) {
-		if (scalar && !op->register_needs_scalar) {
-			scalar = rvv_register_repeat(scalar, RVV_EEW);
-		}
-		RvvILCallback callback = {
-			.effect_size = RVV_LANEWISE_EFFECT_FULL_PHYREG,
-			.pre_loop = scalar ? SETL(RVV_SCALAR, scalar) : NULL,
-			.value = op->build_register(VARL(RVV_SRC1_PHYREG), VARL(scalar ? RVV_SCALAR : RVV_SRC2_PHYREG), RVV_EEW),
-		};
-		return rvv_lift_two_operands(analysis, insn, scalar, &callback);
+static RzILOpEffect *rvv_lift_binary_full_phyreg(RzAnalysis *analysis, cs_insn *insn,
+	const RvvFullPhyregBinaryOp *op, RzILOpBitVector *scalar) {
+	RzILOpBitVector *a = VARL(RVV_SRC1_PHYREG);
+	RzILOpBitVector *b = VARL(scalar ? RVV_SCALAR : RVV_SRC2_PHYREG);
+	if (scalar && !op->build_shift) {
+		scalar = rvv_full_phyreg_repeat(scalar, rvv_elements_mask(RVV_EEW));
+	}
+	RvvILCallback callback = {
+		.effect_size = RVV_LANEWISE_EFFECT_FULL_PHYREG,
+		.pre_loop = scalar ? SETL(RVV_SCALAR, scalar) : NULL,
+		.value = op->build            ? op->build(a, b)
+			: op->build_with_mask ? op->build_with_mask(a, b, rvv_elements_mask(RVV_EEW))
+					      : op->build_shift(a, b, rvv_elements_width(RVV_EEW), rvv_elements_mask(RVV_EEW)),
+	};
+	return rvv_lift_two_operands(analysis, insn, scalar, &callback);
+}
+
+/* full_phyreg_op is the form of op for full registers, or NULL if there is none for these
+ * operands. */
+static RzILOpEffect *rvv_lift_binary(RzAnalysis *analysis, cs_insn *insn,
+	const RvvBinaryOp *op, const RvvFullPhyregBinaryOp *full_phyreg_op, RzILOpBitVector *scalar) {
+	if (full_phyreg_op && !rvv_has_mask_operand(&insn->detail->riscv, 3)) {
+		return rvv_lift_binary_full_phyreg(analysis, insn, full_phyreg_op, scalar);
 	}
 	RzILOpBitVector *a = rvv_first_operand(op->a_signed);
 	RzILOpBitVector *b = rvv_second_operand(scalar, op->b_signed);
@@ -161,58 +172,60 @@ static RzILOpEffect *rvv_lift_saturating_multiply(RzAnalysis *analysis, cs_insn 
 #define RVV_SCALAR_SIMM5 rvv_simm5_element_operand(insn, 2, RVV_EEW)
 #define RVV_SCALAR_UIMM5 rvv_uimm5_element_operand(insn, 2, RVV_EEW)
 
-#define DEFINE_RVV_ALU_LIFTER(lifter_name, operation_name, scalar) \
-	DEFINE_RVV_LIFTER(lifter_name, rvv_lift_alu(analysis, insn, &rvv_op_##operation_name, scalar))
+#define DEFINE_RVV_BINARY_LIFTER(lifter_name, operation_name, scalar) \
+	DEFINE_RVV_LIFTER(lifter_name, rvv_lift_binary(analysis, insn, &rvv_binary_op_##operation_name, NULL, scalar))
+#define DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(lifter_name, operation_name, scalar) \
+	DEFINE_RVV_LIFTER(lifter_name, rvv_lift_binary(analysis, insn, &rvv_binary_op_##operation_name, &rvv_full_phyreg_binary_op_##operation_name, scalar))
 
-DEFINE_RVV_ALU_LIFTER(vadd_vv, add, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vadd_vx, add, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vadd_vi, add, RVV_SCALAR_SIMM5)
-DEFINE_RVV_ALU_LIFTER(vsub_vv, sub, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vsub_vx, sub, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vrsub_vx, rsub, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vrsub_vi, rsub, RVV_SCALAR_SIMM5)
-DEFINE_RVV_ALU_LIFTER(vand_vv, and, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vand_vx, and, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vand_vi, and, RVV_SCALAR_SIMM5)
-DEFINE_RVV_ALU_LIFTER(vor_vv, or, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vor_vx, or, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vor_vi, or, RVV_SCALAR_SIMM5)
-DEFINE_RVV_ALU_LIFTER(vxor_vv, xor, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vxor_vx, xor, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vxor_vi, xor, RVV_SCALAR_SIMM5)
-DEFINE_RVV_ALU_LIFTER(vsll_vv, sll, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vsll_vx, sll, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vsll_vi, sll, RVV_SCALAR_UIMM5)
-DEFINE_RVV_ALU_LIFTER(vsrl_vv, srl, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vsrl_vx, srl, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vsrl_vi, srl, RVV_SCALAR_UIMM5)
-DEFINE_RVV_ALU_LIFTER(vsra_vv, sra, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vsra_vx, sra, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vsra_vi, sra, RVV_SCALAR_UIMM5)
-DEFINE_RVV_ALU_LIFTER(vminu_vv, minu, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vminu_vx, minu, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vmin_vv, min, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vmin_vx, min, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vmaxu_vv, maxu, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vmaxu_vx, maxu, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vmax_vv, max, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vmax_vx, max, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vmul_vv, mul, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vmul_vx, mul, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vmulh_vv, mulh, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vmulh_vx, mulh, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vmulhu_vv, mulhu, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vmulhu_vx, mulhu, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vmulhsu_vv, mulhsu, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vmulhsu_vx, mulhsu, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vdivu_vv, divu, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vdivu_vx, divu, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vdiv_vv, div, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vdiv_vx, div, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vremu_vv, remu, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vremu_vx, remu, RVV_SCALAR_VX)
-DEFINE_RVV_ALU_LIFTER(vrem_vv, rem, RVV_SCALAR_VV)
-DEFINE_RVV_ALU_LIFTER(vrem_vx, rem, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vadd_vv, add, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vadd_vx, add, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vadd_vi, add, RVV_SCALAR_SIMM5)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsub_vv, sub, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsub_vx, sub, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vrsub_vx, rsub, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vrsub_vi, rsub, RVV_SCALAR_SIMM5)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vand_vv, and, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vand_vx, and, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vand_vi, and, RVV_SCALAR_SIMM5)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vor_vv, or, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vor_vx, or, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vor_vi, or, RVV_SCALAR_SIMM5)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vxor_vv, xor, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vxor_vx, xor, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vxor_vi, xor, RVV_SCALAR_SIMM5)
+DEFINE_RVV_BINARY_LIFTER(vsll_vv, sll, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsll_vx, sll, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsll_vi, sll, RVV_SCALAR_UIMM5)
+DEFINE_RVV_BINARY_LIFTER(vsrl_vv, srl, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsrl_vx, srl, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsrl_vi, srl, RVV_SCALAR_UIMM5)
+DEFINE_RVV_BINARY_LIFTER(vsra_vv, sra, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsra_vx, sra, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_FULL_PHYREG_LIFTER(vsra_vi, sra, RVV_SCALAR_UIMM5)
+DEFINE_RVV_BINARY_LIFTER(vminu_vv, minu, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vminu_vx, minu, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vmin_vv, min, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vmin_vx, min, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vmaxu_vv, maxu, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vmaxu_vx, maxu, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vmax_vv, max, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vmax_vx, max, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vmul_vv, mul, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vmul_vx, mul, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vmulh_vv, mulh, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vmulh_vx, mulh, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vmulhu_vv, mulhu, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vmulhu_vx, mulhu, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vmulhsu_vv, mulhsu, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vmulhsu_vx, mulhsu, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vdivu_vv, divu, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vdivu_vx, divu, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vdiv_vv, div, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vdiv_vx, div, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vremu_vv, remu, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vremu_vx, remu, RVV_SCALAR_VX)
+DEFINE_RVV_BINARY_LIFTER(vrem_vv, rem, RVV_SCALAR_VV)
+DEFINE_RVV_BINARY_LIFTER(vrem_vx, rem, RVV_SCALAR_VX)
 DEFINE_RVV_LIFTER(vmacc_vv, rvv_lift_mac(analysis, insn, rvv_elements_macc, NULL))
 DEFINE_RVV_LIFTER(vmacc_vx, rvv_lift_mac(analysis, insn, rvv_elements_macc, rvv_x_element_operand(analysis->bits, insn, 1, RVV_EEW)))
 DEFINE_RVV_LIFTER(vnmsac_vv, rvv_lift_mac(analysis, insn, rvv_elements_nmsac, NULL))

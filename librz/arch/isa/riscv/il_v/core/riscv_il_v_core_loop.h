@@ -15,13 +15,10 @@ typedef enum {
 } RvvLanewiseEffectSize;
 
 extern const char *const RVV_DST_PHYREG;
-extern const char *const RVV_EEW;
-extern const char *const RVV_EEW_BIT_OFFSET;
+extern const char *const RVV_EEW; ///< The narrowest element width; the only one if all operands have the same.
 extern const char *const RVV_ELEM_INDEX;
-extern const char *const RVV_LARGE_EEW;
+extern const char *const RVV_LARGE_EEW; ///< The larger element width, only set if there are two.
 extern const char *const RVV_LARGE_EEW_BIT_OFFSET;
-extern const char *const RVV_SMALL_EEW;
-extern const char *const RVV_SMALL_EEW_BIT_OFFSET;
 extern const char *const RVV_SRC1_PHYREG;
 extern const char *const RVV_SRC2_PHYREG;
 

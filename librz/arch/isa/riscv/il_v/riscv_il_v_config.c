@@ -38,8 +38,7 @@ static RzILOpEffect *rvv_set_config(RzAnalysis *analysis, uint32_t rd,
 	if (require_condition) {
 		legal = AND(legal, require_condition);
 	}
-	RzILOpBitVector *candidate_vlmax = VARL(RVV_CANDIDATE_VLMAX);
-	RzILOpBitVector *vl = ITE(ULE(DUP(avl), DUP(candidate_vlmax)), avl, candidate_vlmax);
+	RzILOpBitVector *vl = rz_il_umin(avl, VARL(RVV_CANDIDATE_VLMAX));
 	return SEQ3(
 		SETL(RVV_CANDIDATE_VLMAX, rvv_vlmax(analysis->bits, DUP(vtype))),
 		BRANCH(legal,
@@ -60,11 +59,6 @@ static ut64 rvv_constant_vlmax(ut64 vtype) {
 	return shift >= 0 ? (RVV_VLEN / 8) << shift : (RVV_VLEN / 8) >> -shift;
 }
 
-/* min(avl, vlmax). avl is owned. */
-static RzILOpBitVector *rvv_clamp_avl(ut32 xlen, RzILOpBitVector *avl, ut64 vlmax) {
-	return ITE(ULE(DUP(avl), UN(xlen, vlmax)), avl, UN(xlen, vlmax));
-}
-
 /* The vtype is an immediate, so its legality and VLMAX are settled at lift time. */
 static RzILOpEffect *rvv_lift_vsetvli(RzAnalysis *analysis, cs_insn *insn) {
 	cs_riscv *ri = &insn->detail->riscv;
@@ -77,13 +71,13 @@ static RzILOpEffect *rvv_lift_vsetvli(RzAnalysis *analysis, cs_insn *insn) {
 	if (!vlmax) {
 		configure = rvv_reject_config(xlen, rd);
 	} else if (rs1 != RISCV_REG_X0) {
-		configure = rvv_write_config(rd, rvv_clamp_avl(xlen, riscv_il_get_reg(xlen, rs1), vlmax), UN(xlen, vtype));
+		configure = rvv_write_config(rd, rz_il_umin(riscv_il_get_reg(xlen, rs1), UN(xlen, vlmax)), UN(xlen, vtype));
 	} else if (rd != RISCV_REG_X0) {
 		configure = rvv_write_config(rd, UN(xlen, vlmax), UN(xlen, vtype));
 	} else {
 		/* vl is kept, which is legal only if VLMAX does not change */
 		configure = BRANCH(EQ(UN(xlen, vlmax), rvv_vlmax(xlen, VARG("vtype"))),
-			rvv_write_config(rd, rvv_clamp_avl(xlen, VARG("vl"), vlmax), UN(xlen, vtype)),
+			rvv_write_config(rd, rz_il_umin(VARG("vl"), UN(xlen, vlmax)), UN(xlen, vtype)),
 			rvv_reject_config(xlen, rd));
 	}
 	return SEQ2(configure, rvv_reset_vstart(xlen));

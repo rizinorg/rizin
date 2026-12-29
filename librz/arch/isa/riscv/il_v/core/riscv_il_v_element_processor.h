@@ -6,53 +6,44 @@
 
 #include <rz_il.h>
 
+RzILOpBitVector *rvv_elements_const(ut64 value);
 RzILOpBitVector *rvv_elements_sign_extend(RzILOpBitVector *value, RzILOpBitVector *sign_bit);
 RzILOpBitVector *rvv_elements_shift_amount(RzILOpBitVector *distance, RzILOpBitVector *width);
 RzILOpBitVector *rvv_elements_extract(RzILOpBitVector *source, RzILOpBitVector *offset, RzILOpBitVector *lane_mask);
 RzILOpBitVector *rvv_elements_deposit(RzILOpBitVector *destination, RzILOpBitVector *value,
 	RzILOpBitVector *offset, RzILOpBitVector *lane_mask);
 RzILOpBitVector *rvv_elements_index_to_bit(RzILOpBitVector *index, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_fill(RzILOpBitVector *low_bits, RzILOpBitVector *width);
 
-/* An integer ALU operation: two elements of one width to one of the same width, with
- * no other input or effect. Equal-width instructions and reductions share these.
- * Compares are not among them, because they produce a mask bit. Signed operands are
- * to be passed sign-extended, the others zero-extended. Exactly one builder is set:
- * build_with_width if the operation depends on the element width, else build. */
-typedef struct {
-	RzILOpBitVector *(*build)(RzILOpBitVector *a, RzILOpBitVector *b);
-	RzILOpBitVector *(*build_with_width)(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width);
-	bool a_signed;
-	bool b_signed;
-	/** The same for all the elements of a register at once, given the name of the element
-	 * width; NULL if there is no such form. b is a register too, or, if
-	 * register_needs_scalar is set, the zero-extended scalar operand. */
-	RzILOpBitVector *(*build_register)(RzILOpBitVector *a, RzILOpBitVector *b, const char *width_varname);
-	bool register_needs_scalar;
-} RvvAluOp;
+RzILOpBitVector *rvv_elements_add(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_sub(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_rsub(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_and(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_or(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_xor(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_sll(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_srl(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_sra(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_minu(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_min(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_maxu(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_max(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_mul(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_mulh(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_mulhu(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width);
+RzILOpBitVector *rvv_elements_divu(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_div(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_remu(RzILOpBitVector *a, RzILOpBitVector *b);
+RzILOpBitVector *rvv_elements_rem(RzILOpBitVector *a, RzILOpBitVector *b);
 
-RzILOpBitVector *rvv_register_repeat(RzILOpBitVector *element, const char *width_varname);
-
-extern const RvvAluOp rvv_op_add;
-extern const RvvAluOp rvv_op_sub;
-extern const RvvAluOp rvv_op_rsub;
-extern const RvvAluOp rvv_op_and;
-extern const RvvAluOp rvv_op_or;
-extern const RvvAluOp rvv_op_xor;
-extern const RvvAluOp rvv_op_sll;
-extern const RvvAluOp rvv_op_srl;
-extern const RvvAluOp rvv_op_sra;
-extern const RvvAluOp rvv_op_minu;
-extern const RvvAluOp rvv_op_min;
-extern const RvvAluOp rvv_op_maxu;
-extern const RvvAluOp rvv_op_max;
-extern const RvvAluOp rvv_op_mul;
-extern const RvvAluOp rvv_op_mulh;
-extern const RvvAluOp rvv_op_mulhu;
-extern const RvvAluOp rvv_op_mulhsu;
-extern const RvvAluOp rvv_op_divu;
-extern const RvvAluOp rvv_op_div;
-extern const RvvAluOp rvv_op_remu;
-extern const RvvAluOp rvv_op_rem;
+/* All the elements of a physical register at once. */
+RzILOpBitVector *rvv_full_phyreg_repeat(RzILOpBitVector *element, RzILOpBitVector *lane_mask);
+RzILOpBitVector *rvv_full_phyreg_add(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *lane_mask);
+RzILOpBitVector *rvv_full_phyreg_sub(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *lane_mask);
+RzILOpBitVector *rvv_full_phyreg_rsub(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *lane_mask);
+RzILOpBitVector *rvv_full_phyreg_sll(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width, RzILOpBitVector *lane_mask);
+RzILOpBitVector *rvv_full_phyreg_srl(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width, RzILOpBitVector *lane_mask);
+RzILOpBitVector *rvv_full_phyreg_sra(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *width, RzILOpBitVector *lane_mask);
 
 RzILOpBitVector *rvv_elements_adc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *carry);
 RzILOpBitVector *rvv_elements_sbc(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *borrow);

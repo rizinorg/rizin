@@ -30,18 +30,14 @@ static bool rvv_mixed_width_operand_is_large(RvvMixedWidthBinaryLayout width_lay
 }
 
 static const char *rvv_mixed_width_operand_width_varname(RvvMixedWidthBinaryLayout width_layout, RvvOperandRole operand) {
-	return rvv_mixed_width_operand_is_large(width_layout, operand) ? RVV_LARGE_EEW : RVV_SMALL_EEW;
-}
-
-static RzILOpBitVector *rvv_mixed_width_operand_offset(RvvMixedWidthBinaryLayout width_layout, RvvOperandRole operand) {
-	return VARL(rvv_mixed_width_operand_is_large(width_layout, operand) ? RVV_LARGE_EEW_BIT_OFFSET : RVV_SMALL_EEW_BIT_OFFSET);
+	return rvv_mixed_width_operand_is_large(width_layout, operand) ? RVV_LARGE_EEW : RVV_EEW;
 }
 
 static RzILOpBitVector *rvv_mixed_width_binary_operand(RvvMixedWidthBinaryLayout width_layout,
 	RvvOperandRole operand, const char *source) {
-	return rvv_elements_extract(VARL(source),
-		rvv_mixed_width_operand_offset(width_layout, operand),
-		rvv_elements_mask(rvv_mixed_width_operand_width_varname(width_layout, operand)));
+	return rvv_mixed_width_operand_is_large(width_layout, operand)
+		? rvv_elements_extract(VARL(source), VARL(RVV_LARGE_EEW_BIT_OFFSET), rvv_elements_mask(RVV_LARGE_EEW))
+		: rvv_binary_operand(source);
 }
 
 /*
@@ -75,15 +71,14 @@ static RzILOpBitVector *rvv_mixed_width_first_operand(RvvMixedWidthBinaryLayout 
  * scalar that rvv_set_narrow_operands() has set. */
 static RzILOpBitVector *rvv_mixed_width_second_operand(bool has_scalar, bool sign) {
 	return has_scalar ? VARL(RVV_SCALAR)
-			  : rvv_elements_extend(rvv_elements_extract(VARL(RVV_SRC2_PHYREG), VARL(RVV_SMALL_EEW_BIT_OFFSET), rvv_elements_mask(RVV_SMALL_EEW)),
-				    sign, RVV_SMALL_EEW);
+			  : rvv_elements_extend(rvv_binary_operand(RVV_SRC2_PHYREG), sign, RVV_EEW);
 }
 
 /* The pre_loop step of the narrow operands: sets their sign bit if any is signed, and
  * the scalar if there is one. NULL if there is nothing to set. */
 static RzILOpEffect *rvv_set_narrow_operands(RzILOpBitVector *scalar, bool any_signed, bool scalar_signed) {
-	return rvv_seq(any_signed ? rvv_set_sign_bit(RVV_SMALL_EEW) : NULL,
-		scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, scalar_signed, RVV_SMALL_EEW)) : NULL);
+	return rvv_seq(any_signed ? rvv_set_sign_bit(RVV_EEW) : NULL,
+		scalar ? SETL(RVV_SCALAR, rvv_elements_extend(scalar, scalar_signed, RVV_EEW)) : NULL);
 }
 
 static RzILOpEffect *rvv_lift_widening_add_sub(RzAnalysis *analysis, cs_insn *insn,
@@ -137,18 +132,18 @@ static RzILOpEffect *rvv_lift_narrowing_clip(RzAnalysis *analysis, cs_insn *insn
 		rvv_elements_round_shift(VARL(RVV_RAW_RESULT), VARL(RVV_SHIFT_DISTANCE), sign, VARL(RVV_VXRM)));
 	RzILOpEffect *set_vxrm = SETL(RVV_VXRM, rvv_vxrm(analysis->bits));
 	RvvILCallback callback = {
-		.pre_loop = rvv_seq(sign ? SEQ2(rvv_set_sign_bit(RVV_SMALL_EEW), rvv_set_sign_bit(RVV_LARGE_EEW)) : NULL,
+		.pre_loop = rvv_seq(sign ? SEQ2(rvv_set_sign_bit(RVV_EEW), rvv_set_sign_bit(RVV_LARGE_EEW)) : NULL,
 			scalar ? SEQ2(set_vxrm, set_distance) : set_vxrm),
 		.pre_element = scalar ? SEQ2(set_raw, set_rounded) : SEQ3(set_raw, set_distance, set_rounded),
 	};
-	rvv_saturate_result(&callback, analysis, RVV_ROUNDED_RESULT, RVV_SMALL_EEW, sign, false);
+	rvv_saturate_result(&callback, analysis, RVV_ROUNDED_RESULT, RVV_EEW, sign, false);
 	return rvv_lift_mixed_width(analysis, insn, RVV_BINARY_NARROW, scalar, false, &callback);
 }
 
 /* The scalar argument of each form; operand is its index among the operands. */
 #define RVV_SCALAR_NONE       NULL
-#define RVV_SCALAR_X(operand) rvv_x_element_operand(analysis->bits, insn, operand, RVV_SMALL_EEW)
-#define RVV_SCALAR_UIMM5      rvv_uimm5_element_operand(insn, 2, RVV_SMALL_EEW)
+#define RVV_SCALAR_X(operand) rvv_x_element_operand(analysis->bits, insn, operand, RVV_EEW)
+#define RVV_SCALAR_UIMM5      rvv_uimm5_element_operand(insn, 2, RVV_EEW)
 
 DEFINE_RVV_LIFTER(vwaddu_vv, rvv_lift_widening_add_sub(analysis, insn, RVV_BINARY_WIDEN, false, false, RVV_SCALAR_NONE))
 DEFINE_RVV_LIFTER(vwaddu_vx, rvv_lift_widening_add_sub(analysis, insn, RVV_BINARY_WIDEN, false, false, RVV_SCALAR_X(2)))

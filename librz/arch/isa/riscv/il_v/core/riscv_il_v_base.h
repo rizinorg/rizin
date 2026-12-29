@@ -90,7 +90,6 @@ RzILOpBitVector *rvv_select_physical_register(int base, int chunk_count,
 	const char *chunk_local, ut32 xlen);
 RzILOpEffect *rvv_commit_physical_register(int base, int chunk_count,
 	const char *chunk_local, const char *value_local, ut32 xlen);
-RzILOpBitVector *rvv_elements_const(ut64 value);
 
 /* Element width locals, by name. Setting one also sets its lane mask, but not its sign bit. */
 RzILOpBitVector *rvv_elements_width(const char *width_varname);

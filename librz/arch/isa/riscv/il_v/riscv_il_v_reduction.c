@@ -3,8 +3,8 @@
 
 #include "riscv_il_v.h"
 #include "core/riscv_il_v_base.h"
+#include "core/riscv_il_v_binary_op.h"
 #include "core/riscv_il_v_core_loop.h"
-#include "core/riscv_il_v_element_processor.h"
 
 #include "analysis_private.h"
 #include "capstone.h"
@@ -31,7 +31,7 @@ static const char *const RVV_REDUCTION_ACCUMULATOR = "_rvv_reduction_accumulator
  * reduction_widen_check): vtype valid, vs2 aligned to LMUL, vstart = 0, and
  * SEW < 64 when widening. */
 static RzILOpEffect *rvv_lift_reduction(RzAnalysis *analysis, cs_insn *insn,
-	const RvvAluOp *op, int accumulator_shift, bool sign) {
+	const RvvBinaryOp *op, int accumulator_shift, bool sign) {
 	rz_return_val_if_fail(op->build, NULL);
 	cs_riscv *ri = &insn->detail->riscv;
 	int vd = rvv_vreg_index(ri->operands[0].reg);
@@ -69,13 +69,13 @@ static RzILOpEffect *rvv_lift_reduction(RzAnalysis *analysis, cs_insn *insn,
 	return BRANCH(legal, body, NOP());
 }
 
-DEFINE_RVV_LIFTER(vredsum_vs, rvv_lift_reduction(analysis, insn, &rvv_op_add, 0, false))
-DEFINE_RVV_LIFTER(vredand_vs, rvv_lift_reduction(analysis, insn, &rvv_op_and, 0, false))
-DEFINE_RVV_LIFTER(vredor_vs, rvv_lift_reduction(analysis, insn, &rvv_op_or, 0, false))
-DEFINE_RVV_LIFTER(vredxor_vs, rvv_lift_reduction(analysis, insn, &rvv_op_xor, 0, false))
-DEFINE_RVV_LIFTER(vredminu_vs, rvv_lift_reduction(analysis, insn, &rvv_op_minu, 0, false))
-DEFINE_RVV_LIFTER(vredmin_vs, rvv_lift_reduction(analysis, insn, &rvv_op_min, 0, true))
-DEFINE_RVV_LIFTER(vredmaxu_vs, rvv_lift_reduction(analysis, insn, &rvv_op_maxu, 0, false))
-DEFINE_RVV_LIFTER(vredmax_vs, rvv_lift_reduction(analysis, insn, &rvv_op_max, 0, true))
-DEFINE_RVV_LIFTER(vwredsumu_vs, rvv_lift_reduction(analysis, insn, &rvv_op_add, 1, false))
-DEFINE_RVV_LIFTER(vwredsum_vs, rvv_lift_reduction(analysis, insn, &rvv_op_add, 1, true))
+DEFINE_RVV_LIFTER(vredsum_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_add, 0, false))
+DEFINE_RVV_LIFTER(vredand_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_and, 0, false))
+DEFINE_RVV_LIFTER(vredor_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_or, 0, false))
+DEFINE_RVV_LIFTER(vredxor_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_xor, 0, false))
+DEFINE_RVV_LIFTER(vredminu_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_minu, 0, false))
+DEFINE_RVV_LIFTER(vredmin_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_min, 0, true))
+DEFINE_RVV_LIFTER(vredmaxu_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_maxu, 0, false))
+DEFINE_RVV_LIFTER(vredmax_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_max, 0, true))
+DEFINE_RVV_LIFTER(vwredsumu_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_add, 1, false))
+DEFINE_RVV_LIFTER(vwredsum_vs, rvv_lift_reduction(analysis, insn, &rvv_binary_op_add, 1, true))

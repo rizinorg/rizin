@@ -865,6 +865,10 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_fcompound_dyn_rmode(RZ_NONNULL RzILOpBit
 
 RZ_API RZ_OWN RzILOpBitVector *rz_il_all_ones(ut32 bits);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_low_bits(RZ_OWN RzILOpBitVector *count, ut32 count_bits, ut32 bits);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_low_bits_saturated(RZ_OWN RzILOpBitVector *count, ut32 bits);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_lowest_set_bit(RZ_OWN RzILOpBitVector *x);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_umin(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y);
+RZ_API RZ_OWN RzILOpBitVector *rz_il_umax(RZ_OWN RzILOpBitVector *x, RZ_OWN RzILOpBitVector *y);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_extract(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *length, ut32 bits);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_deposit(RZ_OWN RzILOpBitVector *value, RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *length, RZ_OWN RzILOpBitVector *fieldval, ut32 bits);
 RZ_API RZ_OWN RzILOpBitVector *rz_il_bit_range(RZ_OWN RzILOpBitVector *start, RZ_OWN RzILOpBitVector *end, ut32 end_bits, ut32 bits);

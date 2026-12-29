@@ -145,7 +145,7 @@ static RzILOpEffect *rvv_spread_active_bits(ut32 bits, ut32 xlen) {
 		SETL(RVV_SPREAD_MASK, rz_il_low_bits(VARL(RVV_SPREAD_RUN), xlen, bits)),
 		REPEAT(UGT(VARL(RVV_SPREAD_RUN), UN(xlen, 1)), step),
 		SETL(RVV_SLIDE_ACTIVE,
-			SUB(SHIFTL0(VARL(RVV_SLIDE_ACTIVE), VARL(RVV_SLIDE_SEW)), VARL(RVV_SLIDE_ACTIVE))));
+			rvv_elements_fill(VARL(RVV_SLIDE_ACTIVE), VARL(RVV_SLIDE_SEW))));
 }
 
 /* RVV_SLIDE_ACTIVE = the bits of the elements in [start, vl), without the
@@ -226,12 +226,11 @@ static RzILOpEffect *rvv_lift_slide(RzAnalysis *analysis, cs_insn *insn, bool up
 						    : riscv_il_get_reg(xlen, ri->operands[2].reg);
 		prepare = SETL(RVV_SLIDE_OFFSET, offset);
 		if (up) {
-			start = ITE(ULT(VARG("vstart"), VARL(RVV_SLIDE_OFFSET)), VARL(RVV_SLIDE_OFFSET), start);
+			start = rz_il_umax(start, VARL(RVV_SLIDE_OFFSET));
 			moved = SHIFTL0(moved, rvv_slide_bits(VARL(RVV_SLIDE_OFFSET)));
 		} else {
 			/* an offset past VLMAX slides everything out; clamp it so that the product cannot wrap */
-			RzILOpBitVector *clamped = ITE(ULT(VARL(RVV_SLIDE_OFFSET), VARL(RVV_PERMUTATION_VLMAX)),
-				VARL(RVV_SLIDE_OFFSET), VARL(RVV_PERMUTATION_VLMAX));
+			RzILOpBitVector *clamped = rz_il_umin(VARL(RVV_SLIDE_OFFSET), VARL(RVV_PERMUTATION_VLMAX));
 			prepare = SEQ2(rvv_set_vlmax(analysis), prepare);
 			moved = LOGAND(moved, rz_il_low_bits(rvv_slide_bits(VARL(RVV_PERMUTATION_VLMAX)), xlen, bits));
 			moved = SHIFTR0(moved, rvv_slide_bits(clamped));
