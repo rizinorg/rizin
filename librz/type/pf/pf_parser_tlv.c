@@ -44,8 +44,8 @@
 
 /* TLV diagnostics share the main parser's positioned-error machinery
  * via the common PF_DIAG macro (declared in pf_internal.h). */
-#define TLV_DIAG(sev, cat, src_ptr, ...) \
-	PF_DIAG(sev, cat, src_ptr, __VA_ARGS__)
+#define TLV_DIAG(ps, sev, cat, src_ptr, ...) \
+	PF_DIAG(ps, sev, cat, src_ptr, __VA_ARGS__)
 
 /* Compose the dispatch key from table name and tag. The caller frees. */
 static char *tlv_key(const char *table, ut64 tag) {
@@ -128,9 +128,9 @@ static int parse_tlv_int_token(const char *s,
  * treated as an unconfigured TLV with safe defaults (tag=u1, len=u2,
  * value as raw).
  */
-int pf_parse_tlv_spec(const char *p, const char *end,
-	RzPfField *fld) {
-	rz_return_val_if_fail(p && fld, 0);
+int pf_parse_tlv_spec(const ParseState *ps, const char *p,
+	const char *end, RzPfField *fld) {
+	rz_return_val_if_fail(ps && p && fld, 0);
 	fld->type = RZ_PF_TLV;
 	fld->endian = RZ_PF_ENDIAN_CTX;
 
@@ -147,19 +147,19 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 	fld->tlv_spec = spec;
 
 	if (p[1] != '(') {
-		TLV_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p,
+		TLV_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p,
 			"pf: V: bare 'V' uses defaults t=u1,l=u2 (no dispatch); "
 			"add '(t=...,l=...,d=table)' to configure\n");
 		return 1;
 	}
 	const char *cl = strchr(p + 2, ')');
 	if (!cl || (end && cl >= end)) {
-		TLV_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p + 1,
+		TLV_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, p + 1,
 			"pf: V: missing closing ')' for TLV spec\n");
 		return 1;
 	}
 	if (cl == p + 2) {
-		TLV_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p + 1,
+		TLV_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SYNTAX, p + 1,
 			"pf: V(): empty body, defaults t=u1,l=u2 will be used\n");
 		return (int)(cl - p) + 1;
 	}
@@ -181,7 +181,7 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 		}
 		char *eq = strchr(cursor, '=');
 		if (!eq) {
-			TLV_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX,
+			TLV_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX,
 				p + 2 + (cursor - body),
 				"pf: V: expected 'key=value', got bare token '%s'\n",
 				cursor);
@@ -211,7 +211,7 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 					spec->tag_size = sz;
 					spec->tag_endian = en;
 				} else {
-					TLV_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_RANGE,
+					TLV_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_RANGE,
 						p + 2 + (cursor - body),
 						"pf: V: bad tag type '%s' "
 						"(expected u1/u2/u4/u8)\n",
@@ -224,7 +224,7 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 					spec->len_size = sz;
 					spec->len_endian = en;
 				} else {
-					TLV_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_RANGE,
+					TLV_DIAG(ps, RZ_PF_ERR_ERROR, RZ_PF_ERRC_RANGE,
 						p + 2 + (cursor - body),
 						"pf: V: bad length type '%s' "
 						"(expected u1/u2/u4/u8)\n",
@@ -236,7 +236,7 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 				} else if (!rz_str_casecmp(v, "le")) {
 					default_e = RZ_PF_ENDIAN_LE;
 				} else {
-					TLV_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC,
+					TLV_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC,
 						p + 2 + (cursor - body),
 						"pf: V: unknown endian '%s' "
 						"(expected le or be)\n",
@@ -248,7 +248,7 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 				if (v[0] == 'a' || v[0] == 'l') {
 					spec->len_includes_header = true;
 				} else if (v[0] != 'v') {
-					TLV_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC,
+					TLV_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC,
 						p + 2 + (cursor - body),
 						"pf: V: unknown header inclusion '%s' "
 						"(expected v, l, or a)\n",
@@ -258,7 +258,7 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 				free(spec->dispatch_name);
 				spec->dispatch_name = rz_str_ndup(v, strlen(v));
 			} else {
-				TLV_DIAG(RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC,
+				TLV_DIAG(ps, RZ_PF_ERR_WARN, RZ_PF_ERRC_SEMANTIC,
 					p + 2 + (cursor - body),
 					"pf: V: unknown key '%s' "
 					"(expected t, l, e, h, or d)\n",

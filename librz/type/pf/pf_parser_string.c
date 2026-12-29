@@ -217,8 +217,8 @@ char *pf_deref_string(const RzPfCtx *ctx, ut64 addr,
 // can only appear immediately after the spec (and optional
 // (encoding)); a separate leading [N] before z/s still means
 // "array of strings", which is parsed at field level.
-int pf_parse_string_spec(const char *p, const char *end,
-	RzPfField *fld) {
+int pf_parse_string_spec(const ParseState *ps, const char *p,
+	const char *end, RzPfField *fld) {
 	fld->type = (p[0] == 'z') ? RZ_PF_ZSTRING : RZ_PF_STRPTR;
 	fld->encoding = RZ_STRING_ENC_UTF8;
 	fld->endian = RZ_PF_ENDIAN_CTX;
@@ -235,7 +235,7 @@ int pf_parse_string_spec(const char *p, const char *end,
 			 * other than "guess" and we got GUESS back, that's
 			 * a typo -- emit a parse-time diagnostic. */
 			if (enc == RZ_STRING_ENC_GUESS && strncmp(enc_name, "guess", 5) != 0) {
-				PF_DIAG(RZ_PF_ERR_WARN,
+				PF_DIAG(ps, RZ_PF_ERR_WARN,
 					RZ_PF_ERRC_SEMANTIC, p,
 					"pf: unknown string encoding '%s', defaulting to guess\n",
 					enc_name);
