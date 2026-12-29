@@ -197,6 +197,51 @@ static void pebble_destroy(RzBinFile *bf) {
 	RZ_FREE(bf->o->bin_obj);
 }
 
+// Build the structured data for the Pebble header, this is what `iH` prints.
+// We already parsed PebbleAppInfo in load_buffer, so here we just dump
+// all the fields into a RzStructuredData map under the "pebble" key.
+// Versions/size/offset/crc/flags are shown in hex like in the other plugins
+// (p9, xbe, ...), name and company are fixed-size strings so we use *_n,
+// and the uuid goes out with ':' separators.
+static RzStructuredData *pebble_structure(RzBinFile *bf) {
+	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
+
+	PebbleAppInfo *pai = pebble_get_pai(bf);
+
+	RzStructuredData *info = rz_structured_data_new_map();
+	if (!info) {
+		return NULL;
+	}
+
+	RzStructuredData *map = rz_structured_data_map_add_map(info, "pebble");
+	if (!map) {
+		rz_structured_data_free(info);
+		return NULL;
+	}
+
+	rz_structured_data_map_add_string_n(map, "header", pai->header, sizeof(pai->header));
+	rz_structured_data_map_add_unsigned(map, "struct_version_major", pai->struct_version.major, true);
+	rz_structured_data_map_add_unsigned(map, "struct_version_minor", pai->struct_version.minor, true);
+	rz_structured_data_map_add_unsigned(map, "sdk_version_major", pai->sdk_version.major, true);
+	rz_structured_data_map_add_unsigned(map, "sdk_version_minor", pai->sdk_version.minor, true);
+	rz_structured_data_map_add_unsigned(map, "app_version_major", pai->app_version.major, true);
+	rz_structured_data_map_add_unsigned(map, "app_version_minor", pai->app_version.minor, true);
+	rz_structured_data_map_add_unsigned(map, "size", pai->size, true);
+	rz_structured_data_map_add_unsigned(map, "entry_offset", pai->offset, true);
+	rz_structured_data_map_add_unsigned(map, "crc", pai->crc, true);
+	rz_structured_data_map_add_string_n(map, "name", pai->name, sizeof(pai->name));
+	rz_structured_data_map_add_string_n(map, "company", pai->company, sizeof(pai->company));
+	rz_structured_data_map_add_unsigned(map, "icon_resource_id", pai->icon_resource_id, true);
+	rz_structured_data_map_add_unsigned(map, "sym_table_addr", pai->sym_table_addr, true);
+	rz_structured_data_map_add_unsigned(map, "flags", pai->flags, true);
+	rz_structured_data_map_add_unsigned(map, "reloc_list_start", pai->reloc_list_start, true);
+	rz_structured_data_map_add_unsigned(map, "num_reloc_entries", pai->num_reloc_entries, true);
+	rz_structured_data_map_add_bytes(map, "uuid", pai->uuid, sizeof(pai->uuid),
+		RZ_STRUCTURED_DATA_FORMAT_COLON);
+
+	return info;
+}
+
 RzBinPlugin rz_bin_plugin_pebble = {
 	.name = "pebble",
 	.desc = "Pebble Watch App",
@@ -210,6 +255,7 @@ RzBinPlugin rz_bin_plugin_pebble = {
 	.maps = &rz_bin_maps_of_file_sections,
 	.sections = pebble_sections,
 	.info = &pebble_info,
+	.bin_structure = &pebble_structure,
 };
 
 #ifndef RZ_PLUGIN_INCORE
