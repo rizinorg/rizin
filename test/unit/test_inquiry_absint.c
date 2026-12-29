@@ -1394,7 +1394,8 @@ bool test_absint_state_pool_reuse(void) {
 	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "first run ok");
 	rz_absint_result_free(interp->inst, res);
 	size_t pool_after_first = rz_pvector_len(&interp->inst->state_pool);
-	mu_assert("state pool populated (>= 2 slots for branch)", pool_after_first >= 2);
+	// Pure-JMP cbz takes the zero-clone branch fast path, so only 1 working slot is pooled.
+	mu_assert_eq(pool_after_first, 1, "pure-JMP branch uses zero-clone fast path (1 working slot)");
 
 	res = NULL;
 	code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_XREFS, &res);

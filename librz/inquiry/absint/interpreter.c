@@ -730,6 +730,22 @@ static bool set_written_vars_to_top(RzAbsIntRunContext *ctx, const RzILOpEffect 
 	return all;
 }
 
+static bool effect_is_pure_pc_or_noop(RZ_NULLABLE const RzILOpEffect *eff) {
+	if (!eff) {
+		return true;
+	}
+	switch (eff->code) {
+	case RZ_IL_OP_EMPTY:
+	case RZ_IL_OP_NOP:
+	case RZ_IL_OP_JMP:
+		return true;
+	case RZ_IL_OP_SEQ:
+		return effect_is_pure_pc_or_noop(eff->op.seq.x) && effect_is_pure_pc_or_noop(eff->op.seq.y);
+	default:
+		return false;
+	}
+}
+
 static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effect, size_t insn_pkt_size) {
 	rz_return_val_if_fail(ctx->astate->pc_state == RZ_ABSINT_PC_CONST, EVAL_RESULT_ERROR);
 #define EVAL_SUB_OR_RETURN_CLEANUP(op, cleanup_local) \
@@ -845,6 +861,37 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		bool may_be_false = val_domain(ctx->inst)->may_be_bool(eval_out, false);
 		ut64 fallthrough_pc = ctx->astate->pc;
 		if (may_be_true && may_be_false) {
+			if (!ctx->block_stores_ret_addr &&
+				effect_is_pure_pc_or_noop(effect->op.branch.true_eff) &&
+				effect_is_pure_pc_or_noop(effect->op.branch.false_eff)) {
+				// Pure control-flow branch (no data writes, no call clobber): evaluate both arms
+				// against ctx->astate by saving/restoring only pc and pc_state, avoiding a state clone.
+				RzAbsIntPCState orig_pc_state = ctx->astate->pc_state;
+				ut64 orig_pc = ctx->astate->pc;
+				EVAL_SUB_OR_RETURN_CLEANUP(effect->op.branch.true_eff, {
+					ctx->astate->pc_state = orig_pc_state;
+					ctx->astate->pc = orig_pc;
+				});
+				RzAbsIntPCState true_pc_state = ctx->astate->pc_state;
+				ut64 true_pc = ctx->astate->pc;
+				ctx->astate->pc_state = orig_pc_state;
+				ctx->astate->pc = orig_pc;
+				EVAL_SUB_OR_RETURN(effect->op.branch.false_eff);
+				if ((true_pc_state != ctx->astate->pc_state || true_pc != ctx->astate->pc) &&
+					interp_is_collecting_states(ctx)) {
+					RzAbsIntPCState false_pc_state = ctx->astate->pc_state;
+					ut64 false_pc = ctx->astate->pc;
+					ctx->astate->pc_state = true_pc_state;
+					ctx->astate->pc = true_pc;
+					rz_absint_run_push(ctx, ctx->astate, true_pc_state == RZ_ABSINT_PC_CONST && true_pc == fallthrough_pc);
+					if (true_pc_state == RZ_ABSINT_PC_CONST && !rz_vector_contains(&ctx->block->jump_targets, &true_pc)) {
+						rz_vector_push(&ctx->block->jump_targets, &true_pc);
+					}
+					ctx->astate->pc_state = false_pc_state;
+					ctx->astate->pc = false_pc;
+				}
+				break;
+			}
 			RzAbsIntState *true_state = rz_absint_state_pool_acquire_clone(ctx->inst, ctx->astate);
 			if (!true_state) {
 				res = EVAL_RESULT_ERROR;
