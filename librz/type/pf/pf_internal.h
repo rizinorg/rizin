@@ -86,7 +86,7 @@ char *pf_deref_string(const RzPfCtx *ctx, ut64 addr, RzStrEnc enc);
 /* ---- Bitfields (pf_parser_bitfield.c) -------------------------------- */
 
 int pf_parse_bitflag_list(const ParseState *ps, const char *body,
-	RzPfBitflag **out_arr, int *out_count);
+	const char *src, RzPfBitflag **out_arr, int *out_count);
 int pf_maybe_inline_bitfield(const ParseState *ps, const char *p_after_spec,
 	const char *spec_end, RzPfField *fld, int size_bytes);
 

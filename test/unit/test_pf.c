@@ -2262,6 +2262,24 @@ static bool test_pf_diag_tlv_unknown_key(void) {
 	mu_end;
 }
 
+static bool test_pf_diag_bitfield_entry_position(void) {
+	RzPfFormat *fmt = rz_pf_parse("B4(R=1,W) perm");
+	mu_assert_notnull(fmt, "parse entry without '='");
+	mu_assert_eq(fmt->nerrors, 1, "one diagnostic");
+	mu_assert_eq(fmt->errors[0].category, RZ_PF_ERRC_SYNTAX, "syntax error");
+	mu_assert_eq(fmt->errors[0].pos, 7, "position of W");
+	rz_pf_format_free(fmt);
+
+	fmt = rz_pf_parse("B4(=1,W=2) perm");
+	mu_assert_notnull(fmt, "parse entry without name");
+	mu_assert_eq(fmt->nerrors, 1, "one diagnostic");
+	mu_assert_eq(fmt->errors[0].category, RZ_PF_ERRC_SYNTAX, "syntax error");
+	mu_assert_eq(fmt->errors[0].pos, 3, "position of =1");
+	mu_assert_eq(fmt->fields[0].bitflag_count, 1, "W=2 kept");
+	rz_pf_format_free(fmt);
+	mu_end;
+}
+
 static bool test_pf_diag_errors_to_string(void) {
 	RzPfFormat *fmt = rz_pf_parse("x4!x4 a b");
 	mu_assert_notnull(fmt, "parse");
@@ -3238,6 +3256,7 @@ int all_tests(void) {
 	mu_run_test(test_pf_diag_tlv_missing_close_paren);
 	mu_run_test(test_pf_diag_tlv_bad_tag_type);
 	mu_run_test(test_pf_diag_tlv_unknown_key);
+	mu_run_test(test_pf_diag_bitfield_entry_position);
 	mu_run_test(test_pf_diag_errors_to_string);
 	mu_run_test(test_pf_diag_clean_parse_no_errors);
 	mu_run_test(test_pf_diag_source_captured);
