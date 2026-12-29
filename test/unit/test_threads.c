@@ -866,6 +866,58 @@ bool test_thread_ring_buf_reader_cond(void) {
 	mu_end;
 }
 
+typedef struct {
+	RzThreadLock *lock;
+	RzThreadCond *cond;
+	bool ready;
+} CondTimedWaitCtx;
+
+static void *thread_cond_signaler(void *user) {
+	CondTimedWaitCtx *ctx = (CondTimedWaitCtx *)user;
+	rz_sys_usleep(10000);
+	rz_th_lock_enter(ctx->lock);
+	ctx->ready = true;
+	rz_th_cond_signal(ctx->cond);
+	rz_th_lock_leave(ctx->lock);
+	return NULL;
+}
+
+bool test_thread_cond_timedwait(void) {
+	CondTimedWaitCtx ctx = {
+		.lock = rz_th_lock_new(false),
+		.cond = rz_th_cond_new(),
+		.ready = false,
+	};
+	mu_assert_notnull(ctx.lock, "lock alloc");
+	mu_assert_notnull(ctx.cond, "cond alloc");
+
+	// Timeout case: nobody signals, should return false after ~10ms.
+	rz_th_lock_enter(ctx.lock);
+	bool signaled = rz_th_cond_timedwait(ctx.cond, ctx.lock, 10000);
+	rz_th_lock_leave(ctx.lock);
+	mu_assert_false(signaled, "timedwait returns false on timeout");
+
+	// Signal case: worker signals after 10ms, well before 2s timeout.
+	RzThread *th = rz_th_new(thread_cond_signaler, &ctx);
+	mu_assert_notnull(th, "signaler thread");
+	rz_th_lock_enter(ctx.lock);
+	while (!ctx.ready) {
+		signaled = rz_th_cond_timedwait(ctx.cond, ctx.lock, 2000000);
+		if (!signaled && !ctx.ready) {
+			break;
+		}
+	}
+	bool ready = ctx.ready;
+	rz_th_lock_leave(ctx.lock);
+	rz_th_wait(th);
+	rz_th_free(th);
+	mu_assert_true(ready, "timedwait woken by signal");
+
+	rz_th_cond_free(ctx.cond);
+	rz_th_lock_free(ctx.lock);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_thread_limit);
 	mu_run_test(test_thread_pool_cores);
@@ -882,6 +934,7 @@ int all_tests() {
 	mu_run_test(test_thread_ring_buf_writer_clear);
 	mu_run_test(test_thread_ring_buf_writer_close);
 	mu_run_test(test_thread_ring_buf_reader_cond);
+	mu_run_test(test_thread_cond_timedwait);
 	return tests_passed != tests_run;
 }
 

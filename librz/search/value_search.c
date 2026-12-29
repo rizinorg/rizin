@@ -59,7 +59,7 @@ failed_to_read:
 }
 
 static bool values_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	if (!fopts) {
 		RZ_LOG_ERROR("bytes_find requires valid find options.\n");
 		return false;
@@ -89,7 +89,7 @@ static bool values_find(RzSearchFindOpt *fopts, void *user, ut64 address, const 
 			case RZ_INTERVAL_IN:
 				(*n_hits)++;
 				RzSearchHit *hit = rz_search_hit_new("value", address + offset, range->width, NULL);
-				if (!hit || !rz_th_queue_push(hits, hit, true)) {
+				if (!hit || !rz_list_append(hits, hit)) {
 					rz_search_hit_free(hit);
 					return false;
 				}

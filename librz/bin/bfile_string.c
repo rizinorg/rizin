@@ -16,7 +16,8 @@ typedef struct search_interval_t {
 typedef struct shared_data_t {
 	RzThreadLock *lock;
 	RzBinFile *bf;
-	HtUP *strings_db;
+	const ut8 *direct_buf;
+	ut64 direct_buf_size;
 	RzStrEnc string_encoding;
 	size_t max_uni_blocks;
 	size_t buffer_size;
@@ -36,13 +37,6 @@ typedef struct search_thread_data_t {
 static st64 shared_data_read_at(SharedData *sd, ut64 addr, ut8 *buf, ut64 size) {
 	rz_th_lock_enter(sd->lock);
 	st64 ret = rz_buf_read_at(sd->bf->buf, addr, buf, size);
-	rz_th_lock_leave(sd->lock);
-	return ret;
-}
-
-static bool shared_ht_up_insert(SharedData *sd, const ut64 key, void *value) {
-	rz_th_lock_enter(sd->lock);
-	bool ret = ht_up_insert(sd->strings_db, key, value);
 	rz_th_lock_leave(sd->lock);
 	return ret;
 }
@@ -237,18 +231,22 @@ static RzList /*<RzDetectedString *>*/ *string_scan_range(SharedData *shared, co
 		.user_unprintable = shared->user_unprintable,
 	};
 
-	ut8 *buf = calloc(interval_size, 1);
-	if (!buf) {
-		RZ_LOG_ERROR("bin_file_strings: cannot allocate string seac buffer.\n");
-		rz_list_free(found);
-		return NULL;
-	}
-
-	shared_data_read_at(shared, paddr, buf, interval_size);
-
 	ut64 end = paddr + interval_size;
-	int count = rz_scan_strings_raw(buf, found, &scan_opt, paddr, end, shared->string_encoding);
-	free(buf);
+	int count = 0;
+	if (shared->direct_buf && paddr <= shared->direct_buf_size && interval_size <= shared->direct_buf_size - paddr) {
+		count = rz_scan_strings_raw(shared->direct_buf + paddr, found, &scan_opt, paddr, end, shared->string_encoding);
+	} else {
+		ut8 *buf = calloc(interval_size, 1);
+		if (!buf) {
+			RZ_LOG_ERROR("bin_file_strings: cannot allocate string seac buffer.\n");
+			rz_list_free(found);
+			return NULL;
+		}
+
+		shared_data_read_at(shared, paddr, buf, interval_size);
+		count = rz_scan_strings_raw(buf, found, &scan_opt, paddr, end, shared->string_encoding);
+		free(buf);
+	}
 
 	if (count <= 0) {
 		RZ_FREE_CUSTOM(found, rz_list_free);
@@ -294,8 +292,6 @@ static void *search_string_thread_runner(SearchThreadData *std) {
 			// find virt address.
 			bstr->paddr += bf->o->boffset;
 			bstr->vaddr = rz_bin_object_p2v(bf->o, bstr->paddr);
-
-			shared_ht_up_insert(shared, bstr->vaddr, bstr);
 		}
 
 		rz_list_free(list);
@@ -426,13 +422,14 @@ static int string_compare_sort(const RzBinString *a, const RzBinString *b, void 
 	return 0;
 }
 
-static void scan_cfstring_table(RzBinFile *bf, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results, ut64 max_region_size) {
+static void scan_cfstring_table(RzBinFile *bf, RzPVector /*<RzBinString *>*/ *results, ut64 max_region_size) {
 	void **iter = NULL;
 	RzBinSection *section = NULL;
 	RzBinObject *o = bf->o;
 	if (!o) {
 		return;
 	}
+	HtUP *strings_db = NULL;
 	rz_pvector_foreach (o->sections, iter) {
 		section = *iter;
 		if (!section->name || section->paddr >= bf->size) {
@@ -445,9 +442,25 @@ static void scan_cfstring_table(RzBinFile *bf, HtUP *strings_db, RzPVector /*<Rz
 		}
 
 		if (strstr(section->name, "__cfstring")) {
+			if (!strings_db) {
+				size_t n_results = rz_pvector_len(results);
+				strings_db = (n_results > 0 && n_results <= UT32_MAX)
+					? ht_up_new_size((ut32)n_results, NULL, NULL)
+					: ht_up_new(NULL, NULL);
+				if (!strings_db) {
+					RZ_LOG_ERROR("bin_file_strings: cannot allocate string map.\n");
+					return;
+				}
+				void **str_it;
+				rz_pvector_foreach (results, str_it) {
+					RzBinString *bstr = *str_it;
+					ht_up_insert(strings_db, bstr->vaddr, bstr);
+				}
+			}
 			string_scan_range_cfstring(bf, strings_db, results, section);
 		}
 	}
+	ht_up_free(strings_db);
 }
 
 /**
@@ -601,7 +614,6 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings_encoded(RZ_NONN
 RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBinFile *bf, RZ_NONNULL const RzBinStringSearchOpt *opt) {
 	rz_return_val_if_fail(bf && opt, NULL);
 
-	HtUP *strings_db = NULL;
 	RzPVector *results = NULL;
 	RzThreadQueue *intervals = NULL;
 	RzThreadPool *pool = NULL;
@@ -647,12 +659,6 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 		goto fail;
 	}
 
-	strings_db = ht_up_new(NULL, NULL);
-	if (!strings_db) {
-		RZ_LOG_ERROR("bin_file_strings: cannot allocate string map.\n");
-		goto fail;
-	}
-
 	RzListIter *it;
 	RzInterval *itv;
 	rz_list_foreach (itv_list, it, itv) {
@@ -665,7 +671,8 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 	rz_list_free(itv_list);
 	itv_list = NULL;
 
-	if (rz_th_queue_is_empty(intervals)) {
+	size_t n_intervals = rz_th_queue_size(intervals);
+	if (!n_intervals) {
 		// we just fail directly and return an empty vector, since there are no search intervals.
 		goto fail;
 	}
@@ -676,10 +683,22 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 		prefer_big_endian = binfo && binfo->arch ? binfo->big_endian : false;
 	}
 
+	const ut8 *direct_buf = NULL;
+	ut64 direct_buf_size = 0;
+	if (bf->buf && (bf->buf->type == RZ_BUFFER_BYTES || bf->buf->type == RZ_BUFFER_MMAP)) {
+		const ut8 *whole = rz_buf_get_whole_hot_paths(bf->buf, &direct_buf_size);
+		if (whole && direct_buf_size != UT64_MAX) {
+			direct_buf = whole;
+		} else {
+			direct_buf_size = 0;
+		}
+	}
+
 	SharedData shared = {
 		.lock = lock,
 		.bf = bf,
-		.strings_db = strings_db,
+		.direct_buf = direct_buf,
+		.direct_buf_size = direct_buf_size,
 		.buffer_size = opt->max_length,
 		.string_encoding = opt->string_encoding,
 		.min_str_length = opt->min_length,
@@ -693,8 +712,9 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 		shared.min_str_length = RZ_BIN_STRING_SEARCH_MIN_STRING;
 	}
 
-	RZ_LOG_VERBOSE("bin_file_strings: using %u threads\n", (ut32)pool_size);
-	for (size_t i = 0; i < pool_size; ++i) {
+	size_t active_threads = RZ_MIN(pool_size, n_intervals);
+	RZ_LOG_VERBOSE("bin_file_strings: using %u threads\n", (ut32)active_threads);
+	for (size_t i = 0; i < active_threads; ++i) {
 		if (!create_string_search_thread(pool, intervals, &shared)) {
 			interrupt_pool(pool);
 			goto fail;
@@ -722,7 +742,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 	}
 
 	if (opt->mode != RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY) {
-		scan_cfstring_table(bf, strings_db, results, opt->max_region_size);
+		scan_cfstring_table(bf, results, opt->max_region_size);
 	}
 	rz_pvector_sort(results, (RzPVectorComparator)string_compare_sort, NULL);
 
@@ -739,7 +759,6 @@ fail:
 		rz_th_pool_free(pool);
 	}
 	rz_list_free(itv_list);
-	ht_up_free(strings_db);
 	rz_th_lock_free(lock);
 	rz_th_queue_free(intervals);
 	return results;

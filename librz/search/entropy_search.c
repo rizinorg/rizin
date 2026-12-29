@@ -61,7 +61,7 @@ static RzSearchHit *calculate_entropy_and_compare(RzHashCfg *cfg, const SearchEn
 }
 
 static bool entropy_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	SearchEntropy *ctx = (SearchEntropy *)user;
 
 	RzHashCfg *entropy_norm = rz_hash_cfg_new_with_algo2(ctx->rz_hash, "entropy");
@@ -98,7 +98,7 @@ static bool entropy_find(RzSearchFindOpt *fopts, void *user, ut64 address, const
 			RzSearchHit *hit = calculate_entropy_and_compare(hcfg, range, address + offset, bytes + offset, block_size);
 			if (!hit) {
 				continue;
-			} else if (!rz_th_queue_push(hits, hit, true)) {
+			} else if (!rz_list_append(hits, hit)) {
 				rz_search_hit_free(hit);
 				rz_hash_cfg_free(entropy_norm);
 				rz_hash_cfg_free(entropy_fract);

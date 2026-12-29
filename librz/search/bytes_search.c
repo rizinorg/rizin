@@ -35,8 +35,60 @@ RZ_API RZ_OWN RzSearchBytesPattern *rz_search_bytes_pattern_new(RZ_OWN ut8 *byte
 		return NULL;
 	}
 	pat->bytes = bytes;
+	pat->anchor_offset = SIZE_MAX;
+	pat->check_offset = SIZE_MAX;
 	if (compile_regex) {
 		pat->regex = rz_regex_new_bytes(bytes, length, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT, NULL);
+	} else if (mask) {
+		bool all_ff = true;
+		size_t first_exact = SIZE_MAX;
+		size_t last_exact = SIZE_MAX;
+		// Prefer the last non-0x00/0xff exact byte as memchr() anchor (prefixes like 0x48/0x00
+		// often sit at index 0), and retain a distinct exact byte for 1-cycle pre-rejection.
+		for (size_t i = 0; i < length; i++) {
+			if (mask[i] != 0xff) {
+				all_ff = false;
+				continue;
+			}
+			if (first_exact == SIZE_MAX) {
+				first_exact = i;
+			}
+			last_exact = i;
+			ut8 b = bytes[i];
+			if (pat->anchor_offset == SIZE_MAX ||
+				(b != 0x00 && b != 0xff) ||
+				(b != 0x00 && (pat->anchor_byte == 0x00 || pat->anchor_byte == 0xff))) {
+				pat->anchor_offset = i;
+				pat->anchor_byte = b;
+			}
+		}
+		if (pat->anchor_offset != SIZE_MAX) {
+			size_t check_off = first_exact != pat->anchor_offset ? first_exact : last_exact;
+			if (check_off != SIZE_MAX && check_off != pat->anchor_offset) {
+				pat->check_offset = check_off;
+				pat->check_byte = bytes[check_off];
+			}
+		}
+		if (all_ff) {
+			free(mask);
+			mask = NULL;
+		}
+	} else {
+		size_t anchor_off = 0;
+		for (size_t i = 0; i < length; i++) {
+			ut8 b = bytes[i];
+			if ((b != 0x00 && b != 0xff) ||
+				(b != 0x00 && (bytes[anchor_off] == 0x00 || bytes[anchor_off] == 0xff))) {
+				anchor_off = i;
+			}
+		}
+		pat->anchor_offset = anchor_off;
+		pat->anchor_byte = bytes[anchor_off];
+		if (length > 1) {
+			size_t check_off = anchor_off == 0 ? length - 1 : 0;
+			pat->check_offset = check_off;
+			pat->check_byte = bytes[check_off];
+		}
 	}
 	pat->mask = mask;
 	pat->length = length;
@@ -76,7 +128,14 @@ RZ_API size_t rz_search_bytes_pattern_len(RZ_NONNULL const RzSearchBytesPattern 
 
 RZ_API RZ_OWN RzSearchBytesPattern *rz_search_bytes_pattern_copy(RZ_NONNULL RZ_BORROW RzSearchBytesPattern *hp) {
 	rz_return_val_if_fail(hp, NULL);
-	return rz_search_bytes_pattern_new(rz_new_copy(hp->length, hp->bytes), rz_new_copy(hp->length, hp->mask), hp->length, hp->pattern_desc, hp->regex != NULL);
+	ut8 *bytes_copy = rz_new_copy(hp->length, hp->bytes);
+	ut8 *mask_copy = hp->mask ? rz_new_copy(hp->length, hp->mask) : NULL;
+	if (!bytes_copy || (hp->mask && !mask_copy)) {
+		free(bytes_copy);
+		free(mask_copy);
+		return NULL;
+	}
+	return rz_search_bytes_pattern_new(bytes_copy, mask_copy, hp->length, hp->pattern_desc, hp->regex != NULL);
 }
 
 static bool parse_custom_mask(const char *bytes_pattern, const RzRegexMatch *mask_match, const RzRegexMatch *bytes_match, ut8 *mask) {
@@ -207,7 +266,7 @@ static inline bool bytes_pattern_compare_masked(RZ_BORROW RZ_NONNULL const ut8 *
 }
 
 static bool bytes_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	if (!fopts) {
 		RZ_LOG_ERROR("bytes_find requires valid find options.\n");
 		return false;
@@ -235,7 +294,7 @@ static bool bytes_find(RzSearchFindOpt *fopts, void *user, ut64 address, const R
 					continue;
 				}
 				RzSearchHit *hit = rz_search_hit_new(hp->pattern_desc, address + group0->start, group0->len, NULL);
-				if (!hit || !rz_th_queue_push(hits, hit, true)) {
+				if (!hit || !rz_list_append(hits, hit)) {
 					rz_search_hit_free(hit);
 					rz_pvector_free(matches);
 					return false;
@@ -245,30 +304,93 @@ static bool bytes_find(RzSearchFindOpt *fopts, void *user, ut64 address, const R
 			rz_pvector_free(matches);
 			continue;
 		}
-		for (size_t offset = 0; offset < size;) {
-			RAW_BUF_ITER_ALIGN(fopts, address, offset);
-			size_t leftovers = size - offset;
-			if (hp->length > leftovers) {
-				break;
+		if (size < hp->length) {
+			continue;
+		}
+		const size_t max_offset = size - hp->length;
+		const size_t align = fopts->alignment;
+		if (hp->anchor_offset != SIZE_MAX) {
+			const size_t anchor_off = hp->anchor_offset;
+			const ut8 anchor_byte = hp->anchor_byte;
+			const size_t check_off = hp->check_offset;
+			const ut8 check_byte = hp->check_byte;
+			size_t offset = 0;
+			while (offset <= max_offset) {
+				if (align > 1) {
+					size_t pad = rz_mem_align_padding(address + offset, align);
+					if (pad > max_offset - offset) {
+						break;
+					}
+					offset += pad;
+				}
+				const ut8 *match = memchr(raw_buf + offset + anchor_off, anchor_byte, max_offset - offset + 1);
+				if (!match) {
+					break;
+				}
+				offset = (size_t)(match - raw_buf) - anchor_off;
+				if (align > 1) {
+					size_t pad = rz_mem_align_padding(address + offset, align);
+					if (pad != 0) {
+						if (pad > max_offset - offset) {
+							break;
+						}
+						offset += pad;
+						continue;
+					}
+				}
+				bool matched = (check_off == SIZE_MAX || raw_buf[offset + check_off] == check_byte) &&
+					(hp->length <= 1 || (!hp->mask && hp->length == 2) ||
+						(hp->mask ? bytes_pattern_compare_masked(raw_buf + offset, hp)
+							  : bytes_pattern_compare_no_mask(raw_buf + offset, hp)));
+				if (!matched) {
+					size_t miss_step = align > 1 ? align : 1;
+					if (miss_step > max_offset - offset) {
+						break;
+					}
+					offset += miss_step;
+					continue;
+				}
+				RzSearchHit *hit = rz_search_hit_new(hp->pattern_desc, address + offset, hp->length, NULL);
+				if (!hit || !rz_list_append(hits, hit)) {
+					rz_search_hit_free(hit);
+					return false;
+				}
+				(*n_hits)++;
+				size_t step = fopts->match_overlap ? 1 : hp->length;
+				if (step > max_offset - offset) {
+					break;
+				}
+				offset += step;
 			}
-			if (!hp->mask) {
-				if (!bytes_pattern_compare_no_mask(raw_buf + offset, hp)) {
-					offset++;
-					continue;
+			continue;
+		}
+		for (size_t offset = 0; offset <= max_offset;) {
+			if (align > 1) {
+				size_t pad = rz_mem_align_padding(address + offset, align);
+				if (pad > max_offset - offset) {
+					break;
 				}
-			} else {
-				if (!bytes_pattern_compare_masked(raw_buf + offset, hp)) {
-					offset++;
-					continue;
+				offset += pad;
+			}
+			if (!bytes_pattern_compare_masked(raw_buf + offset, hp)) {
+				size_t miss_step = align > 1 ? align : 1;
+				if (miss_step > max_offset - offset) {
+					break;
 				}
+				offset += miss_step;
+				continue;
 			}
 			RzSearchHit *hit = rz_search_hit_new(hp->pattern_desc, address + offset, hp->length, NULL);
-			if (!hit || !rz_th_queue_push(hits, hit, true)) {
+			if (!hit || !rz_list_append(hits, hit)) {
 				rz_search_hit_free(hit);
 				return false;
 			}
 			(*n_hits)++;
-			offset += fopts->match_overlap ? 1 : hp->length;
+			size_t step = fopts->match_overlap ? 1 : hp->length;
+			if (step > max_offset - offset) {
+				break;
+			}
+			offset += step;
 		}
 	}
 	return true;
@@ -342,7 +464,14 @@ RZ_API bool rz_search_collection_bytes_add(RZ_NONNULL RzSearchCollection *col, R
 		return false;
 	}
 
-	RzSearchBytesPattern *hp = rz_search_bytes_pattern_new(rz_new_copy(length, bytes), rz_new_copy(length, mask), length, pattern_desc, false);
+	ut8 *bytes_copy = rz_new_copy(length, bytes);
+	ut8 *mask_copy = mask ? rz_new_copy(length, mask) : NULL;
+	if (!bytes_copy || (mask && !mask_copy)) {
+		free(bytes_copy);
+		free(mask_copy);
+		return false;
+	}
+	RzSearchBytesPattern *hp = rz_search_bytes_pattern_new(bytes_copy, mask_copy, length, pattern_desc, false);
 	if (!hp) {
 		return false;
 	} else if (!rz_pvector_push((RzPVector *)col->user, hp)) {

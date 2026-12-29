@@ -78,7 +78,7 @@ static void align_offsets(RzUtilStrScanOptions options, RzStrEnc encoding, RzDet
 }
 
 static bool native_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, ut64 offset, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 
 	ut64 size;
 	const ut8 *raw_buf = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &size);
@@ -111,7 +111,7 @@ static bool native_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, ut
 		rz_strf(hit_type, "string.%s", rz_str_enc_as_string(find->encoding));
 		RzSearchHitDetail *char_len = rz_search_hit_detail_unsigned_new(group0->len);
 		RzSearchHit *hit = rz_search_hit_new(hit_type, str_mem_offset + offset, str_mem_len, char_len);
-		if (!hit || !rz_th_queue_push(hits, hit, true)) {
+		if (!hit || !rz_list_append(hits, hit)) {
 			rz_search_hit_free(hit);
 			rz_pvector_free(matches);
 			return false;
@@ -139,7 +139,7 @@ static inline int next_i(int i, RzStrEnc enc, size_t alignment) {
 }
 
 static bool adjusted_buffer_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, ut64 offset, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	if (fopt->alignment < 4 && !RZ_BETWEEN(1, fopt->alignment, 2)) {
 		rz_warn_if_reached();
 		return false;
@@ -217,7 +217,7 @@ static inline bool do_search_with_adjusted_buffer(RzStrEnc encoding, size_t alig
 }
 
 static bool string_find(RzSearchFindOpt *fopt, void *user, ut64 offset, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	rz_return_val_if_fail(fopt, false);
 
 	void *data = NULL;
@@ -311,7 +311,7 @@ static bool string_find(RzSearchFindOpt *fopt, void *user, ut64 offset, const Rz
 				rz_strf(hit_type, "string.%s", rz_str_enc_as_string(detected->encoding));
 				RzSearchHitDetail *char_len = rz_search_hit_detail_unsigned_new(find->length);
 				RzSearchHit *hit = rz_search_hit_new(hit_type, str_mem_offset + offset, str_mem_len, char_len);
-				if (!hit || !rz_th_queue_push(hits, hit, true)) {
+				if (!hit || !rz_list_append(hits, hit)) {
 					rz_search_hit_free(hit);
 					rz_list_free(found);
 					rz_pvector_free(matches);
