@@ -297,3 +297,46 @@ EXPECT=<<EOF
 0x00000050  0x0000600d 0x00000050                        .`..P...
 EOF
 RUN
+
+NAME=MinGW COFF: long section names
+FILE=bins/coff/mingw_long_section_names.obj
+CMDS=<<EOF
+iS
+is
+id~: DW_TAG_subprogram
+EOF
+EXPECT=<<EOF
+     paddr size      vaddr vsize align perm name            type flags                                      
+------------------------------------------------------------------------------------------------------------
+0x0000021c 0x20 0x00000000  0x20   0x0 -r-x .text                CNT_CODE,ALIGN_16BYTES
+0x00000000  0x0 0x00000020   0x0   0x0 -rw- .data                CNT_INIT_DATA,ALIGN_16BYTES
+0x00000000  0x0 0x00000030   0x0   0x0 -rw- .bss                 CNT_UNIN_DATA,ALIGN_16BYTES
+0x0000023c  0x8 0x00000040   0x8   0x0 -r-- .xdata               CNT_INIT_DATA,ALIGN_4BYTES
+0x00000244  0xc 0x00000050   0xc   0x0 -r-- .pdata               CNT_INIT_DATA,ALIGN_4BYTES
+0x00000250 0x9f 0x00000060  0x9f   0x0 -r-- .debug_info          CNT_INIT_DATA,ALIGN_1BYTES,MEM_DISCARDABLE
+0x000002ef 0x55 0x00000100  0x55   0x0 -r-- .debug_abbrev        CNT_INIT_DATA,ALIGN_1BYTES,MEM_DISCARDABLE
+0x00000344 0x30 0x00000160  0x30   0x0 -r-- .debug_aranges       CNT_INIT_DATA,ALIGN_1BYTES,MEM_DISCARDABLE
+0x00000374 0x4f 0x00000190  0x4f   0x0 -r-- .debug_line          CNT_INIT_DATA,ALIGN_1BYTES,MEM_DISCARDABLE
+0x00000000  0x0 0x000001e0   0x0   0x0 -r-- .debug_str           CNT_INIT_DATA,ALIGN_1BYTES,MEM_DISCARDABLE
+0x000003c3 0x43 0x000001f0  0x43   0x0 -r-- .debug_line_str      CNT_INIT_DATA,ALIGN_1BYTES,MEM_DISCARDABLE
+0x00000406 0x30 0x00000240  0x30   0x0 -r-- .rdata_zzz           CNT_INIT_DATA,ALIGN_16BYTES
+0x00000436 0x40 0x00000270  0x40   0x0 -r-- .debug_frame         CNT_INIT_DATA,ALIGN_8BYTES,MEM_DISCARDABLE
+nth      paddr      vaddr bind   type size lib name            
+---------------------------------------------------------------
+  0 0x00000000 ---------- LOCAL  FILE    4     .file
+  0 0x0000021c 0x00000000 GLOBAL FUNC    4     add
+  0 0x0000021c 0x00000000 LOCAL  SECT    4     .text
+  0 0x00000000 0x00000020 LOCAL  SECT    4     .data
+  0 0x00000000 0x00000030 LOCAL  SECT    4     .bss
+  0 0x0000023c 0x00000040 LOCAL  SECT    4     .xdata
+  0 0x00000244 0x00000050 LOCAL  SECT    4     .pdata
+  0 0x00000250 0x00000060 LOCAL  SECT    4     .debug_info
+  0 0x000002ef 0x00000100 LOCAL  SECT    4     .debug_abbrev
+  0 0x00000344 0x00000160 LOCAL  SECT    4     .debug_aranges
+  0 0x00000374 0x00000190 LOCAL  SECT    4     .debug_line
+  0 0x000003c3 0x000001f0 LOCAL  SECT    4     .debug_line_str
+  0 0x00000406 0x00000240 LOCAL  SECT    4     .rdata$zzz
+  0 0x00000436 0x00000270 LOCAL  SECT    4     .debug_frame
+0x00005e: DW_TAG_subprogram [3]
+EOF
+RUN
