@@ -24,7 +24,6 @@ static const char *const RVV_SEW = "_rvv_sew";
 
 /* ---------------------------- register-group moves ---------------------------- */
 
-static const char *const RVV_EFFECT_END_BIT = "_rvv_effect_end_bit";
 static const char *const RVV_RANGE_MASK = "_rvv_range_mask";
 
 static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
@@ -49,10 +48,7 @@ static RzILOpEffect *rvv_lift_vector_move(RzAnalysis *analysis, cs_insn *insn) {
 	RzILOpEffect *update = SETL(RVV_DST_PHYREG,
 		rz_il_blend(VARL(RVV_DST_PHYREG), VARL(RVV_SRC1_PHYREG), VARL(RVV_RANGE_MASK)));
 	RvvILCallback callback = {
-		.effect = SEQ3(
-			SETL(RVV_EFFECT_END_BIT, rvv_effect_end_bit_offset()),
-			SETL(RVV_RANGE_MASK, range_mask),
-			update),
+		.effect = SEQ2(SETL(RVV_RANGE_MASK, range_mask), update),
 	};
 	return BRANCH(legal,
 		foreach_vec_element_lanewise(analysis, &layout, lmul_range,

@@ -7,13 +7,17 @@
 #include "riscv_il_v_base.h"
 
 typedef enum {
+	/** The callback runs once per active element. */
 	RVV_LANEWISE_EFFECT_ONE_ELEMENT,
+	/** The callback runs once per physical register, on the bits from the current bit
+	 * offset up to RVV_EFFECT_END_BIT. It has to do any masking itself. */
 	RVV_LANEWISE_EFFECT_FULL_PHYREG,
 } RvvLanewiseEffectSize;
 
 extern const char *const RVV_DST_PHYREG;
 extern const char *const RVV_EEW;
 extern const char *const RVV_EEW_BIT_OFFSET;
+extern const char *const RVV_EFFECT_END_BIT;
 extern const char *const RVV_ELEM_INDEX;
 extern const char *const RVV_LARGE_EEW;
 extern const char *const RVV_LARGE_EEW_BIT_OFFSET;
@@ -30,13 +34,16 @@ extern const char *const RVV_SRC2_PHYREG;
  *   core loop initialization
  *   pre_loop
  *   while (elements are left) {
- *       load the next physical registers, if needed
- *       if (the element is active) {
- *           pre_element
- *           destination element = value
- *           effect
+ *       load the current physical registers
+ *       while (elements are left in them) {
+ *           if (the element is active) {
+ *               pre_element
+ *               destination element = value
+ *               effect
+ *           }
+ *           advance
  *       }
- *       advance
+ *       write the destination register back
  *   }
  *   core loop finalization
  *
@@ -77,7 +84,6 @@ RzILOpEffect *rvv_lift_elementwise_to_mask(RzAnalysis *analysis, const RvvOperan
 	const RvvILCallback *callback);
 RzILOpEffect *rvv_seq(RzILOpEffect *first, RzILOpEffect *second);
 RzILOpBitVector *rvv_binary_operand(const char *source);
-RzILOpBitVector *rvv_effect_end_bit_offset(void);
 RzILOpBitVector *rvv_mask_bit(const char *mask_register);
 RzILOpBitVector *rvv_elements_extend(RzILOpBitVector *value, bool sign, const char *width_varname);
 RzILOpBitVector *rvv_element0(int vreg, bool sign, const char *width_varname);
