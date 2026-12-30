@@ -58,6 +58,16 @@ cc.golang.maxargs=9
 cc.golang.ret=rax
 cc.golang.self=r14
 
+ghc=cc
+cc.ghc.arg0=r14
+cc.ghc.arg1=rsi
+cc.ghc.arg2=rdi
+cc.ghc.arg3=r8
+cc.ghc.arg4=r9
+cc.ghc.argn=stack
+cc.ghc.maxargs=5
+cc.ghc.ret=rbx
+
 golang_abi0=cc
 cc.golang_abi0.argn=stack
 cc.golang_abi0.maxargs=0

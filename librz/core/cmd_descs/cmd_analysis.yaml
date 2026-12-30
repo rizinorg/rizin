@@ -102,6 +102,10 @@ commands:
             summary: Recover and analyze all Golang functions and strings
             cname: recover_all_golang_functions_strings
             args: []
+          - name: aalh
+            summary: Recover and analyze all Haskell (GHC) functions
+            cname: recover_all_haskell_entries
+            args: []
           - name: aalor
             summary: Analyze all Objective-C references from selector usages to their implementations
             cname: analyze_all_objc_references
