@@ -913,7 +913,66 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static bool test_esil_custom_push42(RzAnalysisEsil *esil) {
+	return rz_analysis_esil_pushnum(esil, 42);
+}
+
+static bool test_esil_custom_push99(RzAnalysisEsil *esil) {
+	return rz_analysis_esil_pushnum(esil, 99);
+}
+
+static bool test_esil_runword_and_reg_cache(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+
+	RzAnalysis *a = core->analysis;
+	RzEsilConfig cfg;
+	rz_esil_config_init(&cfg);
+	RzAnalysisEsil *esil = rz_analysis_esil_new(&cfg);
+	mu_assert_notnull(esil, "esil");
+	mu_assert_true(rz_analysis_esil_setup(esil, a, core), "esil setup");
+
+	// Single-char ops (=, +), multi-char ops (+=), skip blocks (}{ / }), and reg cache hits.
+	mu_assert_true(rz_analysis_esil_parse(esil, ","), "parse empty comma");
+	mu_assert_true(rz_analysis_esil_parse(esil, "10,rax,=,5,rax,+=,0,?{,1,rax,=,}{,2,rax,+=,}"), "parse basic esil");
+	ut64 val = 0;
+	mu_assert_true(rz_analysis_esil_reg_read(esil, "rax", &val, NULL), "read rax");
+	mu_assert_eq(val, 17, "rax == 17");
+
+	// Custom lowercase multi-char op and custom single-char ASCII op, plus overwrite.
+	mu_assert_true(rz_analysis_esil_set_op(esil, "myop", test_esil_custom_push42, 1, 0, RZ_ANALYSIS_ESIL_OP_TYPE_CUSTOM), "set myop");
+	mu_assert_true(rz_analysis_esil_set_op(esil, "q", test_esil_custom_push42, 1, 0, RZ_ANALYSIS_ESIL_OP_TYPE_CUSTOM), "set q");
+	mu_assert_true(rz_analysis_esil_parse(esil, "myop,rbx,=,q,rcx,="), "parse custom ops");
+	mu_assert_true(rz_analysis_esil_reg_read(esil, "rbx", &val, NULL), "read rbx");
+	mu_assert_eq(val, 42, "rbx == 42");
+	mu_assert_true(rz_analysis_esil_reg_read(esil, "rcx", &val, NULL), "read rcx");
+	mu_assert_eq(val, 42, "rcx == 42");
+	mu_assert_true(rz_analysis_esil_set_op(esil, "q", test_esil_custom_push99, 1, 0, RZ_ANALYSIS_ESIL_OP_TYPE_CUSTOM), "overwrite q");
+	mu_assert_true(rz_analysis_esil_parse(esil, "q,rcx,="), "parse overwritten q");
+	mu_assert_true(rz_analysis_esil_reg_read(esil, "rcx", &val, NULL), "read rcx after overwrite");
+	mu_assert_eq(val, 99, "rcx == 99");
+
+	// Negative hit and >= 16-char register name bypass.
+	mu_assert_eq(rz_analysis_esil_get_parm_type(esil, "no_such_reg"), RZ_ANALYSIS_ESIL_PARM_INVALID, "invalid short reg");
+	mu_assert_eq(rz_analysis_esil_get_parm_type(esil, "no_such_reg"), RZ_ANALYSIS_ESIL_PARM_INVALID, "cached invalid short reg");
+	mu_assert_eq(rz_analysis_esil_get_parm_type(esil, "very_long_missing_register_name"), RZ_ANALYSIS_ESIL_PARM_INVALID, "invalid long reg");
+
+	// Profile reload must invalidate reg_cache (rax absent in minimal custom profile).
+	const char *tiny_prof = "=PC r0\n=SP r1\ngpr r0 .32 0 0\ngpr r1 .32 4 0\ngpr very_long_reg_name_01 .32 8 0\n";
+	mu_assert_true(rz_reg_set_profile_string(rz_analysis_get_reg(a), tiny_prof), "load tiny profile");
+	mu_assert_eq(rz_analysis_esil_get_parm_type(esil, "rax"), RZ_ANALYSIS_ESIL_PARM_INVALID, "rax invalidated after profile reload");
+	mu_assert_eq(rz_analysis_esil_get_parm_type(esil, "r0"), RZ_ANALYSIS_ESIL_PARM_REG, "r0 valid after profile reload");
+	mu_assert_eq(rz_analysis_esil_get_parm_type(esil, "very_long_reg_name_01"), RZ_ANALYSIS_ESIL_PARM_REG, "long reg valid via uncached fallback");
+
+	rz_analysis_esil_free(esil);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_esil_runword_and_reg_cache);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);

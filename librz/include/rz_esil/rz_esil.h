@@ -151,6 +151,15 @@ typedef struct rz_esil_config_t {
 	char *cmd_ioer; ///< Command to run when esil fails to IO (invalid read/write)
 } RzEsilConfig;
 
+#define RZ_ANALYSIS_ESIL_REG_CACHE_SIZE 32
+#define RZ_ANALYSIS_ESIL_REG_NAME_MAX   16
+
+typedef struct rz_analysis_esil_reg_cache_entry_t {
+	char name[RZ_ANALYSIS_ESIL_REG_NAME_MAX]; ///< Cached NUL-terminated register or alias name.
+	void *item; ///< Borrowed RzRegItem pointer (NULL for negative hit).
+	bool occupied; ///< True when this slot holds a valid entry for reg_cache_gen.
+} RzAnalysisEsilRegCacheEntry;
+
 struct rz_analysis_esil_t {
 	void *pcore;
 	void *panalysis;
@@ -177,7 +186,12 @@ struct rz_analysis_esil_t {
 	ut8 lastsz; // in bits //used for signature-flag
 	/* native ops and custom ops */
 	HtSP *ops;
+	ut64 op_first_char[4]; ///< 256-bit bitmap of first bytes registered in ops.
+	void *op_single[128]; ///< Direct lookup for 1-byte ASCII ops registered in ops.
 	RzStrBuf current_opstr;
+	const void *reg_cache_owner; ///< RzReg instance owning reg_cache entries.
+	ut64 reg_cache_gen; ///< RzReg.profile_gen token matching reg_cache entries.
+	RzAnalysisEsilRegCacheEntry reg_cache[RZ_ANALYSIS_ESIL_REG_CACHE_SIZE]; ///< Direct-mapped register cache.
 	RzIDStorage *sources;
 	HtUP *interrupts;
 	/* deep esil parsing fills this */
