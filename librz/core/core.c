@@ -888,9 +888,9 @@ static ut64 num_callback(RzNum *userptr, const char *str, int *ok) {
 		case '$': // $$ offset
 			return str[2] == '$' ? core->prompt_offset : core->offset;
 		case 'o': { // $o
-			RzBinSection *s = rz_bin_get_section_at(rz_bin_cur_object(core->bin), core->offset, true);
+			RzBinObject *bo = rz_bin_cur_object(core->bin);
+			RzBinSection *s = bo ? rz_bin_get_section_at(bo, core->offset, true) : NULL;
 			return s ? core->offset - s->vaddr + s->paddr : core->offset;
-			break;
 		}
 		case 'O': // $O
 			if (core->print->cur_enabled) {
@@ -2058,7 +2058,11 @@ static bool prompt_add_section(RzCore *core, RzStrBuf *sb, bool add_sep) {
 	if (!rz_config_get_b(core->config, "scr.prompt.sect")) {
 		return add_sep;
 	}
-	const RzBinSection *sec = rz_bin_get_section_at(rz_bin_cur_object(core->bin), core->offset, true);
+	RzBinObject *bo = rz_bin_cur_object(core->bin);
+	if (!bo) {
+		return add_sep;
+	}
+	const RzBinSection *sec = rz_bin_get_section_at(bo, core->offset, true);
 	if (!sec) {
 		return add_sep;
 	}
