@@ -751,17 +751,7 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				dst, width, src, width, dst);
 		}
 		break;
-	// comiss, comisd
-	case X86_INS_COMISS:
-	case X86_INS_UCOMISS:
-	case X86_INS_VCOMISS:
-	case X86_INS_VUCOMISS:
-	case X86_INS_COMISD:
-	case X86_INS_UCOMISD:
-	case X86_INS_VCOMISD:
-	case X86_INS_VUCOMISD:
-		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
-		break;
+	// comiss, comisd: op->type is populated in anop() so callers omitting RZ_ANALYSIS_OP_MASK_ESIL see it too.
 	// mov
 	case X86_INS_MOVSS:
 	case X86_INS_MOV:
@@ -1315,12 +1305,9 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				}
 			}
 			break;
-		case X86_OP_REG: {
-			src = getarg(a, &gop, 0, 0, NULL, SRC_AR, NULL, zydx->addr);
-			op->src[0] = rz_analysis_value_new();
-			op->src[0]->reg = rz_reg_get(a->reg, src, RZ_REG_TYPE_GPR);
+		case X86_OP_REG:
+			// op->src[0] is populated in anop() so callers omitting RZ_ANALYSIS_OP_MASK_ESIL see it too.
 			break;
-		}
 		case X86_OP_PTR: {
 			ut64 seg = INSOP(0).ptr.segment;
 			ut64 off = INSOP(0).ptr.offset;
@@ -2528,6 +2515,16 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 		// op->src[0] = rz_analysis_value_new ();
 		// op->src[0]->imm = get_imm_reg_value(&INSOP(1),addr,zydecode->length);
 		break;
+	case X86_INS_COMISS:
+	case X86_INS_UCOMISS:
+	case X86_INS_VCOMISS:
+	case X86_INS_VUCOMISS:
+	case X86_INS_COMISD:
+	case X86_INS_UCOMISD:
+	case X86_INS_VCOMISD:
+	case X86_INS_VUCOMISD:
+		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
+		break;
 	case X86_INS_CMP:
 	case X86_INS_CMPPD:
 	case X86_INS_CMPPS:
@@ -2861,6 +2858,10 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 			op->reg = ZydisRegisterGetString(INSOP(0).reg.value);
 			op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
 			op->ptr = UT64_MAX;
+			op->src[0] = rz_analysis_value_new();
+			if (op->src[0] && a->reg) {
+				op->src[0]->reg = rz_reg_get(a->reg, op->reg, RZ_REG_TYPE_GPR);
+			}
 		} break;
 		case X86_OP_PTR: {
 			ut64 seg = INSOP(0).ptr.segment;
