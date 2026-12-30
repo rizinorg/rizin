@@ -1408,6 +1408,7 @@ static RzBinInfo *info(RzBinFile *bf) {
 		ret->bits = 16;
 	}
 	ret->big_endian = Elf_(rz_bin_elf_is_big_endian)(obj);
+	ret->addr_unit = Elf_(rz_bin_elf_addr_scale)(obj);
 	ret->has_va = Elf_(rz_bin_elf_has_va)(obj);
 	ret->has_nx = Elf_(rz_bin_elf_has_nx)(obj);
 	ret->has_nobtcfi = Elf_(rz_bin_elf_has_nobtcfi)(obj);

@@ -1682,16 +1682,13 @@ static bool function_from_die(
 			fcn->link_name = at_string_escaped(attr, ctx);
 			break;
 		case DW_AT_low_pc:
-			fcn->low_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->low_pc = rz_bin_dwarf_addr_to_bytes(ctx->dw, rz_bin_dwarf_attr_addr(attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base));
 			break;
 		case DW_AT_high_pc:
-			fcn->high_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->high_pc = rz_bin_dwarf_addr_to_bytes(ctx->dw, rz_bin_dwarf_attr_addr(attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base));
 			break;
 		case DW_AT_entry_pc:
-			fcn->entry_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->entry_pc = rz_bin_dwarf_addr_to_bytes(ctx->dw, rz_bin_dwarf_attr_addr(attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base));
 			break;
 		case DW_AT_specification: /* u64 to declaration DIE with more info */
 		{
@@ -1791,9 +1788,17 @@ cleanup:
 	return false;
 }
 
-static bool variable_exist_global(RzAnalysis *a, RzAnalysisDwarfVariable *v) {
+/**
+ * \brief Whether a global variable exists at an address or with the name of \p v.
+ *
+ * \param a The analysis
+ * \param v The DWARF variable
+ * \param addr The address of \p v, in bytes
+ * \return true when one exists
+ */
+static bool variable_exist_global(RZ_NONNULL RzAnalysis *a, RZ_NONNULL RzAnalysisDwarfVariable *v, ut64 addr) {
 	RzAnalysisVarGlobal *existing_glob = NULL;
-	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(a, v->location->address))) {
+	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(a, addr))) {
 		return true;
 	}
 	if ((existing_glob = rz_analysis_var_global_get_byname(a, v->prefer_name))) {
@@ -1811,7 +1816,9 @@ static bool try_create_var_global(
 	if (!(v->type && v->location->kind == RzBinDwarfLocationKind_ADDRESS)) {
 		goto beach;
 	}
-	if (variable_exist_global(ctx->analysis, v)) {
+	// the DWARF addresses count the address units of the target
+	ut64 addr = rz_bin_dwarf_addr_to_bytes(ctx->dw, v->location->address);
+	if (variable_exist_global(ctx->analysis, v, addr)) {
 		goto beach;
 	}
 
@@ -1829,7 +1836,7 @@ static bool try_create_var_global(
 	ut32 column = attr ? rz_bin_dwarf_attr_udata(attr) : UT32_MAX;
 
 	result = rz_analysis_var_global_create_with_sourceline(
-		ctx->analysis, v->prefer_name, v->type, v->location->address,
+		ctx->analysis, v->prefer_name, v->type, addr,
 		file, line, column);
 	free(file);
 
@@ -2107,6 +2114,40 @@ static RzBinDwarfLocation *location_by_biggest_range(const RzBinDwarfLocList *lo
 	return biggest_range_loc;
 }
 
+/**
+ * \brief The register which holds a variable that DWARF places in \p name.
+ *
+ * Some compilers (i.e. the TI ones) name a value wider than a register by the
+ * register of its low part, i.e. AL for a 32-bit value held by ACC: the value is
+ * then in the smallest register of the profile which starts at the same bit and
+ * is wide enough for it.
+ *
+ * \param a The analysis, with its register profile
+ * \param name The register of the DWARF location
+ * \param type The type of the variable
+ * \return The register which holds the whole value, or \p name
+ */
+static const char *dwarf_register_of_value(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE const char *name, RZ_NULLABLE RzType *type) {
+	if (!name || !type || !a->reg || !a->typedb) {
+		return name;
+	}
+	RzRegItem *item = rz_reg_get(a->reg, name, -1);
+	ut64 bits = rz_type_db_get_bitsize(a->typedb, type);
+	if (!item || !bits || item->size >= bits) {
+		return name;
+	}
+	RzRegItem *best = NULL;
+	RzListIter *it;
+	RzRegItem *other;
+	rz_list_foreach (a->reg->allregs, it, other) {
+		if (other->arena == item->arena && other->offset == item->offset && other->size >= bits &&
+			(!best || other->size < best->size)) {
+			best = other;
+		}
+	}
+	return best ? best->name : name;
+}
+
 static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 	RzAnalysis *a, RzAnalysisFunction *f,
 	RzAnalysisDwarfVariable *dw_var, RzBinDwarfLocation *loc,
@@ -2115,7 +2156,12 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 	var->origin.dw_var = dw_var;
 	switch (loc->kind) {
 	case RzBinDwarfLocationKind_REGISTER: {
-		rz_analysis_var_storage_init_reg(storage, a->debug_info->dwarf_register_mapping(loc->register_number));
+		const char *reg = a->debug_info->dwarf_register_mapping(loc->register_number);
+		if (!reg) {
+			// a number which the mapping does not know
+			break;
+		}
+		rz_analysis_var_storage_init_reg(storage, dwarf_register_of_value(a, reg, dw_var->type));
 		break;
 	}
 	case RzBinDwarfLocationKind_REGISTER_OFFSET: {

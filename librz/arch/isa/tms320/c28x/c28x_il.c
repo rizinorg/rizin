@@ -605,6 +605,8 @@ RZ_IPI bool c28x_is_mem(const C28xOperand *o) {
 	return o->kind == C28X_OP_MEM && o->mode != C28X_AM_REG;
 }
 
+static RzILOpEffect *c28x_nz_moved(RZ_NULLABLE RZ_OWN RzILOpEffect *move, const C28xOperand *o, bool wide);
+
 /**
  * \brief MOV AX,loc16 and MOVL <32-bit reg>,loc32: load a register from memory.
  */
@@ -619,6 +621,7 @@ static RzILOpEffect *c28x_lift_load_reg(const C28xInsn *insn, bool wide, bool cl
 	} else {
 		body = c28x_write16(&insn->ops[0], c28x_ea_load(16), clear_high);
 	}
+	body = c28x_nz_moved(body, &insn->ops[0], wide);
 	return body ? c28x_with_ea(&insn->ops[1], body) : NULL;
 }
 
@@ -655,15 +658,15 @@ static RzILOpEffect *c28x_lift_move_reg(const C28xInsn *insn, bool wide, bool cl
 			return NULL;
 		}
 		if (insn->ops[1].kind == C28X_OP_IMM) {
-			return SETG(dst, UN(32, (ut64)insn->ops[1].imm));
+			return c28x_nz_moved(SETG(dst, UN(32, (ut64)insn->ops[1].imm)), &insn->ops[0], true);
 		}
 		const char *src = c28x_reg32(&insn->ops[1]);
-		return src ? SETG(dst, VARG(src)) : NULL;
+		return src ? c28x_nz_moved(SETG(dst, VARG(src)), &insn->ops[0], true) : NULL;
 	}
 	RzILOpPure *src = insn->ops[1].kind == C28X_OP_IMM
 		? UN(16, (ut64)insn->ops[1].imm)
 		: c28x_read16(&insn->ops[1]);
-	return src ? c28x_write16(&insn->ops[0], src, clear_high) : NULL;
+	return src ? c28x_nz_moved(c28x_write16(&insn->ops[0], src, clear_high), &insn->ops[0], false) : NULL;
 }
 
 /**
@@ -808,6 +811,32 @@ static RzILOpEffect *c28x_nz16(const C28xOperand *o) {
 		return NULL;
 	}
 	return SEQ2(SETG("n", MSB(a)), SETG("z", IS_ZERO(b)));
+}
+
+/**
+ * \brief A move to \p o, followed by the N and Z flags it sets.
+ *
+ * A move sets them only when it writes AL or AH (MOV, MOVB) or ACC (MOVL,
+ * MOVB), named as a register or as @AX / @ACC (SPRU430F, MOV AX,loc16 and
+ * MOVL ACC,loc32).
+ *
+ * \param move The effect of the move
+ * \param o The destination of the move
+ * \param wide Whether the move writes 32 bits
+ * \return The move with the flags, \p move when it sets none, or NULL when \p move is NULL
+ */
+static RzILOpEffect *c28x_nz_moved(RZ_NULLABLE RZ_OWN RzILOpEffect *move, const C28xOperand *o, bool wide) {
+	const bool is_reg = o->kind == C28X_OP_REG || (o->kind == C28X_OP_MEM && o->mode == C28X_AM_REG);
+	if (!move || !is_reg) {
+		return move;
+	}
+	RzILOpEffect *nz = NULL;
+	if (wide && o->reg == C28X_REG_ACC) {
+		nz = c28x_nz_acc();
+	} else if (!wide && (o->reg == C28X_REG_AL || o->reg == C28X_REG_AH)) {
+		nz = c28x_nz16(o);
+	}
+	return nz ? SEQ2(move, nz) : move;
 }
 
 /* products */
@@ -1457,26 +1486,60 @@ static RzILOpEffect *c28x_lift_minmax(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 }
 
 /**
- * \brief "rs" = ACC - [loc32], flagged, counted and saturated as SUBL is.
+ * \brief "rs" = \p a +/- \p b, flagged, counted and saturated as ADDL and SUBL are.
  *
- * SUBRL stores the difference back to its loc32 and leaves ACC alone, so the
- * flags follow the stored value, as SUBR's do; SPRU430F's SUBRL flag text
- * names ACC, copied from SUBL.
+ * The instructions which store the result to their loc32 and leave ACC alone
+ * (ADDL loc32,ACC, SUBL loc32,ACC and SUBRL loc32,ACC) set the flags from the
+ * stored value, as SUBR does; SPRU430F's flag text names ACC, copied from the
+ * ACC forms.
+ *
+ * \param a The first operand
+ * \param b The second operand
+ * \param sub Whether \p b is subtracted
+ * \return The effect, which leaves the result in the local "rs"
  */
-static RzILOpEffect *c28x_rsub32(void) {
-	RzILOpPure *diff = LOGXOR(VARL("oa"), VARL("av"));
-	RzILOpPure *ovf = MSB(LOGAND(diff, LOGXOR(VARL("oa"), VARL("na"))));
+static RzILOpEffect *c28x_addsub32(RZ_OWN RzILOpPure *a, RZ_OWN RzILOpPure *b, bool sub) {
+	RzILOpPure *ovf = sub
+		? MSB(LOGAND(LOGXOR(VARL("oa"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))))
+		: MSB(LOGAND(LOGXOR(VARL("na"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))));
 	RzILOpPure *sat = ITE(MSB(VARL("oa")), UN(32, 0x80000000), UN(32, 0x7fffffff));
 	RzILOpPure *up = ADD(VARG("ovc"), UN(6, 1));
 	RzILOpPure *ovc = ITE(MSB(VARL("na")), up, SUB(VARG("ovc"), UN(6, 1)));
 	RzILOpPure *counted = AND(VARL("ovf"), INV(VARG("ovm")));
-	RzILOpPure *nb = INV(ULT(VARL("oa"), VARL("av")));
-	return SEQ8(SETL("oa", VARG("acc")), SETL("av", VARL(C28X_VAL_LOCAL)),
-		SETL("na", SUB(VARL("oa"), VARL("av"))), SETL("ovf", ovf),
+	// carry is set by a carry out and cleared by a borrow
+	RzILOpPure *carry = sub ? INV(ULT(VARL("oa"), VARL("av"))) : ULT(VARL("na"), VARL("oa"));
+	return SEQ8(SETL("oa", a), SETL("av", b),
+		SETL("na", sub ? SUB(VARL("oa"), VARL("av")) : ADD(VARL("oa"), VARL("av"))), SETL("ovf", ovf),
 		SETL("rs", ITE(AND(VARG("ovm"), VARL("ovf")), sat, VARL("na"))),
-		SEQ2(SETG("v", OR(VARG("v"), VARL("ovf"))), SETG("c", nb)),
+		SEQ2(SETG("v", OR(VARG("v"), VARL("ovf"))), SETG("c", carry)),
 		SETG("ovc", ITE(counted, ovc, VARG("ovc"))),
 		SEQ2(SETG("n", MSB(VARL("rs"))), SETG("z", IS_ZERO(VARL("rs")))));
+}
+
+/**
+ * \brief ADDL loc32,ACC, SUBL loc32,ACC and SUBRL loc32,ACC: the location takes
+ * itself plus ACC, itself minus ACC, or ACC minus itself.
+ *
+ * \param o The loc32
+ * \param id The instruction
+ * \return The effect, or NULL when \p o is not a location this lifts
+ */
+static RzILOpEffect *c28x_loc32_acc(const C28xOperand *o, C28xInsnId id) {
+	const bool reverse = id == C28X_INS_SUBRL;
+	const bool sub = id != C28X_INS_ADDL;
+	RzILOpPure *a = reverse ? VARG("acc") : VARL(C28X_VAL_LOCAL);
+	RzILOpPure *b = reverse ? VARL(C28X_VAL_LOCAL) : VARG("acc");
+	if (c28x_is_mem(o)) {
+		RzILOpEffect *load = SETL(C28X_VAL_LOCAL, c28x_ea_load(32));
+		return c28x_with_ea(o, SEQ3(load, c28x_addsub32(a, b, sub), c28x_ea_store(VARL("rs"))));
+	}
+	const char *r = c28x_reg32(o);
+	if (!r) {
+		rz_il_op_pure_free(a);
+		rz_il_op_pure_free(b);
+		return NULL;
+	}
+	return SEQ3(SETL(C28X_VAL_LOCAL, VARG(r)), c28x_addsub32(a, b, sub), SETG(r, VARL("rs")));
 }
 
 /**
@@ -1497,15 +1560,7 @@ static RzILOpEffect *c28x_lift_subr(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 		RzILOpEffect *tail = SEQ2(SETL("b16", VARL(C28X_VAL_LOCAL)), alu);
 		return c28x_rmw16(o, SEQ2(SETL("a16", ax), tail));
 	}
-	if (c28x_is_mem(o)) {
-		RzILOpEffect *load = SETL(C28X_VAL_LOCAL, c28x_ea_load(32));
-		return c28x_with_ea(o, SEQ3(load, c28x_rsub32(), c28x_ea_store(VARL("rs"))));
-	}
-	const char *r = c28x_reg32(o);
-	if (!r) {
-		return NULL;
-	}
-	return SEQ3(SETL(C28X_VAL_LOCAL, VARG(r)), c28x_rsub32(), SETG(r, VARL("rs")));
+	return c28x_loc32_acc(o, insn->id);
 }
 
 /**
@@ -2338,9 +2393,9 @@ static RzILOpEffect *c28x_lift_movb(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 		// writes only the named half
 		const char *w = c28x_reg32(&insn->ops[0]);
 		if (w) {
-			return SETG(w, UN(32, (ut64)insn->ops[1].imm & 0xff));
+			return c28x_nz_moved(SETG(w, UN(32, (ut64)insn->ops[1].imm & 0xff)), &insn->ops[0], true);
 		}
-		return c28x_write16(&insn->ops[0], UN(16, (ut64)insn->ops[1].imm & 0xff), false);
+		return c28x_nz_moved(c28x_write16(&insn->ops[0], UN(16, (ut64)insn->ops[1].imm & 0xff), false), &insn->ops[0], false);
 	}
 	if (insn->nops == 3 && insn->ops[2].kind == C28X_OP_COND &&
 		insn->ops[1].kind == C28X_OP_IMM) {
@@ -2418,6 +2473,11 @@ static RzILOpEffect *c28x_lift_add_sub(const C28xInsn *insn, RZ_UNUSED ut64 pc) 
 	const C28xInsnId id = insn->id;
 	if (c28x_is_p_pm(insn)) {
 		return c28x_acc_p_pm(id == C28X_INS_SUBL);
+	}
+	if ((id == C28X_INS_ADDL || id == C28X_INS_SUBL) && insn->nops == 2 &&
+		insn->ops[0].kind == C28X_OP_MEM && c28x_is_acc(&insn->ops[1])) {
+		// ADDL loc32,ACC and SUBL loc32,ACC
+		return c28x_loc32_acc(&insn->ops[0], id);
 	}
 	// ADD/SUB ACC,loc16 (with any shift suffix) and the loc32 forms
 	const bool is_add = id == C28X_INS_ADD || id == C28X_INS_ADDL;
@@ -2587,11 +2647,12 @@ static RzILOpEffect *c28x_lift_shift_const(const C28xInsn *insn, RZ_UNUSED ut64 
 
 static RzILOpEffect *c28x_lift_tbit(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	const C28xInsnId id = insn->id;
-	// TBIT loc16,#bit: TC receives the tested bit
-	if (id == C28X_INS_TBIT && insn->nops == 2 && c28x_is_mem(&insn->ops[0]) &&
+	// TBIT loc16,#bit: TC receives the tested bit, of a location or of a
+	// register (@AX, @PH, ...)
+	if (id == C28X_INS_TBIT && insn->nops == 2 && insn->ops[0].kind == C28X_OP_MEM &&
 		insn->ops[1].kind == C28X_OP_IMM) {
 		const ut8 bit = (ut8)(insn->ops[1].imm & 0xf);
-		return c28x_with_val(&insn->ops[0], 16,
+		return c28x_with_src(&insn->ops[0], 16,
 			SETG("tc", LSB(SHIFTR0(VARL(C28X_VAL_LOCAL), UN(5, bit)))));
 	}
 	return NULL;

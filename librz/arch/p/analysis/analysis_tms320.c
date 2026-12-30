@@ -593,15 +593,16 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			"=A2\txar4\n"
 			"=A3\txar5\n"
 			"=R0\tacc\n"
+			// the halves share the arena of their register, so that they alias it
 			"ctr acc    .32 0  0\n" // Accumulator
-			"gpr al     .16 0  0\n" // Accumulator low half
-			"gpr ah     .16 2  0\n" // Accumulator high half
+			"ctr al     .16 0  0\n" // Accumulator low half
+			"ctr ah     .16 2  0\n" // Accumulator high half
 			"ctr p      .32 4  0\n" // Product register
-			"gpr pl     .16 4  0\n" // Product low half
-			"gpr ph     .16 6  0\n" // Product high half
+			"ctr pl     .16 4  0\n" // Product low half
+			"ctr ph     .16 6  0\n" // Product high half
 			"ctr xt     .32 8  0\n" // Multiplicand register
-			"gpr tl     .16 8  0\n" // XT low half
-			"gpr t      .16 10 0\n" // XT high half (shift count)
+			"ctr tl     .16 8  0\n" // XT low half
+			"ctr t      .16 10 0\n" // XT high half (shift count)
 			"gpr xar0   .32 12 0\n" // Auxiliary register 0
 			"gpr ar0    .16 12 0\n"
 			"gpr xar1   .32 16 0\n" // Auxiliary register 1

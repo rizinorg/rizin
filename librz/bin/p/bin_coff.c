@@ -613,6 +613,7 @@ static RzBinInfo *coff_info(RzBinFile *bf) {
 	ret->os = rz_str_dup("any");
 	ret->subsystem = rz_str_dup("any");
 	ret->big_endian = obj->big_endian;
+	ret->addr_unit = rz_coff_addr_scale(obj);
 	ret->has_va = true;
 	ret->dbg_info = 0;
 
