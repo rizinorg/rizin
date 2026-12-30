@@ -878,6 +878,115 @@ static bool test_x86_takeover_stack_vars(void) {
 	mu_end;
 }
 
+static bool test_type_match_evicts_unknown_funcs_after_vars_add_types(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x200", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x200");
+	mu_assert_notnull(rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0x1000, 0x200), "map malloc");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_analysis_set_cc_default(core->analysis, "amd64");
+
+	// Layout:
+	//   0x1000 caller_after:  push rbp; mov rbp, rsp; mov rdi, [rbp-8]; call 0x1040; pop rbp; ret
+	//   0x1040 my_callee:     push rbp; mov rbp, rsp; mov [rbp-8], rdi; pop rbp; ret
+	//   0x1080 caller_before: push rbp; mov rbp, rsp; mov rdi, [rbp-8]; call 0x1040; pop rbp; ret
+	// rz_core_analysis_types_propagation iterates fcns in reverse:
+	//   1) caller_before sees my_callee absent from typedb -> inserts "my_callee" into unknown_funcs
+	//   2) my_callee finishes and rz_analysis_fcn_vars_add_types() registers "my_callee" in typedb -> evicts from unknown_funcs
+	//   3) caller_after calls my_callee -> must pick up my_callee's typed arg ("const char *") instead of staying skipped
+	const ut8 caller_after[] = {
+		0x55,
+		0x48,
+		0x89,
+		0xe5, // push rbp; mov rbp, rsp
+		0x48,
+		0x8b,
+		0x7d,
+		0xf8, // mov rdi, [rbp-8]
+		0xe8,
+		0x33,
+		0x00,
+		0x00,
+		0x00, // call 0x1040 (0x100d + 0x33 = 0x1040)
+		0x5d,
+		0xc3, // pop rbp; ret
+	};
+	const ut8 my_callee[] = {
+		0x55,
+		0x48,
+		0x89,
+		0xe5, // push rbp; mov rbp, rsp
+		0x48,
+		0x89,
+		0x7d,
+		0xf8, // mov [rbp-8], rdi
+		0x5d,
+		0xc3, // pop rbp; ret
+	};
+	const ut8 caller_before[] = {
+		0x55,
+		0x48,
+		0x89,
+		0xe5, // push rbp; mov rbp, rsp
+		0x48,
+		0x8b,
+		0x7d,
+		0xf8, // mov rdi, [rbp-8]
+		0xe8,
+		0xb3,
+		0xff,
+		0xff,
+		0xff, // call 0x1040 (0x108d - 0x4d = 0x1040)
+		0x5d,
+		0xc3, // pop rbp; ret
+	};
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, caller_after, sizeof(caller_after)), "write caller_after");
+	mu_assert_true(rz_io_write_at(core->io, 0x1040, my_callee, sizeof(my_callee)), "write my_callee");
+	mu_assert_true(rz_io_write_at(core->io, 0x1080, caller_before, sizeof(caller_before)), "write caller_before");
+
+	RzAnalysisFunction *f_after = rz_analysis_create_function(core->analysis, "caller_after", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_callee = rz_analysis_create_function(core->analysis, "my_callee", 0x1040, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *f_before = rz_analysis_create_function(core->analysis, "caller_before", 0x1080, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_after, "create caller_after");
+	mu_assert_notnull(f_callee, "create my_callee");
+	mu_assert_notnull(f_before, "create caller_before");
+	rz_analysis_fcn(core->analysis, f_after, 0x1000, sizeof(caller_after), RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_callee, 0x1040, sizeof(my_callee), RZ_ANALYSIS_XREF_TYPE_NULL);
+	rz_analysis_fcn(core->analysis, f_before, 0x1080, sizeof(caller_before), RZ_ANALYSIS_XREF_TYPE_NULL);
+	f_after->cc = rz_str_constpool_get(&core->analysis->constpool, "amd64");
+	f_callee->cc = rz_str_constpool_get(&core->analysis->constpool, "amd64");
+	f_before->cc = rz_str_constpool_get(&core->analysis->constpool, "amd64");
+
+	// Give my_callee a typed register argument so rz_analysis_fcn_vars_add_types saves it to typedb.
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzType *str_t = rz_type_parse_string_single(typedb->parser, "const char *", NULL);
+	mu_assert_notnull(str_t, "parse const char *");
+	RzAnalysisVarStorage rdi_stor;
+	rz_analysis_var_storage_init_reg(&rdi_stor, "rdi");
+	RzAnalysisVar *callee_arg = rz_analysis_function_set_var(f_callee, &rdi_stor, str_t, 8, "label");
+	rz_type_free(str_t);
+	mu_assert_notnull(callee_arg, "set my_callee arg");
+
+	bool orig_romem = rz_config_get_bool(core->config, "esil.romem");
+	bool orig_trace = rz_config_get_b(core->config, "dbg.trace");
+	mu_assert_eq(rz_core_cmd0(core, "aaft"), 0, "run aaft types propagation");
+	mu_assert_eq(rz_config_get_bool(core->config, "esil.romem"), orig_romem, "esil.romem restored");
+	mu_assert_eq(rz_config_get_b(core->config, "dbg.trace"), orig_trace, "dbg.trace restored");
+	mu_assert_true(rz_type_func_exist(typedb, "my_callee"), "my_callee added to typedb");
+
+	RzAnalysisVar *after_var = rz_analysis_function_get_stack_var_at(f_after, -8 - f_after->bp_off);
+	mu_assert_notnull(after_var, "caller_after stack var exists");
+	char *after_tstr = rz_type_as_string(typedb, after_var->type);
+	mu_assert_notnull(after_tstr, "caller_after stack var type string");
+	mu_assert_streq(after_tstr, "const char *", "caller_after received type from newly registered my_callee");
+	free(after_tstr);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
@@ -892,6 +1001,7 @@ int all_tests() {
 	mu_run_test(test_stack_access_width_and_sp);
 	mu_run_test(test_stack_access_unknown_or_indexed);
 	mu_run_test(test_rz_analysis_var_is_arg);
+	mu_run_test(test_type_match_evicts_unknown_funcs_after_vars_add_types);
 	return tests_passed != tests_run;
 }
 
