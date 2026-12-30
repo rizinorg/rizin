@@ -858,6 +858,11 @@ RZ_API RZ_NULLABLE char *rz_analysis_function_var_expr_for_reg_access_at(RzAnaly
 	}
 }
 
+/**
+ * \brief Check if \p name can be used as a variable name.
+ * \param name Name to check, it can have non-ASCII characters.
+ * \return false if the name is empty or starts with a digit or one of ".", ",", " ", "=", "/", true otherwise.
+ */
 RZ_API bool rz_analysis_var_check_name(const char *name) {
 	return !IS_DIGIT(*name) && strcspn(name, "., =/");
 }
