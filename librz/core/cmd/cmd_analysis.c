@@ -2043,6 +2043,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_signature_handler(RzCore *core, int argc
 			rz_warn_if_reached();
 			return RZ_CMD_STATUS_ERROR;
 		}
+		if (!str) {
+			return RZ_CMD_STATUS_ERROR;
+		}
 		rz_cons_println(core->cons, str);
 		free(str);
 	}
