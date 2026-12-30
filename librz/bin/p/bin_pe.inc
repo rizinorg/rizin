@@ -1011,5 +1011,11 @@ static RzPVector /*<RzBinString *>*/ *pe_strings(RzBinFile *bf) {
 		return NULL;
 	}
 	add_clr_user_strings(bf->o->bin_obj, strings);
+#ifndef RZ_BIN_PE64
+	const PeObj *bin = bf->o->bin_obj;
+	if (bin && bin->vb6 && bin->vb6->is_native) {
+		vb6_append_form_strings(bin->vb6, strings);
+	}
+#endif
 	return strings;
 }

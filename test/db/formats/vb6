@@ -163,6 +163,8 @@ i~format
 e asm.arch
 ieq
 iH~ProjectName,Objects,Procedures
+iH~- Name:,Type:,Caption:,Text:
+izq~Body,Save
 isq~Ledger
 icq
 icmQ Ledger
@@ -175,6 +177,17 @@ vb6
   ProjectName: "DocsLib"
   Objects: 2
   Procedures: 9
+    - Name: "Page"
+      Type: "UserDocument"
+        - Name: "Body"
+          Type: "TextBox"
+            Text: "Body"
+        - Name: "Save"
+          Type: "CommandButton"
+            Caption: "Save"
+0x11001808 10 4 Body
+0x11001cf9 5 4 Body
+0x11001d13 5 4 Save
 0x11001e80 16 Ledger.Balance
 0x11001fc0 20 Ledger.Post
 0x11001660 [0x11001e80 - 0x11001fd4] Ledger

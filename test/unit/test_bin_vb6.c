@@ -1206,6 +1206,464 @@ static bool test_vb6_native_com_usercontrol_and_export_stub(void) {
 	mu_end;
 }
 
+static const RzBinString *find_string(const RzPVector *strings, const char *text) {
+	void **it;
+	rz_pvector_foreach (strings, it) {
+		const RzBinString *s = *it;
+		if (s->string && RZ_STR_EQ(s->string, text)) {
+			return s;
+		}
+	}
+	return NULL;
+}
+
+static size_t append_u8(ut8 *buf, size_t off, ut8 v) {
+	buf[off] = v;
+	return off + 1;
+}
+
+static size_t append_u16(ut8 *buf, size_t off, ut16 v) {
+	rz_write_le16(buf + off, v);
+	return off + 2;
+}
+
+static size_t append_u32(ut8 *buf, size_t off, ut32 v) {
+	rz_write_le32(buf + off, v);
+	return off + 4;
+}
+
+static size_t append_ascii_prop(ut8 *buf, size_t off, ut8 opcode, const char *s) {
+	size_t n = strlen(s);
+	off = append_u8(buf, off, opcode);
+	off = append_u16(buf, off, (ut16)n);
+	memcpy(buf + off, s, n + 1);
+	return off + n + 1;
+}
+
+static size_t build_sample_formdata(ut8 *blob) {
+	size_t p = 0;
+	// FormDataHeader (0x61 bytes)
+	rz_write_le16(blob + 0x00, 0xccff);
+	rz_write_le16(blob + 0x02, 0x0031);
+	blob[0x04] = 6;
+	p = 0x61;
+	// Designer record: cid=0, name="MainFrm", cType=13 (Form)
+	p = append_u8(blob, p, 0);
+	p = append_u16(blob, p, 7);
+	memcpy(blob + p, "MainFrm", 8);
+	p += 8;
+	p = append_u8(blob, p, 13);
+	// Form properties: Caption (1), BackColor (3), ScaleMode (25, mode=0 user 20B),
+	// DrawWidth (28, INT16), AutoRedraw (32, FLAG),
+	// Tag (47, UTF-16LE "CfgTag"), ClientSize (53, 16B), Icon (35, BMP), Picture (33, default), Font (64)
+	p = append_ascii_prop(blob, p, 1, "Main Caption");
+	p = append_u8(blob, p, 3);
+	p = append_u32(blob, p, 0x8000000f);
+	p = append_u8(blob, p, 25);
+	p = append_u8(blob, p, 0);
+	memset(blob + p, 0, 19);
+	p += 19;
+	p = append_u8(blob, p, 28);
+	p = append_u16(blob, p, 2);
+	p = append_u8(blob, p, 32);
+	p = append_u8(blob, p, 47);
+	p = append_u16(blob, p, 6);
+	const char *tag = "CfgTag";
+	for (size_t i = 0; i < 6; i++) {
+		p = append_u16(blob, p, (ut16)(ut8)tag[i]);
+	}
+	p = append_u8(blob, p, 53);
+	p = append_u32(blob, p, 120);
+	p = append_u32(blob, p, 240);
+	p = append_u32(blob, p, 4800);
+	p = append_u32(blob, p, 3600);
+	p = append_u8(blob, p, 35);
+	p = append_u32(blob, p, 10);
+	memset(blob + p, 0, 8);
+	blob[p + 8] = 'B';
+	blob[p + 9] = 'M';
+	p += 10;
+	p = append_u8(blob, p, 33);
+	p = append_u32(blob, p, UT32_MAX);
+	p = append_u8(blob, p, 64);
+	memset(blob + p, 0, 4);
+	p += 4;
+	p = append_u16(blob, p, 700); // Bold
+	p = append_u32(blob, p, 80000); // 8pt
+	p = append_u8(blob, p, 5);
+	memcpy(blob + p, "Arial", 5);
+	p += 5;
+	p = append_u8(blob, p, 0xff); // designer terminator
+
+	// 0x01 NewChild: Frame1 (cType=3)
+	p = append_u8(blob, p, 0x01);
+	size_t r0 = p;
+	p += 4;
+	p = append_u8(blob, p, 1);
+	p = append_u16(blob, p, 6);
+	memcpy(blob + p, "Frame1", 7);
+	p += 7;
+	p = append_u8(blob, p, 3);
+	p = append_ascii_prop(blob, p, 1, "Group");
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + r0, (ut32)(p - r0));
+
+	// 0x01 Nested child inside Frame1: Text1 (cType=2) with wide Bounds, Text, and DataFormat (55)
+	p = append_u8(blob, p, 0x01);
+	size_t r1 = p;
+	p += 4;
+	p = append_u8(blob, p, 2);
+	p = append_u16(blob, p, 5);
+	memcpy(blob + p, "Text1", 6);
+	p += 6;
+	p = append_u8(blob, p, 2);
+	// Bounds (opcode 4, wide 0x8000 + 4x i32)
+	p = append_u8(blob, p, 4);
+	p = append_u16(blob, p, 0x8000);
+	p = append_u32(blob, p, 40000);
+	p = append_u32(blob, p, 100);
+	p = append_u32(blob, p, 1200);
+	p = append_u32(blob, p, 400);
+	// Text (opcode 11)
+	p = append_ascii_prop(blob, p, 11, "PayloadText");
+	// DataFormat (opcode 56, StdDataFormat v0x60002 with custom block)
+	p = append_u8(blob, p, 56);
+	p = append_u32(blob, p, 0x6b263850);
+	p = append_u32(blob, p, 0x60002);
+	memset(blob + p, 0, 0x10);
+	p += 0x10;
+	p = append_u32(blob, p, 1); // has_custom = 1
+	memset(blob + p, 0, 0x0c + 0x30); // tlen/flen2/nlen + 0x30 custom block
+	p += 0x0c + 0x30;
+	p = append_u32(blob, p, 0); // first_day_of_week
+	p = append_u32(blob, p, 0); // first_week_of_year
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + r1, (ut32)(p - r1));
+
+	// 0x02 EndChildren of Frame1
+	p = append_u8(blob, p, 0x02);
+
+	// 0x03 Sibling: Timer1 (cType=11, Enabled=0, Interval=5000)
+	p = append_u8(blob, p, 0x03);
+	size_t r2 = p;
+	p += 4;
+	p = append_u8(blob, p, 3);
+	p = append_u16(blob, p, 6);
+	memcpy(blob + p, "Timer1", 7);
+	p += 7;
+	p = append_u8(blob, p, 11);
+	p = append_u8(blob, p, 2);
+	p = append_u8(blob, p, 0);
+	p = append_u8(blob, p, 3);
+	p = append_u32(blob, p, 5000);
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + r2, (ut32)(p - r2));
+
+	// 0x03 Sibling: Control array Option1(2) (cType=6, bit 31 set)
+	p = append_u8(blob, p, 0x03);
+	size_t r3 = p;
+	p += 4;
+	p = append_u8(blob, p, 4);
+	p = append_u16(blob, p, 2); // array_index = 2
+	p = append_u16(blob, p, 7);
+	memcpy(blob + p, "Option1", 8);
+	p += 8;
+	p = append_u8(blob, p, 6);
+	p = append_ascii_prop(blob, p, 1, "Choice2");
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + r3, 0x80000000u | (ut32)(p - r3));
+
+	// 0x03 Sibling: List1 (cType=8) with List (20) + ItemData (33)
+	p = append_u8(blob, p, 0x03);
+	size_t r4 = p;
+	p += 4;
+	p = append_u8(blob, p, 5);
+	p = append_u16(blob, p, 5);
+	memcpy(blob + p, "List1", 6);
+	p += 6;
+	p = append_u8(blob, p, 8);
+	p = append_u8(blob, p, 20); // List
+	p = append_u16(blob, p, 2);
+	p = append_u16(blob, p, 7);
+	p = append_u16(blob, p, 5);
+	memcpy(blob + p, "ItemA", 5);
+	p += 5;
+	p = append_u16(blob, p, 5);
+	memcpy(blob + p, "ItemB", 5);
+	p += 5;
+	p = append_u8(blob, p, 33); // ItemData
+	p = append_u16(blob, p, 2);
+	p = append_u16(blob, p, 3);
+	p = append_u16(blob, p, 1);
+	p = append_u8(blob, p, '0');
+	p = append_u16(blob, p, 1);
+	p = append_u8(blob, p, '1');
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + r4, (ut32)(p - r4));
+
+	// 0x03 Sibling: Hosted ActiveX Sock1 (cType=0xFF, ProgID="MSWinsockLib.Winsock", OleObjectBlob=45)
+	p = append_u8(blob, p, 0x03);
+	size_t r5 = p;
+	p += 4;
+	p = append_u8(blob, p, 6);
+	p = append_u16(blob, p, 5);
+	memcpy(blob + p, "Sock1", 6);
+	p += 6;
+	p = append_u8(blob, p, 0xff);
+	p = append_u16(blob, p, 20);
+	memcpy(blob + p, "MSWinsockLib.Winsock", 21);
+	p += 21;
+	p = append_u8(blob, p, 45); // OleObjectBlob
+	p = append_u32(blob, p, 0x0009424c);
+	p = append_u32(blob, p, 4);
+	p = append_u32(blob, p, 0x11223344);
+	p = append_u8(blob, p, 3); // Bounds (compact 8B)
+	p = append_u16(blob, p, 100);
+	p = append_u16(blob, p, 200);
+	p = append_u16(blob, p, 420);
+	p = append_u16(blob, p, 420);
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + r5, (ut32)(p - r5));
+
+	// 0x02 Close top-level controls, 0x05 MenuStart: mnuFile (has submenu opcode 7) -> 0x02 mnuExit -> 0x03 -> 0x03 -> 0x04
+	p = append_u8(blob, p, 0x02);
+	p = append_u8(blob, p, 0x05);
+	size_t rm0 = p;
+	p += 4;
+	p = append_u8(blob, p, 7);
+	p = append_u16(blob, p, 7);
+	memcpy(blob + p, "mnuFile", 8);
+	p += 8;
+	p = append_u8(blob, p, 19);
+	p = append_ascii_prop(blob, p, 3, "&File");
+	p = append_u8(blob, p, 7); // submenu flag (bool byte)
+	p = append_u8(blob, p, 1);
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + rm0, (ut32)(p - rm0));
+
+	p = append_u8(blob, p, 0x02);
+	size_t rm1 = p;
+	p += 4;
+	p = append_u8(blob, p, 8);
+	p = append_u16(blob, p, 7);
+	memcpy(blob + p, "mnuExit", 8);
+	p += 8;
+	p = append_u8(blob, p, 19);
+	p = append_ascii_prop(blob, p, 3, "E&xit");
+	p = append_u8(blob, p, 0xff);
+	rz_write_le32(blob + rm1, (ut32)(p - rm1));
+
+	p = append_u8(blob, p, 0x03);
+	p = append_u8(blob, p, 0x03);
+	p = append_u8(blob, p, 0x04);
+	return p;
+}
+
+static bool test_vb6_gui_table_and_properties(void) {
+	// Test both P-code (bin_vb6) and Native PE32 (bin_pe) GUITable + FormData parsing.
+	ut8 *img = make_base_pe32(DATA_PTR(0x000), NULL);
+	mu_assert_notnull(img, "alloc image");
+
+	// VBHeader at DATA+0x000 with form_count=1, gui_table=DATA_PTR(0x280)
+	memcpy(img + DATA_OFF + 0x000, "VB5!", 4);
+	w16(img, DATA_OFF + 0x004, 8176);
+	w32(img, DATA_OFF + 0x02c, TEXT_PTR(0x040)); // sub_main
+	w32(img, DATA_OFF + 0x030, DATA_PTR(0x080)); // ProjectInfo
+	w16(img, DATA_OFF + 0x044, 1); // form_count
+	w32(img, DATA_OFF + 0x04c, DATA_PTR(0x280)); // gui_table
+
+	// ProjectInfo at DATA+0x080 (P-code: native_code=0)
+	w32(img, DATA_OFF + 0x080 + 0x04, DATA_PTR(0x100)); // ObjectTable
+
+	// ObjectTable at DATA+0x100 (1 object)
+	w16(img, DATA_OFF + 0x100 + 0x2a, 1);
+	w32(img, DATA_OFF + 0x100 + 0x30, DATA_PTR(0x160));
+	w32(img, DATA_OFF + 0x100 + 0x40, DATA_PTR(0x1d0));
+	wstr(img, DATA_OFF + 0x1d0, "GuiProj");
+
+	// PublicObject at DATA+0x160
+	w32(img, DATA_OFF + 0x160 + 0x00, DATA_PTR(0x1a0));
+	w32(img, DATA_OFF + 0x160 + 0x18, DATA_PTR(0x1e0));
+	w32(img, DATA_OFF + 0x160 + 0x1c, 1);
+	w32(img, DATA_OFF + 0x160 + 0x28, 0x18001);
+	wstr(img, DATA_OFF + 0x1e0, "Module1");
+
+	// ObjectInfo at DATA+0x1a0
+	w32(img, DATA_OFF + 0x1a0 + 0x04, DATA_PTR(0x100));
+	w32(img, DATA_OFF + 0x1a0 + 0x18, DATA_PTR(0x160));
+	w16(img, DATA_OFF + 0x1a0 + 0x20, 1);
+	w32(img, DATA_OFF + 0x1a0 + 0x24, DATA_PTR(0x200));
+
+	// P-code Sub Main at TEXT+0x080 -> ProcDscInfo at TEXT+0x084
+	const ut8 pcode[] = { 0xf4, 0x01, 0x14 };
+	write_pcode_proc(img, 0x080, pcode, sizeof(pcode), DATA_PTR(0x1a0));
+	w32(img, DATA_OFF + 0x200, TEXT_PTR(0x080 + sizeof(pcode)));
+	// Sub Main thunk at TEXT+0x040
+	img[TEXT_OFF + 0x040] = 0xba;
+	w32(img, TEXT_OFF + 0x041, TEXT_PTR(0x080 + sizeof(pcode)));
+	img[TEXT_OFF + 0x045] = 0xb9;
+	w32(img, TEXT_OFF + 0x046, 0x66000000);
+	img[TEXT_OFF + 0x04a] = 0xff;
+	img[TEXT_OFF + 0x04b] = 0xe1;
+
+	// FormData blob at DATA+0x300 (fits well before Import Directory at DATA+0x800)
+	size_t fsz = build_sample_formdata(img + DATA_OFF + 0x300);
+	mu_assert_true(fsz < 0x480, "formdata fits before imports");
+
+	// GUITableInfo entry at DATA+0x280 (0x50 bytes)
+	w32(img, DATA_OFF + 0x280 + 0x00, 0x50);
+	w32(img, DATA_OFF + 0x280 + 0x28, 0); // Form
+	w32(img, DATA_OFF + 0x280 + 0x40, (ut32)fsz);
+	w32(img, DATA_OFF + 0x280 + 0x48, DATA_PTR(0x300));
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	RzBuffer *buf = rz_buf_new_with_bytes(img, IMG_SIZE);
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, UT64_MAX, 0, false);
+	opt.filename = "vb6_gui_test.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open vb6 gui pcode");
+	mu_assert_streq(bf->o->plugin->name, "vb6", "vb6 plugin");
+
+	// Verify iH structured Forms/Controls/Properties
+	RzStructuredData *sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "bin_structure");
+	char *yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(yaml, "yaml");
+	mu_assert_notnull(strstr(yaml, "Name: \"MainFrm\""), "form name");
+	mu_assert_notnull(strstr(yaml, "Caption: \"Main Caption\""), "form caption");
+	mu_assert_notnull(strstr(yaml, "Tag: \"CfgTag\""), "form UTF-16 Tag");
+	mu_assert_notnull(strstr(yaml, "Font: \"Arial 8pt Bold\""), "form font");
+	mu_assert_notnull(strstr(yaml, "Icon: \"BMP (10B)\""), "form BMP icon");
+	mu_assert_notnull(strstr(yaml, "Text: \"PayloadText\""), "TextBox text");
+	mu_assert_notnull(strstr(yaml, "Interval: \"5000\""), "Timer interval");
+	mu_assert_notnull(strstr(yaml, "ArrayIndex: 2"), "control array index");
+	mu_assert_notnull(strstr(yaml, "ProgID: \"MSWinsockLib.Winsock\""), "ActiveX ProgID");
+	mu_assert_notnull(strstr(yaml, "OleObjectBlob: \"4B\""), "ActiveX OleObjectBlob");
+	mu_assert_notnull(strstr(yaml, "Caption: \"E&xit\""), "Menu submenu child");
+	free(yaml);
+	rz_structured_data_free(sd);
+
+	// Verify iz exposes designer strings with exact VAs/paddrs
+	const RzPVector *strings = rz_bin_object_get_strings(bf->o);
+	mu_assert_notnull(strings, "strings");
+	const RzBinString *s_cap = find_string(strings, "Main Caption");
+	mu_assert_notnull(s_cap, "Caption in iz");
+	mu_assert_true(s_cap->vaddr > DATA_PTR(0x300) && s_cap->vaddr < DATA_PTR(0x300) + fsz, "Caption VA in FormData");
+	mu_assert_notnull(find_string(strings, "CfgTag"), "UTF-16 Tag in iz");
+	mu_assert_notnull(find_string(strings, "PayloadText"), "TextBox.Text in iz");
+	mu_assert_notnull(find_string(strings, "ItemA"), "ListBox.List[0] in iz");
+	mu_assert_notnull(find_string(strings, "MSWinsockLib.Winsock"), "ActiveX ProgID in iz");
+
+	// Also verify native VB6 PE32 exposes identical Forms in iH and strings in iz
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+	w32(img, DATA_OFF + 0x080 + 0x20, DATA_PTR(0x240)); // native_code != 0
+	w32(img, DATA_OFF + 0x02c, TEXT_PTR(0x080)); // native Sub Main VA
+	buf = rz_buf_new_with_bytes(img, IMG_SIZE);
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open vb6 gui native");
+	mu_assert_streq(bf->o->plugin->name, "pe", "pe plugin for native VB6");
+	sd = bf->o->plugin->bin_structure(bf);
+	yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(strstr(yaml, "Name: \"MainFrm\""), "native form name");
+	mu_assert_notnull(strstr(yaml, "Text: \"PayloadText\""), "native TextBox text");
+	free(yaml);
+	rz_structured_data_free(sd);
+	strings = rz_bin_object_get_strings(bf->o);
+	mu_assert_notnull(find_string(strings, "CfgTag"), "native UTF-16 Tag in iz");
+	mu_assert_notnull(find_string(strings, "PayloadText"), "native TextBox.Text in iz");
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	free(img);
+	mu_end;
+}
+
+static bool test_vb6_gui_table_malformed(void) {
+	ut8 *img = make_base_pe32(DATA_PTR(0x000), NULL);
+	mu_assert_notnull(img, "alloc image");
+	memcpy(img + DATA_OFF + 0x000, "VB5!", 4);
+	w16(img, DATA_OFF + 0x004, 8176);
+	w32(img, DATA_OFF + 0x02c, TEXT_PTR(0x040));
+	w32(img, DATA_OFF + 0x030, DATA_PTR(0x080));
+	w16(img, DATA_OFF + 0x044, 3); // 3 malformed GUITable entries
+	w32(img, DATA_OFF + 0x04c, DATA_PTR(0x280));
+	w32(img, DATA_OFF + 0x080 + 0x04, DATA_PTR(0x100));
+	w16(img, DATA_OFF + 0x100 + 0x2a, 1);
+	w32(img, DATA_OFF + 0x100 + 0x30, DATA_PTR(0x160));
+	w32(img, DATA_OFF + 0x160 + 0x00, DATA_PTR(0x1a0));
+	w32(img, DATA_OFF + 0x160 + 0x1c, 1);
+	w32(img, DATA_OFF + 0x160 + 0x28, 0x18001);
+	w32(img, DATA_OFF + 0x1a0 + 0x04, DATA_PTR(0x100));
+	w32(img, DATA_OFF + 0x1a0 + 0x18, DATA_PTR(0x160));
+	w16(img, DATA_OFF + 0x1a0 + 0x20, 1);
+	w32(img, DATA_OFF + 0x1a0 + 0x24, DATA_PTR(0x200));
+	const ut8 pcode[] = { 0xf4, 0x01, 0x14 };
+	write_pcode_proc(img, 0x080, pcode, sizeof(pcode), DATA_PTR(0x1a0));
+	w32(img, DATA_OFF + 0x200, TEXT_PTR(0x080 + sizeof(pcode)));
+	img[TEXT_OFF + 0x040] = 0xba;
+	w32(img, TEXT_OFF + 0x041, TEXT_PTR(0x080 + sizeof(pcode)));
+	img[TEXT_OFF + 0x045] = 0xb9;
+	w32(img, TEXT_OFF + 0x046, 0x66000000);
+	img[TEXT_OFF + 0x04a] = 0xff;
+	img[TEXT_OFF + 0x04b] = 0xe1;
+
+	// Entry 0: bad FormData magic -> skipped
+	w32(img, DATA_OFF + 0x280 + 0x00, 0x50);
+	w32(img, DATA_OFF + 0x280 + 0x40, 0x80);
+	w32(img, DATA_OFF + 0x280 + 0x48, DATA_PTR(0x400));
+	w16(img, DATA_OFF + 0x400, 0xdead);
+
+	// Entry 1: valid header, corrupt designer property triggering fallback scan + truncated child record
+	w32(img, DATA_OFF + 0x2d0 + 0x00, 0x50);
+	w32(img, DATA_OFF + 0x2d0 + 0x40, 0x88);
+	w32(img, DATA_OFF + 0x2d0 + 0x48, DATA_PTR(0x480));
+	ut8 *f1 = img + DATA_OFF + 0x480;
+	rz_write_le16(f1 + 0x00, 0xccff);
+	rz_write_le16(f1 + 0x02, 0x0031);
+	f1[0x61] = 0;
+	rz_write_le16(f1 + 0x62, 1);
+	f1[0x64] = 'F';
+	f1[0x65] = 0;
+	f1[0x66] = 13; // Form
+	f1[0x67] = 0xfe; // unknown opcode followed by another unknown -> triggers fallback scan
+	f1[0x68] = 0xfe;
+	f1[0x69] = 0xff;
+	f1[0x6a] = 0x01; // NewChild marker
+	rz_write_le32(f1 + 0x6b, 0x10); // plausible 16B record
+	f1[0x6f] = 1; // cid
+	rz_write_le16(f1 + 0x70, 0x7fff); // truncated name_len -> parse_control_record rejects cleanly
+
+	// Entry 2: struct_size == 0 -> stops table walk without looping
+	w32(img, DATA_OFF + 0x320 + 0x00, 0);
+
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	rz_io_bind(io, &bin->iob);
+	RzBuffer *buf = rz_buf_new_with_bytes(img, IMG_SIZE);
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, UT64_MAX, 0, false);
+	opt.filename = "vb6_gui_bad.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open malformed gui");
+	RzStructuredData *sd = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(sd, "bin_structure malformed gui");
+	char *yaml = rz_structured_data_to_yaml(sd);
+	mu_assert_notnull(strstr(yaml, "Name: \"F\""), "partial valid form preserved");
+	free(yaml);
+	rz_structured_data_free(sd);
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	rz_io_free(io);
+	free(img);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_vb6_pcode_external_apis);
 	mu_run_test(test_vb6_pcode_controls_and_events);
@@ -1213,6 +1671,8 @@ int all_tests(void) {
 	mu_run_test(test_vb6_import_deduplication);
 	mu_run_test(test_vb6_native_pe_metadata);
 	mu_run_test(test_vb6_native_com_usercontrol_and_export_stub);
+	mu_run_test(test_vb6_gui_table_and_properties);
+	mu_run_test(test_vb6_gui_table_malformed);
 	return tests_passed != tests_run;
 }
 

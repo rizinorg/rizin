@@ -711,6 +711,8 @@ static bool read_project(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 		vb->code_start = project.code_start;
 		vb->code_end = project.code_end;
 	}
+	vb->gui_table = header.gui_table;
+	vb->gui_form_count = header.form_count;
 	if (want_native) {
 		if (header.sub_main && vb6_paddr(pe, header.sub_main, 1) != UT64_MAX) {
 			vb->main_desc = header.sub_main;
@@ -1626,12 +1628,14 @@ static RZ_OWN Vb6Project *vb6_new_ex(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NO
 	*vb = project;
 	rz_vector_init(&vb->procedures, sizeof(Vb6Procedure), free_procedure, NULL);
 	rz_vector_init(&vb->externals, sizeof(Vb6ExternalApi), free_external, NULL);
+	rz_vector_init(&vb->forms, sizeof(Vb6Form), vb6_form_fini, NULL);
 	if (!read_objects(pe, b, vb, full)) {
 		vb6_free(vb);
 		return NULL;
 	}
 	if (full) {
 		read_externals(pe, b, vb);
+		vb6_read_gui_table(pe, b, vb);
 	}
 	return vb;
 }
@@ -1670,11 +1674,13 @@ RZ_IPI RZ_OWN Vb6Project *vb6_new_native(RZ_NONNULL const PeObj *pe, RZ_BORROW R
 	*vb = project;
 	rz_vector_init(&vb->procedures, sizeof(Vb6Procedure), free_procedure, NULL);
 	rz_vector_init(&vb->externals, sizeof(Vb6ExternalApi), free_external, NULL);
+	rz_vector_init(&vb->forms, sizeof(Vb6Form), vb6_form_fini, NULL);
 	if (!read_native_objects(pe, b, vb)) {
 		vb6_free(vb);
 		return NULL;
 	}
 	read_native_externals(pe, b, vb);
+	vb6_read_gui_table(pe, b, vb);
 	return vb;
 }
 
@@ -1706,6 +1712,7 @@ RZ_IPI void vb6_structure_populate(RZ_NONNULL const Vb6Project *vb, RZ_NONNULL R
 	if (vb->event_count) {
 		rz_structured_data_map_add_unsigned(map, "Events", vb->event_count, false);
 	}
+	vb6_gui_structure_populate(vb, map);
 }
 
 /** \brief Append VB6 procedures and resolved external API thunk symbols to \p symbols. */
@@ -1945,6 +1952,7 @@ RZ_IPI void vb6_free(RZ_NULLABLE RZ_OWN Vb6Project *vb) {
 	}
 	rz_vector_fini(&vb->procedures);
 	rz_vector_fini(&vb->externals);
+	rz_vector_fini(&vb->forms);
 	free(vb->name);
 	free(vb);
 }
@@ -2114,6 +2122,7 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinString *>*/ *vb6_pool_strings(RZ_NONNULL const P
 	}
 	rz_set_u_free(pools);
 	rz_set_u_free(seen);
+	vb6_append_form_strings(pe->vb6, out);
 	return out;
 fail:
 	rz_pvector_free(out);
