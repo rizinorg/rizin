@@ -453,14 +453,6 @@ static const RzList /*<RzFlagItem *>*/ *__flagsGet(RzCore *core, ut64 offset) {
 	return rz_flag_get_list(core->flags, offset);
 }
 
-static void __consPush(RzCore *core) {
-	rz_cons_push(core->cons);
-}
-
-static void __consPop(RzCore *core) {
-	rz_cons_pop(core->cons);
-}
-
 static ut64 core_config_get_integer(void *pcore, const char *key) {
 	RzCore *core = (RzCore *)pcore;
 	return rz_config_get_integer(core->config, key);
@@ -498,7 +490,6 @@ RZ_API int rz_core_bind(RzCore *core, RzCoreBind *bnd) {
 	bnd->cmd = (RzCoreCmd)rz_core_cmd0;
 	bnd->cmdf = (RzCoreCmdF)rz_core_cmdf;
 	bnd->cmdstr = (RzCoreCmdStr)rz_core_cmd_str;
-	bnd->cmdstrf = (RzCoreCmdStrF)rz_core_cmd_strf;
 	bnd->puts = (RzCorePuts)rz_cons_strcat;
 	bnd->setab = (RzCoreSetArchBits)setab;
 	bnd->getName = (RzCoreGetName)getName;
@@ -507,8 +498,6 @@ RZ_API int rz_core_bind(RzCore *core, RzCoreBind *bnd) {
 	bnd->numGet = (RzCoreNumGet)numget;
 	bnd->flagsGet = (RzCoreFlagsGet)__flagsGet;
 	bnd->applyBinInfo = (RzCoreBinApplyInfo)rz_core_bin_apply_info;
-	bnd->consPush = (RzCoreConsPush)__consPush;
-	bnd->consPop = (RzCoreConsPop)__consPop;
 
 	bnd->config_get_integer = core_config_get_integer;
 	bnd->config_get_bool = core_config_get_bool;

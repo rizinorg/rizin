@@ -10,15 +10,22 @@
 #include <rz_analysis.h>
 #include <rz_parse.h>
 
-static char *get_fcn_name(RzAnalysis *analysis, ut32 fcn_id) {
-	analysis->coreb.consPush(analysis->coreb.core);
-	char *s = analysis->coreb.cmdstrf(analysis->coreb.core, "is~FUNC[6:%u]", fcn_id);
-	analysis->coreb.consPop(analysis->coreb.core);
-	if (s) {
-		size_t namelen = strlen(s);
-		s[namelen - 1] = 0;
+static RZ_OWN char *get_fcn_name(RzAnalysis *analysis, ut32 fcn_id) {
+	if (!analysis || !analysis->binb.bin || !analysis->binb.get_name) {
+		return NULL;
 	}
-	return s;
+	char *name = analysis->binb.get_name(analysis->binb.bin, 'f', fcn_id);
+	if (!name) {
+		return NULL;
+	}
+	// The name comes from the file and can hold control characters
+	const RzStrEscOptions opt = {
+		.esc_bslash = true,
+		.keep_printable = true,
+	};
+	char *escaped = rz_str_escape_utf8(name, &opt);
+	free(name);
+	return escaped;
 }
 
 static bool subvar(RzParse *p, RzAnalysisFunction *f, RzAnalysisOp *op, char *data, char *str, int len) {
