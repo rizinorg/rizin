@@ -223,10 +223,10 @@ d "min ac3, ar2" 303a
 d "abs t0, ar3" 324b 0x0 (set ar3 (ite (&& (sle (var t0) (bv 16 0x0)) (! (== (var t0) (bv 16 0x0)))) (- (bv 16 0x0) (var t0)) (var t0)))
 d "neg t1, ar4" 345c 0x0 (set ar4 (- (bv 16 0x0) (var t1)))
 d "not t2, ar5" 366d 0x0 (set ar5 (~ (var t2)))
-d "psh ac1, ac2" 3812 0x0 (seq (set sp (- (var sp) (bv 16 0x2))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (cast 32 false (var ac1))) (set sp (- (var sp) (bv 16 0x2))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (cast 32 false (var ac2))))
+d "psh ac1, ac2" 3812 0x0 (seq (set sp (- (var sp) (bv 16 0x2))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (cast 32 false (var ac2))) (set sp (- (var sp) (bv 16 0x2))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (cast 32 false (var ac1))))
 d "pop ac3, t0" 3a34 0x0 (seq (set ac3 (| (& (var ac3) (bv 40 0xff00000000)) (cast 40 false (loadw 0 32 (* (cast 24 false (var sp)) (bv 24 0x2)))))) (set sp (+ (var sp) (bv 16 0x2))) (set t0 (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))))
-d "|| psh ac0, t0" 3904 0x0 (seq (set sp (- (var sp) (bv 16 0x2))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (cast 32 false (var ac0))) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var t0)))
-d "psh ar0, ar4" 388c 0x0 (seq (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var ar0)) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var ar4)))
+d "|| psh ac0, t0" 3904 0x0 (seq (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var t0)) (set sp (- (var sp) (bv 16 0x2))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (cast 32 false (var ac0))))
+d "psh ar0, ar4" 388c 0x0 (seq (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var ar4)) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var ar0)))
 d "mov 0xF, t0" 3cf4 0x0 (set t0 (bv 16 0xf))
 d "mov -0xF, t1" 3ef5 0x0 (set t1 (bv 16 0xfff1))
 d "add 0xF, t2" 40f6 0x0 (set t2 (+ (var t2) (bv 16 0xf)))
@@ -498,19 +498,19 @@ d "add *ar0, *ar0, ac0" 810000 0x0 (set ac0 (+ (cast 40 (msb (loadw 0 16 (* (cas
 d "sub *ar0, *ar0, ac0" 810004 0x0 (set ac0 (- (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))
 d "mov *ar0, *ar0, ac0" 810008
 d "mpy *ar0, *cdp, ac0 :: mpy *ar0, *cdp, ac0" 82000000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
-d "mpyr40 *ar0, *cdp+, ac0 :: mpyr40 *ar0, *cdp+, ac0" 82000103 0x0 (seq (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (bv 23 0x1))) (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
-d "mpyr40 uns(*ar0), uns(*cdp-), ac0 :: mpyr40 *ar0, *cdp-, ac0" 82000283 0x0 (seq (set ac0 (& (+ (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (- (var xcdp) (bv 23 0x1))) (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (- (var xcdp) (bv 23 0x1))))
-d "mpyr40 *ar0, *(cdp+t0), ac0 :: mpyr40 uns(*ar0), uns(*(cdp+t0)), ac0" 82000343 0x0 (seq (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (cast 23 (msb (var t0)) (var t0)))) (set ac0 (& (+ (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (cast 23 (msb (var t0)) (var t0)))))
+d "mpyr40 *ar0, *cdp+, ac0 :: mpyr40 *ar0, *cdp+, ac0" 82000103 0x0 (seq (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
+d "mpyr40 uns(*ar0), *cdp-, ac0 :: mpyr40 uns(*ar0), *cdp-, ac0" 82000283 0x0 (seq (set ac0 (& (+ (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ac0 (& (+ (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (- (var xcdp) (bv 23 0x1))))
+d "mpyr40 *ar0, uns(*(cdp+t0)), ac0 :: mpyr40 *ar0, uns(*(cdp+t0)), ac0" 82000343 0x0 (seq (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (cast 23 (msb (var t0)) (var t0)))))
 d "mpyr40 uns(*ar0), uns(*cdp), ac0 :: mpyr40 uns(*ar0), uns(*cdp), ac0" 820000c3 0x0 (seq (set ac0 (& (+ (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ac0 (& (+ (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))))
 d "mac *ar0, *cdp, ac0 :: mpy *ar0, *cdp, ac0" 82000400 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
 d "mas *ar0, *cdp, ac0 :: mpy *ar0, *cdp, ac0" 82000800 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
-d "mac *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0" 83000000 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
-d "mas *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0" 83000400 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
-d "mac *ar0, *cdp, ac0 >> #16 :: mac *ar0, *cdp, ac0" 83000800 0x0 (seq (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
-d "mas *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0 >> #16" 84000000 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
-d "mpy *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0 >> #16" 84000800 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
-d "mac *ar0, *cdp, ac0 >> #16 :: mac *ar0, *cdp, ac0 >> #16" 84000c00 0x0 (seq (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
-d "mas *ar0, *cdp, ac0 :: mas *ar0, *cdp, ac0" 85000400 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
+d "mac *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0" 83000000 0x0 (seq (set par_acy (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (var par_acy)))
+d "mas *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0" 83000400 0x0 (seq (set par_acy (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (var par_acy)))
+d "mac *ar0, *cdp, ac0 >> #16 :: mac *ar0, *cdp, ac0" 83000800 0x0 (seq (set par_acy (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (var par_acy)))
+d "mas *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0 >> #16" 84000000 0x0 (seq (set par_acy (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (var par_acy)))
+d "mpy *ar0, *cdp, ac0 :: mac *ar0, *cdp, ac0 >> #16" 84000800 0x0 (seq (set par_acy (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (var par_acy)))
+d "mac *ar0, *cdp, ac0 >> #16 :: mac *ar0, *cdp, ac0 >> #16" 84000c00 0x0 (seq (set par_acy (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (var par_acy)))
+d "mas *ar0, *cdp, ac0 :: mas *ar0, *cdp, ac0" 85000400 0x0 (seq (set par_acy (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (var par_acy)))
 d "amar *ar0 :: mpy *ar0, *cdp, ac0" 82000c00 0x0 (seq nop (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
 d "amar *ar0 :: mac *ar0, *cdp, ac0" 83000c00 0x0 (seq nop (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
 d "amar *ar0 :: mac *ar0, *cdp, ac0 >> #16" 84000400 0x0 (seq nop (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))))
@@ -522,11 +522,11 @@ d "mov dbl(*(0x008000)), xar3" ed31bf008000 0x0 (set xar3 (cast 23 false (loadw 
 d "mov ac2, dbl(*(0x008002))" eb3128008002 0x0 (storew 0 (* (bv 24 0x8002) (bv 24 0x2)) (cast 32 false (var ac2)))
 d "mov dbl(*(ar0 - t1)), xar3" ed15bf 0x0 (seq (set xar3 (cast 23 false (loadw 0 32 (* (ite (! (is_zero (& (var st2_55) (bv 16 0x8000)))) (+ (cast 24 false (var xar0)) (bv 24 0x2)) (cast 24 false (var xar0))) (bv 24 0x2))))) (branch (! (is_zero (& (var st2_55) (bv 16 0x8000)))) nop (set xar0 (- (var xar0) (cast 23 (msb (var t1)) (var t1))))))
 d "mov *+ar3, ac1" a179 0x0 (seq (set ac1 (cast 40 (msb (loadw 0 16 (* (ite (! (is_zero (& (var st2_55) (bv 16 0x8000)))) (+ (cast 24 false (var xar3)) (bv 24 0x4)) (+ (cast 24 false (var xar3)) (bv 24 0x1))) (bv 24 0x2)))) (loadw 0 16 (* (ite (! (is_zero (& (var st2_55) (bv 16 0x8000)))) (+ (cast 24 false (var xar3)) (bv 24 0x4)) (+ (cast 24 false (var xar3)) (bv 24 0x1))) (bv 24 0x2))))) (branch (! (is_zero (& (var st2_55) (bv 16 0x8000)))) nop (set xar3 (+ (var xar3) (bv 23 0x1)))))
-d "firsadd *ar0, *ar0, *cdp, ac0, ac0" 85000c00 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
-d "firssub *ar0, *ar0, *cdp, ac0, ac0" 85000c10 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
-d "firsadd *ar1+, *ar3-, *cdp, ac1, ac1" 8525ac44 0x0 (seq (set ac1 (+ (var ac1) (* (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac1 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar3)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar3)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar1 (+ (var xar1) (bv 23 0x1))) (set xar3 (- (var xar3) (bv 23 0x1))))
-d "firsadd *ar0, *ar0, *cdp+, ac0, ac0" 85000d00 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
-d "firsadd *ar0+, *ar0, *cdp, ac1, ac2" 85040c84 0x0 (seq (set ac2 (+ (var ac2) (* (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac1 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "firsadd *ar0, *ar0, *cdp, ac0, ac0" 85000c00 0x0 (seq (set par_acy (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set ac0 (var par_acy)))
+d "firssub *ar0, *ar0, *cdp, ac0, ac0" 85000c10 0x0 (seq (set par_acy (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set ac0 (var par_acy)))
+d "firsadd *ar1+, *ar3-, *cdp, ac1, ac1" 8525ac44 0x0 (seq (set par_acy (+ (var ac1) (* (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac1 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar3)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar3)) (bv 24 0x2)))) (bv 8 0x10) false))) (set ac1 (var par_acy)) (set xar1 (+ (var xar1) (bv 23 0x1))) (set xar3 (- (var xar3) (bv 23 0x1))))
+d "firsadd *ar0, *ar0, *cdp+, ac0, ac0" 85000d00 0x0 (seq (set par_acy (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac0 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set ac0 (var par_acy)) (set xcdp (+ (var xcdp) (bv 23 0x1))))
+d "firsadd *ar0+, *ar0, *cdp, ac2, ac1" 85040c84 0x0 (seq (set ac1 (+ (var ac1) (* (cast 40 (msb (cast 16 false (>> (var ac2) (bv 8 0x10) false))) (cast 16 false (>> (var ac2) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac2 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar0 (+ (var xar0) (bv 23 0x1))))
 d "mpym *ar0, *ar0, ac0" 86000000 0x0 (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))
 d "mpym uns(*ar0), uns(*ar0), ac0" 8600000c 0x0 (set ac0 (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))
 d "mpym40 *ar0, *ar0, ac0" 86000010 0x0 (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))
@@ -543,30 +543,30 @@ d "macm *ar0, *ar0, ac0 >> #16, ac1" 86000140 0x0 (set ac1 (+ (>> (var ac0) (bv 
 d "macm *ar1+, *ar2, ac0 >> #16" 86250040 0x0 (seq (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2))))))) (set xar1 (+ (var xar1) (bv 23 0x1))))
 d "macmr *ar0, *ar0, ac0 >> #16" 86000041 0x0 (set ac0 (& (+ (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))) (bv 40 0x8000)) (bv 40 0xffffff0000)))
 d "macm40 *ar0, *ar0, ac0 >> #16" 86000050 0x0 (set ac0 (+ (>> (var ac0) (bv 6 0x10) (msb (var ac0))) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))))
-d "sqdst *ar0, *ar0, ac0, ac0" 860000e0 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
-d "sqdst *ar1+, *ar2, ac0, ac3" 86250ce0 0x0 (seq (set ac3 (+ (var ac3) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar1 (+ (var xar1) (bv 23 0x1))))
-d "sqdst *ar0, *ar0, ac0, ac1" 860004e0 0x0 (seq (set ac1 (+ (var ac1) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
-d "abdst *ar0, *ar0, ac0, ac0" 860000f0 0x0 (seq (set ac0 (+ (var ac0) (ite (sle (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (bv 40 0x0)) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
-d "abdst *ar1+, *ar2, ac0, ac3" 86250cf0 0x0 (seq (set ac3 (+ (var ac3) (ite (sle (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (bv 40 0x0)) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar1 (+ (var xar1) (bv 23 0x1))))
-d "abdst *ar0, *ar0, ac0, ac1" 860004f0 0x0 (seq (set ac1 (+ (var ac1) (ite (sle (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (bv 40 0x0)) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
-d "lms *ar1+, *ar2, ac0, ac3" 86250cc0 0x0 (seq (set lms_acx (var ac0)) (set ac3 (+ (var ac3) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2))))))) (set ac0 (& (+ (+ (var lms_acx) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xar1 (+ (var xar1) (bv 23 0x1))))
-d "lms *ar0, *ar0, ac0, ac1" 860004c0 0x0 (seq (set lms_acx (var ac0)) (set ac1 (+ (var ac1) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))) (set ac0 (& (+ (+ (var lms_acx) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))))
-d "lms *ar0, *ar0, ac0, ac0" 860000c0 0x0 (seq (set lms_acx (var ac0)) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))) (set ac0 (& (+ (+ (var lms_acx) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))))
+d "sqdst *ar0, *ar0, ac0, ac0" 860000e0 0x0 (seq (set par_acy (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set ac0 (var par_acy)))
+d "sqdst *ar1+, *ar2, ac3, ac0" 86250ce0 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac3) (bv 8 0x10) false))) (cast 16 false (>> (var ac3) (bv 8 0x10) false))) (cast 40 (msb (cast 16 false (>> (var ac3) (bv 8 0x10) false))) (cast 16 false (>> (var ac3) (bv 8 0x10) false)))))) (set ac3 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar1 (+ (var xar1) (bv 23 0x1))))
+d "sqdst *ar0, *ar0, ac1, ac0" 860004e0 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))))) (set ac1 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
+d "abdst *ar0, *ar0, ac0, ac0" 860000f0 0x0 (seq (set par_acy (+ (var ac0) (ite (sle (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (bv 40 0x0)) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac0) (bv 8 0x10) false))) (cast 16 false (>> (var ac0) (bv 8 0x10) false)))))) (set ac0 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set ac0 (var par_acy)))
+d "abdst *ar1+, *ar2, ac3, ac0" 86250cf0 0x0 (seq (set ac0 (+ (var ac0) (ite (sle (cast 40 (msb (cast 16 false (>> (var ac3) (bv 8 0x10) false))) (cast 16 false (>> (var ac3) (bv 8 0x10) false))) (bv 40 0x0)) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac3) (bv 8 0x10) false))) (cast 16 false (>> (var ac3) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac3) (bv 8 0x10) false))) (cast 16 false (>> (var ac3) (bv 8 0x10) false)))))) (set ac3 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar1 (+ (var xar1) (bv 23 0x1))))
+d "abdst *ar0, *ar0, ac1, ac0" 860004f0 0x0 (seq (set ac0 (+ (var ac0) (ite (sle (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (bv 40 0x0)) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))))) (set ac1 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))))
+d "lms *ar1+, *ar2, ac3, ac0" 86250cc0 0x0 (seq (set lms_acx (var ac3)) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2))))))) (set ac3 (& (+ (+ (var lms_acx) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (bv 8 0x10) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xar1 (+ (var xar1) (bv 23 0x1))))
+d "lms *ar0, *ar0, ac1, ac0" 860004c0 0x0 (seq (set lms_acx (var ac1)) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))) (set ac1 (& (+ (+ (var lms_acx) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))))
+d "lms *ar0, *ar0, ac0, ac0" 860000c0 0x0 (seq (set lms_acx (var ac0)) (set par_acy (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))) (set ac0 (& (+ (+ (var lms_acx) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ac0 (var par_acy)))
 d "amar *ar0+, *ar0, *cdp+" 85040900 0x0 (seq (set xar0 (+ (var xar0) (bv 23 0x1))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
 d "amar *(ar0 + t0), *ar0, *(cdp+t0)" 850c0b00 0x0 (seq (set xar0 (+ (var xar0) (cast 23 (msb (var t0)) (var t0)))) (set xcdp (+ (var xcdp) (cast 23 (msb (var t0)) (var t0)))))
 d "amar *ar0, *(ar0 + t0), *cdp" 85003800 0x0 (set xar0 (+ (var xar0) (cast 23 (msb (var t0)) (var t0))))
 d "amar *(ar0 + t1), *ar0, *cdp" 85100800 0x0 (set xar0 (+ (var xar0) (cast 23 (msb (var t1)) (var t1))))
-d "mpy *(ar0 + t1), *cdp, ac0 :: mpy *ar0, *cdp, ac0" 82100000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (cast 23 (msb (var t1)) (var t1)))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
+d "mpy *(ar0 + t1), *cdp, ac0 :: mpy *ar0, *cdp, ac0" 82100000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (cast 23 (msb (var t1)) (var t1)))))
 d "mpy *ar0(t0), *cdp, ac0 :: mpy *ar0, *cdp, ac0" 821c0000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (+ (cast 24 false (var xar0)) (cast 24 (msb (var t0)) (var t0))) (bv 24 0x2)))) (loadw 0 16 (* (+ (cast 24 false (var xar0)) (cast 24 (msb (var t0)) (var t0))) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
 d "mpy *ar0, *cdp, ac0 :: mpy *(ar0 - t0), *cdp, ac0" 82005000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xar0 (- (var xar0) (cast 23 (msb (var t0)) (var t0)))))
 d "mpy *ar0, *cdp, ac0 :: mpy *(ar0 - t1), *cdp, ac0" 82006000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xar0 (- (var xar0) (cast 23 (msb (var t1)) (var t1)))))
 d "mpy *ar0, *cdp, ac0 :: mpy *ar0(t0), *cdp, ac0" 82007000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (+ (cast 24 false (var xar0)) (cast 24 (msb (var t0)) (var t0))) (bv 24 0x2)))) (loadw 0 16 (* (+ (cast 24 false (var xar0)) (cast 24 (msb (var t0)) (var t0))) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
-d "amar *ar0 :: mpy uns(*ar0), uns(*cdp), ac1" 82000c84 0x0 (seq nop (set ac1 (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
+d "amar *ar0 :: mpy uns(*ar0), *cdp, ac1" 82000c84 0x0 (seq nop (set ac1 (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))))
 d "amar *ar4 :: mac uns(*ar7-), uns(*cdp), ac1 >> #16" 8483a4c4 0x0 (seq nop (set ac1 (+ (>> (var ac1) (bv 6 0x10) (msb (var ac1))) (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar7)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set xar7 (- (var xar7) (bv 23 0x1))))
-d "amar *ar0 :: mac uns(*(ar0 + t1)), uns(*cdp), ac1" 83004c84 0x0 (seq nop (set ac1 (+ (var ac1) (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set xar0 (+ (var xar0) (cast 23 (msb (var t1)) (var t1)))))
-d "mas *ar1+, *cdp, ac1 :: mas uns(*ar3-), uns(*cdp), ac0" 8525a444 0x0 (seq (set ac1 (- (var ac1) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set xar1 (+ (var xar1) (bv 23 0x1))) (set ac0 (- (var ac0) (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar3)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set xar3 (- (var xar3) (bv 23 0x1))))
-d "macr40 *ar0, *(cdp+t0), ac0 :: macr40 uns(*ar0), uns(*(cdp+t0)), ac0" 83000343 0x0 (seq (set ac0 (& (+ (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (cast 23 (msb (var t0)) (var t0)))) (set ac0 (& (+ (+ (var ac0) (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xcdp (+ (var xcdp) (cast 23 (msb (var t0)) (var t0)))))
-d "mpy40 *ar7, *cdp+, ac0 :: mpy40 *ar2, *cdp+, ac0" 82e10102 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar7)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar7)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xcdp (+ (var xcdp) (bv 23 0x1))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
+d "amar *ar0 :: mac uns(*(ar0 + t1)), *cdp, ac1" 83004c84 0x0 (seq nop (set ac1 (+ (var ac1) (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set xar0 (+ (var xar0) (cast 23 (msb (var t1)) (var t1)))))
+d "mas *ar1+, uns(*cdp), ac0 :: mas *ar3-, uns(*cdp), ac1" 8525a444 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac1 (- (var ac1) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar3)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar3)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set xar1 (+ (var xar1) (bv 23 0x1))) (set xar3 (- (var xar3) (bv 23 0x1))))
+d "macr40 *ar0, uns(*(cdp+t0)), ac0 :: macr40 *ar0, uns(*(cdp+t0)), ac0" 83000343 0x0 (seq (set par_acy (& (+ (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ac0 (& (+ (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ac0 (var par_acy)) (set xcdp (+ (var xcdp) (cast 23 (msb (var t0)) (var t0)))))
+d "mpy40 *ar7, *cdp+, ac0 :: mpy40 *ar2, *cdp+, ac0" 82e10102 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar7)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar7)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
 d "mpymr *ar0, *ar0, ac0" 86000001 0x0 (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000)))
 d "mpymr40 *ar0, *ar0, ac0" 86000011 0x0 (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000)))
 d "mpymr40 t3=*ar0, *ar0, ac0" 86000013 0x0 (seq (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set ac0 (& (+ (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))) (bv 40 0x8000)) (bv 40 0xffffff0000))))
@@ -580,8 +580,8 @@ d "macmr40 *ar0, *ar0, ac0 >> #16, ac1" 86000151 0x0 (set ac1 (& (+ (+ (>> (var 
 d "masmr40 t3=uns(*ar0), uns(*ar0), ac0, ac1" 8600017f 0x0 (seq (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set ac1 (& (+ (- (var ac0) (* (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 false (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))) (bv 40 0x8000)) (bv 40 0xffffff0000))))
 d "masm *ar0, t0, ac0 :: mov *ar0 << #16, ac0" 86000080 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t0)) (var t0))))) (set ac0 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)))
 d "macm *ar0, t0, ac0 :: mov *ar0 << #16, ac0" 860000a0 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t0)) (var t0))))) (set ac0 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)))
-d "masm t3=*ar1+, t2, ac0 :: mov *ar2 << #16, ac3" 86250c8a 0x0 (seq (set t3 (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (cast 40 (msb (var t2)) (var t2))))) (set xar1 (+ (var xar1) (bv 23 0x1))) (set ac3 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (bv 8 0x10) false)))
-d "masm t3=*ar0, t0, ac1 :: mov *ar0 << #16, ac0" 86000182 0x0 (seq (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set ac1 (- (var ac1) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t0)) (var t0))))) (set ac0 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)))
+d "masm t3=*ar1+, t2, ac3 :: mov *ar2 << #16, ac0" 86250c8a 0x0 (seq (set t3 (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (set ac3 (- (var ac3) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar1)) (bv 24 0x2)))) (cast 40 (msb (var t2)) (var t2))))) (set ac0 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar2)) (bv 24 0x2)))) (bv 8 0x10) false)) (set xar1 (+ (var xar1) (bv 23 0x1))))
+d "masm t3=*ar0, t0, ac0 :: mov *ar0 << #16, ac1" 86000182 0x0 (seq (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t0)) (var t0))))) (set ac1 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)))
 d "macm t3=*ar0, t0, ac1 :: mov *ar0 << #16, ac1" 860005a2 0x0 (seq (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set ac1 (+ (var ac1) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t0)) (var t0))))) (set ac1 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)))
 d "mpym *ar0, t0, ac0 :: mov hi(ac0 << t2), *ar0" 87000000
 d "macm *ar0, t0, ac0 :: mov hi(ac0 << t2), *ar0" 87000020
@@ -805,3 +805,1641 @@ d "amar *ar6+, xar0" ecc38e
 d "amar *ar3, xar1" ec619e
 d "amar *ar3, t0" ec614e
 d "amar *sp(#20h), xar0" ec408e 0x0 (set xar0 (cast 23 false (+ (cast 24 false (var sp)) (bv 24 0x20))))
+
+# SPRU374G (TMS320C55x Mnemonic ISRG) Table 6-1: every opcode row, every qualifier bit (%, g, u, U) and
+# E (parallel enable, only where the Chapter 5 syntax table allows it), and the [ACx,]/[src,] elision.
+# Then every Table 6-2 operand encoding: Smem modes, Xmem/Ymem modifiers, Cmem modes and conditions.
+# Generated by spec55.py/gen_tests.py; register fields and immediates are random (seed 55).
+# row 0: 0000000E xCCCCCCC kkkkkkkk | RPTCC k8, cond
+d "rptcc 0x64, ar3 == 0" 000b64
+d "|| rptcc 0x9A, ac3 != 0" 01139a
+# row 1: 0000001E xCCCCCCC xxxxxxxx | RETCC cond
+d "retcc !overflow(ac0)" 027000
+d "|| retcc ar2 == 0" 030a00
+# row 2: 0000010E xCCCCCCC LLLLLLLL | BCC L8, cond
+d "bcc 0x5E, ar7 >= 0" 045f5e
+d "|| bcc 0x2D, t2 < 0" 05262d
+# row 3: 0000011E LLLLLLLL LLLLLLLL | B L16
+d "b 0xB408" 06b408
+d "|| b 0xF1A5" 07f1a5
+# row 4: 0000100E LLLLLLLL LLLLLLLL | CALL L16
+d "call 0xC54B" 08c54b
+d "|| call 0xC69A" 09c69a
+# row 5: 0000110E kkkkkkkk kkkkkkkk | RPT k16
+d "rpt 0xCFBD" 0ccfbd
+d "|| rpt 0xA2EF" 0da2ef
+# row 6: 0000111E llllllll llllllll | RPTB pmad
+d "rptb 0xDB97" 0edb97
+d "|| rptb 0x14C5" 0f14c5
+# row 7: 0001000E DDSS0000 xxSHIFTW | AND ACx << #SHIFTW[, ACy]
+d "and ac0 << 0x1D, ac2" 10801d
+d "and ac3 << 0x1C" 10f01c
+d "|| and ac3 << 0x1D, ac0" 11301d
+d "|| and ac3 << 0x18" 11f018
+# row 8: 0001000E DDSS0001 xxSHIFTW | OR ACx << #SHIFTW[, ACy]
+d "or ac1 << 0x34" 105134
+d "or ac2 << 0x2A" 10a12a
+d "|| or ac0 << 0x34" 110134
+d "|| or ac2 << 0x2E" 11a12e
+# row 9: 0001000E DDSS0010 xxSHIFTW | XOR ACx << #SHIFTW[, ACy]
+d "xor ac1 << 0x3B" 10523b
+d "xor ac1 << 0x1C" 10521c
+d "|| xor ac1 << 0x38, ac2" 119238
+d "|| xor ac2 << 0x10" 11a210
+# row 10: 0001000E DDSS0011 xxSHIFTW | ADD ACx << #SHIFTW, ACy
+d "add ac3 << 0x0D, ac3" 10f30d
+d "|| add ac0 << 0x20, ac3" 11c320
+# row 11: 0001000E DDSS0100 xxSHIFTW | SUB ACx << #SHIFTW, ACy
+d "sub ac2 << 0x26, ac0" 102426
+d "|| sub ac2 << 0x10, ac2" 11a410
+# row 12: 0001000E DDSS0101 xxSHIFTW | SFTS ACx, #SHIFTW[, ACy]
+d "sfts ac3, 0x39, ac0" 103539
+d "sfts ac3, 0x08" 10f508
+d "|| sfts ac2, 0x2D, ac3" 11e52d
+d "|| sfts ac2, 0x1C" 11a51c
+# row 13: 0001000E DDSS0110 xxSHIFTW | SFTSC ACx, #SHIFTW[, ACy]
+d "sftsc ac3, 0x3C" 10f63c
+d "sftsc ac2, 0x07" 10a607
+d "|| sftsc ac2, 0x35, ac1" 116635
+d "|| sftsc ac2, 0x00" 11a600
+# row 14: 0001000E DDSS0111 xxSHIFTW | SFTL ACx, #SHIFTW[, ACy]
+d "sftl ac2, 0x19, ac0" 102719
+d "sftl ac2, 0x3C" 10a73c
+d "|| sftl ac3, 0x22, ac2" 11b722
+d "|| sftl ac1, 0x1F" 11571f
+# row 15: 0001000E xxSS1000 xxddxxxx | EXP ACx, Tx
+d "exp ac1, t1" 101810
+d "|| exp ac2, t3" 112830
+# row 16: 0001000E DDSS1001 xxddxxxx | MANT ACx, ACy :: NEXP ACx, Tx
+d "mant ac0, ac3 :: nexp ac0, t0" 10c900
+# row 17: 0001000E xxSS1010 SSddxxxt | BCNT ACx, ACy,TCx, Tx
+d "bcnt ac3, ac1, tc1, t3" 103a70
+d "|| bcnt ac3, ac1, tc1, t2" 113a60
+# row 18: 0001000E DDSS1100 SSDDnnnn | MAXDIFF ACx, ACy, ACz, ACw
+d "maxdiff ac1, ac3, ac0, ac3" 101cf0
+d "|| maxdiff ac3, ac0, ac1, ac2" 117c20
+# row 19: 0001000E DDSS1101 SSDDxxxr | DMAXDIFF ACx, ACy, ACz, ACw, TRNx
+d "dmaxdiff ac2, ac0, ac3, ac3, trn1" 10ed31
+d "|| dmaxdiff ac3, ac2, ac3, ac0, trn0" 11fd80
+# row 20: 0001000E DDSS1110 SSDDxxxx | MINDIFF ACx, ACy, ACz, ACw
+d "mindiff ac3, ac1, ac1, ac0" 107e40
+d "|| mindiff ac0, ac2, ac0, ac2" 110ea0
+# row 21: 0001000E DDSS1111 SSDDxxxr | DMINDIFF ACx, ACy, ACz, ACw, TRNx
+d "dmindiff ac0, ac3, ac0, ac1, trn0" 100fd0
+d "|| dmindiff ac0, ac0, ac3, ac2, trn1" 11cf21
+# row 22: 0001001E FSSScc00 FDDDxuxt | CMP[U] src RELOP dst, TCx
+d "cmp ac0 != t3, tc2" 120c71
+d "cmpu t0 < ar1, tc2" 124495
+d "|| cmp ac2 != ar7, tc1" 132cf0
+d "|| cmpu ar2 == ac3, tc1" 13a034
+# row 23: 0001001E FSSScc01 FDDD0utt | CMPAND[U] src RELOP dst, TCy, TCx
+d "cmpand ar1 == t3, tc1, tc2" 129171
+d "cmpandu ac2 != ar6, tc2, tc1" 122de6
+d "|| cmpand ac0 == ar4, tc1, tc1" 1301c0
+d "|| cmpandu t0 != ar4, tc1, tc1" 134dc4
+# row 24: 0001001E FSSScc01 FDDD1utt | CMPAND[U] src RELOP dst, !TCy, TCx
+d "cmpand ar2 != ac3, !tc1, tc1" 12ad38
+d "cmpandu ac1 == ac3, !tc2, tc2" 12113f
+d "|| cmpand ar1 >= t2, !tc2, tc2" 13996b
+d "|| cmpandu ac0 < t0, !tc2, tc1" 13054e
+# row 25: 0001001E FSSScc10 FDDD0utt | CMPOR[U] src RELOP dst, TCy, TCx
+d "cmpor ar7 >= ar7, tc1, tc1" 12faf0
+d "cmporu t0 >= ar7, tc2, tc1" 124af6
+d "|| cmpor ac3 == ar2, tc2, tc2" 1332a3
+d "|| cmporu ar1 >= ar0, tc2, tc2" 139a87
+# row 26: 0001001E FSSScc10 FDDD1utt | CMPOR[U] src RELOP dst, !TCy, TCx
+d "cmpor ac3 >= t3, !tc1, tc1" 123a78
+d "cmporu ac3 < ar2, !tc1, tc1" 1236ac
+d "|| cmpor ar6 != t1, !tc2, tc2" 13ee5b
+d "|| cmporu ac3 >= ac2, !tc1, tc2" 133a2d
+# row 27: 0001001E FSSSxx11 FDDD0xvv | ROL BitOut, src, BitIn, dst
+d "rol carry, ac0, tc2, ac1" 120312
+d "|| rol tc2, ac0, tc2, ar5" 1303d3
+# row 28: 0001001E FSSSxx11 FDDD1xvv | ROR BitIn, src, BitOut, dst
+d "ror carry, ac1, tc2, ar2" 1213a9
+d "|| ror carry, t3, tc2, t3" 137379
+# row 29: 0001010E FSSSxxxx FDDD0000 | AADD TAx, TAy
+d "aadd ar3, ar7" 14b0f0
+# row 32: 0001010E PPPPPPPP FDDD0100 | AADD P8, TAx
+d "aadd 0xC9, t3" 14c974
+# row 33: 0001010E PPPPPPPP FDDD0101 | AMOV P8, TAx
+d "amov 0x03, ar1" 140395
+# row 34: 0001010E PPPPPPPP FDDD0110 | ASUB P8, TAx
+d "asub 0x99, ar1" 149996
+# row 35: 0001010E FSSSxxxx FDDD1000 | AADD TAx, TAy
+d "aadd ac0, ar4" 1400c8
+# row 38: 0001010E PPPPPPPP FDDD1100 | AADD P8, TAx
+d "aadd 0xB0, ar1" 14b09c
+# row 39: 0001010E PPPPPPPP FDDD1101 | AMOV P8, TAx
+d "amov 0xA2, t0" 14a24d
+# row 40: 0001010E PPPPPPPP FDDD1110 | ASUB P8, TAx
+d "asub 0x26, ar1" 14269e
+# row 41: 0001011E xxxxxkkk kkkk0000 | MOV k7, DPH
+d "mov 0x05, dph" 160050
+d "|| mov 0x18, dph" 170180
+# row 42: 0001011E xxxkkkkk kkkk0011 | MOV k9, PDP
+d "mov 0x1CB, pdp" 161cb3
+d "|| mov 0x088, pdp" 170883
+# row 43: 0001011E kkkkkkkk kkkk0100 | MOV k12, BK03
+d "mov 0xC7F, bk03" 16c7f4
+d "|| mov 0x9DC, bk03" 179dc4
+# row 44: 0001011E kkkkkkkk kkkk0101 | MOV k12, BK47
+d "mov 0x444, bk47" 164445
+d "|| mov 0xB53, bk47" 17b535
+# row 45: 0001011E kkkkkkkk kkkk0110 | MOV k12, BKC
+d "mov 0xE40, bkc" 16e406
+d "|| mov 0x97B, bkc" 1797b6
+# row 46: 0001011E kkkkkkkk kkkk1000 | MOV k12, CSR
+d "mov 0x72F, csr" 1672f8
+d "|| mov 0xD6E, csr" 17d6e8
+# row 47: 0001011E kkkkkkkk kkkk1001 | MOV k12, BRC0
+d "mov 0xC50, brc0" 16c509
+d "|| mov 0x867, brc0" 178679
+# row 48: 0001011E kkkkkkkk kkkk1010 | MOV k12, BRC1
+d "mov 0x8AB, brc1" 168aba
+d "|| mov 0xF10, brc1" 17f10a
+# row 49: 0001100E kkkkkkkk FDDDFSSS | AND k8, src, dst
+d "and 0xD8, ar0, ac1" 18d818
+d "|| and 0xCF, ar1, ac3" 19cf39
+# row 50: 0001101E kkkkkkkk FDDDFSSS | OR k8, src, dst
+d "or 0x82, ar2, ac3" 1a823a
+d "|| or 0x6E, t1, ar3" 1b6eb5
+# row 51: 0001110E kkkkkkkk FDDDFSSS | XOR k8, src, dst
+d "xor 0x94, ar2, ar1" 1c949a
+d "|| xor 0x78, ar1, t2" 1d7869
+# row 52: 0001111E KKKKKKKK SSDDxx0% | MPYK[R] K8, [ACx,] ACy
+d "mpyk 0xB3, ac0" 1eb300
+d "mpyk 0x6C, ac3" 1e6cf0
+d "mpykr 0x80, ac3, ac2" 1e80e1
+d "mpykr 0xA5, ac3" 1ea5f1
+d "|| mpyk 0xB6, ac3" 1fb6f0
+d "|| mpyk 0x94, ac3" 1f94f0
+d "|| mpykr 0x26, ac1, ac3" 1f2671
+d "|| mpykr 0xE0, ac0" 1fe001
+# row 53: 0001111E KKKKKKKK SSDDss1% | MACK[R] Tx, K8, [ACx,] ACy
+d "mack t0, 0x94, ac3" 1e94f2
+d "mack t1, 0x76, ac0" 1e7606
+d "mackr t2, 0x32, ac0, ac1" 1e321b
+d "mackr t2, 0x6F, ac2" 1e6fab
+d "|| mack t2, 0x6A, ac3, ac2" 1f6aea
+d "|| mack t1, 0x32, ac2" 1f32a6
+d "|| mackr t1, 0xAB, ac2" 1faba7
+d "|| mackr t3, 0xA8, ac1" 1fa85f
+# row 54: 0010000E | NOP
+d "nop" 20
+d "|| nop" 21
+# row 55: 0010001E FSSSFDDD | MOV src, dst
+d "mov ac0, t2" 2206
+d "|| mov ar3, t1" 23b5
+# row 56: 0010010E FSSSFDDD | ADD [src,] dst
+d "add ar5, ar0" 24d8
+d "add ar4" 24cc
+d "|| add ar0, t2" 2586
+d "|| add ar4" 25cc
+# row 57: 0010011E FSSSFDDD | SUB [src,] dst
+d "sub t1, ac3" 2653
+d "sub ar3" 26bb
+d "|| sub ar3, ar7" 27bf
+d "|| sub ac1" 2711
+# row 58: 0010100E FSSSFDDD | AND src, dst
+d "and ar1, ar6" 289e
+d "|| and ar4, t3" 29c7
+# row 59: 0010101E FSSSFDDD | OR src, dst
+d "or ac2, ar4" 2a2c
+d "|| or t2, ar2" 2b6a
+# row 60: 0010110E FSSSFDDD | XOR src, dst
+d "xor ar1, t0" 2c94
+d "|| xor ar0, ac0" 2d80
+# row 61: 0010111E FSSSFDDD | MAX [src,] dst
+d "max t1, t2" 2e56
+d "max t0" 2e44
+d "|| max ar0, t1" 2f85
+d "|| max ac3" 2f33
+# row 62: 0011000E FSSSFDDD | MIN [src,] dst
+d "min t2, ac3" 3063
+d "min ac1" 3011
+d "|| min t3, ac1" 3171
+d "|| min t1" 3155
+# row 63: 0011001E FSSSFDDD | ABS [src,] dst
+d "abs t2, ar3" 326b
+d "abs ar7" 32ff
+d "|| abs ac2, ar7" 332f
+d "|| abs ac3" 3333
+# row 64: 0011010E FSSSFDDD | NEG [src,] dst
+d "neg t1, ar6" 345e
+d "neg ac2" 3422
+d "|| neg ar7, ar3" 35fb
+d "|| neg t1" 3555
+# row 65: 0011011E FSSSFDDD | NOT [src,] dst
+d "not ac2, t2" 3626
+d "not t1" 3655
+d "|| not ac1, ar0" 3718
+d "|| not t3" 3777
+# row 66: 0011100E FSSSFDDD | PSH src1, src2
+d "psh ac1, ar1" 3819
+d "|| psh ac2, t1" 3925
+# row 67: 0011101E FSSSFDDD | POP dst1, dst2
+d "pop ar2, ar6" 3aae
+d "|| pop ar3, ac0" 3bb0
+# row 68: 0011110E kkkkFDDD | MOV k4, dst
+d "mov 0xF, t2" 3cf6
+d "|| mov 0x9, ar5" 3d9d
+# row 69: 0011111E kkkkFDDD | MOV -k4, dst
+d "mov -0x4, ar7" 3e4f
+d "|| mov -0x5, ar5" 3f5d
+# row 70: 0100000E kkkkFDDD | ADD k4, dst
+d "add 0x1, ar6" 401e
+d "|| add 0x2, ac1" 4121
+# row 71: 0100001E kkkkFDDD | SUB k4, dst
+d "sub 0x9, t3" 4297
+d "|| sub 0xF, t2" 43f6
+# row 72: 0100010E 00SSFDDD | MOV HI(ACx), TAx
+d "mov hi(ac1), ar0" 4418
+d "|| mov hi(ac3), ac3" 4533
+# row 73: 0100010E 01x0FDDD | SFTS dst, #-1
+d "sfts ar4, #-1" 444c
+d "|| sfts ar3, #-1" 454b
+# row 74: 0100010E 01x1FDDD | SFTS dst, #1
+d "sfts ac2, #1" 4452
+d "|| sfts ac2, #1" 4552
+# row 75: 0100010E 1000FDDD | MOV SP, TAx
+d "mov sp, ar7" 448f
+d "|| mov sp, ac0" 4580
+# row 76: 0100010E 1001FDDD | MOV SSP, TAx
+d "mov ssp, ar7" 449f
+d "|| mov ssp, ar6" 459e
+# row 77: 0100010E 1010FDDD | MOV CDP, TAx
+d "mov cdp, ar3" 44ab
+d "|| mov cdp, ac3" 45a3
+# row 78: 0100010E 1100FDDD | MOV BRC0, TAx
+d "mov brc0, t3" 44c7
+d "|| mov brc0, ar5" 45cd
+# row 79: 0100010E 1101FDDD | MOV BRC1, TAx
+d "mov brc1, ac3" 44d3
+d "|| mov brc1, ar4" 45dc
+# row 80: 0100010E 1110FDDD | MOV RPTC, TAx
+d "mov rptc, ar1" 44e9
+d "|| mov rptc, ac3" 45e3
+# row 81: 0100011E kkkk0000 | BCLR k4, ST0_55
+d "bclr 0xC, st0_55" 46c0
+d "|| bclr 0x4, st0_55" 4740
+# row 82: 0100011E kkkk0001 | BSET k4, ST0_55
+d "bset 0xC, st0_55" 46c1
+d "|| bset 0x7, st0_55" 4771
+# row 83: 0100011E kkkk0010 | BCLR k4, ST1_55
+d "bclr 0x8, st1_55" 4682
+d "|| bclr 0xB, st1_55" 47b2
+# row 84: 0100011E kkkk0011 | BSET k4, ST1_55
+d "bset 0x6, st1_55" 4663
+d "|| bset 0xA, st1_55" 47a3
+# row 85: 0100011E kkkk0100 | BCLR k4, ST2_55
+d "bclr 0x5, st2_55" 4654
+d "|| bclr 0x6, st2_55" 4764
+# row 86: 0100011E kkkk0101 | BSET k4, ST2_55
+d "bset 0xD, st2_55" 46d5
+d "|| bset 0xA, st2_55" 47a5
+# row 87: 0100011E kkkk0110 | BCLR k4, ST3_55
+d "bclr 0x9, st3_55" 4696
+d "|| bclr 0xA, st3_55" 47a6
+# row 88: 0100011E kkkk0111 | BSET k4, ST3_55
+d "bset 0x3, st3_55" 4637
+d "|| bset 0x4, st3_55" 4747
+# row 89: 0100100E xxxxx000 | RPT CSR
+d "rpt csr" 4800
+d "|| rpt csr" 4900
+# row 90: 0100100E FSSSx001 | RPTADD CSR, TAx
+d "rptadd csr, t2" 4861
+d "|| rptadd csr, ac1" 4911
+# row 91: 0100100E kkkkx010 | RPTADD CSR, k4
+d "rptadd csr, 0x0" 4802
+d "|| rptadd csr, 0xE" 49e2
+# row 92: 0100100E kkkkx011 | RPTSUB CSR, k4
+d "rptsub csr, 0xD" 48d3
+d "|| rptsub csr, 0x1" 4913
+# row 93: 0100100E xxxxx100 | RET
+d "ret" 4804
+d "|| ret" 4904
+# row 94: 0100100E xxxxx101 | RETI
+d "reti" 4805
+# row 95: 0100101E 0LLLLLLL | B L7
+d "b 0x2B" 4a2b
+d "|| b 0x58" 4b58
+# row 96: 0100101E 1lllllll | RPTBLOCAL pmad
+d "rptblocal 0x78" 4af8
+d "|| rptblocal 0x01" 4b81
+# row 97: 0100110E kkkkkkkk | RPT k8
+d "rpt 0xB6" 4cb6
+d "|| rpt 0x83" 4d83
+# row 98: 0100111E KKKKKKKK | AADD K8,SP
+d "aadd 0x63, sp" 4e63
+d "|| aadd 0x7C, sp" 4f7c
+# row 99: 0101000E FDDDx000 | SFTL dst, #1
+d "sftl ar2, #1" 50a0
+d "|| sftl ac0, #1" 5100
+# row 100: 0101000E FDDDx001 | SFTL dst, #-1
+d "sftl ar3, #-1" 50b1
+d "|| sftl ac0, #-1" 5101
+# row 101: 0101000E FDDDx010 | POP dst
+d "pop ar6" 50e2
+d "|| pop ac3" 5132
+# row 102: 0101000E xxDDx011 | POP dbl(ACx)
+d "pop dbl(ac3)" 5033
+d "|| pop dbl(ac2)" 5123
+# row 103: 0101000E FSSSx110 | PSH src
+d "psh t2" 5066
+d "|| psh ar4" 51c6
+# row 104: 0101000E xxSSx111 | PSH dbl(ACx)
+d "psh dbl(ac1)" 5017
+d "|| psh dbl(ac3)" 5137
+# row 105: 0101000E XDDD0100 | POPBOTH xdst
+d "popboth ac0" 5004
+d "|| popboth ac3" 5134
+# row 106: 0101000E XSSS0101 | PSHBOTH xsrc
+d "pshboth xcdp" 5075
+d "|| pshboth xar2" 51a5
+# row 107: 0101001E FSSS00DD | MOV TAx, HI(ACx)
+d "mov ac1, hi(ac3)" 5213
+d "|| mov t2, hi(ac2)" 5362
+# row 108: 0101001E FSSS1000 | MOV TAx, SP
+d "mov ar5, sp" 52d8
+d "|| mov ac3, sp" 5338
+# row 109: 0101001E FSSS1001 | MOV TAx, SSP
+d "mov ar2, ssp" 52a9
+d "|| mov ar2, ssp" 53a9
+# row 110: 0101001E FSSS1010 | MOV TAx, CDP
+d "mov ar2, cdp" 52aa
+d "|| mov ac1, cdp" 531a
+# row 111: 0101001E FSSS1100 | MOV TAx, CSR
+d "mov ac0, csr" 520c
+d "|| mov t2, csr" 536c
+# row 112: 0101001E FSSS1101 | MOV TAx, BRC1
+d "mov t0, brc1" 524d
+d "|| mov ar0, brc1" 538d
+# row 113: 0101001E FSSS1110 | MOV TAx, BRC0
+d "mov t2, brc0" 526e
+d "|| mov ar7, brc0" 53fe
+# row 114: 0101010E DDSS000% | ADD[R]V [ACx,] ACy
+d "addv ac3" 54f0
+d "addv ac1" 5450
+d "addrv ac2, ac3" 54e1
+d "addrv ac1" 5451
+d "|| addv ac2" 55a0
+d "|| addv ac2" 55a0
+d "|| addrv ac0, ac3" 55c1
+d "|| addrv ac1" 5551
+# row 115: 0101010E DDSS001% | SQA[R] [ACx,] ACy
+d "sqa ac1" 5452
+d "sqa ac2" 54a2
+d "sqar ac0" 5403
+d "sqar ac2" 54a3
+d "|| sqa ac1" 5552
+d "|| sqa ac0" 5502
+d "|| sqar ac0, ac1" 5543
+d "|| sqar ac1" 5553
+# row 116: 0101010E DDSS010% | SQS[R] [ACx,] ACy
+d "sqs ac2, ac1" 5464
+d "sqs ac0" 5404
+d "sqsr ac3, ac2" 54b5
+d "sqsr ac0" 5405
+d "|| sqs ac0, ac3" 55c4
+d "|| sqs ac2" 55a4
+d "|| sqsr ac2, ac1" 5565
+d "|| sqsr ac1" 5555
+# row 117: 0101010E DDSS011% | MPY[R] [ACx,] ACy
+d "mpy ac1" 5456
+d "mpy ac3" 54f6
+d "mpyr ac2, ac0" 5427
+d "mpyr ac3" 54f7
+d "|| mpy ac0" 5506
+d "|| mpy ac1" 5556
+d "|| mpyr ac0" 5507
+d "|| mpyr ac2" 55a7
+# row 118: 0101010E DDSS100% | SQR[R] [ACx,] ACy
+d "sqr ac3, ac2" 54b8
+d "sqr ac3" 54f8
+d "sqrr ac2, ac1" 5469
+d "sqrr ac3" 54f9
+d "|| sqr ac1, ac0" 5518
+d "|| sqr ac1" 5558
+d "|| sqrr ac1" 5559
+d "|| sqrr ac2" 55a9
+# row 119: 0101010E DDSS101% | ROUND [ACx,] ACy
+d "round ac2, ac1" 546a
+d "round ac0" 540a
+d "round ac3, ac0" 543b
+d "round ac1" 545b
+d "|| round ac1" 555a
+d "|| round ac1" 555a
+d "|| round ac3, ac2" 55bb
+d "|| round ac2" 55ab
+# row 120: 0101010E DDSS110% | SAT[R] [ACx,] ACy
+d "sat ac1, ac0" 541c
+d "sat ac3" 54fc
+d "satr ac3, ac1" 547d
+d "satr ac2" 54ad
+d "|| sat ac0, ac3" 55cc
+d "|| sat ac0" 550c
+d "|| satr ac3, ac1" 557d
+d "|| satr ac3" 55fd
+# row 121: 0101011E DDSSss0% | MAC[R] ACx, Tx, ACy[, ACy]
+d "mac ac2, t1, ac0, ac0" 5624
+d "mac ac1, t3, ac1" 565c
+d "macr ac0, t1, ac3, ac3" 56c5
+d "macr ac1, t0, ac1" 5651
+d "|| mac ac3, t1, ac0, ac0" 5734
+d "|| mac ac0, t3, ac0" 570c
+d "|| macr ac0, t1, ac1, ac1" 5745
+d "|| macr ac0, t1, ac0" 5705
+# row 122: 0101011E DDSSss1% | MAS[R] Tx, [ACx,] ACy
+d "mas t3, ac2, ac3" 56ee
+d "mas t1, ac1" 5656
+d "masr t3, ac3, ac1" 567f
+d "masr t0, ac2" 56a3
+d "|| mas t3, ac1, ac2" 579e
+d "|| mas t3, ac3" 57fe
+d "|| masr t0, ac1, ac2" 5793
+d "|| masr t3, ac2" 57af
+# row 123: 0101100E DDSSss0% | MPY[R] Tx, [ACx,] ACy
+d "mpy t1, ac0, ac2" 5884
+d "mpy t3, ac0" 580c
+d "mpyr t0, ac2, ac0" 5821
+d "mpyr t0, ac1" 5851
+d "|| mpy t0, ac3, ac1" 5970
+d "|| mpy t3, ac1" 595c
+d "|| mpyr t0, ac0, ac3" 59c1
+d "|| mpyr t3, ac2" 59ad
+# row 124: 0101100E DDSSss1% | MAC[R] ACy, Tx, ACx, ACy
+d "mac ac3, t0, ac1, ac3" 58d2
+d "macr ac2, t1, ac0, ac2" 5887
+d "|| mac ac2, t3, ac0, ac2" 598e
+d "|| macr ac0, t1, ac3, ac0" 5937
+# row 125: 0101101E DDSSss00 | ADD ACx << Tx, ACy
+d "add ac0 << t1, ac3" 5ac4
+d "|| add ac0 << t1, ac0" 5b04
+# row 126: 0101101E DDSSss01 | SUB ACx << Tx, ACy
+d "sub ac3 << t1, ac3" 5af5
+d "|| sub ac0 << t3, ac2" 5b8d
+# row 127: 0101101E DDxxxx1t | SFTCC ACx, TCx
+d "sftcc ac0, tc1" 5a02
+d "|| sftcc ac3, tc2" 5bc3
+# row 128: 0101110E DDSSss00 | SFTL ACx, Tx[, ACy]
+d "sftl ac3, t0" 5cf0
+d "sftl ac1, t2" 5c58
+d "|| sftl ac1, t2, ac2" 5d98
+d "|| sftl ac2, t3" 5dac
+# row 129: 0101110E DDSSss01 | SFTS ACx, Tx[, ACy]
+d "sfts ac0, t3, ac2" 5c8d
+d "sfts ac1, t1" 5c55
+d "|| sfts ac3, t0, ac2" 5db1
+d "|| sfts ac3, t0" 5df1
+# row 130: 0101110E DDSSss10 | SFTSC ACx, Tx[, ACy]
+d "sftsc ac0, t1, ac1" 5c46
+d "sftsc ac0, t2" 5c0a
+d "|| sftsc ac0, t3, ac1" 5d4e
+d "|| sftsc ac3, t0" 5df2
+# row 131: 0101111E 00kkkkkk | SWAP ( )
+d "swap ac0, ac2" 5e00
+d "swap ac1, ac3" 5e01
+d "swap t0, t2" 5e04
+d "swap t1, t3" 5e05
+d "swap ar0, ar2" 5e08
+d "swap ar1, ar3" 5e09
+d "swap ar4, t0" 5e0c
+d "swap ar5, t1" 5e0d
+d "swap ar6, t2" 5e0e
+d "swap ar7, t3" 5e0f
+d "swapp ac0, ac2" 5e10
+d "swapp t0, t2" 5e14
+d "swapp ar0, ar2" 5e18
+d "swapp ar4, t0" 5e1c
+d "swapp ar6, t2" 5e1e
+d "swap4 ar4, t0" 5e2c
+d "swap ar0, ar1" 5e38
+d "|| swap ac0, ac2" 5f00
+d "|| swap ac1, ac3" 5f01
+d "|| swap t0, t2" 5f04
+d "|| swap t1, t3" 5f05
+d "|| swap ar0, ar2" 5f08
+d "|| swap ar1, ar3" 5f09
+d "|| swap ar4, t0" 5f0c
+d "|| swap ar5, t1" 5f0d
+d "|| swap ar6, t2" 5f0e
+d "|| swap ar7, t3" 5f0f
+d "|| swapp ac0, ac2" 5f10
+d "|| swapp t0, t2" 5f14
+d "|| swapp ar0, ar2" 5f18
+d "|| swapp ar4, t0" 5f1c
+d "|| swapp ar6, t2" 5f1e
+d "|| swap4 ar4, t0" 5f2c
+d "|| swap ar0, ar1" 5f38
+# row 132: 01100lll lCCCCCCC | BCC l4, cond
+d "bcc 0xF, ac1 > 0" 67c1
+# row 133: 01101000 xCCCCCCC PPPPPPPP PPPPPPPP PPPPPPPP | BCC P24, cond
+d "bcc 0x1CD6B3, ar0 > 0" 68481cd6b3
+# row 134: 01101001 xCCCCCCC PPPPPPPP PPPPPPPP PPPPPPPP | CALLCC P24, cond
+d "callcc 0x916B70, t3 > 0" 6947916b70
+# row 135: 01101010 PPPPPPPP PPPPPPPP PPPPPPPP | B P24
+d "b 0xEF3A9B" 6aef3a9b
+# row 136: 01101100 PPPPPPPP PPPPPPPP PPPPPPPP | CALL P24
+d "call 0x01D908" 6c01d908
+# row 137: 01101101 xCCCCCCC LLLLLLLL LLLLLLLL | BCC L16, cond
+d "bcc 0x3D0B, t0 == 0" 6d043d0b
+# row 138: 01101110 xCCCCCCC LLLLLLLL LLLLLLLL | CALLCC L16, cond
+d "callcc 0x3AD5, ar2 > 0" 6e4a3ad5
+# row 139: 01101111 FSSSccxu KKKKKKKK LLLLLLLL | BCC[U] L8, src RELOP K8
+d "bcc 0xCD, ar5 < 0x6E" 6fd46ecd
+# row 140: 01110000 KKKKKKKK KKKKKKKK SSDDSHFT | ADD K16 << #SHFT, [ACx,] ACy
+d "add 0x4789 << 0x9, ac2" 704789a9
+d "add 0x5536 << 0xF, ac3" 705536ff
+# row 141: 01110001 KKKKKKKK KKKKKKKK SSDDSHFT | SUB K16 << #SHFT, [ACx,] ACy
+d "sub 0xC1A1 << 0x6, ac2" 71c1a1a6
+d "sub 0xF724 << 0x9, ac3" 71f724f9
+# row 142: 01110010 kkkkkkkk kkkkkkkk SSDDSHFT | AND k16 << #SHFT, [ACx,] ACy
+d "and 0xDC62 << 0xC, ac0, ac1" 72dc621c
+d "and 0x7F79 << 0x0, ac0" 727f7900
+# row 143: 01110011 kkkkkkkk kkkkkkkk SSDDSHFT | OR k16 << #SHFT, [ACx,] ACy
+d "or 0xF45F << 0xC, ac2" 73f45fac
+d "or 0xCF57 << 0x7, ac3" 73cf57f7
+# row 144: 01110100 kkkkkkkk kkkkkkkk SSDDSHFT | XOR k16 << #SHFT, [ACx,] ACy
+d "xor 0x1EAE << 0xD, ac0, ac1" 741eae1d
+d "xor 0x8C37 << 0xC, ac2" 748c37ac
+# row 145: 01110101 KKKKKKKK KKKKKKKK xxDDSHFT | MOV K16 << #SHFT, ACx
+d "mov 0x02FA << 0x1, ac2" 7502fa21
+# row 146: 01110110 kkkkkkkk kkkkkkkk FDDD00SS | BFXTR k16, ACx, dst
+d "bfxtr 0x4067, ac1, t0" 76406741
+# row 147: 01110110 kkkkkkkk kkkkkkkk FDDD01SS | BFXPA k16, ACx, dst
+d "bfxpa 0x6979, ac1, ar0" 76697985
+# row 148: 01110110 KKKKKKKK KKKKKKKK FDDD10xx | MOV K16, dst
+d "mov 0x841F, t3" 76841f78
+# row 149: 01110111 DDDDDDDD DDDDDDDD FDDDxxxx | AMOV D16, TAx
+d "amov 0xBB36, ac1" 77bb3610
+# row 150: 01111000 kkkkkkkk kkkkkkkk xxx0000x | MOV k16, DP
+d "mov 0x031C, dp" 78031c00
+# row 151: 01111000 kkkkkkkk kkkkkkkk xxx0001x | MOV k16, SSP
+d "mov 0xC13A, ssp" 78c13a02
+# row 152: 01111000 kkkkkkkk kkkkkkkk xxx0010x | MOV k16, CDP
+d "mov 0x7F67, cdp" 787f6704
+# row 153: 01111000 kkkkkkkk kkkkkkkk xxx0011x | MOV k16, BSA01
+d "mov 0x9257, bsa01" 78925706
+# row 154: 01111000 kkkkkkkk kkkkkkkk xxx0100x | MOV k16, BSA23
+d "mov 0xC4AA, bsa23" 78c4aa08
+# row 155: 01111000 kkkkkkkk kkkkkkkk xxx0101x | MOV k16, BSA45
+d "mov 0xFACC, bsa45" 78facc0a
+# row 156: 01111000 kkkkkkkk kkkkkkkk xxx0110x | MOV k16, BSA67
+d "mov 0x2F71, bsa67" 782f710c
+# row 157: 01111000 kkkkkkkk kkkkkkkk xxx0111x | MOV k16, BSAC
+d "mov 0xFF5B, bsac" 78ff5b0e
+# row 158: 01111000 kkkkkkkk kkkkkkkk xxx1000x | MOV k16, SP
+d "mov 0xFF32, sp" 78ff3210
+# row 159: 01111001 KKKKKKKK KKKKKKKK SSDDxx0% | MPYK[R] K16, [ACx,] ACy
+d "mpyk 0xFE8F, ac1" 79fe8f50
+d "mpyk 0x1224, ac3" 791224f0
+d "mpykr 0x6193, ac3, ac1" 796193d1
+d "mpykr 0x8E69, ac3" 798e69f1
+# row 160: 01111001 KKKKKKKK KKKKKKKK SSDDss1% | MACK[R] Tx, K16, [ACx,] ACy
+d "mack t3, 0xE84E, ac3, ac1" 79e84ede
+d "mack t0, 0x6CC8, ac0" 796cc802
+d "mackr t3, 0xE8FF, ac2" 79e8ffaf
+d "mackr t0, 0xFEEB, ac2" 79feeba3
+# row 161: 01111010 KKKKKKKK KKKKKKKK SSDD000x | ADD K16 << #16, [ACx,] ACy
+d "add 0x6B42 << #16, ac2" 7a6b42a0
+d "add 0xB6B6 << #16, ac0" 7ab6b600
+# row 162: 01111010 KKKKKKKK KKKKKKKK SSDD001x | SUB K16 << #16, [ACx,] ACy
+d "sub 0xE3B6 << #16, ac2, ac1" 7ae3b692
+d "sub 0x219D << #16, ac2" 7a219da2
+# row 163: 01111010 kkkkkkkk kkkkkkkk SSDD010x | AND k16 << #16, [ACx,] ACy
+d "and 0xC98D << #16, ac0, ac3" 7ac98d34
+d "and 0x8EAD << #16, ac0" 7a8ead04
+# row 164: 01111010 kkkkkkkk kkkkkkkk SSDD011x | OR k16 << #16, [ACx,] ACy
+d "or 0x08F1 << #16, ac2, ac1" 7a08f196
+d "or 0x4BB5 << #16, ac2" 7a4bb5a6
+# row 165: 01111010 kkkkkkkk kkkkkkkk SSDD100x | XOR k16 << #16, [ACx,] ACy
+d "xor 0xB4A7 << #16, ac3, ac2" 7ab4a7e8
+d "xor 0x1CBC << #16, ac1" 7a1cbc58
+# row 166: 01111010 KKKKKKKK KKKKKKKK xxDD101x | MOV K16 << #16, ACx
+d "mov 0x514B << #16, ac3" 7a514b3a
+# row 167: 01111010 xxxxxxxx xxxxxxxx xxxx110x | IDLE
+d "idle" 7a00000c
+# row 168: 01111011 KKKKKKKK KKKKKKKK FDDDFSSS | ADD K16, [src,] dst
+d "add 0x8D0C, ar4, ar0" 7b8d0c8c
+d "add 0x53EA, ac2" 7b53ea22
+# row 169: 01111100 KKKKKKKK KKKKKKKK FDDDFSSS | SUB K16, [src,] dst
+d "sub 0x86F6, ar2, ar4" 7c86f6ca
+d "sub 0x0014, ac2" 7c001422
+# row 170: 01111101 kkkkkkkk kkkkkkkk FDDDFSSS | AND k16, src, dst
+d "and 0x2114, t2, ar6" 7d2114e6
+# row 171: 01111110 kkkkkkkk kkkkkkkk FDDDFSSS | OR k16, src, dst
+d "or 0xD0F1, ar2, t1" 7ed0f15a
+# row 172: 01111111 kkkkkkkk kkkkkkkk FDDDFSSS | XOR k16, src, dst
+d "xor 0xE365, ar4, ar4" 7fe365cc
+# row 173: 10000000 XXXMMMYY YMMM00xx | MOV dbl(Xmem), dbl(Ymem)
+d "mov dbl(*ar1-), dbl(*(ar1 + t0))" 8028b0
+# row 174: 10000000 XXXMMMYY YMMM01xx | MOV Xmem, Ymem
+d "mov *(ar2 + t1), *(ar2 - t0)" 805154
+# row 175: 10000000 XXXMMMYY YMMM10SS | MOV ACx, Xmem, Ymem
+d "mov ac3, *ar3-, *ar5+" 806a9b
+# row 176: 10000001 XXXMMMYY YMMM00DD | ADD Xmem, Ymem, ACx
+d "add *(ar1 - t0), *(ar6 - t0), ac0" 813750
+# row 177: 10000001 XXXMMMYY YMMM01DD | SUB Xmem, Ymem, ACx
+d "sub *ar0, *(ar1 - t1), ac1" 8100e5
+# row 178: 10000001 XXXMMMYY YMMM10DD | MOV Xmem, Ymem, ACx
+d "mov *ar0, *ar1-, ac1" 8100a9
+# row 179: 10000010 XXXMMMYY YMMM00mm uuDDDDg% | MPY[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MPY[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy
+d "mpy *(ar5 - t0), *cdp-, ac0 :: mpy *(ar2 - t0), *cdp-, ac2" 82b55208
+d "mpyr *(ar2 + t0), *cdp-, ac3 :: mpyr *ar0+, *cdp-, ac1" 824c1235
+d "mpy40 *ar4(t0), *(cdp+t0), ac0 :: mpy40 *(ar6 - t0), *(cdp+t0), ac1" 829f5306
+d "mpyr40 *ar4-, *cdp-, ac2 :: mpyr40 *(ar7 + t0), *cdp-, ac0" 828bb223
+d "mpy *(ar2 + t0), uns(*cdp-), ac1 :: mpy *(ar4 + t1), uns(*cdp-), ac2" 824e4258
+d "mpyr *ar4(t0), uns(*cdp-), ac2 :: mpyr *(ar4 + t0), uns(*cdp-), ac1" 829e3265
+d "mpy40 *(ar5 + t0), uns(*(cdp+t0)), ac2 :: mpy40 *ar7-, uns(*(cdp+t0)), ac0" 82afa362
+d "mpyr40 *ar6, uns(*cdp+), ac0 :: mpyr40 *ar2, uns(*cdp+), ac0" 82c10143
+d "mpy uns(*ar5-), *cdp-, ac0 :: mpy uns(*ar4+), *cdp-, ac2" 82aa1288
+d "mpyr uns(*(ar1 - t0)), *(cdp+t0), ac2 :: mpyr uns(*(ar2 - t0)), *(cdp+t0), ac2" 823553a9
+d "mpy40 uns(*(ar5 + t0)), *cdp, ac0 :: mpy40 uns(*(ar3 - t1)), *cdp, ac0" 82ade082
+d "mpyr40 uns(*(ar7 - t1)), *(cdp+t0), ac2 :: mpyr40 uns(*ar3(t0)), *(cdp+t0), ac3" 82f9f3af
+d "mpy uns(*(ar6 - t1)), uns(*cdp-), ac2 :: mpy uns(*ar3), uns(*cdp-), ac0" 82d982e0
+d "mpyr uns(*ar2-), uns(*(cdp+t0)), ac3 :: mpyr uns(*(ar0 + t0)), uns(*(cdp+t0)), ac0" 824833f1
+d "mpy40 uns(*ar5), uns(*cdp+), ac0 :: mpy40 uns(*ar5), uns(*cdp+), ac0" 82a281c2
+d "mpyr40 uns(*ar5-), uns(*cdp), ac2 :: mpyr40 uns(*ar0-), uns(*cdp), ac0" 82a820e3
+# row 180: 10000010 XXXMMMYY YMMM01mm uuDDDDg% | MAC[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MPY[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy
+d "mac *ar5-, *cdp+, ac1 :: mpy *ar2(t0), *cdp+, ac3" 82a9751c
+d "macr *(ar4 + t0), *cdp+, ac1 :: mpyr *ar6(t0), *cdp+, ac2" 828f7519
+d "mac40 *(ar3 + t1), *cdp+, ac0 :: mpy40 *ar5-, *cdp+, ac2" 8272a50a
+d "macr40 *(ar5 + t0), *(cdp+t0), ac1 :: mpyr40 *(ar3 - t0), *(cdp+t0), ac0" 82add713
+d "mac *ar2, uns(*cdp+), ac1 :: mpy *(ar7 - t0), uns(*cdp+), ac3" 8243d55c
+d "macr *(ar4 - t0), uns(*(cdp+t0)), ac3 :: mpyr *(ar5 + t0), uns(*(cdp+t0)), ac1" 8296b775
+d "mac40 *ar0(t0), uns(*cdp), ac0 :: mpy40 *(ar1 - t0), uns(*cdp), ac1" 821cd446
+d "macr40 *ar1(t0), uns(*cdp+), ac1 :: mpyr40 *(ar5 + t0), uns(*cdp+), ac2" 823eb55b
+d "mac uns(*ar7), *cdp-, ac0 :: mpy uns(*ar7(t0)), *cdp-, ac3" 82e3f68c
+d "macr uns(*(ar2 - t1)), *(cdp+t0), ac3 :: mpyr uns(*ar5+), *(cdp+t0), ac1" 825a97b5
+d "mac40 uns(*(ar6 + t1)), *(cdp+t0), ac2 :: mpy40 uns(*ar1(t0)), *(cdp+t0), ac3" 82d0f7ae
+d "macr40 uns(*(ar4 + t0)), *cdp-, ac0 :: mpyr40 uns(*ar5(t0)), *cdp-, ac0" 828ef683
+d "mac uns(*ar6+), uns(*cdp-), ac1 :: mpy uns(*(ar0 - t1)), uns(*cdp-), ac0" 82c466d0
+d "macr uns(*ar5), uns(*(cdp+t0)), ac3 :: mpyr uns(*ar0+), uns(*(cdp+t0)), ac3" 82a017fd
+d "mac40 uns(*(ar5 + t0)), uns(*(cdp+t0)), ac1 :: mpy40 uns(*ar5(t0)), uns(*(cdp+t0)), ac3" 82aef7de
+d "macr40 uns(*(ar2 - t0)), uns(*(cdp+t0)), ac2 :: mpyr40 uns(*ar5-), uns(*(cdp+t0)), ac0" 8256a7e3
+# row 181: 10000010 XXXMMMYY YMMM10mm uuDDDDg% | MAS[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MPY[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy
+d "mas *(ar2 - t0), *cdp-, ac2 :: mpy *(ar3 + t0), *cdp-, ac2" 8255ba28
+d "masr *(ar1 - t1), *cdp+, ac3 :: mpyr *ar3(t0), *cdp+, ac0" 8239f931
+d "mas40 *(ar3 - t1), *cdp, ac1 :: mpy40 *(ar3 + t0), *cdp, ac3" 8279b81e
+d "masr40 *(ar1 - t0), *cdp, ac2 :: mpyr40 *ar7(t0), *cdp, ac3" 8237f82f
+d "mas *ar4(t0), uns(*(cdp+t0)), ac2 :: mpy *ar3(t0), uns(*(cdp+t0)), ac3" 829dfb6c
+d "masr *(ar0 + t0), uns(*cdp), ac0 :: mpyr *ar0-, uns(*cdp), ac1" 820c2845
+d "mas40 *(ar1 + t0), uns(*cdp+), ac1 :: mpy40 *ar1-, uns(*cdp+), ac3" 822ca95e
+d "masr40 *(ar2 - t1), uns(*cdp), ac0 :: mpyr40 *(ar5 + t1), uns(*cdp), ac0" 825ac843
+d "mas uns(*(ar7 - t0)), *(cdp+t0), ac2 :: mpy uns(*(ar6 - t1)), *(cdp+t0), ac3" 82f76bac
+d "masr uns(*ar5-), *cdp+, ac0 :: mpyr uns(*(ar6 - t0)), *cdp+, ac0" 82ab5981
+d "mas40 uns(*ar6(t0)), *(cdp+t0), ac2 :: mpy40 uns(*(ar2 + t1)), *(cdp+t0), ac3" 82dd4bae
+d "masr40 uns(*(ar2 + t0)), *cdp-, ac1 :: mpyr40 uns(*ar7(t0)), *cdp-, ac2" 824ffa9b
+d "mas uns(*(ar4 + t1)), uns(*cdp-), ac3 :: mpy uns(*ar1(t0)), uns(*cdp-), ac1" 8290faf4
+d "masr uns(*(ar2 + t1)), uns(*(cdp+t0)), ac1 :: mpyr uns(*ar7+), uns(*(cdp+t0)), ac3" 82539bdd
+d "mas40 uns(*ar0), uns(*(cdp+t0)), ac1 :: mpy40 uns(*(ar3 + t1)), uns(*(cdp+t0)), ac0" 8201cbd2
+d "masr40 uns(*(ar2 - t1)), uns(*cdp-), ac1 :: mpyr40 uns(*(ar3 - t1)), uns(*cdp-), ac1" 8259ead7
+# row 182: 10000010 XXXMMMYY YMMM11mm uuxxDDg% | AMAR Xmem :: MPY[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACx
+d "amar *(ar6 - t1) :: mpy *ar0, *cdp-, ac3" 82d80e0c
+d "amar *(ar6 - t0) :: mpyr *ar5-, *cdp, ac3" 82d6ac0d
+d "amar *ar3 :: mpy40 *(ar1 - t1), *cdp, ac2" 8260ec0a
+d "amar *ar6 :: mpyr40 *(ar4 - t1), *cdp, ac1" 82c26c07
+d "amar *(ar1 + t1) :: mpy *(ar6 + t1), uns(*cdp+), ac3" 82334d4c
+d "amar *(ar6 - t1) :: mpyr *(ar2 + t1), uns(*cdp), ac1" 82d94c45
+d "amar *(ar3 + t0) :: mpy40 *(ar3 + t0), uns(*cdp+), ac0" 826dbd42
+d "amar *ar0- :: mpyr40 *(ar4 + t1), uns(*(cdp+t0)), ac2" 820a4f4b
+d "amar *(ar2 - t1) :: mpy uns(*(ar7 - t0)), *(cdp+t0), ac0" 825bdf80
+d "amar *ar2 :: mpyr uns(*(ar1 - t1)), *cdp+, ac0" 8240ed81
+d "amar *(ar0 + t0) :: mpy40 uns(*(ar1 - t0)), *cdp-, ac1" 820cde86
+d "amar *(ar6 - t0) :: mpyr40 uns(*ar1(t0)), *cdp, ac3" 82d4fc8f
+d "amar *ar5+ :: mpy uns(*ar4+), uns(*(cdp+t0)), ac2" 82a61fc8
+d "amar *ar7 :: mpyr uns(*ar7+), uns(*(cdp+t0)), ac1" 82e39fc5
+d "amar *(ar1 + t1) :: mpy40 uns(*(ar1 - t1)), uns(*(cdp+t0)), ac3" 8230efce
+d "amar *ar6- :: mpyr40 uns(*(ar1 - t1)), uns(*cdp+), ac0" 82c8edc3
+# row 183: 10000011 XXXMMMYY YMMM00mm uuDDDDg% | MAC[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy
+d "mac *ar3-, *cdp-, ac2 :: mac *(ar2 + t0), *cdp-, ac0" 83693220
+d "macr *ar2(t0), *(cdp+t0), ac1 :: macr *(ar6 - t0), *(cdp+t0), ac1" 835f5315
+d "mac40 *ar7-, *cdp, ac2 :: mac40 *ar5(t0), *cdp, ac2" 83eaf02a
+d "macr40 *(ar2 - t1), *(cdp+t0), ac1 :: macr40 *(ar6 - t1), *(cdp+t0), ac0" 835b6313
+d "mac *(ar7 - t1), uns(*cdp), ac0 :: mac *ar7, uns(*cdp), ac2" 83fb8048
+d "macr *(ar5 + t0), uns(*cdp-), ac2 :: macr *(ar2 - t1), uns(*cdp-), ac3" 83ad626d
+d "mac40 *(ar0 - t1), uns(*cdp+), ac1 :: mac40 *ar1, uns(*cdp+), ac2" 8318815a
+d "macr40 *(ar6 + t1), uns(*(cdp+t0)), ac0 :: macr40 *(ar7 - t0), uns(*(cdp+t0)), ac3" 83d3d34f
+d "mac uns(*(ar1 - t0)), *cdp+, ac2 :: mac uns(*ar2+), *cdp+, ac2" 833511a8
+d "macr uns(*ar2+), *cdp, ac0 :: macr uns(*ar7-), *cdp, ac3" 8347a08d
+d "mac40 uns(*ar1(t0)), *(cdp+t0), ac0 :: mac40 uns(*(ar5 + t1)), *(cdp+t0), ac3" 833ec38e
+d "macr40 uns(*(ar3 - t0)), *cdp+, ac1 :: macr40 uns(*(ar0 + t0)), *cdp+, ac3" 8374319f
+d "mac uns(*(ar2 - t0)), uns(*cdp), ac3 :: mac uns(*(ar1 + t1)), uns(*cdp), ac3" 8354c0fc
+d "macr uns(*ar5(t0)), uns(*cdp), ac0 :: macr uns(*ar7), uns(*cdp), ac2" 83bf80c9
+d "mac40 uns(*ar5-), uns(*(cdp+t0)), ac0 :: mac40 uns(*ar0(t0)), uns(*(cdp+t0)), ac3" 83a873ce
+d "macr40 uns(*(ar0 + t1)), uns(*cdp+), ac1 :: macr40 uns(*(ar6 - t1)), uns(*cdp+), ac0" 831361d3
+# row 184: 10000011 XXXMMMYY YMMM01mm uuDDDDg% | MAS[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy
+d "mas *(ar3 + t0), *cdp, ac2 :: mac *(ar3 + t0), *cdp, ac0" 836db420
+d "masr *(ar4 + t0), *(cdp+t0), ac1 :: macr *ar2(t0), *(cdp+t0), ac0" 838d7711
+d "mas40 *ar3-, *cdp+, ac2 :: mac40 *(ar5 + t1), *cdp+, ac2" 836ac52a
+d "masr40 *(ar2 + t1), *(cdp+t0), ac2 :: macr40 *ar4+, *(cdp+t0), ac2" 8352172b
+d "mas *ar0, uns(*cdp-), ac3 :: mac *(ar1 - t0), uns(*cdp-), ac0" 8300d670
+d "masr *(ar4 - t0), uns(*(cdp+t0)), ac2 :: macr *ar5(t0), uns(*(cdp+t0)), ac2" 8396f769
+d "mas40 *(ar7 - t0), uns(*cdp+), ac0 :: mac40 *(ar6 + t0), uns(*cdp+), ac3" 83f7354e
+d "masr40 *(ar1 + t1), uns(*cdp-), ac1 :: macr40 *ar1-, uns(*cdp-), ac1" 8330a657
+d "mas uns(*ar4(t0)), *cdp-, ac0 :: mac uns(*ar3(t0)), *cdp-, ac2" 839df688
+d "masr uns(*ar4), *cdp, ac1 :: macr uns(*ar5-), *cdp, ac3" 8382a49d
+d "mas40 uns(*(ar3 - t0)), *(cdp+t0), ac0 :: mac40 uns(*ar7-), *(cdp+t0), ac3" 8377a78e
+d "masr40 uns(*(ar4 + t1)), *cdp, ac1 :: macr40 uns(*ar2+), *cdp, ac1" 83911497
+d "mas uns(*ar0(t0)), uns(*(cdp+t0)), ac3 :: mac uns(*(ar7 - t1)), uns(*(cdp+t0)), ac2" 831fe7f8
+d "masr uns(*ar0+), uns(*cdp+), ac1 :: macr uns(*ar3(t0)), uns(*cdp+), ac1" 8305f5d5
+d "mas40 uns(*(ar2 - t1)), uns(*cdp+), ac2 :: mac40 uns(*(ar0 + t1)), uns(*cdp+), ac1" 835845e6
+d "masr40 uns(*(ar1 + t1)), uns(*cdp+), ac2 :: macr40 uns(*(ar7 - t0)), uns(*cdp+), ac1" 8333d5e7
+# row 185: 10000011 XXXMMMYY YMMM10mm uuDDDDg% | MAC[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx >> #16 :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy
+d "mac *(ar7 + t0), *cdp+, ac0 >> #16 :: mac *(ar0 + t0), *cdp+, ac3" 83ec390c
+d "macr *(ar3 - t0), *cdp+, ac3 >> #16 :: macr *(ar4 - t0), *cdp+, ac2" 83765939
+d "mac40 *(ar6 + t1), *cdp, ac2 >> #16 :: mac40 *(ar6 + t0), *cdp, ac1" 83d33826
+d "macr40 *ar0(t0), *cdp, ac1 >> #16 :: macr40 *(ar2 - t1), *cdp, ac0" 831d6813
+d "mac *(ar1 - t0), uns(*cdp+), ac0 >> #16 :: mac *ar2(t0), uns(*cdp+), ac2" 83357948
+d "macr *ar3-, uns(*(cdp+t0)), ac0 >> #16 :: macr *(ar0 + t1), uns(*(cdp+t0)), ac2" 83684b49
+d "mac40 *ar1+, uns(*cdp+), ac2 >> #16 :: mac40 *ar4+, uns(*cdp+), ac0" 83261962
+d "macr40 *(ar4 - t1), uns(*cdp-), ac1 >> #16 :: macr40 *(ar4 + t1), uns(*cdp-), ac3" 839a4a5f
+d "mac uns(*ar0(t0)), *cdp+, ac3 >> #16 :: mac uns(*ar1), *cdp+, ac2" 831c89b8
+d "macr uns(*ar3+), *(cdp+t0), ac3 >> #16 :: macr uns(*ar1), *(cdp+t0), ac2" 83648bb9
+d "mac40 uns(*(ar7 + t0)), *cdp+, ac2 >> #16 :: mac40 uns(*(ar4 + t0)), *cdp+, ac0" 83ee39a2
+d "macr40 uns(*ar1+), *cdp-, ac3 >> #16 :: macr40 uns(*ar3), *cdp-, ac1" 83258ab7
+d "mac uns(*ar5+), uns(*cdp+), ac0 >> #16 :: mac uns(*ar6(t0)), uns(*cdp+), ac2" 83a779c8
+d "macr uns(*(ar0 + t0)), uns(*cdp), ac1 >> #16 :: macr uns(*(ar1 - t0)), uns(*cdp), ac1" 830cd8d5
+d "mac40 uns(*ar6(t0)), uns(*cdp+), ac3 >> #16 :: mac40 uns(*ar6+), uns(*cdp+), ac2" 83df19fa
+d "macr40 uns(*ar3(t0)), uns(*cdp+), ac1 >> #16 :: macr40 uns(*(ar7 + t0)), uns(*cdp+), ac3" 837fb9df
+# row 186: 10000011 XXXMMMYY YMMM11mm uuxxDDg% | AMAR Xmem :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACx
+d "amar *ar7- :: mac *ar1(t0), *cdp-, ac0" 83e8fe00
+d "amar *(ar1 + t1) :: macr *ar1, *cdp, ac3" 83308c0d
+d "amar *(ar3 - t0) :: mac40 *ar2-, *(cdp+t0), ac2" 83752f0a
+d "amar *ar2(t0) :: macr40 *ar5(t0), *(cdp+t0), ac0" 835eff03
+d "amar *(ar0 + t1) :: mac *ar6, uns(*cdp-), ac1" 83130e44
+d "amar *(ar3 - t0) :: macr *ar7+, uns(*cdp), ac3" 83779c4d
+d "amar *(ar7 - t0) :: mac40 *ar5-, uns(*cdp), ac0" 83f6ac42
+d "amar *ar1- :: macr40 *ar3, uns(*cdp+), ac0" 83298d43
+d "amar *(ar2 + t1) :: mac uns(*(ar0 - t0)), *(cdp+t0), ac2" 83505f88
+d "amar *ar0+ :: macr uns(*(ar2 + t1)), *cdp, ac2" 83054c89
+d "amar *(ar3 + t1) :: mac40 uns(*(ar6 + t1)), *(cdp+t0), ac0" 83734f82
+d "amar *(ar3 - t1) :: macr40 uns(*ar7+), *(cdp+t0), ac2" 837b9f8b
+d "amar *(ar5 + t1) :: mac uns(*ar7(t0)), uns(*(cdp+t0)), ac2" 83b3ffc8
+d "amar *ar6+ :: macr uns(*(ar0 + t0)), uns(*cdp-), ac1" 83c43ec5
+d "amar *ar7+ :: mac40 uns(*ar5-), uns(*cdp), ac0" 83e6acc2
+d "amar *ar5 :: macr40 uns(*ar1(t0)), uns(*cdp), ac3" 83a0fccf
+# row 187: 10000100 XXXMMMYY YMMM00mm uuDDDDg% | MAS[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy >> #16
+d "mas *ar4(t0), *(cdp+t0), ac3 :: mac *(ar5 - t0), *(cdp+t0), ac0 >> #16" 849ed330
+d "masr *ar0(t0), *cdp, ac2 :: macr *(ar7 + t1), *cdp, ac3 >> #16" 841fc02d
+d "mas40 *(ar4 + t0), *(cdp+t0), ac1 :: mac40 *(ar3 + t1), *(cdp+t0), ac1 >> #16" 848dc316
+d "masr40 *(ar4 - t1), *cdp, ac0 :: macr40 *ar6, *cdp, ac2 >> #16" 849b000b
+d "mas *(ar0 + t0), uns(*(cdp+t0)), ac0 :: mac *ar5, uns(*(cdp+t0)), ac1 >> #16" 840e8344
+d "masr *(ar5 - t0), uns(*cdp+), ac1 :: macr *(ar1 + t0), uns(*cdp+), ac0 >> #16" 84b4b151
+d "mas40 *(ar6 - t0), uns(*(cdp+t0)), ac1 :: mac40 *(ar7 + t0), uns(*(cdp+t0)), ac0 >> #16" 84d7b352
+d "masr40 *(ar4 + t0), uns(*(cdp+t0)), ac1 :: macr40 *(ar2 - t1), uns(*(cdp+t0)), ac3 >> #16" 848d635f
+d "mas uns(*(ar5 + t0)), *cdp, ac3 :: mac uns(*(ar3 + t1)), *cdp, ac3 >> #16" 84adc0bc
+d "masr uns(*(ar1 + t0)), *(cdp+t0), ac1 :: macr uns(*ar1(t0)), *(cdp+t0), ac1 >> #16" 842cf395
+d "mas40 uns(*(ar1 + t0)), *(cdp+t0), ac3 :: mac40 uns(*ar1), *(cdp+t0), ac1 >> #16" 842c83b6
+d "masr40 uns(*ar2), *cdp-, ac2 :: macr40 uns(*ar6-), *cdp-, ac1 >> #16" 844322a7
+d "mas uns(*ar3-), uns(*cdp+), ac3 :: mac uns(*ar1-), uns(*cdp+), ac3 >> #16" 8468a1fc
+d "masr uns(*(ar5 - t0)), uns(*cdp-), ac2 :: macr uns(*(ar6 - t0)), uns(*cdp-), ac0 >> #16" 84b752e1
+d "mas40 uns(*ar4+), uns(*cdp-), ac3 :: mac40 uns(*ar4(t0)), uns(*cdp-), ac2 >> #16" 848672fa
+d "masr40 uns(*(ar4 + t1)), uns(*cdp-), ac0 :: macr40 uns(*(ar6 + t0)), uns(*cdp-), ac3 >> #16" 849332cf
+# row 188: 10000100 XXXMMMYY YMMM01mm uuxxDDg% | AMAR Xmem :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACx >> #16
+d "amar *(ar2 + t0) :: mac *(ar3 + t1), *cdp-, ac1 >> #16" 844dc604
+d "amar *(ar1 + t0) :: macr *ar3, *cdp-, ac3 >> #16" 842d860d
+d "amar *(ar3 - t1) :: mac40 *ar3(t0), *cdp-, ac1 >> #16" 8479f606
+d "amar *ar3 :: macr40 *(ar6 - t1), *(cdp+t0), ac2 >> #16" 8463670b
+d "amar *(ar4 - t0) :: mac *ar3(t0), uns(*(cdp+t0)), ac1 >> #16" 8495f744
+d "amar *ar2(t0) :: macr *(ar2 + t0), uns(*cdp+), ac2 >> #16" 845d3549
+d "amar *(ar6 - t0) :: mac40 *(ar1 + t1), uns(*cdp+), ac3 >> #16" 84d4c54e
+d "amar *(ar0 + t1) :: macr40 *(ar6 - t1), uns(*cdp+), ac0 >> #16" 84136543
+d "amar *(ar6 + t0) :: mac uns(*(ar2 - t1)), *cdp+, ac1 >> #16" 84cd6584
+d "amar *(ar6 + t0) :: macr uns(*ar1(t0)), *cdp, ac2 >> #16" 84ccf489
+d "amar *ar0 :: mac40 uns(*ar0-), *cdp+, ac3 >> #16" 8400258e
+d "amar *ar4+ :: macr40 uns(*(ar2 - t1)), *(cdp+t0), ac2 >> #16" 8485678b
+d "amar *ar5 :: mac uns(*ar0+), uns(*cdp+), ac1 >> #16" 84a015c4
+d "amar *ar3- :: macr uns(*ar7-), uns(*(cdp+t0)), ac3 >> #16" 846ba7cd
+d "amar *(ar4 + t0) :: mac40 uns(*ar5(t0)), uns(*cdp), ac1 >> #16" 848ef4c6
+d "amar *(ar2 + t0) :: macr40 uns(*ar1), uns(*(cdp+t0)), ac0 >> #16" 844c87c3
+# row 189: 10000100 XXXMMMYY YMMM10mm uuDDDDg% | MPY[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy >> #16
+d "mpy *(ar2 + t0), *cdp+, ac2 :: mac *ar0-, *cdp+, ac3 >> #16" 844c292c
+d "mpyr *ar4+, *cdp, ac0 :: macr *(ar7 - t0), *cdp, ac2 >> #16" 8487d809
+d "mpy40 *(ar0 + t0), *(cdp+t0), ac1 :: mac40 *ar2-, *(cdp+t0), ac1 >> #16" 840d2b16
+d "mpyr40 *ar6+, *cdp-, ac3 :: macr40 *(ar3 + t0), *cdp-, ac3 >> #16" 84c5ba3f
+d "mpy *(ar1 + t0), uns(*(cdp+t0)), ac0 :: mac *(ar5 + t0), uns(*(cdp+t0)), ac3 >> #16" 842ebb4c
+d "mpyr *ar7(t0), uns(*cdp), ac1 :: macr *(ar0 + t0), uns(*cdp), ac1 >> #16" 84fc3855
+d "mpy40 *(ar1 + t1), uns(*cdp+), ac2 :: mac40 *(ar5 + t1), uns(*cdp+), ac3 >> #16" 8432c96e
+d "mpyr40 *ar4(t0), uns(*cdp), ac1 :: macr40 *ar6, uns(*cdp), ac2 >> #16" 849f085b
+d "mpy uns(*(ar3 + t1)), *cdp+, ac3 :: mac uns(*(ar0 - t1)), *cdp+, ac3 >> #16" 847069bc
+d "mpyr uns(*(ar7 - t0)), *cdp-, ac0 :: macr uns(*(ar7 + t0)), *cdp-, ac1 >> #16" 84f7ba85
+d "mpy40 uns(*ar1-), *cdp-, ac3 :: mac40 uns(*(ar2 + t1)), *cdp-, ac3 >> #16" 84294abe
+d "mpyr40 uns(*(ar7 + t0)), *cdp, ac3 :: macr40 uns(*ar6-), *cdp, ac3 >> #16" 84ef28bf
+d "mpy uns(*ar3), uns(*cdp), ac2 :: mac uns(*ar4(t0)), uns(*cdp), ac2 >> #16" 846278e8
+d "mpyr uns(*ar6), uns(*cdp-), ac1 :: macr uns(*(ar6 - t0)), uns(*cdp-), ac3 >> #16" 84c35add
+d "mpy40 uns(*(ar1 - t0)), uns(*cdp), ac2 :: mac40 uns(*ar4), uns(*cdp), ac1 >> #16" 843608e6
+d "mpyr40 uns(*(ar5 - t0)), uns(*cdp), ac3 :: macr40 uns(*(ar4 + t1)), uns(*cdp), ac2 >> #16" 84b648fb
+# row 190: 10000100 XXXMMMYY YMMM11mm uuDDDDg% | MAC[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx >> #16 :: MAC[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy >> #16
+d "mac *(ar3 + t0), *cdp+, ac1 >> #16 :: mac *(ar3 - t1), *cdp+, ac0 >> #16" 846ded10
+d "macr *(ar7 - t1), *cdp-, ac3 >> #16 :: macr *ar2+, *cdp-, ac3 >> #16" 84f91e3d
+d "mac40 *(ar6 + t0), *cdp+, ac2 >> #16 :: mac40 *ar2-, *cdp+, ac2 >> #16" 84cd2d2a
+d "macr40 *ar2+, *cdp-, ac0 >> #16 :: macr40 *ar5(t0), *cdp-, ac3 >> #16" 8446fe0f
+d "mac *ar4+, uns(*cdp), ac3 >> #16 :: mac *ar2, uns(*cdp), ac0 >> #16" 84850c70
+d "macr *(ar7 - t1), uns(*(cdp+t0)), ac2 >> #16 :: macr *ar6+, uns(*(cdp+t0)), ac0 >> #16" 84fb1f61
+d "mac40 *ar7(t0), uns(*(cdp+t0)), ac2 >> #16 :: mac40 *(ar3 - t1), uns(*(cdp+t0)), ac3 >> #16" 84fdef6e
+d "macr40 *ar3, uns(*cdp), ac0 >> #16 :: macr40 *(ar4 + t0), uns(*cdp), ac1 >> #16" 84623c47
+d "mac uns(*(ar0 - t1)), *(cdp+t0), ac3 >> #16 :: mac uns(*(ar4 + t1)), *(cdp+t0), ac1 >> #16" 841a4fb4
+d "macr uns(*(ar6 + t0)), *cdp-, ac2 >> #16 :: macr uns(*ar1-), *cdp-, ac2 >> #16" 84ccaea9
+d "mac40 uns(*(ar7 - t1)), *cdp-, ac2 >> #16 :: mac40 uns(*ar1+), *cdp-, ac3 >> #16" 84f89eae
+d "macr40 uns(*ar5(t0)), *cdp-, ac0 >> #16 :: macr40 uns(*(ar4 - t0)), *cdp-, ac3 >> #16" 84be5e8f
+d "mac uns(*(ar5 + t1)), uns(*cdp+), ac1 >> #16 :: mac uns(*(ar7 + t1)), uns(*cdp+), ac1 >> #16" 84b3cdd4
+d "macr uns(*(ar5 + t1)), uns(*cdp-), ac1 >> #16 :: macr uns(*(ar6 + t0)), uns(*cdp-), ac2 >> #16" 84b33ed9
+d "mac40 uns(*(ar5 - t0)), uns(*(cdp+t0)), ac1 >> #16 :: mac40 uns(*ar7-), uns(*(cdp+t0)), ac3 >> #16" 84b7afde
+d "macr40 uns(*(ar0 + t1)), uns(*cdp-), ac0 >> #16 :: macr40 uns(*(ar0 - t1)), uns(*cdp-), ac2 >> #16" 84106ecb
+# row 191: 10000101 XXXMMMYY YMMM00mm uuxxDDg% | AMAR Xmem :: MAS[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACx
+d "amar *(ar3 - t0) :: mas *ar3(t0), *cdp-, ac0" 8575f200
+d "amar *(ar4 + t1) :: masr *(ar3 - t1), *cdp+, ac1" 8591e105
+d "amar *(ar6 - t1) :: mas40 *(ar7 - t0), *cdp+, ac0" 85dbd102
+d "amar *ar1(t0) :: masr40 *ar5, *(cdp+t0), ac2" 853e830b
+d "amar *(ar3 - t0) :: mas *(ar0 - t0), uns(*cdp), ac1" 85745044
+d "amar *(ar1 - t0) :: masr *ar1, uns(*cdp+), ac3" 8534814d
+d "amar *ar1- :: mas40 *ar5+, uns(*(cdp+t0)), ac1" 852a9346
+d "amar *(ar7 + t0) :: masr40 *(ar4 + t1), uns(*cdp), ac2" 85ee404b
+d "amar *(ar1 - t0) :: mas uns(*(ar1 - t0)), *(cdp+t0), ac2" 8534d388
+d "amar *(ar3 + t0) :: masr uns(*(ar6 - t0)), *(cdp+t0), ac1" 856f5385
+d "amar *ar7- :: mas40 uns(*ar0+), *cdp-, ac2" 85e8128a
+d "amar *(ar4 - t0) :: masr40 uns(*(ar7 - t0)), *(cdp+t0), ac2" 8597d38b
+d "amar *(ar6 - t0) :: mas uns(*(ar3 - t0)), uns(*(cdp+t0)), ac1" 85d5d3c4
+d "amar *ar3- :: masr uns(*ar4+), uns(*(cdp+t0)), ac3" 856a13cd
+d "amar *ar4 :: mas40 uns(*ar6), uns(*cdp+), ac1" 858301c6
+d "amar *(ar5 - t0) :: masr40 uns(*ar7(t0)), uns(*cdp+), ac2" 85b7f1cb
+# row 192: 10000101 XXXMMMYY YMMM01mm uuDDDDg% | MAS[R][40] [uns(]Xmem[)], [uns(]Cmem[)], ACx :: MAS[R][40] [uns(]Ymem[)], [uns(]Cmem[)], ACy
+d "mas *(ar4 + t1), *cdp, ac2 :: mas *(ar2 - t1), *cdp, ac1" 85916424
+d "masr *ar4, *cdp-, ac3 :: masr *ar1(t0), *cdp-, ac0" 8580f631
+d "mas40 *ar2(t0), *cdp, ac1 :: mas40 *ar4, *cdp, ac2" 855e041a
+d "masr40 *ar6(t0), *cdp, ac3 :: masr40 *(ar1 + t1), *cdp, ac2" 85dcc43b
+d "mas *ar1-, uns(*cdp), ac0 :: mas *(ar1 + t0), uns(*cdp), ac2" 8528b448
+d "masr *(ar2 - t0), uns(*(cdp+t0)), ac1 :: masr *ar0-, uns(*(cdp+t0)), ac1" 85542755
+d "mas40 *ar1(t0), uns(*cdp), ac0 :: mas40 *ar0-, uns(*cdp), ac0" 853c2442
+d "masr40 *ar2+, uns(*cdp), ac2 :: masr40 *ar1, uns(*cdp), ac0" 85448463
+d "mas uns(*(ar3 + t1)), *cdp+, ac3 :: mas uns(*(ar2 + t1)), *cdp+, ac1" 857145b4
+d "masr uns(*(ar4 - t1)), *cdp, ac0 :: masr uns(*ar4(t0)), *cdp, ac1" 859a7485
+d "mas40 uns(*(ar7 + t0)), *cdp+, ac0 :: mas40 uns(*(ar1 - t0)), *cdp+, ac0" 85ecd582
+d "masr40 uns(*(ar4 + t1)), *cdp+, ac2 :: masr40 uns(*(ar7 - t1)), *cdp+, ac1" 8593e5a7
+d "mas uns(*ar4+), uns(*cdp-), ac1 :: mas uns(*ar6(t0)), uns(*cdp-), ac1" 858776d4
+d "masr uns(*(ar1 + t0)), uns(*(cdp+t0)), ac1 :: masr uns(*(ar0 + t1)), uns(*(cdp+t0)), ac1" 852c47d5
+d "mas40 uns(*(ar3 + t0)), uns(*cdp+), ac3 :: mas40 uns(*(ar2 + t0)), uns(*cdp+), ac0" 856d35f2
+d "masr40 uns(*(ar5 - t1)), uns(*cdp+), ac2 :: masr40 uns(*(ar7 - t0)), uns(*cdp+), ac1" 85bbd5e7
+# row 193: 10000101 XXXMMMYY YMMM10mm xxxxxxxx | AMAR Xmem, Ymem, Cmem
+d "amar *(ar6 - t1), *(ar5 + t1), *cdp-" 85daca00
+# row 194: 10000101 XXXMMMYY YMMM11mm DDx0DDU% | FIRSADD Xmem, Ymem, Cmem, ACx, ACy
+d "firsadd *(ar7 + t0), *ar6, *cdp+, ac2, ac0" 85ef0d80
+d "firsadd *(ar7 + t1), *ar3(t0), *cdp-, ac2, ac1" 85f1fe85
+d "firsadd *ar6(t0), *(ar7 - t1), *cdp+, ac0, ac2" 85dfed0a
+d "firsadd *(ar6 + t0), *(ar2 + t0), *cdp-, ac0, ac0" 85cd3e03
+# row 195: 10000101 XXXMMMYY YMMM11mm DDx1DDU% | FIRSSUB Xmem, Ymem, Cmem, ACx, ACy
+d "firssub *ar0+, *(ar1 + t1), *cdp, ac2, ac3" 8504cc9c
+d "firssub *ar6-, *ar3-, *cdp, ac2, ac3" 85c9ac9d
+d "firssub *(ar4 + t0), *(ar6 + t1), *cdp, ac2, ac0" 858f4c92
+d "firssub *(ar3 + t0), *ar2-, *cdp, ac1, ac0" 856d2c53
+# row 196: 10000110 XXXMMMYY YMMMxxDD 000guuU% | MPYM[R][40] [T3 = ][uns(]Xmem[)], [uns(]Ymem[)], ACx
+d "mpym *ar1+, *ar5(t0), ac2" 8626f200
+d "mpymr *ar6, *(ar2 - t1), ac0" 86c16001
+d "mpym t3=*ar4-, *ar4+, ac2" 868a1202
+d "mpym *ar1-, uns(*ar4-), ac2" 862a2204
+d "mpym uns(*(ar0 + t1)), *(ar7 - t1), ac1" 8613e108
+d "mpym uns(*(ar7 + t1)), uns(*ar3-), ac1" 86f1a10c
+d "mpym40 *ar2-, *ar1(t0), ac1" 8648f110
+d "mpymr40 t3=uns(*ar2), uns(*ar6(t0)), ac3" 8643731f
+# row 197: 10000110 XXXMMMYY YMMMSSDD 001guuU% | MACM[R][40] [T3 = ][uns(]Xmem[)], [uns(]Ymem[)], [ACx,] ACy
+d "macm *(ar7 + t0), *ar4(t0), ac0, ac3" 86ee7320
+d "macm *ar5, *(ar0 - t0), ac2" 86a05a20
+d "macmr *ar1+, *(ar0 + t1), ac1, ac0" 86244421
+d "macmr *(ar4 + t1), *ar1+, ac2" 86909a21
+d "macm t3=*(ar5 + t0), *ar3(t0), ac3, ac2" 86adfe22
+d "macm t3=*ar6(t0), *ar5, ac3" 86de8f22
+d "macm *ar3-, uns(*(ar7 - t0)), ac2, ac1" 866bd924
+d "macm *ar4(t0), uns(*(ar5 - t0)), ac0" 869ed024
+d "macm uns(*ar1), *ar4, ac1, ac2" 86220628
+d "macm uns(*(ar3 + t1)), *(ar7 - t1), ac3" 8673ef28
+d "macm uns(*(ar7 - t1)), uns(*(ar1 + t0)), ac2, ac0" 86f8b82c
+d "macm uns(*ar5(t0)), uns(*ar7(t0)), ac0" 86bff02c
+d "macm40 *ar7, *(ar2 - t1), ac0, ac3" 86e16330
+d "macm40 *ar1, *(ar4 + t0), ac2" 86223a30
+d "macmr40 t3=uns(*ar6), uns(*ar6), ac2, ac0" 86c3083f
+d "macmr40 t3=uns(*ar6-), uns(*ar0+), ac1" 86c8153f
+# row 198: 10000110 XXXMMMYY YMMMSSDD 010guuU% | MACM[R][40] [T3 = ][uns(]Xmem[)], [uns(]Ymem[)], ACx >> #16[, ACy]
+d "macm *(ar6 - t0), *ar1+, ac2 >> #16, ac3" 86d49b40
+d "macm *(ar7 - t0), *ar0(t0), ac1 >> #16" 86f47540
+d "macmr *(ar4 - t0), *(ar2 + t1), ac0 >> #16, ac3" 86954341
+d "macmr *ar7, *(ar0 - t0), ac1 >> #16" 86e05541
+d "macm t3=*ar1(t0), *ar5-, ac2 >> #16, ac1" 863ea942
+d "macm t3=*ar3+, *(ar6 - t1), ac2 >> #16" 86676a42
+d "macm *(ar1 + t1), uns(*ar1-), ac2 >> #16, ac1" 8630a944
+d "macm *ar7+, uns(*ar5(t0)), ac0 >> #16" 86e6f044
+d "macm uns(*ar1), *(ar3 - t1), ac3 >> #16, ac1" 8621ed48
+d "macm uns(*ar2+), *(ar7 + t1), ac1 >> #16" 8647c548
+d "macm uns(*ar1), uns(*(ar1 - t0)), ac3 >> #16, ac0" 8620dc4c
+d "macm uns(*ar2), uns(*ar6), ac3 >> #16" 86430f4c
+d "macm40 *ar5(t0), *ar0+, ac3 >> #16" 86bc1f50
+d "macm40 *ar0, *(ar1 + t1), ac3 >> #16" 8600cf50
+d "macmr40 t3=uns(*(ar0 - t0)), uns(*(ar7 + t1)), ac0 >> #16, ac2" 8617c25f
+d "macmr40 t3=uns(*(ar1 + t0)), uns(*ar5(t0)), ac2 >> #16" 862efa5f
+# row 199: 10000110 XXXMMMYY YMMMSSDD 011guuU% | MASM[R][40] [T3 = ][uns(]Xmem[)], [uns(]Ymem[)], [ACx,] ACy
+d "masm *(ar1 - t0), *ar5, ac1, ac0" 86368460
+d "masm *(ar2 + t0), *ar3, ac0" 864d8060
+d "masmr *ar0, *(ar5 - t1), ac3, ac2" 8602ee61
+d "masmr *ar7+, *(ar3 - t1), ac0" 86e5e061
+d "masm t3=*(ar0 + t0), *(ar5 + t1), ac1, ac3" 860ec762
+d "masm t3=*ar6+, *(ar6 + t0), ac3" 86c73f62
+d "masm *ar5+, uns(*(ar0 - t0)), ac0, ac2" 86a45264
+d "masm *ar7, uns(*(ar5 - t0)), ac2" 86e2da64
+d "masm uns(*(ar5 - t0)), *ar3(t0), ac2, ac0" 86b5f868
+d "masm uns(*ar0), *(ar0 - t1), ac2" 86006a68
+d "masm uns(*ar5+), uns(*ar3), ac2, ac1" 86a5896c
+d "masm uns(*ar2-), uns(*(ar3 - t0)), ac3" 8649df6c
+d "masm40 *(ar6 + t0), *ar7(t0), ac3, ac2" 86cffe70
+d "masm40 *ar2, *ar0+, ac2" 86401a70
+d "masmr40 t3=uns(*ar0), uns(*ar5(t0)), ac3, ac0" 8602fc7f
+d "masmr40 t3=uns(*(ar3 - t0)), uns(*ar3(t0)), ac1" 8675f57f
+# row 200: 10000110 XXXMMMYY YMMMDDDD 100xssU% | MASM[R] [T3 = ]Xmem, Tx, ACx :: MOV Ymem << #16, ACy
+d "masm *(ar5 - t1), t0, ac0 :: mov *ar2- << #16, ac2" 86b92280
+d "masmr *(ar6 + t1), t3, ac1 :: mov *ar3(t0) << #16, ac0" 86d1f48d
+d "masm t3=*ar4(t0), t2, ac0 :: mov *(ar1 + t0) << #16, ac3" 869cb38a
+d "masmr t3=*(ar1 - t0), t0, ac3 :: mov *ar6(t0) << #16, ac0" 86377c83
+# row 201: 10000110 XXXMMMYY YMMMDDDD 101xssU% | MACM[R] [T3 = ]Xmem, Tx, ACx :: MOV Ymem << #16, ACy
+d "macm *(ar4 + t1), t0, ac0 :: mov *(ar0 + t1) << #16, ac0" 869040a0
+d "macmr *(ar3 + t1), t2, ac1 :: mov *(ar1 - t0) << #16, ac2" 8670d6a9
+d "macm t3=*ar7(t0), t1, ac2 :: mov *(ar1 - t1) << #16, ac2" 86fceaa6
+d "macmr t3=*ar2+, t0, ac1 :: mov *(ar2 + t0) << #16, ac1" 864535a3
+# row 202: 10000110 XXXMMMYY YMMMDDDD 110xxxx% | LMS Xmem, Ymem, ACx, ACy
+d "lms *ar1-, *ar3+, ac2, ac2" 86299ac0
+d "lms *(ar6 - t1), *ar2-, ac0, ac1" 86d921c1
+# row 203: 10000110 XXXMMMYY YMMMDDDD 1110xxn% | SQDST Xmem, Ymem, ACx, ACy
+d "sqdst *ar6+, *(ar0 + t1), ac2, ac3" 86c44be0
+d "sqdst *ar4(t0), *(ar2 - t1), ac3, ac3" 869d6fe1
+# row 204: 10000110 XXXMMMYY YMMMDDDD 1111xxn% | ABDST Xmem, Ymem, ACx, ACy
+d "abdst *ar3(t0), *ar5-, ac2, ac3" 867eabf0
+d "abdst *(ar5 - t0), *ar4, ac2, ac1" 86b609f1
+# row 205: 10000111 XXXMMMYY YMMMSSDD 000xssU% | MPYM[R] [T3 = ]Xmem, Tx, ACy :: MOV HI(ACx << T2), Ymem
+d "mpym *ar5+, t3, ac1 :: mov hi(ac2 << t2), *ar4(t0)" 87a6790c
+d "mpymr *ar5, t1, ac1 :: mov hi(ac0 << t2), *ar2+" 87a11105
+# row 206: 10000111 XXXMMMYY YMMMSSDD 001xssU% | MACM[R] [T3 = ]Xmem, Tx, ACy :: MOV HI(ACx << T2), Ymem
+d "macm *ar6, t1, ac1 :: mov hi(ac0 << t2), *ar5" 87c28124
+d "macmr *(ar6 - t0), t2, ac0 :: mov hi(ac3 << t2), *(ar4 + t1)" 87d64c29
+# row 207: 10000111 XXXMMMYY YMMMSSDD 010xssU% | MASM[R] [T3 = ]Xmem, Tx, ACy :: MOV HI(ACx << T2), Ymem
+d "masm *(ar3 + t1), t0, ac0 :: mov hi(ac0 << t2), *(ar4 + t0)" 87723040
+d "masmr *(ar2 + t1), t1, ac2 :: mov hi(ac1 << t2), *(ar4 + t0)" 87523645
+# row 208: 10000111 XXXMMMYY YMMMSSDD 100xxxxx | ADD Xmem << #16, ACx, ACy :: MOV HI(ACy << T2), Ymem
+d "add *ar6- << #16, ac0, ac1 :: mov hi(ac1 << t2), *ar7" 87cb8180
+# row 209: 10000111 XXXMMMYY YMMMSSDD 101xxxxx | SUB Xmem << #16, ACx, ACy :: MOV HI(ACy << T2), Ymem
+d "sub *(ar6 - t0) << #16, ac1, ac1 :: mov hi(ac1 << t2), *ar7+" 87d795a0
+# row 210: 10000111 XXXMMMYY YMMMSSDD 110xxxxx | MOV Xmem << #16, ACy :: MOV HI(ACx << T2), Ymem
+d "mov *ar5- << #16, ac1 :: mov hi(ac1 << t2), *(ar7 - t0)" 87abd5c0
+# row 211: 10010000 XSSSXDDD | MOV xsrc, xdst
+d "mov xssp, xsp" 9054
+# row 212: 10010001 xxxxxxSS | B ACx
+d "b ac2" 9102
+# row 213: 10010010 xxxxxxSS | CALL ACx
+d "call ac3" 9203
+# row 214: 10010100 xxxxxxxx | RESET
+d "reset" 9400
+# row 215: 10010101 0xxkkkkk | INTR k5
+d "intr 0x0F" 950f
+# row 216: 10010101 1xxkkkkk | TRAP k5
+d "trap 0x0B" 958b
+# row 217: 10010110 0CCCCCCC | XCC [label, ]cond
+d "xcc ac2 == 0" 9602
+# row 218: 10010110 1CCCCCCC | XCCPART [label, ]cond
+d "xccpart ar2 <= 0" 96ba
+# row 224: 10011110 0CCCCCCC | XCC [label, ]cond
+d "xcc t2 > 0" 9e46
+# row 225: 10011110 1CCCCCCC | XCCPART [label, ]cond
+d "xccpart overflow(ac0)" 9ee0
+# row 228: 1010FDDD AAAAAAAI | MOV Smem, dst
+d "mov *ar6, ar4" acc1
+# row 229: 101100DD AAAAAAAI | MOV Smem << #16, ACx
+d "mov *ar7 << #16, ac0" b0e1
+# row 230: 10110100 AAAAAAAI | AMAR Smem
+d "amar *ar5" b4a1
+# row 231: 10110101 AAAAAAAI | PSH Smem
+d "psh *ar3" b561
+# row 232: 10110110 AAAAAAAI | DELAY Smem
+d "delay *ar5" b6a1
+# row 233: 10110111 AAAAAAAI | PSH dbl(Lmem)
+d "psh dbl(*ar1)" b721
+# row 234: 10111000 AAAAAAAI | POP dbl(Lmem)
+d "pop dbl(*ar2)" b841
+# row 235: 10111011 AAAAAAAI | POP Smem
+d "pop *ar1" bb21
+# row 236: 101111SS AAAAAAAI | MOV HI(ACx), Smem
+d "mov hi(ac2), *ar3" be61
+# row 237: 1100FSSS AAAAAAAI | MOV src, Smem
+d "mov ar1, *ar4" c981
+# row 239: 11010001 AAAAAAAI U%DD00mm | MPYM[R] [T3 = ]Smem, Cmem, ACx
+d "mpym *ar3, *cdp-, ac0" d16102
+d "mpymr *ar2+, *cdp+, ac1" d14351
+d "mpym t3=*sp(#5Ch), *(cdp+t0), ac2" d1b8a3
+d "mpymr t3=*ar2(0x965a), *(cdp+t0), ac2" d14de3965a
+# row 240: 11010001 AAAAAAAI U%DD01mm | MACM[R] [T3 = ]Smem, Cmem, ACx
+d "macm *ar5, *cdp+, ac0" d1a105
+d "macmr *ar5+, *cdp+, ac0" d1a345
+d "macm t3=*sp(#4h), *cdp+, ac2" d108a5
+d "macmr t3=*ar0(0x37b5), *(cdp+t0), ac2" d10de737b5
+# row 241: 11010001 AAAAAAAI U%DD10mm | MASM[R] [T3 = ]Smem, Cmem, ACx
+d "masm *ar7, *cdp-, ac0" d1e10a
+d "masmr *ar0+, *cdp+, ac1" d10359
+d "masm t3=*sp(#44h), *cdp+, ac2" d188a9
+d "masmr t3=*ar4(0x2c42), *cdp, ac2" d18de82c42
+# row 242: 11010010 AAAAAAAI U%DD00SS | MACM[R] [T3 = ]Smem, [ACx,] ACy
+d "macmr *sp(#4Dh), ac0, ac1" d29a50
+d "macm t3=abs16(0xba78), ac0, ac3" d211b0ba78
+d "macmr t3=*cdp, ac1, ac3" d271f1
+# row 243: 11010010 AAAAAAAI U%DD01SS | MASM[R] [T3 = ]Smem, [ACx,] ACy
+d "masm *ar7, ac3, ac1" d2e117
+d "masmr t3=*cdp, ac3, ac2" d271e7
+# row 244: 11010010 AAAAAAAI U%DD10SS | SQAM[R] [T3 = ]Smem, [ACx,] ACy
+d "sqam *ar6, ac0, ac3" d2c138
+d "sqam *ar4+, ac3" d2833b
+d "sqamr *sp(#1h), ac3" d2027b
+d "sqamr *ar1(0xfd23), ac3" d22d7bfd23
+d "sqam t3=abs16(0x7cc6), ac2" d211aa7cc6
+d "sqam t3=*(ar4 + t0), ac1" d28799
+d "sqamr t3=*cdp, ac1, ac2" d271e9
+d "sqamr t3=*-ar7, ac2" d2fbea
+# row 245: 11010010 AAAAAAAI U%DD11SS | SQSM[R] [T3 = ]Smem, [ACx,] ACy
+d "sqsm *ar0, ac1, ac3" d2013d
+d "sqsm *ar6+, ac1" d2c31d
+d "sqsmr *sp(#4Fh), ac0, ac1" d29e5c
+d "sqsmr *ar3(0xf5e8), ac1" d26d5df5e8
+d "sqsm t3=abs16(0x1706), ac3, ac2" d211af1706
+d "sqsm t3=*(ar3 + t0), ac1" d2679d
+d "sqsmr t3=*cdp, ac0, ac1" d271dc
+d "sqsmr t3=*-ar7, ac1" d2fbdd
+# row 246: 11010011 AAAAAAAI U%DD00SS | MPYM[R] [T3 = ]Smem, [ACx,] ACy
+d "mpym *ar1, ac3, ac0" d32103
+d "mpym *ar1+, ac2" d32322
+d "mpymr *sp(#78h), ac3, ac2" d3f063
+d "mpymr *ar0(0xfc05), ac3" d30d73fc05
+d "mpym t3=abs16(0x646a), ac1, ac3" d311b1646a
+d "mpym t3=*(ar1 + t0), ac0" d32780
+d "mpymr t3=*cdp, ac1, ac0" d371c1
+d "mpymr t3=*-ar6, ac1" d3dbd1
+# row 247: 11010011 AAAAAAAI U%DD10xx | SQRM[R] [T3 = ]Smem, ACx
+d "sqrm *ar6, ac0" d3c108
+d "sqrmr *ar5+, ac1" d3a358
+d "sqrm t3=*sp(#42h), ac3" d384b8
+d "sqrmr t3=*ar4(0xbb37), ac1" d38dd8bb37
+# row 248: 11010011 AAAAAAAI U%DDu1ss | MPYM[R][U] [T3 = ]Smem, Tx, ACx
+d "mpym *ar2, t1, ac0" d34105
+d "mpymu *ar7+, t3, ac3" d3e33f
+d "mpymr *sp(#22h), t1, ac3" d34475
+d "mpymru *ar6(0xeefe), t1, ac2" d3cd6deefe
+d "mpym t3=abs16(0xa973), t1, ac3" d311b5a973
+d "mpymu t3=*(ar1 + t0), t3, ac3" d327bf
+d "mpymr t3=*cdp, t3, ac3" d371f7
+d "mpymru t3=*-ar0, t0, ac0" d31bcc
+# row 249: 11010100 AAAAAAAI U%DDssSS | MACM[R] [T3 = ]Smem, Tx, [ACx,] ACy
+d "macm *ar1, t2, ac0" d42108
+d "macm *ar3+, t2, ac2" d4632a
+d "macmr *sp(#7Eh), t0, ac1, ac3" d4fc71
+d "macmr *ar1(0xb67), t2, ac0" d42d480b67
+d "macm t3=abs16(0x31f1), t3, ac2, ac1" d4119e31f1
+d "macm t3=*(ar6 + t0), t3, ac0" d4c78c
+d "macmr t3=*cdp, t1, ac0, ac1" d471d4
+d "macmr t3=*-ar0, t0, ac0" d41bc0
+# row 250: 11010101 AAAAAAAI U%DDssSS | MASM[R] [T3 = ]Smem, Tx, [ACx,] ACy
+d "masm *ar4, t2, ac3, ac0" d5810b
+d "masm *ar5+, t2, ac2" d5a32a
+d "masmr *sp(#36h), t2, ac2" d56c6a
+d "masmr *ar4(0x1ac0), t3, ac2" d58d6e1ac0
+d "masm t3=abs16(0xbade), t1, ac3" d511b7bade
+d "masm t3=*(ar1 + t0), t3, ac1" d5279d
+d "masmr t3=*cdp, t3, ac3, ac2" d571ef
+d "masmr t3=*-ar0, t3, ac2" d51bee
+# row 251: 11010110 AAAAAAAI FDDDFSSS | ADD Smem, [src,] dst
+d "add *ar4, ac1, ar3" d681b1
+d "add *ar1+, ar0" d62388
+# row 252: 11010111 AAAAAAAI FDDDFSSS | SUB Smem, [src,] dst
+d "sub *ar7, t1, ac2" d7e125
+d "sub *ar1+, t2" d72366
+# row 253: 11011000 AAAAAAAI FDDDFSSS | SUB src, Smem, dst
+d "sub ar3, *ar6, t3" d8c17b
+# row 254: 11011001 AAAAAAAI FDDDFSSS | AND Smem, src, dst
+d "and *ar7, ac3, ar7" d9e1f3
+# row 255: 11011010 AAAAAAAI FDDDFSSS | OR Smem, src, dst
+d "or *ar6, ar5, ac2" dac12d
+# row 256: 11011011 AAAAAAAI FDDDFSSS | XOR Smem, src, dst
+d "xor *ar3, ac3, ar5" db61d3
+# row 257: 11011100 AAAAAAAI kkkkxx00 | BTST k4, Smem, TC1
+d "btst 0xE, *ar5, TC1" dca1e0
+# row 258: 11011100 AAAAAAAI kkkkxx01 | BTST k4, Smem, TC2
+d "btst 0xA, *ar2, TC2" dc41a1
+# row 259: 11011100 AAAAAAAI 0000xx10 | MOV Smem, DP
+d "mov *ar5, dp" dca102
+# row 260: 11011100 AAAAAAAI 0001xx10 | MOV Smem, CDP
+d "mov *ar1, cdp" dc2112
+# row 261: 11011100 AAAAAAAI 0010xx10 | MOV Smem, BSA01
+d "mov *ar7, bsa01" dce122
+# row 262: 11011100 AAAAAAAI 0011xx10 | MOV Smem, BSA23
+d "mov *ar7, bsa23" dce132
+# row 263: 11011100 AAAAAAAI 0100xx10 | MOV Smem, BSA45
+d "mov *ar3, bsa45" dc6142
+# row 264: 11011100 AAAAAAAI 0101xx10 | MOV Smem, BSA67
+d "mov *ar5, bsa67" dca152
+# row 265: 11011100 AAAAAAAI 0110xx10 | MOV Smem, BSAC
+d "mov *ar0, bsac" dc0162
+# row 266: 11011100 AAAAAAAI 0111xx10 | MOV Smem, SP
+d "mov *ar2, sp" dc4172
+# row 267: 11011100 AAAAAAAI 1000xx10 | MOV Smem, SSP
+d "mov *ar6, ssp" dcc182
+# row 268: 11011100 AAAAAAAI 1001xx10 | MOV Smem, BK03
+d "mov *ar2, bk03" dc4192
+# row 269: 11011100 AAAAAAAI 1010xx10 | MOV Smem, BK47
+d "mov *ar5, bk47" dca1a2
+# row 270: 11011100 AAAAAAAI 1011xx10 | MOV Smem, BKC
+d "mov *ar5, bkc" dca1b2
+# row 271: 11011100 AAAAAAAI 1100xx10 | MOV Smem, DPH
+d "mov *ar3, dph" dc61c2
+# row 272: 11011100 AAAAAAAI 1111xx10 | MOV Smem, PDP
+d "mov *ar6, pdp" dcc1f2
+# row 273: 11011100 AAAAAAAI x000xx11 | MOV Smem, CSR
+d "mov *ar2, csr" dc4103
+# row 274: 11011100 AAAAAAAI x001xx11 | MOV Smem, BRC0
+d "mov *ar2, brc0" dc4113
+# row 275: 11011100 AAAAAAAI x010xx11 | MOV Smem, BRC1
+d "mov *ar6, brc1" dcc123
+# row 276: 11011100 AAAAAAAI x011xx11 | MOV Smem, TRN0
+d "mov *ar0, trn0" dc0133
+# row 277: 11011100 AAAAAAAI x100xx11 | MOV Smem, TRN1
+d "mov *ar2, trn1" dc4143
+# row 278: 11011101 AAAAAAAI SSDDss00 | ADD Smem << Tx, [ACx,] ACy
+d "add *ar2 << t0, ac1" dd4150
+d "add *ar5+ << t0, ac1" dda350
+# row 279: 11011101 AAAAAAAI SSDDss01 | SUB Smem << Tx, [ACx,] ACy
+d "sub *ar3 << t3, ac2" dd61ad
+d "sub *ar1+ << t3, ac3" dd23fd
+# row 280: 11011101 AAAAAAAI SSDDss10 | ADDSUB2CC Smem, ACx, Tx, TC1, TC2, ACy
+d "addsub2cc *ar2, ac1, t0, TC1, TC2, ac3" dd4172
+# row 281: 11011101 AAAAAAAI x%DDss11 | MOV [rnd(]Smem << Tx[)], ACx
+d "mov *ar1 << t1, ac2" dd2127
+d "mov rnd(*ar5+ << t1), ac2" dda367
+# row 282: 11011110 AAAAAAAI SSDD0000 | ADDSUBCC Smem, ACx, TC1, ACy
+d "addsubcc *ar0, ac1, TC1, ac1" de0150
+# row 283: 11011110 AAAAAAAI SSDD0001 | ADDSUBCC Smem, ACx, TC2, ACy
+d "addsubcc *ar4, ac2, TC2, ac3" de81b1
+# row 284: 11011110 AAAAAAAI SSDD0010 | ADDSUBCC Smem, ACx, TC1, TC2, ACy
+d "addsubcc *ar0, ac2, TC1, TC2, ac3" de01b2
+# row 285: 11011110 AAAAAAAI SSDD0011 | SUBC Smem, [ACx,] ACy
+d "subc *ar3, ac2, ac0" de6183
+d "subc *ar7+, ac1" dee353
+# row 286: 11011110 AAAAAAAI SSDD0100 | ADD Smem << #16, [ACx,] ACy
+d "add *ar4 << #16, ac3" de81f4
+d "add *ar1+ << #16, ac0" de2304
+# row 287: 11011110 AAAAAAAI SSDD0101 | SUB Smem << #16, [ACx,] ACy
+d "sub *ar5 << #16, ac3, ac1" dea1d5
+d "sub *ar4+ << #16, ac0" de8305
+# row 288: 11011110 AAAAAAAI SSDD0110 | SUB ACx, Smem << #16, ACy
+d "sub ac2, *ar2 << #16, ac2" de41a6
+# row 289: 11011110 AAAAAAAI ssDD1000 | ADDSUB Tx, Smem, ACx
+d "addsub t1, *ar5, ac0" dea148
+# row 290: 11011110 AAAAAAAI ssDD1001 | SUBADD Tx, Smem, ACx
+d "subadd t0, *ar0, ac2" de0129
+# row 291: 11011111 AAAAAAAI FDDD000u | MOV [uns(]high_byte(Smem)[)], dst
+d "mov high_byte(*ar1), ac0" df2100
+d "mov uns(high_byte(*ar0+)), ac0" df0301
+# row 292: 11011111 AAAAAAAI FDDD001u | MOV [uns(]low_byte(Smem)[)], dst
+d "mov low_byte(*ar1), ac0" df2102
+# row 293: 11011111 AAAAAAAI xxDD010u | MOV [uns(]Smem[)], ACx
+d "mov *ar0, ac2" df0124
+d "mov uns(*ar0+), ac2" df0325
+# row 294: 11011111 AAAAAAAI SSDD100u | ADD [uns(]Smem[)], CARRY, [ACx,] ACy
+d "add *ar7, CARRY, ac0, ac1" dfe118
+d "add *ar7+, CARRY, ac1" dfe358
+d "add uns(*sp(#73h)), CARRY, ac0, ac3" dfe639
+d "add uns(*ar2(0xc41)), CARRY, ac1" df4d590c41
+# row 295: 11011111 AAAAAAAI SSDD101u | SUB [uns(]Smem[)], BORROW, [ACx,] ACy
+d "sub *ar7, BORROW, ac2" dfe1aa
+d "sub *ar6+, BORROW, ac3" dfc3fa
+d "sub uns(*sp(#77h)), BORROW, ac0, ac3" dfee3b
+d "sub uns(*ar4(0xcdfc)), BORROW, ac3" df8dfbcdfc
+# row 296: 11011111 AAAAAAAI SSDD110u | ADD [uns(]Smem[)], [ACx,] ACy
+d "add *ar4, ac0, ac2" df812c
+d "add *ar3+, ac2" df63ac
+d "add uns(*sp(#6Dh)), ac3, ac1" dfdadd
+d "add uns(*ar4(0xc2d)), ac3" df8dfd0c2d
+# row 297: 11011111 AAAAAAAI SSDD111u | SUB [uns(]Smem[)], [ACx,] ACy
+d "sub *ar1, ac0, ac3" df213e
+d "sub *ar2+, ac2" df43ae
+d "sub uns(*sp(#19h)), ac3, ac0" df32cf
+d "sub uns(*ar4(0xcb7e)), ac1" df8d5fcb7e
+# row 298: 11100000 AAAAAAAI FSSSxxxt | BTST src, Smem, TCx
+d "btst ar4, *ar1, tc2" e021c1
+# row 301: 11100011 AAAAAAAI kkkk000x | BTSTSET k4, Smem, TC1
+d "btstset 0x9, *ar3, TC1" e36190
+# row 302: 11100011 AAAAAAAI kkkk001x | BTSTSET k4, Smem, TC2
+d "btstset 0x7, *ar6, TC2" e3c172
+# row 303: 11100011 AAAAAAAI kkkk010x | BTSTCLR k4, Smem, TC1
+d "btstclr 0x9, *ar3, TC1" e36194
+# row 304: 11100011 AAAAAAAI kkkk011x | BTSTCLR k4, Smem, TC2
+d "btstclr 0xB, *ar6, TC2" e3c1b6
+# row 305: 11100011 AAAAAAAI kkkk100x | BTSTNOT k4, Smem, TC1
+d "btstnot 0xF, *ar2, TC1" e341f8
+# row 306: 11100011 AAAAAAAI kkkk101x | BTSTNOT k4, Smem, TC2
+d "btstnot 0xB, *ar0, TC2" e301ba
+# row 307: 11100011 AAAAAAAI FSSS1100 | BSET src, Smem
+d "bset ar4, *ar2" e341cc
+# row 308: 11100011 AAAAAAAI FSSS1101 | BCLR src, Smem
+d "bclr ar0, *ar6" e3c18d
+# row 309: 11100011 AAAAAAAI FSSS111x | BNOT src, Smem
+d "bnot ar1, *ar0" e3019e
+# row 333: 11100110 AAAAAAAI KKKKKKKK | MOV K8, Smem
+d "mov 0x6D, *ar2" e6416d
+# row 342: 11101011 AAAAAAAI xxSS10x0 | MOV ACx, dbl(Lmem)
+d "mov ac2, dbl(*ar4)" eb8128
+# row 353: 11101100 AAAAAAAI XDDD1110 | AMAR Smem, XAdst
+d "amar *ar2, ac1" ec411e
+# row 354: 11101101 AAAAAAAI SSDD000n | ADD dbl(Lmem), [ACx,] ACy
+d "add dbl(*ar0), ac1, ac3" ed0170
+d "add dbl(*ar2+), ac2" ed43a0
+# row 355: 11101101 AAAAAAAI SSDD001n | SUB dbl(Lmem), [ACx,] ACy
+d "sub dbl(*ar6), ac1, ac3" edc172
+d "sub dbl(*ar1+), ac3" ed23f2
+# row 358: 11101101 AAAAAAAI xxDD100g | MOV[40] dbl(Lmem), ACx
+d "mov dbl(*ar4), ac2" ed8128
+# row 362: 11101101 AAAAAAAI XDDD1111 | MOV dbl(Lmem), XAdst
+d "mov dbl(*ar5), ac0" eda10f
+# row 370: 11101110 AAAAAAAI ssDD110x | ADDSUB Tx, dual(Lmem), ACx
+d "addsub t1, dual(*ar4), ac0" ee814c
+# row 371: 11101110 AAAAAAAI ssDD111x | SUBADD Tx, dual(Lmem), ACx
+d "subadd t2, dual(*ar6), ac0" eec18e
+# row 378: 11110010 AAAAAAAI kkkkkkkk kkkkkkkk | BAND Smem, k16, TC1
+d "band *ar5, 0xEC1E, TC1" f2a1ec1e
+# row 379: 11110011 AAAAAAAI kkkkkkkk kkkkkkkk | BAND Smem, k16, TC2
+d "band *ar2, 0xAA35, TC2" f341aa35
+# row 380: 11110100 AAAAAAAI kkkkkkkk kkkkkkkk | AND k16, Smem
+d "and 0x186B, *ar2" f441186b
+# row 381: 11110101 AAAAAAAI kkkkkkkk kkkkkkkk | OR k16, Smem
+d "or 0x1612, *ar5" f5a11612
+# row 384: 11111000 AAAAAAAI KKKKKKKK xxDDx0U% | MPYMK[R] [T3 = ]Smem, K8, ACx
+d "mpymk *ar0, 0x0C, ac3" f8010c30
+d "mpymkr *ar4+, 0x07, ac2" f8830721
+d "mpymk t3=*sp(#30h), 0x71, ac3" f8607132
+d "mpymkr t3=*ar6(0x83fd), 0x60, ac3" f8cd603383fd
+# row 385: 11111000 AAAAAAAI KKKKKKKK SSDDx1U% | MACMK[R] [T3 = ]Smem, K8, [ACx,] ACy
+d "macmk *ar3, 0x94, ac0, ac3" f8619434
+d "macmk *ar1+, 0x3A, ac1, ac1" f8233a54
+d "macmkr *sp(#79h), 0xD2, ac2, ac1" f8f2d295
+d "macmkr *ar4(0x7d6a), 0x12, ac0, ac0" f88d12057d6a
+d "macmk t3=abs16(0x7df7), 0xD6, ac0, ac1" f811d6167df7
+d "macmk t3=*(ar5 + t0), 0xDC, ac2, ac2" f8a7dca6
+d "macmkr t3=*cdp, 0xB8, ac1, ac0" f871b847
+d "macmkr t3=*-ar6, 0xFC, ac0, ac0" f8dbfc07
+# row 391: 11111011 AAAAAAAI KKKKKKKK KKKKKKKK | MOV K16, Smem
+d "mov 0x912C, *ar1" fb21912c
+# Smem: Smem
+d "mov *ar0, ac0" a001
+d "mov *ar0+, ac0" a003
+d "mov *ar0-, ac0" a005
+d "mov *(ar0 + t0), ac0" a007
+d "mov *(ar0 - t0), ac0" a009
+d "mov *ar0(t0), ac0" a00b
+d "mov *ar0(0x1234), ac0" a00d1234
+d "mov *+ar0(0x1234), ac0" a00f1234
+d "mov *(ar0 + t1), ac0" a013
+d "mov *(ar0 - t1), ac0" a015
+d "mov *ar0(t1), ac0" a017
+d "mov *+ar0, ac0" a019
+d "mov *-ar0, ac0" a01b
+d "mov *(ar0 + t0b), ac0" a01d
+d "mov *(ar0 - t0b), ac0" a01f
+d "mov *ar1, ac0" a021
+d "mov *ar1+, ac0" a023
+d "mov *ar1-, ac0" a025
+d "mov *(ar1 + t0), ac0" a027
+d "mov *(ar1 - t0), ac0" a029
+d "mov *ar1(t0), ac0" a02b
+d "mov *ar1(0x1234), ac0" a02d1234
+d "mov *+ar1(0x1234), ac0" a02f1234
+d "mov *(ar1 + t1), ac0" a033
+d "mov *(ar1 - t1), ac0" a035
+d "mov *ar1(t1), ac0" a037
+d "mov *+ar1, ac0" a039
+d "mov *-ar1, ac0" a03b
+d "mov *(ar1 + t0b), ac0" a03d
+d "mov *(ar1 - t0b), ac0" a03f
+d "mov *ar2, ac0" a041
+d "mov *ar2+, ac0" a043
+d "mov *ar2-, ac0" a045
+d "mov *(ar2 + t0), ac0" a047
+d "mov *(ar2 - t0), ac0" a049
+d "mov *ar2(t0), ac0" a04b
+d "mov *ar2(0x1234), ac0" a04d1234
+d "mov *+ar2(0x1234), ac0" a04f1234
+d "mov *(ar2 + t1), ac0" a053
+d "mov *(ar2 - t1), ac0" a055
+d "mov *ar2(t1), ac0" a057
+d "mov *+ar2, ac0" a059
+d "mov *-ar2, ac0" a05b
+d "mov *(ar2 + t0b), ac0" a05d
+d "mov *(ar2 - t0b), ac0" a05f
+d "mov *ar3, ac0" a061
+d "mov *ar3+, ac0" a063
+d "mov *ar3-, ac0" a065
+d "mov *(ar3 + t0), ac0" a067
+d "mov *(ar3 - t0), ac0" a069
+d "mov *ar3(t0), ac0" a06b
+d "mov *ar3(0x1234), ac0" a06d1234
+d "mov *+ar3(0x1234), ac0" a06f1234
+d "mov *(ar3 + t1), ac0" a073
+d "mov *(ar3 - t1), ac0" a075
+d "mov *ar3(t1), ac0" a077
+d "mov *+ar3, ac0" a079
+d "mov *-ar3, ac0" a07b
+d "mov *(ar3 + t0b), ac0" a07d
+d "mov *(ar3 - t0b), ac0" a07f
+d "mov *ar4, ac0" a081
+d "mov *ar4+, ac0" a083
+d "mov *ar4-, ac0" a085
+d "mov *(ar4 + t0), ac0" a087
+d "mov *(ar4 - t0), ac0" a089
+d "mov *ar4(t0), ac0" a08b
+d "mov *ar4(0x1234), ac0" a08d1234
+d "mov *+ar4(0x1234), ac0" a08f1234
+d "mov *(ar4 + t1), ac0" a093
+d "mov *(ar4 - t1), ac0" a095
+d "mov *ar4(t1), ac0" a097
+d "mov *+ar4, ac0" a099
+d "mov *-ar4, ac0" a09b
+d "mov *(ar4 + t0b), ac0" a09d
+d "mov *(ar4 - t0b), ac0" a09f
+d "mov *ar5, ac0" a0a1
+d "mov *ar5+, ac0" a0a3
+d "mov *ar5-, ac0" a0a5
+d "mov *(ar5 + t0), ac0" a0a7
+d "mov *(ar5 - t0), ac0" a0a9
+d "mov *ar5(t0), ac0" a0ab
+d "mov *ar5(0x1234), ac0" a0ad1234
+d "mov *+ar5(0x1234), ac0" a0af1234
+d "mov *(ar5 + t1), ac0" a0b3
+d "mov *(ar5 - t1), ac0" a0b5
+d "mov *ar5(t1), ac0" a0b7
+d "mov *+ar5, ac0" a0b9
+d "mov *-ar5, ac0" a0bb
+d "mov *(ar5 + t0b), ac0" a0bd
+d "mov *(ar5 - t0b), ac0" a0bf
+d "mov *ar6, ac0" a0c1
+d "mov *ar6+, ac0" a0c3
+d "mov *ar6-, ac0" a0c5
+d "mov *(ar6 + t0), ac0" a0c7
+d "mov *(ar6 - t0), ac0" a0c9
+d "mov *ar6(t0), ac0" a0cb
+d "mov *ar6(0x1234), ac0" a0cd1234
+d "mov *+ar6(0x1234), ac0" a0cf1234
+d "mov *(ar6 + t1), ac0" a0d3
+d "mov *(ar6 - t1), ac0" a0d5
+d "mov *ar6(t1), ac0" a0d7
+d "mov *+ar6, ac0" a0d9
+d "mov *-ar6, ac0" a0db
+d "mov *(ar6 + t0b), ac0" a0dd
+d "mov *(ar6 - t0b), ac0" a0df
+d "mov *ar7, ac0" a0e1
+d "mov *ar7+, ac0" a0e3
+d "mov *ar7-, ac0" a0e5
+d "mov *(ar7 + t0), ac0" a0e7
+d "mov *(ar7 - t0), ac0" a0e9
+d "mov *ar7(t0), ac0" a0eb
+d "mov *ar7(0x1234), ac0" a0ed1234
+d "mov *+ar7(0x1234), ac0" a0ef1234
+d "mov *(ar7 + t1), ac0" a0f3
+d "mov *(ar7 - t1), ac0" a0f5
+d "mov *ar7(t1), ac0" a0f7
+d "mov *+ar7, ac0" a0f9
+d "mov *-ar7, ac0" a0fb
+d "mov *(ar7 + t0b), ac0" a0fd
+d "mov *(ar7 - t0b), ac0" a0ff
+d "mov abs16(0x1234), ac0" a0111234
+d "mov *(0x012345), ac0" a031012345
+d "mov *cdp, ac0" a071
+d "mov *cdp+, ac0" a091
+d "mov *cdp-, ac0" a0b1
+d "mov *cdp(0x1234), ac0" a0d11234
+d "mov *+cdp(0x1234), ac0" a0f11234
+d "mov *sp(#0h), ac0" a000
+d "mov *sp(#1h), ac0" a002
+d "mov *sp(#2Ah), ac0" a054
+d "mov *sp(#7Fh), ac0" a0fe
+# Xmem/Ymem: Xmem/Ymem
+d "mov *ar0, *(ar3 - t0)" 8001d4
+d "mov *ar0+, *(ar3 - t1)" 8005e4
+d "mov *ar0-, *ar3(t0)" 8009f4
+d "mov *(ar0 + t0), *ar3" 800d84
+d "mov *(ar0 + t1), *ar3+" 801194
+d "mov *(ar0 - t0), *ar3-" 8015a4
+d "mov *(ar0 - t1), *(ar3 + t0)" 8019b4
+d "mov *ar0(t0), *(ar3 + t1)" 801dc4
+d "mov *ar1, *(ar4 - t0)" 802254
+d "mov *ar1+, *(ar4 - t1)" 802664
+d "mov *ar1-, *ar4(t0)" 802a74
+d "mov *(ar1 + t0), *ar4" 802e04
+d "mov *(ar1 + t1), *ar4+" 803214
+d "mov *(ar1 - t0), *ar4-" 803624
+d "mov *(ar1 - t1), *(ar4 + t0)" 803a34
+d "mov *ar1(t0), *(ar4 + t1)" 803e44
+d "mov *ar2, *(ar5 - t0)" 8042d4
+d "mov *ar2+, *(ar5 - t1)" 8046e4
+d "mov *ar2-, *ar5(t0)" 804af4
+d "mov *(ar2 + t0), *ar5" 804e84
+d "mov *(ar2 + t1), *ar5+" 805294
+d "mov *(ar2 - t0), *ar5-" 8056a4
+d "mov *(ar2 - t1), *(ar5 + t0)" 805ab4
+d "mov *ar2(t0), *(ar5 + t1)" 805ec4
+d "mov *ar3, *(ar6 - t0)" 806354
+d "mov *ar3+, *(ar6 - t1)" 806764
+d "mov *ar3-, *ar6(t0)" 806b74
+d "mov *(ar3 + t0), *ar6" 806f04
+d "mov *(ar3 + t1), *ar6+" 807314
+d "mov *(ar3 - t0), *ar6-" 807724
+d "mov *(ar3 - t1), *(ar6 + t0)" 807b34
+d "mov *ar3(t0), *(ar6 + t1)" 807f44
+d "mov *ar4, *(ar7 - t0)" 8083d4
+d "mov *ar4+, *(ar7 - t1)" 8087e4
+d "mov *ar4-, *ar7(t0)" 808bf4
+d "mov *(ar4 + t0), *ar7" 808f84
+d "mov *(ar4 + t1), *ar7+" 809394
+d "mov *(ar4 - t0), *ar7-" 8097a4
+d "mov *(ar4 - t1), *(ar7 + t0)" 809bb4
+d "mov *ar4(t0), *(ar7 + t1)" 809fc4
+d "mov *ar5, *(ar0 - t0)" 80a054
+d "mov *ar5+, *(ar0 - t1)" 80a464
+d "mov *ar5-, *ar0(t0)" 80a874
+d "mov *(ar5 + t0), *ar0" 80ac04
+d "mov *(ar5 + t1), *ar0+" 80b014
+d "mov *(ar5 - t0), *ar0-" 80b424
+d "mov *(ar5 - t1), *(ar0 + t0)" 80b834
+d "mov *ar5(t0), *(ar0 + t1)" 80bc44
+d "mov *ar6, *(ar1 - t0)" 80c0d4
+d "mov *ar6+, *(ar1 - t1)" 80c4e4
+d "mov *ar6-, *ar1(t0)" 80c8f4
+d "mov *(ar6 + t0), *ar1" 80cc84
+d "mov *(ar6 + t1), *ar1+" 80d094
+d "mov *(ar6 - t0), *ar1-" 80d4a4
+d "mov *(ar6 - t1), *(ar1 + t0)" 80d8b4
+d "mov *ar6(t0), *(ar1 + t1)" 80dcc4
+d "mov *ar7, *(ar2 - t0)" 80e154
+d "mov *ar7+, *(ar2 - t1)" 80e564
+d "mov *ar7-, *ar2(t0)" 80e974
+d "mov *(ar7 + t0), *ar2" 80ed04
+d "mov *(ar7 + t1), *ar2+" 80f114
+d "mov *(ar7 - t0), *ar2-" 80f524
+d "mov *(ar7 - t1), *(ar2 + t0)" 80f934
+d "mov *ar7(t0), *(ar2 + t1)" 80fd44
+# Cmem: Cmem
+d "mpym *ar0, *cdp, ac0" d10100
+d "mpym *ar0, *cdp+, ac0" d10101
+d "mpym *ar0, *cdp-, ac0" d10102
+d "mpym *ar0, *(cdp+t0), ac0" d10103
+# cond: cond
+d "bcc 0x10, ac0 == 0" 040010
+d "bcc 0x10, ac1 == 0" 040110
+d "bcc 0x10, ac2 == 0" 040210
+d "bcc 0x10, ac3 == 0" 040310
+d "bcc 0x10, t0 == 0" 040410
+d "bcc 0x10, t1 == 0" 040510
+d "bcc 0x10, t2 == 0" 040610
+d "bcc 0x10, t3 == 0" 040710
+d "bcc 0x10, ar0 == 0" 040810
+d "bcc 0x10, ar1 == 0" 040910
+d "bcc 0x10, ar2 == 0" 040a10
+d "bcc 0x10, ar3 == 0" 040b10
+d "bcc 0x10, ar4 == 0" 040c10
+d "bcc 0x10, ar5 == 0" 040d10
+d "bcc 0x10, ar6 == 0" 040e10
+d "bcc 0x10, ar7 == 0" 040f10
+d "bcc 0x10, ac0 != 0" 041010
+d "bcc 0x10, ac1 != 0" 041110
+d "bcc 0x10, ac2 != 0" 041210
+d "bcc 0x10, ac3 != 0" 041310
+d "bcc 0x10, t0 != 0" 041410
+d "bcc 0x10, t1 != 0" 041510
+d "bcc 0x10, t2 != 0" 041610
+d "bcc 0x10, t3 != 0" 041710
+d "bcc 0x10, ar0 != 0" 041810
+d "bcc 0x10, ar1 != 0" 041910
+d "bcc 0x10, ar2 != 0" 041a10
+d "bcc 0x10, ar3 != 0" 041b10
+d "bcc 0x10, ar4 != 0" 041c10
+d "bcc 0x10, ar5 != 0" 041d10
+d "bcc 0x10, ar6 != 0" 041e10
+d "bcc 0x10, ar7 != 0" 041f10
+d "bcc 0x10, ac0 < 0" 042010
+d "bcc 0x10, ac1 < 0" 042110
+d "bcc 0x10, ac2 < 0" 042210
+d "bcc 0x10, ac3 < 0" 042310
+d "bcc 0x10, t0 < 0" 042410
+d "bcc 0x10, t1 < 0" 042510
+d "bcc 0x10, t2 < 0" 042610
+d "bcc 0x10, t3 < 0" 042710
+d "bcc 0x10, ar0 < 0" 042810
+d "bcc 0x10, ar1 < 0" 042910
+d "bcc 0x10, ar2 < 0" 042a10
+d "bcc 0x10, ar3 < 0" 042b10
+d "bcc 0x10, ar4 < 0" 042c10
+d "bcc 0x10, ar5 < 0" 042d10
+d "bcc 0x10, ar6 < 0" 042e10
+d "bcc 0x10, ar7 < 0" 042f10
+d "bcc 0x10, ac0 <= 0" 043010
+d "bcc 0x10, ac1 <= 0" 043110
+d "bcc 0x10, ac2 <= 0" 043210
+d "bcc 0x10, ac3 <= 0" 043310
+d "bcc 0x10, t0 <= 0" 043410
+d "bcc 0x10, t1 <= 0" 043510
+d "bcc 0x10, t2 <= 0" 043610
+d "bcc 0x10, t3 <= 0" 043710
+d "bcc 0x10, ar0 <= 0" 043810
+d "bcc 0x10, ar1 <= 0" 043910
+d "bcc 0x10, ar2 <= 0" 043a10
+d "bcc 0x10, ar3 <= 0" 043b10
+d "bcc 0x10, ar4 <= 0" 043c10
+d "bcc 0x10, ar5 <= 0" 043d10
+d "bcc 0x10, ar6 <= 0" 043e10
+d "bcc 0x10, ar7 <= 0" 043f10
+d "bcc 0x10, ac0 > 0" 044010
+d "bcc 0x10, ac1 > 0" 044110
+d "bcc 0x10, ac2 > 0" 044210
+d "bcc 0x10, ac3 > 0" 044310
+d "bcc 0x10, t0 > 0" 044410
+d "bcc 0x10, t1 > 0" 044510
+d "bcc 0x10, t2 > 0" 044610
+d "bcc 0x10, t3 > 0" 044710
+d "bcc 0x10, ar0 > 0" 044810
+d "bcc 0x10, ar1 > 0" 044910
+d "bcc 0x10, ar2 > 0" 044a10
+d "bcc 0x10, ar3 > 0" 044b10
+d "bcc 0x10, ar4 > 0" 044c10
+d "bcc 0x10, ar5 > 0" 044d10
+d "bcc 0x10, ar6 > 0" 044e10
+d "bcc 0x10, ar7 > 0" 044f10
+d "bcc 0x10, ac0 >= 0" 045010
+d "bcc 0x10, ac1 >= 0" 045110
+d "bcc 0x10, ac2 >= 0" 045210
+d "bcc 0x10, ac3 >= 0" 045310
+d "bcc 0x10, t0 >= 0" 045410
+d "bcc 0x10, t1 >= 0" 045510
+d "bcc 0x10, t2 >= 0" 045610
+d "bcc 0x10, t3 >= 0" 045710
+d "bcc 0x10, ar0 >= 0" 045810
+d "bcc 0x10, ar1 >= 0" 045910
+d "bcc 0x10, ar2 >= 0" 045a10
+d "bcc 0x10, ar3 >= 0" 045b10
+d "bcc 0x10, ar4 >= 0" 045c10
+d "bcc 0x10, ar5 >= 0" 045d10
+d "bcc 0x10, ar6 >= 0" 045e10
+d "bcc 0x10, ar7 >= 0" 045f10
+d "bcc 0x10, overflow(ac0)" 046010
+d "bcc 0x10, overflow(ac1)" 046110
+d "bcc 0x10, overflow(ac2)" 046210
+d "bcc 0x10, overflow(ac3)" 046310
+d "bcc 0x10, tc1" 046410
+d "bcc 0x10, tc2" 046510
+d "bcc 0x10, carry" 046610
+d "bcc 0x10, tc1 & tc2" 046810
+d "bcc 0x10, tc1 & !tc2" 046910
+d "bcc 0x10, !tc1 & tc2" 046a10
+d "bcc 0x10, !tc1 & !tc2" 046b10
+d "bcc 0x10, !overflow(ac0)" 047010
+d "bcc 0x10, !overflow(ac1)" 047110
+d "bcc 0x10, !overflow(ac2)" 047210
+d "bcc 0x10, !overflow(ac3)" 047310
+d "bcc 0x10, !tc1" 047410
+d "bcc 0x10, !tc2" 047510
+d "bcc 0x10, !carry" 047610
+d "bcc 0x10, tc1 | tc2" 047810
+d "bcc 0x10, tc1 | !tc2" 047910
+d "bcc 0x10, !tc1 | tc2" 047a10
+d "bcc 0x10, !tc1 | !tc2" 047b10
+d "bcc 0x10, tc1 ^ tc2" 047c10
+d "bcc 0x10, tc1 ^ !tc2" 047d10
+d "bcc 0x10, !tc1 ^ tc2" 047e10
+d "bcc 0x10, !tc1 ^ !tc2" 047f10
+# qualifier: mmap() (0x98) on AND k16, Smem; bytes from emulateme c55x COFF crt
+# psh src1, src2 keeps src1 at the lower address
+d "psh t0, t1" 3845 0x0 (seq (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var t1)) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var t0)))
+# lmsf Xmem, Ymem, ACx, ACy: ACx is byte2[3:2], ACy is byte2[1:0]
+d "lmsf *ar1+, *ar2, ac0, ac1" 87250161
+d "lmsf *ar1+, *ar2, ac1, ac0" 87250461
+d "lmsf *ar4, *ar2, ac3, ac2" 87810e61
+# C55x: two operands modify the same pointer: it moves once and the first modification wins
+d "mpy *ar0+, *cdp, ac0 :: mpy *ar0+, *cdp, ac1" 82041004 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac1 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "mpy *ar0+, *cdp, ac0 :: mpy *ar0-, *cdp, ac1" 82042004 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set ac1 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "mpym *ar0+, *ar0+, ac0" 86041000 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "masm *ar0+, t0, ac0 :: mov *ar0+ << #16, ac1" 86041180 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t0)) (var t0))))) (set ac1 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "firsadd *ar0+, *ar0+, *cdp, ac2, ac0" 85041c80 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac2) (bv 8 0x10) false))) (cast 16 false (>> (var ac2) (bv 8 0x10) false))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2))))))) (set ac2 (+ (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "sqdst *ar0+, *ar0+, ac1, ac0" 860414e0 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))))) (set ac1 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "abdst *ar0+, *ar0+, ac1, ac0" 860414f0 0x0 (seq (set ac0 (+ (var ac0) (ite (sle (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (bv 40 0x0)) (- (bv 40 0x0) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))) (cast 40 (msb (cast 16 false (>> (var ac1) (bv 8 0x10) false))) (cast 16 false (>> (var ac1) (bv 8 0x10) false)))))) (set ac1 (- (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "lms *ar0+, *ar0+, ac1, ac0" 860414c0 0x0 (seq (set lms_acx (var ac1)) (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2))))))) (set ac1 (& (+ (+ (var lms_acx) (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "amar *ar0+, *ar0+, *cdp" 85041800 0x0 (set xar0 (+ (var xar0) (bv 23 0x1)))
+d "mov *ar0+, *ar0+" 800414 0x0 (seq (storew 0 (* (cast 24 false (var xar0)) (bv 24 0x2)) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "sub *ar0+, *ar0+, ac0" 810414 0x0 (seq (set ac0 (- (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+d "mpym *cdp+, *cdp+, ac0" d19101 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
+d "mpym *cdp+, *cdp-, ac0" d19102 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xcdp (+ (var xcdp) (bv 23 0x1))))
+# the pointer moves only after the other operation has read through it
+d "amar *ar0+ :: mpy *ar0, *cdp, ac0" 82040c00 0x0 (seq nop (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xcdp)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (bv 23 0x1))))
+# T3 is loaded and is also the multiplier: the multiply uses the old T3
+d "mpym t3=*ar0, t3, ac0" d30187 0x0 (seq (set ac0 (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t3)) (var t3)))) (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))
+d "macm t3=*ar0, t3, ac0" d4018c 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t3)) (var t3))))) (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))
+d "masm t3=*ar0, t3, ac0" d5018c 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t3)) (var t3))))) (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))
+d "masm t3=*ar0, t3, ac0 :: mov *ar0 << #16, ac1" 8600018e 0x0 (seq (set ac0 (- (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t3)) (var t3))))) (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set ac1 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)))
+d "macm t3=*ar0, t3, ac0 :: mov *ar0 << #16, ac1" 860001ae 0x0 (seq (set ac0 (+ (var ac0) (* (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (cast 40 (msb (var t3)) (var t3))))) (set t3 (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (set ac1 (<< (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (bv 8 0x10) false)))
