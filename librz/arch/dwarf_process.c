@@ -57,6 +57,25 @@ static ut64 dwarf_bytes_to_bits(RZ_NONNULL const DwContext *ctx, ut64 bytes) {
 	return bytes * ctx->byte_bits;
 }
 
+/**
+ * \brief Converts a data address of the DWARF, as the one of DW_OP_addr, to bytes.
+ *
+ * The data addresses count the addressable unit, the byte of DW_AT_byte_size,
+ * which can differ from the unit of the code addresses (RzBinDWARF.addr_unit):
+ * the C55x counts its code in bytes and its data in 16-bit words.
+ *
+ * \param ctx The context, which has the size of the bytes of the target.
+ * \param addr The data address read from the DWARF.
+ * \return The address in bytes, or UT64_MAX when it overflows.
+ */
+static ut64 dwarf_data_addr_to_bytes(RZ_NONNULL const DwContext *ctx, ut64 addr) {
+	const ut64 unit = ctx->byte_bits / CHAR_BIT;
+	if (unit < 2) {
+		return addr;
+	}
+	return UT64_MUL_OVFCHK(addr, unit) ? UT64_MAX : addr * unit;
+}
+
 static RZ_OWN RzType *type_parse_from_offset_internal(
 	RZ_BORROW RZ_IN RZ_NONNULL DwContext *ctx,
 	ut64 offset,
@@ -1078,10 +1097,11 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 		type = type_parse_from_die_internal(ctx, die, true, size, visited);
 		break;
 	default:
-		if (die->tag >= DW_TAG_lo_user && rz_bin_dwarf_die_get_attr(die, DW_AT_type)) {
-			// a vendor type qualifier (i.e. the TI ones, which qualify every
-			// char): the qualified type, as for volatile and restrict
-			type = type_parse_from_die_internal(ctx, die, false, size, visited);
+		if (die->tag >= DW_TAG_lo_user) {
+			// a vendor type qualifier (e.g. the TI ones, which qualify every
+			// char): the qualified type, as for volatile and restrict; with no
+			// DW_AT_type it qualifies void, as the far of `far void *`
+			type = type_parse_from_die_internal(ctx, die, true, size, visited);
 		}
 		break;
 	}
@@ -1816,8 +1836,7 @@ static bool try_create_var_global(
 	if (!(v->type && v->location->kind == RzBinDwarfLocationKind_ADDRESS)) {
 		goto beach;
 	}
-	// the DWARF addresses count the address units of the target
-	ut64 addr = rz_bin_dwarf_addr_to_bytes(ctx->dw, v->location->address);
+	ut64 addr = dwarf_data_addr_to_bytes(ctx, v->location->address);
 	if (variable_exist_global(ctx->analysis, v, addr)) {
 		goto beach;
 	}
@@ -2115,7 +2134,7 @@ static RzBinDwarfLocation *location_by_biggest_range(const RzBinDwarfLocList *lo
 }
 
 /**
- * \brief The register which holds a variable that DWARF places in \p name.
+ * \brief The register which holds a value that DWARF places in \p name.
  *
  * Some compilers (i.e. the TI ones) name a value wider than a register by the
  * register of its low part, i.e. AL for a 32-bit value held by ACC: the value is
@@ -2124,16 +2143,15 @@ static RzBinDwarfLocation *location_by_biggest_range(const RzBinDwarfLocList *lo
  *
  * \param a The analysis, with its register profile
  * \param name The register of the DWARF location
- * \param type The type of the variable
+ * \param bits The size of the value in the location: the variable's, or the piece's
  * \return The register which holds the whole value, or \p name
  */
-static const char *dwarf_register_of_value(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE const char *name, RZ_NULLABLE RzType *type) {
-	if (!name || !type || !a->reg || !a->typedb) {
+static const char *dwarf_register_of_value(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE const char *name, ut64 bits) {
+	if (!name || !bits || !a->reg) {
 		return name;
 	}
 	RzRegItem *item = rz_reg_get(a->reg, name, -1);
-	ut64 bits = rz_type_db_get_bitsize(a->typedb, type);
-	if (!item || !bits || item->size >= bits) {
+	if (!item || item->size >= bits) {
 		return name;
 	}
 	RzRegItem *best = NULL;
@@ -2148,10 +2166,23 @@ static const char *dwarf_register_of_value(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE
 	return best ? best->name : name;
 }
 
+/**
+ * \brief Converts the DWARF location \p loc of \p dw_var into \p storage of \p var.
+ *
+ * \param a The analysis
+ * \param f The function of the variable
+ * \param dw_var The DWARF variable
+ * \param loc The location to convert: the variable's, or one inside it
+ * \param var The variable which receives the storage
+ * \param storage The storage to fill
+ * \param bits The size of the value held by \p loc: the variable's, or the size
+ * of the piece of a composite location
+ * \return false when the location makes no local variable, as for a global
+ */
 static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 	RzAnalysis *a, RzAnalysisFunction *f,
 	RzAnalysisDwarfVariable *dw_var, RzBinDwarfLocation *loc,
-	RzAnalysisVar *var, RzAnalysisVarStorage *storage) {
+	RzAnalysisVar *var, RzAnalysisVarStorage *storage, ut64 bits) {
 	storage->type = RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING;
 	var->origin.dw_var = dw_var;
 	switch (loc->kind) {
@@ -2161,7 +2192,7 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 			// a number which the mapping does not know
 			break;
 		}
-		rz_analysis_var_storage_init_reg(storage, dwarf_register_of_value(a, reg, dw_var->type));
+		rz_analysis_var_storage_init_reg(storage, dwarf_register_of_value(a, reg, bits));
 		break;
 	}
 	case RzBinDwarfLocationKind_REGISTER_OFFSET: {
@@ -2205,7 +2236,8 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 			if (!sto) {
 				goto clean_composite;
 			}
-			RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, piece->location, var, sto);
+			// a piece holds its own size of the value, not the whole variable
+			RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, piece->location, var, sto, piece->size_in_bits);
 			RzAnalysisVarStoragePiece p = {
 				.offset_in_bits = piece->bit_offset,
 				.size_in_bits = piece->size_in_bits,
@@ -2230,7 +2262,7 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 		if (!biggest_range_loc) {
 			break;
 		}
-		if (RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, biggest_range_loc, var, storage)) {
+		if (RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, biggest_range_loc, var, storage, bits)) {
 			break;
 		}
 		break;
@@ -2249,7 +2281,8 @@ static bool RzAnalysisDwarfVariable_as_RzAnalysisVar(RzAnalysis *a, RzAnalysisFu
 	var->kind = DW_var->kind;
 	var->fcn = f;
 	var->origin.kind = RZ_ANALYSIS_VAR_ORIGIN_DWARF;
-	return RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, DW_var, loc, var, &var->storage);
+	ut64 bits = DW_var->type && a->typedb ? rz_type_db_get_bitsize(a->typedb, DW_var->type) : 0;
+	return RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, DW_var, loc, var, &var->storage, bits);
 }
 
 static bool dwarf_integrate_function(void *user, const ut64 k, const void *value) {

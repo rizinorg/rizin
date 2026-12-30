@@ -5443,3 +5443,84 @@ r2 = 0x0000000000000000
 r4 = 0x0000000100000000
 EOF
 RUN
+
+NAME=C28x RzIL VM: MOVU loc16,OVC sets N and Z only for @AX
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 2856a900 @ 0
+ar pc=0
+ar acc=0xffffffff
+ar ovc=0x0
+ar n=1
+ar z=0
+aezi
+pi 1
+aezs 1
+echo -- OVC 0 to AL
+ar acc
+ar n
+ar z
+ar pc=0
+ar acc=0xffffffff
+ar ovc=0x2a
+ar n=1
+ar z=1
+aezi
+aezs 1
+echo -- OVC 0x2a to AL
+ar acc
+ar n
+ar z
+wx 2856a800 @ 0
+ar pc=0
+ar acc=0x0000ffff
+ar ovc=0x3f
+ar n=1
+ar z=1
+aezi
+pi 1
+aezs 1
+echo -- OVC 0x3f to AH
+ar acc
+ar n
+ar z
+wx 28560000 @ 0
+ar pc=0
+ar dp=0x10
+ar ovc=0x15
+ar n=1
+ar z=1
+aezi
+pi 1
+aezs 1
+echo -- OVC 0x15 to DP:0, the flags are kept
+p8 2 @ 0x800
+ar n
+ar z
+EOF
+EXPECT=<<EOF
+movu @al, ovc
+-- OVC 0 to AL
+acc = 0xffff0000
+n = 0x0
+z = 0x1
+-- OVC 0x2a to AL
+acc = 0xffff002a
+n = 0x0
+z = 0x0
+movu @ah, ovc
+-- OVC 0x3f to AH
+acc = 0x003fffff
+n = 0x0
+z = 0x0
+movu @0x00, ovc
+-- OVC 0x15 to DP:0, the flags are kept
+1500
+n = 0x1
+z = 0x1
+EOF
+RUN

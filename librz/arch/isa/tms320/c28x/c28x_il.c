@@ -3098,7 +3098,7 @@ static RzILOpEffect *c28x_lift_arp_adjust(const C28xInsn *insn, RZ_UNUSED ut64 p
 
 /**
  * \brief MOVU ACC,loc16 zero-extends; MOVU loc16,OVC and MOVU OVC,loc16 move
- * OVC.
+ * OVC, and a store to @AX sets N and Z, as MOV loc16,OVC does.
  */
 static RzILOpEffect *c28x_lift_movu(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	if (insn->nops != 2) {
@@ -3114,7 +3114,7 @@ static RzILOpEffect *c28x_lift_movu(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 		return c28x_with_src(s, 16, SETG("ovc", UNSIGNED(6, VARL(C28X_VAL_LOCAL))));
 	}
 	if (s->kind == C28X_OP_REG && s->reg == C28X_REG_OVC) {
-		return c28x_store16(d, UNSIGNED(16, VARG("ovc")));
+		return c28x_store16_nz(d, UNSIGNED(16, VARG("ovc")));
 	}
 	return NULL;
 }
