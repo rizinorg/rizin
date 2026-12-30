@@ -101,7 +101,7 @@ static RzBinInfo *vb6_info(RzBinFile *bf) {
 	info->arch = rz_str_dup("vb6");
 	RZ_FREE(info->cpu);
 	free(info->machine);
-	info->machine = rz_str_dup("Visual Basic 6 P-code");
+	info->machine = rz_str_dup(vb6_project(bf)->is_vb5 ? "Visual Basic 5 P-code" : "Visual Basic 6 P-code");
 	free(info->default_cc);
 	info->default_cc = rz_str_dup("vb6");
 	return info;

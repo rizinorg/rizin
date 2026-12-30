@@ -94,6 +94,7 @@ typedef struct vb6_project_t {
 	ut32 control_count; ///< Form/UserControl child controls parsed
 	ut32 event_count; ///< Control event handlers resolved
 	bool is_native; ///< true for native-compiled VB6 PE32 (ProjectInfo.native_code != 0)
+	bool is_vb5; ///< true when the binary imports msvbvm50.dll (Visual Basic 5)
 	char *name;
 } Vb6Project;
 

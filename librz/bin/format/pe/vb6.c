@@ -18,6 +18,7 @@
 
 #define VB6_NT_MAGIC    "PE\0\0"
 #define VB6_MAGIC       "VB5!"
+#define VB5_RUNTIME_DLL "msvbvm50.dll"
 #define VB6_RUNTIME_DLL "msvbvm60.dll"
 /// The Windows loader accepts at most 96 PE sections.
 #define VB6_PE_MAX_SECTIONS 96
@@ -46,6 +47,10 @@
 #define VB6_CONTROL_INFO_SIZE         0x28
 #define VB6_EVENT_TABLE_HEADER_SIZE   0x18
 #define VB6_PCODE_EVENT_THUNK_SIZE    20
+#define VB6_PCODE_EVENT_THUNK_SHORT   13
+#define VB6_PROC_DSC_INFO_SIZE        24
+#define VB6_MAX_PROC_ARG_SIZE         4096
+#define VB6_MAX_SCANNED_PROCS         4096
 #define VB6_NATIVE_EVENT_THUNK_LONG   13
 #define VB6_NATIVE_EVENT_THUNK_SHORT  10
 #define VB6_NATIVE_JMP_SIZE           5
@@ -637,14 +642,34 @@ static ut32 dll_header(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer
 	return header;
 }
 
-static bool imports_runtime(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b) {
+static bool match_runtime_dll(RZ_NONNULL const char *lib, RZ_NONNULL RZ_INOUT bool *has_vb5) {
+	if (!rz_str_casecmp(lib, VB6_RUNTIME_DLL)) {
+		return true;
+	}
+	if (!rz_str_casecmp(lib, VB5_RUNTIME_DLL)) {
+		*has_vb5 = true;
+	}
+	return false;
+}
+
+static bool imports_runtime(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NULLABLE RZ_OUT bool *is_vb5) {
+	bool has_vb5 = false;
 	const RzPVector *libs = PE_(bin_pe_get_libs)(pe);
 	if (libs && !rz_pvector_empty(libs)) {
 		void **it;
 		rz_pvector_foreach (libs, it) {
-			if (!rz_str_casecmp((const char *)*it, VB6_RUNTIME_DLL)) {
+			if (match_runtime_dll((const char *)*it, &has_vb5)) {
+				if (is_vb5) {
+					*is_vb5 = false;
+				}
 				return true;
 			}
+		}
+		if (has_vb5) {
+			if (is_vb5) {
+				*is_vb5 = true;
+			}
+			return true;
 		}
 		return false;
 	}
@@ -670,18 +695,28 @@ static bool imports_runtime(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzB
 			continue;
 		}
 		char *dll = vb6_ascii_name(pe, b, (ut32)(base + name_rva));
-		bool match = dll && !rz_str_casecmp(dll, VB6_RUNTIME_DLL);
+		bool match_vb6 = dll && match_runtime_dll(dll, &has_vb5);
 		free(dll);
-		if (match) {
+		if (match_vb6) {
+			if (is_vb5) {
+				*is_vb5 = false;
+			}
 			return true;
 		}
+	}
+	if (has_vb5) {
+		if (is_vb5) {
+			*is_vb5 = true;
+		}
+		return true;
 	}
 	return false;
 }
 
 /** \brief Check the runtime import before walking a DLL's export table. */
 static bool read_project(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_OUT Vb6Project *vb, bool want_native) {
-	if (!imports_runtime(pe, b)) {
+	bool is_vb5 = false;
+	if (!imports_runtime(pe, b, &is_vb5)) {
 		return false;
 	}
 	Vb6Header header;
@@ -697,11 +732,12 @@ static bool read_project(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 	if (!read_project_info(pe, b, header.project_info, &project)) {
 		return false;
 	}
-	// P-code projects have native_code == 0; native-compiled VB6 binaries have native_code != 0.
+	// P-code projects have native_code == 0; native-compiled VB5/VB6 binaries have native_code != 0.
 	if (want_native ? !project.native_code : project.native_code != 0) {
 		return false;
 	}
 	vb->is_native = want_native;
+	vb->is_vb5 = is_vb5;
 	vb->build = header.runtime_build;
 	vb->project = header.project_info;
 	vb->table = project.object_table;
@@ -765,18 +801,33 @@ static RZ_OWN char *procedure_name(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONN
 	return rz_str_newf("%s.proc_%u", object, index);
 }
 
-/// 20-byte P-code event handler thunk: `mov eax, adj; cmp ax, 0xc033; mov edx, <ProcDscInfo>; push <MethCallEngine>; ret`
+/// 20-byte VB6 (`mov eax, adj; cmp ax, 0xc033; mov edx, desc; push mce; ret`)
+/// or 13-byte VB5 (`xor eax, eax; mov edx, desc; push mce; ret`) P-code thunk.
 static ut32 parse_pcode_event_thunk(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut32 thunk_va) {
 	ut8 stub[VB6_PCODE_EVENT_THUNK_SIZE];
-	if (!vb6_read(pe, b, thunk_va, stub, sizeof(stub))) {
-		return 0;
+	bool has_full = vb6_read(pe, b, thunk_va, stub, sizeof(stub));
+	if (has_full &&
+		stub[0] == VB6_X86_MOV_EAX_IMM32 && stub[5] == 0x66 && stub[6] == 0x3d &&
+		stub[7] == 0x33 && stub[8] == 0xc0 && stub[9] == VB6_X86_MOV_EDX_IMM32 &&
+		stub[14] == VB6_X86_PUSH_IMM32 && stub[19] == VB6_X86_RET) {
+		return rz_read_le32(stub + 10);
 	}
-	if (stub[0] != VB6_X86_MOV_EAX_IMM32 || stub[5] != 0x66 || stub[6] != 0x3d ||
-		stub[7] != 0x33 || stub[8] != 0xc0 || stub[9] != VB6_X86_MOV_EDX_IMM32 ||
-		stub[14] != VB6_X86_PUSH_IMM32 || stub[19] != VB6_X86_RET) {
-		return 0;
+	if ((has_full || vb6_read(pe, b, thunk_va, stub, VB6_PCODE_EVENT_THUNK_SHORT)) &&
+		stub[0] == 0x33 && stub[1] == 0xc0 && stub[2] == VB6_X86_MOV_EDX_IMM32 &&
+		stub[7] == VB6_X86_PUSH_IMM32 && stub[12] == VB6_X86_RET) {
+		return rz_read_le32(stub + 3);
 	}
-	return rz_read_le32(stub + 10);
+	return 0;
+}
+
+/// Extract ProcDscInfo VA from a 20-byte/13-byte MethCallEngine or 12-byte ProcCallEngine thunk.
+static ut32 parse_pcode_method_thunk(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, ut32 thunk_va) {
+	ut32 desc = parse_pcode_event_thunk(pe, b, thunk_va);
+	if (desc) {
+		return desc;
+	}
+	ut8 stub[VB6_THUNK_SIZE];
+	return vb6_read(pe, b, thunk_va, stub, sizeof(stub)) ? vb6_thunk_descriptor(stub) : 0;
 }
 
 /**
@@ -1462,18 +1513,26 @@ static bool read_native_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL
 	ut64 offset = start;
 	ut64 ctrl_budget = RZ_MIN(pe->size / VB6_CONTROL_INFO_SIZE, VB6_MAX_CONTROLS);
 	ut32 form_init_va = 0;
+	ut32 valid_objects = 0;
 	bool ok = true;
 	for (ut32 i = 0; i < vb->objects; i++) {
 		ut32 va = table.object_array + (offset - start);
 		Vb6PublicObject object;
 		Vb6ObjectInfo info;
 		if (start == UT64_MAX || !read_public_object(b, &offset, &object) ||
-			!in_section(pe, table.object_array, start, offset) ||
-			!read_object_info(pe, b, object.object_info, &info) ||
-			info.object_table != vb->table || info.public_object != va) {
+			!in_section(pe, table.object_array, start, offset)) {
 			ok = false;
 			break;
 		}
+		if (!read_object_info(pe, b, object.object_info, &info) ||
+			info.object_table != vb->table || info.public_object != va) {
+			if (vb->is_vb5) {
+				continue;
+			}
+			ok = false;
+			break;
+		}
+		valid_objects++;
 		char *name = vb6_name(pe, b, object.name);
 		if (!name) {
 			name = rz_str_newf("object_%u", i);
@@ -1486,7 +1545,7 @@ static bool read_native_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL
 		free(name);
 	}
 	rz_set_u_free(seen_procs);
-	if (!ok) {
+	if (!ok || (vb->objects && !valid_objects)) {
 		return false;
 	}
 	if (!vb->form_load_desc) {
@@ -1496,46 +1555,295 @@ static bool read_native_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL
 	return true;
 }
 
+typedef struct {
+	Vb6PublicObject object;
+	Vb6ObjectInfo info;
+	ut32 object_va;
+	ut64 pool;
+	ut32 proc_idx;
+	char *name;
+} Vb6UnmappedObject;
+
+typedef struct {
+	ut32 vaddr;
+	ut32 desc_va;
+	ut64 paddr;
+	ut16 size;
+	size_t obj_idx;
+} Vb6ScannedProc;
+
+static void free_unmapped_object(void *elem, void *user) {
+	Vb6UnmappedObject *uo = elem;
+	free(uo->name);
+}
+
+static int compare_scanned_proc(const void *a, const void *b, void *user) {
+	const Vb6ScannedProc *left = a;
+	const Vb6ScannedProc *right = b;
+	int cmp = RZ_NUM_CMP(left->vaddr, right->vaddr);
+	return cmp ? cmp : RZ_NUM_CMP(left->size, right->size);
+}
+
+/** \brief Append a validated P-code procedure descriptor, optionally deduplicating by descriptor VA. */
+static bool add_pcode_proc(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb, RZ_NONNULL RzSetU *seen_desc, RZ_NONNULL const Vb6PublicObject *object, ut32 object_va, RZ_NONNULL const Vb6ObjectInfo *info, ut64 pool, RZ_NONNULL const char *obj_name, RZ_NULLABLE const ut32 *names, ut32 index, ut32 desc_va, bool dedup_seen, RZ_NULLABLE RZ_OUT bool *added_out) {
+	if (added_out) {
+		*added_out = false;
+	}
+	if (!desc_va || (dedup_seen && rz_set_u_contains(seen_desc, desc_va))) {
+		return true;
+	}
+	Vb6ProcDscInfo desc;
+	if (!read_proc_dsc_info(pe, b, desc_va, &desc) || desc.object_info != object->object_info ||
+		!desc.pcode_size || desc.pcode_size > desc_va) {
+		return true;
+	}
+	Vb6Procedure proc = { 0 };
+	proc.vaddr = desc_va - desc.pcode_size;
+	proc.size = desc.pcode_size;
+	proc.paddr = vb6_paddr(pe, proc.vaddr, proc.size);
+	if (proc.paddr == UT64_MAX) {
+		return true;
+	}
+	// Only objects with a COM interface have methods. Standard modules
+	// contribute free procedures to the symbol table.
+	if (object->type & VB6_OBJECT_HAS_INTERFACE) {
+		proc.class_va = object_va;
+	}
+	proc.constants = pool == UT64_MAX ? 0 : info->constants;
+	proc.pool = pool;
+	proc.name = procedure_name(pe, b, obj_name, names, index, desc_va == vb->main_desc, &proc.is_fallback);
+	if (!proc.name || !rz_vector_push(&vb->procedures, &proc)) {
+		free(proc.name);
+		return false;
+	}
+	rz_set_u_add(seen_desc, desc_va);
+	if (added_out) {
+		*added_out = true;
+	}
+	return true;
+}
+
+/**
+ * \brief Recover P-code procedures from OptionalObjectInfo.lpMethodLinkTable when ObjectInfo.methods is unmapped.
+ */
+static bool read_methods_from_links(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb, RZ_NONNULL RzSetU *seen_desc, RZ_NONNULL const Vb6PublicObject *object, ut32 object_va, RZ_NONNULL const Vb6ObjectInfo *info, ut64 pool, RZ_NONNULL const char *obj_name, RZ_NONNULL RZ_OUT ut32 *added_count) {
+	*added_count = 0;
+	if (!has_optional_object_info(object, info)) {
+		return true;
+	}
+	ut32 opt_va = object->object_info + VB6_OBJECT_INFO_SIZE;
+	ut64 opt_off = vb6_paddr(pe, opt_va, VB6_OPT_OBJECT_INFO_SIZE);
+	if (opt_off == UT64_MAX) {
+		return true;
+	}
+	ut16 link_cnt = 0;
+	ut16 base_vtable_slots = 0;
+	ut32 link_tbl_va = 0;
+	ut64 off = opt_off + VB6_OPT_METHOD_LINK_COUNT_OFF;
+	if (!rz_buf_read_le16_offset(b, &off, &link_cnt) || !link_cnt || link_cnt > VB6_MAX_METHOD_LINKS ||
+		!rz_buf_read_le16_offset(b, &off, &base_vtable_slots)) {
+		return true;
+	}
+	off = opt_off + VB6_OPT_METHOD_LINK_TBL_OFF;
+	if (!rz_buf_read_le32_offset(b, &off, &link_tbl_va) || !link_tbl_va) {
+		return true;
+	}
+	ut32 *links = read_address_table(pe, b, link_tbl_va, link_cnt);
+	if (!links) {
+		return true;
+	}
+	ut32 *slot_names = resolve_method_link_names(pe, b, object, info, link_cnt, base_vtable_slots);
+	bool ok = true;
+	for (ut16 k = 0; k < link_cnt; k++) {
+		if (!links[k]) {
+			continue;
+		}
+		ut32 desc_va = parse_pcode_method_thunk(pe, b, links[k]);
+		if (!desc_va) {
+			continue;
+		}
+		bool added = false;
+		if (!add_pcode_proc(pe, b, vb, seen_desc, object, object_va, info, pool, obj_name, slot_names, k, desc_va, true, &added)) {
+			ok = false;
+			break;
+		}
+		if (added) {
+			(*added_count)++;
+		}
+	}
+	free(slot_names);
+	free(links);
+	return ok;
+}
+
+static bool overlaps_existing_proc(RZ_NONNULL const RzVector /*<Vb6Procedure>*/ *procs, ut32 vaddr, ut16 size) {
+	if (rz_vector_empty(procs)) {
+		return false;
+	}
+	size_t idx = 0;
+	rz_vector_upper_bound(procs, (ut64)vaddr, idx, vb6_compare_address);
+	if (idx > 0) {
+		const Vb6Procedure *prev = rz_vector_index_ptr(procs, idx - 1);
+		if ((ut64)prev->vaddr + prev->size > vaddr) {
+			return true;
+		}
+	}
+	if (idx < rz_vector_len(procs)) {
+		const Vb6Procedure *next = rz_vector_index_ptr(procs, idx);
+		if ((ut64)vaddr + size > next->vaddr) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Bounded single-pass recovery of 4-byte-aligned ProcDscInfo records for VB5 objects with stale unmapped ObjectInfo.methods.
+ */
+static bool scan_unmapped_pcode_procs(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb, RZ_NONNULL RzSetU *seen_desc, RZ_NONNULL RzVector /*<Vb6UnmappedObject>*/ *unmapped_objs, RZ_NONNULL HtUP *unmapped_by_oi) {
+	ut8 *chunk = malloc(VB6_NATIVE_SCAN_CHUNK);
+	if (!chunk) {
+		return false;
+	}
+	RzVector candidates;
+	rz_vector_init(&candidates, sizeof(Vb6ScannedProc), NULL, NULL);
+	ut64 remaining_budget = VB6_NATIVE_SCAN_MAX;
+	ut64 base = pe->optional_header->ImageBase;
+	for (const struct pe_section_t *s = pe->sections; !s->last && remaining_budget && rz_vector_len(&candidates) < VB6_MAX_SCANNED_PROCS; s++) {
+		if ((!(s->perm & PE_IMAGE_SCN_MEM_EXECUTE) && !(s->flags & IMAGE_SCN_CNT_CODE)) || s->paddr >= pe->size) {
+			continue;
+		}
+		ut64 span = RZ_MIN(RZ_MIN(s->vsize, s->size), pe->size - s->paddr);
+		if (span < VB6_PROC_DSC_INFO_SIZE) {
+			continue;
+		}
+		ut64 to_scan = RZ_MIN(span, remaining_budget);
+		remaining_budget -= to_scan;
+		ut64 pos = 0;
+		while (pos + VB6_PROC_DSC_INFO_SIZE <= to_scan && rz_vector_len(&candidates) < VB6_MAX_SCANNED_PROCS) {
+			size_t want = (size_t)RZ_MIN((ut64)VB6_NATIVE_SCAN_CHUNK, to_scan - pos);
+			st64 got = rz_buf_read_at(b, s->paddr + pos, chunk, want);
+			if (got < VB6_PROC_DSC_INFO_SIZE) {
+				break;
+			}
+			size_t limit = (size_t)got - VB6_PROC_DSC_INFO_SIZE;
+			ut64 chunk_va = base + s->vaddr + pos;
+			size_t start_i = (size_t)((4 - (chunk_va & 3)) & 3);
+			for (size_t i = start_i; i <= limit && rz_vector_len(&candidates) < VB6_MAX_SCANNED_PROCS; i += 4) {
+				ut32 oi = rz_read_le32(chunk + i);
+				uintptr_t slot = (uintptr_t)ht_up_find(unmapped_by_oi, oi, NULL);
+				if (!slot) {
+					continue;
+				}
+				ut64 desc_va64 = chunk_va + i;
+				if (desc_va64 > UT32_MAX || rz_set_u_contains(seen_desc, desc_va64)) {
+					continue;
+				}
+				ut16 arg_size = rz_read_le16(chunk + i + 4);
+				ut16 pcode_size = rz_read_le16(chunk + i + 8);
+				ut16 total_size = rz_read_le16(chunk + i + 10);
+				if (!pcode_size || pcode_size > desc_va64 ||
+					total_size < VB6_PROC_DSC_INFO_SIZE || arg_size > VB6_MAX_PROC_ARG_SIZE) {
+					continue;
+				}
+				ut32 vaddr = (ut32)desc_va64 - pcode_size;
+				ut64 paddr = vb6_paddr(pe, vaddr, pcode_size);
+				if (paddr == UT64_MAX) {
+					continue;
+				}
+				Vb6ScannedProc cand = {
+					.vaddr = vaddr,
+					.desc_va = (ut32)desc_va64,
+					.paddr = paddr,
+					.size = pcode_size,
+					.obj_idx = slot - 1,
+				};
+				if (!rz_vector_push(&candidates, &cand)) {
+					break;
+				}
+			}
+			if (pos + (ut64)got >= to_scan) {
+				break;
+			}
+			ut64 advance = ((ut64)got - VB6_PROC_DSC_INFO_SIZE) & ~3ULL;
+			if (!advance) {
+				break;
+			}
+			pos += advance;
+		}
+	}
+	free(chunk);
+
+	// Sort existing procedures and candidates so overlapping/corrupt descriptors are cleanly skipped.
+	rz_vector_sort(&vb->procedures, compare_procedure, false, NULL);
+	rz_vector_sort(&candidates, compare_scanned_proc, false, NULL);
+	size_t existing_len = rz_vector_len(&vb->procedures);
+	RzVector existing_view;
+	rz_vector_init(&existing_view, sizeof(Vb6Procedure), NULL, NULL);
+	bool ok = true;
+	if (existing_len) {
+		if (!rz_vector_reserve(&existing_view, existing_len)) {
+			ok = false;
+		} else {
+			for (size_t i = 0; i < existing_len; i++) {
+				rz_vector_push(&existing_view, rz_vector_index_ptr(&vb->procedures, i));
+			}
+		}
+	}
+	ut64 last_end = 0;
+	const Vb6ScannedProc *cand;
+	rz_vector_foreach (&candidates, cand) {
+		if (!ok) {
+			break;
+		}
+		if (cand->vaddr < last_end || rz_set_u_contains(seen_desc, cand->desc_va) ||
+			overlaps_existing_proc(&existing_view, cand->vaddr, cand->size)) {
+			continue;
+		}
+		Vb6UnmappedObject *uo = rz_vector_index_ptr(unmapped_objs, cand->obj_idx);
+		Vb6Procedure proc = { 0 };
+		proc.vaddr = cand->vaddr;
+		proc.size = cand->size;
+		proc.paddr = cand->paddr;
+		if (uo->object.type & VB6_OBJECT_HAS_INTERFACE) {
+			proc.class_va = uo->object_va;
+		}
+		proc.constants = uo->pool == UT64_MAX ? 0 : uo->info.constants;
+		proc.pool = uo->pool;
+		proc.name = procedure_name(pe, b, uo->name, NULL, uo->proc_idx++, cand->desc_va == vb->main_desc, &proc.is_fallback);
+		if (!proc.name || !rz_vector_push(&vb->procedures, &proc)) {
+			free(proc.name);
+			ok = false;
+			break;
+		}
+		rz_set_u_add(seen_desc, cand->desc_va);
+		last_end = (ut64)cand->vaddr + cand->size;
+	}
+	rz_vector_fini(&existing_view);
+	rz_vector_fini(&candidates);
+	return ok;
+}
+
 /**
  * \brief A method table points just past each byte stream, at its ProcDscInfo.
  *
  * Module tables can have holes for Declare statements. Require a matching
  * ObjectInfo back-pointer before interpreting a slot as a code descriptor.
  */
-static bool read_methods(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb, RZ_NONNULL const Vb6PublicObject *object, ut32 object_va, RZ_NONNULL const Vb6ObjectInfo *info, RZ_NONNULL const char *name) {
+static bool read_methods(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b, RZ_NONNULL Vb6Project *vb, RZ_NONNULL RzSetU *seen_desc, RZ_NONNULL const Vb6PublicObject *object, ut32 object_va, RZ_NONNULL const Vb6ObjectInfo *info, ut64 pool, RZ_NONNULL const char *name, RZ_NONNULL RZ_OUT bool *methods_mapped) {
 	ut32 count = info->method_count;
 	ut32 *methods = read_address_table(pe, b, info->methods, count);
 	if (!methods) {
+		*methods_mapped = false;
 		return false;
 	}
+	*methods_mapped = true;
 	// Both counts are the same in compiled projects, but each bounds its own table.
 	ut32 named = RZ_MIN(count, object->method_count);
 	ut32 *names = named ? read_address_table(pe, b, object->method_names, named) : NULL;
-	ut64 pool = vb6_paddr(pe, info->constant_pool, (ut64)info->constants * sizeof(ut32));
 	bool ok = true;
 	for (ut32 i = 0; i < count; i++) {
-		Vb6ProcDscInfo desc;
-		if (!read_proc_dsc_info(pe, b, methods[i], &desc) || desc.object_info != object->object_info ||
-			!desc.pcode_size || desc.pcode_size > methods[i]) {
-			continue;
-		}
-		Vb6Procedure proc = { 0 };
-		proc.vaddr = methods[i] - desc.pcode_size;
-		proc.size = desc.pcode_size;
-		proc.paddr = vb6_paddr(pe, proc.vaddr, proc.size);
-		if (proc.paddr == UT64_MAX) {
-			continue;
-		}
-		// Only objects with a COM interface have methods. Standard modules
-		// contribute free procedures to the symbol table.
-		if (object->type & VB6_OBJECT_HAS_INTERFACE) {
-			proc.class_va = object_va;
-		}
-		proc.constants = pool == UT64_MAX ? 0 : info->constants;
-		proc.pool = pool;
-		proc.name = procedure_name(pe, b, name, i < named ? names : NULL, i, methods[i] == vb->main_desc, &proc.is_fallback);
-		if (!proc.name || !rz_vector_push(&vb->procedures, &proc)) {
-			free(proc.name);
+		if (!add_pcode_proc(pe, b, vb, seen_desc, object, object_va, info, pool, name, i < named ? names : NULL, i, methods[i], false, NULL)) {
 			ok = false;
 			break;
 		}
@@ -1552,24 +1860,44 @@ static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 	}
 	vb->objects = table.total_objects;
 	vb->name = vb6_name(pe, b, table.project_name);
+	RzSetU *seen_desc = rz_set_u_new();
+	HtUP *unmapped_by_oi = ht_up_new(NULL, NULL);
+	if (!seen_desc || !unmapped_by_oi) {
+		rz_set_u_free(seen_desc);
+		ht_up_free(unmapped_by_oi);
+		return false;
+	}
+	RzVector unmapped_objs;
+	rz_vector_init(&unmapped_objs, sizeof(Vb6UnmappedObject), free_unmapped_object, NULL);
 	ut64 start = vb6_paddr(pe, table.object_array, 1);
 	ut64 offset = start;
 	// Bound total work even if many objects reference the same method array.
 	ut64 budget = RZ_MIN(pe->size / sizeof(ut32), UT16_MAX);
 	ut64 ctrl_budget = RZ_MIN(pe->size / VB6_CONTROL_INFO_SIZE, VB6_MAX_CONTROLS);
 	ut32 form_init_desc = 0;
+	ut32 valid_objects = 0;
+	bool ok = true;
 	for (ut32 i = 0; i < vb->objects; i++) {
 		ut32 va = table.object_array + (offset - start);
 		Vb6PublicObject object;
 		Vb6ObjectInfo info;
 		if (start == UT64_MAX || !read_public_object(b, &offset, &object) ||
-			!in_section(pe, table.object_array, start, offset) ||
-			!read_object_info(pe, b, object.object_info, &info) ||
-			info.object_table != vb->table || info.public_object != va) {
-			return false;
+			!in_section(pe, table.object_array, start, offset)) {
+			ok = false;
+			break;
 		}
+		if (!read_object_info(pe, b, object.object_info, &info) ||
+			info.object_table != vb->table || info.public_object != va) {
+			if (vb->is_vb5) {
+				continue;
+			}
+			ok = false;
+			break;
+		}
+		valid_objects++;
 		if (info.method_count > budget) {
-			return false;
+			ok = false;
+			break;
 		}
 		budget -= info.method_count;
 		char *name = vb6_name(pe, b, object.name);
@@ -1577,18 +1905,61 @@ static bool read_objects(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuff
 			name = rz_str_newf("object_%u", i);
 		}
 		if (!name) {
-			return false;
+			ok = false;
+			break;
 		}
+		ut64 pool = vb6_paddr(pe, info.constant_pool, (ut64)info.constants * sizeof(ut32));
 		size_t proc_start = rz_vector_len(&vb->procedures);
-		bool ok = !info.method_count || read_methods(pe, b, vb, &object, va, &info, name);
+		bool methods_mapped = true;
+		if (info.method_count) {
+			ok = read_methods(pe, b, vb, seen_desc, &object, va, &info, pool, name, &methods_mapped);
+			if (!ok && !methods_mapped && vb->is_vb5) {
+				ut32 link_added = 0;
+				ok = read_methods_from_links(pe, b, vb, seen_desc, &object, va, &info, pool, name, &link_added);
+				// Seed Sub Main early when it belongs to this unmapped object so it wins over corrupt overlaps.
+				if (ok && vb->main_desc) {
+					bool main_added = false;
+					ok = add_pcode_proc(pe, b, vb, seen_desc, &object, va, &info, pool, name, NULL, link_added, vb->main_desc, true, &main_added);
+					if (main_added) {
+						link_added++;
+					}
+				}
+				if (ok && link_added < info.method_count && !ht_up_find(unmapped_by_oi, object.object_info, NULL)) {
+					Vb6UnmappedObject uo = {
+						.object = object,
+						.info = info,
+						.object_va = va,
+						.pool = pool,
+						.proc_idx = link_added,
+						.name = rz_str_dup(name),
+					};
+					size_t uidx = rz_vector_len(&unmapped_objs);
+					if (!uo.name || !rz_vector_push(&unmapped_objs, &uo)) {
+						free(uo.name);
+						ok = false;
+					} else {
+						ht_up_insert(unmapped_by_oi, object.object_info, (void *)(uintptr_t)(uidx + 1));
+					}
+				}
+			}
+		}
 		size_t proc_end = rz_vector_len(&vb->procedures);
 		if (ok && full) {
 			read_object_controls(pe, b, vb, &object, &info, name, proc_start, proc_end, &ctrl_budget, &form_init_desc);
 		}
 		free(name);
 		if (!ok) {
-			return false;
+			break;
 		}
+	}
+	if (ok && !rz_vector_empty(&unmapped_objs) && (full || rz_vector_empty(&vb->procedures))) {
+		ok = scan_unmapped_pcode_procs(pe, b, vb, seen_desc, &unmapped_objs, unmapped_by_oi);
+	}
+	rz_vector_fini(&unmapped_objs);
+	ht_up_free(unmapped_by_oi);
+	rz_set_u_free(seen_desc);
+	if (!ok || !valid_objects) {
+		return false;
 	}
 	if (!vb->form_load_desc) {
 		vb->form_load_desc = form_init_desc;
@@ -1689,6 +2060,9 @@ RZ_IPI void vb6_structure_populate(RZ_NONNULL const Vb6Project *vb, RZ_NONNULL R
 	rz_return_if_fail(vb && map);
 	if (vb->name) {
 		rz_structured_data_map_add_string(map, "ProjectName", vb->name);
+	}
+	if (vb->is_vb5) {
+		rz_structured_data_map_add_string(map, "Runtime", "VB5");
 	}
 	if (vb->is_native) {
 		rz_structured_data_map_add_string(map, "Mode", "native");

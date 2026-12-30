@@ -733,7 +733,7 @@ static RzBinInfo *pe_info(RzBinFile *bf) {
 		(libs && rz_pvector_find((RzPVector *)libs, "mscoree.dll", compare_strings, NULL))) {
 		ret->lang = "cil";
 	}
-	if (libs && rz_pvector_find((RzPVector *)libs, "msvbvm60.dll", compare_strings, NULL)) {
+	if (libs && (rz_pvector_find((RzPVector *)libs, "msvbvm60.dll", compare_strings, NULL) || rz_pvector_find((RzPVector *)libs, "msvbvm50.dll", compare_strings, NULL))) {
 		ret->lang = "vb";
 	}
 #ifndef RZ_BIN_PE64
