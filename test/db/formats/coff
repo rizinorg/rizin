@@ -79,6 +79,9 @@ e asm.bytes=true
 oml
 iS
 is
+ir~:2..5
+p8 4 @ 0xc5c
+p8 8 @ 0xca8
 s sym.__1FooBar__QAE_XZ
 pd 2
 EOF
@@ -123,10 +126,15 @@ nth      paddr      vaddr bind   type size lib name
   0 0x00000ff2 0x00000e40 LOCAL  UNK     4     __RTC_InitBase.rtc$IMZ
   0 0x00001000 0x00000e50 LOCAL  SECT    4     .rtc$TMZ
   0 0x00001000 0x00000e50 LOCAL  UNK     4     __RTC_Shutdown.rtc$TMZ
+0x00000c5c 0x00000dc8 0x00000c20 IMAGE_REL_I386_DIR32NB ??0FooBar@@QAE@XZ
+0x00000ca8 0x00000e14 0x00000c20 IMAGE_REL_I386_SECREL  ??0FooBar@@QAE@XZ
+0x00000cac 0x00000e18 0x00000c20 IMAGE_REL_I386_SECTION ??0FooBar@@QAE@XZ
+200c0000
+0000000004000146
             ;-- section..text_mn_0xec2:
             ;-- ??1FooBar@@QAE@XZ:
             ;-- .text$mn:
-            0x00000d30      55             push  ebp                   ; RELOC TARGET 10 ??1FooBar@@QAE@XZ @ 0x00000d30 ; [05] -r-x section size 42 named .text_mn_0xec2
+            0x00000d30      55             push  ebp                   ; RELOC TARGET 16 ??1FooBar@@QAE@XZ @ 0x00000d30 ; [05] -r-x section size 42 named .text_mn_0xec2
             0x00000d31      8bec           mov   ebp, esp
 EOF
 RUN
@@ -134,6 +142,8 @@ RUN
 NAME=patched reloc x86
 FILE=bins/coff/tif_dir.obj
 CMDS=<<EOF
+ir~^0x000002ff
+p8 8 @ 0x2ff
 e asm.bytes=true
 af @ sym._TIFFGetField
 pd 1 @ 0x8dbd
@@ -142,6 +152,8 @@ pd 1 @ sym._TIFFVGetField+0xe
 pd 1 @ sym.imp._TIFFFindField
 EOF
 EXPECT=<<EOF
+0x000002ff 0x000004ca 0x00008dd0 IMAGE_REL_I386_SECREL  _TIFFVGetField + 0x00000005
+2500000007004e00
 |           0x00008dbd      e80e000000     call  sym._TIFFVGetField    ; RELOC 32 _TIFFVGetField @ 0x00008dd0
 sym._TIFFGetField 0x8dbd [CALL] call sym._TIFFVGetField
 |           0x00008dde      e8d5280000     call  sym.imp._TIFFFindField; RELOC 32 _TIFFFindField
