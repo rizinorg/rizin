@@ -177,11 +177,12 @@ static RzILOpEffect *rvv_lift_whole_move(RzAnalysis *analysis, cs_insn *insn, un
 			rvv_commit_physical_register(vd, nregs, RVV_CHUNK, RVV_DST, analysis->bits), NOP()),
 		rvv_copy_remaining_whole_registers(vd, vs2, nregs, analysis->bits),
 		rvv_reset_vstart(analysis->bits));
-	/* At vstart=0 this is a vtype-independent whole-register copy.  A nonzero
+	/* At vstart=0 this copies whole registers under any valid vtype.  A nonzero
 	 * vstart selects one partial SEW chunk; all later physical registers copy whole. */
-	return BRANCH(IS_ZERO(VARG("vstart")),
+	RzILOpEffect *copy = BRANCH(IS_ZERO(VARG("vstart")),
 		SEQ2(rvv_copy_whole_registers(vd, vs2, nregs), rvv_reset_vstart(analysis->bits)),
 		execute);
+	return BRANCH(rvv_vtype_valid(analysis->bits), copy, NOP());
 }
 
 DEFINE_RVV_LIFTER(vmv1r_v, rvv_lift_whole_move(analysis, insn, 1))

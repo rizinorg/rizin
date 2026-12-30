@@ -46,18 +46,19 @@ static RzILOpBitVector *rvv_mixed_width_binary_operand(RvvMixedWidthBinaryLayout
  * sources are vectors. The second source is never the wide one.
  */
 
-/* vd, vs2, vs1/rs1/imm[, v0.t], or, for scalar_first, vd, rs1, vs2[, v0.t] */
+/* vd, vs2, vs1/rs1/imm[, v0.t], or, to accumulate a scalar product, vd, rs1, vs2[, v0.t] */
 static RzILOpEffect *rvv_lift_mixed_width(RzAnalysis *analysis, cs_insn *insn,
-	RvvMixedWidthBinaryLayout width_layout, bool has_scalar, bool scalar_first, const RvvILCallback *callback) {
+	RvvMixedWidthBinaryLayout width_layout, bool has_scalar, bool accumulate, const RvvILCallback *callback) {
 	cs_riscv *ri = &insn->detail->riscv;
 	RvvOperandLayout layout = {
 		.destination_base = rvv_vreg_index(ri->operands[0].reg),
 		.destination_eew_shift = rvv_mixed_width_operand_is_large(width_layout, RVV_OPERAND_DST),
-		.source1_base = rvv_vreg_index(ri->operands[scalar_first ? 2 : 1].reg),
+		.source1_base = rvv_vreg_index(ri->operands[accumulate && has_scalar ? 2 : 1].reg),
 		.source1_eew_shift = rvv_mixed_width_operand_is_large(width_layout, RVV_OPERAND_SRC1),
 		.source2_base = has_scalar ? -1 : rvv_vreg_index(ri->operands[2].reg),
 		.source2_eew_shift = rvv_mixed_width_operand_is_large(width_layout, RVV_OPERAND_SRC2),
 		.masked = rvv_has_mask_operand(ri, 3),
+		.destination_is_source = accumulate,
 	};
 	return rvv_lift_elementwise(analysis, &layout, callback);
 }
@@ -106,7 +107,7 @@ static RzILOpEffect *rvv_lift_widening_multiply(RzAnalysis *analysis, cs_insn *i
 			? rvv_elements_macc(a, b, rvv_mixed_width_binary_operand(RVV_BINARY_WIDEN, RVV_OPERAND_DST, RVV_DST_PHYREG))
 			: MUL(a, b),
 	};
-	return rvv_lift_mixed_width(analysis, insn, RVV_BINARY_WIDEN, scalar, accumulate && scalar, &callback);
+	return rvv_lift_mixed_width(analysis, insn, RVV_BINARY_WIDEN, scalar, accumulate, &callback);
 }
 
 static RzILOpEffect *rvv_lift_narrowing_shift(RzAnalysis *analysis, cs_insn *insn,

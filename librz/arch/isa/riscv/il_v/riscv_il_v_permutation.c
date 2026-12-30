@@ -30,10 +30,6 @@ static const char *const RVV_GROUP_PHYREG_OFFSET = "_rvv_group_phyreg_offset";
 static const char *const RVV_GROUP_PHYREG = "_rvv_group_phyreg";
 static const char *const RVV_GROUP_ELEMENT = "_rvv_group_element";
 
-static bool rvv_regs_overlap(int a, int a_regs, int b, int b_regs) {
-	return a < b + b_regs && b < a + a_regs;
-}
-
 static RzILOpBitVector *rvv_group_bit_in_phyreg(void) {
 	return LOGAND(VARL(RVV_GROUP_BIT), rvv_elements_const(RVV_VLEN - 1));
 }

@@ -58,6 +58,7 @@ typedef struct {
 	int source2_base;
 	int source2_eew_shift;
 	bool masked;
+	bool destination_is_source; ///< A multiply-accumulate also reads vd.
 	RvvDestinationKind destination_kind;
 } RvvOperandLayout;
 
@@ -73,6 +74,7 @@ RzILOpEffect *rvv_reset_vstart(ut32 xlen);
 RzILOpBitVector *rvv_elements_per_register(const char *eew_local, ut32 xlen);
 RvvLmulExponent rvv_lmul_exp(unsigned enc);
 int rvv_regs_for_exp(int exp);
+bool rvv_regs_overlap(int a, int a_regs, int b, int b_regs);
 bool is_valid_base_for_group(int base, int exp);
 int rvv_layout_shift(const RvvOperandLayout *layout, RvvOperandRole role);
 int rvv_layout_min_shift(const RvvOperandLayout *layout);

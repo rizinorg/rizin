@@ -303,13 +303,16 @@ typedef RzILOpBitVector *(*RvvV0DataElementOp)(RzILOpBitVector *a, RzILOpBitVect
 
 /* vadc, vsbc and vmerge: vd, vs2, vs1/rs1/imm, v0. v0 is data (the carry,
  * borrow or select bit), not a predicate, so every body element is active and
- * the layout is unmasked. vd == v0 is reserved; vd is known at lift time, so
- * the reserved form is rejected here rather than in rvv_layout_legal(). */
+ * the layout is unmasked. vd == v0 is reserved, and QEMU also rejects v0 as
+ * another source of vmerge; the registers are known at lift time, so the
+ * reserved forms are rejected here rather than in rvv_layout_legal(). */
 static RzILOpEffect *rvv_lift_v0_data(RzAnalysis *analysis, cs_insn *insn,
 	RvvV0DataElementOp op, RzILOpBitVector *scalar) {
 	cs_riscv *ri = &insn->detail->riscv;
 	int vd = rvv_vreg_index(ri->operands[0].reg);
-	if (vd == 0) {
+	int vs2 = rvv_vreg_index(ri->operands[1].reg);
+	int vs1 = scalar ? -1 : rvv_vreg_index(ri->operands[2].reg);
+	if (vd == 0 || (op == rvv_elements_merge && (vs2 == 0 || vs1 == 0))) {
 		rz_il_op_pure_free(scalar);
 		return NOP();
 	}
@@ -317,9 +320,7 @@ static RzILOpEffect *rvv_lift_v0_data(RzAnalysis *analysis, cs_insn *insn,
 		.pre_loop = rvv_set_operands(scalar, false, false),
 		.value = op(rvv_first_operand(false), rvv_second_operand(scalar, false), rvv_mask_bit("v0")),
 	};
-	return rvv_lift_elementwise_eew_equals_sew(analysis, vd,
-		rvv_vreg_index(ri->operands[1].reg),
-		scalar ? -1 : rvv_vreg_index(ri->operands[2].reg), false, &callback);
+	return rvv_lift_elementwise_eew_equals_sew(analysis, vd, vs2, vs1, false, &callback);
 }
 
 DEFINE_RVV_LIFTER(vadc_vvm, rvv_lift_v0_data(analysis, insn, rvv_elements_adc, RVV_SCALAR_VV))

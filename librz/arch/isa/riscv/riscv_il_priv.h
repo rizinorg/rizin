@@ -5,6 +5,7 @@
 #define RISCV_IL_PRIV_H
 
 #include "riscv_il_base.h"
+#include "il_v/core/riscv_il_v_base.h"
 
 #include <rz_il/rz_il_opbuilder_begin.h>
 
@@ -89,7 +90,8 @@ static RzILOpEffect *riscv_csr_write(uint16_t csr, RzILOpBitVector *val, int xle
 		// update "fcsr" directly, masking to the 8 meaningful bits
 		return SETG("fcsr", LOGAND(CAST(32, IL_FALSE, val), UN(32, 0xFF)));
 	case RISCV_SYSREG_VSTART:
-		return SETG("vstart", CAST(xlen, IL_FALSE, val));
+		// only the bits that can hold an element index are writable
+		return SETG("vstart", LOGAND(CAST(xlen, IL_FALSE, val), UN(xlen, RVV_VLEN - 1)));
 	case RISCV_SYSREG_VXSAT:
 		return SETG("vcsr", LOGOR(LOGAND(VARG("vcsr"), UN(xlen, ~1ULL)), LOGAND(val, UN(xlen, 1))));
 	case RISCV_SYSREG_VXRM:

@@ -12,9 +12,10 @@
 
 static const char *const RVV_CANDIDATE_VLMAX = "_rvv_candidate_vlmax";
 
-/* vl and vtype are owned. */
+/* vl and vtype are owned. rd is written last because it may be the register that
+ * vl or vtype is read from. */
 static RzILOpEffect *rvv_write_config(uint32_t rd, RzILOpBitVector *vl, RzILOpBitVector *vtype) {
-	return SEQ3(riscv_il_set_reg(rd, DUP(vl)), SETG("vl", vl), SETG("vtype", vtype));
+	return SEQ3(SETG("vtype", vtype), SETG("vl", vl), riscv_il_set_reg(rd, VARG("vl")));
 }
 
 /* An unsupported vtype sets vill and clears vl. */

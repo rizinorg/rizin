@@ -167,6 +167,10 @@ int rvv_regs_for_exp(int exp) {
 	return exp <= 0 ? 1 : 1 << exp;
 }
 
+bool rvv_regs_overlap(int a, int a_regs, int b, int b_regs) {
+	return a < b + b_regs && b < a + a_regs;
+}
+
 bool is_valid_base_for_group(int base, int exp) {
 	if (base < 0 || exp < RVV_LMUL_EXP_MIN || exp > RVV_LMUL_EXP_MAX) {
 		return false;
@@ -258,6 +262,14 @@ int rvv_layout_max_shift(const RvvOperandLayout *layout) {
 		RZ_MAX(layout->source1_eew_shift, layout->source2_eew_shift));
 }
 
+/* Whether two sources (a negative base means none) may be read together. A
+ * register read with two EEWs is reserved. */
+static bool rvv_source_eews_ok(int lmul_exp, int a_base, int a_eew_shift, int b_base, int b_eew_shift) {
+	return a_base < 0 || b_base < 0 || a_eew_shift == b_eew_shift ||
+		!rvv_regs_overlap(a_base, rvv_regs_for_exp(lmul_exp + a_eew_shift),
+			b_base, rvv_regs_for_exp(lmul_exp + b_eew_shift));
+}
+
 /* Whether every static alignment, range and overlap rule holds under
  * LMUL = 2^lmul_exp. */
 static bool rvv_layout_allows_lmul(const RvvOperandLayout *layout, int lmul_exp) {
@@ -268,8 +280,22 @@ static bool rvv_layout_allows_lmul(const RvvOperandLayout *layout, int lmul_exp)
 	if (group_destination && !is_valid_base_for_group(layout->destination_base, destination_exp)) {
 		return false;
 	}
-	/* A masked instruction may write v0 only when it writes a mask value. */
-	if (layout->masked && group_destination && layout->destination_base == 0) {
+	/* A masked instruction may write v0 only when it writes a mask value. The mask
+	 * has EEW = 1, so v0 is no other source either; QEMU allows that for compares
+	 * and reductions. */
+	if (layout->masked && group_destination &&
+		(layout->destination_base == 0 || layout->source1_base == 0 || layout->source2_base == 0)) {
+		return false;
+	}
+	if (!rvv_source_eews_ok(lmul_exp, layout->source1_base, layout->source1_eew_shift,
+		    layout->source2_base, layout->source2_eew_shift)) {
+		return false;
+	}
+	if (layout->destination_is_source &&
+		(!rvv_source_eews_ok(lmul_exp, layout->destination_base, layout->destination_eew_shift,
+			 layout->source1_base, layout->source1_eew_shift) ||
+			!rvv_source_eews_ok(lmul_exp, layout->destination_base, layout->destination_eew_shift,
+				layout->source2_base, layout->source2_eew_shift))) {
 		return false;
 	}
 	int destination_regs = group_destination ? rvv_regs_for_exp(destination_exp) : 1;
@@ -317,9 +343,7 @@ RzILOpBool *rvv_vtype_is_among(RzBitVector *legal, ut32 xlen) {
 /* The runtime check that vtype is legal for layout; range is the result of
  * rvv_layout_lmul_range() for the same layout. */
 RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range, ut32 xlen) {
-	/* Every operand's actual EEW must remain in [8,128].  128 is used only as
-	 * the result/source of integer widening; individual instruction helpers
-	 * impose the tighter FP and memory limits. */
+	/* Every operand's actual EEW must remain in [8, ELEN = 64]. */
 	int min_shift = layout->destination_eew_shift;
 	int max_shift = layout->destination_eew_shift;
 	if (layout->source1_base >= 0) {
@@ -334,7 +358,7 @@ RzILOpBool *rvv_layout_legal(const RvvOperandLayout *layout, RvvLmulRange range,
 	for (ut32 vtype = 0; vtype < RVV_VTYPE_COUNT; vtype++) {
 		int vsew = vtype >> 3 & 7;
 		RvvLmulExponent lmul = rvv_lmul_exp(vtype & 7);
-		bool sew_ok = vsew < 4 && vsew >= -min_shift && vsew <= 4 - max_shift;
+		bool sew_ok = vsew < 4 && vsew >= -min_shift && vsew <= 3 - max_shift;
 		bool lmul_ok = lmul.valid && lmul.value >= range.min_exp && lmul.value <= range.max_exp;
 		rz_bv_set(legal, vtype, sew_ok && lmul_ok);
 	}
