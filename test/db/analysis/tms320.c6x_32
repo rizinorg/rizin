@@ -752,8 +752,8 @@ pd 1 @ 0x819a
 ao 1 @ 0x819a~^jump
 EOF
 EXPECT=<<EOF
-0x00008158      callp .s2 sym.c_strlen,b3
-0x00008178      callp .s2 sym.decrypt,b3
+0x00008158      callp .s2 sym.c_strlen,b3                              ; emulateme_nostd.c:100
+0x00008178      callp .s2 sym.decrypt,b3                               ; emulateme_nostd.c:104
 0x0000819a      callp .s2 sym.uart_write_text,b3
 jump: 0x00008000
 EOF

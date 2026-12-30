@@ -29,7 +29,6 @@ RzBinPlugin rz_bin_plugin_cgc = {
 	.load_buffer = elf_load_buffer,
 	.check_buffer = &check_buffer,
 	.baddr = &elf_baddr,
-	.boffset = &elf_boffset,
 	.binsym = &elf_binsym,
 	.entries = &elf_entries,
 	.virtual_files = &elf_virtual_files,

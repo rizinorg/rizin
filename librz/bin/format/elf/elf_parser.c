@@ -114,10 +114,6 @@ ut64 elf_baddr(RzBinFile *bf) {
 	return baddr(bf);
 }
 
-ut64 elf_boffset(RzBinFile *bf) {
-	return boffset(bf);
-}
-
 RzBinAddr *elf_binsym(RzBinFile *bf, RzBinSpecialSymbol sym) {
 	return binsym(bf, sym);
 }
@@ -136,6 +132,10 @@ RzPVector /*<RzBinMap *>*/ *elf_maps(RzBinFile *bf) {
 
 RzPVector /*<RzBinSection *>*/ *elf_sections(RzBinFile *bf) {
 	return sections(bf);
+}
+
+RzPVector /*<RzBinString *>*/ *elf_strings(RzBinFile *bf) {
+	return strings_in_target_encoding(bf);
 }
 
 RzPVector /*<RzBinSymbol *>*/ *elf_symbols_obj(void *elf_obj) {

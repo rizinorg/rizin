@@ -154,6 +154,39 @@ RZ_IPI ut32 rz_coff_addr_scale(RZ_NONNULL struct rz_bin_coff_obj *obj) {
 	}
 }
 
+/**
+ * \brief Byte order of the data of the target of \p obj
+ * \param obj COFF object
+ * \return true when the target is big endian: the TI flags tell it (the C55x has little
+ * endian headers and big endian data), otherwise the byte order of the headers
+ */
+static bool coff_target_big_endian(RZ_NONNULL struct rz_bin_coff_obj *obj) {
+	if (coff_is_ti_machine(obj) && (obj->hdr.f_flags & (COFF_FLAGS_TI_F_BIG | COFF_FLAGS_TI_F_LITTLE))) {
+		return (obj->hdr.f_flags & COFF_FLAGS_TI_F_BIG) != 0;
+	}
+	return obj->big_endian;
+}
+
+/**
+ * \brief Encoding of the strings of \p obj, when the target decides it.
+ * \param obj COFF object
+ * \return UTF-16 in the byte order of the file for the TI DSPs whose char has 16 bits
+ * (C1x/C2x/C5x, C54x, C55x and C28x), otherwise RZ_STRING_ENC_GUESS
+ */
+RZ_IPI RzStrEnc rz_coff_string_encoding(RZ_NONNULL struct rz_bin_coff_obj *obj) {
+	rz_return_val_if_fail(obj, RZ_STRING_ENC_GUESS);
+	switch (obj->target_id) {
+	case COFF_FILE_TARGET_TI_TMS320C1x2x5x:
+	case COFF_FILE_TARGET_TI_TMS320C5400:
+	case COFF_FILE_TARGET_TI_TMS320C5500:
+	case COFF_FILE_TARGET_TI_TMS320C5500_PLUS:
+	case COFF_FILE_TARGET_TI_TMS320C2800:
+		return coff_target_big_endian(obj) ? RZ_STRING_ENC_UTF16BE : RZ_STRING_ENC_UTF16LE;
+	default:
+		return RZ_STRING_ENC_GUESS;
+	}
+}
+
 RZ_IPI ut64 rz_coff_perms_from_section_flags(ut32 flags) {
 	ut32 r = 0;
 	if (flags & COFF_SCN_MEM_READ) {
