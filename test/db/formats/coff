@@ -139,6 +139,38 @@ nth      paddr      vaddr bind   type size lib name
 EOF
 RUN
 
+NAME=i386 COFF section relocations to a symbol at address zero
+FILE=malloc://226
+CMDS=<<EOF
+e io.va=false
+e cfg.bigendian=false
+# One .data section, 12 two-byte fields and one symbol at VA zero.
+wx 4c010100 @ 0
+wv4 204 @ 8
+wv4 1 @ 12
+w .data @ 20
+wv4 24 @ 36
+wv4 60 @ 40
+wv4 84 @ 44
+wv2 12 @ 52
+wx 40000040 @ 56
+wv2 2 @ 60
+# Each 10-byte relocation refers to the next two-byte field.
+wv4 (($$-84)/10)*2 @@s:84 204 10
+wv2 10 @@s:92 204 10
+w base @ 204
+wx 01000000020004000000 @ 216
+e io.va=true
+oba 0
+ir~?IMAGE_REL_I386_SECTION
+p8 24 @ 0
+EOF
+EXPECT=<<EOF
+12
+030001000100010001000100010001000100010001000100
+EOF
+RUN
+
 NAME=patched reloc x86
 FILE=bins/coff/tif_dir.obj
 CMDS=<<EOF

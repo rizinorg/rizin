@@ -399,6 +399,7 @@ static void ti_c6000_relocs_foreach(struct rz_bin_coff_obj *bin, RelocsForeachCb
 	}
 }
 
+/// The callback borrows each relocation and its patch until it returns.
 static void relocs_foreach(struct rz_bin_coff_obj *bin, RelocsForeachCb cb, void *user) {
 	if (!bin->scn_hdrs) {
 		return;
@@ -414,52 +415,34 @@ static void relocs_foreach(struct rz_bin_coff_obj *bin, RelocsForeachCb cb, void
 		if (!scn_hdr->s_nreloc) {
 			continue;
 		}
-		int size = scn_hdr->s_nreloc * sizeof(struct coff_reloc);
-		if (size < 0) {
-			break;
-		}
-		struct coff_reloc *rel = calloc(1, size + sizeof(struct coff_reloc));
-		if (!rel) {
-			break;
-		}
-		if (scn_hdr->s_relptr > bin->size ||
-			scn_hdr->s_relptr + size > bin->size) {
-			free(rel);
-			break;
-		}
 		ut64 offset = scn_hdr->s_relptr;
-		bool read_success = false;
+		if (offset + (ut64)scn_hdr->s_nreloc * RZ_COFF_RELOC_SIZE > bin->size) {
+			continue;
+		}
 		for (size_t j = 0; j < scn_hdr->s_nreloc; j++) {
-			struct coff_reloc *coff_rel = rel + j;
-			read_success = rz_buf_read_le32_offset(bin->b, &offset, &coff_rel->rz_vaddr) &&
-				rz_buf_read_le32_offset(bin->b, &offset, &coff_rel->rz_symndx) &&
-				rz_buf_read_le16_offset(bin->b, &offset, &coff_rel->rz_type);
-			if (!read_success) {
+			struct coff_reloc entry;
+			if (!rz_buf_read_le32_offset(bin->b, &offset, &entry.rz_vaddr) ||
+				!rz_buf_read_le32_offset(bin->b, &offset, &entry.rz_symndx) ||
+				!rz_buf_read_le16_offset(bin->b, &offset, &entry.rz_type)) {
 				break;
 			}
-		}
-		if (!read_success) {
-			free(rel);
-			break;
-		}
-		for (size_t j = 0; j < scn_hdr->s_nreloc; j++) {
-			RzBinSymbol *symbol = (RzBinSymbol *)ht_up_find(bin->sym_ht, (ut64)rel[j].rz_symndx, NULL);
+			RzBinSymbol *symbol = ht_up_find(bin->sym_ht, entry.rz_symndx, NULL);
 			if (!symbol) {
 				continue;
 			}
 			RzBinReloc reloc = { 0 };
 
 			reloc.symbol = symbol;
-			reloc.paddr = (ut64)scn_hdr->s_scnptr + rel[j].rz_vaddr;
+			reloc.paddr = (ut64)scn_hdr->s_scnptr + entry.rz_vaddr;
 			if (bin->scn_va) {
-				reloc.vaddr = bin->scn_va[i] + rel[j].rz_vaddr;
+				reloc.vaddr = bin->scn_va[i] + entry.rz_vaddr;
 			}
-			reloc.type = rel[j].rz_type;
+			reloc.type = entry.rz_type;
 
 			ut64 sym_vaddr = symbol->vaddr;
 			if (symbol->is_imported) {
-				reloc.import = (RzBinImport *)ht_up_find(bin->imp_ht, (ut64)rel[j].rz_symndx, NULL);
-				ut64 imp_idx = ht_uu_find(bin->imp_index, (ut64)rel[j].rz_symndx, NULL);
+				reloc.import = ht_up_find(bin->imp_ht, entry.rz_symndx, NULL);
+				ut64 imp_idx = ht_uu_find(bin->imp_index, entry.rz_symndx, NULL);
 				sym_vaddr = rz_coff_import_index_addr(bin, imp_idx);
 			}
 			reloc.target_vaddr = sym_vaddr;
@@ -471,17 +454,20 @@ static void relocs_foreach(struct rz_bin_coff_obj *bin, RelocsForeachCb cb, void
 				switch (bin->hdr.f_magic) {
 				// TODO: Missing handling of MIPS architecture
 				case COFF_FILE_MACHINE_I386:
-					plen = handle_i386_relocs(bin, &reloc, &rel[j],
+					plen = handle_i386_relocs(bin, &reloc, &entry,
 						scn_hdr, patch_buf);
 					break;
 				case COFF_FILE_MACHINE_AMD64:
-					plen = handle_amd64_relocs(bin, &reloc, sym_vaddr, patch_buf, rel[j].rz_type);
+					plen = handle_amd64_relocs(bin, &reloc, sym_vaddr,
+						patch_buf, entry.rz_type);
 					break;
 				case COFF_FILE_MACHINE_ARMNT:
-					plen = handle_arm_relocs(bin, &reloc, sym_vaddr, patch_buf, rel[j].rz_type);
+					plen = handle_arm_relocs(bin, &reloc, sym_vaddr,
+						patch_buf, entry.rz_type);
 					break;
 				case COFF_FILE_MACHINE_ARM64:
-					plen = handle_arm64_relocs(bin, &reloc, sym_vaddr, patch_buf, rel[j].rz_type);
+					plen = handle_arm64_relocs(bin, &reloc, sym_vaddr,
+						patch_buf, entry.rz_type);
 					break;
 				default:
 					RZ_LOG_DEBUG("Unimplemented/unknown COFF architecture type: %d\n", bin->hdr.f_magic);
@@ -490,7 +476,6 @@ static void relocs_foreach(struct rz_bin_coff_obj *bin, RelocsForeachCb cb, void
 			}
 			cb(&reloc, plen ? patch_buf : NULL, plen, user);
 		}
-		free(rel);
 	}
 }
 
