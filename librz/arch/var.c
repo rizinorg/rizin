@@ -859,7 +859,7 @@ RZ_API RZ_NULLABLE char *rz_analysis_function_var_expr_for_reg_access_at(RzAnaly
 }
 
 RZ_API bool rz_analysis_var_check_name(const char *name) {
-	return !isdigit(*name) && strcspn(name, "., =/");
+	return !IS_DIGIT(*name) && strcspn(name, "., =/");
 }
 
 RZ_API bool rz_analysis_var_rename(RzAnalysisVar *var, const char *new_name, bool verbose) {
