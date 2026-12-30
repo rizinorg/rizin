@@ -1409,6 +1409,12 @@ static void anop32(RzAnalysis *a, csh handle, RzAnalysisOp *op, cs_insn *insn, b
 		rz_arm_it_update_nonblock(&ctx->it, insn);
 	}
 
+	// The cases below read the condition, so the one of the IT block must be set before.
+	const bool in_it_block = thumb && rz_arm_it_apply_cond(&ctx->it, insn);
+	if (in_it_block) {
+		op->cond = cond_cs2rz_32(insn->detail->arm.cc);
+	}
+
 	switch (insn->id) {
 #if 0
 
@@ -1908,13 +1914,12 @@ jmp $$ + 4 + ( [delta] * 2 )
 		RZ_LOG_DEBUG("ARM analysis: Op type %d at 0x%" PFMT64x " not handled\n", insn->id, op->addr);
 		break;
 	}
-	if (thumb && rz_arm_it_apply_cond(&ctx->it, insn)) {
+	if (in_it_block) {
 		op->mnemonic = rz_str_newf("%s%s%s%s",
 			rz_analysis_optype_to_string(op->type),
 			ARMCondCodeToString(insn->detail->arm.cc),
 			insn->op_str[0] ? " " : "",
 			insn->op_str);
-		op->cond = cond_cs2rz_32(insn->detail->arm.cc);
 	}
 }
 

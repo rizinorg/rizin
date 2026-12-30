@@ -1227,6 +1227,34 @@ mnemonic: mov
 EOF
 RUN
 
+NAME=arm thumb conditional branch and return inside IT block
+FILE=malloc://32
+ARGS=-a arm -b 16
+CMDS=<<EOF
+# itt lo; movlo r0, 1; blo 0xa; bx lr; nop; bx lr
+wx 3cbf012001e0704700bf7047
+af
+afb
+ao 1 @ 0x4~^type
+ao 1 @ 0x4~^cond
+# it eq; popeq {r4, pc}; movs r0, 1; bx lr
+wx 08bf10bd01207047 @ 0x10
+ao 1 @ 0x10~^mnemonic
+ao 1 @ 0x12~^type
+ao 1 @ 0x12~^cond
+EOF
+EXPECT=<<EOF
+0x00000000 0x00000006 00:0000 6 j 0x0000000a f 0x00000006
+0x00000006 0x00000008 00:0000 2
+0x0000000a 0x0000000c 00:0000 2
+type: cjmp
+cond: lo
+mnemonic: it
+type: cret
+cond: eq
+EOF
+RUN
+
 NAME=arm32 function is NOT cut off when setting lr with add before bx
 FILE==
 CMDS=<<EOF
