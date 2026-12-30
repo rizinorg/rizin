@@ -2127,6 +2127,8 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"gpr	fcsr	.32	384	0\n"
 			"gpr	vl	.32	388	0\n"
 			"gpr	vtype	.32	392	0\n"
+			"gpr	vstart	.32	396	0\n"
+			"gpr	vcsr	.32	400	0\n"
 			"flg	nx	.1	3072	0\n"
 			"flg	uf	.1	3073	0\n"
 			"flg	of	.1	3074	0\n"
@@ -2255,6 +2257,8 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"gpr	fcsr	.32	512	0\n"
 			"gpr	vl	.64	520	0\n"
 			"gpr	vtype	.64	528	0\n"
+			"gpr	vstart	.64	536	0\n"
+			"gpr	vcsr	.64	544	0\n"
 			// vector registers
 			// assume each register is 512 bits (64 bytes) for maximum compatibility
 			// TODO: make the width accurately reflect the exact width defined in the binary

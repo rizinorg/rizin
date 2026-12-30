@@ -27,6 +27,25 @@ static inline RzILOpEffect *riscv_il_set_reg(uint32_t reg, RZ_OWN RZ_NONNULL RzI
 	return EMPTY();
 }
 
+/* 1 << (width - 1): the sign bit of a width-bit field held in a bits-wide
+ * bitvector, which is also the field's signed minimum. width is owned and must
+ * be bits wide. */
+static inline RzILOpBitVector *riscv_il_sign_bit(RZ_OWN RzILOpBitVector *width, ut32 bits) {
+	return SHIFTL0(UN(bits, 1), SUB(width, UN(bits, 1)));
+}
+
+/* amount & (width - 1): a shift amount reduced to the low log2(width) bits, for
+ * a power-of-two width. amount and width are owned and must be bits wide. */
+static inline RzILOpBitVector *riscv_il_shift_amount(RZ_OWN RzILOpBitVector *amount,
+	RZ_OWN RzILOpBitVector *width, ut32 bits) {
+	return LOGAND(amount, SUB(width, UN(bits, 1)));
+}
+
+/* local = local + 1, for a bits-wide local. */
+static inline RzILOpEffect *riscv_il_increment_local(const char *local, ut32 bits) {
+	return SETL(local, ADD(VARL(local), UN(bits, 1)));
+}
+
 #define DEFINE_LIFTER(name, decoder, result) \
 	RzILOpEffect *rz_riscv_lift_##name(RZ_BORROW RZ_NONNULL RzAnalysis *analysis, \
 		RZ_NONNULL RzAnalysisOp *op, RZ_NONNULL cs_insn *insn, ut64 current_addr, size_t size) { \

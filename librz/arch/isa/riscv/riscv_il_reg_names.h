@@ -13,7 +13,7 @@
 
 /**
  * NULL-terminated list of the ABI names of every register bound as an IL global:
- * x0..x31, then f0..f31, then fcsr.
+ * x0..x31, then f0..f31, then fcsr, then the vector CSRs, then v0..v31.
  * "zero" (x0) is hardwired and not part of the profile, so the IL reg bindings
  * start at index 1 (see rz_riscv_il_config()).
  */
@@ -87,6 +87,46 @@ static const char *riscv_reg_names[] = {
 
 	/* floating-point control and status register */
 	"fcsr",
+
+	/* vector control and status registers */
+	"vl",
+	"vtype",
+	"vstart",
+	"vcsr",
+
+	/* vector registers */
+	"v0",
+	"v1",
+	"v2",
+	"v3",
+	"v4",
+	"v5",
+	"v6",
+	"v7",
+	"v8",
+	"v9",
+	"v10",
+	"v11",
+	"v12",
+	"v13",
+	"v14",
+	"v15",
+	"v16",
+	"v17",
+	"v18",
+	"v19",
+	"v20",
+	"v21",
+	"v22",
+	"v23",
+	"v24",
+	"v25",
+	"v26",
+	"v27",
+	"v28",
+	"v29",
+	"v30",
+	"v31",
 	NULL,
 };
 

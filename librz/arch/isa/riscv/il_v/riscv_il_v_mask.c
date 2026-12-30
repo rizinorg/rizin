@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: 2026 Mostafa Mahmoud <ubermenchun@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "riscv_il_v.h"
+#include "core/riscv_il_v_base.h"
+#include "core/riscv_il_v_core_loop.h"
+#include "core/riscv_il_v_element_processor.h"
+
+#include "analysis_private.h"
+#include "capstone.h"
+#include "../riscv_il_base.h"
+
+#include <rz_il/rz_il_opbuilder_begin.h>
+
+/**
+ * \file
+ * Instructions whose operands are all mask registers, or that reduce one to a
+ * scalar: the logical instructions vm<op>.mm, the scans vcpop.m and vfirst.m,
+ * and vmsbf.m/vmsif.m/vmsof.m. Element i is bit i of a single register, so
+ * nothing is paged and none goes through the lanewise loop.
+ */
+
+/* ---------------------------- mask-register logical ---------------------------- */
+
+static const char *const RVV_BIT_RANGE = "_rvv_bit_range";
+
+typedef RzILOpBitVector *(*RvvMaskLogicalOp)(RzILOpBitVector *vs2, RzILOpBitVector *vs1);
+
+/**
+ * vm<op>.mm vd, vs2, vs1: vd.mask[i] = op(vs2.mask[i], vs1.mask[i]) for i in
+ * [vstart, vl). Element i is bit i of a single register, so the whole
+ * operation is one register-wide expression blended into bits [vstart, vl).
+ * Always unmasked; any register may be vd, vs2 or vs1, and overlap is harmless
+ * because the right-hand side reads only pre-instruction values. Tail bits
+ * are left undisturbed (allowed, since mask destinations are tail-agnostic).
+ * The aliases vmmv/vmnot/vmclr/vmset decode with all three operands.
+ */
+static RzILOpEffect *rvv_lift_mask_logical(RzAnalysis *analysis, cs_insn *insn, RvvMaskLogicalOp op) {
+	cs_riscv *ri = &insn->detail->riscv;
+	const char *vd = rvv_vreg_name(rvv_vreg_index(ri->operands[0].reg));
+	const char *vs2 = rvv_vreg_name(rvv_vreg_index(ri->operands[1].reg));
+	const char *vs1 = rvv_vreg_name(rvv_vreg_index(ri->operands[2].reg));
+	RzILOpEffect *write = SETG(vd,
+		rz_il_blend(VARG(vd), op(VARG(vs2), VARG(vs1)), VARL(RVV_BIT_RANGE)));
+	return BRANCH(rvv_vtype_valid(analysis->bits),
+		SEQ3(SETL(RVV_BIT_RANGE, rz_il_bit_range(VARG("vstart"), VARG("vl"), analysis->bits, RVV_VLEN)),
+			write,
+			rvv_reset_vstart(analysis->bits)),
+		NOP());
+}
+
+DEFINE_RVV_LIFTER(vmand_mm, rvv_lift_mask_logical(analysis, insn, rz_il_op_new_log_and))
+DEFINE_RVV_LIFTER(vmnand_mm, rvv_lift_mask_logical(analysis, insn, rz_il_nand))
+DEFINE_RVV_LIFTER(vmandn_mm, rvv_lift_mask_logical(analysis, insn, rz_il_andn))
+DEFINE_RVV_LIFTER(vmxor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_op_new_log_xor))
+DEFINE_RVV_LIFTER(vmor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_op_new_log_or))
+DEFINE_RVV_LIFTER(vmnor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_nor))
+DEFINE_RVV_LIFTER(vmorn_mm, rvv_lift_mask_logical(analysis, insn, rz_il_orn))
+DEFINE_RVV_LIFTER(vmxnor_mm, rvv_lift_mask_logical(analysis, insn, rz_il_xnor))
+
+/* ---------------------------- mask scans to a scalar ---------------------------- */
+
+static const char *const RVV_RESULT = "_rvv_result";
+
+/* vcpop.m, vfirst.m and vmsbf/vmsif/vmsof.m raise an illegal-instruction
+ * exception when vstart != 0, so vstart is already 0 whenever they execute and
+ * needs no reset. */
+static RzILOpBool *rvv_mask_scan_legal(ut32 xlen) {
+	return AND(rvv_vtype_valid(xlen), IS_ZERO(VARG("vstart")));
+}
+
+/* Bit _rvv_elem_index of vs2, ANDed with the same bit of v0 when masked. */
+static RzILOpBitVector *rvv_active_mask_bit(const char *vs2, bool masked) {
+	RzILOpBitVector *bit = rvv_mask_bit(vs2);
+	return masked ? LOGAND(bit, rvv_mask_bit("v0")) : bit;
+}
+
+/**
+ * Shared shape of vcpop.m and vfirst.m: rd, vs2[, v0.t]. vs2 is a single mask
+ * register, so elements are bits and there is nothing to page. With rd = x0
+ * the result is discarded and only the legality check remains.
+ */
+static RzILOpEffect *rvv_lift_mask_scan(RzAnalysis *analysis, cs_insn *insn,
+	RzILOpEffect *(*scan)(const char *vs2, bool masked, ut32 xlen)) {
+	cs_riscv *ri = &insn->detail->riscv;
+	if (ri->operands[0].reg == RISCV_REG_X0) {
+		return BRANCH(rvv_mask_scan_legal(analysis->bits), NOP(), NOP());
+	}
+	const char *vs2 = rvv_vreg_name(rvv_vreg_index(ri->operands[1].reg));
+	return BRANCH(rvv_mask_scan_legal(analysis->bits),
+		SEQ2(scan(vs2, rvv_has_mask_operand(ri, 2), analysis->bits),
+			riscv_il_set_reg(ri->operands[0].reg, VARL(RVV_RESULT))),
+		NOP());
+}
+
+/* vcpop.m: _rvv_result = number of active set bits of vs2 in [0, vl). */
+static RzILOpEffect *rvv_count_set_bits(const char *vs2, bool masked, ut32 xlen) {
+	return SEQ3(
+		SETL(RVV_ELEM_INDEX, UN(xlen, 0)),
+		SETL(RVV_RESULT, UN(xlen, 0)),
+		REPEAT(ULT(VARL(RVV_ELEM_INDEX), VARG("vl")),
+			SEQ2(SETL(RVV_RESULT, ADD(VARL(RVV_RESULT), UNSIGNED(xlen, rvv_active_mask_bit(vs2, masked)))),
+				riscv_il_increment_local(RVV_ELEM_INDEX, xlen))));
+}
+
+/* vfirst.m: _rvv_result = index of the first active set bit of vs2 in [0, vl),
+ * or -1 if there is none. The loop stops at the first hit. */
+static RzILOpEffect *rvv_find_first_set_bit(const char *vs2, bool masked, ut32 xlen) {
+	return SEQ3(
+		SETL(RVV_ELEM_INDEX, UN(xlen, 0)),
+		SETL(RVV_RESULT, SN(xlen, -1)),
+		REPEAT(AND(ULT(VARL(RVV_ELEM_INDEX), VARG("vl")), EQ(VARL(RVV_RESULT), SN(xlen, -1))),
+			SEQ2(BRANCH(NON_ZERO(rvv_active_mask_bit(vs2, masked)),
+				     SETL(RVV_RESULT, VARL(RVV_ELEM_INDEX)), NOP()),
+				riscv_il_increment_local(RVV_ELEM_INDEX, xlen))));
+}
+
+DEFINE_RVV_LIFTER(vcpop_m, rvv_lift_mask_scan(analysis, insn, rvv_count_set_bits))
+DEFINE_RVV_LIFTER(vfirst_m, rvv_lift_mask_scan(analysis, insn, rvv_find_first_set_bit))
+
+/* ------------------------ set before / including / only first ------------------------ */
+
+static const char *const RVV_ACTIVE = "_rvv_active";
+static const char *const RVV_FIRST = "_rvv_first";
+
+/* Each op maps first (only the first active set bit of vs2, or 0 when
+ * there is none) to the full result register; rvv_lift_mask_set_first keeps
+ * only its active bits. */
+typedef RzILOpBitVector *(*RvvSetFirstOp)(RzILOpBitVector *first);
+
+/**
+ * vmsbf.m / vmsif.m / vmsof.m vd, vs2[, v0.t]. The state the spec carries
+ * across elements ("a set bit has been seen") reduces to the first active set
+ * bit, which s & -s isolates, so the whole instruction is one register-wide
+ * expression with no loop. Only active bits [0, vl) of vd are written;
+ * masked-off and tail bits are left undisturbed (both agnostic for a mask
+ * destination). vd overlapping vs2, or v0 when masked, is reserved; both are
+ * known at lift time. vstart must be 0, so it needs no reset.
+ */
+static RzILOpEffect *rvv_lift_mask_set_first(RzAnalysis *analysis, cs_insn *insn, RvvSetFirstOp op) {
+	cs_riscv *ri = &insn->detail->riscv;
+	int vd = rvv_vreg_index(ri->operands[0].reg);
+	int vs2 = rvv_vreg_index(ri->operands[1].reg);
+	bool masked = rvv_has_mask_operand(ri, 2);
+	if (vd == vs2 || (masked && vd == 0)) {
+		return NOP();
+	}
+	const char *dst = rvv_vreg_name(vd);
+	RzILOpBitVector *active = rz_il_low_bits(VARG("vl"), analysis->bits, RVV_VLEN);
+	if (masked) {
+		active = LOGAND(active, VARG("v0"));
+	}
+	RzILOpEffect *write = SETG(dst,
+		rz_il_blend(VARG(dst), op(VARL(RVV_FIRST)), VARL(RVV_ACTIVE)));
+	return BRANCH(rvv_mask_scan_legal(analysis->bits),
+		SEQ4(SETL(RVV_ACTIVE, active),
+			SETL(RVV_FIRST, LOGAND(VARG(rvv_vreg_name(vs2)), VARL(RVV_ACTIVE))),
+			SETL(RVV_FIRST, rz_il_lowest_set_bit(VARL(RVV_FIRST))),
+			write),
+		NOP());
+}
+
+DEFINE_RVV_LIFTER(vmsbf_m, rvv_lift_mask_set_first(analysis, insn, rvv_elements_msbf))
+DEFINE_RVV_LIFTER(vmsif_m, rvv_lift_mask_set_first(analysis, insn, rvv_elements_msif))
+DEFINE_RVV_LIFTER(vmsof_m, rvv_lift_mask_set_first(analysis, insn, rvv_elements_msof))
