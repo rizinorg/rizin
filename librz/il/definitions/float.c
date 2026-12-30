@@ -17,27 +17,23 @@
  * \param bv bitvector representation of float
  * \return float instance
  */
-RZ_API RZ_OWN RzFloat *rz_il_float_new(RZ_NONNULL RzFloatFormat format, RZ_NONNULL RzBitVector *bv) {
+RZ_API RZ_OWN RzFloat *rz_il_float_new(RZ_NONNULL RzFloatFormat format, RZ_OWN RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail((format != RZ_FLOAT_UNK) && bv, NULL);
 
 	ut32 len = rz_float_get_format_info(format, RZ_FLOAT_INFO_TOTAL_LEN);
 	if (len != bv->len) {
 		RZ_LOG_ERROR("The size of the float :%d does not match the size of the bitvector :%d.\n", len, bv->len);
+		rz_bv_free(bv);
 		return NULL;
 	}
 
 	RzFloat *f = RZ_NEW0(RzFloat);
 	if (!f) {
+		rz_bv_free(bv);
 		return NULL;
 	}
 
-	RzBitVector *dup_bv = rz_bv_dup(bv);
-	if (!dup_bv) {
-		free(f);
-		return NULL;
-	}
-
-	f->s = dup_bv;
+	f->s = bv;
 	f->r = format;
 
 	return f;

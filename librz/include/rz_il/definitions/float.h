@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-RZ_API RZ_OWN RzFloat *rz_il_float_new(RZ_NONNULL RzFloatFormat format, RZ_NONNULL RzBitVector *bv);
+RZ_API RZ_OWN RzFloat *rz_il_float_new(RZ_NONNULL RzFloatFormat format, RZ_OWN RZ_NONNULL RzBitVector *bv);
 
 // return const string for il_export
 RZ_API const char *rz_il_float_stringify_rmode(RzFloatRMode mode);

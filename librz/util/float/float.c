@@ -1784,14 +1784,12 @@ RZ_API RZ_OWN RzFloat *rz_float_cast_float(RZ_NONNULL RzBitVector *bv, RzFloatFo
 RZ_API RZ_OWN RzFloat *rz_float_cast_sfloat(RZ_NONNULL RzBitVector *bv, RzFloatFormat format, RzFloatRMode mode) {
 	rz_return_val_if_fail(bv, NULL);
 
-	RzBitVector *bv_abs;
-
-	// make absolute value if neg
+	// only a negative value needs a new bitvector for its absolute value
 	bool sign = rz_bv_msb(bv);
-	bv_abs = sign ? rz_bv_complement_2(bv) : rz_bv_dup(bv);
+	RzBitVector *negated = sign ? rz_bv_complement_2(bv) : NULL;
 
-	RzFloat *cast_float = float_cast_from_abs(bv_abs, format, mode, sign);
-	rz_bv_free(bv_abs);
+	RzFloat *cast_float = float_cast_from_abs(sign ? negated : bv, format, mode, sign);
+	rz_bv_free(negated);
 	return cast_float;
 }
 

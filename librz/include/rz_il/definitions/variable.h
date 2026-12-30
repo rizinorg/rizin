@@ -28,6 +28,9 @@ RZ_API void rz_il_variable_free(RZ_NULLABLE RzILVar *var);
 /**
  * \brief Holds a set of variable definitions and their current contents
  * This is meant only as a low-level container to be used in RzILVM.
+ *
+ * The keys of both tables are borrowed from RzILVar.name of the variable in \p vars.
+ * So everything in \p contents must have its variable in \p vars, and must be removed before it.
  */
 typedef struct rz_il_var_set_t {
 	HtSP /*<char *, RzILVar *>*/ *vars;
