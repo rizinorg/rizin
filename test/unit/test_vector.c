@@ -2055,8 +2055,114 @@ static bool test_pvector_sort_patterns(void) {
 	mu_end;
 }
 
+/**
+ * \brief ut32 comparator which counts its calls in the size_t pointed by \p user.
+ */
+static int cmp_u32_counted(const void *a, const void *b, void *user) {
+	size_t *calls = user;
+	(*calls)++;
+	return cmp_u32(a, b, NULL);
+}
+
+#define TEST_SORT_EQUAL_LEN 100000
+
+/**
+ * \brief Sorting many equal elements must take linear time, not quadratic.
+ *
+ * With a two-way partition every element equal to the pivot falls on the same
+ * side, so n equal elements need about n^2 / 2 comparisons (5 * 10^9 here).
+ */
+static bool test_sort_many_equal(void) {
+	// a few distinct values among many equal ones
+	ut32 *data = RZ_NEWS(ut32, TEST_SORT_EQUAL_LEN);
+	mu_assert_notnull(data, "data alloc");
+	for (size_t i = 0; i < TEST_SORT_EQUAL_LEN; i++) {
+		data[i] = i % 1000 ? 0 : (ut32)(TEST_SORT_EQUAL_LEN - i);
+	}
+
+	RzVector v;
+	rz_vector_init(&v, sizeof(ut32), NULL, NULL);
+	RzPVector pv;
+	rz_pvector_init(&pv, NULL);
+	for (size_t i = 0; i < TEST_SORT_EQUAL_LEN; i++) {
+		mu_assert_notnull(rz_vector_push(&v, &data[i]), "push vector");
+		mu_assert_notnull(rz_pvector_push(&pv, &data[i]), "push pvector");
+	}
+
+	size_t calls = 0;
+	rz_vector_sort(&v, cmp_u32_counted, false, &calls);
+	mu_assert_true(calls < 10 * TEST_SORT_EQUAL_LEN, "vector: linear number of comparisons");
+	for (size_t i = 1; i < TEST_SORT_EQUAL_LEN; i++) {
+		mu_assert_true(*(ut32 *)rz_vector_index_ptr(&v, i - 1) <= *(ut32 *)rz_vector_index_ptr(&v, i), "vector: ascending order");
+	}
+
+	calls = 0;
+	rz_vector_sort(&v, cmp_u32_counted, true, &calls);
+	mu_assert_true(calls < 10 * TEST_SORT_EQUAL_LEN, "vector reverse: linear number of comparisons");
+	for (size_t i = 1; i < TEST_SORT_EQUAL_LEN; i++) {
+		mu_assert_true(*(ut32 *)rz_vector_index_ptr(&v, i - 1) >= *(ut32 *)rz_vector_index_ptr(&v, i), "vector: descending order");
+	}
+
+	calls = 0;
+	rz_pvector_sort(&pv, cmp_u32_counted, &calls);
+	mu_assert_true(calls < 10 * TEST_SORT_EQUAL_LEN, "pvector: linear number of comparisons");
+	for (size_t i = 1; i < TEST_SORT_EQUAL_LEN; i++) {
+		mu_assert_true(*(ut32 *)rz_pvector_at(&pv, i - 1) <= *(ut32 *)rz_pvector_at(&pv, i), "pvector: ascending order");
+	}
+
+	rz_vector_fini(&v);
+	rz_pvector_fini(&pv);
+	free(data);
+	mu_end;
+}
+
+/**
+ * \brief ut32 comparator which sets the bool pointed by \p user when it compares an element with itself.
+ */
+static int cmp_u32_self(const void *a, const void *b, void *user) {
+	bool *self_compared = user;
+	if (a == b) {
+		*self_compared = true;
+	}
+	return cmp_u32(a, b, NULL);
+}
+
+/**
+ * \brief The sort never compares an element with itself.
+ *
+ * Some comparators handle only distinct elements (i.e. they dereference a field
+ * that is set only when the keys differ), so the sort must not compare the
+ * pivot with itself.
+ */
+static bool test_sort_no_self_compare(void) {
+	ut32 data[1000];
+	RzVector v;
+	rz_vector_init(&v, sizeof(ut32), NULL, NULL);
+	RzPVector pv;
+	rz_pvector_init(&pv, NULL);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(data); i++) {
+		data[i] = (ut32)((i * 37) % 7);
+		mu_assert_notnull(rz_vector_push(&v, &data[i]), "push vector");
+		mu_assert_notnull(rz_pvector_push(&pv, &data[i]), "push pvector");
+	}
+
+	bool self_compared = false;
+	rz_vector_sort(&v, cmp_u32_self, false, &self_compared);
+	mu_assert_false(self_compared, "vector: no element compared with itself");
+	rz_vector_sort(&v, cmp_u32_self, true, &self_compared);
+	mu_assert_false(self_compared, "vector reverse: no element compared with itself");
+	rz_pvector_sort(&pv, cmp_u32_self, &self_compared);
+	mu_assert_false(self_compared, "pvector: no element compared with itself");
+
+	rz_vector_fini(&v);
+	rz_pvector_fini(&pv);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_pvector_sort_patterns);
+	mu_run_test(test_sort_many_equal);
+	mu_run_test(test_sort_no_self_compare);
 	time_t seed = time(0);
 	printf("Gillian Seed: %" PFMT64u "\n", (ut64)seed);
 	srand(seed);

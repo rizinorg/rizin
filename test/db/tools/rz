@@ -275,7 +275,7 @@ EXPECT=<<EOF
  [32m-L[0m                   [0mList supported IO plugins
  [32m-m[0m[33m addr [0m             [0mMap file at given address (loadaddr)
  [32m-M[0m                   [0mDo not demangle symbol names
- [32m-n, -nn[0m              [0mDo not load RzBin info (-nn only load bin structures)
+ [32m-n, -nn[0m              [0mLoad as raw, no RzBin info (-nn only load bin structures)
  [32m-N[0m                   [0mDo not load user settings and scripts
  [32m-NN[0m                  [0mDo not load any script or plugin
  [32m-q[0m                   [0mQuiet mode (no prompt) and quit after -i and -c

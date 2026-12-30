@@ -1,6 +1,7 @@
 
 NAME=basefind via rizin
 FILE=bins/firmware/stm32f103-dapboot-v1.20-bluepill.bin
+ARGS=-n
 CMDS=<<EOF
 e asm.arch=x86
 e basefind.max.threads=1

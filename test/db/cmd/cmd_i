@@ -3863,8 +3863,10 @@ fd      3
 size    0x1a36
 humansz 6.6K
 mode    r-x
+format  any
 iorw    false
 block   0x100
+type    ELF 64-bit LSB executable, x86-64, version 1
 EOF
 RUN
 
