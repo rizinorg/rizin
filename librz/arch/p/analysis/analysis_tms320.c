@@ -939,6 +939,8 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			"=PC	pce1\n"
 			"=SP	b15\n"
 			"=BP	a15\n"
+			// the return address of the calls (SPRU187, B3)
+			"=LR	b3\n"
 			"=SR	csr\n"
 			"=A0	a4\n"
 			"=A1	b4\n"
