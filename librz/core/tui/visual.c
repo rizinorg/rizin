@@ -91,20 +91,19 @@ RZ_IPI void rz_core_visual_toggle_hints(RzCore *core) {
 	}
 }
 
-RZ_IPI void rz_core_visual_toggle_decompiler_disasm(RzCore *core, bool for_graph, bool reset) {
-	RzCoreVisual *visual = core->visual;
-	RzConfigHold *hold = visual->util.hold;
-
-	if (hold) {
-		rz_config_hold_restore(hold);
-		rz_config_hold_free(hold);
-		hold = NULL;
-		return;
+/**
+ * \brief Configures the disassembly to show only the comments, without the instructions
+ *
+ * \param for_graph Leave out the lines and the indentation too
+ * \return The previous settings, for rz_config_hold_restore_and_free(). NULL on failure,
+ *         with the settings unchanged
+ */
+RZ_IPI RZ_OWN RzConfigHold *rz_core_visual_hold_comments_disasm(RZ_NONNULL RzCore *core, bool for_graph) {
+	rz_return_val_if_fail(core, NULL);
+	RzConfigHold *hold = rz_config_hold_new(core->config);
+	if (!hold) {
+		return NULL;
 	}
-	if (reset) {
-		return;
-	}
-	hold = rz_config_hold_new(core->config);
 	rz_config_hold_var(hold, "asm.hint.pos", "asm.cmt.col", "asm.offset", "asm.lines",
 		"asm.indent", "asm.bytes", "asm.comments", "asm.debuginfo", "asm.usercomments", "asm.instr", NULL);
 	if (for_graph) {
@@ -123,6 +122,21 @@ RZ_IPI void rz_core_visual_toggle_decompiler_disasm(RzCore *core, bool for_graph
 	rz_config_set(core->config, "asm.comments", "false");
 	rz_config_set(core->config, "asm.usercomments", "true");
 	rz_config_set(core->config, "asm.instr", "false");
+	return hold;
+}
+
+/**
+ * \brief Toggles between the disassembly and only its comments
+ * \param reset Only go back to the disassembly, if the comments are shown
+ */
+static void toggle_comments_disasm(RzCore *core, bool reset) {
+	RzCoreVisual *visual = core->visual;
+	if (visual->util.hold) {
+		rz_config_hold_restore_and_free(visual->util.hold);
+		visual->util.hold = NULL;
+	} else if (!reset) {
+		visual->util.hold = rz_core_visual_hold_comments_disasm(core, false);
+	}
 }
 
 static void setcursor(RzCore *core, bool cur) {
@@ -1366,17 +1380,17 @@ repeat:
 		goto repeat;
 	} else if (ch == 9) { // TAB
 		xrefsMode = !xrefsMode;
-		rz_core_visual_toggle_decompiler_disasm(core, false, true);
+		toggle_comments_disasm(core, true);
 		goto repeat;
 	} else if (ch == 'p') {
-		rz_core_visual_toggle_decompiler_disasm(core, false, true);
+		toggle_comments_disasm(core, true);
 		visual->printMode++;
 		if (visual->printMode > lastPrintMode) {
 			visual->printMode = 0;
 		}
 		goto repeat;
 	} else if (ch == 'P') {
-		rz_core_visual_toggle_decompiler_disasm(core, false, true);
+		toggle_comments_disasm(core, true);
 		visual->printMode--;
 		if (visual->printMode < 0) {
 			visual->printMode = lastPrintMode;
@@ -2184,7 +2198,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			break;
 		case 'O': // tab TAB
 		case 9: // tab TAB
-			rz_core_visual_toggle_decompiler_disasm(core, false, true);
+			toggle_comments_disasm(core, true);
 			if (visual->splitView) {
 				// this split view is kind of useless imho, we should kill it or merge it into tabs
 				core->print->cur = 0;
@@ -2823,7 +2837,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			rz_config_toggle(core->config, "scr.dumpcols");
 			break;
 		case 'p':
-			rz_core_visual_toggle_decompiler_disasm(core, false, true);
+			toggle_comments_disasm(core, true);
 			if (visual->printidx == RZ_CORE_VISUAL_MODE_DB && core->print->cur_enabled) {
 				nextPrintCommand(core);
 			} else {
@@ -2970,7 +2984,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			break;
 		case '#':
 			if (visual->printidx == 1) {
-				rz_core_visual_toggle_decompiler_disasm(core, false, false);
+				toggle_comments_disasm(core, false);
 			} else {
 				// do nothing for now :?, px vs pxa?
 			}
@@ -3803,11 +3817,16 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 		return 0;
 	}
 	visual->obs = core->blocksize;
+	// already set only when this runs inside another visual mode, which keeps its view
+	const bool keep_comments_disasm = visual->util.hold;
 
 	core->vmode = false;
 	while (*input) {
 		int len = *input == 'd' ? 2 : 1;
 		if (!rz_core_visual_cmd(core, input)) {
+			if (!keep_comments_disasm) {
+				toggle_comments_disasm(core, true);
+			}
 			return 0;
 		}
 		input += len;
@@ -3921,6 +3940,9 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 		}
 	} while (skip || (*arg && rz_core_visual_cmd(core, arg)));
 
+	if (!keep_comments_disasm) {
+		toggle_comments_disasm(core, true);
+	}
 	rz_cons_enable_mouse(core->cons, false);
 	if (visual->color) {
 

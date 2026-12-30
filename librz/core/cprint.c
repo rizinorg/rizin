@@ -565,7 +565,8 @@ static void core_handle_call(RzCore *core, char *line, char **str) {
  *  \brief Get the console output of disassembling \p byte_len bytes
  *      or \p inst_len opcodes at \p addr. Restricted by \p byte_len
  *      and \p inst_len at the same time. Set one of them to zero to
- *      ignore its restriction.
+ *      ignore its restriction. Unmapped gaps do not hide the mapped
+ *      bytes after them.
  */
 RZ_IPI RZ_OWN char *rz_core_print_cons_disassembly(RzCore *core, ut64 addr, ut32 byte_len, ut32 inst_len) {
 	rz_return_val_if_fail(core && (byte_len || inst_len), NULL);
@@ -582,16 +583,16 @@ RZ_IPI RZ_OWN char *rz_core_print_cons_disassembly(RzCore *core, ut64 addr, ut32
 		inst_len = byte_len;
 	}
 
-	ut8 *block = malloc(byte_len + 1);
+	size_t size = (size_t)byte_len + 1;
+	ut8 *block = malloc(size);
 	if (!block) {
 		RZ_LOG_ERROR("Cannot allocate buffer\n");
 		return NULL;
 	}
-
-	if (rz_io_nread_at(core->io, addr, block, byte_len) == -1) {
-		RZ_LOG_ERROR("Fail to read from 0x%" PFMT64x ".\n", addr);
-		free(block);
-		return NULL;
+	memset(block, cbytes ? 0 : core->io->Oxff, size);
+	if (!rz_io_read_at_mapped(core->io, addr, block, size)) {
+		// Even with an error, keep on disassembling as at least some data may be read successfully
+		RZ_LOG_WARN("Failed to read chunk of size 0x%" PFMT64x " at 0x%" PFMT64x " from io.\n", (ut64)size, addr);
 	}
 
 	RzCoreDisasmOptions disasm_options = {

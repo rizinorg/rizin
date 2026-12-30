@@ -2874,6 +2874,30 @@ static void set_layout(RzAGraph *g) {
 	rz_interrupt_break_pop(g->intr);
 }
 
+/**
+ * \brief Disassembles the \p size bytes at \p addr
+ * \param summary Keep only the strings, calls, jumps and references
+ * \return The text, or NULL when there is nothing to disassemble
+ */
+static RZ_OWN char *get_disasm(RzCore *core, ut64 addr, int size, bool summary) {
+	if (size < 1) {
+		// the callgraph has nodes without any known block
+		return NULL;
+	}
+	const ut64 orig_offset = core->offset;
+	const bool orig_is_pipe = core->is_pipe;
+	// the disassembler also looks at the current offset
+	rz_core_seek(core, addr, true);
+	// the graph draws its own edges, so leave out the reference lines
+	core->is_pipe = true;
+	char *text = summary
+		? rz_core_print_disasm_strings(core, RZ_CORE_DISASM_STRINGS_MODE_BYTES, size, NULL)
+		: rz_core_print_cons_disassembly(core, addr, size, 0);
+	core->is_pipe = orig_is_pipe;
+	rz_core_seek(core, orig_offset, true);
+	return text;
+}
+
 static char *get_body(RzCore *core, ut64 addr, int size, int opts) {
 	char *body;
 	RzConfigHold *hc = rz_config_hold_new(core->config);
@@ -2890,18 +2914,19 @@ static char *get_body(RzCore *core, ut64 addr, int size, int opts) {
 	const bool o_asm_offset = rz_config_get_i(core->config, "asm.offset");
 	int o_cursor = core->print->cur_enabled;
 	if (opts & BODY_COMMENTS) {
-		rz_core_visual_toggle_decompiler_disasm(core, true, false);
-		char *res = rz_core_cmd_strf(core, "pD %d @ 0x%08" PFMT64x, size, addr);
-		res = rz_str_replace(res, "; ", "", true);
-		// res = rz_str_replace (res, "\n", "(\n)", true);
-		rz_str_trim(res);
-		res = rz_str_trim_lines(res);
-		rz_core_visual_toggle_decompiler_disasm(core, true, false);
+		RzConfigHold *comments_hc = rz_core_visual_hold_comments_disasm(core, true);
+		char *res = get_disasm(core, addr, size, false);
+		if (res) {
+			res = rz_str_replace(res, "; ", "", true);
+			// res = rz_str_replace (res, "\n", "(\n)", true);
+			rz_str_trim(res);
+			res = rz_str_trim_lines(res);
+		}
+		rz_config_hold_restore_and_free(comments_hc);
 		rz_config_hold_restore(hc);
 		rz_config_hold_free(hc);
 		return res;
 	}
-	const char *cmd = (opts & BODY_SUMMARY) ? "pds" : "pD";
 
 	// configure options
 	rz_config_set_i(core->config, "asm.bb.line", false);
@@ -2921,9 +2946,9 @@ static char *get_body(RzCore *core, ut64 addr, int size, int opts) {
 	bool html = rz_config_get_i(core->config, "scr.html");
 	rz_config_set_i(core->config, "scr.html", 0);
 	if (rz_config_get_i(core->config, "graph.aeab")) {
-		body = rz_core_cmd_strf(core, "%s 0x%08" PFMT64x, "aeab", addr);
+		body = rz_core_analysis_esil_access_str(core, addr, size);
 	} else {
-		body = rz_core_cmd_strf(core, "%s %d @ 0x%08" PFMT64x, cmd, size, addr);
+		body = get_disasm(core, addr, size, opts & BODY_SUMMARY);
 	}
 	rz_config_set_i(core->config, "scr.html", html);
 
