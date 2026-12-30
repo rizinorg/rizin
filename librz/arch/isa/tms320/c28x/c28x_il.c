@@ -42,10 +42,10 @@
  */
 #define C28X_VAL_LOCAL "_val"
 /**
- * \brief Width of RPTC in the register profile. SPRU430F does not give it: RPT #8bit
- * counts up to 255, and RPT loc16 keeps the low bits of its value.
+ * \brief Width of RPTC in the register profile: the widest count of RPT (see
+ * \ref C28xConfig.rptc_bits).
  */
-#define C28X_RPTC_BITS 8
+#define C28X_RPTC_BITS 16
 
 /* helpers */
 
@@ -3324,24 +3324,28 @@ RZ_IPI RZ_OWN RzILOpEffect *c28x_lift(RZ_NONNULL const C28xInsn *insn, ut64 pc) 
  * RPTC takes the count N, then \p next runs once and N times more, RPTC
  * counting down to 0. A \p next which is not repeatable runs once and RPTC is
  * reset to 0. The repeat is not interruptible, so the IL holds the whole loop.
+ * SPRU430F does not give the width of RPTC: the count keeps the low
+ * \p rptc_bits of #8bit or of the value of loc16.
  *
  * \param insn The RPT
  * \param next The instruction after it, at \p pc plus the size of \p insn
  * \param pc The address of \p insn
  * \param sized Whether the op covers \p next too (RZ_ANALYSIS_OP_MASK_INSN_PKT);
  * otherwise the IL ends with a jump past \p next, which it has run
+ * \param rptc_bits The bits of the count kept by RPTC, 8 or 16 (see \ref C28xConfig)
  * \return The effect, or NULL when \p insn is not a RPT or \p next has no IL
  */
-RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ_NONNULL const C28xInsn *next, ut64 pc, bool sized) {
+RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ_NONNULL const C28xInsn *next, ut64 pc, bool sized, ut32 rptc_bits) {
 	rz_return_val_if_fail(insn && next, NULL);
-	if (insn->id != C28X_INS_RPT || insn->nops != 1) {
+	if (insn->id != C28X_INS_RPT || insn->nops != 1 || !rptc_bits || rptc_bits > C28X_RPTC_BITS) {
 		return NULL;
 	}
 	const C28xOperand *count = &insn->ops[0];
 	const ut64 at = pc + insn->size;
+	const ut64 mask = rz_num_bitmask((ut8)rptc_bits);
 	RzILOpEffect *load = count->kind == C28X_OP_IMM
-		? SETG("rptc", UN(C28X_RPTC_BITS, (ut64)count->imm))
-		: c28x_with_src(count, 16, SETG("rptc", UNSIGNED(C28X_RPTC_BITS, VARL(C28X_VAL_LOCAL))));
+		? SETG("rptc", UN(C28X_RPTC_BITS, (ut64)count->imm & mask))
+		: c28x_with_src(count, 16, SETG("rptc", rptc_bits < C28X_RPTC_BITS ? LOGAND(VARL(C28X_VAL_LOCAL), UN(C28X_RPTC_BITS, mask)) : VARL(C28X_VAL_LOCAL)));
 	RzILOpEffect *once = c28x_lift(next, at);
 	RzILOpEffect *again = next->repeatable ? c28x_lift(next, at) : NULL;
 	if (!load || !once || (next->repeatable && !again)) {

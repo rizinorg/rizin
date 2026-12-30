@@ -638,8 +638,23 @@ RZ_IPI RZ_OWN char *c28x_format(RZ_NONNULL const C28xInsn *insn, ut64 pc);
 
 RZ_IPI void c28x_fill_analysis(RZ_NONNULL const C28xInsn *insn, ut64 addr, RZ_OUT RzAnalysisOp *op);
 
+/**
+ * \brief Bits of the count which RPT loads in RPTC by default (plugins.tms320.c28x.rptc.bits).
+ */
+#define C28X_RPTC_BITS_DEFAULT 8
+
+/**
+ * \brief Settings of the C28x, which the tms320 asm plugin binds to its
+ * plugins.tms320.c28x variables.
+ */
+typedef struct {
+	ut32 rptc_bits; ///< bits of the count which RPT loads in RPTC, 8 or 16: SPRU430F does not give its width
+} C28xConfig;
+
+RZ_IPI RZ_BORROW const C28xConfig *c28x_asm_config(RZ_NULLABLE const void *plugin_data);
+
 RZ_IPI RZ_OWN RzILOpEffect *c28x_lift(RZ_NONNULL const C28xInsn *insn, ut64 pc);
-RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ_NONNULL const C28xInsn *next, ut64 pc, bool sized);
+RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ_NONNULL const C28xInsn *next, ut64 pc, bool sized, ut32 rptc_bits);
 
 RZ_IPI RZ_OWN RzAnalysisILConfig *c28x_il_config(void);
 

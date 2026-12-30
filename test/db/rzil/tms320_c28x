@@ -5525,7 +5525,7 @@ z = 0x1
 EOF
 RUN
 
-NAME=C28x RzIL VM: RPT repeats the next instruction N + 1 times
+NAME=C28x RzIL VM: RPT repeats the next instruction N + 1 times, plugins.tms320.c28x.rptc.bits
 FILE=malloc://8192
 CMDS=<<EOF
 e asm.arch=tms320
@@ -5573,30 +5573,55 @@ ar pc
 ar n
 ar z
 ar c
+wx a9f7a80a0077 @ 0
+ar pc=0
+ar acc=0x103
+aezi
+pi 1
+aezs 1
+echo -- RPT AL then INC AH, AL is 0x103 and RPTC keeps 8 bits
+ar acc
+e plugins.tms320.c28x.rptc.bits=16
+ar pc=0
+ar acc=0x103
+aezi
+aezs 1
+echo -- the same with 16 bits
+ar acc
+ar rptc
+e plugins.tms320.c28x.rptc.bits=12
+e plugins.tms320.c28x.rptc.bits
 EOF
 EXPECT=<<EOF
 rpt #0x4
 inc @al
 -- RPT 4 then INC AL
 acc = 0x00000005
-rptc = 0x00
+rptc = 0x0000
 pc = 0x00000004
 rpt @al
 -- RPT AL then INC AH, AL is 3
 acc = 0x00040003
-rptc = 0x00
+rptc = 0x0000
 pc = 0x00000004
 rpt #0x2
 -- RPT 2 then NOP
-rptc = 0x00
+rptc = 0x0000
 pc = 0x00000004
 rpt #0x3
 -- RPT 3 then CMP AL with 1, not repeatable: it runs once
-rptc = 0x00
+rptc = 0x0000
 pc = 0x00000006
 n = 0x1
 z = 0x0
 c = 0x1
+rpt @al
+-- RPT AL then INC AH, AL is 0x103 and RPTC keeps 8 bits
+acc = 0x00040103
+-- the same with 16 bits
+acc = 0x01040103
+rptc = 0x0000
+16
 EOF
 RUN
 

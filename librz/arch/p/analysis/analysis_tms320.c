@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_analysis.h>
+#include <rz_asm.h>
 #include <rz_search.h>
 
 #include <tms320/c55x/c55x_analysis.h>
@@ -115,9 +116,27 @@ static RzILOpEffect *c6x_lift_il(RzAnalysis *analysis, const C6xArchDesc *c6x,
 }
 
 /**
+ * \brief The bits of the count which the C28x RPT keeps: the variable
+ * plugins.tms320.c28x.rptc.bits of the tms320 asm plugin, else
+ * \ref C28X_RPTC_BITS_DEFAULT (i.e. without a RzCore).
+ *
+ * \param analysis The analysis
+ * \return 8 or 16
+ */
+static ut32 c28x_rptc_bits(RZ_NONNULL RzAnalysis *analysis) {
+	const RzAsm *rasm = rz_analysis_to_rz_asm(analysis);
+	if (!rasm || !rasm->cur || !RZ_STR_EQ(rasm->cur->name, "tms320")) {
+		return C28X_RPTC_BITS_DEFAULT;
+	}
+	const C28xConfig *config = c28x_asm_config(rasm->plugin_data);
+	return config ? config->rptc_bits : C28X_RPTC_BITS_DEFAULT;
+}
+
+/**
  * \brief Lift the IL of a C28x instruction at \p addr: a RPT with the instruction
  * it repeats, decoded from \p buf after it (see c28x_lift_repeat()).
  *
+ * \param analysis The analysis, whose RzAsm has the settings of the C28x (see c28x_rptc_bits())
  * \param index The decode table
  * \param insn The instruction decoded at \p addr from \p buf
  * \param addr The address of \p insn
@@ -130,7 +149,7 @@ static RzILOpEffect *c6x_lift_il(RzAnalysis *analysis, const C6xArchDesc *c6x,
  * \return The effect, or NULL when there is no IL (as for a RPT whose next
  * instruction is not in \p buf)
  */
-static RZ_OWN RzILOpEffect *c28x_lift_il(RZ_NONNULL const C28xIndex *index, RZ_NONNULL const C28xInsn *insn,
+static RZ_OWN RzILOpEffect *c28x_lift_il(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const C28xIndex *index, RZ_NONNULL const C28xInsn *insn,
 	ut64 addr, RZ_NONNULL const ut8 *buf, int len, bool sized, RZ_NONNULL RZ_OUT ut32 *size) {
 	*size = 0;
 	if (insn->id != C28X_INS_RPT) {
@@ -140,7 +159,7 @@ static RZ_OWN RzILOpEffect *c28x_lift_il(RZ_NONNULL const C28xIndex *index, RZ_N
 	if (len <= (int)insn->size || !c28x_decode(index, buf + insn->size, len - (int)insn->size, addr + insn->size, &next)) {
 		return NULL;
 	}
-	RzILOpEffect *eff = c28x_lift_repeat(insn, &next, addr, sized);
+	RzILOpEffect *eff = c28x_lift_repeat(insn, &next, addr, sized, c28x_rptc_bits(analysis));
 	if (eff) {
 		*size = insn->size + next.size;
 	}
@@ -443,7 +462,7 @@ int tms320_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 		if (mask & (RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_INSN_PKT)) {
 			bool sized = mask & RZ_ANALYSIS_OP_MASK_INSN_PKT;
 			ut32 size = 0;
-			RzILOpEffect *il = c28x_lift_il(context->c28x_index, &insn, addr, buf, len, sized, &size);
+			RzILOpEffect *il = c28x_lift_il(analysis, context->c28x_index, &insn, addr, buf, len, sized, &size);
 			if (sized && size) {
 				// the op is the RPT and the instruction it repeats
 				op->size = (int)size;
@@ -772,7 +791,7 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			"gpr vsm62  .16 420 0\n"
 			"gpr vsm63  .16 422 0\n"
 			"gpr arp    .3 84.0 0\n" // Auxiliary register pointer
-			"gpr rptc   .8 85.0 0\n" // Repeat counter
+			"gpr rptc   .16 202 0\n" // Repeat counter, as wide as the widest count (see C28xConfig)
 			"gpr eallow .1 86.0 0\n" // Protected-register write enable
 			"gpr loop   .1 87.0 0\n" // LOOPZ/LOOPNZ in progress
 			"ctr dbgstat .16 132 0\n" // Debug status, saved with IER on interrupts
