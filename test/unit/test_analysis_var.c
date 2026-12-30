@@ -94,6 +94,12 @@ bool test_rz_analysis_var() {
 	succ = rz_analysis_var_rename(b, "var_a", false);
 	mu_assert("rename failed", !succ);
 	mu_assert_streq(b->name, "random_name", "var name after failed rename");
+	succ = rz_analysis_var_rename(b, "\xce\xb5", false);
+	mu_assert("rename to a non-ASCII name", succ);
+	mu_assert_streq(b->name, "\xce\xb5", "var name after rename");
+	succ = rz_analysis_var_rename(b, "4var", false);
+	mu_assert("rename to a name starting with a digit", !succ);
+	mu_assert_streq(b->name, "\xce\xb5", "var name after failed rename");
 	succ = rz_analysis_var_rename(b, "var_b", false);
 	mu_assert("rename success", succ);
 	mu_assert_streq(b->name, "var_b", "var name after rename");
