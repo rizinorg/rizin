@@ -913,8 +913,37 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static bool test_rz_analysis_op_access_mask(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis new");
+	SWITCH_TO_ARCH_BITS("x86", 64);
+	const ut8 insn[] = { 0x48, 0x8b, 0x44, 0x0b, 0x04 }; // mov rax, [rbx+rcx+4]
+	RzAnalysisOp op = { 0 };
+
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, insn, sizeof(insn), RZ_ANALYSIS_OP_MASK_VAL), 5, "val op size");
+	mu_assert_null(op.access, "RZ_ANALYSIS_OP_MASK_VAL alone skips x86 access vector");
+	rz_analysis_op_fini(&op);
+
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, insn, sizeof(insn), RZ_ANALYSIS_OP_MASK_ACCESS), 5, "access op size");
+	mu_assert_notnull(op.access, "RZ_ANALYSIS_OP_MASK_ACCESS populates x86 access vector");
+	mu_assert_true(rz_list_length(op.access) > 0, "x86 access list non-empty");
+	rz_analysis_op_fini(&op);
+
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, insn, sizeof(insn), RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ACCESS), 5, "val+access op size");
+	mu_assert_notnull(op.dst, "val+access populates dst");
+	mu_assert_notnull(op.access, "val+access populates access vector");
+	rz_analysis_op_fini(&op);
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_optype_names);
+	mu_run_test(test_rz_analysis_op_access_mask);
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);
 	mu_run_test(test_dalvik_switch_payload_bounds);
