@@ -5,6 +5,7 @@
 #define RZ_VB6_H
 
 #include <rz_analysis.h>
+#include <rz_asm.h>
 
 /// Lead bytes 0xfb to 0xff select the dispatch tables after the primary one.
 #define VB6_LEAD_FIRST  0xfb
@@ -40,5 +41,6 @@ typedef struct {
 RZ_IPI int vb6_decode(RZ_NONNULL RZ_OUT Vb6Instruction *insn, RZ_NULLABLE RzBin *bin, ut64 addr, RZ_NONNULL const ut8 *buf, int len);
 RZ_IPI ut64 vb6_branch_target(RZ_NONNULL const Vb6Instruction *insn, char kind, ut16 offset);
 RZ_IPI void vb6_format(RZ_NONNULL const Vb6Instruction *insn, RZ_NONNULL RZ_OUT RzStrBuf *out);
+RZ_IPI RzAsmAssembleStatus vb6_assemble(RZ_NULLABLE RzBin *bin, ut64 addr, RZ_NONNULL const char *text, RZ_NONNULL RZ_OUT RzStrBuf *out, RZ_NULLABLE RZ_OUT char **error);
 
 #endif
