@@ -67,7 +67,7 @@ static bool resize_large_a(RzBitVector *bv, size_t n_bytes) {
 static void bv_clear_unused_bits(RzBitVector *bv) {
 	if (bv->len <= 64) {
 		bv->bits.small_u &= UT64_MAX >> (64 - bv->len);
-	} else if (bv->len % BV_ELEM_SIZE) {
+	} else if (bv->len % BV_ELEM_SIZE != 0) {
 		bv->bits.large_a[bv->len / BV_ELEM_SIZE] &= rz_num_bitmask(bv->len % BV_ELEM_SIZE);
 	}
 }
@@ -1261,7 +1261,7 @@ RZ_API bool rz_bv_sub_inplace(RZ_INOUT RZ_NONNULL RzBitVector *x, RZ_NONNULL con
 	}
 	bv_clear_unused_bits(x);
 	if (borrow) {
-		*borrow = borrow_over;
+		*borrow = borrow_over != 0;
 	}
 	return true;
 }
@@ -1311,24 +1311,26 @@ RZ_API bool rz_bv_mul_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNU
 		return true;
 	}
 
+	const ut32 n_bytes = NELEM(x->len, BV_ELEM_SIZE);
+	const ut32 n_limbs = NELEM(x->len, LIMB_BITS);
+	ut8 *a = x->bits.large_a;
+	const ut8 *b = y->bits.large_a;
+	ut8 *b_copy = NULL;
 	if (x == y) {
 		// The product overwrites x while y is still being read
-		RzBitVector *y_copy = rz_bv_dup(y);
-		const bool ok = y_copy && rz_bv_mul_inplace(x, y_copy);
-		rz_bv_free(y_copy);
-		return ok;
+		b_copy = rz_mem_dup(b, n_bytes);
+		if (!b_copy) {
+			return false;
+		}
+		b = b_copy;
 	}
 
 	// Schoolbook multiplication. The product up to limb i only depends on the limbs of x up to i,
 	// so going from the highest limb to the lowest allows to replace x limb by limb.
-	ut8 *a = x->bits.large_a;
-	const ut8 *b = y->bits.large_a;
-	const ut32 n_bytes = NELEM(x->len, BV_ELEM_SIZE);
-	const ut32 n_limbs = NELEM(x->len, LIMB_BITS);
 	for (ut32 i = n_limbs; i-- > 0;) {
 		const ut64 factor = limb_read(a, n_bytes, i);
 		limb_write(a, n_bytes, i, 0);
-		if (!factor) {
+		if (factor == 0) {
 			continue;
 		}
 		ut64 carry = 0;
@@ -1339,6 +1341,7 @@ RZ_API bool rz_bv_mul_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNU
 			carry >>= LIMB_BITS;
 		}
 	}
+	free(b_copy);
 	bv_clear_unused_bits(x);
 	return true;
 }
@@ -1425,7 +1428,7 @@ static bool bv_divmod_large(RzBitVector *x, const RzBitVector *y, bool want_rem)
 
 	// Number of limbs of the divisor without leading zeroes
 	ut32 n = n_limbs;
-	while (!limb_read(y->bits.large_a, n_bytes, n - 1)) {
+	while (limb_read(y->bits.large_a, n_bytes, n - 1) == 0) {
 		n--;
 	}
 
@@ -1817,7 +1820,7 @@ RZ_API ut32 rz_bv_clz(RZ_NONNULL RzBitVector *bv) {
 	const ut32 n_bytes = NELEM(bv->len, BV_ELEM_SIZE);
 	for (ut32 i = NELEM(bv->len, LIMB_BITS); i-- > 0;) {
 		const ut32 limb = limb_read(bv->bits.large_a, n_bytes, i);
-		if (limb) {
+		if (limb != 0) {
 			return bv->len - (i * LIMB_BITS + rz_bits_ut64_width(limb));
 		}
 	}
@@ -1837,7 +1840,7 @@ RZ_API ut32 rz_bv_ctz(RZ_NONNULL RzBitVector *bv) {
 	const ut32 n_limbs = NELEM(bv->len, LIMB_BITS);
 	for (ut32 i = 0; i < n_limbs; i++) {
 		const ut32 limb = limb_read(bv->bits.large_a, n_bytes, i);
-		if (limb) {
+		if (limb != 0) {
 			return i * LIMB_BITS + (ut32)rz_bits_trailing_zeros(limb);
 		}
 	}
