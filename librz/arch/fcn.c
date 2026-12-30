@@ -2510,17 +2510,24 @@ RZ_API int rz_analysis_function_get_arg_count(RzAnalysis *analysis, RzAnalysisFu
 static char *function_json(RzAnalysisFunction *function, bool location) {
 	char *tmp = NULL;
 	RzAnalysis *a = function->analysis;
-	PJ *pj = pj_new();
-	char *ret_type_str = NULL;
-	RzType *ret_type = rz_type_func_ret(a->typedb, function->name);
-	if (ret_type) {
-		ret_type_str = rz_type_as_string(a->typedb, ret_type);
+	// The type `afs` prints: an import has it under its short name (`exit` for `sym.imp.exit`).
+	// It is not saved, as a saved type would hide later changes to the arguments.
+	RzCallable *callable = rz_analysis_function_derive_type(a, function);
+	if (!callable) {
+		return NULL;
 	}
-	int argc = rz_analysis_function_get_arg_count(a, function);
+	PJ *pj = pj_new();
+	if (!pj) {
+		rz_type_callable_free(callable);
+		return NULL;
+	}
+	char *ret_type_str = callable->ret ? rz_type_as_string(a->typedb, callable->ret) : NULL;
+	int argc = rz_pvector_len(callable->args);
 
 	pj_o(pj);
 	pj_ks(pj, "name", function->name);
-	const bool no_return = rz_analysis_noreturn_at_addr(a, function->addr);
+	// Known functions, like `exit`, are noreturn by their type, the analysis marks the address
+	const bool no_return = callable->noret || rz_analysis_noreturn_at_addr(a, function->addr);
 	pj_kb(pj, "noreturn", no_return);
 	pj_ks(pj, "ret", ret_type_str ? ret_type_str : "void");
 	if (function->cc) {
@@ -2529,11 +2536,13 @@ static char *function_json(RzAnalysisFunction *function, bool location) {
 	pj_k(pj, "args");
 	pj_a(pj);
 	for (int i = 0; i < argc; i++) {
+		RzCallableArg *arg = rz_pvector_at(callable->args, i);
+		if (!arg) {
+			continue;
+		}
 		pj_o(pj);
-		const char *arg_name = rz_type_func_args_name(a->typedb, function->name, i);
-		RzType *arg_type = rz_type_func_args_type(a->typedb, function->name, i);
-		tmp = rz_type_as_string(a->typedb, arg_type);
-		pj_ks(pj, "name", arg_name);
+		tmp = rz_type_as_string(a->typedb, arg->type);
+		pj_ks(pj, "name", arg->name);
 		pj_ks(pj, "type", tmp);
 		free(tmp);
 		tmp = rz_str_newf("A%d", i);
@@ -2542,7 +2551,7 @@ static char *function_json(RzAnalysisFunction *function, bool location) {
 		if (cc_arg) {
 			pj_ks(pj, "cc", cc_arg);
 		}
-		RzAnalysisVar *var = location ? rz_analysis_fcn_sig_arg_var(function, arg_name, arg_type) : NULL;
+		RzAnalysisVar *var = location ? rz_analysis_fcn_sig_arg_var(function, arg->name, arg->type) : NULL;
 		if (var) {
 			rz_analysis_var_storage_dump_pj(pj, var, &var->storage);
 		}
@@ -2551,13 +2560,16 @@ static char *function_json(RzAnalysisFunction *function, bool location) {
 	pj_end(pj);
 	pj_end(pj);
 	free(ret_type_str);
+	rz_type_callable_free(callable);
 	return pj_drain(pj);
 }
 
 /**
  * \brief Returns the type of the function as JSON
  *
- * Used by `tfj` and `afTj`.
+ * The type is the one rz_analysis_function_get_signature() prints. Used by `afTj`.
+ *
+ * \return The JSON, or NULL if no type can be derived
  */
 RZ_API RZ_OWN char *rz_analysis_function_get_json(RzAnalysisFunction *function) {
 	return function_json(function, false);
@@ -2569,6 +2581,8 @@ RZ_API RZ_OWN char *rz_analysis_function_get_json(RzAnalysisFunction *function) 
  * Like rz_analysis_function_get_json(), with the "storage" object of `afvlj` in every
  * argument that an argument variable of \p function (same name and type) describes.
  * Used by `afsj`.
+ *
+ * \return The JSON, or NULL if no type can be derived
  */
 RZ_API RZ_OWN char *rz_analysis_function_get_json_with_location(RZ_NONNULL RzAnalysisFunction *function) {
 	rz_return_val_if_fail(function, NULL);
