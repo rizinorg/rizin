@@ -418,8 +418,12 @@ RZ_API bool rz_type_func_ret_set(RzTypeDB *typedb, const char *name, RZ_BORROW R
 	if (!callable || rz_type_references_callable(type, callable)) {
 		return false;
 	}
+	RzType *cloned = rz_type_clone(type);
+	if (!cloned) {
+		return false;
+	}
 	rz_type_free(callable->ret);
-	callable->ret = rz_type_clone(type);
+	callable->ret = cloned;
 	return true;
 }
 

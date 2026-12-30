@@ -2295,6 +2295,18 @@ static bool test_callable_cycle_rejection(void) {
 	mu_assert_true(rz_type_func_arg_add(typedb, "c4", "dag", c1_ptr5),
 		"non-cyclic diamond c4->c1->{c2,c2}->c3 accepted");
 
+	// Clone failure in rz_type_func_ret_set() must return false and preserve existing ret
+	RzType *old_ret = c4->ret;
+	ut32 saved_refcount = c3->refcount;
+	RzType *c3_ptr2 = rz_type_pointer_of_type(typedb, rz_type_callable(rz_type_callable_ref(c3)), false);
+	mu_assert_notnull(c3_ptr2, "c3_ptr2 created");
+	c3->refcount = UT32_MAX;
+	mu_assert_false(rz_type_func_ret_set(typedb, "c4", c3_ptr2),
+		"ret_set returns false on clone failure");
+	mu_assert_ptreq(c4->ret, old_ret, "ret_set preserves existing return type on clone failure");
+	c3->refcount = saved_refcount + 1;
+	rz_type_free(c3_ptr2);
+
 	rz_type_db_free(typedb);
 	mu_end;
 }
