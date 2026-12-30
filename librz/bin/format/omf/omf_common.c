@@ -299,18 +299,34 @@ void omf_linnums_free(void *it) {
 	RZ_FREE(p);
 }
 
-int find_symbol_by_vaddr(const void *vaddr, const void *sym, void *user) {
-	(void)user;
-	const OMF_symbol *p = sym;
-	const ut64 offset = ((ut64)p->seg_idx << 16) | p->offset;
-	const ut32 addr = *(const ut32 *)vaddr;
-	if (addr > offset) {
+static inline int compare_u64(ut64 a, ut64 b) {
+	if (a > b) {
 		return 1;
 	}
-	if (addr < offset) {
+	if (a < b) {
 		return -1;
 	}
-	return 0; ///< addr == offset
+	return 0;
+}
+
+static inline ut64 omf_symbol_vaddr(const OMF_symbol *p) {
+	return ((ut64)p->seg_idx << 16) | (ut64)p->offset;
+}
+
+/** Compare a borrowed ut32 address with an OMF symbol's segment:offset address. */
+int find_symbol_by_vaddr32(const void *vaddr, const void *sym, void *user) {
+	(void)user;
+	const ut64 addr = (ut64)(*(const ut32 *)vaddr);
+	const ut64 offset = omf_symbol_vaddr((const OMF_symbol *)sym);
+	return compare_u64(addr, offset);
+}
+
+/** Compare a borrowed ut64 address with an OMF symbol's segment:offset address. */
+int find_symbol_by_vaddr64(const void *vaddr, const void *sym, void *user) {
+	(void)user;
+	const ut64 addr = *(const ut64 *)vaddr;
+	const ut64 offset = omf_symbol_vaddr((const OMF_symbol *)sym);
+	return compare_u64(addr, offset);
 }
 
 int omf_line_sample_cmp(const void *a, const void *b, void *user) {
