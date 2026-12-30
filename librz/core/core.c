@@ -2114,8 +2114,10 @@ static bool prompt_add_offset(RzCore *core, RzStrBuf *sb, bool add_sep) {
 	return true;
 }
 
-static void set_prompt(RzCore *r) {
-	RzLine *line = r->cons->line;
+/**
+ * \brief Builds and returns the current Rizin prompt string. Can be used by scripts.
+ */
+RZ_API RZ_OWN char *rz_core_build_prompt(RzCore *r) {
 	const char *cmdprompt = rz_config_get(r->config, "cmd.prompt");
 	const char *BEGIN = "";
 	const char *END = "";
@@ -2148,8 +2150,12 @@ static void set_prompt(RzCore *r) {
 	added = prompt_add_offset(r, &prompt_ct, added);
 	rz_strbuf_appendf(&prompt_ct, "]>%s ", END);
 
-	char *prompt = rz_strbuf_drain_nofree(&prompt_ct);
-	rz_line_set_prompt(line, prompt);
+	return rz_strbuf_drain_nofree(&prompt_ct);
+}
+
+static void set_prompt(RzCore *r) {
+	char *prompt = rz_core_build_prompt(r);
+	rz_line_set_prompt(r->cons->line, prompt);
 	free(prompt);
 }
 
