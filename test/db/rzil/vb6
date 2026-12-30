@@ -1,0 +1,101 @@
+NAME=VB6 RzIL lifting on branch.exe
+FILE=bins/vb6/branch.exe
+CMDS=<<EOF
+aoi 6 @ 0x401040
+EOF
+EXPECT=<<EOF
+0x401040 (seq (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (bv 32 0x1)))
+0x401042 (seq (set c (loadw 0 32 (var esp))) (set esp (+ (var esp) (bv 32 0x4))) (branch (is_zero (cast 16 false (var c))) (jmp (bv 32 0x40104d)) nop))
+0x401045 (seq (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (bv 32 0x40104a)) (jmp (bv 32 0x401090)))
+0x40104a (jmp (bv 32 0x40104f))
+0x40104d nop
+0x40104f (seq (set eax (loadw 0 32 (- (var ebp) (bv 32 0x88)))) (set ret (loadw 0 32 (var esp))) (set esp (+ (var esp) (bv 32 0x4))) (jmp (var ret)))
+EOF
+RUN
+
+NAME=VB6 RzIL VM emulation of arithmetic, comparison, branch and frame store
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=vb6
+e analysis.arch=vb6
+e asm.bits=32
+wx f40af414aaf41ec71c1300f42a70fcff1e1800f40070fcfffcc8 @ 0x0
+ar esi=0x0
+ar esp=0x3c
+ar ebp=0x30
+aezi
+aezs 9
+pxw 4 @ 0x2c
+ar esi
+EOF
+EXPECT=<<EOF
+0x0000002c  0x0000002a                                   *...
+esi = 0x00000018
+EOF
+RUN
+
+NAME=VB6 RzIL lifting of FPU, Variants, FFree and Between on exprs.exe
+FILE=bins/vb6/compiled/exprs/exprs.exe
+CMDS=<<EOF
+aoi 4 @ 0x40160f
+aoi 1 @ 0x401633
+aoi 3 @ 0x401646
+aoi 1 @ 0x401653
+aoi 1 @ 0x401660
+aoi 1 @ 0x401696
+aoi 1 @ 0x401727
+EOF
+EXPECT=<<EOF
+0x40160f (seq (set v (loadw 0 32 (var esp))) (set esp (+ (var esp) (bv 32 0x4))) (set st7 (var st6)) (set st6 (var st5)) (set st5 (var st4)) (set st4 (var st3)) (set st3 (var st2)) (set st2 (var st1)) (set st1 (var st0)) (set st0 (fbits (fcast_sfloat ieee754-bin64 rne (var v)))))
+0x401610 (seq (set st7 (var st6)) (set st6 (var st5)) (set st5 (var st4)) (set st4 (var st3)) (set st3 (var st2)) (set st2 (var st1)) (set st1 (var st0)) (set st0 (bv 64 0x4000000000000000)))
+0x401619 (seq (set r (fbits (/. rne (float 1 (var st1) ) (float 1 (var st0) )))) (set st0 (var st1)) (set st1 (var st2)) (set st2 (var st3)) (set st3 (var st4)) (set st4 (var st5)) (set st5 (var st6)) (set st6 (var st7)) (set st7 (bv 64 0x0)) (set st0 (var r)))
+0x40161a (seq (storew 0 (+ (var ebp) (bv 32 0xffffff6c)) (var st0)) (set st0 (var st1)) (set st1 (var st2)) (set st2 (var st3)) (set st3 (var st4)) (set st4 (var st5)) (set st5 (var st6)) (set st6 (var st7)) (set st7 (bv 64 0x0)))
+0x401633 (seq (storew 0 (+ (var ebp) (bv 32 0xffffff54)) (bv 32 0x0)) (storew 0 (+ (var ebp) (bv 32 0xffffff50)) (bv 32 0x0)))
+0x401646 (seq (set v (loadw 0 32 (var esp))) (set a (+ (var ebp) (bv 32 0xffffff40))) (storew 0 (var a) (bv 64 0x8)) (storew 0 (+ (var a) (bv 32 0x8)) (cast 64 false (var v))) (storew 0 (var esp) (var a)))
+0x401649 (seq (set src (loadw 0 32 (var esp))) (set esp (+ (var esp) (bv 32 0x4))) (set dst (+ (var ebp) (bv 32 0xffffff58))) (set lo (loadw 0 64 (var src))) (set hi (loadw 0 64 (+ (var src) (bv 32 0x8)))) (storew 0 (var dst) (var lo)) (storew 0 (+ (var dst) (bv 32 0x8)) (var hi)) (storew 0 (var src) (bv 16 0x0)))
+0x40164d (storew 0 (+ (var ebp) (bv 32 0xffffff54)) (bv 32 0x0))
+0x401653 (seq (set a (+ (var ebp) (bv 32 0xffffff30))) (storew 0 (var a) (bv 64 0x8)) (storew 0 (+ (var a) (bv 32 0x8)) (bv 64 0x40130c)) (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (var a)))
+0x401660 (seq (set a (+ (var ebp) (bv 32 0xffffff40))) (storew 0 (var a) (bv 64 0xa)) (storew 0 (+ (var a) (bv 32 0x8)) (bv 64 0x80020004)) (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (var a)))
+0x401696 nop
+0x401727 (seq (set hi (loadw 0 32 (var esp))) (set lo (loadw 0 32 (+ (var esp) (bv 32 0x4)))) (set x (loadw 0 32 (+ (var esp) (bv 32 0x8)))) (set esp (+ (var esp) (bv 32 0x8))) (storew 0 (var esp) (ite (&& (sle (var lo) (var x)) (sle (var x) (var hi))) (bv 32 0xffffffff) (bv 32 0x0))))
+EOF
+RUN
+
+NAME=VB6 RzIL lifting of COM VCall, ThisVCall, PopAdLdVar and FPU on docs.dll
+FILE=bins/vb6/compiled/docs/docs.dll
+CMDS=<<EOF
+aoi 4 @ 0x11001f00
+aoi 5 @ 0x110020fe
+aoi 3 @ 0x11002180
+aoi 1 @ 0x11002004
+EOF
+EXPECT=<<EOF
+0x11001f00 (seq (set a (+ (var ebp) (bv 32 0xffffff6c))) (storew 0 (var a) (bv 64 0x8)) (storew 0 (+ (var a) (bv 32 0x8)) (bv 64 0x11001808)) (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (var a)))
+0x11001f05 (seq (set p (loadw 0 32 (var esp))) (set esp (- (var esp) (bv 32 0xc))) (storew 0 (var esp) (loadw 0 64 (var p))) (storew 0 (+ (var esp) (bv 32 0x8)) (loadw 0 64 (+ (var p) (bv 32 0x8)))))
+0x11001f06 (set pr (loadw 0 32 (+ (var ebp) (bv 32 0x8))))
+0x11001f07 (seq (set tgt (loadw 0 32 (+ (loadw 0 32 (var pr)) (bv 32 0x360)))) (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (bv 32 0x11001f0c)) (jmp (var tgt)))
+0x110020fe (seq (set st7 (var st6)) (set st6 (var st5)) (set st5 (var st4)) (set st4 (var st3)) (set st3 (var st2)) (set st2 (var st1)) (set st1 (var st0)) (set st0 (fbits (fconvert ieee754-bin64 rne (float 0 (loadw 0 32 (+ (var ebp) (bv 32 0xffffff78))) )))))
+0x11002101 (seq (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (bv 32 0xf0)))
+0x11002104 (seq (set v (loadw 0 32 (var esp))) (set esp (+ (var esp) (bv 32 0x4))) (set st7 (var st6)) (set st6 (var st5)) (set st5 (var st4)) (set st4 (var st3)) (set st3 (var st2)) (set st2 (var st1)) (set st1 (var st0)) (set st0 (fbits (fcast_sfloat ieee754-bin64 rne (cast 16 false (var v))))))
+0x11002105 (seq (set r (fbits (-. rne (float 1 (var st1) ) (float 1 (var st0) )))) (set st0 (var st1)) (set st1 (var st2)) (set st2 (var st3)) (set st3 (var st4)) (set st4 (var st5)) (set st5 (var st6)) (set st6 (var st7)) (set st7 (bv 64 0x0)) (set st0 (var r)))
+0x11002106 (seq (set v (fbits (fconvert ieee754-bin32 rne (float 1 (var st0) )))) (set st0 (var st1)) (set st1 (var st2)) (set st2 (var st3)) (set st3 (var st4)) (set st4 (var st5)) (set st5 (var st6)) (set st6 (var st7)) (set st7 (bv 64 0x0)) (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (var v)))
+0x11002180 (seq (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (loadw 0 32 (+ (var ebp) (bv 32 0xffffff74)))))
+0x11002183 (seq (set tgt (loadw 0 32 (+ (loadw 0 32 (loadw 0 32 (+ (var ebp) (bv 32 0x8)))) (bv 32 0x774)))) (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (bv 32 0x11002188)) (jmp (var tgt)))
+0x11002188 (storew 0 (+ (var ebp) (bv 32 0xffffff74)) (bv 32 0x0))
+0x11002004 (storew 0 (- (var ebp) (bv 32 0x88)) (bv 32 0x0))
+EOF
+RUN
+
+NAME=VB6 RzIL lifting of constant-pool ImpAdLdPr, ImpAdLdI4 and ImpAdLdFPR4
+FILE=bins/vb6/branch.exe
+CMDS=<<EOF
+e io.cache=true
+wx 220000760000780000 @ 0x401040
+aoi 3 @ 0x401040
+EOF
+EXPECT=<<EOF
+0x401040 (set pr (bv 32 0x401080))
+0x401043 (seq (set esp (- (var esp) (bv 32 0x4))) (storew 0 (var esp) (loadw 0 32 (bv 32 0x401080))))
+0x401046 (seq (set st7 (var st6)) (set st6 (var st5)) (set st5 (var st4)) (set st4 (var st3)) (set st3 (var st2)) (set st2 (var st1)) (set st1 (var st0)) (set st0 (fbits (fconvert ieee754-bin64 rne (float 0 (loadw 0 32 (bv 32 0x401080)) )))))
+EOF
+RUN
