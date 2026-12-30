@@ -639,6 +639,7 @@ RZ_IPI RZ_OWN char *c28x_format(RZ_NONNULL const C28xInsn *insn, ut64 pc);
 RZ_IPI void c28x_fill_analysis(RZ_NONNULL const C28xInsn *insn, ut64 addr, RZ_OUT RzAnalysisOp *op);
 
 RZ_IPI RZ_OWN RzILOpEffect *c28x_lift(RZ_NONNULL const C28xInsn *insn, ut64 pc);
+RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ_NONNULL const C28xInsn *next, ut64 pc, bool sized);
 
 RZ_IPI RZ_OWN RzAnalysisILConfig *c28x_il_config(void);
 

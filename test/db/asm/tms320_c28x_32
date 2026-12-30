@@ -36,7 +36,7 @@ d "lsr ah, t" 63ff 0x0
 d "movl acc, @acc" a806 0x0 (seq (set acc (var acc)) (set n (msb (var acc))) (set z (is_zero (var acc))))
 d "movl acc, @xar0" a006 0x0 (seq (set acc (var xar0)) (set n (msb (var acc))) (set z (is_zero (var acc))))
 d "movl @xar7, acc" a71e 0x0 (set xar7 (var acc))
-d "cmpl acc, @xar6" a60f 0x0 (seq (set cl (var acc)) (set cr (var xar6)) (set cd (- (var cl) (var cr))) (set n (msb (var cd))) (set z (is_zero (var cd))) (set c (! (&& (ule (var cl) (var cr)) (! (== (var cl) (var cr)))))))
+d "cmpl acc, @xar6" a60f 0x0 (seq (set cl (var acc)) (set cr (var xar6)) (set n (&& (sle (var cl) (var cr)) (! (== (var cl) (var cr))))) (set z (== (var cl) (var cr))) (set c (! (&& (ule (var cl) (var cr)) (! (== (var cl) (var cr)))))))
 d "mov acc, @0x00" 0085 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (set _val (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))) (set acc (ite (var sxm) (cast 32 (msb (var _val)) (var _val)) (cast 32 false (var _val)))) (set n (msb (var acc))) (set z (is_zero (var acc))))
 d "dmov @0x00" 00a5 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (storew 0 (* (cast 32 false (+ (var _ea) (bv 32 0x1))) (bv 32 0x2)) (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))
 

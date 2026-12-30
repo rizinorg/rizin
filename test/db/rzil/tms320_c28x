@@ -5524,3 +5524,135 @@ n = 0x1
 z = 0x1
 EOF
 RUN
+
+NAME=C28x RzIL VM: RPT repeats the next instruction N + 1 times
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 04f6a90a0077 @ 0
+ar pc=0
+ar acc=0x0
+ar rptc=0x0
+aezi
+pi 2
+aezs 1
+echo -- RPT 4 then INC AL
+ar acc
+ar rptc
+ar pc
+wx a9f7a80a0077 @ 0
+ar pc=0
+ar acc=0x3
+aezi
+pi 1
+aezs 1
+echo -- RPT AL then INC AH, AL is 3
+ar acc
+ar rptc
+ar pc
+wx 02f600770077 @ 0
+ar pc=0
+aezi
+pi 1
+aezs 1
+echo -- RPT 2 then NOP
+ar rptc
+ar pc
+wx 03f6a91b01000077 @ 0
+ar pc=0
+ar acc=0x8000
+aezi
+pi 1
+aezs 1
+echo -- RPT 3 then CMP AL with 1, not repeatable: it runs once
+ar rptc
+ar pc
+ar n
+ar z
+ar c
+EOF
+EXPECT=<<EOF
+rpt #0x4
+inc @al
+-- RPT 4 then INC AL
+acc = 0x00000005
+rptc = 0x00
+pc = 0x00000004
+rpt @al
+-- RPT AL then INC AH, AL is 3
+acc = 0x00040003
+rptc = 0x00
+pc = 0x00000004
+rpt #0x2
+-- RPT 2 then NOP
+rptc = 0x00
+pc = 0x00000004
+rpt #0x3
+-- RPT 3 then CMP AL with 1, not repeatable: it runs once
+rptc = 0x00
+pc = 0x00000006
+n = 0x1
+z = 0x0
+c = 0x1
+EOF
+RUN
+
+NAME=C28x RzIL VM: CMP and CMPB set N with infinite precision
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx a91bffff @ 0
+ar pc=0
+ar acc=0x1
+aezi
+pi 1
+aezs 1
+echo -- CMP AL with -1, AL is 1: greater, with a borrow
+ar n
+ar z
+ar c
+wx 0152 @ 0
+ar pc=0
+ar acc=0x8000
+aezi
+pi 1
+aezs 1
+echo -- CMPB AL with 1, AL is 0x8000: 0x8000 - 1 is negative
+ar n
+ar z
+ar c
+wx a91b0080 @ 0
+ar pc=0
+ar acc=0x8000
+aezi
+pi 1
+aezs 1
+echo -- CMP AL with 0x8000, AL is 0x8000: equal
+ar n
+ar z
+ar c
+EOF
+EXPECT=<<EOF
+cmp @al, #-0x1
+-- CMP AL with -1, AL is 1: greater, with a borrow
+n = 0x0
+z = 0x0
+c = 0x0
+cmpb al, #0x1
+-- CMPB AL with 1, AL is 0x8000: 0x8000 - 1 is negative
+n = 0x1
+z = 0x0
+c = 0x1
+cmp @al, #-0x8000
+-- CMP AL with 0x8000, AL is 0x8000: equal
+n = 0x0
+z = 0x1
+c = 0x1
+EOF
+RUN

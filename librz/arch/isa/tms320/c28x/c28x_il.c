@@ -41,6 +41,11 @@
  * \brief Name of the local holding a memory operand's loaded value.
  */
 #define C28X_VAL_LOCAL "_val"
+/**
+ * \brief Width of RPTC in the register profile. SPRU430F does not give it: RPT #8bit
+ * counts up to 255, and RPT loc16 keeps the low bits of its value.
+ */
+#define C28X_RPTC_BITS 8
 
 /* helpers */
 
@@ -2523,68 +2528,70 @@ static RzILOpEffect *c28x_lift_logic(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	return c28x_lift_alu_more(insn);
 }
 
+/**
+ * \brief The flags of a compare: N, Z and C of \p lhs - \p rhs, which is discarded.
+ *
+ * The compares assume infinite precision for N (SPRU430F "CMP", "CMPB" and
+ * "CMPL"): 0x8000 - 0x0001 is negative, so N is the signed \p lhs < \p rhs, not
+ * the sign of the difference. C is set unless the subtraction borrows.
+ *
+ * \param lhs The left operand
+ * \param rhs The right operand, as wide as \p lhs
+ * \return The effect, or NULL when an operand is NULL
+ */
+static RZ_OWN RzILOpEffect *c28x_cmp_flags(RZ_NULLABLE RZ_OWN RzILOpPure *lhs, RZ_NULLABLE RZ_OWN RzILOpPure *rhs) {
+	if (!lhs || !rhs) {
+		rz_il_op_pure_free(lhs);
+		rz_il_op_pure_free(rhs);
+		return NULL;
+	}
+	return SEQ5(
+		SETL("cl", lhs),
+		SETL("cr", rhs),
+		SETG("n", SLT(VARL("cl"), VARL("cr"))),
+		SETG("z", EQ(VARL("cl"), VARL("cr"))),
+		SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+}
+
+/**
+ * \brief CMP AX,loc16, CMP loc16,#16bitSigned, CMPL ACC,loc32 and CMPL ACC,P << PM:
+ * only N, Z and C are set (see c28x_cmp_flags()).
+ */
 static RzILOpEffect *c28x_lift_cmp(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	const C28xInsnId id = insn->id;
 	if (c28x_is_p_pm(insn)) {
-		// CMPL ACC,P << PM: N, Z and C from ACC - (P << PM)
-		return SEQ5(SETL("pv", VARG("p")), SETL("cl", VARG("acc")),
-			SETL("cr", c28x_pm_shifted()),
-			SEQ2(SETL("cd", SUB(VARL("cl"), VARL("cr"))), c28x_nz("cd")),
-			SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+		// CMPL ACC,P << PM
+		return SEQ2(SETL("pv", VARG("p")), c28x_cmp_flags(VARG("acc"), c28x_pm_shifted()));
 	}
-	// CMP/CMPL: the difference is discarded, only N/Z/C are set
-	if ((id == C28X_INS_CMP || id == C28X_INS_CMPL) && insn->nops == 2 &&
-		insn->ops[0].kind == C28X_OP_REG) {
-		const bool wide = id == C28X_INS_CMPL;
-		RzILOpPure *lhs = c28x_cmp_lhs(&insn->ops[0], wide);
-		if (!lhs) {
-			return NULL;
-		}
-		RzILOpEffect *body = SEQ4(
-			SETL("cl", lhs),
-			SETL("cd", SUB(VARL("cl"), VARL(C28X_VAL_LOCAL))),
-			c28x_nz("cd"),
-			SETG("c", INV(ULT(VARL("cl"), VARL(C28X_VAL_LOCAL)))));
-		if (c28x_is_mem(&insn->ops[1])) {
-			return c28x_with_val(&insn->ops[1], wide ? 32 : 16, body);
-		}
-		rz_il_op_effect_free(body);
-		RzILOpPure *rhs = c28x_reg_direct(&insn->ops[1], wide);
-		if (!rhs && insn->ops[1].kind == C28X_OP_IMM) {
-			rhs = UN(wide ? 32 : 16, (ut64)insn->ops[1].imm);
-		}
-		if (!rhs) {
-			return NULL;
-		}
-		RzILOpPure *l2 = c28x_cmp_lhs(&insn->ops[0], wide);
-		if (!l2) {
-			rz_il_op_pure_free(rhs);
-			return NULL;
-		}
-		return SEQ4(
-			SETL("cl", l2),
-			SETL("cr", rhs),
-			SEQ2(SETL("cd", SUB(VARL("cl"), VARL("cr"))), c28x_nz("cd")),
-			SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+	if ((id != C28X_INS_CMP && id != C28X_INS_CMPL) || insn->nops != 2) {
+		return NULL;
 	}
-	return NULL;
+	const C28xOperand *lhs = &insn->ops[0];
+	const C28xOperand *rhs = &insn->ops[1];
+	if (id == C28X_INS_CMP && lhs->kind == C28X_OP_MEM && rhs->kind == C28X_OP_IMM) {
+		// CMP loc16,#16bitSigned: [loc16] - the constant, memory or register
+		return c28x_with_src(lhs, 16, c28x_cmp_flags(VARL(C28X_VAL_LOCAL), UN(16, (ut64)rhs->imm & 0xffff)));
+	}
+	if (lhs->kind != C28X_OP_REG) {
+		return NULL;
+	}
+	const bool wide = id == C28X_INS_CMPL;
+	if (c28x_is_mem(rhs)) {
+		return c28x_with_val(rhs, wide ? 32 : 16, c28x_cmp_flags(c28x_cmp_lhs(lhs, wide), VARL(C28X_VAL_LOCAL)));
+	}
+	RzILOpPure *value = c28x_reg_direct(rhs, wide);
+	if (!value && rhs->kind == C28X_OP_IMM) {
+		value = UN(wide ? 32 : 16, (ut64)rhs->imm);
+	}
+	return c28x_cmp_flags(c28x_cmp_lhs(lhs, wide), value);
 }
 
 static RzILOpEffect *c28x_lift_cmpb(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
-	const C28xInsnId id = insn->id;
 	// CMPB AX,#8bit compares against a zero-extended constant
-	if (id == C28X_INS_CMPB && insn->nops == 2 && insn->ops[1].kind == C28X_OP_IMM) {
-		RzILOpPure *lhs = c28x_read16(&insn->ops[0]);
-		if (!lhs) {
-			return NULL;
-		}
-		return SEQ4(
-			SETL("cl", lhs),
-			SETL("cr", UN(16, (ut64)insn->ops[1].imm & 0xff)),
-			SEQ2(SETL("cd", SUB(VARL("cl"), VARL("cr"))), c28x_nz("cd")),
-			SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+	if (insn->id != C28X_INS_CMPB || insn->nops != 2 || insn->ops[1].kind != C28X_OP_IMM) {
+		return NULL;
 	}
-	return NULL;
+	return c28x_cmp_flags(c28x_read16(&insn->ops[0]), UN(16, (ut64)insn->ops[1].imm & 0xff));
 }
 
 static RzILOpEffect *c28x_lift_movw(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
@@ -3309,6 +3316,45 @@ RZ_IPI RZ_OWN RzILOpEffect *c28x_lift(RZ_NONNULL const C28xInsn *insn, ut64 pc) 
 		eff = c28x_lift_vcu(insn, pc);
 	}
 	return eff ? eff : c28x_lift_fpu(insn, pc);
+}
+
+/**
+ * \brief RPT #8bit and RPT loc16 with the instruction they repeat (SPRU430F "RPT").
+ *
+ * RPTC takes the count N, then \p next runs once and N times more, RPTC
+ * counting down to 0. A \p next which is not repeatable runs once and RPTC is
+ * reset to 0. The repeat is not interruptible, so the IL holds the whole loop.
+ *
+ * \param insn The RPT
+ * \param next The instruction after it, at \p pc plus the size of \p insn
+ * \param pc The address of \p insn
+ * \param sized Whether the op covers \p next too (RZ_ANALYSIS_OP_MASK_INSN_PKT);
+ * otherwise the IL ends with a jump past \p next, which it has run
+ * \return The effect, or NULL when \p insn is not a RPT or \p next has no IL
+ */
+RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ_NONNULL const C28xInsn *next, ut64 pc, bool sized) {
+	rz_return_val_if_fail(insn && next, NULL);
+	if (insn->id != C28X_INS_RPT || insn->nops != 1) {
+		return NULL;
+	}
+	const C28xOperand *count = &insn->ops[0];
+	const ut64 at = pc + insn->size;
+	RzILOpEffect *load = count->kind == C28X_OP_IMM
+		? SETG("rptc", UN(C28X_RPTC_BITS, (ut64)count->imm))
+		: c28x_with_src(count, 16, SETG("rptc", UNSIGNED(C28X_RPTC_BITS, VARL(C28X_VAL_LOCAL))));
+	RzILOpEffect *once = c28x_lift(next, at);
+	RzILOpEffect *again = next->repeatable ? c28x_lift(next, at) : NULL;
+	if (!load || !once || (next->repeatable && !again)) {
+		rz_il_op_effect_free(load);
+		rz_il_op_effect_free(once);
+		rz_il_op_effect_free(again);
+		return NULL;
+	}
+	RzILOpEffect *rest = again
+		? REPEAT(NON_ZERO(VARG("rptc")), SEQ2(SETG("rptc", SUB(VARG("rptc"), UN(C28X_RPTC_BITS, 1))), again))
+		: SETG("rptc", UN(C28X_RPTC_BITS, 0));
+	RzILOpEffect *eff = SEQ3(load, once, rest);
+	return sized ? eff : SEQ2(eff, JMP(UN(32, at + next->size)));
 }
 
 /**

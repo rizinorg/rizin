@@ -114,6 +114,39 @@ static RzILOpEffect *c6x_lift_il(RzAnalysis *analysis, const C6xArchDesc *c6x,
 	return eff;
 }
 
+/**
+ * \brief Lift the IL of a C28x instruction at \p addr: a RPT with the instruction
+ * it repeats, decoded from \p buf after it (see c28x_lift_repeat()).
+ *
+ * \param index The decode table
+ * \param insn The instruction decoded at \p addr from \p buf
+ * \param addr The address of \p insn
+ * \param buf The bytes from \p addr
+ * \param len The size of \p buf
+ * \param sized Whether the op is sized to the code the IL covers
+ * (RZ_ANALYSIS_OP_MASK_INSN_PKT)
+ * \param size Set to the size of the code the IL covers when it is more than
+ * \p insn, else to 0
+ * \return The effect, or NULL when there is no IL (as for a RPT whose next
+ * instruction is not in \p buf)
+ */
+static RZ_OWN RzILOpEffect *c28x_lift_il(RZ_NONNULL const C28xIndex *index, RZ_NONNULL const C28xInsn *insn,
+	ut64 addr, RZ_NONNULL const ut8 *buf, int len, bool sized, RZ_NONNULL RZ_OUT ut32 *size) {
+	*size = 0;
+	if (insn->id != C28X_INS_RPT) {
+		return c28x_lift(insn, addr);
+	}
+	C28xInsn next;
+	if (len <= (int)insn->size || !c28x_decode(index, buf + insn->size, len - (int)insn->size, addr + insn->size, &next)) {
+		return NULL;
+	}
+	RzILOpEffect *eff = c28x_lift_repeat(insn, &next, addr, sized);
+	if (eff) {
+		*size = insn->size + next.size;
+	}
+	return eff;
+}
+
 /** The delay slots of a branch, walked the way function analysis walks them. */
 typedef struct {
 	ut32 slots; ///< instructions, and fetch-packet headers, after the branch and before its target issues
@@ -407,8 +440,19 @@ int tms320_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 		if (mask & RZ_ANALYSIS_OP_MASK_OPEX) {
 			op->opex = c28x_opex(&insn);
 		}
-		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			op->il_op = c28x_lift(&insn, addr);
+		if (mask & (RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_INSN_PKT)) {
+			bool sized = mask & RZ_ANALYSIS_OP_MASK_INSN_PKT;
+			ut32 size = 0;
+			RzILOpEffect *il = c28x_lift_il(context->c28x_index, &insn, addr, buf, len, sized, &size);
+			if (sized && size) {
+				// the op is the RPT and the instruction it repeats
+				op->size = (int)size;
+			}
+			if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+				op->il_op = il;
+			} else {
+				rz_il_op_effect_free(il);
+			}
 		}
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = c28x_format(&insn, addr);

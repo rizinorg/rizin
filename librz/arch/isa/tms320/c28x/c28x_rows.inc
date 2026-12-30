@@ -139,7 +139,7 @@
 	{ OP(0xfe000000, 0x72000000), .mnem = "add", RZTYPE(ADD), .ops = { LOC16(16), AXREG } },                           // ADD loc16,AX
 	{ OP(0xfe000000, 0x74000000), .mnem = "sub", RZTYPE(SUB), .ops = { LOC16(16), AXREG } },                           // SUB loc16,AX
 #include "c28x_rows_76.inc"
-	{ OP(0xff000000, 0x77000000), .mnem = "nop", RZTYPE(NOP), .ops = { LOC16(16) } },                                  // NOP {*ind}{ARPn}
+	{ OP(0xff000000, 0x77000000), .mnem = "nop", RZTYPE(NOP), .ops = { LOC16(16) }, RPTABLE },                        // NOP {*ind}{ARPn}
 
 	// --- 0x78-0x7f: store ARn ---
 	{ OP(0xf8000000, 0x78000000), .mnem = "mov", RZTYPE(MOV), .ops = { LOC16(16), ARN(24) } },                         // MOV loc16,ARn
