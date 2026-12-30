@@ -350,3 +350,33 @@ EXPECT=<<EOF
 -rw- .far
 EOF
 RUN
+
+# The headers of a big-endian C6000 object are little-endian, only its section
+# contents are big-endian: the fields have to be patched in that byte order to
+# get the operands of the little-endian object above.
+NAME=TMS320C6000 COFF relocation application (big-endian)
+FILE=bins/tms320/coff2/c6x_reloc.be.ticoff2.obj
+CMDS=<<EOF
+iI~^endian
+e cfg.bigendian
+ir
+s section..text
+pxw 12
+pi 2
+s section..data
+pxw 8
+EOF
+EXPECT=<<EOF
+endian   BE
+true
+     vaddr      paddr     target type            name   
+--------------------------------------------------------
+0x00000030 0x000000fd 0x00000050 R_C6000_STFLD   _value
+0x00000034 0x00000101 0x00000050 R_C6000_STFLD   _value
+0x00000054 0x00000121 0x00000050 R_C6000_RELLONG _value
+0x00000030  0x00002828 0x00000068 0x00800264             ..((...h...d
+mvk .s1 0x50,a0
+mvkh .s1 0x0,a0
+0x00000050  0x0000600d 0x00000050                        ..`....P
+EOF
+RUN

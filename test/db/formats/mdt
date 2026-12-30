@@ -353,3 +353,22 @@ offset - 0 1 2 3 4 5
 /   immext(##segment.load_test.b04)
 EOF
 RUN
+
+# A relocation whose symbol index is past the end of .symtab is neither an
+# import nor a symbol. It must not crash the reloc patching of the MDT part,
+# it resolves to a reloc target instead, and the relocations after it are
+# still applied.
+NAME=mdt reloc against a non-existent symbol
+FILE=bins/mdt/bin-mdt-bad-reloc-sym/load-test.mdt
+CMDS=<<EOF
+oml~reloc-targets
+ir~:0..4
+EOF
+EXPECT=<<EOF
+ 1 fd: 4 +0x00000000 0x000004f4 - 0x00000567 r-- vmap.load-test.b04.reloc-targets
+     vaddr      paddr     target type                name                  
+---------------------------------------------------------------------------
+0xc00c9048 0x00000048 0x000004f4 R_HEX_B15_PCREL      - 0xc00c9048
+0xc00c904c 0x0000004c 0xc00c9034 R_HEX_B7_PCREL      test_sym - 0xc00c904c
+EOF
+RUN

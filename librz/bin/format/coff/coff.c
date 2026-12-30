@@ -103,9 +103,27 @@ static bool coff_is_magic(ut16 arch) {
 	}
 }
 
-static bool coff_is_ti_machine(struct rz_bin_coff_obj *obj) {
+static bool coff_is_ti_machine(RZ_NONNULL const struct rz_bin_coff_obj *obj) {
 	return obj->hdr.f_magic == COFF_FILE_MACHINE_TI_1 ||
 		obj->hdr.f_magic == COFF_FILE_MACHINE_TI_2;
+}
+
+/**
+ * \brief Tells the byte order of the target, which the section contents (code,
+ * data and debug info) have. On the TI targets it can differ from the one of the
+ * headers, which have the byte order of the host which made the file.
+ * \param obj The COFF object, with its header already read
+ * \return true when the target is big-endian
+ */
+static bool coff_is_target_big_endian(RZ_NONNULL const struct rz_bin_coff_obj *obj) {
+	if (coff_is_ti_machine(obj) && (obj->hdr.f_flags & (COFF_FLAGS_TI_F_BIG | COFF_FLAGS_TI_F_LITTLE))) {
+		return (obj->hdr.f_flags & COFF_FLAGS_TI_F_BIG) != 0;
+	}
+	if (obj->target_id == COFF_FILE_TARGET_TI_TMS320C1x2x5x) {
+		// no byte order flag, but the words are stored most significant byte first
+		return true;
+	}
+	return obj->big_endian;
 }
 
 static bool coff_guess_endianness(RzBuffer *b, bool *big_endian) {
@@ -545,6 +563,7 @@ RZ_IPI struct rz_bin_coff_obj *rz_bin_coff_new_buf(RzBuffer *buf) {
 		return NULL;
 	}
 
+	obj->target_big_endian = coff_is_target_big_endian(obj);
 	return obj;
 }
 

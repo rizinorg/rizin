@@ -71,10 +71,10 @@ void elf_patch_relocs_elfobj_only(ELFOBJ *obj, RzBuffer *bin_buf, ut64 baseaddr)
 				if (Elf_(rz_bin_elf_is_arm_binary_supporting_thumb)(obj) && RZ_STR_EQ(symbol->type, RZ_BIN_TYPE_FUNC_STR) && Elf_(rz_bin_elf_is_thumb_addr)(sym_addr)) {
 					Elf_(rz_bin_elf_fix_arm_thumb_addr)(&sym_addr);
 				}
+				sym_size = symbol->size;
 			} else {
 				sym_addr = rz_bin_reloc_target_builder_get_target(targets, reloc->sym);
 			}
-			sym_size = symbol->size;
 		}
 		Elf_(rz_bin_elf_patch_relocation)(obj, reloc, sym_addr, sym_size, baddr, sym_addr, got_addr);
 		reloc->target_vaddr = sym_addr;
