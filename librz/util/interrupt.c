@@ -221,13 +221,10 @@ RZ_API void rz_interrupt_break_pop(RZ_NULLABLE RzInterrupt *intr) {
  * \brief Set interrupt timeout in milliseconds.
  *
  * \param intr Interrupt instance.
- * \param timeout Timeout in ms, or 0 to disable.
+ * \param timeout Timeout in ms (positive values arm/update the deadline; <= 0 disables).
  */
 RZ_API void rz_interrupt_timeout(RZ_NULLABLE RzInterrupt *intr, int timeout) {
-	if (!intr) {
-		return;
-	}
-	intr->timeout = (timeout && !intr->timeout) ? rz_time_now_mono() + ((ut64)timeout << 20) : 0;
+	rz_interrupt_break_timeout(intr, timeout);
 }
 
 /**
@@ -297,13 +294,13 @@ RZ_API bool rz_interrupt_is_breaked(RZ_NULLABLE RzInterrupt *intr) {
  * \brief Set break timeout in milliseconds.
  *
  * \param intr Interrupt instance.
- * \param timeout Timeout in ms, or 0 to disable.
+ * \param timeout Timeout in ms (positive values arm/update the deadline; <= 0 disables).
  */
 RZ_API void rz_interrupt_break_timeout(RZ_NULLABLE RzInterrupt *intr, int timeout) {
 	if (!intr) {
 		return;
 	}
-	intr->timeout = (timeout && !intr->timeout)
-		? rz_time_now_mono() + ((ut64)timeout << 20)
+	intr->timeout = timeout > 0
+		? rz_time_now_mono() + (ut64)timeout * RZ_USEC_PER_MSEC
 		: 0;
 }
