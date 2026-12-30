@@ -298,3 +298,29 @@ EXPECT=<<EOF
  ## fname               Color for function names
 EOF
 RUN
+
+NAME=ecoi theme info
+FILE==
+CMDS=<<EOF
+ecoi sepia
+ecoij sepia
+eco sepia
+ecoi
+ecoi default
+ecoi doesnotexist
+EOF
+EXPECT=<<EOF
+name: sepia
+author: 2018 pancake <pancake@nopcode.org>
+license: LGPL-3.0-only
+{"name":"sepia","author":"2018 pancake <pancake@nopcode.org>","license":"LGPL-3.0-only"}
+name: sepia
+author: 2018 pancake <pancake@nopcode.org>
+license: LGPL-3.0-only
+name: default
+built-in theme
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: cannot find theme 'doesnotexist'
+EOF
+RUN
