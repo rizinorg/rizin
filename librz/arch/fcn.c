@@ -856,12 +856,22 @@ static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block
 			}
 			// vars_used will get modified if rz_analysis_var_remove_access_at gets called
 			RzPVector *cloned_vars_used = rz_pvector_clone(vars_used);
+			if (!cloned_vars_used) {
+				continue;
+			}
 			void **it;
 			rz_pvector_foreach (cloned_vars_used, it) {
 				RzAnalysisVar *other_var = *it;
+				if (other_fcn == our_fcn && !rz_pvector_contains(&other_fcn->vars, other_var)) {
+					continue;
+				}
 				RzAnalysisVarAccess *acc = rz_analysis_var_get_access_at(other_var, addr);
+				const bool has_acc = acc != NULL;
+				const char *acc_reg = has_acc ? acc->reg : NULL;
+				const int acc_type = has_acc ? acc->type : 0;
+				const st64 acc_addend = has_acc ? acc->reg_addend : 0;
 				RzAnalysisVarStorage stor = other_var->storage;
-				if (acc && stor.type == RZ_ANALYSIS_VAR_STORAGE_STACK) {
+				if (has_acc && stor.type == RZ_ANALYSIS_VAR_STORAGE_STACK) {
 					stor.stack_off = takeover_stack_off(ctx, block, other_var, acc, sp_entry, i);
 				}
 				// the access is dropped when there cannot be a variable at its offset in our_fcn
@@ -872,12 +882,14 @@ static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block
 					our_var = name ? rz_analysis_function_set_var(our_fcn, &stor, other_var->type, 0, name) : NULL;
 					free(name);
 				}
-				if (our_var && acc) {
-					rz_analysis_var_set_access(our_var, acc->reg, addr, acc->type, acc->reg_addend);
+				if (our_var && has_acc) {
+					rz_analysis_var_set_access(our_var, acc_reg, addr, acc_type, acc_addend);
 				}
-				rz_analysis_var_remove_access_at(other_var, addr);
-				if (rz_vector_empty(&other_var->accesses)) {
-					rz_analysis_function_delete_var(other_fcn, other_var);
+				if (our_var != other_var && (other_fcn != our_fcn || rz_pvector_contains(&other_fcn->vars, other_var))) {
+					rz_analysis_var_remove_access_at(other_var, addr);
+					if (rz_vector_empty(&other_var->accesses)) {
+						rz_analysis_function_delete_var(other_fcn, other_var);
+					}
 				}
 			}
 			rz_pvector_free(cloned_vars_used);
