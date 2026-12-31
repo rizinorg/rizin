@@ -68,24 +68,24 @@ typedef struct rz_sysregs_t {
 #endif
 
 #ifdef RZ_API
-RZ_API RzSyscallItem *rz_syscall_item_new_from_string(const char *name, const char *s);
+RZ_API RZ_OWN RzSyscallItem *rz_syscall_item_new_from_string(RZ_NULLABLE const char *name, RZ_NULLABLE const char *s);
 RZ_API void rz_syscall_item_free(RzSyscallItem *si);
 
-RZ_API RzSyscall *rz_syscall_new(void);
+RZ_API RZ_OWN RzSyscall *rz_syscall_new(void);
 RZ_API void rz_sysregs_db_free(RzSysregsDB *sysregdb);
 RZ_API void rz_syscall_free(RzSyscall *ctx);
-RZ_API RzSyscall *rz_syscall_ref(RzSyscall *sc);
+RZ_API RZ_OWN RzSyscall *rz_syscall_ref(RZ_BORROW RZ_NONNULL RzSyscall *sc);
 RZ_API bool rz_syscall_setup(RzSyscall *s, RZ_BORROW RZ_NONNULL RzPath *sys_path, const char *arch, int bits, const char *cpu, const char *os);
-RZ_API RzSyscallItem *rz_syscall_get(RzSyscall *ctx, int num, int swi);
+RZ_API RZ_OWN RzSyscallItem *rz_syscall_get(RZ_BORROW RZ_NONNULL RzSyscall *s, int num, int swi);
 RZ_API bool rz_syscall_get_num(RZ_NONNULL RZ_BORROW RzSyscall *s, RZ_NONNULL const char *str, RZ_OUT RZ_NULLABLE int *num);
 RZ_API const char *rz_syscall_get_i(RzSyscall *ctx, int num, int swi);
-RZ_API RzList /*<RzSyscallItem *>*/ *rz_syscall_list(RzSyscall *ctx);
+RZ_API RZ_OWN RzList /*<RzSyscallItem *>*/ *rz_syscall_list(RZ_BORROW RZ_NONNULL RzSyscall *s);
 RZ_API int rz_syscall_get_swi(RzSyscall *s);
 
 RZ_API const char *rz_sysreg_get(RzSyscall *s, const char *type, ut64 num);
 RZ_API bool rz_sysreg_set_arch(RzSyscall *s, RZ_NONNULL const char *arch, RZ_NONNULL const char *regs_dir);
 RZ_API bool rz_sysreg_load_sdb(RzSysregsDB *sysregdb, const char *path);
-RZ_API RzSysregsDB *rz_sysregs_db_new();
+RZ_API RZ_OWN RzSysregsDB *rz_sysregs_db_new();
 RZ_API RZ_OWN RzSysregItem *rz_sysreg_item_new(RZ_NULLABLE const char *name);
 RZ_API void rz_sysreg_item_free(RzSysregItem *sysregitem);
 #endif

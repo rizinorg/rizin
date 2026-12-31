@@ -30,7 +30,11 @@ static int find_variable(const char *a_name, const RzConfigEntry *b, void *user)
 	return strcmp(a_name, b_name);
 }
 
-static inline RzConfigEntry *config_find_entry(RzConfig *cfg, const char *name) {
+/**
+ * \brief Find a config entry by name.
+ * \return Entry stored in \p cfg, or NULL if there is none. Adding or removing entries invalidates it.
+ */
+static inline RZ_BORROW RzConfigEntry *config_find_entry(RZ_BORROW RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name) {
 	size_t length = rz_vector_len(&cfg->sorted_vars);
 	size_t index = rz_vector_find_sorted(&cfg->sorted_vars, (void *)name, (RzVectorComparator)find_variable, NULL);
 	if (index >= length) {

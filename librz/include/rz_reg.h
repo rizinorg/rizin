@@ -170,15 +170,15 @@ typedef struct rz_reg_flags_t {
 
 #ifdef RZ_API
 RZ_API void rz_reg_free(RZ_NULLABLE RzReg *reg);
-RZ_API RzReg *rz_reg_new(void);
+RZ_API RZ_OWN RzReg *rz_reg_new(void);
 RZ_API bool rz_reg_set_profile_string(RZ_NONNULL RzReg *reg, RZ_NONNULL const char *profile);
-RZ_API char *rz_reg_profile_to_cc(RzReg *reg);
+RZ_API RZ_OWN char *rz_reg_profile_to_cc(RZ_BORROW RZ_NONNULL RzReg *reg);
 RZ_API bool rz_reg_set_reg_profile(RZ_BORROW RzReg *reg);
 RZ_API bool rz_reg_set_profile(RzReg *reg, const char *profile);
-RZ_API char *rz_reg_parse_gdb_profile(const char *profile);
+RZ_API RZ_OWN char *rz_reg_parse_gdb_profile(RZ_NONNULL const char *profile_file);
 RZ_API bool rz_reg_is_readonly(RzReg *reg, RzRegItem *item);
 
-RZ_API RzRegSet *rz_reg_regset_get(RzReg *r, int type);
+RZ_API RZ_BORROW RzRegSet *rz_reg_regset_get(RZ_BORROW RZ_NONNULL RzReg *r, int type);
 RZ_API ut64 rz_reg_getv(RzReg *reg, const char *name);
 RZ_API ut64 rz_reg_getv_by_role_or_name(RzReg *reg, const char *name);
 RZ_API ut64 rz_reg_setv(RzReg *reg, const char *name, ut64 val);
@@ -188,17 +188,17 @@ RZ_API const char *rz_reg_64_to_32(RzReg *reg, const char *rreg64);
 RZ_API const char *rz_reg_get_name_by_type(RzReg *reg, const char *name);
 RZ_API const char *rz_reg_get_type(int idx);
 RZ_API const char *rz_reg_get_name(const RzReg *reg, int kind);
-RZ_API RzRegItem *rz_reg_get_by_role(RzReg *reg, RzRegisterId role);
+RZ_API RZ_BORROW RzRegItem *rz_reg_get_by_role(RZ_BORROW RZ_NONNULL RzReg *reg, RzRegisterId role);
 RZ_API const char *rz_reg_get_role(int role);
 RZ_API int rz_reg_role_by_name(RZ_NONNULL const char *str);
-RZ_API RzRegItem *rz_reg_get(const RzReg *reg, const char *name, int type);
-RZ_API RzRegItem *rz_reg_get_by_role_or_name(RzReg *reg, const char *name);
+RZ_API RZ_BORROW RzRegItem *rz_reg_get(RZ_BORROW RZ_NONNULL const RzReg *reg, RZ_NONNULL const char *name, int type);
+RZ_API RZ_BORROW RzRegItem *rz_reg_get_by_role_or_name(RZ_BORROW RZ_NONNULL RzReg *reg, RZ_NONNULL const char *name);
 RZ_API const RzList /*<RzRegItem *>*/ *rz_reg_get_list(RzReg *reg, int type);
-RZ_API RzRegItem *rz_reg_get_at(RzReg *reg, int type, int regsize, int delta);
-RZ_API RzRegItem *rz_reg_next_diff(RzReg *reg, int type, const ut8 *buf, int buflen, RzRegItem *prev_ri, int regsize);
+RZ_API RZ_BORROW RzRegItem *rz_reg_get_at(RZ_BORROW RZ_NONNULL RzReg *reg, int type, int regsize, int delta);
+RZ_API RZ_BORROW RzRegItem *rz_reg_next_diff(RZ_BORROW RZ_NONNULL RzReg *reg, int type, RZ_NONNULL const ut8 *buf, int buflen, RZ_BORROW RZ_NULLABLE RzRegItem *prev_ri, int regsize);
 
 RZ_API void rz_reg_reindex(RzReg *reg);
-RZ_API RzRegItem *rz_reg_index_get(RzReg *reg, int idx);
+RZ_API RZ_BORROW RzRegItem *rz_reg_index_get(RZ_BORROW RZ_NONNULL RzReg *reg, int idx);
 
 /* Item */
 RZ_API void rz_reg_item_free(RzRegItem *item);
@@ -207,13 +207,13 @@ RZ_API void rz_reg_item_free(RzRegItem *item);
 RZ_API int rz_reg_type_by_name(const char *str);
 RZ_API int rz_reg_get_name_idx(const char *type);
 
-RZ_API RzRegItem *rz_reg_cond_get(RzReg *reg, const char *name);
+RZ_API RZ_BORROW RzRegItem *rz_reg_cond_get(RZ_BORROW RZ_NONNULL RzReg *reg, RZ_NONNULL const char *name);
 RZ_API void rz_reg_cond_apply(RzReg *r, RzRegFlags *f);
 RZ_API bool rz_reg_cond_set(RzReg *reg, const char *name, bool val);
 RZ_API int rz_reg_cond_get_value(RzReg *r, const char *name);
 RZ_API bool rz_reg_cond_bits_set(RzReg *r, int type, RzRegFlags *f, bool v);
 RZ_API int rz_reg_cond_bits(RzReg *r, int type, RzRegFlags *f);
-RZ_API RzRegFlags *rz_reg_cond_retrieve(RzReg *r, RzRegFlags *f);
+RZ_API RZ_OWN RzRegFlags *rz_reg_cond_retrieve(RZ_BORROW RZ_NONNULL RzReg *r, RZ_BORROW RZ_NULLABLE RzRegFlags *f);
 RZ_API int rz_reg_cond(RzReg *r, int type);
 
 /* bitvector, for everything */
@@ -231,7 +231,7 @@ RZ_API RZ_OWN ut8 *rz_reg_get_bytes(RZ_NONNULL RzReg *reg, int type, RZ_NULLABLE
 RZ_API bool rz_reg_set_bytes(RzReg *reg, int type, const ut8 *buf, const int len);
 RZ_API bool rz_reg_read_regs(RzReg *reg, ut8 *buf, const int len);
 RZ_API int rz_reg_arena_set_bytes(RzReg *reg, const char *str);
-RZ_API RzRegArena *rz_reg_arena_new(size_t size);
+RZ_API RZ_OWN RzRegArena *rz_reg_arena_new(size_t size);
 RZ_API void rz_reg_arena_free(RzRegArena *ra);
 RZ_API int rz_reg_fit_arena(RzReg *reg);
 RZ_API void rz_reg_arena_swap(RzReg *reg, int copy);
@@ -239,9 +239,9 @@ RZ_API int rz_reg_arena_push(RzReg *reg);
 RZ_API void rz_reg_arena_pop(RzReg *reg);
 RZ_API void rz_reg_arena_zero(RzReg *reg, RzRegisterType type);
 
-RZ_API ut8 *rz_reg_arena_peek(RzReg *reg);
+RZ_API RZ_OWN ut8 *rz_reg_arena_peek(RZ_BORROW RZ_NONNULL RzReg *reg);
 RZ_API void rz_reg_arena_poke(RzReg *reg, const ut8 *buf);
-RZ_API ut8 *rz_reg_arena_dup(RzReg *reg, const ut8 *source);
+RZ_API RZ_OWN ut8 *rz_reg_arena_dup(RZ_BORROW RZ_NONNULL RzReg *reg, RZ_BORROW RZ_NONNULL const ut8 *source);
 RZ_API const char *rz_reg_cond_to_string(int n);
 RZ_API int rz_reg_cond_from_string(const char *str);
 RZ_API void rz_reg_arena_shrink(RzReg *reg);

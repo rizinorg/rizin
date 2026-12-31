@@ -124,8 +124,8 @@ typedef bool (*RzConfigIterator)(const RzConfigEntry *entry, void *user);
 #ifdef RZ_API
 
 RZ_API bool rz_config_hold_var(RZ_NONNULL RzConfigHold *hold, ...);
-RZ_API RzConfigHold *rz_config_hold_new(RZ_NONNULL RzConfig *cfg);
-RZ_API RzConfigHold *rz_config_hold_new2(RZ_NONNULL RzConfig *cfg, ...);
+RZ_API RZ_OWN RzConfigHold *rz_config_hold_new(RZ_BORROW RZ_NONNULL RzConfig *cfg);
+RZ_API RZ_OWN RzConfigHold *rz_config_hold_new2(RZ_BORROW RZ_NONNULL RzConfig *cfg, ...);
 RZ_API void rz_config_hold_restore(RZ_NULLABLE RzConfigHold *hold);
 RZ_API void rz_config_hold_free(RZ_NULLABLE RzConfigHold *h);
 RZ_API void rz_config_hold_restore_and_free(RZ_NULLABLE RzConfigHold *hold);

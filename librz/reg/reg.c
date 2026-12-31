@@ -162,7 +162,12 @@ RZ_API const char *rz_reg_get_name(const RzReg *reg, const int role) {
 	return NULL;
 }
 
-RZ_API RzRegItem *rz_reg_get_by_role(RzReg *reg, RzRegisterId role) {
+/**
+ * \brief Get the register assigned to \p role.
+ * \return Item borrowed from \p reg, or NULL if the role is not assigned.
+ * The item is owned by \p reg and is invalidated when its profile is replaced or it is freed.
+ */
+RZ_API RZ_BORROW RzRegItem *rz_reg_get_by_role(RZ_BORROW RZ_NONNULL RzReg *reg, RzRegisterId role) {
 	rz_return_val_if_fail(reg, NULL);
 	return reg->by_role[role];
 }
@@ -265,7 +270,13 @@ RZ_API void rz_reg_reindex(RzReg *reg) {
 	reg->allregs = all;
 }
 
-RZ_API RzRegItem *rz_reg_index_get(RzReg *reg, int idx) {
+/**
+ * \brief Get the register with the profile index \p idx, indexing the registers first if needed.
+ * \return Item borrowed from \p reg, or NULL if no register has this index.
+ * The item is owned by \p reg and is invalidated when its profile is replaced or it is freed.
+ */
+RZ_API RZ_BORROW RzRegItem *rz_reg_index_get(RZ_BORROW RZ_NONNULL RzReg *reg, int idx) {
+	rz_return_val_if_fail(reg, NULL);
 	RzRegItem *r;
 	RzListIter *iter;
 	if (idx < 0) {
@@ -291,7 +302,11 @@ RZ_API void rz_reg_free(RZ_NULLABLE RzReg *reg) {
 	free(reg);
 }
 
-RZ_API RzReg *rz_reg_new(void) {
+/**
+ * \brief Create a register state without a profile.
+ * \return Object to free with rz_reg_free(), or NULL on allocation failure.
+ */
+RZ_API RZ_OWN RzReg *rz_reg_new(void) {
 	RzRegArena *arena;
 	RzReg *reg = RZ_NEW0(RzReg);
 	int i;
@@ -349,7 +364,13 @@ RZ_API ut64 rz_reg_getv_by_role_or_name(RzReg *reg, const char *name) {
 	return ri ? rz_reg_get_value(reg, ri) : UT64_MAX;
 }
 
-RZ_API RzRegItem *rz_reg_get(const RzReg *reg, const char *name, int type) {
+/**
+ * \brief Find a register by name.
+ * \param type Register type to search, or RZ_REG_TYPE_ANY to search all of them and resolve role names too.
+ * \return Item borrowed from \p reg, or NULL if there is no match.
+ * The item is owned by \p reg and is invalidated when its profile is replaced or it is freed.
+ */
+RZ_API RZ_BORROW RzRegItem *rz_reg_get(RZ_BORROW RZ_NONNULL const RzReg *reg, RZ_NONNULL const char *name, int type) {
 	int i, e;
 	rz_return_val_if_fail(reg && name, NULL);
 	// TODO: define flag register as RZ_REG_TYPE_FLG
@@ -383,7 +404,12 @@ RZ_API RzRegItem *rz_reg_get(const RzReg *reg, const char *name, int type) {
 	return NULL;
 }
 
-RZ_API RzRegItem *rz_reg_get_by_role_or_name(RzReg *reg, const char *name) {
+/**
+ * \brief Find a register by role name (e.g. "PC"), falling back to its register name.
+ * \return Item borrowed from \p reg, or NULL if there is no match.
+ * The item is owned by \p reg and is invalidated when its profile is replaced or it is freed.
+ */
+RZ_API RZ_BORROW RzRegItem *rz_reg_get_by_role_or_name(RZ_BORROW RZ_NONNULL RzReg *reg, RZ_NONNULL const char *name) {
 	int role = rz_reg_get_name_idx(name);
 	if (role != -1) {
 		RzRegItem *r = rz_reg_get_by_role(reg, role);
@@ -419,7 +445,14 @@ RZ_API const RzList /*<RzRegItem *>*/ *rz_reg_get_list(RzReg *reg, int type) {
 }
 
 // TODO regsize is in bits, delta in bytes, maybe we should standarize this..
-RZ_API RzRegItem *rz_reg_get_at(RzReg *reg, int type, int regsize, int delta) {
+/**
+ * \brief Find a register by its size and position in the arena.
+ * \param regsize Register size in bits.
+ * \param delta Offset into the arena in bytes.
+ * \return Item borrowed from \p reg, or NULL if there is no match.
+ * The item is owned by \p reg and is invalidated when its profile is replaced or it is freed.
+ */
+RZ_API RZ_BORROW RzRegItem *rz_reg_get_at(RZ_BORROW RZ_NONNULL RzReg *reg, int type, int regsize, int delta) {
 	rz_return_val_if_fail(reg, NULL);
 	const RzList *list = rz_reg_get_list(reg, type);
 	RzRegItem *ri;
@@ -434,8 +467,14 @@ RZ_API RzRegItem *rz_reg_get_at(RzReg *reg, int type, int regsize, int delta) {
 	return NULL;
 }
 
-/* return the next register in the current regset that differs from */
-RZ_API RzRegItem *rz_reg_next_diff(RzReg *reg, int type, const ut8 *buf, int buflen, RzRegItem *prev_ri, int regsize) {
+/**
+ * \brief Find the next register after \p prev_ri whose value differs from the one in \p buf.
+ * \param buf Arena contents to compare against, at least as large as the current arena.
+ * \param prev_ri Register to continue after, or NULL to start at the beginning.
+ * \return Item borrowed from \p reg, or NULL if no further register differs.
+ * The item is owned by \p reg and is invalidated when its profile is replaced or it is freed.
+ */
+RZ_API RZ_BORROW RzRegItem *rz_reg_next_diff(RZ_BORROW RZ_NONNULL RzReg *reg, int type, RZ_NONNULL const ut8 *buf, int buflen, RZ_BORROW RZ_NULLABLE RzRegItem *prev_ri, int regsize) {
 	rz_return_val_if_fail(reg && buf, NULL);
 	if (type < 0 || type > (RZ_REG_TYPE_LAST - 1)) {
 		return NULL;
@@ -457,7 +496,11 @@ RZ_API RzRegItem *rz_reg_next_diff(RzReg *reg, int type, const ut8 *buf, int buf
 	return NULL;
 }
 
-RZ_API RzRegSet *rz_reg_regset_get(RzReg *r, int type) {
+/**
+ * \brief Get the register set of the given type.
+ * \return Set embedded in \p r, or NULL if \p type is invalid or the set has no arena.
+ */
+RZ_API RZ_BORROW RzRegSet *rz_reg_regset_get(RZ_BORROW RZ_NONNULL RzReg *r, int type) {
 	rz_return_val_if_fail(r, NULL);
 	if (type < 0 || type >= RZ_REG_TYPE_LAST) {
 		return NULL;

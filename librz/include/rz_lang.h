@@ -51,7 +51,7 @@ typedef struct rz_lang_def_t {
 } RzLangDef;
 
 #ifdef RZ_API
-RZ_API RzLang *rz_lang_new(void);
+RZ_API RZ_OWN RzLang *rz_lang_new(void);
 RZ_API void rz_lang_free(RzLang *lang);
 RZ_API bool rz_lang_setup(RzLang *lang);
 RZ_API bool rz_lang_plugin_add(RzLang *lang, RZ_NONNULL RzLangPlugin *plugin);
@@ -63,8 +63,8 @@ RZ_API int rz_lang_run_file(RzLang *lang, const char *file);
 /* TODO: user_ptr must be deprecated */
 RZ_API void rz_lang_set_user_ptr(RzLang *lang, void *user);
 RZ_API bool rz_lang_set_argv(RzLang *lang, int argc, char **argv);
-RZ_API RzLangPlugin *rz_lang_get_by_name(RzLang *lang, const char *name);
-RZ_API RzLangPlugin *rz_lang_get_by_extension(RzLang *lang, const char *ext);
+RZ_API RZ_BORROW RzLangPlugin *rz_lang_get_by_name(RZ_BORROW RZ_NONNULL RzLang *lang, RZ_NULLABLE const char *name);
+RZ_API RZ_BORROW RzLangPlugin *rz_lang_get_by_extension(RZ_BORROW RZ_NONNULL RzLang *lang, RZ_NONNULL const char *ext);
 
 RZ_API bool rz_lang_define(RzLang *lang, const char *type, const char *name, void *value);
 RZ_API void rz_lang_undef(RzLang *lang, const char *name);

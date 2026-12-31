@@ -178,7 +178,11 @@ RZ_API int rz_reg_fit_arena(RzReg *reg) {
 	return true;
 }
 
-RZ_API RzRegArena *rz_reg_arena_new(size_t size) {
+/**
+ * \brief Create a zeroed arena of \p size bytes.
+ * \return Arena to free with rz_reg_arena_free(), or NULL on allocation failure.
+ */
+RZ_API RZ_OWN RzRegArena *rz_reg_arena_new(size_t size) {
 	RzRegArena *arena = RZ_NEW0(RzRegArena);
 	if (!arena) {
 		RZ_LOG_ERROR("Failed to allocate RzRegArena.\n");
@@ -287,7 +291,11 @@ RZ_API void rz_reg_arena_zero(RzReg *reg, RzRegisterType type) {
 	}
 }
 
-RZ_API ut8 *rz_reg_arena_peek(RzReg *reg) {
+/**
+ * \brief Copy the bytes of the current general purpose arena.
+ * \return Buffer to free with free(), or NULL if the arena is empty or on allocation failure.
+ */
+RZ_API RZ_OWN ut8 *rz_reg_arena_peek(RZ_BORROW RZ_NONNULL RzReg *reg) {
 	RzRegSet *regset = rz_reg_regset_get(reg, RZ_REG_TYPE_GPR);
 	if (!reg || !regset || !regset->arena || (regset->arena->size < 1)) {
 		return NULL;
@@ -308,7 +316,12 @@ RZ_API void rz_reg_arena_poke(RzReg *reg, const ut8 *ret) {
 	memcpy(regset->arena->bytes, ret, regset->arena->size);
 }
 
-RZ_API ut8 *rz_reg_arena_dup(RzReg *reg, const ut8 *source) {
+/**
+ * \brief Copy \p source, a buffer as large as the current general purpose arena.
+ * \return Buffer to free with free(), or NULL if the arena is empty or on allocation failure.
+ */
+RZ_API RZ_OWN ut8 *rz_reg_arena_dup(RZ_BORROW RZ_NONNULL RzReg *reg, RZ_BORROW RZ_NONNULL const ut8 *source) {
+	rz_return_val_if_fail(source, NULL);
 	RzRegSet *regset = rz_reg_regset_get(reg, RZ_REG_TYPE_GPR);
 	if (!reg || !regset || !regset->arena || (regset->arena->size < 1)) {
 		return NULL;
