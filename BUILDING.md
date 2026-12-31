@@ -17,7 +17,7 @@ from `pip` with `pip install meson`. If necessary, also install `ninja` with
 If you are trying to build Rizin to create a package for a distribution,
 take a look at [doc/PACKAGERS.md][].
 
-## SIMD byte search
+## SIMD byte and string searches
 
 Meson checks whether the host C++ compiler and standard library support
 C++26 `std::simd`. If available, Rizin uses it to skip impossible matches
@@ -25,13 +25,17 @@ in literal byte searches such as `/x` with no mask or alignment restriction.
 The keyword search used by `aap` also uses this filter for exact function
 preludes. The impact on `aaa` depends on the architecture and input. For
 example, `aaa` skips the prelude scan on x86.
-Only the search helper requires C++26. Packagers should account for the
-compiler's C++ runtime when this feature is enabled.
+Automatic string detection also uses SIMD to skip NUL padding while
+preserving possible UTF-16 and UTF-32 starts.
 
-Use `-Dsearch_simd=disabled` to build with C alone or `-Dsearch_simd=enabled`
-to require SIMD support. To compare the two builds, use the same compiler
-and input for both and run the [search benchmark](test/README.md#benchmarks)
-with `meson test -C build --benchmark search -v` in each release build.
+Only the two scanning helpers require C++26. Shared builds detect support
+automatically and may then depend on the compiler's C++ runtime. Static
+and mixed builds use the C implementations.
+
+Use `-Dsimd=disabled` to skip the C++ probe or `-Dsimd=enabled` to require
+SIMD support. To compare the two, configure release builds with the same
+compiler and `-Denable_benchmarks=true`. Run the [benchmarks](test/README.md#benchmarks)
+with `meson test -C build --benchmark search util -v` in each build.
 
 ## Note about debugging
 

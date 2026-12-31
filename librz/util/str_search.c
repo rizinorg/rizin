@@ -11,6 +11,9 @@
 #include <rz_util/rz_utf16.h>
 #include <rz_util/rz_utf32.h>
 #include <rz_util/rz_ebcdic.h>
+#ifdef RZ_UTIL_SIMD
+#include "str_search_simd.h"
+#endif
 
 typedef enum {
 	SKIP_STRING,
@@ -507,7 +510,8 @@ RZ_API bool rz_scan_strings_single_raw(RZ_NONNULL const ut8 *buf, ut64 size, RZ_
 
 /**
  * \brief Scans like rz_scan_strings_raw(), but only for strings starting
- * before \p start_before.
+ * before \p start_before. When guessing the encoding, NUL padding can be skipped
+ * once the UTF-16 and UTF-32 probes have ruled out a string at the current byte.
  */
 static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *list, const RzUtilStrScanOptions *opt,
 	const ut64 from, const ut64 to, RzStrEnc type, const ut64 start_before) {
@@ -609,6 +613,23 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 					continue;
 				}
 				str_type = RZ_STRING_ENC_UTF16BE;
+			} else if (!ptr[0] && opt->min_str_length && skip_ibm037 <= 0) {
+				// NUL cannot start a nonempty ASCII, UTF-8 or IBM037 string.
+				// Its IBM037 score is zero, so retry at the next byte.
+				skip_ibm037 = 0;
+				size_t skip = 1;
+#ifdef RZ_UTIL_SIMD
+				size_t available = RZ_MIN(start_before - needle, SIZE_MAX);
+				if (available > 1 && !ptr[1]) {
+					size_t zeros = rz_str_search_zero_prefix(ptr, available);
+					// The UTF-32LE probe can inspect a nonzero byte at offset 4.
+					if (zeros > RZ_UNICODE_MAX_BYTES_PER_CHAR) {
+						skip = zeros - RZ_UNICODE_MAX_BYTES_PER_CHAR;
+					}
+				}
+#endif
+				needle += skip;
+				continue;
 			} else if (can_be_ebcdic(ptr, size) && skip_ibm037 < 0) {
 				ut8 sz = RZ_MIN(size, 15);
 				RzCodePoint code_points[15] = { 0 };

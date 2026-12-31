@@ -156,7 +156,15 @@ endif
 
 rz_util_includes = [platform_inc, include_directories('sdb/src')]
 
+util_c_args = []
+if have_simd
+  rz_util_sources += ['str_search_simd.cpp']
+  util_c_args = ['-DRZ_UTIL_SIMD']
+endif
+
 rz_util = library('rz_util', rz_util_sources, libsdb_sources,
+  c_args: util_c_args,
+  cpp_args: simd_cpp_args,
   include_directories: rz_util_includes,
   dependencies: rz_util_deps,
   install: true,
