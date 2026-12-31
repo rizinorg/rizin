@@ -75,6 +75,10 @@ typedef struct interp_driver_t {
 	 * \brief Flags for what is logged.
 	 */
 	RzAbsIntTraceOptions trace_opts;
+	/**
+	 * \brief Shared by all interpreters, owned by the driver config.
+	 */
+	const RzAbsIntMemPolicy *mem_policy;
 } InterpDriver;
 
 /**
@@ -190,6 +194,7 @@ static InterpThread *interp_thread_new(RzAnalysis *analysis, InterpDriver *drive
 	RzAbsIntConfig interp_config = {
 		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
 		.trace_opts = driver->trace_opts,
+		.mem_policy = driver->mem_policy,
 		.cb_user = ctx,
 		.io_read = send_io_read,
 		.lift_block = send_lift_il_block
@@ -255,6 +260,9 @@ static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx,
  * \brief The main loop of multi-threaded abstract interpretation.
  * It initialises: The IL cache, communication channels with the interpreter threads and collects the entry points to analyze.
  * It then spawns n interpreter threads, serving them IO requests, IL block lifting requests, collecting their results.
+ *
+ * \param config Borrowed, except for config->mem_policy: its range sets are finalized before returning,
+ *               on success and on failure, so they must not be used by the caller afterwards.
  */
 RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *config) {
 	rz_return_val_if_fail(config && config->analysis && config->io && config->fcn_entry_points && config->n_threads > 0, false);
@@ -272,7 +280,8 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 
 	InterpDriver driver = {
 		.dimens = config->dimens,
-		.trace_opts = config->trace_opts
+		.trace_opts = config->trace_opts,
+		.mem_policy = &config->mem_policy
 	};
 	driver.entry_points_ch = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, free);
 	if (!driver.entry_points_ch) {
@@ -403,5 +412,17 @@ err_entry_points_ch:
 err_il_cache:
 	rz_il_cache_free(il_cache);
 err_none:
+	switch (config->mem_policy.ro_mem.kind) {
+	case RZ_ABSINT_MEM_RO_ALL:
+		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.all.exclude);
+		break;
+	case RZ_ABSINT_MEM_RO_NONE:
+		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.none.include);
+		break;
+	case RZ_ABSINT_MEM_RO_SOME:
+		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.some.include);
+		rz_sorted_merged_range_set_fini(&config->mem_policy.ro_mem.some.exclude);
+		break;
+	}
 	return return_code && !breaked;
 }
