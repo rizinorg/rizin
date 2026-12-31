@@ -6,6 +6,8 @@
 /asj
 /atj call
 /amj push
+/a1j 0
+/aIj
 /atlj
 /adj push rbp
 /j l

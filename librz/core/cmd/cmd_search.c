@@ -1295,12 +1295,15 @@ static void incDigitBuffer(ut8 *buf, int bufsz) {
 	// may overflow/hang/end/stop/whatever here
 }
 
-static void __core_cmd_search_asm_infinite(RzCore *core, const char *arg) {
+static void __core_cmd_search_asm_infinite(RzCore *core, PJ *pj) {
 	RzList *boundaries = rz_core_get_boundaries_select(core, "search.from", "search.to", "search.in");
 	RzListIter *iter;
 	RzIOMap *map;
 	RzAnalysisOp aop = { 0 };
 	ut64 at;
+	if (pj) {
+		pj_a(pj);
+	}
 	rz_list_foreach (boundaries, iter, map) {
 		ut64 map_begin = map->itv.addr;
 		ut64 map_size = map->itv.size;
@@ -1313,7 +1316,11 @@ static void __core_cmd_search_asm_infinite(RzCore *core, const char *arg) {
 		for (at = map->itv.addr; at + 24 < map_end; at += 1) {
 			rz_analysis_op_init(&aop);
 			rz_analysis_op(core->analysis, &aop, at, buf + (at - map_begin), 24, RZ_ANALYSIS_OP_MASK_HINT);
-			if (at == aop.jump) {
+			if (at == aop.jump && pj) {
+				pj_o(pj);
+				pj_kn(pj, "addr", at);
+				pj_end(pj);
+			} else if (at == aop.jump) {
 				rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", at);
 			}
 			at += aop.size;
@@ -1321,27 +1328,44 @@ static void __core_cmd_search_asm_infinite(RzCore *core, const char *arg) {
 		}
 		free(buf);
 	}
+	if (pj) {
+		pj_end(pj);
+	}
 	rz_list_free(boundaries);
 }
 
-static void __core_cmd_search_asm_byteswap(RzCore *core, int nth) {
+static bool __core_cmd_search_asm_byteswap(RzCore *core, int nth, PJ *pj) {
 	ut8 buf[32];
 	int i;
 	rz_io_read_at_mapped(core->io, 0, buf, sizeof(buf));
 	if (nth < 0 || nth >= sizeof(buf) - 1) {
-		return;
+		RZ_LOG_ERROR("core: The byte to change must be between 0 and %d.\n", (int)sizeof(buf) - 2);
+		return false;
+	}
+	if (pj) {
+		pj_a(pj);
 	}
 	for (i = 0; i <= 0xff; i++) {
 		buf[nth] = i;
 		RzAsmOp asmop = { 0 };
 		if (rz_asm_disassemble(core->rasm, &asmop, buf, sizeof(buf)) > 0) {
 			const char *asmstr = rz_strbuf_get(&asmop.buf_asm);
-			if (!strstr(asmstr, "invalid") && !strstr(asmstr, "unaligned")) {
+			bool valid = !strstr(asmstr, "invalid") && !strstr(asmstr, "unaligned");
+			if (valid && pj) {
+				pj_o(pj);
+				pj_ki(pj, "value", i);
+				pj_ks(pj, "disasm", asmstr);
+				pj_end(pj);
+			} else if (valid) {
 				rz_cons_printf(core->cons, "%02x  %s\n", i, asmstr);
 			}
 		}
 		rz_asm_op_fini(&asmop);
 	}
+	if (pj) {
+		pj_end(pj);
+	}
+	return true;
 }
 
 static int cmd_search_legacy_handler(void *data, const char *input) {
@@ -1488,9 +1512,16 @@ reread:
 		} else if (input[1] == 'i') { // "/ai"
 			do_asm_search(core, &param, input + 2, 'i', search_itv);
 		} else if (input[1] == '1') { // "a1"
-			__core_cmd_search_asm_byteswap(core, (int)rz_num_math(core->num, input + 2));
+			bool json = input[2] == 'j';
+			if (json) {
+				param.outmode = RZ_OUTPUT_MODE_JSON;
+			}
+			ret = __core_cmd_search_asm_byteswap(core, (int)rz_num_math(core->num, input + (json ? 3 : 2)), json ? param.pj : NULL);
 		} else if (input[1] == 'I') { // "/aI" - infinite
-			__core_cmd_search_asm_infinite(core, rz_str_trim_head_ro(input + 1));
+			if (input[2] == 'j') {
+				param.outmode = RZ_OUTPUT_MODE_JSON;
+			}
+			__core_cmd_search_asm_infinite(core, param.outmode == RZ_OUTPUT_MODE_JSON ? param.pj : NULL);
 		} else if (input[1] == 's') {
 			if (input[2] == 'l') { // "asl"
 				rz_core_cmd0(core, "asl");

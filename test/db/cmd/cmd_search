@@ -41,13 +41,17 @@ RUN
 
 NAME=/aI infinite loop instructions
 FILE=bins/mach0/ls-osx-x86_64
-CMDS=/aI
+CMDS=<<EOF
+/aI
+/aIj
+EOF
 EXPECT=<<EOF
 0x10000166f
 0x10000221d
 0x1000047ca
 0x10000482e
 0x100004838
+[{"addr":4294973039},{"addr":4294976029},{"addr":4294985674},{"addr":4294985774},{"addr":4294985784}]
 EOF
 RUN
 
@@ -59,12 +63,18 @@ e asm.bits=32
 wx 69622f6c642d6c
 /a1 6~:0..3
 /a1 6~?
+/a1j 6~{[255]}
+/a1 31
 EOF
 EXPECT=<<EOF
 00  imul esp, dword [edx+0x2f], 0x2d646c
 01  imul esp, dword [edx+0x2f], 0x12d646c
 02  imul esp, dword [edx+0x2f], 0x22d646c
 256
+{"value":255,"disasm":"imul esp, dword [edx+0x2f], 0xff2d646c"}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: The byte to change must be between 0 and 30.
 EOF
 RUN
 
