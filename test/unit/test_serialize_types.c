@@ -328,10 +328,178 @@ bool test_types_load_enum_underlying_forward() {
 	mu_end;
 }
 
+static void add_dummy_qualified_struct(Sdb *db, const char *name) {
+	sdb_set(db, name, "struct");
+	char key[256];
+	rz_strf(key, "struct.%s", name);
+	sdb_set(db, key, "v");
+	rz_strf(key, "struct.%s.v", name);
+	sdb_set(db, key, "int,0,0");
+}
+
+static bool assert_qualified_wsclient_and_alias(RzTypeDB *typedb) {
+	RzBaseType *ws = rz_type_db_get_struct(typedb, "comms.WSClient");
+	mu_assert_notnull(ws, "comms.WSClient struct loaded");
+	mu_assert_eq(rz_vector_len(&ws->struct_data.members), 8, "8 members loaded");
+
+	RzTypeStructMember *m0 = rz_vector_index_ptr(&ws->struct_data.members, 0);
+	mu_assert_eq(m0->type->kind, RZ_TYPE_KIND_POINTER, "cfg is pointer");
+	mu_assert_eq(m0->type->pointer.type->kind, RZ_TYPE_KIND_IDENTIFIER, "cfg pointee is identifier");
+	mu_assert_eq(m0->type->pointer.type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "cfg pointee is struct");
+	mu_assert_streq(m0->type->pointer.type->identifier.name, "config.Config", "cfg pointee name");
+
+	RzTypeStructMember *m1 = rz_vector_index_ptr(&ws->struct_data.members, 1);
+	mu_assert_eq(m1->type->kind, RZ_TYPE_KIND_IDENTIFIER, "stats is identifier");
+	mu_assert_eq(m1->type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "stats is struct");
+	mu_assert_streq(m1->type->identifier.name, "vpn.TunnelStats", "stats name");
+
+	RzTypeStructMember *m2 = rz_vector_index_ptr(&ws->struct_data.members, 2);
+	mu_assert_eq(m2->type->kind, RZ_TYPE_KIND_ARRAY, "items is array");
+	mu_assert_eq(m2->type->array.count, 4, "items count");
+	mu_assert_eq(m2->type->array.type->kind, RZ_TYPE_KIND_IDENTIFIER, "items elem is identifier");
+	mu_assert_eq(m2->type->array.type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "items elem is struct");
+	mu_assert_streq(m2->type->array.type->identifier.name, "pkg.Item", "items elem name");
+
+	RzTypeStructMember *m3 = rz_vector_index_ptr(&ws->struct_data.members, 3);
+	mu_assert_eq(m3->type->kind, RZ_TYPE_KIND_POINTER, "ro is pointer");
+	mu_assert_true(m3->type->pointer.is_const, "ro pointer is const");
+	mu_assert_eq(m3->type->pointer.type->kind, RZ_TYPE_KIND_IDENTIFIER, "ro pointee is identifier");
+	mu_assert_eq(m3->type->pointer.type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "ro pointee is struct");
+	mu_assert_true(m3->type->pointer.type->identifier.is_const, "ro pointee is const");
+	mu_assert_streq(m3->type->pointer.type->identifier.name, "a.b.c", "ro pointee name");
+
+	RzTypeStructMember *m4 = rz_vector_index_ptr(&ws->struct_data.members, 4);
+	mu_assert_eq(m4->type->kind, RZ_TYPE_KIND_POINTER, "aptr is pointer");
+	mu_assert_eq(m4->type->pointer.type->kind, RZ_TYPE_KIND_IDENTIFIER, "aptr pointee is identifier");
+	mu_assert_eq(m4->type->pointer.type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "aptr pointee is struct");
+	mu_assert_streq(m4->type->pointer.type->identifier.name, "atomic.Pointer[sync.readOnly]", "aptr pointee name");
+
+	RzTypeStructMember *m5 = rz_vector_index_ptr(&ws->struct_data.members, 5);
+	mu_assert_eq(m5->type->kind, RZ_TYPE_KIND_IDENTIFIER, "once is identifier");
+	mu_assert_eq(m5->type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "once is struct");
+	mu_assert_streq(m5->type->identifier.name, "sync.OnceValue[go.shape.bool]", "once name");
+
+	RzTypeStructMember *m6 = rz_vector_index_ptr(&ws->struct_data.members, 6);
+	mu_assert_eq(m6->type->kind, RZ_TYPE_KIND_ARRAY, "garr is array");
+	mu_assert_eq(m6->type->array.count, 4, "garr count");
+	mu_assert_eq(m6->type->array.type->kind, RZ_TYPE_KIND_IDENTIFIER, "garr elem is identifier");
+	mu_assert_eq(m6->type->array.type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "garr elem is struct");
+	mu_assert_streq(m6->type->array.type->identifier.name, "pkg.Generic[a.B]", "garr elem name");
+
+	RzTypeStructMember *m7 = rz_vector_index_ptr(&ws->struct_data.members, 7);
+	mu_assert_eq(m7->type->kind, RZ_TYPE_KIND_POINTER, "path is pointer");
+	mu_assert_eq(m7->type->pointer.type->kind, RZ_TYPE_KIND_IDENTIFIER, "path pointee is identifier");
+	mu_assert_eq(m7->type->pointer.type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "path pointee is struct");
+	mu_assert_streq(m7->type->pointer.type->identifier.name, "my-pkg/sub.Type", "path pointee name");
+
+	RzBaseType *td = rz_type_db_get_typedef(typedb, "alias.Ptr");
+	mu_assert_notnull(td, "alias.Ptr typedef loaded");
+	mu_assert_eq(td->type->kind, RZ_TYPE_KIND_POINTER, "typedef target is pointer");
+	mu_assert_eq(td->type->pointer.type->kind, RZ_TYPE_KIND_IDENTIFIER, "typedef pointee is identifier");
+	mu_assert_eq(td->type->pointer.type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "typedef pointee is struct");
+	mu_assert_streq(td->type->pointer.type->identifier.name, "config.Config", "typedef pointee name");
+
+	return true;
+}
+
+bool test_types_save_load_qualified_identifiers() {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_set_cpu(typedb, "x86");
+	rz_type_db_set_bits(typedb, 64);
+	rz_type_db_set_os(typedb, "linux");
+	rz_type_db_init(typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	Sdb *db = sdb_new0();
+	// Define referenced structs in db so save_struct() emits real qualified types instead of unknown_t.
+	add_dummy_qualified_struct(db, "config.Config");
+	add_dummy_qualified_struct(db, "vpn.TunnelStats");
+	add_dummy_qualified_struct(db, "pkg.Item");
+	add_dummy_qualified_struct(db, "a.b.c");
+	add_dummy_qualified_struct(db, "atomic.Pointer[sync.readOnly]");
+	add_dummy_qualified_struct(db, "sync.OnceValue[go.shape.bool]");
+	add_dummy_qualified_struct(db, "pkg.Generic[a.B]");
+	add_dummy_qualified_struct(db, "my-pkg/sub.Type");
+
+	sdb_set(db, "comms.WSClient", "struct");
+	sdb_set(db, "struct.comms.WSClient", "cfg,stats,items,ro,aptr,once,garr,path");
+	sdb_set(db, "struct.comms.WSClient.cfg", "struct config.Config *,0,0");
+	sdb_set(db, "struct.comms.WSClient.stats", "struct vpn.TunnelStats,8,0");
+	sdb_set(db, "struct.comms.WSClient.items", "struct pkg.Item[4],80,0");
+	sdb_set(db, "struct.comms.WSClient.ro", "const struct a.b.c * const,112,0");
+	sdb_set(db, "struct.comms.WSClient.aptr", "struct atomic.Pointer[sync.readOnly] *,120,0");
+	sdb_set(db, "struct.comms.WSClient.once", "struct sync.OnceValue[go.shape.bool],128,0");
+	sdb_set(db, "struct.comms.WSClient.garr", "struct pkg.Generic[a.B][4],136,0");
+	sdb_set(db, "struct.comms.WSClient.path", "struct my-pkg/sub.Type *,168,0");
+	sdb_set(db, "alias.Ptr", "typedef");
+	sdb_set(db, "typedef.alias.Ptr", "struct config.Config *");
+
+	mu_assert_true(rz_serialize_types_load(db, typedb, NULL), "load dot-qualified struct and typedef");
+	mu_assert_true(assert_qualified_wsclient_and_alias(typedb), "initial qualified types verified");
+
+	// Round-trip save and reload: verify saved SDB emits real qualified strings and reload preserves every member.
+	Sdb *saved = sdb_new0();
+	rz_serialize_types_save(saved, typedb);
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.cfg"), "struct config.Config *,0,0", "saved cfg");
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.stats"), "struct vpn.TunnelStats,8,0", "saved stats");
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.items"), "struct pkg.Item [4],80,0", "saved items");
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.ro"), "const struct a.b.c * const ,112,0", "saved ro");
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.aptr"), "struct atomic.Pointer[sync.readOnly] *,120,0", "saved aptr");
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.once"), "struct sync.OnceValue[go.shape.bool],128,0", "saved once");
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.garr"), "struct pkg.Generic[a.B] [4],136,0", "saved garr");
+	mu_assert_streq(sdb_const_get(saved, "struct.comms.WSClient.path"), "struct my-pkg/sub.Type *,168,0", "saved path");
+	mu_assert_streq(sdb_const_get(saved, "typedef.alias.Ptr"), "struct config.Config *", "saved alias.Ptr");
+
+	RzTypeDB *reloaded = rz_type_db_new();
+	rz_type_db_init(reloaded, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	mu_assert_true(rz_serialize_types_load(saved, reloaded, NULL), "round-trip reload");
+	mu_assert_true(assert_qualified_wsclient_and_alias(reloaded), "reloaded qualified types verified");
+	rz_type_db_free(reloaded);
+	sdb_free(saved);
+
+	// Negative test: malformed qualified strings must still fail cleanly.
+	const char *bad_types[] = {
+		"struct ..bad",
+		"struct pkg.",
+		"struct pkg.Bad garbage",
+		"struct pkg.Bad[0]",
+		"struct 123.456",
+		"struct pkg.Bad[",
+		"struct pkg.Bad[a.B",
+		"struct pkg.Bad[]",
+		"struct pkg.Bad[a.B]]",
+		"struct pkg.Bad[a;b]",
+		"struct pkg.Bad[a b]",
+		"struct pkg.Bad[***]",
+		"struct /pkg.Bad",
+		"struct -pkg.Bad",
+		"struct pkg//sub.Bad",
+		"struct pkg.Bad-",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bad_types); i++) {
+		Sdb *bad = sdb_new0();
+		sdb_set(bad, "bad.S", "struct");
+		sdb_set(bad, "struct.bad.S", "f");
+		char val[128];
+		rz_strf(val, "%s,0,0", bad_types[i]);
+		sdb_set(bad, "struct.bad.S.f", val);
+		RzTypeDB *tdb = rz_type_db_new();
+		rz_type_db_init(tdb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+		mu_assert_true(rz_serialize_types_load(bad, tdb, NULL), "load completes safely on malformed type");
+		mu_assert_null(rz_type_db_get_struct(tdb, "bad.S"), "malformed qualified type rejected");
+		rz_type_db_free(tdb);
+		sdb_free(bad);
+	}
+
+	sdb_free(db);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_types_save);
 	mu_run_test(test_types_load);
 	mu_run_test(test_types_load_enum_underlying_forward);
+	mu_run_test(test_types_save_load_qualified_identifiers);
 	return tests_passed != tests_run;
 }
 
