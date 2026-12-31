@@ -1036,6 +1036,25 @@ static RzDebugMap *get_debug_map_from_lib_name(RzCore *core, const char *lib_nam
 	return map;
 }
 
+/**
+ * \brief Prints binary information like \p get_bin_info, but wraps JSON output in an object.
+ *
+ * rz_core_bin_print() writes each section as a key of the enclosing object
+ * (e.g. "symbols":[...]), so JSON callers have to open and close that object.
+ */
+static bool get_bin_info_json_wrapped(RzCore *core, const char *file, ut64 baseaddr,
+	RzCmdStateOutput *state, int action, RzCoreBinFilter *filter) {
+	bool json = state->mode == RZ_OUTPUT_MODE_JSON;
+	if (json) {
+		pj_o(state->d.pj);
+	}
+	bool ok = get_bin_info(core, file, baseaddr, state, action, filter);
+	if (json) {
+		pj_end(state->d.pj);
+	}
+	return ok;
+}
+
 RZ_IPI RzCmdStatus rz_cmd_debug_dmi_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 
 	if (argc == 1) {
@@ -1064,7 +1083,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmi_handler(RzCore *core, int argc, const char *
 		if (!file) {
 			file = map->name;
 		}
-		if (!get_bin_info(core, file, map->itv.addr, state, action, &filter)) {
+		if (!get_bin_info_json_wrapped(core, file, map->itv.addr, state, action, &filter)) {
 			RZ_LOG_ERROR("Failed to get binary information for map: '%s' in file: '%s'\n", map->name, file);
 			return RZ_CMD_STATUS_ERROR;
 		}
@@ -1078,7 +1097,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmi_handler(RzCore *core, int argc, const char *
 		return RZ_CMD_STATUS_ERROR;
 	}
 	const char *file = map->file ? map->file : map->name;
-	bool ok = get_bin_info(core, file, map->addr, state, action, &filter);
+	bool ok = get_bin_info_json_wrapped(core, file, map->addr, state, action, &filter);
 	if (!ok) {
 		RZ_LOG_ERROR("Failed to get binary information for map: '%s' in file: '%s'\n", map->name, file);
 	}
@@ -1115,7 +1134,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmi_all_handler(RzCore *core, int argc, const ch
 		if (!file) {
 			file = map->name;
 		}
-		if (!get_bin_info(core, file, map->itv.addr, state, action, &filter)) {
+		if (!get_bin_info_json_wrapped(core, file, map->itv.addr, state, action, &filter)) {
 			RZ_LOG_ERROR("Failed to get binary information for map: '%s' in file: '%s'\n", map->name, file);
 			return RZ_CMD_STATUS_ERROR;
 		}
@@ -1129,7 +1148,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmi_all_handler(RzCore *core, int argc, const ch
 		return RZ_CMD_STATUS_ERROR;
 	}
 	const char *file = map->file ? map->file : map->name;
-	bool ok = get_bin_info(core, file, map->addr, state, action, &filter);
+	bool ok = get_bin_info_json_wrapped(core, file, map->addr, state, action, &filter);
 	if (!ok) {
 		RZ_LOG_ERROR("Failed to get binary information for map: '%s' in file: '%s'\n", map->name, file);
 	}
@@ -1176,7 +1195,14 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmi_closest_handler(RzCore *core, int argc, cons
 		return RZ_CMD_STATUS_ERROR;
 	}
 	RzCoreBinFilter filter = { .offset = UT64_MAX, .name = closest_symbol->name };
+	bool json = state->mode == RZ_OUTPUT_MODE_JSON;
+	if (json) {
+		pj_o(state->d.pj);
+	}
 	rz_core_bin_print(core, bf, RZ_CORE_BIN_ACC_SYMBOLS, &filter, state, NULL);
+	if (json) {
+		pj_end(state->d.pj);
+	}
 	return RZ_CMD_STATUS_OK;
 }
 

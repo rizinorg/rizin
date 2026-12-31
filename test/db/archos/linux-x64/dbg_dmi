@@ -26,3 +26,18 @@ la_activity
 EOF
 RUN
 
+
+NAME=dmij and dmiaj print valid JSON
+FILE=bins/elf/ls
+ARGS=-d
+CMDS=<<EOF
+dmij ls | jq -c "keys"
+dmij ld-linux-x86-64.so.2 | jq -c "[keys, (.symbols | length > 0)]"
+dmiaj ls | jq -c "[.main.paddr, .dwarf]"
+EOF
+EXPECT=<<EOF
+["symbols"]
+[["symbols"],true]
+[16496,null]
+EOF
+RUN

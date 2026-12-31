@@ -5400,3 +5400,19 @@ OK
 OK
 EOF
 RUN
+
+NAME=ixj without source line info prints empty JSON arrays
+FILE=malloc://16
+CMDS=<<EOF
+ixj
+ix.j
+ixfj
+ix
+EOF
+EXPECT=<<EOF
+[]
+[]
+[]
+No source info available.
+EOF
+RUN

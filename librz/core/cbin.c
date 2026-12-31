@@ -285,7 +285,9 @@ static bool add_footer(RzCons *cons, RzCmdStateOutput *main_state, RzCmdStateOut
 		free(s);
 	} else if (state->mode == RZ_OUTPUT_MODE_JSON || state->mode == RZ_OUTPUT_MODE_LONG_JSON) {
 		const char *state_json = pj_string(state->d.pj);
-		pj_raw(main_state->d.pj, state_json);
+		// Some printers (e.g. main, dwarf) write nothing when there is no data.
+		// Emit null so the key added by add_header() still has a value.
+		pj_raw(main_state->d.pj, RZ_STR_ISEMPTY(state_json) ? "null" : state_json);
 	}
 	rz_cmd_state_output_free(state);
 	return true;
