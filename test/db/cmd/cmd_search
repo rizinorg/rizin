@@ -1517,3 +1517,27 @@ count: 1: 2
 
 EOF
 RUN
+
+NAME=/p in JSON, quiet and table modes
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+/pj 3
+/pq 3
+/pt 3
+/pj 2000
+EOF
+EXPECT=<<EOF
+[{"bytes":"414243","addresses":[0,4,8]},{"bytes":"444142","addresses":[3,7]}]
+414243
+444142
+bytes  count addresses                        
+----------------------------------------------
+414243     3 0x00000000 0x00000004 0x00000008
+444142     2 0x00000003 0x00000007
+EOF
+EXPECT_ERR=<<EOF
+ERROR: search: Invalid pattern length (must be > 0 and <= 1024)
+ERROR: Pattern search failed.
+EOF
+RUN

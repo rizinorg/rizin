@@ -2252,6 +2252,70 @@ RZ_IPI RzCmdStatus rz_cmd_search_insn_offset_backwards_fallback_handler(RzCore *
 }
 
 // "/p"
+static void search_pattern_to_state(RZ_NONNULL RzSearchPattern *pattern, RZ_NONNULL RzCmdStateOutput *state, RZ_NONNULL RzCons *cons) {
+	char *bytes = rz_hex_bin2strdup(pattern->bytes, (int)pattern->size);
+	if (!bytes) {
+		return;
+	}
+	ut64 *addr;
+	switch (state->mode) {
+	case RZ_OUTPUT_MODE_JSON:
+		pj_o(state->d.pj);
+		pj_ks(state->d.pj, "bytes", bytes);
+		pj_ka(state->d.pj, "addresses");
+		rz_vector_foreach (pattern->addresses, addr) {
+			pj_n(state->d.pj, *addr);
+		}
+		pj_end(state->d.pj);
+		pj_end(state->d.pj);
+		break;
+	case RZ_OUTPUT_MODE_QUIET:
+		rz_cons_println(cons, bytes);
+		break;
+	case RZ_OUTPUT_MODE_TABLE: {
+		RzStrBuf sb;
+		rz_strbuf_init(&sb);
+		rz_vector_foreach (pattern->addresses, addr) {
+			rz_strbuf_appendf(&sb, "%s0x%08" PFMT64x, rz_strbuf_is_empty(&sb) ? "" : " ", *addr);
+		}
+		rz_table_add_rowf(state->d.t, "sds", bytes, (int)rz_vector_len(pattern->addresses), rz_strbuf_get(&sb));
+		rz_strbuf_fini(&sb);
+		break;
+	}
+	default:
+		rz_warn_if_reached();
+		break;
+	}
+	free(bytes);
+}
+
+/**
+ * \brief Prints the repeated patterns of every searched range, in a mode other than the standard one
+ */
+static bool search_patterns_to_state(RzCore *core, RzList /*<RzIOMap *>*/ *boundaries, RzCmdStateOutput *state) {
+	RzListIter *iter;
+	RzIOMap *map;
+	bool ok = true;
+	rz_cmd_state_output_set_columnsf(state, "sds", "bytes", "count", "addresses");
+	rz_cmd_state_output_array_start(state);
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_list_foreach (boundaries, iter, map) {
+		RzPVector *patterns = rz_search_pattern_find(core->search, map->itv.addr, rz_itv_end(map->itv));
+		if (!patterns) {
+			ok = false;
+			break;
+		}
+		void **it;
+		rz_pvector_foreach (patterns, it) {
+			search_pattern_to_state(*it, state, core->cons);
+		}
+		rz_pvector_free(patterns);
+	}
+	rz_interrupt_break_pop(core->intr);
+	rz_cmd_state_output_array_end(state);
+	return ok;
+}
+
 RZ_IPI RzCmdStatus rz_cmd_search_pattern_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	ut64 ps = rz_num_get(NULL, argv[1]);
 	if (ps <= 1) {
@@ -2261,12 +2325,22 @@ RZ_IPI RzCmdStatus rz_cmd_search_pattern_handler(RzCore *core, int argc, const c
 	CMD_SEARCH_BEGIN();
 	struct search_parameters param = { 0 };
 	legacy_param_setup(core, &param, RZ_OUTPUT_MODE_STANDARD);
+	rz_search_pattern_size(core->search, ps);
+	if (state->mode != RZ_OUTPUT_MODE_STANDARD) {
+		bool ok = search_patterns_to_state(core, param.boundaries, state);
+		rz_list_free(param.boundaries);
+		CMD_SEARCH_END();
+		if (!ok) {
+			RZ_LOG_ERROR("Pattern search failed.\n");
+			return RZ_CMD_STATUS_ERROR;
+		}
+		return RZ_CMD_STATUS_OK;
+	}
 	RzListIter *iter;
 	RzIOMap *map;
 	rz_list_foreach (param.boundaries, iter, map) {
 		eprintf("-- %" PFMT64x " %" PFMT64x "\n", map->itv.addr, rz_itv_end(map->itv));
 		rz_interrupt_break_push(core->intr, NULL, NULL);
-		rz_search_pattern_size(core->search, ps);
 		if (!rz_search_pattern(core->search, map->itv.addr, rz_itv_end(map->itv))) {
 			RZ_LOG_ERROR("Pattern search failed.\n");
 			rz_interrupt_break_pop(core->intr);
