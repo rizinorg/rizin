@@ -64,6 +64,7 @@ typedef struct go_rtti_moduledata_t {
 	ut64 types; ///< Raw file VA of runtime.types
 	ut64 etypes; ///< Raw file VA of runtime.etypes
 	bool is_seq; ///< True for Go 1.27+ sequential descriptors/itabs
+	bool is_go118_layout; ///< True when Go 1.18-1.19 moduledata layout matched
 	ut64 typedesclen; ///< Go 1.27+: length of sequential type descriptor block
 	ut64 itaboffset; ///< Go 1.27+: offset from types to sequential itabs
 	ut64 itabsize; ///< Go 1.27+: byte size of sequential itab block
@@ -336,7 +337,11 @@ static bool go_rtti_parse_moduledata(const GoRttiCtx *ctx, ut64 md_io_va, RZ_OUT
 		return go_rtti_try_link_layout(ctx, w, 35, 37, 40, 43, md);
 	}
 	if (ctx->version == GO_RTTI_VER_1_18) {
-		return go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md);
+		if (go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md)) {
+			md->is_go118_layout = true;
+			return true;
+		}
+		return false;
 	}
 	// GO_1_20 covers Go 1.20-1.27+ (and obfuscated 1.18+ fallback).
 	if (go_rtti_try_seq_layout(ctx, w, md)) {
@@ -351,7 +356,11 @@ static bool go_rtti_parse_moduledata(const GoRttiCtx *ctx, ut64 md_io_va, RZ_OUT
 		return true;
 	}
 	// Fallback for obfuscated Go 1.18-1.19 binaries classified as GO_1_20
-	return go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md);
+	if (go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md)) {
+		md->is_go118_layout = true;
+		return true;
+	}
+	return false;
 }
 
 static bool go_rtti_skip_scan_section(const RzBinSection *sec) {
@@ -553,7 +562,7 @@ static bool go_rtti_detect_field_offset_shifted(const GoRttiCtx *ctx,
 	if (ctx->version <= GO_RTTI_VER_1_16) {
 		return true;
 	}
-	if (ctx->version >= GO_RTTI_VER_1_20 || ctx->md.is_seq) {
+	if (ctx->md.is_seq || (ctx->version >= GO_RTTI_VER_1_20 && !ctx->md.is_go118_layout)) {
 		return false;
 	}
 	// GO_1_18 covers Go 1.18 (offsetAnon = offset << 1 | embedded) and Go 1.19 (raw byte offset).
@@ -576,6 +585,9 @@ static bool go_rtti_detect_field_offset_shifted(const GoRttiCtx *ctx,
 	ut32 unshifted_votes = 0;
 	ut64 *td_ptr;
 	rz_vector_foreach (types_vec, td_ptr) {
+		if (rz_interrupt_is_breaked(ctx->core->intr)) {
+			break;
+		}
 		GoRttiTypeHdr hdr = { 0 };
 		if (!go_rtti_read_type_hdr(ctx, *td_ptr, &hdr) ||
 			hdr.kind != GO_KIND_STRUCT || hdr.size < ctx->ptrsize * 2) {
@@ -841,7 +853,9 @@ static void go_rtti_set_type_flag(GoRttiCtx *ctx, ut64 td_raw, const char *name)
 	if (rz_flag_get(ctx->core->flags, flag_name)) {
 		return;
 	}
-	rz_flag_set(ctx->core->flags, flag_name, io_va, go_rtti_abi_type_size(ctx));
+	ut64 type_sz = go_rtti_abi_type_size(ctx);
+	rz_flag_set(ctx->core->flags, flag_name, io_va, type_sz);
+	rz_meta_set(ctx->core->analysis, RZ_META_TYPE_DATA, io_va, type_sz, NULL);
 	ctx->n_types_flagged++;
 }
 
@@ -1106,7 +1120,7 @@ static void go_rtti_register_struct(GoRttiCtx *ctx, RzTypeDB *typedb, ut64 td_ra
 			break;
 		}
 		ut64 foff = ctx->field_offset_shifted ? (foff_raw >> 1) : foff_raw;
-		if (hdr->size > 0 && foff > hdr->size) {
+		if (foff > hdr->size) {
 			continue;
 		}
 		char raw_fname[GO_RTTI_MAX_NAME_LEN] = { 0 };
@@ -1148,7 +1162,7 @@ static void go_rtti_register_struct(GoRttiCtx *ctx, RzTypeDB *typedb, ut64 td_ra
 	}
 }
 
-static void go_rtti_flag_itab(GoRttiCtx *ctx, ut64 itab_raw, ut64 inter_raw, ut64 concrete_raw) {
+static void go_rtti_flag_itab(GoRttiCtx *ctx, ut64 itab_raw, ut64 inter_raw, ut64 concrete_raw, ut64 itab_sz) {
 	ut64 io_va = 0;
 	if (!go_rtti_to_io(ctx, itab_raw, &io_va)) {
 		return;
@@ -1176,11 +1190,14 @@ static void go_rtti_flag_itab(GoRttiCtx *ctx, ut64 itab_raw, ut64 inter_raw, ut6
 	if (rz_flag_get(ctx->core->flags, flag_name)) {
 		return;
 	}
-	rz_flag_set(ctx->core->flags, flag_name, io_va, ctx->ptrsize * 3);
+	ut64 sz = itab_sz ? itab_sz : (ctx->ptrsize * 3);
+	rz_flag_set(ctx->core->flags, flag_name, io_va, sz);
+	rz_meta_set(ctx->core->analysis, RZ_META_TYPE_DATA, io_va, sz, NULL);
 	ctx->n_itabs_flagged++;
 }
 
 static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
+	ut64 abi_sz = go_rtti_abi_type_size(ctx);
 	if (ctx->md.is_seq) {
 		if (!ctx->md.itabsize || UT64_ADD_OVFCHK(ctx->md.types, ctx->md.itaboffset)) {
 			return;
@@ -1193,7 +1210,6 @@ static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
 		// Go 1.27+ abi.ITab: Inter(0), Type(p), Hash(2p), Fun[1](24 on 64-bit, 12 on 32-bit).
 		ut64 fun0_off = ctx->ptrsize == 8 ? 24 : 12;
 		ut64 base_sz = ctx->ptrsize == 8 ? 32 : 16;
-		ut64 abi_sz = go_rtti_abi_type_size(ctx);
 		ut32 count = 0;
 		while (cur < end && count < GO_RTTI_MAX_ITABS) {
 			if (rz_interrupt_is_breaked(ctx->core->intr)) {
@@ -1225,7 +1241,7 @@ static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
 					}
 					step += extra;
 				}
-				go_rtti_flag_itab(ctx, cur, inter_raw, concrete_raw);
+				go_rtti_flag_itab(ctx, cur, inter_raw, concrete_raw, step);
 			}
 			if (step > end - cur) {
 				break;
@@ -1236,6 +1252,8 @@ static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
 		return;
 	}
 
+	// Go < 1.27 abi.ITab: Inter(0), Type(p), Hash(2p), _[4](2p+4), Fun[1](24 on 64-bit, 16 on 32-bit).
+	ut64 fun0_off = ctx->ptrsize == 8 ? 24 : 16;
 	ut64 n = RZ_MIN(ctx->md.itablinks_len, (ut64)GO_RTTI_MAX_ITABS);
 	for (ut64 i = 0; i < n; i++) {
 		if (rz_interrupt_is_breaked(ctx->core->intr)) {
@@ -1249,7 +1267,16 @@ static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
 			!go_rtti_read_raw_word(ctx, itab_raw + ctx->ptrsize, &concrete_raw)) {
 			continue;
 		}
-		go_rtti_flag_itab(ctx, itab_raw, inter_raw, concrete_raw);
+		ut64 itab_sz = fun0_off;
+		ut64 n_methods = 0;
+		if (go_rtti_read_raw_word(ctx, inter_raw + abi_sz + 2 * ctx->ptrsize, &n_methods) &&
+			n_methods > 0 && n_methods <= GO_RTTI_MAX_METHODS) {
+			ut64 fun_bytes = n_methods * ctx->ptrsize;
+			if (!UT64_ADD_OVFCHK(fun0_off, fun_bytes)) {
+				itab_sz = fun0_off + fun_bytes;
+			}
+		}
+		go_rtti_flag_itab(ctx, itab_raw, inter_raw, concrete_raw, itab_sz);
 	}
 }
 
@@ -1282,7 +1309,7 @@ RZ_IPI ut32 rz_core_analysis_recover_golang_rtti(RZ_NONNULL RzCore *core,
 		.baddr_shift = baddr_shift,
 		.pclntab_raw = hint->pclntab_vaddr - baddr_shift,
 		.funcnametab_raw = hint->funcnametab ? (hint->funcnametab - baddr_shift) : 0,
-		.functab_raw = hint->functab - baddr_shift,
+		.functab_raw = hint->functab ? (hint->functab - baddr_shift) : 0,
 		.nfunctab = hint->nfunctab,
 		.ptrsize = hint->ptrsize,
 		.version = hint->version,
