@@ -990,7 +990,43 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+/** \brief Both ESIL trace modes retain instruction accesses, only full traces can rewind. */
+static bool test_esil_trace_modes(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_core_analysis_esil_init_mem(core, NULL, 0x100000, 4096);
+	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+	mu_assert_notnull(esil, "initialize ESIL");
+	for (int forward = 0; forward < 2; forward++) {
+		esil->trace = forward ? rz_analysis_esil_trace_new_forward(esil) : rz_analysis_esil_trace_new(esil);
+		mu_assert_notnull(esil->trace, "create trace");
+		mu_assert_eq(esil->trace->stack_data == NULL, forward, "snapshot only for reverse execution");
+		rz_analysis_esil_trace_op(esil, 0x10, "42,rax,=,rax,0x100000,=[1]");
+		RzILTraceInstruction *ins = rz_analysis_esil_get_instruction_trace(esil->trace, 0);
+		mu_assert_notnull(ins, "logged instruction");
+		mu_assert_true(rz_analysis_il_reg_trace_contains(ins, "rax", RZ_IL_TRACE_OP_WRITE), "logged register write");
+		mu_assert_true(rz_analysis_il_reg_trace_contains(ins, "rax", RZ_IL_TRACE_OP_READ), "logged register read");
+		mu_assert_eq(rz_pvector_len(ins->write_mem_ops), 1, "logged memory write");
+		RzILTraceMemOp *mem = rz_pvector_at(ins->write_mem_ops, 0);
+		mu_assert_eq(mem->addr, 0x100000, "write address");
+		mu_assert_eq(mem->data_buf[0], 42, "written value");
+		mu_assert_eq(rz_core_esil_step_back(core), forward ? -1 : 1, "rewind requires a snapshot");
+		if (forward) {
+			mu_assert_false(rz_core_esil_continue_back(core), "no reverse history");
+			rz_analysis_esil_trace_restore(esil, 0);
+		}
+		mu_assert_eq(esil->trace->idx, forward, "trace position");
+		rz_analysis_esil_trace_free(esil->trace);
+		esil->trace = NULL;
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_esil_trace_modes);
 	mu_run_test(test_x86_zydis_semantic_prefixes);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);

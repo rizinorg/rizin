@@ -22,7 +22,7 @@ static bool analysis_emul_init(RzCore *core, RzConfigHold *hc, RzDebugTrace **dt
 	*et = esil->trace;
 
 	core->dbg->trace = rz_debug_trace_new();
-	esil->trace = rz_analysis_esil_trace_new(esil);
+	esil->trace = rz_analysis_esil_trace_new_forward(esil);
 
 	rz_config_hold_var(hc, "esil.romem", "dbg.trace", "dbg.follow", NULL);
 	rz_config_set(core->config, "esil.romem", "true");

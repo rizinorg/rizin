@@ -252,9 +252,10 @@ tail_return:
 	return tail_return_value;
 }
 
+/** \brief Rewind one instruction, returning -1 if there is no reversible trace. */
 RZ_API int rz_core_esil_step_back(RzCore *core) {
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
-	if (!esil || !esil->trace) {
+	if (!esil || !esil->trace || !esil->trace->stack_data) {
 		return -1;
 	}
 	if (esil->trace->idx > 0) {
@@ -265,9 +266,10 @@ RZ_API int rz_core_esil_step_back(RzCore *core) {
 	return 0;
 }
 
+/** \brief Rewind a reversible trace to the previous breakpoint or the initial state. */
 RZ_API bool rz_core_esil_continue_back(RZ_NONNULL RzCore *core) {
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
-	if (!esil || !esil->trace) {
+	if (!esil || !esil->trace || !esil->trace->stack_data) {
 		return false;
 	}
 
