@@ -21,9 +21,11 @@ RZ_API RZ_OWN RzAbsIntState *rz_absint_state_new(
 		free(state);
 		return NULL;
 	}
+	const RzAbsIntValueDomain *dom = val_domain(inst);
 	for (size_t i = 0; i < inst->il_ctx->reg_binding->regs_count; i++) {
 		const char *rname = inst->il_ctx->reg_binding->regs[i].name;
-		RzAbsIntVal *aval = val_domain(inst)->val_new_top();
+		ut32 rsize = inst->il_ctx->reg_binding->regs[i].size;
+		RzAbsIntVal *aval = dom->val_new_top_sized ? dom->val_new_top_sized(rsize) : dom->val_new_top();
 		if (!aval) {
 			rz_warn_if_reached();
 			goto err_globals;
@@ -31,7 +33,7 @@ RZ_API RZ_OWN RzAbsIntState *rz_absint_state_new(
 		ut64 reg_hash = rz_il_var_name_hash(rname);
 		if (!ht_up_insert(state->globals, reg_hash, aval)) {
 			RZ_LOG_ERROR("Failed to add %s to the global variable map.", rname);
-			val_domain(inst)->val_free(aval);
+			dom->val_free(aval);
 			goto err_globals;
 		}
 	}
@@ -94,18 +96,31 @@ RZ_API void rz_absint_state_set_pc_const(RzAbsIntState *state, ut64 pc) {
 }
 
 static bool reset_var_cb(void *user, const ut64 k, const void *v) {
-	const RzAbsIntValueDomain *dom = user;
-	if (v) {
+	const RzAbsIntInstance *inst = user;
+	const RzAbsIntValueDomain *dom = val_domain(inst);
+	if (!v) {
+		return true;
+	}
+	if (dom->set_top_sized) {
+		bool found = false;
+		ut64 width = inst->global_var_widths ? ht_uu_find(inst->global_var_widths, k, &found) : 0;
+		dom->set_top_sized((RzAbsIntVal *)v, found ? (ut32)width : 0);
+	} else {
 		dom->set_top((RzAbsIntVal *)v);
 	}
 	return true;
+}
+
+RZ_IPI void reset_globals_to_top(const RzAbsIntInstance *inst, RZ_BORROW RzAbsIntState *state) {
+	rz_return_if_fail(inst && state);
+	ht_up_foreach(state->globals, reset_var_cb, (void *)inst);
 }
 
 RZ_IPI bool reset_state(RzAbsIntInstance *inst, RZ_BORROW RzAbsIntState *state, ut64 entry_point) {
 	state->pc_state = RZ_ABSINT_PC_CONST;
 	state->pc = entry_point;
 
-	ht_up_foreach(state->globals, reset_var_cb, (void *)val_domain(inst));
+	reset_globals_to_top(inst, state);
 	var_set_clear(inst, state->locals);
 	var_set_clear(inst, state->lets);
 	return true;
@@ -336,44 +351,56 @@ RZ_API bool rz_absint_state_copy(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL R
 	return true;
 }
 
+typedef bool (*ValMergeFn)(RZ_BORROW RZ_INOUT RzAbsIntVal *a, RZ_BORROW RZ_IN const RzAbsIntVal *b);
+
 typedef struct {
-	const RzAbsIntValueDomain *dom;
+	ValMergeFn merge;
 	HtUP *b;
 	bool changed;
-} JoinVarsCtx;
+} MergeVarsCtx;
 
-static bool join_vars_cb(void *user, const ut64 k, const void *v) {
-	JoinVarsCtx *ctx = user;
+static bool merge_vars_cb(void *user, const ut64 k, const void *v) {
+	MergeVarsCtx *ctx = user;
 	RzAbsIntVal *bv = ht_up_find(ctx->b, k, NULL);
 	if (!v || !bv) {
 		return true;
 	}
-	if (ctx->dom->join((RzAbsIntVal *)v, bv)) {
+	if (ctx->merge((RzAbsIntVal *)v, bv)) {
 		ctx->changed = true;
 	}
 	return true;
 }
 
 /**
- * \brief Join (least upper bound) on var sets
+ * \brief Merge (join or widen) var sets in place
  * \return True if a was changed
  */
-static bool join_vars(RzAbsIntInstance *inst, RZ_BORROW RZ_INOUT HtUP *a, RZ_BORROW RZ_IN HtUP *b) {
+static bool merge_vars(RZ_BORROW RZ_INOUT HtUP *a, RZ_BORROW RZ_IN HtUP *b, ValMergeFn merge) {
 	if (!ht_up_size(a) || !ht_up_size(b)) {
 		return false;
 	}
-	JoinVarsCtx ctx = {
-		.dom = val_domain(inst),
+	MergeVarsCtx ctx = {
+		.merge = merge,
 		.b = b,
 		.changed = false,
 	};
-	ht_up_foreach(a, join_vars_cb, &ctx);
+	ht_up_foreach(a, merge_vars_cb, &ctx);
 	return ctx.changed;
 }
 
 RZ_IPI bool join_state(RzAbsIntInstance *inst, RZ_BORROW RZ_INOUT RzAbsIntState *a, RZ_BORROW RZ_IN const RzAbsIntState *b) {
-	bool global_change = join_vars(inst, a->globals, b->globals);
-	bool local_change = join_vars(inst, a->locals, b->locals);
+	ValMergeFn merge = val_domain(inst)->join;
+	bool global_change = merge_vars(a->globals, b->globals, merge);
+	bool local_change = merge_vars(a->locals, b->locals, merge);
 	// lets are not be relevant here since they are immutable within their scope
+	return global_change || local_change;
+}
+
+RZ_IPI bool widen_state(RzAbsIntInstance *inst, RZ_BORROW RZ_INOUT RzAbsIntState *a, RZ_BORROW RZ_IN const RzAbsIntState *b) {
+	const RzAbsIntValueDomain *dom = val_domain(inst);
+	ValMergeFn merge = dom->widen ? dom->widen : dom->join;
+	bool global_change = merge_vars(a->globals, b->globals, merge);
+	bool local_change = merge_vars(a->locals, b->locals, merge);
+	// lets are not relevant here since they are immutable within their scope
 	return global_change || local_change;
 }

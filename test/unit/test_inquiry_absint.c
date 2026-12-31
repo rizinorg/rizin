@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "../../librz/inquiry/absint/absint_priv.h"
+#include <rz_il/rz_il_abstract.h>
 
 #include "minunit.h"
 
@@ -10,6 +11,9 @@ typedef struct test_absint_t {
 	RzIO *io;
 	RzILCache *il_cache;
 	RzAbsIntInstance *inst;
+	size_t lift_calls;
+	ut64 watched_addr;
+	size_t watched_lift_calls;
 	/**
 	 * Served for its address in place of what the cache lifts. Every other address then fails
 	 * to lift, which leaves successors uninterpreted but still records the edges to them and their entry states.
@@ -23,6 +27,10 @@ static RzAbsIntIOReadResult io_read(RzAbsIntIOReadRequest *req, void *user) {
 
 static RzAbsIntLiftBlockResult lift_block(ut64 addr, const RzILCacheBlock **block_out, void *user) {
 	TestInterp *interp = user;
+	interp->lift_calls++;
+	if (interp->watched_addr && addr == interp->watched_addr) {
+		interp->watched_lift_calls++;
+	}
 	if (interp->handmade) {
 		if (addr != interp->handmade->addr) {
 			return RZ_ABSINT_LIFT_BLOCK_RESULT_FAILED;
@@ -1428,7 +1436,739 @@ bool test_absint_state_pool_reuse(void) {
 	mu_end;
 }
 
+static TestInterp *interp_new_with_domain(const char *arch, int bits, ut64 baddr, const char *url, RzAbsIntBuiltinValueDomain dom_id) {
+	TestInterp *interp = RZ_NEW0(TestInterp);
+	interp->analysis = rz_analysis_new(NULL);
+	rz_analysis_use(interp->analysis, arch);
+	rz_analysis_set_bits(interp->analysis, bits);
+	interp->io = rz_io_new();
+	interp->io->va = 1;
+	interp->il_cache = rz_il_cache_new(interp->analysis, interp->io, RZ_IL_CACHE_CONFIG_NOP_UNLIFTED);
+	RzAbsIntConfig config = {
+		.val_domain = rz_absint_builtin_value_domain(dom_id),
+		.cb_user = interp,
+		.io_read = io_read,
+		.lift_block = lift_block
+	};
+	if (!config.val_domain) {
+		rz_il_cache_free(interp->il_cache);
+		rz_io_free(interp->io);
+		rz_analysis_free(interp->analysis);
+		free(interp);
+		return NULL;
+	}
+	interp->inst = rz_absint_instance_new(interp->analysis, &config);
+	RzIODesc *desc = rz_io_open_at(interp->io, url, RZ_PERM_RX, 0644, baddr, NULL);
+	if (!desc) {
+		mu_perror("load code");
+		return NULL;
+	}
+	return interp;
+}
+
+static bool test_absint_known_bits_domain(void) {
+	/*
+	 * x86-64:
+	 * 0x1000: and eax, 1       ; 83 e0 01  -> eax has upper 31 bits known zero
+	 * 0x1003: cmp eax, 2       ; 83 f8 02  -> ZF must be false
+	 * 0x1006: je 0x1020        ; 74 18     -> dead branch pruned under known_bits
+	 * 0x1008: xor ebx, ebx     ; 31 db     -> ebx = 0 via same-var identity
+	 * 0x100a: ret              ; c3
+	 */
+	const char *hex = "hex://83e00183f802741831dbc3";
+	TestInterp *interp = interp_new_with_domain("x86", 64, 0x1000, hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init known_bits interp");
+	mu_assert_notnull(interp->inst, "inst");
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x1000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "run ok");
+	mu_assert_notnull(res, "res");
+
+	/* The dead 0x1020 branch must NOT be in res->blocks */
+	RzAbsIntBlock *blocks[8] = { 0 };
+	size_t nblocks = do_extract_blocks(res, blocks, 8);
+	mu_assert_true(nblocks >= 1, "at least 1 block");
+	for (size_t i = 0; i < nblocks; i++) {
+		mu_assert_neq(block_start(blocks[i]), 0x1020, "dead opaque target 0x1020 pruned");
+	}
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+
+	/* Also verify driver runs with RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS */
+	RzAnalysis *a = rz_analysis_new(NULL);
+	rz_analysis_use(a, "x86");
+	rz_analysis_set_bits(a, 64);
+	RzIO *io = rz_io_new();
+	io->va = 1;
+	rz_io_open_at(io, hex, RZ_PERM_RX, 0644, 0x1000, NULL);
+	RzInterrupt *intr = rz_interrupt_new();
+	RzSetU *entries = rz_set_u_new();
+	rz_set_u_add(entries, 0x1000);
+	RzAbsIntDriverConfig dcfg = {
+		.intr = intr,
+		.analysis = a,
+		.io = io,
+		.fcn_entry_points = entries,
+		.dimens = RZ_ABSINT_RESULT_DIMEN_BASE,
+		.trace_opts = RZ_ABSINT_TRACE_NONE,
+		.val_domain = RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+		.n_threads = 1
+	};
+	mu_assert_true(rz_absint_driver_run(&dcfg), "driver ok with known_bits");
+	rz_set_u_free(entries);
+	rz_interrupt_free(intr);
+	rz_io_free(io);
+	rz_analysis_free(a);
+	mu_end;
+}
+
+static bool test_absint_known_bits_64bit_opaque_and_non_opaque(void) {
+	/*
+	 * 64-bit opaque branch (TOP(0) promoted to 64-bit on `and rax, 1`):
+	 * 0x1000: and rax, 1       ; 48 83 e0 01  -> upper 63 bits of rax known zero
+	 * 0x1004: cmp rax, 2       ; 48 83 f8 02  -> ZF must be false
+	 * 0x1008: je 0x1020        ; 74 16        -> dead branch pruned under known_bits
+	 * 0x100a: xor rbx, rbx     ; 48 31 db     -> rbx = 0 via same-var identity
+	 * 0x100d: ret              ; c3
+	 */
+	const char *opaque_hex = "hex://4883e0014883f80274164831dbc3";
+	TestInterp *interp = interp_new_with_domain("x86", 64, 0x1000, opaque_hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init 64-bit opaque interp");
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x1000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "64-bit opaque run ok");
+	mu_assert_notnull(res, "res");
+
+	RzAbsIntBlock *blocks[8] = { 0 };
+	size_t nblocks = do_extract_blocks(res, blocks, 8);
+	mu_assert_true(nblocks >= 1, "at least 1 block");
+	for (size_t i = 0; i < nblocks; i++) {
+		mu_assert_neq(block_start(blocks[i]), 0x1020, "64-bit dead opaque target 0x1020 pruned");
+	}
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+
+	/*
+	 * Negative test: non-opaque 64-bit branch (`cmp rax, 1` after `and rax, 1`)
+	 * must NOT be pruned because bit 0 of rax is unknown (0 or 1).
+	 * 0x1000: and rax, 1       ; 48 83 e0 01
+	 * 0x1004: cmp rax, 1       ; 48 83 f8 01
+	 * 0x1008: je 0x1010        ; 74 06
+	 * 0x100a: mov eax, 1       ; b8 01 00 00 00
+	 * 0x100f: ret              ; c3
+	 * 0x1010: mov eax, 2       ; b8 02 00 00 00
+	 * 0x1015: ret              ; c3
+	 */
+	const char *non_opaque_hex = "hex://4883e0014883f8017406b801000000c3b802000000c3";
+	interp = interp_new_with_domain("x86", 64, 0x1000, non_opaque_hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init 64-bit non-opaque interp");
+
+	res = NULL;
+	code = rz_absint_run(interp->inst, 0x1000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "64-bit non-opaque run ok");
+	mu_assert_notnull(res, "res");
+
+	nblocks = do_extract_blocks(res, blocks, 8);
+	bool seen_fallthrough = false;
+	bool seen_taken = false;
+	for (size_t i = 0; i < nblocks; i++) {
+		if (block_start(blocks[i]) == 0x100a) {
+			seen_fallthrough = true;
+		} else if (block_start(blocks[i]) == 0x1010) {
+			seen_taken = true;
+		}
+	}
+	mu_assert_true(seen_fallthrough, "non-opaque fallthrough 0x100a kept");
+	mu_assert_true(seen_taken, "non-opaque branch target 0x1010 kept");
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+	mu_end;
+}
+
+#include <rz_il/rz_il_opbuilder_begin.h>
+
+typedef struct {
+	const char *name;
+	bool expect_const;
+	ut32 expect_width;
+	ut64 expect_value;
+} GlobalWidthExpectation;
+
+static bool check_global_width(RzAbsIntInstance *inst, RzAbsIntResult *res, void *user) {
+	const GlobalWidthExpectation *expect = user;
+	RzAbsIntBlock *entry = rz_interval_tree_at(&res->blocks, res->entry);
+	RzAbsIntBlock *next = entry ? rz_interval_tree_at(&res->blocks, block_end(entry)) : NULL;
+	if (!next) {
+		return false;
+	}
+	RzAbsIntVal *val = ht_up_find(next->entry_state->globals, rz_il_var_name_hash(expect->name), NULL);
+	if (!val) {
+		return false;
+	}
+	RzBitVector bv;
+	rz_bv_init(&bv, 64);
+	bool is_const = val_domain(inst)->to_concrete_const(val, &bv);
+	bool ret;
+	if (!expect->expect_const) {
+		ret = !is_const;
+	} else {
+		bool val_ok = expect->expect_width > 64
+			? (expect->expect_value == 0 && rz_bv_is_zero_vector(&bv))
+			: (rz_bv_to_ut64(&bv) == expect->expect_value);
+		ret = is_const && rz_bv_len(&bv) == expect->expect_width && val_ok;
+	}
+	rz_bv_fini(&bv);
+	return ret;
+}
+
+static bool run_single_effect_check_x86_64(RZ_OWN RzILOpEffect *effect, RzAbsIntBuiltinValueDomain dom_id,
+	SingleEffectCheck check, void *user) {
+	bool ret = false;
+	TestInterp *interp = interp_new_with_domain("x86", 64, 0, "hex://90", dom_id);
+	if (!interp) {
+		rz_il_op_effect_free(effect);
+		return false;
+	}
+	RzILCacheInsnPkt pkt = { .effect = effect, .insn_pkt_size = 1 };
+	RzILCacheBlock block = { .il_ops = rz_pvector_new(NULL), .size = 1, .addr = 0 };
+	rz_pvector_push(block.il_ops, &pkt);
+	interp->handmade = &block;
+
+	RzAbsIntResult *res = NULL;
+	if (rz_absint_run(interp->inst, 0, RZ_ABSINT_RESULT_DIMEN_BASE, &res) == RZ_ABSINT_RESULT_OK && res) {
+		ret = check(interp->inst, res, user);
+	}
+	rz_absint_result_free(interp->inst, res);
+	rz_pvector_free(block.il_ops);
+	rz_il_op_effect_free(effect);
+	interp_free(interp);
+	return ret;
+}
+
+static bool test_absint_same_var_cast_fill_and_width(void) {
+	/*
+	 * Negative test: zext(eax) == sext(eax) must NOT fold to true.
+	 * Use ITE so we observe whether the comparison folded to constant true (1) or stayed unknown (not const).
+	 */
+	RzILOpPure *eax_z1 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_s1 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_s1_fill = UNSIGNED(32, VARG("rax"));
+	RzILOpEffect *eff_eq = SETG("rbx",
+		ITE(EQ(CAST(64, IL_FALSE, eax_z1), CAST(64, MSB(eax_s1_fill), eax_s1)), U64(1), U64(2)));
+	mu_assert_true(run_single_effect_check_x86_64(eff_eq, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = false }),
+		"zext(eax) == sext(eax) must not fold to true");
+
+	/* Negative test: zext(eax) ^ sext(eax) must NOT fold to 0 */
+	RzILOpPure *eax_z2 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_s2 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_s2_fill = UNSIGNED(32, VARG("rax"));
+	RzILOpEffect *eff_xor = SETG("rbx",
+		LOGXOR(CAST(64, IL_FALSE, eax_z2), CAST(64, MSB(eax_s2_fill), eax_s2)));
+	mu_assert_true(run_single_effect_check_x86_64(eff_xor, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = false }),
+		"zext(eax) ^ sext(eax) must not fold to 0");
+
+	/* Positive test: sext(eax) == sext(eax) folds to true, sext(eax) ^ sext(eax) folds to 64-bit 0 */
+	RzILOpPure *eax_sa1 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_sa1_fill = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_sb1 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_sb1_fill = UNSIGNED(32, VARG("rax"));
+	RzILOpEffect *eff_sext_eq = SETG("rbx",
+		ITE(EQ(CAST(64, MSB(eax_sa1_fill), eax_sa1), CAST(64, MSB(eax_sb1_fill), eax_sb1)), U64(1), U64(2)));
+	mu_assert_true(run_single_effect_check_x86_64(eff_sext_eq, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 1 }),
+		"sext(eax) == sext(eax) folds to true");
+
+	RzILOpPure *eax_sa2 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_sa2_fill = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_sb2 = UNSIGNED(32, VARG("rax"));
+	RzILOpPure *eax_sb2_fill = UNSIGNED(32, VARG("rax"));
+	RzILOpEffect *eff_sext_xor = SETG("rbx",
+		LOGXOR(CAST(64, MSB(eax_sa2_fill), eax_sa2), CAST(64, MSB(eax_sb2_fill), eax_sb2)));
+	mu_assert_true(run_single_effect_check_x86_64(eff_sext_xor, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"sext(eax) ^ sext(eax) folds to 64-bit 0");
+
+	/* Non-pc_size global register widths (16-bit cwd, 128-bit xmm0 on x86-64) must preserve exact width */
+	RzILOpEffect *eff_cwd = SETG("cwd", LOGXOR(VARG("cwd"), VARG("cwd")));
+	mu_assert_true(run_single_effect_check_x86_64(eff_cwd, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "cwd", .expect_const = true, .expect_width = 16, .expect_value = 0 }),
+		"16-bit cwd ^ cwd yields 16-bit zero");
+
+	RzILOpEffect *eff_xmm = SETG("xmm0", SUB(VARG("xmm0"), VARG("xmm0")));
+	mu_assert_true(run_single_effect_check_x86_64(eff_xmm, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "xmm0", .expect_const = true, .expect_width = 128, .expect_value = 0 }),
+		"128-bit xmm0 - xmm0 yields 128-bit zero");
+
+	/* Sized TOP let variable under known_bits resolves exact width (64-bit rax, 16-bit cwd) */
+	RzILOpEffect *eff_let_kb = SETG("rbx",
+		LET("u", VARG("rax"), LOGXOR(VARLP("u"), VARLP("u"))));
+	mu_assert_true(run_single_effect_check_x86_64(eff_let_kb, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"known_bits let u = rax -> u ^ u folds to 64-bit 0");
+
+	RzILOpEffect *eff_let_cwd = SETG("cwd",
+		LET("u", VARG("cwd"), LOGXOR(VARLP("u"), VARLP("u"))));
+	mu_assert_true(run_single_effect_check_x86_64(eff_let_cwd, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "cwd", .expect_const = true, .expect_width = 16, .expect_value = 0 }),
+		"known_bits let u = cwd -> u ^ u folds to 16-bit 0");
+
+	/* Untyped/TOP local variable under const domain must not fabricate pc_size zero */
+	RzILOpEffect *eff_let_const = SETG("rbx",
+		LET("u", VARG("rax"), LOGXOR(VARLP("u"), VARLP("u"))));
+	mu_assert_true(run_single_effect_check_x86_64(eff_let_const, RZ_ABSINT_VALUE_DOMAIN_CONST,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = false }),
+		"const-domain TOP let u ^ u does not fabricate pc_size zero");
+	mu_end;
+}
+
+static bool test_absint_known_bits_loop_widening(void) {
+	/*
+	 * Single loop:
+	 * 0x1000: xor rax, rax       ; 48 31 c0
+	 * 0x1003: add rax, 8         ; 48 83 c0 08   <-- loop header
+	 * 0x1007: test cl, cl        ; 84 c9
+	 * 0x1009: jne 0x1003         ; 75 f8
+	 * 0x100b: test rax, 7        ; 48 a9 07 00 00 00
+	 * 0x1011: jne 0x1030         ; 75 1d         -> dead branch pruned (rax & 7 == 0)
+	 * 0x1013: ret                ; c3
+	 */
+	const char *loop_hex = "hex://4831c04883c00884c975f848a907000000751dc3";
+	TestInterp *interp = interp_new_with_domain("x86", 64, 0x1000, loop_hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init loop widening interp");
+	interp->watched_addr = 0x1003;
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x1000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "loop widening run ok");
+	mu_assert_notnull(res, "res");
+	mu_assert("loop header converges in <= 10 iterations", interp->watched_lift_calls > 0 && interp->watched_lift_calls <= 10);
+
+	RzAbsIntBlock *loop_hdr = rz_interval_tree_at(&res->blocks, 0x1003);
+	mu_assert_notnull(loop_hdr, "loop header block exists");
+	mu_assert("loop header join_count <= 10", loop_hdr->join_count <= 10);
+
+	/* Dead target 0x1030 must be pruned because alignment rax & 7 == 0 is preserved */
+	mu_assert_null(rz_interval_tree_at(&res->blocks, 0x1030), "dead misaligned target 0x1030 pruned");
+
+	RzAbsIntBlock *exit_blk = rz_interval_tree_at(&res->blocks, 0x100b);
+	mu_assert_notnull(exit_blk, "loop exit block exists");
+	RzAbsIntVal *rax_av = ht_up_find(exit_blk->entry_state->globals, rz_il_var_name_hash("rax"), NULL);
+	mu_assert_notnull(rax_av, "rax in exit state");
+	const RzILAbsVal *rax_kb = (const RzILAbsVal *)rz_absint_val_unpack(rax_av);
+	mu_assert_eq(rax_kb->kind, RZ_IL_ABS_KNOWN_BITS, "rax stays known_bits after widening");
+	mu_assert_eq(rax_kb->width, 64, "rax width 64");
+	mu_assert_eq(rax_kb->data.bits.zeros & 7ULL, 7ULL, "rax low 3 bits known zero");
+	mu_assert_eq(rax_kb->data.bits.ones & 7ULL, 0ULL, "rax low 3 bits not one");
+
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+
+	/*
+	 * Nested loop (would take O(64^2) without widening):
+	 * 0x1000: xor rax, rax       ; 48 31 c0
+	 * 0x1003: xor rbx, rbx       ; 48 31 db      <-- outer loop header
+	 * 0x1006: add rbx, 4         ; 48 83 c3 04   <-- inner loop header
+	 * 0x100a: test dl, dl        ; 84 d2
+	 * 0x100c: jne 0x1006         ; 75 f8
+	 * 0x100e: add rax, 8         ; 48 83 c0 08
+	 * 0x1012: test cl, cl        ; 84 c9
+	 * 0x1014: jne 0x1003         ; 75 ed
+	 * 0x1016: ret                ; c3
+	 */
+	const char *nested_hex = "hex://4831c04831db4883c30484d275f84883c00884c975edc3";
+	interp = interp_new_with_domain("x86", 64, 0x1000, nested_hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init nested loop interp");
+
+	res = NULL;
+	code = rz_absint_run(interp->inst, 0x1000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "nested loop run ok");
+	mu_assert_notnull(res, "nested res");
+	mu_assert("nested loop converges fast (<= 40 lifts)", interp->lift_calls <= 40);
+
+	RzAbsIntBlock *ret_blk = rz_interval_tree_at(&res->blocks, 0x1016);
+	mu_assert_notnull(ret_blk, "nested loop exit block exists");
+	const RzILAbsVal *n_rax = (const RzILAbsVal *)rz_absint_val_unpack(
+		ht_up_find(ret_blk->entry_state->globals, rz_il_var_name_hash("rax"), NULL));
+	const RzILAbsVal *n_rbx = (const RzILAbsVal *)rz_absint_val_unpack(
+		ht_up_find(ret_blk->entry_state->globals, rz_il_var_name_hash("rbx"), NULL));
+	mu_assert_notnull(n_rax, "nested rax");
+	mu_assert_notnull(n_rbx, "nested rbx");
+	mu_assert_eq(n_rax->kind, RZ_IL_ABS_KNOWN_BITS, "nested rax known_bits");
+	mu_assert_eq(n_rax->data.bits.zeros & 7ULL, 7ULL, "nested rax low 3 bits known zero");
+	mu_assert_eq(n_rbx->kind, RZ_IL_ABS_KNOWN_BITS, "nested rbx known_bits");
+	mu_assert_eq(n_rbx->data.bits.zeros & 3ULL, 3ULL, "nested rbx low 2 bits known zero");
+
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+
+	/* Wide (>64-bit) widening drops changing 128-bit known-bits to TOP(128) in 1 step */
+	const RzAbsIntValueDomain *kb_dom = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(kb_dom, "kb_dom");
+	mu_assert_notnull(kb_dom->widen, "kb_dom->widen");
+	RzAbsIntVal *w1 = kb_dom->val_new_top();
+	RzAbsIntVal *w2 = kb_dom->val_new_top();
+	RzBitVector *bv1 = rz_bv_new_from_ut64(128, 1);
+	RzBitVector *bv2 = rz_bv_new_from_ut64(128, 2);
+	kb_dom->set_const_bv(w1, bv1);
+	kb_dom->set_const_bv(w2, bv2);
+	mu_assert_true(kb_dom->widen(w1, w2), "128-bit widen changes w1");
+	mu_assert_true(kb_dom->is_top(w1), "128-bit widen reaches TOP");
+	mu_assert_eq(kb_dom->val_bit_width(w1), 128, "128-bit widen preserves width");
+	mu_assert_false(kb_dom->widen(w1, w2), "128-bit widen idempotent at TOP");
+	rz_bv_free(bv1);
+	rz_bv_free(bv2);
+	kb_dom->val_free(w1);
+	kb_dom->val_free(w2);
+	mu_end;
+}
+
+static bool test_absint_known_bits_sized_top(void) {
+	/*
+	 * AArch64 uninitialized parameter x0 shifted left by 3 retains low 3 zero bits:
+	 * 0x10000: lsl x1, x0, #3    ; 01 f0 7d d3
+	 * 0x10004: tst x1, #7        ; 3f 08 40 f2
+	 * 0x10008: b.ne 0x10018      ; 81 00 00 54  -> dead branch pruned
+	 * 0x1000c: ret               ; c0 03 5f d6
+	 */
+	const char *shift_hex = "hex://01f07dd33f0840f281000054c0035fd6";
+	TestInterp *interp = interp_new_with_domain("arm", 64, 0x10000, shift_hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init aarch64 shift interp");
+
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "aarch64 shift run ok");
+	mu_assert_notnull(res, "res");
+	mu_assert_null(rz_interval_tree_at(&res->blocks, 0x10018), "dead branch after lsl #3 pruned");
+
+	RzAbsIntBlock *ret_blk = rz_interval_tree_at(&res->blocks, 0x1000c);
+	mu_assert_notnull(ret_blk, "fallthrough ret block exists");
+	const RzILAbsVal *x1_kb = (const RzILAbsVal *)rz_absint_val_unpack(
+		ht_up_find(ret_blk->entry_state->globals, rz_il_var_name_hash("x1"), NULL));
+	mu_assert_notnull(x1_kb, "x1 in ret state");
+	mu_assert_eq(x1_kb->kind, RZ_IL_ABS_KNOWN_BITS, "x1 known_bits after lsl #3 on uninit x0");
+	mu_assert_eq(x1_kb->width, 64, "x1 width 64");
+	mu_assert_eq(x1_kb->data.bits.zeros & 7ULL, 7ULL, "x1 low 3 bits known zero");
+
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+
+	/*
+	 * Post-call registers reset via eval_call retain sized TOP(64):
+	 * 0x10000: bl 0x11000        ; 00 04 00 94
+	 * 0x10004: lsl x1, x0, #3    ; 01 f0 7d d3
+	 * 0x10008: tst x1, #7        ; 3f 08 40 f2
+	 * 0x1000c: b.ne 0x10020      ; a1 00 00 54  -> dead branch pruned post-call
+	 * 0x10010: ret               ; c0 03 5f d6
+	 */
+	const char *post_call_hex = "hex://0004009401f07dd33f0840f2a1000054c0035fd6";
+	interp = interp_new_with_domain("arm", 64, 0x10000, post_call_hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init post-call interp");
+
+	res = NULL;
+	code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "post-call run ok");
+	mu_assert_notnull(res, "post-call res");
+	mu_assert_null(rz_interval_tree_at(&res->blocks, 0x10020), "post-call dead branch pruned");
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+
+	/* Uninitialized ARM32 32-bit r0 zero-extended to 64 bits retains upper 32 zero bits */
+	TestInterp *arm32 = interp_new_with_domain("arm", 32, 0, "hex://00f020e3", RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(arm32, "init arm32 interp");
+	RzILOpEffect *eff_arm32 = SETG("r1",
+		ITE(EQ(LOGAND(UNSIGNED(64, VARG("r0")), U64(0xffffffff00000000ULL)), U64(0)), U32(1), U32(2)));
+	RzILCacheInsnPkt pkt32 = { .effect = eff_arm32, .insn_pkt_size = 4 };
+	RzILCacheBlock blk32 = { .il_ops = rz_pvector_new(NULL), .size = 4, .addr = 0 };
+	rz_pvector_push(blk32.il_ops, &pkt32);
+	arm32->handmade = &blk32;
+	res = NULL;
+	code = rz_absint_run(arm32->inst, 0, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "arm32 zext run ok");
+	mu_assert_true(check_global_width(arm32->inst, res,
+			       &(GlobalWidthExpectation){ .name = "r1", .expect_const = true, .expect_width = 32, .expect_value = 1 }),
+		"UNSIGNED(64, r0) has upper 32 bits known zero");
+	rz_absint_result_free(arm32->inst, res);
+	rz_pvector_free(blk32.il_ops);
+	rz_il_op_effect_free(eff_arm32);
+	interp_free(arm32);
+
+	/* Uninitialized 16-bit cwd zero-extended to 64 bits retains upper 48 zero bits */
+	RzILOpEffect *eff_cwd_zext = SETG("rbx",
+		LOGAND(UNSIGNED(64, VARG("cwd")), U64(0xffffffffffff0000ULL)));
+	mu_assert_true(run_single_effect_check_x86_64(eff_cwd_zext, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"UNSIGNED(64, cwd) has upper 48 bits known zero");
+
+	/* REPEAT havoc (set_written_vars_to_top) preserves sized TOP(64) on rax */
+	RzILOpEffect *eff_rep = SEQ2(
+		REPEAT(VARG("zf"), SETG("rax", ADD(VARG("rax"), U64(1)))),
+		SETG("rbx", LOGAND(SHIFTL0(VARG("rax"), U64(3)), U64(7))));
+	mu_assert_true(run_single_effect_check_x86_64(eff_rep, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"post-REPEAT rax retains TOP(64) for shift");
+
+	/* Unknown-address LOAD(8-bit) zero-extended to 64 bits retains upper 56 zero bits */
+	RzILOpEffect *eff_load_zext = SETG("rbx",
+		LOGAND(UNSIGNED(64, LOAD(VARG("rsi"))), U64(0xffffffffffffff00ULL)));
+	mu_assert_true(run_single_effect_check_x86_64(eff_load_zext, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS,
+			       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"UNSIGNED(64, LOAD(rsi)) has upper 56 bits known zero");
+	mu_end;
+}
+
+static bool test_absint_sdiv_smod(void) {
+	const RzAbsIntBuiltinValueDomain domains[2] = {
+		RZ_ABSINT_VALUE_DOMAIN_CONST,
+		RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS
+	};
+	for (size_t i = 0; i < 2; i++) {
+		RzAbsIntBuiltinValueDomain dom = domains[i];
+
+		/* Signed division and modulo across sign combinations */
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SDIV(U32((ut32)-7), U32(2))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = (ut32)-3 }),
+			"SDIV(-7, 2) == -3");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SMOD(U32((ut32)-7), U32(2))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = (ut32)-1 }),
+			"SMOD(-7, 2) == -1");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SDIV(U32((ut32)-7), U32((ut32)-2))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = 3 }),
+			"SDIV(-7, -2) == 3");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SMOD(U32((ut32)-7), U32((ut32)-2))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = (ut32)-1 }),
+			"SMOD(-7, -2) == -1");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SDIV(U32(7), U32((ut32)-2))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = (ut32)-3 }),
+			"SDIV(7, -2) == -3");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SMOD(U32(7), U32((ut32)-2))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = (ut32)-1 }),
+			"SMOD(7, -2) == -1");
+
+		/* Edge cases matching RzIL theory_bitv.c: div-by-0 and INT_MIN / -1 */
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SDIV(U32(7), U32(0))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = 0xffffffffU }),
+			"SDIV(7, 0) == -1");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SDIV(U32((ut32)-7), U32(0))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = 1 }),
+			"SDIV(-7, 0) == 1");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SMOD(U32(7), U32(0))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = 7 }),
+			"SMOD(7, 0) == 7");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SMOD(U32((ut32)-7), U32(0))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = (ut32)-7 }),
+			"SMOD(-7, 0) == -7");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SDIV(U32(0x80000000U), U32(0xffffffffU))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = 0x80000000U }),
+			"SDIV(INT32_MIN, -1) == INT32_MIN");
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SMOD(U32(0x80000000U), U32(0xffffffffU))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 32, .expect_value = 0 }),
+			"SMOD(INT32_MIN, -1) == 0");
+
+		/* Non-constant operand produces TOP */
+		mu_assert_true(run_single_effect_check_x86_64(
+				       SETG("rbx", SDIV(VARG("rax"), U64(2))), dom,
+				       check_global_width, &(GlobalWidthExpectation){ .name = "rbx", .expect_const = false }),
+			"SDIV(TOP, 2) is non-const");
+	}
+	mu_end;
+}
+
+static bool test_absint_algebraic_identities(void) {
+	/* LOCAL variable x ^ x == 0 and x - x == 0 preserve exact local bit width */
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SEQ2(SETL("t", VARG("rax")), SETG("rbx", LOGXOR(VARL("t"), VARL("t")))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"LOCAL 64-bit t ^ t == 0");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SEQ2(SETL("t", VARG("cwd")), SETG("cwd", SUB(VARL("t"), VARL("t")))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "cwd", .expect_const = true, .expect_width = 16, .expect_value = 0 }),
+		"LOCAL 16-bit t - t == 0");
+
+	/* Bitvector complement identities: x & ~x == 0, x | ~x == ~0, x ^ ~x == ~0 */
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGAND(VARG("rax"), LOGNOT(VARG("rax")))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"x & ~x == 0");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGAND(LOGNOT(VARG("rax")), VARG("rax"))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"~x & x == 0");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGOR(VARG("rax"), LOGNOT(VARG("rax")))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = UT64_MAX }),
+		"x | ~x == ~0");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGOR(LOGNOT(VARG("rax")), VARG("rax"))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = UT64_MAX }),
+		"~x | x == ~0");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGXOR(VARG("rax"), LOGNOT(VARG("rax")))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = UT64_MAX }),
+		"x ^ ~x == ~0");
+
+	/* Boolean complement identities: b && !b == false, b || !b == true, b ^^ !b == true */
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", ITE(AND(VARG("zf"), INV(VARG("zf"))), U64(1), U64(2))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 2 }),
+		"b && !b == false");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", ITE(OR(INV(VARG("zf")), VARG("zf")), U64(1), U64(2))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 1 }),
+		"!b || b == true");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", ITE(XOR(VARG("zf"), INV(VARG("zf"))), U64(1), U64(2))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 1 }),
+		"b ^^ !b == true");
+
+	/* Consecutive multiplication evenness: x * (x +/- 1) has bit 0 known zero */
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGAND(MUL(VARG("rax"), ADD(VARG("rax"), U64(1))), U64(1))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"(x * (x + 1)) & 1 == 0");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGAND(MUL(SUB(VARG("rax"), U64(1)), VARG("rax")), U64(1))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"((x - 1) * x) & 1 == 0");
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGAND(MUL(VARG("rax"), ADD(VARG("rax"), U64(UT64_MAX))), U64(1))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = true, .expect_width = 64, .expect_value = 0 }),
+		"(x * (x + -1)) & 1 == 0");
+
+	/* Negative test: x * (x + 2) is NOT always even (3 * 5 == 15) */
+	mu_assert_true(run_single_effect_check_x86_64(
+			       SETG("rbx", LOGAND(MUL(VARG("rax"), ADD(VARG("rax"), U64(2))), U64(1))),
+			       RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS, check_global_width,
+			       &(GlobalWidthExpectation){ .name = "rbx", .expect_const = false }),
+		"(x * (x + 2)) & 1 must stay non-const");
+	mu_end;
+}
+
+#include <rz_il/rz_il_opbuilder_end.h>
+#include <rz_core.h>
+
+static bool test_absint_core_domain_and_comments(void) {
+	/* 1. RzCore inquiry.domain=known_bits prunes dead opaque branch */
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x100");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0x1000, 0x100);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_config_set_string(core->config, "inquiry.domain", "known_bits"), "set inquiry.domain=known_bits");
+	mu_assert_streq(rz_config_get_string(core->config, "inquiry.domain"), "known_bits", "inquiry.domain is known_bits");
+	mu_assert_false(rz_config_set_string(core->config, "inquiry.domain", "invalid_domain"), "reject invalid inquiry.domain");
+	mu_assert_true(rz_config_set_bool(core->config, "inquiry.comment", true), "set inquiry.comment=true");
+
+	/* and eax, 1; cmp eax, 2; je 0x1020; xor ebx, ebx; ret */
+	const ut8 opaque_code[] = { 0x83, 0xe0, 0x01, 0x83, 0xf8, 0x02, 0x74, 0x18, 0x31, 0xdb, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, opaque_code, sizeof(opaque_code)), "write code");
+	mu_assert_true(rz_core_inquiry_analyze_at(core, 0x1000), "rz_core_inquiry_analyze_at ok");
+
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0x1000);
+	mu_assert_notnull(fcn, "core inquiry created function");
+	mu_assert_null(rz_analysis_get_block_at(core->analysis, 0x1020), "core known_bits pruned dead block 0x1020");
+	rz_core_free(core);
+
+	/* 2. Invalid val_domain rejected cleanly by builtin lookup and rz_absint_driver_run */
+	mu_assert_null(rz_absint_builtin_value_domain((RzAbsIntBuiltinValueDomain)999), "invalid domain returns NULL");
+	RzAnalysis *a = rz_analysis_new(NULL);
+	rz_analysis_use(a, "x86");
+	rz_analysis_set_bits(a, 64);
+	RzIO *io = rz_io_new();
+	io->va = 1;
+	rz_io_open_at(io, "hex://c3", RZ_PERM_RX, 0644, 0x1000, NULL);
+	RzInterrupt *intr = rz_interrupt_new();
+	RzSetU *entries = rz_set_u_new();
+	rz_set_u_add(entries, 0x1000);
+	RzAbsIntDriverConfig bad_cfg = {
+		.intr = intr,
+		.analysis = a,
+		.io = io,
+		.fcn_entry_points = entries,
+		.dimens = RZ_ABSINT_RESULT_DIMEN_BASE,
+		.trace_opts = RZ_ABSINT_TRACE_NONE,
+		.val_domain = (RzAbsIntBuiltinValueDomain)999,
+		.n_threads = 1
+	};
+	mu_assert_false(rz_absint_driver_run(&bad_cfg), "driver rejects invalid val_domain");
+	rz_set_u_free(entries);
+	rz_interrupt_free(intr);
+	rz_io_free(io);
+	rz_analysis_free(a);
+
+	/* 3. RZ_ABSINT_RESULT_DIMEN_COMMENTS & kb_val_as_str formatting */
+	const char *cmt_hex = "hex://83e00131dbc3"; // 0x1000: and eax, 1; 0x1003: xor ebx, ebx; 0x1005: ret
+	TestInterp *interp = interp_new_with_domain("x86", 64, 0x1000, cmt_hex, RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	mu_assert_notnull(interp, "init comments interp");
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x1000, RZ_ABSINT_RESULT_DIMEN_COMMENTS, &res);
+	mu_assert_eq(code, RZ_ABSINT_RESULT_OK, "comments run ok");
+	mu_assert_notnull(res, "res");
+	mu_assert_notnull(res->comments, "comments table");
+
+	const char *c0 = ht_up_find(res->comments, 0x1000, NULL);
+	const char *c1 = ht_up_find(res->comments, 0x1003, NULL);
+	const char *c2 = ht_up_find(res->comments, 0x1005, NULL);
+	mu_assert_notnull(c0, "comment at 0x1000");
+	mu_assert_notnull(c1, "comment at 0x1003");
+	mu_assert_notnull(c2, "comment at 0x1005");
+	mu_assert("entry comment shows TOP", strstr(c0, RZ_ABSINT_STR_TOP) != NULL);
+	mu_assert("post-and comment formats known-bits", strstr(c1, "kb(") != NULL);
+	mu_assert("post-xor comment formats constant 0x0", strstr(c2, "0x0") != NULL);
+
+	const RzAbsIntValueDomain *kb_dom = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_KNOWN_BITS);
+	RzAbsIntVal *vtop = kb_dom->val_new_top_sized(64);
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	mu_assert_true(kb_dom->val_as_str(vtop, &sb), "kb_val_as_str TOP ok");
+	mu_assert_streq(rz_strbuf_get(&sb), RZ_ABSINT_STR_TOP, "kb_val_as_str TOP string");
+	rz_strbuf_fini(&sb);
+	kb_dom->val_free(vtop);
+
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_absint_known_bits_domain);
+	mu_run_test(test_absint_known_bits_64bit_opaque_and_non_opaque);
+	mu_run_test(test_absint_same_var_cast_fill_and_width);
+	mu_run_test(test_absint_known_bits_loop_widening);
+	mu_run_test(test_absint_known_bits_sized_top);
+	mu_run_test(test_absint_sdiv_smod);
+	mu_run_test(test_absint_algebraic_identities);
+	mu_run_test(test_absint_core_domain_and_comments);
 	mu_run_test(test_absint_block_resolve_bounds_single);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, false);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, true);

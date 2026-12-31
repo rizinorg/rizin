@@ -7,6 +7,7 @@ rz_inquiry_sources = [
   'absint/interpreter.c',
   'absint/driver.c',
   'absint/val_domain_constant.c',
+  'absint/val_domain_known_bits.c',
   'absint/state.c',
 ]
 

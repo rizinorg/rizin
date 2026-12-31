@@ -3783,6 +3783,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	rz_config_add_set(cfg, "inquiry.trace", "Print information during analysis for debugging (options: ilblock, evalblock, bounds. Set log.level=2)", NULL);
 	rz_config_add_integer(cfg, "inquiry.threads", "Number of threads to use for abstract interpreter", 1);
 	rz_config_set_validator(cfg, "inquiry.threads", var_validator_int_positive, NULL);
+	rz_config_add_options(cfg, "inquiry.domain", "Abstract value domain used by inquiry analysis (const, known_bits)", "const", "known_bits", NULL);
 
 	return true;
 }
