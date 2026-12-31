@@ -10,6 +10,9 @@ ilq
 pi 6
 ao @ 0x401042~type:,jump:,fail:
 ao @ 0x401045~type:,jump:,fail:
+pa BranchF 0x40104d @ 0x401042
+pa ImpAdCallFPR4 0x401090, 0x0 @ 0x401045
+pa Branch 0x40104f @ 0x40104a
 aa
 aflq
 axtq @ 0x401090
@@ -40,6 +43,9 @@ fail: 0x00401045
 type: call
 jump: 0x00401090
 fail: 0x0040104a
+1c0d00
+0a00000000
+1e0f00
 0x00401040 entry0
 0x00401090 sym.Module1.proc_0
 0x00401045

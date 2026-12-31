@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_analysis.h>
+#include <rz_asm.h>
 #include "minunit.h"
 
 static RzAnalysis *new_analysis(void) {
@@ -129,10 +130,165 @@ static bool test_bad_records(void) {
 	mu_end;
 }
 
+static bool test_assemble_roundtrip(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "rz_asm_new");
+	mu_assert_true(rz_asm_setup(a, "vb6", 32, false), "rz_asm_setup vb6");
+	unsigned assembled = 0;
+	for (unsigned table = 0; table < 6; table++) {
+		for (unsigned index = 0; index < (table ? 256 : 251); index++) {
+			ut8 bytes[16] = { 0 };
+			unsigned pos = table ? 2 : 1;
+			if (table) {
+				bytes[0] = 0xfa + table;
+			}
+			bytes[pos - 1] = index;
+			bytes[pos] = table == 4 && index >= 0xaa && index <= 0xad && index != 0xab ? 10 : 8;
+			// Non-zero operand pattern after the 16-bit count field to verify little-endian encoding.
+			for (unsigned k = pos + 2; k < sizeof(bytes); k++) {
+				bytes[k] = (ut8)(k & 0x7f);
+			}
+			RzAsmOp dec1 = { 0 };
+			rz_asm_op_init(&dec1);
+			int n = rz_asm_disassemble(a, &dec1, bytes, sizeof(bytes));
+			if (n <= 0) {
+				rz_asm_op_fini(&dec1);
+				continue;
+			}
+			char *text1 = rz_str_dup(rz_asm_op_get_asm(&dec1));
+			rz_asm_op_fini(&dec1);
+			mu_assert_notnull(text1, "disassembled text");
+
+			RzAsmOp enc = { 0 };
+			rz_asm_op_init(&enc);
+			char *err = NULL;
+			RzAsmAssembleStatus st = rz_asm_assemble_instruction(a, &enc, text1, &err);
+			mu_assert_eq(st, RZ_ASM_ASSEMBLE_OK, text1);
+			mu_assert_null(err, text1);
+			mu_assert_true(enc.size > 0, text1);
+
+			if (table == 0 && rz_asm_op_get_buf(&enc)[0] == index) {
+				mu_assert_eq(enc.size, n, text1);
+				mu_assert_memeq(rz_asm_op_get_buf(&enc), bytes, n, text1);
+			} else {
+				mu_assert_true(enc.size <= n, text1);
+			}
+
+			RzAsmOp dec2 = { 0 };
+			rz_asm_op_init(&dec2);
+			int n2 = rz_asm_disassemble(a, &dec2, rz_asm_op_get_buf(&enc), enc.size);
+			mu_assert_eq(n2, enc.size, text1);
+			mu_assert_streq(rz_asm_op_get_asm(&dec2), text1, "round-trip disasm");
+
+			rz_asm_op_fini(&dec2);
+			rz_asm_op_fini(&enc);
+			free(text1);
+			assembled++;
+		}
+	}
+	mu_assert_eq(assembled, 1158, "round-tripped opcodes");
+
+	// Additional operand forms: case insensitivity, bare frame offsets, empty counted list, negative 64-bit literal.
+	static const struct {
+		const char *text;
+		const char *hex;
+	} extra[] = {
+		{ "branch 0x1234", "1e3412" },
+		{ "FLdI2 [EBP - 0x8000]", "6b0080" },
+		{ "FLdI2 [ebp]", "6b0000" },
+		{ "FLdI2 -0x10", "6bf0ff" },
+		{ "FLdI2 0xfff0", "6bf0ff" },
+		{ "LitStr 0x3", "1b0300" },
+		{ "LitStr pool[0x3]", "1b0300" },
+		{ "OnGoto {}", "fe960000" },
+		{ "OnGoto {0x10, 0x30}", "fe96040010003000" },
+		{ "LitCy -1", "f6ffffffffffffffff" },
+		{ "LitCy 0x0102030405060708", "f60807060504030201" },
+		{ "LitI2_Byte -1", "f4ff" },
+		{ "LitI2 -1", "f3ffff" },
+		{ "LitI4 -1", "f5ffffffff" },
+		{ "Resume 0xffff", "fd0cffff" },
+		{ "OnErrorGoto 0x0", "4b0000" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(extra); i++) {
+		RzAsmOp op = { 0 };
+		rz_asm_op_init(&op);
+		char *err = NULL;
+		RzAsmAssembleStatus st = rz_asm_assemble_instruction(a, &op, extra[i].text, &err);
+		mu_assert_eq(st, RZ_ASM_ASSEMBLE_OK, extra[i].text);
+		mu_assert_null(err, extra[i].text);
+		char *hex = rz_asm_op_get_hex(&op);
+		mu_assert_streq(hex, extra[i].hex, extra[i].text);
+		free(hex);
+		rz_asm_op_fini(&op);
+	}
+	rz_asm_free(a);
+	mu_end;
+}
+
+static bool test_assemble_errors(void) {
+	static const struct {
+		const char *text;
+		RzAsmAssembleStatus status;
+	} bad[] = {
+		{ "", RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION },
+		{ "   ", RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION },
+		{ "NoSuchOpcode", RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION },
+		{ "ExitProc 0x1", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "Branch", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "Branch 0x10000", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "ImpAdCallFPR4 pool[0x0] 0x0", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "FLdI2 [eax + 0x4]", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "FLdI2 [ebp + ]", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "FLdI2 [ebp + 0x8000]", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "FLdI2 [ebp - 0x8001]", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "FLdI2 [ebp + 0x4", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "FLdI2 0x10000", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "FLdI2 xyz", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitStr pool[xyz]", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitStr pool[0x1", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitStr pool[0x10000]", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "LitStr 0x10000", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "LitStr xyz", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitI2_Byte 0x100", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "LitI2_Byte -0x81", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "LitI2_Byte xyz", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitI2 0x10000", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "LitI2 xyz", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitI4 0x100000000", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "LitI4 xyz", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitCy -xyz", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LitCy xyz", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "OnGoto 0x10", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "OnGoto {0x10 0x20}", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "OnGoto {0x10, 0x20", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "OnGoto {0x10000}", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+		{ "LateMemNamedCall pool[0x0] 0x1, {pool[0x2]}", RZ_ASM_ASSEMBLE_INVALID_OPERANDS },
+		{ "LateMemNamedCall pool[0x10000], 0x1, {pool[0x2]}", RZ_ASM_ASSEMBLE_OUT_OF_RANGE },
+	};
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "rz_asm_new");
+	mu_assert_true(rz_asm_setup(a, "vb6", 32, false), "rz_asm_setup vb6");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bad); i++) {
+		RzAsmOp op = { 0 };
+		rz_asm_op_init(&op);
+		char *err = NULL;
+		RzAsmAssembleStatus st = rz_asm_assemble_instruction(a, &op, bad[i].text, &err);
+		mu_assert_eq(st, bad[i].status, bad[i].text);
+		mu_assert_notnull(err, bad[i].text);
+		free(err);
+		rz_asm_op_fini(&op);
+	}
+	rz_asm_free(a);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_dispatch);
 	mu_run_test(test_flow);
 	mu_run_test(test_bad_records);
+	mu_run_test(test_assemble_roundtrip);
+	mu_run_test(test_assemble_errors);
 	return tests_passed != tests_run;
 }
 

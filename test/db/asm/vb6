@@ -1,0 +1,24 @@
+ad "LargeBos 0x2" 0002
+ad "ImpAdCallFPR4 pool[0x0], 0x0" 0a00000000
+ad "ExitProc" 14
+ad "LitStr pool[0x2]" 1b0200
+ad "BranchF 0x9" 1c0900
+ad "Branch 0x10" 1e1000
+ad "FLdI2 [ebp - 0x4]" 6bfcff
+ad "FLdPr [ebp + 0x8]" 080800
+ad "MemStStrCopy 0x34" fd913400
+ad "LitI2_Byte 0x1" f401
+ad "LitI2 0x1234" f33412
+ad "LitI4 0x12345678" f578563412
+ad "End" fcc8
+ad "ExitProcHresult" 13
+ad "Return" fcc9
+ad "Gosub 0x12" fd0a1200
+ad "Resume 0xffff" fd0cffff
+ad "Resume 0xfffe" fd0cfeff
+ad "OnErrorGoto 0x0" 4b0000
+ad "OnGoto {0x10, 0x30}" fe96040010003000
+ad "FFreeVar {[ebp - 0x14], [ebp - 0x24]}" 360400ecffdcff
+ad "LateMemNamedCall pool[0x1], 0x2, {pool[0x3], pool[0x4]}" fea608000100020003000400
+a "branch 0x10" 1e1000
+a "FLdI2 -4" 6bfcff
