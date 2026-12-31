@@ -44,7 +44,7 @@
 #define GROUP_WIDTH 16
 typedef ut16 group_mask_t;
 typedef __m128i group_t;
-#elif RZ_SYS_BITS == RZ_SYS_BITS_64
+#elif RZ_SYS_BITS & RZ_SYS_BITS_64
 #define LOOKUP_METHOD_BITWISE_64
 typedef ut64 group_t;
 typedef ut64 group_mask_t;

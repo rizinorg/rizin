@@ -5,7 +5,7 @@
 #include <rz_core.h>
 #include "core_private.h"
 
-#if RZ_SYS_BITS == RZ_SYS_BITS_64
+#if RZ_SYS_BITS & RZ_SYS_BITS_64
 #define CORE_DEFAULT_BITS 64
 #else
 #define CORE_DEFAULT_BITS 32
