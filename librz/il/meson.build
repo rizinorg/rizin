@@ -12,6 +12,7 @@ rz_il_sources = [
    'theory_init.c',
    'theory_mem.c',
    'il_events.c',
+   'il_abstract.c',
    'il_export_string.c',
    'il_export_string_unicode.c',
    'il_export_json.c',
