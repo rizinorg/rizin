@@ -1837,27 +1837,36 @@ IL_LIFTER(pushaw) {
 	return SEQ2(temp, push);
 }
 
-#define RCX_MACRO() \
-	ut8 size_in_bytes = ins->operands[0].size; \
-	ut8 size = size_in_bytes * BITS_PER_BYTE; \
-	ut8 shift_size = (size_in_bytes == 8 || (analysis->bits == 64 && ins->structure->raw.rex.W)) ? 6 : 5; \
-	ut8 shift_max = size + 1; \
-	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0)); \
-	RzILOpEffect *shift = NULL; \
-	switch (size_in_bytes) { \
-	case 1: \
-		/* fall-thru */ \
-	case 2: \
-		shift = SETL("_shift", MOD(UNSIGNED(8, UNSIGNED(shift_size, x86_il_get_op_implicit(1, size_in_bytes))), U8(shift_max))); \
-		break; \
-	case 4: \
-		/* fall-thru */ \
-	case 8: \
-		shift = SETL("_shift", UNSIGNED(8, UNSIGNED(shift_size, x86_il_get_op_implicit(1, size_in_bytes)))); \
-		break; \
-	default: \
-		rz_warn_if_reached(); \
+/**
+ * \brief Save the operand and the masked rotate count before writing any flags.
+ *
+ * For byte and word operands a full turn can have a nonzero masked count.
+ * Reduce only the rotation distance modulo the ring size (in bits, including
+ * CF for RCL and RCR). The masked count still controls the flag updates.
+ * OF is undefined for masked counts greater than one.
+ */
+static RZ_OWN RzILOpEffect *x86_il_rotate_setup(RZ_NONNULL RZ_BORROW const X86ILIns *ins,
+	ut64 pc, RZ_NONNULL RZ_BORROW const RzAnalysis *analysis, ut8 ring_size) {
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	const bool rex_w = analysis->bits == 64 && ins->structure->raw.rex.W;
+	const ut8 count_bits = (size == 64 || rex_w) ? 6 : 5;
+	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0));
+	RzILOpPure *raw = x86_il_get_op_implicit(1, ins->operands[0].size);
+	RzILOpPure *masked = UNSIGNED(8, UNSIGNED(count_bits, raw));
+	if (size < 32) {
+		return SEQ3(pre_dest, SETL("_count", masked),
+			SETL("_shift", MOD(VARL("_count"), U8(ring_size))));
 	}
+	return SEQ2(pre_dest, SETL("_shift", masked));
+}
+
+/**
+ * \brief Apply the ordered flag writes only if the masked rotate count is nonzero.
+ */
+static RZ_OWN RzILOpEffect *x86_il_rotate_flags(ut8 size, RZ_OWN RZ_NONNULL RzILOpEffect *flags) {
+	const char *count = size < 32 ? "_count" : "_shift";
+	return BRANCH(IS_ZERO(VARL(count)), NULL, flags);
+}
 
 /**
  * RCL
@@ -1865,25 +1874,25 @@ IL_LIFTER(pushaw) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(rcl) {
-	RCX_MACRO();
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	const ut8 ring_size = size + 1;
+	RzILOpEffect *setup = x86_il_rotate_setup(ins, pc, analysis, ring_size);
 
 	RzILOpEffect *rotated = SETL("_rotated",
 		LET("_cf_dest", APPEND(BOOL_TO_BV(VARG(EFLAGS(CF)), 1), VARL("_pre_dest")),
 			LOGOR(
 				SHIFTL0(VARLP("_cf_dest"), VARL("_shift")),
-				SHIFTR0(VARLP("_cf_dest"), SUB(U8(shift_max), VARL("_shift"))))));
+				SHIFTR0(VARLP("_cf_dest"), SUB(U8(ring_size), VARL("_shift"))))));
 
 	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
 	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
 
-	// if _shift == 0, CF is unaffected.
 	RzILOpEffect *set_cf = SETG(EFLAGS(CF), MSB(VARL("_rotated")));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (after rotation)'.
-	// otherwise, OF is undefined.
+	// A one-bit RCL uses the new CF and the new sign bit.
 	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_dest"))));
+	RzILOpEffect *flags = x86_il_rotate_flags(size, SEQ2(set_cf, set_of));
 
-	return SEQ7(pre_dest, shift, rotated, result, set_cf, set_of, set_dest);
+	return SEQ5(setup, rotated, result, flags, set_dest);
 }
 
 /**
@@ -1892,37 +1901,26 @@ IL_LIFTER(rcl) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(rcr) {
-	RCX_MACRO();
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	const ut8 ring_size = size + 1;
+	RzILOpEffect *setup = x86_il_rotate_setup(ins, pc, analysis, ring_size);
+
 	RzILOpEffect *rotated = SETL("_rotated",
 		LET("_cf_dest", APPEND(BOOL_TO_BV(VARG(EFLAGS(CF)), 1), VARL("_pre_dest")),
 			LOGOR(
 				SHIFTR0(VARLP("_cf_dest"), VARL("_shift")),
-				SHIFTL0(VARLP("_cf_dest"), SUB(U8(shift_max), VARL("_shift"))))));
+				SHIFTL0(VARLP("_cf_dest"), SUB(U8(ring_size), VARL("_shift"))))));
 
 	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
 	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
 
-	// if _shift == 0, CF is unaffected.
 	RzILOpEffect *set_cf = SETG(EFLAGS(CF), MSB(VARL("_rotated")));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (before rotation)'.
-	// otherwise, OF is undefined.
+	// A one-bit RCR uses the incoming CF and the original sign bit.
 	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_pre_dest"))));
+	RzILOpEffect *flags = x86_il_rotate_flags(size, SEQ2(set_of, set_cf));
 
-	return SEQ7(pre_dest, shift, rotated, result, set_of, set_cf, set_dest);
+	return SEQ5(setup, rotated, result, flags, set_dest);
 }
-
-#undef RCX_MACRO
-
-#define ROX_MACRO() \
-	ut8 size_in_bytes = ins->operands[0].size; \
-	ut8 size = size_in_bytes * BITS_PER_BYTE; \
-	ut8 shift_size = (size_in_bytes == 8 || (analysis->bits == 64 && ins->structure->raw.rex.W)) ? 6 : 5; \
-	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0)); \
-	RzILOpPure *masked = UNSIGNED(8, UNSIGNED(shift_size, x86_il_get_op_implicit(1, size_in_bytes))); \
-	/* The masked count can be larger than the 8 and 16 bits operands */ \
-	const char *count = size_in_bytes < 4 ? "_count" : "_shift"; \
-	RzILOpEffect *shift = size_in_bytes < 4 ? SEQ2(SETL("_count", masked), SETL("_shift", MOD(VARL("_count"), U8(size)))) : SETL("_shift", masked);
 
 /**
  * ROL
@@ -1930,7 +1928,8 @@ IL_LIFTER(rcr) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(rol) {
-	ROX_MACRO();
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *setup = x86_il_rotate_setup(ins, pc, analysis, size);
 
 	RzILOpEffect *rotated = SETL("_rotated",
 		LOGOR(
@@ -1940,14 +1939,12 @@ IL_LIFTER(rol) {
 	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
 	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
 
-	// if the masked count is 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), ITE(IS_ZERO(VARL(count)), VARG(EFLAGS(CF)), LSB(VARL("_rotated"))));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (after rotation)'.
-	// otherwise, OF is undefined.
+	RzILOpEffect *set_cf = SETG(EFLAGS(CF), LSB(VARL("_rotated")));
+	// A one-bit ROL uses the new CF and the new sign bit.
 	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_dest"))));
+	RzILOpEffect *flags = x86_il_rotate_flags(size, SEQ2(set_cf, set_of));
 
-	return SEQ7(pre_dest, shift, rotated, result, set_cf, set_of, set_dest);
+	return SEQ5(setup, rotated, result, flags, set_dest);
 }
 
 /**
@@ -1956,7 +1953,8 @@ IL_LIFTER(rol) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(ror) {
-	ROX_MACRO();
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *setup = x86_il_rotate_setup(ins, pc, analysis, size);
 
 	RzILOpEffect *rotated = SETL("_rotated",
 		LOGOR(
@@ -1966,17 +1964,13 @@ IL_LIFTER(ror) {
 	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
 	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
 
-	// if the masked count is 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), ITE(IS_ZERO(VARL(count)), VARG(EFLAGS(CF)), MSB(VARL("_rotated"))));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (before rotation)'.
-	// otherwise, OF is undefined.
+	RzILOpEffect *set_cf = SETG(EFLAGS(CF), MSB(VARL("_rotated")));
+	// For a one-bit ROR, the two high bits are the new CF and the original sign bit.
 	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_pre_dest"))));
+	RzILOpEffect *flags = x86_il_rotate_flags(size, SEQ2(set_cf, set_of));
 
-	return SEQ7(pre_dest, shift, rotated, result, set_of, set_cf, set_dest);
+	return SEQ5(setup, rotated, result, flags, set_dest);
 }
-
-#undef ROX_MACRO
 
 /**
  * RET
