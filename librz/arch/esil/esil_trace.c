@@ -25,9 +25,10 @@ static inline bool esil_add_reg_trace(RzAnalysisEsilTrace *etrace, RzILTraceRegO
  *
  * Forward analyses consume the instruction log and never rewind. Avoid copying
  * the entire initial stack and register arenas for each analyzed function.
- * \return A trace owned by the caller, or NULL on failure.
+ * \param esil ESIL instance with a nonzero stack address and size.
+ * \return A trace to release with rz_analysis_esil_trace_free(), or NULL on failure.
  */
-RZ_API RZ_OWN RzAnalysisEsilTrace *rz_analysis_esil_trace_new_forward(RZ_NONNULL RzAnalysisEsil *esil) {
+RZ_API RZ_OWN RzAnalysisEsilTrace *rz_analysis_esil_trace_new_forward(RZ_NONNULL const RzAnalysisEsil *esil) {
 	rz_return_val_if_fail(esil && esil->config && esil->config->stack_addr > 0 && esil->config->stack_size > 0, NULL);
 	RzAnalysisEsilTrace *trace = RZ_NEW0(RzAnalysisEsilTrace);
 	if (!trace) {
