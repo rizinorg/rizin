@@ -16711,7 +16711,6 @@ static const RzCmdDescArg cmd_print_format_named_dot_args[] = {
 		.name = "formatname",
 		.type = RZ_CMD_ARG_TYPE_PF_FORMAT_PATH,
 		.flags = RZ_CMD_ARG_FLAG_LAST,
-		.optional = true,
 
 	},
 	{ 0 },

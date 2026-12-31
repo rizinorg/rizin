@@ -6689,9 +6689,6 @@ RZ_IPI RzCmdStatus rz_cmd_print_format_named_dot_handler(RzCore *core, int argc,
 	 * out with a clear error instead of falling through to raw-format
 	 * parsing, which would emit a string of "unknown specifier" warnings
 	 * that obscure the real problem. */
-	if (argc < 2) {
-		return print_format(core, "", mode, state);
-	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	const char *arg = argv[1];
 	const char *dot = strchr(arg, '.');
