@@ -1329,13 +1329,11 @@ static void __core_cmd_search_asm_byteswap(RzCore *core, int nth) {
 		RzAsmOp asmop = { 0 };
 		if (rz_asm_disassemble(core->rasm, &asmop, buf, sizeof(buf)) > 0) {
 			const char *asmstr = rz_strbuf_get(&asmop.buf_asm);
-			rz_asm_op_fini(&asmop);
 			if (!strstr(asmstr, "invalid") && !strstr(asmstr, "unaligned")) {
 				rz_cons_printf(core->cons, "%02x  %s\n", i, asmstr);
 			}
-		} else {
-			rz_asm_op_fini(&asmop);
 		}
+		rz_asm_op_fini(&asmop);
 	}
 }
 

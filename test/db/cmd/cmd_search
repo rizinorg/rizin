@@ -51,6 +51,23 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=/a1 with instructions longer than the inline buffer of RzStrBuf
+FILE=malloc://32
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 69622f6c642d6c
+/a1 6~:0..3
+/a1 6~?
+EOF
+EXPECT=<<EOF
+00  imul esp, dword [edx+0x2f], 0x2d646c
+01  imul esp, dword [edx+0x2f], 0x12d646c
+02  imul esp, dword [edx+0x2f], 0x22d646c
+256
+EOF
+RUN
+
 NAME=/ai finding immediates
 FILE=bins/mach0/ls-osx-x86_64
 CMDS=/ai 0x648
