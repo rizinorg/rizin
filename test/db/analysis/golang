@@ -896,7 +896,7 @@ EOF
 EXPECT=<<EOF
 golang
 golang_abi0
-105
+106
 struct stringStruct {
 	char *str;
 	size_t len;
