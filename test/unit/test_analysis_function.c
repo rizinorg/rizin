@@ -904,7 +904,7 @@ static bool test_golang_cc_skips_libc_clone_type(void) {
 	rz_type_callable_arg_add(c_main, rz_type_callable_arg_new(analysis->typedb, "argc", arg0_t));
 	mu_assert_true(rz_type_func_update(analysis->typedb, c_main), "save c_main");
 
-	// Non-Go function named `main` still clones C prototype.
+	// Non-Go function named `main` still clones C prototype and formats C signature.
 	RzAnalysisFunction *f_c = rz_analysis_create_function(analysis, "main", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
 	mu_assert_notnull(f_c, "f_c");
 	f_c->cc = rz_str_constpool_get(&analysis->constpool, "amd64");
@@ -912,19 +912,86 @@ static bool test_golang_cc_skips_libc_clone_type(void) {
 	mu_assert_notnull(derived_c, "C main derives from libc main prototype");
 	mu_assert_eq(rz_pvector_len(derived_c->args), 1, "C main cloned 1 arg");
 	rz_type_callable_free(derived_c);
+	char *sig_c = rz_analysis_fcn_format_sig(analysis, f_c, NULL, NULL, NULL, NULL, NULL);
+	mu_assert_notnull(sig_c, "C main signature formatted");
+	mu_assert_notnull(strstr(sig_c, "argc"), "C main signature includes argc");
+	free(sig_c);
 
-	// Go register-ABI and ABI0 functions named `main` must NOT clone C prototype.
+	// Go register-ABI and ABI0 functions named `main` must NOT clone or format C prototype.
 	f_c->cc = rz_str_constpool_get(&analysis->constpool, "golang");
 	RzCallable *derived_go = rz_analysis_function_derive_type(analysis, f_c);
 	mu_assert_notnull(derived_go, "golang main derives fresh callable");
 	mu_assert_eq(rz_pvector_len(derived_go->args), 0, "golang main does not inherit C main args");
 	rz_type_callable_free(derived_go);
+	char *sig_go = rz_analysis_fcn_format_sig(analysis, f_c, NULL, NULL, NULL, NULL, NULL);
+	mu_assert_streq_free(sig_go, "main();", "golang main signature skips C main prototype");
 
 	f_c->cc = rz_str_constpool_get(&analysis->constpool, "golang_abi0");
 	RzCallable *derived_abi0 = rz_analysis_function_derive_type(analysis, f_c);
 	mu_assert_notnull(derived_abi0, "golang_abi0 main derives fresh callable");
 	mu_assert_eq(rz_pvector_len(derived_abi0->args), 0, "golang_abi0 main does not inherit C main args");
 	rz_type_callable_free(derived_abi0);
+
+	// Register stack-only and register CCs to verify extract_vars / extract_rarg
+	// do not pull C libc `main(int argc)` names/types onto Go functions.
+	mu_assert_true(rz_analysis_cc_set(analysis, "rax amd64(rdi, rsi, rdx, rcx, r8, r9, stack)"), "amd64 cc");
+	mu_assert_true(rz_analysis_cc_set(analysis, "rax golang(rax, rbx, rcx, rdi, rsi, stack)"), "golang cc");
+	mu_assert_true(rz_analysis_cc_set(analysis, "stack golang_abi0(stack)"), "golang_abi0 cc");
+	mu_assert_true(rz_analysis_cc_set(analysis, "rax stack_c(stack)"), "stack_c cc");
+
+	// Stack arg at [rsp + 0x8] (`mov rax, [rsp + 0x8]`): non-Go stack CC gets `argc`, Go gets `arg_8h`.
+	const ut8 load_sp8[] = { 0x48, 0x8b, 0x44, 0x24, 0x08 };
+	RzAnalysisOp op;
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, load_sp8, sizeof(load_sp8),
+			     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+		(int)sizeof(load_sp8), "decode mov rax, [rsp + 8]");
+
+	f_c->cc = rz_str_constpool_get(&analysis->constpool, "stack_c");
+	rz_analysis_extract_vars(analysis, f_c, &op, 0);
+	RzAnalysisVar *c_svar = rz_analysis_function_get_stack_var_at(f_c, 0x8);
+	mu_assert_notnull(c_svar, "non-Go main stack arg created");
+	mu_assert_streq(c_svar->name, "argc", "non-Go main stack arg gets C argc name");
+	rz_analysis_function_delete_all_vars(f_c);
+
+	f_c->cc = rz_str_constpool_get(&analysis->constpool, "golang_abi0");
+	rz_analysis_extract_vars(analysis, f_c, &op, 0);
+	RzAnalysisVar *go_svar = rz_analysis_function_get_stack_var_at(f_c, 0x8);
+	mu_assert_notnull(go_svar, "golang_abi0 main stack arg created");
+	mu_assert_streq(go_svar->name, "arg_8h", "golang_abi0 main skips C argc name");
+	rz_analysis_function_delete_all_vars(f_c);
+	rz_analysis_op_fini(&op);
+
+	// Register arg extraction: non-Go amd64 gets `argc` @ rdi, Go gets `arg1` @ rax.
+	const ut8 mov_rcx_rdi[] = { 0x48, 0x89, 0xf9 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1008, mov_rcx_rdi, sizeof(mov_rcx_rdi),
+			     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+		(int)sizeof(mov_rcx_rdi), "decode mov rcx, rdi");
+	f_c->cc = rz_str_constpool_get(&analysis->constpool, "amd64");
+	int reg_set[16] = { 0 };
+	int rarg_count = 0;
+	rz_analysis_extract_rarg(analysis, &op, f_c, reg_set, &rarg_count);
+	RzAnalysisVar *c_rvar = rz_analysis_function_get_reg_var_at(f_c, "rdi");
+	mu_assert_notnull(c_rvar, "non-Go main reg arg created");
+	mu_assert_streq(c_rvar->name, "argc", "non-Go main reg arg gets C argc name");
+	rz_analysis_function_delete_all_vars(f_c);
+	rz_analysis_op_fini(&op);
+
+	const ut8 mov_rcx_rax[] = { 0x48, 0x89, 0xc1 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1010, mov_rcx_rax, sizeof(mov_rcx_rax),
+			     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+		(int)sizeof(mov_rcx_rax), "decode mov rcx, rax");
+	f_c->cc = rz_str_constpool_get(&analysis->constpool, "golang");
+	memset(reg_set, 0, sizeof(reg_set));
+	rarg_count = 0;
+	rz_analysis_extract_rarg(analysis, &op, f_c, reg_set, &rarg_count);
+	RzAnalysisVar *go_rvar = rz_analysis_function_get_reg_var_at(f_c, "rax");
+	mu_assert_notnull(go_rvar, "golang main reg arg created");
+	mu_assert_streq(go_rvar->name, "arg1", "golang main reg arg skips C argc name");
+	rz_analysis_function_delete_all_vars(f_c);
+	rz_analysis_op_fini(&op);
 
 	// Explicit sym.go.* callable registered in typedb is still cloned.
 	RzCallable *go_helper = rz_type_func_new(analysis->typedb, "sym.go.main.helper", NULL);
