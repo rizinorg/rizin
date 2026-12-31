@@ -98,6 +98,28 @@ ERROR: core: Cannot list the mnemonics of bf.
 EOF
 RUN
 
+NAME=/P in JSON, quiet and table modes
+FILE=malloc://64
+CMDS=<<EOF
+wx 41424344454647484142434445464748
+wx 4142434445464748ffffffffffffffff @ 16
+wx 01020304050607080102030405060708 @ 32
+b 16
+/Pj 8
+/Pq 8
+/Pt 8
+EOF
+EXPECT=<<EOF
+[{"address":0,"equal":16,"size":16,"percent":100},{"address":16,"equal":8,"size":16,"percent":50}]
+0x00000000
+0x00000010
+address equal size percent 
+---------------------------
+    0x0    16   16     100
+   0x10     8   16      50
+EOF
+RUN
+
 NAME=/ai finding immediates
 FILE=bins/mach0/ls-osx-x86_64
 CMDS=/ai 0x648

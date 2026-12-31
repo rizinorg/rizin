@@ -1172,7 +1172,7 @@ static int memcmpdiff(const ut8 *a, const ut8 *b, int len) {
 	return diff;
 }
 
-static void search_similar_pattern_in(RzCore *core, int count, ut64 from, ut64 to) {
+static void search_similar_pattern_in(RzCore *core, int count, ut64 from, ut64 to, RzCmdStateOutput *state) {
 	ut64 addr = from;
 	ut8 *block = calloc(core->blocksize, 1);
 	if (!block) {
@@ -1185,8 +1185,27 @@ static void search_similar_pattern_in(RzCore *core, int count, ut64 from, ut64 t
 		}
 		int diff = memcmpdiff(core->block, block, core->blocksize);
 		int equal = core->blocksize - diff;
-		if (equal >= count) {
-			int pc = (equal * 100) / core->blocksize;
+		if (equal < count) {
+			addr += core->blocksize;
+			continue;
+		}
+		int pc = (equal * 100) / core->blocksize;
+		switch (state->mode) {
+		case RZ_OUTPUT_MODE_JSON:
+			pj_o(state->d.pj);
+			pj_kn(state->d.pj, "address", addr);
+			pj_ki(state->d.pj, "equal", equal);
+			pj_kn(state->d.pj, "size", core->blocksize);
+			pj_ki(state->d.pj, "percent", pc);
+			pj_end(state->d.pj);
+			break;
+		case RZ_OUTPUT_MODE_QUIET:
+			rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", addr);
+			break;
+		case RZ_OUTPUT_MODE_TABLE:
+			rz_table_add_rowf(state->d.t, "xddd", addr, equal, (int)core->blocksize, pc);
+			break;
+		default: {
 			rz_cons_printf(core->cons, "0x%08" PFMT64x " %4d/%d %3d%%  ", addr, equal, core->blocksize, pc);
 			ut8 ptr[2] = {
 				(ut8)(pc * 2.5), 0
@@ -1205,24 +1224,31 @@ static void search_similar_pattern_in(RzCore *core, int count, ut64 from, ut64 t
 			RzStrBuf *strbuf = rz_histogram_vertical(&opts, ptr, 1, core->blocksize);
 			if (!strbuf) {
 				RZ_LOG_ERROR("Cannot generate vertical histogram\n");
-			} else {
-				rz_cons_print(core->cons, rz_strbuf_drain(strbuf));
+				break;
 			}
+			char *bar = rz_strbuf_drain(strbuf);
+			rz_cons_print(core->cons, bar);
+			free(bar);
+			break;
+		}
 		}
 		addr += core->blocksize;
 	}
 	free(block);
 }
 
-static void search_similar_pattern(RzCore *core, int count, struct search_parameters *param) {
+static void search_similar_pattern(RzCore *core, int count, struct search_parameters *param, RzCmdStateOutput *state) {
 	RzIOMap *p;
 	RzListIter *iter;
 
+	rz_cmd_state_output_set_columnsf(state, "xddd", "address", "equal", "size", "percent");
+	rz_cmd_state_output_array_start(state);
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_list_foreach (param->boundaries, iter, p) {
-		search_similar_pattern_in(core, count, p->itv.addr, rz_itv_end(p->itv));
+		search_similar_pattern_in(core, count, p->itv.addr, rz_itv_end(p->itv), state);
 	}
 	rz_interrupt_break_pop(core->intr);
+	rz_cmd_state_output_array_end(state);
 }
 
 static void incAlphaBuffer(ut8 *buf, int bufsz) {
@@ -2258,7 +2284,7 @@ RZ_IPI RzCmdStatus rz_cmd_search_blocks_handler(RzCore *core, int argc, const ch
 	CMD_SEARCH_BEGIN();
 	struct search_parameters param = { 0 };
 	legacy_param_setup(core, &param, RZ_OUTPUT_MODE_STANDARD);
-	search_similar_pattern(core, rz_num_get(NULL, argv[1]), &param);
+	search_similar_pattern(core, rz_num_get(NULL, argv[1]), &param, state);
 	CMD_SEARCH_END();
 	return RZ_CMD_STATUS_OK;
 }
