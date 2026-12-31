@@ -889,7 +889,63 @@ bool test_noreturn_golang_symbols(void) {
 	mu_end;
 }
 
+static bool test_golang_cc_skips_libc_clone_type(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+
+	// Register a C libc-style `main` prototype (cc == NULL).
+	RzCallable *c_main = rz_type_func_new(analysis->typedb, "main", NULL);
+	mu_assert_notnull(c_main, "c_main callable");
+	RzType *ret_int = rz_type_identifier_of_base_type_str(analysis->typedb, "int");
+	c_main->ret = ret_int;
+	RzType *arg0_t = rz_type_identifier_of_base_type_str(analysis->typedb, "int");
+	rz_type_callable_arg_add(c_main, rz_type_callable_arg_new(analysis->typedb, "argc", arg0_t));
+	mu_assert_true(rz_type_func_update(analysis->typedb, c_main), "save c_main");
+
+	// Non-Go function named `main` still clones C prototype.
+	RzAnalysisFunction *f_c = rz_analysis_create_function(analysis, "main", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(f_c, "f_c");
+	f_c->cc = rz_str_constpool_get(&analysis->constpool, "amd64");
+	RzCallable *derived_c = rz_analysis_function_derive_type(analysis, f_c);
+	mu_assert_notnull(derived_c, "C main derives from libc main prototype");
+	mu_assert_eq(rz_pvector_len(derived_c->args), 1, "C main cloned 1 arg");
+	rz_type_callable_free(derived_c);
+
+	// Go register-ABI and ABI0 functions named `main` must NOT clone C prototype.
+	f_c->cc = rz_str_constpool_get(&analysis->constpool, "golang");
+	RzCallable *derived_go = rz_analysis_function_derive_type(analysis, f_c);
+	mu_assert_notnull(derived_go, "golang main derives fresh callable");
+	mu_assert_eq(rz_pvector_len(derived_go->args), 0, "golang main does not inherit C main args");
+	rz_type_callable_free(derived_go);
+
+	f_c->cc = rz_str_constpool_get(&analysis->constpool, "golang_abi0");
+	RzCallable *derived_abi0 = rz_analysis_function_derive_type(analysis, f_c);
+	mu_assert_notnull(derived_abi0, "golang_abi0 main derives fresh callable");
+	mu_assert_eq(rz_pvector_len(derived_abi0->args), 0, "golang_abi0 main does not inherit C main args");
+	rz_type_callable_free(derived_abi0);
+
+	// Explicit sym.go.* callable registered in typedb is still cloned.
+	RzCallable *go_helper = rz_type_func_new(analysis->typedb, "sym.go.main.helper", NULL);
+	mu_assert_notnull(go_helper, "go_helper");
+	RzType *helper_arg0_t = rz_type_identifier_of_base_type_str(analysis->typedb, "int");
+	rz_type_callable_arg_add(go_helper, rz_type_callable_arg_new(analysis->typedb, "x", helper_arg0_t));
+	mu_assert_true(rz_type_func_update(analysis->typedb, go_helper), "save go_helper");
+	RzAnalysisFunction *f_go = rz_analysis_create_function(analysis, "sym.go.main.helper", 0x2000, RZ_ANALYSIS_FCN_TYPE_SYM);
+	mu_assert_notnull(f_go, "f_go");
+	f_go->cc = rz_str_constpool_get(&analysis->constpool, "golang");
+	RzCallable *cloned_go = rz_analysis_function_derive_type(analysis, f_go);
+	mu_assert_notnull(cloned_go, "explicit sym.go.* callable still clones");
+	mu_assert_eq(rz_pvector_len(cloned_go->args), 1, "explicit sym.go.* callable keeps its args");
+	rz_type_callable_free(cloned_go);
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_golang_cc_skips_libc_clone_type);
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
 	mu_run_test(test_ignore_prefixes);

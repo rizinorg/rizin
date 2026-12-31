@@ -3133,6 +3133,17 @@ RZ_API RZ_OWN RzList /*<RzType *>*/ *rz_analysis_types_from_fcn(RzAnalysis *anal
  */
 RZ_API RZ_OWN RzCallable *rz_analysis_function_clone_type(RzAnalysis *analysis, const RzAnalysisFunction *f) {
 	rz_return_val_if_fail(analysis && f, NULL);
+	// Go functions use Go calling conventions and signatures rather than C/libc
+	// prototypes (e.g. Go main.main aliased to `main` must not inherit C's
+	// `int main(int argc, char **argv, char **envp)`). Only clone explicit Go
+	// callables (matching `sym.go.*` or a `golang*` callable CC), never C guesses.
+	if (f->cc && rz_str_startswith(f->cc, "golang")) {
+		RzCallable *callable = f->name ? rz_type_func_get(analysis->typedb, f->name) : NULL;
+		if (callable && ((callable->cc && rz_str_startswith(callable->cc, "golang")) || rz_str_startswith(f->name, "sym.go."))) {
+			return rz_type_callable_clone(callable);
+		}
+		return NULL;
+	}
 	// Check first if there is a match with some pre-existing RzCallable type in the database
 	char *shortname = rz_analysis_function_name_guess(analysis->typedb, f->name);
 	if (!shortname) {
