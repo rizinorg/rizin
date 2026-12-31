@@ -560,6 +560,17 @@ RZ_API bool rz_core_bin_apply_strings(RzCore *r, RzBinFile *binfile) {
 	if (!l) {
 		return false;
 	}
+	bool has_cfstring = false;
+	if (o->sections) {
+		void **siter;
+		rz_pvector_foreach (o->sections, siter) {
+			const RzBinSection *s = *siter;
+			if (!s->is_segment && s->name && strstr(s->name, "__cfstring")) {
+				has_cfstring = true;
+				break;
+			}
+		}
+	}
 	int va = (binfile->o && binfile->o->info && binfile->o->info->has_va) ? VA_TRUE : VA_FALSE;
 	rz_flag_space_push(r->flags, RZ_FLAGS_FS_STRINGS);
 	rz_interrupt_break_push(r->intr, NULL, NULL);
@@ -577,8 +588,21 @@ RZ_API bool rz_core_bin_apply_strings(RzCore *r, RzBinFile *binfile) {
 		if (rz_interrupt_is_breaked(r->intr)) {
 			break;
 		}
-		rz_meta_set_with_subtype(r->analysis, RZ_META_TYPE_STRING, string->type,
-			vaddr, string->size, string->string);
+		bool is_cfstring = false;
+		if (has_cfstring && rz_str_startswith(string->string, "cstr.")) {
+			RzBinSection *sec = rz_bin_get_section_at(o, va ? vaddr : string->paddr, (bool)va);
+			is_cfstring = sec && sec->name && strstr(sec->name, "__cfstring");
+		}
+		if (is_cfstring) {
+			const ut64 word = (o->info && o->info->bits == 64) ? 8 : 4;
+			for (ut64 k = 0; k < 4; k++) {
+				rz_meta_set(r->analysis, RZ_META_TYPE_DATA, vaddr + k * word, word, NULL);
+			}
+			rz_core_meta_comment_add(r, string->string, vaddr);
+		} else {
+			rz_meta_set_with_subtype(r->analysis, RZ_META_TYPE_STRING, string->type,
+				vaddr, string->size, string->string);
+		}
 		(void)rz_core_bin_set_string_flag(r, string->string, vaddr, string->size);
 	}
 	rz_flag_space_pop(r->flags);

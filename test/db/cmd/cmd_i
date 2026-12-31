@@ -3473,6 +3473,35 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Mach-O __cfstring rendered as struct data, not raw string
+FILE=bins/mach0/hello-objc-osx
+CMDS=<<EOF
+pd 4 @ 0x100001078
+EOF
+EXPECT=<<EOF
+            ;-- str.cstr.Hello_Wor:
+            ;-- __CFConstantStringClassReference:
+            0x100001078      .qword 0x0000000000000000                 ; RELOC 64 __CFConstantStringClassReference ; cstr.Hello World
+            0x100001080      .qword 0x00000000000007c8
+            0x100001088      .qword 0x0000000100000d73 ; str.Hello_World
+            0x100001090      .qword 0x000000000000000c
+EOF
+RUN
+
+NAME=Mach-O 32-bit __cfstring rendered as dword struct data
+FILE=bins/mach0/FileDP
+CMDS=<<EOF
+pd 4 @ 0x30a4
+EOF
+EXPECT=<<EOF
+            ;-- str.cstr.file_name_is:_____protection_class:
+            0x000030a4      .dword 0x00000000                          ; cstr.file name is:%@ - protection class:%@
+            0x000030a8      .dword 0x000007c8
+            0x000030ac      .dword 0x00002eea ; str.file_name_is:_____protection_class:
+            0x000030b0      .dword 0x00000025
+EOF
+RUN
+
 NAME=i (file x86_64)
 FILE=bins/elf/analysis/hello-linux-x86_64
 CMDS=<<EOF
