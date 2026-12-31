@@ -43,6 +43,7 @@ option('use_sys_blake3', type: 'feature', value: 'disabled')
 option('use_gpl', type: 'boolean', value: true, description: 'Set to false when you want to disable gpl code')
 option('install_sigdb', type: 'boolean', value: false, description: 'Downloads and installs rizin sigdb')
 option('debugger', type: 'boolean', value: true)
+option('search_simd', type: 'feature', value: 'auto', description: 'Use C++26 std::simd for literal byte searches')
 
 option('enable_tests', type: 'boolean', value: true, description: 'Build unit tests in test/unit')
 option('enable_benchmarks', type: 'boolean', value: false, description: 'Build micro-benchmarks in test/bench')

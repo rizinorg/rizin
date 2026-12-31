@@ -11,6 +11,9 @@
 #include <rz_util/rz_strbuf.h>
 #include <rz_search.h>
 #include "search_internal.h"
+#ifdef RZ_SEARCH_SIMD
+#include "bytes_simd.h"
+#endif
 
 // Experimental search engine (fails, because stops at first hit of every block read
 #define USE_BMH 0
@@ -336,7 +339,13 @@ static bool brute_force_match(RzSearch *s, RzSearchKeyword *kw, const ut8 *buf, 
 	return j == kw->keyword_length;
 }
 
-// Supported search variants: backward, binmask, icase, inverse, overlap
+/**
+ * \brief Search a window of \p len bytes starting at \p from for registered keywords.
+ *
+ * Consecutive windows retain enough bytes to find matches crossing the boundary.
+ * Only exact matches entirely within the current window use the SIMD filter.
+ * \return The number of new hits, or -1 on allocation or callback failure.
+ */
 RZ_API int rz_search_mybinparse_update(RzSearch *s, ut64 from, const ut8 *buf, int len) {
 	RzSearchKeyword *kw;
 	RzListIter *iter;
@@ -385,7 +394,21 @@ RZ_API int rz_search_mybinparse_update(RzSearch *s, ut64 from, const ut8 *buf, i
 		}
 		i = s->overlap || !kw->count ? 0 : from < kw->last ? kw->last - from
 								   : 0;
+#ifdef RZ_SEARCH_SIMD
+		const bool use_simd = !s->inverse && !s->distance && !kw->icase && !kw->binmask_length;
+		const size_t probe = use_simd ? rz_search_bytes_probe(kw->bin_keyword, kw->keyword_length) : 0;
+#endif
 		for (; i + kw->keyword_length <= len; i++) {
+#ifdef RZ_SEARCH_SIMD
+			if (use_simd) {
+				const size_t count = len - i - kw->keyword_length + 1;
+				const size_t skip = rz_search_bytes_skip(buf + i, count, kw->bin_keyword, probe);
+				if (skip == count) {
+					break;
+				}
+				i += skip;
+			}
+#endif
 			if (brute_force_match(s, kw, buf, i) != s->inverse) {
 				int t = rz_search_legacy_hit_new(s, kw, from + i);
 				if (!t) {
