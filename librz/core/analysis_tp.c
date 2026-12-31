@@ -270,6 +270,19 @@ static RzList /*<char *>*/ *parse_format(RzCore *core, char *fmt) {
 	return ret;
 }
 
+static void retype_callee_var(RzAnalysis *analysis, RzAnalysisVar *var, RZ_BORROW RzType *type) {
+	if (!var) {
+		return;
+	}
+	var_type_set_resolve_overlaps(analysis, var, type, false);
+	if (var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG) {
+		RzAnalysisVar *lvar = rz_analysis_var_get_dst_var(var);
+		if (lvar) {
+			var_type_set_resolve_overlaps(analysis, lvar, type, false);
+		}
+	}
+}
+
 static void retype_callee_arg(RzAnalysis *analysis, const char *callee_name, bool in_stack, const char *place, int size, RZ_BORROW RzType *type) {
 	RzAnalysisFunction *fcn = rz_analysis_get_function_byname(analysis, callee_name);
 	if (!fcn) {
@@ -404,6 +417,14 @@ static void type_match(RzCore *core, char *fcn_name, ut64 addr, ut64 baddr, cons
 	// we get the owned pointer, we should free the pointer in the one case but not another.
 	bool owned = false;
 	RzCallable *callable = function_type_derive(analysis, fcn_name, &owned);
+	bool is_golang_cc = !strcmp(cc, "golang");
+	RzAnalysisFunction *callee_fcn = is_golang_cc ? rz_analysis_get_function_byname(analysis, fcn_name) : NULL;
+	if (is_golang_cc && callable && callable->args) {
+		size_t arg_len = rz_pvector_len(callable->args);
+		if ((max < 0 || arg_len > (size_t)max) && arg_len <= INT_MAX) {
+			max = (int)arg_len;
+		}
+	}
 	// We don't check if the callable is NULL because we not always need it, for example
 	// in case of the `format` set it's unnecessary for the type derivation.
 	for (i = 0; i < max; i++) {
@@ -427,12 +448,62 @@ static void type_match(RzCore *core, char *fcn_name, ut64 addr, ut64 baddr, cons
 			free(name);
 			continue;
 		}
-		if (!in_stack) {
+		bool arg_in_stack = in_stack;
+		const char *arg_place = place;
+		int arg_stack_off = size;
+		bool resolved_storage = false;
+		RzAnalysisVar *callee_var = NULL;
+		if (is_golang_cc && !format && callee_fcn && name) {
+			RzAnalysisVar *cvar = rz_analysis_function_get_var_byname(callee_fcn, name);
+			if (cvar) {
+				if (cvar->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG && cvar->storage.reg) {
+					arg_in_stack = false;
+					arg_place = cvar->storage.reg;
+					resolved_storage = true;
+					callee_var = cvar;
+				} else if (cvar->storage.type == RZ_ANALYSIS_VAR_STORAGE_STACK) {
+					const char *arch = rz_config_get(core->config, "asm.arch");
+					bool pushes_ret_addr = arch && (!strcmp(arch, "x86") || !strcmp(arch, "m68k"));
+					st64 call_off = cvar->storage.stack_off;
+					if (pushes_ret_addr) {
+						int bytes = rz_analysis_get_bits(analysis) / 8;
+						if (bytes <= 0 || call_off < bytes) {
+							rz_type_free(type);
+							free(name);
+							continue;
+						}
+						call_off -= bytes;
+					}
+					if (call_off < 0 || call_off > INT_MAX) {
+						rz_type_free(type);
+						free(name);
+						continue;
+					}
+					arg_in_stack = true;
+					arg_place = NULL;
+					arg_stack_off = (int)call_off;
+					resolved_storage = true;
+					callee_var = cvar;
+				} else {
+					rz_type_free(type);
+					free(name);
+					continue;
+				}
+			}
+		}
+		if (!resolved_storage && !arg_in_stack) {
 			// XXX: param arg_num must be fixed to support floating point register
 			place = rz_analysis_cc_arg(analysis, cc, arg_num);
 			if (place && rz_str_startswith("stack", place)) {
 				in_stack = true;
 			}
+			arg_in_stack = in_stack;
+			arg_place = place;
+		}
+		if (!arg_in_stack && !arg_place) {
+			rz_type_free(type);
+			free(name);
+			continue;
 		}
 		char regname[REGNAME_SIZE] = { 0 };
 		ut64 xaddr = UT64_MAX;
@@ -461,7 +532,7 @@ static void type_match(RzCore *core, char *fcn_name, ut64 addr, ut64 baddr, cons
 				memref = !(!memref && var && var->storage.type == RZ_ANALYSIS_VAR_STORAGE_STACK);
 			}
 			// Match type from function param to instr
-			if (type_pos_hit(analysis, instr_trace, in_stack, size, place)) {
+			if (type_pos_hit(analysis, instr_trace, arg_in_stack, arg_stack_off, arg_place)) {
 				if (!cmt_set && type && name) {
 					char *typestr = rz_type_as_string(typedb, type);
 					const char *maybe_space = type->kind == RZ_TYPE_KIND_POINTER ? "" : " ";
@@ -499,9 +570,12 @@ static void type_match(RzCore *core, char *fcn_name, ut64 addr, ut64 baddr, cons
 						// not a userfunction, propagate the callee's arg types into our function's vars
 						var_type_set_resolve_overlaps(analysis, var, type, memref);
 						var_rename(analysis, var, name, addr);
+					} else if (callee_var) {
+						// callee is a userfunction, propagate our variable's type into the resolved callee arg directly
+						retype_callee_var(analysis, callee_var, var->type);
 					} else {
 						// callee is a userfunction, propagate our variable's type into the callee's args
-						retype_callee_arg(analysis, fcn_name, in_stack, place, size, var->type);
+						retype_callee_arg(analysis, fcn_name, arg_in_stack, arg_place, arg_stack_off, var->type);
 					}
 					res = true;
 				} else {
@@ -516,9 +590,12 @@ static void type_match(RzCore *core, char *fcn_name, ut64 addr, ut64 baddr, cons
 						// not a userfunction, propagate the callee's arg types into our function's vars
 						var_type_set_resolve_overlaps(analysis, var, type, memref);
 						var_rename(analysis, var, name, addr);
+					} else if (callee_var) {
+						// callee is a userfunction, propagate our variable's type into the resolved callee arg directly
+						retype_callee_var(analysis, callee_var, var->type);
 					} else {
 						// callee is a userfunction, propagate our variable's type into the callee's args
-						retype_callee_arg(analysis, fcn_name, in_stack, place, size, var->type);
+						retype_callee_arg(analysis, fcn_name, arg_in_stack, arg_place, arg_stack_off, var->type);
 					}
 					res = true;
 				} else {

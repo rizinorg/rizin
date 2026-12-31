@@ -1609,6 +1609,9 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	memcpy(reg_set, parent_reg_set, REG_SET_SIZE * sizeof(int));
 	rz_pvector_push(&ctx->reg_set, reg_set);
 	RzAnalysisFunction *fcn = ctx->fcn;
+	if (rz_analysis_block_is_golang_morestack(fcn, bb)) {
+		return true;
+	}
 	RzStackAddr sp = bb->sp_entry;
 	RzAnalysisSpTrack sp_track = { 0 };
 	ut64 pos = bb->addr;
@@ -1629,13 +1632,16 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 		}
 		int opsize = op->size;
 		int optype = op->type;
+		ut32 masked_optype = optype & RZ_ANALYSIS_OP_TYPE_MASK;
 		rz_analysis_op_free(op);
 		if (opsize < 1) {
 			break;
 		}
-		if (optype == RZ_ANALYSIS_OP_TYPE_CALL) {
+		if (optype == RZ_ANALYSIS_OP_TYPE_CALL ||
+			(masked_optype == RZ_ANALYSIS_OP_TYPE_UCALL && fcn->cc && !strcmp(fcn->cc, "golang"))) {
 			size_t i;
 			int max_count = fcn->cc ? rz_analysis_cc_max_arg(core->analysis, fcn->cc) : 0;
+			max_count = RZ_MIN(max_count, REG_SET_SIZE);
 			for (i = 0; i < max_count; i++) {
 				reg_set[i] = 2;
 			}

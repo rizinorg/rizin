@@ -6,6 +6,7 @@
 #include "rz_analysis.h"
 #include "rz_config.h"
 #include "rz_types_base.h"
+#include "test_config.h"
 
 /**
  * Test the function analysis on >64K function.
@@ -144,10 +145,131 @@ static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
 	mu_end;
 }
 
+static bool test_analysis_golang_morestack_and_vars(void) {
+	// 1. Go 1.18 stripped x86-64 ELF (ABIInternal): verify morestack tails and spill slots
+	//    do not produce bogus stack args, self (r14) does not drop arg9 (r11), indirect calls
+	//    do not leak post-call regs as args, and real stack args (concatstring5) are preserved.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		mu_assert_true(rz_core_file_open_load(core, "bins/golang/example-server-1.18-stripped", 0, RZ_PERM_R, false), "open go1.18 stripped");
+		rz_core_analysis_cc_init_by_path(core, TEST_BUILD_TYPES_DIR, NULL);
+		mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go1.18 functions");
+
+		// runtime.newobject: only arg1 @ rax, zero stack args.
+		RzAnalysisFunction *newobj = rz_analysis_get_function_byname(core->analysis, "sym.go.runtime.newobject");
+		mu_assert_notnull(newobj, "runtime.newobject");
+		rz_core_recover_vars(core, newobj, false);
+		mu_assert_eq(rz_analysis_arg_count(newobj), 1, "newobject has 1 arg");
+		mu_assert_notnull(rz_analysis_function_get_reg_var_at(newobj, "rax"), "newobject arg1 @ rax");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(newobj, 0x08), "newobject has no morestack arg_8h");
+
+		// os.(*File).Close: test rax, rax gets arg1 access, zero stack args.
+		RzAnalysisFunction *fclose = rz_analysis_get_function_byname(core->analysis, "sym.go.os.__File_.Close");
+		mu_assert_notnull(fclose, "os.(*File).Close");
+		rz_core_recover_vars(core, fclose, false);
+		mu_assert_eq(rz_analysis_arg_count(fclose), 1, "File.Close has 1 arg");
+		RzAnalysisVar *close_arg1 = rz_analysis_function_get_reg_var_at(fclose, "rax");
+		mu_assert_notnull(close_arg1, "File.Close arg1 @ rax");
+		mu_assert_notnull(rz_analysis_var_get_access_at(close_arg1, 0x4b0a34), "test rax, rax records arg1 read");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(fclose, 0x08), "File.Close has no arg_8h");
+
+		// os.(*SyscallError).Error: indirect call rcx must not create bogus arg2 @ rbx.
+		RzAnalysisFunction *syserr = rz_analysis_get_function_byname(core->analysis, "sym.go.os.__SyscallError_.Error");
+		mu_assert_notnull(syserr, "os.(*SyscallError).Error");
+		rz_core_recover_vars(core, syserr, false);
+		mu_assert_eq(rz_analysis_arg_count(syserr), 1, "SyscallError.Error has 1 arg");
+		mu_assert_null(rz_analysis_function_get_reg_var_at(syserr, "rbx"), "post-ucall rbx not arg2");
+
+		// os.Getenv: body spill slots at +0x8/+0x10 are locals, not args, and aft emits no arg_8h comment.
+		RzAnalysisFunction *getenv_fn = rz_analysis_get_function_byname(core->analysis, "sym.go.os.Getenv");
+		mu_assert_notnull(getenv_fn, "os.Getenv");
+		rz_core_recover_vars(core, getenv_fn, false);
+		mu_assert_eq(rz_analysis_arg_count(getenv_fn), 2, "os.Getenv has 2 args");
+		RzAnalysisVar *s8 = rz_analysis_function_get_stack_var_at(getenv_fn, 0x08);
+		RzAnalysisVar *s10 = rz_analysis_function_get_stack_var_at(getenv_fn, 0x10);
+		mu_assert_notnull(s8, "os.Getenv var_s8h");
+		mu_assert_notnull(s10, "os.Getenv var_s10h");
+		mu_assert_false(rz_analysis_var_is_arg(s8), "os.Getenv +0x8 is local spill var");
+		mu_assert_false(rz_analysis_var_is_arg(s10), "os.Getenv +0x10 is local spill var");
+		rz_core_cmd0(core, "aei; aeim");
+		rz_core_analysis_type_match(core, getenv_fn, NULL);
+		const char *vt = rz_meta_get_string(core->analysis, RZ_META_TYPE_VARTYPE, 0x4af985);
+		mu_assert("no bogus arg_8h vartype at syscall.Getenv call site", !vt || !strstr(vt, "arg_8h"));
+
+		// runtime.concatstring4: arg9 @ r11 is recovered alongside self @ r14, with zero stack args.
+		RzAnalysisFunction *cat4 = rz_analysis_get_function_byname(core->analysis, "sym.go.runtime.concatstring4");
+		mu_assert_notnull(cat4, "runtime.concatstring4");
+		rz_core_recover_vars(core, cat4, false);
+		mu_assert_notnull(rz_analysis_function_get_reg_var_at(cat4, "r11"), "concatstring4 arg9 @ r11 recovered");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(cat4, 0x08), "concatstring4 has no arg_8h");
+
+		// runtime.concatstring5: genuine stack args (+0x8, +0x10) preserved; spill slots (+0x20..+0x50) local.
+		RzAnalysisFunction *cat5 = rz_analysis_get_function_byname(core->analysis, "sym.go.runtime.concatstring5");
+		mu_assert_notnull(cat5, "runtime.concatstring5");
+		rz_core_recover_vars(core, cat5, false);
+		RzAnalysisVar *cat5_a8 = rz_analysis_function_get_stack_var_at(cat5, 0x08);
+		RzAnalysisVar *cat5_a10 = rz_analysis_function_get_stack_var_at(cat5, 0x10);
+		RzAnalysisVar *cat5_s20 = rz_analysis_function_get_stack_var_at(cat5, 0x20);
+		mu_assert_notnull(cat5_a8, "concatstring5 real stack arg +0x8");
+		mu_assert_notnull(cat5_a10, "concatstring5 real stack arg +0x10");
+		mu_assert_true(rz_analysis_var_is_arg(cat5_a8), "concatstring5 +0x8 is arg");
+		mu_assert_true(rz_analysis_var_is_arg(cat5_a10), "concatstring5 +0x10 is arg");
+		mu_assert_notnull(cat5_s20, "concatstring5 spill +0x20");
+		mu_assert_false(rz_analysis_var_is_arg(cat5_s20), "concatstring5 +0x20 is local spill var");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(cat5, 0x18), "concatstring5 morestack-only +0x18 absent");
+		rz_core_free(core);
+	}
+
+	// 2. Go 1.16 stripped x86-64 ELF (ABI0): genuine stack args must remain args.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		mu_assert_true(rz_core_file_open_load(core, "bins/golang/example-server-1.16-stripped", 0, RZ_PERM_R, false), "open go1.16 stripped");
+		rz_core_analysis_cc_init_by_path(core, TEST_BUILD_TYPES_DIR, NULL);
+		mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go1.16 functions");
+		RzAnalysisFunction *nf = rz_analysis_get_function_byname(core->analysis, "sym.go.os.newFile");
+		mu_assert_notnull(nf, "go1.16 os.newFile");
+		mu_assert_streq(nf->cc, "golang_abi0", "go1.16 uses golang_abi0");
+		rz_core_recover_vars(core, nf, false);
+		RzAnalysisVar *a8 = rz_analysis_function_get_stack_var_at(nf, 0x08);
+		mu_assert_notnull(a8, "go1.16 stack arg +0x8");
+		mu_assert_true(rz_analysis_var_is_arg(a8), "go1.16 +0x8 remains arg");
+		rz_core_free(core);
+	}
+
+	// 3. Go 1.21 unstripped Windows PE64: switching existing PE ms-cc functions to golang in aalg
+	//    must clear stale ms vars/comments so aft does not propagate var_8h into call sites.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		mu_assert_true(rz_core_file_open_load(core, "bins/golang/go-re-sample-windows-amd64-go121.exe", 0, RZ_PERM_R, false), "open go1.21 win64");
+		rz_core_analysis_cc_init_by_path(core, TEST_BUILD_TYPES_DIR, NULL);
+		rz_core_analysis_all(core);
+		mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go1.21 win64 functions");
+		RzAnalysisFunction *fwrite = rz_analysis_get_function_byname(core->analysis, "sym.os.__File_.Write");
+		mu_assert_notnull(fwrite, "win64 os.(*File).Write");
+		mu_assert_streq(fwrite->cc, "golang", "win64 os.(*File).Write switched to golang cc");
+		mu_assert_notnull(rz_analysis_function_get_reg_var_at(fwrite, "rax"), "win64 arg1 @ rax");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(fwrite, 0x20), "win64 morestack-only +0x20 absent");
+		RzAnalysisVar *s10 = rz_analysis_function_get_stack_var_at(fwrite, 0x10);
+		mu_assert_notnull(s10, "win64 body spill +0x10");
+		mu_assert_false(rz_analysis_var_is_arg(s10), "win64 +0x10 is local var");
+		rz_core_cmd0(core, "aei; aeim");
+		rz_core_analysis_type_match(core, fwrite, NULL);
+		const char *vt = rz_meta_get_string(core->analysis, RZ_META_TYPE_VARTYPE, 0x481c29);
+		mu_assert("no stale var_8h vartype at FD.Write call site", !vt || !strstr(vt, "var_8h"));
+		rz_core_free(core);
+	}
+
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
 	mu_run_test(test_analysis_arm_thumb1_case_uqi_no_wrap);
+	mu_run_test(test_analysis_golang_morestack_and_vars);
 	return tests_passed != tests_run;
 }
 
