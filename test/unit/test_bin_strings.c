@@ -50,15 +50,33 @@ static RzBuffer *test_bin_strings_buffer(void) {
 }
 
 /**
- * \brief Searches the raw strings of \p bf with \p max_threads threads and the given encoding.
+ * \brief Searches the raw strings of \p bf with \p max_threads threads, the given encoding and max region size.
  */
-static RzPVector /*<RzBinString *>*/ *test_bin_strings_search(RzBinFile *bf, RzThreadNCores max_threads, RzStrEnc encoding) {
+static RzPVector /*<RzBinString *>*/ *test_bin_strings_search(RzBinFile *bf, RzThreadNCores max_threads, RzStrEnc encoding, size_t max_region_size) {
 	RzBinStringSearchOpt opt;
 	rz_bin_string_search_opt_init(&opt);
 	opt.max_threads = max_threads;
 	opt.string_encoding = encoding;
 	opt.mode = RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY;
+	opt.max_region_size = max_region_size;
 	return rz_bin_file_strings(bf, &opt);
+}
+
+/**
+ * \brief Returns true when both vectors hold the same strings, in the same order.
+ */
+static bool test_bin_strings_equal(const RzPVector /*<RzBinString *>*/ *a, const RzPVector /*<RzBinString *>*/ *b) {
+	if (rz_pvector_len(a) != rz_pvector_len(b)) {
+		return false;
+	}
+	for (size_t i = 0; i < rz_pvector_len(a); i++) {
+		const RzBinString *sa = rz_pvector_at(a, i);
+		const RzBinString *sb = rz_pvector_at(b, i);
+		if (sa->paddr != sb->paddr || sa->size != sb->size || strcmp(sa->string, sb->string)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /**
@@ -88,7 +106,7 @@ static bool test_bin_strings_raw_boundaries_enc(RzStrEnc encoding, bool has_utf1
 	RzBinFile *bf = rz_bin_open_buf(bin, buf, &bopt);
 	mu_assert_notnull(bf, "raw file loaded");
 
-	RzPVector *expected = test_bin_strings_search(bf, 1, encoding);
+	RzPVector *expected = test_bin_strings_search(bf, 1, encoding, RZ_BIN_STRING_SEARCH_MAX_REGION_SIZE);
 	mu_assert_notnull(expected, "single thread search");
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(test_bin_strings); i++) {
 		const TestBinString *ts = &test_bin_strings[i];
@@ -101,16 +119,17 @@ static bool test_bin_strings_raw_boundaries_enc(RzStrEnc encoding, bool has_utf1
 	}
 
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(threads); i++) {
-		RzPVector *result = test_bin_strings_search(bf, threads[i], encoding);
+		RzPVector *result = test_bin_strings_search(bf, threads[i], encoding, RZ_BIN_STRING_SEARCH_MAX_REGION_SIZE);
 		mu_assert_notnull(result, "multi thread search");
-		mu_assert_eq(rz_pvector_len(result), rz_pvector_len(expected), "same number of strings with any thread count");
-		for (size_t j = 0; j < rz_pvector_len(expected); j++) {
-			const RzBinString *a = rz_pvector_at(expected, j);
-			const RzBinString *b = rz_pvector_at(result, j);
-			mu_assert_eq(b->paddr, a->paddr, "same address with any thread count");
-			mu_assert_eq(b->size, a->size, "same size with any thread count");
-			mu_assert_streq(b->string, a->string, "same string with any thread count");
-		}
+		mu_assert_true(test_bin_strings_equal(expected, result), "same strings with any thread count");
+		rz_pvector_free(result);
+	}
+
+	// a file larger than threads * max region size is split in more intervals than threads.
+	for (RzThreadNCores n_threads = 1; n_threads <= 2; n_threads++) {
+		RzPVector *result = test_bin_strings_search(bf, n_threads, encoding, 0x10000);
+		mu_assert_notnull(result, "search with a small max region size");
+		mu_assert_true(test_bin_strings_equal(expected, result), "same strings with a small max region size");
 		rz_pvector_free(result);
 	}
 

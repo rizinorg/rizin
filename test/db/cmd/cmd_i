@@ -3924,12 +3924,12 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=iz ibm037 on zos binary
+NAME=izz ibm037 on zos binary
 FILE=bins/zos/linklib.xmt
 CMDS=<<EOF
-iz~SRSGENER
-iz~SRSPRHEX
-iz~SRSTASK
+izz~SRSGENER
+izz~SRSPRHEX
+izz~SRSTASK
 EOF
 EXPECT=<<EOF
 0x000002f6 0x000002f6   8    9         ibm037  SRSGENER
@@ -5352,7 +5352,7 @@ CMDS=<<EOF
 wD 6140
 px
 e search.str.max_length=8000
-iz
+izz
 EOF
 EXPECT=<<EOF
 - offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF

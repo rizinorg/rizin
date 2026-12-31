@@ -513,9 +513,9 @@ RZ_API void rz_bin_string_search_opt_init(RZ_NONNULL RzBinStringSearchOpt *opt) 
 /**
  * \brief Generates the intervals where the strings are searched.
  *
- * In raw mode the file is split in one interval per thread when the strings are scanned; each
- * interval is scanned with a margin around it, so the strings crossing the boundaries are found
- * whole. The wildcard search splits the buffer in its own overlapping windows, thus it receives
+ * In raw mode the file is split in one interval per thread when the strings are scanned, or in
+ * more intervals when they would exceed the max region size; each interval is scanned with a
+ * margin around it, so the strings crossing the boundaries are found whole. The wildcard search splits the buffer in its own overlapping windows, thus it receives
  * the whole file as a single interval: the boundaries of the intervals end the search.
  *
  * \param bf               The RzBinFile to search.
@@ -561,15 +561,18 @@ static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinString
 			section_size += raw_alignment;
 			section_size &= ~(raw_alignment - 1);
 		}
+		if (opt->max_region_size && section_size > opt->max_region_size) {
+			// more intervals than threads: the threads take them from a queue.
+			ut64 region_size = opt->max_region_size & ~(raw_alignment - 1);
+			if (!region_size) {
+				region_size = raw_alignment;
+			}
+			RZ_LOG_WARN("bin_file_strings: region size 0x%" PFMT64x " exceeds the limits, shrunk down to 0x%" PFMT64x ".\n",
+				section_size, region_size);
+			section_size = region_size;
+		}
 		if (!section_size) {
 			section_size += raw_alignment;
-		}
-
-		if (opt->max_region_size && section_size > opt->max_region_size) {
-			RZ_LOG_ERROR("bin_file_strings: search interval size (0x%" PFMT64x
-				     ") exceeds max region size (0x%" PFMTSZx ").\n",
-				section_size, opt->max_region_size);
-			goto fail;
 		}
 
 		for (ut64 from = 0; from < bf->size; from += section_size) {
