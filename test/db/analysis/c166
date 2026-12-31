@@ -871,7 +871,7 @@ EXPECT=<<EOF
 |   |       0x00c0140a      f09f           mov   r9, r15
 |   |       0x00c0140c      f08e           mov   r8, r14
 |   |       0x00c0140e      dac0fc0d       calls sscanf                ; sym.a166_FAR.sscanf
-|   |                                                                  ; 0xc00dfc ; int sscanf(const char *s, const char *format, va_list args)
+|   |                                                                  ; 0xc00dfc ; int sscanf(const char *s, const char *format)
 |   |       0x00c01412      0802           add   r0, #2
 |   |       0x00c01414      f054           mov   r5, r4
 |   |       0x00c01416      4850           cmp   r5, #0                ; Measure.c:141

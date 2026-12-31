@@ -59,7 +59,7 @@ arch_plugins_list = [
   'x86_as',
   'x86_nasm',
   'x86_nz',
-  'xap',
+  'xap2',
   'xcore_cs',
   'x86_zydis',
 ]
@@ -120,7 +120,7 @@ arch_plugin_sources = [
   'p/arch_x86_as.c',
   'p/arch_x86_nasm.c',
   'p/arch_x86_nz.c',
-  'p/arch_xap.c',
+  'p/arch_xap2.c',
   'p/arch_xcore_cs.c',
   'p/arch_x86_zydis.c',
 ]
@@ -359,7 +359,9 @@ arch_isa_sources = [
   'isa/x86/common.c',
   'isa/x86/x86_assembler.c',
   'isa/x86/x86_il.c',
-  # 'isa/xap/dis.c',
+  'isa/xap2/xap2.c',
+  'isa/xap2/xap2_asm.c',
+  'isa/xap2/xap2_il.c',
 ]
 
 arch_isa_includes = [
