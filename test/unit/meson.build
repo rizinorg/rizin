@@ -135,6 +135,7 @@ if get_option('enable_tests')
     'serialize_config',
     'serialize_debug',
     'serialize_flag',
+    'serialize_io',
     'serialize_seek',
     'serialize_spaces',
     'serialize_types',

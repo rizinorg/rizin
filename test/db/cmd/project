@@ -424,6 +424,7 @@ Detailed project load info:
   project migrated from version 26 to 27.
   project migrated from version 27 to 28.
   project migrated from version 28 to 29.
+  project migrated from version 29 to 30.
 EOF
 RUN
 
@@ -539,6 +540,119 @@ rm .tmp_compress_on.rzdb
 e prj.compress
 EOF
 EXPECT=<<EOF
+false
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=io cache patches persist across save and load
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+e io.cache=true
+wx 90909090 @ 0x080483d8
+wx cc @ 0x080483d9
+p8 4 @ 0x080483d8
+Ps .tmp_io_cache.rzdb
+o--
+Po .tmp_io_cache.rzdb
+rm .tmp_io_cache.rzdb
+p8 4 @ 0x080483d8
+wc-*
+p8 4 @ 0x080483d8
+EOF
+EXPECT=<<EOF
+90cc9090
+90cc9090
+50545268
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=io.cache.read and io.cache.write persist across save and load
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+e io.cache.read=true
+e io.cache.write=true
+wx 9090 @ 0x080483d8
+Ps .tmp_io_cache_rw.rzdb
+o--
+Po .tmp_io_cache_rw.rzdb
+rm .tmp_io_cache_rw.rzdb
+p8 2 @ 0x080483d8
+EOF
+EXPECT=<<EOF
+9090
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=io cache patches persist with Poo on top of file
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+s 0x080483d8
+e io.cache=true
+wx 90909090
+Ps .tmp_io_cache_poo.rzdb
+o--
+o bins/elf/crackme0x05
+s 0x080483d8
+Poo .tmp_io_cache_poo.rzdb
+rm .tmp_io_cache_poo.rzdb
+p8 4
+EOF
+EXPECT=<<EOF
+90909090
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=io.cache current block refreshes on Po without temporary seek
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+s 0x080483d8
+e io.cache=true
+wx 90909090
+Ps .tmp_io_cache_blk.rzdb
+o--
+Po .tmp_io_cache_blk.rzdb
+rm .tmp_io_cache_blk.rzdb
+p8 4
+EOF
+EXPECT=<<EOF
+90909090
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=io.cache read-only and disabled state persist accurately across save and load
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+e io.cache=true
+e io.cache.write=false
+Ps .tmp_io_cache_ro.rzdb
+o--
+Po .tmp_io_cache_ro.rzdb
+rm .tmp_io_cache_ro.rzdb
+e io.cache
+e io.cache.read
+e io.cache.write
+e io.cache.read=true
+e io.cache.write=true
+e io.cache=false
+Ps .tmp_io_cache_off.rzdb
+o--
+Po .tmp_io_cache_off.rzdb
+rm .tmp_io_cache_off.rzdb
+e io.cache
+e io.cache.read
+e io.cache.write
+EOF
+EXPECT=<<EOF
+false
+true
+false
+false
+false
 false
 EOF
 EXPECT_ERR=

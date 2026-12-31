@@ -261,7 +261,7 @@ RZ_API int rz_io_close_all(RzIO *io) { // what about undo?
 	rz_io_desc_fini(io);
 	rz_io_map_reset(io);
 	rz_io_desc_init(io);
-	rz_io_cache_fini(io);
+	rz_io_cache_reset(io, 0);
 	return true;
 }
 
