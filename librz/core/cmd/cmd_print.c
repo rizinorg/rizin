@@ -2536,6 +2536,9 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hex8_handler(RzCore *core, int argc, const c
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hexl_common_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state, ut8 n) {
 	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		return bool2status(rz_core_print_hexdump_byline_json(core, state->d.pj, core->offset, len, n));
+	}
 	bool hex_offset = rz_config_get_b(core->config, "hex.offset");
 	bool quiet = state->mode == RZ_OUTPUT_MODE_QUIET || state->mode == RZ_OUTPUT_MODE_QUIETEST;
 	return bool2status(rz_core_print_hexdump_byline(core, !quiet && hex_offset, core->offset, len, n));
