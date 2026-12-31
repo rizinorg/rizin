@@ -711,3 +711,17 @@ EXPECT=<<EOF
 EOF
 RUN
 
+
+NAME=Cs.j with and without a string
+FILE=malloc://16
+CMDS=<<EOF
+wz hello
+Cs 6
+Cs.j
+Cs.j @ 8
+EOF
+EXPECT=<<EOF
+{"offset":0,"type":"Cs","name":"aGVsbG8=","enc":"ascii","ascii":true}
+null
+EOF
+RUN
