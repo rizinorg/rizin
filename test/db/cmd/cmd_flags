@@ -792,3 +792,20 @@ EXPECT_ERR=<<EOF
 ERROR: Cannot find flag '0x100'
 EOF
 RUN
+
+NAME=fssl and fsslj
+FILE=malloc://16
+CMDS=<<EOF
+fsslj
+fs symbols
+fss+ 'sec"tions'
+fssl
+fsslj
+EOF
+EXPECT=<<EOF
+[{"ordinal":0,"name":"*","selected":true}]
+0  symbols
+1  sec"tions (selected)
+[{"ordinal":0,"name":"symbols","selected":false},{"ordinal":1,"name":"sec\"tions","selected":true}]
+EOF
+RUN
