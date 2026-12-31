@@ -921,3 +921,22 @@ EXPECT=<<EOF
                                                 `------------------'    `------------------'    `------------------'
 EOF
 RUN
+
+NAME=agp/agpj shortest callgraph path and entry reachability on real ELF
+FILE=bins/elf/analysis/hello-arm32
+CMDS=<<EOF
+aa
+agp main sym.imp.puts
+agpj main sym.imp.puts
+agp @ sym.imp.puts
+agpj @ sym.imp.puts
+agp sym.imp.puts @ main
+EOF
+EXPECT=<<EOF
+0x000101f0 main -> 0x000101c0 entry0 -> 0x0001019c sym.imp.puts
+{"reachable":true,"source":{"address":66032,"name":"main"},"target":{"address":65948,"name":"sym.imp.puts"},"hops":2,"path":[{"address":66032,"name":"main"},{"address":65984,"name":"entry0"},{"address":65948,"name":"sym.imp.puts"}]}
+0x000101c0 entry0 -> 0x0001019c sym.imp.puts
+{"reachable":true,"source":{"address":65984,"name":"entry0"},"target":{"address":65948,"name":"sym.imp.puts"},"hops":1,"path":[{"address":65984,"name":"entry0"},{"address":65948,"name":"sym.imp.puts"}]}
+0x000101f0 main -> 0x000101c0 entry0 -> 0x0001019c sym.imp.puts
+EOF
+RUN

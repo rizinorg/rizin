@@ -1149,3 +1149,169 @@ error:
 	graph = NULL;
 	goto fini;
 }
+
+static RZ_OWN RzPVector /*<RzAnalysisFunction *>*/ *callgraph_bfs_shortest_path(
+	RZ_NONNULL RzCore *core, RZ_NONNULL const RzPVector /*<RzAnalysisFunction *>*/ *srcs,
+	RZ_NONNULL RzAnalysisFunction *dst_fcn) {
+	rz_return_val_if_fail(core && core->analysis && srcs && dst_fcn, NULL);
+	if (rz_pvector_empty(srcs)) {
+		return NULL;
+	}
+
+	HtUP *parent = ht_up_new(NULL, NULL);
+	if (!parent) {
+		return NULL;
+	}
+	RzPVector queue;
+	rz_pvector_init(&queue, NULL);
+
+	void **it;
+	rz_pvector_foreach (srcs, it) {
+		RzAnalysisFunction *src = *it;
+		if (!src || ht_up_find(parent, src->addr, NULL)) {
+			continue;
+		}
+		// Root sources map to themselves as the path termination sentinel.
+		ht_up_insert(parent, src->addr, src);
+		rz_pvector_push(&queue, src);
+	}
+
+	bool found = false;
+	for (size_t qhead = 0; qhead < rz_pvector_len(&queue); qhead++) {
+		if (core->cons && core->cons->intr && rz_interrupt_is_breaked(core->cons->intr)) {
+			break;
+		}
+		RzAnalysisFunction *cur = rz_pvector_at(&queue, qhead);
+		if (cur->addr == dst_fcn->addr) {
+			found = true;
+			break;
+		}
+
+		RzList *xrefs = rz_analysis_function_get_xrefs_from(cur);
+		RzListIter *iter;
+		const RzAnalysisXRef *xref;
+		rz_list_foreach (xrefs, iter, xref) {
+			if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL && xref->type != RZ_ANALYSIS_XREF_TYPE_CODE) {
+				continue;
+			}
+			RzAnalysisFunction *callee = rz_analysis_get_function_at(core->analysis, xref->to);
+			if (!callee || callee->addr == cur->addr) {
+				continue;
+			}
+			if (ht_up_find(parent, callee->addr, NULL)) {
+				continue;
+			}
+			ht_up_insert(parent, callee->addr, cur);
+			rz_pvector_push(&queue, callee);
+		}
+		rz_list_free(xrefs);
+	}
+
+	RzPVector *path = NULL;
+	if (found) {
+		path = rz_pvector_new(NULL);
+		if (path) {
+			RzAnalysisFunction *node = dst_fcn;
+			while (node) {
+				rz_pvector_push(path, node);
+				RzAnalysisFunction *prev = ht_up_find(parent, node->addr, NULL);
+				if (!prev || prev->addr == node->addr) {
+					break;
+				}
+				node = prev;
+			}
+			size_t len = rz_pvector_len(path);
+			for (size_t i = 0; i < len / 2; i++) {
+				void *tmp = rz_pvector_at(path, i);
+				rz_pvector_set(path, i, rz_pvector_at(path, len - 1 - i));
+				rz_pvector_set(path, len - 1 - i, tmp);
+			}
+		}
+	}
+
+	rz_pvector_fini(&queue);
+	ht_up_free(parent);
+	return path;
+}
+
+/**
+ * \brief Find the shortest directed callgraph path from the function containing
+ *        \p src_addr to the function containing \p dst_addr using BFS.
+ *
+ * \param core Current RzCore instance.
+ * \param src_addr Source address inside the starting function.
+ * \param dst_addr Target address inside the destination function.
+ * \return Ordered vector of borrowed RzAnalysisFunction pointers (source to destination),
+ *         or NULL if either function is missing or unreachable.
+ */
+static RzAnalysisFunction *callgraph_fcn_in(RzAnalysis *analysis, ut64 addr) {
+	RzList /*<RzAnalysisFunction *>*/ *fcns = rz_analysis_get_functions_in(analysis, addr);
+	RzAnalysisFunction *fcn = fcns ? rz_list_first_val(fcns) : NULL;
+	rz_list_free(fcns);
+	return fcn;
+}
+
+RZ_API RZ_OWN RzPVector /*<RzAnalysisFunction *>*/ *rz_core_analysis_callgraph_shortest_path(
+	RZ_NONNULL RzCore *core, ut64 src_addr, ut64 dst_addr) {
+	rz_return_val_if_fail(core && core->analysis, NULL);
+	RzAnalysisFunction *src_fcn = callgraph_fcn_in(core->analysis, src_addr);
+	RzAnalysisFunction *dst_fcn = callgraph_fcn_in(core->analysis, dst_addr);
+	if (!src_fcn || !dst_fcn) {
+		return NULL;
+	}
+	RzPVector srcs;
+	rz_pvector_init(&srcs, NULL);
+	rz_pvector_push(&srcs, src_fcn);
+	RzPVector *path = callgraph_bfs_shortest_path(core, &srcs, dst_fcn);
+	rz_pvector_fini(&srcs);
+	return path;
+}
+
+/**
+ * \brief Find the shortest directed callgraph path from any binary entry point
+ *        (falling back to `entry0` / `main`) to the function containing \p dst_addr.
+ *
+ * \param core Current RzCore instance.
+ * \param dst_addr Target address inside the destination function.
+ * \return Ordered vector of borrowed RzAnalysisFunction pointers, or NULL if unreachable.
+ */
+RZ_API RZ_OWN RzPVector /*<RzAnalysisFunction *>*/ *rz_core_analysis_callgraph_entry_path(
+	RZ_NONNULL RzCore *core, ut64 dst_addr) {
+	rz_return_val_if_fail(core && core->analysis, NULL);
+	RzAnalysisFunction *dst_fcn = callgraph_fcn_in(core->analysis, dst_addr);
+	if (!dst_fcn) {
+		return NULL;
+	}
+
+	RzPVector srcs;
+	rz_pvector_init(&srcs, NULL);
+	RzBin *bin = rz_core_get_bin(core);
+	RzBinObject *obj = bin ? rz_bin_cur_object(bin) : NULL;
+	if (obj) {
+		const RzPVector *entries = rz_bin_object_get_entries(obj);
+		void **it;
+		rz_pvector_foreach (entries, it) {
+			const RzBinAddr *entry = *it;
+			if (!entry) {
+				continue;
+			}
+			RzAnalysisFunction *efcn = callgraph_fcn_in(core->analysis, entry->vaddr);
+			if (efcn) {
+				rz_pvector_push(&srcs, efcn);
+			}
+		}
+	}
+	if (rz_pvector_empty(&srcs)) {
+		static const char *fallback_entries[] = { "entry0", "main" };
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(fallback_entries); i++) {
+			RzAnalysisFunction *efcn = rz_analysis_get_function_byname(core->analysis, fallback_entries[i]);
+			if (efcn) {
+				rz_pvector_push(&srcs, efcn);
+			}
+		}
+	}
+
+	RzPVector *path = callgraph_bfs_shortest_path(core, &srcs, dst_fcn);
+	rz_pvector_fini(&srcs);
+	return path;
+}
