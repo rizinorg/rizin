@@ -1556,44 +1556,6 @@ reread:
 			RZ_LOG_ERROR("core: Missing delta\n");
 		}
 		break;
-	case '+': // "/+"
-		if (input[1] == ' ') {
-			// TODO: support /+j
-			char *buf = malloc(strlen(input) * 2);
-			char *str = rz_str_dup(input + 2);
-			int ochunksize;
-			int i, len, chunksize = rz_config_get_i(core->config, "search.chunk");
-			if (chunksize < 1) {
-				chunksize = rz_asm_get_bits(core->rasm) / 8;
-			}
-			len = rz_str_unescape(str);
-			ochunksize = chunksize = RZ_MIN(len, chunksize);
-			RZ_LOG_ERROR("core: Using chunksize: %d\n", chunksize);
-			core->in_search = false;
-			for (i = 0; i < len; i += chunksize) {
-				chunksize = ochunksize;
-			again:
-				rz_hex_bin2str((ut8 *)str + i, RZ_MIN(chunksize, len - i), buf);
-				RZ_LOG_ERROR("core: /x %s\n", buf);
-				rz_core_cmdf(core, "/x %s", buf);
-				if (core->num->value == 0) {
-					chunksize--;
-					if (chunksize < 1) {
-						RZ_LOG_ERROR("core: Oops\n");
-						free(buf);
-						free(str);
-						goto beach;
-					}
-					RZ_LOG_ERROR("core: Repeat with chunk size %d\n", chunksize);
-					goto again;
-				}
-			}
-			free(str);
-			free(buf);
-		} else {
-			RZ_LOG_ERROR("core: Usage: /+ [string]\n");
-		}
-		break;
 	default:
 		RZ_LOG_ERROR("core: See /? for help.\n");
 		break;
@@ -1685,17 +1647,11 @@ static void cmd_search_call_command(RzCore *core, RzSearchHit *hit, const char *
 	rz_core_seek(core, old_offset, true);
 }
 
-static RzCmdStatus cmd_core_handle_search_hits(RzCore *core, RzCmdStateOutput *state, RZ_OWN RzList /*<RzSearchHit *>*/ *hits) {
-	if (!hits) {
-		core->num->value = 0;
-		return RZ_CMD_STATUS_ERROR;
-	}
-
-	if (rz_core_search_shows_hit_count(core)) {
-		// clear last progress notification, if any
-		rz_cons_clear_line(core->cons, stderr);
-	}
-
+/**
+ * \brief Flags and prints \p hits into an output already started, or runs `cmd.hit` on each of them
+ * \param first_id The number in the flag name of the first hit
+ */
+static void cmd_core_output_search_hits(RzCore *core, RzCmdStateOutput *state, RZ_BORROW RzList /*<RzSearchHit *>*/ *hits, size_t first_id) {
 	RzListIter *it = NULL;
 	RzSearchHit *hit = NULL;
 	const char *cmd_hit = NULL;
@@ -1708,9 +1664,6 @@ static RzCmdStatus cmd_core_handle_search_hits(RzCore *core, RzCmdStateOutput *s
 	}
 
 	if (RZ_STR_ISEMPTY(cmd_hit)) {
-		// Setup output and flag space.
-		rz_cmd_state_output_array_start(state);
-		rz_cmd_state_output_set_columnsf(state, "xXss", "offset", "size", "flag", "detail");
 		rz_flag_space_push(core->flags, "search");
 	}
 
@@ -1722,7 +1675,7 @@ static RzCmdStatus cmd_core_handle_search_hits(RzCore *core, RzCmdStateOutput *s
 		}
 
 		// Only output & add flag when cmd.hit is not set.
-		char *flag = rz_search_hit_flag_name(hit, i, search_prefix);
+		char *flag = rz_search_hit_flag_name(hit, first_id + i, search_prefix);
 		RzFlagItem *fitem = rz_flag_set(core->flags, flag, hit->address, hit->size);
 		char *detail = rz_search_hit_detail_as_string(hit);
 		if (detail) {
@@ -1734,8 +1687,28 @@ static RzCmdStatus cmd_core_handle_search_hits(RzCore *core, RzCmdStateOutput *s
 	}
 
 	if (RZ_STR_ISEMPTY(cmd_hit)) {
-		// terminating output and flag space
 		rz_flag_space_pop(core->flags);
+	}
+}
+
+static RzCmdStatus cmd_core_handle_search_hits(RzCore *core, RzCmdStateOutput *state, RZ_OWN RzList /*<RzSearchHit *>*/ *hits) {
+	if (!hits) {
+		core->num->value = 0;
+		return RZ_CMD_STATUS_ERROR;
+	}
+
+	if (rz_core_search_shows_hit_count(core)) {
+		// clear last progress notification, if any
+		rz_cons_clear_line(core->cons, stderr);
+	}
+
+	bool output = RZ_STR_ISEMPTY(rz_config_get(core->config, "cmd.hit"));
+	if (output) {
+		rz_cmd_state_output_array_start(state);
+		rz_cmd_state_output_set_columnsf(state, "xXss", "offset", "size", "flag", "detail");
+	}
+	cmd_core_output_search_hits(core, state, hits, 0);
+	if (output) {
 		rz_cmd_state_output_array_end(state);
 	}
 
@@ -1839,9 +1812,108 @@ error:
 	return RZ_CMD_STATUS_ERROR;
 }
 
+/**
+ * \brief Searches the longest chunk, of at most \p size bytes, that starts \p bytes
+ * \param[in,out] size The longest size to try, and then the size found
+ * \return The hits of the chunk, empty when even its first byte is not found, or NULL on failure.
+ */
+static RzList /*<RzSearchHit *>*/ *search_chunk(RzCore *core, RzSearchOpt *opts, const ut8 *bytes, int *size) {
+	for (; *size > 0; (*size)--) {
+		ut8 *chunk = rz_mem_dup(bytes, *size);
+		if (!chunk) {
+			return NULL;
+		}
+		RzSearchBytesPattern *pattern = rz_search_bytes_pattern_new(chunk, NULL, *size, "bytes", false);
+		if (!pattern) {
+			return NULL;
+		}
+		RzList *hits = rz_core_search_bytes(core, opts, pattern);
+		if (!hits || !rz_list_empty(hits) || *size == 1) {
+			return hits;
+		}
+		rz_list_free(hits);
+		RZ_LOG_INFO("core: Repeat with chunk size %d\n", *size - 1);
+	}
+	return NULL;
+}
+
 // "/+"
-RZ_IPI RzCmdStatus rz_cmd_search_str_chunk_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+RZ_IPI RzCmdStatus rz_cmd_search_str_chunk_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	CMD_SEARCH_BEGIN();
+	RzCmdStatus status = RZ_CMD_STATUS_ERROR;
+	RzSearchOpt *opts = NULL;
+	size_t nhits = 0;
+	char *str = rz_str_dup(argv[1]);
+	if (!str) {
+		goto beach;
+	}
+	int len = rz_str_unescape(str);
+	if (len < 1) {
+		RZ_LOG_ERROR("core: The string to construct is empty.\n");
+		goto beach;
+	}
+	opts = setup_search_options(core);
+	if (!opts) {
+		goto beach;
+	}
+	int chunksize = (int)rz_config_get_i(core->config, "search.chunk");
+	if (chunksize < 1) {
+		chunksize = rz_asm_get_bits(core->rasm) / 8;
+	}
+	chunksize = RZ_MAX(1, RZ_MIN(len, chunksize));
+	RZ_LOG_INFO("core: Using chunksize: %d\n", chunksize);
+
+	// like the other searches, cmd.hit replaces the output
+	bool output = RZ_STR_ISEMPTY(rz_config_get(core->config, "cmd.hit"));
+	if (output) {
+		rz_cmd_state_output_array_start(state);
+		rz_cmd_state_output_set_columnsf(state, "xXss", "offset", "size", "flag", "detail");
+	}
+	status = RZ_CMD_STATUS_OK;
+	for (int i = 0; i < len;) {
+		int size = RZ_MIN(chunksize, len - i);
+		RzList *hits = search_chunk(core, opts, (const ut8 *)str + i, &size);
+		if (rz_core_search_shows_hit_count(core)) {
+			rz_cons_clear_line(core->cons, stderr);
+		}
+		if (!hits) {
+			RZ_LOG_ERROR("core: Failed to search the chunk at index %d of the string.\n", i);
+			status = RZ_CMD_STATUS_ERROR;
+			break;
+		}
+		if (rz_list_empty(hits)) {
+			RZ_LOG_ERROR("core: Cannot find the byte 0x%02x at index %d of the string.\n", (ut8)str[i], i);
+			rz_list_free(hits);
+			status = RZ_CMD_STATUS_ERROR;
+			break;
+		}
+		bool json = output && state->mode == RZ_OUTPUT_MODE_JSON;
+		if (json) {
+			char *hex = rz_hex_bin2strdup((const ut8 *)str + i, size);
+			pj_o(state->d.pj);
+			pj_ks(state->d.pj, "chunk", rz_str_get(hex));
+			pj_ka(state->d.pj, "hits");
+			free(hex);
+		}
+		cmd_core_output_search_hits(core, state, hits, nhits);
+		if (json) {
+			pj_end(state->d.pj);
+			pj_end(state->d.pj);
+		}
+		nhits += rz_list_length(hits);
+		rz_list_free(hits);
+		i += size;
+	}
+	if (output) {
+		rz_cmd_state_output_array_end(state);
+	}
+
+beach:
+	core->num->value = nhits;
+	rz_search_opt_free(opts);
+	free(str);
+	CMD_SEARCH_END();
+	return status;
 }
 
 // "/a"

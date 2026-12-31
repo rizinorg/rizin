@@ -1541,3 +1541,66 @@ ERROR: search: Invalid pattern length (must be > 0 and <= 1024)
 ERROR: Pattern search failed.
 EOF
 RUN
+
+NAME=/+ in every output mode
+FILE=malloc://16
+CMDS=<<EOF
+wx 41424300434142
+e search.chunk=2
+/+ ABC
+/+j ABC
+/+q ABC
+/+t ABC
+fl~hit
+EOF
+EXPECT=<<EOF
+0x00000000 2 hit.bytes.0
+0x00000005 2 hit.bytes.1
+0x00000002 1 hit.bytes.2
+0x00000004 1 hit.bytes.3
+[{"chunk":"4142","hits":[{"address":0,"size":2,"flag":"hit.bytes.0"},{"address":5,"size":2,"flag":"hit.bytes.1"}]},{"chunk":"43","hits":[{"address":2,"size":1,"flag":"hit.bytes.2"},{"address":4,"size":1,"flag":"hit.bytes.3"}]}]
+0x00000000
+0x00000005
+0x00000002
+0x00000004
+offset       size flag        detail 
+-------------------------------------
+   0x0 0x00000002 hit.bytes.0 
+   0x5 0x00000002 hit.bytes.1 
+   0x2 0x00000001 hit.bytes.2 
+   0x4 0x00000001 hit.bytes.3 
+0x00000000 2 hit.bytes.0
+0x00000002 1 hit.bytes.2
+0x00000004 1 hit.bytes.3
+0x00000005 2 hit.bytes.1
+EOF
+RUN
+
+NAME=/+ fails when a byte of the string is missing
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+wx 414243
+/+j ABD
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find the byte 0x44 at index 2 of the string.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/+ fails with an empty string
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+/+ ""
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: The string to construct is empty.
+EOF
+EXIT_STATUS=1
+RUN
