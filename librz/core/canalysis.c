@@ -4642,6 +4642,19 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	}
 	rz_core_task_yield(&core->tasks);
 
+	const char *bin_lang = rz_config_get(core->config, "bin.lang");
+	if (rz_config_get_b(core->config, "analysis.rust") &&
+		bin_lang && rz_str_startswith(bin_lang, "rust")) {
+		notify = "Recover Rust strings, panic locations, main, and noreturn panics";
+		rz_core_notify_begin(core, "%s", notify);
+		rz_core_analysis_resolve_rust_strings(core);
+		rz_core_notify_done(core, "%s", notify);
+		rz_core_task_yield(&core->tasks);
+		if (rz_interrupt_is_breaked(core->intr)) {
+			return false;
+		}
+	}
+
 	rz_config_set_i(core->config, "analysis.calls", c);
 	rz_core_task_yield(&core->tasks);
 	if (rz_interrupt_is_breaked(core->intr)) {

@@ -858,6 +858,15 @@ typedef struct rz_core_rust_panic_loc_t {
 } RzCoreRustPanicLoc;
 
 /**
+ * \brief User-crate function identified via `core::panic::Location` xrefs.
+ */
+typedef struct rz_core_rust_user_fcn_t {
+	ut64 addr; ///< Function entry virtual address
+	char *name; ///< Current function name
+	char *file; ///< First user-crate `.rs` source file referenced in this function
+} RzCoreRustUserFcn;
+
+/**
  * \brief Aggregated Rust metadata recovered by `aalr`.
  */
 typedef struct rz_core_rust_info_t {
@@ -865,9 +874,10 @@ typedef struct rz_core_rust_info_t {
 	ut64 lang_start_addr; ///< Recovered std::rt::lang_start address (UT64_MAX if not found)
 	ut32 strings_recovered; ///< Total Rust `&str` and `.rs` strings registered
 	ut32 data_strings_recovered; ///< Strings recovered from static `(ptr, len)` pairs
-	ut32 code_strings_recovered; ///< Strings recovered from x86/ARM (32/64-bit) code pairs
+	ut32 code_strings_recovered; ///< Strings recovered from code pairs across supported architectures
 	ut32 noreturn_panics_marked; ///< Stripped/symbol Rust panic functions marked noreturn
 	RzPVector /*<RzCoreRustPanicLoc *>*/ *panic_locs; ///< Recovered panic::Location structs
+	RzPVector /*<RzCoreRustUserFcn *>*/ *user_functions; ///< Deduplicated analyzed user-crate functions
 	RzPVector /*<char *>*/ *crates; ///< Deduplicated sorted Cargo crate names
 	RzPVector /*<char *>*/ *user_files; ///< Deduplicated sorted user `.rs` source paths
 	RzPVector /*<char *>*/ *source_files; ///< Deduplicated sorted all `.rs` source paths

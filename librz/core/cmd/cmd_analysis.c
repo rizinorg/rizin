@@ -6399,6 +6399,16 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 			pj_s(pj, *it);
 		}
 		pj_end(pj);
+		pj_ka(pj, "user_functions");
+		rz_pvector_foreach (info->user_functions, it) {
+			RzCoreRustUserFcn *uf = *it;
+			pj_o(pj);
+			pj_kn(pj, "addr", uf->addr);
+			pj_ks(pj, "name", uf->name);
+			pj_ks(pj, "file", uf->file);
+			pj_end(pj);
+		}
+		pj_end(pj);
 		pj_ka(pj, "locations");
 		rz_pvector_foreach (info->panic_locs, it) {
 			RzCoreRustPanicLoc *loc = *it;
@@ -6436,6 +6446,13 @@ RZ_IPI RzCmdStatus rz_recover_all_rust_metadata_handler(RzCore *core, int argc, 
 			rz_cons_println(core->cons, "user_files:");
 			rz_pvector_foreach (info->user_files, it) {
 				rz_cons_printf(core->cons, "  %s\n", (const char *)*it);
+			}
+		}
+		if (!rz_pvector_empty(info->user_functions)) {
+			rz_cons_println(core->cons, "user_functions:");
+			rz_pvector_foreach (info->user_functions, it) {
+				RzCoreRustUserFcn *uf = *it;
+				rz_cons_printf(core->cons, "  0x%" PFMT64x " %s (%s)\n", uf->addr, uf->name, uf->file);
 			}
 		}
 		if (!rz_pvector_empty(info->crates)) {
