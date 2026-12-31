@@ -78,6 +78,26 @@ ERROR: core: The byte to change must be between 0 and 30.
 EOF
 RUN
 
+NAME=/al lists the mnemonics like aoma
+FILE=malloc://16
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+/al~:0..2
+/alj~{[0]}
+e asm.arch=bf
+/alj
+EOF
+EXPECT=<<EOF
+aaa             ascii adjust after addition
+aad             ascii adjust ax before division
+{"mnemonic":"aaa","description":"ascii adjust after addition"}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot list the mnemonics of bf.
+EOF
+RUN
+
 NAME=/ai finding immediates
 FILE=bins/mach0/ls-osx-x86_64
 CMDS=/ai 0x648

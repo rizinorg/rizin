@@ -5824,6 +5824,7 @@ RZ_IPI RzCmdStatus rz_list_mne_handler(RzCore *core, int argc, const char **argv
 	char *nl, *ptr, *ops = rz_asm_mnemonics(core->rasm, -1, false);
 
 	if (!ops) {
+		RZ_LOG_ERROR("core: Cannot list the mnemonics of %s.\n", rz_config_get(core->config, "asm.arch"));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ptr = ops;

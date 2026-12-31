@@ -807,46 +807,6 @@ static bool do_analysis_search(RzCore *core, struct search_parameters *param, co
 		case 'q':
 			mode = *input;
 			break;
-		case 'l': // "/alt" "/alf"
-			switch (type) {
-			case 't': // "/alt"
-			case 'f': // "/alf"
-				for (i = 0; i < 64; i++) {
-					const char *str = type == 'f'
-						? rz_analysis_op_family_to_string(i)
-						: rz_analysis_optype_to_string(i);
-					if (!str || !*str) {
-						break;
-					}
-					if (!strcmp(str, "undefined")) {
-						continue;
-					}
-					rz_cons_println(core->cons, str);
-				}
-				break;
-			case 's': { // "/als"
-				RzListIter *iter;
-				RzSyscallItem *si;
-				RzSyscall *sysc = rz_analysis_get_syscall(core->analysis);
-				RzList *list = rz_syscall_list(sysc);
-				rz_list_foreach (list, iter, si) {
-					if (si->num > SYSCALL_HEX_LIMIT) {
-						rz_cons_printf(core->cons, "%s = 0x%02x.%x\n", si->name, si->swi, si->num);
-					} else {
-						rz_cons_printf(core->cons, "%s = 0x%02x.%d\n", si->name, si->swi, si->num);
-					}
-				}
-				rz_list_free(list);
-				break;
-			}
-			case 0:
-				rz_core_cmd0(core, "aoml");
-				break;
-			default:
-				RZ_LOG_ERROR("/al%c - unknown command\n", type);
-				break;
-			}
-			return false;
 		case 'f': // "/af"
 		case 's': // "/as"
 		case 't': // "/at"
@@ -1955,7 +1915,38 @@ RZ_IPI RzCmdStatus rz_cmd_search_assemble_i_handler(RzCore *core, int argc, cons
 
 // "/al"
 RZ_IPI RzCmdStatus rz_cmd_search_assemble_l_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	return pass_to_legacy_api(core, argc, argv, RZ_OUTPUT_MODE_STANDARD);
+	if (mode != RZ_OUTPUT_MODE_JSON) {
+		// the legacy "/al" ran "aoml", which is "aoma" now
+		return rz_list_mne_handler(core, 1, argv);
+	}
+	char *ops = rz_asm_mnemonics(core->rasm, -1, false);
+	if (!ops) {
+		RZ_LOG_ERROR("core: Cannot list the mnemonics of %s.\n", rz_config_get(core->config, "asm.arch"));
+		return RZ_CMD_STATUS_ERROR;
+	}
+	PJ *pj = pj_new();
+	if (!pj) {
+		free(ops);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	pj_a(pj);
+	char *mne = ops;
+	for (char *nl = strchr(mne, '\n'); nl; mne = nl + 1, nl = strchr(mne, '\n')) {
+		*nl = '\0';
+		char *desc = rz_asm_describe(core->rasm, mne);
+		pj_o(pj);
+		pj_ks(pj, "mnemonic", mne);
+		if (desc) {
+			pj_ks(pj, "description", desc);
+		}
+		pj_end(pj);
+		free(desc);
+	}
+	pj_end(pj);
+	rz_cons_println(core->cons, pj_string(pj));
+	pj_free(pj);
+	free(ops);
+	return RZ_CMD_STATUS_OK;
 }
 
 // "/am"
