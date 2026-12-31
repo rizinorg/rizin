@@ -639,16 +639,18 @@ RZ_IPI RZ_OWN char *c28x_format(RZ_NONNULL const C28xInsn *insn, ut64 pc);
 RZ_IPI void c28x_fill_analysis(RZ_NONNULL const C28xInsn *insn, ut64 addr, RZ_OUT RzAnalysisOp *op);
 
 /**
- * \brief Bits of the count which RPT loads in RPTC by default (plugins.tms320.c28x.rptc.bits).
+ * \brief Bits of the count which RPT loads in RPTC by default (plugins.tms320.c28x.rptc.bits):
+ * all of the 16-bit value of RPT loc16, as TI's compiler repeats a memcpy of up to 65535 words
+ * with it (SPRU514 "--rpt_threshold").
  */
-#define C28X_RPTC_BITS_DEFAULT 8
+#define C28X_RPTC_BITS_DEFAULT 16
 
 /**
  * \brief Settings of the C28x, which the tms320 asm plugin binds to its
  * plugins.tms320.c28x variables.
  */
 typedef struct {
-	ut32 rptc_bits; ///< bits of the count which RPT loads in RPTC, 8 or 16: SPRU430F does not give its width
+	ut32 rptc_bits; ///< bits of the count which RPT loads in RPTC: 16, or 8 for the low byte only
 } C28xConfig;
 
 RZ_IPI RZ_BORROW const C28xConfig *c28x_asm_config(RZ_NULLABLE const void *plugin_data);

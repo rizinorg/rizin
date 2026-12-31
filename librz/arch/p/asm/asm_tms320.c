@@ -193,7 +193,7 @@ static RZ_OWN RzConfig *tms320_get_config(void *plugin_data) {
 		return NULL;
 	}
 	rz_config_add_integer_bind(cfg, "plugins.tms320.c28x.rptc.bits",
-		"Bits of the count which the C28x RPT keeps, 8 or 16 (SPRU430F does not give the width of RPTC).",
+		"Bits of the count which the C28x RPT loads in RPTC: 16, or 8 for the low byte only.",
 		c28x_config_rptc_bits_get,
 		c28x_config_rptc_bits_set,
 		NULL, plugin_data);

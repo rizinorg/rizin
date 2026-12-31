@@ -358,9 +358,13 @@ static RzPVector /*<RzBinVirtualFile *>*/ *coff_virtual_files(RzBinFile *bf) {
 	return r;
 }
 
-static ut32 coff_guess_perms_from_section_name(const char *section_name) {
+static ut32 coff_guess_perms_from_section_name(const char *section_name, ut32 flags) {
 	// this function should be called only if rz_coff_perms_from_section_flags
 	// returns an 0 permission flag, which is unusual.
+	if (flags & COFF_SCN_CNT_UNIN_DATA) {
+		// no bytes in the file, so RAM: TI's .ebss, .stack and the peripheral frames
+		return RZ_PERM_RW;
+	}
 	if (RZ_STR_ISEMPTY(section_name)) {
 		RZ_LOG_WARN("coff: found a no-named section with no permissions\n");
 		return RZ_PERM_R;
@@ -401,7 +405,7 @@ static RZ_OWN RzBinMap *coff_map_from_section(RZ_NONNULL struct rz_bin_coff_obj 
 	}
 	ptr->perm = rz_coff_perms_from_section_flags(hdr->s_flags);
 	if (!ptr->perm) {
-		ptr->perm = coff_guess_perms_from_section_name(ptr->name);
+		ptr->perm = coff_guess_perms_from_section_name(ptr->name, hdr->s_flags);
 	}
 	if (hdr->s_nreloc) {
 		ptr->vfile_name = rz_str_dup(VFILE_NAME_PATCHED);
@@ -510,7 +514,7 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 		}
 		ptr->perm = rz_coff_perms_from_section_flags(ptr->flags);
 		if (!ptr->perm) {
-			ptr->perm = coff_guess_perms_from_section_name(ptr->name);
+			ptr->perm = coff_guess_perms_from_section_name(ptr->name, ptr->flags);
 		}
 		rz_pvector_push(ret, ptr);
 	}

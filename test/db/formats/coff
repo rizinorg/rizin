@@ -335,3 +335,18 @@ EXPECT=<<EOF
 0x00000050  0x0000600d 0x00000050                        .`..P...
 EOF
 RUN
+
+NAME=TI COFF v2: uninitialized sections are writable
+FILE=bins/tms320/emulateme_nostd.ccsv7.c28x.ticoff2.dbg.coff
+CMDS=<<EOF
+iS~.ebss,.stack[5,6]
+o bins/tms320/emulateme_nostd.ccsv5.c64x.ticoff2.dbg.coff
+iS~.far,.bss[5,6]
+EOF
+EXPECT=<<EOF
+-rw- .stack
+-rw- .ebss
+-rw- .bss
+-rw- .far
+EOF
+RUN

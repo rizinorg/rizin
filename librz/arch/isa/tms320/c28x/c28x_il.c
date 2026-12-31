@@ -41,6 +41,19 @@
  * \brief Name of the local holding a memory operand's loaded value.
  */
 #define C28X_VAL_LOCAL "_val"
+
+/**
+ * \brief Name of the local holding the shadow address of a repeated
+ * instruction (see c28x_shadow_start()).
+ */
+#define C28X_SHADOW_LOCAL "_rsa"
+
+/**
+ * \brief Name of the local telling which accumulator a repeated MACF32 uses
+ * (see c28x_fpu_macf32_cycle()).
+ */
+#define C28X_ODD_LOCAL "_rodd"
+
 /**
  * \brief Width of RPTC in the register profile: the widest count of RPT (see
  * \ref C28xConfig.rptc_bits).
@@ -189,6 +202,19 @@ static RzILOpEffect *c28x_circ_update(const C28xOperand *m) {
 		SETG("arp", UN(3, 6)));
 }
 
+/** \brief Emit any pre-access pointer update, or NULL when there is none. */
+static RzILOpEffect *c28x_ea_pre(const C28xOperand *m) {
+	const ut32 step = c28x_step(m);
+	switch (m->mode) {
+	case C28X_AM_SP_PREDEC:
+		return SETG("sp", SUB(VARG("sp"), UN(16, step)));
+	case C28X_AM_XAR_PREDEC:
+		return SETG(c28x_xar_name(m->arn), SUB(VARG(c28x_xar_name(m->arn)), UN(32, step)));
+	default:
+		return NULL;
+	}
+}
+
 /**
  * \brief Emit any pre-access pointer update and latch the effective address.
  * \return an effect, or NULL if \p m is not a memory operand this lifts
@@ -196,7 +222,6 @@ static RzILOpEffect *c28x_circ_update(const C28xOperand *m) {
  * The address is left in the local named \ref C28X_EA_LOCAL as a word address.
  */
 static RzILOpEffect *c28x_ea_begin(const C28xOperand *m) {
-	const ut32 step = c28x_step(m);
 	switch (m->mode) {
 	case C28X_AM_DP:
 		// 32bitDataAddr(21:6) = DP, (5:0) = 6bit (SPRU430F section 5.4)
@@ -211,15 +236,12 @@ static RzILOpEffect *c28x_ea_begin(const C28xOperand *m) {
 		return SETL(C28X_EA_LOCAL, UNSIGNED(32, VARG("sp")));
 	case C28X_AM_SP_PREDEC:
 		// the decrement happens first, then the access uses the new SP
-		return SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, step))),
-			SETL(C28X_EA_LOCAL, UNSIGNED(32, VARG("sp"))));
+		return SEQ2(c28x_ea_pre(m), SETL(C28X_EA_LOCAL, UNSIGNED(32, VARG("sp"))));
 	case C28X_AM_XAR_POSTINC:
 	case C28X_AM_XAR_NONE:
 		return SETL(C28X_EA_LOCAL, VARG(c28x_xar_name(m->arn)));
 	case C28X_AM_XAR_PREDEC:
-		return SEQ2(SETG(c28x_xar_name(m->arn),
-				    SUB(VARG(c28x_xar_name(m->arn)), UN(32, step))),
-			SETL(C28X_EA_LOCAL, VARG(c28x_xar_name(m->arn))));
+		return SEQ2(c28x_ea_pre(m), SETL(C28X_EA_LOCAL, VARG(c28x_xar_name(m->arn))));
 	case C28X_AM_XAR_AR0:
 	case C28X_AM_XAR_AR1:
 		// AR0/AR1 are added as unsigned 16-bit values; XARn's upper half
@@ -2338,8 +2360,24 @@ static RzILOpEffect *c28x_lift_ffc(const C28xInsn *insn, ut64 pc) {
 	return SEQ2(SETG("xar7", c28x_return_word(insn, pc)), JMP(UN(32, (ut64)insn->ops[1].imm)));
 }
 
-static RzILOpEffect *c28x_lift_nop(RZ_UNUSED const C28xInsn *insn, RZ_UNUSED ut64 pc) {
-	return NOP();
+/**
+ * \brief NOP {*ind}{ARPn}: no access, but the pointer update of the indirect
+ * mode and the ARP change still happen (SPRU430F "NOP"), so RPT || NOP *XARn++
+ * steps a pointer.
+ */
+static RzILOpEffect *c28x_lift_nop(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
+	if (insn->nops < 1 || !c28x_is_mem(&insn->ops[0])) {
+		return NOP();
+	}
+	RzILOpEffect *pre = c28x_ea_pre(&insn->ops[0]);
+	RzILOpEffect *post = c28x_ea_end(&insn->ops[0]);
+	if (pre && post) {
+		return SEQ2(pre, post);
+	}
+	if (pre) {
+		return pre;
+	}
+	return post ? post : NOP();
 }
 
 static RzILOpEffect *c28x_lift_mov(const C28xInsn *insn, ut64 pc) {
@@ -2503,7 +2541,7 @@ static RzILOpEffect *c28x_lift_add_sub(const C28xInsn *insn, RZ_UNUSED ut64 pc) 
 		if (!v) {
 			return NULL;
 		}
-		RzILOpPure *ext = wide ? v : ITE(VARG("sxm"), SIGNED(32, v), UNSIGNED(32, DUP(v)));
+		RzILOpPure *ext = wide ? v : c28x_apply_shift(insn, ITE(VARG("sxm"), SIGNED(32, v), UNSIGNED(32, DUP(v))));
 		return c28x_acc_addsub(ext, is_sub);
 	}
 	if ((is_add || is_sub) && insn->nops == 2 &&
@@ -3319,13 +3357,75 @@ RZ_IPI RZ_OWN RzILOpEffect *c28x_lift(RZ_NONNULL const C28xInsn *insn, ut64 pc) 
 }
 
 /**
+ * \brief The word address at which repeating \p insn starts, which RPT copies
+ * to a shadow register, or NULL when its repetitions step no address.
+ *
+ * Repeated, PREAD and PWRITE step a copy of XAR7, XPREAD and XPWRITE one of
+ * their page 0x3F address, and MOV *(0:16bit) one of its 16-bit address, by
+ * one word each time; XAR7, AL and the immediate stay (SPRU430F "PREAD",
+ * "XPREAD", "MOV *(0:16bit),loc16").
+ *
+ * \param insn The repeated instruction
+ * \param wide Set for the copy of XAR7, which is stepped in 32 bits, not 16
+ * \return The start, as a word address
+ */
+static RzILOpPure *c28x_shadow_start(const C28xInsn *insn, bool *wide) {
+	*wide = false;
+	if (insn->nops != 2) {
+		return NULL;
+	}
+	switch (insn->id) {
+	case C28X_INS_PREAD:
+	case C28X_INS_PWRITE:
+		*wide = true;
+		return VARG("xar7");
+	case C28X_INS_XPREAD:
+	case C28X_INS_XPWRITE: {
+		const C28xOperand *a = &insn->ops[insn->id == C28X_INS_XPREAD ? 1 : 0];
+		if (a->kind == C28X_OP_PMA_IND) {
+			return UN(16, ((ut64)a->imm / C28X_WORD_BYTES) & 0xffff);
+		}
+		return c28x_is_reg(a, C28X_REG_AL) ? UNSIGNED(16, VARG("acc")) : NULL;
+	}
+	case C28X_INS_MOV: {
+		const C28xOperand *a = insn->ops[0].kind == C28X_OP_DMA ? &insn->ops[0] : &insn->ops[1];
+		return a->kind == C28X_OP_DMA ? UN(16, ((ut64)a->imm / C28X_WORD_BYTES) & 0xffff) : NULL;
+	}
+	default:
+		return NULL;
+	}
+}
+
+/**
+ * \brief One run of a repeated \p insn (see c28x_shadow_start()), at the
+ * address in \ref C28X_SHADOW_LOCAL.
+ */
+static RzILOpEffect *c28x_lift_shadowed(const C28xInsn *insn) {
+	RzILOpPure *addr;
+	if (insn->id == C28X_INS_PREAD || insn->id == C28X_INS_PWRITE) {
+		addr = c28x_byte(LOGAND(VARL(C28X_SHADOW_LOCAL), UN(32, 0x3fffff)));
+	} else if (insn->id == C28X_INS_XPREAD || insn->id == C28X_INS_XPWRITE) {
+		addr = c28x_page3f(VARL(C28X_SHADOW_LOCAL));
+	} else {
+		addr = c28x_byte(UNSIGNED(32, VARL(C28X_SHADOW_LOCAL)));
+	}
+	const bool load = insn->id == C28X_INS_PREAD || insn->id == C28X_INS_XPREAD ||
+		(insn->id == C28X_INS_MOV && insn->ops[1].kind == C28X_OP_DMA);
+	if (load) {
+		return c28x_store16_nz(&insn->ops[0], LOADW(16, addr));
+	}
+	return c28x_with_src(&insn->ops[1], 16, STOREW(addr, VARL(C28X_VAL_LOCAL)));
+}
+
+/**
  * \brief RPT #8bit and RPT loc16 with the instruction they repeat (SPRU430F "RPT").
  *
  * RPTC takes the count N, then \p next runs once and N times more, RPTC
- * counting down to 0. A \p next which is not repeatable runs once and RPTC is
- * reset to 0. The repeat is not interruptible, so the IL holds the whole loop.
- * SPRU430F does not give the width of RPTC: the count keeps the low
- * \p rptc_bits of #8bit or of the value of loc16.
+ * counting down to 0, and the address it accesses through a shadow register
+ * one word further each time (see c28x_shadow_start()). A \p next which is
+ * not repeatable runs once and RPTC is reset to 0. The repeat is not
+ * interruptible, so the IL holds the whole loop.
+ * The count is the low \p rptc_bits of #8bit or of the value of loc16.
  *
  * \param insn The RPT
  * \param next The instruction after it, at \p pc plus the size of \p insn
@@ -3346,8 +3446,40 @@ RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ
 	RzILOpEffect *load = count->kind == C28X_OP_IMM
 		? SETG("rptc", UN(C28X_RPTC_BITS, (ut64)count->imm & mask))
 		: c28x_with_src(count, 16, SETG("rptc", rptc_bits < C28X_RPTC_BITS ? LOGAND(VARL(C28X_VAL_LOCAL), UN(C28X_RPTC_BITS, mask)) : VARL(C28X_VAL_LOCAL)));
-	RzILOpEffect *once = c28x_lift(next, at);
-	RzILOpEffect *again = next->repeatable ? c28x_lift(next, at) : NULL;
+	bool wide = false;
+	RzILOpPure *start = next->repeatable ? c28x_shadow_start(next, &wide) : NULL;
+	RzILOpEffect *once = NULL;
+	RzILOpEffect *again = NULL;
+	if (start) {
+		RzILOpEffect *first = c28x_lift_shadowed(next);
+		RzILOpEffect *other = c28x_lift_shadowed(next);
+		RzILOpPure *step = ADD(VARL(C28X_SHADOW_LOCAL), UN(wide ? 32 : 16, 1));
+		if (first && other) {
+			once = SEQ2(SETL(C28X_SHADOW_LOCAL, start), first);
+			again = SEQ2(SETL(C28X_SHADOW_LOCAL, step), other);
+		} else {
+			rz_il_op_pure_free(start);
+			rz_il_op_pure_free(step);
+			rz_il_op_effect_free(first);
+			rz_il_op_effect_free(other);
+		}
+	} else if (next->repeatable && next->id == C28X_INS_MACF32) {
+		// the repetitions accumulate in R7H and R3H in turn
+		RzILOpEffect *first = c28x_fpu_macf32_cycle(next, false);
+		RzILOpEffect *odd = c28x_fpu_macf32_cycle(next, true);
+		RzILOpEffect *even = c28x_fpu_macf32_cycle(next, false);
+		if (first && odd && even) {
+			once = SEQ2(SETL(C28X_ODD_LOCAL, IL_FALSE), first);
+			again = SEQ2(SETL(C28X_ODD_LOCAL, INV(VARL(C28X_ODD_LOCAL))), BRANCH(VARL(C28X_ODD_LOCAL), odd, even));
+		} else {
+			rz_il_op_effect_free(first);
+			rz_il_op_effect_free(odd);
+			rz_il_op_effect_free(even);
+		}
+	} else {
+		once = c28x_lift(next, at);
+		again = next->repeatable ? c28x_lift(next, at) : NULL;
+	}
 	if (!load || !once || (next->repeatable && !again)) {
 		rz_il_op_effect_free(load);
 		rz_il_op_effect_free(once);
