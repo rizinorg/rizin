@@ -2270,11 +2270,13 @@ RZ_IPI RzCmdStatus rz_cmd_search_pattern_handler(RzCore *core, int argc, const c
 		if (!rz_search_pattern(core->search, map->itv.addr, rz_itv_end(map->itv))) {
 			RZ_LOG_ERROR("Pattern search failed.\n");
 			rz_interrupt_break_pop(core->intr);
+			rz_list_free(param.boundaries);
 			CMD_SEARCH_END();
 			return RZ_CMD_STATUS_ERROR;
 		}
 		rz_interrupt_break_pop(core->intr);
 	}
+	rz_list_free(param.boundaries);
 	CMD_SEARCH_END();
 	return RZ_CMD_STATUS_OK;
 }
@@ -2285,6 +2287,7 @@ RZ_IPI RzCmdStatus rz_cmd_search_blocks_handler(RzCore *core, int argc, const ch
 	struct search_parameters param = { 0 };
 	legacy_param_setup(core, &param, RZ_OUTPUT_MODE_STANDARD);
 	search_similar_pattern(core, rz_num_get(NULL, argv[1]), &param, state);
+	rz_list_free(param.boundaries);
 	CMD_SEARCH_END();
 	return RZ_CMD_STATUS_OK;
 }
