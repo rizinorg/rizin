@@ -1146,10 +1146,11 @@ static bool recover_string_at(GoStrRecover *ctx, ut64 str_addr, ut64 str_size) {
 	// remove existing string flags at this address without touching other flagspaces
 	unset_string_flags_at(ctx->core->flags, str_addr);
 
-	// add string to string flag space.
+	// add string to string flag space and register bounded UTF-8 string metadata.
 	rz_flag_space_push(ctx->core->flags, RZ_FLAGS_FS_STRINGS);
 	rz_flag_set(ctx->core->flags, flag, str_addr, str_size);
 	rz_flag_space_pop(ctx->core->flags);
+	rz_meta_set_with_subtype(ctx->core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF8, str_addr, str_size, raw);
 	ctx->n_recovered++;
 
 	return true;

@@ -737,6 +737,17 @@ bool test_golang_oversized_bb_strings(void) {
 	mu_assert_notnull(f2, "string after 64KB recovered despite ut16 op_pos cap");
 	mu_assert_streq(f2->name, "str.AFTER_64K_OK", "after 64KB string name");
 
+	ut64 msz1 = 0, msz2 = 0;
+	RzAnalysisMetaItem *m1 = rz_meta_get_at(core->analysis, s1_addr, RZ_META_TYPE_STRING, &msz1);
+	RzAnalysisMetaItem *m2 = rz_meta_get_at(core->analysis, s2_addr, RZ_META_TYPE_STRING, &msz2);
+	mu_assert_notnull(m1, "string before 64KB registers string metadata");
+	mu_assert_eq(msz1, strlen(s1), "string before 64KB metadata length");
+	mu_assert_eq(m1->subtype, RZ_STRING_ENC_UTF8, "string before 64KB metadata encoding");
+	mu_assert_streq(m1->str, s1, "string before 64KB metadata text");
+	mu_assert_notnull(m2, "string after 64KB registers string metadata");
+	mu_assert_eq(msz2, strlen(s2), "string after 64KB metadata length");
+	mu_assert_streq(m2->str, s2, "string after 64KB metadata text");
+
 	rz_core_free(core);
 	mu_end;
 }
