@@ -431,6 +431,13 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 		}
 	}
 
+	if (bin->vb6 && bin->vb6->is_native) {
+		RzStructuredData *vb = rz_structured_data_map_add_map(pe32, "VB6");
+		if (vb) {
+			vb6_structure_populate(bin->vb6, vb);
+		}
+	}
+
 	return info;
 }
 
