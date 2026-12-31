@@ -31,7 +31,7 @@ RUN
 
 NAME=xtensa rfi out-of-range level
 FILE=malloc://9
-ARGS=-a xtensa
+ARGS=-a xtensa -E little
 CMDS=<<EOF
 wx 103800103000103200
 aoi 1 @ 0
