@@ -31,3 +31,17 @@ EXPECT=<<EOF
 11
 EOF
 RUN
+
+NAME=pifc fails outside of a function
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+pifcj
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find function at 0x00000000
+EOF
+EXIT_STATUS=1
+RUN

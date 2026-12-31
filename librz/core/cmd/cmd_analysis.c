@@ -239,6 +239,7 @@ static void list_vars(RzCore *core, RzAnalysisFunction *fcn, PJ *pj, int type, c
 static bool core_analysis_name_print(RzCore *core, RzCmdStateOutput *state) {
 	RzCoreAnalysisName *p = rz_core_analysis_name(core, core->offset);
 	if (!p) {
+		RZ_LOG_ERROR("core: Cannot find a variable, function, flag or address referenced at 0x%" PFMT64x ".\n", core->offset);
 		return false;
 	}
 	PJ *pj = state->d.pj;
@@ -5537,6 +5538,7 @@ RZ_IPI RzCmdStatus rz_analyze_bytes_handler(RzCore *core, int argc, const char *
 
 	len = rz_hex_str2bin(argv[1], buf);
 	if (len <= 0) {
+		RZ_LOG_ERROR("core: Invalid hexpairs '%s'.\n", argv[1]);
 		free(buf);
 		return RZ_CMD_STATUS_ERROR;
 	}

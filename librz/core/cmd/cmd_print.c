@@ -4349,6 +4349,7 @@ RZ_IPI RzCmdStatus rz_print_calls_function_handler(RzCore *core, int argc, const
 		RZ_ANALYSIS_FCN_TYPE_FCN | RZ_ANALYSIS_FCN_TYPE_SYM);
 
 	if (!f) {
+		RZ_LOG_ERROR("core: Cannot find function at 0x%08" PFMT64x "\n", core->offset);
 		rz_cmd_state_output_array_end(state);
 		return RZ_CMD_STATUS_ERROR;
 	}
