@@ -1,0 +1,25 @@
+NAME=DCPU-16 control flow and word addresses
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=dcpu16
+e asm.bits=16
+wx 0c84 e17d00102000 107c0080 c161 c285 c38d c101 1000 1078ffff c1790000
+aoj 4~{.[]\|{opcode,type,jump,fail,ptr,stackptr}}
+aoj 6 @ 0xe~{.[]\|{opcode,type,jump,fail,ptr}}
+wx a101 0164 0160 b28d b38d 1060 c171 c901 c17dffff
+aoj 6~{.[]\|{opcode,type,stackptr}}
+aoj 3 @ 12~{.[]\|{opcode,type,jump}}
+wx c27d2000 c37d2000
+aoj 2~{.[]\|{opcode,jump}}
+wx 315d00010002
+aoj~{.[]\|{opcode,type,opex}}
+EOF
+EXPECT=<<EOF
+[{"opcode":"ife a, 0x1","type":"cjmp","jump":8,"fail":2,"stackptr":0},{"opcode":"set [0x1000], 0x20","type":"store","ptr":8192,"stackptr":0},{"opcode":"jsr 0x8000","type":"call","jump":65536,"fail":12,"stackptr":2},{"opcode":"set pc, pop","type":"ret","stackptr":-2}]
+[{"opcode":"add pc, 0x1","type":"jmp","jump":18},{"opcode":"sub pc, 0x3","type":"jmp","jump":12},{"opcode":"set pc, a","type":"rjmp"},{"opcode":"jsr a","type":"rcall","fail":22},{"opcode":"jsr [0xffff]","type":"icall","fail":26,"ptr":131070},{"opcode":"set pc, [0]","type":"ijmp","ptr":0}]
+[{"opcode":"set push, a","type":"push","stackptr":2},{"opcode":"set a, peek","type":"load","stackptr":0},{"opcode":"set a, pop","type":"pop","stackptr":-2},{"opcode":"add sp, 0x3","type":"add","stackptr":-6},{"opcode":"sub sp, 0x3","type":"sub","stackptr":6},{"opcode":"jsr pop","type":"icall","stackptr":0}]
+[{"opcode":"set pc, pc","type":"jmp","jump":14},{"opcode":"and pc, a","type":"ujmp"},{"opcode":"set pc, 0xffff","type":"jmp","jump":131070}]
+[{"opcode":"add pc, 0x20","jump":66},{"opcode":"sub pc, 0x20","jump":131014}]
+[{"opcode":"set [x + 0x100], [j + 0x200]","type":"store","opex":{"operands":[{"access":"w","type":"mem","size":2,"base":"x","scale":2,"disp":512},{"access":"r","type":"mem","size":2,"base":"j","scale":2,"disp":1024}]}}]
+EOF
+RUN

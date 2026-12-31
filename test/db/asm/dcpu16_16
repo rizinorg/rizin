@@ -1,0 +1,14 @@
+ad "set a, 0x30" 017c3000
+ad "set [0x1000], 0x20" e17d00102000
+ad "set a, o" 0174
+ad "set o, a" d101
+ad "set push, pc" a171
+ad "jsr 0x8000" 107c0080
+ad "set pc, pop" c161
+ad "set [x + 0x100], [j + 0x200]" 315d00010002
+ad "ife peek, 0x1f" 9cfd
+ad "set b, [z]" 1134
+a "SET [0x100+X], [0x200+J]" 315d00010002
+ad "set sp, 0" b181
+ad "bor a, 0x1" 0a84
+ad "xor i, j" 6b1c

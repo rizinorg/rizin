@@ -19,6 +19,7 @@ if get_option('enable_tests')
     'analysis_cc',
     'analysis_class_graph',
     'analysis_coverage',
+    'analysis_dcpu16',
     'analysis_function',
     'analysis_h8300',
     'analysis_hints',

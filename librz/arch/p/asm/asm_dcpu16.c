@@ -9,13 +9,16 @@
 #include <dcpu16/dcpu16.h>
 
 static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
-	char buf_asm[96];
-	if (len < 2) {
-		return -1; // at least 2 bytes!
+	Dcpu16Instruction insn = { 0 };
+	int size = dcpu16_decode(&insn, buf, len);
+	if (size < 0) {
+		op->size = RZ_MIN(len, DCPU16_WORD_BYTES);
+		rz_strbuf_set(&op->buf_asm, "invalid");
+		return -1;
 	}
-	op->size = dcpu16_disasm(buf_asm, sizeof(buf_asm), (const ut16 *)buf, len, NULL);
-	rz_strbuf_set(&op->buf_asm, (op->size > 0) ? buf_asm : "(data)");
-	return op->size;
+	dcpu16_format(&op->buf_asm, &insn);
+	op->size = size;
+	return size;
 }
 
 /**
@@ -28,7 +31,7 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
  * \return The assemble status.
  */
 static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
-	ut8 buffer[32] = { 0 };
+	ut8 buffer[DCPU16_MAX_SIZE] = { 0 };
 	int len = dcpu16_assemble(buffer, buf);
 	if (len < 1) {
 		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
@@ -40,7 +43,7 @@ static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmO
 
 RzAsmPlugin rz_asm_plugin_dcpu16 = {
 	.name = "dcpu16",
-	.arch = "dpcu",
+	.arch = "dcpu16",
 	.bits = 16,
 	.endian = RZ_SYS_ENDIAN_LITTLE,
 	.desc = "Mojang's DCPU-16 disassembler",
