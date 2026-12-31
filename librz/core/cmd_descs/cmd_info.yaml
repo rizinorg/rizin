@@ -500,6 +500,17 @@ commands:
           - RZ_OUTPUT_MODE_QUIET
           - RZ_OUTPUT_MODE_QUIETEST
         args: []
+      - name: izk
+        cname: cmd_info_stack_strings
+        summary: List stack strings constructed in analyzed functions
+        type: RZ_CMD_DESC_TYPE_ARGV_STATE
+        default_mode: RZ_OUTPUT_MODE_TABLE
+        modes:
+          - RZ_OUTPUT_MODE_TABLE
+          - RZ_OUTPUT_MODE_JSON
+          - RZ_OUTPUT_MODE_QUIET
+          - RZ_OUTPUT_MODE_QUIETEST
+        args: []
   - name: iZ
     cname: cmd_info_guess_size
     summary: Guess size of binary program

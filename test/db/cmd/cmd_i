@@ -5400,3 +5400,26 @@ OK
 OK
 EOF
 RUN
+
+NAME=izk stack strings recovery
+FILE=malloc://0x100
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 48b86b65726e656c3332488945f0c745f82e646c6c31c08845fcc3
+af
+echo --- izkj ---
+izkj
+echo --- izkq ---
+izkq
+echo --- izkQ ---
+izkQ
+EOF
+EXPECT=<<EOF
+--- izkj ---
+[{"addr":10,"fcn_addr":0,"fcn_name":"fcn.00000000","base":"bp","stack_offset":-16,"size":13,"length":12,"type":"ascii","string":"kernel32.dll"}]
+--- izkq ---
+0xa 13 12 kernel32.dll
+--- izkQ ---
+kernel32.dll
+EOF
+RUN

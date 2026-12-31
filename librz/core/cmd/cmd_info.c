@@ -771,3 +771,7 @@ RZ_IPI RzCmdStatus rz_cmd_info_xrefs_strings_handler(RzCore *core, int argc, con
 	RzBinFile *bf = rz_bin_cur(core->bin);
 	return bool2status(rz_core_bin_xrefs_strings_print(core, bf, state));
 }
+
+RZ_IPI RzCmdStatus rz_cmd_info_stack_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return bool2status(rz_core_analysis_stack_strings_print(core, NULL, state));
+}
