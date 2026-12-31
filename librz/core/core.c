@@ -20,8 +20,8 @@ RZ_LIB_VERSION(rz_core);
 
 static ut64 letter_divs[RZ_CORE_ASMQJMPS_LEN_LETTERS - 1] = {
 	RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS,
-	RZ_CORE_ASMQJMPS_LETTERS *RZ_CORE_ASMQJMPS_LETTERS *RZ_CORE_ASMQJMPS_LETTERS,
-	RZ_CORE_ASMQJMPS_LETTERS *RZ_CORE_ASMQJMPS_LETTERS,
+	RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS,
+	RZ_CORE_ASMQJMPS_LETTERS * RZ_CORE_ASMQJMPS_LETTERS,
 	RZ_CORE_ASMQJMPS_LETTERS
 };
 
@@ -1695,6 +1695,8 @@ RZ_API bool rz_core_init(RzCore *core) {
 	}
 	core->ev = rz_event_new(core);
 	core->max_cmd_depth = RZ_CONS_CMD_DEPTH + 1;
+	core->cmd_timeout = 0;
+	core->last_cmd_timed_out = false;
 	core->sdb = sdb_new(NULL, "rzkv.sdb", 0); // XXX: path must be in home?
 	rz_core_seek_reset(core);
 	core->lastsearch = NULL;

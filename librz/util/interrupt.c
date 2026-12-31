@@ -180,6 +180,7 @@ RZ_API void rz_interrupt_break_push(RZ_NULLABLE RzInterrupt *intr, RZ_NULLABLE R
 		}
 #endif
 		intr->is_breaked = false;
+		intr->is_timed_out = false;
 	}
 
 	frame->cb = intr->current_cb;
@@ -214,6 +215,7 @@ RZ_API void rz_interrupt_break_pop(RZ_NULLABLE RzInterrupt *intr) {
 		}
 #endif
 		intr->is_breaked = false;
+		intr->is_timed_out = false;
 	}
 }
 
@@ -238,6 +240,7 @@ RZ_API void rz_interrupt_timeout(RZ_NULLABLE RzInterrupt *intr, int timeout) {
 RZ_API void rz_interrupt_break_clear(RZ_NONNULL RzInterrupt *intr) {
 	rz_return_if_fail(intr);
 	intr->is_breaked = false;
+	intr->is_timed_out = false;
 }
 
 /**
@@ -250,6 +253,7 @@ RZ_API void rz_interrupt_break_end(RZ_NULLABLE RzInterrupt *intr) {
 		return;
 	}
 	intr->is_breaked = false;
+	intr->is_timed_out = false;
 	intr->timeout = 0;
 
 #if __UNIX__ || __WINDOWS__
@@ -286,6 +290,7 @@ RZ_API bool rz_interrupt_is_breaked(RZ_NULLABLE RzInterrupt *intr) {
 	if (intr->timeout > 0) {
 		if (rz_time_now_mono() > intr->timeout) {
 			intr->is_breaked = true;
+			intr->is_timed_out = true;
 			intr->timeout = 0;
 		}
 	}

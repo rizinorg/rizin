@@ -941,6 +941,9 @@ static void cmd_print_json_status(RzCmdParsedArgs *args, RzCmdStatus status, RzC
  * \return The status returned by the command
  */
 RZ_API RzCmdStatus rz_cmd_call_parsed_args(RzCmd *cmd, RzCmdParsedArgs *args) {
+	// Cache core before invoking the handler: commands such as `oc =` re-initialize
+	// RzCore in-place and free the old `cmd` (core->rcmd) instance before returning.
+	RzCore *core = cmd->core;
 	const char *cmdid = rz_cmd_parsed_args_cmd(args);
 	RzCmdDesc *cd = rz_cmd_get_desc(cmd, cmdid);
 	// Copied as typed, since the command may rearrange its arguments
@@ -948,8 +951,15 @@ RZ_API RzCmdStatus rz_cmd_call_parsed_args(RzCmd *cmd, RzCmdParsedArgs *args) {
 		? rz_cmd_parsed_args_new(cmdid, args->argc - 1, args->argv + 1)
 		: NULL;
 	RzCmdStatus res = cd ? call_cd(cmd, cd, args) : RZ_CMD_STATUS_NONEXISTINGCMD;
+	if (core && core->intr &&
+		(core->intr->is_timed_out ||
+			(core->intr->timeout > 0 && rz_interrupt_is_breaked(core->intr) && core->intr->is_timed_out))) {
+		res = RZ_CMD_STATUS_ERROR;
+	}
 	if (typed) {
-		cmd_print_json_status(typed, res, cmd->core->cons);
+		if (core && core->cons) {
+			cmd_print_json_status(typed, res, core->cons);
+		}
 		rz_cmd_parsed_args_free(typed);
 	}
 	return res;

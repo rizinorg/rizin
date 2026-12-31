@@ -1841,6 +1841,17 @@ static bool cb_cmddepth(void *user, void *data) {
 	return true;
 }
 
+static bool cb_cmdtimeout(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	if ((st64)node->i_value < 0) {
+		RZ_LOG_ERROR("core: cmd.timeout must be non-negative\n");
+		return false;
+	}
+	core->cmd_timeout = node->i_value;
+	return true;
+}
+
 static bool cb_hexcols(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	int c = RZ_MIN(1024, RZ_MAX(((RzConfigNode *)data)->i_value, 0));
@@ -3404,6 +3415,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 
 	/* cmd */
 	SETICB("cmd.depth", 10, &cb_cmddepth, "Maximum command depth");
+	SETICB("cmd.timeout", 0, &cb_cmdtimeout, "Per-command wall-clock timeout in seconds (0 to disable)");
 	SETPREF("cmd.bp", "", "Run when a breakpoint is hit");
 	SETPREF("cmd.onsyscall", "", "Run when a syscall is hit");
 	SETICB("cmd.hitinfo", 1, &cb_debug_hitinfo, "Show info when a tracepoint/breakpoint is hit");
