@@ -60,15 +60,36 @@ type: rjmp
 EOF
 RUN
 
-NAME=xap function ends at rts
-FILE=malloc://16
+NAME=xap functions end at rts and leave
+FILE=bins/xap/xap2_vm.app
 ARGS=-a xap
 CMDS=<<EOF
-wx 1405e20014061407e200
-af
-afi~size
+af @ 0x6de
+af @ 0x6e4
+af @ 0xe1c2
+af @ 0x26738
+afi~size @ 0x6de
+afi~size @ 0x6e4
+afi~size @ 0xe1c2
+afi~size @ 0x26738
 EOF
 EXPECT=<<EOF
-size: 4
+size: 6
+size: 6
+size: 12
+size: 10
+EOF
+RUN
+
+NAME=xap brxl is a register jump
+FILE=bins/xap/xap2_vm.app
+ARGS=-a xap
+CMDS=<<EOF
+pi 1 @ 0xa30
+ao~type @ 0xa30
+EOF
+EXPECT=<<EOF
+brxl
+type: rjmp
 EOF
 RUN
