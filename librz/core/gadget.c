@@ -2177,11 +2177,11 @@ static int handle_gadget_search_address(RzCore *core, RzGadgetSearchContext *con
 	}
 
 	context->end_list = compute_end_gadget_list(core, buf, context);
-	// If we have no end gadgets, just skip all of this search nonsense.
+	// A range without end gadgets has no gadgets, which is not an error.
 	if (rz_list_empty(context->end_list)) {
 		free(buf);
 		rz_list_free(context->end_list);
-		return -1;
+		return 0;
 	}
 	rz_list_reverse(context->end_list);
 	const int max_inst_size_x86 = 15;
@@ -2322,9 +2322,6 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 	}
 
 	RzList *boundaries = rz_core_get_boundaries_select(core, "search.from", "search.to", "search.in");
-	if (!boundaries && context->state) {
-		rz_cmd_state_output_array_end(context->state);
-	}
 	RzIOMap *map;
 	RzListIter *itermap;
 
