@@ -1162,6 +1162,215 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+typedef struct {
+	size_t offset;
+	ut32 value;
+} PeWordPatch;
+
+static RzBinFile *open_patched_pe_words(RzBin *bin, const ut8 *data, size_t size,
+	const PeWordPatch *patches, size_t count, const char *filename) {
+	ut8 *copy = rz_mem_dup(data, size);
+	if (!copy) {
+		return NULL;
+	}
+	for (size_t i = 0; i < count; i++) {
+		rz_write_le32(copy + patches[i].offset, patches[i].value);
+	}
+	RzBuffer *buf = rz_buf_new_with_bytes(copy, size);
+	free(copy);
+	if (!buf) {
+		return NULL;
+	}
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = filename;
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	rz_buf_free(buf);
+	return bf;
+}
+
+static bool assert_pe_imports_and_ep(RzBinFile *bf, size_t exp_libs, size_t exp_imports,
+	ut64 exp_ep_paddr, const char *ctx) {
+	mu_assert_notnull(bf, ctx);
+	mu_assert_notnull(bf->o, ctx);
+	const RzPVector /*<RzBinAddr *>*/ *entries = rz_bin_object_get_entries(bf->o);
+	mu_assert_notnull(entries, ctx);
+	mu_assert_eq(rz_pvector_len(entries), 1, ctx);
+	const RzBinAddr *ep = rz_pvector_at(entries, 0);
+	mu_assert_eq(ep->paddr, exp_ep_paddr, ctx);
+
+	const RzPVector /*<char *>*/ *libs = rz_bin_object_get_libs(bf->o);
+	mu_assert_notnull(libs, ctx);
+	mu_assert_eq(rz_pvector_len(libs), exp_libs, ctx);
+
+	const RzPVector /*<RzBinImport *>*/ *imports = rz_bin_object_get_imports(bf->o);
+	mu_assert_notnull(imports, ctx);
+	mu_assert_eq(rz_pvector_len(imports), exp_imports, ctx);
+	return true;
+}
+
+bool test_rz_bin_pe_rva_to_paddr_raw_bounds(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+
+	// Part 1: PE32 (bins/pe/a.exe)
+	// Sections: [0]@0x178 .text (va=0x1000, pa=0x400), [1]@0x1a0 .data,
+	//           [2]@0x1c8 .rdata, [3]@0x1f0 .bss (va=0x4000, rs=0), [4]@0x218 .idata (va=0x5000).
+	size_t pe32_sz = 0;
+	ut8 *pe32 = (ut8 *)rz_file_slurp("bins/pe/a.exe", &pe32_sz);
+	mu_assert_notnull(pe32, "slurp a.exe");
+	mu_assert_eq(pe32_sz, 0x1600, "a.exe size");
+
+	RzBinFile *bf = open_patched_pe_words(bin, pe32, pe32_sz, NULL, 0, "bins/pe/a.exe");
+	mu_assert_notnull(bf, "open baseline a.exe");
+	mu_assert_notnull(bf->o, "baseline a.exe obj");
+	const size_t pe32_libs = rz_pvector_len(rz_bin_object_get_libs(bf->o));
+	const size_t pe32_imports = rz_pvector_len(rz_bin_object_get_imports(bf->o));
+	mu_assert_true(pe32_libs > 0, "a.exe has libs");
+	mu_assert_true(pe32_imports > 0, "a.exe has imports");
+	const ut64 pe32_ep = ((const RzBinAddr *)rz_pvector_at(rz_bin_object_get_entries(bf->o), 0))->paddr;
+	mu_assert_eq(pe32_ep, 0x680, "a.exe baseline ep paddr");
+	rz_bin_file_delete(bin, bf);
+
+	// 1a. Inflated .text VirtualSize overlapping .idata must not shadow raw-backed .idata.
+	const PeWordPatch pe32_overlap[] = {
+		{ 0x178 + 8, 0x187e914U }, // .text VirtualSize
+	};
+	bf = open_patched_pe_words(bin, pe32, pe32_sz, pe32_overlap, RZ_ARRAY_SIZE(pe32_overlap), "a_overlap.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe32_libs, pe32_imports, pe32_ep, "pe32 overlapping vsize"),
+		"pe32 overlapping vsize");
+	rz_bin_file_delete(bin, bf);
+
+	// 1b. High-bit VirtualSize (>= 0x80000000) must not truncate/sign-extend via signed int.
+	const PeWordPatch pe32_high_vsize[] = {
+		{ 0x178 + 8, 0x80010000U }, // .text VirtualSize
+	};
+	bf = open_patched_pe_words(bin, pe32, pe32_sz, pe32_high_vsize, RZ_ARRAY_SIZE(pe32_high_vsize), "a_high_vsize.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe32_libs, pe32_imports, pe32_ep, "pe32 high-bit vsize"),
+		"pe32 high-bit vsize");
+	rz_bin_file_delete(bin, bf);
+
+	// 1c. Huge SizeOfRawData clamped by VirtualSize (paddr + off < bin->size for .idata).
+	const PeWordPatch pe32_huge_raw[] = {
+		{ 0x1a0 + 8, 0x1000 }, // .data VirtualSize
+		{ 0x1a0 + 12, 0x4000 }, // .data VirtualAddress
+		{ 0x1a0 + 16, 0x100000 }, // .data SizeOfRawData
+		{ 0x1a0 + 20, 0x400 }, // .data PointerToRawData
+	};
+	bf = open_patched_pe_words(bin, pe32, pe32_sz, pe32_huge_raw, RZ_ARRAY_SIZE(pe32_huge_raw), "a_huge_raw.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe32_libs, pe32_imports, pe32_ep, "pe32 huge raw size"),
+		"pe32 huge raw size");
+	rz_bin_file_delete(bin, bf);
+
+	// 1d. Empty span, PointerToRawData >= file size, and EOF-truncated raw data must not shadow .idata.
+	const PeWordPatch pe32_oob_raw[] = {
+		{ 0x1a0 + 8, 0 }, // [1] empty VirtualSize
+		{ 0x1a0 + 12, 0x5000 }, // [1] VirtualAddress
+		{ 0x1a0 + 16, 0 }, // [1] empty SizeOfRawData
+		{ 0x1a0 + 20, 0 }, // [1] PointerToRawData
+		{ 0x1c8 + 8, 0x1000 }, // [2] VirtualSize
+		{ 0x1c8 + 12, 0x5000 }, // [2] VirtualAddress
+		{ 0x1c8 + 16, 0x1000 }, // [2] SizeOfRawData
+		{ 0x1c8 + 20, (ut32)pe32_sz }, // [2] PointerToRawData == EOF
+		{ 0x1f0 + 8, 0x2000 }, // [3] VirtualSize
+		{ 0x1f0 + 12, 0x4800 }, // [3] VirtualAddress
+		{ 0x1f0 + 16, 0x2000 }, // [3] SizeOfRawData
+		{ 0x1f0 + 20, (ut32)(pe32_sz - 0x200) }, // [3] truncated before 0x5000
+	};
+	bf = open_patched_pe_words(bin, pe32, pe32_sz, pe32_oob_raw, RZ_ARRAY_SIZE(pe32_oob_raw), "a_oob_raw.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe32_libs, pe32_imports, pe32_ep, "pe32 out-of-file raw bounds"),
+		"pe32 out-of-file raw bounds");
+	rz_bin_file_delete(bin, bf);
+
+	// 1e. Unbacked .bss RVA still resolves via Pass 2 fallback.
+	const PeWordPatch pe32_bss[] = {
+		{ 0xa8, 0x4020 }, // AddressOfEntryPoint inside .bss (va=0x4000, rs=0)
+		{ 0x1f0 + 20, 0x400 }, // .bss PointerToRawData
+	};
+	bf = open_patched_pe_words(bin, pe32, pe32_sz, pe32_bss, RZ_ARRAY_SIZE(pe32_bss), "a_bss.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe32_libs, pe32_imports, 0x420, "pe32 bss fallback"),
+		"pe32 bss fallback");
+	rz_bin_file_delete(bin, bf);
+
+	// 1f. paddr + off exceeding UT32_MAX must not wrap into [0, bin->size) on PE32.
+	const PeWordPatch pe32_nowrap[] = {
+		{ 0xa8, 0x7410 }, // AddressOfEntryPoint (off = 0x1410 -> 0x100000410, not wrapped 0x410)
+		{ 0x1f0 + 8, 0x2000 }, // .bss VirtualSize
+		{ 0x1f0 + 12, 0x6000 }, // .bss VirtualAddress
+		{ 0x1f0 + 16, 0 }, // .bss SizeOfRawData
+		{ 0x1f0 + 20, 0xfffff000U }, // .bss PointerToRawData
+	};
+	bf = open_patched_pe_words(bin, pe32, pe32_sz, pe32_nowrap, RZ_ARRAY_SIZE(pe32_nowrap), "a_nowrap.exe");
+	// 0x100000410 >= bin->size, so compute_entrypoint falls back to .text paddr (0x400).
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe32_libs, pe32_imports, 0x400, "pe32 >4GiB paddr no wrap"),
+		"pe32 >4GiB paddr no wrap");
+	// 1g. Empty section (vsize == 0, SizeOfRawData == 0, unaligned PointerToRawData -> size > 0
+	// after FileAlignment fixup) must not shadow raw-backed .idata.
+	const PeWordPatch pe32_empty_unaligned[] = {
+		{ 0x1a0 + 8, 0 }, // [1] empty VirtualSize
+		{ 0x1a0 + 12, 0x5000 }, // [1] VirtualAddress == .idata
+		{ 0x1a0 + 16, 0 }, // [1] empty SizeOfRawData
+		{ 0x1a0 + 20, 0x5f0 }, // [1] unaligned PointerToRawData -> paddr=0x400, size=0x1f0
+	};
+	bf = open_patched_pe_words(bin, pe32, pe32_sz, pe32_empty_unaligned, RZ_ARRAY_SIZE(pe32_empty_unaligned), "a_empty_unaligned.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe32_libs, pe32_imports, pe32_ep, "pe32 empty unaligned section"),
+		"pe32 empty unaligned section");
+	rz_bin_file_delete(bin, bf);
+	free(pe32);
+
+	// Part 2: PE64 (bins/pe/seh_x64.exe)
+	// Sections: [0]@0x1f0 .text (va=0x1000, pa=0x400), [1]@0x218 .rdata (va=0x2000, imports at 0x289c),
+	//           [2]@0x240 .data (va=0x3000).
+	size_t pe64_sz = 0;
+	ut8 *pe64 = (ut8 *)rz_file_slurp("bins/pe/seh_x64.exe", &pe64_sz);
+	mu_assert_notnull(pe64, "slurp seh_x64.exe");
+	mu_assert_eq(pe64_sz, 0x2800, "seh_x64.exe size");
+
+	bf = open_patched_pe_words(bin, pe64, pe64_sz, NULL, 0, "bins/pe/seh_x64.exe");
+	mu_assert_notnull(bf, "open baseline seh_x64.exe");
+	mu_assert_notnull(bf->o, "baseline seh_x64.exe obj");
+	const size_t pe64_libs = rz_pvector_len(rz_bin_object_get_libs(bf->o));
+	const size_t pe64_imports = rz_pvector_len(rz_bin_object_get_imports(bf->o));
+	mu_assert_true(pe64_libs > 0, "seh_x64.exe has libs");
+	mu_assert_true(pe64_imports > 0, "seh_x64.exe has imports");
+	const ut64 pe64_ep = ((const RzBinAddr *)rz_pvector_at(rz_bin_object_get_entries(bf->o), 0))->paddr;
+	mu_assert_eq(pe64_ep, 0x8a8, "seh_x64.exe baseline ep paddr");
+	rz_bin_file_delete(bin, bf);
+
+	// 2a. Overlapping high-bit VirtualSize on PE64.
+	const PeWordPatch pe64_overlap[] = {
+		{ 0x1f0 + 8, 0x80020000U }, // .text VirtualSize
+	};
+	bf = open_patched_pe_words(bin, pe64, pe64_sz, pe64_overlap, RZ_ARRAY_SIZE(pe64_overlap), "seh64_overlap.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe64_libs, pe64_imports, pe64_ep, "pe64 overlapping + high-bit vsize"),
+		"pe64 overlapping + high-bit vsize");
+	rz_bin_file_delete(bin, bf);
+
+	// 2b. Huge SizeOfRawData clamped by VirtualSize on PE64 (0x289c - 0x1000 = 0x189c < 0x2800 - 0x400).
+	const PeWordPatch pe64_huge_raw[] = {
+		{ 0x1f0 + 16, 0x100000 }, // .text SizeOfRawData
+	};
+	bf = open_patched_pe_words(bin, pe64, pe64_sz, pe64_huge_raw, RZ_ARRAY_SIZE(pe64_huge_raw), "seh64_huge_raw.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe64_libs, pe64_imports, pe64_ep, "pe64 huge raw size"),
+		"pe64 huge raw size");
+	rz_bin_file_delete(bin, bf);
+
+	// 2c. PE64 Pass 2 unbacked BSS fallback.
+	const PeWordPatch pe64_bss[] = {
+		{ 0x110, 0x3020 }, // AddressOfEntryPoint inside .data (va=0x3000)
+		{ 0x240 + 16, 0 }, // .data SizeOfRawData = 0
+		{ 0x240 + 20, 0x400 }, // .data PointerToRawData
+	};
+	bf = open_patched_pe_words(bin, pe64, pe64_sz, pe64_bss, RZ_ARRAY_SIZE(pe64_bss), "seh64_bss.exe");
+	mu_assert_true(assert_pe_imports_and_ep(bf, pe64_libs, pe64_imports, 0x420, "pe64 bss fallback"),
+		"pe64 bss fallback");
+	rz_bin_file_delete(bin, bf);
+	free(pe64);
+
+	rz_bin_free(bin);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1388,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_pe_rva_to_paddr_raw_bounds);
 	return tests_passed != tests_run;
 }
 
