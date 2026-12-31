@@ -139,7 +139,13 @@ static void resolve_pool(RZ_NONNULL Vb6Instruction *insn, RZ_NONNULL RzBinObject
 		}
 		insn->ptr = va;
 		if (fmt[i] == 'x') {
-			insn->callee = local_callee(obj, pe, b, value);
+			// Check pre-indexed external API / IAT thunks first (O(log E), zero I/O);
+			// their opcodes (A1/68/FF 25) are disjoint from local ProcCallEngine thunks (BA).
+			if (vb6_find_external(pe->vb6, value)) {
+				insn->callee = va;
+			} else {
+				insn->callee = local_callee(obj, pe, b, value);
+			}
 		}
 		return;
 	}

@@ -60,7 +60,12 @@ static char *vb6_signature(RzBinFile *bf, bool json) {
 }
 
 static RzPVector /*<RzBinImport *>*/ *vb6_imports(RzBinFile *bf) {
-	return rz_bin_plugin_pe.imports(bf);
+	RzPVector *imports = rz_bin_plugin_pe.imports(bf);
+	if (!imports) {
+		return NULL;
+	}
+	vb6_append_imports(vb6_project(bf), imports);
+	return imports;
 }
 
 static RzPVector /*<RzBinField *>*/ *vb6_fields(RzBinFile *bf) {
@@ -122,7 +127,24 @@ static RzStructuredData *vb6_structure(RzBinFile *bf) {
 	rz_structured_data_map_add_unsigned(map, "ObjectTable", vb->table, true);
 	rz_structured_data_map_add_unsigned(map, "Objects", vb->objects, false);
 	rz_structured_data_map_add_unsigned(map, "Procedures", rz_vector_len(&vb->procedures), false);
+	if (vb->declare_count) {
+		rz_structured_data_map_add_unsigned(map, "Declares", vb->declare_count, false);
+	}
+	if (vb->control_count) {
+		rz_structured_data_map_add_unsigned(map, "Controls", vb->control_count, false);
+	}
+	if (vb->event_count) {
+		rz_structured_data_map_add_unsigned(map, "Events", vb->event_count, false);
+	}
 	return root;
+}
+
+static const Vb6Procedure *find_proc_by_desc(RZ_NONNULL const Vb6Project *vb, ut32 desc) {
+	if (!desc) {
+		return NULL;
+	}
+	const Vb6Procedure *candidate = vb6_find_procedure(vb, desc - 1);
+	return candidate && candidate->vaddr + candidate->size == desc ? candidate : NULL;
 }
 
 static RzBinAddr *vb6_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
@@ -130,21 +152,17 @@ static RzBinAddr *vb6_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
 	if (type != RZ_BIN_SPECIAL_SYMBOL_MAIN && type != RZ_BIN_SPECIAL_SYMBOL_ENTRY) {
 		return NULL;
 	}
-	Vb6Procedure *proc = NULL;
-	Vb6Procedure *candidate;
-	rz_vector_foreach (&vb->procedures, candidate) {
-		if (candidate->vaddr + candidate->size == vb->main_desc) {
-			proc = candidate;
-			break;
-		}
-	}
+	const Vb6Procedure *proc = find_proc_by_desc(vb, vb->main_desc);
 	if (!proc) {
 		// A form can start through an event. Give it a useful initial seek
 		// location without inventing a Sub Main symbol.
 		if (type == RZ_BIN_SPECIAL_SYMBOL_MAIN) {
 			return NULL;
 		}
-		proc = rz_vector_index_ptr(&vb->procedures, 0);
+		proc = find_proc_by_desc(vb, vb->form_load_desc);
+		if (!proc) {
+			proc = rz_vector_index_ptr(&vb->procedures, 0);
+		}
 	}
 	RzBinAddr *addr = RZ_NEW0(RzBinAddr);
 	if (!addr) {
@@ -173,8 +191,9 @@ static RzPVector /*<RzBinSymbol *>*/ *vb6_symbols(RzBinFile *bf) {
 	if (!symbols) {
 		return NULL;
 	}
+	Vb6Project *vb = vb6_project(bf);
 	Vb6Procedure *proc;
-	rz_vector_foreach (&vb6_project(bf)->procedures, proc) {
+	rz_vector_foreach (&vb->procedures, proc) {
 		RzBinSymbol *sym = rz_bin_symbol_new(proc->name, proc->paddr, proc->vaddr);
 		if (!sym || !sym->name || !rz_pvector_push(symbols, sym)) {
 			rz_bin_symbol_free(sym);
@@ -184,6 +203,30 @@ static RzPVector /*<RzBinSymbol *>*/ *vb6_symbols(RzBinFile *bf) {
 		sym->bind = RZ_BIN_BIND_LOCAL_STR;
 		sym->type = RZ_BIN_TYPE_FUNC_STR;
 		sym->size = proc->size;
+		sym->bits = 32;
+	}
+	Vb6ExternalApi *ext;
+	rz_vector_foreach (&vb->externals, ext) {
+		if (!ext->vaddr) {
+			continue;
+		}
+		RzBinSymbol *sym = rz_bin_symbol_new(ext->name, ext->paddr, ext->vaddr);
+		if (!sym || !sym->name) {
+			rz_bin_symbol_free(sym);
+			rz_pvector_free(symbols);
+			return NULL;
+		}
+		sym->libname = rz_str_dup(ext->dll);
+		if (!sym->libname || !rz_pvector_push(symbols, sym)) {
+			rz_bin_symbol_free(sym);
+			rz_pvector_free(symbols);
+			return NULL;
+		}
+		sym->is_imported = true;
+		sym->bind = "NONE";
+		sym->type = RZ_BIN_TYPE_FUNC_STR;
+		sym->size = ext->stub_size;
+		sym->ordinal = ext->ordinal;
 		sym->bits = 32;
 	}
 	return symbols;
