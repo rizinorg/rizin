@@ -915,6 +915,98 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+static bool test_function_summary_cmd(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "on malloc://0x1000"), RZ_CMD_STATUS_OK, "open malloc");
+
+	RzAnalysisFunction *caller = rz_analysis_create_function(core->analysis, "entry0", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *target = rz_analysis_create_function(core->analysis, "worker", 0x200, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *imp = rz_analysis_create_function(core->analysis, "sym.imp.puts", 0x300, RZ_ANALYSIS_FCN_TYPE_IMP);
+	mu_assert_true(caller && target && imp, "create functions");
+
+	RzAnalysisBlock *bbs[3] = {
+		rz_analysis_create_block(core->analysis, 0x100, 0x20),
+		rz_analysis_create_block(core->analysis, 0x200, 0x30),
+		rz_analysis_create_block(core->analysis, 0x300, 0x10),
+	};
+	RzAnalysisFunction *fcns[3] = { caller, target, imp };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bbs); i++) {
+		mu_assert_notnull(bbs[i], "create block");
+		rz_analysis_block_set_op_offset(bbs[i], 0, 0);
+		rz_analysis_block_set_op_offset(bbs[i], 1, 8);
+		rz_analysis_block_set_op_offset(bbs[i], 2, 16);
+		bbs[i]->ninstr = 3;
+		rz_analysis_function_add_block(fcns[i], bbs[i]);
+		rz_analysis_block_unref(bbs[i]);
+	}
+
+	rz_analysis_xrefs_set(core->analysis, 0x108, 0x200, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x208, 0x300, RZ_ANALYSIS_XREF_TYPE_CALL);
+	rz_analysis_xrefs_set(core->analysis, 0x210, 0x400, RZ_ANALYSIS_XREF_TYPE_DATA);
+	rz_meta_set(core->analysis, RZ_META_TYPE_STRING, 0x400, 12, "hello world");
+
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzType *int_type = rz_type_parse_string_single(typedb->parser, "int", NULL);
+	mu_assert_notnull(int_type, "int type");
+	RzAnalysisVarStorage storage;
+	rz_analysis_var_storage_init_stack(&storage, -0x8);
+	RzAnalysisVar *var = rz_analysis_function_set_var(target, &storage, int_type, 0, "local_x");
+	rz_type_free(int_type);
+	mu_assert_notnull(var, "local var");
+
+	// JSON output contains metadata, callers, callees, imports, strings, and vars in one call
+	char *out = rz_core_cmd_str(core, "afiSj @ 0x200");
+	mu_assert_notnull(out, "afiSj output");
+	RzJson *js = rz_json_parse(out);
+	mu_assert_notnull(js, "afiSj parses as valid JSON");
+	const RzJson *jaddr = rz_json_get(js, "address");
+	const RzJson *jname = rz_json_get(js, "name");
+	const RzJson *jnbbs = rz_json_get(js, "nbbs");
+	mu_assert_true(jaddr && jname && jnbbs, "core metadata fields present");
+	mu_assert_eq(jaddr->num.u_value, 0x200, "address");
+	mu_assert_streq(jname->str_value, "worker", "name");
+	mu_assert_eq(jnbbs->num.u_value, 1, "nbbs");
+	const RzJson *callers = rz_json_get(js, "callers");
+	mu_assert_notnull(callers, "callers array");
+	const RzJson *c0 = rz_json_get(rz_json_item(callers, 0), "name");
+	mu_assert_true(c0 && !strcmp(c0->str_value, "entry0"), "caller entry0");
+	const RzJson *callees = rz_json_get(js, "callees");
+	mu_assert_notnull(callees, "callees array");
+	const RzJson *ce0 = rz_json_get(rz_json_item(callees, 0), "name");
+	mu_assert_true(ce0 && !strcmp(ce0->str_value, "sym.imp.puts"), "callee puts");
+	const RzJson *imports = rz_json_get(js, "imports");
+	mu_assert_notnull(imports, "imports array");
+	const RzJson *imp0 = rz_json_get(rz_json_item(imports, 0), "name");
+	mu_assert_true(imp0 && !strcmp(imp0->str_value, "sym.imp.puts"), "import puts");
+	const RzJson *strings = rz_json_get(js, "strings");
+	mu_assert_notnull(strings, "strings array");
+	const RzJson *s0 = rz_json_get(rz_json_item(strings, 0), "value");
+	mu_assert_true(s0 && !strcmp(s0->str_value, "hello world"), "referenced string");
+	const RzJson *vars = rz_json_get(js, "vars");
+	mu_assert_notnull(vars, "vars array");
+	const RzJson *v0 = rz_json_get(rz_json_item(vars, 0), "name");
+	mu_assert_true(v0 && !strcmp(v0->str_value, "local_x"), "local var name");
+	rz_json_free(js);
+	free(out);
+
+	// Standard output contains key sections
+	out = rz_core_cmd_str(core, "afiS @ 0x200");
+	mu_assert_notnull(out, "afiS standard output");
+	mu_assert_notnull(strstr(out, "name: worker"), "std name");
+	mu_assert_notnull(strstr(out, "callers (1):"), "std callers");
+	mu_assert_notnull(strstr(out, "imports (1):"), "std imports");
+	mu_assert_notnull(strstr(out, "hello world"), "std string");
+	mu_assert_notnull(strstr(out, "local_x"), "std var");
+	free(out);
+
+	// Missing function returns RZ_CMD_STATUS_ERROR
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "afiS @ 0x800"), RZ_CMD_STATUS_ERROR, "missing function errors");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1031,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_function_summary_cmd);
 	return tests_passed != tests_run;
 }
 
