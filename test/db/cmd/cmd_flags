@@ -600,11 +600,23 @@ fz-*
 fzl
 EOF
 EXPECT=<<EOF
-
-0x080  0x00000000  bla
+[]
+0x00000000  0x00000000  bla
 [{"name":"bla","from":0,"to":0}]
 bla ~
 bla ~
+EOF
+RUN
+
+NAME=fzlj with a 64-bit address
+FILE=malloc://16
+CMDS=<<EOF
+s 0xffffffff00001000
+fz big
+fzlj
+EOF
+EXPECT=<<EOF
+[{"name":"big","from":18446744069414588416,"to":18446744069414588416}]
 EOF
 RUN
 

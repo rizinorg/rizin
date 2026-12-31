@@ -480,9 +480,6 @@ RZ_IPI RzCmdStatus rz_flag_describe_closest_handler(RzCore *core, int argc, cons
 }
 
 static void flag_zone_list(RzCons *cons, RzFlag *f, RzCmdStateOutput *state) {
-	if (!f->zones) {
-		return;
-	}
 	RzListIter *iter;
 	RzFlagZoneItem *zi;
 	PJ *pj = state->d.pj;
@@ -492,12 +489,12 @@ static void flag_zone_list(RzCons *cons, RzFlag *f, RzCmdStateOutput *state) {
 		case RZ_OUTPUT_MODE_JSON:
 			pj_o(pj);
 			pj_ks(pj, "name", zi->name);
-			pj_ki(pj, "from", zi->from);
-			pj_ki(pj, "to", zi->to);
+			pj_kn(pj, "from", zi->from);
+			pj_kn(pj, "to", zi->to);
 			pj_end(pj);
 			break;
 		case RZ_OUTPUT_MODE_STANDARD:
-			rz_cons_printf(cons, "0x08%" PFMT64x "  0x%08" PFMT64x "  %s\n",
+			rz_cons_printf(cons, "0x%08" PFMT64x "  0x%08" PFMT64x "  %s\n",
 				zi->from, zi->to, zi->name);
 			break;
 		default:
