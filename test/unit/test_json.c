@@ -1683,6 +1683,18 @@ static int test_json_validate_stream(void) {
 	mu_end;
 }
 
+static bool test_json_validate_single(void) {
+	mu_assert_true(rz_json_validate("{}"), "empty object");
+	mu_assert_true(rz_json_validate("  [1, \"a\", true, null] \r\n"), "array with surrounding ws");
+	mu_assert_true(rz_json_validate("42"), "number");
+	mu_assert_false(rz_json_validate(""), "empty rejected");
+	mu_assert_false(rz_json_validate("   \n\t "), "whitespace-only rejected");
+	mu_assert_false(rz_json_validate("{}{}"), "multi-value stream rejected");
+	mu_assert_false(rz_json_validate("123 trailing"), "trailing garbage rejected");
+	mu_assert_false(rz_json_validate("{\"a\":1} extra"), "object with trailing garbage rejected");
+	mu_end;
+}
+
 static int all_tests(void) {
 	size_t i;
 	for (i = 1; i < sizeof(tests) / sizeof(tests[0]); i++) {
@@ -1703,6 +1715,7 @@ static int all_tests(void) {
 	mu_run_test(test_json_locale);
 	mu_run_test(test_json_indent_long_colors_and_tab);
 	mu_run_test(test_json_validate_stream);
+	mu_run_test(test_json_validate_single);
 	return tests_passed != tests_run;
 }
 

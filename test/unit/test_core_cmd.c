@@ -915,6 +915,465 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+bool test_core_rpc_dispatch_and_framing(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	// 1. ping
+	bool should_exit = true;
+	char *resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", &should_exit);
+	mu_assert_notnull(resp, "ping resp");
+	mu_assert_false(should_exit, "ping does not exit");
+	mu_assert_notnull(strstr(resp, "\"pong\":true"), "ping pong");
+	mu_assert_notnull(strstr(resp, "\"id\":1"), "ping id 1");
+	free(resp);
+
+	// 2. cmd with string params and max_bytes truncation
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":\"req-2\",\"method\":\"cmd\",\"params\":{\"cmd\":\"echo hello_world_12345\",\"max_bytes\":5}}", &should_exit);
+	mu_assert_notnull(resp, "cmd resp");
+	mu_assert_notnull(strstr(resp, "\"id\":\"req-2\""), "string id mirrored");
+	mu_assert_notnull(strstr(resp, "\"output\":\"hello\""), "truncated to 5 bytes");
+	mu_assert_notnull(strstr(resp, "\"truncated\":true"), "truncated flag true");
+	free(resp);
+
+	// 3. cmdj with valid JSON output (native embedded data) and non-JSON fallback
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"cmdj\",\"params\":\"omlj\"}", &should_exit);
+	mu_assert_notnull(resp, "cmdj resp");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "cmdj json_valid true");
+	mu_assert_notnull(strstr(resp, "\"data\":["), "cmdj embeds native json array");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"cmdj\",\"params\":\"echo not_json\"}", &should_exit);
+	mu_assert_notnull(resp, "cmdj fallback resp");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":false"), "cmdj fallback json_valid false");
+	free(resp);
+
+	// 3b. cmdj rejects trailing garbage, emits json_valid:false on truncation, and compacts multi-line JSON
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"cmdj\",\"params\":\"echo 123 garbage\"}", &should_exit);
+	mu_assert_notnull(resp, "cmdj trailing garbage resp");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":false"), "trailing garbage rejected");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"cmdj\",\"params\":{\"cmd\":\"echo [1,2,3,4,5]\",\"max_bytes\":4}}", &should_exit);
+	mu_assert_notnull(resp, "cmdj array truncated resp");
+	mu_assert_notnull(strstr(resp, "\"truncated\":true"), "cmdj array truncated true");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "cmdj array truncated keeps json_valid true");
+	mu_assert_notnull(strstr(resp, "\"data\":[1]"), "cmdj array truncated cleanly on element boundary");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":410,\"method\":\"cmdj\",\"params\":{\"cmd\":\"echo {\\\"k\\\":\\\"12345678\\\"}\",\"max_bytes\":4}}", &should_exit);
+	mu_assert_notnull(resp, "cmdj object truncated resp");
+	mu_assert_notnull(strstr(resp, "\"truncated\":true"), "cmdj object truncated true");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":false"), "cmdj object truncated sets json_valid false");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"cmdj\",\"params\":\"echo '{'; echo '\\\"a\\\":1'; echo '}'\"}", &should_exit);
+	mu_assert_notnull(resp, "cmdj multiline resp");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "multiline json valid");
+	mu_assert_notnull(strstr(resp, "\"data\":{\"a\":1}"), "multiline json compacted");
+	mu_assert_null(strchr(resp, '\n'), "compacted json has no raw newline");
+	free(resp);
+
+	// 3c. UTF-8 boundary-safe truncation (2-byte U+00E9 = 0xC3 0xA9 after "ab")
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":43,\"method\":\"cmd\",\"params\":{\"cmd\":\"echo ab\xc3\xa9z\",\"max_bytes\":3}}", &should_exit);
+	mu_assert_notnull(resp, "utf8 trunc resp");
+	mu_assert_notnull(strstr(resp, "\"output\":\"ab\""), "utf8 truncated before split multibyte");
+	mu_assert_notnull(strstr(resp, "\"truncated\":true"), "utf8 truncated true");
+	free(resp);
+
+	// 3d. Unsigned 64-bit id (> ST64_MAX), negative id, invalid non-scalar id, and cmd "q" exit
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":18446744073709551615,\"method\":\"ping\"}", &should_exit);
+	mu_assert_notnull(resp, "ut64 id resp");
+	mu_assert_notnull(strstr(resp, "\"id\":18446744073709551615"), "ut64 id preserved");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":-7,\"method\":\"ping\"}", &should_exit);
+	mu_assert_notnull(resp, "negative id resp");
+	mu_assert_notnull(strstr(resp, "\"id\":-7"), "negative id preserved");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"ping\"}", &should_exit);
+	mu_assert_notnull(resp, "object id rejected");
+	mu_assert_notnull(strstr(resp, "-32600"), "object id invalid request");
+	free(resp);
+
+	should_exit = false;
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":44,\"method\":\"cmd\",\"params\":\"q\"}", &should_exit);
+	mu_assert_notnull(resp, "cmd q resp");
+	mu_assert_true(should_exit, "cmd q sets should_exit");
+	free(resp);
+
+	// 4. JSON-RPC error codes (-32700, -32600, -32601, -32602) and notification (no id)
+	resp = rz_core_rpc_dispatch(core, "{not valid json", NULL);
+	mu_assert_notnull(resp, "parse error resp");
+	mu_assert_notnull(strstr(resp, "-32700"), "parse error code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"} trailing", NULL);
+	mu_assert_notnull(resp, "trailing request garbage parse error");
+	mu_assert_notnull(strstr(resp, "-32700"), "trailing request garbage code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "[1,2,3]", NULL);
+	mu_assert_notnull(resp, "invalid request resp");
+	mu_assert_notnull(strstr(resp, "-32600"), "invalid request code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"unknown_op\"}", NULL);
+	mu_assert_notnull(resp, "method not found resp");
+	mu_assert_notnull(strstr(resp, "-32601"), "method not found code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"cmd\",\"params\":123}", NULL);
+	mu_assert_notnull(resp, "invalid params resp");
+	mu_assert_notnull(strstr(resp, "-32602"), "invalid params code");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}", NULL);
+	mu_assert_null(resp, "notification returns NULL");
+
+	// 5. rz_core_rpc_loop with NDJSON, Content-Type-before-Content-Length framing, and quit
+	FILE *fin = tmpfile();
+	FILE *fout = tmpfile();
+	mu_assert_notnull(fin, "tmpfile in");
+	mu_assert_notnull(fout, "tmpfile out");
+	const char *ndjson_req = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}\n";
+	const char *framed_body = "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"quit\"}";
+	fputs(ndjson_req, fin);
+	fprintf(fin, "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: %zu\r\n\r\n%s",
+		strlen(framed_body), framed_body);
+	rewind(fin);
+
+	mu_assert_eq(rz_core_rpc_loop(core, fin, fout), 0, "rpc loop returns 0");
+	rewind(fout);
+	char outbuf[1024] = { 0 };
+	size_t nread = fread(outbuf, 1, sizeof(outbuf) - 1, fout);
+	mu_assert_true(nread > 0, "rpc loop wrote responses");
+	mu_assert_notnull(strstr(outbuf, "\"id\":10"), "NDJSON ping response");
+	mu_assert_notnull(strstr(outbuf, "Content-Length:"), "framed response header");
+	mu_assert_notnull(strstr(outbuf, "\"id\":11"), "framed quit response");
+	fclose(fin);
+	fclose(fout);
+
+	// 6. Malformed Content-Length returns non-zero error
+	const char *bad_frames[] = {
+		"Content-Length: -5\r\n\r\n{}",
+		"Content-Length: 0\r\n\r\n",
+		"Content-Length: abc\r\n\r\n{}",
+		"Content-Type: application/json\r\n\r\n{}",
+		"Content-Length: 100\r\n\r\nshort",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bad_frames); i++) {
+		fin = tmpfile();
+		fout = tmpfile();
+		mu_assert_notnull(fin, "bad tmpfile in");
+		mu_assert_notnull(fout, "bad tmpfile out");
+		fputs(bad_frames[i], fin);
+		rewind(fin);
+		mu_assert_neq(rz_core_rpc_loop(core, fin, fout), 0, bad_frames[i]);
+		fclose(fin);
+		fclose(fout);
+	}
+
+	// 7. batch execution (stop_on_error=false vs true, json=true, invalid params)
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"batch\",\"params\":{\"cmds\":[\"echo one\",\"zzz_bad_cmd\",\"echo three\"],\"stop_on_error\":true}}",
+		&should_exit);
+	mu_assert_notnull(resp, "batch stop_on_error resp");
+	mu_assert_notnull(strstr(resp, "\"executed\":2"), "batch stopped after 2 cmds");
+	mu_assert_notnull(strstr(resp, "\"stopped_on_error\":true"), "batch stopped_on_error true");
+	mu_assert_null(strstr(resp, "three"), "third cmd skipped");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":71,\"method\":\"batch\",\"params\":[\"echo alpha\",\"echo beta\"]}",
+		&should_exit);
+	mu_assert_notnull(resp, "batch array shorthand resp");
+	mu_assert_true(rz_json_validate(resp), "batch array shorthand valid json");
+	mu_assert_notnull(strstr(resp, "\"executed\":2"), "batch shorthand executed 2");
+	mu_assert_notnull(strstr(resp, "\"stopped_on_error\":false"), "batch shorthand no error");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":73,\"method\":\"batch\",\"params\":{\"cmds\":[\"omlj\",\"omlj\"],\"json\":true}}",
+		&should_exit);
+	mu_assert_notnull(resp, "batch json:true resp");
+	mu_assert_true(rz_json_validate(resp), "batch json:true produces strictly valid RFC 8259 JSON");
+	mu_assert_notnull(strstr(resp, "\"executed\":2"), "batch json:true executed 2");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"batch\",\"params\":{\"cmds\":[]}}",
+		&should_exit);
+	mu_assert_notnull(resp, "empty batch rejected");
+	mu_assert_notnull(strstr(resp, "-32602"), "empty batch invalid params");
+	free(resp);
+
+	// 8. io.write + io.read binary round-trip with embedded NUL bytes (base64: AAEB/w== -> 00 01 01 ff)
+	RzCoreFile *fh = rz_core_file_open(core, "malloc://64", RZ_PERM_RW, 0);
+	mu_assert_notnull(fh, "malloc://64 opened");
+	rz_core_bin_load(core, NULL, 0);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":80,\"method\":\"io.write\",\"params\":{\"addr\":\"0x10\",\"data_b64\":\"AAEB/w==\"}}",
+		&should_exit);
+	mu_assert_notnull(resp, "io.write resp");
+	mu_assert_notnull(strstr(resp, "\"written\":true"), "io.write succeeded");
+	mu_assert_notnull(strstr(resp, "\"size\":4"), "io.write wrote 4 bytes");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":81,\"method\":\"io.read\",\"params\":{\"addr\":16,\"size\":4}}",
+		&should_exit);
+	mu_assert_notnull(resp, "io.read resp");
+	mu_assert_notnull(strstr(resp, "\"mapped\":true"), "io.read mapped true");
+	mu_assert_notnull(strstr(resp, "\"data_b64\":\"AAEB/w==\""), "io.read preserved NUL bytes");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":82,\"method\":\"io.read\",\"params\":{\"addr\":0,\"size\":0}}",
+		&should_exit);
+	mu_assert_notnull(resp, "io.read zero size rejected");
+	mu_assert_notnull(strstr(resp, "-32602"), "io.read zero size invalid params");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":83,\"method\":\"io.write\",\"params\":{\"addr\":0,\"data_b64\":\"@@@invalid@@@\"}}",
+		&should_exit);
+	mu_assert_notnull(resp, "io.write bad base64 rejected");
+	mu_assert_notnull(strstr(resp, "-32602"), "io.write bad base64 invalid params");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":84,\"method\":\"io.write\",\"params\":{\"addr\":0,\"data_b64\":\"AA=A\"}}",
+		&should_exit);
+	mu_assert_notnull(resp, "io.write mid-padding base64 rejected");
+	mu_assert_notnull(strstr(resp, "-32602"), "io.write mid-padding base64 invalid params");
+	free(resp);
+
+	// Content-Length frame containing embedded NUL must be rejected as framing error
+	FILE *nul_in = tmpfile();
+	FILE *nul_out = tmpfile();
+	mu_assert_notnull(nul_in, "nul tmpfile in");
+	mu_assert_notnull(nul_out, "nul tmpfile out");
+	const char nul_frame[] = "Content-Length: 45\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"ping\"}\0BAD";
+	fwrite(nul_frame, 1, sizeof(nul_frame) - 1, nul_in);
+	rewind(nul_in);
+	mu_assert_eq(rz_core_rpc_loop(core, nul_in, nul_out), 1, "embedded NUL frame rejected");
+	fclose(nul_in);
+	fclose(nul_out);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_core_rpc_pagination_and_streaming(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://4096", RZ_PERM_RW, 0);
+	mu_assert_notnull(cf, "open malloc://4096");
+	rz_core_bin_load(core, NULL, UT64_MAX);
+	rz_config_set_i(core->config, "scr.color", COLOR_MODE_DISABLED);
+
+	for (int i = 0; i < 60; i++) {
+		char name[32];
+		snprintf(name, sizeof(name), "rpc_item_%02d", i);
+		rz_flag_set(core->flags, name, (ut64)(i * 16), 8);
+	}
+
+	bool should_exit = false;
+
+	char *resp = rz_core_rpc_dispatch(core, "{\"jsonrpc\":\"2.0\",\"id\":200,\"method\":\"ping\"}", &should_exit);
+	mu_assert_notnull(resp, "ping resp");
+	mu_assert_notnull(strstr(resp, "\"cmdj.paginate\""), "ping advertises cmdj.paginate");
+	mu_assert_notnull(strstr(resp, "\"stream\""), "ping advertises stream");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":201,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"offset\":5,\"limit\":3,\"fields\":[\"name\",\"offset\"]}}",
+		&should_exit);
+	mu_assert_notnull(resp, "cmdj paginated resp");
+	mu_assert_true(rz_json_validate(resp), "paginated cmdj response is valid JSON");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "paginated cmdj json_valid:true");
+	mu_assert_notnull(strstr(resp, "\"truncated\":true"), "paginated cmdj truncated:true");
+	mu_assert_notnull(strstr(resp, "\"total_bytes\":"), "paginated cmdj includes total_bytes");
+	mu_assert_notnull(strstr(resp, "\"returned\":3"), "paginated cmdj returned:3");
+	mu_assert_notnull(strstr(resp, "\"has_more\":true"), "paginated cmdj has_more:true");
+	mu_assert_notnull(strstr(resp, "\"next_offset\":8"), "paginated cmdj next_offset:8");
+	mu_assert_null(strstr(resp, "\"size\":"), "fields projection excludes unrequested size key");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":202,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"max_bytes\":256}}",
+		&should_exit);
+	mu_assert_notnull(resp, "cmdj max_bytes resp");
+	mu_assert_true(rz_json_validate(resp), "max_bytes cmdj response is valid JSON");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "max_bytes cmdj preserves json_valid:true");
+	mu_assert_notnull(strstr(resp, "\"truncated\":true"), "max_bytes cmdj sets truncated:true");
+	mu_assert_notnull(strstr(resp, "\"has_more\":true"), "max_bytes cmdj sets page.has_more:true");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":203,\"method\":\"cmdj\",\"params\":{\"cmd\":\"ij\",\"fields\":[\"core\"]}}",
+		&should_exit);
+	mu_assert_notnull(resp, "cmdj object projection resp");
+	mu_assert_true(rz_json_validate(resp), "object projection is valid JSON");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "object projection json_valid:true");
+	mu_assert_notnull(strstr(resp, "\"core\":{"), "object projection keeps requested core key");
+	free(resp);
+
+	FILE *in = tmpfile();
+	FILE *out = tmpfile();
+	mu_assert_notnull(in, "tmpfile in");
+	mu_assert_notnull(out, "tmpfile out");
+	const char *req_arr =
+		"{\"jsonrpc\":\"2.0\",\"id\":301,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"fields\":[\"name\",\"offset\"],\"stream\":true,\"chunk_bytes\":1024}}\n"
+		"{\"jsonrpc\":\"2.0\",\"id\":302,\"method\":\"cmd\",\"params\":{\"cmd\":\"fl\",\"stream\":true,\"chunk_bytes\":1024}}\n"
+		"{\"jsonrpc\":\"2.0\",\"id\":303,\"method\":\"quit\"}\n";
+	fwrite(req_arr, 1, strlen(req_arr), in);
+	rewind(in);
+
+	int loop_rc = rz_core_rpc_loop(core, in, out);
+	mu_assert_eq(loop_rc, 0, "rpc_loop streaming exit 0");
+
+	fflush(out);
+	long out_sz = ftell(out);
+	mu_assert_true(out_sz > 0, "rpc_loop streaming produced output");
+	rewind(out);
+	char *buf = calloc(1, (size_t)out_sz + 1);
+	mu_assert_notnull(buf, "alloc out buf");
+	size_t nread = fread(buf, 1, (size_t)out_sz, out);
+	buf[nread] = '\0';
+	fclose(in);
+	fclose(out);
+
+	int arr_chunks = 0;
+	int txt_chunks = 0;
+	bool saw_301 = false;
+	bool saw_302 = false;
+	char *line = buf;
+	while (line && *line) {
+		char *nl = strchr(line, '\n');
+		if (nl) {
+			*nl = '\0';
+		}
+		if (*line) {
+			mu_assert_true(rz_json_validate(line), "each streamed NDJSON line is valid JSON");
+			if (strstr(line, "\"method\":\"rizin.chunk\"") && strstr(line, "\"request_id\":301")) {
+				arr_chunks++;
+			} else if (strstr(line, "\"method\":\"rizin.chunk\"") && strstr(line, "\"request_id\":302")) {
+				txt_chunks++;
+			} else if (strstr(line, "\"id\":301")) {
+				saw_301 = true;
+				mu_assert_notnull(strstr(line, "\"streamed\":true"), "301 final marks streamed:true");
+				mu_assert_notnull(strstr(line, "\"json_valid\":true"), "301 final marks json_valid:true");
+				mu_assert_notnull(strstr(line, "\"data\":[]"), "301 final keeps data:[]");
+			} else if (strstr(line, "\"id\":302")) {
+				saw_302 = true;
+				mu_assert_notnull(strstr(line, "\"streamed\":true"), "302 final marks streamed:true");
+				mu_assert_notnull(strstr(line, "\"output\":\"\""), "302 final keeps output empty");
+			}
+		}
+		line = nl ? nl + 1 : NULL;
+	}
+	mu_assert_true(arr_chunks >= 2, "cmdj flj streamed into >= 2 chunks at 1024 bytes");
+	mu_assert_true(txt_chunks >= 2, "cmd fl streamed into >= 2 chunks at 1024 bytes");
+	mu_assert_true(saw_301, "saw final response for 301");
+	mu_assert_true(saw_302, "saw final response for 302");
+	free(buf);
+
+	// 6. Edge cases: offset >= total, max_bytes < 1 element, duplicate fields dedup, invalid params (-32602)
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":204,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"offset\":9999,\"limit\":5}}",
+		&should_exit);
+	mu_assert_notnull(resp, "offset>=total resp");
+	mu_assert_true(rz_json_validate(resp), "offset>=total valid json");
+	mu_assert_notnull(strstr(resp, "\"returned\":0"), "offset>=total returned 0");
+	mu_assert_notnull(strstr(resp, "\"has_more\":false"), "offset>=total has_more false");
+	mu_assert_notnull(strstr(resp, "\"data\":[]"), "offset>=total empty array");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":205,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"max_bytes\":8}}",
+		&should_exit);
+	mu_assert_notnull(resp, "tiny max_bytes resp");
+	mu_assert_true(rz_json_validate(resp), "tiny max_bytes valid json");
+	mu_assert_notnull(strstr(resp, "\"json_valid\":true"), "tiny max_bytes keeps json_valid true");
+	mu_assert_notnull(strstr(resp, "\"returned\":0"), "tiny max_bytes returned 0");
+	mu_assert_notnull(strstr(resp, "\"has_more\":true"), "tiny max_bytes has_more true");
+	mu_assert_notnull(strstr(resp, "\"data\":[]"), "tiny max_bytes empty array");
+	free(resp);
+
+	resp = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":206,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"limit\":1,\"fields\":[\"name\",\"name\"]}}",
+		&should_exit);
+	mu_assert_notnull(resp, "dup fields resp");
+	mu_assert_true(rz_json_validate(resp), "dup fields valid json");
+	const char *first_name = strstr(resp, "\"name\":");
+	mu_assert_notnull(first_name, "dup fields has name key");
+	mu_assert_null(strstr(first_name + 7, "\"name\":"), "dup fields deduplicated");
+	free(resp);
+
+	const char *bad_param_reqs[] = {
+		"{\"jsonrpc\":\"2.0\",\"id\":210,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"offset\":-1}}",
+		"{\"jsonrpc\":\"2.0\",\"id\":211,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"limit\":-5}}",
+		"{\"jsonrpc\":\"2.0\",\"id\":212,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"fields\":\"name\"}}",
+		"{\"jsonrpc\":\"2.0\",\"id\":213,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"stream\":123}}",
+		"{\"jsonrpc\":\"2.0\",\"id\":214,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"chunk_bytes\":0}}",
+		"{\"jsonrpc\":\"2.0\",\"id\":215,\"method\":\"cmd\",\"params\":{\"cmd\":\"fl\",\"max_bytes\":-4}}",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bad_param_reqs); i++) {
+		resp = rz_core_rpc_dispatch(core, bad_param_reqs[i], &should_exit);
+		mu_assert_notnull(resp, bad_param_reqs[i]);
+		mu_assert_notnull(strstr(resp, "-32602"), bad_param_reqs[i]);
+		free(resp);
+	}
+
+	// 7. Content-Length framed streaming + empty streamed array (chunks: 0, data: [])
+	in = tmpfile();
+	out = tmpfile();
+	mu_assert_notnull(in, "framed tmpfile in");
+	mu_assert_notnull(out, "framed tmpfile out");
+	const char *f_req1 = "{\"jsonrpc\":\"2.0\",\"id\":401,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"fields\":[\"name\"],\"stream\":true,\"chunk_bytes\":1024}}";
+	const char *f_req2 = "{\"jsonrpc\":\"2.0\",\"id\":402,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"offset\":9999,\"stream\":true}}";
+	const char *f_req3 = "{\"jsonrpc\":\"2.0\",\"id\":403,\"method\":\"quit\"}";
+	fprintf(in, "Content-Length: %zu\r\n\r\n%s", strlen(f_req1), f_req1);
+	fprintf(in, "Content-Length: %zu\r\n\r\n%s", strlen(f_req2), f_req2);
+	fprintf(in, "Content-Length: %zu\r\n\r\n%s", strlen(f_req3), f_req3);
+	rewind(in);
+
+	mu_assert_eq(rz_core_rpc_loop(core, in, out), 0, "framed streaming loop exit 0");
+	fflush(out);
+	out_sz = ftell(out);
+	mu_assert_true(out_sz > 0, "framed streaming produced output");
+	rewind(out);
+	buf = calloc(1, (size_t)out_sz + 1);
+	mu_assert_notnull(buf, "alloc framed out buf");
+	nread = fread(buf, 1, (size_t)out_sz, out);
+	buf[nread] = '\0';
+	fclose(in);
+	fclose(out);
+	mu_assert_notnull(strstr(buf, "Content-Length:"), "framed streaming uses Content-Length headers");
+	mu_assert_notnull(strstr(buf, "\"method\":\"rizin.chunk\""), "framed streaming emits rizin.chunk");
+	mu_assert_notnull(strstr(buf, "\"id\":402"), "empty streamed array final response present");
+	mu_assert_notnull(strstr(buf, "\"chunks\":0"), "empty streamed array emits 0 chunks");
+
+	free(buf);
+
+	// limit: 0 must return 0 items (total-count probe) rather than all items
+	char *lim0 = rz_core_rpc_dispatch(core,
+		"{\"jsonrpc\":\"2.0\",\"id\":404,\"method\":\"cmdj\",\"params\":{\"cmd\":\"flj\",\"limit\":0}}",
+		&should_exit);
+	mu_assert_notnull(lim0, "limit 0 resp");
+	mu_assert_notnull(strstr(lim0, "\"returned\":0"), "limit 0 returned 0");
+	mu_assert_notnull(strstr(lim0, "\"has_more\":true"), "limit 0 has_more true");
+	mu_assert_notnull(strstr(lim0, "\"data\":[]"), "limit 0 empty data array");
+	free(lim0);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1398,8 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_core_rpc_dispatch_and_framing);
+	mu_run_test(test_core_rpc_pagination_and_streaming);
 	return tests_passed != tests_run;
 }
 
