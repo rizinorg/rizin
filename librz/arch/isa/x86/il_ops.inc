@@ -2021,14 +2021,33 @@ IL_LIFTER(sahf) {
 	return x86_il_set_flags(x86_il_get_reg(X86_REG_AH), 8);
 }
 
-#define SHIFT_MACRO() \
-	ut8 size = ins->operands[0].size * BITS_PER_BYTE; \
-	ut8 shift_size = ins->operands[1].size * BITS_PER_BYTE; \
-	ut8 shift_mask = (analysis->bits == 64 && ins->structure->raw.rex.W) ? 0x3f : 0x1f; \
-	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0)); \
-	RzILOpEffect *shift = SETL("_shift", LOGAND(x86_il_get_op(1), UN(shift_size, shift_mask))); \
-	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest")); \
-	RzILOpEffect *set_flags = BRANCH(IS_ZERO(VARL("_shift")), NULL, x86_il_set_result_flags(VARL("_dest")));
+/**
+ * \brief Save the original destination and masked shift count in IL locals.
+ */
+static RZ_OWN RzILOpEffect *x86_il_shift_setup(RZ_NONNULL RZ_BORROW const X86ILIns *ins,
+	ut64 pc, RZ_NONNULL RZ_BORROW const RzAnalysis *analysis) {
+	const ut8 count_bits = ins->operands[1].size * BITS_PER_BYTE;
+	const bool rex_w = analysis->bits == 64 && ins->structure->raw.rex.W;
+	const ut8 count_mask = rex_w ? 0x3f : 0x1f;
+	RzILOpPure *count = LOGAND(x86_il_get_op(1), UN(count_bits, count_mask));
+	return SEQ2(SETL("_pre_dest", x86_il_get_op(0)), SETL("_shift", count));
+}
+
+/**
+ * \brief Update flags for a nonzero masked shift count.
+ *
+ * Write CF before evaluating OF because SHL uses the new carry. OF is
+ * undefined for counts greater than one. Keep the destination write
+ * outside this branch so a zero-count write to EAX still clears the
+ * upper half of RAX in 64-bit mode.
+ */
+static RZ_OWN RzILOpEffect *x86_il_shift_flags(int bits,
+	RZ_OWN RZ_NONNULL RzILOpBool *cf, RZ_OWN RZ_NONNULL RzILOpBool *of) {
+	RzILOpEffect *set_cf = SETG(EFLAGS(CF), cf);
+	RzILOpEffect *set_of = SETG(EFLAGS(OF), of);
+	RzILOpEffect *result_flags = x86_il_set_result_flags_bits(VARL("_dest"), bits);
+	return BRANCH(IS_ZERO(VARL("_shift")), NULL, SEQ3(set_cf, set_of, result_flags));
+}
 
 /**
  * SAR
@@ -2036,21 +2055,15 @@ IL_LIFTER(sahf) {
  * Encoding: M1, MC, MI
  */
 IL_LIFTER(sar) {
-	SHIFT_MACRO();
-
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *setup = x86_il_shift_setup(ins, pc, analysis);
+	RzILOpPure *value = APPEND(VARL("_pre_dest"), BOOL_TO_BV(VARG(EFLAGS(CF)), 1));
 	RzILOpEffect *shifted = SETL("_shifted",
-		SHIFTR(MSB(VARL("_pre_dest")), APPEND(VARL("_pre_dest"), BOOL_TO_BV(VARG(EFLAGS(CF)), 1)), VARL("_shift")));
-
+		SHIFTR(MSB(VARL("_pre_dest")), value, VARL("_shift")));
 	RzILOpEffect *result = SETL("_dest", UNSIGNED(size, SHIFTR0(VARL("_shifted"), U8(1))));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), LSB(VARL("_shifted")));
-
-	// if _shift == 1, OF is set to false.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), IL_FALSE);
-
-	return SEQ8(pre_dest, shift, shifted, result, set_cf, set_of, set_flags, set_dest);
+	RzILOpEffect *flags = x86_il_shift_flags(analysis->bits, LSB(VARL("_shifted")), IL_FALSE);
+	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
+	return SEQ5(setup, shifted, result, flags, set_dest);
 }
 
 /**
@@ -2060,43 +2073,32 @@ IL_LIFTER(sar) {
  * (Functionally the same as SAL)
  */
 IL_LIFTER(shl) {
-	SHIFT_MACRO();
-
-	RzILOpEffect *shifted = SETL("_shifted", SHIFTL0(UNSIGNED(size + 1, VARL("_pre_dest")), VARL("_shift")));
-
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *setup = x86_il_shift_setup(ins, pc, analysis);
+	RzILOpEffect *shifted = SETL("_shifted",
+		SHIFTL0(UNSIGNED(size + 1, VARL("_pre_dest")), VARL("_shift")));
 	RzILOpEffect *result = SETL("_dest", UNSIGNED(size, VARL("_shifted")));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), MSB(VARL("_shifted")));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (after shift)'.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_dest"))));
-
-	return SEQ8(pre_dest, shift, shifted, result, set_cf, set_of, set_flags, set_dest);
+	RzILOpBool *of = XOR(VARG(EFLAGS(CF)), MSB(VARL("_dest")));
+	RzILOpEffect *flags = x86_il_shift_flags(analysis->bits, MSB(VARL("_shifted")), of);
+	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
+	return SEQ5(setup, shifted, result, flags, set_dest);
 }
 
 /**
  * SHR
- * Shift right (unsigned shift left)
+ * Shift logically right (unsigned shift right)
  * Encoding: M1, MC, MI
  */
 IL_LIFTER(shr) {
-	SHIFT_MACRO();
-
-	RzILOpEffect *shifted = SETL("_shifted",
-		SHIFTR0(APPEND(VARL("_pre_dest"), BOOL_TO_BV(VARG(EFLAGS(CF)), 1)), VARL("_shift")));
-
+	const ut8 size = ins->operands[0].size * BITS_PER_BYTE;
+	RzILOpEffect *setup = x86_il_shift_setup(ins, pc, analysis);
+	RzILOpPure *value = APPEND(VARL("_pre_dest"), BOOL_TO_BV(VARG(EFLAGS(CF)), 1));
+	RzILOpEffect *shifted = SETL("_shifted", SHIFTR0(value, VARL("_shift")));
 	RzILOpEffect *result = SETL("_dest", UNSIGNED(size, SHIFTR0(VARL("_shifted"), U8(1))));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), LSB(VARL("_shifted")));
-
-	// if _shift == 1, OF is set to MSB (before shift).
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), MSB(VARL("_pre_dest")));
-
-	return SEQ8(pre_dest, shift, shifted, result, set_cf, set_of, set_flags, set_dest);
+	RzILOpEffect *flags = x86_il_shift_flags(analysis->bits,
+		LSB(VARL("_shifted")), MSB(VARL("_pre_dest")));
+	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
+	return SEQ5(setup, shifted, result, flags, set_dest);
 }
 
 /**
