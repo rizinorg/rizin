@@ -32,8 +32,11 @@ static RzBinInfo *info(RzBinFile *bf) {
 	binfo->big_endian = false;
 	binfo->dbg_info = rz_bin_dex_debug_info(dex);
 
-	rz_bin_dex_checksum(dex, &binfo->sum[0]);
-	rz_bin_dex_sha1(dex, &binfo->sum[1]);
+	if (!dex->is_compact) {
+		// A CDEX file keeps the sha1 of the DEX it was made from, and its checksum is not an adler32.
+		rz_bin_dex_checksum(dex, &binfo->sum[0]);
+		rz_bin_dex_sha1(dex, &binfo->sum[1]);
+	}
 
 	return binfo;
 }
@@ -55,7 +58,7 @@ static bool check_buffer(RzBuffer *b) {
 	if (rz_buf_size(b) > 32) {
 		ut8 buf[4] = { 0 };
 		rz_buf_read_at(b, 0, buf, sizeof(buf));
-		return !memcmp(buf, "dex\n", 4);
+		return !memcmp(buf, "dex\n", 4) || !memcmp(buf, "cdex", 4);
 	}
 	return false;
 }
@@ -653,6 +656,20 @@ static RzStructuredData *dex_structure(RzBinFile *bf) {
 	rz_structured_data_map_add_unsigned(offsets, "class_defs_offset", dex->class_defs_offset, true);
 	rz_structured_data_map_add_unsigned(offsets, "data_size", dex->data_size, false);
 	rz_structured_data_map_add_unsigned(offsets, "data_offset", dex->data_offset, true);
+
+	if (dex->is_compact) {
+		RzStructuredData *compact = rz_structured_data_map_add_map(dex_sd, "compact");
+		if (!compact) {
+			rz_structured_data_free(info);
+			return NULL;
+		}
+		rz_structured_data_map_add_unsigned(compact, "feature_flags", dex->feature_flags, true);
+		rz_structured_data_map_add_unsigned(compact, "debug_info_offsets_pos", dex->debug_info_offsets_pos, true);
+		rz_structured_data_map_add_unsigned(compact, "debug_info_offsets_table_offset", dex->debug_info_offsets_table_offset, true);
+		rz_structured_data_map_add_unsigned(compact, "debug_info_base", dex->debug_info_base, true);
+		rz_structured_data_map_add_unsigned(compact, "owned_data_begin", dex->owned_data_begin, true);
+		rz_structured_data_map_add_unsigned(compact, "owned_data_end", dex->owned_data_end, true);
+	}
 
 	RzStructuredData *strings_detail = dex_strings_structure(bf);
 	if (!strings_detail) {

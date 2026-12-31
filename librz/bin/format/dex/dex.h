@@ -157,6 +157,15 @@ typedef struct dex_class_def_t {
 } DexClassDef;
 #define DEX_CLASS_DEF_SIZE (0x20)
 
+#define CDEX_CODE_PREHEADER_REGISTERS (1 << 0)
+#define CDEX_CODE_PREHEADER_INS       (1 << 1)
+#define CDEX_CODE_PREHEADER_OUTS      (1 << 2)
+#define CDEX_CODE_PREHEADER_TRIES     (1 << 3)
+#define CDEX_CODE_PREHEADER_INSNS     (1 << 4)
+#define CDEX_CODE_INSNS_SHIFT         5
+#define CDEX_CODE_ITEM_SIZE           4
+#define CDEX_DEBUG_INFO_BLOCK_SIZE    16 ///< methods in each block of the debug info table
+
 typedef struct dex_t {
 	ut64 header_offset;
 	ut8 magic[4];
@@ -185,6 +194,17 @@ typedef struct dex_t {
 	ut32 class_defs_offset;
 	ut32 data_size;
 	ut32 data_offset;
+
+	/* only in CDEX files */
+	bool is_compact;
+	ut32 feature_flags;
+	ut32 debug_info_offsets_pos;
+	ut32 debug_info_offsets_table_offset;
+	ut32 debug_info_base;
+	ut32 owned_data_begin;
+	ut32 owned_data_end;
+
+	ut64 data_base; ///< the offsets of the data items start here, always 0 if it's not a CDEX file
 
 	/* lists */
 	RzPVector /*<DexString *>*/ *strings;
