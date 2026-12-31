@@ -96,6 +96,146 @@ static bool test_search_interrupted(void) {
 	mu_end;
 }
 
+/** \brief Check literal byte searches across block boundaries and at the last valid offset. */
+static bool test_search_literal_bytes(void) {
+	ut8 data[259];
+	memset(data, '.', sizeof(data));
+	memcpy(data, "aba", 3);
+	// Both "abx" and "axa" are partial matches. Two overlapping hits follow.
+	memcpy(data + 16, "abx", 3);
+	memcpy(data + 28, "axaababa", 8);
+	memcpy(data + 64, "aba", 3);
+	memcpy(data + 95, "\xff\x80\xff", 3);
+	memcpy(data + 128, "aaaa", 4);
+	memcpy(data + 256, "aba", 3);
+
+	static const struct {
+		const char *pattern;
+		size_t length;
+		size_t alignment;
+		bool overlap;
+		size_t count;
+		ut64 offsets[6];
+	} cases[] = {
+		{ "aba", sizeof(data), 1, false, 4, { 0, 31, 64, 256 } },
+		{ "aba", sizeof(data), 1, true, 5, { 0, 31, 33, 64, 256 } },
+		{ "aba", sizeof(data), 4, true, 3, { 0, 64, 256 } },
+		{ "ba", sizeof(data), 0, false, 5, { 1, 32, 34, 65, 257 } },
+		{ "b", sizeof(data), 1, false, 6, { 1, 17, 32, 34, 65, 257 } },
+		{ "aaa", sizeof(data), 1, true, 2, { 128, 129 } },
+		{ "\xff\x80\xff", sizeof(data), 1, false, 1, { 95 } },
+		{ "none", sizeof(data), 1, false, 0, { 0 } },
+		{ "aba", 3, 1, false, 1, { 0 } },
+		{ "aba", 2, 1, false, 0, { 0 } },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzBuffer *buf = rz_buf_new_with_bytes(data, cases[i].length);
+		RzSearchOpt *opt = rz_search_opt_new();
+		RzSearchFindOpt *find = rz_search_find_opt_new();
+		RzSearchCollection *col = rz_search_collection_bytes();
+		mu_assert("allocate byte search", buf && opt && find && col);
+		rz_search_find_opt_set_alignment(find, cases[i].alignment);
+		rz_search_find_opt_set_overlap_match(find, cases[i].overlap);
+		rz_search_opt_set_find_options(opt, find);
+		rz_search_opt_set_max_threads(opt, 1);
+		size_t len = strlen(cases[i].pattern);
+		mu_assert_true(rz_search_opt_set_chunk_size(opt, len), "set pattern length");
+		RzSearchBytesPattern *pat = rz_search_bytes_pattern_new(
+			rz_new_copy(len, cases[i].pattern), NULL, len, cases[i].pattern, false);
+		mu_assert_notnull(pat, "literal pattern");
+		mu_assert_true(rz_search_collection_bytes_add_pattern(col, pat), "add pattern");
+
+		RzList /*<RzSearchHit *>*/ *hits = rz_search_on_buffer(opt, col, buf, NULL);
+		rz_search_collection_free(col);
+		rz_search_opt_free(opt);
+		rz_buf_free(buf);
+		mu_assert_notnull(hits, "literal byte search");
+		mu_assert_eq(rz_list_length(hits), cases[i].count, "literal hit count");
+		for (size_t j = 0; j < cases[i].count; j++) {
+			RzSearchHit *hit = rz_list_get_n(hits, j);
+			mu_assert_eq(hit->address, cases[i].offsets[j], "literal hit address");
+			mu_assert_eq(hit->size, len, "literal hit size");
+		}
+		rz_list_free(hits);
+	}
+	mu_end;
+}
+
+/** \brief Exhaust a whole number of vectors, then match the last byte of the next window. */
+static bool test_search_keyword_single_byte(void) {
+	ut8 data[256] = { 0 };
+	RzSearch *s = rz_search_new(RZ_SEARCH_KEYWORD);
+	mu_assert_notnull(s, "keyword search");
+	RzSearchKeyword *kw = rz_search_keyword_new((const ut8 *)"!", 1, NULL, 0, NULL);
+	mu_assert_true(rz_search_kw_add(s, kw), "add one-byte keyword");
+	rz_search_begin(s);
+	mu_assert_eq(rz_search_update(s, 0, data, sizeof(data)), 0, "no matches");
+	data[sizeof(data) - 1] = '!';
+	mu_assert_eq(rz_search_update(s, sizeof(data), data, sizeof(data)), 1, "one match");
+	RzSearchLegacyHit *hit = rz_list_get_n(s->hits, 0);
+	mu_assert_notnull(hit, "last byte hit");
+	mu_assert_eq(hit->addr, 2 * sizeof(data) - 1, "last byte offset");
+	rz_search_free(s);
+	mu_end;
+}
+
+/** \brief Check legacy keyword searches over two unaligned windows, as used for preludes. */
+static bool test_search_keyword_windows(void) {
+	enum { WINDOW = 64 };
+	ut8 storage[1 + 2 * WINDOW];
+	ut8 *data = storage + 1;
+	memset(data, '.', 2 * WINDOW);
+	memcpy(data, "aba", 3);
+	memcpy(data + 12, "abx", 3);
+	memcpy(data + 20, "xba", 3);
+	memcpy(data + 36, "AbA", 3);
+	// The first hit spans the boundary, the second overlaps it in the next window.
+	memcpy(data + WINDOW - 1, "ababa", 5);
+	memcpy(data + 96, "aba", 3);
+	memcpy(data + 125, "aba", 3);
+
+	static const ut8 mask[] = { 0, 0xff, 0xff };
+	static const struct {
+		size_t count;
+		ut64 offsets[6];
+		bool overlap;
+		bool icase;
+		bool inverse;
+		int distance;
+		const ut8 *mask;
+	} cases[] = {
+		{ 4, { 0, 63, 96, 125 } },
+		{ 5, { 0, 63, 65, 96, 125 }, .overlap = true },
+		{ 5, { 0, 36, 63, 96, 125 }, .icase = true },
+		{ 5, { 0, 20, 63, 96, 125 }, .mask = mask },
+		{ 6, { 0, 12, 20, 63, 96, 125 }, .distance = 1 },
+		{ 1, { 1 }, .inverse = true },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzSearch *s = rz_search_new(RZ_SEARCH_KEYWORD);
+		mu_assert_notnull(s, "keyword search");
+		RzSearchKeyword *kw = rz_search_keyword_new((const ut8 *)"aba", 3,
+			cases[i].mask, cases[i].mask ? sizeof(mask) : 0, NULL);
+		mu_assert_notnull(kw, "keyword");
+		kw->icase = cases[i].icase;
+		s->overlap = cases[i].overlap;
+		s->inverse = cases[i].inverse;
+		s->maxhits = s->inverse ? 1 : 0;
+		rz_search_set_distance(s, cases[i].distance);
+		mu_assert_true(rz_search_kw_add(s, kw), "add keyword");
+		rz_search_begin(s);
+		mu_assert("first window", rz_search_update(s, 0, data, WINDOW) >= 0);
+		mu_assert("second window", rz_search_update(s, WINDOW, data + WINDOW, WINDOW) >= 0);
+		mu_assert_eq(rz_list_length(s->hits), cases[i].count, "keyword hit count");
+		for (size_t j = 0; j < cases[i].count; j++) {
+			RzSearchLegacyHit *hit = rz_list_get_n(s->hits, j);
+			mu_assert_eq(hit->addr, cases[i].offsets[j], "keyword hit address");
+		}
+		rz_search_free(s);
+	}
+	mu_end;
+}
+
 static RzList /*<RzSearchHit *>*/ *run_crypto_search(const ut8 *data, size_t len, RzSearchCollectionCryptographicType type, bool overlap) {
 	RzBuffer *buf = rz_buf_new_with_bytes(data, len);
 	RzSearchOpt *opt = rz_search_opt_new();
@@ -568,6 +708,9 @@ static bool test_search_crypto_chunk_boundary(void) {
 int all_tests() {
 	mu_run_test(test_search_not_interrupted);
 	mu_run_test(test_search_interrupted);
+	mu_run_test(test_search_literal_bytes);
+	mu_run_test(test_search_keyword_single_byte);
+	mu_run_test(test_search_keyword_windows);
 	mu_run_test(test_search_crypto_constants_api);
 	mu_run_test(test_search_crypto_constants_extended);
 	mu_run_test(test_search_regexp_keyword_str);
