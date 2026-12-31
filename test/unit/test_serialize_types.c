@@ -39,7 +39,7 @@ Sdb *types_ref_db() {
 }
 
 bool sdb_has_record(Sdb *db, const char *key, const char *value) {
-	const char *result = sdb_get(db, key);
+	const char *result = sdb_const_get(db, key);
 	if (!result) {
 		return false;
 	}
@@ -328,10 +328,140 @@ bool test_types_load_enum_underlying_forward() {
 	mu_end;
 }
 
+bool test_callables_save_load() {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "new typedb");
+
+	char *error_msg = NULL;
+	RzCallable *multi = rz_type_func_new(typedb, "multi_arg", rz_type_parse_string_single(typedb->parser, "void *", &error_msg));
+	mu_assert_notnull(multi, "multi_arg callable");
+	mu_assert_null(error_msg, "no parse error");
+	mu_assert_true(rz_type_callable_arg_add(multi, rz_type_callable_arg_new(typedb, "a", rz_type_parse_string_single(typedb->parser, "int", &error_msg))), "arg 0");
+	mu_assert_true(rz_type_callable_arg_add(multi, rz_type_callable_arg_new(typedb, "b", rz_type_parse_string_single(typedb->parser, "const char *", &error_msg))), "arg 1");
+	mu_assert_true(rz_type_callable_arg_add(multi, rz_type_callable_arg_new(typedb, "c", rz_type_parse_string_single(typedb->parser, "uint64_t", &error_msg))), "arg 2");
+	mu_assert_true(rz_type_func_save(typedb, multi), "save multi_arg");
+
+	RzCallable *die_now = rz_type_func_new(typedb, "die_now", rz_type_parse_string_single(typedb->parser, "void", &error_msg));
+	mu_assert_notnull(die_now, "die_now callable");
+	die_now->noret = true;
+	mu_assert_true(rz_type_callable_arg_add(die_now, rz_type_callable_arg_new(typedb, "code", rz_type_parse_string_single(typedb->parser, "int", &error_msg))), "die_now arg 0");
+	mu_assert_true(rz_type_func_save(typedb, die_now), "save die_now");
+
+	RzCallable *zero_args = rz_type_func_new(typedb, "get_pid", rz_type_parse_string_single(typedb->parser, "int", &error_msg));
+	mu_assert_notnull(zero_args, "get_pid callable");
+	mu_assert_true(rz_type_func_save(typedb, zero_args), "save get_pid");
+
+	Sdb *db = sdb_new0();
+	rz_serialize_callables_save(db, typedb);
+
+	mu_assert_true(sdb_has_record(db, "multi_arg", "func"), "multi_arg key");
+	mu_assert_eq(sdb_num_get(db, "func.multi_arg.args"), 3, "multi_arg args count");
+	mu_assert_true(sdb_has_record(db, "func.multi_arg.arg.0", "int,a"), "multi_arg arg 0");
+	mu_assert_true(sdb_has_record(db, "func.multi_arg.arg.1", "const char *,b"), "multi_arg arg 1");
+	mu_assert_true(sdb_has_record(db, "func.multi_arg.arg.2", "uint64_t,c"), "multi_arg arg 2");
+	mu_assert_true(sdb_has_record(db, "func.multi_arg.ret", "void *"), "multi_arg ret");
+	mu_assert_true(sdb_bool_get(db, "func.die_now.noreturn"), "die_now noreturn");
+	mu_assert_eq(sdb_num_get(db, "func.get_pid.args"), 0, "get_pid args count");
+
+	RzTypeDB *loaded = rz_type_db_new();
+	mu_assert_true(rz_serialize_callables_load(db, loaded, NULL), "load callables");
+
+	RzCallable *got_multi = rz_type_func_get(loaded, "multi_arg");
+	mu_assert_notnull(got_multi, "multi_arg loaded");
+	mu_assert_eq(rz_type_func_args_count(loaded, "multi_arg"), 3, "multi_arg arg count");
+	mu_assert_streq(rz_type_func_args_name(loaded, "multi_arg", 0), "a", "arg 0 name");
+	mu_assert_streq(rz_type_func_args_name(loaded, "multi_arg", 1), "b", "arg 1 name");
+	mu_assert_streq(rz_type_func_args_name(loaded, "multi_arg", 2), "c", "arg 2 name");
+	mu_assert_streq_free(rz_type_as_string(loaded, rz_type_func_args_type(loaded, "multi_arg", 0)), "int", "arg 0 type");
+	mu_assert_streq_free(rz_type_as_string(loaded, rz_type_func_args_type(loaded, "multi_arg", 1)), "const char *", "arg 1 type");
+	mu_assert_streq_free(rz_type_as_string(loaded, rz_type_func_args_type(loaded, "multi_arg", 2)), "uint64_t", "arg 2 type");
+	mu_assert_streq_free(rz_type_as_string(loaded, rz_type_func_ret(loaded, "multi_arg")), "void *", "multi_arg ret type");
+	mu_assert_false(rz_type_func_is_noreturn(loaded, "multi_arg"), "multi_arg not noreturn");
+
+	mu_assert_notnull(rz_type_func_get(loaded, "die_now"), "die_now loaded");
+	mu_assert_true(rz_type_func_is_noreturn(loaded, "die_now"), "die_now noreturn");
+	mu_assert_eq(rz_type_func_args_count(loaded, "die_now"), 1, "die_now arg count");
+
+	mu_assert_notnull(rz_type_func_get(loaded, "get_pid"), "get_pid loaded");
+	mu_assert_eq(rz_type_func_args_count(loaded, "get_pid"), 0, "get_pid arg count");
+	mu_assert_streq_free(rz_type_as_string(loaded, rz_type_func_ret(loaded, "get_pid")), "int", "get_pid ret type");
+
+	sdb_free(db);
+	rz_type_db_free(loaded);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_callables_load_edge_and_errors() {
+	RzTypeDB *typedb = rz_type_db_new();
+	Sdb *db = sdb_new0();
+
+	// Unnamed arg + missing ret defaults to "arg0" and "void"
+	sdb_set(db, "anon_fn", "func");
+	sdb_set(db, "func.anon_fn.args", "1");
+	sdb_set(db, "func.anon_fn.arg.0", "int");
+
+	// Missing arg.1 should drop callable cleanly
+	sdb_set(db, "trunc_fn", "func");
+	sdb_set(db, "func.trunc_fn.args", "2");
+	sdb_set(db, "func.trunc_fn.arg.0", "int,x");
+	sdb_set(db, "func.trunc_fn.ret", "void");
+
+	// Malformed arg type and malformed ret type should fail without leaking error_msg
+	sdb_set(db, "bad_arg_fn", "func");
+	sdb_set(db, "func.bad_arg_fn.args", "1");
+	sdb_set(db, "func.bad_arg_fn.arg.0", "@@@,x");
+	sdb_set(db, "func.bad_arg_fn.ret", "void");
+
+	sdb_set(db, "bad_ret_fn", "func");
+	sdb_set(db, "func.bad_ret_fn.args", "0");
+	sdb_set(db, "func.bad_ret_fn.ret", "@@@");
+
+	mu_assert_true(rz_serialize_callables_load(db, typedb, NULL), "load callables");
+
+	mu_assert_notnull(rz_type_func_get(typedb, "anon_fn"), "anon_fn loaded");
+	mu_assert_streq(rz_type_func_args_name(typedb, "anon_fn", 0), "arg0", "unnamed arg autonamed");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_func_ret(typedb, "anon_fn")), "void", "missing ret defaults to void");
+
+	mu_assert_null(rz_type_func_get(typedb, "trunc_fn"), "trunc_fn dropped");
+	mu_assert_null(rz_type_func_get(typedb, "bad_arg_fn"), "bad_arg_fn dropped");
+	mu_assert_null(rz_type_func_get(typedb, "bad_ret_fn"), "bad_ret_fn dropped");
+
+	sdb_free(db);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_types_load_struct_union_format() {
+	RzTypeDB *typedb = rz_type_db_new();
+	Sdb *db = sdb_new0();
+
+	sdb_set(db, "fmt_struct", "struct");
+	sdb_set(db, "struct.fmt_struct", "a");
+	sdb_set(db, "struct.fmt_struct.a", "int,0,0");
+	sdb_set(db, "type.fmt_struct", "d a");
+
+	sdb_set(db, "fmt_union", "union");
+	sdb_set(db, "union.fmt_union", "x");
+	sdb_set(db, "union.fmt_union.x", "uint32_t,0,0");
+	sdb_set(db, "type.fmt_union", "0x x");
+
+	mu_assert_true(rz_serialize_types_load(db, typedb, NULL), "types load");
+	mu_assert_streq(rz_type_db_format_get(typedb, "fmt_struct"), "d a", "struct format loaded");
+	mu_assert_streq(rz_type_db_format_get(typedb, "fmt_union"), "0x x", "union format loaded");
+
+	sdb_free(db);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_types_save);
 	mu_run_test(test_types_load);
 	mu_run_test(test_types_load_enum_underlying_forward);
+	mu_run_test(test_callables_save_load);
+	mu_run_test(test_callables_load_edge_and_errors);
+	mu_run_test(test_types_load_struct_union_format);
 	return tests_passed != tests_run;
 }
 

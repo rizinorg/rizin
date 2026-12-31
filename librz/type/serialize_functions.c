@@ -22,7 +22,7 @@ static RzType *parse_type_string_cached(RzTypeParser *parser, HtSP *cache, const
 		return rz_type_clone(r);
 	}
 	r = rz_type_parse_string_single(parser, str, error_msg);
-	if (r) {
+	if (r && (!error_msg || !*error_msg)) {
 		char *reminder = rz_str_dup(str);
 		if (reminder) {
 			ht_sp_insert(cache, str, r);
@@ -78,6 +78,8 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 		RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, argument_type, &error_msg, cache_newly_added);
 		if (!ttype || error_msg) {
 			eprintf("error parsing \"%s\" func arg type \"%s\": %s\n", name, argument_type, error_msg);
+			rz_type_free(ttype);
+			free(error_msg);
 			free(values);
 			goto error;
 		}
@@ -105,6 +107,7 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 	RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, rettype, &error_msg, cache_newly_added);
 	if (!ttype || error_msg) {
 		eprintf("error parsing \"%s\" func return type \"%s\": %s \n", name, rettype, error_msg);
+		rz_type_free(ttype);
 		free(error_msg);
 		goto error;
 	}
@@ -214,9 +217,10 @@ static void save_callable(const RzTypeDB *typedb, Sdb *sdb, const RzCallable *ca
 		char *arg_type = rz_type_as_string(typedb, arg->type);
 		sdb_set(sdb,
 			rz_strbuf_setf(&param_key, "func.%s.arg.%zu", cname, i),
-			rz_strbuf_setf(&param_val, "%s,%s", arg_type, arg_name));
+			rz_strbuf_setf(&param_val, "%s,%s", rz_str_get(arg_type), rz_str_get(arg_name)));
 		free(arg_name);
 		free(arg_type);
+		i++;
 	}
 	rz_strbuf_fini(&param_key);
 	rz_strbuf_fini(&param_val);

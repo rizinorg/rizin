@@ -149,6 +149,7 @@ static TypeFormatPair *get_struct_type(RzTypeDB *typedb, Sdb *sdb, const char *s
 			char *error_msg = NULL;
 			RzType *ttype = rz_type_parse_string_single(typedb->parser, type, &error_msg);
 			if (!ttype || error_msg) {
+				rz_type_free(ttype);
 				free(error_msg);
 				free(values);
 				goto error;
@@ -179,12 +180,12 @@ static TypeFormatPair *get_struct_type(RzTypeDB *typedb, Sdb *sdb, const char *s
 	}
 
 	RzStrBuf key;
-	const char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
+	char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
 	rz_strbuf_fini(&key);
 
 	TypeFormatPair *tpair = RZ_NEW0(TypeFormatPair);
 	tpair->type = base_type;
-	tpair->format = rz_str_dup(format);
+	tpair->format = format;
 
 	return tpair;
 
@@ -228,6 +229,7 @@ static TypeFormatPair *get_union_type(RzTypeDB *typedb, Sdb *sdb, const char *sn
 			char *error_msg = NULL;
 			RzType *ttype = rz_type_parse_string_single(typedb->parser, value, &error_msg);
 			if (!ttype || error_msg) {
+				rz_type_free(ttype);
 				RZ_FREE(error_msg);
 				free(values);
 				goto error;
@@ -258,12 +260,12 @@ static TypeFormatPair *get_union_type(RzTypeDB *typedb, Sdb *sdb, const char *sn
 	}
 
 	RzStrBuf key;
-	const char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
+	char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
 	rz_strbuf_fini(&key);
 
 	TypeFormatPair *tpair = RZ_NEW0(TypeFormatPair);
 	tpair->type = base_type;
-	tpair->format = rz_str_dup(format);
+	tpair->format = format;
 
 	return tpair;
 
@@ -286,6 +288,7 @@ static TypeFormatPair *get_typedef_type(RzTypeDB *typedb, Sdb *sdb, const char *
 	char *error_msg = NULL;
 	RzType *ttype = rz_type_parse_string_single(typedb->parser, type, &error_msg);
 	if (!ttype || error_msg) {
+		rz_type_free(ttype);
 		RZ_FREE(error_msg);
 		goto error;
 	}
