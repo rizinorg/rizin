@@ -750,6 +750,9 @@ aalg
 s main
 e asm.cmt.col=0
 pdr~"
+izq~0xba0d5
+izq~0xbc1b5
+izq~?
 EOF
 EXPECT=<<EOF
 | 0x00099f7c      lis   r5, 0xb ; 0xb7d3f ; "foogc gp in intmapnilobjpc=ptrscvµsμs <== at  fp= is  lr: of  on  pc= sp: sp=) = ) m=+Inf,r2=-Inf3125: p=AhomChamDashGOGCLEAFL"
@@ -766,6 +769,9 @@ EXPECT=<<EOF
 | 0x0009a3f4      lis   r8, 0xd ; 0xb81e6 ; "  name:  tail: (scan  (scan) MB in  Value> allocs dying= locks= m->g0= nmsys= pad1=  pad2=  s=nil\n text=  zombie% CPU ((PANIC=,"
 | 0x0009a470      lis   r7, 0xd ; 0xb81ed ; "  tail: (scan  (scan) MB in  Value> allocs dying= locks= m->g0= nmsys= pad1=  pad2=  s=nil\n text=  zombie% CPU ((PANIC=, goid=,"
 | 0x0009a4cc      lis   r8, 0xd ; 0xbd867 ; "expected 'foo' or 'bar' subcommandsfile type does not support deadlinefindrunnable: netpoll with spinninggreyobject: obj not poi"
+0xba0d5 18 18 flag %q contains =
+0xbc1b5 28 28 comparing uncomparable type 
+3783
 EOF
 RUN
 
@@ -776,6 +782,9 @@ aalg
 s main
 e asm.cmt.col=0
 pdr~"
+izq~0xba0e9
+izq~0xbc1b4
+izq~?
 EOF
 EXPECT=<<EOF
 | 0x00099eac      lis   r5, 0xb ; 0xb7d60 ; "foogc gp in intmapnilobjpc=ptrscvµsμs <== at  fp= is  lr: of  on  pc= sp: sp=) = ) m=+Inf,r2=-Inf3125: p=AhomChamDashGOGCLEAFL"
@@ -792,6 +801,9 @@ EXPECT=<<EOF
 | 0x0009a308      lis   r8, 0xd ; 0xb8207 ; "  name:  tail: (scan  (scan) MB in  Value> allocs dying= locks= m->g0= nmsys= pad1=  pad2=  s=nil\n text=  zombie% CPU ((PANIC=,"
 | 0x0009a384      lis   r7, 0xd ; 0xb820e ; "  tail: (scan  (scan) MB in  Value> allocs dying= locks= m->g0= nmsys= pad1=  pad2=  s=nil\n text=  zombie% CPU ((PANIC=, goid=,"
 | 0x0009a3e0      lis   r8, 0xd ; 0xbd845 ; "expected 'foo' or 'bar' subcommandsfile type does not support deadlinefindrunnable: netpoll with spinninggreyobject: obj not poi"
+0xba0e9 18 18 flag %q contains =
+0xbc1b4 28 28 comparing uncomparable type 
+3849
 EOF
 RUN
 

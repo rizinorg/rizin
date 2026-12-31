@@ -741,8 +741,8 @@ bool test_golang_oversized_bb_strings(void) {
 	mu_end;
 }
 
-static RzCore *create_synthetic_go_core(const char *arch, ut32 bits, const ut8 *mem, size_t total,
-	ut64 code_addr, ut64 code_size) {
+static RzCore *create_synthetic_go_core_ex(const char *arch, ut32 bits, bool big_endian,
+	const ut8 *mem, size_t total, ut64 sec_vaddr, ut64 sec_size, ut64 code_addr, ut64 code_size) {
 	RzCore *core = rz_core_new();
 	if (!core) {
 		return NULL;
@@ -767,6 +767,7 @@ static RzCore *create_synthetic_go_core(const char *arch, ut32 bits, const ut8 *
 		bf = rz_bin_cur(core->bin);
 	}
 	rz_core_arch_configure(core, arch, bits, NULL, NULL, NULL);
+	rz_config_set_b(core->config, "cfg.bigendian", big_endian);
 	if (!bf || !bf->o) {
 		rz_core_free(core);
 		return NULL;
@@ -780,10 +781,10 @@ static RzCore *create_synthetic_go_core(const char *arch, ut32 bits, const ut8 *
 		return NULL;
 	}
 	sec->name = rz_str_dup(".rodata");
-	sec->vaddr = 0;
-	sec->paddr = 0;
-	sec->vsize = total;
-	sec->size = total;
+	sec->vaddr = sec_vaddr;
+	sec->paddr = sec_vaddr;
+	sec->vsize = sec_size;
+	sec->size = sec_size;
 	sec->perm = RZ_PERM_RX;
 	rz_pvector_push(bf->o->sections, sec);
 	if (!bf->o->strings) {
@@ -801,6 +802,11 @@ static RzCore *create_synthetic_go_core(const char *arch, ut32 bits, const ut8 *
 	rz_analysis_function_add_block(fcn, bb);
 	rz_analysis_block_unref(bb);
 	return core;
+}
+
+static RzCore *create_synthetic_go_core(const char *arch, ut32 bits, const ut8 *mem, size_t total,
+	ut64 code_addr, ut64 code_size) {
+	return create_synthetic_go_core_ex(arch, bits, false, mem, total, 0, total, code_addr, code_size);
 }
 
 static bool has_go_string_xref(RzCore *core, ut64 from, ut64 to) {
@@ -1323,6 +1329,566 @@ bool test_golang_string_tracker_negatives(void) {
 	mu_assert_null(rz_flag_get_i(core->flags, a_subword), "sub-word store at disp+4 must invalidate disp");
 
 	rz_core_free(core);
+	mu_end;
+}
+
+static ut32 emit_arm32_ldr_pc(ut32 rt, ut64 pc, ut64 pool_addr) {
+	ut64 pc8 = pc + 8;
+	if (pool_addr >= pc8) {
+		ut32 imm = (ut32)(pool_addr - pc8);
+		return 0xe59f0000U | ((rt & 0xfU) << 12) | (imm & 0xfffU);
+	}
+	ut32 imm = (ut32)(pc8 - pool_addr);
+	return 0xe51f0000U | ((rt & 0xfU) << 12) | (imm & 0xfffU);
+}
+
+static ut32 emit_arm32_movw(ut32 rd, ut16 imm16) {
+	return 0xe3000000U | (((ut32)(imm16 & 0xf000U)) << 4) | ((rd & 0xfU) << 12) | (imm16 & 0xfffU);
+}
+
+static ut32 emit_arm32_movt(ut32 rd, ut16 imm16) {
+	return 0xe3400000U | (((ut32)(imm16 & 0xf000U)) << 4) | ((rd & 0xfU) << 12) | (imm16 & 0xfffU);
+}
+
+bool test_golang_arm32_stack_strings(void) {
+	ut8 mem[0x3000];
+	memset(mem, 0, sizeof(mem));
+
+	const char *s1 = "ARM32_REUSED_LEN";
+	const char *s2 = "ARM32_SECOND_STR";
+	const char *s3 = "ARM32_MOVWT_OK";
+	const char *s4 = "ARM32_ADR_POOL";
+	const char *s_clob = "ARM32_CLOBBER";
+	const ut64 s1_addr = 0x1800;
+	const ut64 s2_addr = 0x1840;
+	const ut64 s3_addr = 0x1880;
+	const ut64 s4_addr = 0x10a0;
+	const ut64 s_clob_addr = 0x18c0;
+	const ut64 pool_base = 0x10c0;
+	memcpy(mem + s1_addr, s1, strlen(s1));
+	memcpy(mem + s2_addr, s2, strlen(s2));
+	memcpy(mem + s3_addr, s3, strlen(s3));
+	memcpy(mem + s4_addr, s4, strlen(s4));
+	memcpy(mem + s_clob_addr, s_clob, strlen(s_clob));
+
+	rz_write_le32(mem + pool_base + 0x0, (ut32)s1_addr);
+	rz_write_le32(mem + pool_base + 0x4, (ut32)s2_addr);
+	rz_write_le32(mem + pool_base + 0x8, (ut32)strlen(s4)); // 14 (outside .rodata [0x1000, 0x3000))
+	rz_write_le32(mem + pool_base + 0xc, (ut32)s_clob_addr);
+
+	ut64 pc = 0x1000;
+	// 1) Reused length register across separated stack slots (s1 + s2)
+	rz_write_le32(mem + pc, emit_arm32_ldr_pc(0, pc, pool_base + 0x0));
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d0010U); // str r0, [sp, #0x10]
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe3a04010U); // mov r4, #16
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d4014U); // str r4, [sp, #0x14]
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe320f000U); // nop
+	pc += 4;
+	ut64 xref2 = pc;
+	rz_write_le32(mem + pc, emit_arm32_ldr_pc(1, pc, pool_base + 0x4));
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d1018U); // str r1, [sp, #0x18]
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d401cU); // str r4, [sp, #0x1c] (reuses r4 == 16)
+	pc += 4;
+
+	// 2) Reversed stack order + MOVW/MOVT pointer + MOVW immediate length (s3)
+	rz_write_le32(mem + pc, emit_arm32_movw(6, (ut16)strlen(s3)));
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d6024U); // str r6, [sp, #0x24]
+	pc += 4;
+	ut64 xref3 = pc;
+	rz_write_le32(mem + pc, emit_arm32_movw(7, (ut16)(s3_addr & 0xffffU)));
+	pc += 4;
+	rz_write_le32(mem + pc, emit_arm32_movt(7, (ut16)(s3_addr >> 16)));
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d7020U); // str r7, [sp, #0x20]
+	pc += 4;
+
+	// 3) ADR (add r2, pc, #imm) + reg copy (mov r3, r2) + literal-pool length (s4)
+	ut64 xref4 = pc;
+	rz_write_le32(mem + pc, 0xe28f2000U | (ut32)(s4_addr - (pc + 8))); // add r2, pc, #imm
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe1a03002U); // mov r3, r2
+	pc += 4;
+	rz_write_le32(mem + pc, emit_arm32_ldr_pc(5, pc, pool_base + 0x8)); // ldr r5, [pool] -> 14
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d3028U); // str r3, [sp, #0x28]
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d502cU); // str r5, [sp, #0x2c]
+	pc += 4;
+
+	// 4) Negative: clobbered length register (eor r5, r5, r5) before str
+	rz_write_le32(mem + pc, emit_arm32_ldr_pc(0, pc, pool_base + 0xc));
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d0040U); // str r0, [sp, #0x40]
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe320f000U); // nop (avoid stateless ldr+str+mov signature)
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe3a0500dU); // mov r5, #13
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe0255005U); // eor r5, r5, r5
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe58d5044U); // str r5, [sp, #0x44]
+	pc += 4;
+	rz_write_le32(mem + pc, 0xe12fff1eU); // bx lr
+	pc += 4;
+
+	ut64 code_sz = pc - 0x1000;
+	RzCore *core = create_synthetic_go_core_ex("arm", 32, false, mem, sizeof(mem), 0x1000, 0x2000, 0x1000, code_sz);
+	mu_assert_notnull(core, "create synthetic arm32 core");
+	rz_core_analysis_resolve_golang_strings(core);
+
+	RzFlagItem *f1 = rz_flag_get_i(core->flags, s1_addr);
+	RzFlagItem *f2 = rz_flag_get_i(core->flags, s2_addr);
+	RzFlagItem *f3 = rz_flag_get_i(core->flags, s3_addr);
+	RzFlagItem *f4 = rz_flag_get_i(core->flags, s4_addr);
+	mu_assert_notnull(f1, "arm32 first string recovered");
+	mu_assert_streq(f1->name, "str.ARM32_REUSED_LEN", "arm32 s1 name");
+	mu_assert_notnull(f2, "arm32 reused-length second string recovered");
+	mu_assert_streq(f2->name, "str.ARM32_SECOND_STR", "arm32 s2 name");
+	mu_assert_eq(f2->size, strlen(s2), "arm32 s2 size");
+	mu_assert_true(has_go_string_xref(core, xref2, s2_addr), "arm32 s2 xref on ldr");
+	mu_assert_notnull(f3, "arm32 reversed movw+movt string recovered");
+	mu_assert_streq(f3->name, "str.ARM32_MOVWT_OK", "arm32 s3 name");
+	mu_assert_eq(f3->size, strlen(s3), "arm32 s3 size");
+	mu_assert_true(has_go_string_xref(core, xref3, s3_addr), "arm32 s3 xref on movw");
+	mu_assert_notnull(f4, "arm32 adr + copy + pool-length string recovered");
+	mu_assert_streq(f4->name, "str.ARM32_ADR_POOL", "arm32 s4 name");
+	mu_assert_eq(f4->size, strlen(s4), "arm32 s4 size");
+	mu_assert_true(has_go_string_xref(core, xref4, s4_addr), "arm32 s4 xref on add pc");
+	mu_assert_null(rz_flag_get_i(core->flags, s_clob_addr), "arm32 clobbered length reg must not recover");
+	rz_core_free(core);
+
+	// Thumb-16 global guard: arm:16 must NOT run ARM32 tracker
+	core = create_synthetic_go_core_ex("arm", 16, false, mem, sizeof(mem), 0x1000, 0x2000, 0x1000, code_sz);
+	mu_assert_notnull(core, "create synthetic arm16 core");
+	rz_core_analysis_resolve_golang_strings(core);
+	mu_assert_null(rz_flag_get_i(core->flags, s2_addr), "arm16 must not recover ARM32 strings");
+	mu_assert_null(rz_flag_get_i(core->flags, s3_addr), "arm16 must not recover movw+movt strings");
+	rz_core_free(core);
+
+	// Per-block Thumb-16 hint guard inside arm:32 binary + truncated BB safety
+	core = create_synthetic_go_core_ex("arm", 32, false, mem, sizeof(mem), 0x1000, 0x2000, 0x1000, code_sz);
+	mu_assert_notnull(core, "create synthetic arm32 thumb-hint core");
+	rz_analysis_hint_set_bits(core->analysis, 0x1000, 16);
+	rz_core_analysis_resolve_golang_strings(core);
+	mu_assert_null(rz_flag_get_i(core->flags, s2_addr), "thumb-hinted block must skip ARM32 tracker");
+	mu_assert_null(rz_flag_get_i(core->flags, s3_addr), "thumb-hinted block must skip movw+movt");
+	rz_core_free(core);
+
+	core = create_synthetic_go_core_ex("arm", 32, false, mem, sizeof(mem), 0x1000, 0x2000, 0x1000, 2);
+	mu_assert_notnull(core, "create synthetic arm32 truncated BB core");
+	rz_core_analysis_resolve_golang_strings(core);
+	mu_assert_null(rz_flag_get_i(core->flags, s1_addr), "truncated 2-byte ARM32 BB must not crash or recover");
+	rz_core_free(core);
+
+	// Unmapped / partially mapped literal pool with io.ff=true must not fabricate a pointer
+	{
+		ut8 pool_mem[0x2ffe];
+		memset(pool_mem, 0, sizeof(pool_mem));
+		const char *s_unmap = "ARM32_UNMAPPED";
+		const ut64 s_unmap_addr = 0x1840;
+		memcpy(pool_mem + s_unmap_addr, s_unmap, strlen(s_unmap));
+		// Only 2 bytes mapped at 0x2ffc..0x2ffd; io.0xff=0x00 would pad to 0x00001840 if partial read were accepted
+		pool_mem[0x2ffc] = (ut8)(s_unmap_addr & 0xffU);
+		pool_mem[0x2ffd] = (ut8)((s_unmap_addr >> 8) & 0xffU);
+
+		ut64 upc = 0x2f00;
+		rz_write_le32(pool_mem + upc, emit_arm32_ldr_pc(0, upc, 0x2ffc)); // partial pool read (nread == 2)
+		upc += 4;
+		rz_write_le32(pool_mem + upc, 0xe58d0010U); // str r0, [sp, #0x10]
+		upc += 4;
+		rz_write_le32(pool_mem + upc, 0xe320f000U); // nop (avoid stateless ldr+str+mov signature)
+		upc += 4;
+		rz_write_le32(pool_mem + upc, 0xe3a0400eU); // mov r4, #14
+		upc += 4;
+		rz_write_le32(pool_mem + upc, 0xe58d4014U); // str r4, [sp, #0x14]
+		upc += 4;
+		rz_write_le32(pool_mem + upc, emit_arm32_ldr_pc(1, upc, 0x3020)); // fully unmapped pool (nread == 0)
+		upc += 4;
+		rz_write_le32(pool_mem + upc, 0xe58d1018U); // str r1, [sp, #0x18]
+		upc += 4;
+		rz_write_le32(pool_mem + upc, 0xe58d401cU); // str r4, [sp, #0x1c]
+		upc += 4;
+		rz_write_le32(pool_mem + upc, 0xe12fff1eU); // bx lr
+		upc += 4;
+
+		core = create_synthetic_go_core_ex("arm", 32, false, pool_mem, sizeof(pool_mem), 0x1000, 0x1f00, 0x2f00, upc - 0x2f00);
+		mu_assert_notnull(core, "create synthetic arm32 unmapped pool core");
+		rz_config_set_b(core->config, "io.ff", true);
+		rz_config_set_i(core->config, "io.0xff", 0x00);
+		rz_core_analysis_resolve_golang_strings(core);
+		mu_assert_null(rz_flag_get_i(core->flags, s_unmap_addr), "arm32 partial/unmapped literal pool must not fabricate pointer");
+		rz_core_free(core);
+	}
+
+	mu_end;
+}
+
+static ut32 rv64_auipc(ut32 rd, ut32 hi20) {
+	return ((hi20 & 0xfffffU) << 12) | ((rd & 0x1fU) << 7) | 0x17U;
+}
+
+static ut32 rv64_addi(ut32 rd, ut32 rs1, st32 imm12) {
+	return (((ut32)imm12 & 0xfffU) << 20) | ((rs1 & 0x1fU) << 15) | ((rd & 0x1fU) << 7) | 0x13U;
+}
+
+static ut32 rv64_sb(ut32 rs2, ut32 rs1, st32 imm12) {
+	ut32 u = (ut32)imm12 & 0xfffU;
+	return ((u >> 5) << 25) | ((rs2 & 0x1fU) << 20) | ((rs1 & 0x1fU) << 15) | ((u & 0x1fU) << 7) | 0x23U;
+}
+
+static ut16 rvc_li(ut32 rd, ut32 imm5) {
+	return (ut16)((2U << 13) | ((rd & 0x1fU) << 7) | ((imm5 & 0x1fU) << 2) | 1U);
+}
+
+static ut16 rvc_mv(ut32 rd, ut32 rs2) {
+	return (ut16)((4U << 13) | ((rd & 0x1fU) << 7) | ((rs2 & 0x1fU) << 2) | 2U);
+}
+
+static ut16 rvc_sdsp(ut32 rs2, ut32 uimm_aligned) {
+	return (ut16)((7U << 13) | (((uimm_aligned >> 3) & 7U) << 10) | (((uimm_aligned >> 6) & 7U) << 7) | ((rs2 & 0x1fU) << 2) | 2U);
+}
+
+bool test_golang_riscv64_regpair_and_stack_strings(void) {
+	ut8 mem[0x3000];
+	memset(mem, 0, sizeof(mem));
+
+	const char *s1 = "RV64_PAIR_ONE!";
+	const char *s2 = "RV64_A7S0_BND!";
+	const char *s3 = "RV64_RVC_STK!";
+	const char *s4 = "RV64_TAIL_OK!";
+	const char *s_clob = "RV64_CLOBBER!";
+	const ut64 s1_addr = 0x2080;
+	const ut64 s2_addr = 0x2100;
+	const ut64 s3_addr = 0x2180;
+	const ut64 s4_addr = 0x2200;
+	const ut64 s_clob_addr = 0x2280;
+	memcpy(mem + s1_addr, s1, strlen(s1));
+	memcpy(mem + s2_addr, s2, strlen(s2));
+	memcpy(mem + s3_addr, s3, strlen(s3));
+	memcpy(mem + s4_addr, s4, strlen(s4));
+	memcpy(mem + s_clob_addr, s_clob, strlen(s_clob));
+
+	ut64 pc = 0x1000;
+	// 1) Separated Go ABIInternal (a0, a1) with rd != rs1 + boundary (a7, s0) reusing auipc t0
+	rz_write_le32(mem + pc, rv64_auipc(5, 1)); // 0x1000: auipc t0, 1 -> 0x2000
+	pc += 4;
+	rz_write_le32(mem + pc, rv64_addi(11, 0, (st32)strlen(s1))); // li a1, 14
+	pc += 4;
+	rz_write_le32(mem + pc, rv64_addi(0, 0, 0)); // nop
+	pc += 4;
+	ut64 xref1 = pc;
+	rz_write_le32(mem + pc, rv64_addi(10, 5, (st32)(s1_addr - 0x2000))); // addi a0, t0, 0x80
+	pc += 4;
+	rz_write_le16(mem + pc, rvc_li(8, (ut32)strlen(s2))); // c.li s0 (x8), 14
+	pc += 2;
+	ut64 xref2 = pc;
+	rz_write_le32(mem + pc, rv64_addi(17, 5, (st32)(s2_addr - 0x2000))); // addi a7, t0, 0x100
+	pc += 4;
+	rz_write_le32(mem + pc, (0x200U << 21) | (1U << 7) | 0x6fU); // jal ra, +0x400
+	pc += 4;
+
+	// 2) Reversed RVC stack slot + intervening sb zero, 0x20(sp) (must not wipe [sp+0x18])
+	rz_write_le16(mem + pc, rvc_li(7, (ut32)strlen(s3))); // c.li t2, 13
+	pc += 2;
+	rz_write_le16(mem + pc, rvc_sdsp(7, 0x18)); // c.sdsp t2, 0x18(sp)
+	pc += 2;
+	ut64 xref3 = pc;
+	ut64 base3 = pc + 0x1000;
+	rz_write_le32(mem + pc, rv64_auipc(6, 1)); // auipc t1, 1
+	pc += 4;
+	rz_write_le32(mem + pc, rv64_addi(6, 6, (st32)(s3_addr - base3))); // addi t1, t1, lo
+	pc += 4;
+	rz_write_le32(mem + pc, rv64_sb(0, 2, 0x20)); // sb zero, 0x20(sp)
+	pc += 4;
+	rz_write_le16(mem + pc, rvc_sdsp(6, 0x10)); // c.sdsp t1, 0x10(sp)
+	pc += 2;
+
+	// 3) Negative: clobbered length reg before call (xor a1, a1, a1)
+	ut64 base_c = pc + 0x1000;
+	rz_write_le32(mem + pc, rv64_auipc(10, 1)); // auipc a0, 1
+	pc += 4;
+	rz_write_le32(mem + pc, rv64_addi(10, 10, (st32)(s_clob_addr - base_c)));
+	pc += 4;
+	rz_write_le16(mem + pc, rvc_li(11, (ut32)strlen(s_clob))); // c.li a1, 13
+	pc += 2;
+	rz_write_le32(mem + pc, (11U << 20) | (11U << 15) | (4U << 12) | (11U << 7) | 0x33U); // xor a1, a1, a1
+	pc += 4;
+	rz_write_le32(mem + pc, (0x200U << 21) | (1U << 7) | 0x6fU); // jal ra, +0x400
+	pc += 4;
+
+	// 4) Register copy c.mv + c.j tail-call outside function (a2, a3)
+	ut64 xref4 = pc;
+	ut64 base4 = pc + 0x1000;
+	rz_write_le32(mem + pc, rv64_auipc(7, 1)); // auipc t2, 1
+	pc += 4;
+	rz_write_le32(mem + pc, rv64_addi(7, 7, (st32)(s4_addr - base4)));
+	pc += 4;
+	rz_write_le16(mem + pc, rvc_li(13, (ut32)strlen(s4))); // c.li a3, 13
+	pc += 2;
+	rz_write_le16(mem + pc, rvc_mv(12, 7)); // c.mv a2, t2
+	pc += 2;
+	// c.j +0x300 (imm[9:8]=3 -> bits 10..9 = 3)
+	rz_write_le16(mem + pc, (ut16)((5U << 13) | (3U << 9) | 1U));
+	pc += 2;
+
+	ut64 code_sz = pc - 0x1000;
+	RzCore *core = create_synthetic_go_core_ex("riscv", 64, false, mem, sizeof(mem), 0x1000, 0x2000, 0x1000, code_sz);
+	mu_assert_notnull(core, "create synthetic riscv64 core");
+	rz_core_analysis_resolve_golang_strings(core);
+
+	RzFlagItem *f1 = rz_flag_get_i(core->flags, s1_addr);
+	RzFlagItem *f2 = rz_flag_get_i(core->flags, s2_addr);
+	RzFlagItem *f3 = rz_flag_get_i(core->flags, s3_addr);
+	RzFlagItem *f4 = rz_flag_get_i(core->flags, s4_addr);
+	mu_assert_notnull(f1, "riscv64 separated (a0, a1) with rd != rs1 recovered");
+	mu_assert_streq(f1->name, "str.RV64_PAIR_ONE", "riscv64 s1 name");
+	mu_assert_eq(f1->size, strlen(s1), "riscv64 s1 size");
+	mu_assert_true(has_go_string_xref(core, xref1, s1_addr), "riscv64 s1 xref on addi");
+
+	mu_assert_notnull(f2, "riscv64 boundary (a7, s0) with c.li recovered");
+	mu_assert_streq(f2->name, "str.RV64_A7S0_BND", "riscv64 s2 name");
+	mu_assert_eq(f2->size, strlen(s2), "riscv64 s2 size");
+	mu_assert_true(has_go_string_xref(core, xref2, s2_addr), "riscv64 s2 xref on addi");
+
+	mu_assert_notnull(f3, "riscv64 reversed RVC c.sdsp stack slot recovered");
+	mu_assert_streq(f3->name, "str.RV64_RVC_STK", "riscv64 s3 name");
+	mu_assert_eq(f3->size, strlen(s3), "riscv64 s3 size");
+	mu_assert_true(has_go_string_xref(core, xref3, s3_addr), "riscv64 s3 xref on auipc");
+
+	mu_assert_notnull(f4, "riscv64 c.mv + c.j tail-call (a2, a3) recovered");
+	mu_assert_streq(f4->name, "str.RV64_TAIL_OK", "riscv64 s4 name");
+	mu_assert_eq(f4->size, strlen(s4), "riscv64 s4 size");
+	mu_assert_true(has_go_string_xref(core, xref4, s4_addr), "riscv64 s4 xref on auipc");
+
+	mu_assert_null(rz_flag_get_i(core->flags, s_clob_addr), "riscv64 clobbered a1 must not recover");
+	rz_core_free(core);
+
+	// ABI0 (stack ABI) must skip register pairs while still recovering stack-slot literals
+	core = create_synthetic_go_core_ex("riscv", 64, false, mem, sizeof(mem), 0x1000, 0x2000, 0x1000, code_sz);
+	mu_assert_notnull(core, "create synthetic riscv64 abi0 core");
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0x1000);
+	mu_assert_notnull(fcn, "riscv64 abi0 fcn");
+	fcn->cc = "golang_abi0";
+	rz_core_analysis_resolve_golang_strings(core);
+	mu_assert_null(rz_flag_get_i(core->flags, s1_addr), "riscv64 abi0 must not recover regpair (a0, a1)");
+	mu_assert_null(rz_flag_get_i(core->flags, s2_addr), "riscv64 abi0 must not recover regpair (a7, s0)");
+	mu_assert_notnull(rz_flag_get_i(core->flags, s3_addr), "riscv64 abi0 must still recover stack-slot literal");
+	rz_core_free(core);
+
+	// Truncated 1-byte BB safety
+	core = create_synthetic_go_core_ex("riscv", 64, false, mem, sizeof(mem), 0x1000, 0x2000, 0x1000, 1);
+	mu_assert_notnull(core, "create synthetic riscv64 truncated BB core");
+	rz_core_analysis_resolve_golang_strings(core);
+	mu_assert_null(rz_flag_get_i(core->flags, s1_addr), "truncated 1-byte riscv64 BB must not crash or recover");
+	rz_core_free(core);
+
+	// C.LUI ra (rd == 1) as the sole pointer source in the basic block
+	{
+		const size_t clui_total = 0x6000;
+		ut8 *clui_mem = calloc(1, clui_total);
+		mu_assert_notnull(clui_mem, "alloc synthetic riscv64 c.lui ra buffer");
+		const char *s_clui = "RV64_CLUI_RA!";
+		const ut64 s_clui_addr = 0x5100; // > GO_MAX_STRING_SIZE (0x4000)
+		memcpy(clui_mem + s_clui_addr, s_clui, strlen(s_clui));
+
+		ut64 cpc = 0x1000;
+		ut64 xref_clui = cpc;
+		// c.lui ra (x1), 5 -> 0x5000
+		rz_write_le16(clui_mem + cpc, (ut16)((3U << 13) | (1U << 7) | (5U << 2) | 1U));
+		cpc += 2;
+		rz_write_le32(clui_mem + cpc, rv64_addi(1, 1, 0x100)); // addi ra, ra, 0x100 -> 0x5100
+		cpc += 4;
+		rz_write_le16(clui_mem + cpc, rvc_li(7, (ut32)strlen(s_clui))); // c.li t2, 13
+		cpc += 2;
+		rz_write_le16(clui_mem + cpc, rvc_sdsp(1, 0x10)); // c.sdsp ra, 0x10(sp)
+		cpc += 2;
+		rz_write_le16(clui_mem + cpc, rvc_sdsp(7, 0x18)); // c.sdsp t2, 0x18(sp)
+		cpc += 2;
+
+		core = create_synthetic_go_core_ex("riscv", 64, false, clui_mem, clui_total, 0x5000, 0x1000, 0x1000, cpc - 0x1000);
+		free(clui_mem);
+		mu_assert_notnull(core, "create synthetic riscv64 c.lui ra core");
+		rz_core_analysis_resolve_golang_strings(core);
+		RzFlagItem *f_clui = rz_flag_get_i(core->flags, s_clui_addr);
+		mu_assert_notnull(f_clui, "riscv64 c.lui ra pointer recovered");
+		mu_assert_streq(f_clui->name, "str.RV64_CLUI_RA", "riscv64 c.lui ra name");
+		mu_assert_eq(f_clui->size, strlen(s_clui), "riscv64 c.lui ra size");
+		mu_assert_true(has_go_string_xref(core, xref_clui, s_clui_addr), "riscv64 c.lui ra xref on c.lui");
+		rz_core_free(core);
+	}
+
+	mu_end;
+}
+
+static bool check_golang_ppc64_strings(bool big_endian) {
+	const size_t total = 0x12000;
+	ut8 *mem = calloc(1, total);
+	if (!mem) {
+		mu_fail("alloc synthetic ppc64 buffer");
+		return false;
+	}
+
+	const char *s1 = "PPC64_PAIR_ONE";
+	const char *s2 = "PPC64_ORI_BND!";
+	const char *s3 = "PPC64_STK_REV";
+	const char *s_clob = "PPC64_CLOBBER";
+	const char *s_stdu = "PPC64_STDU_NO";
+	const char *s_stdx = "PPC64_STDX_NO";
+	const char *s_dcbz = "PPC64_DCBZ_NO";
+	const ut64 s1_addr = 0x11000;
+	const ut64 s2_addr = 0x11040;
+	const ut64 s3_addr = 0x11080;
+	const ut64 s_clob_addr = 0x110c0;
+	const ut64 s_stdu_addr = 0x11100;
+	const ut64 s_stdx_addr = 0x11140;
+	const ut64 s_dcbz_addr = 0x11180;
+	memcpy(mem + s1_addr, s1, strlen(s1));
+	memcpy(mem + s2_addr, s2, strlen(s2));
+	memcpy(mem + s3_addr, s3, strlen(s3));
+	memcpy(mem + s_clob_addr, s_clob, strlen(s_clob));
+	memcpy(mem + s_stdu_addr, s_stdu, strlen(s_stdu));
+	memcpy(mem + s_stdx_addr, s_stdx, strlen(s_stdx));
+	memcpy(mem + s_dcbz_addr, s_dcbz, strlen(s_dcbz));
+
+	ut64 pc = 0x1000;
+	// 1) Separated Go ABIInternal (r4, r5) across intervening addi/li/mr
+	ut64 xref1 = pc;
+	const ut32 seq[] = {
+		(15U << 26) | (4U << 21) | (0U << 16) | 1U, // lis r4, 1 (0x10000)
+		(14U << 26) | (4U << 21) | (4U << 16) | 0x1000U, // addi r4, r4, 0x1000 -> s1
+		(14U << 26) | (6U << 21) | (1U << 16) | 0x68U, // addi r6, r1, 0x68
+		(14U << 26) | (7U << 21) | (0U << 16) | 1U, // li r7, 1
+		(31U << 26) | (7U << 21) | (8U << 16) | (7U << 11) | (444U << 1), // mr r8, r7
+		(14U << 26) | (5U << 21) | (0U << 16) | 14U, // li r5, 14
+		(18U << 26) | 0x400U | 1U, // bl +0x400
+
+		// 2) Boundary (r10, r14) via lis + ori + mr + mtlr + blrl
+		(15U << 26) | (9U << 21) | (0U << 16) | 1U, // lis r9, 1 (xref2 = 0x101c)
+		(24U << 26) | (9U << 21) | (9U << 16) | 0x1040U, // ori r9, r9, 0x1040 -> s2
+		(31U << 26) | (9U << 21) | (10U << 16) | (9U << 11) | (444U << 1), // mr r10, r9
+		(14U << 26) | (14U << 21) | (0U << 16) | 14U, // li r14, 14
+		(31U << 26) | (12U << 21) | (8U << 16) | (467U << 1), // mtlr r12 (must not clobber r10/r14)
+		(19U << 26) | (20U << 21) | (16U << 1) | 1U, // blrl
+
+		// 3) Reversed stack-slot literal via std on r1
+		(14U << 26) | (6U << 21) | (0U << 16) | 13U, // li r6, 13
+		(62U << 26) | (6U << 21) | (1U << 16) | 0x38U, // std r6, 0x38(r1)
+		(15U << 26) | (7U << 21) | (0U << 16) | 1U, // lis r7, 1 (xref3 = 0x103c)
+		(14U << 26) | (7U << 21) | (7U << 16) | 0x1080U, // addi r7, r7, 0x1080 -> s3
+		(62U << 26) | (7U << 21) | (1U << 16) | 0x30U, // std r7, 0x30(r1)
+
+		// 4) Negative: clobbered length r4 (xor r4, r4, r4) before bl
+		(15U << 26) | (3U << 21) | (0U << 16) | 1U, // lis r3, 1
+		(14U << 26) | (3U << 21) | (3U << 16) | 0x10c0U, // addi r3, r3, 0x10c0 -> s_clob
+		(24U << 26), // nop (avoid stateless lis+addi+[any]+li signatures)
+		(24U << 26), // nop
+		(14U << 26) | (4U << 21) | (0U << 16) | 13U, // li r4, 13
+		(31U << 26) | (4U << 21) | (4U << 16) | (4U << 11) | (316U << 1), // xor r4, r4, r4
+		(18U << 26) | 0x400U | 1U, // bl +0x400
+
+		// 5) Negative: stdu invalidates prior r1 stack slots
+		(15U << 26) | (7U << 21) | (0U << 16) | 1U, // lis r7, 1
+		(14U << 26) | (7U << 21) | (7U << 16) | 0x1100U, // addi r7, r7, 0x1100 -> s_stdu
+		(62U << 26) | (7U << 21) | (1U << 16) | 0x40U, // std r7, 0x40(r1)
+		(62U << 26) | (31U << 21) | (1U << 16) | (ut32)((-0x80) & 0xfffc) | 1U, // stdu r31, -0x80(r1)
+		(14U << 26) | (6U << 21) | (0U << 16) | 13U, // li r6, 13
+		(62U << 26) | (6U << 21) | (1U << 16) | 0x48U, // std r6, 0x48(r1)
+		(24U << 26), // nop (break stateless li+std+lis+addi across cases)
+
+		// 6) Negative: stdx r5, r3, r1 (base in rb=r1) invalidates prior r1 stack slots
+		(15U << 26) | (7U << 21) | (0U << 16) | 1U, // lis r7, 1
+		(14U << 26) | (7U << 21) | (7U << 16) | 0x1140U, // addi r7, r7, 0x1140 -> s_stdx
+		(62U << 26) | (7U << 21) | (1U << 16) | 0x50U, // std r7, 0x50(r1)
+		(31U << 26) | (5U << 21) | (3U << 16) | (1U << 11) | (149U << 1), // stdx r5, r3, r1
+		(14U << 26) | (6U << 21) | (0U << 16) | 13U, // li r6, 13
+		(62U << 26) | (6U << 21) | (1U << 16) | 0x58U, // std r6, 0x58(r1)
+		(24U << 26), // nop (break stateless li+std+lis+addi across cases)
+
+		// 7) Negative: dcbz r3, r1 (base in rb=r1) invalidates prior r1 stack slots
+		(15U << 26) | (7U << 21) | (0U << 16) | 1U, // lis r7, 1
+		(14U << 26) | (7U << 21) | (7U << 16) | 0x1180U, // addi r7, r7, 0x1180 -> s_dcbz
+		(62U << 26) | (7U << 21) | (1U << 16) | 0x60U, // std r7, 0x60(r1)
+		(31U << 26) | (0U << 21) | (3U << 16) | (1U << 11) | (1014U << 1), // dcbz r3, r1
+		(14U << 26) | (6U << 21) | (0U << 16) | 13U, // li r6, 13
+		(62U << 26) | (6U << 21) | (1U << 16) | 0x68U, // std r6, 0x68(r1)
+		(19U << 26) | (20U << 21) | (16U << 1), // blr
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(seq); i++) {
+		rz_write_ble32(mem + pc + i * 4, seq[i], big_endian);
+	}
+	ut64 xref2 = 0x1000 + 7 * 4;
+	ut64 xref3 = 0x1000 + 15 * 4;
+	ut64 code_sz = RZ_ARRAY_SIZE(seq) * 4;
+
+	RzCore *core = create_synthetic_go_core_ex("ppc", 64, big_endian, mem, total, 0x1000, total - 0x1000, 0x1000, code_sz);
+	if (!core) {
+		free(mem);
+		mu_fail("create synthetic ppc64 core");
+		return false;
+	}
+	mu_assert_eq(rz_asm_is_big_endian_set(core->rasm), big_endian, "ppc64 endianness configured");
+	rz_core_analysis_resolve_golang_strings(core);
+
+	RzFlagItem *f1 = rz_flag_get_i(core->flags, s1_addr);
+	RzFlagItem *f2 = rz_flag_get_i(core->flags, s2_addr);
+	RzFlagItem *f3 = rz_flag_get_i(core->flags, s3_addr);
+	mu_assert_notnull(f1, "ppc64 separated (r4, r5) recovered");
+	mu_assert_streq(f1->name, "str.PPC64_PAIR_ONE", "ppc64 s1 name");
+	mu_assert_eq(f1->size, strlen(s1), "ppc64 s1 size");
+	mu_assert_true(has_go_string_xref(core, xref1, s1_addr), "ppc64 s1 xref on lis");
+
+	mu_assert_notnull(f2, "ppc64 boundary (r10, r14) via lis+ori+mr+blrl recovered");
+	mu_assert_streq(f2->name, "str.PPC64_ORI_BND", "ppc64 s2 name");
+	mu_assert_eq(f2->size, strlen(s2), "ppc64 s2 size");
+	mu_assert_true(has_go_string_xref(core, xref2, s2_addr), "ppc64 s2 xref on lis");
+
+	mu_assert_notnull(f3, "ppc64 reversed std stack-slot literal recovered");
+	mu_assert_streq(f3->name, "str.PPC64_STK_REV", "ppc64 s3 name");
+	mu_assert_eq(f3->size, strlen(s3), "ppc64 s3 size");
+	mu_assert_true(has_go_string_xref(core, xref3, s3_addr), "ppc64 s3 xref on lis");
+
+	mu_assert_null(rz_flag_get_i(core->flags, s_clob_addr), "ppc64 clobbered r4 must not recover");
+	mu_assert_null(rz_flag_get_i(core->flags, s_stdu_addr), "ppc64 stdu-invalidated r1 slot must not recover");
+	mu_assert_null(rz_flag_get_i(core->flags, s_stdx_addr), "ppc64 stdx-invalidated r1 (rb) slot must not recover");
+	mu_assert_null(rz_flag_get_i(core->flags, s_dcbz_addr), "ppc64 dcbz-invalidated r1 (rb) slot must not recover");
+	rz_core_free(core);
+
+	// ABI0 must skip regpairs while keeping stack slots
+	core = create_synthetic_go_core_ex("ppc", 64, big_endian, mem, total, 0x1000, total - 0x1000, 0x1000, code_sz);
+	if (!core) {
+		free(mem);
+		mu_fail("create synthetic ppc64 abi0 core");
+		return false;
+	}
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0x1000);
+	mu_assert_notnull(fcn, "ppc64 abi0 fcn");
+	fcn->cc = "golang_abi0";
+	rz_core_analysis_resolve_golang_strings(core);
+	mu_assert_null(rz_flag_get_i(core->flags, s1_addr), "ppc64 abi0 must not recover regpair (r4, r5)");
+	mu_assert_null(rz_flag_get_i(core->flags, s2_addr), "ppc64 abi0 must not recover regpair (r10, r14)");
+	mu_assert_notnull(rz_flag_get_i(core->flags, s3_addr), "ppc64 abi0 must still recover stack-slot literal");
+	rz_core_free(core);
+
+	// Truncated 2-byte BB safety
+	core = create_synthetic_go_core_ex("ppc", 64, big_endian, mem, total, 0x1000, total - 0x1000, 0x1000, 2);
+	free(mem);
+	mu_assert_notnull(core, "create synthetic ppc64 truncated BB core");
+	rz_core_analysis_resolve_golang_strings(core);
+	mu_assert_null(rz_flag_get_i(core->flags, s1_addr), "truncated 2-byte ppc64 BB must not crash or recover");
+	rz_core_free(core);
+	return true;
+}
+
+bool test_golang_ppc64_le_and_be_strings(void) {
+	mu_assert_true(check_golang_ppc64_strings(false), "ppc64le tracker");
+	mu_assert_true(check_golang_ppc64_strings(true), "ppc64be tracker");
 	mu_end;
 }
 
@@ -1907,6 +2473,9 @@ bool all_tests() {
 	mu_run_test(test_golang_x86_disp32_stack_strings);
 	mu_run_test(test_golang_x64_separated_regpair_strings);
 	mu_run_test(test_golang_arm64_separated_regpair_and_stack_strings);
+	mu_run_test(test_golang_arm32_stack_strings);
+	mu_run_test(test_golang_riscv64_regpair_and_stack_strings);
+	mu_run_test(test_golang_ppc64_le_and_be_strings);
 	mu_run_test(test_golang_string_tracker_negatives);
 	mu_run_test(test_dwarf_rnglists_startx);
 	mu_run_test(test_bin_apply_strings_duplicates_and_fallbacks);
