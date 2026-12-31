@@ -39,7 +39,7 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=xap functions end at rts and leave
+NAME=xap functions end at rts and leave, brxl is a register jump
 FILE=bins/xap/xap2_vm.app
 ARGS=-a xap
 CMDS=<<EOF
@@ -51,23 +51,14 @@ afi~size @ 0x6de
 afi~size @ 0x6e4
 afi~size @ 0xe1c2
 afi~size @ 0x26738
+pi 1 @ 0xa30
+ao~type @ 0xa30
 EOF
 EXPECT=<<EOF
 size: 6
 size: 6
 size: 12
 size: 10
-EOF
-RUN
-
-NAME=xap brxl is a register jump
-FILE=bins/xap/xap2_vm.app
-ARGS=-a xap
-CMDS=<<EOF
-pi 1 @ 0xa30
-ao~type @ 0xa30
-EOF
-EXPECT=<<EOF
 brxl
 type: rjmp
 EOF
