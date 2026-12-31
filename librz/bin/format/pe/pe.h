@@ -110,8 +110,10 @@ struct pe_import_t {
 	int last;
 };
 
+#define PE_MAX_SYMBOL_NAME_LEN 4096 ///< maximum length of a PE export or COFF string-table symbol name
+
 struct pe_export_t {
-	ut8 name[PE_NAME_LENGTH + 1];
+	RZ_OWN char *name; ///< export or COFF symbol name
 	ut8 libname[PE_NAME_LENGTH + 1];
 	ut8 forwarder[PE_NAME_LENGTH + 1];
 	ut64 vaddr;
@@ -296,6 +298,7 @@ RZ_BORROW const SDebugInfo *PE_(bin_pe_get_debug_data)(RZ_NONNULL const PeObj *b
 // pe_exports.c
 RZ_IPI bool PE_(bin_pe_init_exports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 RZ_IPI void PE_(bin_pe_parse_exports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
+RZ_IPI void PE_(bin_pe_free_exports)(RZ_NULLABLE RZ_OWN struct pe_export_t *exports);
 RZ_BORROW const struct pe_export_t *PE_(bin_pe_get_exports)(RZ_NONNULL const PeObj *bin);
 
 // pe_hdr.c

@@ -1,0 +1,12 @@
+NAME=PE: COFF long Rust v0 symbol names are not truncated
+FILE=bins/pe/rust_any.exe
+ARGS=-e bin.dbginfo=false
+CMDS=<<EOF
+isq~^.* _R?
+isq~LoopingLookup
+EOF
+EXPECT=<<EOF
+0
+0x1400202a0 0 <addr2line[502b7f4c85e29fd2]::lookup::LoopingLookup<core[427a53c2f99c3a63]::result::Result<addr2line[502b7f4c85e29fd2]::frame::FrameIter<gimli[b99305ceb38538d3]::read::endian_slice::EndianSlice<gimli[b99305ceb38538d3]::endianity::LittleEndian>>, gimli[b99305ceb38538d3]::read::Error>, addr2line[502b7f4c85e29fd2]::lookup::MappedLookup<core[427a53c2f99c3a63]::result::Result<(core[427a53c2f99c3a63]::option::Option<&addr2line[502b7f4c85e29fd2]::function::Function<gimli[b99305ceb38538d3]::read::endian_slice::EndianSlice<gimli[b99305ceb38538d3]::endianity::LittleEndian>>>, core[427a53c2f99c3a63]::option::Option<addr2line[502b7f4c85e29fd2]::frame::Location>), gimli[b99305ceb38538d3]::read::Error>, addr2line[502b7f4c85e29fd2]::lookup::SimpleLookup<core[427a53c2f99c3a63]::result::Result<(addr2line[502b7f4c85e29fd2]::DebugFile, gimli[b99305ceb38538d3]::read::dwarf::UnitRef<gimli[b99305ceb38538d3]::read::endian_slice::EndianSlice<gimli[b99305ceb38538d3]::endianity::LittleEndian>>), gimli[b99305ceb38538d3]::read::Error>, gimli[b99305ceb38538d3]::read::endian_slice::EndianSlice<gimli[b99305ceb38538d3]::endianity::LittleEndian>, <addr2line[502b7f4c85e29fd2]::unit::ResUnit<gimli[b99305ceb38538d3]::read::endian_slice::EndianSlice<gimli[b99305ceb38538d3]::endianity::LittleEndian>>>::dwarf_and_unit::{closure#6}>, <addr2line[502b7f4c85e29fd2]::unit::ResUnit<gimli[b99305ceb38538d3]::read::endian_slice::EndianSlice<gimli[b99305ceb38538d3]::endianity::LittleEndian>>>::find_function_or_location::{closure#0}>, <addr2line[502b7f4c85e29fd2]::Context<gimli[b99305ceb38538d3]::read::endian_slice::EndianSlice<gimli[b99305ceb38538d3]::endianity::LittleEndian>>>::find_frames::{closure#0}>>::new_lookup
+EOF
+RUN
