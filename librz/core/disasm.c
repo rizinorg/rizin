@@ -4220,12 +4220,18 @@ static int ds_clamp_str_len(RZ_NONNULL RzDisasmState *ds, RZ_NONNULL const char 
 		}
 		return len;
 	}
-	// Clamp concatenated non-wide strings (e.g. packed Go .rodata) when another string metadata entry
-	// begins immediately at meta_size with a printable byte (avoiding heuristic splits on control chars).
+	// Clamp concatenated non-wide strings (e.g. packed Go/Rust .rodata) when followed by a printable
+	// byte and either another string metadata entry begins immediately at meta_size or bin.lang uses
+	// non-NUL-terminated string blobs (go/rust).
 	ut64 next_sz = 0;
-	if ((ut8)str[meta_size] >= ' ' &&
-		rz_meta_get_at(ds->core->analysis, refaddr + meta_size, RZ_META_TYPE_STRING, &next_sz) && next_sz > 0) {
-		return (int)meta_size;
+	if ((ut8)str[meta_size] >= ' ') {
+		if (rz_meta_get_at(ds->core->analysis, refaddr + meta_size, RZ_META_TYPE_STRING, &next_sz) && next_sz > 0) {
+			return (int)meta_size;
+		}
+		const char *bin_lang = rz_config_get(ds->core->config, "bin.lang");
+		if (bin_lang && (rz_str_startswith(bin_lang, "go") || rz_str_startswith(bin_lang, "rust"))) {
+			return (int)meta_size;
+		}
 	}
 	return len;
 }

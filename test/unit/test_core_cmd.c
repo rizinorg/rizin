@@ -1004,6 +1004,13 @@ bool test_disasm_str_comment_clamp_and_utf8_truncation(void) {
 	};
 	memcpy(img + 0x390, utf16_probe_miss, sizeof(utf16_probe_miss));
 
+	// 8) Isolated non-NUL UTF-8 string ("Unknown") followed by unreferenced printable text ("invalid")
+	//    0x1060: lea rax, [rip + 0x359] (48 8d 05 59 03 00 00) -> 0x13c0
+	const ut8 insn8[] = { 0x48, 0x8d, 0x05, 0x59, 0x03, 0x00, 0x00 };
+	memcpy(img + 0x60, insn8, sizeof(insn8));
+	const ut8 isolated_go[] = "Unknowninvalid";
+	memcpy(img + 0x3c0, isolated_go, sizeof(isolated_go));
+
 	mu_assert_true(rz_io_write_at(core->io, DISASM_STR_BASE, img, sizeof(img)), "write test img");
 
 	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF16LE,
@@ -1025,6 +1032,9 @@ bool test_disasm_str_comment_clamp_and_utf8_truncation(void) {
 		DISASM_STR_BASE + 0x360 + 14, 8, "NEXT");
 	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF16LE,
 		DISASM_STR_BASE + 0x390, 8, "KEEP");
+	rz_meta_set_with_subtype(core->analysis, RZ_META_TYPE_STRING, RZ_STRING_ENC_UTF8,
+		DISASM_STR_BASE + 0x3c0, 7, "Unknown");
+	rz_flag_set(core->flags, "str.Unknown", DISASM_STR_BASE + 0x3c0, 7);
 
 	char *out1 = rz_core_cmd_str(core, "pd 1 @ 0x1000");
 	mu_assert_notnull(out1, "pd 1 @ 0x1000");
@@ -1068,6 +1078,20 @@ bool test_disasm_str_comment_clamp_and_utf8_truncation(void) {
 	mu_assert_null(strstr(out7, "u\"HELLO=\""), "explicit utf8 str.encoding does not clamp as UTF-16LE");
 	free(out7);
 	rz_config_set_string(core->config, "str.encoding", "guess");
+
+	// 8) Isolated non-NUL UTF-8 string without adjacent meta: preserved for C, clamped for Go/Rust
+	char *out8_c = rz_core_cmd_str(core, "pd 1 @ 0x1060");
+	mu_assert_notnull(out8_c, "pd 1 @ 0x1060 default lang");
+	mu_assert_notnull(strstr(out8_c, "\"Unknowninvalid\""), "default lang does not clamp isolated non-NUL UTF-8");
+	free(out8_c);
+
+	rz_config_set_string(core->config, "bin.lang", "go");
+	char *out8_go = rz_core_cmd_str(core, "pd 1 @ 0x1060");
+	mu_assert_notnull(out8_go, "pd 1 @ 0x1060 bin.lang=go");
+	mu_assert_notnull(strstr(out8_go, "\"Unknown\""), "bin.lang=go clamps isolated Go string to meta size");
+	mu_assert_null(strstr(out8_go, "invalid"), "bin.lang=go does not overrun into trailing .rodata");
+	free(out8_go);
+	rz_config_set_string(core->config, "bin.lang", "");
 
 	rz_core_free(core);
 	mu_end;
