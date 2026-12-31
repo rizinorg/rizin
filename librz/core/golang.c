@@ -4,8 +4,12 @@
 #include <rz_core.h>
 #include "core_private.h"
 
-#define GO_MAX_STRING_SIZE 0x4000
-#define GO_MAX_TABLE_SIZE  0x10000
+#define GO_MAX_STRING_SIZE        0x4000
+#define GO_MAX_TABLE_SIZE         0x10000
+#define GO_MAX_PCLNTAB_BUF_SIZE   (64 * 1024 * 1024)
+#define GO_MAX_PCVALUE_STEPS      16384
+#define GO_MAX_TOTAL_LINE_SAMPLES 2000000
+#define GO_MAX_FILEPATH_SIZE      4096
 
 #define GO_1_2  (12)
 #define GO_1_16 (116)
@@ -85,7 +89,7 @@ typedef struct go_signature_table_t {
 
 typedef ut32 (*GoStrRecoverCb)(GoStrRecover *ctx);
 
-ut32 go_func_tab_field_size(GoPcLnTab *pclntab) {
+ut32 go_func_tab_field_size(const GoPcLnTab *pclntab) {
 	if (pclntab->version >= GO_1_18) {
 		return 4;
 	}
@@ -494,6 +498,8 @@ static ut32 core_recover_golang_functions_go_1_2(RzCore *core, GoPcLnTab *pclnta
 	pclntab->nfunctab = (ut32)go_uintptr(pclntab, tmp8);
 	pclntab->functab = pclntab->vaddr + 8 + pclntab->ptrsize;
 	pclntab->functabsize = ((pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
+	pclntab->funcdata = pclntab->vaddr;
+	pclntab->pctab = pclntab->vaddr;
 
 	if (0 > rz_io_nread_at(pclntab->io, pclntab->functab + pclntab->functabsize, tmp8, sizeof(ut32))) {
 		RZ_LOG_ERROR("Failed to read go functab at 0x%08" PFMT64x "\n", pclntab->functab);
@@ -864,6 +870,417 @@ static bool pclntab_infer_obfuscated_version(RzCore *core, GoPcLnTab *pclntab) {
 	return false;
 }
 
+typedef struct go_pcval_iter_t {
+	const ut8 *buf;
+	size_t len;
+	size_t pos;
+	ut64 pc;
+	st64 val;
+	ut32 quantum;
+	ut32 steps;
+	bool first;
+	bool done;
+} GoPcValIter;
+
+static ut64 go_pcln_read_ft_word(RZ_NONNULL const ut8 *p, ut32 ft_sz, bool big_endian) {
+	if (ft_sz == 4) {
+		return rz_read_ble32(p, big_endian);
+	}
+	return rz_read_ble64(p, big_endian);
+}
+
+static bool go_pcln_rel_off(RZ_NONNULL const GoPcLnTab *pclntab, ut64 table_vaddr, size_t buf_len, RZ_OUT RZ_NONNULL size_t *out_off) {
+	if (table_vaddr < pclntab->vaddr) {
+		return false;
+	}
+	ut64 diff = table_vaddr - pclntab->vaddr;
+	if (diff >= buf_len) {
+		return false;
+	}
+	*out_off = (size_t)diff;
+	return true;
+}
+
+static size_t go_pcln_subtable_end(size_t off, size_t buf_len, RZ_NONNULL const size_t *candidates, size_t n_candidates) {
+	size_t end = buf_len;
+	for (size_t i = 0; i < n_candidates; i++) {
+		if (candidates[i] > off && candidates[i] < end) {
+			end = candidates[i];
+		}
+	}
+	return end;
+}
+
+static bool go_pcval_read_varint(RZ_NONNULL const ut8 *buf, size_t len, RZ_INOUT RZ_NONNULL size_t *pos, RZ_OUT RZ_NONNULL ut64 *out) {
+	ut64 v = 0;
+	ut32 shift = 0;
+	for (ut32 n = 0; n < 10; n++) {
+		if (*pos >= len) {
+			return false;
+		}
+		ut8 b = buf[(*pos)++];
+		if (n == 9 && b > 1) {
+			return false;
+		}
+		v |= (ut64)(b & 0x7f) << shift;
+		if (!(b & 0x80)) {
+			*out = v;
+			return true;
+		}
+		shift += 7;
+	}
+	return false;
+}
+
+/**
+ * \brief Advance a Go pclntab pcvalue delta stream by one (val, pc) step.
+ *
+ * Follows Go's `debug/gosym.LineTable.step()`.
+ */
+static bool go_pcval_step(RZ_INOUT RZ_NONNULL GoPcValIter *it) {
+	if (it->done || it->steps >= GO_MAX_PCVALUE_STEPS) {
+		it->done = true;
+		return false;
+	}
+	ut64 uvdelta = 0;
+	if (!go_pcval_read_varint(it->buf, it->len, &it->pos, &uvdelta)) {
+		it->done = true;
+		return false;
+	}
+	if (uvdelta == 0 && !it->first) {
+		it->done = true;
+		return false;
+	}
+	it->first = false;
+	if (uvdelta == UT64_MAX) {
+		it->done = true;
+		return false;
+	}
+	st64 svdelta = (uvdelta & 1) ? -(st64)((uvdelta >> 1) + 1) : (st64)(uvdelta >> 1);
+	ut64 pcdelta = 0;
+	if (!go_pcval_read_varint(it->buf, it->len, &it->pos, &pcdelta)) {
+		it->done = true;
+		return false;
+	}
+	if (UT64_MUL_OVFCHK(pcdelta, (ut64)it->quantum)) {
+		it->done = true;
+		return false;
+	}
+	ut64 pc_adv = pcdelta * (ut64)it->quantum;
+	if (UT64_ADD_OVFCHK(it->pc, pc_adv)) {
+		it->done = true;
+		return false;
+	}
+	if ((svdelta > 0 && it->val > ST64_MAX - svdelta) ||
+		(svdelta < 0 && it->val < ST64_MIN - svdelta)) {
+		it->done = true;
+		return false;
+	}
+	it->pc += pc_adv;
+	it->val += svdelta;
+	it->steps++;
+	return true;
+}
+
+typedef struct go_pcln_tables_t {
+	const GoPcLnTab *pclntab;
+	const ut8 *buf;
+	size_t buf_len;
+	size_t cutab_off;
+	size_t cutab_end;
+	size_t filetab_off;
+	size_t filetab_end;
+	size_t pctab_off;
+	size_t pctab_end;
+} GoPclnTables;
+
+/**
+ * \brief Resolve a decoded `pcfile` value to a NUL-terminated source path inside \p t->buf.
+ */
+static const char *go_pcln_resolve_file(RZ_NONNULL const GoPclnTables *t, ut32 cu_offset, st64 file_val) {
+	if (t->pclntab->version == GO_1_2) {
+		if (file_val < 1 || (ut64)file_val >= t->pclntab->nfiletab) {
+			return NULL;
+		}
+		if ((ut64)file_val >= (t->buf_len - t->filetab_off) / 4) {
+			return NULL;
+		}
+		ut32 str_off = rz_read_ble32(t->buf + t->filetab_off + (size_t)file_val * 4, t->pclntab->big_endian);
+		if (str_off == 0 || str_off >= t->buf_len) {
+			return NULL;
+		}
+		const ut8 *str = t->buf + str_off;
+		size_t max_len = RZ_MIN(t->buf_len - str_off, (size_t)GO_MAX_FILEPATH_SIZE);
+		const ut8 *nul = memchr(str, '\0', max_len);
+		if (!nul || nul == str) {
+			return NULL;
+		}
+		return (const char *)str;
+	}
+
+	if (file_val < 0 || (ut64)file_val > UT32_MAX || cu_offset == UT32_MAX) {
+		return NULL;
+	}
+	ut64 cu_idx = (ut64)cu_offset + (ut64)file_val;
+	if (cu_idx >= (t->cutab_end - t->cutab_off) / 4) {
+		return NULL;
+	}
+	ut32 fnoff = rz_read_ble32(t->buf + t->cutab_off + (size_t)cu_idx * 4, t->pclntab->big_endian);
+	if (fnoff == UT32_MAX || fnoff >= t->filetab_end - t->filetab_off) {
+		return NULL;
+	}
+	const ut8 *str = t->buf + t->filetab_off + fnoff;
+	size_t max_len = RZ_MIN(t->filetab_end - (t->filetab_off + fnoff), (size_t)GO_MAX_FILEPATH_SIZE);
+	const ut8 *nul = memchr(str, '\0', max_len);
+	if (!nul || nul == str) {
+		return NULL;
+	}
+	return (const char *)str;
+}
+
+/**
+ * \brief Decode a single function's `pcfile` and `pcln` streams in lockstep into \p builder.
+ */
+static void go_pcln_decode_func_lines(
+	RZ_NONNULL const GoPclnTables *t,
+	RZ_NONNULL RzBinSourceLineInfoBuilder *builder,
+	ut64 func_start,
+	ut64 func_end,
+	ut32 pcfile_off,
+	ut32 pcln_off,
+	ut32 cu_offset,
+	RZ_INOUT RZ_NONNULL size_t *total_samples) {
+	size_t pctab_len = t->pctab_end - t->pctab_off;
+	if (pcfile_off == 0 || pcln_off == 0 || pcfile_off >= pctab_len || pcln_off >= pctab_len) {
+		return;
+	}
+	if (t->pclntab->version >= GO_1_16 && cu_offset == UT32_MAX) {
+		return;
+	}
+
+	GoPcValIter fi = {
+		.buf = t->buf + t->pctab_off,
+		.len = pctab_len,
+		.pos = pcfile_off,
+		.pc = func_start,
+		.val = -1,
+		.quantum = t->pclntab->quantum,
+		.first = true,
+	};
+	GoPcValIter li = {
+		.buf = t->buf + t->pctab_off,
+		.len = pctab_len,
+		.pos = pcln_off,
+		.pc = func_start,
+		.val = -1,
+		.quantum = t->pclntab->quantum,
+		.first = true,
+	};
+
+	if (!go_pcval_step(&fi) || !go_pcval_step(&li)) {
+		return;
+	}
+
+	st64 cached_fval = fi.val;
+	const char *cur_file = go_pcln_resolve_file(t, cu_offset, fi.val);
+	const char *last_file = NULL;
+	ut32 last_line = 0;
+	bool have_open = false;
+	ut64 cur_pc = func_start;
+
+	while (!fi.done && !li.done && cur_pc < func_end) {
+		if (*total_samples >= GO_MAX_TOTAL_LINE_SAMPLES) {
+			break;
+		}
+		ut64 next_pc = RZ_MIN(RZ_MIN(fi.pc, li.pc), func_end);
+		if (cur_pc < next_pc) {
+			bool valid = cur_file && cur_file[0] && li.val > 0 && li.val <= UT32_MAX;
+			if (valid) {
+				ut32 line = (ut32)li.val;
+				bool same_file = (cur_file == last_file) || (last_file && !strcmp(cur_file, last_file));
+				if (!have_open || line != last_line || !same_file) {
+					rz_bin_source_line_info_builder_push_sample(builder, cur_pc, line, 0, cur_file);
+					(*total_samples)++;
+					last_file = cur_file;
+					last_line = line;
+					have_open = true;
+				}
+			} else if (have_open) {
+				rz_bin_source_line_info_builder_push_sample(builder, cur_pc, 0, 0, NULL);
+				(*total_samples)++;
+				last_file = NULL;
+				last_line = 0;
+				have_open = false;
+			}
+			cur_pc = next_pc;
+			if (cur_pc >= func_end) {
+				break;
+			}
+		}
+		while (!fi.done && fi.pc <= cur_pc) {
+			if (go_pcval_step(&fi) && fi.val != cached_fval) {
+				cached_fval = fi.val;
+				cur_file = go_pcln_resolve_file(t, cu_offset, fi.val);
+			}
+		}
+		while (!li.done && li.pc <= cur_pc) {
+			go_pcval_step(&li);
+		}
+	}
+	if (have_open) {
+		rz_bin_source_line_info_builder_push_sample(builder, cur_pc, 0, 0, NULL);
+		(*total_samples)++;
+	}
+}
+
+/**
+ * \brief Recover source file and line info from Go pclntab into `bf->o->lines`.
+ *
+ * Preserves existing non-empty source line info (e.g. DWARF) without overwriting.
+ *
+ * \param core    RzCore instance
+ * \param pclntab Parsed Go pclntab descriptor
+ * \return Number of recovered source line samples (0 if skipped or none recovered)
+ */
+static size_t core_recover_golang_source_lines(RZ_NONNULL RzCore *core, RZ_NONNULL const GoPcLnTab *pclntab) {
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf || !bf->o) {
+		return 0;
+	}
+	if (bf->o->lines && bf->o->lines->samples_count > 0) {
+		return 0;
+	}
+	if (!pclntab->nfunctab || pclntab->size < 16 || pclntab->size > GO_MAX_PCLNTAB_BUF_SIZE) {
+		return 0;
+	}
+	if (pclntab->quantum != 1 && pclntab->quantum != 2 && pclntab->quantum != 4) {
+		return 0;
+	}
+	if (UT64_ADD_OVFCHK(pclntab->vaddr, (ut64)pclntab->size)) {
+		return 0;
+	}
+	ut32 ft_sz = go_func_tab_field_size(pclntab);
+	if (ft_sz != 4 && ft_sz != 8) {
+		return 0;
+	}
+
+	ut8 *buf = RZ_NEWS0(ut8, pclntab->size);
+	if (!buf) {
+		return 0;
+	}
+	int nread = rz_io_nread_at(pclntab->io, pclntab->vaddr, buf, pclntab->size);
+	if (nread <= 0) {
+		free(buf);
+		return 0;
+	}
+	size_t buf_len = RZ_MIN((size_t)nread, (size_t)pclntab->size);
+
+	size_t functab_off = 0, funcdata_off = 0, pctab_off = 0, filetab_off = 0, cutab_off = 0;
+	if (!go_pcln_rel_off(pclntab, pclntab->functab, buf_len, &functab_off) ||
+		!go_pcln_rel_off(pclntab, pclntab->funcdata, buf_len, &funcdata_off) ||
+		!go_pcln_rel_off(pclntab, pclntab->pctab, buf_len, &pctab_off) ||
+		!go_pcln_rel_off(pclntab, pclntab->filetab, buf_len, &filetab_off)) {
+		free(buf);
+		return 0;
+	}
+	if (pclntab->version >= GO_1_16 && !go_pcln_rel_off(pclntab, pclntab->cutab, buf_len, &cutab_off)) {
+		free(buf);
+		return 0;
+	}
+
+	size_t functab_avail = buf_len - functab_off;
+	if (functab_avail < (size_t)ft_sz * 3) {
+		free(buf);
+		return 0;
+	}
+	size_t max_funcs = (functab_avail / ft_sz - 1) / 2;
+	ut32 nfuncs = (ut32)RZ_MIN((ut64)pclntab->nfunctab, (ut64)max_funcs);
+
+	GoPclnTables tables = {
+		.pclntab = pclntab,
+		.buf = buf,
+		.buf_len = buf_len,
+		.cutab_off = cutab_off,
+		.cutab_end = buf_len,
+		.filetab_off = filetab_off,
+		.filetab_end = buf_len,
+		.pctab_off = pctab_off,
+		.pctab_end = buf_len,
+	};
+	if (pclntab->version >= GO_1_16) {
+		size_t funcnametab_off = 0;
+		(void)go_pcln_rel_off(pclntab, pclntab->funcnametab, buf_len, &funcnametab_off);
+		const size_t subtables[] = { funcnametab_off, cutab_off, filetab_off, pctab_off, funcdata_off };
+		tables.cutab_end = go_pcln_subtable_end(cutab_off, buf_len, subtables, RZ_ARRAY_SIZE(subtables));
+		tables.filetab_end = go_pcln_subtable_end(filetab_off, buf_len, subtables, RZ_ARRAY_SIZE(subtables));
+		tables.pctab_end = go_pcln_subtable_end(pctab_off, buf_len, subtables, RZ_ARRAY_SIZE(subtables));
+	}
+
+	const size_t min_func_sz = (pclntab->version >= GO_1_16) ? ((size_t)ft_sz + 32) : ((size_t)ft_sz + 24);
+	RzBinSourceLineInfoBuilder builder;
+	rz_bin_source_line_info_builder_init(&builder);
+	size_t total_samples = 0;
+
+	for (ut32 i = 0; i < nfuncs; i++) {
+		if (rz_interrupt_is_breaked(core->intr) || total_samples >= GO_MAX_TOTAL_LINE_SAMPLES) {
+			break;
+		}
+		size_t entry_pos = functab_off + (size_t)i * 2 * ft_sz;
+		ut64 raw_start = go_pcln_read_ft_word(buf + entry_pos, ft_sz, pclntab->big_endian);
+		ut64 func_off = go_pcln_read_ft_word(buf + entry_pos + ft_sz, ft_sz, pclntab->big_endian);
+		ut64 raw_end = go_pcln_read_ft_word(buf + entry_pos + (size_t)ft_sz * 2, ft_sz, pclntab->big_endian);
+
+		ut64 func_start = raw_start;
+		ut64 func_end = raw_end;
+		if (pclntab->version >= GO_1_18) {
+			if (UT64_ADD_OVFCHK(pclntab->text_start, raw_start) ||
+				UT64_ADD_OVFCHK(pclntab->text_start, raw_end)) {
+				continue;
+			}
+			func_start = pclntab->text_start + raw_start;
+			func_end = pclntab->text_start + raw_end;
+		}
+		if (func_end <= func_start) {
+			continue;
+		}
+		if (func_off > buf_len - funcdata_off) {
+			continue;
+		}
+		size_t fpos = funcdata_off + (size_t)func_off;
+		if (min_func_sz > buf_len - fpos) {
+			continue;
+		}
+
+		ut32 pcfile_off = rz_read_ble32(buf + fpos + ft_sz + 16, pclntab->big_endian);
+		ut32 pcln_off = rz_read_ble32(buf + fpos + ft_sz + 20, pclntab->big_endian);
+		ut32 cu_offset = (pclntab->version >= GO_1_16)
+			? rz_read_ble32(buf + fpos + ft_sz + 28, pclntab->big_endian)
+			: 0;
+
+		go_pcln_decode_func_lines(&tables, &builder, func_start, func_end, pcfile_off, pcln_off, cu_offset, &total_samples);
+	}
+
+	free(buf);
+
+	if (rz_vector_empty(&builder.samples)) {
+		rz_bin_source_line_info_builder_fini(&builder);
+		return 0;
+	}
+
+	RzBinSourceLineInfo *lines = rz_bin_source_line_info_builder_build_and_fini(&builder);
+	if (!lines) {
+		return 0;
+	}
+	if (!lines->samples_count) {
+		rz_bin_source_line_info_free(lines);
+		return 0;
+	}
+
+	rz_bin_source_line_info_free(bf->o->lines);
+	bf->o->lines = lines;
+	return lines->samples_count;
+}
+
 /**
  * \brief      reads pclntab table in go binaries and recovers functions.
  * Follows the code https://github.com/golang/go/blob/master/src/debug/gosym/pclntab.go#L188
@@ -953,8 +1370,12 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 
 	if (num_syms) {
 		ut32 num_libs = sort_recovered_library(core);
+		size_t num_lines = core_recover_golang_source_lines(core, &pclntab);
 		rz_core_notify_done(core, "Recovered %u symbols and saved them at sym.go.*", num_syms);
 		rz_core_notify_done(core, "Recovered %u go packages", num_libs);
+		if (num_lines > 0) {
+			rz_core_notify_done(core, "Recovered %" PFMTSZu " source line samples", num_lines);
+		}
 		analyse_golang_symbols(core);
 		rz_golang_load_types(core, pclntab.ptrsize);
 		return true;
