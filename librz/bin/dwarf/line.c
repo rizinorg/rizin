@@ -509,7 +509,7 @@ static void SMRegisters_reset(
 static void store_line_sample(DWLineContext *ctx) {
 	const char *filepath = full_file_path_cached(ctx, ctx->regs->file);
 	rz_bin_source_line_info_builder_push_sample(
-		ctx->source_line_info_builder, ctx->regs->address, (ut32)ctx->regs->line, (ut32)ctx->regs->column, filepath);
+		ctx->source_line_info_builder, rz_bin_dwarf_addr_to_bytes(ctx->dw, ctx->regs->address), (ut32)ctx->regs->line, (ut32)ctx->regs->column, filepath);
 }
 
 /**
@@ -569,7 +569,7 @@ static bool LineOp_run(
 		case DW_LNE_end_sequence:
 			ctx->regs->end_sequence = 1;
 			rz_bin_source_line_info_builder_push_sample(
-				ctx->source_line_info_builder, ctx->regs->address, 0, 0, NULL);
+				ctx->source_line_info_builder, rz_bin_dwarf_addr_to_bytes(ctx->dw, ctx->regs->address), 0, 0, NULL);
 			SMRegisters_reset(ctx->hdr, ctx->regs);
 			break;
 		case DW_LNE_set_address:

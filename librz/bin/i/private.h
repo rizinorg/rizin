@@ -55,6 +55,7 @@ RZ_IPI void rz_bin_set_and_process_file(RzBinFile *bf, RzBinObject *o);
 RZ_IPI void rz_bin_set_and_process_maps(RzBinFile *bf, RzBinObject *o);
 RZ_IPI void rz_bin_set_and_process_sections(RzBinFile *bf, RzBinObject *o);
 RZ_IPI void rz_bin_set_and_process_strings(RzBinFile *bf, RzBinObject *o);
+RZ_IPI RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings_encoded(RZ_NONNULL RzBinFile *bf, RzStrEnc encoding);
 RZ_IPI void rz_bin_set_imports_from_plugin(RzBinFile *bf, RzBinObject *o);
 RZ_IPI void rz_bin_set_symbols_from_plugin(RzBinFile *bf, RzBinObject *o);
 RZ_IPI void rz_bin_set_and_process_relocs(RzBinFile *bf, RzBinObject *o, const RzDemanglerPlugin *demangler, RzDemanglerFlag flags);

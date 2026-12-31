@@ -481,13 +481,54 @@ static RzILOpEffect *c28x_fpu_arith(const C28xInsn *insn) {
 }
 
 /**
+ * \brief One cycle of MACF32 R7H,R3H,mem32,*XAR7++: R3H += R2H with
+ * R2H = [mem32] * [XAR7++], or, on the odd cycles of a repeat, R7H += R6H with
+ * R6H = [mem32] * [XAR7++] (SPRUEO2 "MACF32 R7H, R3H, mem32, *XAR7++").
+ *
+ * \param insn The MACF32
+ * \param odd Whether the cycle accumulates in R7H rather than R3H
+ * \return The effect, or NULL when \p insn is not that MACF32
+ */
+RZ_IPI RzILOpEffect *c28x_fpu_macf32_cycle(const C28xInsn *insn, bool odd) {
+	const C28xOperand *op = insn->ops;
+	if (insn->id != C28X_INS_MACF32 || insn->nops != 4 || op[0].reg != C28X_REG_R7H ||
+		op[1].reg != C28X_REG_R3H || !c28x_is_mem(&op[2]) || !c28x_is_mem(&op[3])) {
+		return NULL;
+	}
+	const C28xFloat *f = c28x_fp_of(insn->id);
+	const C28xOperand *sum = odd ? &op[0] : &op[1];
+	const C28xOperand prod = { .kind = C28X_OP_REG, .reg = C28X_REG_R0H + (odd ? 6 : 2) };
+	RzILOpEffect *in = NULL;
+	RzILOpEffect *out = NULL;
+	RzILOpEffect *in2 = NULL;
+	RzILOpEffect *out2 = NULL;
+	RzILOpPure *ma = VARL("ma");
+	RzILOpPure *mb = VARL("mb");
+	if (!c28x_fp_arith(&c28x_fp_one, f, C28X_INS_ADDF32, sum, c28x_fpu_read(sum), c28x_fpu_read(&prod), &in, &out)) {
+		rz_il_op_pure_free(ma);
+		rz_il_op_pure_free(mb);
+		return NULL;
+	}
+	if (!c28x_fp_arith(&c28x_fp_two, f, C28X_INS_MPYF32, &prod, ma, mb, &in2, &out2)) {
+		rz_il_op_effect_free(in);
+		rz_il_op_effect_free(out);
+		rz_il_op_effect_free(in2);
+		rz_il_op_effect_free(out2);
+		return NULL;
+	}
+	RzILOpEffect *b = c28x_with_mem32(&op[3], SETL("mb", c28x_ea_load(32)));
+	RzILOpEffect *a = SETL("ma", c28x_ea_load(32));
+	RzILOpEffect *loads = c28x_with_mem32(&op[2], SEQ2(a, b));
+	return SEQ5(in, loads, in2, out, out2);
+}
+
+/**
  * \brief MACF32 R3H,R2H,RdH,ReH,RfH || MOV32 RaH,mem32 (or R7H,R6H), its
  * MACF64 counterpart on whole registers, and MACF32 R7H,R3H,mem32,*XAR7++.
  *
  * The first adds the previous product, R3H += R2H, while RdH = ReH * RfH;
- * the second on its own is R3H += R2H with R2H = [mem32] * [XAR7++]. Under
- * RPT the second alternates with R7H and R6H, which one instruction's IL
- * can't show.
+ * the second on its own is one cycle of c28x_fpu_macf32_cycle(), whose
+ * repeat c28x_lift_repeat() lifts.
  */
 static RzILOpEffect *c28x_fpu_macf32(const C28xInsn *insn) {
 	const C28xFloat *f = c28x_fp_of(insn->id);
@@ -513,22 +554,8 @@ static RzILOpEffect *c28x_fpu_macf32(const C28xInsn *insn) {
 		if (mv) {
 			return SEQ5(in, in2, mv, out, out2);
 		}
-	} else if (single && op[0].reg == C28X_REG_R7H && op[1].reg == C28X_REG_R3H &&
-		c28x_is_mem(&op[2]) && c28x_is_mem(&op[3])) {
-		const C28xOperand r2 = { .kind = C28X_OP_REG, .reg = C28X_REG_R0H + 2 };
-		RzILOpPure *acc = c28x_fpu_read(&op[1]);
-		RzILOpPure *prod = c28x_fpu_read(&r2);
-		RzILOpPure *ma = VARL("ma");
-		RzILOpPure *mb = VARL("mb");
-		if (!c28x_fp_arith(l1, f, C28X_INS_ADDF32, &op[1], acc, prod, &in, &out)) {
-			rz_il_op_pure_free(ma);
-			rz_il_op_pure_free(mb);
-		} else if (c28x_fp_arith(l2, f, C28X_INS_MPYF32, &r2, ma, mb, &in2, &out2)) {
-			RzILOpEffect *b = c28x_with_mem32(&op[3], SETL("mb", c28x_ea_load(32)));
-			RzILOpEffect *a = SETL("ma", c28x_ea_load(32));
-			RzILOpEffect *loads = c28x_with_mem32(&op[2], SEQ2(a, b));
-			return SEQ5(in, loads, in2, out, out2);
-		}
+	} else if (single) {
+		return c28x_fpu_macf32_cycle(insn, false);
 	}
 	rz_il_op_effect_free(in);
 	rz_il_op_effect_free(out);

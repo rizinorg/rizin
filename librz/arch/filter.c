@@ -215,6 +215,20 @@ static bool is_lea(const char *asm_str) {
 	return res;
 }
 
+/**
+ * \brief Bytes counted by one data address of the current architecture
+ * \param p The parser
+ * \return 2 on the word addressed DSPs (RZ_ANALYSIS_ARCHINFO_BYTE_BITS is 16), otherwise 1
+ */
+static ut64 filter_data_unit(RZ_NONNULL RzParse *p) {
+	RzAnalysis *analysis = p->analb.analysis;
+	if (!analysis) {
+		return 1;
+	}
+	int bits = rz_analysis_archinfo(analysis, RZ_ANALYSIS_ARCHINFO_BYTE_BITS);
+	return bits > 8 && !(bits % 8) ? (ut64)bits / 8 : 1;
+}
+
 static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char *data, char *str, int len, bool big_endian) {
 	char *ptr = data, *ptr2, *ptr_backup;
 	RzAnalysisFunction *fcn;
@@ -253,6 +267,9 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 		}
 	}
 	ptr2 = NULL;
+	// a number of the instruction can be a data address, which counts units of
+	// more bytes than one: its byte address is the one of the analysis (subrel_addr)
+	const ut64 data_unit = p->subrel_addr ? filter_data_unit(p) : 1;
 	// remove "dword" 2
 	char *nptr;
 	int count = 0;
@@ -289,6 +306,10 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 		*ptr2 = '\0';
 		off = rz_num_math(NULL, ptr);
 		*ptr2 = saved_sep;
+		if (data_unit > 1 && !UT64_MUL_OVFCHK(off, data_unit) && off * data_unit == p->subrel_addr) {
+			// i.e. movl xar4,#0x448 of the TMS320C28x loads the byte address 0x890
+			off = p->subrel_addr;
+		}
 		if (off >= p->minval) {
 			fcn = p->analb.get_fcn_in(p->analb.analysis, off, 0);
 			if (fcn && fcn->addr == off) {
