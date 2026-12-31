@@ -1307,6 +1307,158 @@ bool test_core_bin_info_print_null_object(void) {
 	mu_end;
 }
 
+bool test_golang_symbol_bind_local_and_skip_buildid(void) {
+	const ut64 text_va = 0x1000;
+	const ut64 pcln_va = 0x2000;
+	const size_t total = 0x3000;
+	ut8 *mem = calloc(1, total);
+	if (!mem) {
+		mu_fail("alloc synthetic go image");
+		return false;
+	}
+
+	// Code bytes: dummy bytes for go:buildid (text_va + 0) and go.buildid (text_va + 0x08),
+	// ret (0xc3) for main.main at text_va + 0x10.
+	mem[text_va + 0] = 0x67;
+	mem[text_va + 1] = 0x6f;
+	mem[text_va + 0x08] = 0x67;
+	mem[text_va + 0x09] = 0x6f;
+	mem[text_va + 0x10] = 0xc3;
+
+	// Go 1.20+ 64-bit LE pclntab with 3 entries: go:buildid, go.buildid, and main.main.
+	const ut64 fnname_off = 0x80;
+	const ut64 functab_off = 0x100;
+	rz_write_le32(mem + pcln_va + 0, 0xfffffff1U);
+	mem[pcln_va + 6] = 1; // quantum
+	mem[pcln_va + 7] = 8; // ptrsize
+	rz_write_le64(mem + pcln_va + 8 + 0 * 8, 3); // nfunc
+	rz_write_le64(mem + pcln_va + 8 + 1 * 8, 0); // nfiles
+	rz_write_le64(mem + pcln_va + 8 + 2 * 8, text_va); // textStart
+	rz_write_le64(mem + pcln_va + 8 + 3 * 8, fnname_off);
+	rz_write_le64(mem + pcln_va + 8 + 4 * 8, fnname_off + 0x40);
+	rz_write_le64(mem + pcln_va + 8 + 5 * 8, fnname_off + 0x40);
+	rz_write_le64(mem + pcln_va + 8 + 6 * 8, fnname_off + 0x40);
+	rz_write_le64(mem + pcln_va + 8 + 7 * 8, functab_off);
+
+	const char *n0 = "go:buildid";
+	const char *n1 = "go.buildid";
+	const char *n2 = "main.main";
+	memcpy(mem + pcln_va + fnname_off, n0, strlen(n0) + 1);
+	ut32 n1_rel = (ut32)(strlen(n0) + 1);
+	memcpy(mem + pcln_va + fnname_off + n1_rel, n1, strlen(n1) + 1);
+	ut32 n2_rel = n1_rel + (ut32)(strlen(n1) + 1);
+	memcpy(mem + pcln_va + fnname_off + n2_rel, n2, strlen(n2) + 1);
+
+	const ut32 f0_off = 0x40;
+	const ut32 f1_off = 0x60;
+	const ut32 f2_off = 0x80;
+	rz_write_le32(mem + pcln_va + functab_off + 0, 0x0); // go:buildid entryOff
+	rz_write_le32(mem + pcln_va + functab_off + 4, f0_off);
+	rz_write_le32(mem + pcln_va + functab_off + 8, 0x08); // go.buildid entryOff
+	rz_write_le32(mem + pcln_va + functab_off + 12, f1_off);
+	rz_write_le32(mem + pcln_va + functab_off + 16, 0x10); // main.main entryOff
+	rz_write_le32(mem + pcln_va + functab_off + 20, f2_off);
+	rz_write_le32(mem + pcln_va + functab_off + 24, 0x20); // sentinel
+
+	rz_write_le32(mem + pcln_va + functab_off + f0_off + 0, 0x0);
+	rz_write_le32(mem + pcln_va + functab_off + f0_off + 4, 0);
+	rz_write_le32(mem + pcln_va + functab_off + f1_off + 0, 0x08);
+	rz_write_le32(mem + pcln_va + functab_off + f1_off + 4, n1_rel);
+	rz_write_le32(mem + pcln_va + functab_off + f2_off + 0, 0x10);
+	rz_write_le32(mem + pcln_va + functab_off + f2_off + 4, n2_rel);
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x3000", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc");
+	rz_core_bin_load(core, "malloc://0x3000", 0);
+	rz_io_write_at(core->io, 0, mem, total);
+	free(mem);
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf) {
+		RzBinOptions opt;
+		rz_bin_options_init(&opt, cf->fd, 0, 0, false);
+		opt.filename = "synthetic_go_bind";
+		rz_bin_open_io(core->bin, &opt);
+		bf = rz_bin_cur(core->bin);
+	}
+	if (!bf || !bf->o) {
+		rz_core_free(core);
+		mu_fail("cur bin object");
+		return false;
+	}
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+	if (!bf->o->symbols) {
+		bf->o->symbols = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	}
+
+	RzBinSection *stext = rz_bin_section_new(".text");
+	stext->vaddr = text_va;
+	stext->vsize = 0x100;
+	stext->paddr = text_va;
+	stext->size = 0x100;
+	stext->perm = RZ_PERM_RX;
+	rz_pvector_push(bf->o->sections, stext);
+
+	RzBinSection *spcln = rz_bin_section_new(".gopclntab");
+	spcln->vaddr = pcln_va;
+	spcln->vsize = 0x200;
+	spcln->paddr = pcln_va;
+	spcln->size = 0x200;
+	spcln->perm = RZ_PERM_R;
+	rz_pvector_push(bf->o->sections, spcln);
+
+	// Pre-existing real DLL export must stay GLOBAL.
+	RzBinSymbol *exp = rz_bin_symbol_new("Start", text_va + 0x10, text_va + 0x10);
+	exp->bind = RZ_BIN_BIND_GLOBAL_STR;
+	exp->type = RZ_BIN_TYPE_FUNC_STR;
+	rz_pvector_push(bf->o->symbols, exp);
+
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_b(core->config, "analysis.golang.fcns", true);
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go functions");
+
+	bool saw_main = false;
+	bool saw_buildid = false;
+	bool saw_dot_buildid = false;
+	ut32 export_count = 0;
+	void **it;
+	rz_pvector_foreach (bf->o->symbols, it) {
+		RzBinSymbol *sym = *it;
+		if (rz_core_sym_is_export(sym)) {
+			export_count++;
+		}
+		if (RZ_STR_EQ(sym->name, "main.main")) {
+			saw_main = true;
+			mu_assert_streq(sym->bind, RZ_BIN_BIND_LOCAL_STR, "main.main must be LOCAL");
+			mu_assert_streq(sym->type, RZ_BIN_TYPE_FUNC_STR, "main.main must be FUNC");
+		} else if (RZ_STR_EQ(sym->name, "go:buildid")) {
+			saw_buildid = true;
+			mu_assert_streq(sym->bind, RZ_BIN_BIND_LOCAL_STR, "go:buildid must be LOCAL");
+			mu_assert_streq(sym->type, RZ_BIN_TYPE_OBJECT_STR, "go:buildid must be OBJECT");
+		} else if (RZ_STR_EQ(sym->name, "go.buildid")) {
+			saw_dot_buildid = true;
+			mu_assert_streq(sym->bind, RZ_BIN_BIND_LOCAL_STR, "go.buildid must be LOCAL");
+			mu_assert_streq(sym->type, RZ_BIN_TYPE_OBJECT_STR, "go.buildid must be OBJECT");
+		}
+	}
+	mu_assert_true(saw_main, "main.main recovered");
+	mu_assert_true(saw_buildid, "go:buildid recovered");
+	mu_assert_true(saw_dot_buildid, "go.buildid recovered");
+	mu_assert_eq(export_count, 1, "only real DLL export counted as export");
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, text_va), "go:buildid must not create a function");
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, text_va + 0x08), "go.buildid must not create a function");
+	mu_assert_notnull(rz_analysis_get_function_at(core->analysis, text_va + 0x10), "main.main function created");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1326,6 +1478,7 @@ bool all_tests() {
 	mu_run_test(test_esil_switch_paths);
 	mu_run_test(test_esil_switch_target_ref);
 	mu_run_test(test_core_bin_info_print_null_object);
+	mu_run_test(test_golang_symbol_bind_local_and_skip_buildid);
 	return tests_passed != tests_run;
 }
 
