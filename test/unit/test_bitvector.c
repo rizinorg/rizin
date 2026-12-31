@@ -1291,6 +1291,52 @@ bool test_rz_bv_mod(void) {
 	mu_end;
 }
 
+bool test_rz_bv_smod(void) {
+#define TEST_SMOD(len, x, y, expect) \
+	do { \
+		RzBitVector *a = rz_bv_new_from_st64(len, x); \
+		RzBitVector *b = rz_bv_new_from_st64(len, y); \
+		RzBitVector *e = rz_bv_new_from_st64(len, expect); \
+		RzBitVector *r = rz_bv_smod(a, b); \
+		mu_assert_notnull(r, "smod success"); \
+		mu_assert_eq(rz_bv_len(r), len, "smod result len"); \
+		mu_assert_true(rz_bv_eq(r, e), "smod result " #x " smod " #y); \
+		rz_bv_free(a); \
+		rz_bv_free(b); \
+		rz_bv_free(e); \
+		rz_bv_free(r); \
+	} while (0)
+
+	const ut32 lens[] = { 8, 32, 64, 70, 128 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lens); i++) {
+		// the remainder has the sign of the dividend
+		TEST_SMOD(lens[i], 12, 5, 2);
+		TEST_SMOD(lens[i], -12, 5, -2);
+		TEST_SMOD(lens[i], 12, -5, 2);
+		TEST_SMOD(lens[i], -12, -5, -2);
+
+		// dividend smaller than the divisor
+		TEST_SMOD(lens[i], 12, -37, 12);
+		TEST_SMOD(lens[i], -12, 37, -12);
+		TEST_SMOD(lens[i], 127, -128, 127);
+
+		// no remainder
+		TEST_SMOD(lens[i], 12, -4, 0);
+		TEST_SMOD(lens[i], 0, -5, 0);
+
+		// zero divisor
+		TEST_SMOD(lens[i], 12, 0, 12);
+		TEST_SMOD(lens[i], -12, 0, -12);
+	}
+
+	// overflowing division
+	TEST_SMOD(8, -128, -1, 0);
+	TEST_SMOD(64, INT64_MIN, -1, 0);
+
+#undef TEST_SMOD
+	mu_end;
+}
+
 static bool test_rz_bv_len_bytes(void) {
 #define TEST_LEN_BYTES(bits, bytes) \
 	do { \
@@ -2063,6 +2109,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bv_ctz);
 	mu_run_test(test_rz_bv_div);
 	mu_run_test(test_rz_bv_mod);
+	mu_run_test(test_rz_bv_smod);
 	mu_run_test(test_rz_bv_len_bytes);
 	mu_run_test(test_rz_bv_set_operations);
 	mu_run_test(test_rz_bv_set_range_large);

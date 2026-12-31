@@ -1517,11 +1517,13 @@ RZ_API RZ_OWN RzBitVector *rz_bv_sdiv(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBi
 
 /**
  * Result of (x mod y) mod 2^length (signed algorithm)
+ * The remainder has the sign of the dividend \p x, as in C.
+ * If \p y == 0, the result is \p x
  *                            /
  *                          | x % y : if not mx /\ not my
  *                         | neg (neg x % y) if mx /\ not my
  *           x smodulo y = <
- *                          | neg (x % (neg y)) if not mx /\ my
+ *                          | x % (neg y) if not mx /\ my
  *                          | neg (neg x % neg y) mod m if mx /\ my
  *                          \
  *
@@ -1553,10 +1555,8 @@ RZ_API RZ_OWN RzBitVector *rz_bv_smod(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBi
 
 	if ((!mx) && (my)) {
 		neg_y = rz_bv_neg(y);
-		tmp = rz_bv_mod(x, neg_y);
-		ret = rz_bv_neg(tmp);
+		ret = rz_bv_mod(x, neg_y);
 
-		rz_bv_free(tmp);
 		rz_bv_free(neg_y);
 		return ret;
 	}

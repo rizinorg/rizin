@@ -785,7 +785,7 @@ static RZ_OWN RZ_NULLABLE RzILOpEffect *x86_il_div_helper(RZ_NONNULL RZ_BORROW c
 	RzILOpEffect *src = SETL("_src", is_signed ? SIGNED(wide, divisor) : UNSIGNED(wide, divisor));
 	RzILOpEffect *dividend = SETL("_dividend", size == 8 ? x86_il_get_reg(X86_REG_AX) : APPEND(x86_il_get_reg(high), x86_il_get_reg(low)));
 	RzILOpEffect *quotient = SETL("_quotient", is_signed ? SDIV(VARL("_dividend"), VARL("_src")) : DIV(VARL("_dividend"), VARL("_src")));
-	/* The remainder has the sign of the dividend, while the one of SMOD depends also on the sign of the divisor */
+	/* The remainder has the sign of the dividend */
 	RzILOpPure *remainder = is_signed ? SUB(VARL("_dividend"), MUL(VARL("_quotient"), VARL("_src"))) : MOD(VARL("_dividend"), VARL("_src"));
 
 	RzILOpPure *truncated = UNSIGNED(size, VARL("_quotient"));
