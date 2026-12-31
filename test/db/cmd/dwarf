@@ -9786,8 +9786,8 @@ arg const unsigned char *a @ r0
 arg const unsigned char *b @ r1
 arg size_t n @ r2
 arg int k @ r3
-var parse_buffer pb @ stack - 0x24
-var struct cSTRUCT s @ stack - 0x18
+var parse_buffer pb @ stack - 0x26
+var struct cSTRUCT s @ stack - 0x1a
 arg int x @ LOCLIST
 ---
 var const unsigned char *p origin=DWARF @ loclist: [(0x5f4, 26): r4,	(0x60e, 8): r4-1,	(0x616, 38): r4]
