@@ -36,6 +36,8 @@ sdb_types_files = [
   'types-golang-pre124-64',
   'types-golang-124-32',
   'types-golang-124-64',
+  'types-golang-127-32',
+  'types-golang-127-64',
   'types-libc',
   'types-linux',
   'types-macos',

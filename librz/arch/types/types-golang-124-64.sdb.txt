@@ -39,3 +39,47 @@ struct.runtime.itab._type=void*,8,0
 struct.runtime.itab.hash=uint32_t,16,0
 struct.runtime.itab._pad=uint32_t,20,0
 struct.runtime.itab.fun=uintptr_t,24,0
+
+maps_groupsReference=struct
+struct.maps_groupsReference=data,lengthMask
+struct.maps_groupsReference.data=void*,0,0
+struct.maps_groupsReference.lengthMask=uint64_t,8,0
+
+internal.runtime.maps.groupsReference=struct
+struct.internal.runtime.maps.groupsReference=data,lengthMask
+struct.internal.runtime.maps.groupsReference.data=void*,0,0
+struct.internal.runtime.maps.groupsReference.lengthMask=uint64_t,8,0
+
+internal.runtime.maps.table=struct
+struct.internal.runtime.maps.table=used,capacity,growthLeft,localDepth,_pad,index,groups
+struct.internal.runtime.maps.table.used=uint16_t,0,0
+struct.internal.runtime.maps.table.capacity=uint16_t,2,0
+struct.internal.runtime.maps.table.growthLeft=uint16_t,4,0
+struct.internal.runtime.maps.table.localDepth=uint8_t,6,0
+struct.internal.runtime.maps.table._pad=uint8_t,7,0
+struct.internal.runtime.maps.table.index=int64_t,8,0
+struct.internal.runtime.maps.table.groups=struct maps_groupsReference,16,0
+
+abi.SwissMapType=struct
+struct.abi.SwissMapType=Type,Key,Elem,Group,Hasher,GroupSize,SlotSize,ElemOff,Flags
+struct.abi.SwissMapType.Type=struct abi_Type,0,0
+struct.abi.SwissMapType.Key=void*,48,0
+struct.abi.SwissMapType.Elem=void*,56,0
+struct.abi.SwissMapType.Group=void*,64,0
+struct.abi.SwissMapType.Hasher=void*,72,0
+struct.abi.SwissMapType.GroupSize=uintptr_t,80,0
+struct.abi.SwissMapType.SlotSize=uintptr_t,88,0
+struct.abi.SwissMapType.ElemOff=uintptr_t,96,0
+struct.abi.SwissMapType.Flags=uint32_t,104,0
+
+abi.MapType=struct
+struct.abi.MapType=Type,Key,Elem,Group,Hasher,GroupSize,SlotSize,ElemOff,Flags
+struct.abi.MapType.Type=struct abi_Type,0,0
+struct.abi.MapType.Key=void*,48,0
+struct.abi.MapType.Elem=void*,56,0
+struct.abi.MapType.Group=void*,64,0
+struct.abi.MapType.Hasher=void*,72,0
+struct.abi.MapType.GroupSize=uintptr_t,80,0
+struct.abi.MapType.SlotSize=uintptr_t,88,0
+struct.abi.MapType.ElemOff=uintptr_t,96,0
+struct.abi.MapType.Flags=uint32_t,104,0

@@ -781,11 +781,13 @@ static void analyse_golang_symbols(RzCore *core) {
 }
 
 #define GO_TYPES_SWISSTABLE_MINOR 24
+#define GO_TYPES_MAPSPLIT_MINOR   27
 
 typedef enum {
 	GO_TYPE_OVERLAY_NONE = 0,
 	GO_TYPE_OVERLAY_PRE124,
 	GO_TYPE_OVERLAY_124,
+	GO_TYPE_OVERLAY_127,
 } GoTypeOverlay;
 
 static bool golang_parse_compiler_minor(const RzBinObject *o, ut32 *minor_out) {
@@ -812,6 +814,9 @@ static bool golang_parse_compiler_minor(const RzBinObject *o, ut32 *minor_out) {
 static GoTypeOverlay golang_detect_type_overlay(RzBinObject *o) {
 	ut32 minor = 0;
 	if (golang_parse_compiler_minor(o, &minor)) {
+		if (minor >= GO_TYPES_MAPSPLIT_MINOR) {
+			return GO_TYPE_OVERLAY_127;
+		}
 		return minor >= GO_TYPES_SWISSTABLE_MINOR ? GO_TYPE_OVERLAY_124 : GO_TYPE_OVERLAY_PRE124;
 	}
 	const RzPVector /*<RzBinSymbol *>*/ *syms = o ? rz_bin_object_get_symbols(o) : NULL;
@@ -868,6 +873,9 @@ static void rz_golang_load_types(RzCore *core, ut32 ptrsize) {
 	RzBinObject *o = rz_bin_cur_object(core->bin);
 	const char *overlay_name = NULL;
 	switch (golang_detect_type_overlay(o)) {
+	case GO_TYPE_OVERLAY_127:
+		overlay_name = rz_strf(tmp, "types-golang-127-%d.sdb", bits);
+		break;
 	case GO_TYPE_OVERLAY_124:
 		overlay_name = rz_strf(tmp, "types-golang-124-%d.sdb", bits);
 		break;

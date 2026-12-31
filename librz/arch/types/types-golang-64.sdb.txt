@@ -78,3 +78,98 @@ struct.runtime._type.equal=void*,24,0
 struct.runtime._type.gcdata=void*,32,0
 struct.runtime._type.str=int32_t,40,0
 struct.runtime._type.ptrToThis=int32_t,44,0
+
+abi_Type=struct
+struct.abi_Type=Size_,PtrBytes,Hash,TFlag,Align_,FieldAlign_,Kind_,Equal,GCData,Str,PtrToThis
+struct.abi_Type.Size_=uintptr_t,0,0
+struct.abi_Type.PtrBytes=uintptr_t,8,0
+struct.abi_Type.Hash=uint32_t,16,0
+struct.abi_Type.TFlag=uint8_t,20,0
+struct.abi_Type.Align_=uint8_t,21,0
+struct.abi_Type.FieldAlign_=uint8_t,22,0
+struct.abi_Type.Kind_=uint8_t,23,0
+struct.abi_Type.Equal=void*,24,0
+struct.abi_Type.GCData=void*,32,0
+struct.abi_Type.Str=int32_t,40,0
+struct.abi_Type.PtrToThis=int32_t,44,0
+
+abi.EmptyInterface=struct
+struct.abi.EmptyInterface=Type,Data
+struct.abi.EmptyInterface.Type=void*,0,0
+struct.abi.EmptyInterface.Data=void*,8,0
+
+abi.NonEmptyInterface=struct
+struct.abi.NonEmptyInterface=ITab,Data
+struct.abi.NonEmptyInterface.ITab=void*,0,0
+struct.abi.NonEmptyInterface.Data=void*,8,0
+
+abi.Name=struct
+struct.abi.Name=Bytes
+struct.abi.Name.Bytes=uint8_t*,0,0
+
+abi.Method=struct
+struct.abi.Method=Name,Mtyp,Ifn,Tfn
+struct.abi.Method.Name=int32_t,0,0
+struct.abi.Method.Mtyp=int32_t,4,0
+struct.abi.Method.Ifn=int32_t,8,0
+struct.abi.Method.Tfn=int32_t,12,0
+
+abi.UncommonType=struct
+struct.abi.UncommonType=PkgPath,Mcount,Xcount,Moff,_pad
+struct.abi.UncommonType.PkgPath=int32_t,0,0
+struct.abi.UncommonType.Mcount=uint16_t,4,0
+struct.abi.UncommonType.Xcount=uint16_t,6,0
+struct.abi.UncommonType.Moff=uint32_t,8,0
+struct.abi.UncommonType._pad=uint32_t,12,0
+
+abi.Imethod=struct
+struct.abi.Imethod=Name,Typ
+struct.abi.Imethod.Name=int32_t,0,0
+struct.abi.Imethod.Typ=int32_t,4,0
+
+abi.PtrType=struct
+struct.abi.PtrType=Type,Elem
+struct.abi.PtrType.Type=struct abi_Type,0,0
+struct.abi.PtrType.Elem=void*,48,0
+
+abi.SliceType=struct
+struct.abi.SliceType=Type,Elem
+struct.abi.SliceType.Type=struct abi_Type,0,0
+struct.abi.SliceType.Elem=void*,48,0
+
+abi.ArrayType=struct
+struct.abi.ArrayType=Type,Elem,Slice,Len
+struct.abi.ArrayType.Type=struct abi_Type,0,0
+struct.abi.ArrayType.Elem=void*,48,0
+struct.abi.ArrayType.Slice=void*,56,0
+struct.abi.ArrayType.Len=uintptr_t,64,0
+
+abi.ChanType=struct
+struct.abi.ChanType=Type,Elem,Dir
+struct.abi.ChanType.Type=struct abi_Type,0,0
+struct.abi.ChanType.Elem=void*,48,0
+struct.abi.ChanType.Dir=uintptr_t,56,0
+
+abi.FuncType=struct
+struct.abi.FuncType=Type,InCount,OutCount
+struct.abi.FuncType.Type=struct abi_Type,0,0
+struct.abi.FuncType.InCount=uint16_t,48,0
+struct.abi.FuncType.OutCount=uint16_t,50,0
+
+abi.StructField=struct
+struct.abi.StructField=Name,Typ,Offset
+struct.abi.StructField.Name=void*,0,0
+struct.abi.StructField.Typ=void*,8,0
+struct.abi.StructField.Offset=uintptr_t,16,0
+
+abi.StructType=struct
+struct.abi.StructType=Type,PkgPath,Fields
+struct.abi.StructType.Type=struct abi_Type,0,0
+struct.abi.StructType.PkgPath=void*,48,0
+struct.abi.StructType.Fields=struct slice,56,0
+
+abi.InterfaceType=struct
+struct.abi.InterfaceType=Type,PkgPath,Methods
+struct.abi.InterfaceType.Type=struct abi_Type,0,0
+struct.abi.InterfaceType.PkgPath=void*,48,0
+struct.abi.InterfaceType.Methods=struct slice,56,0
