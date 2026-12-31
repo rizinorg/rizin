@@ -384,3 +384,14 @@ ret
 \           0x100003db0      br    x16
 EOF
 RUN
+
+NAME=objc_stubs missing section does not emit error
+FILE=bins/mach0/calculate-macos-arm64
+CMDS=<<EOF
+aalos
+aaa
+fl@F:objc-stubs
+EOF
+EXPECT=
+EXPECT_ERR=
+RUN
