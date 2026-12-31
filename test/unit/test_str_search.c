@@ -31,6 +31,44 @@ bool test_rz_scan_strings_detect_ascii(void) {
 	mu_end;
 }
 
+/** \brief NUL padding can end inside a vector or just before a wide string. */
+bool test_rz_scan_strings_after_padding(void) {
+	enum { max_padding = 128 };
+	static const struct {
+		RzStrEnc encoding;
+		ut8 bytes[24];
+		const char *expected;
+	} cases[] = {
+		{ RZ_STRING_ENC_8BIT, "Hello", "Hello" },
+		{ RZ_STRING_ENC_UTF16BE, "\0H\0e\0l\0l\0o", "Hello" },
+		{ RZ_STRING_ENC_UTF32BE, "\0\0\0H\0\0\0e\0\0\0l\0\0\0l\0\0\0o", "Hello" },
+		{ RZ_STRING_ENC_IBM037,
+			"\xc9\x40\x81\x94\x40\x81\x95\x40\xc9\xc2\xd4"
+			"\xf0\xf3\xf7\x40\xa2\xa3\x99\x89\x95\x87",
+			"I am an IBM037 string" },
+	};
+	const ut64 from = 0x1234;
+	RzUtilStrScanOptions opt = g_opt;
+	opt.prefer_big_endian = true;
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		ut8 buf[max_padding + sizeof(cases[i].bytes)] = { 0 };
+		memcpy(buf + max_padding, cases[i].bytes, sizeof(cases[i].bytes));
+		for (size_t off = 0; off < max_padding; off++) {
+			size_t size = sizeof(buf) - off;
+			int n = rz_scan_strings_raw(buf + off, list, &opt, from, from + size, RZ_STRING_ENC_GUESS);
+			mu_assert_eq(n, 1, "exactly one string after padding");
+			RzDetectedString *s = rz_list_first_val(list);
+			mu_assert_streq(s->string, cases[i].expected, "text after padding");
+			mu_assert_eq(s->addr, from + max_padding - off, "offset after padding");
+			mu_assert_eq(s->encoding, cases[i].encoding, "encoding after padding");
+			rz_list_purge(list);
+		}
+	}
+	rz_list_free(list);
+	mu_end;
+}
+
 bool test_rz_scan_strings_detect_ibm290(void) {
 	static const unsigned char expected[] = "\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x58\x5a\x5b\x5c\x5d\x5e\x5f\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9d\x9e\x9f\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xac\xad\xae\xaf\xba\xbb\xbc\xbd\xbe\xbf\xbf\x00";
 	RzBuffer *buf = rz_buf_new_with_bytes(expected, sizeof(expected));
@@ -726,6 +764,7 @@ bool test_rz_scan_strings_single_same_as_full_scan(void) {
 
 bool all_tests() {
 	mu_run_test(test_rz_scan_strings_detect_ascii);
+	mu_run_test(test_rz_scan_strings_after_padding);
 	mu_run_test(test_rz_scan_strings_detect_ibm037);
 	mu_run_test(test_rz_scan_strings_detect_ibm290);
 	mu_run_test(test_rz_scan_strings_detect_utf8);

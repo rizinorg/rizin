@@ -82,6 +82,39 @@ static void bench_rz_hex_str2bin_msb(RzTable *t_out) {
 	free(out);
 }
 
+/** \brief Scan the same section names packed together or separated by NUL padding. */
+static bool bench_rz_scan_strings_raw(RZ_NONNULL RzTable *t_out, bool padded) {
+	static const ut8 names[] = ".text\0.data\0.rodata\0.debug_info";
+	const size_t group_size = padded ? 128 : sizeof(names);
+	const size_t size = 64 * 1024;
+	const RzUtilStrScanOptions opt = {
+		.max_str_length = 256,
+		.min_str_length = 4,
+		.check_ascii_freq = true,
+	};
+	ut8 *buf = calloc(size, 1);
+	RzList /*<RzDetectedString *>*/ *found = rz_list_newf((RzListFree)rz_detected_string_free);
+	if (!buf || !found) {
+		free(buf);
+		rz_list_free(found);
+		return false;
+	}
+	size_t groups = size / group_size;
+	for (size_t i = 0; i < groups; i++) {
+		memcpy(buf + i * group_size, names, sizeof(names));
+	}
+	const char *label = padded ? "rz_scan_strings_raw 64 KiB padded" : "rz_scan_strings_raw 64 KiB dense";
+	const int expected = 4 * groups;
+	bool ok = true;
+	RZ_BENCH_RUN(label, t_out, 20, {
+		ok &= rz_scan_strings_raw(buf, found, &opt, 0, size, RZ_STRING_ENC_GUESS) == expected;
+		rz_list_purge(found);
+	});
+	rz_list_free(found);
+	free(buf);
+	return ok;
+}
+
 int main() {
 	RzTable *t = rz_table_new();
 	RZ_BENCH_TABLE_INIT(t);
@@ -93,6 +126,11 @@ int main() {
 	bench_rz_hex_bin2strdup(t);
 	bench_rz_hex_str2bin(t);
 	bench_rz_hex_str2bin_msb(t);
+	if (!bench_rz_scan_strings_raw(t, true) || !bench_rz_scan_strings_raw(t, false)) {
+		eprintf("String scan benchmark setup or result validation failed.\n");
+		rz_table_free(t);
+		return 1;
+	}
 
 	// Print results
 	RZ_BENCH_TABLE_PRINT_AND_FREE(t);
