@@ -1184,12 +1184,14 @@ static int bbcmp(RzAnalysisBlock *a, RzAnalysisBlock *b, void *user) {
 }
 
 /* TODO: integrate this into rz_analysis */
-static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *buf, int len, int step, RzOutputMode mode) {
+static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *buf, int len, int step, RzCmdStateOutput *state) {
 	if (step < 1) {
 		step = 4;
 	}
+	rz_cmd_state_output_array_start(state);
 	if (!rz_io_is_valid_offset(core->io, origin, 0) ||
 		!rz_io_is_valid_offset(core->io, offset, 0)) {
+		rz_cmd_state_output_array_end(state);
 		return;
 	}
 	for (size_t i = 0; (i + sizeof(st32)) <= len; i += step) {
@@ -1203,8 +1205,16 @@ static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *bu
 			}
 			addr = delta;
 		}
-		rz_cons_printf(core->cons, "0x%08" PFMT64x " -> 0x%08" PFMT64x "\n", offset + i, addr);
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_o(state->d.pj);
+			pj_kn(state->d.pj, "addr", offset + i);
+			pj_kn(state->d.pj, "target", addr);
+			pj_end(state->d.pj);
+		} else {
+			rz_cons_printf(core->cons, "0x%08" PFMT64x " -> 0x%08" PFMT64x "\n", offset + i, addr);
+		}
 	}
+	rz_cmd_state_output_array_end(state);
 }
 
 /**
@@ -2474,7 +2484,7 @@ RZ_IPI RzCmdStatus rz_print_delta_pointer_table_handler(RzCore *core, int argc, 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	memcpy(block, core->block, len);
-	_pointer_table(core, origin, core->offset, block, len, 4, state->mode);
+	_pointer_table(core, origin, core->offset, block, len, 4, state);
 	free(block);
 	return RZ_CMD_STATUS_OK;
 }

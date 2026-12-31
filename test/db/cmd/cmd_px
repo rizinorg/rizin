@@ -508,3 +508,20 @@ EXPECT=<<EOF
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=pxt and pxtj
+FILE=malloc://64
+CMDS=<<EOF
+wx 100000001400000000100000
+b 12
+pxt
+pxtj
+pxtj @ 0x1000
+EOF
+EXPECT=<<EOF
+0x00000000 -> 0x00000010
+0x00000004 -> 0x00000014
+[{"addr":0,"target":16},{"addr":4,"target":20}]
+[]
+EOF
+RUN
