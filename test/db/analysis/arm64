@@ -294,10 +294,12 @@ pd 4
 EOF
 EXPECT=<<EOF
 / fcn.00000000();
+|           ; var int64_t var_50h @ stack - 0x50
+|           ; var int64_t var_40h @ stack - 0x40
 |           0x00000000      pacibsp
 |           0x00000004      stp   x28, x27, [sp, -0x60]!
-|           0x00000008      stp   x26, x25, [sp, 0x10]
-|           0x0000000c      stp   x24, x23, [sp, 0x20]
+|           0x00000008      stp   x26, x25, [var_50h]
+|           0x0000000c      stp   x24, x23, [var_40h]
 EOF
 RUN
 
@@ -312,10 +314,12 @@ pd 5
 EOF
 EXPECT=<<EOF
 / fcn.00000000();
+|           ; var int64_t var_50h @ stack - 0x50
+|           ; var int64_t var_40h @ stack - 0x40
 |           0x00000000      pacibsp
 |           0x00000004      stp   x28, x27, [sp, -0x60]!
-|           0x00000008      stp   x26, x25, [sp, 0x10]
-|           0x0000000c      stp   x24, x23, [sp, 0x20]
+|           0x00000008      stp   x26, x25, [var_50h]
+|           0x0000000c      stp   x24, x23, [var_40h]
 \           0x00000010      retab
 EOF
 RUN

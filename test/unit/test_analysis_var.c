@@ -467,11 +467,6 @@ bool test_stack_access_width_and_sp() {
 		mu_assert_notnull(mem, "memory operand");
 		mu_assert_eq(mem->type, RZ_ANALYSIS_VAL_MEM, "memory operand type");
 		mu_assert_eq(mem->memref, cases[i].width, "memory element width");
-		if (cases[i].store) {
-			rz_analysis_op_fini(&op);
-			rz_analysis_function_delete(fcn);
-			continue;
-		}
 		rz_analysis_extract_vars(analysis, fcn, &op, -0x30);
 		mu_assert_eq(rz_pvector_len(&fcn->vars), 1, "one recovered stack slot");
 		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, -0x20);
@@ -486,6 +481,226 @@ bool test_stack_access_width_and_sp() {
 		rz_analysis_function_delete(fcn);
 	}
 	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_arm64_stack_store_vars(void) {
+	// 1. Full function: sub sp, sp, 0x20; str x0, [sp, 0x10]; stp x1, x2, [sp, 0x10];
+	//    str x3, [sp, 0x28]; ldr x0, [sp, 0x10]; add sp, sp, 0x20; ret
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "arm");
+		rz_config_set_i(core->config, "asm.bits", 64);
+		rz_config_set_b(core->config, "cfg.bigendian", false);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://64", 0, RZ_PERM_RWX, true), "file");
+		const ut8 code[] = {
+			0xff,
+			0x83,
+			0x00,
+			0xd1, // sub sp, sp, 0x20
+			0xe0,
+			0x0b,
+			0x00,
+			0xf9, // str x0, [sp, 0x10]
+			0xe1,
+			0x0b,
+			0x01,
+			0xa9, // stp x1, x2, [sp, 0x10]
+			0xe3,
+			0x17,
+			0x00,
+			0xf9, // str x3, [sp, 0x28]
+			0xe0,
+			0x0b,
+			0x40,
+			0xf9, // ldr x0, [sp, 0x10]
+			0xff,
+			0x83,
+			0x00,
+			0x91, // add sp, sp, 0x20
+			0xc0,
+			0x03,
+			0x5f,
+			0xd6, // ret
+		};
+		mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write arm64 function");
+		mu_assert_true(rz_core_analysis_function_add(core, NULL, 0, false), "analyze arm64 function");
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(fcn, "analyzed arm64 function");
+		for (int pass = 0; pass < 2; pass++) {
+			RzAnalysisVar *local = rz_analysis_function_get_stack_var_at(fcn, -0x10);
+			mu_assert_notnull(local, "local stack var at stack - 0x10");
+			mu_assert_false(rz_analysis_var_is_arg(local), "stack - 0x10 is local");
+			RzAnalysisVarAccess *acc_str = rz_analysis_var_get_access_at(local, 0x4);
+			mu_assert_notnull(acc_str, "str x0, [sp, 0x10] access recorded");
+			mu_assert_eq(acc_str->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "str access is write");
+			RzAnalysisVarAccess *acc_stp = rz_analysis_var_get_access_at(local, 0x8);
+			mu_assert_notnull(acc_stp, "stp x1, x2, [sp, 0x10] access recorded");
+			mu_assert_eq(acc_stp->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "stp access is write");
+			RzAnalysisVarAccess *acc_ldr = rz_analysis_var_get_access_at(local, 0x10);
+			mu_assert_notnull(acc_ldr, "ldr x0, [sp, 0x10] access recorded");
+			mu_assert_eq(acc_ldr->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, "ldr access is read");
+
+			RzAnalysisVar *arg = rz_analysis_function_get_stack_var_at(fcn, 0x8);
+			mu_assert_notnull(arg, "stack arg from str x3, [sp, 0x28]");
+			mu_assert_true(rz_analysis_var_is_arg(arg), "stack + 0x8 is arg");
+			RzAnalysisVarAccess *acc_arg = rz_analysis_var_get_access_at(arg, 0xc);
+			mu_assert_notnull(acc_arg, "str x3, [sp, 0x28] access recorded");
+			mu_assert_eq(acc_arg->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "arg str access is write");
+
+			assert_sane(core->analysis);
+			if (!pass) {
+				rz_core_recover_vars(core, fcn, false);
+			}
+		}
+		rz_core_free(core);
+	}
+
+	// 2. Direct ARM64 extract_vars: stnp, stur/sturb/sturh, ldur/ldp, zero-disp,
+	//    negative-disp stp ESIL order, and negative tests (indexed, pre/post-index, sp=0).
+	{
+		RzAnalysis *analysis = rz_analysis_new(NULL);
+		mu_assert_notnull(analysis, "analysis");
+		rz_analysis_use(analysis, "arm");
+		rz_analysis_set_bits(analysis, 64);
+		rz_analysis_set_big_endian(analysis, false);
+		rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, NULL, 64, NULL);
+
+		const struct {
+			ut8 bytes[4];
+			st64 expected_off;
+			int width;
+			bool store;
+			const char *desc;
+		} valid_cases[] = {
+			{ { 0xe1, 0x0b, 0x01, 0xa8 }, -0x10, 8, true, "stnp x1, x2, [sp, 0x10]" },
+			{ { 0xe0, 0x03, 0x01, 0xf8 }, -0x10, 8, true, "stur x0, [sp, 0x10]" },
+			{ { 0xe0, 0x13, 0x01, 0x38 }, -0x0f, 1, true, "sturb w0, [sp, 0x11]" },
+			{ { 0xe0, 0x23, 0x01, 0x78 }, -0x0e, 2, true, "sturh w0, [sp, 0x12]" },
+			{ { 0xe0, 0x03, 0x41, 0xf8 }, -0x10, 8, false, "ldur x0, [sp, 0x10]" },
+			{ { 0xe1, 0x0b, 0x41, 0xa9 }, -0x10, 8, false, "ldp x1, x2, [sp, 0x10]" },
+			{ { 0xe0, 0x03, 0x00, 0xf9 }, -0x20, 8, true, "str x0, [sp] with sp=-0x20" },
+		};
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(valid_cases); i++) {
+			RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+			mu_assert_notnull(fcn, "create function");
+			RzAnalysisOp op;
+			rz_analysis_op_init(&op);
+			mu_assert_eq(rz_analysis_op(analysis, &op, 0x100, valid_cases[i].bytes, 4,
+					     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+				4, valid_cases[i].desc);
+			rz_analysis_extract_vars(analysis, fcn, &op, -0x20);
+			mu_assert_eq(rz_pvector_len(&fcn->vars), 1, valid_cases[i].desc);
+			RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, valid_cases[i].expected_off);
+			mu_assert_notnull(var, valid_cases[i].desc);
+			mu_assert_eq(rz_analysis_var_size(analysis, var), valid_cases[i].width * 8, valid_cases[i].desc);
+			RzAnalysisVarAccess *acc = rz_analysis_var_get_access_at(var, 0x100);
+			mu_assert_notnull(acc, valid_cases[i].desc);
+			mu_assert_eq(acc->type, valid_cases[i].store ? RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE : RZ_ANALYSIS_VAR_ACCESS_TYPE_READ,
+				valid_cases[i].desc);
+			rz_analysis_op_fini(&op);
+			rz_analysis_function_delete(fcn);
+		}
+
+		// Negative-displacement stp must emit imm,base,- (not base,imm,- which inverts subtraction).
+		{
+			const ut8 stp_neg[] = { 0xa1, 0x0b, 0x3f, 0xa9 }; // stp x1, x2, [fp, -0x10]
+			RzAnalysisOp op;
+			rz_analysis_op_init(&op);
+			mu_assert_eq(rz_analysis_op(analysis, &op, 0x100, stp_neg, 4,
+					     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+				4, "decode stp neg");
+			const char *esil = rz_strbuf_get(&op.esil);
+			mu_assert_notnull(esil, "stp neg esil");
+			mu_assert_true(strstr(esil, "x1,16,") != NULL && strstr(esil, ",-,=[8],x2,8,16,") != NULL,
+				"stp negative displacement ESIL uses imm,base,- order");
+			rz_analysis_op_fini(&op);
+		}
+
+		// Negative tests: none of these should create stack variables.
+		const struct {
+			ut8 bytes[4];
+			RzStackAddr sp;
+			const char *desc;
+		} negative_cases[] = {
+			{ { 0xe0, 0x6b, 0x21, 0xf8 }, -0x20, "indexed str x0, [sp, x1]" },
+			{ { 0xe0, 0x03, 0x00, 0xf9 }, 0, "zero-disp str x0, [sp] at sp=0" },
+			{ { 0xfd, 0x7b, 0xbe, 0xa9 }, 0, "pre-index stp fp, lr, [sp, -0x20]!" },
+			{ { 0xf3, 0x0f, 0x1f, 0xf8 }, -0x20, "pre-index str x19, [sp, -0x10]!" },
+			{ { 0xe0, 0x07, 0x01, 0xf8 }, -0x20, "post-index str x0, [sp], 0x10" },
+			{ { 0xe0, 0x07, 0x82, 0xa8 }, -0x20, "post-index stp x0, x1, [sp], 0x20" },
+			{ { 0xff, 0x83, 0x00, 0xd1 }, 0, "sp update sub sp, sp, 0x20" },
+			{ { 0xff, 0x83, 0x00, 0x91 }, -0x20, "sp update add sp, sp, 0x20" },
+		};
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(negative_cases); i++) {
+			RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+			mu_assert_notnull(fcn, "create function");
+			RzAnalysisOp op;
+			rz_analysis_op_init(&op);
+			mu_assert_eq(rz_analysis_op(analysis, &op, 0x100, negative_cases[i].bytes, 4,
+					     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+				4, negative_cases[i].desc);
+			rz_analysis_extract_vars(analysis, fcn, &op, negative_cases[i].sp);
+			mu_assert_eq(rz_pvector_len(&fcn->vars), 0, negative_cases[i].desc);
+			rz_analysis_op_fini(&op);
+			rz_analysis_function_delete(fcn);
+		}
+		rz_analysis_free(analysis);
+	}
+
+	// 3. x86-64 non-regression for stack stores through rsp and rbp.
+	{
+		RzAnalysis *analysis = rz_analysis_new(NULL);
+		mu_assert_notnull(analysis, "analysis");
+		rz_analysis_use(analysis, "x86");
+		rz_analysis_set_bits(analysis, 64);
+		rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, NULL, 64, NULL);
+
+		RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "x64_stores", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+		mu_assert_notnull(fcn, "x64 function");
+		fcn->bp_frame = true;
+		fcn->bp_off = 0x8;
+
+		RzAnalysisOp op;
+		const ut8 mov_rsp_disp[] = { 0x48, 0x89, 0x44, 0x24, 0x10 }; // mov [rsp + 0x10], rax
+		rz_analysis_op_init(&op);
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0x100, mov_rsp_disp, sizeof(mov_rsp_disp),
+				     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+			sizeof(mov_rsp_disp), "decode mov [rsp + 0x10], rax");
+		rz_analysis_extract_vars(analysis, fcn, &op, -0x20);
+		RzAnalysisVar *v_sp = rz_analysis_function_get_stack_var_at(fcn, -0x10);
+		mu_assert_notnull(v_sp, "x64 rsp store var");
+		mu_assert_eq(rz_analysis_var_size(analysis, v_sp), 64, "x64 rsp store width");
+		RzAnalysisVarAccess *a_sp = rz_analysis_var_get_access_at(v_sp, 0x100);
+		mu_assert_notnull(a_sp, "x64 rsp store access");
+		mu_assert_eq(a_sp->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "x64 rsp store write");
+		rz_analysis_op_fini(&op);
+
+		const ut8 mov_rbp_neg[] = { 0x89, 0x45, 0xf8 }; // mov [rbp - 8], eax
+		rz_analysis_op_init(&op);
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0x105, mov_rbp_neg, sizeof(mov_rbp_neg),
+				     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+			sizeof(mov_rbp_neg), "decode mov [rbp - 8], eax");
+		rz_analysis_extract_vars(analysis, fcn, &op, -0x20);
+		RzAnalysisVar *v_bp = rz_analysis_function_get_stack_var_at(fcn, -0x10);
+		mu_assert_notnull(v_bp, "x64 rbp store var");
+		RzAnalysisVarAccess *a_bp = rz_analysis_var_get_access_at(v_bp, 0x105);
+		mu_assert_notnull(a_bp, "x64 rbp store access");
+		mu_assert_eq(a_bp->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "x64 rbp store write");
+		rz_analysis_op_fini(&op);
+
+		const ut8 mov_rsp_zero[] = { 0x89, 0x04, 0x24 }; // mov [rsp], eax
+		rz_analysis_op_init(&op);
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0x108, mov_rsp_zero, sizeof(mov_rsp_zero),
+				     RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_ESIL),
+			sizeof(mov_rsp_zero), "decode mov [rsp], eax");
+		rz_analysis_extract_vars(analysis, fcn, &op, 0);
+		mu_assert_eq(rz_pvector_len(&fcn->vars), 1, "x64 zero-disp store at sp=0 creates no var");
+		rz_analysis_op_fini(&op);
+
+		rz_analysis_free(analysis);
+	}
 	mu_end;
 }
 
@@ -980,6 +1195,7 @@ int all_tests() {
 	mu_run_test(test_rz_analysis_function_get_stack_var_in);
 	mu_run_test(test_rz_analysis_function_var_expr_for_reg_access_at);
 	mu_run_test(test_stack_access_width_and_sp);
+	mu_run_test(test_arm64_stack_store_vars);
 	mu_run_test(test_stack_access_unknown_or_indexed);
 	mu_run_test(test_rz_analysis_var_is_arg);
 	return tests_passed != tests_run;

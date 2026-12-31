@@ -1269,7 +1269,7 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 		}
 		if (strncmp(addr, "0x", 2)) {
 			// XXX: This is a workaround for inconsistent esil
-			if (!op->stackop && op->dst) {
+			if (!op->stackop && op->dst && op->dst->type != RZ_ANALYSIS_VAL_MEM) {
 				const char *sp = rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP);
 				const char *bp = rz_reg_get_name(analysis->reg, RZ_REG_NAME_BP);
 				const char *rn = op->dst->reg ? op->dst->reg->name : NULL;
