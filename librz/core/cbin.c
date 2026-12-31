@@ -1496,7 +1496,9 @@ RZ_API bool rz_core_bin_apply_imports(RzCore *core, RzBinFile *binfile, bool va)
 			continue;
 		}
 		RzBinSymbol *sym = rz_bin_object_get_symbol_of_import(o, import);
-		if (!sym) {
+		// Only mark pointer-sized IAT slots (size == 0 or pointer width) as data,
+		// not executable import thunks (e.g. VB6 DllFunctionCall stubs).
+		if (!sym || (sym->size && sym->size != (ut32)cdsz)) {
 			continue;
 		}
 		if (is_invalid_address_va(va, sym->vaddr, sym->paddr)) {

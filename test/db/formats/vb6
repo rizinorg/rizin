@@ -119,6 +119,8 @@ isq
 icj
 izq
 ao @ 0x40161d~opcode:,ptr:
+ao @ 0x401663~type:,jump:,fail:
+ao @ 0x40168e~type:,jump:,fail:
 ao @ 0x4016c5~type:,jump:,fail:
 ao @ 0x4016d1~type:,jump:,fail:
 EOF
@@ -126,6 +128,11 @@ EXPECT=<<EOF
 0x004015e8
 0x004015a4 20 Program.proc_3
 0x004015e8 344 Program.Main
+0x00401026 6 MSVBVM60.DLL imp.rtcFreeFile
+0x0040102c 6 MSVBVM60.DLL imp.rtcLeftCharBstr
+0x00401032 6 MSVBVM60.DLL imp.rtcMidCharBstr
+0x0040128c 25 kernel32 imp.GetTickCount
+0x004012d0 25 kernel32 imp.lstrlenA
 []
 0x4012fc 4 1 x
 0x401304 4 1 y
@@ -134,6 +141,12 @@ EXPECT=<<EOF
 opcode: LitStr pool[0x0]
 ptr: 0x004012fc
 refptr: 0
+type: call
+jump: 0x00401026
+fail: 0x00401668
+type: call
+jump: 0x0040128c
+fail: 0x00401693
 type: call
 jump: 0x004015a4
 fail: 0x004016ca
@@ -150,6 +163,8 @@ i~format
 e asm.arch
 ieq
 iH~ProjectName,Objects,Procedures
+iH~- Name:,Type:,Caption:,Text:
+izq~Body,Save
 isq~Ledger
 icq
 icmQ Ledger
@@ -162,6 +177,17 @@ vb6
   ProjectName: "DocsLib"
   Objects: 2
   Procedures: 9
+    - Name: "Page"
+      Type: "UserDocument"
+        - Name: "Body"
+          Type: "TextBox"
+            Text: "Body"
+        - Name: "Save"
+          Type: "CommandButton"
+            Caption: "Save"
+0x11001808 10 4 Body
+0x11001cf9 5 4 Body
+0x11001d13 5 4 Save
 0x11001e80 16 Ledger.Balance
 0x11001fc0 20 Ledger.Post
 0x11001660 [0x11001e80 - 0x11001fd4] Ledger
