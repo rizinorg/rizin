@@ -549,9 +549,30 @@ CMDS=<<EOF
 aeim
 aeip
 /as
+/asj
 EOF
 EXPECT=<<EOF
 0x08048070 exit
+[{"addr":134512752,"name":"exit"}]
+EOF
+RUN
+
+NAME=/at, /am and /af in JSON
+FILE=malloc://8
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 5589e5d9e8cd80c3
+/atj ret
+/amj push
+/afj fpu
+/atj cjmp
+EOF
+EXPECT=<<EOF
+[{"addr":7,"size":1,"opstr":"ret"}]
+[{"addr":0,"size":1,"opstr":"push ebp"}]
+[{"addr":3,"size":2,"opstr":"fld1"}]
+[]
 EOF
 RUN
 

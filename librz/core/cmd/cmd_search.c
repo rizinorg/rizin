@@ -680,7 +680,12 @@ static void do_syscall_search(RzCore *core, struct search_parameters *param) {
 				scNumber = syscallNumber;
 				scVector = (aop.val > 0) ? aop.val : -1; // int 0x80 (aop.val = 0x80)
 				RzSyscallItem *item = rz_syscall_get(sysc, scNumber, scVector);
-				if (item) {
+				if (item && param->outmode == RZ_OUTPUT_MODE_JSON) {
+					pj_o(param->pj);
+					pj_kn(param->pj, "addr", at);
+					pj_ks(param->pj, "name", item->name);
+					pj_end(param->pj);
+				} else if (item) {
 					rz_cons_printf(core->cons, "0x%08" PFMT64x " %s\n", at, item->name);
 				}
 				memset(previnstr, 0, (MAXINSTR + 1) * sizeof(*previnstr)); // clearing the buffer
@@ -860,6 +865,8 @@ static bool do_analysis_search(RzCore *core, struct search_parameters *param, co
 		return true;
 	}
 	if (mode == 'j') {
+		// the 'j' follows the type, so the caller did not see it
+		param->outmode = RZ_OUTPUT_MODE_JSON;
 		pj_a(param->pj);
 	}
 	input = rz_str_trim_head_ro(input);
@@ -1488,7 +1495,14 @@ reread:
 			if (input[2] == 'l') { // "asl"
 				rz_core_cmd0(core, "asl");
 			} else { // "as"
+				if (input[2] == 'j') {
+					param.outmode = RZ_OUTPUT_MODE_JSON;
+					pj_a(param.pj);
+				}
 				do_syscall_search(core, &param);
+				if (param.outmode == RZ_OUTPUT_MODE_JSON) {
+					pj_end(param.pj);
+				}
 			}
 			dosearch = false;
 		} else {
