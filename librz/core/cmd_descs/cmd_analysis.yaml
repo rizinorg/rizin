@@ -804,9 +804,26 @@ commands:
               - RZ_OUTPUT_MODE_JSON
             args: []
       - name: aft
-        summary: Type matching analysis for the function in current seek
-        cname: analysis_function_type_matching
-        args: []
+        summary: Type matching and struct inference for the function in current seek
+        subcommands:
+          - name: aft
+            summary: Type matching analysis for the function in current seek
+            cname: analysis_function_type_matching
+            args: []
+          - name: afts
+            summary: Synthesize struct from [reg+off] accesses and propagate pointer type
+            cname: analysis_function_struct_infer
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_TABLE
+              - RZ_OUTPUT_MODE_JSON
+            args:
+              - name: reg
+                type: RZ_CMD_ARG_TYPE_STRING
+              - name: struct_name
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
       - name: afM
         summary: Print functions map
         cname: analysis_functions_map

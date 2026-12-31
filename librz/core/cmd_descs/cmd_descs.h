@@ -540,6 +540,8 @@ RZ_IPI RzCmdStatus rz_analysis_function_autoname_handler(RzCore *core, int argc,
 RZ_IPI RzCmdStatus rz_analysis_function_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "aft"
 RZ_IPI RzCmdStatus rz_analysis_function_type_matching_handler(RzCore *core, int argc, const char **argv);
+// "afts"
+RZ_IPI RzCmdStatus rz_analysis_function_struct_infer_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "afM"
 RZ_IPI RzCmdStatus rz_analysis_functions_map_handler(RzCore *core, int argc, const char **argv);
 // "afm"
