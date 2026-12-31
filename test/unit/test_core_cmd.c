@@ -915,6 +915,68 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+#define PDF_DISCONT_BASE 0x1000
+#define PDF_DISCONT_SIZE 0x4000
+
+bool test_pdfj_discontinuous_and_bb_middle_restore(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x4000", RZ_PERM_RWX, PDF_DISCONT_BASE);
+	mu_assert_notnull(cf, "open malloc://0x4000");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, PDF_DISCONT_BASE, PDF_DISCONT_SIZE);
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	rz_config_set_integer(core->config, "asm.bits", 64);
+	rz_config_set_bool(core->config, "asm.bb.middle", true);
+
+	ut8 img[PDF_DISCONT_SIZE];
+	memset(img, 0x90, sizeof(img));
+	// Hot block at 0x1000: jmp 0x3800 (gap = 0x27fb > 4096)
+	img[0x00] = 0xe9;
+	rz_write_at_le32(img, 0x27fb, 0x01);
+	// Cold block 1 at 0x3800: test eax, eax; je 0x3805; nop
+	img[0x2800] = 0x85;
+	img[0x2801] = 0xc0;
+	img[0x2802] = 0x74;
+	img[0x2803] = 0x01;
+	img[0x2804] = 0x90;
+	// Cold block 2 at 0x3805 (contiguous with 0x3800): xor eax, eax; ret
+	img[0x2805] = 0x31;
+	img[0x2806] = 0xc0;
+	img[0x2807] = 0xc3;
+	mu_assert_true(rz_io_write_at(core->io, PDF_DISCONT_BASE, img, sizeof(img)), "write split fcn");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "split_fcn", PDF_DISCONT_BASE, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn");
+	rz_analysis_fcn(core->analysis, fcn, fcn->addr, 0x10, RZ_ANALYSIS_XREF_TYPE_NULL);
+	// Add a zero-size block to exercise empty-BB skip guards in both pdf and pdfj
+	RzAnalysisBlock *empty_bb = rz_analysis_create_block(core->analysis, PDF_DISCONT_BASE + 0x2900, 0);
+	mu_assert_notnull(empty_bb, "empty_bb");
+	rz_analysis_function_add_block(fcn, empty_bb);
+	rz_analysis_block_unref(empty_bb);
+
+	rz_config_set_integer(core->config, "scr.color", 0);
+	char *pdf_out = rz_core_cmd_str(core, "pdf @ 0x1000");
+	mu_assert_notnull(pdf_out, "pdf succeeds on split fcn");
+	mu_assert_notnull(strstr(pdf_out, "discontinuous chunk 0x3800"), "pdf prints discontinuous chunk separator");
+	mu_assert_notnull(strstr(pdf_out, "ret"), "pdf prints coalesced cold chunk ret");
+	free(pdf_out);
+
+	PJ *pj = pj_new();
+	mu_assert_notnull(pj, "pj");
+	mu_assert_true(rz_core_print_function_disasm_json(core, fcn, pj), "pdfj succeeds on split fcn");
+	const char *json = pj_string(pj);
+	mu_assert_notnull(strstr(json, "\"split_fcn\""), "json has function name");
+	mu_assert_notnull(strstr(json, "\"ret\""), "json has cold block ret");
+	mu_assert_true(rz_config_get_bool(core->config, "asm.bb.middle"), "asm.bb.middle restored to true");
+	pj_free(pj);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+#undef PDF_DISCONT_BASE
+#undef PDF_DISCONT_SIZE
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1001,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_pdfj_discontinuous_and_bb_middle_restore);
 	return tests_passed != tests_run;
 }
 

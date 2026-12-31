@@ -739,3 +739,29 @@ EXPECT=<<EOF
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=pdf and pdfj disassemble discontinuous hot/cold split functions
+FILE=malloc://0x6000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.lines.bb=false
+e asm.lines.fcn=false
+wx e9fb3f0000 @ 0x1000
+wx 90c3 @ 0x5000
+af @ 0x1000
+pdf @ 0x1000~discontinuous
+pdf @ 0x1000~0x00005000
+pdfj @ 0x1000~{.ops[0].offset}
+pdfj @ 0x1000~{.ops[1].offset}
+pdfj @ 0x1000~{.ops[2].offset}
+EOF
+EXPECT=<<EOF
+; -- discontinuous chunk 0x5000 (gap 0x3ffb) --
+0x00005000      nop
+4096
+20480
+20481
+EOF
+EXPECT_ERR=
+RUN
