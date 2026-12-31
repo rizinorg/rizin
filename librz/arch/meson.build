@@ -358,6 +358,7 @@ arch_isa_sources = [
   'isa/v850/v850_il.c',
   'isa/vax/vax_dis.c',
   'isa/vb6/vb6.c',
+  'isa/vb6/vb6_il.c',
   'isa/wasm/wasm.c',
   'isa/x86/common.c',
   'isa/x86/x86_assembler.c',
