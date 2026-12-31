@@ -26,6 +26,7 @@ if get_option('enable_tests')
     'analysis_prelude',
     'analysis_var',
     'analysis_xrefs',
+    'cfg_repair',
     'annotated_code',
     'assembler',
     'base16',
