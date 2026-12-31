@@ -18,6 +18,7 @@ typedef struct rz_type_db_pending_load_t {
 	char *arch;
 	int bits;
 	char *os;
+	char *lang;
 } RzTypeDBPendingLoad;
 
 static void pending_load_fini(void *e, void *user) {
@@ -25,6 +26,7 @@ static void pending_load_fini(void *e, void *user) {
 	free(load->types_dir);
 	free(load->arch);
 	free(load->os);
+	free(load->lang);
 }
 
 /**
@@ -95,6 +97,7 @@ RZ_API void rz_type_db_free(RzTypeDB *typedb) {
 	free((void *)typedb->target->default_type);
 	free(typedb->target->os);
 	free(typedb->target->cpu);
+	free(typedb->target->lang);
 	free(typedb->target);
 	free(typedb->format_internal_data);
 	free(typedb);
@@ -208,6 +211,25 @@ RZ_API void rz_type_db_set_cpu(RzTypeDB *typedb, const char *cpu) {
 }
 
 /**
+ * \brief Set the optional source language for the RzTypeDB target
+ *
+ * Used by rz_type_db_init() and rz_type_db_reload() to lazily load
+ * language-specific type libraries (e.g. `types-rust-64.sdb`).
+ *
+ * \param typedb RzTypeDB instance
+ * \param lang Source language identifier (e.g. "rust"), or NULL to clear
+ */
+RZ_API void rz_type_db_set_lang(RZ_NONNULL RzTypeDB *typedb, RZ_NULLABLE const char *lang) {
+	rz_return_if_fail(typedb && typedb->target);
+	char *dup = rz_str_dup(lang);
+	if (lang && !dup) {
+		return;
+	}
+	free(typedb->target->lang);
+	typedb->target->lang = dup;
+}
+
+/**
  * \brief Set the RzType target architecture CPU
  *
  * Important for calculating complex types layout.
@@ -251,7 +273,7 @@ RZ_API bool rz_type_db_del(RzTypeDB *typedb, RZ_NONNULL const char *name) {
 	return true;
 }
 
-static void type_db_load(RzTypeDB *typedb, const char *types_dir, const char *arch, int bits, const char *os) {
+static void type_db_load(RzTypeDB *typedb, const char *types_dir, const char *arch, int bits, const char *os, const char *lang) {
 	// A workaround to fix loading incorrectly detected MacOS binaries
 	if (RZ_STR_ISNOTEMPTY(os) && !strcmp(os, "darwin")) {
 		os = "macos";
@@ -283,6 +305,15 @@ static void type_db_load(RzTypeDB *typedb, const char *types_dir, const char *ar
 		RZ_LOG_DEBUG("types: loaded \"%s\"\n", dbpath);
 	}
 	free(dbpath);
+
+	// Language- and bits-specific types (independent from architecture or OS)
+	if (RZ_STR_ISNOTEMPTY(lang)) {
+		dbpath = rz_file_path_join(types_dir, rz_strf(tmp, "types-%s-%d.sdb", lang, bits));
+		if (rz_type_db_load_sdb(typedb, dbpath)) {
+			RZ_LOG_DEBUG("types: loaded \"%s\"\n", dbpath);
+		}
+		free(dbpath);
+	}
 
 	// We do not load further if architecture is not specified
 	if (!arch) {
@@ -366,10 +397,11 @@ static void type_db_load(RzTypeDB *typedb, const char *types_dir, const char *ar
  */
 RZ_API void rz_type_db_init(RzTypeDB *typedb, const char *types_dir, const char *arch, int bits, const char *os) {
 	rz_return_if_fail(typedb && typedb->types && typedb->formats);
+	const char *lang = typedb->target->lang;
 	if (!typedb->pending_loads) {
 		typedb->pending_loads = rz_vector_new(sizeof(RzTypeDBPendingLoad), pending_load_fini, NULL);
 		if (!typedb->pending_loads) {
-			type_db_load(typedb, types_dir, arch, bits, os);
+			type_db_load(typedb, types_dir, arch, bits, os, lang);
 			return;
 		}
 	}
@@ -378,10 +410,11 @@ RZ_API void rz_type_db_init(RzTypeDB *typedb, const char *types_dir, const char 
 		.arch = rz_str_dup(arch),
 		.bits = bits,
 		.os = rz_str_dup(os),
+		.lang = rz_str_dup(lang),
 	};
 	if (!rz_vector_push(typedb->pending_loads, &load)) {
 		pending_load_fini(&load, NULL);
-		type_db_load(typedb, types_dir, arch, bits, os);
+		type_db_load(typedb, types_dir, arch, bits, os, lang);
 	}
 }
 
@@ -406,7 +439,7 @@ RZ_API void rz_type_db_load_pending(RZ_NONNULL const RzTypeDB *typedb) {
 	db->pending_loads = NULL;
 	RzTypeDBPendingLoad *load;
 	rz_vector_foreach (pending, load) {
-		type_db_load(db, load->types_dir, load->arch, load->bits, load->os);
+		type_db_load(db, load->types_dir, load->arch, load->bits, load->os, load->lang);
 	}
 	rz_vector_free(pending);
 }

@@ -31,11 +31,11 @@ RZ_API void rz_bin_rust_crate_free(RZ_NULLABLE RzBinRustCrate *crate) {
 
 static int compare_rust_crate(const RzBinRustCrate *a, const RzBinRustCrate *b, void *user) {
 	(void)user;
-	int c = strcmp(a->name ? a->name : "", b->name ? b->name : "");
+	int c = strcmp(a->name, b->name);
 	if (c != 0) {
 		return c;
 	}
-	return strcmp(a->version ? a->version : "", b->version ? b->version : "");
+	return strcmp(rz_str_get(a->version), rz_str_get(b->version));
 }
 
 static bool is_lower_hex_str(const ut8 *p, size_t len) {
@@ -88,7 +88,7 @@ static RZ_OWN char *scan_buf_for_rustc_version(const ut8 *buf, size_t len) {
 
 static bool rust_section_buf_range(RZ_NONNULL const RzBinFile *bf, RZ_NONNULL const RzBinSection *sec,
 	ut64 buf_size, RZ_NONNULL RZ_OUT ut64 *out_off, RZ_NONNULL RZ_OUT ut64 *out_len) {
-	ut64 loadaddr = bf->o ? bf->o->opts.loadaddr : 0;
+	ut64 loadaddr = bf->o->opts.loadaddr;
 	if (buf_size == UT64_MAX || sec->paddr < loadaddr) {
 		return false;
 	}
@@ -164,7 +164,7 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 		return NULL;
 	}
 
-	RzPVector *sections = rz_bin_object_get_sections(bf->o);
+	const RzPVector *sections = rz_bin_object_get_sections_all(bf->o);
 	if (!sections) {
 		return NULL;
 	}
@@ -176,7 +176,7 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 	// 1. Prefer exact `rustc version ...` from ELF `.comment`.
 	rz_pvector_foreach (sections, it) {
 		const RzBinSection *sec = *it;
-		if (!sec || !sec->name) {
+		if (!sec || sec->is_segment || !sec->name) {
 			continue;
 		}
 		if (is_rust_auditable_section_name(sec->name)) {
@@ -216,7 +216,6 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 		compiler = rz_str_dup("rustc (cargo-auditable)");
 	}
 
-	rz_pvector_free(sections);
 	return compiler;
 }
 
@@ -296,7 +295,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(
 	if (!buf_size || buf_size == UT64_MAX) {
 		return NULL;
 	}
-	RzPVector *sections = rz_bin_object_get_sections(bf->o);
+	const RzPVector *sections = rz_bin_object_get_sections_all(bf->o);
 	if (!sections) {
 		return NULL;
 	}
@@ -318,7 +317,6 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(
 			}
 		}
 	}
-	rz_pvector_free(sections);
 	if (buf_off == UT64_MAX || raw_sz < 2) {
 		return NULL;
 	}
@@ -351,4 +349,49 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(
 	RzPVector *crates = rz_bin_rust_parse_auditable_json(json_str);
 	free(json_str);
 	return crates;
+}
+
+/**
+ * \brief Appends parsed `cargo-auditable` crate metadata under `cargo_auditable` in `o->structured_data`.
+ *
+ * Only modifies `o->structured_data` when a non-empty `.dep-v0` / `__dep_v0` crate list is present,
+ * leaving non-auditable binaries untouched across ELF, PE, and Mach-O.
+ *
+ * \param bf RzBinFile to inspect
+ * \param o RzBinObject receiving the `cargo_auditable` structured data array
+ */
+RZ_IPI void rz_bin_file_append_rust_auditable_structure(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzBinObject *o) {
+	rz_return_if_fail(bf && o);
+	if (!o->structured_data) {
+		return;
+	}
+	RzPVector *crates = rz_bin_file_rust_auditable_deps(bf);
+	if (!crates || rz_pvector_empty(crates)) {
+		rz_pvector_free(crates);
+		return;
+	}
+	RzStructuredData *arr = rz_structured_data_map_add_array(o->structured_data, "cargo_auditable");
+	if (!arr) {
+		rz_pvector_free(crates);
+		return;
+	}
+	void **it;
+	rz_pvector_foreach (crates, it) {
+		const RzBinRustCrate *crate = *it;
+		RzStructuredData *entry = rz_structured_data_array_add_map(arr);
+		if (!entry) {
+			break;
+		}
+		rz_structured_data_map_add_string(entry, "name", crate->name);
+		if (crate->version) {
+			rz_structured_data_map_add_string(entry, "version", crate->version);
+		}
+		if (crate->source) {
+			rz_structured_data_map_add_string(entry, "source", crate->source);
+		}
+		if (crate->kind) {
+			rz_structured_data_map_add_string(entry, "kind", crate->kind);
+		}
+	}
+	rz_pvector_free(crates);
 }

@@ -23,6 +23,7 @@ typedef struct rz_type_target_t {
 	int bits;
 	int addr_bits; ///< size of a pointer if > 0, otherwise bits is used.
 	char *os;
+	char *lang; ///< Optional source language (e.g. "rust") for language-specific type SDBs.
 	bool big_endian;
 	const char *default_type;
 } RzTypeTarget;
@@ -265,6 +266,7 @@ RZ_API void rz_type_db_set_bits(RzTypeDB *typedb, int bits);
 RZ_API void rz_type_db_set_address_bits(RzTypeDB *typedb, int addr_bits);
 RZ_API void rz_type_db_set_os(RzTypeDB *typedb, const char *os);
 RZ_API void rz_type_db_set_cpu(RzTypeDB *typedb, const char *cpu);
+RZ_API void rz_type_db_set_lang(RZ_NONNULL RzTypeDB *typedb, RZ_NULLABLE const char *lang);
 RZ_API void rz_type_db_set_endian(RzTypeDB *typedb, bool big_endian);
 
 RZ_API ut8 rz_type_db_pointer_size(const RzTypeDB *typedb);

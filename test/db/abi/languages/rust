@@ -57,3 +57,53 @@ pf "zx8 ptr len"
 pf "px8 ptr len"
 EOF
 RUN
+
+NAME=LANGUAGES : DWARF ELF rust preserves core types after DWARF reload
+FILE=bins/elf/analysis/rust_full
+CMDS=<<EOF
+ts rust_str
+ts rust_vec
+ts rust_slice
+ts rust_string
+ts rust_vtable_header
+ts rust_dyn_ptr
+ts rust_panic_location
+EOF
+EXPECT=<<EOF
+pf "zx8 ptr len"
+pf "x8px8 cap ptr len"
+pf "px8 ptr len"
+pf "x8zx8 cap ptr len"
+pf "px8x8 drop_in_place size align"
+pf "pp data vtable"
+pf "zx8d4d4 file_ptr file_len line col"
+EOF
+RUN
+
+NAME=LANGUAGES : DWARF PE rust preserves core types after DWARF reload
+FILE=bins/pe/rust_any.exe
+CMDS=<<EOF
+ts rust_str
+ts rust_vec
+ts rust_panic_location
+EOF
+EXPECT=<<EOF
+pf "zx8 ptr len"
+pf "x8px8 cap ptr len"
+pf "zx8d4d4 file_ptr file_len line col"
+EOF
+RUN
+
+NAME=LANGUAGES : DWARF AArch64 ELF rust preserves core types after DWARF reload
+FILE=bins/elf/rust_any_arm
+CMDS=<<EOF
+ts rust_str
+ts rust_vec
+ts rust_panic_location
+EOF
+EXPECT=<<EOF
+pf "zx8 ptr len"
+pf "x8px8 cap ptr len"
+pf "zx8d4d4 file_ptr file_len line col"
+EOF
+RUN

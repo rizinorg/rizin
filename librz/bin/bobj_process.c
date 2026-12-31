@@ -330,6 +330,7 @@ RZ_IPI bool rz_bin_object_process_plugin_data(RZ_NONNULL RzBinFile *bf, RZ_NONNU
 			}
 		}
 	}
+	rz_bin_file_append_rust_auditable_structure(bf, o);
 	// Process strings after the language was set,
 	// because some languages imply a specific encoding.
 	rz_bin_set_and_process_strings(bf, o);

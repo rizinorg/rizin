@@ -771,6 +771,8 @@ RZ_API bool rz_core_bin_apply_dwarf(RzCore *core, RzBinFile *binfile) {
 	if (!types_dir) {
 		return false;
 	}
+	const char *lang = RZ_BIN_LANGUAGE_MASK(binfile->o->lang) == RZ_BIN_LANGUAGE_RUST ? "rust" : NULL;
+	rz_type_db_set_lang(typedb, lang);
 	rz_type_db_reload(typedb, types_dir);
 	free(types_dir);
 
