@@ -163,6 +163,7 @@ arch_isa_sources = [
   'isa/c166/c166_il.c',
   'isa/dcpu16/asm.c',
   'isa/dcpu16/dis.c',
+  'isa/dcpu16/dcpu16_il.c',
   'isa/ebc/ebc_disas.c',
   'isa/gb/gbasm.c',
   # 'isa/gb/gbdis.c',

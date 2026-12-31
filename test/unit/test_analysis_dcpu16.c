@@ -3,6 +3,7 @@
 
 #include <rz_analysis.h>
 #include <rz_io.h>
+#include <rz_il/rz_il_validate.h>
 #include "minunit.h"
 
 static RzAnalysis *dcpu16_analysis(void) {
@@ -135,10 +136,55 @@ static bool test_dcpu16_operations(void) {
 	mu_end;
 }
 
+/** An IF lifted without lookahead still has to skip the full instruction in VM memory. */
+static bool test_dcpu16_isolated_if(void) {
+	RzAnalysis *a = dcpu16_analysis();
+	mu_assert_notnull(a, "DCPU-16 analysis");
+	const ut8 ife[] = { 0x0c, 0x84 }; // IFE A, 1
+	RzAnalysisOp op;
+	int size = rz_analysis_op(a, &op, 0, ife, sizeof(ife), RZ_ANALYSIS_OP_MASK_IL);
+	mu_assert_eq(size, 2, "isolated IF");
+	mu_assert_eq(op.jump, UT64_MAX, "no static target");
+	mu_assert_notnull(op.il_op, "dynamic skip");
+
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "IO");
+	mu_assert_notnull(rz_io_open(io, "malloc://8", RZ_PERM_RW, 0644), "open IO");
+	rz_io_bind(io, rz_analysis_get_io_bind(a));
+	RzReg *reg = rz_analysis_get_reg(a);
+	RzAnalysisILVM *vm = rz_analysis_il_vm_new(a, reg);
+	mu_assert_notnull(vm, "DCPU-16 VM");
+	RzILValidateGlobalContext *ctx = rz_il_validate_global_context_new_from_vm(vm->vm);
+	mu_assert_notnull(ctx, "validator");
+	mu_assert_true(rz_il_validate_effect(op.il_op, ctx, NULL, NULL, NULL), "well-typed IF");
+
+	static const struct {
+		ut8 header[2];
+		ut64 target;
+	} cases[] = {
+		{ { 0x01, 0x04 }, 4 }, // SET A, B
+		{ { 0x10, 0x7c }, 6 }, // JSR next word
+		{ { 0x31, 0x01 }, 6 }, // SET [X + next word], A
+		{ { 0xe1, 0x7d }, 8 }, // SET [next word], next word
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_true(rz_io_write_at(io, 2, cases[i].header, 2), "write skipped header");
+		mu_assert_true(rz_il_vm_step(vm->vm, op.il_op, 2), "execute IF");
+		mu_assert_eq(rz_bv_to_ut64(vm->vm->pc), cases[i].target, "skip target");
+	}
+	rz_analysis_op_fini(&op);
+	rz_il_validate_global_context_free(ctx);
+	rz_analysis_il_vm_free(vm);
+	rz_analysis_free(a);
+	rz_io_free(io);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_dcpu16_decode);
 	mu_run_test(test_dcpu16_skip);
 	mu_run_test(test_dcpu16_operations);
+	mu_run_test(test_dcpu16_isolated_if);
 	return tests_passed != tests_run;
 }
 

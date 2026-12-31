@@ -1,0 +1,189 @@
+NAME=DCPU-16 arithmetic, overflow and zero divisors
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=dcpu16
+e asm.bits=16
+e cfg.wseek=true
+wa "set a, 0xffff; add a, 1; set b, o; sub a, 1; set c, o; mul a, 0x101; set x, o"
+wa "set y, 7; div y, 3; set z, o; mod a, 0; div b, 0"
+s 0
+aezi
+aezs 7
+ar a
+ar b
+ar c
+ar x
+aezs 4
+ar a
+ar y
+ar z
+ar o
+aezs
+ar b
+ar o
+EOF
+EXPECT=<<EOF
+a = 0xfeff
+b = 0x0001
+c = 0xffff
+x = 0x0100
+a = 0x0000
+y = 0x0002
+z = 0x5555
+o = 0x5555
+b = 0x0000
+o = 0x0000
+EOF
+RUN
+
+NAME=DCPU-16 shifts, bitwise operations and literal destinations
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=dcpu16
+e asm.bits=16
+e cfg.wseek=true
+wa "set a, 0x8001; shl a, 1; set b, o; shr a, 2; set c, o"
+wa "bor a, 0x35; xor a, 0x12; and a, 0xf; mod a, 2"
+wa "set x, 3; shl x, 16; set y, o; shr y, 0xffff; sub 0, 1"
+s 0
+aezi
+aezs 8
+ar a
+aezs
+ar a
+ar b
+ar c
+aezs 2
+ar x
+ar o
+aezs 2
+ar y
+ar o
+aezs
+ar o
+EOF
+EXPECT=<<EOF
+a = 0x0007
+a = 0x0001
+b = 0x0001
+c = 0x8000
+x = 0x0000
+o = 0x0003
+y = 0x0000
+o = 0x0000
+o = 0xffff
+EOF
+RUN
+
+NAME=DCPU-16 conditional execution skips only the next instruction
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=dcpu16
+e asm.bits=16
+e cfg.wseek=true
+wa "set a, 0x8000; ife a, 0; set [0x2222], 0xdead; ifn a, a; jsr 0x2000"
+wa "ifg a, 1; set x, 1; ifb a, 0x8000; set y, 1; ifg 1, a; set z, 1; ifb a, 1; set b, 1"
+wa "ife a, a; add x, 1; ifn a, 0; add y, 1; ife a, 0; ifn b, 0; set c, 0x20"
+s 0
+aezi
+aezs 3
+ar pc
+p8 2 @ 0x4444
+aezs 12
+ar b
+ar c
+ar x
+ar y
+ar z
+ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x00012
+0000
+b = 0x0000
+c = 0x0020
+x = 0x0002
+y = 0x0002
+z = 0x0000
+pc = 0x00034
+EOF
+RUN
+
+NAME=DCPU-16 word addressing, stack aliasing and a read-modify-write destination
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=dcpu16
+e asm.bits=16
+e cfg.wseek=true
+wa "set i, 0xffff; set [i + 0x41], 0x1234; set a, [0x40]"
+wa "set push, a; set b, peek; set push, 0x42; add pop, pop; set c, [0xfffe]"
+wa "set push, sp; set x, peek; set 1, pop; set y, sp"
+s 0
+aezi
+aezs 8
+ar a
+ar b
+ar c
+ar sp
+p8 2 @ 0x80
+p8 4 @ 0x1fffc
+aezs 4
+ar x
+ar y
+EOF
+EXPECT=<<EOF
+a = 0x1234
+b = 0x1234
+c = 0x1276
+sp = 0x0000
+3412
+76123412
+x = 0xffff
+y = 0x0000
+EOF
+RUN
+
+NAME=DCPU-16 JSR saves a word PC and SET PC, POP returns to the next instruction
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=dcpu16
+e asm.bits=16
+wa "jsr 0x8000; set a, pc; set push, 0x100; jsr pop; set pc, 0xffff"
+wa "add pc, 0x20" @ 0x200
+wa "set pc, pop" @ 0x242
+wa "set x, pc; set pc, pop" @ 0x10000
+aezi
+aezs
+ar pc
+ar sp
+p8 2 @ 0x1fffe
+aezs 3
+ar x
+ar a
+ar pc
+ar sp
+aezs 3
+ar pc
+p8 2 @ 0x1fffe
+aezs
+ar pc
+ar sp
+wa "set z, pc" @ 0x1fffe
+aezs 2
+ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x10000
+sp = 0xffff
+0200
+x = 0x8001
+a = 0x0003
+pc = 0x00006
+sp = 0x0000
+pc = 0x00242
+0600
+pc = 0x0000c
+sp = 0x0000
+pc = 0x00000
+EOF
+RUN

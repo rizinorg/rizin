@@ -3,6 +3,7 @@
 
 #include <rz_analysis.h>
 #include <dcpu16/dcpu16.h>
+#include <dcpu16/dcpu16_il.h>
 
 /** \brief Rizin's PC is a byte offset. Instructions see a 16-bit word index. */
 static RZ_OWN char *dcpu16_reg_profile(RzAnalysis *analysis) {
@@ -321,7 +322,14 @@ static int dcpu16_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	if (mask & RZ_ANALYSIS_OP_MASK_VAL) {
 		analysis_values(analysis, op, &insn);
 	}
+	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+		op->il_op = dcpu16_lift(&insn, op);
+	}
 	return size;
+}
+
+static RZ_OWN RzAnalysisILConfig *dcpu16_il_config(RzAnalysis *analysis) {
+	return rz_analysis_il_config_new(DCPU16_ADDR_BITS, false, DCPU16_ADDR_BITS);
 }
 
 RzAnalysisPlugin rz_analysis_plugin_dcpu16 = {
@@ -333,4 +341,5 @@ RzAnalysisPlugin rz_analysis_plugin_dcpu16 = {
 	.archinfo = dcpu16_archinfo,
 	.get_reg_profile = dcpu16_reg_profile,
 	.op = dcpu16_op,
+	.il_config = dcpu16_il_config,
 };
