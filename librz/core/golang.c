@@ -924,6 +924,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	pclntab.io = core->io;
 	pclntab.quantum = header[6];
 	pclntab.ptrsize = header[7];
+	const ut32 orig_ptrsize = header[7];
 
 	if (IS_GOPCLNTAB_1_20_BE(header) || IS_GOPCLNTAB_1_20_LE(header)) {
 		pclntab.version = GO_1_20;
@@ -957,6 +958,16 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		rz_core_notify_done(core, "Recovered %u go packages", num_libs);
 		analyse_golang_symbols(core);
 		rz_golang_load_types(core, pclntab.ptrsize);
+		GoRttiHint rtti_hint = {
+			.pclntab_vaddr = pclntab.vaddr,
+			.funcnametab = pclntab.funcnametab,
+			.functab = pclntab.functab,
+			.nfunctab = pclntab.nfunctab,
+			.ptrsize = orig_ptrsize,
+			.version = pclntab.version,
+			.big_endian = pclntab.big_endian,
+		};
+		rz_core_analysis_recover_golang_rtti(core, &rtti_hint);
 		return true;
 	}
 

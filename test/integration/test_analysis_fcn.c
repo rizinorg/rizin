@@ -144,10 +144,121 @@ static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
 	mu_end;
 }
 
+typedef struct {
+	const char *prefix;
+	ut32 count;
+} FlagPrefixCount;
+
+static bool count_flag_prefix_cb(RzFlagItem *fi, void *user) {
+	FlagPrefixCount *ctx = (FlagPrefixCount *)user;
+	if (fi->name && rz_str_startswith(fi->name, ctx->prefix)) {
+		ctx->count++;
+	}
+	return true;
+}
+
+static ut32 count_flags_with_prefix(RzFlag *flags, const char *prefix) {
+	FlagPrefixCount ctx = { .prefix = prefix, .count = 0 };
+	rz_flag_foreach(flags, count_flag_prefix_cb, &ctx);
+	return ctx.count;
+}
+
+static bool test_golang_rtti_real_binaries(void) {
+	// 1) Go 1.21 Windows PE64: typelinks/itablinks + unshifted struct field offsets.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core pe64");
+		RzCoreFile *cf = rz_core_file_open(core, "bins/golang/go-re-sample-windows-amd64-go121.exe", RZ_PERM_R, 0);
+		mu_assert_notnull(cf, "open go121 pe64");
+		mu_assert_true(rz_core_bin_load(core, "bins/golang/go-re-sample-windows-amd64-go121.exe", UT64_MAX), "load go121 pe64");
+		rz_config_set_b(core->config, "analysis.golang.fcns", false);
+		mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go121");
+
+		ut32 n_types = count_flags_with_prefix(core->flags, "go.type.");
+		ut32 n_itabs = count_flags_with_prefix(core->flags, "go.itab.");
+		mu_assert_true(n_types >= 100, "go121 pe64 recovered >= 100 go.type.* flags");
+		mu_assert_true(n_itabs >= 10, "go121 pe64 recovered >= 10 go.itab.* flags");
+
+		RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+		mu_assert_notnull(rz_flag_get(core->flags, "go.type.flag.FlagSet"),
+			"go121 pe64 flagged go.type.flag.FlagSet");
+		// go-re-sample-windows-amd64-go121.exe carries DWARF; RTTI must not overwrite DWARF base types.
+		RzBaseType *fs = rz_type_db_get_base_type(typedb, "flag.FlagSet");
+		mu_assert_notnull(fs, "go121 flag.FlagSet present in typedb");
+		rz_core_free(core);
+	}
+
+	// 2) Go 1.18 stripped ELF64: writable-section scan + shifted offsetAnon >> 1.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core elf118");
+		RzCoreFile *cf = rz_core_file_open(core, "bins/golang/example-server-1.18-stripped", RZ_PERM_R, 0);
+		mu_assert_notnull(cf, "open go118 stripped");
+		mu_assert_true(rz_core_bin_load(core, "bins/golang/example-server-1.18-stripped", UT64_MAX), "load go118 stripped");
+		rz_config_set_b(core->config, "analysis.golang.fcns", false);
+		mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go118");
+
+		ut32 n_types = count_flags_with_prefix(core->flags, "go.type.");
+		ut32 n_itabs = count_flags_with_prefix(core->flags, "go.itab.");
+		mu_assert_true(n_types >= 200, "go118 stripped recovered >= 200 go.type.* flags");
+		mu_assert_true(n_itabs >= 50, "go118 stripped recovered >= 50 go.itab.* flags");
+
+		RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+		RzBaseType *fs = rz_type_db_get_struct(typedb, "flag.FlagSet");
+		mu_assert_notnull(fs, "go118 flag.FlagSet struct recovered");
+		mu_assert_true(rz_vector_len(&fs->struct_data.members) >= 8, "flag.FlagSet fields recovered");
+		ut64 byte_size = fs->size / 8;
+		RzTypeStructMember *m0 = rz_vector_index_ptr(&fs->struct_data.members, 0);
+		RzTypeStructMember *m1 = rz_vector_index_ptr(&fs->struct_data.members, 1);
+		mu_assert_streq(m0->name, "Usage", "flag.FlagSet field 0");
+		mu_assert_eq(m0->offset, 0, "flag.FlagSet Usage offset");
+		mu_assert_streq(m1->name, "name", "flag.FlagSet field 1");
+		mu_assert_eq(m1->offset, 8, "flag.FlagSet name unshifted offset");
+		RzTypeStructMember *m;
+		rz_vector_foreach (&fs->struct_data.members, m) {
+			mu_assert_true(m->offset < byte_size, "go118 unshifted field offset within struct size");
+		}
+		rz_core_free(core);
+	}
+
+	// 3) Go 1.18 32-bit Big-Endian MIPS ELF.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core mips");
+		RzCoreFile *cf = rz_core_file_open(core, "bins/golang/go-re-sample-linux-mips", RZ_PERM_R, 0);
+		mu_assert_notnull(cf, "open mips go");
+		mu_assert_true(rz_core_bin_load(core, "bins/golang/go-re-sample-linux-mips", UT64_MAX), "load mips go");
+		rz_config_set_b(core->config, "analysis.golang.fcns", false);
+		mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover mips go");
+
+		ut32 n_types = count_flags_with_prefix(core->flags, "go.type.");
+		ut32 n_itabs = count_flags_with_prefix(core->flags, "go.itab.");
+		mu_assert_true(n_types >= 50, "mips 32-bit BE recovered >= 50 go.type.* flags");
+		mu_assert_true(n_itabs >= 5, "mips 32-bit BE recovered >= 5 go.itab.* flags");
+		rz_core_free(core);
+	}
+
+	// 4) Negative non-Go C PE64 fixture: must produce zero Go RTTI flags.
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core c pe64");
+		RzCoreFile *cf = rz_core_file_open(core, "bins/abi_bins/pe/compilers/echo_64_pelleC.exe", RZ_PERM_R, 0);
+		mu_assert_notnull(cf, "open c pe64");
+		mu_assert_true(rz_core_bin_load(core, "bins/abi_bins/pe/compilers/echo_64_pelleC.exe", UT64_MAX), "load c pe64");
+		mu_assert_false(rz_core_analysis_recover_golang_functions(core), "non-Go PE returns false");
+		mu_assert_eq(count_flags_with_prefix(core->flags, "go.type."), 0, "0 go.type.* flags on C PE");
+		mu_assert_eq(count_flags_with_prefix(core->flags, "go.itab."), 0, "0 go.itab.* flags on C PE");
+		rz_core_free(core);
+	}
+
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
 	mu_run_test(test_analysis_arm_thumb1_case_uqi_no_wrap);
+	mu_run_test(test_golang_rtti_real_binaries);
 	return tests_passed != tests_run;
 }
 
