@@ -62,7 +62,7 @@ static void rzfind_options_init(RzfindOptions *ro) {
 	ro->mode = RZ_SEARCH_STRING;
 	ro->bsize = 4096;
 	ro->to = UT64_MAX;
-	ro->keywords = rz_list_newf(NULL);
+	ro->keywords = rz_list_newf(free);
 	ro->exec_command = NULL;
 	ro->rizin_command = NULL;
 	ro->use_colors = rz_sys_getenv_as_unsigned("RZ_COLOR", 1);
@@ -821,6 +821,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.align = rz_num_math(NULL, opt.arg);
 			if (rz_bits_count_ones_ut64(ro.align) != 1) {
 				RZ_LOG_ERROR("Alignment must only have one bit set.\n");
+				rz_print_free(ro.pr);
 				rz_list_free(ro.keywords);
 				return 1;
 			}
@@ -846,7 +847,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 		case 'e':
 			ro.mode = RZ_SEARCH_REGEXP;
 			ro.hexstr = 0;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'E':
 			ro.quiet = true;
@@ -860,21 +861,21 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = false;
 			ro.widestr = false;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'w':
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = false;
 			ro.widestr = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'I':
 			ro.import = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'S':
 			ro.symbol = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'b':
 			ro.bsize = rz_num_math(NULL, opt.arg);
@@ -890,6 +891,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			size_t data_size;
 			char *data = rz_file_slurp(opt.arg, &data_size);
 			if (!data) {
+				rz_print_free(ro.pr);
 				rz_list_free(ro.keywords);
 				eprintf("Cannot slurp '%s'\n", opt.arg);
 				return 1;
@@ -910,9 +912,10 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = 1;
 			ro.widestr = 0;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'X':
+			rz_print_free(ro.pr);
 			ro.pr = rz_print_new();
 			break;
 		case 'q':
@@ -921,11 +924,13 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 		case 'v': {
 			RzPath *sys_path = rz_path_new();
 			if (!sys_path) {
+				rz_print_free(ro.pr);
 				rz_list_free(ro.keywords);
 				return show_help(argv[0], 1);
 			}
 			size_t print_val = rz_main_version_print(sys_path, "rz-find");
 			rz_path_free(sys_path);
+			rz_print_free(ro.pr);
 			rz_list_free(ro.keywords);
 			return print_val;
 		}
@@ -933,6 +938,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.verbose = true;
 			break;
 		case 'h':
+			rz_print_free(ro.pr);
 			rz_list_free(ro.keywords);
 			return show_help(argv[0], 0);
 		case 'z':
@@ -942,11 +948,13 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.showstr = true;
 			break;
 		default:
+			rz_print_free(ro.pr);
 			rz_list_free(ro.keywords);
 			return show_help(argv[0], 1);
 		}
 	}
 	if (opt.ind == argc) {
+		rz_print_free(ro.pr);
 		rz_list_free(ro.keywords);
 		return show_help(argv[0], 1);
 	}
@@ -979,6 +987,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			overall_result = 1;
 		}
 	}
+	rz_print_free(ro.pr);
 	rz_list_free(ro.keywords);
 	if (ro.json) {
 		printf("]\n");
