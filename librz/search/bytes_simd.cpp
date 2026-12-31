@@ -9,7 +9,7 @@
  *
  * Each of the \p count starts must have at least \p probe + 1 bytes available.
  * Return the number of starts ruled out by comparing bytes 0 and \p probe. The caller
- * checks the first remaining candidate and any incomplete vector in scalar code.
+ * verifies the first remaining candidate with the full comparison.
  */
 RZ_IPI size_t rz_search_bytes_skip(RZ_NONNULL const ut8 *data, size_t count,
 	RZ_NONNULL const ut8 *pattern, size_t probe) {
@@ -25,6 +25,10 @@ RZ_IPI size_t rz_search_bytes_skip(RZ_NONNULL const ut8 *data, size_t count,
 			return skip + std::simd::reduce_min_index(matches);
 		}
 		skip += width;
+	}
+	// Finish the tail here so that a short window only calls the filter once per candidate.
+	while (skip < count && data[skip] != pattern[0]) {
+		skip++;
 	}
 	return skip;
 }

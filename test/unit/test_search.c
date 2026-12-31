@@ -107,26 +107,29 @@ static bool test_search_literal_bytes(void) {
 	memcpy(data + 64, "aba", 3);
 	memcpy(data + 95, "\xff\x80\xff", 3);
 	memcpy(data + 128, "aaaa", 4);
+	memcpy(data + 191, "\xfe\0\xff", 3);
 	memcpy(data + 256, "aba", 3);
 
 	static const struct {
 		const char *pattern;
+		size_t pattern_size;
 		size_t length;
 		size_t alignment;
 		bool overlap;
 		size_t count;
 		ut64 offsets[6];
 	} cases[] = {
-		{ "aba", sizeof(data), 1, false, 4, { 0, 31, 64, 256 } },
-		{ "aba", sizeof(data), 1, true, 5, { 0, 31, 33, 64, 256 } },
-		{ "aba", sizeof(data), 4, true, 3, { 0, 64, 256 } },
-		{ "ba", sizeof(data), 0, false, 5, { 1, 32, 34, 65, 257 } },
-		{ "b", sizeof(data), 1, false, 6, { 1, 17, 32, 34, 65, 257 } },
-		{ "aaa", sizeof(data), 1, true, 2, { 128, 129 } },
-		{ "\xff\x80\xff", sizeof(data), 1, false, 1, { 95 } },
-		{ "none", sizeof(data), 1, false, 0, { 0 } },
-		{ "aba", 3, 1, false, 1, { 0 } },
-		{ "aba", 2, 1, false, 0, { 0 } },
+		{ "aba", 3, sizeof(data), 1, false, 4, { 0, 31, 64, 256 } },
+		{ "aba", 3, sizeof(data), 1, true, 5, { 0, 31, 33, 64, 256 } },
+		{ "aba", 3, sizeof(data), 4, true, 3, { 0, 64, 256 } },
+		{ "ba", 2, sizeof(data), 0, false, 5, { 1, 32, 34, 65, 257 } },
+		{ "b", 1, sizeof(data), 1, false, 6, { 1, 17, 32, 34, 65, 257 } },
+		{ "aaa", 3, sizeof(data), 1, true, 2, { 128, 129 } },
+		{ "\xff\x80\xff", 3, sizeof(data), 1, false, 1, { 95 } },
+		{ "\xfe\0\xff", 3, sizeof(data), 1, false, 1, { 191 } },
+		{ "none", 4, sizeof(data), 1, false, 0, { 0 } },
+		{ "aba", 3, 3, 1, false, 1, { 0 } },
+		{ "aba", 3, 2, 1, false, 0, { 0 } },
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
 		RzBuffer *buf = rz_buf_new_with_bytes(data, cases[i].length);
@@ -138,7 +141,7 @@ static bool test_search_literal_bytes(void) {
 		rz_search_find_opt_set_overlap_match(find, cases[i].overlap);
 		rz_search_opt_set_find_options(opt, find);
 		rz_search_opt_set_max_threads(opt, 1);
-		size_t len = strlen(cases[i].pattern);
+		size_t len = cases[i].pattern_size;
 		mu_assert_true(rz_search_opt_set_chunk_size(opt, len), "set pattern length");
 		RzSearchBytesPattern *pat = rz_search_bytes_pattern_new(
 			rz_new_copy(len, cases[i].pattern), NULL, len, cases[i].pattern, false);
