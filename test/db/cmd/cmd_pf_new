@@ -699,6 +699,21 @@ ERROR: pf.: no registered format named 'blabla'. Run `pfn` to list known formats
 EOF
 RUN
 
+NAME=pf. without a format name fails
+FILE==
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+pf.j
+EOF
+EXPECT=<<EOF
+EOF
+REGEXP_FILTER_ERR=ERROR: Wrong number of arguments[^\n]*
+EXPECT_ERR=<<EOF
+ERROR: Wrong number of arguments passed to `pf.j`, see its help with `pf.j?`
+EOF
+EXIT_STATUS=1
+RUN
+
 NAME=pf. with FDF file name (not a format) emits clear error
 FILE=bins/elf/echo
 ARGS=-nn

@@ -58,3 +58,31 @@ or
 HelloW
 EOF
 RUN
+
+NAME=yj fails without a yanked buffer
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+yj
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: No buffer yanked already
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=yj and yq print the yanked buffer
+FILE=malloc://16
+CMDS=<<EOF
+wx 41424344
+y 4
+yj
+yq
+EOF
+EXPECT=<<EOF
+{"addr":0,"bytes":"41424344"}
+41424344
+EOF
+RUN

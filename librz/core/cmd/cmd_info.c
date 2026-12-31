@@ -482,7 +482,15 @@ RZ_IPI RzCmdStatus rz_cmd_info_plugins_handler(RzCore *core, int argc, const cha
 
 RZ_IPI RzCmdStatus rz_cmd_info_dwarf_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	GET_CHECK_CUR_BINFILE(core);
-	return bool2status(rz_core_bin_dwarf_print(core, bf, state));
+	if (!rz_config_get_b(core->config, "bin.dbginfo")) {
+		RZ_LOG_ERROR("core: Loading the debug information is disabled by bin.dbginfo.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (!rz_core_bin_dwarf_print(core, bf, state)) {
+		RZ_LOG_ERROR("core: Cannot find DWARF information in the binary.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_pdb_load_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {

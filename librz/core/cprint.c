@@ -478,6 +478,45 @@ RZ_IPI bool rz_core_print_hexdump_byline(RZ_NONNULL RzCore *core, bool hexoffset
 }
 
 /**
+ * \brief Add the words at \p addr to \p pj, as the objects of an array
+ * \param len Dump bytes length
+ * \param size Word size by bytes (1,2,4,8)
+ *
+ * Each object holds the address and the value of a word, and the flag that
+ * the value points to when there is one, as `pxW` prints them.
+ */
+RZ_IPI bool rz_core_print_hexdump_byline_json(RZ_NONNULL RzCore *core, RZ_NONNULL PJ *pj, ut64 addr, int len, ut8 size) {
+	rz_return_val_if_fail(core && pj, false);
+	if (!len) {
+		RZ_LOG_ERROR("fail to print hexdump by line at 0x%" PFMT64x "\n", addr);
+		return false;
+	}
+	len_fixup(core, &addr, &len);
+	ut8 *buffer = malloc(len);
+	if (!buffer) {
+		return false;
+	}
+	rz_io_read_at_mapped(core->io, addr, buffer, len);
+	const int round_len = len - (len % size);
+	pj_a(pj);
+	for (int i = 0; i < round_len; i += size) {
+		ut64 v = rz_read_ble(buffer + i, core->print->big_endian, size * 8);
+		char *fn = rz_core_addr_get_flag_offset(core->flags, v);
+		pj_o(pj);
+		pj_kn(pj, "addr", addr + i);
+		pj_kn(pj, "value", v);
+		if (fn) {
+			pj_ks(pj, "flag", fn);
+		}
+		pj_end(pj);
+		free(fn);
+	}
+	pj_end(pj);
+	free(buffer);
+	return true;
+}
+
+/**
  * \brief Hexdump containing references at \p addr
  * \param address Dump bytes address
  * \param len Dump bytes length

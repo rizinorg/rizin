@@ -1184,12 +1184,14 @@ static int bbcmp(RzAnalysisBlock *a, RzAnalysisBlock *b, void *user) {
 }
 
 /* TODO: integrate this into rz_analysis */
-static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *buf, int len, int step, RzOutputMode mode) {
+static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *buf, int len, int step, RzCmdStateOutput *state) {
 	if (step < 1) {
 		step = 4;
 	}
+	rz_cmd_state_output_array_start(state);
 	if (!rz_io_is_valid_offset(core->io, origin, 0) ||
 		!rz_io_is_valid_offset(core->io, offset, 0)) {
+		rz_cmd_state_output_array_end(state);
 		return;
 	}
 	for (size_t i = 0; (i + sizeof(st32)) <= len; i += step) {
@@ -1203,8 +1205,16 @@ static void _pointer_table(RzCore *core, ut64 origin, ut64 offset, const ut8 *bu
 			}
 			addr = delta;
 		}
-		rz_cons_printf(core->cons, "0x%08" PFMT64x " -> 0x%08" PFMT64x "\n", offset + i, addr);
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_o(state->d.pj);
+			pj_kn(state->d.pj, "addr", offset + i);
+			pj_kn(state->d.pj, "target", addr);
+			pj_end(state->d.pj);
+		} else {
+			rz_cons_printf(core->cons, "0x%08" PFMT64x " -> 0x%08" PFMT64x "\n", offset + i, addr);
+		}
 	}
+	rz_cmd_state_output_array_end(state);
 }
 
 /**
@@ -1934,6 +1944,11 @@ RZ_IPI RzCmdStatus rz_print_string_wrap_width_handler(RzCore *core, int argc, co
 }
 
 RZ_IPI RzCmdStatus rz_print_string_escaped_newlines_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
+	if (mode == RZ_OUTPUT_MODE_JSON) {
+		// JSON escapes the new lines anyway
+		print_json_string(core, core->block, core->blocksize, RZ_STRING_ENC_8BIT, false, false);
+		return RZ_CMD_STATUS_OK;
+	}
 	RzStrStringifyOpt opt = { 0 };
 	opt.buffer = core->block;
 	opt.length = core->blocksize;
@@ -2469,7 +2484,7 @@ RZ_IPI RzCmdStatus rz_print_delta_pointer_table_handler(RzCore *core, int argc, 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	memcpy(block, core->block, len);
-	_pointer_table(core, origin, core->offset, block, len, 4, state->mode);
+	_pointer_table(core, origin, core->offset, block, len, 4, state);
 	free(block);
 	return RZ_CMD_STATUS_OK;
 }
@@ -2536,6 +2551,9 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hex8_handler(RzCore *core, int argc, const c
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hexl_common_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state, ut8 n) {
 	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		return bool2status(rz_core_print_hexdump_byline_json(core, state->d.pj, core->offset, len, n));
+	}
 	bool hex_offset = rz_config_get_b(core->config, "hex.offset");
 	bool quiet = state->mode == RZ_OUTPUT_MODE_QUIET || state->mode == RZ_OUTPUT_MODE_QUIETEST;
 	return bool2status(rz_core_print_hexdump_byline(core, !quiet && hex_offset, core->offset, len, n));
@@ -4331,6 +4349,7 @@ RZ_IPI RzCmdStatus rz_print_calls_function_handler(RzCore *core, int argc, const
 		RZ_ANALYSIS_FCN_TYPE_FCN | RZ_ANALYSIS_FCN_TYPE_SYM);
 
 	if (!f) {
+		RZ_LOG_ERROR("core: Cannot find function at 0x%08" PFMT64x "\n", core->offset);
 		rz_cmd_state_output_array_end(state);
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -6670,9 +6689,6 @@ RZ_IPI RzCmdStatus rz_cmd_print_format_named_dot_handler(RzCore *core, int argc,
 	 * out with a clear error instead of falling through to raw-format
 	 * parsing, which would emit a string of "unknown specifier" warnings
 	 * that obscure the real problem. */
-	if (argc < 2) {
-		return print_format(core, "", mode, state);
-	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	const char *arg = argv[1];
 	const char *dot = strchr(arg, '.');
