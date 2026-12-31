@@ -6,7 +6,7 @@
 
 /**
  * \file bench_core_analysis.c
- * \brief Benchmark for rz_core_analysis_bytes(), the iterator behind `ao`.
+ * \brief Benchmarks for instruction decoding and function type propagation.
  *
  * One iteration drains the iterator over a run of identical instructions. The
  * same run is measured at doubling lengths: work that is linear in the number
@@ -71,6 +71,54 @@ static void bench_analysis_bytes(RzTable *t_out, const BenchTarget *target, ut64
 	rz_core_free(core);
 }
 
+/** \brief Measure repeated width hints in a straight-line ARM64 instruction range. */
+static bool bench_width_hint(RzTable *table) {
+	RzCore *core = rz_core_new();
+	if (!core) {
+		return false;
+	}
+	rz_config_set(core->config, "asm.arch", "arm");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_analysis_hint_set_bits(core->analysis, 0x1000, 64);
+	RZ_BENCH_RUN("rz_core_seek_arch_bits: 256 ARM64 instructions", table, 5, {
+		for (ut64 addr = 0x1000; addr < 0x1400; addr += 4) {
+			rz_core_seek_arch_bits(core, addr);
+		}
+	});
+	bool ok = rz_analysis_get_bits(core->analysis) == 64;
+	rz_core_free(core);
+	return ok;
+}
+
+/** \brief Isolate per-function type matching overhead with a short x86-64 function. */
+static bool bench_type_match(RzTable *table) {
+	RzCore *core = rz_core_new();
+	if (!core) {
+		return false;
+	}
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	const ut64 base = 0x1000;
+	const ut8 code[] = { 0x48, 0x8d, 0x47, 0x01, 0xc3 }; // lea rax, [rdi + 1]; ret
+	if (!rz_io_open_at(core->io, "malloc://128", RZ_PERM_RWX, 0644, base, NULL) ||
+		!rz_io_write_at(core->io, base, code, sizeof(code)) ||
+		!rz_core_analysis_fcn(core, base, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1)) {
+		rz_core_free(core);
+		return false;
+	}
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, base);
+	rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
+	if (!fcn || !rz_analysis_get_esil(core->analysis)) {
+		rz_core_free(core);
+		return false;
+	}
+	RZ_BENCH_RUN("rz_core_analysis_type_match: x86-64 leaf", table, 128, {
+		rz_core_analysis_type_match(core, fcn, NULL);
+	});
+	rz_core_free(core);
+	return true;
+}
+
 int main() {
 	RzTable *t = rz_table_new();
 	RZ_BENCH_TABLE_INIT(t);
@@ -81,6 +129,10 @@ int main() {
 		}
 	}
 
+	if (!bench_width_hint(t) || !bench_type_match(t)) {
+		rz_table_free(t);
+		return 1;
+	}
 	RZ_BENCH_TABLE_PRINT_AND_FREE(t);
 	return 0;
 }

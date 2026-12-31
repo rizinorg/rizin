@@ -1021,6 +1021,21 @@ static bool test_esil_trace_modes(void) {
 		rz_analysis_esil_trace_free(esil->trace);
 		esil->trace = NULL;
 	}
+	// Type propagation must leave an existing reversible trace intact.
+	const ut8 code[] = { 0x48, 0x8d, 0x47, 0x01, 0xc3 }; // lea rax, [rdi + 1]; ret
+	mu_assert_notnull(rz_io_open_at(core->io, "malloc://128", RZ_PERM_RWX, 0644, 0x1000, NULL), "map code");
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, code, sizeof(code)), "write code");
+	mu_assert_true(rz_core_analysis_fcn(core, 0x1000, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1), "analyze function");
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0x1000);
+	mu_assert_notnull(fcn, "function");
+	RzAnalysisEsilTrace *saved = rz_analysis_esil_trace_new(esil);
+	mu_assert_notnull(saved, "reversible trace");
+	esil->trace = saved;
+	rz_analysis_esil_trace_op(esil, 0x20, "7,rax,=");
+	rz_core_analysis_type_match(core, fcn, NULL);
+	mu_assert_ptreq(esil->trace, saved, "original trace restored");
+	mu_assert_eq(saved->idx, 1, "temporary trace is isolated");
+	mu_assert_eq(rz_core_esil_step_back(core), 1, "original trace remains reversible");
 	rz_core_free(core);
 	mu_end;
 }
