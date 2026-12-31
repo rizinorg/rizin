@@ -1828,7 +1828,7 @@ static RzList /*<RzSearchHit *>*/ *search_chunk(RzCore *core, RzSearchOpt *opts,
 			return NULL;
 		}
 		RzList *hits = rz_core_search_bytes(core, opts, pattern);
-		if (!hits || !rz_list_empty(hits) || *size == 1) {
+		if (!hits || !rz_list_empty(hits) || rz_interrupt_is_breaked(core->intr) || *size == 1) {
 			return hits;
 		}
 		rz_list_free(hits);
@@ -1870,11 +1870,15 @@ RZ_IPI RzCmdStatus rz_cmd_search_str_chunk_handler(RzCore *core, int argc, const
 		rz_cmd_state_output_set_columnsf(state, "xXss", "offset", "size", "flag", "detail");
 	}
 	status = RZ_CMD_STATUS_OK;
-	for (int i = 0; i < len;) {
+	for (int i = 0; i < len && !rz_interrupt_is_breaked(core->intr);) {
 		int size = RZ_MIN(chunksize, len - i);
 		RzList *hits = search_chunk(core, opts, (const ut8 *)str + i, &size);
 		if (rz_core_search_shows_hit_count(core)) {
 			rz_cons_clear_line(core->cons, stderr);
+		}
+		if (rz_interrupt_is_breaked(core->intr)) {
+			rz_list_free(hits);
+			break;
 		}
 		if (!hits) {
 			RZ_LOG_ERROR("core: Failed to search the chunk at index %d of the string.\n", i);
@@ -1890,12 +1894,19 @@ RZ_IPI RzCmdStatus rz_cmd_search_str_chunk_handler(RzCore *core, int argc, const
 		bool json = output && state->mode == RZ_OUTPUT_MODE_JSON;
 		if (json) {
 			char *hex = rz_hex_bin2strdup((const ut8 *)str + i, size);
+			if (!hex) {
+				rz_list_free(hits);
+				status = RZ_CMD_STATUS_ERROR;
+				break;
+			}
 			pj_o(state->d.pj);
-			pj_ks(state->d.pj, "chunk", rz_str_get(hex));
+			pj_ks(state->d.pj, "chunk", hex);
 			pj_ka(state->d.pj, "hits");
 			free(hex);
 		}
+		core->in_search = false;
 		cmd_core_output_search_hits(core, state, hits, nhits);
+		core->in_search = true;
 		if (json) {
 			pj_end(state->d.pj);
 			pj_end(state->d.pj);
@@ -2394,10 +2405,24 @@ RZ_IPI RzCmdStatus rz_cmd_search_pattern_handler(RzCore *core, int argc, const c
 		RZ_LOG_ERROR("Pattern size must be greater than 1.\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
+	if (ps > INT_MAX) {
+		RZ_LOG_ERROR("Pattern size is too large.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	CMD_SEARCH_BEGIN();
 	struct search_parameters param = { 0 };
 	legacy_param_setup(core, &param, RZ_OUTPUT_MODE_STANDARD);
-	rz_search_pattern_size(core->search, ps);
+	rz_search_pattern_size(core->search, (int)ps);
+	if (rz_list_empty(param.boundaries)) {
+		RzPVector *check = rz_search_pattern_find(core->search, 0, 0);
+		if (!check) {
+			RZ_LOG_ERROR("Pattern search failed.\n");
+			rz_list_free(param.boundaries);
+			CMD_SEARCH_END();
+			return RZ_CMD_STATUS_ERROR;
+		}
+		rz_pvector_free(check);
+	}
 	if (state->mode != RZ_OUTPUT_MODE_STANDARD) {
 		bool ok = search_patterns_to_state(core, param.boundaries, state);
 		rz_list_free(param.boundaries);

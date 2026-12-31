@@ -259,18 +259,20 @@ static inline void len_fixup(RzCore *core, ut64 *addr, int *len) {
 		return;
 	}
 	bool is_positive = *len > 0;
-	if (RZ_ABS(*len) > core->blocksize_max) {
+	ut32 abs_len = is_positive ? (ut32)*len : (ut32)(-(st64)*len);
+	const ut32 max_len = RZ_MIN(core->blocksize_max, (ut32)INT_MAX);
+	if (abs_len > max_len) {
 		RZ_LOG_ERROR("this <len> is too big (0x%" PFMT32x
 			     " < 0x%" PFMT32x ").",
-			*len, core->blocksize_max);
-		*len = (int)core->blocksize_max;
+			abs_len, max_len);
+		abs_len = max_len;
 	}
+	*len = (int)abs_len;
 	if (is_positive) {
 		return;
 	}
-	*len = RZ_ABS(*len);
 	if (addr) {
-		*addr = *addr - *len;
+		*addr = *addr - abs_len;
 	}
 }
 
@@ -418,12 +420,12 @@ static inline char *ut64_to_hex(const ut64 x, const ut8 width) {
  */
 RZ_API RZ_OWN char *rz_core_print_hexdump_byline_str(RZ_NONNULL RzCore *core, bool hex_offset,
 	ut64 addr, int len, ut8 size) {
-	rz_return_val_if_fail(core, false);
+	rz_return_val_if_fail(core && (size == 1 || size == 2 || size == 4 || size == 8), NULL);
 	if (!len) {
 		return NULL;
 	}
 	len_fixup(core, &addr, &len);
-	ut8 *buffer = malloc(len);
+	ut8 *buffer = RZ_NEWS0(ut8, len);
 	if (!buffer) {
 		return NULL;
 	}
@@ -486,13 +488,13 @@ RZ_IPI bool rz_core_print_hexdump_byline(RZ_NONNULL RzCore *core, bool hexoffset
  * the value points to when there is one, as `pxW` prints them.
  */
 RZ_IPI bool rz_core_print_hexdump_byline_json(RZ_NONNULL RzCore *core, RZ_NONNULL PJ *pj, ut64 addr, int len, ut8 size) {
-	rz_return_val_if_fail(core && pj, false);
+	rz_return_val_if_fail(core && pj && (size == 1 || size == 2 || size == 4 || size == 8), false);
 	if (!len) {
 		RZ_LOG_ERROR("fail to print hexdump by line at 0x%" PFMT64x "\n", addr);
 		return false;
 	}
 	len_fixup(core, &addr, &len);
-	ut8 *buffer = malloc(len);
+	ut8 *buffer = RZ_NEWS0(ut8, len);
 	if (!buffer) {
 		return false;
 	}

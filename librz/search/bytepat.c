@@ -62,11 +62,14 @@ static bool is_found(RZ_NONNULL RzPVector /*<RzSearchPattern *>*/ *patterns, RZ_
  * \return The patterns, or NULL when the pattern size or the memory are not valid.
  */
 RZ_API RZ_OWN RzPVector /*<RzSearchPattern *>*/ *rz_search_pattern_find(RZ_NONNULL RzSearch *s, ut64 from, ut64 to) {
-	rz_return_val_if_fail(s, NULL);
+	rz_return_val_if_fail(s && s->iob.read_at, NULL);
 	size_t patlen = s->pattern_size;
 	if (patlen < 1 || patlen > MAX_PATLEN) {
 		RZ_LOG_ERROR("search: Invalid pattern length (must be > 0 and <= %d)\n", MAX_PATLEN);
 		return NULL;
+	}
+	if (from >= to || to - from < patlen) {
+		return rz_pvector_new((RzPVectorFree)rz_search_pattern_free);
 	}
 	ut8 *block = malloc(BSIZE + MAX_PATLEN);
 	RzPVector *patterns = rz_pvector_new((RzPVectorFree)rz_search_pattern_free);

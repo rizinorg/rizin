@@ -158,6 +158,34 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=pxH and pxW on unmapped memory with io.ff=false
+FILE=malloc://16
+CMDS=<<EOF
+e io.ff=false
+s 0x100000
+pxH 4
+pxW 8
+EOF
+EXPECT=<<EOF
+0x00100000 0x0000
+0x00100002 0x0000
+0x00100000 0x00000000
+0x00100004 0x00000000
+EOF
+RUN
+
+NAME=pxWj on unmapped memory with io.ff=false
+FILE=malloc://16
+CMDS=<<EOF
+e io.ff=false
+s 0x100000
+pxWj 8
+EOF
+EXPECT=<<EOF
+[{"addr":1048576,"value":0},{"addr":1048580,"value":0}]
+EOF
+RUN
+
 NAME=pxq foo-bar
 FILE==
 CMDS=<<EOF
