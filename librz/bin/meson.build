@@ -313,6 +313,7 @@ rz_bin_sources = [
   'format/pe/pe64_debug.c',
   'format/pe/pemixed.c',
   'format/pe/vb6.c',
+  'format/pe/vb6_gui.c',
   'format/pyc/marshal.c',
   'format/pyc/pyc.c',
   'format/pyc/pyc_magic.c',
