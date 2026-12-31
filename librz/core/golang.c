@@ -884,6 +884,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	void **iter;
 	RzBinSection *section;
 	ut32 num_syms = 0;
+	ut64 text_size = 0;
 	GoPcLnTab pclntab = { 0 };
 	ut8 header[8] = { 0 };
 
@@ -896,6 +897,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		} else if (!pclntab.text_start &&
 			(!strcmp(section->name, ".text") || strstr(section->name, "__text"))) {
 			pclntab.text_start = rz_bin_object_addr_with_base(o, section->vaddr);
+			text_size = section->vsize ? section->vsize : section->size;
 		}
 	}
 
@@ -966,6 +968,8 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 			.pclntab_vaddr = pclntab.vaddr,
 			.funcnametab = pclntab.funcnametab,
 			.functab = pclntab.functab,
+			.text_start = pclntab.text_start,
+			.text_size = text_size,
 			.nfunctab = pclntab.nfunctab,
 			.ptrsize = orig_ptrsize,
 			.version = pclntab.version,

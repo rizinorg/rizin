@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <ctype.h>
 #include <rz_core.h>
 #include <rz_util/rz_set.h>
 #include <rz_util/rz_uleb128.h>
@@ -63,8 +64,11 @@
 typedef struct go_rtti_moduledata_t {
 	ut64 types; ///< Raw file VA of runtime.types
 	ut64 etypes; ///< Raw file VA of runtime.etypes
+	ut64 text_raw; ///< Raw file VA of runtime.text (0 if absent)
+	ut64 etext_raw; ///< Raw file VA of runtime.etext (0 if absent)
 	bool is_seq; ///< True for Go 1.27+ sequential descriptors/itabs
 	bool is_go118_layout; ///< True when Go 1.18-1.19 moduledata layout matched
+	bool has_epclntab; ///< True for Go 1.25-1.26 moduledata layout
 	ut64 typedesclen; ///< Go 1.27+: length of sequential type descriptor block
 	ut64 itaboffset; ///< Go 1.27+: offset from types to sequential itabs
 	ut64 itabsize; ///< Go 1.27+: byte size of sequential itab block
@@ -88,6 +92,9 @@ typedef struct go_rtti_ctx_t {
 	ut64 pclntab_raw;
 	ut64 funcnametab_raw;
 	ut64 functab_raw;
+	ut64 text_start_raw;
+	ut64 text_size;
+	ut64 map_type_size;
 	ut32 nfunctab;
 	ut32 ptrsize;
 	ut16 version;
@@ -95,9 +102,14 @@ typedef struct go_rtti_ctx_t {
 	bool varint_names;
 	bool field_offset_shifted;
 	GoRttiModuleData md;
+	const RzSetU *visited_types;
 	ut32 n_types_flagged;
 	ut32 n_structs_saved;
 	ut32 n_itabs_flagged;
+	ut32 n_classes_created;
+	ut32 n_methods_saved;
+	ut32 n_vtables_saved;
+	ut32 n_xrefs_saved;
 } GoRttiCtx;
 
 static inline ut64 go_align_up(ut64 val, ut64 align) {
@@ -324,7 +336,14 @@ static bool go_rtti_parse_moduledata(const GoRttiCtx *ctx, ut64 md_io_va, RZ_OUT
 		if (w[3] != ctx->functab_raw || w[4] != (ut64)ctx->nfunctab + 1 || w[4] != w[5]) {
 			return false;
 		}
-		return go_rtti_try_link_layout(ctx, w, 25, 27, 30, 33, md);
+		if (!go_rtti_try_link_layout(ctx, w, 25, 27, 30, 33, md)) {
+			return false;
+		}
+		if (w[12] && w[13] > w[12]) {
+			md->text_raw = w[12];
+			md->etext_raw = w[13];
+		}
+		return true;
 	}
 	// Go 1.16+: w[0]=pcHeader, w[1]=funcnametab.ptr, w[16]=ftab.ptr, w[17]=ftab.len==nfunc+1
 	if (ctx->funcnametab_raw && w[1] != ctx->funcnametab_raw) {
@@ -333,34 +352,34 @@ static bool go_rtti_parse_moduledata(const GoRttiCtx *ctx, ut64 md_io_va, RZ_OUT
 	if (w[16] != ctx->functab_raw || w[17] != (ut64)ctx->nfunctab + 1 || w[17] != w[18]) {
 		return false;
 	}
+	bool ok = false;
 	if (ctx->version == GO_RTTI_VER_1_16) {
-		return go_rtti_try_link_layout(ctx, w, 35, 37, 40, 43, md);
-	}
-	if (ctx->version == GO_RTTI_VER_1_18) {
-		if (go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md)) {
+		ok = go_rtti_try_link_layout(ctx, w, 35, 37, 40, 43, md);
+	} else if (ctx->version == GO_RTTI_VER_1_18) {
+		ok = go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md);
+		if (ok) {
 			md->is_go118_layout = true;
-			return true;
 		}
-		return false;
-	}
-	// GO_1_20 covers Go 1.20-1.27+ (and obfuscated 1.18+ fallback).
-	if (go_rtti_try_seq_layout(ctx, w, md)) {
-		return true;
-	}
-	// Go 1.25-1.26 (epclntab at w[41])
-	if (go_rtti_try_link_layout(ctx, w, 37, 42, 45, 48, md)) {
-		return true;
-	}
-	// Go 1.20-1.24
-	if (go_rtti_try_link_layout(ctx, w, 37, 41, 44, 47, md)) {
-		return true;
-	}
-	// Fallback for obfuscated Go 1.18-1.19 binaries classified as GO_1_20
-	if (go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md)) {
+	} else if (go_rtti_try_seq_layout(ctx, w, md)) {
+		// Go 1.27+ sequential descriptors/itabs
+		ok = true;
+	} else if (go_rtti_try_link_layout(ctx, w, 37, 42, 45, 48, md)) {
+		// Go 1.25-1.26 (epclntab at w[41])
+		md->has_epclntab = true;
+		ok = true;
+	} else if (go_rtti_try_link_layout(ctx, w, 37, 41, 44, 47, md)) {
+		// Go 1.20-1.24
+		ok = true;
+	} else if (go_rtti_try_link_layout(ctx, w, 35, 39, 42, 45, md)) {
+		// Fallback for obfuscated Go 1.18-1.19 binaries classified as GO_1_20
 		md->is_go118_layout = true;
-		return true;
+		ok = true;
 	}
-	return false;
+	if (ok && w[22] && w[23] > w[22]) {
+		md->text_raw = w[22];
+		md->etext_raw = w[23];
+	}
+	return ok;
 }
 
 static bool go_rtti_skip_scan_section(const RzBinSection *sec) {
@@ -624,20 +643,53 @@ static bool go_rtti_detect_field_offset_shifted(const GoRttiCtx *ctx,
 	return shifted_votes > unshifted_votes;
 }
 
+static ut64 go_rtti_detect_map_type_size(const GoRttiCtx *ctx) {
+	if (ctx->md.is_seq) {
+		// Go 1.27+ mapsplitgroup abi.MapType
+		return ctx->ptrsize == 8 ? 136 : 76;
+	}
+	if (ctx->md.has_epclntab) {
+		// Go 1.25-1.26 SwissMap abi.MapType
+		return ctx->ptrsize == 8 ? 112 : 64;
+	}
+	if (ctx->obj && ctx->obj->info && RZ_STR_ISNOTEMPTY(ctx->obj->info->compiler)) {
+		const char *p = strstr(ctx->obj->info->compiler, "go1.");
+		if (p && strtoull(p + 4, NULL, 10) >= 24) {
+			return ctx->ptrsize == 8 ? 112 : 64;
+		}
+	}
+	// Go 1.12-1.23 legacy abi.MapType
+	return ctx->ptrsize == 8 ? 88 : 56;
+}
+
+static ut64 go_rtti_uncommon_offset(const GoRttiCtx *ctx, ut8 kind) {
+	switch (kind) {
+	case GO_KIND_ARRAY:
+		return ctx->ptrsize == 8 ? 72 : 44;
+	case GO_KIND_CHAN:
+		return ctx->ptrsize == 8 ? 64 : 40;
+	case GO_KIND_FUNC:
+		return ctx->ptrsize == 8 ? 56 : 36;
+	case GO_KIND_INTERFACE:
+	case GO_KIND_STRUCT:
+		return ctx->ptrsize == 8 ? 80 : 48;
+	case GO_KIND_MAP:
+		return ctx->map_type_size;
+	case GO_KIND_POINTER:
+	case GO_KIND_SLICE:
+		return ctx->ptrsize == 8 ? 56 : 36;
+	default:
+		return go_rtti_abi_type_size(ctx);
+	}
+}
+
 static bool go_rtti_seq_descriptor_size(const GoRttiCtx *ctx, ut64 td_raw,
 	const GoRttiTypeHdr *hdr, ut64 end_raw, RZ_OUT ut64 *out_size) {
-	ut64 base = go_rtti_abi_type_size(ctx);
+	ut64 base = go_rtti_uncommon_offset(ctx, hdr->kind);
 	ut64 add = 0;
+	ut64 abi_sz = go_rtti_abi_type_size(ctx);
 	switch (hdr->kind) {
-	case GO_KIND_ARRAY:
-		base = ctx->ptrsize == 8 ? 72 : 44;
-		break;
-	case GO_KIND_CHAN:
-		base = ctx->ptrsize == 8 ? 64 : 40;
-		break;
 	case GO_KIND_FUNC: {
-		base = ctx->ptrsize == 8 ? 56 : 36;
-		ut64 abi_sz = go_rtti_abi_type_size(ctx);
 		ut16 in_cnt = 0;
 		ut16 out_cnt = 0;
 		if (!go_rtti_read_raw_u16(ctx, td_raw + abi_sz, &in_cnt) ||
@@ -652,8 +704,6 @@ static bool go_rtti_seq_descriptor_size(const GoRttiCtx *ctx, ut64 td_raw,
 		break;
 	}
 	case GO_KIND_INTERFACE: {
-		base = ctx->ptrsize == 8 ? 80 : 48;
-		ut64 abi_sz = go_rtti_abi_type_size(ctx);
 		ut64 mlen = 0;
 		if (!go_rtti_read_raw_word(ctx, td_raw + abi_sz + 2 * ctx->ptrsize, &mlen) ||
 			mlen > GO_RTTI_MAX_METHODS) {
@@ -662,17 +712,7 @@ static bool go_rtti_seq_descriptor_size(const GoRttiCtx *ctx, ut64 td_raw,
 		add = mlen * GO_IMETHOD_SIZE;
 		break;
 	}
-	case GO_KIND_MAP:
-		// Go 1.27+ mapsplitgroup abi.MapType
-		base = ctx->ptrsize == 8 ? 136 : 76;
-		break;
-	case GO_KIND_POINTER:
-	case GO_KIND_SLICE:
-		base = ctx->ptrsize == 8 ? 56 : 36;
-		break;
 	case GO_KIND_STRUCT: {
-		base = ctx->ptrsize == 8 ? 80 : 48;
-		ut64 abi_sz = go_rtti_abi_type_size(ctx);
 		ut64 flen = 0;
 		if (!go_rtti_read_raw_word(ctx, td_raw + abi_sz + 2 * ctx->ptrsize, &flen) ||
 			flen > GO_RTTI_MAX_STRUCT_FIELDS) {
@@ -859,6 +899,10 @@ static void go_rtti_set_type_flag(GoRttiCtx *ctx, ut64 td_raw, const char *name)
 	ctx->n_types_flagged++;
 }
 
+static bool go_rtti_is_qual_ident_char(unsigned char c) {
+	return isalnum(c) || c == '_' || c == '.' || c == '/' || c == '-';
+}
+
 static bool go_rtti_sanitize_struct_name(const char *raw, RZ_OUT char *out, size_t out_cap) {
 	if (RZ_STR_ISEMPTY(raw) || out_cap < 2) {
 		return false;
@@ -871,20 +915,118 @@ static bool go_rtti_sanitize_struct_name(const char *raw, RZ_OUT char *out, size
 	}
 	size_t len = strlen(raw);
 	if (len >= out_cap) {
-		len = out_cap - 1;
+		return false;
 	}
+	bool base_has_dot = false;
+	bool base_has_alpha = false;
+	bool in_generic = false;
+	bool generic_closed = false;
+	bool generic_has_alpha = false;
+	int bracket_depth = 0;
+	size_t base_end = 0;
+	size_t generic_start = 0;
+
 	for (size_t i = 0; i < len; i++) {
 		unsigned char c = (unsigned char)raw[i];
 		if (c < 0x20 || c >= 0x7f) {
 			return false;
 		}
-		if (c == ',' || c == '=' || c == ';' || c == ' ' || c == '\t') {
-			out[i] = '_';
+		if (!in_generic) {
+			if (c == '[') {
+				if (i == 0 || !base_has_dot || !base_has_alpha) {
+					return false;
+				}
+				// Ensure base identifier does not end with '.', '/', or '-'.
+				char prev = out[i - 1];
+				if (prev == '.' || prev == '/' || prev == '-') {
+					out[i - 1] = '_';
+				}
+				in_generic = true;
+				bracket_depth = 1;
+				generic_start = i;
+				out[i] = '[';
+				continue;
+			}
+			if (c == ']') {
+				return false;
+			}
+			if (!go_rtti_is_qual_ident_char(c)) {
+				out[i] = '_';
+				base_has_alpha = true;
+			} else if (c == '.' || c == '/') {
+				if (i == 0 || out[i - 1] == '.' || out[i - 1] == '/' || out[i - 1] == '-') {
+					out[i] = '_';
+					base_has_alpha = true;
+				} else {
+					out[i] = (char)c;
+					if (c == '.') {
+						base_has_dot = true;
+					}
+				}
+			} else if (c == '-') {
+				if (i == 0 || out[i - 1] == '.' || out[i - 1] == '/') {
+					out[i] = '_';
+					base_has_alpha = true;
+				} else {
+					out[i] = '-';
+				}
+			} else {
+				out[i] = (char)c;
+				if (isalpha(c) || c == '_') {
+					base_has_alpha = true;
+				}
+			}
+			base_end = i + 1;
 		} else {
-			out[i] = (char)c;
+			if (generic_closed) {
+				// Reject trailing characters after the generic `[...]` suffix.
+				return false;
+			}
+			if (c == '[') {
+				bracket_depth++;
+				if (bracket_depth > 8) {
+					return false;
+				}
+				out[i] = '[';
+			} else if (c == ']') {
+				bracket_depth--;
+				out[i] = ']';
+				if (bracket_depth == 0) {
+					generic_closed = true;
+				}
+			} else if (go_rtti_is_qual_ident_char(c) || c == '*') {
+				out[i] = (char)c;
+				if (isalpha(c) || c == '_') {
+					generic_has_alpha = true;
+				}
+			} else {
+				out[i] = '_';
+				generic_has_alpha = true;
+			}
 		}
 	}
 	out[len] = '\0';
+	if (!base_end || !base_has_alpha) {
+		return false;
+	}
+	if (in_generic) {
+		if (bracket_depth != 0 || !generic_closed || len - generic_start <= 2 || !generic_has_alpha) {
+			return false;
+		}
+	} else {
+		char last = out[base_end - 1];
+		if (last == '.' || last == '/' || last == '-') {
+			out[base_end - 1] = '_';
+		}
+		if (!base_has_dot) {
+			// Dotless names go through the C parser; sanitize '/' and '-' to '_'.
+			for (size_t i = 0; i < base_end; i++) {
+				if (out[i] == '/' || out[i] == '-') {
+					out[i] = '_';
+				}
+			}
+		}
+	}
 	return out[0] != '\0';
 }
 
@@ -969,6 +1111,28 @@ static RZ_OWN RzType *go_rtti_make_struct_or_words(const RzTypeDB *typedb,
 		fallback_words);
 }
 
+static bool go_rtti_named_struct_resolvable(const GoRttiCtx *ctx, const RzTypeDB *typedb,
+	ut64 td_raw, const GoRttiTypeHdr *hdr, const char *sname) {
+	if (rz_type_db_get_base_type(typedb, sname)) {
+		return true;
+	}
+	if (!ctx->visited_types || !rz_set_u_contains(ctx->visited_types, td_raw)) {
+		return false;
+	}
+	ut64 abi_sz = go_rtti_abi_type_size(ctx);
+	ut64 fields_ptr = 0;
+	ut64 fields_len = 0;
+	if (!go_rtti_read_raw_word(ctx, td_raw + abi_sz + ctx->ptrsize, &fields_ptr) ||
+		!go_rtti_read_raw_word(ctx, td_raw + abi_sz + 2 * ctx->ptrsize, &fields_len) ||
+		fields_len > GO_RTTI_MAX_STRUCT_FIELDS) {
+		return false;
+	}
+	if (fields_len == 0) {
+		return hdr->size == 0;
+	}
+	return go_rtti_raw_range_mapped(ctx, fields_ptr, fields_len * (3 * ctx->ptrsize));
+}
+
 static RZ_OWN RzType *go_rtti_build_rz_type(const GoRttiCtx *ctx, const RzTypeDB *typedb,
 	ut64 td_raw, ut32 depth) {
 	if (depth > GO_RTTI_MAX_TYPE_DEPTH) {
@@ -1031,10 +1195,24 @@ static RZ_OWN RzType *go_rtti_build_rz_type(const GoRttiCtx *ctx, const RzTypeDB
 		GoRttiTypeHdr ehdr = { 0 };
 		if (depth < GO_RTTI_MAX_TYPE_DEPTH &&
 			go_rtti_read_raw_word(ctx, td_raw + abi_sz, &elem_raw) &&
-			go_rtti_read_type_hdr(ctx, elem_raw, &ehdr) &&
-			ehdr.kind != GO_KIND_STRUCT && ehdr.kind != GO_KIND_ARRAY) {
-			return go_rtti_make_ptr(typedb,
-				go_rtti_build_rz_type(ctx, typedb, elem_raw, depth + 1));
+			go_rtti_read_type_hdr(ctx, elem_raw, &ehdr)) {
+			if (ehdr.kind == GO_KIND_STRUCT) {
+				if (ehdr.tflag & GO_TFLAG_NAMED) {
+					char raw_sname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+					char sname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+					if (go_rtti_read_type_name(ctx, &ehdr, raw_sname, sizeof(raw_sname)) &&
+						go_rtti_sanitize_struct_name(raw_sname, sname, sizeof(sname)) &&
+						go_rtti_named_struct_resolvable(ctx, typedb, elem_raw, &ehdr, sname)) {
+						return go_rtti_make_ptr(typedb,
+							go_rtti_make_ident(typedb, sname, RZ_TYPE_IDENTIFIER_KIND_STRUCT));
+					}
+				}
+				return go_rtti_make_void_ptr(typedb);
+			}
+			if (ehdr.kind != GO_KIND_ARRAY) {
+				return go_rtti_make_ptr(typedb,
+					go_rtti_build_rz_type(ctx, typedb, elem_raw, depth + 1));
+			}
 		}
 		return go_rtti_make_void_ptr(typedb);
 	}
@@ -1055,13 +1233,23 @@ static RZ_OWN RzType *go_rtti_build_rz_type(const GoRttiCtx *ctx, const RzTypeDB
 		}
 		return go_rtti_make_ident(typedb, "uint8_t", RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED);
 	}
-	case GO_KIND_STRUCT:
+	case GO_KIND_STRUCT: {
+		if (hdr.tflag & GO_TFLAG_NAMED) {
+			char raw_sname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+			char sname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+			if (go_rtti_read_type_name(ctx, &hdr, raw_sname, sizeof(raw_sname)) &&
+				go_rtti_sanitize_struct_name(raw_sname, sname, sizeof(sname)) &&
+				go_rtti_named_struct_resolvable(ctx, typedb, td_raw, &hdr, sname)) {
+				return go_rtti_make_ident(typedb, sname, RZ_TYPE_IDENTIFIER_KIND_STRUCT);
+			}
+		}
 		if (hdr.size > 0 && hdr.size <= GO_RTTI_MAX_EMBED_SIZE) {
 			return go_rtti_make_array(typedb,
 				go_rtti_make_ident(typedb, "uint8_t", RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED),
 				(size_t)hdr.size);
 		}
 		return go_rtti_make_ident(typedb, "uint8_t", RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED);
+	}
 	case GO_KIND_CHAN:
 	case GO_KIND_FUNC:
 	case GO_KIND_MAP:
@@ -1085,11 +1273,14 @@ static void go_rtti_register_struct(GoRttiCtx *ctx, RzTypeDB *typedb, ut64 td_ra
 	ut64 fields_len = 0;
 	if (!go_rtti_read_raw_word(ctx, td_raw + abi_sz + ctx->ptrsize, &fields_ptr) ||
 		!go_rtti_read_raw_word(ctx, td_raw + abi_sz + 2 * ctx->ptrsize, &fields_len) ||
-		!fields_len || fields_len > GO_RTTI_MAX_STRUCT_FIELDS) {
+		fields_len > GO_RTTI_MAX_STRUCT_FIELDS) {
+		return;
+	}
+	if (fields_len == 0 && hdr->size != 0) {
 		return;
 	}
 	ut64 field_stride = 3 * ctx->ptrsize;
-	if (!go_rtti_raw_range_mapped(ctx, fields_ptr, fields_len * field_stride)) {
+	if (fields_len > 0 && !go_rtti_raw_range_mapped(ctx, fields_ptr, fields_len * field_stride)) {
 		return;
 	}
 
@@ -1104,57 +1295,59 @@ static void go_rtti_register_struct(GoRttiCtx *ctx, RzTypeDB *typedb, ut64 td_ra
 	}
 	bt->size = (hdr->size <= UT64_MAX / 8) ? (hdr->size * 8) : 0;
 
-	RzSetS *seen_fields = rz_set_s_new(HT_STR_DUP);
-	if (!seen_fields) {
-		rz_type_base_type_free(bt);
-		return;
-	}
-	for (ut64 fi = 0; fi < fields_len; fi++) {
-		ut64 fbase = fields_ptr + fi * field_stride;
-		ut64 fname_raw = 0;
-		ut64 ftyp_raw = 0;
-		ut64 foff_raw = 0;
-		if (!go_rtti_read_raw_word(ctx, fbase, &fname_raw) ||
-			!go_rtti_read_raw_word(ctx, fbase + ctx->ptrsize, &ftyp_raw) ||
-			!go_rtti_read_raw_word(ctx, fbase + 2 * ctx->ptrsize, &foff_raw)) {
-			break;
+	if (fields_len > 0) {
+		RzSetS *seen_fields = rz_set_s_new(HT_STR_DUP);
+		if (!seen_fields) {
+			rz_type_base_type_free(bt);
+			return;
 		}
-		ut64 foff = ctx->field_offset_shifted ? (foff_raw >> 1) : foff_raw;
-		if (foff > hdr->size) {
-			continue;
+		for (ut64 fi = 0; fi < fields_len; fi++) {
+			ut64 fbase = fields_ptr + fi * field_stride;
+			ut64 fname_raw = 0;
+			ut64 ftyp_raw = 0;
+			ut64 foff_raw = 0;
+			if (!go_rtti_read_raw_word(ctx, fbase, &fname_raw) ||
+				!go_rtti_read_raw_word(ctx, fbase + ctx->ptrsize, &ftyp_raw) ||
+				!go_rtti_read_raw_word(ctx, fbase + 2 * ctx->ptrsize, &foff_raw)) {
+				break;
+			}
+			ut64 foff = ctx->field_offset_shifted ? (foff_raw >> 1) : foff_raw;
+			if (foff > hdr->size) {
+				continue;
+			}
+			char raw_fname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+			(void)go_rtti_read_name_at(ctx, fname_raw, false, raw_fname, sizeof(raw_fname));
+			char clean_fname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+			go_rtti_sanitize_field_name(raw_fname, fi, clean_fname, sizeof(clean_fname));
+			if (rz_set_s_contains(seen_fields, clean_fname)) {
+				snprintf(clean_fname, sizeof(clean_fname), "field_%" PFMT64u, fi);
+			}
+			if (rz_set_s_contains(seen_fields, clean_fname)) {
+				continue;
+			}
+			RzType *mtype = go_rtti_build_rz_type(ctx, typedb, ftyp_raw, 0);
+			if (!mtype) {
+				continue;
+			}
+			RzTypeStructMember memb = {
+				.name = rz_str_dup(clean_fname),
+				.type = mtype,
+				.offset = (size_t)foff,
+				.size = 0,
+			};
+			if (!memb.name || !rz_vector_push(&bt->struct_data.members, &memb)) {
+				free(memb.name);
+				rz_type_free(memb.type);
+				continue;
+			}
+			rz_set_s_add(seen_fields, clean_fname);
 		}
-		char raw_fname[GO_RTTI_MAX_NAME_LEN] = { 0 };
-		(void)go_rtti_read_name_at(ctx, fname_raw, false, raw_fname, sizeof(raw_fname));
-		char clean_fname[GO_RTTI_MAX_NAME_LEN] = { 0 };
-		go_rtti_sanitize_field_name(raw_fname, fi, clean_fname, sizeof(clean_fname));
-		if (rz_set_s_contains(seen_fields, clean_fname)) {
-			snprintf(clean_fname, sizeof(clean_fname), "field_%" PFMT64u, fi);
-		}
-		if (rz_set_s_contains(seen_fields, clean_fname)) {
-			continue;
-		}
-		RzType *mtype = go_rtti_build_rz_type(ctx, typedb, ftyp_raw, 0);
-		if (!mtype) {
-			continue;
-		}
-		RzTypeStructMember memb = {
-			.name = rz_str_dup(clean_fname),
-			.type = mtype,
-			.offset = (size_t)foff,
-			.size = 0,
-		};
-		if (!memb.name || !rz_vector_push(&bt->struct_data.members, &memb)) {
-			free(memb.name);
-			rz_type_free(memb.type);
-			continue;
-		}
-		rz_set_s_add(seen_fields, clean_fname);
-	}
-	rz_set_s_free(seen_fields);
+		rz_set_s_free(seen_fields);
 
-	if (rz_vector_empty(&bt->struct_data.members)) {
-		rz_type_base_type_free(bt);
-		return;
+		if (rz_vector_empty(&bt->struct_data.members)) {
+			rz_type_base_type_free(bt);
+			return;
+		}
 	}
 	// rz_type_db_save_base_type frees bt on failure.
 	if (rz_type_db_save_base_type(typedb, bt)) {
@@ -1162,24 +1355,298 @@ static void go_rtti_register_struct(GoRttiCtx *ctx, RzTypeDB *typedb, ut64 td_ra
 	}
 }
 
-static void go_rtti_flag_itab(GoRttiCtx *ctx, ut64 itab_raw, ut64 inter_raw, ut64 concrete_raw, ut64 itab_sz) {
+static bool go_rtti_resolve_text_off(const GoRttiCtx *ctx, st32 text_off, RZ_OUT ut64 *out_io) {
+	if (text_off == -1 || text_off == 0 || !ctx->text_start_raw || !ctx->text_size) {
+		return false;
+	}
+	ut64 rel = (ut64)(ut32)text_off;
+	if (rel >= ctx->text_size || UT64_ADD_OVFCHK(ctx->text_start_raw, rel)) {
+		return false;
+	}
+	return go_rtti_to_io(ctx, ctx->text_start_raw + rel, out_io);
+}
+
+static bool go_rtti_is_valid_code_addr(const GoRttiCtx *ctx, ut64 raw_va, RZ_OUT ut64 *out_io) {
 	ut64 io_va = 0;
-	if (!go_rtti_to_io(ctx, itab_raw, &io_va)) {
+	if (!go_rtti_to_io(ctx, raw_va, &io_va)) {
+		return false;
+	}
+	if (ctx->text_start_raw && ctx->text_size &&
+		!UT64_ADD_OVFCHK(ctx->text_start_raw, ctx->text_size) &&
+		raw_va >= ctx->text_start_raw && raw_va < ctx->text_start_raw + ctx->text_size) {
+		*out_io = io_va;
+		return true;
+	}
+	if (ctx->obj) {
+		const RzBinSection *sec = rz_bin_get_section_at(ctx->obj, io_va, true);
+		if (sec && (sec->perm & RZ_PERM_X)) {
+			*out_io = io_va;
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool go_rtti_sanitize_class_name(const char *raw, bool strip_ptr,
+	RZ_OUT char *out, size_t out_cap) {
+	if (RZ_STR_ISEMPTY(raw) || out_cap < 2) {
+		return false;
+	}
+	if (strip_ptr && raw[0] == '*') {
+		raw++;
+	}
+	return go_rtti_sanitize_struct_name(raw, out, out_cap);
+}
+
+static bool go_rtti_sanitize_method_name(const char *raw, RZ_OUT char *out, size_t out_cap) {
+	if (RZ_STR_ISEMPTY(raw) || out_cap < 2) {
+		return false;
+	}
+	size_t len = strlen(raw);
+	if (len >= out_cap) {
+		len = out_cap - 1;
+	}
+	for (size_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)raw[i];
+		if (c < 0x20 || c >= 0x7f) {
+			return false;
+		}
+		if (c == ',' || c == '=' || c == ';' || c == ' ' || c == '\t') {
+			out[i] = '_';
+		} else {
+			out[i] = (char)c;
+		}
+	}
+	out[len] = '\0';
+	return out[0] != '\0';
+}
+
+static void go_rtti_ensure_class(GoRttiCtx *ctx, const char *class_name) {
+	RzAnalysis *analysis = ctx->core->analysis;
+	if (!rz_analysis_class_exists(analysis, class_name)) {
+		if (rz_analysis_class_create(analysis, class_name) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+			ctx->n_classes_created++;
+		}
+	}
+}
+
+static bool go_rtti_add_class_method(GoRttiCtx *ctx, const char *class_name,
+	const char *raw_mname, ut64 addr, st64 vtable_offset) {
+	char clean_mname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+	if (!go_rtti_sanitize_method_name(raw_mname, clean_mname, sizeof(clean_mname))) {
+		return false;
+	}
+	char *key_name = rz_str_sanitize_sdb_key(clean_mname);
+	if (!key_name) {
+		return false;
+	}
+	go_rtti_ensure_class(ctx, class_name);
+
+	RzAnalysis *analysis = ctx->core->analysis;
+	RzAnalysisMethod existing = { 0 };
+	bool existed = rz_analysis_class_method_get(analysis, class_name, key_name, &existing) == RZ_ANALYSIS_CLASS_ERR_SUCCESS;
+	if (existed) {
+		bool keep_existing = (vtable_offset < 0) || (existing.vtable_offset >= 0);
+		rz_analysis_class_method_fini(&existing);
+		if (keep_existing) {
+			free(key_name);
+			return false;
+		}
+	}
+
+	char *real_name = rz_str_dup(clean_mname);
+	if (!real_name) {
+		free(key_name);
+		return false;
+	}
+	RzAnalysisMethod meth = {
+		.name = key_name,
+		.real_name = real_name,
+		.addr = addr,
+		.vtable_offset = vtable_offset,
+		.method_type = vtable_offset >= 0
+			? RZ_ANALYSIS_CLASS_METHOD_VIRTUAL
+			: RZ_ANALYSIS_CLASS_METHOD_DEFAULT,
+	};
+	RzAnalysisClassErr err = rz_analysis_class_method_set(analysis, class_name, &meth);
+	rz_analysis_class_method_fini(&meth);
+	if (err == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+		if (!existed) {
+			ctx->n_methods_saved++;
+		}
+		return true;
+	}
+	return false;
+}
+
+static void go_rtti_recover_uncommon_methods(GoRttiCtx *ctx, ut64 td_raw,
+	const GoRttiTypeHdr *hdr, const char *raw_name) {
+	if (!(hdr->tflag & GO_TFLAG_UNCOMMON) || hdr->kind == GO_KIND_INTERFACE) {
 		return;
 	}
+	bool is_ptr = hdr->kind == GO_KIND_POINTER;
+	if (!is_ptr && !(hdr->tflag & GO_TFLAG_NAMED)) {
+		return;
+	}
+	char cname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+	if (!go_rtti_sanitize_class_name(raw_name, is_ptr, cname, sizeof(cname))) {
+		return;
+	}
+	ut64 udelta = go_rtti_uncommon_offset(ctx, hdr->kind);
+	if (UT64_ADD_OVFCHK(td_raw, udelta)) {
+		return;
+	}
+	ut64 uoff = td_raw + udelta;
+	ut8 ubuf[GO_UNCOMMON_SIZE] = { 0 };
+	if (!go_rtti_in_types_range(ctx, uoff, GO_UNCOMMON_SIZE) ||
+		!go_rtti_read_raw_exact(ctx, uoff, ubuf, sizeof(ubuf))) {
+		return;
+	}
+	ut16 mcount = rz_read_ble16(ubuf + 4, ctx->big_endian);
+	ut16 xcount = rz_read_ble16(ubuf + 6, ctx->big_endian);
+	ut32 moff = rz_read_ble32(ubuf + 8, ctx->big_endian);
+	if (!mcount || mcount > GO_RTTI_MAX_METHODS || xcount > mcount ||
+		moff < GO_UNCOMMON_SIZE || UT64_ADD_OVFCHK(uoff, moff)) {
+		return;
+	}
+	ut64 methods_base = uoff + moff;
+	ut64 methods_bytes = (ut64)mcount * GO_METHOD_SIZE;
+	if (!go_rtti_in_types_range(ctx, methods_base, methods_bytes)) {
+		return;
+	}
+
+	ut64 types_span = ctx->md.etypes - ctx->md.types;
+	for (ut16 i = 0; i < mcount; i++) {
+		if (rz_interrupt_is_breaked(ctx->core->intr)) {
+			break;
+		}
+		ut8 mbuf[GO_METHOD_SIZE] = { 0 };
+		if (!go_rtti_read_raw_exact(ctx, methods_base + (ut64)i * GO_METHOD_SIZE,
+			    mbuf, sizeof(mbuf))) {
+			break;
+		}
+		st32 name_off = (st32)rz_read_ble32(mbuf + 0, ctx->big_endian);
+		st32 ifn = (st32)rz_read_ble32(mbuf + 8, ctx->big_endian);
+		st32 tfn = (st32)rz_read_ble32(mbuf + 12, ctx->big_endian);
+		st32 fn_off = (tfn != -1 && tfn != 0) ? tfn : ifn;
+		ut64 meth_io = 0;
+		if (!go_rtti_resolve_text_off(ctx, fn_off, &meth_io)) {
+			continue;
+		}
+		if (name_off <= 0 || (ut64)name_off >= types_span) {
+			continue;
+		}
+		char mname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+		if (!go_rtti_read_name_at(ctx, ctx->md.types + (ut64)name_off, false,
+			    mname, sizeof(mname))) {
+			continue;
+		}
+		go_rtti_add_class_method(ctx, cname, mname, meth_io, -1);
+	}
+}
+
+static void go_rtti_recover_itab_class(GoRttiCtx *ctx, ut64 itab_raw, ut64 itab_io,
+	ut64 inter_raw, const GoRttiTypeHdr *chdr, const char *raw_iname, const char *raw_cname,
+	ut64 fun0_off) {
+	char iname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+	char cname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+	if (!go_rtti_sanitize_class_name(raw_iname, false, iname, sizeof(iname)) ||
+		!go_rtti_sanitize_class_name(raw_cname, chdr->kind == GO_KIND_POINTER, cname, sizeof(cname)) ||
+		!strcmp(iname, cname)) {
+		return;
+	}
+
+	RzAnalysis *analysis = ctx->core->analysis;
+	go_rtti_ensure_class(ctx, iname);
+	go_rtti_ensure_class(ctx, cname);
+
+	char *sanitized_base = rz_str_sanitize_sdb_key(iname);
+	char *sanitized_class = rz_str_sanitize_sdb_key(cname);
+	if (sanitized_base && sanitized_class && strcmp(sanitized_base, sanitized_class)) {
+		RzAnalysisBaseClass base = {
+			.id = NULL,
+			.offset = 0,
+			.class_name = sanitized_base,
+		};
+		rz_analysis_class_base_set(analysis, cname, &base);
+		rz_analysis_class_base_fini(&base);
+	} else {
+		free(sanitized_base);
+	}
+	free(sanitized_class);
+
+	ut64 abi_sz = go_rtti_abi_type_size(ctx);
+	ut64 imeth_ptr = 0;
+	ut64 n_methods = 0;
+	if (!go_rtti_read_raw_word(ctx, inter_raw + abi_sz + ctx->ptrsize, &imeth_ptr) ||
+		!go_rtti_read_raw_word(ctx, inter_raw + abi_sz + 2 * ctx->ptrsize, &n_methods) ||
+		!n_methods || n_methods > GO_RTTI_MAX_METHODS) {
+		return;
+	}
+	ut64 vtable_size = n_methods * ctx->ptrsize;
+	if (UT64_ADD_OVFCHK(itab_raw, fun0_off) || UT64_ADD_OVFCHK(itab_io, fun0_off) ||
+		!go_rtti_raw_range_mapped(ctx, itab_raw + fun0_off, vtable_size)) {
+		return;
+	}
+	bool has_imeths = imeth_ptr &&
+		go_rtti_raw_range_mapped(ctx, imeth_ptr, n_methods * GO_IMETHOD_SIZE);
+	ut64 types_span = ctx->md.etypes - ctx->md.types;
+	bool vtable_registered = false;
+
+	for (ut64 k = 0; k < n_methods; k++) {
+		if (rz_interrupt_is_breaked(ctx->core->intr)) {
+			break;
+		}
+		ut64 slot_off = k * ctx->ptrsize;
+		ut64 fun_raw = 0;
+		ut64 fun_io = 0;
+		if (!go_rtti_read_raw_word(ctx, itab_raw + fun0_off + slot_off, &fun_raw) ||
+			!go_rtti_is_valid_code_addr(ctx, fun_raw, &fun_io)) {
+			continue;
+		}
+		if (!vtable_registered) {
+			RzAnalysisVTable vt = {
+				.id = NULL,
+				.offset = 0,
+				.addr = itab_io + fun0_off,
+				.size = vtable_size,
+			};
+			if (rz_analysis_class_vtable_set(analysis, cname, &vt) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+				ctx->n_vtables_saved++;
+			}
+			rz_analysis_class_vtable_fini(&vt);
+			vtable_registered = true;
+		}
+		ut64 slot_io = itab_io + fun0_off + slot_off;
+		if (rz_analysis_xrefs_set(analysis, slot_io, fun_io, RZ_ANALYSIS_XREF_TYPE_DATA)) {
+			ctx->n_xrefs_saved++;
+		}
+		char mname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+		bool got_name = false;
+		if (has_imeths) {
+			st32 im_name_off = 0;
+			if (go_rtti_read_raw_i32(ctx, imeth_ptr + k * GO_IMETHOD_SIZE, &im_name_off) &&
+				im_name_off > 0 && (ut64)im_name_off < types_span) {
+				got_name = go_rtti_read_name_at(ctx, ctx->md.types + (ut64)im_name_off,
+					false, mname, sizeof(mname));
+			}
+		}
+		if (!got_name) {
+			snprintf(mname, sizeof(mname), "itab_method_%" PFMT64u, k);
+		}
+		go_rtti_add_class_method(ctx, cname, mname, fun_io, (st64)slot_off);
+	}
+}
+
+static void go_rtti_flag_itab(GoRttiCtx *ctx, ut64 io_va, const char *raw_iname,
+	const char *raw_cname, ut64 itab_sz) {
 	if (go_rtti_has_flag_prefix_at(ctx->core->flags, io_va, "go.itab.")) {
 		return;
 	}
-	GoRttiTypeHdr ihdr = { 0 };
-	GoRttiTypeHdr chdr = { 0 };
 	char iname[GO_RTTI_MAX_NAME_LEN] = { 0 };
 	char cname[GO_RTTI_MAX_NAME_LEN] = { 0 };
-	if (!go_rtti_read_type_hdr(ctx, inter_raw, &ihdr) ||
-		!go_rtti_read_type_hdr(ctx, concrete_raw, &chdr) ||
-		!go_rtti_read_type_name(ctx, &ihdr, iname, sizeof(iname)) ||
-		!go_rtti_read_type_name(ctx, &chdr, cname, sizeof(cname))) {
-		return;
-	}
+	rz_str_ncpy(iname, raw_iname, sizeof(iname));
+	rz_str_ncpy(cname, raw_cname, sizeof(cname));
 	rz_name_filter(iname, 0, true);
 	rz_name_filter(cname, 0, true);
 	if (!iname[0] || !cname[0]) {
@@ -1194,6 +1661,29 @@ static void go_rtti_flag_itab(GoRttiCtx *ctx, ut64 itab_raw, ut64 inter_raw, ut6
 	rz_flag_set(ctx->core->flags, flag_name, io_va, sz);
 	rz_meta_set(ctx->core->analysis, RZ_META_TYPE_DATA, io_va, sz, NULL);
 	ctx->n_itabs_flagged++;
+}
+
+static void go_rtti_process_itab(GoRttiCtx *ctx, ut64 itab_raw, ut64 inter_raw,
+	ut64 concrete_raw, ut64 itab_sz, ut64 fun0_off) {
+	ut64 itab_io = 0;
+	if (!go_rtti_to_io(ctx, itab_raw, &itab_io)) {
+		return;
+	}
+	GoRttiTypeHdr ihdr = { 0 };
+	GoRttiTypeHdr chdr = { 0 };
+	char raw_iname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+	char raw_cname[GO_RTTI_MAX_NAME_LEN] = { 0 };
+	if (!go_rtti_read_type_hdr(ctx, inter_raw, &ihdr) ||
+		!go_rtti_read_type_hdr(ctx, concrete_raw, &chdr) ||
+		!go_rtti_read_type_name(ctx, &ihdr, raw_iname, sizeof(raw_iname)) ||
+		!go_rtti_read_type_name(ctx, &chdr, raw_cname, sizeof(raw_cname))) {
+		return;
+	}
+	go_rtti_flag_itab(ctx, itab_io, raw_iname, raw_cname, itab_sz);
+	if (ihdr.kind == GO_KIND_INTERFACE) {
+		go_rtti_recover_itab_class(ctx, itab_raw, itab_io, inter_raw, &chdr,
+			raw_iname, raw_cname, fun0_off);
+	}
 }
 
 static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
@@ -1241,7 +1731,7 @@ static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
 					}
 					step += extra;
 				}
-				go_rtti_flag_itab(ctx, cur, inter_raw, concrete_raw, step);
+				go_rtti_process_itab(ctx, cur, inter_raw, concrete_raw, step, fun0_off);
 			}
 			if (step > end - cur) {
 				break;
@@ -1276,22 +1766,24 @@ static void go_rtti_recover_itabs(GoRttiCtx *ctx) {
 				itab_sz = fun0_off + fun_bytes;
 			}
 		}
-		go_rtti_flag_itab(ctx, itab_raw, inter_raw, concrete_raw, itab_sz);
+		go_rtti_process_itab(ctx, itab_raw, inter_raw, concrete_raw, itab_sz, fun0_off);
 	}
 }
 
 /**
- * \brief Recovers Golang RTTI type descriptors, named structs, and itabs from moduledata.
+ * \brief Recovers Golang RTTI type descriptors, named structs, classes, methods, and itabs.
  *
  * Locates `runtime.firstmoduledata` (by symbol or writable data section scan),
  * walks Go 1.12-1.26 `typelinks`/`itablinks` or Go 1.27+ sequential
  * `typedesclen`/`itaboffset` tables, flags discovered types (`go.type.*`) and
- * interface dispatch tables (`go.itab.*`), and registers named structs into
- * `RzTypeDB` without overwriting existing DWARF or runtime base types.
+ * interface dispatch tables (`go.itab.*`), registers named Go structs (with
+ * typed nested and pointer-to-struct members) into `RzTypeDB` without
+ * overwriting existing DWARF or runtime base types, and recovers Go classes,
+ * interfaces, methods (`UncommonType` and `itab`), vtables, and xrefs.
  *
  * \param core RzCore instance
  * \param hint Verified pclntab metadata from the active Go binary
- * \return Total number of recovered type/itab flags and struct definitions
+ * \return Total number of recovered RTTI items
  */
 RZ_IPI ut32 rz_core_analysis_recover_golang_rtti(RZ_NONNULL RzCore *core,
 	RZ_NONNULL const GoRttiHint *hint) {
@@ -1310,6 +1802,8 @@ RZ_IPI ut32 rz_core_analysis_recover_golang_rtti(RZ_NONNULL RzCore *core,
 		.pclntab_raw = hint->pclntab_vaddr - baddr_shift,
 		.funcnametab_raw = hint->funcnametab ? (hint->funcnametab - baddr_shift) : 0,
 		.functab_raw = hint->functab ? (hint->functab - baddr_shift) : 0,
+		.text_start_raw = hint->text_start ? (hint->text_start - baddr_shift) : 0,
+		.text_size = hint->text_size,
 		.nfunctab = hint->nfunctab,
 		.ptrsize = hint->ptrsize,
 		.version = hint->version,
@@ -1319,7 +1813,11 @@ RZ_IPI ut32 rz_core_analysis_recover_golang_rtti(RZ_NONNULL RzCore *core,
 	if (!go_rtti_find_moduledata(&ctx)) {
 		return 0;
 	}
-
+	if (ctx.md.text_raw && ctx.md.etext_raw > ctx.md.text_raw) {
+		ctx.text_start_raw = ctx.md.text_raw;
+		ctx.text_size = ctx.md.etext_raw - ctx.md.text_raw;
+	}
+	ctx.map_type_size = go_rtti_detect_map_type_size(&ctx);
 	ctx.varint_names = go_rtti_probe_varint_names(&ctx);
 
 	RzSetU *visited = rz_set_u_new();
@@ -1330,13 +1828,14 @@ RZ_IPI ut32 rz_core_analysis_recover_golang_rtti(RZ_NONNULL RzCore *core,
 	rz_vector_init(&types_vec, sizeof(ut64), NULL, NULL);
 
 	go_rtti_collect_types(&ctx, visited, &types_vec);
-	rz_set_u_free(visited);
 
 	if (rz_vector_empty(&types_vec)) {
+		rz_set_u_free(visited);
 		rz_vector_fini(&types_vec);
 		return 0;
 	}
 
+	ctx.visited_types = visited;
 	ctx.field_offset_shifted = go_rtti_detect_field_offset_shifted(&ctx, &types_vec);
 
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
@@ -1359,13 +1858,20 @@ RZ_IPI ut32 rz_core_analysis_recover_golang_rtti(RZ_NONNULL RzCore *core,
 				go_rtti_register_struct(&ctx, typedb, *td_ptr, &hdr, name);
 			}
 		}
+		if (hdr.tflag & GO_TFLAG_UNCOMMON) {
+			go_rtti_recover_uncommon_methods(&ctx, *td_ptr, &hdr, name);
+		}
 	}
 
 	go_rtti_recover_itabs(&ctx);
 	rz_flag_space_pop(core->flags);
+	ctx.visited_types = NULL;
+	rz_set_u_free(visited);
 	rz_vector_fini(&types_vec);
 
-	RZ_LOG_INFO("golang rtti: recovered %u type flags, %u structs, %u itabs\n",
-		ctx.n_types_flagged, ctx.n_structs_saved, ctx.n_itabs_flagged);
-	return ctx.n_types_flagged + ctx.n_structs_saved + ctx.n_itabs_flagged;
+	RZ_LOG_INFO("golang rtti: recovered %u type flags, %u structs, %u itabs, %u classes, %u methods, %u vtables, %u xrefs\n",
+		ctx.n_types_flagged, ctx.n_structs_saved, ctx.n_itabs_flagged,
+		ctx.n_classes_created, ctx.n_methods_saved, ctx.n_vtables_saved, ctx.n_xrefs_saved);
+	return ctx.n_types_flagged + ctx.n_structs_saved + ctx.n_itabs_flagged +
+		ctx.n_classes_created + ctx.n_methods_saved + ctx.n_vtables_saved;
 }

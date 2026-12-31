@@ -81,6 +81,8 @@ typedef struct go_rtti_hint_t {
 	ut64 pclntab_vaddr; ///< Mapped virtual address of pclntab header
 	ut64 funcnametab; ///< Mapped virtual address of funcnametab (0 for Go < 1.16)
 	ut64 functab; ///< Mapped virtual address of functab / ftab
+	ut64 text_start; ///< Mapped virtual address of .text / pcHeader.textStart
+	ut64 text_size; ///< Byte size of .text section (0 if unknown)
 	ut32 nfunctab; ///< Number of functions in pclntab
 	ut32 ptrsize; ///< Pointer width in bytes (4 or 8)
 	ut16 version; ///< pclntab version (12, 116, 118, 120)
