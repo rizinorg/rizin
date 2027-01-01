@@ -104,10 +104,33 @@ static void strbuf_append_sign_hex(RzStrBuf *sb, st64 x) {
 	rz_strbuf_appendf(sb, " %c 0x%" PFMT64x, sign, RZ_ABS(x));
 }
 
-static bool storage_is_loclist(RZ_NULLABLE const RzAnalysisVar *var) {
-	return var && var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF &&
-		var->origin.dw_var && var->origin.dw_var->location &&
-		var->origin.dw_var->location->kind == RzBinDwarfLocationKind_LOCLIST;
+/**
+ * \brief Look up the DWARF variable description for \p var in \p analysis.
+ * \param analysis The RzAnalysis instance containing debug info.
+ * \param var The variable whose DWARF description to resolve.
+ * \return Borrowed pointer to the RzAnalysisDwarfVariable, or NULL if \p var
+ * 		   does not have DWARF origin or is not present in the current debug info.
+ */
+RZ_API RZ_NULLABLE RZ_BORROW RzAnalysisDwarfVariable *rz_analysis_var_get_dwarf(
+	RZ_NONNULL const RzAnalysis *analysis,
+	RZ_NONNULL const RzAnalysisVar *var) {
+	rz_return_val_if_fail(analysis && var, NULL);
+	if (var->origin.kind != RZ_ANALYSIS_VAR_ORIGIN_DWARF ||
+		var->origin.dw_var_off == UT64_MAX ||
+		!analysis->debug_info ||
+		!analysis->debug_info->variable_by_offset) {
+		return NULL;
+	}
+	return ht_up_find(analysis->debug_info->variable_by_offset, var->origin.dw_var_off, NULL);
+}
+
+static bool storage_is_loclist(RZ_NONNULL const RzAnalysis *a, RZ_NULLABLE const RzAnalysisVar *var) {
+	if (!var) {
+		return false;
+	}
+	RzAnalysisDwarfVariable *dw_var = rz_analysis_var_get_dwarf(a, var);
+	return dw_var && dw_var->location &&
+		dw_var->location->kind == RzBinDwarfLocationKind_LOCLIST;
 }
 
 RZ_API void rz_analysis_var_storage_dump(
@@ -132,7 +155,7 @@ RZ_API void rz_analysis_var_storage_dump(
 	}
 	case RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING:
 		/// Omit storage information
-		if (storage_is_loclist(var)) {
+		if (storage_is_loclist(a, var)) {
 			rz_strbuf_append(sb, "LOCLIST");
 		} else {
 			rz_strbuf_append(sb, "...");
@@ -192,11 +215,7 @@ RZ_API void rz_analysis_var_storage_dump_pj(
 			composite_dump_pj(pj, var, storage->composite);
 			break;
 		case RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING:
-			if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-				pj_n(pj, var->origin.dw_var->offset);
-			} else {
-				rz_warn_if_reached();
-			}
+			pj_n(pj, storage->dw_var_off);
 			break;
 		default:
 			rz_warn_if_reached();
@@ -1781,7 +1800,7 @@ static int regvar_comparator(const RzAnalysisVar *a, const RzAnalysisVar *b) {
 
 static int var_comparator(const RzAnalysisVar *a, const RzAnalysisVar *b, void *user) {
 	if (a->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF && b->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-		return (int)a->origin.dw_var->offset - b->origin.dw_var->offset;
+		return (a->origin.dw_var_off > b->origin.dw_var_off) - (a->origin.dw_var_off < b->origin.dw_var_off);
 	}
 	if (a->origin.kind != b->origin.kind) {
 		return (int)a->origin.kind - b->origin.kind;
@@ -1870,7 +1889,7 @@ static void sig_append_location(SigLocationCtx *ctx, RzStrBuf *sb, const char *n
 		return;
 	}
 	// "..." reads as variadic arguments in a signature, and says nothing anyway
-	if (var->storage.type != RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING || storage_is_loclist(var)) {
+	if (var->storage.type != RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING || storage_is_loclist(ctx->analysis, var)) {
 		rz_strbuf_append(sb, " @ ");
 		rz_analysis_var_storage_dump(ctx->analysis, sb, var, &var->storage);
 	}

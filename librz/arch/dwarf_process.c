@@ -2184,7 +2184,7 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 	RzAnalysisDwarfVariable *dw_var, RzBinDwarfLocation *loc,
 	RzAnalysisVar *var, RzAnalysisVarStorage *storage, ut64 bits) {
 	storage->type = RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING;
-	var->origin.dw_var = dw_var;
+	storage->dw_var_off = dw_var->offset;
 	switch (loc->kind) {
 	case RzBinDwarfLocationKind_REGISTER: {
 		const char *reg = a->debug_info->dwarf_register_mapping(loc->register_number);
@@ -2281,6 +2281,7 @@ static bool RzAnalysisDwarfVariable_as_RzAnalysisVar(RzAnalysis *a, RzAnalysisFu
 	var->kind = DW_var->kind;
 	var->fcn = f;
 	var->origin.kind = RZ_ANALYSIS_VAR_ORIGIN_DWARF;
+	var->origin.dw_var_off = DW_var->offset;
 	ut64 bits = DW_var->type && a->typedb ? rz_type_db_get_bitsize(a->typedb, DW_var->type) : 0;
 	return RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, DW_var, loc, var, &var->storage, bits);
 }
