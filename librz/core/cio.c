@@ -137,17 +137,11 @@ RZ_API void rz_core_arch_bits_at(RzCore *core, ut64 addr, RZ_OUT RZ_NULLABLE int
 	}
 }
 
-/**
- * \brief Apply the instruction width and architecture selected for \p addr.
- *
- * Decoding calls this for each instruction. Reapplying the current width
- * runs the configuration callback and rebuilds architecture state.
- */
 RZ_API void rz_core_seek_arch_bits(RzCore *core, ut64 addr) {
 	int bits = 0;
 	const char *arch = NULL;
 	rz_core_arch_bits_at(core, addr, &bits, &arch);
-	if (bits && (bits != rz_asm_get_bits(core->rasm) || bits != rz_analysis_get_bits(core->analysis))) {
+	if (bits) {
 		rz_config_set_i(core->config, "asm.bits", bits);
 	}
 	if (arch) {

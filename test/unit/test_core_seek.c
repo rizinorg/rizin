@@ -296,43 +296,7 @@ bool test_core_seek_marksave(void) {
 	mu_end;
 }
 
-static unsigned int width_updates;
-
-static bool count_width_updates(void *user, void *data) {
-	width_updates++;
-	return true;
-}
-
-/** \brief A ranged width hint must only reconfigure the decoder when its width changes. */
-static bool test_core_seek_arch_bits(void) {
-	RzCore *core = rz_core_new();
-	mu_assert_notnull(core, "create core");
-	rz_config_set(core->config, "asm.arch", "arm");
-	rz_config_set_i(core->config, "asm.bits", 32);
-	rz_analysis_hint_set_bits(core->analysis, 0x100, 16);
-	rz_analysis_hint_set_bits(core->analysis, 0x200, 32);
-	rz_core_seek_arch_bits(core, 0x100);
-	mu_assert_eq(rz_asm_get_bits(core->rasm), 16, "switch to Thumb");
-	mu_assert_eq(rz_analysis_get_bits(core->analysis), 16, "analyze Thumb");
-
-	RzConfigNode *node = rz_config_node_get(core->config, "asm.bits");
-	mu_assert_notnull(node, "asm.bits node");
-	RzConfigCallback setter = node->setter;
-	width_updates = 0;
-	node->setter = count_width_updates;
-	rz_core_seek_arch_bits(core, 0x102);
-	node->setter = setter;
-	mu_assert_eq(width_updates, 0, "skip redundant configuration");
-
-	rz_core_seek_arch_bits(core, 0x200);
-	mu_assert_eq(rz_asm_get_bits(core->rasm), 32, "switch back to ARM");
-	mu_assert_eq(rz_analysis_get_bits(core->analysis), 32, "analyze ARM");
-	rz_core_free(core);
-	mu_end;
-}
-
 int all_tests() {
-	mu_run_test(test_core_seek_arch_bits);
 	mu_run_test(test_core_seek);
 	mu_run_test(test_core_seek_prev_next);
 	mu_run_test(test_core_seek_list);

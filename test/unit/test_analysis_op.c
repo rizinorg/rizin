@@ -515,6 +515,43 @@ bool test_rz_core_il_print_rzil() {
 	mu_end;
 }
 
+/** \brief Type matching must preserve an existing ESIL trace and its rewind state. */
+static bool test_type_match_preserves_trace(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "configure x86-64");
+	rz_config_set_b(core->config, "cfg.bigendian", false);
+	const ut64 base = 0x1000;
+	const ut8 code[] = { 0xb8, 42, 0, 0, 0, 0xc3 }; // mov eax, 42; ret
+	RzIODesc *desc = rz_io_open_at(core->io, "malloc://128", RZ_PERM_RWX, 0644, base, NULL);
+	mu_assert_notnull(desc, "map code");
+	mu_assert_true(rz_io_write_at(core->io, base, code, sizeof(code)), "write code");
+	mu_assert_true(rz_core_analysis_fcn(core, base, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1),
+		"analyze function");
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, base);
+	mu_assert_notnull(fcn, "function");
+
+	rz_core_analysis_esil_init_mem(core, NULL, 0x100000, 4096);
+	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+	mu_assert_notnull(esil, "initialize ESIL");
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	rz_reg_setv(reg, "rax", 13);
+	RzAnalysisEsilTrace *saved = rz_analysis_esil_trace_new(esil);
+	mu_assert_notnull(saved, "create reversible trace");
+	esil->trace = saved;
+	rz_analysis_esil_trace_op(esil, 0x20, "7,rax,=");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 7, "record a register write");
+
+	rz_core_analysis_type_match(core, fcn, NULL);
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 42, "type matching executed the function");
+	mu_assert_ptreq(esil->trace, saved, "original trace restored");
+	mu_assert_eq(rz_pvector_len(saved->instructions), 1, "original trace length");
+	mu_assert_eq(rz_core_esil_step_back(core), 1, "rewind the original trace");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 13, "restore the original register snapshot");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_analysis_read_cache() {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -991,61 +1028,11 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
-/** \brief Both ESIL trace modes retain instruction accesses, only full traces can rewind. */
-static bool test_esil_trace_modes(void) {
-	RzCore *core = rz_core_new();
-	mu_assert_notnull(core, "create core");
-	rz_config_set(core->config, "asm.arch", "x86");
-	rz_config_set_i(core->config, "asm.bits", 64);
-	rz_core_analysis_esil_init_mem(core, NULL, 0x100000, 4096);
-	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
-	mu_assert_notnull(esil, "initialize ESIL");
-	for (int forward = 0; forward < 2; forward++) {
-		esil->trace = forward ? rz_analysis_esil_trace_new_forward(esil) : rz_analysis_esil_trace_new(esil);
-		mu_assert_notnull(esil->trace, "create trace");
-		mu_assert_eq(esil->trace->stack_data == NULL, forward, "snapshot only for reverse execution");
-		rz_analysis_esil_trace_op(esil, 0x10, "42,rax,=,rax,0x100000,=[1]");
-		RzILTraceInstruction *ins = rz_analysis_esil_get_instruction_trace(esil->trace, 0);
-		mu_assert_notnull(ins, "logged instruction");
-		mu_assert_true(rz_analysis_il_reg_trace_contains(ins, "rax", RZ_IL_TRACE_OP_WRITE), "logged register write");
-		mu_assert_true(rz_analysis_il_reg_trace_contains(ins, "rax", RZ_IL_TRACE_OP_READ), "logged register read");
-		mu_assert_eq(rz_pvector_len(ins->write_mem_ops), 1, "logged memory write");
-		RzILTraceMemOp *mem = rz_pvector_at(ins->write_mem_ops, 0);
-		mu_assert_eq(mem->addr, 0x100000, "write address");
-		mu_assert_eq(mem->data_buf[0], 42, "written value");
-		mu_assert_eq(rz_core_esil_step_back(core), forward ? -1 : 1, "rewind requires a snapshot");
-		if (forward) {
-			mu_assert_false(rz_core_esil_continue_back(core), "no reverse history");
-			rz_analysis_esil_trace_restore(esil, 0);
-		}
-		mu_assert_eq(esil->trace->idx, forward, "trace position");
-		rz_analysis_esil_trace_free(esil->trace);
-		esil->trace = NULL;
-	}
-	// Type propagation must leave an existing reversible trace intact.
-	const ut8 code[] = { 0x48, 0x8d, 0x47, 0x01, 0xc3 }; // lea rax, [rdi + 1]; ret
-	mu_assert_notnull(rz_io_open_at(core->io, "malloc://128", RZ_PERM_RWX, 0644, 0x1000, NULL), "map code");
-	mu_assert_true(rz_io_write_at(core->io, 0x1000, code, sizeof(code)), "write code");
-	mu_assert_true(rz_core_analysis_fcn(core, 0x1000, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1), "analyze function");
-	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0x1000);
-	mu_assert_notnull(fcn, "function");
-	RzAnalysisEsilTrace *saved = rz_analysis_esil_trace_new(esil);
-	mu_assert_notnull(saved, "reversible trace");
-	esil->trace = saved;
-	rz_analysis_esil_trace_op(esil, 0x20, "7,rax,=");
-	rz_core_analysis_type_match(core, fcn, NULL);
-	mu_assert_ptreq(esil->trace, saved, "original trace restored");
-	mu_assert_eq(saved->idx, 1, "temporary trace is isolated");
-	mu_assert_eq(rz_core_esil_step_back(core), 1, "original trace remains reversible");
-	rz_core_free(core);
-	mu_end;
-}
-
 int all_tests() {
-	mu_run_test(test_esil_trace_modes);
 	mu_run_test(test_x86_zydis_semantic_prefixes);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
+	mu_run_test(test_type_match_preserves_trace);
 	mu_run_test(test_dalvik_switch_offsets);
 	mu_run_test(test_dalvik_switch_payload_bounds);
 	mu_run_test(test_dalvik_switch_blocks);

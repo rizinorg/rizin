@@ -20,35 +20,14 @@ static inline bool esil_add_reg_trace(RzAnalysisEsilTrace *etrace, RzILTraceRegO
 	return rz_analysis_il_trace_add_reg(instr_trace, reg);
 }
 
-/**
- * \brief Record instruction accesses without keeping state for reverse execution.
- *
- * Forward analyses consume the instruction log and never rewind. Avoid copying
- * the entire initial stack and register arenas for each analyzed function.
- * \param esil ESIL instance with a nonzero stack address and size.
- * \return A trace to release with rz_analysis_esil_trace_free(), or NULL on failure.
- */
-RZ_API RZ_OWN RzAnalysisEsilTrace *rz_analysis_esil_trace_new_forward(RZ_NONNULL const RzAnalysisEsil *esil) {
+RZ_API RzAnalysisEsilTrace *rz_analysis_esil_trace_new(RzAnalysisEsil *esil) {
 	rz_return_val_if_fail(esil && esil->config && esil->config->stack_addr > 0 && esil->config->stack_size > 0, NULL);
+	RzAnalysis *analysis = esil->panalysis;
+	size_t i;
 	RzAnalysisEsilTrace *trace = RZ_NEW0(RzAnalysisEsilTrace);
 	if (!trace) {
 		return NULL;
 	}
-	trace->instructions = rz_pvector_new((RzPVectorFree)rz_analysis_il_trace_instruction_free);
-	if (!trace->instructions) {
-		free(trace);
-		return NULL;
-	}
-	return trace;
-}
-
-/** \brief Create an instruction trace with snapshots for reverse execution. */
-RZ_API RzAnalysisEsilTrace *rz_analysis_esil_trace_new(RzAnalysisEsil *esil) {
-	RzAnalysisEsilTrace *trace = rz_analysis_esil_trace_new_forward(esil);
-	if (!trace) {
-		return NULL;
-	}
-	RzAnalysis *analysis = esil->panalysis;
 	trace->registers = ht_up_new(NULL, (HtUPFreeValue)rz_vector_free);
 	if (!trace->registers) {
 		RZ_LOG_ERROR("esil: Cannot allocate hashmap for trace registers\n");
@@ -57,6 +36,11 @@ RZ_API RzAnalysisEsilTrace *rz_analysis_esil_trace_new(RzAnalysisEsil *esil) {
 	trace->memory = ht_up_new(NULL, (HtUPFreeValue)rz_vector_free);
 	if (!trace->memory) {
 		RZ_LOG_ERROR("esil: Cannot allocate hashmap for trace memory\n");
+		goto error;
+	}
+	trace->instructions = rz_pvector_new((RzPVectorFree)rz_analysis_il_trace_instruction_free);
+	if (!trace->instructions) {
+		RZ_LOG_ERROR("esil: Cannot allocate vector for trace instructions\n");
 		goto error;
 	}
 	// Save initial ESIL stack memory
@@ -69,7 +53,7 @@ RZ_API RzAnalysisEsilTrace *rz_analysis_esil_trace_new(RzAnalysisEsil *esil) {
 	}
 	analysis->iob.read_at(analysis->iob.io, trace->stack_addr, trace->stack_data, trace->stack_size);
 	// Save initial registers arenas
-	for (size_t i = 0; i < RZ_REG_TYPE_LAST; i++) {
+	for (i = 0; i < RZ_REG_TYPE_LAST; i++) {
 		RzRegArena *a = analysis->reg->regset[i].arena;
 		RzRegArena *b = rz_reg_arena_new(a->size);
 		if (!b) {
@@ -104,9 +88,6 @@ RZ_API void rz_analysis_esil_trace_free(RzAnalysisEsilTrace *trace) {
 }
 
 static void add_reg_change(RzAnalysisEsilTrace *trace, int idx, RzRegItem *ri, ut64 data) {
-	if (!trace->registers) {
-		return;
-	}
 	ut64 addr = ri->offset | (ri->arena << 16);
 	RzVector *vreg = ht_up_find(trace->registers, addr, NULL);
 	if (!vreg) {
@@ -260,10 +241,8 @@ static int trace_hook_mem_write(RzAnalysisEsil *esil, ut64 addr, const ut8 *buf,
 		RZ_FREE(mem_write);
 	}
 
-	if (esil->trace->memory) {
-		for (i = 0; i < len; i++) {
-			add_mem_change(esil->trace, esil->trace->idx + 1, addr + i, buf[i]);
-		}
+	for (i = 0; i < len; i++) {
+		add_mem_change(esil->trace, esil->trace->idx + 1, addr + i, buf[i]);
 	}
 
 	if (esil->esilinterstate->callbacks.hook_mem_write) {
@@ -371,12 +350,8 @@ static bool restore_register(RzAnalysisEsil *esil, RzRegItem *ri, int idx) {
 	return true;
 }
 
-/** \brief Restore the state at instruction \p idx. Forward-only traces have no state to restore. */
 RZ_API void rz_analysis_esil_trace_restore(RzAnalysisEsil *esil, int idx) {
-	rz_return_if_fail(esil && esil->trace);
-	if (!esil->trace->stack_data) {
-		return;
-	}
+	rz_return_if_fail(esil);
 	size_t i;
 	RzAnalysis *analysis = esil->panalysis;
 	RzAnalysisEsilTrace *trace = esil->trace;
