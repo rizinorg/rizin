@@ -1604,3 +1604,54 @@ ERROR: core: The string to construct is empty.
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=/+ allows nested search in cmd.hit
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+e search.chunk=2
+e cmd.hit="/pq 3"
+/+ XY
+EOF
+EXPECT=<<EOF
+414243
+444142
+414243
+444142
+414243
+444142
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=/pj rejects oversized pattern size
+FILE=malloc://18
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+/pj 0x100000004
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Pattern size is too large.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/pj validates pattern length when search boundaries are empty
+FILE=malloc://18
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+e search.in=bin.sections.x
+/pj 4
+/pj 2000
+EOF
+EXPECT=<<EOF
+[]
+EOF
+EXPECT_ERR=<<EOF
+ERROR: search: Invalid pattern length (must be > 0 and <= 1024)
+ERROR: Pattern search failed.
+EOF
+EXIT_STATUS=1
+RUN

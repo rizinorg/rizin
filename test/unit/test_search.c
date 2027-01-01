@@ -596,8 +596,21 @@ static bool test_search_pattern_find(void) {
 	mu_assert_eq(rz_pvector_len(patterns), 0, "the occurrences of a pattern do not overlap");
 	rz_pvector_free(patterns);
 
+	patterns = rz_search_pattern_find(s, 18, 18);
+	mu_assert_notnull(patterns, "empty range");
+	mu_assert_eq(rz_pvector_len(patterns), 0, "no patterns in empty range");
+	rz_pvector_free(patterns);
+
+	patterns = rz_search_pattern_find(s, 0, 2);
+	mu_assert_notnull(patterns, "range shorter than pattern");
+	mu_assert_eq(rz_pvector_len(patterns), 0, "no patterns in short range");
+	rz_pvector_free(patterns);
+
 	rz_search_pattern_size(s, 0);
 	mu_assert_null(rz_search_pattern_find(s, 0, 18), "invalid pattern size");
+
+	rz_search_pattern_size(s, 2000);
+	mu_assert_null(rz_search_pattern_find(s, 0, 18), "pattern size above max");
 
 	rz_search_free(s);
 	rz_io_free(io);
