@@ -632,7 +632,7 @@ static RzBinInfo *coff_info(RzBinFile *bf) {
 	ret->type = rz_str_dup("COFF (Executable file)");
 	ret->os = rz_str_dup("any");
 	ret->subsystem = rz_str_dup("any");
-	ret->big_endian = obj->big_endian;
+	ret->big_endian = obj->target_big_endian;
 	ret->addr_unit = rz_coff_addr_scale(obj);
 	ret->has_va = true;
 	ret->dbg_info = 0;
@@ -821,11 +821,6 @@ static RzBinInfo *coff_info(RzBinFile *bf) {
 	case COFF_FILE_MACHINE_TI_1:
 		/* fall-thru */
 	case COFF_FILE_MACHINE_TI_2:
-		// the headers have the byte order of the host which made the file, the
-		// flags give the one of the data of the target
-		if (obj->hdr.f_flags & (COFF_FLAGS_TI_F_BIG | COFF_FLAGS_TI_F_LITTLE)) {
-			ret->big_endian = (obj->hdr.f_flags & COFF_FLAGS_TI_F_BIG) != 0;
-		}
 		switch (obj->target_id) {
 		case COFF_FILE_TARGET_TI_TMS320C1x2x5x:
 			// First-generation TI fixed-point COFF id, shared by the TMS320C1x/

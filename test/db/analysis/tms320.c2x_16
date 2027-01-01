@@ -192,3 +192,55 @@ EXPECT=<<EOF
 fcn.00000000 0x80 [CALL] call 0x4e
 EOF
 RUN
+
+# The C2x and C5x store their words most significant byte first, but these
+# objects have little-endian headers and no byte order flag. The words have to
+# read as the opcodes that the disassembler decodes (0xfe80 0x0010 is call 0x10).
+NAME=c2x bin: big-endian words of an original TI COFF
+FILE=bins/tms320/c2x/hello_c2x.ticoff0.coff
+CMDS=<<EOF
+e asm.cpu
+iI~^endian
+e cfg.bigendian
+pxh 8 @ section..text
+pi 1 @ section..text+4
+EOF
+EXPECT=<<EOF
+c2x
+endian   BE
+true
+0x00000000  0xce07 0xce02 0xfe80 0x0010                        ........
+call 0x10
+EOF
+RUN
+
+NAME=c2x bin: big-endian words of a TI COFF2
+FILE=bins/tms320/c2x/hello_c2x.ticoff2.coff
+CMDS=<<EOF
+e asm.cpu
+iI~^endian
+e cfg.bigendian
+pxh 8 @ section..text
+pi 1 @ section..text+4
+EOF
+EXPECT=<<EOF
+c2x
+endian   BE
+true
+0x00000000  0xce07 0xce02 0xfe80 0x0010                        ........
+call 0x10
+EOF
+RUN
+
+NAME=c5x bin: big-endian words of an original TI COFF
+FILE=bins/tms320/c2x/hello_c2x.ticoff0.coff
+CMDS=<<EOF
+e asm.cpu=c5x
+e cfg.bigendian
+pxh 8 @ section..text
+EOF
+EXPECT=<<EOF
+true
+0x00000000  0xce07 0xce02 0xfe80 0x0010                        ........
+EOF
+RUN

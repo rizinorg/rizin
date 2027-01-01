@@ -144,8 +144,8 @@ static ut8 handle_arm64_relocs(struct rz_bin_coff_obj *bin, RzBinReloc *reloc, u
 	return 0;
 }
 
-// Store `value` into the field of the little-endian word at `paddr` that a TI
-// C6000 field spec describes: bits [start, start + size) of a `container`-bit
+// Store `value` into the field of the word at `paddr` that a TI C6000 field
+// spec describes: bits [start, start + size) of a `container`-bit
 // word, other bits preserved. The patched word is written to patch_buf; returns
 // the byte count (container / 8), or 0 if the spec or read is invalid.
 static size_t ti_c6000_store_field(struct rz_bin_coff_obj *bin, ut64 paddr, ut32 fldspec, ut64 value, ut8 *patch_buf) {
@@ -161,20 +161,20 @@ static size_t ti_c6000_store_field(struct rz_bin_coff_obj *bin, ut64 paddr, ut32
 	switch (container) {
 	case 32: {
 		ut32 word;
-		if (!rz_buf_read_le32_at(bin->b, paddr, &word)) {
+		if (!rz_buf_read_ble32_at(bin->b, paddr, &word, bin->target_big_endian)) {
 			return 0;
 		}
 		word = (word & ~(ut32)clear) | (ut32)field;
-		rz_write_le32(patch_buf, word);
+		rz_write_ble32(patch_buf, word, bin->target_big_endian);
 		return 4;
 	}
 	case 16: {
 		ut16 hw;
-		if (!rz_buf_read_le16_at(bin->b, paddr, &hw)) {
+		if (!rz_buf_read_ble16_at(bin->b, paddr, &hw, bin->target_big_endian)) {
 			return 0;
 		}
 		hw = (hw & ~(ut16)clear) | (ut16)field;
-		rz_write_le16(patch_buf, hw);
+		rz_write_ble16(patch_buf, hw, bin->target_big_endian);
 		return 2;
 	}
 	case 8: {
@@ -314,10 +314,10 @@ static void ti_c6000_relocs_foreach(struct rz_bin_coff_obj *bin, RelocsForeachCb
 				ut64 addend = 0;
 				if (width == 32) {
 					ut32 v;
-					addend = rz_buf_read_le32_at(bin->b, reloc.paddr, &v) ? v : 0;
+					addend = rz_buf_read_ble32_at(bin->b, reloc.paddr, &v, bin->target_big_endian) ? v : 0;
 				} else if (width == 16) {
 					ut16 v;
-					addend = rz_buf_read_le16_at(bin->b, reloc.paddr, &v) ? v : 0;
+					addend = rz_buf_read_ble16_at(bin->b, reloc.paddr, &v, bin->target_big_endian) ? v : 0;
 				} else {
 					ut8 v;
 					addend = rz_buf_read_at(bin->b, reloc.paddr, &v, 1) == 1 ? v : 0;

@@ -24,7 +24,8 @@ struct rz_bin_coff_obj {
 
 	RzBuffer *b;
 	size_t size;
-	bool big_endian;
+	bool big_endian; ///< byte order of the headers, symbols and relocation entries
+	bool target_big_endian; ///< byte order of the section contents (code and data)
 	Sdb *kv;
 	HtUP /*<symidx, RzBinSymbol>*/ *sym_ht;
 	HtUP /*<symidx, RzBinImport>*/ *imp_ht;
