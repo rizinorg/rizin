@@ -7,7 +7,12 @@
 /**
  * \brief Reads the .debug_addr entry at \p index, counting from \p base
  *
- * \return false if the entry is out of bounds or can't be read
+ * \param self .debug_addr reader
+ * \param address Output address
+ * \param address_size Size of each entry in bytes
+ * \param base Offset of the first entry (DW_AT_addr_base)
+ * \param index Entry index
+ * \return true on success, false if the entry is out of bounds or can't be read
  */
 RZ_API bool rz_bin_dwarf_addr_get(
 	RZ_BORROW RZ_NONNULL const RzBinDwarfAddr *self,
