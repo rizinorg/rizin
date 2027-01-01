@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Suyog Verma <suyogverma0057@gmail.com>
+// SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util.h>
 #include <rz_bin_dwarf.h>
