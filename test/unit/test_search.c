@@ -116,7 +116,7 @@ static bool test_search_keyword_single_byte(void) {
 
 /** \brief Honor the hit limit when a binary keyword starts with a NUL byte. */
 static bool test_search_keyword_binary(void) {
-	const ut8 data[] = { 1, 0, 2, 1, 0, 3, 1, 0, 3 };
+	const ut8 data[] = { 0, 0, 2, 1, 0, 3, 1, 0, 3 };
 	const ut8 pattern[] = { 0, 3 };
 	RzSearch *s = rz_search_new(RZ_SEARCH_KEYWORD);
 	mu_assert_notnull(s, "keyword search");
