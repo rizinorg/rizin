@@ -349,10 +349,11 @@ ____h_ xxhash32       LGPL3      deroad                         xxHash32 non-cry
 ____h_ xxhash64       LGPL3      cheese-cakee                   xxHash64 non-cryptographic hash
 _D____ ror            LGPL-3     pancake                        Rotate Right symmetric-key block cipher
 __ed__ base85         LGPL-3     Ahmed Ibrahim                  Base85 encoder/decoder
-E_____ rol            LGPL-3     pancake                        Rotate Left symmetric-key block cipher
+ED____ kuznyechik-ecb LGPL-3     Hitesh Chandra                 Kuznyechik symmetric-key block cipher (ECB block mode)
 __ed__ base36         LGPL-3     abcSup                         Base36 encoder/decoder
 __ed__ base64         LGPL-3     rakholiyajenish.07             Base64 encoder/decoder
 ED____ des-ecb        LGPL-3     deroad                         DES symmetric-key block cipher (ECB block mode)
+E_____ rol            LGPL-3     pancake                        Rotate Left symmetric-key block cipher
 ED____ sm4-ecb        LGPL-3     0xSh4dy                        ShangMi 4 symmetric-key block cipher (ECB block mode)
 ED____ xor            LGPL-3     pancake                        XOR symmetric-key block cipher
 __ed__ punycode       LGPL-3     pancake                        Punycode encoder/decoder
@@ -1349,6 +1350,22 @@ FILE==
 CMDS=!rz-hash  -qqD sm4-ecb -K eb54a02a277466043a8045838590d7f8 -x 5cfb54093f02dea448d0cf68117215a60587fa2786d0c30062b1fc974f07c51f | rz-ax -S
 EXPECT=<<EOF
 0f297f79fd109457bbd23ad98f8a6ee146055800000000000000000000000000
+EOF
+RUN
+
+NAME=rz-hash -qqE kuznyechik-ecb
+FILE==
+CMDS=!rz-hash -qqE kuznyechik-ecb -K 8899aabbccddeeff0011223344556677fedcba98765432100123456789abcdef -x 1122334455667700ffeeddccbbaa9988101231 | rz-ax -S
+EXPECT=<<EOF
+7f679d90bebc24305a468d42b9d4edcd2963902a59676e148e909ff52de082cc
+EOF
+RUN
+
+NAME=rz-hash -qqD kuznyechik-ecb
+FILE==
+CMDS=!rz-hash -qqD kuznyechik-ecb -K 8899aabbccddeeff0011223344556677fedcba98765432100123456789abcdef -x 7f679d90bebc24305a468d42b9d4edcd2963902a59676e148e909ff52de082cc | rz-ax -S
+EXPECT=<<EOF
+1122334455667700ffeeddccbbaa998810123100000000000000000000000000
 EOF
 RUN
 
