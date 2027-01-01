@@ -867,6 +867,45 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+bool test_delta_jmptbl_info_cmp_cjmp_no_leak(void) {
+	/*
+	 * 0x1000: lea rax, [rip + 0x20]
+	 * 0x1007: cmp edi, 3
+	 * 0x100a: ja 0x1020
+	 * 0x100c: movsxd rcx, dword [rax + rdi*4]
+	 * 0x1010: add rcx, rax
+	 * 0x1013: jmp rcx
+	 */
+	const ut8 code[] = {
+		0x48, 0x8d, 0x05, 0x20, 0x00, 0x00, 0x00,
+		0x83, 0xff, 0x03,
+		0x77, 0x14,
+		0x48, 0x63, 0x0c, 0xb8,
+		0x48, 0x01, 0xc1,
+		0xff, 0xe1
+	};
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzCoreFile *fh = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(fh, "file");
+	rz_io_map_add(core->io, fh->fd, RZ_PERM_RWX, 0, 0x1000, 0x100);
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, code, sizeof(code)), "write code");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "test_delta", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn");
+
+	RzAnalysisJmpTableParams params = { 0 };
+	bool ok = rz_analysis_get_delta_jmptbl_info(core->analysis, fcn, 0x1013, 0x1000, &params);
+	mu_assert_true(ok, "delta jmptbl info parsed");
+	mu_assert_eq(params.table_count, 4, "cmp edi, 3 -> 4 cases");
+	mu_assert_eq(params.default_case, 0x1020, "ja target recorded as default_case");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -883,6 +922,7 @@ int all_tests() {
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
+	mu_run_test(test_delta_jmptbl_info_cmp_cjmp_no_leak);
 	return tests_passed != tests_run;
 }
 

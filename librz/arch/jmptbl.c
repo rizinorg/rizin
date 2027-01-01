@@ -367,6 +367,7 @@ RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, R
 			}
 
 			params->default_case = tmp_aop.jump == tmp_aop.jump + len ? tmp_aop.fail : tmp_aop.jump;
+			rz_analysis_op_fini(&tmp_aop);
 			break;
 		}
 
@@ -392,6 +393,8 @@ RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, R
 			params->table_count = tmp_aop.refptr + 1;
 		}
 		rz_vector_push(&v, &i);
+		rz_analysis_op_fini(&tmp_aop);
+		rz_analysis_op_init(&tmp_aop);
 		rz_analysis_op(analysis, &tmp_aop, lea_address + i, buf + i, search_sz - i, RZ_ANALYSIS_OP_MASK_VAL);
 		if (tmp_aop.dst && tmp_aop.dst->reg) {
 			cmp_reg = tmp_aop.dst->reg;
