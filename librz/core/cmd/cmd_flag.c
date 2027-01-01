@@ -259,7 +259,9 @@ RZ_IPI RzCmdStatus rz_flag_local_list_handler(RzCore *core, int argc, const char
 	}
 	rz_cmd_state_output_array_start(state);
 	PrintFcnLabelsCtx ctx = { fcn, state, core->cons };
-	ht_up_foreach(fcn->labels, print_function_labels_cb, &ctx);
+	if (fcn->labels) {
+		ht_up_foreach(fcn->labels, print_function_labels_cb, &ctx);
+	}
 	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;
 }
@@ -270,7 +272,7 @@ RZ_IPI RzCmdStatus rz_flag_local_list_all_handler(RzCore *core, int argc, const 
 	rz_cmd_state_output_array_start(state);
 	RzList *fcns = rz_analysis_function_list(core->analysis);
 	rz_list_foreach (fcns, it, fcn) {
-		if (!ht_up_size(fcn->labels)) {
+		if (!fcn->labels || !ht_up_size(fcn->labels)) {
 			continue;
 		}
 		if (state->mode == RZ_OUTPUT_MODE_JSON) {

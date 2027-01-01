@@ -26,13 +26,16 @@ static bool sanitize_instr_acc(void *user, const ut64 k, const void *v) {
 }
 
 static bool sanitize(RzAnalysisFunction *fcn) {
-	ht_up_foreach(fcn->inst_vars, sanitize_instr_acc, NULL);
+	if (fcn->inst_vars) {
+		ht_up_foreach(fcn->inst_vars, sanitize_instr_acc, NULL);
+	}
 
 	void **it;
 	rz_pvector_foreach (&fcn->vars, it) {
 		RzAnalysisVar *var = *it;
 		RzAnalysisVarAccess *acc;
 		rz_vector_foreach (&var->accesses, acc) {
+			mu_assert_notnull(fcn->inst_vars, "inst_vars");
 			RzPVector *iaccs = ht_up_find(fcn->inst_vars, acc->offset, NULL);
 			mu_assert("var refs instr but instr does not ref var", rz_pvector_contains(iaccs, var));
 		}
