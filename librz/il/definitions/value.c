@@ -41,11 +41,9 @@ RZ_API RZ_OWN RzILVal *rz_il_value_new_bitv(RZ_OWN RZ_NONNULL RzBitVector *bv) {
  * \param  b   RzILBool to set
  * \return val RzILVal, pointer to this value
  */
-RZ_API RZ_OWN RzILVal *rz_il_value_new_bool(RZ_OWN RZ_NONNULL RzILBool *b) {
-	rz_return_val_if_fail(b, NULL);
+RZ_API RZ_OWN RzILVal *rz_il_value_new_bool(RzILBool b) {
 	RzILVal *ret = rz_il_value_new(RZ_IL_TYPE_PURE_BOOL);
 	if (!ret) {
-		rz_il_bool_free(b);
 		return NULL;
 	}
 	ret->data.b = b;
@@ -78,11 +76,7 @@ RZ_API RZ_OWN RzILVal *rz_il_value_new_zero_of(RzILSortPure sort) {
 	}
 	switch (sort.type) {
 	case RZ_IL_TYPE_PURE_BOOL:
-		ret->data.b = rz_il_bool_new(false);
-		if (!ret->data.b) {
-			rz_il_value_free(ret);
-			return NULL;
-		}
+		ret->data.b = false;
 		break;
 	case RZ_IL_TYPE_PURE_BITVECTOR:
 		ret->data.bv = rz_bv_new_zero(sort.props.bv.length);
@@ -109,14 +103,12 @@ RZ_API RZ_OWN RzILVal *rz_il_value_new_zero_of(RzILSortPure sort) {
  */
 RZ_API RZ_OWN RzILVal *rz_il_value_dup(RZ_NONNULL const RzILVal *val) {
 	rz_return_val_if_fail(val, NULL);
-	RzILBool *b = NULL;
 	RzBitVector *bv = NULL;
 	RzFloat *f = NULL;
 
 	switch (val->type) {
 	case RZ_IL_TYPE_PURE_BOOL:
-		b = rz_il_bool_new(val->data.b->b);
-		return b ? rz_il_value_new_bool(b) : NULL;
+		return rz_il_value_new_bool(val->data.b);
 	case RZ_IL_TYPE_PURE_BITVECTOR:
 		bv = rz_bv_dup(val->data.bv);
 		return bv ? rz_il_value_new_bitv(bv) : NULL;
@@ -138,9 +130,6 @@ RZ_API void rz_il_value_free(RZ_NULLABLE RzILVal *val) {
 		return;
 	}
 	switch (val->type) {
-	case RZ_IL_TYPE_PURE_BOOL:
-		rz_il_bool_free(val->data.b);
-		break;
 	case RZ_IL_TYPE_PURE_BITVECTOR:
 		rz_bv_free(val->data.bv);
 		break;
@@ -177,7 +166,7 @@ RZ_API RZ_OWN RzBitVector *rz_il_value_to_bv(RZ_NONNULL const RzILVal *val) {
 	rz_return_val_if_fail(val, NULL);
 	switch (val->type) {
 	case RZ_IL_TYPE_PURE_BOOL:
-		return rz_bv_new_from_ut64(1, val->data.b->b ? 1 : 0);
+		return rz_bv_new_from_ut64(1, val->data.b ? 1 : 0);
 	case RZ_IL_TYPE_PURE_BITVECTOR:
 		return rz_bv_dup(val->data.bv);
 	case RZ_IL_TYPE_PURE_FLOAT:
@@ -198,7 +187,7 @@ RZ_API bool rz_il_value_eq(RZ_NONNULL const RzILVal *a, RZ_NONNULL const RzILVal
 	}
 	switch (a->type) {
 	case RZ_IL_TYPE_PURE_BOOL:
-		return a->data.b->b == b->data.b->b;
+		return a->data.b == b->data.b;
 	case RZ_IL_TYPE_PURE_BITVECTOR:
 		return rz_bv_eq(a->data.bv, b->data.bv);
 	case RZ_IL_TYPE_PURE_FLOAT:

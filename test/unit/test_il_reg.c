@@ -203,8 +203,8 @@ static bool test_il_vm_sync_to_reg() {
 
 	rz_il_vm_set_global_var(vm, "r0", rz_il_value_new_bitv(rz_bv_new_from_ut64(64, 0x8247abc)));
 	rz_il_vm_set_global_var(vm, "r1", rz_il_value_new_bitv(rz_bv_new_from_ut64(32, 0xfed134)));
-	rz_il_vm_set_global_var(vm, "af", rz_il_value_new_bool(rz_il_bool_new(false)));
-	rz_il_vm_set_global_var(vm, "bf", rz_il_value_new_bool(rz_il_bool_new(true)));
+	rz_il_vm_set_global_var(vm, "af", rz_il_value_new_bool(false));
+	rz_il_vm_set_global_var(vm, "bf", rz_il_value_new_bool(true));
 
 	rz_bv_set_from_ut64(vm->pc, 0x10001);
 
@@ -294,11 +294,11 @@ static bool test_il_vm_sync_from_reg() {
 	val = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "af");
 	mu_assert_notnull(val, "val");
 	mu_assert_eq(val->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_false(val->data.b->b, "val val");
+	mu_assert_false(val->data.b, "val val");
 	val = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "bf");
 	mu_assert_notnull(val, "val");
 	mu_assert_eq(val->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_true(val->data.b->b, "val val");
+	mu_assert_true(val->data.b, "val val");
 
 	mu_assert_eq(rz_bv_len(vm->pc), 64, "pc len");
 	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x10001, "pc");
@@ -339,11 +339,11 @@ static bool test_il_vm_sync_from_reg() {
 	val = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "af");
 	mu_assert_notnull(val, "val");
 	mu_assert_eq(val->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_true(val->data.b->b, "val val");
+	mu_assert_true(val->data.b, "val val");
 	val = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "bf");
 	mu_assert_notnull(val, "val");
 	mu_assert_eq(val->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_false(val->data.b->b, "val val");
+	mu_assert_false(val->data.b, "val val");
 
 	mu_assert_eq(rz_bv_len(vm->pc), 64, "pc len");
 	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x10001, "pc");
@@ -378,11 +378,11 @@ static bool test_il_vm_sync_from_reg() {
 	val = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "af");
 	mu_assert_notnull(val, "val");
 	mu_assert_eq(val->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_false(val->data.b->b, "val val");
+	mu_assert_false(val->data.b, "val val");
 	val = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "bf");
 	mu_assert_notnull(val, "val");
 	mu_assert_eq(val->type, RZ_IL_TYPE_PURE_BOOL, "val type");
-	mu_assert_false(val->data.b->b, "val val");
+	mu_assert_false(val->data.b, "val val");
 
 	mu_assert_eq(rz_bv_len(vm->pc), 64, "pc len");
 	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x10002, "pc");

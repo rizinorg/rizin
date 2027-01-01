@@ -3,9 +3,10 @@
 
 #include <rz_il/rz_il_opcodes.h>
 #include <rz_il/rz_il_vm.h>
+#include "il_pure.h"
 
-void *rz_il_handler_float(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_float(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFloat op_f = op->op.float_;
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_f.bv);
@@ -13,238 +14,224 @@ void *rz_il_handler_float(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 
 	rz_bv_free(bv);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_fbits(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fbits(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFbits op_fbits = op->op.fbits;
 	RzFloat *f = rz_il_evaluate_float(vm, op_fbits.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	RzBitVector *ret = rz_bv_dup(f->s);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return ret;
+	return pure_result_bitv(out, ret);
 }
 
-void *rz_il_handler_is_finite(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_is_finite(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsIsFinite is_finite = op->op.is_finite;
 	RzFloat *f = rz_il_evaluate_float(vm, is_finite.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
-	RzILBool *ret = rz_il_bool_new(!rz_float_is_inf(f));
+	bool ret = !rz_float_is_inf(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_is_nan(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_is_nan(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsIsNan is_nan = op->op.is_nan;
 	RzFloat *f = rz_il_evaluate_float(vm, is_nan.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
-	RzILBool *ret = rz_il_bool_new(rz_float_is_nan(f));
+	bool ret = rz_float_is_nan(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_is_inf(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_is_inf(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsIsInf is_inf = op->op.is_inf;
 	RzFloat *f = rz_il_evaluate_float(vm, is_inf.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
-	RzILBool *ret = rz_il_bool_new(rz_float_is_inf(f));
+	bool ret = rz_float_is_inf(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_is_fzero(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_is_fzero(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsIsFzero is_fzero = op->op.is_fzero;
 	RzFloat *f = rz_il_evaluate_float(vm, is_fzero.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
-	RzILBool *ret = rz_il_bool_new(rz_float_is_zero(f));
+	bool ret = rz_float_is_zero(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_is_fneg(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_is_fneg(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsIsFneg is_fneg = op->op.is_fneg;
 	RzFloat *f = rz_il_evaluate_float(vm, is_fneg.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
-	RzILBool *ret = rz_il_bool_new(rz_float_is_negative(f));
+	bool ret = rz_float_is_negative(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_is_fpos(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_is_fpos(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsIsFpos is_fpos = op->op.is_fpos;
 	RzFloat *f = rz_il_evaluate_float(vm, is_fpos.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
-	RzILBool *ret = rz_il_bool_new(!rz_float_is_negative(f));
+	bool ret = !rz_float_is_negative(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_fneg(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fneg(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFneg fneg = op->op.fneg;
 	RzFloat *f = rz_il_evaluate_float(vm, fneg.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = rz_float_neg(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_fabs(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fabs(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFabs fabs = op->op.fabs;
 	RzFloat *f = rz_il_evaluate_float(vm, fabs.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = rz_float_abs(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
 static bool resolve_rmode(RzILVM *vm, RzILOpPureCode code, const RzILOpArgFloatRMode *arg, RzFloatRMode *out);
 
-void *rz_il_handler_fcast_int(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fcast_int(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFCastint cast_int = op->op.fcast_int;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &cast_int.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzFloat *f = rz_il_evaluate_float(vm, cast_int.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	ut32 length = cast_int.length;
 	RzBitVector *ret = rz_float_cast_int(f, length, mode);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return ret;
+	return pure_result_bitv(out, ret);
 }
 
-void *rz_il_handler_fcast_sint(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fcast_sint(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFCastint cast_sint = op->op.fcast_sint;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &cast_sint.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzFloat *f = rz_il_evaluate_float(vm, cast_sint.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	ut32 length = cast_sint.length;
 	RzBitVector *ret = rz_float_cast_sint(f, length, mode);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_BITVECTOR;
-	return ret;
+	return pure_result_bitv(out, ret);
 }
 
-void *rz_il_handler_fcast_float(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fcast_float(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFCastUFloat cast = op->op.fcast_float;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &cast.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, cast.bv);
 	if (!bv) {
-		return NULL;
+		return false;
 	}
 	RzFloatFormat format = cast.format;
 	RzFloat *ret = rz_float_cast_float(bv, format, mode);
 
 	rz_bv_free(bv);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_fcast_sfloat(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fcast_sfloat(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFCastSFloat cast = op->op.fcast_sfloat;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &cast.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, cast.bv);
 	if (!bv) {
-		return NULL;
+		return false;
 	}
 	RzFloatFormat format = cast.format;
 	RzFloat *ret = rz_float_cast_sfloat(bv, format, mode);
 
 	rz_bv_free(bv);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
 static RzFloatRMode normalize_rmode(ut64 value, RzILOpPureCode code) {
@@ -295,81 +282,76 @@ static bool resolve_rmode(RzILVM *vm, RzILOpPureCode code, const RzILOpArgFloatR
 	}
 }
 
-void *rz_il_handler_fconvert(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fconvert(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFconvert convert = op->op.fconvert;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &convert.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzFloat *f = rz_il_evaluate_float(vm, convert.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	RzFloatFormat format = convert.format;
 	RzFloat *ret = rz_float_convert(f, format, mode);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_frequal(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_frequal(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpArgsFrequal frequal = op->op.frequal;
-	RzILBool *ret = rz_il_bool_new(frequal.x == frequal.y);
+	bool ret = frequal.x == frequal.y;
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_fsucc(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fsucc(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFsucc fsucc = op->op.fsucc;
 	RzFloat *f = rz_il_evaluate_float(vm, fsucc.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = rz_float_succ(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_fpred(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fpred(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFpred fpred = op->op.fpred;
 	RzFloat *f = rz_il_evaluate_float(vm, fpred.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = rz_float_pred(f);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_forder(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_forder(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsForder forder = op->op.forder;
 	RzFloat *x = rz_il_evaluate_float(vm, forder.x);
 	RzFloat *y = rz_il_evaluate_float(vm, forder.y);
-	RzILBool *order = rz_il_bool_new(rz_float_cmp(x, y) == -1);
+	bool order = rz_float_cmp(x, y) == -1;
 
 	rz_float_free(x);
 	rz_float_free(y);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return order;
+	return pure_result_bool(out, order);
 }
 
 static void float_merge_operand_exceptions(RzFloat *ret, const RzFloat *x, const RzFloat *y, const RzFloat *z);
@@ -429,53 +411,51 @@ static RzFloat *float_terop_full_precision(RzFloat *x, RzFloat *y, RzFloat *z, R
 	return ret;
 }
 
-void *rz_il_handler_fround(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fround(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsFround fround = op->op.fround;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &fround.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzFloat *f = rz_il_evaluate_float(vm, fround.f);
 	if (!f) {
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = rz_float_round_to_integral(f, mode);
 	float_merge_operand_exceptions(ret, f, NULL, NULL);
 
 	rz_float_free(f);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_fsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fsqrt(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpArgsFsqrt sqrt = op->op.fsqrt;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &sqrt.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzFloat *n = rz_il_evaluate_float(vm, sqrt.f);
 	if (!n) {
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = float_unop_full_precision(n, mode, rz_float_sqrt);
 	float_merge_operand_exceptions(ret, n, NULL, NULL);
 
 	rz_float_free(n);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpArgsFexcept args = op->op.fexcept;
 	RzFloat *n = rz_il_evaluate_float(vm, args.x);
 	if (!n) {
-		return NULL;
+		return false;
 	}
 
 	bool e = false;
@@ -507,17 +487,16 @@ void *rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 		rz_il_vm_event_add(vm, rz_il_event_exception_new(exception));
 	}
 
-	RzILBool *ret = rz_il_bool_new(e);
+	bool ret = e;
 	rz_float_free(n);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, ret);
 }
 
-void *rz_il_handler_frsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
+bool rz_il_handler_frsqrt(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
 	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
+	rz_return_val_if_fail(vm && op && out, false);
+	return false;
 }
 
 static void float_merge_operand_exceptions(RzFloat *ret, const RzFloat *x, const RzFloat *y, const RzFloat *z) {
@@ -535,88 +514,87 @@ static void float_merge_operand_exceptions(RzFloat *ret, const RzFloat *x, const
 	}
 }
 
-static void *handle_float_binop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type,
+static bool handle_float_binop(RzILVM *vm, RzILOpPure *op, RzILVal *out,
 	const RzILOpArgsFloatAlgBinop *args,
 	RzFloat *(*operation)(RzFloat *, RzFloat *, RzFloatRMode)) {
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &args->rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzFloat *x = rz_il_evaluate_float(vm, args->x);
 	if (!x) {
-		return NULL;
+		return false;
 	}
 	RzFloat *y = rz_il_evaluate_float(vm, args->y);
 	if (!y) {
 		rz_float_free(x);
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = float_binop_full_precision(x, y, mode, operation);
 	float_merge_operand_exceptions(ret, x, y, NULL);
 	rz_float_free(x);
 	rz_float_free(y);
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_fadd(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return handle_float_binop(vm, op, type, &op->op.binop_float_alg, rz_float_add);
+bool rz_il_handler_fadd(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
+	return handle_float_binop(vm, op, out, &op->op.binop_float_alg, rz_float_add);
 }
 
-void *rz_il_handler_fsub(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return handle_float_binop(vm, op, type, &op->op.binop_float_alg, rz_float_sub);
+bool rz_il_handler_fsub(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
+	return handle_float_binop(vm, op, out, &op->op.binop_float_alg, rz_float_sub);
 }
 
-void *rz_il_handler_fdiv(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return handle_float_binop(vm, op, type, &op->op.binop_float_alg, rz_float_div);
+bool rz_il_handler_fdiv(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
+	return handle_float_binop(vm, op, out, &op->op.binop_float_alg, rz_float_div);
 }
 
-void *rz_il_handler_fmul(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return handle_float_binop(vm, op, type, &op->op.binop_float_alg, rz_float_mul);
+bool rz_il_handler_fmul(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
+	return handle_float_binop(vm, op, out, &op->op.binop_float_alg, rz_float_mul);
 }
 
-void *rz_il_handler_fmod(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return handle_float_binop(vm, op, type, &op->op.binop_float_alg, rz_float_mod);
+bool rz_il_handler_fmod(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
+	return handle_float_binop(vm, op, out, &op->op.binop_float_alg, rz_float_mod);
 }
 
-void *rz_il_handler_fhypot(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
+bool rz_il_handler_fhypot(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
 	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
+	rz_return_val_if_fail(vm && op && out, false);
+	return false;
 }
 
-void *rz_il_handler_fpow(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
+bool rz_il_handler_fpow(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
 	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
+	rz_return_val_if_fail(vm && op && out, false);
+	return false;
 }
 
-void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 	RzILOpArgsFmad fmad = op->op.fmad;
 	RzFloatRMode mode;
 	if (!resolve_rmode(vm, op->code, &fmad.rmode, &mode)) {
-		return NULL;
+		return false;
 	}
 	RzFloat *x = rz_il_evaluate_float(vm, fmad.x);
 	if (!x) {
-		return NULL;
+		return false;
 	}
 	RzFloat *y = rz_il_evaluate_float(vm, fmad.y);
 	if (!y) {
 		rz_float_free(x);
-		return NULL;
+		return false;
 	}
 	RzFloat *z = rz_il_evaluate_float(vm, fmad.z);
 	if (!z) {
 		rz_float_free(x);
 		rz_float_free(y);
-		return NULL;
+		return false;
 	}
 	RzFloat *ret = float_terop_full_precision(x, y, z, mode, rz_float_fma);
 	float_merge_operand_exceptions(ret, x, y, z);
@@ -625,24 +603,23 @@ void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	rz_float_free(y);
 	rz_float_free(z);
 
-	*type = RZ_IL_TYPE_PURE_FLOAT;
-	return ret;
+	return pure_result_float(out, ret);
 }
 
-void *rz_il_handler_frootn(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
+bool rz_il_handler_frootn(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
 	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
+	rz_return_val_if_fail(vm && op && out, false);
+	return false;
 }
 
-void *rz_il_handler_fpown(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
+bool rz_il_handler_fpown(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
 	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
+	rz_return_val_if_fail(vm && op && out, false);
+	return false;
 }
 
-void *rz_il_handler_fcompound(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
+bool rz_il_handler_fcompound(RzILVM *vm, RzILOpPure *op, RZ_OUT RzILVal *out) {
 	// TODO : float todo unimplemented
-	rz_return_val_if_fail(vm && op && type, NULL);
-	return NULL;
+	rz_return_val_if_fail(vm && op && out, false);
+	return false;
 }

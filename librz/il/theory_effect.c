@@ -103,21 +103,18 @@ bool rz_il_handler_repeat(RzILVM *vm, RzILOpEffect *op) {
 	rz_return_val_if_fail(vm && op, false);
 
 	RzILOpArgsRepeat *op_repeat = &op->op.repeat;
-	bool res = true;
-	RzILBool *condition;
-	while ((condition = rz_il_evaluate_bool(vm, op_repeat->condition))) {
-		if (!condition->b) {
-			break;
+	while (true) {
+		RzILBool condition;
+		if (!rz_il_evaluate_bool(vm, op_repeat->condition, &condition)) {
+			return false;
+		}
+		if (!condition) {
+			return true;
 		}
 		if (!rz_il_evaluate_effect(vm, op_repeat->data_eff)) {
-			res = false;
-			break;
+			return false;
 		}
-		rz_il_bool_free(condition);
 	}
-	rz_il_bool_free(condition);
-
-	return res;
 }
 
 bool rz_il_handler_branch(RzILVM *vm, RzILOpEffect *op) {
@@ -125,17 +122,12 @@ bool rz_il_handler_branch(RzILVM *vm, RzILOpEffect *op) {
 
 	RzILOpArgsBranch *op_branch = &op->op.branch;
 
-	RzILBool *condition = rz_il_evaluate_bool(vm, op_branch->condition);
-	if (!condition) {
+	RzILBool condition;
+	if (!rz_il_evaluate_bool(vm, op_branch->condition, &condition)) {
 		return false;
 	}
-	bool ret;
-	if (condition->b) {
-		ret = rz_il_evaluate_effect(vm, op_branch->true_eff);
-	} else {
-		ret = rz_il_evaluate_effect(vm, op_branch->false_eff);
+	if (condition) {
+		return rz_il_evaluate_effect(vm, op_branch->true_eff);
 	}
-	rz_il_bool_free(condition);
-
-	return ret;
+	return rz_il_evaluate_effect(vm, op_branch->false_eff);
 }

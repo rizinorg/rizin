@@ -139,7 +139,7 @@ RZ_IPI bool rz_core_analysis_il_vm_status(RzCore *core, const char *var_name, Rz
 				rzil_print_register_bitv(core->cons, val->data.bv, &p);
 				break;
 			case RZ_IL_TYPE_PURE_BOOL:
-				rzil_print_register_bool(core->cons, val->data.b->b, &p);
+				rzil_print_register_bool(core->cons, val->data.b, &p);
 				break;
 			case RZ_IL_TYPE_PURE_FLOAT:
 				rzil_print_register_float(core->cons, val->data.f, &p);

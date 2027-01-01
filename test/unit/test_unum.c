@@ -2697,7 +2697,7 @@ bool test_rz_num_il_lift_negative_values() {
 			mu_assert_true(rz_bv_eq(result->data.bv, value.val.bv), expressions[i]);
 		} else {
 			ut64 bits = result->type == RZ_IL_TYPE_PURE_BOOL
-				? result->data.b->b
+				? result->data.b
 				: rz_bv_to_ut64(result->data.bv);
 			mu_assert_eq(bits, value.val.n, expressions[i]);
 		}

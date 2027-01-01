@@ -3,85 +3,80 @@
 
 #include <rz_il/rz_il_opcodes.h>
 #include <rz_il/rz_il_vm.h>
+#include "il_pure.h"
 
 /**
  * \brief also known as b0
  */
-void *rz_il_handler_bool_false(RzILVM *vm, RzILOpBool *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_bool_false(RzILVM *vm, RzILOpBool *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
-	RzILBool *ret = rz_il_bool_new(false);
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, false);
 }
 
 /**
  * \brief also known as b1
  */
-void *rz_il_handler_bool_true(RzILVM *vm, RzILOpBool *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_bool_true(RzILVM *vm, RzILOpBool *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
-	RzILBool *ret = rz_il_bool_new(true);
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return ret;
+	return pure_result_bool(out, true);
 }
 
-void *rz_il_handler_bool_and(RzILVM *vm, RzILOpBool *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_bool_and(RzILVM *vm, RzILOpBool *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsBoolAnd *op_and = &op->op.booland;
-	RzILBool *x = rz_il_evaluate_bool(vm, op_and->x);
-	RzILBool *y = rz_il_evaluate_bool(vm, op_and->y);
+	RzILBool x, y;
+	bool ok_x = rz_il_evaluate_bool(vm, op_and->x, &x);
+	bool ok_y = rz_il_evaluate_bool(vm, op_and->y, &y);
 
-	RzILBool *result = x && y ? rz_il_bool_and(x, y) : NULL;
-	rz_il_bool_free(x);
-	rz_il_bool_free(y);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	if (!ok_x || !ok_y) {
+		return false;
+	}
+	return pure_result_bool(out, x && y);
 }
 
-void *rz_il_handler_bool_or(RzILVM *vm, RzILOpBool *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_bool_or(RzILVM *vm, RzILOpBool *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsBoolOr *op_or = &op->op.boolor;
-	RzILBool *x = rz_il_evaluate_bool(vm, op_or->x);
-	RzILBool *y = rz_il_evaluate_bool(vm, op_or->y);
+	RzILBool x, y;
+	bool ok_x = rz_il_evaluate_bool(vm, op_or->x, &x);
+	bool ok_y = rz_il_evaluate_bool(vm, op_or->y, &y);
 
-	RzILBool *result = x && y ? rz_il_bool_or(x, y) : NULL;
-	rz_il_bool_free(x);
-	rz_il_bool_free(y);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	if (!ok_x || !ok_y) {
+		return false;
+	}
+	return pure_result_bool(out, x || y);
 }
 
-void *rz_il_handler_bool_xor(RzILVM *vm, RzILOpBool *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_bool_xor(RzILVM *vm, RzILOpBool *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsBoolXor *op_xor = &op->op.boolxor;
-	RzILBool *x = rz_il_evaluate_bool(vm, op_xor->x);
-	RzILBool *y = rz_il_evaluate_bool(vm, op_xor->y);
+	RzILBool x, y;
+	bool ok_x = rz_il_evaluate_bool(vm, op_xor->x, &x);
+	bool ok_y = rz_il_evaluate_bool(vm, op_xor->y, &y);
 
-	RzILBool *result = x && y ? rz_il_bool_xor(x, y) : NULL;
-	rz_il_bool_free(x);
-	rz_il_bool_free(y);
-
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	if (!ok_x || !ok_y) {
+		return false;
+	}
+	return pure_result_bool(out, x != y);
 }
 
 /**
  * \brief also known as boolean not
  */
-void *rz_il_handler_bool_inv(RzILVM *vm, RzILOpBool *op, RzILTypePure *type) {
-	rz_return_val_if_fail(vm && op && type, NULL);
+bool rz_il_handler_bool_inv(RzILVM *vm, RzILOpBool *op, RZ_OUT RzILVal *out) {
+	rz_return_val_if_fail(vm && op && out, false);
 
 	RzILOpArgsBoolInv *op_inv = &op->op.boolinv;
-	RzILBool *x = rz_il_evaluate_bool(vm, op_inv->x);
-	RzILBool *result = x ? rz_il_bool_not(x) : NULL;
-	rz_il_bool_free(x);
+	RzILBool x;
+	bool ok = rz_il_evaluate_bool(vm, op_inv->x, &x);
 
-	*type = RZ_IL_TYPE_PURE_BOOL;
-	return result;
+	if (!ok) {
+		return false;
+	}
+	return pure_result_bool(out, !x);
 }

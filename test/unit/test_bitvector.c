@@ -1218,6 +1218,18 @@ bool test_rz_bv_ctz(void) {
 	mu_end;
 }
 
+bool test_rz_bv_mul_inplace_len(void) {
+	RzBitVector *x = rz_bv_new_from_ut64(8, 0x10);
+	RzBitVector *y = rz_bv_new_from_ut64(16, 0x1234);
+	mu_assert_false(rz_bv_mul_inplace(x, y), "mul inplace of a shorter by a longer vector");
+	mu_assert_eq(rz_bv_to_ut64(x), 0x10, "the first operand is unchanged");
+	mu_assert_false(rz_bv_mul_inplace(y, x), "mul inplace of a longer by a shorter vector");
+	mu_assert_eq(rz_bv_to_ut64(y), 0x1234, "the first operand is unchanged");
+	rz_bv_free(x);
+	rz_bv_free(y);
+	mu_end;
+}
+
 bool test_rz_bv_div(void) {
 #define TEST_DIV(bva, bvb, sr) \
 	do { \
@@ -1288,6 +1300,38 @@ bool test_rz_bv_mod(void) {
 	TEST_MOD(superbig, rz_bv_new_from_ut64(80, 64), "0x3");
 
 #undef TEST_DIV
+	mu_end;
+}
+
+bool test_rz_bv_div_mod_len(void) {
+	// operands of different lengths are rejected, for every combination of signs
+	const ut64 vals8[] = { 0x10, 0xf0 };
+	const ut64 vals16[] = { 0x1234, 0xf234, 0 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(vals8); i++) {
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(vals16); j++) {
+			RzBitVector *x = rz_bv_new_from_ut64(8, vals8[i]);
+			RzBitVector *y = rz_bv_new_from_ut64(16, vals16[j]);
+
+			mu_assert_false(rz_bv_div_inplace(x, y), "div inplace of a shorter by a longer vector");
+			mu_assert_false(rz_bv_div_inplace(y, x), "div inplace of a longer by a shorter vector");
+			mu_assert_false(rz_bv_mod_inplace(x, y), "mod inplace of a shorter by a longer vector");
+			mu_assert_false(rz_bv_mod_inplace(y, x), "mod inplace of a longer by a shorter vector");
+			mu_assert_eq(rz_bv_to_ut64(x), vals8[i], "the shorter operand is unchanged");
+			mu_assert_eq(rz_bv_to_ut64(y), vals16[j], "the longer operand is unchanged");
+
+			mu_assert_null(rz_bv_div(x, y), "div of a shorter by a longer vector");
+			mu_assert_null(rz_bv_div(y, x), "div of a longer by a shorter vector");
+			mu_assert_null(rz_bv_mod(x, y), "mod of a shorter by a longer vector");
+			mu_assert_null(rz_bv_mod(y, x), "mod of a longer by a shorter vector");
+			mu_assert_null(rz_bv_sdiv(x, y), "sdiv of a shorter by a longer vector");
+			mu_assert_null(rz_bv_sdiv(y, x), "sdiv of a longer by a shorter vector");
+			mu_assert_null(rz_bv_smod(x, y), "smod of a shorter by a longer vector");
+			mu_assert_null(rz_bv_smod(y, x), "smod of a longer by a shorter vector");
+
+			rz_bv_free(x);
+			rz_bv_free(y);
+		}
+	}
 	mu_end;
 }
 
@@ -2061,8 +2105,10 @@ bool all_tests() {
 	mu_run_test(test_rz_bv_as_hex_string);
 	mu_run_test(test_rz_bv_clz);
 	mu_run_test(test_rz_bv_ctz);
+	mu_run_test(test_rz_bv_mul_inplace_len);
 	mu_run_test(test_rz_bv_div);
 	mu_run_test(test_rz_bv_mod);
+	mu_run_test(test_rz_bv_div_mod_len);
 	mu_run_test(test_rz_bv_len_bytes);
 	mu_run_test(test_rz_bv_set_operations);
 	mu_run_test(test_rz_bv_set_range_large);

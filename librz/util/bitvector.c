@@ -1235,12 +1235,21 @@ RZ_API RZ_OWN RzBitVector *rz_bv_sub(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBit
 
 /**
  * Result of x = (x * y) mod 2^length
+ * Both operands must have the same length.
  * \param x RzBitVector, Operand
  * \param y RzBitVector, Operand
  * \return True for success, false in case of failure.
  */
 RZ_API bool rz_bv_mul_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNULL RzBitVector *y) {
 	rz_return_val_if_fail(x && y, false);
+	// The lengths must be checked here: the inner additions only ever see x's
+	// length, so mismatched operands would otherwise silently "succeed" with
+	// a truncated product.
+	if (x->len != y->len) {
+		rz_warn_if_reached();
+		return false;
+	}
+
 	RzBitVector dup;
 	rz_bv_init(&dup, x->len);
 	rz_bv_copy(&dup, x);
@@ -1270,12 +1279,6 @@ RZ_API bool rz_bv_mul_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNU
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_mul(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBitVector *y) {
 	rz_return_val_if_fail(x && y, NULL);
-
-	if (x->len != y->len) {
-		rz_warn_if_reached();
-		return NULL;
-	}
-
 	RzBitVector *result = rz_bv_dup(x);
 	if (!result) {
 		return NULL;
@@ -1327,7 +1330,12 @@ int bv_unsigned_cmp(const RZ_NONNULL RzBitVector *x, const RZ_NONNULL RzBitVecto
  * \return True in case of success, false otherwise.
  */
 RZ_API bool rz_bv_div_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNULL RzBitVector *y) {
-	rz_return_val_if_fail(x && y && x->len == y->len, false);
+	rz_return_val_if_fail(x && y, false);
+
+	if (x->len != y->len) {
+		rz_warn_if_reached();
+		return false;
+	}
 
 	if (rz_bv_is_zero_vector(y)) {
 		rz_bv_set_all(x, true);
@@ -1396,7 +1404,7 @@ RZ_API bool rz_bv_div_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNU
  * \return ret quotient, of the same length as the operands
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_div(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBitVector *y) {
-	rz_return_val_if_fail(x && y && x->len == y->len, NULL);
+	rz_return_val_if_fail(x && y, NULL);
 	RzBitVector *res = rz_bv_dup(x);
 	if (!rz_bv_div_inplace(res, y)) {
 		rz_bv_free(res);
@@ -1415,7 +1423,13 @@ RZ_API RZ_OWN RzBitVector *rz_bv_div(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBit
  * \return True in case of success, false otherwise.
  */
 RZ_API bool rz_bv_mod_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNULL RzBitVector *y) {
-	rz_return_val_if_fail(x && y && x->len == y->len, false);
+	rz_return_val_if_fail(x && y, false);
+
+	if (x->len != y->len) {
+		rz_warn_if_reached();
+		return false;
+	}
+
 	if (rz_bv_is_zero_vector(y)) {
 		return true;
 	}
@@ -1449,7 +1463,7 @@ RZ_API bool rz_bv_mod_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNU
  * \return x - ((x / y) * y)
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_mod(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBitVector *y) {
-	rz_return_val_if_fail(x && y && x->len == y->len, NULL);
+	rz_return_val_if_fail(x && y, NULL);
 	RzBitVector *r = rz_bv_dup(x);
 	if (!rz_bv_mod_inplace(r, y)) {
 		rz_bv_free(r);
@@ -1469,12 +1483,19 @@ RZ_API RZ_OWN RzBitVector *rz_bv_mod(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBit
  *                            \
  *
  *             where mx = msb x, and my = msb y.
+ * Both operands must have the same length.
  * \param x RzBitVector, Operand
  * \param y RzBitVector, Operand
- * \return ret RzBitVector, point to the new bitvector
+ * \return ret RzBitVector, point to the new bitvector or NULL in case of failure
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_sdiv(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBitVector *y) {
 	rz_return_val_if_fail(x && y, NULL);
+
+	if (x->len != y->len) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+
 	bool mx = rz_bv_msb(x);
 	bool my = rz_bv_msb(y);
 
@@ -1526,12 +1547,19 @@ RZ_API RZ_OWN RzBitVector *rz_bv_sdiv(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBi
  *                          \
  *
  *           where mx = msb x  and my = msb y.
+ * Both operands must have the same length.
  * \param x RzBitVector, Operand
  * \param y RzBitVector, Operand
- * \return ret RzBitVector, point to the new bitvector
+ * \return ret RzBitVector, point to the new bitvector or NULL in case of failure
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_smod(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBitVector *y) {
 	rz_return_val_if_fail(x && y, NULL);
+
+	if (x->len != y->len) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+
 	bool mx = rz_bv_msb(x);
 	bool my = rz_bv_msb(y);
 
