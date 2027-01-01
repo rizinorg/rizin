@@ -6,6 +6,8 @@
 
 #include <rz_util.h>
 #include <rz_type.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 #include <sdb.h>
 #include "type_internal.h"
@@ -100,14 +102,33 @@ RZ_API void rz_type_db_free(RzTypeDB *typedb) {
 	free(typedb);
 }
 
+typedef struct {
+	char *path;
+	bool is_callable;
+} PendingSdbFile;
+
+static void pending_sdb_file_fini(void *e, void *user) {
+	(void)user;
+	PendingSdbFile *f = e;
+	free(f->path);
+}
+
+static void pending_loads_apply(RzTypeDB *typedb, RzVector /*<RzTypeDBPendingLoad>*/ *pending, bool formats_only);
+
 /**
  * \brief Purges the instance of the RzTypeDB
  *
  * Destroys all loaded base types and callable types.
  */
 RZ_API void rz_type_db_purge(RzTypeDB *typedb) {
-	// Pending loads also set type formats, which survive the purge
-	rz_type_db_load_pending(typedb);
+	// Pending loads also set type formats, which survive the purge; load only
+	// those formats without parsing base types or callables that are about to be freed.
+	if (typedb->pending_loads) {
+		RzVector *pending = typedb->pending_loads;
+		typedb->pending_loads = NULL;
+		pending_loads_apply(typedb, pending, true);
+		rz_vector_free(pending);
+	}
 	ht_sp_free(typedb->callables);
 	typedb->callables = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
 	ht_sp_free(typedb->types);
@@ -249,6 +270,135 @@ RZ_API bool rz_type_db_del(RzTypeDB *typedb, RZ_NONNULL const char *name) {
 	}
 	rz_type_db_delete_base_type(typedb, btype);
 	return true;
+}
+
+static void pending_sdb_push(RzVector /*<PendingSdbFile>*/ *files, const char *types_dir, const char *filename, bool is_callable) {
+	char *path = rz_file_path_join(types_dir, filename);
+	PendingSdbFile entry = {
+		.path = path,
+		.is_callable = is_callable,
+	};
+	if (!path || !rz_vector_push(files, &entry)) {
+		free(path);
+	}
+}
+
+static void pending_sdb_pushf(RzVector /*<PendingSdbFile>*/ *files, const char *types_dir, bool is_callable, const char *fmt, ...) RZ_PRINTF_CHECK(4, 5);
+
+static void pending_sdb_pushf(RzVector /*<PendingSdbFile>*/ *files, const char *types_dir, bool is_callable, const char *fmt, ...) {
+	char tmp[100];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(tmp, sizeof(tmp), fmt, ap);
+	va_end(ap);
+	pending_sdb_push(files, types_dir, tmp, is_callable);
+}
+
+static void pending_load_collect_files(RzVector /*<PendingSdbFile>*/ *files, const char *types_dir, const char *arch, int bits, const char *os, bool include_callables) {
+	// A workaround to fix loading incorrectly detected MacOS binaries
+	if (RZ_STR_ISNOTEMPTY(os) && !strcmp(os, "darwin")) {
+		os = "macos";
+	}
+
+	// At first we load the basic types
+	// Atomic types
+	pending_sdb_push(files, types_dir, "types-atomic.sdb", false);
+	// C runtime types
+	pending_sdb_push(files, types_dir, "types-libc.sdb", false);
+
+	// We do not load further if bits are not specified
+	if (bits <= 0) {
+		return;
+	}
+
+	// Bits-specific types that are independent from architecture or OS
+	pending_sdb_pushf(files, types_dir, false, "types-%d.sdb", bits);
+
+	// We do not load further if architecture is not specified
+	if (!arch) {
+		return;
+	}
+
+	// Architecture-specific types
+	pending_sdb_pushf(files, types_dir, false, "types-%s.sdb", arch);
+	// Architecture- and bits-specific types
+	pending_sdb_pushf(files, types_dir, false, "types-%s-%d.sdb", arch, bits);
+
+	if (os) {
+		// OS-specific types
+		pending_sdb_pushf(files, types_dir, false, "types-%s.sdb", os);
+		pending_sdb_pushf(files, types_dir, false, "types-%s-%d.sdb", os, bits);
+		pending_sdb_pushf(files, types_dir, false, "types-%s-%s.sdb", arch, os);
+		pending_sdb_pushf(files, types_dir, false, "types-%s-%s-%d.sdb", arch, os, bits);
+	}
+
+	if (!include_callables) {
+		return;
+	}
+
+	// Then, after all basic types are initialized, we load function types
+	// that use loaded previously base types for return and arguments
+	pending_sdb_push(files, types_dir, "functions-libc.sdb", true);
+	// OS-specific function types
+	if (os) {
+		pending_sdb_pushf(files, types_dir, true, "functions-%s.sdb", os);
+	}
+}
+
+static void pending_loads_apply(RzTypeDB *typedb, RzVector /*<RzTypeDBPendingLoad>*/ *pending, bool formats_only) {
+	RzVector files;
+	rz_vector_init(&files, sizeof(PendingSdbFile), pending_sdb_file_fini, NULL);
+	RzTypeDBPendingLoad *load;
+	rz_vector_foreach (pending, load) {
+		pending_load_collect_files(&files, load->types_dir, load->arch, load->bits, load->os, !formats_only);
+	}
+
+	// Deduplicate keeping the last occurrence of each path per kind so
+	// last-writer-wins override order across queued rz_type_db_init() calls is preserved.
+	HtSU *last_type = ht_su_new(HT_STR_CONST);
+	HtSU *last_callable = formats_only ? NULL : ht_su_new(HT_STR_CONST);
+	size_t nfiles = rz_vector_len(&files);
+	for (size_t i = 0; i < nfiles; i++) {
+		PendingSdbFile *f = rz_vector_index_ptr(&files, i);
+		HtSU *ht = f->is_callable ? last_callable : last_type;
+		if (ht) {
+			ht_su_update(ht, f->path, (ut64)i);
+		}
+	}
+
+	// Load all deduplicated base-type SDBs in pass 0 before any callable SDBs
+	// in pass 1 so function signatures always resolve against the final base types.
+	for (int pass = 0; pass < (formats_only ? 1 : 2); pass++) {
+		bool want_callable = (pass == 1);
+		HtSU *ht = want_callable ? last_callable : last_type;
+		for (size_t i = 0; i < nfiles; i++) {
+			PendingSdbFile *f = rz_vector_index_ptr(&files, i);
+			if (f->is_callable != want_callable) {
+				continue;
+			}
+			bool found = false;
+			if (ht && ht_su_find(ht, f->path, &found) != (ut64)i && found) {
+				continue;
+			}
+			if (formats_only) {
+				if (rz_type_db_load_formats_sdb(typedb, f->path)) {
+					RZ_LOG_DEBUG("type formats: loaded \"%s\"\n", f->path);
+				}
+			} else if (want_callable) {
+				if (rz_type_db_load_callables_sdb(typedb, f->path)) {
+					RZ_LOG_DEBUG("callable types: loaded \"%s\"\n", f->path);
+				}
+			} else {
+				if (rz_type_db_load_sdb(typedb, f->path)) {
+					RZ_LOG_DEBUG("types: loaded \"%s\"\n", f->path);
+				}
+			}
+		}
+	}
+
+	ht_su_free(last_type);
+	ht_su_free(last_callable);
+	rz_vector_fini(&files);
 }
 
 static void type_db_load(RzTypeDB *typedb, const char *types_dir, const char *arch, int bits, const char *os) {
@@ -404,10 +554,7 @@ RZ_API void rz_type_db_load_pending(RZ_NONNULL const RzTypeDB *typedb) {
 	// Detached first, because loading uses APIs that call this function
 	RzVector *pending = db->pending_loads;
 	db->pending_loads = NULL;
-	RzTypeDBPendingLoad *load;
-	rz_vector_foreach (pending, load) {
-		type_db_load(db, load->types_dir, load->arch, load->bits, load->os);
-	}
+	pending_loads_apply(db, pending, false);
 	rz_vector_free(pending);
 }
 
@@ -875,6 +1022,26 @@ RZ_API ut64 rz_type_db_get_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzType *ty
 	return type_get_bitsize_recurse(typedb, type, NULL);
 }
 
+static RZ_OWN char *identifier_type_as_string(const RzTypeDB *typedb, RZ_NONNULL const RzType *id_type, bool as_ptr) {
+	rz_return_val_if_fail(id_type->identifier.name, NULL);
+	const char *suffix = as_ptr ? " *" : "";
+	RzBaseType *btype = rz_type_db_get_base_type(typedb, id_type->identifier.name);
+	if (!btype) {
+		return as_ptr ? rz_str_dup("unknown_t *") : rz_str_dup("unknown_t");
+	}
+	const char *c_prefix = id_type->identifier.is_const ? "const " : "";
+	if (btype->kind == RZ_BASE_TYPE_KIND_ATOMIC || btype->kind == RZ_BASE_TYPE_KIND_TYPEDEF) {
+		if (!id_type->identifier.is_const && !as_ptr) {
+			return rz_str_dup(btype->name);
+		}
+		return rz_str_newf("%s%s%s", c_prefix, btype->name, suffix);
+	}
+	const char *kw = btype->kind == RZ_BASE_TYPE_KIND_STRUCT ? "struct"
+		: btype->kind == RZ_BASE_TYPE_KIND_UNION         ? "union"
+								 : "enum";
+	return rz_str_newf("%s%s %s%s", c_prefix, kw, btype->name, suffix);
+}
+
 /**
  * \brief Returns the type C representation
  *
@@ -884,6 +1051,15 @@ RZ_API ut64 rz_type_db_get_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzType *ty
 RZ_API RZ_OWN char *rz_type_as_string(const RzTypeDB *typedb, RZ_NONNULL const RzType *type) {
 	rz_return_val_if_fail(typedb && type, NULL);
 
+	// Fast path for identifiers and single non-const pointers to identifiers:
+	// avoids allocating an unfold HtSP and four RzStrBufs when unfold_level == 0.
+	if (type->kind == RZ_TYPE_KIND_IDENTIFIER) {
+		return identifier_type_as_string(typedb, type, false);
+	}
+	if (type->kind == RZ_TYPE_KIND_POINTER && !type->pointer.is_const &&
+		type->pointer.type && type->pointer.type->kind == RZ_TYPE_KIND_IDENTIFIER) {
+		return identifier_type_as_string(typedb, type->pointer.type, true);
+	}
 	return rz_type_as_pretty_string(typedb, type, NULL, RZ_TYPE_PRINT_ZERO_VLA | RZ_TYPE_PRINT_NO_END_SEMICOLON | RZ_TYPE_PRINT_ANONYMOUS, 0);
 }
 

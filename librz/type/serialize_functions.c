@@ -12,9 +12,9 @@
  * This cache is really only relevant because types are stored in the sdb as their C expression,
  * making them extremely slow to load. If they will be e.g. json in the future, this cache can be removed.
  *
- * \param newly_added list of strings where str is appended if it has been added to the cache in this pass
+ * The cache owns its stored RzType values and always returns an independent RzType to the caller.
  */
-static RzType *parse_type_string_cached(RzTypeParser *parser, HtSP *cache, const char *str, char **error_msg, RZ_OUT RzList /*<char *>*/ *newly_added) {
+static RzType *parse_type_string_cached(RzTypeParser *parser, HtSP *cache, const char *str, char **error_msg) {
 	rz_return_val_if_fail(str, NULL);
 	RzType *r = ht_sp_find(cache, str, NULL);
 	if (r) {
@@ -22,71 +22,70 @@ static RzType *parse_type_string_cached(RzTypeParser *parser, HtSP *cache, const
 		return rz_type_clone(r);
 	}
 	r = rz_type_parse_string_single(parser, str, error_msg);
-	if (r) {
-		char *reminder = rz_str_dup(str);
-		if (reminder) {
-			ht_sp_insert(cache, str, r);
-			rz_list_push(newly_added, reminder);
+	if (r && (!error_msg || !*error_msg)) {
+		RzType *cached = rz_type_clone(r);
+		if (cached && !ht_sp_insert(cache, str, cached)) {
+			rz_type_free(cached);
 		}
 	}
 	return r;
 }
 
-static void type_string_cache_rollback(HtSP *cache, RzList /*<char *>*/ *newly_added) {
-	RzListIter *it;
-	char *s;
-	rz_list_foreach (newly_added, it, s) {
-		ht_sp_delete(cache, s);
-	}
-}
+typedef struct {
+	RzTypeDB *typedb;
+	Sdb *sdb;
+	HtSP *type_str_cache;
+	RzStrBuf key_sb;
+	RzStrBuf type_sb;
+} CallableLoadCtx;
 
-static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *name, HtSP *type_str_cache) {
-	rz_return_val_if_fail(typedb && sdb && RZ_STR_ISNOTEMPTY(name), NULL);
-
-	RzList *cache_newly_added = rz_list_newf(free);
-	if (!cache_newly_added) {
-		return NULL;
-	}
+static RzCallable *get_callable_type(CallableLoadCtx *ctx, const char *name) {
+	rz_return_val_if_fail(ctx && ctx->typedb && ctx->sdb && RZ_STR_ISNOTEMPTY(name), NULL);
+	RzTypeDB *typedb = ctx->typedb;
+	Sdb *sdb = ctx->sdb;
 
 	RzCallable *callable = rz_type_func_new(typedb, name, NULL);
 	if (!callable) {
-		rz_list_free(cache_newly_added);
 		return NULL;
 	}
 
-	RzStrBuf key;
-	size_t arguments = sdb_num_get(sdb, rz_strbuf_initf(&key, "func.%s.args", name));
+	size_t arguments = sdb_num_get(sdb, rz_strbuf_setf(&ctx->key_sb, "func.%s.args", name));
 	if (arguments > 0 && !rz_pvector_reserve(callable->args, arguments)) {
 		goto error;
 	}
 
-	int i;
-	for (i = 0; i < arguments; i++) {
-		char *values = sdb_get(sdb, rz_strbuf_setf(&key, "func.%s.arg.%d", name, i));
-
+	for (size_t i = 0; i < arguments; i++) {
+		const char *values = sdb_const_get(sdb, rz_strbuf_setf(&ctx->key_sb, "func.%s.arg.%" PFMTSZu, name, i));
 		if (!values) {
 			goto error;
 		}
 		char arg_name[32];
-		char *argument_name;
-		char *argument_type = sdb_anext(values, &argument_name);
-		if (!argument_name) {
+		const char *argument_name;
+		const char *argument_type;
+		const char *comma = strchr(values, SDB_RS);
+		if (comma) {
+			if (!rz_strbuf_setbin(&ctx->type_sb, (const ut8 *)values, (size_t)(comma - values))) {
+				goto error;
+			}
+			argument_type = rz_strbuf_get(&ctx->type_sb);
+			argument_name = comma + 1;
+		} else {
+			argument_type = values;
 			// Autoname unnamed arguments
-			argument_name = rz_strf(arg_name, "arg%d", i);
+			argument_name = rz_strf(arg_name, "arg%" PFMTSZu, i);
 		}
 		char *error_msg = NULL;
-		RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, argument_type, &error_msg, cache_newly_added);
+		RzType *ttype = parse_type_string_cached(typedb->parser, ctx->type_str_cache, argument_type, &error_msg);
 		if (!ttype || error_msg) {
 			eprintf("error parsing \"%s\" func arg type \"%s\": %s\n", name, argument_type, error_msg);
-			free(values);
+			rz_type_free(ttype);
+			free(error_msg);
 			goto error;
 		}
 		RzCallableArg *arg = rz_type_callable_arg_new(typedb, argument_name, ttype);
 		if (!arg) {
-			free(values);
 			goto error;
 		}
-		free(values);
 
 		void *element = rz_pvector_push(callable->args, arg); // returns null if no space available
 		if (!element) {
@@ -95,61 +94,64 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 		}
 	}
 
-	const char *rettype = sdb_const_get(sdb, rz_strbuf_setf(&key, "func.%s.ret", name));
+	const char *rettype = sdb_const_get(sdb, rz_strbuf_setf(&ctx->key_sb, "func.%s.ret", name));
 	if (!rettype) {
 		// best we can do for a broken database
 		rettype = "void";
 	}
 
 	char *error_msg = NULL;
-	RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, rettype, &error_msg, cache_newly_added);
+	RzType *ttype = parse_type_string_cached(typedb->parser, ctx->type_str_cache, rettype, &error_msg);
 	if (!ttype || error_msg) {
 		eprintf("error parsing \"%s\" func return type \"%s\": %s \n", name, rettype, error_msg);
+		rz_type_free(ttype);
 		free(error_msg);
 		goto error;
 	}
 	callable->ret = ttype;
 
 	// Optional "noreturn" attribute
-	callable->noret = sdb_bool_get(sdb, rz_strbuf_setf(&key, "func.%s.noreturn", name));
+	callable->noret = sdb_bool_get(sdb, rz_strbuf_setf(&ctx->key_sb, "func.%s.noreturn", name));
 
-	rz_strbuf_fini(&key);
-	rz_list_free(cache_newly_added);
 	return callable;
 
 error:
-	// remove any types from the cache that will be freed by the callable_free below
-	type_string_cache_rollback(type_str_cache, cache_newly_added);
-	rz_list_free(cache_newly_added);
 	rz_type_callable_free(callable);
-	rz_strbuf_fini(&key);
 	return NULL;
 }
 
-static bool filter_func(void *user, const SdbKv *kv) {
-	return sdbkv_value_len(kv) == 4 && !strcmp(sdbkv_value(kv), "func");
+static bool load_callable_cb(void *user, const SdbKv *kv) {
+	if (sdbkv_value_len(kv) != 4 || strcmp(sdbkv_value(kv), "func")) {
+		return true;
+	}
+	CallableLoadCtx *ctx = user;
+	// eprintf("loading function: \"%s\"\n", sdbkv_key(kv));
+	RzCallable *callable = get_callable_type(ctx, sdbkv_key(kv));
+	if (callable) {
+		ht_sp_update(ctx->typedb->callables, callable->name, callable);
+		RZ_LOG_DEBUG("inserting the \"%s\" callable type\n", callable->name);
+	}
+	return true;
 }
 
 static bool sdb_load_callables(RzTypeDB *typedb, Sdb *sdb) {
 	rz_return_val_if_fail(typedb && sdb, false);
 	rz_type_db_load_pending(typedb);
-	HtSP *type_str_cache = ht_sp_new(HT_STR_DUP, NULL, NULL); // cache from a known C type extr to its RzType representation for skipping the parser if possible
+	HtSP *type_str_cache = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_free); // cache from a known C type extr to its RzType representation for skipping the parser if possible
 	if (!type_str_cache) {
 		return false;
 	}
-	void **iter;
-	RzPVector *items = sdb_get_items_filter(sdb, filter_func, NULL, false);
-	rz_pvector_foreach (items, iter) {
-		SdbKv *kv = *iter;
-		// eprintf("loading function: \"%s\"\n", sdbkv_key(kv));
-		RzCallable *callable = get_callable_type(typedb, sdb, sdbkv_key(kv), type_str_cache);
-		if (callable) {
-			ht_sp_update(typedb->callables, callable->name, callable);
-			RZ_LOG_DEBUG("inserting the \"%s\" callable type\n", callable->name);
-		}
-	}
+	CallableLoadCtx ctx = {
+		.typedb = typedb,
+		.sdb = sdb,
+		.type_str_cache = type_str_cache,
+	};
+	rz_strbuf_init(&ctx.key_sb);
+	rz_strbuf_init(&ctx.type_sb);
+	sdb_foreach(sdb, load_callable_cb, &ctx);
+	rz_strbuf_fini(&ctx.key_sb);
+	rz_strbuf_fini(&ctx.type_sb);
 	ht_sp_free(type_str_cache);
-	rz_pvector_free(items);
 	return true;
 }
 
@@ -178,8 +180,39 @@ static bool sdb_load_from_string(RZ_NONNULL RzTypeDB *typedb, RZ_NONNULL const c
 	return result;
 }
 
-static void save_callable(const RzTypeDB *typedb, Sdb *sdb, const RzCallable *callable) {
-	rz_return_if_fail(typedb && sdb && callable && callable->name);
+struct typedb_sdb {
+	const RzTypeDB *typedb;
+	Sdb *sdb;
+	RzStrBuf key_sb;
+	RzStrBuf val_sb;
+};
+
+static void append_sanitized_sdb_key(RzStrBuf *sb, const char *s) {
+	if (!s || !*s) {
+		return;
+	}
+	const char *p = s;
+	while (*p) {
+		char c = *p;
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			    (c >= '0' && c <= '9') || c == '_' || c == ':')) {
+			if (p > s) {
+				rz_strbuf_append_n(sb, s, (size_t)(p - s));
+			}
+			rz_strbuf_append_n(sb, "_", 1);
+			s = p + 1;
+		}
+		p++;
+	}
+	if (p > s) {
+		rz_strbuf_append_n(sb, s, (size_t)(p - s));
+	}
+}
+
+static void save_callable(struct typedb_sdb *s, const RzCallable *callable) {
+	rz_return_if_fail(s && s->typedb && s->sdb && callable && callable->name);
+	const RzTypeDB *typedb = s->typedb;
+	Sdb *sdb = s->sdb;
 	/*
 		C:
 		type name (type param1, type param2, type paramN);
@@ -196,63 +229,53 @@ static void save_callable(const RzTypeDB *typedb, Sdb *sdb, const RzCallable *ca
 	sdb_set(sdb, cname, "func");
 
 	// func.name.args=N
-	char *key = rz_str_newf("func.%s.args", cname);
-	sdb_num_set(sdb, key, rz_pvector_len(callable->args));
-	free(key);
-
-	RzStrBuf param_key;
-	RzStrBuf param_val;
-	rz_strbuf_init(&param_key);
-	rz_strbuf_init(&param_val);
+	sdb_num_set(sdb, rz_strbuf_setf(&s->key_sb, "func.%s.args", cname), rz_pvector_len(callable->args));
 
 	size_t i = 0;
 	void **it;
 	rz_pvector_foreach (callable->args, it) {
 		RzCallableArg *arg = *it;
 		// func.name.arg.N=type,paramN
-		char *arg_name = rz_str_sanitize_sdb_key(arg->name);
 		char *arg_type = rz_type_as_string(typedb, arg->type);
+		rz_strbuf_setf(&s->val_sb, "%s,", rz_str_get(arg_type));
+		append_sanitized_sdb_key(&s->val_sb, arg->name);
 		sdb_set(sdb,
-			rz_strbuf_setf(&param_key, "func.%s.arg.%zu", cname, i),
-			rz_strbuf_setf(&param_val, "%s,%s", arg_type, arg_name));
-		free(arg_name);
+			rz_strbuf_setf(&s->key_sb, "func.%s.arg.%" PFMTSZu, cname, i),
+			rz_strbuf_get(&s->val_sb));
 		free(arg_type);
+		i++;
 	}
-	rz_strbuf_fini(&param_key);
-	rz_strbuf_fini(&param_val);
 
 	// func.name.ret=type
 	if (callable->ret) {
-		key = rz_str_newf("func.%s.ret", cname);
 		char *ret_type = rz_type_as_string(typedb, callable->ret);
-		sdb_set_owned(sdb, key, ret_type);
-		free(key);
+		sdb_set_owned(sdb, rz_strbuf_setf(&s->key_sb, "func.%s.ret", cname), ret_type);
 	}
 
 	// Optional "noreturn" attribute
 	if (callable->noret) {
-		char *noreturn_key = rz_str_newf("func.%s.noreturn", cname);
-		sdb_bool_set(sdb, noreturn_key, true);
-		free(noreturn_key);
+		sdb_bool_set(sdb, rz_strbuf_setf(&s->key_sb, "func.%s.noreturn", cname), true);
 	}
 }
-
-struct typedb_sdb {
-	const RzTypeDB *typedb;
-	Sdb *sdb;
-};
 
 static bool export_callable_cb(void *user, RZ_UNUSED const char *k, const void *v) {
 	struct typedb_sdb *s = user;
 	RzCallable *callable = (RzCallable *)v;
-	save_callable(s->typedb, s->sdb, callable);
+	save_callable(s, callable);
 	return true;
 }
 
 static bool callable_export_sdb(RZ_NONNULL Sdb *db, RZ_NONNULL const RzTypeDB *typedb) {
 	rz_type_db_load_pending(typedb);
-	struct typedb_sdb tdb = { typedb, db };
+	struct typedb_sdb tdb = {
+		.typedb = typedb,
+		.sdb = db,
+	};
+	rz_strbuf_init(&tdb.key_sb);
+	rz_strbuf_init(&tdb.val_sb);
 	ht_sp_foreach(typedb->callables, export_callable_cb, &tdb);
+	rz_strbuf_fini(&tdb.key_sb);
+	rz_strbuf_fini(&tdb.val_sb);
 	return true;
 }
 
