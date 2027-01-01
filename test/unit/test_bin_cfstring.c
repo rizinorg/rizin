@@ -256,6 +256,8 @@ bool test_cfstring_short_read(void) {
 	add_section(&ctx.obj, "__DATA.__cfstring", 0x100, 32, false);
 	// Second __cfstring section starts at 0x118 (< reported_size), size 32, only 12 bytes readable (< cfstr_size)
 	add_section(&ctx.obj, "__DATA.__cfstring_short", 0x118, 32, false);
+	// Third __cfstring section starts past actual buffer size (sec_buf_off >= limit)
+	add_section(&ctx.obj, "__DATA.__cfstring_past", 0x140, 32, false);
 
 	RzPVector *strings = run_scan(&ctx.bf);
 	mu_assert_notnull(strings, "strings vector");
@@ -308,12 +310,207 @@ bool test_cfstring_baddr_shift_and_size_clamp(void) {
 	mu_end;
 }
 
+bool test_cfstring_map_and_loadaddr_guards(void) {
+	// 1) NULL o->maps must cleanly skip inline CFString lookups
+	{
+		CfstrCtx ctx = { 0 };
+		const size_t file_size = 0x200;
+		memcpy(ctx.data + 0x040, "NoMapStr", 8);
+		write_cfstr_entry(ctx.data + 0x100, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x040, 8);
+
+		cfstr_ctx_init(&ctx, file_size, (int)file_size, true, 64, false);
+		rz_pvector_free(ctx.obj.maps);
+		ctx.obj.maps = NULL;
+		add_section(&ctx.obj, "__TEXT.__cstring", 0x000, 0x10, true);
+		add_section(&ctx.obj, "__DATA.__cfstring", 0x100, 32, false);
+
+		RzPVector *strings = run_scan(&ctx.bf);
+		mu_assert_notnull(strings, "strings vector with NULL maps");
+		mu_assert_eq(rz_pvector_len(strings), 0, "NULL maps skips inline entries");
+
+		rz_pvector_free(strings);
+		cfstr_ctx_fini(&ctx);
+	}
+
+	// 2) BSS map (delta >= psize), map paddr overflow, and loadaddr bounds
+	{
+		CfstrCtx ctx = { 0 };
+		const size_t file_size = 0x200;
+		const ut64 loadaddr = 0x20;
+
+		// Buffer offset 0x040 corresponds to file paddr 0x060 (0x040 + loadaddr)
+		memcpy(ctx.data + 0x040, "LoadAddr", 8);
+
+		// Table at buffer offset 0x100 (file paddr 0x120)
+		const ut64 tbl_buf = 0x100;
+		const ut64 tbl_paddr = tbl_buf + loadaddr;
+		ut8 *p = ctx.data + tbl_buf;
+		// Entry 0: delta >= map->psize (BSS region at TEST_VADDR_BASE + 0x300)
+		write_cfstr_entry(p + 0 * 32, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x300, 8);
+		// Entry 1: map->paddr + delta overflows UT64_MAX
+		write_cfstr_entry(p + 1 * 32, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x510, 8);
+		// Entry 2: resolved paddr (0x10) < loadaddr (0x20)
+		write_cfstr_entry(p + 2 * 32, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x710, 8);
+		// Entry 3: valid entry with loadaddr subtraction (paddr 0x60 -> buf off 0x40)
+		write_cfstr_entry(p + 3 * 32, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x060, 8);
+
+		cfstr_ctx_init(&ctx, file_size, (int)file_size, true, 64, false);
+		ctx.obj.opts.loadaddr = loadaddr;
+		// Main map: paddr 0x20..0x220 -> vaddr TEST_VADDR_BASE+0x20..+0x220
+		add_map(&ctx.obj, loadaddr, file_size, TEST_VADDR_BASE + loadaddr, file_size);
+		// BSS map: psize 0x10, vsize 0x100 -> delta 0x80 >= psize
+		add_map(&ctx.obj, loadaddr, 0x10, TEST_VADDR_BASE + 0x280, 0x100);
+		// Overflowing paddr map: paddr UT64_MAX - 8, delta 0x10 -> overflows
+		add_map(&ctx.obj, UT64_MAX - 8, 0x40, TEST_VADDR_BASE + 0x500, 0x40);
+		// Below-loadaddr map: paddr 0x00, delta 0x10 -> paddr 0x10 < loadaddr 0x20
+		add_map(&ctx.obj, 0, 0x40, TEST_VADDR_BASE + 0x700, 0x40);
+
+		add_section(&ctx.obj, "__TEXT.__cstring", 0x000, 0x10, true);
+		// Section with paddr < loadaddr must be skipped
+		add_section(&ctx.obj, "__DATA.__cfstring_below_load", 0x10, 32, false);
+		add_section(&ctx.obj, "__DATA.__cfstring", tbl_paddr, 4 * 32, false);
+
+		RzPVector *strings = run_scan(&ctx.bf);
+		mu_assert_notnull(strings, "strings vector with loadaddr");
+
+		mu_assert_null(find_string_at(strings, TEST_VADDR_BASE + tbl_paddr + 0 * 32), "BSS entry skipped");
+		mu_assert_null(find_string_at(strings, TEST_VADDR_BASE + tbl_paddr + 1 * 32), "overflow entry skipped");
+		mu_assert_null(find_string_at(strings, TEST_VADDR_BASE + tbl_paddr + 2 * 32), "below-loadaddr entry skipped");
+
+		const RzBinString *s = find_string_at(strings, TEST_VADDR_BASE + tbl_paddr + 3 * 32);
+		mu_assert_notnull(s, "valid loadaddr entry");
+		mu_assert_streq(s->string, "cstr.LoadAddr", "valid loadaddr text");
+		mu_assert_eq(s->paddr, tbl_buf + 3 * 32, "valid loadaddr paddr");
+
+		rz_pvector_free(strings);
+		cfstr_ctx_fini(&ctx);
+	}
+	mu_end;
+}
+
+typedef struct {
+	const ut8 *data;
+	ut64 reported_size;
+	ut64 fail_at;
+	ut64 fail_return;
+	ut64 offset;
+} ShortReadBufCtx;
+
+static bool short_buf_init(RzBuffer *b, const void *user) {
+	b->priv = (void *)user;
+	return true;
+}
+
+static st64 short_buf_seek(RzBuffer *b, st64 addr, int whence) {
+	ShortReadBufCtx *ctx = b->priv;
+	ut64 sz = ctx->reported_size == UT64_MAX ? 0x200 : ctx->reported_size;
+	ctx->offset = rz_seek_offset(ctx->offset, sz, addr, whence);
+	return (st64)ctx->offset;
+}
+
+static ut64 short_buf_get_size(RzBuffer *b) {
+	ShortReadBufCtx *ctx = b->priv;
+	return ctx->reported_size;
+}
+
+static st64 short_buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
+	ShortReadBufCtx *ctx = b->priv;
+	if (ctx->offset == ctx->fail_at) {
+		ut64 n = RZ_MIN(len, ctx->fail_return);
+		if (n) {
+			memcpy(buf, ctx->data + ctx->offset, n);
+			ctx->offset += n;
+		}
+		return (st64)n;
+	}
+	ut64 sz = ctx->reported_size == UT64_MAX ? 0x200 : ctx->reported_size;
+	ut64 avail = ctx->offset < sz ? RZ_MIN(len, sz - ctx->offset) : 0;
+	if (avail) {
+		memcpy(buf, ctx->data + ctx->offset, avail);
+		ctx->offset += avail;
+	}
+	return (st64)avail;
+}
+
+static const RzBufferMethods short_buf_methods = {
+	.init = short_buf_init,
+	.read = short_buf_read,
+	.get_size = short_buf_get_size,
+	.seek = short_buf_seek,
+};
+
+bool test_cfstring_buf_io_errors(void) {
+	// 1) buf_size == UT64_MAX
+	{
+		CfstrCtx ctx = { 0 };
+		write_cfstr_entry(ctx.data + 0x100, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x040, 8);
+		cfstr_ctx_init(&ctx, 0x200, 0x200, true, 64, false);
+		rz_buf_free(ctx.bf.buf);
+		ShortReadBufCtx bctx = { .data = ctx.data, .reported_size = UT64_MAX, .fail_at = UT64_MAX };
+		ctx.bf.buf = rz_buf_new_with_methods(&short_buf_methods, &bctx, RZ_BUFFER_CUSTOM);
+		add_map(&ctx.obj, 0, 0x200, TEST_VADDR_BASE, 0x200);
+		add_section(&ctx.obj, "__TEXT.__cstring", 0x000, 0x10, true);
+		add_section(&ctx.obj, "__DATA.__cfstring", 0x100, 32, false);
+
+		RzPVector *strings = run_scan(&ctx.bf);
+		mu_assert_notnull(strings, "strings vector on UT64_MAX buf_size");
+		mu_assert_eq(rz_pvector_len(strings), 0, "UT64_MAX buf_size skipped");
+
+		rz_pvector_free(strings);
+		cfstr_ctx_fini(&ctx);
+	}
+
+	// 2) Short read on __cfstring table (< cfstr_size)
+	{
+		CfstrCtx ctx = { 0 };
+		write_cfstr_entry(ctx.data + 0x100, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x040, 8);
+		cfstr_ctx_init(&ctx, 0x200, 0x200, true, 64, false);
+		rz_buf_free(ctx.bf.buf);
+		ShortReadBufCtx bctx = { .data = ctx.data, .reported_size = 0x200, .fail_at = 0x100, .fail_return = 4 };
+		ctx.bf.buf = rz_buf_new_with_methods(&short_buf_methods, &bctx, RZ_BUFFER_CUSTOM);
+		add_map(&ctx.obj, 0, 0x200, TEST_VADDR_BASE, 0x200);
+		add_section(&ctx.obj, "__TEXT.__cstring", 0x000, 0x10, true);
+		add_section(&ctx.obj, "__DATA.__cfstring", 0x100, 32, false);
+
+		RzPVector *strings = run_scan(&ctx.bf);
+		mu_assert_notnull(strings, "strings vector on table short read");
+		mu_assert_eq(rz_pvector_len(strings), 0, "table short read skipped");
+
+		rz_pvector_free(strings);
+		cfstr_ctx_fini(&ctx);
+	}
+
+	// 3) Short read on inline string payload (< byte_len)
+	{
+		CfstrCtx ctx = { 0 };
+		memcpy(ctx.data + 0x040, "Payload8", 8);
+		write_cfstr_entry(ctx.data + 0x100, 64, false, TEST_CFSTR_CONST, TEST_VADDR_BASE + 0x040, 8);
+		cfstr_ctx_init(&ctx, 0x200, 0x200, true, 64, false);
+		rz_buf_free(ctx.bf.buf);
+		ShortReadBufCtx bctx = { .data = ctx.data, .reported_size = 0x200, .fail_at = 0x040, .fail_return = 2 };
+		ctx.bf.buf = rz_buf_new_with_methods(&short_buf_methods, &bctx, RZ_BUFFER_CUSTOM);
+		add_map(&ctx.obj, 0, 0x200, TEST_VADDR_BASE, 0x200);
+		add_section(&ctx.obj, "__TEXT.__cstring", 0x000, 0x10, true);
+		add_section(&ctx.obj, "__DATA.__cfstring", 0x100, 32, false);
+
+		RzPVector *strings = run_scan(&ctx.bf);
+		mu_assert_notnull(strings, "strings vector on payload short read");
+		mu_assert_eq(rz_pvector_len(strings), 0, "payload short read skipped");
+
+		rz_pvector_free(strings);
+		cfstr_ctx_fini(&ctx);
+	}
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_cfstring_le64_and_guards);
 	mu_run_test(test_cfstring_be64_utf16);
 	mu_run_test(test_cfstring_no_info_default_32le);
 	mu_run_test(test_cfstring_short_read);
 	mu_run_test(test_cfstring_baddr_shift_and_size_clamp);
+	mu_run_test(test_cfstring_map_and_loadaddr_guards);
+	mu_run_test(test_cfstring_buf_io_errors);
 	return tests_passed != tests_run;
 }
 

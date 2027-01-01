@@ -384,7 +384,7 @@ static ut64 cfstring_vaddr_to_buf_off(RZ_NONNULL const RzBinObject *o, ut64 vadd
 		const RzBinMap *map = *iter;
 		if (vaddr >= map->vaddr && vaddr - map->vaddr < map->vsize) {
 			ut64 delta = vaddr - map->vaddr;
-			if (delta >= map->psize) {
+			if (delta >= map->psize || UT64_ADD_OVFCHK(map->paddr, delta)) {
 				return UT64_MAX;
 			}
 			ut64 paddr = map->paddr + delta;
@@ -424,7 +424,10 @@ static bool cfstring_add(HtUP *strings_db, RzPVector /*<RzBinString *>*/ *result
 	bs->size = size;
 	bs->vaddr = vaddr;
 	bs->paddr = paddr;
-	rz_pvector_push(results, bs);
+	if (!rz_pvector_push(results, bs)) {
+		rz_bin_string_free(bs);
+		return false;
+	}
 	ht_up_insert(strings_db, bs->vaddr, bs);
 	return true;
 }
@@ -439,15 +442,15 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 	const ut64 word_size = (bits == 64) ? 8 : 4;
 	const ut64 loadaddr = o->opts.loadaddr;
 	const ut64 buf_size = rz_buf_size(bf->buf);
-	if (buf_size == UT64_MAX || section->size < cfstr_size || section->paddr < loadaddr) {
+	if (buf_size == UT64_MAX || bf->size <= 0 || section->size < cfstr_size || section->paddr < loadaddr) {
 		return;
 	}
+	const ut64 limit = RZ_MIN(buf_size, (ut64)bf->size);
 	const ut64 sec_buf_off = section->paddr - loadaddr;
-	if (sec_buf_off >= buf_size || sec_buf_off >= (ut64)bf->size) {
+	if (sec_buf_off >= limit) {
 		return;
 	}
-	const ut64 max_avail = RZ_MIN(buf_size - sec_buf_off, (ut64)bf->size - sec_buf_off);
-	const ut64 read_size = RZ_MIN(RZ_MIN(section->size, max_avail), (ut64)CFSTRING_MAX_SECTION_SIZE);
+	const ut64 read_size = RZ_MIN(RZ_MIN(section->size, limit - sec_buf_off), (ut64)CFSTRING_MAX_SECTION_SIZE);
 	if (read_size < cfstr_size) {
 		return;
 	}
@@ -491,12 +494,12 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 				continue;
 			}
 			const ut64 cstr_paddr = cfstring_vaddr_to_buf_off(o, cstr_vaddr);
-			if (cstr_paddr == UT64_MAX || cstr_paddr >= buf_size || cstr_paddr >= (ut64)bf->size) {
+			if (cstr_paddr == UT64_MAX || cstr_paddr >= limit) {
 				continue;
 			}
 			const bool is_utf16 = (flags & CFSTRING_FLAG_IS_UNICODE) != 0;
 			const ut64 byte_len = is_utf16 ? str_len * 2 : str_len;
-			if (byte_len > buf_size - cstr_paddr || byte_len > (ut64)bf->size - cstr_paddr) {
+			if (byte_len > limit - cstr_paddr) {
 				continue;
 			}
 			ut8 *raw = malloc(byte_len);
@@ -839,7 +842,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 	}
 
 	if (opt->mode != RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY) {
-		scan_cfstring_table(bf, strings_db, results, opt->max_region_size, opt->min_length);
+		scan_cfstring_table(bf, strings_db, results, opt->max_region_size, shared.min_str_length);
 	}
 	rz_pvector_sort(results, (RzPVectorComparator)string_compare_sort, NULL);
 
