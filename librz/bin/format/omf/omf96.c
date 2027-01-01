@@ -112,7 +112,7 @@ const char *omf96_seg_combination_desc(const ut8 type) {
 }
 
 const char *type_desc(const ut8 type) {
-	if (type > 0x01 && type < 0x9c) {
+	if (type > 0x01 && type < 0x9c && type != 0x81) {
 		return "Intel reserved";
 	}
 	switch (type) {

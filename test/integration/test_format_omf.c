@@ -48,7 +48,10 @@ bool test_omf_sort(void) {
 	OMF_pes high = { .seg_idx = 1, .paddr = UT32_MAX };
 	OMF_pes other = { .seg_idx = 2, .paddr = 0 };
 	RzPVector *blocks = rz_pvector_new(NULL);
-	mu_assert_notnull(blocks, "blocks vector");
+
+	if (!blocks) {
+		mu_cleanup_fail(cleanup, "blocks vector");
+	}
 
 	if (omf_cmp_pes(&low, &high, NULL) >= 0) {
 		mu_cleanup_fail(cleanup, "low before high");
@@ -60,9 +63,15 @@ bool test_omf_sort(void) {
 		mu_cleanup_fail(cleanup, "equal blocks");
 	}
 
-	rz_pvector_push(blocks, &other);
-	rz_pvector_push(blocks, &high);
-	rz_pvector_push(blocks, &low);
+	if (rz_pvector_push(blocks, &other) == NULL) {
+		mu_cleanup_fail(cleanup, "blocks other");
+	}
+	if (rz_pvector_push(blocks, &high) == NULL) {
+		mu_cleanup_fail(cleanup, "blocks high");
+	}
+	if (rz_pvector_push(blocks, &low) == NULL) {
+		mu_cleanup_fail(cleanup, "blocks low");
+	}
 	rz_pvector_sort(blocks, omf_cmp_pes, NULL);
 
 	if (rz_pvector_at(blocks, 0) != &low) {
@@ -74,6 +83,7 @@ bool test_omf_sort(void) {
 	if (rz_pvector_at(blocks, 2) != &other) {
 		mu_cleanup_fail(cleanup, "next segment");
 	}
+	rz_pvector_free(blocks);
 
 	OMF_symbol sym = { .seg_idx = 1, .offset = 0x0020 };
 	ut32 v_eq = 0x00010020;
@@ -86,6 +96,7 @@ bool test_omf_sort(void) {
 	OMF_symbol sym_hi = { .seg_idx = 0x8000, .offset = 0x0010 };
 	ut32 v_hi_eq = 0x80000010;
 	mu_assert_eq(find_symbol_by_vaddr32(&v_hi_eq, &sym_hi, NULL), 0, "find_symbol_by_vaddr high seg_idx");
+	mu_end;
 
 cleanup:
 	rz_pvector_free(blocks);
@@ -340,6 +351,36 @@ bool test_omf51_records_and_bounds(void) {
 	};
 	mu_assert_true(open_omf_buf_expect(bin, unk0_trunc, sizeof(unk0_trunc), "omf51_unk0_trunc", false), "omf51_unk0_trunc");
 
+	// 8) 0x84 section record with all fixed fields present but a truncated name.
+	const ut8 section_trunc_name[] = {
+		0x70, 0x08, 0x00, 0xff, 0x00, 'C', 'X', '5', '1', ' ', 0x00,
+		0x84, 0x10, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0xff, 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, section_trunc_name, sizeof(section_trunc_name), "omf51_section_trunc_name", false), "omf51_section_trunc_name");
+
+	// 9) GRPDEF with a truncated group name, then with a valid name and truncated path.
+	const ut8 group_trunc_name[] = {
+		0x70, 0x08, 0x00, 0xff, 0x00, 'C', 'X', '5', '1', ' ', 0x00,
+		0x9a, 0x08, 0x00, 0x01, 0x00, 0x00, 0xff, 'a', 'b', 'c', 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, group_trunc_name, sizeof(group_trunc_name), "omf51_group_trunc_name", false), "omf51_group_trunc_name");
+
+	const ut8 group_trunc_path[] = {
+		0x70, 0x08, 0x00, 0xff, 0x00, 'C', 'X', '5', '1', ' ', 0x00,
+		0x9a, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x01, 'a', 0xff, 's', 'r', 'c', 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, group_trunc_path, sizeof(group_trunc_path), "omf51_group_trunc_path", false), "omf51_group_trunc_path");
+
+	// 10) INCLUDES with a truncated name: parsed only in debug builds.
+	const ut8 includes_trunc_name[] = {
+		0x70, 0x08, 0x00, 0xff, 0x00, 'C', 'X', '5', '1', ' ', 0x00,
+		OMF166_INCLUDES, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0xff, 'a', 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, includes_trunc_name, sizeof(includes_trunc_name), "omf51_includes_trunc_name", !RZ_BUILD_DEBUG), "omf51_includes_trunc_name");
+
 	rz_bin_free(bin);
 	rz_io_free(io);
 	mu_end;
@@ -509,6 +550,44 @@ bool test_omf166_records_and_bounds(void) {
 		0xff, 'A', 'B', 'C', 0x00
 	};
 	mu_assert_true(open_omf_buf_expect(bin, unk0_166_trunc, sizeof(unk0_166_trunc), "omf166_unk0_trunc", false), "omf166_unk0_trunc");
+
+	// COMMENT with both comment-type bytes but no separate checksum byte.
+	const ut8 comment_no_checksum[] = {
+		OMF166_DEPLST, 0x08, 0x00, 0xff, 0x05, 'C', '1', '6', '6', ' ', 0x00,
+		OMF166_COMMENT, 0x02, 0x00, 0x4b, 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, comment_no_checksum, sizeof(comment_no_checksum), "omf166_comment_no_checksum", false), "omf166_comment_no_checksum");
+
+	// These diagnostic-only records may be malformed without rejecting the object.
+	const ut8 unk2_short[] = {
+		OMF166_DEPLST, 0x08, 0x00, 0xff, 0x05, 'C', '1', '6', '6', ' ', 0x00,
+		OMF166_UNKNOWN2, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, unk2_short, sizeof(unk2_short), "omf166_unk2_short", true), "omf166_unk2_short");
+
+	const ut8 unk2_trunc_name[] = {
+		OMF166_DEPLST, 0x08, 0x00, 0xff, 0x05, 'C', '1', '6', '6', ' ', 0x00,
+		OMF166_UNKNOWN2, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, unk2_trunc_name, sizeof(unk2_trunc_name), "omf166_unk2_trunc_name", true), "omf166_unk2_trunc_name");
+
+	const ut8 unk3_trunc_name[] = {
+		OMF166_DEPLST, 0x08, 0x00, 0xff, 0x05, 'C', '1', '6', '6', ' ', 0x00,
+		OMF166_UNKNOWN3, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, unk3_trunc_name, sizeof(unk3_trunc_name), "omf166_unk3_trunc_name", true), "omf166_unk3_trunc_name");
+
+	const ut8 theadr_trunc_name[] = {
+		OMF166_DEPLST, 0x08, 0x00, 0xff, 0x05, 'C', '1', '6', '6', ' ', 0x00,
+		OMF166_THEADR, 0x02, 0x00, 0xff, 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, theadr_trunc_name, sizeof(theadr_trunc_name), "omf166_theadr_trunc_name", true), "omf166_theadr_trunc_name");
+
+	const ut8 lheadr_trunc_name[] = {
+		OMF166_DEPLST, 0x08, 0x00, 0xff, 0x05, 'C', '1', '6', '6', ' ', 0x00,
+		OMF166_LHEADR, 0x02, 0x00, 0xff, 0x00
+	};
+	mu_assert_true(open_omf_buf_expect(bin, lheadr_trunc_name, sizeof(lheadr_trunc_name), "omf166_lheadr_trunc_name", true), "omf166_lheadr_trunc_name");
 
 	// 6) Truncated TYPNEW variants: COMPONENT_LIST (<2, comp<8, comp bad name), POINTER (<5), ARRAY (<8), FUNCTION (<5), STRUCT_UNION (<7, bad tag)
 	const ut8 typ_comp_short[] = {

@@ -408,6 +408,7 @@ static int load_comment_data(const rz_bin_omf166_obj *obj, const ut8 *buf, const
 	comment->nopurge = (ComTyp_b1 & 0x80) >> 7;
 	comment->is_filename = (ComTyp_b2 == 0x4b);
 	if (limit - ct < OMF_RECORD_CHKSUM_SIZE) {
+		RZ_FREE(comment);
 		return false;
 	}
 	const size_t n = limit - OMF_RECORD_CHKSUM_SIZE - ct;
@@ -573,14 +574,18 @@ static int load_omf_unk2(const ut8 *buf, const size_t limit, const ut64 global_c
 #if RZ_BUILD_DEBUG
 	char name[MAX_NAME_LEN_TERM] = RZ_EMPTY;
 	size_t ct = OMF_RECORD_HDR_SIZE + 4;
-	if (ct < limit) {
-		omf_read_string(buf, &ct, limit, name, NULL);
-		RZ_LOG_DEBUG("load_omf = UNKNOWN2  =  [%10" PFMTSZu "] [0x%08" PFMT64x "] 0x%02x\t 0x%02x 0x%02x 0x%02x 0x%02x  `%s`\n",
-			limit, global_ct,
-			OMF166_UNKNOWN2,
-			buf[3], buf[4], buf[5], buf[6],
-			name);
+	if (ct >= limit) {
+		RZ_LOG_WARN("load_omf = UNKNOWN2 = bad size\n");
+		return true;
 	}
+	if (!omf_read_string(buf, &ct, limit, name, NULL)) {
+		return true;
+	}
+	RZ_LOG_DEBUG("load_omf = UNKNOWN2  =  [%10" PFMTSZu "] [0x%08" PFMT64x "] 0x%02x\t 0x%02x 0x%02x 0x%02x 0x%02x  `%s`\n",
+		limit, global_ct,
+		OMF166_UNKNOWN2,
+		buf[3], buf[4], buf[5], buf[6],
+		name);
 #endif
 	return true;
 }
@@ -590,7 +595,10 @@ static int load_omf_unk3(const ut8 *buf, const size_t limit, const ut64 global_c
 	char name[MAX_NAME_LEN_TERM] = RZ_EMPTY;
 	size_t ct = OMF_RECORD_HDR_SIZE + 4;
 	if (ct < limit && buf[ct] <= limit - ct - 1) {
-		omf_read_string(buf, &ct, limit, name, NULL);
+		if (!omf_read_string(buf, &ct, limit, name, NULL)) {
+			RZ_LOG_WARN("load_omf = UNKNOWN2 = bad size\n");
+			return true;
+		}
 	}
 	RZ_LOG_DEBUG("load_omf = UNKNOWN3  =  [%10" PFMTSZu "] [0x%08" PFMT64x "] 0x63\t `%s`\n",
 		limit, global_ct, name);
@@ -930,7 +938,14 @@ bool rz_bin_format_omf166_load_content(RZ_NONNULL void *target_obj, OMF_record *
 	case OMF166_THEADR: {
 		char name[MAX_NAME_LEN_TERM] = RZ_EMPTY;
 		size_t offset = OMF_RECORD_HDR_SIZE;
-		omf_read_string(buf, &offset, limit, name, NULL);
+		if (offset >= limit) {
+			RZ_LOG_WARN("load_omf = %s = bad size\n",
+				record->type == OMF166_THEADR ? "THEADR" : "LHEADR");
+			return true;
+		}
+		if (!omf_read_string(buf, &offset, limit, name, NULL)) {
+			return true;
+		}
 		RZ_LOG_DEBUG("load_omf = %s  =  [0x%08" PFMT64x "] (%05d) `%s`\n",
 			record->type == OMF166_THEADR ? "THEADR" : "LHEADR",
 			global_ct,
