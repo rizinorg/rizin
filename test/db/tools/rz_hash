@@ -257,6 +257,7 @@ ____h_ blake2xb       LGPL3      Farhan-25                      BLAKE2xb cryptog
 ____h_ blake2xs       LGPL3      Farhan-25                      BLAKE2xs cryptographic hash
 ____h_ blake3         CC0        Samuel Neves,Jack O'Connor     BLAKE3 cryptographic hash
 ____h_ chisquare      LGPL3      xvilka                         Chi-square goodness-of-fit vs uniform
+____h_ cityhash64     LGPL3      Vaibhav Dawange                CityHash64 64-bit non-cryptographic hash
 ____h_ crc15can       LGPL3      deroad                         CRC-15 CAN checksum
 ____h_ crc16          LGPL3      deroad                         CRC-16 IBM/ARC checksum
 ____h_ crc16augccitt  LGPL3      deroad                         CRC-16 AUG-CCITT checksum
@@ -742,6 +743,7 @@ string: 0x00000000-0x00000005 blake2xb: computed hash doesn't match the expected
 string: 0x00000000-0x00000005 blake2xs: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 blake3: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 chisquare: computed hash doesn't match the expected one
+string: 0x00000000-0x00000005 cityhash64: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 crc15can: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 crc16: computed hash doesn't match the expected one
 string: 0x00000000-0x00000005 crc16augccitt: computed hash doesn't match the expected one

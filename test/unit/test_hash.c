@@ -142,7 +142,8 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "minentropy", .expected = "2.00000000" },
 	{ INDATA("admin"), .algo = "minentropy", .expected = "2.32192809" },
 	{ INDATA("password"), .algo = "serialcorr", .expected = "-0.16463233" },
-	{ INDATA("admin"), .algo = "serialcorr", .expected = "-0.18296530" }
+	{ INDATA("admin"), .algo = "serialcorr", .expected = "-0.18296530" },
+	{ INDATA("password"), .algo = "cityhash64", .expected = "a6b9af9277e4cf2e" },
 #undef INDATA
 };
 
@@ -350,12 +351,67 @@ bool test_shake_edge_cases() {
 	mu_end;
 }
 
+bool test_cityhash64_edge_cases() {
+	RzHash *rh = rz_hash_new();
+	mu_assert_notnull(rh, "rz_hash_new");
+
+	const struct {
+		const char *input;
+		const char *expected;
+	} vectors[] = {
+		{ "", "9ae16a3b2f90404f" },
+		{ "a", "b3454265b6df75e3" },
+		{ "hello", "b48be5a931380ce8" },
+		{ "hello world", "588fb7478bd6b01b" },
+		{ "abcdefghijklmnopqrstuvwxyz", "5ead741ce7ac31bd" },
+		{ "The quick brown fox jumps over the lazy dog", "c268724928feca7d" },
+		{ "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "5ec233edf7f7ccf1" },
+	};
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(vectors); i++) {
+		RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, "cityhash64");
+		mu_assert_notnull(md, "cityhash64 cfg");
+		rz_hash_cfg_update(md, (const ut8 *)vectors[i].input, strlen(vectors[i].input));
+		rz_hash_cfg_final(md);
+
+		RzHashSize size;
+		char *res = rz_hash_cfg_get_result_string(md, "cityhash64", &size, false);
+		mu_assert_streq(res, vectors[i].expected, "cityhash64 digest matches reference");
+
+		free(res);
+		rz_hash_cfg_free(md);
+	}
+
+	{
+		const char *long_str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+		RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, "cityhash64");
+		mu_assert_notnull(md, "cityhash64 chunked cfg");
+		rz_hash_cfg_update(md, (const ut8 *)long_str, 0);
+		rz_hash_cfg_update(md, (const ut8 *)long_str, 5);
+		rz_hash_cfg_update(md, (const ut8 *)long_str + 5, 11);
+		rz_hash_cfg_update(md, (const ut8 *)long_str + 16, 20);
+		rz_hash_cfg_update(md, (const ut8 *)long_str + 36, 44);
+		rz_hash_cfg_final(md);
+
+		RzHashSize size;
+		char *res = rz_hash_cfg_get_result_string(md, "cityhash64", &size, false);
+		mu_assert_streq(res, "5ec233edf7f7ccf1", "cityhash64 chunked matches reference");
+
+		free(res);
+		rz_hash_cfg_free(md);
+	}
+
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
+	mu_run_test(test_cityhash64_edge_cases);
 	return tests_passed != tests_run;
 }
 
