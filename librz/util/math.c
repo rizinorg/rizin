@@ -29,22 +29,20 @@ RZ_API void rz_math_welford_clear(RZ_BORROW RzMathWelfordSums *wf) {
 /**
  * \brief Adds a variable to the sums.
  *
- * \param wf The WelfodSums to add the variable to.
- * \param var The variable to add.
+ * \param wf The Welford sums to add the variable to.
+ * \param var The original sample. Only geometric statistics use the configured replacement.
  */
 RZ_API void rz_math_welford_push(RZ_BORROW RzMathWelfordSums *wf, double var) {
 	rz_return_if_fail(wf);
-	if (var <= (double)0.0 && wf->geo_repl) {
-		var = wf->geo_repl;
-	}
+	const double geo_var = var <= 0.0 && wf->geo_repl ? wf->geo_repl : var;
 	wf->n++;
 
 	// See Knuth TAOCP vol 2, 3rd edition, page 232
 	if (wf->n == 1) {
 		wf->amean = var;
 		wf->asums = 0.0;
-		wf->gmean = var;
-		wf->ln_v_sums = log(var);
+		wf->gmean = geo_var;
+		wf->ln_v_sums = log(geo_var);
 		wf->gsums = 0.0;
 	} else {
 		// Arithmetic
@@ -54,9 +52,9 @@ RZ_API void rz_math_welford_push(RZ_BORROW RzMathWelfordSums *wf, double var) {
 
 		// Geometric
 		double old_gmean = wf->gmean;
-		wf->ln_v_sums += log(var);
+		wf->ln_v_sums += log(geo_var);
 		wf->gmean = exp(wf->ln_v_sums / wf->n);
-		wf->gsums += log(var / old_gmean) * log(var / wf->gmean);
+		wf->gsums += log(geo_var / old_gmean) * log(geo_var / wf->gmean);
 	}
 }
 
