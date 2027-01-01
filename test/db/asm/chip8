@@ -43,3 +43,4 @@ d "ld v8, [i]" f865
 d "ld r, v3" f375
 d "ld v3, r" f385
 d "invalid" ffff
+d "invalid" 12
