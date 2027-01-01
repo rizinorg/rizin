@@ -11,6 +11,12 @@
 typedef struct search_interval_t {
 	ut64 paddr;
 	ut64 psize;
+	/**
+	 * Bytes scanned before and after the interval; the strings starting there belong to the
+	 * neighbour intervals, but the scan needs them to find whole the strings crossing the
+	 * interval boundaries. It is 0 when the interval boundaries are real (i.e. sections).
+	 */
+	ut64 margin;
 } SearchInterval;
 
 typedef struct shared_data_t {
@@ -220,14 +226,37 @@ convert_error:
 	return NULL;
 }
 
-static RzList /*<RzDetectedString *>*/ *string_scan_range(SharedData *shared, const ut64 paddr, const ut64 interval_size) {
-	RzList *found = rz_list_newf((RzListFree)free);
+/**
+ * \brief Scans the strings starting within [paddr, paddr + interval_size).
+ *
+ * The scan begins \p margin bytes before the interval and ends \p margin bytes after it
+ * (within the file): the scanner needs to see the whole string crossing the start of the
+ * interval to skip it, and the whole string crossing its end to report it complete.
+ * Only the strings starting within the interval are returned.
+ *
+ * \param shared        The data shared between the search threads.
+ * \param paddr         Start of the interval.
+ * \param interval_size Size of the interval.
+ * \param margin        Bytes scanned before and after the interval.
+ * \return The detected strings, or NULL when there are none or on failure.
+ */
+static RzList /*<RzDetectedString *>*/ *string_scan_range(SharedData *shared, const ut64 paddr, const ut64 interval_size, const ut64 margin) {
+	ut64 file_size = shared->bf->size;
+	ut64 itv_end = paddr + interval_size;
+	ut64 scan_begin = paddr > margin ? paddr - margin : 0;
+	ut64 scan_end = UT64_ADD_OVFCHK(itv_end, margin) ? UT64_MAX : itv_end + margin;
+	if (margin && scan_end > file_size) {
+		scan_end = RZ_MAX(file_size, itv_end);
+	}
+	ut64 scan_size = scan_end - scan_begin;
+
+	RzList *found = rz_list_newf((RzListFree)rz_detected_string_free);
 	if (!found) {
 		return NULL;
 	}
 
-	// ensure the scan buffer size is less or equal to the the actual interval size.
-	size_t buffer_size = RZ_MIN(shared->buffer_size, interval_size);
+	// ensure the scan buffer size is less or equal to the the actual scanned size.
+	size_t buffer_size = RZ_MIN(shared->buffer_size, scan_size);
 
 	RzUtilStrScanOptions scan_opt = {
 		.max_str_length = buffer_size,
@@ -237,20 +266,32 @@ static RzList /*<RzDetectedString *>*/ *string_scan_range(SharedData *shared, co
 		.user_unprintable = shared->user_unprintable,
 	};
 
-	ut8 *buf = calloc(interval_size, 1);
+	ut8 *buf = calloc(scan_size, 1);
 	if (!buf) {
 		RZ_LOG_ERROR("bin_file_strings: cannot allocate string seac buffer.\n");
 		rz_list_free(found);
 		return NULL;
 	}
 
-	shared_data_read_at(shared, paddr, buf, interval_size);
+	shared_data_read_at(shared, scan_begin, buf, scan_size);
 
-	ut64 end = paddr + interval_size;
-	int count = rz_scan_strings_raw(buf, found, &scan_opt, paddr, end, shared->string_encoding);
+	int count = rz_scan_strings_raw(buf, found, &scan_opt, scan_begin, scan_end, shared->string_encoding);
 	free(buf);
 
 	if (count <= 0) {
+		RZ_FREE_CUSTOM(found, rz_list_free);
+		return NULL;
+	}
+
+	// drops the strings of the margins, which belong to the neighbour intervals.
+	RzListIter *it, *tmp;
+	RzDetectedString *ds;
+	rz_list_foreach_safe (found, it, tmp, ds) {
+		if (ds->addr < paddr || ds->addr >= itv_end) {
+			rz_list_delete(found, it);
+		}
+	}
+	if (rz_list_empty(found)) {
 		RZ_FREE_CUSTOM(found, rz_list_free);
 	}
 	return found;
@@ -259,7 +300,7 @@ static RzList /*<RzDetectedString *>*/ *string_scan_range(SharedData *shared, co
 static void *search_string_thread_runner(SearchThreadData *std) {
 	SearchInterval *itv = NULL;
 	RzDetectedString *detected = NULL;
-	ut64 paddr = 0, psize = 0;
+	ut64 paddr = 0, psize = 0, margin = 0;
 	bool loop = true;
 	SharedData *shared = std->shared;
 	const RzBinFile *bf = shared->bf; // this data is always RO
@@ -272,10 +313,11 @@ static void *search_string_thread_runner(SearchThreadData *std) {
 		itv = (SearchInterval *)data;
 		paddr = itv->paddr;
 		psize = itv->psize;
+		margin = itv->margin;
 		free(itv);
 		RZ_LOG_DEBUG("[%p] searching between [0x%08" PFMT64x " : 0x%08" PFMT64x "]\n", std, paddr, paddr + psize);
 
-		RzList *list = string_scan_range(shared, paddr, psize);
+		RzList *list = string_scan_range(shared, paddr, psize, margin);
 		while (list && rz_atomic_bool_get(std->loop)) {
 			detected = rz_list_pop_head(list);
 			if (!detected) {
@@ -468,11 +510,26 @@ RZ_API void rz_bin_string_search_opt_init(RZ_NONNULL RzBinStringSearchOpt *opt) 
 	opt->mode = RZ_BIN_STRING_SEARCH_MODE_AUTO;
 }
 
-static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinStringSearchOpt *opt, size_t pool_size, bool list_doesnt_own) {
+/**
+ * \brief Generates the intervals where the strings are searched.
+ *
+ * In raw mode the file is split in one interval per thread when the strings are scanned, or in
+ * more intervals when they would exceed the max region size; each interval is scanned with a
+ * margin around it, so the strings crossing the boundaries are found whole. The wildcard search splits the buffer in its own overlapping windows, thus it receives
+ * the whole file as a single interval: the boundaries of the intervals end the search.
+ *
+ * \param bf               The RzBinFile to search.
+ * \param opt              The string search options.
+ * \param pool_size        The number of search threads.
+ * \param scan_for_strings True when the strings are scanned (the list does not own the intervals),
+ *                         false when they are searched with a wildcard pattern.
+ * \return The list of SearchInterval, or NULL on failure.
+ */
+static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinStringSearchOpt *opt, size_t pool_size, bool scan_for_strings) {
 	bool has_sections = bf->o && !rz_pvector_empty(bf->o->sections);
 	const size_t raw_alignment = opt->raw_alignment;
 	RzBinStringSearchMode mode = opt->mode;
-	RzList *intervals = list_doesnt_own ? rz_list_new() : rz_list_newf((RzListFree)rz_itv_free);
+	RzList *intervals = scan_for_strings ? rz_list_new() : rz_list_newf((RzListFree)rz_itv_free);
 	if (!intervals) {
 		goto fail;
 	}
@@ -481,22 +538,41 @@ static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinString
 		mode = RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY;
 	}
 
-	if (mode == RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY) {
-		// returns all the strings found on the RzBinFile
+	if (mode == RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY && !scan_for_strings) {
+		// the wildcard search handles its own windows: one interval for the whole file.
+		SearchInterval *itv = RZ_NEW0(SearchInterval);
+		if (!itv) {
+			RZ_LOG_ERROR("bin_file_strings: cannot allocate SearchInterval.\n");
+			goto fail;
+		}
+		itv->paddr = 0;
+		itv->psize = bf->size;
+		if (!rz_list_push(intervals, itv)) {
+			free(itv);
+			RZ_LOG_ERROR("bin_file_strings: failed to push SearchInterval.\n");
+			goto fail;
+		}
+	} else if (mode == RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY) {
+		// returns all the strings found on the RzBinFile.
+		// a string has at most max_length code points of RZ_UNICODE_MAX_BYTES_PER_CHAR bytes each.
+		ut64 margin = (ut64)opt->max_length * RZ_UNICODE_MAX_BYTES_PER_CHAR;
 		ut64 section_size = bf->size / pool_size;
 		if (section_size & (raw_alignment - 1)) {
 			section_size += raw_alignment;
 			section_size &= ~(raw_alignment - 1);
 		}
+		if (opt->max_region_size && section_size > opt->max_region_size) {
+			// more intervals than threads: the threads take them from a queue.
+			ut64 region_size = opt->max_region_size & ~(raw_alignment - 1);
+			if (!region_size) {
+				region_size = raw_alignment;
+			}
+			RZ_LOG_WARN("bin_file_strings: region size 0x%" PFMT64x " exceeds the limits, shrunk down to 0x%" PFMT64x ".\n",
+				section_size, region_size);
+			section_size = region_size;
+		}
 		if (!section_size) {
 			section_size += raw_alignment;
-		}
-
-		if (opt->max_region_size && section_size > opt->max_region_size) {
-			RZ_LOG_ERROR("bin_file_strings: search interval size (0x%" PFMT64x
-				     ") exceeds max region size (0x%" PFMTSZx ").\n",
-				section_size, opt->max_region_size);
-			goto fail;
 		}
 
 		for (ut64 from = 0; from < bf->size; from += section_size) {
@@ -508,6 +584,7 @@ static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinString
 
 			itv->paddr = from;
 			itv->psize = section_size;
+			itv->margin = margin;
 			if ((itv->paddr + itv->psize) > bf->size) {
 				itv->psize = bf->size - itv->paddr;
 			}

@@ -12,31 +12,60 @@
 #include <rz_basefind.h>
 #include <rz_th.h>
 
-typedef struct basefind_addresses_t {
-	ut64 *ptr;
-	ut32 size;
-} BaseFindArray;
+/**
+ * Size of the blocks read from the file while collecting the pointers;
+ * it is a multiple of every supported pointer size.
+ */
+#define BASEFIND_POINTERS_CHUNK_SIZE (0x10000)
 
-typedef struct basefind_data_t {
-	ut32 score;
-	ut64 start;
-	ut64 end;
-	BaseFindArray *array;
-	RzAtomicBool *loop;
-} BaseFindData;
+/**
+ * Interval between two calls of the user callback, in microseconds.
+ */
+#define BASEFIND_UI_REFRESH_US (100000)
+
+/**
+ * Sleep of the user information thread between two checks of the end of the search, in microseconds;
+ * it bounds how long rz_basefind() waits for the thread after the search is over.
+ */
+#define BASEFIND_UI_POLL_US (1000)
+
+/**
+ * Three-way comparison of two unsigned values, without the overflows of a subtraction.
+ */
+#define BASEFIND_CMP_UNSIGNED(a, b) (((a) > (b)) - ((a) < (b)))
+
+/**
+ * Compares a ut64 key with a pointer to an element of a RzVector of ut64.
+ */
+#define BASEFIND_CMP_POINTER(key, elem) BASEFIND_CMP_UNSIGNED((key), *(const ut64 *)(elem))
+
+/**
+ * Compares a BaseFindStringKey with an element (RzBinString *) of the sorted strings.
+ */
+#define BASEFIND_CMP_STRING(key, elem) basefind_string_key_compare(&(key), (const RzBinString *)(elem))
+
+/**
+ * Position of a string in the strings sorted by residue modulo the alignment and then by offset.
+ */
+typedef struct basefind_string_key_t {
+	ut64 residue; ///< String offset modulo the alignment
+	ut64 offset; ///< String offset in the file
+	ut64 alignment; ///< Alignment of the candidate base addresses
+} BaseFindStringKey;
 
 typedef struct basefind_thread_data_t {
-	ut32 id;
-	ut64 current;
-	ut64 base_start;
-	ut64 base_end;
+	ut64 base_start; ///< First candidate base address of the thread (aligned)
+	ut64 base_end; ///< End of the thread interval (exclusive)
 	ut64 alignment;
-	ut64 io_size;
+	size_t pointers_begin; ///< First pointer that can reference a string from the thread interval
+	size_t pointers_end; ///< End of the pointers that can reference a string from the thread interval
+	size_t progress; ///< Number of pointers already checked by the thread
 	ut32 score_min;
+	ut64 max_string_offset; ///< Highest string offset
 	RzThreadLock *lock;
 	RzList /*<RzBaseFindScore *>*/ *scores;
-	HtUU *pointers;
-	BaseFindArray *array;
+	const RzVector /*<ut64>*/ *pointers; ///< Unique pointer values, sorted
+	const RzPVector /*<RzBinString *>*/ *strings; ///< Strings sorted by residue modulo the alignment and then by offset
 	RzAtomicBool *loop;
 } BaseFindThreadData;
 
@@ -59,147 +88,146 @@ static void basefind_stop_all_search_threads(RzThreadPool *pool) {
 	}
 }
 
-static RzBinFile *basefind_new_bin_file(RzCore *core) {
-	// Copied from cbin.c -> rz_core_bin_whole_strings_print
-	// TODO: manually creating an RzBinFile like this is a hack and abuse of RzBin API
-	// If we don't want to use an RzBinFile for searching strings, the raw strings search
-	// should be refactored out of bin.
-	RzIODesc *desc = rz_io_desc_get(core->io, core->file->fd);
-	if (!desc) {
-		RZ_LOG_ERROR("basefind: cannot get RzIODesc from core.\n");
-		return NULL;
+/**
+ * \brief Compares a key with a string, by residue modulo the alignment and then by offset.
+ */
+static int basefind_string_key_compare(const BaseFindStringKey *key, const RzBinString *string) {
+	ut64 residue = string->paddr % key->alignment;
+	if (key->residue != residue) {
+		return BASEFIND_CMP_UNSIGNED(key->residue, residue);
 	}
-
-	RzBinFile *bf = RZ_NEW0(RzBinFile);
-	if (!bf) {
-		RZ_LOG_ERROR("basefind: cannot allocate RzBinFile structure.\n");
-		return NULL;
-	}
-
-	bf->file = rz_str_dup(desc->name);
-	bf->size = rz_io_desc_size(desc);
-	if (bf->size == UT64_MAX) {
-		RZ_LOG_ERROR("basefind: filesize exceeds memory size (UT64_MAX).\n");
-		free(bf->file);
-		free(bf);
-		return NULL;
-	}
-
-	bf->buf = rz_buf_new_with_io_fd(&core->bin->iob, core->file->fd);
-	bf->rbin = core->bin;
-	return bf;
+	return BASEFIND_CMP_UNSIGNED(key->offset, string->paddr);
 }
 
-static void basefind_array_free(BaseFindArray *array) {
-	if (!array) {
-		return;
-	}
-	free(array->ptr);
-	free(array);
+/**
+ * \brief RzPVector comparator of RzBinString: by residue modulo the alignment (\p user) and then by offset.
+ */
+static int basefind_string_compare(const void *a, const void *b, void *user) {
+	const RzBinString *sb = b;
+	BaseFindStringKey key = {
+		.alignment = *(const ut64 *)user,
+		.offset = ((const RzBinString *)a)->paddr,
+	};
+	key.residue = key.offset % key.alignment;
+	return basefind_string_key_compare(&key, sb);
 }
 
-static bool basefind_array_has(const BaseFindArray *array, ut64 value) {
-	// half-interval search should be better here.
-	for (ut32 i = 0; i < array->size; ++i) {
-		if (array->ptr[i] == value) {
-			return true;
-		}
-	}
-	return false;
+/**
+ * \brief RzVector comparator of ut64 values in ascending order.
+ */
+static int basefind_pointer_compare(const void *a, const void *b, void *user) {
+	ut64 va = *(const ut64 *)a;
+	ut64 vb = *(const ut64 *)b;
+	return BASEFIND_CMP_UNSIGNED(va, vb);
 }
 
-static BaseFindArray *basefind_create_array_of_addresses(RzCore *core, RzBinStringSearchOpt *opt) {
-	RzPVector *strings = NULL;
-	BaseFindArray *array = NULL;
-	RzBinFile *alloc = NULL;
-	RzBinFile *current = rz_bin_cur(core->bin);
-	if (!current) {
-		current = alloc = basefind_new_bin_file(core);
-		if (!current) {
-			return NULL;
-		}
-	}
-
-	// if this list is sorted we can improve speed via half-interval search
-	strings = rz_bin_file_strings(current, opt);
+/**
+ * \brief Finds the raw strings of the file and sorts them by residue modulo the alignment and then by offset.
+ *
+ * The same offset can be reported more than once (i.e. with different encodings): the copies are
+ * adjacent once sorted.
+ *
+ * \param bf         The RzBinFile to search.
+ * \param opt        The string search options.
+ * \param alignment  The alignment of the candidate base addresses.
+ * \param max_offset Set to the highest string offset.
+ * \return The sorted strings, or NULL when there are no strings or on failure.
+ */
+static RZ_OWN RzPVector /*<RzBinString *>*/ *basefind_create_strings(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzBinStringSearchOpt *opt, ut64 alignment, RZ_NONNULL RZ_OUT ut64 *max_offset) {
+	RzPVector *strings = rz_bin_file_strings(bf, opt);
 	if (!strings || rz_pvector_empty(strings)) {
 		RZ_LOG_ERROR("basefind: cannot find strings in binary with a minimum size of %" PFMTSZu ".\n", opt->min_length);
 		rz_pvector_free(strings);
 		return NULL;
 	}
 
-	array = RZ_NEW0(BaseFindArray);
-	if (!array) {
-		RZ_LOG_ERROR("basefind: cannot allocate BaseFindArray.\n");
-		goto error;
-	}
-
-	array->size = rz_pvector_len(strings);
-	array->ptr = RZ_NEWS0(ut64, array->size);
-	if (!array->ptr) {
-		RZ_LOG_ERROR("basefind: cannot allocate array of addresses.\n");
-		basefind_array_free(array);
-		array = NULL;
-		goto error;
-	}
-
-	ut32 idx;
+	*max_offset = 0;
 	void **iter;
-	RzBinString *string;
-	rz_pvector_enumerate (strings, iter, idx) {
-		string = *iter;
+	rz_pvector_foreach (strings, iter) {
+		RzBinString *string = *iter;
 		RZ_LOG_VERBOSE("basefind: 0x%016" PFMT64x " '%s'\n", string->paddr, string->string);
-		array->ptr[idx] = string->paddr;
+		*max_offset = RZ_MAX(*max_offset, string->paddr);
 	}
-	RZ_LOG_INFO("basefind: located %u strings\n", array->size);
-
-error:
-	rz_pvector_free(strings);
-	if (alloc) {
-		rz_buf_free(alloc->buf);
-		free(alloc->file);
-		free(alloc);
-	}
-	return array;
+	rz_pvector_sort(strings, basefind_string_compare, &alignment);
+	RZ_LOG_INFO("basefind: located %" PFMTSZu " strings\n", rz_pvector_len(strings));
+	return strings;
 }
 
-static HtUU *basefind_create_pointer_map(RzCore *core, ut32 pointer_size) {
-	rz_return_val_if_fail(pointer_size == sizeof(ut32) || pointer_size == sizeof(ut64), NULL);
+/**
+ * \brief Reads every aligned word of the file buffer as a pointer and keeps the unique values, sorted.
+ *
+ * The buffer is the one of the RzBinFile searched for strings, so the pointers and the string
+ * offsets are relative to the same start. It is read in chunks of BASEFIND_POINTERS_CHUNK_SIZE
+ * bytes; a trailing part smaller than a pointer is ignored.
+ *
+ * \param bf           The RzBinFile to read.
+ * \param pointer_size The pointer size in bytes (4 or 8).
+ * \param big_endian   The byte order of the pointers.
+ * \return The unique pointer values, or NULL on failure.
+ */
+static RZ_OWN RzVector /*<ut64>*/ *basefind_create_pointers(RZ_NONNULL RzBinFile *bf, size_t pointer_size, bool big_endian) {
+	rz_return_val_if_fail(bf && bf->buf && (pointer_size == sizeof(ut32) || pointer_size == sizeof(ut64)), NULL);
 
-	HtUU *map = ht_uu_new();
-	if (!map) {
-		RZ_LOG_ERROR("basefind: cannot allocate hashmap for pointer.\n");
+	ut64 n_words = rz_buf_size(bf->buf) / pointer_size;
+	if (n_words < 1) {
+		RZ_LOG_ERROR("basefind: the file is smaller than a pointer.\n");
+		return NULL;
+	} else if (n_words > SIZE_MAX / sizeof(ut64)) {
+		RZ_LOG_ERROR("basefind: the file is too large.\n");
 		return NULL;
 	}
 
-	ut8 buffer[sizeof(ut64)];
-	ut64 io_size = rz_io_size(core->io);
-	ut64 address = 0;
-	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
-
-	for (ut64 pos = 0; pos < io_size; pos += pointer_size) {
-		rz_io_pread_at(core->io, pos, buffer, pointer_size);
-		address = pointer_size == sizeof(ut64) ? rz_read_ble64(buffer, big_endian) : rz_read_ble32(buffer, big_endian);
-		ut64 value = ht_uu_find(map, address, NULL) + 1;
-		ht_uu_insert(map, address, value);
+	RzVector *pointers = rz_vector_new(sizeof(ut64), NULL, NULL);
+	ut8 *chunk = malloc(BASEFIND_POINTERS_CHUNK_SIZE);
+	if (!pointers || !chunk || !rz_vector_reserve(pointers, (size_t)n_words)) {
+		RZ_LOG_ERROR("basefind: cannot allocate the vector of pointers.\n");
+		goto fail;
 	}
-	RZ_LOG_INFO("basefind: located %u pointers\n", ht_uu_size(map));
 
-	return map;
+	ut64 words_size = n_words * pointer_size;
+	for (ut64 pos = 0; pos < words_size; pos += BASEFIND_POINTERS_CHUNK_SIZE) {
+		size_t size = (size_t)RZ_MIN((ut64)BASEFIND_POINTERS_CHUNK_SIZE, words_size - pos);
+		if (rz_buf_read_at(bf->buf, pos, chunk, size) != (st64)size) {
+			RZ_LOG_ERROR("basefind: cannot read the file at 0x%" PFMT64x ".\n", pos);
+			goto fail;
+		}
+		for (size_t off = 0; off < size; off += pointer_size) {
+			ut64 value = pointer_size == sizeof(ut64) ? rz_read_ble64(chunk + off, big_endian) : rz_read_ble32(chunk + off, big_endian);
+			// cannot fail: the capacity is already reserved.
+			rz_vector_push(pointers, &value);
+		}
+	}
+	free(chunk);
+	chunk = NULL;
+
+	// sorts and moves the unique values at the beginning of the vector.
+	rz_vector_sort(pointers, basefind_pointer_compare, false, NULL);
+	size_t n_unique = 0;
+	for (size_t i = 0; i < rz_vector_len(pointers); ++i) {
+		const ut64 *value = rz_vector_index_ptr(pointers, i);
+		if (n_unique > 0 && *(const ut64 *)rz_vector_index_ptr(pointers, n_unique - 1) == *value) {
+			continue;
+		}
+		rz_vector_assign_at(pointers, n_unique++, value);
+	}
+	rz_vector_remove_range(pointers, n_unique, rz_vector_len(pointers) - n_unique, NULL);
+	rz_vector_shrink(pointers);
+	RZ_LOG_INFO("basefind: located %" PFMTSZu " pointers\n", rz_vector_len(pointers));
+	return pointers;
+
+fail:
+	free(chunk);
+	rz_vector_free(pointers);
+	return NULL;
 }
 
-static bool basefind_pointer_map_iter(BaseFindData *bfd, const ut64 address, const ut64 hits) {
-	if (!rz_atomic_bool_get(bfd->loop)) {
-		return false;
-	}
-	if (address < bfd->start || address >= bfd->end) {
-		return true;
-	}
-	ut64 offset = address - bfd->start;
-	if (basefind_array_has(bfd->array, offset)) {
-		bfd->score += hits;
-	}
-	return true;
+/**
+ * \brief Returns the index of the first pointer greater or equal to \p value.
+ */
+static size_t basefind_pointers_lower_bound(const RzVector /*<ut64>*/ *pointers, ut64 value) {
+	size_t idx = 0;
+	rz_vector_lower_bound(pointers, value, idx, BASEFIND_CMP_POINTER);
+	return idx;
 }
 
 static int basefind_score_compare(const RzBaseFindScore *a, const RzBaseFindScore *b, void *user) {
@@ -216,67 +244,148 @@ static int basefind_score_compare(const RzBaseFindScore *a, const RzBaseFindScor
 	return 1;
 }
 
-static void *basefind_thread_runner(BaseFindThreadData *bftd) {
-	RzAtomicBool *loop = bftd->loop;
-	RzBaseFindScore *pair = NULL;
-	BaseFindData bfd;
-	ut64 base;
+/**
+ * \brief Adds one vote to every base address of the thread interval from which \p value points to a string.
+ *
+ * A base address is a candidate when it is aligned and value - base is the offset of a string; since
+ * the base is a multiple of the alignment, the string offset has the same residue as \p value, and the
+ * base interval [base_start, base_end) bounds the offset to (value - base_end, value - base_start].
+ * Those strings are a contiguous range of the sorted array.
+ *
+ * \param bftd  The thread data.
+ * \param votes The votes of the thread: base address -> score.
+ * \param value The pointer value.
+ * \return false on allocation failure, otherwise true.
+ */
+static bool basefind_vote(const BaseFindThreadData *bftd, HtUU *votes, ut64 value) {
+	if (value < bftd->base_start) {
+		return true;
+	}
+	const RzPVector *strings = bftd->strings;
+	ut64 max_offset = value - bftd->base_start;
+	BaseFindStringKey key = {
+		.residue = value % bftd->alignment,
+		.offset = value >= bftd->base_end ? value - bftd->base_end + 1 : 0,
+		.alignment = bftd->alignment,
+	};
 
-	bfd.array = bftd->array;
-	bfd.loop = loop;
-	for (base = bftd->base_start; base < bftd->base_end; base += bftd->alignment) {
-		if (!rz_atomic_bool_get(loop)) {
+	size_t first = 0;
+	rz_pvector_lower_bound(strings, key, first, BASEFIND_CMP_STRING);
+	for (size_t idx = first; idx < rz_pvector_len(strings); ++idx) {
+		const RzBinString *string = rz_pvector_at(strings, idx);
+		if (string->paddr % bftd->alignment != key.residue || string->paddr > max_offset) {
 			break;
-		}
-		bftd->current = base;
-		bfd.score = 0;
-		bfd.start = base;
-		bfd.end = base + bftd->io_size;
-		ht_uu_foreach(bftd->pointers, (HtUUForeachCallback)basefind_pointer_map_iter, &bfd);
-
-		if (bfd.score < bftd->score_min) {
-			// ignore any score below than score_min
+		} else if (idx > first && ((const RzBinString *)rz_pvector_at(strings, idx - 1))->paddr == string->paddr) {
+			// the same offset reported twice counts once.
 			continue;
 		}
-
-		pair = RZ_NEW0(RzBaseFindScore);
-		if (!pair) {
-			RZ_LOG_ERROR("basefind: cannot allocate RzBaseFindScore.\n");
-			break;
+		ut64 base = value - string->paddr;
+		ut64 score = ht_uu_find(votes, base, NULL) + 1;
+		if (!ht_uu_update(votes, base, score)) {
+			return false;
 		}
-		pair->score = bfd.score;
-		pair->candidate = base;
-
-		rz_th_lock_enter(bftd->lock);
-		if (!rz_list_append(bftd->scores, pair)) {
-			rz_th_lock_leave(bftd->lock);
-			free(pair);
-			RZ_LOG_ERROR("basefind: cannot append new score to the scores list.\n");
-			break;
-		}
-		RZ_LOG_DEBUG("basefind: possible candidate at 0x%016" PFMT64x " with score of %u\n", base, bfd.score);
-		rz_th_lock_leave(bftd->lock);
 	}
-	bftd->current = base;
+	return true;
+}
 
+/**
+ * \brief Appends a base address and its score to the shared list of scores, when the score is high enough.
+ */
+static bool basefind_add_score(BaseFindThreadData *bftd, const ut64 base, const ut64 score) {
+	if (score < bftd->score_min) {
+		// ignore any score below than score_min
+		return true;
+	}
+
+	RzBaseFindScore *pair = RZ_NEW0(RzBaseFindScore);
+	if (!pair) {
+		RZ_LOG_ERROR("basefind: cannot allocate RzBaseFindScore.\n");
+		return false;
+	}
+	pair->score = (ut32)RZ_MIN(score, (ut64)UT32_MAX);
+	pair->candidate = base;
+
+	rz_th_lock_enter(bftd->lock);
+	if (!rz_list_append(bftd->scores, pair)) {
+		rz_th_lock_leave(bftd->lock);
+		free(pair);
+		RZ_LOG_ERROR("basefind: cannot append new score to the scores list.\n");
+		return false;
+	}
+	RZ_LOG_DEBUG("basefind: possible candidate at 0x%016" PFMT64x " with score of %u\n", base, pair->score);
+	rz_th_lock_leave(bftd->lock);
+	return true;
+}
+
+/**
+ * \brief Scores the base addresses of the thread interval.
+ *
+ * Each pointer of the file votes for the base addresses from which it references a string;
+ * the score of a base address is the number of strings referenced from it. When the search is
+ * stopped, the partial scores are discarded.
+ */
+static void *basefind_thread_runner(BaseFindThreadData *bftd) {
+	HtUU *votes = ht_uu_new();
+	if (!votes) {
+		RZ_LOG_ERROR("basefind: cannot allocate hashmap for the votes.\n");
+		return NULL;
+	}
+
+	bool completed = true;
+	for (size_t i = bftd->pointers_begin; i < bftd->pointers_end; ++i) {
+		if (!rz_atomic_bool_get(bftd->loop)) {
+			completed = false;
+			break;
+		}
+		const ut64 *value = rz_vector_index_ptr(bftd->pointers, i);
+		if (!basefind_vote(bftd, votes, *value)) {
+			RZ_LOG_ERROR("basefind: cannot store the votes.\n");
+			completed = false;
+			break;
+		}
+		bftd->progress = i + 1 - bftd->pointers_begin;
+	}
+
+	if (completed) {
+		ht_uu_foreach(votes, (HtUUForeachCallback)basefind_add_score, bftd);
+	}
+	ht_uu_free(votes);
 	return NULL;
 }
 
+/**
+ * \brief Fills the user information of a thread.
+ *
+ * The current address is proportional to the pointers already checked by the thread,
+ * since the votes do not follow the order of the base addresses.
+ */
 static void basefind_set_thread_info(BaseFindThreadData *bftd, RzBaseFindThreadInfo *th_info, ut32 thread_idx) {
-	ut32 percentage = ((bftd->current - bftd->base_start) * 100) / (bftd->base_end - bftd->base_start);
-	if (percentage > 100) {
-		percentage = 100;
+	size_t total = bftd->pointers_end - bftd->pointers_begin;
+	ut64 interval = bftd->base_end - bftd->base_start;
+	ut64 offset = interval;
+	ut32 percentage = 100;
+	if (bftd->progress < total) {
+		double done = (double)bftd->progress / (double)total;
+		percentage = (ut32)(done * 100.0);
+		offset = (ut64)(done * (double)interval);
+		offset -= offset % bftd->alignment;
 	}
 
 	th_info->thread_idx = thread_idx;
 	th_info->begin_address = bftd->base_start;
-	th_info->current_address = bftd->current;
+	th_info->current_address = bftd->base_start + offset;
 	th_info->end_address = bftd->base_end;
 	th_info->percentage = percentage;
 }
 
-// this thread does not care about thread-safety since it only prints
-// data that will always be available during its lifetime.
+/**
+ * \brief Calls the user callback for every search thread every BASEFIND_UI_REFRESH_US microseconds.
+ *
+ * The thread checks every BASEFIND_UI_POLL_US microseconds whether the search is over, so that
+ * rz_basefind() does not wait a whole refresh interval after the end of the search.
+ * This thread does not care about thread-safety since it only prints data that will always
+ * be available during its lifetime.
+ */
 static void *basefind_thread_ui(BaseFindUIInfo *ui_info) {
 	RzThreadPool *pool = ui_info->pool;
 	RzAtomicBool *loop = ui_info->loop;
@@ -286,22 +395,24 @@ static void *basefind_thread_ui(BaseFindUIInfo *ui_info) {
 	RzBaseFindThreadInfo th_info;
 	th_info.n_threads = pool_size;
 
-	do {
-		for (ut32 i = 0; i < pool_size; ++i) {
-			RzThread *th = rz_th_pool_get_thread(pool, i);
-			if (!th) {
-				continue;
-			}
-			BaseFindThreadData *bftd = rz_th_get_user(th);
-			basefind_set_thread_info(bftd, &th_info, i);
-			if (!callback(&th_info, user)) {
-				basefind_stop_all_search_threads(pool);
-				goto end;
+	for (ut64 waited = BASEFIND_UI_REFRESH_US; rz_atomic_bool_get(loop); waited += BASEFIND_UI_POLL_US) {
+		if (waited >= BASEFIND_UI_REFRESH_US) {
+			waited = 0;
+			for (ut32 i = 0; i < pool_size; ++i) {
+				RzThread *th = rz_th_pool_get_thread(pool, i);
+				if (!th) {
+					continue;
+				}
+				BaseFindThreadData *bftd = rz_th_get_user(th);
+				basefind_set_thread_info(bftd, &th_info, i);
+				if (!callback(&th_info, user)) {
+					basefind_stop_all_search_threads(pool);
+					return NULL;
+				}
 			}
 		}
-		rz_sys_usleep(100000);
-	} while (rz_atomic_bool_get(loop));
-end:
+		rz_sys_usleep(BASEFIND_UI_POLL_US);
+	}
 	return NULL;
 }
 
@@ -322,16 +433,27 @@ static inline bool create_thread_interval(RzThreadPool *pool, BaseFindThreadData
  * \brief Calculates a list of possible base addresses candidates using the strings position
  *
  * The code finds all the strings in memory with a minimum acceptable size (via opt.min_string_len)
- * and calculates all possible words 32 or 64 bit large sizes (endianness via cfg.bigendian) in the
- * given binary.
- * These addresses are then compared with the strings and a variable base address which is increased
- * over time by opt.alignment.
+ * and reads all the aligned words 32 or 64 bit large (endianness via cfg.bigendian) in the given
+ * binary as pointers.
+ * Both come from the buffer of the current RzBinFile (selected via `ob`): the search is meant for raw
+ * firmware dumps of unknown base address, thus it fails when the file was opened without loading
+ * its binary information.
+ * A base address scores one point for each string that a pointer references when the binary is
+ * loaded at that base address: each pointer votes for the base addresses at the distance of a
+ * string offset, thus the cost depends on the number of pointer and string pairs and not on the
+ * size of the search range.
+ *
+ * Every candidate base address is a multiple of opt.alignment within [opt.start_address, opt.end_address),
+ * thus the search begins at opt.start_address rounded up to opt.alignment. The candidates are split evenly
+ * between the threads, which never exceed the number of candidates; the result does not depend on the
+ * number of threads.
  *
  * The scores are added to the result list with the associated base address if their score are higher
  * than opt.min_score, otherwise they are ignored.
  *
  * It is possible via opt.callback to set a callback function that can stop the search (when returning
  * false) or display the thread statuses (the callback will be called N-times for N spawned threads.
+ * A stopped thread discards its partial scores.
  *
  * \param  core     RzCore struct to use.
  * \param  options  Pointer to the RzBaseFindOpt structure.
@@ -339,8 +461,9 @@ static inline bool create_thread_interval(RzThreadPool *pool, BaseFindThreadData
 RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *core, RZ_NONNULL RzBaseFindOpt *options) {
 	rz_return_val_if_fail(core && options, NULL);
 	RzList *scores = NULL;
-	BaseFindArray *array = NULL;
-	HtUU *pointers = NULL;
+	RzPVector *strings = NULL;
+	RzVector *pointers = NULL;
+	ut64 max_string_offset = 0;
 	size_t pool_size = 1;
 	RzThreadPool *pool = NULL;
 	RzThreadLock *lock = NULL;
@@ -351,11 +474,16 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 	ut64 base_end = options->end_address;
 	ut64 alignment = options->alignment;
 
+	// the strings and the pointers come from the same RzBinFile, the one selected via `ob`.
+	RzBinFile *bf = rz_bin_cur(core->bin);
 	if (options->pointer_size != 32 && options->pointer_size != 64) {
 		RZ_LOG_ERROR("basefind: supported pointer sizes are 32 and 64 bits.\n");
 		return NULL;
 	} else if (!core->file) {
-		RZ_LOG_ERROR("basefind: the file was not opened via RzCore.\n");
+		RZ_LOG_ERROR("basefind: there is no opened file.\n");
+		return NULL;
+	} else if (!bf || !bf->buf) {
+		RZ_LOG_ERROR("basefind: there is no binary file loaded (the file was opened without loading its binary information).\n");
 		return NULL;
 	} else if (base_start >= base_end) {
 		RZ_LOG_ERROR("basefind: start address is greater or equal to end address.\n");
@@ -377,6 +505,24 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 			RZ_BASEFIND_BASE_ALIGNMENT);
 	}
 
+	// every candidate is a multiple of the alignment, thus the first one is the start address rounded up.
+	if (base_start % alignment) {
+		ut64 padding = alignment - (base_start % alignment);
+		if (UT64_ADD_OVFCHK(base_start, padding) || base_start + padding >= base_end) {
+			RZ_LOG_ERROR("basefind: there is no address aligned to 0x%" PFMT64x " between the start and end address.\n", alignment);
+			return NULL;
+		}
+		base_start += padding;
+	}
+
+	// number of aligned candidates in [base_start, base_end); it is always at least 1.
+	ut64 n_candidates = ((base_end - base_start - 1) / alignment) + 1;
+	ut64 n_threads = rz_th_max_threads(options->max_threads);
+	if (n_threads > n_candidates) {
+		// every thread must have at least one candidate to check.
+		n_threads = n_candidates;
+	}
+
 	// Copy RzBin string search configuration.
 	RzBinStringSearchOpt opt = core->bin->str_search_cfg;
 
@@ -385,12 +531,12 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 	opt.max_threads = options->max_threads;
 	opt.min_length = options->min_string_len;
 
-	array = basefind_create_array_of_addresses(core, &opt);
-	if (!array) {
+	strings = basefind_create_strings(bf, &opt, alignment, &max_string_offset);
+	if (!strings) {
 		goto rz_basefind_end;
 	}
 
-	pointers = basefind_create_pointer_map(core, options->pointer_size / 8);
+	pointers = basefind_create_pointers(bf, options->pointer_size / 8, rz_config_get_b(core->config, "cfg.bigendian"));
 	if (!pointers) {
 		goto rz_basefind_end;
 	}
@@ -401,7 +547,7 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 		goto rz_basefind_end;
 	}
 
-	pool = rz_th_pool_new(options->max_threads);
+	pool = rz_th_pool_new((RzThreadNCores)n_threads);
 	if (!pool) {
 		RZ_LOG_ERROR("basefind: cannot allocate thread pool.\n");
 		goto rz_basefind_end;
@@ -416,25 +562,32 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 
 	RZ_LOG_VERBOSE("basefind: using %u threads\n", (ut32)pool_size);
 
-	ut64 io_size = rz_io_size(core->io);
-	ut64 sector_size = (((base_end - base_start) + pool_size - 1) / pool_size);
+	// splits the candidates evenly: the first (n_candidates % pool_size) threads check one more.
+	ut64 per_thread = n_candidates / pool_size;
+	ut64 remainder = n_candidates % pool_size;
+	ut64 first = 0;
 	for (size_t i = 0; i < pool_size; ++i) {
-		BaseFindThreadData *bftd = RZ_NEW(BaseFindThreadData);
+		BaseFindThreadData *bftd = RZ_NEW0(BaseFindThreadData);
 		if (!bftd) {
 			RZ_LOG_ERROR("basefind: cannot allocate BaseFindThreadData.\n");
 			basefind_stop_all_search_threads(pool);
 			goto rz_basefind_end;
 		}
 		bftd->alignment = alignment;
-		bftd->base_start = base_start + (sector_size * i);
-		bftd->current = bftd->base_start;
-		bftd->base_end = bftd->base_start + sector_size;
+		bftd->base_start = base_start + (first * alignment);
+		first += per_thread + (i < remainder ? 1 : 0);
+		bftd->base_end = first < n_candidates ? base_start + (first * alignment) : base_end;
+		// only the pointers in [base_start, base_end + max string offset) can reference a string.
+		bftd->pointers_begin = basefind_pointers_lower_bound(pointers, bftd->base_start);
+		bftd->pointers_end = UT64_ADD_OVFCHK(bftd->base_end, max_string_offset)
+			? rz_vector_len(pointers)
+			: basefind_pointers_lower_bound(pointers, bftd->base_end + max_string_offset);
 		bftd->score_min = options->min_score;
-		bftd->io_size = io_size;
+		bftd->max_string_offset = max_string_offset;
 		bftd->lock = lock;
 		bftd->scores = scores;
 		bftd->pointers = pointers;
-		bftd->array = array;
+		bftd->strings = strings;
 		bftd->loop = rz_atomic_bool_new(true);
 		if (!create_thread_interval(pool, bftd)) {
 			free(bftd);
@@ -493,7 +646,7 @@ rz_basefind_end:
 		rz_th_pool_free(pool);
 	}
 	rz_th_lock_free(lock);
-	basefind_array_free(array);
-	ht_uu_free(pointers);
+	rz_pvector_free(strings);
+	rz_vector_free(pointers);
 	return scores;
 }

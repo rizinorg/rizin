@@ -587,6 +587,15 @@ static inline bool vector_elem_less(const void *x, const void *y, RzVectorCompar
 	return (c < 0 && !reverse) || (c > 0 && reverse);
 }
 
+/**
+ * \brief Three-way comparison of two elements in the sort order: -1, 0 or 1.
+ */
+static inline st32 vector_elem_cmp(const void *x, const void *y, RzVectorComparator cmp, bool reverse, void *user) {
+	int c = cmp(x, y, user);
+	st32 order = (c > 0) - (c < 0);
+	return reverse ? -order : order;
+}
+
 static inline void vector_swap_elems(void *x, void *y, size_t elem_size, void *t) {
 	if (x == y) {
 		return;
@@ -633,31 +642,41 @@ static void vector_quick_sort_rec(void *a, size_t elem_size, size_t len, RzVecto
 				vector_swap_elems(mmid, first, elem_size, t);
 			}
 		}
-		memcpy(pivot, mmid, elem_size);
-		// The element at len-1 is >= the pivot. Put it out of the way by
-		// moving it to the (now unused) median slot.
-		memcpy(mmid, last, elem_size);
+		// The pivot moves to the front: it starts the block of the elements equal to it,
+		// which is never compared again, so the pivot is never compared with itself.
+		vector_swap_elems(first, mmid, elem_size, t);
+		memcpy(pivot, first, elem_size);
 
-		size_t j = 0;
-		for (size_t i = 0; i < len - 1; i++) {
-			if (vector_elem_less(VEC_INDEX(a, i), pivot, cmp, reverse, user)) {
-				vector_swap_elems(VEC_INDEX(a, i), VEC_INDEX(a, j), elem_size, t);
-				j++;
+		// Three-way partition: [0, lt) < pivot, [lt, gt) == pivot, [gt, len) > pivot.
+		// The elements equal to the pivot are never sorted again, so a range with
+		// many equal elements does not degrade to quadratic time.
+		size_t lt = 0;
+		size_t gt = len;
+		for (size_t i = 1; i < gt;) {
+			st32 order = vector_elem_cmp(VEC_INDEX(a, i), pivot, cmp, reverse, user);
+			if (order < 0) {
+				vector_swap_elems(VEC_INDEX(a, lt), VEC_INDEX(a, i), elem_size, t);
+				lt++;
+				i++;
+			} else if (order > 0) {
+				gt--;
+				vector_swap_elems(VEC_INDEX(a, i), VEC_INDEX(a, gt), elem_size, t);
+			} else {
+				i++;
 			}
 		}
-		memcpy(VEC_INDEX(a, len - 1), VEC_INDEX(a, j), elem_size);
-		memcpy(VEC_INDEX(a, j), pivot, elem_size);
 
 		// Recurse into the smaller partition and iterate over the bigger one
 		// to limit the stack depth to O(log(n)).
-		size_t left_len = j;
-		size_t right_len = len - j - 1;
+		size_t left_len = lt;
+		size_t right_len = len - gt;
+		void *right = VEC_INDEX(a, gt);
 		if (left_len < right_len) {
 			vector_quick_sort_rec(a, elem_size, left_len, cmp, reverse, user, t, pivot);
-			a = VEC_INDEX(a, j + 1);
+			a = right;
 			len = right_len;
 		} else {
-			vector_quick_sort_rec(VEC_INDEX(a, j + 1), elem_size, right_len, cmp, reverse, user, t, pivot);
+			vector_quick_sort_rec(right, elem_size, right_len, cmp, reverse, user, t, pivot);
 			len = left_len;
 		}
 	}
@@ -1109,32 +1128,44 @@ static void pvector_quick_sort(void **a, size_t n, RzPVectorComparator cmp, void
 				a[0] = t;
 			}
 		}
+		// The pivot moves to the front: it starts the block of the elements equal to it,
+		// which is never compared again, so the pivot is never compared with itself.
 		void *pivot = a[mid];
-		// The element at n-1 is >= the pivot. Put it out of the way by moving
-		// it to the (now unused) median slot.
-		a[mid] = a[n - 1];
+		a[mid] = a[0];
+		a[0] = pivot;
 
-		size_t j = 0;
-		for (size_t i = 0; i < n - 1; i++) {
-			if (cmp(a[i], pivot, user) < 0) {
-				void *t = a[i];
-				a[i] = a[j];
-				a[j] = t;
-				j++;
+		// Three-way partition: [0, lt) < pivot, [lt, gt) == pivot, [gt, n) > pivot.
+		// The elements equal to the pivot are never sorted again, so a range with
+		// many equal elements does not degrade to quadratic time.
+		size_t lt = 0;
+		size_t gt = n;
+		for (size_t i = 1; i < gt;) {
+			int c = cmp(a[i], pivot, user);
+			if (c < 0) {
+				void *t = a[lt];
+				a[lt] = a[i];
+				a[i] = t;
+				lt++;
+				i++;
+			} else if (c > 0) {
+				gt--;
+				void *t = a[gt];
+				a[gt] = a[i];
+				a[i] = t;
+			} else {
+				i++;
 			}
 		}
-		a[n - 1] = a[j];
-		a[j] = pivot;
 
 		// Recurse into the smaller partition and iterate over the bigger one
 		// to limit the stack depth to O(log(n)).
-		if (j < n - j - 1) {
-			pvector_quick_sort(a, j, cmp, user);
-			a += j + 1;
-			n = n - j - 1;
+		if (lt < n - gt) {
+			pvector_quick_sort(a, lt, cmp, user);
+			a += gt;
+			n -= gt;
 		} else {
-			pvector_quick_sort(a + j + 1, n - j - 1, cmp, user);
-			n = j;
+			pvector_quick_sort(a + gt, n - gt, cmp, user);
+			n = lt;
 		}
 	}
 	if (n > 1) {
