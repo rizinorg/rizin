@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util/rz_serialize.h>
+#include <rz_vector.h>
 #include <rz_flag.h>
 
 /*
@@ -138,8 +139,19 @@ typedef enum {
 } FlagField;
 
 typedef struct {
+	RzFlagItem *item;
+	char *realname;
+} FlagRealnameEntry;
+
+static void flag_realname_entry_fini(void *e, void *user) {
+	FlagRealnameEntry *entry = e;
+	free(entry->realname);
+}
+
+typedef struct {
 	RzFlag *flag;
 	RzKeyParser *parser;
+	RzVector /*<FlagRealnameEntry>*/ realnames;
 } FlagLoadCtx;
 
 static bool flag_load_cb(void *user, const SdbKv *kv) {
@@ -221,8 +233,25 @@ static bool flag_load_cb(void *user, const SdbKv *kv) {
 	}
 
 	RzFlagItem *item = rz_flag_set(ctx->flag, sdbkv_key(kv), proto.offset, proto.size);
-	if (proto.realname) {
-		rz_flag_item_set_realname(ctx->flag, item, proto.realname);
+	if (!item) {
+		res = false;
+		goto beach;
+	}
+	if (proto.realname && strcmp(item->name, proto.realname)) {
+		char *realname_dup = rz_str_dup(proto.realname);
+		if (!realname_dup) {
+			res = false;
+			goto beach;
+		}
+		FlagRealnameEntry entry = {
+			.item = item,
+			.realname = realname_dup,
+		};
+		if (!rz_vector_push(&ctx->realnames, &entry)) {
+			free(realname_dup);
+			res = false;
+			goto beach;
+		}
 	}
 	item->demangled = proto.demangled;
 	item->space = proto.space;
@@ -243,10 +272,14 @@ beach:
 }
 
 static bool load_flags(RZ_NONNULL Sdb *flags_db, RZ_NONNULL RzFlag *flag) {
-	FlagLoadCtx ctx = { flag, rz_key_parser_new() };
+	FlagLoadCtx ctx = {
+		.flag = flag,
+		.parser = rz_key_parser_new(),
+	};
 	if (!ctx.parser) {
 		return false;
 	}
+	rz_vector_init(&ctx.realnames, sizeof(FlagRealnameEntry), flag_realname_entry_fini, NULL);
 	rz_key_parser_add(ctx.parser, "realname", FLAG_FIELD_REALNAME);
 	rz_key_parser_add(ctx.parser, "demangled", FLAG_FIELD_DEMANGLED);
 	rz_key_parser_add(ctx.parser, "offset", FLAG_FIELD_OFFSET);
@@ -256,6 +289,13 @@ static bool load_flags(RZ_NONNULL Sdb *flags_db, RZ_NONNULL RzFlag *flag) {
 	rz_key_parser_add(ctx.parser, "comment", FLAG_FIELD_COMMENT);
 	rz_key_parser_add(ctx.parser, "alias", FLAG_FIELD_ALIAS);
 	bool r = sdb_foreach(flags_db, flag_load_cb, &ctx);
+	if (r) {
+		FlagRealnameEntry *entry;
+		rz_vector_foreach (&ctx.realnames, entry) {
+			rz_flag_item_set_realname(flag, entry->item, entry->realname);
+		}
+	}
+	rz_vector_fini(&ctx.realnames);
 	rz_key_parser_free(ctx.parser);
 	return r;
 }

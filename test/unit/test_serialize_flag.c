@@ -227,11 +227,76 @@ TEST_CALL(test_flag_1_save, test_save(ref_1_flag(), ref_1_db()));
 TEST_CALL(test_flag_0_load, test_load(ref_0_db(), ref_0_flag()));
 TEST_CALL(test_flag_1_load, test_load(ref_1_db(), ref_1_flag()));
 
+bool test_flag_realname_collision_load(void) {
+	// Ensure loading flags where one flag's realname matches another flag's primary name
+	// preserves both flags regardless of SDB iteration order (both same-offset and distinct offsets).
+	RzFlag *orig = rz_flag_new();
+	orig->realnames = true;
+	rz_flag_space_set(orig, "globals");
+	RzFlagItem *glob_same = rz_flag_set(orig, "Target.cpu.a", 0x1000, 0);
+	mu_assert_notnull(glob_same, "glob_same");
+	RzFlagItem *glob_diff = rz_flag_set(orig, "Target.cpu.b", 0x2000, 4);
+	mu_assert_notnull(glob_diff, "glob_diff");
+
+	rz_flag_space_set(orig, "symbols");
+	RzFlagItem *sym_same = rz_flag_set(orig, "obj.Target.cpu.a", 0x1000, 80);
+	mu_assert_notnull(sym_same, "sym_same");
+	rz_flag_item_set_realname(orig, sym_same, "Target.cpu.a");
+
+	RzFlagItem *sym_diff = rz_flag_set(orig, "obj.Target.cpu.b", 0x3000, 64);
+	mu_assert_notnull(sym_diff, "sym_diff");
+	rz_flag_item_set_realname(orig, sym_diff, "Target.cpu.b");
+
+	// Also add a non-colliding realname to verify aliases still resolve after two-pass load.
+	RzFlagItem *sym_alias = rz_flag_set(orig, "sym.unique", 0x4000, 16);
+	mu_assert_notnull(sym_alias, "sym_alias");
+	rz_flag_item_set_realname(orig, sym_alias, "Unique::Real");
+
+	Sdb *db = sdb_new0();
+	rz_serialize_flag_save(db, orig);
+
+	RzFlag *loaded = rz_flag_new();
+	bool ok = rz_serialize_flag_load(db, loaded, NULL);
+	sdb_free(db);
+	mu_assert_true(ok, "flag load with realname collisions succeeded");
+	mu_assert_eq(rz_flag_count(loaded, NULL), 5, "all 5 flags preserved across round-trip");
+
+	RzFlagItem *l_glob_a = rz_flag_get(loaded, "Target.cpu.a");
+	RzFlagItem *l_sym_a = rz_flag_get(loaded, "obj.Target.cpu.a");
+	mu_assert_notnull(l_glob_a, "primary Target.cpu.a present");
+	mu_assert_notnull(l_sym_a, "obj.Target.cpu.a present");
+	mu_assert_ptrneq(l_glob_a, l_sym_a, "same-offset flags remain distinct");
+	mu_assert_streq(l_glob_a->name, "Target.cpu.a", "primary name preserved");
+	mu_assert_eq(l_glob_a->size, 0, "primary size preserved");
+	mu_assert_streq(l_glob_a->space->name, "globals", "primary space preserved");
+	mu_assert_streq(l_sym_a->name, "obj.Target.cpu.a", "sym name preserved");
+	mu_assert_streq(l_sym_a->realname, "Target.cpu.a", "sym realname preserved");
+	mu_assert_eq(l_sym_a->size, 80, "sym size preserved");
+	mu_assert_streq(l_sym_a->space->name, "symbols", "sym space preserved");
+
+	RzFlagItem *l_glob_b = rz_flag_get(loaded, "Target.cpu.b");
+	RzFlagItem *l_sym_b = rz_flag_get(loaded, "obj.Target.cpu.b");
+	mu_assert_notnull(l_glob_b, "primary Target.cpu.b present");
+	mu_assert_notnull(l_sym_b, "obj.Target.cpu.b present");
+	mu_assert_eq(l_glob_b->offset, 0x2000, "primary Target.cpu.b offset preserved");
+	mu_assert_eq(l_sym_b->offset, 0x3000, "obj.Target.cpu.b offset preserved");
+	mu_assert_streq(l_sym_b->realname, "Target.cpu.b", "obj.Target.cpu.b realname preserved");
+
+	RzFlagItem *l_alias = rz_flag_get(loaded, "Unique::Real");
+	mu_assert_notnull(l_alias, "non-colliding realname alias resolves");
+	mu_assert_streq(l_alias->name, "sym.unique", "alias resolves to sym.unique");
+
+	rz_flag_free(loaded);
+	rz_flag_free(orig);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_flag_0_save);
 	mu_run_test(test_flag_1_save);
 	mu_run_test(test_flag_0_load);
 	mu_run_test(test_flag_1_load);
+	mu_run_test(test_flag_realname_collision_load);
 	return tests_passed != tests_run;
 }
 
