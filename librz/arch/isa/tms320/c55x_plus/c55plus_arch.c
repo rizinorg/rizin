@@ -3640,7 +3640,7 @@ const C55ArchDesc c55plus_arch_desc = {
 	.mnemonic = c55plus_mnemonic,
 	.op_type = c55plus_op_type,
 	.lift = NULL,
-	.mem = { .addr_unit_log2 = 1, .ptr_width = 24, .big_endian = false },
+	.mem = { .addr_unit_log2 = 1, .ptr_width = 24, .big_endian = true },
 	.ea = NULL,
 	.cond_exec_prefix = true,
 	.parallel_prefix = true,

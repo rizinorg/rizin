@@ -703,17 +703,7 @@ RZ_API bool rz_bv_toggle(RZ_NONNULL RzBitVector *bv, ut32 pos) {
  * \return ret bool, bool value at every positions after this operation
  */
 RZ_API bool rz_bv_toggle_all(RZ_NONNULL RzBitVector *bv) {
-	rz_return_val_if_fail(bv, false);
-	if (bv->len <= 64) {
-		bv->bits.small_u = ~(bv->bits.small_u);
-		return true;
-	}
-
-	rz_return_val_if_fail(bv->bits.large_a, false);
-	for (ut32 i = 0; i < NELEM(bv->len, BV_ELEM_SIZE); ++i) {
-		bv->bits.large_a[i] = ~(bv->bits.large_a[i]);
-	}
-	return true;
+	return rz_bv_complement_1_inplace(bv);
 }
 
 /**
@@ -1000,6 +990,11 @@ RZ_API bool rz_bv_complement_1_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv) {
 	}
 	for (ut32 i = 0; i < NELEM(bv->len, BV_ELEM_SIZE); ++i) {
 		bv->bits.large_a[i] = ~bv->bits.large_a[i];
+	}
+	ut32 last_bits = bv->len % BV_ELEM_SIZE;
+	if (last_bits) {
+		// keep the unused bits of the last element clear
+		bv->bits.large_a[bv->len / BV_ELEM_SIZE] &= rz_num_bitmask(last_bits);
 	}
 	return true;
 }

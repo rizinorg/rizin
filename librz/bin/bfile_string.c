@@ -564,6 +564,32 @@ fail:
 }
 
 /**
+ * \brief Searches the strings of the data sections in a known encoding, which the
+ * format knows from the target (i.e. UTF-16 for the 16 bits char of the TMS320 C28x).
+ *
+ * The other options are the ones of the user (RzBin.str_search_cfg); an encoding chosen
+ * by the user is kept.
+ *
+ * \param bf The RzBinFile to search the strings in
+ * \param encoding The encoding of the strings of the target
+ * \return The strings found, or NULL on failure
+ */
+RZ_IPI RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings_encoded(RZ_NONNULL RzBinFile *bf, RzStrEnc encoding) {
+	rz_return_val_if_fail(bf, NULL);
+	RzBinStringSearchOpt opt;
+	if (bf->rbin) {
+		opt = bf->rbin->str_search_cfg;
+	} else {
+		rz_bin_string_search_opt_init(&opt);
+	}
+	opt.mode = RZ_BIN_STRING_SEARCH_MODE_READ_ONLY_SECTIONS;
+	if (opt.string_encoding == RZ_STRING_ENC_GUESS) {
+		opt.string_encoding = encoding;
+	}
+	return rz_bin_file_strings(bf, &opt);
+}
+
+/**
  * \brief  Generates a RzList struct containing RzBinString from a given RzBinFile.
  * The search is performed multi-threaded.
  *

@@ -1548,3 +1548,15 @@ Gadget 0x403b98 (size 8 bytes)
 
 EOF
 RUN
+
+NAME=/C finds gadgets although the last map has none
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+/Cj~{[0].opcodes[0]}
+/Cq~?
+EOF
+EXPECT=<<EOF
+{"offset":134513719,"size":3,"opcode":"fdiv dword [ebx+0x1e]","type":"div"}
+55
+EOF
+RUN

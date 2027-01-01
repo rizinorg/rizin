@@ -9,6 +9,7 @@
 #include <rz_util/ht_uu.h>
 
 #include "coff/coff.h"
+#include "../i/private.h"
 
 #define VFILE_NAME_RELOC_TARGETS "reloc-targets"
 #define VFILE_NAME_PATCHED       "patched"
@@ -48,6 +49,53 @@ static void coff_destroy(RzBinFile *bf) {
 
 static bool is_imported_symbol(struct coff_symbol *s) {
 	return s->n_scnum == COFF_SYM_SCNUM_UNDEF && s->n_sclass == COFF_SYM_CLASS_EXTERNAL;
+}
+
+/**
+ * \brief Tells whether the object is a TI COFF: COFF1/COFF2 (0xc1/0xc2) or the
+ * first-generation COFF0 of the C1x/C2x/C5x, whose target id is the magic.
+ * \param obj The COFF object
+ * \return true for a TI COFF
+ */
+static bool coff_is_ti_magic(RZ_NONNULL const struct rz_bin_coff_obj *obj) {
+	return obj->hdr.f_magic == COFF_FILE_MACHINE_TI_1 || obj->hdr.f_magic == COFF_FILE_MACHINE_TI_2 ||
+		obj->hdr.f_magic == COFF_FILE_TARGET_TI_TMS320C1x2x5x;
+}
+
+/**
+ * Symbols the TI linker defines at the bounds of the sections (besides their
+ * ___name__ forms, matched by coff_is_ti_linker_symbol()).
+ */
+static const char *const coff_ti_linker_section_bound_symbols[] = {
+	".text", ".data", ".bss", "etext", "edata", "end", "cinit", "pinit", "binit",
+	"__STACK_END", "__SYSSTACK_END", "$bss"
+};
+
+/**
+ * \brief Tells whether a symbol is one the TI linker defines at the bounds of
+ * the sections: .text / .data / .bss, etext / edata / end, cinit / pinit /
+ * binit, __STACK_END / __SYSSTACK_END, the ___name__ forms of all of them
+ * (___text__, ___etext__, ...) and the C6000 $bss. The linker leaves them
+ * untyped, as the assembler leaves its labels: only the name tells them apart.
+ * \param bin The COFF object
+ * \param s The COFF symbol
+ * \param name Its name
+ * \return true for a linker defined symbol of a linked file
+ */
+static bool coff_is_ti_linker_symbol(RZ_NONNULL const struct rz_bin_coff_obj *bin, RZ_NONNULL const struct coff_symbol *s, RZ_NONNULL const char *name) {
+	if (!(bin->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) || s->n_type) {
+		return false;
+	}
+	// "___x__" has at least six characters
+	if (rz_str_nlen(name, 6) == 6 && rz_str_startswith(name, "___") && rz_str_endswith(name, "__")) {
+		return true;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(coff_ti_linker_section_bound_symbols); i++) {
+		if (!strcmp(name, coff_ti_linker_section_bound_symbols[i])) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_t idx, RzBinSymbol **sym) {
@@ -116,6 +164,7 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 		}
 	}
 
+	const bool is_ti = coff_is_ti_magic(bin);
 	switch (s->n_sclass) {
 	case COFF_SYM_CLASS_FUNCTION:
 		ptr->type = RZ_BIN_TYPE_FUNC_STR;
@@ -140,9 +189,18 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 		 * containing section has CNT_CODE. Promote them so analysis
 		 * (aa) sees real functions instead of unknown globals.
 		 *
+		 * The TI linker defines untyped symbols at the bounds of the
+		 * sections: they are section symbols, else they name the
+		 * function at the same address (also a data one, on the
+		 * separate program and data spaces of the C54x).
+		 *
 		 * The 'main' name override predates this and stays as the
 		 * last-resort fallback for files where neither the type bit
 		 * nor section flags are reliable. */
+		if (is_ti && sc_hdr && coff_is_ti_linker_symbol(bin, s, coffname)) {
+			ptr->type = RZ_BIN_TYPE_SECTION_STR;
+			break;
+		}
 		ptr->type = (DTYPE_IS_FUNCTION(s->n_type) ||
 				    (sc_hdr && (sc_hdr->s_flags & COFF_SCN_CNT_CODE)) ||
 				    !strcmp(coffname, "main"))
@@ -214,6 +272,51 @@ static RzPVector /*<RzBinAddr *>*/ *coff_entries(RzBinFile *bf) {
 	return ret;
 }
 
+/**
+ * \brief Finds the address of a special symbol: main is the defined function
+ * symbol "main", or "_main" for the compilers that prefix the C names with
+ * an underscore (TI, x86)
+ * \param bf The COFF file
+ * \param type The special symbol
+ * \return The address, or NULL when the file has no such symbol
+ */
+static RZ_OWN RzBinAddr *coff_binsym(RZ_NONNULL RzBinFile *bf, RzBinSpecialSymbol type) {
+	rz_return_val_if_fail(bf && bf->o, NULL);
+	struct rz_bin_coff_obj *obj = bf->o->bin_obj;
+	if (type != RZ_BIN_SPECIAL_SYMBOL_MAIN || !obj || !obj->symbols) {
+		return NULL;
+	}
+	coff_populate_symbols(bf);
+	const RzBinSymbol *found = NULL;
+	for (size_t i = 0; i < obj->hdr.f_nsyms; i++) {
+		const RzBinSymbol *sym = ht_up_find(obj->sym_ht, i, NULL);
+		const struct coff_symbol *csym = rz_vector_index_ptr(obj->symbols, i);
+		i += csym->n_numaux;
+		if (!sym || sym->is_imported || sym->vaddr == UT64_MAX || !sym->name ||
+			!sym->type || strcmp(sym->type, RZ_BIN_TYPE_FUNC_STR)) {
+			continue;
+		}
+		if (!strcmp(sym->name, "main")) {
+			found = sym;
+			break;
+		}
+		if (!found && !strcmp(sym->name, "_main")) {
+			found = sym;
+		}
+	}
+	if (!found) {
+		return NULL;
+	}
+	RzBinAddr *ret = RZ_NEW0(RzBinAddr);
+	if (!ret) {
+		return NULL;
+	}
+	ret->vaddr = found->vaddr;
+	ret->paddr = found->paddr;
+	ret->type = RZ_BIN_SPECIAL_SYMBOL_MAIN;
+	return ret;
+}
+
 static RzPVector /*<RzBinVirtualFile *>*/ *coff_virtual_files(RzBinFile *bf) {
 	RzPVector *r = rz_pvector_new((RzPVectorFree)rz_bin_virtual_file_free);
 	if (!r) {
@@ -255,9 +358,13 @@ static RzPVector /*<RzBinVirtualFile *>*/ *coff_virtual_files(RzBinFile *bf) {
 	return r;
 }
 
-static ut32 coff_guess_perms_from_section_name(const char *section_name) {
+static ut32 coff_guess_perms_from_section_name(const char *section_name, ut32 flags) {
 	// this function should be called only if rz_coff_perms_from_section_flags
 	// returns an 0 permission flag, which is unusual.
+	if (flags & COFF_SCN_CNT_UNIN_DATA) {
+		// no bytes in the file, so RAM: TI's .ebss, .stack and the peripheral frames
+		return RZ_PERM_RW;
+	}
 	if (RZ_STR_ISEMPTY(section_name)) {
 		RZ_LOG_WARN("coff: found a no-named section with no permissions\n");
 		return RZ_PERM_R;
@@ -272,7 +379,47 @@ static ut32 coff_guess_perms_from_section_name(const char *section_name) {
 	return RZ_PERM_R;
 }
 
-static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
+/**
+ * \brief Creates the map of a section
+ * \param obj The COFF object
+ * \param hdr The section header
+ * \param idx The index of the section
+ * \return The map, or NULL on allocation failure
+ */
+static RZ_OWN RzBinMap *coff_map_from_section(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr, size_t idx) {
+	RzBinMap *ptr = RZ_NEW0(RzBinMap);
+	if (!ptr) {
+		return NULL;
+	}
+	const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
+	ptr->name = rz_coff_symbol_name(obj, (const ut8 *)hdr->s_name);
+	// Only loadable sections are counted in target address units; debug
+	// sections are byte streams even on a word-addressed target.
+	const ut32 scale = (hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
+	ptr->vsize = (ut64)hdr->s_size * scale;
+	// uninitialized data (.bss, .stack, ...) has no bytes in the file
+	ptr->psize = (hdr->s_flags & COFF_SCN_CNT_UNIN_DATA) && !hdr->s_scnptr ? 0 : ptr->vsize;
+	ptr->paddr = hdr->s_scnptr;
+	if (obj->scn_va) {
+		ptr->vaddr = obj->scn_va[idx];
+	}
+	ptr->perm = rz_coff_perms_from_section_flags(hdr->s_flags);
+	if (!ptr->perm) {
+		ptr->perm = coff_guess_perms_from_section_name(ptr->name, hdr->s_flags);
+	}
+	if (hdr->s_nreloc) {
+		ptr->vfile_name = rz_str_dup(VFILE_NAME_PATCHED);
+	}
+	return ptr;
+}
+
+/**
+ * \brief Creates the maps of the loaded sections; on the TI targets the code
+ * ones come last, to be above the data ones of the separate data space
+ * \param bf The COFF file
+ * \return The maps, or NULL on allocation failure
+ */
+static RZ_OWN RzPVector /*<RzBinMap *>*/ *coff_maps(RZ_NONNULL RzBinFile *bf) {
 	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
 	if (!ret) {
 		return NULL;
@@ -284,8 +431,6 @@ static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
 	}
 	coff_populate_symbols(bf);
 
-	size_t i = 0;
-	CoffScnHdr *hdr;
 	// In a linked executable, non-loadable sections (DWARF/debug, build
 	// attributes, .pinit) carry s_vaddr == 0. Mapping them would place them at
 	// VA 0 and, given their size, shadow the real low-addressed loadable
@@ -294,32 +439,27 @@ static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
 	// those carrying code or initialized/uninitialized data.
 	const bool is_exec = (obj->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) != 0;
 	const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
-	rz_vector_enumerate (obj->scn_hdrs, hdr, i) {
-		if (is_exec && !(hdr->s_flags & loadable)) {
-			continue;
+	// The TI DSPs have separate program and data spaces, which the linker can
+	// fill at the same addresses (e.g. the .stack of the C28x at 0 over its
+	// .text at 0x80): the code maps come last, to be above the data ones.
+	const bool is_ti = coff_is_ti_magic(obj);
+	for (size_t pass = 0; pass < (is_ti ? 2 : 1); pass++) {
+		size_t i = 0;
+		CoffScnHdr *hdr;
+		rz_vector_enumerate (obj->scn_hdrs, hdr, i) {
+			if (is_exec && !(hdr->s_flags & loadable)) {
+				continue;
+			}
+			const bool is_code = hdr->s_flags & COFF_SCN_CNT_CODE;
+			if (is_ti && is_code != (pass == 1)) {
+				continue;
+			}
+			RzBinMap *ptr = coff_map_from_section(obj, hdr, i);
+			if (!ptr) {
+				return ret;
+			}
+			rz_pvector_push(ret, ptr);
 		}
-		RzBinMap *ptr = RZ_NEW0(RzBinMap);
-		if (!ptr) {
-			return ret;
-		}
-		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)hdr->s_name);
-		// Only loadable sections are counted in target address units; debug
-		// sections are byte streams even on a word-addressed target.
-		const ut32 scale = (hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
-		ptr->psize = (ut64)hdr->s_size * scale;
-		ptr->vsize = (ut64)hdr->s_size * scale;
-		ptr->paddr = hdr->s_scnptr;
-		if (obj->scn_va) {
-			ptr->vaddr = obj->scn_va[i];
-		}
-		ptr->perm = rz_coff_perms_from_section_flags(hdr->s_flags);
-		if (!ptr->perm) {
-			ptr->perm = coff_guess_perms_from_section_name(ptr->name);
-		}
-		if (hdr->s_nreloc) {
-			ptr->vfile_name = rz_str_dup(VFILE_NAME_PATCHED);
-		}
-		rz_pvector_push(ret, ptr);
 	}
 	ut64 rtmsz = rz_coff_get_reloc_targets_vfile_size(obj);
 	if (rtmsz) {
@@ -358,7 +498,9 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 			return ret;
 		}
 		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)scn_hdr->s_name);
-		if (strstr(ptr->name, "data")) {
+		if (strstr(ptr->name, "data") || !strcmp(ptr->name, ".const") || !strcmp(ptr->name, ".econst")) {
+			// .const (and .econst, its far version of the C28x) has the read-only data
+			// of the TI compilers (i.e. the strings)
 			ptr->is_data = true;
 		}
 		const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
@@ -372,7 +514,7 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 		}
 		ptr->perm = rz_coff_perms_from_section_flags(ptr->flags);
 		if (!ptr->perm) {
-			ptr->perm = coff_guess_perms_from_section_name(ptr->name);
+			ptr->perm = coff_guess_perms_from_section_name(ptr->name, ptr->flags);
 		}
 		rz_pvector_push(ret, ptr);
 	}
@@ -466,6 +608,20 @@ static RzPVector /*<RzBinReloc *>*/ *coff_relocs(RzBinFile *bf) {
 	return rz_coff_get_relocs(bf->o->bin_obj);
 }
 
+/**
+ * \brief Searches the strings in the encoding of the target, when it decides it.
+ * \param bf The file
+ * \return The strings, or NULL to search them with the default options
+ */
+static RzPVector /*<RzBinString *>*/ *coff_strings(RzBinFile *bf) {
+	struct rz_bin_coff_obj *obj = bf && bf->o ? bf->o->bin_obj : NULL;
+	if (!obj) {
+		return NULL;
+	}
+	RzStrEnc encoding = rz_coff_string_encoding(obj);
+	return encoding == RZ_STRING_ENC_GUESS ? NULL : rz_bin_file_strings_encoded(bf, encoding);
+}
+
 static RzBinInfo *coff_info(RzBinFile *bf) {
 	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
 	struct rz_bin_coff_obj *obj = (struct rz_bin_coff_obj *)bf->o->bin_obj;
@@ -477,6 +633,7 @@ static RzBinInfo *coff_info(RzBinFile *bf) {
 	ret->os = rz_str_dup("any");
 	ret->subsystem = rz_str_dup("any");
 	ret->big_endian = obj->big_endian;
+	ret->addr_unit = rz_coff_addr_scale(obj);
 	ret->has_va = true;
 	ret->dbg_info = 0;
 
@@ -664,6 +821,11 @@ static RzBinInfo *coff_info(RzBinFile *bf) {
 	case COFF_FILE_MACHINE_TI_1:
 		/* fall-thru */
 	case COFF_FILE_MACHINE_TI_2:
+		// the headers have the byte order of the host which made the file, the
+		// flags give the one of the data of the target
+		if (obj->hdr.f_flags & (COFF_FLAGS_TI_F_BIG | COFF_FLAGS_TI_F_LITTLE)) {
+			ret->big_endian = (obj->hdr.f_flags & COFF_FLAGS_TI_F_BIG) != 0;
+		}
 		switch (obj->target_id) {
 		case COFF_FILE_TARGET_TI_TMS320C1x2x5x:
 			// First-generation TI fixed-point COFF id, shared by the TMS320C1x/
@@ -810,12 +972,14 @@ RzBinPlugin rz_bin_plugin_coff = {
 	.destroy = &coff_destroy,
 	.check_buffer = &coff_check_buffer,
 	.entries = &coff_entries,
+	.binsym = &coff_binsym,
 	.virtual_files = &coff_virtual_files,
 	.maps = &coff_maps,
 	.sections = &coff_sections,
 	.symbols = &coff_symbols,
 	.imports = &coff_imports,
 	.info = &coff_info,
+	.strings = &coff_strings,
 	.relocs = &coff_relocs,
 	.section_flag_to_rzlist = coff_section_flag_to_rzlist,
 };

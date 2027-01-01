@@ -610,7 +610,7 @@ static inline void xiii_sorted_list(ut32 lst, ut8 set[12], unsigned *pn, bool de
 }
 
 static inline ut8 xiii_ff(const V850_Inst *i) {
-	return (V850_word(i, 2) >> 3) & 0b11;
+	return (V850_word(i, 2) >> 3) & 0x3;
 }
 
 static inline ut8 xiii_sub_r1(const V850_Inst *i) {

@@ -2262,6 +2262,24 @@ static bool test_pf_diag_tlv_unknown_key(void) {
 	mu_end;
 }
 
+static bool test_pf_diag_bitfield_entry_position(void) {
+	RzPfFormat *fmt = rz_pf_parse("B4(R=1,W) perm");
+	mu_assert_notnull(fmt, "parse entry without '='");
+	mu_assert_eq(fmt->nerrors, 1, "one diagnostic");
+	mu_assert_eq(fmt->errors[0].category, RZ_PF_ERRC_SYNTAX, "syntax error");
+	mu_assert_eq(fmt->errors[0].pos, 7, "position of W");
+	rz_pf_format_free(fmt);
+
+	fmt = rz_pf_parse("B4(=1,W=2) perm");
+	mu_assert_notnull(fmt, "parse entry without name");
+	mu_assert_eq(fmt->nerrors, 1, "one diagnostic");
+	mu_assert_eq(fmt->errors[0].category, RZ_PF_ERRC_SYNTAX, "syntax error");
+	mu_assert_eq(fmt->errors[0].pos, 3, "position of =1");
+	mu_assert_eq(fmt->fields[0].bitflag_count, 1, "W=2 kept");
+	rz_pf_format_free(fmt);
+	mu_end;
+}
+
 static bool test_pf_diag_errors_to_string(void) {
 	RzPfFormat *fmt = rz_pf_parse("x4!x4 a b");
 	mu_assert_notnull(fmt, "parse");
@@ -2292,6 +2310,75 @@ static bool test_pf_diag_source_captured(void) {
 	mu_assert_notnull(fmt->source, "source captured");
 	mu_assert_streq(fmt->source, src, "source matches input");
 	rz_pf_format_free(fmt);
+	mu_end;
+}
+
+#define PF_MT_WORKERS 4
+#define PF_MT_ROUNDS  2000
+
+typedef struct {
+	const char *src; ///< Format string parsed by the worker.
+	const RzPfFormat *expected; ///< Single-threaded parse of src.
+	bool match; ///< Every parse of src had the diagnostics of expected.
+} PfParseJob;
+
+static bool pf_same_diagnostics(const RzPfFormat *a, const RzPfFormat *b) {
+	if (a->nerrors != b->nerrors) {
+		return false;
+	}
+	for (int i = 0; i < a->nerrors; i++) {
+		const RzPfError *x = &a->errors[i];
+		const RzPfError *y = &b->errors[i];
+		if (x->severity != y->severity || x->category != y->category ||
+			x->pos != y->pos || rz_str_cmp(x->message, y->message, -1)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void *pf_parse_worker(void *user) {
+	PfParseJob *job = user;
+	job->match = true;
+	for (int i = 0; i < PF_MT_ROUNDS && job->match; i++) {
+		RzPfFormat *fmt = rz_pf_parse(job->src);
+		job->match = fmt && pf_same_diagnostics(fmt, job->expected);
+		rz_pf_format_free(fmt);
+	}
+	return NULL;
+}
+
+static bool test_pf_diag_concurrent_parses(void) {
+	// Each source gets its own set of diagnostics, from several sub-parsers.
+	const char *const srcs[PF_MT_WORKERS] = {
+		"x4!x4[0]x4@0 a b c",
+		"t4z(foo)G(xx) ts s g",
+		"v(0):x4v(5,foo) v b w",
+		"V(t=u3,xyz=1)[9]Bx8 rec e",
+	};
+	RzPfFormat *expected[PF_MT_WORKERS] = { 0 };
+	PfParseJob jobs[PF_MT_WORKERS] = { 0 };
+	RzThread *th[PF_MT_WORKERS] = { 0 };
+	RzLogLevel level = rz_log_get_level();
+	// Every parse logs its diagnostics, and z(foo) adds an error from rz_str.
+	rz_log_set_level(RZ_LOGLVL_FATAL);
+	bool ok = true;
+	for (size_t i = 0; i < PF_MT_WORKERS; i++) {
+		expected[i] = rz_pf_parse(srcs[i]);
+		ok &= expected[i] && expected[i]->nerrors >= 3;
+		jobs[i].src = srcs[i];
+		jobs[i].expected = expected[i];
+	}
+	for (size_t i = 0; ok && i < PF_MT_WORKERS; i++) {
+		th[i] = rz_th_new(pf_parse_worker, &jobs[i]);
+	}
+	for (size_t i = 0; i < PF_MT_WORKERS; i++) {
+		ok &= th[i] && rz_th_wait(th[i]) && jobs[i].match;
+		rz_th_free(th[i]);
+		rz_pf_format_free(expected[i]);
+	}
+	rz_log_set_level(level);
+	mu_assert_true(ok, "concurrent parses keep their own diagnostics");
 	mu_end;
 }
 
@@ -3169,9 +3256,11 @@ int all_tests(void) {
 	mu_run_test(test_pf_diag_tlv_missing_close_paren);
 	mu_run_test(test_pf_diag_tlv_bad_tag_type);
 	mu_run_test(test_pf_diag_tlv_unknown_key);
+	mu_run_test(test_pf_diag_bitfield_entry_position);
 	mu_run_test(test_pf_diag_errors_to_string);
 	mu_run_test(test_pf_diag_clean_parse_no_errors);
 	mu_run_test(test_pf_diag_source_captured);
+	mu_run_test(test_pf_diag_concurrent_parses);
 
 	/* Ambiguity audit -- disambiguation between similar DSL forms */
 	mu_run_test(test_pf_ambig_b4_vs_B4);

@@ -540,28 +540,28 @@ RZ_IPI RZ_OWN RzILOpBool *ppc_get_cr_bit(const ut8 pos) {
 	ut8 field_bit;
 	RzILOpPure *cr_field;
 	if (pos < 36) {
-		field_bit = 0b1000 >> (pos - 32);
+		field_bit = 0x8 >> (pos - 32);
 		cr_field = VARG("cr0");
 	} else if (pos < 40) {
-		field_bit = 0b1000 >> (pos - 36);
+		field_bit = 0x8 >> (pos - 36);
 		cr_field = VARG("cr1");
 	} else if (pos < 44) {
-		field_bit = 0b1000 >> (pos - 40);
+		field_bit = 0x8 >> (pos - 40);
 		cr_field = VARG("cr2");
 	} else if (pos < 48) {
-		field_bit = 0b1000 >> (pos - 44);
+		field_bit = 0x8 >> (pos - 44);
 		cr_field = VARG("cr3");
 	} else if (pos < 52) {
-		field_bit = 0b1000 >> (pos - 48);
+		field_bit = 0x8 >> (pos - 48);
 		cr_field = VARG("cr4");
 	} else if (pos < 56) {
-		field_bit = 0b1000 >> (pos - 52);
+		field_bit = 0x8 >> (pos - 52);
 		cr_field = VARG("cr5");
 	} else if (pos < 60) {
-		field_bit = 0b1000 >> (pos - 56);
+		field_bit = 0x8 >> (pos - 56);
 		cr_field = VARG("cr6");
 	} else {
-		field_bit = 0b1000 >> (pos - 60);
+		field_bit = 0x8 >> (pos - 60);
 		cr_field = VARG("cr7");
 	}
 	return NON_ZERO(LOGAND(cr_field, UN(4, field_bit)));
@@ -763,20 +763,20 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 #else
 		// BO_2 == 0: Decrement CTR
 		// BO_2 == 1: Don't use CTR
-		bo_2 = NON_ZERO(LOGAND(UN(5, 0b00100), VARLP("bo")));
+		bo_2 = NON_ZERO(LOGAND(UN(5, 0x04), VARLP("bo")));
 
 		// BO_3 == 0: Check CTR != 0
 		// BO_3 == 1: Check CTR == 0
-		bo_3 = NON_ZERO(LOGAND(UN(5, 0b00010), VARLP("bo")));
+		bo_3 = NON_ZERO(LOGAND(UN(5, 0x02), VARLP("bo")));
 		ctr_cond_fullfilled = OR(bo_2, XOR(NON_ZERO(VARG("ctr")), bo_3)); // BO_2 | (CTR_M:63 ≠ 0) ⊕ BO_3
 
 		// BO_0 == 0: Check CR_bi
 		// BO_0 == 1: Don't check CR_bi
-		bo_0 = NON_ZERO(LOGAND(UN(5, 0b10000), VARLP("bo")));
+		bo_0 = NON_ZERO(LOGAND(UN(5, 0x10), VARLP("bo")));
 
 		// BO_1 == 0: Check CR_bi == 0
 		// BO_1 == 1: Check CR_bi == 1
-		bo_1 = NON_ZERO(LOGAND(UN(5, 0b01000), VARLP("bo")));
+		bo_1 = NON_ZERO(LOGAND(UN(5, 0x08), VARLP("bo")));
 		cr_cond_fullfilled = OR(bo_0, XOR(ppc_get_cr_bit(bi + 32), INV(bo_1))); //  BO_0 | (CR_BI+32 ≡ BO_1)
 		return LET("bo", UN(5, bo), AND(cr_cond_fullfilled, ctr_cond_fullfilled));
 #endif
@@ -818,8 +818,8 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 		cr_cond_fullfilled = AND(test_cr_bit, XOR(ppc_get_cr_bit(bi + 32), INV(check_cr_bit_is_one)));
 		return cr_cond_fullfilled;
 #else
-		bo_0 = NON_ZERO(LOGAND(UN(5, 0b10000), VARLP("bo")));
-		bo_1 = NON_ZERO(LOGAND(UN(5, 0b01000), VARLP("bo")));
+		bo_0 = NON_ZERO(LOGAND(UN(5, 0x10), VARLP("bo")));
+		bo_1 = NON_ZERO(LOGAND(UN(5, 0x08), VARLP("bo")));
 		cr_cond_fullfilled = OR(bo_0, XOR(ppc_get_cr_bit(bi + 32), INV(bo_1))); //  BO_0 | (CR_BI+32 ≡ BO_1)
 
 		return LET("bo", UN(5, bo), cr_cond_fullfilled);

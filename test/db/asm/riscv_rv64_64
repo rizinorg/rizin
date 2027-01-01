@@ -1,0 +1,4 @@
+# Generic rv64 includes F/D. These encodings were rejected as "invalid"
+# when the profile was integer-only (issue 6059).
+d "fmadd.s fa0, ft0, ft0, ft0, rne" 43050000
+d "fmadd.d fa0, fa1, fa2, fa3" 43f5c56a

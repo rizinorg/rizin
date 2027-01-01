@@ -39,7 +39,7 @@
 	{ OP(0xffff0000, 0xe2230000), .mnem = "movd32", RZTYPE(LOAD), .len = 4, .ops = { FREG(8), LOC32(0) } }, // MOVD32 RaH,mem32
 	{ OP(0xffff0000, 0xe2420000), .mnem = "movdd32", RZTYPE(LOAD), .len = 4, .ops = { FREGL(8), LOC32(0) } }, // MOVDD32 RaL,mem32
 	{ OP(0xffff0000, 0xe2430000), .mnem = "movdd32", RZTYPE(LOAD), .len = 4, .ops = { FREG(8), LOC32(0) } }, // MOVDD32 RaH,mem32
-	{ OP(0xffff0000, 0xe2500000), .mnem = "macf32", RZTYPE(MUL), .len = 4, .ops = { FREG(8), FREG(11), LOC32(0), INDR(XAR_POSTINC, 7) } }, // MACF32 RaH,RbH,mem32,*XAR7++
+	{ OP(0xffff0000, 0xe2500000), .mnem = "macf32", RZTYPE(MUL), .len = 4, .ops = { FREG(8), FREG(11), LOC32(0), INDR(XAR_POSTINC, 7) }, RPTABLE }, // MACF32 RaH,RbH,mem32,*XAR7++
 	{ OP(0xffffffc0, 0xe2700000), .mnem = "mpy2pif32", RZTYPE(MUL), .len = 4, .ops = { FREG(0), FREG(3) } }, // MPY2PIF32 RaH,RbH
 	{ OP(0xffffffc0, 0xe2710000), .mnem = "div2pif32", RZTYPE(DIV), .len = 4, .ops = { FREG(0), FREG(3) } }, // DIV2PIF32 RaH,RbH
 	{ OP(0xffffffc0, 0xe2720000), .mnem = "log2f32", RZTYPE(MUL), .len = 4, .ops = { FREG(0), FREG(3) } }, // LOG2F32 RaH,RbH

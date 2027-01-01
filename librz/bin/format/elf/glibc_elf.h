@@ -1969,6 +1969,20 @@ typedef struct
 
 /* MIPS relocs.  */
 
+/* The r_info of n64 composes up to three relocations: their types and the
+   special symbol (RSS_*) the second and third ones take as their S, in the
+   low 32 bits of r_info, the type of RzBinElfReloc. */
+#define ELF64_MIPS_R_SSYM(i)  (((i) >> 24) & 0xff)
+#define ELF64_MIPS_R_TYPE3(i) (((i) >> 16) & 0xff)
+#define ELF64_MIPS_R_TYPE2(i) (((i) >> 8) & 0xff)
+#define ELF64_MIPS_R_TYPE(i)  ((i) & 0xff)
+
+/* Special symbols of the composed relocations of n64. */
+#define RSS_UNDEF 0 /* None (0) */
+#define RSS_GP    1 /* gp */
+#define RSS_GP0   2 /* gp the object was assembled for */
+#define RSS_LOC   3 /* address of the location being relocated */
+
 #define R_MIPS_NONE    0 /* No reloc */
 #define R_MIPS_16      1 /* Direct 16 bit */
 #define R_MIPS_32      2 /* Direct 32 bit */

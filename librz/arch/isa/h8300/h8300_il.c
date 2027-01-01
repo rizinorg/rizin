@@ -789,23 +789,23 @@ static inline RzILOpEffect *op_daa(H8300Instruction *cmd) {
 
 	RzILOpPure *added =
 		ITE(
-			EQ(VARL("ch"), UN(2, 0b00)),
+			EQ(VARL("ch"), UN(2, 0x0)),
 			ch_00,
 			ITE(
-				EQ(VARL("ch"), UN(2, 0b01)),
+				EQ(VARL("ch"), UN(2, 0x1)),
 				ch_01,
 				ITE(
-					EQ(VARL("ch"), UN(2, 0b10)),
+					EQ(VARL("ch"), UN(2, 0x2)),
 					ch_10,
 					ITE(
-						EQ(VARL("ch"), UN(2, 0b11)),
+						EQ(VARL("ch"), UN(2, 0x3)),
 						ch_11,
 						UNDEFINED8))));
 
 	RzILOpPure *result_c = INV(
 		OR(
-			AND(EQ(VARL("ch"), U2(0b00)), OR(DUP(cnd_ch_00_00), DUP(cnd_ch_00_06))),
-			AND(EQ(VARL("ch"), U2(0b01)), DUP(cnd_ch_01_06))));
+			AND(EQ(VARL("ch"), U2(0x0)), OR(DUP(cnd_ch_00_00), DUP(cnd_ch_00_06))),
+			AND(EQ(VARL("ch"), U2(0x1)), DUP(cnd_ch_01_06))));
 
 	return SEQ8(
 		SETL("un", un),
@@ -845,16 +845,16 @@ static inline RzILOpEffect *op_das(H8300Instruction *cmd) {
 
 	RzILOpPure *added =
 		ITE(
-			EQ(VARL("ch"), UN(2, 0b00)),
+			EQ(VARL("ch"), UN(2, 0x0)),
 			ch_00,
 			ITE(
-				EQ(VARL("ch"), UN(2, 0b01)),
+				EQ(VARL("ch"), UN(2, 0x1)),
 				ch_01,
 				ITE(
-					EQ(VARL("ch"), UN(2, 0b10)),
+					EQ(VARL("ch"), UN(2, 0x2)),
 					ch_10,
 					ITE(
-						EQ(VARL("ch"), UN(2, 0b11)),
+						EQ(VARL("ch"), UN(2, 0x3)),
 						ch_11,
 						UNDEFINED8))));
 

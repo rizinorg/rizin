@@ -223,6 +223,64 @@ bad_alloc:
 	return NULL;
 }
 
+/**
+ * \brief Finds the symbol of a function by its index in the WASM function index space
+ *
+ * Imported functions come first, then the ones defined in the module. symbols() keeps
+ * that order, but also lists the imported tables, memories and globals, which have
+ * their own index spaces.
+ */
+static RZ_BORROW const RzBinSymbol *function_by_index(RzBinFile *bf, ut32 idx) {
+	const RzPVector *symbols = bf && bf->o ? rz_bin_object_get_symbols(bf->o) : NULL;
+	if (!symbols) {
+		return NULL;
+	}
+	void **it;
+	rz_pvector_foreach (symbols, it) {
+		const RzBinSymbol *sym = *it;
+		if (RZ_STR_NE(sym->type, RZ_BIN_TYPE_FUNC_STR)) {
+			continue;
+		}
+		if (!idx) {
+			return sym;
+		}
+		idx--;
+	}
+	return NULL;
+}
+
+/**
+ * \brief Returns the address of an item of the module, used to analyze WASM
+ *
+ * \param bf The binary file
+ * \param type 'f' function
+ * \param idx Index of the function
+ * \return The address; UT64_MAX when there is no such function or it is imported
+ */
+static ut64 get_offset(RzBinFile *bf, int type, int idx) {
+	const RzBinSymbol *sym = type == 'f' ? function_by_index(bf, (ut32)idx) : NULL;
+	if (!sym || sym->is_imported) {
+		return UT64_MAX;
+	}
+	return rz_bin_object_get_vaddr(bf->o, sym->paddr, sym->vaddr);
+}
+
+/**
+ * \brief Returns the name of an item of the module, used to disassemble WASM
+ *
+ * \param bf The binary file
+ * \param type 'f' function
+ * \param idx Index of the function
+ * \return The name, prefixed with "imp." for an import; NULL when there is no such function
+ */
+static RZ_OWN char *get_name(RzBinFile *bf, int type, int idx) {
+	const RzBinSymbol *sym = type == 'f' ? function_by_index(bf, (ut32)idx) : NULL;
+	if (!sym || !sym->name) {
+		return NULL;
+	}
+	return rz_str_newf("%s%s", sym->is_imported ? "imp." : "", sym->name);
+}
+
 static RzPVector /*<RzBinImport *>*/ *imports(RzBinFile *bf) {
 	RzBinWasmObj *bin = NULL;
 	RzList *imports = NULL;
@@ -805,6 +863,8 @@ RzBinPlugin rz_bin_plugin_wasm = {
 	.libs = &libs,
 	.create = &wasm_create,
 	.strings = &strings,
+	.get_offset = &get_offset,
+	.get_name = &get_name,
 	.bin_structure = &wasm_structure
 };
 

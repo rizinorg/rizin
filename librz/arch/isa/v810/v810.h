@@ -8,29 +8,29 @@
 #include "v810_disas.h"
 
 enum {
-	C_BGT = 0b1111,
-	C_BGE = 0b1110,
-	C_BLT = 0b0110,
-	C_BLE = 0b0111,
+	C_BGT = 0xf,
+	C_BGE = 0xe,
+	C_BLT = 0x6,
+	C_BLE = 0x7,
 
-	C_BH = 0b1011,
-	C_BNL = 0b1001,
-	C_BL = 0b0001,
-	C_BNH = 0b0011,
+	C_BH = 0xb,
+	C_BNL = 0x9,
+	C_BL = 0x1,
+	C_BNH = 0x3,
 
-	C_BE = 0b0010,
-	C_BNE = 0b1010,
+	C_BE = 0x2,
+	C_BNE = 0xa,
 
-	C_BV = 0b000,
-	C_BNV = 0b1000,
-	C_BN = 0b0100,
-	C_BP = 0b1100,
-	C_BC = 0b0001,
-	C_BNC = 0b1001,
-	C_BZ = 0b0010,
-	C_BNZ = 0b1010,
-	C_BR = 0b0101,
-	C_NOP = 0b1101,
+	C_BV = 0x0,
+	C_BNV = 0x8,
+	C_BN = 0x4,
+	C_BP = 0xc,
+	C_BC = 0x1,
+	C_BNC = 0x9,
+	C_BZ = 0x2,
+	C_BNZ = 0xa,
+	C_BR = 0x5,
+	C_NOP = 0xd,
 };
 
 typedef struct {

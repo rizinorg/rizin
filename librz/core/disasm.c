@@ -6284,20 +6284,15 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 		// wanted the numerical values of the type information
 		pj_kn(pj, "type_num", (ut64)(op->type & UT64_MAX));
 		pj_kn(pj, "type2_num", (ut64)(op->type2 & UT64_MAX));
-		// handle switch statements
-		if (op->switch_op && rz_list_length(op->switch_op->cases) > 0) {
-			// XXX - the java caseop will still be reported in the assembly,
-			// this is an artifact to make ensure the disassembly is properly
-			// represented during the analysis
-			RzListIter *iter2;
-			RzAnalysisCaseOp *caseop;
-			pj_k(pj, "switch");
-			pj_a(pj);
-			rz_list_foreach (op->switch_op->cases, iter2, caseop) {
+		if (op->switch_op && !rz_pvector_empty(op->switch_op->cases)) {
+			pj_ka(pj, "switch");
+			void **it;
+			rz_pvector_foreach (op->switch_op->cases, it) {
+				const RzAnalysisCaseOp *case_op = *it;
 				pj_o(pj);
-				pj_kn(pj, "addr", caseop->addr);
-				pj_kN(pj, "value", (st64)caseop->value);
-				pj_kn(pj, "jump", caseop->jump);
+				pj_kn(pj, "addr", case_op->addr);
+				pj_kN(pj, "value", (st64)case_op->value);
+				pj_kn(pj, "jump", case_op->jump);
 				pj_end(pj);
 			}
 			pj_end(pj);

@@ -59,7 +59,52 @@ static inline RZ_OWN RzILOpBitVector *decode_operand(const Msp430Instruction *op
 	}
 }
 
-static inline RZ_OWN RzILOpBitVector *get_source(const Msp430Instruction *op, ut64 current_addr) {
+// local variable with the source \@Rn+, read before Rn grows (see autoinc_source_is_local)
+#define MSP430_AUTOINC_SOURCE "autoinc_source"
+
+/**
+ * \brief Whether the source \@Rn+ must be read into MSP430_AUTOINC_SOURCE before Rn grows.
+ *
+ * Rn grows before the destination is accessed: that matters when the destination uses Rn
+ * (i.e. add \@r5+, r5 or mov \@r5+, 2(r5)) or is pc (br \@r5+ and the writes of pc jump,
+ * so nothing can follow them). Otherwise the instruction runs first and Rn grows after it.
+ *
+ * \param op The decoded instruction
+ * \return true when the source is read into the local variable
+ */
+static inline bool autoinc_source_is_local(RZ_NONNULL const Msp430Instruction *op) {
+	if (op->src_mode != MSP430_IND_AUTOINC) {
+		return false;
+	}
+	if (op->type == MSP430_EMULATE && op->opcode == MSP430_BR) {
+		return true;
+	}
+	if (op->type != MSP430_TWOOP) {
+		return false;
+	}
+	switch (op->dst_mode) {
+	case MSP430_REG:
+		return op->dst == op->src || op->dst == MSP430_PC;
+	case MSP430_INDX:
+		// the offset is in the bits above the register
+		return (op->dst & 0xff) == op->src;
+	default:
+		// symbolic (pc relative, read only) and absolute destinations use no register
+		return false;
+	}
+}
+
+/**
+ * \brief The value of the source of an instruction.
+ * \param op The decoded instruction
+ * \param current_addr The address of the instruction
+ * \return The value; the source \@Rn+ is the local variable MSP430_AUTOINC_SOURCE when
+ * autoinc_source_is_local() holds.
+ */
+static inline RZ_OWN RzILOpBitVector *get_source(RZ_NONNULL const Msp430Instruction *op, ut64 current_addr) {
+	if (autoinc_source_is_local(op)) {
+		return VARL(MSP430_AUTOINC_SOURCE);
+	}
 	return decode_operand(op, op->src_mode, op->src, current_addr);
 }
 

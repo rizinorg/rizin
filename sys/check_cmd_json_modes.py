@@ -29,6 +29,7 @@ EXEC_TYPES = {
     "RZ_CMD_DESC_TYPE_ARGV_STATE",
 }
 DATA_VERBS = {
+    "compare",
     "disassemble",
     "display",
     "dump",
@@ -43,6 +44,7 @@ DATA_VERBS = {
 
 # Commands that need no JSON mode, with the reason.
 EXEMPT = {
+    "%==": "sets $? without printing the comparison",
     "(": "`(j` is taken as the start of a macro definition",
     "%l": "prints one number",
     "aav": "runs an analysis",

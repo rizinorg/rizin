@@ -57,6 +57,7 @@ RUN
 
 NAME=e fails when a variable cannot be set
 FILE==
+ARGS=-a x86
 CMDS=<<EOF
 e nosuch.var=1
 _s

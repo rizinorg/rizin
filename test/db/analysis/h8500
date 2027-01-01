@@ -198,13 +198,13 @@ EXPECT=<<EOF
 0x00000000    1 4            entry0
 0x00000004    1 20           sym.leaffunc
 0x00000018    6 123          sym.varfunc
-0x00000093    1 31           sym.main
-                                  entry0 0x0 ->      CALL -> 0x93 sym.main
+0x00000093    1 31           main
+                                  entry0 0x0 ->      CALL -> 0x93 main
                           sym.varfunc+34 0x3a ->      CODE -> 0x66 sym..L3
                               sym..L1+20 0x50 ->      CODE -> 0x66 sym..L3
                               sym..L3+30 0x84 ->      CALL -> 0x4 sym.leaffunc
-                              sym.main+7 0x9a ->      CALL -> 0x18 sym.varfunc
-                             sym.main+19 0xa6 ->      CALL -> 0x0 entry0
+                                  main+7 0x9a ->      CALL -> 0x18 sym.varfunc
+                                 main+19 0xa6 ->      CALL -> 0x0 entry0
 offset: 0x00000018
 name: sym.varfunc
 size: 123
@@ -231,7 +231,7 @@ args: 3
 arg int16_t arg_4h @ stack + 0x4
 arg int16_t arg_f8h @ stack + 0xf8
 arg int16_t arg_feh @ stack + 0xfe
-            ; CALL XREF from sym.main @ 0x9a
+            ; CALL XREF from main @ 0x9a
 / sym.varfunc(int16_t arg_4h @ stack + 0x4, int16_t arg_f8h @ stack + 0xf8, int16_t arg_feh @ stack + 0xfe);
 |           0x00000018      link  fp, #0xf8:8
 |           0x0000001a      mov:f.w @(4:8, r6), r0

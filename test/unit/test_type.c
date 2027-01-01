@@ -2151,6 +2151,23 @@ static bool test_type_format_to_c_declaration_registers_base_type(void) {
 	mu_end;
 }
 
+static bool test_type_db_format_set_replace(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
+
+	rz_type_db_format_set(typedb, "custom_fmt", "x4 a");
+	mu_assert_streq(rz_type_db_format_get(typedb, "custom_fmt"), "x4 a", "initial format set");
+
+	rz_type_db_format_set(typedb, "custom_fmt", "d4d4 a b");
+	mu_assert_streq(rz_type_db_format_get(typedb, "custom_fmt"), "d4d4 a b", "existing format replaced");
+
+	rz_type_db_format_set(typedb, "custom_fmt", rz_type_db_format_get(typedb, "custom_fmt"));
+	mu_assert_streq(rz_type_db_format_get(typedb, "custom_fmt"), "d4d4 a b", "self-aliased replace preserved");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 static bool test_typedef_parse_error_and_multi_declarator(void) {
 	RzTypeDB *typedb = rz_type_db_new();
 	mu_assert_notnull(typedb, "Couldn't create new RzTypeDB");
@@ -2449,6 +2466,7 @@ int all_tests() {
 	mu_run_test(test_type_format_to_c_declaration_array);
 	mu_run_test(test_type_format_to_c_declaration_invalid);
 	mu_run_test(test_type_format_to_c_declaration_registers_base_type);
+	mu_run_test(test_type_db_format_set_replace);
 	mu_run_test(test_typedef_parse_error_and_multi_declarator);
 	mu_run_test(test_types_get_base_type_struct);
 	mu_run_test(test_types_get_base_type_union);

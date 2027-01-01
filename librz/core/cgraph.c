@@ -319,9 +319,9 @@ static void core_graph_fn_bbs(RzCore *core, RzAnalysisFunction *fcn, RzGraph /*<
 		if (!bbi->switch_op) {
 			continue;
 		}
-		RzAnalysisCaseOp *case_op;
-		RzListIter *iter_case;
-		rz_list_foreach (bbi->switch_op->cases, iter_case, case_op) {
+		void **iter_case;
+		rz_pvector_foreach (bbi->switch_op->cases, iter_case) {
+			const RzAnalysisCaseOp *case_op = *iter_case;
 			if (case_op->jump == UT64_MAX) {
 				continue;
 			}

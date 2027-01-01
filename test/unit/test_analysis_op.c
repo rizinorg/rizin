@@ -374,6 +374,7 @@ static bool test_avr_op_input_size(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
 	mu_assert_true(rz_core_arch_configure(core, "avr", 8, NULL, NULL, NULL), "avr");
+	rz_config_set_b(core->config, "cfg.bigendian", false);
 	const ut8 code[] = { 0x00, 0x10, 0x0c, 0x94, 0x05, 0x00 }; // cpse r0, r0; jmp 0xa
 	RzAnalysisOp op;
 	int size = rz_analysis_op(core->analysis, &op, 0, code, 2, RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_ESIL);
@@ -586,9 +587,9 @@ static bool test_dalvik_switch_offsets() {
 		mu_assert_eq(op.switch_op->min_val, (ut64)cases[i].first_key, "first key");
 		mu_assert_eq(op.switch_op->max_val, (ut64)cases[i].last_key, "last key");
 		mu_assert_eq(op.switch_op->def_val, op.fail, "default address");
-		mu_assert_eq(rz_list_length(op.switch_op->cases), 2, "case count");
-		RzAnalysisCaseOp *first = rz_list_get_n(op.switch_op->cases, 0);
-		RzAnalysisCaseOp *last = rz_list_get_n(op.switch_op->cases, 1);
+		mu_assert_eq(rz_pvector_len(op.switch_op->cases), 2, "case count");
+		RzAnalysisCaseOp *first = rz_pvector_at(op.switch_op->cases, 0);
+		RzAnalysisCaseOp *last = rz_pvector_at(op.switch_op->cases, 1);
 		mu_assert_eq(first->value, (ut64)cases[i].first_key, "first case value");
 		mu_assert_eq(last->value, (ut64)cases[i].last_key, "last case value");
 		mu_assert_eq(first->jump, cases[i].first_target, "first signed target");
@@ -651,7 +652,7 @@ static bool test_dalvik_switch_payload_bounds() {
 			     RZ_ANALYSIS_OP_MASK_BASIC),
 		6, "switch size");
 	mu_assert_notnull(op.switch_op, "payload spanning adjacent maps");
-	mu_assert_eq(rz_list_length(op.switch_op->cases), 1, "split payload case count");
+	mu_assert_eq(rz_pvector_len(op.switch_op->cases), 1, "split payload case count");
 	rz_analysis_op_fini(&op);
 	// The same payload with its size in a gap: padding must not become a size.
 	mu_assert_notnull(rz_io_open_at(core->io, "malloc://2", RZ_PERM_RWX,
@@ -675,7 +676,7 @@ static bool test_dalvik_switch_payload_bounds() {
 			     RZ_ANALYSIS_OP_MASK_BASIC),
 		6, "cached switch size");
 	mu_assert_notnull(op.switch_op, "cached payload");
-	RzAnalysisCaseOp *caseop = rz_list_get_n(op.switch_op->cases, 0);
+	RzAnalysisCaseOp *caseop = rz_pvector_at(op.switch_op->cases, 0);
 	mu_assert_eq(caseop->jump, 0xffa, "cached case target");
 	rz_analysis_op_fini(&op);
 	// Keep supporting clients that only supply an analysis read callback.
@@ -684,7 +685,7 @@ static bool test_dalvik_switch_payload_bounds() {
 			     RZ_ANALYSIS_OP_MASK_BASIC),
 		6, "callback switch size");
 	mu_assert_notnull(op.switch_op, "callback payload");
-	caseop = rz_list_get_n(op.switch_op->cases, 0);
+	caseop = rz_pvector_at(op.switch_op->cases, 0);
 	mu_assert_eq(caseop->jump, 0xffa, "callback case target");
 	rz_analysis_op_fini(&op);
 	rz_core_free(core);
@@ -721,7 +722,7 @@ static bool test_dalvik_switch_blocks() {
 		mu_assert_eq(block->size, 6, "switch ends the block");
 		mu_assert_eq(block->fail, base + 0x16, "default successor");
 		mu_assert_notnull(block->switch_op, "retained switch metadata");
-		mu_assert_eq(rz_list_length(block->switch_op->cases), 3, "shared cases retained");
+		mu_assert_eq(rz_pvector_len(block->switch_op->cases), 3, "shared cases retained");
 		const ut64 targets[] = { base + 2, base + 6, base + 0x16 };
 		for (size_t i = 0; i < RZ_ARRAY_SIZE(targets); i++) {
 			block = rz_analysis_get_block_at(core->analysis, targets[i]);
@@ -897,6 +898,83 @@ static bool test_8051_short_buffer_bounds(void) {
 	mu_end;
 }
 
+static bool test_x86_zydis_semantic_prefixes(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	SWITCH_TO_ARCH_BITS("x86", 64);
+
+	RzAnalysisOp op;
+	// movdqu xmm1, xmmword [rsi + rbx - 0x10]: 0xF3 is a mandatory SSE2 opcode prefix, not REP.
+	const ut8 movdqu_load[] = { 0xf3, 0x0f, 0x6f, 0x4c, 0x1e, 0xf0 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, movdqu_load, sizeof(movdqu_load), RZ_ANALYSIS_OP_MASK_ESIL), 6, "movdqu load size");
+	mu_assert_eq(op.prefix, 0, "movdqu load must not set REP prefix");
+	mu_assert_null(strstr(rz_strbuf_get(&op.esil), "GOTO"), "movdqu load ESIL must not emit REP GOTO loop");
+	rz_analysis_op_fini(&op);
+
+	// movdqu xmmword [rdi], xmm0: mandatory 0xF3 store must not trigger REP MOVS ESIL.
+	const ut8 movdqu_store[] = { 0xf3, 0x0f, 0x7f, 0x07 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, movdqu_store, sizeof(movdqu_store), RZ_ANALYSIS_OP_MASK_ESIL), 4, "movdqu store size");
+	mu_assert_eq(op.prefix, 0, "movdqu store must not set REP prefix");
+	mu_assert_null(strstr(rz_strbuf_get(&op.esil), "GOTO"), "movdqu store ESIL must not emit REP GOTO loop");
+	rz_analysis_op_fini(&op);
+
+	// movsd xmm0, qword [rax]: mandatory 0xF2 SSE2 prefix must not set REPNE.
+	const ut8 movsd_load[] = { 0xf2, 0x0f, 0x10, 0x00 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, movsd_load, sizeof(movsd_load), RZ_ANALYSIS_OP_MASK_ESIL), 4, "movsd load size");
+	mu_assert_eq(op.prefix, 0, "movsd load must not set REPNE prefix");
+	rz_analysis_op_fini(&op);
+
+	// lzcnt rax, rbx: mandatory 0xF3 prefix must not set REP.
+	const ut8 lzcnt_rr[] = { 0xf3, 0x48, 0x0f, 0xbd, 0xc3 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, lzcnt_rr, sizeof(lzcnt_rr), RZ_ANALYSIS_OP_MASK_ESIL), 5, "lzcnt size");
+	mu_assert_eq(op.prefix, 0, "lzcnt must not set REP prefix");
+	rz_analysis_op_fini(&op);
+
+	// rep movsb: semantic REP prefix must be set and emit loop ESIL.
+	const ut8 rep_movsb[] = { 0xf3, 0xa4 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, rep_movsb, sizeof(rep_movsb), RZ_ANALYSIS_OP_MASK_ESIL), 2, "rep movsb size");
+	mu_assert_eq(op.prefix, RZ_ANALYSIS_OP_PREFIX_REP, "rep movsb sets REP prefix");
+	mu_assert_notnull(strstr(rz_strbuf_get(&op.esil), "GOTO"), "rep movsb ESIL emits loop");
+	rz_analysis_op_fini(&op);
+
+	// 66 f3 a5: rep movsw with operand-size prefix before 0xF3 must still set REP.
+	const ut8 rep_movsw_66[] = { 0x66, 0xf3, 0xa5 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, rep_movsw_66, sizeof(rep_movsw_66), RZ_ANALYSIS_OP_MASK_ESIL), 3, "66 rep movsw size");
+	mu_assert_eq(op.prefix, RZ_ANALYSIS_OP_PREFIX_REP, "66 rep movsw sets REP prefix");
+	rz_analysis_op_fini(&op);
+
+	// repe cmpsb: semantic REPE maps to REP prefix.
+	const ut8 repe_cmpsb[] = { 0xf3, 0xa6 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, repe_cmpsb, sizeof(repe_cmpsb), RZ_ANALYSIS_OP_MASK_ESIL), 2, "repe cmpsb size");
+	mu_assert_eq(op.prefix, RZ_ANALYSIS_OP_PREFIX_REP, "repe cmpsb sets REP prefix");
+	rz_analysis_op_fini(&op);
+
+	// repne scasb: semantic REPNE prefix must be set.
+	const ut8 repne_scasb[] = { 0xf2, 0xae };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, repne_scasb, sizeof(repne_scasb), RZ_ANALYSIS_OP_MASK_ESIL), 2, "repne scasb size");
+	mu_assert_eq(op.prefix, RZ_ANALYSIS_OP_PREFIX_REPNE, "repne scasb sets REPNE prefix");
+	rz_analysis_op_fini(&op);
+
+	// 66 f0 83 00 01: lock add word [rax], 1 with 0x66 before 0xF0 must set LOCK + THREAD family.
+	const ut8 lock_add_66[] = { 0x66, 0xf0, 0x83, 0x00, 0x01 };
+	rz_analysis_op_init(&op);
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, lock_add_66, sizeof(lock_add_66), RZ_ANALYSIS_OP_MASK_ESIL), 5, "66 lock add size");
+	mu_assert_eq(op.prefix, RZ_ANALYSIS_OP_PREFIX_LOCK, "66 lock add sets LOCK prefix");
+	mu_assert_eq(op.family, RZ_ANALYSIS_OP_FAMILY_THREAD, "66 lock add sets THREAD family");
+	rz_analysis_op_fini(&op);
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 static bool test_analysis_optype_names(void) {
 	const struct {
 		int type;
@@ -914,6 +992,7 @@ static bool test_analysis_optype_names(void) {
 }
 
 int all_tests() {
+	mu_run_test(test_x86_zydis_semantic_prefixes);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);

@@ -246,17 +246,33 @@ static RzILOpPure *nth(unsigned b, RzILOpPure *x, unsigned n) {
 	return inth(b, x, UN(b, n));
 }
 
-static RzILOpPure *iset_nth(unsigned b, RzILOpPure *x, RzILOpPure *n, bool v) {
-	if (v) {
-		return LOGOR(x, SHIFTL0(UN(b, v), n));
+typedef enum {
+	V850_BIT_CLR = 0,
+	V850_BIT_SET,
+	V850_BIT_NOT,
+} V850BitOp;
+
+static RzILOpPure *iset_nth(unsigned b, RzILOpPure *x, RzILOpPure *n, V850BitOp op) {
+	switch (op) {
+	case V850_BIT_SET:
+		return LOGOR(x, SHIFTL0(UN(b, 1), n));
+	case V850_BIT_NOT:
+		return LOGXOR(x, SHIFTL0(UN(b, 1), n));
+	case V850_BIT_CLR:
+	default:
+		return LOGAND(x, LOGNOT(SHIFTL0(UN(b, 1), n)));
 	}
-	return LOGAND(x, LOGNOT(SHIFTL0(UN(b, v), n)));
 }
-static RzILOpPure *set_nth(unsigned b, RzILOpPure *x, unsigned n, bool v) {
-	if (v) {
-		return LOGOR(x, UN(b, (ut32)(v) << n));
+static RzILOpPure *set_nth(unsigned b, RzILOpPure *x, unsigned n, V850BitOp op) {
+	switch (op) {
+	case V850_BIT_SET:
+		return LOGOR(x, UN(b, 1U << n));
+	case V850_BIT_NOT:
+		return LOGXOR(x, UN(b, 1U << n));
+	case V850_BIT_CLR:
+	default:
+		return LOGAND(x, UN(b, ~(1U << n)));
 	}
-	return LOGAND(x, UN(b, ~((ut32)(v) << n)));
 }
 
 static RzILOpPure *isext32(RzILOpPure *x, RzILOpPure *i) {
@@ -324,7 +340,9 @@ static RZ_OWN RzILOpEffect *gr_write(RZ_NULLABLE const char *name, RZ_NONNULL RZ
 #define SEXT5 S32(sext32(I5, 5))
 // the shifts use only the lower 5 bits of the register
 #define R1_COUNT LOGAND(R1V, U32(0x1f))
-#define ZEXT5    U32(I5)
+// the bit instructions of the format IX use only the lower 3 bits of the register
+#define R2_BIT LOGAND(R2V, U32(0x7))
+#define ZEXT5  U32(I5)
 
 #define I16    (V850_word(ctx->x, 2))
 #define SEXT16 S32(sext32(I16, 16))
@@ -602,19 +620,20 @@ static RzAnalysisLiftedILOp lift_bcond(const V850AnalysisContext *ctx) {
 	return BRANCH(condition_table(BCOND_COND), jump, NOP());
 }
 
-static RzAnalysisLiftedILOp lift_bit(const V850AnalysisContext *ctx, RzILOpPure *adr, bool v) {
+static RzAnalysisLiftedILOp lift_bit(const V850AnalysisContext *ctx, V850BitOp op) {
 	FV(VIII_bit,
 		SEQ4(
-			SETL("_adr", adr),
+			SETL("_adr", ADD(R1V, SEXT16)),
 			SETL("_val", LOADW(8, VARL("_adr"))),
 			SETGb("PSW", "Z", INV(nth(8, VARL("_val"), BIT_BIT))),
-			STOREW(VARL("_adr"), set_nth(8, VARL("_val"), BIT_BIT, v))));
+			STOREW(VARL("_adr"), set_nth(8, VARL("_val"), BIT_BIT, op))));
 	FV(IX_extended1,
-		SEQ4(
+		SEQ5(
 			SETL("_adr", R1V),
 			SETL("_val", LOADW(8, VARL("_adr"))),
-			SETGb("PSW", "Z", INV(inth(8, VARL("_val"), R2V))),
-			STOREW(VARL("_adr"), iset_nth(8, VARL("_val"), R2V, v))));
+			SETL("_bit", R2_BIT),
+			SETGb("PSW", "Z", INV(inth(8, VARL("_val"), VARL("_bit")))),
+			STOREW(VARL("_adr"), iset_nth(8, VARL("_val"), VARL("_bit"), op))));
 	NOT_IMPLEMENTED;
 }
 
@@ -833,10 +852,10 @@ static RzAnalysisLiftedILOp lift_rotl(const V850AnalysisContext *ctx) {
 	ut16 k = (ctx->x->d >> 16) & 0xffff & ~(0x1f << 11);
 	RzILOpPure *a = NULL;
 	RzILOpPure *b = NULL;
-	if (k == 0b00011000100) {
+	if (k == 0x0c4) {
 		a = R2V;
 		b = U32(ctx->x->imm);
-	} else if (k == 0b00011000110) {
+	} else if (k == 0x0c6) {
 		a = R2V;
 		b = R1_COUNT;
 	} else {
@@ -867,7 +886,7 @@ static RzAnalysisLiftedILOp lift_tst1(const V850AnalysisContext *ctx) {
 		SEQ3(
 			SETL("_adr", R1V),
 			SETL("_val", LOADW(8, VARL("_adr"))),
-			SETGb("PSW", "Z", INV(inth(8, VARL("_val"), R2V)))));
+			SETGb("PSW", "Z", INV(inth(8, VARL("_val"), R2_BIT)))));
 	NOT_IMPLEMENTED;
 }
 
@@ -880,12 +899,12 @@ static RzAnalysisLiftedILOp lift_prepare(const V850AnalysisContext *ctx) {
 	for (unsigned i = 0; i < n; ++i) {
 		ut8 x = lst[i];
 		mcons(&y, SETL("_tmp", SUB(VARL("_tmp"), U32(4))));
-		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0b11))));
+		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0x3))));
 		mcons(&y, STOREW(VARL("_adr"), gr_read(GR_get(x))));
 	}
 	mcons(&y, SETG("sp", SUB(VARL("_tmp"), shl0(U32(xiii_imm5(ctx->x)), U32(2)))));
-	if ((xiii_sub_r1(ctx->x) & 0x7) == 0b011) {
-		if (xiii_ff(ctx->x) == 0b00) {
+	if ((xiii_sub_r1(ctx->x) & 0x7) == 0x3) {
+		if (xiii_ff(ctx->x) == 0x0) {
 			mcons(&y, SETG("ep", VARG("sp")));
 		} else {
 			mcons(&y, SETG("ep", U32(ctx->x->imm)));
@@ -902,7 +921,7 @@ static RzAnalysisLiftedILOp lift_dispose(const V850AnalysisContext *ctx) {
 	xiii_sorted_list(list12, lst, &n, true);
 	for (unsigned i = 0; i < n; ++i) {
 		ut8 x = lst[i];
-		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0b11))));
+		mcons(&y, SETL("_adr", LOGAND(VARL("_tmp"), U32(~0x3))));
 		mcons(&y, gr_write(GR_get(x), LOADW(32, VARL("_adr"))));
 		mcons(&y, SETL("_tmp", ADD(VARL("_tmp"), U32(4))));
 	}
@@ -1254,9 +1273,9 @@ RzAnalysisLiftedILOp v850_il_op(const V850AnalysisContext *ctx) {
 	case V850_BINS: return lift_bins(ctx);
 	case V850_BSH: return lift_bsh(ctx);
 	case V850_BSW: return lift_bsw(ctx);
-	case V850_CLR1: return lift_bit(ctx, ADD(R1V, SEXT16), 0);
-	case V850_SET1: return lift_bit(ctx, ADD(R1V, SEXT16), 1);
-	case V850_NOT1: return lift_bit(ctx, ADD(R1V, SEXT16), PSW_Z);
+	case V850_CLR1: return lift_bit(ctx, V850_BIT_CLR);
+	case V850_SET1: return lift_bit(ctx, V850_BIT_SET);
+	case V850_NOT1: return lift_bit(ctx, V850_BIT_NOT);
 	case V850_TST1: return lift_tst1(ctx);
 	case V850_SHL: companion_IX_II_XI(
 		lift_op2(ctx, R2V, R1_COUNT, shl0),

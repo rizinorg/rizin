@@ -343,6 +343,58 @@ size_t strlen(const char *s);
 EOF
 RUN
 
+NAME=afs and afsj: type of an import, under its short name
+FILE=bins/hppa/hppa-noret
+CMDS=<<EOF
+aaa
+afs @ sym.imp.exit
+afsj @ sym.imp.exit
+afT @ sym.imp.exit
+afTj @ sym.imp.exit
+EOF
+EXPECT=<<EOF
+__attribute__((noreturn)) void exit(int status);
+{"name":"sym.imp.exit","noreturn":true,"ret":"void","cc":"hppa","args":[{"name":"status","type":"int","cc":"r26"}]}
+__attribute__((noreturn)) void exit(int status);
+{"name":"sym.imp.exit","noreturn":true,"ret":"void","cc":"hppa","args":[{"name":"status","type":"int","cc":"r26"}]}
+EOF
+RUN
+
+NAME=afs and afsj: type of a function from the debug info
+FILE=bins/hppa/hppa-dwarf
+CMDS=<<EOF
+aaa
+afs @ dbg.main
+afsj @ dbg.main
+EOF
+EXPECT=<<EOF
+int main(int argc @ r26, char **argv @ r25);
+{"name":"dbg.main","noreturn":false,"ret":"int","cc":"hppa","args":[{"name":"argc","type":"int","cc":"r26","storage":{"type":"reg","reg":"r26"}},{"name":"argv","type":"char **","cc":"r25","storage":{"type":"reg","reg":"r25"}}]}
+EOF
+RUN
+
+NAME=afsj: later changes to the arguments
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.cc=ms
+wx 40534883ec20418bd8e80a00000003c34883c4205bc3cccc2bca8bc1c3
+aa
+afsj
+afvn first arg1
+afvt first char
+afs
+afsj
+tf fcn.00000000
+EOF
+EXPECT=<<EOF
+{"name":"fcn.00000000","noreturn":false,"ret":"void","cc":"ms","args":[{"name":"arg1","type":"int64_t","cc":"rdi","storage":{"type":"reg","reg":"rcx"}},{"name":"arg2","type":"int64_t","cc":"rsi","storage":{"type":"reg","reg":"rdx"}},{"name":"arg3","type":"int64_t","cc":"rdx","storage":{"type":"reg","reg":"r8"}}]}
+void fcn.00000000(char first @ rcx, int64_t arg2 @ rdx, int64_t arg3 @ r8);
+{"name":"fcn.00000000","noreturn":false,"ret":"void","cc":"ms","args":[{"name":"first","type":"char","cc":"rdi","storage":{"type":"reg","reg":"rcx"}},{"name":"arg2","type":"int64_t","cc":"rsi","storage":{"type":"reg","reg":"rdx"}},{"name":"arg3","type":"int64_t","cc":"rdx","storage":{"type":"reg","reg":"r8"}}]}
+EOF
+RUN
+
 NAME=afT: set the type it prints
 FILE==
 CMDS=<<EOF

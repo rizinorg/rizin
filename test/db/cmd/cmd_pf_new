@@ -699,6 +699,21 @@ ERROR: pf.: no registered format named 'blabla'. Run `pfn` to list known formats
 EOF
 RUN
 
+NAME=pf. without a format name fails
+FILE==
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+pf.j
+EOF
+EXPECT=<<EOF
+EOF
+REGEXP_FILTER_ERR=ERROR:\ Wrong\ number\ of\ arguments[^\n]*
+EXPECT_ERR=<<EOF
+ERROR: Wrong number of arguments passed to `pf.j`, see its help with `pf.j?`
+EOF
+EXIT_STATUS=1
+RUN
+
 NAME=pf. with FDF file name (not a format) emits clear error
 FILE=bins/elf/echo
 ARGS=-nn
@@ -838,6 +853,7 @@ RUN
 NAME=pfj f8 values read back as the same double
 FILE==
 CMDS=<<EOF
+e cfg.bigendian=false
 wv8 0x3e112e0be826d695 @ 0
 wv8 0x3ff3c0ca428c59fb @ 8
 wv8 0x7ff8000000000000 @ 16
@@ -860,6 +876,7 @@ RUN
 NAME=pfj f4 and f2 values read back as the same float
 FILE==
 CMDS=<<EOF
+e cfg.bigendian=false
 wv4 0x3dcccccd @ 0
 wv4 0x3089705f @ 4
 wv4 0x7f7fffff @ 8

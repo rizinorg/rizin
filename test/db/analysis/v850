@@ -649,3 +649,55 @@ EXPECT=<<EOF
 \           0x0010019a      jmp   [lp]
 EOF
 RUN
+
+NAME=v850 clr1 and not1 ESIL (Format VIII signed disp16 and Format IX)
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=v850
+e asm.bits=32
+e io.cache=1
+wx c69f0400c65f0400c69ffcffc65ffcff @ 0
+wx e63fe400e63fe200 @ 0x10
+wx ff @ 0xfc
+wx ff @ 0x100
+wx ff @ 0x104
+s 0
+ao 4 ~esil
+s 0x10
+ao 2 ~esil
+s 0
+aei
+aeim
+aeip
+ar r6=0x100
+ar r7=0xb
+aes
+p8 1 @ 0x104
+aes
+p8 1 @ 0x104
+aes
+p8 1 @ 0xfc
+aes
+p8 1 @ 0xfc
+s 0x10
+aeip
+aes
+p8 1 @ 0x100
+aes
+p8 1 @ 0x100
+EOF
+EXPECT=<<EOF
+esil: 4,r6,+,[1],247,&,4,r6,+,=[1]
+esil: 4,r6,+,[1],8,^,4,r6,+,=[1]
+esil: -4,r6,+,[1],247,&,-4,r6,+,=[1]
+esil: -4,r6,+,[1],8,^,-4,r6,+,=[1]
+esil: 7,r7,&,1,<<,0xff,^,r6,[1],&,r6,=[1]
+esil: 7,r7,&,1,<<,r6,[1],^,r6,=[1]
+f7
+ff
+f7
+ff
+f7
+ff
+EOF
+RUN

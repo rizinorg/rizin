@@ -11,7 +11,7 @@
 	{ OP(0xffffff00, 0x56020000), .mnem = "mov", RZTYPE(MOV), .len = 4, .ops = { REG(OVC), LOC16(0) } },               // MOV OVC,loc16
 	{ OP(0xfffff000, 0x56040000), .mnem = "add", RZTYPE(ADD), .len = 4, .ops = { REG(ACC), LOC16(0), SHIFT(8, 4) }, RPTABLE },  // ADD ACC,loc16 << #1..15
 	{ OP(0xffffff00, 0x56050000), .mnem = "impyl", RZTYPE(MUL), .len = 4, .ops = { REG(P), REG(XT), LOC32(0) } },      // IMPYL P,XT,loc32
-	{ OP(0xfffff000, 0x56030000), .mnem = "mov", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC16(0), SHIFT(8, 4) }, RPTABLE }, // MOV ACC,loc16 << #0..15
+	{ OP(0xfffff000, 0x56030000), .mnem = "mov", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC16(0), SHIFT(8, 4) } },          // MOV ACC,loc16 << #0..15
 	{ OP(0xffffff00, 0x56060000), .mnem = "mov", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC16(0), REG(T) } },       // MOV ACC,loc16 << T
 	{ OP(0xffffff00, 0x5607c700), .mnem = "mac", RZTYPE(MUL), .len = 4, .ops = { REG(P), LOC16(0), INDR(XAR_NONE, 7) }, RPTABLE },    // MAC P,loc16,*XAR7
 	{ OP(0xffffff00, 0x56078700), .mnem = "mac", RZTYPE(MUL), .len = 4, .ops = { REG(P), LOC16(0), INDR(XAR_POSTINC, 7) }, RPTABLE }, // MAC P,loc16,*XAR7++
@@ -25,7 +25,7 @@
 	{ OP(0xffff0000, 0x560f0000), .mnem = "xbanz", RZTYPE(CJMP), .len = 4, .ops = { PMA3F(0, 16), IND(ARP_IDX_DEC, 0) } },   // XBANZ pma,*0--
 	{ OP(0xffff0000, 0x56100000), .mnem = "asrl", RZTYPE(SAR), .ops = { REG(ACC), REG(T) } },                          // ASRL ACC,T
 	{ OP(0xffffff00, 0x56110000), .mnem = "sqrs", RZTYPE(MUL), .len = 4, .ops = { LOC16(0) }, RPTABLE },               // SQRS loc16
-	{ OP(0xffffff00, 0x56130000), .mnem = "zalr", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC16(0) }, RPTABLE },     // ZALR ACC,loc16
+	{ OP(0xffffff00, 0x56130000), .mnem = "zalr", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC16(0) } },              // ZALR ACC,loc16
 	{ OP(0xffff0000, 0x56140000), .mnem = "xb", RZTYPE(RJMP), .ops = { REG(AL) } },                                    // XB *AL
 	{ OP(0xffffff00, 0x56150000), .mnem = "sqra", RZTYPE(MUL), .len = 4, .ops = { LOC16(0) }, RPTABLE },               // SQRA loc16
 	{ OP(0xffff0000, 0x56160000), .mnem = "clrc", RZTYPE(MOV), .ops = { REG(AMODE) } },                               // CLRC AMODE (= C28ADDR)
@@ -38,21 +38,21 @@
 	{ OP(0xffff0000, 0x561d0000), .mnem = "cmpr", RZTYPE(CMP), .ops = { IMMC(0) } },                                   // CMPR 0
 	{ OP(0xffff0000, 0x561e0000), .mnem = "lpaddr", RZTYPE(MOV) },                                                    // LPADDR
 	{ OP(0xffff0000, 0x561f0000), .mnem = "setc", RZTYPE(MOV), .ops = { REG(OBJMODE) } },                             // SETC OBJMODE (= C28OBJ)
-	{ OP(0xffff0000, 0x56200000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_POSTDEC, 0) } },             // NORM ACC,*--
+	{ OP(0xffff0000, 0x56200000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_POSTDEC, 0) }, RPTABLE },    // NORM ACC,*--
 	{ OP(0xffffff00, 0x56210000), .mnem = "movx", RZTYPE(MOV), .len = 4, .ops = { REG(TL), LOC16(0) } },               // MOVX TL,loc16
 	{ OP(0xffff0000, 0x56220000), .mnem = "lsrl", RZTYPE(SHR), .ops = { REG(ACC), REG(T) } },                          // LSRL ACC,T
 	{ OP(0xffffff00, 0x56230000), .mnem = "add", RZTYPE(ADD), .len = 4, .ops = { REG(ACC), LOC16(0), REG(T) } },       // ADD ACC,loc16 << T
-	{ OP(0xffff0000, 0x56240000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP, 0) } },                     // NORM ACC,*
+	{ OP(0xffff0000, 0x56240000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP, 0) }, RPTABLE },            // NORM ACC,*
 	{ OP(0xffffff00, 0x56250000), .mnem = "tbit", RZTYPE(CMP), .len = 4, .ops = { LOC16(0), REG(T) } },                // TBIT loc16,T
 	{ OP(0xffff0000, 0x56260000), .mnem = "setc", RZTYPE(MOV), .ops = { REG(XF) } },                                  // SETC XF
-	{ OP(0xffffff00, 0x56270000), .mnem = "sub", RZTYPE(SUB), .len = 4, .ops = { REG(ACC), LOC16(0), REG(T) } },       // SUB ACC,loc16 << T
+	{ OP(0xffffff00, 0x56270000), .mnem = "sub", RZTYPE(SUB), .len = 4, .ops = { REG(ACC), LOC16(0), REG(T) }, RPTABLE }, // SUB ACC,loc16 << T
 	{ OP(0xffffff00, 0x56280000), .mnem = "movu", RZTYPE(MOV), .len = 4, .ops = { LOC16(0), REG(OVC) } },              // MOVU loc16,OVC
 	{ OP(0xffffff00, 0x56290000), .mnem = "mov", RZTYPE(MOV), .len = 4, .ops = { LOC16(0), REG(OVC) } },               // MOV loc16,OVC
 	{ OP(0xfffe0000, 0x562a0000), .mnem = "mov", RZTYPE(CMOV), .len = 4, .ops = { LOC16(0), AXAT(16), COND(8) } },        // MOV loc16,AX,COND
 	{ OP(0xffff0000, 0x562c0000), .mnem = "asr64", RZTYPE(SAR), .ops = { REG(ACC_P), REG(T) } },                       // ASR64 ACC:P,T
 	{ OP(0xfffff800, 0x562d0000), .mnem = "mov", RZTYPE(MOV), .len = 4, .ops = { LOC16(0), REG(ACC), SHIFT(8, 3) }, RPTABLE },  // MOV loc16,ACC << 2..8
 	{ OP(0xfffff800, 0x562f0000), .mnem = "movh", RZTYPE(MOV), .len = 4, .ops = { LOC16(0), REG(ACC), SHIFT(8, 3) }, RPTABLE }, // MOVH loc16,ACC << 2..8
-	{ OP(0xffff0000, 0x56300000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_IDX_DEC, 0) } },             // NORM ACC,*0--
+	{ OP(0xffff0000, 0x56300000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_IDX_DEC, 0) }, RPTABLE },    // NORM ACC,*0--
 	{ OP(0xffff0000, 0x56320000), .mnem = "negtc", RZTYPE(NOT), .ops = { REG(ACC) } },                                 // NEGTC ACC
 	{ OP(0xffff0000, 0x56330000), .mnem = "zapa", RZTYPE(MOV) },                                                       // ZAPA
 	{ OP(0xffff0000, 0x56340000), .mnem = "xcall", RZTYPE(RCALL), .ops = { REG(AL) } },                                // XCALL *AL
@@ -60,8 +60,8 @@
 	{ OP(0xffff0000, 0x56360000), .mnem = "clrc", RZTYPE(MOV), .ops = { REG(OBJMODE) } },                             // CLRC OBJMODE (= C27OBJ)
 	{ OP(0xfffe0000, 0x56380000), .mnem = "mov", RZTYPE(MOV), .ops = { REG(PM), AXAT(16) } },                             // MOV PM,AX
 	{ OP(0xffff0000, 0x563b0000), .mnem = "lsll", RZTYPE(SHL), .ops = { REG(ACC), REG(T) } },                          // LSLL ACC,T
-	{ OP(0xffffff00, 0x563c0000), .mnem = "xpread", RZTYPE(LOAD), .len = 4, .ops = { LOC16(0), REG(AL) } },            // XPREAD loc16,*AL
-	{ OP(0xffffff00, 0x563d0000), .mnem = "xpwrite", RZTYPE(STORE), .len = 4, .ops = { REG(AL), LOC16(0) } },          // XPWRITE *AL,loc16
+	{ OP(0xffffff00, 0x563c0000), .mnem = "xpread", RZTYPE(LOAD), .len = 4, .ops = { LOC16(0), REG(AL) }, RPTABLE },   // XPREAD loc16,*AL
+	{ OP(0xffffff00, 0x563d0000), .mnem = "xpwrite", RZTYPE(STORE), .len = 4, .ops = { REG(AL), LOC16(0) }, RPTABLE }, // XPWRITE *AL,loc16
 	{ OP(0xffff0000, 0x563e0000), .mnem = "sat64", RZTYPE(MOV), .ops = { REG(ACC_P) } },                               // SAT64 ACC:P
 	{ OP(0xffff0000, 0x563f0000), .mnem = "clrc", RZTYPE(MOV), .ops = { REG(M0M1MAP) } },                             // CLRC M0M1MAP (= C27MAP)
 	{ OP(0xffffff00, 0x56400000), .mnem = "addcl", RZTYPE(ADD), .len = 4, .ops = { REG(ACC), LOC32(0) } },             // ADDCL ACC,loc32
@@ -83,23 +83,23 @@
 	{ OP(0xffff0000, 0x564e0000), .mnem = "xor", RZTYPE(XOR), .len = 4, .ops = { REG(ACC), IMMU(0, 16), SHIFTC(16) } },// XOR ACC,#16bit << #16
 	{ OP(0xffffff00, 0x564f8700), .mnem = "qmacl", RZTYPE(MUL), .len = 4, .ops = { REG(P), LOC32(0), INDR(XAR_POSTINC, 7) }, RPTABLE }, // QMACL P,loc32,*XAR7++
 	{ OP(0xffffff00, 0x564fc700), .mnem = "qmacl", RZTYPE(MUL), .len = 4, .ops = { REG(P), LOC32(0), INDR(XAR_NONE, 7) }, RPTABLE },    // QMACL P,loc32,*XAR7
-	{ OP(0xffffff00, 0x56500000), .mnem = "minl", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC32(0) } },              // MINL ACC,loc32
+	{ OP(0xffffff00, 0x56500000), .mnem = "minl", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC32(0) }, RPTABLE },     // MINL ACC,loc32
 	{ OP(0xffffff00, 0x56510000), .mnem = "maxcul", RZTYPE(MOV), .len = 4, .ops = { REG(P), LOC32(0) } },              // MAXCUL P,loc32
 	{ OP(0xffff0000, 0x56520000), .mnem = "lsl64", RZTYPE(SHL), .ops = { REG(ACC_P), REG(T) } },                       // LSL64 ACC:P,T
-	{ OP(0xffffff00, 0x56530000), .mnem = "addul", RZTYPE(ADD), .len = 4, .ops = { REG(ACC), LOC32(0) } },             // ADDUL ACC,loc32
+	{ OP(0xffffff00, 0x56530000), .mnem = "addul", RZTYPE(ADD), .len = 4, .ops = { REG(ACC), LOC32(0) }, RPTABLE },    // ADDUL ACC,loc32
 	{ OP(0xffffff00, 0x56540000), .mnem = "subbl", RZTYPE(SUB), .len = 4, .ops = { REG(ACC), LOC32(0) } },             // SUBBL ACC,loc32
 	{ OP(0xffffff00, 0x56550000), .mnem = "subul", RZTYPE(SUB), .len = 4, .ops = { REG(ACC), LOC32(0) } },             // SUBUL ACC,loc32
 	{ OP(0xffff0000, 0x56560000), .mnem = "mov", RZTYPE(MOV), .ops = { REG(TL), IMMC(0) } },                           // MOV TL,#0
 	{ OP(0xffffff00, 0x56570000), .mnem = "addul", RZTYPE(ADD), .len = 4, .ops = { REG(P), LOC32(0) } },               // ADDUL P,loc32
 	{ OP(0xffff0000, 0x56580000), .mnem = "neg64", RZTYPE(NOT), .ops = { REG(ACC_P) } },                               // NEG64 ACC:P
 	{ OP(0xffffff00, 0x56590000), .mnem = "mincul", RZTYPE(MOV), .len = 4, .ops = { REG(P), LOC32(0) } },              // MINCUL P,loc32
-	{ OP(0xffff0000, 0x565a0000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_POSTINC, 0) } },             // NORM ACC,*++
+	{ OP(0xffff0000, 0x565a0000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_POSTINC, 0) }, RPTABLE },    // NORM ACC,*++
 	{ OP(0xffff0000, 0x565b0000), .mnem = "lsr64", RZTYPE(SHR), .ops = { REG(ACC_P), REG(T) } },                       // LSR64 ACC:P,T
 	{ OP(0xffff0000, 0x565c0000), .mnem = "zap", RZTYPE(MOV), .ops = { REG(OVC) } },                                   // ZAP OVC (= CLRC OVC)
 	{ OP(0xffffff00, 0x565d0000), .mnem = "subul", RZTYPE(SUB), .len = 4, .ops = { REG(P), LOC32(0) } },               // SUBUL P,loc32
 	{ OP(0xffff0000, 0x565e0000), .mnem = "cmp64", RZTYPE(CMP), .ops = { REG(ACC_P) } },                               // CMP64 ACC:P
 	{ OP(0xffff0000, 0x565f0000), .mnem = "abstc", RZTYPE(ABS), .ops = { REG(ACC) } },                                 // ABSTC ACC
-	{ OP(0xffffff00, 0x56610000), .mnem = "maxl", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC32(0) } },              // MAXL ACC,loc32
+	{ OP(0xffffff00, 0x56610000), .mnem = "maxl", RZTYPE(MOV), .len = 4, .ops = { REG(ACC), LOC32(0) }, RPTABLE },     // MAXL ACC,loc32
 	{ OP(0xffffff00, 0x56620000), .mnem = "movu", RZTYPE(MOV), .len = 4, .ops = { REG(OVC), LOC16(0) } },              // MOVU OVC,loc16
 	{ OP(0xffffff00, 0x56630000), .mnem = "qmpyl", RZTYPE(MUL), .len = 4, .ops = { REG(ACC), REG(XT), LOC32(0) } },    // QMPYL ACC,XT,loc32
 	{ OP(0xffffff00, 0x56650000), .mnem = "impyxul", RZTYPE(MUL), .len = 4, .ops = { REG(P), REG(XT), LOC32(0) } },    // IMPYXUL P,XT,loc32
@@ -107,7 +107,7 @@
 	{ OP(0xfffe0000, 0x56700000), .mnem = "flip", RZTYPE(MOV), .ops = { AXAT(16) } },                                     // FLIP AX
 	{ OP(0xfffe0000, 0x56720000), .mnem = "max", RZTYPE(MOV), .len = 4, .ops = { AXAT(16), LOC16(0) }, RPTABLE },         // MAX AX,loc16
 	{ OP(0xfffe0000, 0x56740000), .mnem = "min", RZTYPE(MOV), .len = 4, .ops = { AXAT(16), LOC16(0) }, RPTABLE },         // MIN AX,loc16
-	{ OP(0xffff0000, 0x56770000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_IDX_INC, 0) } },             // NORM ACC,*0++
+	{ OP(0xffff0000, 0x56770000), .mnem = "norm", RZTYPE(MOV), .ops = { REG(ACC), IND(ARP_IDX_INC, 0) }, RPTABLE },    // NORM ACC,*0++
 	{ OP(0xfff00000, 0x56800000), .mnem = "asr64", RZTYPE(SAR), .ops = { REG(ACC_P), SHIFT1(16, 4) } },                // ASR64 ACC:P,#1..16
 	{ OP(0xfff00000, 0x56900000), .mnem = "lsr64", RZTYPE(SHR), .ops = { REG(ACC_P), SHIFT1(16, 4) } },                // LSR64 ACC:P,#1..16
 	{ OP(0xfff00000, 0x56a00000), .mnem = "lsl64", RZTYPE(SHL), .ops = { REG(ACC_P), SHIFT1(16, 4) } },                // LSL64 ACC:P,#1..16

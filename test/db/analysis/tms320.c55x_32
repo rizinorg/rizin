@@ -10,6 +10,25 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=c55x analysis: the || companion of a conditional branch is in the block of the branch
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=tms320
+e analysis.cpu=c55x
+wx 61643d183c2922844a013d3a204804 @ 0
+af @ 0
+afb @ 0
+ao 1 @ 0~^delay
+EOF
+EXPECT=<<EOF
+0x00000000 0x00000004 00:0000 4 j 0x00000006 f 0x00000004
+0x00000004 0x00000006 00:0000 2 j 0x00000006
+0x00000006 0x0000000c 00:0000 6 j 0x0000000d
+0x0000000d 0x0000000f 00:0000 2
+delay: 1
+EOF
+RUN
+
 NAME=c55x analysis: opcode classification (batched)
 FILE=malloc://64
 CMDS=<<EOF
@@ -47,10 +66,10 @@ wx 020405 @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^stackptr
 ao 1 @ 0~^fail
-wx 4a10 @ 0
+wx 4a1000 @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^jump
-wx 6005 @ 0
+wx 600500 @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^jump
 ao 1 @ 0~^fail
@@ -236,6 +255,22 @@ ao 1 @ 0~^stackptr
 wx 3a @ 0
 ao 1 @ 0~^type
 ao 1 @ 0~^stackptr
+wx 0e00040e00012020 @ 0x28
+wx 0e00040e00012020 @ 0x30
+wx 0e00040e00002020 @ 0x38
+aoi 1 @ 0x2b
+aoi 1 @ 0x28
+aoi 1 @ 0x2b
+aoi 1 @ 0x2f
+aoi 1 @ 0x30
+aoi 1 @ 0x33
+aoi 1 @ 0x33
+aoi 1 @ 0x37
+aoi 1 @ 0x3b
+aoi 1 @ 0x38
+aoi 1 @ 0x3b
+aoi 1 @ 0x3e
+aoi 1 @ 0x3f
 EOF
 EXPECT=<<EOF
 type: nop
@@ -365,6 +400,19 @@ type: push
 stackptr: 1
 type: pop
 stackptr: -1
+0x2b nop
+0x28 nop
+0x2b (set brc1 (var brs1))
+0x2f (seq nop (branch (! (is_zero (var brc1))) (seq (set brc1 (- (var brc1) (bv 16 0x1))) (jmp (bv 24 0x2e))) (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x2b))) nop)))
+0x30 nop
+0x33 (set brc1 (var brs1))
+0x33 (set brc1 (var brs1))
+0x37 (seq nop (branch (! (is_zero (var brc1))) (seq (set brc1 (- (var brc1) (bv 16 0x1))) (jmp (bv 24 0x36))) (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x33))) nop)))
+0x3b nop
+0x38 nop
+0x3b (set brc1 (var brs1))
+0x3e (seq nop (branch (! (is_zero (var brc1))) (seq (set brc1 (- (var brc1) (bv 16 0x1))) (jmp (bv 24 0x3e))) nop))
+0x3f (seq nop (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x3b))) nop))
 EOF
 RUN
 
@@ -376,7 +424,7 @@ iI~^cpu
 iI~^bintype
 aaa
 afl~?
-afl~sym._main$~?
+afl~ main$~?
 afl~sym._iir_lowpass$~?
 afl~sym._fir_lowpass$~?
 afl~sym._compress$~?
@@ -447,15 +495,17 @@ EXPECT=<<EOF
 arch     tms320
 cpu      c55x
 16
-int main(int argc @ ar4);
-arg int argc @ ar4
+int main(int argc @ t0, const signed char **argv @ xar0);
+arg int argc @ t0
+arg const signed char **argv @ xar0
+var const signed char *key @ xar3
 7
-global nstd_uint8_t * uart_address @ 0x800000
-global nstd_uint8_t [17] seckrit @ 0x4800000
+global nstd_uint8_t * uart_address @ 0x10000
+global nstd_uint8_t [17] seckrit @ 0x10008
 8
 num-bbs: 8
 stackframe: 11
-args: 1
+args: 2
   ; CALL XREF from dbg.main @ 0x276
 EOF
 RUN
@@ -471,15 +521,32 @@ afvl @ dbg.main
 avgl~?
 afi @ dbg.main~^stackframe
 afi @ dbg.main~^args
+afb @ dbg.decrypt
+ao @ 0x1b0~^type
+ao @ 0x1b0~^jump
+ao @ 0x1b0~^fail
+aoi @ 0x1b0
 EOF
 EXPECT=<<EOF
 cpu      c55x
 16
-int main(int argc @ ar4);
-arg int argc @ ar4
+int main(int argc @ t0, const signed char **argv @ xar0);
+arg int argc @ t0
+arg const signed char **argv @ xar0
 7
 stackframe: 9
-args: 1
+args: 2
+0x0000018c 0x0000019b 00:0000 15 j 0x0000019b
+0x0000019b 0x000001b2 00:0000 23 j 0x0000019b f 0x000001b2
+0x000001b2 0x000001c1 00:0000 15 j 0x000001d5 f 0x000001c1
+0x000001c1 0x000001cc 00:0000 11 j 0x000001cc
+0x000001cc 0x000001d3 00:0000 7 j 0x000001cc f 0x000001d3
+0x000001d3 0x000001d5 00:0000 2 j 0x000001d5
+0x000001d5 0x000001d7 00:0000 2
+type: cjmp
+jump: 0x0000019b
+fail: 0x000001b2
+0x1b0 (seq (set t1 (^ (var t1) (var ar1))) (branch (! (is_zero (var brc0))) (seq (set brc0 (- (var brc0) (bv 16 0x1))) (jmp (bv 24 0x19b))) nop))
 EOF
 RUN
 
@@ -497,10 +564,12 @@ EOF
 EXPECT=<<EOF
 cpu      c55x
 16
-int main(int argc @ ar4);
-arg int argc @ ar4
+int main(int argc @ t0, const signed char **argv @ xar0);
+arg int argc @ t0
+arg const signed char **argv @ xar0
+var const signed char *key @ xar3
 7
-args: 1
+args: 2
 EOF
 RUN
 
@@ -548,7 +617,7 @@ int main(int argc, char **argv, char **envp);
 0
 9
 stackframe: 9
-call-refs: 0x0000023f J 0x0000017b C 0x0000023d J 0x0000018c C 0x00000100 C 0x00000100 C 0x0000023f J 0x00000100 C
+call-refs: 0x0000023f J 0x0000017b C 0x0000023f J 0x0000018c C 0x00000100 C 0x00000100 C 0x00000241 J 0x00000100 C
 EOF
 RUN
 
@@ -692,8 +761,8 @@ stackframe: 11
 stackframe: 0
 stackframe: 0
 stackframe: 0
-args: 1
-locals: 0
+args: 2
+locals: 1
 EOF
 RUN
 
@@ -793,9 +862,10 @@ pdf @ sym._uart_write_hex
 EOF
 EXPECT=<<EOF
             ;-- _uart_write_hex:
-/ void uart_write_hex(nstd_uint8_t value @ ar4)
-|           ; var nstd_uint8_t low @ cdp
-|           ; var nstd_uint8_t high @ bk47
+/ void uart_write_hex(nstd_uint8_t value @ t0)
+|           ; var nstd_uint8_t low @ ar1
+|           ; var nstd_uint8_t high @ ar2
+|           ; var const signed char *hex @ xar3
 |           ; var nstd_uint8_t value @ ac0
 |           0x00000139      mov   t0, ac0
 |           0x0000013b      bfxtr 0x00F0, ac0, ar2
@@ -841,8 +911,8 @@ EXPECT=<<EOF
             ;-- .text:
             ;-- ___text__:
             ;-- _uart_write_text:
-/ void uart_write_text(nstd_size_t len @ ac0)
-|           ; var nstd_size_t i @ ac3
+/ void uart_write_text(const signed char *text @ xar0, nstd_size_t len @ ac0)
+|           ; var nstd_size_t i @ ac1
 |           0x00000100      mov   0x0, ac1                             ; [01] -r-x section size 730 named .text
 |           0x00000102      cmpu  ac1 >= ac0, tc1
 |       ,=< 0x00000105      bcc   0x2F, tc1

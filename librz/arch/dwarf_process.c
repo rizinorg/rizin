@@ -23,7 +23,58 @@ typedef struct dwarf_context_t {
 	RzBinDwarfCompUnit *unit;
 	RzBinDWARF *dw;
 	HtUP /*<ut64, String *>*/ *str_escaped;
+	ut32 byte_bits; ///< bits of DW_AT_byte_size's byte (the addressable unit), a multiple of CHAR_BIT
+	RzSetU *functions_in_progress;
 } DwContext;
+
+/**
+ * \brief The bits of the byte of the target, which DW_AT_byte_size counts.
+ *
+ * \param analysis The analysis.
+ * \return The bits from RZ_ANALYSIS_ARCHINFO_BYTE_BITS, or CHAR_BIT when they are not a
+ * multiple of it (the sizes of the types count bits, the offsets of the members count
+ * 8-bit bytes).
+ */
+static ut32 dwarf_byte_bits(RZ_NONNULL RzAnalysis *analysis) {
+	int bits = rz_analysis_archinfo(analysis, RZ_ANALYSIS_ARCHINFO_BYTE_BITS);
+	if (bits < CHAR_BIT || bits % CHAR_BIT) {
+		return CHAR_BIT;
+	}
+	return (ut32)bits;
+}
+
+/**
+ * \brief Converts a size of DW_AT_byte_size to bits.
+ *
+ * \param ctx The context, which has the size of the bytes of the target.
+ * \param bytes The size in bytes of the target.
+ * \return The size in bits, or 0 (unknown) when it overflows.
+ */
+static ut64 dwarf_bytes_to_bits(RZ_NONNULL const DwContext *ctx, ut64 bytes) {
+	if (UT64_MUL_OVFCHK(bytes, ctx->byte_bits)) {
+		return 0;
+	}
+	return bytes * ctx->byte_bits;
+}
+
+/**
+ * \brief Converts a data address of the DWARF, as the one of DW_OP_addr, to bytes.
+ *
+ * The data addresses count the addressable unit, the byte of DW_AT_byte_size,
+ * which can differ from the unit of the code addresses (RzBinDWARF.addr_unit):
+ * the C55x counts its code in bytes and its data in 16-bit words.
+ *
+ * \param ctx The context, which has the size of the bytes of the target.
+ * \param addr The data address read from the DWARF.
+ * \return The address in bytes, or UT64_MAX when it overflows.
+ */
+static ut64 dwarf_data_addr_to_bytes(RZ_NONNULL const DwContext *ctx, ut64 addr) {
+	const ut64 unit = ctx->byte_bits / CHAR_BIT;
+	if (unit < 2) {
+		return addr;
+	}
+	return UT64_MUL_OVFCHK(addr, unit) ? UT64_MAX : addr * unit;
+}
 
 static RZ_OWN RzType *type_parse_from_offset_internal(
 	RZ_BORROW RZ_IN RZ_NONNULL DwContext *ctx,
@@ -680,10 +731,16 @@ err:
  * \brief Get the DIE size in bits
  * \return ut64 size in bits or 0 if not found
  */
-static ut64 die_bits_size(const RzBinDwarfDie *die) {
+/**
+ * \brief Returns the size in bits of a type DIE
+ * \param ctx The context, which has the size of the bytes of the target
+ * \param die The type DIE
+ * \return The size in bits, or 0 when it has none
+ */
+static ut64 die_bits_size(RZ_NONNULL const DwContext *ctx, RZ_NONNULL const RzBinDwarfDie *die) {
 	RzBinDwarfAttr *attr = rz_bin_dwarf_die_get_attr(die, DW_AT_byte_size);
 	if (attr) {
-		return rz_bin_dwarf_attr_udata(attr) * CHAR_BIT;
+		return dwarf_bytes_to_bits(ctx, rz_bin_dwarf_attr_udata(attr));
 	}
 
 	attr = rz_bin_dwarf_die_get_attr(die, DW_AT_bit_size);
@@ -759,7 +816,7 @@ static RzBaseType *RzBaseType_from_die(DwContext *ctx, const RzBinDwarfDie *die)
 			btype->name = at_string_escaped(attr, ctx);
 			break;
 		case DW_AT_byte_size:
-			btype->size = rz_bin_dwarf_attr_udata(attr) * CHAR_BIT;
+			btype->size = dwarf_bytes_to_bits(ctx, rz_bin_dwarf_attr_udata(attr));
 			break;
 		case DW_AT_bit_size:
 			btype->size = rz_bin_dwarf_attr_udata(attr);
@@ -923,7 +980,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 
 	// get size of first type DIE that has size
 	if (size && *size == 0) {
-		*size = die_bits_size(die);
+		*size = die_bits_size(ctx, die);
 	}
 	switch (die->tag) {
 	// this should be recursive search for the type until you find base/user defined type
@@ -1040,6 +1097,12 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 		type = type_parse_from_die_internal(ctx, die, true, size, visited);
 		break;
 	default:
+		if (die->tag >= DW_TAG_lo_user) {
+			// a vendor type qualifier (e.g. the TI ones, which qualify every
+			// char): the qualified type, as for volatile and restrict; with no
+			// DW_AT_type it qualifies void, as the far of `far void *`
+			type = type_parse_from_die_internal(ctx, die, true, size, visited);
+		}
 		break;
 	}
 
@@ -1150,7 +1213,12 @@ static RzTypeStructMember *struct_member_parse(
 				2.: value is a location description
 				https://www.dwarfstd.org/doc/DWARF4.pdf#page=39
 			*/
-			offset = rz_bin_dwarf_attr_udata(attr);
+			// the offset counts the bytes of the target, the members count 8 bits bytes
+			if (UT64_MUL_OVFCHK(rz_bin_dwarf_attr_udata(attr), ctx->byte_bits / CHAR_BIT)) {
+				offset = 0;
+			} else {
+				offset = rz_bin_dwarf_attr_udata(attr) * (ctx->byte_bits / CHAR_BIT);
+			}
 			break;
 		// A bitfield member carries DW_AT_bit_size, whose value is the width in
 		// bits and is recorded as the member size. DW_AT_byte_size is the storage
@@ -1296,7 +1364,18 @@ err:
 	return false;
 }
 
-static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *die, RzAnalysisDwarfFunction *fn) {
+/**
+ * \brief Fills the name, the linkage name and the returned type of a function, which it
+ * does not have, from the attributes of one DIE which describes it elsewhere.
+ *
+ * \param ctx The context of the DWARF parsing.
+ * \param die The DIE of the specification or of the abstract origin.
+ * \param fn The function to fill.
+ * \return The DIE that \p die refers to with DW_AT_specification or DW_AT_abstract_origin,
+ * NULL when it refers to none.
+ */
+static RZ_BORROW RzBinDwarfDie *function_apply_die(RZ_NONNULL DwContext *ctx, RZ_NONNULL const RzBinDwarfDie *die, RZ_NONNULL RZ_INOUT RzAnalysisDwarfFunction *fn) {
+	RzBinDwarfDie *next = NULL;
 	RzBinDwarfAttr *attr = NULL;
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
@@ -1321,9 +1400,34 @@ static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *di
 			fn->ret_type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &size);
 			break;
 		}
+		case DW_AT_specification:
+		case DW_AT_abstract_origin:
+			next = ht_up_find(ctx->dw->info->die_by_offset, rz_bin_dwarf_attr_udata(attr), NULL);
+			break;
 		default:
 			break;
 		}
+	}
+	return next;
+}
+
+/**
+ * \brief Fills the name, the linkage name and the returned type of a function, which it
+ * does not have, from the DIE which describes it elsewhere: its specification (a
+ * declaration) or its abstract origin (the abstract instance of an inlined function, of
+ * which the function is a concrete out-of-line copy without these attributes), and from
+ * the DIEs which that one refers to in the same way.
+ *
+ * \param ctx The context of the DWARF parsing.
+ * \param die The DIE of the specification or of the abstract origin.
+ * \param fn The function to fill.
+ */
+static void function_apply_specification(RZ_NONNULL DwContext *ctx, RZ_NONNULL const RzBinDwarfDie *die, RZ_NONNULL RZ_INOUT RzAnalysisDwarfFunction *fn) {
+	// the DIE can refer to another one in turn: i.e. the abstract origin of an inlined
+	// method has the specification of its declaration in the class (the chain is bounded,
+	// since a malformed one can loop)
+	for (size_t hop = 0; die && hop < 8; hop++) {
+		die = function_apply_die(ctx, die, fn);
 	}
 }
 
@@ -1540,8 +1644,9 @@ static bool function_children_parse(
 				ctx->analysis->typedb, v.prefer_name, rz_type_clone_shallow(v.type));
 			rz_type_callable_arg_add(callable, arg);
 		}
-		RzAnalysisDwarfVariable *ptr = rz_vector_push(&fn->variables, &v);
-		ht_up_insert(ctx->analysis->debug_info->variable_by_offset, v.offset, ptr);
+		if (!rz_vector_push(&fn->variables, &v)) {
+			goto loop_end;
+		}
 		continue;
 	loop_end:
 		variable_fini(&v);
@@ -1576,10 +1681,14 @@ static bool function_from_die(
 	if (rz_bin_dwarf_die_get_attr(die, DW_AT_declaration)) {
 		return true; /* just declaration skip */
 	}
+	if (rz_set_u_contains(ctx->functions_in_progress, die->offset)) {
+		return false;
+	}
 	RzAnalysisDwarfFunction *fcn = RZ_NEW0(RzAnalysisDwarfFunction);
 	if (!fcn) {
-		goto cleanup;
+		return false;
 	}
+	rz_set_u_add(ctx->functions_in_progress, die->offset);
 	fcn->offset = die->offset;
 	RZ_LOG_DEBUG("DWARF function parsing [0x%" PFMT64x "]\n", die->offset);
 	RzBinDwarfAttr *attr;
@@ -1593,16 +1702,13 @@ static bool function_from_die(
 			fcn->link_name = at_string_escaped(attr, ctx);
 			break;
 		case DW_AT_low_pc:
-			fcn->low_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->low_pc = rz_bin_dwarf_addr_to_bytes(ctx->dw, rz_bin_dwarf_attr_addr(attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base));
 			break;
 		case DW_AT_high_pc:
-			fcn->high_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->high_pc = rz_bin_dwarf_addr_to_bytes(ctx->dw, rz_bin_dwarf_attr_addr(attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base));
 			break;
 		case DW_AT_entry_pc:
-			fcn->entry_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->entry_pc = rz_bin_dwarf_addr_to_bytes(ctx->dw, rz_bin_dwarf_attr_addr(attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base));
 			break;
 		case DW_AT_specification: /* u64 to declaration DIE with more info */
 		{
@@ -1613,6 +1719,17 @@ static bool function_from_die(
 				break;
 			}
 			function_apply_specification(ctx, spec, fcn);
+			break;
+		}
+		case DW_AT_abstract_origin: /* u64 to the abstract instance of an inlined function */
+		{
+			RzBinDwarfDie *origin = ht_up_find(ctx->dw->info->die_by_offset, rz_bin_dwarf_attr_udata(attr), NULL);
+			if (!origin) {
+				RZ_LOG_ERROR("DWARF cannot find abstract origin DIE at 0x%" PFMT64x " f.offset=0x%" PFMT64x "\n",
+					rz_bin_dwarf_attr_udata(attr), die->offset);
+				break;
+			}
+			function_apply_specification(ctx, origin, fcn);
 			break;
 		}
 		case DW_AT_type:
@@ -1678,16 +1795,30 @@ static bool function_from_die(
 			goto cleanup;
 		}
 	}
+	RzAnalysisDwarfVariable *var;
+	rz_vector_foreach (&fcn->variables, var) {
+		ht_up_insert(ctx->analysis->debug_info->variable_by_offset, var->offset, var);
+	}
+	rz_set_u_delete(ctx->functions_in_progress, die->offset);
 	return true;
 cleanup:
+	rz_set_u_delete(ctx->functions_in_progress, die->offset);
 	RZ_LOG_ERROR("Failed to parse function %s at 0x%" PFMT64x "\n", fcn->prefer_name, die->offset);
 	function_free(fcn);
 	return false;
 }
 
-static bool variable_exist_global(RzAnalysis *a, RzAnalysisDwarfVariable *v) {
+/**
+ * \brief Whether a global variable exists at an address or with the name of \p v.
+ *
+ * \param a The analysis
+ * \param v The DWARF variable
+ * \param addr The address of \p v, in bytes
+ * \return true when one exists
+ */
+static bool variable_exist_global(RZ_NONNULL RzAnalysis *a, RZ_NONNULL RzAnalysisDwarfVariable *v, ut64 addr) {
 	RzAnalysisVarGlobal *existing_glob = NULL;
-	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(a, v->location->address))) {
+	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(a, addr))) {
 		return true;
 	}
 	if ((existing_glob = rz_analysis_var_global_get_byname(a, v->prefer_name))) {
@@ -1705,7 +1836,8 @@ static bool try_create_var_global(
 	if (!(v->type && v->location->kind == RzBinDwarfLocationKind_ADDRESS)) {
 		goto beach;
 	}
-	if (variable_exist_global(ctx->analysis, v)) {
+	ut64 addr = dwarf_data_addr_to_bytes(ctx, v->location->address);
+	if (variable_exist_global(ctx->analysis, v, addr)) {
 		goto beach;
 	}
 
@@ -1723,7 +1855,7 @@ static bool try_create_var_global(
 	ut32 column = attr ? rz_bin_dwarf_attr_udata(attr) : UT32_MAX;
 
 	result = rz_analysis_var_global_create_with_sourceline(
-		ctx->analysis, v->prefer_name, v->type, v->location->address,
+		ctx->analysis, v->prefer_name, v->type, addr,
 		file, line, column);
 	free(file);
 
@@ -1774,10 +1906,15 @@ static void die_parse(DwContext *ctx, RzBinDwarfDie *die) {
 	}
 }
 
-static RzBinDwarfDie *die_next(RzBinDwarfDie *die, RzBinDWARF *dw) {
-	return (die->sibling > die->offset)
-		? ht_up_find(dw->info->die_by_offset, die->sibling, NULL)
-		: die + 1;
+static RzBinDwarfDie *die_next(RzBinDwarfDie *die, RzBinDwarfCompUnit *unit, RzBinDWARF *dw) {
+	if (die->sibling > die->offset) {
+		RzBinDwarfDie *next = ht_up_find(dw->info->die_by_offset, die->sibling, NULL);
+		if (next && next->index > die->index && next->index < rz_vector_len(&unit->dies) &&
+			rz_vector_index_ptr(&unit->dies, next->index) == next) {
+			return next;
+		}
+	}
+	return die + 1;
 }
 
 static RzBinDwarfDie *die_end(RzBinDwarfCompUnit *unit) {
@@ -1803,8 +1940,15 @@ RZ_API void rz_analysis_dwarf_preprocess_info(
 		.analysis = analysis,
 		.dw = dw,
 		.str_escaped = ht_up_new(NULL, (HtUPFreeValue)String_free),
+		.functions_in_progress = rz_set_u_new(),
 		.unit = NULL,
+		.byte_bits = dwarf_byte_bits(analysis),
 	};
+	if (!ctx.str_escaped || !ctx.functions_in_progress) {
+		ht_up_free(ctx.str_escaped);
+		rz_set_u_free(ctx.functions_in_progress);
+		return;
+	}
 	RzBinDwarfCompUnit *unit;
 	rz_vector_foreach (&dw->info->units, unit) {
 		if (rz_vector_empty(&unit->dies)) {
@@ -1813,12 +1957,13 @@ RZ_API void rz_analysis_dwarf_preprocess_info(
 		ctx.unit = unit;
 		for (RzBinDwarfDie *die = rz_vector_head(&unit->dies);
 			die && die < die_end(unit);
-			die = die_next(die, dw)) {
+			die = die_next(die, unit, dw)) {
 
 			die_parse(&ctx, die);
 		}
 	}
 	ht_up_free(ctx.str_escaped);
+	rz_set_u_free(ctx.functions_in_progress);
 }
 
 #define SWAP(T, a, b) \
@@ -1988,15 +2133,66 @@ static RzBinDwarfLocation *location_by_biggest_range(const RzBinDwarfLocList *lo
 	return biggest_range_loc;
 }
 
+/**
+ * \brief The register which holds a value that DWARF places in \p name.
+ *
+ * Some compilers (i.e. the TI ones) name a value wider than a register by the
+ * register of its low part, i.e. AL for a 32-bit value held by ACC: the value is
+ * then in the smallest register of the profile which starts at the same bit and
+ * is wide enough for it.
+ *
+ * \param a The analysis, with its register profile
+ * \param name The register of the DWARF location
+ * \param bits The size of the value in the location: the variable's, or the piece's
+ * \return The register which holds the whole value, or \p name
+ */
+static const char *dwarf_register_of_value(RZ_NONNULL RzAnalysis *a, RZ_NULLABLE const char *name, ut64 bits) {
+	if (!name || !bits || !a->reg) {
+		return name;
+	}
+	RzRegItem *item = rz_reg_get(a->reg, name, -1);
+	if (!item || item->size >= bits) {
+		return name;
+	}
+	RzRegItem *best = NULL;
+	RzListIter *it;
+	RzRegItem *other;
+	rz_list_foreach (a->reg->allregs, it, other) {
+		if (other->arena == item->arena && other->offset == item->offset && other->size >= bits &&
+			(!best || other->size < best->size)) {
+			best = other;
+		}
+	}
+	return best ? best->name : name;
+}
+
+/**
+ * \brief Converts the DWARF location \p loc of \p dw_var into \p storage of \p var.
+ *
+ * \param a The analysis
+ * \param f The function of the variable
+ * \param dw_var The DWARF variable
+ * \param loc The location to convert: the variable's, or one inside it
+ * \param var The variable which receives the storage
+ * \param storage The storage to fill
+ * \param bits The size of the value held by \p loc: the variable's, or the size
+ * of the piece of a composite location
+ * \return false when the location makes no local variable, as for a global
+ */
 static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 	RzAnalysis *a, RzAnalysisFunction *f,
 	RzAnalysisDwarfVariable *dw_var, RzBinDwarfLocation *loc,
-	RzAnalysisVar *var, RzAnalysisVarStorage *storage) {
+	RzAnalysisVar *var, RzAnalysisVarStorage *storage, ut64 bits) {
 	storage->type = RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING;
 	var->origin.dw_var = dw_var;
 	switch (loc->kind) {
 	case RzBinDwarfLocationKind_REGISTER: {
-		rz_analysis_var_storage_init_reg(storage, a->debug_info->dwarf_register_mapping(loc->register_number));
+		const char *reg = a->debug_info->dwarf_register_mapping(loc->register_number);
+		if (!reg) {
+			// a number which the mapping does not know
+			break;
+		}
+		rz_analysis_var_storage_init_reg(storage, dwarf_register_of_value(a, reg, bits));
 		break;
 	}
 	case RzBinDwarfLocationKind_REGISTER_OFFSET: {
@@ -2015,7 +2211,8 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 			.analysis = a,
 			.dw = a->debug_info->dw,
 			.unit = rz_vector_index_ptr(&a->debug_info->dw->info->units, dw_var->cu_index),
-			.str_escaped = NULL
+			.str_escaped = NULL,
+			.byte_bits = dwarf_byte_bits(a),
 		};
 		try_create_var_global(&context, die, dw_var);
 		rz_analysis_var_fini(var);
@@ -2039,7 +2236,8 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 			if (!sto) {
 				goto clean_composite;
 			}
-			RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, piece->location, var, sto);
+			// a piece holds its own size of the value, not the whole variable
+			RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, piece->location, var, sto, piece->size_in_bits);
 			RzAnalysisVarStoragePiece p = {
 				.offset_in_bits = piece->bit_offset,
 				.size_in_bits = piece->size_in_bits,
@@ -2064,7 +2262,7 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 		if (!biggest_range_loc) {
 			break;
 		}
-		if (RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, biggest_range_loc, var, storage)) {
+		if (RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, dw_var, biggest_range_loc, var, storage, bits)) {
 			break;
 		}
 		break;
@@ -2083,7 +2281,8 @@ static bool RzAnalysisDwarfVariable_as_RzAnalysisVar(RzAnalysis *a, RzAnalysisFu
 	var->kind = DW_var->kind;
 	var->fcn = f;
 	var->origin.kind = RZ_ANALYSIS_VAR_ORIGIN_DWARF;
-	return RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, DW_var, loc, var, &var->storage);
+	ut64 bits = DW_var->type && a->typedb ? rz_type_db_get_bitsize(a->typedb, DW_var->type) : 0;
+	return RzBinDwarfLocation_as_RzAnalysisVarStorage(a, f, DW_var, loc, var, &var->storage, bits);
 }
 
 static bool dwarf_integrate_function(void *user, const ut64 k, const void *value) {

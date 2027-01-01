@@ -156,6 +156,22 @@ EXPECT=YWRtaW4=
 EXPECT_ERR=
 RUN
 
+NAME=rz-hash -jE base64 -s admin
+TOOL=rz-hash
+ARGS=-jE base64 -s admin
+EXPECT=<<EOF
+{"string":[{"from":0,"to":5,"name":"base64","value":"595752746157343d"}]}
+EOF
+RUN
+
+NAME=rz-hash -jD base64 -s "YWRtaW4="
+TOOL=rz-hash
+ARGS=-jD base64 -s YWRtaW4=
+EXPECT=<<EOF
+{"string":[{"from":0,"to":8,"name":"base64","value":"admin"}]}
+EOF
+RUN
+
 NAME=rz-hash -a md5 -x "61646d696e"
 TOOL=rz-hash
 ARGS=-a md5 -x 61646d696e

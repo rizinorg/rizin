@@ -711,10 +711,12 @@ static void hash_print_crypto(RzHashContext *ctx, const char *hname, const ut8 *
 
 	switch (ctx->mode) {
 	case RZ_HASH_MODE_JSON:
+		pj_o(ctx->pj);
 		pj_kn(ctx->pj, "from", from);
 		pj_kn(ctx->pj, "to", to);
 		pj_ks(ctx->pj, "name", hname);
 		pj_ks(ctx->pj, "value", value);
+		pj_end(ctx->pj);
 		break;
 	case RZ_HASH_MODE_RANDOMART:
 	case RZ_HASH_MODE_STANDARD:

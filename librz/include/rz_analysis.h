@@ -95,6 +95,7 @@ typedef enum rz_analysis_arch_info_type_t {
 	RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN, ///< Opcode memory alignment
 	RZ_ANALYSIS_ARCHINFO_DATA_ALIGN, ///< Data memory alignment
 	RZ_ANALYSIS_ARCHINFO_CAN_USE_POINTERS, ///< Defines if the architecture has the concept of memory pointers
+	RZ_ANALYSIS_ARCHINFO_BYTE_BITS, ///< Size in bits of one byte, i.e. of one data memory address (8 on most archs, 16 on the word addressed DSPs such as the TMS320C55x, where sizeof(char) is 16 bits)
 	/* The value below is used for runtime checks */
 	RZ_ANALYSIS_ARCHINFO_ENUM_SIZE,
 } RzAnalysisInfoType;
@@ -401,7 +402,7 @@ typedef struct rz_analysis_switch_obj_t {
 	ut64 min_val;
 	ut64 def_val;
 	ut64 max_val;
-	RzList /*<RzAnalysisCaseOp *>*/ *cases;
+	RzPVector /*<RzAnalysisCaseOp *>*/ *cases; ///< Owned cases in insertion order, including shared targets.
 	RzType *enum_type;
 } RzAnalysisSwitchOp;
 
@@ -2090,9 +2091,9 @@ RZ_API int rz_analysis_hint_bits_at(RzAnalysis *analysis, ut64 addr, RZ_NULLABLE
 RZ_API RzAnalysisHint *rz_analysis_hint_get(RzAnalysis *analysis, ut64 addr); // accumulate all available hints affecting the given address
 
 /* switch.c APIs */
-RZ_API RzAnalysisSwitchOp *rz_analysis_switch_op_new(ut64 addr, ut64 min_val, ut64 max_val, ut64 def_val);
-RZ_API void rz_analysis_switch_op_free(RzAnalysisSwitchOp *swop);
-RZ_API RzAnalysisCaseOp *rz_analysis_switch_op_add_case(RzAnalysisSwitchOp *swop, ut64 addr, ut64 value, ut64 jump);
+RZ_API RZ_OWN RzAnalysisSwitchOp *rz_analysis_switch_op_new(ut64 addr, ut64 min_val, ut64 max_val, ut64 def_val);
+RZ_API void rz_analysis_switch_op_free(RZ_NULLABLE RZ_OWN RzAnalysisSwitchOp *swop);
+RZ_API RZ_BORROW RzAnalysisCaseOp *rz_analysis_switch_op_add_case(RZ_NONNULL RZ_BORROW RzAnalysisSwitchOp *swop, ut64 addr, ut64 value, ut64 jump);
 
 /* cycles.c */
 RZ_API RzAnalysisCycleFrame *rz_analysis_cycle_frame_new(void);

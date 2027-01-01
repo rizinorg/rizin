@@ -64,6 +64,9 @@ static int mips_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 		goto fin;
 	}
 	op->size = insn->size;
+#if CS_NEXT_VERSION >= 6
+	mips_fix_branch_target(insn, mode, a->bits == 64);
+#endif
 	rz_asm_op_setf_asm(op, "%s%s%s", insn->mnemonic, insn->op_str[0] ? " " : "", insn->op_str);
 
 #if CS_NEXT_VERSION < 6

@@ -21,6 +21,7 @@ typedef struct tms_cs_context_t {
 	ut8 c6x_prev_bytes[C6X_WORD_SIZE]; ///< the bytes handed for it, up to a word
 	ut8 c6x_prev_len; ///< how many of them there are
 	C28xIndex *c28x_index; ///< built on the first C28x instruction
+	C28xConfig c28x; ///< the settings of the C28x (plugins.tms320.c28x.*)
 } TmsContext;
 
 typedef struct {
@@ -148,8 +149,55 @@ static bool tms320_init(void **user) {
 	if (!ctx) {
 		return false;
 	}
+	ctx->c28x.rptc_bits = C28X_RPTC_BITS_DEFAULT;
 	*user = ctx;
 	return true;
+}
+
+/**
+ * \brief The settings of the C28x in the data of the tms320 asm plugin, which the
+ * analysis plugin follows when it lifts.
+ *
+ * \param plugin_data The data of the tms320 asm plugin
+ * \return The settings, or NULL without data
+ */
+RZ_IPI RZ_BORROW const C28xConfig *c28x_asm_config(RZ_NULLABLE const void *plugin_data) {
+	const TmsContext *ctx = plugin_data;
+	return ctx ? &ctx->c28x : NULL;
+}
+
+static bool c28x_config_rptc_bits_get(void *user, void *data) {
+	const TmsContext *ctx = user;
+	ut64 *value = data;
+	if (!ctx || !value) {
+		return false;
+	}
+	*value = ctx->c28x.rptc_bits;
+	return true;
+}
+
+static bool c28x_config_rptc_bits_set(void *user, const void *data) {
+	TmsContext *ctx = user;
+	const ut64 *value = data;
+	if (!ctx || !value || (*value != 8 && *value != 16)) {
+		return false;
+	}
+	ctx->c28x.rptc_bits = (ut32)*value;
+	return true;
+}
+
+static RZ_OWN RzConfig *tms320_get_config(void *plugin_data) {
+	rz_return_val_if_fail(plugin_data, NULL);
+	RzConfig *cfg = rz_config_new(NULL);
+	if (!cfg) {
+		return NULL;
+	}
+	rz_config_add_integer_bind(cfg, "plugins.tms320.c28x.rptc.bits",
+		"Bits of the count which the C28x RPT loads in RPTC: 16, or 8 for the low byte only.",
+		c28x_config_rptc_bits_get,
+		c28x_config_rptc_bits_set,
+		NULL, plugin_data);
+	return cfg;
 }
 
 static bool tms320_fini(void *user) {
@@ -234,6 +282,7 @@ RzAsmPlugin rz_asm_plugin_tms320 = {
 	.endian = RZ_SYS_ENDIAN_LITTLE | RZ_SYS_ENDIAN_BIG,
 	.init = tms320_init,
 	.fini = tms320_fini,
+	.get_config = tms320_get_config,
 	.disassemble = &tms320_disassemble,
 	.mnemonics = tms320_mnemonics,
 	.get_cpu_desc = tms320_cpu_descriptions,

@@ -136,6 +136,70 @@ bool std::__2::__cxx_atomic_compare_exchange_strong<icu::numparse::impl::NumberP
 EOF
 RUN
 
+NAME=WASM: call resolves the function index to its address and name
+FILE=bins/wasm/call.wasm
+CMDS=<<EOF
+ao 1 @ 0x4c~opcode:,jump:
+ao 1 @ 0x65~opcode:,jump:
+pi 1 @ 0x4c
+pi 1 @ 0x65
+EOF
+EXPECT=<<EOF
+opcode: call 1
+jump: 0x00000051
+opcode: call 3
+jump: 0x0000006a
+call sym.fcn.1
+call sym.fcn.3
+EOF
+RUN
+
+NAME=WASM: call index counts only the imports that are functions
+FILE=bins/wasm/dotnet.wasm
+CMDS=<<EOF
+ao 1 @ 0x56cf~opcode:,jump:
+ao 1 @ 0x56e1~opcode:,jump:
+pi 1 @ 0x56cf
+pi 1 @ 0x56e1
+EOF
+EXPECT=<<EOF
+opcode: call 239
+jump: 0x0000813b
+opcode: call 453
+jump: 0x0000eb5d
+call sym.mono_assertion_message
+call sym.pthread_getspecific
+EOF
+RUN
+
+NAME=WASM: call to an imported function has a name but no address
+FILE=bins/wasm/callimport-zero-args.wasm
+CMDS=<<EOF
+ao 1 @ 0x35~opcode:,jump:,type:
+pi 1 @ 0x35
+EOF
+EXPECT=<<EOF
+opcode: call 0
+type: call
+call sym.imp.print
+EOF
+RUN
+
+NAME=WASM: call to a function index that does not exist
+FILE=bins/wasm/call.wasm
+CMDS=<<EOF
+e io.cache=true
+wx 1063 @ 0x4c
+ao 1 @ 0x4c~opcode:,jump:,type:
+pi 1 @ 0x4c
+EOF
+EXPECT=<<EOF
+opcode: call 99
+type: call
+call 99
+EOF
+RUN
+
 NAME=WASM: create wasm-32
 FILE==
 CMDS=<<EOF

@@ -453,14 +453,6 @@ static const RzList /*<RzFlagItem *>*/ *__flagsGet(RzCore *core, ut64 offset) {
 	return rz_flag_get_list(core->flags, offset);
 }
 
-static void __consPush(RzCore *core) {
-	rz_cons_push(core->cons);
-}
-
-static void __consPop(RzCore *core) {
-	rz_cons_pop(core->cons);
-}
-
 static ut64 core_config_get_integer(void *pcore, const char *key) {
 	RzCore *core = (RzCore *)pcore;
 	return rz_config_get_integer(core->config, key);
@@ -498,7 +490,6 @@ RZ_API int rz_core_bind(RzCore *core, RzCoreBind *bnd) {
 	bnd->cmd = (RzCoreCmd)rz_core_cmd0;
 	bnd->cmdf = (RzCoreCmdF)rz_core_cmdf;
 	bnd->cmdstr = (RzCoreCmdStr)rz_core_cmd_str;
-	bnd->cmdstrf = (RzCoreCmdStrF)rz_core_cmd_strf;
 	bnd->puts = (RzCorePuts)rz_cons_strcat;
 	bnd->setab = (RzCoreSetArchBits)setab;
 	bnd->getName = (RzCoreGetName)getName;
@@ -507,8 +498,6 @@ RZ_API int rz_core_bind(RzCore *core, RzCoreBind *bnd) {
 	bnd->numGet = (RzCoreNumGet)numget;
 	bnd->flagsGet = (RzCoreFlagsGet)__flagsGet;
 	bnd->applyBinInfo = (RzCoreBinApplyInfo)rz_core_bin_apply_info;
-	bnd->consPush = (RzCoreConsPush)__consPush;
-	bnd->consPop = (RzCoreConsPop)__consPop;
 
 	bnd->config_get_integer = core_config_get_integer;
 	bnd->config_get_bool = core_config_get_bool;
@@ -2114,8 +2103,10 @@ static bool prompt_add_offset(RzCore *core, RzStrBuf *sb, bool add_sep) {
 	return true;
 }
 
-static void set_prompt(RzCore *r) {
-	RzLine *line = r->cons->line;
+/**
+ * \brief Builds and returns the current Rizin prompt string. Can be used by scripts.
+ */
+RZ_API RZ_OWN char *rz_core_build_prompt(RzCore *r) {
 	const char *cmdprompt = rz_config_get(r->config, "cmd.prompt");
 	const char *BEGIN = "";
 	const char *END = "";
@@ -2148,8 +2139,12 @@ static void set_prompt(RzCore *r) {
 	added = prompt_add_offset(r, &prompt_ct, added);
 	rz_strbuf_appendf(&prompt_ct, "]>%s ", END);
 
-	char *prompt = rz_strbuf_drain_nofree(&prompt_ct);
-	rz_line_set_prompt(line, prompt);
+	return rz_strbuf_drain_nofree(&prompt_ct);
+}
+
+static void set_prompt(RzCore *r) {
+	char *prompt = rz_core_build_prompt(r);
+	rz_line_set_prompt(r->cons->line, prompt);
 	free(prompt);
 }
 

@@ -500,6 +500,7 @@ RZ_API int rz_core_config_init(RzCore *core);
 RZ_API void rz_core_config_print_all(RzConfig *cfg, const char *str, RzCmdStateOutput *state, RZ_NONNULL RZ_BORROW RzCons *cons);
 RZ_API void rz_core_parse_rizinrc(RzCore *r);
 RZ_API RZ_OWN RzList /*<char *>*/ *rz_core_config_in_space(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *space);
+RZ_API RZ_OWN char *rz_core_build_prompt(RzCore *core);
 RZ_API int rz_core_prompt(RzCore *core, int sync);
 RZ_API int rz_core_prompt_exec(RzCore *core);
 RZ_API void rz_core_prompt_loop(RzCore *core);

@@ -449,6 +449,11 @@ static int v810_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 
 			jumpdisp = DISP9(word1);
 			op->jump = addr + jumpdisp;
+			if (cond == V810_COND_NONE) {
+				// br: always taken
+				op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+				break;
+			}
 			op->fail = addr + 2;
 			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		}

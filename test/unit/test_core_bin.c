@@ -1206,6 +1206,178 @@ bool test_analysis_string_xref_flags_and_flagspace(void) {
 	mu_end;
 }
 
+bool test_bin_apply_strings_cfstring_guards(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_plugin);
+
+	RzCoreFile *f = rz_core_file_open(core, "hex://424213374242", RZ_PERM_R, 0);
+	mu_assert_notnull(f, "load core file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "core bin load");
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "current binfile");
+
+	RzBinSection seg_sec = { 0 };
+	seg_sec.name = "__DATA.__cfstring";
+	seg_sec.is_segment = true;
+	seg_sec.paddr = 0x100;
+	seg_sec.size = 0x200;
+	seg_sec.vaddr = 0x100;
+	seg_sec.vsize = 0x200;
+
+	RzBinSection unnamed_sec = { 0 };
+	unnamed_sec.paddr = 0x200;
+	unnamed_sec.size = 0x20;
+	unnamed_sec.vaddr = 0x200;
+	unnamed_sec.vsize = 0x20;
+
+	RzBinSection cstring_sec = { 0 };
+	cstring_sec.name = "__TEXT.__cstring";
+	cstring_sec.paddr = 0x240;
+	cstring_sec.size = 0x20;
+	cstring_sec.vaddr = 0x240;
+	cstring_sec.vsize = 0x20;
+
+	RzBinSection cf_sec = { 0 };
+	cf_sec.name = "__DATA.__cfstring";
+	cf_sec.paddr = 0x100;
+	cf_sec.size = 0x40;
+	cf_sec.vaddr = 0x100;
+	cf_sec.vsize = 0x40;
+
+	RzPVector /*<RzBinSection *>*/ *sections = rz_pvector_new(NULL);
+	mu_assert_notnull(sections, "alloc sections");
+	rz_pvector_push(sections, &seg_sec);
+	rz_pvector_push(sections, &unnamed_sec);
+	rz_pvector_push(sections, &cstring_sec);
+	rz_pvector_push(sections, &cf_sec);
+
+	mu_assert_true(add_mock_string(bf, "cstr.hello", 0x100, 10), "add cfstring");
+	mu_assert_true(add_mock_string(bf, "plain", 0x120, 5), "add non-cstr in cfstring");
+	mu_assert_true(add_mock_string(bf, "cstr.unnamed", 0x200, 12), "add cstr in unnamed section");
+	mu_assert_true(add_mock_string(bf, "cstr.regular", 0x240, 12), "add cstr in non-cfstring section");
+	mu_assert_true(add_mock_string(bf, "cstr.nosec", 0x300, 10), "add cstr outside sections");
+
+	RzPVector *orig_sections = bf->o->sections;
+	RzBinInfo *orig_info = bf->o->info;
+
+	// NULL o->sections safely skips cfstring detection and applies normal string metadata.
+	bf->o->sections = NULL;
+	mu_assert_true(rz_core_bin_apply_strings(core, bf), "apply strings with NULL o->sections");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x100), "cstr.hello", "NULL sections keeps string meta");
+	rz_meta_del(core->analysis, RZ_META_TYPE_ANY, 0, UT64_MAX);
+
+	bf->o->sections = sections;
+	bf->o->info = NULL;
+
+	mu_assert_true(rz_core_bin_apply_strings(core, bf), "apply strings with NULL o->info");
+
+	bf->o->sections = orig_sections;
+	bf->o->info = orig_info;
+	rz_pvector_free(sections);
+
+	for (ut64 k = 0; k < 4; k++) {
+		ut64 sz = 0;
+		RzAnalysisMetaItem *mi = rz_meta_get_at(core->analysis, 0x100 + k * 4, RZ_META_TYPE_DATA, &sz);
+		mu_assert_notnull(mi, "cfstring data meta with NULL o->info");
+		mu_assert_eq(sz, 4, "cfstring defaults to 4-byte word when o->info is NULL");
+	}
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, 0x100), "cstr.hello", "cfstring comment");
+	mu_assert_null(rz_meta_get_at(core->analysis, 0x100, RZ_META_TYPE_STRING, NULL), "cfstring not string meta");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x120), "plain", "non-cstr stays string meta");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x200), "cstr.unnamed", "unnamed section stays string meta");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x240), "cstr.regular", "non-cfstring section stays string meta");
+	mu_assert_streq(rz_meta_get_string(core->analysis, RZ_META_TYPE_STRING, 0x300), "cstr.nosec", "sectionless stays string meta");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_esil_switch_paths(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_exec_plugin);
+	// Each leaf loads a different address so its xref records the visit.
+	RzCoreFile *file = rz_core_file_open(core,
+		"hex://9090488d0507000000488d1d08000000"
+		"74617267657431007461726765743200",
+		RZ_PERM_RWX, 0);
+	mu_assert_notnull(file, "open switch code");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load switch code");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "dispatch", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	const ut64 starts[] = { 0, 1, 2, 9, 16 };
+	RzAnalysisBlock *blocks[RZ_ARRAY_SIZE(starts) - 1];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(blocks); i++) {
+		blocks[i] = rz_analysis_create_block(core->analysis, starts[i], starts[i + 1] - starts[i]);
+		mu_assert_notnull(blocks[i], "create block");
+		rz_analysis_function_add_block(fcn, blocks[i]);
+		rz_analysis_block_unref(blocks[i]);
+	}
+	rz_analysis_block_add_switch_case(blocks[0], 0, 1, 1);
+	rz_analysis_block_add_switch_case(blocks[0], 0, 2, 1);
+	rz_analysis_block_add_switch_case(blocks[0], 0, 3, 9);
+	rz_analysis_block_add_switch_case(blocks[1], 1, 1, 8);
+	rz_analysis_block_add_switch_case(blocks[1], 1, 2, 2);
+	blocks[2]->jump = 0;
+	blocks[3]->switch_op = rz_analysis_switch_op_new(9, 0, 0, 0);
+	mu_assert_notnull(blocks[3]->switch_op, "empty switch");
+
+	for (size_t pass = 0; pass < 2; pass++) {
+		mu_assert_true(rz_analysis_xrefs_init(core->analysis), "reset xrefs");
+		rz_core_analysis_esil(core, 0, 16, fcn);
+		mu_assert_eq(rz_pvector_len(fcn->bbs), RZ_ARRAY_SIZE(blocks), "preserve function blocks");
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(blocks); i++) {
+			mu_assert_ptreq(rz_pvector_at(fcn->bbs, i), blocks[i], "preserve block order");
+		}
+		for (size_t i = 2; i < RZ_ARRAY_SIZE(blocks); i++) {
+			RzList *refs = rz_analysis_xrefs_get_from(core->analysis, starts[i]);
+			mu_assert_false(rz_list_empty(refs), "reach both switch leaves");
+			rz_list_free(refs);
+		}
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_esil_switch_target_ref(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_exec_plugin);
+	mu_assert_notnull(rz_core_file_open(core, "malloc://1024", RZ_PERM_RWX, 0), "open code");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load code");
+	rz_core_arch_configure(core, "arm", 32, NULL, NULL, NULL);
+	// ldrls pc, [pc, r0, lsl 2] reads the first table entry at 0x108.
+	const ut8 code[] = { 0x00, 0xf1, 0x9f, 0x97, 0, 0, 0, 0, 0x10, 0x01, 0, 0 };
+	mu_assert_true(rz_io_write_at(core->io, 0x100, code, sizeof(code)), "write switch");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "dispatch", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0x100, 4);
+	mu_assert_notnull(fcn, "create function");
+	mu_assert_notnull(bb, "create dispatch block");
+	rz_analysis_function_add_block(fcn, bb);
+	rz_analysis_block_add_switch_case(bb, 0x100, 0, 0x110);
+	rz_analysis_block_unref(bb);
+	rz_analysis_xrefs_set(core->analysis, 0x100, 0x110, RZ_ANALYSIS_XREF_TYPE_CODE);
+	rz_core_analysis_esil(core, 0x100, 4, fcn);
+	RzList *refs = rz_analysis_xrefs_get_from(core->analysis, 0x100);
+	bool table = false;
+	bool target = false;
+	RzListIter *it;
+	RzAnalysisXRef *ref;
+	rz_list_foreach (refs, it, ref) {
+		table |= ref->to == 0x108 && ref->type == RZ_ANALYSIS_XREF_TYPE_DATA;
+		target |= ref->to == 0x110 && ref->type == RZ_ANALYSIS_XREF_TYPE_CODE;
+	}
+	rz_list_free(refs);
+	rz_core_free(core);
+	mu_assert_true(table, "record the table read");
+	mu_assert_true(target, "keep the case target as code");
+	mu_end;
+}
+
 bool test_core_bin_info_print_null_object(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "rz_core_new");
@@ -1239,6 +1411,9 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_prefix);
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
+	mu_run_test(test_bin_apply_strings_cfstring_guards);
+	mu_run_test(test_esil_switch_paths);
+	mu_run_test(test_esil_switch_target_ref);
 	mu_run_test(test_core_bin_info_print_null_object);
 	return tests_passed != tests_run;
 }

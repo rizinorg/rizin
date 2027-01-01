@@ -75,7 +75,12 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
 		break;
 	case INST_BRXL:
-		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
+		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
+		op->eob = true;
+		break;
+	case INST_RTS:
+		op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		op->eob = true;
 		break;
 	default:
 		switch (in->in_opcode) {
@@ -93,6 +98,11 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 			case 7:
 			case 0xe:
 				op->type = RZ_ANALYSIS_OP_TYPE_POP;
+				break;
+			case 0xf:
+				// LEAVE/LEAVEL
+				op->type = RZ_ANALYSIS_OP_TYPE_RET;
+				op->eob = true;
 				break;
 			}
 			break;

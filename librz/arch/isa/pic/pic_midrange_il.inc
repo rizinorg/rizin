@@ -505,7 +505,7 @@ IL_LIFTER_IMPL(BRW) {
 	return JMP(ADD(U16(PC + INS_LEN), SHIFTL0(UNSIGNED(16, VRW), U16(1))));
 }
 IL_LIFTER_IMPL(MOVIW_1) {
-	switch (ctx->x->instr & 0b11) {
+	switch (ctx->x->instr & 0x3) {
 	case 0x0: return SEQ3(
 		set_fsrn(N, ADD(val_fsrn(N), U16(1))),
 		SET_W(LOAD(val_fsrn(N))),

@@ -440,6 +440,9 @@ RZ_IPI RzCmdStatus rz_meta_string_at_handler(RzCore *core, int argc, const char 
 	ut64 size = 0;
 	RzAnalysisMetaItem *mi = rz_meta_get_at(core->analysis, core->offset, RZ_META_TYPE_STRING, &size);
 	if (!mi) {
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			pj_null(state->d.pj);
+		}
 		return RZ_CMD_STATUS_OK;
 	}
 	rz_core_meta_print(core, mi, core->offset, size, false, state);

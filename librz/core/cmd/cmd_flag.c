@@ -480,9 +480,6 @@ RZ_IPI RzCmdStatus rz_flag_describe_closest_handler(RzCore *core, int argc, cons
 }
 
 static void flag_zone_list(RzCons *cons, RzFlag *f, RzCmdStateOutput *state) {
-	if (!f->zones) {
-		return;
-	}
 	RzListIter *iter;
 	RzFlagZoneItem *zi;
 	PJ *pj = state->d.pj;
@@ -492,12 +489,12 @@ static void flag_zone_list(RzCons *cons, RzFlag *f, RzCmdStateOutput *state) {
 		case RZ_OUTPUT_MODE_JSON:
 			pj_o(pj);
 			pj_ks(pj, "name", zi->name);
-			pj_ki(pj, "from", zi->from);
-			pj_ki(pj, "to", zi->to);
+			pj_kn(pj, "from", zi->from);
+			pj_kn(pj, "to", zi->to);
 			pj_end(pj);
 			break;
 		case RZ_OUTPUT_MODE_STANDARD:
-			rz_cons_printf(cons, "0x08%" PFMT64x "  0x%08" PFMT64x "  %s\n",
+			rz_cons_printf(cons, "0x%08" PFMT64x "  0x%08" PFMT64x "  %s\n",
 				zi->from, zi->to, zi->name);
 			break;
 		default:
@@ -717,19 +714,13 @@ static void flag_ordinals(RzCore *core, const char *glob) {
 
 static void print_space_stack(RzCons *cons, RzFlag *f, int ordinal, const char *name, bool selected, RzCmdStateOutput *state) {
 	switch (state->mode) {
-	case RZ_OUTPUT_MODE_JSON: {
-		char *ename = rz_str_escape(name);
-		if (!ename) {
-			return;
-		}
+	case RZ_OUTPUT_MODE_JSON:
 		pj_o(state->d.pj);
 		pj_ki(state->d.pj, "ordinal", ordinal);
-		pj_ks(state->d.pj, "name", ename);
+		pj_ks(state->d.pj, "name", name);
 		pj_kb(state->d.pj, "selected", selected);
 		pj_end(state->d.pj);
-		free(ename);
 		break;
-	}
 	default:
 		rz_cons_printf(cons, "%-2d %s%s\n", ordinal, name, selected ? " (selected)" : "");
 		break;
@@ -784,11 +775,13 @@ RZ_IPI RzCmdStatus rz_flag_space_stack_list_handler(RzCore *core, int argc, cons
 	RzListIter *iter;
 	char *space;
 	int i = 0;
+	rz_cmd_state_output_array_start(state);
 	rz_list_foreach (core->flags->spaces.spacestack, iter, space) {
 		print_space_stack(core->cons, core->flags, i++, space, false, state);
 	}
 	const char *cur_name = rz_flag_space_cur_name(core->flags);
 	print_space_stack(core->cons, core->flags, i++, cur_name, true, state);
+	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;
 }
 

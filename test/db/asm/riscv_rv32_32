@@ -1,0 +1,3 @@
+# Generic rv32 includes F/D, same as rv64 (issue 6059).
+d "fmadd.s fa0, ft0, ft0, ft0, rne" 43050000
+d "fmadd.d fa0, fa1, fa2, fa3" 43f5c56a
