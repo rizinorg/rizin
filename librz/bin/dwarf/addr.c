@@ -21,8 +21,8 @@ RZ_API bool rz_bin_dwarf_addr_get(
 		index >= (R_size(R) - base) / address_size) {
 		return false;
 	}
-	R_seek(R, (st64)(base + (index * address_size)), RZ_BUF_SET);
-	RET_FALSE_IF_FAIL(R_read_address(self->R, address, address_size));
+	RET_FALSE_IF_FAIL(R_seek(R, (st64)(base + (index * address_size)), SEEK_SET));
+	RET_FALSE_IF_FAIL(R_read_address(R, address, address_size));
 	return true;
 }
 
