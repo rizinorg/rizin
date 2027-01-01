@@ -5,6 +5,7 @@ bin_plugins_list = [
   'bf',
   'bflt',
   'bios',
+  'bluelab',
   'bootimg',
   'c166',
   'cgc',
@@ -111,6 +112,7 @@ rz_bin_sources = [
   'p/bin_bf.c',
   'p/bin_bflt.c',
   'p/bin_bios.c',
+  'p/bin_bluelab.c',
   'p/bin_bootimg.c',
   'p/bin_c166.c',
   'p/bin_cgc.c',
@@ -174,6 +176,7 @@ rz_bin_sources = [
 
 
   'format/bflt/bflt.c',
+  'format/bluelab/bluelab.c',
   'format/c166/c166_raw.c',
   'format/coff/coff.c',
   'format/coff/coff_reloc.c',

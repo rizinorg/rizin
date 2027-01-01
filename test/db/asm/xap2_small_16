@@ -1,0 +1,5 @@
+ad "ld X, @0xffe0" 19e0 0x0 (seq (set _r (var AH)) (set Z (is_zero (var _r))) (set N (msb (var _r))) (set V false) (set X (var _r)))
+ad "ld AL, @0xffe3" 15e3 0x0 (seq (set _r (var Y)) (set Z (is_zero (var _r))) (set N (msb (var _r))) (set V false) (set AL (var _r)))
+ad "add AL, @0xffe2" 35e2 0x0 (seq (set _a (var AL)) (set _b (var X)) (set _w (+ (+ (cast 17 false (var _a)) (cast 17 false (var _b))) (bv 17 0x0))) (set _r (cast 16 false (var _w))) (set Z (is_zero (var _r))) (set N (msb (var _r))) (set C (msb (var _w))) (set V (msb (& (^ (var _a) (var _r)) (^ (var _b) (var _r))))) (set AL (var _r)))
+ad "st AL, @0xffe2" 25e2 0x0 (set X (var AL))
+ad "ld AH, @0xffe4" 11e4 0x0 (seq (set _r (loadw 0 16 (+ (bv 32 0x2000000) (<< (cast 32 false (bv 16 0xffe4)) (bv 32 0x1) false)))) (set Z (is_zero (var _r))) (set N (msb (var _r))) (set V false) (set AH (var _r)))

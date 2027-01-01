@@ -29,6 +29,7 @@ sdb_types_files = [
   'cc-x86-16',
   'cc-x86-32',
   'cc-x86-64',
+  'cc-xap2-16',
   'cc-xtensa-32',
   'spec',
   'types-16',
