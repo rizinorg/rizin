@@ -966,6 +966,75 @@ bool test_jmptbl_rejects_nonexec_targets(void) {
 	rz_core_free(core);
 	mu_end;
 }
+
+bool test_jmptbl_rejects_unscaled_sib_and_bare_lea(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x200", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x200");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0x1000, 0x200);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	core->analysis->opt.jmptbl = true;
+
+	ut8 img[0x200];
+	memset(img, 0x90, sizeof(img));
+	/* Case 1 (0x1000): lea r14, [rip + 0x39] (-> 0x1040 in .text);
+	 *                  movsxd rcx, dword [r14 + r11*1]; add rcx, r9; jmp rcx
+	 * Unscaled SIB (scale == 1) must NOT trigger movdisp with entry_size == 1,
+	 * and a trailing unrelated lea r12, [rip + 0x28]; jmp rcx with no load after it
+	 * must NOT trigger is_delta_pointer_table(). */
+	const ut8 code[] = {
+		0x4c, 0x8d, 0x35, 0x39, 0x00, 0x00, 0x00, /* 0x1000: lea r14, [0x1040] */
+		0x4b, 0x63, 0x0c, 0x1e, /* 0x1007: movsxd rcx, dword [r14 + r11*1] */
+		0x4c, 0x01, 0xc9, /* 0x100b: add rcx, r9 */
+		0x4c, 0x8d, 0x25, 0x2b, 0x00, 0x00, 0x00, /* 0x100e: lea r12, [0x1040] */
+		0xff, 0xe1 /* 0x1015: jmp rcx */
+	};
+	memcpy(img, code, sizeof(code));
+	/* Put non-zero small code-like bytes at 0x1040 that would produce valid +byte offsets
+	 * if walked as 1-byte entries, plus valid small le32 deltas if walked as 4-byte entries. */
+	rz_write_at_le32(img, 0x00000040, 0x40);
+	rz_write_at_le32(img, 0x00000044, 0x44);
+	rz_write_at_le32(img, 0x00000048, 0x48);
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, img, sizeof(img)), "write synthetic code");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(
+		core->analysis, "fcn_unscaled", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	rz_analysis_fcn(core->analysis, fcn, 0x1000, sizeof(img), RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzAnalysisBlock *bb = rz_analysis_get_block_at(core->analysis, 0x1000);
+	mu_assert_notnull(bb, "entry bb");
+	mu_assert_null(bb->switch_op, "unscaled [r14+r11*1] must not create entry_size=1 switch_op");
+
+	/* Case 2 (0x1080): cmp ecx, 2; ja 0x1098; lea r12, [rip - 0x4c] (-> 0x1040); jmp rcx
+	 * Even with a valid cmp/ja predecessor and valid deltas at 0x1040, a bare lea
+	 * followed by jmp with no memory-loading mov in between must NOT match
+	 * is_delta_pointer_table(). */
+	const ut8 code2[] = {
+		0x83, 0xf9, 0x02, /* 0x1080: cmp ecx, 2 */
+		0x77, 0x13, /* 0x1083: ja 0x1098 */
+		0x4c, 0x8d, 0x25, 0xb4, 0xff, 0xff, 0xff, /* 0x1085: lea r12, [0x1040] */
+		0xff, 0xe1 /* 0x108c: jmp rcx */
+	};
+	memcpy(img + 0x80, code2, sizeof(code2));
+	img[0x98] = 0xc3;
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, img, sizeof(img)), "write case 2");
+
+	RzAnalysisFunction *fcn2 = rz_analysis_create_function(
+		core->analysis, "fcn_bare_lea", 0x1080, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn2, "create fcn2");
+	rz_analysis_fcn(core->analysis, fcn2, 0x1080, 0x80, RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	RzAnalysisBlock *bb2 = rz_analysis_get_block_at(core->analysis, 0x1085);
+	mu_assert_notnull(bb2, "bb2");
+	mu_assert_null(bb2->switch_op, "bare lea without memory load must not trigger delta jmptbl");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -984,6 +1053,7 @@ int all_tests() {
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
 	mu_run_test(test_delta_jmptbl_info_cmp_cjmp_no_leak);
 	mu_run_test(test_jmptbl_rejects_nonexec_targets);
+	mu_run_test(test_jmptbl_rejects_unscaled_sib_and_bare_lea);
 	return tests_passed != tests_run;
 }
 
