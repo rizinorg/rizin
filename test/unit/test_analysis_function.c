@@ -1836,6 +1836,91 @@ bool test_indirect_reg_branch_resolution(void) {
 			rz_analysis_fcn(core->analysis, f_imp, 0x12a0, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
 			mu_assert_eq(rz_analysis_get_block_at(core->analysis, 0x12a0)->jump, UT64_MAX, "imp. target rejected");
 
+			// 7) repe cmpsb, rep movsq, movsx (16->64/32 reg/mem), movzx (16->64 reg/mem),
+			//    indexed load, cmp mem-reg, cmove mem, add imm, non-imp flag, and 16-bit mov ax
+			rz_flag_unset_name(core->flags, "sym.imp.exit");
+			rz_flag_set(core->flags, "sym.local_target", 0x10a0, 1);
+			const ut8 cmp_mem_local_flag[] = {
+				0x48, 0xc7, 0xc0, 0xa0, 0x10, 0x00, 0x00, // mov rax, 0x10a0
+				0x48, 0x39, 0x18, // cmp qword [rax], rbx (mem-reg no-op)
+				0x66, 0xb9, 0x34, 0x12, // mov cx, 0x1234 (16-bit reg -> intra_bb_reg_key < 0)
+				0xff, 0xe0 // jmp rax
+			};
+			mu_assert_true(rz_io_write_at(core->io, 0x12b0, cmp_mem_local_flag, sizeof(cmp_mem_local_flag)), "write cmp_mem_local_flag");
+			RzAnalysisFunction *f_cmlf = rz_analysis_create_function(core->analysis, "f_cmlf", 0x12b0, RZ_ANALYSIS_FCN_TYPE_FCN);
+			rz_analysis_fcn(core->analysis, f_cmlf, 0x12b0, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
+			mu_assert_eq(rz_analysis_get_block_at(core->analysis, 0x12b0)->jump, 0x10a0, "cmp mem-reg and non-imp flag resolve");
+			rz_flag_unset_name(core->flags, "sym.local_target");
+
+			const ut8 rep_cmps_case[] = {
+				0x48, 0xc7, 0xc0, 0xa0, 0x10, 0x00, 0x00, // mov rax, 0x10a0
+				0xf3, 0xa6, // repe cmpsb
+				0xff, 0xe0 // jmp rax
+			};
+			mu_assert_true(rz_io_write_at(core->io, 0x12c0, rep_cmps_case, sizeof(rep_cmps_case)), "write rep_cmps_case");
+			RzAnalysisFunction *f_rcmps = rz_analysis_create_function(core->analysis, "f_rcmps", 0x12c0, RZ_ANALYSIS_FCN_TYPE_FCN);
+			rz_analysis_fcn(core->analysis, f_rcmps, 0x12c0, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
+			mu_assert_eq(rz_analysis_get_block_at(core->analysis, 0x12c0)->jump, UT64_MAX, "repe cmpsb resets state");
+
+			const ut8 rep_movs_case[] = {
+				0x48, 0xc7, 0xc0, 0xa0, 0x10, 0x00, 0x00, // mov rax, 0x10a0
+				0xf3, 0x48, 0xa5, // rep movsq
+				0xff, 0xe0 // jmp rax
+			};
+			mu_assert_true(rz_io_write_at(core->io, 0x1300, rep_movs_case, sizeof(rep_movs_case)), "write rep_movs_case");
+			RzAnalysisFunction *f_rmovs = rz_analysis_create_function(core->analysis, "f_rmovs", 0x1300, RZ_ANALYSIS_FCN_TYPE_FCN);
+			rz_analysis_fcn(core->analysis, f_rmovs, 0x1300, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
+			mu_assert_eq(rz_analysis_get_block_at(core->analysis, 0x1300)->jump, UT64_MAX, "rep movsq resets state");
+
+			const ut8 movsx_reg_case[] = {
+				0x48, 0xc7, 0xc3, 0xa0, 0x10, 0x00, 0x00, // mov rbx, 0x10a0
+				0x0f, 0xbf, 0xc3, // movsx eax, bx (dreg->size == 32)
+				0x48, 0x0f, 0xb7, 0xc3, // movzx rax, bx (size mismatch, !sign)
+				0x48, 0x0f, 0xbf, 0xc3, // movsx rax, bx (sign, !is_sxd)
+				0xff, 0xe0 // jmp rax
+			};
+			mu_assert_true(rz_io_write_at(core->io, 0x1320, movsx_reg_case, sizeof(movsx_reg_case)), "write movsx_reg_case");
+			RzAnalysisFunction *f_msxr = rz_analysis_create_function(core->analysis, "f_msxr", 0x1320, RZ_ANALYSIS_FCN_TYPE_FCN);
+			rz_analysis_fcn(core->analysis, f_msxr, 0x1320, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
+			mu_assert_eq(rz_analysis_get_block_at(core->analysis, 0x1320)->jump, UT64_MAX, "movsx/movzx reg16 does not propagate");
+
+			const ut8 movsx_mem_case[] = {
+				0x48, 0xc7, 0xc3, 0xf0, 0x12, 0x00, 0x00, // mov rbx, 0x12f0
+				0x48, 0x0f, 0xb7, 0x03, // movzx rax, word [rbx] (width*8 != dreg->size)
+				0x48, 0x8b, 0x04, 0x0b, // mov rax, qword [rbx + rcx] (regdelta != NULL)
+				0x48, 0x0f, 0xbf, 0x03, // movsx rax, word [rbx]
+				0xff, 0xe0 // jmp rax
+			};
+			mu_assert_true(rz_io_write_at(core->io, 0x1340, movsx_mem_case, sizeof(movsx_mem_case)), "write movsx_mem_case");
+			RzAnalysisFunction *f_msxm = rz_analysis_create_function(core->analysis, "f_msxm", 0x1340, RZ_ANALYSIS_FCN_TYPE_FCN);
+			rz_analysis_fcn(core->analysis, f_msxm, 0x1340, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
+			mu_assert_eq(rz_analysis_get_block_at(core->analysis, 0x1340)->jump, UT64_MAX, "movsx/movzx/indexed mem does not propagate");
+
+			const ut8 cmov_mem_add_imm_case[] = {
+				0x48, 0xc7, 0xc0, 0xa0, 0x10, 0x00, 0x00, // mov rax, 0x10a0
+				0x48, 0x0f, 0x44, 0x03, // cmove rax, qword [rbx] (clears rax)
+				0x48, 0x83, 0xc0, 0x10, // add rax, 0x10 (imm add clears rax)
+				0xff, 0xe0 // jmp rax
+			};
+			mu_assert_true(rz_io_write_at(core->io, 0x1360, cmov_mem_add_imm_case, sizeof(cmov_mem_add_imm_case)), "write cmov_mem_add_imm");
+			RzAnalysisFunction *f_cmai = rz_analysis_create_function(core->analysis, "f_cmai", 0x1360, RZ_ANALYSIS_FCN_TYPE_FCN);
+			rz_analysis_fcn(core->analysis, f_cmai, 0x1360, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
+			mu_assert_eq(rz_analysis_get_block_at(core->analysis, 0x1360)->jump, UT64_MAX, "cmov mem and add imm clear dst");
+
+			// 8) Verify MOVBE still populates RZ_ANALYSIS_OP_MASK_VAL dst/src[0] after REV classification
+			const ut8 movbe_insn[] = { 0x48, 0x0f, 0x38, 0xf0, 0x03 }; // movbe rax, [rbx]
+			RzAnalysisOp mop = { 0 };
+			rz_analysis_op_init(&mop);
+			int mlen = rz_analysis_op(core->analysis, &mop, 0x1247, movbe_insn, sizeof(movbe_insn),
+				RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			mu_assert_eq(mlen, 5, "movbe length");
+			mu_assert_eq(mop.type & RZ_ANALYSIS_OP_TYPE_MASK, RZ_ANALYSIS_OP_TYPE_REV, "movbe type is REV");
+			mu_assert_notnull(mop.dst, "movbe dst populated");
+			mu_assert_eq(mop.dst->type, RZ_ANALYSIS_VAL_REG, "movbe dst is reg");
+			mu_assert_notnull(mop.src[0], "movbe src[0] populated");
+			mu_assert_eq(mop.src[0]->type, RZ_ANALYSIS_VAL_MEM, "movbe src[0] is mem");
+			rz_analysis_op_fini(&mop);
+
 			rz_core_free(core);
 		}
 	}
