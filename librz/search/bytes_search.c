@@ -11,9 +11,6 @@
 #include <rz_util/rz_regex.h>
 #include <rz_util/rz_mem.h>
 #include "search_internal.h"
-#ifdef RZ_SEARCH_SIMD
-#include "bytes_simd.h"
-#endif
 
 /**
  * \brief Initialize a new search bytes pattern and return it.
@@ -209,13 +206,6 @@ static inline bool bytes_pattern_compare_masked(RZ_BORROW RZ_NONNULL const ut8 *
 	return true;
 }
 
-/**
- * \brief Queue byte matches in a search window starting at \p address.
- *
- * Literal searches consider only starts where the entire pattern fits.
- * SIMD can reject several starts at once, but every candidate still has to
- * pass the full byte comparison before it counts as a hit.
- */
 static bool bytes_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
 	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	if (!fopts) {
@@ -255,25 +245,12 @@ static bool bytes_find(RzSearchFindOpt *fopts, void *user, ut64 address, const R
 			rz_pvector_free(matches);
 			continue;
 		}
-		if (hp->length > size) {
-			continue;
-		}
-		const size_t count = size - hp->length + 1;
-#ifdef RZ_SEARCH_SIMD
-		const bool use_simd = !hp->mask && fopts->alignment <= 1;
-		const size_t probe = use_simd ? rz_search_bytes_probe(hp->bytes, hp->length) : 0;
-#endif
-		for (size_t offset = 0; offset < count;) {
+		for (size_t offset = 0; offset < size;) {
 			RAW_BUF_ITER_ALIGN(fopts, address, offset);
-#ifdef RZ_SEARCH_SIMD
-			if (use_simd) {
-				offset += rz_search_bytes_skip(raw_buf + offset, count - offset,
-					hp->bytes, probe);
-				if (offset == count) {
-					break;
-				}
+			size_t leftovers = size - offset;
+			if (hp->length > leftovers) {
+				break;
 			}
-#endif
 			if (!hp->mask) {
 				if (!bytes_pattern_compare_no_mask(raw_buf + offset, hp)) {
 					offset++;

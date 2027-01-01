@@ -3,30 +3,6 @@ modules = {} # every rizin module subdir registers in here
 
 subdir('include')
 
-# Keep C-only builds and the native tools of cross builds independent of C++.
-# Static consumers would also need the compiler-specific C++ runtime in their
-# link flags, so only select these helpers for shared libraries.
-simd_opt = get_option('simd')
-simd_cpp_args = []
-have_simd = false
-if get_option('default_library') == 'shared' and not simd_opt.disabled() and add_languages('cpp', native: false, required: simd_opt.enabled())
-  cpp = meson.get_compiler('cpp')
-  simd_std = cpp.get_argument_syntax() == 'msvc' ? '/std:c++latest' : '-std=c++26'
-  have_simd = true
-  foreach source : files('search/bytes_simd.cpp', 'util/str_search_simd.cpp')
-    if not cpp.compiles(source, args: [simd_std], include_directories: platform_inc, name: 'C++26 std::simd byte operations')
-      have_simd = false
-      break
-    endif
-  endforeach
-  if have_simd
-    simd_cpp_args = [simd_std] + cpp.get_supported_arguments('-fvisibility=hidden')
-  endif
-endif
-if simd_opt.enabled() and not have_simd
-  error('simd requires shared libraries and a C++26 compiler and library with std::simd support')
-endif
-
 subdir('util')
 subdir('demangler')
 subdir('socket')

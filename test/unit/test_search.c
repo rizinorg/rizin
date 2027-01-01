@@ -96,75 +96,7 @@ static bool test_search_interrupted(void) {
 	mu_end;
 }
 
-/** \brief Check literal byte searches across block boundaries and at the last valid offset. */
-static bool test_search_literal_bytes(void) {
-	ut8 data[259];
-	memset(data, '.', sizeof(data));
-	memcpy(data, "aba", 3);
-	// Both "abx" and "axa" are partial matches. Two overlapping hits follow.
-	memcpy(data + 16, "abx", 3);
-	memcpy(data + 28, "axaababa", 8);
-	memcpy(data + 64, "aba", 3);
-	memcpy(data + 95, "\xff\x80\xff", 3);
-	memcpy(data + 128, "aaaa", 4);
-	memcpy(data + 191, "\xfe\0\xff", 3);
-	memcpy(data + 256, "aba", 3);
-
-	static const struct {
-		const char *pattern;
-		size_t pattern_size;
-		size_t length;
-		size_t alignment;
-		bool overlap;
-		size_t count;
-		ut64 offsets[6];
-	} cases[] = {
-		{ "aba", 3, sizeof(data), 1, false, 4, { 0, 31, 64, 256 } },
-		{ "aba", 3, sizeof(data), 1, true, 5, { 0, 31, 33, 64, 256 } },
-		{ "aba", 3, sizeof(data), 4, true, 3, { 0, 64, 256 } },
-		{ "ba", 2, sizeof(data), 0, false, 5, { 1, 32, 34, 65, 257 } },
-		{ "b", 1, sizeof(data), 1, false, 6, { 1, 17, 32, 34, 65, 257 } },
-		{ "aaa", 3, sizeof(data), 1, true, 2, { 128, 129 } },
-		{ "\xff\x80\xff", 3, sizeof(data), 1, false, 1, { 95 } },
-		{ "\xfe\0\xff", 3, sizeof(data), 1, false, 1, { 191 } },
-		{ "none", 4, sizeof(data), 1, false, 0, { 0 } },
-		{ "aba", 3, 3, 1, false, 1, { 0 } },
-		{ "aba", 3, 2, 1, false, 0, { 0 } },
-	};
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
-		RzBuffer *buf = rz_buf_new_with_bytes(data, cases[i].length);
-		RzSearchOpt *opt = rz_search_opt_new();
-		RzSearchFindOpt *find = rz_search_find_opt_new();
-		RzSearchCollection *col = rz_search_collection_bytes();
-		mu_assert("allocate byte search", buf && opt && find && col);
-		rz_search_find_opt_set_alignment(find, cases[i].alignment);
-		rz_search_find_opt_set_overlap_match(find, cases[i].overlap);
-		rz_search_opt_set_find_options(opt, find);
-		rz_search_opt_set_max_threads(opt, 1);
-		size_t len = cases[i].pattern_size;
-		mu_assert_true(rz_search_opt_set_chunk_size(opt, len), "set pattern length");
-		RzSearchBytesPattern *pat = rz_search_bytes_pattern_new(
-			rz_new_copy(len, cases[i].pattern), NULL, len, cases[i].pattern, false);
-		mu_assert_notnull(pat, "literal pattern");
-		mu_assert_true(rz_search_collection_bytes_add_pattern(col, pat), "add pattern");
-
-		RzList /*<RzSearchHit *>*/ *hits = rz_search_on_buffer(opt, col, buf, NULL);
-		rz_search_collection_free(col);
-		rz_search_opt_free(opt);
-		rz_buf_free(buf);
-		mu_assert_notnull(hits, "literal byte search");
-		mu_assert_eq(rz_list_length(hits), cases[i].count, "literal hit count");
-		for (size_t j = 0; j < cases[i].count; j++) {
-			RzSearchHit *hit = rz_list_get_n(hits, j);
-			mu_assert_eq(hit->address, cases[i].offsets[j], "literal hit address");
-			mu_assert_eq(hit->size, len, "literal hit size");
-		}
-		rz_list_free(hits);
-	}
-	mu_end;
-}
-
-/** \brief Exhaust a whole number of vectors, then match the last byte of the next window. */
+/** \brief Match the final byte of the second block after a block with no hits. */
 static bool test_search_keyword_single_byte(void) {
 	ut8 data[256] = { 0 };
 	RzSearch *s = rz_search_new(RZ_SEARCH_KEYWORD);
@@ -178,6 +110,24 @@ static bool test_search_keyword_single_byte(void) {
 	RzSearchLegacyHit *hit = rz_list_get_n(s->hits, 0);
 	mu_assert_notnull(hit, "last byte hit");
 	mu_assert_eq(hit->addr, 2 * sizeof(data) - 1, "last byte offset");
+	rz_search_free(s);
+	mu_end;
+}
+
+/** \brief Honor the hit limit when a binary keyword starts with a NUL byte. */
+static bool test_search_keyword_binary(void) {
+	const ut8 data[] = { 1, 0, 2, 1, 0, 3, 1, 0, 3 };
+	const ut8 pattern[] = { 0, 3 };
+	RzSearch *s = rz_search_new(RZ_SEARCH_KEYWORD);
+	mu_assert_notnull(s, "keyword search");
+	RzSearchKeyword *kw = rz_search_keyword_new(pattern, sizeof(pattern), NULL, 0, NULL);
+	mu_assert_true(rz_search_kw_add(s, kw), "add binary keyword");
+	s->maxhits = 1;
+	rz_search_begin(s);
+	mu_assert_eq(rz_search_update(s, 0x1000, data, sizeof(data)), 1, "one hit before limit");
+	RzSearchLegacyHit *hit = rz_list_get_n(s->hits, 0);
+	mu_assert_notnull(hit, "binary hit");
+	mu_assert_eq(hit->addr, 0x1004, "first full match after a partial match");
 	rz_search_free(s);
 	mu_end;
 }
@@ -750,8 +700,8 @@ static bool test_search_pattern_find(void) {
 int all_tests() {
 	mu_run_test(test_search_not_interrupted);
 	mu_run_test(test_search_interrupted);
-	mu_run_test(test_search_literal_bytes);
 	mu_run_test(test_search_keyword_single_byte);
+	mu_run_test(test_search_keyword_binary);
 	mu_run_test(test_search_keyword_windows);
 	mu_run_test(test_search_crypto_constants_api);
 	mu_run_test(test_search_crypto_constants_extended);

@@ -17,26 +17,6 @@ from `pip` with `pip install meson`. If necessary, also install `ninja` with
 If you are trying to build Rizin to create a package for a distribution,
 take a look at [doc/PACKAGERS.md][].
 
-## SIMD byte and string searches
-
-Meson checks whether the host C++ compiler and standard library support
-C++26 `std::simd`. If available, Rizin uses it to skip impossible matches
-in literal byte searches such as `/x` with no mask or alignment restriction.
-The keyword search used by `aap` also uses this filter for exact function
-preludes. The impact on `aaa` depends on the architecture and input. For
-example, `aaa` skips the prelude scan on x86.
-Automatic string detection also uses SIMD to skip NUL padding while
-preserving possible UTF-16 and UTF-32 starts.
-
-Only the two scanning helpers require C++26. Shared builds detect support
-automatically and may then depend on the compiler's C++ runtime. Static
-and mixed builds use the C implementations.
-
-Use `-Dsimd=disabled` to skip the C++ probe or `-Dsimd=enabled` to require
-SIMD support. To compare the two, configure release builds with the same
-compiler and `-Denable_benchmarks=true`. Run the [benchmarks](test/README.md#benchmarks)
-with `meson test -C build --benchmark search util -v` in each build.
-
 ## Note about debugging
 
 Unless you are interested in debugging Rizin, it is a good idea to pass the `--buildtype=release` flag to `meson` for increased performance and to prevent the buggy `mspdbsrv.exe` process from [blocking/breaking the building process](https://social.msdn.microsoft.com/Forums/en-US/9e58b7d1-a47d-4a76-943a-4f35090616e8/link-fatal-error-lnk1318?forum=vclanguage) when generating `PDB` files in Windows. See the first table in the [Running Meson Documentation](https://mesonbuild.com/Running-Meson.html#configuring-the-build-directory) for other build types.

@@ -39,7 +39,10 @@ if get_option('enable_benchmarks')
       dependencies: [
         bench_utils_dep,
         rz_util_dep,
-      ] + (bench == 'search' ? [rz_search_dep] : [rz_diff_dep, rz_core_dep, rz_config_dep]),
+        rz_diff_dep,
+        rz_core_dep,
+        rz_config_dep,
+      ] + (bench == 'search' ? [rz_search_dep] : []),
       install: false,
       implicit_include_directories: false,
     )

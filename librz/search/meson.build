@@ -14,15 +14,7 @@ rz_search_sources = [
   'value_search.c',
 ]
 
-search_c_args = []
-if have_simd
-  rz_search_sources += ['bytes_simd.cpp']
-  search_c_args = ['-DRZ_SEARCH_SIMD']
-endif
-
 rz_search = library('rz_search', rz_search_sources,
-  c_args: search_c_args,
-  cpp_args: simd_cpp_args,
   include_directories: [platform_inc],
   dependencies: [rz_util_dep, rz_io_dep, rz_magic_dep, rz_crypto_dep, rz_hash_dep],
   install: true,
