@@ -26,6 +26,7 @@ sdb_types_files = [
   'cc-tricore-32',
   'cc-v810-32',
   'cc-v850-32',
+  'cc-vb6-32',
   'cc-x86-16',
   'cc-x86-32',
   'cc-x86-64',

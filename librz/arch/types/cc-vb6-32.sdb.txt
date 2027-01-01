@@ -1,0 +1,6 @@
+default.cc=vb6
+
+vb6=cc
+cc.vb6.argn=stack
+cc.vb6.maxargs=0
+cc.vb6.ret=eax
