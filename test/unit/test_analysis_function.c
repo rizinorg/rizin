@@ -906,6 +906,66 @@ bool test_delta_jmptbl_info_cmp_cjmp_no_leak(void) {
 	mu_end;
 }
 
+bool test_jmptbl_rejects_nonexec_targets(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf_code = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf_code, "code file");
+	RzIOMap *code_map = rz_io_map_add(core->io, cf_code->fd, RZ_PERM_RX, 0, 0x1000, 0x100);
+	mu_assert_notnull(code_map, "code map");
+
+	RzCoreFile *cf_ro = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RW, 0x3000);
+	mu_assert_notnull(cf_ro, "ro file");
+	RzIOMap *ro_map = rz_io_map_add(core->io, cf_ro->fd, RZ_PERM_RW, 0, 0x3000, 0x100);
+	mu_assert_notnull(ro_map, "ro map");
+
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+
+	ut8 ro_tbl[12] = { 0 };
+	/* Deltas relative to 0x3000 that land inside non-executable 0x3000..0x3100 */
+	rz_write_at_le32(ro_tbl, (ut32)0x20, 0);
+	rz_write_at_le32(ro_tbl, (ut32)0x40, 4);
+	rz_write_at_le32(ro_tbl, (ut32)0x60, 8);
+	mu_assert_true(rz_io_write_at(core->io, 0x3000, ro_tbl, sizeof(ro_tbl)), "write ro table");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(
+		core->analysis, "fcn_nonexec", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "fcn");
+	RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, 0x1000, 16);
+	mu_assert_notnull(bb, "bb");
+	rz_analysis_function_add_block(fcn, bb);
+
+	RzVector tasks;
+	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
+	RzAnalysisJmpTableParams params = {
+		.jmp_address = 0x100e,
+		.jmptbl_loc = 0x3000,
+		.jmptbl_off = 0x3000,
+		.entry_size = 4,
+		.table_count = 3,
+		.tasks = &tasks,
+		.relative = true,
+	};
+	mu_assert_true(rz_analysis_walkthrough_jmptbl(core->analysis, fcn, bb, &params), "walkthrough runs");
+	mu_assert_eq(rz_vector_len(&tasks), 0, "non-executable .rdata targets must not be queued");
+	mu_assert_null(bb->switch_op, "non-executable targets must not create switch_op");
+
+	/* Now write valid executable deltas (0x1040 - 0x3000 = -0x1fc0, etc.) and confirm acceptance */
+	rz_write_at_le32(ro_tbl, (ut32)(st32)(0x1040 - 0x3000), 0);
+	rz_write_at_le32(ro_tbl, (ut32)(st32)(0x1050 - 0x3000), 4);
+	rz_write_at_le32(ro_tbl, (ut32)(st32)(0x1060 - 0x3000), 8);
+	mu_assert_true(rz_io_write_at(core->io, 0x3000, ro_tbl, sizeof(ro_tbl)), "write valid deltas");
+	mu_assert_true(rz_analysis_walkthrough_jmptbl(core->analysis, fcn, bb, &params), "valid walkthrough runs");
+	mu_assert_eq(rz_vector_len(&tasks), 3, "executable targets queued");
+	mu_assert_notnull(bb->switch_op, "executable targets create switch_op");
+	mu_assert_eq(rz_pvector_len(bb->switch_op->cases), 3, "3 executable cases added");
+
+	rz_vector_fini(&tasks);
+	rz_analysis_block_unref(bb);
+	rz_core_free(core);
+	mu_end;
+}
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -923,6 +983,7 @@ int all_tests() {
 	mu_run_test(test_rz_analysis_function_get_ret_var);
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
 	mu_run_test(test_delta_jmptbl_info_cmp_cjmp_no_leak);
+	mu_run_test(test_jmptbl_rejects_nonexec_targets);
 	return tests_passed != tests_run;
 }
 

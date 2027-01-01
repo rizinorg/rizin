@@ -86,6 +86,35 @@ static bool jmptbl_target_too_far(const RzAnalysis *analysis, const RzAnalysisFu
 }
 
 /**
+ * \brief Check whether \p target is mapped and executable when \p jmp_address resides in executable memory.
+ */
+RZ_IPI bool rz_analysis_jmptbl_target_is_valid(RZ_NONNULL RzAnalysis *analysis, ut64 jmp_address, ut64 target) {
+	rz_return_val_if_fail(analysis && analysis->iob.io && analysis->iob.is_valid_offset, false);
+	if (!analysis->iob.is_valid_offset(analysis->iob.io, target, 0)) {
+		return false;
+	}
+	if (analysis->binb.bin && analysis->binb.get_vsect_at) {
+		RzBinSection *jmp_sec = analysis->binb.get_vsect_at(analysis->binb.bin, jmp_address);
+		if (jmp_sec && (jmp_sec->perm & RZ_PERM_X)) {
+			RzBinSection *tgt_sec = analysis->binb.get_vsect_at(analysis->binb.bin, target);
+			if (!tgt_sec || !(tgt_sec->perm & RZ_PERM_X)) {
+				return false;
+			}
+		}
+	}
+	if (analysis->iob.map_get) {
+		RzIOMap *jmp_map = analysis->iob.map_get(analysis->iob.io, jmp_address);
+		if (jmp_map && (jmp_map->perm & RZ_PERM_X)) {
+			RzIOMap *tgt_map = analysis->iob.map_get(analysis->iob.io, target);
+			if (!tgt_map || !(tgt_map->perm & RZ_PERM_X)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/**
  * \brief Marks for analysis jump table cases with a space optimization for multiple cases corresponding to the same address
  *
  * This function works similarly to `rz_analysis_walkthrough_jmptbl`,
@@ -152,11 +181,11 @@ RZ_API bool rz_analysis_walkthrough_casetbl(RZ_NONNULL RzAnalysis *analysis, RZ_
 		if (jmpptr == 0 || jmpptr == UT32_MAX || jmpptr == UT64_MAX) {
 			break;
 		}
-		if (!analysis->iob.is_valid_offset(analysis->iob.io, jmpptr, 0)) {
+		if (!rz_analysis_jmptbl_target_is_valid(analysis, params->jmp_address, jmpptr)) {
 			st32 jmpdelta = (st32)jmpptr;
 			// jump tables where sign extended movs are used
 			jmpptr = params->jmptbl_off + jmpdelta;
-			if (!analysis->iob.is_valid_offset(analysis->iob.io, jmpptr, 0)) {
+			if (!rz_analysis_jmptbl_target_is_valid(analysis, params->jmp_address, jmpptr)) {
 				break;
 			}
 		}
@@ -254,16 +283,22 @@ RZ_API bool rz_analysis_walkthrough_jmptbl(RZ_NONNULL RzAnalysis *analysis, RZ_N
 		}
 		if (params->entry_size == 2 && is_arm) {
 			jmpptr = params->jmp_address + 4 + (jmpptr * 2); // tbh [pc, r2, lsl 1]  // assume lsl 1
+			if (!rz_analysis_jmptbl_target_is_valid(analysis, params->jmp_address, jmpptr)) {
+				break;
+			}
 		} else if (params->entry_size == 1 && is_arm) {
 			jmpptr = params->jmp_address + 4 + (jmpptr * 2); // lbb [pc, r2]  // assume lsl 1
-		} else if (params->relative || !analysis->iob.is_valid_offset(analysis->iob.io, jmpptr, 0)) {
+			if (!rz_analysis_jmptbl_target_is_valid(analysis, params->jmp_address, jmpptr)) {
+				break;
+			}
+		} else if (params->relative || !rz_analysis_jmptbl_target_is_valid(analysis, params->jmp_address, jmpptr)) {
 			st32 jmpdelta = (st32)jmpptr;
 			// jump tables where sign extended movs are used
 			jmpptr = params->jmptbl_off + jmpdelta;
 			if (params->relative && analysis->bits == 32) {
 				jmpptr = (ut32)jmpptr;
 			}
-			if (!analysis->iob.is_valid_offset(analysis->iob.io, jmpptr, 0)) {
+			if (!rz_analysis_jmptbl_target_is_valid(analysis, params->jmp_address, jmpptr)) {
 				break;
 			}
 		}
