@@ -67,9 +67,9 @@ static bool cryptographic_add_constants(CryptographicSearchCtx *ctx) {
 	return true;
 }
 
-static bool cryptographic_push_hit(RzSearchFindOpt *fopts, RzThreadQueue /*<RzSearchHit *>*/ *hits,
+static bool cryptographic_push_hit(RzSearchFindOpt *fopts, RzList /*<RzSearchHit *>*/ *hits,
 	size_t *n_hits, size_t *match_len, RzSearchHit *hit) {
-	if (!rz_th_queue_push(hits, hit, true)) {
+	if (!rz_list_append(hits, hit)) {
 		rz_search_hit_free(hit);
 		return false;
 	}
@@ -99,7 +99,7 @@ RZ_API bool rz_search_collection_cryptographic_name_to_type(RZ_NONNULL const cha
 }
 
 static bool cryptographic_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	CryptographicSearchCtx *ctx = (CryptographicSearchCtx *)user;
 
 	ut64 n_bytes = 0;

@@ -617,6 +617,272 @@ static bool test_search_pattern_find(void) {
 	mu_end;
 }
 
+static RzList /*<RzSearchHit *>*/ *run_bytes_pattern_search(
+	const ut8 *data, size_t len, const char *pattern_str,
+	size_t align, bool overlap, RzThreadNCores max_threads,
+	size_t max_hits, RzSearchProgress progress, const RzList /*<RzInterval *>*/ *ranges) {
+	RzBuffer *buf = rz_buf_new_with_bytes(data, len);
+	RzSearchOpt *opt = rz_search_opt_new();
+	RzSearchFindOpt *fopt = rz_search_find_opt_new();
+	RzSearchCollection *col = rz_search_collection_bytes();
+	RzSearchBytesPattern *pat = rz_search_parse_byte_pattern(pattern_str, "pat");
+	RzList /*<RzSearchHit *>*/ *hits = NULL;
+	if (buf && opt && fopt && col && pat &&
+		rz_search_find_opt_set_alignment(fopt, align) &&
+		rz_search_find_opt_set_overlap_match(fopt, overlap) &&
+		rz_search_opt_set_find_options(opt, fopt) &&
+		rz_search_opt_set_max_threads(opt, max_threads) &&
+		rz_search_opt_set_max_hits(opt, max_hits) &&
+		rz_search_opt_set_show_progress(opt, progress) &&
+		rz_search_opt_set_chunk_size(opt, rz_search_bytes_pattern_len(pat)) &&
+		rz_search_collection_bytes_add_pattern(col, pat)) {
+		pat = NULL;
+		hits = rz_search_on_buffer(opt, col, buf, ranges);
+	}
+	rz_search_bytes_pattern_free(pat);
+	rz_search_collection_free(col);
+	rz_search_opt_free(opt);
+	rz_buf_free(buf);
+	return hits;
+}
+
+static bool test_search_bytes_masked_and_anchor_edges(void) {
+	// Leading wildcards (..4889), interior wildcards (48..89..57), trailing wildcards (4889..)
+	const ut8 buf1[] = {
+		0xaa, 0x48, 0x89, 0x11, // 0: ..4889, 1: 4889..
+		0x48, 0x22, 0x89, 0x33, 0x57, // 4: 48..89..57
+		0xbb, 0x48, 0x89, 0xcc, // 9: ..4889, 10: 4889..
+		0x48, 0x89 // 13: exact trailing 4889, 12: ..4889 ending at exact EOF (15)
+	};
+	RzList *hits = run_bytes_pattern_search(buf1, sizeof(buf1), "..4889", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "..4889 search");
+	mu_assert_eq(rz_list_length(hits), 3, "..4889 hit count");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, "..4889 hit 0 at start");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 9, "..4889 hit 1");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 12, "..4889 hit 2 at exact EOF");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(buf1, sizeof(buf1), "48..89..57", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "interior wildcard search");
+	mu_assert_eq(rz_list_length(hits), 1, "interior wildcard hit count");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 4, "interior wildcard offset");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->size, 5, "interior wildcard size");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(buf1, sizeof(buf1), "4889..", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "trailing wildcard search");
+	mu_assert_eq(rz_list_length(hits), 2, "trailing wildcard hit count (truncated EOF excluded)");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 1, "trailing wildcard hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 10, "trailing wildcard hit 1");
+	rz_list_free(hits);
+
+	// Partial nibble masks: nibble-only (no 0xff anchor, fallback path) and mixed nibble + 0xff anchor
+	const ut8 nib_buf[] = { 0x19, 0x27, 0xa0, 0x0f, 0xf9, 0xe7, 0xa9, 0x07, 0xa5, 0x07 };
+	hits = run_bytes_pattern_search(nib_buf, sizeof(nib_buf), "a907:0f0f", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "nibble-only 0f0f search");
+	mu_assert_eq(rz_list_length(hits), 3, "nibble-only 0f0f matches 1927, f9e7, a907");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, "0f0f hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 4, "0f0f hit 1");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 6, "0f0f hit 2");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(nib_buf, sizeof(nib_buf), "a907:f0f0", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "nibble-only f0f0 search");
+	mu_assert_eq(rz_list_length(hits), 3, "nibble-only f0f0 matches a00f, a907, a507");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 2, "f0f0 hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 6, "f0f0 hit 1");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 8, "f0f0 hit 2");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(nib_buf, sizeof(nib_buf), "a907:0fff", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "mixed nibble 0fff search");
+	mu_assert_eq(rz_list_length(hits), 1, "mixed 0fff matches only a907");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 6, "0fff hit 0");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(nib_buf, sizeof(nib_buf), "a907:f0ff", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "mixed nibble f0ff search");
+	mu_assert_eq(rz_list_length(hits), 2, "mixed f0ff matches a907 and a507");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 6, "f0ff hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 8, "f0ff hit 1");
+	rz_list_free(hits);
+
+	// All-wildcard patterns (....) with and without overlap and with alignment
+	const ut8 wild_buf[6] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+	hits = run_bytes_pattern_search(wild_buf, sizeof(wild_buf), "....", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "all-wildcard non-overlap");
+	mu_assert_eq(rz_list_length(hits), 3, ".... non-overlap hits at 0, 2, 4");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, ".... hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 2, ".... hit 1");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 4, ".... hit 2");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(wild_buf, sizeof(wild_buf), "....", 1, true, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "all-wildcard overlap");
+	mu_assert_eq(rz_list_length(hits), 5, ".... overlap hits at 0..4");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(wild_buf, sizeof(wild_buf), "....", 4, true, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "all-wildcard aligned");
+	mu_assert_eq(rz_list_length(hits), 2, ".... align=4 hits at 0, 4");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, ".... align=4 hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 4, ".... align=4 hit 1");
+	rz_list_free(hits);
+
+	// Overlapping vs non-overlapping matches (exact 2-byte fast path & masked)
+	const ut8 ov_buf[] = { 0x41, 0x41, 0x41, 0x41, 0xaa, 0x41, 0xbb, 0x41 };
+	hits = run_bytes_pattern_search(ov_buf, sizeof(ov_buf), "4141", 1, true, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "4141 overlap");
+	mu_assert_eq(rz_list_length(hits), 3, "4141 overlap hits at 0, 1, 2");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(ov_buf, sizeof(ov_buf), "4141", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "4141 non-overlap");
+	mu_assert_eq(rz_list_length(hits), 2, "4141 non-overlap hits at 0, 2");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, "4141 hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 2, "4141 hit 1");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(ov_buf, sizeof(ov_buf), "41..41", 1, true, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "41..41 overlap");
+	mu_assert_eq(rz_list_length(hits), 4, "41..41 overlap hits at 0, 1, 3, 5");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, "41..41 ov hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 1, "41..41 ov hit 1");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 3, "41..41 ov hit 2");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 3))->address, 5, "41..41 ov hit 3");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(ov_buf, sizeof(ov_buf), "41..41", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "41..41 non-overlap");
+	mu_assert_eq(rz_list_length(hits), 2, "41..41 non-overlap hits at 0, 3");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, "41..41 hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 3, "41..41 hit 1");
+	rz_list_free(hits);
+
+	// Alignment with unaligned anchor hits skipped cleanly
+	const ut8 align_buf[] = {
+		0x00, 0xde, 0xad, 0xbe, // unaligned at 1
+		0xde, 0xad, 0xbe, 0x00, // aligned at 4
+		0x00, 0x00, 0xde, 0xad, 0xbe, // unaligned at 10
+		0x00, 0x00, 0x00,
+		0xde, 0xad, 0xbe, 0xef // aligned at 16
+	};
+	hits = run_bytes_pattern_search(align_buf, sizeof(align_buf), "de..be", 4, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "aligned masked search");
+	mu_assert_eq(rz_list_length(hits), 2, "aligned hits at 4 and 16 only");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 4, "aligned hit 0");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 16, "aligned hit 1");
+	rz_list_free(hits);
+
+	// Zero-byte / 0xff-prefixed patterns, pattern_len == buf_size, and pattern_len > buf_size
+	const ut8 zbuf[] = { 0x00, 0x00, 0x48, 0x89, 0x00, 0x00, 0x00, 0x00 };
+	hits = run_bytes_pattern_search(zbuf, sizeof(zbuf), "00004889", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "00-prefixed exact search");
+	mu_assert_eq(rz_list_length(hits), 1, "00004889 hit");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 0, "00004889 offset");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(zbuf, sizeof(zbuf), "00000000", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "all-zero exact search");
+	mu_assert_eq(rz_list_length(hits), 1, "00000000 hit at offset 4");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 4, "00000000 offset");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(zbuf, 4, "00004889", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "pattern_len == buf_size");
+	mu_assert_eq(rz_list_length(hits), 1, "exact-fit hit");
+	rz_list_free(hits);
+
+	hits = run_bytes_pattern_search(zbuf, 3, "00004889", 1, false, 1, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "pattern_len > buf_size");
+	mu_assert_eq(rz_list_length(hits), 0, "oversized pattern yields 0 hits");
+	rz_list_free(hits);
+
+	// Multi-pattern collection (NULL mask, all-0xff mask, masked, nibble-only) + rz_search_bytes_pattern_copy(NULL mask)
+	const ut8 mp_buf[] = { 0x11, 0x22, 0x33, 0x44, 0xaa, 0x55, 0xbb, 0x19, 0x27, 0x99 };
+	RzBuffer *buf = rz_buf_new_with_bytes(mp_buf, sizeof(mp_buf));
+	RzSearchOpt *opt = rz_search_opt_new();
+	RzSearchFindOpt *fopt = rz_search_find_opt_new();
+	RzSearchCollection *col = rz_search_collection_bytes();
+	mu_assert_notnull(buf, "mp buf");
+	mu_assert_notnull(opt, "mp opt");
+	mu_assert_notnull(fopt, "mp fopt");
+	mu_assert_notnull(col, "mp col");
+	mu_assert_true(rz_search_opt_set_find_options(opt, fopt), "mp set fopt");
+	mu_assert_true(rz_search_opt_set_max_threads(opt, 2), "mp set threads");
+	mu_assert_true(rz_search_opt_set_chunk_size(opt, 4), "mp set chunk");
+	const ut8 p_exact[2] = { 0x22, 0x33 };
+	const ut8 p_allff[2] = { 0x33, 0x44 };
+	const ut8 mask_ff[2] = { 0xff, 0xff };
+	mu_assert_true(rz_search_collection_bytes_add(col, "exact", p_exact, NULL, 2), "add NULL-mask pattern");
+	mu_assert_true(rz_search_collection_bytes_add(col, "allff", p_allff, mask_ff, 2), "add all-0xff mask pattern");
+	RzSearchBytesPattern *p_exact_orig = rz_search_parse_byte_pattern("99", "single");
+	mu_assert_notnull(p_exact_orig, "parse 1-byte exact");
+	RzSearchBytesPattern *p_exact_copy = rz_search_bytes_pattern_copy(p_exact_orig);
+	mu_assert_notnull(p_exact_copy, "copy NULL-mask pattern");
+	rz_search_bytes_pattern_free(p_exact_orig);
+	mu_assert_true(rz_search_collection_bytes_add_pattern(col, p_exact_copy), "add copied 1-byte pattern");
+	RzSearchBytesPattern *p_masked = rz_search_parse_byte_pattern("..55..", "mid");
+	RzSearchBytesPattern *p_nib = rz_search_parse_byte_pattern("a907:0f0f", "nib");
+	mu_assert_true(rz_search_collection_bytes_add_pattern(col, p_masked), "add masked");
+	mu_assert_true(rz_search_collection_bytes_add_pattern(col, p_nib), "add nibble");
+
+	hits = rz_search_on_buffer(opt, col, buf, NULL);
+	mu_assert_notnull(hits, "multi-pattern search");
+	mu_assert_eq(rz_list_length(hits), 5, "5 multi-pattern hits sorted by address");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 0))->address, 1, "mp hit 0 (exact)");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 1))->address, 2, "mp hit 1 (allff)");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 2))->address, 4, "mp hit 2 (..55..)");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 3))->address, 7, "mp hit 3 (0f0f)");
+	mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, 4))->address, 9, "mp hit 4 (1-byte 99 at EOF)");
+	rz_list_free(hits);
+	rz_search_collection_free(col);
+	rz_search_opt_free(opt);
+	rz_buf_free(buf);
+	mu_end;
+}
+
+static bool test_search_multithread_adaptive_boundaries_and_progress(void) {
+	// 320 KiB buffer (> 256 KiB adaptive threshold) with boundary-crossing masked patterns
+	// at 0x0, 0x0fffc (4 KiB), 0x3fffc (256 KiB adaptive boundary), and exact EOF.
+	const size_t total = 0x50000;
+	ut8 *big = calloc(1, total);
+	mu_assert_notnull(big, "alloc big buffer");
+	const ut8 sig[8] = { 0x48, 0x89, 0x5c, 0x24, 0x11, 0x57, 0x48, 0xec };
+	const size_t positions[] = { 0, 0x0fffc, 0x3fffc, total - sizeof(sig) };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(positions); i++) {
+		memcpy(big + positions[i], sig, sizeof(sig));
+	}
+
+	// Multi-threaded adaptive search (4 threads)
+	RzList *hits = run_bytes_pattern_search(big, total, "48895c24..5748ec", 1, false, 4, 0, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "mt adaptive masked search");
+	mu_assert_eq(rz_list_length(hits), RZ_ARRAY_SIZE(positions), "all 4 boundary hits found without dupes");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(positions); i++) {
+		mu_assert_eq(((RzSearchHit *)rz_list_get_n(hits, i))->address, positions[i], "boundary hit address");
+	}
+	rz_list_free(hits);
+
+	// max_hits truncation with multi-threading
+	hits = run_bytes_pattern_search(big, total, "48895c24..5748ec", 1, false, 4, 2, RZ_SEARCH_PROGRESS_DISABLED, NULL);
+	mu_assert_notnull(hits, "mt max_hits search");
+	mu_assert_eq(rz_list_length(hits), 2, "truncated to max_hits=2");
+	rz_list_free(hits);
+
+	// Progress mode (cancel_th active with cond timedwait) completes promptly and matches identically
+	ut64 t0 = rz_time_now_mono();
+	hits = run_bytes_pattern_search(big, total, "48895c24..5748ec", 1, false, 4, 0, RZ_SEARCH_PROGRESS_NUM_HITS, NULL);
+	ut64 elapsed_us = rz_time_now_mono() - t0;
+	mu_assert_notnull(hits, "progress mode search");
+	mu_assert_eq(rz_list_length(hits), RZ_ARRAY_SIZE(positions), "progress mode hit count");
+	// Previously blocked >= 100ms in usleep; cond signal wakes cancel_th immediately.
+	mu_assert_true(elapsed_us < 500000, "progress mode finishes promptly");
+	rz_list_free(hits);
+
+	free(big);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_search_not_interrupted);
 	mu_run_test(test_search_interrupted);
@@ -626,6 +892,8 @@ int all_tests() {
 	mu_run_test(test_search_crypto_element_size);
 	mu_run_test(test_search_crypto_chunk_boundary);
 	mu_run_test(test_search_pattern_find);
+	mu_run_test(test_search_bytes_masked_and_anchor_edges);
+	mu_run_test(test_search_multithread_adaptive_boundaries_and_progress);
 	return tests_passed != tests_run;
 }
 

@@ -43,6 +43,17 @@
 #define RZ_SEARCH_DEFAULT_CHUNK_SIZE 0x1000ull
 
 /**
+ * \brief Total search range size above which adaptive chunk sizing kicks in
+ *        to amortize I/O and lock overhead on large binaries.
+ */
+#define RZ_SEARCH_ADAPTIVE_CHUNK_THRESHOLD 0x40000ull
+
+/**
+ * \brief Upper bound on adaptively enlarged chunk sizes (1 MiB, 4-byte aligned).
+ */
+#define RZ_SEARCH_ADAPTIVE_MAX_CHUNK_SIZE 0x100000ull
+
+/**
  * \brief Maximum buffer size to check in each find() thread in bytes.
  * Size: 4G
  */
@@ -70,14 +81,14 @@ typedef bool (*RzSearchIsEmptyCallback)(void *user);
  * \param user The private user data.
  * \param address The address associated with the given bytes.
  * \param buffer The bytes buffer.
- * \param hits The queue to push new hits onto.
+ * \param hits The worker-local list to append new hits onto.
  * \param n_hits The variable to store the number of new hits.
  *
  * \return True, if a match was found.
  * \return False otherwise.
  */
 typedef bool (*RzSearchFindBytesCallback)(RzSearchFindOpt *fopt, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue *hits, RZ_OUT size_t *n_hits);
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits);
 
 /**
  * \brief A callback to search a graph for a pattern.
@@ -111,6 +122,10 @@ struct rz_search_bytes_pattern_t {
 	ut8 *mask; ///< Pattern mask (when NULL full match)
 	RzRegex *regex; ///< Regex patterns of the bytes. Is optional.
 	size_t length; ///< Pattern & mask length
+	size_t anchor_offset; ///< Offset of an exact (mask == 0xff) byte for memchr() skipping, or SIZE_MAX if none.
+	size_t check_offset; ///< Secondary exact byte offset for fast rejection before full compare, or SIZE_MAX if none.
+	ut8 anchor_byte; ///< Byte value at anchor_offset.
+	ut8 check_byte; ///< Byte value at check_offset.
 };
 
 struct rz_search_opt_t {

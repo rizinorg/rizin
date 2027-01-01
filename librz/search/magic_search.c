@@ -29,7 +29,7 @@ static bool magic_is_empty(void *user) {
 }
 
 static bool magic_find(RzSearchFindOpt *fopt, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	const char *magic_dir = user;
 	RzMagic *magic = setup_magic_instance(magic_dir);
 	if (!magic) {
@@ -54,7 +54,7 @@ static bool magic_find(RzSearchFindOpt *fopt, void *user, ut64 address, const Rz
 			return false;
 		}
 		RzSearchHit *hit = rz_search_hit_new("magic", address + i, 0, detail);
-		if (!hit || !rz_th_queue_push(hits, hit, true)) {
+		if (!hit || !rz_list_append(hits, hit)) {
 			rz_search_hit_free(hit);
 			rz_magic_free(magic);
 			return false;

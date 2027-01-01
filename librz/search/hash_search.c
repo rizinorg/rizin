@@ -162,7 +162,7 @@ static RzSearchHit *calculate_hash_and_compare(const SearchHashContext *data, ut
 }
 
 static bool hash_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	RZ_OUT RzList /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	RzPVector /*<SearchHashContext *>*/ *pvec = (RzPVector *)user;
 
 	ut64 n_bytes = 0;
@@ -186,7 +186,7 @@ static bool hash_find(RzSearchFindOpt *fopts, void *user, ut64 address, const Rz
 			RzSearchHit *hit = calculate_hash_and_compare(data, address + offset, bytes + offset, RZ_MIN(leftovers, data->block_size));
 			if (!hit) {
 				continue;
-			} else if (!rz_th_queue_push(hits, hit, true)) {
+			} else if (!rz_list_append(hits, hit)) {
 				rz_search_hit_free(hit);
 				return false;
 			}

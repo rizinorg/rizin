@@ -5,6 +5,7 @@
 
 #include <rz_list.h>
 #include <rz_th.h>
+#include <rz_vector.h>
 #include <rz_util/rz_buf.h>
 #include <rz_util/rz_assert.h>
 #include <rz_util/rz_mem.h>
@@ -508,13 +509,33 @@ typedef struct search_ctx {
 	RzIO *io; ///< the RzIO struct to use
 	RzThreadLock *io_lock;
 	RzBuffer *buffer; ///< RzBuffer to search in. If this is set, io should be NULL.
+	const ut8 *direct_buf; ///< Direct read-only pointer for BYTES/MMAP buffers (NULL otherwise).
+	ut64 direct_buf_size; ///< Size of direct_buf.
 	RzThreadLock *buffer_lock;
 	RzSearchCollection *col; ///< collection to use
 	RzSearchOpt *opt; ///< User options
-	RzThreadQueue /*<RzSearchHits *>*/ *hits; ///< Hits list
-	RzAtomicBool *loop; ///< If set, the execution will continue until it terminates. If unset, the execution cancels.
-	RzThreadQueue /*<RzSearchInterval *>*/ *finished_intervals; ///< Interval queue
+	RzVector /*<RzInterval>*/ *windows; ///< Contiguous list of search windows
+	size_t next_window; ///< Next unclaimed window index (protected by window_lock)
+	bool stop; ///< Stop flag for workers (protected by window_lock when locked)
+	RzThreadLock *window_lock; ///< Lock protecting next_window and stop
+	RzList /*<RzSearchHit *>*/ *hits; ///< Merged hits list (protected by hits_lock when locked)
+	RzThreadLock *hits_lock; ///< Lock protecting hits
+	RzThreadQueue /*<RzSearchInterval *>*/ *finished_intervals; ///< Interval queue (only for PROGRESS_INTERVALS)
+	RzThreadLock *cancel_lock; ///< Lock protecting cancel_done and cancel_cond
+	RzThreadCond *cancel_cond; ///< Condvar waking cancel_th immediately on completion
+	bool cancel_done; ///< Set true when search finishes (protected by cancel_lock)
+	bool has_cancel_th; ///< True when cancel_th is running and owns interrupt/progress polling
 } search_ctx_t;
+
+static inline void search_ctx_set_stop(search_ctx_t *ctx) {
+	if (ctx->window_lock) {
+		rz_th_lock_enter(ctx->window_lock);
+		ctx->stop = true;
+		rz_th_lock_leave(ctx->window_lock);
+	} else {
+		ctx->stop = true;
+	}
+}
 
 /**
  * \brief Prints the finished search intervals.
@@ -543,116 +564,326 @@ static void *search_cancel_th(void *user) {
 	RzSearchOpt *opt = ctx->opt;
 
 	while (true) {
-		rz_sys_usleep(RZ_SEARCH_CANCEL_CHECK_INTERVAL_USEC);
-		if (!rz_atomic_bool_get(ctx->loop)) {
-			break;
+		rz_th_lock_enter(ctx->cancel_lock);
+		if (!ctx->cancel_done) {
+			rz_th_cond_timedwait(ctx->cancel_cond, ctx->cancel_lock, RZ_SEARCH_CANCEL_CHECK_INTERVAL_USEC);
 		}
-		if (ctx->opt->max_hits && rz_th_queue_size(ctx->hits) >= ctx->opt->max_hits) {
-			rz_atomic_bool_set(ctx->loop, false);
+		bool done = ctx->cancel_done;
+		rz_th_lock_leave(ctx->cancel_lock);
+		if (done) {
 			break;
 		}
 
-		print_intervals(ctx->finished_intervals, false);
+		size_t nhits = 0;
+		if (opt->max_hits || opt->show_progress == RZ_SEARCH_PROGRESS_NUM_HITS) {
+			rz_th_lock_enter(ctx->hits_lock);
+			nhits = rz_list_length(ctx->hits);
+			rz_th_lock_leave(ctx->hits_lock);
+		}
+		if (opt->max_hits && nhits >= opt->max_hits) {
+			search_ctx_set_stop(ctx);
+			break;
+		}
+
+		if (ctx->finished_intervals) {
+			print_intervals(ctx->finished_intervals, false);
+		}
 		if (opt->show_progress == RZ_SEARCH_PROGRESS_NUM_HITS) {
-			eprintf("Searching... hits: %" PFMTSZu "\r", rz_th_queue_size(ctx->hits));
+			eprintf("Searching... hits: %" PFMTSZu "\r", nhits);
 		}
 		if (opt->intr && rz_interrupt_is_breaked(opt->intr)) {
-			rz_atomic_bool_set(ctx->loop, false);
+			search_ctx_set_stop(ctx);
 			break;
 		}
 	}
-	print_intervals(ctx->finished_intervals, true);
+	if (ctx->finished_intervals) {
+		print_intervals(ctx->finished_intervals, true);
+	}
 
 	return NULL;
 }
 
-static bool search_iterator_io_map_cb(void *element, void *user) {
+static void *search_worker_cb(void *user) {
 	search_ctx_t *ctx = (search_ctx_t *)user;
-	RzInterval *window = (RzInterval *)element;
-	if (!window) {
-		return rz_atomic_bool_get(ctx->loop);
-	}
 	if (!ctx->opt) {
 		RZ_LOG_ERROR("No search options given.\n");
-		return false;
-	}
-
-	RzSearchCollection *col = ctx->col;
-
-	ut64 at = window->addr;
-	ut64 size = window->size;
-
-	RzBuffer *buffer = NULL;
-	if (ctx->io) {
-		rz_th_lock_enter(ctx->io_lock);
-		buffer = rz_io_nread_at_new_buf(ctx->io, at, size);
-		if (!buffer || rz_buf_size(buffer) != size) {
-			RZ_LOG_ERROR("search: failed to read at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, size);
-			rz_th_lock_leave(ctx->io_lock);
-			goto failure;
-		}
-		rz_th_lock_leave(ctx->io_lock);
-	} else {
-		ut8 *window_data = RZ_NEWS(ut8, size);
-		rz_th_lock_enter(ctx->buffer_lock);
-		size = rz_buf_read_at(ctx->buffer, at, window_data, size);
-		rz_th_lock_leave(ctx->buffer_lock);
-		buffer = rz_buf_new_with_bytes(window_data, size);
-		free(window_data);
-		if (!buffer) {
-			RZ_LOG_ERROR("search: failed to read at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, size);
-			goto failure;
-		}
-	}
-
-	size_t n_hits = 0;
-	RzSearchFindBytesCallback find = col->find;
-	if (!find(ctx->opt->find_opts, col->user, at, buffer, ctx->hits, &n_hits)) {
-		RZ_LOG_ERROR("search: failed search at 0x%08" PFMT64x "\n", at);
-		goto failure;
-	} else if (ctx->opt->show_progress == RZ_SEARCH_PROGRESS_INTERVALS) {
-		RzSearchInterval *interval = rz_search_interval_new(*window, n_hits);
-		if (!interval || !rz_th_queue_push(ctx->finished_intervals, interval, true)) {
-			RZ_LOG_ERROR("search: failed to push search interval to queue\n");
-			free(interval);
-			goto failure;
-		}
-	}
-
-	rz_buf_free(buffer);
-	return rz_atomic_bool_get(ctx->loop);
-
-failure:
-	rz_buf_free(buffer);
-	rz_atomic_bool_set(ctx->loop, false);
-	return false;
-}
-
-static RzList /*<RzInterval *>*/ *assemble_search_window_list(RzList /*<RzIOMap *>*/ *search_in, RzSearchOpt *opt) {
-	rz_return_val_if_fail(search_in && opt && opt->element_size, NULL);
-	RzList *list = rz_list_newf(free);
-	if (!list) {
+		search_ctx_set_stop(ctx);
 		return NULL;
 	}
 
+	RzSearchCollection *col = ctx->col;
+	RzSearchFindBytesCallback find = col->find;
+	const size_t n_windows = rz_vector_len(ctx->windows);
+	ut8 *scratch = NULL;
+	size_t scratch_cap = 0;
+	RzList local_hits;
+	rz_list_init(&local_hits);
+	local_hits.free = (RzListFree)rz_search_hit_free;
+
+	while (true) {
+		size_t win_idx = n_windows;
+		if (ctx->window_lock) {
+			rz_th_lock_enter(ctx->window_lock);
+			if (!ctx->stop && !ctx->has_cancel_th && ctx->opt->intr && rz_interrupt_is_breaked(ctx->opt->intr)) {
+				ctx->stop = true;
+			}
+			if (!ctx->stop && ctx->next_window < n_windows) {
+				win_idx = ctx->next_window++;
+			}
+			rz_th_lock_leave(ctx->window_lock);
+		} else {
+			if (!ctx->stop && !ctx->has_cancel_th && ctx->opt->intr && rz_interrupt_is_breaked(ctx->opt->intr)) {
+				ctx->stop = true;
+			}
+			if (!ctx->stop && ctx->next_window < n_windows) {
+				win_idx = ctx->next_window++;
+			}
+		}
+		if (win_idx >= n_windows) {
+			break;
+		}
+
+		RzInterval window = *(RzInterval *)rz_vector_index_ptr(ctx->windows, win_idx);
+		ut64 at = window.addr;
+		ut64 size = window.size;
+		if (!size) {
+			continue;
+		}
+
+		RzBuffer *buffer = NULL;
+		if (ctx->io) {
+			if (size > SIZE_MAX) {
+				RZ_LOG_ERROR("search: window size %" PFMT64u " exceeds addressable memory\n", size);
+				goto failure;
+			}
+			if (size > scratch_cap) {
+				ut8 *tmp = realloc(scratch, (size_t)size);
+				if (!tmp) {
+					RZ_LOG_ERROR("search: failed to allocate %" PFMT64u " bytes for read buffer\n", size);
+					goto failure;
+				}
+				scratch = tmp;
+				scratch_cap = (size_t)size;
+			}
+			if (ctx->io_lock) {
+				rz_th_lock_enter(ctx->io_lock);
+			}
+			int ret = rz_io_nread_at(ctx->io, at, scratch, (size_t)size);
+			if (ctx->io_lock) {
+				rz_th_lock_leave(ctx->io_lock);
+			}
+			if (ret <= 0) {
+				RZ_LOG_ERROR("search: failed to read at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, size);
+				goto failure;
+			}
+			buffer = rz_buf_new_with_pointers(scratch, size, false);
+			if (!buffer) {
+				RZ_LOG_ERROR("search: failed to wrap buffer at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, size);
+				goto failure;
+			}
+		} else if (ctx->direct_buf) {
+			ut64 avail = at < ctx->direct_buf_size ? RZ_MIN(size, ctx->direct_buf_size - at) : 0;
+			buffer = avail ? rz_buf_new_with_pointers(ctx->direct_buf + at, avail, false)
+				       : rz_buf_new_with_bytes(NULL, 0);
+			if (!buffer) {
+				RZ_LOG_ERROR("search: failed to wrap buffer at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, avail);
+				goto failure;
+			}
+		} else {
+			if (size > SIZE_MAX) {
+				RZ_LOG_ERROR("search: window size %" PFMT64u " exceeds addressable memory\n", size);
+				goto failure;
+			}
+			if (size > scratch_cap) {
+				ut8 *tmp = realloc(scratch, (size_t)size);
+				if (!tmp) {
+					RZ_LOG_ERROR("search: failed to allocate %" PFMT64u " bytes for read buffer\n", size);
+					goto failure;
+				}
+				scratch = tmp;
+				scratch_cap = (size_t)size;
+			}
+			if (ctx->buffer_lock) {
+				rz_th_lock_enter(ctx->buffer_lock);
+			}
+			st64 read_sz = rz_buf_read_at(ctx->buffer, at, scratch, size);
+			if (ctx->buffer_lock) {
+				rz_th_lock_leave(ctx->buffer_lock);
+			}
+			if (read_sz < 0) {
+				RZ_LOG_ERROR("search: failed to read at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, size);
+				goto failure;
+			}
+			buffer = read_sz ? rz_buf_new_with_pointers(scratch, (ut64)read_sz, false)
+					 : rz_buf_new_with_bytes(NULL, 0);
+			if (!buffer) {
+				RZ_LOG_ERROR("search: failed to wrap buffer at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, (ut64)read_sz);
+				goto failure;
+			}
+		}
+
+		size_t n_hits = 0;
+		bool ok = find(ctx->opt->find_opts, col->user, at, buffer, &local_hits, &n_hits);
+		rz_buf_free(buffer);
+		if (!ok) {
+			RZ_LOG_ERROR("search: failed search at 0x%08" PFMT64x "\n", at);
+			rz_list_purge(&local_hits);
+			goto failure;
+		}
+
+		if (rz_list_length(&local_hits) > 0) {
+			size_t total_hits;
+			if (ctx->hits_lock) {
+				rz_th_lock_enter(ctx->hits_lock);
+				rz_list_join(ctx->hits, &local_hits);
+				total_hits = rz_list_length(ctx->hits);
+				rz_th_lock_leave(ctx->hits_lock);
+			} else {
+				rz_list_join(ctx->hits, &local_hits);
+				total_hits = rz_list_length(ctx->hits);
+			}
+			if (ctx->opt->max_hits && total_hits >= ctx->opt->max_hits) {
+				search_ctx_set_stop(ctx);
+			}
+		}
+
+		if (ctx->finished_intervals) {
+			RzSearchInterval *interval = rz_search_interval_new(window, n_hits);
+			if (!interval || !rz_th_queue_push(ctx->finished_intervals, interval, true)) {
+				RZ_LOG_ERROR("search: failed to push search interval to queue\n");
+				free(interval);
+				goto failure;
+			}
+		}
+	}
+
+	free(scratch);
+	rz_list_purge(&local_hits);
+	return NULL;
+
+failure:
+	free(scratch);
+	rz_list_purge(&local_hits);
+	search_ctx_set_stop(ctx);
+	return NULL;
+}
+
+static ut64 compute_effective_chunk_size(const RzSearchOpt *opt, ut64 total_size, size_t max_threads) {
+	ut64 chunk_size = opt->chunk_size;
+	if (opt->show_progress == RZ_SEARCH_PROGRESS_INTERVALS ||
+		total_size <= RZ_SEARCH_ADAPTIVE_CHUNK_THRESHOLD ||
+		chunk_size >= RZ_SEARCH_ADAPTIVE_MAX_CHUNK_SIZE) {
+		return chunk_size;
+	}
+
+	ut64 denom = max_threads > 0 ? (ut64)max_threads * 4 : 4;
+	ut64 target = total_size / denom;
+	if (target >= RZ_SEARCH_ADAPTIVE_MAX_CHUNK_SIZE) {
+		target = RZ_SEARCH_ADAPTIVE_MAX_CHUNK_SIZE;
+	} else {
+		// Align up to 0x1000 (satisfies >= 4-byte alignment required by string search).
+		target = (target + 0xfff) & ~0xfffULL;
+		if (target < RZ_SEARCH_ADAPTIVE_CHUNK_THRESHOLD) {
+			target = RZ_SEARCH_ADAPTIVE_CHUNK_THRESHOLD;
+		}
+		if (target > RZ_SEARCH_ADAPTIVE_MAX_CHUNK_SIZE) {
+			target = RZ_SEARCH_ADAPTIVE_MAX_CHUNK_SIZE;
+		}
+	}
+	return RZ_MAX(chunk_size, target);
+}
+
+static bool append_interval_windows(RzVector /*<RzInterval>*/ *windows, ut64 start, ut64 map_size, ut64 chunk_size, ut64 element_size) {
+	ut64 overlap = element_size > 0 ? element_size - 1 : 0;
+	ut64 off = 0;
+	while (off < map_size) {
+		ut64 remaining = map_size - off;
+		ut64 window_size = UT64_ADD_OVFCHK(chunk_size, overlap) ? remaining : chunk_size + overlap;
+		if (window_size > remaining) {
+			window_size = remaining;
+		}
+		RzInterval window = {
+			.addr = start + off,
+			.size = window_size,
+		};
+		if (!rz_vector_push(windows, &window)) {
+			return false;
+		}
+		if (chunk_size >= remaining) {
+			break;
+		}
+		off += chunk_size;
+	}
+	return true;
+}
+
+static RzVector /*<RzInterval>*/ *assemble_search_windows_io(const RzList /*<RzIOMap *>*/ *search_in, const RzSearchOpt *opt, size_t max_threads) {
+	rz_return_val_if_fail(search_in && opt && opt->element_size, NULL);
+	RzVector *windows = rz_vector_new(sizeof(RzInterval), NULL, NULL);
+	if (!windows) {
+		return NULL;
+	}
+
+	ut64 total_size = 0;
 	RzIOMap *map;
 	RzListIter *iter;
 	rz_list_foreach (search_in, iter, map) {
-		ut64 start = map->itv.addr;
-		ut64 end = start + map->itv.size;
-		for (size_t chunk_begin = start; chunk_begin < end; chunk_begin += opt->chunk_size) {
-			ut64 window_size = opt->chunk_size + opt->element_size - 1;
-			if (chunk_begin + window_size > end) {
-				window_size = end - chunk_begin;
-			}
+		if (UT64_ADD_OVFCHK(total_size, map->itv.size)) {
+			total_size = UT64_MAX;
+			break;
+		}
+		total_size += map->itv.size;
+	}
 
-			RzInterval *window = RZ_NEW0(RzInterval);
-			window->addr = chunk_begin;
-			window->size = window_size;
-			rz_list_append(list, window);
+	ut64 chunk_size = compute_effective_chunk_size(opt, total_size, max_threads);
+	rz_list_foreach (search_in, iter, map) {
+		if (!append_interval_windows(windows, map->itv.addr, map->itv.size, chunk_size, opt->element_size)) {
+			rz_vector_free(windows);
+			return NULL;
 		}
 	}
-	return list;
+	return windows;
+}
+
+static RzVector /*<RzInterval>*/ *assemble_search_windows_buffer(const RzList /*<RzInterval *>*/ *ranges, ut64 buf_size, const RzSearchOpt *opt, size_t max_threads) {
+	rz_return_val_if_fail(opt && opt->element_size, NULL);
+	RzVector *windows = rz_vector_new(sizeof(RzInterval), NULL, NULL);
+	if (!windows) {
+		return NULL;
+	}
+
+	ut64 total_size = 0;
+	if (ranges) {
+		const RzListIter *it;
+		const RzInterval *itv;
+		rz_list_foreach (ranges, it, itv) {
+			if (UT64_ADD_OVFCHK(total_size, itv->size)) {
+				total_size = UT64_MAX;
+				break;
+			}
+			total_size += itv->size;
+		}
+	} else {
+		total_size = buf_size;
+	}
+
+	ut64 chunk_size = compute_effective_chunk_size(opt, total_size, max_threads);
+	if (ranges) {
+		const RzListIter *it;
+		const RzInterval *itv;
+		rz_list_foreach (ranges, it, itv) {
+			if (!append_interval_windows(windows, itv->addr, itv->size, chunk_size, opt->element_size)) {
+				rz_vector_free(windows);
+				return NULL;
+			}
+		}
+	} else {
+		if (!append_interval_windows(windows, 0, buf_size, chunk_size, opt->element_size)) {
+			rz_vector_free(windows);
+			return NULL;
+		}
+	}
+	return windows;
 }
 
 static bool perform_sanity_checks(
@@ -675,6 +906,180 @@ static bool perform_sanity_checks(
 	return true;
 }
 
+static RZ_OWN RzList /*<RzSearchHit *>*/ *search_run_bytes_space(
+	RZ_BORROW RZ_NONNULL RzSearchOpt *opt,
+	RZ_BORROW RZ_NONNULL RzSearchCollection *col,
+	RZ_BORROW RZ_NULLABLE RzIO *io,
+	RZ_BORROW RZ_NULLABLE RzBuffer *buffer,
+	RZ_OWN RZ_NONNULL RzVector /*<RzInterval>*/ *windows,
+	size_t max_threads) {
+	search_ctx_t ctx = { 0 };
+	RzList *results = rz_list_newf((RzListFree)rz_search_hit_free);
+	RzThread *cancel_th = NULL;
+	RzThreadPool *pool = NULL;
+	if (!results) {
+		RZ_LOG_ERROR("search: cannot allocate RzSearchHit list.\n");
+		rz_vector_free(windows);
+		return NULL;
+	}
+
+	size_t n_windows = rz_vector_len(windows);
+	if (n_windows == 0) {
+		rz_vector_free(windows);
+		return results;
+	}
+
+	size_t n_workers = RZ_MIN(max_threads, n_windows);
+	if (n_workers < 1) {
+		n_workers = 1;
+	}
+	bool has_cancel_th = opt->show_progress != RZ_SEARCH_PROGRESS_DISABLED;
+	bool need_shared_locks = n_workers > 1 || has_cancel_th;
+
+	ctx.col = col;
+	ctx.opt = opt;
+	ctx.io = io;
+	ctx.buffer = buffer;
+	ctx.windows = windows;
+	ctx.hits = results;
+	ctx.has_cancel_th = has_cancel_th;
+
+	if (buffer && (buffer->type == RZ_BUFFER_BYTES || buffer->type == RZ_BUFFER_MMAP)) {
+		ut64 whole_sz = 0;
+		const ut8 *whole = rz_buf_get_whole_hot_paths(buffer, &whole_sz);
+		if (whole && whole_sz != UT64_MAX) {
+			ctx.direct_buf = whole;
+			ctx.direct_buf_size = whole_sz;
+		}
+	}
+
+	if (need_shared_locks) {
+		ctx.window_lock = rz_th_lock_new(false);
+		ctx.hits_lock = rz_th_lock_new(false);
+		if (!ctx.window_lock || !ctx.hits_lock) {
+			RZ_LOG_ERROR("search: cannot allocate search locks.\n");
+			goto fail;
+		}
+	}
+	if (io && n_workers > 1) {
+		ctx.io_lock = rz_th_lock_new(false);
+		if (!ctx.io_lock) {
+			RZ_LOG_ERROR("search: cannot allocate IO lock.\n");
+			goto fail;
+		}
+	} else if (buffer && !ctx.direct_buf && n_workers > 1) {
+		ctx.buffer_lock = rz_th_lock_new(false);
+		if (!ctx.buffer_lock) {
+			RZ_LOG_ERROR("search: cannot allocate buffer lock.\n");
+			goto fail;
+		}
+	}
+
+	if (has_cancel_th) {
+		if (opt->show_progress == RZ_SEARCH_PROGRESS_INTERVALS) {
+			ctx.finished_intervals = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, (RzListFree)rz_search_interval_free);
+			if (!ctx.finished_intervals) {
+				RZ_LOG_ERROR("search: cannot allocate RzSearchInterval queue.\n");
+				goto fail;
+			}
+		}
+		ctx.cancel_lock = rz_th_lock_new(false);
+		ctx.cancel_cond = rz_th_cond_new();
+		if (!ctx.cancel_lock || !ctx.cancel_cond) {
+			RZ_LOG_ERROR("search: cannot allocate cancel synchronization primitives.\n");
+			goto fail;
+		}
+		cancel_th = rz_th_new(search_cancel_th, &ctx);
+		if (!cancel_th) {
+			RZ_LOG_ERROR("search: cannot allocate cancel thread.\n");
+			goto fail;
+		}
+	}
+
+	if (n_workers <= 1) {
+		search_worker_cb(&ctx);
+	} else {
+		pool = rz_th_pool_new((RzThreadNCores)n_workers);
+		if (!pool) {
+			RZ_LOG_ERROR("search: failed to allocate thread pool.\n");
+			goto fail;
+		}
+		size_t pool_size = rz_th_pool_size(pool);
+		RZ_LOG_VERBOSE("search: using %" PFMTSZu " threads for %" PFMTSZu " windows\n", pool_size, n_windows);
+		for (size_t i = 0; i < pool_size; ++i) {
+			RzThread *th = rz_th_new(search_worker_cb, &ctx);
+			if (!th || !rz_th_pool_add_thread(pool, th)) {
+				search_ctx_set_stop(&ctx);
+				if (th) {
+					rz_th_wait(th);
+					rz_th_free(th);
+				}
+				rz_th_pool_wait(pool);
+				rz_th_pool_free(pool);
+				pool = NULL;
+				goto fail;
+			}
+		}
+		rz_th_pool_wait(pool);
+		rz_th_pool_free(pool);
+		pool = NULL;
+	}
+
+	if (cancel_th) {
+		// Wake cancel thread immediately and wait for it to drain any remaining intervals.
+		rz_th_lock_enter(ctx.cancel_lock);
+		ctx.cancel_done = true;
+		rz_th_cond_signal(ctx.cancel_cond);
+		rz_th_lock_leave(ctx.cancel_lock);
+		if (ctx.finished_intervals) {
+			rz_th_queue_close_when_empty(ctx.finished_intervals);
+		}
+		rz_th_wait(cancel_th);
+		rz_th_free(cancel_th);
+	}
+
+	rz_th_cond_free(ctx.cancel_cond);
+	rz_th_lock_free(ctx.cancel_lock);
+	rz_th_queue_free(ctx.finished_intervals);
+	rz_th_lock_free(ctx.io_lock);
+	rz_th_lock_free(ctx.buffer_lock);
+	rz_th_lock_free(ctx.hits_lock);
+	rz_th_lock_free(ctx.window_lock);
+	rz_vector_free(windows);
+
+	rz_list_sort(results, (RzListComparator)rz_search_hit_cmp, NULL);
+	rz_list_sorted_uniq(results, (RzListComparator)rz_search_hit_cmp, NULL);
+
+	while (opt->max_hits && rz_list_length(results) > opt->max_hits) {
+		rz_search_hit_free(rz_list_pop(results));
+	}
+	return results;
+
+fail:
+	if (cancel_th) {
+		rz_th_lock_enter(ctx.cancel_lock);
+		ctx.cancel_done = true;
+		rz_th_cond_signal(ctx.cancel_cond);
+		rz_th_lock_leave(ctx.cancel_lock);
+		if (ctx.finished_intervals) {
+			rz_th_queue_close_when_empty(ctx.finished_intervals);
+		}
+		rz_th_wait(cancel_th);
+		rz_th_free(cancel_th);
+	}
+	rz_th_pool_free(pool);
+	rz_th_cond_free(ctx.cancel_cond);
+	rz_th_lock_free(ctx.cancel_lock);
+	rz_th_queue_free(ctx.finished_intervals);
+	rz_th_lock_free(ctx.io_lock);
+	rz_th_lock_free(ctx.buffer_lock);
+	rz_th_lock_free(ctx.hits_lock);
+	rz_th_lock_free(ctx.window_lock);
+	rz_vector_free(windows);
+	rz_list_free(results);
+	return NULL;
+}
+
 /**
  * \brief      Perform a search within the given search maps of a collection
  *
@@ -691,12 +1096,6 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_search_on_io(
 	RZ_BORROW RZ_NONNULL RzIO *io,
 	RZ_BORROW RZ_NONNULL RzList /*<RzIOMap *>*/ *search_in) {
 	rz_return_val_if_fail(opt && col && io && search_in, NULL);
-	search_ctx_t ctx = { 0 };
-	RzList *results = NULL;
-	RzThreadQueue *hits = NULL;
-	RzThreadQueue *intervals = NULL;
-	RzList /* RzInterval */ *windows = NULL;
-	RzThread *cancel_th = NULL;
 
 	if (!perform_sanity_checks(opt, col)) {
 		return NULL;
@@ -707,73 +1106,14 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_search_on_io(
 		return NULL;
 	}
 
-	hits = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, (RzListFree)rz_search_hit_free);
-	if (!hits) {
-		RZ_LOG_ERROR("search: cannot allocate RzSearchHit queue.\n");
-		return NULL;
-	}
-
-	intervals = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, (RzListFree)rz_search_interval_free);
-	if (!intervals) {
-		RZ_LOG_ERROR("search: cannot allocate RzSearchInterval queue.\n");
-		rz_th_queue_free(hits);
-		return NULL;
-	}
-
-	windows = assemble_search_window_list(search_in, opt);
+	size_t max_threads = (size_t)rz_th_max_threads(opt->max_threads);
+	RzVector *windows = assemble_search_windows_io(search_in, opt, max_threads);
 	if (!windows) {
-		RZ_LOG_ERROR("search: Could not prepare search window queue.\n");
-		rz_th_queue_free(hits);
-		rz_th_queue_free(intervals);
+		RZ_LOG_ERROR("search: Could not prepare search window list.\n");
 		return NULL;
 	}
 
-	ctx.col = col;
-	ctx.opt = opt;
-	ctx.io = io;
-	ctx.io_lock = rz_th_lock_new(false);
-	ctx.loop = rz_atomic_bool_new(true);
-	ctx.hits = hits;
-	ctx.finished_intervals = intervals;
-
-	// create cancel thread
-	cancel_th = rz_th_new(search_cancel_th, &ctx);
-	if (!cancel_th) {
-		RZ_LOG_ERROR("search: cannot allocate cancel thread.\n");
-		rz_th_queue_free(hits);
-		rz_th_queue_free(intervals);
-		rz_atomic_bool_free(ctx.loop);
-		rz_list_free(windows);
-		return NULL;
-	}
-
-	if (!rz_th_iterate_list(windows, search_iterator_io_map_cb, opt->max_threads, &ctx)) {
-		RZ_LOG_ERROR("search: cannot iterate over list.\n");
-	} else {
-		results = rz_th_queue_pop_all(hits);
-	}
-
-	if (cancel_th) {
-		// stop & free cancel thread.
-		rz_atomic_bool_set(ctx.loop, false);
-		rz_th_queue_close_when_empty(intervals);
-		rz_th_wait(cancel_th);
-		rz_th_free(cancel_th);
-	}
-
-	rz_th_lock_free(ctx.io_lock);
-	rz_list_free(windows);
-	rz_th_queue_free(hits);
-	rz_th_queue_free(intervals);
-	rz_atomic_bool_free(ctx.loop);
-
-	rz_list_sort(results, (RzListComparator)rz_search_hit_cmp, NULL);
-	rz_list_sorted_uniq(results, (RzListComparator)rz_search_hit_cmp, NULL);
-
-	while (opt->max_hits && rz_list_length(results) > opt->max_hits) {
-		rz_search_hit_free(rz_list_pop(results));
-	}
-	return results;
+	return search_run_bytes_space(opt, col, io, NULL, windows, max_threads);
 }
 
 /**
@@ -793,108 +1133,28 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_search_on_buffer(
 	RZ_BORROW RZ_NONNULL RzBuffer *buffer,
 	RZ_NULLABLE const RzList /*<RzInterval *>*/ *ranges) {
 	rz_return_val_if_fail(opt && col && buffer, NULL);
-	search_ctx_t ctx = { 0 };
-	RzList *results = NULL;
-	RzThreadQueue *hits = NULL;
-	RzThreadQueue *intervals = NULL;
-	RzList /* RzInterval */ *windows = NULL;
-	RzThread *cancel_th = NULL;
 
 	if (!perform_sanity_checks(opt, col)) {
 		return NULL;
 	}
 
-	hits = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, (RzListFree)rz_search_hit_free);
-	if (!hits) {
-		RZ_LOG_ERROR("search: cannot allocate RzSearchHit queue.\n");
-		return NULL;
-	}
-
-	intervals = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, (RzListFree)rz_search_interval_free);
-	if (!intervals) {
-		RZ_LOG_ERROR("search: cannot allocate RzSearchInterval queue.\n");
-		rz_th_queue_free(hits);
-		return NULL;
-	}
-
-	RzList *search_in = rz_list_new();
-	if (ranges) {
-		RzListIter *it;
-		RzInterval *itv;
-		rz_list_foreach (ranges, it, itv) {
-			RzIOMap *map = RZ_NEW0(RzIOMap);
-			map->itv.addr = itv->addr;
-			map->itv.size = itv->size;
-			rz_list_append(search_in, map);
+	ut64 buf_size = 0;
+	if (!ranges) {
+		buf_size = rz_buf_size(buffer);
+		if (buf_size == UT64_MAX) {
+			RZ_LOG_ERROR("search: cannot determine buffer size.\n");
+			return NULL;
 		}
-	} else {
-		RzIOMap *map = RZ_NEW0(RzIOMap);
-		map->itv.addr = 0;
-		map->itv.size = rz_buf_size(buffer);
-		rz_list_append(search_in, map);
 	}
-	windows = assemble_search_window_list(search_in, opt);
-	RzIOMap *map;
-	RzListIter *iter;
-	rz_list_foreach (search_in, iter, map) {
-		RZ_FREE(map);
-	}
-	rz_list_free(search_in);
 
+	size_t max_threads = (size_t)rz_th_max_threads(opt->max_threads);
+	RzVector *windows = assemble_search_windows_buffer(ranges, buf_size, opt, max_threads);
 	if (!windows) {
-		RZ_LOG_ERROR("search: Could not prepare search window queue.\n");
-		rz_th_queue_free(hits);
-		rz_th_queue_free(intervals);
+		RZ_LOG_ERROR("search: Could not prepare search window list.\n");
 		return NULL;
 	}
 
-	ctx.col = col;
-	ctx.opt = opt;
-	ctx.buffer = buffer;
-	ctx.buffer_lock = rz_th_lock_new(false);
-	ctx.loop = rz_atomic_bool_new(true);
-	ctx.hits = hits;
-	ctx.finished_intervals = intervals;
-
-	// create cancel thread
-	cancel_th = rz_th_new(search_cancel_th, &ctx);
-	if (!cancel_th) {
-		RZ_LOG_ERROR("search: cannot allocate cancel thread.\n");
-		rz_th_queue_free(hits);
-		rz_th_queue_free(intervals);
-		rz_atomic_bool_free(ctx.loop);
-		rz_list_free(windows);
-		return NULL;
-	}
-
-	if (!rz_th_iterate_list(windows, search_iterator_io_map_cb, opt->max_threads, &ctx)) {
-		RZ_LOG_ERROR("search: cannot iterate over list.\n");
-	} else {
-		results = rz_th_queue_pop_all(hits);
-	}
-
-	if (cancel_th) {
-		// stop & free cancel thread.
-		rz_atomic_bool_set(ctx.loop, false);
-		rz_th_queue_close_when_empty(intervals);
-		rz_th_wait(cancel_th);
-		rz_th_free(cancel_th);
-	}
-
-	rz_th_lock_free(ctx.io_lock);
-	rz_list_free(windows);
-	rz_th_queue_free(hits);
-	rz_th_queue_free(intervals);
-	rz_atomic_bool_free(ctx.loop);
-	rz_th_lock_free(ctx.buffer_lock);
-
-	rz_list_sort(results, (RzListComparator)rz_search_hit_cmp, NULL);
-	rz_list_sorted_uniq(results, (RzListComparator)rz_search_hit_cmp, NULL);
-
-	while (opt->max_hits && rz_list_length(results) > opt->max_hits) {
-		rz_search_hit_free(rz_list_pop(results));
-	}
-	return results;
+	return search_run_bytes_space(opt, col, NULL, buffer, windows, max_threads);
 }
 
 RZ_IPI int rz_search_hit_cmp(RZ_NULLABLE RzSearchHit *a, RZ_NULLABLE RzSearchHit *b, void *user) {

@@ -10,8 +10,17 @@
 #include <rz_th.h>
 #include <rz_util.h>
 
-static bool th_run_iterator(RzThreadFunction th_cb, void *context, RzThreadNCores max_threads) {
-	RzThreadPool *pool = rz_th_pool_new(max_threads);
+static bool th_run_iterator(RzThreadFunction th_cb, void *context, RzThreadNCores max_threads, size_t n_items) {
+	size_t effective = (size_t)rz_th_max_threads(max_threads);
+	if (n_items < effective) {
+		effective = n_items;
+	}
+	if (effective <= 1) {
+		th_cb(context);
+		return true;
+	}
+
+	RzThreadPool *pool = rz_th_pool_new((RzThreadNCores)effective);
 	if (!pool) {
 		RZ_LOG_ERROR("th: failed to allocate thread pool\n");
 		return false;
@@ -75,8 +84,20 @@ static void *thread_iterate_list_cb(th_list_ctx_t *context) {
  */
 RZ_API bool rz_th_iterate_list(RZ_NONNULL const RzList /*<void *>*/ *list, RZ_NONNULL RzThreadIterator iterator, RzThreadNCores max_threads, RZ_NULLABLE void *user) {
 	rz_return_val_if_fail(list && iterator, false);
-	if (rz_list_length(list) < 1) {
+	size_t n_items = rz_list_length(list);
+	if (n_items < 1) {
 		// nothing to do, but return true
+		return true;
+	}
+
+	if (n_items == 1 || rz_th_max_threads(max_threads) <= 1) {
+		RzListIter *it;
+		void *element;
+		rz_list_foreach (list, it, element) {
+			if (element && !iterator(element, user)) {
+				break;
+			}
+		}
 		return true;
 	}
 
@@ -94,7 +115,7 @@ RZ_API bool rz_th_iterate_list(RZ_NONNULL const RzList /*<void *>*/ *list, RZ_NO
 		goto fail;
 	}
 
-	retval = th_run_iterator((RzThreadFunction)thread_iterate_list_cb, &context, max_threads);
+	retval = th_run_iterator((RzThreadFunction)thread_iterate_list_cb, &context, max_threads, n_items);
 
 fail:
 	rz_th_lock_free(context.lock);
@@ -151,8 +172,20 @@ static void *thread_iterate_pvec_cb(th_vec_ctx_t *context) {
  */
 RZ_API bool rz_th_iterate_pvector(RZ_NONNULL const RzPVector /*<void *>*/ *pvec, RZ_NONNULL RzThreadIterator iterator, RzThreadNCores max_threads, RZ_NULLABLE void *user) {
 	rz_return_val_if_fail(pvec && iterator, false);
-	if (rz_pvector_len(pvec) < 1) {
+	size_t n_items = rz_pvector_len(pvec);
+	if (n_items < 1) {
 		// nothing to do, but return true
+		return true;
+	}
+
+	if (n_items == 1 || rz_th_max_threads(max_threads) <= 1) {
+		void **it;
+		rz_pvector_foreach (pvec, it) {
+			void *element = *it;
+			if (element && !iterator(element, user)) {
+				break;
+			}
+		}
 		return true;
 	}
 
@@ -171,7 +204,7 @@ RZ_API bool rz_th_iterate_pvector(RZ_NONNULL const RzPVector /*<void *>*/ *pvec,
 		goto fail;
 	}
 
-	retval = th_run_iterator((RzThreadFunction)thread_iterate_pvec_cb, &context, max_threads);
+	retval = th_run_iterator((RzThreadFunction)thread_iterate_pvec_cb, &context, max_threads, n_items);
 
 fail:
 	rz_th_lock_free(context.lock);
