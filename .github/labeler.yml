@@ -9,6 +9,17 @@ rizin:
     - binrz/man/rizin.1
     - test/db/tools/rz
 
+rz-ar:
+- changed-files:
+  - any-glob-to-any-file:
+    - binrz/rz-ar/*
+    - librz/main/rz-ar.c
+    - binrz/man/rz-ar.1
+    - subprojects/rzar/**/*
+    - librz/io/p/io_ar.c
+    - test/db/tools/rz_ar
+    - test/db/formats/ar
+
 rz-bin:
 - changed-files:
   - any-glob-to-any-file:
@@ -348,6 +359,17 @@ RzInquiry:
   - any-glob-to-any-file:
     - librz/inquiry/absint/val_domain_constant.c
 
+RzMark:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/mark/**/*
+    - librz/include/rz_mark.h
+    - librz/core/cmark.c
+    - librz/core/cmd/cmd_mark.c
+    - librz/core/cmd_descs/cmd_mark.yaml
+    - test/db/cmd/cmd_mark
+    - test/unit/test_{marks,serialize_mark}.c
+
 RzNum:
 - changed-files:
   - any-glob-to-any-file:
@@ -634,6 +656,65 @@ DEX:
     - librz/core/p/core_dex.c
     - test/db/formats/dex
 
+ART:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/p/bin_art.c
+
+DMP:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/dmp/**/*
+    - librz/bin/p/bin_dmp64.c
+    - librz/debug/p/debug_dmp.c
+    - librz/io/p/io_dmp.c
+    - test/db/formats/dmp/**/*
+
+MDMP:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/mdmp/**/*
+    - librz/bin/p/bin_mdmp.c
+    - test/db/formats/mdmp
+
+LE:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/le/**/*
+    - librz/bin/p/bin_le.c
+    - test/db/formats/le
+
+NE:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/ne/**/*
+    - librz/bin/p/bin_ne.c
+    - test/db/formats/ne
+
+PEF:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/pef/**/*
+    - librz/bin/p/bin_pef.c
+    - test/db/formats/pef
+
+QNX:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/qnx/**/*
+    - librz/bin/p/bin_qnx.c
+    - test/db/formats/qnx
+    - librz/debug/p/debug_qnx.c
+    - librz/io/p/io_qnx.c
+    - subprojects/rzqnx/**/*
+
+TE:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/te/**/*
+    - librz/bin/p/bin_te.c
+    - test/db/formats/te
+
 reloc:
 - changed-files:
   - any-glob-to-any-file:
@@ -696,6 +777,15 @@ PDB:
     - librz/bin/format/omf/omf51.*
     - test/db/{analysis,asm,esil,rzil}/8051
 
+Alpha:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/alpha/**/*
+    - librz/arch/p/**/*_alpha[._]*
+    - librz/debug/p/native/linux_alpha.c
+    - librz/debug/p/native/reg/linux-alpha.h
+    - test/db/{analysis,asm,esil,rzil}/alpha
+
 Am29k:
 - changed-files:
   - any-glob-to-any-file:
@@ -750,6 +840,42 @@ AVR:
     - test/db/formats/elf/{avr,elf-rel-avr}
     - test/unit/test_analysis_avr.c
     - test/db/{analysis,asm,esil,rzil}/avr
+
+BPF:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_{bpf,cbpf}[._]*
+    - test/db/{analysis,asm,esil,rzil}/{bpf,cbpf}
+
+Brainfuck:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_bf[._]*
+    - librz/bin/p/bin_bf.c
+    - test/db/formats/bf
+    - test/db/{analysis,asm,esil,rzil}/bf
+
+C166:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/c166/**/*
+    - librz/arch/p/**/*_c166[._]*
+    - librz/arch/opcodes/c166.sdb.txt
+    - librz/arch/types/cc-c166-*
+    - librz/arch/cpus/c166-*
+    - librz/bin/format/c166/**/*
+    - librz/bin/format/omf/omf166.*
+    - librz/bin/p/bin_c166.c
+    - test/db/formats/{c166_raw,omf_166}
+    - test/unit/test_bin_c166.c
+    - test/db/{analysis,asm,esil,rzil}/c166{,_*}
+
+CHIP-8:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_chip8[._]*
+    - librz/arch/opcodes/chip8.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/chip8
 
 CIL:
 - changed-files:
@@ -817,6 +943,13 @@ H8300:
     - librz/arch/types/cc-h8300-*
     - test/unit/test_analysis_h8300.c
     - test/db/{analysis,asm,esil,rzil}/h8300{,_*}
+
+H8500:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/h8500/**/*
+    - librz/arch/p/**/*_h8500[._]*
+    - test/db/{analysis,asm,esil,rzil}/h8500
 
 Hexagon:
 - changed-files:
@@ -888,6 +1021,14 @@ LM32:
     - subprojects/rzgdb/include/reg/lm32*.h
     - test/db/{analysis,asm,esil,rzil}/lm32
 
+LoongArch:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/loongarch/**/*
+    - librz/arch/p/**/*_loongarch[._]*
+    - librz/debug/p/native/reg/*-loongarch*.h
+    - test/db/{analysis,asm,esil,rzil}/loongarch
+
 LUA:
 - changed-files:
   - any-glob-to-any-file:
@@ -918,6 +1059,12 @@ M68K:
     - test/unit/test_analysis_m68k.c
     - test/db/{analysis,asm,esil,rzil}/m68k{,_*}
 
+Malbolge:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_malbolge[._]*
+    - librz/arch/opcodes/malbolge.sdb.txt
+
 MCORE:
 - changed-files:
   - any-glob-to-any-file:
@@ -933,6 +1080,14 @@ MCS96:
     - librz/bin/format/omf/omf96.*
     - test/db/formats/omf_96
     - test/db/{analysis,asm,esil,rzil}/mcs96{,_*}
+
+MIL-STD-1750:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/milstd1750/**/*
+    - librz/arch/p/**/*_milstd1750[._]*
+    - test/db/formats/milstd1750
+    - test/db/{analysis,asm,esil,rzil}/milstd1750
 
 MIPS:
 - changed-files:
@@ -1184,6 +1339,12 @@ XAP:
     - librz/arch/isa/xap/**/*
     - librz/arch/p/**/*_xap[._]*
     - test/db/{analysis,asm,esil,rzil}/xap{,_*}
+
+XCore:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_xcore[._]*
+    - test/db/{analysis,asm,esil,rzil}/xcore
 
 Xtensa:
 - changed-files:
