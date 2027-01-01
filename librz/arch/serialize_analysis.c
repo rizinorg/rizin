@@ -434,8 +434,8 @@ RZ_API void rz_serialize_analysis_var_save(RZ_NONNULL PJ *j, RZ_NONNULL RzAnalys
 
 	if (var->origin.kind != RZ_ANALYSIS_VAR_ORIGIN_NONE) {
 		pj_ks(j, "origin", rz_analysis_var_origin_kind_as_string(var->origin.kind));
-		if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-			pj_kn(j, "dw_var", var->origin.dw_var->offset);
+		if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF && var->origin.dw_var_off != UT64_MAX) {
+			pj_kn(j, "dw_var", var->origin.dw_var_off);
 		}
 	}
 
@@ -677,7 +677,7 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 			origin_kind = rz_analysis_var_origin_kind_from_string(child->str_value);
 			break;
 		case VAR_FIELD_DW_VAR:
-			if (child->type != RZ_JSON_INTEGER || origin_kind != RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
+			if (child->type != RZ_JSON_INTEGER) {
 				break;
 			}
 			dw_var = child->num.u_value;
@@ -711,7 +711,7 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 		rz_mem_copy(&ret->storage, sizeof(RzAnalysisVarStorage), &storage, sizeof(RzAnalysisVarStorage));
 		ret->origin.kind = origin_kind;
 		if (origin_kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-			ret->origin.dw_var = ht_up_find(ctx->analysis->debug_info->variable_by_offset, dw_var, NULL);
+			ret->origin.dw_var_off = dw_var;
 		}
 		ret = rz_analysis_function_add_var(fcn, ret);
 	}

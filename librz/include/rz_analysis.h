@@ -751,7 +751,7 @@ typedef struct rz_analysis_var_t {
 	struct {
 		RzAnalysisVarOriginKind kind; ///< Kind of origin
 		union {
-			RzAnalysisDwarfVariable *dw_var; ///< Variable description from DWARF
+			ut64 dw_var_off; ///< DIE offset of the variable description from DWARF
 		};
 	} origin; ///< Origin of the variable, i.e. DWARF, PDB, OMF
 } RzAnalysisVar;
@@ -1708,6 +1708,9 @@ RZ_API void rz_analysis_var_clear_accesses(RzAnalysisVar *var);
 RZ_API void rz_analysis_var_add_constraint(RzAnalysisVar *var, RZ_BORROW RzTypeConstraint *constraint);
 RZ_API void rz_analysis_var_clear_constraints(RZ_NONNULL RzAnalysisVar *var);
 RZ_API char *rz_analysis_var_get_constraints_readable(RZ_NONNULL RzAnalysisVar *var);
+RZ_API RZ_NULLABLE RZ_BORROW RzAnalysisDwarfVariable *rz_analysis_var_get_dwarf(
+	RZ_NONNULL const RzAnalysis *analysis,
+	RZ_NONNULL const RzAnalysisVar *var);
 
 RZ_API int rz_analysis_var_storage_cmp(
 	RZ_NONNULL const RzAnalysisVarStorage *a,

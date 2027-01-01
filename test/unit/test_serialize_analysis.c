@@ -638,6 +638,89 @@ bool test_analysis_var_load() {
 	mu_end;
 }
 
+bool test_analysis_var_dwarf_unresolved() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	Sdb *db = sdb_new0();
+	sdb_set(db, "0x539",
+		"{\"name\":\"hirsch\",\"bits\":64,\"type\":0,\"stack\":0,\"maxstack\":0,\"ninstr\":0,\"bp_frame\":true,\"bbs\":[],"
+		"\"vars\":["
+		"{\"name\":\"dw_stack\",\"type\":\"int64_t\",\"storage\":{\"type\":\"stack\",\"stack\":-8},\"origin\":\"DWARF\",\"dw_var\":200},"
+		"{\"name\":\"dw_pending\",\"type\":\"int64_t\",\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":100},\"origin\":\"DWARF\",\"dw_var\":100}"
+		"]}");
+
+	bool succ = rz_serialize_analysis_functions_load(db, analysis, NULL);
+	mu_assert("load success", succ);
+
+	RzAnalysisFunction *f = rz_analysis_get_function_at(analysis, 1337);
+	mu_assert_notnull(f, "function");
+	mu_assert_eq(rz_pvector_len(&f->vars), 2, "vars count");
+
+	RzAnalysisVar *v_stack = rz_analysis_function_get_var_byname(f, "dw_stack");
+	mu_assert_notnull(v_stack, "dw_stack var");
+	mu_assert_eq(v_stack->origin.kind, RZ_ANALYSIS_VAR_ORIGIN_DWARF, "dw_stack origin");
+	mu_assert_eq(v_stack->origin.dw_var_off, 200, "dw_stack dw_var_off");
+	mu_assert_null(rz_analysis_var_get_dwarf(analysis, v_stack), "dw_stack unresolved");
+
+	RzAnalysisVar *v_pending = rz_analysis_function_get_var_byname(f, "dw_pending");
+	mu_assert_notnull(v_pending, "dw_pending var");
+	mu_assert_eq(v_pending->origin.kind, RZ_ANALYSIS_VAR_ORIGIN_DWARF, "dw_pending origin");
+	mu_assert_eq(v_pending->origin.dw_var_off, 100, "dw_pending dw_var_off");
+	mu_assert_eq(v_pending->storage.type, RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING, "dw_pending storage type");
+	mu_assert_eq(v_pending->storage.dw_var_off, 100, "dw_pending storage dw_var_off");
+	mu_assert_null(rz_analysis_var_get_dwarf(analysis, v_pending), "dw_pending unresolved");
+
+	// Exercise var_comparator() with unresolved DWARF variables (100 should sort before 200)
+	RzAnalysisFcnVarsCache cache = { 0 };
+	rz_analysis_fcn_vars_cache_init(analysis, &cache, f);
+	mu_assert_eq(rz_list_length(cache.sorted_vars), 2, "sorted vars count");
+	mu_assert_ptreq(rz_list_get_n(cache.sorted_vars, 0), v_pending, "first sorted var");
+	mu_assert_ptreq(rz_list_get_n(cache.sorted_vars, 1), v_stack, "second sorted var");
+	rz_analysis_fcn_vars_cache_fini(&cache);
+
+	// Exercise storage_is_loclist() via rz_analysis_var_storage_to_string()
+	char *stor_str = rz_analysis_var_storage_to_string(analysis, v_pending, &v_pending->storage);
+	mu_assert_streq(stor_str, "...", "eval_pending storage string");
+	free(stor_str);
+
+	// Exercise rz_analysis_var_storage_dump_pj() for eval_pending
+	PJ *pj = pj_new();
+	pj_o(pj);
+	rz_analysis_var_storage_dump_pj(pj, v_pending, &v_pending->storage);
+	pj_end(pj);
+	mu_assert_streq(pj_string(pj), "{\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":100}}", "eval_pending storage json");
+	pj_free(pj);
+
+	// Save back and verify lossless round-trip
+	Sdb *saved = sdb_new0();
+	rz_serialize_analysis_functions_save(saved, analysis);
+	assert_sdb_json_eq(saved, db, "unresolved dwarf vars round-trip save");
+	sdb_free(saved);
+
+	// Exercise debug_info replacement lifecycle (oob UAF regression check)
+	RzBinDwarfLocation dummy_loc = { .kind = RzBinDwarfLocationKind_LOCLIST };
+	RzAnalysisDwarfVariable dummy = { .offset = 100, .location = &dummy_loc };
+	ht_up_insert(analysis->debug_info->variable_by_offset, dummy.offset, &dummy);
+	mu_assert_ptreq(rz_analysis_var_get_dwarf(analysis, v_pending), &dummy, "dwarf var resolved");
+	stor_str = rz_analysis_var_storage_to_string(analysis, v_pending, &v_pending->storage);
+	mu_assert_streq(stor_str, "LOCLIST", "resolved loclist storage string");
+	free(stor_str);
+
+	rz_analysis_debug_info_free(rz_analysis_get_debug_info(analysis));
+	rz_analysis_set_debug_info(analysis, rz_analysis_debug_info_new());
+	mu_assert_null(rz_analysis_var_get_dwarf(analysis, v_pending), "dwarf var null after debug_info replace");
+	stor_str = rz_analysis_var_storage_to_string(analysis, v_pending, &v_pending->storage);
+	mu_assert_streq(stor_str, "...", "unresolved storage string after debug_info replace");
+	free(stor_str);
+
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 Sdb *xrefs_ref_db() {
 	Sdb *db = sdb_new0();
 	sdb_set(db, "0x29a", "[{\"to\":333,\"type\":\"s\"}]");
@@ -1635,6 +1718,7 @@ int all_tests() {
 	mu_run_test(test_analysis_var_load);
 	mu_run_test(test_analysis_global_var_save);
 	mu_run_test(test_analysis_global_var_load);
+	mu_run_test(test_analysis_var_dwarf_unresolved);
 	mu_run_test(test_analysis_xrefs_save);
 	mu_run_test(test_analysis_xrefs_load);
 	mu_run_test(test_analysis_xrefs_load_unmapped_io);
