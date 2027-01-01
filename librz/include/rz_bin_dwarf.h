@@ -3,6 +3,7 @@
 
 #include <rz_types.h>
 #include <rz_bin.h>
+#include <rz_types_overflow.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -1441,6 +1442,7 @@ typedef struct rz_core_bin_dwarf_t {
 	RzBinDwarfStr *str;
 	RzBinDwarfStrOffsets *str_offsets;
 	RzBinDwarfLineStr *line_str;
+	ut32 addr_unit; ///< Size in bytes of the memory unit counted by the DWARF addresses (RzBinInfo.addr_unit): 1 for bytes, 2 for 16 bits words; never 0
 } RzBinDWARF;
 
 #define DWARF_FIELD_IMPL(T, F) \
@@ -1873,6 +1875,24 @@ static inline ut64 rz_bin_dwarf_attr_addr(
 		return attr->value.u64;
 	}
 	return attr->value.u64;
+}
+
+/**
+ * \brief Converts an address of the DWARF, which counts the address units of the
+ * target, to the address of rizin, which counts bytes.
+ *
+ * \param dw The DWARF, which has the bytes of one address unit
+ * \param addr The address read from the DWARF
+ * \return The address in bytes, or UT64_MAX when it does not fit in 64 bits
+ */
+static inline ut64 rz_bin_dwarf_addr_to_bytes(RZ_BORROW RZ_NULLABLE const RzBinDWARF *dw, ut64 addr) {
+	if (!dw || dw->addr_unit < 2) {
+		return addr;
+	}
+	if (UT64_MUL_OVFCHK(addr, dw->addr_unit)) {
+		return UT64_MAX;
+	}
+	return addr * dw->addr_unit;
 }
 
 static inline ut64 rz_bin_dwarf_attr_udata(const RzBinDwarfAttr *attr) {

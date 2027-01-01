@@ -190,7 +190,7 @@ RUN
 
 NAME=pdJ prints the same AVR skip arrow with one or both words of the following jump
 FILE=malloc://32
-ARGS=-a avr
+ARGS=-a avr -E little
 CMDS=<<EOF
 e asm.comments=false
 wx 00100c940500000000000000

@@ -205,6 +205,11 @@ extern "C" {
 	#endif
 #endif
 
+#define RZ_SYS_BITS_8  1
+#define RZ_SYS_BITS_16 2
+#define RZ_SYS_BITS_32 4
+#define RZ_SYS_BITS_64 8
+
 #define RZ_SYS_ENDIAN_NONE   0
 #define RZ_SYS_ENDIAN_LITTLE 1
 #define RZ_SYS_ENDIAN_BIG    2

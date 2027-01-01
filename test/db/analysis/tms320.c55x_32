@@ -500,8 +500,8 @@ arg int argc @ t0
 arg const signed char **argv @ xar0
 var const signed char *key @ xar3
 7
-global nstd_uint8_t * uart_address @ 0x800000
-global nstd_uint8_t [17] seckrit @ 0x4800000
+global nstd_uint8_t * uart_address @ 0x10000
+global nstd_uint8_t [17] seckrit @ 0x10008
 8
 num-bbs: 8
 stackframe: 11

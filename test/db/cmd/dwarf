@@ -9737,3 +9737,31 @@ EXPECT=<<EOF
 format   elf64
 EOF
 RUN
+
+NAME=id fails without DWARF information
+FILE=bins/elf/crackme0x00b
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+idj
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find DWARF information in the binary.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=id fails when bin.dbginfo is disabled
+FILE=bins/elf/dwarf3_many_comp_units.elf
+ARGS=-e bin.dbginfo=false -e cfg.exit.errorcode=true
+CMDS=<<EOF
+idj
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Loading the debug information is disabled by bin.dbginfo.
+EOF
+EXIT_STATUS=1
+RUN

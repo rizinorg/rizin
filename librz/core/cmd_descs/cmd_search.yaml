@@ -6,6 +6,7 @@ commands:
   - name: "/+"
     summary: Construct the string with chunks.
     cname: cmd_search_str_chunk
+    type: RZ_CMD_DESC_TYPE_ARGV_STATE
     modes:
       - RZ_OUTPUT_MODE_STANDARD
       - RZ_OUTPUT_MODE_JSON

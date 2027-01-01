@@ -63,6 +63,17 @@ abc\x0a123\x0a\x00
 EOF
 RUN
 
+NAME=psnj prints the block as a JSON string
+FILE==
+CMDS=<<EOF
+wx 6162630a313222330a00
+psnj @! 10
+EOF
+EXPECT=<<EOF
+{"string":"abc\n12\"3\n\u0000","offset":0,"section":"unknown","length":10,"type":"ascii"}
+EOF
+RUN
+
 NAME=ps N and initial nulls (#10037)
 FILE==
 CMDS=<<EOF

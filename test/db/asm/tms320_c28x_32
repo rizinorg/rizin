@@ -14,17 +14,17 @@ d "lb *xar7" 2076 0x0 (jmp (* (cast 32 false (& (var xar7) (bv 32 0x3fffff))) (b
 d "lcr *xar4" 643e 0x100 (seq (set ra (var rpc)) (storew 0 (* (cast 32 false (var sp)) (bv 32 0x2)) (cast 16 false (var ra))) (set sp (+ (var sp) (bv 16 0x1))) (storew 0 (* (cast 32 false (var sp)) (bv 32 0x2)) (cast 16 false (>> (var ra) (bv 6 0x10) false))) (set sp (+ (var sp) (bv 16 0x1))) (set rpc (bv 32 0x81)) (jmp (* (cast 32 false (& (var xar4) (bv 32 0x3fffff))) (bv 32 0x2))))
 
 # loc16 addressing modes
-d "mov al, @0x00" 0092 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))))
-d "mov al, *-sp[0]" 4092 0x0 (seq (set _ea (cast 32 false (- (var sp) (bv 16 0x0)))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))))
-d "mov al, *xar0++" 8092 0x0 (seq (set _ea (var xar0)) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set xar0 (+ (var xar0) (bv 32 0x1))))
-d "mov al, *+xar0[0]" c092 0x0 (seq (set _ea (+ (var xar0) (bv 32 0x0))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))))
-d "mov al, *arp0" b092 0x0 (seq (set _ea (ite (== (var arp) (bv 3 0x0)) (var xar0) (ite (== (var arp) (bv 3 0x1)) (var xar1) (ite (== (var arp) (bv 3 0x2)) (var xar2) (ite (== (var arp) (bv 3 0x3)) (var xar3) (ite (== (var arp) (bv 3 0x4)) (var xar4) (ite (== (var arp) (bv 3 0x5)) (var xar5) (ite (== (var arp) (bv 3 0x6)) (var xar6) (var xar7))))))))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set arp (bv 3 0x0)))
-d "mov al, *sp++" bd92 0x0 (seq (set _ea (cast 32 false (var sp))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set sp (+ (var sp) (bv 16 0x1))))
-d "mov al, *--sp" be92 0x0 (seq (set sp (- (var sp) (bv 16 0x1))) (set _ea (cast 32 false (var sp))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))))
-d "mov al, @ar0" a092 0x0 (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (cast 16 false (var xar0)))))
+d "mov al, @0x00" 0092 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))))
+d "mov al, *-sp[0]" 4092 0x0 (seq (set _ea (cast 32 false (- (var sp) (bv 16 0x0)))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))))
+d "mov al, *xar0++" 8092 0x0 (seq (set _ea (var xar0)) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))) (set xar0 (+ (var xar0) (bv 32 0x1))))
+d "mov al, *+xar0[0]" c092 0x0 (seq (set _ea (+ (var xar0) (bv 32 0x0))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))))
+d "mov al, *arp0" b092 0x0 (seq (set _ea (ite (== (var arp) (bv 3 0x0)) (var xar0) (ite (== (var arp) (bv 3 0x1)) (var xar1) (ite (== (var arp) (bv 3 0x2)) (var xar2) (ite (== (var arp) (bv 3 0x3)) (var xar3) (ite (== (var arp) (bv 3 0x4)) (var xar4) (ite (== (var arp) (bv 3 0x5)) (var xar5) (ite (== (var arp) (bv 3 0x6)) (var xar6) (var xar7))))))))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))) (set arp (bv 3 0x0)))
+d "mov al, *sp++" bd92 0x0 (seq (set _ea (cast 32 false (var sp))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))) (set sp (+ (var sp) (bv 16 0x1))))
+d "mov al, *--sp" be92 0x0 (seq (set sp (- (var sp) (bv 16 0x1))) (set _ea (cast 32 false (var sp))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))))
+d "mov al, @ar0" a092 0x0 (seq (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (cast 16 false (var xar0))))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))))
 
 # AX select bit (A=0 is AL)
-d "mov ah, @0x00" 0093 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (set acc (| (& (var acc) (bv 32 0xffff)) (<< (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))) (bv 6 0x10) false))))
+d "mov ah, @0x00" 0093 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (set acc (| (& (var acc) (bv 32 0xffff)) (<< (cast 32 false (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))) (bv 6 0x10) false))) (set n (msb (cast 16 false (>> (var acc) (bv 6 0x10) false)))) (set z (is_zero (cast 16 false (>> (var acc) (bv 6 0x10) false)))))
 d "andb ah, #0x0" 0091 0x0 (seq (set acc (| (& (var acc) (bv 32 0xffff)) (<< (cast 32 false (& (cast 16 false (>> (var acc) (bv 6 0x10) false)) (bv 16 0x0))) (bv 6 0x10) false))) (set n (msb (cast 16 false (>> (var acc) (bv 6 0x10) false)))) (set z (is_zero (cast 16 false (>> (var acc) (bv 6 0x10) false)))))
 d "andb ah, #0x1" 0191 0x0 (seq (set acc (| (& (var acc) (bv 32 0xffff)) (<< (cast 32 false (& (cast 16 false (>> (var acc) (bv 6 0x10) false)) (bv 16 0x1))) (bv 6 0x10) false))) (set n (msb (cast 16 false (>> (var acc) (bv 6 0x10) false)))) (set z (is_zero (cast 16 false (>> (var acc) (bv 6 0x10) false)))))
 d "lsr al, 1" c0ff 0x0 (seq (set sv (cast 16 false (var acc))) (set c (lsb (>> (var sv) (bv 6 0x0) false))) (set acc (| (& (var acc) (bv 32 0xffff0000)) (cast 32 false (>> (var sv) (bv 6 0x1) false)))) (set n (msb (cast 16 false (var acc)))) (set z (is_zero (cast 16 false (var acc)))))
@@ -33,10 +33,10 @@ d "lsr al, t" 62ff 0x0
 d "lsr ah, t" 63ff 0x0
 
 # accumulator and 32-bit moves
-d "movl acc, @acc" a806 0x0 (set acc (var acc))
-d "movl acc, @xar0" a006 0x0 (set acc (var xar0))
+d "movl acc, @acc" a806 0x0 (seq (set acc (var acc)) (set n (msb (var acc))) (set z (is_zero (var acc))))
+d "movl acc, @xar0" a006 0x0 (seq (set acc (var xar0)) (set n (msb (var acc))) (set z (is_zero (var acc))))
 d "movl @xar7, acc" a71e 0x0 (set xar7 (var acc))
-d "cmpl acc, @xar6" a60f 0x0 (seq (set cl (var acc)) (set cr (var xar6)) (set cd (- (var cl) (var cr))) (set n (msb (var cd))) (set z (is_zero (var cd))) (set c (! (&& (ule (var cl) (var cr)) (! (== (var cl) (var cr)))))))
+d "cmpl acc, @xar6" a60f 0x0 (seq (set cl (var acc)) (set cr (var xar6)) (set n (&& (sle (var cl) (var cr)) (! (== (var cl) (var cr))))) (set z (== (var cl) (var cr))) (set c (! (&& (ule (var cl) (var cr)) (! (== (var cl) (var cr)))))))
 d "mov acc, @0x00" 0085 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (set _val (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))) (set acc (ite (var sxm) (cast 32 (msb (var _val)) (var _val)) (cast 32 false (var _val)))) (set n (msb (var acc))) (set z (is_zero (var acc))))
 d "dmov @0x00" 00a5 0x0 (seq (set _ea (| (<< (cast 32 false (var dp)) (bv 32 0x6) false) (bv 32 0x0))) (storew 0 (* (cast 32 false (+ (var _ea) (bv 32 0x1))) (bv 32 0x2)) (loadw 0 16 (* (cast 32 false (var _ea)) (bv 32 0x2)))))
 

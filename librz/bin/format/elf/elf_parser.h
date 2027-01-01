@@ -16,12 +16,12 @@
 Sdb *elf_get_sdb(RzBinFile *bf);
 bool elf_load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, RZ_UNUSED Sdb *sdb);
 ut64 elf_baddr(RzBinFile *bf);
-ut64 elf_boffset(RzBinFile *bf);
 RzBinAddr *elf_binsym(RzBinFile *bf, RzBinSpecialSymbol sym);
 RzPVector /*<RzBinAddr *>*/ *elf_entries(RzBinFile *bf);
 RzPVector /*<RzBinVirtualFile *>*/ *elf_virtual_files(RzBinFile *bf);
 RzPVector /*<RzBinMap *>*/ *elf_maps(RzBinFile *bf);
 RzPVector /*<RzBinSection *>*/ *elf_sections(RzBinFile *bf);
+RzPVector /*<RzBinString *>*/ *elf_strings(RzBinFile *bf);
 RzPVector /*<RzBinSymbol *>*/ *elf_symbols_obj(void *elf_obj);
 RzPVector /*<RzBinSymbol *>*/ *elf_symbols(RzBinFile *bf);
 RzPVector /*<RzBinImport *>*/ *elf_imports(RzBinFile *bf);

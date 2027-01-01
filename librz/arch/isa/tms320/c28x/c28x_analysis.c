@@ -5,6 +5,22 @@
 #include <rz_util.h>
 #include "c28x.h"
 
+/**
+ * \brief Byte address loaded in a pointer register by \p insn
+ * \param insn decoded instruction
+ * \return the byte address of the data word loaded by MOVL XARn,#22bit, or UT64_MAX
+ *
+ * The compiler loads the addresses of the data (i.e. the strings) with MOVL XARn,#22bit,
+ * whose immediate is the address of a 16 bits word.
+ */
+static ut64 c28x_pointer_load(RZ_NONNULL const C28xInsn *insn) {
+	if (insn->id != C28X_INS_MOVL || insn->nops != 2 || insn->ops[0].kind != C28X_OP_REG ||
+		insn->ops[0].reg < C28X_REG_XAR0 || insn->ops[0].reg > C28X_REG_XAR7 || insn->ops[1].kind != C28X_OP_IMM) {
+		return UT64_MAX;
+	}
+	return (ut64)insn->ops[1].imm * C28X_WORD_BYTES;
+}
+
 static bool c28x_is_branch(const C28xInsn *insn) {
 	switch (insn->op_type) {
 	case RZ_ANALYSIS_OP_TYPE_JMP:
@@ -24,7 +40,8 @@ static bool c28x_is_branch(const C28xInsn *insn) {
  *
  * Branch targets are taken from the decoded operand, which already carries an
  * absolute byte address. Conditional forms also get \p fail set to the next
- * instruction so the analyzer can follow both edges.
+ * instruction so the analyzer can follow both edges. The data address loaded in a
+ * pointer register is \p ptr, in bytes, so the analysis references the data.
  */
 RZ_IPI void c28x_fill_analysis(RZ_NONNULL const C28xInsn *insn, ut64 addr,
 	RZ_OUT RzAnalysisOp *op) {
@@ -73,6 +90,10 @@ RZ_IPI void c28x_fill_analysis(RZ_NONNULL const C28xInsn *insn, ut64 addr,
 	default:
 		break;
 	}
+
+	// only the byte address: the analysis takes also val as an address, while
+	// the immediate counts words
+	op->ptr = c28x_pointer_load(insn);
 
 	// ADDB/SUBB SP,#7bit is how the compiler opens and closes a frame; report
 	// the adjustment in bytes so variable analysis can track locals.

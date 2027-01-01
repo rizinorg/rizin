@@ -12,11 +12,9 @@ RZ_IPI RzCmdStatus rz_yank_handler(RzCore *core, int argc, const char **argv, Rz
 			RZ_LOG_ERROR("Yank length cannot be negative\n");
 			return RZ_CMD_STATUS_ERROR;
 		}
-		rz_core_yank(core, core->offset, len);
-	} else {
-		rz_core_yank_dump(core, 0, state);
+		return bool2status(rz_core_yank(core, core->offset, len));
 	}
-	return RZ_CMD_STATUS_OK;
+	return bool2status(rz_core_yank_dump(core, 0, state));
 }
 
 RZ_IPI RzCmdStatus rz_yank_editor_handler(RzCore *core, int argc, const char **argv) {

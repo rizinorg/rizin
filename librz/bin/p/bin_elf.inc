@@ -83,13 +83,6 @@ static ut64 baddr(RzBinFile *bf) {
 	return Elf_(rz_bin_elf_get_baddr)(bin, &bf->o->opts);
 }
 
-static ut64 boffset(RzBinFile *bf) {
-	rz_return_val_if_fail(bf && bf->o, UT64_MAX);
-
-	ELFOBJ *bin = rz_bin_file_get_elf(bf);
-	return Elf_(rz_bin_elf_get_boffset)(bin);
-}
-
 static ut64 binsym_aux(ELFOBJ *bin, RzBinSpecialSymbol sym) {
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(special_symbol_translation_table); i++) {
 		if (sym == special_symbol_translation_table[i].symbol) {
@@ -952,6 +945,9 @@ static RzPVector /*<RzBinSection *>*/ *sections_obj(ELFOBJ *obj, size_t psize) {
 			ptr->is_data = true;
 		} else if (!strcmp(ptr->name, "C")) {
 			ptr->is_data = true;
+		} else if (!strcmp(ptr->name, ".const") || !strcmp(ptr->name, ".econst")) {
+			// the read-only data of the TI compilers (i.e. the strings)
+			ptr->is_data = true;
 		}
 		// String tables (e.g. .dynstr) and sections explicitly flagged with
 		// SHF_STRINGS hold NUL-terminated strings, not code. When such a
@@ -1101,6 +1097,20 @@ static RzPVector /*<RzBinSection *>*/ *sections_obj(ELFOBJ *obj, size_t psize) {
 static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	ELFOBJ *obj = (bf && bf->o) ? bf->o->bin_obj : NULL;
 	return sections_obj(obj, bf->size);
+}
+
+/**
+ * \brief Searches the strings in the encoding of the target, when it decides it.
+ * \param bf The file
+ * \return The strings, or NULL to search them with the default options
+ */
+static RzPVector /*<RzBinString *>*/ *strings_in_target_encoding(RzBinFile *bf) {
+	ELFOBJ *obj = (bf && bf->o) ? bf->o->bin_obj : NULL;
+	if (!obj) {
+		return NULL;
+	}
+	RzStrEnc encoding = Elf_(rz_bin_elf_string_encoding)(obj);
+	return encoding == RZ_STRING_ENC_GUESS ? NULL : rz_bin_file_strings_encoded(bf, encoding);
 }
 
 /**
@@ -1408,6 +1418,7 @@ static RzBinInfo *info(RzBinFile *bf) {
 		ret->bits = 16;
 	}
 	ret->big_endian = Elf_(rz_bin_elf_is_big_endian)(obj);
+	ret->addr_unit = Elf_(rz_bin_elf_addr_scale)(obj);
 	ret->has_va = Elf_(rz_bin_elf_has_va)(obj);
 	ret->has_nx = Elf_(rz_bin_elf_has_nx)(obj);
 	ret->has_nobtcfi = Elf_(rz_bin_elf_has_nobtcfi)(obj);

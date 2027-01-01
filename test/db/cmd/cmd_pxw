@@ -142,6 +142,22 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=pxHj, pxWj and pxQj
+FILE=bins/elf/sse2-add
+CMDS=<<EOF
+s 0x00000708
+pxHj 0x6
+s 0x00000760
+pxWj 0xc
+pxQj 0x10
+EOF
+EXPECT=<<EOF
+[{"addr":1800,"value":7951,"flag":"obj.__FRAME_END+5799"},{"addr":1802,"value":132,"flag":"segment.PHDR+68"},{"addr":1804,"value":0,"flag":"segment.LOAD0"}]
+[{"addr":1888,"value":20,"flag":"segment.LOAD0+20"},{"addr":1892,"value":0,"flag":"segment.LOAD0"},{"addr":1896,"value":5405185}]
+[{"addr":1888,"value":20,"flag":"segment.LOAD0+20"},{"addr":1896,"value":76693139361004033}]
+EOF
+RUN
+
 NAME=pxq foo-bar
 FILE==
 CMDS=<<EOF

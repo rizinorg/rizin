@@ -291,6 +291,13 @@ typedef struct rz_bin_info_t {
 	bool has_nobtcfi; ///< OpenBSD, linked with -Wl,-z,nobtcfi to opt-out of IBT/BTI
 	ut32 sanitizers; ///< (RzBinSanitizer) Binary was compiled with ASan, TSan, etc..
 	bool big_endian;
+	/**
+	 * Size in bytes of the memory unit counted by the addresses stored in the file (i.e.
+	 * the DWARF ones): 1 when they count bytes, 2 when they count 16 bits words (TMS320
+	 * C1x/C2x/C5x, C54x and C28x), so the address A is the byte address A * 2.
+	 * 0 is the same as 1.
+	 */
+	ut32 addr_unit;
 	char *actual_checksum;
 	char *claimed_checksum;
 	bool pe_overlay;

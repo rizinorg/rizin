@@ -603,6 +603,7 @@ NAME=c6x a SPKERNEL splits its stage and cycle by the ii of its SPLOOP
 FILE=malloc://0x200
 CMDS=<<EOF
 e asm.arch=tms320
+e cfg.bigendian=false
 e analysis.arch=tms320
 e asm.cpu=c674x
 e analysis.cpu=c674x
@@ -632,6 +633,7 @@ NAME=c6x a SPKERNEL without a SPLOOP of its own keeps its stage and cycle field 
 FILE=malloc://64
 CMDS=<<EOF
 e asm.arch=tms320
+e cfg.bigendian=false
 e analysis.arch=tms320
 e asm.cpu=c674x
 e analysis.cpu=c674x
@@ -752,8 +754,8 @@ pd 1 @ 0x819a
 ao 1 @ 0x819a~^jump
 EOF
 EXPECT=<<EOF
-0x00008158      callp .s2 sym.c_strlen,b3
-0x00008178      callp .s2 sym.decrypt,b3
+0x00008158      callp .s2 sym.c_strlen,b3                              ; emulateme_nostd.c:100
+0x00008178      callp .s2 sym.decrypt,b3                               ; emulateme_nostd.c:104
 0x0000819a      callp .s2 sym.uart_write_text,b3
 jump: 0x00008000
 EOF
@@ -907,6 +909,7 @@ NAME=c6x an execute packet does not run across the start of an IO map
 FILE=malloc://32
 CMDS=<<EOF
 e asm.arch=tms320
+e cfg.bigendian=false
 e analysis.arch=tms320
 e asm.cpu=c674x
 e analysis.cpu=c674x
@@ -993,6 +996,7 @@ NAME=c6x fetch-packet header layout prints without a deprecated base suffix
 FILE=malloc://64
 CMDS=<<EOF
 e asm.arch=tms320
+e cfg.bigendian=false
 e asm.cpu=c674x
 e scr.color=0
 e asm.sub.names=true

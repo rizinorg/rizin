@@ -82,12 +82,13 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=c28x: e_entry in words, $C$ labels are not functions, code above the stack
+NAME=c28x: e_entry in words, $C$ labels are not functions, code above the stack, UTF-16 strings of .const
 FILE=bins/tms320/emulateme_nostd.ccsv7.c28x.eabi.dbg.elf
 CMDS=<<EOF
 ieq
 is~L11
 oml. @ entry0
+izq
 aa
 afl~entry0,main
 EOF
@@ -95,8 +96,27 @@ EXPECT=<<EOF
 0x000003d0
  32 0x00000128  0x00000174 LOCAL  NOTYPE    0     $C$L11
  5 fd: 3 +0x00000034 0x00000080 - 0x00000425 r-x fmap.LOAD0
+0x800 32 16 0123456789abcdef
+0x824 46 23 usage: emulateme [key]\n
+0x854 28 14 wrong length.\n
+0x874 22 11 Decrypted: 
+0x890 22 11 wrong key.\n
 0x00000162    8 106          main
 0x0000039e    4 50           sym._args_main
 0x000003d0    2 38           entry0
+EOF
+RUN
+
+NAME=c6x: the strings are at their offsets, also when the first PT_LOAD is not at the start of the file
+FILE=bins/tms320/emulateme_nostd.ccsv7.c674x.eabi.dbg.elf
+CMDS=<<EOF
+izq
+EOF
+EXPECT=<<EOF
+0x8dc0 17 16 0123456789abcdef
+0x8dd1 24 23 usage: emulateme [key]\n
+0x8de9 15 14 wrong length.\n
+0x8df8 12 11 Decrypted: 
+0x8e06 12 11 wrong key.\n
 EOF
 RUN
