@@ -1528,6 +1528,100 @@ bool test_analysis_load() {
 	mu_end;
 }
 
+bool test_analysis_global_var_save() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzFlag *flags = rz_flag_new();
+	rz_flag_bind(flags, &analysis->flb);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	// Untyped global variable should be skipped without aborting remaining globals.
+	RzAnalysisVarGlobal *untyped = rz_analysis_var_global_new("untyped_g", 0x1000);
+	mu_assert_notnull(untyped, "untyped global");
+	mu_assert_true(rz_analysis_var_global_add(analysis, untyped), "add untyped global");
+
+	char *errmsg = NULL;
+	RzType *int_type = rz_type_parse_string_single(analysis->typedb->parser, "int", &errmsg);
+	mu_assert_notnull(int_type, "int type");
+	mu_assert_null(errmsg, "no error");
+	RzAnalysisVarGlobal *typed = rz_analysis_var_global_new("typed_g", 0x2000);
+	mu_assert_notnull(typed, "typed global");
+	rz_analysis_var_global_set_type(typed, int_type);
+	RzTypeConstraint constr = { .cond = RZ_TYPE_COND_EQ, .val = 42 };
+	rz_analysis_var_global_add_constraint(typed, &constr);
+	mu_assert_true(rz_analysis_var_global_add(analysis, typed), "add typed global");
+
+	Sdb *db = sdb_new0();
+	rz_serialize_analysis_global_var_save(db, analysis);
+
+	Sdb *expected = sdb_new0();
+	sdb_set(expected, "0x2000", "{\"name\":\"typed_g\",\"addr\":\"0x2000\",\"type\":\"int\",\"constrs\":[1,42]}");
+	assert_sdb_eq(db, expected, "global var save skips untyped and preserves typed");
+
+	sdb_free(db);
+	sdb_free(expected);
+	rz_analysis_free(analysis);
+	rz_flag_free(flags);
+	mu_end;
+}
+
+bool test_analysis_global_var_load() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzFlag *flags = rz_flag_new();
+	rz_flag_bind(flags, &analysis->flb);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	// Pre-populate a global var (simulating DWARF load before project load) so duplicate
+	// check skips re-parsing non-C type strings and preserves the existing global.
+	char *errmsg = NULL;
+	RzType *pre_type = rz_type_parse_string_single(analysis->typedb->parser, "uint32_t", &errmsg);
+	mu_assert_notnull(pre_type, "pre_type");
+	mu_assert_null(errmsg, "no error");
+	mu_assert_true(rz_analysis_var_global_create(analysis, "existing_g", pre_type, 0x1000), "create existing_g");
+
+	Sdb *db = sdb_new0();
+	// Non-C DWARF type on an already-existing global: skipped before parsing, existing preserved.
+	sdb_set(db, "0x1000", "{\"name\":\"existing_g\",\"addr\":\"0x1000\",\"type\":\"Target.Cpu.Model\"}");
+	// Non-C DWARF type on a new global (e.g. Zig/Rust syntax): skipped with warning, does not abort load.
+	sdb_set(db, "0x2000", "{\"name\":\"Target.s390x.all_features\",\"addr\":\"0x2000\",\"type\":\"Target.Cpu.Feature [50]\"}");
+	// Valid global with constraint: must still load cleanly after/alongside skipped non-C entry.
+	sdb_set(db, "0x3000", "{\"name\":\"good_g\",\"addr\":\"0x3000\",\"type\":\"int\",\"constrs\":[1,42]}");
+
+	bool succ = rz_serialize_analysis_global_var_load(db, analysis, NULL);
+	sdb_free(db);
+	mu_assert_true(succ, "global var load succeeds despite non-C DWARF type");
+
+	RzAnalysisVarGlobal *existing = rz_analysis_var_global_get_byname(analysis, "existing_g");
+	mu_assert_notnull(existing, "existing_g preserved");
+	mu_assert_streq(existing->type->identifier.name, "uint32_t", "existing_g type untouched");
+
+	mu_assert_null(rz_analysis_var_global_get_byname(analysis, "Target.s390x.all_features"),
+		"unparseable non-C global skipped");
+
+	RzAnalysisVarGlobal *good = rz_analysis_var_global_get_byname(analysis, "good_g");
+	mu_assert_notnull(good, "good_g loaded");
+	mu_assert_eq(good->addr, 0x3000, "good_g addr");
+	mu_assert_streq(good->type->identifier.name, "int", "good_g type");
+	mu_assert_eq(rz_vector_len(&good->constraints), 1, "good_g constraints");
+	RzTypeConstraint *c = rz_vector_index_ptr(&good->constraints, 0);
+	mu_assert_eq(c->cond, RZ_TYPE_COND_EQ, "constraint cond");
+	mu_assert_eq(c->val, 42, "constraint val");
+
+	// Structurally invalid entries (missing addr / invalid addr) must fail cleanly.
+	Sdb *bad_db = sdb_new0();
+	sdb_set(bad_db, "0x4000", "{\"name\":\"no_addr\",\"type\":\"int\"}");
+	mu_assert_false(rz_serialize_analysis_global_var_load(bad_db, analysis, NULL), "reject missing addr");
+	sdb_free(bad_db);
+
+	bad_db = sdb_new0();
+	sdb_set(bad_db, "0x4000", "{\"name\":\"bad_addr\",\"addr\":\"not_a_number\",\"type\":\"int\"}");
+	mu_assert_false(rz_serialize_analysis_global_var_load(bad_db, analysis, NULL), "reject invalid addr");
+	sdb_free(bad_db);
+
+	rz_analysis_free(analysis);
+	rz_flag_free(flags);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_switch_op_save);
 	mu_run_test(test_analysis_switch_op_load);
@@ -1539,6 +1633,8 @@ int all_tests() {
 	mu_run_test(test_analysis_function_noreturn_load);
 	mu_run_test(test_analysis_var_save);
 	mu_run_test(test_analysis_var_load);
+	mu_run_test(test_analysis_global_var_save);
+	mu_run_test(test_analysis_global_var_load);
 	mu_run_test(test_analysis_xrefs_save);
 	mu_run_test(test_analysis_xrefs_load);
 	mu_run_test(test_analysis_xrefs_load_unmapped_io);
