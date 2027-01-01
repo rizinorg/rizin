@@ -939,6 +939,48 @@ static bool test_core_print_hexdump_byline_edges(void) {
 	mu_end;
 }
 
+static bool test_function_vars_json(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_analysis_cc_set(core->analysis, "rax example_cc(rdi, rsi)"), "calling convention");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "example", 256, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_true(rz_analysis_function_set_cc(core->analysis, fcn, "example_cc"), "function cc");
+	rz_core_seek(core, 256, true);
+
+	RzCmdStatus status = RZ_CMD_STATUS_INVALID;
+	char *out = rz_core_cmd_str_status(core, "afvlj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "empty function afvlj status");
+	mu_assert_streq_free(out, "{}\n", "empty function afvlj output");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "td \"struct Point { int x; };\""), RZ_CMD_STATUS_OK, "define type");
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzType *type = rz_type_parse_string_single(typedb->parser, "struct Point", NULL);
+	mu_assert_notnull(type, "variable type");
+
+	RzAnalysisVarStorage stack_stor;
+	rz_analysis_var_storage_init_stack(&stack_stor, -8);
+	mu_assert_notnull(rz_analysis_function_set_var(fcn, &stack_stor, type, 0, "local_pt"), "stack var");
+
+	RzAnalysisVarStorage reg_stor;
+	rz_analysis_var_storage_init_reg(&reg_stor, "rdi");
+	mu_assert_notnull(rz_analysis_function_set_var(fcn, &reg_stor, type, 0, "arg_pt"), "reg var");
+	rz_type_free(type);
+
+	out = rz_core_cmd_str_status(core, "afvlj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "populated function afvlj status");
+	mu_assert_streq_free(out,
+		"{\"stack\":[{\"name\":\"local_pt\",\"arg\":false,\"type\":\"struct Point\",\"storage\":{\"type\":\"stack\",\"stack\":-8}}],"
+		"\"reg\":[{\"name\":\"arg_pt\",\"arg\":true,\"type\":\"struct Point\",\"storage\":{\"type\":\"reg\",\"reg\":\"rdi\"}}]}\n",
+		"populated function afvlj output");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -964,6 +1006,7 @@ int all_tests() {
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
 	mu_run_test(test_core_print_hexdump_byline_edges);
+	mu_run_test(test_function_vars_json);
 	return tests_passed != tests_run;
 }
 
