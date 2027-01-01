@@ -30,7 +30,8 @@ bool test_dwarf_addr_get(void) {
 	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 8, 0x1000000000000000ULL), "wraps to entry 1");
 	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 8, 0x1fffffffffffffffULL), "wraps to header");
 	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 8, 0x2000000000000000ULL), "wraps to entry 0");
-
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 0, 8, 0), "zero address size");
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 25, 0), "base past end");
 	rz_bin_dwarf_addr_free(a);
 	mu_end;
 }
