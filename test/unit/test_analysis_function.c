@@ -867,6 +867,65 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+bool test_rz_analysis_fcn_deferred_bb_size(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x200", RZ_PERM_RWX, 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x200");
+	rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0x1000, 0x200);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	core->analysis->opt.nopskip = true;
+	core->analysis->opt.bb_max_size = 16;
+
+	ut8 img[0x200];
+	memset(img, 0x90, sizeof(img));
+	// Function at 0x1000: 20 nops + ret (forces artificial split at bb_max_size=16)
+	img[0x14] = 0xc3;
+	// Function at 0x1040: nop, nop, jz +2 (0x1046), nop, nop, ret (tests nopskip + branch)
+	const ut8 f2[] = { 0x90, 0x90, 0x74, 0x02, 0x90, 0x90, 0xc3 };
+	memcpy(img + 0x40, f2, sizeof(f2));
+	// Function at 0x1080: nop, nop, 6 zero bytes (tests ijmp rollback)
+	const ut8 f3[] = { 0x90, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+	memcpy(img + 0x80, f3, sizeof(f3));
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, img, sizeof(img)), "write img");
+
+	RzAnalysisFunction *fcn1 = rz_analysis_create_function(core->analysis, "fcn_split", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn1, "fcn1");
+	// Keep nopskip disabled for fcn1 so all 20 nops stay intact.
+	core->analysis->opt.nopskip = false;
+	rz_analysis_fcn(core->analysis, fcn1, 0x1000, 0x40, RZ_ANALYSIS_XREF_TYPE_NULL);
+	assert_invariants(core->analysis);
+	mu_assert_eq(rz_analysis_function_min_addr(fcn1), 0x1000, "fcn1 min");
+	mu_assert_eq(rz_analysis_function_max_addr(fcn1), 0x1015, "fcn1 max");
+	RzList *in = rz_analysis_get_blocks_in(core->analysis, 0x1014);
+	mu_assert_eq(rz_list_length(in), 1, "ret byte indexed in bb_tree");
+	rz_list_free(in);
+
+	core->analysis->opt.nopskip = true;
+	RzAnalysisFunction *fcn2 = rz_analysis_function_new(core->analysis);
+	mu_assert_notnull(fcn2, "fcn2");
+	fcn2->name = rz_str_dup("fcn_nop");
+	fcn2->type = RZ_ANALYSIS_FCN_TYPE_FCN;
+	fcn2->addr = 0x1040;
+	rz_analysis_fcn(core->analysis, fcn2, 0x1040, 0x40, RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_true(rz_analysis_add_function(core->analysis, fcn2), "add fcn2");
+	assert_invariants(core->analysis);
+	mu_assert_eq(rz_analysis_function_min_addr(fcn2), 0x1042, "fcn2 skipped leading nops");
+	mu_assert_eq(rz_analysis_function_max_addr(fcn2), 0x1047, "fcn2 max");
+
+	core->analysis->opt.nopskip = false;
+	core->analysis->opt.ijmp = true;
+	RzAnalysisFunction *fcn3 = rz_analysis_create_function(core->analysis, "fcn_zero", 0x1080, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn3, "fcn3");
+	rz_analysis_fcn(core->analysis, fcn3, 0x1080, 0x20, RZ_ANALYSIS_XREF_TYPE_NULL);
+	assert_invariants(core->analysis);
+	mu_assert_eq(rz_analysis_function_max_addr(fcn3), 0x1082, "fcn3 trimmed trailing add [rax], al");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -883,6 +942,7 @@ int all_tests() {
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
+	mu_run_test(test_rz_analysis_fcn_deferred_bb_size);
 	return tests_passed != tests_run;
 }
 
