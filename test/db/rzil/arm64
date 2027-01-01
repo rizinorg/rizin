@@ -408,3 +408,88 @@ EXPECT=<<EOF
 Hello from RzIL!
 EOF
 RUN
+
+NAME=arm64 add/sub with xzr and wzr destination
+FILE=malloc://0x100
+ARGS=-aarm -b64
+CMDS=<<EOF
+e cfg.bigendian=false
+wx 9f031dba
+s 0
+echo -- adcs xzr, x28, x29
+aoi 1
+aezi
+echo -- 1 + 2 (cf=0)
+ar x28=1
+ar x29=2
+ar cf=0
+ar pc=0
+aezs
+ar pstate
+echo -- max + 0 + 1 (cf=1, carry and zero)
+ar x28=0xffffffffffffffff
+ar x29=0
+ar cf=1
+ar pc=0
+aezs
+ar pstate
+wx 3f0002fa
+s 0
+echo -- sbcs xzr, x1, x2
+aoi 1
+ar x1=0
+ar x2=0
+echo -- 0 - 0 - 1 (cf=0, borrow)
+ar cf=0
+ar pc=0
+aezs
+ar pstate
+echo -- 0 - 0 - 0 (cf=1)
+ar cf=1
+ar pc=0
+aezs
+ar pstate
+wx 3f00027a
+s 0
+echo -- sbcs wzr, w1, w2
+aoi 1
+ar x1=5
+ar x2=3
+ar cf=1
+ar pc=0
+aezs
+ar pstate
+wx 3f00029a
+s 0
+echo -- adc xzr, x1, x2
+aoi 1
+ar x1=5
+ar x2=7
+ar cf=1
+ar pc=0
+aezs
+ar x1
+ar pstate
+EOF
+EXPECT=<<EOF
+-- adcs xzr, x28, x29
+0x0 (seq (set a (var x28)) (set b (var x29)) (set r (+ (+ (var x28) (var x29)) (ite (var cf) (bv 64 0x1) (bv 64 0x0)))) (set cf (msb (+ (+ (cast 65 false (var a)) (cast 65 false (var b))) (ite (var cf) (bv 65 0x1) (bv 65 0x0))))) (set vf (&& (! (^^ (msb (var a)) (msb (var b)))) (^^ (msb (var a)) (msb (var r))))) (set zf (is_zero (var r))) (set nf (msb (var r))))
+-- 1 + 2 (cf=0)
+pstate = 0x0000000000000000
+-- max + 0 + 1 (cf=1, carry and zero)
+pstate = 0x0000000060000000
+-- sbcs xzr, x1, x2
+0x0 (seq (set a (var x1)) (set b (var x2)) (set r (- (- (var x1) (var x2)) (ite (var cf) (bv 64 0x0) (bv 64 0x1)))) (set cf (msb (+ (+ (cast 65 false (var a)) (cast 65 false (~ (var b)))) (ite (var cf) (bv 65 0x1) (bv 65 0x0))))) (set vf (&& (^^ (msb (var a)) (msb (var b))) (^^ (msb (var a)) (msb (var r))))) (set zf (is_zero (var r))) (set nf (msb (var r))))
+-- 0 - 0 - 1 (cf=0, borrow)
+pstate = 0x0000000080000000
+-- 0 - 0 - 0 (cf=1)
+pstate = 0x0000000060000000
+-- sbcs wzr, w1, w2
+0x0 (seq (set a (cast 32 false (var x1))) (set b (cast 32 false (var x2))) (set r (- (- (cast 32 false (var x1)) (cast 32 false (var x2))) (ite (var cf) (bv 32 0x0) (bv 32 0x1)))) (set cf (msb (+ (+ (cast 33 false (var a)) (cast 33 false (~ (var b)))) (ite (var cf) (bv 33 0x1) (bv 33 0x0))))) (set vf (&& (^^ (msb (var a)) (msb (var b))) (^^ (msb (var a)) (msb (var r))))) (set zf (is_zero (var r))) (set nf (msb (var r))))
+pstate = 0x0000000020000000
+-- adc xzr, x1, x2
+0x0 nop
+x1 = 0x0000000000000005
+pstate = 0x0000000020000000
+EOF
+RUN

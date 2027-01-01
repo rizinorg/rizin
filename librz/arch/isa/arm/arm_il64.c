@@ -500,8 +500,27 @@ static RzILOpEffect *add_sub(cs_insn *insn) {
 		res = SUB(res, ITE(VARG("cf"), UN(bits, 0), UN(bits, 1)));
 		with_carry = true;
 	}
-	RzILOpEffect *set = write_reg(REGID(0), res);
 	bool update_flags = insn->detail->arm64.update_flags;
+	if (xreg_of_reg(REGID(0)) == ARM64_REG_XZR) {
+		// Destination is XZR/WZR: the result is discarded. Do not pass res to
+		// write_reg(), which would free it (and the a/b pures it owns) and return
+		// NULL; flags (if updated) must be computed from the result value.
+		if (!update_flags) {
+			rz_il_op_pure_free(res);
+			return NOP();
+		}
+		return SEQ6(
+			SETL("a", DUP(a)),
+			SETL("b", DUP(b)),
+			SETL("r", res),
+			SETG("cf", (is_sub ? sub_carry : add_carry)(VARL("a"), VARL("b"), with_carry, bits)),
+			SETG("vf", (is_sub ? sub_overflow : add_overflow)(VARL("a"), VARL("b"), VARL("r"))),
+			update_flags_zn(VARL("r")));
+	}
+	RzILOpEffect *set = write_reg(REGID(0), res);
+	if (!set) {
+		return NULL;
+	}
 	if (update_flags) {
 		return SEQ6(
 			SETL("a", DUP(a)),
