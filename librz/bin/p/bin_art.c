@@ -26,7 +26,7 @@ typedef struct {
 	ut32 oat_data_end;
 	ut32 oat_file_end;
 	/* patch_delta is the amount of the base address the image is relocated, it's signed */
-	ut32 patch_delta;
+	st32 patch_delta;
 	/* image_roots: address of an array of objects needed to initialize */
 	ut32 image_roots;
 	ut32 compile_pic;
@@ -67,13 +67,29 @@ typedef struct {
 	Sdb *kv;
 	char version[ART_VERSION_SIZE];
 	ArtHeader header;
+	ut64 file_size;
 } ArtObj;
 
-static ut32 *art_field_value(const ArtObj *ao, const ArtField *field) {
+static ut32 *art_field_ptr(ArtObj *ao, const ArtField *field) {
 	return (ut32 *)((ut8 *)&ao->header + field->offset);
 }
 
+static ut32 art_field_value(const ArtObj *ao, const ArtField *field) {
+	return *(const ut32 *)((const ut8 *)&ao->header + field->offset);
+}
+
+static bool check_buffer(RzBuffer *buf) {
+	ut8 magic[ART_MAGIC_SIZE];
+	return rz_buf_read_at(buf, 0, magic, sizeof(magic)) == sizeof(magic) &&
+		!memcmp(magic, ART_MAGIC, sizeof(magic));
+}
+
 static bool art_parse_header(ArtObj *ao, RzBuffer *buf) {
+	// the plugin can also be forced with -F
+	if (!check_buffer(buf)) {
+		RZ_LOG_ERROR("art: wrong magic\n");
+		return false;
+	}
 	ut64 offset = ART_MAGIC_SIZE;
 	if (!rz_buf_read_offset(buf, &offset, (ut8 *)ao->version, sizeof(ao->version))) {
 		RZ_LOG_ERROR("art: truncated header\n");
@@ -84,12 +100,26 @@ static bool art_parse_header(ArtObj *ao, RzBuffer *buf) {
 		return false;
 	}
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(art_fields); i++) {
-		if (!rz_buf_read_le32_offset(buf, &offset, art_field_value(ao, &art_fields[i]))) {
+		if (!rz_buf_read_le32_offset(buf, &offset, art_field_ptr(ao, &art_fields[i]))) {
 			RZ_LOG_ERROR("art: truncated header\n");
 			return false;
 		}
 	}
 	return true;
+}
+
+static bool art_is_in_file(const ArtObj *ao, ut32 offset, ut32 size) {
+	return (ut64)offset + size <= ao->file_size;
+}
+
+static void art_check_sections(const ArtObj *ao) {
+	const ArtHeader *art = &ao->header;
+	if (!art_is_in_file(ao, 0, art->image_size)) {
+		RZ_LOG_WARN("art: the image is bigger than the file\n");
+	}
+	if (art->bitmap_size && !art_is_in_file(ao, art->bitmap_offset, art->bitmap_size)) {
+		RZ_LOG_WARN("art: section bitmap is out of bounds\n");
+	}
 }
 
 static void art_fill_sdb(Sdb *db, const ArtObj *ao) {
@@ -122,10 +152,12 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 	if (!ao) {
 		return false;
 	}
-	if (!art_parse_header(ao, buf) || !(ao->kv = sdb_new0())) {
+	ao->file_size = rz_buf_size(buf);
+	if (ao->file_size == UT64_MAX || !art_parse_header(ao, buf) || !(ao->kv = sdb_new0())) {
 		free(ao);
 		return false;
 	}
+	art_check_sections(ao);
 	art_fill_sdb(ao->kv, ao);
 	sdb_ns_set(sdb, "info", ao->kv);
 	obj->bin_obj = ao;
@@ -133,9 +165,12 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 }
 
 static void destroy(RzBinFile *bf) {
+	if (!bf || !bf->o || !bf->o->bin_obj) {
+		return;
+	}
 	ArtObj *ao = bf->o->bin_obj;
 	sdb_free(ao->kv);
-	free(ao);
+	RZ_FREE(bf->o->bin_obj);
 }
 
 static ut64 baddr(RzBinFile *bf) {
@@ -172,12 +207,6 @@ static RzBinInfo *info(RzBinFile *bf) {
 	return ret;
 }
 
-static bool check_buffer(RzBuffer *buf) {
-	ut8 magic[ART_MAGIC_SIZE];
-	return rz_buf_read_at(buf, 0, magic, sizeof(magic)) == sizeof(magic) &&
-		!memcmp(magic, ART_MAGIC, sizeof(magic));
-}
-
 static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 	RzPVector *ret = rz_pvector_new(free);
 	if (ret) {
@@ -190,12 +219,8 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 	return ret;
 }
 
-static void art_add_section(const ArtObj *ao, ut64 file_size, RzPVector /*<RzBinSection *>*/ *sections, const char *name, ut32 offset, ut32 size) {
-	if (!size) {
-		return;
-	}
-	if ((ut64)offset + size > file_size) {
-		RZ_LOG_WARN("art: section %s is out of bounds\n", name);
+static void art_add_section(const ArtObj *ao, RzPVector /*<RzBinSection *>*/ *sections, const char *name, ut32 offset, ut32 size) {
+	if (!size || !art_is_in_file(ao, offset, size)) {
 		return;
 	}
 	RzBinSection *section = RZ_NEW0(RzBinSection);
@@ -208,21 +233,22 @@ static void art_add_section(const ArtObj *ao, ut64 file_size, RzPVector /*<RzBin
 	section->vaddr = (ut64)ao->header.image_begin + offset;
 	section->vsize = size;
 	section->perm = RZ_PERM_R;
-	rz_pvector_push(sections, section);
+	if (!section->name || !rz_pvector_push(sections, section)) {
+		rz_bin_section_free(section);
+	}
 }
 
 static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
-	const ArtObj *ao = bf->o->bin_obj;
-	if (!ao) {
+	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
+	const ArtObj *ao = bf->o->bin_obj;
 	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 	if (!ret) {
 		return NULL;
 	}
-	const ut64 file_size = rz_buf_size(bf->buf);
-	art_add_section(ao, file_size, ret, "load", 0, RZ_MIN(ao->header.image_size, file_size));
-	art_add_section(ao, file_size, ret, "bitmap", ao->header.bitmap_offset, ao->header.bitmap_size);
+	art_add_section(ao, ret, "load", 0, RZ_MIN(ao->header.image_size, ao->file_size));
+	art_add_section(ao, ret, "bitmap", ao->header.bitmap_offset, ao->header.bitmap_size);
 	return ret;
 }
 
@@ -241,7 +267,7 @@ static RzStructuredData *art_structure(RzBinFile *bf) {
 	}
 	rz_structured_data_map_add_string(art, "version", ao->version);
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(art_fields); i++) {
-		const ut32 value = *art_field_value(ao, &art_fields[i]);
+		const ut32 value = art_field_value(ao, &art_fields[i]);
 		switch (art_fields[i].type) {
 		case ART_FIELD_HEX:
 			rz_structured_data_map_add_unsigned(art, art_fields[i].name, value, true);
