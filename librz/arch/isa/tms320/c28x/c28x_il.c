@@ -42,6 +42,24 @@
  */
 #define C28X_VAL_LOCAL "_val"
 
+/**
+ * \brief Name of the local holding the shadow address of a repeated
+ * instruction (see c28x_shadow_start()).
+ */
+#define C28X_SHADOW_LOCAL "_rsa"
+
+/**
+ * \brief Name of the local telling which accumulator a repeated MACF32 uses
+ * (see c28x_fpu_macf32_cycle()).
+ */
+#define C28X_ODD_LOCAL "_rodd"
+
+/**
+ * \brief Width of RPTC in the register profile: the widest count of RPT (see
+ * \ref C28xConfig.rptc_bits).
+ */
+#define C28X_RPTC_BITS 16
+
 /* helpers */
 
 /**
@@ -184,6 +202,19 @@ static RzILOpEffect *c28x_circ_update(const C28xOperand *m) {
 		SETG("arp", UN(3, 6)));
 }
 
+/** \brief Emit any pre-access pointer update, or NULL when there is none. */
+static RzILOpEffect *c28x_ea_pre(const C28xOperand *m) {
+	const ut32 step = c28x_step(m);
+	switch (m->mode) {
+	case C28X_AM_SP_PREDEC:
+		return SETG("sp", SUB(VARG("sp"), UN(16, step)));
+	case C28X_AM_XAR_PREDEC:
+		return SETG(c28x_xar_name(m->arn), SUB(VARG(c28x_xar_name(m->arn)), UN(32, step)));
+	default:
+		return NULL;
+	}
+}
+
 /**
  * \brief Emit any pre-access pointer update and latch the effective address.
  * \return an effect, or NULL if \p m is not a memory operand this lifts
@@ -191,7 +222,6 @@ static RzILOpEffect *c28x_circ_update(const C28xOperand *m) {
  * The address is left in the local named \ref C28X_EA_LOCAL as a word address.
  */
 static RzILOpEffect *c28x_ea_begin(const C28xOperand *m) {
-	const ut32 step = c28x_step(m);
 	switch (m->mode) {
 	case C28X_AM_DP:
 		// 32bitDataAddr(21:6) = DP, (5:0) = 6bit (SPRU430F section 5.4)
@@ -206,15 +236,12 @@ static RzILOpEffect *c28x_ea_begin(const C28xOperand *m) {
 		return SETL(C28X_EA_LOCAL, UNSIGNED(32, VARG("sp")));
 	case C28X_AM_SP_PREDEC:
 		// the decrement happens first, then the access uses the new SP
-		return SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, step))),
-			SETL(C28X_EA_LOCAL, UNSIGNED(32, VARG("sp"))));
+		return SEQ2(c28x_ea_pre(m), SETL(C28X_EA_LOCAL, UNSIGNED(32, VARG("sp"))));
 	case C28X_AM_XAR_POSTINC:
 	case C28X_AM_XAR_NONE:
 		return SETL(C28X_EA_LOCAL, VARG(c28x_xar_name(m->arn)));
 	case C28X_AM_XAR_PREDEC:
-		return SEQ2(SETG(c28x_xar_name(m->arn),
-				    SUB(VARG(c28x_xar_name(m->arn)), UN(32, step))),
-			SETL(C28X_EA_LOCAL, VARG(c28x_xar_name(m->arn))));
+		return SEQ2(c28x_ea_pre(m), SETL(C28X_EA_LOCAL, VARG(c28x_xar_name(m->arn))));
 	case C28X_AM_XAR_AR0:
 	case C28X_AM_XAR_AR1:
 		// AR0/AR1 are added as unsigned 16-bit values; XARn's upper half
@@ -605,6 +632,8 @@ RZ_IPI bool c28x_is_mem(const C28xOperand *o) {
 	return o->kind == C28X_OP_MEM && o->mode != C28X_AM_REG;
 }
 
+static RzILOpEffect *c28x_nz_moved(RZ_NULLABLE RZ_OWN RzILOpEffect *move, const C28xOperand *o, bool wide);
+
 /**
  * \brief MOV AX,loc16 and MOVL <32-bit reg>,loc32: load a register from memory.
  */
@@ -619,6 +648,7 @@ static RzILOpEffect *c28x_lift_load_reg(const C28xInsn *insn, bool wide, bool cl
 	} else {
 		body = c28x_write16(&insn->ops[0], c28x_ea_load(16), clear_high);
 	}
+	body = c28x_nz_moved(body, &insn->ops[0], wide);
 	return body ? c28x_with_ea(&insn->ops[1], body) : NULL;
 }
 
@@ -655,15 +685,15 @@ static RzILOpEffect *c28x_lift_move_reg(const C28xInsn *insn, bool wide, bool cl
 			return NULL;
 		}
 		if (insn->ops[1].kind == C28X_OP_IMM) {
-			return SETG(dst, UN(32, (ut64)insn->ops[1].imm));
+			return c28x_nz_moved(SETG(dst, UN(32, (ut64)insn->ops[1].imm)), &insn->ops[0], true);
 		}
 		const char *src = c28x_reg32(&insn->ops[1]);
-		return src ? SETG(dst, VARG(src)) : NULL;
+		return src ? c28x_nz_moved(SETG(dst, VARG(src)), &insn->ops[0], true) : NULL;
 	}
 	RzILOpPure *src = insn->ops[1].kind == C28X_OP_IMM
 		? UN(16, (ut64)insn->ops[1].imm)
 		: c28x_read16(&insn->ops[1]);
-	return src ? c28x_write16(&insn->ops[0], src, clear_high) : NULL;
+	return src ? c28x_nz_moved(c28x_write16(&insn->ops[0], src, clear_high), &insn->ops[0], false) : NULL;
 }
 
 /**
@@ -808,6 +838,32 @@ static RzILOpEffect *c28x_nz16(const C28xOperand *o) {
 		return NULL;
 	}
 	return SEQ2(SETG("n", MSB(a)), SETG("z", IS_ZERO(b)));
+}
+
+/**
+ * \brief A move to \p o, followed by the N and Z flags it sets.
+ *
+ * A move sets them only when it writes AL or AH (MOV, MOVB) or ACC (MOVL,
+ * MOVB), named as a register or as @AX / @ACC (SPRU430F, MOV AX,loc16 and
+ * MOVL ACC,loc32).
+ *
+ * \param move The effect of the move
+ * \param o The destination of the move
+ * \param wide Whether the move writes 32 bits
+ * \return The move with the flags, \p move when it sets none, or NULL when \p move is NULL
+ */
+static RzILOpEffect *c28x_nz_moved(RZ_NULLABLE RZ_OWN RzILOpEffect *move, const C28xOperand *o, bool wide) {
+	const bool is_reg = o->kind == C28X_OP_REG || (o->kind == C28X_OP_MEM && o->mode == C28X_AM_REG);
+	if (!move || !is_reg) {
+		return move;
+	}
+	RzILOpEffect *nz = NULL;
+	if (wide && o->reg == C28X_REG_ACC) {
+		nz = c28x_nz_acc();
+	} else if (!wide && (o->reg == C28X_REG_AL || o->reg == C28X_REG_AH)) {
+		nz = c28x_nz16(o);
+	}
+	return nz ? SEQ2(move, nz) : move;
 }
 
 /* products */
@@ -1457,26 +1513,60 @@ static RzILOpEffect *c28x_lift_minmax(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 }
 
 /**
- * \brief "rs" = ACC - [loc32], flagged, counted and saturated as SUBL is.
+ * \brief "rs" = \p a +/- \p b, flagged, counted and saturated as ADDL and SUBL are.
  *
- * SUBRL stores the difference back to its loc32 and leaves ACC alone, so the
- * flags follow the stored value, as SUBR's do; SPRU430F's SUBRL flag text
- * names ACC, copied from SUBL.
+ * The instructions which store the result to their loc32 and leave ACC alone
+ * (ADDL loc32,ACC, SUBL loc32,ACC and SUBRL loc32,ACC) set the flags from the
+ * stored value, as SUBR does; SPRU430F's flag text names ACC, copied from the
+ * ACC forms.
+ *
+ * \param a The first operand
+ * \param b The second operand
+ * \param sub Whether \p b is subtracted
+ * \return The effect, which leaves the result in the local "rs"
  */
-static RzILOpEffect *c28x_rsub32(void) {
-	RzILOpPure *diff = LOGXOR(VARL("oa"), VARL("av"));
-	RzILOpPure *ovf = MSB(LOGAND(diff, LOGXOR(VARL("oa"), VARL("na"))));
+static RzILOpEffect *c28x_addsub32(RZ_OWN RzILOpPure *a, RZ_OWN RzILOpPure *b, bool sub) {
+	RzILOpPure *ovf = sub
+		? MSB(LOGAND(LOGXOR(VARL("oa"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))))
+		: MSB(LOGAND(LOGXOR(VARL("na"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))));
 	RzILOpPure *sat = ITE(MSB(VARL("oa")), UN(32, 0x80000000), UN(32, 0x7fffffff));
 	RzILOpPure *up = ADD(VARG("ovc"), UN(6, 1));
 	RzILOpPure *ovc = ITE(MSB(VARL("na")), up, SUB(VARG("ovc"), UN(6, 1)));
 	RzILOpPure *counted = AND(VARL("ovf"), INV(VARG("ovm")));
-	RzILOpPure *nb = INV(ULT(VARL("oa"), VARL("av")));
-	return SEQ8(SETL("oa", VARG("acc")), SETL("av", VARL(C28X_VAL_LOCAL)),
-		SETL("na", SUB(VARL("oa"), VARL("av"))), SETL("ovf", ovf),
+	// carry is set by a carry out and cleared by a borrow
+	RzILOpPure *carry = sub ? INV(ULT(VARL("oa"), VARL("av"))) : ULT(VARL("na"), VARL("oa"));
+	return SEQ8(SETL("oa", a), SETL("av", b),
+		SETL("na", sub ? SUB(VARL("oa"), VARL("av")) : ADD(VARL("oa"), VARL("av"))), SETL("ovf", ovf),
 		SETL("rs", ITE(AND(VARG("ovm"), VARL("ovf")), sat, VARL("na"))),
-		SEQ2(SETG("v", OR(VARG("v"), VARL("ovf"))), SETG("c", nb)),
+		SEQ2(SETG("v", OR(VARG("v"), VARL("ovf"))), SETG("c", carry)),
 		SETG("ovc", ITE(counted, ovc, VARG("ovc"))),
 		SEQ2(SETG("n", MSB(VARL("rs"))), SETG("z", IS_ZERO(VARL("rs")))));
+}
+
+/**
+ * \brief ADDL loc32,ACC, SUBL loc32,ACC and SUBRL loc32,ACC: the location takes
+ * itself plus ACC, itself minus ACC, or ACC minus itself.
+ *
+ * \param o The loc32
+ * \param id The instruction
+ * \return The effect, or NULL when \p o is not a location this lifts
+ */
+static RzILOpEffect *c28x_loc32_acc(const C28xOperand *o, C28xInsnId id) {
+	const bool reverse = id == C28X_INS_SUBRL;
+	const bool sub = id != C28X_INS_ADDL;
+	RzILOpPure *a = reverse ? VARG("acc") : VARL(C28X_VAL_LOCAL);
+	RzILOpPure *b = reverse ? VARL(C28X_VAL_LOCAL) : VARG("acc");
+	if (c28x_is_mem(o)) {
+		RzILOpEffect *load = SETL(C28X_VAL_LOCAL, c28x_ea_load(32));
+		return c28x_with_ea(o, SEQ3(load, c28x_addsub32(a, b, sub), c28x_ea_store(VARL("rs"))));
+	}
+	const char *r = c28x_reg32(o);
+	if (!r) {
+		rz_il_op_pure_free(a);
+		rz_il_op_pure_free(b);
+		return NULL;
+	}
+	return SEQ3(SETL(C28X_VAL_LOCAL, VARG(r)), c28x_addsub32(a, b, sub), SETG(r, VARL("rs")));
 }
 
 /**
@@ -1497,15 +1587,7 @@ static RzILOpEffect *c28x_lift_subr(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 		RzILOpEffect *tail = SEQ2(SETL("b16", VARL(C28X_VAL_LOCAL)), alu);
 		return c28x_rmw16(o, SEQ2(SETL("a16", ax), tail));
 	}
-	if (c28x_is_mem(o)) {
-		RzILOpEffect *load = SETL(C28X_VAL_LOCAL, c28x_ea_load(32));
-		return c28x_with_ea(o, SEQ3(load, c28x_rsub32(), c28x_ea_store(VARL("rs"))));
-	}
-	const char *r = c28x_reg32(o);
-	if (!r) {
-		return NULL;
-	}
-	return SEQ3(SETL(C28X_VAL_LOCAL, VARG(r)), c28x_rsub32(), SETG(r, VARL("rs")));
+	return c28x_loc32_acc(o, insn->id);
 }
 
 /**
@@ -2278,8 +2360,24 @@ static RzILOpEffect *c28x_lift_ffc(const C28xInsn *insn, ut64 pc) {
 	return SEQ2(SETG("xar7", c28x_return_word(insn, pc)), JMP(UN(32, (ut64)insn->ops[1].imm)));
 }
 
-static RzILOpEffect *c28x_lift_nop(RZ_UNUSED const C28xInsn *insn, RZ_UNUSED ut64 pc) {
-	return NOP();
+/**
+ * \brief NOP {*ind}{ARPn}: no access, but the pointer update of the indirect
+ * mode and the ARP change still happen (SPRU430F "NOP"), so RPT || NOP *XARn++
+ * steps a pointer.
+ */
+static RzILOpEffect *c28x_lift_nop(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
+	if (insn->nops < 1 || !c28x_is_mem(&insn->ops[0])) {
+		return NOP();
+	}
+	RzILOpEffect *pre = c28x_ea_pre(&insn->ops[0]);
+	RzILOpEffect *post = c28x_ea_end(&insn->ops[0]);
+	if (pre && post) {
+		return SEQ2(pre, post);
+	}
+	if (pre) {
+		return pre;
+	}
+	return post ? post : NOP();
 }
 
 static RzILOpEffect *c28x_lift_mov(const C28xInsn *insn, ut64 pc) {
@@ -2338,9 +2436,9 @@ static RzILOpEffect *c28x_lift_movb(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 		// writes only the named half
 		const char *w = c28x_reg32(&insn->ops[0]);
 		if (w) {
-			return SETG(w, UN(32, (ut64)insn->ops[1].imm & 0xff));
+			return c28x_nz_moved(SETG(w, UN(32, (ut64)insn->ops[1].imm & 0xff)), &insn->ops[0], true);
 		}
-		return c28x_write16(&insn->ops[0], UN(16, (ut64)insn->ops[1].imm & 0xff), false);
+		return c28x_nz_moved(c28x_write16(&insn->ops[0], UN(16, (ut64)insn->ops[1].imm & 0xff), false), &insn->ops[0], false);
 	}
 	if (insn->nops == 3 && insn->ops[2].kind == C28X_OP_COND &&
 		insn->ops[1].kind == C28X_OP_IMM) {
@@ -2419,6 +2517,11 @@ static RzILOpEffect *c28x_lift_add_sub(const C28xInsn *insn, RZ_UNUSED ut64 pc) 
 	if (c28x_is_p_pm(insn)) {
 		return c28x_acc_p_pm(id == C28X_INS_SUBL);
 	}
+	if ((id == C28X_INS_ADDL || id == C28X_INS_SUBL) && insn->nops == 2 &&
+		insn->ops[0].kind == C28X_OP_MEM && c28x_is_acc(&insn->ops[1])) {
+		// ADDL loc32,ACC and SUBL loc32,ACC
+		return c28x_loc32_acc(&insn->ops[0], id);
+	}
 	// ADD/SUB ACC,loc16 (with any shift suffix) and the loc32 forms
 	const bool is_add = id == C28X_INS_ADD || id == C28X_INS_ADDL;
 	const bool is_sub = id == C28X_INS_SUB || id == C28X_INS_SUBL;
@@ -2438,7 +2541,7 @@ static RzILOpEffect *c28x_lift_add_sub(const C28xInsn *insn, RZ_UNUSED ut64 pc) 
 		if (!v) {
 			return NULL;
 		}
-		RzILOpPure *ext = wide ? v : ITE(VARG("sxm"), SIGNED(32, v), UNSIGNED(32, DUP(v)));
+		RzILOpPure *ext = wide ? v : c28x_apply_shift(insn, ITE(VARG("sxm"), SIGNED(32, v), UNSIGNED(32, DUP(v))));
 		return c28x_acc_addsub(ext, is_sub);
 	}
 	if ((is_add || is_sub) && insn->nops == 2 &&
@@ -2463,68 +2566,70 @@ static RzILOpEffect *c28x_lift_logic(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	return c28x_lift_alu_more(insn);
 }
 
+/**
+ * \brief The flags of a compare: N, Z and C of \p lhs - \p rhs, which is discarded.
+ *
+ * The compares assume infinite precision for N (SPRU430F "CMP", "CMPB" and
+ * "CMPL"): 0x8000 - 0x0001 is negative, so N is the signed \p lhs < \p rhs, not
+ * the sign of the difference. C is set unless the subtraction borrows.
+ *
+ * \param lhs The left operand
+ * \param rhs The right operand, as wide as \p lhs
+ * \return The effect, or NULL when an operand is NULL
+ */
+static RZ_OWN RzILOpEffect *c28x_cmp_flags(RZ_NULLABLE RZ_OWN RzILOpPure *lhs, RZ_NULLABLE RZ_OWN RzILOpPure *rhs) {
+	if (!lhs || !rhs) {
+		rz_il_op_pure_free(lhs);
+		rz_il_op_pure_free(rhs);
+		return NULL;
+	}
+	return SEQ5(
+		SETL("cl", lhs),
+		SETL("cr", rhs),
+		SETG("n", SLT(VARL("cl"), VARL("cr"))),
+		SETG("z", EQ(VARL("cl"), VARL("cr"))),
+		SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+}
+
+/**
+ * \brief CMP AX,loc16, CMP loc16,#16bitSigned, CMPL ACC,loc32 and CMPL ACC,P << PM:
+ * only N, Z and C are set (see c28x_cmp_flags()).
+ */
 static RzILOpEffect *c28x_lift_cmp(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	const C28xInsnId id = insn->id;
 	if (c28x_is_p_pm(insn)) {
-		// CMPL ACC,P << PM: N, Z and C from ACC - (P << PM)
-		return SEQ5(SETL("pv", VARG("p")), SETL("cl", VARG("acc")),
-			SETL("cr", c28x_pm_shifted()),
-			SEQ2(SETL("cd", SUB(VARL("cl"), VARL("cr"))), c28x_nz("cd")),
-			SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+		// CMPL ACC,P << PM
+		return SEQ2(SETL("pv", VARG("p")), c28x_cmp_flags(VARG("acc"), c28x_pm_shifted()));
 	}
-	// CMP/CMPL: the difference is discarded, only N/Z/C are set
-	if ((id == C28X_INS_CMP || id == C28X_INS_CMPL) && insn->nops == 2 &&
-		insn->ops[0].kind == C28X_OP_REG) {
-		const bool wide = id == C28X_INS_CMPL;
-		RzILOpPure *lhs = c28x_cmp_lhs(&insn->ops[0], wide);
-		if (!lhs) {
-			return NULL;
-		}
-		RzILOpEffect *body = SEQ4(
-			SETL("cl", lhs),
-			SETL("cd", SUB(VARL("cl"), VARL(C28X_VAL_LOCAL))),
-			c28x_nz("cd"),
-			SETG("c", INV(ULT(VARL("cl"), VARL(C28X_VAL_LOCAL)))));
-		if (c28x_is_mem(&insn->ops[1])) {
-			return c28x_with_val(&insn->ops[1], wide ? 32 : 16, body);
-		}
-		rz_il_op_effect_free(body);
-		RzILOpPure *rhs = c28x_reg_direct(&insn->ops[1], wide);
-		if (!rhs && insn->ops[1].kind == C28X_OP_IMM) {
-			rhs = UN(wide ? 32 : 16, (ut64)insn->ops[1].imm);
-		}
-		if (!rhs) {
-			return NULL;
-		}
-		RzILOpPure *l2 = c28x_cmp_lhs(&insn->ops[0], wide);
-		if (!l2) {
-			rz_il_op_pure_free(rhs);
-			return NULL;
-		}
-		return SEQ4(
-			SETL("cl", l2),
-			SETL("cr", rhs),
-			SEQ2(SETL("cd", SUB(VARL("cl"), VARL("cr"))), c28x_nz("cd")),
-			SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+	if ((id != C28X_INS_CMP && id != C28X_INS_CMPL) || insn->nops != 2) {
+		return NULL;
 	}
-	return NULL;
+	const C28xOperand *lhs = &insn->ops[0];
+	const C28xOperand *rhs = &insn->ops[1];
+	if (id == C28X_INS_CMP && lhs->kind == C28X_OP_MEM && rhs->kind == C28X_OP_IMM) {
+		// CMP loc16,#16bitSigned: [loc16] - the constant, memory or register
+		return c28x_with_src(lhs, 16, c28x_cmp_flags(VARL(C28X_VAL_LOCAL), UN(16, (ut64)rhs->imm & 0xffff)));
+	}
+	if (lhs->kind != C28X_OP_REG) {
+		return NULL;
+	}
+	const bool wide = id == C28X_INS_CMPL;
+	if (c28x_is_mem(rhs)) {
+		return c28x_with_val(rhs, wide ? 32 : 16, c28x_cmp_flags(c28x_cmp_lhs(lhs, wide), VARL(C28X_VAL_LOCAL)));
+	}
+	RzILOpPure *value = c28x_reg_direct(rhs, wide);
+	if (!value && rhs->kind == C28X_OP_IMM) {
+		value = UN(wide ? 32 : 16, (ut64)rhs->imm);
+	}
+	return c28x_cmp_flags(c28x_cmp_lhs(lhs, wide), value);
 }
 
 static RzILOpEffect *c28x_lift_cmpb(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
-	const C28xInsnId id = insn->id;
 	// CMPB AX,#8bit compares against a zero-extended constant
-	if (id == C28X_INS_CMPB && insn->nops == 2 && insn->ops[1].kind == C28X_OP_IMM) {
-		RzILOpPure *lhs = c28x_read16(&insn->ops[0]);
-		if (!lhs) {
-			return NULL;
-		}
-		return SEQ4(
-			SETL("cl", lhs),
-			SETL("cr", UN(16, (ut64)insn->ops[1].imm & 0xff)),
-			SEQ2(SETL("cd", SUB(VARL("cl"), VARL("cr"))), c28x_nz("cd")),
-			SETG("c", INV(ULT(VARL("cl"), VARL("cr")))));
+	if (insn->id != C28X_INS_CMPB || insn->nops != 2 || insn->ops[1].kind != C28X_OP_IMM) {
+		return NULL;
 	}
-	return NULL;
+	return c28x_cmp_flags(c28x_read16(&insn->ops[0]), UN(16, (ut64)insn->ops[1].imm & 0xff));
 }
 
 static RzILOpEffect *c28x_lift_movw(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
@@ -2587,11 +2692,12 @@ static RzILOpEffect *c28x_lift_shift_const(const C28xInsn *insn, RZ_UNUSED ut64 
 
 static RzILOpEffect *c28x_lift_tbit(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	const C28xInsnId id = insn->id;
-	// TBIT loc16,#bit: TC receives the tested bit
-	if (id == C28X_INS_TBIT && insn->nops == 2 && c28x_is_mem(&insn->ops[0]) &&
+	// TBIT loc16,#bit: TC receives the tested bit, of a location or of a
+	// register (@AX, @PH, ...)
+	if (id == C28X_INS_TBIT && insn->nops == 2 && insn->ops[0].kind == C28X_OP_MEM &&
 		insn->ops[1].kind == C28X_OP_IMM) {
 		const ut8 bit = (ut8)(insn->ops[1].imm & 0xf);
-		return c28x_with_val(&insn->ops[0], 16,
+		return c28x_with_src(&insn->ops[0], 16,
 			SETG("tc", LSB(SHIFTR0(VARL(C28X_VAL_LOCAL), UN(5, bit)))));
 	}
 	return NULL;
@@ -3037,7 +3143,7 @@ static RzILOpEffect *c28x_lift_arp_adjust(const C28xInsn *insn, RZ_UNUSED ut64 p
 
 /**
  * \brief MOVU ACC,loc16 zero-extends; MOVU loc16,OVC and MOVU OVC,loc16 move
- * OVC.
+ * OVC, and a store to @AX sets N and Z, as MOV loc16,OVC does.
  */
 static RzILOpEffect *c28x_lift_movu(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	if (insn->nops != 2) {
@@ -3053,7 +3159,7 @@ static RzILOpEffect *c28x_lift_movu(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 		return c28x_with_src(s, 16, SETG("ovc", UNSIGNED(6, VARL(C28X_VAL_LOCAL))));
 	}
 	if (s->kind == C28X_OP_REG && s->reg == C28X_REG_OVC) {
-		return c28x_store16(d, UNSIGNED(16, VARG("ovc")));
+		return c28x_store16_nz(d, UNSIGNED(16, VARG("ovc")));
 	}
 	return NULL;
 }
@@ -3248,6 +3354,143 @@ RZ_IPI RZ_OWN RzILOpEffect *c28x_lift(RZ_NONNULL const C28xInsn *insn, ut64 pc) 
 		eff = c28x_lift_vcu(insn, pc);
 	}
 	return eff ? eff : c28x_lift_fpu(insn, pc);
+}
+
+/**
+ * \brief The word address at which repeating \p insn starts, which RPT copies
+ * to a shadow register, or NULL when its repetitions step no address.
+ *
+ * Repeated, PREAD and PWRITE step a copy of XAR7, XPREAD and XPWRITE one of
+ * their page 0x3F address, and MOV *(0:16bit) one of its 16-bit address, by
+ * one word each time; XAR7, AL and the immediate stay (SPRU430F "PREAD",
+ * "XPREAD", "MOV *(0:16bit),loc16").
+ *
+ * \param insn The repeated instruction
+ * \param wide Set for the copy of XAR7, which is stepped in 32 bits, not 16
+ * \return The start, as a word address
+ */
+static RzILOpPure *c28x_shadow_start(const C28xInsn *insn, bool *wide) {
+	*wide = false;
+	if (insn->nops != 2) {
+		return NULL;
+	}
+	switch (insn->id) {
+	case C28X_INS_PREAD:
+	case C28X_INS_PWRITE:
+		*wide = true;
+		return VARG("xar7");
+	case C28X_INS_XPREAD:
+	case C28X_INS_XPWRITE: {
+		const C28xOperand *a = &insn->ops[insn->id == C28X_INS_XPREAD ? 1 : 0];
+		if (a->kind == C28X_OP_PMA_IND) {
+			return UN(16, ((ut64)a->imm / C28X_WORD_BYTES) & 0xffff);
+		}
+		return c28x_is_reg(a, C28X_REG_AL) ? UNSIGNED(16, VARG("acc")) : NULL;
+	}
+	case C28X_INS_MOV: {
+		const C28xOperand *a = insn->ops[0].kind == C28X_OP_DMA ? &insn->ops[0] : &insn->ops[1];
+		return a->kind == C28X_OP_DMA ? UN(16, ((ut64)a->imm / C28X_WORD_BYTES) & 0xffff) : NULL;
+	}
+	default:
+		return NULL;
+	}
+}
+
+/**
+ * \brief One run of a repeated \p insn (see c28x_shadow_start()), at the
+ * address in \ref C28X_SHADOW_LOCAL.
+ */
+static RzILOpEffect *c28x_lift_shadowed(const C28xInsn *insn) {
+	RzILOpPure *addr;
+	if (insn->id == C28X_INS_PREAD || insn->id == C28X_INS_PWRITE) {
+		addr = c28x_byte(LOGAND(VARL(C28X_SHADOW_LOCAL), UN(32, 0x3fffff)));
+	} else if (insn->id == C28X_INS_XPREAD || insn->id == C28X_INS_XPWRITE) {
+		addr = c28x_page3f(VARL(C28X_SHADOW_LOCAL));
+	} else {
+		addr = c28x_byte(UNSIGNED(32, VARL(C28X_SHADOW_LOCAL)));
+	}
+	const bool load = insn->id == C28X_INS_PREAD || insn->id == C28X_INS_XPREAD ||
+		(insn->id == C28X_INS_MOV && insn->ops[1].kind == C28X_OP_DMA);
+	if (load) {
+		return c28x_store16_nz(&insn->ops[0], LOADW(16, addr));
+	}
+	return c28x_with_src(&insn->ops[1], 16, STOREW(addr, VARL(C28X_VAL_LOCAL)));
+}
+
+/**
+ * \brief RPT #8bit and RPT loc16 with the instruction they repeat (SPRU430F "RPT").
+ *
+ * RPTC takes the count N, then \p next runs once and N times more, RPTC
+ * counting down to 0, and the address it accesses through a shadow register
+ * one word further each time (see c28x_shadow_start()). A \p next which is
+ * not repeatable runs once and RPTC is reset to 0. The repeat is not
+ * interruptible, so the IL holds the whole loop.
+ * The count is the low \p rptc_bits of #8bit or of the value of loc16.
+ *
+ * \param insn The RPT
+ * \param next The instruction after it, at \p pc plus the size of \p insn
+ * \param pc The address of \p insn
+ * \param sized Whether the op covers \p next too (RZ_ANALYSIS_OP_MASK_INSN_PKT);
+ * otherwise the IL ends with a jump past \p next, which it has run
+ * \param rptc_bits The bits of the count kept by RPTC, 8 or 16 (see \ref C28xConfig)
+ * \return The effect, or NULL when \p insn is not a RPT or \p next has no IL
+ */
+RZ_IPI RZ_OWN RzILOpEffect *c28x_lift_repeat(RZ_NONNULL const C28xInsn *insn, RZ_NONNULL const C28xInsn *next, ut64 pc, bool sized, ut32 rptc_bits) {
+	rz_return_val_if_fail(insn && next, NULL);
+	if (insn->id != C28X_INS_RPT || insn->nops != 1 || !rptc_bits || rptc_bits > C28X_RPTC_BITS) {
+		return NULL;
+	}
+	const C28xOperand *count = &insn->ops[0];
+	const ut64 at = pc + insn->size;
+	const ut64 mask = rz_num_bitmask((ut8)rptc_bits);
+	RzILOpEffect *load = count->kind == C28X_OP_IMM
+		? SETG("rptc", UN(C28X_RPTC_BITS, (ut64)count->imm & mask))
+		: c28x_with_src(count, 16, SETG("rptc", rptc_bits < C28X_RPTC_BITS ? LOGAND(VARL(C28X_VAL_LOCAL), UN(C28X_RPTC_BITS, mask)) : VARL(C28X_VAL_LOCAL)));
+	bool wide = false;
+	RzILOpPure *start = next->repeatable ? c28x_shadow_start(next, &wide) : NULL;
+	RzILOpEffect *once = NULL;
+	RzILOpEffect *again = NULL;
+	if (start) {
+		RzILOpEffect *first = c28x_lift_shadowed(next);
+		RzILOpEffect *other = c28x_lift_shadowed(next);
+		RzILOpPure *step = ADD(VARL(C28X_SHADOW_LOCAL), UN(wide ? 32 : 16, 1));
+		if (first && other) {
+			once = SEQ2(SETL(C28X_SHADOW_LOCAL, start), first);
+			again = SEQ2(SETL(C28X_SHADOW_LOCAL, step), other);
+		} else {
+			rz_il_op_pure_free(start);
+			rz_il_op_pure_free(step);
+			rz_il_op_effect_free(first);
+			rz_il_op_effect_free(other);
+		}
+	} else if (next->repeatable && next->id == C28X_INS_MACF32) {
+		// the repetitions accumulate in R7H and R3H in turn
+		RzILOpEffect *first = c28x_fpu_macf32_cycle(next, false);
+		RzILOpEffect *odd = c28x_fpu_macf32_cycle(next, true);
+		RzILOpEffect *even = c28x_fpu_macf32_cycle(next, false);
+		if (first && odd && even) {
+			once = SEQ2(SETL(C28X_ODD_LOCAL, IL_FALSE), first);
+			again = SEQ2(SETL(C28X_ODD_LOCAL, INV(VARL(C28X_ODD_LOCAL))), BRANCH(VARL(C28X_ODD_LOCAL), odd, even));
+		} else {
+			rz_il_op_effect_free(first);
+			rz_il_op_effect_free(odd);
+			rz_il_op_effect_free(even);
+		}
+	} else {
+		once = c28x_lift(next, at);
+		again = next->repeatable ? c28x_lift(next, at) : NULL;
+	}
+	if (!load || !once || (next->repeatable && !again)) {
+		rz_il_op_effect_free(load);
+		rz_il_op_effect_free(once);
+		rz_il_op_effect_free(again);
+		return NULL;
+	}
+	RzILOpEffect *rest = again
+		? REPEAT(NON_ZERO(VARG("rptc")), SEQ2(SETG("rptc", SUB(VARG("rptc"), UN(C28X_RPTC_BITS, 1))), again))
+		: SETG("rptc", UN(C28X_RPTC_BITS, 0));
+	RzILOpEffect *eff = SEQ3(load, once, rest);
+	return sized ? eff : SEQ2(eff, JMP(UN(32, at + next->size)));
 }
 
 /**

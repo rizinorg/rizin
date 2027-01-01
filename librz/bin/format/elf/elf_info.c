@@ -2468,6 +2468,26 @@ RZ_IPI ut32 Elf_(rz_bin_elf_addr_scale)(RZ_NONNULL ELFOBJ *bin) {
 }
 
 /**
+ * \brief Encoding of the strings of the object, when the target decides it.
+ *
+ * The char of the TI C2000 and C55x compilers has 16 bits, so their strings are
+ * UTF-16 in the byte order of the object.
+ *
+ * \param bin The ELF object
+ * \return UTF-16 for EM_TI_C2000 and EM_TI_C5500, otherwise RZ_STRING_ENC_GUESS
+ */
+RZ_IPI RzStrEnc Elf_(rz_bin_elf_string_encoding)(RZ_NONNULL ELFOBJ *bin) {
+	rz_return_val_if_fail(bin, RZ_STRING_ENC_GUESS);
+	switch (bin->ehdr.e_machine) {
+	case EM_TI_C2000:
+	case EM_TI_C5500:
+		return Elf_(rz_bin_elf_is_big_endian)(bin) ? RZ_STRING_ENC_UTF16BE : RZ_STRING_ENC_UTF16LE;
+	default:
+		return RZ_STRING_ENC_GUESS;
+	}
+}
+
+/**
  * \brief How many bytes one unit of the object's program memory addresses covers.
  *
  * The Microchip PIC baseline and midrange families address the program memory in

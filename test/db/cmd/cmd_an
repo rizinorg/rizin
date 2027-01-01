@@ -51,3 +51,20 @@ jumptarget
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=an fails where nothing is referenced
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 90
+anj
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find a variable, function, flag or address referenced at 0x0.
+EOF
+EXIT_STATUS=1
+RUN

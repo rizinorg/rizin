@@ -4544,14 +4544,14 @@ aoi 1 @ 0x84ec~0x8084?
 aoi 1 @ 0x84ec~0x808a?
 EOF
 EXPECT=<<EOF
-0x000084ec      [a0]  ldw .d2 *+b5[0x1],b7
+0x000084ec      [a0]  ldw .d2 *+b5[0x1],b7                             ; emulateme_nostd.c:95
 0x000084f0      ||    [a0] b .s1 loc._C_L18
-0x000084f4      [a0]  b .s1 sym.c_strlen
+0x000084f4      [a0]  b .s1 sym.c_strlen                               ; emulateme_nostd.c:100
 ;-- c_strlen:
-0x00008084      ldb   .d1 *a4,a0
-0x00008086      mvk   .l1 0x0,a3
+0x00008084      ldb   .d1 *a4,a0                                       ; emulateme_nostd.c:60
+0x00008086      mvk   .l1 0x0,a3                                       ; emulateme_nostd.c:63
 0x00008088      nop   3
-0x0000808a      [a0]  mvk .l2 0x1,b0
+0x0000808a      [a0]  mvk .l2 0x1,b0                                   ; emulateme_nostd.c:64
 0x0000808c      ||    [!a0] bnop .s1 loc._C_L8,0x5
 1
 0

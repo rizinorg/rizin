@@ -708,6 +708,45 @@ static bool test_search_crypto_chunk_boundary(void) {
 	mu_end;
 }
 
+static bool test_search_pattern_find(void) {
+	const ut8 data[] = "ABCDABCDABCDXYXYXY";
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "io");
+	mu_assert_notnull(rz_io_open_at(io, "malloc://18", RZ_PERM_RW, 0644, 0, NULL), "open");
+	mu_assert_true(rz_io_write_at(io, 0, data, 18), "write");
+	RzSearch *s = rz_search_new(RZ_SEARCH_PATTERN);
+	mu_assert_notnull(s, "search");
+	rz_io_bind(io, &s->iob);
+	rz_search_pattern_size(s, 3);
+
+	RzPVector *patterns = rz_search_pattern_find(s, 0, 18);
+	mu_assert_notnull(patterns, "patterns");
+	mu_assert_eq(rz_pvector_len(patterns), 2, "patterns found");
+	RzSearchPattern *pattern = rz_pvector_at(patterns, 0);
+	mu_assert_eq(pattern->size, 3, "size");
+	mu_assert_memeq(pattern->bytes, (const ut8 *)"ABC", 3, "bytes of the first pattern");
+	mu_assert_eq(rz_vector_len(pattern->addresses), 3, "addresses of the first pattern");
+	mu_assert_eq(*(ut64 *)rz_vector_index_ptr(pattern->addresses, 0), 0, "first address");
+	mu_assert_eq(*(ut64 *)rz_vector_index_ptr(pattern->addresses, 2), 8, "last address");
+	pattern = rz_pvector_at(patterns, 1);
+	mu_assert_memeq(pattern->bytes, (const ut8 *)"DAB", 3, "bytes of the second pattern");
+	mu_assert_eq(rz_vector_len(pattern->addresses), 2, "addresses of the second pattern");
+	mu_assert_eq(*(ut64 *)rz_vector_index_ptr(pattern->addresses, 1), 7, "second address");
+	rz_pvector_free(patterns);
+
+	patterns = rz_search_pattern_find(s, 12, 18);
+	mu_assert_notnull(patterns, "patterns of a range");
+	mu_assert_eq(rz_pvector_len(patterns), 0, "the occurrences of a pattern do not overlap");
+	rz_pvector_free(patterns);
+
+	rz_search_pattern_size(s, 0);
+	mu_assert_null(rz_search_pattern_find(s, 0, 18), "invalid pattern size");
+
+	rz_search_free(s);
+	rz_io_free(io);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_search_not_interrupted);
 	mu_run_test(test_search_interrupted);
@@ -719,6 +758,7 @@ int all_tests() {
 	mu_run_test(test_search_regexp_keyword_str);
 	mu_run_test(test_search_crypto_element_size);
 	mu_run_test(test_search_crypto_chunk_boundary);
+	mu_run_test(test_search_pattern_find);
 	return tests_passed != tests_run;
 }
 

@@ -4507,15 +4507,19 @@ static void analysis_mark_xrefs_as_data(RzCore *core) {
  * \brief Restrict the scan of \p key to executable sections, as data
  * sections inside executable segments decode as bogus calls and preludes.
  *
- * Only for fixed-size instructions, which a scan decodes the same from
- * where any section starts.
+ * Only for instructions of at least two bytes (i.e. the fixed-size ones of
+ * HPPA, the 2 and 4 bytes ones of TriCore), which are aligned, so a scan
+ * decodes the same from where any section starts. Byte-sized instructions
+ * (i.e. x86) can be anywhere and keep the executable maps.
  *
+ * \param core The RzCore instance
+ * \param key The setting of the scan, analysis.in or search.in
+ * \param dflt The default value of \p key, the only one which is replaced
  * \return The setting to restore with code_ranges_end(), or NULL if kept.
  */
-static char *code_ranges_begin(RzCore *core, const char *key, const char *dflt) {
+static char *code_ranges_begin(RZ_NONNULL RzCore *core, RZ_NONNULL const char *key, RZ_NONNULL const char *dflt) {
 	int size = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-	if (size < 1 || size != rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE) ||
-		!RZ_STR_EQ(rz_config_get(core->config, key), dflt)) {
+	if (size < 2 || !RZ_STR_EQ(rz_config_get(core->config, key), dflt)) {
 		return NULL;
 	}
 	RzList *code = rz_core_get_boundaries_code_only(core, (RzInterval){ 0, UT64_MAX });

@@ -31,3 +31,41 @@ type: mov
 type: mov
 EOF
 RUN
+
+NAME=c28x analysis: emulateme c28x dbg.elf -- DWARF in words, arguments by type, data references in words
+FILE=bins/tms320/emulateme_nostd.ccsv7.c28x.eabi.dbg.elf
+CMDS=<<EOF
+aaa
+afl~dbg.uart,dbg.c_strlen,dbg.main
+afs @ dbg.uart_write_text
+afs @ dbg.main
+afvl @ dbg.uart_write_text
+avgl~uart
+pd 1 @ 0x1c0
+pd 1 @ 0x10c
+axt @ 0x890
+axt @ 0x428
+EOF
+EXPECT=<<EOF
+0x00000080    3 46           dbg.uart_write_text
+0x000000ae    1 56           dbg.uart_write_hex
+0x000000e6    4 16           dbg.c_strlen
+0x00000162    8 106          dbg.main
+void uart_write_text(const signed char *text @ xar4, nstd_size_t len @ acc);
+int main(int argc @ al, const signed char **argv @ xar4);
+arg nstd_size_t len @ acc
+var nstd_size_t len @ p
+arg const signed char *text @ xar4
+var nstd_size_t i @ xar7
+global nstd_uint8_t * uart_address @ 0x458
+global nstd_size_t uart_position @ 0x45c
+|           0x000001c0      movl  xar4, #obj._C_FSL6                   ; 0x890 ; u"wrong key.\n"
+|           0x0000010c      movl  xar6, #obj.seckrit                   ; sym..data:seckrit
+|                                                                      ; 0x428
+dbg.main 0x1c0 [DATA] movl xar4, #obj._C_FSL6
+dbg.decrypt 0x10c [DATA] movl xar6, #obj.seckrit
+dbg.decrypt 0x11a [DATA] movl xar6, #obj.seckrit
+dbg.decrypt 0x146 [DATA] movl xar6, #obj.seckrit
+dbg.main 0x1a8 [DATA] movl xar4, #obj.seckrit
+EOF
+RUN

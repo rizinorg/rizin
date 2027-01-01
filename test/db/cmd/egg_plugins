@@ -3,6 +3,7 @@ FILE=malloc://0x20000
 CMDS=<<EOF
 e asm.arch=arm
 e asm.bits=64
+e cfg.bigendian=false
 e asm.os=linux
 e io.cache=true
 gi exec
@@ -33,6 +34,7 @@ FILE=malloc://0x20000
 CMDS=<<EOF
 e asm.arch=arm
 e asm.bits=64
+e cfg.bigendian=false
 e asm.os=darwin
 e io.cache=true
 gi exec

@@ -9,6 +9,7 @@
 #include <rz_util/ht_uu.h>
 
 #include "coff/coff.h"
+#include "../i/private.h"
 
 #define VFILE_NAME_RELOC_TARGETS "reloc-targets"
 #define VFILE_NAME_PATCHED       "patched"
@@ -357,9 +358,13 @@ static RzPVector /*<RzBinVirtualFile *>*/ *coff_virtual_files(RzBinFile *bf) {
 	return r;
 }
 
-static ut32 coff_guess_perms_from_section_name(const char *section_name) {
+static ut32 coff_guess_perms_from_section_name(const char *section_name, ut32 flags) {
 	// this function should be called only if rz_coff_perms_from_section_flags
 	// returns an 0 permission flag, which is unusual.
+	if (flags & COFF_SCN_CNT_UNIN_DATA) {
+		// no bytes in the file, so RAM: TI's .ebss, .stack and the peripheral frames
+		return RZ_PERM_RW;
+	}
 	if (RZ_STR_ISEMPTY(section_name)) {
 		RZ_LOG_WARN("coff: found a no-named section with no permissions\n");
 		return RZ_PERM_R;
@@ -400,7 +405,7 @@ static RZ_OWN RzBinMap *coff_map_from_section(RZ_NONNULL struct rz_bin_coff_obj 
 	}
 	ptr->perm = rz_coff_perms_from_section_flags(hdr->s_flags);
 	if (!ptr->perm) {
-		ptr->perm = coff_guess_perms_from_section_name(ptr->name);
+		ptr->perm = coff_guess_perms_from_section_name(ptr->name, hdr->s_flags);
 	}
 	if (hdr->s_nreloc) {
 		ptr->vfile_name = rz_str_dup(VFILE_NAME_PATCHED);
@@ -493,8 +498,9 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 			return ret;
 		}
 		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)scn_hdr->s_name);
-		if (strstr(ptr->name, "data") || !strcmp(ptr->name, ".const")) {
-			// .const has the read-only data of the TI compilers (i.e. the strings)
+		if (strstr(ptr->name, "data") || !strcmp(ptr->name, ".const") || !strcmp(ptr->name, ".econst")) {
+			// .const (and .econst, its far version of the C28x) has the read-only data
+			// of the TI compilers (i.e. the strings)
 			ptr->is_data = true;
 		}
 		const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
@@ -508,7 +514,7 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 		}
 		ptr->perm = rz_coff_perms_from_section_flags(ptr->flags);
 		if (!ptr->perm) {
-			ptr->perm = coff_guess_perms_from_section_name(ptr->name);
+			ptr->perm = coff_guess_perms_from_section_name(ptr->name, ptr->flags);
 		}
 		rz_pvector_push(ret, ptr);
 	}
@@ -602,6 +608,20 @@ static RzPVector /*<RzBinReloc *>*/ *coff_relocs(RzBinFile *bf) {
 	return rz_coff_get_relocs(bf->o->bin_obj);
 }
 
+/**
+ * \brief Searches the strings in the encoding of the target, when it decides it.
+ * \param bf The file
+ * \return The strings, or NULL to search them with the default options
+ */
+static RzPVector /*<RzBinString *>*/ *coff_strings(RzBinFile *bf) {
+	struct rz_bin_coff_obj *obj = bf && bf->o ? bf->o->bin_obj : NULL;
+	if (!obj) {
+		return NULL;
+	}
+	RzStrEnc encoding = rz_coff_string_encoding(obj);
+	return encoding == RZ_STRING_ENC_GUESS ? NULL : rz_bin_file_strings_encoded(bf, encoding);
+}
+
 static RzBinInfo *coff_info(RzBinFile *bf) {
 	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
 	struct rz_bin_coff_obj *obj = (struct rz_bin_coff_obj *)bf->o->bin_obj;
@@ -613,6 +633,7 @@ static RzBinInfo *coff_info(RzBinFile *bf) {
 	ret->os = rz_str_dup("any");
 	ret->subsystem = rz_str_dup("any");
 	ret->big_endian = obj->big_endian;
+	ret->addr_unit = rz_coff_addr_scale(obj);
 	ret->has_va = true;
 	ret->dbg_info = 0;
 
@@ -958,6 +979,7 @@ RzBinPlugin rz_bin_plugin_coff = {
 	.symbols = &coff_symbols,
 	.imports = &coff_imports,
 	.info = &coff_info,
+	.strings = &coff_strings,
 	.relocs = &coff_relocs,
 	.section_flag_to_rzlist = coff_section_flag_to_rzlist,
 };

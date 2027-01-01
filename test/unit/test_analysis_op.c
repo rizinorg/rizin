@@ -374,6 +374,7 @@ static bool test_avr_op_input_size(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
 	mu_assert_true(rz_core_arch_configure(core, "avr", 8, NULL, NULL, NULL), "avr");
+	rz_config_set_b(core->config, "cfg.bigendian", false);
 	const ut8 code[] = { 0x00, 0x10, 0x0c, 0x94, 0x05, 0x00 }; // cpse r0, r0; jmp 0xa
 	RzAnalysisOp op;
 	int size = rz_analysis_op(core->analysis, &op, 0, code, 2, RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_ESIL);
