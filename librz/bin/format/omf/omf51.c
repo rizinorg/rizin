@@ -577,6 +577,7 @@ static int load_84_data(const rz_bin_omf51_obj *obj, const ut8 *buf, const size_
 		section->offset = addr;
 
 		if (!omf_read_string(buf, &ct, limit, section->name51, &section->n51)) {
+			RZ_FREE(section);
 			return false;
 		}
 		section->Seclen = size2;
@@ -620,12 +621,14 @@ static int load_9a_data(const rz_bin_omf51_obj *obj, const ut8 *buf, const size_
 	while (ct < limit - OMF_RECORD_HDR_SIZE) {
 		if (grp->name_n == 0) {
 			if (!omf_read_string(buf, &ct, limit, grp->name, &grp->name_n)) {
+				RZ_FREE(grp);
 				return false;
 			}
 			ct += grp->name_n;
 
 		} else {
 			if (!omf_read_string(buf, &ct, limit, grp->path, &grp->path_n)) {
+				RZ_FREE(grp);
 				return false;
 			}
 			ct += grp->path_n;
@@ -715,6 +718,7 @@ static int load_omf_unk1(const rz_bin_omf51_obj *obj, const ut8 *buf, const size
 	dip->index = rz_read_le16_offset(buf, &ct);
 
 	if (!omf_read_string(buf, &ct, limit, dip->name, &dip->n)) {
+		RZ_FREE(dip);
 		return false;
 	}
 
