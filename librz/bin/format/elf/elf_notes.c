@@ -17,7 +17,10 @@
 #define SPARC        4
 #define SPARC_V8PLUS 5
 #define SPARC_V9     6
+#define ARM_FP       (FP_LAYOUT | ARM)
+#define AARCH64_FP   (FP_LAYOUT | AARCH64)
 #define SPARC32_FP   (FP_LAYOUT | SPARC)
+#define SPARC32P_FP  (FP_LAYOUT | SPARC_V8PLUS)
 #define SPARC64_FP   (FP_LAYOUT | SPARC_V9)
 // OpenBSD regs have their own note types in coredumps.
 // They are only for registers and store no other information.
@@ -42,6 +45,7 @@
 #define S390X       17
 #define LOONGARCH32 18
 #define LOONGARCH64 19
+#define ARM_VFP     (FP_LAYOUT | 20)
 // Floating point register layout.
 #define ARCH_LEN (FP_LAYOUT | 0x1f)
 
@@ -144,11 +148,22 @@
 // } compat_elf_fpregset_t;
 // ```
 #define SPARC32_FPREGS_SIZE ((4 * 32) + 4 + 4 + 1 + 1 + 1) /* Ignore q regs. They are invalid for Sparc32. */
-#define SPARC64_FPREGS_SIZE ((4 * 32) + 4 + 4 + 1 + 1 + 1 + (8 * 32))
+// linux/arch/sparc/include/asm/elf_64.h: elf_fpregset_t { pr_regs[32], pr_fsr, pr_gsr, pr_fprs } (35 * 8 = 280 bytes)
+#define SPARC64_FPREGS_SIZE ((8 * 32) + 8 + 8 + 8)
 // See:
 // https://github.com/torvalds/linux/blob/b320789d6883cc00ac78ce83bccbfe7ed58afcf0/fs/binfmt_elf_fdpic.c#L1378
 #define SPARC32_FPREG_OFFSET 0x0
 #define SPARC64_FPREG_OFFSET 0x0
+
+// linux/arch/arm/include/asm/user.h: user_fp (116 bytes) and user_vfp { fpregs[32], fpscr } (260 bytes)
+#define ARM_FPREGS_SIZE    116
+#define ARM_FPREG_OFFSET   0x0
+#define ARM_VFP_REGS_SIZE  ((8 * 32) + 4)
+#define ARM_VFP_REG_OFFSET 0x0
+
+// linux/arch/arm64/include/uapi/asm/ptrace.h: user_fpsimd_state { vregs[32], fpsr, fpcr, __reserved[2] } (528 bytes)
+#define AARCH64_FPREGS_SIZE  ((16 * 32) + 4 + 4 + 8)
+#define AARCH64_FPREG_OFFSET 0x0
 
 // From openbsd/sys/arch/sparc64/include/reg.h
 //
@@ -229,8 +244,13 @@ static RzBinElfPrStatusLayout prstatus_layouts[ARCH_LEN] = {
 	[LOONGARCH32] = { LOONGARCH32_REGS_SIZE, LOONGARCH32_PR_STATUS_REG_OFFSET, 32, LOONGARCH32_PR_STATUS_REG_OFFSET_SP },
 	[LOONGARCH64] = { LOONGARCH64_REGS_SIZE, LOONGARCH64_PR_STATUS_REG_OFFSET, 64, LOONGARCH64_PR_STATUS_REG_OFFSET_SP },
 
+	[ARM_FP] = { ARM_FPREGS_SIZE, ARM_FPREG_OFFSET, 0, 0 },
+	[ARM_VFP] = { ARM_VFP_REGS_SIZE, ARM_VFP_REG_OFFSET, 0, 0 },
+	[AARCH64_FP] = { AARCH64_FPREGS_SIZE, AARCH64_FPREG_OFFSET, 0, 0 },
+
 	[SPARC32_FP] = { SPARC32_FPREGS_SIZE, SPARC32_FPREG_OFFSET, 0, 0 },
-	[SPARC64_FP] = { SPARC64_FPREGS_SIZE, SPARC32_FPREG_OFFSET, 0, 0 },
+	[SPARC32P_FP] = { SPARC32_FPREGS_SIZE, SPARC32_FPREG_OFFSET, 0, 0 },
+	[SPARC64_FP] = { SPARC64_FPREGS_SIZE, SPARC64_FPREG_OFFSET, 0, 0 },
 
 	[OPENBSD_SPARC_V9_FP] = { SPARC64_OPENBSD_FPREGS_SIZE, SPARC64_OPENBSD_FPREG_OFFSET, 0, 0 },
 
@@ -262,6 +282,14 @@ static bool parse_register_note(ELFOBJ *bin, RzVector /*<RzBinElfNote>*/ *notes,
 		}
 	}
 
+	bool is_gpr_note = (n_type == NT_PRSTATUS || n_type == NT_OPENBSD_REGS);
+	if (note_segment_header->n_descsz <= layout->regdelta) {
+		return true;
+	}
+	if (!is_gpr_note && layout->regdelta + layout->regsize > note_segment_header->n_descsz) {
+		return true;
+	}
+
 	RzBinElfNote *note = rz_vector_push(notes, NULL);
 	if (!note) {
 		return false;
@@ -270,12 +298,14 @@ static bool parse_register_note(ELFOBJ *bin, RzVector /*<RzBinElfNote>*/ *notes,
 	note->type = n_type;
 
 	note->prstatus.regstate_size = layout->regsize;
-	note->prstatus.regstate = RZ_NEWS(ut8, layout->regsize);
+	note->prstatus.regstate = RZ_NEWS0(ut8, layout->regsize);
 	if (!note->prstatus.regstate) {
 		return false;
 	}
 
-	if (rz_buf_read_at(bin->b, offset + layout->regdelta, note->prstatus.regstate, note->prstatus.regstate_size) != layout->regsize) {
+	size_t avail = note_segment_header->n_descsz - layout->regdelta;
+	size_t read_size = RZ_MIN(layout->regsize, avail);
+	if (rz_buf_read_at(bin->b, offset + layout->regdelta, note->prstatus.regstate, read_size) != (st64)read_size) {
 		RZ_LOG_WARN("Failed to read register state from CORE file\n");
 		return false;
 	}
@@ -359,6 +389,7 @@ static bool set_note(ELFOBJ *bin, RzVector /*<RzBinElfNote>*/ *notes, Elf_(Nhdr)
 		break;
 	case NT_PRSTATUS:
 	case NT_FPREGSET:
+	case NT_ARM_VFP:
 	case NT_OPENBSD_REGS:
 	case NT_OPENBSD_FPREGS:
 	case NT_OPENBSD_XFPREGS:
@@ -434,6 +465,7 @@ static void note_free(void *e, RZ_UNUSED void *user) {
 		break;
 	case NT_PRSTATUS:
 	case NT_FPREGSET:
+	case NT_ARM_VFP:
 	case NT_OPENBSD_REGS:
 	case NT_OPENBSD_FPREGS:
 	case NT_OPENBSD_XFPREGS:
@@ -535,6 +567,22 @@ RZ_BORROW RzBinElfPrStatusLayout *Elf_(rz_bin_elf_get_regset_layout)(RZ_NONNULL 
 	switch (bin->ehdr.e_machine) {
 	default:
 		return NULL;
+	case EM_ARM:
+		if (n_type == NT_FPREGSET) {
+			off = ARM_FP;
+		} else if (n_type == NT_ARM_VFP) {
+			off = ARM_VFP;
+		} else {
+			return NULL;
+		}
+		break;
+	case EM_AARCH64:
+		if (n_type == NT_FPREGSET) {
+			off = AARCH64_FP;
+		} else {
+			return NULL;
+		}
+		break;
 	case EM_386:
 		if (n_type == NT_FPREGSET) {
 			off = FP_LAYOUT | X86;
@@ -636,6 +684,152 @@ RZ_OWN RzVector /*<RzVector<RzBinElfNote>>*/ *Elf_(rz_bin_elf_notes_new)(RZ_NONN
 	}
 
 	return result;
+}
+
+static bool push_elf_regval_u64(RzPVector /*<RzBinRegValue *>*/ *out, const char *name, ut32 bits, ut64 val) {
+	RzBitVector *bv = rz_bv_new_from_ut64(bits, val);
+	if (!bv) {
+		return false;
+	}
+	RzBinRegValue *rv = rz_bin_reg_value_new(name, bv);
+	if (!rv) {
+		return false;
+	}
+	if (!rz_pvector_push(out, rv)) {
+		rz_bin_reg_value_free(rv);
+		return false;
+	}
+	return true;
+}
+
+static void extract_aarch64_fpregs(ELFOBJ *bin, const RzBinElfNotePrStatus *note, RzPVector /*<RzBinRegValue *>*/ *out) {
+	if (note->regstate_size < AARCH64_FPREGS_SIZE) {
+		return;
+	}
+	const ut8 *buf = note->regstate;
+	char name[16];
+	for (ut32 i = 0; i < 32; i++) {
+		size_t lo_off = (size_t)i * 16 + (bin->big_endian ? 8 : 0);
+		ut64 dval = rz_read_ble64(buf + lo_off, bin->big_endian);
+		rz_strf(name, "d%u", i);
+		push_elf_regval_u64(out, name, 64, dval);
+		if (i == 31) {
+			push_elf_regval_u64(out, "dsp", 64, dval);
+		}
+	}
+	push_elf_regval_u64(out, "fpsr", 32, rz_read_ble32(buf + 512, bin->big_endian));
+	push_elf_regval_u64(out, "fpcr", 32, rz_read_ble32(buf + 516, bin->big_endian));
+}
+
+static void extract_arm_vfp_regs(ELFOBJ *bin, const RzBinElfNotePrStatus *note, RzPVector /*<RzBinRegValue *>*/ *out) {
+	if (note->regstate_size < ARM_VFP_REGS_SIZE) {
+		return;
+	}
+	const ut8 *buf = note->regstate;
+	char name[16];
+	for (ut32 i = 0; i < 32; i++) {
+		ut64 dval = rz_read_ble64(buf + (size_t)i * 8, bin->big_endian);
+		rz_strf(name, "d%u", i);
+		push_elf_regval_u64(out, name, 64, dval);
+	}
+	push_elf_regval_u64(out, "fpscr", 32, rz_read_ble32(buf + 256, bin->big_endian));
+}
+
+static void extract_sparc32_fpregs(ELFOBJ *bin, const RzBinElfNotePrStatus *note, RzPVector /*<RzBinRegValue *>*/ *out) {
+	if (note->regstate_size < 136) {
+		return;
+	}
+	const ut8 *buf = note->regstate;
+	char name[16];
+	for (ut32 i = 0; i < 32; i++) {
+		ut32 fval = rz_read_ble32(buf + (size_t)i * 4, bin->big_endian);
+		rz_strf(name, "f%u", i);
+		push_elf_regval_u64(out, name, 32, fval);
+	}
+	push_elf_regval_u64(out, "fsr", 32, rz_read_ble32(buf + 132, bin->big_endian));
+}
+
+static void extract_sparc64_fpregs(ELFOBJ *bin, Elf_(Word) n_type, const RzBinElfNotePrStatus *note, RzPVector /*<RzBinRegValue *>*/ *out) {
+	size_t min_sz = (n_type == NT_OPENBSD_FPREGS) ? SPARC64_OPENBSD_FPREGS_SIZE : SPARC64_FPREGS_SIZE;
+	if (note->regstate_size < min_sz) {
+		return;
+	}
+	const ut8 *buf = note->regstate;
+	char name[16];
+	for (ut32 i = 0; i < 32; i++) {
+		ut32 fval = rz_read_ble32(buf + (size_t)i * 4, bin->big_endian);
+		rz_strf(name, "f%u", i);
+		push_elf_regval_u64(out, name, 32, fval);
+	}
+	for (ut32 i = 0; i < 16; i++) {
+		ut64 dval = rz_read_ble64(buf + 128 + (size_t)i * 8, bin->big_endian);
+		rz_strf(name, "f%u", 32 + i * 2);
+		push_elf_regval_u64(out, name, 64, dval);
+	}
+	push_elf_regval_u64(out, "fsr", 64, rz_read_ble64(buf + 256, bin->big_endian));
+	if (n_type == NT_OPENBSD_FPREGS) {
+		push_elf_regval_u64(out, "gsr", 64, rz_read_ble32(buf + 264, bin->big_endian));
+	} else {
+		push_elf_regval_u64(out, "gsr", 64, rz_read_ble64(buf + 264, bin->big_endian));
+		push_elf_regval_u64(out, "fprs", 3, rz_read_ble64(buf + 272, bin->big_endian) & 0x7);
+	}
+}
+
+/**
+ * \brief Extract architecture- and OS-specific floating-point register values from ELF core notes.
+ * \param bin Parsed ELF object.
+ * \return Owned vector of RzBinRegValue entries, or NULL when no supported FP notes exist.
+ */
+RZ_OWN RzPVector /*<RzBinRegValue *>*/ *Elf_(rz_bin_elf_regvalues_new)(RZ_NONNULL ELFOBJ *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	if (!Elf_(rz_bin_elf_has_notes)(bin)) {
+		return NULL;
+	}
+	RzPVector *out = rz_pvector_new((RzPVectorFree)rz_bin_reg_value_free);
+	if (!out) {
+		return NULL;
+	}
+
+	RzVector *notes;
+	rz_bin_elf_foreach_notes_segment(bin, notes) {
+		RzBinElfNote *tmp;
+		rz_vector_foreach (notes, tmp) {
+			switch (bin->ehdr.e_machine) {
+			case EM_AARCH64:
+				if (tmp->type == NT_FPREGSET) {
+					extract_aarch64_fpregs(bin, &tmp->prstatus, out);
+				}
+				break;
+			case EM_ARM:
+				if (tmp->type == NT_ARM_VFP) {
+					extract_arm_vfp_regs(bin, &tmp->prstatus, out);
+				}
+				break;
+			case EM_SPARC:
+			case EM_SPARC32PLUS:
+				if (tmp->type == NT_FPREGSET) {
+					extract_sparc32_fpregs(bin, &tmp->prstatus, out);
+				}
+				break;
+			case EM_SPARCV9:
+				if (tmp->type == NT_FPREGSET || tmp->type == NT_OPENBSD_FPREGS) {
+					extract_sparc64_fpregs(bin, tmp->type, &tmp->prstatus, out);
+				}
+				break;
+			default:
+				break;
+			}
+		}
+		if (!rz_pvector_empty(out)) {
+			break;
+		}
+	}
+
+	if (rz_pvector_empty(out)) {
+		rz_pvector_free(out);
+		return NULL;
+	}
+	return out;
 }
 
 bool Elf_(rz_bin_elf_has_notes)(RZ_NONNULL ELFOBJ *bin) {

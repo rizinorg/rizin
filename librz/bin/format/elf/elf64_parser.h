@@ -33,6 +33,7 @@ RzPVector /*<char *>*/ *elf64_libs(RzBinFile *bf);
 RzPVector /*<RzBinReloc *>*/ *elf64_relocs(RzBinFile *bf);
 int elf64_get_file_type(RzBinFile *bf);
 char *elf64_regstate(RzBinFile *bf);
+RzPVector /*<RzBinRegValue *>*/ *elf64_regvalues(RzBinFile *bf);
 void elf64_destroy(RzBinFile *bf);
 int elf64_check_buffer_aux(RzBuffer *buf);
 RzPVector /*<RzBinMap *>*/ *elf64_maps_unpatched_obj(void *elf_obj, size_t size);

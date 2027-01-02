@@ -546,6 +546,7 @@ RZ_API int rz_debug_desc_seek(RzDebug *dbg, int fd, ut64 addr); // TODO: whence?
 RZ_API int rz_debug_desc_write(RzDebug *dbg, int fd, ut64 addr, int len);
 
 /* registers */
+RZ_API void rz_debug_reg_apply_bin_regvalues(RZ_NONNULL RzReg *reg, RZ_BORROW RZ_NULLABLE const RzPVector /*<RzBinRegValue *>*/ *regvalues);
 RZ_API bool rz_debug_reg_profile_sync(RzDebug *dbg);
 RZ_API bool rz_debug_reg_sync(RzDebug *dbg, int type, int write);
 RZ_API bool rz_debug_reg_set(RZ_NONNULL RzDebug *dbg, const char *name, ut64 num);

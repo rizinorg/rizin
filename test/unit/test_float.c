@@ -874,6 +874,14 @@ bool float_load_from_bitvector(void) {
 }
 
 bool float_print_num(void) {
+	RzBitVector *bv16 = rz_bv_new_from_ut64(16, 0x3e00);
+	RzFloat *f16 = rz_float_new_from_bv(bv16);
+	rz_bv_free(bv16);
+	mu_assert_streq_free(rz_float_as_hex_string(f16, true), "0x3e00", "float16 hex value");
+	mu_assert_streq_free(rz_float_as_string(f16), "+01111|1000000000", "float16 bit value");
+	mu_assert_streq_free(rz_float_as_dec_string(f16), "1.5", "float16 numeric value");
+	rz_float_free(f16);
+
 	RzFloat *f32 = rz_float_new_from_f32(4.123f);
 	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0x4083ef9e", "float32 hex value");
 	mu_assert_streq_free(rz_float_as_string(f32), "+10000001|00000111110111110011110", "float32 bit value");
