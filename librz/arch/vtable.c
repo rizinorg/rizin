@@ -85,17 +85,6 @@ static bool vtable_is_value_in_text_section(RVTableContext *context, ut64 curAdd
 	return ret;
 }
 
-static bool vtable_section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
-		return false;
-	}
-	return !strcmp(section->name, ".rodata") ||
-		!strcmp(section->name, ".rdata") ||
-		!strcmp(section->name, ".data.rel.ro") ||
-		!strcmp(section->name, ".data.rel.ro.local") ||
-		rz_str_endswith(section->name, "__const");
-}
-
 static bool section_can_contain_rtti(RzBinSection *section) {
 	if (!section) {
 		return false;
@@ -244,7 +233,7 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 			break;
 		}
 
-		if (!vtable_section_can_contain_vtables(section)) {
+		if (!rz_bin_section_is_rodata(section)) {
 			continue;
 		}
 

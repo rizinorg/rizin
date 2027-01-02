@@ -2367,6 +2367,13 @@ static bool cb_binverbose(void *user, void *data) {
 	return true;
 }
 
+static bool cb_bin_lang_scan_limit(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	core->bin->lang_scan_limit = node->i_value;
+	return true;
+}
+
 static bool cb_binhashesdefault(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -3217,6 +3224,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETCB("bin.filter", "true", &cb_binfilter, "Filter symbol names to fix dupped names");
 	SETCB("bin.force", "", &cb_binforce, "Force that rbin plugin");
 	SETPREF("bin.lang", "", "Language for bin.demangle");
+	SETICB("bin.lang.scan_limit", RZ_BIN_LANG_SCAN_LIMIT_DEFAULT, &cb_bin_lang_scan_limit, "Maximum bytes to scan in read-only sections during language detection (0 to disable)");
 	SETCB("bin.demangle", "true", &cb_bindemangle, "Demangles all symbols parsed via RzBin");
 	SETBPREF("bin.demangle.libs", "false", "Show library name on demangled symbols names");
 	n = NODECB("bin.demangle.flags", "base", &cb_bindemangle_flags);

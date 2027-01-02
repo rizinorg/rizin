@@ -27,3 +27,53 @@ lea rcx, qword sym.__libc_csu_init
 lea rdi, qword main
 EOF
 RUN
+
+NAME=LANGUAGES : stripped Rust ELF64 detection
+FILE=bins/elf/rust_stripped
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     rust
+stripped true
+EOF
+RUN
+
+NAME=LANGUAGES : stripped Rust ELF64 scan disabled via bin.lang.scan_limit=0
+FILE=bins/elf/rust_stripped
+ARGS=-e bin.lang.scan_limit=0
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     c
+stripped true
+EOF
+RUN
+
+NAME=LANGUAGES : stripped Rust ELF64 scan capped via bin.lang.scan_limit
+FILE=bins/elf/rust_stripped
+ARGS=-e bin.lang.scan_limit=64
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     c
+stripped true
+EOF
+RUN
+
+NAME=LANGUAGES : stripped Rust PE64 detection
+FILE=bins/pe/rust_stripped.exe
+CMDS=<<EOF
+i~^lang
+i~^stripped
+EOF
+EXPECT=<<EOF
+lang     rust
+stripped true
+EOF
+RUN
