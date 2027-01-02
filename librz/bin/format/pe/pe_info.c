@@ -333,6 +333,12 @@ char *PE_(bin_pe_get_cc)(const PeObj *bin) {
 	return NULL;
 }
 
+#define PE_LINKER_GNU_LD_MAJOR     2
+#define PE_LINKER_BORLAND_LD_MINOR 25
+#define PE_LINKER_MSVC_MIN_MAJOR   8
+#define PE_LINKER_MSVC_MAX_MAJOR   19
+#define PE_LINKER_MSVC_V14_MAJOR   14
+
 char *PE_(bin_pe_get_compiler)(const PeObj *bin) {
 	if (!bin || !bin->nt_headers) {
 		return NULL;
@@ -344,6 +350,76 @@ char *PE_(bin_pe_get_compiler)(const PeObj *bin) {
 	}
 	return NULL;
 }
+
+static bool pe_is_gnu_ld(RZ_NONNULL const PeObj *bin, ut8 minor) {
+	bool has_gnu_section = false;
+	for (size_t i = 0; bin->sections && !bin->sections[i].last; i++) {
+		const char *name = (const char *)bin->sections[i].name;
+		if (RZ_STR_EQ(name, "CODE") || RZ_STR_EQ(name, "DATA") || RZ_STR_EQ(name, ".itext")) {
+			return false;
+		}
+		if (RZ_STR_EQ(name, ".eh_frame") || RZ_STR_EQ(name, ".CRT") || rz_str_startswith(name, ".gnu")) {
+			has_gnu_section = true;
+		}
+	}
+	return minor != PE_LINKER_BORLAND_LD_MINOR || has_gnu_section;
+}
+
+/**
+ * \brief Extracts normalized toolchain name and linker version from PE headers.
+ *
+ * Uses \c OptionalHeader.{Major,Minor}LinkerVersion together with the presence
+ * of a Microsoft Rich header, CLR metadata, and PE section layout to distinguish
+ * MSVC \c link.exe, \c lld-link (14.00 without a Rich header), GNU \c ld,
+ * Borland/Delphi (02.25), and pure .NET CLR assemblies.
+ *
+ * \param bin           PE binary object
+ * \param toolchain_out Output for owned normalized toolchain string (\c "msvc" or \c "gnu", or \c NULL)
+ * \param linker_out    Output for parsed linker version
+ */
+RZ_IPI void PE_(bin_pe_get_toolchain_info)(RZ_NONNULL const PeObj *bin, RZ_OUT RZ_NONNULL char **toolchain_out, RZ_OUT RZ_NONNULL RzBinLinkerVersion *linker_out) {
+	rz_return_if_fail(bin && toolchain_out && linker_out);
+	*toolchain_out = NULL;
+	ZERO_FILL(*linker_out);
+	if (!bin->nt_headers) {
+		return;
+	}
+	const ut8 major = bin->nt_headers->optional_header.MajorLinkerVersion;
+	const ut8 minor = bin->nt_headers->optional_header.MinorLinkerVersion;
+	const bool has_rich = bin->rich_entries && rz_list_length(bin->rich_entries) > 0;
+	const bool is_clr = bin->clr && bin->clr->has_metadata;
+	if (!major && !minor) {
+		if (has_rich) {
+			*toolchain_out = rz_str_dup("msvc");
+		}
+		return;
+	}
+	linker_out->major = major;
+	linker_out->minor = minor;
+	linker_out->has_major = true;
+	linker_out->has_minor = true;
+	if (major == PE_LINKER_GNU_LD_MAJOR && !has_rich) {
+		if (pe_is_gnu_ld(bin, minor)) {
+			*toolchain_out = rz_str_dup("gnu");
+		}
+		return;
+	}
+	if (major == PE_LINKER_MSVC_V14_MAJOR && minor == 0 && !has_rich) {
+		// lld-link (Rust/Clang/Zig/MSYS2 clang*) also emits 14.00 without a Rich header.
+		// Keep major=14 so pre-v140 packs are excluded, while leaving minor and toolchain open.
+		linker_out->has_minor = false;
+		return;
+	}
+	if (has_rich || (!is_clr && major >= PE_LINKER_MSVC_MIN_MAJOR && major <= PE_LINKER_MSVC_MAX_MAJOR)) {
+		*toolchain_out = rz_str_dup("msvc");
+	}
+}
+
+#undef PE_LINKER_MSVC_V14_MAJOR
+#undef PE_LINKER_MSVC_MAX_MAJOR
+#undef PE_LINKER_MSVC_MIN_MAJOR
+#undef PE_LINKER_BORLAND_LD_MINOR
+#undef PE_LINKER_GNU_LD_MAJOR
 
 ut32 PE_(bin_pe_get_claimed_checksum)(const PeObj *bin) {
 	if (!bin || !bin->optional_header) {

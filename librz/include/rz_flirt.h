@@ -239,6 +239,33 @@ RZ_API bool rz_sign_flirt_write_compressed_pattern_to_buffer(RZ_NONNULL const Rz
 RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_string_pattern_from_buffer(RZ_NONNULL RzBuffer *flirt_buf, ut32 optimization, RZ_NULLABLE RzFlirtInfo *info);
 RZ_API bool rz_sign_flirt_write_string_pattern_to_buffer(RZ_NONNULL const RzFlirtNode *node, RZ_NONNULL RzBuffer *buffer);
 
+#define RZ_SIGDB_META_FILENAME "sigdb.sdb.txt"
+
+typedef struct rz_sigdb_linker_ver_t {
+	ut32 major; ///< Linker major version
+	ut32 minor; ///< Linker minor version
+	bool has_major; ///< True when major version is set
+	bool has_minor; ///< True when minor version is exact (false means major-only wildcard)
+} RzSigDBLinkerVer;
+
+typedef struct rz_sigdb_meta_t {
+	bool has_meta; ///< True when explicit metadata was loaded for this entry
+	char *lang; ///< Comma-separated allowed languages (e.g. "c++,rust"), NULL = any
+	char *os; ///< Comma-separated allowed OS names (e.g. "android", "linux"), NULL = any
+	char *toolchain; ///< Comma-separated allowed toolchains (e.g. "msvc", "gnu,mingw"), NULL = any
+	RzSigDBLinkerVer linker_min; ///< Optional inclusive minimum compatible linker version
+	RzSigDBLinkerVer linker_max; ///< Optional inclusive maximum compatible linker version
+	RzSigDBLinkerVer linker_prefer_min; ///< Optional inclusive minimum preferred (exact-version) linker version
+	RzSigDBLinkerVer linker_prefer_max; ///< Optional inclusive maximum preferred (exact-version) linker version
+} RzSigDBMeta;
+
+typedef struct rz_sigdb_target_t {
+	const char *lang; ///< Normalized target language name (e.g. "c", "c++", "rust"), NULL = unknown
+	const char *os; ///< Target OS name (e.g. "windows", "linux", "android"), NULL = unknown
+	const char *toolchain; ///< Target toolchain name (e.g. "msvc", "gnu"), NULL = unknown
+	RzSigDBLinkerVer linker; ///< Target linker version
+} RzSigDBTarget;
+
 typedef struct rz_signature_database_entry_t {
 	char *bin_name; ///< RzBinPlugin name (elf64 and pe64 are named as elf and pe)
 	char *arch_name; ///< RzAsmPlugin name
@@ -248,6 +275,7 @@ typedef struct rz_signature_database_entry_t {
 	char *file_path; ///< full path to the signature file
 	char *details; ///< signature name / description (only for .sig files)
 	ut32 n_modules; ///< signature number of modules
+	RzSigDBMeta meta; ///< Optional declarative filtering metadata loaded from sigdb.sdb.txt
 } RzSigDBEntry;
 
 typedef struct rz_signature_db_t {
@@ -261,6 +289,8 @@ RZ_API RZ_OWN RzSigDb *rz_sign_sigdb_load_database(RZ_NONNULL const char *sigdb_
 RZ_API bool rz_sign_sigdb_add_entry(RZ_NONNULL RzSigDb *db, RZ_NONNULL const RzSigDBEntry *entry);
 RZ_API bool rz_sign_sigdb_merge(RZ_NONNULL RzSigDb *db, RZ_NONNULL RzSigDb *db2);
 RZ_API RZ_OWN RzList /*<RzSigDBEntry *>*/ *rz_sign_sigdb_list(RZ_NONNULL const RzSigDb *db);
+RZ_API bool rz_sign_sigdb_entry_matches(RZ_NONNULL const RzSigDBEntry *entry, RZ_NONNULL const RzSigDBTarget *target);
+RZ_API int rz_sign_sigdb_entry_score(RZ_NONNULL const RzSigDBEntry *entry, RZ_NONNULL const RzSigDBTarget *target);
 
 #ifdef __cplusplus
 }

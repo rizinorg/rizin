@@ -259,6 +259,13 @@ typedef enum {
 	RZ_BIN_SANITIZER_TSAN = (1 << 4),
 } RzBinSanitizer;
 
+typedef struct rz_bin_linker_version_t {
+	ut32 major; ///< Linker major version
+	ut32 minor; ///< Linker minor version
+	bool has_major; ///< True when major version is known
+	bool has_minor; ///< True when minor version is exact (false when ambiguous, e.g. lld-link 14.00)
+} RzBinLinkerVersion;
+
 typedef struct rz_bin_info_t {
 	char *file;
 	char *type;
@@ -306,6 +313,8 @@ typedef struct rz_bin_info_t {
 	ut64 baddr;
 	char *intrp;
 	char *compiler;
+	char *toolchain; ///< Normalized toolchain identifier (e.g. "msvc", "gnu"), if known
+	RzBinLinkerVersion linker_version; ///< Linker version from binary headers, if available
 	HtSS *extra_dict;
 } RzBinInfo;
 

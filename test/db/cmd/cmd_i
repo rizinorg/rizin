@@ -643,7 +643,7 @@ arch arm
 cpu N/A
 features N/A
 bits 16
-os linux
+os android
 endian little
 minopsz 2
 maxopsz 4
@@ -652,7 +652,7 @@ arch arm
 cpu N/A
 features N/A
 bits 16
-os linux
+os android
 endian little
 minopsz 2
 maxopsz 4
