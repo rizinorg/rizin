@@ -835,6 +835,23 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=arm thumb ITTE conditional op mnemonics
+FILE=bins/elf/analysis/bug-it-bb
+CMDS=<<EOF
+e asm.bits=16
+s 0x00010074
+ao 6~^mnemonic:
+EOF
+EXPECT=<<EOF
+mnemonic: push
+mnemonic: cmp
+mnemonic: itte
+mnemonic: addeq
+mnemonic: addeq
+mnemonic: movne
+EOF
+RUN
+
 NAME=arm jump table
 FILE=bins/elf/analysis/callback.elf
 CMDS=<<EOF

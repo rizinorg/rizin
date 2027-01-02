@@ -442,7 +442,7 @@ d "lddr" edb8
 d "ldi" eda0
 d "ldir" edb0
 d "neg" ed44
-d "nop" 00
+ad "nop" 00
 d "or 0x00" f600
 d "or [hl]" b6
 d "or [ix+0x00]" ddb600
