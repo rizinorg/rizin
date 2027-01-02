@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 typedef struct rz_il_vm_t RzILVM;
+typedef struct rz_il_vm_snapshot_t RzILVMSnapshot;
 
 /**
  * \brief Evaluation callback for a single pure opcode
@@ -102,6 +103,11 @@ RZ_API RZ_NULLABLE RZ_OWN void *rz_il_evaluate_pure(RZ_NONNULL RzILVM *vm, RZ_NO
 RZ_API bool rz_il_evaluate_effect(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILOpEffect *op);
 
 RZ_API bool rz_il_vm_step(RzILVM *vm, RzILOpEffect *op, ut64 fallthrough_addr);
+
+// Snapshot / rollback
+RZ_API RZ_OWN RzILVMSnapshot *rz_il_vm_snapshot_new(RZ_NONNULL RzILVM *vm);
+RZ_API bool rz_il_vm_snapshot_restore(RZ_NONNULL RzILVM *vm, RZ_NONNULL const RzILVMSnapshot *snap);
+RZ_API void rz_il_vm_snapshot_free(RZ_NULLABLE RzILVMSnapshot *snap);
 
 #ifdef __cplusplus
 }

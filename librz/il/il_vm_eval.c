@@ -212,7 +212,7 @@ RZ_API RzBitVector *rz_il_vm_mem_load(RzILVM *vm, RzILMemIndex index, RzBitVecto
 /**
  * Store data to memory by key, will create a key-value pair
  * or update the key-value pair if key existed; also generates
- * an RZ_IL_EVENT_MEM_WRITE event
+ * an RZ_IL_EVENT_MEM_WRITE event if the store succeeds
  * \param vm Pointer to the VM
  * \param index Index of the memory to store data into
  * \param key Address to store the data at
@@ -226,8 +226,12 @@ RZ_API void rz_il_vm_mem_store(RzILVM *vm, RzILMemIndex index, RzBitVector *key,
 		return;
 	}
 	RzBitVector *old_value = rz_il_mem_load(mem, key);
-	rz_il_mem_store(mem, key, value);
+	if (!rz_il_mem_store(mem, key, value)) {
+		RZ_LOG_ERROR("Store mem %u 0x%" PFMT64x " failed\n", (unsigned int)index, rz_bv_to_ut64(key));
+		goto end;
+	}
 	rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+end:
 	rz_bv_free(old_value);
 }
 
@@ -254,7 +258,7 @@ RZ_API RzBitVector *rz_il_vm_mem_loadw(RzILVM *vm, RzILMemIndex index, RzBitVect
 /**
  * Store data to memory by key, will create a key-value pair
  * or update the key-value pair if key existed; also generates
- * an RZ_IL_EVENT_MEM_WRITE event
+ * an RZ_IL_EVENT_MEM_WRITE event if the store succeeds
  * \param vm Pointer to the VM
  * \param index Index of the memory to store data into
  * \param key Address to store the data at
