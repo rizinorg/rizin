@@ -245,6 +245,9 @@ struct PE_(obj_t) {
 	RzList /*<Pe_image_rich_entry *>*/ *rich_entries;
 	RzList /*<PeResource *>*/ *resources;
 	RzVector /*<PeRelocEnt>*/ *relocs;
+	RzBuffer *buf_patched;
+	bool relocs_patched;
+	ut64 relocs_patched_delta;
 	const char *file;
 	Sdb *kv;
 	RzCMS *cms;
@@ -311,6 +314,7 @@ RZ_BORROW const struct pe_import_t *PE_(bin_pe_get_imports)(RZ_NONNULL const PeO
 // pe_relocs.c
 RZ_IPI bool PE_(bin_pe_init_relocs)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 bool PE_(bin_pe_has_base_relocs)(RZ_NONNULL const PeObj *bin);
+bool PE_(bin_pe_patch_relocs)(RZ_NONNULL PeObj *bin, ut64 delta, RZ_NONNULL RzBuffer *orig_buf);
 
 // pe_info.c
 char *PE_(bin_pe_get_arch)(const PeObj *bin);
