@@ -1082,7 +1082,7 @@ EXPECT=<<EOF
 [Classes]
    address        min        max name super              
 ---------------------------------------------------------
-0x00000000 0x000008f9 0x00000bcd test groovy.lang.Script
+0x00000000 0x000008f9 0x00000bc1 test groovy.lang.Script
 
 EOF
 RUN
@@ -1092,7 +1092,7 @@ FILE=bins/java/test.class
 TOOL=rz-bin
 ARGS=-cq
 EXPECT=<<EOF
-0x00000000 [0x000008f9 - 0x00000bcd] test groovy.lang.Script
+0x00000000 [0x000008f9 - 0x00000bc1] test groovy.lang.Script
 EOF
 RUN
 
