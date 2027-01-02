@@ -175,7 +175,9 @@ typedef struct rz_analysis_function_t {
 	bool has_debuginfo : 1; ///< true if function has debug informations
 	bool bp_frame : 1;
 	bool is_noreturn : 1; // true if function does not return
+	bool is_lib : 1; ///< true if function is identified as a library function (e.g. via FLIRT)
 	int argnum; // number of arguments;
+	const char *lib_name; ///< library signature source name, interned in RzAnalysis.constpool
 	RzPVector /*<RzAnalysisBlock *>*/ *bbs;
 	RzAnalysisFcnMeta meta;
 	RzList /*<char *>*/ *imports; // maybe bound to class?
@@ -1367,6 +1369,7 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block);
 
 RZ_API RzAnalysisFunction *rz_analysis_function_new(RzAnalysis *analysis);
 RZ_API void rz_analysis_function_free(void *fcn);
+RZ_API void rz_analysis_function_set_lib(RZ_NONNULL RzAnalysisFunction *fcn, bool is_lib, RZ_NULLABLE const char *lib_name);
 
 // Add a function created with rz_analysis_function_new() to anal
 RZ_API bool rz_analysis_add_function(RzAnalysis *analysis, RzAnalysisFunction *fcn);
