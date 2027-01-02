@@ -47,6 +47,8 @@
 #define PARAM_sC  128
 #define PARAM_sB  256
 #define PARAM_k   512
+#define PARAM_vB  1024
+#define PARAM_vC  2048
 
 #define SIZE_A 8
 #define POS_OP 0
@@ -314,6 +316,11 @@
 
 #define GETARG_sB(i) sC2int(GETARG_B4(i))
 #define GETARG_C4(i) getarg(i, POS_C4, SIZE_C4)
+
+#define GETARG_vB(i)    getarg(i, POS_vB, SIZE_vB)
+#define SETARG_vB(i, v) setarg(i, v, POS_vB, SIZE_vB)
+#define GETARG_vC(i)    getarg(i, POS_vC, SIZE_vC)
+#define SETARG_vC(i, v) setarg(i, v, POS_vC, SIZE_vC)
 
 #define GETARG_sC(i)  sC2int(GETARG_C4(i))
 #define GETARG_Bx4(i) getarg(i, POS_Bx4, SIZE_Bx4)

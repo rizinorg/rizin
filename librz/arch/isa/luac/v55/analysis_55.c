@@ -27,13 +27,15 @@ int lua55_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 	const int ax = GETARG_Ax4(instruction);
 	op->jump = addr + 4;
 
-	if (analysis_op_4_5(analysis, op, ctx, opcode, 5)) {
+	if (opcode < OP_GETVARG && analysis_op_4_5(analysis, op, ctx, opcode, 5)) {
+		ctx->prev_inst = instruction;
 		return op->size;
 	}
 
 	switch (opcode) {
 	case OP_ERRNNIL: /*   A Bx    raise error if R[A] ~= nil (K[Bx - 1] is global name)*/
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		rz_strf(comment, "error if r%d ~= nil", a);
 		break;
 	case OP_GETVARG: /*   A B C    R[A] := R[B][R[C]], R[B] is vararg parameter    */
 		TYPE_DST_SRC_ABC_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a, b, c);
@@ -41,6 +43,7 @@ int lua55_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 	case OP_EXTRAARG: /*  Ax	extra (larger) argument for previous opcode	*/
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 		op->val = ax;
+		rz_strf(comment, "extension for previous opcode");
 		break;
 	case OP_VARARGPREP: /*A       (adjust vararg parameters)                      */
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;

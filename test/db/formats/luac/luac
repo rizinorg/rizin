@@ -520,7 +520,7 @@ luac-info:
       locals: 2
       upvalues: 0
       constants:
-        - "Account"
+        - "balance"
 
 2
 EOF
@@ -1124,5 +1124,15 @@ EXPECT=<<EOF
         - "NIL"
         - "print"
         - "type"
+EOF
+RUN
+
+NAME=LUAC: invalid LUA_VSTRING_IDX targets and empty src_file_name do not crash
+FILE=hex://1b4c7561550019930d0a1a0a040000000004785634120800000000000000000800000000002877c0010000000002010000000000061104036f6b000400010400020400640400060000010000000000
+CMDS=<<EOF
+iH~ -
+i~guid
+EOF
+EXPECT=<<EOF
 EOF
 RUN

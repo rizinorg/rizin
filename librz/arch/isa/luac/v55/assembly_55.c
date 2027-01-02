@@ -16,8 +16,7 @@ static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start
 		return LUA_INVALID_INSTRUCTION;
 	}
 	size_t len = strlen(arg_start);
-	len -= 1;
-	if (arg_start[len] == 'k') {
+	if (len > 0 && arg_start[len - 1] == 'k') {
 		SETARG_k(instruction, 1);
 	}
 
@@ -33,6 +32,12 @@ static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start
 	}
 	if (has_param_flag(flag, PARAM_C)) {
 		SETARG_C4(instruction, args[cur_cnt++]);
+	}
+	if (has_param_flag(flag, PARAM_vB)) {
+		SETARG_vB(instruction, args[cur_cnt++]);
+	}
+	if (has_param_flag(flag, PARAM_vC)) {
+		SETARG_vC(instruction, args[cur_cnt++]);
 	}
 	if (has_param_flag(flag, PARAM_sC)) {
 		SETARG_sC(instruction, args[cur_cnt++]);
@@ -65,13 +70,16 @@ ut32 get_instruction55(const ut8 opcode, const char *arg_start) {
 	case OP_ADD:
 	case OP_SUB:
 	case OP_MUL:
+	case OP_MOD:
 	case OP_POW:
 	case OP_DIV:
 	case OP_IDIV:
 	case OP_BAND:
 	case OP_BOR:
+	case OP_BXOR:
 	case OP_SHL:
 	case OP_SHR:
+	case OP_GETVARG:
 	case OP_ADDK:
 	case OP_SUBK:
 	case OP_MULK:
@@ -91,10 +99,13 @@ ut32 get_instruction55(const ut8 opcode, const char *arg_start) {
 	case OP_SETI:
 	case OP_SETFIELD:
 	case OP_SELF:
-	case OP_NEWTABLE:
-	case OP_SETLIST:
 	case OP_MMBINK:
 		instruction = encode_instruction(opcode, arg_start, PARAM_A | PARAM_B | PARAM_C);
+		break;
+	// ivABC k instruction
+	case OP_NEWTABLE:
+	case OP_SETLIST:
+		instruction = encode_instruction(opcode, arg_start, PARAM_A | PARAM_vB | PARAM_vC);
 		break;
 	// AsBC k instruction
 	case OP_MMBINI:
@@ -161,6 +172,7 @@ ut32 get_instruction55(const ut8 opcode, const char *arg_start) {
 	case OP_TFORLOOP:
 	case OP_TFORPREP:
 	case OP_CLOSURE:
+	case OP_ERRNNIL:
 		instruction = encode_instruction(opcode, arg_start, PARAM_A | PARAM_Bx);
 		break;
 	// A sBx

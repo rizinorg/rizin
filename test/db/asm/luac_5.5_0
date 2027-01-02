@@ -53,3 +53,12 @@ ad "getfield r2 r0 0" 0e010000
 ad "sub r2 r2 r1" 23010201
 ad "mmbin r2 r1 7" 2e010107
 ad "setfield r0 0 r2" 12000002
+
+# ivABC and Lua 5.5 opcodes
+ad "newtable r0 0 299" 1300c04a
+ad "newtable r0 3 300" 1300034b
+ad "setlist r0 50 250" 4e00b23e
+ad "mod r1 r2 r3" a5000203
+ad "bxor r1 r2 r3" ab000203
+ad "getvarg r1 r2 r3" d1000203
+ad "errnnil r0 1" 52800000
