@@ -60,34 +60,49 @@ static bool sdb_load_platform_profile(RZ_NONNULL RzPlatformTargetIndex *t, RZ_NO
 	rz_return_val_if_fail(t && sdb, false);
 
 	void **iter;
-	RzPVector *items = sdb_get_items(sdb, false);
+	RzPVector /*<SdbKv *>*/ *items = sdb_get_items(sdb, false);
+	if (!items) {
+		return false;
+	}
+	bool ret = true;
 	rz_pvector_foreach (items, iter) {
 		SdbKv *kv = *iter;
-		if (!strcmp(sdbkv_value(kv), "name")) {
-			const char *name = sdbkv_key(kv);
+		if (RZ_STR_NE(sdbkv_value(kv), "name")) {
+			continue;
+		}
+		const char *name = sdbkv_key(kv);
 
-			RzPlatformItem *item = rz_platform_item_new(name);
+		RzPlatformItem *item = rz_platform_item_new(name);
+		if (!item) {
+			ret = false;
+			break;
+		}
 
-			char *argument_key = rz_str_newf("%s.address", item->name);
-			if (!argument_key) {
-				rz_platform_item_free(item);
-				return false;
-			}
-			ut64 address = sdb_num_get(sdb, argument_key);
-			if (!address) {
-				rz_platform_item_free(item);
-				return false;
-			}
+		char *argument_key = rz_str_newf("%s.address", item->name);
+		if (!argument_key) {
+			rz_platform_item_free(item);
+			ret = false;
+			break;
+		}
+		ut64 address = sdb_num_get(sdb, argument_key);
+		free(argument_key);
+		if (!address) {
+			rz_platform_item_free(item);
+			ret = false;
+			break;
+		}
 
-			argument_key = rz_str_newf("%s.comment", item->name);
-			char *comment = sdb_get(sdb, argument_key);
-			if (comment) {
-				item->comment = comment;
-			}
-			ht_up_insert(t->platforms, address, item);
+		argument_key = rz_str_newf("%s.comment", item->name);
+		if (argument_key) {
+			item->comment = sdb_get(sdb, argument_key);
+			free(argument_key);
+		}
+		if (!ht_up_insert(t->platforms, address, item)) {
+			rz_platform_item_free(item);
 		}
 	}
-	return true;
+	rz_pvector_free(items);
+	return ret;
 }
 
 static bool sdb_load_arch_platform_by_path(RZ_NONNULL RzPlatformTargetIndex *t, RZ_NULLABLE const char *path) {
