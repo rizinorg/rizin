@@ -52,6 +52,7 @@ rz_core_sources = [
   'csyscall.c',
   'ctypes.c',
   'cvfile.c',
+  'czig.c',
   'devirtualize_cxx.c',
   'devirtualize_dlang.c',
   'devirtualize_objc.c',
