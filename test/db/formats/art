@@ -1,0 +1,132 @@
+NAME=ART header, sections and info
+FILE=bins/art/android5.1-boot.art
+CMDS=<<EOF
+iH
+iHj
+iS
+iI~baddr,bits,class
+p8 8 @ 0x70000000
+p8 8 @ 0x70a37000
+EOF
+EXPECT=<<EOF
+art:
+  version: "012"
+  image_begin: 0x70000000
+  image_size: 0xa36fc8
+  bitmap_offset: 0xa37000
+  bitmap_size: 0x29000
+  oat_checksum: 0x8b737f95
+  oat_file_begin: 0x70a37000
+  oat_data_begin: 0x70a38000
+  oat_data_end: 0x744d32b4
+  oat_file_end: 0x744d5000
+  patch_delta: 0
+  image_roots: 0x707fa958
+  compile_pic: false
+
+{"art":{"version":"012","image_begin":1879048192,"image_size":10710984,"bitmap_offset":10711040,"bitmap_size":167936,"oat_checksum":2339602325,"oat_file_begin":1889759232,"oat_data_begin":1889763328,"oat_data_end":1951216308,"oat_file_end":1951223808,"patch_delta":0,"image_roots":1887414616,"compile_pic":false}}
+     paddr     size      vaddr    vsize align perm name   type flags 
+---------------------------------------------------------------------
+0x00000000 0xa36fc8 0x70000000 0xa36fc8   0x0 -r-- load        
+0x00a37000  0x29000 0x70a37000  0x29000   0x0 -r-- bitmap      
+baddr    0x70000000
+bits     16
+class    012
+6172740a30313200
+8024499224499224
+EOF
+RUN
+
+NAME=ART negative patch delta
+FILE=hex://6172740a3031320000000070400000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=iH~patch_delta,compile_pic
+EXPECT=<<EOF
+  patch_delta: -4096
+  compile_pic: true
+EOF
+RUN
+
+NAME=ART cut-off header
+FILE=hex://6172740a3031320000000070400000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000
+CMDS=<<EOF
+iH
+iS
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: truncated header
+ERROR: No binary object currently selected.
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART cut-off version
+FILE=hex://6172740a3031
+CMDS=iH
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: truncated header
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART wrong magic when the plugin is forced
+FILE=hex://585858583031320000000070400000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+ARGS=-F art
+CMDS=iH
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: wrong magic
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART without a bitmap
+FILE=hex://6172740a3031320000000070400000004000000000000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607
+CMDS=iS
+EXPECT=<<EOF
+     paddr size      vaddr vsize align perm name type flags 
+------------------------------------------------------------
+0x00000000 0x40 0x70000000  0x40   0x0 -r-- load      
+EOF
+RUN
+
+NAME=ART unsupported version
+FILE=hex://6172740a3031370000000070ac000000adadadad0000007100100071005000710060007100f0ffff400000700800000001000000000000009400000094000000080000009c00000008000000a400000008000000ac00000008000000000100700000000008010070000000001001007000000000180100700000000020010070000000002801007000000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fbbbbbbbbbbbbbbbb
+CMDS=<<EOF
+iH
+iS
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: unsupported image version
+ERROR: No binary object currently selected.
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART image bigger than the file
+FILE=hex://6172740a3031320000000070490000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=iS
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: the image is bigger than the file
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART bitmap beyond the file
+FILE=hex://6172740a303132000000007040000000f0ffffffffffffffadadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=iS
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: section bitmap is out of bounds
+ERROR: No binary object currently selected.
+EOF
+RUN
