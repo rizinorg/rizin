@@ -1395,6 +1395,151 @@ bool test_core_bin_info_print_null_object(void) {
 	mu_end;
 }
 
+static bool test_vtable_api_and_edge_cases(void) {
+	rz_analysis_vtable_info_free(NULL);
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://16", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc://16");
+	mu_assert_notnull(rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, 0, 16), "map malloc://16");
+	const ut8 bytes[8] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+	mu_assert_true(rz_io_write_at(core->io, 0, bytes, sizeof(bytes)), "write test bytes");
+
+	static const struct {
+		int bits;
+		ut8 ws;
+		ut64 le;
+		ut64 be;
+	} cases[] = {
+		{ 8, 1, 0x01ULL, 0x01ULL },
+		{ 16, 2, 0x0201ULL, 0x0102ULL },
+		{ 32, 4, 0x04030201ULL, 0x01020304ULL },
+		{ 64, 8, 0x0807060504030201ULL, 0x0102030405060708ULL },
+	};
+
+	RVTableContext ctx = { 0 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_true(rz_analysis_set_bits(core->analysis, cases[i].bits), "set_bits");
+		rz_analysis_set_big_endian(core->analysis, false);
+		mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "vtable_begin LE");
+		mu_assert_eq(ctx.word_size, cases[i].ws, "word_size LE");
+		ut64 val = 0;
+		mu_assert_true(ctx.read_addr(core->analysis, 0, &val), "read_addr LE");
+		mu_assert_eq(val, cases[i].le, "read_addr LE value");
+		mu_assert_false(ctx.read_addr(core->analysis, 0x1000, &val), "read_addr OOB");
+
+		rz_analysis_set_big_endian(core->analysis, true);
+		mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "vtable_begin BE");
+		mu_assert_true(ctx.read_addr(core->analysis, 0, &val), "read_addr BE");
+		mu_assert_eq(val, cases[i].be, "read_addr BE value");
+	}
+
+	mu_assert_true(rz_analysis_set_bits(core->analysis, 64), "set_bits 64");
+	rz_analysis_set_big_endian(core->analysis, false);
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "vtable_begin 64");
+
+	RVTableInfo info = { 0 };
+	rz_vector_init(&info.methods, sizeof(RVTableMethodInfo), NULL, NULL);
+	mu_assert_eq(rz_analysis_vtable_info_get_size(&ctx, &info), 0, "empty vtable size");
+	RVTableMethodInfo m = { .addr = 0x1000, .vtable_offset = 0 };
+	rz_vector_push(&info.methods, &m);
+	rz_vector_push(&info.methods, &m);
+	mu_assert_eq(rz_analysis_vtable_info_get_size(&ctx, &info), 16, "2-method vtable size");
+	rz_vector_fini(&info.methods);
+
+	mu_assert_null(rz_analysis_vtable_parse_at(&ctx, 0x1000), "parse_at unmapped returns NULL");
+
+	/* No bin object loaded -> sections == NULL */
+	mu_assert_null(rz_analysis_vtable_search(&ctx), "search without bin sections returns NULL");
+
+	/* NULL analysis guard */
+	RVTableContext empty_ctx = { 0 };
+	mu_assert_null(rz_analysis_vtable_search(&empty_ctx), "search with NULL analysis returns NULL");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static RzBinSection *make_vtable_test_section(const char *name, ut64 vaddr, ut64 vsize, ut32 perm) {
+	RzBinSection *sec = RZ_NEW0(RzBinSection);
+	if (!sec) {
+		return NULL;
+	}
+	sec->name = rz_str_dup(name);
+	sec->vaddr = vaddr;
+	sec->vsize = vsize;
+	sec->size = vsize;
+	sec->paddr = vaddr;
+	sec->perm = perm;
+	return sec;
+}
+
+static bool test_vtable_plt_code_and_rebased_sections(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_bin_plugin_add(core->bin, &mock_exec_plugin);
+
+	const ut64 baddr_shift = 0x100000;
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x100", RZ_PERM_RWX, baddr_shift + 0x1000);
+	mu_assert_notnull(cf, "open malloc://0x100");
+	mu_assert_true(rz_core_bin_load(core, NULL, baddr_shift + 0x1000), "load mock bin");
+	rz_config_set_b(core->config, "io.va", true);
+	mu_assert_notnull(rz_io_map_add(core->io, cf->fd, RZ_PERM_RWX, 0, baddr_shift + 0x1000, 0x100), "map rebased buffer");
+
+	// Append a null:// BSS tail right after the backed buffer to verify chunk_all_mapped stays conservative.
+	RzIODesc *null_desc = rz_io_open_at(core->io, "null://0x40", RZ_PERM_R, 0, baddr_shift + 0x1100, NULL);
+	mu_assert_notnull(null_desc, "open null:// BSS tail");
+
+	rz_config_set_string(core->config, "asm.arch", "x86");
+	mu_assert_true(rz_analysis_set_bits(core->analysis, 64), "set_bits 64");
+	rz_analysis_set_big_endian(core->analysis, false);
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	mu_assert_notnull(bf, "cur binfile");
+	mu_assert_notnull(bf->o, "cur binobject");
+	bf->o->baddr_shift = baddr_shift;
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+	mu_assert_notnull(bf->o->sections, "sections vector");
+	rz_pvector_push(bf->o->sections, make_vtable_test_section(".rodata", 0x1000, 0x140, RZ_PERM_R));
+	rz_pvector_push(bf->o->sections, make_vtable_test_section(".plt", 0x2000, 0x20, RZ_PERM_RX));
+	rz_pvector_push(bf->o->sections, make_vtable_test_section("CODE", 0x2020, 0x20, RZ_PERM_RX));
+	rz_pvector_push(bf->o->sections, make_vtable_test_section("__stubs", 0x2040, 0x20, RZ_PERM_RX));
+
+	// Write an Itanium vtable at rebased .rodata (0x101000) with methods in .plt, CODE, and __stubs.
+	ut8 vtable_bytes[48] = { 0 };
+	rz_write_le64(vtable_bytes + 0, 0); // offset_to_top
+	rz_write_le64(vtable_bytes + 8, 0); // rtti (NULL)
+	rz_write_le64(vtable_bytes + 16, baddr_shift + 0x2000); // .plt
+	rz_write_le64(vtable_bytes + 24, baddr_shift + 0x2020); // CODE
+	rz_write_le64(vtable_bytes + 32, baddr_shift + 0x2040); // __stubs
+	rz_write_le64(vtable_bytes + 40, 0); // terminator
+	mu_assert_true(rz_io_write_at(core->io, baddr_shift + 0x1000, vtable_bytes, sizeof(vtable_bytes)), "write vtable");
+
+	RVTableContext ctx = { 0 };
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "vtable_begin");
+	RzList *vtables = rz_analysis_vtable_search(&ctx);
+	mu_assert_notnull(vtables, "rebased vtable found");
+	mu_assert_eq(rz_list_length(vtables), 1, "exactly 1 vtable found");
+	RVTableInfo *vt = rz_list_first_val(vtables);
+	mu_assert_notnull(vt, "first vtable");
+	mu_assert_eq(vt->saddr, baddr_shift + 0x1010, "vtable start address rebased by baddr_shift");
+	mu_assert_eq(rz_vector_len(&vt->methods), 3, "all 3 methods in .plt/CODE/__stubs accepted");
+	RVTableMethodInfo *m0 = rz_vector_index_ptr(&vt->methods, 0);
+	RVTableMethodInfo *m1 = rz_vector_index_ptr(&vt->methods, 1);
+	RVTableMethodInfo *m2 = rz_vector_index_ptr(&vt->methods, 2);
+	mu_assert_eq(m0->addr, baddr_shift + 0x2000, "method 0 in .plt");
+	mu_assert_eq(m1->addr, baddr_shift + 0x2020, "method 1 in CODE");
+	mu_assert_eq(m2->addr, baddr_shift + 0x2040, "method 2 in __stubs");
+
+	rz_list_free(vtables);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1415,6 +1560,8 @@ bool all_tests() {
 	mu_run_test(test_esil_switch_paths);
 	mu_run_test(test_esil_switch_target_ref);
 	mu_run_test(test_core_bin_info_print_null_object);
+	mu_run_test(test_vtable_api_and_edge_cases);
+	mu_run_test(test_vtable_plt_code_and_rebased_sections);
 	return tests_passed != tests_run;
 }
 
