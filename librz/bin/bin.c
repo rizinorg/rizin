@@ -288,6 +288,9 @@ RZ_API RzBinFile *rz_bin_open_buf(RzBin *bin, RzBuffer *buf, RzBinOptions *opt) 
 					bf = rz_bin_file_xtr_load_buffer(bin, xtr,
 						bin->file, buf, &opt->obj_opts,
 						opt->xtr_idx, opt->fd);
+					if (bf) {
+						break;
+					}
 				}
 			}
 		}
