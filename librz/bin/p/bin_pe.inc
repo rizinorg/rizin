@@ -310,15 +310,17 @@ static void add_load_config_table_symbols(const struct PE_(obj_t) * bin, int fil
 	}
 	ut64 *va_ptr;
 	rz_vector_foreach (targets, va_ptr) {
-		ut64 va = *va_ptr;
-		if (!va || rz_set_u_contains(seen_vaddr, va)) {
+		const ut64 va = *va_ptr;
+		const bool thumb = is_thumb(bin, va);
+		const ut64 norm_va = thumb ? va - 1 : va;
+		if (!norm_va || rz_set_u_contains(seen_vaddr, norm_va)) {
 			continue;
 		}
 		RzBinSymbol *ptr = RZ_NEW0(RzBinSymbol);
 		if (!ptr) {
 			break;
 		}
-		ptr->name = rz_str_newf("%s.0x%" PFMT64x, prefix, va);
+		ptr->name = rz_str_newf("%s.0x%" PFMT64x, prefix, norm_va);
 		if (!ptr->name) {
 			rz_bin_symbol_free(ptr);
 			break;
@@ -327,17 +329,20 @@ static void add_load_config_table_symbols(const struct PE_(obj_t) * bin, int fil
 		ptr->type = RZ_BIN_TYPE_FUNC_STR;
 		ptr->size = 0;
 		ut64 paddr = PE_(bin_pe_rva_to_paddr)(bin, PE_(bin_pe_va_to_rva)(bin, va));
-		if (is_thumb(bin, va)) {
+		if (thumb) {
 			ptr->bits = 16;
-			ptr->vaddr = va - 1;
+			ptr->vaddr = norm_va;
 			ptr->paddr = paddr ? paddr - 1 : 0;
 		} else {
 			ptr->bits = file_bits;
-			ptr->vaddr = va;
+			ptr->vaddr = norm_va;
 			ptr->paddr = paddr;
 		}
-		rz_set_u_add(seen_vaddr, va);
-		rz_pvector_push(ret, ptr);
+		if (!rz_pvector_push(ret, ptr)) {
+			rz_bin_symbol_free(ptr);
+			break;
+		}
+		rz_set_u_add(seen_vaddr, norm_va);
 	}
 }
 

@@ -33,7 +33,7 @@ static inline int is_arm(const PeObj *bin) {
 
 #define LC_READ_U16(dst) \
 	do { \
-		if (offset + 2 > end) { \
+		if (offset > end || end - offset < 2) { \
 			return true; \
 		} \
 		if (!rz_buf_read_le16_offset(b, &offset, &(dst))) { \
@@ -43,7 +43,7 @@ static inline int is_arm(const PeObj *bin) {
 
 #define LC_READ_U32(dst) \
 	do { \
-		if (offset + 4 > end) { \
+		if (offset > end || end - offset < 4) { \
 			return true; \
 		} \
 		if (!rz_buf_read_le32_offset(b, &offset, &(dst))) { \
@@ -53,7 +53,7 @@ static inline int is_arm(const PeObj *bin) {
 
 #define LC_READ_PTR(dst) \
 	do { \
-		if (offset + PE_PTR_SIZE > end) { \
+		if (offset > end || end - offset < PE_PTR_SIZE) { \
 			return true; \
 		} \
 		if (!pe_buf_read_pointer_offset(b, &offset, &(dst))) { \
@@ -244,7 +244,7 @@ RZ_IPI void PE_(bin_pe_init_load_config)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NON
 	ut64 load_cfg_pa = 0;
 	ut64 avail = 0;
 	if (!pe_rva_to_mapped_paddr(bin, load_cfg_va, &load_cfg_pa, &avail) || avail < 4) {
-		load_cfg_pa = PE_(bin_pe_rva_to_paddr)(bin, load_cfg_va);
+		return;
 	}
 	PE_(image_load_config_directory)
 	config_dir = { 0 };
@@ -267,11 +267,18 @@ RZ_IPI void PE_(bin_pe_init_load_config)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NON
 		PE_IMAGE_GUARD_CF_FUNCTION_TABLE_SIZE_SHIFT;
 	const ut32 cf_stride = 4 + extra;
 
+#ifndef RZ_BIN_PE64
 	lc->seh_handlers = pe_read_load_config_rva_table(bin, buf, config_dir.SEHandlerTable, config_dir.SEHandlerCount, 4);
-	lc->guard_cf_functions = pe_read_load_config_rva_table(bin, buf, config_dir.GuardCFFunctionTable, config_dir.GuardCFFunctionCount, cf_stride);
-	const ut32 eh_stride = (config_dir.GuardFlags & PE_IMAGE_GUARD_EH_CONTINUATION_TABLE_PRESENT) ? cf_stride : 4;
-	lc->guard_eh_continuations = pe_read_load_config_rva_table(bin, buf, config_dir.GuardEHContinuationTable, config_dir.GuardEHContinuationCount, eh_stride);
-	lc->guard_longjmp_targets = pe_read_load_config_rva_table(bin, buf, config_dir.GuardLongJumpTargetTable, config_dir.GuardLongJumpTargetCount, 4);
+#endif
+	if (config_dir.GuardFlags & PE_IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT) {
+		lc->guard_cf_functions = pe_read_load_config_rva_table(bin, buf, config_dir.GuardCFFunctionTable, config_dir.GuardCFFunctionCount, cf_stride);
+	}
+	if (config_dir.GuardFlags & PE_IMAGE_GUARD_EH_CONTINUATION_TABLE_PRESENT) {
+		lc->guard_eh_continuations = pe_read_load_config_rva_table(bin, buf, config_dir.GuardEHContinuationTable, config_dir.GuardEHContinuationCount, cf_stride);
+	}
+	if (config_dir.GuardFlags & PE_IMAGE_GUARD_CF_LONGJUMP_TABLE_PRESENT) {
+		lc->guard_longjmp_targets = pe_read_load_config_rva_table(bin, buf, config_dir.GuardLongJumpTargetTable, config_dir.GuardLongJumpTargetCount, 4);
+	}
 
 	bin->load_config = lc;
 }
