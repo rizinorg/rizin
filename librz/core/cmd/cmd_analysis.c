@@ -2388,12 +2388,15 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_handler(RzCore *core, int argc, con
 		pj_o(state->d.pj);
 		for (int i = 0; i <= RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING; ++i) {
 			RzList *list = rz_analysis_var_list(fcn, i);
-			if (!(list && !rz_list_empty(list))) {
+			if (!list) {
 				continue;
 			}
-			pj_k(state->d.pj, rz_analysis_var_storage_type_to_string(i));
-			var_list_show(core, fcn, state, list);
-		};
+			if (!rz_list_empty(list)) {
+				pj_k(state->d.pj, rz_analysis_var_storage_type_to_string(i));
+				var_list_show(core, fcn, state, list);
+			}
+			rz_list_free(list);
+		}
 		pj_end(state->d.pj);
 		break;
 	default:
