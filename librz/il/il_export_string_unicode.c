@@ -93,6 +93,43 @@ static bool il_op_float_rmode_string_resolve(RzILStringifyCtx *ctx, const RzILOp
 #define UCD_BRANCH       "⅄"
 #define UCD_UNK          "?"
 
+/// Symbols of the operations dumped by il_opdmp_float_alg_unop() and il_opdmp_float_alg_binop()
+static const char *const float_alg_symbols[RZ_IL_OP_PURE_MAX] = {
+	[RZ_IL_OP_FEXP] = "eˣ",
+	[RZ_IL_OP_FEXPM1] = "eˣ−1",
+	[RZ_IL_OP_FEXP2] = "2ˣ",
+	[RZ_IL_OP_FEXP2M1] = "2ˣ−1",
+	[RZ_IL_OP_FEXP10] = "10ˣ",
+	[RZ_IL_OP_FEXP10M1] = "10ˣ−1",
+	[RZ_IL_OP_FLOG] = "ln",
+	[RZ_IL_OP_FLOG2] = "log₂",
+	[RZ_IL_OP_FLOG10] = "log₁₀",
+	[RZ_IL_OP_FLOGP1] = "ln1+",
+	[RZ_IL_OP_FLOG2P1] = "log₂1+",
+	[RZ_IL_OP_FLOG10P1] = "log₁₀1+",
+	[RZ_IL_OP_FSIN] = "sin",
+	[RZ_IL_OP_FCOS] = "cos",
+	[RZ_IL_OP_FTAN] = "tan",
+	[RZ_IL_OP_FSINPI] = "sinπ",
+	[RZ_IL_OP_FCOSPI] = "cosπ",
+	[RZ_IL_OP_FTANPI] = "tanπ",
+	[RZ_IL_OP_FASIN] = "sin⁻¹",
+	[RZ_IL_OP_FACOS] = "cos⁻¹",
+	[RZ_IL_OP_FATAN] = "tan⁻¹",
+	[RZ_IL_OP_FASINPI] = "sin⁻¹/π",
+	[RZ_IL_OP_FACOSPI] = "cos⁻¹/π",
+	[RZ_IL_OP_FATANPI] = "tan⁻¹/π",
+	[RZ_IL_OP_FSINH] = "sinh",
+	[RZ_IL_OP_FCOSH] = "cosh",
+	[RZ_IL_OP_FTANH] = "tanh",
+	[RZ_IL_OP_FASINH] = "sinh⁻¹",
+	[RZ_IL_OP_FACOSH] = "cosh⁻¹",
+	[RZ_IL_OP_FATANH] = "tanh⁻¹",
+	[RZ_IL_OP_FATAN2] = "∡",
+	[RZ_IL_OP_FATAN2PI] = "∡/π",
+	[RZ_IL_OP_FPOWR] = "˰ʳ",
+};
+
 #define return_val_if_fail(x, y) \
 	if (!(x)) { \
 		return y; \
@@ -167,7 +204,7 @@ static bool il_op_float_rmode_string_resolve(RzILStringifyCtx *ctx, const RzILOp
 	do { \
 		return_false_if_fail(rz_strbuf_append(sb, "(")); \
 		return_false_if_fail(il_op_float_rmode_string_resolve(ctx, &(opx).vr, sb)); \
-		return_false_if_fail(rz_strbuf_append(sb, " " sym " ")); \
+		return_false_if_fail(rz_strbuf_appendf(sb, " %s ", sym)); \
 		return_false_if_fail(il_op_##sort0##_string_resolve(ctx, (opx).v0, sb)); \
 		return rz_strbuf_append(sb, ")"); \
 	} while (0)
@@ -178,7 +215,7 @@ static bool il_op_float_rmode_string_resolve(RzILStringifyCtx *ctx, const RzILOp
 		return_false_if_fail(il_op_float_rmode_string_resolve(ctx, &(opx).vr, sb)); \
 		return_false_if_fail(rz_strbuf_append(sb, " ")); \
 		return_false_if_fail(il_op_##sort0##_string_resolve(ctx, opx.v0, sb)); \
-		return_false_if_fail(rz_strbuf_append(sb, " " sym " ")); \
+		return_false_if_fail(rz_strbuf_appendf(sb, " %s ", sym)); \
 		return_false_if_fail(il_op_##sort1##_string_resolve(ctx, opx.v1, sb)); \
 		return rz_strbuf_append(sb, ")"); \
 	} while (0)
@@ -563,6 +600,20 @@ static bool il_opdmp_fcompound(RzILStringifyCtx *ctx, const RzILOpPure *op, RzSt
 	il_op_param_2_with_rmode_arg(UCD_FCOMPOUND, op->op.fcompound, f, pure, n, pure, rmode);
 }
 
+/// Dumps an operation with a rounding mode and one float operand as (rmode symbol f)
+static bool il_opdmp_float_alg_unop(RzILStringifyCtx *ctx, const RzILOpPure *op, RzStrBuf *sb) {
+	const char *sym = float_alg_symbols[op->code];
+	rz_return_val_if_fail(sym, false);
+	il_op_param_1_with_rmode_arg(sym, op->op.unop_float_alg, f, pure, rmode);
+}
+
+/// Dumps an operation with a rounding mode and two float operands as (rmode x symbol y)
+static bool il_opdmp_float_alg_binop(RzILStringifyCtx *ctx, const RzILOpPure *op, RzStrBuf *sb) {
+	const char *sym = float_alg_symbols[op->code];
+	rz_return_val_if_fail(sym, false);
+	il_op_param_2_with_rmode_arg(sym, op->op.binop_float_alg, x, pure, y, pure, rmode);
+}
+
 static bool il_opdmp_load(RzILStringifyCtx *ctx, const RzILOpPure *op, RzStrBuf *sb) {
 	const RzILOpArgsLoad *opx = &op->op.load;
 	return_false_if_fail(rz_strbuf_append(sb, "(" UCD_LOAD));
@@ -744,6 +795,41 @@ static bool il_op_pure_string_resolve(RzILStringifyCtx *ctx, const RzILOpPure *o
 		CASE_IL_OP(FPOWN, fpown);
 		CASE_IL_OP(FROOTN, frootn);
 		CASE_IL_OP(FCOMPOUND, fcompound);
+	case RZ_IL_OP_FEXP:
+	case RZ_IL_OP_FEXPM1:
+	case RZ_IL_OP_FEXP2:
+	case RZ_IL_OP_FEXP2M1:
+	case RZ_IL_OP_FEXP10:
+	case RZ_IL_OP_FEXP10M1:
+	case RZ_IL_OP_FLOG:
+	case RZ_IL_OP_FLOG2:
+	case RZ_IL_OP_FLOG10:
+	case RZ_IL_OP_FLOGP1:
+	case RZ_IL_OP_FLOG2P1:
+	case RZ_IL_OP_FLOG10P1:
+	case RZ_IL_OP_FSIN:
+	case RZ_IL_OP_FCOS:
+	case RZ_IL_OP_FTAN:
+	case RZ_IL_OP_FSINPI:
+	case RZ_IL_OP_FCOSPI:
+	case RZ_IL_OP_FTANPI:
+	case RZ_IL_OP_FASIN:
+	case RZ_IL_OP_FACOS:
+	case RZ_IL_OP_FATAN:
+	case RZ_IL_OP_FASINPI:
+	case RZ_IL_OP_FACOSPI:
+	case RZ_IL_OP_FATANPI:
+	case RZ_IL_OP_FSINH:
+	case RZ_IL_OP_FCOSH:
+	case RZ_IL_OP_FTANH:
+	case RZ_IL_OP_FASINH:
+	case RZ_IL_OP_FACOSH:
+	case RZ_IL_OP_FATANH:
+		return il_opdmp_float_alg_unop(ctx, op, sb);
+	case RZ_IL_OP_FATAN2:
+	case RZ_IL_OP_FATAN2PI:
+	case RZ_IL_OP_FPOWR:
+		return il_opdmp_float_alg_binop(ctx, op, sb);
 	default:
 		rz_warn_if_reached();
 		return rz_strbuf_appendf(sb, UCD_UNK "%u", op->code);

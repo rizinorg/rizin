@@ -81,22 +81,18 @@ void *rz_il_handler_fpred(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_forder(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fround(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_frsqrt(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fexcept(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fadd(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fsub(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fdiv(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fmul(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fmod(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fhypot(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fpow(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_frootn(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fpown(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
-void *rz_il_handler_fcompound(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+void *rz_il_handler_float_alg_unop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+void *rz_il_handler_float_alg_binop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
+void *rz_il_handler_float_alg_hybrid_binop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 
 // TODO: remove me when all the handlers are implemented
-void *rz_il_handler_pure_unimplemented(RzILVM *vm, RzILOpPure *op, RzILTypePure *type);
 bool rz_il_handler_effect_unimplemented(RzILVM *vm, RzILOpEffect *op);
 
 RZ_IPI RzILOpPureHandler rz_il_op_handler_pure_table_default[RZ_IL_OP_PURE_MAX] = {
@@ -152,7 +148,7 @@ RZ_IPI RzILOpPureHandler rz_il_op_handler_pure_table_default[RZ_IL_OP_PURE_MAX] 
 	[RZ_IL_OP_FORDER] = rz_il_handler_forder,
 	[RZ_IL_OP_FROUND] = rz_il_handler_fround,
 	[RZ_IL_OP_FSQRT] = rz_il_handler_fsqrt,
-	[RZ_IL_OP_FRSQRT] = rz_il_handler_pure_unimplemented,
+	[RZ_IL_OP_FRSQRT] = rz_il_handler_float_alg_unop,
 	[RZ_IL_OP_FEXCEPT] = rz_il_handler_fexcept,
 	[RZ_IL_OP_FADD] = rz_il_handler_fadd,
 	[RZ_IL_OP_FSUB] = rz_il_handler_fsub,
@@ -168,12 +164,44 @@ RZ_IPI RzILOpPureHandler rz_il_op_handler_pure_table_default[RZ_IL_OP_PURE_MAX] 
 	[RZ_IL_OP_FCONVERT] = rz_il_handler_fconvert,
 
 	// Float Theory
-	// TODO : Implement other Float Theory operations
-	[RZ_IL_OP_FHYPOT] = rz_il_handler_pure_unimplemented,
-	[RZ_IL_OP_FPOW] = rz_il_handler_pure_unimplemented,
-	[RZ_IL_OP_FROOTN] = rz_il_handler_pure_unimplemented,
-	[RZ_IL_OP_FPOWN] = rz_il_handler_pure_unimplemented,
-	[RZ_IL_OP_FCOMPOUND] = rz_il_handler_pure_unimplemented,
+	[RZ_IL_OP_FHYPOT] = rz_il_handler_float_alg_binop,
+	[RZ_IL_OP_FPOW] = rz_il_handler_float_alg_binop,
+	[RZ_IL_OP_FROOTN] = rz_il_handler_float_alg_hybrid_binop,
+	[RZ_IL_OP_FPOWN] = rz_il_handler_float_alg_hybrid_binop,
+	[RZ_IL_OP_FCOMPOUND] = rz_il_handler_float_alg_hybrid_binop,
+	[RZ_IL_OP_FEXP] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FEXPM1] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FEXP2] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FEXP2M1] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FEXP10] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FEXP10M1] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FLOG] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FLOG2] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FLOG10] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FLOGP1] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FLOG2P1] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FLOG10P1] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FSIN] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FCOS] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FTAN] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FSINPI] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FCOSPI] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FTANPI] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FASIN] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FACOS] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FATAN] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FASINPI] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FACOSPI] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FATANPI] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FSINH] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FCOSH] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FTANH] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FASINH] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FACOSH] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FATANH] = rz_il_handler_float_alg_unop,
+	[RZ_IL_OP_FATAN2] = rz_il_handler_float_alg_binop,
+	[RZ_IL_OP_FATAN2PI] = rz_il_handler_float_alg_binop,
+	[RZ_IL_OP_FPOWR] = rz_il_handler_float_alg_binop,
 };
 
 RZ_IPI RzILOpEffectHandler rz_il_op_handler_effect_table_default[RZ_IL_OP_EFFECT_MAX] = {
