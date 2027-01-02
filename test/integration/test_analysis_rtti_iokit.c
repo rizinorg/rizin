@@ -148,7 +148,7 @@ static bool test_iokit_padding_and_overflow_bounds(void) {
 	rz_config_set_b(core->config, "io.cache", true);
 	ut8 zeros[16] = { 0 };
 	mu_assert_true(rz_io_write_at(core->io, 0x1020, zeros, sizeof(zeros)), "write zero padding");
-	ut8 check[16];
+	ut8 check[16] = { 0 };
 	memset(check, 0xaa, sizeof(check));
 	mu_assert_true(rz_io_read_at_mapped(core->io, 0x1020, check, sizeof(check)), "read back zero padding");
 	mu_assert_eq(memcmp(check, zeros, sizeof(zeros)), 0, "zero padding active in IO cache");

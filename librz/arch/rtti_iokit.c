@@ -119,7 +119,7 @@ static int stack_slot_index(const char *base_reg, st64 disp) {
 
 static bool addr_has_perm(RzAnalysis *analysis, ut64 addr, int perm) {
 	RzBinSection *section = analysis->binb.get_vsect_at(analysis->binb.bin, addr);
-	return section && (section->perm & perm) == perm;
+	return section && (section->perm & (ut32)perm) == (ut32)perm;
 }
 
 typedef struct iokit_addr_range_t {
@@ -687,7 +687,7 @@ static void track_step_x86_opex(RVTableContext *context, IOKitTrackState *st, co
 	}
 
 	if (op_base == RZ_ANALYSIS_OP_TYPE_LEA) {
-		if (op->ptr != UT64_MAX) {
+		if ((ut64)op->ptr != UT64_MAX) {
 			st->regs[dr] = op->ptr;
 			st->reg_valid[dr] = true;
 			st->reg_got_addr[dr] = 0;
@@ -728,7 +728,7 @@ static void track_step_x86_opex(RVTableContext *context, IOKitTrackState *st, co
 			}
 			return;
 		}
-		if (s->kind == X86_OP_MEM && op->ptr != UT64_MAX) {
+		if (s->kind == X86_OP_MEM && (ut64)op->ptr != UT64_MAX) {
 			ut64 loaded = 0;
 			if (context->read_addr(context->analysis, op->ptr, &loaded)) {
 				st->regs[dr] = loaded;
@@ -842,7 +842,7 @@ static void track_step_op(RVTableContext *context, IOKitTrackState *st, const Rz
 	}
 
 	if (op_base == RZ_ANALYSIS_OP_TYPE_LEA) {
-		if (op->ptr != UT64_MAX) {
+		if ((ut64)op->ptr != UT64_MAX) {
 			st->regs[dst_r] = op->ptr;
 			st->reg_valid[dst_r] = true;
 			st->reg_got_addr[dst_r] = 0;
@@ -934,7 +934,7 @@ static void track_step_op(RVTableContext *context, IOKitTrackState *st, const Rz
 			return;
 		}
 		// PC-relative memory load (x86-64 mov reg, [rip + disp])
-		if (!st->is_arm64 && s0 && s0->type == RZ_ANALYSIS_VAL_MEM && op->ptr != UT64_MAX) {
+		if (!st->is_arm64 && s0 && s0->type == RZ_ANALYSIS_VAL_MEM && (ut64)op->ptr != UT64_MAX) {
 			ut64 loaded = 0;
 			if (context->read_addr(context->analysis, op->ptr, &loaded)) {
 				st->regs[dst_r] = loaded;
@@ -1082,7 +1082,7 @@ static void walk_init_func(RVTableContext *context, RzBinObject *obj, const IOKi
 		ut64 cur = func_addr + off;
 		RzAnalysisOp op = { 0 };
 		rz_analysis_op_init(&op);
-		int sz = rz_analysis_op(context->analysis, &op, cur, buf + off, (int)(buf_len - off),
+		int sz = rz_analysis_op(context->analysis, &op, cur, buf + off, buf_len - off,
 			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL |
 				(is_arm64 ? RZ_ANALYSIS_OP_MASK_DISASM : RZ_ANALYSIS_OP_MASK_OPEX));
 		if (sz <= 0) {
@@ -1199,7 +1199,7 @@ static bool probe_get_metaclass_return(RVTableContext *context, const IOKitSecti
 		}
 		RzAnalysisOp op = { 0 };
 		rz_analysis_op_init(&op);
-		int sz = rz_analysis_op(context->analysis, &op, fn_addr + off, buf + off, (int)(buf_len - off),
+		int sz = rz_analysis_op(context->analysis, &op, fn_addr + off, buf + off, buf_len - off,
 			RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL |
 				(is_arm64 ? RZ_ANALYSIS_OP_MASK_DISASM : RZ_ANALYSIS_OP_MASK_OPEX));
 		if (sz <= 0) {
