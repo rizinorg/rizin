@@ -46,6 +46,7 @@ static const char *config_exclude_load[] = {
 	"bin.dbginfo.debuginfod_urls",
 	"bin.dbginfo.dwo_path",
 	"bin.libs",
+	"cfg.cmd.diagnostics", // session-level diagnostic capture for rzpipe/agents
 	"cfg.cpuaffinity", // host/session preference
 	"cfg.editor", // host/session preference
 	"cfg.exit.errorcode", // session-level batch exit code setting
