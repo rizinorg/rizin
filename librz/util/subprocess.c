@@ -41,6 +41,7 @@ struct rz_subprocess_t {
 	HANDLE stderr_read;
 	HANDLE proc;
 	int ret;
+	bool child_dead;
 	RzThreadSemaphore *ret_sem;
 	RzStrBuf out;
 	RzStrBuf err;
@@ -492,17 +493,28 @@ static bool do_read(HANDLE *f, char *buf, size_t buf_size, size_t n_bytes, OVERL
 	return false;
 }
 
-static void cancel_read(HANDLE *f, RzStrBuf *sb, char *buf, OVERLAPPED *overlapped) {
-	if (!CancelIo(f)) {
+static void cancel_read(HANDLE f, RzStrBuf *sb, char *buf, OVERLAPPED *overlapped) {
+	if (!CancelIo(f) && GetLastError() != ERROR_NOT_FOUND) {
 		rz_sys_perror("CancelIo");
 	}
-	DWORD bytes_transferred;
-	if (GetOverlappedResult(f, overlapped, &bytes_transferred, TRUE) || GetLastError() == ERROR_OPERATION_ABORTED) {
+	DWORD bytes_transferred = 0;
+	if (GetOverlappedResult(f, overlapped, &bytes_transferred, TRUE)) {
 		rz_strbuf_append_n(sb, buf, bytes_transferred);
-	} else {
+	} else if (GetLastError() != ERROR_OPERATION_ABORTED && GetLastError() != ERROR_BROKEN_PIPE) {
 		rz_sys_perror("GetOverlappedResult");
 	}
-	CloseHandle(overlapped->hEvent);
+}
+
+static void finish_child(RzSubprocess *proc) {
+	if (proc->child_dead) {
+		return;
+	}
+	proc->child_dead = true;
+	DWORD exit_code = 0;
+	if (GetExitCodeProcess(proc->proc, &exit_code)) {
+		proc->ret = exit_code;
+	}
+	rz_th_sem_post(proc->ret_sem);
 }
 
 static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_ms, int pipe_fd, size_t n_bytes) {
@@ -519,7 +531,10 @@ static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_m
 	bool stderr_enabled = (pipe_fd & RZ_SUBPROCESS_STDERR) && proc->stderr_read && proc->stderr_read != proc->stdout_read;
 	bool stdout_eof = false;
 	bool stderr_eof = false;
-	bool child_dead = false;
+	bool stdout_pending = false;
+	bool stderr_pending = false;
+	bool child_dead = proc->child_dead;
+	bool timed_out = false;
 	bool bytes_enabled = n_bytes != 0;
 
 	if (stdout_enabled) {
@@ -531,15 +546,19 @@ static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_m
 	if (stderr_enabled) {
 		stderr_overlapped.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
 		if (!stderr_overlapped.hEvent) {
-			CloseHandle(stdout_overlapped.hEvent);
+			if (stdout_overlapped.hEvent) {
+				CloseHandle(stdout_overlapped.hEvent);
+			}
 			return RZ_SUBPROCESS_DEAD;
 		}
 	}
 	if (stdout_enabled) {
 		stdout_eof = do_read(proc->stdout_read, stdout_buf, sizeof(stdout_buf) - 1, n_bytes, &stdout_overlapped);
+		stdout_pending = !stdout_eof;
 	}
 	if (stderr_enabled) {
 		stderr_eof = do_read(proc->stderr_read, stderr_buf, sizeof(stderr_buf) - 1, n_bytes, &stderr_overlapped);
+		stderr_pending = !stderr_eof;
 	}
 	DWORD timeout = timeout_us_abs == UT64_MAX
 		? INFINITE
@@ -569,14 +588,8 @@ static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_m
 			ut64 now = rz_time_now_mono();
 			if (now >= timeout_us_abs) {
 				if (did_once) {
-					rz_vector_clear(&handles);
-					if (stdout_enabled) {
-						cancel_read(proc->stderr_read, &proc->out, stdout_buf, &stderr_overlapped);
-					}
-					if (stderr_enabled) {
-						cancel_read(proc->stderr_read, &proc->err, stderr_buf, &stderr_overlapped);
-					}
-					return RZ_SUBPROCESS_TIMEDOUT;
+					timed_out = true;
+					break;
 				}
 				timeout = 0;
 			} else {
@@ -585,9 +598,14 @@ static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_m
 		}
 		did_once = true;
 		DWORD signaled = WaitForMultipleObjects(handles.len, handles.a, FALSE, timeout);
+		if (signaled == WAIT_TIMEOUT) {
+			timed_out = true;
+			break;
+		}
 		if (stdout_enabled && !stdout_eof && signaled == stdout_index) {
-			DWORD r;
+			DWORD r = 0;
 			BOOL res = GetOverlappedResult(proc->stdout_read, &stdout_overlapped, &r, TRUE);
+			stdout_pending = false;
 			if (!res) {
 				stdout_eof = true;
 				continue;
@@ -601,11 +619,13 @@ static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_m
 				}
 			}
 			stdout_eof = do_read(proc->stdout_read, stdout_buf, sizeof(stdout_buf) - 1, n_bytes, &stdout_overlapped);
+			stdout_pending = !stdout_eof;
 			continue;
 		}
 		if (stderr_enabled && !stderr_eof && signaled == stderr_index) {
-			DWORD r;
+			DWORD r = 0;
 			BOOL res = GetOverlappedResult(proc->stderr_read, &stderr_overlapped, &r, TRUE);
+			stderr_pending = false;
 			if (!res) {
 				stderr_eof = true;
 				continue;
@@ -619,32 +639,40 @@ static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_m
 			}
 			ResetEvent(stderr_overlapped.hEvent);
 			stderr_eof = do_read(proc->stderr_read, stderr_buf, sizeof(stderr_buf) - 1, n_bytes, &stderr_overlapped);
+			stderr_pending = !stderr_eof;
 			continue;
 		}
 		if (!child_dead && signaled == proc_index) {
 			child_dead = true;
-			DWORD exit_code;
-			if (GetExitCodeProcess(proc->proc, &exit_code)) {
-				proc->ret = exit_code;
-			}
-			rz_th_sem_post(proc->ret_sem);
+			finish_child(proc);
 			continue;
 		}
 		break;
 	}
 	rz_vector_clear(&handles);
+	if (stdout_pending) {
+		cancel_read(proc->stdout_read, &proc->out, stdout_buf, &stdout_overlapped);
+	}
+	if (stderr_pending) {
+		cancel_read(proc->stderr_read, &proc->err, stderr_buf, &stderr_overlapped);
+	}
 	if (stdout_overlapped.hEvent) {
 		CloseHandle(stdout_overlapped.hEvent);
 	}
 	if (stderr_overlapped.hEvent) {
 		CloseHandle(stderr_overlapped.hEvent);
 	}
+	if (timed_out) {
+		return RZ_SUBPROCESS_TIMEDOUT;
+	}
 	return child_dead ? RZ_SUBPROCESS_DEAD : RZ_SUBPROCESS_BYTESREAD;
 }
 
 RZ_API RzSubprocessWaitReason rz_subprocess_wait(RzSubprocess *proc, ut64 timeout_ms) {
-	CloseHandle(proc->stdin_write);
-	proc->stdin_write = NULL;
+	if (proc->stdin_write) {
+		CloseHandle(proc->stdin_write);
+		proc->stdin_write = NULL;
+	}
 	// Empty buffers and read everything we can
 	rz_strbuf_fini(&proc->out);
 	rz_strbuf_init(&proc->out);
@@ -653,8 +681,15 @@ RZ_API RzSubprocessWaitReason rz_subprocess_wait(RzSubprocess *proc, ut64 timeou
 	return subprocess_wait(proc, timeout_ms, RZ_SUBPROCESS_STDOUT | RZ_SUBPROCESS_STDERR, 0);
 }
 
+/**
+ * \brief Terminate the subprocess and signal completion so subsequent drains do not block.
+ *
+ * \param proc Subprocess to terminate
+ */
 RZ_API void rz_subprocess_kill(RzSubprocess *proc) {
 	TerminateProcess(proc->proc, 255);
+	WaitForSingleObject(proc->proc, INFINITE);
+	finish_child(proc);
 }
 
 RZ_API ssize_t rz_subprocess_stdin_write(RzSubprocess *proc, const ut8 *buf, size_t buf_size) {
@@ -1423,6 +1458,11 @@ RZ_API RZ_BORROW RzStrBuf *rz_subprocess_stdout_readline(RzSubprocess *proc, ut6
 	return &proc->out;
 }
 
+/**
+ * \brief Terminate the subprocess with SIGKILL.
+ *
+ * \param proc Subprocess to terminate
+ */
 RZ_API void rz_subprocess_kill(RzSubprocess *proc) {
 	kill(proc->pid, SIGKILL);
 }

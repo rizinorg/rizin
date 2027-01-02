@@ -3,6 +3,7 @@ files = [
   'subprocess-stdin',
   'subprocess-multiargs',
   'subprocess-interactive',
+  'subprocess-sleep',
 ]
 
 warn_unused_flag = '-Wno-unused-result'
