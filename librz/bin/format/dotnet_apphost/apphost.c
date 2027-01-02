@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "apphost.h"
+#if HAVE_ZLIB
+#include <zlib.h>
+#endif
 
 // Official .NET Single-File Bundle signature: SHA-256(".net core bundle")
 // XOR-masked so the literal signature is not embedded verbatim in .rodata.
@@ -255,34 +258,35 @@ static bool parse_bundle_at(RzBuffer *buf, ut64 hdr_off, ut64 file_sz, DotNetApp
 		bundle->bundle_id = bundle_id;
 	}
 
+	ut32 valid_entries = 0;
 	for (ut32 i = 0; i < (ut32)fcount; i++) {
 		st64 e_off = 0, e_sz = 0, e_csz = 0;
 		ut8 e_type = 0;
 		if (file_sz - cur < 16 ||
 			!rz_buf_read_le64_at(buf, cur, (ut64 *)&e_off) ||
 			!rz_buf_read_le64_at(buf, cur + 8, (ut64 *)&e_sz)) {
-			break;
+			goto fail;
 		}
 		cur += 16;
 		if (maj >= 6) {
 			if (file_sz - cur < 8 || !rz_buf_read_le64_at(buf, cur, (ut64 *)&e_csz)) {
-				break;
+				goto fail;
 			}
 			cur += 8;
 		}
-		if (cur >= file_sz || !rz_buf_read8_at(buf, cur, &e_type)) {
-			break;
+		if (cur >= file_sz || !rz_buf_read8_at(buf, cur, &e_type) || e_type > DOTNET_BUNDLE_FILE_SYMBOLS) {
+			goto fail;
 		}
 		cur++;
 		char *rel_path = NULL;
 		if (out) {
 			rel_path = read_7bit_string(buf, &cur, file_sz, DOTNET_APPHOST_MAX_PATH_LEN);
 			if (!rel_path) {
-				break;
+				goto fail;
 			}
 		} else {
 			if (!skip_7bit_string(buf, &cur, file_sz, DOTNET_APPHOST_MAX_PATH_LEN)) {
-				break;
+				goto fail;
 			}
 		}
 		if (e_off < 0 || e_sz < 0 || e_csz < 0) {
@@ -295,13 +299,14 @@ static bool parse_bundle_at(RzBuffer *buf, ut64 hdr_off, ut64 file_sz, DotNetApp
 			continue;
 		}
 		if (!out) {
-			return true;
+			valid_entries++;
+			continue;
 		}
 
 		DotNetBundleEntry *ent = RZ_NEW0(DotNetBundleEntry);
 		if (!ent) {
 			free(rel_path);
-			break;
+			goto fail;
 		}
 		ent->offset = (ut64)e_off;
 		ent->size = (ut64)e_sz;
@@ -310,19 +315,22 @@ static bool parse_bundle_at(RzBuffer *buf, ut64 hdr_off, ut64 file_sz, DotNetApp
 		ent->relative_path = rel_path;
 		if (!rz_pvector_push(bundle->entries, ent)) {
 			bundle_entry_free(ent);
-			break;
+			goto fail;
 		}
 	}
 
 	if (!out) {
-		return false;
+		return valid_entries > 0;
 	}
 	if (rz_pvector_empty(bundle->entries)) {
-		rz_bin_dotnet_apphost_free(bundle);
-		return false;
+		goto fail;
 	}
 	*out = bundle;
 	return true;
+
+fail:
+	rz_bin_dotnet_apphost_free(bundle);
+	return false;
 }
 
 static bool scan_bundle(RzBuffer *buf, DotNetAppHostBundle **out) {
@@ -396,10 +404,88 @@ RZ_IPI RZ_OWN DotNetAppHostBundle *rz_bin_dotnet_apphost_new_from_buffer(RZ_NONN
 	return bundle;
 }
 
-RZ_IPI RZ_OWN RzBuffer *rz_bin_dotnet_apphost_extract_entry(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const DotNetBundleEntry *entry) {
+#if HAVE_ZLIB
+static bool apphost_inflate_bounded(const ut8 *src, size_t src_len, int wbits,
+	size_t max_out, RZ_OUT ut8 **out_buf, RZ_OUT size_t *out_len) {
+	*out_buf = NULL;
+	*out_len = 0;
+	if (!src || src_len == 0 || src_len > INT_MAX) {
+		return false;
+	}
+	z_stream stream;
+	memset(&stream, 0, sizeof(stream));
+	stream.next_in = (Bytef *)src;
+	stream.avail_in = (uInt)src_len;
+	if (inflateInit2(&stream, wbits) != Z_OK) {
+		return false;
+	}
+
+	ut8 *dst = NULL;
+	size_t cap = 0;
+	if (max_out > 0) {
+		cap = RZ_MIN(RZ_MAX(src_len * 2, (size_t)4096), max_out);
+		dst = malloc(cap);
+		if (!dst) {
+			inflateEnd(&stream);
+			return false;
+		}
+	}
+
+	size_t total = 0;
+	int err = Z_OK;
+	while (err != Z_STREAM_END) {
+		if (total == cap) {
+			if (cap >= max_out) {
+				ut8 probe = 0;
+				stream.next_out = &probe;
+				stream.avail_out = 1;
+				err = inflate(&stream, Z_NO_FLUSH);
+				if (err == Z_STREAM_END && stream.avail_out == 1) {
+					break;
+				}
+				goto fail;
+			}
+			size_t new_cap = cap > max_out / 2 ? max_out : cap * 2;
+			ut8 *grown = realloc(dst, new_cap);
+			if (!grown) {
+				goto fail;
+			}
+			dst = grown;
+			cap = new_cap;
+		}
+		stream.next_out = dst + total;
+		stream.avail_out = (uInt)(cap - total);
+		uInt avail_before = stream.avail_out;
+		uInt in_before = stream.avail_in;
+		err = inflate(&stream, Z_NO_FLUSH);
+		total += (size_t)(avail_before - stream.avail_out);
+		if (err != Z_OK && err != Z_STREAM_END) {
+			goto fail;
+		}
+		if (err == Z_OK && stream.avail_in == in_before && stream.avail_out == avail_before) {
+			goto fail;
+		}
+	}
+
+	inflateEnd(&stream);
+	*out_buf = dst;
+	*out_len = total;
+	return true;
+
+fail:
+	inflateEnd(&stream);
+	free(dst);
+	return false;
+}
+#endif
+
+RZ_IPI RZ_OWN RzBuffer *rz_bin_dotnet_apphost_extract_entry(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const DotNetBundleEntry *entry, ut64 max_extract_bytes) {
 	rz_return_val_if_fail(buf && entry, NULL);
 	ut64 file_sz = rz_buf_size(buf);
 	if (file_sz == UT64_MAX) {
+		return NULL;
+	}
+	if (entry->size > max_extract_bytes || entry->size > DOTNET_APPHOST_MAX_EXTRACT_BYTES) {
 		return NULL;
 	}
 	if (entry->compressed_size == 0) {
@@ -410,12 +496,12 @@ RZ_IPI RZ_OWN RzBuffer *rz_bin_dotnet_apphost_extract_entry(RZ_NONNULL RzBuffer 
 	}
 
 	if (entry->compressed_size > DOTNET_APPHOST_MAX_EXTRACT_BYTES ||
-		entry->size > DOTNET_APPHOST_MAX_EXTRACT_BYTES ||
 		entry->offset > file_sz ||
 		entry->compressed_size > file_sz - entry->offset) {
 		return NULL;
 	}
 
+#if HAVE_ZLIB
 	ut8 *comp = malloc((size_t)entry->compressed_size);
 	if (!comp) {
 		return NULL;
@@ -425,34 +511,39 @@ RZ_IPI RZ_OWN RzBuffer *rz_bin_dotnet_apphost_extract_entry(RZ_NONNULL RzBuffer 
 		return NULL;
 	}
 
-	int dst_len = 0;
+	size_t max_out = (size_t)RZ_MIN(entry->size, max_extract_bytes);
+	size_t plain_len = 0;
 	ut8 *plain = NULL;
+	bool ok = false;
 	bool looks_wrapped = entry->compressed_size >= 2 &&
 		((comp[0] == 0x1fU && comp[1] == 0x8bU) ||
 			((comp[0] & 0x0fU) == 8U && ((((ut16)comp[0] << 8) | comp[1]) % 31U) == 0U));
 	if (looks_wrapped) {
-		plain = rz_inflate(comp, (int)entry->compressed_size, NULL, &dst_len);
+		ok = apphost_inflate_bounded(comp, (size_t)entry->compressed_size, MAX_WBITS + 32, max_out, &plain, &plain_len);
 	}
-	if (!plain) {
+	if (!ok) {
 		// .NET 6+ single-file compression uses raw deflate (RFC 1951)
-		plain = rz_inflatew(comp, (int)entry->compressed_size, NULL, &dst_len, -15);
+		ok = apphost_inflate_bounded(comp, (size_t)entry->compressed_size, -MAX_WBITS, max_out, &plain, &plain_len);
 	}
-	if (!plain && !looks_wrapped) {
-		plain = rz_inflate(comp, (int)entry->compressed_size, NULL, &dst_len);
+	if (!ok && !looks_wrapped) {
+		ok = apphost_inflate_bounded(comp, (size_t)entry->compressed_size, MAX_WBITS + 32, max_out, &plain, &plain_len);
 	}
 	free(comp);
-	if (!plain || dst_len < 0 || (ut64)dst_len != entry->size) {
+	if (!ok || (ut64)plain_len != entry->size) {
 		free(plain);
 		return NULL;
 	}
-	if (dst_len == 0) {
+	if (plain_len == 0) {
 		free(plain);
 		return rz_buf_new_with_bytes(NULL, 0);
 	}
-	RzBuffer *out = rz_buf_new_with_pointers(plain, (ut64)dst_len, true);
+	RzBuffer *out = rz_buf_new_with_pointers(plain, (ut64)plain_len, true);
 	if (!out) {
 		free(plain);
 		return NULL;
 	}
 	return out;
+#else
+	return NULL;
+#endif
 }

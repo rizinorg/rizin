@@ -52,7 +52,7 @@ RZ_IPI const char *rz_bin_dotnet_apphost_file_type_str(ut8 type);
 RZ_IPI bool rz_bin_dotnet_apphost_check_buffer(RZ_NONNULL RzBuffer *buf);
 RZ_IPI void rz_bin_dotnet_apphost_free(RZ_NULLABLE DotNetAppHostBundle *bundle);
 RZ_IPI RZ_OWN DotNetAppHostBundle *rz_bin_dotnet_apphost_new_from_buffer(RZ_NONNULL RzBuffer *buf);
-RZ_IPI RZ_OWN RzBuffer *rz_bin_dotnet_apphost_extract_entry(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const DotNetBundleEntry *entry);
+RZ_IPI RZ_OWN RzBuffer *rz_bin_dotnet_apphost_extract_entry(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const DotNetBundleEntry *entry, ut64 max_extract_bytes);
 
 #ifdef __cplusplus
 }

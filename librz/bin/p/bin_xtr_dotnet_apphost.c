@@ -252,7 +252,7 @@ static char *sanitize_libname(const char *path) {
 	return rz_strbuf_drain_nofree(&sb);
 }
 
-static RzBinXtrData *extract_entry_at(DotNetAppHostBundle *bundle, RzBuffer *b, int idx, bool *extract_failed) {
+static RzBinXtrData *extract_entry_at(DotNetAppHostBundle *bundle, RzBuffer *b, int idx, ut64 max_extract_bytes, bool *extract_failed) {
 	if (extract_failed) {
 		*extract_failed = false;
 	}
@@ -267,12 +267,18 @@ static RzBinXtrData *extract_entry_at(DotNetAppHostBundle *bundle, RzBuffer *b, 
 	if (!libname) {
 		return NULL;
 	}
-	RzBuffer *ebuf = rz_bin_dotnet_apphost_extract_entry(b, entry);
+	RzBuffer *ebuf = rz_bin_dotnet_apphost_extract_entry(b, entry, max_extract_bytes);
 	if (!ebuf) {
 		free(libname);
 		if (extract_failed) {
 			*extract_failed = true;
 		}
+		return NULL;
+	}
+	ut64 esz = rz_buf_size(ebuf);
+	if (esz == UT64_MAX) {
+		free(libname);
+		rz_buf_free(ebuf);
 		return NULL;
 	}
 	RzBinXtrMetadata *meta = RZ_NEW0(RzBinXtrMetadata);
@@ -285,7 +291,6 @@ static RzBinXtrData *extract_entry_at(DotNetAppHostBundle *bundle, RzBuffer *b, 
 	meta->libname = libname;
 	probe_entry_arch_bits(ebuf, meta);
 
-	ut64 esz = rz_buf_size(ebuf);
 	ut64 data_off = entry->compressed_size > 0 ? 0 : entry->offset;
 	RzBinXtrData *res = rz_bin_xtrdata_new(ebuf, data_off, esz, (ut32)rz_pvector_len(bundle->entries), meta);
 	rz_buf_free(ebuf);
@@ -307,7 +312,7 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 	if (!bundle) {
 		return NULL;
 	}
-	RzBinXtrData *res = extract_entry_at(bundle, b, idx, NULL);
+	RzBinXtrData *res = extract_entry_at(bundle, b, idx, DOTNET_APPHOST_MAX_EXTRACT_BYTES, NULL);
 	rz_bin_dotnet_apphost_free(bundle);
 	return res;
 }
@@ -332,9 +337,9 @@ static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
 		if (!entry) {
 			continue;
 		}
-		if (entry->size > DOTNET_APPHOST_MAX_TOTAL_EXTRACT_BYTES ||
-			total_extracted > DOTNET_APPHOST_MAX_TOTAL_EXTRACT_BYTES - entry->size) {
-			RZ_LOG_WARN("dotnet_apphost: aggregate extraction budget exceeded, stopping at entry %zu\n", i);
+		ut64 remaining_budget = DOTNET_APPHOST_MAX_TOTAL_EXTRACT_BYTES - total_extracted;
+		if (entry->size > remaining_budget) {
+			RZ_LOG_WARN("dotnet_apphost: aggregate extraction budget exceeded, stopping at entry %" PFMTSZu "\n", i);
 			break;
 		}
 		if (entry->compressed_size > 0 && failed_comp) {
@@ -345,7 +350,7 @@ static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
 			}
 		}
 		bool extract_failed = false;
-		RzBinXtrData *d = extract_entry_at(bundle, b, (int)i, &extract_failed);
+		RzBinXtrData *d = extract_entry_at(bundle, b, (int)i, remaining_budget, &extract_failed);
 		if (!d) {
 			if (extract_failed && entry->compressed_size > 0 && failed_comp) {
 				ht_uu_insert(failed_comp, entry->offset, 1);

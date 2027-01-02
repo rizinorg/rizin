@@ -421,6 +421,54 @@ static bool test_dotnet_apphost_edge_cases(void) {
 	mu_assert_false(xtr->check_buffer(ovf), "overflowing 5th-byte LEB128 rejected");
 	rz_buf_free(ovf);
 
+	// Truncated manifest (fcount=2 with only 1 entry) must fail closed in both check_buffer and extractall
+	RzBuffer *trunc = rz_buf_new_with_bytes(NULL, 0);
+	rz_buf_append_bytes(trunc, zero8, 8);
+	rz_buf_append_bytes(trunc, BUNDLE_SIG, 32);
+	ut64 trunc_hdr = rz_buf_size(trunc);
+	rz_write_le32(u4, 1);
+	rz_buf_append_bytes(trunc, u4, 4);
+	rz_write_le32(u4, 0);
+	rz_buf_append_bytes(trunc, u4, 4);
+	rz_write_le32(u4, 2); // declares 2 entries, only 1 follows
+	rz_buf_append_bytes(trunc, u4, 4);
+	append_7bit_str(trunc, "trunc");
+	rz_write_le64(u8, 0);
+	rz_buf_append_bytes(trunc, u8, 8);
+	rz_write_le64(u8, 4);
+	rz_buf_append_bytes(trunc, u8, 8);
+	rz_buf_append_bytes(trunc, &t1, 1);
+	append_7bit_str(trunc, "ok.dll");
+	rz_write_le64(u8, trunc_hdr);
+	rz_buf_write_at(trunc, 0, u8, 8);
+	mu_assert_false(xtr->check_buffer(trunc), "truncated manifest rejected by check_buffer");
+	mu_assert_null(xtr->extractall_from_buffer(bin, trunc), "truncated manifest rejected by extractall");
+	rz_buf_free(trunc);
+
+	// Out-of-range file type (e_type=99 > 5) must fail closed
+	RzBuffer *bad_type = rz_buf_new_with_bytes(NULL, 0);
+	rz_buf_append_bytes(bad_type, zero8, 8);
+	rz_buf_append_bytes(bad_type, BUNDLE_SIG, 32);
+	ut64 bt_hdr = rz_buf_size(bad_type);
+	rz_write_le32(u4, 1);
+	rz_buf_append_bytes(bad_type, u4, 4);
+	rz_write_le32(u4, 0);
+	rz_buf_append_bytes(bad_type, u4, 4);
+	rz_write_le32(u4, 1);
+	rz_buf_append_bytes(bad_type, u4, 4);
+	append_7bit_str(bad_type, "badtype");
+	rz_write_le64(u8, 0);
+	rz_buf_append_bytes(bad_type, u8, 8);
+	rz_write_le64(u8, 4);
+	rz_buf_append_bytes(bad_type, u8, 8);
+	ut8 t_bad = 99;
+	rz_buf_append_bytes(bad_type, &t_bad, 1);
+	append_7bit_str(bad_type, "bad.dll");
+	rz_write_le64(u8, bt_hdr);
+	rz_buf_write_at(bad_type, 0, u8, 8);
+	mu_assert_false(xtr->check_buffer(bad_type), "out-of-range e_type rejected");
+	rz_buf_free(bad_type);
+
 	rz_bin_free(bin);
 	mu_end;
 }
