@@ -188,17 +188,27 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 		}
 	}
 
-	if (is_macho || is_elf) {
+	if (is_macho || is_elf || is_pe) {
 		rz_pvector_foreach (o->sections, iter) {
 			section = *iter;
 			if (!section->name) {
 				continue;
 			}
-			if (strstr(section->name, "note.go.buildid") ||
-				strstr(section->name, "gopclntab") ||
-				strstr(section->name, "go_export")) {
+			if ((is_macho || is_elf) &&
+				(strstr(section->name, "note.go.buildid") ||
+					strstr(section->name, "gopclntab") ||
+					strstr(section->name, "go_export"))) {
 				info->lang = "go";
 				return RZ_BIN_LANGUAGE_GO;
+			}
+			if (strstr(section->name, "swift5_types") ||
+				strstr(section->name, "swift5_fieldmd") ||
+				strstr(section->name, "swift5_proto") ||
+				strstr(section->name, ".sw5tymd") ||
+				strstr(section->name, ".sw5flmd") ||
+				strstr(section->name, ".sw5cfty")) {
+				info->lang = "swift";
+				return language_apply_blocks_mask(RZ_BIN_LANGUAGE_SWIFT, is_blocks);
 			}
 		}
 	}

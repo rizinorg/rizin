@@ -110,6 +110,14 @@ commands:
             summary: Recover all Objective-C selector stub names (__objc_stubs section contents)
             cname: analyze_all_objc_stubs
             args: []
+          - name: aals
+            summary: Recover Swift 5+ reflection metadata (types, fields, vtables, protocols, conformances)
+            cname: recover_all_swift_metadata
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_JSON
+            args: []
       - name: aan
         summary: Automatic rename functions commands
         subcommands:
