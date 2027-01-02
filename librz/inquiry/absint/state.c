@@ -377,3 +377,44 @@ RZ_IPI bool join_state(RzAbsIntInstance *inst, RZ_BORROW RZ_INOUT RzAbsIntState 
 	// lets are not be relevant here since they are immutable within their scope
 	return global_change || local_change;
 }
+
+#define ABSINT_STATE_POOL_MAX_SIZE 256
+
+RZ_IPI RZ_OWN RzAbsIntState *rz_absint_state_pool_acquire_new(RZ_NONNULL RzAbsIntInstance *inst) {
+	RzPVector *pool = &inst->state_pool;
+	if (RZ_LIKELY(pool->v.len > 0)) {
+		return ((void **)pool->v.a)[--pool->v.len];
+	}
+	return rz_absint_state_new(inst);
+}
+
+RZ_IPI RZ_OWN RzAbsIntState *rz_absint_state_pool_acquire_clone(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL const RzAbsIntState *src) {
+	RzPVector *pool = &inst->state_pool;
+	if (RZ_LIKELY(pool->v.len > 0)) {
+		RzAbsIntState *dst = ((void **)pool->v.a)[--pool->v.len];
+		if (RZ_LIKELY(rz_absint_state_copy(inst, dst, src))) {
+			return dst;
+		}
+		rz_absint_state_free(inst, dst);
+		return NULL;
+	}
+	return rz_absint_state_clone(inst, src);
+}
+
+RZ_IPI void rz_absint_state_pool_release(RZ_NONNULL RzAbsIntInstance *inst, RZ_NULLABLE RZ_OWN RzAbsIntState *state) {
+	if (!state) {
+		return;
+	}
+	RzPVector *pool = &inst->state_pool;
+	if (pool->v.len >= ABSINT_STATE_POOL_MAX_SIZE) {
+		rz_absint_state_free(inst, state);
+		return;
+	}
+	if (RZ_LIKELY(pool->v.len < pool->v.capacity)) {
+		((void **)pool->v.a)[pool->v.len++] = state;
+		return;
+	}
+	if (!rz_pvector_push(pool, state)) {
+		rz_absint_state_free(inst, state);
+	}
+}

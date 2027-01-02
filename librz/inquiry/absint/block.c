@@ -11,7 +11,7 @@ static RzAbsIntBlock *interp_block_new(RzAbsIntInstance *inst, RZ_BORROW RZ_NONN
 	if (!block) {
 		return NULL;
 	}
-	block->entry_state = rz_absint_state_clone(inst, entry_state);
+	block->entry_state = rz_absint_state_pool_acquire_clone(inst, entry_state);
 	if (!block->entry_state) {
 		free(block);
 		return NULL;
@@ -33,6 +33,17 @@ static void interp_block_free(RzAbsIntInstance *inst, RzAbsIntBlock *block) {
 
 RZ_IPI void interp_blocks_init(RzAbsIntRunContext *ctx) {
 	rz_interval_tree_init(&ctx->blocks, NULL);
+}
+
+RZ_IPI void interp_blocks_release_states(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL RzIntervalTree *blocks) {
+	RzIntervalTreeIter it;
+	RzAbsIntBlock *block;
+	rz_interval_tree_foreach (blocks, it, block) {
+		if (block->entry_state) {
+			rz_absint_state_pool_release(inst, block->entry_state);
+			block->entry_state = NULL;
+		}
+	}
 }
 
 RZ_IPI void interp_blocks_fini(RzAbsIntInstance *inst, RzIntervalTree *blocks) {
@@ -59,9 +70,10 @@ RZ_API RZ_BORROW RzAbsIntBlock *rz_absint_block_create(RZ_NONNULL RzAbsIntInstan
 	if (!block) {
 		return NULL;
 	}
-	RzIntervalNode *node = rz_interval_tree_insert(dst, block->entry_state->pc, block->entry_state->pc, block);
+	RzIntervalNode *node = rz_interval_tree_insert(dst, entry_state->pc, entry_state->pc, block);
 	if (!node) {
 		rz_warn_if_reached();
+		interp_block_free(inst, block);
 		return NULL;
 	}
 	block->node = node;
@@ -315,7 +327,7 @@ RZ_IPI bool interp_block_tree_as_str(const RzIntervalTree /* RzAbsIntBlock */ *b
 	RzIntervalTreeIter it;
 	RzAbsIntBlock *interp_block;
 	rz_interval_tree_foreach (blocks, it, interp_block) {
-		rz_strbuf_appendf(sb, "0x%" PFMT64x "%s\n", interp_block->entry_state->pc, interp_block->non_fallthrough_in ? " <-" : "");
+		rz_strbuf_appendf(sb, "0x%" PFMT64x "%s\n", rz_absint_block_get_start(interp_block), interp_block->non_fallthrough_in ? " <-" : "");
 		if (interp_block->is_fallthrough) {
 			rz_strbuf_appendf(sb, "  -> 0x%" PFMT64x " (fallthrough)\n", rz_absint_block_get_end(interp_block) + 1);
 		}

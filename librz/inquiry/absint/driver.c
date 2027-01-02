@@ -116,7 +116,7 @@ static void *interp_th(void *user) {
 		ut64 entry_point_val = *entry_point;
 		free(entry_point);
 		RzAbsIntResult *res = NULL;
-		RzAbsIntResultCode code = rz_absint_run(inst, entry_point_val, ctx->driver->dimens, &res);
+		RzAbsIntResultCode code = rz_absint_run(inst, entry_point_val, ctx->driver->dimens | RZ_ABSINT_RESULT_DIMEN_NO_ENTRY_STATES, &res);
 		if (code == RZ_ABSINT_RESULT_BREAK) {
 			break;
 		}

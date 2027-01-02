@@ -19,7 +19,7 @@ RZ_API RZ_BORROW RzAbsIntBlock *rz_absint_block_at(RZ_NONNULL RzAbsIntRunContext
 RZ_API void rz_absint_block_resolve_bounds(RZ_BORROW RzAbsIntRunContext *ctx, RZ_BORROW RzAbsIntBlock *interp_block, const RzILCacheBlock *il_block);
 
 static inline ut64 rz_absint_block_get_start(RzAbsIntBlock *block) {
-	return block->entry_state->pc;
+	return block->node->start;
 }
 
 /** end is inclusive */
@@ -37,8 +37,12 @@ RZ_API bool rz_absint_state_as_str_short(RZ_NONNULL RzAbsIntInstance *inst, RZ_N
 
 RZ_IPI bool reset_state(RzAbsIntInstance *inst, RZ_BORROW RzAbsIntState *state, ut64 entry_point);
 RZ_IPI bool join_state(RzAbsIntInstance *inst, RZ_BORROW RZ_INOUT RzAbsIntState *a, RZ_BORROW RZ_IN const RzAbsIntState *b);
+RZ_IPI RZ_OWN RzAbsIntState *rz_absint_state_pool_acquire_new(RZ_NONNULL RzAbsIntInstance *inst);
+RZ_IPI RZ_OWN RzAbsIntState *rz_absint_state_pool_acquire_clone(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL const RzAbsIntState *src);
+RZ_IPI void rz_absint_state_pool_release(RZ_NONNULL RzAbsIntInstance *inst, RZ_NULLABLE RZ_OWN RzAbsIntState *state);
 
 RZ_IPI void interp_blocks_init(RzAbsIntRunContext *ctx);
+RZ_IPI void interp_blocks_release_states(RZ_NONNULL RzAbsIntInstance *inst, RZ_NONNULL RzIntervalTree *blocks);
 RZ_IPI void interp_blocks_fini(RzAbsIntInstance *inst, RzIntervalTree *blocks);
 RZ_IPI void interp_block_add_non_fallthrough_target(RzAbsIntBlock *block, ut64 target);
 RZ_IPI bool interp_block_tree_as_str(const RzIntervalTree /* RzAbsIntBlock */ *blocks, RZ_NONNULL RZ_OUT RzStrBuf *sb);
