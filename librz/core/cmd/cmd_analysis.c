@@ -239,6 +239,7 @@ static void list_vars(RzCore *core, RzAnalysisFunction *fcn, PJ *pj, int type, c
 static bool core_analysis_name_print(RzCore *core, RzCmdStateOutput *state) {
 	RzCoreAnalysisName *p = rz_core_analysis_name(core, core->offset);
 	if (!p) {
+		RZ_LOG_ERROR("core: Cannot find a variable, function, flag or address referenced at 0x%" PFMT64x ".\n", core->offset);
 		return false;
 	}
 	PJ *pj = state->d.pj;
@@ -2248,8 +2249,9 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 	char *constr = rz_analysis_var_get_constraints_readable(var);
 	char *var_type_string = rz_type_as_string(typedb, var->type);
 	char *storage_string = rz_analysis_var_storage_to_string(ctx->core->analysis, var, &var->storage);
+	RzAnalysisDwarfVariable *dw_var = rz_analysis_var_get_dwarf(ctx->core->analysis, var);
 	RzBinDWARFDumpOption dump_opt = {
-		.dwarf_register_mapping = debug_info->dwarf_register_mapping,
+		.dwarf_register_mapping = debug_info ? debug_info->dwarf_register_mapping : NULL,
 		.loclist_sep = ",\t",
 		.loclist_indent = "",
 		.loclist_breaklines = false,
@@ -2260,8 +2262,9 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 		.composite_indent = "",
 		.compose_breaklines = false,
 	};
-	char *loc_string = var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF ? rz_bin_dwarf_location_to_string(var->origin.dw_var->location, &dump_opt)
-									    : NULL;
+	char *loc_string = dw_var && dw_var->location
+		? rz_bin_dwarf_location_to_string(dw_var->location, &dump_opt)
+		: NULL;
 	switch (ctx->out->mode) {
 	case RZ_OUTPUT_MODE_JSON: {
 		pj_o(ctx->out->d.pj);
@@ -2288,7 +2291,7 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 			constr ? "} " : "");
 
 		if (ctx->out->mode == RZ_OUTPUT_MODE_LONG && var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-			rz_cons_printf(ctx->core->cons, "%sorigin=DWARF @ %s\n", ctx->color_reset, loc_string);
+			rz_cons_printf(ctx->core->cons, "%sorigin=DWARF @ %s\n", ctx->color_reset, loc_string ? loc_string : storage_string);
 		} else {
 			rz_cons_printf(ctx->core->cons, "@ %s%s\n", storage_string, ctx->color_reset);
 		}
@@ -2301,7 +2304,7 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 			var_type_string,
 			constr,
 			var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF ? "DWARF" : "rizin",
-			var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF ? loc_string : storage_string);
+			loc_string ? loc_string : storage_string);
 		break;
 	}
 	default: break;
@@ -2385,12 +2388,15 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_handler(RzCore *core, int argc, con
 		pj_o(state->d.pj);
 		for (int i = 0; i <= RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING; ++i) {
 			RzList *list = rz_analysis_var_list(fcn, i);
-			if (!(list && !rz_list_empty(list))) {
+			if (!list) {
 				continue;
 			}
-			pj_k(state->d.pj, rz_analysis_var_storage_type_to_string(i));
-			var_list_show(core, fcn, state, list);
-		};
+			if (!rz_list_empty(list)) {
+				pj_k(state->d.pj, rz_analysis_var_storage_type_to_string(i));
+				var_list_show(core, fcn, state, list);
+			}
+			rz_list_free(list);
+		}
 		pj_end(state->d.pj);
 		break;
 	default:
@@ -3560,6 +3566,10 @@ static void function_print_to_json(RzCore *core, RzAnalysisFunction *fcn, RzCmdS
 	}
 	pj_kn(state->d.pj, "size", rz_analysis_function_linear_size(fcn));
 	pj_kb(state->d.pj, "is-pure", rz_analysis_function_purity(fcn));
+	pj_kb(state->d.pj, "is-lib", fcn->is_lib);
+	if (fcn->lib_name) {
+		pj_ks(state->d.pj, "lib", fcn->lib_name);
+	}
 	pj_kn(state->d.pj, "realsz", rz_analysis_function_realsize(fcn));
 	pj_kb(state->d.pj, "noreturn", fcn->is_noreturn);
 	pj_ki(state->d.pj, "stackframe", fcn->maxstack);
@@ -3690,12 +3700,8 @@ static RzList /*<RzAnalysisFunction *>*/ *functions_sorted_by_addr(RzAnalysis *a
 	return sorted;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+static RzCmdStatus function_list_output(RzCore *core, RzList /*<RzAnalysisFunction *>*/ *list, RzCmdStateOutput *state) {
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
-	RzList *list = functions_sorted_by_addr(core->analysis);
-	if (!list) {
-		return RZ_CMD_STATUS_ERROR;
-	}
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_STANDARD:
 		function_list_print(core, list);
@@ -3722,7 +3728,39 @@ RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, con
 		res = RZ_CMD_STATUS_WRONG_ARGS;
 		break;
 	}
+	return res;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzList *list = functions_sorted_by_addr(core->analysis);
+	if (!list) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCmdStatus res = function_list_output(core, list, state);
 	rz_list_free(list);
+	return res;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_function_list_user_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzList *fcns = rz_analysis_function_list(core->analysis);
+	if (!fcns) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzList *user = rz_list_new();
+	if (!user) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzListIter *it;
+	RzAnalysisFunction *fcn;
+	rz_list_foreach (fcns, it, fcn) {
+		if (!fcn->is_lib && !rz_list_append(user, fcn)) {
+			rz_list_free(user);
+			return RZ_CMD_STATUS_ERROR;
+		}
+	}
+	rz_list_sort(user, fcn_cmp_addr, NULL);
+	RzCmdStatus res = function_list_output(core, user, state);
+	rz_list_free(user);
 	return res;
 }
 
@@ -3945,6 +3983,12 @@ static void fcn_print_info(RzCore *core, RzAnalysisFunction *fcn, RzCmdStateOutp
 		}
 	}
 	rz_cons_printf(core->cons, "\n%snoreturn: %s%s\n", pal->offset, pal->offset, rz_str_bool(fcn->is_noreturn));
+	if (fcn->is_lib) {
+		rz_cons_printf(core->cons, "%sis-lib: %strue\n", pal->offset, pal->offset);
+		if (fcn->lib_name) {
+			rz_cons_printf(core->cons, "%slib: %s%s\n", pal->offset, pal->offset, fcn->lib_name);
+		}
+	}
 	rz_cons_printf(core->cons, "%sin-degree: %s%d\n", pal->offset, pal->num, indegree);
 	rz_cons_printf(core->cons, "%sout-degree: %s%d\n", pal->offset, pal->num, outdegree);
 	rz_cons_printf(core->cons, "%sdata-xrefs:", pal->offset);
@@ -5537,6 +5581,7 @@ RZ_IPI RzCmdStatus rz_analyze_bytes_handler(RzCore *core, int argc, const char *
 
 	len = rz_hex_str2bin(argv[1], buf);
 	if (len <= 0) {
+		RZ_LOG_ERROR("core: Invalid hexpairs '%s'.\n", argv[1]);
 		free(buf);
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -5824,6 +5869,7 @@ RZ_IPI RzCmdStatus rz_list_mne_handler(RzCore *core, int argc, const char **argv
 	char *nl, *ptr, *ops = rz_asm_mnemonics(core->rasm, -1, false);
 
 	if (!ops) {
+		RZ_LOG_ERROR("core: Cannot list the mnemonics of %s.\n", rz_config_get(core->config, "asm.arch"));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ptr = ops;

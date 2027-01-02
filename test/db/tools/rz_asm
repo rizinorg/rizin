@@ -1020,4 +1020,12 @@ sldb 7[ep] r7
 or r0, r0
 sldb 2[ep] r0
 EOF
+NAME=rz-asm sh overlong line does not loop infinitely
+TOOL=rz-asm
+ARGS=-a sh
+FILE=mov r0,                                                                                                                                                                                                                                                                         r1
+EXPECT=<<EOF
+0361
+EOF
+EXPECT_ERR=
 RUN

@@ -72,13 +72,19 @@ static int compare_string(const char *s1, const char *s2, void *user) {
 
 static bool print_source_info(RzCore *core, PrintSourceInfoType type, RzCmdStateOutput *state) {
 	RzBinFile *binfile = core->bin->cur;
+	bool json = state->mode == RZ_OUTPUT_MODE_JSON;
 	if (!binfile || !binfile->o) {
 		rz_cons_printf(core->cons, "No file loaded.\n");
 		return false;
 	}
 	RzBinSourceLineInfo *li = binfile->o->lines;
 	if (!li) {
-		rz_cons_printf(core->cons, "No source info available.\n");
+		if (json) {
+			rz_cmd_state_output_array_start(state);
+			rz_cmd_state_output_array_end(state);
+		} else {
+			rz_cons_printf(core->cons, "No source info available.\n");
+		}
 		return true;
 	}
 	switch (type) {
@@ -482,7 +488,15 @@ RZ_IPI RzCmdStatus rz_cmd_info_plugins_handler(RzCore *core, int argc, const cha
 
 RZ_IPI RzCmdStatus rz_cmd_info_dwarf_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	GET_CHECK_CUR_BINFILE(core);
-	return bool2status(rz_core_bin_dwarf_print(core, bf, state));
+	if (!rz_config_get_b(core->config, "bin.dbginfo")) {
+		RZ_LOG_ERROR("core: Loading the debug information is disabled by bin.dbginfo.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (!rz_core_bin_dwarf_print(core, bf, state)) {
+		RZ_LOG_ERROR("core: Cannot find DWARF information in the binary.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_pdb_load_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {

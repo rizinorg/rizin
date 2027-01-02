@@ -41,13 +41,82 @@ RUN
 
 NAME=/aI infinite loop instructions
 FILE=bins/mach0/ls-osx-x86_64
-CMDS=/aI
+CMDS=<<EOF
+/aI
+/aIj
+EOF
 EXPECT=<<EOF
 0x10000166f
 0x10000221d
 0x1000047ca
 0x10000482e
 0x100004838
+[{"addr":4294973039},{"addr":4294976029},{"addr":4294985674},{"addr":4294985774},{"addr":4294985784}]
+EOF
+RUN
+
+NAME=/a1 with instructions longer than the inline buffer of RzStrBuf
+FILE=malloc://32
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 69622f6c642d6c
+/a1 6~:0..3
+/a1 6~?
+/a1j 6~{[255]}
+/a1 31
+EOF
+EXPECT=<<EOF
+00  imul esp, dword [edx+0x2f], 0x2d646c
+01  imul esp, dword [edx+0x2f], 0x12d646c
+02  imul esp, dword [edx+0x2f], 0x22d646c
+256
+{"value":255,"disasm":"imul esp, dword [edx+0x2f], 0xff2d646c"}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: The byte to change must be between 0 and 30.
+EOF
+RUN
+
+NAME=/al lists the mnemonics like aoma
+FILE=malloc://16
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+/al~:0..2
+/alj~{[0]}
+e asm.arch=bf
+/alj
+EOF
+EXPECT=<<EOF
+aaa             ascii adjust after addition
+aad             ascii adjust ax before division
+{"mnemonic":"aaa","description":"ascii adjust after addition"}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot list the mnemonics of bf.
+EOF
+RUN
+
+NAME=/P in JSON, quiet and table modes
+FILE=malloc://64
+CMDS=<<EOF
+wx 41424344454647484142434445464748
+wx 4142434445464748ffffffffffffffff @ 16
+wx 01020304050607080102030405060708 @ 32
+b 16
+/Pj 8
+/Pq 8
+/Pt 8
+EOF
+EXPECT=<<EOF
+[{"address":0,"equal":16,"size":16,"percent":100},{"address":16,"equal":8,"size":16,"percent":50}]
+0x00000000
+0x00000010
+address equal size percent 
+---------------------------
+    0x0    16   16     100
+   0x10     8   16      50
 EOF
 RUN
 
@@ -532,9 +601,30 @@ CMDS=<<EOF
 aeim
 aeip
 /as
+/asj
 EOF
 EXPECT=<<EOF
 0x08048070 exit
+[{"addr":134512752,"name":"exit"}]
+EOF
+RUN
+
+NAME=/at, /am and /af in JSON
+FILE=malloc://8
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 5589e5d9e8cd80c3
+/atj ret
+/amj push
+/afj fpu
+/atj cjmp
+EOF
+EXPECT=<<EOF
+[{"addr":7,"size":1,"opstr":"ret"}]
+[{"addr":0,"size":1,"opstr":"push ebp"}]
+[{"addr":3,"size":2,"opstr":"fld1"}]
+[]
 EOF
 RUN
 
@@ -1426,4 +1516,142 @@ found: 1: 0x00000003 0x00000007
 count: 1: 2
 
 EOF
+RUN
+
+NAME=/p in JSON, quiet and table modes
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+/pj 3
+/pq 3
+/pt 3
+/pj 2000
+EOF
+EXPECT=<<EOF
+[{"bytes":"414243","addresses":[0,4,8]},{"bytes":"444142","addresses":[3,7]}]
+414243
+444142
+bytes  count addresses                        
+----------------------------------------------
+414243     3 0x00000000 0x00000004 0x00000008
+444142     2 0x00000003 0x00000007
+EOF
+EXPECT_ERR=<<EOF
+ERROR: search: Invalid pattern length (must be > 0 and <= 1024)
+ERROR: Pattern search failed.
+EOF
+RUN
+
+NAME=/+ in every output mode
+FILE=malloc://16
+CMDS=<<EOF
+wx 41424300434142
+e search.chunk=2
+/+ ABC
+/+j ABC
+/+q ABC
+/+t ABC
+fl~hit
+EOF
+EXPECT=<<EOF
+0x00000000 2 hit.bytes.0
+0x00000005 2 hit.bytes.1
+0x00000002 1 hit.bytes.2
+0x00000004 1 hit.bytes.3
+[{"chunk":"4142","hits":[{"address":0,"size":2,"flag":"hit.bytes.0"},{"address":5,"size":2,"flag":"hit.bytes.1"}]},{"chunk":"43","hits":[{"address":2,"size":1,"flag":"hit.bytes.2"},{"address":4,"size":1,"flag":"hit.bytes.3"}]}]
+0x00000000
+0x00000005
+0x00000002
+0x00000004
+offset       size flag        detail 
+-------------------------------------
+   0x0 0x00000002 hit.bytes.0 
+   0x5 0x00000002 hit.bytes.1 
+   0x2 0x00000001 hit.bytes.2 
+   0x4 0x00000001 hit.bytes.3 
+0x00000000 2 hit.bytes.0
+0x00000002 1 hit.bytes.2
+0x00000004 1 hit.bytes.3
+0x00000005 2 hit.bytes.1
+EOF
+RUN
+
+NAME=/+ fails when a byte of the string is missing
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+wx 414243
+/+j ABD
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find the byte 0x44 at index 2 of the string.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/+ fails with an empty string
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+/+ ""
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: The string to construct is empty.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/+ allows nested search in cmd.hit
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+e search.chunk=2
+e cmd.hit="/pq 3"
+/+ XY
+EOF
+EXPECT=<<EOF
+414243
+444142
+414243
+444142
+414243
+444142
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=/pj rejects oversized pattern size
+FILE=malloc://18
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+/pj 0x100000004
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Pattern size is too large.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/pj validates pattern length when search boundaries are empty
+FILE=malloc://18
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+e search.in=bin.sections.x
+/pj 4
+/pj 2000
+EOF
+EXPECT=<<EOF
+[]
+EOF
+EXPECT_ERR=<<EOF
+ERROR: search: Invalid pattern length (must be > 0 and <= 1024)
+ERROR: Pattern search failed.
+EOF
+EXIT_STATUS=1
 RUN

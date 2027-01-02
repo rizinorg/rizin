@@ -2481,17 +2481,15 @@ func.setvbuf.arg.3=size_t,size
 func.setvbuf.ret=int
 
 fprintf=func
-func.fprintf.args=3
+func.fprintf.args=2
 func.fprintf.arg.0=FILE*,stream
 func.fprintf.arg.1=const char*,format
-func.fprintf.arg.2=void*,va_args
 func.fprintf.ret=int
 
 fscanf=func
-func.fscanf.args=3
+func.fscanf.args=2
 func.fscanf.arg.0=FILE*,stream
 func.fscanf.arg.1=const char*,format
-func.fscanf.arg.2=void*,va_args
 func.fscanf.ret=int
 
 printf=func
@@ -2527,40 +2525,39 @@ func.scanf.arg.0=const char*,format
 func.scanf.ret=int
 
 snprintf=func
-func.snprintf.args=4
+func.snprintf.args=3
 func.snprintf.arg.0=char*,s
 func.snprintf.arg.1=size_t,size
 func.snprintf.arg.2=const char*,format
-func.snprintf.arg.3=va_list,args
 func.snprintf.ret=int
 
 snprintf_chk=func
-func.snprintf_chk.args=4
+func.snprintf_chk.args=5
 func.snprintf_chk.arg.0=char*,s
-func.snprintf_chk.arg.1=size_t,size
-func.snprintf_chk.arg.2=const char*,format
-func.snprintf_chk.arg.3=va_list,args
+func.snprintf_chk.arg.1=size_t,maxlen
+func.snprintf_chk.arg.2=int,flag
+func.snprintf_chk.arg.3=size_t,slen
+func.snprintf_chk.arg.4=const char*,format
 func.snprintf_chk.ret=int
 
 sprintf=func
-func.sprintf.args=3
+func.sprintf.args=2
 func.sprintf.arg.0=char*,s
 func.sprintf.arg.1=const char*,format
-func.sprintf.arg.2=va_list,args
 func.sprintf.ret=int
 
 sprintf_chk=func
-func.sprintf_chk.args=3
+func.sprintf_chk.args=4
 func.sprintf_chk.arg.0=char*,s
-func.sprintf_chk.arg.1=const char*,format
-func.sprintf_chk.arg.2=va_list,args
+func.sprintf_chk.arg.1=int,flag
+func.sprintf_chk.arg.2=size_t,slen
+func.sprintf_chk.arg.3=const char*,format
 func.sprintf_chk.ret=int
 
 sscanf=func
-func.sscanf.args=3
+func.sscanf.args=2
 func.sscanf.arg.0=const char*,s
 func.sscanf.arg.1=const char*,format
-func.sscanf.arg.2=va_list,args
 func.sscanf.ret=int
 
 vfprintf=func

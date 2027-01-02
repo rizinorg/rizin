@@ -146,7 +146,7 @@ static int main_help(RZ_BORROW RZ_NONNULL RzCore *core, int line) {
 			"-L",          "",          "List supported IO plugins",
 			"-m",          "addr",      "Map file at given address (loadaddr)",
 			"-M",          "",          "Do not demangle symbol names",
-			"-n, -nn",     "",          "Do not load RzBin info (-nn only load bin structures)",
+			"-n, -nn",     "",          "Load as raw, no RzBin info (-nn only load bin structures)",
 			"-N",          "",          "Do not load user settings and scripts",
 			"-NN",         "",          "Do not load any script or plugin",
 			"-q",          "",          "Quiet mode (no prompt) and quit after -i and -c",
@@ -454,6 +454,28 @@ static void set_color_default(RzCore *r) {
 		}
 	}
 	free(tmp);
+}
+
+/**
+ * \brief Loads the file as a raw binary (`any` format) without applying its information.
+ *
+ * Used by `-n` and `-nn`: no format is parsed and nothing is applied to the core (maps, flags,
+ * `asm.*`), but the file has a current RzBinFile, which commands such as `B` need.
+ *
+ * \param core    The RzCore with the opened file.
+ * \param iod     The RzIODesc of the opened file.
+ * \param mapaddr The address where the file is mapped.
+ */
+static void load_raw_bin_file(RZ_NONNULL RzCore *core, RZ_NONNULL RzIODesc *iod, ut64 mapaddr) {
+	RzBinOptions opt;
+	rz_core_bin_options_init(core, &opt, iod->fd, mapaddr, 0);
+	opt.pluginname = "any";
+	RzBinFile *bf = rz_bin_open_io(core->bin, &opt);
+	if (!bf) {
+		RZ_LOG_WARN("rizin: cannot load '%s' as a raw binary.\n", iod->name);
+		return;
+	}
+	rz_core_bin_set_cur(core, bf);
 }
 
 static bool has_file_arg(int argc, const char **argv, RzGetopt *opt) {
@@ -1359,6 +1381,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 							if (load_bin == LOAD_BIN_STRUCTURES_ONLY) {
 								rz_core_bin_load_structs(r, iod->name);
 							}
+							load_raw_bin_file(r, iod, mapaddr);
 						}
 					}
 				}

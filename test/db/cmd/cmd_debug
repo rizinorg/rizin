@@ -19,3 +19,13 @@ ERROR: core: Debugging is not enabled. Run 'ood' first.
 ERROR: core: Debugging is not enabled. Run 'ood' first.
 EOF
 RUN
+
+NAME=dmi.j prints valid JSON
+FILE=bins/elf/ls
+CMDS=<<EOF
+dmi.j
+EOF
+EXPECT=<<EOF
+{"symbols":[{"name":"_obstack_begin","flagname":"sym._obstack_begin","realname":"_obstack_begin","ordinal":119,"bind":"GLOBAL","size":17,"type":"FUNC","vaddr":89216,"paddr":89216,"is_imported":false,"lib":""}]}
+EOF
+RUN

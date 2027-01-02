@@ -7,7 +7,7 @@
 #define FMT_RAW  1
 #define FMT_JSON 2
 
-static char *showfile(char *res, const int nth, const char *fpath, const char *name, int printfmt) {
+static char *showfile(char *res, const int nth, const char *fpath, const char *name, int printfmt, PJ *pj) {
 	static int needs_newline = 0;
 #if __UNIX__
 	struct stat sb;
@@ -104,12 +104,14 @@ static char *showfile(char *res, const int nth, const char *fpath, const char *n
 			rz_str_rwx_i(perm & 7),
 			uid, gid, sz, nn);
 	} else if (printfmt == FMT_JSON) {
-		if (nth > 0) {
-			res = rz_str_append(res, ",");
-		}
-		res = rz_str_appendf(res, "{\"name\":\"%s\",\"size\":%d,\"uid\":%d,"
-					  "\"gid\":%d,\"perm\":%d,\"isdir\":%s}",
-			name, sz, uid, gid, perm, isdir ? "true" : "false");
+		pj_o(pj);
+		pj_ks(pj, "name", name);
+		pj_ki(pj, "size", sz);
+		pj_ki(pj, "uid", uid);
+		pj_ki(pj, "gid", gid);
+		pj_ki(pj, "perm", perm);
+		pj_kb(pj, "isdir", isdir);
+		pj_end(pj);
 	}
 	free(nn);
 	free(u_rwx);
@@ -185,8 +187,23 @@ static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
 	} else {
 		pattern = rz_str_dup("*");
 	}
+	PJ *pj = NULL;
+	if (printfmt == FMT_JSON) {
+		pj = pj_new();
+		if (!pj) {
+			free(homepath);
+			free(pattern);
+			free(d);
+			return NULL;
+		}
+		pj_a(pj);
+	}
 	if (rz_file_is_regular(path)) {
-		res = showfile(res, 0, path, path, printfmt);
+		res = showfile(res, 0, path, path, printfmt, pj);
+		if (pj) {
+			pj_end(pj);
+			res = pj_drain(pj);
+		}
 		free(homepath);
 		free(pattern);
 		free(d);
@@ -200,9 +217,6 @@ static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
 		dir = rz_str_append(rz_str_dup(path), "/");
 	}
 	int nth = 0;
-	if (printfmt == FMT_JSON) {
-		res = rz_str_dup("[");
-	}
 	needs_newline = 0;
 	rz_list_foreach (files, iter, name) {
 		char *n = rz_str_append(rz_str_dup(dir), name);
@@ -211,14 +225,15 @@ static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
 		}
 		if (rz_str_glob(name, pattern)) {
 			if (*n) {
-				res = showfile(res, nth, n, name, printfmt);
+				res = showfile(res, nth, n, name, printfmt, pj);
 			}
 			nth++;
 		}
 		free(n);
 	}
-	if (printfmt == FMT_JSON) {
-		res = rz_str_append(res, "]");
+	if (pj) {
+		pj_end(pj);
+		res = pj_drain(pj);
 	}
 	if (needs_newline) {
 		res = rz_str_append(res, "\n");

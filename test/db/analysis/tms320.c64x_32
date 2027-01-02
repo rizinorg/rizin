@@ -9,6 +9,7 @@ EXPECT=<<EOF
 =PC	pce1
 =SP	b15
 =BP	a15
+=LR	b3
 =SR	csr
 =A0	a4
 =A1	b4

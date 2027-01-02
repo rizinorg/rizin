@@ -27,25 +27,50 @@ jobs:
       bindgen-linter: ${{ steps.filter.outputs.bindgen-linter }}
       prettier: ${{ steps.filter.outputs.prettier }}
       python: ${{ steps.filter.outputs.python }}
+      concurrency_ref: ${{ steps.concurrency.outputs.ref }}
     steps:
+    - name: Compute concurrency ref
+      id: concurrency
+      run: |
+        ref="$GITHUB_REF"
+        if [[ "$GITHUB_EVENT_NAME" == "merge_group" && "$ref" == refs/heads/gh-readonly-queue/*/pr-*-* ]]; then
+          ref="${ref%-*}"
+        fi
+        echo "ref=$ref" >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
     - uses: dorny/paths-filter@v4
       id: filter
       with:
+        # Empty token forces complete local git diff instead of the PR files REST API.
+        token: ''
+        base: ${{ github.event_name == 'push' && github.ref || '' }}
         filters: |
           yaml:
-            - '**.yml'
-            - '**.yaml'
+            - 'librz/core/cmd_descs/**'
             - '.github/workflows/linter.yml'
             - 'sys/check_cmd_json_modes.py'
           bindgen-linter:
             - '**.c'
+            - '**.cc'
+            - '**.cpp'
+            - '**.cxx'
             - '**.h'
+            - '**.hh'
+            - '**.hpp'
+            - '**.hxx'
             - '**.inc'
             - '.github/workflows/linter.yml'
           clang-format:
             - '**.c'
+            - '**.cc'
+            - '**.cpp'
+            - '**.cxx'
             - '**.h'
+            - '**.hh'
+            - '**.hpp'
+            - '**.hxx'
             - '**.in'
             - '**.inc'
             - '.github/workflows/linter.yml'
@@ -59,10 +84,16 @@ jobs:
             - '.github/workflows/linter.yml'
             - '.pylintrc'
 
+  # A skipped required check counts as passing. Run both linters if change detection fails.
   cmd_descs_yaml_check:
     needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ needs.changes.outputs.yaml == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.yaml != 'false') }}
+    concurrency:
+      group: ${{ github.workflow }}-cmd_descs_yaml_check-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -91,7 +122,10 @@ jobs:
   bindgen-linter:
     needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ needs.changes.outputs.bindgen-linter == 'true' }}
+    if: ${{ needs.changes.outputs.bindgen-linter == 'true' && github.event_name != 'merge_group' }}
+    concurrency:
+      group: ${{ github.workflow }}-bindgen-linter-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
       - name: Checkout rizin
         uses: actions/checkout@v7
@@ -129,7 +163,12 @@ jobs:
   clang-format:
     needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ needs.changes.outputs.clang-format == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.clang-format != 'false') }}
+    concurrency:
+      group: ${{ github.workflow }}-clang-format-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -151,7 +190,10 @@ jobs:
   prettier:
     needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ needs.changes.outputs.prettier == 'true' }}
+    if: ${{ needs.changes.outputs.prettier == 'true' && github.event_name != 'merge_group' }}
+    concurrency:
+      group: ${{ github.workflow }}-prettier-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -167,7 +209,10 @@ jobs:
   python:
     needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ needs.changes.outputs.python == 'true' }}
+    if: ${{ needs.changes.outputs.python == 'true' && github.event_name != 'merge_group' }}
+    concurrency:
+      group: ${{ github.workflow }}-python-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -187,7 +232,7 @@ jobs:
 
   licenses:
     runs-on: ubuntu-24.04
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7

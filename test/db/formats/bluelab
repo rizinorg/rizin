@@ -1,0 +1,346 @@
+NAME=bluelab: binary VM application
+FILE=bins/xap/xap2_vm.app
+CMDS=<<EOF
+iI~arch,cpu,bintype,class,os,machine,bits,endian
+iH
+iS
+ie
+is
+ih~large_model,main,trap_version
+oml
+pi 2 @ main
+pxw 4 @ section.const
+EOF
+EXPECT=<<EOF
+arch     xap2
+cpu      large
+bintype  bluelab
+bits     16
+class    bluelab
+endian   LE
+machine  CSR BlueCore
+os       bluecore
+form: "binary"
+header:
+  magic: "BIGvmApp"
+  header_size: 0x18
+  code_size: 0x1f44b
+  const_size: 0x1fbd
+  data_size: 0x96
+  stack_size: 0xd5
+  main: 0x295d
+  large_model: 1
+  trap_version: 0x3000
+  total_size: 0x21420
+  unknown:
+    unknown13: 0x0
+    unknown14: 0x40c
+    unknown15: 0x3e7
+    unknown16: 0xd647
+    unknown19: 0xdb8e
+    unknown20: 0x0
+    unknown21: 0x0
+    unknown22: 0x1fc
+    unknown23: 0x0
+traps: []
+
+     paddr    size      vaddr   vsize align perm name  type flags 
+------------------------------------------------------------------
+0x00000030 0x3e896 0x00000000 0x3e896   0x0 -r-x code       
+0x00000000     0x0 0x02000000  0xe800   0x0 -rw- ram        
+0x0003e8c6  0x3f7a 0x0200e800  0x3f7a   0x0 -r-- const      
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00000000 0x00000030 ---------- ---------- program
+nth      paddr      vaddr bind   type size lib name 
+----------------------------------------------------
+  0 0x000052ea 0x000052ba GLOBAL FUNC    0     main
+0x00000014 main            0x00000014 0x295d
+0x00000016 large_model     0x00000016 0x0001
+0x00000018 trap_version    0x00000018 0x3000
+ 1 fd: 3 +0x00000030 0x00000000 * 0x0003e895 r-x fmap.code
+ 2 fd: 4 +0x00000000 0x02000000 - 0x0200e7ff rw- mmap.ram
+ 3 fd: 3 +0x0003e8c6 0x0200e800 - 0x02012779 r-- fmap.const
+enterl #0x0005
+ld AL, #0x0001
+0x0200e800  0x00003000                                   .0..
+EOF
+RUN
+
+NAME=bluelab: text VM application written by the CSR assembler
+FILE=bins/xap/blutunode.app
+CMDS=<<EOF
+iI~arch,cpu,bintype,class,os,machine,bits,endian
+iH
+ii
+iS
+ie
+is
+pxw 4 @ section.const
+pd 16 @ entry0
+af @ 0x22e
+af @ 0x135c
+af @ 0xe22
+af @ 0x432
+af @ 0x10b8
+afl
+e io.cache=true
+aezi
+aezs 4
+aezv AL
+aezv AH
+aezv X
+p8 54 @ 0x200fd28
+p8 54 @ 0x2000800
+EOF
+EXPECT=<<EOF
+arch     xap2
+cpu      small
+bintype  bluelab
+bits     16
+class    bluelab
+endian   LE
+machine  CSR BlueCore
+os       bluecore
+form: "text"
+header:
+  magic: "BIGvmApp"
+  header_size: 0x18
+  code_size: 0x4e67
+  const_size: 0xaaf
+  data_size: 0x9f
+  stack_size: 0x140
+  main: 0x1b0
+  large_model: 0
+  trap_version: 0x605
+  total_size: 0x592e
+  unknown:
+    unknown13: 0x0
+    unknown14: 0x180
+    unknown15: 0x1
+    unknown16: 0x4842
+    unknown19: 0x1b77
+    unknown20: 0x0
+    unknown21: 0x0
+    unknown22: 0x8c
+    unknown23: 0x0
+traps:
+  - trapset: 1
+    name: "AdcRequest"
+  - trapset: 1
+    name: "MessageCancelFirst"
+  - trapset: 1
+    name: "MessageFree"
+  - trapset: 1
+    name: "MessagePioTask"
+  - trapset: 1
+    name: "MessageSendConditionally"
+  - trapset: 1
+    name: "MessageSendLater"
+  - trapset: 1
+    name: "MessageWait"
+  - trapset: 1
+    name: "Panic"
+  - trapset: 1
+    name: "PanicNull"
+  - trapset: 1
+    name: "PanicUnlessMalloc"
+  - trapset: 1
+    name: "PioDebounce"
+  - trapset: 1
+    name: "PioGet"
+  - trapset: 1
+    name: "PioGetDir"
+  - trapset: 1
+    name: "PioGetStrongBias"
+  - trapset: 1
+    name: "PioSet"
+  - trapset: 1
+    name: "PioSetDir"
+  - trapset: 1
+    name: "PioSetStrongBias"
+  - trapset: 1
+    name: "PsFullRetrieve"
+  - trapset: 1
+    name: "PsRetrieve"
+  - trapset: 1
+    name: "PsStore"
+  - trapset: 1
+    name: "UtilFind"
+  - trapset: 1
+    name: "UtilGetNumber"
+  - trapset: 1
+    name: "VmDeepSleepEnable"
+  - trapset: 1
+    name: "VmGetClock"
+  - trapset: 1
+    name: "VmPutChar"
+  - trapset: 1
+    name: "exit"
+  - trapset: 1
+    name: "free"
+  - trapset: 1
+    name: "malloc"
+  - trapset: 1
+    name: "memmove"
+  - trapset: 1
+    name: "putchar"
+  - trapset: 1
+    name: "realloc"
+  - trapset: 11
+    name: "MessageSinkGetTask"
+  - trapset: 11
+    name: "MessageSinkTask"
+  - trapset: 11
+    name: "SinkClaim"
+  - trapset: 11
+    name: "SinkFlush"
+  - trapset: 11
+    name: "SinkGetBdAddr"
+  - trapset: 11
+    name: "SinkMap"
+  - trapset: 11
+    name: "SourceDrop"
+  - trapset: 11
+    name: "SourceMap"
+  - trapset: 11
+    name: "SourceSize"
+  - trapset: 11
+    name: "StreamConfigure"
+  - trapset: 11
+    name: "StreamSinkFromSource"
+  - trapset: 11
+    name: "StreamSinksFromBdAddr"
+  - trapset: 11
+    name: "StreamSourceFromSink"
+  - trapset: 14
+    name: "StreamRfcommSink"
+  - trapset: 14
+    name: "VmSendRfcommPrim"
+  - trapset: 16
+    name: "MessageBlueStackTask"
+  - trapset: 16
+    name: "StreamL2capSink"
+  - trapset: 16
+    name: "VmGetHandleFromPointer"
+  - trapset: 16
+    name: "VmGetPointerFromHandle"
+  - trapset: 16
+    name: "VmSendDmPrim"
+  - trapset: 16
+    name: "VmSendL2capPrim"
+  - trapset: 16
+    name: "VmSendSdpPrim"
+  - trapset: 16
+    name: "VmUseExtendedBluestackPrimitives"
+  - trapset: 39
+    name: "VmGetAvailableAllocations"
+  - trapset: 40
+    name: "VmGetTemperature"
+  - trapset: 6
+    name: "PioGetCts"
+  - trapset: 6
+    name: "PioSetRts"
+
+nth      vaddr bind   type lib        name                             
+-----------------------------------------------------------------------
+  0 ---------- GLOBAL FUNC trapset_1  AdcRequest
+  1 ---------- GLOBAL FUNC trapset_1  MessageCancelFirst
+  2 ---------- GLOBAL FUNC trapset_1  MessageFree
+  3 ---------- GLOBAL FUNC trapset_1  MessagePioTask
+  4 ---------- GLOBAL FUNC trapset_1  MessageSendConditionally
+  5 ---------- GLOBAL FUNC trapset_1  MessageSendLater
+  6 ---------- GLOBAL FUNC trapset_1  MessageWait
+  7 ---------- GLOBAL FUNC trapset_1  Panic
+  8 ---------- GLOBAL FUNC trapset_1  PanicNull
+  9 ---------- GLOBAL FUNC trapset_1  PanicUnlessMalloc
+ 10 ---------- GLOBAL FUNC trapset_1  PioDebounce
+ 11 ---------- GLOBAL FUNC trapset_1  PioGet
+ 12 ---------- GLOBAL FUNC trapset_1  PioGetDir
+ 13 ---------- GLOBAL FUNC trapset_1  PioGetStrongBias
+ 14 ---------- GLOBAL FUNC trapset_1  PioSet
+ 15 ---------- GLOBAL FUNC trapset_1  PioSetDir
+ 16 ---------- GLOBAL FUNC trapset_1  PioSetStrongBias
+ 17 ---------- GLOBAL FUNC trapset_1  PsFullRetrieve
+ 18 ---------- GLOBAL FUNC trapset_1  PsRetrieve
+ 19 ---------- GLOBAL FUNC trapset_1  PsStore
+ 20 ---------- GLOBAL FUNC trapset_1  UtilFind
+ 21 ---------- GLOBAL FUNC trapset_1  UtilGetNumber
+ 22 ---------- GLOBAL FUNC trapset_1  VmDeepSleepEnable
+ 23 ---------- GLOBAL FUNC trapset_1  VmGetClock
+ 24 ---------- GLOBAL FUNC trapset_1  VmPutChar
+ 25 ---------- GLOBAL FUNC trapset_1  exit
+ 26 ---------- GLOBAL FUNC trapset_1  free
+ 27 ---------- GLOBAL FUNC trapset_1  malloc
+ 28 ---------- GLOBAL FUNC trapset_1  memmove
+ 29 ---------- GLOBAL FUNC trapset_1  putchar
+ 30 ---------- GLOBAL FUNC trapset_1  realloc
+ 31 ---------- GLOBAL FUNC trapset_11 MessageSinkGetTask
+ 32 ---------- GLOBAL FUNC trapset_11 MessageSinkTask
+ 33 ---------- GLOBAL FUNC trapset_11 SinkClaim
+ 34 ---------- GLOBAL FUNC trapset_11 SinkFlush
+ 35 ---------- GLOBAL FUNC trapset_11 SinkGetBdAddr
+ 36 ---------- GLOBAL FUNC trapset_11 SinkMap
+ 37 ---------- GLOBAL FUNC trapset_11 SourceDrop
+ 38 ---------- GLOBAL FUNC trapset_11 SourceMap
+ 39 ---------- GLOBAL FUNC trapset_11 SourceSize
+ 40 ---------- GLOBAL FUNC trapset_11 StreamConfigure
+ 41 ---------- GLOBAL FUNC trapset_11 StreamSinkFromSource
+ 42 ---------- GLOBAL FUNC trapset_11 StreamSinksFromBdAddr
+ 43 ---------- GLOBAL FUNC trapset_11 StreamSourceFromSink
+ 44 ---------- GLOBAL FUNC trapset_14 StreamRfcommSink
+ 45 ---------- GLOBAL FUNC trapset_14 VmSendRfcommPrim
+ 46 ---------- GLOBAL FUNC trapset_16 MessageBlueStackTask
+ 47 ---------- GLOBAL FUNC trapset_16 StreamL2capSink
+ 48 ---------- GLOBAL FUNC trapset_16 VmGetHandleFromPointer
+ 49 ---------- GLOBAL FUNC trapset_16 VmGetPointerFromHandle
+ 50 ---------- GLOBAL FUNC trapset_16 VmSendDmPrim
+ 51 ---------- GLOBAL FUNC trapset_16 VmSendL2capPrim
+ 52 ---------- GLOBAL FUNC trapset_16 VmSendSdpPrim
+ 53 ---------- GLOBAL FUNC trapset_16 VmUseExtendedBluestackPrimitives
+ 54 ---------- GLOBAL FUNC trapset_39 VmGetAvailableAllocations
+ 55 ---------- GLOBAL FUNC trapset_40 VmGetTemperature
+ 56 ---------- GLOBAL FUNC trapset_6  PioGetCts
+ 57 ---------- GLOBAL FUNC trapset_6  PioSetRts
+     paddr   size      vaddr  vsize align perm name  type flags 
+----------------------------------------------------------------
+0x00000030 0x9cce 0x00000000 0x9cce   0x0 -r-x code       
+0x00000000    0x0 0x02000000 0xe800   0x0 -rw- ram        
+0x00009cfe 0x155e 0x0200e800 0x155e   0x0 -r-- const      
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00000000 0x00000030 ---------- ---------- program
+nth      paddr      vaddr bind   type size lib name 
+----------------------------------------------------
+  0 0x00000390 0x00000360 GLOBAL FUNC    0     main
+0x0200e800  0x00080605                                   ....
+            ;-- entry0:
+            ;-- section.code:
+            0x00000000      ld    AL, #0x001b                          ; [00] -r-x section size 40142 named code
+            0x00000002      ld    AH, #0x0400
+            0x00000006      ld    X, #0x7e94
+            0x0000000a      bc2
+            0x0000000c      ld    AH, #0x0084
+        ,=< 0x00000010      beq   0x1e
+        |   0x00000012      ld    X, #0x041b
+       .--> 0x00000016      st    AL, @(0x0000, X)
+       :|   0x00000018      add   X, #0x0001
+       :|   0x0000001a      sub   AH, #0x0001
+       `==< 0x0000001c      bne   0x16
+        `-> 0x0000001e      bsr   0x9542
+            0x00000022      ld    AH, #0x0000
+            0x00000024      ld    AL, #0x0000
+            0x00000026      bsr   sym.main
+        ,=< 0x0000002a      bra   0x40
+0x0000022e   35 306          fcn.0000022e
+0x00000432   26 174          fcn.00000432
+0x00000e22   11 44           fcn.00000e22
+0x000010b8   10 138          fcn.000010b8
+0x0000135c    3 12           fcn.0000135c
+ AL: 0x0000
+ AH: 0x041b
+ X: 0x7eaf
+010090770000957701009a7702009f770300a4770400a9770500ae770a00b377140000000000147818781c7823782b7833783b784378
+010090770000957701009a7702009f770300a4770400a9770500ae770a00b377140000000000147818781c7823782b7833783b784378
+EOF
+RUN

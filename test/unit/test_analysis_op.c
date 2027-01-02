@@ -374,6 +374,7 @@ static bool test_avr_op_input_size(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
 	mu_assert_true(rz_core_arch_configure(core, "avr", 8, NULL, NULL, NULL), "avr");
+	rz_config_set_b(core->config, "cfg.bigendian", false);
 	const ut8 code[] = { 0x00, 0x10, 0x0c, 0x94, 0x05, 0x00 }; // cpse r0, r0; jmp 0xa
 	RzAnalysisOp op;
 	int size = rz_analysis_op(core->analysis, &op, 0, code, 2, RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_ESIL);
@@ -990,6 +991,32 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static bool test_chip8_short_buffer_bounds(void) {
+	ut8 *buf = malloc(1);
+	mu_assert_notnull(buf, "alloc 1-byte chip8 op");
+	buf[0] = 0x12;
+
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	SWITCH_TO_ARCH_BITS("chip8", 32);
+	RzAnalysisOp op = { 0 };
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0, buf, 1, RZ_ANALYSIS_OP_MASK_BASIC), -1, "1-byte chip8 analysis returns -1");
+	rz_analysis_op_fini(&op);
+	rz_analysis_free(analysis);
+
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "chip8"), "chip8 asm");
+	RzAsmOp aop = { 0 };
+	mu_assert_eq(rz_asm_disassemble(a, &aop, buf, 1), 0, "1-byte chip8 disassemble fails");
+	mu_assert_streq(rz_asm_op_get_asm(&aop), "invalid", "1-byte chip8 mnemonic");
+	rz_asm_op_fini(&aop);
+	rz_asm_free(a);
+
+	free(buf);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_x86_zydis_semantic_prefixes);
 	mu_run_test(test_analysis_optype_names);
@@ -999,6 +1026,7 @@ int all_tests() {
 	mu_run_test(test_dalvik_switch_blocks);
 	mu_run_test(test_dalvik_short_buffer_bounds);
 	mu_run_test(test_8051_short_buffer_bounds);
+	mu_run_test(test_chip8_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
 	mu_run_test(test_alpha_branch_values);
 	mu_run_test(test_rz_core_analysis_bytes);

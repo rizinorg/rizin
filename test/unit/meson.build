@@ -37,6 +37,7 @@ if get_option('enable_tests')
     'bin_c166',
     'bin_classes',
     'bin_lines',
+    'bin_strings',
     'bin_cf_dict',
     'bin_dwarf',
     'bin_mach0',

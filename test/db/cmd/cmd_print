@@ -1344,6 +1344,7 @@ FILE=malloc://8
 CMDS=<<EOF
 e asm.arch=i4004
 e asm.bits=4
+e cfg.bigendian=false
 wx 0102030405060708
 pxr 4
 EOF

@@ -434,8 +434,8 @@ RZ_API void rz_serialize_analysis_var_save(RZ_NONNULL PJ *j, RZ_NONNULL RzAnalys
 
 	if (var->origin.kind != RZ_ANALYSIS_VAR_ORIGIN_NONE) {
 		pj_ks(j, "origin", rz_analysis_var_origin_kind_as_string(var->origin.kind));
-		if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-			pj_kn(j, "dw_var", var->origin.dw_var->offset);
+		if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF && var->origin.dw_var_off != UT64_MAX) {
+			pj_kn(j, "dw_var", var->origin.dw_var_off);
 		}
 	}
 
@@ -677,7 +677,7 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 			origin_kind = rz_analysis_var_origin_kind_from_string(child->str_value);
 			break;
 		case VAR_FIELD_DW_VAR:
-			if (child->type != RZ_JSON_INTEGER || origin_kind != RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
+			if (child->type != RZ_JSON_INTEGER) {
 				break;
 			}
 			dw_var = child->num.u_value;
@@ -711,7 +711,7 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 		rz_mem_copy(&ret->storage, sizeof(RzAnalysisVarStorage), &storage, sizeof(RzAnalysisVarStorage));
 		ret->origin.kind = origin_kind;
 		if (origin_kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-			ret->origin.dw_var = ht_up_find(ctx->analysis->debug_info->variable_by_offset, dw_var, NULL);
+			ret->origin.dw_var_off = dw_var;
 		}
 		ret = rz_analysis_function_add_var(fcn, ret);
 	}
@@ -1115,6 +1115,12 @@ static void function_store(RZ_NONNULL Sdb *db, const char *key, RzAnalysisFuncti
 	if (function->is_noreturn) {
 		pj_kb(j, "noreturn", true);
 	}
+	if (function->is_lib) {
+		pj_kb(j, "lib", true);
+		if (function->lib_name) {
+			pj_ks(j, "lib_name", function->lib_name);
+		}
+	}
 
 	pj_ka(j, "bbs");
 	rz_pvector_foreach (function->bbs, vit) {
@@ -1176,6 +1182,8 @@ enum {
 	FUNCTION_FIELD_BP_FRAME,
 	FUNCTION_FIELD_BP_OFF,
 	FUNCTION_FIELD_NORETURN,
+	FUNCTION_FIELD_LIB,
+	FUNCTION_FIELD_LIB_NAME,
 	FUNCTION_FIELD_BBS,
 	FUNCTION_FIELD_IMPORTS,
 	FUNCTION_FIELD_VARS,
@@ -1200,6 +1208,8 @@ static bool function_load_cb(void *user, const SdbKv *kv) {
 	function->bp_frame = false; // should be false if not specified
 	function->bp_off = 0; // 0 if not specified
 	bool noreturn = false;
+	bool is_lib = false;
+	const char *lib_name = NULL;
 	RzJson *vars_json = NULL;
 	RZ_KEY_PARSER_JSON(ctx->parser, json, child, {
 		case FUNCTION_FIELD_NAME:
@@ -1270,6 +1280,18 @@ static bool function_load_cb(void *user, const SdbKv *kv) {
 				break;
 			}
 			noreturn = child->num.u_value ? true : false;
+			break;
+		case FUNCTION_FIELD_LIB:
+			if (child->type != RZ_JSON_BOOLEAN) {
+				break;
+			}
+			is_lib = child->num.u_value ? true : false;
+			break;
+		case FUNCTION_FIELD_LIB_NAME:
+			if (child->type != RZ_JSON_STRING) {
+				break;
+			}
+			lib_name = child->str_value;
 			break;
 		case FUNCTION_FIELD_BBS: {
 			if (child->type != RZ_JSON_ARRAY) {
@@ -1345,6 +1367,7 @@ static bool function_load_cb(void *user, const SdbKv *kv) {
 		goto beach;
 	}
 	function->is_noreturn = noreturn; // Can't set directly, rz_analysis_add_function() overwrites it
+	rz_analysis_function_set_lib(function, is_lib, lib_name);
 
 	if (vars_json) {
 		RzJson *baby;
@@ -1384,6 +1407,8 @@ RZ_API bool rz_serialize_analysis_functions_load(RZ_NONNULL Sdb *db, RZ_NONNULL 
 	rz_key_parser_add(ctx.parser, "bp_frame", FUNCTION_FIELD_BP_FRAME);
 	rz_key_parser_add(ctx.parser, "bp_off", FUNCTION_FIELD_BP_OFF);
 	rz_key_parser_add(ctx.parser, "noreturn", FUNCTION_FIELD_NORETURN);
+	rz_key_parser_add(ctx.parser, "lib", FUNCTION_FIELD_LIB);
+	rz_key_parser_add(ctx.parser, "lib_name", FUNCTION_FIELD_LIB_NAME);
 	rz_key_parser_add(ctx.parser, "bbs", FUNCTION_FIELD_BBS);
 	rz_key_parser_add(ctx.parser, "imports", FUNCTION_FIELD_IMPORTS);
 	rz_key_parser_add(ctx.parser, "vars", FUNCTION_FIELD_VARS);

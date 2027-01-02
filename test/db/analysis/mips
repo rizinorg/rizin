@@ -1255,7 +1255,7 @@ EXPECT=<<EOF
 |      |    0x00402c4c      lw    a0, 0(v0)
 |      |    ; CODE XREF from main @ 0x402c7c
 |      |.-> 0x00402c50      jalr  t9                                   ; sym.imp.fprintf
-|      |:                                                              ; 0x41e940 ; int fprintf(FILE *stream, const char *format, void *va_args)
+|      |:                                                              ; 0x41e940 ; int fprintf(FILE *stream, const char *format)
 |      |:   0x00402c54      nop
 |      |:   0x00402c58      lw    gp, (var_40h)
 |      |:   0x00402c5c      lw    t9, -sym.imp.exit(gp)                ; [reloc.exit:4]=0x41ebb0 sym.imp.exit

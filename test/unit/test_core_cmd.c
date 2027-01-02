@@ -915,6 +915,72 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+static bool test_core_print_hexdump_byline_edges(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://16", RZ_PERM_RW, 0);
+	mu_assert_notnull(cf, "open malloc://16");
+
+	// Unmapped read with io.ff=false must be zero-initialized rather than reading uninitialized heap.
+	rz_config_set_b(core->config, "io.ff", false);
+	char *h = rz_core_print_hexdump_byline_str(core, true, 0x100000, 4, 2);
+	mu_assert_streq_free(h, "0x00100000 0x0000\n0x00100002 0x0000\n", "pxH io.ff=false zeroed");
+	char *w = rz_core_print_hexdump_byline_str(core, true, 0x100000, 8, 4);
+	mu_assert_streq_free(w, "0x00100000 0x00000000\n0x00100004 0x00000000\n", "pxW io.ff=false zeroed");
+
+	// INT_MIN negative length must clamp cleanly without signed-overflow UB in len_fixup().
+	const ut32 saved_max = core->blocksize_max;
+	core->blocksize_max = 8;
+	char *neg = rz_core_print_hexdump_byline_str(core, true, 0x100010, INT_MIN, 4);
+	core->blocksize_max = saved_max;
+	mu_assert_streq_free(neg, "0x00100008 0x00000000\n0x0010000c 0x00000000\n", "INT_MIN clamped cleanly");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_function_vars_json(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_analysis_cc_set(core->analysis, "rax example_cc(rdi, rsi)"), "calling convention");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "example", 256, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_true(rz_analysis_function_set_cc(core->analysis, fcn, "example_cc"), "function cc");
+	rz_core_seek(core, 256, true);
+
+	RzCmdStatus status = RZ_CMD_STATUS_INVALID;
+	char *out = rz_core_cmd_str_status(core, "afvlj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "empty function afvlj status");
+	mu_assert_streq_free(out, "{}\n", "empty function afvlj output");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "td \"struct Point { int x; };\""), RZ_CMD_STATUS_OK, "define type");
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzType *type = rz_type_parse_string_single(typedb->parser, "struct Point", NULL);
+	mu_assert_notnull(type, "variable type");
+
+	RzAnalysisVarStorage stack_stor;
+	rz_analysis_var_storage_init_stack(&stack_stor, -8);
+	mu_assert_notnull(rz_analysis_function_set_var(fcn, &stack_stor, type, 0, "local_pt"), "stack var");
+
+	RzAnalysisVarStorage reg_stor;
+	rz_analysis_var_storage_init_reg(&reg_stor, "rdi");
+	mu_assert_notnull(rz_analysis_function_set_var(fcn, &reg_stor, type, 0, "arg_pt"), "reg var");
+	rz_type_free(type);
+
+	out = rz_core_cmd_str_status(core, "afvlj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "populated function afvlj status");
+	mu_assert_streq_free(out,
+		"{\"stack\":[{\"name\":\"local_pt\",\"arg\":false,\"type\":\"struct Point\",\"storage\":{\"type\":\"stack\",\"stack\":-8}}],"
+		"\"reg\":[{\"name\":\"arg_pt\",\"arg\":true,\"type\":\"struct Point\",\"storage\":{\"type\":\"reg\",\"reg\":\"rdi\"}}]}\n",
+		"populated function afvlj output");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +1005,8 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_core_print_hexdump_byline_edges);
+	mu_run_test(test_function_vars_json);
 	return tests_passed != tests_run;
 }
 

@@ -163,7 +163,7 @@ static const struct {
 	{ "java", RZ_SYS_ARCH_JAVA },
 	{ "mips", RZ_SYS_ARCH_MIPS },
 	{ "sparc", RZ_SYS_ARCH_SPARC },
-	{ "xap", RZ_SYS_ARCH_XAP },
+	{ "xap2", RZ_SYS_ARCH_XAP2 },
 	{ "tms320", RZ_SYS_ARCH_TMS320 },
 	{ "msil", RZ_SYS_ARCH_MSIL },
 	{ "objd", RZ_SYS_ARCH_OBJD },

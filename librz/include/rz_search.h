@@ -79,6 +79,15 @@ typedef struct rz_search_value_range_t {
 	bool big_endian; ///< Byte ordering.
 } RzSearchValueRange;
 
+/**
+ * \brief A byte pattern repeated in a range, found by rz_search_pattern_find().
+ */
+typedef struct rz_search_pattern_t {
+	ut8 *bytes; ///< The bytes of the pattern
+	size_t size; ///< The number of bytes
+	RzVector /*<ut64>*/ *addresses; ///< Where the bytes occur, in increasing order
+} RzSearchPattern;
+
 #ifdef RZ_API
 
 #define RZ_SEARCH_AES_BOX_SIZE 31
@@ -120,6 +129,8 @@ RZ_API int rz_search_begin(RzSearch *s);
 
 /* pattern search */
 RZ_API void rz_search_pattern_size(RzSearch *s, int size);
+RZ_API void rz_search_pattern_free(RZ_NULLABLE RzSearchPattern *pattern);
+RZ_API RZ_OWN RzPVector /*<RzSearchPattern *>*/ *rz_search_pattern_find(RZ_NONNULL RzSearch *s, ut64 from, ut64 to);
 RZ_API bool rz_search_pattern(RZ_NONNULL RzSearch *s, ut64 from, ut64 to);
 
 #endif // RZ_API

@@ -1092,13 +1092,21 @@ RZ_API void rz_file_mmap_free(RzMmap *m) {
  * \param newsize The new size of the file in bytes
  * \return True when the file was resized and mapped again (the mapped buffer is \p m->buf,
  *         which is NULL when \p newsize is 0), false otherwise. When it fails, \p m is still
- *         valid and can be freed with rz_file_mmap_free(). On Unix, if the file cannot
- *         be truncated, the previous mapping is left untouched; if the file was truncated
- *         but cannot be mapped again, \p m is left empty (no buffer and length 0).
+ *         valid and can be freed with rz_file_mmap_free(). On Unix, if the mapping cannot
+ *         be flushed or the file cannot be truncated, the previous mapping is left untouched;
+ *         if the file was truncated but cannot be mapped again, \p m is left empty (no buffer
+ *         and length 0).
  */
 RZ_API bool rz_file_mmap_resize(RZ_NONNULL RzMmap *m, ut64 newsize) {
 	rz_return_val_if_fail(m, false);
 #if __UNIX__
+	// Without a unified buffer cache (OpenBSD), truncating the file frees the
+	// mapped pages from the one holding the new end onward without writing
+	// them back, so the changes made through the mapping are flushed first.
+	if (m->buf && m->len != 0 && msync(m->buf, m->len, MS_ASYNC) != 0) {
+		rz_sys_perror("msync");
+		return false;
+	}
 	// The file is truncated before touching the mapping, so that a failure
 	// leaves the current mapping (and the buffers pointing to it) valid.
 	if (!rz_sys_truncate(m->filename, newsize)) {

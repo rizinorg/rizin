@@ -9737,3 +9737,64 @@ EXPECT=<<EOF
 format   elf64
 EOF
 RUN
+
+NAME=id fails without DWARF information
+FILE=bins/elf/crackme0x00b
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+idj
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find DWARF information in the binary.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=id fails when bin.dbginfo is disabled
+FILE=bins/elf/dwarf3_many_comp_units.elf
+ARGS=-e bin.dbginfo=false -e cfg.exit.errorcode=true
+CMDS=<<EOF
+idj
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Loading the debug information is disabled by bin.dbginfo.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME="DWARF variables after oob reload (afvl and afvll)"
+FILE=bins/elf/dwarf/test3562_arm_small
+CMDS=<<EOF
+aaa
+oob
+afvl @@F
+echo ---
+afvll @ dbg.do_something
+EOF
+EXPECT=<<EOF
+var const unsigned char *p @ r4
+var const unsigned char *end @ r5
+var int acc @ r6
+arg struct cSTRUCT *item @ r7
+arg parse_buffer *input_buffer @ r8
+var size_t off @ r9
+arg const unsigned char *a @ r0
+arg const unsigned char *b @ r1
+arg size_t n @ r2
+arg int k @ r3
+var parse_buffer pb @ stack - 0x26
+var struct cSTRUCT s @ stack - 0x1a
+arg int x @ LOCLIST
+---
+var const unsigned char *p origin=DWARF @ loclist: [(0x5f4, 26): r4,	(0x60e, 8): r4-1,	(0x616, 38): r4]
+var const unsigned char *end origin=DWARF @ r5
+var int acc origin=DWARF @ loclist: [(0x5f4, 2): r0,	(0x5f6, 66): r6,	(0x638, 4): r0]
+arg struct cSTRUCT *item origin=DWARF @ loclist: [(0x5dc, 16): r0,	(0x5ec, 80): r7]
+arg parse_buffer *input_buffer origin=DWARF @ loclist: [(0x5dc, 19): r1,	(0x5ef, 77): r8]
+var size_t off origin=DWARF @ r9
+EOF
+RUN

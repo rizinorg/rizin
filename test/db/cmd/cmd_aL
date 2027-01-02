@@ -68,7 +68,7 @@ _dAeI 16 32 64   x86         MIT     X86/X86_64 Zydis-based disassembler
 a____ 16 32 64   x86.as      LGPL3   Intel X86 GNU Assembler (Use RZ_X86_AS env)
 a____ 16 32 64   x86.nasm    LGPL3   X86 nasm assembler
 a____ 16 32 64   x86.nz      LGPL3   x86 handmade assembler
-_dA__ 16         xap         PD      Cambridge Consultants XAP4 RISC (CSR) disassembler
+adA_I 16         xap2        LGPL3   XAP2 disassembler
 _dA__ 32         xcore       BSD     XCore Capstone-based disassembler (by pancake)
 _dAeI 32         xtensa      LGPL3   Tensilica Xtensa Capstone-based disassembler (by billow)
 adA__ 8          z80         GPL3    Zilog Z80 disassembler (by condret)

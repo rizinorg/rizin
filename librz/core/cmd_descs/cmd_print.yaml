@@ -542,7 +542,6 @@ commands:
         args:
           - name: formatname
             type: RZ_CMD_ARG_TYPE_PF_FORMAT_PATH
-            optional: true
       - name: pfn
         summary: List named formats/Print named format string/Define a new named format
         cname: cmd_print_format_named

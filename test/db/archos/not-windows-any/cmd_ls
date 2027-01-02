@@ -1,0 +1,17 @@
+NAME=ls -j escapes the file names
+FILE==
+CMDS=<<EOF
+mkdir ./.tmp-ls-json
+echo 1 > ./.tmp-ls-json/a\"b
+ls -j ./.tmp-ls-json/a*~{[0].name}
+ls -j ./.tmp-ls-json/a*~{[0].size}
+ls -j ./.tmp-ls-json/a*~{[0].isdir}
+rm ./.tmp-ls-json/a\"b
+rm ./.tmp-ls-json
+EOF
+EXPECT=<<EOF
+a"b
+2
+false
+EOF
+RUN

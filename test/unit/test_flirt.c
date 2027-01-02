@@ -401,10 +401,80 @@ bool test_flirt_sigdb_apply_failure(void) {
 	RzAnalysisFunction *named = rz_analysis_get_function_at(core->analysis, 0);
 	mu_assert_notnull(named, "function at 0");
 	mu_assert_streq(named->name, "flirt.sigdb_fcn", "named by the good file");
+	mu_assert_true(named->is_lib, "FLIRT-matched function marked is_lib");
+	mu_assert_streq(named->lib_name, "good", "FLIRT-matched function records lib_name stem");
 	rz_core_free(core);
 #undef TEST_X86_RET
 #undef TEST_X86_NOP
 #undef TEST_SIGDB_FCN_SIZE
+	mu_end;
+}
+
+bool test_flirt_skip_tagged_lib_function(void) {
+#define TEST_LIB_FCN_SIZE 0x20
+#define TEST_X86_NOP      0x90
+#define TEST_X86_RET      0xc3
+	static const ut8 prologue[] = { 0x55, 0x48, 0x89, 0xe5 };
+	ut8 code[TEST_LIB_FCN_SIZE * 2];
+	memset(code, TEST_X86_NOP, sizeof(code));
+	memcpy(code, prologue, sizeof(prologue));
+	code[TEST_LIB_FCN_SIZE - 1] = TEST_X86_RET;
+	memcpy(code + TEST_LIB_FCN_SIZE, prologue, sizeof(prologue));
+	code[sizeof(code) - 1] = TEST_X86_RET;
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	char *uri = rz_str_newf("malloc://%" PFMTSZu, sizeof(code));
+	mu_assert_notnull(uri, "uri");
+	RzCoreFile *cf = rz_core_file_open(core, uri, RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc://");
+	rz_core_bin_load(core, uri, 0);
+	free(uri);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write code");
+
+	// Primary function already tagged is_lib without flirt. prefix should be skipped
+	RzAnalysisFunction *f0 = rz_analysis_create_function(core->analysis, "custom_lib_fn", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *b0 = rz_analysis_create_block(core->analysis, 0, TEST_LIB_FCN_SIZE);
+	mu_assert_notnull(f0, "create f0");
+	mu_assert_notnull(b0, "create b0");
+	rz_analysis_function_add_block(f0, b0);
+	rz_analysis_block_unref(b0);
+	rz_analysis_function_set_lib(f0, true, "prior-lib");
+
+	// Unmatched primary function at 0x20, with a pre-tagged secondary at 0x30
+	RzAnalysisFunction *f1 = rz_analysis_create_function(core->analysis, "fcn.00000020", TEST_LIB_FCN_SIZE, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *b1 = rz_analysis_create_block(core->analysis, TEST_LIB_FCN_SIZE, TEST_LIB_FCN_SIZE);
+	mu_assert_notnull(f1, "create f1");
+	mu_assert_notnull(b1, "create b1");
+	rz_analysis_function_add_block(f1, b1);
+	rz_analysis_block_unref(b1);
+
+	char *pat_path = rz_file_temp("rz_test_flirt_skip");
+	mu_assert_notnull(pat_path, "temp path");
+	char *pat_file = rz_str_newf("%s.pat", pat_path);
+	free(pat_path);
+	mu_assert_notnull(pat_file, "pat_file");
+	const char *pat = "554889E5909090909090909090909090909090909090909090909090909090C3 00 0000 0020 :0000 second_match\n---\n";
+	mu_assert_true(rz_file_dump(pat_file, (const ut8 *)pat, (int)strlen(pat), false), "dump pat");
+
+	mu_assert_true(rz_sign_flirt_apply(core->analysis, pat_file, RZ_FLIRT_SIG_ARCH_ANY), "apply pat");
+	rz_file_rm(pat_file);
+	free(pat_file);
+
+	// f0 must remain untouched because is_lib was already true
+	mu_assert_streq(f0->name, "custom_lib_fn", "tagged is_lib function not renamed");
+	mu_assert_streq(f0->lib_name, "prior-lib", "tagged is_lib function keeps original lib_name");
+	// f1 must be matched and tagged
+	mu_assert_streq(f1->name, "flirt.second_match", "untagged function matched");
+	mu_assert_true(f1->is_lib, "matched function marked is_lib");
+	mu_assert_notnull(f1->lib_name, "matched function records lib_name");
+
+	rz_core_free(core);
+#undef TEST_X86_RET
+#undef TEST_X86_NOP
+#undef TEST_LIB_FCN_SIZE
 	mu_end;
 }
 
@@ -421,6 +491,7 @@ int all_tests() {
 	mu_run_test(test_flirt_write_nondeflate_error_no_double_free);
 	mu_run_test(test_flirt_apply_without_functions);
 	mu_run_test(test_flirt_sigdb_apply_failure);
+	mu_run_test(test_flirt_skip_tagged_lib_function);
 	return tests_passed != tests_run;
 }
 
