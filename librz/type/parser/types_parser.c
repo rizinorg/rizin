@@ -576,7 +576,7 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				RzVector *members = &struct_pair->btype->struct_data.members;
 				RzTypeStructMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = rz_type_clone(membtpair->type),
 					.offset = 0, // FIXME
 					.size = bits,
 				};
@@ -604,7 +604,7 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				RzVector *members = &struct_pair->btype->struct_data.members;
 				RzTypeStructMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = rz_type_clone(membtpair->type),
 					.offset = 0, // FIXME
 					.size = 0, // FIXME
 				};
@@ -880,7 +880,7 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 				RzVector *members = &union_pair->btype->union_data.members;
 				RzTypeUnionMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = rz_type_clone(membtpair->type),
 					.offset = 0, // Always 0 for unions
 					.size = bits,
 				};
@@ -907,7 +907,7 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 				RzVector *members = &union_pair->btype->union_data.members;
 				RzTypeUnionMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = rz_type_clone(membtpair->type),
 					.offset = 0, // Always 0 for unions
 					.size = 0, // FIXME
 				};
@@ -1250,7 +1250,7 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 			// c_parser_new_typedef() may seed btype->type with a placeholder
 			// identifier; release it before overwriting with the resolved type.
 			rz_type_free(typedef_pair->btype->type);
-			typedef_pair->btype->type = rz_type_clone_shallow(type_pair->type);
+			typedef_pair->btype->type = rz_type_clone(type_pair->type);
 			parser_debug(state, "storing typedef \"%s\" -> \"%s\"\n", typedef_name, base_type_name);
 			c_parser_base_type_store(state, typedef_name, typedef_pair);
 			// If it was a forward definition previously - remove it
@@ -1650,9 +1650,9 @@ static void parser_unwind_failed_callable(CParserState *state, ParserTypePair *t
 		c_parser_callable_type_find(state, cur->callable->name) == cur->callable) {
 		// An inner function_declarator already stored cur->callable in
 		// state->callables with cur->callable->ret owning the wrapper chain
-		// down to naked_callable; deleting it frees that chain and naked_callable.
+		// down to naked_callable; releasing both refs frees that chain and naked_callable.
 		ht_sp_delete(state->callables, cur->callable->name);
-		free(cur);
+		rz_type_free(cur);
 	} else {
 		free(naked_callable);
 	}

@@ -36,8 +36,8 @@ CParserState *c_parser_state_new(HtSP *base_types, HtSP *callable_types) {
 	if (!state) {
 		return NULL;
 	}
-	state->types = base_types ? base_types : ht_sp_new(HT_STR_DUP, NULL, NULL);
-	state->callables = callable_types ? callable_types : ht_sp_new(HT_STR_DUP, NULL, NULL);
+	state->types = base_types ? base_types : ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_base_type_free);
+	state->callables = callable_types ? callable_types : ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
 	// Forward definitions require to have a special hashtable
 	state->forward = ht_sp_new(HT_STR_DUP, NULL, NULL);
 	if (!state->types || !state->callables || !state->forward) {
