@@ -57,6 +57,9 @@ RZ_API RzTypeDB *rz_type_db_new() {
 	if (!typedb->callables) {
 		goto rz_type_db_new_fail;
 	}
+	if (!rz_str_constpool_init(&typedb->cc_pool)) {
+		goto rz_type_db_new_fail;
+	}
 	typedb->parser = rz_type_parser_init(typedb->types, typedb->callables);
 	if (!typedb->parser) {
 		goto rz_type_db_new_fail;
@@ -76,6 +79,7 @@ rz_type_db_new_fail:
 	ht_sp_free(typedb->types);
 	ht_ss_free(typedb->formats);
 	ht_sp_free(typedb->callables);
+	rz_str_constpool_fini(&typedb->cc_pool);
 	free(typedb->format_internal_data);
 	free(typedb);
 	return NULL;
@@ -90,6 +94,7 @@ RZ_API void rz_type_db_free(RzTypeDB *typedb) {
 	rz_vector_free(typedb->pending_loads);
 	rz_type_parser_free(typedb->parser);
 	ht_sp_free(typedb->callables);
+	rz_str_constpool_fini(&typedb->cc_pool);
 	ht_sp_free(typedb->types);
 	ht_ss_free(typedb->formats);
 	free((void *)typedb->target->default_type);

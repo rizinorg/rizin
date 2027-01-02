@@ -275,7 +275,15 @@ RZ_API bool rz_type_func_cc_set(RzTypeDB *typedb, const char *name, const char *
 	if (!callable) {
 		return false;
 	}
-	callable->cc = rz_str_dup(cc);
+	if (RZ_STR_ISNOTEMPTY(cc)) {
+		const char *interned = rz_str_constpool_get(&typedb->cc_pool, cc);
+		if (!interned) {
+			return false;
+		}
+		callable->cc = interned;
+	} else {
+		callable->cc = NULL;
+	}
 	return true;
 }
 

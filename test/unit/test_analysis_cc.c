@@ -114,12 +114,52 @@ bool test_rz_analysis_cc_del() {
 	mu_end;
 }
 
+bool test_rz_analysis_cc_func_fallback() {
+	RzAnalysis *analysis = ref_analysis();
+	rz_analysis_set_cc_default(analysis, "sectarian");
+	mu_assert_true(rz_analysis_cc_set(analysis, "eax fastcall(ecx, edx, stack)"), "set fastcall");
+
+	const char *sdb_in =
+		"known_fn=func\n"
+		"func.known_fn.args=2\n"
+		"func.known_fn.arg.0=void *,a\n"
+		"func.known_fn.arg.1=void *,b\n"
+		"func.known_fn.ret=void\n"
+		"func.known_fn.cc=fastcall\n"
+		"legacy_fn=func\n"
+		"func.legacy_fn.args=0\n"
+		"func.legacy_fn.ret=void\n"
+		"func.legacy_fn.cc=stdapi\n";
+	mu_assert_true(rz_type_db_load_callables_sdb_str(analysis->typedb, sdb_in), "load callables");
+
+	mu_assert_streq(rz_analysis_cc_func(analysis, "known_fn"), "fastcall", "valid cc returned");
+	mu_assert_streq(rz_analysis_cc_func(analysis, "legacy_fn"), "sectarian", "unknown cc falls back to default");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "f_test", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create function");
+	fcn->cc = rz_str_constpool_get(&analysis->constpool, "sectarian");
+
+	RzCallable *legacy = rz_type_func_get(analysis->typedb, "legacy_fn");
+	mu_assert_notnull(legacy, "legacy callable");
+	rz_analysis_function_set_type(analysis, fcn, legacy);
+	mu_assert_streq(fcn->cc, "sectarian", "unknown callable cc does not overwrite valid function cc");
+
+	RzCallable *known = rz_type_func_get(analysis->typedb, "known_fn");
+	mu_assert_notnull(known, "known callable");
+	rz_analysis_function_set_type(analysis, fcn, known);
+	mu_assert_streq(fcn->cc, "fastcall", "valid callable cc applied to function");
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_analysis_cc_set);
 	mu_run_test(test_rz_analysis_cc_set_self_err);
 	mu_run_test(test_rz_analysis_cc_get);
 	mu_run_test(test_rz_analysis_cc_get_self_err);
 	mu_run_test(test_rz_analysis_cc_del);
+	mu_run_test(test_rz_analysis_cc_func_fallback);
 	return tests_passed != tests_run;
 }
 

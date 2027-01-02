@@ -2456,6 +2456,57 @@ static bool test_type_parser_leaks_and_errors(void) {
 	mu_end;
 }
 
+bool test_callable_cc_sdb_roundtrip(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "typedb");
+	rz_type_db_set_bits(typedb, 32);
+	const char *sdb_in =
+		"my_fast=func\n"
+		"func.my_fast.args=2\n"
+		"func.my_fast.arg.0=void *,dst\n"
+		"func.my_fast.arg.1=void *,src\n"
+		"func.my_fast.ret=void *\n"
+		"func.my_fast.cc=fastcall\n"
+		"my_halt=func\n"
+		"func.my_halt.args=0\n"
+		"func.my_halt.ret=void\n"
+		"func.my_halt.cc=stdcall\n"
+		"func.my_halt.noreturn=true\n";
+	mu_assert_true(rz_type_db_load_callables_sdb_str(typedb, sdb_in), "load callables with cc");
+	mu_assert_streq(rz_type_func_cc(typedb, "my_fast"), "fastcall", "loaded fastcall cc");
+	mu_assert_eq(rz_type_func_args_count(typedb, "my_fast"), 2, "2 args loaded");
+	mu_assert_streq(rz_type_func_cc(typedb, "my_halt"), "stdcall", "loaded stdcall cc");
+	mu_assert_true(rz_type_func_is_noreturn(typedb, "my_halt"), "noreturn loaded");
+
+	// Overwrite and clear via rz_type_func_cc_set (must not leak under LSan)
+	mu_assert_true(rz_type_func_cc_set(typedb, "my_fast", "stdcall"), "overwrite cc");
+	mu_assert_streq(rz_type_func_cc(typedb, "my_fast"), "stdcall", "overwritten cc");
+	mu_assert_true(rz_type_func_cc_set(typedb, "my_fast", NULL), "clear cc");
+	mu_assert_null(rz_type_func_cc(typedb, "my_fast"), "cleared cc");
+	mu_assert_true(rz_type_func_cc_set(typedb, "my_fast", "fastcall"), "restore fastcall cc");
+
+	// Round-trip serialize -> load preserves arg indices and cc
+	Sdb *saved = sdb_new0();
+	rz_serialize_callables_save(saved, typedb);
+	mu_assert_streq(sdb_const_get(saved, "func.my_fast.cc"), "fastcall", "saved cc");
+	mu_assert_notnull(sdb_const_get(saved, "func.my_fast.arg.0"), "saved arg.0");
+	mu_assert_notnull(sdb_const_get(saved, "func.my_fast.arg.1"), "saved arg.1");
+
+	RzTypeDB *reloaded = rz_type_db_new();
+	mu_assert_notnull(reloaded, "reloaded typedb");
+	rz_type_db_set_bits(reloaded, 32);
+	mu_assert_true(rz_serialize_callables_load(saved, reloaded, NULL), "reload callables");
+	mu_assert_streq(rz_type_func_cc(reloaded, "my_fast"), "fastcall", "reloaded fastcall cc");
+	mu_assert_eq(rz_type_func_args_count(reloaded, "my_fast"), 2, "reloaded 2 args");
+	mu_assert_streq(rz_type_func_cc(reloaded, "my_halt"), "stdcall", "reloaded stdcall cc");
+	mu_assert_true(rz_type_func_is_noreturn(reloaded, "my_halt"), "reloaded noreturn");
+
+	sdb_free(saved);
+	rz_type_db_free(reloaded);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_c_highlight);
 	mu_run_test(test_atomic_is_void_typedef);
@@ -2503,6 +2554,7 @@ int all_tests() {
 	mu_run_test(test_offset_by_path_array);
 	mu_run_test(test_callable_unspecified_parameters);
 	mu_run_test(test_callable_as_string_with_suffix);
+	mu_run_test(test_callable_cc_sdb_roundtrip);
 	return tests_passed != tests_run;
 }
 

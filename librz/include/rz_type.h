@@ -8,6 +8,7 @@
 #include <rz_util/rz_num.h>
 #include <rz_util/rz_print.h>
 #include <rz_util/rz_annotated_code.h>
+#include <rz_util/rz_str_constpool.h>
 #include <rz_bind.h>
 #include <rz_io.h>
 #include <rz_list.h>
@@ -46,6 +47,7 @@ typedef struct rz_type_db_t {
 	RzIOBind iob; // for RzIO in formats
 	RZ_DEPRECATE RzFormatDataInternal *format_internal_data; // for rz_type_format_data_internal state
 	RzVector /*<RzTypeDBPendingLoad>*/ *pending_loads; ///< rz_type_db_init() calls not applied yet, see rz_type_db_load_pending()
+	RzStrConstPool cc_pool; ///< Pool of interned calling convention names for RzCallable.cc
 } RzTypeDB;
 
 // All types in RzTypeDB module are either concrete,
