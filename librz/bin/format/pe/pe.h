@@ -107,6 +107,8 @@ struct pe_import_t {
 	ut64 paddr;
 	ut64 hint;
 	ut64 ordinal;
+	bool is_ordinal;
+	bool is_delay;
 	int last;
 };
 
@@ -307,6 +309,10 @@ RZ_IPI bool PE_(read_image_import_directory)(RZ_NONNULL RzBuffer *b, RZ_NONNULL 
 RZ_IPI bool PE_(read_image_delay_import_directory)(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_delay_import_directory) * directory);
 RZ_IPI void PE_(bin_pe_parse_imports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);
 RZ_BORROW const struct pe_import_t *PE_(bin_pe_get_imports)(RZ_NONNULL const PeObj *bin);
+RZ_IPI RZ_OWN char *PE_(bin_pe_compute_imphash)(RZ_NONNULL const PeObj *bin);
+
+// pe_imphash.c
+RZ_IPI RZ_OWN char *rz_bin_pe_compute_imphash(RZ_NONNULL const RzHash *hash, RZ_NULLABLE const struct pe_import_t *imports);
 
 // pe_relocs.c
 RZ_IPI bool PE_(bin_pe_init_relocs)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf);

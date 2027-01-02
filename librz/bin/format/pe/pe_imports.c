@@ -80,7 +80,8 @@ static size_t parse_library_imports(RZ_BORROW RZ_NONNULL RzPath *sys_path,
 	RZ_NONNULL RZ_INOUT struct pe_import_t **importp, RZ_NONNULL RZ_INOUT size_t *nimp,
 	RZ_NULLABLE const char *dll_name,
 	PE_DWord OriginalFirstThunk,
-	PE_DWord FirstThunk) {
+	PE_DWord FirstThunk,
+	bool is_delay) {
 	rz_return_val_if_fail(sys_path && bin && importp && nimp, 0);
 	char import_name[PE_NAME_LENGTH + 1];
 	char name[PE_NAME_LENGTH + 1];
@@ -198,6 +199,8 @@ static size_t parse_library_imports(RZ_BORROW RZ_NONNULL RzPath *sys_path,
 		import->paddr = PE_(bin_pe_rva_to_paddr)(bin, FirstThunk) + i * sizeof(PE_DWord);
 		import->hint = import_hint;
 		import->ordinal = import_ordinal;
+		import->is_ordinal = (import_table & ILT_MASK1) != 0;
+		import->is_delay = is_delay;
 		import->last = 0;
 		(*nimp)++;
 		i++;
@@ -249,7 +252,7 @@ static RZ_OWN struct pe_import_t *read_imports(RZ_NONNULL const PeObj *bin, RZ_B
 			if (!dll_name) {
 				goto beach;
 			}
-			size_t count = parse_library_imports(sys_path, bin, buf, &imports, &nimp, dll_name, dir.Characteristics, dir.FirstThunk);
+			size_t count = parse_library_imports(sys_path, bin, buf, &imports, &nimp, dll_name, dir.Characteristics, dir.FirstThunk, false);
 			free(dll_name);
 			if (!count) {
 				break;
@@ -277,7 +280,7 @@ static RZ_OWN struct pe_import_t *read_imports(RZ_NONNULL const PeObj *bin, RZ_B
 			if (!dll_name) {
 				break;
 			}
-			size_t count = parse_library_imports(sys_path, bin, buf, &imports, &nimp, dll_name, name_table, dir.DelayImportAddressTable);
+			size_t count = parse_library_imports(sys_path, bin, buf, &imports, &nimp, dll_name, name_table, dir.DelayImportAddressTable, true);
 			free(dll_name);
 			if (!count) {
 				break;
@@ -318,6 +321,16 @@ RZ_IPI void PE_(bin_pe_parse_imports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNUL
 RZ_BORROW const struct pe_import_t *PE_(bin_pe_get_imports)(RZ_NONNULL const PeObj *bin) {
 	rz_return_val_if_fail(bin, NULL);
 	return bin->imports;
+}
+
+/**
+ * \brief Computes the PE import hash (imphash) of the file
+ * \param bin The PE object
+ * \return Newly allocated lowercase MD5 hex string, or NULL when there are no non-delay imports
+ */
+RZ_IPI RZ_OWN char *PE_(bin_pe_compute_imphash)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin && bin->hash, NULL);
+	return rz_bin_pe_compute_imphash(bin->hash, bin->imports);
 }
 
 /**

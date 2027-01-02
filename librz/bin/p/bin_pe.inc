@@ -776,6 +776,9 @@ static ut64 pe_get_vaddr(RzBinFile *bf, ut64 baddr, ut64 paddr, ut64 vaddr) {
 
 static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
 	RzPVector *file_hashes = rz_pvector_new((RzPVectorFree)rz_bin_file_hash_free);
+	if (!file_hashes) {
+		return NULL;
+	}
 	const char *authentihash = PE_(bin_pe_get_authentihash)(bf->o->bin_obj);
 	if (authentihash) {
 		RzBinFileHash *authhash = RZ_NEW0(RzBinFileHash);
@@ -783,6 +786,17 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
 			authhash->type = rz_str_dup("authentihash");
 			authhash->hex = rz_str_dup(authentihash);
 			rz_pvector_push(file_hashes, authhash);
+		}
+	}
+	char *imphash = PE_(bin_pe_compute_imphash)(bf->o->bin_obj);
+	if (imphash) {
+		RzBinFileHash *imphash_entry = RZ_NEW0(RzBinFileHash);
+		if (imphash_entry) {
+			imphash_entry->type = rz_str_dup("imphash");
+			imphash_entry->hex = imphash;
+			rz_pvector_push(file_hashes, imphash_entry);
+		} else {
+			free(imphash);
 		}
 	}
 
