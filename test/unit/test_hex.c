@@ -327,6 +327,60 @@ static bool test_rz_hex_bin2str_all_bytes(void) {
 	mu_end;
 }
 
+static bool test_rz_hex_comment_and_eof_bounds(void) {
+	// Trailing comments, consecutive comments, unterminated /*/ and quotes must not read past NUL.
+	char *c_res = rz_hex_from_c("int a = //\n");
+	mu_assert_streq(c_res, "", "c trailing line comment");
+	free(c_res);
+
+	char *c_eof = rz_hex_from_c("int a = // \"eof\"");
+	mu_assert_streq(c_eof, "", "c EOF comment containing quotes without newline");
+	free(c_eof);
+
+	char *c_consec = rz_hex_from_c("char *s = // first\n// \"bad\"\n\"a\"");
+	mu_assert_streq(c_consec, "61", "c consecutive line comments before string");
+	free(c_consec);
+
+	char *c_slash_star = rz_hex_from_c("char *s = /*/ \"a\"");
+	mu_assert_streq(c_slash_star, "", "unterminated /*/ comment does not misparse closing */");
+	free(c_slash_star);
+
+	ut8 bin_out[4] = { 0 };
+	mu_assert_eq(rz_hex_str2bin("/*/ 41", bin_out), 0, "str2bin rejects unterminated /*/ comment");
+
+	char *c_unterm = rz_hex_from_c("char *s = \"a");
+	mu_assert_streq(c_unterm, "61", "c unterminated string stops at NUL");
+	free(c_unterm);
+
+	char *py_res = rz_hex_from_py("a=#");
+	mu_assert_streq(py_res, "", "py trailing comment");
+	free(py_res);
+
+	char *py_eof = rz_hex_from_py("a=# \"eof\"");
+	mu_assert_streq(py_eof, "", "py EOF comment containing quotes without newline");
+	free(py_eof);
+
+	char *py_consec = rz_hex_from_py("a=# first\n# \"bad\"\n\"a\"");
+	mu_assert_streq(py_consec, "61", "py consecutive comments before string");
+	free(py_consec);
+
+	char *unterm = rz_hex_no_code("\"a");
+	mu_assert_streq(unterm, "61", "unterminated string stops at NUL without OOB read");
+	free(unterm);
+	char *no_code_empty = rz_hex_no_code("");
+	mu_assert_null(no_code_empty, "empty no_code input");
+	char *no_code_two = rz_hex_no_code("\"a\" \"b");
+	mu_assert_streq(no_code_two, "6162", "no_code handles trailing unterminated second quote");
+	free(no_code_two);
+	char *empty_c = rz_hex_from_c("");
+	mu_assert_streq(empty_c, "", "empty c input");
+	free(empty_c);
+	char *empty_py = rz_hex_from_py("");
+	mu_assert_streq(empty_py, "", "empty py input");
+	free(empty_py);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_hex_bin2str_all_bytes);
 	mu_run_test(test_rz_hex_from_c);
@@ -338,6 +392,7 @@ bool all_tests() {
 	mu_run_test(test_rz_str2bin);
 	mu_run_test(test_rz_str2bin_msb);
 	mu_run_test(test_rz_str2bin_mask);
+	mu_run_test(test_rz_hex_comment_and_eof_bounds);
 	return tests_passed != tests_run;
 }
 
