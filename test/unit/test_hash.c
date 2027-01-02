@@ -36,6 +36,8 @@ static hmac_data_t hmacs_to_test[] = {
 	{ INDATA(input, "HelloWorld"), INDATA(key, "SuperSecretKeyWithSoManyWordsThatCouldBeBad"), .algo = "keccak-256", .expected = "5f606149b835b63bd33aba780307a8e1e50e7639632889b53af007eee5da2e4e" },
 	{ INDATA(input, "HelloWorld"), INDATA(key, "SuperSecretKeyWithSoManyWordsThatCouldBeBad"), .algo = "keccak-384", .expected = "bd32febc09355ac121869071c0c7430f8439d6f1b8ceb61e7f63e9b44416d0cced61dc48859da85cb1f33de8c69464c7" },
 	{ INDATA(input, "HelloWorld"), INDATA(key, "SuperSecretKeyWithSoManyWordsThatCouldBeBad"), .algo = "keccak-512", .expected = "405a62c2b44156181c8a786a8b7758039f962adb70df5b88061c429856c210373ec9adfae0b7968b4c2d0c87ca6dfe1cd972eae45f765507752e09855b934bb6" },
+	{ INDATA(input, "HelloWorld"), INDATA(key, "SuperSecretKeyWithSoManyWordsThatCouldBeBad"), .algo = "streebog-256", .expected = "fb54377415260bcc6c23f327148603b4070a04c10fb93f3034920115d84262fd" },
+	{ INDATA(input, "HelloWorld"), INDATA(key, "SuperSecretKeyWithSoManyWordsThatCouldBeBad"), .algo = "streebog-512", .expected = "41bf75c38b703ab1f8e859b2f6a3d4537ab693aa0eb14db887eee7a599889dc6717a0e1b57f59418fce120b613eecdddf856f559993f44e16d4936e5aeb339a6" },
 #undef INDATA
 };
 
@@ -61,6 +63,8 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "shake-128", .expected = "0ac28ef634f3a8415ae5ef6e614bf11f1a18df4d1fa05a4dd1e6a0acd93bfc57" },
 	{ INDATA("password"), .algo = "shake-256", .expected = "a5ee08f8e3abe7d592f6de77f1d3298a1149eba68b97f091c90b7736a1be63ab2d425f94c5346cac64807f20f654c5ad9063a4d12902c5e45533491215754883" },
 	{ INDATA("password"), .algo = "sm3", .expected = "08594e140bcc046e345325435218f67a85c38c63de6443b197b544d70ee62f26" },
+	{ INDATA("password"), .algo = "streebog-256", .expected = "568c150cc0d9a006cf9c4f280a427686e8f46c543ada3dabe83199dd8fa82141" },
+	{ INDATA("password"), .algo = "streebog-512", .expected = "1c0fe130cdde2e5018892d7749f859ab65858a19312174427576717694352734c53ba393b5ef475ee4c49f26ccd489b35cc4c72ce511b5a67e6f19e95d69db43" },
 	{ INDATA("password"), .algo = "blake3", .expected = "7f2611ba158b6dcea4a69c229c303358c5e04493abeadee106a4bfa464d55787" },
 	{ INDATA("password"), .algo = "blake2b", .expected = "7c863950ac93c93692995e4732ce1e1466ad74a775352ffbaaf2a4a4ce9b549d0b414a1f3150452be6c7c72c694a7cb46f76452917298d33e67611f0a42addb8" },
 	{ INDATA("password"), .algo = "blake2bp", .expected = "080da63448654deb2826ef1ba1d64757a86f4c244f2133b5d6d8f469d002817c13b84f8f13267a7e184e7376e4ba5474fe7d54d9c3f673db98082d3a474f7841" },
@@ -350,12 +354,50 @@ bool test_shake_edge_cases() {
 	mu_end;
 }
 
+bool test_streebog_chunked() {
+	// The pieces end just before, at and after the 64-byte block boundaries.
+	const size_t chunks[] = { 1, 62, 1, 65, 0, 71 };
+	const char *algos[] = { "streebog-256", "streebog-512" };
+	const char *expected[] = {
+		"c3c662d736c446b1e2937e9c4a13e4b0e1c6981cf267f46db2a163d86f716300",
+		"43946b2e8d58cb727df9affa1fffa19884aec42156f0933138aef821a9a8809ead7d39c061f85734f5e97b52e99d4813b71d04d2f39f838ae7a6bd256d03fa04"
+	};
+	ut8 data[200];
+	for (size_t i = 0; i < sizeof(data); i++) {
+		data[i] = (ut8)i;
+	}
+
+	RzHash *rh = rz_hash_new();
+	mu_assert_notnull(rh, "rz_hash_new");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(algos); i++) {
+		RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, algos[i]);
+		mu_assert_notnull(md, "streebog cfg");
+		size_t offset = 0;
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(chunks); j++) {
+			mu_assert_true(rz_hash_cfg_update(md, data + offset, chunks[j]), "streebog update");
+			offset += chunks[j];
+		}
+		mu_assert_eq(offset, sizeof(data), "all the data was hashed");
+		mu_assert_true(rz_hash_cfg_final(md), "streebog final");
+
+		RzHashSize size;
+		char *result = rz_hash_cfg_get_result_string(md, algos[i], &size, false);
+		mu_assert_streq(result, expected[i], "streebog chunked digest");
+		free(result);
+		rz_hash_cfg_free(md);
+	}
+
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
+	mu_run_test(test_streebog_chunked);
 	return tests_passed != tests_run;
 }
 
