@@ -334,3 +334,238 @@ RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_update_label(RZ_NONNULL RzILVM *vm, R
 	lbl->addr = rz_bv_dup(addr);
 	return lbl;
 }
+
+typedef struct rz_il_vm_snapshot_var_t {
+	char *name;
+	RzILSortPure sort;
+	RzILVal *val;
+} RzILVMSnapshotVar;
+
+struct rz_il_vm_snapshot_t {
+	ut32 addr_size;
+	bool halt;
+	RzBitVector *pc;
+	RzVector /*<RzILVMSnapshotVar>*/ global_vars;
+};
+
+static void snapshot_var_fini(void *e, RZ_UNUSED void *user) {
+	RzILVMSnapshotVar *v = e;
+	free(v->name);
+	rz_il_value_free(v->val);
+}
+
+typedef struct snapshot_collect_ctx_t {
+	RzILVarSet *src;
+	RzVector /*<RzILVMSnapshotVar>*/ *dst;
+	bool ok;
+} SnapshotCollectCtx;
+
+static bool snapshot_collect_var_cb(void *user, RZ_UNUSED const char *k, const void *v) {
+	SnapshotCollectCtx *ctx = user;
+	const RzILVar *var = v;
+	RzILVMSnapshotVar entry = {
+		.name = rz_str_dup(var->name),
+		.sort = var->sort,
+	};
+	RzILVal *val = rz_il_var_set_get_value(ctx->src, var->name);
+	entry.val = val ? rz_il_value_dup(val) : NULL;
+	if (!entry.name || (val && !entry.val) || !rz_vector_push(ctx->dst, &entry)) {
+		snapshot_var_fini(&entry, NULL);
+		ctx->ok = false;
+		return false;
+	}
+	return true;
+}
+
+/**
+ * \brief Capture a checkpoint snapshot of \p vm's PC, global variables, and halt state.
+ *
+ * Cloning runs in O(global_vars) and does not snapshot attached RzILMem buffers or
+ * `vm_global_label_table` (arch hooks/labels are treated as static VM configuration).
+ * The returned snapshot can be restored multiple times via rz_il_vm_snapshot_restore().
+ */
+RZ_API RZ_OWN RzILVMSnapshot *rz_il_vm_snapshot_new(RZ_NONNULL RzILVM *vm) {
+	rz_return_val_if_fail(vm && vm->pc, NULL);
+	RzILVMSnapshot *snap = RZ_NEW0(RzILVMSnapshot);
+	if (!snap) {
+		return NULL;
+	}
+	snap->addr_size = vm->addr_size;
+	snap->halt = vm->halt;
+	snap->pc = rz_bv_dup(vm->pc);
+	rz_vector_init(&snap->global_vars, sizeof(RzILVMSnapshotVar), snapshot_var_fini, NULL);
+	bool ok = snap->pc != NULL;
+	if (ok && vm->global_vars.vars && vm->global_vars.vars->size) {
+		ok = rz_vector_reserve(&snap->global_vars, vm->global_vars.vars->size) != NULL;
+	}
+	SnapshotCollectCtx ctx = {
+		.src = &vm->global_vars,
+		.dst = &snap->global_vars,
+		.ok = ok,
+	};
+	if (ctx.ok && vm->global_vars.vars) {
+		ht_sp_foreach(vm->global_vars.vars, snapshot_collect_var_cb, &ctx);
+	}
+	if (!ctx.ok) {
+		rz_il_vm_snapshot_free(snap);
+		return NULL;
+	}
+	return snap;
+}
+
+typedef enum {
+	IL_SNAP_INPLACE_OK,
+	IL_SNAP_INPLACE_FALLBACK,
+	IL_SNAP_INPLACE_OOM,
+} ILSnapInplaceStatus;
+
+static ILSnapInplaceStatus il_vm_snapshot_restore_inplace(RzILVM *vm, const RzILVMSnapshot *snap, RzBitVector *new_pc) {
+	size_t n = rz_vector_len(&snap->global_vars);
+	if (!vm->global_vars.vars || !vm->global_vars.contents || vm->global_vars.vars->size != n) {
+		return IL_SNAP_INPLACE_FALLBACK;
+	}
+	if (!n) {
+		ht_sp_clear(vm->global_vars.contents);
+		rz_il_var_set_reset(&vm->local_vars);
+		rz_il_var_set_reset(&vm->local_pure_vars);
+		rz_bv_free(vm->pc);
+		vm->pc = new_pc;
+		vm->halt = snap->halt;
+		rz_il_vm_clear_events(vm);
+		return IL_SNAP_INPLACE_OK;
+	}
+	HtSPKv **kvs = RZ_NEWS0(HtSPKv *, n);
+	RzILVal **new_vals = RZ_NEWS0(RzILVal *, n);
+	if (!kvs || !new_vals) {
+		free(kvs);
+		free(new_vals);
+		return IL_SNAP_INPLACE_OOM;
+	}
+	bool has_unbound = false;
+	for (size_t i = 0; i < n; i++) {
+		const RzILVMSnapshotVar *entry = rz_vector_index_ptr(&snap->global_vars, i);
+		RzILVar *var = ht_sp_find(vm->global_vars.vars, entry->name, NULL);
+		if (!var || !rz_il_sort_pure_eq(var->sort, entry->sort)) {
+			free(kvs);
+			free(new_vals);
+			return IL_SNAP_INPLACE_FALLBACK;
+		}
+		if (entry->val) {
+			HtSPKv *kv = ht_sp_find_kv(vm->global_vars.contents, entry->name, NULL);
+			if (!kv) {
+				free(kvs);
+				free(new_vals);
+				return IL_SNAP_INPLACE_FALLBACK;
+			}
+			kvs[i] = kv;
+		} else {
+			has_unbound = true;
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		const RzILVMSnapshotVar *entry = rz_vector_index_ptr(&snap->global_vars, i);
+		if (entry->val) {
+			new_vals[i] = rz_il_value_dup(entry->val);
+			if (!new_vals[i]) {
+				for (size_t j = 0; j < i; j++) {
+					rz_il_value_free(new_vals[j]);
+				}
+				free(kvs);
+				free(new_vals);
+				return IL_SNAP_INPLACE_OOM;
+			}
+		}
+	}
+	// Pass 1: swap all bound values in-place before any ht_sp_delete() so kvs[] stays valid.
+	for (size_t i = 0; i < n; i++) {
+		if (kvs[i]) {
+			rz_il_value_free(kvs[i]->value);
+			kvs[i]->value = new_vals[i];
+		}
+	}
+	if (has_unbound) {
+		for (size_t i = 0; i < n; i++) {
+			const RzILVMSnapshotVar *entry = rz_vector_index_ptr(&snap->global_vars, i);
+			if (!entry->val) {
+				ht_sp_delete(vm->global_vars.contents, entry->name);
+			}
+		}
+	}
+	free(kvs);
+	free(new_vals);
+	rz_il_var_set_reset(&vm->local_vars);
+	rz_il_var_set_reset(&vm->local_pure_vars);
+	rz_bv_free(vm->pc);
+	vm->pc = new_pc;
+	vm->halt = snap->halt;
+	rz_il_vm_clear_events(vm);
+	return IL_SNAP_INPLACE_OK;
+}
+
+/**
+ * \brief Restore \p vm's PC, global variables, and halt state from \p snap.
+ *
+ * Updates values in place when \p vm's global variable set matches \p snap, or
+ * rebuilds the global variable set before mutating \p vm so failures leave \p vm
+ * unchanged. Local variable sets and recorded step events are cleared on success.
+ * Attached RzILMem buffers and `vm_global_label_table` are not modified.
+ */
+RZ_API bool rz_il_vm_snapshot_restore(RZ_NONNULL RzILVM *vm, RZ_NONNULL const RzILVMSnapshot *snap) {
+	rz_return_val_if_fail(vm && vm->pc && snap && snap->pc, false);
+	if (vm->addr_size != snap->addr_size || rz_bv_len(vm->pc) != rz_bv_len(snap->pc)) {
+		return false;
+	}
+	RzBitVector *new_pc = rz_bv_dup(snap->pc);
+	if (!new_pc) {
+		return false;
+	}
+	ILSnapInplaceStatus inplace = il_vm_snapshot_restore_inplace(vm, snap, new_pc);
+	if (inplace == IL_SNAP_INPLACE_OK) {
+		return true;
+	}
+	if (inplace == IL_SNAP_INPLACE_OOM) {
+		rz_bv_free(new_pc);
+		return false;
+	}
+	RzILVarSet new_globals = { 0 };
+	if (!rz_il_var_set_init(&new_globals)) {
+		goto err;
+	}
+	RzILVMSnapshotVar *entry;
+	rz_vector_foreach (&snap->global_vars, entry) {
+		if (!rz_il_var_set_create_var(&new_globals, entry->name, entry->sort)) {
+			goto err;
+		}
+		if (entry->val) {
+			RzILVal *dup = rz_il_value_dup(entry->val);
+			if (!dup || !rz_il_var_set_bind(&new_globals, entry->name, dup)) {
+				goto err;
+			}
+		}
+	}
+	rz_il_var_set_fini(&vm->global_vars);
+	vm->global_vars = new_globals;
+	rz_il_var_set_reset(&vm->local_vars);
+	rz_il_var_set_reset(&vm->local_pure_vars);
+	rz_bv_free(vm->pc);
+	vm->pc = new_pc;
+	vm->halt = snap->halt;
+	rz_il_vm_clear_events(vm);
+	return true;
+err:
+	rz_il_var_set_fini(&new_globals);
+	rz_bv_free(new_pc);
+	return false;
+}
+
+/**
+ * \brief Free an RzILVMSnapshot created by rz_il_vm_snapshot_new().
+ */
+RZ_API void rz_il_vm_snapshot_free(RZ_NULLABLE RzILVMSnapshot *snap) {
+	if (!snap) {
+		return;
+	}
+	rz_bv_free(snap->pc);
+	rz_vector_fini(&snap->global_vars);
+	free(snap);
+}
