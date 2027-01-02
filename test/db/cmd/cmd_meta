@@ -59,6 +59,44 @@ var_8h : comment for var_8h
 EOF
 RUN
 
+NAME=vars commenting in JSON
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+
+s 0x10
+af
+
+afvs 8 arg_8h int
+afvs -8 var_8h uint32_t
+afvr rax var_rax uint64_t
+
+Cvrj
+Cvsj
+Cv arg_8h comment for arg_8h
+Cv var_8h comment for var_8h
+Cv var_rax comment for var_rax
+Cvlj
+Cvrj
+Cvsj
+Cv- arg_8h
+Cv- var_8h
+Cv- var_rax
+Cvrj
+Cvsj
+EOF
+EXPECT=<<EOF
+[]
+[]
+[{"name":"arg_8h","comment":"comment for arg_8h"},{"name":"var_8h","comment":"comment for var_8h"},{"name":"var_rax","comment":"comment for var_rax"}]
+[{"name":"var_rax","comment":"comment for var_rax"}]
+[{"name":"arg_8h","comment":"comment for arg_8h"},{"name":"var_8h","comment":"comment for var_8h"}]
+[]
+[]
+EOF
+RUN
+
 
 NAME=Cvb variable null pointer deref
 FILE=bins/elf/analysis/x64-simple

@@ -18,6 +18,7 @@
 /pj 4
 /Pj 16
 /Rj
+/Rgj
 /rj sym.main
 /raj
 /rcj sym.imp.puts
@@ -66,5 +67,6 @@ ag j
 ahtsj 4
 aij
 aiij
+aLj
 anj
 aOj
