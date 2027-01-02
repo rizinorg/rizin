@@ -336,7 +336,15 @@ static bool brute_force_match(RzSearch *s, RzSearchKeyword *kw, const ut8 *buf, 
 	return j == kw->keyword_length;
 }
 
-// Supported search variants: backward, binmask, icase, inverse, overlap
+/**
+ * \brief Search a block for keywords, including matches spanning consecutive blocks.
+ *
+ * \param s Keyword search state.
+ * \param from Address of the first byte in the block.
+ * \param buf Block to search.
+ * \param len Length of the block in bytes.
+ * \return Number of new hits, or -1 on error.
+ */
 RZ_API int rz_search_mybinparse_update(RzSearch *s, ut64 from, const ut8 *buf, int len) {
 	RzSearchKeyword *kw;
 	RzListIter *iter;
@@ -386,6 +394,20 @@ RZ_API int rz_search_mybinparse_update(RzSearch *s, ut64 from, const ut8 *buf, i
 		i = s->overlap || !kw->count ? 0 : from < kw->last ? kw->last - from
 								   : 0;
 		for (; i + kw->keyword_length <= len; i++) {
+			if (!s->inverse && !s->distance && !kw->icase && !kw->binmask_length) {
+				// When the first byte already matches, check the last byte before comparing the rest.
+				const ut32 probe = buf[i] == kw->bin_keyword[0] ? kw->keyword_length - 1 : 0;
+				const ut8 *at = buf + i + probe;
+				if (*at != kw->bin_keyword[probe]) {
+					// Only consider starts where the whole keyword fits.
+					const size_t remaining = len - kw->keyword_length - i;
+					const ut8 *next = memchr(at + 1, kw->bin_keyword[probe], remaining);
+					if (!next) {
+						break;
+					}
+					i += (int)(next - at);
+				}
+			}
 			if (brute_force_match(s, kw, buf, i) != s->inverse) {
 				int t = rz_search_legacy_hit_new(s, kw, from + i);
 				if (!t) {

@@ -24,6 +24,7 @@ if get_option('enable_benchmarks')
     'graph',
     'il',
     'ht',
+    'search',
     'util',
     'vector',
     'list',
@@ -41,7 +42,7 @@ if get_option('enable_benchmarks')
         rz_diff_dep,
         rz_core_dep,
         rz_config_dep,
-      ],
+      ] + (bench == 'search' ? [rz_search_dep] : []),
       install: false,
       implicit_include_directories: false,
     )
