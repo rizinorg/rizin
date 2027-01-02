@@ -1362,6 +1362,7 @@ RZ_API st16 rz_analysis_block_get_sp_delta_at_end(RzAnalysisBlock *bb);
 RZ_API RzStackAddr rz_analysis_block_get_sp_at_end(RzAnalysisBlock *bb);
 RZ_API RzStackAddr rz_analysis_block_get_sp_at(RzAnalysisBlock *bb, ut64 addr);
 RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block);
+RZ_API bool rz_analysis_block_is_golang_morestack(RZ_NONNULL const RzAnalysisFunction *fcn, RZ_NONNULL const RzAnalysisBlock *bb);
 
 // ---------------------------------------
 

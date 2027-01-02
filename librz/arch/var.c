@@ -1104,6 +1104,126 @@ RZ_API char *rz_analysis_var_get_constraints_readable(RZ_NONNULL RzAnalysisVar *
 	return readable;
 }
 
+static bool fcn_is_golang_regabi(RzAnalysis *analysis, const RzAnalysisFunction *fcn) {
+	return analysis && fcn && fcn->cc && !strcmp(fcn->cc, "golang") &&
+		rz_analysis_cc_max_arg(analysis, fcn->cc) > 0;
+}
+
+#define GO_MORESTACK_BB_MAX_SIZE 1024
+
+static bool is_morestack_name(RZ_NULLABLE const char *name) {
+	return name && strstr(name, "morestack") != NULL;
+}
+
+static bool is_placeholder_fcn_name(RZ_NULLABLE const char *name) {
+	return RZ_STR_ISEMPTY(name) ||
+		rz_str_startswith(name, "fcn.") ||
+		rz_str_startswith(name, "sub.") ||
+		rz_str_startswith(name, "loc.");
+}
+
+static bool call_target_is_golang_morestack(RZ_NONNULL RzAnalysis *analysis, ut64 target) {
+	bool has_named_symbol = false;
+	RzAnalysisFunction *callee = rz_analysis_get_function_at(analysis, target);
+	if (callee && RZ_STR_ISNOTEMPTY(callee->name)) {
+		if (is_morestack_name(callee->name)) {
+			return true;
+		}
+		if (!is_placeholder_fcn_name(callee->name)) {
+			has_named_symbol = true;
+		}
+	}
+	if (analysis->flb.f && analysis->flb.get_list) {
+		const RzList /*<RzFlagItem *>*/ *flags = analysis->flb.get_list(analysis->flb.f, target);
+		RzListIter *it;
+		RzFlagItem *fi;
+		rz_list_foreach (flags, it, fi) {
+			if (!fi || RZ_STR_ISEMPTY(fi->name)) {
+				continue;
+			}
+			if (is_morestack_name(fi->name)) {
+				return true;
+			}
+			if (!is_placeholder_fcn_name(fi->name)) {
+				has_named_symbol = true;
+			}
+		}
+	} else if (analysis->flb.f && analysis->flb.get_at) {
+		RzFlagItem *fi = analysis->flb.get_at(analysis->flb.f, target, false);
+		if (fi && RZ_STR_ISNOTEMPTY(fi->name)) {
+			if (is_morestack_name(fi->name)) {
+				return true;
+			}
+			if (!is_placeholder_fcn_name(fi->name)) {
+				has_named_symbol = true;
+			}
+		}
+	}
+	return !has_named_symbol;
+}
+
+/**
+ * \brief Check whether \p bb is a Go stack-split (`morestack`) cold-path tail block of \p fcn.
+ *
+ * Go functions emit a prologue stack check jumping to a cold tail block entered at
+ * `sp_entry == 0` that spills incoming register arguments to caller-allocated stack
+ * slots, calls `runtime.morestack*`, reloads those registers, and jumps back to `fcn->addr`.
+ *
+ * \param fcn Owning function.
+ * \param bb Basic block to check.
+ * \return true if \p bb is a Go `morestack` cold-path tail block, false otherwise.
+ */
+RZ_API bool rz_analysis_block_is_golang_morestack(RZ_NONNULL const RzAnalysisFunction *fcn, RZ_NONNULL const RzAnalysisBlock *bb) {
+	rz_return_val_if_fail(fcn && bb, false);
+	RzAnalysis *analysis = fcn->analysis;
+	if (!analysis || !fcn->cc || strncmp(fcn->cc, "golang", 6)) {
+		return false;
+	}
+	if (bb->addr == fcn->addr || bb->sp_entry != 0 ||
+		bb->jump != fcn->addr || bb->fail != UT64_MAX) {
+		return false;
+	}
+	if (!bb->size || bb->size > GO_MORESTACK_BB_MAX_SIZE || UT64_ADD_OVFCHK(bb->addr, bb->size)) {
+		return false;
+	}
+	if (!analysis->iob.io || !analysis->iob.read_at) {
+		return false;
+	}
+	ut8 buf[GO_MORESTACK_BB_MAX_SIZE] = { 0 };
+	if (!analysis->iob.read_at(analysis->iob.io, bb->addr, buf, (size_t)bb->size)) {
+		return false;
+	}
+	bool has_call = false;
+	ut64 off = 0;
+	while (off < bb->size) {
+		RzAnalysisOp op = { 0 };
+		rz_analysis_op_init(&op);
+		int oplen = rz_analysis_op(analysis, &op, bb->addr + off, buf + off, bb->size - off, RZ_ANALYSIS_OP_MASK_BASIC);
+		if (oplen < 1 || op.size < 1) {
+			rz_analysis_op_fini(&op);
+			break;
+		}
+		ut32 optype = op.type & RZ_ANALYSIS_OP_TYPE_MASK;
+		if (optype == RZ_ANALYSIS_OP_TYPE_CALL) {
+			if (op.jump == UT64_MAX || !call_target_is_golang_morestack(analysis, op.jump)) {
+				rz_analysis_op_fini(&op);
+				return false;
+			}
+			has_call = true;
+		} else if (optype == RZ_ANALYSIS_OP_TYPE_UCALL) {
+			rz_analysis_op_fini(&op);
+			return false;
+		}
+		ut64 step = (ut64)op.size;
+		rz_analysis_op_fini(&op);
+		if (step > bb->size - off) {
+			break;
+		}
+		off += step;
+	}
+	return has_call;
+}
+
 static bool stack_offset_is_arg(RzAnalysisFunction *fcn, st64 stack_off) {
 	RzStackAddr shadow = fcn->cc ? rz_analysis_cc_shadow_store(fcn->analysis, fcn->cc) : 0;
 	return stack_off >= shadow;
@@ -1363,9 +1483,16 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 			rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
 			goto beach;
 		}
+		ut32 optype = op->type & RZ_ANALYSIS_OP_TYPE_MASK;
+		// In Go ABIInternal, positive stack offsets written before any read are
+		// caller-allocated register spill slots or stack return slots, not incoming args.
+		const bool is_go_spill = isarg && stack_off > 0 &&
+			rw == RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE &&
+			(optype == RZ_ANALYSIS_OP_TYPE_MOV || optype == RZ_ANALYSIS_OP_TYPE_STORE) &&
+			fcn_is_golang_regabi(analysis, fcn);
 		char *varname = NULL;
 		RzType *vartype = NULL;
-		if (isarg) {
+		if (isarg && !is_go_spill) {
 			const char *place = fcn->cc ? rz_analysis_cc_arg(analysis, fcn->cc, ST32_MAX) : NULL;
 			bool stack_rev = place ? !strcmp(place, "stack_rev") : false;
 			char *fname = rz_analysis_function_name_guess(analysis->typedb, fcn->name);
@@ -1403,13 +1530,20 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 			}
 		}
 		if (!varname) {
-			varname = rz_analysis_stack_var_autoname(fcn, stack_off);
+			if (is_go_spill) {
+				varname = rz_str_newf("%s_s%" PFMT64x "h", VARPREFIX, (ut64)stack_off);
+			} else {
+				varname = rz_analysis_stack_var_autoname(fcn, stack_off);
+			}
 		}
 		if (varname) {
 			RzAnalysisVarStorage stor;
 			rz_analysis_var_storage_init_stack(&stor, stack_off);
 			RzAnalysisVar *var = rz_analysis_function_set_var(fcn, &stor, vartype, size, varname);
 			if (var) {
+				if (is_go_spill) {
+					var->kind = RZ_ANALYSIS_VAR_KIND_VARIABLE;
+				}
 				rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
 			}
 			free(varname);
@@ -1656,8 +1790,9 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 			}
 			RzAnalysisVarStorage stor;
 			rz_analysis_var_storage_init_reg(&stor, regname);
-			rz_analysis_function_set_var(fcn, &stor, type, size, vname);
-			(*count)++;
+			if (rz_analysis_function_set_var(fcn, &stor, type, size, vname)) {
+				(*count)++;
+			}
 			free(name);
 		}
 		free(callee);
@@ -1691,7 +1826,9 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 			rz_analysis_var_storage_init_reg(&stor, regname);
 			var = rz_analysis_function_set_var(fcn, &stor, type, size, vname);
 			free(name);
-			(*count)++;
+			if (var) {
+				(*count)++;
+			}
 		} else {
 			if (is_reg_in_src(regname, analysis, op) || STR_EQUAL(opdreg, regname)) {
 				reg_set[i] = 2;
@@ -1710,17 +1847,31 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 	const char *selfreg = rz_analysis_cc_self(analysis, fcn->cc);
 	if (selfreg) {
 		bool is_used_like_an_arg = is_used_like_arg(selfreg, opsreg, opdreg, op, analysis);
-		if (reg_set[i] != 2 && is_used_like_an_arg) {
-			char *vname = rz_str_dup("self");
-			RzAnalysisVarStorage stor;
-			rz_analysis_var_storage_init_reg(&stor, selfreg);
-			RzAnalysisVar *newvar = rz_analysis_function_set_var(fcn, &stor, NULL, size, vname);
+		if (reg_set[i] == 1 && is_used_like_an_arg) {
+			RzAnalysisVar *selfvar = rz_analysis_function_get_reg_var_at(fcn, selfreg);
+			if (selfvar && selfvar->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_NONE) {
+				rz_analysis_var_set_access(selfvar, selfreg, op->addr, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, 0);
+				rz_meta_set_string(analysis, RZ_META_TYPE_VARTYPE, op->addr, selfvar->name);
+			}
+		} else if (reg_set[i] != 2 && is_used_like_an_arg) {
+			RzAnalysisVar *existing = rz_analysis_function_get_reg_var_at(fcn, selfreg);
+			RzAnalysisVar *newvar = NULL;
+			if (existing) {
+				if (existing->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_NONE) {
+					newvar = existing;
+				}
+			} else {
+				RzAnalysisVarStorage stor;
+				rz_analysis_var_storage_init_reg(&stor, selfreg);
+				newvar = rz_analysis_function_set_var(fcn, &stor, NULL, size, "self");
+			}
 			if (newvar) {
 				rz_analysis_var_set_access(newvar, selfreg, op->addr, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, 0);
+				rz_meta_set_string(analysis, RZ_META_TYPE_VARTYPE, op->addr, newvar->name);
+				reg_set[i] = 1;
+			} else {
+				reg_set[i] = 2;
 			}
-			rz_meta_set_string(analysis, RZ_META_TYPE_VARTYPE, op->addr, vname);
-			free(vname);
-			(*count)++;
 		} else {
 			if (is_reg_in_src(selfreg, analysis, op) || STR_EQUAL(opdreg, selfreg)) {
 				reg_set[i] = 2;
@@ -1741,7 +1892,6 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 			}
 			rz_meta_set_string(analysis, RZ_META_TYPE_VARTYPE, op->addr, vname);
 			free(vname);
-			(*count)++;
 			reg_set[i] = 2;
 		}
 	}
