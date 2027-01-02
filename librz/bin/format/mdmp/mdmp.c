@@ -646,6 +646,15 @@ static bool mdmp_read_handle_operation_list(RZ_NONNULL RzBuffer *b, RZ_NONNULL R
  *
  * Unknown and partially read streams are skipped.
  */
+static bool mdmp_memory_info_list_is_valid(ut32 data_size, const MiniDmpMemInfoList *list) {
+	return data_size >= sizeof(MiniDmpMemInfoList) &&
+		list->size_of_header >= sizeof(MiniDmpMemInfoList) &&
+		list->size_of_entry >= sizeof(MiniDmpMemInfo) &&
+		list->size_of_header <= data_size &&
+		list->number_of_entries <=
+			(data_size - list->size_of_header) / list->size_of_entry;
+}
+
 static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL const MiniDmpDir *entry) {
 	MiniDmpHandleOpList handle_operation_list = { 0 };
 	MiniDmpMemList32 memory_list = { 0 };
@@ -940,7 +949,13 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 
 		break;
 	case MEMORY_INFO_LIST_STREAM:
-		if (!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
+		if (entry->location.data_size < sizeof(MiniDmpMemInfoList) ||
+				!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
+			break;
+		}
+
+		if (!mdmp_memory_info_list_is_valid(entry->location.data_size, &memory_info_list)) {
+			RZ_LOG_WARN("mdmp: invalid memory info list size\n");
 			break;
 		}
 
@@ -953,17 +968,19 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 			entry->location.rva);
 		sdb_set(obj->kv, "mdmp_memory_info_list.format",
 			rz_strf(tmpbuf, "ddq[%" PFMT64d "]? SizeOfHeader SizeOfEntry "
-					"NumberOfEntries (mdmp_memory_info)MemoryInfo",
+				"NumberOfEntries (mdmp_memory_info)MemoryInfo",
 				memory_info_list.number_of_entries));
 
+		offset = (ut64)entry->location.rva + memory_info_list.size_of_header;
 		for (ut64 i = 0; i < memory_info_list.number_of_entries; i++) {
 			MiniDmpMemInfo *info = RZ_NEW(MiniDmpMemInfo);
 			if (!info ||
-				!mdmp_read_memory_info(buf, &offset, info) ||
-				!rz_list_append(obj->streams.memory_infos, info)) {
+					!mdmp_read_memory_info(buf, &offset, info) ||
+					!rz_list_append(obj->streams.memory_infos, info)) {
 				free(info);
 				break;
 			}
+			offset += memory_info_list.size_of_entry - sizeof(*info);
 		}
 		break;
 	case THREAD_INFO_LIST_STREAM:
