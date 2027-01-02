@@ -75,6 +75,8 @@ a "mov.w r0, 240" 4ff0f000
 a "mov.w r3, 536" 4ff40673
 a "mov.w r7, 1032" 4ff48167
 a "mov.w r1, 2048" 4ff40061
+a "mov r0, 0x101" 40f20110
+a "mov r8, 0x101" 40f20118
 a "blx 0xF4" 00f078e8
 a "blx 0x4" 00f000e8
 a "blx 0xfb000134" fff754ee 0xfb00048a

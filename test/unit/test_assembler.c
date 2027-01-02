@@ -303,6 +303,10 @@ static const char include_fmt[] = ""
 static const AssemblerTest syntax_tests[] = {
 	{ ".quad little endian", ".quad 0x0102030405060708, -1", "0807060504030201ffffffffffffffff", NULL },
 	{ ".quad big endian", ".quad 0x0102030405060708", "0102030405060708", NULL, "arm", 32, 0, true },
+	{ "thumb cmp unencodable immediate", "cmp r0, 0x101", NULL, "ERROR: assembler: line 1: cannot assemble 'cmp r0, 0x101': invalid instruction", "arm", 16 },
+	{ "thumb movs unencodable immediate", "movs r0, 0x101", NULL, "ERROR: assembler: line 1: cannot assemble 'movs r0, 0x101': invalid instruction", "arm", 16 },
+	{ "thumb adds unencodable immediate", "adds r0, 0x101", NULL, "ERROR: assembler: line 1: cannot assemble 'adds r0, 0x101': invalid instruction", "arm", 16 },
+	{ "thumb and unencodable immediate", "and r0, r1, 0x101", NULL, "ERROR: assembler: line 1: cannot assemble 'and r0, r1, 0x101': invalid instruction", "arm", 16 },
 	{ "; separates statements", "nop; int3\n", "90cc", NULL },
 	{ "; in a comment", "nop\nint3 # comment; still a comment\n", "90cc", NULL },
 	{ "; in a multi-line source", "a: nop; b: int3\n\tjmp a; jmp b\n", "90ccebfcebfb", NULL },
