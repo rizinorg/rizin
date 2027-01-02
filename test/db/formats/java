@@ -1140,3 +1140,69 @@ paddr size vaddr vsize align perm name type flags
 --------------------------------------------------
 EOF
 RUN
+
+NAME=Java cyclic and zero-target constant pool entries do not crash
+FILE=hex://cafebabe000000340003070001070000002100010002000000000000000000000000
+CMDS=<<EOF
+iS~class.constant_pool?
+javas
+javap
+echo ok
+EOF
+EXPECT=<<EOF
+1
+import #1;
+
+class public #1 {
+}
+Constant pool: 3
+   #1 = Class               #1
+   #2 = Class               #0
+ok
+EOF
+RUN
+
+NAME=Java dual-index cyclic constant pool entry terminates immediately
+FILE=hex://cafebabe0000003400030a0001000107000200210002000000000000000000000000
+CMDS=<<EOF
+javap
+javar 1
+EOF
+EXPECT=<<EOF
+Constant pool: 3
+   #1 = Methodref           #1:#1
+   #2 = Class               #2
+EOF
+RUN
+
+NAME=Java zero-target class/interface/string and Module/LVTT attributes do not crash or leak
+FILE=hex://cafebabe0000003400050700000800000100064d6f64756c650100164c6f63616c5661726961626c65547970655461626c650021000100010001000100000000000200030000001e00010000000000000000000100010000000100010000000100010001000100040000000c000100000001000300030000
+CMDS=<<EOF
+javac
+javai
+javas
+javar 2
+EOF
+EXPECT=<<EOF
+Version: (52.0) Java SE 1.8
+Flags: (0x0021) public super
+Class: (#1) 
+Super: (#1) 
+Constant pool: 5
+   #1 = Class               #0
+   #2 = String              #0
+   #3 = Utf8                Module
+   #4 = Utf8                LocalVariableTypeTable
+Interfaces: 1
+   #0 = #0     
+Methods: 0
+Fields: 0
+Attributes: 2
+  #0  = #3     size: 30    Module
+  #1  = #4     size: 12    LocalVariableTypeTable
+Interfaces: 1
+   #0 = #0     
+class public implements ? {
+}
+EOF
+RUN
