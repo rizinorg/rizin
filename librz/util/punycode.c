@@ -173,6 +173,13 @@ static ut32 decode_digit(ut32 v) {
 	return UT32_MAX;
 }
 
+/**
+ * \brief Encode a UTF-8 byte sequence as Punycode (RFC 3492).
+ * \param src Input UTF-8 bytes.
+ * \param srclen Length of \p src in bytes.
+ * \param dstlen Receives the encoded output length in bytes (0 on error).
+ * \return Newly allocated NUL-terminated Punycode string, or NULL on error.
+ */
 RZ_API char *rz_punycode_encode(const ut8 *src, int srclen, int *dstlen) {
 	ut32 m, n;
 	ut32 b, h;
@@ -194,8 +201,12 @@ RZ_API char *rz_punycode_encode(const ut8 *src, int srclen, int *dstlen) {
 	}
 
 	len = utf32len(actualsrc);
-
-	dst = calloc(2 * len + 10, 1);
+	// Each codepoint emits at most 10 base-36 varint digits for a ut32 delta plus delimiter/NUL.
+	if (len > (ut32)((INT_MAX - 16) / 11)) {
+		free(actualsrc);
+		return NULL;
+	}
+	dst = calloc((size_t)len * 11 + 16, 1);
 	if (!dst) {
 		free(actualsrc);
 		return NULL;
@@ -252,6 +263,13 @@ RZ_API char *rz_punycode_encode(const ut8 *src, int srclen, int *dstlen) {
 	return dst;
 }
 
+/**
+ * \brief Decode a Punycode (RFC 3492) ASCII string into UTF-8.
+ * \param src Input Punycode bytes.
+ * \param srclen Length of \p src in bytes.
+ * \param dstlen Receives the decoded UTF-8 length in bytes (0 on error).
+ * \return Newly allocated NUL-terminated UTF-8 string, or NULL on invalid input.
+ */
 RZ_API char *rz_punycode_decode(const char *src, int srclen, int *dstlen) {
 	const char *p;
 	ut32 si, di;
@@ -295,6 +313,10 @@ RZ_API char *rz_punycode_decode(const char *src, int srclen, int *dstlen) {
 		org_i = i;
 
 		for (w = 1, k = BASE;; k += BASE) {
+			if (si >= (ut32)srclen) {
+				free(dst);
+				return NULL;
+			}
 			digit = decode_digit(src[si++]);
 
 			if (digit == UT32_MAX) {
