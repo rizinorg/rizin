@@ -58,6 +58,11 @@ bool java_attribute_set_constantvalue(Attribute *attr, RzBuffer *buf) {
 }
 
 bool java_attribute_set_code(ConstPool **pool, ut32 poolsize, Attribute *attr, RzBuffer *buf, bool is_oak) {
+	ut64 start_pos = rz_buf_tell(buf);
+	ut64 hdr_size = is_oak ? 4 : 8;
+	if (start_pos == UT64_MAX || attr->attribute_length < hdr_size) {
+		return false;
+	}
 	AttributeCode *ac = RZ_NEW0(AttributeCode);
 	if (!ac) {
 		rz_warn_if_reached();
@@ -67,6 +72,7 @@ bool java_attribute_set_code(ConstPool **pool, ut32 poolsize, Attribute *attr, R
 	if (is_oak) {
 		ut8 max_stack;
 		if (!rz_buf_read8(buf, &max_stack)) {
+			rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
 			free(ac);
 			return false;
 		}
@@ -74,6 +80,7 @@ bool java_attribute_set_code(ConstPool **pool, ut32 poolsize, Attribute *attr, R
 
 		ut8 max_locals;
 		if (!rz_buf_read8(buf, &max_locals)) {
+			rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
 			free(ac);
 			return false;
 		}
@@ -81,6 +88,7 @@ bool java_attribute_set_code(ConstPool **pool, ut32 poolsize, Attribute *attr, R
 
 		ut16 code_length;
 		if (!rz_buf_read_be16(buf, &code_length)) {
+			rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
 			free(ac);
 			return false;
 		}
@@ -89,14 +97,26 @@ bool java_attribute_set_code(ConstPool **pool, ut32 poolsize, Attribute *attr, R
 		if (!rz_buf_read_be16(buf, &ac->max_stack) ||
 			!rz_buf_read_be16(buf, &ac->max_locals) ||
 			!rz_buf_read_be32(buf, &ac->code_length)) {
+			rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
 			free(ac);
 			return false;
 		}
 	}
 
+	ut64 code_pos = rz_buf_tell(buf);
+	ut64 buf_sz = rz_buf_size(buf);
+	if (code_pos == UT64_MAX || buf_sz == UT64_MAX || code_pos > buf_sz ||
+		(ut64)ac->code_length > attr->attribute_length - hdr_size ||
+		(ut64)ac->code_length > buf_sz - code_pos ||
+		rz_buf_seek(buf, (st64)ac->code_length, RZ_BUF_CUR) < 0) {
+		rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+		free(ac);
+		return false;
+	}
+
 	ac->code_offset = attr->offset + (is_oak ? 10 : 14); // 6 bytes for attribute + 8 as code
-	rz_buf_seek(buf, ac->code_length, RZ_BUF_CUR);
 	if (!rz_buf_read_be16(buf, &ac->exceptions_count)) {
+		rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
 		free(ac);
 		return false;
 	}

@@ -105,6 +105,7 @@ if get_option('enable_tests')
     'io',
     'io_ihex',
     'itv',
+    'java_jvm',
     'json',
     'leb128',
     'list',
