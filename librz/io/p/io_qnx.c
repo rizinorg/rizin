@@ -105,13 +105,23 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	}
 	qnx->c_addr = UT64_MAX;
 	qnx->c_size = UT32_MAX;
-	qnxr_init(&qnx->desc);
+	if (qnxr_init(&qnx->desc) != 0) {
+		free(qnx);
+		return NULL;
+	}
 	int i_port = atoi(port);
 	if (qnxr_connect(&qnx->desc, host, i_port) == 0) {
 		rioqnx = rz_io_desc_new(io, &rz_io_plugin_qnx, file, rw, qnx);
+		if (!rioqnx) {
+			qnxr_disconnect(&qnx->desc);
+			qnxr_cleanup(&qnx->desc);
+			free(qnx);
+			return NULL;
+		}
 		return rioqnx;
 	}
-	eprintf("qnx.io.open: Cannot connect to host.\n");
+	RZ_LOG_ERROR("qnx.io.open: Cannot connect to host.\n");
+	qnxr_cleanup(&qnx->desc);
 	free(qnx);
 	return NULL;
 }
