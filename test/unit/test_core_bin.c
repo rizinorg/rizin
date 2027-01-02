@@ -1395,6 +1395,653 @@ bool test_core_bin_info_print_null_object(void) {
 	mu_end;
 }
 
+static size_t write_go_abi_name_varint(ut8 *buf, ut8 flags, const char *s) {
+	size_t slen = strlen(s);
+	buf[0] = flags;
+	buf[1] = (ut8)slen;
+	memcpy(buf + 2, s, slen);
+	return 2 + slen;
+}
+
+static void add_mock_section(RzBinObject *obj, const char *name, ut64 vaddr, ut64 size, ut32 perm) {
+	RzBinSection *sec = RZ_NEW0(RzBinSection);
+	if (!sec) {
+		return;
+	}
+	sec->name = rz_str_dup(name);
+	sec->vaddr = vaddr;
+	sec->paddr = vaddr;
+	sec->vsize = size;
+	sec->size = size;
+	sec->perm = perm;
+	rz_pvector_push(obj->sections, sec);
+}
+
+static bool test_golang_rtti_seq_127_layout(void) {
+	// Synthetic Go 1.27+ 64-bit LE image with sequential typedesclen + itaboffset/itabsize.
+	const ut32 total = 0x5000;
+	ut8 *mem = calloc(1, total);
+	if (!mem) {
+		mu_fail("alloc mem");
+		return false;
+	}
+
+	const ut64 text_va = 0x1000;
+	const ut64 pcln_va = 0x1100;
+	const ut64 fnname_off = 0x80;
+	const ut64 cutab_off = 0xa0;
+	const ut64 filetab_off = 0xc0;
+	const ut64 pctab_off = 0xe0;
+	const ut64 functab_off = 0x100;
+
+	// pcHeader (GO_1_20 LE, quantum=1, ptrsize=8, nfunc=1)
+	rz_write_le32(mem + pcln_va + 0, 0xfffffff1U);
+	mem[pcln_va + 6] = 1;
+	mem[pcln_va + 7] = 8;
+	rz_write_le64(mem + pcln_va + 8 + 0 * 8, 1); // nfunctab
+	rz_write_le64(mem + pcln_va + 8 + 1 * 8, 1); // nfiletab
+	rz_write_le64(mem + pcln_va + 8 + 2 * 8, text_va); // textStart
+	rz_write_le64(mem + pcln_va + 8 + 3 * 8, fnname_off);
+	rz_write_le64(mem + pcln_va + 8 + 4 * 8, cutab_off);
+	rz_write_le64(mem + pcln_va + 8 + 5 * 8, filetab_off);
+	rz_write_le64(mem + pcln_va + 8 + 6 * 8, pctab_off);
+	rz_write_le64(mem + pcln_va + 8 + 7 * 8, functab_off);
+
+	memcpy(mem + pcln_va + fnname_off, "main.main", 10);
+	// functab[0]: entryoff=0, funcoff=0x20; _func at functab+0x20: entryoff=0, nameoff=0
+	rz_write_le32(mem + pcln_va + functab_off + 0, 0);
+	rz_write_le32(mem + pcln_va + functab_off + 4, 0x20);
+	rz_write_le32(mem + pcln_va + functab_off + 8, 0x10);
+	rz_write_le32(mem + pcln_va + functab_off + 0x20, 0);
+	rz_write_le32(mem + pcln_va + functab_off + 0x24, 0);
+
+	// Types block at 0x2000..0x3000
+	const ut64 types_va = 0x2000;
+	const ut64 names_off = 0x700;
+	ut64 ncur = names_off;
+
+	const ut64 n_bool = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "bool");
+	const ut64 n_u32 = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "uint32");
+	const ut64 n_str = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "string");
+	const ut64 n_pu32 = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "*uint32");
+	const ut64 n_arr = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "[4]uint32");
+	const ut64 n_cfg = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "*main.Config");
+	const ut64 n_pre = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "main.PreExisting");
+	const ut64 n_iface = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "io.Closer");
+	const ut64 n_f_active = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "Active");
+	const ut64 n_f_count = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "Count");
+	const ut64 n_f_tag = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "Tag");
+	const ut64 n_f_name = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "Name");
+	const ut64 n_f_blank = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x00, "_");
+
+	// Sequential type descriptors starting at types_va + 8
+	ut64 td = types_va + 8;
+
+	// 1) bool (48 bytes)
+	const ut64 td_bool = td;
+	rz_write_le64(mem + td + 0, 1);
+	mem[td + 20] = 0x04; // TFlagNamed
+	mem[td + 23] = 1; // KindBool
+	rz_write_le32(mem + td + 40, (ut32)n_bool);
+	td += 48;
+
+	// 2) uint32 (48 bytes)
+	const ut64 td_u32 = td;
+	rz_write_le64(mem + td + 0, 4);
+	mem[td + 20] = 0x04;
+	mem[td + 23] = 10; // KindUint32
+	rz_write_le32(mem + td + 40, (ut32)n_u32);
+	td += 48;
+
+	// 3) string (48 bytes)
+	const ut64 td_str = td;
+	rz_write_le64(mem + td + 0, 16);
+	mem[td + 20] = 0x04;
+	mem[td + 23] = 24; // KindString
+	rz_write_le32(mem + td + 40, (ut32)n_str);
+	td += 48;
+
+	// 4) *uint32 (56 bytes)
+	const ut64 td_pu32 = td;
+	rz_write_le64(mem + td + 0, 8);
+	mem[td + 23] = 22; // KindPointer
+	rz_write_le32(mem + td + 40, (ut32)n_pu32);
+	rz_write_le64(mem + td + 48, td_u32);
+	td += 56;
+
+	// 5) [4]uint32 (72 bytes)
+	const ut64 td_arr = td;
+	rz_write_le64(mem + td + 0, 16);
+	mem[td + 23] = 17; // KindArray
+	rz_write_le32(mem + td + 40, (ut32)n_arr);
+	rz_write_le64(mem + td + 48, td_u32);
+	rz_write_le64(mem + td + 64, 4);
+	td += 72;
+
+	// 6) main.Config struct (80 + 5*24 = 200 bytes)
+	const ut64 td_cfg = td;
+	const ut64 cfg_fields = td + 80;
+	rz_write_le64(mem + td + 0, 56); // Size
+	mem[td + 20] = 0x04 | 0x02; // TFlagNamed | TFlagExtraStar
+	mem[td + 23] = 25; // KindStruct
+	rz_write_le32(mem + td + 40, (ut32)n_cfg);
+	rz_write_le64(mem + td + 56, cfg_fields);
+	rz_write_le64(mem + td + 64, 5);
+	rz_write_le64(mem + td + 72, 5);
+	const ut64 fnames[5] = { n_f_active, n_f_count, n_f_tag, n_f_name, n_f_blank };
+	const ut64 ftyps[5] = { td_bool, td_pu32, td_arr, td_str, td_u32 };
+	const ut64 foffs[5] = { 0, 8, 16, 32, 48 };
+	for (ut32 i = 0; i < 5; i++) {
+		rz_write_le64(mem + cfg_fields + i * 24 + 0, types_va + fnames[i]);
+		rz_write_le64(mem + cfg_fields + i * 24 + 8, ftyps[i]);
+		rz_write_le64(mem + cfg_fields + i * 24 + 16, foffs[i]);
+	}
+	td += 80 + 5 * 24;
+
+	// 7) main.PreExisting struct (80 + 1*24 = 104 bytes) — must not overwrite existing typedb entry
+	const ut64 pre_fields = td + 80;
+	rz_write_le64(mem + td + 0, 4);
+	mem[td + 20] = 0x04;
+	mem[td + 23] = 25;
+	rz_write_le32(mem + td + 40, (ut32)n_pre);
+	rz_write_le64(mem + td + 56, pre_fields);
+	rz_write_le64(mem + td + 64, 1);
+	rz_write_le64(mem + td + 72, 1);
+	rz_write_le64(mem + pre_fields + 0, types_va + n_f_active);
+	rz_write_le64(mem + pre_fields + 8, td_u32);
+	rz_write_le64(mem + pre_fields + 16, 0);
+	td += 80 + 24;
+
+	// 8) io.Closer interface with 2 methods (80 + 2*8 = 96 bytes)
+	const ut64 td_iface = td;
+	rz_write_le64(mem + td + 0, 16);
+	mem[td + 20] = 0x04;
+	mem[td + 23] = 20; // KindInterface
+	rz_write_le32(mem + td + 40, (ut32)n_iface);
+	rz_write_le64(mem + td + 56, td + 80);
+	rz_write_le64(mem + td + 64, 2);
+	rz_write_le64(mem + td + 72, 2);
+	td += 80 + 16;
+
+	const ut64 typedesclen = td - types_va;
+	const ut64 itaboffset = 0x900;
+	const ut64 itabsize = 40; // 32 + (2 - 1) * 8
+	const ut64 etypes_va = types_va + itaboffset + itabsize;
+
+	// Sequential ITab at types_va + itaboffset
+	rz_write_le64(mem + types_va + itaboffset + 0, td_iface);
+	rz_write_le64(mem + types_va + itaboffset + 8, td_cfg);
+	rz_write_le64(mem + types_va + itaboffset + 24, text_va); // Fun[0] != 0
+
+	// moduledata in writable .noptrdata at 0x3000
+	const ut64 md_va = 0x3000;
+	rz_write_le64(mem + md_va + 0 * 8, pcln_va);
+	rz_write_le64(mem + md_va + 1 * 8, pcln_va + fnname_off);
+	rz_write_le64(mem + md_va + 16 * 8, pcln_va + functab_off);
+	rz_write_le64(mem + md_va + 17 * 8, 2); // nfunc + 1
+	rz_write_le64(mem + md_va + 18 * 8, 2);
+	rz_write_le64(mem + md_va + 37 * 8, types_va);
+	rz_write_le64(mem + md_va + 38 * 8, typedesclen);
+	rz_write_le64(mem + md_va + 39 * 8, etypes_va);
+	rz_write_le64(mem + md_va + 40 * 8, itaboffset);
+	rz_write_le64(mem + md_va + 41 * 8, itabsize);
+	rz_write_le64(mem + md_va + 42 * 8, types_va); // rodata
+	rz_write_le64(mem + md_va + 46 * 8, 1); // textsectmap.len
+	rz_write_le64(mem + md_va + 47 * 8, 1); // textsectmap.cap
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x5000", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc");
+	rz_core_bin_load(core, "malloc://0x5000", 0);
+	rz_io_write_at(core->io, 0, mem, total);
+	free(mem);
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf) {
+		RzBinOptions opt;
+		rz_bin_options_init(&opt, cf->fd, 0, 0, false);
+		opt.filename = "synthetic_go_127";
+		rz_bin_open_io(core->bin, &opt);
+		bf = rz_bin_cur(core->bin);
+	}
+	if (!bf || !bf->o) {
+		rz_core_free(core);
+		mu_fail("cur bin object");
+		return false;
+	}
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+	if (!bf->o->symbols) {
+		bf->o->symbols = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	}
+	add_mock_section(bf->o, ".text", text_va, 0x100, RZ_PERM_RX);
+	add_mock_section(bf->o, ".gopclntab", pcln_va, 0x300, RZ_PERM_R);
+	add_mock_section(bf->o, ".rodata", types_va, 0x1000, RZ_PERM_R);
+	add_mock_section(bf->o, ".noptrdata", md_va, 0x400, RZ_PERM_RW);
+
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_b(core->config, "analysis.golang.fcns", false);
+
+	// Pre-populate main.PreExisting with 0 members to verify RTTI does not overwrite it.
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzBaseType *pre = rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	mu_assert_notnull(pre, "pre base type");
+	pre->name = rz_str_dup("main.PreExisting");
+	pre->size = 64;
+	mu_assert_true(rz_type_db_save_base_type(typedb, pre), "save pre base type");
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go 1.27 functions + rtti");
+
+	RzFlagItem *f_cfg = rz_flag_get(core->flags, "go.type.main.Config");
+	mu_assert_notnull(f_cfg, "go.type.main.Config flag");
+	mu_assert_eq(f_cfg->offset, td_cfg, "go.type.main.Config addr");
+
+	RzFlagItem *f_iface = rz_flag_get(core->flags, "go.type.io.Closer");
+	mu_assert_notnull(f_iface, "go.type.io.Closer flag");
+	mu_assert_eq(f_iface->offset, td_iface, "go.type.io.Closer addr");
+
+	RzFlagItem *f_itab = rz_flag_get(core->flags, "go.itab.main.Config.io.Closer");
+	mu_assert_notnull(f_itab, "go.itab.main.Config.io.Closer flag");
+	mu_assert_eq(f_itab->offset, types_va + itaboffset, "go.itab addr");
+
+	RzBaseType *cfg_bt = rz_type_db_get_struct(typedb, "main.Config");
+	mu_assert_notnull(cfg_bt, "main.Config struct registered");
+	mu_assert_eq(cfg_bt->size, 56 * 8, "main.Config bit size");
+	mu_assert_eq(rz_vector_len(&cfg_bt->struct_data.members), 5, "main.Config member count");
+	RzTypeStructMember *m0 = rz_vector_index_ptr(&cfg_bt->struct_data.members, 0);
+	RzTypeStructMember *m1 = rz_vector_index_ptr(&cfg_bt->struct_data.members, 1);
+	RzTypeStructMember *m2 = rz_vector_index_ptr(&cfg_bt->struct_data.members, 2);
+	RzTypeStructMember *m3 = rz_vector_index_ptr(&cfg_bt->struct_data.members, 3);
+	RzTypeStructMember *m4 = rz_vector_index_ptr(&cfg_bt->struct_data.members, 4);
+	mu_assert_streq(m0->name, "Active", "m0 name");
+	mu_assert_eq(m0->offset, 0, "m0 offset");
+	mu_assert_streq(m1->name, "Count", "m1 name");
+	mu_assert_eq(m1->offset, 8, "m1 offset");
+	mu_assert_eq(m1->type->kind, RZ_TYPE_KIND_POINTER, "m1 is pointer");
+	mu_assert_streq(m2->name, "Tag", "m2 name");
+	mu_assert_eq(m2->offset, 16, "m2 offset");
+	mu_assert_eq(m2->type->kind, RZ_TYPE_KIND_ARRAY, "m2 is array");
+	mu_assert_eq(m2->type->array.count, 4, "m2 array count");
+	mu_assert_streq(m3->name, "Name", "m3 name");
+	mu_assert_eq(m3->offset, 32, "m3 offset");
+	mu_assert_streq(m4->name, "field_4", "blank field renamed to field_4");
+	mu_assert_eq(m4->offset, 48, "m4 offset");
+
+	RzBaseType *pre_after = rz_type_db_get_struct(typedb, "main.PreExisting");
+	mu_assert_notnull(pre_after, "pre-existing struct retained");
+	mu_assert_eq(pre_after->size, 64, "pre-existing struct size untouched");
+	mu_assert_eq(rz_vector_len(&pre_after->struct_data.members), 0, "pre-existing struct not overwritten");
+
+	// Idempotent second run must succeed cleanly without leaks or crashes.
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "idempotent second rtti run");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_golang_rtti_126_epclntab_bfs_and_bounds(void) {
+	// Synthetic Go 1.25/1.26 32-bit LE image with epclntab shift (typelinks at w[45], itablinks at w[48])
+	// and BFS discovery of a struct referenced only via PtrType.Elem.
+	const ut32 total = 0x4000;
+	ut8 *mem = calloc(1, total);
+	if (!mem) {
+		mu_fail("alloc mem");
+		return false;
+	}
+
+	const ut64 text_va = 0x1000;
+	const ut64 pcln_va = 0x1100;
+	const ut64 fnname_off = 0x60;
+	const ut64 cutab_off = 0x80;
+	const ut64 filetab_off = 0x90;
+	const ut64 pctab_off = 0xa0;
+	const ut64 functab_off = 0xc0;
+
+	// pcHeader (GO_1_20 LE, quantum=1, ptrsize=4, nfunc=1)
+	rz_write_le32(mem + pcln_va + 0, 0xfffffff1U);
+	mem[pcln_va + 6] = 1;
+	mem[pcln_va + 7] = 4;
+	rz_write_le32(mem + pcln_va + 8 + 0 * 4, 1);
+	rz_write_le32(mem + pcln_va + 8 + 1 * 4, 1);
+	rz_write_le32(mem + pcln_va + 8 + 2 * 4, (ut32)text_va);
+	rz_write_le32(mem + pcln_va + 8 + 3 * 4, (ut32)fnname_off);
+	rz_write_le32(mem + pcln_va + 8 + 4 * 4, (ut32)cutab_off);
+	rz_write_le32(mem + pcln_va + 8 + 5 * 4, (ut32)filetab_off);
+	rz_write_le32(mem + pcln_va + 8 + 6 * 4, (ut32)pctab_off);
+	rz_write_le32(mem + pcln_va + 8 + 7 * 4, (ut32)functab_off);
+	memcpy(mem + pcln_va + fnname_off, "main.main", 10);
+	rz_write_le32(mem + pcln_va + functab_off + 0, 0);
+	rz_write_le32(mem + pcln_va + functab_off + 4, 0x10);
+	rz_write_le32(mem + pcln_va + functab_off + 8, 0x10);
+	rz_write_le32(mem + pcln_va + functab_off + 0x10, 0);
+	rz_write_le32(mem + pcln_va + functab_off + 0x14, 0);
+
+	const ut64 types_va = 0x2000;
+	const ut64 etypes_va = 0x2800;
+	ut64 ncur = 0x400;
+	const ut64 n_i32 = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "int32");
+	const ut64 n_hidden = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "main.Hidden");
+	const ut64 n_ptr = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "*main.Hidden");
+	const ut64 n_runner = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "main.Runner");
+	const ut64 n_f_id = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "ID");
+
+	// 32-bit abi.Type (32 bytes): Size(0), TFlag(12), Kind(15), Str(24)
+	const ut64 td_i32 = types_va + 0x20;
+	rz_write_le32(mem + td_i32 + 0, 4);
+	mem[td_i32 + 12] = 0x04;
+	mem[td_i32 + 15] = 5; // KindInt32
+	rz_write_le32(mem + td_i32 + 24, (ut32)n_i32);
+
+	// Unlinked struct main.Hidden (only reachable via PtrType.Elem)
+	const ut64 td_hidden = types_va + 0x60;
+	const ut64 hidden_fields = td_hidden + 48;
+	rz_write_le32(mem + td_hidden + 0, 4);
+	mem[td_hidden + 12] = 0x04;
+	mem[td_hidden + 15] = 25; // KindStruct
+	rz_write_le32(mem + td_hidden + 24, (ut32)n_hidden);
+	rz_write_le32(mem + td_hidden + 36, (ut32)hidden_fields);
+	rz_write_le32(mem + td_hidden + 40, 1);
+	rz_write_le32(mem + td_hidden + 44, 1);
+	rz_write_le32(mem + hidden_fields + 0, (ut32)(types_va + n_f_id));
+	rz_write_le32(mem + hidden_fields + 4, (ut32)td_i32);
+	rz_write_le32(mem + hidden_fields + 8, 0);
+
+	// PtrType *main.Hidden (linked in typelinks)
+	const ut64 td_ptr = types_va + 0xc0;
+	rz_write_le32(mem + td_ptr + 0, 4);
+	mem[td_ptr + 15] = 22; // KindPointer
+	rz_write_le32(mem + td_ptr + 24, (ut32)n_ptr);
+	rz_write_le32(mem + td_ptr + 32, (ut32)td_hidden);
+
+	// Interface main.Runner with 2 methods (abi.ITab size = 16 + 2*4 = 24 bytes)
+	const ut64 td_runner = types_va + 0x100;
+	rz_write_le32(mem + td_runner + 0, 8);
+	mem[td_runner + 12] = 0x04;
+	mem[td_runner + 15] = 20; // KindInterface
+	rz_write_le32(mem + td_runner + 24, (ut32)n_runner);
+	rz_write_le32(mem + td_runner + 32 + 2 * 4, 2); // Methods.len = 2
+
+	// typelinks ([]int32) at 0x2600 containing ONLY td_ptr
+	const ut64 tl_va = 0x2600;
+	rz_write_le32(mem + tl_va, (ut32)(td_ptr - types_va));
+
+	// itab at 0x2620 + itablinks at 0x2640
+	const ut64 itab_va = 0x2620;
+	rz_write_le32(mem + itab_va + 0, (ut32)td_runner);
+	rz_write_le32(mem + itab_va + 4, (ut32)td_hidden);
+	const ut64 il_va = 0x2640;
+	rz_write_le32(mem + il_va, (ut32)itab_va);
+
+	// Go 1.25/1.26 moduledata at 0x3000 (w[41]=epclntab, w[42..44]=textsectmap, w[45..47]=typelinks, w[48..50]=itablinks)
+	const ut64 md_va = 0x3000;
+	rz_write_le32(mem + md_va + 0 * 4, (ut32)pcln_va);
+	rz_write_le32(mem + md_va + 1 * 4, (ut32)(pcln_va + fnname_off));
+	rz_write_le32(mem + md_va + 16 * 4, (ut32)(pcln_va + functab_off));
+	rz_write_le32(mem + md_va + 17 * 4, 2);
+	rz_write_le32(mem + md_va + 18 * 4, 2);
+	rz_write_le32(mem + md_va + 37 * 4, (ut32)types_va);
+	rz_write_le32(mem + md_va + 38 * 4, (ut32)etypes_va);
+	rz_write_le32(mem + md_va + 39 * 4, (ut32)types_va); // rodata
+	rz_write_le32(mem + md_va + 41 * 4, (ut32)(pcln_va + 0x200)); // epclntab
+	rz_write_le32(mem + md_va + 42 * 4, (ut32)0x2660); // textsectmap.ptr
+	rz_write_le32(mem + md_va + 43 * 4, 1);
+	rz_write_le32(mem + md_va + 44 * 4, 1);
+	rz_write_le32(mem + md_va + 45 * 4, (ut32)tl_va);
+	rz_write_le32(mem + md_va + 46 * 4, 1);
+	rz_write_le32(mem + md_va + 47 * 4, 1);
+	rz_write_le32(mem + md_va + 48 * 4, (ut32)il_va);
+	rz_write_le32(mem + md_va + 49 * 4, 1);
+	rz_write_le32(mem + md_va + 50 * 4, 1);
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x4000", RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc");
+	rz_core_bin_load(core, "malloc://0x4000", 0);
+	rz_io_write_at(core->io, 0, mem, total);
+	free(mem);
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf) {
+		RzBinOptions opt;
+		rz_bin_options_init(&opt, cf->fd, 0, 0, false);
+		opt.filename = "synthetic_go_126";
+		rz_bin_open_io(core->bin, &opt);
+		bf = rz_bin_cur(core->bin);
+	}
+	if (!bf || !bf->o) {
+		rz_core_free(core);
+		mu_fail("cur bin object");
+		return false;
+	}
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+	if (!bf->o->symbols) {
+		bf->o->symbols = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	}
+	add_mock_section(bf->o, ".text", text_va, 0x100, RZ_PERM_RX);
+	add_mock_section(bf->o, ".gopclntab", pcln_va, 0x200, RZ_PERM_R);
+	add_mock_section(bf->o, ".rodata", types_va, 0x800, RZ_PERM_R);
+	add_mock_section(bf->o, ".noptrdata", md_va, 0x400, RZ_PERM_RW);
+
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	rz_config_set_b(core->config, "analysis.golang.fcns", false);
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover go 1.26 32-bit rtti");
+
+	RzFlagItem *f_hidden = rz_flag_get(core->flags, "go.type.main.Hidden");
+	mu_assert_notnull(f_hidden, "BFS discovered unlinked main.Hidden flag");
+	mu_assert_eq(f_hidden->offset, td_hidden, "main.Hidden flag addr");
+	ut64 meta_sz = 0;
+	mu_assert_notnull(rz_meta_get_at(core->analysis, td_hidden, RZ_META_TYPE_DATA, &meta_sz),
+		"go.type.* registers RZ_META_TYPE_DATA");
+	mu_assert_eq(meta_sz, 32, "32-bit abi.Type data meta size");
+
+	RzFlagItem *f_itab = rz_flag_get(core->flags, "go.itab.main.Hidden.main.Runner");
+	mu_assert_notnull(f_itab, "go.itab.main.Hidden.main.Runner flag");
+	mu_assert_eq(f_itab->offset, itab_va, "itab flag addr");
+	meta_sz = 0;
+	mu_assert_notnull(rz_meta_get_at(core->analysis, itab_va, RZ_META_TYPE_DATA, &meta_sz),
+		"go.itab.* registers RZ_META_TYPE_DATA");
+	mu_assert_eq(meta_sz, 24, "32-bit 2-method itab data meta size");
+
+	// Verify disasm suppresses raw-byte string previews on RZ_META_TYPE_DATA RTTI targets.
+	ut8 printable_sz[4];
+	rz_write_le32(printable_sz, 0x50); // byte 0 == 'P'
+	rz_io_write_at(core->io, td_hidden, printable_sz, sizeof(printable_sz));
+	// mov eax, imm32 (b8 <td_hidden>) at text_va
+	ut8 insn[5] = { 0xb8, 0, 0, 0, 0 };
+	rz_write_le32(insn + 1, (ut32)td_hidden);
+	rz_io_write_at(core->io, text_va, insn, sizeof(insn));
+	char *dis = rz_core_cmd_strf(core, "pd 1 @ 0x%" PFMT64x, text_va);
+	mu_assert_notnull(dis, "pd 1 output");
+	mu_assert_null(strstr(dis, "\"P\""), "data-typed go.type.* must not emit spurious \"P\" comment");
+	free(dis);
+
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzBaseType *hbt = rz_type_db_get_struct(typedb, "main.Hidden");
+	mu_assert_notnull(hbt, "main.Hidden struct registered via BFS");
+	mu_assert_eq(rz_vector_len(&hbt->struct_data.members), 1, "main.Hidden member count");
+
+	rz_core_free(core);
+
+	// Negative test: plain non-Go buffer produces no RTTI flags or errors.
+	RzCore *non_go = rz_core_new();
+	mu_assert_notnull(non_go, "non_go core");
+	mu_assert_notnull(rz_core_file_open(non_go, "malloc://0x1000", RZ_PERM_RWX, 0), "open non_go");
+	rz_core_bin_load(non_go, "malloc://0x1000", 0);
+	mu_assert_false(rz_core_analysis_recover_golang_functions(non_go), "non-Go returns false");
+	mu_assert_null(rz_flag_get(non_go->flags, "go.type.main.Config"), "no stray go.type flag");
+	rz_core_free(non_go);
+	mu_end;
+}
+
+static bool test_golang_rtti_rebased_baddr_shift(void) {
+	// Verify pclntab and RTTI recovery succeed when the binary is rebased (o->baddr_shift != 0)
+	// and mapped only at rebased VAs while section/moduledata/type pointers hold raw file VAs.
+	const ut32 total = 0x5000;
+	const ut64 shift = 0x100000;
+	ut8 *mem = calloc(1, total);
+	if (!mem) {
+		mu_fail("alloc mem");
+		return false;
+	}
+
+	const ut64 text_va = 0x1000;
+	const ut64 pcln_va = 0x1100;
+	const ut64 fnname_off = 0x80;
+	const ut64 cutab_off = 0xa0;
+	const ut64 filetab_off = 0xc0;
+	const ut64 pctab_off = 0xe0;
+	const ut64 functab_off = 0x100;
+
+	rz_write_le32(mem + pcln_va + 0, 0xfffffff1U);
+	mem[pcln_va + 6] = 1;
+	mem[pcln_va + 7] = 8;
+	rz_write_le64(mem + pcln_va + 8 + 0 * 8, 1);
+	rz_write_le64(mem + pcln_va + 8 + 1 * 8, 1);
+	rz_write_le64(mem + pcln_va + 8 + 2 * 8, text_va);
+	rz_write_le64(mem + pcln_va + 8 + 3 * 8, fnname_off);
+	rz_write_le64(mem + pcln_va + 8 + 4 * 8, cutab_off);
+	rz_write_le64(mem + pcln_va + 8 + 5 * 8, filetab_off);
+	rz_write_le64(mem + pcln_va + 8 + 6 * 8, pctab_off);
+	rz_write_le64(mem + pcln_va + 8 + 7 * 8, functab_off);
+	memcpy(mem + pcln_va + fnname_off, "main.main", 10);
+	rz_write_le32(mem + pcln_va + functab_off + 0, 0);
+	rz_write_le32(mem + pcln_va + functab_off + 4, 0x20);
+	rz_write_le32(mem + pcln_va + functab_off + 8, 0x10);
+	rz_write_le32(mem + pcln_va + functab_off + 0x20, 0);
+	rz_write_le32(mem + pcln_va + functab_off + 0x24, 0);
+
+	const ut64 types_va = 0x2000;
+	const ut64 names_off = 0x500;
+	ut64 ncur = names_off;
+	const ut64 n_u32 = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "uint32");
+	const ut64 n_cfg = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "main.RebasedCfg");
+	const ut64 n_f_port = ncur;
+	ncur += write_go_abi_name_varint(mem + types_va + ncur, 0x01, "Port");
+
+	ut64 td = types_va + 8;
+	const ut64 td_u32 = td;
+	rz_write_le64(mem + td + 0, 4);
+	mem[td + 20] = 0x04;
+	mem[td + 23] = 10; // KindUint32
+	rz_write_le32(mem + td + 40, (ut32)n_u32);
+	td += 48;
+
+	const ut64 td_cfg = td;
+	const ut64 cfg_fields = td + 80;
+	rz_write_le64(mem + td + 0, 4);
+	mem[td + 20] = 0x04;
+	mem[td + 23] = 25; // KindStruct
+	rz_write_le32(mem + td + 40, (ut32)n_cfg);
+	rz_write_le64(mem + td + 56, cfg_fields);
+	rz_write_le64(mem + td + 64, 1);
+	rz_write_le64(mem + td + 72, 1);
+	rz_write_le64(mem + cfg_fields + 0, types_va + n_f_port);
+	rz_write_le64(mem + cfg_fields + 8, td_u32);
+	rz_write_le64(mem + cfg_fields + 16, 0);
+	td += 80 + 24;
+
+	const ut64 typedesclen = td - types_va;
+	const ut64 etypes_va = types_va + 0x800;
+
+	const ut64 md_va = 0x3000;
+	rz_write_le64(mem + md_va + 0 * 8, pcln_va);
+	rz_write_le64(mem + md_va + 1 * 8, pcln_va + fnname_off);
+	rz_write_le64(mem + md_va + 16 * 8, pcln_va + functab_off);
+	rz_write_le64(mem + md_va + 17 * 8, 2);
+	rz_write_le64(mem + md_va + 18 * 8, 2);
+	rz_write_le64(mem + md_va + 37 * 8, types_va);
+	rz_write_le64(mem + md_va + 38 * 8, typedesclen);
+	rz_write_le64(mem + md_va + 39 * 8, etypes_va);
+	rz_write_le64(mem + md_va + 40 * 8, 0);
+	rz_write_le64(mem + md_va + 41 * 8, 0);
+	rz_write_le64(mem + md_va + 42 * 8, types_va);
+	rz_write_le64(mem + md_va + 46 * 8, 1);
+	rz_write_le64(mem + md_va + 47 * 8, 1);
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x5000", RZ_PERM_RWX, shift);
+	mu_assert_notnull(cf, "open rebased malloc");
+	rz_core_bin_load(core, "malloc://0x5000", shift);
+	rz_io_write_at(core->io, shift, mem, total);
+	free(mem);
+
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf) {
+		RzBinOptions opt;
+		rz_bin_options_init(&opt, cf->fd, shift, 0, false);
+		opt.filename = "synthetic_go_rebased";
+		rz_bin_open_io(core->bin, &opt);
+		bf = rz_bin_cur(core->bin);
+	}
+	if (!bf || !bf->o) {
+		rz_core_free(core);
+		mu_fail("cur bin object");
+		return false;
+	}
+	bf->o->baddr_shift = shift;
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+	if (!bf->o->symbols) {
+		bf->o->symbols = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	}
+	add_mock_section(bf->o, ".text", text_va, 0x100, RZ_PERM_RX);
+	add_mock_section(bf->o, ".gopclntab", pcln_va, 0x300, RZ_PERM_R);
+	add_mock_section(bf->o, ".rodata", types_va, 0x1000, RZ_PERM_R);
+	add_mock_section(bf->o, ".noptrdata", md_va, 0x400, RZ_PERM_RW);
+
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_b(core->config, "analysis.golang.fcns", false);
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover rebased go functions + rtti");
+
+	RzFlagItem *f_main = rz_flag_get(core->flags, "sym.go.main.main");
+	mu_assert_notnull(f_main, "rebased sym.go.main.main flag");
+	mu_assert_eq(f_main->offset, text_va + shift, "rebased main.main addr");
+
+	RzFlagItem *f_cfg = rz_flag_get(core->flags, "go.type.main.RebasedCfg");
+	mu_assert_notnull(f_cfg, "rebased go.type.main.RebasedCfg flag");
+	mu_assert_eq(f_cfg->offset, td_cfg + shift, "rebased go.type addr");
+
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzBaseType *bt = rz_type_db_get_struct(typedb, "main.RebasedCfg");
+	mu_assert_notnull(bt, "rebased main.RebasedCfg struct registered");
+	mu_assert_eq(rz_vector_len(&bt->struct_data.members), 1, "rebased struct member count");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1415,6 +2062,9 @@ bool all_tests() {
 	mu_run_test(test_esil_switch_paths);
 	mu_run_test(test_esil_switch_target_ref);
 	mu_run_test(test_core_bin_info_print_null_object);
+	mu_run_test(test_golang_rtti_seq_127_layout);
+	mu_run_test(test_golang_rtti_126_epclntab_bfs_and_bounds);
+	mu_run_test(test_golang_rtti_rebased_baddr_shift);
 	return tests_passed != tests_run;
 }
 

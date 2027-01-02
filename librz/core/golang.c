@@ -423,6 +423,7 @@ static ut32 core_recover_golang_functions_go_1_16(RzCore *core, GoPcLnTab *pclnt
 		return 0;
 	}
 
+	RzBinObject *o = rz_bin_cur_object(core->bin);
 	rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
 	for (ut32 i = 0, ptr = 0; i < pclntab->nfunctab; ++i, ptr += (pclntab->ptrsize * 2)) {
 		ut64 offset = pclntab->functab + ptr;
@@ -432,7 +433,7 @@ static ut32 core_recover_golang_functions_go_1_16(RzCore *core, GoPcLnTab *pclnt
 			RZ_LOG_ERROR("Failed to read go function address at 0x%08" PFMT64x "\n", offset);
 			break;
 		}
-		func_ptr = go_uintptr(pclntab, tmp8);
+		func_ptr = rz_bin_object_addr_with_base(o, go_uintptr(pclntab, tmp8));
 
 		// reads the value of the function data offset
 		if (0 > rz_io_nread_at(pclntab->io, offset + pclntab->ptrsize, tmp8, sizeof(tmp8))) {
@@ -512,6 +513,7 @@ static ut32 core_recover_golang_functions_go_1_2(RzCore *core, GoPcLnTab *pclnta
 		return 0;
 	}
 
+	RzBinObject *o = rz_bin_cur_object(core->bin);
 	rz_flag_space_push(core->flags, RZ_FLAGS_FS_SYMBOLS);
 	for (ut32 i = 0, ptr = 0; i < pclntab->nfunctab; ++i, ptr += (pclntab->ptrsize * 2)) {
 		ut64 offset = pclntab->functab + ptr;
@@ -521,7 +523,7 @@ static ut32 core_recover_golang_functions_go_1_2(RzCore *core, GoPcLnTab *pclnta
 			RZ_LOG_ERROR("Failed to read go function address at 0x%08" PFMT64x "\n", offset);
 			break;
 		}
-		func_ptr = go_uintptr(pclntab, tmp8);
+		func_ptr = rz_bin_object_addr_with_base(o, go_uintptr(pclntab, tmp8));
 
 		// reads the value of the function data offset
 		if (0 > rz_io_nread_at(pclntab->io, offset + pclntab->ptrsize, tmp8, sizeof(tmp8))) {
@@ -846,7 +848,9 @@ static bool pclntab_infer_obfuscated_version(RzCore *core, GoPcLnTab *pclntab) {
 
 	ut32 hdr_118 = 8 + 8 * pclntab->ptrsize;
 	if (pclntab->size >= hdr_118) {
-		ut64 text_start = go_offset(pclntab, 2);
+		RzBinObject *o = rz_bin_cur_object(core->bin);
+		ut64 raw_text_start = go_offset(pclntab, 2);
+		ut64 text_start = raw_text_start ? rz_bin_object_addr_with_base(o, raw_text_start) : 0;
 		bool text_ok = text_start != 0 && (!pclntab->text_start || text_start == pclntab->text_start);
 		if (text_ok && pclntab_offsets_valid(pclntab, hdr_118, 3, nfunc, 4)) {
 			pclntab->text_start = text_start;
@@ -887,11 +891,11 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		section = *iter;
 		// on ELF files the pclntab sections is named .gopclntab, but on macho is __gopclntab
 		if (section->vsize >= 16 && strstr(section->name, "gopclntab")) {
-			pclntab.vaddr = section->vaddr;
+			pclntab.vaddr = rz_bin_object_addr_with_base(o, section->vaddr);
 			pclntab.size = section->vsize;
 		} else if (!pclntab.text_start &&
 			(!strcmp(section->name, ".text") || strstr(section->name, "__text"))) {
-			pclntab.text_start = section->vaddr;
+			pclntab.text_start = rz_bin_object_addr_with_base(o, section->vaddr);
 		}
 	}
 
@@ -901,7 +905,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 			symbol = *iter;
 			// on PE files the pclntab sections is inside .rdata, so rizin creates a symbol for it
 			if (symbol->size >= 16 && !strcmp(symbol->name, "gopclntab")) {
-				pclntab.vaddr = symbol->vaddr;
+				pclntab.vaddr = rz_bin_object_addr_with_base(o, symbol->vaddr);
 				pclntab.size = symbol->size;
 				break;
 			}
@@ -924,6 +928,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 	pclntab.io = core->io;
 	pclntab.quantum = header[6];
 	pclntab.ptrsize = header[7];
+	const ut32 orig_ptrsize = header[7];
 
 	if (IS_GOPCLNTAB_1_20_BE(header) || IS_GOPCLNTAB_1_20_LE(header)) {
 		pclntab.version = GO_1_20;
@@ -957,6 +962,16 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		rz_core_notify_done(core, "Recovered %u go packages", num_libs);
 		analyse_golang_symbols(core);
 		rz_golang_load_types(core, pclntab.ptrsize);
+		GoRttiHint rtti_hint = {
+			.pclntab_vaddr = pclntab.vaddr,
+			.funcnametab = pclntab.funcnametab,
+			.functab = pclntab.functab,
+			.nfunctab = pclntab.nfunctab,
+			.ptrsize = orig_ptrsize,
+			.version = pclntab.version,
+			.big_endian = pclntab.big_endian,
+		};
+		rz_core_analysis_recover_golang_rtti(core, &rtti_hint);
 		return true;
 	}
 

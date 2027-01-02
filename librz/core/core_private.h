@@ -76,6 +76,18 @@ RZ_IPI void rz_core_analysis_cc_print(RzCore *core, RZ_NONNULL const char *cc, R
 RZ_IPI void rz_core_analysis_resolve_pointers_to_data(RzCore *core);
 RZ_IPI bool rz_core_analysis_is_golang_fcn(RZ_NONNULL RzCore *core, RZ_NONNULL RzAnalysisFunction *fcn);
 RZ_IPI bool rz_core_analysis_is_golang_abi0_addr(RZ_NONNULL RzCore *core, ut64 addr);
+
+typedef struct go_rtti_hint_t {
+	ut64 pclntab_vaddr; ///< Mapped virtual address of pclntab header
+	ut64 funcnametab; ///< Mapped virtual address of funcnametab (0 for Go < 1.16)
+	ut64 functab; ///< Mapped virtual address of functab / ftab
+	ut32 nfunctab; ///< Number of functions in pclntab
+	ut32 ptrsize; ///< Pointer width in bytes (4 or 8)
+	ut16 version; ///< pclntab version (12, 116, 118, 120)
+	bool big_endian; ///< True for big-endian targets
+} GoRttiHint;
+
+RZ_IPI ut32 rz_core_analysis_recover_golang_rtti(RZ_NONNULL RzCore *core, RZ_NONNULL const GoRttiHint *hint);
 RZ_IPI ut64 rz_core_prevop_addr_heuristic(RzCore *core, ut64 addr);
 
 /* cmeta.c */
