@@ -522,6 +522,91 @@ bool java_attribute_set_modulemainclass(Attribute *attr, RzBuffer *buf) {
 	return true;
 }
 
+static void java_bootstrap_methods_free(AttributeBootstrapMethods *abm) {
+	if (!abm) {
+		return;
+	}
+	if (abm->methods) {
+		for (ut32 i = 0; i < abm->count; ++i) {
+			free(abm->methods[i].args);
+		}
+		free(abm->methods);
+	}
+	free(abm);
+}
+
+bool java_attribute_set_bootstrapmethods(Attribute *attr, RzBuffer *buf) {
+	ut64 start_pos = rz_buf_tell(buf);
+	if (start_pos == UT64_MAX || attr->attribute_length < 2) {
+		return false;
+	}
+	ut16 count = 0;
+	if (!rz_buf_read_be16(buf, &count)) {
+		rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+		return false;
+	}
+	ut64 remaining = attr->attribute_length - 2;
+	if ((ut64)count * 4 > remaining) {
+		rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+		return false;
+	}
+
+	AttributeBootstrapMethods *abm = RZ_NEW0(AttributeBootstrapMethods);
+	if (!abm) {
+		rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+		return false;
+	}
+	abm->count = count;
+	if (count > 0) {
+		abm->methods = RZ_NEWS0(BootstrapMethod, count);
+		if (!abm->methods) {
+			free(abm);
+			rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+			return false;
+		}
+		for (ut32 i = 0; i < count; ++i) {
+			if (remaining < 4 ||
+				!rz_buf_read_be16(buf, &abm->methods[i].method_ref) ||
+				!rz_buf_read_be16(buf, &abm->methods[i].args_count)) {
+				java_bootstrap_methods_free(abm);
+				rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+				return false;
+			}
+			remaining -= 4;
+			ut16 args_count = abm->methods[i].args_count;
+			if ((ut64)args_count * 2 > remaining) {
+				java_bootstrap_methods_free(abm);
+				rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+				return false;
+			}
+			if (args_count > 0) {
+				abm->methods[i].args = RZ_NEWS0(ut16, args_count);
+				if (!abm->methods[i].args) {
+					java_bootstrap_methods_free(abm);
+					rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+					return false;
+				}
+				for (ut32 k = 0; k < args_count; ++k) {
+					if (!rz_buf_read_be16(buf, &abm->methods[i].args[k])) {
+						java_bootstrap_methods_free(abm);
+						rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+						return false;
+					}
+				}
+				remaining -= (ut64)args_count * 2;
+			}
+		}
+	}
+	if (remaining > 0 && rz_buf_seek(buf, (st64)remaining, RZ_BUF_CUR) < 0) {
+		java_bootstrap_methods_free(abm);
+		rz_buf_seek(buf, (st64)start_pos, RZ_BUF_SET);
+		return false;
+	}
+	attr->type = ATTRIBUTE_TYPE_BOOTSTRAPMETHODS;
+	attr->info = (void *)abm;
+	return true;
+}
+
 bool java_attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, RzBuffer *buf, bool is_oak) {
 	char *name = resolve_const_pool_index(pool, poolsize, attr->attribute_name_index);
 	if (!name) {
@@ -543,6 +628,8 @@ bool java_attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, Rz
 		result = java_attribute_set_localvariabletable(attr, buf);
 	} else if (!strcmp(name, "LocalVariableTypeTable")) {
 		result = java_attribute_set_localvariabletypetable(attr, buf);
+	} else if (!strcmp(name, "BootstrapMethods")) {
+		result = java_attribute_set_bootstrapmethods(attr, buf);
 	} else if (!strcmp(name, "Module")) {
 		result = java_attribute_set_module(attr, buf);
 	} else if (!strcmp(name, "ModulePackages")) {
@@ -611,6 +698,14 @@ void java_attribute_free(Attribute *attr) {
 		free(am->uses_index);
 		free(am->exports);
 		free(am->requires);
+	} else if (attr->type == ATTRIBUTE_TYPE_BOOTSTRAPMETHODS) {
+		AttributeBootstrapMethods *abm = (AttributeBootstrapMethods *)attr->info;
+		if (abm->methods) {
+			for (ut32 i = 0; i < abm->count; ++i) {
+				free(abm->methods[i].args);
+			}
+			free(abm->methods);
+		}
 	} else if (attr->type == ATTRIBUTE_TYPE_MODULEPACKAGES) {
 		AttributeModulePackages *amp = (AttributeModulePackages *)attr->info;
 		free(amp->package_index);

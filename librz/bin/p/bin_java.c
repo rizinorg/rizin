@@ -167,23 +167,35 @@ static RzPVector /*<RzBinString *>*/ *java_strings(RzBinFile *bf) {
 	return rz_bin_java_class_strings(jclass);
 }
 
-static int java_demangle_type(const char *str) {
-	return RZ_BIN_LANGUAGE_JAVA;
+static RzPVector /*<RzBinTrycatch *>*/ *java_trycatch(RzBinFile *bf) {
+	RzBinJavaClass *jclass = rz_bin_file_get_java_class(bf);
+	if (!jclass) {
+		return NULL;
+	}
+
+	return rz_bin_java_class_trycatch(jclass);
 }
 
-static bool parse_bounded_cp_index(const char *snum, const char *after, st32 *out_idx) {
-	if (!snum || snum >= after) {
-		return false;
+static RZ_OWN RzBinSourceLineInfo *java_lines(RzBinFile *bf) {
+	RzBinJavaClass *jclass = rz_bin_file_get_java_class(bf);
+	if (!jclass) {
+		return NULL;
 	}
-	ut64 val = 0;
-	for (const char *p = snum; p < after; ++p) {
-		val = val * 10 + (ut64)(*p - '0');
-		if (val > INT32_MAX) {
-			return false;
-		}
+
+	return rz_bin_java_class_lines(jclass);
+}
+
+static ut64 java_get_offset(RzBinFile *bf, int type, int idx) {
+	RzBinJavaClass *jclass = rz_bin_file_get_java_class(bf);
+	if (!jclass || idx < 0) {
+		return UT64_MAX;
 	}
-	*out_idx = (st32)val;
-	return true;
+
+	return rz_bin_java_class_const_pool_resolve_offset(jclass, type, idx);
+}
+
+static int java_demangle_type(const char *str) {
+	return RZ_BIN_LANGUAGE_JAVA;
 }
 
 static char *java_enrich_asm(RzBinFile *bf, const char *asm_str, int asm_len) {
@@ -191,34 +203,7 @@ static char *java_enrich_asm(RzBinFile *bf, const char *asm_str, int asm_len) {
 	if (!jclass || !asm_str || asm_len <= 0) {
 		return NULL;
 	}
-	const size_t prefix_len = strlen(JAVA_ASM_CONSTANT_POOL_STR);
-	const char *end = asm_str + asm_len;
-	for (int i = 0; i + (int)prefix_len < asm_len; ++i) {
-		if (!strncmp(asm_str + i, JAVA_ASM_CONSTANT_POOL_STR, prefix_len)) {
-			const char *snum = asm_str + i + prefix_len;
-			if (!IS_DIGIT(*snum)) {
-				rz_warn_if_reached();
-				continue;
-			}
-			const char *after = snum;
-			while (after < end && IS_DIGIT(*after)) {
-				after++;
-			}
-			st32 index = 0;
-			if (!parse_bounded_cp_index(snum, after, &index)) {
-				return NULL;
-			}
-			char *tmp = rz_bin_java_class_const_pool_resolve_index(jclass, index);
-			if (!tmp) {
-				rz_warn_if_reached();
-				return NULL;
-			}
-			char *result = rz_str_newf("%.*s%s%.*s", i, asm_str, tmp, (int)(end - after), after);
-			free(tmp);
-			return result;
-		}
-	}
-	return NULL;
+	return rz_bin_java_class_enrich_asm(jclass, asm_str, asm_len);
 }
 
 RzBinPlugin rz_bin_plugin_java = {
@@ -237,6 +222,9 @@ RzBinPlugin rz_bin_plugin_java = {
 	.symbols = &java_symbols,
 	.imports = &java_imports,
 	.strings = &java_strings,
+	.trycatch = &java_trycatch,
+	.lines = &java_lines,
+	.get_offset = &java_get_offset,
 	.enrich_asm = &java_enrich_asm,
 	.info = &java_info,
 	.libs = java_libs,

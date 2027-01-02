@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "class_bin.h"
+#include "../../arch/isa/java/const.h"
 #include "class_private.h"
 
 #define startswith(a, b) (!strncmp(a, b, strlen(b)))
@@ -2056,4 +2057,586 @@ RZ_API RZ_OWN RzPVector /*<RzBinClass *>*/ *rz_bin_java_class_as_classes(RZ_NONN
 	}
 
 	return vec;
+}
+
+static const AttributeBootstrapMethods *java_class_bootstrap_methods(const RzBinJavaClass *bin) {
+	if (!bin || !bin->attributes) {
+		return NULL;
+	}
+	for (ut32 i = 0; i < bin->attributes_count; ++i) {
+		Attribute *attr = bin->attributes[i];
+		if (attr && attr->type == ATTRIBUTE_TYPE_BOOTSTRAPMETHODS && attr->info) {
+			return (const AttributeBootstrapMethods *)attr->info;
+		}
+	}
+	return NULL;
+}
+
+static const BootstrapMethod *java_class_bootstrap_method_at(const RzBinJavaClass *bin, ut16 bsm_idx) {
+	const AttributeBootstrapMethods *abm = java_class_bootstrap_methods(bin);
+	if (!abm || !abm->methods || bsm_idx >= abm->count) {
+		return NULL;
+	}
+	return &abm->methods[bsm_idx];
+}
+
+static bool java_class_is_method_handle_invoke(ut8 kind) {
+	// JVMS 5.4.3.5: 5=invokeVirtual, 6=invokeStatic, 7=invokeSpecial, 8=newInvokeSpecial, 9=invokeInterface
+	return kind >= 5 && kind <= 9;
+}
+
+static bool java_class_bsm_is_string_concat(const RzBinJavaClass *bin, const BootstrapMethod *bm) {
+	if (!bin || !bm) {
+		return false;
+	}
+	const ConstPool *mh = java_class_constant_pool_at((RzBinJavaClass *)bin, bm->method_ref);
+	if (!mh || mh->tag != CONSTANT_POOL_METHODHANDLE || !mh->buffer || mh->size < 3) {
+		return false;
+	}
+	ut16 ref_idx = rz_read_be16(mh->buffer + 1);
+	const ConstPool *mref = java_class_constant_pool_at((RzBinJavaClass *)bin, ref_idx);
+	if (!mref || (mref->tag != CONSTANT_POOL_METHODREF && mref->tag != CONSTANT_POOL_INTERFACEMETHODREF)) {
+		return false;
+	}
+	ut16 class_idx = 0, nat_idx = 0;
+	if (java_constant_pool_resolve(mref, &class_idx, &nat_idx) != 2) {
+		return false;
+	}
+	const ConstPool *pclass = java_class_constant_pool_at((RzBinJavaClass *)bin, class_idx);
+	ut16 cname_idx = 0;
+	if (!pclass || java_constant_pool_resolve(pclass, &cname_idx, NULL) != 1) {
+		return false;
+	}
+	char *cname = java_class_constant_pool_stringify_at((RzBinJavaClass *)bin, cname_idx);
+	bool is_concat = cname && !strcmp(cname, "java/lang/invoke/StringConcatFactory");
+	free(cname);
+	return is_concat;
+}
+
+/**
+ * \brief Find the first method-invocation MethodHandle argument in a BootstrapMethod entry
+ *        (e.g. LambdaMetafactory.metafactory / altMetafactory target lambda).
+ */
+static ut16 java_class_bsm_target_method_ref(const RzBinJavaClass *bin, const BootstrapMethod *bm) {
+	if (!bin || !bm || !bm->args || java_class_bsm_is_string_concat(bin, bm)) {
+		return 0;
+	}
+	for (ut32 i = 0; i < bm->args_count; ++i) {
+		const ConstPool *arg_cp = java_class_constant_pool_at((RzBinJavaClass *)bin, bm->args[i]);
+		if (!arg_cp || arg_cp->tag != CONSTANT_POOL_METHODHANDLE || !arg_cp->buffer || arg_cp->size < 3) {
+			continue;
+		}
+		ut8 kind = arg_cp->buffer[0];
+		if (!java_class_is_method_handle_invoke(kind)) {
+			continue;
+		}
+		ut16 ref_idx = rz_read_be16(arg_cp->buffer + 1);
+		const ConstPool *ref_cp = java_class_constant_pool_at((RzBinJavaClass *)bin, ref_idx);
+		if (ref_cp && (ref_cp->tag == CONSTANT_POOL_METHODREF || ref_cp->tag == CONSTANT_POOL_INTERFACEMETHODREF)) {
+			return ref_idx;
+		}
+	}
+	return 0;
+}
+
+/**
+ * \brief Returns the raw internal JVM name of the class (e.g. "java/lang/String" or "Client").
+ */
+RZ_API RZ_OWN char *rz_bin_java_class_internal_name(RZ_NONNULL RzBinJavaClass *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	const ConstPool *cpool = java_class_constant_pool_at(bin, bin->this_class);
+	if (!cpool || cpool->tag != CONSTANT_POOL_CLASS) {
+		return NULL;
+	}
+	ut16 name_idx = 0;
+	if (java_constant_pool_resolve(cpool, &name_idx, NULL) != 1) {
+		return NULL;
+	}
+	return java_class_constant_pool_stringify_at(bin, name_idx);
+}
+
+/**
+ * \brief Resolves a Fieldref, Methodref, InterfaceMethodref, or InvokeDynamic (via BootstrapMethods)
+ *        constant pool index into its raw internal class name, member name, and JVM descriptor.
+ *
+ * \param bin Parsed Java class
+ * \param type Expected member kind: 'm' (method/invokedynamic), 'f' (field), or 0 (any)
+ * \param index Constant pool index
+ * \param out_class Optional output for raw internal class name
+ * \param out_name Optional output for raw member name
+ * \param out_desc Optional output for raw JVM descriptor
+ * \return true on success, false otherwise
+ */
+RZ_API bool rz_bin_java_class_resolve_member_ref(RZ_NONNULL RzBinJavaClass *bin, int type, st32 index,
+	RZ_NULLABLE RZ_OUT char **out_class, RZ_NULLABLE RZ_OUT char **out_name, RZ_NULLABLE RZ_OUT char **out_desc) {
+	rz_return_val_if_fail(bin && index >= 0, false);
+	if (out_class) {
+		*out_class = NULL;
+	}
+	if (out_name) {
+		*out_name = NULL;
+	}
+	if (out_desc) {
+		*out_desc = NULL;
+	}
+	const ConstPool *cpool = java_class_constant_pool_at(bin, (ut32)index);
+	if (!cpool) {
+		return false;
+	}
+	if (type == 'f' && cpool->tag != CONSTANT_POOL_FIELDREF) {
+		return false;
+	}
+	if (type == 'm' &&
+		cpool->tag != CONSTANT_POOL_METHODREF &&
+		cpool->tag != CONSTANT_POOL_INTERFACEMETHODREF &&
+		cpool->tag != CONSTANT_POOL_INVOKEDYNAMIC) {
+		return false;
+	}
+	if (cpool->tag == CONSTANT_POOL_INVOKEDYNAMIC) {
+		ut16 bsm_idx = 0, nat_idx = 0;
+		if (java_constant_pool_resolve(cpool, &bsm_idx, &nat_idx) != 2) {
+			return false;
+		}
+		const BootstrapMethod *bm = java_class_bootstrap_method_at(bin, bsm_idx);
+		ut16 target_ref = java_class_bsm_target_method_ref(bin, bm);
+		if (!target_ref) {
+			return false;
+		}
+		cpool = java_class_constant_pool_at(bin, target_ref);
+		if (!cpool) {
+			return false;
+		}
+	}
+	if (!java_constant_pool_is_import(cpool)) {
+		return false;
+	}
+	ut16 class_idx = 0, nat_idx = 0;
+	if (java_constant_pool_resolve(cpool, &class_idx, &nat_idx) != 2) {
+		return false;
+	}
+	const ConstPool *pclass = java_class_constant_pool_at(bin, class_idx);
+	const ConstPool *pnat = java_class_constant_pool_at(bin, nat_idx);
+	ut16 class_name_idx = 0, name_idx = 0, desc_idx = 0;
+	if (!pclass || !pnat ||
+		java_constant_pool_resolve(pclass, &class_name_idx, NULL) != 1 ||
+		java_constant_pool_resolve(pnat, &name_idx, &desc_idx) != 2) {
+		return false;
+	}
+	char *cname = java_class_constant_pool_stringify_at(bin, class_name_idx);
+	char *mname = java_class_constant_pool_stringify_at(bin, name_idx);
+	char *mdesc = java_class_constant_pool_stringify_at(bin, desc_idx);
+	if (!cname || !mname || !mdesc) {
+		free(cname);
+		free(mname);
+		free(mdesc);
+		return false;
+	}
+	if (out_class) {
+		*out_class = cname;
+	} else {
+		free(cname);
+	}
+	if (out_name) {
+		*out_name = mname;
+	} else {
+		free(mname);
+	}
+	if (out_desc) {
+		*out_desc = mdesc;
+	} else {
+		free(mdesc);
+	}
+	return true;
+}
+
+/**
+ * \brief Finds the bytecode start offset of a method in \p bin matching \p name and \p desc.
+ */
+RZ_API ut64 rz_bin_java_class_method_code_offset(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL const char *name, RZ_NONNULL const char *desc) {
+	rz_return_val_if_fail(bin && name && desc, UT64_MAX);
+	if (!bin->methods) {
+		return UT64_MAX;
+	}
+	for (ut32 i = 0; i < bin->methods_count; ++i) {
+		const Method *method = bin->methods[i];
+		if (!method) {
+			continue;
+		}
+		char *mname = java_class_constant_pool_stringify_at(bin, method->name_index);
+		if (!mname) {
+			continue;
+		}
+		if (strcmp(mname, name)) {
+			free(mname);
+			continue;
+		}
+		free(mname);
+		char *mdesc = java_class_constant_pool_stringify_at(bin, method->descriptor_index);
+		if (!mdesc) {
+			continue;
+		}
+		bool match = !strcmp(mdesc, desc);
+		free(mdesc);
+		if (!match) {
+			continue;
+		}
+		for (ut32 k = 0; k < method->attributes_count; ++k) {
+			Attribute *attr = method->attributes[k];
+			if (attr && attr->type == ATTRIBUTE_TYPE_CODE && attr->info) {
+				AttributeCode *ac = (AttributeCode *)attr->info;
+				return ac->code_offset;
+			}
+		}
+		return UT64_MAX;
+	}
+	return UT64_MAX;
+}
+
+/**
+ * \brief Finds the offset of a field in \p bin matching \p name and \p desc.
+ */
+RZ_API ut64 rz_bin_java_class_field_offset(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL const char *name, RZ_NONNULL const char *desc) {
+	rz_return_val_if_fail(bin && name && desc, UT64_MAX);
+	if (!bin->fields) {
+		return UT64_MAX;
+	}
+	for (ut32 i = 0; i < bin->fields_count; ++i) {
+		const Field *field = bin->fields[i];
+		if (!field) {
+			continue;
+		}
+		char *fname = java_class_constant_pool_stringify_at(bin, field->name_index);
+		if (!fname) {
+			continue;
+		}
+		if (strcmp(fname, name)) {
+			free(fname);
+			continue;
+		}
+		free(fname);
+		char *fdesc = java_class_constant_pool_stringify_at(bin, field->descriptor_index);
+		if (!fdesc) {
+			continue;
+		}
+		bool match = !strcmp(fdesc, desc);
+		free(fdesc);
+		if (match) {
+			return field->offset;
+		}
+	}
+	return UT64_MAX;
+}
+
+/**
+ * \brief Enriches a constant pool index for disassembly, resolving InvokeDynamic BootstrapMethods
+ *        targets (LambdaMetafactory target method or StringConcatFactory recipe).
+ */
+RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_asm(RZ_NONNULL RzBinJavaClass *bin, st32 index) {
+	rz_return_val_if_fail(bin && index >= 0, NULL);
+	const ConstPool *cpool = java_class_constant_pool_at(bin, (ut32)index);
+	if (!cpool || !index) {
+		return NULL;
+	}
+	if (cpool->tag == CONSTANT_POOL_INVOKEDYNAMIC) {
+		ut16 bsm_idx = 0, nat_idx = 0;
+		if (java_constant_pool_resolve(cpool, &bsm_idx, &nat_idx) != 2) {
+			return NULL;
+		}
+		char *nat_str = rz_bin_java_class_const_pool_resolve_index(bin, nat_idx);
+		if (!nat_str) {
+			return NULL;
+		}
+		const BootstrapMethod *bm = java_class_bootstrap_method_at(bin, bsm_idx);
+		if (bm) {
+			ut16 target_ref = java_class_bsm_target_method_ref(bin, bm);
+			if (target_ref) {
+				char *target_str = rz_bin_java_class_const_pool_resolve_index(bin, target_ref);
+				if (target_str) {
+					char *res = rz_str_newf("%s -> %s", nat_str, target_str);
+					free(nat_str);
+					free(target_str);
+					return res;
+				}
+			} else if (bm->args_count >= 1 && bm->args) {
+				const ConstPool *arg0 = java_class_constant_pool_at(bin, bm->args[0]);
+				if (arg0 && arg0->tag == CONSTANT_POOL_STRING) {
+					char *recipe = rz_bin_java_class_const_pool_resolve_index(bin, bm->args[0]);
+					if (recipe) {
+						char *res = rz_str_newf("%s [%s]", nat_str, recipe);
+						free(nat_str);
+						free(recipe);
+						return res;
+					}
+				}
+			}
+		}
+		return nat_str;
+	}
+	return rz_bin_java_class_const_pool_resolve_index(bin, index);
+}
+
+static bool java_parse_bounded_cp_index(const char *snum, const char *after, st32 *out_idx) {
+	if (!snum || snum >= after) {
+		return false;
+	}
+	ut64 val = 0;
+	for (const char *p = snum; p < after; ++p) {
+		val = val * 10 + (ut64)(*p - '0');
+		if (val > INT32_MAX) {
+			return false;
+		}
+	}
+	*out_idx = (st32)val;
+	return true;
+}
+
+/**
+ * \brief Replaces a `constant_pool.<N>` token in \p asm_str (bounded by \p asm_len)
+ *        with its resolved symbol, string, or InvokeDynamic BootstrapMethods representation.
+ *
+ * \param bin Parsed Java class
+ * \param asm_str Input disassembly text (not required to be NUL-terminated beyond \p asm_len)
+ * \param asm_len Length of \p asm_str in bytes
+ * \return Newly allocated enriched string, or NULL if no constant pool token was resolved
+ */
+RZ_API RZ_OWN char *rz_bin_java_class_enrich_asm(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL const char *asm_str, int asm_len) {
+	rz_return_val_if_fail(bin && asm_str, NULL);
+	if (asm_len <= 0) {
+		return NULL;
+	}
+	const size_t prefix_len = strlen(JAVA_ASM_CONSTANT_POOL_STR);
+	const char *end = asm_str + asm_len;
+	for (int i = 0; i + (int)prefix_len < asm_len; ++i) {
+		if (!strncmp(asm_str + i, JAVA_ASM_CONSTANT_POOL_STR, prefix_len)) {
+			const char *snum = asm_str + i + prefix_len;
+			if (!IS_DIGIT(*snum)) {
+				continue;
+			}
+			const char *after = snum;
+			while (after < end && IS_DIGIT(*after)) {
+				after++;
+			}
+			st32 index = 0;
+			if (!java_parse_bounded_cp_index(snum, after, &index)) {
+				return NULL;
+			}
+			char *tmp = rz_bin_java_class_const_pool_resolve_asm(bin, index);
+			if (!tmp) {
+				return NULL;
+			}
+			char *result = rz_str_newf("%.*s%s%.*s", i, asm_str, tmp, (int)(end - after), after);
+			free(tmp);
+			return result;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * \brief Resolves a constant pool index to a target address for xref analysis.
+ *
+ * \param type 'm' (intra-class method/lambda target), 's' (string/constant),
+ *             'f' (field), or 'c' (raw constant pool entry offset).
+ */
+RZ_API ut64 rz_bin_java_class_const_pool_resolve_offset(RZ_NONNULL RzBinJavaClass *bin, int type, st32 index) {
+	rz_return_val_if_fail(bin && index >= 0, UT64_MAX);
+	const ConstPool *cpool = java_class_constant_pool_at(bin, (ut32)index);
+	if (!cpool || !index) {
+		return UT64_MAX;
+	}
+	switch (type) {
+	case 'm': {
+		char *cname = NULL, *mname = NULL, *mdesc = NULL;
+		if (!rz_bin_java_class_resolve_member_ref(bin, 'm', index, &cname, &mname, &mdesc)) {
+			return UT64_MAX;
+		}
+		char *this_name = rz_bin_java_class_internal_name(bin);
+		ut64 off = UT64_MAX;
+		if (this_name && !strcmp(cname, this_name)) {
+			off = rz_bin_java_class_method_code_offset(bin, mname, mdesc);
+		}
+		free(this_name);
+		free(cname);
+		free(mname);
+		free(mdesc);
+		return off;
+	}
+	case 's': {
+		if (cpool->tag == CONSTANT_POOL_STRING) {
+			ut16 utf8_idx = 0;
+			if (java_constant_pool_resolve(cpool, &utf8_idx, NULL) == 1) {
+				const ConstPool *utf8_cp = java_class_constant_pool_at(bin, utf8_idx);
+				if (utf8_cp && java_constant_pool_is_string(utf8_cp)) {
+					return utf8_cp->offset;
+				}
+			}
+		}
+		return UT64_MAX;
+	}
+	case 'f': {
+		char *cname = NULL, *fname = NULL, *fdesc = NULL;
+		if (!rz_bin_java_class_resolve_member_ref(bin, 'f', index, &cname, &fname, &fdesc)) {
+			return UT64_MAX;
+		}
+		char *this_name = rz_bin_java_class_internal_name(bin);
+		ut64 off = UT64_MAX;
+		if (this_name && !strcmp(cname, this_name)) {
+			off = rz_bin_java_class_field_offset(bin, fname, fdesc);
+		}
+		free(this_name);
+		free(cname);
+		free(fname);
+		free(fdesc);
+		return off;
+	}
+	case 'c':
+		return cpool->offset;
+	default:
+		return UT64_MAX;
+	}
+}
+
+/**
+ * \brief Returns a RzPVector<RzBinTrycatch*> built from all method Code exception tables.
+ */
+RZ_API RZ_OWN RzPVector /*<RzBinTrycatch *>*/ *rz_bin_java_class_trycatch(RZ_NONNULL RzBinJavaClass *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	RzPVector *vec = rz_pvector_new((RzPVectorFree)rz_bin_trycatch_free);
+	if (!vec) {
+		return NULL;
+	}
+	if (!bin->methods) {
+		return vec;
+	}
+	for (ut32 i = 0; i < bin->methods_count; ++i) {
+		const Method *method = bin->methods[i];
+		if (!method || !method->attributes) {
+			continue;
+		}
+		for (ut32 k = 0; k < method->attributes_count; ++k) {
+			Attribute *attr = method->attributes[k];
+			if (!attr || attr->type != ATTRIBUTE_TYPE_CODE || !attr->info) {
+				continue;
+			}
+			AttributeCode *ac = (AttributeCode *)attr->info;
+			if (!ac->exceptions || ac->exceptions_count == 0) {
+				continue;
+			}
+			for (ut32 e = 0; e < ac->exceptions_count; ++e) {
+				const ExceptionTable *ex = &ac->exceptions[e];
+				if (ex->start_pc >= ex->end_pc || ex->end_pc > ac->code_length || ex->handler_pc >= ac->code_length) {
+					continue;
+				}
+				if (UT64_ADD_OVFCHK(ac->code_offset, ex->end_pc) || UT64_ADD_OVFCHK(ac->code_offset, ex->handler_pc)) {
+					continue;
+				}
+				RzBinTrycatch *tc = rz_bin_trycatch_new(
+					ac->code_offset,
+					ac->code_offset + ex->start_pc,
+					ac->code_offset + ex->end_pc,
+					ac->code_offset + ex->handler_pc,
+					0);
+				if (!tc) {
+					continue;
+				}
+				if (!rz_pvector_push(vec, tc)) {
+					rz_bin_trycatch_free(tc);
+				}
+			}
+		}
+	}
+	return vec;
+}
+
+/**
+ * \brief Appends source line samples from \p bin (SourceFile + method LineNumberTables) into \p builder.
+ *
+ * \param bin Parsed Java class
+ * \param builder Destination line info builder
+ * \param shift Address delta added to each emitted code offset (0 for unshifted)
+ * \return true if at least one source line sample was appended
+ */
+RZ_API bool rz_bin_java_class_lines_append(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL RzBinSourceLineInfoBuilder *builder, st64 shift) {
+	rz_return_val_if_fail(bin && builder, false);
+	if (!bin->methods) {
+		return false;
+	}
+	char *source_file = NULL;
+	if (bin->attributes) {
+		for (ut32 i = 0; i < bin->attributes_count; ++i) {
+			Attribute *attr = bin->attributes[i];
+			if (attr && attr->type == ATTRIBUTE_TYPE_SOURCEFILE && attr->info) {
+				AttributeSourceFile *asf = (AttributeSourceFile *)attr->info;
+				source_file = java_class_constant_pool_stringify_at(bin, asf->index);
+				break;
+			}
+		}
+	}
+	if (!source_file) {
+		source_file = rz_bin_java_class_internal_name(bin);
+	}
+
+	bool any = false;
+	for (ut32 i = 0; i < bin->methods_count; ++i) {
+		const Method *method = bin->methods[i];
+		if (!method || !method->attributes) {
+			continue;
+		}
+		for (ut32 k = 0; k < method->attributes_count; ++k) {
+			Attribute *attr = method->attributes[k];
+			if (!attr || attr->type != ATTRIBUTE_TYPE_CODE || !attr->info) {
+				continue;
+			}
+			AttributeCode *ac = (AttributeCode *)attr->info;
+			if (!ac->attributes) {
+				continue;
+			}
+			bool method_has_lines = false;
+			for (ut32 a = 0; a < ac->attributes_count; ++a) {
+				Attribute *sub = ac->attributes[a];
+				if (!sub || sub->type != ATTRIBUTE_TYPE_LINENUMBERTABLE || !sub->info) {
+					continue;
+				}
+				AttributeLineNumberTable *alnt = (AttributeLineNumberTable *)sub->info;
+				if (!alnt->table) {
+					continue;
+				}
+				for (ut32 t = 0; t < alnt->table_length; ++t) {
+					ut16 start_pc = alnt->table[t].start_pc;
+					if (start_pc >= ac->code_length || UT64_ADD_OVFCHK(ac->code_offset, start_pc)) {
+						continue;
+					}
+					ut64 addr = (ac->code_offset + start_pc) + (ut64)shift;
+					rz_bin_source_line_info_builder_push_sample(builder,
+						addr, alnt->table[t].line_number, 0, source_file);
+					method_has_lines = true;
+					any = true;
+				}
+			}
+			if (method_has_lines && !UT64_ADD_OVFCHK(ac->code_offset, ac->code_length)) {
+				ut64 end_addr = (ac->code_offset + ac->code_length) + (ut64)shift;
+				rz_bin_source_line_info_builder_push_sample(builder, end_addr, 0, 0, NULL);
+			}
+		}
+	}
+
+	free(source_file);
+	return any;
+}
+
+/**
+ * \brief Returns source line info built from SourceFile and method LineNumberTable attributes.
+ */
+RZ_API RZ_OWN RzBinSourceLineInfo *rz_bin_java_class_lines(RZ_NONNULL RzBinJavaClass *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	if (!bin->methods) {
+		return NULL;
+	}
+	RzBinSourceLineInfoBuilder builder;
+	rz_bin_source_line_info_builder_init(&builder);
+	if (!rz_bin_java_class_lines_append(bin, &builder, 0)) {
+		rz_bin_source_line_info_builder_fini(&builder);
+		return NULL;
+	}
+	return rz_bin_source_line_info_builder_build_and_fini(&builder);
 }

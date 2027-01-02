@@ -51,6 +51,13 @@ static ut64 java_analysis_find_method(RzAnalysis *a, ut64 addr) {
 	return 0;
 }
 
+static ut64 java_analysis_get_offset(RzAnalysis *analysis, int type, ut32 cp_idx) {
+	if (!analysis || !analysis->binb.bin || !analysis->binb.get_offset || cp_idx > INT32_MAX) {
+		return UT64_MAX;
+	}
+	return analysis->binb.get_offset(analysis->binb.bin, type, (int)cp_idx);
+}
+
 static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	JavaAnalysisContext *ctx = (JavaAnalysisContext *)analysis->plugin_data;
 
@@ -120,13 +127,48 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 		default:
 			break;
 		}
-		if (bc.opcode == BYTECODE_AA_TABLESWITCH) {
+		switch (bc.opcode) {
+		case BYTECODE_12_LDC:
+		case BYTECODE_13_LDC_W:
+		case BYTECODE_14_LDC2_W: {
+			ut64 target = java_analysis_get_offset(analysis, 's', (ut32)bc.args[0]);
+			if (target != UT64_MAX) {
+				op->ptr = target;
+				op->datatype = RZ_ANALYSIS_DATATYPE_STRING;
+			}
+			break;
+		}
+		case BYTECODE_B2_GETSTATIC:
+		case BYTECODE_B3_PUTSTATIC:
+		case BYTECODE_B4_GETFIELD:
+		case BYTECODE_B5_PUTFIELD: {
+			ut64 target = java_analysis_get_offset(analysis, 'f', (ut32)bc.args[0]);
+			if (target != UT64_MAX) {
+				op->ptr = target;
+			}
+			break;
+		}
+		case BYTECODE_B6_INVOKEVIRTUAL:
+		case BYTECODE_B7_INVOKESPECIAL:
+		case BYTECODE_B8_INVOKESTATIC:
+		case BYTECODE_B9_INVOKEINTERFACE:
+		case BYTECODE_BA_INVOKEDYNAMIC: {
+			ut64 target = java_analysis_get_offset(analysis, 'm', (ut32)bc.args[0]);
+			if (target != UT64_MAX) {
+				op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+				op->jump = target;
+				op->fail = addr + bc.size;
+			}
+			break;
+		}
+		case BYTECODE_AA_TABLESWITCH:
 			ctx->switchop = BYTECODE_AA_TABLESWITCH;
 			ctx->ts = *((TableSwitch *)bc.extra);
 			ctx->count = 0;
 			ctx->pc = addr;
 			ctx->next_pc = addr + bc.size;
-		} else if (bc.opcode == BYTECODE_AB_LOOKUPSWITCH) {
+			break;
+		case BYTECODE_AB_LOOKUPSWITCH: {
 			LookupSwitch *ls = (LookupSwitch *)bc.extra;
 			if (ls->npairs > 0) {
 				ctx->switchop = BYTECODE_AB_LOOKUPSWITCH;
@@ -135,6 +177,10 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 				ctx->pc = addr;
 				ctx->next_pc = addr + bc.size;
 			}
+			break;
+		}
+		default:
+			break;
 		}
 		bytecode_clean(&bc);
 	} else {

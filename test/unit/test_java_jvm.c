@@ -636,11 +636,739 @@ static bool test_java_switch_negative_default_and_code_bounds(void) {
 	mu_end;
 }
 
+/**
+ * \brief Verify BootstrapMethods LambdaMetafactory resolution, trycatch table,
+ *        source line info, and constant-pool offset resolution (method/lambda/string/field).
+ */
+static bool test_java_bsm_trycatch_lines_xrefs(void) {
+	// Class "L" with:
+	// #1 Utf8 "L", #2 Class #1, #3 Utf8 "java/lang/Object", #4 Class #3,
+	// #5 Utf8 "main", #6 Utf8 "()V", #7 Utf8 "lambda$0", #8 Utf8 "Code",
+	// #9 Utf8 "BootstrapMethods", #10 Utf8 "SourceFile", #11 Utf8 "L.java",
+	// #12 Utf8 "LineNumberTable", #13 Utf8 "hello", #14 String #13,
+	// #15 NameAndType #7:#6, #16 Methodref #2:#15 (L.lambda$0()V),
+	// #17 MethodHandle kind=6(invokeStatic) ref=#16,
+	// #18 Utf8 "run", #19 NameAndType #18:#6,
+	// #20 InvokeDynamic bsm_idx=0, nat=#19,
+	// #21 Utf8 "f", #22 Utf8 "I", #23 NameAndType #21:#22, #24 Fieldref #2:#23
+	const ut8 cls[] = {
+		0xca,
+		0xfe,
+		0xba,
+		0xbe,
+		0x00,
+		0x00,
+		0x00,
+		0x34,
+		0x00,
+		0x19, // cp_count = 25 (#1..#24)
+		// #1 Utf8 "L"
+		0x01,
+		0x00,
+		0x01,
+		'L',
+		// #2 Class #1
+		0x07,
+		0x00,
+		0x01,
+		// #3 Utf8 "java/lang/Object"
+		0x01,
+		0x00,
+		0x10,
+		'j',
+		'a',
+		'v',
+		'a',
+		'/',
+		'l',
+		'a',
+		'n',
+		'g',
+		'/',
+		'O',
+		'b',
+		'j',
+		'e',
+		'c',
+		't',
+		// #4 Class #3
+		0x07,
+		0x00,
+		0x03,
+		// #5 Utf8 "main"
+		0x01,
+		0x00,
+		0x04,
+		'm',
+		'a',
+		'i',
+		'n',
+		// #6 Utf8 "()V"
+		0x01,
+		0x00,
+		0x03,
+		'(',
+		')',
+		'V',
+		// #7 Utf8 "lambda$0"
+		0x01,
+		0x00,
+		0x08,
+		'l',
+		'a',
+		'm',
+		'b',
+		'd',
+		'a',
+		'$',
+		'0',
+		// #8 Utf8 "Code"
+		0x01,
+		0x00,
+		0x04,
+		'C',
+		'o',
+		'd',
+		'e',
+		// #9 Utf8 "BootstrapMethods"
+		0x01,
+		0x00,
+		0x10,
+		'B',
+		'o',
+		'o',
+		't',
+		's',
+		't',
+		'r',
+		'a',
+		'p',
+		'M',
+		'e',
+		't',
+		'h',
+		'o',
+		'd',
+		's',
+		// #10 Utf8 "SourceFile"
+		0x01,
+		0x00,
+		0x0a,
+		'S',
+		'o',
+		'u',
+		'r',
+		'c',
+		'e',
+		'F',
+		'i',
+		'l',
+		'e',
+		// #11 Utf8 "L.java"
+		0x01,
+		0x00,
+		0x06,
+		'L',
+		'.',
+		'j',
+		'a',
+		'v',
+		'a',
+		// #12 Utf8 "LineNumberTable"
+		0x01,
+		0x00,
+		0x0f,
+		'L',
+		'i',
+		'n',
+		'e',
+		'N',
+		'u',
+		'm',
+		'b',
+		'e',
+		'r',
+		'T',
+		'a',
+		'b',
+		'l',
+		'e',
+		// #13 Utf8 "hello"
+		0x01,
+		0x00,
+		0x05,
+		'h',
+		'e',
+		'l',
+		'l',
+		'o',
+		// #14 String #13
+		0x08,
+		0x00,
+		0x0d,
+		// #15 NameAndType #7:#6
+		0x0c,
+		0x00,
+		0x07,
+		0x00,
+		0x06,
+		// #16 Methodref #2:#15
+		0x0a,
+		0x00,
+		0x02,
+		0x00,
+		0x0f,
+		// #17 MethodHandle kind=6, ref=#16
+		0x0f,
+		0x06,
+		0x00,
+		0x10,
+		// #18 Utf8 "run"
+		0x01,
+		0x00,
+		0x03,
+		'r',
+		'u',
+		'n',
+		// #19 NameAndType #18:#6
+		0x0c,
+		0x00,
+		0x12,
+		0x00,
+		0x06,
+		// #20 InvokeDynamic bsm_idx=0, nat=#19
+		0x12,
+		0x00,
+		0x00,
+		0x00,
+		0x13,
+		// #21 Utf8 "f"
+		0x01,
+		0x00,
+		0x01,
+		'f',
+		// #22 Utf8 "I"
+		0x01,
+		0x00,
+		0x01,
+		'I',
+		// #23 NameAndType #21:#22
+		0x0c,
+		0x00,
+		0x15,
+		0x00,
+		0x16,
+		// #24 Fieldref #2:#23
+		0x09,
+		0x00,
+		0x02,
+		0x00,
+		0x17,
+		// access_flags, this=#2, super=#4, interfaces=0
+		0x00,
+		0x21,
+		0x00,
+		0x02,
+		0x00,
+		0x04,
+		0x00,
+		0x00,
+		// fields_count = 1: private static int f
+		0x00,
+		0x01,
+		0x00,
+		0x0a,
+		0x00,
+		0x15,
+		0x00,
+		0x16,
+		0x00,
+		0x00,
+		// methods_count = 2
+		0x00,
+		0x02,
+		// method 0: public static main()V
+		0x00,
+		0x09,
+		0x00,
+		0x05,
+		0x00,
+		0x06,
+		0x00,
+		0x01,
+		// Code attr: name=#8, len = 8 + 7 + 2 + 16 (2 exceptions: 1 valid + 1 OOB) + 2 + 12 (LNT) = 47 (0x2f)
+		0x00,
+		0x08,
+		0x00,
+		0x00,
+		0x00,
+		0x2f,
+		0x00,
+		0x02,
+		0x00,
+		0x02,
+		0x00,
+		0x00,
+		0x00,
+		0x07, // code_length = 7
+		0xba,
+		0x00,
+		0x14,
+		0x00,
+		0x00, // 0: invokedynamic #20
+		0xb1, // 5: return
+		0xb1, // 6: catch handler -> return
+		0x00,
+		0x02, // exceptions_count = 2
+		0x00,
+		0x00,
+		0x00,
+		0x06,
+		0x00,
+		0x06,
+		0x00,
+		0x00, // valid: [0, 6) -> handler 6
+		0x00,
+		0x00,
+		0x00,
+		0x99,
+		0x00,
+		0x06,
+		0x00,
+		0x00, // invalid OOB end_pc=0x99 (filtered)
+		0x00,
+		0x01, // sub-attrs = 1
+		0x00,
+		0x0c,
+		0x00,
+		0x00,
+		0x00,
+		0x06,
+		0x00,
+		0x01,
+		0x00,
+		0x00,
+		0x00,
+		0x0a, // LNT: pc=0 -> line 10
+		// method 1: private static lambda$0()V
+		0x00,
+		0x0a,
+		0x00,
+		0x07,
+		0x00,
+		0x06,
+		0x00,
+		0x01,
+		// Code attr: name=#8, len = 8 + 1 + 2 + 2 = 13 (0x0d)
+		0x00,
+		0x08,
+		0x00,
+		0x00,
+		0x00,
+		0x0d,
+		0x00,
+		0x01,
+		0x00,
+		0x01,
+		0x00,
+		0x00,
+		0x00,
+		0x01,
+		0xb1, // return
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		// class attributes_count = 2: SourceFile + BootstrapMethods
+		0x00,
+		0x02,
+		// SourceFile (#10, len=2, idx=#11)
+		0x00,
+		0x0a,
+		0x00,
+		0x00,
+		0x00,
+		0x02,
+		0x00,
+		0x0b,
+		// BootstrapMethods (#9, len=8: count=1, method_ref=#17, args_count=1, arg0=#17)
+		0x00,
+		0x09,
+		0x00,
+		0x00,
+		0x00,
+		0x08,
+		0x00,
+		0x01,
+		0x00,
+		0x11,
+		0x00,
+		0x01,
+		0x00,
+		0x11,
+	};
+
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new failed");
+	RzBuffer *buf = rz_buf_new_with_bytes(cls, sizeof(cls));
+	mu_assert_notnull(buf, "rz_buf_new_with_bytes failed");
+
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.filename = "L.class";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "rz_bin_open_buf failed");
+
+	// 1. Enrich invokedynamic #20 resolves BootstrapMethods lambda target
+	char *enriched = bf->o->plugin->enrich_asm(bf, "invokedynamic constant_pool.20 0", 32);
+	mu_assert_notnull(enriched, "enrich_asm failed");
+	mu_assert_streq(enriched, "invokedynamic run()V -> LL;.lambda$0()V 0", "invokedynamic resolves lambda target");
+	free(enriched);
+
+	// 2. trycatch exposes valid handler and filters OOB entry
+	RzPVector *tcs = rz_bin_file_get_trycatch(bf);
+	mu_assert_notnull(tcs, "trycatch vector missing");
+	mu_assert_eq(rz_pvector_len(tcs), 1, "exactly 1 valid trycatch entry");
+	RzBinTrycatch *tc = rz_pvector_at(tcs, 0);
+	mu_assert_eq(tc->handler - tc->source, 6, "handler_pc == 6");
+
+	// 3. Source lines populated from SourceFile + LineNumberTable
+	mu_assert_notnull(bf->o->lines, "source line info missing");
+	const RzBinSourceLineSample *sample = rz_bin_source_line_info_get_first_at(bf->o->lines, tc->source);
+	mu_assert_notnull(sample, "line sample missing at main");
+	mu_assert_eq(sample->line, 10, "line number == 10");
+	mu_assert_streq(sample->file, "L.java", "source file == L.java");
+
+	// 4. get_offset resolves lambda target ('m'), string UTF-8 ('s'), and local field ('f')
+	ut64 lambda_off = bf->o->plugin->get_offset(bf, 'm', 20);
+	ut64 direct_off = bf->o->plugin->get_offset(bf, 'm', 16);
+	mu_assert_neq(lambda_off, UT64_MAX, "invokedynamic lambda offset resolved");
+	mu_assert_eq(lambda_off, direct_off, "invokedynamic lambda matches direct Methodref offset");
+
+	ut64 str_off = bf->o->plugin->get_offset(bf, 's', 14);
+	mu_assert_neq(str_off, UT64_MAX, "string offset resolved");
+	ut64 fld_off = bf->o->plugin->get_offset(bf, 'f', 24);
+	mu_assert_neq(fld_off, UT64_MAX, "field offset resolved");
+
+	// 5. Tag mismatch rejected: 'f' on Methodref/InvokeDynamic and 'm' on Fieldref must return UT64_MAX
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 'f', 16), UT64_MAX, "'f' rejects Methodref");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 'f', 20), UT64_MAX, "'f' rejects InvokeDynamic");
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 'm', 24), UT64_MAX, "'m' rejects Fieldref");
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+/**
+ * \brief Verify StringConcatFactory BSM does not mistake a MethodHandle arg for a lambda target
+ *        and empty try ranges (start_pc == end_pc) are filtered out per JVMS 4.7.3.
+ */
+static bool test_java_bsm_string_concat_and_empty_try(void) {
+	// Class "S" with:
+	// #1 Utf8 "S", #2 Class #1, #3 Utf8 "java/lang/Object", #4 Class #3,
+	// #5 Utf8 "f", #6 Utf8 "()V", #7 Utf8 "Code", #8 Utf8 "BootstrapMethods",
+	// #9 Utf8 "java/lang/invoke/StringConcatFactory", #10 Class #9,
+	// #11 Utf8 "makeConcatWithConstants", #12 NameAndType #11:#6,
+	// #13 Methodref #10:#12 (StringConcatFactory.makeConcatWithConstants),
+	// #14 MethodHandle kind=6 ref=#13 (BSM handle),
+	// #15 Utf8 "p:\x01", #16 String #15 (recipe),
+	// #17 Methodref #2:#18 (S.f()V), #18 NameAndType #5:#6,
+	// #19 MethodHandle kind=6 ref=#17 (decoy MethodHandle static arg),
+	// #20 InvokeDynamic bsm_idx=0, nat=#12
+	const ut8 cls[] = {
+		0xca,
+		0xfe,
+		0xba,
+		0xbe,
+		0x00,
+		0x00,
+		0x00,
+		0x37,
+		0x00,
+		0x15, // cp_count = 21 (#1..#20)
+		0x01,
+		0x00,
+		0x01,
+		'S', // #1
+		0x07,
+		0x00,
+		0x01, // #2
+		0x01,
+		0x00,
+		0x10,
+		'j',
+		'a',
+		'v',
+		'a',
+		'/',
+		'l',
+		'a',
+		'n',
+		'g',
+		'/',
+		'O',
+		'b',
+		'j',
+		'e',
+		'c',
+		't', // #3
+		0x07,
+		0x00,
+		0x03, // #4
+		0x01,
+		0x00,
+		0x01,
+		'f', // #5
+		0x01,
+		0x00,
+		0x03,
+		'(',
+		')',
+		'V', // #6
+		0x01,
+		0x00,
+		0x04,
+		'C',
+		'o',
+		'd',
+		'e', // #7
+		0x01,
+		0x00,
+		0x10,
+		'B',
+		'o',
+		'o',
+		't',
+		's',
+		't',
+		'r',
+		'a',
+		'p',
+		'M',
+		'e',
+		't',
+		'h',
+		'o',
+		'd',
+		's', // #8
+		0x01,
+		0x00,
+		0x24,
+		'j',
+		'a',
+		'v',
+		'a',
+		'/',
+		'l',
+		'a',
+		'n',
+		'g',
+		'/',
+		'i',
+		'n',
+		'v',
+		'o',
+		'k',
+		'e',
+		'/',
+		'S',
+		't',
+		'r',
+		'i',
+		'n',
+		'g',
+		'C',
+		'o',
+		'n',
+		'c',
+		'a',
+		't',
+		'F',
+		'a',
+		'c',
+		't',
+		'o',
+		'r',
+		'y', // #9
+		0x07,
+		0x00,
+		0x09, // #10
+		0x01,
+		0x00,
+		0x17,
+		'm',
+		'a',
+		'k',
+		'e',
+		'C',
+		'o',
+		'n',
+		'c',
+		'a',
+		't',
+		'W',
+		'i',
+		't',
+		'h',
+		'C',
+		'o',
+		'n',
+		's',
+		't',
+		'a',
+		'n',
+		't',
+		's', // #11
+		0x0c,
+		0x00,
+		0x0b,
+		0x00,
+		0x06, // #12
+		0x0a,
+		0x00,
+		0x0a,
+		0x00,
+		0x0c, // #13
+		0x0f,
+		0x06,
+		0x00,
+		0x0d, // #14
+		0x01,
+		0x00,
+		0x03,
+		'p',
+		':',
+		0x01, // #15
+		0x08,
+		0x00,
+		0x0f, // #16
+		0x0a,
+		0x00,
+		0x02,
+		0x00,
+		0x12, // #17
+		0x0c,
+		0x00,
+		0x05,
+		0x00,
+		0x06, // #18
+		0x0f,
+		0x06,
+		0x00,
+		0x11, // #19
+		0x12,
+		0x00,
+		0x00,
+		0x00,
+		0x0c, // #20
+		// access_flags, this=#2, super=#4, interfaces=0, fields=0
+		0x00,
+		0x21,
+		0x00,
+		0x02,
+		0x00,
+		0x04,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		// methods_count = 1: public static f()V
+		0x00,
+		0x01,
+		0x00,
+		0x09,
+		0x00,
+		0x05,
+		0x00,
+		0x06,
+		0x00,
+		0x01,
+		// Code attr: len = 8 + 1 + 2 + 8 (1 empty exception [0,0)->0) + 2 = 21 (0x15)
+		0x00,
+		0x07,
+		0x00,
+		0x00,
+		0x00,
+		0x15,
+		0x00,
+		0x01,
+		0x00,
+		0x01,
+		0x00,
+		0x00,
+		0x00,
+		0x01,
+		0xb1, // return
+		0x00,
+		0x01, // exceptions_count = 1
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		0x00, // empty range start_pc == end_pc (must be filtered)
+		0x00,
+		0x00, // sub-attrs = 0
+		// class attributes_count = 1: BootstrapMethods
+		0x00,
+		0x01,
+		// BSM #0: method_ref=#14 (StringConcatFactory), args_count=2, arg0=#16 (recipe), arg1=#19 (decoy MethodHandle)
+		0x00,
+		0x08,
+		0x00,
+		0x00,
+		0x00,
+		0x0a,
+		0x00,
+		0x01,
+		0x00,
+		0x0e,
+		0x00,
+		0x02,
+		0x00,
+		0x10,
+		0x00,
+		0x13,
+	};
+
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new failed");
+	RzBuffer *buf = rz_buf_new_with_bytes(cls, sizeof(cls));
+	mu_assert_notnull(buf, "rz_buf_new_with_bytes failed");
+
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.filename = "S.class";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "rz_bin_open_buf failed");
+
+	// Empty try range [0, 0) must be filtered out
+	RzPVector *tcs = rz_bin_file_get_trycatch(bf);
+	mu_assert_notnull(tcs, "trycatch vector present");
+	mu_assert_eq(rz_pvector_len(tcs), 0, "empty try range start_pc == end_pc filtered");
+
+	// StringConcatFactory resolves recipe and must NOT resolve decoy MethodHandle as a lambda call target
+	char *enriched = bf->o->plugin->enrich_asm(bf, "invokedynamic constant_pool.20 0", 32);
+	mu_assert_notnull(enriched, "enrich_asm succeeded");
+	mu_assert_streq(enriched, "invokedynamic makeConcatWithConstants()V [\"p:\\u0001\"] 0", "StringConcatFactory recipe resolved over decoy MethodHandle");
+	free(enriched);
+	mu_assert_eq(bf->o->plugin->get_offset(bf, 'm', 20), UT64_MAX, "StringConcatFactory does not emit bogus lambda CALL offset");
+
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_java_lookupswitch_alignment_and_bounds);
 	mu_run_test(test_java_switch_invalid_bounds);
 	mu_run_test(test_java_class_code_size_and_indy);
 	mu_run_test(test_java_switch_negative_default_and_code_bounds);
+	mu_run_test(test_java_bsm_trycatch_lines_xrefs);
+	mu_run_test(test_java_bsm_string_concat_and_empty_try);
 	return tests_passed != tests_run;
 }
 
