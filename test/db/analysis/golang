@@ -45,7 +45,7 @@ TAIL
 0x6a6b9f 7 7 version
 0x6a7efb 2 2 HT
 0x6a7efb 12 12 HTTP version
-12759
+12931
 bufio
 bytes
 compress/flate
@@ -206,7 +206,7 @@ TAIL
 0x6f2e40 30 30 Reading server certificate: %s
 0x6eb88e 7 7 version
 0x6ecbc3 12 12 HTTP version
-12866
+12901
 bufio
 bytes
 compress/flate
@@ -353,7 +353,7 @@ TAIL
 0x6fe2c3 30 30 Reading server certificate: %s
 0x6f7521 7 7 version
 0x6f85b4 12 12 HTTP version
-12219
+12247
 bufio
 bytes
 compress/flate
@@ -479,6 +479,8 @@ EOF
 EXPECT=<<EOF
 golang
 1429
+0x100006ce8 str.panicwrap:_unexpected_string_after_package_name:
+0x100006d88 str.panicwrap:_unexpected_string_after_type_name:
 0x100006dd8 str.value_method
 0x100006e48 str.called_using_nil
 0x100006e64 str.pointer
@@ -496,17 +498,17 @@ HEAD
 0x1000879fd 9 9 invalid n
 0x10008880c 15 15 invalid argSize
 TAIL
-0x100088c1d 10 10 0123456789
-0x100088c1d 17 17 0123456789abcdefx
 0x100087058 5 5 <nil>
+0x10008785f 9 9  method: 
 0x100087277 6 6 String
 0x10008707b 5 5 Error
 0x1000875ed 8 8 GoString
 0x100087217 6 6 Format
 0x1000872ad 6 6 []byte
+0x10008a075 23 23 <invalid reflect.Value>
 0x10008ca10 36 36 syntax error scanning complex number
 0x10008b454 29 29 syntax error scanning boolean
-1707
+1730
 0x10008bada 31 31 slice bounds out of range [:%x]
 0x10008babb 31 31 slice bounds out of range [%x:]
 0x10008be19 32 32 slice bounds out of range [::%x]
@@ -583,17 +585,17 @@ HEAD
 0x4a735d 4 4 Data
 0x4a7364 4 4 Elem
 TAIL
-0x4cc34c 11 11 /dev/stderr
-0x4d4101 55 55 os: invalid use of WriteAt on file opened with O_APPEND
-0x4cd67f 17 17 0123456789abcdefx
-0x4cd66e 17 17 0123456789ABCDEFX
 0x4cb67c 5 5 <nil>
+0x4cb824 6 6 Format
+0x4cbbba 8 8 GoString
+0x4cb87e 6 6 String
+0x4cb69a 5 5 Error
 0x4cb8cc 6 6 []byte
 0x4cf0eb 23 23 <invalid reflect.Value>
 0x4d247e 36 36 syntax error scanning complex number
 0x4d0da9 29 29 syntax error scanning boolean
 0x4cdc0f 18 18 hello, hacktivity\n
-9570
+9583
 compiler go1.15 Linker 03.00
 errors
 fmt
@@ -872,7 +874,7 @@ TAIL
 0x4ae5d3 6 6 enable
 0x4ae40d 4 4 name
 0x4ae3a1 3 3 bar
-20680
+20742
 EOF
 RUN
 
@@ -940,7 +942,7 @@ TAIL
 0x4a2f0e 6 6 enable
 0x4a2d4d 4 4 name
 0x4a2ce1 3 3 bar
-3249
+3307
 EOF
 RUN
 
