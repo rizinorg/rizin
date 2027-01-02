@@ -20,6 +20,7 @@ rz_core_sources = [
   'cagraph.c',
   'canalysis.c',
   'cannotated_code.c',
+  'capi_hash.c',
   'carch.c',
   'carg.c',
   'casm.c',

@@ -83,6 +83,113 @@ commands:
             summary: Performs recursive type matching in all functions
             cname: analyze_recursively_all_function_types
             args: []
+      - name: aah
+        summary: API hash resolution commands
+        subcommands:
+          - name: aah
+            summary: Resolve a 32-bit API hash against DLL export databases
+            cname: analyze_api_hash_lookup
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_TABLE
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+            args:
+              - name: hash
+                type: RZ_CMD_ARG_TYPE_RZNUM
+              - name: algo
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: dll
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: xor_key
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+          - name: aaha
+            summary: Scan current function or block for API hashes and annotate with comments
+            cname: analyze_api_hash_annotate
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_TABLE
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+            args:
+              - name: algo
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: dll
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: xor_key
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+          - name: aahf
+            summary: Scan current function immediates for API hashes
+            cname: analyze_api_hash_function
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_TABLE
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+            args:
+              - name: algo
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: dll
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: xor_key
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+          - name: aahl
+            summary: List supported API hash algorithms
+            cname: analyze_api_hash_list
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_TABLE
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+            args: []
+          - name: aahr
+            summary: Scan address range immediates for API hashes
+            cname: analyze_api_hash_range
+            type: RZ_CMD_DESC_TYPE_ARGV_STATE
+            modes:
+              - RZ_OUTPUT_MODE_STANDARD
+              - RZ_OUTPUT_MODE_TABLE
+              - RZ_OUTPUT_MODE_JSON
+              - RZ_OUTPUT_MODE_QUIET
+            args:
+              - name: size
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+              - name: algo
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: dll
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: xor_key
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
+          - name: "aah*"
+            summary: Output Rizin comment commands for API hashes in current function or block
+            cname: analyze_api_hash_commands
+            args:
+              - name: algo
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: dll
+                type: RZ_CMD_ARG_TYPE_STRING
+                optional: true
+              - name: xor_key
+                type: RZ_CMD_ARG_TYPE_RZNUM
+                optional: true
       - name: aai
         summary: Print preformed analysis details
         cname: print_analysis_details
