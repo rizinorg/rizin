@@ -18,9 +18,11 @@ static void rz_il_set(RzILVM *vm, const char *var_name, bool is_local, RZ_OWN Rz
 	if (is_local) {
 		rz_il_vm_set_local_var(vm, var_name, val);
 	} else {
-		RzILVar *var = rz_il_vm_get_var(vm, RZ_IL_VAR_KIND_GLOBAL, var_name);
-		RzILEvent *evt = il_event_new_write_from_var(vm, var, val);
-		rz_il_vm_event_add(vm, evt);
+		if (vm->events_enabled) {
+			RzILVar *var = rz_il_vm_get_var(vm, RZ_IL_VAR_KIND_GLOBAL, var_name);
+			RzILEvent *evt = il_event_new_write_from_var(vm, var, val);
+			rz_il_vm_event_add(vm, evt);
+		}
 		rz_il_vm_set_global_var(vm, var_name, val);
 	}
 }
@@ -50,7 +52,9 @@ bool rz_il_handler_set(RzILVM *vm, RzILOpEffect *op) {
 }
 
 static void perform_jump(RzILVM *vm, RZ_OWN RzBitVector *dst) {
-	rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, dst));
+	if (vm->events_enabled) {
+		rz_il_vm_event_add(vm, rz_il_event_pc_write_new(vm->pc, dst));
+	}
 	rz_bv_free(vm->pc);
 	vm->pc = dst;
 }
