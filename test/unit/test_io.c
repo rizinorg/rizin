@@ -798,6 +798,34 @@ bool test_rz_io_srec_malformed(void) {
 	mu_end;
 }
 
+bool test_rz_io_has_range_perm_full64(void) {
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	io->va = true;
+
+	RzIODesc *desc = rz_io_open_nomap(io, "malloc://16", RZ_PERM_RW, 0);
+	mu_assert_notnull(desc, "rz_io_open_nomap");
+
+	// { .addr = 0, .size = 0 } represents the entire 64-bit address space [0, 2^64).
+	RzIOMap *full_map = rz_io_map_new(io, desc->fd, RZ_PERM_RW, 0, 0, 0);
+	mu_assert_notnull(full_map, "full 64-bit map");
+	mu_assert_eq(full_map->itv.addr, 0, "full map addr");
+	mu_assert_eq(full_map->itv.size, 0, "full map size");
+
+	mu_assert_true(rz_io_has_range_perm(io, 0, 1, 0), "full64 start mapped");
+	mu_assert_true(rz_io_has_range_perm(io, 0, 1, RZ_PERM_RW), "full64 start RW");
+	mu_assert_false(rz_io_has_range_perm(io, 0, 1, RZ_PERM_X), "full64 start lacks X");
+	mu_assert_true(rz_io_has_range_perm(io, 0x1000, 0x2000, RZ_PERM_R), "full64 mid range R");
+	mu_assert_true(rz_io_has_range_perm(io, UT64_MAX, 1, RZ_PERM_RW), "full64 UT64_MAX byte RW");
+	mu_assert_false(rz_io_has_range_perm(io, UT64_MAX, 1, RZ_PERM_X), "full64 UT64_MAX lacks X");
+	mu_assert_true(rz_io_has_range_perm(io, 0x1000, UT64_MAX - 0x1000 + 1, RZ_PERM_W), "full64 range up to UT64_MAX");
+	mu_assert_true(rz_io_has_range_perm(io, 0, UT64_MAX, RZ_PERM_RW), "full64 [0, UT64_MAX)");
+	mu_assert_false(rz_io_has_range_perm(io, UT64_MAX, 2, 0), "overflow past UT64_MAX rejected");
+
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -819,6 +847,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
 	mu_run_test(test_rz_io_srec_malformed);
+	mu_run_test(test_rz_io_has_range_perm_full64);
 	return tests_passed != tests_run;
 }
 
