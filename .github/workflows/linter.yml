@@ -73,7 +73,7 @@ jobs:
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.yaml == 'true' }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-cmd_descs_yaml_check-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
@@ -105,7 +105,7 @@ jobs:
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.bindgen-linter == 'true' }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-bindgen-linter-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
       - name: Checkout rizin
@@ -146,7 +146,7 @@ jobs:
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.clang-format == 'true' }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-clang-format-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
     - name: Checkout repository
@@ -171,7 +171,7 @@ jobs:
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.prettier == 'true' }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-prettier-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
     - name: Checkout repository
@@ -190,7 +190,7 @@ jobs:
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.python == 'true' }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-python-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
     - name: Checkout repository

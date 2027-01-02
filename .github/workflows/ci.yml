@@ -66,7 +66,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ matrix.name }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-build-and-test-${{ matrix.name }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
       cancel-in-progress: true
     continue-on-error: ${{ matrix.allow_failure }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -1120,7 +1120,7 @@ jobs:
     if: ${{ needs.changes.outputs.edited == 'true' }}
     runs-on: ubuntu-24.04
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-meson-subproject-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
     - uses: actions/checkout@v7
