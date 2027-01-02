@@ -20,7 +20,7 @@ static char *hack_handle_dp_imm_asm(ut32 insn) {
 			}
 		}
 		if (mnemonic) {
-			const ut8 uimm6 = ((insn >> 16) & 0x3f) << 4;
+			const ut16 uimm6 = ((insn >> 16) & 0x3f) << 4;
 			const ut8 uimm4 = (insn >> 10) & 0xf;
 			const ut8 Xn = (insn >> 5) & 0x1f;
 			const ut8 Xd = (insn >> 0) & 0x1f;
