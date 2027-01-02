@@ -1684,7 +1684,7 @@ NAME=rz-hash -b rejects an invalid size
 TOOL=rz-hash
 ARGS=-b 4x -a md5 -s hi
 EXIT_STATUS=1
-REGEXP_FILTER_ERR=(ERROR: rz-hash:.+$)
+REGEXP_FILTER_ERR=(ERROR:\ rz-hash:.+$)
 EXPECT_ERR=<<EOF
 ERROR: rz-hash: error, invalid number '4x'
 EOF

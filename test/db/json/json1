@@ -1,7 +1,7 @@
 &j
 /+j ELF
-/ad/j push rbp
-/ad/aj push rbp
+/ad/j "push\ rbp"
+/ad/aj "push\ rbp"
 /aflj
 /aslj
 /asj

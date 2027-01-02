@@ -43,7 +43,7 @@ static const char *files[] = {
 // Patterns/strings to search in the files from above.
 static const char *patterns[][3] = {
 	// Same Hindi strings but one is shorter.
-	{ "पहोचने वैश्विक एसलिये पुस्तक हुआआदी", "प.+चने वैश्विक एसलिये .+आ", NULL },
+	{ "पहोचने वैश्विक एसलिये पुस्तक हुआआदी", "प.+चने\\ वैश्विक\\ एसलिये\\ .+आ", NULL },
 	{ "heLLo woRlD", NULL, NULL },
 	{ "и.{3}м", NULL, NULL },
 	{ "Æ}º}Æ}µ", NULL, NULL }, // These are IBM037 characters decoding to: \x9e\xd0\x9b\xd0\x9e\xd0\xa0

@@ -12,6 +12,7 @@
 bool exec_regex(RzRegex *regex, const char *str, RzRegexMatch **out) {
 	RzPVector *matches = rz_regex_match_all_not_grouped(regex, str, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
 	if (!matches || rz_pvector_empty(matches)) {
+		rz_pvector_free(matches);
 		return false;
 	}
 	*out = (RzRegexMatch *)rz_pvector_pop_front(matches);
@@ -50,12 +51,37 @@ bool test_rz_regex_extend_space(void) {
 	mu_assert_notnull(reg, "Regex was NULL");
 	RzRegexMatch *match = NULL;
 	mu_assert_notnull(reg, "Regex was NULL");
-	mu_assert_true(exec_regex(reg, "push esi", &match), "Regex match failed. Was ' ' replaced with \\s in the pattern?");
+	mu_assert_true(exec_regex(reg, "push esi", &match), "Regex match failed");
 	mu_assert_notnull(match, "match was not set");
 	mu_assert_eq(match->start, 0, "Start of match is not 0");
 	mu_assert_eq(match->len, 8, "Len of match is not 8");
 	free(match);
 	rz_regex_free(reg);
+	mu_end;
+}
+
+bool test_rz_regex_extended_skips_space_utf16_utf32(void) {
+	ut16 *utf16 = rz_str_utf8_to_utf16("abc", RZ_HOST_IS_BIG_ENDIAN);
+	mu_assert_notnull(utf16, "utf16 was NULL");
+	RzRegex16 *re16 = rz_regex_new_16("a b c", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re16, "Regex was NULL");
+	RzPVector *matches = rz_regex_match_all_16(re16, utf16, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
+	mu_assert_notnull(matches, "matches was NULL");
+	mu_assert_eq(rz_pvector_len(matches), 1, "Spaces in the pattern were not skipped");
+	rz_pvector_free(matches);
+	rz_regex_free_16(re16);
+	free(utf16);
+
+	ut32 *utf32 = rz_str_utf8_to_utf32("abc", RZ_HOST_IS_BIG_ENDIAN);
+	mu_assert_notnull(utf32, "utf32 was NULL");
+	RzRegex32 *re32 = rz_regex_new_32("a b c", RZ_REGEX_EXTENDED, 0, NULL);
+	mu_assert_notnull(re32, "Regex was NULL");
+	matches = rz_regex_match_all_32(re32, utf32, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
+	mu_assert_notnull(matches, "matches was NULL");
+	mu_assert_eq(rz_pvector_len(matches), 1, "Spaces in the pattern were not skipped");
+	rz_pvector_free(matches);
+	rz_regex_free_32(re32);
+	free(utf32);
 	mu_end;
 }
 
@@ -435,4 +461,5 @@ int main() {
 	mu_run_test(test_rz_regex_match_all_native_utf16);
 	mu_run_test(test_rz_regex_match_all_native_utf32);
 	mu_run_test(test_rz_regex_invalid_utf8_pattern);
+	mu_run_test(test_rz_regex_extended_skips_space_utf16_utf32);
 }

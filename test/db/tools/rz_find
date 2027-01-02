@@ -387,7 +387,7 @@ RUN
 
 NAME=rz-find -V overrides auto-quiet for single file
 FILE==
-REGEXP_FILTER_OUT=(File: bins/elf/ioli/crackme0x00)
+REGEXP_FILTER_OUT=(File:\ bins/elf/ioli/crackme0x00)
 CMDS=!rz-find -V -s 250382 bins/elf/ioli/crackme0x00
 EXPECT=<<EOF
 File: bins/elf/ioli/crackme0x00
