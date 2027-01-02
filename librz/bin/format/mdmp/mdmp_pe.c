@@ -229,7 +229,7 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinSymbol *>*/ *PE_(mdmp_pe_get_symbols)(RZ_NONNULL
 			if (offset > pe_bin->vaddr) {
 				offset -= pe_bin->vaddr;
 			}
-			ptr->name = rz_str_dup((char *)symbols[i].name);
+			ptr->name = rz_str_dup(symbols[i].name);
 			ptr->libname = RZ_STR_ISNOTEMPTY(symbols[i].libname) ? rz_str_dup((char *)symbols[i].libname) : NULL;
 			ptr->forwarder = rz_str_constpool_get(&rbin->constpool, (char *)symbols[i].forwarder);
 			ptr->bind = RZ_BIN_BIND_GLOBAL_STR;

@@ -319,7 +319,7 @@ static RzPVector /*<RzBinSymbol *>*/ *pe_symbols(RzBinFile *bf) {
 			if (!(ptr = RZ_NEW0(RzBinSymbol))) {
 				break;
 			}
-			ptr->name = rz_str_dup((char *)symbols[i].name);
+			ptr->name = rz_str_dup(symbols[i].name);
 			ptr->libname = RZ_STR_ISNOTEMPTY(symbols[i].libname) ? rz_str_dup((char *)symbols[i].libname) : NULL;
 			ptr->forwarder = rz_str_constpool_get(&bf->rbin->constpool, (char *)symbols[i].forwarder);
 			// strncpy (ptr->bind, "NONE", RZ_BIN_SIZEOF_STRINGS);

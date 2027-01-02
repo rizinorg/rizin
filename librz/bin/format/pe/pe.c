@@ -113,7 +113,7 @@ void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	free(bin->entrypoint);
 	free(bin->main_addr);
 	free(bin->imports);
-	free(bin->exports);
+	PE_(bin_pe_free_exports)(bin->exports);
 	rz_pvector_free(bin->libs);
 	free(bin->debug_info);
 	rz_vector_free(bin->clr_resources);
