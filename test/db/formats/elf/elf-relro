@@ -291,3 +291,17 @@ nth      vaddr bind   type   lib name
 211 0x000525c0 GLOBAL FUNC       socket
 EOF
 RUN
+
+NAME=ELF: interposed defined symbol exposes PLT imp symbol without altering imports
+FILE=bins/elf/librsjni_androix.so
+CMDS=<<EOF
+is~loadSymbols
+echo ---
+ii~loadSymbols
+EOF
+EXPECT=<<EOF
+ 17 0x0000736c 0x0000736c GLOBAL FUNC 4528     loadSymbols(void*, dispatchTable&, int)
+ 17 0x0000b7f0 0x0000b7f0 GLOBAL FUNC   16     imp.loadSymbols(void*, dispatchTable&, int)
+---
+EOF
+RUN

@@ -1189,6 +1189,7 @@ static RzPVector /*<RzBinSymbol *>*/ *symbols_obj(void *elf_obj) {
 		rz_pvector_push(ret, tmp);
 	}
 
+	Elf_(rz_bin_elf_append_interposed_plt_symbols)(bin, ret);
 	parisc_add_plabel_symbols(bin, ret);
 	mips_add_gp_symbol(bin, ret);
 	return ret;
