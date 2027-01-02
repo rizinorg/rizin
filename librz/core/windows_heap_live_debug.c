@@ -356,7 +356,7 @@ static bool GetHeapGlobalsOffset(RzDebug *dbg, HANDLE h_proc) {
 	if (!rz_file_exists(pdb_path)) {
 		// Download ntdll.pdb
 		SPDBOptions opts;
-		opts.extract = rz_config_get_integer(core->config, "pdb.extract");
+		opts.extract = rz_config_get_bool(core->config, "pdb.extract");
 		opts.symbol_store_path = rz_config_get_string(core->config, "pdb.symstore");
 		opts.symbol_server = rz_config_get_string(core->config, "pdb.server");
 		if (rz_bin_pdb_download(core->bin, NULL, false, &opts, core->cons)) {

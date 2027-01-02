@@ -8,6 +8,7 @@
 #include <rz_util/rz_path.h>
 #include "test_types.h"
 #include "../../librz/bin/pdb/pdb.h"
+#include "../../librz/bin/pdb/pdb_downloader.h"
 #include "../unit/minunit.h"
 
 bool pdb_info_save_types(RzAnalysis *analysis, const char *file) {
@@ -1023,6 +1024,86 @@ bool test_pdb_parse_malformed_tpi_record(void) {
 	mu_end;
 }
 
+bool test_pdb_dbi_truncated_module_no_leak(void) {
+	ut8 *bytes = malformed_pdb_bytes();
+	mu_assert_notnull(bytes, "build pdb bytes");
+	// Grow DBI stream size to cover header + 1 truncated module (64B fixed + "mod\0" + unterminated "obj")
+	const ut32 mod_info_size = 64 + 4 + 3;
+	const ut32 new_dbi_size = DBI_HEADER_SIZE + mod_info_size;
+	rz_write_le32(bytes + BLOCK_DIRECTORY * PDB_BLOCK_SIZE + 16, new_dbi_size);
+	ut8 *dbi = bytes + BLOCK_STREAM_DBI * PDB_BLOCK_SIZE;
+	rz_write_le32(dbi + 24, mod_info_size); // hdr.mod_info_size
+	rz_write_le32(dbi + 48, 0); // optional_dbg_header_size
+	ut8 *mod = dbi + DBI_HEADER_SIZE;
+	memset(mod, 0, mod_info_size);
+	memcpy(mod + 64, "mod\0obj", 7); // module_name succeeds, object_file_name fails (no NUL)
+
+	char *path = NULL;
+	int fd = rz_file_mkstemp("dbi-trunc-mod", &path);
+	mu_assert_true(fd >= 0 && path != NULL, "mkstemp dbi-trunc-mod");
+	close(fd);
+	bool dumped = rz_file_dump(path, bytes, PDB_FILE_SIZE, false);
+	free(bytes);
+	mu_assert_true(dumped, "write truncated dbi pdb");
+
+	RzPdb *pdb = rz_bin_pdb_parse_from_file(path);
+	mu_assert_null(pdb, "truncated DBI module fails DBI stream parse");
+	rz_file_rm(path);
+	free(path);
+	mu_end;
+}
+
+bool test_pdb_extract_config_and_downloader(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	mu_assert_true(rz_config_get_bool(core->config, "pdb.extract"), "pdb.extract defaults to true");
+	rz_config_set_b(core->config, "pdb.extract", false);
+	mu_assert_false(rz_config_get_bool(core->config, "pdb.extract"), "pdb.extract updates cleanly as bool");
+
+	// Downloader uses cached file when present and fails cleanly without partial files when absent.
+	char *store_marker = NULL;
+	int sfd = rz_file_mkstemp("rz_pdb_store", &store_marker);
+	mu_assert_true(sfd >= 0 && store_marker != NULL, "mkstemp pdb store");
+	close(sfd);
+	rz_file_rm(store_marker);
+	char *store = rz_str_newf("%s_dir", store_marker);
+	free(store_marker);
+	char *pkg_dir = rz_str_newf("%s%s%s", store, RZ_SYS_DIR, "foo.pdb");
+	char *dir = rz_str_newf("%s%s%s", pkg_dir, RZ_SYS_DIR, "DEAD0001");
+	mu_assert_true(rz_sys_mkdirp(dir), "mkdir pdb cache dir");
+	char *cached = rz_str_newf("%s%s%s", dir, RZ_SYS_DIR, "foo.pdb");
+	mu_assert_true(rz_file_dump(cached, (const ut8 *)"pdb", 3, false), "seed cached pdb");
+
+	SPDBDownloaderOpt opt = {
+		.dbg_file = "foo.pdb",
+		.guid = "DEAD0001",
+		.symbol_server = "http://127.0.0.1:1",
+		.symbol_store_path = store,
+		.extract = true,
+	};
+	char *got = rz_bin_symserver_download(&opt);
+	mu_assert_notnull(got, "cached pdb returned");
+	mu_assert_streq(got, cached, "cached pdb path matches");
+	free(got);
+
+	// Empty dbg_file fails cleanly with extract=true and extract=false.
+	opt.dbg_file = "";
+	mu_assert_null(rz_bin_symserver_download(&opt), "empty dbg_file rejected with extract=true");
+	opt.extract = false;
+	mu_assert_null(rz_bin_symserver_download(&opt), "empty dbg_file rejected with extract=false");
+
+	rz_file_rm(cached);
+	rz_file_rm(dir);
+	rz_file_rm(pkg_dir);
+	rz_file_rm(store);
+	free(cached);
+	free(dir);
+	free(pkg_dir);
+	free(store);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_pdb_tpi_cpp);
 	mu_run_test(test_pdb_tpi_rust);
@@ -1030,6 +1111,8 @@ bool all_tests() {
 	mu_run_test(test_pdb_tpi_cpp_vs2019);
 	mu_run_test(test_pdb_tpi_arm);
 	mu_run_test(test_pdb_parse_malformed_tpi_record);
+	mu_run_test(test_pdb_dbi_truncated_module_no_leak);
+	mu_run_test(test_pdb_extract_config_and_downloader);
 	return tests_passed != tests_run;
 }
 

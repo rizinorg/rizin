@@ -8,7 +8,7 @@ static bool core_config_init_pdb(RzCore *core) {
 	bool ret = pdb_path &&
 		rz_config_add_string(cfg, "pdb.server", "Semi-colon separated list of base URLs for Microsoft symbol servers", "https://msdl.microsoft.com/download/symbols") &&
 		rz_config_add_string(cfg, "pdb.symstore", "Path to downstream symbol store", pdb_path) &&
-		rz_config_add_bool(cfg, "pdb.extract", "Avoid extract of the pdb file, just download", true) &&
+		rz_config_add_bool(cfg, "pdb.extract", "Extract downloaded compressed PDB files", true) &&
 		rz_config_add_bool(cfg, "pdb.autoload", "Automatically load the required pdb files for loaded DLLs", false);
 
 	free(pdb_path);
