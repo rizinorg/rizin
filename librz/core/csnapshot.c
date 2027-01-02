@@ -3,6 +3,12 @@
 
 #include <rz_core.h>
 #include <rz_util/rz_serialize.h>
+#if HAVE_ZLIB
+#include <zlib.h>
+#endif
+
+#define SNAPSHOT_MAX_INFLATE_SIZE (64 * 1024 * 1024)
+#define SNAPSHOT_INFLATE_CHUNK    (64 * 1024)
 
 typedef struct {
 	ut32 id;
@@ -59,7 +65,7 @@ static void snapshot_io_cache_save(RZ_NONNULL Sdb *db, RZ_NONNULL RzIO *io) {
 		char *val = rz_str_newf("0x%" PFMT64x ":%s", rz_itv_begin(c->itv), hex);
 		free(hex);
 		if (val) {
-			sdb_set(db, rz_strf(key, "%zu", i), val);
+			sdb_set(db, rz_strf(key, "%" PFMTSZu, i), val);
 			free(val);
 		}
 	}
@@ -74,7 +80,7 @@ static void snapshot_io_cache_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzIO *io) {
 	io->cached = cached;
 	for (size_t i = 0; i < count; i++) {
 		char key[32];
-		const char *val = sdb_const_get(db, rz_strf(key, "%zu", i));
+		const char *val = sdb_const_get(db, rz_strf(key, "%" PFMTSZu, i));
 		if (!val) {
 			continue;
 		}
@@ -134,13 +140,86 @@ static RZ_OWN char *snapshot_serialize_raw(RZ_NONNULL RzCore *core, RZ_OUT size_
 	return raw;
 }
 
+static RZ_OWN ut8 *snapshot_inflate_bounded(RZ_NONNULL const ut8 *src, size_t src_len, size_t max_out, RZ_OUT size_t *out_len) {
+	*out_len = 0;
+#if HAVE_ZLIB
+	if (!src || src_len == 0 || src_len > (size_t)UINT_MAX || max_out == 0) {
+		return NULL;
+	}
+	z_stream stream;
+	memset(&stream, 0, sizeof(stream));
+	stream.next_in = (Bytef *)src;
+	stream.avail_in = (uInt)src_len;
+	if (inflateInit2(&stream, MAX_WBITS + 32) != Z_OK) {
+		return NULL;
+	}
+	size_t cap = RZ_MIN(max_out, RZ_MAX(src_len * 2, (size_t)SNAPSHOT_INFLATE_CHUNK));
+	ut8 *out = malloc(cap);
+	if (!out) {
+		inflateEnd(&stream);
+		return NULL;
+	}
+	size_t total = 0;
+	int ret = Z_OK;
+	while (ret != Z_STREAM_END) {
+		if (total >= cap) {
+			if (cap >= max_out) {
+				free(out);
+				inflateEnd(&stream);
+				return NULL;
+			}
+			size_t new_cap = cap <= max_out / 2 ? cap * 2 : max_out;
+			ut8 *grown = realloc(out, new_cap);
+			if (!grown) {
+				free(out);
+				inflateEnd(&stream);
+				return NULL;
+			}
+			out = grown;
+			cap = new_cap;
+		}
+		size_t avail = cap - total;
+		stream.next_out = out + total;
+		stream.avail_out = (uInt)RZ_MIN(avail, (size_t)SNAPSHOT_INFLATE_CHUNK);
+		uInt before = stream.avail_out;
+		ret = inflate(&stream, Z_NO_FLUSH);
+		total += (size_t)(before - stream.avail_out);
+		if (ret == Z_STREAM_END) {
+			break;
+		}
+		if (ret != Z_OK) {
+			free(out);
+			inflateEnd(&stream);
+			return NULL;
+		}
+		if (stream.avail_in == 0 && stream.avail_out == before) {
+			free(out);
+			inflateEnd(&stream);
+			return NULL;
+		}
+	}
+	inflateEnd(&stream);
+	if (total == 0) {
+		free(out);
+		return NULL;
+	}
+	*out_len = total;
+	return out;
+#else
+	(void)src;
+	(void)src_len;
+	(void)max_out;
+	return NULL;
+#endif
+}
+
 static bool snapshot_restore_blob(RZ_NONNULL RzCore *core, RZ_NONNULL const CoreSnapshot *snap) {
 	if (!snap->blob || snap->blob_size == 0) {
 		return false;
 	}
-	int raw_len = 0;
-	ut8 *raw = rz_inflate(snap->blob, (int)snap->blob_size, NULL, &raw_len);
-	if (!raw || raw_len <= 0) {
+	size_t raw_len = 0;
+	ut8 *raw = snapshot_inflate_bounded(snap->blob, snap->blob_size, SNAPSHOT_MAX_INFLATE_SIZE, &raw_len);
+	if (!raw || raw_len == 0) {
 		free(raw);
 		return false;
 	}
@@ -149,7 +228,7 @@ static bool snapshot_restore_blob(RZ_NONNULL RzCore *core, RZ_NONNULL const Core
 		free(raw);
 		return false;
 	}
-	bool ok = sdb_text_load_buf(db, (char *)raw, (size_t)raw_len);
+	bool ok = sdb_text_load_buf(db, (char *)raw, raw_len);
 	free(raw);
 	if (!ok) {
 		sdb_free(db);

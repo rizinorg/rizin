@@ -53,7 +53,7 @@ static void print_snapshot_tree_node(RzCore *core, const RzPVector /*<RzCoreSnap
 		for (int i = 0; i < depth; i++) {
 			rz_cons_print(core->cons, "  ");
 		}
-		rz_cons_printf(core->cons, "%s #%u  0x%" PFMT64x "  (%zu B)  %s\n",
+		rz_cons_printf(core->cons, "%s #%u  0x%" PFMT64x "  (%" PFMTSZu " B)  %s\n",
 			info->is_current ? "*" : " ",
 			info->id, info->offset, info->compressed_size,
 			info->desc ? info->desc : "");
