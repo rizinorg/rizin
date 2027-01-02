@@ -28,6 +28,7 @@ rz_core_sources = [
   'cbounds.c',
   'cconfig.c',
   'ccrypto.c',
+  'cdart.c',
   'cdebug.c',
   'cesil.c',
   'cfile.c',
