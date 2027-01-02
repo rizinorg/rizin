@@ -4461,6 +4461,18 @@ static void ds_print_ptr(RzDisasmState *ds, int len, int idx) {
 #endif
 		f = rz_flag_get_i(core->flags, refaddr);
 		if (f) {
+			if (print_msg && !rz_meta_get_at(core->analysis, refaddr, RZ_META_TYPE_STRING, NULL)) {
+				const RzList /*<RzFlagItem *>*/ *flist = rz_flag_get_list(core->flags, refaddr);
+				RzListIter *fit;
+				RzFlagItem *fi;
+				rz_list_foreach (flist, fit, fi) {
+					if (fi->name &&
+						(rz_str_startswith(fi->name, "go.type.") || rz_str_startswith(fi->name, "go.itab."))) {
+						print_msg = false;
+						break;
+					}
+				}
+			}
 			if (strlen(msg) != 1) {
 				char *msg2 = rz_str_dup(msg);
 				if (msg2) {
