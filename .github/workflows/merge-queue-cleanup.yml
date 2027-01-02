@@ -1,0 +1,52 @@
+name: Cancel stale merge queue runs
+
+# The merge queue deletes a group's temporary branch when the group is rebuilt
+# or its pull request leaves the queue, but the workflow runs started for it
+# keep going and hold runners that the live groups are waiting for. The
+# concurrency groups of the other workflows do not help, as every merge group
+# has a ref of its own.
+
+on:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cancel-stale-runs:
+    name: Cancel runs of deleted merge groups
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Cancel stale runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # List the runs first and the branches second, so that a group created
+          # in between is never taken for a deleted one.
+          runs=""
+          for status in queued in_progress waiting pending; do
+            runs+=$(gh api --paginate "repos/$REPO/actions/runs?event=merge_group&status=$status&per_page=100" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.head_branch)"')$'\n'
+          done
+          live=$(gh api --paginate "repos/$REPO/git/matching-refs/heads/gh-readonly-queue/" --jq '.[].ref')
+
+          while read -r id sha branch; do
+            if [[ -z "$id" || "$id" == "$GITHUB_RUN_ID" ]] || grep -qxF "refs/heads/$branch" <<< "$live"; then
+              continue
+            fi
+            # Merged groups lose their branch too. Their commit is now on the
+            # target branch, so leave their checks alone.
+            base=${branch#gh-readonly-queue/}
+            base=${base%/pr-*}
+            relation=$(gh api "repos/$REPO/compare/$base...$sha" --jq .status) || relation=""
+            if [[ "$relation" == "behind" || "$relation" == "identical" ]]; then
+              continue
+            fi
+            echo "Cancelling run $id of deleted merge group $branch"
+            gh api -X POST "repos/$REPO/actions/runs/$id/cancel" --silent || echo "Could not cancel run $id"
+          done <<< "$runs"
