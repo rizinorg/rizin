@@ -161,10 +161,22 @@ RZ_IPI RzCmdStatus rz_open_use_handler(RzCore *core, int argc, const char **argv
 
 	int fdnum = rz_num_math(NULL, argv[1]);
 	rz_list_foreach (core->files, iter, f) {
+		RzBinFile *bf = NULL;
 		if (f->fd == fdnum) {
+			bf = rz_bin_file_find_by_fd(core->bin, fdnum);
+		} else {
+			void **biter;
+			rz_pvector_foreach (&f->binfiles, biter) {
+				RzBinFile *cand = *biter;
+				if (cand->fd == fdnum) {
+					bf = cand;
+					break;
+				}
+			}
+		}
+		if (f->fd == fdnum || bf) {
 			core->file = f;
 			rz_io_use_fd(core->io, fdnum);
-			RzBinFile *bf = rz_bin_file_find_by_fd(core->bin, fdnum);
 			if (!bf) {
 				RZ_LOG_ERROR("Could not find binfile with fd %d\n", fdnum);
 				return RZ_CMD_STATUS_ERROR;
