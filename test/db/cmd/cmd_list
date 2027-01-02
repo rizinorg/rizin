@@ -12,6 +12,7 @@ arm.pseudo      ARM/ARM64 pseudo syntax
 avr.pseudo      AVR pseudo syntax
 chip8.pseudo    chip8 pseudo syntax
 dalvik.pseudo   DALVIK pseudo syntax
+java.pseudo     Java bytecode pseudo syntax
 luac.pseudo     luac pseudo syntax
 m68k.pseudo     M68K pseudo syntax
 mips.pseudo     MIPS pseudo syntax
@@ -22,14 +23,15 @@ v850.pseudo     v850 pseudo syntax
 wasm.pseudo     WASM pseudo syntax
 x86.pseudo      X86 pseudo syntax
 z80.pseudo      z80 pseudo syntax
-[{"name":"6502.pseudo","desc":"6502 pseudo syntax"},{"name":"arm.pseudo","desc":"ARM/ARM64 pseudo syntax"},{"name":"avr.pseudo","desc":"AVR pseudo syntax"},{"name":"chip8.pseudo","desc":"chip8 pseudo syntax"},{"name":"dalvik.pseudo","desc":"DALVIK pseudo syntax"},{"name":"luac.pseudo","desc":"luac pseudo syntax"},{"name":"m68k.pseudo","desc":"M68K pseudo syntax"},{"name":"mips.pseudo","desc":"MIPS pseudo syntax"},{"name":"ppc.pseudo","desc":"PowerPC pseudo syntax"},{"name":"sh.pseudo","desc":"SH-4 pseudo syntax"},{"name":"tms320.pseudo","desc":"tms320 pseudo syntax"},{"name":"v850.pseudo","desc":"v850 pseudo syntax"},{"name":"wasm.pseudo","desc":"WASM pseudo syntax"},{"name":"x86.pseudo","desc":"X86 pseudo syntax"},{"name":"z80.pseudo","desc":"z80 pseudo syntax"}]
-name          description             
---------------------------------------
+[{"name":"6502.pseudo","desc":"6502 pseudo syntax"},{"name":"arm.pseudo","desc":"ARM/ARM64 pseudo syntax"},{"name":"avr.pseudo","desc":"AVR pseudo syntax"},{"name":"chip8.pseudo","desc":"chip8 pseudo syntax"},{"name":"dalvik.pseudo","desc":"DALVIK pseudo syntax"},{"name":"java.pseudo","desc":"Java bytecode pseudo syntax"},{"name":"luac.pseudo","desc":"luac pseudo syntax"},{"name":"m68k.pseudo","desc":"M68K pseudo syntax"},{"name":"mips.pseudo","desc":"MIPS pseudo syntax"},{"name":"ppc.pseudo","desc":"PowerPC pseudo syntax"},{"name":"sh.pseudo","desc":"SH-4 pseudo syntax"},{"name":"tms320.pseudo","desc":"tms320 pseudo syntax"},{"name":"v850.pseudo","desc":"v850 pseudo syntax"},{"name":"wasm.pseudo","desc":"WASM pseudo syntax"},{"name":"x86.pseudo","desc":"X86 pseudo syntax"},{"name":"z80.pseudo","desc":"z80 pseudo syntax"}]
+name          description                 
+------------------------------------------
 6502.pseudo   6502 pseudo syntax
 arm.pseudo    ARM/ARM64 pseudo syntax
 avr.pseudo    AVR pseudo syntax
 chip8.pseudo  chip8 pseudo syntax
 dalvik.pseudo DALVIK pseudo syntax
+java.pseudo   Java bytecode pseudo syntax
 luac.pseudo   luac pseudo syntax
 m68k.pseudo   M68K pseudo syntax
 mips.pseudo   MIPS pseudo syntax
@@ -45,6 +47,7 @@ arm.pseudo
 avr.pseudo
 chip8.pseudo
 dalvik.pseudo
+java.pseudo
 luac.pseudo
 m68k.pseudo
 mips.pseudo

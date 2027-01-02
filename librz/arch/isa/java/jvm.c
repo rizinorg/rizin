@@ -48,6 +48,8 @@
 	bytecode->args[1] = (c1)rz_read_at_be16(jvm->buffer, jvm->current + 3); \
 	bytecode->type[1] = (t1)
 
+#define JAVA_MAX_SWITCH_CASES 65536u
+
 static inline ut32 align_upper(JavaVM *jvm) {
 	ut64 base = jvm->pc - jvm->section + jvm->current + 1;
 	ut64 mod = base % 4;
@@ -58,16 +60,20 @@ static inline ut32 align_upper(JavaVM *jvm) {
 }
 
 static bool decode_lookupswitch(JavaVM *jvm, Bytecode *bytecode) {
-	ut32 offset = jvm->current + align_upper(jvm);
+	ut32 offset = jvm->current + align_upper(jvm) + 1;
 
 	if (((ssize_t)jvm->size - (ssize_t)offset) < 8) {
 		return false;
 	}
-	ut32 pc_default = rz_read_at_be32(jvm->buffer, offset);
+	st32 pc_default = (st32)rz_read_at_be32(jvm->buffer, offset);
 	offset += sizeof(ut32);
 
 	ut32 npairs = rz_read_at_be32(jvm->buffer, offset);
 	offset += sizeof(ut32);
+
+	if ((st32)npairs < 0 || npairs > JAVA_MAX_SWITCH_CASES) {
+		return false;
+	}
 
 	LookupSwitch *ls = RZ_NEW(LookupSwitch);
 	if (!ls) {
@@ -92,16 +98,23 @@ static bool decode_tableswitch(JavaVM *jvm, Bytecode *bytecode) {
 		return false;
 	}
 
-	ut32 pc_default = rz_read_at_be32(jvm->buffer, offset);
+	st32 pc_default = (st32)rz_read_at_be32(jvm->buffer, offset);
 	offset += sizeof(ut32);
 
-	ut32 low = rz_read_at_be32(jvm->buffer, offset);
+	st32 low = (st32)rz_read_at_be32(jvm->buffer, offset);
 	offset += sizeof(ut32);
 
-	ut32 high = rz_read_at_be32(jvm->buffer, offset);
+	st32 high = (st32)rz_read_at_be32(jvm->buffer, offset);
 	offset += sizeof(ut32);
 
-	ut32 length = high - low;
+	if (high < low) {
+		return false;
+	}
+	ut64 span = (ut64)((st64)high - (st64)low);
+	if (span > JAVA_MAX_SWITCH_CASES) {
+		return false;
+	}
+	ut32 length = (ut32)span;
 
 	TableSwitch *ts = RZ_NEW(TableSwitch);
 	if (!ts) {
@@ -1459,13 +1472,13 @@ void bytecode_snprint(RzStrBuf *sb, Bytecode *bytecode) {
 		rz_return_if_fail(bytecode->extra);
 		TableSwitch *ts = (TableSwitch *)bytecode->extra;
 
-		address = bytecode->pc + ts->pc_default;
+		address = bytecode->pc + (st64)ts->pc_default;
 		rz_strbuf_setf(sb, "%s default: 0x%" PFMT64x, bytecode->name, address);
 	} else if (bytecode->opcode == BYTECODE_AB_LOOKUPSWITCH) {
 		rz_return_if_fail(bytecode->extra);
 		LookupSwitch *ls = (LookupSwitch *)bytecode->extra;
 
-		address = bytecode->pc + ls->pc_default;
+		address = bytecode->pc + (st64)ls->pc_default;
 		rz_strbuf_setf(sb, "%s default: 0x%" PFMT64x, bytecode->name, address);
 	} else if (bytecode->type[0] > 0 && !bytecode->type[1]) {
 		if (bytecode->type[0] == BYTECODE_TYPE_NUMBER) {

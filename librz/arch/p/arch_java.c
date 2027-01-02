@@ -6,5 +6,6 @@
 
 #include "analysis/analysis_java.c"
 #include "asm/asm_java.c"
+#include "parse/parse_java_pseudo.c"
 
-RZ_ARCH_PLUGIN_DEFINE_DEPRECATED(java);
+RZ_ARCH_WITH_PARSE_PLUGIN_DEFINE_DEPRECATED(java);
